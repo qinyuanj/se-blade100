@@ -11,5 +11,6 @@ return {
   },
   default = { ROOT = { "tests/native", "tests/native/slow" } },
   fast = { ROOT = { "tests/native" } },
+  mutate = { ROOT = { "tests/native" } },
   full = { ROOT = { "tests/native", "tests/native/slow" } },
 }

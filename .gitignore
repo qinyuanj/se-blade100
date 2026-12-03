@@ -39,5 +39,7 @@ __pycache__/
 /build/
 /target/
 /.toolcache/
+/.metrics/
+/docs/uml/
 /luacov.stats.out
 /luacov.report.out
