@@ -1,0 +1,49 @@
+local plan = require("tools.deploy_plan")
+
+local WS = "fixture-host"
+local ENTRIES = {
+  client = { { name = "main.lua", dir = false }, { name = "packages", dir = true } },
+  common = { { name = "packages", dir = true } },
+  server = { { name = "_trigger", dir = true }, { name = "main.lua", dir = false } },
+}
+local HOST_ENTRIES
+
+local function list_entries(path)
+  local prefix = WS .. "/"
+  if path:sub(1, #prefix) == prefix then
+    return HOST_ENTRIES[path:sub(#prefix + 1)] or {}
+  end
+  return ENTRIES[path] or {}
+end
+
+describe("deploy_plan", function()
+  before_each(function()
+    HOST_ENTRIES = { client = ENTRIES.client, common = ENTRIES.common, server = ENTRIES.server }
+  end)
+
+  it("枚举三端全部一级条目", function()
+    local targets = plan.targets(WS, list_entries)
+    assert.are.equal(5, #targets)
+    assert.are.equal("client/main.lua", targets[1].rel)
+    assert.are.equal(WS .. "/server/_trigger", targets[4].dst)
+    assert.is_true(targets[4].dir)
+  end)
+
+  it("只把宿主三端根中的多余一级条目列为删除", function()
+    HOST_ENTRIES.client = {
+      { name = "legacy.lua", dir = false },
+      { name = "main.lua", dir = false },
+      { name = "old", dir = true },
+      { name = "packages", dir = true },
+    }
+    local stale = plan.stale(WS, list_entries)
+    assert.are.equal(2, #stale)
+    assert.are.equal("client/legacy.lua", stale[1].rel)
+    assert.are.equal("client/old", stale[2].rel)
+  end)
+
+  it("宿主端根不存在时没有残留", function()
+    HOST_ENTRIES = {}
+    assert.same({}, plan.stale(WS, list_entries))
+  end)
+end)

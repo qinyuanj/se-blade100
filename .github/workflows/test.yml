@@ -1,0 +1,66 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  full:
+    name: busted-full
+    runs-on: windows-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v7
+
+      - name: 配置 MSVC
+        uses: step-security/msvc-dev-cmd@v1
+
+      - name: 安装固定 Lua 与 busted 工具链
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install "hererocks @ https://github.com/luarocks/hererocks/archive/ec31d070ae0076415c0175a2006b29496494d37a.zip"
+          $dest = Join-Path $env:RUNNER_TEMP "se-blade100-hererocks"
+          python -m hererocks $dest --lua 5.4.6 --luarocks 3.12.2 --target vs
+          $bin = Join-Path $dest "bin"
+          $env:PATH = "$bin;$env:PATH"
+          luarocks install busted 2.3.0-1
+          luarocks install luafilesystem 1.9.0-1
+          luarocks install dkjson 2.11-1
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "LUA_PATH=$dest\share\lua\5.4\?.lua;$dest\share\lua\5.4\?\init.lua;.\?.lua;.\?\init.lua" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "LUA_CPATH=$dest\lib\lua\5.4\?.dll;.\?.dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: 验证工具链与 CLI 入口
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          lua -v
+          lua -e "assert(_VERSION == 'Lua 5.4'); require('lfs'); require('dkjson')"
+          busted --version
+          lua tools/cli.lua --help
+          lua tools/cli.lua deploy --help
+          lua tools/cli.lua sync --help
+
+      - name: 检查 Lua 语法
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = Get-ChildItem -Path client,common,server,tools,tests,data -Recurse -Filter *.lua
+          foreach ($file in $files) {
+            & luac -p $file.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Lua 语法检查失败: $($file.FullName)" }
+          }
+          Write-Host "luac -p: $($files.Count) 个文件通过"
+
+      - name: 运行完整测试
+        run: lua tools/cli.lua test full --compact
