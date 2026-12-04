@@ -451,6 +451,34 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.is_true(seenActions[act] == true, "缺少预期动作: " .. act)
     end
 
+    -- 批量撒点：预设枚举 + 数量整数白名单（spawn_dummy_batch 不在 PANEL_ITEMS 中，单独校验）
+    assert.are.equal("spawn_dummy_batch", GmProtocol.ACTIONS.SPAWN_DUMMY_BATCH)
+    local okBatch, normBatch = GmProtocol.validate_command({
+      action = "spawn_dummy_batch",
+      preset = "mixed",
+      count = 30,
+    })
+    assert.is_true(okBatch)
+    assert.are.equal("spawn_dummy_batch", normBatch.action)
+    assert.are.equal("mixed", normBatch.preset)
+    assert.are.equal(30, normBatch.count)
+
+    for _, badBatch in ipairs({
+      { action = "spawn_dummy_batch", preset = "normal" },
+      { action = "spawn_dummy_batch", count = 10 },
+      { action = "spawn_dummy_batch", preset = "boss", count = 10 },
+      { action = "spawn_dummy_batch", preset = "normal", count = 0 },
+      { action = "spawn_dummy_batch", preset = "normal", count = Config.GM_BATCH_MAX + 1 },
+      { action = "spawn_dummy_batch", preset = "normal", count = 1.5 },
+      { action = "spawn_dummy_batch", preset = "normal", count = "10" },
+      { action = "spawn_dummy_batch", preset = "normal", count = 10, extra = 1 },
+      { action = "spawn_dummy_batch", preset = "normal", count = 10, op = "break_all" },
+    }) do
+      local ok, reason = GmProtocol.validate_command(badBatch)
+      assert.is_false(ok)
+      assert.are.equal("invalid_arg", reason)
+    end
+
     -- 拒绝非表载荷
     for _, badPayload in ipairs({ nil, 123, "max_all_stats", true, function() end }) do
       local ok, reason = GmProtocol.validate_command(badPayload)
@@ -482,6 +510,8 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       { action = "spawn_ice", kind = "epic" },
       { action = "spawn_dummy" },
       { action = "spawn_dummy", preset = "boss" },
+      -- mixed 仅属于批量撒点，单点生成不白名单内
+      { action = "spawn_dummy", preset = "mixed" },
       { action = "dummy_action" },
       { action = "dummy_action", op = "nuke" },
     }

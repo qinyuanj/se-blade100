@@ -25,7 +25,7 @@ local GM_ACK_ERROR_TIPS = {
   invalid_payload     = "GM 请求格式无效",
   invalid_arg         = "GM 参数无效",
   player_dead         = "死亡状态无法执行该操作",
-  dummy_limit_reached = "靶场假人已达上限(12)",
+  dummy_limit_reached = "靶场假人已达上限(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
   quota_exceeded      = "GM生成物已达上限",
   no_dummy            = "场上暂无存活假人",
 }

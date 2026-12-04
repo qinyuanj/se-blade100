@@ -3,7 +3,9 @@ local Config = require("common.blade100.config")
 local Combat = require("common.blade100.combat")
 local Geometry = require("common.blade100.geometry")
 local Protocol = require("common.blade100.protocol")
+local Rng = require("common.blade100.rng")
 local Stats = require("common.blade100.stats")
+local BatchSpawn = require("server.blade100.batch_spawn")
 local Spawner = require("server.blade100.spawner")
 local LeaderboardStore = require("server.blade100.leaderboard_store")
 local StateMatrix = require("common.blade100.state_matrix")
@@ -1195,6 +1197,7 @@ local GM_ANY_STATE_ACTIONS = {
   clear_dummies = true,
   clear_spawned = true,
   spawn_dummy = true,
+  spawn_dummy_batch = true,
   dummy_action = true,
   spawn_ice = true,
   spawn_soul_orb = true,
@@ -1296,12 +1299,7 @@ function Runtime:_clear_gm_spawned()
   self.gmSpawnedOrbCount = 0
 end
 
-function Runtime:_gm_spawn_dummy(userId, preset, now)
-  if (self.dummyCount or 0) >= Config.GM_MAX_DUMMIES then
-    return { ok = false, reason = "dummy_limit_reached" }
-  end
-
-  local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
+function Runtime:_create_dummy(preset, sx, sy, sz, now)
   self.nextDummySeq = (self.nextDummySeq or 0) + 1
   local seq = self.nextDummySeq
   local dummyUid = Config.GM_DUMMY_PREFIX .. tostring(seq)
@@ -1366,7 +1364,68 @@ function Runtime:_gm_spawn_dummy(userId, preset, now)
   end
   self:_sync_player(dummy, now)
 
-  return { ok = true, dummyId = dummyUid }
+  return dummy
+end
+
+function Runtime:_gm_spawn_dummy(userId, preset, now)
+  if (self.dummyCount or 0) >= Config.GM_MAX_DUMMIES then
+    return { ok = false, reason = "dummy_limit_reached" }
+  end
+
+  local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
+  local dummy = self:_create_dummy(preset, sx, sy, sz, now)
+  return { ok = true, dummyId = dummy.userId }
+end
+
+---一次扫描存活单位：同时产出最小间距坐标与高等级刀阵禁区
+local function collect_spawn_context(self)
+  local positions = {}
+  local zones = {}
+  for uid, p in pairs(self.players) do
+    if p.state == Config.PLAYER_STATE.ALIVE then
+      local px, _, pz = self.host.get_player_position(uid)
+      if px ~= nil then
+        positions[#positions + 1] = { x = px, z = pz }
+        if p.stats and (p.stats.bladeLevel or 0) >= Config.GM_BATCH_EXCLUDE_LEVEL then
+          zones[#zones + 1] = {
+            x = px,
+            z = pz,
+            r = (p.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD,
+          }
+        end
+      end
+    end
+  end
+  return positions, zones
+end
+
+---批量撒点：先清空 GM 假人，再按棋盘格 + 软约束铺满 count 个假人
+function Runtime:_gm_spawn_dummy_batch(preset, count, now)
+  local requested = math.max(Config.GM_BATCH_MIN, math.min(Config.GM_BATCH_MAX, math.floor(count or 0)))
+  self:_clear_all_dummies(now)
+
+  local seed = (self.tick or 0) * 2654435761 + requested * 40503 + (now * 1000.0)
+  local rng = Rng.new(math.floor(seed))
+  local presets = BatchSpawn.build_presets(preset, requested, rng)
+  local playerPositions, exclusionZones = collect_spawn_context(self)
+  local y = Config.SPAWN_DEFAULT_Y
+
+  local spawned = BatchSpawn.place({
+    count = requested,
+    rng = rng,
+    presets = presets,
+    playerPositions = playerPositions,
+    exclusionZones = exclusionZones,
+    onCreate = function(cx, cz, dummyPreset)
+      local dummy = self:_create_dummy(dummyPreset, cx, y, cz, now)
+      if dummyPreset == "maxed" then
+        return { zoneRadius = (dummy.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD }
+      end
+      return {}
+    end,
+  })
+
+  return { ok = true, spawned = spawned, requested = requested }
 end
 
 function Runtime:_gm_dummy_action(userId, op, now)
@@ -1612,6 +1671,8 @@ function Runtime:_execute_gm_action(player, cmd, now, fxEvents)
     return { ok = true }
   elseif action == "spawn_dummy" then
     return self:_gm_spawn_dummy(userId, cmd.preset, now)
+  elseif action == "spawn_dummy_batch" then
+    return self:_gm_spawn_dummy_batch(cmd.preset, cmd.count, now)
   elseif action == "dummy_action" then
     return self:_gm_dummy_action(userId, cmd.op, now)
   elseif action == "clear_dummies" then
@@ -1698,12 +1759,17 @@ function Runtime:on_gm_command(userId, payload, isStudio)
     self.host.broadcast_fx(fxEvents)
   end
   if self.host.send_ui then
-    self.host.send_ui(userId, {
+    local ack = {
       kind = "gm_ack",
       ok = res.ok == true,
       action = cmd.action,
       reason = res.reason,
-    })
+    }
+    if res.spawned ~= nil then
+      ack.spawned = res.spawned
+      ack.requested = res.requested
+    end
+    self.host.send_ui(userId, ack)
   end
 
   return res

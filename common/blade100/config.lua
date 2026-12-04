@@ -289,12 +289,32 @@ Config.EVENTS = {
 -- Studio-only 权威 GM 面板与沙盒假人配置
 Config.GM_DUMMY_PREFIX = "__gm_dummy_"
 Config.GM_DUMMY_CONTAINER_NAME = "Blade100_SandboxDummies"
-Config.GM_MAX_DUMMIES = 12
+Config.GM_MAX_DUMMIES = 100
 Config.GM_MAX_SPAWNED_ICE = 24
 Config.GM_MAX_SPAWNED_ORBS = 16
 Config.GM_SPAWN_FORWARD_DIST = 5.0
 Config.GM_DUMMY_PATROL_RADIUS = 4.0
 Config.GM_DUMMY_PATROL_SPEED = 4.0
+
+-- 批量撒点（BatchSpawn）：数量、预设、棋盘间距与撒点禁区
+Config.GM_BATCH_MIN = 1
+Config.GM_BATCH_MAX = 100
+Config.GM_BATCH_STEP = 5
+Config.GM_BATCH_PRESET_ORDER = { "zero_blade", "normal", "maxed", "mixed" }
+Config.GM_BATCH_PRESET_LABELS = {
+  zero_blade = "木桩",
+  normal = "普通",
+  maxed = "满配",
+  mixed = "混合",
+}
+-- 混合档构成：普通 60% / 木桩 20% / 满配 20%，余数归普通
+Config.GM_BATCH_MIX = { normal = 0.6, zero_blade = 0.2, maxed = 0.2 }
+Config.GM_BATCH_CELL_JITTER = 0.35
+Config.GM_BATCH_PLAYER_MIN_DIST = 10.0
+Config.GM_BATCH_DUMMY_MIN_DIST_TIERS = { 6.0, 4.0, 2.0 }
+-- 撒点禁区：等级 >= 8 的刀阵覆盖圈（半径 = 刀长 + 余量）
+Config.GM_BATCH_EXCLUDE_LEVEL = 8
+Config.GM_BATCH_EXCLUDE_PAD = 1.0
 
 ---判断 UserId 是否属于沙盒假人虚拟账号段
 function Config.is_dummy_user_id(userId)
