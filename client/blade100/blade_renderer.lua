@@ -18,6 +18,15 @@ local function acquire_unit(pool, createFn)
   return createFn()
 end
 
+local function acquire_active_unit(activeMap, key, pool, createFn)
+  local unit = activeMap[key]
+  if unit then
+    activeMap[key] = nil
+    return unit
+  end
+  return acquire_unit(pool, createFn)
+end
+
 local function recycle_unused(active, pool, hideFn)
   for key, unit in pairs(active) do
     hideFn(unit)
@@ -34,6 +43,8 @@ function BladeRenderer.new(clientHost)
   self.active = {}
   self.icePool = {}
   self.activeIce = {}
+  self.heldPool = {}
+  self.activeHeld = {}
   self.fresnelModes = {}
   return self
 end
@@ -55,6 +66,10 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
       mode = "shield"
     elseif attrs[Config.ATTRS.IS_LEADER] then
       mode = "leader"
+    elseif Protocol.is_stun_active(attrs, now) then
+      mode = "stun"
+    elseif Protocol.is_slow_active(attrs, now) then
+      mode = "slow"
     end
   end
   if self.fresnelModes[userId] ~= mode then
@@ -63,33 +78,60 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
   end
 end
 
+function BladeRenderer:_render_player_blades(snap, now, nextActive)
+  local uid = snap.userId
+  local blades = Protocol.build_render_blades(snap.attrs, now, snap.x, snap.y, snap.z)
+  for _, spec in ipairs(blades) do
+    local key = uid .. "#" .. tostring(spec.slot)
+    local unit = acquire_active_unit(self.active, key, self.pool, self.host.create_blade_unit)
+    self.host.update_blade_unit(unit, spec)
+    nextActive[key] = unit
+  end
+end
+
+function BladeRenderer:_render_player_held(snap, nextHeld)
+  local attrs = snap.attrs
+  if not attrs or attrs[Config.ATTRS.STATE] ~= Config.PLAYER_STATE.ALIVE then
+    return
+  end
+  local heldSpec = Protocol.held_item_visual_spec(
+    attrs[Config.ATTRS.HELD_ITEM], snap.x, snap.y, snap.z
+  )
+  if not heldSpec then
+    return
+  end
+  local uid = snap.userId
+  local heldUnit = acquire_active_unit(self.activeHeld, uid, self.heldPool, self.host.create_held_unit)
+  heldSpec.userId = uid
+  self.host.update_held_unit(heldUnit, heldSpec)
+  nextHeld[uid] = heldUnit
+end
+
 function BladeRenderer:_render_players(now, lx, lz)
   local snapshots = self.host.get_player_render_inputs() or {}
   local nextActive = {}
+  local nextHeld = {}
   local seenUsers = {}
+  local hasHeldHooks = self.host.create_held_unit and self.host.update_held_unit and self.host.hide_held_unit
 
   for _, snap in ipairs(snapshots) do
     local uid = snap.userId
     seenUsers[uid] = true
     if self:_in_view(lx, lz, snap.x, snap.z) then
       self:_sync_fresnel(uid, snap.attrs, now)
-      local blades = Protocol.build_render_blades(snap.attrs, now, snap.x, snap.y, snap.z)
-      for _, spec in ipairs(blades) do
-        local key = uid .. "#" .. tostring(spec.slot)
-        local unit = self.active[key]
-        if unit then
-          self.active[key] = nil
-        else
-          unit = acquire_unit(self.pool, self.host.create_blade_unit)
-        end
-        self.host.update_blade_unit(unit, spec)
-        nextActive[key] = unit
+      self:_render_player_blades(snap, now, nextActive)
+      if hasHeldHooks then
+        self:_render_player_held(snap, nextHeld)
       end
     end
   end
 
   recycle_unused(self.active, self.pool, self.host.hide_blade_unit)
   self.active = nextActive
+  if hasHeldHooks then
+    recycle_unused(self.activeHeld, self.heldPool, self.host.hide_held_unit)
+    self.activeHeld = nextHeld
+  end
 
   for uid, _ in pairs(self.fresnelModes) do
     if not seenUsers[uid] then
@@ -108,12 +150,7 @@ function BladeRenderer:_render_ice_blocks(lx, lz)
   for _, ice in ipairs(iceInputs) do
     if self:_in_view(lx, lz, ice.x, ice.z) then
       local key = ice.id
-      local unit = self.activeIce[key]
-      if unit then
-        self.activeIce[key] = nil
-      else
-        unit = acquire_unit(self.icePool, self.host.create_ice_unit)
-      end
+      local unit = acquire_active_unit(self.activeIce, key, self.icePool, self.host.create_ice_unit)
       local visual = Protocol.ice_visual_spec(ice.kind, ice.hp, ice.maxHp)
       visual.id = ice.id
       visual.x = ice.x

@@ -81,6 +81,18 @@ function FakeHost.new(opts)
     return char.x, char.y, char.z, char.yaw
   end
 
+  function host.get_player_forward(userId)
+    local char = characters[userId]
+    if not char then
+      return nil
+    end
+    if char.forwardX ~= nil and char.forwardZ ~= nil then
+      return char.forwardX, char.forwardZ
+    end
+    local yaw = char.yaw or 0.0
+    return math.cos(yaw), math.sin(yaw)
+  end
+
   function host.teleport_player(userId, x, y, z)
     local char = characters[userId]
     if not char then
@@ -254,6 +266,32 @@ function FakeHost.new(opts)
 
   function host:set_player_position(userId, x, y, z)
     host.teleport_player(userId, x, y, z)
+  end
+
+  function host:set_player_forward(userId, fx, fz)
+    local char = characters[userId]
+    if not char then
+      return
+    end
+    local lenSq = (fx or 0) * (fx or 0) + (fz or 0) * (fz or 0)
+    if lenSq > 1e-12 then
+      local len = math.sqrt(lenSq)
+      char.forwardX = fx / len
+      char.forwardZ = fz / len
+    end
+  end
+
+  function host:set_player_yaw(userId, yaw)
+    local char = characters[userId]
+    if char then
+      char.yaw = yaw
+      char.forwardX = nil
+      char.forwardZ = nil
+    end
+  end
+
+  function host:set_raycast_static(fn)
+    staticRaycast = fn
   end
 
   function host:set_rand_seq(newSeq)

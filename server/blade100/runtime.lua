@@ -4,6 +4,7 @@ local Geometry = require("common.blade100.geometry")
 local Protocol = require("common.blade100.protocol")
 local Stats = require("common.blade100.stats")
 local Spawner = require("server.blade100.spawner")
+local StateMatrix = require("common.blade100.state_matrix")
 
 local Runtime = {}
 Runtime.__index = Runtime
@@ -32,11 +33,17 @@ end
 local TIME_EPS = 1e-9
 
 local function build_fresnel_prop(player, now)
-  if player.shieldEnd and (player.shieldEnd - TIME_EPS) > now then
+  if StateMatrix.is_shielded(player, now) then
     return Protocol.fresnel_spec("shield")
   end
   if player.isLeader then
     return Protocol.fresnel_spec("leader")
+  end
+  if StateMatrix.is_stunned(player, now) then
+    return Protocol.fresnel_spec("stun")
+  end
+  if StateMatrix.is_slowed(player, now) then
+    return Protocol.fresnel_spec("slow")
   end
   return Protocol.fresnel_spec("none")
 end
@@ -59,13 +66,13 @@ end
 
 function Runtime:_sync_player(player, now)
   local attrs = Protocol.pack_player_attrs(player)
-  local isStunned = player.stunEnd and player.stunEnd > now
-  local walkSpeed = isStunned and 0.0 or player.stats.walkSpeed
+  local canMove = StateMatrix.can_move(player, now)
+  local walkSpeed = canMove and player.stats.walkSpeed or 0.0
   local controllerProps = {
     maxHealth = player.stats.maxHealth,
     health = player.health,
     walkSpeed = walkSpeed,
-    jumpingEnabled = not isStunned,
+    jumpingEnabled = canMove,
     visible = player.state == Config.PLAYER_STATE.ALIVE,
     fresnel = build_fresnel_prop(player, now),
   }
@@ -134,8 +141,76 @@ function Runtime:on_player_leave(userId)
   end
 end
 
-function Runtime:on_intent(_userId, _payload)
-  -- Ticket #5 / #7 接入主动道具与付费暂停意图
+function Runtime:on_intent(userId, payload)
+  if type(payload) ~= "table" then
+    return { handled = false, used = false, reason = "invalid_payload" }
+  end
+  if payload.kind ~= Config.INTENT_KIND.USE_HELD_ITEM then
+    return { handled = false, used = false, reason = "unknown_intent" }
+  end
+
+  local caster = userId and self.players[userId]
+  if not caster then
+    return { handled = true, used = false, reason = "missing_player" }
+  end
+
+  local now = self.host.now()
+  local outcome = StateMatrix.cast_held_item(caster, {
+    players = self.players,
+    getPosition = self.host.get_player_position,
+    getForward = self.host.get_player_forward,
+    raycastStatic = self.host.raycast_static,
+    teleportPlayer = self.host.teleport_player,
+  }, now, payload)
+
+  if not outcome.used then
+    return outcome
+  end
+
+  self:_sync_player(caster, now)
+  self:_send_hud(caster, now)
+  local fxEvents = {
+    {
+      type = "held_item_used",
+      casterId = userId,
+      itemId = outcome.itemId,
+      healAmount = outcome.healAmount,
+      fromX = outcome.fromX,
+      fromZ = outcome.fromZ,
+      toX = outcome.toX,
+      toY = outcome.toY,
+      toZ = outcome.toZ,
+      x = outcome.x,
+      z = outcome.z,
+      radius = outcome.radius,
+      affected = outcome.affected,
+    },
+  }
+  local controlKind = (outcome.itemId == Config.HELD_ITEM.SNOWBALL and "slow")
+    or (outcome.itemId == Config.HELD_ITEM.FLASHBANG and "stun")
+    or nil
+  if outcome.affected then
+    for _, targetId in ipairs(outcome.affected) do
+      if targetId ~= userId then
+        local target = self.players[targetId]
+        if target then
+          self:_sync_player(target, now)
+          self:_send_hud(target, now)
+          if controlKind then
+            fxEvents[#fxEvents + 1] = {
+              type = "control_applied",
+              controlKind = controlKind,
+              casterId = userId,
+              targetId = targetId,
+              duration = outcome.duration,
+            }
+          end
+        end
+      end
+    end
+  end
+  self.host.broadcast_fx(fxEvents)
+  return outcome
 end
 
 function Runtime:on_purchase_completed(_userId, _goodsId, _count, _txId)
@@ -148,29 +223,9 @@ end
 
 function Runtime:_step_status_timers(now)
   for _, player in pairs(self.players) do
-    if player.state == Config.PLAYER_STATE.ALIVE then
-      local changed = false
-      local slowChanged = false
-      if player.shieldEnd > 0.0 and (now + TIME_EPS) >= player.shieldEnd then
-        player.shieldEnd = 0.0
-        changed = true
-      end
-      if player.stunEnd > 0.0 and (now + TIME_EPS) >= player.stunEnd then
-        player.stunEnd = 0.0
-        changed = true
-      end
-      if player.slowEnd > 0.0 and (now + TIME_EPS) >= player.slowEnd then
-        player.slowEnd = 0.0
-        slowChanged = true
-        changed = true
-      end
-      if slowChanged then
-        player.stats = Stats.compute(player.permStats, player.runStats, false)
-      end
-      if changed then
-        self:_sync_player(player, now)
-        self:_send_hud(player, now)
-      end
+    if StateMatrix.step_timers(player, now) then
+      self:_sync_player(player, now)
+      self:_send_hud(player, now)
     end
   end
 end
