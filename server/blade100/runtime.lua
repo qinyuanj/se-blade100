@@ -7,6 +7,7 @@ local Stats = require("common.blade100.stats")
 local Spawner = require("server.blade100.spawner")
 local LeaderboardStore = require("server.blade100.leaderboard_store")
 local StateMatrix = require("common.blade100.state_matrix")
+local Economy = require("server.blade100.economy")
 
 local Runtime = {}
 Runtime.__index = Runtime
@@ -24,25 +25,7 @@ local function collect_other_alive_positions(players, host, excludeUserId)
   return list
 end
 
-local STAT_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
-
-local function copy_stats(src, maxVal)
-  local s = src or {}
-  local out = {}
-  for _, k in ipairs(STAT_KEYS) do
-    local v = s[k] or 0
-    out[k] = maxVal and Stats.clamp(v, 0, maxVal) or v
-  end
-  return out
-end
-
-local function load_initial_perm(host, userId)
-  local saved = host.load_perm and host.load_perm(userId) or nil
-  local rawPerm = saved and (saved.permStats or saved) or nil
-  local permStats = copy_stats(rawPerm, Config.MAX_PERM_STEPS)
-  local charms = saved and (saved.permRespawnItemCount or saved.respawnCharms) or 0
-  return permStats, Stats.clamp(charms, 0, Config.MAX_RESPAWN_CHARMS)
-end
+local copy_stats = Stats.copy_stats
 
 local function clear_player_combat_refs(self, userId)
   for _, cdMap in pairs(self.iceHitCooldowns) do
@@ -96,6 +79,7 @@ function Runtime.new(host)
   self.soulOrbCount = 0
   self.nextSoulOrbId = 0
   self.combatState = Combat.new_state()
+  self.economy = Economy.new()
   self.leaderboardStore = LeaderboardStore.new(host)
   self._lastLeaderBroadcast = nil
   self.boardBroadcastTicks = 0
@@ -220,13 +204,14 @@ function Runtime:on_player_join(userId, name)
   end
 
   local now = self.host.now()
-  local permStats, permRespawnItemCount = load_initial_perm(self.host, userId)
+  local permStats, permRespawnItemCount, permDirty = self.economy:load_player_perm(self.host, userId)
   local player = {
     userId = userId,
     name = name or userId,
     state = Config.PLAYER_STATE.SPAWNING,
     permStats = permStats,
     permRespawnItemCount = permRespawnItemCount,
+    permDirty = permDirty == true,
     runStats = copy_stats(nil),
     stats = nil,
     health = 0,
@@ -262,8 +247,8 @@ function Runtime:on_player_leave(userId)
   end
 
   local now = self.host.now()
+  self.economy:flush_player(player, self.host)
   self.leaderboardStore:flush_player(player, "leave", now)
-
   clear_respawn_timer(player)
   player.deathSnapshot = nil
   player.runStats = copy_stats(nil)
@@ -282,7 +267,21 @@ function Runtime:on_intent(userId, payload)
   if type(payload) ~= "table" then
     return { handled = false, used = false, reason = "invalid_payload" }
   end
-  if payload.kind ~= Config.INTENT_KIND.USE_HELD_ITEM then
+
+  local kind = payload.kind
+  if kind == Config.INTENT_KIND.PAUSE_RESPAWN_TIMER then
+    local player = userId and self.players[userId]
+    if not player then
+      return { handled = true, ok = false, reason = "missing_player" }
+    end
+    return self.economy:pause_respawn_timer(self, player, self.host.now(), payload)
+  elseif kind == Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE then
+    local player = userId and self.players[userId]
+    if not player then
+      return { handled = true, ok = false, reason = "missing_player" }
+    end
+    return self.economy:cancel_respawn_pause(self, player, self.host.now())
+  elseif kind ~= Config.INTENT_KIND.USE_HELD_ITEM then
     return { handled = false, used = false, reason = "unknown_intent" }
   end
 
@@ -350,12 +349,17 @@ function Runtime:on_intent(userId, payload)
   return outcome
 end
 
-function Runtime:on_purchase_completed(_userId, _goodsId, _count, _txId)
-  -- Ticket #7 接入商业化校验
+function Runtime:on_purchase_completed(userId, goodsId, count, txId)
+  return self.economy:process_purchase(self, userId, goodsId, count, txId, self.host.now())
 end
 
 function Runtime:on_close()
-  return self.leaderboardStore:flush_dirty_batch(self.players, "close", self.host.now(), true)
+  local ecoRes = self.economy:flush_all(self.players, self.host)
+  local boardRes = self.leaderboardStore:flush_dirty_batch(self.players, "close", self.host.now(), true)
+  return {
+    economy = ecoRes,
+    leaderboards = boardRes,
+  }
 end
 
 local function step_player_reforge(player, now, fxEvents)
@@ -456,9 +460,11 @@ function Runtime:_step_dead_timer(player, now, fxEvents)
   if player.deathTick == self.tick then
     return
   end
+  local pauseExpired = false
   if player.respawnPaused and (player.respawnPauseEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.respawnPauseEnd then
     player.respawnPaused = false
     player.respawnPauseEnd = 0.0
+    pauseExpired = true
   end
   if player.respawnPaused then
     return
@@ -471,7 +477,7 @@ function Runtime:_step_dead_timer(player, now, fxEvents)
   end
 
   local bucket = math.ceil(player.respawnRemain - TIME_EPS)
-  if bucket ~= player.respawnUiBucket then
+  if bucket ~= player.respawnUiBucket or pauseExpired then
     player.respawnUiBucket = bucket
     self:_send_respawn_state(player, now)
   end
