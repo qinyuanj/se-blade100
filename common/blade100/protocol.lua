@@ -135,6 +135,19 @@ function Protocol.ice_visual_spec(kind, hp, maxHp)
   }
 end
 
+---获取灵魂强化球的客户端渲染视觉规格
+function Protocol.soul_orb_visual_spec()
+  local cfg = Config.SOUL_ORB_VISUAL
+  return {
+    scale = cfg.scale,
+    color = { r = cfg.color.r, g = cfg.color.g, b = cfg.color.b },
+    accentColor = { r = cfg.accentColor.r, g = cfg.accentColor.g, b = cfg.accentColor.b },
+    glow = cfg.glow,
+    glowIntensity = cfg.glowIntensity,
+    alpha = cfg.alpha,
+  }
+end
+
 ---构建发送给客户端战斗 HUD 的属性载荷
 function Protocol.build_hud_payload(playerState, now)
   local s = playerState.stats
@@ -160,6 +173,7 @@ function Protocol.build_hud_payload(playerState, now)
     health = playerState.health,
     maxHealth = s.maxHealth,
     shieldRemain = math.max(0.0, (playerState.shieldEnd or 0.0) - (now or 0.0)),
+    reforgeRemain = math.max(0.0, (playerState.reforgeEnd or 0.0) - (now or 0.0)),
     heldItem = playerState.heldItem or "",
     killCount = playerState.killCount or 0,
     caps = {

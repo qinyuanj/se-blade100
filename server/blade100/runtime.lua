@@ -1,5 +1,6 @@
 -- 服务端权威主控骨架（30Hz 固定步长与生命周期主控）
 local Config = require("common.blade100.config")
+local Combat = require("common.blade100.combat")
 local Geometry = require("common.blade100.geometry")
 local Protocol = require("common.blade100.protocol")
 local Stats = require("common.blade100.stats")
@@ -52,6 +53,10 @@ function Runtime.new(host)
   self.nextIceId = 0
   self.iceRefillTicks = 0
   self.iceHitCooldowns = {}
+  self.soulOrbs = {}
+  self.soulOrbCount = 0
+  self.nextSoulOrbId = 0
+  self.combatState = Combat.new_state()
   self.tick = 0
   self.acc = 0.0
   return self
@@ -59,14 +64,16 @@ end
 
 function Runtime:_sync_player(player, now)
   local attrs = Protocol.pack_player_attrs(player)
+  local isAlive = player.state == Config.PLAYER_STATE.ALIVE
   local isStunned = player.stunEnd and player.stunEnd > now
-  local walkSpeed = isStunned and 0.0 or player.stats.walkSpeed
+  local canMove = isAlive and not isStunned
+  local walkSpeed = canMove and player.stats.walkSpeed or 0.0
   local controllerProps = {
     maxHealth = player.stats.maxHealth,
     health = player.health,
     walkSpeed = walkSpeed,
-    jumpingEnabled = not isStunned,
-    visible = player.state == Config.PLAYER_STATE.ALIVE,
+    jumpingEnabled = canMove,
+    visible = isAlive,
     fresnel = build_fresnel_prop(player, now),
   }
   self.host.sync_player(player.userId, attrs, controllerProps)
@@ -128,6 +135,7 @@ function Runtime:on_player_leave(userId)
   for _, cdMap in pairs(self.iceHitCooldowns) do
     cdMap[userId] = nil
   end
+  Combat.clear_player(self.combatState, userId)
 
   if wasAlive then
     self.host.destroy_character(userId)
@@ -146,7 +154,7 @@ function Runtime:on_close()
   -- Ticket #7 / #8 接入 BindToClose 全量刷盘
 end
 
-function Runtime:_step_status_timers(now)
+function Runtime:_step_status_timers(now, fxEvents)
   for _, player in pairs(self.players) do
     if player.state == Config.PLAYER_STATE.ALIVE then
       local changed = false
@@ -163,6 +171,27 @@ function Runtime:_step_status_timers(now)
         player.slowEnd = 0.0
         slowChanged = true
         changed = true
+      end
+      if player.reforgeEnd > 0.0 then
+        if Combat.count_alive_blades(player) > 0 then
+          player.reforgeEnd = 0.0
+          changed = true
+        elseif (now + TIME_EPS) >= player.reforgeEnd then
+          player.reforgeEnd = 0.0
+          player.blades = player.blades or {}
+          for i = 1, player.stats.bladeCount do
+            player.blades[i] = (i == 1) and player.stats.bladeMaxDur or 0
+          end
+          changed = true
+          if fxEvents then
+            fxEvents[#fxEvents + 1] = {
+              type = "blade_reforge",
+              userId = player.userId,
+              slot = 0,
+              bladeMaxDur = player.stats.bladeMaxDur,
+            }
+          end
+        end
       end
       if slowChanged then
         player.stats = Stats.compute(player.permStats, player.runStats, false)
@@ -380,11 +409,209 @@ function Runtime:_step_ice_combat(now, fxEvents)
   end
 end
 
+---玩家生命归零进入死亡状态：记录击杀、清理增益控制并隐藏刀阵（预留给 Ticket #6 接入复活倒计时与快照）
+function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill, fxEvents)
+  if killer then
+    killer.killCount = (killer.killCount or 0) + 1
+  end
+
+  victim.state = Config.PLAYER_STATE.DEAD
+  victim.lastKillerId = killer and killer.userId or nil
+  victim.lastDeathTime = now
+  victim.shieldEnd = 0.0
+  victim.stunEnd = 0.0
+  victim.slowEnd = 0.0
+  victim.reforgeEnd = 0.0
+  victim.blades = {}
+  victim.stats = Stats.compute(victim.permStats, victim.runStats, false)
+  Combat.clear_player(self.combatState, victim.userId)
+
+  self:_sync_player(victim, now)
+  self:_send_hud(victim, now)
+  if killer and killer ~= victim then
+    self:_send_hud(killer, now)
+  end
+
+  fxEvents[#fxEvents + 1] = {
+    type = "player_kill",
+    killerId = killer and killer.userId or nil,
+    victimId = victim.userId,
+    isDoubleKill = isDoubleKill == true,
+    x = victimPos.x,
+    y = victimPos.y,
+    z = victimPos.z,
+  }
+end
+
+local UPGRADE_ID_BY_TYPE = {
+  [1] = "blade_level",
+  [2] = "blade_count",
+  [3] = "blade_speed",
+  [4] = "blade_length",
+  [5] = "walk_speed",
+  [6] = "max_health",
+}
+
+function Runtime:_spawn_soul_orb(victimId, x, y, z, now, fxEvents)
+  local ox, oz = Geometry.clamp_to_safe_zone(x, z)
+  local oy = y or Config.SPAWN_DEFAULT_Y
+  self.nextSoulOrbId = self.nextSoulOrbId + 1
+  local id = "soul_" .. tostring(self.nextSoulOrbId)
+  local orb = {
+    id = id,
+    x = ox,
+    y = oy,
+    z = oz,
+    expireAt = now + Config.SOUL_ORB_DURATION,
+  }
+  self.soulOrbs[id] = orb
+  self.soulOrbCount = self.soulOrbCount + 1
+  self.host.upsert_soul_orb(id, ox, oy, oz)
+
+  fxEvents[#fxEvents + 1] = {
+    type = "soul_orb_spawn",
+    orbId = id,
+    victimId = victimId,
+    x = ox,
+    y = oy,
+    z = oz,
+    expireAt = orb.expireAt,
+  }
+end
+
+function Runtime:_step_soul_orb_pickups(now, fxEvents)
+  if self.soulOrbCount <= 0 then
+    return
+  end
+  local snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+  if #snapshots == 0 then
+    return
+  end
+
+  local orbIds = {}
+  for id, _ in pairs(self.soulOrbs) do
+    orbIds[#orbIds + 1] = id
+  end
+  table.sort(orbIds)
+
+  for _, orbId in ipairs(orbIds) do
+    local orb = self.soulOrbs[orbId]
+    if orb then
+      local pickerSnap = Combat.find_soul_orb_picker(snapshots, orb)
+      if pickerSnap then
+        self.soulOrbs[orbId] = nil
+        self.soulOrbCount = math.max(0, self.soulOrbCount - 1)
+        self.host.remove_soul_orb(orbId)
+
+        local picker = pickerSnap.player
+        local upgradeType = Combat.roll_soul_orb_upgrade(self.host.rand)
+        local outcome = Stats.apply_upgrade(picker, upgradeType, now)
+        if outcome.speedChanged then
+          Geometry.set_omega_keep_phase(picker.anchor, now, outcome.newOmegaRad)
+        end
+        self:_sync_player(picker, now)
+        self:_send_hud(picker, now)
+
+        -- 刷新快照信息，确保同一帧拾取多个球时刀长/刀数/掩码即时生效
+        pickerSnap.rOut = picker.stats.bodyRadius + picker.stats.bladeLength
+        pickerSnap.thetaPrev = Geometry.base_angle(picker.anchor, now - Config.FIXED_DT)
+        pickerSnap.dTheta = picker.anchor.omegaRad * Config.FIXED_DT
+
+        fxEvents[#fxEvents + 1] = {
+          type = "soul_orb_pickup",
+          orbId = orbId,
+          userId = picker.userId,
+          dropType = upgradeType,
+          dropId = UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level",
+          overflow = outcome.overflow == true,
+          healAmount = outcome.healAmount or 0,
+          x = orb.x,
+          y = orb.y,
+          z = orb.z,
+        }
+      end
+    end
+  end
+end
+
+function Runtime:_expire_soul_orbs(now)
+  if self.soulOrbCount <= 0 then
+    return
+  end
+  for id, orb in pairs(self.soulOrbs) do
+    if (now + TIME_EPS) >= orb.expireAt then
+      self.soulOrbs[id] = nil
+      self.soulOrbCount = math.max(0, self.soulOrbCount - 1)
+      self.host.remove_soul_orb(id)
+    end
+  end
+end
+
+function Runtime:_step_pvp_combat(now, fxEvents)
+  local snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+  if #snapshots < 2 then
+    return nil
+  end
+  local neighborPairs = Combat.collect_neighbor_pairs(snapshots)
+  if #neighborPairs == 0 then
+    return nil
+  end
+
+  local clashChanged = Combat.step_blade_clash(self.combatState, snapshots, self.tick, now, fxEvents, neighborPairs)
+  local damaged, deaths = Combat.step_body_combat(self.combatState, snapshots, now, fxEvents, neighborPairs)
+
+  local deadIds = {}
+  for _, d in ipairs(deaths) do
+    deadIds[d.victimSnap.userId] = true
+  end
+
+  local toSync = {}
+  for uid, _ in pairs(clashChanged) do
+    if not deadIds[uid] then
+      local p = self.players[uid]
+      if p and p.state == Config.PLAYER_STATE.ALIVE and Combat.count_alive_blades(p) == 0 and (p.reforgeEnd or 0.0) <= 0.0 then
+        p.reforgeEnd = now + Config.REFORGE_DURATION
+      end
+      toSync[uid] = true
+    end
+  end
+  for uid, _ in pairs(damaged) do
+    if not deadIds[uid] then
+      toSync[uid] = true
+    end
+  end
+
+  for uid, _ in pairs(toSync) do
+    local p = self.players[uid]
+    if p then
+      self:_sync_player(p, now)
+      self:_send_hud(p, now)
+    end
+  end
+
+  for _, d in ipairs(deaths) do
+    local victim = d.victimSnap.player
+    local killer = d.killerSnap and d.killerSnap.player or nil
+    self:_enter_dead_state(victim, killer, d.victimSnap, now, d.isDoubleKill, fxEvents)
+  end
+
+  return deaths
+end
+
 function Runtime:_step_tick(now)
   self.tick = self.tick + 1
   local fxEvents = {}
   self:_step_ice_combat(now, fxEvents)
-  self:_step_status_timers(now)
+  local deaths = self:_step_pvp_combat(now, fxEvents)
+  self:_step_soul_orb_pickups(now, fxEvents)
+  if deaths then
+    for _, d in ipairs(deaths) do
+      local vs = d.victimSnap
+      self:_spawn_soul_orb(vs.userId, vs.x, vs.y, vs.z, now, fxEvents)
+    end
+  end
+  self:_step_status_timers(now, fxEvents)
+  self:_expire_soul_orbs(now)
   self.iceRefillTicks = self.iceRefillTicks + 1
   if self.iceRefillTicks >= Config.ICE_REFILL_TICKS then
     self.iceRefillTicks = 0
@@ -436,6 +663,10 @@ end
 
 function Runtime:get_ice_block_count()
   return self.iceBlockCount
+end
+
+function Runtime:get_soul_orb_count()
+  return self.soulOrbCount
 end
 
 return Runtime

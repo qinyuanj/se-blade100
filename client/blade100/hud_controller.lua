@@ -42,6 +42,56 @@ local function format_ice_break_tip(ev)
   return nil
 end
 
+local function is_for_local(targetId, localId)
+  return not localId or targetId == localId
+end
+
+local function format_soul_orb_tip(ev)
+  if ev.overflow then
+    return string.format("灵魂球溢出补偿：全刀修复 + 回复 %d 生命", ev.healAmount or 0)
+  end
+  local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
+  return "拾取灵魂强化球：" .. label
+end
+
+local FX_TIP_FORMATTERS = {
+  ice_break = function(ev, localId)
+    if is_for_local(ev.killerId, localId) then
+      return format_ice_break_tip(ev), 1.5
+    end
+  end,
+  blade_break = function(ev, localId)
+    if is_for_local(ev.ownerId, localId) then
+      if ev.remainingBlades == 0 then
+        return "刀阵全部碎裂，3秒后保底重铸", 1.5
+      end
+      return string.format("刀子碎裂，剩余 %d 把", ev.remainingBlades or 0), 1.0
+    end
+  end,
+  blade_reforge = function(ev, localId)
+    if is_for_local(ev.userId, localId) then
+      return "保底重铸完成：获得 1 把满耐久刀", 1.5
+    end
+  end,
+  player_hit = function(ev, localId)
+    if localId and ev.victimId == localId then
+      return string.format("受到攻击 -%d 生命", ev.damage or 0), 1.0
+    end
+  end,
+  player_kill = function(ev, localId)
+    if localId and ev.killerId == localId then
+      return (ev.isDoubleKill and "同帧双杀！击杀对手" or "击杀对手！"), 1.5
+    elseif localId and ev.victimId == localId then
+      return (ev.isDoubleKill and "同帧双杀！已被击败" or "已被击败！"), 2.0
+    end
+  end,
+  soul_orb_pickup = function(ev, localId)
+    if is_for_local(ev.userId, localId) then
+      return format_soul_orb_tip(ev), 1.5
+    end
+  end,
+}
+
 function HudController:on_state_message(payload)
   if type(payload) ~= "table" then
     return
@@ -65,10 +115,14 @@ function HudController:on_fx_message(payload)
 
   local localId = self.host.localUserId
   for _, ev in ipairs(events) do
-    if ev.type == "ice_break" and (not localId or ev.killerId == localId) then
-      local msg = format_ice_break_tip(ev)
-      if msg and self.host.show_tips then
-        self.host.show_tips(msg, 1.5)
+    if self.host.on_combat_fx then
+      self.host.on_combat_fx(ev)
+    end
+    local formatter = FX_TIP_FORMATTERS[ev.type]
+    if formatter and self.host.show_tips then
+      local msg, dur = formatter(ev, localId)
+      if msg then
+        self.host.show_tips(msg, dur)
       end
     end
   end

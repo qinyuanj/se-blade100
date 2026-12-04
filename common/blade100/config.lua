@@ -42,6 +42,18 @@ Config.MAX_HEALTH_BONUS = 3.00
 Config.BODY_RADIUS = 0.6
 Config.MAX_HEIGHT_DIFF = 2.5
 
+-- PvP 碰撞、空间网格、重铸与灵魂强化球常量（R-014, R-022 ~ R-029a）
+Config.GRID_SIZE = 20
+Config.GRID_CELL_SIZE = 20.0
+Config.CLASH_SUBSTEPS = 2
+Config.CLASH_HIT_COOLDOWN = 0.10
+Config.HIT_GUARD_DURATION = 0.25
+Config.REFORGE_DURATION = 3.0
+Config.SOUL_ORB_RADIUS = 1.2
+Config.SOUL_ORB_DURATION = 30.0
+Config.SOUL_ORB_UPGRADE_MIN = 1
+Config.SOUL_ORB_UPGRADE_MAX = 6
+
 -- 无敌保护罩（Shield）与道具成长常量
 Config.SPAWN_SHIELD_DURATION = 5.0
 Config.ITEM_SHIELD_DURATION = 10.0
@@ -184,6 +196,15 @@ Config.ICE_VISUALS = {
     glowIntensity = 40,
     minAlpha = 0.65,
   },
+}
+
+Config.SOUL_ORB_VISUAL = {
+  scale = 1.6,
+  color = { r = 255, g = 215, b = 90 },
+  accentColor = { r = 175, g = 90, b = 255 },
+  glow = true,
+  glowIntensity = 45,
+  alpha = 0.95,
 }
 
 -- 菲涅尔视觉配置（Color.New RGBA 0~255）
