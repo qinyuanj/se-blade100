@@ -12,6 +12,7 @@ local function get_env(env)
   return {
     game = game,
     Vector3 = Vector3,
+    CFrame = CFrame,
     Color = Color,
     Color3 = Color3,
     Enums = Enums,
@@ -39,6 +40,7 @@ function SeHost.create(rawEnv)
   local trackedPlayers = {}
   local trackedChars = {}
   local trackedIceUnits = {}
+  local trackedSoulOrbs = {}
   local permStore = nil
   local fxEvent = nil
   local uiEvent = nil
@@ -47,6 +49,7 @@ function SeHost.create(rawEnv)
     _trackedPlayers = trackedPlayers,
     _trackedChars = trackedChars,
     _trackedIceUnits = trackedIceUnits,
+    _trackedSoulOrbs = trackedSoulOrbs,
   }
 
   function host.now()
@@ -213,12 +216,16 @@ function SeHost.create(rawEnv)
     end
   end
 
-  local function apply_ice_visual(unit, visual, hp, maxHp)
+  local function apply_unit_colors(unit, visual)
     if e.Color3 then
       unit.ModelColor1 = e.Color3.FromRGB(visual.color.r, visual.color.g, visual.color.b)
       unit.ModelColor2 = e.Color3.FromRGB(visual.accentColor.r, visual.accentColor.g, visual.accentColor.b)
     end
     unit.ModelAlpha = visual.alpha
+  end
+
+  local function apply_ice_visual(unit, visual, hp, maxHp)
+    apply_unit_colors(unit, visual)
     if unit.SetAttribute then
       unit:SetAttribute("B_IceKind", visual.kind)
       unit:SetAttribute("B_IceHp", hp)
@@ -263,10 +270,38 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.upsert_soul_orb(_id, _x, _y, _z)
+  function host.upsert_soul_orb(id, x, y, z)
+    if not World or not World.CreateUnit then
+      return
+    end
+    local visual = Protocol.soul_orb_visual_spec()
+    local unit = trackedSoulOrbs[id]
+    if not unit then
+      unit = World:CreateUnit("RenderUnit", {
+        Name = "SoulOrb_" .. tostring(id),
+        Position = e.Vector3.New(x, y, z),
+        Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
+        CastShadow = visual.glow,
+      })
+      trackedSoulOrbs[id] = unit
+    elseif unit.PivotTo and e.CFrame then
+      unit:PivotTo(e.CFrame.New(x, y, z))
+    end
+    if unit then
+      apply_unit_colors(unit, visual)
+      if unit.SetAttribute then
+        unit:SetAttribute("B_SoulOrb", true)
+        unit:SetAttribute("B_SoulOrbId", id)
+      end
+    end
   end
 
-  function host.remove_soul_orb(_id)
+  function host.remove_soul_orb(id)
+    local unit = trackedSoulOrbs[id]
+    trackedSoulOrbs[id] = nil
+    if unit and unit.Destroy then
+      unit:Destroy()
+    end
   end
 
   function host.broadcast_fx(events)

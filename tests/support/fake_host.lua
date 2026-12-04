@@ -256,6 +256,10 @@ function FakeHost.new(opts)
     return iceBlocks
   end
 
+  function host:get_soul_orbs()
+    return soulOrbs
+  end
+
   function host:get_fx_batches()
     return fxBatches
   end

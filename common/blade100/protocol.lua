@@ -152,6 +152,19 @@ function Protocol.ice_visual_spec(kind, hp, maxHp)
   }
 end
 
+---获取灵魂强化球的客户端渲染视觉规格
+function Protocol.soul_orb_visual_spec()
+  local cfg = Config.SOUL_ORB_VISUAL
+  return {
+    scale = cfg.scale,
+    color = { r = cfg.color.r, g = cfg.color.g, b = cfg.color.b },
+    accentColor = { r = cfg.accentColor.r, g = cfg.accentColor.g, b = cfg.accentColor.b },
+    glow = cfg.glow,
+    glowIntensity = cfg.glowIntensity,
+    alpha = cfg.alpha,
+  }
+end
+
 ---计算头顶持有道具挂件渲染规格（无持有道具时返回 nil）
 function Protocol.held_item_visual_spec(itemId, x, y, z)
   local cfg = itemId and itemId ~= "" and Config.HELD_ITEM_VISUALS[itemId]
@@ -204,6 +217,7 @@ function Protocol.build_hud_payload(playerState, now)
     shieldRemain = shieldRemain,
     stunRemain = stunRemain,
     slowRemain = slowRemain,
+    reforgeRemain = math.max(0.0, (playerState.reforgeEnd or 0.0) - tNow),
     isShielded = shieldRemain > 0.0,
     isStunned = stunRemain > 0.0,
     isSlowed = slowRemain > 0.0,

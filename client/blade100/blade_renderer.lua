@@ -43,6 +43,8 @@ function BladeRenderer.new(clientHost)
   self.active = {}
   self.icePool = {}
   self.activeIce = {}
+  self.soulOrbPool = {}
+  self.activeSoulOrbs = {}
   self.heldPool = {}
   self.activeHeld = {}
   self.fresnelModes = {}
@@ -140,31 +142,59 @@ function BladeRenderer:_render_players(now, lx, lz)
   end
 end
 
+function BladeRenderer:_render_pooled_items(lx, lz, inputs, activeMap, pool, createFn, updateFn, hideFn, specBuilder)
+  local nextMap = {}
+  for _, item in ipairs(inputs) do
+    if self:_in_view(lx, lz, item.x, item.z) then
+      local key = item.id
+      local unit = activeMap[key]
+      if unit then
+        activeMap[key] = nil
+      else
+        unit = acquire_unit(pool, createFn)
+      end
+      local spec = specBuilder(item)
+      spec.id = item.id
+      spec.x = item.x
+      spec.y = item.y
+      spec.z = item.z
+      updateFn(unit, spec)
+      nextMap[key] = unit
+    end
+  end
+  recycle_unused(activeMap, pool, hideFn)
+  return nextMap
+end
+
 function BladeRenderer:_render_ice_blocks(lx, lz)
   if not self.host.get_ice_render_inputs then
     return
   end
   local iceInputs = self.host.get_ice_render_inputs() or {}
-  local nextIce = {}
-
-  for _, ice in ipairs(iceInputs) do
-    if self:_in_view(lx, lz, ice.x, ice.z) then
-      local key = ice.id
-      local unit = acquire_active_unit(self.activeIce, key, self.icePool, self.host.create_ice_unit)
+  self.activeIce = self:_render_pooled_items(
+    lx, lz, iceInputs, self.activeIce, self.icePool,
+    self.host.create_ice_unit, self.host.update_ice_unit, self.host.hide_ice_unit,
+    function(ice)
       local visual = Protocol.ice_visual_spec(ice.kind, ice.hp, ice.maxHp)
-      visual.id = ice.id
-      visual.x = ice.x
-      visual.y = ice.y
-      visual.z = ice.z
       visual.hp = ice.hp
       visual.maxHp = ice.maxHp
-      self.host.update_ice_unit(unit, visual)
-      nextIce[key] = unit
+      return visual
     end
-  end
+  )
+end
 
-  recycle_unused(self.activeIce, self.icePool, self.host.hide_ice_unit)
-  self.activeIce = nextIce
+function BladeRenderer:_render_soul_orbs(lx, lz)
+  if not self.host.get_soul_orb_render_inputs then
+    return
+  end
+  local orbInputs = self.host.get_soul_orb_render_inputs() or {}
+  self.activeSoulOrbs = self:_render_pooled_items(
+    lx, lz, orbInputs, self.activeSoulOrbs, self.soulOrbPool,
+    self.host.create_soul_orb_unit, self.host.update_soul_orb_unit, self.host.hide_soul_orb_unit,
+    function()
+      return Protocol.soul_orb_visual_spec()
+    end
+  )
 end
 
 function BladeRenderer:on_frame()
@@ -172,6 +202,7 @@ function BladeRenderer:on_frame()
   local lx, _, lz = self.host.get_local_position()
   self:_render_players(now, lx, lz)
   self:_render_ice_blocks(lx, lz)
+  self:_render_soul_orbs(lx, lz)
 end
 
 return BladeRenderer

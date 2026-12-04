@@ -132,6 +132,14 @@ function Geometry.clamp_to_arena(x, z)
   return cx, cz
 end
 
+---将坐标钳制到竞技场安全区 [-185, 185]^2 内
+function Geometry.clamp_to_safe_zone(x, z)
+  local limit = Config.SAFE_HALF_EXTENT
+  local cx = math.max(-limit, math.min(limit, x))
+  local cz = math.max(-limit, math.min(limit, z))
+  return cx, cz
+end
+
 local function compute_hit_half_cone(distSq, dist, rIn, rOut, radius)
   local diffSq = distSq - radius * radius
   if dist > radius and diffSq >= rIn * rIn and diffSq <= rOut * rOut then
