@@ -1,2 +1,1 @@
-
-print("Hello, SE Server!")
+require("server.blade100.se_host").start()

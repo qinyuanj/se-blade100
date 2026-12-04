@@ -9,8 +9,8 @@ return {
     ["auto-insulate"] = true,
     output = "plainTerminal",
   },
-  default = { ROOT = { "tests/native", "tests/native/slow" } },
-  fast = { ROOT = { "tests/native" } },
-  mutate = { ROOT = { "tests/native" } },
-  full = { ROOT = { "tests/native", "tests/native/slow" } },
+  default = { ROOT = { "tests/native", "tests/native/slow", "tests/unit/blade100" } },
+  fast = { ROOT = { "tests/native", "tests/unit/blade100" } },
+  mutate = { ROOT = { "tests/native", "tests/unit/blade100" } },
+  full = { ROOT = { "tests/native", "tests/native/slow", "tests/unit/blade100" } },
 }
