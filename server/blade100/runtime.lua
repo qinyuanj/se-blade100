@@ -3,6 +3,7 @@ local Config = require("common.blade100.config")
 local Combat = require("common.blade100.combat")
 local Geometry = require("common.blade100.geometry")
 local Protocol = require("common.blade100.protocol")
+local Rng = require("common.blade100.rng")
 local Stats = require("common.blade100.stats")
 local Spawner = require("server.blade100.spawner")
 local LeaderboardStore = require("server.blade100.leaderboard_store")
@@ -1195,6 +1196,7 @@ local GM_ANY_STATE_ACTIONS = {
   clear_dummies = true,
   clear_spawned = true,
   spawn_dummy = true,
+  spawn_dummy_batch = true,
   dummy_action = true,
   spawn_ice = true,
   spawn_soul_orb = true,
@@ -1296,12 +1298,7 @@ function Runtime:_clear_gm_spawned()
   self.gmSpawnedOrbCount = 0
 end
 
-function Runtime:_gm_spawn_dummy(userId, preset, now)
-  if (self.dummyCount or 0) >= Config.GM_MAX_DUMMIES then
-    return { ok = false, reason = "dummy_limit_reached" }
-  end
-
-  local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
+function Runtime:_create_dummy(preset, sx, sy, sz, now)
   self.nextDummySeq = (self.nextDummySeq or 0) + 1
   local seq = self.nextDummySeq
   local dummyUid = Config.GM_DUMMY_PREFIX .. tostring(seq)
@@ -1366,7 +1363,176 @@ function Runtime:_gm_spawn_dummy(userId, preset, now)
   end
   self:_sync_player(dummy, now)
 
-  return { ok = true, dummyId = dummyUid }
+  return dummy
+end
+
+function Runtime:_gm_spawn_dummy(userId, preset, now)
+  if (self.dummyCount or 0) >= Config.GM_MAX_DUMMIES then
+    return { ok = false, reason = "dummy_limit_reached" }
+  end
+
+  local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
+  local dummy = self:_create_dummy(preset, sx, sy, sz, now)
+  return { ok = true, dummyId = dummy.userId }
+end
+
+---收集撒点禁区：等级 >= GM_BATCH_EXCLUDE_LEVEL 的存活单位刀阵覆盖圈
+local function collect_exclusion_zones(self)
+  local zones = {}
+  for uid, p in pairs(self.players) do
+    if p.state == Config.PLAYER_STATE.ALIVE and p.stats
+      and (p.stats.bladeLevel or 0) >= Config.GM_BATCH_EXCLUDE_LEVEL then
+      local px, _, pz = self.host.get_player_position(uid)
+      if px ~= nil then
+        zones[#zones + 1] = {
+          x = px,
+          z = pz,
+          r = (p.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD,
+        }
+      end
+    end
+  end
+  return zones
+end
+
+---收集存活单位坐标（用于撒点最小间距约束）
+local function collect_alive_positions(self)
+  local list = {}
+  for uid, p in pairs(self.players) do
+    if p.state == Config.PLAYER_STATE.ALIVE then
+      local px, _, pz = self.host.get_player_position(uid)
+      if px ~= nil then
+        list[#list + 1] = { x = px, z = pz }
+      end
+    end
+  end
+  return list
+end
+
+---按预设（含 mixed）构建本批假人预设序列，混合档用确定性洗牌打散
+local function build_batch_presets(preset, count, rng)
+  local out = {}
+  if preset ~= "mixed" then
+    for i = 1, count do
+      out[i] = preset
+    end
+    return out
+  end
+
+  local mix = Config.GM_BATCH_MIX
+  local nZero = math.floor(count * (mix.zero_blade or 0.0) + 0.5)
+  local nMaxed = math.floor(count * (mix.maxed or 0.0) + 0.5)
+  local nNormal = count - nZero - nMaxed
+  if nNormal < 0 then
+    nNormal = 0
+  end
+  for _ = 1, nNormal do
+    out[#out + 1] = "normal"
+  end
+  for _ = 1, nZero do
+    out[#out + 1] = "zero_blade"
+  end
+  for _ = 1, nMaxed do
+    out[#out + 1] = "maxed"
+  end
+  return Rng.shuffle(out, rng)
+end
+
+---构建覆盖安全区的正方形棋盘格（格中心 + 格边长）
+local function build_grid_cells(count)
+  local n = math.max(1, math.ceil(math.sqrt(count)))
+  local extent = Config.SAFE_HALF_EXTENT
+  local cellSize = (extent * 2.0) / n
+  local cells = {}
+  for ix = 0, n - 1 do
+    for iz = 0, n - 1 do
+      cells[#cells + 1] = {
+        x = -extent + cellSize * (ix + 0.5),
+        z = -extent + cellSize * (iz + 0.5),
+        size = cellSize,
+      }
+    end
+  end
+  return cells
+end
+
+local function is_far_enough(x, z, list, minDist)
+  local minSq = minDist * minDist
+  for _, pos in ipairs(list) do
+    if Geometry.xz_distance_sq(x, z, pos.x, pos.z) < minSq then
+      return false
+    end
+  end
+  return true
+end
+
+local function inside_exclusion_zone(x, z, zones, scale)
+  for _, zone in ipairs(zones) do
+    local r = zone.r * scale
+    if Geometry.xz_distance_sq(x, z, zone.x, zone.z) < r * r then
+      return true
+    end
+  end
+  return false
+end
+
+---批量撒点：先清空 GM 假人，再按棋盘格 + 软约束铺满 count 个假人（R-060）
+function Runtime:_gm_spawn_dummy_batch(userId, preset, count, now)
+  local requested = math.max(Config.GM_BATCH_MIN, math.min(Config.GM_BATCH_MAX, math.floor(count or 0)))
+  self:_clear_all_dummies(now)
+
+  local seed = (self.tick or 0) * 2654435761 + requested * 40503 + (now * 1000.0)
+  local rng = Rng.new(math.floor(seed))
+  local presets = build_batch_presets(preset, requested, rng)
+  local cells = build_grid_cells(requested)
+  Rng.shuffle(cells, rng)
+
+  local playerPositions = collect_alive_positions(self)
+  local exclusionZones = collect_exclusion_zones(self)
+  local placed = {}
+  local spacingTiers = Config.GM_BATCH_DUMMY_MIN_DIST_RELAX
+  local y = Config.SPAWN_DEFAULT_Y
+  local spawned = 0
+
+  -- 软约束逐级放宽：间距 6→4→2，最后才放弃撒点禁区；每个阶段整盘扫一遍
+  local phases = {
+    { dist = spacingTiers[1], zoneScale = 1.0 },
+    { dist = spacingTiers[2], zoneScale = 1.0 },
+    { dist = spacingTiers[3], zoneScale = 0.5 },
+    { dist = spacingTiers[3], zoneScale = 0.0 },
+  }
+  for phaseIdx, phase in ipairs(phases) do
+    if spawned >= requested then
+      break
+    end
+    for _, cell in ipairs(cells) do
+      if spawned >= requested then
+        break
+      end
+      local jitter = cell.size * Config.GM_BATCH_CELL_JITTER * (1.0 + (phaseIdx - 1) * 0.5)
+      local cx = cell.x + (rng.nextFloat() - 0.5) * jitter
+      local cz = cell.z + (rng.nextFloat() - 0.5) * jitter
+      cx, cz = Geometry.clamp_to_safe_zone(cx, cz)
+      local okPlayer = is_far_enough(cx, cz, playerPositions, Config.GM_BATCH_PLAYER_MIN_DIST)
+      local okDummy = is_far_enough(cx, cz, placed, phase.dist)
+      local okZone = not inside_exclusion_zone(cx, cz, exclusionZones, phase.zoneScale)
+      if okPlayer and okDummy and okZone then
+        local dummyPreset = presets[spawned + 1] or "normal"
+        local dummy = self:_create_dummy(dummyPreset, cx, y, cz, now)
+        spawned = spawned + 1
+        placed[#placed + 1] = { x = cx, z = cz }
+        if dummyPreset == "maxed" then
+          exclusionZones[#exclusionZones + 1] = {
+            x = cx,
+            z = cz,
+            r = (dummy.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD,
+          }
+        end
+      end
+    end
+  end
+
+  return { ok = true, spawned = spawned, requested = requested }
 end
 
 function Runtime:_gm_dummy_action(userId, op, now)
@@ -1612,6 +1778,8 @@ function Runtime:_execute_gm_action(player, cmd, now, fxEvents)
     return { ok = true }
   elseif action == "spawn_dummy" then
     return self:_gm_spawn_dummy(userId, cmd.preset, now)
+  elseif action == "spawn_dummy_batch" then
+    return self:_gm_spawn_dummy_batch(userId, cmd.preset, cmd.count, now)
   elseif action == "dummy_action" then
     return self:_gm_dummy_action(userId, cmd.op, now)
   elseif action == "clear_dummies" then
@@ -1698,12 +1866,17 @@ function Runtime:on_gm_command(userId, payload, isStudio)
     self.host.broadcast_fx(fxEvents)
   end
   if self.host.send_ui then
-    self.host.send_ui(userId, {
+    local ack = {
       kind = "gm_ack",
       ok = res.ok == true,
       action = cmd.action,
       reason = res.reason,
-    })
+    }
+    if res.spawned ~= nil then
+      ack.spawned = res.spawned
+      ack.requested = res.requested
+    end
+    self.host.send_ui(userId, ack)
   end
 
   return res

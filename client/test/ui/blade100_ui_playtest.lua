@@ -749,6 +749,18 @@ function M.run(mode)
             r:assertEqual("s6_cmd_dummy_action", sentGmCommands[#sentGmCommands].action, "spawn_dummy")
           end
 
+          -- 批量撒点：预设选择 + 档位 + 步进 + 生成
+          TF.safeClick(r, "btn_gmBatchPreset_mixed")
+          TF.safeClick(r, "btn_gmBatchCount_30")
+          TF.safeClick(r, "btn_gmBatchPlus")
+          TF.safeClick(r, "btn_gmBatchSpawn")
+          local lastBatchCmd = sentGmCommands[#sentGmCommands]
+          if lastBatchCmd then
+            r:assertEqual("s6_cmd_batch_action", lastBatchCmd.action, "spawn_dummy_batch")
+            r:assertEqual("s6_cmd_batch_preset", lastBatchCmd.preset, "mixed")
+            r:assertEqual("s6_cmd_batch_count", lastBatchCmd.count, 35)
+          end
+
           TF.safeClick(r, "btn_gmResetAll")
           if sentGmCommands[#sentGmCommands] then
             r:assertEqual("s6_cmd_reset_all", sentGmCommands[#sentGmCommands].action, "reset_sandbox")

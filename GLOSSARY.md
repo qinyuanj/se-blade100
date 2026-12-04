@@ -101,3 +101,13 @@ _Avoid_: 击杀榜、战力榜 / SlayerRank
 **复活榜（RespawnBoard）**:
 按累计复活次数排名的榜单，区分房间内实时榜与全服历史总榜。
 _Avoid_: 死亡榜、重生榜 / DeathRank
+
+### GM 沙盒靶场
+
+**批量撒点（BatchSpawn）**:
+在 Studio 靶场中按指定数量一次性把多个假人铺满竞技场的调试操作；重复执行会先清空上一批假人再重新铺。
+_Avoid_: 批量刷怪、一键铺怪 / MassSpawn
+
+**撒点禁区（SpawnExclusionZone）**:
+批量撒点时不落点的圆形区域，由场上最高等级刀阵的覆盖范围构成，避免新假人一出生就被最强刀阵扫碎。
+_Avoid_: 安全区、避让区 / NoSpawnZone

@@ -23,6 +23,7 @@ GmProtocol.ACTIONS = {
   SPAWN_SOUL_ORB = "spawn_soul_orb",
   CLEAR_SPAWNED = "clear_spawned",
   SPAWN_DUMMY = "spawn_dummy",
+  SPAWN_DUMMY_BATCH = "spawn_dummy_batch",
   DUMMY_ACTION = "dummy_action",
   CLEAR_DUMMIES = "clear_dummies",
   RESET_SANDBOX = "reset_sandbox",
@@ -113,6 +114,7 @@ local VALID_DUMMY_PRESETS = {
   zero_blade = true,
   normal = true,
   maxed = true,
+  mixed = true,
 }
 
 local VALID_DUMMY_OPS = {
@@ -146,6 +148,13 @@ local ACTION_SCHEMA = {
   spawn_soul_orb = {},
   clear_spawned = {},
   spawn_dummy = { argKey = "preset", enum = VALID_DUMMY_PRESETS },
+  spawn_dummy_batch = {
+    argKey = "preset",
+    enum = VALID_DUMMY_PRESETS,
+    intArgKey = "count",
+    intMin = Config.GM_BATCH_MIN,
+    intMax = Config.GM_BATCH_MAX,
+  },
   dummy_action = { argKey = "op", enum = VALID_DUMMY_OPS },
   clear_dummies = {},
   reset_sandbox = {},
@@ -168,13 +177,25 @@ function GmProtocol.validate_command(payload)
   end
 
   local allowedArgKey = schema.argKey
+  local intArgKey = schema.intArgKey
   for k, v in pairs(payload) do
-    if k ~= "action" and k ~= allowedArgKey then
+    if k ~= "action" and k ~= allowedArgKey and k ~= intArgKey then
       return false, "invalid_arg"
     end
-    local vt = type(v)
-    if vt ~= "string" then
-      return false, "invalid_arg"
+    if k == intArgKey then
+      if type(v) ~= "number" or v ~= math.floor(v) then
+        return false, "invalid_arg"
+      end
+      local intMin = schema.intMin or 1
+      local intMax = schema.intMax or intMin
+      if v < intMin or v > intMax then
+        return false, "invalid_arg"
+      end
+    else
+      local vt = type(v)
+      if vt ~= "string" then
+        return false, "invalid_arg"
+      end
     end
   end
 
@@ -185,6 +206,13 @@ function GmProtocol.validate_command(payload)
       return false, "invalid_arg"
     end
     out[allowedArgKey] = argVal
+  end
+  if intArgKey then
+    local intVal = payload[intArgKey]
+    if type(intVal) ~= "number" then
+      return false, "invalid_arg"
+    end
+    out[intArgKey] = intVal
   end
 
   return true, out
