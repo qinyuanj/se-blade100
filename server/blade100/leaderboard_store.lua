@@ -28,6 +28,8 @@ function LeaderboardStore.new(host)
   self.globalRespawnBoard = {}
   self.pendingQueue = {}
   self.backoffUntil = 0.0
+  self.flushTicks = 0
+  self:refresh_global_boards(host)
   return self
 end
 
@@ -313,8 +315,9 @@ local function build_batch_entries(currentEntries, startIdx, endIdx, reason)
   return batch
 end
 
-function LeaderboardStore:_dispatch_batch(batch, tNow, force)
-  local pcallOk, saveOk, secondRes = pcall(self.host.save_board_scores, batch)
+function LeaderboardStore:_dispatch_batch(batch, tNow, force, host)
+  local targetHost = host or self.host
+  local pcallOk, saveOk, secondRes = pcall(targetHost.save_board_scores, batch)
   if pcallOk and saveOk ~= false then
     return deduct_committed(self.pendingQueue, batch, nil), 0
   end
@@ -327,8 +330,9 @@ function LeaderboardStore:_dispatch_batch(batch, tNow, force)
   return 0, #batch
 end
 
-function LeaderboardStore:_flush_queue(reason, now, force)
-  if not self.host or not self.host.save_board_scores then
+function LeaderboardStore:_flush_queue(reason, now, force, host)
+  local targetHost = host or self.host
+  if not targetHost or not targetHost.save_board_scores then
     return { flushed = 0, failed = 0, skipped = true }
   end
   local tNow = now or 0.0
@@ -356,7 +360,7 @@ function LeaderboardStore:_flush_queue(reason, now, force)
     for startIdx = 1, #currentEntries, batchSize do
       local endIdx = math.min(#currentEntries, startIdx + batchSize - 1)
       local batch = build_batch_entries(currentEntries, startIdx, endIdx, reason)
-      local okCount, failCount = self:_dispatch_batch(batch, tNow, force)
+      local okCount, failCount = self:_dispatch_batch(batch, tNow, force, targetHost)
       totalFlushed = totalFlushed + okCount
       lastFailed = lastFailed + failCount
     end
@@ -373,38 +377,50 @@ function LeaderboardStore:_flush_queue(reason, now, force)
 end
 
 ---在玩家死亡结算或离房时刷出其脏数据（无脏数据且无待重试积压时不发起空写）
-function LeaderboardStore:flush_player(player, reason, now)
+function LeaderboardStore:flush_player(player, reason, now, host)
   local hasPlayerDirty = self:_harvest_player(player)
   if (not hasPlayerDirty) and (reason ~= "leave" or next(self.pendingQueue) == nil) then
     return { flushed = 0, failed = 0, skipped = true }
   end
-  return self:_flush_queue(reason, now, false)
+  return self:_flush_queue(reason, now, false, host)
 end
 
 ---60s 周期批量刷盘或 BindToClose 关服全量兜底刷盘（R-054）
-function LeaderboardStore:flush_dirty_batch(players, reason, now, force)
+function LeaderboardStore:flush_dirty_batch(players, reason, now, force, host)
   if players then
     for _, player in pairs(players) do
       self:_harvest_player(player)
     end
   end
-  local result = self:_flush_queue(reason, now, force == true)
-  if (reason == "periodic") and (not result.skipped) then
-    self:refresh_global_boards()
+  local targetHost = host or self.host
+  local result = self:_flush_queue(reason, now, force == true, targetHost)
+  if reason == "periodic" then
+    self:refresh_global_boards(targetHost)
   end
   return result
 end
 
+---推进 60s 周期刷盘计数：到点无论是否有待刷脏增量均刷新全服 Top10（R-054）
+function LeaderboardStore:step_flush(players, now, host)
+  self.flushTicks = (self.flushTicks or 0) + 1
+  if self.flushTicks < Config.BOARD_FLUSH_TICKS then
+    return false, nil
+  end
+  self.flushTicks = 0
+  return true, self:flush_dirty_batch(players, "periodic", now, false, host)
+end
+
 ---节流刷新全服 OrderedDataStore Top10 缓存
-function LeaderboardStore:refresh_global_boards()
-  if not self.host or not self.host.load_board_top then
+function LeaderboardStore:refresh_global_boards(host)
+  local targetHost = host or self.host
+  if not targetHost or not targetHost.load_board_top then
     return
   end
-  local okKill, killTop = pcall(self.host.load_board_top, "kill", Config.LEADERBOARD_TOP_LIMIT)
+  local okKill, killTop = pcall(targetHost.load_board_top, "kill", Config.LEADERBOARD_TOP_LIMIT)
   if okKill and type(killTop) == "table" then
     self.globalKillBoard = killTop
   end
-  local okResp, respTop = pcall(self.host.load_board_top, "respawn", Config.LEADERBOARD_TOP_LIMIT)
+  local okResp, respTop = pcall(targetHost.load_board_top, "respawn", Config.LEADERBOARD_TOP_LIMIT)
   if okResp and type(respTop) == "table" then
     self.globalRespawnBoard = respTop
   end

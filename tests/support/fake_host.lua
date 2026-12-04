@@ -23,6 +23,7 @@ function FakeHost.new(opts)
   local permStorage = opts.perm_storage or {}
   local permLoadCalls = {}
   local permSaveCalls = {}
+  local loadPermHandler = opts.load_perm_handler
   local savePermHandler = opts.save_perm_handler
   local promptGoodsCalls = {}
   local boardWrites = {}
@@ -34,6 +35,7 @@ function FakeHost.new(opts)
   local staticRaycast = opts.raycast_static
   local customSaveBoardScores = opts.save_board_scores
   local boardTops = opts.board_tops or { kill = {}, respawn = {} }
+  local boardTopReads = 0
 
   local host = {}
 
@@ -201,7 +203,10 @@ function FakeHost.new(opts)
 
   function host.load_perm(userId)
     permLoadCalls[#permLoadCalls + 1] = userId
-    return permStorage[userId]
+    if loadPermHandler then
+      return loadPermHandler(userId)
+    end
+    return permStorage[userId], true
   end
 
   function host.save_perm(userId, data)
@@ -225,6 +230,7 @@ function FakeHost.new(opts)
   end
 
   function host.load_board_top(boardKind, limit)
+    boardTopReads = boardTopReads + 1
     local src = boardTops[boardKind] or {}
     local maxRows = math.min(#src, limit or 10)
     local out = {}
@@ -335,8 +341,20 @@ function FakeHost.new(opts)
     return boardWrites
   end
 
+  function host:set_board_tops(tops)
+    boardTops = tops or { kill = {}, respawn = {} }
+  end
+
+  function host:get_board_top_reads()
+    return boardTopReads
+  end
+
   function host:set_save_board_scores(fn)
     customSaveBoardScores = fn
+  end
+
+  function host:set_load_perm_handler(fn)
+    loadPermHandler = fn
   end
 
   function host:set_save_perm_handler(fn)

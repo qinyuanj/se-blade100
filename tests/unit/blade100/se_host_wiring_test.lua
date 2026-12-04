@@ -120,12 +120,18 @@ local function make_mock_se_env()
       return nil
     end,
   }
+  local goodsPurchaseCompleted = make_signal()
+  local commodityService = {
+    GoodsPurchaseCompleted = goodsPurchaseCompleted,
+    ShowGoodsPurchasePanel = function() end,
+  }
 
   local services = {
     World = world,
     Players = playersService,
     RunService = runService,
     PhysicsService = physicsService,
+    CommodityService = commodityService,
   }
 
   env.game = {
@@ -222,6 +228,17 @@ local function make_mock_se_env()
     get_remote_event = function(name)
       return remoteEvents[name]
     end,
+    fire_goods_purchase = function(...)
+      goodsPurchaseCompleted:Fire(...)
+    end,
+    register_external_player = function(uid, playerObj, charObj)
+      playerById[uid] = playerObj
+      playerAdded:Fire(playerObj)
+      if charObj then
+        playerObj.Character = charObj
+        playerObj.CharacterAdded:Fire(charObj)
+      end
+    end,
   }
 end
 
@@ -302,5 +319,96 @@ describe("se_host SE 引擎适配连线", function()
     local fxEv = driver.get_remote_event("Blade100_FX")
     assert.are.equal(1, #fxEv.sentAll)
     assert.are.equal("ice_break", fxEv.sentAll[1].events[1].type)
+  end)
+
+  it("GoodsPurchaseCompleted 兼容 userdata、metatable 代理与直接 uid，并支持透传 txId 幂等拦截", function()
+    local Config = require("common.blade100.config")
+    local env, driver = make_mock_se_env()
+    local started = SeHost.start(env)
+
+    -- 1) 真实 userdata 代理（模拟 SE 引擎 Player 为 userdata）
+    local tmpFile = assert(io.tmpfile())
+    assert.are.equal("userdata", type(tmpFile))
+    local mt = debug.getmetatable(tmpFile)
+    local origIndex = mt.__index
+    local origNewIndex = mt.__newindex
+
+    local charUd = {
+      pos = { x = 0, y = 2, z = 0 },
+      yaw = 0,
+      Visible = true,
+      Controller = { Health = 0, MaxHealth = 0, WalkSpeed = 0, SetStateEnabled = function() end },
+      GetPosition = function(self) return self.pos end,
+      GetYaw = function(self) return self.yaw end,
+      SetPosition = function(self, v) self.pos = v end,
+      SetAttribute = function() end,
+      EnableFresnelEffect = function() end,
+      Destroy = function() end,
+    }
+    local udFields = {
+      UserId = "u_ud",
+      Character = nil,
+      CharacterAdded = make_signal(),
+      LoseClient = make_signal(),
+      GetName = function() return "UdPlayer" end,
+    }
+
+    local okTest, testErr = pcall(function()
+      mt.__index = function(self, key)
+        local v = udFields[key]
+        if v ~= nil then
+          return v
+        end
+        if type(origIndex) == "table" then
+          return origIndex[key]
+        elseif type(origIndex) == "function" then
+          return origIndex(self, key)
+        end
+        return nil
+      end
+      mt.__newindex = function(_, key, val)
+        udFields[key] = val
+      end
+
+      driver.register_external_player("u_ud", tmpFile, charUd)
+      local rUd = started.runtime:get_player("u_ud")
+      assert.is_not_nil(rUd)
+
+      -- 引擎 3 参数签名传入 userdata Player：不得误判为 missing_player，且可合法连买 2 档
+      driver.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 1, tmpFile)
+      assert.are.equal(1, rUd.permStats.lv)
+      driver.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 1, tmpFile)
+      assert.are.equal(2, rUd.permStats.lv)
+
+      -- 2) metatable 代理表 + 第 4 参数 txId 透传去重
+      local _, _ = driver.add_player("u_mt", "MtPlayer")
+      local mtProxy = setmetatable({}, {
+        __index = { UserId = "u_mt" },
+      })
+      driver.fire_goods_purchase(Config.GOODS_ID.PERM_HP, 1, mtProxy, "tx_se_001")
+      driver.fire_goods_purchase(Config.GOODS_ID.PERM_HP, 1, mtProxy, "tx_se_001")
+      assert.are.equal(1, started.runtime:get_player("u_mt").permStats.hp)
+
+      -- 3) 直接传数字 uid 与字符串 uid 兼容、支持商品对象附带 txId 去重；坏对象不崩溃
+      driver.add_player(10086, "NumPlayer")
+      driver.add_player("u_str", "StrPlayer")
+      driver.fire_goods_purchase(Config.GOODS_ID.PERM_CNT, 1, 10086, { txId = "tx_num_1" })
+      driver.fire_goods_purchase({ goodsId = Config.GOODS_ID.PERM_CNT, txId = "tx_num_1" }, 1, 10086)
+      assert.are.equal(1, started.runtime:get_player(10086).permStats.cnt)
+
+      driver.fire_goods_purchase({ goodsId = Config.GOODS_ID.PERM_CNT, txId = "tx_str_obj_1" }, 1, "u_str")
+      driver.fire_goods_purchase({ goodsId = Config.GOODS_ID.PERM_CNT, txId = "tx_str_obj_1" }, 1, "u_str")
+      assert.are.equal(1, started.runtime:get_player("u_str").permStats.cnt)
+
+      local badProxy = setmetatable({}, {
+        __index = function() error("broken proxy") end,
+      })
+      driver.fire_goods_purchase(Config.GOODS_ID.PERM_CNT, 1, badProxy)
+    end)
+
+    mt.__index = origIndex
+    mt.__newindex = origNewIndex
+    tmpFile:close()
+    assert.is_true(okTest, tostring(testErr))
   end)
 end)

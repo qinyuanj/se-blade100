@@ -180,7 +180,7 @@ function HudController:on_state_message(payload)
     local remain = math.max(0.0, payload.respawnRemain or 0.0)
     local isDead = payload.state == Config.PLAYER_STATE.DEAD
     local permStats = Stats.copy_stats(payload.permStats, Config.MAX_PERM_STEPS)
-    local charms = Stats.clamp(payload.permRespawnItemCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+    local charms = Stats.clamp(payload.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
     local shopItems = payload.shopItems or Protocol.build_shop_items(permStats, charms, isDead)
 
     self.respawnState = {
@@ -192,7 +192,7 @@ function HudController:on_state_message(payload)
       respawnTotal = payload.respawnTotal or 0.0,
       displaySeconds = payload.displaySeconds or math.ceil(remain - 1e-9),
       respawnCount = payload.respawnCount or 0,
-      permRespawnItemCount = charms,
+      permRespawnCharmCount = charms,
       permStats = permStats,
       permCaps = payload.permCaps or Protocol.build_perm_caps(permStats, charms),
       shopItems = shopItems,
@@ -356,7 +356,7 @@ function HudController:get_shop_items()
   end
   local s = self.hudStats or {}
   local isDead = s.state == Config.PLAYER_STATE.DEAD
-  return Protocol.build_shop_items(s.permStats, s.permRespawnItemCount, isDead)
+  return Protocol.build_shop_items(s.permStats, s.permRespawnCharmCount, isDead)
 end
 
 ---查找指定商品条目当前状态

@@ -124,10 +124,10 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     -- 第 1 个减复活道具：8.0s -> 3.0s
     local r1 = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_1")
     assert.is_true(r1.ok)
-    assert.are.equal(1, buyer.permRespawnItemCount)
+    assert.are.equal(1, buyer.permRespawnCharmCount)
     assert.is_near(3.0, buyer.respawnRemain, 1e-6)
 
-    -- 校验最后一条 respawn_state 已即时同步至 3.0s / permRespawnItemCount=1
+    -- 校验最后一条 respawn_state 已即时同步至 3.0s / permRespawnCharmCount=1
     local msgs = host:get_ui_messages()
     local lastRespawnMsg = nil
     for i = #msgs, 1, -1 do
@@ -138,12 +138,12 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     end
     assert.is_not_nil(lastRespawnMsg)
     assert.is_near(3.0, lastRespawnMsg.respawnRemain, 1e-6)
-    assert.are.equal(1, lastRespawnMsg.permRespawnItemCount)
+    assert.are.equal(1, lastRespawnMsg.permRespawnCharmCount)
 
     -- 第 2 个减复活道具：3.0s - 5.0s -> 最低钳制至 0.5s，不立即自动复活
     local r2 = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_2")
     assert.is_true(r2.ok)
-    assert.are.equal(2, buyer.permRespawnItemCount)
+    assert.are.equal(2, buyer.permRespawnCharmCount)
     assert.are.equal(Config.PLAYER_STATE.DEAD, buyer.state)
     assert.is_near(0.5, buyer.respawnRemain, 1e-6)
 
@@ -155,7 +155,7 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
 
     local r3 = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_3")
     assert.is_true(r3.ok)
-    assert.are.equal(3, buyer.permRespawnItemCount)
+    assert.are.equal(3, buyer.permRespawnCharmCount)
     assert.is_near(0.2, buyer.respawnRemain, 1e-6)
 
     -- 再推进 6 帧（0.2s）触发自动复活
@@ -166,13 +166,13 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     for i = 4, Config.MAX_RESPAWN_CHARMS do
       local okRes = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_" .. tostring(i))
       assert.is_true(okRes.ok)
-      assert.are.equal(i, buyer.permRespawnItemCount)
+      assert.are.equal(i, buyer.permRespawnCharmCount)
     end
 
     local overCap = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_13")
     assert.is_false(overCap.ok)
     assert.are.equal("respawn_charm_capped", overCap.reason)
-    assert.are.equal(Config.MAX_RESPAWN_CHARMS, buyer.permRespawnItemCount)
+    assert.are.equal(Config.MAX_RESPAWN_CHARMS, buyer.permRespawnCharmCount)
   end)
 end)
 
@@ -184,7 +184,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
       perm_storage = {
         hero = {
           permStats = { lv = 1, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
-          permRespawnItemCount = 0,
+          permRespawnCharmCount = 0,
         },
       },
     })
@@ -469,6 +469,76 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, late.runStats)
     assert.are.equal("", late.heldItem)
   end)
+
+  it("同一次死亡周期内重复发送 PauseRespawnTimer 不得延长既有 pauseEnd，且超时或取消耗尽预算后不可无限重锁 (R-052)", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 709 })
+    local rt = Runtime.new(host)
+
+    rt:on_player_join("killer", "K")
+    rt:on_player_join("hero", "Hero")
+    local killer = rt:get_player("killer")
+    local hero = rt:get_player("hero")
+    for _ = 1, 9 do
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    end
+
+    kill_by_pvp(host, rt, "killer", "hero")
+    host:set_player_position("killer", -160.0, 2.0, 160.0)
+    -- 推进 7.0s，剩余倒计时 1.0s
+    host:tick_frames(rt, 210, 1 / 30)
+    assert.is_near(1.0, hero.respawnRemain, 1e-6)
+
+    -- 1. 首次发 PauseRespawnTimer -> 锁定 15.0s
+    local firstPause = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.KEEP_RESPAWN })
+    assert.is_true(firstPause.ok)
+    local initialPauseEnd = hero.respawnPauseEnd
+    assert.is_near(host.now() + 15.0, initialPauseEnd, 1e-6)
+
+    -- 2. 暂停 10.0s 后仍在暂停中重复发送 PauseRespawnTimer：不得重置或延长 respawnPauseEnd
+    host:tick_frames(rt, 300, 1 / 30)
+    assert.is_true(hero.respawnPaused)
+    local repeatWhilePaused = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.COIN_RESPAWN, duration = 15.0 })
+    assert.is_false(repeatWhilePaused.ok)
+    assert.are.equal("already_paused", repeatWhilePaused.reason)
+    assert.is_true(hero.respawnPaused)
+    assert.is_near(initialPauseEnd, hero.respawnPauseEnd, 1e-6)
+
+    -- 3. 再推进 5.0s（150 帧），严格在原始 15.0s 节点解锁而非被续期到第 25s
+    host:tick_frames(rt, 150, 1 / 30)
+    assert.is_false(hero.respawnPaused)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+
+    -- 4. 同一次死亡已超时解锁后再次发送 PauseRespawnTimer，必须拒收且不可重新暂停
+    local afterTimeout = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.KEEP_RESPAWN })
+    assert.is_false(afterTimeout.ok)
+    assert.are.equal("pause_lock_exhausted", afterTimeout.reason)
+    assert.is_false(hero.respawnPaused)
+
+    -- 自动复活完成本轮，再死一次（第 2 次死亡）：恢复完整 15s 预算，测试取消后重发不得超 15s 总上限
+    host:tick_frames(rt, 30, 1 / 30)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
+    kill_by_pvp(host, rt, "killer", "hero")
+    host:set_player_position("killer", -160.0, 2.0, 160.0)
+    host:tick_frames(rt, 270, 1 / 30) -- 第 2 次死亡需 10s，推进 9.0s 剩 1.0s
+
+    local p2First = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.KEEP_RESPAWN })
+    assert.is_true(p2First.ok)
+    host:tick_frames(rt, 420, 1 / 30) -- 消耗 14.0s 后取消
+    assert.is_true(rt:on_intent("hero", { kind = "CancelRespawnPause" }).ok)
+    assert.is_false(hero.respawnPaused)
+
+    -- 立刻重发 PauseRespawnTimer：仅剩 <= 1.0s 预算，绝不能再拿 15.0s
+    local p2Second = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.COIN_RESPAWN, duration = 15.0 })
+    assert.is_true(p2Second.ok)
+    assert.is_true(p2Second.pauseRemain <= 1.0 + 1e-5)
+
+    -- 推进 1.0s 后自动解锁耗尽，后续请求再次拒收
+    host:tick_frames(rt, 30, 1 / 30)
+    assert.is_false(hero.respawnPaused)
+    local p2Exhausted = rt:on_intent("hero", { kind = "PauseRespawnTimer" })
+    assert.is_false(p2Exhausted.ok)
+    assert.are.equal("pause_lock_exhausted", p2Exhausted.reason)
+  end)
 end)
 
 describe("blade100 permanent stats persistence, dirty tracking & BindToClose flush (R-053)", function()
@@ -505,7 +575,7 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     assert.are.equal(1, pB2.permStats.lv)
     assert.are.equal(2, pB2.permStats.lv + 1) -- 等效 Lv2
     assert.are.equal(2, pB2.stats.bladeLevel)
-    assert.are.equal(2, pB2.permRespawnItemCount)
+    assert.are.equal(2, pB2.permRespawnCharmCount)
     assert.is_false(pB2.permDirty)
 
     -- 3. 玩家 C 在线购买、玩家 D 离房存盘短暂失败保留脏标 -> 关服 BindToClose 全量刷盘成功恢复
@@ -538,6 +608,112 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     host:trigger_close()
     assert.are.equal(afterCloseWrites, #host:get_perm_save_calls())
   end)
+
+  it("load_perm 读档异常返回 loadOk=false 时标记 permLoadFailed，禁止覆盖旧档并阻断永久商品写入 (R-053)", function()
+    local existingRecord = {
+      version = 1,
+      permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+      permRespawnCharmCount = 3,
+    }
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 708,
+      perm_storage = {
+        uFail = existingRecord,
+      },
+      load_perm_handler = function(uid)
+        if uid == "uFail" then
+          return nil, false, "datastore_timeout"
+        end
+        return nil, true
+      end,
+    })
+    local rt = Runtime.new(host)
+    host.bind_to_close(function()
+      rt:on_close()
+    end)
+
+    rt:on_player_join("uFail", "FailUser")
+    rt:on_player_join("uNew", "NewUser")
+
+    local pFail = rt:get_player("uFail")
+    local pNew = rt:get_player("uNew")
+    assert.is_true(pFail.permLoadFailed)
+    assert.is_false(pNew.permLoadFailed)
+
+    -- 读档失败玩家禁止购买永久属性与减复活道具，避免以空表覆写旧档
+    local buyHp = rt:on_purchase_completed("uFail", Config.GOODS_ID.PERM_HP, 1, "tx_fail_hp")
+    assert.is_false(buyHp.ok)
+    assert.are.equal("perm_load_failed", buyHp.reason)
+    assert.are.equal(0, pFail.permStats.hp)
+    assert.is_false(pFail.permDirty)
+
+    local buyCharm = rt:on_purchase_completed("uFail", Config.GOODS_ID.RESPAWN_CHARM, 1, "tx_fail_charm")
+    assert.is_false(buyCharm.ok)
+    assert.are.equal("perm_load_failed", buyCharm.reason)
+
+    -- 即使手动调用 flush_player、离房或 BindToClose 关服，也不得触发 save_perm 覆盖旧档
+    local flushOk, flushCount, flushErr = rt.economy:flush_player(pFail, host)
+    assert.is_false(flushOk)
+    assert.are.equal(0, flushCount)
+    assert.are.equal("perm_load_failed", flushErr)
+
+    rt:on_player_leave("uFail")
+    assert.are.equal(0, #host:get_perm_save_calls())
+
+    -- 新号空档（loadOk=true, data=nil）正常购买并能在关服时落盘；uFail 旧档依然完好
+    assert.is_true(rt:on_purchase_completed("uNew", Config.GOODS_ID.PERM_LV, 1, "tx_new_lv").ok)
+    host:trigger_close()
+    assert.are.equal(1, #host:get_perm_save_calls())
+    assert.are.equal("uNew", host:get_perm_save_calls()[1].userId)
+
+    -- 恢复读档正常后 uFail 重进，完整读回原有旧档 lv=2, cnt=1
+    host:set_load_perm_handler(nil)
+    local rt2 = Runtime.new(host)
+    rt2:on_player_join("uFail", "FailUser")
+    local pRecovered = rt2:get_player("uFail")
+    assert.is_false(pRecovered.permLoadFailed)
+    assert.are.equal(2, pRecovered.permStats.lv)
+    assert.are.equal(1, pRecovered.permStats.cnt)
+    assert.are.equal(3, pRecovered.permRespawnCharmCount)
+  end)
+
+  it("load_perm 向后兼容读取旧存档 permRespawnItemCount / respawnCharms，写盘统一产出 permRespawnCharmCount", function()
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 710,
+      perm_storage = {
+        uLegacy1 = {
+          version = 1,
+          permStats = { lv = 1, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+          permRespawnItemCount = 4,
+        },
+        uLegacy2 = {
+          version = 1,
+          permStats = { lv = 0, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+          respawnCharms = 2,
+        },
+      },
+    })
+    local rt = Runtime.new(host)
+    rt:on_player_join("uLegacy1", "L1")
+    rt:on_player_join("uLegacy2", "L2")
+
+    local p1 = rt:get_player("uLegacy1")
+    local p2 = rt:get_player("uLegacy2")
+    assert.are.equal(4, p1.permRespawnCharmCount)
+    assert.are.equal(2, p2.permRespawnCharmCount)
+
+    -- 购买 1 个减复活道具后离房存盘：新存档统一使用 permRespawnCharmCount 且不写回旧字段
+    assert.is_true(rt:on_purchase_completed("uLegacy1", Config.GOODS_ID.RESPAWN_CHARM, 1, "tx_mig_1").ok)
+    assert.are.equal(5, p1.permRespawnCharmCount)
+    rt:on_player_leave("uLegacy1")
+
+    local saved = host.load_perm("uLegacy1")
+    assert.are.equal(5, saved.permRespawnCharmCount)
+    assert.is_nil(saved.permRespawnItemCount)
+    assert.is_nil(saved.respawnCharms)
+  end)
 end)
 
 describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wiring", function()
@@ -551,7 +727,7 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
       perm_storage = {
         hero = {
           permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
-          permRespawnItemCount = 12,
+          permRespawnCharmCount = 12,
         },
       },
     })
@@ -648,7 +824,7 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
       u1 = {
         version = 1,
         permStats = { lv = 1, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
-        permRespawnItemCount = 1,
+        permRespawnCharmCount = 1,
       },
     }
     local storeSets = {}
@@ -746,7 +922,7 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     local p2 = add_se_player("u2")
     local r1 = started.runtime:get_player("u1")
     assert.are.equal(2, r1.stats.bladeLevel) -- 入房从 Blade100_Perm_v1 读取 lv=1 -> Lv2
-    assert.are.equal(1, r1.permRespawnItemCount)
+    assert.are.equal(1, r1.permRespawnCharmCount)
 
     -- 触发 SE GoodsPurchaseCompleted(goodsId, goodsNum, player) 真实参数顺序
     goodsPurchaseCompleted:Fire(Config.GOODS_ID.PERM_HP, 1, p1)
@@ -768,5 +944,32 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     assert.are.equal(2, #storeSets)
     assert.are.equal("u2", storeSets[2].key)
     assert.are.equal(2, permTable.u2.permStats.spd)
+
+    -- 模拟读档抛错的 uErr 进房：标记 permLoadFailed=true，购买被阻断且 LoseClient/BindToClose 不覆写旧档
+    local origGetAsync = permDataStore.GetAsync
+    permTable.uErr = {
+      version = 1,
+      permStats = { lv = 2, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+      permRespawnCharmCount = 2,
+    }
+    permDataStore.GetAsync = function(ds, key)
+      if key == "uErr" then
+        error("DataStore GetAsync timeout")
+      end
+      return origGetAsync(ds, key)
+    end
+    local pErr = add_se_player("uErr")
+    local rErr = started.runtime:get_player("uErr")
+    assert.is_true(rErr.permLoadFailed)
+    goodsPurchaseCompleted:Fire(Config.GOODS_ID.PERM_LEN, 1, pErr)
+    assert.are.equal(0, rErr.permStats.len)
+    local setsBeforeErrLeave = #storeSets
+    pErr.LoseClient:Fire()
+    for _, fn in ipairs(closeCallbacks) do
+      fn()
+    end
+    assert.are.equal(setsBeforeErrLeave, #storeSets)
+    assert.are.equal(2, permTable.uErr.permStats.lv)
+    assert.are.equal(2, permTable.uErr.permRespawnCharmCount)
   end)
 end)

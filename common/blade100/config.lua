@@ -294,6 +294,9 @@ Config.BLADE_HEIGHT_OFFSET = 1.0
 Config.BLADE_BASE_RENDER_LENGTH = 1.0
 Config.BLADE_RENDER_THICKNESS = 0.25
 Config.BLADE_RENDER_HEIGHT = 0.12
+-- 可选编辑器资产 ID 占位：未绑定具体资产时保持 false；在编辑器导入对应资源后替换为 official:// 或 custom:// URI
+Config.BLADE_RENDER_MESH_ID = false
+Config.ICE_RARE_EFFECT_ID = false
 
 Config.BLADE_TIERS = {
   { minLevel = 8, tier = 4, r = 255, g = 80, b = 80, thicknessScale = 1.50, glowIntensity = 35 },

@@ -62,6 +62,23 @@ local FRESNEL_MODE_MAP = {
   slow = Config.FRESNEL_SLOW,
 }
 
+---按统一优先级裁决角色菲涅尔光效模式（无敌罩 > 榜首 > 眩晕 > 减速 > none）
+function Protocol.resolve_fresnel_mode(isLeader, isShielded, isStunned, isSlowed)
+  if isShielded then
+    return "shield"
+  end
+  if isLeader then
+    return "leader"
+  end
+  if isStunned then
+    return "stun"
+  end
+  if isSlowed then
+    return "slow"
+  end
+  return "none"
+end
+
 ---根据菲涅尔模式获取统一的颜色与强度配置
 function Protocol.fresnel_spec(mode)
   local cfg = FRESNEL_MODE_MAP[mode] or Config.FRESNEL_NONE
@@ -185,10 +202,10 @@ function Protocol.held_item_visual_spec(itemId, x, y, z)
 end
 
 ---构建永久属性与减复活道具满档状态表（R-004, R-050）
-function Protocol.build_perm_caps(permStats, permRespawnItemCount)
+function Protocol.build_perm_caps(permStats, permRespawnCharmCount)
   local perm = Stats.copy_stats(permStats, Config.MAX_PERM_STEPS)
   local caps = {
-    respawnCharm = Stats.is_respawn_charm_capped(permRespawnItemCount),
+    respawnCharm = Stats.is_respawn_charm_capped(permRespawnCharmCount),
   }
   for _, k in ipairs(Stats.PERM_KEYS) do
     caps[k] = Stats.is_perm_stat_capped(perm, k)
@@ -197,9 +214,9 @@ function Protocol.build_perm_caps(permStats, permRespawnItemCount)
 end
 
 ---构建死亡等待商城条目的可点击与置灰状态（R-004, R-050 ~ R-052）
-function Protocol.build_shop_items(permStats, permRespawnItemCount, isDead)
+function Protocol.build_shop_items(permStats, permRespawnCharmCount, isDead)
   local perm = Stats.copy_stats(permStats, Config.MAX_PERM_STEPS)
-  local charms = Stats.clamp(permRespawnItemCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+  local charms = Stats.clamp(permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
   local items = {}
 
   for _, entry in ipairs(Config.SHOP_CATALOG) do
@@ -275,9 +292,9 @@ function Protocol.build_hud_payload(playerState, now)
     isLeader = playerState.isLeader == true,
     respawnCount = playerState.respawnCount or 0,
     respawnRemain = math.max(0.0, playerState.respawnRemain or 0.0),
-    permRespawnItemCount = playerState.permRespawnItemCount or 0,
+    permRespawnCharmCount = playerState.permRespawnCharmCount or 0,
     permStats = Stats.copy_stats(perm, Config.MAX_PERM_STEPS),
-    permCaps = Protocol.build_perm_caps(perm, playerState.permRespawnItemCount or 0),
+    permCaps = Protocol.build_perm_caps(perm, playerState.permRespawnCharmCount or 0),
     caps = {
       bladeLevel = s.bladeLevel >= Config.MAX_LEVEL,
       bladeCount = s.bladeCount >= Config.MAX_BLADE_COUNT,
@@ -304,7 +321,7 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   local pauseRemain = isPaused and math.max(0.0, (playerState.respawnPauseEnd or 0.0) - tNow) or 0.0
   local displaySeconds = (remain > 1e-9) and math.ceil(remain - 1e-9) or 0
   local perm = Stats.copy_stats(playerState.permStats, Config.MAX_PERM_STEPS)
-  local charms = Stats.clamp(playerState.permRespawnItemCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+  local charms = Stats.clamp(playerState.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
 
   return {
     kind = "respawn_state",
@@ -315,7 +332,7 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     respawnTotal = playerState.respawnTotal or 0.0,
     displaySeconds = displaySeconds,
     respawnCount = playerState.respawnCount or 0,
-    permRespawnItemCount = charms,
+    permRespawnCharmCount = charms,
     permStats = perm,
     permCaps = Protocol.build_perm_caps(perm, charms),
     shopItems = Protocol.build_shop_items(perm, charms, isDead),
