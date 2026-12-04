@@ -3,6 +3,7 @@
 *.log
 /EggyEditorAPI.lua
 /evidence/
+/.eggy-workspace
 
 # ===== 本地策划资料 =====
 /docs/design/

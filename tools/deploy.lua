@@ -39,11 +39,11 @@ function M.usage()
   return table.concat({
     "用法: lua tools/cli.lua deploy [--clean] [--apply] [--allow-delete]",
     "",
-    "把仓库 client/common/server 三端根下的一级条目镜像到 EGGY_WORKSPACE。",
+    "把仓库 client/common/server 三端根下的一级条目镜像到编辑器宿主目录。",
     "默认只显示新增、修改、删除与未变计划，不写宿主，也不连接编辑器。",
     "--apply 执行镜像与编辑器收尾；计划含删除时必须同时给 --allow-delete，否则预检失败且零写入。",
     "编辑器地图中本地已删除的三端文件也受 --allow-delete 保护。",
-    "EGGY_WORKSPACE 必须显式设置为当前地图 LuaSource 工程的绝对路径，没有默认宿主。",
+    "宿主路径按 EGGY_WORKSPACE 环境变量 > 仓库根 .eggy-workspace 解析，必须为绝对路径，没有隐式默认宿主。",
     "editor-cli 缺失、宿主未绑定或地图未打开时跳过编辑器收尾，并输出 editor_verified=false reason=<原因>。",
     "",
     "选项：",

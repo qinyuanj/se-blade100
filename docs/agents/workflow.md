@@ -30,13 +30,15 @@ lua tools/cli.lua <子命令> --help
 
 ## 编辑器宿主
 
-`deploy` 与 `sync` 都没有默认宿主。必须显式设置当前地图的 `LuaSource_<地图名>` 绝对路径：
+`deploy` 与 `sync` 共用编辑器宿主定位，仓库不提供隐式默认宿主。按以下优先级解析当前地图的 `LuaSource_<地图名>` 绝对路径：
 
-```powershell
-$env:EGGY_WORKSPACE = "D:/path/to/LuaSource_<地图名>"
-```
+1. 环境变量 `EGGY_WORKSPACE`（非空时优先）：
+   ```powershell
+   $env:EGGY_WORKSPACE = "D:/path/to/LuaSource_<地图名>"
+   ```
+2. 仓库根本地配置文件 `.eggy-workspace`（已被 `.gitignore` 忽略，不提交进仓库）：单行写入绝对路径，支持正/反斜杠，自动忽略空行、首尾空白与 `#` 注释行。
 
-未设置、空串或相对路径都是用法错误。仓库根与宿主目录分开管理；宿主 `eggy.json` 含本机绑定信息，不复制进仓库，仓库根的 `eggy.json` 只保留地图模式配置。
+两者都未设置、为空或填写了相对路径都是用法错误（退出码 2）。仓库根与宿主目录分开管理；宿主 `eggy.json` 含本机绑定信息，不复制进仓库，仓库根的 `eggy.json` 只保留地图模式配置。
 
 ## deploy：仓库到宿主
 
