@@ -1,8 +1,11 @@
--- 客户端装配与 SE 引擎渲染入口
+-- 客户端装配与 SE 引擎渲染入口（支持模块化运行时视图与既有测试桩兼容双模式）
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
 local BladeRenderer = require("client.blade100.blade_renderer")
 local HudController = require("client.blade100.hud_controller")
+local UiHudView = require("client.blade100.ui_hud_view")
+local UiRespawnShopView = require("client.blade100.ui_respawn_shop_view")
+local UiLeaderboardView = require("client.blade100.ui_leaderboard_view")
 
 local Init = {}
 
@@ -26,19 +29,22 @@ local ATTR_KEYS = {
 local DEFAULT_VIEWPORT_W = 1280
 local DEFAULT_VIEWPORT_H = 720
 
+local _activeSession = nil
+
 local function get_env(rawEnv)
   if rawEnv then
     return rawEnv
   end
   return {
-    game = game,
-    Vector2 = Vector2,
-    Vector3 = Vector3,
-    CFrame = CFrame,
-    Color = Color,
-    Color3 = Color3,
-    Enums = Enums,
-    RemoteEvent = RemoteEvent,
+    game = _G.game,
+    Vector2 = _G.Vector2,
+    Vector4 = _G.Vector4,
+    Vector3 = _G.Vector3,
+    CFrame = _G.CFrame,
+    Color = _G.Color,
+    Color3 = _G.Color3,
+    Enums = _G.Enums,
+    RemoteEvent = _G.RemoteEvent,
   }
 end
 
@@ -69,6 +75,17 @@ local function safe_set(obj, key, val)
   end)
 end
 
+local function safe_get_attr(char, key)
+  if not char or not char.GetAttribute then
+    return nil
+  end
+  local ok, val = pcall(char.GetAttribute, char, key)
+  if ok then
+    return val
+  end
+  return nil
+end
+
 local function get_service_safe(g, name)
   if not g or not g.GetService then
     return nil
@@ -79,11 +96,15 @@ local function get_service_safe(g, name)
   return ok and svc or nil
 end
 
-local function get_eui_root(e)
+local function get_eui_manager(e)
   local Players = get_service_safe(e and e.game, "Players")
   local lp = safe_get(Players, "LocalPlayer")
   local pg = safe_get(lp, "PlayerGui")
-  local em = safe_get(pg, "EuiManager")
+  return safe_get(pg, "EuiManager")
+end
+
+local function get_eui_root(e)
+  local em = get_eui_manager(e)
   if not em or not em.GetRootNode then
     return nil
   end
@@ -93,7 +114,14 @@ local function get_eui_root(e)
   return ok and root or nil
 end
 
-local function find_eui_node(root, name)
+local function get_local_character(e)
+  local Players = get_service_safe(e and e.game, "Players")
+  local lp = safe_get(Players, "LocalPlayer")
+  return safe_get(lp, "Character")
+end
+
+-- 仅用于初始化/根节点切换时一次性查找，绝不在帧循环或状态刷新中调用
+local function find_once(root, name)
   if not root or not name or not root.FindFirstChild then
     return nil
   end
@@ -131,10 +159,7 @@ local function get_viewport_size(e)
     end
   end
 
-  local Players = get_service_safe(g, "Players")
-  local lp = safe_get(Players, "LocalPlayer")
-  local pg = safe_get(lp, "PlayerGui")
-  local em = safe_get(pg, "EuiManager")
+  local em = get_eui_manager(e)
   if em and em.GetDeviceResolution then
     local okRes, res = pcall(function()
       return em:GetDeviceResolution()
@@ -155,6 +180,55 @@ local function make_vec2(e, x, y)
     return e.Vector2.New(x, y)
   end
   return { x = x, y = y }
+end
+
+local function track_conn(conns, conn)
+  if conns and conn ~= nil then
+    conns[#conns + 1] = conn
+  end
+  return conn
+end
+
+local function disconnect_all(conns)
+  if not conns then
+    return
+  end
+  for i = #conns, 1, -1 do
+    local conn = conns[i]
+    conns[i] = nil
+    if conn then
+      if type(conn) == "table" or type(conn) == "userdata" then
+        if conn.Disconnect then
+          pcall(conn.Disconnect, conn)
+        elseif conn.disconnect then
+          pcall(conn.disconnect, conn)
+        end
+      elseif type(conn) == "function" then
+        pcall(conn)
+      end
+    end
+  end
+end
+
+local function make_show_tips_fn(e)
+  local g = e and e.game
+  local Players = get_service_safe(g, "Players")
+  local StarterGui = get_service_safe(g, "StarterGui")
+  return function(msg, duration)
+    if not msg or msg == "" then
+      return
+    end
+    local lp = safe_get(Players, "LocalPlayer")
+    local pg = safe_get(lp, "PlayerGui")
+    local sg = safe_get(pg, "ScreenGui")
+    if sg and sg.ShowTips then
+      pcall(sg.ShowTips, sg, msg, duration)
+      return
+    end
+    if StarterGui and StarterGui.ShowTips then
+      pcall(StarterGui.ShowTips, StarterGui, msg, duration)
+    end
+  end
 end
 
 local function make_se_client_host(e)
@@ -294,132 +368,199 @@ local function make_se_client_host(e)
   return host
 end
 
-local function connect_button_once(boundMap, btn, handler)
-  if not btn or boundMap[btn] then
-    return
+local function timer_tenths(v)
+  if type(v) ~= "number" or v <= 1e-9 then
+    return 0
   end
-  local sig = safe_get(btn, "OnClicked")
-  if sig and sig.Connect then
-    boundMap[btn] = true
-    sig:Connect(handler)
-  end
+  return math.ceil(v * 10.0 - 1e-9)
 end
 
-local function bind_eui_buttons(root, hud, useItemFn, boundMap)
-  if not root or not hud then
-    return
-  end
-  local useBtn = find_eui_node(root, "Blade100_UseItemButton")
-    or find_eui_node(find_eui_node(root, "Blade100_HudPanel"), "UseItemButton")
-  if useBtn and useItemFn then
-    connect_button_once(boundMap, useBtn, function()
-      useItemFn()
-    end)
-  end
-
-  local respawnPanel = find_eui_node(root, "Blade100_RespawnPanel") or root
-  for _, entry in ipairs(Config.SHOP_CATALOG) do
-    local goodsId = entry.goodsId
-    local btn = find_eui_node(respawnPanel, "ShopItem_" .. tostring(goodsId))
-    if btn then
-      connect_button_once(boundMap, btn, function()
-        hud:request_buy_shop_item(goodsId)
-      end)
+local function make_dirty_setter(dirty)
+  return function(key, obj, prop, val)
+    if not obj then
+      return
+    end
+    if dirty[key] ~= val then
+      dirty[key] = val
+      safe_set(obj, prop, val)
     end
   end
-
-  local cancelBtn = find_eui_node(respawnPanel, "CancelPaidRespawnButton")
-  if cancelBtn then
-    connect_button_once(boundMap, cancelBtn, function()
-      hud:cancel_paid_respawn()
-    end)
-  end
 end
 
-local function make_se_ui_host(e)
-  if not e or not e.game then
-    return {}
-  end
+-- ============================================================================
+-- 模式 A：既有测试桩 / 预摆节点兼容适配器（仅首次查找并缓存，运行期 0 FindFirstChild）
+-- ============================================================================
+local function make_legacy_ui_adapter(e, initialRoot, sessionConns)
   local g = e.game
   local Players = get_service_safe(g, "Players")
   local localPlayer = safe_get(Players, "LocalPlayer")
   local intentEvent = e.RemoteEvent and e.RemoteEvent.New(Config.EVENTS.INTENT) or nil
-  local boundMap = {}
+  local rawShowTips = make_show_tips_fn(e)
+
+  local cache = {
+    root = nil,
+    shopBtns = {},
+  }
+  local dirty = {}
+  local set_dirty = make_dirty_setter(dirty)
+  local boundButtons = {}
   local uiRef = { hud = nil, useItemFn = nil }
+
+  local function connect_cached_btn(btn, handler)
+    if not btn or boundButtons[btn] then
+      return
+    end
+    local sig = safe_get(btn, "OnClicked")
+    if sig and sig.Connect then
+      boundButtons[btn] = true
+      track_conn(sessionConns, sig:Connect(handler))
+    end
+  end
+
+  local function bind_cached_buttons()
+    local hud = uiRef.hud
+    if not hud then
+      return
+    end
+    if cache.useItemBtn and uiRef.useItemFn then
+      connect_cached_btn(cache.useItemBtn, function()
+        uiRef.useItemFn()
+      end)
+    end
+    for _, entry in ipairs(Config.SHOP_CATALOG) do
+      local goodsId = entry.goodsId
+      local btn = cache.shopBtns[goodsId]
+      if btn then
+        connect_cached_btn(btn, function()
+          hud:request_buy_shop_item(goodsId)
+        end)
+      end
+    end
+    if cache.cancelBtn then
+      connect_cached_btn(cache.cancelBtn, function()
+        hud:cancel_paid_respawn()
+      end)
+    end
+  end
+
+  local function cache_root_nodes(root)
+    if not root or cache.root == root then
+      return
+    end
+    cache.root = root
+    -- 重置脏检查状态以适配新 rootNode
+    for k in pairs(dirty) do
+      dirty[k] = nil
+    end
+
+    local hudPanel = find_once(root, "Blade100_HudPanel")
+    cache.hudPanel = hudPanel
+    cache.levelLabel = hudPanel and find_once(hudPanel, "LevelLabel") or nil
+    cache.bladeLabel = hudPanel and find_once(hudPanel, "BladeCountLabel") or nil
+    cache.healthLabel = hudPanel and find_once(hudPanel, "HealthLabel") or nil
+    cache.killLabel = hudPanel and find_once(hudPanel, "KillCountLabel") or nil
+    cache.speedLabel = hudPanel and find_once(hudPanel, "SpeedLabel") or nil
+    cache.bladeLengthLabel = hudPanel and find_once(hudPanel, "BladeLengthLabel") or nil
+    cache.bladeSpeedLabel = hudPanel and find_once(hudPanel, "BladeSpeedLabel") or nil
+    cache.heldLabel = hudPanel and find_once(hudPanel, "HeldItemLabel") or nil
+    cache.useItemBtn = find_once(root, "Blade100_UseItemButton") or (hudPanel and find_once(hudPanel, "UseItemButton") or nil)
+
+    local respawnPanel = find_once(root, "Blade100_RespawnPanel")
+    cache.respawnPanel = respawnPanel
+    cache.countdownLabel = respawnPanel and find_once(respawnPanel, "CountdownLabel") or nil
+    cache.shopBtns = {}
+    local shopRoot = respawnPanel or root
+    for _, entry in ipairs(Config.SHOP_CATALOG) do
+      local goodsId = entry.goodsId
+      cache.shopBtns[goodsId] = find_once(shopRoot, "ShopItem_" .. tostring(goodsId))
+    end
+    cache.cancelBtn = find_once(shopRoot, "CancelPaidRespawnButton")
+
+    cache.leaderArrow = find_once(root, "Blade100_LeaderArrow")
+    local leaderPanel = find_once(root, "Blade100_LeaderboardPanel")
+    cache.leaderPanel = leaderPanel
+    cache.leaderNameLabel = leaderPanel and find_once(leaderPanel, "LeaderNameLabel") or nil
+
+    bind_cached_buttons()
+  end
+
+  local function ensure_cache()
+    local curRoot = get_eui_root(e) or initialRoot
+    if curRoot and curRoot ~= cache.root then
+      cache_root_nodes(curRoot)
+    end
+  end
+
+  if initialRoot then
+    cache_root_nodes(initialRoot)
+  end
 
   local uiHost = {
     localUserId = safe_get(localPlayer, "UserId"),
     _bind_controller = function(hud, useItemFn)
       uiRef.hud = hud
       uiRef.useItemFn = useItemFn
-      bind_eui_buttons(get_eui_root(e), hud, useItemFn, boundMap)
+      ensure_cache()
+      bind_cached_buttons()
     end,
-    show_tips = function(msg, duration)
-      local lp = safe_get(Players, "LocalPlayer")
-      local pg = safe_get(lp, "PlayerGui")
-      local sg = safe_get(pg, "ScreenGui")
-      if sg and sg.ShowTips then
-        sg:ShowTips(msg, duration)
-      end
-    end,
+    show_tips = rawShowTips,
     update_hud = function(state)
       if not state then
         return
       end
-      local root = get_eui_root(e)
-      local panel = find_eui_node(root, "Blade100_HudPanel")
-      if not panel then
+      ensure_cache()
+      if not cache.hudPanel then
         return
       end
-      bind_eui_buttons(root, uiRef.hud, uiRef.useItemFn, boundMap)
 
-      safe_set(find_eui_node(panel, "LevelLabel"), "Text", string.format("Lv.%d", state.bladeLevel or 1))
-      safe_set(
-        find_eui_node(panel, "BladeCountLabel"),
+      set_dirty("lvText", cache.levelLabel, "Text", string.format("Lv.%d", state.bladeLevel or 1))
+      set_dirty(
+        "bladeText",
+        cache.bladeLabel,
         "Text",
         string.format("刀数 %d/%d", state.aliveBladeCount or 0, state.bladeCount or 0)
       )
-      safe_set(
-        find_eui_node(panel, "HealthLabel"),
+      set_dirty(
+        "hpText",
+        cache.healthLabel,
         "Text",
         string.format("HP %d/%d", math.ceil(state.health or 0), math.ceil(state.maxHealth or 100))
       )
-      safe_set(find_eui_node(panel, "KillCountLabel"), "Text", string.format("击杀 %d", state.killCount or 0))
-      safe_set(find_eui_node(panel, "SpeedLabel"), "Text", string.format("移速 %.1f", state.walkSpeed or 0))
-      safe_set(find_eui_node(panel, "BladeLengthLabel"), "Text", string.format("刀长 %.1fm", state.bladeLength or 0))
-      safe_set(
-        find_eui_node(panel, "BladeSpeedLabel"),
+      set_dirty("killText", cache.killLabel, "Text", string.format("击杀 %d", state.killCount or 0))
+      set_dirty("speedText", cache.speedLabel, "Text", string.format("移速 %.1f", state.walkSpeed or 0))
+      set_dirty("lenText", cache.bladeLengthLabel, "Text", string.format("刀长 %.1fm", state.bladeLength or 0))
+      set_dirty(
+        "bSpdText",
+        cache.bladeSpeedLabel,
         "Text",
         string.format("转速 %d°/s", math.floor((state.bladeSpeedDeg or 0) + 0.5))
       )
-      local heldText = (state.heldItem and state.heldItem ~= "") and tostring(state.heldItem) or "无道具"
-      safe_set(find_eui_node(panel, "HeldItemLabel"), "Text", heldText)
 
-      local useBtn = find_eui_node(root, "Blade100_UseItemButton") or find_eui_node(panel, "UseItemButton")
-      if useBtn then
-        safe_set(useBtn, "Disabled", state.canUseHeldItem ~= true)
-      end
+      local heldText = (state.heldItem and state.heldItem ~= "") and tostring(state.heldItem) or "无道具"
+      set_dirty("heldText", cache.heldLabel, "Text", heldText)
+      set_dirty("useBtnDisabled", cache.useItemBtn, "Disabled", state.canUseHeldItem ~= true)
     end,
     update_respawn_ui = function(state)
-      local root = get_eui_root(e)
-      local panel = find_eui_node(root, "Blade100_RespawnPanel")
-      if not panel then
+      if not state then
         return
       end
-      bind_eui_buttons(root, uiRef.hud, uiRef.useItemFn, boundMap)
-      safe_set(panel, "Visible", state.visible == true)
-      local cdLabel = find_eui_node(panel, "CountdownLabel")
-      if cdLabel then
+      ensure_cache()
+      if not cache.respawnPanel then
+        return
+      end
+
+      set_dirty("respawnVisible", cache.respawnPanel, "Visible", state.visible == true)
+      if cache.countdownLabel then
         local txt = state.isPaused
           and string.format("支付中暂停 (%ds)", math.ceil(state.pauseRemain or 0))
           or string.format("复活倒计时: %ds", state.displaySeconds or 0)
-        safe_set(cdLabel, "Text", txt)
+        set_dirty("cdText", cache.countdownLabel, "Text", txt)
       end
       if state.shopItems then
         for _, item in ipairs(state.shopItems) do
-          local btn = find_eui_node(panel, "ShopItem_" .. tostring(item.goodsId))
+          local btn = cache.shopBtns[item.goodsId]
           if btn then
-            safe_set(btn, "Disabled", item.disabled == true)
+            set_dirty("shop_" .. tostring(item.goodsId), btn, "Disabled", item.disabled == true)
           end
         end
       end
@@ -435,31 +576,49 @@ local function make_se_ui_host(e)
       if not spec then
         return
       end
-      local arrow = find_eui_node(get_eui_root(e), "Blade100_LeaderArrow")
+      ensure_cache()
+      local arrow = cache.leaderArrow
       if not arrow then
         return
       end
+
       local visible = spec.visible == true
-      safe_set(arrow, "Visible", visible)
-      safe_set(arrow, "Opacity", spec.alpha ~= nil and spec.alpha or (visible and 1.0 or 0.0))
-      safe_set(arrow, "Rotation", spec.screenAngleDeg or 0)
+      local opacity = spec.alpha ~= nil and spec.alpha or (visible and 1.0 or 0.0)
+      local rotation = spec.screenAngleDeg or 0
+
+      set_dirty("arrowVisible", arrow, "Visible", visible)
+      if dirty.arrowOpacity == nil or math.abs(opacity - dirty.arrowOpacity) > 0.01 or (opacity == 0 and dirty.arrowOpacity ~= 0) then
+        dirty.arrowOpacity = opacity
+        safe_set(arrow, "Opacity", opacity)
+      end
+      if dirty.arrowRot == nil or math.abs(rotation - dirty.arrowRot) > 0.5 then
+        dirty.arrowRot = rotation
+        safe_set(arrow, "Rotation", rotation)
+      end
+
       local edgeX, edgeY = spec.edgeX, spec.edgeY
       if edgeX == nil or edgeY == nil then
         local vw, vh = get_viewport_size(e)
         edgeX = vw * 0.5 + (spec.normX or 0) * math.max(1.0, vw * 0.5 - 48)
         edgeY = vh * 0.5 + (spec.normY or 0) * math.max(1.0, vh * 0.5 - 48)
       end
-      safe_set(arrow, "Position", make_vec2(e, edgeX, edgeY))
+      local prevPos = dirty.arrowPos
+      if not prevPos or math.abs(edgeX - prevPos.x) > 0.5 or math.abs(edgeY - prevPos.y) > 0.5 then
+        dirty.arrowPos = { x = edgeX, y = edgeY }
+        safe_set(arrow, "Position", make_vec2(e, edgeX, edgeY))
+      end
     end,
     update_leaderboards = function(boardState)
-      local panel = find_eui_node(get_eui_root(e), "Blade100_LeaderboardPanel")
-      if not panel or not boardState then
+      ensure_cache()
+      if not cache.leaderPanel or not boardState then
         return
       end
-      local topLabel = find_eui_node(panel, "LeaderNameLabel")
-      if topLabel then
-        safe_set(topLabel, "Text", boardState.leader and boardState.leader.name or "暂无榜首")
-      end
+      set_dirty(
+        "leaderName",
+        cache.leaderNameLabel,
+        "Text",
+        boardState.leader and boardState.leader.name or "暂无榜首"
+      )
     end,
     open_platform_board = function(_boardKey, _meta)
       -- 平台贡献榜 / 投币榜沿用蛋仔乐园平台原生榜单入口与统计口径
@@ -470,88 +629,549 @@ local function make_se_ui_host(e)
       end
     end,
   }
-  return uiHost
+
+  return {
+    mode = "legacy",
+    uiHost = uiHost,
+  }
 end
 
-local function disable_native_actions(disableFn)
+-- ============================================================================
+-- 模式 B：新模块化运行时桥接（UiHudView + UiRespawnShopView + UiLeaderboardView）
+-- ============================================================================
+local function make_modular_ui_bridge(e, rootNode, clientHost)
+  local g = e.game
+  local World = get_service_safe(g, "World")
+  local Players = get_service_safe(g, "Players")
+  local localPlayer = safe_get(Players, "LocalPlayer")
+  local localUserId = safe_get(localPlayer, "UserId") or (clientHost and clientHost.localUserId)
+  local euiManager = get_eui_manager(e)
+  local intentEvent = e.RemoteEvent and e.RemoteEvent.New(Config.EVENTS.INTENT) or nil
+  local rawShowTips = make_show_tips_fn(e)
+
+  local hudView = UiHudView.new()
+  local respawnView = UiRespawnShopView.new()
+  local leaderboardView = UiLeaderboardView.new()
+
+  local stateBox = {
+    hud = nil,
+    useItemFn = nil,
+    hasLiveEndAttrs = false,
+    lastFrameHudSig = nil,
+    lastAppliedMask = nil,
+    lastNow = nil,
+  }
+
+  local function read_now()
+    if clientHost and clientHost.get_server_time then
+      local ok, t = pcall(clientHost.get_server_time)
+      if ok and type(t) == "number" then
+        stateBox.lastNow = t
+        return t
+      end
+    end
+    return stateBox.lastNow
+  end
+
+  local function read_local_mask()
+    local char = get_local_character(e)
+    local m = safe_get_attr(char, Config.ATTRS.MASK)
+    if type(m) == "number" then
+      return m
+    end
+    return nil
+  end
+
+  local vw, vh = get_viewport_size(e)
+
+  local function on_use_held_item_click()
+    if stateBox.useItemFn then
+      stateBox.useItemFn()
+    elseif stateBox.hud then
+      local ok, reason = stateBox.hud:request_use_held_item()
+      if not ok then
+        if reason == "dead" then
+          rawShowTips("死亡状态无法使用道具", 1.2)
+        elseif reason == "stunned" then
+          rawShowTips("眩晕中无法释放道具", 1.2)
+        end
+      end
+    end
+  end
+
+  local function on_open_leaderboards()
+    if stateBox.hud then
+      local boards = stateBox.hud:get_leaderboards()
+      if boards then
+        leaderboardView:UpdateLeaderboards(boards, localUserId)
+      end
+    end
+    leaderboardView:Open("kill")
+  end
+
+  local function on_buy_shop_item(goodsId)
+    if not stateBox.hud then
+      return
+    end
+    local ok, reason = stateBox.hud:request_buy_shop_item(goodsId)
+    if not ok then
+      if reason == "capped" then
+        rawShowTips("已达购买上限，无法重复购买", 1.2)
+      elseif reason == "disabled" then
+        rawShowTips("当前状态不可购买", 1.2)
+      end
+    end
+  end
+
+  local function on_cancel_pause()
+    if stateBox.hud then
+      stateBox.hud:cancel_paid_respawn()
+    end
+  end
+
+  local function on_select_tab(tabKey, meta)
+    if (tabKey == "contribution" or tabKey == "coin") and meta and meta.fromHintButton then
+      local platformMeta = Config.PLATFORM_BOARDS and Config.PLATFORM_BOARDS[tabKey]
+      local label = (platformMeta and platformMeta.label) or (tabKey == "coin" and "投币榜" or "贡献榜")
+      rawShowTips(string.format("%s由蛋仔平台原生入口托管展示", tostring(label)), 1.6)
+    end
+  end
+
+  hudView:Init({
+    world = World,
+    rootNode = rootNode,
+    euiManager = euiManager,
+    sw = vw,
+    sh = vh,
+    Vector2 = e.Vector2,
+    Vector4 = e.Vector4,
+    Color = e.Color,
+    Enums = e.Enums,
+    onUseHeldItem = on_use_held_item_click,
+    onOpenLeaderboards = on_open_leaderboards,
+    showTipsFn = rawShowTips,
+  })
+
+  respawnView:Init({
+    world = World,
+    rootNode = rootNode,
+    euiManager = euiManager,
+    sw = vw,
+    sh = vh,
+    Vector2 = e.Vector2,
+    Vector4 = e.Vector4,
+    Color = e.Color,
+    Enums = e.Enums,
+    onBuyShopItem = on_buy_shop_item,
+    onCancelPause = on_cancel_pause,
+  })
+
+  leaderboardView:Init({
+    world = World,
+    rootNode = rootNode,
+    euiManager = euiManager,
+    sw = vw,
+    sh = vh,
+    Vector2 = e.Vector2,
+    Vector4 = e.Vector4,
+    Color = e.Color,
+    Enums = e.Enums,
+    localUserId = localUserId,
+    onSelectTab = on_select_tab,
+  })
+
+  local uiHost = {
+    localUserId = localUserId,
+    externalHudTimers = false,
+    has_live_hud_timers = function()
+      return stateBox.hasLiveEndAttrs == true
+    end,
+    _bind_controller = function(hud, useItemFn)
+      stateBox.hud = hud
+      stateBox.useItemFn = useItemFn
+    end,
+    -- 模块化模式不设 uiHost.show_tips，确保所有 FX 统一经 on_fx_event 进入 HudView 分层节流通道
+    update_hud = function(state)
+      if not state then
+        return
+      end
+      local mask = read_local_mask()
+      local now = read_now()
+      stateBox.lastAppliedMask = mask
+      hudView:UpdateHud(state, mask, now)
+      if stateBox.hud then
+        respawnView:UpdateRespawn(stateBox.hud:get_respawn_state(), state)
+      end
+    end,
+    update_hud_timers = function(state)
+      if not state then
+        return
+      end
+      local mask = read_local_mask()
+      local now = read_now()
+      stateBox.lastAppliedMask = mask
+      hudView:UpdateHud(state, mask, now)
+    end,
+    update_respawn_ui = function(state)
+      local hudStats = stateBox.hud and stateBox.hud:get_hud_state() or nil
+      respawnView:UpdateRespawn(state, hudStats)
+    end,
+    prompt_goods = function(goodsId)
+      local cs = get_service_safe(g, "CommodityService")
+      local lp = safe_get(Players, "LocalPlayer")
+      if cs and lp and cs.ShowGoodsPurchasePanel then
+        cs:ShowGoodsPurchasePanel(lp, goodsId, 0)
+      end
+    end,
+    update_leader_arrow = function(spec)
+      hudView:UpdateLeaderArrow(spec)
+    end,
+    update_leader_state = function(leaderState)
+      local boards = stateBox.hud and stateBox.hud:get_leaderboards() or nil
+      hudView:UpdateMiniBoard(leaderState, boards, localUserId)
+    end,
+    update_leaderboards = function(boardState)
+      local leader = boardState and boardState.leader or nil
+      hudView:UpdateMiniBoard(leader, boardState, localUserId)
+      leaderboardView:UpdateLeaderboards(boardState, localUserId)
+    end,
+    on_fx_event = function(ev)
+      hudView:PushFxEvent(ev, localUserId, read_now())
+    end,
+    open_platform_board = function(boardKey, meta)
+      if stateBox.hud then
+        local boards = stateBox.hud:get_leaderboards()
+        if boards then
+          leaderboardView:UpdateLeaderboards(boards, localUserId)
+        end
+      end
+      leaderboardView:OpenTab(boardKey)
+      local label = (meta and meta.label) or (boardKey == "coin" and "投币榜" or "贡献榜")
+      rawShowTips(string.format("%s由蛋仔平台原生入口托管展示", tostring(label)), 1.6)
+    end,
+    send_intent = function(payload)
+      if intentEvent then
+        intentEvent:FireServer(payload)
+      end
+    end,
+  }
+
+  local function sync_frame(now, dt)
+    if type(now) == "number" then
+      stateBox.lastNow = now
+    end
+
+    local char = get_local_character(e)
+    local bMask = safe_get_attr(char, Config.ATTRS.MASK)
+    if type(bMask) ~= "number" then
+      bMask = nil
+    end
+
+    local shieldEnd = safe_get_attr(char, Config.ATTRS.SHIELD_END)
+    local stunEnd = safe_get_attr(char, Config.ATTRS.STUN_END)
+    local slowEnd = safe_get_attr(char, Config.ATTRS.SLOW_END)
+    local reforgeEnd = safe_get_attr(char, Config.ATTRS.REFORGE_END)
+
+    local hasLiveEndAttrs = (type(shieldEnd) == "number")
+      or (type(stunEnd) == "number")
+      or (type(slowEnd) == "number")
+      or (type(reforgeEnd) == "number")
+    stateBox.hasLiveEndAttrs = hasLiveEndAttrs
+
+    local hud = stateBox.hud
+    local hudStats = hud and hud:get_hud_state() or nil
+
+    if hasLiveEndAttrs and hudStats and type(now) == "number" then
+      if type(shieldEnd) == "number" then
+        hudStats.shieldRemain = math.max(0.0, shieldEnd - now)
+      elseif type(dt) == "number" and dt > 0 and type(hudStats.shieldRemain) == "number" and hudStats.shieldRemain > 0 then
+        hudStats.shieldRemain = math.max(0.0, hudStats.shieldRemain - dt)
+      end
+      hudStats.isShielded = (hudStats.shieldRemain or 0.0) > 0.0
+
+      if type(stunEnd) == "number" then
+        hudStats.stunRemain = math.max(0.0, stunEnd - now)
+      elseif type(dt) == "number" and dt > 0 and type(hudStats.stunRemain) == "number" and hudStats.stunRemain > 0 then
+        hudStats.stunRemain = math.max(0.0, hudStats.stunRemain - dt)
+      end
+      hudStats.isStunned = (hudStats.stunRemain or 0.0) > 0.0
+
+      if type(slowEnd) == "number" then
+        hudStats.slowRemain = math.max(0.0, slowEnd - now)
+      elseif type(dt) == "number" and dt > 0 and type(hudStats.slowRemain) == "number" and hudStats.slowRemain > 0 then
+        hudStats.slowRemain = math.max(0.0, hudStats.slowRemain - dt)
+      end
+      hudStats.isSlowed = (hudStats.slowRemain or 0.0) > 0.0
+
+      if type(reforgeEnd) == "number" then
+        hudStats.reforgeRemain = math.max(0.0, reforgeEnd - now)
+      elseif type(dt) == "number" and dt > 0 and type(hudStats.reforgeRemain) == "number" and hudStats.reforgeRemain > 0 then
+        hudStats.reforgeRemain = math.max(0.0, hudStats.reforgeRemain - dt)
+      end
+
+      local held = hudStats.heldItem or ""
+      hudStats.canUseHeldItem = (hudStats.state ~= Config.PLAYER_STATE.DEAD)
+        and (held ~= "")
+        and not hudStats.isStunned
+    end
+
+    if hud and type(now) == "number" then
+      hud:step_time(now)
+      hudStats = hud:get_hud_state()
+    end
+
+    if hudStats then
+      local sig = string.format(
+        "%s|%d|%d|%d|%d|%s",
+        tostring(bMask),
+        timer_tenths(hudStats.shieldRemain),
+        timer_tenths(hudStats.stunRemain),
+        timer_tenths(hudStats.slowRemain),
+        timer_tenths(hudStats.reforgeRemain),
+        tostring(hudStats)
+      )
+      if sig ~= stateBox.lastFrameHudSig or bMask ~= stateBox.lastAppliedMask then
+        stateBox.lastFrameHudSig = sig
+        stateBox.lastAppliedMask = bMask
+        hudView:UpdateHud(hudStats, bMask, now)
+      end
+    end
+
+    hudView:Step(now, dt)
+  end
+
+  local function destroy_views()
+    pcall(function() hudView:Destroy() end)
+    pcall(function() respawnView:Destroy() end)
+    pcall(function() leaderboardView:Destroy() end)
+  end
+
+  return {
+    mode = "modular",
+    uiHost = uiHost,
+    views = {
+      hud = hudView,
+      respawn = respawnView,
+      leaderboard = leaderboardView,
+    },
+    sync_frame = sync_frame,
+    destroy = destroy_views,
+    rawShowTips = rawShowTips,
+  }
+end
+
+local function make_se_ui_host(e, rootNode, clientHost, sessionConns)
+  if not e or not e.game then
+    return { mode = "noop", uiHost = {} }
+  end
+  local world = get_service_safe(e.game, "World")
+  local legacyHudPanel = rootNode and find_once(rootNode, "Blade100_HudPanel") or nil
+  if legacyHudPanel ~= nil or not world or not world.CreateUnit or not rootNode then
+    return make_legacy_ui_adapter(e, rootNode, sessionConns)
+  end
+  return make_modular_ui_bridge(e, rootNode, clientHost)
+end
+
+local function disable_native_actions(disableFn, e, isCustom)
   disableFn("RollButton")
   disableFn("RushButton")
   disableFn("LiftButton")
+  local hasBattle = e and e.Enums and e.Enums.CoreGuiType and e.Enums.CoreGuiType.BattleButton ~= nil
+  if not isCustom or hasBattle then
+    disableFn("BattleButton")
+  end
 end
 
----启动客户端渲染、HUD 控制与原生动作按钮隐藏（支持注入假宿主或 SE 环境用于离线验证）
-function Init.start(opts)
+local function track_remote_result(sessionConns, res)
+  if type(res) ~= "table" and type(res) ~= "userdata" then
+    return
+  end
+  if res.Disconnect or res.disconnect then
+    track_conn(sessionConns, res)
+    return
+  end
+  for _, item in ipairs(res) do
+    track_conn(sessionConns, item)
+  end
+end
+
+local function mount_session(opts)
   opts = opts or {}
   local e = get_env(opts.env)
+  local sessionConns = {}
 
+  local isCustomDisable = (opts.disableCoreGui ~= nil)
   local disableFn = opts.disableCoreGui
   if not disableFn then
     local StarterGui = get_service_safe(e.game, "StarterGui")
     disableFn = function(name)
-      if StarterGui and StarterGui.SetCoreGuiEnabled and e.Enums and e.Enums.CoreGuiType then
-        StarterGui:SetCoreGuiEnabled(e.Enums.CoreGuiType[name], false)
+      local ct = e.Enums and e.Enums.CoreGuiType and e.Enums.CoreGuiType[name]
+      if ct ~= nil and StarterGui and StarterGui.SetCoreGuiEnabled then
+        pcall(StarterGui.SetCoreGuiEnabled, StarterGui, ct, false)
       end
     end
   end
-  disable_native_actions(disableFn)
+  disable_native_actions(disableFn, e, isCustomDisable)
 
   local clientHost = opts.clientHost or make_se_client_host(e)
   local renderer = BladeRenderer.new(clientHost)
-  local uiHost = opts.uiHost or make_se_ui_host(e)
-  if opts.sendIntent and not uiHost.send_intent then
+  local rootNode = opts.rootNode or get_eui_root(e)
+
+  local uiBridge = nil
+  local uiHost = opts.uiHost
+  if not uiHost then
+    uiBridge = make_se_ui_host(e, rootNode, clientHost, sessionConns)
+    uiHost = uiBridge.uiHost
+  end
+  if opts.sendIntent then
     uiHost.send_intent = opts.sendIntent
   end
+
   local hud = HudController.new(uiHost)
   renderer.hud = hud
 
+  local rawShowTips = (uiBridge and uiBridge.rawShowTips) or make_show_tips_fn(e)
+  local isModular = (uiBridge and uiBridge.mode == "modular") == true
+
   local useItemFn = function(dir)
-    return hud:request_use_held_item(dir)
+    local ok, reason = hud:request_use_held_item(dir)
+    if not ok and isModular then
+      if reason == "dead" then
+        rawShowTips("死亡状态无法使用道具", 1.2)
+      elseif reason == "stunned" then
+        rawShowTips("眩晕中无法释放道具", 1.2)
+      end
+    end
+    return ok, reason
   end
+
   if uiHost._bind_controller then
     uiHost._bind_controller(hud, useItemFn)
   end
+
   if opts.bindUseItem then
-    opts.bindUseItem(useItemFn)
+    track_conn(sessionConns, opts.bindUseItem(useItemFn))
   elseif e.game and e.Enums and e.Enums.KeyCode then
     local uis = get_service_safe(e.game, "UserInputService")
-    if uis and uis.InputBegan then
-      uis.InputBegan:Connect(function(inputObj, processed)
+    if uis and uis.InputBegan and uis.InputBegan.Connect then
+      track_conn(sessionConns, uis.InputBegan:Connect(function(inputObj, processed)
         if not processed and inputObj and inputObj.KeyCode == e.Enums.KeyCode.E then
           useItemFn()
         end
-      end)
+      end))
     end
   end
 
   local bindRemoteFn = opts.bindRemoteEvents
   if not bindRemoteFn and e.RemoteEvent then
     bindRemoteFn = function(onState, onFx)
-      e.RemoteEvent.New(Config.EVENTS.STATE).OnClientEvent:Connect(onState)
-      e.RemoteEvent.New(Config.EVENTS.FX).OnClientEvent:Connect(onFx)
+      local stateEv = e.RemoteEvent.New(Config.EVENTS.STATE)
+      if stateEv and stateEv.OnClientEvent and stateEv.OnClientEvent.Connect then
+        track_conn(sessionConns, stateEv.OnClientEvent:Connect(onState))
+      end
+      local fxEv = e.RemoteEvent.New(Config.EVENTS.FX)
+      if fxEv and fxEv.OnClientEvent and fxEv.OnClientEvent.Connect then
+        track_conn(sessionConns, fxEv.OnClientEvent:Connect(onFx))
+      end
     end
   end
   if bindRemoteFn then
-    bindRemoteFn(
+    local remoteRes = bindRemoteFn(
       function(payload) hud:on_state_message(payload) end,
       function(payload) hud:on_fx_message(payload) end
     )
+    track_remote_result(sessionConns, remoteRes)
   end
 
+  local lastFrameTime = nil
   local bindFn = opts.bindFrameUpdate
   if not bindFn then
     local RunService = get_service_safe(e.game, "RunService")
     bindFn = function(fn)
-      RunService.FrameUpdate:Connect(fn)
+      if RunService and RunService.FrameUpdate and RunService.FrameUpdate.Connect then
+        return RunService.FrameUpdate:Connect(fn)
+      end
+      return nil
     end
   end
-  bindFn(function()
+  local frameConn = bindFn(function()
     renderer:on_frame()
-    if clientHost.get_server_time then
-      hud:step_time(clientHost.get_server_time())
+    local now = clientHost.get_server_time and clientHost.get_server_time() or nil
+    local dt = nil
+    if type(now) == "number" then
+      if lastFrameTime ~= nil and now > lastFrameTime then
+        dt = now - lastFrameTime
+      end
+      lastFrameTime = now
+    end
+    if uiBridge and uiBridge.sync_frame then
+      uiBridge.sync_frame(now, dt)
+    elseif type(now) == "number" then
+      hud:step_time(now)
     end
   end)
+  track_conn(sessionConns, frameConn)
+
+  renderer.destroy = function()
+    Init.Destroy()
+  end
+  if uiBridge and uiBridge.views then
+    renderer.views = uiBridge.views
+  end
+  renderer.uiMode = uiBridge and uiBridge.mode or "custom"
+
+  _activeSession = {
+    rootNode = rootNode,
+    envGame = e and e.game or nil,
+    clientHost = opts.clientHost,
+    usesDefaultClientHost = (opts.clientHost == nil),
+    uiHostArg = opts.uiHost,
+    conns = sessionConns,
+    uiBridge = uiBridge,
+    renderer = renderer,
+  }
 
   return renderer
+end
+
+---安全销毁当前客户端渲染/UI 会话并断开全部信号连接
+function Init.Destroy()
+  local session = _activeSession
+  _activeSession = nil
+  if not session then
+    return
+  end
+  disconnect_all(session.conns)
+  if session.uiBridge and session.uiBridge.destroy then
+    session.uiBridge.destroy()
+  end
+end
+
+---标准化幂等挂载：同 rootNode 与同 clientHost 时直接复用已挂载实例，否则先销毁旧会话后重建
+function Init.Init(opts)
+  opts = opts or {}
+  local e = get_env(opts.env)
+  local rootNode = opts.rootNode or get_eui_root(e)
+
+  if _activeSession then
+    local sameRoot = (_activeSession.rootNode == rootNode)
+      and (rootNode ~= nil or _activeSession.envGame == (e and e.game or nil))
+    local sameClient = (opts.clientHost == nil and _activeSession.usesDefaultClientHost and _activeSession.envGame == (e and e.game or nil))
+      or (opts.clientHost ~= nil and _activeSession.clientHost == opts.clientHost)
+    local sameUiHost = (_activeSession.uiHostArg == opts.uiHost)
+    if sameRoot and sameClient and sameUiHost then
+      return _activeSession.renderer
+    end
+  end
+
+  Init.Destroy()
+  return mount_session(opts)
+end
+
+---启动客户端渲染、HUD 控制与原生动作按钮隐藏（每次调用清理上一轮遗留会话并按新 opts 构建独立上下文）
+function Init.start(opts)
+  Init.Destroy()
+  return mount_session(opts or {})
 end
 
 return Init
