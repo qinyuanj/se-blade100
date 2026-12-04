@@ -92,6 +92,31 @@ function SeHost.create(rawEnv)
     return pos.x, pos.y, pos.z, yaw
   end
 
+  function host.get_player_forward(userId)
+    local _, char = find_character(Players, trackedPlayers, userId)
+    if not char then
+      return nil
+    end
+    if char.GetPivot then
+      local pivot = char:GetPivot()
+      local look = pivot and pivot.LookVector
+      if look and (look.x * look.x + look.z * look.z) > 1e-8 then
+        local len = math.sqrt(look.x * look.x + look.z * look.z)
+        return look.x / len, look.z / len
+      end
+    end
+    if char.GetRotation then
+      local rot = char:GetRotation()
+      local fwd = rot and rot.GetForward and rot:GetForward()
+      if fwd and (fwd.x * fwd.x + fwd.z * fwd.z) > 1e-8 then
+        local len = math.sqrt(fwd.x * fwd.x + fwd.z * fwd.z)
+        return fwd.x / len, fwd.z / len
+      end
+    end
+    local yaw = char.GetYaw and char:GetYaw() or 0.0
+    return math.cos(yaw), math.sin(yaw)
+  end
+
   function host.teleport_player(userId, x, y, z)
     local _, char = find_character(Players, trackedPlayers, userId)
     if not char then
@@ -113,6 +138,9 @@ function SeHost.create(rawEnv)
       if player.Character then
         excludes[#excludes + 1] = player.Character
       end
+    end
+    for _, iceUnit in pairs(trackedIceUnits) do
+      excludes[#excludes + 1] = iceUnit
     end
     params.FilterDescendantsInstances = excludes
     local res = PhysicsService:Raycast(
@@ -374,6 +402,17 @@ function SeHost.start(rawEnv)
   RunService.Heartbeat:Connect(function(dt)
     runtime:on_step(dt)
   end)
+
+  if e.RemoteEvent then
+    local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
+    if intentEvent and intentEvent.OnServerEvent then
+      intentEvent.OnServerEvent:Connect(function(player, payload)
+        if player then
+          runtime:on_intent(player.UserId, payload)
+        end
+      end)
+    end
+  end
 
   host.bind_to_close(function()
     runtime:on_close()
