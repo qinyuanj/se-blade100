@@ -240,6 +240,27 @@ function FakeHost.new(opts)
     return destroyedHistory
   end
 
+  function host:get_ice_blocks()
+    return iceBlocks
+  end
+
+  function host:get_fx_batches()
+    return fxBatches
+  end
+
+  function host:get_ui_messages()
+    return uiMessages
+  end
+
+  function host:set_player_position(userId, x, y, z)
+    host.teleport_player(userId, x, y, z)
+  end
+
+  function host:set_rand_seq(newSeq)
+    seq = newSeq
+    seqIdx = 0
+  end
+
   return host
 end
 

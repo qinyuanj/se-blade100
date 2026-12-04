@@ -8,24 +8,34 @@ BladeRenderer.__index = BladeRenderer
 
 local VIEW_DIST_SQ = Config.CLIENT_VIEW_DISTANCE * Config.CLIENT_VIEW_DISTANCE
 
+local function acquire_unit(pool, createFn)
+  local n = #pool
+  if n > 0 then
+    local unit = pool[n]
+    pool[n] = nil
+    return unit
+  end
+  return createFn()
+end
+
+local function recycle_unused(active, pool, hideFn)
+  for key, unit in pairs(active) do
+    hideFn(unit)
+    pool[#pool + 1] = unit
+    active[key] = nil
+  end
+end
+
 function BladeRenderer.new(clientHost)
   assert(clientHost, "BladeRenderer.new 需要注入 clientHost")
   local self = setmetatable({}, BladeRenderer)
   self.host = clientHost
   self.pool = {}
   self.active = {}
+  self.icePool = {}
+  self.activeIce = {}
   self.fresnelModes = {}
   return self
-end
-
-function BladeRenderer:_acquire_unit()
-  local n = #self.pool
-  if n > 0 then
-    local unit = self.pool[n]
-    self.pool[n] = nil
-    return unit
-  end
-  return self.host.create_blade_unit()
 end
 
 function BladeRenderer:_in_view(lx, lz, px, pz)
@@ -53,20 +63,15 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
   end
 end
 
-function BladeRenderer:on_frame()
-  local now = self.host.get_server_time()
-  local lx, _, lz = self.host.get_local_position()
+function BladeRenderer:_render_players(now, lx, lz)
   local snapshots = self.host.get_player_render_inputs() or {}
-
   local nextActive = {}
   local seenUsers = {}
 
   for _, snap in ipairs(snapshots) do
     local uid = snap.userId
     seenUsers[uid] = true
-    local inView = self:_in_view(lx, lz, snap.x, snap.z)
-
-    if inView then
+    if self:_in_view(lx, lz, snap.x, snap.z) then
       self:_sync_fresnel(uid, snap.attrs, now)
       local blades = Protocol.build_render_blades(snap.attrs, now, snap.x, snap.y, snap.z)
       for _, spec in ipairs(blades) do
@@ -75,7 +80,7 @@ function BladeRenderer:on_frame()
         if unit then
           self.active[key] = nil
         else
-          unit = self:_acquire_unit()
+          unit = acquire_unit(self.pool, self.host.create_blade_unit)
         end
         self.host.update_blade_unit(unit, spec)
         nextActive[key] = unit
@@ -83,20 +88,53 @@ function BladeRenderer:on_frame()
     end
   end
 
-  -- 回收本帧不再显示或超距的单元到池中
-  for key, unit in pairs(self.active) do
-    self.host.hide_blade_unit(unit)
-    self.pool[#self.pool + 1] = unit
-    self.active[key] = nil
-  end
+  recycle_unused(self.active, self.pool, self.host.hide_blade_unit)
   self.active = nextActive
 
-  -- 清理已离场玩家的菲涅尔缓存
   for uid, _ in pairs(self.fresnelModes) do
     if not seenUsers[uid] then
       self.fresnelModes[uid] = nil
     end
   end
+end
+
+function BladeRenderer:_render_ice_blocks(lx, lz)
+  if not self.host.get_ice_render_inputs then
+    return
+  end
+  local iceInputs = self.host.get_ice_render_inputs() or {}
+  local nextIce = {}
+
+  for _, ice in ipairs(iceInputs) do
+    if self:_in_view(lx, lz, ice.x, ice.z) then
+      local key = ice.id
+      local unit = self.activeIce[key]
+      if unit then
+        self.activeIce[key] = nil
+      else
+        unit = acquire_unit(self.icePool, self.host.create_ice_unit)
+      end
+      local visual = Protocol.ice_visual_spec(ice.kind, ice.hp, ice.maxHp)
+      visual.id = ice.id
+      visual.x = ice.x
+      visual.y = ice.y
+      visual.z = ice.z
+      visual.hp = ice.hp
+      visual.maxHp = ice.maxHp
+      self.host.update_ice_unit(unit, visual)
+      nextIce[key] = unit
+    end
+  end
+
+  recycle_unused(self.activeIce, self.icePool, self.host.hide_ice_unit)
+  self.activeIce = nextIce
+end
+
+function BladeRenderer:on_frame()
+  local now = self.host.get_server_time()
+  local lx, _, lz = self.host.get_local_position()
+  self:_render_players(now, lx, lz)
+  self:_render_ice_blocks(lx, lz)
 end
 
 return BladeRenderer

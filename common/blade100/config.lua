@@ -42,9 +42,75 @@ Config.MAX_HEALTH_BONUS = 3.00
 Config.BODY_RADIUS = 0.6
 Config.MAX_HEIGHT_DIFF = 2.5
 
--- 无敌保护罩（Shield）
+-- 无敌保护罩（Shield）与道具成长常量
 Config.SPAWN_SHIELD_DURATION = 5.0
+Config.ITEM_SHIELD_DURATION = 10.0
 Config.MAX_SHIELD_DURATION = 15.0
+Config.MAX_MOVE_STEPS = 8
+Config.MAX_HP_STEPS = 10
+Config.OVERFLOW_HEAL_PCT = 0.20
+
+-- 冰封道具与动态刷新（R-020, R-042, R-043）
+Config.ICE_KIND = {
+  NORMAL = "normal",
+  RARE = "rare",
+}
+Config.ICE_BLOCK_RADIUS = 1.2
+Config.ICE_NORMAL_HP = 30
+Config.ICE_RARE_HP = 80
+Config.ICE_NORMAL_PROB = 0.80
+Config.ICE_HIT_COOLDOWN = 0.20
+Config.ICE_TARGET_BASE = 55
+Config.ICE_TARGET_PER_PLAYER = 1.6
+Config.ICE_TARGET_MIN = 70
+Config.ICE_TARGET_MAX = 220
+Config.ICE_REFILL_INTERVAL = 2.0
+Config.ICE_REFILL_TICKS = 60
+Config.ICE_REFILL_RATIO = 0.35
+Config.ICE_REFILL_MIN = 2
+Config.ICE_MIN_BLOCK_DIST = 6.0
+Config.ICE_MIN_PLAYER_DIST = 8.0
+Config.ICE_SPAWN_MAX_ATTEMPTS = 32
+
+-- 升级道具类型枚举（1~8）与持有道具枚举
+Config.UPGRADE_TYPE = {
+  BLADE_LEVEL = 1,
+  BLADE_COUNT = 2,
+  BLADE_SPEED = 3,
+  BLADE_LENGTH = 4,
+  WALK_SPEED = 5,
+  MAX_HEALTH = 6,
+  SHIELD = 7,
+  HEAL_ALL = 8,
+}
+
+Config.HELD_ITEM = {
+  SNOWBALL = "Snowball",
+  FLASHBANG = "Flashbang",
+  TELEPORT = "Teleport",
+  POTION = "Potion",
+}
+
+Config.ICE_DROP_POOLS = {
+  normal = {
+    { kind = "upgrade", id = "blade_level", type = 1, weight = 1 },
+    { kind = "upgrade", id = "blade_count", type = 2, weight = 1 },
+    { kind = "upgrade", id = "blade_speed", type = 3, weight = 1 },
+    { kind = "upgrade", id = "blade_length", type = 4, weight = 1 },
+    { kind = "upgrade", id = "walk_speed", type = 5, weight = 1 },
+    { kind = "upgrade", id = "max_health", type = 6, weight = 1 },
+    { kind = "upgrade", id = "heal_all", type = 8, weight = 1 },
+    { kind = "held", id = "Teleport", weight = 1 },
+    { kind = "held", id = "Potion", weight = 1 },
+  },
+  rare = {
+    { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
+    { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
+    { kind = "upgrade", id = "shield", type = 7, weight = 1 },
+    { kind = "held", id = "Snowball", weight = 1 },
+    { kind = "held", id = "Flashbang", weight = 1 },
+  },
+}
 
 -- 玩家生命周期状态
 Config.PLAYER_STATE = {
@@ -80,12 +146,45 @@ Config.DISABLED_CONTROLLER_STATES = {
   "EggyRoll",
 }
 
+-- RemoteEvent 通道名称（双端共用）
+Config.EVENTS = {
+  INTENT = "Blade100_Intent",
+  FX = "Blade100_FX",
+  STATE = "Blade100_State",
+}
+
 -- 客户端渲染与视觉常量
 Config.CLIENT_VIEW_DISTANCE = 60.0
 Config.BLADE_HEIGHT_OFFSET = 1.0
 Config.BLADE_BASE_RENDER_LENGTH = 1.0
 Config.BLADE_RENDER_THICKNESS = 0.25
 Config.BLADE_RENDER_HEIGHT = 0.12
+
+Config.BLADE_TIERS = {
+  { minLevel = 8, tier = 4, r = 255, g = 80, b = 80, thicknessScale = 1.50, glowIntensity = 35 },
+  { minLevel = 5, tier = 3, r = 190, g = 90, b = 255, thicknessScale = 1.30, glowIntensity = 20 },
+  { minLevel = 3, tier = 2, r = 70, g = 180, b = 255, thicknessScale = 1.15, glowIntensity = 10 },
+  { minLevel = 1, tier = 1, r = 220, g = 235, b = 255, thicknessScale = 1.00, glowIntensity = 0 },
+}
+
+Config.ICE_VISUALS = {
+  normal = {
+    scale = 2.0,
+    color = { r = 130, g = 215, b = 255 },
+    accentColor = { r = 200, g = 240, b = 255 },
+    glow = false,
+    glowIntensity = 0,
+    minAlpha = 0.55,
+  },
+  rare = {
+    scale = 2.5,
+    color = { r = 255, g = 205, b = 70 },
+    accentColor = { r = 195, g = 90, b = 255 },
+    glow = true,
+    glowIntensity = 40,
+    minAlpha = 0.65,
+  },
+}
 
 -- 菲涅尔视觉配置（Color.New RGBA 0~255）
 Config.FRESNEL_SHIELD = {

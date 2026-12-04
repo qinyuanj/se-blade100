@@ -2,6 +2,7 @@
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
 local BladeRenderer = require("client.blade100.blade_renderer")
+local HudController = require("client.blade100.hud_controller")
 
 local Init = {}
 
@@ -21,20 +22,6 @@ local ATTR_KEYS = {
   Config.ATTRS.STATE,
   Config.ATTRS.REFORGE_END,
 }
-
-local function level_color3(level)
-  if not Color3 then
-    return nil
-  end
-  if level >= 8 then
-    return Color3.FromRGB(255, 80, 80)
-  elseif level >= 5 then
-    return Color3.FromRGB(190, 90, 255)
-  elseif level >= 3 then
-    return Color3.FromRGB(70, 180, 255)
-  end
-  return Color3.FromRGB(220, 235, 255)
-end
 
 local function read_character_attrs(char)
   local attrs = {}
@@ -95,14 +82,14 @@ local function make_se_client_host()
 
   function host.update_blade_unit(unit, spec)
     unit.ModelVisible = true
+    local thick = Config.BLADE_RENDER_THICKNESS * (spec.thicknessScale or 1.0)
     unit.Scale = Vector3.New(
-      Config.BLADE_RENDER_THICKNESS,
+      thick,
       Config.BLADE_RENDER_HEIGHT,
       spec.length / Config.BLADE_BASE_RENDER_LENGTH
     )
-    local col = level_color3(spec.level)
-    if col then
-      unit.ModelColor1 = col
+    if Color3 and spec.color then
+      unit.ModelColor1 = Color3.FromRGB(spec.color.r, spec.color.g, spec.color.b)
     end
     local mid = Vector3.New(spec.midX, spec.midY, spec.midZ)
     local dir = Vector3.New(spec.dirX, 0, spec.dirZ)
@@ -130,13 +117,32 @@ local function make_se_client_host()
   return host
 end
 
+local function make_se_ui_host()
+  if not game then
+    return {}
+  end
+  local Players = game:GetService("Players")
+  local localPlayer = Players and Players.LocalPlayer
+  return {
+    localUserId = localPlayer and localPlayer.UserId or nil,
+    show_tips = function(msg, duration)
+      local lp = Players and Players.LocalPlayer
+      local pg = lp and lp.PlayerGui
+      local sg = pg and pg.ScreenGui
+      if sg and sg.ShowTips then
+        sg:ShowTips(msg, duration)
+      end
+    end,
+  }
+end
+
 local function disable_native_actions(disableFn)
   disableFn("RollButton")
   disableFn("RushButton")
   disableFn("LiftButton")
 end
 
----启动客户端渲染与原生动作按钮隐藏（支持注入假宿主用于离线验证）
+---启动客户端渲染、HUD 控制与原生动作按钮隐藏（支持注入假宿主用于离线验证）
 function Init.start(opts)
   opts = opts or {}
 
@@ -151,6 +157,23 @@ function Init.start(opts)
 
   local clientHost = opts.clientHost or make_se_client_host()
   local renderer = BladeRenderer.new(clientHost)
+  local uiHost = opts.uiHost or make_se_ui_host()
+  local hud = HudController.new(uiHost)
+  renderer.hud = hud
+
+  local bindRemoteFn = opts.bindRemoteEvents
+  if not bindRemoteFn and RemoteEvent then
+    bindRemoteFn = function(onState, onFx)
+      RemoteEvent.New(Config.EVENTS.STATE).OnClientEvent:Connect(onState)
+      RemoteEvent.New(Config.EVENTS.FX).OnClientEvent:Connect(onFx)
+    end
+  end
+  if bindRemoteFn then
+    bindRemoteFn(
+      function(payload) hud:on_state_message(payload) end,
+      function(payload) hud:on_fx_message(payload) end
+    )
+  end
 
   local bindFn = opts.bindFrameUpdate
   if not bindFn then

@@ -1,5 +1,6 @@
 -- SE 引擎服务端真实宿主适配器（实现 Engine Host Seam）
 local Config = require("common.blade100.config")
+local Protocol = require("common.blade100.protocol")
 local Runtime = require("server.blade100.runtime")
 
 local SeHost = {}
@@ -12,6 +13,7 @@ local function get_env(env)
     game = game,
     Vector3 = Vector3,
     Color = Color,
+    Color3 = Color3,
     Enums = Enums,
     RaycastParams = RaycastParams,
     RemoteEvent = RemoteEvent,
@@ -36,6 +38,7 @@ function SeHost.create(rawEnv)
 
   local trackedPlayers = {}
   local trackedChars = {}
+  local trackedIceUnits = {}
   local permStore = nil
   local fxEvent = nil
   local uiEvent = nil
@@ -43,6 +46,7 @@ function SeHost.create(rawEnv)
   local host = {
     _trackedPlayers = trackedPlayers,
     _trackedChars = trackedChars,
+    _trackedIceUnits = trackedIceUnits,
   }
 
   function host.now()
@@ -181,10 +185,54 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.upsert_ice_block(_id, _kind, _x, _y, _z, _hp, _maxHp)
+  local function apply_ice_visual(unit, visual, hp, maxHp)
+    if e.Color3 then
+      unit.ModelColor1 = e.Color3.FromRGB(visual.color.r, visual.color.g, visual.color.b)
+      unit.ModelColor2 = e.Color3.FromRGB(visual.accentColor.r, visual.accentColor.g, visual.accentColor.b)
+    end
+    unit.ModelAlpha = visual.alpha
+    if unit.SetAttribute then
+      unit:SetAttribute("B_IceKind", visual.kind)
+      unit:SetAttribute("B_IceHp", hp)
+      unit:SetAttribute("B_IceMaxHp", maxHp)
+    end
   end
 
-  function host.remove_ice_block(_id)
+  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp)
+    if not World or not World.CreateUnit then
+      return
+    end
+    local visual = Protocol.ice_visual_spec(kind, hp, maxHp)
+    local unit = trackedIceUnits[id]
+    if not unit then
+      local props = {
+        Name = "IceBlock_" .. tostring(id),
+        Position = e.Vector3.New(x, y, z),
+        Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
+        CastShadow = visual.glow,
+      }
+      unit = World:CreateUnit("RenderUnit", props)
+      trackedIceUnits[id] = unit
+      if visual.glow and Config.ICE_RARE_EFFECT_ID then
+        World:CreateUnit("EffectUnit", {
+          EffectId = Config.ICE_RARE_EFFECT_ID,
+          Parent = unit,
+          Position = e.Vector3.New(x, y, z),
+          Visible = true,
+        })
+      end
+    end
+    if unit then
+      apply_ice_visual(unit, visual, hp, maxHp)
+    end
+  end
+
+  function host.remove_ice_block(id)
+    local unit = trackedIceUnits[id]
+    trackedIceUnits[id] = nil
+    if unit and unit.Destroy then
+      unit:Destroy()
+    end
   end
 
   function host.upsert_soul_orb(_id, _x, _y, _z)
@@ -195,7 +243,7 @@ function SeHost.create(rawEnv)
 
   function host.broadcast_fx(events)
     if not fxEvent and e.RemoteEvent then
-      fxEvent = e.RemoteEvent.New("Blade100_FX")
+      fxEvent = e.RemoteEvent.New(Config.EVENTS.FX)
     end
     if fxEvent then
       fxEvent:FireAllClients({ events = events })
@@ -204,7 +252,7 @@ function SeHost.create(rawEnv)
 
   function host.send_ui(userId, payload)
     if not uiEvent and e.RemoteEvent then
-      uiEvent = e.RemoteEvent.New("Blade100_State")
+      uiEvent = e.RemoteEvent.New(Config.EVENTS.STATE)
     end
     local player = trackedPlayers[userId] or Players:GetPlayerByUserId(userId)
     if uiEvent and player then
@@ -214,7 +262,7 @@ function SeHost.create(rawEnv)
 
   function host.broadcast_ui(payload)
     if not uiEvent and e.RemoteEvent then
-      uiEvent = e.RemoteEvent.New("Blade100_State")
+      uiEvent = e.RemoteEvent.New(Config.EVENTS.STATE)
     end
     if uiEvent then
       uiEvent:FireAllClients(payload)
