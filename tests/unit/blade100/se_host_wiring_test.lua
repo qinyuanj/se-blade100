@@ -297,23 +297,40 @@ describe("se_host SE 引擎适配连线", function()
     for _ = 1, 60 do
       driver.tick(1 / 30)
     end
+    local Config = require("common.blade100.config")
     local units = driver.get_created_units()
-    assert.are.equal(25, #units)
-    local sawNormal, sawRare = false, false
+    local renderUnits, effectUnits = {}, {}
+    local sawNormal, rareCount = false, 0
     for _, u in ipairs(units) do
-      assert.are.equal("RenderUnit", u.unitType)
-      if u.attrs.B_IceKind == "normal" then
-        sawNormal = true
-      elseif u.attrs.B_IceKind == "rare" then
-        sawRare = true
+      if u.unitType == "RenderUnit" then
+        renderUnits[#renderUnits + 1] = u
+        if u.attrs.B_IceKind == "normal" then
+          sawNormal = true
+        elseif u.attrs.B_IceKind == "rare" then
+          rareCount = rareCount + 1
+        end
+      elseif u.unitType == "EffectUnit" then
+        effectUnits[#effectUnits + 1] = u
+        assert.are.equal(Config.ICE_RARE_EFFECT_ID, u.props.EffectId)
+        assert.is_true(u.props.ForceLoop)
+        assert.is_true(u.props.IsMute)
+        assert.is_not_nil(u.props.Parent)
+      else
+        error("unexpected unitType: " .. tostring(u.unitType))
       end
     end
-    assert.is_true(sawNormal and sawRare)
+    assert.are.equal(25, #renderUnits)
+    assert.is_true(sawNormal and rareCount > 0)
+    if Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
+      assert.are.equal(rareCount, #effectUnits)
+    else
+      assert.are.equal(0, #effectUnits)
+    end
 
     -- 通过 Host 接口移除冰封触发 Destroy，并广播 FX
-    local firstId = units[1].props.Name:gsub("^IceBlock_", "")
+    local firstId = renderUnits[1].props.Name:gsub("^IceBlock_", "")
     started.host.remove_ice_block(firstId)
-    assert.is_true(units[1].destroyed)
+    assert.is_true(renderUnits[1].destroyed)
 
     started.host.broadcast_fx({ { type = "ice_break", killerId = "u1" } })
     local fxEv = driver.get_remote_event("Blade100_FX")

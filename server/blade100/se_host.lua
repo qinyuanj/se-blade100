@@ -332,6 +332,8 @@ function SeHost.create(rawEnv)
           Parent = unit,
           Position = e.Vector3.New(x, y, z),
           Visible = true,
+          ForceLoop = true,
+          IsMute = true,
         })
       end
     end

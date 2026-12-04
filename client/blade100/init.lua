@@ -227,7 +227,7 @@ local function make_se_client_host(e)
     end
     local mid = e.Vector3.New(spec.midX, spec.midY, spec.midZ)
     local dir = e.Vector3.New(spec.dirX, 0, spec.dirZ)
-    unit:PivotTo(e.CFrame.LookAlong(mid, dir))
+    unit:PivotTo(e.CFrame.LookAlong(mid, dir, e.Vector3.New(0, 1, 0)))
   end
 
   function host.hide_blade_unit(unit)
