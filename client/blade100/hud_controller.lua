@@ -41,6 +41,9 @@ function HudController.new(uiHost)
   self.host = uiHost or {}
   self.hudStats = nil
   self.respawnState = nil
+  self.leaderState = nil
+  self.leaderArrow = nil
+  self.leaderboards = nil
   self._lastStepTime = nil
   return self
 end
@@ -132,6 +135,15 @@ local FX_TIP_FORMATTERS = {
       return "自动复活：已重返战场（5秒无敌保护）！", 1.8
     end
   end,
+  leader_bounty = function(ev, localId)
+    if is_for_local(ev.killerId, localId) then
+      if ev.overflow then
+        return "击杀榜首悬赏！已满血满刀（溢出属性补偿）", 2.0
+      end
+      local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
+      return "击杀榜首悬赏！满血满刀 + " .. label, 2.0
+    end
+  end,
   perm_item_purchased = function(ev, localId)
     if is_for_local(ev.userId, localId) then
       if ev.category == "respawn_charm" then
@@ -192,6 +204,32 @@ function HudController:on_state_message(payload)
     self._lastStepTime = payload.serverTime
     if self.host.update_respawn_ui then
       self.host.update_respawn_ui(self.respawnState)
+    end
+  elseif payload.kind == "leader_state" then
+    self.leaderState = payload.leader
+    if self.host.update_leader_state then
+      self.host.update_leader_state(self.leaderState)
+    end
+  elseif payload.kind == "room_leaderboards" then
+    self.leaderState = payload.leader
+    local platform = payload.platformBoards or Config.PLATFORM_BOARDS
+    self.leaderboards = {
+      serverTime = payload.serverTime or 0.0,
+      leaderUserId = payload.leaderUserId,
+      leader = payload.leader,
+      roomKillBoard = payload.killBoard or {},
+      roomRespawnBoard = payload.respawnBoard or {},
+      globalKillBoard = payload.globalKillBoard or {},
+      globalRespawnBoard = payload.globalRespawnBoard or {},
+      boards = {
+        kill = { mode = "room_and_global", room = payload.killBoard or {}, global = payload.globalKillBoard or {} },
+        respawn = { mode = "room_and_global", room = payload.respawnBoard or {}, global = payload.globalRespawnBoard or {} },
+        contribution = platform.contribution or Config.PLATFORM_BOARDS.contribution,
+        coin = platform.coin or Config.PLATFORM_BOARDS.coin,
+      },
+    }
+    if self.host.update_leaderboards then
+      self.host.update_leaderboards(self.leaderboards)
     end
   end
 end
@@ -276,6 +314,39 @@ end
 
 function HudController:get_respawn_state()
   return self.respawnState
+end
+
+function HudController:get_leader_state()
+  return self.leaderState
+end
+
+function HudController:set_leader_arrow(arrowSpec)
+  self.leaderArrow = arrowSpec
+  if self.host.update_leader_arrow then
+    self.host.update_leader_arrow(arrowSpec)
+  end
+end
+
+function HudController:get_leader_arrow()
+  return self.leaderArrow
+end
+
+function HudController:get_leaderboards()
+  return self.leaderboards
+end
+
+function HudController:open_leaderboard_tab(boardKey)
+  local platformMeta = Config.PLATFORM_BOARDS[boardKey]
+  if platformMeta then
+    if self.host.open_platform_board then
+      self.host.open_platform_board(boardKey, platformMeta)
+    end
+    return { mode = platformMeta.mode, board = boardKey, meta = platformMeta }
+  end
+  if not self.leaderboards then
+    return nil
+  end
+  return self.leaderboards.boards[boardKey]
 end
 
 ---获取当前死亡等待商城条目列表（含满档置灰状态）

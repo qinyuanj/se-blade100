@@ -6,6 +6,7 @@ local Stats = require("common.blade100.stats")
 local Protocol = {}
 
 local ATTRS = Config.ATTRS
+local atan2 = math.atan2 or math.atan
 
 ---从服务端玩家状态生成 EggyUnit 同步属性表
 function Protocol.pack_player_attrs(playerState)
@@ -271,6 +272,7 @@ function Protocol.build_hud_payload(playerState, now)
     heldItem = heldItem,
     canUseHeldItem = (state == Config.PLAYER_STATE.ALIVE) and (heldItem ~= "") and (stunRemain <= 0.0),
     killCount = playerState.killCount or 0,
+    isLeader = playerState.isLeader == true,
     respawnCount = playerState.respawnCount or 0,
     respawnRemain = math.max(0.0, playerState.respawnRemain or 0.0),
     permRespawnItemCount = playerState.permRespawnItemCount or 0,
@@ -321,6 +323,119 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     pauseRemain = pauseRemain,
     canAutoRespawn = isDead,
     lastMode = opts.lastMode,
+  }
+end
+
+---构建榜首身份与全图位置同步载荷（R-029b，供 60m AOI 外玩家边缘方向箭使用）
+function Protocol.build_leader_state_payload(leaderPlayer, pos, now)
+  local leader = nil
+  if leaderPlayer then
+    leader = {
+      userId = leaderPlayer.userId,
+      name = leaderPlayer.name or tostring(leaderPlayer.userId),
+      killCount = leaderPlayer.killCount or 0,
+      state = leaderPlayer.state or Config.PLAYER_STATE.ALIVE,
+      x = pos and pos.x or 0.0,
+      y = pos and pos.y or Config.SPAWN_DEFAULT_Y,
+      z = pos and pos.z or 0.0,
+    }
+  end
+  return {
+    kind = "leader_state",
+    serverTime = now or 0.0,
+    leaderUserId = leader and leader.userId or nil,
+    leader = leader,
+  }
+end
+
+local function hidden_leader_arrow(distance, leaderUserId)
+  return {
+    visible = false,
+    alpha = 0.0,
+    distance = distance or 0.0,
+    dirX = 0.0,
+    dirZ = 0.0,
+    angleRad = 0.0,
+    angleDeg = 0.0,
+    screenAngleDeg = 0.0,
+    normX = 0.0,
+    normY = 0.0,
+    edgeX = 0.0,
+    edgeY = 0.0,
+    leaderUserId = leaderUserId,
+  }
+end
+
+local function clamp_ray_to_rect(vx, vy, halfW, halfH)
+  local ax = math.abs(vx)
+  local ay = math.abs(vy)
+  if ax < 1e-9 and ay < 1e-9 then
+    return 0.0, -halfH
+  end
+  local scaleX = (ax > 1e-9) and (halfW / ax) or math.huge
+  local scaleY = (ay > 1e-9) and (halfH / ay) or math.huge
+  local t = math.min(scaleX, scaleY)
+  return vx * t, vy * t
+end
+
+---计算其余玩家屏幕边缘指向当前榜首的方向指示箭纯数学参数（双方距离 < 25.0m 时淡出；R-029b）
+function Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
+  local params = viewParams or {}
+  if not localPos or not leaderInfo or not leaderInfo.userId then
+    return hidden_leader_arrow(0.0, nil)
+  end
+  if leaderInfo.state and leaderInfo.state ~= Config.PLAYER_STATE.ALIVE then
+    return hidden_leader_arrow(0.0, leaderInfo.userId)
+  end
+  if params.localUserId and params.localUserId == leaderInfo.userId then
+    return hidden_leader_arrow(0.0, leaderInfo.userId)
+  end
+
+  local dx = (leaderInfo.x or 0.0) - (localPos.x or 0.0)
+  local dz = (leaderInfo.z or 0.0) - (localPos.z or 0.0)
+  local dist = math.sqrt(dx * dx + dz * dz)
+  if dist < Config.LEADER_ARROW_FADE_DIST or dist <= 1e-9 then
+    return hidden_leader_arrow(dist, leaderInfo.userId)
+  end
+
+  local dirX = dx / dist
+  local dirZ = dz / dist
+  local angleRad = atan2(dirZ, dirX)
+  local w = params.viewportWidth or 1280
+  local h = params.viewportHeight or 720
+  local margin = params.margin or 48
+  local halfW = math.max(1.0, w * 0.5 - margin)
+  local halfH = math.max(1.0, h * 0.5 - margin)
+
+  local svx, svy = dirX, -dirZ
+  local sp = params.screenPoint
+  if sp and sp.x ~= nil and sp.y ~= nil then
+    svx = sp.x - w * 0.5
+    svy = sp.y - h * 0.5
+    if (sp.z or 1.0) < 0.0 then
+      svx = -svx
+      svy = -svy
+    end
+  end
+
+  local normX, normY = clamp_ray_to_rect(svx, svy, 1.0, 1.0)
+  local offX, offY = clamp_ray_to_rect(svx, svy, halfW, halfH)
+  local screenAngleDeg = math.deg(atan2(svy, svx))
+
+  return {
+    visible = true,
+    alpha = 1.0,
+    distance = dist,
+    dirX = dirX,
+    dirZ = dirZ,
+    angleRad = angleRad,
+    angleDeg = math.deg(angleRad),
+    screenAngleDeg = screenAngleDeg,
+    normX = normX,
+    normY = normY,
+    edgeX = w * 0.5 + offX,
+    edgeY = h * 0.5 + offY,
+    leaderUserId = leaderInfo.userId,
   }
 end
 

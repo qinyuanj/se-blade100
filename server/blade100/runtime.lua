@@ -5,6 +5,7 @@ local Geometry = require("common.blade100.geometry")
 local Protocol = require("common.blade100.protocol")
 local Stats = require("common.blade100.stats")
 local Spawner = require("server.blade100.spawner")
+local LeaderboardStore = require("server.blade100.leaderboard_store")
 local StateMatrix = require("common.blade100.state_matrix")
 local Economy = require("server.blade100.economy")
 
@@ -45,6 +46,9 @@ end
 local TIME_EPS = 1e-9
 
 local function build_fresnel_prop(player, now)
+  if player.state ~= Config.PLAYER_STATE.ALIVE then
+    return Protocol.fresnel_spec("none")
+  end
   if StateMatrix.is_shielded(player, now) then
     return Protocol.fresnel_spec("shield")
   end
@@ -76,9 +80,73 @@ function Runtime.new(host)
   self.nextSoulOrbId = 0
   self.combatState = Combat.new_state()
   self.economy = Economy.new()
+  self.leaderboardStore = LeaderboardStore.new(host)
+  self._lastLeaderBroadcast = nil
+  self.boardBroadcastTicks = 0
+  self.boardFlushTicks = 0
   self.tick = 0
   self.acc = 0.0
   return self
+end
+
+function Runtime:_broadcast_room_leaderboards(now)
+  if not self.host.broadcast_ui then
+    return
+  end
+  local payload = self.leaderboardStore:build_broadcast_payload(self.players, now, self.host.get_player_position)
+  self.host.broadcast_ui(payload)
+end
+
+function Runtime:_broadcast_leader_state(now, force)
+  if not self.host.broadcast_ui then
+    return
+  end
+  local leaderId = self.leaderboardStore:get_leader_user_id()
+  local leaderPlayer = leaderId and self.players[leaderId] or nil
+  local lx, ly, lz = nil, nil, nil
+  if leaderPlayer then
+    lx, ly, lz = self.host.get_player_position(leaderId)
+  end
+  local state = leaderPlayer and leaderPlayer.state or nil
+  local prev = self._lastLeaderBroadcast
+  local changed = force or (prev == nil)
+    or prev.userId ~= leaderId
+    or prev.state ~= state
+  if not changed and leaderPlayer and lx ~= nil and prev.x ~= nil then
+    if Geometry.xz_distance_sq(lx, lz, prev.x, prev.z) > 0.0625 then
+      changed = true
+    end
+  elseif not changed and leaderPlayer and (lx ~= prev.x or lz ~= prev.z) then
+    changed = true
+  end
+  if not changed then
+    return
+  end
+  self._lastLeaderBroadcast = {
+    userId = leaderId,
+    state = state,
+    x = lx,
+    z = lz,
+  }
+  local pos = (lx ~= nil) and { x = lx, y = ly or Config.SPAWN_DEFAULT_Y, z = lz } or nil
+  self.host.broadcast_ui(Protocol.build_leader_state_payload(leaderPlayer, pos, now))
+end
+
+function Runtime:_sync_leader_change(change, now)
+  if not change or not change.changed then
+    return
+  end
+  if change.prevLeaderId and self.players[change.prevLeaderId] then
+    local prevLeader = self.players[change.prevLeaderId]
+    self:_sync_player(prevLeader, now)
+    self:_send_hud(prevLeader, now)
+  end
+  if change.newLeaderId and self.players[change.newLeaderId] then
+    local newLeader = self.players[change.newLeaderId]
+    self:_sync_player(newLeader, now)
+    self:_send_hud(newLeader, now)
+  end
+  self:_broadcast_leader_state(now, true)
 end
 
 function Runtime:_sync_player(player, now)
@@ -168,6 +236,7 @@ function Runtime:on_player_join(userId, name)
   }
   self.players[userId] = player
   self.playerCount = self.playerCount + 1
+  self.leaderboardStore:on_player_join(player, now)
   self:_spawn_into_arena(player, now)
 end
 
@@ -177,7 +246,9 @@ function Runtime:on_player_leave(userId)
     return
   end
 
+  local now = self.host.now()
   self.economy:flush_player(player, self.host)
+  self.leaderboardStore:flush_player(player, "leave", now)
   clear_respawn_timer(player)
   player.deathSnapshot = nil
   player.runStats = copy_stats(nil)
@@ -187,6 +258,9 @@ function Runtime:on_player_leave(userId)
   self.playerCount = math.max(0, self.playerCount - 1)
   clear_player_combat_refs(self, userId)
   self.host.destroy_character(userId)
+
+  local change = self.leaderboardStore:recompute_leader(self.players)
+  self:_sync_leader_change(change, now)
 end
 
 function Runtime:on_intent(userId, payload)
@@ -280,7 +354,12 @@ function Runtime:on_purchase_completed(userId, goodsId, count, txId)
 end
 
 function Runtime:on_close()
-  return self.economy:flush_all(self.players, self.host)
+  local ecoRes = self.economy:flush_all(self.players, self.host)
+  local boardRes = self.leaderboardStore:flush_dirty_batch(self.players, "close", self.host.now(), true)
+  return {
+    economy = ecoRes,
+    leaderboards = boardRes,
+  }
 end
 
 local function step_player_reforge(player, now, fxEvents)
@@ -336,6 +415,7 @@ function Runtime:respawn_player(userIdOrPlayer, mode, now, opts)
   end
 
   player.respawnCount = (player.respawnCount or 0) + 1
+  self.leaderboardStore:on_respawn(player, tNow)
   clear_respawn_timer(player)
   if player.deathSnapshot then
     player.deathSnapshot.respawnMode = resolvedMode
@@ -347,6 +427,9 @@ function Runtime:respawn_player(userIdOrPlayer, mode, now, opts)
   clear_player_combat_refs(self, player.userId)
   local sx, sy, sz = self:_spawn_into_arena(player, tNow)
   self:_send_respawn_state(player, tNow, { visible = false, lastMode = resolvedMode })
+  if player.isLeader then
+    self:_broadcast_leader_state(tNow, true)
+  end
 
   local ev = {
     type = "player_respawn",
@@ -629,11 +712,44 @@ function Runtime:_step_ice_combat(now, fxEvents)
   end
 end
 
+local UPGRADE_ID_BY_TYPE = {
+  [1] = "blade_level",
+  [2] = "blade_count",
+  [3] = "blade_speed",
+  [4] = "blade_length",
+  [5] = "walk_speed",
+  [6] = "max_health",
+}
+
+function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
+  killer.health = killer.stats.maxHealth
+  local upgradeType = self.leaderboardStore:roll_bounty_upgrade(self.host.rand)
+  local outcome = Stats.apply_upgrade(killer, upgradeType, now)
+  if outcome.speedChanged then
+    Geometry.set_omega_keep_phase(killer.anchor, now, outcome.newOmegaRad)
+  end
+  self:_sync_player(killer, now)
+  self:_send_hud(killer, now)
+
+  if fxEvents then
+    fxEvents[#fxEvents + 1] = {
+      type = "leader_bounty",
+      killerId = killer.userId,
+      victimId = victim and victim.userId or nil,
+      dropType = upgradeType,
+      dropId = UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level",
+      overflow = outcome.overflow == true,
+      healAmount = outcome.healAmount or 0,
+    }
+  end
+end
+
 ---玩家生命归零进入死亡状态：记录击杀、清理增益控制、隐藏刀阵、保存死亡快照并启动复活倒计时（R-030, R-050）
-function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill, fxEvents)
+function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill, fxEvents, opts)
   if killer then
     killer.killCount = (killer.killCount or 0) + 1
   end
+  local killInfo = self.leaderboardStore:on_kill(killer, victim, now)
 
   local pos = victimPos
   if not pos then
@@ -675,8 +791,33 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
   self:_sync_player(victim, now)
   self:_send_hud(victim, now)
   self:_send_respawn_state(victim, now)
+  self.leaderboardStore:flush_player(victim, "death", now)
   if killer and killer ~= victim then
     self:_send_hud(killer, now)
+  end
+
+  local batchDeadIds = opts and opts.deadIds or nil
+  local killerAlive = killer and killer ~= victim
+    and (not batchDeadIds or not batchDeadIds[killer.userId])
+    and killer.state == Config.PLAYER_STATE.ALIVE
+  local shouldBounty = killInfo.wasLeaderKill and killerAlive
+
+  if opts and opts.deferLeaderUpdate then
+    if shouldBounty and opts.pendingBounties then
+      opts.pendingBounties[#opts.pendingBounties + 1] = { killer = killer, victim = victim }
+    end
+    if victim.isLeader then
+      opts.leaderDied = true
+    end
+  else
+    if shouldBounty then
+      self:_grant_leader_bounty(killer, victim, now, fxEvents)
+    end
+    local leaderChange = self.leaderboardStore:recompute_leader(self.players)
+    self:_sync_leader_change(leaderChange, now)
+    if (not leaderChange.changed) and victim.isLeader then
+      self:_broadcast_leader_state(now, true)
+    end
   end
 
   fxEvents[#fxEvents + 1] = {
@@ -689,15 +830,6 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
     z = pos.z,
   }
 end
-
-local UPGRADE_ID_BY_TYPE = {
-  [1] = "blade_level",
-  [2] = "blade_count",
-  [3] = "blade_speed",
-  [4] = "blade_length",
-  [5] = "walk_speed",
-  [6] = "max_health",
-}
 
 function Runtime:_spawn_soul_orb(victimId, x, y, z, now, fxEvents)
   local ox, oz = Geometry.clamp_to_safe_zone(x, z)
@@ -836,10 +968,29 @@ function Runtime:_step_pvp_combat(now, fxEvents)
     end
   end
 
+  local deathOpts = {
+    deadIds = deadIds,
+    deferLeaderUpdate = true,
+    pendingBounties = {},
+    leaderDied = false,
+  }
   for _, d in ipairs(deaths) do
     local victim = d.victimSnap.player
     local killer = d.killerSnap and d.killerSnap.player or nil
-    self:_enter_dead_state(victim, killer, d.victimSnap, now, d.isDoubleKill, fxEvents)
+    self:_enter_dead_state(victim, killer, d.victimSnap, now, d.isDoubleKill, fxEvents, deathOpts)
+  end
+
+  if #deaths > 0 then
+    for _, bounty in ipairs(deathOpts.pendingBounties) do
+      if bounty.killer.state == Config.PLAYER_STATE.ALIVE then
+        self:_grant_leader_bounty(bounty.killer, bounty.victim, now, fxEvents)
+      end
+    end
+    local leaderChange = self.leaderboardStore:recompute_leader(self.players)
+    self:_sync_leader_change(leaderChange, now)
+    if (not leaderChange.changed) and deathOpts.leaderDied then
+      self:_broadcast_leader_state(now, true)
+    end
   end
 
   return deaths
@@ -863,6 +1014,19 @@ function Runtime:_step_tick(now)
   if self.iceRefillTicks >= Config.ICE_REFILL_TICKS then
     self.iceRefillTicks = 0
     self:_refill_ice_blocks()
+  end
+  self.boardBroadcastTicks = self.boardBroadcastTicks + 1
+  if self.boardBroadcastTicks >= Config.LEADERBOARD_BROADCAST_TICKS then
+    self.boardBroadcastTicks = 0
+    self:_broadcast_room_leaderboards(now)
+  end
+  self.boardFlushTicks = self.boardFlushTicks + 1
+  if self.boardFlushTicks >= Config.BOARD_FLUSH_TICKS then
+    self.boardFlushTicks = 0
+    self.leaderboardStore:flush_dirty_batch(self.players, "periodic", now, false)
+  end
+  if self.leaderboardStore:get_leader_user_id() then
+    self:_broadcast_leader_state(now, false)
   end
   if #fxEvents > 0 then
     self.host.broadcast_fx(fxEvents)
@@ -914,6 +1078,18 @@ end
 
 function Runtime:get_soul_orb_count()
   return self.soulOrbCount
+end
+
+function Runtime:get_leader_user_id()
+  return self.leaderboardStore:get_leader_user_id()
+end
+
+function Runtime:get_room_leaderboard(boardKind, limit)
+  return self.leaderboardStore:get_room_board(self.players, boardKind, limit)
+end
+
+function Runtime:flush_leaderboards(force)
+  return self.leaderboardStore:flush_dirty_batch(self.players, force and "close" or "manual", self.host.now(), force == true)
 end
 
 return Runtime

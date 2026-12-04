@@ -34,8 +34,12 @@ end
 local function make_se_client_host()
   local World = game:GetService("World")
   local Players = game:GetService("Players")
+  local CameraService = game:GetService("CameraService")
 
-  local host = {}
+  local localPlayer = Players and Players.LocalPlayer
+  local host = {
+    localUserId = localPlayer and localPlayer.UserId or nil,
+  }
 
   function host.get_server_time()
     return World:GetServerTime()
@@ -134,6 +138,21 @@ local function make_se_client_host()
     )
   end
 
+  function host.get_leader_view_params(leaderInfo)
+    if not CameraService or not CameraService.WorldToScreenPoint or not Vector3 or not leaderInfo then
+      return nil
+    end
+    local lp = Players and Players.LocalPlayer
+    local sp, _ = CameraService:WorldToScreenPoint(Vector3.New(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z))
+    if not sp then
+      return nil
+    end
+    return {
+      localUserId = lp and lp.UserId or host.localUserId,
+      screenPoint = { x = sp.x, y = sp.y, z = sp.z },
+    }
+  end
+
   return host
 end
 
@@ -190,6 +209,37 @@ local function make_se_ui_host()
       if cs and lp and cs.ShowGoodsPurchasePanel then
         cs:ShowGoodsPurchasePanel(lp, goodsId, 0)
       end
+    end,
+    update_leader_arrow = function(spec)
+      local lp = Players and Players.LocalPlayer
+      local pg = lp and lp.PlayerGui
+      local em = pg and pg.EuiManager
+      local root = em and em.GetRootNode and em:GetRootNode()
+      local arrow = root and root.FindFirstChild and root:FindFirstChild("Blade100_LeaderArrow", true)
+      if not arrow then
+        return
+      end
+      arrow.Visible = spec.visible == true
+      if arrow.Rotation ~= nil then
+        arrow.Rotation = spec.screenAngleDeg or 0
+      end
+    end,
+    update_leaderboards = function(boardState)
+      local lp = Players and Players.LocalPlayer
+      local pg = lp and lp.PlayerGui
+      local em = pg and pg.EuiManager
+      local root = em and em.GetRootNode and em:GetRootNode()
+      local panel = root and root.FindFirstChild and root:FindFirstChild("Blade100_LeaderboardPanel", true)
+      if not panel or not boardState then
+        return
+      end
+      local topLabel = panel:FindFirstChild("LeaderNameLabel", true)
+      if topLabel then
+        topLabel.Text = boardState.leader and boardState.leader.name or "暂无榜首"
+      end
+    end,
+    open_platform_board = function(_boardKey, _meta)
+      -- 平台贡献榜 / 投币榜沿用蛋仔乐园平台原生榜单入口与统计口径
     end,
     send_intent = function(payload)
       if intentEvent then
