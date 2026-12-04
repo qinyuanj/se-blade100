@@ -99,7 +99,7 @@ lua tools/cli.lua test full
 - `--jobs N` 可并行 fast 文件；slow 段始终串行。`--compact` 只压缩成功输出，不隐藏失败。
 - 裸 `busted` 等同 full；日常推荐通过 CLI 运行。
 
-GitHub Actions 在 Pull Request 与 `main` push 时运行 full，并验证工具链、CLI 帮助和全部 Lua 文件的 `luac -p` 语法检查。CI 使用 `windows-latest`，每次通过 hererocks 安装上述固定版本，不使用工具链 Release，不执行真实 deploy/sync，也不需要编辑器凭据。
+GitHub Actions 在 Pull Request 与 `main` push 时运行 full 和全部 Lua 文件的 `luac -p` 语法检查；纯 Markdown 与 `docs/` 变更不触发。CLI 帮助由 full 中的真实入口测试覆盖。CI 使用 `windows-latest`，按上述固定版本缓存 hererocks 工具链，仅缓存未命中时安装；不使用工具链 Release，不执行真实 deploy/sync，也不需要编辑器凭据。
 
 ## 退出码
 
