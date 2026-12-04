@@ -22,7 +22,7 @@ function M.usage()
     "文本 CRLF/CR 归一为 LF，二进制保持不变；内容未变的文件不重写。",
     "data/.gitkeep 是仓库元数据，不参与比较或删除。",
     "eggy.json 与三端 packages/ 不回灌；全部源读成功后才可能落盘。",
-    "EGGY_WORKSPACE 必须显式设置为当前地图 LuaSource 工程的绝对路径，没有默认宿主。",
+    "宿主路径按 EGGY_WORKSPACE 环境变量 > 仓库根 .eggy-workspace 解析，必须为绝对路径，没有隐式默认宿主。",
     "",
   }, "\n") .. "\n"
 end
