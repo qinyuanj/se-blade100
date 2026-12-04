@@ -3,6 +3,33 @@ local Config = require("common.blade100.config")
 
 local Stats = {}
 
+Stats.PERM_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
+
+---复制并按可选上限钳制 6 项成长档位表
+function Stats.copy_stats(src, maxVal)
+  local s = src or {}
+  local out = {}
+  for _, k in ipairs(Stats.PERM_KEYS) do
+    local v = s[k] or 0
+    if type(v) ~= "number" then
+      v = 0
+    end
+    out[k] = maxVal and math.min(maxVal, math.max(0, v)) or v
+  end
+  return out
+end
+
+---判断单项永久属性是否达到 +2 档硬上限（R-004）
+function Stats.is_perm_stat_capped(permStats, permKey)
+  local val = permStats and permStats[permKey] or 0
+  return val >= Config.MAX_PERM_STEPS
+end
+
+---判断减复活道具是否达到 12 个硬上限（R-050）
+function Stats.is_respawn_charm_capped(count)
+  return (count or 0) >= Config.MAX_RESPAWN_CHARMS
+end
+
 ---将数值钳制在 [minVal, maxVal] 区间内
 function Stats.clamp(value, minVal, maxVal)
   if value < minVal then

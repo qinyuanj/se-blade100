@@ -349,9 +349,9 @@ function SeHost.create(rawEnv)
       return store:GetAsync(tostring(userId))
     end)
     if ok then
-      return data
+      return data, true
     end
-    return nil
+    return nil, false, data
   end
 
   function host.save_perm(userId, data)
@@ -447,6 +447,16 @@ function SeHost.start(rawEnv)
         end
       end)
     end
+  end
+
+  local CommodityService = g:GetService("CommodityService")
+  if CommodityService and CommodityService.GoodsPurchaseCompleted then
+    CommodityService.GoodsPurchaseCompleted:Connect(function(goodsId, goodsNum, player)
+      local uid = type(player) == "table" and player.UserId or player
+      if uid then
+        runtime:on_purchase_completed(uid, goodsId, goodsNum)
+      end
+    end)
   end
 
   host.bind_to_close(function()
