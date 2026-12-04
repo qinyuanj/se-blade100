@@ -162,6 +162,10 @@ function Protocol.ice_visual_spec(kind, hp, maxHp)
   return {
     kind = key,
     tier = key,
+    meshId = cfg.meshId,
+    skinId = cfg.skinId,
+    offsetY = cfg.offsetY or 0.0,
+    effectOffsetY = cfg.effectOffsetY or 0.0,
     color = { r = cfg.color.r, g = cfg.color.g, b = cfg.color.b },
     accentColor = { r = cfg.accentColor.r, g = cfg.accentColor.g, b = cfg.accentColor.b },
     scale = cfg.scale,
@@ -175,6 +179,9 @@ end
 function Protocol.soul_orb_visual_spec()
   local cfg = Config.SOUL_ORB_VISUAL
   return {
+    meshId = cfg.meshId,
+    skinId = cfg.skinId,
+    offsetY = cfg.offsetY or 0.0,
     scale = cfg.scale,
     color = { r = cfg.color.r, g = cfg.color.g, b = cfg.color.b },
     accentColor = { r = cfg.accentColor.r, g = cfg.accentColor.g, b = cfg.accentColor.b },
@@ -192,10 +199,12 @@ function Protocol.held_item_visual_spec(itemId, x, y, z)
   end
   return {
     itemId = itemId,
-    x = x,
-    y = (y or 0.0) + Config.HELD_ITEM_OFFSET_Y,
-    z = z,
-    scale = Config.HELD_ITEM_SCALE,
+    meshId = cfg.meshId,
+    skinId = cfg.skinId,
+    x = (x or 0.0) + (cfg.offsetX or 0.0),
+    y = (y or 0.0) + (cfg.offsetY or Config.HELD_ITEM_OFFSET_Y),
+    z = (z or 0.0) + (cfg.offsetZ or 0.0),
+    scale = cfg.scale or Config.HELD_ITEM_SCALE,
     color = { r = cfg.r, g = cfg.g, b = cfg.b },
     glow = cfg.glow == true,
   }

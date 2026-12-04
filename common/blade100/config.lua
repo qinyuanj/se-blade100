@@ -291,11 +291,17 @@ Config.INTENT_KIND = {
 -- 客户端渲染与视觉常量
 Config.CLIENT_VIEW_DISTANCE = 60.0
 Config.BLADE_HEIGHT_OFFSET = 1.0
-Config.BLADE_BASE_RENDER_LENGTH = 2.0
-Config.BLADE_RENDER_THICKNESS = 0.36
-Config.BLADE_RENDER_HEIGHT = 0.18
--- 编辑器官方资产 ID：刀阵采用“白色三角光锥”，稀有冰采用“金光点点”
-Config.BLADE_RENDER_MESH_ID = "official://mesh/54319"
+Config.BLADE_BASE_RENDER_LENGTH = 7.0
+Config.BLADE_RENDER_THICKNESS = 0.25
+Config.BLADE_RENDER_HEIGHT = 0.35
+Config.BLADE_ROTATION_OFFSET = {
+  x = math.pi / 2,
+  y = 0.0,
+  z = math.pi / 2,
+}
+-- 编辑器官方资产 ID（拍板 1A/2A/3A/4A/5A）：刀阵“哥特长剑”、稀有冰常驻特效“金光点点”
+Config.BLADE_RENDER_MESH_ID = "official://mesh/57363"
+Config.BLADE_RENDER_SKIN_ID = "official://skin/57363_0"
 Config.ICE_RARE_EFFECT_ID = "official://effect/432"
 
 Config.BLADE_TIERS = {
@@ -307,7 +313,11 @@ Config.BLADE_TIERS = {
 
 Config.ICE_VISUALS = {
   normal = {
-    scale = 2.0,
+    meshId = "official://mesh/250152",
+    skinId = "official://skin/250152_0",
+    scale = 1.2,
+    offsetY = -2.0,
+    effectOffsetY = 0.0,
     color = { r = 130, g = 215, b = 255 },
     accentColor = { r = 200, g = 240, b = 255 },
     glow = false,
@@ -315,7 +325,11 @@ Config.ICE_VISUALS = {
     minAlpha = 0.55,
   },
   rare = {
-    scale = 2.5,
+    meshId = "official://mesh/250152",
+    skinId = "official://skin/250152_0",
+    scale = 1.4,
+    offsetY = -2.0,
+    effectOffsetY = 1.4,
     color = { r = 255, g = 205, b = 70 },
     accentColor = { r = 195, g = 90, b = 255 },
     glow = true,
@@ -325,7 +339,10 @@ Config.ICE_VISUALS = {
 }
 
 Config.SOUL_ORB_VISUAL = {
-  scale = 1.6,
+  meshId = "official://mesh/90001",
+  skinId = "official://skin/90001_0",
+  scale = 0.80,
+  offsetY = 0.0,
   color = { r = 255, g = 215, b = 90 },
   accentColor = { r = 175, g = 90, b = 255 },
   glow = true,
@@ -379,14 +396,114 @@ Config.FRESNEL_NONE = {
   intensity = 0,
 }
 
--- 头顶持有道具挂件渲染配置（R-035）
-Config.HELD_ITEM_OFFSET_Y = 2.2
-Config.HELD_ITEM_SCALE = 0.75
+-- 头顶持有道具挂件渲染配置（R-035，拍板 4A 具象四池方案）
+Config.HELD_ITEM_OFFSET_Y = 2.55
+Config.HELD_ITEM_SCALE = 0.55
 Config.HELD_ITEM_VISUALS = {
-  Snowball = { r = 135, g = 225, b = 255, glow = true },
-  Flashbang = { r = 255, g = 220, b = 70, glow = true },
-  Teleport = { r = 185, g = 100, b = 255, glow = true },
-  Potion = { r = 90, g = 235, b = 130, glow = false },
+  Snowball = {
+    meshId = "official://mesh/40246",
+    skinId = "official://skin/40246_0",
+    scale = 0.55,
+    offsetX = 0.0,
+    offsetY = 2.55,
+    offsetZ = 0.0,
+    r = 135, g = 225, b = 255, glow = true,
+  },
+  Flashbang = {
+    meshId = "official://mesh/400833",
+    skinId = "official://skin/400833_0",
+    scale = 0.65,
+    offsetX = 0.13,
+    offsetY = 2.55,
+    offsetZ = 0.0,
+    r = 255, g = 220, b = 70, glow = true,
+  },
+  Teleport = {
+    meshId = "official://mesh/50729",
+    skinId = "official://skin/50729_0",
+    scale = 0.10,
+    offsetX = 0.0,
+    offsetY = 2.65,
+    offsetZ = 0.0,
+    r = 185, g = 100, b = 255, glow = true,
+  },
+  Potion = {
+    meshId = "official://mesh/55887",
+    skinId = "official://skin/55887_0",
+    scale = 0.10,
+    offsetX = 0.0,
+    offsetY = 2.25,
+    offsetZ = 0.0,
+    r = 90, g = 235, b = 130, glow = false,
+  },
+}
+
+-- P0 核心战斗特效与音效配置（拍板 5A 竞技克制型，SoundUnit.Volume 刻度为 0~100）
+Config.FX_ASSETS = {
+  ice_break = {
+    effectId = "official://effect/320",
+    audioId = "official://audio/4876",
+    duration = 1.0,
+    volume = 90,
+  },
+  blade_clash = {
+    effectId = "official://effect/2276",
+    audioId = "official://audio/4880",
+    duration = 0.7,
+    volume = 75,
+  },
+  blade_break = {
+    effectId = "official://effect/2311",
+    audioId = "official://audio/14850",
+    duration = 0.9,
+    volume = 90,
+  },
+  player_kill = {
+    effectId = "official://effect/2032",
+    doubleKillEffectId = "official://effect/2073",
+    audioId = "official://audio/5331",
+    duration = 1.0,
+    volume = 100,
+  },
+  held_item_used = {
+    Snowball = {
+      effectId = "official://effect/1228",
+      audioId = "official://audio/10744",
+      duration = 1.0,
+      volume = 90,
+    },
+    Flashbang = {
+      effectId = "official://effect/2264",
+      audioId = "official://audio/10774",
+      duration = 1.0,
+      volume = 95,
+    },
+    Teleport = {
+      departEffectId = "official://effect/2421",
+      arriveEffectId = "official://effect/4191",
+      audioId = "official://audio/14828",
+      duration = 0.9,
+      volume = 90,
+    },
+    Potion = {
+      effectId = "official://effect/3292",
+      audioId = "official://audio/14855",
+      duration = 1.0,
+      volume = 90,
+    },
+  },
+}
+
+-- 百人同屏 VFX/SFX 对象池与限流阈值
+Config.FX_LIMITS = {
+  VIEW_DISTANCE = Config.CLIENT_VIEW_DISTANCE,
+  CLASH_EFFECT_POOL_MAX = 16,
+  CLASH_EFFECT_MAX_PER_FRAME = 2,
+  CLASH_EFFECT_COOLDOWN = 0.10,
+  CLASH_SOUND_POOL_MAX = 4,
+  CLASH_SOUND_MIN_INTERVAL = 0.08,
+  GENERAL_EFFECT_POOL_MAX = 12,
+  GENERAL_SOUND_POOL_MAX = 6,
 }
 
 -- 榜首标记、悬赏与四大排行榜配置（R-029b, R-054）
