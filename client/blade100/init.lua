@@ -154,6 +154,23 @@ local function make_se_ui_host()
         sg:ShowTips(msg, duration)
       end
     end,
+    update_respawn_ui = function(state)
+      local lp = Players and Players.LocalPlayer
+      local pg = lp and lp.PlayerGui
+      local em = pg and pg.EuiManager
+      local root = em and em.GetRootNode and em:GetRootNode()
+      local panel = root and root.FindFirstChild and root:FindFirstChild("Blade100_RespawnPanel", true)
+      if not panel then
+        return
+      end
+      panel.Visible = state.visible == true
+      local cdLabel = panel:FindFirstChild("CountdownLabel", true)
+      if cdLabel then
+        cdLabel.Text = state.isPaused
+          and string.format("支付中暂停 (%ds)", math.ceil(state.pauseRemain or 0))
+          or string.format("复活倒计时: %ds", state.displaySeconds or 0)
+      end
+    end,
     send_intent = function(payload)
       if intentEvent then
         intentEvent:FireServer(payload)
@@ -229,6 +246,9 @@ function Init.start(opts)
   end
   bindFn(function()
     renderer:on_frame()
+    if clientHost.get_server_time then
+      hud:step_time(clientHost.get_server_time())
+    end
   end)
 
   return renderer

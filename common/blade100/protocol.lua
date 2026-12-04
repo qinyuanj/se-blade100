@@ -224,6 +224,9 @@ function Protocol.build_hud_payload(playerState, now)
     heldItem = heldItem,
     canUseHeldItem = (state == Config.PLAYER_STATE.ALIVE) and (heldItem ~= "") and (stunRemain <= 0.0),
     killCount = playerState.killCount or 0,
+    respawnCount = playerState.respawnCount or 0,
+    respawnRemain = math.max(0.0, playerState.respawnRemain or 0.0),
+    permRespawnItemCount = playerState.permRespawnItemCount or 0,
     caps = {
       bladeLevel = s.bladeLevel >= Config.MAX_LEVEL,
       bladeCount = s.bladeCount >= Config.MAX_BLADE_COUNT,
@@ -232,6 +235,38 @@ function Protocol.build_hud_payload(playerState, now)
       walkSpeed = ((perm.move or 0) + (run.move or 0)) >= Config.MAX_MOVE_STEPS,
       maxHealth = ((perm.hp or 0) + (run.hp or 0)) >= Config.MAX_HP_STEPS,
     },
+  }
+end
+
+---构建发送给客户端复活倒计时与操作界面的同步载荷（R-030, R-050）
+function Protocol.build_respawn_payload(playerState, now, extra)
+  local tNow = now or 0.0
+  local opts = extra or {}
+  local state = playerState.state or Config.PLAYER_STATE.ALIVE
+  local isDead = state == Config.PLAYER_STATE.DEAD
+  local visible = opts.visible
+  if visible == nil then
+    visible = isDead
+  end
+  local remain = isDead and math.max(0.0, playerState.respawnRemain or 0.0) or 0.0
+  local isPaused = isDead and playerState.respawnPaused == true
+  local pauseRemain = isPaused and math.max(0.0, (playerState.respawnPauseEnd or 0.0) - tNow) or 0.0
+  local displaySeconds = (remain > 1e-9) and math.ceil(remain - 1e-9) or 0
+
+  return {
+    kind = "respawn_state",
+    serverTime = tNow,
+    visible = visible == true,
+    state = state,
+    respawnRemain = remain,
+    respawnTotal = playerState.respawnTotal or 0.0,
+    displaySeconds = displaySeconds,
+    respawnCount = playerState.respawnCount or 0,
+    permRespawnItemCount = playerState.permRespawnItemCount or 0,
+    isPaused = isPaused,
+    pauseRemain = pauseRemain,
+    canAutoRespawn = isDead,
+    lastMode = opts.lastMode,
   }
 end
 

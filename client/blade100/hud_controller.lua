@@ -38,6 +38,8 @@ function HudController.new(uiHost)
   local self = setmetatable({}, HudController)
   self.host = uiHost or {}
   self.hudStats = nil
+  self.respawnState = nil
+  self._lastStepTime = nil
   return self
 end
 
@@ -118,6 +120,16 @@ local FX_TIP_FORMATTERS = {
       return format_soul_orb_tip(ev), 1.5
     end
   end,
+  player_respawn = function(ev, localId)
+    if localId and ev.userId == localId then
+      if ev.mode == Config.RESPAWN_MODE.KEEP then
+        return "保级复活：已保留局内属性并恢复满血满刀！", 1.8
+      elseif ev.mode == Config.RESPAWN_MODE.COIN then
+        return "乐园币复活：已重返战场（5秒无敌保护）！", 1.8
+      end
+      return "自动复活：已重返战场（5秒无敌保护）！", 1.8
+    end
+  end,
 }
 function HudController:on_state_message(payload)
   if type(payload) ~= "table" then
@@ -127,6 +139,35 @@ function HudController:on_state_message(payload)
     self.hudStats = payload
     if self.host.update_hud then
       self.host.update_hud(payload)
+    end
+    if self.respawnState and self.respawnState.visible and payload.state == Config.PLAYER_STATE.ALIVE then
+      self.respawnState.visible = false
+      self.respawnState.state = Config.PLAYER_STATE.ALIVE
+      self.respawnState.respawnRemain = 0.0
+      self.respawnState.displaySeconds = 0
+      if self.host.update_respawn_ui then
+        self.host.update_respawn_ui(self.respawnState)
+      end
+    end
+  elseif payload.kind == "respawn_state" then
+    self.respawnState = {
+      kind = "respawn_state",
+      serverTime = payload.serverTime,
+      visible = payload.visible == true,
+      state = payload.state,
+      respawnRemain = math.max(0.0, payload.respawnRemain or 0.0),
+      respawnTotal = payload.respawnTotal or 0.0,
+      displaySeconds = payload.displaySeconds or math.ceil(math.max(0.0, payload.respawnRemain or 0.0) - 1e-9),
+      respawnCount = payload.respawnCount or 0,
+      permRespawnItemCount = payload.permRespawnItemCount or 0,
+      isPaused = payload.isPaused == true,
+      pauseRemain = payload.pauseRemain or 0.0,
+      canAutoRespawn = payload.canAutoRespawn == true,
+      lastMode = payload.lastMode,
+    }
+    self._lastStepTime = payload.serverTime
+    if self.host.update_respawn_ui then
+      self.host.update_respawn_ui(self.respawnState)
     end
   end
 end
@@ -207,6 +248,40 @@ end
 
 function HudController:get_hud_state()
   return self.hudStats
+end
+
+function HudController:get_respawn_state()
+  return self.respawnState
+end
+
+---在客户端渲染帧推进本地复活倒计时显示（仅当处于死亡弹出态且未暂停时递减，服务端下发时覆盖校准）
+function HudController:step(dt)
+  local rs = self.respawnState
+  if not rs or not rs.visible or rs.isPaused then
+    return
+  end
+  if not dt or dt <= 0.0 or rs.respawnRemain <= 0.0 then
+    return
+  end
+  local nextRemain = math.max(0.0, rs.respawnRemain - dt)
+  local nextDisplay = (nextRemain > 1e-9) and math.ceil(nextRemain - 1e-9) or 0
+  local changed = nextDisplay ~= rs.displaySeconds or math.abs(nextRemain - rs.respawnRemain) > 1e-6
+  rs.respawnRemain = nextRemain
+  rs.displaySeconds = nextDisplay
+  if changed and self.host.update_respawn_ui then
+    self.host.update_respawn_ui(rs)
+  end
+end
+
+function HudController:step_time(now)
+  if type(now) ~= "number" then
+    return
+  end
+  local prev = self._lastStepTime
+  self._lastStepTime = now
+  if prev ~= nil and now > prev then
+    self:step(now - prev)
+  end
 end
 
 return HudController
