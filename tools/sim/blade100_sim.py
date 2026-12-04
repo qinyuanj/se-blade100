@@ -67,13 +67,15 @@ def run_experiment_b():
         ("无上限失控B", 16, 12.0, 450),
     ]
 
-    print(f"{'配置':<14} | {'刀数':>4} | {'刀长m':>5} | {'转速°/s':>7} | {'刀尖线速m/s':>11} | {'单帧扫弧m':>9} | {'隧穿风险':<8} | {'外圈突进生存率':>13}")
-    print("-" * 96)
+    print(f"{'配置':<14} | {'刀数':>4} | {'刀长m':>5} | {'转速°/s':>7} | {'刀尖线速m/s':>11} | {'单帧扫弧m':>9} | {'2子步扫弧m':>10} | {'隧穿风险':<10} | {'外圈突进生存率':>13}")
+    print("-" * 112)
     for label, n, length, deg_s in configs:
         omega = math.radians(deg_s)
-        v_tip = omega * length
+        r_tip = body_r + length  # 对齐 R-012: P_out = pos + dir * (bodyRadius + bladeLength)
+        v_tip = omega * r_tip
         step_arc = v_tip * dt
-        tunnel = "高(必扫掠)" if step_arc > 2 * body_r else ("中" if step_arc > body_r else "低")
+        substep_arc = step_arc / 2.0
+        tunnel = "高(必扫掠)" if step_arc >= 2 * body_r else ("中(近阈值)" if step_arc > body_r else "低")
 
         # 估算从距离 L+body_r 直线以 1.3x 移速突进到本体(2*body_r)不被任何刀扫到的概率
         # 需要穿越径向距离 d = length - body_r，耗时 t_in = d / (base_speed * 1.3)
@@ -81,11 +83,11 @@ def run_experiment_b():
         t_in = max(0.0, (length - body_r)) / (base_speed * 1.3)
         angular_gap = 2 * math.pi / n
         # 角色在平均半径 r_mid 处所占角宽度
-        r_mid = max(body_r * 1.5, length * 0.6)
+        r_mid = max(body_r * 1.5, body_r + length * 0.5)
         body_angle = 2 * math.asin(min(1.0, body_r / r_mid))
         swept = omega * t_in + body_angle
         survive_prob = max(0.0, 1.0 - swept / angular_gap)
-        print(f"{label:<14} | {n:>4} | {length:>5.1f} | {deg_s:>7} | {v_tip:>11.2f} | {step_arc:>9.2f} | {tunnel:<8} | {survive_prob*100:>12.1f}%")
+        print(f"{label:<14} | {n:>4} | {length:>5.1f} | {deg_s:>7} | {v_tip:>11.2f} | {step_arc:>9.2f} | {substep_arc:>10.2f} | {tunnel:<10} | {survive_prob*100:>12.1f}%")
 
 
 # =============================================================================
@@ -178,7 +180,7 @@ def simulate_map_economy(num_players, target_nodes, duration_s=120, seed=123):
     """
     400x400 地图上的轻量多智能体采集仿真（步长 1.0s）：
     - 每个玩家以 6.5 m/s 向最近冰封移动，到达后需 1.5s 击破获得 1 次成长。
-    - 冰封被击破后，按刷怪器周期补充至 target_nodes（每 2s 最多补充缺口的 25% 或至少 2 个）。
+    - 冰封被击破后，按刷怪器周期补充至 target_nodes（每 2s 最多补充缺口的 35% 或至少 2 个）。
     返回：人均每分钟吃冰封数、平均找冰封耗时、前 30s 零收获新人比例。
     """
     rng = random.Random(seed)
@@ -270,13 +272,13 @@ def run_experiment_f():
     print("实验 F：复活时间公式边界分析 & 金豆永久加成战力倍数对照")
     print("=" * 78)
 
-    print("--- F1: 原公式 T = clamp(8 + deaths*2 - item*5, 1, 60) 在不同死亡次数下的等待秒数 ---")
-    deaths_list = [1, 3, 5, 10, 15, 20, 26, 30]
-    header = f"{'减复活道具数':<14} | " + " | ".join(f"死{d:>2}次" for d in deaths_list)
+    print("--- F1: 原公式 T = clamp(8 + respawns*2 - item*5, 1, 60) 在不同已复活次数下的等待秒数 ---")
+    respawns_list = [0, 1, 3, 5, 10, 15, 20, 26, 30]
+    header = f"{'减复活道具数':<14} | " + " | ".join(f"复{r:>2}次" for r in respawns_list)
     print(header)
     print("-" * len(header))
-    for items in [0, 1, 2, 4, 6, 10]:
-        vals = " | ".join(f"{max(1, min(60, 8 + d * 2 - items * 5)):>4}s" for d in deaths_list)
+    for items in [0, 1, 2, 4, 6, 10, 12]:
+        vals = " | ".join(f"{max(1, min(60, 8 + r * 2 - items * 5)):>4}s" for r in respawns_list)
         print(f"{items:<14} | {vals}")
 
     print("\n--- F2: 永久加成(道具1~6)在不同上限档位下，满氪出生 vs 零氪出生的有效战力比 ---")
