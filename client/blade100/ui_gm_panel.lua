@@ -9,17 +9,15 @@
 
 local UiStyle  = require("client.blade100.ui_style")
 local UiLayout = require("client.blade100.ui_layout")
+local Config   = require("common.blade100.config")
 
 local STYLE = UiStyle.STYLE
 
-local okConfig, GameConfig = pcall(require, "common.blade100.config")
-local BATCH_MIN = (okConfig and GameConfig.GM_BATCH_MIN) or 1
-local BATCH_MAX = (okConfig and GameConfig.GM_BATCH_MAX) or 100
-local BATCH_STEP = (okConfig and GameConfig.GM_BATCH_STEP) or 5
-local BATCH_PRESET_ORDER = (okConfig and GameConfig.GM_BATCH_PRESET_ORDER)
-  or { "zero_blade", "normal", "maxed", "mixed" }
-local BATCH_PRESET_LABELS = (okConfig and GameConfig.GM_BATCH_PRESET_LABELS)
-  or { zero_blade = "木桩", normal = "普通", maxed = "满配", mixed = "混合" }
+local BATCH_MIN = Config.GM_BATCH_MIN
+local BATCH_MAX = Config.GM_BATCH_MAX
+local BATCH_STEP = Config.GM_BATCH_STEP
+local BATCH_PRESET_ORDER = Config.GM_BATCH_PRESET_ORDER
+local BATCH_PRESET_LABELS = Config.GM_BATCH_PRESET_LABELS
 local BATCH_COUNT_SHORTCUTS = { 10, 30, 50, 100 }
 
 local UiGmPanel = {}
@@ -103,7 +101,7 @@ local ACK_REASON_LABELS = {
   invalid_payload     = "载荷无效",
   invalid_arg         = "参数无效",
   player_dead         = "死亡态不可用",
-  dummy_limit_reached = "假人已满(" .. tostring((okConfig and GameConfig.GM_MAX_DUMMIES) or 100) .. ")",
+  dummy_limit_reached = "假人已满(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
   quota_exceeded      = "生成物已达上限",
   no_dummy            = "场上无存活假人",
 }
@@ -281,6 +279,29 @@ local function refresh_batch_preset_buttons(self)
   end
 end
 
+---创建批量撒点行内的按钮：统一触控开关与连接收集，仅暴露差异字段
+local function create_batch_btn(self, world, parent, api, spec)
+  local handle = UiStyle.CreateColorBtn(world, {
+    parent       = parent,
+    name         = spec.name,
+    labelName    = spec.labelName,
+    x            = spec.x,
+    y            = spec.y,
+    w            = spec.w,
+    h            = spec.h,
+    color        = spec.color,
+    pressColor   = spec.pressColor,
+    text         = spec.text,
+    textColor    = STYLE.TXT_INK_COLOR,
+    fontSize     = spec.fontSize,
+    touchEnabled = true,
+    swallowTouch = true,
+    onClick      = spec.onClick,
+  }, api)
+  append_conns(self.conns, handle.conns)
+  return handle
+end
+
 ---在靶场列表首部插入批量撒点控制行：预设四选一 + 步进/生成 + 常用档位
 local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, api, fsMicro)
   local nodes = self.nodes
@@ -301,27 +322,22 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
   local presetW = math.max(20, math.floor((rowW - presetGap * (presetCount - 1)) / presetCount))
   for idx, key in ipairs(BATCH_PRESET_ORDER) do
     local px = presetW * (idx - 0.5) + presetGap * (idx - 1)
-    local handle = UiStyle.CreateColorBtn(world, {
-      parent       = presetRow,
-      name         = "btn_gmBatchPreset_" .. tostring(key),
-      labelName    = "label_gmBatchPreset_" .. tostring(key),
-      x            = px,
-      y            = rowH * 0.5,
-      w            = presetW,
-      h            = btnH,
-      color        = STYLE.PARCHMENT_INSET_COLOR,
-      pressColor   = STYLE.WOOD_BEVEL_COLOR,
-      text         = BATCH_PRESET_LABELS[key] or tostring(key),
-      textColor    = STYLE.TXT_INK_COLOR,
-      fontSize     = fsMicro,
-      touchEnabled = true,
-      swallowTouch = true,
-      onClick      = function()
+    local handle = create_batch_btn(self, world, presetRow, api, {
+      name      = "btn_gmBatchPreset_" .. tostring(key),
+      labelName = "label_gmBatchPreset_" .. tostring(key),
+      x         = px,
+      y         = rowH * 0.5,
+      w         = presetW,
+      h         = btnH,
+      color     = STYLE.PARCHMENT_INSET_COLOR,
+      pressColor = STYLE.WOOD_BEVEL_COLOR,
+      text      = BATCH_PRESET_LABELS[key] or tostring(key),
+      fontSize  = fsMicro,
+      onClick   = function()
         self._batchPreset = key
         refresh_batch_preset_buttons(self)
       end,
-    }, api)
-    append_conns(self.conns, handle.conns)
+    })
     nodes.batchPresetBtns[key] = handle
     nodes["btn_gmBatchPreset_" .. tostring(key)] = handle.root
   end
@@ -346,27 +362,22 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
   local xPlus = minusW + gapW + countW + gapW + plusW * 0.5
   local xSpawn = minusW + gapW + countW + gapW + plusW + gapW + spawnW * 0.5
 
-  local minusBtn = UiStyle.CreateColorBtn(world, {
-    parent       = stepRow,
-    name         = "btn_gmBatchMinus",
-    labelName    = "label_gmBatchMinus",
-    x            = xMinus,
-    y            = rowH * 0.5,
-    w            = minusW,
-    h            = btnH,
-    color        = STYLE.TAB_BG_DEEP_COLOR,
-    pressColor   = STYLE.WOOD_OUTER_COLOR,
-    text         = "-" .. tostring(BATCH_STEP),
-    textColor    = STYLE.TXT_INK_COLOR,
-    fontSize     = fsMicro,
-    touchEnabled = true,
-    swallowTouch = true,
-    onClick      = function()
+  local minusBtn = create_batch_btn(self, world, stepRow, api, {
+    name      = "btn_gmBatchMinus",
+    labelName = "label_gmBatchMinus",
+    x         = xMinus,
+    y         = rowH * 0.5,
+    w         = minusW,
+    h         = btnH,
+    color     = STYLE.TAB_BG_DEEP_COLOR,
+    pressColor = STYLE.WOOD_OUTER_COLOR,
+    text      = "-" .. tostring(BATCH_STEP),
+    fontSize  = fsMicro,
+    onClick   = function()
       self._batchCount = clamp_batch_count(self._batchCount - BATCH_STEP)
       refresh_batch_count_label(self)
     end,
-  }, api)
-  append_conns(self.conns, minusBtn.conns)
+  })
   nodes.btn_gmBatchMinus = minusBtn.root
 
   local countLabel = UiStyle.CreateLabel(world, {
@@ -383,53 +394,43 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
   }, api)
   nodes.label_gmBatchCount = countLabel
 
-  local plusBtn = UiStyle.CreateColorBtn(world, {
-    parent       = stepRow,
-    name         = "btn_gmBatchPlus",
-    labelName    = "label_gmBatchPlus",
-    x            = xPlus,
-    y            = rowH * 0.5,
-    w            = plusW,
-    h            = btnH,
-    color        = STYLE.TAB_BG_DEEP_COLOR,
-    pressColor   = STYLE.WOOD_OUTER_COLOR,
-    text         = "+" .. tostring(BATCH_STEP),
-    textColor    = STYLE.TXT_INK_COLOR,
-    fontSize     = fsMicro,
-    touchEnabled = true,
-    swallowTouch = true,
-    onClick      = function()
+  local plusBtn = create_batch_btn(self, world, stepRow, api, {
+    name      = "btn_gmBatchPlus",
+    labelName = "label_gmBatchPlus",
+    x         = xPlus,
+    y         = rowH * 0.5,
+    w         = plusW,
+    h         = btnH,
+    color     = STYLE.TAB_BG_DEEP_COLOR,
+    pressColor = STYLE.WOOD_OUTER_COLOR,
+    text      = "+" .. tostring(BATCH_STEP),
+    fontSize  = fsMicro,
+    onClick   = function()
       self._batchCount = clamp_batch_count(self._batchCount + BATCH_STEP)
       refresh_batch_count_label(self)
     end,
-  }, api)
-  append_conns(self.conns, plusBtn.conns)
+  })
   nodes.btn_gmBatchPlus = plusBtn.root
 
-  local spawnBtn = UiStyle.CreateColorBtn(world, {
-    parent       = stepRow,
-    name         = "btn_gmBatchSpawn",
-    labelName    = "label_gmBatchSpawn",
-    x            = xSpawn,
-    y            = rowH * 0.5,
-    w            = spawnW,
-    h            = btnH,
-    color        = STYLE.BTN_CTA_GOLD_COLOR,
-    pressColor   = STYLE.BTN_CTA_GOLD_PRESS,
-    text         = "批量铺",
-    textColor    = STYLE.TXT_INK_COLOR,
-    fontSize     = fsMicro,
-    touchEnabled = true,
-    swallowTouch = true,
-    onClick      = function()
+  local spawnBtn = create_batch_btn(self, world, stepRow, api, {
+    name      = "btn_gmBatchSpawn",
+    labelName = "label_gmBatchSpawn",
+    x         = xSpawn,
+    y         = rowH * 0.5,
+    w         = spawnW,
+    h         = btnH,
+    color     = STYLE.BTN_CTA_GOLD_COLOR,
+    pressColor = STYLE.BTN_CTA_GOLD_PRESS,
+    text      = "批量铺",
+    fontSize  = fsMicro,
+    onClick   = function()
       dispatch_command(self, {
         action = "spawn_dummy_batch",
         preset = self._batchPreset,
         count  = self._batchCount,
       })
     end,
-  }, api)
-  append_conns(self.conns, spawnBtn.conns)
+  })
   nodes.btn_gmBatchSpawn = spawnBtn.root
 
   -- 行 3：常用档位 10 / 30 / 50 / 100
@@ -446,27 +447,22 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
   local shortcutW = math.max(20, math.floor((rowW - presetGap * (shortcutCount - 1)) / shortcutCount))
   for idx, value in ipairs(BATCH_COUNT_SHORTCUTS) do
     local sx = shortcutW * (idx - 0.5) + presetGap * (idx - 1)
-    local handle = UiStyle.CreateColorBtn(world, {
-      parent       = shortcutRow,
-      name         = "btn_gmBatchCount_" .. tostring(value),
-      labelName    = "label_gmBatchCount_" .. tostring(value),
-      x            = sx,
-      y            = rowH * 0.5,
-      w            = shortcutW,
-      h            = btnH,
-      color        = STYLE.PARCHMENT_INSET_COLOR,
-      pressColor   = STYLE.WOOD_BEVEL_COLOR,
-      text         = tostring(value),
-      textColor    = STYLE.TXT_INK_COLOR,
-      fontSize     = fsMicro,
-      touchEnabled = true,
-      swallowTouch = true,
-      onClick      = function()
+    local handle = create_batch_btn(self, world, shortcutRow, api, {
+      name      = "btn_gmBatchCount_" .. tostring(value),
+      labelName = "label_gmBatchCount_" .. tostring(value),
+      x         = sx,
+      y         = rowH * 0.5,
+      w         = shortcutW,
+      h         = btnH,
+      color     = STYLE.PARCHMENT_INSET_COLOR,
+      pressColor = STYLE.WOOD_BEVEL_COLOR,
+      text      = tostring(value),
+      fontSize  = fsMicro,
+      onClick   = function()
         self._batchCount = clamp_batch_count(value)
         refresh_batch_count_label(self)
       end,
-    }, api)
-    append_conns(self.conns, handle.conns)
+    })
     nodes["btn_gmBatchCount_" .. tostring(value)] = handle.root
   end
 

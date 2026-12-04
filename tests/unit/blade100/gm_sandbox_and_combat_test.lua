@@ -611,7 +611,7 @@ describe("blade100 GM 批量撒点（BatchSpawn）", function()
       local d = math.sqrt(Geometry.xz_distance_sq(pos.x, pos.z, 0.0, 0.0))
       assert.is_true(d >= Config.GM_BATCH_PLAYER_MIN_DIST - 1e-6)
     end
-    assert.is_true(min_pairwise_dist(positions) >= Config.GM_BATCH_DUMMY_MIN_DIST_RELAX[1] - 1e-6)
+    assert.is_true(min_pairwise_dist(positions) >= Config.GM_BATCH_DUMMY_MIN_DIST_TIERS[1] - 1e-6)
 
     -- 同一 tick 内重复执行：位置完全一致（确定性 RNG）
     local again = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "normal", count = 10 }, true)

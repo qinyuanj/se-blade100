@@ -510,6 +510,8 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       { action = "spawn_ice", kind = "epic" },
       { action = "spawn_dummy" },
       { action = "spawn_dummy", preset = "boss" },
+      -- mixed 仅属于批量撒点，单点生成不白名单内
+      { action = "spawn_dummy", preset = "mixed" },
       { action = "dummy_action" },
       { action = "dummy_action", op = "nuke" },
     }

@@ -114,6 +114,13 @@ local VALID_DUMMY_PRESETS = {
   zero_blade = true,
   normal = true,
   maxed = true,
+}
+
+-- mixed 仅用于批量撒点，单点生成不接受
+local VALID_BATCH_PRESETS = {
+  zero_blade = true,
+  normal = true,
+  maxed = true,
   mixed = true,
 }
 
@@ -150,7 +157,7 @@ local ACTION_SCHEMA = {
   spawn_dummy = { argKey = "preset", enum = VALID_DUMMY_PRESETS },
   spawn_dummy_batch = {
     argKey = "preset",
-    enum = VALID_DUMMY_PRESETS,
+    enum = VALID_BATCH_PRESETS,
     intArgKey = "count",
     intMin = Config.GM_BATCH_MIN,
     intMax = Config.GM_BATCH_MAX,
@@ -186,9 +193,7 @@ function GmProtocol.validate_command(payload)
       if type(v) ~= "number" or v ~= math.floor(v) then
         return false, "invalid_arg"
       end
-      local intMin = schema.intMin or 1
-      local intMax = schema.intMax or intMin
-      if v < intMin or v > intMax then
+      if v < schema.intMin or v > schema.intMax then
         return false, "invalid_arg"
       end
     else

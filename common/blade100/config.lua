@@ -311,7 +311,7 @@ Config.GM_BATCH_PRESET_LABELS = {
 Config.GM_BATCH_MIX = { normal = 0.6, zero_blade = 0.2, maxed = 0.2 }
 Config.GM_BATCH_CELL_JITTER = 0.35
 Config.GM_BATCH_PLAYER_MIN_DIST = 10.0
-Config.GM_BATCH_DUMMY_MIN_DIST_RELAX = { 6.0, 4.0, 2.0 }
+Config.GM_BATCH_DUMMY_MIN_DIST_TIERS = { 6.0, 4.0, 2.0 }
 -- 撒点禁区：等级 >= 8 的刀阵覆盖圈（半径 = 刀长 + 余量）
 Config.GM_BATCH_EXCLUDE_LEVEL = 8
 Config.GM_BATCH_EXCLUDE_PAD = 1.0
