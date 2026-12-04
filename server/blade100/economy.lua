@@ -43,40 +43,47 @@ function Economy.build_perm_record(player)
   return {
     version = 1,
     permStats = Stats.copy_stats(player and player.permStats, Config.MAX_PERM_STEPS),
-    permRespawnItemCount = Stats.clamp(
-      player and player.permRespawnItemCount or 0,
+    permRespawnCharmCount = Stats.clamp(
+      player and player.permRespawnCharmCount or 0,
       0,
       Config.MAX_RESPAWN_CHARMS
     ),
   }
 end
 
----从 Host 读取玩家永久属性（优先保留本进程内曾写盘失败的未落盘记录）
+---从 Host 读取玩家永久属性（优先保留本进程内曾写盘失败的未落盘记录，并兼容旧存档键名）
 function Economy:load_player_perm(host, userId)
   local pending = self.pendingDirty[userId]
   if pending then
     return Stats.copy_stats(pending.permStats, Config.MAX_PERM_STEPS),
-      Stats.clamp(pending.permRespawnItemCount or 0, 0, Config.MAX_RESPAWN_CHARMS),
+      Stats.clamp(pending.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS),
+      true,
       true
   end
 
   local saved, loadOk = nil, true
   if host and host.load_perm then
-    local res, okFlag = host.load_perm(userId)
-    saved = res
-    if okFlag == false then
+    local callOk, res, okFlag = pcall(host.load_perm, userId)
+    if not callOk then
       loadOk = false
+    else
+      saved = res
+      if okFlag == false then
+        loadOk = false
+      end
     end
   end
-  local rawPerm = saved and (saved.permStats or saved) or nil
+  local rawPerm = (loadOk and saved) and (saved.permStats or saved) or nil
   local permStats = Stats.copy_stats(rawPerm, Config.MAX_PERM_STEPS)
-  local charms = saved and (saved.permRespawnItemCount or saved.respawnCharms) or 0
+  local charms = (loadOk and saved)
+    and (saved.permRespawnCharmCount or saved.permRespawnItemCount or saved.respawnCharms)
+    or 0
   return permStats, Stats.clamp(charms, 0, Config.MAX_RESPAWN_CHARMS), false, loadOk
 end
 
 ---标记玩家永久资产存在未持久化变更
 function Economy:mark_dirty(player)
-  if not player or not player.userId then
+  if not player or not player.userId or player.permLoadFailed then
     return
   end
   player.permDirty = true
@@ -84,6 +91,9 @@ function Economy:mark_dirty(player)
 end
 
 local function flush_record(self, host, userId, record, player)
+  if player and player.permLoadFailed then
+    return false, "perm_load_failed"
+  end
   if not host or not host.save_perm then
     return false, "save_perm_unavailable"
   end
@@ -102,10 +112,13 @@ local function flush_record(self, host, userId, record, player)
   return false, err
 end
 
----将单个玩家的脏永久资产写入 Blade100_Perm_v1（无变更时不写库）
+---将单个玩家的脏永久资产写入 Blade100_Perm_v1（无变更时不写库；读档失败禁止覆写）
 function Economy:flush_player(player, host)
   if not player or not player.userId then
     return true, 0
+  end
+  if player.permLoadFailed then
+    return false, 0, "perm_load_failed"
   end
   local uid = player.userId
   if not player.permDirty and not self.pendingDirty[uid] then
@@ -122,7 +135,7 @@ function Economy:flush_all(players, host)
   local uids = {}
 
   for uid, player in pairs(players or {}) do
-    if player.permDirty or self.pendingDirty[uid] then
+    if (not player.permLoadFailed) and (player.permDirty or self.pendingDirty[uid]) then
       recordsByUid[uid] = {
         record = Economy.build_perm_record(player),
         player = player,
@@ -137,7 +150,7 @@ function Economy:flush_all(players, host)
         record = {
           version = pending.version or 1,
           permStats = Stats.copy_stats(pending.permStats, Config.MAX_PERM_STEPS),
-          permRespawnItemCount = Stats.clamp(pending.permRespawnItemCount or 0, 0, Config.MAX_RESPAWN_CHARMS),
+          permRespawnCharmCount = Stats.clamp(pending.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS),
         },
         player = nil,
       }
@@ -245,13 +258,13 @@ local function apply_perm_stat_purchase(self, runtime, player, item, qty, now)
 end
 
 local function apply_respawn_charm_purchase(self, runtime, player, item, qty, now)
-  local current = player.permRespawnItemCount or 0
+  local current = player.permRespawnCharmCount or 0
   if current >= Config.MAX_RESPAWN_CHARMS then
     return { ok = false, reason = "respawn_charm_capped", goodsId = item.goodsId }
   end
 
   local add = math.min(qty, Config.MAX_RESPAWN_CHARMS - current)
-  player.permRespawnItemCount = current + add
+  player.permRespawnCharmCount = current + add
   self:mark_dirty(player)
 
   if player.state == Config.PLAYER_STATE.DEAD then
@@ -275,7 +288,7 @@ local function apply_respawn_charm_purchase(self, runtime, player, item, qty, no
         userId = player.userId,
         goodsId = item.goodsId,
         category = item.category,
-        newValue = player.permRespawnItemCount,
+        newValue = player.permRespawnCharmCount,
         respawnRemain = player.respawnRemain,
         label = item.label,
       },
@@ -287,7 +300,7 @@ local function apply_respawn_charm_purchase(self, runtime, player, item, qty, no
     goodsId = item.goodsId,
     category = item.category,
     granted = add,
-    newValue = player.permRespawnItemCount,
+    newValue = player.permRespawnCharmCount,
     respawnRemain = player.respawnRemain,
   }
 end
@@ -376,30 +389,67 @@ local function apply_paid_respawn_purchase(runtime, player, item, now)
   return { ok = false, reason = "not_dead", goodsId = item.goodsId, mode = mode }
 end
 
----开启死亡倒计时支付暂停锁（最长 15s，仅 Dead 状态有效）（R-052）
+---开启死亡倒计时支付暂停锁（同一次死亡周期总计最长 15s，防重复发送续期或超时重锁；R-052）
 function Economy:pause_respawn_timer(runtime, player, now, payload)
   if not player or player.state ~= Config.PLAYER_STATE.DEAD then
     return { handled = true, ok = false, reason = "not_dead" }
   end
 
   local tNow = now or runtime.host.now()
+
+  if player.respawnPaused then
+    if (player.respawnPauseEnd or 0.0) > (tNow + TIME_EPS) then
+      return {
+        handled = true,
+        ok = false,
+        reason = "already_paused",
+        isPaused = true,
+        pauseEnd = player.respawnPauseEnd,
+        pauseRemain = math.max(0.0, player.respawnPauseEnd - tNow),
+      }
+    end
+    player.respawnPaused = false
+    player.respawnPauseEnd = 0.0
+    player.respawnPauseStart = 0.0
+    player.respawnPauseBudget = 0.0
+    player.respawnPauseExhausted = true
+  end
+
+  local budget = player.respawnPauseBudget
+  if budget == nil then
+    budget = Config.RESPAWN_PAUSE_MAX_SECONDS
+  end
+  if player.respawnPauseExhausted or budget <= TIME_EPS then
+    player.respawnPauseExhausted = true
+    player.respawnPauseBudget = 0.0
+    return {
+      handled = true,
+      ok = false,
+      reason = "pause_lock_exhausted",
+      isPaused = false,
+      pauseRemain = 0.0,
+    }
+  end
+
   local reqDur = payload and tonumber(payload.duration) or Config.RESPAWN_PAUSE_MAX_SECONDS
   if not reqDur or reqDur <= 0 then
     reqDur = Config.RESPAWN_PAUSE_MAX_SECONDS
   end
-  local dur = math.min(Config.RESPAWN_PAUSE_MAX_SECONDS, reqDur)
+  local dur = math.min(Config.RESPAWN_PAUSE_MAX_SECONDS, budget, reqDur)
 
   player.respawnPaused = true
+  player.respawnPauseStart = tNow
   player.respawnPauseEnd = tNow + dur
   runtime:_send_respawn_state(player, tNow)
 
   if payload and payload.prompt == true and payload.goodsId and runtime.host.prompt_goods then
     local item = self:resolve_goods(payload.goodsId)
+    local isPermCategory = item and (item.category == "perm_stat" or item.category == "respawn_charm")
     local capped = item and (
       (item.category == "perm_stat" and Stats.is_perm_stat_capped(player.permStats, item.permKey))
-      or (item.category == "respawn_charm" and Stats.is_respawn_charm_capped(player.permRespawnItemCount))
+      or (item.category == "respawn_charm" and Stats.is_respawn_charm_capped(player.permRespawnCharmCount))
     )
-    if not capped then
+    if (not capped) and not (isPermCategory and player.permLoadFailed) then
       runtime.host.prompt_goods(player.userId, payload.goodsId)
     end
   end
@@ -413,14 +463,31 @@ function Economy:pause_respawn_timer(runtime, player, now, payload)
   }
 end
 
----取消支付并解除死亡倒计时暂停锁（R-052）
+---取消支付并解除死亡倒计时暂停锁（扣除已消耗预算防止取消后无限重锁；R-052）
 function Economy:cancel_respawn_pause(runtime, player, now)
   if not player or player.state ~= Config.PLAYER_STATE.DEAD then
     return { handled = true, ok = false, reason = "not_dead" }
   end
   local tNow = now or runtime.host.now()
+  if player.respawnPaused then
+    local spent = math.max(0.0, tNow - (player.respawnPauseStart or tNow))
+    local prevBudget = player.respawnPauseBudget
+    if prevBudget == nil then
+      prevBudget = Config.RESPAWN_PAUSE_MAX_SECONDS
+    end
+    local nextBudget = math.max(0.0, prevBudget - spent)
+    if (player.respawnPauseEnd or 0.0) > 0.0 and (tNow + TIME_EPS) >= player.respawnPauseEnd then
+      nextBudget = 0.0
+    end
+    player.respawnPauseBudget = nextBudget
+    if nextBudget <= TIME_EPS then
+      player.respawnPauseBudget = 0.0
+      player.respawnPauseExhausted = true
+    end
+  end
   player.respawnPaused = false
   player.respawnPauseEnd = 0.0
+  player.respawnPauseStart = 0.0
   runtime:_send_respawn_state(player, tNow)
   return {
     handled = true,
@@ -460,10 +527,15 @@ function Economy:process_purchase(runtime, userId, goodsId, count, txId, now)
 
   local tNow = now or runtime.host.now()
   local res
-  if item.category == "perm_stat" then
-    res = apply_perm_stat_purchase(self, runtime, player, item, qty, tNow)
-  elseif item.category == "respawn_charm" then
-    res = apply_respawn_charm_purchase(self, runtime, player, item, qty, tNow)
+  if item.category == "perm_stat" or item.category == "respawn_charm" then
+    if player.permLoadFailed then
+      return { ok = false, reason = "perm_load_failed", goodsId = goodsId }
+    end
+    if item.category == "perm_stat" then
+      res = apply_perm_stat_purchase(self, runtime, player, item, qty, tNow)
+    else
+      res = apply_respawn_charm_purchase(self, runtime, player, item, qty, tNow)
+    end
   elseif item.category == "respawn" then
     res = apply_paid_respawn_purchase(runtime, player, item, tNow)
   else

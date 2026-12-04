@@ -212,4 +212,342 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(1, #hudUpdates)
     assert.are.equal(5, handles.hud:get_hud_state().bladeLevel)
   end)
+
+  it("SE EUI 接线：使用 EUIButton.Disabled 置灰、动态视口更新榜首箭 Position/Opacity/Rotation/Visible、更新 HUD 并绑定商城与移动端道具按钮", function()
+    local function make_signal()
+      local cbs = {}
+      return {
+        Connect = function(_, fn) cbs[#cbs + 1] = fn end,
+        Fire = function(_, ...)
+          for _, fn in ipairs(cbs) do fn(...) end
+        end,
+      }
+    end
+
+    local function make_strict_eui_node(name, allowedFields)
+      local data = { Name = name, children = {}, Visible = false }
+      for k, v in pairs(allowedFields or {}) do
+        data[k] = v
+      end
+      local node = {}
+      function node:FindFirstChild(targetName, recursive)
+        for _, ch in ipairs(data.children) do
+          if ch.Name == targetName then
+            return ch
+          end
+          if recursive then
+            local found = ch:FindFirstChild(targetName, true)
+            if found then
+              return found
+            end
+          end
+        end
+        return nil
+      end
+      function node:AddChild(child)
+        data.children[#data.children + 1] = child
+        return child
+      end
+      return setmetatable(node, {
+        __index = function(_, key)
+          return data[key]
+        end,
+        __newindex = function(_, key, val)
+          if allowedFields and allowedFields[key] == nil then
+            error("forbidden EUI property write on " .. tostring(name) .. ": " .. tostring(key))
+          end
+          data[key] = val
+        end,
+      })
+    end
+
+    local EUI_NODE_FIELDS = { Visible = true, Position = true, Opacity = true, Rotation = true }
+    local EUI_LABEL_FIELDS = { Visible = true, Text = true }
+    local EUI_BTN_FIELDS = { Visible = true, Disabled = true, ButtonText = true }
+
+    local rootNode = make_strict_eui_node("Root", EUI_NODE_FIELDS)
+    local hudPanel = rootNode:AddChild(make_strict_eui_node("Blade100_HudPanel", EUI_NODE_FIELDS))
+    local lvLabel = hudPanel:AddChild(make_strict_eui_node("LevelLabel", EUI_LABEL_FIELDS))
+    local bladeCntLabel = hudPanel:AddChild(make_strict_eui_node("BladeCountLabel", EUI_LABEL_FIELDS))
+    local hpLabel = hudPanel:AddChild(make_strict_eui_node("HealthLabel", EUI_LABEL_FIELDS))
+    local killLabel = hudPanel:AddChild(make_strict_eui_node("KillCountLabel", EUI_LABEL_FIELDS))
+    local heldLabel = hudPanel:AddChild(make_strict_eui_node("HeldItemLabel", EUI_LABEL_FIELDS))
+    local useItemBtn = hudPanel:AddChild(make_strict_eui_node("Blade100_UseItemButton", {
+      Visible = true,
+      Disabled = true,
+      ButtonText = "",
+      OnClicked = make_signal(),
+    }))
+
+    local respawnPanel = rootNode:AddChild(make_strict_eui_node("Blade100_RespawnPanel", EUI_NODE_FIELDS))
+    local cdLabel = respawnPanel:AddChild(make_strict_eui_node("CountdownLabel", EUI_LABEL_FIELDS))
+    local shopButtons = {}
+    for _, entry in ipairs(Config.SHOP_CATALOG) do
+      local btn = make_strict_eui_node("ShopItem_" .. tostring(entry.goodsId), {
+        Visible = true,
+        Disabled = false,
+        ButtonText = entry.label,
+        OnClicked = make_signal(),
+      })
+      respawnPanel:AddChild(btn)
+      shopButtons[entry.goodsId] = btn
+    end
+
+    local leaderArrow = rootNode:AddChild(make_strict_eui_node("Blade100_LeaderArrow", {
+      Visible = false,
+      Position = false,
+      Opacity = 0,
+      Rotation = 0,
+    }))
+    local boardPanel = rootNode:AddChild(make_strict_eui_node("Blade100_LeaderboardPanel", EUI_NODE_FIELDS))
+    local leaderNameLabel = boardPanel:AddChild(make_strict_eui_node("LeaderNameLabel", EUI_LABEL_FIELDS))
+
+    local tips = {}
+    local sentIntents = {}
+    local purchasePanels = {}
+    local stateSignal = make_signal()
+    local fxSignal = make_signal()
+    local frameSignal = make_signal()
+    local serverTime = 10.0
+
+    local leaderSnapshot = {
+      userId = "leader_1",
+      x = 120.0,
+      y = 2.0,
+      z = 0.0,
+      attrs = {
+        B_State = Config.PLAYER_STATE.ALIVE,
+        B_AnchorTime = 0.0,
+        B_AnchorTheta = 0.0,
+        B_Omega = math.rad(90),
+        B_Count = 3,
+        B_Len = 3.0,
+        B_Level = 1,
+        B_Mask = 7,
+        B_ShieldEnd = 0.0,
+        B_IsLeader = true,
+      },
+    }
+    local localChar = {
+      pos = { x = 0.0, y = 2.0, z = 0.0 },
+      attrs = {
+        B_State = Config.PLAYER_STATE.ALIVE,
+        B_AnchorTime = 0.0,
+        B_AnchorTheta = 0.0,
+        B_Omega = math.rad(90),
+        B_Count = 3,
+        B_Len = 3.0,
+        B_Level = 1,
+        B_Mask = 7,
+        B_ShieldEnd = 0.0,
+        B_IsLeader = false,
+      },
+      GetPosition = function(self) return self.pos end,
+      GetAttribute = function(self, k) return self.attrs[k] end,
+      EnableFresnelEffect = function() end,
+    }
+    local leaderChar = {
+      pos = { x = 120.0, y = 2.0, z = 0.0 },
+      attrs = leaderSnapshot.attrs,
+      GetPosition = function(self) return self.pos end,
+      GetAttribute = function(self, k) return self.attrs[k] end,
+      EnableFresnelEffect = function() end,
+    }
+    local localPlayer = {
+      UserId = "p1",
+      Character = localChar,
+      PlayerGui = {
+        ScreenGui = { ShowTips = function(_, msg, dur) tips[#tips + 1] = { msg = msg, dur = dur } end },
+        EuiManager = { GetRootNode = function() return rootNode end },
+      },
+    }
+    local leaderPlayer = {
+      UserId = "leader_1",
+      Character = leaderChar,
+    }
+
+    local viewportMode = "hd1080"
+    local cameraService = setmetatable({
+      WorldToScreenPoint = function(_, wp)
+        if wp.x > 50 then
+          return { x = 1800, y = 540, z = 10 }, true
+        end
+        return { x = 960, y = 540, z = 10 }, true
+      end,
+    }, {
+      __index = function(_, key)
+        if key == "ViewportSize" then
+          if viewportMode == "hd1080" then
+            return { x = 1920, y = 1080 }
+          elseif viewportMode == "error" then
+            error("viewport unavailable")
+          end
+          return nil
+        end
+        return nil
+      end,
+    })
+
+    local services = {
+      World = {
+        GetServerTime = function() return serverTime end,
+        CreateUnit = function() return { ModelVisible = false, Scale = nil, PivotTo = function() end } end,
+      },
+      Players = {
+        LocalPlayer = localPlayer,
+        GetPlayers = function() return { localPlayer, leaderPlayer } end,
+        GetPlayerByUserId = function(_, uid)
+          return uid == "p1" and localPlayer or (uid == "leader_1" and leaderPlayer or nil)
+        end,
+      },
+      CameraService = cameraService,
+      StarterGui = { SetCoreGuiEnabled = function() end },
+      UserInputService = { InputBegan = make_signal() },
+      RunService = { FrameUpdate = frameSignal },
+      CommodityService = {
+        ShowGoodsPurchasePanel = function(_, player, goodsId, showTime)
+          purchasePanels[#purchasePanels + 1] = { userId = player.UserId, goodsId = goodsId, showTime = showTime }
+        end,
+      },
+    }
+    local env = {
+      Enums = {
+        CoreGuiType = { RollButton = 1, RushButton = 2, LiftButton = 3 },
+        KeyCode = { E = "E" },
+      },
+      Vector2 = { New = function(x, y) return { x = x, y = y } end },
+      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
+      CFrame = {
+        New = function(v) return { pos = v } end,
+        LookAlong = function(pos, dir) return { pos = pos, dir = dir } end,
+      },
+      Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
+      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
+      RemoteEvent = {
+        New = function(name)
+          if name == Config.EVENTS.STATE then
+            return { OnClientEvent = stateSignal }
+          elseif name == Config.EVENTS.FX then
+            return { OnClientEvent = fxSignal }
+          elseif name == Config.EVENTS.INTENT then
+            return {
+              FireServer = function(_, payload)
+                sentIntents[#sentIntents + 1] = payload
+              end,
+            }
+          end
+          return { OnClientEvent = make_signal() }
+        end,
+      },
+      game = {
+        GetService = function(_, name) return services[name] end,
+      },
+    }
+
+    ClientInit.start({ env = env })
+
+    -- 1) HUD 状态更新 + 移动端主动道具按钮点击绑定
+    stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 4,
+      bladeCount = 5,
+      aliveBladeCount = 4,
+      bladeSpeedDeg = 150,
+      bladeLength = 4.0,
+      walkSpeed = 7.8,
+      health = 115,
+      maxHealth = 130,
+      killCount = 3,
+      heldItem = Config.HELD_ITEM.SNOWBALL,
+      canUseHeldItem = true,
+    })
+    assert.matches("4", lvLabel.Text)
+    assert.matches("4/5", bladeCntLabel.Text)
+    assert.matches("115/130", hpLabel.Text)
+    assert.matches("3", killLabel.Text)
+    assert.matches("Snowball", heldLabel.Text)
+    assert.is_false(useItemBtn.Disabled)
+
+    useItemBtn.OnClicked:Fire(localPlayer)
+    assert.are.equal(1, #sentIntents)
+    assert.are.equal(Config.INTENT_KIND.USE_HELD_ITEM, sentIntents[1].kind)
+
+    -- 眩晕后移动端按钮置灰且点击被拦截
+    stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 4,
+      bladeCount = 5,
+      aliveBladeCount = 4,
+      health = 115,
+      maxHealth = 130,
+      heldItem = Config.HELD_ITEM.SNOWBALL,
+      isStunned = true,
+      stunRemain = 2.5,
+      canUseHeldItem = false,
+    })
+    assert.is_true(useItemBtn.Disabled)
+    useItemBtn.OnClicked:Fire(localPlayer)
+    assert.are.equal(1, #sentIntents)
+
+    -- 2) 死亡复活商城：使用 EUIButton.Disabled 置灰，不写 Enabled / SetEnabled；并绑定按钮点击事件
+    stateSignal:Fire({
+      kind = "respawn_state",
+      serverTime = 10.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      displaySeconds = 8,
+      permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+      permRespawnCharmCount = 12,
+    })
+    assert.is_true(respawnPanel.Visible)
+    assert.matches("8", cdLabel.Text)
+    assert.is_true(shopButtons[Config.GOODS_ID.PERM_LV].Disabled)
+    assert.is_true(shopButtons[Config.GOODS_ID.RESPAWN_CHARM].Disabled)
+    assert.is_false(shopButtons[Config.GOODS_ID.PERM_CNT].Disabled)
+    assert.is_false(shopButtons[Config.GOODS_ID.KEEP_RESPAWN].Disabled)
+
+    -- 点击已满档按钮被拦截，点击未满档按钮拉起商品面板，点击保级复活发 PauseRespawnTimer + 拉起商品
+    shopButtons[Config.GOODS_ID.PERM_LV].OnClicked:Fire(localPlayer)
+    assert.are.equal(0, #purchasePanels)
+
+    shopButtons[Config.GOODS_ID.PERM_CNT].OnClicked:Fire(localPlayer)
+    assert.are.equal(1, #purchasePanels)
+    assert.are.equal(Config.GOODS_ID.PERM_CNT, purchasePanels[1].goodsId)
+
+    shopButtons[Config.GOODS_ID.KEEP_RESPAWN].OnClicked:Fire(localPlayer)
+    assert.are.equal(2, #sentIntents)
+    assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, sentIntents[2].kind)
+    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, sentIntents[2].goodsId)
+    assert.are.equal(2, #purchasePanels)
+    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, purchasePanels[2].goodsId)
+
+    -- 3) 动态 1920x1080 视口更新榜首指示箭 Position / Opacity / Rotation / Visible；视口不可用时 pcall 兜底 1280x720
+    frameSignal:Fire()
+    assert.is_true(leaderArrow.Visible)
+    assert.is_near(1.0, leaderArrow.Opacity, 1e-6)
+    assert.is_table(leaderArrow.Position)
+    assert.is_true(leaderArrow.Position.x > 1280) -- 使用 1920x1080 真实宽度而非死写 1280
+
+    -- 视口抛错时安全 pcall 兜底 1280x720 不崩溃
+    viewportMode = "error"
+    frameSignal:Fire()
+    assert.is_true(leaderArrow.Visible)
+    assert.is_true(leaderArrow.Position.x <= 1280)
+
+    -- 距离 < 25m 时隐藏且 Opacity = 0
+    leaderChar.pos = { x = 10.0, y = 2.0, z = 0.0 }
+    frameSignal:Fire()
+    assert.is_false(leaderArrow.Visible)
+    assert.is_near(0.0, leaderArrow.Opacity, 1e-6)
+
+    -- 排行榜面板更新
+    stateSignal:Fire({
+      kind = "room_leaderboards",
+      leader = { userId = "leader_1", name = "KingEggy" },
+    })
+    assert.are.equal("KingEggy", leaderNameLabel.Text)
+  end)
 end)

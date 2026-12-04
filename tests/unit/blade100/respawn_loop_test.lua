@@ -48,7 +48,7 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
 end
 
 describe("blade100 respawn wait formula (R-050)", function()
-  it("复活等待时间满足 8 + respawnCount * 2 - permRespawnItemCount * 5 且钳制在 [1, 60] 秒", function()
+  it("复活等待时间满足 8 + respawnCount * 2 - permRespawnCharmCount * 5 且钳制在 [1, 60] 秒", function()
     -- 首次死亡 (0 次复活, 0 个减复活道具) = 8s
     assert.is_near(8.0, Stats.respawn_wait_seconds(0, 0), 1e-9)
     -- 第 1 次复活后死亡 = 10s，第 5 次 = 18s，第 15 次 = 38s
@@ -260,7 +260,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
       perm_storage = {
         hero = {
           permStats = { lv = 1, cnt = 0, spd = 0, len = 0, move = 0, hp = 1 },
-          permRespawnItemCount = 0,
+          permRespawnCharmCount = 0,
         },
       },
     })
@@ -483,7 +483,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
       perm_storage = {
         hero = {
           permStats = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
-          permRespawnItemCount = 0,
+          permRespawnCharmCount = 0,
         },
       },
     })

@@ -873,4 +873,80 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal("se_k", topKills[1].userId)
     assert.are.equal(1, topKills[1].score)
   end)
+
+  it("初始化拉取初始全服 Top10，且 60s 周期即使无脏增量 (skipped) 仍调用 refresh_global_boards 刷新全服 Top10", function()
+    local LeaderboardStore = require("server.blade100.leaderboard_store")
+    local HudController = require("client.blade100.hud_controller")
+
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 808,
+      board_tops = {
+        kill = {
+          { rank = 1, userId = "champ_1", score = 99 },
+          { rank = 2, userId = "champ_2", score = 50 },
+        },
+        respawn = {
+          { rank = 1, userId = "phoenix_1", score = 120 },
+        },
+      },
+    })
+    local rt = Runtime.new(host)
+    local hud = HudController.new({ localUserId = "u1" })
+    local origBroadcastUi = host.broadcast_ui
+    host.broadcast_ui = function(payload)
+      origBroadcastUi(payload)
+      hud:on_state_message(payload)
+    end
+
+    -- 1. 初始化时已自动拉取初始全服 Top10（2 张表各读 1 次），首个 3s 广播即可向客户端展示
+    assert.is_true(host:get_board_top_reads() >= 2)
+    rt:on_player_join("u1", "P1")
+    host:tick_frames(rt, 90, 1 / 30)
+    local boardsInit = hud:get_leaderboards()
+    assert.is_not_nil(boardsInit)
+    assert.are.equal(2, #boardsInit.globalKillBoard)
+    assert.are.equal("champ_1", boardsInit.globalKillBoard[1].userId)
+    assert.are.equal(1, #boardsInit.globalRespawnBoard)
+    assert.are.equal("phoenix_1", boardsInit.globalRespawnBoard[1].userId)
+
+    -- 2. 模拟其他房间改写了全服榜，本房间 60s 内没有任何击杀或复活脏增量
+    host:set_board_tops({
+      kill = {
+        { rank = 1, userId = "new_king", score = 150 },
+      },
+      respawn = {
+        { rank = 1, userId = "new_phoenix", score = 200 },
+      },
+    })
+    local writesBefore = #host:get_board_writes()
+    local readsBefore = host:get_board_top_reads()
+
+    -- 推进补齐首个 60s 周期（1800 - 90 = 1710 帧）再推进 90 帧到达 63s 广播点
+    host:tick_frames(rt, 1710, 1 / 30)
+    -- 无脏数据不产生数据库写入，但必须已刷新全服 Top10 读取
+    assert.are.equal(writesBefore, #host:get_board_writes())
+    assert.is_true(host:get_board_top_reads() >= readsBefore + 2)
+
+    host:tick_frames(rt, 90, 1 / 30)
+    local boardsAfter = hud:get_leaderboards()
+    assert.are.equal("new_king", boardsAfter.globalKillBoard[1].userId)
+    assert.are.equal(150, boardsAfter.globalKillBoard[1].score)
+    assert.are.equal("new_phoenix", boardsAfter.globalRespawnBoard[1].userId)
+
+    -- 3. 直接校验 LeaderboardStore:step_flush 在 60s 周期无脏增量时仍刷新
+    local store = LeaderboardStore.new(host)
+    host:set_board_tops({
+      kill = { { rank = 1, userId = "direct_top", score = 300 } },
+      respawn = {},
+    })
+    for _ = 1, Config.BOARD_FLUSH_TICKS - 1 do
+      local due = store:step_flush({}, 1.0, host)
+      assert.is_false(due)
+    end
+    local due, flushRes = store:step_flush({}, 60.0, host)
+    assert.is_true(due)
+    assert.is_true(flushRes.skipped)
+    assert.are.equal("direct_top", store.globalKillBoard[1].userId)
+  end)
 end)

@@ -64,15 +64,12 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
   end
   local mode = "none"
   if attrs and attrs[Config.ATTRS.STATE] == Config.PLAYER_STATE.ALIVE then
-    if Protocol.is_shield_active(attrs, now) then
-      mode = "shield"
-    elseif attrs[Config.ATTRS.IS_LEADER] then
-      mode = "leader"
-    elseif Protocol.is_stun_active(attrs, now) then
-      mode = "stun"
-    elseif Protocol.is_slow_active(attrs, now) then
-      mode = "slow"
-    end
+    mode = Protocol.resolve_fresnel_mode(
+      attrs[Config.ATTRS.IS_LEADER] == true,
+      Protocol.is_shield_active(attrs, now),
+      Protocol.is_stun_active(attrs, now),
+      Protocol.is_slow_active(attrs, now)
+    )
   end
   if self.fresnelModes[userId] ~= mode then
     self.fresnelModes[userId] = mode

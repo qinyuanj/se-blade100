@@ -217,9 +217,9 @@ function Stats.apply_held_item(player, itemId)
 end
 
 ---计算单次进房会话内死亡复活等待秒数（R-050）
-function Stats.respawn_wait_seconds(respawnCount, permRespawnItemCount)
+function Stats.respawn_wait_seconds(respawnCount, permRespawnCharmCount)
   local count = math.max(0, respawnCount or 0)
-  local charms = Stats.clamp(permRespawnItemCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+  local charms = Stats.clamp(permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
   local raw = Config.RESPAWN_BASE_SECONDS
     + count * Config.RESPAWN_STEP_SECONDS
     - charms * Config.RESPAWN_CHARM_REDUCTION

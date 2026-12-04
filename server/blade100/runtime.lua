@@ -39,6 +39,9 @@ local function clear_respawn_timer(player)
   player.respawnTotal = 0.0
   player.respawnPaused = false
   player.respawnPauseEnd = 0.0
+  player.respawnPauseStart = 0.0
+  player.respawnPauseBudget = 0.0
+  player.respawnPauseExhausted = false
   player.respawnUiBucket = nil
   player.deathTick = nil
 end
@@ -49,19 +52,13 @@ local function build_fresnel_prop(player, now)
   if player.state ~= Config.PLAYER_STATE.ALIVE then
     return Protocol.fresnel_spec("none")
   end
-  if StateMatrix.is_shielded(player, now) then
-    return Protocol.fresnel_spec("shield")
-  end
-  if player.isLeader then
-    return Protocol.fresnel_spec("leader")
-  end
-  if StateMatrix.is_stunned(player, now) then
-    return Protocol.fresnel_spec("stun")
-  end
-  if StateMatrix.is_slowed(player, now) then
-    return Protocol.fresnel_spec("slow")
-  end
-  return Protocol.fresnel_spec("none")
+  local mode = Protocol.resolve_fresnel_mode(
+    player.isLeader == true,
+    StateMatrix.is_shielded(player, now),
+    StateMatrix.is_stunned(player, now),
+    StateMatrix.is_slowed(player, now)
+  )
+  return Protocol.fresnel_spec(mode)
 end
 
 function Runtime.new(host)
@@ -83,7 +80,6 @@ function Runtime.new(host)
   self.leaderboardStore = LeaderboardStore.new(host)
   self._lastLeaderBroadcast = nil
   self.boardBroadcastTicks = 0
-  self.boardFlushTicks = 0
   self.tick = 0
   self.acc = 0.0
   return self
@@ -204,14 +200,15 @@ function Runtime:on_player_join(userId, name)
   end
 
   local now = self.host.now()
-  local permStats, permRespawnItemCount, permDirty = self.economy:load_player_perm(self.host, userId)
+  local permStats, permRespawnCharmCount, permDirty, loadOk = self.economy:load_player_perm(self.host, userId)
   local player = {
     userId = userId,
     name = name or userId,
     state = Config.PLAYER_STATE.SPAWNING,
     permStats = permStats,
-    permRespawnItemCount = permRespawnItemCount,
+    permRespawnCharmCount = permRespawnCharmCount,
     permDirty = permDirty == true,
+    permLoadFailed = (loadOk == false),
     runStats = copy_stats(nil),
     stats = nil,
     health = 0,
@@ -464,6 +461,9 @@ function Runtime:_step_dead_timer(player, now, fxEvents)
   if player.respawnPaused and (player.respawnPauseEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.respawnPauseEnd then
     player.respawnPaused = false
     player.respawnPauseEnd = 0.0
+    player.respawnPauseStart = 0.0
+    player.respawnPauseBudget = 0.0
+    player.respawnPauseExhausted = true
     pauseExpired = true
   end
   if player.respawnPaused then
@@ -619,19 +619,29 @@ function Runtime:_collect_sorted_ice_hits(snapshots, ice, now)
   return hits
 end
 
+function Runtime:_apply_upgrade_and_sync(player, upgradeType, now)
+  local outcome = Stats.apply_upgrade(player, upgradeType, now)
+  if outcome.speedChanged and player.anchor then
+    Geometry.set_omega_keep_phase(player.anchor, now, outcome.newOmegaRad)
+  end
+  self:_sync_player(player, now)
+  self:_send_hud(player, now)
+  return outcome
+end
+
 function Runtime:_grant_ice_reward(player, ice, now)
   local drop = Spawner.roll_ice_drop(ice.kind, self.host.rand)
   local outcome = nil
   if drop.kind == "upgrade" then
-    outcome = Stats.apply_upgrade(player, drop.type, now)
-    if outcome.speedChanged then
-      Geometry.set_omega_keep_phase(player.anchor, now, outcome.newOmegaRad)
-    end
+    outcome = self:_apply_upgrade_and_sync(player, drop.type, now)
   elseif drop.kind == "held" then
     outcome = Stats.apply_held_item(player, drop.id)
+    self:_sync_player(player, now)
+    self:_send_hud(player, now)
+  else
+    self:_sync_player(player, now)
+    self:_send_hud(player, now)
   end
-  self:_sync_player(player, now)
-  self:_send_hud(player, now)
   return drop, outcome or {}
 end
 
@@ -724,12 +734,7 @@ local UPGRADE_ID_BY_TYPE = {
 function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
   killer.health = killer.stats.maxHealth
   local upgradeType = self.leaderboardStore:roll_bounty_upgrade(self.host.rand)
-  local outcome = Stats.apply_upgrade(killer, upgradeType, now)
-  if outcome.speedChanged then
-    Geometry.set_omega_keep_phase(killer.anchor, now, outcome.newOmegaRad)
-  end
-  self:_sync_player(killer, now)
-  self:_send_hud(killer, now)
+  local outcome = self:_apply_upgrade_and_sync(killer, upgradeType, now)
 
   if fxEvents then
     fxEvents[#fxEvents + 1] = {
@@ -775,11 +780,14 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
     keepRestored = false,
   }
 
-  local waitSec = Stats.respawn_wait_seconds(victim.respawnCount, victim.permRespawnItemCount)
+  local waitSec = Stats.respawn_wait_seconds(victim.respawnCount, victim.permRespawnCharmCount)
   victim.respawnTotal = waitSec
   victim.respawnRemain = waitSec
   victim.respawnPaused = false
   victim.respawnPauseEnd = 0.0
+  victim.respawnPauseStart = 0.0
+  victim.respawnPauseBudget = Config.RESPAWN_PAUSE_MAX_SECONDS
+  victim.respawnPauseExhausted = false
   victim.respawnUiBucket = math.ceil(waitSec - TIME_EPS)
 
   StateMatrix.enter_dead_state(victim)
@@ -884,12 +892,7 @@ function Runtime:_step_soul_orb_pickups(now, fxEvents)
 
         local picker = pickerSnap.player
         local upgradeType = Combat.roll_soul_orb_upgrade(self.host.rand)
-        local outcome = Stats.apply_upgrade(picker, upgradeType, now)
-        if outcome.speedChanged then
-          Geometry.set_omega_keep_phase(picker.anchor, now, outcome.newOmegaRad)
-        end
-        self:_sync_player(picker, now)
-        self:_send_hud(picker, now)
+        local outcome = self:_apply_upgrade_and_sync(picker, upgradeType, now)
 
         -- 刷新快照信息，确保同一帧拾取多个球时刀长/刀数/掩码即时生效
         pickerSnap.rOut = picker.stats.bodyRadius + picker.stats.bladeLength
@@ -1020,11 +1023,7 @@ function Runtime:_step_tick(now)
     self.boardBroadcastTicks = 0
     self:_broadcast_room_leaderboards(now)
   end
-  self.boardFlushTicks = self.boardFlushTicks + 1
-  if self.boardFlushTicks >= Config.BOARD_FLUSH_TICKS then
-    self.boardFlushTicks = 0
-    self.leaderboardStore:flush_dirty_batch(self.players, "periodic", now, false)
-  end
+  self.leaderboardStore:step_flush(self.players, now, self.host)
   if self.leaderboardStore:get_leader_user_id() then
     self:_broadcast_leader_state(now, false)
   end

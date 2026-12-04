@@ -29,6 +29,83 @@ local function find_character(Players, trackedPlayers, userId)
   return player, player.Character
 end
 
+local function extract_player_user_id(player)
+  if player == nil then
+    return nil
+  end
+  local pt = type(player)
+  if pt == "number" or pt == "string" then
+    return player
+  end
+  if pt == "table" or pt == "userdata" then
+    local ok, uid = pcall(function()
+      return player.UserId
+    end)
+    if ok and uid ~= nil then
+      return uid
+    end
+    local okLower, uidLower = pcall(function()
+      return player.userId
+    end)
+    if okLower and uidLower ~= nil then
+      return uidLower
+    end
+  end
+  return nil
+end
+
+local function read_field_safe(obj, key)
+  if obj == nil then
+    return nil
+  end
+  local ot = type(obj)
+  if ot ~= "table" and ot ~= "userdata" then
+    return nil
+  end
+  local ok, val = pcall(function()
+    return obj[key]
+  end)
+  if ok then
+    return val
+  end
+  return nil
+end
+
+local function pick_tx_id_from_obj(obj)
+  if obj == nil then
+    return nil
+  end
+  local ot = type(obj)
+  if ot == "string" or ot == "number" then
+    return tostring(obj)
+  end
+  if ot == "table" or ot == "userdata" then
+    for _, field in ipairs({ "txId", "transactionId", "orderId", "TxId", "TransactionId", "OrderId" }) do
+      local v = read_field_safe(obj, field)
+      if v ~= nil and v ~= "" then
+        return tostring(v)
+      end
+    end
+  end
+  return nil
+end
+
+local function extract_purchase_args(goodsArg, txArg)
+  local goodsId = goodsArg
+  local txId = pick_tx_id_from_obj(txArg)
+  local gt = type(goodsArg)
+  if gt == "table" or gt == "userdata" then
+    local resolvedId = read_field_safe(goodsArg, "goodsId") or read_field_safe(goodsArg, "id")
+    if resolvedId ~= nil then
+      goodsId = resolvedId
+    end
+    if not txId then
+      txId = pick_tx_id_from_obj(goodsArg)
+    end
+  end
+  return goodsId, txId
+end
+
 ---创建实现 Engine Host Seam 契约的 SE 服务端适配器
 function SeHost.create(rawEnv)
   local e = get_env(rawEnv)
@@ -249,7 +326,7 @@ function SeHost.create(rawEnv)
       }
       unit = World:CreateUnit("RenderUnit", props)
       trackedIceUnits[id] = unit
-      if visual.glow and Config.ICE_RARE_EFFECT_ID then
+      if visual.glow and Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
         World:CreateUnit("EffectUnit", {
           EffectId = Config.ICE_RARE_EFFECT_ID,
           Parent = unit,
@@ -334,17 +411,29 @@ function SeHost.create(rawEnv)
   end
 
   local function get_perm_store()
-    if not permStore then
-      local ds = g:GetService("DataStoreService")
-      permStore = ds and ds:GetDataStore("Blade100_Perm_v1")
+    local ds = g:GetService("DataStoreService")
+    if not ds then
+      return nil, false
     end
-    return permStore
+    if not permStore then
+      local ok, store = pcall(function()
+        return ds:GetDataStore("Blade100_Perm_v1")
+      end)
+      if not ok or not store then
+        return nil, true
+      end
+      permStore = store
+    end
+    return permStore, true
   end
 
   function host.load_perm(userId)
-    local store = get_perm_store()
+    local store, hasService = get_perm_store()
     if not store then
-      return nil
+      if hasService then
+        return nil, false, "Blade100_Perm_v1 unavailable"
+      end
+      return nil, true
     end
     local ok, data = pcall(function()
       return store:GetAsync(tostring(userId))
@@ -468,10 +557,10 @@ function SeHost.start(rawEnv)
   local RunService = g:GetService("RunService")
 
   local function attach_player(player)
-    if not player then
+    local userId = extract_player_user_id(player)
+    if not userId then
       return
     end
-    local userId = player.UserId
     local name = player.GetName and player:GetName() or tostring(userId)
     host._trackedPlayers[userId] = player
 
@@ -502,8 +591,9 @@ function SeHost.start(rawEnv)
   end
   Players.PlayerAdded:Connect(attach_player)
   Players.PlayerRemoving:Connect(function(player)
-    if player then
-      runtime:on_player_leave(player.UserId)
+    local uid = extract_player_user_id(player)
+    if uid then
+      runtime:on_player_leave(uid)
     end
   end)
 
@@ -515,8 +605,9 @@ function SeHost.start(rawEnv)
     local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
     if intentEvent and intentEvent.OnServerEvent then
       intentEvent.OnServerEvent:Connect(function(player, payload)
-        if player then
-          runtime:on_intent(player.UserId, payload)
+        local uid = extract_player_user_id(player)
+        if uid then
+          runtime:on_intent(uid, payload)
         end
       end)
     end
@@ -524,10 +615,12 @@ function SeHost.start(rawEnv)
 
   local CommodityService = g:GetService("CommodityService")
   if CommodityService and CommodityService.GoodsPurchaseCompleted then
-    CommodityService.GoodsPurchaseCompleted:Connect(function(goodsId, goodsNum, player)
-      local uid = type(player) == "table" and player.UserId or player
-      if uid then
-        runtime:on_purchase_completed(uid, goodsId, goodsNum)
+    -- SE 引擎标准签名为 (goodsId, goodsNum, player)，Player 为 userdata；支持透传可选第 4 参数或商品对象内交易流水号
+    CommodityService.GoodsPurchaseCompleted:Connect(function(goodsId, goodsNum, player, txInfo)
+      local uid = extract_player_user_id(player)
+      local resolvedGoodsId, txId = extract_purchase_args(goodsId, txInfo)
+      if uid and resolvedGoodsId then
+        runtime:on_purchase_completed(uid, resolvedGoodsId, goodsNum, txId)
       end
     end)
   end
