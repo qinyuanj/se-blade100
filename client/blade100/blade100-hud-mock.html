@@ -966,6 +966,168 @@
     font-weight: 800;
   }
 
+  /* 8. Studio-only 右侧独立安全带 GM 面板（停靠 C：miniBoard 下方 ~ useItem/Jump 上方） */
+  .gm-dock-toggle {
+    position: absolute;
+    right: 48px;
+    top: 275.6px;
+    width: 136px;
+    height: 46px;
+    z-index: 70;
+    background: var(--btn-cta-gold);
+    border: 3px solid var(--wood-outer);
+    border-radius: var(--pill-radius);
+    color: var(--txt-ink);
+    font-size: var(--fs-badge);
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .gm-dock-toggle:active {
+    background: var(--btn-cta-gold-press);
+  }
+  .game-canvas.ratio-195 .gm-dock-toggle,
+  .game-canvas.ratio-195 .gm-dock-drawer {
+    right: 93.6px;
+  }
+  .gm-dock-drawer {
+    position: absolute;
+    right: 48px;
+    top: 275.6px;
+    width: 340px;
+    height: 384px;
+    z-index: 70;
+    background: var(--wood-outer);
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+  }
+  .gm-drawer-inner {
+    flex: 1;
+    min-height: 0;
+    background: var(--parchment-bg);
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    gap: 4px;
+    color: var(--txt-ink);
+  }
+  .gm-header-bar {
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 4px;
+    flex-shrink: 0;
+  }
+  .gm-title-txt {
+    font-size: var(--fs-badge);
+    font-weight: 800;
+    color: var(--txt-ink);
+  }
+  .gm-status-txt {
+    font-size: var(--fs-micro);
+    font-weight: 700;
+    color: var(--txt-muted);
+    margin-left: auto;
+  }
+  .gm-close-btn {
+    width: 30px;
+    height: 30px;
+    background: var(--tab-bg-deep);
+    border: 2px solid var(--border-dark);
+    color: var(--txt-ink);
+    font-size: var(--fs-body);
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: inherit;
+  }
+  .gm-tabs-bar {
+    height: 34px;
+    background: var(--wood-outer);
+    padding: 3px 4px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .gm-tab-btn {
+    position: relative;
+    background: var(--tab-bg-deep);
+    color: var(--txt-muted);
+    border: none;
+    font-size: var(--fs-micro);
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .gm-tab-btn.active {
+    background: var(--tab-bg-rise);
+    color: var(--txt-ink);
+  }
+  .gm-tab-accent {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 3px;
+    background: var(--tab-accent-bar);
+  }
+  .gm-actions-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+    align-content: start;
+    padding: 2px;
+  }
+  .gm-act-btn {
+    height: 36px;
+    border: 2px solid var(--border-dark);
+    font-size: var(--fs-micro);
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    padding: 0 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .gm-act-btn.tone-primary { background: var(--parchment-inset); color: var(--txt-ink); }
+  .gm-act-btn.tone-gold    { background: var(--btn-cta-gold); color: var(--txt-ink); }
+  .gm-act-btn.tone-blue    { background: var(--btn-cta-blue); color: var(--parchment-bg); }
+  .gm-act-btn.tone-warn    { background: var(--stun-amber); color: var(--txt-ink); }
+  .gm-act-btn.tone-danger  { background: var(--reforge-crimson); color: var(--parchment-bg); }
+  .gm-act-btn.tone-neutral { background: var(--tab-bg-deep); color: var(--txt-ink); }
+  .gm-footer-bar {
+    height: 44px;
+    background: var(--parchment-inset);
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .gm-reset-btn {
+    width: 100%;
+    height: 36px;
+    background: var(--reforge-crimson);
+    border: 2px solid var(--border-dark);
+    color: var(--parchment-bg);
+    font-size: var(--fs-badge);
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
   /* ==================== [B] 弹窗层：14588 半透遮罩 + 死亡复活商城 / 四大排行榜 ==================== */
   .modal-mask-14588 {
     position: absolute;
@@ -1413,6 +1575,13 @@
         <span class="ctrl-label">安全区透视:</span>
         <button class="ctrl-btn active" id="btnToggleCoreGui">CoreGui 热区包络线: 开</button>
       </div>
+
+      <!-- Studio GM 调试抽屉预览开关 -->
+      <div class="ctrl-group">
+        <span class="ctrl-label">GM 抽屉 (Studio):</span>
+        <button class="ctrl-btn active" data-gm-mode="collapsed">折叠态</button>
+        <button class="ctrl-btn" data-gm-mode="expanded">展开态</button>
+      </div>
     </div>
   </div>
 
@@ -1452,6 +1621,7 @@
         <!-- 主舞台动态渲染挂载层 -->
         <div id="hudLayer"></div>
         <div id="modalLayer"></div>
+        <div id="gmLayer"></div>
       </div>
     </div>
   </div>
@@ -2103,6 +2273,9 @@
     ratio: "16:9",
     theme: "theme-b",
     showCoreGui: true,
+    gmExpanded: false,
+    gmTab: "self",
+    gmStatusText: "Studio 就绪",
     exp: { exp1: "1A", exp2: "2B", exp3: "3A", exp4: "4B", exp5: "5B" },
     statsExpanded: false,
     respawnTab: "choice", /* Exp 3B: "choice" | "shop" */
@@ -2113,6 +2286,49 @@
     sim: buildPresetData("S1_NORMAL"),
     lastFxTick: 0
   };
+
+  var GM_PANEL_ITEMS = [
+    { tab: "self",  id: "upgrade_lv",       label: "刀具Lv+1",   tone: "primary" },
+    { tab: "self",  id: "upgrade_cnt",      label: "刀数+1",     tone: "primary" },
+    { tab: "self",  id: "upgrade_spd",      label: "转速+30°",   tone: "primary" },
+    { tab: "self",  id: "upgrade_len",      label: "刀长+1m",    tone: "primary" },
+    { tab: "self",  id: "upgrade_move",     label: "移速+15%",   tone: "primary" },
+    { tab: "self",  id: "upgrade_hp",       label: "生命+30%",   tone: "primary" },
+    { tab: "self",  id: "max_all_stats",    label: "一键满配",   tone: "gold"    },
+    { tab: "self",  id: "reset_stats",      label: "重设属性",   tone: "neutral" },
+    { tab: "self",  id: "apply_shield",     label: "无敌+10s",   tone: "gold"    },
+    { tab: "self",  id: "clear_shield",     label: "解除无敌",   tone: "neutral" },
+    { tab: "self",  id: "apply_stun",       label: "眩晕3s",     tone: "warn"    },
+    { tab: "self",  id: "apply_slow",       label: "减速10s",    tone: "blue"    },
+    { tab: "self",  id: "clear_controls",   label: "清除控制",   tone: "neutral" },
+    { tab: "self",  id: "break_one_blade",  label: "碎1把刀",    tone: "warn"    },
+    { tab: "self",  id: "break_all_blades", label: "全碎(重铸)", tone: "danger"  },
+    { tab: "self",  id: "refill_blades",    label: "回满刀耐久", tone: "primary" },
+    { tab: "self",  id: "damage_self_half", label: "扣血50%",    tone: "warn"    },
+    { tab: "self",  id: "kill_self",        label: "自杀(测复活)", tone: "danger"},
+    { tab: "self",  id: "add_kill",         label: "击杀+1",     tone: "gold"    },
+    { tab: "items", id: "give_snowball",    label: "冰雪球",     tone: "blue"    },
+    { tab: "items", id: "give_flashbang",   label: "震撼弹",     tone: "gold"    },
+    { tab: "items", id: "give_teleport",    label: "传送符",     tone: "primary" },
+    { tab: "items", id: "give_potion",      label: "恢复药",     tone: "primary" },
+    { tab: "items", id: "clear_held_item",  label: "清空道具",   tone: "neutral" },
+    { tab: "items", id: "spawn_ice_normal", label: "刷普通冰",   tone: "blue"    },
+    { tab: "items", id: "spawn_ice_rare",   label: "刷稀有冰",   tone: "gold"    },
+    { tab: "items", id: "spawn_soul_orb",   label: "刷灵魂球",   tone: "gold"    },
+    { tab: "items", id: "clear_spawned",    label: "清生成物",   tone: "neutral" },
+    { tab: "range", id: "spawn_dummy_zero", label: "木桩(0刀)",  tone: "neutral" },
+    { tab: "range", id: "spawn_dummy_normal", label: "普通假人", tone: "primary" },
+    { tab: "range", id: "spawn_dummy_maxed",label: "满配假人",   tone: "danger"  },
+    { tab: "range", id: "clear_dummies",    label: "清除假人",   tone: "danger"  },
+    { tab: "range", id: "dummy_shield",     label: "假人无敌",   tone: "gold"    },
+    { tab: "range", id: "dummy_stun",       label: "假人眩晕",   tone: "warn"    },
+    { tab: "range", id: "dummy_slow",       label: "假人减速",   tone: "blue"    },
+    { tab: "range", id: "dummy_break_all",  label: "假人全碎",   tone: "warn"    },
+    { tab: "range", id: "dummy_refill",     label: "假人回满",   tone: "primary" },
+    { tab: "range", id: "dummy_pull",       label: "拉至面前",   tone: "neutral" },
+    { tab: "range", id: "dummy_patrol",     label: "巡逻/定身",  tone: "blue"    },
+    { tab: "range", id: "dummy_leader",     label: "设为榜首",   tone: "danger"  }
+  ];
 
   /* ============================================================================
      2. SVG 官方资产映射占位 & EggyUI 材质面板原语（零外部图、零硬编码色号）
@@ -2784,6 +3000,44 @@
     modalEl.innerHTML = "";
   }
 
+  function renderGmLayer() {
+    var gmEl = document.getElementById("gmLayer");
+    if (!gmEl) return;
+    if (!appState.gmExpanded) {
+      gmEl.innerHTML = '<button type="button" class="gm-dock-toggle" data-action="gm-toggle">GM 面板</button>';
+      return;
+    }
+    var tabs = [
+      { key: "self",  label: "自身" },
+      { key: "items", label: "道具" },
+      { key: "range", label: "靶场" }
+    ];
+    var tabsHtml = tabs.map(function (t) {
+      var active = appState.gmTab === t.key;
+      return '<button type="button" class="gm-tab-btn' + (active ? " active" : "") + '" data-action="gm-tab" data-tab="' + t.key + '">'
+        + (active ? '<span class="gm-tab-accent"></span>' : '') + t.label + '</button>';
+    }).join("");
+
+    var actsHtml = GM_PANEL_ITEMS.filter(function (it) { return it.tab === appState.gmTab; }).map(function (it) {
+      return '<button type="button" class="gm-act-btn tone-' + it.tone + '" data-action="gm-act" data-id="' + it.id + '" data-label="' + it.label + '">'
+        + it.label + '</button>';
+    }).join("");
+
+    gmEl.innerHTML = '<div class="gm-dock-drawer">'
+      + '<div class="gm-drawer-inner">'
+      + '<div class="gm-header-bar">'
+      + '<span class="gm-title-txt">GM 调试台</span>'
+      + '<span class="gm-status-txt">' + appState.gmStatusText + '</span>'
+      + '<button type="button" class="gm-close-btn" data-action="gm-close">×</button>'
+      + '</div>'
+      + '<div class="gm-tabs-bar">' + tabsHtml + '</div>'
+      + '<div class="gm-actions-scroll">' + actsHtml + '</div>'
+      + '<div class="gm-footer-bar">'
+      + '<button type="button" class="gm-reset-btn" data-action="gm-reset">一键重置战场</button>'
+      + '</div>'
+      + '</div></div>';
+  }
+
   /* ============================================================================
      6. 舞台自适应缩放 & 控制台/实验区/待拍板清单同步
      ============================================================================ */
@@ -2843,6 +3097,10 @@
     document.querySelectorAll("[data-theme-pick]").forEach(function (btn) {
       btn.classList.toggle("active", btn.getAttribute("data-theme-pick") === appState.theme);
     });
+    document.querySelectorAll("[data-gm-mode]").forEach(function (btn) {
+      var isExp = btn.getAttribute("data-gm-mode") === "expanded";
+      btn.classList.toggle("active", isExp === appState.gmExpanded);
+    });
 
     /* 同步 5 组并排实验卡片高亮 */
     document.querySelectorAll(".variant-card").forEach(function (card) {
@@ -2897,6 +3155,7 @@
     renderArenaHero();
     renderHudLayer();
     renderModalLayer();
+    renderGmLayer();
     fitCanvasScale();
   }
 
@@ -3026,6 +3285,43 @@
     if (action === "open-platform-board") {
       var b = el.getAttribute("data-board");
       setStageToast("🌐 模拟调用 HudController:open_leaderboard_tab('" + b + "') -> 唤起蛋仔平台原生榜单面板");
+      return;
+    }
+
+    if (action === "gm-toggle") {
+      appState.gmExpanded = true;
+      syncUIControls();
+      renderGmLayer();
+      setStageToast("🛠️ [Studio] 已展开右侧独立安全带 GM 调试抽屉");
+      return;
+    }
+
+    if (action === "gm-close") {
+      appState.gmExpanded = false;
+      syncUIControls();
+      renderGmLayer();
+      setStageToast("🛠️ [Studio] 已折叠 GM 抽屉，恢复右上悬浮药丸");
+      return;
+    }
+
+    if (action === "gm-tab") {
+      appState.gmTab = el.getAttribute("data-tab") || "self";
+      renderGmLayer();
+      return;
+    }
+
+    if (action === "gm-act") {
+      var actLabel = el.getAttribute("data-label") || el.getAttribute("data-id");
+      appState.gmStatusText = "已执行: " + actLabel;
+      renderGmLayer();
+      setStageToast("🛠️ [Studio GM] 发送指令: " + actLabel + " (" + el.getAttribute("data-id") + ")");
+      return;
+    }
+
+    if (action === "gm-reset") {
+      appState.gmStatusText = "已执行: 一键重置战场";
+      renderGmLayer();
+      setStageToast("🛠️ [Studio GM] 发送 reset_sandbox：清理全部假人/生成物并重置角色状态");
     }
   }
 
@@ -3067,6 +3363,16 @@
     document.getElementById("btnToggleCoreGui").addEventListener("click", function () {
       appState.showCoreGui = !appState.showCoreGui;
       syncUIControls();
+    });
+
+    /* 4b. Studio GM 抽屉预览开关 */
+    document.querySelectorAll("[data-gm-mode]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        appState.gmExpanded = btn.getAttribute("data-gm-mode") === "expanded";
+        syncUIControls();
+        renderGmLayer();
+        setStageToast(appState.gmExpanded ? "🛠️ 已切换 GM 抽屉为展开态（验证 CoreGui 与右侧避让）" : "🛠️ 已切换 GM 抽屉为折叠态");
+      });
     });
 
     /* 5. 一键套用拍板锁定组合 */

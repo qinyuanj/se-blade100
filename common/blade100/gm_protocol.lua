@@ -1,0 +1,193 @@
+-- Studio-only 权威 GM 面板声明式白名单协议（零引擎依赖，双端共用）
+local Config = require("common.blade100.config")
+
+local GmProtocol = {}
+
+GmProtocol.ACTIONS = {
+  UPGRADE_STAT = "upgrade_stat",
+  MAX_ALL_STATS = "max_all_stats",
+  RESET_STATS = "reset_stats",
+  APPLY_SHIELD = "apply_shield",
+  CLEAR_SHIELD = "clear_shield",
+  APPLY_STUN = "apply_stun",
+  APPLY_SLOW = "apply_slow",
+  CLEAR_CONTROLS = "clear_controls",
+  BREAK_ONE_BLADE = "break_one_blade",
+  BREAK_ALL_BLADES = "break_all_blades",
+  REFILL_BLADES = "refill_blades",
+  DAMAGE_SELF_HALF = "damage_self_half",
+  KILL_SELF = "kill_self",
+  ADD_KILL = "add_kill",
+  GIVE_HELD_ITEM = "give_held_item",
+  SPAWN_ICE = "spawn_ice",
+  SPAWN_SOUL_ORB = "spawn_soul_orb",
+  CLEAR_SPAWNED = "clear_spawned",
+  SPAWN_DUMMY = "spawn_dummy",
+  DUMMY_ACTION = "dummy_action",
+  CLEAR_DUMMIES = "clear_dummies",
+  RESET_SANDBOX = "reset_sandbox",
+}
+
+GmProtocol.MAX_TOTAL_STEPS = {
+  lv = Config.MAX_LEVEL - Config.BASE_LEVEL,
+  cnt = Config.MAX_BLADE_COUNT - Config.BASE_BLADE_COUNT,
+  spd = math.floor((Config.MAX_BLADE_SPEED_DEG - Config.BASE_BLADE_SPEED_DEG) / Config.STEP_BLADE_SPEED_DEG),
+  len = math.floor((Config.MAX_BLADE_LENGTH - Config.BASE_BLADE_LENGTH) / Config.STEP_BLADE_LENGTH),
+  move = Config.MAX_MOVE_STEPS,
+  hp = Config.MAX_HP_STEPS,
+}
+
+GmProtocol.TAB_ORDER = { "self", "items", "range" }
+
+GmProtocol.PANEL_ITEMS = {
+  -- 自身 (self): 19 项
+  { tab = "self", id = "upgrade_lv", label = "刀具Lv+1", action = "upgrade_stat", args = { stat = "lv" }, tone = "primary" },
+  { tab = "self", id = "upgrade_cnt", label = "刀数+1", action = "upgrade_stat", args = { stat = "cnt" }, tone = "primary" },
+  { tab = "self", id = "upgrade_spd", label = "转速+30°", action = "upgrade_stat", args = { stat = "spd" }, tone = "primary" },
+  { tab = "self", id = "upgrade_len", label = "刀长+1m", action = "upgrade_stat", args = { stat = "len" }, tone = "primary" },
+  { tab = "self", id = "upgrade_move", label = "移速+15%", action = "upgrade_stat", args = { stat = "move" }, tone = "primary" },
+  { tab = "self", id = "upgrade_hp", label = "生命+30%", action = "upgrade_stat", args = { stat = "hp" }, tone = "primary" },
+  { tab = "self", id = "max_all_stats", label = "一键满配", action = "max_all_stats", args = {}, tone = "gold" },
+  { tab = "self", id = "reset_stats", label = "重设属性", action = "reset_stats", args = {}, tone = "neutral" },
+  { tab = "self", id = "apply_shield", label = "无敌+10s", action = "apply_shield", args = {}, tone = "gold" },
+  { tab = "self", id = "clear_shield", label = "解除无敌", action = "clear_shield", args = {}, tone = "neutral" },
+  { tab = "self", id = "apply_stun", label = "眩晕3s", action = "apply_stun", args = {}, tone = "warn" },
+  { tab = "self", id = "apply_slow", label = "减速10s", action = "apply_slow", args = {}, tone = "blue" },
+  { tab = "self", id = "clear_controls", label = "清除控制", action = "clear_controls", args = {}, tone = "neutral" },
+  { tab = "self", id = "break_one_blade", label = "碎1把刀", action = "break_one_blade", args = {}, tone = "warn" },
+  { tab = "self", id = "break_all_blades", label = "全碎(重铸)", action = "break_all_blades", args = {}, tone = "danger" },
+  { tab = "self", id = "refill_blades", label = "回满刀耐久", action = "refill_blades", args = {}, tone = "primary" },
+  { tab = "self", id = "damage_self_half", label = "扣血50%", action = "damage_self_half", args = {}, tone = "warn" },
+  { tab = "self", id = "kill_self", label = "自杀(测复活)", action = "kill_self", args = {}, tone = "danger" },
+  { tab = "self", id = "add_kill", label = "击杀+1", action = "add_kill", args = {}, tone = "gold" },
+
+  -- 道具 (items): 9 项
+  { tab = "items", id = "give_snowball", label = "冰雪球", action = "give_held_item", args = { itemId = "Snowball" }, tone = "blue" },
+  { tab = "items", id = "give_flashbang", label = "震撼弹", action = "give_held_item", args = { itemId = "Flashbang" }, tone = "gold" },
+  { tab = "items", id = "give_teleport", label = "传送符", action = "give_held_item", args = { itemId = "Teleport" }, tone = "primary" },
+  { tab = "items", id = "give_potion", label = "恢复药", action = "give_held_item", args = { itemId = "Potion" }, tone = "primary" },
+  { tab = "items", id = "clear_held_item", label = "清空道具", action = "give_held_item", args = { itemId = "" }, tone = "neutral" },
+  { tab = "items", id = "spawn_ice_normal", label = "刷普通冰", action = "spawn_ice", args = { kind = "normal" }, tone = "blue" },
+  { tab = "items", id = "spawn_ice_rare", label = "刷稀有冰", action = "spawn_ice", args = { kind = "rare" }, tone = "gold" },
+  { tab = "items", id = "spawn_soul_orb", label = "刷灵魂球", action = "spawn_soul_orb", args = {}, tone = "gold" },
+  { tab = "items", id = "clear_spawned", label = "清生成物", action = "clear_spawned", args = {}, tone = "neutral" },
+
+  -- 靶场 (range): 12 项
+  { tab = "range", id = "spawn_dummy_zero", label = "木桩(0刀)", action = "spawn_dummy", args = { preset = "zero_blade" }, tone = "neutral" },
+  { tab = "range", id = "spawn_dummy_normal", label = "普通假人", action = "spawn_dummy", args = { preset = "normal" }, tone = "primary" },
+  { tab = "range", id = "spawn_dummy_maxed", label = "满配假人", action = "spawn_dummy", args = { preset = "maxed" }, tone = "danger" },
+  { tab = "range", id = "clear_dummies", label = "清除假人", action = "clear_dummies", args = {}, tone = "danger" },
+  { tab = "range", id = "dummy_shield", label = "假人无敌", action = "dummy_action", args = { op = "shield" }, tone = "gold" },
+  { tab = "range", id = "dummy_stun", label = "假人眩晕", action = "dummy_action", args = { op = "stun" }, tone = "warn" },
+  { tab = "range", id = "dummy_slow", label = "假人减速", action = "dummy_action", args = { op = "slow" }, tone = "blue" },
+  { tab = "range", id = "dummy_break_all", label = "假人全碎", action = "dummy_action", args = { op = "break_all" }, tone = "warn" },
+  { tab = "range", id = "dummy_refill", label = "假人回满", action = "dummy_action", args = { op = "refill" }, tone = "primary" },
+  { tab = "range", id = "dummy_pull", label = "拉至面前", action = "dummy_action", args = { op = "pull" }, tone = "neutral" },
+  { tab = "range", id = "dummy_patrol", label = "巡逻/定身", action = "dummy_action", args = { op = "toggle_patrol" }, tone = "blue" },
+  { tab = "range", id = "dummy_leader", label = "设为榜首", action = "dummy_action", args = { op = "make_leader" }, tone = "danger" },
+}
+
+local VALID_STATS = {
+  lv = true,
+  cnt = true,
+  spd = true,
+  len = true,
+  move = true,
+  hp = true,
+}
+
+local VALID_HELD_ITEMS = {
+  [Config.HELD_ITEM.SNOWBALL] = true,
+  [Config.HELD_ITEM.FLASHBANG] = true,
+  [Config.HELD_ITEM.TELEPORT] = true,
+  [Config.HELD_ITEM.POTION] = true,
+  [""] = true,
+}
+
+local VALID_ICE_KINDS = {
+  [Config.ICE_KIND.NORMAL] = true,
+  [Config.ICE_KIND.RARE] = true,
+}
+
+local VALID_DUMMY_PRESETS = {
+  zero_blade = true,
+  normal = true,
+  maxed = true,
+}
+
+local VALID_DUMMY_OPS = {
+  shield = true,
+  stun = true,
+  slow = true,
+  break_all = true,
+  refill = true,
+  pull = true,
+  toggle_patrol = true,
+  make_leader = true,
+}
+
+local ACTION_SCHEMA = {
+  upgrade_stat = { argKey = "stat", enum = VALID_STATS },
+  max_all_stats = {},
+  reset_stats = {},
+  apply_shield = {},
+  clear_shield = {},
+  apply_stun = {},
+  apply_slow = {},
+  clear_controls = {},
+  break_one_blade = {},
+  break_all_blades = {},
+  refill_blades = {},
+  damage_self_half = {},
+  kill_self = {},
+  add_kill = {},
+  give_held_item = { argKey = "itemId", enum = VALID_HELD_ITEMS },
+  spawn_ice = { argKey = "kind", enum = VALID_ICE_KINDS },
+  spawn_soul_orb = {},
+  clear_spawned = {},
+  spawn_dummy = { argKey = "preset", enum = VALID_DUMMY_PRESETS },
+  dummy_action = { argKey = "op", enum = VALID_DUMMY_OPS },
+  clear_dummies = {},
+  reset_sandbox = {},
+}
+
+---校验客户端发来的 GM 指令载荷，禁止透传任意数值、函数、userdata 或未知键
+function GmProtocol.validate_command(payload)
+  if type(payload) ~= "table" then
+    return false, "invalid_payload"
+  end
+
+  local action = payload.action
+  if type(action) ~= "string" then
+    return false, "invalid_payload"
+  end
+
+  local schema = ACTION_SCHEMA[action]
+  if not schema then
+    return false, "unknown_action"
+  end
+
+  local allowedArgKey = schema.argKey
+  for k, v in pairs(payload) do
+    if k ~= "action" and k ~= allowedArgKey then
+      return false, "invalid_arg"
+    end
+    local vt = type(v)
+    if vt ~= "string" then
+      return false, "invalid_arg"
+    end
+  end
+
+  local out = { action = action }
+  if allowedArgKey then
+    local argVal = payload[allowedArgKey]
+    if type(argVal) ~= "string" or not schema.enum[argVal] then
+      return false, "invalid_arg"
+    end
+    out[allowedArgKey] = argVal
+  end
+
+  return true, out
+end
+
+return GmProtocol

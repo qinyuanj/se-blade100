@@ -29,6 +29,11 @@ local function find_character(Players, trackedPlayers, userId)
   return player, player.Character
 end
 
+local function is_object_like(v)
+  local t = type(v)
+  return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
+end
+
 local function extract_player_user_id(player)
   if player == nil then
     return nil
@@ -37,7 +42,7 @@ local function extract_player_user_id(player)
   if pt == "number" or pt == "string" then
     return player
   end
-  if pt == "table" or pt == "userdata" then
+  if is_object_like(player) then
     local ok, uid = pcall(function()
       return player.UserId
     end)
@@ -55,11 +60,7 @@ local function extract_player_user_id(player)
 end
 
 local function read_field_safe(obj, key)
-  if obj == nil then
-    return nil
-  end
-  local ot = type(obj)
-  if ot ~= "table" and ot ~= "userdata" then
+  if not is_object_like(obj) then
     return nil
   end
   local ok, val = pcall(function()
@@ -79,7 +80,7 @@ local function pick_tx_id_from_obj(obj)
   if ot == "string" or ot == "number" then
     return tostring(obj)
   end
-  if ot == "table" or ot == "userdata" then
+  if is_object_like(obj) then
     for _, field in ipairs({ "txId", "transactionId", "orderId", "TxId", "TransactionId", "OrderId" }) do
       local v = read_field_safe(obj, field)
       if v ~= nil and v ~= "" then
@@ -93,8 +94,7 @@ end
 local function extract_purchase_args(goodsArg, txArg)
   local goodsId = goodsArg
   local txId = pick_tx_id_from_obj(txArg)
-  local gt = type(goodsArg)
-  if gt == "table" or gt == "userdata" then
+  if is_object_like(goodsArg) then
     local resolvedId = read_field_safe(goodsArg, "goodsId") or read_field_safe(goodsArg, "id")
     if resolvedId ~= nil then
       goodsId = resolvedId
@@ -118,6 +118,7 @@ function SeHost.create(rawEnv)
   local trackedChars = {}
   local trackedIceUnits = {}
   local trackedSoulOrbs = {}
+  local dummyContainer = nil
   local permStore = nil
   local orderedStores = {}
   local fxEvent = nil
@@ -215,13 +216,24 @@ function SeHost.create(rawEnv)
       params.FilterType = e.Enums.RaycastFilterType.Exclude
     end
     local excludes = {}
+    local seen = {}
     for _, player in pairs(Players:GetPlayers()) do
-      if player.Character then
+      if player.Character and not seen[player.Character] then
+        seen[player.Character] = true
         excludes[#excludes + 1] = player.Character
       end
     end
+    for _, charUnit in pairs(trackedChars) do
+      if charUnit and not seen[charUnit] then
+        seen[charUnit] = true
+        excludes[#excludes + 1] = charUnit
+      end
+    end
     for _, iceUnit in pairs(trackedIceUnits) do
-      excludes[#excludes + 1] = iceUnit
+      if iceUnit and not seen[iceUnit] then
+        seen[iceUnit] = true
+        excludes[#excludes + 1] = iceUnit
+      end
     end
     params.FilterDescendantsInstances = excludes
     local res = PhysicsService:Raycast(
@@ -273,12 +285,77 @@ function SeHost.create(rawEnv)
       if controllerProps.visible ~= nil then
         char.Visible = controllerProps.visible
       end
-      if controllerProps.fresnel and char.EnableFresnelEffect and e.Color then
+      if controllerProps.fresnel and char.EnableFresnelEffect then
         local f = controllerProps.fresnel
-        local col = e.Color.New(f.color.r, f.color.g, f.color.b, f.color.a)
-        char:EnableFresnelEffect(f.scale, col, f.intensity)
+        local col = f.color or {}
+        local rgb = (col.r or 255) * 65536 + (col.g or 255) * 256 + (col.b or 255)
+        pcall(char.EnableFresnelEffect, char, f.scale, rgb, f.intensity)
       end
     end
+  end
+
+  local function ensure_dummy_container()
+    if not World then
+      return nil
+    end
+    if World.FindFirstChild then
+      local ok, found = pcall(World.FindFirstChild, World, Config.GM_DUMMY_CONTAINER_NAME)
+      if ok and found then
+        dummyContainer = found
+        return found
+      end
+    elseif dummyContainer then
+      return dummyContainer
+    end
+    if World.CreateUnit then
+      local ok, created = pcall(World.CreateUnit, World, "Folder", {
+        Name = Config.GM_DUMMY_CONTAINER_NAME,
+      })
+      if ok and created then
+        dummyContainer = created
+        return created
+      end
+    end
+    return nil
+  end
+
+  function host.create_dummy_unit(dummyUid, name, x, y, z)
+    if not World or not World.CreateUnit then
+      return nil
+    end
+    local container = ensure_dummy_container()
+    local props = {
+      Name = "Dummy_" .. tostring(dummyUid),
+      Position = e.Vector3.New(x, y, z),
+      EnableController = true,
+      EnableAppearance = true,
+    }
+    if container then
+      props.Parent = container
+    end
+    local unit = World:CreateUnit("EggyUnit", props)
+    if unit then
+      if container then
+        pcall(function()
+          unit.Parent = container
+        end)
+      end
+      if unit.SetAttribute then
+        unit:SetAttribute(Config.ATTRS.IS_DUMMY, true)
+        unit:SetAttribute(Config.ATTRS.DUMMY_ID, dummyUid)
+      end
+      local dummyLabel = name or tostring(dummyUid)
+      trackedPlayers[dummyUid] = {
+        UserId = dummyUid,
+        Character = unit,
+        isDummy = true,
+        GetName = function()
+          return dummyLabel
+        end,
+      }
+      trackedChars[dummyUid] = unit
+    end
+    return unit
   end
 
   function host.destroy_character(userId)
@@ -410,10 +487,17 @@ function SeHost.create(rawEnv)
   end
 
   function host.send_ui(userId, payload)
+    if Config.is_dummy_user_id(userId) then
+      return
+    end
+    local tp = trackedPlayers[userId]
+    if read_field_safe(tp, "isDummy") == true then
+      return
+    end
     if not uiEvent and e.RemoteEvent then
       uiEvent = e.RemoteEvent.New(Config.EVENTS.STATE)
     end
-    local player = trackedPlayers[userId] or Players:GetPlayerByUserId(userId)
+    local player = tp or Players:GetPlayerByUserId(userId)
     if uiEvent and player then
       uiEvent:FireClient(player, payload)
     end
@@ -556,8 +640,15 @@ function SeHost.create(rawEnv)
   end
 
   function host.prompt_goods(userId, goodsId)
+    if Config.is_dummy_user_id(userId) then
+      return
+    end
+    local tp = trackedPlayers[userId]
+    if read_field_safe(tp, "isDummy") == true then
+      return
+    end
     local cs = g:GetService("CommodityService")
-    local player = trackedPlayers[userId] or Players:GetPlayerByUserId(userId)
+    local player = tp or Players:GetPlayerByUserId(userId)
     if cs and player then
       cs:ShowGoodsPurchasePanel(player, goodsId, 0)
     end
@@ -574,15 +665,22 @@ function SeHost.start(rawEnv)
   local Players = g:GetService("Players")
   local RunService = g:GetService("RunService")
 
+  local leftPlayers = {}
+  local charReadyCallbacks = {}
+
   local function attach_player(player)
     local userId = extract_player_user_id(player)
     if not userId then
       return
     end
+    leftPlayers[userId] = nil
     local name = player.GetName and player:GetName() or tostring(userId)
     host._trackedPlayers[userId] = player
 
     local function on_char_ready(char)
+      if leftPlayers[userId] then
+        return
+      end
       host._trackedChars[userId] = char
       if runtime:get_player(userId) then
         host.configure_character(userId)
@@ -590,6 +688,7 @@ function SeHost.start(rawEnv)
         runtime:on_player_join(userId, name)
       end
     end
+    charReadyCallbacks[userId] = on_char_ready
 
     if player.Character then
       on_char_ready(player.Character)
@@ -599,6 +698,8 @@ function SeHost.start(rawEnv)
     end
     if player.LoseClient then
       player.LoseClient:Connect(function()
+        leftPlayers[userId] = true
+        charReadyCallbacks[userId] = nil
         runtime:on_player_leave(userId)
       end)
     end
@@ -611,13 +712,28 @@ function SeHost.start(rawEnv)
   Players.PlayerRemoving:Connect(function(player)
     local uid = extract_player_user_id(player)
     if uid then
+      leftPlayers[uid] = true
+      charReadyCallbacks[uid] = nil
       runtime:on_player_leave(uid)
     end
   end)
 
   RunService.Heartbeat:Connect(function(dt)
+    for uid, attachedPlayer in pairs(host._trackedPlayers) do
+      if not leftPlayers[uid] and not Config.is_dummy_user_id(uid) and read_field_safe(attachedPlayer, "isDummy") ~= true then
+        local liveChar = read_field_safe(attachedPlayer, "Character")
+        if host._trackedChars[uid] == nil and liveChar ~= nil then
+          local cb = charReadyCallbacks[uid]
+          if cb then
+            cb(liveChar)
+          end
+        end
+      end
+    end
     runtime:on_step(dt)
   end)
+
+  local isStudio = (RunService ~= nil and RunService.IsStudio ~= nil and RunService:IsStudio() == true)
 
   if e.RemoteEvent then
     local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
@@ -628,6 +744,18 @@ function SeHost.start(rawEnv)
           runtime:on_intent(uid, payload)
         end
       end)
+    end
+
+    if isStudio then
+      local gmEvent = e.RemoteEvent.New(Config.EVENTS.GM)
+      if gmEvent and gmEvent.OnServerEvent then
+        gmEvent.OnServerEvent:Connect(function(player, payload)
+          local uid = extract_player_user_id(player)
+          if uid then
+            runtime:on_gm_command(uid, payload, isStudio)
+          end
+        end)
+      end
     end
   end
 
