@@ -1,0 +1,1918 @@
+-- ============================================================================
+-- 《百人转刀大比拼》战斗扫视层运行时 HUD 视图（Stage 3 Milestone 2）
+-- 拍板锁定：调性 B（浅白底座 + 实木卡）+ 1A（左侧常驻6微标）+ 2B（8分格刀槽+30013重铸环）
+--           + 4B（跳跃左上方45°实木主动道具格）+ 3A（右上常驻Top3迷你榜）+ 分层FX防刷屏
+-- 约束：
+--   1. require 零副作用；支持 UiHudView.new() 实例态与 UiHudView.Init(ctx) 模块态代理；
+--   2. Init(ctx) 一次性 CreateUnit 建树并缓存 nodes，刷新全程 0 次 FindFirstChild；
+--   3. 全属性 dirty check（Percent >= 0.5% 或整数变化、Position > 1px、Rotation > 0.5°）；
+--   4. 严格遵守 EggyUI 白名单（EUITextLabel / EUILoadingBar / EUIProgressTimer / EUIImage / EUIButton / EUIEffect）。
+-- ============================================================================
+
+local Config   = require("common.blade100.config")
+local Geometry = require("common.blade100.geometry")
+local UiStyle  = require("client.blade100.ui_style")
+local UiLayout = require("client.blade100.ui_layout")
+
+local STYLE = UiStyle.STYLE
+
+local UiHudView = {}
+UiHudView.__index = UiHudView
+
+local BANNER_DURATION = 1.8
+local TIP_THROTTLE_SECONDS = 0.8
+local MAX_BLADE_SLOTS = Config.MAX_BLADE_COUNT or 8
+local REFORGE_DURATION = Config.REFORGE_DURATION or 3.0
+local MAX_SHIELD_DURATION = Config.MAX_SHIELD_DURATION or 15.0
+
+-- 高优事件白名单（走中上方自定义播报条 panel_fxBanner，持续 1.8s）
+local HIGH_PRIO_FX_TYPES = {
+  blade_reforge         = true,
+  leader_bounty         = true,
+  player_kill           = true,
+  keep_respawn_restored = true,
+}
+
+local UPGRADE_LABELS = {
+  blade_level  = "刀具等级+1",
+  blade_count  = "刀子数量+1",
+  blade_speed  = "刀子转速+30°/s",
+  blade_length = "刀子长度+1m",
+  walk_speed   = "移动速度+15%",
+  max_health   = "生命上限+30%",
+  shield       = "无敌保护罩+10s",
+  heal_all     = "恢复所有生命",
+}
+
+local HELD_ITEM_LABELS = {
+  Snowball  = "冰雪球",
+  Flashbang = "震撼弹",
+  Teleport  = "传送符",
+  Potion    = "恢复药",
+}
+
+local HELD_CAST_TIPS = {
+  Snowball  = "释放冰雪球：30m 内敌人减速",
+  Flashbang = "释放震撼弹：30m 内敌人眩晕",
+  Teleport  = "使用传送符：向前方瞬移",
+  Potion    = "使用恢复药：生命与刀阵已回满",
+}
+
+local CONTROL_TIPS = {
+  stun = "受到震撼弹眩晕，无法移动跳跃或使用道具！",
+  slow = "受到冰雪球减速，移动速度降低 50%！",
+}
+
+local function make_rgba(r, g, b, a)
+  return { r = r, g = g, b = b, a = a or 255, _euiKind = "Color" }
+end
+
+local BTN_PRESS_TINT = make_rgba(218, 202, 178, 255)
+local BTN_WHITE_TINT = make_rgba(255, 255, 255, 255)
+
+local function build_api(ctx)
+  local raw = {
+    Vector2 = (ctx and ctx.api and ctx.api.Vector2) or (ctx and ctx.Vector2) or _G.Vector2,
+    Vector4 = (ctx and ctx.api and ctx.api.Vector4) or (ctx and ctx.Vector4) or _G.Vector4,
+    Color   = (ctx and ctx.api and ctx.api.Color)   or (ctx and ctx.Color)   or _G.Color,
+    Enums   = (ctx and ctx.api and ctx.api.Enums)   or (ctx and ctx.Enums)   or _G.Enums,
+  }
+  return UiStyle.ResolveApi(raw)
+end
+
+local function resolve_resolution(ctx)
+  local em = ctx and ctx.euiManager
+  if em and em.GetDeviceResolution then
+    local ok, res = pcall(function()
+      return em:GetDeviceResolution()
+    end)
+    if ok and res then
+      local okDim, w, h = pcall(function()
+        return res.x or res.X, res.y or res.Y
+      end)
+      if okDim and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
+        return w, h
+      end
+    end
+  end
+  if ctx and type(ctx.sw) == "number" and type(ctx.sh) == "number" and ctx.sw > 0 and ctx.sh > 0 then
+    return ctx.sw, ctx.sh
+  end
+  return nil, nil
+end
+
+local function scale_font(baseSize, scale)
+  local fs = math.floor((baseSize or 18) * (scale or 1) + 0.5)
+  if fs < 11 then
+    return 11
+  end
+  return fs
+end
+
+local function connect_signal(sig, fn, conns)
+  if sig and sig.Connect then
+    local conn = sig:Connect(fn)
+    if conn then
+      conns[#conns + 1] = conn
+    end
+    return conn
+  end
+  return nil
+end
+
+local function is_finite_number(v)
+  return type(v) == "number" and v == v and v > -math.huge and v < math.huge
+end
+
+local function to_int(v, defaultVal)
+  local n = tonumber(v)
+  if not is_finite_number(n) then
+    return defaultVal or 0
+  end
+  return math.floor(n)
+end
+
+local function to_round_int(v, defaultVal)
+  local n = tonumber(v)
+  if not is_finite_number(n) then
+    return defaultVal or 0
+  end
+  return math.floor(n + 0.5)
+end
+
+local function to_finite(v, defaultVal)
+  local n = tonumber(v)
+  if not is_finite_number(n) then
+    return defaultVal or 0
+  end
+  return n
+end
+
+local function color_key(c)
+  if type(c) == "table" and c.r ~= nil then
+    return string.format("%d,%d,%d,%d", to_int(c.r, 0), to_int(c.g, 0), to_int(c.b, 0), to_int(c.a, 255))
+  end
+  return tostring(c)
+end
+
+-- ============================================================================
+-- 脏检查写入原语（避免无意义的 C++ 属性跨越）
+-- ============================================================================
+local function set_visible(cache, key, node, visible)
+  local v = (visible == true)
+  if node and cache[key] ~= v then
+    cache[key] = v
+    node.Visible = v
+  end
+end
+
+local function set_disabled(cache, key, node, disabled)
+  local v = (disabled == true)
+  if node and cache[key] ~= v then
+    cache[key] = v
+    node.Disabled = v
+  end
+end
+
+local function set_text(cache, key, node, text)
+  local s = text ~= nil and tostring(text) or ""
+  if node and cache[key] ~= s then
+    cache[key] = s
+    node.Text = s
+  end
+end
+
+local function set_image(cache, key, node, uri)
+  local s = uri ~= nil and tostring(uri) or ""
+  if node and cache[key] ~= s then
+    cache[key] = s
+    node.Image = s
+  end
+end
+
+local function set_color(cache, key, node, c, api, propName)
+  if not node or c == nil then
+    return
+  end
+  local tag = color_key(c)
+  if cache[key] ~= tag then
+    cache[key] = tag
+    node[propName or "Color"] = UiStyle.ToColor(api, c)
+  end
+end
+
+local function set_opacity(cache, key, node, opacity)
+  if not node or not is_finite_number(opacity) then
+    return
+  end
+  local prev = cache[key]
+  if prev == nil or math.abs(opacity - prev) > 0.01 or (opacity == 0 and prev ~= 0) or (opacity == 1 and prev ~= 1) then
+    cache[key] = opacity
+    node.Opacity = opacity
+  end
+end
+
+local function set_percent(cache, key, node, pct)
+  if not node or not is_finite_number(pct) then
+    return
+  end
+  local clamped = math.max(0, math.min(100, pct))
+  local prev = cache[key]
+  local boundaryDiff = prev == nil
+    or ((clamped <= 0) ~= (prev <= 0))
+    or ((clamped >= 100) ~= (prev >= 100))
+  if boundaryDiff or math.abs(clamped - prev) >= 0.5 or math.floor(clamped) ~= math.floor(prev) then
+    cache[key] = clamped
+    node.Percent = clamped
+  end
+end
+
+local function set_position(cache, key, node, x, y, api)
+  if not node or not is_finite_number(x) or not is_finite_number(y) then
+    return
+  end
+  local prev = cache[key]
+  if not prev or math.abs(x - prev.x) > 1 or math.abs(y - prev.y) > 1 then
+    cache[key] = { x = x, y = y }
+    node.Position = UiStyle.ToVector2(api, x, y)
+  end
+end
+
+local function set_rotation(cache, key, node, deg)
+  if not node or not is_finite_number(deg) then
+    return
+  end
+  local prev = cache[key]
+  if prev == nil or math.abs(deg - prev) > 0.5 then
+    cache[key] = deg
+    node.Rotation = deg
+  end
+end
+
+-- ============================================================================
+-- FX 文案格式化与分层归类
+-- ============================================================================
+local function is_for_local(targetId, localId)
+  return not localId or targetId == localId
+end
+
+local function format_fx_message(ev, localId)
+  if type(ev) ~= "table" then
+    return nil, 1.2, false, nil
+  end
+  local evType = ev.type
+  if evType == "blade_reforge" then
+    if is_for_local(ev.userId, localId) then
+      return ev.msg or "保底重铸完成：获得 1 把满耐久刀", 1.8, true, "重铸"
+    end
+  elseif evType == "leader_bounty" then
+    if is_for_local(ev.killerId, localId) then
+      if ev.msg then
+        return ev.msg, 1.8, true, "悬赏"
+      end
+      if ev.overflow then
+        return "击杀榜首悬赏！已满血满刀（溢出属性补偿）", 1.8, true, "悬赏"
+      end
+      local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId or "强化")
+      return "击杀榜首悬赏！满血满刀 + " .. label, 1.8, true, "悬赏"
+    end
+  elseif evType == "player_kill" then
+    if (not localId and ev.killerId ~= nil) or (localId and ev.killerId == localId) then
+      return ev.msg or (ev.isDoubleKill and "同帧双杀！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
+    elseif localId and ev.victimId == localId then
+      return ev.msg or (ev.isDoubleKill and "同帧双杀！已被击败" or "已被击败！"), 1.8, true, "阵亡"
+    end
+  elseif evType == "keep_respawn_restored" then
+    if is_for_local(ev.userId, localId) then
+      return ev.msg or "网络延迟保级补恢复：已从死亡快照恢复局内属性与满血满刀！", 1.8, true, "保级"
+    end
+  elseif evType == "control_applied" then
+    if is_for_local(ev.targetId, localId) then
+      local isStun = ev.controlKind == "stun"
+      local msg = ev.msg or CONTROL_TIPS[ev.controlKind]
+      if msg then
+        return msg, isStun and 1.8 or 1.5, isStun, isStun and "眩晕" or nil
+      end
+    end
+  elseif evType == "ice_break" then
+    if is_for_local(ev.killerId, localId) then
+      if ev.msg then
+        return ev.msg, 1.5, false, nil
+      end
+      if ev.overflow then
+        return string.format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
+      end
+      if ev.dropKind == "held" then
+        local label = HELD_ITEM_LABELS[ev.dropId] or tostring(ev.dropId)
+        if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
+          local prevLabel = HELD_ITEM_LABELS[ev.replacedHeldItem] or tostring(ev.replacedHeldItem)
+          return "获得持有道具：" .. label .. "（替换" .. prevLabel .. "）", 1.5, false, nil
+        end
+        return "获得持有道具：" .. label, 1.5, false, nil
+      end
+      if ev.dropKind == "upgrade" then
+        local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
+        return "破冰升级：" .. label, 1.5, false, nil
+      end
+    end
+  elseif evType == "held_item_used" then
+    if is_for_local(ev.casterId, localId) then
+      local msg = ev.msg or HELD_CAST_TIPS[ev.itemId]
+      if msg then
+        return msg, 1.5, false, nil
+      end
+    end
+  elseif evType == "blade_break" then
+    if is_for_local(ev.ownerId, localId) then
+      if ev.msg then
+        return ev.msg, 1.2, false, nil
+      end
+      if ev.remainingBlades == 0 then
+        return "刀阵全部碎裂，3秒后保底重铸", 1.5, false, nil
+      end
+      return string.format("刀子碎裂，剩余 %d 把", to_int(ev.remainingBlades, 0)), 1.0, false, nil
+    end
+  elseif evType == "player_hit" then
+    if (not localId and ev.victimId ~= nil) or (localId and ev.victimId == localId) then
+      return ev.msg or string.format("受到攻击 -%d 生命", to_int(ev.damage, 0)), 1.0, false, nil
+    end
+  elseif evType == "soul_orb_pickup" then
+    if is_for_local(ev.userId, localId) then
+      if ev.msg then
+        return ev.msg, 1.5, false, nil
+      end
+      if ev.overflow then
+        return string.format("灵魂球溢出补偿：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
+      end
+      local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
+      return "拾取灵魂强化球：" .. label, 1.5, false, nil
+    end
+  elseif evType == "player_respawn" then
+    if (not localId and ev.userId ~= nil) or (localId and ev.userId == localId) then
+      if ev.msg then
+        return ev.msg, 1.8, false, nil
+      end
+      if ev.mode == Config.RESPAWN_MODE.KEEP then
+        return "保级复活：已保留局内属性并恢复满血满刀！", 1.8, false, nil
+      elseif ev.mode == Config.RESPAWN_MODE.COIN then
+        return "乐园币复活：已重返战场（5秒无敌保护）！", 1.8, false, nil
+      end
+      return "自动复活：已重返战场（5秒无敌保护）！", 1.8, false, nil
+    end
+  elseif evType == "perm_item_purchased" then
+    if is_for_local(ev.userId, localId) then
+      if ev.msg then
+        return ev.msg, 1.5, false, nil
+      end
+      if ev.category == "respawn_charm" then
+        return string.format("购买减复活道具成功（%d/%d），倒计时缩短 5s", to_int(ev.newValue, 0), to_int(Config.MAX_RESPAWN_CHARMS, 12)), 1.5, false, nil
+      end
+      return string.format("购买成功：%s（%d/%d）", ev.label or tostring(ev.goodsId), to_int(ev.newValue, 0), to_int(Config.MAX_PERM_STEPS, 2)), 1.5, false, nil
+    end
+  end
+
+  if ev.msg then
+    return ev.msg, 1.2, HIGH_PRIO_FX_TYPES[evType] == true, nil
+  end
+  return nil, 1.2, false, nil
+end
+
+local function create_image(world, api, opts)
+  local desc = {
+    Parent              = opts.parent,
+    Name                = opts.name or "img_node",
+    Image               = opts.image or STYLE.ASSET_SOLID,
+    Position            = UiStyle.ToVector2(api, opts.x or 0, opts.y or 0),
+    Size                = UiStyle.ToVector2(api, opts.w or 32, opts.h or 32),
+    TouchEnabled        = (opts.touchEnabled == true),
+    SwallowTouchEnabled = (opts.swallowTouch == true),
+  }
+  if opts.color ~= nil then
+    desc.Color = UiStyle.ToColor(api, opts.color)
+  end
+  if opts.stretchArea ~= nil then
+    desc.StretchArea = UiStyle.ToVector4(api, opts.stretchArea)
+  end
+  if opts.anchor ~= nil then
+    desc.Anchor = UiStyle.ToVector2(api, opts.anchor.x or 0.5, opts.anchor.y or 0.5)
+  end
+  if opts.visible ~= nil then
+    desc.Visible = opts.visible
+  end
+  if opts.opacity ~= nil then
+    desc.Opacity = opts.opacity
+  end
+  if opts.rotation ~= nil then
+    desc.Rotation = opts.rotation
+  end
+  if opts.zOrder ~= nil then
+    desc.LocalZOrder = opts.zOrder
+  end
+  return world:CreateUnit("EUIImage", desc)
+end
+
+-- ============================================================================
+-- 构造函数 & 实例方法：Init / Destroy
+-- ============================================================================
+function UiHudView.new()
+  local self = setmetatable({}, UiHudView)
+  self.initialized = false
+  self.ctx = nil
+  self.api = nil
+  self.layout = nil
+  self.nodes = {}
+  self.cache = {}
+  self.conns = {}
+  self._tipLastAt = {}
+  self._lastNow = 0
+  self._bannerExpireAt = nil
+  self._bannerRemain = 0
+  self.lastHudStats = nil
+  return self
+end
+
+local function build_control_pill(world, api, parent, name, meta, x, y, w, h, scale)
+  -- ⚠️ approximation: 使用 11017 纯色矩形 + 边框底条模拟圆角状态胶囊
+  local pill = create_image(world, api, {
+    parent       = parent,
+    name         = name,
+    image        = STYLE.ASSET_SOLID,
+    color        = meta.color,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = x,
+    y            = y,
+    w            = w,
+    h            = h,
+    visible      = false,
+    touchEnabled = false,
+    zOrder       = 12,
+  })
+  local iconSize = math.floor(h * 0.72)
+  local icon = create_image(world, api, {
+    parent       = pill,
+    name         = name .. "_icon",
+    image        = meta.icon,
+    x            = iconSize * 0.5 + 6 * scale,
+    y            = h * 0.5,
+    w            = iconSize,
+    h            = iconSize,
+    touchEnabled = false,
+  })
+  local hAlignLeft = api.Enums and api.Enums.EUITextHorizontalAlignment and api.Enums.EUITextHorizontalAlignment.Left
+  local label = UiStyle.CreateLabel(world, {
+    parent       = pill,
+    name         = name .. "_label",
+    text         = meta.label,
+    x            = w * 0.5 + iconSize * 0.4,
+    y            = h * 0.5,
+    w            = w - iconSize - 10 * scale,
+    h            = h,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    textColor    = STYLE.TXT_INK_COLOR,
+    hAlign       = hAlignLeft,
+    touchEnabled = false,
+  }, api)
+  return { root = pill, icon = icon, label = label }
+end
+
+local function init_instance(self, ctx)
+  if self.initialized then
+    self:Destroy()
+  end
+
+  if type(ctx) ~= "table" or not ctx.world or not ctx.rootNode then
+    return false
+  end
+
+  local world = ctx.world
+  local rootNode = ctx.rootNode
+  local api = build_api(ctx)
+  local sw, sh = resolve_resolution(ctx)
+  local layout = UiLayout.Compute(sw, sh)
+  local scale = layout.scale
+  local hud = layout.hud
+
+  local enums = api.Enums
+  local hAlignLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left
+  local hAlignRight = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Right
+  local progressNormal = enums and enums.EUIProgressDirection and enums.EUIProgressDirection.Normal
+
+  self.ctx = ctx
+  self.api = api
+  self.layout = layout
+  self.nodes = {}
+  self.cache = {}
+  self.conns = {}
+  self._tipLastAt = {}
+  self._lastNow = 0
+  self._bannerExpireAt = nil
+  self._bannerRemain = 0
+  self.lastHudStats = nil
+
+  -- 1. 战斗 HUD 根容器（全屏透传触摸，不阻挡摇杆/跳跃/相机）
+  local panelCombatHud = world:CreateUnit("EUILayout", {
+    Parent              = rootNode,
+    Name                = "panel_combatHud",
+    Position            = UiStyle.ToVector2(api, layout.sw * 0.5, layout.sh * 0.5),
+    Size                = UiStyle.ToVector2(api, layout.sw, layout.sh),
+    Visible             = true,
+    TouchEnabled        = false,
+    SwallowTouchEnabled = false,
+    LocalZOrder         = 10,
+  })
+  self.nodes.panel_combatHud = panelCombatHud
+
+  -- 2. 顶部中央：主血条 + 无敌护盾叠加条 + 等级/击杀/榜首摘要
+  local topW, topH = hud.topPanelSize.w, hud.topPanelSize.h
+  local topInnerW, topInnerH = topW - 6 * scale, topH - 6 * scale
+  local hpW, hpH = hud.hpBarSize.w, hud.hpBarSize.h
+
+  local panelTopOuter = create_image(world, api, {
+    parent       = panelCombatHud,
+    name         = "panel_topBarOuter",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.WOOD_OUTER_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = hud.topCenterPos.x,
+    y            = hud.topCenterPos.y,
+    w            = topW,
+    h            = topH,
+    touchEnabled = false,
+    zOrder       = 10,
+  })
+  local panelTopInner = create_image(world, api, {
+    parent       = panelTopOuter,
+    name         = "panel_topBarInner",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.WOOD_MID_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = topW * 0.5,
+    y            = topH * 0.5,
+    w            = topInnerW,
+    h            = topInnerH,
+    touchEnabled = false,
+  })
+  local imgHpBg = create_image(world, api, {
+    parent       = panelTopInner,
+    name         = "img_hpBg",
+    image        = STYLE.ASSET_HP_BG,
+    color        = STYLE.HP_BG_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = topInnerW * 0.5,
+    y            = topInnerH - hpH * 0.5 - 8 * scale,
+    w            = hpW,
+    h            = hpH,
+    touchEnabled = false,
+  })
+
+  local barHpDesc = {
+    Parent       = imgHpBg,
+    Name         = "bar_hp",
+    Image        = STYLE.ASSET_HP_FILL,
+    Anchor       = UiStyle.ToVector2(api, 0, 0),
+    Position     = UiStyle.ToVector2(api, 0, 0),
+    Size         = UiStyle.ToVector2(api, hpW, hpH),
+    Percent      = 100,
+    Color        = UiStyle.ToColor(api, STYLE.HP_FILL_COLOR),
+    TouchEnabled = false,
+    LocalZOrder  = 1,
+  }
+  if progressNormal ~= nil then
+    barHpDesc.Direction = progressNormal
+  end
+  local barHp = world:CreateUnit("EUILoadingBar", barHpDesc)
+
+  local barShieldDesc = {
+    Parent       = imgHpBg,
+    Name         = "bar_shieldOverlay",
+    Image        = STYLE.ASSET_HP_FILL,
+    Anchor       = UiStyle.ToVector2(api, 0, 0),
+    Position     = UiStyle.ToVector2(api, 0, 0),
+    Size         = UiStyle.ToVector2(api, hpW, hpH),
+    Percent      = 0,
+    Color        = UiStyle.ToColor(api, STYLE.SHIELD_GOLD_COLOR),
+    Opacity      = 0.55,
+    Visible      = false,
+    TouchEnabled = false,
+    LocalZOrder  = 2,
+  }
+  if progressNormal ~= nil then
+    barShieldDesc.Direction = progressNormal
+  end
+  local barShield = world:CreateUnit("EUILoadingBar", barShieldDesc)
+
+  local labelHp = UiStyle.CreateLabel(world, {
+    parent         = imgHpBg,
+    name           = "label_hp",
+    text           = "HP 100/100",
+    x              = hpW * 0.5,
+    y              = hpH * 0.5,
+    w              = hpW,
+    h              = hpH,
+    fontSize       = scale_font(STYLE.FONT_BADGE, scale),
+    textColor      = STYLE.PARCHMENT_BG_COLOR,
+    outlineEnabled = true,
+    outlineColor   = STYLE.BORDER_DARK_COLOR,
+    outlineWidth   = 2,
+    touchEnabled   = false,
+    zOrder         = 3,
+  }, api)
+
+  local labelTopSummary = UiStyle.CreateLabel(world, {
+    parent       = panelTopInner,
+    name         = "label_topSummary",
+    text         = "Lv.1 (10攻/耐) · 击杀 0",
+    x            = topInnerW * 0.5 - 26 * scale,
+    y            = 16 * scale,
+    w            = topInnerW - 78 * scale,
+    h            = 24 * scale,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    textColor    = STYLE.TXT_INK_COLOR,
+    hAlign       = hAlignLeft,
+    touchEnabled = false,
+  }, api)
+
+  local badgeLeaderTop = create_image(world, api, {
+    parent       = panelTopInner,
+    name         = "badge_leaderTop",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.LEADER_RED_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = topInnerW - 40 * scale,
+    y            = 16 * scale,
+    w            = 68 * scale,
+    h            = 22 * scale,
+    visible      = false,
+    touchEnabled = false,
+    zOrder       = 2,
+  })
+  create_image(world, api, {
+    parent       = badgeLeaderTop,
+    name         = "img_leaderCrown",
+    image        = STYLE.ASSET_CROWN,
+    x            = 12 * scale,
+    y            = 11 * scale,
+    w            = 16 * scale,
+    h            = 16 * scale,
+    touchEnabled = false,
+  })
+  UiStyle.CreateLabel(world, {
+    parent       = badgeLeaderTop,
+    name         = "label_leaderTag",
+    text         = "榜首",
+    x            = 42 * scale,
+    y            = 11 * scale,
+    w            = 44 * scale,
+    h            = 20 * scale,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    textColor    = STYLE.PARCHMENT_BG_COLOR,
+    touchEnabled = false,
+  }, api)
+
+  self.nodes.panel_topBarOuter = panelTopOuter
+  self.nodes.panel_topBarInner = panelTopInner
+  self.nodes.bar_hp = barHp
+  self.nodes.bar_shieldOverlay = barShield
+  self.nodes.label_hp = labelHp
+  self.nodes.label_topSummary = labelTopSummary
+  self.nodes.badge_leaderTop = badgeLeaderTop
+
+  self.cache.hpPercent = 100
+  self.cache.hpText = "HP 100/100"
+  self.cache.shieldBarVisible = false
+  self.cache.shieldBarPercent = 0
+  self.cache.topSummaryText = "Lv.1 (10攻/耐) · 击杀 0"
+  self.cache.leaderBadgeVisible = false
+
+  -- 3. Exp 2 = 2B：中上主血条下方 8 个独立刀槽灯 + 0 刀 3s 扇形重铸环
+  local bw, bh = hud.bladeSlotsSize.w, hud.bladeSlotsSize.h
+  local bInnerW, bInnerH = bw - 6 * scale, bh - 6 * scale
+
+  local panelBladeOuter = create_image(world, api, {
+    parent       = panelCombatHud,
+    name         = "panel_bladeSlotsOuter",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.WOOD_OUTER_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = hud.bladeSlotsCenter.x,
+    y            = hud.bladeSlotsCenter.y,
+    w            = bw,
+    h            = bh,
+    touchEnabled = false,
+    zOrder       = 10,
+  })
+  local panelBladeSlots = create_image(world, api, {
+    parent       = panelBladeOuter,
+    name         = "panel_bladeSlots",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.WOOD_MID_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = bw * 0.5,
+    y            = bh * 0.5,
+    w            = bInnerW,
+    h            = bInnerH,
+    touchEnabled = false,
+  })
+  self.nodes.panel_bladeSlots = panelBladeSlots
+  self.nodes.bladeSlots = {}
+  self.nodes.bladeSlotLabels = {}
+
+  local slotW = math.floor(24 * scale)
+  local slotH = math.floor(28 * scale)
+  local slotStep = math.floor(28 * scale)
+  local slotStartX = 22 * scale
+  for i = 1, MAX_BLADE_SLOTS do
+    local slotName = "img_bladeSlot_" .. tostring(i)
+    local isInitVisible = (i <= 3)
+    local sx = slotStartX + (i - 1) * slotStep
+    local slotImg = create_image(world, api, {
+      parent       = panelBladeSlots,
+      name         = slotName,
+      image        = STYLE.ASSET_SOLID,
+      color        = STYLE.SHIELD_GOLD_COLOR,
+      stretchArea  = STYLE.SA_PANEL,
+      x            = sx,
+      y            = bInnerH * 0.5,
+      w            = slotW,
+      h            = slotH,
+      visible      = isInitVisible,
+      opacity      = 1.0,
+      touchEnabled = false,
+    })
+    local slotLabel = UiStyle.CreateLabel(world, {
+      parent       = slotImg,
+      name         = "label_bladeSlot_" .. tostring(i),
+      text         = tostring(i),
+      x            = slotW * 0.5,
+      y            = slotH * 0.5,
+      w            = slotW,
+      h            = slotH,
+      fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+      textColor    = STYLE.TXT_INK_COLOR,
+      touchEnabled = false,
+    }, api)
+    self.nodes[slotName] = slotImg
+    self.nodes.bladeSlots[i] = slotImg
+    self.nodes.bladeSlotLabels[i] = slotLabel
+    self.cache["slotVis_" .. i] = isInitVisible
+    self.cache["slotColor_" .. i] = color_key(STYLE.SHIELD_GOLD_COLOR)
+    self.cache["slotOp_" .. i] = 1.0
+    self.cache["slotTxt_" .. i] = tostring(i)
+    self.cache["slotTxtColor_" .. i] = color_key(STYLE.TXT_INK_COLOR)
+  end
+
+  local labelBladeAlive = UiStyle.CreateLabel(world, {
+    parent       = panelBladeSlots,
+    name         = "label_bladeAlive",
+    text         = "存活 3/3",
+    x            = bInnerW - 46 * scale,
+    y            = bInnerH * 0.5,
+    w            = 84 * scale,
+    h            = bInnerH,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    textColor    = STYLE.TXT_INK_COLOR,
+    hAlign       = hAlignRight,
+    touchEnabled = false,
+  }, api)
+  self.nodes.label_bladeAlive = labelBladeAlive
+  self.cache.bladeAliveText = "存活 3/3"
+  self.cache.bladeAliveVisible = true
+
+  -- 0 刀保底重铸读条面板（30013 扇形进度 + 14118 维修图标 + 倒计时秒数）
+  local ringSize = hud.reforgeRingSize
+  local reforgeW = 128 * scale
+  local reforgeH = math.max(bh + 6 * scale, ringSize + 8 * scale)
+  local panelReforge = create_image(world, api, {
+    parent       = panelCombatHud,
+    name         = "panel_reforge",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.REFORGE_CRIMSON_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = hud.reforgeRingCenter.x,
+    y            = hud.reforgeRingCenter.y,
+    w            = reforgeW,
+    h            = reforgeH,
+    visible      = false,
+    touchEnabled = false,
+    zOrder       = 14,
+  })
+  local ringBg = create_image(world, api, {
+    parent       = panelReforge,
+    name         = "img_reforgeRingBg",
+    image        = STYLE.ASSET_RING_BG,
+    x            = ringSize * 0.5 + 8 * scale,
+    y            = reforgeH * 0.5,
+    w            = ringSize,
+    h            = ringSize,
+    touchEnabled = false,
+  })
+  local ringDesc = {
+    Parent       = ringBg,
+    Name         = "ring_reforge",
+    Image        = STYLE.ASSET_RING_FILL,
+    Anchor       = UiStyle.ToVector2(api, 0, 0),
+    Position     = UiStyle.ToVector2(api, 0, 0),
+    Size         = UiStyle.ToVector2(api, ringSize, ringSize),
+    Percent      = 0,
+    Color        = UiStyle.ToColor(api, STYLE.SHIELD_GOLD_COLOR),
+    TouchEnabled = false,
+    LocalZOrder  = 1,
+  }
+  if progressNormal ~= nil then
+    ringDesc.Direction = progressNormal
+  end
+  local ringReforge = world:CreateUnit("EUIProgressTimer", ringDesc)
+  create_image(world, api, {
+    parent       = ringBg,
+    name         = "img_reforgeIcon",
+    image        = UiStyle.CONTROL_META.reforge.icon,
+    x            = ringSize * 0.5,
+    y            = ringSize * 0.5,
+    w            = ringSize * 0.56,
+    h            = ringSize * 0.56,
+    touchEnabled = false,
+    zOrder       = 2,
+  })
+  local labelReforge = UiStyle.CreateLabel(world, {
+    parent       = panelReforge,
+    name         = "label_reforge",
+    text         = "3.0s",
+    x            = ringSize + 40 * scale,
+    y            = reforgeH * 0.5,
+    w            = reforgeW - ringSize - 12 * scale,
+    h            = reforgeH,
+    fontSize     = scale_font(STYLE.FONT_BADGE, scale),
+    textColor    = STYLE.PARCHMENT_BG_COLOR,
+    touchEnabled = false,
+    zOrder       = 2,
+  }, api)
+  -- 循环危机提醒特效（整数 EffectId = 4）
+  local fxReforge = world:CreateUnit("EUIEffect", {
+    Parent   = panelReforge,
+    Name     = "fx_reforgeWarn",
+    Position = UiStyle.ToVector2(api, ringSize * 0.5 + 8 * scale, reforgeH * 0.5),
+    Size     = UiStyle.ToVector2(api, ringSize * 1.25, ringSize * 1.25),
+    EffectId = STYLE.EFFECT_WARN_LOOP,
+    LoopPlay = true,
+    Visible  = false,
+  })
+  self.nodes.panel_reforge = panelReforge
+  self.nodes.ring_reforge = ringReforge
+  self.nodes.label_reforge = labelReforge
+  self.nodes.fx_reforgeWarn = fxReforge
+  self.cache.reforgeVisible = false
+  self.cache.reforgePercent = 0
+  self.cache.reforgeText = "3.0s"
+
+  -- 4. 控制状态独立倒计时徽标：panel_ctrlShield / panel_ctrlStun / panel_ctrlSlow
+  local ctrlW = 148 * scale
+  local ctrlH = 30 * scale
+  local ctrlY = hud.statusRowCenter.y
+  local ctrlShield = build_control_pill(world, api, panelCombatHud, "panel_ctrlShield", UiStyle.CONTROL_META.shield, hud.statusRowCenter.x - ctrlW - 8 * scale, ctrlY, ctrlW, ctrlH, scale)
+  local ctrlStun   = build_control_pill(world, api, panelCombatHud, "panel_ctrlStun",   UiStyle.CONTROL_META.stun,   hud.statusRowCenter.x,                    ctrlY, ctrlW, ctrlH, scale)
+  local ctrlSlow   = build_control_pill(world, api, panelCombatHud, "panel_ctrlSlow",   UiStyle.CONTROL_META.slow,   hud.statusRowCenter.x + ctrlW + 8 * scale, ctrlY, ctrlW, ctrlH, scale)
+
+  self.nodes.panel_ctrlShield = ctrlShield.root
+  self.nodes.label_ctrlShield = ctrlShield.label
+  self.nodes.panel_ctrlStun   = ctrlStun.root
+  self.nodes.label_ctrlStun   = ctrlStun.label
+  self.nodes.panel_ctrlSlow   = ctrlSlow.root
+  self.nodes.label_ctrlSlow   = ctrlSlow.label
+  self.cache.ctrlShieldVisible = false
+  self.cache.ctrlStunVisible = false
+  self.cache.ctrlSlowVisible = false
+
+  -- 5. Exp 1 = 1A：左侧安全带常驻 6 项成长微标（panel_stat_lv .. panel_stat_hp）
+  local statW = hud.statsItemSize.w
+  local statH = hud.statsItemSize.h
+  local statStepY = hud.statsItemStepY
+  local statCenterX = hud.statsColCenter.x
+  local statCenterY = hud.statsColCenter.y
+
+  self.nodes.statPanels = {}
+  self.nodes.statLabels = {}
+  self.nodes.statCapBadges = {}
+
+  for idx, meta in ipairs(UiStyle.STAT_META) do
+    local offsetIdx = 3.5 - idx
+    local sy = statCenterY + offsetIdx * statStepY
+    local pName = "panel_stat_" .. meta.key
+    local outer = create_image(world, api, {
+      parent       = panelCombatHud,
+      name         = pName,
+      image        = STYLE.ASSET_SOLID,
+      color        = STYLE.WOOD_OUTER_COLOR,
+      stretchArea  = STYLE.SA_PANEL,
+      x            = statCenterX,
+      y            = sy,
+      w            = statW,
+      h            = statH,
+      touchEnabled = false,
+      zOrder       = 10,
+    })
+    local inner = create_image(world, api, {
+      parent       = outer,
+      name         = pName .. "_inner",
+      image        = STYLE.ASSET_SOLID,
+      color        = STYLE.PARCHMENT_BG_COLOR,
+      stretchArea  = STYLE.SA_PANEL,
+      x            = statW * 0.5,
+      y            = statH * 0.5,
+      w            = statW - 4 * scale,
+      h            = statH - 4 * scale,
+      touchEnabled = false,
+    })
+    local iconSz = math.floor(22 * scale)
+    create_image(world, api, {
+      parent       = inner,
+      name         = "img_statIcon_" .. meta.key,
+      image        = meta.icon,
+      x            = iconSz * 0.5 + 6 * scale,
+      y            = (statH - 4 * scale) * 0.5,
+      w            = iconSz,
+      h            = iconSz,
+      touchEnabled = false,
+    })
+    local valLabel = UiStyle.CreateLabel(world, {
+      parent       = inner,
+      name         = "label_stat_" .. meta.key,
+      text         = meta.shortLabel,
+      x            = iconSz + 46 * scale,
+      y            = (statH - 4 * scale) * 0.5,
+      w            = statW - iconSz - 48 * scale,
+      h            = statH - 4 * scale,
+      fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+      textColor    = STYLE.TXT_INK_COLOR,
+      hAlign       = hAlignLeft,
+      touchEnabled = false,
+    }, api)
+    local capW = 36 * scale
+    local capH = 18 * scale
+    local capBadge = create_image(world, api, {
+      parent       = inner,
+      name         = "badge_statCap_" .. meta.key,
+      image        = STYLE.ASSET_SOLID,
+      color        = STYLE.CAP_BADGE_COLOR,
+      stretchArea  = STYLE.SA_PANEL,
+      x            = statW - capW * 0.5 - 6 * scale,
+      y            = (statH - 4 * scale) * 0.5,
+      w            = capW,
+      h            = capH,
+      visible      = false,
+      touchEnabled = false,
+      zOrder       = 2,
+    })
+    UiStyle.CreateLabel(world, {
+      parent       = capBadge,
+      name         = "label_statCap_" .. meta.key,
+      text         = "MAX",
+      x            = capW * 0.5,
+      y            = capH * 0.5,
+      w            = capW,
+      h            = capH,
+      fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.85),
+      textColor    = STYLE.PARCHMENT_BG_COLOR,
+      touchEnabled = false,
+    }, api)
+
+    self.nodes[pName] = outer
+    self.nodes.statPanels[meta.key] = outer
+    self.nodes.statLabels[meta.key] = valLabel
+    self.nodes.statCapBadges[meta.key] = capBadge
+    self.cache["statText_" .. meta.key] = meta.shortLabel
+    self.cache["statCap_" .. meta.key] = false
+    self.cache["statOuter_" .. meta.key] = color_key(STYLE.WOOD_OUTER_COLOR)
+  end
+
+  -- 6. Exp 4 = 4B：跳跃键左上方 45° 安全位主动道具实木格（11089 / 11094）
+  local itemW, itemH = hud.useItemSize.w, hud.useItemSize.h
+  local btnUseHeldItem = world:CreateUnit("EUIButton", {
+    Parent              = panelCombatHud,
+    Name                = "btn_useHeldItem",
+    NormalImage         = STYLE.ASSET_SLOT_WOOD_BG,
+    PressImage          = STYLE.ASSET_SLOT_WOOD_BG,
+    DisableImage        = STYLE.ASSET_SLOT_WOOD_BG,
+    StretchArea         = UiStyle.ToVector4(api, STYLE.SA_CARD),
+    ButtonNormalColor   = UiStyle.ToColor(api, BTN_WHITE_TINT),
+    ButtonPressColor    = UiStyle.ToColor(api, BTN_PRESS_TINT),
+    ButtonDisableColor  = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
+    Disabled            = true,
+    Position            = UiStyle.ToVector2(api, hud.useItemCenter.x, hud.useItemCenter.y),
+    Size                = UiStyle.ToVector2(api, itemW, itemH),
+    Opacity             = 0.78,
+    TouchEnabled        = true,
+    SwallowTouchEnabled = true,
+    LocalZOrder         = 15,
+  })
+  create_image(world, api, {
+    parent       = btnUseHeldItem,
+    name         = "img_heldItemBorder",
+    image        = STYLE.ASSET_SLOT_WOOD_BDR,
+    stretchArea  = STYLE.SA_CARD,
+    x            = itemW * 0.5,
+    y            = itemH * 0.5,
+    w            = itemW,
+    h            = itemH,
+    touchEnabled = false,
+    zOrder       = 2,
+  })
+  local imgHeldItemIcon = create_image(world, api, {
+    parent       = btnUseHeldItem,
+    name         = "img_heldItemIcon",
+    image        = STYLE.ASSET_SOLID,
+    x            = itemW * 0.5,
+    y            = itemH * 0.58,
+    w            = itemW * 0.52,
+    h            = itemH * 0.52,
+    visible      = false,
+    opacity      = 0.45,
+    touchEnabled = false,
+    zOrder       = 1,
+  })
+  local labelHeldItem = UiStyle.CreateLabel(world, {
+    parent       = btnUseHeldItem,
+    name         = "label_heldItem",
+    text         = "无道具",
+    x            = itemW * 0.5,
+    y            = itemH * 0.20,
+    w            = itemW - 8 * scale,
+    h            = 26 * scale,
+    fontSize     = scale_font(STYLE.FONT_BADGE, scale),
+    textColor    = STYLE.BTN_DISABLED_TXT_COLOR,
+    touchEnabled = false,
+    zOrder       = 3,
+  }, api)
+  local keyBadgeW, keyBadgeH = 36 * scale, 22 * scale
+  local badgeHeldKey = create_image(world, api, {
+    parent       = btnUseHeldItem,
+    name         = "badge_heldKey",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.BORDER_DARK_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = itemW - keyBadgeW * 0.5 - 4 * scale,
+    y            = itemH - keyBadgeH * 0.5 - 4 * scale,
+    w            = keyBadgeW,
+    h            = keyBadgeH,
+    touchEnabled = false,
+    zOrder       = 4,
+  })
+  UiStyle.CreateLabel(world, {
+    parent       = badgeHeldKey,
+    name         = "label_heldKey",
+    text         = "[E]",
+    x            = keyBadgeW * 0.5,
+    y            = keyBadgeH * 0.5,
+    w            = keyBadgeW,
+    h            = keyBadgeH,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    textColor    = STYLE.SHIELD_GOLD_COLOR,
+    touchEnabled = false,
+  }, api)
+
+  local lockBadgeW, lockBadgeH = 86 * scale, 20 * scale
+  local badgeHeldLock = create_image(world, api, {
+    parent       = btnUseHeldItem,
+    name         = "badge_heldLock",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.REFORGE_CRIMSON_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = itemW * 0.5,
+    y            = 4 * scale,
+    w            = lockBadgeW,
+    h            = lockBadgeH,
+    visible      = false,
+    touchEnabled = false,
+    zOrder       = 5,
+  })
+  UiStyle.CreateLabel(world, {
+    parent       = badgeHeldLock,
+    name         = "label_heldLock",
+    text         = "眩晕禁用",
+    x            = lockBadgeW * 0.5,
+    y            = lockBadgeH * 0.5,
+    w            = lockBadgeW,
+    h            = lockBadgeH,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.88),
+    textColor    = STYLE.PARCHMENT_BG_COLOR,
+    touchEnabled = false,
+  }, api)
+
+  connect_signal(btnUseHeldItem.OnClicked, function(player)
+    if self.ctx and self.ctx.onUseHeldItem then
+      pcall(self.ctx.onUseHeldItem, player)
+    end
+  end, self.conns)
+
+  self.nodes.btn_useHeldItem = btnUseHeldItem
+  self.nodes.img_heldItemIcon = imgHeldItemIcon
+  self.nodes.label_heldItem = labelHeldItem
+  self.nodes.badge_heldLock = badgeHeldLock
+  self.cache.useItemDisabled = true
+  self.cache.useItemOpacity = 0.78
+  self.cache.heldItemIconVisible = false
+  self.cache.heldItemIconUri = ""
+  self.cache.heldItemIconOpacity = 0.45
+  self.cache.heldItemText = "无道具"
+  self.cache.heldItemTextColor = color_key(STYLE.BTN_DISABLED_TXT_COLOR)
+  self.cache.heldLockVisible = false
+
+  -- 7. 必选 3 = A：右上角常驻迷你前 3 名榜 + 本人排名/击杀摘要（整卡可点击唤起四榜）
+  local mbW, mbH = hud.miniBoardSize.w, hud.miniBoardSize.h
+  local mbInnerW, mbInnerH = mbW - 6 * scale, mbH - 6 * scale
+  local panelMiniBoard = create_image(world, api, {
+    parent       = panelCombatHud,
+    name         = "panel_miniBoard",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.WOOD_OUTER_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = hud.miniBoardCenter.x,
+    y            = hud.miniBoardCenter.y,
+    w            = mbW,
+    h            = mbH,
+    touchEnabled = false,
+    zOrder       = 12,
+  })
+
+  local openBoardsBtnHandle = UiStyle.CreateColorBtn(world, {
+    parent       = panelMiniBoard,
+    name         = "btn_openBoards",
+    x            = mbW * 0.5,
+    y            = mbH * 0.5,
+    w            = mbInnerW,
+    h            = mbInnerH,
+    color        = STYLE.WOOD_MID_COLOR,
+    pressColor   = STYLE.PARCHMENT_INSET_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    touchEnabled = true,
+    swallowTouch = true,
+    onClick      = function()
+      if self.ctx and self.ctx.onOpenLeaderboards then
+        pcall(self.ctx.onOpenLeaderboards)
+      end
+    end,
+  }, api)
+  for _, c in ipairs(openBoardsBtnHandle.conns) do
+    self.conns[#self.conns + 1] = c
+  end
+  local btnOpenBoards = openBoardsBtnHandle.root
+
+  create_image(world, api, {
+    parent       = btnOpenBoards,
+    name         = "img_miniTrophy",
+    image        = STYLE.ASSET_TROPHY,
+    x            = 16 * scale,
+    y            = mbInnerH - 15 * scale,
+    w            = 16 * scale,
+    h            = 16 * scale,
+    touchEnabled = false,
+  })
+  UiStyle.CreateLabel(world, {
+    parent       = btnOpenBoards,
+    name         = "label_miniTitle",
+    text         = "人屠榜 Top3",
+    x            = 84 * scale,
+    y            = mbInnerH - 15 * scale,
+    w            = 112 * scale,
+    h            = 20 * scale,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    textColor    = STYLE.TXT_INK_COLOR,
+    hAlign       = hAlignLeft,
+    touchEnabled = false,
+  }, api)
+  UiStyle.CreateLabel(world, {
+    parent       = btnOpenBoards,
+    name         = "label_miniOpenHint",
+    text         = "四榜 ▶",
+    x            = mbInnerW - 32 * scale,
+    y            = mbInnerH - 15 * scale,
+    w            = 56 * scale,
+    h            = 20 * scale,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.92),
+    textColor    = STYLE.BTN_CTA_BLUE_COLOR,
+    hAlign       = hAlignRight,
+    touchEnabled = false,
+  }, api)
+
+  self.nodes.panel_miniBoard = panelMiniBoard
+  self.nodes.btn_openBoards = btnOpenBoards
+  for i = 1, 3 do
+    local rowName = "label_miniRow_" .. tostring(i)
+    local initText = (i == 1) and "#1 暂无榜首" or ("#" .. tostring(i) .. " --")
+    local rowLabel = UiStyle.CreateLabel(world, {
+      parent       = btnOpenBoards,
+      name         = rowName,
+      text         = initText,
+      x            = mbInnerW * 0.5,
+      y            = mbInnerH - (18 + i * 19) * scale,
+      w            = mbInnerW - 14 * scale,
+      h            = 18 * scale,
+      fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.92),
+      textColor    = STYLE.TXT_INK_COLOR,
+      hAlign       = hAlignLeft,
+      touchEnabled = false,
+    }, api)
+    self.nodes[rowName] = rowLabel
+    self.cache[rowName] = initText
+    self.cache[rowName .. "_color"] = color_key(STYLE.TXT_INK_COLOR)
+  end
+
+  local bgMiniSelf = create_image(world, api, {
+    parent       = btnOpenBoards,
+    name         = "bg_miniSelf",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.ROW_SELF_BG_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = mbInnerW * 0.5,
+    y            = 14 * scale,
+    w            = mbInnerW - 10 * scale,
+    h            = 22 * scale,
+    touchEnabled = false,
+  })
+  local labelMiniSelf = UiStyle.CreateLabel(world, {
+    parent       = bgMiniSelf,
+    name         = "label_miniSelf",
+    text         = "我的排名: 暂无",
+    x            = (mbInnerW - 10 * scale) * 0.5,
+    y            = 11 * scale,
+    w            = mbInnerW - 18 * scale,
+    h            = 20 * scale,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.92),
+    textColor    = STYLE.TXT_INK_COLOR,
+    hAlign       = hAlignLeft,
+    touchEnabled = false,
+  }, api)
+  self.nodes.label_miniSelf = labelMiniSelf
+  self.cache.miniSelfText = "我的排名: 暂无"
+
+  -- 8. 高优 FX 轻播报条（panel_fxBanner / label_fxBanner，初始隐藏）
+  local fxW, fxH = hud.fxBannerSize.w, hud.fxBannerSize.h
+  local panelFxBanner = create_image(world, api, {
+    parent       = panelCombatHud,
+    name         = "panel_fxBanner",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.WOOD_OUTER_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = hud.fxBannerCenter.x,
+    y            = hud.fxBannerCenter.y,
+    w            = fxW,
+    h            = fxH,
+    visible      = false,
+    touchEnabled = false,
+    zOrder       = 30,
+  })
+  local fxInner = create_image(world, api, {
+    parent       = panelFxBanner,
+    name         = "panel_fxBannerInner",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.PARCHMENT_BG_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = fxW * 0.5,
+    y            = fxH * 0.5,
+    w            = fxW - 6 * scale,
+    h            = fxH - 6 * scale,
+    touchEnabled = false,
+  })
+  local fxTagW = 54 * scale
+  local badgeFxTag = create_image(world, api, {
+    parent       = fxInner,
+    name         = "badge_fxBannerTag",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.CAP_BADGE_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = fxTagW * 0.5 + 8 * scale,
+    y            = (fxH - 6 * scale) * 0.5,
+    w            = fxTagW,
+    h            = 24 * scale,
+    touchEnabled = false,
+  })
+  local labelFxTag = UiStyle.CreateLabel(world, {
+    parent       = badgeFxTag,
+    name         = "label_fxBannerTag",
+    text         = "播报",
+    x            = fxTagW * 0.5,
+    y            = 12 * scale,
+    w            = fxTagW,
+    h            = 22 * scale,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    textColor    = STYLE.PARCHMENT_BG_COLOR,
+    touchEnabled = false,
+  }, api)
+  local labelFxBanner = UiStyle.CreateLabel(world, {
+    parent       = fxInner,
+    name         = "label_fxBanner",
+    text         = "",
+    x            = (fxW - 6 * scale + fxTagW + 10 * scale) * 0.5,
+    y            = (fxH - 6 * scale) * 0.5,
+    w            = fxW - fxTagW - 28 * scale,
+    h            = fxH - 8 * scale,
+    fontSize     = scale_font(STYLE.FONT_BADGE, scale),
+    textColor    = STYLE.TXT_INK_COLOR,
+    hAlign       = hAlignLeft,
+    touchEnabled = false,
+  }, api)
+  self.nodes.panel_fxBanner = panelFxBanner
+  self.nodes.badge_fxBannerTag = badgeFxTag
+  self.nodes.label_fxBannerTag = labelFxTag
+  self.nodes.label_fxBanner = labelFxBanner
+  self.cache.fxBannerVisible = false
+  self.cache.fxBannerText = ""
+  self.cache.fxBannerTag = "播报"
+  self.cache.fxBannerTagColor = color_key(STYLE.CAP_BADGE_COLOR)
+
+  -- 9. 榜首追踪方向箭（挂在 rootNode 上，避免父节点影响旋转与生命周期清理）
+  local arrowSz = 42 * scale
+  local imgLeaderArrow = create_image(world, api, {
+    parent       = rootNode,
+    name         = "img_leaderArrow",
+    image        = STYLE.ASSET_ARROW,
+    color        = STYLE.LEADER_RED_COLOR,
+    x            = layout.sw * 0.5,
+    y            = layout.topSafeY - 36 * scale,
+    w            = arrowSz,
+    h            = arrowSz,
+    visible      = false,
+    opacity      = 0.0,
+    rotation     = 0,
+    touchEnabled = false,
+    zOrder       = 25,
+  })
+  local distPillW, distPillH = 68 * scale, 22 * scale
+  local bgLeaderArrowDist = create_image(world, api, {
+    parent       = rootNode,
+    name         = "bg_leaderArrowDist",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.LEADER_RED_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = layout.sw * 0.5,
+    y            = layout.topSafeY - 64 * scale,
+    w            = distPillW,
+    h            = distPillH,
+    visible      = false,
+    opacity      = 0.0,
+    touchEnabled = false,
+    zOrder       = 25,
+  })
+  local labelLeaderArrowDist = UiStyle.CreateLabel(world, {
+    parent       = bgLeaderArrowDist,
+    name         = "label_leaderArrowDist",
+    text         = "0m",
+    x            = distPillW * 0.5,
+    y            = distPillH * 0.5,
+    w            = distPillW,
+    h            = distPillH,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    textColor    = STYLE.PARCHMENT_BG_COLOR,
+    touchEnabled = false,
+  }, api)
+
+  self.nodes.img_leaderArrow = imgLeaderArrow
+  self.nodes.bg_leaderArrowDist = bgLeaderArrowDist
+  self.nodes.label_leaderArrowDist = labelLeaderArrowDist
+  self.cache.arrowVisible = false
+  self.cache.arrowOpacity = 0.0
+  self.cache.arrowRotation = 0
+  self.cache.arrowPos = { x = layout.sw * 0.5, y = layout.topSafeY - 36 * scale }
+  self.cache.arrowDistPos = { x = layout.sw * 0.5, y = layout.topSafeY - 64 * scale }
+  self.cache.arrowDistText = "0m"
+
+  self.initialized = true
+  return true
+end
+
+local function destroy_instance(self)
+  if self.conns then
+    for _, conn in ipairs(self.conns) do
+      if conn and conn.Disconnect then
+        pcall(function()
+          conn:Disconnect()
+        end)
+      end
+    end
+  end
+
+  local nodes = self.nodes
+  if nodes then
+    local topNodes = {
+      nodes.panel_combatHud,
+      nodes.img_leaderArrow,
+      nodes.bg_leaderArrowDist,
+    }
+    for _, n in ipairs(topNodes) do
+      if n and n.RemoveFromParent then
+        pcall(function()
+          n:RemoveFromParent()
+        end)
+      end
+    end
+  end
+
+  self.initialized = false
+  self.ctx = nil
+  self.api = nil
+  self.layout = nil
+  self.nodes = {}
+  self.cache = {}
+  self.conns = {}
+  self._tipLastAt = {}
+  self._lastNow = 0
+  self._bannerExpireAt = nil
+  self._bannerRemain = 0
+  self.lastHudStats = nil
+end
+
+-- ============================================================================
+-- 实例方法：UpdateHud / UpdateLeaderArrow / UpdateMiniBoard / PushFxEvent / Step
+-- ============================================================================
+local function update_hud_instance(self, hudStats, maskOverride, now)
+  if not self.initialized or type(hudStats) ~= "table" then
+    return
+  end
+  if is_finite_number(now) then
+    self._lastNow = now
+  end
+  self.lastHudStats = hudStats
+
+  local nodes = self.nodes
+  local cache = self.cache
+  local api = self.api
+  local layout = self.layout
+  local scale = layout.scale
+
+  -- 1. 血条与无敌护盾叠加条
+  local health = math.max(0, to_finite(hudStats.health, 0))
+  local maxHealth = math.max(1, to_finite(hudStats.maxHealth, 100))
+  local hpPct = math.max(0, math.min(100, (health / maxHealth) * 100))
+  set_percent(cache, "hpPercent", nodes.bar_hp, hpPct)
+  set_text(cache, "hpText", nodes.label_hp, string.format("HP %d/%d", to_int(math.ceil(health), 0), to_int(math.ceil(maxHealth), 100)))
+
+  local shieldRemain = math.max(0, to_finite(hudStats.shieldRemain, 0))
+  local shieldBarVisible = shieldRemain > 0
+  set_visible(cache, "shieldBarVisible", nodes.bar_shieldOverlay, shieldBarVisible)
+  if shieldBarVisible then
+    local shieldPct = math.max(0, math.min(100, (shieldRemain / MAX_SHIELD_DURATION) * 100))
+    set_percent(cache, "shieldBarPercent", nodes.bar_shieldOverlay, shieldPct)
+  end
+
+  local bladeLevel = to_int(hudStats.bladeLevel, 1)
+  local bladeMaxDur = to_int(hudStats.bladeMaxDur, 10)
+  local killCount = to_int(hudStats.killCount, 0)
+  set_text(
+    cache,
+    "topSummaryText",
+    nodes.label_topSummary,
+    string.format("Lv.%d (%d攻/耐) · 击杀 %d", bladeLevel, bladeMaxDur, killCount)
+  )
+  set_visible(cache, "leaderBadgeVisible", nodes.badge_leaderTop, hudStats.isLeader == true)
+
+  -- 2. 2B 独立刀槽灯（1..8）与 0 刀 3s 扇形重铸读条
+  local bladeCount = math.max(0, math.min(MAX_BLADE_SLOTS, to_int(hudStats.bladeCount, 0)))
+  local mask = maskOverride
+  if mask == nil then
+    mask = hudStats.mask
+  end
+  local aliveBladeCount
+  if maskOverride ~= nil then
+    -- 显式传入 maskOverride（如实时 B_Mask）时，优先按 maskOverride 逐位重算 aliveBladeCount
+    local cnt = 0
+    for slot = 0, bladeCount - 1 do
+      if Geometry.is_slot_alive(mask, slot) then
+        cnt = cnt + 1
+      end
+    end
+    aliveBladeCount = cnt
+  elseif hudStats.aliveBladeCount ~= nil then
+    aliveBladeCount = math.max(0, math.min(bladeCount, to_int(hudStats.aliveBladeCount, 0)))
+  elseif mask ~= nil then
+    local cnt = 0
+    for slot = 0, bladeCount - 1 do
+      if Geometry.is_slot_alive(mask, slot) then
+        cnt = cnt + 1
+      end
+    end
+    aliveBladeCount = cnt
+  else
+    aliveBladeCount = bladeCount
+  end
+  if mask == nil then
+    mask = (aliveBladeCount > 0) and Geometry.full_mask(aliveBladeCount) or 0
+  end
+
+  for i = 1, MAX_BLADE_SLOTS do
+    local slotNode = nodes.bladeSlots[i]
+    local slotLbl = nodes.bladeSlotLabels[i]
+    if i <= bladeCount then
+      set_visible(cache, "slotVis_" .. i, slotNode, true)
+      local alive = Geometry.is_slot_alive(mask, i - 1)
+      if alive then
+        set_color(cache, "slotColor_" .. i, slotNode, STYLE.SHIELD_GOLD_COLOR, api)
+        set_opacity(cache, "slotOp_" .. i, slotNode, 1.0)
+        set_text(cache, "slotTxt_" .. i, slotLbl, tostring(i))
+        set_color(cache, "slotTxtColor_" .. i, slotLbl, STYLE.TXT_INK_COLOR, api, "TextColor")
+      else
+        set_color(cache, "slotColor_" .. i, slotNode, STYLE.SLOT_RECESS_COLOR, api)
+        set_opacity(cache, "slotOp_" .. i, slotNode, 0.55)
+        set_text(cache, "slotTxt_" .. i, slotLbl, "✕")
+        set_color(cache, "slotTxtColor_" .. i, slotLbl, STYLE.TXT_MUTED_COLOR, api, "TextColor")
+      end
+    else
+      set_visible(cache, "slotVis_" .. i, slotNode, false)
+    end
+  end
+
+  local isDead = (hudStats.state == Config.PLAYER_STATE.DEAD)
+  local reforgeRemain = math.max(0, to_finite(hudStats.reforgeRemain, 0))
+  local showReforge = (not isDead) and (aliveBladeCount == 0) and (reforgeRemain > 0)
+  local prevReforgeVisible = cache.reforgeVisible == true
+  set_visible(cache, "reforgeVisible", nodes.panel_reforge, showReforge)
+  if nodes.fx_reforgeWarn and showReforge ~= prevReforgeVisible then
+    nodes.fx_reforgeWarn.Visible = showReforge
+    if showReforge and nodes.fx_reforgeWarn.PlayAnimation then
+      pcall(function()
+        nodes.fx_reforgeWarn:PlayAnimation()
+      end)
+    elseif (not showReforge) and nodes.fx_reforgeWarn.StopAnimation then
+      pcall(function()
+        nodes.fx_reforgeWarn:StopAnimation()
+      end)
+    end
+  end
+
+  if showReforge then
+    local ringPct = math.max(0, math.min(100, (reforgeRemain / REFORGE_DURATION) * 100))
+    set_percent(cache, "reforgePercent", nodes.ring_reforge, ringPct)
+    set_text(cache, "reforgeText", nodes.label_reforge, string.format("%.1fs", reforgeRemain))
+    set_visible(cache, "bladeAliveVisible", nodes.label_bladeAlive, false)
+  else
+    set_visible(cache, "bladeAliveVisible", nodes.label_bladeAlive, true)
+    set_text(cache, "bladeAliveText", nodes.label_bladeAlive, string.format("存活 %d/%d", aliveBladeCount, bladeCount))
+  end
+
+  -- 3. 控制状态独立倒计时（shield / stun / slow）
+  local stunRemain = math.max(0, to_finite(hudStats.stunRemain, 0))
+  local slowRemain = math.max(0, to_finite(hudStats.slowRemain, 0))
+  local activeCtrls = {}
+
+  if shieldRemain > 0 then
+    set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, true)
+    set_text(cache, "ctrlShieldText", nodes.label_ctrlShield, string.format("无敌 %.1fs", shieldRemain))
+    activeCtrls[#activeCtrls + 1] = { key = "ctrlShieldPos", node = nodes.panel_ctrlShield }
+  else
+    set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, false)
+  end
+
+  if stunRemain > 0 then
+    set_visible(cache, "ctrlStunVisible", nodes.panel_ctrlStun, true)
+    set_text(cache, "ctrlStunText", nodes.label_ctrlStun, string.format("眩晕禁动 %.1fs", stunRemain))
+    activeCtrls[#activeCtrls + 1] = { key = "ctrlStunPos", node = nodes.panel_ctrlStun }
+  else
+    set_visible(cache, "ctrlStunVisible", nodes.panel_ctrlStun, false)
+  end
+
+  if slowRemain > 0 then
+    set_visible(cache, "ctrlSlowVisible", nodes.panel_ctrlSlow, true)
+    set_text(cache, "ctrlSlowText", nodes.label_ctrlSlow, string.format("减速-50%% %.1fs", slowRemain))
+    activeCtrls[#activeCtrls + 1] = { key = "ctrlSlowPos", node = nodes.panel_ctrlSlow }
+  else
+    set_visible(cache, "ctrlSlowVisible", nodes.panel_ctrlSlow, false)
+  end
+
+  local ctrlCount = #activeCtrls
+  if ctrlCount > 0 then
+    local stepX = 156 * scale
+    local baseCenterX = layout.hud.statusRowCenter.x
+    local ctrlY = layout.hud.statusRowCenter.y
+    for idx, item in ipairs(activeCtrls) do
+      local offsetX = (idx - (ctrlCount + 1) * 0.5) * stepX
+      set_position(cache, item.key, item.node, baseCenterX + offsetX, ctrlY, api)
+    end
+  end
+
+  -- 4. 1A 左侧常驻 6 项成长微标
+  local caps = hudStats.caps or {}
+  local statValues = {
+    lv   = string.format("Lv.%d", bladeLevel),
+    cnt  = string.format("%d/%d", bladeCount, to_int(MAX_BLADE_SLOTS, 8)),
+    spd  = string.format("%d°", to_round_int(hudStats.bladeSpeedDeg, 90)),
+    len  = string.format("%.1fm", to_finite(hudStats.bladeLength, 3.0)),
+    move = string.format("%.1fm/s", to_finite(hudStats.walkSpeed, 6.0)),
+    hp   = string.format("%d", to_int(math.ceil(maxHealth), 100)),
+  }
+  for _, meta in ipairs(UiStyle.STAT_META) do
+    local k = meta.key
+    set_text(cache, "statText_" .. k, nodes.statLabels[k], statValues[k])
+    local isCapped = caps[meta.capKey] == true
+    set_visible(cache, "statCap_" .. k, nodes.statCapBadges[k], isCapped)
+    set_color(
+      cache,
+      "statOuter_" .. k,
+      nodes.statPanels[k],
+      isCapped and STYLE.CAP_BADGE_COLOR or STYLE.WOOD_OUTER_COLOR,
+      api
+    )
+  end
+
+  -- 5. 4B 主动道具实木格（中文名 + 官方图标 + 眩晕/空置灰）
+  local heldKey = hudStats.heldItem or ""
+  local heldMeta = (heldKey ~= "") and UiStyle.HELD_ITEM_META[heldKey] or nil
+  local isStunned = (hudStats.isStunned == true) or (stunRemain > 0)
+  local canUse
+  if hudStats.canUseHeldItem ~= nil then
+    canUse = (hudStats.canUseHeldItem == true) and (not isDead)
+  else
+    canUse = (not isDead) and (heldKey ~= "") and (not isStunned)
+  end
+
+  if heldMeta then
+    set_text(cache, "heldItemText", nodes.label_heldItem, heldMeta.label)
+    set_image(cache, "heldItemIconUri", nodes.img_heldItemIcon, heldMeta.icon)
+    set_visible(cache, "heldItemIconVisible", nodes.img_heldItemIcon, true)
+  elseif heldKey ~= "" then
+    set_text(cache, "heldItemText", nodes.label_heldItem, tostring(heldKey))
+    set_visible(cache, "heldItemIconVisible", nodes.img_heldItemIcon, false)
+  else
+    set_text(cache, "heldItemText", nodes.label_heldItem, "无道具")
+    set_visible(cache, "heldItemIconVisible", nodes.img_heldItemIcon, false)
+  end
+
+  set_disabled(cache, "useItemDisabled", nodes.btn_useHeldItem, not canUse)
+  set_opacity(cache, "useItemOpacity", nodes.btn_useHeldItem, canUse and 1.0 or 0.78)
+  set_opacity(cache, "heldItemIconOpacity", nodes.img_heldItemIcon, canUse and 1.0 or 0.45)
+  set_color(
+    cache,
+    "heldItemTextColor",
+    nodes.label_heldItem,
+    canUse and STYLE.TXT_INK_COLOR or STYLE.BTN_DISABLED_TXT_COLOR,
+    api,
+    "TextColor"
+  )
+  set_visible(cache, "heldLockVisible", nodes.badge_heldLock, heldKey ~= "" and isStunned)
+end
+
+local function update_leader_arrow_instance(self, arrowSpec)
+  if not self.initialized then
+    return
+  end
+  local nodes = self.nodes
+  local cache = self.cache
+  local api = self.api
+  local layout = self.layout
+  local scale = layout.scale
+
+  if type(arrowSpec) ~= "table" or arrowSpec.visible ~= true then
+    set_visible(cache, "arrowVisible", nodes.img_leaderArrow, false)
+    set_opacity(cache, "arrowOpacity", nodes.img_leaderArrow, 0.0)
+    set_visible(cache, "arrowDistVisible", nodes.bg_leaderArrowDist, false)
+    set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, 0.0)
+    return
+  end
+
+  local edgeX = arrowSpec.edgeX
+  local edgeY = arrowSpec.edgeY
+  if not is_finite_number(edgeX) or not is_finite_number(edgeY) then
+    local nx = to_finite(arrowSpec.normX, 0)
+    local ny = to_finite(arrowSpec.normY, 0)
+    edgeX = layout.sw * 0.5 + nx * math.max(1.0, layout.sw * 0.5 - 48 * scale)
+    edgeY = layout.sh * 0.5 + ny * math.max(1.0, layout.sh * 0.5 - 48 * scale)
+  end
+
+  local pad = 46 * scale
+  local cx, cy = UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
+  local alpha = arrowSpec.alpha ~= nil and math.max(0, math.min(1, to_finite(arrowSpec.alpha, 1.0))) or 1.0
+  local angleDeg = to_finite(arrowSpec.screenAngleDeg or arrowSpec.angleDeg, 0)
+  local distMeters = to_round_int(math.max(0, to_finite(arrowSpec.distance, 0)), 0)
+
+  set_visible(cache, "arrowVisible", nodes.img_leaderArrow, true)
+  set_opacity(cache, "arrowOpacity", nodes.img_leaderArrow, alpha)
+  set_rotation(cache, "arrowRotation", nodes.img_leaderArrow, angleDeg)
+  set_position(cache, "arrowPos", nodes.img_leaderArrow, cx, cy, api)
+
+  local distY = math.max(16 * scale, cy - 28 * scale)
+  set_visible(cache, "arrowDistVisible", nodes.bg_leaderArrowDist, true)
+  set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, alpha)
+  set_position(cache, "arrowDistPos", nodes.bg_leaderArrowDist, cx, distY, api)
+  set_text(cache, "arrowDistText", nodes.label_leaderArrowDist, tostring(distMeters) .. "m")
+end
+
+local function update_mini_board_instance(self, leaderState, boardState, localUserId)
+  if not self.initialized then
+    return
+  end
+  local nodes = self.nodes
+  local cache = self.cache
+  local api = self.api
+
+  local killRows = nil
+  if type(boardState) == "table" then
+    killRows = boardState.roomKillBoard
+      or boardState.killBoard
+      or (boardState.boards and boardState.boards.kill and boardState.boards.kill.room)
+    if not leaderState and boardState.leader then
+      leaderState = boardState.leader
+    end
+  end
+  killRows = killRows or {}
+
+  local localUidStr = localUserId ~= nil and tostring(localUserId) or nil
+  local selfRow = nil
+  for _, r in ipairs(killRows) do
+    if localUidStr and r and r.userId ~= nil and tostring(r.userId) == localUidStr then
+      selfRow = r
+      break
+    end
+  end
+
+  for i = 1, 3 do
+    local rowName = "label_miniRow_" .. tostring(i)
+    local row = killRows[i]
+    local text
+    local textColor = STYLE.TXT_INK_COLOR
+    if row then
+      local uidStr = tostring(row.userId or "")
+      local name = (row.name ~= nil and row.name ~= "") and tostring(row.name) or ("UID:" .. uidStr)
+      local crown = (row.isLeader or i == 1) and "👑 " or ""
+      text = string.format("#%d %s%s · %d杀", to_int(row.rank, i), crown, name, to_int(row.score, 0))
+      if localUidStr and uidStr == localUidStr then
+        textColor = STYLE.CAP_BADGE_COLOR
+      elseif i == 1 then
+        textColor = STYLE.LEADER_RED_COLOR
+      end
+    elseif i == 1 and type(leaderState) == "table" and leaderState.userId ~= nil then
+      local uidStr = tostring(leaderState.userId)
+      local name = (leaderState.name ~= nil and leaderState.name ~= "") and tostring(leaderState.name) or ("UID:" .. uidStr)
+      text = string.format("#1 👑 %s · %d杀", name, to_int(leaderState.killCount, 0))
+      textColor = STYLE.LEADER_RED_COLOR
+    else
+      text = string.format("#%d --", i)
+      textColor = STYLE.TXT_MUTED_COLOR
+    end
+    set_text(cache, rowName, nodes[rowName], text)
+    set_color(cache, rowName .. "_color", nodes[rowName], textColor, api, "TextColor")
+  end
+
+  local selfText
+  if selfRow then
+    selfText = string.format("我的排名 #%d · %d杀", to_int(selfRow.rank, 0), to_int(selfRow.score, 0))
+  elseif self.lastHudStats then
+    selfText = string.format("我的战绩: %d杀", to_int(self.lastHudStats.killCount, 0))
+  else
+    selfText = "我的排名: 暂无"
+  end
+  set_text(cache, "miniSelfText", nodes.label_miniSelf, selfText)
+end
+
+local function push_fx_event_instance(self, ev, localUserId, now)
+  if not self.initialized or type(ev) ~= "table" then
+    return
+  end
+  local tNow = is_finite_number(now) and now or (self._lastNow or 0)
+  if is_finite_number(now) then
+    self._lastNow = now
+  end
+
+  local msg, dur, isHighPrio, tagLabel = format_fx_message(ev, localUserId)
+  if not msg or msg == "" then
+    return
+  end
+
+  if isHighPrio then
+    local tagColor = STYLE.CAP_BADGE_COLOR
+    if ev.type == "blade_reforge" then
+      tagColor = STYLE.REFORGE_CRIMSON_COLOR
+    elseif ev.type == "leader_bounty" or ev.type == "player_kill" then
+      tagColor = STYLE.LEADER_RED_COLOR
+    elseif ev.type == "control_applied" then
+      tagColor = STYLE.STUN_AMBER_COLOR
+    end
+
+    set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, true)
+    set_text(self.cache, "fxBannerTag", self.nodes.label_fxBannerTag, tagLabel or "播报")
+    set_color(self.cache, "fxBannerTagColor", self.nodes.badge_fxBannerTag, tagColor, self.api)
+    set_text(self.cache, "fxBannerText", self.nodes.label_fxBanner, msg)
+
+    self._bannerRemain = BANNER_DURATION
+    self._bannerExpireAt = tNow + BANNER_DURATION
+    return
+  end
+
+  -- 低优/高频事件：0.8s 同类节流（ice_break 按 type:dropKind）
+  local throttleKey
+  if ev.type == "ice_break" then
+    throttleKey = "ice_break:" .. tostring(ev.dropKind)
+  elseif ev.type == "blade_break" and ev.remainingBlades == 0 then
+    throttleKey = "blade_break:zero"
+  else
+    throttleKey = tostring(ev.type)
+  end
+
+  local lastSent = self._tipLastAt[throttleKey]
+  if lastSent == nil or (tNow - lastSent) >= (TIP_THROTTLE_SECONDS - 1e-9) then
+    self._tipLastAt[throttleKey] = tNow
+    if self.ctx and self.ctx.showTipsFn then
+      pcall(self.ctx.showTipsFn, msg, dur or 1.5)
+    end
+  end
+end
+
+local function step_instance(self, now, dt)
+  if not self.initialized then
+    return
+  end
+  if is_finite_number(now) then
+    self._lastNow = now
+    if self.cache.fxBannerVisible and self._bannerExpireAt ~= nil and now >= self._bannerExpireAt then
+      set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
+      self._bannerExpireAt = nil
+      self._bannerRemain = 0
+    end
+  elseif is_finite_number(dt) and dt > 0 then
+    self._lastNow = (self._lastNow or 0) + dt
+    if self.cache.fxBannerVisible then
+      self._bannerRemain = math.max(0, (self._bannerRemain or 0) - dt)
+      if self._bannerRemain <= 0 then
+        set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
+        self._bannerExpireAt = nil
+      end
+    end
+  end
+end
+
+-- ============================================================================
+-- 双形态导出：既支持 inst:Method(...) 也支持 UiHudView.Method(...) 静态调用
+-- ============================================================================
+local _defaultInstance = nil
+
+local function get_default_instance()
+  if not _defaultInstance then
+    _defaultInstance = UiHudView.new()
+  end
+  return _defaultInstance
+end
+
+local function is_instance(obj)
+  return type(obj) == "table" and getmetatable(obj) == UiHudView
+end
+
+function UiHudView.Init(selfOrCtx, maybeCtx)
+  if is_instance(selfOrCtx) then
+    return init_instance(selfOrCtx, maybeCtx)
+  elseif selfOrCtx == UiHudView then
+    return init_instance(get_default_instance(), maybeCtx)
+  end
+  return init_instance(get_default_instance(), selfOrCtx)
+end
+
+function UiHudView.Destroy(maybeSelf)
+  if is_instance(maybeSelf) then
+    return destroy_instance(maybeSelf)
+  end
+  if _defaultInstance then
+    return destroy_instance(_defaultInstance)
+  end
+end
+
+function UiHudView.UpdateHud(selfOrStats, a, b, c)
+  if is_instance(selfOrStats) then
+    return update_hud_instance(selfOrStats, a, b, c)
+  elseif selfOrStats == UiHudView then
+    return update_hud_instance(get_default_instance(), a, b, c)
+  end
+  return update_hud_instance(get_default_instance(), selfOrStats, a, b)
+end
+
+function UiHudView.UpdateLeaderArrow(selfOrSpec, maybeSpec)
+  if is_instance(selfOrSpec) then
+    return update_leader_arrow_instance(selfOrSpec, maybeSpec)
+  elseif selfOrSpec == UiHudView then
+    return update_leader_arrow_instance(get_default_instance(), maybeSpec)
+  end
+  return update_leader_arrow_instance(get_default_instance(), selfOrSpec)
+end
+
+function UiHudView.UpdateMiniBoard(selfOrLeader, a, b, c)
+  if is_instance(selfOrLeader) then
+    return update_mini_board_instance(selfOrLeader, a, b, c)
+  elseif selfOrLeader == UiHudView then
+    return update_mini_board_instance(get_default_instance(), a, b, c)
+  end
+  return update_mini_board_instance(get_default_instance(), selfOrLeader, a, b)
+end
+
+function UiHudView.PushFxEvent(selfOrEv, a, b, c)
+  if is_instance(selfOrEv) then
+    return push_fx_event_instance(selfOrEv, a, b, c)
+  elseif selfOrEv == UiHudView then
+    return push_fx_event_instance(get_default_instance(), a, b, c)
+  end
+  return push_fx_event_instance(get_default_instance(), selfOrEv, a, b)
+end
+
+function UiHudView.Step(selfOrNow, a, b)
+  if is_instance(selfOrNow) then
+    return step_instance(selfOrNow, a, b)
+  elseif selfOrNow == UiHudView then
+    return step_instance(get_default_instance(), a, b)
+  end
+  return step_instance(get_default_instance(), selfOrNow, a)
+end
+
+return UiHudView

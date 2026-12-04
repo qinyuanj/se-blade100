@@ -45,6 +45,8 @@ function HudController.new(uiHost)
   self.leaderArrow = nil
   self.leaderboards = nil
   self._lastStepTime = nil
+  self._lastRespawnStateRef = nil
+  self._lastRespawnNotifyRemain = nil
   return self
 end
 
@@ -172,6 +174,8 @@ function HudController:on_state_message(payload)
       self.respawnState.state = Config.PLAYER_STATE.ALIVE
       self.respawnState.respawnRemain = 0.0
       self.respawnState.displaySeconds = 0
+      self._lastRespawnStateRef = self.respawnState
+      self._lastRespawnNotifyRemain = 0.0
       if self.host.update_respawn_ui then
         self.host.update_respawn_ui(self.respawnState)
       end
@@ -202,6 +206,8 @@ function HudController:on_state_message(payload)
       lastMode = payload.lastMode,
     }
     self._lastStepTime = payload.serverTime
+    self._lastRespawnStateRef = self.respawnState
+    self._lastRespawnNotifyRemain = remain
     if self.host.update_respawn_ui then
       self.host.update_respawn_ui(self.respawnState)
     end
@@ -428,27 +434,111 @@ function HudController:cancel_paid_respawn()
   return nil
 end
 
----在客户端渲染帧推进本地复活倒计时显示（仅当处于死亡弹出态且未暂停时递减，服务端下发时覆盖校准）
+local function timer_bucket_tenths(v)
+  if not v or v <= 1e-9 then
+    return 0
+  end
+  return math.ceil(v * 10.0 - 1e-9)
+end
+
+local function is_external_hud_timers(host)
+  if not host then
+    return false
+  end
+  if host.externalHudTimers == true then
+    return true
+  end
+  if type(host.has_live_hud_timers) == "function" and host.has_live_hud_timers() then
+    return true
+  end
+  return false
+end
+
+---在客户端渲染帧推进战斗态倒计时与本地复活倒计时显示（仅在展示刻度或阈值变化时通知 UI，服务端下发时覆盖校准）
 function HudController:step(dt)
+  if type(dt) ~= "number" or dt <= 0.0 or dt ~= dt or dt >= math.huge then
+    return
+  end
+
+  local s = self.hudStats
+  if s and s.state == Config.PLAYER_STATE.ALIVE and not is_external_hud_timers(self.host) then
+    local timerChanged = false
+    local function advance_hud_timer(field)
+      local prev = s[field]
+      if type(prev) ~= "number" or prev <= 0.0 then
+        return false
+      end
+      local nextVal = math.max(0.0, prev - dt)
+      s[field] = nextVal
+      if (prev > 0.0 and nextVal <= 0.0) or (timer_bucket_tenths(prev) ~= timer_bucket_tenths(nextVal)) then
+        timerChanged = true
+      end
+      return true
+    end
+
+    if advance_hud_timer("shieldRemain") then
+      s.isShielded = s.shieldRemain > 0.0
+    end
+    if advance_hud_timer("stunRemain") then
+      s.isStunned = s.stunRemain > 0.0
+      local heldItem = s.heldItem or ""
+      s.canUseHeldItem = (heldItem ~= "") and not s.isStunned
+    end
+    if advance_hud_timer("slowRemain") then
+      s.isSlowed = s.slowRemain > 0.0
+    end
+    advance_hud_timer("reforgeRemain")
+
+    if timerChanged and self.host.update_hud_timers then
+      self.host.update_hud_timers(s)
+    end
+  end
+
   local rs = self.respawnState
-  if not rs or not rs.visible or rs.isPaused then
-    return
+  if rs and rs.visible then
+    if rs.isPaused then
+      local prevPause = rs.pauseRemain
+      if type(prevPause) == "number" and prevPause > 0.0 then
+        local nextPause = math.max(0.0, prevPause - dt)
+        rs.pauseRemain = nextPause
+        local changed = (prevPause > 0.0 and nextPause <= 0.0)
+          or (timer_bucket_tenths(prevPause) ~= timer_bucket_tenths(nextPause))
+        if changed and self.host.update_respawn_ui then
+          self.host.update_respawn_ui(self:get_respawn_state())
+        end
+      end
+    elseif (rs.respawnRemain or 0.0) > 0.0 then
+      local prevRemain = rs.respawnRemain
+      local prevDisplay = rs.displaySeconds
+      local nextRemain = math.max(0.0, prevRemain - dt)
+      local nextDisplay = (nextRemain > 1e-9) and math.ceil(nextRemain - 1e-9) or 0
+      rs.respawnRemain = nextRemain
+      rs.displaySeconds = nextDisplay
+
+      local lastNotifyRemain = prevRemain
+      if self._lastRespawnStateRef == rs and self._lastRespawnNotifyRemain ~= nil then
+        lastNotifyRemain = self._lastRespawnNotifyRemain
+      end
+      local shouldNotify = (nextDisplay ~= prevDisplay)
+        or (math.abs(nextRemain - lastNotifyRemain) >= (0.05 - 1e-9))
+        or (nextRemain <= 0.0)
+      if shouldNotify then
+        self._lastRespawnStateRef = rs
+        self._lastRespawnNotifyRemain = nextRemain
+        if self.host.update_respawn_ui then
+          self.host.update_respawn_ui(self:get_respawn_state())
+        end
+      end
+    end
   end
-  if not dt or dt <= 0.0 or rs.respawnRemain <= 0.0 then
-    return
-  end
-  local nextRemain = math.max(0.0, rs.respawnRemain - dt)
-  local nextDisplay = (nextRemain > 1e-9) and math.ceil(nextRemain - 1e-9) or 0
-  local changed = nextDisplay ~= rs.displaySeconds or math.abs(nextRemain - rs.respawnRemain) > 1e-6
-  rs.respawnRemain = nextRemain
-  rs.displaySeconds = nextDisplay
-  if changed and self.host.update_respawn_ui then
-    self.host.update_respawn_ui(rs)
+
+  if self.host.step_hud_fx then
+    self.host.step_hud_fx(dt, self._lastStepTime)
   end
 end
 
 function HudController:step_time(now)
-  if type(now) ~= "number" then
+  if type(now) ~= "number" or now ~= now or now >= math.huge or now <= -math.huge then
     return
   end
   local prev = self._lastStepTime

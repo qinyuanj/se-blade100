@@ -1,0 +1,3195 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="theme-b">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>百人转刀大比拼 · EggyUI 实验原型</title>
+<style>
+  /* ============================================================================
+     :root 单一真相源（机械映射至 client/blade100/ui_style.lua 的 STYLE 表）
+     规则：
+       1. 所有颜色、字号、间距、StretchArea、官方资产 ID 集中在此块定义；
+       2. 下方所有选择器一律引用 var(--...)，严禁散落硬编码 #xxxxxx；
+       3. 严禁对游戏 HUD/弹窗/按钮本体使用 linear-gradient / box-shadow / clip-path / :hover；
+          所有不可复刻效果均用 11017 叠层、偏移半透色块或色差近似，并标 ⚠️ approximation。
+     ============================================================================ */
+  :root {
+    /* --- [1] 实验室外框与对照区中性底色（非游戏运行时 HUD 节点） --- */
+    --lab-bg:               #16120e;
+    --lab-surface:          #221c16;
+    --lab-card:             #2c241c;
+    --lab-border:           #4a3b2c;
+    --lab-text:             #f4ead8;
+    --lab-muted:            #bcae97;
+    --lab-accent:           #e5a93b;
+    --lab-accent-text:      #2a1808;
+    --lab-good:             #68c97b;
+    --lab-warn:             #f2b646;
+    --lab-danger:           #e86352;
+    --lab-viewport-bg:      #39573b;   /* 模拟 400m×400m 草地冰原竞技场背景 */
+    --lab-arena-grid:       #456947;
+    --lab-arena-ice:        #9cd8ec;
+    --lab-arena-ice-edge:   #d8f3fc;
+
+    /* --- [2] 拍板锁定默认值（调性 B：蛋仔浅白底座 16347/31003 + 星露谷实木卡融合风，STYLE.*_COLOR） --- */
+    --wood-outer:           #c6d2e3;   /* STYLE.WOOD_OUTER_COLOR       Color.New(198,210,227,255) */
+    --wood-mid:             #ffffff;   /* STYLE.WOOD_MID_COLOR         Color.New(255,255,255,255) */
+    --wood-bevel:           #dce6f4;   /* STYLE.WOOD_BEVEL_COLOR       Color.New(220,230,244,255) */
+    --parchment-bg:         #f8fbff;   /* STYLE.PARCHMENT_BG_COLOR     Color.New(248,251,255,255) */
+    --parchment-inset:      #eaf1fa;   /* STYLE.PARCHMENT_INSET_COLOR  Color.New(234,241,250,255) */
+    --slot-recess:          #d7bc8a;   /* STYLE.SLOT_RECESS_COLOR      Color.New(215,188,138,255) */
+    --hud-plate-bg:         #ffffff;   /* STYLE.HUD_PLATE_BG_COLOR     Color.New(255,255,255,255) */
+    --hud-plate-inner:      #f2e2be;   /* STYLE.HUD_PLATE_INNER_COLOR  Color.New(242,226,190,255) */
+    --mask-overlay:         rgba(18, 11, 6, 0.72); /* STYLE.MASK_OVERLAY_COLOR (14588) */
+    --approx-shadow-color:  rgba(20, 12, 6, 0.45); /* ⚠️ approximation 偏移 11017 投影块 */
+
+    /* --- [3] 双层描边与书签 Tab 状态色 --- */
+    --border-dark:          #7c91b0;   /* STYLE.BORDER_DARK_COLOR      Color.New(124,145,176,255) */
+    --border-warm:          #a67241;   /* STYLE.BORDER_WARM_COLOR      Color.New(166,114,65,255)  */
+    --tab-bg-deep:          #dfe7f3;   /* STYLE.TAB_BG_DEEP_COLOR      未选中浅蓝灰凹陷槽 */
+    --tab-bg-rise:          #ffffff;   /* STYLE.TAB_BG_RISE_COLOR      选中凸出浅白卡片 */
+    --tab-accent-bar:       #f0a828;   /* STYLE.TAB_ACCENT_BAR_COLOR   4px 选中高亮条 */
+
+    /* --- [4] 语义与战斗状态色 --- */
+    --txt-ink:              #243147;   /* STYLE.TXT_INK_COLOR          主深海墨蓝字 */
+    --txt-muted:            #5b6c85;   /* STYLE.TXT_MUTED_COLOR        次要灰蓝字 */
+    --txt-on-dark:          #243147;   /* STYLE.TXT_ON_DARK_COLOR      浅白底主字（徽章/深底用 --parchment-bg） */
+    --hp-fill:              #46b34a;   /* STYLE.HP_FILL_COLOR          血条绿 (30007) */
+    --hp-bg:                #cfd9e8;   /* STYLE.HP_BG_COLOR            血条凹槽 (30008) */
+    --shield-gold:          #f6c431;   /* STYLE.SHIELD_GOLD_COLOR      无敌罩金 */
+    --stun-amber:           #f08a24;   /* STYLE.STUN_AMBER_COLOR       眩晕/支付锁琥珀 */
+    --slow-ice:             #4cb7e8;   /* STYLE.SLOW_ICE_COLOR         减速冰霜蓝 */
+    --reforge-crimson:      #d94136;   /* STYLE.REFORGE_CRIMSON_COLOR  0刀重铸警红 */
+    --leader-red:           #d6362c;   /* STYLE.LEADER_RED_COLOR       榜首皇冠红 */
+    --cap-badge:            #d68910;   /* STYLE.CAP_BADGE_COLOR        满上限金印 */
+    --cap-green:            #2e8b57;   /* STYLE.CAP_GREEN_COLOR        满档已达成绿 */
+    --btn-cta-gold:         #f0a828;   /* STYLE.BTN_CTA_GOLD_COLOR     金豆保级主CTA */
+    --btn-cta-gold-press:   #c98314;   /* STYLE.BTN_CTA_GOLD_PRESS     OnTouchBegan 微暗 */
+    --btn-cta-blue:         #3d88d6;   /* STYLE.BTN_CTA_BLUE_COLOR     乐园币/辅助蓝 */
+    --btn-cta-blue-press:   #2966a8;   /* STYLE.BTN_CTA_BLUE_PRESS     OnTouchBegan 微暗 */
+    --btn-disabled-bg:      #8c7d6b;   /* STYLE.BTN_DISABLED_BG_COLOR  满档/禁用置灰 */
+    --btn-disabled-txt:     #d5cab8;   /* STYLE.BTN_DISABLED_TXT_COLOR */
+    --row-self-bg:          #fff1c4;   /* STYLE.ROW_SELF_BG_COLOR      排行榜本人高亮 */
+
+    /* --- [5] CoreGui 热区包络线可视化色 --- */
+    --cg-joystick:          rgba(66, 184, 255, 0.24);
+    --cg-joystick-line:     #42b8ff;
+    --cg-jump:              rgba(255, 188, 66, 0.24);
+    --cg-jump-line:         #ffbc42;
+    --cg-topbar:            rgba(232, 99, 82, 0.22);
+    --cg-topbar-line:       #e86352;
+    --cg-safe-center:       rgba(104, 201, 123, 0.28);
+    --cg-safe-center-line:  #68c97b;
+
+    /* --- [6] 字号阶梯（px，基准 1080p 画布，STYLE.FONT_*） --- */
+    --fs-title:             30px;      /* STYLE.FONT_TITLE */
+    --fs-subtitle:          22px;      /* STYLE.FONT_SUBTITLE */
+    --fs-body:              18px;      /* STYLE.FONT_BODY */
+    --fs-hud-num:           24px;      /* STYLE.FONT_HUD_NUM */
+    --fs-badge:             15px;      /* STYLE.FONT_BADGE */
+    --fs-micro:             13px;      /* STYLE.FONT_MICRO */
+
+    /* --- [7] 间距与 StretchArea 参数（STYLE.SPACE_* / STYLE.SA_*） --- */
+    --space-xs:             4px;
+    --space-sm:             8px;
+    --space-md:             14px;
+    --space-panel-pad:      18px;
+    --wood-frame-thick:     4px;       /* 三层 11017 叠色每层内缩 4px */
+    --sa-panel:             "Vector4.New(4,4,4,4)";
+    --sa-card:              "Vector4.New(16,16,16,16)";
+    --sa-btn:               "Vector4.New(36,36,36,36)";
+    --sa-modal:             "Vector4.New(60,60,60,60)";
+    --panel-radius:         14px;      /* 对应 31003/16347 官方大弹窗圆角 */
+    --slot-radius:          8px;       /* 对应 11089/11094 官方实木格自带圆角 */
+    --pill-radius:          12px;      /* 对应 10066/10067 官方按钮自带圆角 */
+
+    /* --- [8] 官方资产 ID 映射（STYLE.ASSET_*） --- */
+    --asset-solid:          "official://image/11017";
+    --asset-mask:           "official://image/14588";
+    --asset-slot-wood-bg:   "official://image/11089";
+    --asset-slot-wood-bdr:  "official://image/11094";
+    --asset-modal-light:    "official://image/31003";
+    --asset-modal-confirm:  "official://image/16347";
+    --asset-btn-gold:       "official://image/10066";
+    --asset-btn-blue:       "official://image/10067";
+    --asset-btn-close:      "official://image/17014";
+    --asset-hp-fill:        "official://image/30007";
+    --asset-hp-bg:          "official://image/30008";
+    --asset-progress-fill:  "official://image/30005";
+    --asset-progress-bg:    "official://image/30006";
+    --asset-ring-fill:      "official://image/30013";
+    --asset-ring-bg:        "official://image/30014";
+    --asset-arrow:          "official://image/11019";
+    --asset-circle:         "official://image/11018";
+    --asset-gold-bean:      "official://image/15055";
+    --asset-gallery-coin:   "official://image/15056";
+    --asset-crown:          "official://image/11000";
+    --asset-trophy:         "official://image/11005";
+    --asset-shop:           "official://image/11060";
+    --asset-lock:           "official://image/30031";
+    --asset-warn-panel:     "official://image/15930";
+  }
+
+  /* 调性 A（预览对照）：纯正星露谷暖木框 + 羊皮纸底板 */
+  [data-theme="theme-a"] {
+    --wood-outer:           #3a2010;
+    --wood-mid:             #7a4621;
+    --wood-bevel:           #b87338;
+    --parchment-bg:         #f4e0b9;
+    --parchment-inset:      #e4c791;
+    --slot-recess:          #c9a66b;
+    --hud-plate-bg:         #4a2a14;
+    --hud-plate-inner:      #f2dcb3;
+    --border-dark:          #2c1609;
+    --border-warm:          #965a2c;
+    --tab-bg-deep:          #5c3317;
+    --tab-bg-rise:          #f4e0b9;
+    --tab-accent-bar:       #e88b25;
+    --txt-ink:              #3b1f0d;
+    --txt-muted:            #6e4a2e;
+    --txt-on-dark:          #fff4de;
+    --hp-bg:                #3c2414;
+    --row-self-bg:          #fde6a8;
+    --panel-radius:         0px;
+  }
+
+  /* 调性 B（当前拍板锁定）：蛋仔浅白底座 (16347/31003) + 星露谷实木信息卡 (11089/11094) 融合风 */
+  [data-theme="theme-b"] {
+    --wood-outer:           #c6d2e3;
+    --wood-mid:             #ffffff;
+    --wood-bevel:           #dce6f4;
+    --parchment-bg:         #f8fbff;
+    --parchment-inset:      #eaf1fa;
+    --slot-recess:          #d7bc8a;
+    --hud-plate-bg:         #ffffff;
+    --hud-plate-inner:      #f2e2be;
+    --border-dark:          #7c91b0;
+    --border-warm:          #a67241;
+    --tab-bg-deep:          #dfe7f3;
+    --tab-bg-rise:          #ffffff;
+    --tab-accent-bar:       #f0a828;
+    --txt-ink:              #243147;
+    --txt-muted:            #5b6c85;
+    --txt-on-dark:          #243147;
+    --hp-bg:                #cfd9e8;
+    --row-self-bg:          #fff1c4;
+    --panel-radius:         14px;      /* 对应 31003/16347 官方大弹窗圆角 */
+  }
+
+  /* 调性 C：暗木竞技 HUD（高对比深木暗底）+ 星露谷羊皮纸弹窗分层风 */
+  [data-theme="theme-c"] {
+    --wood-outer:           #1f140d;
+    --wood-mid:             #4a2c18;
+    --wood-bevel:           #85532c;
+    --parchment-bg:         #f4e0b9;
+    --parchment-inset:      #e0c28b;
+    --slot-recess:          #3b2416;
+    --hud-plate-bg:         #251810;
+    --hud-plate-inner:      #332116;
+    --border-dark:          #140b06;
+    --border-warm:          #9e6534;
+    --tab-bg-deep:          #3b2213;
+    --tab-bg-rise:          #f4e0b9;
+    --tab-accent-bar:       #ffaa2b;
+    --txt-ink:              #351c0b;
+    --txt-muted:            #724d31;
+    --txt-on-dark:          #fff3da;
+    --hp-bg:                #1e120a;
+    --row-self-bg:          #ffe7a3;
+    --panel-radius:         0px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--lab-bg);
+    color: var(--lab-text);
+    font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  }
+
+  /* ==================== 顶部实验控制台 ==================== */
+  .lab-shell {
+    max-width: 1640px;
+    margin: 0 auto;
+    padding: 16px 20px 60px;
+  }
+
+  .lab-topbar {
+    background: var(--lab-surface);
+    border: 2px solid var(--lab-border);
+    padding: 14px 18px;
+    margin-bottom: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .lab-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .lab-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--lab-text);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .lab-pill-badge {
+    font-size: 12px;
+    padding: 3px 9px;
+    background: var(--lab-card);
+    border: 1px solid var(--lab-accent);
+    color: var(--lab-accent);
+    font-weight: 600;
+  }
+
+  .lab-controls-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: center;
+  }
+
+  .ctrl-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--lab-card);
+    border: 1px solid var(--lab-border);
+    padding: 5px 8px;
+  }
+
+  .ctrl-label {
+    font-size: 12px;
+    color: var(--lab-muted);
+    margin-right: 4px;
+    font-weight: 600;
+  }
+
+  .ctrl-btn {
+    background: var(--lab-surface);
+    color: var(--lab-text);
+    border: 1px solid var(--lab-border);
+    padding: 5px 10px;
+    font-size: 12px;
+    font-family: inherit;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .ctrl-btn:active {
+    background: var(--lab-border);
+  }
+  .ctrl-btn.active {
+    background: var(--lab-accent);
+    color: var(--lab-accent-text);
+    border-color: var(--lab-accent);
+  }
+  .ctrl-btn.good.active {
+    background: var(--lab-good);
+    color: var(--lab-accent-text);
+    border-color: var(--lab-good);
+  }
+
+  /* ==================== 主实验舞台容器（真实分辨率等比缩放） ==================== */
+  .stage-wrapper {
+    background: var(--lab-surface);
+    border: 2px solid var(--lab-border);
+    padding: 14px;
+    margin-bottom: 22px;
+  }
+
+  .stage-meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: var(--lab-muted);
+  }
+
+  .stage-meta-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .meta-tag {
+    background: var(--lab-card);
+    border: 1px solid var(--lab-border);
+    padding: 3px 8px;
+    color: var(--lab-text);
+  }
+
+  .stage-viewport-outer {
+    width: 100%;
+    overflow: hidden;
+    background: var(--lab-bg);
+    border: 2px solid var(--lab-border);
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+
+  /* 真实分辨率画布：1920x1080 或 2340x1080，通过 JS transform: scale() 等比缩放 */
+  .game-canvas {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    background: var(--lab-viewport-bg);
+    transform-origin: top left;
+    overflow: hidden;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .game-canvas.ratio-195 {
+    width: 2340px;
+    height: 1080px;
+  }
+
+  /* 模拟 400x400 竞技场地形网格与中心本地角色刀阵 */
+  .arena-backdrop {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .arena-ice-patch {
+    position: absolute;
+    width: 130px;
+    height: 90px;
+    background: var(--lab-arena-ice);
+    border: 5px solid var(--lab-arena-ice-edge);
+    opacity: 0.35;
+  }
+
+  .hero-dummy {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 240px;
+    height: 240px;
+    margin-left: -120px;
+    margin-top: -120px;
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* ==================== CoreGui 原生热区包络线层 ==================== */
+  .coregui-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 90;
+    display: none;
+  }
+  .coregui-overlay.visible {
+    display: block;
+  }
+  .cg-zone {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    font-weight: 700;
+    text-align: center;
+    padding: 12px;
+  }
+  .cg-topbar {
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 12%;
+    background: var(--cg-topbar);
+    border-bottom: 3px dashed var(--cg-topbar-line);
+    color: var(--txt-on-dark);
+  }
+  .cg-joystick {
+    left: 0;
+    bottom: 0;
+    width: 22%;
+    height: 38%;
+    background: var(--cg-joystick);
+    border-top: 3px dashed var(--cg-joystick-line);
+    border-right: 3px dashed var(--cg-joystick-line);
+    color: var(--txt-on-dark);
+  }
+  .game-canvas.ratio-195 .cg-joystick {
+    width: 20%;
+  }
+  .cg-jump {
+    right: 0;
+    bottom: 0;
+    width: 22%;
+    height: 38%;
+    background: var(--cg-jump);
+    border-top: 3px dashed var(--cg-jump-line);
+    border-left: 3px dashed var(--cg-jump-line);
+    color: var(--txt-on-dark);
+  }
+  .game-canvas.ratio-195 .cg-jump {
+    width: 20%;
+  }
+  .cg-jump-core {
+    position: absolute;
+    right: 110px;
+    bottom: 92px;
+    width: 148px;
+    height: 148px;
+    border: 4px solid var(--cg-jump-line);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    background: var(--cg-jump);
+  }
+  .cg-jump-guard-ring {
+    position: absolute;
+    right: 34px;
+    bottom: 16px;
+    width: 300px;
+    height: 300px;
+    border: 2px dotted var(--cg-jump-line);
+    border-radius: 50%;
+  }
+  .cg-center-clear {
+    left: 24%;
+    right: 24%;
+    top: 24%;
+    bottom: 24%;
+    border: 3px dashed var(--cg-safe-center-line);
+    background: var(--cg-safe-center);
+    opacity: 0.35;
+    color: var(--txt-on-dark);
+    font-size: 22px;
+  }
+  .cg-notch-left, .cg-notch-right {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2.5%;
+    border-right: 2px dotted var(--cg-topbar-line);
+    background: var(--cg-topbar);
+    opacity: 0.45;
+  }
+  .cg-notch-left { left: 0; }
+  .cg-notch-right { right: 0; border-right: none; border-left: 2px dotted var(--cg-topbar-line); }
+  .game-canvas.ratio-195 .cg-notch-left,
+  .game-canvas.ratio-195 .cg-notch-right {
+    width: 4%;
+  }
+
+  /* ==================== EggyUI 原生近似原语（绝无 box-shadow/gradient/clip-path） ==================== */
+  /* ⚠️ approximation：三层 11017 纯色矩形叠色模拟星露谷双层木框 + 偏置半透深色矩形模拟投影 */
+  .eui-wood-panel {
+    position: relative;
+    background: var(--wood-outer);
+    padding: var(--wood-frame-thick);
+    border-radius: var(--panel-radius);
+  }
+  .eui-wood-panel > .eui-wood-mid {
+    background: var(--wood-mid);
+    padding: var(--wood-frame-thick);
+    border-radius: var(--panel-radius);
+  }
+  .eui-wood-panel > .eui-wood-mid > .eui-wood-inner {
+    background: var(--parchment-bg);
+    border: 2px solid var(--wood-bevel);
+    color: var(--txt-ink);
+    border-radius: var(--panel-radius);
+  }
+  /* 调性 C 局内 HUD 暗木板变体 */
+  [data-theme="theme-c"] .hud-dark-surface > .eui-wood-mid > .eui-wood-inner {
+    background: var(--hud-plate-inner);
+    color: var(--txt-on-dark);
+  }
+
+  /* ⚠️ approximation：下层偏置半透深色 11017 矩形模拟阴影（禁止 CSS box-shadow） */
+  .eui-approx-shadow-wrap {
+    position: relative;
+  }
+  .eui-approx-shadow-back {
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    right: -6px;
+    bottom: -6px;
+    background: var(--approx-shadow-color);
+    pointer-events: none;
+  }
+  .eui-approx-shadow-front {
+    position: relative;
+  }
+
+  .approx-tag {
+    display: inline-block;
+    font-size: 11px;
+    padding: 1px 5px;
+    background: var(--wood-outer);
+    color: var(--shield-gold);
+    border: 1px solid var(--wood-bevel);
+    font-weight: 700;
+    vertical-align: middle;
+  }
+
+  /* 官方按钮原语（OnTouchBegan 微暗，无 :hover） */
+  .eui-btn-gold {
+    background: var(--btn-cta-gold);
+    border: 3px solid var(--wood-outer);
+    color: var(--txt-ink);
+    border-radius: var(--pill-radius);
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .eui-btn-gold:active {
+    background: var(--btn-cta-gold-press);
+  }
+  .eui-btn-blue {
+    background: var(--btn-cta-blue);
+    border: 3px solid var(--border-dark);
+    color: var(--txt-on-dark);
+    border-radius: var(--pill-radius);
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .eui-btn-blue:active {
+    background: var(--btn-cta-blue-press);
+  }
+  [data-theme="theme-b"] .eui-btn-blue {
+    color: var(--parchment-bg);
+  }
+  .eui-btn-disabled {
+    background: var(--btn-disabled-bg);
+    border: 3px solid var(--border-dark);
+    color: var(--btn-disabled-txt);
+    border-radius: var(--pill-radius);
+    font-weight: 700;
+    cursor: not-allowed;
+    font-family: inherit;
+  }
+</style>
+<style>
+  /* ==================== [A] 战斗态 HUD 层（在 1920/2340×1080 画布内绝对定位） ==================== */
+  /* 1. 顶部中央血条 + 无敌罩 + 击杀/等级窄带（避让左右顶部原生系统栏） */
+  .hud-top-center {
+    position: absolute;
+    left: 50%;
+    top: 22px;
+    width: 610px;
+    margin-left: -305px;
+    z-index: 30;
+  }
+  .hud-top-bar-inner {
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .hp-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .hp-bar-track {
+    flex: 1;
+    height: 30px;
+    background: var(--hp-bg);
+    border: 3px solid var(--border-dark);
+    position: relative;
+    overflow: hidden;
+  }
+  .hp-bar-fill {
+    height: 100%;
+    background: var(--hp-fill);
+    position: relative;
+  }
+  .hp-bar-shield-overlay {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: var(--shield-gold);
+    opacity: 0.45;
+  }
+  .hp-bar-text {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--fs-hud-num);
+    font-weight: 800;
+    color: var(--txt-on-dark);
+  }
+  [data-theme="theme-b"] .hp-bar-text {
+    color: var(--parchment-bg);
+  }
+
+  .hud-status-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border: 2px solid var(--border-dark);
+    font-size: var(--fs-badge);
+    font-weight: 700;
+    background: var(--parchment-inset);
+    color: var(--txt-ink);
+  }
+  [data-theme="theme-c"] .status-chip {
+    background: var(--wood-mid);
+    color: var(--txt-on-dark);
+  }
+  .status-chip.shield { background: var(--shield-gold); color: var(--border-dark); }
+  .status-chip.stun { background: var(--stun-amber); color: var(--border-dark); }
+  .status-chip.slow { background: var(--slow-ice); color: var(--border-dark); }
+  .status-chip.leader { background: var(--leader-red); color: var(--parchment-bg); }
+
+  /* 2. 刀阵存活缺口 & 0刀重铸组件（位于血条下方或左侧安全区） */
+  .hud-blade-cluster {
+    position: absolute;
+    left: 50%;
+    top: 138px;
+    width: 440px;
+    margin-left: -220px;
+    z-index: 29;
+  }
+  .blade-2a-pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 8px 14px;
+    font-size: var(--fs-body);
+    font-weight: 700;
+  }
+  .reforge-linear-bar {
+    width: 150px;
+    height: 16px;
+    background: var(--hp-bg);
+    border: 2px solid var(--border-dark);
+    position: relative;
+  }
+  .reforge-linear-fill {
+    height: 100%;
+    background: var(--reforge-crimson);
+  }
+
+  .blade-2b-wrap {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 14px;
+  }
+  .blade-slots-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex: 1;
+  }
+  .blade-slot-lamp {
+    width: 28px;
+    height: 36px;
+    border: 2px solid var(--border-dark);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--fs-micro);
+    font-weight: 800;
+  }
+  .blade-slot-lamp.alive {
+    background: var(--shield-gold);
+    color: var(--border-dark);
+  }
+  .blade-slot-lamp.broken {
+    background: var(--slot-recess);
+    color: var(--txt-muted);
+    border-style: dashed;
+  }
+  .reforge-ring-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    background: var(--reforge-crimson);
+    color: var(--parchment-bg);
+    border: 2px solid var(--border-dark);
+    font-weight: 800;
+    font-size: var(--fs-badge);
+  }
+  [data-theme="theme-b"] .reforge-ring-box {
+    color: var(--parchment-bg);
+  }
+
+  /* 3. 左侧战斗信息安全带：6项成长属性（Exp 1A vs 1B） */
+  .hud-left-stats {
+    position: absolute;
+    left: 3.2%;
+    top: 150px;
+    z-index: 30;
+  }
+  .game-canvas.ratio-195 .hud-left-stats {
+    left: 4.5%;
+  }
+  .stats-1a-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 150px;
+    padding: 8px;
+  }
+  .stat-micro-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
+    background: var(--parchment-inset);
+    border: 2px solid var(--border-warm);
+    font-size: var(--fs-badge);
+    font-weight: 700;
+    color: var(--txt-ink);
+  }
+  [data-theme="theme-c"] .stat-micro-row {
+    background: var(--wood-mid);
+    color: var(--txt-on-dark);
+  }
+  .cap-dot {
+    font-size: 11px;
+    padding: 1px 5px;
+    background: var(--cap-badge);
+    color: var(--parchment-bg);
+    font-weight: 800;
+  }
+  .stats-1b-card {
+    width: 280px;
+  }
+  .stats-1b-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    cursor: pointer;
+    font-size: var(--fs-badge);
+    font-weight: 700;
+  }
+  .stats-1b-body {
+    padding: 8px 10px 10px;
+    border-top: 2px solid var(--border-warm);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .stats-1b-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-micro);
+    padding: 4px 6px;
+    background: var(--parchment-inset);
+    border: 1px solid var(--border-warm);
+    color: var(--txt-ink);
+  }
+  [data-theme="theme-c"] .stats-1b-row {
+    background: var(--wood-mid);
+    color: var(--txt-on-dark);
+  }
+
+  /* 4. 右上角排行榜入口 / 迷你榜首条（必选 3） */
+  .hud-top-right-boards {
+    position: absolute;
+    right: 3.2%;
+    top: 150px;
+    z-index: 30;
+  }
+  .game-canvas.ratio-195 .hud-top-right-boards {
+    right: 4.5%;
+  }
+  .mini-board-card {
+    width: 270px;
+    padding: 10px 12px;
+    cursor: pointer;
+  }
+  .mini-board-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-badge);
+    font-weight: 800;
+    margin-bottom: 6px;
+    padding-bottom: 4px;
+    border-bottom: 2px solid var(--border-warm);
+  }
+  .mini-board-line {
+    display: flex;
+    justify-content: space-between;
+    font-size: var(--fs-micro);
+    padding: 3px 4px;
+    font-weight: 600;
+  }
+  .mini-board-line.self {
+    background: var(--row-self-bg);
+    color: var(--txt-ink);
+  }
+  .single-trophy-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    cursor: pointer;
+    font-size: var(--fs-badge);
+    font-weight: 800;
+  }
+
+  /* 5. 右下防误触主动持有道具按钮（Exp 4A vs 4B） */
+  .hud-held-item-anchor {
+    position: absolute;
+    z-index: 35;
+  }
+  /* 4A：跳跃键正上方 150px 垂直堆叠 */
+  .hud-held-item-anchor.pos-4a {
+    right: 120px;
+    bottom: 390px;
+  }
+  /* 4B：跳跃键左上方 45° 扇形错位（左移 156px，上移 110px） */
+  .hud-held-item-anchor.pos-4b {
+    right: 296px;
+    bottom: 276px;
+  }
+  .held-item-slot {
+    width: 124px;
+    height: 124px;
+    background: var(--slot-recess);
+    border: 4px solid var(--wood-outer);
+    border-radius: var(--slot-radius);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    position: relative;
+    color: var(--txt-ink);
+  }
+  [data-theme="theme-c"] .held-item-slot {
+    color: var(--txt-on-dark);
+  }
+  .held-item-slot:active {
+    background: var(--wood-mid);
+  }
+  .held-item-slot.disabled {
+    background: var(--btn-disabled-bg);
+    color: var(--btn-disabled-txt);
+    cursor: not-allowed;
+    opacity: 0.85;
+  }
+  .held-key-badge {
+    position: absolute;
+    top: -10px;
+    right: -10px;
+    background: var(--wood-outer);
+    color: var(--shield-gold);
+    border: 2px solid var(--wood-bevel);
+    padding: 2px 7px;
+    font-size: var(--fs-micro);
+    font-weight: 800;
+  }
+  .held-lock-badge {
+    position: absolute;
+    bottom: -10px;
+    background: var(--reforge-crimson);
+    color: var(--parchment-bg);
+    border: 2px solid var(--border-dark);
+    padding: 1px 6px;
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  /* 6. 榜首追踪方向箭（Blade100_LeaderArrow） */
+  .leader-arrow-widget {
+    position: absolute;
+    z-index: 38;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--wood-outer);
+    border: 3px solid var(--leader-red);
+    color: var(--txt-on-dark);
+    font-weight: 800;
+    font-size: var(--fs-badge);
+  }
+  [data-theme="theme-b"] .leader-arrow-widget {
+    color: var(--parchment-bg);
+  }
+
+  /* 7. FX 防刷屏轻播报条（中上方，不遮挡中心净空） */
+  .fx-banner-wrap {
+    position: absolute;
+    left: 50%;
+    top: 235px;
+    width: 560px;
+    margin-left: -280px;
+    z-index: 40;
+    text-align: center;
+    pointer-events: none;
+  }
+  .fx-banner-inner {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 18px;
+    font-size: var(--fs-body);
+    font-weight: 800;
+  }
+
+  /* ==================== [B] 弹窗层：14588 半透遮罩 + 死亡复活商城 / 四大排行榜 ==================== */
+  .modal-mask-14588 {
+    position: absolute;
+    inset: 0;
+    background: var(--mask-overlay);
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .respawn-modal {
+    width: 1180px;
+    max-height: 830px;
+  }
+  .modal-header-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px;
+    background: var(--wood-mid);
+    color: var(--txt-on-dark);
+    border-bottom: 3px solid var(--border-dark);
+  }
+  [data-theme="theme-b"] .modal-header-bar {
+    background: var(--parchment-inset);
+    color: var(--txt-ink);
+  }
+  .modal-title-txt {
+    font-size: var(--fs-title);
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  /* 15s 支付暂停锁控制条 */
+  .pause-banner {
+    padding: 10px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--parchment-inset);
+    border-bottom: 2px solid var(--border-warm);
+    font-size: var(--fs-body);
+    font-weight: 700;
+    color: var(--txt-ink);
+  }
+  .pause-banner.is-paused {
+    background: var(--stun-amber);
+    color: var(--border-dark);
+  }
+  .countdown-progress-track {
+    width: 240px;
+    height: 18px;
+    background: var(--hp-bg);
+    border: 2px solid var(--border-dark);
+  }
+  .countdown-progress-fill {
+    height: 100%;
+    background: var(--hp-fill);
+  }
+  .pause-banner.is-paused .countdown-progress-fill {
+    background: var(--reforge-crimson);
+  }
+
+  /* Exp 3A 左右分栏 vs 3B 顶部书签 Tab */
+  .respawn-split-grid {
+    display: grid;
+    grid-template-columns: 420px 1fr;
+    gap: 16px;
+    padding: 16px 18px;
+  }
+  .respawn-tabs-bar {
+    display: flex;
+    gap: 6px;
+    padding: 10px 18px 0;
+    background: var(--wood-outer);
+  }
+  /* ⚠️ approximation：无 clip-path，使用 TAB_BG_DEEP vs TAB_BG_RISE + 4px 顶高亮条 + 4px 微凸 */
+  .bookmark-tab {
+    padding: 10px 22px;
+    background: var(--tab-bg-deep);
+    color: var(--txt-on-dark);
+    font-size: var(--fs-subtitle);
+    font-weight: 800;
+    border: 2px solid var(--border-dark);
+    border-bottom: none;
+    cursor: pointer;
+    position: relative;
+  }
+  [data-theme="theme-b"] .bookmark-tab {
+    color: var(--txt-muted);
+  }
+  .bookmark-tab.active {
+    background: var(--tab-bg-rise);
+    color: var(--txt-ink);
+    padding-top: 14px;
+    margin-top: -4px;
+  }
+  .bookmark-tab.active .tab-top-accent {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 4px;
+    background: var(--tab-accent-bar);
+  }
+
+  .respawn-col-title {
+    font-size: var(--fs-subtitle);
+    font-weight: 800;
+    margin: 0 0 10px;
+    color: var(--txt-ink);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .respawn-option-card {
+    padding: 12px;
+    border: 3px solid var(--border-warm);
+    background: var(--parchment-inset);
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .respawn-option-card.highlight-keep {
+    border-color: var(--btn-cta-gold);
+    background: var(--row-self-bg);
+  }
+  .respawn-option-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-body);
+    font-weight: 800;
+  }
+  .respawn-option-desc {
+    font-size: var(--fs-micro);
+    color: var(--txt-muted);
+    line-height: 1.45;
+  }
+  .respawn-cta-btn {
+    padding: 10px 14px;
+    font-size: var(--fs-body);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
+  }
+
+  .shop-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .shop-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    background: var(--parchment-inset);
+    border: 3px solid var(--border-warm);
+  }
+  .shop-card.is-capped {
+    background: var(--slot-recess);
+    opacity: 0.85;
+  }
+  .shop-icon-frame {
+    width: 62px;
+    height: 62px;
+    background: var(--slot-recess);
+    border: 3px solid var(--wood-outer);
+    border-radius: var(--slot-radius);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .shop-info {
+    flex: 1;
+    min-width: 0;
+  }
+  .shop-name {
+    font-size: var(--fs-badge);
+    font-weight: 800;
+    color: var(--txt-ink);
+  }
+  .shop-meta {
+    font-size: var(--fs-micro);
+    color: var(--txt-muted);
+    margin-top: 2px;
+  }
+  .shop-buy-btn {
+    padding: 8px 12px;
+    font-size: var(--fs-micro);
+    min-width: 88px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  /* ==================== [C] 四大排行榜 4 Tab 弹窗 ==================== */
+  .boards-modal {
+    width: 980px;
+  }
+  .board-sub-bar {
+    padding: 10px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--parchment-inset);
+    border-bottom: 2px solid var(--border-warm);
+  }
+  .board-table {
+    padding: 12px 18px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 510px;
+    overflow-y: auto;
+  }
+  .board-row {
+    display: grid;
+    grid-template-columns: 80px 1fr 180px 120px;
+    align-items: center;
+    padding: 8px 12px;
+    background: var(--parchment-inset);
+    border: 2px solid var(--border-warm);
+    font-size: var(--fs-body);
+    font-weight: 700;
+    color: var(--txt-ink);
+  }
+  .board-row.self {
+    background: var(--row-self-bg);
+    border-color: var(--btn-cta-gold);
+  }
+  .board-row.rank-1 { border-color: var(--leader-red); }
+  .rank-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 800;
+  }
+  .platform-board-box {
+    padding: 36px 24px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+
+  /* ==================== [D] 5 组并排实验变体区 & 待拍板清单 ==================== */
+  .section-box {
+    background: var(--lab-surface);
+    border: 2px solid var(--lab-border);
+    padding: 18px;
+    margin-bottom: 22px;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--lab-border);
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 18px;
+    color: var(--lab-text);
+  }
+
+  .exp-group {
+    background: var(--lab-card);
+    border: 1px solid var(--lab-border);
+    padding: 14px;
+    margin-bottom: 14px;
+  }
+  .exp-group-title {
+    font-size: 15px;
+    font-weight: 700;
+    margin-bottom: 10px;
+    color: var(--lab-accent);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .exp-variants-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 12px;
+  }
+  .variant-card {
+    background: var(--lab-surface);
+    border: 2px solid var(--lab-border);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .variant-card.is-applied {
+    border-color: var(--lab-good);
+  }
+  .variant-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .variant-preview-box {
+    background: var(--lab-viewport-bg);
+    border: 1px solid var(--lab-border);
+    padding: 12px;
+    min-height: 112px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .variant-metrics {
+    font-size: 12px;
+    color: var(--lab-muted);
+    line-height: 1.55;
+  }
+
+  .compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin-top: 12px;
+  }
+  .compare-table th, .compare-table td {
+    border: 1px solid var(--lab-border);
+    padding: 8px 10px;
+    text-align: left;
+  }
+  .compare-table th {
+    background: var(--lab-card);
+    color: var(--lab-accent);
+  }
+
+  /* 待拍板清单 */
+  .decision-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+    gap: 14px;
+  }
+  .decision-card {
+    background: var(--lab-card);
+    border: 1px solid var(--lab-border);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .decision-card h3 {
+    margin: 0;
+    font-size: 15px;
+    color: var(--lab-text);
+  }
+  .decision-opt {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px;
+    background: var(--lab-surface);
+    border: 1px solid var(--lab-border);
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .decision-opt.selected {
+    border-color: var(--lab-good);
+    background: var(--lab-card);
+  }
+  .decision-summary-box {
+    margin-top: 14px;
+    background: var(--lab-bg);
+    border: 1px solid var(--lab-accent);
+    padding: 12px;
+    font-family: Consolas, monospace;
+    font-size: 13px;
+    white-space: pre-wrap;
+    color: var(--lab-text);
+  }
+</style>
+</head>
+<body>
+
+<div class="lab-shell">
+
+  <!-- ==================== 顶部控制台 ==================== -->
+  <div class="lab-topbar">
+    <div class="lab-title-row">
+      <div class="lab-title">
+        <span>⚔️ 《百人转刀大比拼》EggyUI 交互式实验原型</span>
+        <span class="lab-pill-badge">Stage 3 已拍板锁定 · 调性 B + 1A/2B/3A/4B/5B · :root 单一真相源</span>
+        <span class="approx-tag">禁造假：无 gradient / box-shadow / clip-path / :hover</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="ctrl-btn good active" id="btnApplyRecommended">★ 套用拍板锁定组合 (1A + 2B + 3A + 4B + 5B · 调性B)</button>
+      </div>
+    </div>
+
+    <div class="lab-controls-grid">
+      <!-- 4 态模拟器 -->
+      <div class="ctrl-group">
+        <span class="ctrl-label">4 态模拟器:</span>
+        <button class="ctrl-btn active" data-state="S1_NORMAL">S1 常态战斗</button>
+        <button class="ctrl-btn" data-state="S2_EXTREME">S2 0刀重铸+双控+追箭</button>
+        <button class="ctrl-btn" data-state="S3_RESPAWN">S3 死亡复活+满档+暂停锁</button>
+        <button class="ctrl-btn" data-state="S4_BOARDS">S4 四大排行榜 4 Tab</button>
+      </div>
+
+      <!-- 双画幅切换 -->
+      <div class="ctrl-group">
+        <span class="ctrl-label">画幅:</span>
+        <button class="ctrl-btn active" data-ratio="16:9">16:9 (1920×1080)</button>
+        <button class="ctrl-btn" data-ratio="19.5:9">19.5:9 (2340×1080)</button>
+      </div>
+
+      <!-- 3 套视觉调性预设 -->
+      <div class="ctrl-group">
+        <span class="ctrl-label">视觉调性:</span>
+        <button class="ctrl-btn" data-theme-pick="theme-a">调性 A · 纯正星露谷暖木</button>
+        <button class="ctrl-btn active" data-theme-pick="theme-b">调性 B · 蛋仔浅白+实木</button>
+        <button class="ctrl-btn" data-theme-pick="theme-c">调性 C · 暗木HUD+羊皮纸</button>
+      </div>
+
+      <!-- CoreGui 热区包络线开关 -->
+      <div class="ctrl-group">
+        <span class="ctrl-label">安全区透视:</span>
+        <button class="ctrl-btn active" id="btnToggleCoreGui">CoreGui 热区包络线: 开</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 主实验舞台 ==================== -->
+  <div class="stage-wrapper">
+    <div class="stage-meta-bar">
+      <div class="stage-meta-tags" id="stageMetaTags"></div>
+      <div id="stageToastLog" style="color:var(--lab-warn);font-weight:700;">💡 提示：可直接点击舞台内的属性卡、道具按钮、取消暂停锁、商城项与排行榜 Tab 进行实机交互测试</div>
+    </div>
+
+    <div class="stage-viewport-outer" id="stageViewportOuter">
+      <div class="game-canvas" id="gameCanvas">
+        <!-- 模拟竞技场草地与冰块 -->
+        <div class="arena-backdrop" id="arenaBackdrop">
+          <div class="arena-ice-patch" style="left:28%;top:32%;"></div>
+          <div class="arena-ice-patch" style="left:66%;top:58%;"></div>
+          <div class="arena-ice-patch" style="left:41%;top:69%;"></div>
+        </div>
+
+        <!-- 中心模拟玩家角色 + 刀阵示意 SVG -->
+        <div class="hero-dummy" id="heroDummy"></div>
+
+        <!-- CoreGui 原生保留热区包络线 -->
+        <div class="coregui-overlay visible" id="coreguiOverlay">
+          <div class="cg-notch-left"></div>
+          <div class="cg-notch-right"></div>
+          <div class="cg-zone cg-topbar">顶部原生系统栏避让区 y∈[88%,100%]（中上窄带 [34%,66%] 允许放血条）</div>
+          <div class="cg-zone cg-center-clear">中心战斗绝对净空区 x,y∈[24%,76%]（战斗态 100% 通透）</div>
+          <div class="cg-zone cg-joystick">左下 CoreGui.Joystick 摇杆热区<br>禁止常驻按钮与重遮挡</div>
+          <div class="cg-zone cg-jump">
+            <div class="cg-jump-guard-ring"></div>
+            <div class="cg-jump-core">JumpButton<br>原生跳跃键</div>
+            <div style="margin-top:auto;font-size:16px;">右下 CoreGui.JumpButton · 安全间距 ≥150px</div>
+          </div>
+        </div>
+
+        <!-- 主舞台动态渲染挂载层 -->
+        <div id="hudLayer"></div>
+        <div id="modalLayer"></div>
+      </div>
+    </div>
+  </div>
+  <!-- ==================== 5 组并排实验变体对比区 ==================== -->
+  <div class="section-box">
+    <div class="section-head">
+      <h2>🧪 五组并排实验变体对照区（点击“应用到主舞台”可立即在 16:9 / 19.5:9 画布验证）</h2>
+      <span style="font-size:12px;color:var(--lab-muted);">每组均按 EggyUI 原生能力边界构建，无虚构 CSS 效果</span>
+    </div>
+
+    <!-- Exp 1 -->
+    <div class="exp-group">
+      <div class="exp-group-title">
+        <span>Exp 1 · 战斗态 6 项成长属性的信息密度方案</span>
+        <span class="lab-pill-badge">建议：1B 星露谷式可折叠属性卡（默认折叠保净空，点开看详情）</span>
+      </div>
+      <div class="exp-variants-grid">
+        <div class="variant-card" id="card-exp1-1A">
+          <div class="variant-head">
+            <span>1A · 常驻微标条（无文字仅图标+数值/MAX点）</span>
+            <button class="ctrl-btn" data-exp="exp1" data-val="1A">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="width:140px;background:var(--parchment-bg);border:3px solid var(--wood-outer);padding:6px;display:flex;flex-direction:column;gap:4px;color:var(--txt-ink);font-size:12px;font-weight:700;">
+              <div style="display:flex;justify-content:space-between;background:var(--parchment-inset);padding:3px 6px;"><span>⚔️ Lv.4</span><span>14003</span></div>
+              <div style="display:flex;justify-content:space-between;background:var(--parchment-inset);padding:3px 6px;"><span>🗡️ 4/5</span><span>15156</span></div>
+              <div style="display:flex;justify-content:space-between;background:var(--parchment-inset);padding:3px 6px;"><span>🌀 150°</span><span class="cap-dot">MAX</span></div>
+            </div>
+          </div>
+          <div class="variant-metrics">
+            • 0.2s 扫视：高（6 项常驻直接读数）<br>
+            • 视野遮挡：约 2.6%（左侧竖条较长，S2 满速时较拥挤）<br>
+            • 节点开销：~18 个 EUI 节点
+          </div>
+        </div>
+
+        <div class="variant-card" id="card-exp1-1B">
+          <div class="variant-head">
+            <span>1B · 星露谷式可折叠属性卡（默认摘要 + 展开 6 项详卡）</span>
+            <button class="ctrl-btn" data-exp="exp1" data-val="1B">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="width:230px;background:var(--parchment-bg);border:3px solid var(--wood-outer);color:var(--txt-ink);font-size:12px;font-weight:700;">
+              <div style="padding:6px 8px;background:var(--wood-mid);color:var(--txt-on-dark);display:flex;justify-content:space-between;">
+                <span>Lv.4 · 4/5刀 · 4杀</span><span>▼ 详情</span>
+              </div>
+              <div style="padding:6px 8px;font-size:11px;color:var(--txt-muted);">默认收起仅占 1 行；点击展开 6 项永久/局内/上限明细</div>
+            </div>
+          </div>
+          <div class="variant-metrics">
+            • 0.2s 扫视：极高（核心 Lv/刀数/击杀一眼读完）<br>
+            • 视野遮挡：收起仅 0.7%（19.5:9 更清爽，误触风险极低）<br>
+            • 节点开销：~22 个 EUI 节点（展开态复用显隐）
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Exp 2 -->
+    <div class="exp-group">
+      <div class="exp-group-title">
+        <span>Exp 2 · 刀阵存活 / 碎刀缺口与 0 刀重铸读条表达</span>
+        <span class="lab-pill-badge">建议：2B 分格刀槽灯 + 30013 扇形重铸环（强视觉反差）</span>
+      </div>
+      <div class="exp-variants-grid">
+        <div class="variant-card" id="card-exp2-2A">
+          <div class="variant-head">
+            <span>2A · 纯数字胶囊 + 水平重铸条 (30005/30006)</span>
+            <button class="ctrl-btn" data-exp="exp2" data-val="2A">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="background:var(--parchment-bg);border:3px solid var(--wood-outer);padding:8px 12px;color:var(--txt-ink);font-size:13px;font-weight:800;display:flex;align-items:center;gap:10px;">
+              <span>刀 0/8</span>
+              <div style="width:110px;height:14px;background:var(--hp-bg);border:2px solid var(--border-dark);">
+                <div style="width:70%;height:100%;background:var(--reforge-crimson);"></div>
+              </div>
+              <span style="color:var(--reforge-crimson);">重铸 2.1s</span>
+            </div>
+          </div>
+          <div class="variant-metrics">
+            • 碎刀缺口感知：弱（看不出第 3 槽碎裂还是连碎）<br>
+            • 节点开销：最省（仅 4 个节点）
+          </div>
+        </div>
+
+        <div class="variant-card" id="card-exp2-2B">
+          <div class="variant-head">
+            <span>2B · 分格刀槽灯 (B_Mask) + 30013 扇形重铸环 (14118)</span>
+            <button class="ctrl-btn" data-exp="exp2" data-val="2B">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="background:var(--parchment-bg);border:3px solid var(--wood-outer);padding:8px 10px;display:flex;align-items:center;gap:6px;">
+              <span style="padding:4px 7px;background:var(--shield-gold);border:2px solid var(--border-dark);color:var(--border-dark);font-size:11px;font-weight:800;">1</span>
+              <span style="padding:4px 7px;background:var(--shield-gold);border:2px solid var(--border-dark);color:var(--border-dark);font-size:11px;font-weight:800;">2</span>
+              <span style="padding:4px 7px;background:var(--slot-recess);border:2px dashed var(--border-dark);color:var(--txt-muted);font-size:11px;font-weight:800;">✕</span>
+              <span style="padding:4px 7px;background:var(--shield-gold);border:2px solid var(--border-dark);color:var(--border-dark);font-size:11px;font-weight:800;">4</span>
+              <span style="padding:4px 7px;background:var(--reforge-crimson);color:var(--parchment-bg);font-size:11px;font-weight:800;">30013 重铸环</span>
+            </div>
+          </div>
+          <div class="variant-metrics">
+            • 碎刀缺口感知：极强（0.2s 扫视立判哪个方位破防，0刀亮红环）<br>
+            • 节点开销：10 个节点（固定预创建 8 槽位按 `bladeCount` 显隐 + 脏检查）
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Exp 3 -->
+    <div class="exp-group">
+      <div class="exp-group-title">
+        <span>Exp 3 · 死亡复活与永久商城的布局结构</span>
+        <span class="lab-pill-badge">建议：3A 左右分栏同屏（免切换一眼完成保级/减复活决策）</span>
+      </div>
+      <div class="exp-variants-grid">
+        <div class="variant-card" id="card-exp3-3A">
+          <div class="variant-head">
+            <span>3A · 左右分栏同屏（左：3种复活抉择 / 右：7项商城网格）</span>
+            <button class="ctrl-btn" data-exp="exp3" data-val="3A">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="width:260px;background:var(--parchment-bg);border:3px solid var(--wood-outer);padding:6px;display:grid;grid-template-columns:100px 1fr;gap:6px;color:var(--txt-ink);font-size:11px;font-weight:700;">
+              <div style="background:var(--parchment-inset);border:2px solid var(--border-warm);padding:6px;">左栏<br>自动/乐园币/金豆保级</div>
+              <div style="background:var(--parchment-inset);border:2px solid var(--border-warm);padding:6px;">右栏<br>6永久属性 + 减复活 2×4 网格</div>
+            </div>
+          </div>
+          <div class="variant-metrics">
+            • 决策效率：极高（死亡倒计时内不用切 Tab，即可对比保级 vs 买减复活）<br>
+            • 触控尺寸：按钮均 ≥ 48px 高、88px 宽，16:9 与 19.5:9 下均无拥挤
+          </div>
+        </div>
+
+        <div class="variant-card" id="card-exp3-3B">
+          <div class="variant-head">
+            <span>3B · 星露谷式顶部书签 Tab 切换 <span class="approx-tag">⚠️ approximation</span></span>
+            <button class="ctrl-btn" data-exp="exp3" data-val="3B">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="width:260px;background:var(--parchment-bg);border:3px solid var(--wood-outer);color:var(--txt-ink);font-size:11px;font-weight:700;">
+              <div style="display:flex;gap:4px;background:var(--wood-outer);padding:4px 6px 0;">
+                <span style="background:var(--tab-bg-rise);padding:4px 8px;border-top:3px solid var(--tab-accent-bar);">复活抉择</span>
+                <span style="background:var(--tab-bg-deep);color:var(--txt-on-dark);padding:4px 8px;">永久强化商店</span>
+              </div>
+              <div style="padding:10px;">单页展示更多文字与战果摘要，需点击切页进商店</div>
+            </div>
+          </div>
+          <div class="variant-metrics">
+            • 决策效率：中（需多点 1 次书签 Tab 才能看到满档置灰商店）<br>
+            • 书签还原度：高（用 `TAB_BG_DEEP` vs `TAB_BG_RISE` + 4px 顶条近似）
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Exp 4 -->
+    <div class="exp-group">
+      <div class="exp-group-title">
+        <span>Exp 4 · 主动道具按钮与蛋仔原生跳跃键防误触排布</span>
+        <span class="lab-pill-badge">建议：4B 跳跃键左上方 45° 扇形错位（贴合右手拇指弧线）</span>
+      </div>
+      <div class="exp-variants-grid">
+        <div class="variant-card" id="card-exp4-4A">
+          <div class="variant-head">
+            <span>4A · 跳跃键正上方 150px 垂直堆叠</span>
+            <button class="ctrl-btn" data-exp="exp4" data-val="4A">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="position:relative;width:190px;height:120px;border:1px dashed var(--cg-jump-line);">
+              <div style="position:absolute;right:16px;bottom:8px;width:44px;height:44px;border-radius:50%;border:2px solid var(--cg-jump-line);font-size:10px;display:flex;align-items:center;justify-content:center;">Jump</div>
+              <div style="position:absolute;right:18px;bottom:68px;width:40px;height:40px;background:var(--slot-recess);border:2px solid var(--wood-outer);font-size:10px;display:flex;align-items:center;justify-content:center;color:var(--txt-ink);">道具</div>
+            </div>
+          </div>
+          <div class="variant-metrics">
+            • 拇指舒适度：一般（右手大拇指需垂直上伸，易上滑误点上方排行榜）<br>
+            • 19.5:9 宽屏表现：贴近右侧刘海内缘，略挤压右中区
+          </div>
+        </div>
+
+        <div class="variant-card" id="card-exp4-4B">
+          <div class="variant-head">
+            <span>4B · 跳跃键左上方 45° 扇形错位 (11089/11094 实木格 + [E])</span>
+            <button class="ctrl-btn" data-exp="exp4" data-val="4B">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="position:relative;width:190px;height:120px;border:1px dashed var(--cg-jump-line);">
+              <div style="position:absolute;right:16px;bottom:8px;width:44px;height:44px;border-radius:50%;border:2px solid var(--cg-jump-line);font-size:10px;display:flex;align-items:center;justify-content:center;">Jump</div>
+              <div style="position:absolute;right:82px;bottom:48px;width:44px;height:44px;background:var(--slot-recess);border:2px solid var(--wood-outer);border-radius:6px;font-size:10px;display:flex;align-items:center;justify-content:center;color:var(--txt-ink);">11089</div>
+            </div>
+          </div>
+          <div class="variant-metrics">
+            • 拇指舒适度：优秀（王者荣耀/MOBA 副技能自然弧线，中心距跳跃键 ~191px）<br>
+            • 误触风险：极低（彻底脱离跳跃键 150px 警戒圈且不侵占右上榜单带）
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Exp 5 -->
+    <div class="exp-group">
+      <div class="exp-group-title">
+        <span>Exp 5 · 星露谷双层描边 / 凹槽质感在 EggyUI 下的近似方案</span>
+        <span class="lab-pill-badge">建议：5B 混搭方案（11017 羊皮纸 + 11089/11094 实木格 + 10066/10067 按钮）</span>
+      </div>
+      <div class="exp-variants-grid">
+        <div class="variant-card" id="card-exp5-5A">
+          <div class="variant-head">
+            <span>5A · 纯 11017 三层矩形叠色木框 <span class="approx-tag">⚠️ approx</span></span>
+            <button class="ctrl-btn" data-exp="exp5" data-val="5A">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="background:var(--wood-outer);padding:4px;"><div style="background:var(--wood-mid);padding:4px;"><div style="background:var(--parchment-bg);border:2px solid var(--wood-bevel);padding:10px 14px;color:var(--txt-ink);font-size:12px;font-weight:700;">11017 三层叠色直角木框</div></div></div>
+          </div>
+          <div class="variant-metrics">
+            • 星露谷像素味：最浓；• 节点开销：每个面板多 2~3 层 11017 节点；• 纯直角无圆角
+          </div>
+        </div>
+
+        <div class="variant-card" id="card-exp5-5B">
+          <div class="variant-head">
+            <span>5B · 11017 羊皮纸 + 11089/11094 实木格 + 10066/10067</span>
+            <button class="ctrl-btn" data-exp="exp5" data-val="5B">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="background:var(--wood-outer);padding:3px;"><div style="background:var(--parchment-bg);padding:8px 12px;display:flex;align-items:center;gap:8px;color:var(--txt-ink);font-size:12px;font-weight:700;">
+              <span style="padding:6px;background:var(--slot-recess);border:2px solid var(--wood-outer);border-radius:6px;">11089</span>
+              <span class="eui-btn-gold" style="padding:4px 10px;font-size:11px;">10066</span>
+              <span class="eui-btn-blue" style="padding:4px 10px;font-size:11px;">10067</span>
+            </div></div>
+          </div>
+          <div class="variant-metrics">
+            • 还原与品质平衡：最佳（实木格自带官方质感，10066/10067 自带三态与 9-slice 圆角）
+          </div>
+        </div>
+
+        <div class="variant-card" id="card-exp5-5C">
+          <div class="variant-head">
+            <span>5C · 16347/31003 蛋仔浅白弹窗 + 暖木实木格</span>
+            <button class="ctrl-btn" data-exp="exp5" data-val="5C">应用到主舞台</button>
+          </div>
+          <div class="variant-preview-box">
+            <div style="background:var(--wood-mid);border:3px solid var(--border-dark);border-radius:12px;padding:10px 14px;color:var(--txt-ink);font-size:12px;font-weight:700;display:flex;align-items:center;gap:8px;">
+              <span>31003 浅白底座</span>
+              <span style="padding:4px 8px;background:var(--slot-recess);border:2px solid var(--border-warm);border-radius:6px;">11089 实木格</span>
+            </div>
+          </div>
+          <div class="variant-metrics">
+            • 原生协调度：最高（最像蛋仔官方活动弹窗）；• 星露谷味：较弱（偏轻亮卡通风）
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5 组实验客观观察指标对比表 -->
+    <table class="compare-table">
+      <thead>
+        <tr>
+          <th>实验组</th>
+          <th>对比变体</th>
+          <th>0.2s 战斗扫视</th>
+          <th>屏幕遮挡率 (16:9)</th>
+          <th>误触风险</th>
+          <th>EggyUI 原生还原度</th>
+          <th>推荐选择</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Exp 1</strong> 属性密度</td>
+          <td>1A 常驻微标 vs 1B 可折叠卡</td>
+          <td>1A 略快 / 1B 摘要够快</td>
+          <td>1A 2.6% / 1B 0.7%(收起)</td>
+          <td>1B 更低</td>
+          <td>100% 原生</td>
+          <td><strong>1B 可折叠卡</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Exp 2</strong> 刀阵重铸</td>
+          <td>2A 数字胶囊 vs 2B 刀槽灯+30013环</td>
+          <td>2B 极强（一眼见缺口）</td>
+          <td>2A 0.8% / 2B 1.3%</td>
+          <td>无（纯展示）</td>
+          <td>100%（30013 原生扇形）</td>
+          <td><strong>2B 刀槽+30013环</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Exp 3</strong> 复活商城</td>
+          <td>3A 左右分栏 vs 3B 书签 Tab</td>
+          <td>弹窗态（3A 免切页）</td>
+          <td>弹窗聚焦态（14588遮罩）</td>
+          <td>低（按钮≥48px）</td>
+          <td>3A 100% / 3B 需色差近似</td>
+          <td><strong>3A 左右分栏</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Exp 4</strong> 主动道具</td>
+          <td>4A 跳跃正上 vs 4B 45°左上方</td>
+          <td>4B 更贴合右手余光</td>
+          <td>均 1.4%</td>
+          <td>4A 中 / 4B 极低</td>
+          <td>100%（11089/11094）</td>
+          <td><strong>4B 45°扇形错位</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Exp 5</strong> 材质近似</td>
+          <td>5A 纯11017 vs 5B 混搭 vs 5C 浅白</td>
+          <td>5B 层次清晰、按钮醒目</td>
+          <td>相同</td>
+          <td>相同</td>
+          <td>5B/5C 最稳（官方圆角+三态）</td>
+          <td><strong>5B 羊皮纸+实木混搭</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ==================== 待拍板决策清单区（5 项交互选择记录器） ==================== -->
+  <div class="section-box">
+    <div class="section-head">
+      <h2>📋 待拍板决策清单（Stage 2 暂停门控 · 勾选即同步主舞台预览）</h2>
+      <button class="ctrl-btn good active" id="btnCopyDecision">📋 复制我的拍板结论</button>
+    </div>
+
+    <div class="decision-grid" id="decisionGrid">
+      <!-- 必选 1 -->
+      <div class="decision-card" data-decision="d1">
+        <h3>【必选 1】整体视觉调性</h3>
+        <label class="decision-opt" data-d="d1" data-v="A">
+          <input type="radio" name="d1" value="A">
+          <span><strong>选项 A：纯正星露谷暖木框 + 羊皮纸底板风</strong>（11017 三层叠色 + 11089/11094 实木格 + 深棕墨字，与右上预设“调性 A”联动）</span>
+        </label>
+        <label class="decision-opt selected" data-d="d1" data-v="B">
+          <input type="radio" name="d1" value="B" checked>
+          <span><strong>选项 B（已拍板）：蛋仔浅白底座 + 星露谷实木融合风</strong>（16347/31003 浅白弹窗 + 实木格 + 10066/10067 金蓝按钮，联动“调性 B”）</span>
+        </label>
+        <label class="decision-opt" data-d="d1" data-v="C">
+          <input type="radio" name="d1" value="C">
+          <span><strong>选项 C：暗木竞技 HUD + 羊皮纸弹窗分层风</strong>（局内高对比深木暗底、局外弹窗暖羊皮纸，联动“调性 C”）</span>
+        </label>
+      </div>
+
+      <!-- 必选 2 -->
+      <div class="decision-card" data-decision="d2">
+        <h3>【必选 2】死亡界面“金豆保级复活”与永久商城视觉引导强度</h3>
+        <label class="decision-opt selected" data-d="d2" data-v="A">
+          <input type="radio" name="d2" value="A" checked>
+          <span><strong>选项 A（推荐）：强引导</strong>（金豆保级复活置顶金色突出卡 + 动态列明“自动复活将清零的局内成长” + 3s 快照保障 + 同屏露出商城）</span>
+        </label>
+        <label class="decision-opt" data-d="d2" data-v="B">
+          <input type="radio" name="d2" value="B">
+          <span><strong>选项 B：均衡克制</strong>（三种复活平级并列卡片，仅以金边与“保留成长”徽章标注，不压迫点击）</span>
+        </label>
+        <label class="decision-opt" data-d="d2" data-v="C">
+          <input type="radio" name="d2" value="C">
+          <span><strong>选项 C：极简防误触</strong>（自动复活倒计时居中为主，保级复活与商城收折进次级/Tab，拉开点击安全距）</span>
+        </label>
+      </div>
+
+      <!-- 必选 3 -->
+      <div class="decision-card" data-decision="d3">
+        <h3>【必选 3】局内右上角排行榜区形态</h3>
+        <label class="decision-opt selected" data-d="d3" data-v="A">
+          <input type="radio" name="d3" value="A" checked>
+          <span><strong>选项 A（推荐）：常驻紧凑“前 3 名迷你榜 + 本人排名”</strong>（约 270×115px，实时看到榜首与自身差距，点击展开四榜弹窗）</span>
+        </label>
+        <label class="decision-opt" data-d="d3" data-v="B">
+          <input type="radio" name="d3" value="B">
+          <span><strong>选项 B：极简单按钮“奖杯图标 + 当前第 1 名单行”</strong>（最省视野，点击展开完整四榜 4 Tab 弹窗）</span>
+        </label>
+      </div>
+
+      <!-- 补充 4 -->
+      <div class="decision-card" data-decision="d4">
+        <h3>【审计补充 4】战斗态 6 项成长属性默认呈现策略（关联 Exp 1）</h3>
+        <label class="decision-opt" data-d="d4" data-v="B">
+          <input type="radio" name="d4" value="B">
+          <span><strong>默认折叠（1B）</strong>：只常驻 `Lv.X · 刀数 · 击杀` 摘要卡，点开看 6 项永久/局内/硬上限明细</span>
+        </label>
+        <label class="decision-opt selected" data-d="d4" data-v="A">
+          <input type="radio" name="d4" value="A" checked>
+          <span><strong>默认常驻（已拍板 · 1A）</strong>：左侧常驻 6 项极简微标（图标+数字+MAX点）</span>
+        </label>
+      </div>
+
+      <!-- 补充 5 -->
+      <div class="decision-card" data-decision="d5">
+        <h3>【审计补充 5】原生 ShowTips 与中心上方战斗轻播报条整合策略</h3>
+        <label class="decision-opt selected" data-d="d5" data-v="A">
+          <input type="radio" name="d5" value="A" checked>
+          <span><strong>分层防刷屏（推荐）</strong>：关键事件（0刀重铸、眩晕、击杀榜首、保级恢复）走自定义木框轻播报条；普通碎刀/破冰/受击走 `0.8s` 节流原生 `ShowTips`</span>
+        </label>
+        <label class="decision-opt" data-d="d5" data-v="B">
+          <input type="radio" name="d5" value="B">
+          <span><strong>纯节流 ShowTips</strong>：不自建中上方播报条，全部事件统一经过 `0.8s` 同类节流器后调用原生 `ShowTips`</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="decision-summary-box" id="decisionSummaryBox"></div>
+  </div>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ============================================================================
+     1. 权威常量映射（对齐 common/blade100/config.lua & protocol.lua & SPEC.md）
+     ============================================================================ */
+  var LOCAL_USER_ID = "10086";
+
+  var HELD_ITEM_META = {
+    Teleport:  { zh: "传送符", assetId: "14046", desc: "向前方瞬移 10m" },
+    Flashbang: { zh: "震撼弹", assetId: "15183", desc: "30m 内敌人眩晕 3s" },
+    Snowball:  { zh: "冰雪球", assetId: "14058", desc: "30m 内敌人减速 10s" },
+    Potion:    { zh: "恢复药", assetId: "14975", desc: "生命与刀阵回满" }
+  };
+
+  var STAT_META = [
+    { key: "lv",   capKey: "bladeLevel",  label: "刀具等级", short: "等级", assetId: "14003", maxText: "Lv.10" },
+    { key: "cnt",  capKey: "bladeCount",  label: "刀子数量", short: "刀数", assetId: "15156", maxText: "8把" },
+    { key: "spd",  capKey: "bladeSpeed",  label: "刀阵转速", short: "转速", assetId: "14225", maxText: "270°/s" },
+    { key: "len",  capKey: "bladeLength", label: "刀身长度", short: "刀长", assetId: "14048", maxText: "7.0m" },
+    { key: "move", capKey: "walkSpeed",   label: "移动速度", short: "移速", assetId: "14050", maxText: "+120%" },
+    { key: "hp",   capKey: "maxHealth",   label: "生命上限", short: "血量", assetId: "14141", maxText: "+300%" }
+  ];
+
+  var SHOP_META_BY_ID = {
+    blade100_perm_lv:       { title: "永久刀具等级+1",   assetId: "14003", permKey: "lv",   max: 2, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_cnt:      { title: "永久刀子数量+1",   assetId: "15156", permKey: "cnt",  max: 2, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_spd:      { title: "永久刀子转速+30°", assetId: "14225", permKey: "spd",  max: 2, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_len:      { title: "永久刀子长度+1m",  assetId: "14048", permKey: "len",  max: 2, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_move:     { title: "永久移动速度+15%", assetId: "14050", permKey: "move", max: 2, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_hp:       { title: "永久生命+30%",     assetId: "14141", permKey: "hp",   max: 2, currency: "gold",    unitDesc: "金豆" },
+    blade100_respawn_charm: { title: "减复活道具(-5s)",  assetId: "16307", permKey: "charm",max: 12,currency: "gold",    unitDesc: "金豆" }
+  };
+
+  var RECOMMENDED_EXP = { exp1: "1A", exp2: "2B", exp3: "3A", exp4: "4B", exp5: "5B" };
+
+  var DECISION_TEXT = {
+    d1: {
+      title: "【必选 1】整体视觉调性",
+      A: "选项 A（纯正星露谷暖木框 + 羊皮纸底板风 · theme-a）",
+      B: "选项 B（蛋仔浅白底座 + 星露谷实木融合风 · theme-b）",
+      C: "选项 C（暗木竞技 HUD + 羊皮纸弹窗分层风 · theme-c）"
+    },
+    d2: {
+      title: "【必选 2】金豆保级复活与永久商城引导强度",
+      A: "选项 A（强引导：置顶大金卡 + 自动复活损失对照 + 3s 快照提示 + 同屏商城）",
+      B: "选项 B（均衡克制：三种复活平级并列，仅金边标示保级）",
+      C: "选项 C（极简防误触：自动复活居中突出，付费入口拉开安全距）"
+    },
+    d3: {
+      title: "【必选 3】局内右上角排行榜区形态",
+      A: "选项 A（常驻紧凑前 3 名迷你榜 + 本人排名，点击展开四榜）",
+      B: "选项 B（极简单按钮：奖杯图标 + 当前第 1 名单行）"
+    },
+    d4: {
+      title: "【审计补充 4】战斗态 6 项成长属性默认策略",
+      B: "选项 B（1B 可折叠属性卡，默认仅显示摘要角标）",
+      A: "选项 A（1A 左侧常驻 6 项极简微标）"
+    },
+    d5: {
+      title: "【审计补充 5】原生 ShowTips 与战斗轻播报条整合",
+      A: "选项 A（分层防刷屏：高优事件走自定义木框轻播报条 + 低优 0.8s 节流 ShowTips）",
+      B: "选项 B（纯节流 ShowTips：全事件统一 0.8s 同类节流调用原生提示）"
+    }
+  };
+
+  /* ==================== 四态模拟载荷基准（对齐 SPEC 4.2） ==================== */
+  var SHARED_BOARDS = {
+    leaderUserId: "20001",
+    killRoom: [
+      { rank: 1, userId: "20001", name: "冰原霸主",   score: 18, isLeader: true },
+      { rank: 2, userId: "20002", name: "转刀战神",   score: 14, isLeader: false },
+      { rank: 3, userId: "20003", name: "旋风蛋仔",   score: 11, isLeader: false },
+      { rank: 4, userId: "10086", name: "蛋仔小刀(你)", score: 9, isLeader: false },
+      { rank: 5, userId: "20005", name: "雪球投手",   score: 7,  isLeader: false },
+      { rank: 6, userId: "20006", name: "碎冰专家",   score: 6,  isLeader: false },
+      { rank: 7, userId: "20007", name: "闪现刺客",   score: 5,  isLeader: false },
+      { rank: 8, userId: "20008", name: "木框工匠",   score: 4,  isLeader: false },
+      { rank: 9, userId: "20009", name: "晨光护盾",   score: 2,  isLeader: false },
+      { rank: 10,userId: "20010", name: "新手转转",   score: 1,  isLeader: false }
+    ],
+    killGlobal: [
+      /* OrderedDataStore 仅返回 { rank, userId, score }，刻意不带 name 字段以验证兜底策略 */
+      { rank: 1, userId: "900101", score: 342 },
+      { rank: 2, userId: "20001",  score: 289 }, /* 房间内存在 20001，可匹配到 roomNameById["20001"] = "冰原霸主" */
+      { rank: 3, userId: "900317", score: 265 },
+      { rank: 4, userId: "900421", score: 214 },
+      { rank: 5, userId: "10086",  score: 198 }, /* 本地玩家自身匹配 tostring(userId) */
+      { rank: 6, userId: "900588", score: 176 },
+      { rank: 7, userId: "900612", score: 159 },
+      { rank: 8, userId: "20002",  score: 141 },
+      { rank: 9, userId: "900774", score: 128 },
+      { rank: 10,userId: "900890", score: 112 }
+    ],
+    respawnRoom: [
+      { rank: 1, userId: "20009", name: "晨光护盾",     score: 9 },
+      { rank: 2, userId: "10086", name: "蛋仔小刀(你)", score: 6 },
+      { rank: 3, userId: "20006", name: "碎冰专家",     score: 5 },
+      { rank: 4, userId: "20008", name: "木框工匠",     score: 4 },
+      { rank: 5, userId: "20010", name: "新手转转",     score: 3 },
+      { rank: 6, userId: "20005", name: "雪球投手",     score: 2 },
+      { rank: 7, userId: "20003", name: "旋风蛋仔",     score: 1 },
+      { rank: 8, userId: "20007", name: "闪现刺客",     score: 1 }
+    ],
+    respawnGlobal: [
+      { rank: 1, userId: "880012", score: 164 },
+      { rank: 2, userId: "880245", score: 138 },
+      { rank: 3, userId: "10086",  score: 112 },
+      { rank: 4, userId: "880519", score: 97 },
+      { rank: 5, userId: "20009",  score: 86 },
+      { rank: 6, userId: "880903", score: 74 }
+    ]
+  };
+
+  function buildPresetData(stateId) {
+    if (stateId === "S1_NORMAL") {
+      return {
+        hud: {
+          state: "Alive",
+          bladeLevel: 4, bladeMaxDur: 27,
+          bladeCount: 5, aliveBladeCount: 4, mask: 23, /* 0b10111 -> 槽位3(bit 3)碎裂缺口 */
+          bladeSpeedDeg: 150, bladeLength: 4.0, walkSpeed: 7.8,
+          health: 115, maxHealth: 130,
+          shieldRemain: 3.2, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
+          heldItem: "Teleport", canUseHeldItem: true,
+          killCount: 4, isLeader: false,
+          runStats: { lv: 2, cnt: 1, spd: 2, len: 1, move: 2, hp: 1 },
+          permStats: { lv: 1, cnt: 1, spd: 0, len: 0, move: 0, hp: 0 },
+          caps: { bladeLevel: false, bladeCount: false, bladeSpeed: false, bladeLength: false, walkSpeed: false, maxHealth: false }
+        },
+        leaderArrow: {
+          visible: true, distance: 64, screenAngleDeg: 35,
+          vecX: 0.819, vecY: -0.574, leaderName: "转刀战神"
+        },
+        fxBanner: {
+          priority: "normal",
+          text: "破冰升级：刀子转速+30°/s（当前 150°/s）",
+          badge: "破冰成长"
+        },
+        respawn: { visible: false }
+      };
+    }
+
+    if (stateId === "S2_EXTREME") {
+      return {
+        hud: {
+          state: "Alive",
+          bladeLevel: 10, bladeMaxDur: 207,
+          bladeCount: 8, aliveBladeCount: 0, mask: 0,
+          bladeSpeedDeg: 270, bladeLength: 7.0, walkSpeed: 6.6,
+          health: 142, maxHealth: 400,
+          shieldRemain: 0, stunRemain: 2.4, slowRemain: 7.8, reforgeRemain: 2.1,
+          heldItem: "Flashbang", canUseHeldItem: false,
+          killCount: 11, isLeader: false,
+          runStats: { lv: 7, cnt: 3, spd: 5, len: 4, move: 6, hp: 10 },
+          permStats: { lv: 2, cnt: 2, spd: 1, len: 0, move: 2, hp: 0 },
+          caps: { bladeLevel: true, bladeCount: true, bladeSpeed: true, bladeLength: true, walkSpeed: true, maxHealth: true }
+        },
+        leaderArrow: {
+          visible: true, distance: 118, screenAngleDeg: 148,
+          vecX: -0.848, vecY: 0.530, leaderName: "冰原霸主"
+        },
+        fxBanner: {
+          priority: "high",
+          text: "受到震撼弹眩晕，无法移动跳跃或使用道具！（0刀重铸中）",
+          badge: "高优警报"
+        },
+        respawn: { visible: false }
+      };
+    }
+
+    if (stateId === "S3_RESPAWN") {
+      var permStats = { lv: 2, cnt: 2, spd: 1, len: 0, move: 2, hp: 0 };
+      var charms = 12;
+      return {
+        hud: {
+          state: "Dead",
+          bladeLevel: 7, bladeMaxDur: 75,
+          bladeCount: 8, aliveBladeCount: 0, mask: 0,
+          bladeSpeedDeg: 210, bladeLength: 5.0, walkSpeed: 11.4,
+          health: 0, maxHealth: 220,
+          shieldRemain: 0, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
+          heldItem: "Snowball", canUseHeldItem: false,
+          killCount: 7, isLeader: false,
+          runStats: { lv: 4, cnt: 3, spd: 3, len: 2, move: 4, hp: 4 },
+          permStats: permStats,
+          caps: { bladeLevel: false, bladeCount: true, bladeSpeed: false, bladeLength: false, walkSpeed: false, maxHealth: false }
+        },
+        leaderArrow: { visible: false, distance: 0, screenAngleDeg: 0, vecX: 0, vecY: 0, leaderName: "冰原霸主" },
+        fxBanner: {
+          priority: "high",
+          text: "已被击败！15s 支付暂停锁生效中，可随时取消恢复倒计时",
+          badge: "死亡决策"
+        },
+        respawn: {
+          visible: true,
+          state: "Dead",
+          respawnRemain: 14.0,
+          respawnTotal: 20.0,
+          displaySeconds: 14,
+          respawnCount: 6,
+          permRespawnCharmCount: charms,
+          isPaused: true,
+          pauseRemain: 11.4,
+          canAutoRespawn: true,
+          permStats: permStats,
+          shopItems: [
+            { goodsId: "blade100_perm_lv",       current: 2, max: 2,  capped: true,  disabled: true },
+            { goodsId: "blade100_perm_cnt",      current: 2, max: 2,  capped: true,  disabled: true },
+            { goodsId: "blade100_perm_spd",      current: 1, max: 2,  capped: false, disabled: false },
+            { goodsId: "blade100_perm_len",      current: 0, max: 2,  capped: false, disabled: false },
+            { goodsId: "blade100_perm_move",     current: 2, max: 2,  capped: true,  disabled: true },
+            { goodsId: "blade100_perm_hp",       current: 0, max: 2,  capped: false, disabled: false },
+            { goodsId: "blade100_respawn_charm", current: 12,max: 12, capped: true,  disabled: true }
+          ]
+        }
+      };
+    }
+
+    /* S4_BOARDS */
+    return {
+      hud: {
+        state: "Alive",
+        bladeLevel: 6, bladeMaxDur: 54,
+        bladeCount: 6, aliveBladeCount: 6, mask: 63,
+        bladeSpeedDeg: 180, bladeLength: 5.0, walkSpeed: 9.6,
+        health: 190, maxHealth: 190,
+        shieldRemain: 0, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
+        heldItem: "Potion", canUseHeldItem: true,
+        killCount: 9, isLeader: false,
+        runStats: { lv: 4, cnt: 2, spd: 2, len: 2, move: 3, hp: 3 },
+        permStats: { lv: 1, cnt: 1, spd: 1, len: 0, move: 1, hp: 0 },
+        caps: { bladeLevel: false, bladeCount: false, bladeSpeed: false, bladeLength: false, walkSpeed: false, maxHealth: false }
+      },
+      leaderArrow: { visible: false, distance: 42, screenAngleDeg: 25, vecX: 0.9, vecY: -0.43, leaderName: "冰原霸主" },
+      fxBanner: {
+        priority: "normal",
+        text: "人屠榜/复活榜每 3.0s 房间同步，全服榜 60s 节流刷新",
+        badge: "榜单同步"
+      },
+      respawn: { visible: false }
+    };
+  }
+
+  var appState = {
+    stateId: "S1_NORMAL",
+    ratio: "16:9",
+    theme: "theme-b",
+    showCoreGui: true,
+    exp: { exp1: "1A", exp2: "2B", exp3: "3A", exp4: "4B", exp5: "5B" },
+    statsExpanded: false,
+    respawnTab: "choice", /* Exp 3B: "choice" | "shop" */
+    boardModalOpen: false,
+    boardTab: "kill",     /* "kill" | "respawn" | "contribution" | "coin" */
+    boardScope: "room",   /* "room" | "global" */
+    decisions: { d1: "B", d2: "A", d3: "A", d4: "A", d5: "A" },
+    sim: buildPresetData("S1_NORMAL"),
+    lastFxTick: 0
+  };
+
+  /* ============================================================================
+     2. SVG 官方资产映射占位 & EggyUI 材质面板原语（零外部图、零硬编码色号）
+     ============================================================================ */
+  function svgIcon(kind, size) {
+    var s = size || 22;
+    if (kind === "crown") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<polygon points="2,18 4,7 9,12 12,4 15,12 20,7 22,18" fill="var(--shield-gold)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '<rect x="3" y="18" width="18" height="3" fill="var(--leader-red)" stroke="var(--border-dark)" stroke-width="1.5"/>'
+        + '</svg>';
+    }
+    if (kind === "trophy") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<path d="M6 4h12v6a6 6 0 0 1-12 0V4z" fill="var(--shield-gold)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '<rect x="10" y="16" width="4" height="4" fill="var(--wood-bevel)" stroke="var(--border-dark)" stroke-width="1.5"/>'
+        + '<rect x="7" y="20" width="10" height="2.5" fill="var(--wood-outer)"/>'
+        + '</svg>';
+    }
+    if (kind === "gold") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<ellipse cx="12" cy="12" rx="8" ry="9" fill="var(--shield-gold)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '<circle cx="12" cy="12" r="4" fill="var(--btn-cta-gold)" stroke="var(--border-dark)" stroke-width="1.5"/>'
+        + '</svg>';
+    }
+    if (kind === "gallery") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<circle cx="12" cy="12" r="9" fill="var(--slow-ice)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '<polygon points="12,6 17,12 12,18 7,12" fill="var(--parchment-bg)" stroke="var(--border-dark)" stroke-width="1.5"/>'
+        + '</svg>';
+    }
+    if (kind === "lock") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<rect x="5" y="10" width="14" height="11" fill="var(--stun-amber)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '<path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="var(--border-dark)" stroke-width="2.5"/>'
+        + '</svg>';
+    }
+    if (kind === "shield") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<polygon points="12,2 20,6 19,14 12,22 5,14 4,6" fill="var(--shield-gold)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '</svg>';
+    }
+    if (kind === "stun") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<polygon points="13,2 6,13 12,13 10,22 18,11 12,11" fill="var(--stun-amber)" stroke="var(--border-dark)" stroke-width="1.8"/>'
+        + '</svg>';
+    }
+    if (kind === "slow") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<polygon points="12,2 15,8 22,9 17,14 18,21 12,18 6,21 7,14 2,9 9,8" fill="var(--slow-ice)" stroke="var(--border-dark)" stroke-width="1.8"/>'
+        + '</svg>';
+    }
+    if (kind === "arrow") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<polygon points="22,12 5,3 9,12 5,21" fill="var(--leader-red)" stroke="var(--parchment-bg)" stroke-width="1.8"/>'
+        + '</svg>';
+    }
+    if (kind === "Teleport" || kind === "14046") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<rect x="5" y="3" width="14" height="18" fill="var(--parchment-bg)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '<polygon points="12,6 17,12 12,18 7,12" fill="var(--btn-cta-blue)"/>'
+        + '</svg>';
+    }
+    if (kind === "Flashbang" || kind === "15183") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<circle cx="12" cy="14" r="7" fill="var(--stun-amber)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '<rect x="9" y="3" width="6" height="4" fill="var(--wood-outer)"/>'
+        + '<polygon points="12,9 14,14 10,14" fill="var(--parchment-bg)"/>'
+        + '</svg>';
+    }
+    if (kind === "Snowball" || kind === "14058") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<circle cx="12" cy="12" r="8" fill="var(--slow-ice)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '<circle cx="9" cy="9" r="2.2" fill="var(--parchment-bg)"/>'
+        + '</svg>';
+    }
+    if (kind === "Potion" || kind === "14975") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<rect x="9" y="3" width="6" height="4" fill="var(--wood-bevel)" stroke="var(--border-dark)" stroke-width="1.5"/>'
+        + '<circle cx="12" cy="15" r="7" fill="var(--hp-fill)" stroke="var(--border-dark)" stroke-width="2"/>'
+        + '<rect x="10.5" y="11" width="3" height="8" fill="var(--parchment-bg)"/>'
+        + '<rect x="8" y="13.5" width="8" height="3" fill="var(--parchment-bg)"/>'
+        + '</svg>';
+    }
+    if (kind === "reforge" || kind === "14118") {
+      return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+        + '<path d="M4 12a8 8 0 0 1 14-5.3" fill="none" stroke="var(--parchment-bg)" stroke-width="3"/>'
+        + '<polygon points="19,3 20,9 14,8" fill="var(--shield-gold)"/>'
+        + '<path d="M20 12a8 8 0 0 1-14 5.3" fill="none" stroke="var(--parchment-bg)" stroke-width="3"/>'
+        + '</svg>';
+    }
+    /* 默认刀剑/属性图标 */
+    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
+      + '<polygon points="19,3 21,5 10,16 8,14" fill="var(--parchment-bg)" stroke="var(--border-dark)" stroke-width="1.8"/>'
+      + '<rect x="5" y="14" width="6" height="3" transform="rotate(45 8 15.5)" fill="var(--wood-bevel)" stroke="var(--border-dark)" stroke-width="1.5"/>'
+      + '<rect x="3" y="18" width="4" height="3" fill="var(--shield-gold)" stroke="var(--border-dark)" stroke-width="1.5"/>'
+      + '</svg>';
+  }
+
+  function wrapPanel(innerHtml, extraClass, isDarkHud) {
+    var mode = appState.exp.exp5;
+    var hudCls = isDarkHud ? " hud-dark-surface" : "";
+    var cls = (extraClass || "") + hudCls;
+    if (mode === "5A") {
+      /* 5A：纯 11017 三层矩形叠色 + 下层偏置半透深色矩形模拟投影（⚠️ approximation） */
+      return '<div class="eui-approx-shadow-wrap">'
+        + '<div class="eui-approx-shadow-back" style="border-radius:0px;"></div>'
+        + '<div class="eui-approx-shadow-front eui-wood-panel ' + cls + '" style="border-radius:0px;">'
+        + '<div class="eui-wood-mid" style="border-radius:0px;">'
+        + '<div class="eui-wood-inner" style="border-radius:0px;">' + innerHtml + '</div>'
+        + '</div></div></div>';
+    }
+    if (mode === "5C") {
+      /* 5C：31003 蛋仔浅白圆角底座 + 暖木嵌格 */
+      return '<div class="eui-wood-panel ' + cls + '" style="border-radius:14px;background:var(--border-dark);padding:3px;">'
+        + '<div class="eui-wood-mid" style="border-radius:12px;background:var(--parchment-bg);padding:3px;">'
+        + '<div class="eui-wood-inner" style="border-radius:10px;">' + innerHtml + '</div>'
+        + '</div></div>';
+    }
+    /* 5B（推荐默认）：11017 羊皮纸 + 11089/11094 实木格 + 10066/10067 按钮 */
+    return '<div class="eui-wood-panel ' + cls + '">'
+      + '<div class="eui-wood-mid">'
+      + '<div class="eui-wood-inner">' + innerHtml + '</div>'
+      + '</div></div>';
+  }
+
+  function renderArenaHero() {
+    var hud = appState.sim.hud;
+    var total = hud.bladeCount || 5;
+    var mask = hud.mask || 0;
+    var isDead = hud.state === "Dead";
+    var bladesSvg = "";
+    var cx = 120, cy = 120, rInner = 40, rOuter = 94;
+
+    for (var i = 0; i < total; i++) {
+      var alive = ((mask >> i) & 1) === 1;
+      var deg = (360 / total) * i - 90;
+      var rad = deg * Math.PI / 180;
+      var x1 = (cx + Math.cos(rad) * rInner).toFixed(1);
+      var y1 = (cy + Math.sin(rad) * rInner).toFixed(1);
+      var x2 = (cx + Math.cos(rad) * rOuter).toFixed(1);
+      var y2 = (cy + Math.sin(rad) * rOuter).toFixed(1);
+      if (alive && !isDead) {
+        bladesSvg += '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2
+          + '" stroke="var(--shield-gold)" stroke-width="8" stroke-linecap="square"/>'
+          + '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2
+          + '" stroke="var(--border-dark)" stroke-width="2"/>';
+      } else {
+        bladesSvg += '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2
+          + '" stroke="var(--slot-recess)" stroke-width="4" stroke-dasharray="5,5" opacity="0.55"/>';
+      }
+    }
+
+    var auraSvg = "";
+    if (hud.shieldRemain > 0 && !isDead) {
+      auraSvg += '<circle cx="120" cy="120" r="106" fill="none" stroke="var(--shield-gold)" stroke-width="5" opacity="0.85"/>';
+    }
+    if (hud.stunRemain > 0 && !isDead) {
+      auraSvg += '<circle cx="120" cy="120" r="34" fill="none" stroke="var(--stun-amber)" stroke-width="5" stroke-dasharray="8,6"/>';
+    }
+    if (hud.slowRemain > 0 && !isDead) {
+      auraSvg += '<circle cx="120" cy="120" r="46" fill="none" stroke="var(--slow-ice)" stroke-width="4" stroke-dasharray="6,6"/>';
+    }
+
+    var bodyFill = isDead ? "var(--btn-disabled-bg)" : "var(--parchment-bg)";
+    document.getElementById("heroDummy").innerHTML =
+      '<svg width="240" height="240" viewBox="0 0 240 240">'
+      + auraSvg
+      + bladesSvg
+      + '<circle cx="120" cy="120" r="24" fill="' + bodyFill + '" stroke="var(--border-dark)" stroke-width="4"/>'
+      + '<text x="120" y="125" text-anchor="middle" font-size="13" font-weight="800" fill="var(--txt-ink)">'
+      + (isDead ? "已阵亡" : "你") + '</text>'
+      + '</svg>';
+  }
+
+  /* ============================================================================
+     3. LeaderArrow CoreGui 避让裁剪算法（对应 ui_layout.lua 设计）
+     ============================================================================ */
+  function clampLeaderArrow(arrow) {
+    var w = appState.ratio === "19.5:9" ? 2340 : 1920;
+    var h = 1080;
+    var safeX = appState.ratio === "19.5:9" ? w * 0.04 : w * 0.025;
+    var minX = safeX + 36;
+    var maxX = w - safeX - 36 - 170; /* 扣除箭徽标自身宽度 */
+    var minY = 148;                  /* 避开顶部 12% 系统栏 (130px) */
+    var maxY = h - 76;
+
+    var joyW = (appState.ratio === "19.5:9" ? 0.20 : 0.22) * w;
+    var joyTop = h * 0.62 - 64;      /* 避开底部 38% 摇杆/跳跃热区 */
+    var jumpLeft = w - joyW - 180;
+
+    var cx = w * 0.5 - 85;
+    var cy = h * 0.5 - 24;
+    var vx = arrow.vecX || 0.8;
+    var vy = arrow.vecY || -0.5;
+
+    var bestT = Infinity;
+    if (vx > 1e-5) bestT = Math.min(bestT, (maxX - cx) / vx);
+    if (vx < -1e-5) bestT = Math.min(bestT, (minX - cx) / vx);
+    if (vy > 1e-5) bestT = Math.min(bestT, (maxY - cy) / vy);
+    if (vy < -1e-5) bestT = Math.min(bestT, (minY - cy) / vy);
+
+    var px = cx + vx * bestT;
+    var py = cy + vy * bestT;
+
+    /* 若射线进入左下摇杆区或右下跳跃键区，求与热区外沿的真实交点 */
+    if (px < joyW + 24 && py > joyTop) {
+      var tx = vx < -1e-5 ? (joyW + 24 - cx) / vx : Infinity;
+      var ty = vy > 1e-5 ? (joyTop - cy) / vy : Infinity;
+      var hitX = (tx > 0 && isFinite(tx) && (cy + vy * tx) >= joyTop) ? tx : Infinity;
+      var hitY = (ty > 0 && isFinite(ty) && (cx + vx * ty) <= joyW + 24) ? ty : Infinity;
+      var tSafe = Math.min(hitX, hitY);
+      if (isFinite(tSafe)) {
+        px = cx + vx * tSafe;
+        py = cy + vy * tSafe;
+      } else {
+        py = joyTop;
+      }
+    } else if (px > jumpLeft && py > joyTop) {
+      var tx2 = vx > 1e-5 ? (jumpLeft - cx) / vx : Infinity;
+      var ty2 = vy > 1e-5 ? (joyTop - cy) / vy : Infinity;
+      var hitX2 = (tx2 > 0 && isFinite(tx2) && (cy + vy * tx2) >= joyTop) ? tx2 : Infinity;
+      var hitY2 = (ty2 > 0 && isFinite(ty2) && (cx + vx * ty2) >= jumpLeft) ? ty2 : Infinity;
+      var tSafe2 = Math.min(hitX2, hitY2);
+      if (isFinite(tSafe2)) {
+        px = cx + vx * tSafe2;
+        py = cy + vy * tSafe2;
+      } else {
+        py = joyTop;
+      }
+    }
+
+    return {
+      left: Math.round(Math.max(minX, Math.min(maxX, px))),
+      top: Math.round(Math.max(minY, Math.min(maxY, py)))
+    };
+  }
+
+  /* ============================================================================
+     4. 战斗态 HUD 渲染（0.2s 扫视层）
+     ============================================================================ */
+  function renderHudLayer() {
+    var hud = appState.sim.hud;
+    var html = "";
+
+    /* --- [1] 顶部中央：血条 + 无敌罩 + 眩晕/减速独立倒计时 --- */
+    var hpPct = hud.maxHealth > 0 ? Math.max(0, Math.min(100, (hud.health / hud.maxHealth) * 100)) : 0;
+    var shieldHtml = hud.shieldRemain > 0
+      ? '<div class="hp-bar-shield-overlay" style="width:' + Math.min(100, (hud.shieldRemain / 15) * 100).toFixed(1) + '%;"></div>'
+      : "";
+
+    var statusChips = "";
+    statusChips += '<span class="status-chip">Lv.' + hud.bladeLevel + ' (' + hud.bladeMaxDur + '攻/耐)</span>';
+    statusChips += '<span class="status-chip">击杀 ' + hud.killCount + '</span>';
+    if (hud.shieldRemain > 0) {
+      statusChips += '<span class="status-chip shield">' + svgIcon("shield", 16) + ' 无敌 ' + hud.shieldRemain.toFixed(1) + 's</span>';
+    }
+    if (hud.stunRemain > 0) {
+      statusChips += '<span class="status-chip stun">' + svgIcon("stun", 16) + ' 眩晕禁动 ' + hud.stunRemain.toFixed(1) + 's</span>';
+    }
+    if (hud.slowRemain > 0) {
+      statusChips += '<span class="status-chip slow">' + svgIcon("slow", 16) + ' 减速-50% (' + hud.walkSpeed.toFixed(1) + 'm/s) ' + hud.slowRemain.toFixed(1) + 's</span>';
+    }
+    if (hud.isLeader) {
+      statusChips += '<span class="status-chip leader">' + svgIcon("crown", 16) + ' 当前榜首</span>';
+    }
+
+    var topBarBody = '<div class="hud-top-bar-inner">'
+      + '<div class="hp-row">'
+      + '<div class="hp-bar-track">'
+      + '<div class="hp-bar-fill" style="width:' + hpPct.toFixed(1) + '%;"></div>'
+      + shieldHtml
+      + '<div class="hp-bar-text">HP ' + Math.round(hud.health) + ' / ' + hud.maxHealth + '</div>'
+      + '</div></div>'
+      + '<div class="hud-status-strip">' + statusChips + '</div>'
+      + '</div>';
+    html += '<div class="hud-top-center">' + wrapPanel(topBarBody, "", true) + '</div>';
+
+    /* --- [2] 刀阵存活缺口 & 0刀重铸组件（Exp 2A vs 2B） --- */
+    var bladeBody = "";
+    if (appState.exp.exp2 === "2A") {
+      var reforgeBar = hud.reforgeRemain > 0
+        ? '<div class="reforge-linear-bar"><div class="reforge-linear-fill" style="width:'
+          + Math.max(0, Math.min(100, ((3 - hud.reforgeRemain) / 3) * 100)).toFixed(1) + '%;"></div></div>'
+          + '<span style="color:var(--reforge-crimson);">重铸 ' + hud.reforgeRemain.toFixed(1) + 's</span>'
+        : '<span>攻/耐 ' + hud.bladeMaxDur + ' · ' + hud.bladeSpeedDeg + '°/s</span>';
+      bladeBody = '<div class="blade-2a-pill"><span>刀 ' + hud.aliveBladeCount + '/' + hud.bladeCount + '</span>' + reforgeBar + '</div>';
+    } else {
+      var slotsHtml = "";
+      for (var i = 0; i < hud.bladeCount; i++) {
+        var isAlive = ((hud.mask >> i) & 1) === 1;
+        slotsHtml += '<div class="blade-slot-lamp ' + (isAlive ? "alive" : "broken") + '">'
+          + (isAlive ? (i + 1) : "✕") + '</div>';
+      }
+      var reforgeBadge = hud.reforgeRemain > 0
+        ? '<div class="reforge-ring-box" title="30013 扇形重铸环">' + svgIcon("reforge", 18) + ' 重铸 ' + hud.reforgeRemain.toFixed(1) + 's/3.0s</div>'
+        : '<span style="font-size:var(--fs-micro);font-weight:800;">存活 ' + hud.aliveBladeCount + '/' + hud.bladeCount + '</span>';
+      bladeBody = '<div class="blade-2b-wrap"><div class="blade-slots-row">' + slotsHtml + '</div>' + reforgeBadge + '</div>';
+    }
+    html += '<div class="hud-blade-cluster">' + wrapPanel(bladeBody, "", true) + '</div>';
+
+    /* --- [3] 左侧安全带：6 项成长属性（Exp 1A vs 1B） --- */
+    var statValues = {
+      lv:   "Lv." + hud.bladeLevel,
+      cnt:  hud.bladeCount + "/8",
+      spd:  hud.bladeSpeedDeg + "°",
+      len:  hud.bladeLength.toFixed(1) + "m",
+      move: hud.walkSpeed.toFixed(1) + "m/s",
+      hp:   String(hud.maxHealth)
+    };
+    var leftBody = "";
+    if (appState.exp.exp1 === "1A") {
+      leftBody = '<div class="stats-1a-rail">';
+      STAT_META.forEach(function (m) {
+        var capped = !!(hud.caps && hud.caps[m.capKey]);
+        leftBody += '<div class="stat-micro-row">'
+          + '<span>' + m.short + '</span>'
+          + '<span>' + statValues[m.key] + (capped ? ' <span class="cap-dot">MAX</span>' : '') + '</span>'
+          + '</div>';
+      });
+      leftBody += '</div>';
+    } else {
+      var allCapped = STAT_META.every(function (m) { return !!(hud.caps && hud.caps[m.capKey]); });
+      leftBody = '<div class="stats-1b-card">'
+        + '<div class="stats-1b-summary" data-action="toggle-stats">'
+        + '<span>⚔️ Lv.' + hud.bladeLevel + ' · ' + hud.aliveBladeCount + '/' + hud.bladeCount + '刀 · ' + hud.killCount + '杀</span>'
+        + '<span>' + (allCapped ? '<span class="cap-dot">全满</span> ' : '') + (appState.statsExpanded ? '▲ 收起' : '▼ 详情') + '</span>'
+        + '</div>';
+      if (appState.statsExpanded) {
+        leftBody += '<div class="stats-1b-body">';
+        STAT_META.forEach(function (m) {
+          var capped = !!(hud.caps && hud.caps[m.capKey]);
+          var perm = (hud.permStats && hud.permStats[m.key]) || 0;
+          var run = (hud.runStats && hud.runStats[m.key]) || 0;
+          leftBody += '<div class="stats-1b-row">'
+            + '<span>' + m.label + ' (永+' + perm + '/局+' + run + ')</span>'
+            + '<span><strong>' + statValues[m.key] + '</strong> '
+            + (capped ? '<span class="cap-dot">MAX</span>' : '<span style="opacity:0.7;">/' + m.maxText + '</span>')
+            + '</span></div>';
+        });
+        if (allCapped) {
+          leftBody += '<div style="font-size:12px;color:var(--cap-badge);font-weight:800;padding:2px 4px;">溢出补偿：全刀修复 + 20% 生命</div>';
+        }
+        leftBody += '</div>';
+      }
+      leftBody += '</div>';
+    }
+    html += '<div class="hud-left-stats">' + wrapPanel(leftBody, "", true) + '</div>';
+
+    /* --- [4] 右上角：迷你前3名榜 vs 单按钮（必选 3） --- */
+    var rightHtml = "";
+    if (appState.decisions.d3 === "A") {
+      var top3 = SHARED_BOARDS.killRoom.slice(0, 3);
+      var selfRow = SHARED_BOARDS.killRoom.find(function (r) { return String(r.userId) === LOCAL_USER_ID; });
+      var lines = top3.map(function (r) {
+        return '<div class="mini-board-line">'
+          + '<span>#' + r.rank + ' ' + (r.isLeader ? '👑 ' : '') + r.name + '</span>'
+          + '<span>' + r.score + '杀</span></div>';
+      }).join("");
+      if (selfRow && selfRow.rank > 3) {
+        lines += '<div class="mini-board-line self"><span>#' + selfRow.rank + ' ' + selfRow.name + '</span><span>' + selfRow.score + '杀</span></div>';
+      }
+      rightHtml = '<div class="mini-board-card" data-action="open-boards">'
+        + '<div class="mini-board-header"><span>' + svgIcon("trophy", 16) + ' 人屠榜 Top3</span><span style="font-size:12px;">四榜 ▶</span></div>'
+        + lines + '</div>';
+    } else {
+      var leaderRow = SHARED_BOARDS.killRoom[0];
+      rightHtml = '<div class="single-trophy-pill" data-action="open-boards">'
+        + svgIcon("trophy", 20) + '<span>榜首：' + leaderRow.name + ' (' + leaderRow.score + '杀)</span>'
+        + '</div>';
+    }
+    html += '<div class="hud-top-right-boards">' + wrapPanel(rightHtml, "", true) + '</div>';
+
+    /* --- [5] 右下防误触主动持有道具按钮（Exp 4A vs 4B） --- */
+    if (hud.heldItem) {
+      var itemMeta = HELD_ITEM_META[hud.heldItem] || { zh: hud.heldItem, assetId: "14046" };
+      var disabledCls = hud.canUseHeldItem ? "" : " disabled";
+      var posCls = appState.exp.exp4 === "4A" ? "pos-4a" : "pos-4b";
+      var slotRadiusStyle = appState.exp.exp5 === "5A" ? ' style="border-radius:0px;"' : "";
+      var lockBadge = !hud.canUseHeldItem
+        ? '<span class="held-lock-badge">' + (hud.stunRemain > 0 ? "眩晕禁用" : "不可用") + '</span>'
+        : "";
+      html += '<div class="hud-held-item-anchor ' + posCls + '">'
+        + '<button type="button" class="held-item-slot' + disabledCls + '" data-action="use-held-item"' + slotRadiusStyle + '>'
+        + '<span class="held-key-badge">[E]</span>'
+        + svgIcon(hud.heldItem, 44)
+        + '<span style="font-size:var(--fs-badge);font-weight:800;">' + itemMeta.zh + '</span>'
+        + '<span style="font-size:11px;opacity:0.75;">#' + itemMeta.assetId + '</span>'
+        + lockBadge
+        + '</button></div>';
+    }
+
+    /* --- [6] 榜首追踪方向箭（Blade100_LeaderArrow） --- */
+    if (appState.sim.leaderArrow && appState.sim.leaderArrow.visible) {
+      var arr = appState.sim.leaderArrow;
+      var pos = clampLeaderArrow(arr);
+      var rot = Math.round(Math.atan2(arr.vecY, arr.vecX) * 180 / Math.PI);
+      html += '<div class="leader-arrow-widget" style="left:' + pos.left + 'px;top:' + pos.top + 'px;">'
+        + '<span style="display:inline-flex;transform:rotate(' + rot + 'deg);">' + svgIcon("arrow", 24) + '</span>'
+        + '<span>榜首 ' + arr.distance + 'm</span>'
+        + '</div>';
+    }
+
+    /* --- [7] FX 轻播报条（仅补充 5 选 A 且有高优/状态提示时展示） --- */
+    if (appState.decisions.d5 === "A" && appState.sim.fxBanner && hud.state === "Alive") {
+      var fx = appState.sim.fxBanner;
+      var fxInner = '<div class="fx-banner-inner">'
+        + '<span class="cap-dot">' + fx.badge + '</span>'
+        + '<span>' + fx.text + '</span>'
+        + '</div>';
+      html += '<div class="fx-banner-wrap">' + wrapPanel(fxInner, "", true) + '</div>';
+    }
+
+    document.getElementById("hudLayer").innerHTML = html;
+  }
+
+  /* ============================================================================
+     5. 死亡复活与商城弹窗 + 四大排行榜弹窗渲染
+     ============================================================================ */
+  function buildRespawnChoicesHtml(rs, hud) {
+    var d2 = appState.decisions.d2;
+    var run = hud.runStats || { lv: 0, cnt: 0, spd: 0, len: 0, move: 0, hp: 0 };
+    var heldMeta = HELD_ITEM_META[hud.heldItem];
+    var lossSummary = "自动复活将清零局内加成（等级+" + run.lv + " / 刀数+" + run.cnt + " / 转速+" + run.spd
+      + " / 刀长+" + run.len + " / 移速+" + run.move + " / 生命+" + run.hp + "）"
+      + (heldMeta ? ("及持有道具【" + heldMeta.zh + "】") : "");
+
+    var keepCard = '<div class="respawn-option-card' + (d2 !== "C" ? " highlight-keep" : "") + '">'
+      + '<div class="respawn-option-head">'
+      + '<span>' + svgIcon("gold", 20) + ' 金豆保级复活</span>'
+      + '<span class="cap-dot">100% 保留局内成长</span>'
+      + '</div>'
+      + '<div class="respawn-option-desc">'
+      + (d2 === "A"
+          ? ('<strong style="color:var(--reforge-crimson);">对比提示：' + lossSummary + '</strong><br>立即满血满刀复活并保留全部成长与道具，附带 3s 死亡快照防丢补恢复。')
+          : '保留当前全部局内属性与持有道具，满血满刀重返战场（含 3s 快照补恢复保障）。')
+      + '</div>'
+      + '<button type="button" class="eui-btn-gold respawn-cta-btn" data-action="pay-respawn" data-mode="KeepRespawn">'
+      + svgIcon("gold", 18) + ' 金豆保级复活'
+      + '</button></div>';
+
+    var coinCard = '<div class="respawn-option-card">'
+      + '<div class="respawn-option-head">'
+      + '<span>' + svgIcon("gallery", 20) + ' 乐园币立即复活</span>'
+      + '<span style="font-size:12px;color:var(--txt-muted);">跳过等待</span>'
+      + '</div>'
+      + '<div class="respawn-option-desc">立即复活并获得 5s 无敌保护罩；局内升级清零（保留永久商城属性）。</div>'
+      + '<button type="button" class="eui-btn-blue respawn-cta-btn" data-action="pay-respawn" data-mode="CoinRespawn">'
+      + svgIcon("gallery", 18) + ' 乐园币立即复活'
+      + '</button></div>';
+
+    var autoCard = '<div class="respawn-option-card">'
+      + '<div class="respawn-option-head">'
+      + '<span>⏳ 自动等待复活</span>'
+      + '<span style="font-size:14px;font-weight:800;">' + rs.displaySeconds + 's</span>'
+      + '</div>'
+      + '<div class="respawn-option-desc">'
+      + '本局第 ' + rs.respawnCount + ' 次复活（基础 8s + 2s×次数 - 减复活 ' + rs.permRespawnCharmCount + '×5s，下限 1s）。到期免费复活（局内升级清零）。'
+      + '</div></div>';
+
+    if (d2 === "A") {
+      return '<div class="respawn-col-title"><span>⚡ 复活方式抉择</span><span class="cap-dot">强引导模式</span></div>'
+        + keepCard + coinCard + autoCard;
+    }
+    if (d2 === "B") {
+      return '<div class="respawn-col-title"><span>⚖️ 复活方式抉择</span><span style="font-size:12px;color:var(--txt-muted);">平级并列</span></div>'
+        + autoCard + coinCard + keepCard;
+    }
+    /* d2 === "C" 极简防误触 */
+    return '<div class="respawn-col-title"><span>🛡️ 极简防误触排布</span><span style="font-size:12px;color:var(--txt-muted);">拉开付费间距</span></div>'
+      + autoCard
+      + '<div style="height:18px;"></div>'
+      + coinCard + keepCard;
+  }
+
+  function buildShopGridHtml(rs, hud) {
+    var html = '<div class="respawn-col-title"><span>🛒 永久强化商店（金豆购买 · 永久保留）</span>'
+      + '<span style="font-size:12px;color:var(--txt-muted);">满档自动置灰</span></div>'
+      + '<div class="shop-grid">';
+
+    (rs.shopItems || []).forEach(function (item) {
+      var meta = SHOP_META_BY_ID[item.goodsId];
+      if (!meta) return;
+      var runVal = meta.permKey === "charm" ? 0 : ((hud.runStats && hud.runStats[meta.permKey]) || 0);
+      var subLine = meta.permKey === "charm"
+        ? ('已购 ' + item.current + '/' + item.max + '（共 -' + (item.current * 5) + 's）')
+        : ('永久 ' + item.current + '/' + item.max + ' · 本局已叠 +' + runVal);
+
+      var btnHtml = item.disabled
+        ? '<button type="button" class="eui-btn-disabled shop-buy-btn" data-action="buy-shop" data-goods="' + item.goodsId + '">'
+          + svgIcon("lock", 14) + ' 已满档</button>'
+        : '<button type="button" class="eui-btn-gold shop-buy-btn" data-action="buy-shop" data-goods="' + item.goodsId + '">'
+          + svgIcon("gold", 14) + ' 购买</button>';
+
+      html += '<div class="shop-card' + (item.capped ? " is-capped" : "") + '">'
+        + '<div class="shop-icon-frame">' + svgIcon("blade", 30) + '</div>'
+        + '<div class="shop-info">'
+        + '<div class="shop-name">' + meta.title + '</div>'
+        + '<div class="shop-meta">' + subLine + '</div>'
+        + '</div>'
+        + btnHtml
+        + '</div>';
+    });
+
+    html += '</div>';
+    return html;
+  }
+
+  function renderRespawnModal() {
+    var rs = appState.sim.respawn;
+    var hud = appState.sim.hud;
+    var pct = rs.respawnTotal > 0 ? Math.max(0, Math.min(100, (rs.respawnRemain / rs.respawnTotal) * 100)) : 0;
+
+    var pauseHtml = "";
+    if (rs.isPaused) {
+      pauseHtml = '<div class="pause-banner is-paused">'
+        + '<div style="display:flex;align-items:center;gap:10px;">'
+        + svgIcon("lock", 22)
+        + '<span><strong>支付暂停锁 ' + rs.pauseRemain.toFixed(1) + 's</strong> · 自动复活已冻结（剩余 ' + rs.displaySeconds + 's）</span>'
+        + '</div>'
+        + '<div style="display:flex;align-items:center;gap:12px;">'
+        + '<div class="countdown-progress-track"><div class="countdown-progress-fill" style="width:' + pct.toFixed(1) + '%;"></div></div>'
+        + '<button type="button" id="CancelPaidRespawnButton" class="eui-btn-blue" style="padding:7px 14px;font-size:var(--fs-badge);" data-action="cancel-pause">'
+        + '取消支付并恢复倒计时</button>'
+        + '</div></div>';
+    } else {
+      pauseHtml = '<div class="pause-banner">'
+        + '<div style="display:flex;align-items:center;gap:10px;">'
+        + '<span>⏳ 自动复活倒计时进行中：<strong>' + rs.displaySeconds + 's</strong> / ' + rs.respawnTotal + 's</span>'
+        + '</div>'
+        + '<div style="display:flex;align-items:center;gap:12px;">'
+        + '<div class="countdown-progress-track"><div class="countdown-progress-fill" style="width:' + pct.toFixed(1) + '%;"></div></div>'
+        + '<span style="font-size:13px;color:var(--txt-muted);">点击付费复活将触发 15s 暂停锁</span>'
+        + '</div></div>';
+    }
+
+    var bodyHtml = "";
+    if (appState.exp.exp3 === "3B") {
+      var tabChoiceCls = appState.respawnTab === "choice" ? " active" : "";
+      var tabShopCls = appState.respawnTab === "shop" ? " active" : "";
+      bodyHtml = '<div class="respawn-tabs-bar">'
+        + '<button type="button" class="bookmark-tab' + tabChoiceCls + '" data-action="respawn-tab" data-tab="choice">'
+        + '<span class="tab-top-accent"></span>⚡ 复活抉择 & 战果</button>'
+        + '<button type="button" class="bookmark-tab' + tabShopCls + '" data-action="respawn-tab" data-tab="shop">'
+        + '<span class="tab-top-accent"></span>🛒 永久强化商店 (7项)</button>'
+        + '<span class="approx-tag" style="margin-left:auto;align-self:center;">⚠️ approximation：色差+顶条模拟书签</span>'
+        + '</div>'
+        + '<div style="padding:16px 18px;">'
+        + (appState.respawnTab === "choice" ? buildRespawnChoicesHtml(rs, hud) : buildShopGridHtml(rs, hud))
+        + '</div>';
+    } else {
+      bodyHtml = '<div class="respawn-split-grid">'
+        + '<div>' + buildRespawnChoicesHtml(rs, hud) + '</div>'
+        + '<div>' + buildShopGridHtml(rs, hud) + '</div>'
+        + '</div>';
+    }
+
+    var modalInner = '<div class="modal-header-bar">'
+      + '<div class="modal-title-txt">💀 本局已阵亡 · 第 ' + rs.respawnCount + ' 次复活决策</div>'
+      + '<div style="font-size:var(--fs-badge);font-weight:700;">本局击杀 ' + hud.killCount + ' · 减复活道具 ' + rs.permRespawnCharmCount + '/12 (-' + (rs.permRespawnCharmCount * 5) + 's)</div>'
+      + '</div>'
+      + pauseHtml
+      + bodyHtml;
+
+    return '<div class="modal-mask-14588">'
+      + '<div class="respawn-modal">' + wrapPanel(modalInner, "", false) + '</div>'
+      + '</div>';
+  }
+
+  function renderBoardsModal() {
+    var tab = appState.boardTab;
+    var scope = appState.boardScope;
+
+    /* 建立房间内 userId -> name 映射表，供全服榜缺 name 字段时兜底 */
+    var roomNameById = {};
+    SHARED_BOARDS.killRoom.forEach(function (r) { roomNameById[String(r.userId)] = r.name; });
+    SHARED_BOARDS.respawnRoom.forEach(function (r) { roomNameById[String(r.userId)] = r.name; });
+
+    var tabs = [
+      { key: "kill",         label: "👑 人屠榜" },
+      { key: "respawn",      label: "♻️ 复活榜" },
+      { key: "contribution", label: "🤝 贡献榜" },
+      { key: "coin",         label: "🪙 投币榜" }
+    ];
+
+    var tabsHtml = '<div class="respawn-tabs-bar">'
+      + tabs.map(function (t) {
+        return '<button type="button" class="bookmark-tab' + (tab === t.key ? " active" : "") + '" data-action="board-tab" data-tab="' + t.key + '">'
+          + '<span class="tab-top-accent"></span>' + t.label + '</button>';
+      }).join("")
+      + '<span class="approx-tag" style="margin-left:auto;align-self:center;">4 Tab 书签 · ⚠️ approx</span>'
+      + '</div>';
+
+    var contentHtml = "";
+    if (tab === "kill" || tab === "respawn") {
+      var rows = [];
+      if (tab === "kill") {
+        rows = scope === "room" ? SHARED_BOARDS.killRoom : SHARED_BOARDS.killGlobal;
+      } else {
+        rows = scope === "room" ? SHARED_BOARDS.respawnRoom : SHARED_BOARDS.respawnGlobal;
+      }
+      var scoreUnit = tab === "kill" ? "击杀" : "复活次";
+
+      contentHtml += '<div class="board-sub-bar">'
+        + '<div style="display:flex;gap:8px;">'
+        + '<button type="button" class="' + (scope === "room" ? "eui-btn-gold" : "eui-btn-blue") + '" style="padding:6px 14px;font-size:var(--fs-badge);" data-action="board-scope" data-scope="room">本局实时 Top10</button>'
+        + '<button type="button" class="' + (scope === "global" ? "eui-btn-gold" : "eui-btn-blue") + '" style="padding:6px 14px;font-size:var(--fs-badge);" data-action="board-scope" data-scope="global">全服历史 Top10</button>'
+        + '</div>'
+        + '<span style="font-size:var(--fs-micro);color:var(--txt-muted);">'
+        + (scope === "global" ? "全服 OrderedDataStore 缺失 name 时自动兜底房间名或 UID" : "房间每 3.0s 广播 · 自身行高亮")
+        + '</span></div>';
+
+      contentHtml += '<div class="board-table">';
+      rows.forEach(function (r) {
+        var uidStr = String(r.userId);
+        var isSelf = uidStr === LOCAL_USER_ID;
+        var displayName = r.name || roomNameById[uidStr] || ("玩家 UID:" + uidStr);
+        var nameSourceTag = (!r.name && roomNameById[uidStr]) ? " [房间匹配]" : (!r.name ? " [UID兜底]" : "");
+        var rankBadge = r.rank === 1 ? (svgIcon("crown", 18) + " #1") : ("#" + r.rank);
+        contentHtml += '<div class="board-row' + (isSelf ? " self" : "") + (r.rank === 1 ? " rank-1" : "") + '">'
+          + '<span class="rank-pill">' + rankBadge + '</span>'
+          + '<span>' + displayName + (isSelf ? ' <span class="cap-dot">你</span>' : '') + '<small style="opacity:0.65;font-weight:600;">' + nameSourceTag + '</small></span>'
+          + '<span style="text-align:right;">' + r.score + ' ' + scoreUnit + '</span>'
+          + '<span style="text-align:right;font-size:12px;color:var(--txt-muted);">' + (r.rank === 1 && tab === "kill" && scope === "room" ? "榜首悬赏中" : ("ID:" + uidStr)) + '</span>'
+          + '</div>';
+      });
+      contentHtml += '</div>';
+    } else {
+      var metaName = tab === "contribution" ? "贡献榜 (Contribution)" : "投币榜 (Coin)";
+      contentHtml += '<div class="platform-board-box">'
+        + svgIcon(tab === "coin" ? "gold" : "trophy", 48)
+        + '<div style="font-size:var(--fs-subtitle);font-weight:800;color:var(--txt-ink);">' + metaName + ' · 蛋仔平台原生榜单接口</div>'
+        + '<div style="max-width:640px;font-size:var(--fs-body);color:var(--txt-muted);line-height:1.55;">'
+        + '根据 <code>LeaderboardStore</code> 契约（<code>mode = "platform_default"</code>），'
+        + metaName + '由蛋仔派对平台侧直接托管统计与展示；点击下方按钮将调用客户端 '
+        + '<code>HudController:open_leaderboard_tab("' + tab + '")</code> 唤起平台原生面板。'
+        + '</div>'
+        + '<button type="button" class="eui-btn-gold" style="padding:12px 24px;font-size:var(--fs-body);" data-action="open-platform-board" data-board="' + tab + '">'
+        + '唤起平台原生 ' + (tab === "contribution" ? "贡献榜" : "投币榜")
+        + '</button></div>';
+    }
+
+    var closeBtnHtml = appState.stateId !== "S4_BOARDS"
+      ? '<button type="button" class="eui-btn-blue" style="padding:6px 14px;font-size:var(--fs-badge);" data-action="close-boards">关闭 ✕</button>'
+      : '<span style="font-size:var(--fs-micro);opacity:0.85;">S4 四榜演示态（也可点击右上角切回战斗态）</span>';
+
+    var modalInner = '<div class="modal-header-bar">'
+      + '<div class="modal-title-txt">' + svgIcon("trophy", 26) + ' 《百人转刀大比拼》四大排行榜</div>'
+      + closeBtnHtml
+      + '</div>'
+      + tabsHtml
+      + contentHtml;
+
+    return '<div class="modal-mask-14588">'
+      + '<div class="boards-modal">' + wrapPanel(modalInner, "", false) + '</div>'
+      + '</div>';
+  }
+
+  function renderModalLayer() {
+    var modalEl = document.getElementById("modalLayer");
+    if (appState.stateId === "S3_RESPAWN" && appState.sim.respawn && appState.sim.respawn.visible) {
+      modalEl.innerHTML = renderRespawnModal();
+      return;
+    }
+    if (appState.stateId === "S4_BOARDS" || appState.boardModalOpen) {
+      modalEl.innerHTML = renderBoardsModal();
+      return;
+    }
+    modalEl.innerHTML = "";
+  }
+
+  /* ============================================================================
+     6. 舞台自适应缩放 & 控制台/实验区/待拍板清单同步
+     ============================================================================ */
+  function fitCanvasScale() {
+    var outer = document.getElementById("stageViewportOuter");
+    var canvas = document.getElementById("gameCanvas");
+    if (!outer || !canvas) return;
+    var baseW = appState.ratio === "19.5:9" ? 2340 : 1920;
+    var baseH = 1080;
+    var availW = outer.clientWidth || 1200;
+    var scale = Math.min(1, availW / baseW);
+    canvas.style.transform = "scale(" + scale.toFixed(4) + ")";
+    outer.style.height = Math.round(baseH * scale) + "px";
+  }
+
+  function setStageToast(msg) {
+    var el = document.getElementById("stageToastLog");
+    if (el) el.textContent = msg;
+  }
+
+  function renderMetaTags() {
+    var tags = [
+      "当前态: " + appState.stateId,
+      "画幅: " + appState.ratio + (appState.ratio === "19.5:9" ? " (2340×1080)" : " (1920×1080)"),
+      "调性: " + appState.theme,
+      "组合: " + [appState.exp.exp1, appState.exp.exp2, appState.exp.exp3, appState.exp.exp4, appState.exp.exp5].join(" + ")
+    ];
+    document.getElementById("stageMetaTags").innerHTML = tags.map(function (t) {
+      return '<span class="meta-tag">' + t + '</span>';
+    }).join("");
+  }
+
+  function syncUIControls() {
+    document.documentElement.setAttribute("data-theme", appState.theme);
+    var canvas = document.getElementById("gameCanvas");
+    if (appState.ratio === "19.5:9") canvas.classList.add("ratio-195");
+    else canvas.classList.remove("ratio-195");
+
+    var cgEl = document.getElementById("coreguiOverlay");
+    var cgBtn = document.getElementById("btnToggleCoreGui");
+    if (appState.showCoreGui) {
+      cgEl.classList.add("visible");
+      cgBtn.classList.add("active");
+      cgBtn.textContent = "CoreGui 热区包络线: 开";
+    } else {
+      cgEl.classList.remove("visible");
+      cgBtn.classList.remove("active");
+      cgBtn.textContent = "CoreGui 热区包络线: 关";
+    }
+
+    document.querySelectorAll("[data-state]").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-state") === appState.stateId);
+    });
+    document.querySelectorAll("[data-ratio]").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-ratio") === appState.ratio);
+    });
+    document.querySelectorAll("[data-theme-pick]").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-theme-pick") === appState.theme);
+    });
+
+    /* 同步 5 组并排实验卡片高亮 */
+    document.querySelectorAll(".variant-card").forEach(function (card) {
+      card.classList.remove("is-applied");
+    });
+    Object.keys(appState.exp).forEach(function (expKey) {
+      var val = appState.exp[expKey];
+      var card = document.getElementById("card-" + expKey + "-" + val);
+      if (card) card.classList.add("is-applied");
+    });
+    document.querySelectorAll("[data-exp][data-val]").forEach(function (btn) {
+      var match = appState.exp[btn.getAttribute("data-exp")] === btn.getAttribute("data-val");
+      btn.classList.toggle("active", match);
+      btn.textContent = match ? "已应用 ✓" : "应用到主舞台";
+    });
+
+    /* 同步 5 项待拍板选项单选框与样式 */
+    document.querySelectorAll(".decision-opt").forEach(function (label) {
+      var d = label.getAttribute("data-d");
+      var v = label.getAttribute("data-v");
+      var isSel = appState.decisions[d] === v;
+      label.classList.toggle("selected", isSel);
+      var input = label.querySelector("input[type='radio']");
+      if (input) input.checked = isSel;
+    });
+
+    updateDecisionSummary();
+  }
+
+  function updateDecisionSummary() {
+    var lines = [
+      "=== 《百人转刀大比拼》Stage 2 拍板汇总 ===",
+      "1. " + DECISION_TEXT.d1.title + " => " + DECISION_TEXT.d1[appState.decisions.d1],
+      "2. " + DECISION_TEXT.d2.title + " => " + DECISION_TEXT.d2[appState.decisions.d2],
+      "3. " + DECISION_TEXT.d3.title + " => " + DECISION_TEXT.d3[appState.decisions.d3],
+      "4. " + DECISION_TEXT.d4.title + " => " + DECISION_TEXT.d4[appState.decisions.d4],
+      "5. " + DECISION_TEXT.d5.title + " => " + DECISION_TEXT.d5[appState.decisions.d5],
+      "--------------------------------------------",
+      "当前舞台实验组合：Exp1=" + appState.exp.exp1
+        + " | Exp2=" + appState.exp.exp2
+        + " | Exp3=" + appState.exp.exp3
+        + " | Exp4=" + appState.exp.exp4
+        + " | Exp5=" + appState.exp.exp5
+        + " | 画幅=" + appState.ratio
+    ];
+    document.getElementById("decisionSummaryBox").textContent = lines.join("\n");
+  }
+
+  function renderAll() {
+    syncUIControls();
+    renderMetaTags();
+    renderArenaHero();
+    renderHudLayer();
+    renderModalLayer();
+    fitCanvasScale();
+  }
+
+  /* ============================================================================
+     7. 交互事件绑定、键盘 [E] 快捷释放与 S3 实时倒计时模拟
+     ============================================================================ */
+  function triggerHeldItem() {
+    var hud = appState.sim.hud;
+    if (!hud || !hud.heldItem) return;
+    if (hud.state === "Dead") {
+      setStageToast("⛔ 拦截：死亡状态无法使用持有道具");
+      return;
+    }
+    if (!hud.canUseHeldItem || hud.stunRemain > 0) {
+      setStageToast("⛔ 拦截：眩晕中无法释放道具（剩余眩晕 " + hud.stunRemain.toFixed(1) + "s）");
+      return;
+    }
+    var now = Date.now();
+    if (now - appState.lastFxTick < 800) {
+      setStageToast("⏱️ FX 0.8s 同类节流中：已抑制重复提示刷屏");
+      return;
+    }
+    appState.lastFxTick = now;
+    var meta = HELD_ITEM_META[hud.heldItem] || { zh: hud.heldItem, desc: "" };
+    setStageToast("✨ 已发送 Intent: UseHeldItem -> 【" + meta.zh + "】" + meta.desc);
+  }
+
+  function handleCanvasAction(target) {
+    var el = target.closest("[data-action]");
+    if (!el) return;
+    var action = el.getAttribute("data-action");
+
+    if (action === "toggle-stats") {
+      appState.statsExpanded = !appState.statsExpanded;
+      renderHudLayer();
+      setStageToast(appState.statsExpanded ? "📖 已展开 6 项成长属性详卡（含永久/局内/硬上限）" : "📕 已收起 6 项属性卡，释放左侧战斗视野");
+      return;
+    }
+
+    if (action === "use-held-item") {
+      triggerHeldItem();
+      return;
+    }
+
+    if (action === "open-boards") {
+      appState.boardModalOpen = true;
+      renderModalLayer();
+      setStageToast("🏆 已打开四大排行榜 4 Tab 弹窗");
+      return;
+    }
+
+    if (action === "close-boards") {
+      appState.boardModalOpen = false;
+      renderModalLayer();
+      setStageToast("已关闭排行榜弹窗，返回战斗态");
+      return;
+    }
+
+    if (action === "respawn-tab") {
+      appState.respawnTab = el.getAttribute("data-tab") || "choice";
+      renderModalLayer();
+      return;
+    }
+
+    if (action === "cancel-pause") {
+      var rs = appState.sim.respawn;
+      if (rs) {
+        rs.isPaused = false;
+        rs.pauseRemain = 0;
+        renderModalLayer();
+        setStageToast("🔓 已点击 CancelPaidRespawnButton：15s 支付暂停锁已解除，自动复活倒计时恢复！");
+      }
+      return;
+    }
+
+    if (action === "pay-respawn") {
+      var rsPay = appState.sim.respawn;
+      var mode = el.getAttribute("data-mode");
+      if (rsPay) {
+        rsPay.isPaused = true;
+        rsPay.pauseRemain = 15.0;
+        renderModalLayer();
+        setStageToast("⏸️ 已发送 PauseRespawnTimer（开启 15.0s 支付暂停锁）并拉起 "
+          + (mode === "KeepRespawn" ? "金豆保级复活" : "乐园币立即复活") + " 商品确认");
+      }
+      return;
+    }
+
+    if (action === "buy-shop") {
+      var goodsId = el.getAttribute("data-goods");
+      var rsShop = appState.sim.respawn;
+      if (!rsShop || !rsShop.shopItems) return;
+      var found = rsShop.shopItems.find(function (it) { return it.goodsId === goodsId; });
+      if (!found) return;
+      var meta = SHOP_META_BY_ID[goodsId];
+      if (found.disabled || found.capped) {
+        setStageToast("⛔ 本地拦截：" + (meta ? meta.title : goodsId) + " 已满档（Disabled=true），不可重复购买");
+        return;
+      }
+      found.current += 1;
+      if (meta && meta.permKey === "charm") {
+        rsShop.permRespawnCharmCount = found.current;
+      } else if (meta && rsShop.permStats) {
+        rsShop.permStats[meta.permKey] = found.current;
+      }
+      if (found.current >= found.max) {
+        found.capped = true;
+        found.disabled = true;
+      }
+      renderModalLayer();
+      setStageToast("✅ 购买成功：" + (meta ? meta.title : goodsId) + "（当前 " + found.current + "/" + found.max + "）");
+      return;
+    }
+
+    if (action === "board-tab") {
+      appState.boardTab = el.getAttribute("data-tab") || "kill";
+      renderModalLayer();
+      return;
+    }
+
+    if (action === "board-scope") {
+      appState.boardScope = el.getAttribute("data-scope") || "room";
+      renderModalLayer();
+      return;
+    }
+
+    if (action === "open-platform-board") {
+      var b = el.getAttribute("data-board");
+      setStageToast("🌐 模拟调用 HudController:open_leaderboard_tab('" + b + "') -> 唤起蛋仔平台原生榜单面板");
+    }
+  }
+
+  function bindAllEvents() {
+    /* 1. 4 态切换 */
+    document.querySelectorAll("[data-state]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var nextState = btn.getAttribute("data-state");
+        appState.stateId = nextState;
+        appState.sim = buildPresetData(nextState);
+        appState.boardModalOpen = false;
+        appState.statsExpanded = false;
+        renderAll();
+        setStageToast("🔄 已切换模拟器状态：" + nextState);
+      });
+    });
+
+    /* 2. 双画幅切换 */
+    document.querySelectorAll("[data-ratio]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        appState.ratio = btn.getAttribute("data-ratio");
+        renderAll();
+        setStageToast("📐 已切换画幅：" + appState.ratio);
+      });
+    });
+
+    /* 3. 3 套视觉调性切换（同步必选 1） */
+    document.querySelectorAll("[data-theme-pick]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var t = btn.getAttribute("data-theme-pick");
+        appState.theme = t;
+        appState.decisions.d1 = t === "theme-b" ? "B" : (t === "theme-c" ? "C" : "A");
+        renderAll();
+        setStageToast("🎨 已切换视觉调性：" + t + "（已同步待拍板必选 1）");
+      });
+    });
+
+    /* 4. CoreGui 热区开关 */
+    document.getElementById("btnToggleCoreGui").addEventListener("click", function () {
+      appState.showCoreGui = !appState.showCoreGui;
+      syncUIControls();
+    });
+
+    /* 5. 一键套用拍板锁定组合 */
+    document.getElementById("btnApplyRecommended").addEventListener("click", function () {
+      Object.keys(RECOMMENDED_EXP).forEach(function (k) {
+        appState.exp[k] = RECOMMENDED_EXP[k];
+      });
+      appState.theme = "theme-b";
+      appState.decisions = { d1: "B", d2: "A", d3: "A", d4: "A", d5: "A" };
+      renderAll();
+      setStageToast("★ 已恢复拍板锁定组合：1A + 2B + 3A + 4B + 5B（调性 B）");
+    });
+
+    /* 6. 5 组并排实验“应用到主舞台” */
+    document.querySelectorAll("[data-exp][data-val]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var expKey = btn.getAttribute("data-exp");
+        var val = btn.getAttribute("data-val");
+        appState.exp[expKey] = val;
+        if (expKey === "exp1") {
+          appState.decisions.d4 = val === "1A" ? "A" : "B";
+        }
+        renderAll();
+        setStageToast("🧪 已将 " + expKey.toUpperCase() + " = " + val + " 应用到主舞台");
+      });
+    });
+
+    /* 7. 待拍板 5 项决策勾选联动 */
+    document.querySelectorAll(".decision-opt").forEach(function (label) {
+      label.addEventListener("click", function () {
+        var d = label.getAttribute("data-d");
+        var v = label.getAttribute("data-v");
+        appState.decisions[d] = v;
+        if (d === "d1") {
+          appState.theme = v === "B" ? "theme-b" : (v === "C" ? "theme-c" : "theme-a");
+        } else if (d === "d4") {
+          appState.exp.exp1 = v === "A" ? "1A" : "1B";
+        }
+        renderAll();
+      });
+    });
+
+    /* 8. 复制拍板结论 */
+    document.getElementById("btnCopyDecision").addEventListener("click", function () {
+      var text = document.getElementById("decisionSummaryBox").textContent;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          setStageToast("📋 已复制 5 项拍板结论到剪贴板！");
+        }).catch(function () {
+          setStageToast("📋 浏览器限制剪贴板写入，请直接全选下方文本框复制");
+        });
+      } else {
+        setStageToast("📋 请直接全选下方汇总框内容复制");
+      }
+    });
+
+    /* 9. 舞台内交互事件委托 */
+    document.getElementById("gameCanvas").addEventListener("click", function (ev) {
+      handleCanvasAction(ev.target);
+    });
+
+    /* 10. PC 端 [E] 键释放主动道具 */
+    window.addEventListener("keydown", function (ev) {
+      if (ev.key === "e" || ev.key === "E") {
+        if (appState.stateId === "S1_NORMAL" || appState.stateId === "S2_EXTREME") {
+          triggerHeldItem();
+        }
+      }
+    });
+
+    /* 11. 窗口缩放自适应 */
+    window.addEventListener("resize", fitCanvasScale);
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(fitCanvasScale).observe(document.getElementById("stageViewportOuter"));
+    }
+
+    /* 12. S3 死亡倒计时 / 15s 支付暂停锁实机步进（就地更新 DOM 防打断点击） */
+    setInterval(function () {
+      if (appState.stateId !== "S3_RESPAWN" || !appState.sim.respawn || !appState.sim.respawn.visible) {
+        return;
+      }
+      var rs = appState.sim.respawn;
+      var banner = document.querySelector("#modalLayer .pause-banner");
+      if (!banner) return;
+
+      if (rs.isPaused) {
+        rs.pauseRemain = Math.max(0, +(rs.pauseRemain - 0.1).toFixed(1));
+        if (rs.pauseRemain <= 0) {
+          rs.isPaused = false;
+          renderModalLayer();
+          setStageToast("⏱️ 15s 支付暂停锁超时自动解除，恢复复活倒计时");
+          return;
+        }
+        var strongEl = banner.querySelector("strong");
+        if (strongEl) strongEl.textContent = "支付暂停锁 " + rs.pauseRemain.toFixed(1) + "s";
+      } else {
+        var prevSec = rs.displaySeconds;
+        rs.respawnRemain = Math.max(0, +(rs.respawnRemain - 0.1).toFixed(1));
+        rs.displaySeconds = Math.ceil(rs.respawnRemain - 1e-9);
+        if (rs.respawnRemain <= 0) {
+          rs.respawnRemain = rs.respawnTotal;
+          rs.displaySeconds = Math.ceil(rs.respawnTotal);
+          setStageToast("✨ 模拟自动复活倒计时归零触发（已重绕计时便于继续测试）");
+        }
+        var fill = banner.querySelector(".countdown-progress-fill");
+        if (fill && rs.respawnTotal > 0) {
+          fill.style.width = Math.max(0, Math.min(100, (rs.respawnRemain / rs.respawnTotal) * 100)).toFixed(1) + "%";
+        }
+        if (rs.displaySeconds !== prevSec) {
+          var secEl = banner.querySelector("strong");
+          if (secEl) secEl.textContent = rs.displaySeconds + "s";
+          var cardSec = document.querySelector("#modalLayer .respawn-option-card .respawn-option-head span:last-child");
+          if (cardSec && cardSec.textContent.indexOf("s") >= 0) {
+            cardSec.textContent = rs.displaySeconds + "s";
+          }
+        }
+      }
+    }, 100);
+  }
+
+  bindAllEvents();
+  renderAll();
+})();
+</script>
+</body>
+</html>

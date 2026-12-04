@@ -1,0 +1,752 @@
+local Config = require("common.blade100.config")
+local Protocol = require("common.blade100.protocol")
+local Geometry = require("common.blade100.geometry")
+local UiLayout = require("client.blade100.ui_layout")
+local UiHudView = require("client.blade100.ui_hud_view")
+local UiRespawnShopView = require("client.blade100.ui_respawn_shop_view")
+local UiLeaderboardView = require("client.blade100.ui_leaderboard_view")
+local HudController = require("client.blade100.hud_controller")
+local ClientInit = require("client.blade100.init")
+
+local function make_signal()
+  local cbs = {}
+  local nextId = 0
+  return {
+    Connect = function(_, fn)
+      nextId = nextId + 1
+      local id = nextId
+      cbs[id] = fn
+      return {
+        Disconnect = function()
+          cbs[id] = nil
+        end,
+      }
+    end,
+    Fire = function(_, ...)
+      for _, fn in pairs(cbs) do
+        fn(...)
+      end
+    end,
+    activeCount = function()
+      local cnt = 0
+      for _ in pairs(cbs) do
+        cnt = cnt + 1
+      end
+      return cnt
+    end,
+  }
+end
+
+local function make_challenger_env(opts)
+  opts = opts or {}
+  local sw = opts.sw or 1920
+  local sh = opts.sh or 1080
+  local runtimeTracking = false
+  local runtimeFindCount = 0
+  local totalFindCount = 0
+  local createdUnits = {}
+  local tips = {}
+  local intents = {}
+  local purchasePanels = {}
+  local coreGuiCalls = {}
+  local stateSignal = make_signal()
+  local fxSignal = make_signal()
+  local frameSignal = make_signal()
+  local inputSignal = make_signal()
+
+  local function make_node(className, name, initProps)
+    local raw = {
+      ClassName = className,
+      Name = name or className,
+      Visible = true,
+      TouchEnabled = false,
+      children = {},
+      removed = false,
+      OnClicked = make_signal(),
+      OnTouchBegan = make_signal(),
+      OnTouchEnded = make_signal(),
+    }
+    for k, v in pairs(initProps or {}) do
+      raw[k] = v
+    end
+    local node = {}
+    function node:FindFirstChild(targetName, recursive)
+      totalFindCount = totalFindCount + 1
+      if runtimeTracking then
+        runtimeFindCount = runtimeFindCount + 1
+      end
+      for _, ch in ipairs(raw.children) do
+        if ch.Name == targetName then
+          return ch
+        end
+        if recursive then
+          local found = ch:FindFirstChild(targetName, true)
+          if found then
+            return found
+          end
+        end
+      end
+      return nil
+    end
+    function node:AddChild(child)
+      raw.children[#raw.children + 1] = child
+      child.Parent = node
+      return child
+    end
+    function node:RemoveFromParent()
+      raw.removed = true
+      local p = raw.Parent
+      if p and p.children then
+        for i, c in ipairs(p.children) do
+          if c == node then
+            table.remove(p.children, i)
+            break
+          end
+        end
+      end
+    end
+    function node:PlayAnimation()
+      raw.playing = true
+    end
+    function node:StopAnimation()
+      raw.playing = false
+    end
+    setmetatable(node, {
+      __index = function(_, k)
+        return raw[k]
+      end,
+      __newindex = function(_, k, v)
+        raw[k] = v
+      end,
+    })
+    return node
+  end
+
+  local rootNode = make_node("EUILayout", "Root", { Size = { x = sw, y = sh } })
+  if opts.withLegacyHudPanel then
+    local hp = rootNode:AddChild(make_node("EUILayout", "Blade100_HudPanel"))
+    hp:AddChild(make_node("EUITextLabel", "LevelLabel", { Text = "" }))
+    hp:AddChild(make_node("EUITextLabel", "BladeCountLabel", { Text = "" }))
+    hp:AddChild(make_node("EUITextLabel", "HealthLabel", { Text = "" }))
+    hp:AddChild(make_node("EUITextLabel", "KillCountLabel", { Text = "" }))
+    hp:AddChild(make_node("EUITextLabel", "HeldItemLabel", { Text = "" }))
+    hp:AddChild(make_node("EUIButton", "Blade100_UseItemButton", { Disabled = true }))
+
+    local rp = rootNode:AddChild(make_node("EUILayout", "Blade100_RespawnPanel"))
+    rp:AddChild(make_node("EUITextLabel", "CountdownLabel", { Text = "" }))
+    for _, entry in ipairs(Config.SHOP_CATALOG) do
+      rp:AddChild(make_node("EUIButton", "ShopItem_" .. tostring(entry.goodsId), { Disabled = false }))
+    end
+    rp:AddChild(make_node("EUIButton", "CancelPaidRespawnButton", { Disabled = false }))
+
+    rootNode:AddChild(make_node("EUIImage", "Blade100_LeaderArrow", { Visible = false }))
+    local bp = rootNode:AddChild(make_node("EUILayout", "Blade100_LeaderboardPanel"))
+    bp:AddChild(make_node("EUITextLabel", "LeaderNameLabel", { Text = "" }))
+  end
+
+  local now = opts.startTime or 100.0
+  local localChar = {
+    pos = { x = 0.0, y = 2.0, z = 0.0 },
+    attrs = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_AnchorTime = 0.0,
+      B_AnchorTheta = 0.0,
+      B_Omega = math.rad(90),
+      B_Count = 5,
+      B_Len = 4.0,
+      B_Level = 3,
+      B_Mask = 31,
+    },
+    GetPosition = function(self) return self.pos end,
+    GetAttribute = function(self, k) return self.attrs[k] end,
+    EnableFresnelEffect = function() end,
+  }
+  local lp = {
+    UserId = opts.localUserId or "p1",
+    Character = localChar,
+    PlayerGui = {
+      ScreenGui = {
+        ShowTips = function(_, msg, dur)
+          tips[#tips + 1] = { msg = msg, dur = dur }
+        end,
+      },
+      EuiManager = {
+        GetRootNode = function() return rootNode end,
+        GetDeviceResolution = (not opts.omitDeviceResolution) and function()
+          return { x = sw, y = sh }
+        end or nil,
+      },
+    },
+  }
+
+  local services = {
+    World = {
+      GetServerTime = function() return now end,
+      CreateUnit = function(_, cls, desc)
+        if cls == "RenderUnit" then
+          return { ModelVisible = false, Scale = nil, PivotTo = function() end }
+        end
+        local n = make_node(cls, desc and desc.Name or cls, desc)
+        if desc and desc.Parent and desc.Parent.AddChild then
+          desc.Parent:AddChild(n)
+        end
+        createdUnits[#createdUnits + 1] = n
+        return n
+      end,
+    },
+    Players = {
+      LocalPlayer = lp,
+      GetPlayers = function() return { lp } end,
+      GetPlayerByUserId = function(_, uid) return uid == lp.UserId and lp or nil end,
+    },
+    CameraService = { ViewportSize = { x = sw, y = sh } },
+    StarterGui = {
+      SetCoreGuiEnabled = function(_, ct, enabled)
+        coreGuiCalls[#coreGuiCalls + 1] = { ct = ct, enabled = enabled }
+      end,
+    },
+    UserInputService = { InputBegan = inputSignal },
+    RunService = { FrameUpdate = frameSignal },
+    CommodityService = {
+      ShowGoodsPurchasePanel = function(_, player, goodsId)
+        purchasePanels[#purchasePanels + 1] = { userId = player.UserId, goodsId = goodsId }
+      end,
+    },
+  }
+
+  local coreGuiType = { RollButton = 1, RushButton = 2, LiftButton = 3 }
+  if not opts.omitBattleButton then
+    coreGuiType.BattleButton = 4
+  end
+
+  local env = {
+    Enums = {
+      CoreGuiType = coreGuiType,
+      KeyCode = { E = "E" },
+      TextFontType = { YUANTI_BOLD = 1 },
+      EUITextHorizontalAlignment = { Left = 0, Center = 1, Right = 2 },
+      EUITextVerticalAlignment = { Top = 0, Center = 1, Bottom = 2 },
+      EUIProgressDirection = { Normal = 0 },
+      EUIScrollDirection = { Vertical = 0 },
+      EUIListviewGravity = { Left = 0 },
+    },
+    Vector2 = { New = function(x, y) return { x = x, y = y } end },
+    Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
+    Vector4 = { New = function(t, b, l, r) return { top = t, bottom = b, left = l, right = r } end },
+    CFrame = {
+      New = function(v) return { pos = v } end,
+      LookAlong = function(pos, dir) return { pos = pos, dir = dir } end,
+    },
+    Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
+    Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
+    RemoteEvent = {
+      New = function(name)
+        if name == Config.EVENTS.STATE then
+          return { OnClientEvent = stateSignal }
+        elseif name == Config.EVENTS.FX then
+          return { OnClientEvent = fxSignal }
+        elseif name == Config.EVENTS.INTENT then
+          return {
+            FireServer = function(_, payload)
+              intents[#intents + 1] = payload
+            end,
+          }
+        end
+        return { OnClientEvent = make_signal() }
+      end,
+    },
+    game = {
+      GetService = function(_, name)
+        return services[name]
+      end,
+    },
+  }
+
+  return {
+    env = env,
+    rootNode = rootNode,
+    services = services,
+    stateSignal = stateSignal,
+    fxSignal = fxSignal,
+    frameSignal = frameSignal,
+    tips = tips,
+    intents = intents,
+    purchasePanels = purchasePanels,
+    coreGuiCalls = coreGuiCalls,
+    createdUnits = createdUnits,
+    setNow = function(t) now = t end,
+    startRuntimeTracking = function()
+      runtimeFindCount = 0
+      runtimeTracking = true
+    end,
+    getRuntimeFindCount = function()
+      return runtimeFindCount
+    end,
+  }
+end
+
+local function rect_from_node(node)
+  local ax = (node.Anchor and node.Anchor.x) or 0.5
+  local ay = (node.Anchor and node.Anchor.y) or 0.5
+  local x1 = node.Position.x - ax * node.Size.x
+  local y1 = node.Position.y - ay * node.Size.y
+  return { x1 = x1, y1 = y1, x2 = x1 + node.Size.x, y2 = y1 + node.Size.y, name = node.Name }
+end
+
+local function rects_overlap(a, b)
+  return (a.x1 < b.x2 - 1e-4) and (a.x2 > b.x1 + 1e-4) and (a.y1 < b.y2 - 1e-4) and (a.y2 > b.y1 + 1e-4)
+end
+
+describe("blade100 client UI Gate2 challenger boundary probes", function()
+  after_each(function()
+    ClientInit.Destroy()
+  end)
+
+  it("1a. 多分辨率（1920x1080 / 1280x720 / 2340x1080 / 2532x1170 / 800x600 / 0x0 / NaN）下 HUD 零越界、零内部重叠与 360° ClampLeaderArrow 安全裁剪", function()
+    local cases = {
+      { sw = 1920, sh = 1080, expectW = 1920, expectH = 1080 },
+      { sw = 1280, sh = 720,  expectW = 1280, expectH = 720 },
+      { sw = 2340, sh = 1080, expectW = 2340, expectH = 1080 },
+      { sw = 2532, sh = 1170, expectW = 2532, expectH = 1170 },
+      { sw = 800,  sh = 600,  expectW = 800,  expectH = 600 },
+      { sw = 0,    sh = 0,    expectW = 1280, expectH = 720 },
+      { sw = 0 / 0, sh = 0 / 0, expectW = 1280, expectH = 720 },
+    }
+
+    for _, c in ipairs(cases) do
+      local layout = UiLayout.Compute(c.sw, c.sh)
+      assert.are.equal(c.expectW, layout.sw)
+      assert.are.equal(c.expectH, layout.sh)
+
+      local e = make_challenger_env({ sw = layout.sw, sh = layout.sh })
+      local r = ClientInit.start({ env = e.env })
+      assert.are.equal("modular", r.uiMode)
+
+      local hv = r.views.hud
+      hv:UpdateHud({
+        state = Config.PLAYER_STATE.ALIVE,
+        bladeLevel = 5,
+        bladeMaxDur = 38,
+        bladeCount = 8,
+        aliveBladeCount = 4,
+        health = 100,
+        maxHealth = 200,
+        shieldRemain = 5.0,
+        stunRemain = 2.0,
+        slowRemain = 4.0,
+        heldItem = Config.HELD_ITEM.POTION,
+        canUseHeldItem = false,
+        killCount = 3,
+      }, 170, 100.0)
+
+      -- 所有创建控件宽高必须 > 0
+      for _, u in ipairs(e.createdUnits) do
+        if u.Size then
+          assert.is_true(u.Size.x > 0 and u.Size.y > 0, "控件尺寸非正: " .. tostring(u.Name))
+        end
+      end
+
+      -- HUD 主控件全部落在 [0..sw, 0..sh] 且互相零重叠，不侵占摇杆 / 跳跃核心键 / 顶部系统栏
+      local hudNodes = {
+        hv.nodes.panel_topBarOuter,
+        hv.nodes.panel_bladeSlots.Parent,
+        hv.nodes.panel_ctrlShield,
+        hv.nodes.panel_ctrlStun,
+        hv.nodes.panel_ctrlSlow,
+        hv.nodes.btn_useHeldItem,
+        hv.nodes.panel_miniBoard,
+        hv.nodes.panel_fxBanner,
+      }
+      for _, sn in pairs(hv.nodes.statPanels) do
+        hudNodes[#hudNodes + 1] = sn
+      end
+
+      local z = layout.zones
+      local jumpCoreRect = {
+        x1 = z.jumpCore.cx - z.jumpCore.w * 0.5,
+        x2 = z.jumpCore.cx + z.jumpCore.w * 0.5,
+        y1 = z.jumpCore.cy - z.jumpCore.h * 0.5,
+        y2 = z.jumpCore.cy + z.jumpCore.h * 0.5,
+      }
+      local rects = {}
+      for _, n in ipairs(hudNodes) do
+        local rc = rect_from_node(n)
+        assert.is_true(rc.x1 >= -1e-4 and rc.x2 <= layout.sw + 1e-4, "HUD 控件越界 X: " .. tostring(rc.name))
+        assert.is_true(rc.y1 >= -1e-4 and rc.y2 <= layout.sh + 1e-4, "HUD 控件越界 Y: " .. tostring(rc.name))
+        assert.is_false(rects_overlap(rc, z.joystick), "侵入左下摇杆: " .. tostring(rc.name))
+        assert.is_false(rects_overlap(rc, jumpCoreRect), "侵入跳跃核心键: " .. tostring(rc.name))
+        assert.is_false(rects_overlap(rc, z.topLeftSys), "侵入左上系统栏: " .. tostring(rc.name))
+        assert.is_false(rects_overlap(rc, z.topRightSys), "侵入右上系统栏: " .. tostring(rc.name))
+        rects[#rects + 1] = rc
+      end
+      for i = 1, #rects do
+        for j = i + 1, #rects do
+          assert.is_false(rects_overlap(rects[i], rects[j]), "HUD 控件重叠: " .. rects[i].name .. " vs " .. rects[j].name)
+        end
+      end
+
+      -- 360°（每 5°）x 0..250m 方向箭安全裁剪验证
+      local margin = 36 * layout.scale
+      for deg = 0, 355, 5 do
+        local rad = math.rad(deg)
+        for _, dist in ipairs({ 0, 10, 24.9, 25.0, 60, 150, 250 }) do
+          local spec = Protocol.compute_leader_arrow(
+            { x = 0, y = 2, z = 0 },
+            { userId = "leader", state = Config.PLAYER_STATE.ALIVE, x = math.cos(rad) * dist, y = 2, z = math.sin(rad) * dist },
+            { localUserId = "p1", viewportWidth = layout.sw, viewportHeight = layout.sh }
+          )
+          if dist >= 25.0 then
+            local cx, cy = UiLayout.ClampLeaderArrow(spec.edgeX, spec.edgeY, layout)
+            assert.is_true(cx >= layout.safeX + margin - 1e-4 and cx <= layout.sw - layout.safeX - margin + 1e-4)
+            assert.is_true(cy >= margin - 1e-4 and cy <= layout.topSafeY - margin + 1e-4)
+            assert.is_false(cx < z.joystick.x2 + margin - 1e-4 and cy < z.joystick.y2 + margin - 1e-4)
+            assert.is_false(cx > z.jump.x1 - margin + 1e-4 and cy < z.jump.y2 + margin - 1e-4)
+          end
+        end
+      end
+
+      ClientInit.Destroy()
+    end
+  end)
+
+  it("1b. [Bug 复现] 缺失 EuiManager.GetDeviceResolution 仅提供 CameraService.ViewportSize=1920x1080 时，弹窗遮罩须与 HUD 分辨率一致", function()
+    local e = make_challenger_env({
+      sw = 1920,
+      sh = 1080,
+      omitDeviceResolution = true,
+    })
+    local r = ClientInit.start({ env = e.env })
+    assert.are.equal(1920, r.views.hud.layout.sw)
+    assert.are.equal(1920, r.views.respawn.nodes.mask.Size.x)
+    assert.are.equal(1080, r.views.respawn.nodes.mask.Size.y)
+    assert.are.equal(1920, r.views.leaderboard.nodes.mask.Size.x)
+    assert.are.equal(1080, r.views.leaderboard.nodes.mask.Size.y)
+  end)
+
+  it("2. B_Mask 0..255 全边界、bladeCount 越界钳制与 0 刀重铸状态切换", function()
+    local e = make_challenger_env({ sw = 1920, sh = 1080 })
+    local r = ClientInit.start({ env = e.env })
+    local hv = r.views.hud
+
+    -- 覆盖 bladeCount = 3..8 与 B_Mask = 0..255 全枚举
+    for bladeCount = 3, 8 do
+      for mask = 0, 255 do
+        local alive = 0
+        for s = 0, bladeCount - 1 do
+          if Geometry.is_slot_alive(mask, s) then
+            alive = alive + 1
+          end
+        end
+        hv:UpdateHud({
+          state = Config.PLAYER_STATE.ALIVE,
+          bladeCount = bladeCount,
+          aliveBladeCount = alive,
+          reforgeRemain = (alive == 0) and 2.4 or 0.0,
+        }, mask, 100.0)
+
+        for i = 1, 8 do
+          local slot = hv.nodes.bladeSlots[i]
+          local lbl = hv.nodes.bladeSlotLabels[i]
+          if i <= bladeCount then
+            assert.is_true(slot.Visible)
+            if Geometry.is_slot_alive(mask, i - 1) then
+              assert.are.equal(tostring(i), lbl.Text)
+            else
+              assert.are.equal("✕", lbl.Text)
+            end
+          else
+            assert.is_false(slot.Visible)
+          end
+        end
+        assert.are.equal(alive == 0, hv.nodes.panel_reforge.Visible)
+        assert.are.equal(alive ~= 0, hv.nodes.label_bladeAlive.Visible)
+      end
+    end
+
+    -- 越界 bladeCount = 12 钳制为 8；aliveBladeCount=0 且 reforgeRemain=0 时重铸面板隐藏；Dead 状态即使 reforgeRemain>0 也不显示重铸面板
+    hv:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeCount = 12,
+      aliveBladeCount = 0,
+      reforgeRemain = 0.0,
+    }, 0, 101.0)
+    assert.is_false(hv.nodes.panel_reforge.Visible)
+    assert.is_true(hv.nodes.label_bladeAlive.Visible)
+    assert.are.equal("存活 0/8", hv.nodes.label_bladeAlive.Text)
+
+    hv:UpdateHud({
+      state = Config.PLAYER_STATE.DEAD,
+      bladeCount = 5,
+      aliveBladeCount = 0,
+      reforgeRemain = 2.5,
+    }, 0, 102.0)
+    assert.is_false(hv.nodes.panel_reforge.Visible)
+  end)
+
+  it("3a. 15s 支付暂停锁竞态与连续 600+ 帧 dt=1/60 step 数值稳定性", function()
+    local respawnUpdates = 0
+    local hud = HudController.new({
+      localUserId = "p1",
+      update_respawn_ui = function()
+        respawnUpdates = respawnUpdates + 1
+      end,
+    })
+
+    hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 10.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 14.0,
+      respawnTotal = 20.0,
+      isPaused = true,
+      pauseRemain = 15.0,
+    })
+    respawnUpdates = 0
+
+    -- 连续 600 帧 (10s) 步进：respawnRemain 绝不偷跑
+    for _ = 1, 600 do
+      hud:step(1 / 60)
+    end
+    local rs = hud:get_respawn_state()
+    assert.is_near(5.0, rs.pauseRemain, 1e-4)
+    assert.are.equal(14.0, rs.respawnRemain)
+    assert.is_true(respawnUpdates <= 105)
+
+    -- 再步进 400 帧耗尽暂停锁，验证 pauseRemain >= 0 且归零后不再触发多余回调
+    for _ = 1, 400 do
+      hud:step(1 / 60)
+    end
+    assert.are.equal(0.0, rs.pauseRemain)
+    assert.are.equal(14.0, rs.respawnRemain)
+    local settledCount = respawnUpdates
+    for _ = 1, 100 do
+      hud:step(1 / 60)
+    end
+    assert.are.equal(settledCount, respawnUpdates)
+
+    -- 解除暂停锁后正常倒计时至 0 后不再回调
+    hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 25.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 2.0,
+      respawnTotal = 20.0,
+      isPaused = false,
+      pauseRemain = 0.0,
+    })
+    respawnUpdates = 0
+    for _ = 1, 180 do
+      hud:step(1 / 60)
+    end
+    assert.are.equal(0.0, hud:get_respawn_state().respawnRemain)
+    local afterZeroCount = respawnUpdates
+    for _ = 1, 60 do
+      hud:step(1 / 60)
+    end
+    assert.are.equal(afterZeroCount, respawnUpdates)
+
+    -- UiHudView:Step 连续 600 帧无异常并正常关闭播报条
+    local e = make_challenger_env()
+    local r = ClientInit.start({ env = e.env })
+    local hv = r.views.hud
+    hv:PushFxEvent({ type = "player_kill", killerId = "p1" }, "p1", nil)
+    assert.is_true(hv.nodes.panel_fxBanner.Visible)
+    for _ = 1, 600 do
+      hv:Step(nil, 1 / 60)
+    end
+    assert.is_false(hv.nodes.panel_fxBanner.Visible)
+  end)
+
+  it("3b. [Bug 复现] HudController:step 收到 NaN dt 时不得将复活与暂停锁倒计时清零", function()
+    local hud = HudController.new({ localUserId = "p1" })
+    hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 10.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 12.0,
+      respawnTotal = 20.0,
+      isPaused = true,
+      pauseRemain = 15.0,
+    })
+    hud:step(0 / 0)
+    assert.is_near(15.0, hud:get_respawn_state().pauseRemain, 1e-6)
+    assert.is_near(12.0, hud:get_respawn_state().respawnRemain, 1e-6)
+
+    hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 11.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 12.0,
+      respawnTotal = 20.0,
+      isPaused = false,
+      pauseRemain = 0.0,
+    })
+    hud:step(0 / 0)
+    assert.is_near(12.0, hud:get_respawn_state().respawnRemain, 1e-6)
+  end)
+
+  it("4a. FX 防刷屏（100次碎刀/破冰 & 50次击杀）与全服榜大整数/nil/特殊字符/Destroy重建零残留", function()
+    local e = make_challenger_env({ sw = 1920, sh = 1080, localUserId = 9007199254740993 })
+    local r = ClientInit.start({ env = e.env })
+    local hv = r.views.hud
+    local lv = r.views.leaderboard
+    local rv = r.views.respawn
+
+    -- 100 次普通碎刀在 0.8s 窗口内只弹 1 次 ShowTips，跨过 0.8s 后恢复
+    for i = 1, 100 do
+      hv:PushFxEvent({ type = "blade_break", ownerId = 9007199254740993, remainingBlades = (i % 6) + 1 }, 9007199254740993, 10.0 + i * 0.007)
+    end
+    assert.are.equal(1, #e.tips)
+    hv:PushFxEvent({ type = "blade_break", ownerId = 9007199254740993, remainingBlades = 2 }, 9007199254740993, 10.81)
+    assert.are.equal(2, #e.tips)
+
+    -- 同 dropKind 破冰 100 次节流为 1 次；不同 dropKind 各自独立节流
+    local baseTips = #e.tips
+    for i = 1, 100 do
+      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, dropKind = "upgrade", dropId = "blade_level" }, 9007199254740993, 20.0 + i * 0.005)
+    end
+    assert.are.equal(1, #e.tips - baseTips)
+
+    baseTips = #e.tips
+    for i = 1, 50 do
+      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, dropKind = "upgrade", dropId = "blade_speed" }, 9007199254740993, 30.0 + i * 0.005)
+      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, dropKind = "held", dropId = "Snowball" }, 9007199254740993, 30.0 + i * 0.005)
+    end
+    assert.are.equal(2, #e.tips - baseTips)
+
+    -- 50 次高优击杀不占 ShowTips，并在 1.8s 到期后隐藏 panel_fxBanner
+    baseTips = #e.tips
+    for i = 1, 50 do
+      hv:PushFxEvent({ type = "player_kill", killerId = 9007199254740993, isDoubleKill = (i == 50) }, 9007199254740993, 40.0 + i * 0.01)
+    end
+    assert.are.equal(baseTips, #e.tips)
+    assert.is_true(hv.nodes.panel_fxBanner.Visible)
+    assert.are.equal("同帧双杀！击杀对手", hv.nodes.label_fxBanner.Text)
+    hv:Step(42.29, 1 / 60)
+    assert.is_true(hv.nodes.panel_fxBanner.Visible)
+    hv:Step(42.30, 1 / 60)
+    assert.is_false(hv.nodes.panel_fxBanner.Visible)
+
+    -- 排行榜：空榜 -> 含大整数/nil/特殊字符 -> Destroy 后重建无脏缓存
+    lv:Open("kill")
+    lv:UpdateLeaderboards({ killBoard = {}, globalKillBoard = {} }, 9007199254740993)
+    assert.is_true(lv.nodes.emptyHintLabel.Visible)
+    assert.is_false(lv.nodes.listView.Visible)
+
+    lv:UpdateLeaderboards({
+      killBoard = {
+        { rank = 1, userId = 9007199254740993, name = "Eggy%s%d\n<Boss>", score = 25, isLeader = true },
+        { rank = 2, userId = nil, name = nil, score = 0 },
+      },
+      globalKillBoard = {
+        { rank = 1, userId = 9007199254740993, score = 999 },
+        { rank = 2, userId = 8888888888888888, score = 100 },
+      },
+    }, 9007199254740993)
+    assert.is_true(lv.nodes.listView.Visible)
+    assert.matches("Eggy%%s%%d", lv.nodes.rows[1].nameLabel.Text)
+    assert.matches("%(你%)", lv.nodes.rows[1].nameLabel.Text)
+    assert.are.equal("未知玩家", lv.nodes.rows[2].nameLabel.Text)
+
+    lv:Open("contribution")
+    local oldTabBtn = lv.nodes.tabs.kill.btn.root
+    rv:UpdateRespawn({ visible = true, state = "Dead", respawnRemain = 5, respawnTotal = 10 }, { heldItem = "Snowball" })
+    assert.is_true(rv.nodes.mask.Visible)
+
+    -- Destroy 后重新 Init：所有状态重置为初始干净状态，旧按钮点击不生效
+    ClientInit.Destroy()
+    local r2 = ClientInit.start({ env = e.env })
+    assert.is_false(r2.views.leaderboard:IsOpen())
+    assert.are.equal("kill", r2.views.leaderboard._activeTab)
+    assert.are.equal("room", r2.views.leaderboard._activeScope)
+    assert.is_nil(r2.views.leaderboard._lastBoardState)
+    assert.is_false(r2.views.respawn.nodes.mask.Visible)
+    assert.is_nil(r2.views.respawn._lastHudStats)
+    assert.is_false(r2.views.hud.nodes.panel_fxBanner.Visible)
+    oldTabBtn.OnClicked:Fire("p1")
+    assert.are.equal("kill", r2.views.leaderboard._activeTab)
+  end)
+
+  it("4b. [Bug 复现] 榜单出现非整数 score 时 UpdateLeaderboards 与 UpdateMiniBoard 不得因 %d 格式化崩溃", function()
+    local e = make_challenger_env({ sw = 1280, sh = 720, localUserId = "u1" })
+    local r = ClientInit.start({ env = e.env })
+    r.views.leaderboard:Open("kill")
+    r.views.leaderboard:UpdateLeaderboards({
+      killBoard = {
+        { rank = 1, userId = "u1", name = "Alpha", score = 12.5, isLeader = true },
+      },
+    }, "u1")
+    r.views.hud:UpdateMiniBoard(nil, {
+      killBoard = {
+        { rank = 1, userId = "u1", name = "Alpha", score = 12.5, isLeader = true },
+      },
+    }, "u1")
+    assert.matches("12", r.views.leaderboard.nodes.rows[1].scoreLabel.Text)
+  end)
+
+  it("5. 无 Destroy 连续两次 Init.start（legacy <-> modular）互不污染、缺失 BattleButton 兼容且每帧 0 次 FindFirstChild", function()
+    -- 第 1 次：legacy 宿主（带 Blade100_HudPanel，缺失 BattleButton）
+    local eLegacy = make_challenger_env({ withLegacyHudPanel = true, omitBattleButton = true, sw = 1920, sh = 1080 })
+    local rLegacy = ClientInit.start({ env = eLegacy.env })
+    assert.are.equal("legacy", rLegacy.uiMode)
+    assert.are.equal(3, #eLegacy.coreGuiCalls)
+
+    eLegacy.startRuntimeTracking()
+    eLegacy.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 4,
+      bladeCount = 5,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 120,
+      heldItem = Config.HELD_ITEM.SNOWBALL,
+      canUseHeldItem = true,
+    })
+    eLegacy.frameSignal:Fire()
+    assert.are.equal(0, eLegacy.getRuntimeFindCount())
+
+    -- 不调 Destroy，直接第 2 次：modular 宿主（无 Blade100_HudPanel，缺失 BattleButton）
+    local eMod = make_challenger_env({ withLegacyHudPanel = false, omitBattleButton = true, sw = 2340, sh = 1080 })
+    local rMod = ClientInit.start({ env = eMod.env })
+    assert.are.equal("modular", rMod.uiMode)
+    assert.are.equal(0, eLegacy.stateSignal.activeCount())
+    assert.are.equal(0, eLegacy.fxSignal.activeCount())
+    assert.are.equal(0, eLegacy.frameSignal.activeCount())
+
+    -- 触发旧宿主信号不应污染新宿主
+    eLegacy.stateSignal:Fire({ kind = "hud_stats", bladeLevel = 9 })
+    assert.is_nil(rMod.hud:get_hud_state())
+
+    -- 新宿主每帧 FindFirstChild 严格为 0
+    eMod.startRuntimeTracking()
+    eMod.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 6,
+      bladeCount = 7,
+      aliveBladeCount = 5,
+      health = 150,
+      maxHealth = 200,
+      heldItem = Config.HELD_ITEM.TELEPORT,
+      canUseHeldItem = true,
+    })
+    for f = 1, 60 do
+      eMod.setNow(100.0 + f / 60)
+      eMod.frameSignal:Fire()
+    end
+    assert.are.equal(0, eMod.getRuntimeFindCount())
+
+    -- 不调 Destroy，直接第 3 次切回 legacy 宿主：第 2 次创建的模块化 UI 树全部从旧 rootNode 移除且信号全断
+    local eLegacy2 = make_challenger_env({ withLegacyHudPanel = true, sw = 1280, sh = 720 })
+    local rLegacy2 = ClientInit.start({ env = eLegacy2.env })
+    assert.are.equal("legacy", rLegacy2.uiMode)
+    assert.are.equal(0, #eMod.rootNode.children)
+    assert.are.equal(0, eMod.stateSignal.activeCount())
+    assert.are.equal(0, eMod.frameSignal.activeCount())
+  end)
+end)
