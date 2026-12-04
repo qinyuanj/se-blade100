@@ -256,6 +256,9 @@ Config.ATTRS = {
   IS_LEADER = "B_IsLeader",
   STATE = "B_State",
   REFORGE_END = "B_ReforgeEnd",
+  DUMMY_ID = "B_DummyId",
+  IS_DUMMY = "B_IsDummy",
+  DUMMY_PATROL = "B_DummyPatrol",
 }
 
 -- 出生禁用的原生动作状态（仅保留 Jumping）
@@ -280,7 +283,24 @@ Config.EVENTS = {
   INTENT = "Blade100_Intent",
   FX = "Blade100_FX",
   STATE = "Blade100_State",
+  GM = "Blade100_GM",
 }
+
+-- Studio-only 权威 GM 面板与沙盒假人配置
+Config.GM_DUMMY_PREFIX = "__gm_dummy_"
+Config.GM_DUMMY_CONTAINER_NAME = "Blade100_SandboxDummies"
+Config.GM_MAX_DUMMIES = 12
+Config.GM_MAX_SPAWNED_ICE = 24
+Config.GM_MAX_SPAWNED_ORBS = 16
+Config.GM_SPAWN_FORWARD_DIST = 5.0
+Config.GM_DUMMY_PATROL_RADIUS = 4.0
+Config.GM_DUMMY_PATROL_SPEED = 4.0
+
+---判断 UserId 是否属于沙盒假人虚拟账号段
+function Config.is_dummy_user_id(userId)
+  return type(userId) == "string"
+    and string.sub(userId, 1, #Config.GM_DUMMY_PREFIX) == Config.GM_DUMMY_PREFIX
+end
 
 Config.INTENT_KIND = {
   USE_HELD_ITEM = "UseHeldItem",

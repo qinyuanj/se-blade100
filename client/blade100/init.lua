@@ -7,8 +7,28 @@ local HudController = require("client.blade100.hud_controller")
 local UiHudView = require("client.blade100.ui_hud_view")
 local UiRespawnShopView = require("client.blade100.ui_respawn_shop_view")
 local UiLeaderboardView = require("client.blade100.ui_leaderboard_view")
+local UiGmPanel = require("client.blade100.ui_gm_panel")
 
 local Init = {}
+
+local GM_EVENT_NAME = (Config.EVENTS and Config.EVENTS.GM) or "Blade100_GM"
+local GM_DUMMY_CONTAINER_NAME = Config.GM_DUMMY_CONTAINER_NAME or "Blade100_SandboxDummies"
+local GM_DUMMY_PREFIX = Config.GM_DUMMY_PREFIX or "__gm_dummy_"
+local ATTR_DUMMY_ID = (Config.ATTRS and Config.ATTRS.DUMMY_ID) or "B_DummyId"
+local ATTR_IS_DUMMY = (Config.ATTRS and Config.ATTRS.IS_DUMMY) or "B_IsDummy"
+
+local GM_ACK_ERROR_TIPS = {
+  not_studio          = "仅 Studio 试玩模式可用",
+  invalid_sender      = "无效的发送者",
+  missing_player      = "玩家尚未进入竞技场",
+  unknown_action      = "未知的 GM 指令",
+  invalid_payload     = "GM 请求格式无效",
+  invalid_arg         = "GM 参数无效",
+  player_dead         = "死亡状态无法执行该操作",
+  dummy_limit_reached = "靶场假人已达上限(12)",
+  quota_exceeded      = "GM生成物已达上限",
+  no_dummy            = "场上暂无存活假人",
+}
 
 local ATTR_KEYS = {
   Config.ATTRS.ANCHOR_TIME,
@@ -52,7 +72,12 @@ end
 local function read_character_attrs(char)
   local attrs = {}
   for _, key in ipairs(ATTR_KEYS) do
-    attrs[key] = char:GetAttribute(key)
+    if char and char.GetAttribute then
+      local ok, val = pcall(char.GetAttribute, char, key)
+      if ok then
+        attrs[key] = val
+      end
+    end
   end
   return attrs
 end
@@ -183,6 +208,11 @@ local function make_vec2(e, x, y)
   return { x = x, y = y }
 end
 
+local function is_object_like(v)
+  local t = type(v)
+  return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
+end
+
 local function track_conn(conns, conn)
   if conns and conn ~= nil then
     conns[#conns + 1] = conn
@@ -198,11 +228,12 @@ local function disconnect_all(conns)
     local conn = conns[i]
     conns[i] = nil
     if conn then
-      if type(conn) == "table" or type(conn) == "userdata" then
-        if conn.Disconnect then
-          pcall(conn.Disconnect, conn)
-        elseif conn.disconnect then
-          pcall(conn.disconnect, conn)
+      if is_object_like(conn) then
+        local okGet, discFn = pcall(function()
+          return conn.Disconnect or conn.disconnect
+        end)
+        if okGet and discFn then
+          pcall(discFn, conn)
         end
       elseif type(conn) == "function" then
         pcall(conn)
@@ -232,16 +263,223 @@ local function make_show_tips_fn(e)
   end
 end
 
-local function make_se_client_host(e)
+local function resolve_is_studio(opts, e)
+  if opts and opts.isStudio ~= nil then
+    return opts.isStudio == true
+  end
+  local RunService = get_service_safe(e and e.game, "RunService")
+  if RunService and RunService.IsStudio then
+    local ok, res = pcall(RunService.IsStudio, RunService)
+    return ok and (res == true)
+  end
+  return false
+end
+
+local function make_se_client_host(e, isStudio)
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
   local CameraService = get_service_safe(g, "CameraService")
 
+  local isStudioFlag = (isStudio == true)
+  local cachedDummyContainer = nil
+  local worldScanInitialized = false
+  local hasWorldChildAdded = false
+  local trackedDummySet = {}
+  local trackedDummyHadParent = {}
+  local trackedDummyList = {}
+  local hostConns = {}
+
   local localPlayer = safe_get(Players, "LocalPlayer")
   local host = {
     localUserId = safe_get(localPlayer, "UserId"),
   }
+
+  local function is_dummy_candidate(unit)
+    if not unit or not is_object_like(unit) then
+      return false
+    end
+    local dummyId = safe_get_attr(unit, ATTR_DUMMY_ID)
+    if dummyId ~= nil and dummyId ~= "" then
+      return true
+    end
+    if safe_get_attr(unit, ATTR_IS_DUMMY) == true then
+      return true
+    end
+    local name = safe_get(unit, "Name")
+    if type(name) == "string" then
+      if string.sub(name, 1, 6) == "Dummy_" or string.sub(name, 1, #GM_DUMMY_PREFIX) == GM_DUMMY_PREFIX then
+        return true
+      end
+    end
+    return false
+  end
+
+  local function add_candidate_unit(unit)
+    if is_dummy_candidate(unit) and not trackedDummySet[unit] then
+      trackedDummySet[unit] = true
+      if safe_get(unit, "Parent") ~= nil then
+        trackedDummyHadParent[unit] = true
+      end
+      trackedDummyList[#trackedDummyList + 1] = unit
+    end
+  end
+
+  local function remove_candidate_unit(unit)
+    if unit then
+      trackedDummySet[unit] = nil
+      trackedDummyHadParent[unit] = nil
+    end
+  end
+
+  local function ensure_world_dummy_tracking()
+    if not isStudioFlag or not World or worldScanInitialized then
+      return
+    end
+    worldScanInitialized = true
+
+    local childAddedSig = safe_get(World, "ChildAdded")
+    if childAddedSig and childAddedSig.Connect then
+      local okConn, conn = pcall(childAddedSig.Connect, childAddedSig, function(child)
+        if safe_get(child, "Name") == GM_DUMMY_CONTAINER_NAME then
+          cachedDummyContainer = child
+        else
+          add_candidate_unit(child)
+        end
+      end)
+      if okConn and conn ~= nil then
+        hasWorldChildAdded = true
+        hostConns[#hostConns + 1] = conn
+      end
+    end
+
+    local childRemovedSig = safe_get(World, "ChildRemoved")
+    if childRemovedSig and childRemovedSig.Connect then
+      local okConn, conn = pcall(childRemovedSig.Connect, childRemovedSig, function(child)
+        if child == cachedDummyContainer then
+          cachedDummyContainer = nil
+        else
+          remove_candidate_unit(child)
+        end
+      end)
+      if okConn and conn ~= nil then
+        hostConns[#hostConns + 1] = conn
+      end
+    end
+
+    if World.FindFirstChild then
+      local okFind, found = pcall(World.FindFirstChild, World, GM_DUMMY_CONTAINER_NAME)
+      if okFind and found ~= nil then
+        cachedDummyContainer = found
+      end
+    end
+
+    if World.GetChildren then
+      local okCh, children = pcall(World.GetChildren, World)
+      if okCh and is_object_like(children) then
+        for _, child in ipairs(children) do
+          add_candidate_unit(child)
+        end
+      end
+    elseif is_object_like(safe_get(World, "children")) then
+      for _, child in ipairs(World.children) do
+        add_candidate_unit(child)
+      end
+    end
+  end
+
+  local function resolve_dummy_container()
+    if not isStudioFlag or not World then
+      return nil
+    end
+    if cachedDummyContainer ~= nil then
+      local okParent, parentVal = pcall(function()
+        return cachedDummyContainer.Parent
+      end)
+      if okParent and parentVal ~= nil then
+        return cachedDummyContainer
+      end
+      cachedDummyContainer = nil
+    end
+    if not hasWorldChildAdded and World.FindFirstChild then
+      local okFind, found = pcall(World.FindFirstChild, World, GM_DUMMY_CONTAINER_NAME)
+      if okFind and found ~= nil then
+        cachedDummyContainer = found
+      end
+    end
+    return cachedDummyContainer
+  end
+
+  local function get_dummy_units()
+    if not isStudioFlag then
+      return nil
+    end
+    ensure_world_dummy_tracking()
+
+    local out = {}
+    local seen = {}
+
+    local i = 1
+    while i <= #trackedDummyList do
+      local unit = trackedDummyList[i]
+      local stillValid = (trackedDummySet[unit] == true)
+        and (safe_get(unit, "destroyed") ~= true)
+      if stillValid and trackedDummyHadParent[unit] and safe_get(unit, "Parent") == nil then
+        stillValid = false
+      end
+      if not stillValid then
+        trackedDummySet[unit] = nil
+        trackedDummyHadParent[unit] = nil
+        trackedDummyList[i] = trackedDummyList[#trackedDummyList]
+        trackedDummyList[#trackedDummyList] = nil
+      else
+        if not seen[unit] then
+          seen[unit] = true
+          local dummyId = safe_get_attr(unit, ATTR_DUMMY_ID)
+          if dummyId ~= nil and dummyId ~= "" then
+            out[#out + 1] = unit
+          end
+        end
+        i = i + 1
+      end
+    end
+
+    local container = resolve_dummy_container()
+    if container then
+      local containerChildren = nil
+      if container.GetChildren then
+        local ok, children = pcall(container.GetChildren, container)
+        if ok and is_object_like(children) then
+          containerChildren = children
+        end
+      elseif is_object_like(container.children) then
+        containerChildren = container.children
+      end
+      if containerChildren then
+        for _, unit in ipairs(containerChildren) do
+          if unit and not seen[unit] then
+            seen[unit] = true
+            local dummyId = safe_get_attr(unit, ATTR_DUMMY_ID)
+            if dummyId ~= nil and dummyId ~= "" then
+              out[#out + 1] = unit
+            end
+          end
+        end
+      end
+    end
+
+    return out
+  end
+
+  function host.destroy()
+    disconnect_all(hostConns)
+    trackedDummySet = {}
+    trackedDummyHadParent = {}
+    trackedDummyList = {}
+    cachedDummyContainer = nil
+    worldScanInitialized = false
+    hasWorldChildAdded = false
+  end
 
   function host.get_server_time()
     return World:GetServerTime()
@@ -259,20 +497,44 @@ local function make_se_client_host(e)
 
   function host.get_player_render_inputs()
     local list = {}
-    if not Players or not Players.GetPlayers then
-      return list
+    if Players and Players.GetPlayers then
+      for _, player in pairs(Players:GetPlayers()) do
+        local char = player and player.Character
+        if char then
+          local pos = char:GetPosition()
+          list[#list + 1] = {
+            userId = player.UserId,
+            x = pos.x,
+            y = pos.y,
+            z = pos.z,
+            attrs = read_character_attrs(char),
+          }
+        end
+      end
     end
-    for _, player in pairs(Players:GetPlayers()) do
-      local char = player and player.Character
-      if char then
-        local pos = char:GetPosition()
-        list[#list + 1] = {
-          userId = player.UserId,
-          x = pos.x,
-          y = pos.y,
-          z = pos.z,
-          attrs = read_character_attrs(char),
-        }
+    if isStudioFlag then
+      local dummies = get_dummy_units()
+      if dummies then
+        for _, unit in ipairs(dummies) do
+          local dummyId = safe_get_attr(unit, ATTR_DUMMY_ID)
+          if dummyId ~= nil and dummyId ~= "" then
+            local okPos, pos = pcall(function()
+              if unit.GetPosition then
+                return unit:GetPosition()
+              end
+              return unit.Position
+            end)
+            if okPos and pos then
+              list[#list + 1] = {
+                userId = dummyId,
+                x = pos.x,
+                y = pos.y,
+                z = pos.z,
+                attrs = read_character_attrs(unit),
+              }
+            end
+          end
+        end
       end
     end
     return list
@@ -400,17 +662,29 @@ local function make_se_client_host(e)
   end
 
   function host.apply_fresnel(userId, mode)
-    local player = Players and Players:GetPlayerByUserId(userId)
+    local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
     local char = player and player.Character
-    if not char then
+    if not char and isStudioFlag then
+      local dummies = get_dummy_units()
+      if dummies then
+        for _, unit in ipairs(dummies) do
+          if safe_get_attr(unit, ATTR_DUMMY_ID) == userId then
+            char = unit
+            break
+          end
+        end
+      end
+    end
+    if not char or not char.EnableFresnelEffect then
       return
     end
     local spec = Protocol.fresnel_spec(mode)
-    char:EnableFresnelEffect(
-      spec.scale,
-      e.Color.New(spec.color.r, spec.color.g, spec.color.b, spec.color.a),
-      spec.intensity
-    )
+    local c = spec.color or {}
+    local r = math.floor(c.r or 255)
+    local gVal = math.floor(c.g or 255)
+    local b = math.floor(c.b or 255)
+    local rgb = r * 65536 + gVal * 256 + b
+    pcall(char.EnableFresnelEffect, char, spec.scale, rgb, spec.intensity)
   end
 
   function host.get_leader_view_params(leaderInfo)
@@ -710,7 +984,7 @@ end
 -- ============================================================================
 -- 模式 B：新模块化运行时桥接（UiHudView + UiRespawnShopView + UiLeaderboardView）
 -- ============================================================================
-local function make_modular_ui_bridge(e, rootNode, clientHost)
+local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
@@ -723,6 +997,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost)
   local hudView = UiHudView.new()
   local respawnView = UiRespawnShopView.new()
   local leaderboardView = UiLeaderboardView.new()
+  local gmView = nil
 
   local stateBox = {
     hud = nil,
@@ -851,6 +1126,35 @@ local function make_modular_ui_bridge(e, rootNode, clientHost)
     onSelectTab = on_select_tab,
   })
 
+  if isStudio == true then
+    local sendGmFn = opts and opts.sendGmCommand or nil
+    if not sendGmFn and e.RemoteEvent then
+      local gmEvent = e.RemoteEvent.New(GM_EVENT_NAME)
+      if gmEvent and gmEvent.FireServer then
+        sendGmFn = function(payload)
+          gmEvent:FireServer(payload)
+        end
+      end
+    end
+    local candidateGm = UiGmPanel.new()
+    local okGm = candidateGm:Init({
+      world      = World,
+      rootNode   = rootNode,
+      euiManager = euiManager,
+      sw         = vw,
+      sh         = vh,
+      Vector2    = e.Vector2,
+      Vector4    = e.Vector4,
+      Color      = e.Color,
+      Enums      = e.Enums,
+      isStudio   = true,
+      onCommand  = sendGmFn,
+    })
+    if okGm then
+      gmView = candidateGm
+    end
+  end
+
   local uiHost = {
     localUserId = localUserId,
     externalHudTimers = false,
@@ -870,6 +1174,9 @@ local function make_modular_ui_bridge(e, rootNode, clientHost)
       local now = read_now()
       stateBox.lastAppliedMask = mask
       hudView:UpdateHud(state, mask, now)
+      if gmView then
+        gmView:UpdateState(state)
+      end
       if stateBox.hud then
         respawnView:UpdateRespawn(stateBox.hud:get_respawn_state(), state)
       end
@@ -882,6 +1189,9 @@ local function make_modular_ui_bridge(e, rootNode, clientHost)
       local now = read_now()
       stateBox.lastAppliedMask = mask
       hudView:UpdateHud(state, mask, now)
+      if gmView then
+        gmView:UpdateState(state)
+      end
     end,
     update_respawn_ui = function(state)
       local hudStats = stateBox.hud and stateBox.hud:get_hud_state() or nil
@@ -1005,6 +1315,9 @@ local function make_modular_ui_bridge(e, rootNode, clientHost)
         stateBox.lastFrameHudSig = sig
         stateBox.lastAppliedMask = bMask
         hudView:UpdateHud(hudStats, bMask, now)
+        if gmView then
+          gmView:UpdateState(hudStats)
+        end
       end
     end
 
@@ -1015,6 +1328,9 @@ local function make_modular_ui_bridge(e, rootNode, clientHost)
     pcall(function() hudView:Destroy() end)
     pcall(function() respawnView:Destroy() end)
     pcall(function() leaderboardView:Destroy() end)
+    if gmView then
+      pcall(function() gmView:Destroy() end)
+    end
   end
 
   return {
@@ -1024,6 +1340,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost)
       hud = hudView,
       respawn = respawnView,
       leaderboard = leaderboardView,
+      gm = gmView,
     },
     sync_frame = sync_frame,
     destroy = destroy_views,
@@ -1031,7 +1348,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost)
   }
 end
 
-local function make_se_ui_host(e, rootNode, clientHost, sessionConns)
+local function make_se_ui_host(e, rootNode, clientHost, sessionConns, opts, isStudio)
   if not e or not e.game then
     return { mode = "noop", uiHost = {} }
   end
@@ -1040,7 +1357,7 @@ local function make_se_ui_host(e, rootNode, clientHost, sessionConns)
   if legacyHudPanel ~= nil or not world or not world.CreateUnit or not rootNode then
     return make_legacy_ui_adapter(e, rootNode, sessionConns)
   end
-  return make_modular_ui_bridge(e, rootNode, clientHost)
+  return make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
 end
 
 local function disable_native_actions(disableFn, e, isCustom)
@@ -1054,21 +1371,27 @@ local function disable_native_actions(disableFn, e, isCustom)
 end
 
 local function track_remote_result(sessionConns, res)
-  if type(res) ~= "table" and type(res) ~= "userdata" then
+  if not is_object_like(res) then
     return
   end
-  if res.Disconnect or res.disconnect then
+  local okDisc, hasDisc = pcall(function()
+    return res.Disconnect or res.disconnect
+  end)
+  if okDisc and hasDisc then
     track_conn(sessionConns, res)
     return
   end
-  for _, item in ipairs(res) do
-    track_conn(sessionConns, item)
+  if type(res) == "table" then
+    for _, item in ipairs(res) do
+      track_conn(sessionConns, item)
+    end
   end
 end
 
 local function mount_session(opts)
   opts = opts or {}
   local e = get_env(opts.env)
+  local isStudio = resolve_is_studio(opts, e)
   local sessionConns = {}
 
   local isCustomDisable = (opts.disableCoreGui ~= nil)
@@ -1084,14 +1407,15 @@ local function mount_session(opts)
   end
   disable_native_actions(disableFn, e, isCustomDisable)
 
-  local clientHost = opts.clientHost or make_se_client_host(e)
+  local ownsClientHost = (opts.clientHost == nil)
+  local clientHost = opts.clientHost or make_se_client_host(e, isStudio)
   local renderer = BladeRenderer.new(clientHost)
   local rootNode = opts.rootNode or get_eui_root(e)
 
   local uiBridge = nil
   local uiHost = opts.uiHost
   if not uiHost then
-    uiBridge = make_se_ui_host(e, rootNode, clientHost, sessionConns)
+    uiBridge = make_se_ui_host(e, rootNode, clientHost, sessionConns, opts, isStudio)
     uiHost = uiBridge.uiHost
   end
   if opts.sendIntent then
@@ -1116,6 +1440,7 @@ local function mount_session(opts)
 
   local rawShowTips = (uiBridge and uiBridge.rawShowTips) or make_show_tips_fn(e)
   local isModular = (uiBridge and uiBridge.mode == "modular") == true
+  local gmView = (isStudio and isModular and uiBridge and uiBridge.views and uiBridge.views.gm) or nil
 
   local useItemFn = function(dir)
     local ok, reason = hud:request_use_held_item(dir)
@@ -1135,12 +1460,24 @@ local function mount_session(opts)
 
   if opts.bindUseItem then
     track_conn(sessionConns, opts.bindUseItem(useItemFn))
+    if isStudio and gmView and e.game and e.Enums and e.Enums.KeyCode and e.Enums.KeyCode.G ~= nil then
+      local uis = get_service_safe(e.game, "UserInputService")
+      if uis and uis.InputBegan and uis.InputBegan.Connect then
+        track_conn(sessionConns, uis.InputBegan:Connect(function(inputObj, processed)
+          if not processed and isStudio and inputObj and inputObj.KeyCode == e.Enums.KeyCode.G then
+            gmView:ToggleExpanded()
+          end
+        end))
+      end
+    end
   elseif e.game and e.Enums and e.Enums.KeyCode then
     local uis = get_service_safe(e.game, "UserInputService")
     if uis and uis.InputBegan and uis.InputBegan.Connect then
       track_conn(sessionConns, uis.InputBegan:Connect(function(inputObj, processed)
         if not processed and inputObj and inputObj.KeyCode == e.Enums.KeyCode.E then
           useItemFn()
+        elseif not processed and isStudio and gmView and e.Enums.KeyCode.G ~= nil and inputObj and inputObj.KeyCode == e.Enums.KeyCode.G then
+          gmView:ToggleExpanded()
         end
       end))
     end
@@ -1161,7 +1498,20 @@ local function mount_session(opts)
   end
   if bindRemoteFn then
     local remoteRes = bindRemoteFn(
-      function(payload) hud:on_state_message(payload) end,
+      function(payload)
+        if isStudio and type(payload) == "table" and payload.kind == "gm_ack" then
+          if gmView then
+            gmView:OnAck(payload)
+          end
+          if payload.ok == false then
+            local reason = tostring(payload.reason or "unknown")
+            local tipMsg = GM_ACK_ERROR_TIPS[reason] or ("GM 操作失败: " .. reason)
+            rawShowTips(tipMsg, 1.5)
+          end
+          return
+        end
+        hud:on_state_message(payload)
+      end,
       function(payload) hud:on_fx_message(payload) end
     )
     track_remote_result(sessionConns, remoteRes)
@@ -1211,8 +1561,10 @@ local function mount_session(opts)
     rootNode = rootNode,
     envGame = e and e.game or nil,
     clientHost = opts.clientHost,
+    ownedClientHost = ownsClientHost and clientHost or nil,
     usesDefaultClientHost = (opts.clientHost == nil),
     uiHostArg = opts.uiHost,
+    isStudio = isStudio,
     conns = sessionConns,
     uiBridge = uiBridge,
     fxPlayer = fxPlayer,
@@ -1230,6 +1582,9 @@ function Init.Destroy()
     return
   end
   disconnect_all(session.conns)
+  if session.ownedClientHost and session.ownedClientHost.destroy then
+    pcall(session.ownedClientHost.destroy)
+  end
   if session.fxPlayer and session.fxPlayer.destroy then
     session.fxPlayer:destroy()
   end
@@ -1243,6 +1598,7 @@ function Init.Init(opts)
   opts = opts or {}
   local e = get_env(opts.env)
   local rootNode = opts.rootNode or get_eui_root(e)
+  local isStudio = resolve_is_studio(opts, e)
 
   if _activeSession then
     local sameRoot = (_activeSession.rootNode == rootNode)
@@ -1250,7 +1606,8 @@ function Init.Init(opts)
     local sameClient = (opts.clientHost == nil and _activeSession.usesDefaultClientHost and _activeSession.envGame == (e and e.game or nil))
       or (opts.clientHost ~= nil and _activeSession.clientHost == opts.clientHost)
     local sameUiHost = (_activeSession.uiHostArg == opts.uiHost)
-    if sameRoot and sameClient and sameUiHost then
+    local sameStudio = (_activeSession.isStudio == isStudio)
+    if sameRoot and sameClient and sameUiHost and sameStudio then
       return _activeSession.renderer
     end
   end

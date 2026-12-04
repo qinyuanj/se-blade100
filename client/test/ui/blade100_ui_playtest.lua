@@ -74,7 +74,7 @@ local function jump_core_rect(jc)
   }
 end
 
-local function build_controlled_session(mode, sentIntents)
+local function build_controlled_session(mode, sentIntents, sentGmCommands)
   local Players = game:GetService("Players")
   local localPlayer = Players.LocalPlayer
   local localUid = safe_get(localPlayer, "UserId") or "local_studio"
@@ -180,6 +180,15 @@ local function build_controlled_session(mode, sentIntents)
             end,
             OnClientEvent = make_dummy_signal(),
           }
+        elseif Config.EVENTS.GM and name == Config.EVENTS.GM then
+          return {
+            FireServer = function(_, payload)
+              if sentGmCommands then
+                sentGmCommands[#sentGmCommands + 1] = payload
+              end
+            end,
+            OnClientEvent = make_dummy_signal(),
+          }
         end
         return {
           FireServer = function() end,
@@ -210,14 +219,20 @@ local function build_controlled_session(mode, sentIntents)
     get_leader_view_params = function() return nil end,
   }
 
-  local renderer = ClientInit.start({
+  local initOpts = {
     env = wrappedEnv,
     clientHost = fakeClientHost,
     bindRemoteEvents = function() end,
     sendIntent = function(payload)
       sentIntents[#sentIntents + 1] = payload
     end,
-  })
+  }
+  if sentGmCommands then
+    initOpts.sendGmCommand = function(payload)
+      sentGmCommands[#sentGmCommands + 1] = payload
+    end
+  end
+  local renderer = ClientInit.start(initOpts)
 
   return renderer, localUid, baseTime
 end
@@ -374,6 +389,31 @@ local function inject_state(mode, renderer, localUid, baseTime)
       caps = {},
     })
     renderer.views.leaderboard:Open("kill")
+  elseif mode == "S5_GM_COLLAPSED" or mode == "S6_GM_EXPANDED_TABS" or mode == "S7_GM_LIVE_RANGE" then
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = (mode == "S7_GM_LIVE_RANGE") and 6 or 4,
+      bladeMaxDur = (mode == "S7_GM_LIVE_RANGE") and 54 or 27,
+      bladeCount = 5,
+      aliveBladeCount = (mode == "S7_GM_LIVE_RANGE") and 3 or 5,
+      bladeSpeedDeg = 150,
+      bladeLength = 4.0,
+      walkSpeed = 7.8,
+      health = (mode == "S7_GM_LIVE_RANGE") and 110 or 130,
+      maxHealth = 130,
+      shieldRemain = (mode == "S5_GM_COLLAPSED") and 3.2 or 0.0,
+      stunRemain = 0.0,
+      slowRemain = (mode == "S7_GM_LIVE_RANGE") and 6.5 or 0.0,
+      reforgeRemain = 0.0,
+      isShielded = (mode == "S5_GM_COLLAPSED"),
+      isSlowed = (mode == "S7_GM_LIVE_RANGE"),
+      heldItem = Config.HELD_ITEM.TELEPORT,
+      canUseHeldItem = true,
+      killCount = (mode == "S7_GM_LIVE_RANGE") and 3 or 1,
+      isLeader = false,
+      caps = { bladeLevel = false, bladeCount = false, bladeSpeed = false, bladeLength = false, walkSpeed = false, maxHealth = false },
+    })
   end
 end
 
@@ -430,6 +470,94 @@ local function assert_layout_safety(r)
   end
 end
 
+local function is_gm_mode(mode)
+  return mode == "S5_GM_COLLAPSED" or mode == "S6_GM_EXPANDED_TABS" or mode == "S7_GM_LIVE_RANGE"
+end
+
+local function assert_gm_layout_safety(r, activeNodeName)
+  local em = TF.euiManager
+  local sw, sh = 1280, 720
+  if em and em.GetDeviceResolution then
+    local ok, res = pcall(em.GetDeviceResolution, em)
+    if ok and res then
+      sw = res.x or res.X or sw
+      sh = res.y or res.Y or sh
+    end
+  end
+
+  local layout = UiLayout.Compute(sw, sh)
+  local joyRect = core_zone_rect(layout.zones.joystick)
+  local jumpRect = core_zone_rect(layout.zones.jump)
+  local jumpCoreRect = jump_core_rect(layout.zones.jumpCore)
+  local topLeftRect = core_zone_rect(layout.zones.topLeftSys)
+  local topRightRect = core_zone_rect(layout.zones.topRightSys)
+  local centerRect = core_zone_rect(layout.zones.centerClear)
+
+  local node = TF.findNodeOrFail(r, activeNodeName, "gm_" .. activeNodeName)
+  r:assertEqual(activeNodeName .. "_zorder_70", safe_get(node, "LocalZOrder"), 70)
+
+  local rect = node_rect_in_root(node, 0, 0)
+  r:assertNotNil(activeNodeName .. "_rect", rect)
+  if rect then
+    local inBounds = (rect.x1 >= -1) and (rect.x2 <= sw + 1) and (rect.y1 >= -1) and (rect.y2 <= layout.topSafeY + 1)
+    r:assert(activeNodeName .. "_in_safe_bounds", inBounds,
+      string.format("rect=(%.1f,%.1f,%.1f,%.1f) screen=(%d,%d) topSafeY=%.1f",
+        rect.x1, rect.y1, rect.x2, rect.y2, sw, sh, layout.topSafeY))
+    r:assert(activeNodeName .. "_no_joy", not rects_overlap(rect, joyRect), "overlaps joystick")
+    r:assert(activeNodeName .. "_no_jump", not rects_overlap(rect, jumpRect), "overlaps jump")
+    r:assert(activeNodeName .. "_no_jumpCore", not rects_overlap(rect, jumpCoreRect), "overlaps jumpCore")
+    r:assert(activeNodeName .. "_no_topLeft", not rects_overlap(rect, topLeftRect), "overlaps topLeftSys")
+    r:assert(activeNodeName .. "_no_topRight", not rects_overlap(rect, topRightRect), "overlaps topRightSys")
+    r:assert(activeNodeName .. "_no_centerClear", not rects_overlap(rect, centerRect), "overlaps centerClear")
+
+    local hudNames = {
+      "panel_topBarOuter",
+      "panel_bladeSlotsOuter",
+      "btn_useHeldItem",
+      "panel_miniBoard",
+    }
+    for _, meta in ipairs(UiStyle.STAT_META) do
+      hudNames[#hudNames + 1] = "panel_stat_" .. meta.key
+    end
+    for _, hudName in ipairs(hudNames) do
+      local hudNode = TF.findNode(hudName)
+      if hudNode and safe_get(hudNode, "Visible") == true then
+        local hudRect = node_rect_in_root(hudNode, 0, 0)
+        r:assert(activeNodeName .. "_no_" .. hudName, not rects_overlap(rect, hudRect), "overlaps " .. hudName)
+      end
+    end
+  end
+
+  if activeNodeName == "btn_gmToggle" and rect then
+    r:assert("gm_toggle_min_height", (rect.y2 - rect.y1) >= 43.5, "height=" .. tostring(rect.y2 - rect.y1))
+  elseif activeNodeName == "panel_gmDrawer" and rect then
+    local drawerW = rect.x2 - rect.x1
+    local drawerH = rect.y2 - rect.y1
+    r:assert("gm_drawer_positive_size", drawerW >= 179 and drawerH > 0,
+      string.format("w=%.1f h=%.1f", drawerW, drawerH))
+    local requiredChildren = {
+      "label_gmTitle",
+      "btn_gmClose",
+      "panel_gmTabs",
+      "btn_gmTab_self",
+      "btn_gmTab_items",
+      "btn_gmTab_range",
+      "panel_gmFooter",
+      "btn_gmResetAll",
+    }
+    for _, childName in ipairs(requiredChildren) do
+      local ch = TF.findNodeOrFail(r, childName, "gm_child_" .. childName)
+      local sz = safe_get(ch, "Size")
+      if sz then
+        local cw = sz.x or sz.X or 0
+        local chH = sz.y or sz.Y or 0
+        r:assert("gm_child_" .. childName .. "_no_clip", cw <= drawerW + 2 and chH <= drawerH + 2,
+          string.format("child=(%.1f,%.1f) drawer=(%.1f,%.1f)", cw, chH, drawerW, drawerH))
+      end
+    end
+  end
+end
+
 function M.run(mode)
   mode = mode or "S1_NORMAL"
   local suiteName = "blade100_ui_" .. tostring(mode)
@@ -437,6 +565,7 @@ function M.run(mode)
   print("[TEST:START] " .. suiteName)
 
   local sentIntents = {}
+  local sentGmCommands = is_gm_mode(mode) and {} or nil
   local ctx = {}
 
   local steps = {
@@ -461,7 +590,7 @@ function M.run(mode)
       name = "setup_and_inject_" .. tostring(mode),
       delay = 0.2,
       fn = function(r)
-        local renderer, localUid, baseTime = build_controlled_session(mode, sentIntents)
+        local renderer, localUid, baseTime = build_controlled_session(mode, sentIntents, sentGmCommands)
         ctx.renderer = renderer
         ctx.localUid = localUid
         ctx.baseTime = baseTime
@@ -571,12 +700,161 @@ function M.run(mode)
           TF.safeClick(r, "btn_tab_kill")
           TF.safeClick(r, "btn_scope_room")
           r:assertVisible("s4_list_rows", TF.findNodeOrFail(r, "list_boardRows", "s4_list"))
+
+        elseif mode == "S5_GM_COLLAPSED" then
+          local gmToggle = TF.findNodeOrFail(r, "btn_gmToggle", "s5_gm_toggle")
+          local gmDrawer = TF.findNodeOrFail(r, "panel_gmDrawer", "s5_gm_drawer")
+          r:assertVisible("s5_gm_toggle_visible", gmToggle)
+          r:assertHidden("s5_gm_drawer_hidden", gmDrawer)
+          assert_gm_layout_safety(r, "btn_gmToggle")
+
+        elseif mode == "S6_GM_EXPANDED_TABS" then
+          local gmToggle = TF.findNodeOrFail(r, "btn_gmToggle", "s6_gm_toggle")
+          local gmDrawer = TF.findNodeOrFail(r, "panel_gmDrawer", "s6_gm_drawer")
+          r:assertVisible("s6_init_toggle_visible", gmToggle)
+          TF.safeClick(r, "btn_gmToggle")
+          r:assertHidden("s6_toggle_hidden_after_open", gmToggle)
+          r:assertVisible("s6_drawer_visible_after_open", gmDrawer)
+          assert_gm_layout_safety(r, "panel_gmDrawer")
+
+          -- 校验 3 Tab 切换与对应动作按钮派发
+          local listSelf = TF.findNodeOrFail(r, "list_gmActions_self", "s6_list_self")
+          local listItems = TF.findNodeOrFail(r, "list_gmActions_items", "s6_list_items")
+          local listRange = TF.findNodeOrFail(r, "list_gmActions_range", "s6_list_range")
+          r:assertVisible("s6_self_tab_default", listSelf)
+          r:assertHidden("s6_items_tab_hidden", listItems)
+          r:assertHidden("s6_range_tab_hidden", listRange)
+
+          local beforeCmds = #sentGmCommands
+          TF.safeClick(r, "btn_gmAct_upgrade_lv")
+          r:assertEqual("s6_cmd_upgrade_lv_sent", #sentGmCommands, beforeCmds + 1)
+          if sentGmCommands[#sentGmCommands] then
+            r:assertEqual("s6_cmd_upgrade_lv_action", sentGmCommands[#sentGmCommands].action, "upgrade_stat")
+            r:assertEqual("s6_cmd_upgrade_lv_stat", sentGmCommands[#sentGmCommands].stat, "lv")
+          end
+
+          TF.safeClick(r, "btn_gmTab_items")
+          r:assertHidden("s6_self_hidden_on_items", listSelf)
+          r:assertVisible("s6_items_visible_on_items", listItems)
+          TF.safeClick(r, "btn_gmAct_give_snowball")
+          if sentGmCommands[#sentGmCommands] then
+            r:assertEqual("s6_cmd_snowball_action", sentGmCommands[#sentGmCommands].action, "give_held_item")
+          end
+
+          TF.safeClick(r, "btn_gmTab_range")
+          r:assertHidden("s6_items_hidden_on_range", listItems)
+          r:assertVisible("s6_range_visible_on_range", listRange)
+          TF.safeClick(r, "btn_gmAct_spawn_dummy_normal")
+          if sentGmCommands[#sentGmCommands] then
+            r:assertEqual("s6_cmd_dummy_action", sentGmCommands[#sentGmCommands].action, "spawn_dummy")
+          end
+
+          TF.safeClick(r, "btn_gmResetAll")
+          if sentGmCommands[#sentGmCommands] then
+            r:assertEqual("s6_cmd_reset_all", sentGmCommands[#sentGmCommands].action, "reset_sandbox")
+          end
+
+          -- 关闭按钮折叠互斥 + 重新展开保留截图检查点
+          TF.safeClick(r, "btn_gmClose")
+          r:assertVisible("s6_toggle_restored_after_close", gmToggle)
+          r:assertHidden("s6_drawer_hidden_after_close", gmDrawer)
+          TF.safeClick(r, "btn_gmToggle")
+          TF.safeClick(r, "btn_gmTab_self")
+          r:assertVisible("s6_drawer_reopened_for_ss", gmDrawer)
+
+        elseif mode == "S7_GM_LIVE_RANGE" then
+          local gmToggle = TF.findNodeOrFail(r, "btn_gmToggle", "s7_gm_toggle")
+          local gmDrawer = TF.findNodeOrFail(r, "panel_gmDrawer", "s7_gm_drawer")
+          if gmToggle.Visible == true then
+            TF.safeClick(r, "btn_gmToggle")
+          end
+          r:assertVisible("s7_drawer_visible", gmDrawer)
+          assert_gm_layout_safety(r, "panel_gmDrawer")
+          TF.safeClick(r, "btn_gmTab_range")
+          r:assertVisible("s7_range_list", TF.findNodeOrFail(r, "list_gmActions_range", "s7_list_range"))
+
+          local beforeCmds = #sentGmCommands
+          TF.safeClick(r, "btn_gmAct_spawn_dummy_normal")
+          TF.safeClick(r, "btn_gmAct_dummy_break_all")
+          TF.safeClick(r, "btn_gmResetAll")
+          r:assertEqual("s7_range_cmds_dispatched", #sentGmCommands, beforeCmds + 3)
+          if sentGmCommands[#sentGmCommands] then
+            r:assertEqual("s7_last_cmd_reset", sentGmCommands[#sentGmCommands].action, "reset_sandbox")
+          end
         end
       end,
     },
 
     TF.screenshotStep(mode),
   }
+
+  TF.runSteps(runner, steps)
+  return runner
+end
+
+---实机联调辅助：直接驱动当前真实运行中的 Studio GM 面板（不替换服务端/客户端会话）
+function M.runLiveGmCheck(opts)
+  opts = opts or {}
+  local suiteName = "blade100_ui_GM_LIVE"
+  local runner = TF.createRunner(suiteName)
+  print("[TEST:START] " .. suiteName)
+
+  local steps = {
+    TF.scene("实机 GM 面板折叠态检查"),
+    {
+      name = "live_gm_collapsed",
+      delay = 0.2,
+      fn = function(r)
+        assert_layout_safety(r)
+        local gmToggle = TF.findNodeOrFail(r, "btn_gmToggle", "live_toggle")
+        local gmDrawer = TF.findNodeOrFail(r, "panel_gmDrawer", "live_drawer")
+        r:assertVisible("live_toggle_visible", gmToggle)
+        r:assertHidden("live_drawer_hidden", gmDrawer)
+        assert_gm_layout_safety(r, "btn_gmToggle")
+      end,
+    },
+    TF.screenshotStep("LIVE_GM_COLLAPSED"),
+
+    TF.scene("实机 GM 面板展开态与 Tab 切换"),
+    {
+      name = "live_gm_expand_and_tabs",
+      delay = 0.3,
+      fn = function(r)
+        TF.safeClick(r, "btn_gmToggle")
+        r:assertVisible("live_drawer_open", TF.findNodeOrFail(r, "panel_gmDrawer", "live_drawer_open"))
+        assert_gm_layout_safety(r, "panel_gmDrawer")
+        TF.safeClick(r, "btn_gmTab_items")
+        r:assertVisible("live_items_tab", TF.findNodeOrFail(r, "list_gmActions_items", "live_list_items"))
+        TF.safeClick(r, "btn_gmTab_range")
+        r:assertVisible("live_range_tab", TF.findNodeOrFail(r, "list_gmActions_range", "live_list_range"))
+      end,
+    },
+    TF.screenshotStep("LIVE_GM_EXPANDED"),
+
+    TF.scene("实机生成带刀假人与状态验证"),
+    {
+      name = "live_gm_spawn_dummy",
+      delay = 0.4,
+      fn = function(r)
+        TF.safeClick(r, "btn_gmAct_spawn_dummy_normal")
+        if opts.breakDummy ~= false then
+          TF.safeClick(r, "btn_gmAct_dummy_slow")
+        end
+      end,
+    },
+    TF.screenshotStep("LIVE_GM_RANGE"),
+  }
+
+  if opts.resetAtEnd ~= false then
+    steps[#steps + 1] = TF.scene("实机一键重置清理残留")
+    steps[#steps + 1] = {
+      name = "live_gm_reset_sandbox",
+      delay = 0.5,
+      fn = function(r)
+        TF.safeClick(r, "btn_gmResetAll")
+      end,
+    }
+  end
 
   TF.runSteps(runner, steps)
   return runner

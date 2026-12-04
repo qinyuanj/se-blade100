@@ -6,6 +6,10 @@ LeaderboardStore.__index = LeaderboardStore
 
 local TIME_EPS = 1e-9
 
+local function is_dummy(player)
+  return player == nil or player.isDummy == true or Config.is_dummy_user_id(player.userId)
+end
+
 local function is_better_rank_entry(a, b)
   if a.score ~= b.score then
     return a.score > b.score
@@ -53,16 +57,18 @@ function LeaderboardStore:on_player_join(player, now)
   player.isLeader = false
 end
 
----记录击杀事件（只累增脏标记，绝不直写数据库）并判定是否击杀当前榜首
+---记录击杀事件（只累增脏标记，绝不直写数据库）并判定是否击杀当前榜首；假人击杀与被杀绝不累增全服脏增量
 function LeaderboardStore:on_kill(killer, victim, now)
   local tNow = now or 0.0
   local prevLeaderId = self.leaderUserId
   local wasLeaderKill = (victim ~= nil) and (prevLeaderId ~= nil) and (victim.userId == prevLeaderId)
   if killer then
-    killer.totalKillCount = (killer.totalKillCount or 0) + 1
-    killer.dirtyKillDelta = (killer.dirtyKillDelta or 0) + 1
     killer.killAchievedAt = tNow
     killer.killAchievedSeq = self:_next_seq()
+    if (not is_dummy(killer)) and (not is_dummy(victim)) then
+      killer.totalKillCount = (killer.totalKillCount or 0) + 1
+      killer.dirtyKillDelta = (killer.dirtyKillDelta or 0) + 1
+    end
   end
   return {
     wasLeaderKill = wasLeaderKill,
@@ -70,9 +76,9 @@ function LeaderboardStore:on_kill(killer, victim, now)
   }
 end
 
----记录复活事件（更新会话成就时间与全服历史累计脏增量，不破坏 R-050 单次会话 respawnCount）
+---记录复活事件（更新会话成就时间与全服历史累计脏增量，不破坏 R-050 单次会话 respawnCount；跳过假人）
 function LeaderboardStore:on_respawn(player, now)
-  if not player then
+  if is_dummy(player) then
     return
   end
   local tNow = now or 0.0
@@ -227,7 +233,7 @@ local function enqueue_dirty_entry(queue, userId, board, delta, total, name)
 end
 
 function LeaderboardStore:_harvest_player(player)
-  if not player then
+  if is_dummy(player) then
     return false
   end
   local harvested = false

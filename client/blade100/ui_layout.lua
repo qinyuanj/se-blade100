@@ -140,6 +140,61 @@ function UiLayout.Compute(sw, sh)
     rowH    = 44 * scale,
   }
 
+  -- Studio-only 右侧独立安全带 GM 调试抽屉布局（停靠 C）
+  local gmGap = 10 * scale
+  local gmToggleSize = {
+    w = math.max(120, 136 * scale),
+    h = math.max(44, 46 * scale),
+  }
+  local gmDrawerBottom = math.max(zones.jump.y2, hud.useItemCenter.y + hud.useItemSize.h * 0.5) + gmGap
+  local gmDrawerTop = (hud.miniBoardCenter.y - hud.miniBoardSize.h * 0.5) - gmGap
+  local gmDrawerH = math.max(0, gmDrawerTop - gmDrawerBottom)
+  local gmDrawerW = math.max(0, math.min(340 * scale, (sw - safeX) - zones.centerClear.x2 - gmGap))
+  local gmHeaderH = math.max(36, 40 * scale)
+  local gmTabBarH = math.max(34, 36 * scale)
+  local gmFooterH = math.max(44, 46 * scale)
+  local gmPadV = 16 * scale
+  local gmChromeH = gmHeaderH + gmTabBarH + gmFooterH + gmPadV
+  local gmScrollH
+  if gmDrawerH <= 0 then
+    gmHeaderH = 0
+    gmTabBarH = 0
+    gmFooterH = 0
+    gmScrollH = 0
+  elseif gmDrawerH < gmChromeH + 48 then
+    local usableH = math.max(0, gmDrawerH - math.min(gmPadV, gmDrawerH * 0.08))
+    local ratio = usableH / (gmHeaderH + gmTabBarH + gmFooterH + 48)
+    gmHeaderH = math.floor(gmHeaderH * ratio)
+    gmTabBarH = math.floor(gmTabBarH * ratio)
+    gmFooterH = math.floor(gmFooterH * ratio)
+    gmScrollH = math.max(0, usableH - gmHeaderH - gmTabBarH - gmFooterH)
+  else
+    gmScrollH = gmDrawerH - gmChromeH
+  end
+
+  local gm = {
+    gap          = gmGap,
+    drawerBottom = gmDrawerBottom,
+    drawerTop    = gmDrawerTop,
+    toggleSize   = gmToggleSize,
+    toggleCenter = {
+      x = sw - safeX - gmToggleSize.w * 0.5,
+      y = gmDrawerTop - gmToggleSize.h * 0.5,
+    },
+    drawerSize   = {
+      w = gmDrawerW,
+      h = gmDrawerH,
+    },
+    drawerCenter = {
+      x = sw - safeX - gmDrawerW * 0.5,
+      y = (gmDrawerBottom + gmDrawerTop) * 0.5,
+    },
+    headerH      = gmHeaderH,
+    tabBarH      = gmTabBarH,
+    footerH      = gmFooterH,
+    scrollH      = gmScrollH,
+  }
+
   return {
     sw          = sw,
     sh          = sh,
@@ -152,6 +207,7 @@ function UiLayout.Compute(sw, sh)
     hud         = hud,
     respawn     = respawn,
     leaderboard = leaderboard,
+    gm          = gm,
   }
 end
 
