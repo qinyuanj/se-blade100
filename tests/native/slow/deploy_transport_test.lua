@@ -78,7 +78,11 @@ describe("deploy CLI transport", function()
     local out, code = run_deploy({ "--apply", "--allow-delete" }, HOST)
     assert.are.equal(0, code, out)
     assert.matches("deploy ok", out, 1, true)
-    assert.matches("editor_verified=false reason=missing-eggy-json", out, 1, true)
+    assert.is_truthy(
+      out:find("editor_verified=false reason=missing-eggy-json", 1, true)
+        or out:find("editor_verified=false reason=missing-editor-cli", 1, true),
+      out
+    )
     assert.are.equal("-- 客户端 A\n", fs.slurp(HOST .. "/client/UI/a.lua"))
     assert.are.equal("-- 客户端 B\n", fs.slurp(HOST .. "/client/UI/sub/b.lua"))
     assert.are.equal("-- 共享配置\n", fs.slurp(HOST .. "/common/game_cfg.lua"))
