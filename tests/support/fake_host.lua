@@ -1,0 +1,379 @@
+-- 内存假宿主：实现 Engine Host Seam 契约，供离线 Busted 端到端测试使用
+local FakeHost = {}
+
+---创建确定性 LCG 伪随机数生成器（[0, 1)）
+local function make_lcg(seed)
+  local state = seed or 123456789
+  return function()
+    state = (1103515245 * state + 12345) % 2147483648
+    return state / 2147483648
+  end
+end
+
+---构建实现完整 Engine Host Seam 的内存假宿主实例
+function FakeHost.new(opts)
+  opts = opts or {}
+  local clockNow = opts.start_time or 0.0
+  local lcg = make_lcg(opts.seed or 42)
+  local seq = opts.rand_seq
+  local seqIdx = 0
+
+  local characters = {}
+  local destroyedHistory = {}
+  local permStorage = opts.perm_storage or {}
+  local permLoadCalls = {}
+  local permSaveCalls = {}
+  local loadPermHandler = opts.load_perm_handler
+  local savePermHandler = opts.save_perm_handler
+  local promptGoodsCalls = {}
+  local boardWrites = {}
+  local fxBatches = {}
+  local uiMessages = {}
+  local closeCallbacks = {}
+  local iceBlocks = {}
+  local soulOrbs = {}
+  local staticRaycast = opts.raycast_static
+  local customSaveBoardScores = opts.save_board_scores
+  local boardTops = opts.board_tops or { kill = {}, respawn = {} }
+  local boardTopReads = 0
+
+  local host = {}
+
+  function host.now()
+    return clockNow
+  end
+
+  function host.rand()
+    if seq then
+      seqIdx = seqIdx + 1
+      if seq[seqIdx] ~= nil then
+        return seq[seqIdx]
+      end
+    end
+    return lcg()
+  end
+
+  function host.configure_character(userId)
+    local char = characters[userId]
+    if not char then
+      char = {
+        userId = userId,
+        x = 0.0,
+        y = 0.0,
+        z = 0.0,
+        yaw = 0.0,
+        attrs = {},
+        controller = {},
+        visible = true,
+        fresnel = { scale = 0, color = nil, intensity = 0 },
+      }
+      characters[userId] = char
+    end
+    char.controller.climbEnabled = false
+    char.controller.liftedEnabled = false
+    char.controller.states = {
+      EggyLiftStart = false,
+      Climbing = false,
+      EggyRush = false,
+      EggyRoll = false,
+      Jumping = true,
+    }
+    char.configured = true
+  end
+
+  function host.get_player_position(userId)
+    local char = characters[userId]
+    if not char then
+      return nil
+    end
+    return char.x, char.y, char.z, char.yaw
+  end
+
+  function host.get_player_forward(userId)
+    local char = characters[userId]
+    if not char then
+      return nil
+    end
+    if char.forwardX ~= nil and char.forwardZ ~= nil then
+      return char.forwardX, char.forwardZ
+    end
+    local yaw = char.yaw or 0.0
+    return math.cos(yaw), math.sin(yaw)
+  end
+
+  function host.teleport_player(userId, x, y, z)
+    local char = characters[userId]
+    if not char then
+      char = {
+        userId = userId,
+        attrs = {},
+        controller = {},
+        visible = true,
+        fresnel = { scale = 0, color = nil, intensity = 0 },
+      }
+      characters[userId] = char
+    end
+    char.x = x
+    char.y = y
+    char.z = z
+  end
+
+  function host.raycast_static(ox, oy, oz, dx, dy, dz)
+    if staticRaycast then
+      return staticRaycast(ox, oy, oz, dx, dy, dz)
+    end
+    return nil
+  end
+
+  function host.sync_player(userId, attrs, controllerProps)
+    local char = characters[userId]
+    if not char then
+      return
+    end
+    if attrs then
+      for k, v in pairs(attrs) do
+        char.attrs[k] = v
+      end
+    end
+    if controllerProps then
+      if controllerProps.maxHealth ~= nil then
+        char.controller.maxHealth = controllerProps.maxHealth
+      end
+      if controllerProps.health ~= nil then
+        char.controller.health = controllerProps.health
+      end
+      if controllerProps.walkSpeed ~= nil then
+        char.controller.walkSpeed = controllerProps.walkSpeed
+      end
+      if controllerProps.jumpingEnabled ~= nil then
+        char.controller.states = char.controller.states or {}
+        char.controller.states.Jumping = controllerProps.jumpingEnabled
+      end
+      if controllerProps.visible ~= nil then
+        char.visible = controllerProps.visible
+      end
+      if controllerProps.fresnel ~= nil then
+        char.fresnel = {
+          mode = controllerProps.fresnel.mode,
+          scale = controllerProps.fresnel.scale,
+          color = controllerProps.fresnel.color,
+          intensity = controllerProps.fresnel.intensity,
+        }
+      end
+    end
+  end
+
+  function host.destroy_character(userId)
+    if characters[userId] then
+      characters[userId] = nil
+    end
+    destroyedHistory[#destroyedHistory + 1] = {
+      userId = userId,
+      time = clockNow,
+    }
+  end
+
+  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp)
+    iceBlocks[id] = { id = id, kind = kind, x = x, y = y, z = z, hp = hp, maxHp = maxHp }
+  end
+
+  function host.remove_ice_block(id)
+    iceBlocks[id] = nil
+  end
+
+  function host.upsert_soul_orb(id, x, y, z)
+    soulOrbs[id] = { id = id, x = x, y = y, z = z }
+  end
+
+  function host.remove_soul_orb(id)
+    soulOrbs[id] = nil
+  end
+
+  function host.broadcast_fx(events)
+    fxBatches[#fxBatches + 1] = events
+  end
+
+  function host.send_ui(userId, payload)
+    uiMessages[#uiMessages + 1] = { target = userId, payload = payload }
+  end
+
+  function host.broadcast_ui(payload)
+    uiMessages[#uiMessages + 1] = { target = "all", payload = payload }
+  end
+
+  function host.load_perm(userId)
+    permLoadCalls[#permLoadCalls + 1] = userId
+    if loadPermHandler then
+      return loadPermHandler(userId)
+    end
+    return permStorage[userId], true
+  end
+
+  function host.save_perm(userId, data)
+    permSaveCalls[#permSaveCalls + 1] = { userId = userId, data = data, time = clockNow }
+    if savePermHandler then
+      local ok, err = savePermHandler(userId, data)
+      if not ok then
+        return false, err or "save_failed"
+      end
+    end
+    permStorage[userId] = data
+    return true, nil
+  end
+
+  function host.save_board_scores(entries)
+    boardWrites[#boardWrites + 1] = entries
+    if customSaveBoardScores then
+      return customSaveBoardScores(entries)
+    end
+    return true
+  end
+
+  function host.load_board_top(boardKind, limit)
+    boardTopReads = boardTopReads + 1
+    local src = boardTops[boardKind] or {}
+    local maxRows = math.min(#src, limit or 10)
+    local out = {}
+    for i = 1, maxRows do
+      out[i] = src[i]
+    end
+    return out
+  end
+
+  function host.bind_to_close(fn)
+    closeCallbacks[#closeCallbacks + 1] = fn
+  end
+
+  function host.prompt_goods(userId, goodsId)
+    promptGoodsCalls[#promptGoodsCalls + 1] = { userId = userId, goodsId = goodsId, time = clockNow }
+  end
+
+  -- 测试驱动辅助接口（控制时钟、读取内部同步结果）
+  function host:advance(dt)
+    clockNow = clockNow + dt
+    return clockNow
+  end
+
+  function host:set_time(t)
+    clockNow = t
+  end
+
+  function host:step(runtime, dt)
+    clockNow = clockNow + dt
+    runtime:on_step(dt)
+  end
+
+  function host:tick_frames(runtime, count, dt)
+    local stepDt = dt or (1 / 30)
+    local startT = clockNow
+    for i = 1, count do
+      clockNow = startT + i * stepDt
+      runtime:on_step(stepDt)
+    end
+  end
+
+  function host:trigger_close()
+    for _, fn in ipairs(closeCallbacks) do
+      fn()
+    end
+  end
+
+  function host:get_character(userId)
+    return characters[userId]
+  end
+
+  function host:get_destroyed_history()
+    return destroyedHistory
+  end
+
+  function host:get_ice_blocks()
+    return iceBlocks
+  end
+
+  function host:get_soul_orbs()
+    return soulOrbs
+  end
+
+  function host:get_fx_batches()
+    return fxBatches
+  end
+
+  function host:get_ui_messages()
+    return uiMessages
+  end
+
+  function host:set_player_position(userId, x, y, z)
+    host.teleport_player(userId, x, y, z)
+  end
+
+  function host:set_player_forward(userId, fx, fz)
+    local char = characters[userId]
+    if not char then
+      return
+    end
+    local lenSq = (fx or 0) * (fx or 0) + (fz or 0) * (fz or 0)
+    if lenSq > 1e-12 then
+      local len = math.sqrt(lenSq)
+      char.forwardX = fx / len
+      char.forwardZ = fz / len
+    end
+  end
+
+  function host:set_player_yaw(userId, yaw)
+    local char = characters[userId]
+    if char then
+      char.yaw = yaw
+      char.forwardX = nil
+      char.forwardZ = nil
+    end
+  end
+
+  function host:set_raycast_static(fn)
+    staticRaycast = fn
+  end
+
+  function host:set_rand_seq(newSeq)
+    seq = newSeq
+    seqIdx = 0
+  end
+
+  function host:get_board_writes()
+    return boardWrites
+  end
+
+  function host:set_board_tops(tops)
+    boardTops = tops or { kill = {}, respawn = {} }
+  end
+
+  function host:get_board_top_reads()
+    return boardTopReads
+  end
+
+  function host:set_save_board_scores(fn)
+    customSaveBoardScores = fn
+  end
+
+  function host:set_load_perm_handler(fn)
+    loadPermHandler = fn
+  end
+
+  function host:set_save_perm_handler(fn)
+    savePermHandler = fn
+  end
+
+  function host:get_perm_load_calls()
+    return permLoadCalls
+  end
+
+  function host:get_perm_save_calls()
+    return permSaveCalls
+  end
+
+  function host:get_prompt_goods_calls()
+    return promptGoodsCalls
+  end
+
+  return host
+end
+
+return FakeHost

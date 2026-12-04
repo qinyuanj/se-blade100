@@ -1,2 +1,1 @@
-
-print("Hello, SE Client!")
+require("client.blade100.init").start()

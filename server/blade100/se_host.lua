@@ -1,0 +1,638 @@
+-- SE 引擎服务端真实宿主适配器（实现 Engine Host Seam）
+local Config = require("common.blade100.config")
+local Protocol = require("common.blade100.protocol")
+local Runtime = require("server.blade100.runtime")
+
+local SeHost = {}
+
+local function get_env(env)
+  if env then
+    return env
+  end
+  return {
+    game = game,
+    Vector3 = Vector3,
+    CFrame = CFrame,
+    Color = Color,
+    Color3 = Color3,
+    Enums = Enums,
+    RaycastParams = RaycastParams,
+    RemoteEvent = RemoteEvent,
+  }
+end
+
+local function find_character(Players, trackedPlayers, userId)
+  local player = trackedPlayers[userId] or (Players and Players:GetPlayerByUserId(userId))
+  if not player then
+    return nil, nil
+  end
+  return player, player.Character
+end
+
+local function extract_player_user_id(player)
+  if player == nil then
+    return nil
+  end
+  local pt = type(player)
+  if pt == "number" or pt == "string" then
+    return player
+  end
+  if pt == "table" or pt == "userdata" then
+    local ok, uid = pcall(function()
+      return player.UserId
+    end)
+    if ok and uid ~= nil then
+      return uid
+    end
+    local okLower, uidLower = pcall(function()
+      return player.userId
+    end)
+    if okLower and uidLower ~= nil then
+      return uidLower
+    end
+  end
+  return nil
+end
+
+local function read_field_safe(obj, key)
+  if obj == nil then
+    return nil
+  end
+  local ot = type(obj)
+  if ot ~= "table" and ot ~= "userdata" then
+    return nil
+  end
+  local ok, val = pcall(function()
+    return obj[key]
+  end)
+  if ok then
+    return val
+  end
+  return nil
+end
+
+local function pick_tx_id_from_obj(obj)
+  if obj == nil then
+    return nil
+  end
+  local ot = type(obj)
+  if ot == "string" or ot == "number" then
+    return tostring(obj)
+  end
+  if ot == "table" or ot == "userdata" then
+    for _, field in ipairs({ "txId", "transactionId", "orderId", "TxId", "TransactionId", "OrderId" }) do
+      local v = read_field_safe(obj, field)
+      if v ~= nil and v ~= "" then
+        return tostring(v)
+      end
+    end
+  end
+  return nil
+end
+
+local function extract_purchase_args(goodsArg, txArg)
+  local goodsId = goodsArg
+  local txId = pick_tx_id_from_obj(txArg)
+  local gt = type(goodsArg)
+  if gt == "table" or gt == "userdata" then
+    local resolvedId = read_field_safe(goodsArg, "goodsId") or read_field_safe(goodsArg, "id")
+    if resolvedId ~= nil then
+      goodsId = resolvedId
+    end
+    if not txId then
+      txId = pick_tx_id_from_obj(goodsArg)
+    end
+  end
+  return goodsId, txId
+end
+
+---创建实现 Engine Host Seam 契约的 SE 服务端适配器
+function SeHost.create(rawEnv)
+  local e = get_env(rawEnv)
+  local g = e.game
+  local World = g:GetService("World")
+  local Players = g:GetService("Players")
+  local PhysicsService = g:GetService("PhysicsService")
+
+  local trackedPlayers = {}
+  local trackedChars = {}
+  local trackedIceUnits = {}
+  local trackedSoulOrbs = {}
+  local permStore = nil
+  local orderedStores = {}
+  local fxEvent = nil
+  local uiEvent = nil
+
+  local host = {
+    _trackedPlayers = trackedPlayers,
+    _trackedChars = trackedChars,
+    _trackedIceUnits = trackedIceUnits,
+    _trackedSoulOrbs = trackedSoulOrbs,
+  }
+
+  function host.now()
+    return World:GetServerTime()
+  end
+
+  function host.rand()
+    return math.random()
+  end
+
+  function host.configure_character(userId)
+    local _, char = find_character(Players, trackedPlayers, userId)
+    if not char then
+      return
+    end
+    local ctrl = char.Controller
+    if not ctrl then
+      return
+    end
+    ctrl.ClimbEnabled = false
+    ctrl.LiftedEnabled = false
+    local stateType = e.Enums and e.Enums.ControllerStateType
+    if stateType and ctrl.SetStateEnabled then
+      for _, stateName in ipairs(Config.DISABLED_CONTROLLER_STATES) do
+        local st = stateType[stateName]
+        if st ~= nil then
+          ctrl:SetStateEnabled(st, false)
+        end
+      end
+      if stateType.Jumping ~= nil then
+        ctrl:SetStateEnabled(stateType.Jumping, true)
+      end
+    end
+  end
+
+  function host.get_player_position(userId)
+    local _, char = find_character(Players, trackedPlayers, userId)
+    if not char then
+      return nil
+    end
+    local pos = char:GetPosition()
+    local yaw = char.GetYaw and char:GetYaw() or 0.0
+    return pos.x, pos.y, pos.z, yaw
+  end
+
+  function host.get_player_forward(userId)
+    local _, char = find_character(Players, trackedPlayers, userId)
+    if not char then
+      return nil
+    end
+    if char.GetPivot then
+      local pivot = char:GetPivot()
+      local look = pivot and pivot.LookVector
+      if look and (look.x * look.x + look.z * look.z) > 1e-8 then
+        local len = math.sqrt(look.x * look.x + look.z * look.z)
+        return look.x / len, look.z / len
+      end
+    end
+    if char.GetRotation then
+      local rot = char:GetRotation()
+      local fwd = rot and rot.GetForward and rot:GetForward()
+      if fwd and (fwd.x * fwd.x + fwd.z * fwd.z) > 1e-8 then
+        local len = math.sqrt(fwd.x * fwd.x + fwd.z * fwd.z)
+        return fwd.x / len, fwd.z / len
+      end
+    end
+    local yaw = char.GetYaw and char:GetYaw() or 0.0
+    return math.cos(yaw), math.sin(yaw)
+  end
+
+  function host.teleport_player(userId, x, y, z)
+    local _, char = find_character(Players, trackedPlayers, userId)
+    if not char then
+      return
+    end
+    char:SetPosition(e.Vector3.New(x, y, z))
+  end
+
+  function host.raycast_static(ox, oy, oz, dx, dy, dz)
+    if not PhysicsService or not e.RaycastParams then
+      return nil
+    end
+    local params = e.RaycastParams.New()
+    if e.Enums and e.Enums.RaycastFilterType then
+      params.FilterType = e.Enums.RaycastFilterType.Exclude
+    end
+    local excludes = {}
+    for _, player in pairs(Players:GetPlayers()) do
+      if player.Character then
+        excludes[#excludes + 1] = player.Character
+      end
+    end
+    for _, iceUnit in pairs(trackedIceUnits) do
+      excludes[#excludes + 1] = iceUnit
+    end
+    params.FilterDescendantsInstances = excludes
+    local res = PhysicsService:Raycast(
+      e.Vector3.New(ox, oy, oz),
+      e.Vector3.New(dx, dy, dz),
+      params
+    )
+    if not res then
+      return nil
+    end
+    return {
+      hit = true,
+      x = res.Position.x,
+      y = res.Position.y,
+      z = res.Position.z,
+      distance = res.Distance,
+    }
+  end
+
+  function host.sync_player(userId, attrs, controllerProps)
+    local _, char = find_character(Players, trackedPlayers, userId)
+    if not char then
+      return
+    end
+    if attrs and char.SetAttribute then
+      for k, v in pairs(attrs) do
+        char:SetAttribute(k, v)
+      end
+    end
+    if controllerProps then
+      local ctrl = char.Controller
+      if ctrl then
+        if controllerProps.maxHealth ~= nil then
+          ctrl.MaxHealth = controllerProps.maxHealth
+        end
+        if controllerProps.health ~= nil then
+          ctrl.Health = controllerProps.health
+        end
+        if controllerProps.walkSpeed ~= nil then
+          ctrl.WalkSpeed = controllerProps.walkSpeed
+        end
+        if controllerProps.jumpingEnabled ~= nil and ctrl.SetStateEnabled and e.Enums then
+          local jumping = e.Enums.ControllerStateType and e.Enums.ControllerStateType.Jumping
+          if jumping ~= nil then
+            ctrl:SetStateEnabled(jumping, controllerProps.jumpingEnabled)
+          end
+        end
+      end
+      if controllerProps.visible ~= nil then
+        char.Visible = controllerProps.visible
+      end
+      if controllerProps.fresnel and char.EnableFresnelEffect and e.Color then
+        local f = controllerProps.fresnel
+        local col = e.Color.New(f.color.r, f.color.g, f.color.b, f.color.a)
+        char:EnableFresnelEffect(f.scale, col, f.intensity)
+      end
+    end
+  end
+
+  function host.destroy_character(userId)
+    local player, char = find_character(Players, trackedPlayers, userId)
+    local targetChar = char or trackedChars[userId]
+    trackedChars[userId] = nil
+    trackedPlayers[userId] = nil
+    if targetChar and targetChar.Destroy then
+      targetChar:Destroy()
+    end
+    if player then
+      player.Character = nil
+    end
+  end
+
+  local function apply_unit_colors(unit, visual)
+    if e.Color3 then
+      unit.ModelColor1 = e.Color3.FromRGB(visual.color.r, visual.color.g, visual.color.b)
+      unit.ModelColor2 = e.Color3.FromRGB(visual.accentColor.r, visual.accentColor.g, visual.accentColor.b)
+    end
+    unit.ModelAlpha = visual.alpha
+  end
+
+  local function apply_ice_visual(unit, visual, hp, maxHp)
+    apply_unit_colors(unit, visual)
+    if unit.SetAttribute then
+      unit:SetAttribute("B_IceKind", visual.kind)
+      unit:SetAttribute("B_IceHp", hp)
+      unit:SetAttribute("B_IceMaxHp", maxHp)
+    end
+  end
+
+  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp)
+    if not World or not World.CreateUnit then
+      return
+    end
+    local visual = Protocol.ice_visual_spec(kind, hp, maxHp)
+    local unit = trackedIceUnits[id]
+    if not unit then
+      local props = {
+        Name = "IceBlock_" .. tostring(id),
+        Position = e.Vector3.New(x, y, z),
+        Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
+        CastShadow = visual.glow,
+      }
+      unit = World:CreateUnit("RenderUnit", props)
+      trackedIceUnits[id] = unit
+      if visual.glow and Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
+        World:CreateUnit("EffectUnit", {
+          EffectId = Config.ICE_RARE_EFFECT_ID,
+          Parent = unit,
+          Position = e.Vector3.New(x, y, z),
+          Visible = true,
+        })
+      end
+    end
+    if unit then
+      apply_ice_visual(unit, visual, hp, maxHp)
+    end
+  end
+
+  function host.remove_ice_block(id)
+    local unit = trackedIceUnits[id]
+    trackedIceUnits[id] = nil
+    if unit and unit.Destroy then
+      unit:Destroy()
+    end
+  end
+
+  function host.upsert_soul_orb(id, x, y, z)
+    if not World or not World.CreateUnit then
+      return
+    end
+    local visual = Protocol.soul_orb_visual_spec()
+    local unit = trackedSoulOrbs[id]
+    if not unit then
+      unit = World:CreateUnit("RenderUnit", {
+        Name = "SoulOrb_" .. tostring(id),
+        Position = e.Vector3.New(x, y, z),
+        Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
+        CastShadow = visual.glow,
+      })
+      trackedSoulOrbs[id] = unit
+    elseif unit.PivotTo and e.CFrame then
+      unit:PivotTo(e.CFrame.New(x, y, z))
+    end
+    if unit then
+      apply_unit_colors(unit, visual)
+      if unit.SetAttribute then
+        unit:SetAttribute("B_SoulOrb", true)
+        unit:SetAttribute("B_SoulOrbId", id)
+      end
+    end
+  end
+
+  function host.remove_soul_orb(id)
+    local unit = trackedSoulOrbs[id]
+    trackedSoulOrbs[id] = nil
+    if unit and unit.Destroy then
+      unit:Destroy()
+    end
+  end
+
+  function host.broadcast_fx(events)
+    if not fxEvent and e.RemoteEvent then
+      fxEvent = e.RemoteEvent.New(Config.EVENTS.FX)
+    end
+    if fxEvent then
+      fxEvent:FireAllClients({ events = events })
+    end
+  end
+
+  function host.send_ui(userId, payload)
+    if not uiEvent and e.RemoteEvent then
+      uiEvent = e.RemoteEvent.New(Config.EVENTS.STATE)
+    end
+    local player = trackedPlayers[userId] or Players:GetPlayerByUserId(userId)
+    if uiEvent and player then
+      uiEvent:FireClient(player, payload)
+    end
+  end
+
+  function host.broadcast_ui(payload)
+    if not uiEvent and e.RemoteEvent then
+      uiEvent = e.RemoteEvent.New(Config.EVENTS.STATE)
+    end
+    if uiEvent then
+      uiEvent:FireAllClients(payload)
+    end
+  end
+
+  local function get_perm_store()
+    local ds = g:GetService("DataStoreService")
+    if not ds then
+      return nil, false
+    end
+    if not permStore then
+      local ok, store = pcall(function()
+        return ds:GetDataStore("Blade100_Perm_v1")
+      end)
+      if not ok or not store then
+        return nil, true
+      end
+      permStore = store
+    end
+    return permStore, true
+  end
+
+  function host.load_perm(userId)
+    local store, hasService = get_perm_store()
+    if not store then
+      if hasService then
+        return nil, false, "Blade100_Perm_v1 unavailable"
+      end
+      return nil, true
+    end
+    local ok, data = pcall(function()
+      return store:GetAsync(tostring(userId))
+    end)
+    if ok then
+      return data, true
+    end
+    return nil, false, data
+  end
+
+  function host.save_perm(userId, data)
+    local store = get_perm_store()
+    if not store then
+      return false, "DataStoreService unavailable"
+    end
+    local ok, err = pcall(function()
+      store:SetAsync(tostring(userId), data)
+    end)
+    return ok, err
+  end
+
+  local function get_ordered_store(boardKind)
+    local storeName = (boardKind == "respawn") and Config.BOARD_STORE_NAMES.RESPAWN or Config.BOARD_STORE_NAMES.KILL
+    if not orderedStores[storeName] then
+      local ds = g:GetService("DataStoreService")
+      if ds and ds.GetOrderedDataStore then
+        orderedStores[storeName] = ds:GetOrderedDataStore(storeName)
+      end
+    end
+    return orderedStores[storeName]
+  end
+
+  function host.save_board_scores(entries)
+    if type(entries) ~= "table" or #entries == 0 then
+      return true
+    end
+    local failed = {}
+    for _, entry in ipairs(entries) do
+      local delta = math.floor(entry.delta or 0)
+      if delta > 0 then
+        local store = get_ordered_store(entry.board)
+        if store then
+          local key = tostring(entry.userId)
+          local ok, err = pcall(function()
+            if store.IncrementAsync then
+              return store:IncrementAsync(key, delta)
+            elseif store.SetAsync then
+              return store:SetAsync(key, math.floor(entry.total or delta))
+            end
+          end)
+          if not ok then
+            failed[#failed + 1] = {
+              key = entry.key,
+              userId = entry.userId,
+              board = entry.board,
+              delta = delta,
+              err = err,
+            }
+          end
+        end
+      end
+    end
+    if #failed > 0 then
+      return false, failed
+    end
+    return true
+  end
+
+  function host.load_board_top(boardKind, limit)
+    local store = get_ordered_store(boardKind)
+    if not store or not store.GetSortedAsync then
+      return {}
+    end
+    local topN = limit or Config.LEADERBOARD_TOP_LIMIT
+    local ok, pages = pcall(function()
+      return store:GetSortedAsync(false, topN)
+    end)
+    if not ok or not pages or not pages.GetCurrentPage then
+      return {}
+    end
+    local okPage, rows = pcall(function()
+      return pages:GetCurrentPage()
+    end)
+    if not okPage or type(rows) ~= "table" then
+      return {}
+    end
+    local out = {}
+    for i, item in ipairs(rows) do
+      out[i] = {
+        rank = i,
+        userId = item.Key,
+        score = item.Value or 0,
+      }
+    end
+    return out
+  end
+
+  function host.bind_to_close(fn)
+    if g.BindToClose then
+      g:BindToClose(fn)
+    end
+  end
+
+  function host.prompt_goods(userId, goodsId)
+    local cs = g:GetService("CommodityService")
+    local player = trackedPlayers[userId] or Players:GetPlayerByUserId(userId)
+    if cs and player then
+      cs:ShowGoodsPurchasePanel(player, goodsId, 0)
+    end
+  end
+
+  return host, e
+end
+
+---绑定全部 SE 服务端事件并启动 30Hz 权威主循环
+function SeHost.start(rawEnv)
+  local host, e = SeHost.create(rawEnv)
+  local runtime = Runtime.new(host)
+  local g = e.game
+  local Players = g:GetService("Players")
+  local RunService = g:GetService("RunService")
+
+  local function attach_player(player)
+    local userId = extract_player_user_id(player)
+    if not userId then
+      return
+    end
+    local name = player.GetName and player:GetName() or tostring(userId)
+    host._trackedPlayers[userId] = player
+
+    local function on_char_ready(char)
+      host._trackedChars[userId] = char
+      if runtime:get_player(userId) then
+        host.configure_character(userId)
+      else
+        runtime:on_player_join(userId, name)
+      end
+    end
+
+    if player.Character then
+      on_char_ready(player.Character)
+    end
+    if player.CharacterAdded then
+      player.CharacterAdded:Connect(on_char_ready)
+    end
+    if player.LoseClient then
+      player.LoseClient:Connect(function()
+        runtime:on_player_leave(userId)
+      end)
+    end
+  end
+
+  for _, player in pairs(Players:GetPlayers()) do
+    attach_player(player)
+  end
+  Players.PlayerAdded:Connect(attach_player)
+  Players.PlayerRemoving:Connect(function(player)
+    local uid = extract_player_user_id(player)
+    if uid then
+      runtime:on_player_leave(uid)
+    end
+  end)
+
+  RunService.Heartbeat:Connect(function(dt)
+    runtime:on_step(dt)
+  end)
+
+  if e.RemoteEvent then
+    local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
+    if intentEvent and intentEvent.OnServerEvent then
+      intentEvent.OnServerEvent:Connect(function(player, payload)
+        local uid = extract_player_user_id(player)
+        if uid then
+          runtime:on_intent(uid, payload)
+        end
+      end)
+    end
+  end
+
+  local CommodityService = g:GetService("CommodityService")
+  if CommodityService and CommodityService.GoodsPurchaseCompleted then
+    -- SE 引擎标准签名为 (goodsId, goodsNum, player)，Player 为 userdata；支持透传可选第 4 参数或商品对象内交易流水号
+    CommodityService.GoodsPurchaseCompleted:Connect(function(goodsId, goodsNum, player, txInfo)
+      local uid = extract_player_user_id(player)
+      local resolvedGoodsId, txId = extract_purchase_args(goodsId, txInfo)
+      if uid and resolvedGoodsId then
+        runtime:on_purchase_completed(uid, resolvedGoodsId, goodsNum, txId)
+      end
+    end)
+  end
+
+  host.bind_to_close(function()
+    runtime:on_close()
+  end)
+
+  return {
+    host = host,
+    runtime = runtime,
+  }
+end
+
+return SeHost

@@ -1,0 +1,229 @@
+-- 属性合成与数值公式（R-001）
+local Config = require("common.blade100.config")
+
+local Stats = {}
+
+Stats.PERM_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
+
+---复制并按可选上限钳制 6 项成长档位表
+function Stats.copy_stats(src, maxVal)
+  local s = src or {}
+  local out = {}
+  for _, k in ipairs(Stats.PERM_KEYS) do
+    local v = s[k] or 0
+    if type(v) ~= "number" then
+      v = 0
+    end
+    out[k] = maxVal and math.min(maxVal, math.max(0, v)) or v
+  end
+  return out
+end
+
+---判断单项永久属性是否达到 +2 档硬上限（R-004）
+function Stats.is_perm_stat_capped(permStats, permKey)
+  local val = permStats and permStats[permKey] or 0
+  return val >= Config.MAX_PERM_STEPS
+end
+
+---判断减复活道具是否达到 12 个硬上限（R-050）
+function Stats.is_respawn_charm_capped(count)
+  return (count or 0) >= Config.MAX_RESPAWN_CHARMS
+end
+
+---将数值钳制在 [minVal, maxVal] 区间内
+function Stats.clamp(value, minVal, maxVal)
+  if value < minVal then
+    return minVal
+  end
+  if value > maxVal then
+    return maxVal
+  end
+  return value
+end
+
+---四舍五入至最近整数
+function Stats.round(value)
+  if value >= 0 then
+    return math.floor(value + 0.5)
+  end
+  return math.ceil(value - 0.5)
+end
+
+---计算指定刀具等级对应的单刀攻击力与最大耐久
+function Stats.blade_max_dur(level)
+  local clampedLv = Stats.clamp(level or Config.BASE_LEVEL, Config.BASE_LEVEL, Config.MAX_LEVEL)
+  return Stats.round(Config.BASE_BLADE_DUR * (Config.BLADE_DUR_GROWTH ^ (clampedLv - 1)))
+end
+
+---根据永久属性、局内属性及减速状态合成有效角色属性
+function Stats.compute(permStats, runStats, isSlowed)
+  local perm = permStats or {}
+  local run = runStats or {}
+
+  local lvBonus = (perm.lv or 0) + (run.lv or 0)
+  local cntBonus = (perm.cnt or 0) + (run.cnt or 0)
+  local spdBonus = (perm.spd or 0) + (run.spd or 0)
+  local lenBonus = (perm.len or 0) + (run.len or 0)
+  local moveBonus = (perm.move or 0) + (run.move or 0)
+  local hpBonus = (perm.hp or 0) + (run.hp or 0)
+
+  local bladeLevel = Stats.clamp(Config.BASE_LEVEL + lvBonus, Config.BASE_LEVEL, Config.MAX_LEVEL)
+  local bladeMaxDur = Stats.blade_max_dur(bladeLevel)
+  local bladeCount = Stats.clamp(Config.BASE_BLADE_COUNT + cntBonus, Config.BASE_BLADE_COUNT, Config.MAX_BLADE_COUNT)
+  local bladeSpeedDeg = Stats.clamp(
+    Config.BASE_BLADE_SPEED_DEG + spdBonus * Config.STEP_BLADE_SPEED_DEG,
+    Config.BASE_BLADE_SPEED_DEG,
+    Config.MAX_BLADE_SPEED_DEG
+  )
+  local bladeLength = Stats.clamp(
+    Config.BASE_BLADE_LENGTH + lenBonus * Config.STEP_BLADE_LENGTH,
+    Config.BASE_BLADE_LENGTH,
+    Config.MAX_BLADE_LENGTH
+  )
+
+  local walkPct = Stats.clamp(moveBonus * Config.STEP_WALK_SPEED_PCT, 0, Config.MAX_WALK_SPEED_BONUS)
+  local slowMul = isSlowed and Config.SLOW_SPEED_MULTIPLIER or 1.0
+  local walkSpeed = Config.BASE_WALK_SPEED * (1.0 + walkPct) * slowMul
+
+  local hpPct = Stats.clamp(hpBonus * Config.STEP_MAX_HEALTH_PCT, 0, Config.MAX_HEALTH_BONUS)
+  local maxHealth = Stats.round(Config.BASE_MAX_HEALTH * (1.0 + hpPct))
+
+  return {
+    bladeLevel = bladeLevel,
+    bladeMaxDur = bladeMaxDur,
+    bladeCount = bladeCount,
+    bladeSpeedDeg = bladeSpeedDeg,
+    bladeSpeedRad = math.rad(bladeSpeedDeg),
+    bladeLength = bladeLength,
+    walkSpeed = walkSpeed,
+    maxHealth = maxHealth,
+    bodyRadius = Config.BODY_RADIUS,
+  }
+end
+
+---将玩家所有刀槽修复至当前等级满耐久并清除重铸计时（R-013）
+function Stats.refill_blades(player)
+  local count = player.stats.bladeCount
+  local maxDur = player.stats.bladeMaxDur
+  local blades = player.blades or {}
+  for i = 1, count do
+    blades[i] = maxDur
+  end
+  for i = count + 1, #blades do
+    blades[i] = nil
+  end
+  player.blades = blades
+  player.reforgeEnd = 0.0
+  return blades
+end
+
+local function is_upgrade_capped(player, upgradeType)
+  local perm = player.permStats or {}
+  local run = player.runStats or {}
+  local ut = Config.UPGRADE_TYPE
+  if upgradeType == ut.BLADE_LEVEL then
+    return player.stats.bladeLevel >= Config.MAX_LEVEL
+  elseif upgradeType == ut.BLADE_COUNT then
+    return player.stats.bladeCount >= Config.MAX_BLADE_COUNT
+  elseif upgradeType == ut.BLADE_SPEED then
+    return player.stats.bladeSpeedDeg >= Config.MAX_BLADE_SPEED_DEG
+  elseif upgradeType == ut.BLADE_LENGTH then
+    return player.stats.bladeLength >= Config.MAX_BLADE_LENGTH
+  elseif upgradeType == ut.WALK_SPEED then
+    return ((perm.move or 0) + (run.move or 0)) >= Config.MAX_MOVE_STEPS
+  elseif upgradeType == ut.MAX_HEALTH then
+    return ((perm.hp or 0) + (run.hp or 0)) >= Config.MAX_HP_STEPS
+  end
+  return false
+end
+
+local UPGRADE_RUN_KEY = {
+  [1] = "lv",
+  [2] = "cnt",
+  [3] = "spd",
+  [4] = "len",
+  [5] = "move",
+  [6] = "hp",
+}
+
+---应用升级道具（1~8）到玩家状态，处理属性上限、溢出补偿、等额加血、无敌净化与全刀修复（R-001~R-003, R-013, R-030）
+function Stats.apply_upgrade(player, upgradeType, now)
+  local ut = Config.UPGRADE_TYPE
+  local isSlowed = (player.slowEnd or 0.0) > (now or 0.0)
+  local overflow = false
+  local speedChanged = false
+  local healAmount = 0
+  local oldMaxHealth = nil
+
+  local runKey = UPGRADE_RUN_KEY[upgradeType]
+  if runKey then
+    if is_upgrade_capped(player, upgradeType) then
+      overflow = true
+    else
+      if upgradeType == ut.MAX_HEALTH then
+        oldMaxHealth = player.stats.maxHealth
+      elseif upgradeType == ut.BLADE_SPEED then
+        speedChanged = true
+      end
+      player.runStats[runKey] = (player.runStats[runKey] or 0) + 1
+    end
+  elseif upgradeType == ut.SHIELD then
+    local remain = math.max(0.0, (player.shieldEnd or 0.0) - (now or 0.0))
+    local nextRemain = math.min(Config.MAX_SHIELD_DURATION, remain + Config.ITEM_SHIELD_DURATION)
+    player.shieldEnd = (now or 0.0) + nextRemain
+    player.stunEnd = 0.0
+    player.slowEnd = 0.0
+    isSlowed = false
+  end
+
+  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed)
+
+  if oldMaxHealth then
+    local delta = player.stats.maxHealth - oldMaxHealth
+    if delta > 0 then
+      player.health = math.min(player.stats.maxHealth, player.health + delta)
+      healAmount = delta
+    end
+  elseif upgradeType == ut.HEAL_ALL then
+    local beforeHp = player.health
+    player.health = player.stats.maxHealth
+    healAmount = player.health - beforeHp
+  elseif overflow then
+    local bonus = Stats.round(player.stats.maxHealth * Config.OVERFLOW_HEAL_PCT)
+    local beforeHp = player.health
+    player.health = math.min(player.stats.maxHealth, player.health + bonus)
+    healAmount = player.health - beforeHp
+  end
+
+  Stats.refill_blades(player)
+
+  return {
+    upgradeType = upgradeType,
+    overflow = overflow,
+    healAmount = healAmount,
+    speedChanged = speedChanged,
+    newOmegaRad = player.stats.bladeSpeedRad,
+  }
+end
+
+---拾取主动持有道具：静默替换旧道具且不触发回满刀子（R-035）
+function Stats.apply_held_item(player, itemId)
+  local prev = player.heldItem or ""
+  player.heldItem = itemId or ""
+  return {
+    itemId = player.heldItem,
+    replaced = (prev ~= "") and prev or nil,
+  }
+end
+
+---计算单次进房会话内死亡复活等待秒数（R-050）
+function Stats.respawn_wait_seconds(respawnCount, permRespawnCharmCount)
+  local count = math.max(0, respawnCount or 0)
+  local charms = Stats.clamp(permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+  local raw = Config.RESPAWN_BASE_SECONDS
+    + count * Config.RESPAWN_STEP_SECONDS
+    - charms * Config.RESPAWN_CHARM_REDUCTION
+  return Stats.clamp(raw, Config.RESPAWN_MIN_SECONDS, Config.RESPAWN_MAX_SECONDS)
+end
+
+return Stats

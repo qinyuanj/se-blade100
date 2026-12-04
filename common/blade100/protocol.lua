@@ -1,0 +1,459 @@
+-- 同步属性打包与客户端渲染刀段计算（双端共用）
+local Config = require("common.blade100.config")
+local Geometry = require("common.blade100.geometry")
+local Stats = require("common.blade100.stats")
+
+local Protocol = {}
+
+local ATTRS = Config.ATTRS
+local atan2 = math.atan2 or math.atan
+
+---从服务端玩家状态生成 EggyUnit 同步属性表
+function Protocol.pack_player_attrs(playerState)
+  local anchor = playerState.anchor
+  local computed = playerState.stats
+  local mask = Geometry.mask_from_durabilities(playerState.blades, computed.bladeCount)
+
+  return {
+    [ATTRS.ANCHOR_TIME] = anchor.anchorTime,
+    [ATTRS.ANCHOR_THETA] = anchor.anchorTheta,
+    [ATTRS.OMEGA] = anchor.omegaRad,
+    [ATTRS.COUNT] = computed.bladeCount,
+    [ATTRS.LENGTH] = computed.bladeLength,
+    [ATTRS.LEVEL] = computed.bladeLevel,
+    [ATTRS.MASK] = mask,
+    [ATTRS.SHIELD_END] = playerState.shieldEnd or 0.0,
+    [ATTRS.STUN_END] = playerState.stunEnd or 0.0,
+    [ATTRS.SLOW_END] = playerState.slowEnd or 0.0,
+    [ATTRS.HELD_ITEM] = playerState.heldItem or "",
+    [ATTRS.IS_LEADER] = playerState.isLeader == true,
+    [ATTRS.STATE] = playerState.state or Config.PLAYER_STATE.ALIVE,
+    [ATTRS.REFORGE_END] = playerState.reforgeEnd or 0.0,
+  }
+end
+
+local function is_attr_time_active(attrs, key, now)
+  if not attrs then
+    return false
+  end
+  local endTime = attrs[key] or 0.0
+  return endTime > now
+end
+
+---判断在时刻 now 玩家是否处于无敌保护罩状态
+function Protocol.is_shield_active(attrs, now)
+  return is_attr_time_active(attrs, ATTRS.SHIELD_END, now)
+end
+
+---判断在时刻 now 玩家是否处于眩晕控制中
+function Protocol.is_stun_active(attrs, now)
+  return is_attr_time_active(attrs, ATTRS.STUN_END, now)
+end
+
+---判断在时刻 now 玩家是否处于冰雪减速中
+function Protocol.is_slow_active(attrs, now)
+  return is_attr_time_active(attrs, ATTRS.SLOW_END, now)
+end
+
+local FRESNEL_MODE_MAP = {
+  shield = Config.FRESNEL_SHIELD,
+  leader = Config.FRESNEL_LEADER,
+  stun = Config.FRESNEL_STUN,
+  slow = Config.FRESNEL_SLOW,
+}
+
+---按统一优先级裁决角色菲涅尔光效模式（无敌罩 > 榜首 > 眩晕 > 减速 > none）
+function Protocol.resolve_fresnel_mode(isLeader, isShielded, isStunned, isSlowed)
+  if isShielded then
+    return "shield"
+  end
+  if isLeader then
+    return "leader"
+  end
+  if isStunned then
+    return "stun"
+  end
+  if isSlowed then
+    return "slow"
+  end
+  return "none"
+end
+
+---根据菲涅尔模式获取统一的颜色与强度配置
+function Protocol.fresnel_spec(mode)
+  local cfg = FRESNEL_MODE_MAP[mode] or Config.FRESNEL_NONE
+  local resolvedMode = FRESNEL_MODE_MAP[mode] and mode or "none"
+  return {
+    mode = resolvedMode,
+    scale = cfg.scale,
+    color = { r = cfg.r, g = cfg.g, b = cfg.b, a = cfg.a },
+    intensity = cfg.intensity,
+  }
+end
+
+---根据同步属性与客户端当前时间，计算所有应渲染刀段的几何变换（60fps 渲染调用）
+function Protocol.build_render_blades(attrs, now, px, py, pz)
+  local blades = {}
+  if not attrs or attrs[ATTRS.STATE] ~= Config.PLAYER_STATE.ALIVE then
+    return blades
+  end
+
+  local count = attrs[ATTRS.COUNT] or 0
+  if count <= 0 then
+    return blades
+  end
+
+  local mask = attrs[ATTRS.MASK] or 0
+  local length = attrs[ATTRS.LENGTH] or Config.BASE_BLADE_LENGTH
+  local anchor = {
+    anchorTime = attrs[ATTRS.ANCHOR_TIME] or now,
+    anchorTheta = attrs[ATTRS.ANCHOR_THETA] or 0.0,
+    omegaRad = attrs[ATTRS.OMEGA] or 0.0,
+  }
+  local baseTheta = Geometry.base_angle(anchor, now)
+  local level = attrs[ATTRS.LEVEL] or Config.BASE_LEVEL
+  local visual = Protocol.blade_visual_spec(level)
+
+  for slot = 0, count - 1 do
+    if Geometry.is_slot_alive(mask, slot) then
+      local theta = Geometry.slot_angle(baseTheta, slot, count)
+      local seg = Geometry.blade_segment(px, py, pz, theta, Config.BODY_RADIUS, length)
+      seg.slot = slot
+      seg.level = level
+      seg.tier = visual.tier
+      seg.color = visual.color
+      seg.thicknessScale = visual.thicknessScale
+      seg.glowIntensity = visual.glowIntensity
+      blades[#blades + 1] = seg
+    end
+  end
+
+  return blades
+end
+
+---根据刀具等级计算视觉分级规格（Lv1~2/Lv3~4/Lv5~7/Lv8~10）
+function Protocol.blade_visual_spec(level)
+  local lv = level or Config.BASE_LEVEL
+  for _, spec in ipairs(Config.BLADE_TIERS) do
+    if lv >= spec.minLevel then
+      return {
+        tier = spec.tier,
+        color = { r = spec.r, g = spec.g, b = spec.b },
+        thicknessScale = spec.thicknessScale,
+        glowIntensity = spec.glowIntensity,
+      }
+    end
+  end
+  local fallback = Config.BLADE_TIERS[#Config.BLADE_TIERS]
+  return {
+    tier = fallback.tier,
+    color = { r = fallback.r, g = fallback.g, b = fallback.b },
+    thicknessScale = fallback.thicknessScale,
+    glowIntensity = fallback.glowIntensity,
+  }
+end
+
+---根据冰封类型与剩余血量计算普通/稀有分层视觉规格
+function Protocol.ice_visual_spec(kind, hp, maxHp)
+  local key = (kind == Config.ICE_KIND.RARE) and Config.ICE_KIND.RARE or Config.ICE_KIND.NORMAL
+  local cfg = Config.ICE_VISUALS[key]
+  local maxVal = (maxHp and maxHp > 0) and maxHp or 1
+  local ratio = math.max(0.0, math.min(1.0, (hp or maxVal) / maxVal))
+  return {
+    kind = key,
+    tier = key,
+    color = { r = cfg.color.r, g = cfg.color.g, b = cfg.color.b },
+    accentColor = { r = cfg.accentColor.r, g = cfg.accentColor.g, b = cfg.accentColor.b },
+    scale = cfg.scale,
+    glow = cfg.glow,
+    glowIntensity = cfg.glowIntensity,
+    alpha = cfg.minAlpha + (1.0 - cfg.minAlpha) * ratio,
+  }
+end
+
+---获取灵魂强化球的客户端渲染视觉规格
+function Protocol.soul_orb_visual_spec()
+  local cfg = Config.SOUL_ORB_VISUAL
+  return {
+    scale = cfg.scale,
+    color = { r = cfg.color.r, g = cfg.color.g, b = cfg.color.b },
+    accentColor = { r = cfg.accentColor.r, g = cfg.accentColor.g, b = cfg.accentColor.b },
+    glow = cfg.glow,
+    glowIntensity = cfg.glowIntensity,
+    alpha = cfg.alpha,
+  }
+end
+
+---计算头顶持有道具挂件渲染规格（无持有道具时返回 nil）
+function Protocol.held_item_visual_spec(itemId, x, y, z)
+  local cfg = itemId and itemId ~= "" and Config.HELD_ITEM_VISUALS[itemId]
+  if not cfg then
+    return nil
+  end
+  return {
+    itemId = itemId,
+    x = x,
+    y = (y or 0.0) + Config.HELD_ITEM_OFFSET_Y,
+    z = z,
+    scale = Config.HELD_ITEM_SCALE,
+    color = { r = cfg.r, g = cfg.g, b = cfg.b },
+    glow = cfg.glow == true,
+  }
+end
+
+---构建永久属性与减复活道具满档状态表（R-004, R-050）
+function Protocol.build_perm_caps(permStats, permRespawnCharmCount)
+  local perm = Stats.copy_stats(permStats, Config.MAX_PERM_STEPS)
+  local caps = {
+    respawnCharm = Stats.is_respawn_charm_capped(permRespawnCharmCount),
+  }
+  for _, k in ipairs(Stats.PERM_KEYS) do
+    caps[k] = Stats.is_perm_stat_capped(perm, k)
+  end
+  return caps
+end
+
+---构建死亡等待商城条目的可点击与置灰状态（R-004, R-050 ~ R-052）
+function Protocol.build_shop_items(permStats, permRespawnCharmCount, isDead)
+  local perm = Stats.copy_stats(permStats, Config.MAX_PERM_STEPS)
+  local charms = Stats.clamp(permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+  local items = {}
+
+  for _, entry in ipairs(Config.SHOP_CATALOG) do
+    local current = 0
+    local capped = false
+    if entry.category == "perm_stat" then
+      current = perm[entry.permKey] or 0
+      capped = current >= Config.MAX_PERM_STEPS
+    elseif entry.category == "respawn_charm" then
+      current = charms
+      capped = charms >= Config.MAX_RESPAWN_CHARMS
+    end
+    local disabled = capped or (entry.category == "respawn" and not isDead)
+    items[#items + 1] = {
+      goodsId = entry.goodsId,
+      category = entry.category,
+      permKey = entry.permKey,
+      respawnMode = entry.respawnMode,
+      currency = entry.currency,
+      label = entry.label,
+      current = current,
+      max = entry.cap,
+      capped = capped,
+      disabled = disabled,
+    }
+  end
+
+  return items
+end
+
+---构建发送给客户端战斗 HUD 的属性载荷
+function Protocol.build_hud_payload(playerState, now)
+  local tNow = now or 0.0
+  local s = playerState.stats
+  local perm = playerState.permStats or {}
+  local run = playerState.runStats or {}
+  local aliveBlades = 0
+  for i = 1, s.bladeCount do
+    local dur = playerState.blades and playerState.blades[i]
+    if dur and dur > 0 then
+      aliveBlades = aliveBlades + 1
+    end
+  end
+
+  local shieldRemain = math.max(0.0, (playerState.shieldEnd or 0.0) - tNow)
+  local stunRemain = math.max(0.0, (playerState.stunEnd or 0.0) - tNow)
+  local slowRemain = math.max(0.0, (playerState.slowEnd or 0.0) - tNow)
+  local state = playerState.state or Config.PLAYER_STATE.ALIVE
+  local heldItem = playerState.heldItem or ""
+
+  return {
+    kind = "hud_stats",
+    state = state,
+    bladeLevel = s.bladeLevel,
+    bladeMaxDur = s.bladeMaxDur,
+    bladeCount = s.bladeCount,
+    aliveBladeCount = aliveBlades,
+    bladeSpeedDeg = s.bladeSpeedDeg,
+    bladeLength = s.bladeLength,
+    walkSpeed = s.walkSpeed,
+    health = playerState.health,
+    maxHealth = s.maxHealth,
+    shieldRemain = shieldRemain,
+    stunRemain = stunRemain,
+    slowRemain = slowRemain,
+    reforgeRemain = math.max(0.0, (playerState.reforgeEnd or 0.0) - tNow),
+    isShielded = shieldRemain > 0.0,
+    isStunned = stunRemain > 0.0,
+    isSlowed = slowRemain > 0.0,
+    heldItem = heldItem,
+    canUseHeldItem = (state == Config.PLAYER_STATE.ALIVE) and (heldItem ~= "") and (stunRemain <= 0.0),
+    killCount = playerState.killCount or 0,
+    isLeader = playerState.isLeader == true,
+    respawnCount = playerState.respawnCount or 0,
+    respawnRemain = math.max(0.0, playerState.respawnRemain or 0.0),
+    permRespawnCharmCount = playerState.permRespawnCharmCount or 0,
+    permStats = Stats.copy_stats(perm, Config.MAX_PERM_STEPS),
+    permCaps = Protocol.build_perm_caps(perm, playerState.permRespawnCharmCount or 0),
+    caps = {
+      bladeLevel = s.bladeLevel >= Config.MAX_LEVEL,
+      bladeCount = s.bladeCount >= Config.MAX_BLADE_COUNT,
+      bladeSpeed = s.bladeSpeedDeg >= Config.MAX_BLADE_SPEED_DEG,
+      bladeLength = s.bladeLength >= Config.MAX_BLADE_LENGTH,
+      walkSpeed = ((perm.move or 0) + (run.move or 0)) >= Config.MAX_MOVE_STEPS,
+      maxHealth = ((perm.hp or 0) + (run.hp or 0)) >= Config.MAX_HP_STEPS,
+    },
+  }
+end
+
+---构建发送给客户端复活倒计时与操作界面的同步载荷（R-030, R-050）
+function Protocol.build_respawn_payload(playerState, now, extra)
+  local tNow = now or 0.0
+  local opts = extra or {}
+  local state = playerState.state or Config.PLAYER_STATE.ALIVE
+  local isDead = state == Config.PLAYER_STATE.DEAD
+  local visible = opts.visible
+  if visible == nil then
+    visible = isDead
+  end
+  local remain = isDead and math.max(0.0, playerState.respawnRemain or 0.0) or 0.0
+  local isPaused = isDead and playerState.respawnPaused == true
+  local pauseRemain = isPaused and math.max(0.0, (playerState.respawnPauseEnd or 0.0) - tNow) or 0.0
+  local displaySeconds = (remain > 1e-9) and math.ceil(remain - 1e-9) or 0
+  local perm = Stats.copy_stats(playerState.permStats, Config.MAX_PERM_STEPS)
+  local charms = Stats.clamp(playerState.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+
+  return {
+    kind = "respawn_state",
+    serverTime = tNow,
+    visible = visible == true,
+    state = state,
+    respawnRemain = remain,
+    respawnTotal = playerState.respawnTotal or 0.0,
+    displaySeconds = displaySeconds,
+    respawnCount = playerState.respawnCount or 0,
+    permRespawnCharmCount = charms,
+    permStats = perm,
+    permCaps = Protocol.build_perm_caps(perm, charms),
+    shopItems = Protocol.build_shop_items(perm, charms, isDead),
+    isPaused = isPaused,
+    pauseRemain = pauseRemain,
+    canAutoRespawn = isDead,
+    lastMode = opts.lastMode,
+  }
+end
+
+---构建榜首身份与全图位置同步载荷（R-029b，供 60m AOI 外玩家边缘方向箭使用）
+function Protocol.build_leader_state_payload(leaderPlayer, pos, now)
+  local leader = nil
+  if leaderPlayer then
+    leader = {
+      userId = leaderPlayer.userId,
+      name = leaderPlayer.name or tostring(leaderPlayer.userId),
+      killCount = leaderPlayer.killCount or 0,
+      state = leaderPlayer.state or Config.PLAYER_STATE.ALIVE,
+      x = pos and pos.x or 0.0,
+      y = pos and pos.y or Config.SPAWN_DEFAULT_Y,
+      z = pos and pos.z or 0.0,
+    }
+  end
+  return {
+    kind = "leader_state",
+    serverTime = now or 0.0,
+    leaderUserId = leader and leader.userId or nil,
+    leader = leader,
+  }
+end
+
+local function hidden_leader_arrow(distance, leaderUserId)
+  return {
+    visible = false,
+    alpha = 0.0,
+    distance = distance or 0.0,
+    dirX = 0.0,
+    dirZ = 0.0,
+    angleRad = 0.0,
+    angleDeg = 0.0,
+    screenAngleDeg = 0.0,
+    normX = 0.0,
+    normY = 0.0,
+    edgeX = 0.0,
+    edgeY = 0.0,
+    leaderUserId = leaderUserId,
+  }
+end
+
+local function clamp_ray_to_rect(vx, vy, halfW, halfH)
+  local ax = math.abs(vx)
+  local ay = math.abs(vy)
+  if ax < 1e-9 and ay < 1e-9 then
+    return 0.0, -halfH
+  end
+  local scaleX = (ax > 1e-9) and (halfW / ax) or math.huge
+  local scaleY = (ay > 1e-9) and (halfH / ay) or math.huge
+  local t = math.min(scaleX, scaleY)
+  return vx * t, vy * t
+end
+
+---计算其余玩家屏幕边缘指向当前榜首的方向指示箭纯数学参数（双方距离 < 25.0m 时淡出；R-029b）
+function Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
+  local params = viewParams or {}
+  if not localPos or not leaderInfo or not leaderInfo.userId then
+    return hidden_leader_arrow(0.0, nil)
+  end
+  if leaderInfo.state and leaderInfo.state ~= Config.PLAYER_STATE.ALIVE then
+    return hidden_leader_arrow(0.0, leaderInfo.userId)
+  end
+  if params.localUserId and params.localUserId == leaderInfo.userId then
+    return hidden_leader_arrow(0.0, leaderInfo.userId)
+  end
+
+  local dx = (leaderInfo.x or 0.0) - (localPos.x or 0.0)
+  local dz = (leaderInfo.z or 0.0) - (localPos.z or 0.0)
+  local dist = math.sqrt(dx * dx + dz * dz)
+  if dist < Config.LEADER_ARROW_FADE_DIST or dist <= 1e-9 then
+    return hidden_leader_arrow(dist, leaderInfo.userId)
+  end
+
+  local dirX = dx / dist
+  local dirZ = dz / dist
+  local angleRad = atan2(dirZ, dirX)
+  local w = params.viewportWidth or 1280
+  local h = params.viewportHeight or 720
+  local margin = params.margin or 48
+  local halfW = math.max(1.0, w * 0.5 - margin)
+  local halfH = math.max(1.0, h * 0.5 - margin)
+
+  local svx, svy = dirX, -dirZ
+  local sp = params.screenPoint
+  if sp and sp.x ~= nil and sp.y ~= nil then
+    svx = sp.x - w * 0.5
+    svy = sp.y - h * 0.5
+    if (sp.z or 1.0) < 0.0 then
+      svx = -svx
+      svy = -svy
+    end
+  end
+
+  local normX, normY = clamp_ray_to_rect(svx, svy, 1.0, 1.0)
+  local offX, offY = clamp_ray_to_rect(svx, svy, halfW, halfH)
+  local screenAngleDeg = math.deg(atan2(svy, svx))
+
+  return {
+    visible = true,
+    alpha = 1.0,
+    distance = dist,
+    dirX = dirX,
+    dirZ = dirZ,
+    angleRad = angleRad,
+    angleDeg = math.deg(angleRad),
+    screenAngleDeg = screenAngleDeg,
+    normX = normX,
+    normY = normY,
+    edgeX = w * 0.5 + offX,
+    edgeY = h * 0.5 + offY,
+    leaderUserId = leaderInfo.userId,
+  }
+end
+
+return Protocol
