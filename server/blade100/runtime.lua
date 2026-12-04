@@ -23,12 +23,40 @@ local function collect_other_alive_positions(players, host, excludeUserId)
   return list
 end
 
-local function make_full_blades(bladeCount, bladeMaxDur)
-  local blades = {}
-  for i = 1, bladeCount do
-    blades[i] = bladeMaxDur
+local STAT_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
+
+local function copy_stats(src, maxVal)
+  local s = src or {}
+  local out = {}
+  for _, k in ipairs(STAT_KEYS) do
+    local v = s[k] or 0
+    out[k] = maxVal and Stats.clamp(v, 0, maxVal) or v
   end
-  return blades
+  return out
+end
+
+local function load_initial_perm(host, userId)
+  local saved = host.load_perm and host.load_perm(userId) or nil
+  local rawPerm = saved and (saved.permStats or saved) or nil
+  local permStats = copy_stats(rawPerm, Config.MAX_PERM_STEPS)
+  local charms = saved and (saved.permRespawnItemCount or saved.respawnCharms) or 0
+  return permStats, Stats.clamp(charms, 0, Config.MAX_RESPAWN_CHARMS)
+end
+
+local function clear_player_combat_refs(self, userId)
+  for _, cdMap in pairs(self.iceHitCooldowns) do
+    cdMap[userId] = nil
+  end
+  Combat.clear_player(self.combatState, userId)
+end
+
+local function clear_respawn_timer(player)
+  player.respawnRemain = 0.0
+  player.respawnTotal = 0.0
+  player.respawnPaused = false
+  player.respawnPauseEnd = 0.0
+  player.respawnUiBucket = nil
+  player.deathTick = nil
 end
 
 local TIME_EPS = 1e-9
@@ -90,30 +118,53 @@ function Runtime:_send_hud(player, now)
   end
 end
 
+function Runtime:_send_respawn_state(player, now, extra)
+  if self.host.send_ui then
+    self.host.send_ui(player.userId, Protocol.build_respawn_payload(player, now, extra))
+  end
+end
+
+function Runtime:_spawn_into_arena(player, now)
+  player.state = Config.PLAYER_STATE.SPAWNING
+  player.stunEnd = 0.0
+  player.slowEnd = 0.0
+  player.reforgeEnd = 0.0
+  player.stats = Stats.compute(player.permStats, player.runStats, false)
+  player.health = player.stats.maxHealth
+  Stats.refill_blades(player)
+  player.anchor = Geometry.create_anchor(now, 0.0, player.stats.bladeSpeedRad)
+  player.shieldEnd = now + Config.SPAWN_SHIELD_DURATION
+
+  local aliveOthers = collect_other_alive_positions(self.players, self.host, player.userId)
+  local sx, sy, sz = Spawner.pick_spawn_position(aliveOthers, self.host.rand)
+  self.host.configure_character(player.userId)
+  self.host.teleport_player(player.userId, sx, sy, sz)
+
+  player.state = Config.PLAYER_STATE.ALIVE
+  self:_sync_player(player, now)
+  self:_send_hud(player, now)
+  return sx, sy, sz
+end
+
 function Runtime:on_player_join(userId, name)
   if not userId or self.players[userId] then
     return
   end
 
   local now = self.host.now()
-  local computed = Stats.compute(nil, nil, false)
-  local aliveOthers = collect_other_alive_positions(self.players, self.host, userId)
-  local sx, sy, sz = Spawner.pick_spawn_position(aliveOthers, self.host.rand)
-
-  self.host.configure_character(userId)
-  self.host.teleport_player(userId, sx, sy, sz)
-
+  local permStats, permRespawnItemCount = load_initial_perm(self.host, userId)
   local player = {
     userId = userId,
     name = name or userId,
-    state = Config.PLAYER_STATE.ALIVE,
-    permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
-    runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
-    stats = computed,
-    health = computed.maxHealth,
-    blades = make_full_blades(computed.bladeCount, computed.bladeMaxDur),
-    anchor = Geometry.create_anchor(now, 0.0, computed.bladeSpeedRad),
-    shieldEnd = now + Config.SPAWN_SHIELD_DURATION,
+    state = Config.PLAYER_STATE.SPAWNING,
+    permStats = permStats,
+    permRespawnItemCount = permRespawnItemCount,
+    runStats = copy_stats(nil),
+    stats = nil,
+    health = 0,
+    blades = {},
+    anchor = nil,
+    shieldEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -121,11 +172,18 @@ function Runtime:on_player_join(userId, name)
     reforgeEnd = 0.0,
     killCount = 0,
     respawnCount = 0,
+    deathSeq = 0,
+    deathTick = nil,
+    respawnRemain = 0.0,
+    respawnTotal = 0.0,
+    respawnPaused = false,
+    respawnPauseEnd = 0.0,
+    respawnUiBucket = nil,
+    deathSnapshot = nil,
   }
   self.players[userId] = player
   self.playerCount = self.playerCount + 1
-  self:_sync_player(player, now)
-  self:_send_hud(player, now)
+  self:_spawn_into_arena(player, now)
 end
 
 function Runtime:on_player_leave(userId)
@@ -134,17 +192,15 @@ function Runtime:on_player_leave(userId)
     return
   end
 
-  local wasAlive = player.state == Config.PLAYER_STATE.ALIVE or player.state == Config.PLAYER_STATE.SPAWNING
+  clear_respawn_timer(player)
+  player.deathSnapshot = nil
+  player.runStats = copy_stats(nil)
+  player.heldItem = ""
+
   self.players[userId] = nil
   self.playerCount = math.max(0, self.playerCount - 1)
-  for _, cdMap in pairs(self.iceHitCooldowns) do
-    cdMap[userId] = nil
-  end
-  Combat.clear_player(self.combatState, userId)
-
-  if wasAlive then
-    self.host.destroy_character(userId)
-  end
+  clear_player_combat_refs(self, userId)
+  self.host.destroy_character(userId)
 end
 
 function Runtime:on_intent(userId, payload)
@@ -254,13 +310,114 @@ local function step_player_reforge(player, now, fxEvents)
   return false
 end
 
+---统一复活玩家主路径（供自动复活、乐园币复活与金豆保级复活共用；R-041, R-051, R-052）
+function Runtime:respawn_player(userIdOrPlayer, mode, now, opts)
+  local player = type(userIdOrPlayer) == "table" and userIdOrPlayer
+    or (userIdOrPlayer and self.players[userIdOrPlayer])
+  if not player or not self.players[player.userId] then
+    return { respawned = false, reason = "missing_player" }
+  end
+  if player.state ~= Config.PLAYER_STATE.DEAD then
+    return { respawned = false, reason = "not_dead" }
+  end
+
+  local tNow = now or self.host.now()
+  local resolvedMode = mode or Config.RESPAWN_MODE.AUTO
+
+  player.state = Config.PLAYER_STATE.RESPAWNING
+  if resolvedMode == Config.RESPAWN_MODE.KEEP then
+    if opts and opts.restoreSnapshot and player.deathSnapshot then
+      player.runStats = copy_stats(player.deathSnapshot.runStats)
+      player.heldItem = player.deathSnapshot.heldItem or ""
+    end
+  else
+    player.runStats = copy_stats(nil)
+    player.heldItem = ""
+  end
+
+  player.respawnCount = (player.respawnCount or 0) + 1
+  clear_respawn_timer(player)
+  if player.deathSnapshot then
+    player.deathSnapshot.respawnMode = resolvedMode
+    if resolvedMode == Config.RESPAWN_MODE.AUTO then
+      player.deathSnapshot.autoRespawnAt = tNow
+    end
+  end
+
+  clear_player_combat_refs(self, player.userId)
+  local sx, sy, sz = self:_spawn_into_arena(player, tNow)
+  self:_send_respawn_state(player, tNow, { visible = false, lastMode = resolvedMode })
+
+  local ev = {
+    type = "player_respawn",
+    userId = player.userId,
+    mode = resolvedMode,
+    x = sx,
+    y = sy,
+    z = sz,
+    respawnCount = player.respawnCount,
+  }
+  if opts and opts.fxEvents then
+    opts.fxEvents[#opts.fxEvents + 1] = ev
+  elseif self.host.broadcast_fx then
+    self.host.broadcast_fx({ ev })
+  end
+
+  return {
+    respawned = true,
+    mode = resolvedMode,
+    respawnCount = player.respawnCount,
+    x = sx,
+    y = sy,
+    z = sz,
+  }
+end
+
+function Runtime:_step_dead_timer(player, now, fxEvents)
+  if player.deathTick == self.tick then
+    return
+  end
+  if player.respawnPaused and (player.respawnPauseEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.respawnPauseEnd then
+    player.respawnPaused = false
+    player.respawnPauseEnd = 0.0
+  end
+  if player.respawnPaused then
+    return
+  end
+
+  player.respawnRemain = math.max(0.0, (player.respawnRemain or 0.0) - Config.FIXED_DT)
+  if player.respawnRemain <= TIME_EPS then
+    self:respawn_player(player, Config.RESPAWN_MODE.AUTO, now, { fxEvents = fxEvents })
+    return
+  end
+
+  local bucket = math.ceil(player.respawnRemain - TIME_EPS)
+  if bucket ~= player.respawnUiBucket then
+    player.respawnUiBucket = bucket
+    self:_send_respawn_state(player, now)
+  end
+end
+
 function Runtime:_step_status_timers(now, fxEvents)
-  for _, player in pairs(self.players) do
-    local timerChanged = StateMatrix.step_timers(player, now)
-    local reforgeChanged = step_player_reforge(player, now, fxEvents)
-    if timerChanged or reforgeChanged then
-      self:_sync_player(player, now)
-      self:_send_hud(player, now)
+  local userIds = {}
+  for uid, _ in pairs(self.players) do
+    userIds[#userIds + 1] = uid
+  end
+  table.sort(userIds)
+
+  for _, uid in ipairs(userIds) do
+    local player = self.players[uid]
+    if player then
+      if player.state == Config.PLAYER_STATE.ALIVE then
+        local timerChanged = StateMatrix.step_timers(player, now)
+        local reforgeChanged = step_player_reforge(player, now, fxEvents)
+        if timerChanged or reforgeChanged then
+          self:_sync_player(player, now)
+          self:_send_hud(player, now)
+        end
+      elseif player.state == Config.PLAYER_STATE.DEAD then
+        self:_step_dead_timer(player, now, fxEvents)
+      end
     end
   end
 end
@@ -470,11 +627,42 @@ function Runtime:_step_ice_combat(now, fxEvents)
   end
 end
 
----玩家生命归零进入死亡状态：记录击杀、清理增益控制并隐藏刀阵（预留给 Ticket #6 接入复活倒计时与快照）
+---玩家生命归零进入死亡状态：记录击杀、清理增益控制、隐藏刀阵、保存死亡快照并启动复活倒计时（R-030, R-050）
 function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill, fxEvents)
   if killer then
     killer.killCount = (killer.killCount or 0) + 1
   end
+
+  local pos = victimPos
+  if not pos then
+    local vx, vy, vz = self.host.get_player_position(victim.userId)
+    pos = { x = vx or 0.0, y = vy or Config.SPAWN_DEFAULT_Y, z = vz or 0.0 }
+  end
+
+  victim.deathSeq = (victim.deathSeq or 0) + 1
+  victim.deathTick = self.tick
+  victim.deathSnapshot = {
+    deathId = tostring(victim.userId) .. "#" .. tostring(victim.deathSeq),
+    deathSeq = victim.deathSeq,
+    userId = victim.userId,
+    deathTime = now,
+    deathTick = self.tick,
+    killerId = killer and killer.userId or nil,
+    isDoubleKill = isDoubleKill == true,
+    pos = { x = pos.x, y = pos.y, z = pos.z },
+    runStats = copy_stats(victim.runStats),
+    heldItem = victim.heldItem or "",
+    respawnMode = nil,
+    autoRespawnAt = nil,
+    keepRestored = false,
+  }
+
+  local waitSec = Stats.respawn_wait_seconds(victim.respawnCount, victim.permRespawnItemCount)
+  victim.respawnTotal = waitSec
+  victim.respawnRemain = waitSec
+  victim.respawnPaused = false
+  victim.respawnPauseEnd = 0.0
+  victim.respawnUiBucket = math.ceil(waitSec - TIME_EPS)
 
   StateMatrix.enter_dead_state(victim)
   victim.lastKillerId = killer and killer.userId or nil
@@ -484,6 +672,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
 
   self:_sync_player(victim, now)
   self:_send_hud(victim, now)
+  self:_send_respawn_state(victim, now)
   if killer and killer ~= victim then
     self:_send_hud(killer, now)
   end
@@ -493,9 +682,9 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
     killerId = killer and killer.userId or nil,
     victimId = victim.userId,
     isDoubleKill = isDoubleKill == true,
-    x = victimPos.x,
-    y = victimPos.y,
-    z = victimPos.z,
+    x = pos.x,
+    y = pos.y,
+    z = pos.z,
   }
 end
 

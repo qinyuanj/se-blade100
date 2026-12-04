@@ -132,6 +132,23 @@ Config.PLAYER_STATE = {
   RESPAWNING = "Respawning",
 }
 
+-- 复活方式与时间常量（R-004, R-050 ~ R-052）
+Config.RESPAWN_MODE = {
+  AUTO = "AutoRespawn",
+  COIN = "CoinRespawn",
+  KEEP = "KeepRespawn",
+}
+Config.RESPAWN_BASE_SECONDS = 8.0
+Config.RESPAWN_STEP_SECONDS = 2.0
+Config.RESPAWN_CHARM_REDUCTION = 5.0
+Config.RESPAWN_MIN_SECONDS = 1.0
+Config.RESPAWN_MAX_SECONDS = 60.0
+Config.MAX_RESPAWN_CHARMS = 12
+Config.RESPAWN_CHARM_INSTANT_MIN = 0.5
+Config.RESPAWN_PAUSE_MAX_SECONDS = 15.0
+Config.DEATH_SNAPSHOT_GRACE_SECONDS = 3.0
+Config.MAX_PERM_STEPS = 2
+
 -- 参数化刀阵与状态同步属性键（写入 EggyUnit:SetAttribute）
 Config.ATTRS = {
   ANCHOR_TIME = "B_AnchorTime",
