@@ -318,19 +318,27 @@ function SeHost.create(rawEnv)
     local visual = Protocol.ice_visual_spec(kind, hp, maxHp)
     local unit = trackedIceUnits[id]
     if not unit then
+      local renderY = (y or 0.0) + (visual.offsetY or 0.0)
       local props = {
         Name = "IceBlock_" .. tostring(id),
-        Position = e.Vector3.New(x, y, z),
+        Position = e.Vector3.New(x, renderY, z),
         Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
         CastShadow = visual.glow,
       }
+      if visual.meshId and visual.meshId ~= "" then
+        props.RenderMeshId = visual.meshId
+      end
+      if visual.skinId and visual.skinId ~= "" then
+        props.SkinId = visual.skinId
+      end
       unit = World:CreateUnit("RenderUnit", props)
       trackedIceUnits[id] = unit
       if visual.glow and Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
+        local effectY = renderY + (visual.effectOffsetY or 0.0)
         World:CreateUnit("EffectUnit", {
           EffectId = Config.ICE_RARE_EFFECT_ID,
           Parent = unit,
-          Position = e.Vector3.New(x, y, z),
+          Position = e.Vector3.New(x, effectY, z),
           Visible = true,
           ForceLoop = true,
           IsMute = true,
@@ -355,17 +363,25 @@ function SeHost.create(rawEnv)
       return
     end
     local visual = Protocol.soul_orb_visual_spec()
+    local renderY = (y or 0.0) + (visual.offsetY or 0.0)
     local unit = trackedSoulOrbs[id]
     if not unit then
-      unit = World:CreateUnit("RenderUnit", {
+      local props = {
         Name = "SoulOrb_" .. tostring(id),
-        Position = e.Vector3.New(x, y, z),
+        Position = e.Vector3.New(x, renderY, z),
         Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
         CastShadow = visual.glow,
-      })
+      }
+      if visual.meshId and visual.meshId ~= "" then
+        props.RenderMeshId = visual.meshId
+      end
+      if visual.skinId and visual.skinId ~= "" then
+        props.SkinId = visual.skinId
+      end
+      unit = World:CreateUnit("RenderUnit", props)
       trackedSoulOrbs[id] = unit
     elseif unit.PivotTo and e.CFrame then
-      unit:PivotTo(e.CFrame.New(x, y, z))
+      unit:PivotTo(e.CFrame.New(x, renderY, z))
     end
     if unit then
       apply_unit_colors(unit, visual)

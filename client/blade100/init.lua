@@ -2,6 +2,7 @@
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
 local BladeRenderer = require("client.blade100.blade_renderer")
+local FxPlayer = require("client.blade100.fx_player")
 local HudController = require("client.blade100.hud_controller")
 local UiHudView = require("client.blade100.ui_hud_view")
 local UiRespawnShopView = require("client.blade100.ui_respawn_shop_view")
@@ -277,6 +278,15 @@ local function make_se_client_host(e)
     return list
   end
 
+  local bladeStateCache = setmetatable({}, { __mode = "k" })
+  local heldStateCache = setmetatable({}, { __mode = "k" })
+  local upVec = (e.Vector3 and e.Vector3.New) and e.Vector3.New(0, 1, 0) or nil
+  local bladeRotOffset = nil
+  if Config.BLADE_ROTATION_OFFSET and e.CFrame and e.CFrame.FromEulerAnglesXYZ then
+    local rot = Config.BLADE_ROTATION_OFFSET
+    bladeRotOffset = e.CFrame.FromEulerAnglesXYZ(rot.x or 0, rot.y or 0, rot.z or 0)
+  end
+
   function host.create_blade_unit()
     local props = {
       ModelVisible = false,
@@ -285,46 +295,107 @@ local function make_se_client_host(e)
     if Config.BLADE_RENDER_MESH_ID and Config.BLADE_RENDER_MESH_ID ~= "" then
       props.RenderMeshId = Config.BLADE_RENDER_MESH_ID
     end
-    return World:CreateUnit("RenderUnit", props)
+    if Config.BLADE_RENDER_SKIN_ID and Config.BLADE_RENDER_SKIN_ID ~= "" then
+      props.SkinId = Config.BLADE_RENDER_SKIN_ID
+    end
+    local unit = World:CreateUnit("RenderUnit", props)
+    if unit ~= nil then
+      bladeStateCache[unit] = { visible = false }
+    end
+    return unit
   end
 
   function host.update_blade_unit(unit, spec)
-    unit.ModelVisible = true
-    local thick = Config.BLADE_RENDER_THICKNESS * (spec.thicknessScale or 1.0)
-    unit.Scale = e.Vector3.New(
-      thick,
-      Config.BLADE_RENDER_HEIGHT,
-      spec.length / Config.BLADE_BASE_RENDER_LENGTH
-    )
-    if e.Color3 and spec.color then
-      unit.ModelColor1 = e.Color3.FromRGB(spec.color.r, spec.color.g, spec.color.b)
+    local cache = bladeStateCache[unit]
+    if not cache then
+      cache = {}
+      bladeStateCache[unit] = cache
     end
-    local mid = e.Vector3.New(spec.midX, spec.midY, spec.midZ)
+    if cache.visible ~= true then
+      unit.ModelVisible = true
+      cache.visible = true
+    end
+    local thickScale = spec.thicknessScale or 1.0
+    local len = spec.length or Config.BASE_BLADE_LENGTH
+    if cache.length ~= len or cache.thickScale ~= thickScale then
+      local thick = Config.BLADE_RENDER_THICKNESS * thickScale
+      unit.Scale = e.Vector3.New(
+        Config.BLADE_RENDER_HEIGHT,
+        len / Config.BLADE_BASE_RENDER_LENGTH,
+        thick
+      )
+      cache.length = len
+      cache.thickScale = thickScale
+    end
+    if e.Color3 and spec.color then
+      local c = spec.color
+      if cache.r ~= c.r or cache.g ~= c.g or cache.b ~= c.b then
+        unit.ModelColor1 = e.Color3.FromRGB(c.r, c.g, c.b)
+        cache.r, cache.g, cache.b = c.r, c.g, c.b
+      end
+    end
+    local rootX = spec.inX ~= nil and spec.inX or spec.midX
+    local rootY = spec.midY ~= nil and spec.midY or ((spec.inY or 0.0) + Config.BLADE_HEIGHT_OFFSET)
+    local rootZ = spec.inZ ~= nil and spec.inZ or spec.midZ
+    local root = e.Vector3.New(rootX, rootY, rootZ)
     local dir = e.Vector3.New(spec.dirX, 0, spec.dirZ)
-    unit:PivotTo(e.CFrame.LookAlong(mid, dir, e.Vector3.New(0, 1, 0)))
+    local cf = e.CFrame.LookAlong(root, dir, upVec or e.Vector3.New(0, 1, 0))
+    if bladeRotOffset ~= nil then
+      cf = cf * bladeRotOffset
+    end
+    unit:PivotTo(cf)
   end
 
   function host.hide_blade_unit(unit)
+    local cache = bladeStateCache[unit]
+    if cache then
+      cache.visible = false
+    end
     unit.ModelVisible = false
   end
 
-  function host.create_held_unit()
-    return World:CreateUnit("RenderUnit", {
+  function host.create_held_unit(itemId)
+    local cfg = itemId and Config.HELD_ITEM_VISUALS and Config.HELD_ITEM_VISUALS[itemId] or nil
+    local scale = (cfg and cfg.scale) or Config.HELD_ITEM_SCALE
+    local props = {
       ModelVisible = false,
       CastShadow = false,
-    })
+      Scale = e.Vector3.New(scale, scale, scale),
+    }
+    if cfg and cfg.meshId and cfg.meshId ~= "" then
+      props.RenderMeshId = cfg.meshId
+    end
+    if cfg and cfg.skinId and cfg.skinId ~= "" then
+      props.SkinId = cfg.skinId
+    end
+    local unit = World:CreateUnit("RenderUnit", props)
+    if unit ~= nil then
+      if e.Color3 and cfg then
+        unit.ModelColor1 = e.Color3.FromRGB(cfg.r, cfg.g, cfg.b)
+      end
+      heldStateCache[unit] = { visible = false, itemId = itemId }
+    end
+    return unit
   end
 
   function host.update_held_unit(unit, spec)
-    unit.ModelVisible = true
-    unit.Scale = e.Vector3.New(spec.scale, spec.scale, spec.scale)
-    if e.Color3 and spec.color then
-      unit.ModelColor1 = e.Color3.FromRGB(spec.color.r, spec.color.g, spec.color.b)
+    local cache = heldStateCache[unit]
+    if not cache then
+      cache = {}
+      heldStateCache[unit] = cache
+    end
+    if cache.visible ~= true then
+      unit.ModelVisible = true
+      cache.visible = true
     end
     unit:PivotTo(e.CFrame.New(e.Vector3.New(spec.x, spec.y, spec.z)))
   end
 
   function host.hide_held_unit(unit)
+    local cache = heldStateCache[unit]
+    if cache then
+      cache.visible = false
+    end
     unit.ModelVisible = false
   end
 
@@ -1027,8 +1098,21 @@ local function mount_session(opts)
     uiHost.send_intent = opts.sendIntent
   end
 
+  local fxPlayer = nil
+  if opts.fxHost or (e and e.game) then
+    fxPlayer = FxPlayer.new(opts.fxHost or FxPlayer.create_se_host(e, clientHost))
+    local prevCombatFx = uiHost.on_combat_fx
+    uiHost.on_combat_fx = function(ev)
+      if prevCombatFx then
+        prevCombatFx(ev)
+      end
+      fxPlayer:handle_event(ev)
+    end
+  end
+
   local hud = HudController.new(uiHost)
   renderer.hud = hud
+  renderer.fxPlayer = fxPlayer
 
   local rawShowTips = (uiBridge and uiBridge.rawShowTips) or make_show_tips_fn(e)
   local isModular = (uiBridge and uiBridge.mode == "modular") == true
@@ -1095,8 +1179,11 @@ local function mount_session(opts)
     end
   end
   local frameConn = bindFn(function()
-    renderer:on_frame()
     local now = clientHost.get_server_time and clientHost.get_server_time() or nil
+    if fxPlayer and type(now) == "number" then
+      fxPlayer:begin_frame(now)
+    end
+    renderer:on_frame()
     local dt = nil
     if type(now) == "number" then
       if lastFrameTime ~= nil and now > lastFrameTime then
@@ -1128,6 +1215,7 @@ local function mount_session(opts)
     uiHostArg = opts.uiHost,
     conns = sessionConns,
     uiBridge = uiBridge,
+    fxPlayer = fxPlayer,
     renderer = renderer,
   }
 
@@ -1142,6 +1230,9 @@ function Init.Destroy()
     return
   end
   disconnect_all(session.conns)
+  if session.fxPlayer and session.fxPlayer.destroy then
+    session.fxPlayer:destroy()
+  end
   if session.uiBridge and session.uiBridge.destroy then
     session.uiBridge.destroy()
   end

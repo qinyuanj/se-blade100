@@ -8,23 +8,23 @@ BladeRenderer.__index = BladeRenderer
 
 local VIEW_DIST_SQ = Config.CLIENT_VIEW_DISTANCE * Config.CLIENT_VIEW_DISTANCE
 
-local function acquire_unit(pool, createFn)
+local function acquire_unit(pool, createFn, ...)
   local n = #pool
   if n > 0 then
     local unit = pool[n]
     pool[n] = nil
     return unit
   end
-  return createFn()
+  return createFn(...)
 end
 
-local function acquire_active_unit(activeMap, key, pool, createFn)
+local function acquire_active_unit(activeMap, key, pool, createFn, ...)
   local unit = activeMap[key]
   if unit then
     activeMap[key] = nil
     return unit
   end
-  return acquire_unit(pool, createFn)
+  return acquire_unit(pool, createFn, ...)
 end
 
 local function recycle_unused(active, pool, hideFn)
@@ -32,6 +32,26 @@ local function recycle_unused(active, pool, hideFn)
     hideFn(unit)
     pool[#pool + 1] = unit
     active[key] = nil
+  end
+end
+
+local function get_kind_pool(pools, kind)
+  local pool = pools[kind]
+  if not pool then
+    pool = {}
+    pools[kind] = pool
+  end
+  return pool
+end
+
+local function recycle_unused_by_kind(active, activeKinds, pools, hideFn)
+  for key, unit in pairs(active) do
+    hideFn(unit)
+    local kind = activeKinds[key] or "_default"
+    local pool = get_kind_pool(pools, kind)
+    pool[#pool + 1] = unit
+    active[key] = nil
+    activeKinds[key] = nil
   end
 end
 
@@ -45,8 +65,9 @@ function BladeRenderer.new(clientHost)
   self.activeIce = {}
   self.soulOrbPool = {}
   self.activeSoulOrbs = {}
-  self.heldPool = {}
+  self.heldPools = {}
   self.activeHeld = {}
+  self.activeHeldKind = {}
   self.fresnelModes = {}
   return self
 end
@@ -88,7 +109,7 @@ function BladeRenderer:_render_player_blades(snap, now, nextActive)
   end
 end
 
-function BladeRenderer:_render_player_held(snap, nextHeld)
+function BladeRenderer:_render_player_held(snap, nextHeld, nextHeldKind)
   local attrs = snap.attrs
   if not attrs or attrs[Config.ATTRS.STATE] ~= Config.PLAYER_STATE.ALIVE then
     return
@@ -100,16 +121,27 @@ function BladeRenderer:_render_player_held(snap, nextHeld)
     return
   end
   local uid = snap.userId
-  local heldUnit = acquire_active_unit(self.activeHeld, uid, self.heldPool, self.host.create_held_unit)
+  local itemId = heldSpec.itemId
+  local heldUnit = nil
+  if self.activeHeld[uid] and self.activeHeldKind[uid] == itemId then
+    heldUnit = self.activeHeld[uid]
+    self.activeHeld[uid] = nil
+    self.activeHeldKind[uid] = nil
+  else
+    local kindPool = get_kind_pool(self.heldPools, itemId)
+    heldUnit = acquire_unit(kindPool, self.host.create_held_unit, itemId)
+  end
   heldSpec.userId = uid
   self.host.update_held_unit(heldUnit, heldSpec)
   nextHeld[uid] = heldUnit
+  nextHeldKind[uid] = itemId
 end
 
 function BladeRenderer:_render_players(now, lx, lz)
   local snapshots = self.host.get_player_render_inputs() or {}
   local nextActive = {}
   local nextHeld = {}
+  local nextHeldKind = {}
   local seenUsers = {}
   local hasHeldHooks = self.host.create_held_unit and self.host.update_held_unit and self.host.hide_held_unit
 
@@ -120,7 +152,7 @@ function BladeRenderer:_render_players(now, lx, lz)
       self:_sync_fresnel(uid, snap.attrs, now)
       self:_render_player_blades(snap, now, nextActive)
       if hasHeldHooks then
-        self:_render_player_held(snap, nextHeld)
+        self:_render_player_held(snap, nextHeld, nextHeldKind)
       end
     end
   end
@@ -128,8 +160,9 @@ function BladeRenderer:_render_players(now, lx, lz)
   recycle_unused(self.active, self.pool, self.host.hide_blade_unit)
   self.active = nextActive
   if hasHeldHooks then
-    recycle_unused(self.activeHeld, self.heldPool, self.host.hide_held_unit)
+    recycle_unused_by_kind(self.activeHeld, self.activeHeldKind, self.heldPools, self.host.hide_held_unit)
     self.activeHeld = nextHeld
+    self.activeHeldKind = nextHeldKind
   end
 
   for uid, _ in pairs(self.fresnelModes) do

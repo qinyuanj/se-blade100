@@ -456,8 +456,8 @@ describe("blade100 held items & 5x5 state matrix", function()
       create_blade_unit = function() return { visible = false } end,
       update_blade_unit = function(u) u.visible = true end,
       hide_blade_unit = function(u) u.visible = false end,
-      create_held_unit = function()
-        local u = { id = #createdHeld + 1, visible = false, spec = nil }
+      create_held_unit = function(itemId)
+        local u = { id = #createdHeld + 1, itemId = itemId, visible = false, spec = nil }
         createdHeld[#createdHeld + 1] = u
         return u
       end,
@@ -505,20 +505,31 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(createdHeld[1].spec.y > snap.y)
     assert.are.equal("stun", fresnelCalls[#fresnelCalls].mode)
 
-    -- 替换道具为 Potion -> 复用池化挂件不新建；眩晕过期后切换 slow 菲涅尔
+    -- 替换道具为 Potion -> 四池隔离：隐藏 Snowball 挂件并从 Potion 池新建；眩晕过期后切换 slow 菲涅尔
     now = 5.0
     snap.attrs.B_HeldItem = "Potion"
     renderer:on_frame()
-    assert.are.equal(1, #createdHeld)
-    assert.is_true(createdHeld[1].visible)
-    assert.are.equal("Potion", createdHeld[1].spec.itemId)
+    assert.are.equal(2, #createdHeld)
+    assert.is_false(createdHeld[1].visible)
+    assert.is_true(createdHeld[2].visible)
+    assert.are.equal("Potion", createdHeld[2].spec.itemId)
     assert.are.equal("slow", fresnelCalls[#fresnelCalls].mode)
+
+    -- 再次切回 Snowball -> 复用 Snowball 池已有实例，不新建第 3 个对象
+    now = 6.0
+    snap.attrs.B_HeldItem = "Snowball"
+    renderer:on_frame()
+    assert.are.equal(2, #createdHeld)
+    assert.is_true(createdHeld[1].visible)
+    assert.is_false(createdHeld[2].visible)
+    assert.are.equal("Snowball", createdHeld[1].spec.itemId)
 
     -- 消耗道具且减速过期 -> 隐藏挂件且熄灭菲涅尔
     now = 11.0
     snap.attrs.B_HeldItem = ""
     renderer:on_frame()
     assert.is_false(createdHeld[1].visible)
+    assert.is_false(createdHeld[2].visible)
     assert.are.equal("none", fresnelCalls[#fresnelCalls].mode)
 
     -- HUD 主动释放入口与眩晕/死亡拦截
