@@ -47,6 +47,11 @@ function Runtime.new(host)
   self.host = host
   self.players = {}
   self.playerCount = 0
+  self.iceBlocks = {}
+  self.iceBlockCount = 0
+  self.nextIceId = 0
+  self.iceRefillTicks = 0
+  self.iceHitCooldowns = {}
   self.tick = 0
   self.acc = 0.0
   return self
@@ -65,6 +70,12 @@ function Runtime:_sync_player(player, now)
     fresnel = build_fresnel_prop(player, now),
   }
   self.host.sync_player(player.userId, attrs, controllerProps)
+end
+
+function Runtime:_send_hud(player, now)
+  if self.host.send_ui then
+    self.host.send_ui(player.userId, Protocol.build_hud_payload(player, now))
+  end
 end
 
 function Runtime:on_player_join(userId, name)
@@ -102,6 +113,7 @@ function Runtime:on_player_join(userId, name)
   self.players[userId] = player
   self.playerCount = self.playerCount + 1
   self:_sync_player(player, now)
+  self:_send_hud(player, now)
 end
 
 function Runtime:on_player_leave(userId)
@@ -113,6 +125,9 @@ function Runtime:on_player_leave(userId)
   local wasAlive = player.state == Config.PLAYER_STATE.ALIVE or player.state == Config.PLAYER_STATE.SPAWNING
   self.players[userId] = nil
   self.playerCount = math.max(0, self.playerCount - 1)
+  for _, cdMap in pairs(self.iceHitCooldowns) do
+    cdMap[userId] = nil
+  end
 
   if wasAlive then
     self.host.destroy_character(userId)
@@ -135,12 +150,231 @@ function Runtime:_step_status_timers(now)
   for _, player in pairs(self.players) do
     if player.state == Config.PLAYER_STATE.ALIVE then
       local changed = false
+      local slowChanged = false
       if player.shieldEnd > 0.0 and (now + TIME_EPS) >= player.shieldEnd then
         player.shieldEnd = 0.0
         changed = true
       end
+      if player.stunEnd > 0.0 and (now + TIME_EPS) >= player.stunEnd then
+        player.stunEnd = 0.0
+        changed = true
+      end
+      if player.slowEnd > 0.0 and (now + TIME_EPS) >= player.slowEnd then
+        player.slowEnd = 0.0
+        slowChanged = true
+        changed = true
+      end
+      if slowChanged then
+        player.stats = Stats.compute(player.permStats, player.runStats, false)
+      end
       if changed then
         self:_sync_player(player, now)
+        self:_send_hud(player, now)
+      end
+    end
+  end
+end
+
+function Runtime:_refill_ice_blocks()
+  local target = self:get_ice_target_count()
+  local quota = Spawner.refill_quota(self.iceBlockCount, target)
+  if quota <= 0 then
+    return
+  end
+
+  local alivePositions = collect_other_alive_positions(self.players, self.host, nil)
+  for _ = 1, quota do
+    local ix, iy, iz = Spawner.pick_ice_position(self.iceBlocks, alivePositions, self.host.rand)
+    if ix ~= nil then
+      local kind = Spawner.roll_ice_kind(self.host.rand)
+      local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
+      self.nextIceId = self.nextIceId + 1
+      local id = "ice_" .. tostring(self.nextIceId)
+      local block = {
+        id = id,
+        kind = kind,
+        x = ix,
+        y = iy,
+        z = iz,
+        hp = maxHp,
+        maxHp = maxHp,
+      }
+      self.iceBlocks[id] = block
+      self.iceBlockCount = self.iceBlockCount + 1
+      self.host.upsert_ice_block(id, kind, ix, iy, iz, maxHp, maxHp)
+    end
+  end
+end
+
+local function collect_alive_blade_snapshots(players, host, now)
+  local list = {}
+  local tPrev = now - Config.FIXED_DT
+  for _, player in pairs(players) do
+    if player.state == Config.PLAYER_STATE.ALIVE then
+      local px, py, pz = host.get_player_position(player.userId)
+      if px ~= nil then
+        list[#list + 1] = {
+          player = player,
+          userId = player.userId,
+          x = px,
+          y = py or Config.SPAWN_DEFAULT_Y,
+          z = pz,
+          thetaPrev = Geometry.base_angle(player.anchor, tPrev),
+          dTheta = player.anchor.omegaRad * Config.FIXED_DT,
+          rIn = player.stats.bodyRadius,
+          rOut = player.stats.bodyRadius + player.stats.bladeLength,
+        }
+      end
+    end
+  end
+  return list
+end
+
+local function find_earliest_ice_hit(snap, ice)
+  if not Geometry.height_diff_ok(snap.y, ice.y) then
+    return nil
+  end
+  local reach = snap.rOut + Config.ICE_BLOCK_RADIUS + 1e-6
+  if math.abs(snap.x - ice.x) > reach or math.abs(snap.z - ice.z) > reach then
+    return nil
+  end
+  local player = snap.player
+  local count = player.stats.bladeCount
+  local bestU = nil
+  for slot = 0, count - 1 do
+    local dur = player.blades[slot + 1]
+    if dur and dur > 0 then
+      local theta0 = Geometry.slot_angle(snap.thetaPrev, slot, count)
+      local hit, uHit = Geometry.swept_blade_circle_hit(
+        snap.x, snap.z, snap.rIn, snap.rOut, theta0, snap.dTheta,
+        ice.x, ice.z, Config.ICE_BLOCK_RADIUS
+      )
+      if hit and (bestU == nil or uHit < bestU) then
+        bestU = uHit
+      end
+    end
+  end
+  return bestU
+end
+
+local function compare_ice_hits(a, b)
+  if a.uKey ~= b.uKey then
+    return a.uKey < b.uKey
+  end
+  return tostring(a.userId) < tostring(b.userId)
+end
+
+function Runtime:_collect_sorted_ice_hits(snapshots, ice, now)
+  local cdMap = self.iceHitCooldowns[ice.id]
+  local hits = {}
+  for _, snap in ipairs(snapshots) do
+    local lastHit = cdMap and cdMap[snap.userId]
+    if not lastHit or (now + TIME_EPS) >= (lastHit + Config.ICE_HIT_COOLDOWN) then
+      local uHit = find_earliest_ice_hit(snap, ice)
+      if uHit ~= nil then
+        hits[#hits + 1] = {
+          player = snap.player,
+          userId = snap.userId,
+          uHit = uHit,
+          uKey = math.floor(uHit * 1e9 + 0.5),
+        }
+      end
+    end
+  end
+  if #hits > 1 then
+    table.sort(hits, compare_ice_hits)
+  end
+  return hits
+end
+
+function Runtime:_grant_ice_reward(player, ice, now)
+  local drop = Spawner.roll_ice_drop(ice.kind, self.host.rand)
+  local outcome = nil
+  if drop.kind == "upgrade" then
+    outcome = Stats.apply_upgrade(player, drop.type, now)
+    if outcome.speedChanged then
+      Geometry.set_omega_keep_phase(player.anchor, now, outcome.newOmegaRad)
+    end
+  elseif drop.kind == "held" then
+    outcome = Stats.apply_held_item(player, drop.id)
+  end
+  self:_sync_player(player, now)
+  self:_send_hud(player, now)
+  return drop, outcome or {}
+end
+
+function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
+  local cdMap = self.iceHitCooldowns[iceId]
+  if not cdMap then
+    cdMap = {}
+    self.iceHitCooldowns[iceId] = cdMap
+  end
+  cdMap[hit.userId] = now
+  local dmg = hit.player.stats.bladeMaxDur
+  ice.hp = ice.hp - dmg
+  if ice.hp <= 0 then
+    self.iceBlocks[iceId] = nil
+    self.iceBlockCount = math.max(0, self.iceBlockCount - 1)
+    self.iceHitCooldowns[iceId] = nil
+    self.host.remove_ice_block(iceId)
+    local drop, outcome = self:_grant_ice_reward(hit.player, ice, now)
+    fxEvents[#fxEvents + 1] = {
+      type = "ice_break",
+      iceId = iceId,
+      iceKind = ice.kind,
+      killerId = hit.userId,
+      x = ice.x,
+      y = ice.y,
+      z = ice.z,
+      dropKind = drop.kind,
+      dropId = drop.id,
+      dropType = drop.type,
+      overflow = outcome.overflow == true,
+      healAmount = outcome.healAmount or 0,
+      replacedHeldItem = outcome.replaced,
+    }
+    return true
+  end
+
+  self.host.upsert_ice_block(iceId, ice.kind, ice.x, ice.y, ice.z, ice.hp, ice.maxHp)
+  fxEvents[#fxEvents + 1] = {
+    type = "ice_hit",
+    iceId = iceId,
+    iceKind = ice.kind,
+    attackerId = hit.userId,
+    damage = dmg,
+    hp = ice.hp,
+    maxHp = ice.maxHp,
+    x = ice.x,
+    y = ice.y,
+    z = ice.z,
+  }
+  return false
+end
+
+function Runtime:_step_ice_combat(now, fxEvents)
+  if self.iceBlockCount <= 0 then
+    return
+  end
+  local snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+  if #snapshots == 0 then
+    return
+  end
+
+  local iceIds = {}
+  for id, _ in pairs(self.iceBlocks) do
+    iceIds[#iceIds + 1] = id
+  end
+  table.sort(iceIds)
+
+  for _, iceId in ipairs(iceIds) do
+    local ice = self.iceBlocks[iceId]
+    if ice and ice.hp > 0 then
+      local hits = self:_collect_sorted_ice_hits(snapshots, ice, now)
+      for _, hit in ipairs(hits) do
+        if self:_apply_ice_hit(iceId, ice, hit, now, fxEvents) then
+          break
+        end
       end
     end
   end
@@ -148,8 +382,17 @@ end
 
 function Runtime:_step_tick(now)
   self.tick = self.tick + 1
-  -- 预留 6 阶段 30Hz 权威管线入口；Ticket #2 仅推进状态定时器与同步
+  local fxEvents = {}
+  self:_step_ice_combat(now, fxEvents)
   self:_step_status_timers(now)
+  self.iceRefillTicks = self.iceRefillTicks + 1
+  if self.iceRefillTicks >= Config.ICE_REFILL_TICKS then
+    self.iceRefillTicks = 0
+    self:_refill_ice_blocks()
+  end
+  if #fxEvents > 0 then
+    self.host.broadcast_fx(fxEvents)
+  end
 end
 
 function Runtime:on_step(dt)
@@ -185,6 +428,14 @@ end
 
 function Runtime:get_server_time()
   return self.host.now()
+end
+
+function Runtime:get_ice_target_count()
+  return Spawner.target_ice_count(self.playerCount)
+end
+
+function Runtime:get_ice_block_count()
+  return self.iceBlockCount
 end
 
 return Runtime

@@ -5,6 +5,8 @@ local Geometry = {}
 
 local TWO_PI = math.pi * 2.0
 local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256 }
+local atan2 = math.atan2 or math.atan
+local GEO_EPS = 1e-9
 
 ---将角度规范化到 [0, 2*pi)
 function Geometry.normalize_angle(theta)
@@ -128,6 +130,77 @@ function Geometry.clamp_to_arena(x, z)
   local cx = math.max(-limit, math.min(limit, x))
   local cz = math.max(-limit, math.min(limit, z))
   return cx, cz
+end
+
+local function compute_hit_half_cone(distSq, dist, rIn, rOut, radius)
+  local diffSq = distSq - radius * radius
+  if dist > radius and diffSq >= rIn * rIn and diffSq <= rOut * rOut then
+    return math.asin(math.min(1.0, radius / dist))
+  end
+
+  local tOpt = rIn
+  if dist > radius and diffSq > rOut * rOut then
+    tOpt = rOut
+  end
+  local cosMax = (tOpt * tOpt + distSq - radius * radius) / (2.0 * tOpt * dist)
+  if cosMax > 1.0 + GEO_EPS then
+    return nil
+  end
+  if cosMax <= -1.0 then
+    return math.pi
+  end
+  return math.acos(math.max(-1.0, math.min(1.0, cosMax)))
+end
+
+---判定旋转刀段从 theta0 扫掠 dTheta 与平面圆 (cx, cz, radius) 是否相交，并返回最早命中比例 uHit ∈ [0, 1]
+function Geometry.swept_blade_circle_hit(px, pz, rIn, rOut, theta0, dTheta, cx, cz, radius)
+  local rx = cx - px
+  local rz = cz - pz
+  local distSq = rx * rx + rz * rz
+  local maxReach = rOut + radius + GEO_EPS
+  if distSq > maxReach * maxReach then
+    return false, nil
+  end
+
+  if distSq <= 1e-18 then
+    if rIn <= radius + GEO_EPS then
+      return true, 0.0
+    end
+    return false, nil
+  end
+
+  local dist = math.sqrt(distSq)
+  if dist + radius + GEO_EPS < rIn then
+    return false, nil
+  end
+
+  local alphaMax = compute_hit_half_cone(distSq, dist, rIn, rOut, radius)
+  if not alphaMax then
+    return false, nil
+  end
+
+  local phi = atan2(rz, rx)
+  if Geometry.angle_diff(theta0, phi) <= alphaMax + 1e-12 then
+    return true, 0.0
+  end
+  if not dTheta or dTheta == 0 then
+    return false, nil
+  end
+
+  if dTheta > 0 then
+    local forwardDist = ((phi - alphaMax) - theta0) % TWO_PI
+    if forwardDist <= dTheta + 1e-12 then
+      return true, math.min(1.0, math.max(0.0, forwardDist / dTheta))
+    end
+    return false, nil
+  end
+
+  local absStep = -dTheta
+  local backwardDist = (theta0 - (phi + alphaMax)) % TWO_PI
+  if backwardDist <= absStep + 1e-12 then
+    return true, math.min(1.0, math.max(0.0, backwardDist / absStep))
+  end
+  return false, nil
 end
 
 return Geometry

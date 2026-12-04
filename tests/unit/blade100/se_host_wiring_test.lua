@@ -48,10 +48,54 @@ local function make_mock_se_env()
       return { r = r, g = g, b = b, a = a }
     end,
   }
+  env.Color3 = {
+    FromRGB = function(r, g, b)
+      return { r = r, g = g, b = b }
+    end,
+  }
+
+  local createdUnits = {}
+  local remoteEvents = {}
+  env.RemoteEvent = {
+    New = function(name)
+      if not remoteEvents[name] then
+        local sentAll = {}
+        local sentClient = {}
+        remoteEvents[name] = {
+          name = name,
+          sentAll = sentAll,
+          sentClient = sentClient,
+          FireAllClients = function(_, args)
+            sentAll[#sentAll + 1] = args
+          end,
+          FireClient = function(_, player, args)
+            sentClient[#sentClient + 1] = { userId = player.UserId, args = args }
+          end,
+        }
+      end
+      return remoteEvents[name]
+    end,
+  }
 
   local world = {
     GetServerTime = function()
       return serverTime
+    end,
+    CreateUnit = function(_, unitType, values)
+      local u = {
+        unitType = unitType,
+        props = values,
+        attrs = {},
+        destroyed = false,
+        SetAttribute = function(self, k, v)
+          self.attrs[k] = v
+        end,
+        Destroy = function(self)
+          self.destroyed = true
+        end,
+      }
+      createdUnits[#createdUnits + 1] = u
+      return u
     end,
   }
   local playersService = {
@@ -172,6 +216,12 @@ local function make_mock_se_env()
     get_close_count = function()
       return #closeCallbacks
     end,
+    get_created_units = function()
+      return createdUnits
+    end,
+    get_remote_event = function(name)
+      return remoteEvents[name]
+    end,
   }
 end
 
@@ -213,5 +263,44 @@ describe("se_host SE 引擎适配连线", function()
     p2.LoseClient:Fire()
     assert.is_true(char2.destroyed)
     assert.are.equal(0, started.runtime:get_player_count())
+  end)
+
+  it("在 SE 环境中创建/区分普通与稀有冰封 RenderUnit 并下发 HUD 与 FX RemoteEvent", function()
+    local env, driver = make_mock_se_env()
+    local started = SeHost.start(env)
+    driver.add_player("u1", "P1")
+
+    -- 加入时已收到初始 Blade100_State HUD 消息
+    local stateEv = driver.get_remote_event("Blade100_State")
+    assert.is_not_nil(stateEv)
+    assert.are.equal(1, #stateEv.sentClient)
+    assert.are.equal("hud_stats", stateEv.sentClient[1].args.kind)
+
+    -- 2.0s 后刷新冰封，创建普通与稀有 RenderUnit 并区分外观与属性
+    for _ = 1, 60 do
+      driver.tick(1 / 30)
+    end
+    local units = driver.get_created_units()
+    assert.are.equal(25, #units)
+    local sawNormal, sawRare = false, false
+    for _, u in ipairs(units) do
+      assert.are.equal("RenderUnit", u.unitType)
+      if u.attrs.B_IceKind == "normal" then
+        sawNormal = true
+      elseif u.attrs.B_IceKind == "rare" then
+        sawRare = true
+      end
+    end
+    assert.is_true(sawNormal and sawRare)
+
+    -- 通过 Host 接口移除冰封触发 Destroy，并广播 FX
+    local firstId = units[1].props.Name:gsub("^IceBlock_", "")
+    started.host.remove_ice_block(firstId)
+    assert.is_true(units[1].destroyed)
+
+    started.host.broadcast_fx({ { type = "ice_break", killerId = "u1" } })
+    local fxEv = driver.get_remote_event("Blade100_FX")
+    assert.are.equal(1, #fxEv.sentAll)
+    assert.are.equal("ice_break", fxEv.sentAll[1].events[1].type)
   end)
 end)
