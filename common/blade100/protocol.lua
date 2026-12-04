@@ -30,25 +30,42 @@ function Protocol.pack_player_attrs(playerState)
   }
 end
 
----判断在时刻 now 玩家是否处于无敌保护罩状态
-function Protocol.is_shield_active(attrs, now)
+local function is_attr_time_active(attrs, key, now)
   if not attrs then
     return false
   end
-  local shieldEnd = attrs[ATTRS.SHIELD_END] or 0.0
-  return shieldEnd > now
+  local endTime = attrs[key] or 0.0
+  return endTime > now
 end
+
+---判断在时刻 now 玩家是否处于无敌保护罩状态
+function Protocol.is_shield_active(attrs, now)
+  return is_attr_time_active(attrs, ATTRS.SHIELD_END, now)
+end
+
+---判断在时刻 now 玩家是否处于眩晕控制中
+function Protocol.is_stun_active(attrs, now)
+  return is_attr_time_active(attrs, ATTRS.STUN_END, now)
+end
+
+---判断在时刻 now 玩家是否处于冰雪减速中
+function Protocol.is_slow_active(attrs, now)
+  return is_attr_time_active(attrs, ATTRS.SLOW_END, now)
+end
+
+local FRESNEL_MODE_MAP = {
+  shield = Config.FRESNEL_SHIELD,
+  leader = Config.FRESNEL_LEADER,
+  stun = Config.FRESNEL_STUN,
+  slow = Config.FRESNEL_SLOW,
+}
 
 ---根据菲涅尔模式获取统一的颜色与强度配置
 function Protocol.fresnel_spec(mode)
-  local cfg = Config.FRESNEL_NONE
-  if mode == "shield" then
-    cfg = Config.FRESNEL_SHIELD
-  elseif mode == "leader" then
-    cfg = Config.FRESNEL_LEADER
-  end
+  local cfg = FRESNEL_MODE_MAP[mode] or Config.FRESNEL_NONE
+  local resolvedMode = FRESNEL_MODE_MAP[mode] and mode or "none"
   return {
-    mode = (mode == "shield" or mode == "leader") and mode or "none",
+    mode = resolvedMode,
     scale = cfg.scale,
     color = { r = cfg.r, g = cfg.g, b = cfg.b, a = cfg.a },
     intensity = cfg.intensity,
@@ -148,8 +165,26 @@ function Protocol.soul_orb_visual_spec()
   }
 end
 
+---计算头顶持有道具挂件渲染规格（无持有道具时返回 nil）
+function Protocol.held_item_visual_spec(itemId, x, y, z)
+  local cfg = itemId and itemId ~= "" and Config.HELD_ITEM_VISUALS[itemId]
+  if not cfg then
+    return nil
+  end
+  return {
+    itemId = itemId,
+    x = x,
+    y = (y or 0.0) + Config.HELD_ITEM_OFFSET_Y,
+    z = z,
+    scale = Config.HELD_ITEM_SCALE,
+    color = { r = cfg.r, g = cfg.g, b = cfg.b },
+    glow = cfg.glow == true,
+  }
+end
+
 ---构建发送给客户端战斗 HUD 的属性载荷
 function Protocol.build_hud_payload(playerState, now)
+  local tNow = now or 0.0
   local s = playerState.stats
   local perm = playerState.permStats or {}
   local run = playerState.runStats or {}
@@ -161,8 +196,15 @@ function Protocol.build_hud_payload(playerState, now)
     end
   end
 
+  local shieldRemain = math.max(0.0, (playerState.shieldEnd or 0.0) - tNow)
+  local stunRemain = math.max(0.0, (playerState.stunEnd or 0.0) - tNow)
+  local slowRemain = math.max(0.0, (playerState.slowEnd or 0.0) - tNow)
+  local state = playerState.state or Config.PLAYER_STATE.ALIVE
+  local heldItem = playerState.heldItem or ""
+
   return {
     kind = "hud_stats",
+    state = state,
     bladeLevel = s.bladeLevel,
     bladeMaxDur = s.bladeMaxDur,
     bladeCount = s.bladeCount,
@@ -172,9 +214,15 @@ function Protocol.build_hud_payload(playerState, now)
     walkSpeed = s.walkSpeed,
     health = playerState.health,
     maxHealth = s.maxHealth,
-    shieldRemain = math.max(0.0, (playerState.shieldEnd or 0.0) - (now or 0.0)),
-    reforgeRemain = math.max(0.0, (playerState.reforgeEnd or 0.0) - (now or 0.0)),
-    heldItem = playerState.heldItem or "",
+    shieldRemain = shieldRemain,
+    stunRemain = stunRemain,
+    slowRemain = slowRemain,
+    reforgeRemain = math.max(0.0, (playerState.reforgeEnd or 0.0) - tNow),
+    isShielded = shieldRemain > 0.0,
+    isStunned = stunRemain > 0.0,
+    isSlowed = slowRemain > 0.0,
+    heldItem = heldItem,
+    canUseHeldItem = (state == Config.PLAYER_STATE.ALIVE) and (heldItem ~= "") and (stunRemain <= 0.0),
     killCount = playerState.killCount or 0,
     caps = {
       bladeLevel = s.bladeLevel >= Config.MAX_LEVEL,

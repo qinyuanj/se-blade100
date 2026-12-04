@@ -158,11 +158,24 @@ Config.DISABLED_CONTROLLER_STATES = {
   "EggyRoll",
 }
 
+-- 主动持有道具参数（R-036 ~ R-039）
+Config.SNOWBALL_RADIUS = 30.0
+Config.SNOWBALL_DURATION = 10.0
+Config.FLASHBANG_RADIUS = 30.0
+Config.FLASHBANG_DURATION = 3.0
+Config.TELEPORT_DISTANCE = 10.0
+Config.TELEPORT_WALL_BACKOFF = 0.8
+Config.TELEPORT_SHIELD_DURATION = 0.2
+
 -- RemoteEvent 通道名称（双端共用）
 Config.EVENTS = {
   INTENT = "Blade100_Intent",
   FX = "Blade100_FX",
   STATE = "Blade100_State",
+}
+
+Config.INTENT_KIND = {
+  USE_HELD_ITEM = "UseHeldItem",
 }
 
 -- 客户端渲染与视觉常量
@@ -226,6 +239,24 @@ Config.FRESNEL_LEADER = {
   intensity = 35,
 }
 
+Config.FRESNEL_STUN = {
+  scale = 0.55,
+  r = 255,
+  g = 210,
+  b = 50,
+  a = 255,
+  intensity = 30,
+}
+
+Config.FRESNEL_SLOW = {
+  scale = 0.55,
+  r = 90,
+  g = 200,
+  b = 255,
+  a = 255,
+  intensity = 25,
+}
+
 Config.FRESNEL_NONE = {
   scale = 0.05,
   r = 255,
@@ -233,6 +264,16 @@ Config.FRESNEL_NONE = {
   b = 255,
   a = 255,
   intensity = 0,
+}
+
+-- 头顶持有道具挂件渲染配置（R-035）
+Config.HELD_ITEM_OFFSET_Y = 2.2
+Config.HELD_ITEM_SCALE = 0.75
+Config.HELD_ITEM_VISUALS = {
+  Snowball = { r = 135, g = 225, b = 255, glow = true },
+  Flashbang = { r = 255, g = 220, b = 70, glow = true },
+  Teleport = { r = 185, g = 100, b = 255, glow = true },
+  Potion = { r = 90, g = 235, b = 130, glow = false },
 }
 
 return Config

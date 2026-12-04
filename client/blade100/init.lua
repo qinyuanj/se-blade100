@@ -100,6 +100,26 @@ local function make_se_client_host()
     unit.ModelVisible = false
   end
 
+  function host.create_held_unit()
+    return World:CreateUnit("RenderUnit", {
+      ModelVisible = false,
+      CastShadow = false,
+    })
+  end
+
+  function host.update_held_unit(unit, spec)
+    unit.ModelVisible = true
+    unit.Scale = Vector3.New(spec.scale, spec.scale, spec.scale)
+    if Color3 and spec.color then
+      unit.ModelColor1 = Color3.FromRGB(spec.color.r, spec.color.g, spec.color.b)
+    end
+    unit:PivotTo(CFrame.New(Vector3.New(spec.x, spec.y, spec.z)))
+  end
+
+  function host.hide_held_unit(unit)
+    unit.ModelVisible = false
+  end
+
   function host.apply_fresnel(userId, mode)
     local player = Players:GetPlayerByUserId(userId)
     local char = player and player.Character
@@ -123,6 +143,7 @@ local function make_se_ui_host()
   end
   local Players = game:GetService("Players")
   local localPlayer = Players and Players.LocalPlayer
+  local intentEvent = RemoteEvent and RemoteEvent.New(Config.EVENTS.INTENT) or nil
   return {
     localUserId = localPlayer and localPlayer.UserId or nil,
     show_tips = function(msg, duration)
@@ -131,6 +152,11 @@ local function make_se_ui_host()
       local sg = pg and pg.ScreenGui
       if sg and sg.ShowTips then
         sg:ShowTips(msg, duration)
+      end
+    end,
+    send_intent = function(payload)
+      if intentEvent then
+        intentEvent:FireServer(payload)
       end
     end,
   }
@@ -158,8 +184,27 @@ function Init.start(opts)
   local clientHost = opts.clientHost or make_se_client_host()
   local renderer = BladeRenderer.new(clientHost)
   local uiHost = opts.uiHost or make_se_ui_host()
+  if opts.sendIntent and not uiHost.send_intent then
+    uiHost.send_intent = opts.sendIntent
+  end
   local hud = HudController.new(uiHost)
   renderer.hud = hud
+
+  local useItemFn = function(dir)
+    return hud:request_use_held_item(dir)
+  end
+  if opts.bindUseItem then
+    opts.bindUseItem(useItemFn)
+  elseif game and Enums and Enums.KeyCode then
+    local uis = game:GetService("UserInputService")
+    if uis and uis.InputBegan then
+      uis.InputBegan:Connect(function(inputObj, processed)
+        if not processed and inputObj and inputObj.KeyCode == Enums.KeyCode.E then
+          useItemFn()
+        end
+      end)
+    end
+  end
 
   local bindRemoteFn = opts.bindRemoteEvents
   if not bindRemoteFn and RemoteEvent then
