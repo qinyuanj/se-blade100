@@ -170,6 +170,26 @@ local function make_se_ui_host()
           and string.format("支付中暂停 (%ds)", math.ceil(state.pauseRemain or 0))
           or string.format("复活倒计时: %ds", state.displaySeconds or 0)
       end
+      if state.shopItems then
+        for _, item in ipairs(state.shopItems) do
+          local btn = panel:FindFirstChild("ShopItem_" .. tostring(item.goodsId), true)
+          if btn then
+            if btn.SetEnabled then
+              btn:SetEnabled(not item.disabled)
+            end
+            if btn.Enabled ~= nil then
+              btn.Enabled = not item.disabled
+            end
+          end
+        end
+      end
+    end,
+    prompt_goods = function(goodsId)
+      local cs = game:GetService("CommodityService")
+      local lp = Players and Players.LocalPlayer
+      if cs and lp and cs.ShowGoodsPurchasePanel then
+        cs:ShowGoodsPurchasePanel(lp, goodsId, 0)
+      end
     end,
     send_intent = function(payload)
       if intentEvent then

@@ -21,6 +21,10 @@ function FakeHost.new(opts)
   local characters = {}
   local destroyedHistory = {}
   local permStorage = opts.perm_storage or {}
+  local permLoadCalls = {}
+  local permSaveCalls = {}
+  local savePermHandler = opts.save_perm_handler
+  local promptGoodsCalls = {}
   local boardWrites = {}
   local fxBatches = {}
   local uiMessages = {}
@@ -194,10 +198,18 @@ function FakeHost.new(opts)
   end
 
   function host.load_perm(userId)
+    permLoadCalls[#permLoadCalls + 1] = userId
     return permStorage[userId]
   end
 
   function host.save_perm(userId, data)
+    permSaveCalls[#permSaveCalls + 1] = { userId = userId, data = data, time = clockNow }
+    if savePermHandler then
+      local ok, err = savePermHandler(userId, data)
+      if not ok then
+        return false, err or "save_failed"
+      end
+    end
     permStorage[userId] = data
     return true, nil
   end
@@ -211,7 +223,8 @@ function FakeHost.new(opts)
     closeCallbacks[#closeCallbacks + 1] = fn
   end
 
-  function host.prompt_goods(_userId, _goodsId)
+  function host.prompt_goods(userId, goodsId)
+    promptGoodsCalls[#promptGoodsCalls + 1] = { userId = userId, goodsId = goodsId, time = clockNow }
   end
 
   -- 测试驱动辅助接口（控制时钟、读取内部同步结果）
@@ -301,6 +314,22 @@ function FakeHost.new(opts)
   function host:set_rand_seq(newSeq)
     seq = newSeq
     seqIdx = 0
+  end
+
+  function host:set_save_perm_handler(fn)
+    savePermHandler = fn
+  end
+
+  function host:get_perm_load_calls()
+    return permLoadCalls
+  end
+
+  function host:get_perm_save_calls()
+    return permSaveCalls
+  end
+
+  function host:get_prompt_goods_calls()
+    return promptGoodsCalls
   end
 
   return host

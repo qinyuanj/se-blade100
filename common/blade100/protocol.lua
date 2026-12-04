@@ -1,6 +1,7 @@
 -- 同步属性打包与客户端渲染刀段计算（双端共用）
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
+local Stats = require("common.blade100.stats")
 
 local Protocol = {}
 
@@ -182,6 +183,52 @@ function Protocol.held_item_visual_spec(itemId, x, y, z)
   }
 end
 
+---构建永久属性与减复活道具满档状态表（R-004, R-050）
+function Protocol.build_perm_caps(permStats, permRespawnItemCount)
+  local perm = Stats.copy_stats(permStats, Config.MAX_PERM_STEPS)
+  local caps = {
+    respawnCharm = Stats.is_respawn_charm_capped(permRespawnItemCount),
+  }
+  for _, k in ipairs(Stats.PERM_KEYS) do
+    caps[k] = Stats.is_perm_stat_capped(perm, k)
+  end
+  return caps
+end
+
+---构建死亡等待商城条目的可点击与置灰状态（R-004, R-050 ~ R-052）
+function Protocol.build_shop_items(permStats, permRespawnItemCount, isDead)
+  local perm = Stats.copy_stats(permStats, Config.MAX_PERM_STEPS)
+  local charms = Stats.clamp(permRespawnItemCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+  local items = {}
+
+  for _, entry in ipairs(Config.SHOP_CATALOG) do
+    local current = 0
+    local capped = false
+    if entry.category == "perm_stat" then
+      current = perm[entry.permKey] or 0
+      capped = current >= Config.MAX_PERM_STEPS
+    elseif entry.category == "respawn_charm" then
+      current = charms
+      capped = charms >= Config.MAX_RESPAWN_CHARMS
+    end
+    local disabled = capped or (entry.category == "respawn" and not isDead)
+    items[#items + 1] = {
+      goodsId = entry.goodsId,
+      category = entry.category,
+      permKey = entry.permKey,
+      respawnMode = entry.respawnMode,
+      currency = entry.currency,
+      label = entry.label,
+      current = current,
+      max = entry.cap,
+      capped = capped,
+      disabled = disabled,
+    }
+  end
+
+  return items
+end
+
 ---构建发送给客户端战斗 HUD 的属性载荷
 function Protocol.build_hud_payload(playerState, now)
   local tNow = now or 0.0
@@ -227,6 +274,8 @@ function Protocol.build_hud_payload(playerState, now)
     respawnCount = playerState.respawnCount or 0,
     respawnRemain = math.max(0.0, playerState.respawnRemain or 0.0),
     permRespawnItemCount = playerState.permRespawnItemCount or 0,
+    permStats = Stats.copy_stats(perm, Config.MAX_PERM_STEPS),
+    permCaps = Protocol.build_perm_caps(perm, playerState.permRespawnItemCount or 0),
     caps = {
       bladeLevel = s.bladeLevel >= Config.MAX_LEVEL,
       bladeCount = s.bladeCount >= Config.MAX_BLADE_COUNT,
@@ -252,6 +301,8 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   local isPaused = isDead and playerState.respawnPaused == true
   local pauseRemain = isPaused and math.max(0.0, (playerState.respawnPauseEnd or 0.0) - tNow) or 0.0
   local displaySeconds = (remain > 1e-9) and math.ceil(remain - 1e-9) or 0
+  local perm = Stats.copy_stats(playerState.permStats, Config.MAX_PERM_STEPS)
+  local charms = Stats.clamp(playerState.permRespawnItemCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
 
   return {
     kind = "respawn_state",
@@ -262,7 +313,10 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     respawnTotal = playerState.respawnTotal or 0.0,
     displaySeconds = displaySeconds,
     respawnCount = playerState.respawnCount or 0,
-    permRespawnItemCount = playerState.permRespawnItemCount or 0,
+    permRespawnItemCount = charms,
+    permStats = perm,
+    permCaps = Protocol.build_perm_caps(perm, charms),
+    shopItems = Protocol.build_shop_items(perm, charms, isDead),
     isPaused = isPaused,
     pauseRemain = pauseRemain,
     canAutoRespawn = isDead,

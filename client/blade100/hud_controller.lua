@@ -1,5 +1,7 @@
 -- 客户端战斗 HUD、主动道具释放与控制状态提示控制器
 local Config = require("common.blade100.config")
+local Protocol = require("common.blade100.protocol")
+local Stats = require("common.blade100.stats")
 
 local HudController = {}
 HudController.__index = HudController
@@ -130,6 +132,19 @@ local FX_TIP_FORMATTERS = {
       return "自动复活：已重返战场（5秒无敌保护）！", 1.8
     end
   end,
+  perm_item_purchased = function(ev, localId)
+    if is_for_local(ev.userId, localId) then
+      if ev.category == "respawn_charm" then
+        return string.format("购买减复活道具成功（%d/%d），倒计时缩短 5s", ev.newValue or 0, Config.MAX_RESPAWN_CHARMS), 1.5
+      end
+      return string.format("购买成功：%s（%d/%d）", ev.label or tostring(ev.goodsId), ev.newValue or 0, Config.MAX_PERM_STEPS), 1.5
+    end
+  end,
+  keep_respawn_restored = function(ev, localId)
+    if is_for_local(ev.userId, localId) then
+      return "网络延迟保级补恢复：已从死亡快照恢复局内属性与满血满刀！", 2.0
+    end
+  end,
 }
 function HudController:on_state_message(payload)
   if type(payload) ~= "table" then
@@ -150,16 +165,25 @@ function HudController:on_state_message(payload)
       end
     end
   elseif payload.kind == "respawn_state" then
+    local remain = math.max(0.0, payload.respawnRemain or 0.0)
+    local isDead = payload.state == Config.PLAYER_STATE.DEAD
+    local permStats = Stats.copy_stats(payload.permStats, Config.MAX_PERM_STEPS)
+    local charms = Stats.clamp(payload.permRespawnItemCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+    local shopItems = payload.shopItems or Protocol.build_shop_items(permStats, charms, isDead)
+
     self.respawnState = {
       kind = "respawn_state",
       serverTime = payload.serverTime,
       visible = payload.visible == true,
       state = payload.state,
-      respawnRemain = math.max(0.0, payload.respawnRemain or 0.0),
+      respawnRemain = remain,
       respawnTotal = payload.respawnTotal or 0.0,
-      displaySeconds = payload.displaySeconds or math.ceil(math.max(0.0, payload.respawnRemain or 0.0) - 1e-9),
+      displaySeconds = payload.displaySeconds or math.ceil(remain - 1e-9),
       respawnCount = payload.respawnCount or 0,
-      permRespawnItemCount = payload.permRespawnItemCount or 0,
+      permRespawnItemCount = charms,
+      permStats = permStats,
+      permCaps = payload.permCaps or Protocol.build_perm_caps(permStats, charms),
+      shopItems = shopItems,
       isPaused = payload.isPaused == true,
       pauseRemain = payload.pauseRemain or 0.0,
       canAutoRespawn = payload.canAutoRespawn == true,
@@ -252,6 +276,85 @@ end
 
 function HudController:get_respawn_state()
   return self.respawnState
+end
+
+---获取当前死亡等待商城条目列表（含满档置灰状态）
+function HudController:get_shop_items()
+  if self.respawnState and self.respawnState.shopItems then
+    return self.respawnState.shopItems
+  end
+  local s = self.hudStats or {}
+  local isDead = s.state == Config.PLAYER_STATE.DEAD
+  return Protocol.build_shop_items(s.permStats, s.permRespawnItemCount, isDead)
+end
+
+---查找指定商品条目当前状态
+function HudController:get_shop_item(goodsId)
+  if not goodsId then
+    return nil
+  end
+  for _, item in ipairs(self:get_shop_items()) do
+    if item.goodsId == goodsId then
+      return item
+    end
+  end
+  return nil
+end
+
+---判断商城按钮是否应当置灰禁用（达到上限或当前状态不可购买）
+function HudController:is_shop_item_disabled(goodsId)
+  local item = self:get_shop_item(goodsId)
+  if not item then
+    return true
+  end
+  return item.disabled == true
+end
+
+---客户端发起商城购买请求（满档置灰直接拦截；付费复活先发 PauseRespawnTimer 暂停锁）
+function HudController:request_buy_shop_item(goodsId)
+  local item = self:get_shop_item(goodsId)
+  if not item then
+    return false, "unknown_goods"
+  end
+  if item.disabled then
+    if self.host.show_tips then
+      local msg = item.capped and "已达购买上限，无法重复购买" or "当前状态不可购买"
+      self.host.show_tips(msg, 1.2)
+    end
+    return false, item.capped and "capped" or "disabled"
+  end
+
+  if item.category == "respawn" and self.host.send_intent then
+    self.host.send_intent({
+      kind = Config.INTENT_KIND.PAUSE_RESPAWN_TIMER,
+      goodsId = goodsId,
+    })
+  end
+  if self.host.prompt_goods then
+    self.host.prompt_goods(goodsId)
+  end
+  return true, nil
+end
+
+---客户端快捷发起乐园币复活或金豆保级复活支付
+function HudController:request_paid_respawn(modeOrGoodsId)
+  local goodsId = modeOrGoodsId
+  if modeOrGoodsId == Config.RESPAWN_MODE.COIN then
+    goodsId = Config.GOODS_ID.COIN_RESPAWN
+  elseif modeOrGoodsId == Config.RESPAWN_MODE.KEEP then
+    goodsId = Config.GOODS_ID.KEEP_RESPAWN
+  end
+  return self:request_buy_shop_item(goodsId)
+end
+
+---客户端取消付费复活支付，通知服务端解除倒计时暂停锁
+function HudController:cancel_paid_respawn()
+  if self.host.send_intent then
+    return self.host.send_intent({
+      kind = Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE,
+    })
+  end
+  return nil
 end
 
 ---在客户端渲染帧推进本地复活倒计时显示（仅当处于死亡弹出态且未暂停时递减，服务端下发时覆盖校准）

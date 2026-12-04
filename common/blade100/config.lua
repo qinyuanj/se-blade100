@@ -149,6 +149,97 @@ Config.RESPAWN_PAUSE_MAX_SECONDS = 15.0
 Config.DEATH_SNAPSHOT_GRACE_SECONDS = 3.0
 Config.MAX_PERM_STEPS = 2
 
+-- 商城商品 ID 与商业化目录（R-004, R-050 ~ R-052）
+Config.GOODS_ID = {
+  PERM_LV = "blade100_perm_lv",
+  PERM_CNT = "blade100_perm_cnt",
+  PERM_SPD = "blade100_perm_spd",
+  PERM_LEN = "blade100_perm_len",
+  PERM_MOVE = "blade100_perm_move",
+  PERM_HP = "blade100_perm_hp",
+  RESPAWN_CHARM = "blade100_respawn_charm",
+  COIN_RESPAWN = "blade100_coin_respawn",
+  KEEP_RESPAWN = "blade100_keep_respawn",
+}
+
+Config.SHOP_CATALOG = {
+  {
+    goodsId = Config.GOODS_ID.PERM_LV,
+    category = "perm_stat",
+    permKey = "lv",
+    upgradeType = 1,
+    currency = "gold",
+    cap = Config.MAX_PERM_STEPS,
+    label = "永久刀具等级+1",
+  },
+  {
+    goodsId = Config.GOODS_ID.PERM_CNT,
+    category = "perm_stat",
+    permKey = "cnt",
+    upgradeType = 2,
+    currency = "gold",
+    cap = Config.MAX_PERM_STEPS,
+    label = "永久刀子数量+1",
+  },
+  {
+    goodsId = Config.GOODS_ID.PERM_SPD,
+    category = "perm_stat",
+    permKey = "spd",
+    upgradeType = 3,
+    currency = "gold",
+    cap = Config.MAX_PERM_STEPS,
+    label = "永久刀子转速+30°/s",
+  },
+  {
+    goodsId = Config.GOODS_ID.PERM_LEN,
+    category = "perm_stat",
+    permKey = "len",
+    upgradeType = 4,
+    currency = "gold",
+    cap = Config.MAX_PERM_STEPS,
+    label = "永久刀子长度+1m",
+  },
+  {
+    goodsId = Config.GOODS_ID.PERM_MOVE,
+    category = "perm_stat",
+    permKey = "move",
+    upgradeType = 5,
+    currency = "gold",
+    cap = Config.MAX_PERM_STEPS,
+    label = "永久移动速度+15%",
+  },
+  {
+    goodsId = Config.GOODS_ID.PERM_HP,
+    category = "perm_stat",
+    permKey = "hp",
+    upgradeType = 6,
+    currency = "gold",
+    cap = Config.MAX_PERM_STEPS,
+    label = "永久生命+30%",
+  },
+  {
+    goodsId = Config.GOODS_ID.RESPAWN_CHARM,
+    category = "respawn_charm",
+    currency = "gold",
+    cap = Config.MAX_RESPAWN_CHARMS,
+    label = "减复活道具(-5s)",
+  },
+  {
+    goodsId = Config.GOODS_ID.COIN_RESPAWN,
+    category = "respawn",
+    respawnMode = Config.RESPAWN_MODE.COIN,
+    currency = "gallery",
+    label = "乐园币复活",
+  },
+  {
+    goodsId = Config.GOODS_ID.KEEP_RESPAWN,
+    category = "respawn",
+    respawnMode = Config.RESPAWN_MODE.KEEP,
+    currency = "gold",
+    label = "金豆保级复活",
+  },
+}
+
 -- 参数化刀阵与状态同步属性键（写入 EggyUnit:SetAttribute）
 Config.ATTRS = {
   ANCHOR_TIME = "B_AnchorTime",
@@ -193,6 +284,8 @@ Config.EVENTS = {
 
 Config.INTENT_KIND = {
   USE_HELD_ITEM = "UseHeldItem",
+  PAUSE_RESPAWN_TIMER = "PauseRespawnTimer",
+  CANCEL_RESPAWN_PAUSE = "CancelRespawnPause",
 }
 
 -- 客户端渲染与视觉常量
