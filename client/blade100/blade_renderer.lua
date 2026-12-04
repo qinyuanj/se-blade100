@@ -140,6 +140,48 @@ function BladeRenderer:_render_players(now, lx, lz)
       self.fresnelModes[uid] = nil
     end
   end
+  return snapshots
+end
+
+function BladeRenderer:_resolve_leader_info(snapshots)
+  local hudLeader = self.hud and self.hud.get_leader_state and self.hud:get_leader_state() or nil
+  for _, snap in ipairs(snapshots) do
+    local attrs = snap.attrs
+    if attrs and attrs[Config.ATTRS.IS_LEADER] then
+      return {
+        userId = snap.userId,
+        x = snap.x,
+        y = snap.y,
+        z = snap.z,
+        state = attrs[Config.ATTRS.STATE],
+      }
+    end
+  end
+  return hudLeader
+end
+
+function BladeRenderer:_update_leader_arrow(lx, ly, lz, snapshots)
+  local needArrow = self.host.update_leader_arrow or (self.hud and self.hud.set_leader_arrow)
+  if not needArrow then
+    return
+  end
+  local localPos = (lx ~= nil) and { x = lx, y = ly or 0.0, z = lz } or nil
+  local leaderInfo = self:_resolve_leader_info(snapshots)
+  local viewParams = nil
+  if localPos and leaderInfo and self.host.get_leader_view_params then
+    viewParams = self.host.get_leader_view_params(leaderInfo)
+  end
+  viewParams = viewParams or {}
+  if not viewParams.localUserId then
+    viewParams.localUserId = self.host.localUserId or (self.hud and self.hud.host and self.hud.host.localUserId)
+  end
+  local spec = Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
+  if self.host.update_leader_arrow then
+    self.host.update_leader_arrow(spec)
+  end
+  if self.hud and self.hud.set_leader_arrow then
+    self.hud:set_leader_arrow(spec)
+  end
 end
 
 function BladeRenderer:_render_pooled_items(lx, lz, inputs, activeMap, pool, createFn, updateFn, hideFn, specBuilder)
@@ -199,10 +241,11 @@ end
 
 function BladeRenderer:on_frame()
   local now = self.host.get_server_time()
-  local lx, _, lz = self.host.get_local_position()
-  self:_render_players(now, lx, lz)
+  local lx, ly, lz = self.host.get_local_position()
+  local snapshots = self:_render_players(now, lx, lz)
   self:_render_ice_blocks(lx, lz)
   self:_render_soul_orbs(lx, lz)
+  self:_update_leader_arrow(lx, ly, lz, snapshots)
 end
 
 return BladeRenderer

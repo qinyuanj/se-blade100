@@ -28,6 +28,8 @@ function FakeHost.new(opts)
   local iceBlocks = {}
   local soulOrbs = {}
   local staticRaycast = opts.raycast_static
+  local customSaveBoardScores = opts.save_board_scores
+  local boardTops = opts.board_tops or { kill = {}, respawn = {} }
 
   local host = {}
 
@@ -204,7 +206,20 @@ function FakeHost.new(opts)
 
   function host.save_board_scores(entries)
     boardWrites[#boardWrites + 1] = entries
+    if customSaveBoardScores then
+      return customSaveBoardScores(entries)
+    end
     return true
+  end
+
+  function host.load_board_top(boardKind, limit)
+    local src = boardTops[boardKind] or {}
+    local maxRows = math.min(#src, limit or 10)
+    local out = {}
+    for i = 1, maxRows do
+      out[i] = src[i]
+    end
+    return out
   end
 
   function host.bind_to_close(fn)
@@ -301,6 +316,14 @@ function FakeHost.new(opts)
   function host:set_rand_seq(newSeq)
     seq = newSeq
     seqIdx = 0
+  end
+
+  function host:get_board_writes()
+    return boardWrites
+  end
+
+  function host:set_save_board_scores(fn)
+    customSaveBoardScores = fn
   end
 
   return host

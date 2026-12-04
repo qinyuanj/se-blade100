@@ -42,6 +42,7 @@ function SeHost.create(rawEnv)
   local trackedIceUnits = {}
   local trackedSoulOrbs = {}
   local permStore = nil
+  local orderedStores = {}
   local fxEvent = nil
   local uiEvent = nil
 
@@ -365,8 +366,80 @@ function SeHost.create(rawEnv)
     return ok, err
   end
 
-  function host.save_board_scores(_entries)
+  local function get_ordered_store(boardKind)
+    local storeName = (boardKind == "respawn") and Config.BOARD_STORE_NAMES.RESPAWN or Config.BOARD_STORE_NAMES.KILL
+    if not orderedStores[storeName] then
+      local ds = g:GetService("DataStoreService")
+      if ds and ds.GetOrderedDataStore then
+        orderedStores[storeName] = ds:GetOrderedDataStore(storeName)
+      end
+    end
+    return orderedStores[storeName]
+  end
+
+  function host.save_board_scores(entries)
+    if type(entries) ~= "table" or #entries == 0 then
+      return true
+    end
+    local failed = {}
+    for _, entry in ipairs(entries) do
+      local delta = math.floor(entry.delta or 0)
+      if delta > 0 then
+        local store = get_ordered_store(entry.board)
+        if store then
+          local key = tostring(entry.userId)
+          local ok, err = pcall(function()
+            if store.IncrementAsync then
+              return store:IncrementAsync(key, delta)
+            elseif store.SetAsync then
+              return store:SetAsync(key, math.floor(entry.total or delta))
+            end
+          end)
+          if not ok then
+            failed[#failed + 1] = {
+              key = entry.key,
+              userId = entry.userId,
+              board = entry.board,
+              delta = delta,
+              err = err,
+            }
+          end
+        end
+      end
+    end
+    if #failed > 0 then
+      return false, failed
+    end
     return true
+  end
+
+  function host.load_board_top(boardKind, limit)
+    local store = get_ordered_store(boardKind)
+    if not store or not store.GetSortedAsync then
+      return {}
+    end
+    local topN = limit or Config.LEADERBOARD_TOP_LIMIT
+    local ok, pages = pcall(function()
+      return store:GetSortedAsync(false, topN)
+    end)
+    if not ok or not pages or not pages.GetCurrentPage then
+      return {}
+    end
+    local okPage, rows = pcall(function()
+      return pages:GetCurrentPage()
+    end)
+    if not okPage or type(rows) ~= "table" then
+      return {}
+    end
+    local out = {}
+    for i, item in ipairs(rows) do
+      out[i] = {
+        rank = i,
+        userId = item.Key,
+        score = item.Value or 0,
+      }
+    end
+    return out
   end
 
   function host.bind_to_close(fn)

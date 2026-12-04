@@ -293,4 +293,25 @@ Config.HELD_ITEM_VISUALS = {
   Potion = { r = 90, g = 235, b = 130, glow = false },
 }
 
+-- 榜首标记、悬赏与四大排行榜配置（R-029b, R-054）
+Config.LEADER_MIN_KILLS = 1
+Config.LEADER_ARROW_FADE_DIST = 25.0
+Config.LEADER_BOUNTY_UPGRADE_MIN = 1
+Config.LEADER_BOUNTY_UPGRADE_MAX = 6
+Config.LEADERBOARD_TOP_LIMIT = 10
+Config.LEADERBOARD_BROADCAST_INTERVAL = 3.0
+Config.LEADERBOARD_BROADCAST_TICKS = 90
+Config.BOARD_FLUSH_INTERVAL = 60.0
+Config.BOARD_FLUSH_TICKS = 1800
+Config.BOARD_FLUSH_BACKOFF_SECONDS = 5.0
+Config.BOARD_FLUSH_BATCH_SIZE = 50
+Config.BOARD_STORE_NAMES = {
+  KILL = "Blade100_KillBoard_v1",
+  RESPAWN = "Blade100_RespawnBoard_v1",
+}
+Config.PLATFORM_BOARDS = {
+  contribution = { mode = "platform_default", label = "贡献榜" },
+  coin = { mode = "platform_default", label = "投币榜" },
+}
+
 return Config
