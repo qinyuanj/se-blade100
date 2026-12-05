@@ -10,6 +10,7 @@ param(
   [int]$DummyCount = 100,
   [int]$WarmupSeconds = 3,
   [int]$SampleFrames = 45,
+  [string]$EditorInstance = "百人转刀大比拼",
   [switch]$SkipPlayStop
 )
 
@@ -303,7 +304,8 @@ conn = RunService.FrameUpdate:Connect(function()
 end)
 "@ | Set-Content -Encoding UTF8 $CliClusterFile
 
-$startJson = editor-cli play start --json | ConvertFrom-Json
+$instArgs = @("--editor-instance", $EditorInstance)
+$startJson = editor-cli play start @instArgs --json | ConvertFrom-Json
 if (-not $startJson.success) {
   throw "play start failed: $($startJson | ConvertTo-Json -Compress)"
 }
@@ -312,15 +314,15 @@ Write-Host "Playtest started: $sid"
 
 try {
   Start-Sleep -Seconds 3
-  editor-cli exec --runtime client --file $CliIdleFile | Out-Null
+  editor-cli exec @instArgs --runtime client --file $CliIdleFile | Out-Null
   Start-Sleep -Seconds ($WarmupSeconds + 3)
 
-  editor-cli exec --runtime server --file $SrvRoamFile | Out-Null
-  editor-cli exec --runtime client --file $CliRoamFile | Out-Null
+  editor-cli exec @instArgs --runtime server --file $SrvRoamFile | Out-Null
+  editor-cli exec @instArgs --runtime client --file $CliRoamFile | Out-Null
   Start-Sleep -Seconds 6
 
-  editor-cli exec --runtime server --file $SrvClusterFile | Out-Null
-  editor-cli exec --runtime client --file $CliClusterFile | Out-Null
+  editor-cli exec @instArgs --runtime server --file $SrvClusterFile | Out-Null
+  editor-cli exec @instArgs --runtime client --file $CliClusterFile | Out-Null
   Start-Sleep -Seconds 8
 
   Write-Host "=== E2E RESULTS ($sid) ==="
@@ -330,7 +332,7 @@ try {
 }
 finally {
   if (-not $SkipPlayStop) {
-    editor-cli play stop --json | Out-Null
+    editor-cli play stop @instArgs --json | Out-Null
     Write-Host "Playtest stopped: $sid"
   }
 }
