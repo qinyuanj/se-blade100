@@ -25,6 +25,42 @@ local MAX_BLADE_SLOTS = Config.MAX_BLADE_COUNT or 8
 local REFORGE_DURATION = Config.REFORGE_DURATION or 3.0
 local MAX_SHIELD_DURATION = Config.MAX_SHIELD_DURATION or 15.0
 
+local floor = math.floor
+local ceil = math.ceil
+local abs = math.abs
+local max = math.max
+local min = math.min
+local str_format = string.format
+
+local SLOT_VIS_KEYS = {}
+local SLOT_COLOR_KEYS = {}
+local SLOT_OP_KEYS = {}
+local SLOT_TXT_KEYS = {}
+local SLOT_TXTCOLOR_KEYS = {}
+local SLOT_NUM_STRS = {}
+for i = 1, MAX_BLADE_SLOTS do
+  SLOT_VIS_KEYS[i] = "slotVis_" .. i
+  SLOT_COLOR_KEYS[i] = "slotColor_" .. i
+  SLOT_OP_KEYS[i] = "slotOp_" .. i
+  SLOT_TXT_KEYS[i] = "slotTxt_" .. i
+  SLOT_TXTCOLOR_KEYS[i] = "slotTxtColor_" .. i
+  SLOT_NUM_STRS[i] = tostring(i)
+end
+
+local STAT_TEXT_KEYS = {}
+local STAT_CAP_KEYS = {}
+local STAT_OUTER_KEYS = {}
+for _, meta in ipairs(UiStyle.STAT_META) do
+  local k = meta.key
+  STAT_TEXT_KEYS[k] = "statText_" .. k
+  STAT_CAP_KEYS[k] = "statCap_" .. k
+  STAT_OUTER_KEYS[k] = "statOuter_" .. k
+end
+
+local MINI_ROW_NAMES = { "label_miniRow_1", "label_miniRow_2", "label_miniRow_3" }
+local MINI_ROW_COLOR_KEYS = { "label_miniRow_1_color", "label_miniRow_2_color", "label_miniRow_3_color" }
+local EMPTY_CAPS = {}
+
 -- 高优事件白名单（走中上方自定义播报条 panel_fxBanner，持续 1.8s）
 local HIGH_PRIO_FX_TYPES = {
   blade_reforge         = true,
@@ -150,7 +186,7 @@ end
 
 local function color_key(c)
   if type(c) == "table" and c.r ~= nil then
-    return string.format("%d,%d,%d,%d", to_int(c.r, 0), to_int(c.g, 0), to_int(c.b, 0), to_int(c.a, 255))
+    return to_int(c.r, 0) * 16777216 + to_int(c.g, 0) * 65536 + to_int(c.b, 0) * 256 + to_int(c.a, 255)
   end
   return tostring(c)
 end
@@ -232,8 +268,12 @@ local function set_position(cache, key, node, x, y, api)
     return
   end
   local prev = cache[key]
-  if not prev or math.abs(x - prev.x) > 1 or math.abs(y - prev.y) > 1 then
+  if not prev then
     cache[key] = { x = x, y = y }
+    node.Position = UiStyle.ToVector2(api, x, y)
+  elseif abs(x - prev.x) > 1 or abs(y - prev.y) > 1 then
+    prev.x = x
+    prev.y = y
     node.Position = UiStyle.ToVector2(api, x, y)
   end
 end
@@ -256,16 +296,13 @@ local function is_for_local(targetId, localId)
   return not localId or targetId == localId
 end
 
-local function format_fx_message(ev, localId)
-  if type(ev) ~= "table" then
-    return nil, 1.2, false, nil
-  end
-  local evType = ev.type
-  if evType == "blade_reforge" then
+local FX_FORMATTERS = {
+  blade_reforge = function(ev, localId)
     if is_for_local(ev.userId, localId) then
       return ev.msg or "保底重铸完成：获得 1 把满耐久刀", 1.8, true, "重铸"
     end
-  elseif evType == "leader_bounty" then
+  end,
+  leader_bounty = function(ev, localId)
     if is_for_local(ev.killerId, localId) then
       if ev.msg then
         return ev.msg, 1.8, true, "悬赏"
@@ -276,17 +313,20 @@ local function format_fx_message(ev, localId)
       local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId or "强化")
       return "击杀榜首悬赏！满血满刀 + " .. label, 1.8, true, "悬赏"
     end
-  elseif evType == "player_kill" then
+  end,
+  player_kill = function(ev, localId)
     if (not localId and ev.killerId ~= nil) or (localId and ev.killerId == localId) then
       return ev.msg or (ev.isDoubleKill and "同帧双杀！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
     elseif localId and ev.victimId == localId then
       return ev.msg or (ev.isDoubleKill and "同帧双杀！已被击败" or "已被击败！"), 1.8, true, "阵亡"
     end
-  elseif evType == "keep_respawn_restored" then
+  end,
+  keep_respawn_restored = function(ev, localId)
     if is_for_local(ev.userId, localId) then
       return ev.msg or "网络延迟保级补恢复：已从死亡快照恢复局内属性与满血满刀！", 1.8, true, "保级"
     end
-  elseif evType == "control_applied" then
+  end,
+  control_applied = function(ev, localId)
     if is_for_local(ev.targetId, localId) then
       local isStun = ev.controlKind == "stun"
       local msg = ev.msg or CONTROL_TIPS[ev.controlKind]
@@ -294,13 +334,14 @@ local function format_fx_message(ev, localId)
         return msg, isStun and 1.8 or 1.5, isStun, isStun and "眩晕" or nil
       end
     end
-  elseif evType == "ice_break" then
+  end,
+  ice_break = function(ev, localId)
     if is_for_local(ev.killerId, localId) then
       if ev.msg then
         return ev.msg, 1.5, false, nil
       end
       if ev.overflow then
-        return string.format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
+        return str_format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
       end
       if ev.dropKind == "held" then
         local label = HELD_ITEM_LABELS[ev.dropId] or tostring(ev.dropId)
@@ -315,14 +356,16 @@ local function format_fx_message(ev, localId)
         return "破冰升级：" .. label, 1.5, false, nil
       end
     end
-  elseif evType == "held_item_used" then
+  end,
+  held_item_used = function(ev, localId)
     if is_for_local(ev.casterId, localId) then
       local msg = ev.msg or HELD_CAST_TIPS[ev.itemId]
       if msg then
         return msg, 1.5, false, nil
       end
     end
-  elseif evType == "blade_break" then
+  end,
+  blade_break = function(ev, localId)
     if is_for_local(ev.ownerId, localId) then
       if ev.msg then
         return ev.msg, 1.2, false, nil
@@ -330,24 +373,27 @@ local function format_fx_message(ev, localId)
       if ev.remainingBlades == 0 then
         return "刀阵全部碎裂，3秒后保底重铸", 1.5, false, nil
       end
-      return string.format("刀子碎裂，剩余 %d 把", to_int(ev.remainingBlades, 0)), 1.0, false, nil
+      return str_format("刀子碎裂，剩余 %d 把", to_int(ev.remainingBlades, 0)), 1.0, false, nil
     end
-  elseif evType == "player_hit" then
+  end,
+  player_hit = function(ev, localId)
     if (not localId and ev.victimId ~= nil) or (localId and ev.victimId == localId) then
-      return ev.msg or string.format("受到攻击 -%d 生命", to_int(ev.damage, 0)), 1.0, false, nil
+      return ev.msg or str_format("受到攻击 -%d 生命", to_int(ev.damage, 0)), 1.0, false, nil
     end
-  elseif evType == "soul_orb_pickup" then
+  end,
+  soul_orb_pickup = function(ev, localId)
     if is_for_local(ev.userId, localId) then
       if ev.msg then
         return ev.msg, 1.5, false, nil
       end
       if ev.overflow then
-        return string.format("灵魂球溢出补偿：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
+        return str_format("灵魂球溢出补偿：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
       end
       local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
       return "拾取灵魂强化球：" .. label, 1.5, false, nil
     end
-  elseif evType == "player_respawn" then
+  end,
+  player_respawn = function(ev, localId)
     if (not localId and ev.userId ~= nil) or (localId and ev.userId == localId) then
       if ev.msg then
         return ev.msg, 1.8, false, nil
@@ -359,18 +405,32 @@ local function format_fx_message(ev, localId)
       end
       return "自动复活：已重返战场（5秒无敌保护）！", 1.8, false, nil
     end
-  elseif evType == "perm_item_purchased" then
+  end,
+  perm_item_purchased = function(ev, localId)
     if is_for_local(ev.userId, localId) then
       if ev.msg then
         return ev.msg, 1.5, false, nil
       end
       if ev.category == "respawn_charm" then
-        return string.format("购买减复活道具成功（%d/%d），倒计时缩短 5s", to_int(ev.newValue, 0), to_int(Config.MAX_RESPAWN_CHARMS, 12)), 1.5, false, nil
+        return str_format("购买减复活道具成功（%d/%d），倒计时缩短 5s", to_int(ev.newValue, 0), to_int(Config.MAX_RESPAWN_CHARMS, 12)), 1.5, false, nil
       end
-      return string.format("购买成功：%s（%d/%d）", ev.label or tostring(ev.goodsId), to_int(ev.newValue, 0), to_int(Config.MAX_PERM_STEPS, 2)), 1.5, false, nil
+      return str_format("购买成功：%s（%d/%d）", ev.label or tostring(ev.goodsId), to_int(ev.newValue, 0), to_int(Config.MAX_PERM_STEPS, 2)), 1.5, false, nil
+    end
+  end,
+}
+
+local function format_fx_message(ev, localId)
+  if type(ev) ~= "table" then
+    return nil, 1.2, false, nil
+  end
+  local evType = ev.type
+  local formatter = FX_FORMATTERS[evType]
+  if formatter then
+    local msg, dur, isHighPrio, tagLabel = formatter(ev, localId)
+    if msg ~= nil then
+      return msg, dur, isHighPrio, tagLabel
     end
   end
-
   if ev.msg then
     return ev.msg, 1.2, HIGH_PRIO_FX_TYPES[evType] == true, nil
   end
@@ -1439,33 +1499,44 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   local scale = layout.scale
 
   -- 1. 血条与无敌护盾叠加条
-  local health = math.max(0, to_finite(hudStats.health, 0))
-  local maxHealth = math.max(1, to_finite(hudStats.maxHealth, 100))
-  local hpPct = math.max(0, math.min(100, (health / maxHealth) * 100))
+  local health = max(0, to_finite(hudStats.health, 0))
+  local maxHealth = max(1, to_finite(hudStats.maxHealth, 100))
+  local hpPct = max(0, min(100, (health / maxHealth) * 100))
   set_percent(cache, "hpPercent", nodes.bar_hp, hpPct)
-  set_text(cache, "hpText", nodes.label_hp, string.format("HP %d/%d", to_int(math.ceil(health), 0), to_int(math.ceil(maxHealth), 100)))
+  local hpCurInt = to_int(ceil(health), 0)
+  local hpMaxInt = to_int(ceil(maxHealth), 100)
+  if cache._hpCur ~= hpCurInt or cache._hpMax ~= hpMaxInt then
+    cache._hpCur = hpCurInt
+    cache._hpMax = hpMaxInt
+    set_text(cache, "hpText", nodes.label_hp, str_format("HP %d/%d", hpCurInt, hpMaxInt))
+  end
 
-  local shieldRemain = math.max(0, to_finite(hudStats.shieldRemain, 0))
+  local shieldRemain = max(0, to_finite(hudStats.shieldRemain, 0))
   local shieldBarVisible = shieldRemain > 0
   set_visible(cache, "shieldBarVisible", nodes.bar_shieldOverlay, shieldBarVisible)
   if shieldBarVisible then
-    local shieldPct = math.max(0, math.min(100, (shieldRemain / MAX_SHIELD_DURATION) * 100))
+    local shieldPct = max(0, min(100, (shieldRemain / MAX_SHIELD_DURATION) * 100))
     set_percent(cache, "shieldBarPercent", nodes.bar_shieldOverlay, shieldPct)
   end
 
   local bladeLevel = to_int(hudStats.bladeLevel, 1)
   local bladeMaxDur = to_int(hudStats.bladeMaxDur, 10)
   local killCount = to_int(hudStats.killCount, 0)
-  set_text(
-    cache,
-    "topSummaryText",
-    nodes.label_topSummary,
-    string.format("Lv.%d (%d攻/耐) · 击杀 %d", bladeLevel, bladeMaxDur, killCount)
-  )
+  if cache._sumLv ~= bladeLevel or cache._sumDur ~= bladeMaxDur or cache._sumKill ~= killCount then
+    cache._sumLv = bladeLevel
+    cache._sumDur = bladeMaxDur
+    cache._sumKill = killCount
+    set_text(
+      cache,
+      "topSummaryText",
+      nodes.label_topSummary,
+      str_format("Lv.%d (%d攻/耐) · 击杀 %d", bladeLevel, bladeMaxDur, killCount)
+    )
+  end
   set_visible(cache, "leaderBadgeVisible", nodes.badge_leaderTop, hudStats.isLeader == true)
 
   -- 2. 2B 独立刀槽灯（1..8）与 0 刀 3s 扇形重铸读条
-  local bladeCount = math.max(0, math.min(MAX_BLADE_SLOTS, to_int(hudStats.bladeCount, 0)))
+  local bladeCount = max(0, min(MAX_BLADE_SLOTS, to_int(hudStats.bladeCount, 0)))
   local mask = maskOverride
   if mask == nil then
     mask = hudStats.mask
@@ -1481,7 +1552,7 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
     end
     aliveBladeCount = cnt
   elseif hudStats.aliveBladeCount ~= nil then
-    aliveBladeCount = math.max(0, math.min(bladeCount, to_int(hudStats.aliveBladeCount, 0)))
+    aliveBladeCount = max(0, min(bladeCount, to_int(hudStats.aliveBladeCount, 0)))
   elseif mask ~= nil then
     local cnt = 0
     for slot = 0, bladeCount - 1 do
@@ -1497,115 +1568,181 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
     mask = (aliveBladeCount > 0) and Geometry.full_mask(aliveBladeCount) or 0
   end
 
-  for i = 1, MAX_BLADE_SLOTS do
-    local slotNode = nodes.bladeSlots[i]
-    local slotLbl = nodes.bladeSlotLabels[i]
-    if i <= bladeCount then
-      set_visible(cache, "slotVis_" .. i, slotNode, true)
-      local alive = Geometry.is_slot_alive(mask, i - 1)
-      if alive then
-        set_color(cache, "slotColor_" .. i, slotNode, STYLE.SHIELD_GOLD_COLOR, api)
-        set_opacity(cache, "slotOp_" .. i, slotNode, 1.0)
-        set_text(cache, "slotTxt_" .. i, slotLbl, tostring(i))
-        set_color(cache, "slotTxtColor_" .. i, slotLbl, STYLE.TXT_INK_COLOR, api, "TextColor")
+  if cache._lastBladeCount ~= bladeCount or cache._lastBladeMask ~= mask then
+    cache._lastBladeCount = bladeCount
+    cache._lastBladeMask = mask
+    local bladeSlots = nodes.bladeSlots
+    local bladeSlotLabels = nodes.bladeSlotLabels
+    for i = 1, MAX_BLADE_SLOTS do
+      local slotNode = bladeSlots[i]
+      local slotLbl = bladeSlotLabels[i]
+      if i <= bladeCount then
+        set_visible(cache, SLOT_VIS_KEYS[i], slotNode, true)
+        local alive = Geometry.is_slot_alive(mask, i - 1)
+        if alive then
+          set_color(cache, SLOT_COLOR_KEYS[i], slotNode, STYLE.SHIELD_GOLD_COLOR, api)
+          set_opacity(cache, SLOT_OP_KEYS[i], slotNode, 1.0)
+          set_text(cache, SLOT_TXT_KEYS[i], slotLbl, SLOT_NUM_STRS[i])
+          set_color(cache, SLOT_TXTCOLOR_KEYS[i], slotLbl, STYLE.TXT_INK_COLOR, api, "TextColor")
+        else
+          set_color(cache, SLOT_COLOR_KEYS[i], slotNode, STYLE.SLOT_RECESS_COLOR, api)
+          set_opacity(cache, SLOT_OP_KEYS[i], slotNode, 0.55)
+          set_text(cache, SLOT_TXT_KEYS[i], slotLbl, "✕")
+          set_color(cache, SLOT_TXTCOLOR_KEYS[i], slotLbl, STYLE.TXT_MUTED_COLOR, api, "TextColor")
+        end
       else
-        set_color(cache, "slotColor_" .. i, slotNode, STYLE.SLOT_RECESS_COLOR, api)
-        set_opacity(cache, "slotOp_" .. i, slotNode, 0.55)
-        set_text(cache, "slotTxt_" .. i, slotLbl, "✕")
-        set_color(cache, "slotTxtColor_" .. i, slotLbl, STYLE.TXT_MUTED_COLOR, api, "TextColor")
+        set_visible(cache, SLOT_VIS_KEYS[i], slotNode, false)
       end
-    else
-      set_visible(cache, "slotVis_" .. i, slotNode, false)
     end
   end
 
   local isDead = (hudStats.state == Config.PLAYER_STATE.DEAD)
-  local reforgeRemain = math.max(0, to_finite(hudStats.reforgeRemain, 0))
+  local reforgeRemain = max(0, to_finite(hudStats.reforgeRemain, 0))
   local showReforge = (not isDead) and (aliveBladeCount == 0) and (reforgeRemain > 0)
   local prevReforgeVisible = cache.reforgeVisible == true
   set_visible(cache, "reforgeVisible", nodes.panel_reforge, showReforge)
   if nodes.fx_reforgeWarn and showReforge ~= prevReforgeVisible then
     nodes.fx_reforgeWarn.Visible = showReforge
     if showReforge and nodes.fx_reforgeWarn.PlayAnimation then
-      pcall(function()
-        nodes.fx_reforgeWarn:PlayAnimation()
-      end)
+      pcall(nodes.fx_reforgeWarn.PlayAnimation, nodes.fx_reforgeWarn)
     elseif (not showReforge) and nodes.fx_reforgeWarn.StopAnimation then
-      pcall(function()
-        nodes.fx_reforgeWarn:StopAnimation()
-      end)
+      pcall(nodes.fx_reforgeWarn.StopAnimation, nodes.fx_reforgeWarn)
     end
   end
 
   if showReforge then
-    local ringPct = math.max(0, math.min(100, (reforgeRemain / REFORGE_DURATION) * 100))
+    local ringPct = max(0, min(100, (reforgeRemain / REFORGE_DURATION) * 100))
     set_percent(cache, "reforgePercent", nodes.ring_reforge, ringPct)
-    set_text(cache, "reforgeText", nodes.label_reforge, string.format("%.1fs", reforgeRemain))
+    local refTenths = floor(reforgeRemain * 10 + 0.5)
+    if cache._reforgeTenths ~= refTenths then
+      cache._reforgeTenths = refTenths
+      set_text(cache, "reforgeText", nodes.label_reforge, str_format("%.1fs", reforgeRemain))
+    end
     set_visible(cache, "bladeAliveVisible", nodes.label_bladeAlive, false)
   else
     set_visible(cache, "bladeAliveVisible", nodes.label_bladeAlive, true)
-    set_text(cache, "bladeAliveText", nodes.label_bladeAlive, string.format("存活 %d/%d", aliveBladeCount, bladeCount))
+    if cache._aliveBladeCnt ~= aliveBladeCount or cache._aliveBladeTot ~= bladeCount then
+      cache._aliveBladeCnt = aliveBladeCount
+      cache._aliveBladeTot = bladeCount
+      set_text(cache, "bladeAliveText", nodes.label_bladeAlive, str_format("存活 %d/%d", aliveBladeCount, bladeCount))
+    end
   end
 
-  -- 3. 控制状态独立倒计时（shield / stun / slow）
-  local stunRemain = math.max(0, to_finite(hudStats.stunRemain, 0))
-  local slowRemain = math.max(0, to_finite(hudStats.slowRemain, 0))
-  local activeCtrls = {}
+  -- 3. 控制状态独立倒计时（shield / stun / slow，零表分配）
+  local stunRemain = max(0, to_finite(hudStats.stunRemain, 0))
+  local slowRemain = max(0, to_finite(hudStats.slowRemain, 0))
+  local ctrlCount = 0
+  local c1k, c1n, c2k, c2n, c3k, c3n
 
   if shieldRemain > 0 then
     set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, true)
-    set_text(cache, "ctrlShieldText", nodes.label_ctrlShield, string.format("无敌 %.1fs", shieldRemain))
-    activeCtrls[#activeCtrls + 1] = { key = "ctrlShieldPos", node = nodes.panel_ctrlShield }
+    local st = floor(shieldRemain * 10 + 0.5)
+    if cache._shieldTenths ~= st then
+      cache._shieldTenths = st
+      set_text(cache, "ctrlShieldText", nodes.label_ctrlShield, str_format("无敌 %.1fs", shieldRemain))
+    end
+    ctrlCount = 1
+    c1k, c1n = "ctrlShieldPos", nodes.panel_ctrlShield
   else
     set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, false)
   end
 
   if stunRemain > 0 then
     set_visible(cache, "ctrlStunVisible", nodes.panel_ctrlStun, true)
-    set_text(cache, "ctrlStunText", nodes.label_ctrlStun, string.format("眩晕禁动 %.1fs", stunRemain))
-    activeCtrls[#activeCtrls + 1] = { key = "ctrlStunPos", node = nodes.panel_ctrlStun }
+    local st = floor(stunRemain * 10 + 0.5)
+    if cache._stunTenths ~= st then
+      cache._stunTenths = st
+      set_text(cache, "ctrlStunText", nodes.label_ctrlStun, str_format("眩晕禁动 %.1fs", stunRemain))
+    end
+    ctrlCount = ctrlCount + 1
+    if ctrlCount == 1 then
+      c1k, c1n = "ctrlStunPos", nodes.panel_ctrlStun
+    else
+      c2k, c2n = "ctrlStunPos", nodes.panel_ctrlStun
+    end
   else
     set_visible(cache, "ctrlStunVisible", nodes.panel_ctrlStun, false)
   end
 
   if slowRemain > 0 then
     set_visible(cache, "ctrlSlowVisible", nodes.panel_ctrlSlow, true)
-    set_text(cache, "ctrlSlowText", nodes.label_ctrlSlow, string.format("减速-50%% %.1fs", slowRemain))
-    activeCtrls[#activeCtrls + 1] = { key = "ctrlSlowPos", node = nodes.panel_ctrlSlow }
+    local st = floor(slowRemain * 10 + 0.5)
+    if cache._slowTenths ~= st then
+      cache._slowTenths = st
+      set_text(cache, "ctrlSlowText", nodes.label_ctrlSlow, str_format("减速-50%% %.1fs", slowRemain))
+    end
+    ctrlCount = ctrlCount + 1
+    if ctrlCount == 1 then
+      c1k, c1n = "ctrlSlowPos", nodes.panel_ctrlSlow
+    elseif ctrlCount == 2 then
+      c2k, c2n = "ctrlSlowPos", nodes.panel_ctrlSlow
+    else
+      c3k, c3n = "ctrlSlowPos", nodes.panel_ctrlSlow
+    end
   else
     set_visible(cache, "ctrlSlowVisible", nodes.panel_ctrlSlow, false)
   end
 
-  local ctrlCount = #activeCtrls
   if ctrlCount > 0 then
     local stepX = 156 * scale
     local baseCenterX = layout.hud.statusRowCenter.x
     local ctrlY = layout.hud.statusRowCenter.y
-    for idx, item in ipairs(activeCtrls) do
-      local offsetX = (idx - (ctrlCount + 1) * 0.5) * stepX
-      set_position(cache, item.key, item.node, baseCenterX + offsetX, ctrlY, api)
+    local halfSpan = (ctrlCount + 1) * 0.5
+    set_position(cache, c1k, c1n, baseCenterX + (1 - halfSpan) * stepX, ctrlY, api)
+    if ctrlCount >= 2 then
+      set_position(cache, c2k, c2n, baseCenterX + (2 - halfSpan) * stepX, ctrlY, api)
+    end
+    if ctrlCount == 3 then
+      set_position(cache, c3k, c3n, baseCenterX + (3 - halfSpan) * stepX, ctrlY, api)
     end
   end
 
-  -- 4. 1A 左侧常驻 6 项成长微标
-  local caps = hudStats.caps or {}
-  local statValues = {
-    lv   = string.format("Lv.%d", bladeLevel),
-    cnt  = string.format("%d/%d", bladeCount, to_int(MAX_BLADE_SLOTS, 8)),
-    spd  = string.format("%d°", to_round_int(hudStats.bladeSpeedDeg, 90)),
-    len  = string.format("%.1fm", to_finite(hudStats.bladeLength, 3.0)),
-    move = string.format("%.1fm/s", to_finite(hudStats.walkSpeed, 6.0)),
-    hp   = string.format("%d", to_int(math.ceil(maxHealth), 100)),
-  }
-  for _, meta in ipairs(UiStyle.STAT_META) do
+  -- 4. 1A 左侧常驻 6 项成长微标（按数值脏检，零表/零冗余 string.format）
+  local caps = hudStats.caps or EMPTY_CAPS
+  local statLabels = nodes.statLabels
+  local statCapBadges = nodes.statCapBadges
+  local statPanels = nodes.statPanels
+
+  if cache._statLv ~= bladeLevel then
+    cache._statLv = bladeLevel
+    set_text(cache, STAT_TEXT_KEYS.lv, statLabels.lv, str_format("Lv.%d", bladeLevel))
+  end
+  if cache._statCnt ~= bladeCount then
+    cache._statCnt = bladeCount
+    set_text(cache, STAT_TEXT_KEYS.cnt, statLabels.cnt, str_format("%d/%d", bladeCount, MAX_BLADE_SLOTS))
+  end
+  local spdInt = to_round_int(hudStats.bladeSpeedDeg, 90)
+  if cache._statSpd ~= spdInt then
+    cache._statSpd = spdInt
+    set_text(cache, STAT_TEXT_KEYS.spd, statLabels.spd, str_format("%d°", spdInt))
+  end
+  local lenVal = to_finite(hudStats.bladeLength, 3.0)
+  local lenTenths = floor(lenVal * 10 + 0.5)
+  if cache._statLen ~= lenTenths then
+    cache._statLen = lenTenths
+    set_text(cache, STAT_TEXT_KEYS.len, statLabels.len, str_format("%.1fm", lenVal))
+  end
+  local moveVal = to_finite(hudStats.walkSpeed, 6.0)
+  local moveTenths = floor(moveVal * 10 + 0.5)
+  if cache._statMove ~= moveTenths then
+    cache._statMove = moveTenths
+    set_text(cache, STAT_TEXT_KEYS.move, statLabels.move, str_format("%.1fm/s", moveVal))
+  end
+  if cache._statHp ~= hpMaxInt then
+    cache._statHp = hpMaxInt
+    set_text(cache, STAT_TEXT_KEYS.hp, statLabels.hp, tostring(hpMaxInt))
+  end
+
+  local statMeta = UiStyle.STAT_META
+  for i = 1, #statMeta do
+    local meta = statMeta[i]
     local k = meta.key
-    set_text(cache, "statText_" .. k, nodes.statLabels[k], statValues[k])
     local isCapped = caps[meta.capKey] == true
-    set_visible(cache, "statCap_" .. k, nodes.statCapBadges[k], isCapped)
+    set_visible(cache, STAT_CAP_KEYS[k], statCapBadges[k], isCapped)
     set_color(
       cache,
-      "statOuter_" .. k,
-      nodes.statPanels[k],
+      STAT_OUTER_KEYS[k],
+      statPanels[k],
       isCapped and STYLE.CAP_BADGE_COLOR or STYLE.WOOD_OUTER_COLOR,
       api
     )
@@ -1659,10 +1796,12 @@ local function update_leader_arrow_instance(self, arrowSpec)
   local scale = layout.scale
 
   if type(arrowSpec) ~= "table" or arrowSpec.visible ~= true then
-    set_visible(cache, "arrowVisible", nodes.img_leaderArrow, false)
-    set_opacity(cache, "arrowOpacity", nodes.img_leaderArrow, 0.0)
-    set_visible(cache, "arrowDistVisible", nodes.bg_leaderArrowDist, false)
-    set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, 0.0)
+    if cache.arrowVisible ~= false or cache.arrowDistVisible ~= false then
+      set_visible(cache, "arrowVisible", nodes.img_leaderArrow, false)
+      set_opacity(cache, "arrowOpacity", nodes.img_leaderArrow, 0.0)
+      set_visible(cache, "arrowDistVisible", nodes.bg_leaderArrowDist, false)
+      set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, 0.0)
+    end
     return
   end
 
@@ -1671,26 +1810,29 @@ local function update_leader_arrow_instance(self, arrowSpec)
   if not is_finite_number(edgeX) or not is_finite_number(edgeY) then
     local nx = to_finite(arrowSpec.normX, 0)
     local ny = to_finite(arrowSpec.normY, 0)
-    edgeX = layout.sw * 0.5 + nx * math.max(1.0, layout.sw * 0.5 - 48 * scale)
-    edgeY = layout.sh * 0.5 + ny * math.max(1.0, layout.sh * 0.5 - 48 * scale)
+    edgeX = layout.sw * 0.5 + nx * max(1.0, layout.sw * 0.5 - 48 * scale)
+    edgeY = layout.sh * 0.5 + ny * max(1.0, layout.sh * 0.5 - 48 * scale)
   end
 
   local pad = 46 * scale
   local cx, cy = UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
-  local alpha = arrowSpec.alpha ~= nil and math.max(0, math.min(1, to_finite(arrowSpec.alpha, 1.0))) or 1.0
+  local alpha = arrowSpec.alpha ~= nil and max(0, min(1, to_finite(arrowSpec.alpha, 1.0))) or 1.0
   local angleDeg = to_finite(arrowSpec.screenAngleDeg or arrowSpec.angleDeg, 0)
-  local distMeters = to_round_int(math.max(0, to_finite(arrowSpec.distance, 0)), 0)
+  local distMeters = to_round_int(max(0, to_finite(arrowSpec.distance, 0)), 0)
 
   set_visible(cache, "arrowVisible", nodes.img_leaderArrow, true)
   set_opacity(cache, "arrowOpacity", nodes.img_leaderArrow, alpha)
   set_rotation(cache, "arrowRotation", nodes.img_leaderArrow, angleDeg)
   set_position(cache, "arrowPos", nodes.img_leaderArrow, cx, cy, api)
 
-  local distY = math.max(16 * scale, cy - 28 * scale)
+  local distY = max(16 * scale, cy - 28 * scale)
   set_visible(cache, "arrowDistVisible", nodes.bg_leaderArrowDist, true)
   set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, alpha)
   set_position(cache, "arrowDistPos", nodes.bg_leaderArrowDist, cx, distY, api)
-  set_text(cache, "arrowDistText", nodes.label_leaderArrowDist, tostring(distMeters) .. "m")
+  if cache._arrowDistMeters ~= distMeters then
+    cache._arrowDistMeters = distMeters
+    set_text(cache, "arrowDistText", nodes.label_leaderArrowDist, distMeters .. "m")
+  end
 end
 
 local function update_mini_board_instance(self, leaderState, boardState, localUserId)
@@ -1722,7 +1864,7 @@ local function update_mini_board_instance(self, leaderState, boardState, localUs
   end
 
   for i = 1, 3 do
-    local rowName = "label_miniRow_" .. tostring(i)
+    local rowName = MINI_ROW_NAMES[i]
     local row = killRows[i]
     local text
     local textColor = STYLE.TXT_INK_COLOR
@@ -1730,7 +1872,7 @@ local function update_mini_board_instance(self, leaderState, boardState, localUs
       local uidStr = tostring(row.userId or "")
       local name = (row.name ~= nil and row.name ~= "") and tostring(row.name) or ("UID:" .. uidStr)
       local crown = (row.isLeader or i == 1) and "👑 " or ""
-      text = string.format("#%d %s%s · %d杀", to_int(row.rank, i), crown, name, to_int(row.score, 0))
+      text = str_format("#%d %s%s · %d杀", to_int(row.rank, i), crown, name, to_int(row.score, 0))
       if localUidStr and uidStr == localUidStr then
         textColor = STYLE.CAP_BADGE_COLOR
       elseif i == 1 then
@@ -1739,14 +1881,14 @@ local function update_mini_board_instance(self, leaderState, boardState, localUs
     elseif i == 1 and type(leaderState) == "table" and leaderState.userId ~= nil then
       local uidStr = tostring(leaderState.userId)
       local name = (leaderState.name ~= nil and leaderState.name ~= "") and tostring(leaderState.name) or ("UID:" .. uidStr)
-      text = string.format("#1 👑 %s · %d杀", name, to_int(leaderState.killCount, 0))
+      text = str_format("#1 👑 %s · %d杀", name, to_int(leaderState.killCount, 0))
       textColor = STYLE.LEADER_RED_COLOR
     else
-      text = string.format("#%d --", i)
+      text = str_format("#%d --", i)
       textColor = STYLE.TXT_MUTED_COLOR
     end
     set_text(cache, rowName, nodes[rowName], text)
-    set_color(cache, rowName .. "_color", nodes[rowName], textColor, api, "TextColor")
+    set_color(cache, MINI_ROW_COLOR_KEYS[i], nodes[rowName], textColor, api, "TextColor")
   end
 
   local selfText

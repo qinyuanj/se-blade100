@@ -1,36 +1,72 @@
 -- 客户端 P0 核心战斗 3D 特效与音效播放器（60m 视距剔除、对象池复用、碰刀频控）
 local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
 
 local FxPlayer = {}
 FxPlayer.__index = FxPlayer
 
+local floor = math.floor
+local type = type
+local tostring = tostring
+local pcall = pcall
+
 local LIMITS = Config.FX_LIMITS
 local VIEW_DIST_SQ = LIMITS.VIEW_DISTANCE * LIMITS.VIEW_DISTANCE
+local CLASH_EFFECT_COOLDOWN = LIMITS.CLASH_EFFECT_COOLDOWN
+local CLASH_EFFECT_MAX_PER_FRAME = LIMITS.CLASH_EFFECT_MAX_PER_FRAME
+local CLASH_EFFECT_POOL_MAX = LIMITS.CLASH_EFFECT_POOL_MAX
+local CLASH_SOUND_MIN_INTERVAL = LIMITS.CLASH_SOUND_MIN_INTERVAL
+local CLASH_SOUND_POOL_MAX = LIMITS.CLASH_SOUND_POOL_MAX
+local GENERAL_EFFECT_POOL_MAX = LIMITS.GENERAL_EFFECT_POOL_MAX
+local GENERAL_SOUND_POOL_MAX = LIMITS.GENERAL_SOUND_POOL_MAX
+local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y
+local TELEPORT_ITEM_ID = Config.HELD_ITEM.TELEPORT
+local FX_ASSETS = Config.FX_ASSETS
 
 local function get_service_safe(g, name)
   if not g or not g.GetService then
     return nil
   end
-  local ok, svc = pcall(function()
-    return g:GetService(name)
-  end)
+  local ok, svc = pcall(g.GetService, g, name)
   return ok and svc or nil
+end
+
+local function read_parent(unit)
+  return unit.Parent
+end
+
+local function write_pos_prop(unit, pos)
+  unit.Position = pos
+end
+
+local function write_effect_props(unit, duration)
+  unit.Duration = duration
+  unit.Visible = true
+end
+
+local function write_vol_prop(unit, volume)
+  unit.Volume = volume
 end
 
 local function make_pair_key(ev, x, z)
   local a = ev.a or ev.attackerId or ev.playerA
   local b = ev.b or ev.defenderId or ev.playerB
   if a ~= nil and b ~= nil then
+    local ta, tb = type(a), type(b)
+    if ta == tb and (ta == "string" or ta == "number") then
+      if a <= b then
+        return a .. "|" .. b
+      end
+      return b .. "|" .. a
+    end
     local sa, sb = tostring(a), tostring(b)
     if sa <= sb then
       return sa .. "|" .. sb
     end
     return sb .. "|" .. sa
   end
-  local gx = math.floor((x or 0.0) / 2.0)
-  local gz = math.floor((z or 0.0) / 2.0)
-  return "cell|" .. tostring(gx) .. "," .. tostring(gz)
+  local gx = floor((x or 0.0) * 0.5)
+  local gz = floor((z or 0.0) * 0.5)
+  return "cell|" .. gx .. "," .. gz
 end
 
 local function create_ring_pool(maxSize)
@@ -48,6 +84,8 @@ function FxPlayer.new(fxHost)
   self.effectPools = {}
   self.soundPools = {}
   self.clashPairLastTime = {}
+  self._clashPairCount = 0
+  self._clashPairPruneAt = -1e9
   self.clashFrameTime = nil
   self.clashFrameCount = 0
   self.lastClashSoundTime = -1e9
@@ -122,12 +160,9 @@ function FxPlayer.create_se_host(env, clientHost)
     if unit.PivotTo and CFrame and CFrame.New then
       pcall(unit.PivotTo, unit, CFrame.New(pos))
     else
-      pcall(function() unit.Position = pos end)
+      pcall(write_pos_prop, unit, pos)
     end
-    pcall(function()
-      unit.Duration = duration
-      unit.Visible = true
-    end)
+    pcall(write_effect_props, unit, duration)
     if unit.Restart then
       pcall(unit.Restart, unit)
     end
@@ -171,7 +206,7 @@ function FxPlayer.create_se_host(env, clientHost)
     if unit.SetVolume then
       pcall(unit.SetVolume, unit, volume)
     else
-      pcall(function() unit.Volume = volume end)
+      pcall(write_vol_prop, unit, volume)
     end
     if unit.Play then
       pcall(unit.Play, unit)
@@ -182,9 +217,7 @@ function FxPlayer.create_se_host(env, clientHost)
     if not unit then
       return false
     end
-    local ok, parent = pcall(function()
-      return unit.Parent
-    end)
+    local ok, parent = pcall(read_parent, unit)
     return ok and parent ~= nil
   end
 
@@ -192,9 +225,7 @@ function FxPlayer.create_se_host(env, clientHost)
     if not unit then
       return false
     end
-    local ok, parent = pcall(function()
-      return unit.Parent
-    end)
+    local ok, parent = pcall(read_parent, unit)
     return ok and parent ~= nil
   end
 
@@ -212,18 +243,60 @@ function FxPlayer:begin_frame(now)
   self.clashFrameCount = 0
 end
 
-function FxPlayer:_in_view(x, z)
+function FxPlayer:_in_view(x, z, lx, lz)
   if x == nil or z == nil then
     return false
   end
-  if not self.host.get_local_position then
-    return true
-  end
-  local lx, _, lz = self.host.get_local_position()
   if lx == nil or lz == nil then
-    return true
+    local getLocalPos = self.host.get_local_position
+    if not getLocalPos then
+      return true
+    end
+    lx, _, lz = getLocalPos()
+    if lx == nil or lz == nil then
+      return true
+    end
   end
-  return Geometry.xz_distance_sq(lx, lz, x, z) <= VIEW_DIST_SQ
+  local dx = x - lx
+  local dz = z - lz
+  return dx * dx + dz * dz <= VIEW_DIST_SQ
+end
+
+function FxPlayer:_resolve_pos_in_view(ev, fallbackUserId, fallbackY)
+  local x = ev.x
+  local y = ev.y
+  local z = ev.z
+  local host = self.host
+  if (x == nil or z == nil) and fallbackUserId and host.get_player_position then
+    local px, py, pz = host.get_player_position(fallbackUserId)
+    x = x ~= nil and x or px
+    y = y ~= nil and y or py
+    z = z ~= nil and z or pz
+  end
+  if x == nil or z == nil then
+    return nil, nil, nil
+  end
+  local getLocalPos = host.get_local_position
+  local ly = nil
+  if getLocalPos then
+    local lx, localY, lz = getLocalPos()
+    ly = localY
+    if lx ~= nil and lz ~= nil then
+      local dx = x - lx
+      local dz = z - lz
+      if dx * dx + dz * dz > VIEW_DIST_SQ then
+        return nil, nil, nil
+      end
+    end
+  end
+  if y == nil then
+    if fallbackY ~= nil then
+      y = fallbackY
+    else
+      y = ly or SPAWN_DEFAULT_Y
+    end
+  end
+  return x, y, z
 end
 
 function FxPlayer:_resolve_pos(ev, fallbackUserId, fallbackY)
@@ -244,164 +317,218 @@ function FxPlayer:_resolve_pos(ev, fallbackUserId, fallbackY)
       y = fallbackY
     elseif self.host.get_local_position then
       local _, ly = self.host.get_local_position()
-      y = ly or Config.SPAWN_DEFAULT_Y
+      y = ly or SPAWN_DEFAULT_Y
     else
-      y = Config.SPAWN_DEFAULT_Y
+      y = SPAWN_DEFAULT_Y
     end
   end
   return x, y, z
 end
 
 function FxPlayer:_play_effect(effectId, x, y, z, duration, maxSize)
-  if not effectId or effectId == "" or not self.host.create_effect_unit then
+  local host = self.host
+  local createFn = host.create_effect_unit
+  if not effectId or effectId == "" or not createFn then
     return false
   end
   local pool = self.effectPools[effectId]
   if not pool then
-    pool = create_ring_pool(maxSize or LIMITS.GENERAL_EFFECT_POOL_MAX)
+    pool = create_ring_pool(maxSize or GENERAL_EFFECT_POOL_MAX)
     self.effectPools[effectId] = pool
   end
-  local isAliveFn = self.host.is_effect_unit_alive
-  if isAliveFn then
-    for i = 1, #pool.units do
-      if not isAliveFn(pool.units[i]) then
-        local fresh = self.host.create_effect_unit(effectId, x, y, z, duration)
-        if fresh ~= nil then
-          pool.units[i] = fresh
-          return true
+  local units = pool.units
+  local count = #units
+  local isAliveFn = host.is_effect_unit_alive
+  if count < pool.maxSize then
+    if isAliveFn then
+      for i = 1, count do
+        if not isAliveFn(units[i]) then
+          local fresh = createFn(effectId, x, y, z, duration)
+          if fresh ~= nil then
+            units[i] = fresh
+            return true
+          end
+          return false
         end
-        return false
       end
     end
-  end
-  local count = #pool.units
-  if count < pool.maxSize then
-    local unit = self.host.create_effect_unit(effectId, x, y, z, duration)
+    local unit = createFn(effectId, x, y, z, duration)
     if unit ~= nil then
-      pool.units[count + 1] = unit
+      units[count + 1] = unit
       return true
     end
     return false
   end
-  pool.cursor = (pool.cursor % count) + 1
-  local unit = pool.units[pool.cursor]
-  if self.host.replay_effect_unit then
-    self.host.replay_effect_unit(unit, x, y, z, duration)
+  local cursor = (pool.cursor % count) + 1
+  pool.cursor = cursor
+  local unit = units[cursor]
+  if isAliveFn and not isAliveFn(unit) then
+    local fresh = createFn(effectId, x, y, z, duration)
+    if fresh ~= nil then
+      units[cursor] = fresh
+      return true
+    end
+    return false
+  end
+  local replayFn = host.replay_effect_unit
+  if replayFn then
+    replayFn(unit, x, y, z, duration)
   end
   return true
 end
 
 function FxPlayer:_play_sound(audioId, x, y, z, volume, maxSize)
-  if not audioId or audioId == "" or not self.host.create_sound_unit then
+  local host = self.host
+  local createFn = host.create_sound_unit
+  if not audioId or audioId == "" or not createFn then
     return false
   end
   local pool = self.soundPools[audioId]
   if not pool then
-    pool = create_ring_pool(maxSize or LIMITS.GENERAL_SOUND_POOL_MAX)
+    pool = create_ring_pool(maxSize or GENERAL_SOUND_POOL_MAX)
     self.soundPools[audioId] = pool
   end
-  local isAliveFn = self.host.is_sound_unit_alive
-  if isAliveFn then
-    for i = 1, #pool.units do
-      if not isAliveFn(pool.units[i]) then
-        local fresh = self.host.create_sound_unit(audioId, x, y, z, volume)
-        if fresh ~= nil then
-          pool.units[i] = fresh
-          return true
+  local units = pool.units
+  local count = #units
+  local isAliveFn = host.is_sound_unit_alive
+  if count < pool.maxSize then
+    if isAliveFn then
+      for i = 1, count do
+        if not isAliveFn(units[i]) then
+          local fresh = createFn(audioId, x, y, z, volume)
+          if fresh ~= nil then
+            units[i] = fresh
+            return true
+          end
+          return false
         end
-        return false
       end
     end
-  end
-  local count = #pool.units
-  if count < pool.maxSize then
-    local unit = self.host.create_sound_unit(audioId, x, y, z, volume)
+    local unit = createFn(audioId, x, y, z, volume)
     if unit ~= nil then
-      pool.units[count + 1] = unit
+      units[count + 1] = unit
       return true
     end
     return false
   end
-  pool.cursor = (pool.cursor % count) + 1
-  local unit = pool.units[pool.cursor]
-  if self.host.replay_sound_unit then
-    self.host.replay_sound_unit(unit, x, y, z, volume)
+  local cursor = (pool.cursor % count) + 1
+  pool.cursor = cursor
+  local unit = units[cursor]
+  if isAliveFn and not isAliveFn(unit) then
+    local fresh = createFn(audioId, x, y, z, volume)
+    if fresh ~= nil then
+      units[cursor] = fresh
+      return true
+    end
+    return false
+  end
+  local replayFn = host.replay_sound_unit
+  if replayFn then
+    replayFn(unit, x, y, z, volume)
   end
   return true
 end
 
 function FxPlayer:_handle_blade_clash(ev, now)
-  local cfg = Config.FX_ASSETS.blade_clash
+  local cfg = FX_ASSETS.blade_clash
   if not cfg then
-    return
-  end
-  local x, y, z = self:_resolve_pos(ev, ev.a or ev.b, nil)
-  if not self:_in_view(x, z) then
     return
   end
   if self.clashFrameTime ~= now then
     self.clashFrameTime = now
     self.clashFrameCount = 0
   end
-  local pairKey = make_pair_key(ev, x, z)
-  local lastPair = self.clashPairLastTime[pairKey]
-  if (not lastPair or (now - lastPair) >= LIMITS.CLASH_EFFECT_COOLDOWN)
-    and self.clashFrameCount < LIMITS.CLASH_EFFECT_MAX_PER_FRAME
-  then
-    self.clashPairLastTime[pairKey] = now
-    self.clashFrameCount = self.clashFrameCount + 1
-    self:_play_effect(cfg.effectId, x, y, z, cfg.duration, LIMITS.CLASH_EFFECT_POOL_MAX)
+  local canEffect = self.clashFrameCount < CLASH_EFFECT_MAX_PER_FRAME
+  local canSound = (now - self.lastClashSoundTime) >= CLASH_SOUND_MIN_INTERVAL
+  if not canEffect and not canSound then
+    return
   end
-  if (now - self.lastClashSoundTime) >= LIMITS.CLASH_SOUND_MIN_INTERVAL then
+  local x, y, z = self:_resolve_pos_in_view(ev, ev.a or ev.b, nil)
+  if x == nil then
+    return
+  end
+  if canEffect then
+    local pairMap = self.clashPairLastTime
+    if self._clashPairCount > 256 and (now - self._clashPairPruneAt) >= 2.0 then
+      self._clashPairPruneAt = now
+      local kept = 0
+      for k, t in pairs(pairMap) do
+        if (now - t) >= CLASH_EFFECT_COOLDOWN then
+          pairMap[k] = nil
+        else
+          kept = kept + 1
+        end
+      end
+      self._clashPairCount = kept
+    end
+    local pairKey = make_pair_key(ev, x, z)
+    local lastPair = pairMap[pairKey]
+    if not lastPair or (now - lastPair) >= CLASH_EFFECT_COOLDOWN then
+      if lastPair == nil then
+        self._clashPairCount = self._clashPairCount + 1
+      end
+      pairMap[pairKey] = now
+      self.clashFrameCount = self.clashFrameCount + 1
+      self:_play_effect(cfg.effectId, x, y, z, cfg.duration, CLASH_EFFECT_POOL_MAX)
+    end
+  end
+  if canSound then
     self.lastClashSoundTime = now
-    self:_play_sound(cfg.audioId, x, y, z, cfg.volume, LIMITS.CLASH_SOUND_POOL_MAX)
+    self:_play_sound(cfg.audioId, x, y, z, cfg.volume, CLASH_SOUND_POOL_MAX)
   end
 end
 
 function FxPlayer:_handle_held_item_used(ev)
-  local itemCfg = ev.itemId and Config.FX_ASSETS.held_item_used and Config.FX_ASSETS.held_item_used[ev.itemId]
+  local itemCfg = ev.itemId and FX_ASSETS.held_item_used and FX_ASSETS.held_item_used[ev.itemId]
   if not itemCfg then
     return
   end
-  if ev.itemId == Config.HELD_ITEM.TELEPORT then
+  if ev.itemId == TELEPORT_ITEM_ID then
     local fx = ev.fromX ~= nil and ev.fromX or ev.x
     local fz = ev.fromZ ~= nil and ev.fromZ or ev.z
-    local fy = ev.y or Config.SPAWN_DEFAULT_Y
+    local fy = ev.y or SPAWN_DEFAULT_Y
     local tx = ev.toX ~= nil and ev.toX or ev.x
     local tz = ev.toZ ~= nil and ev.toZ or ev.z
     local ty = ev.toY ~= nil and ev.toY or fy
-    local departInView = fx ~= nil and fz ~= nil and self:_in_view(fx, fz)
-    local arriveInView = tx ~= nil and tz ~= nil and self:_in_view(tx, tz)
+    local lx, lz = nil, nil
+    if self.host.get_local_position then
+      lx, _, lz = self.host.get_local_position()
+    end
+    local departInView = fx ~= nil and fz ~= nil and self:_in_view(fx, fz, lx, lz)
+    local arriveInView = tx ~= nil and tz ~= nil and self:_in_view(tx, tz, lx, lz)
     if departInView then
-      self:_play_effect(itemCfg.departEffectId, fx, fy, fz, itemCfg.duration, LIMITS.GENERAL_EFFECT_POOL_MAX)
+      self:_play_effect(itemCfg.departEffectId, fx, fy, fz, itemCfg.duration, GENERAL_EFFECT_POOL_MAX)
     end
     if arriveInView then
-      self:_play_effect(itemCfg.arriveEffectId, tx, ty, tz, itemCfg.duration, LIMITS.GENERAL_EFFECT_POOL_MAX)
-      self:_play_sound(itemCfg.audioId, tx, ty, tz, itemCfg.volume, LIMITS.GENERAL_SOUND_POOL_MAX)
+      self:_play_effect(itemCfg.arriveEffectId, tx, ty, tz, itemCfg.duration, GENERAL_EFFECT_POOL_MAX)
+      self:_play_sound(itemCfg.audioId, tx, ty, tz, itemCfg.volume, GENERAL_SOUND_POOL_MAX)
     elseif departInView then
-      self:_play_sound(itemCfg.audioId, fx, fy, fz, itemCfg.volume, LIMITS.GENERAL_SOUND_POOL_MAX)
+      self:_play_sound(itemCfg.audioId, fx, fy, fz, itemCfg.volume, GENERAL_SOUND_POOL_MAX)
     end
     return
   end
 
-  local x, y, z = self:_resolve_pos(ev, ev.casterId, nil)
-  if not self:_in_view(x, z) then
+  local x, y, z = self:_resolve_pos_in_view(ev, ev.casterId, nil)
+  if x == nil then
     return
   end
-  self:_play_effect(itemCfg.effectId, x, y, z, itemCfg.duration, LIMITS.GENERAL_EFFECT_POOL_MAX)
-  self:_play_sound(itemCfg.audioId, x, y, z, itemCfg.volume, LIMITS.GENERAL_SOUND_POOL_MAX)
+  self:_play_effect(itemCfg.effectId, x, y, z, itemCfg.duration, GENERAL_EFFECT_POOL_MAX)
+  self:_play_sound(itemCfg.audioId, x, y, z, itemCfg.volume, GENERAL_SOUND_POOL_MAX)
 end
 
 ---处理单条 Blade100_FX 战斗事件
 function FxPlayer:handle_event(ev)
-  if type(ev) ~= "table" or not ev.type then
+  if type(ev) ~= "table" then
     return
   end
-  local now = self.host.get_time and self.host.get_time() or 0.0
   local kind = ev.type
+  if not kind then
+    return
+  end
 
   if kind == "blade_clash" then
-    self:_handle_blade_clash(ev, now)
+    local getTime = self.host.get_time
+    self:_handle_blade_clash(ev, getTime and getTime() or 0.0)
     return
   end
 
@@ -411,32 +538,38 @@ function FxPlayer:handle_event(ev)
   end
 
   if kind == "ice_break" then
-    local cfg = Config.FX_ASSETS.ice_break
-    local x, y, z = self:_resolve_pos(ev, nil, Config.SPAWN_DEFAULT_Y)
-    if cfg and self:_in_view(x, z) then
-      self:_play_effect(cfg.effectId, x, y, z, cfg.duration, LIMITS.GENERAL_EFFECT_POOL_MAX)
-      self:_play_sound(cfg.audioId, x, y, z, cfg.volume, LIMITS.GENERAL_SOUND_POOL_MAX)
+    local cfg = FX_ASSETS.ice_break
+    if cfg then
+      local x, y, z = self:_resolve_pos_in_view(ev, nil, SPAWN_DEFAULT_Y)
+      if x ~= nil then
+        self:_play_effect(cfg.effectId, x, y, z, cfg.duration, GENERAL_EFFECT_POOL_MAX)
+        self:_play_sound(cfg.audioId, x, y, z, cfg.volume, GENERAL_SOUND_POOL_MAX)
+      end
     end
     return
   end
 
   if kind == "blade_break" then
-    local cfg = Config.FX_ASSETS.blade_break
-    local x, y, z = self:_resolve_pos(ev, ev.ownerId, nil)
-    if cfg and self:_in_view(x, z) then
-      self:_play_effect(cfg.effectId, x, y, z, cfg.duration, LIMITS.GENERAL_EFFECT_POOL_MAX)
-      self:_play_sound(cfg.audioId, x, y, z, cfg.volume, LIMITS.GENERAL_SOUND_POOL_MAX)
+    local cfg = FX_ASSETS.blade_break
+    if cfg then
+      local x, y, z = self:_resolve_pos_in_view(ev, ev.ownerId, nil)
+      if x ~= nil then
+        self:_play_effect(cfg.effectId, x, y, z, cfg.duration, GENERAL_EFFECT_POOL_MAX)
+        self:_play_sound(cfg.audioId, x, y, z, cfg.volume, GENERAL_SOUND_POOL_MAX)
+      end
     end
     return
   end
 
   if kind == "player_kill" then
-    local cfg = Config.FX_ASSETS.player_kill
-    local x, y, z = self:_resolve_pos(ev, ev.victimId, Config.SPAWN_DEFAULT_Y)
-    if cfg and self:_in_view(x, z) then
-      local effectId = (ev.isDoubleKill == true and cfg.doubleKillEffectId) or cfg.effectId
-      self:_play_effect(effectId, x, y, z, cfg.duration, LIMITS.GENERAL_EFFECT_POOL_MAX)
-      self:_play_sound(cfg.audioId, x, y, z, cfg.volume, LIMITS.GENERAL_SOUND_POOL_MAX)
+    local cfg = FX_ASSETS.player_kill
+    if cfg then
+      local x, y, z = self:_resolve_pos_in_view(ev, ev.victimId, SPAWN_DEFAULT_Y)
+      if x ~= nil then
+        local effectId = (ev.isDoubleKill == true and cfg.doubleKillEffectId) or cfg.effectId
+        self:_play_effect(effectId, x, y, z, cfg.duration, GENERAL_EFFECT_POOL_MAX)
+        self:_play_sound(cfg.audioId, x, y, z, cfg.volume, GENERAL_SOUND_POOL_MAX)
+      end
     end
   end
 end
@@ -458,6 +591,8 @@ function FxPlayer:destroy()
   self.effectPools = {}
   self.soundPools = {}
   self.clashPairLastTime = {}
+  self._clashPairCount = 0
+  self._clashPairPruneAt = -1e9
   self.clashFrameTime = nil
   self.clashFrameCount = 0
   self.lastClashSoundTime = -1e9

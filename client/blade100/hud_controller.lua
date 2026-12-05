@@ -249,20 +249,27 @@ function HudController:on_fx_message(payload)
     return
   end
 
-  local localId = self.host.localUserId
-  for _, ev in ipairs(events) do
-    local formatter = FX_TIP_FORMATTERS[ev.type]
-    if formatter and self.host.show_tips then
-      local msg, dur = formatter(ev, localId)
-      if msg then
-        self.host.show_tips(msg, dur)
+  local host = self.host
+  local localId = host.localUserId
+  local showTips = host.show_tips
+  local onCombatFx = host.on_combat_fx
+  local onFxEvent = host.on_fx_event
+  for i = 1, #events do
+    local ev = events[i]
+    if showTips then
+      local formatter = FX_TIP_FORMATTERS[ev.type]
+      if formatter then
+        local msg, dur = formatter(ev, localId)
+        if msg then
+          showTips(msg, dur)
+        end
       end
     end
-    if self.host.on_combat_fx then
-      self.host.on_combat_fx(ev)
+    if onCombatFx then
+      onCombatFx(ev)
     end
-    if self.host.on_fx_event then
-      self.host.on_fx_event(ev)
+    if onFxEvent then
+      onFxEvent(ev)
     end
   end
 end
@@ -454,43 +461,60 @@ local function is_external_hud_timers(host)
   return false
 end
 
+local function advance_hud_timer(s, field, dt)
+  local prev = s[field]
+  if type(prev) ~= "number" or prev <= 0.0 then
+    return false, false
+  end
+  local nextVal = prev - dt
+  if nextVal < 0.0 then
+    nextVal = 0.0
+  end
+  s[field] = nextVal
+  local changed = (nextVal <= 0.0) or (timer_bucket_tenths(prev) ~= timer_bucket_tenths(nextVal))
+  return true, changed
+end
+
 ---在客户端渲染帧推进战斗态倒计时与本地复活倒计时显示（仅在展示刻度或阈值变化时通知 UI，服务端下发时覆盖校准）
 function HudController:step(dt)
   if type(dt) ~= "number" or dt <= 0.0 or dt ~= dt or dt >= math.huge then
     return
   end
 
+  local host = self.host
   local s = self.hudStats
-  if s and s.state == Config.PLAYER_STATE.ALIVE and not is_external_hud_timers(self.host) then
+  if s and s.state == Config.PLAYER_STATE.ALIVE and not is_external_hud_timers(host) then
     local timerChanged = false
-    local function advance_hud_timer(field)
-      local prev = s[field]
-      if type(prev) ~= "number" or prev <= 0.0 then
-        return false
-      end
-      local nextVal = math.max(0.0, prev - dt)
-      s[field] = nextVal
-      if (prev > 0.0 and nextVal <= 0.0) or (timer_bucket_tenths(prev) ~= timer_bucket_tenths(nextVal)) then
+    local active, changed = advance_hud_timer(s, "shieldRemain", dt)
+    if active then
+      s.isShielded = s.shieldRemain > 0.0
+      if changed then
         timerChanged = true
       end
-      return true
     end
-
-    if advance_hud_timer("shieldRemain") then
-      s.isShielded = s.shieldRemain > 0.0
-    end
-    if advance_hud_timer("stunRemain") then
+    active, changed = advance_hud_timer(s, "stunRemain", dt)
+    if active then
       s.isStunned = s.stunRemain > 0.0
       local heldItem = s.heldItem or ""
       s.canUseHeldItem = (heldItem ~= "") and not s.isStunned
+      if changed then
+        timerChanged = true
+      end
     end
-    if advance_hud_timer("slowRemain") then
+    active, changed = advance_hud_timer(s, "slowRemain", dt)
+    if active then
       s.isSlowed = s.slowRemain > 0.0
+      if changed then
+        timerChanged = true
+      end
     end
-    advance_hud_timer("reforgeRemain")
+    _, changed = advance_hud_timer(s, "reforgeRemain", dt)
+    if changed then
+      timerChanged = true
+    end
 
-    if timerChanged and self.host.update_hud_timers then
-      self.host.update_hud_timers(s)
+    if timerChanged and host.update_hud_timers then
+      host.update_hud_timers(s)
     end
   end
 
@@ -503,8 +527,8 @@ function HudController:step(dt)
         rs.pauseRemain = nextPause
         local changed = (prevPause > 0.0 and nextPause <= 0.0)
           or (timer_bucket_tenths(prevPause) ~= timer_bucket_tenths(nextPause))
-        if changed and self.host.update_respawn_ui then
-          self.host.update_respawn_ui(self:get_respawn_state())
+        if changed and host.update_respawn_ui then
+          host.update_respawn_ui(self:get_respawn_state())
         end
       end
     elseif (rs.respawnRemain or 0.0) > 0.0 then
@@ -525,15 +549,15 @@ function HudController:step(dt)
       if shouldNotify then
         self._lastRespawnStateRef = rs
         self._lastRespawnNotifyRemain = nextRemain
-        if self.host.update_respawn_ui then
-          self.host.update_respawn_ui(self:get_respawn_state())
+        if host.update_respawn_ui then
+          host.update_respawn_ui(self:get_respawn_state())
         end
       end
     end
   end
 
-  if self.host.step_hud_fx then
-    self.host.step_hud_fx(dt, self._lastStepTime)
+  if host.step_hud_fx then
+    host.step_hud_fx(dt, self._lastStepTime)
   end
 end
 
