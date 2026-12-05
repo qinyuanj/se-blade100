@@ -49,8 +49,41 @@ local ATTR_KEYS = {
 
 local DEFAULT_VIEWPORT_W = 1280
 local DEFAULT_VIEWPORT_H = 720
+local VIEW_DIST_SQ = Config.CLIENT_VIEW_DISTANCE * Config.CLIENT_VIEW_DISTANCE
+local ATTR_IS_LEADER = Config.ATTRS.IS_LEADER
 
 local _activeSession = nil
+
+local function extract_cframe_components(cf)
+  if not cf then
+    return nil
+  end
+  local okGc, getComp = pcall(function()
+    return cf.GetComponents
+  end)
+  if okGc and type(getComp) == "function" then
+    local ok, x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22 = pcall(getComp, cf)
+    if ok and type(x) == "number" and type(r22) == "number" then
+      return x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22
+    end
+  end
+  if type(cf) == "table" and type(cf.x) == "number" and type(cf.r00) == "number" and type(cf.r22) == "number" then
+    return cf.x, cf.y, cf.z, cf.r00, cf.r01, cf.r02, cf.r10, cf.r11, cf.r12, cf.r20, cf.r21, cf.r22
+  end
+  return nil
+end
+
+local function components_near(
+  ax, ay, az, ar00, ar01, ar02, ar10, ar11, ar12, ar20, ar21, ar22,
+  bx, by, bz, br00, br01, br02, br10, br11, br12, br20, br21, br22
+)
+  local abs = math.abs
+  local eps = 1e-4
+  return abs(ax - bx) <= eps and abs(ay - by) <= eps and abs(az - bz) <= eps
+    and abs(ar00 - br00) <= eps and abs(ar01 - br01) <= eps and abs(ar02 - br02) <= eps
+    and abs(ar10 - br10) <= eps and abs(ar11 - br11) <= eps and abs(ar12 - br12) <= eps
+    and abs(ar20 - br20) <= eps and abs(ar21 - br21) <= eps and abs(ar22 - br22) <= eps
+end
 
 local function get_env(rawEnv)
   if rawEnv then
@@ -67,19 +100,6 @@ local function get_env(rawEnv)
     Enums = _G.Enums,
     RemoteEvent = _G.RemoteEvent,
   }
-end
-
-local function read_character_attrs(char)
-  local attrs = {}
-  for _, key in ipairs(ATTR_KEYS) do
-    if char and char.GetAttribute then
-      local ok, val = pcall(char.GetAttribute, char, key)
-      if ok then
-        attrs[key] = val
-      end
-    end
-  end
-  return attrs
 end
 
 local function safe_get(obj, key)
@@ -285,15 +305,179 @@ local function make_se_client_host(e, isStudio)
   local cachedDummyContainer = nil
   local worldScanInitialized = false
   local hasWorldChildAdded = false
-  local trackedDummySet = {}
+  local hasContainerChildAdded = false
+  local trackedDummyIndex = {}
   local trackedDummyHadParent = {}
   local trackedDummyList = {}
+  local trackedDummyId = {}
+  local dummyById = {}
   local hostConns = {}
+  local containerConns = {}
+  local attrCache = setmetatable({}, { __mode = "k" })
+  local attrConnsByUnit = {}
+  local dummyIdConnsByUnit = {}
+  local renderInputsBuf = {}
+  local lastRenderInputCount = 0
+  local snapByUnit = setmetatable({}, { __mode = "k" })
+  local bladeStateCache = {}
+  local heldStateCache = {}
 
   local localPlayer = safe_get(Players, "LocalPlayer")
   local host = {
     localUserId = safe_get(localPlayer, "UserId"),
   }
+
+  local function read_attrs_fast(unit, attrs, getAttrFn)
+    if not getAttrFn then
+      return
+    end
+    if type(unit) == "table" then
+      for i = 1, #ATTR_KEYS do
+        local key = ATTR_KEYS[i]
+        attrs[key] = getAttrFn(unit, key)
+      end
+    else
+      for i = 1, #ATTR_KEYS do
+        local key = ATTR_KEYS[i]
+        local ok, val = pcall(getAttrFn, unit, key)
+        if ok then
+          attrs[key] = val
+        end
+      end
+    end
+  end
+
+  local function cleanup_unit_attr_cache(unit)
+    if not unit then
+      return
+    end
+    local conns = attrConnsByUnit[unit]
+    if conns then
+      attrConnsByUnit[unit] = nil
+      disconnect_all(conns)
+    end
+    local idConn = dummyIdConnsByUnit[unit]
+    if idConn then
+      dummyIdConnsByUnit[unit] = nil
+      disconnect_all({ idConn })
+    end
+    attrCache[unit] = nil
+  end
+
+  local function get_or_init_unit_attrs(unit)
+    local entry = attrCache[unit]
+    if entry ~= nil then
+      if entry.eventDriven then
+        return entry.attrs
+      end
+      read_attrs_fast(unit, entry.attrs, entry.getAttrFn)
+      return entry.attrs
+    end
+
+    local attrs = {}
+    local getAttrFn = unit.GetAttribute
+    local filledByBatch = false
+    local getAllFn = unit.GetAttributes
+    if type(getAllFn) == "function" then
+      local okAll, allAttrs = pcall(getAllFn, unit)
+      if okAll and type(allAttrs) == "table" then
+        for i = 1, #ATTR_KEYS do
+          local key = ATTR_KEYS[i]
+          attrs[key] = allAttrs[key]
+        end
+        filledByBatch = true
+      end
+    end
+    if not filledByBatch then
+      read_attrs_fast(unit, attrs, getAttrFn)
+    end
+
+    local eventDriven = false
+    local getSigFn = unit.GetAttributeChangedSignal
+    if type(getSigFn) == "function" then
+      local conns = {}
+      local allConnected = true
+      for i = 1, #ATTR_KEYS do
+        local key = ATTR_KEYS[i]
+        local okSig, sig = pcall(getSigFn, unit, key)
+        if okSig and sig and sig.Connect then
+          local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+            if newVal ~= nil then
+              attrs[key] = newVal
+            elseif getAttrFn then
+              local okVal, val = pcall(getAttrFn, unit, key)
+              if okVal then
+                attrs[key] = val
+              end
+            end
+          end)
+          if okConn and conn ~= nil then
+            conns[#conns + 1] = conn
+          else
+            allConnected = false
+            break
+          end
+        else
+          allConnected = false
+          break
+        end
+      end
+      if allConnected then
+        eventDriven = true
+        attrConnsByUnit[unit] = conns
+      else
+        disconnect_all(conns)
+      end
+    end
+
+    attrCache[unit] = {
+      attrs = attrs,
+      eventDriven = eventDriven,
+      getAttrFn = getAttrFn,
+    }
+    return attrs
+  end
+
+  local function set_dummy_id_mapping(unit, newId)
+    local oldId = trackedDummyId[unit]
+    if oldId == newId then
+      return
+    end
+    if oldId ~= nil and dummyById[oldId] == unit then
+      dummyById[oldId] = nil
+    end
+    if newId ~= nil and newId ~= "" then
+      trackedDummyId[unit] = newId
+      dummyById[newId] = unit
+    else
+      trackedDummyId[unit] = nil
+    end
+  end
+
+  local function get_dummy_id_cached(unit)
+    local cached = trackedDummyId[unit]
+    if cached ~= nil then
+      return cached
+    end
+    local getAttrFn = unit.GetAttribute
+    if not getAttrFn then
+      return nil
+    end
+    local val
+    if type(unit) == "table" then
+      val = getAttrFn(unit, ATTR_DUMMY_ID)
+    else
+      local ok, res = pcall(getAttrFn, unit, ATTR_DUMMY_ID)
+      if ok then
+        val = res
+      end
+    end
+    if val ~= nil and val ~= "" then
+      set_dummy_id_mapping(unit, val)
+      return val
+    end
+    return nil
+  end
 
   local function is_dummy_candidate(unit)
     if not unit or not is_object_like(unit) then
@@ -301,34 +485,123 @@ local function make_se_client_host(e, isStudio)
     end
     local dummyId = safe_get_attr(unit, ATTR_DUMMY_ID)
     if dummyId ~= nil and dummyId ~= "" then
-      return true
+      return true, dummyId
     end
     if safe_get_attr(unit, ATTR_IS_DUMMY) == true then
-      return true
+      return true, nil
     end
-    local name = safe_get(unit, "Name")
+    local name = unit.Name
     if type(name) == "string" then
       if string.sub(name, 1, 6) == "Dummy_" or string.sub(name, 1, #GM_DUMMY_PREFIX) == GM_DUMMY_PREFIX then
-        return true
+        return true, nil
       end
     end
-    return false
+    return false, nil
   end
 
   local function add_candidate_unit(unit)
-    if is_dummy_candidate(unit) and not trackedDummySet[unit] then
-      trackedDummySet[unit] = true
-      if safe_get(unit, "Parent") ~= nil then
-        trackedDummyHadParent[unit] = true
+    if not unit or trackedDummyIndex[unit] ~= nil then
+      return
+    end
+    local okCand, initialDummyId = is_dummy_candidate(unit)
+    if not okCand then
+      return
+    end
+    local idx = #trackedDummyList + 1
+    trackedDummyList[idx] = unit
+    trackedDummyIndex[unit] = idx
+    if unit.Parent ~= nil then
+      trackedDummyHadParent[unit] = true
+    end
+    if initialDummyId ~= nil then
+      set_dummy_id_mapping(unit, initialDummyId)
+    end
+    local getSigFn = unit.GetAttributeChangedSignal
+    if type(getSigFn) == "function" then
+      local okSig, sig = pcall(getSigFn, unit, ATTR_DUMMY_ID)
+      if okSig and sig and sig.Connect then
+        local getAttrFn = unit.GetAttribute
+        local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+          if newVal ~= nil then
+            set_dummy_id_mapping(unit, newVal)
+          elseif getAttrFn then
+            local okVal, val = pcall(getAttrFn, unit, ATTR_DUMMY_ID)
+            if okVal then
+              set_dummy_id_mapping(unit, val)
+            end
+          end
+        end)
+        if okConn and conn ~= nil then
+          dummyIdConnsByUnit[unit] = conn
+        end
       end
-      trackedDummyList[#trackedDummyList + 1] = unit
     end
   end
 
   local function remove_candidate_unit(unit)
-    if unit then
-      trackedDummySet[unit] = nil
-      trackedDummyHadParent[unit] = nil
+    if not unit then
+      return
+    end
+    local idx = trackedDummyIndex[unit]
+    if idx ~= nil then
+      local lastIdx = #trackedDummyList
+      local lastUnit = trackedDummyList[lastIdx]
+      trackedDummyList[lastIdx] = nil
+      if idx < lastIdx then
+        trackedDummyList[idx] = lastUnit
+        trackedDummyIndex[lastUnit] = idx
+      end
+      trackedDummyIndex[unit] = nil
+    end
+    trackedDummyHadParent[unit] = nil
+    set_dummy_id_mapping(unit, nil)
+    cleanup_unit_attr_cache(unit)
+  end
+
+  local function bind_dummy_container(container)
+    if cachedDummyContainer == container then
+      return
+    end
+    disconnect_all(containerConns)
+    cachedDummyContainer = container
+    hasContainerChildAdded = false
+    if not container then
+      return
+    end
+
+    local cAdded = safe_get(container, "ChildAdded")
+    if cAdded and cAdded.Connect then
+      local okConn, conn = pcall(cAdded.Connect, cAdded, function(child)
+        add_candidate_unit(child)
+      end)
+      if okConn and conn ~= nil then
+        hasContainerChildAdded = true
+        containerConns[#containerConns + 1] = conn
+      end
+    end
+
+    local cRemoved = safe_get(container, "ChildRemoved")
+    if cRemoved and cRemoved.Connect then
+      local okConn, conn = pcall(cRemoved.Connect, cRemoved, function(child)
+        remove_candidate_unit(child)
+      end)
+      if okConn and conn ~= nil then
+        containerConns[#containerConns + 1] = conn
+      end
+    end
+
+    if container.GetChildren then
+      local okCh, children = pcall(container.GetChildren, container)
+      if okCh and is_object_like(children) then
+        for i = 1, #children do
+          add_candidate_unit(children[i])
+        end
+      end
+    elseif is_object_like(container.children) then
+      local children = container.children
+      for i = 1, #children do
+        add_candidate_unit(children[i])
+      end
     end
   end
 
@@ -341,8 +614,8 @@ local function make_se_client_host(e, isStudio)
     local childAddedSig = safe_get(World, "ChildAdded")
     if childAddedSig and childAddedSig.Connect then
       local okConn, conn = pcall(childAddedSig.Connect, childAddedSig, function(child)
-        if safe_get(child, "Name") == GM_DUMMY_CONTAINER_NAME then
-          cachedDummyContainer = child
+        if child and child.Name == GM_DUMMY_CONTAINER_NAME then
+          bind_dummy_container(child)
         else
           add_candidate_unit(child)
         end
@@ -357,7 +630,7 @@ local function make_se_client_host(e, isStudio)
     if childRemovedSig and childRemovedSig.Connect then
       local okConn, conn = pcall(childRemovedSig.Connect, childRemovedSig, function(child)
         if child == cachedDummyContainer then
-          cachedDummyContainer = nil
+          bind_dummy_container(nil)
         else
           remove_candidate_unit(child)
         end
@@ -370,20 +643,27 @@ local function make_se_client_host(e, isStudio)
     if World.FindFirstChild then
       local okFind, found = pcall(World.FindFirstChild, World, GM_DUMMY_CONTAINER_NAME)
       if okFind and found ~= nil then
-        cachedDummyContainer = found
+        bind_dummy_container(found)
       end
     end
 
     if World.GetChildren then
       local okCh, children = pcall(World.GetChildren, World)
       if okCh and is_object_like(children) then
-        for _, child in ipairs(children) do
-          add_candidate_unit(child)
+        for i = 1, #children do
+          local child = children[i]
+          if child ~= cachedDummyContainer then
+            add_candidate_unit(child)
+          end
         end
       end
     elseif is_object_like(safe_get(World, "children")) then
-      for _, child in ipairs(World.children) do
-        add_candidate_unit(child)
+      local children = World.children
+      for i = 1, #children do
+        local child = children[i]
+        if child ~= cachedDummyContainer then
+          add_candidate_unit(child)
+        end
       end
     end
   end
@@ -393,92 +673,56 @@ local function make_se_client_host(e, isStudio)
       return nil
     end
     if cachedDummyContainer ~= nil then
-      local okParent, parentVal = pcall(function()
-        return cachedDummyContainer.Parent
-      end)
-      if okParent and parentVal ~= nil then
+      if cachedDummyContainer.Parent ~= nil then
         return cachedDummyContainer
       end
-      cachedDummyContainer = nil
+      bind_dummy_container(nil)
     end
     if not hasWorldChildAdded and World.FindFirstChild then
       local okFind, found = pcall(World.FindFirstChild, World, GM_DUMMY_CONTAINER_NAME)
       if okFind and found ~= nil then
-        cachedDummyContainer = found
+        bind_dummy_container(found)
       end
     end
     return cachedDummyContainer
   end
 
-  local function get_dummy_units()
-    if not isStudioFlag then
-      return nil
+  local playerRemovingSig = safe_get(Players, "PlayerRemoving")
+  if playerRemovingSig and playerRemovingSig.Connect then
+    local okConn, conn = pcall(playerRemovingSig.Connect, playerRemovingSig, function(player)
+      local char = player and player.Character
+      if char then
+        cleanup_unit_attr_cache(char)
+      end
+    end)
+    if okConn and conn ~= nil then
+      hostConns[#hostConns + 1] = conn
     end
-    ensure_world_dummy_tracking()
-
-    local out = {}
-    local seen = {}
-
-    local i = 1
-    while i <= #trackedDummyList do
-      local unit = trackedDummyList[i]
-      local stillValid = (trackedDummySet[unit] == true)
-        and (safe_get(unit, "destroyed") ~= true)
-      if stillValid and trackedDummyHadParent[unit] and safe_get(unit, "Parent") == nil then
-        stillValid = false
-      end
-      if not stillValid then
-        trackedDummySet[unit] = nil
-        trackedDummyHadParent[unit] = nil
-        trackedDummyList[i] = trackedDummyList[#trackedDummyList]
-        trackedDummyList[#trackedDummyList] = nil
-      else
-        if not seen[unit] then
-          seen[unit] = true
-          local dummyId = safe_get_attr(unit, ATTR_DUMMY_ID)
-          if dummyId ~= nil and dummyId ~= "" then
-            out[#out + 1] = unit
-          end
-        end
-        i = i + 1
-      end
-    end
-
-    local container = resolve_dummy_container()
-    if container then
-      local containerChildren = nil
-      if container.GetChildren then
-        local ok, children = pcall(container.GetChildren, container)
-        if ok and is_object_like(children) then
-          containerChildren = children
-        end
-      elseif is_object_like(container.children) then
-        containerChildren = container.children
-      end
-      if containerChildren then
-        for _, unit in ipairs(containerChildren) do
-          if unit and not seen[unit] then
-            seen[unit] = true
-            local dummyId = safe_get_attr(unit, ATTR_DUMMY_ID)
-            if dummyId ~= nil and dummyId ~= "" then
-              out[#out + 1] = unit
-            end
-          end
-        end
-      end
-    end
-
-    return out
   end
 
   function host.destroy()
     disconnect_all(hostConns)
-    trackedDummySet = {}
+    disconnect_all(containerConns)
+    for unit, conns in pairs(attrConnsByUnit) do
+      attrConnsByUnit[unit] = nil
+      disconnect_all(conns)
+    end
+    for unit, idConn in pairs(dummyIdConnsByUnit) do
+      dummyIdConnsByUnit[unit] = nil
+      disconnect_all({ idConn })
+    end
+    attrCache = setmetatable({}, { __mode = "k" })
+    trackedDummyIndex = {}
     trackedDummyHadParent = {}
     trackedDummyList = {}
+    trackedDummyId = {}
+    dummyById = {}
+    bladeStateCache = {}
+    heldStateCache = {}
     cachedDummyContainer = nil
     worldScanInitialized = false
     hasWorldChildAdded = false
+    hasContainerChildAdded = false
   end
 
   function host.get_server_time()
@@ -486,8 +730,8 @@ local function make_se_client_host(e, isStudio)
   end
 
   function host.get_local_position()
-    local lp = safe_get(Players, "LocalPlayer")
-    local char = safe_get(lp, "Character")
+    local lp = Players and Players.LocalPlayer
+    local char = lp and lp.Character
     if not char then
       return nil
     end
@@ -495,59 +739,221 @@ local function make_se_client_host(e, isStudio)
     return pos.x, pos.y, pos.z
   end
 
-  function host.get_player_render_inputs()
-    local list = {}
+  function host.get_player_render_inputs(lx, lz)
+    local list = renderInputsBuf
+    local n = 0
+    local hasViewFilter = (lx ~= nil and lz ~= nil)
+
     if Players and Players.GetPlayers then
-      for _, player in pairs(Players:GetPlayers()) do
+      local players = Players:GetPlayers()
+      for i = 1, #players do
+        local player = players[i]
         local char = player and player.Character
         if char then
           local pos = char:GetPosition()
-          list[#list + 1] = {
-            userId = player.UserId,
-            x = pos.x,
-            y = pos.y,
-            z = pos.z,
-            attrs = read_character_attrs(char),
-          }
-        end
-      end
-    end
-    if isStudioFlag then
-      local dummies = get_dummy_units()
-      if dummies then
-        for _, unit in ipairs(dummies) do
-          local dummyId = safe_get_attr(unit, ATTR_DUMMY_ID)
-          if dummyId ~= nil and dummyId ~= "" then
-            local okPos, pos = pcall(function()
-              if unit.GetPosition then
-                return unit:GetPosition()
-              end
-              return unit.Position
-            end)
-            if okPos and pos then
-              list[#list + 1] = {
-                userId = dummyId,
-                x = pos.x,
-                y = pos.y,
-                z = pos.z,
-                attrs = read_character_attrs(unit),
-              }
+          local px, py, pz = pos.x, pos.y, pos.z
+          local attrs = get_or_init_unit_attrs(char)
+          local include = true
+          if hasViewFilter then
+            local dx = lx - px
+            local dz = lz - pz
+            if (dx * dx + dz * dz) > VIEW_DIST_SQ and not (attrs and attrs[ATTR_IS_LEADER]) then
+              include = false
             end
+          end
+          if include then
+            local snap = snapByUnit[char]
+            if snap == nil then
+              snap = {}
+              snapByUnit[char] = snap
+            end
+            snap.userId = player.UserId
+            snap.x = px
+            snap.y = py
+            snap.z = pz
+            snap.attrs = attrs
+            n = n + 1
+            list[n] = snap
           end
         end
       end
     end
+
+    if isStudioFlag then
+      ensure_world_dummy_tracking()
+      local container = resolve_dummy_container()
+      if container and not hasContainerChildAdded then
+        local containerChildren = nil
+        if container.GetChildren then
+          local ok, children = pcall(container.GetChildren, container)
+          if ok and is_object_like(children) then
+            containerChildren = children
+          end
+        elseif is_object_like(container.children) then
+          containerChildren = container.children
+        end
+        if containerChildren then
+          for i = 1, #containerChildren do
+            local child = containerChildren[i]
+            if child and trackedDummyIndex[child] == nil then
+              add_candidate_unit(child)
+            end
+          end
+        end
+      end
+
+      local i = 1
+      local dummyCount = #trackedDummyList
+      while i <= dummyCount do
+        local unit = trackedDummyList[i]
+        local stillValid = true
+        if type(unit) == "table" and rawget(unit, "destroyed") == true then
+          stillValid = false
+        elseif trackedDummyHadParent[unit] and unit.Parent == nil then
+          stillValid = false
+        end
+        if not stillValid then
+          remove_candidate_unit(unit)
+          dummyCount = #trackedDummyList
+        else
+          local dummyId = trackedDummyId[unit]
+          if dummyId == nil then
+            dummyId = get_dummy_id_cached(unit)
+          end
+          if dummyId ~= nil then
+            local getPos = unit.GetPosition
+            local pos = getPos and getPos(unit) or unit.Position
+            if pos then
+              local px, py, pz = pos.x, pos.y, pos.z
+              local inView = true
+              if hasViewFilter then
+                local dx = lx - px
+                local dz = lz - pz
+                inView = (dx * dx + dz * dz) <= VIEW_DIST_SQ
+              end
+              if inView then
+                local snap = snapByUnit[unit]
+                if snap == nil then
+                  snap = {}
+                  snapByUnit[unit] = snap
+                end
+                local entry = attrCache[unit]
+                snap.userId = dummyId
+                snap.x = px
+                snap.y = py
+                snap.z = pz
+                snap.attrs = (entry and entry.eventDriven) and entry.attrs or get_or_init_unit_attrs(unit)
+                n = n + 1
+                list[n] = snap
+              end
+            end
+          end
+          i = i + 1
+        end
+      end
+    end
+
+    for j = n + 1, lastRenderInputCount do
+      list[j] = nil
+    end
+    lastRenderInputCount = n
     return list
   end
 
-  local bladeStateCache = setmetatable({}, { __mode = "k" })
-  local heldStateCache = setmetatable({}, { __mode = "k" })
-  local upVec = (e.Vector3 and e.Vector3.New) and e.Vector3.New(0, 1, 0) or nil
+  local vec3New = e.Vector3 and e.Vector3.New or nil
+  local color3FromRGB = e.Color3 and e.Color3.FromRGB or nil
+  local cframeLib = e.CFrame
+  local cframeNew = cframeLib and cframeLib.New or nil
+  local cframeLookAlong = cframeLib and cframeLib.LookAlong or nil
+  local upVec = vec3New and vec3New(0, 1, 0) or nil
   local bladeRotOffset = nil
-  if Config.BLADE_ROTATION_OFFSET and e.CFrame and e.CFrame.FromEulerAnglesXYZ then
+  if Config.BLADE_ROTATION_OFFSET and cframeLib and cframeLib.FromEulerAnglesXYZ then
     local rot = Config.BLADE_ROTATION_OFFSET
-    bladeRotOffset = e.CFrame.FromEulerAnglesXYZ(rot.x or 0, rot.y or 0, rot.z or 0)
+    bladeRotOffset = cframeLib.FromEulerAnglesXYZ(rot.x or 0, rot.y or 0, rot.z or 0)
   end
+
+  -- 初始化一次性自验证：确认 12 参 CFrame.New 与 LookAlong * bladeRotOffset 逐分量等价后启用零分配快路径
+  local useFastBladeCFrame = false
+  local b00, b01, b02 = 1.0, 0.0, 0.0
+  local b10, b11, b12 = 0.0, 1.0, 0.0
+  local b20, b21, b22 = 0.0, 0.0, 1.0
+  if cframeNew and cframeLookAlong and vec3New then
+    local hasOffsetMatrix = true
+    if bladeRotOffset ~= nil then
+      local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = extract_cframe_components(bladeRotOffset)
+      if r00 ~= nil then
+        b00, b01, b02 = r00, r01, r02
+        b10, b11, b12 = r10, r11, r12
+        b20, b21, b22 = r20, r21, r22
+      else
+        hasOffsetMatrix = false
+      end
+    end
+    if hasOffsetMatrix then
+      local okProbe, matched = pcall(function()
+        local tx, ty, tz = 1.0, 2.0, 3.0
+        local dx, dz = 0.6, 0.8
+        local refCf = cframeLookAlong(vec3New(tx, ty, tz), vec3New(dx, 0.0, dz), upVec)
+        if bladeRotOffset ~= nil then
+          refCf = refCf * bladeRotOffset
+        end
+        local fastCf = cframeNew(
+          tx, ty, tz,
+          -dz * b00 - dx * b20, -dz * b01 - dx * b21, -dz * b02 - dx * b22,
+          b10, b11, b12,
+          dx * b00 - dz * b20, dx * b01 - dz * b21, dx * b02 - dz * b22
+        )
+        local rx, ry, rz, rr00, rr01, rr02, rr10, rr11, rr12, rr20, rr21, rr22 = extract_cframe_components(refCf)
+        local fx, fy, fz, fr00, fr01, fr02, fr10, fr11, fr12, fr20, fr21, fr22 = extract_cframe_components(fastCf)
+        if rx == nil or fx == nil then
+          return false
+        end
+        return components_near(
+          rx, ry, rz, rr00, rr01, rr02, rr10, rr11, rr12, rr20, rr21, rr22,
+          fx, fy, fz, fr00, fr01, fr02, fr10, fr11, fr12, fr20, fr21, fr22
+        )
+      end)
+      if okProbe and matched then
+        useFastBladeCFrame = true
+      end
+    end
+  end
+
+  local useFastHeldCFrame = false
+  if cframeNew and vec3New then
+    local okHeld, matched = pcall(function()
+      local refCf = cframeNew(vec3New(1.0, 2.0, 3.0))
+      local fastCf = cframeNew(1.0, 2.0, 3.0)
+      local rx, ry, rz, rr00, rr01, rr02, rr10, rr11, rr12, rr20, rr21, rr22 = extract_cframe_components(refCf)
+      local fx, fy, fz, fr00, fr01, fr02, fr10, fr11, fr12, fr20, fr21, fr22 = extract_cframe_components(fastCf)
+      if rx == nil or fx == nil then
+        return false
+      end
+      return components_near(
+        rx, ry, rz, rr00, rr01, rr02, rr10, rr11, rr12, rr20, rr21, rr22,
+        fx, fy, fz, fr00, fr01, fr02, fr10, fr11, fr12, fr20, fr21, fr22
+      )
+    end)
+    if okHeld and matched then
+      useFastHeldCFrame = true
+    end
+  end
+
+  local isDefaultBladeRot = false
+  if useFastBladeCFrame then
+    local abs = math.abs
+    if abs(b00) < 1e-6 and abs(b01 + 1.0) < 1e-6 and abs(b02) < 1e-6
+      and abs(b10) < 1e-6 and abs(b11) < 1e-6 and abs(b12 + 1.0) < 1e-6
+      and abs(b20 - 1.0) < 1e-6 and abs(b21) < 1e-6 and abs(b22) < 1e-6 then
+      isDefaultBladeRot = true
+    end
+  end
+
+  local bladeBaseRenderLen = Config.BLADE_BASE_RENDER_LENGTH
+  local bladeRenderHeight = Config.BLADE_RENDER_HEIGHT
+  local bladeRenderThickness = Config.BLADE_RENDER_THICKNESS
+  local bladeHeightOffset = Config.BLADE_HEIGHT_OFFSET
+  local baseBladeLen = Config.BASE_BLADE_LENGTH
 
   function host.create_blade_unit()
     local props = {
@@ -567,7 +973,7 @@ local function make_se_client_host(e, isStudio)
     return unit
   end
 
-  function host.update_blade_unit(unit, spec)
+  function host.update_blade_unit_fast(unit, rootX, rootY, rootZ, dirX, dirZ, len, thickScale, r, g, b)
     local cache = bladeStateCache[unit]
     if not cache then
       cache = {}
@@ -577,35 +983,57 @@ local function make_se_client_host(e, isStudio)
       unit.ModelVisible = true
       cache.visible = true
     end
-    local thickScale = spec.thicknessScale or 1.0
-    local len = spec.length or Config.BASE_BLADE_LENGTH
     if cache.length ~= len or cache.thickScale ~= thickScale then
-      local thick = Config.BLADE_RENDER_THICKNESS * thickScale
-      unit.Scale = e.Vector3.New(
-        Config.BLADE_RENDER_HEIGHT,
-        len / Config.BLADE_BASE_RENDER_LENGTH,
-        thick
+      unit.Scale = vec3New(
+        bladeRenderHeight,
+        len / bladeBaseRenderLen,
+        bladeRenderThickness * thickScale
       )
       cache.length = len
       cache.thickScale = thickScale
     end
-    if e.Color3 and spec.color then
-      local c = spec.color
-      if cache.r ~= c.r or cache.g ~= c.g or cache.b ~= c.b then
-        unit.ModelColor1 = e.Color3.FromRGB(c.r, c.g, c.b)
-        cache.r, cache.g, cache.b = c.r, c.g, c.b
+    if color3FromRGB and r ~= nil and (cache.r ~= r or cache.g ~= g or cache.b ~= b) then
+      unit.ModelColor1 = color3FromRGB(r, g, b)
+      cache.r, cache.g, cache.b = r, g, b
+    end
+    if isDefaultBladeRot then
+      unit:PivotTo(cframeNew(
+        rootX, rootY, rootZ,
+        -dirX, dirZ, 0.0,
+        0.0, 0.0, -1.0,
+        -dirZ, -dirX, 0.0
+      ))
+    elseif useFastBladeCFrame then
+      unit:PivotTo(cframeNew(
+        rootX, rootY, rootZ,
+        -dirZ * b00 - dirX * b20, -dirZ * b01 - dirX * b21, -dirZ * b02 - dirX * b22,
+        b10, b11, b12,
+        dirX * b00 - dirZ * b20, dirX * b01 - dirZ * b21, dirX * b02 - dirZ * b22
+      ))
+    else
+      local cf = cframeLookAlong(vec3New(rootX, rootY, rootZ), vec3New(dirX, 0, dirZ), upVec or vec3New(0, 1, 0))
+      if bladeRotOffset ~= nil then
+        cf = cf * bladeRotOffset
       end
+      unit:PivotTo(cf)
     end
-    local rootX = spec.inX ~= nil and spec.inX or spec.midX
-    local rootY = spec.midY ~= nil and spec.midY or ((spec.inY or 0.0) + Config.BLADE_HEIGHT_OFFSET)
-    local rootZ = spec.inZ ~= nil and spec.inZ or spec.midZ
-    local root = e.Vector3.New(rootX, rootY, rootZ)
-    local dir = e.Vector3.New(spec.dirX, 0, spec.dirZ)
-    local cf = e.CFrame.LookAlong(root, dir, upVec or e.Vector3.New(0, 1, 0))
-    if bladeRotOffset ~= nil then
-      cf = cf * bladeRotOffset
-    end
-    unit:PivotTo(cf)
+  end
+
+  function host.update_blade_unit(unit, spec)
+    local c = spec.color
+    host.update_blade_unit_fast(
+      unit,
+      spec.inX ~= nil and spec.inX or spec.midX,
+      spec.midY ~= nil and spec.midY or ((spec.inY or 0.0) + bladeHeightOffset),
+      spec.inZ ~= nil and spec.inZ or spec.midZ,
+      spec.dirX,
+      spec.dirZ,
+      spec.length or baseBladeLen,
+      spec.thicknessScale or 1.0,
+      c and c.r or nil,
+      c and c.g or nil,
+      c and c.b or nil
+    )
   end
 
   function host.hide_blade_unit(unit)
@@ -622,7 +1050,7 @@ local function make_se_client_host(e, isStudio)
     local props = {
       ModelVisible = false,
       CastShadow = false,
-      Scale = e.Vector3.New(scale, scale, scale),
+      Scale = vec3New(scale, scale, scale),
     }
     if cfg and cfg.meshId and cfg.meshId ~= "" then
       props.RenderMeshId = cfg.meshId
@@ -632,15 +1060,15 @@ local function make_se_client_host(e, isStudio)
     end
     local unit = World:CreateUnit("RenderUnit", props)
     if unit ~= nil then
-      if e.Color3 and cfg then
-        unit.ModelColor1 = e.Color3.FromRGB(cfg.r, cfg.g, cfg.b)
+      if color3FromRGB and cfg then
+        unit.ModelColor1 = color3FromRGB(cfg.r, cfg.g, cfg.b)
       end
       heldStateCache[unit] = { visible = false, itemId = itemId }
     end
     return unit
   end
 
-  function host.update_held_unit(unit, spec)
+  function host.update_held_unit_fast(unit, x, y, z)
     local cache = heldStateCache[unit]
     if not cache then
       cache = {}
@@ -650,7 +1078,15 @@ local function make_se_client_host(e, isStudio)
       unit.ModelVisible = true
       cache.visible = true
     end
-    unit:PivotTo(e.CFrame.New(e.Vector3.New(spec.x, spec.y, spec.z)))
+    if useFastHeldCFrame then
+      unit:PivotTo(cframeNew(x, y, z))
+    else
+      unit:PivotTo(cframeNew(vec3New(x, y, z)))
+    end
+  end
+
+  function host.update_held_unit(unit, spec)
+    host.update_held_unit_fast(unit, spec.x, spec.y, spec.z)
   end
 
   function host.hide_held_unit(unit)
@@ -665,10 +1101,12 @@ local function make_se_client_host(e, isStudio)
     local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
     local char = player and player.Character
     if not char and isStudioFlag then
-      local dummies = get_dummy_units()
-      if dummies then
-        for _, unit in ipairs(dummies) do
-          if safe_get_attr(unit, ATTR_DUMMY_ID) == userId then
+      char = dummyById[userId]
+      if not char then
+        ensure_world_dummy_tracking()
+        for i = 1, #trackedDummyList do
+          local unit = trackedDummyList[i]
+          if get_dummy_id_cached(unit) == userId then
             char = unit
             break
           end
@@ -687,27 +1125,57 @@ local function make_se_client_host(e, isStudio)
     pcall(char.EnableFresnelEffect, char, spec.scale, rgb, spec.intensity)
   end
 
+  local leaderScreenPointBuf = { x = 0.0, y = 0.0, z = 0.0 }
+  local leaderViewParamsBuf = {
+    localUserId = nil,
+    viewportWidth = DEFAULT_VIEWPORT_W,
+    viewportHeight = DEFAULT_VIEWPORT_H,
+    screenPoint = nil,
+  }
+
+  local function read_cached_viewport_size()
+    if CameraService then
+      local vs
+      if type(CameraService) == "table" and getmetatable(CameraService) == nil then
+        vs = CameraService.ViewportSize
+      else
+        vs = safe_get(CameraService, "ViewportSize")
+      end
+      if vs then
+        local w, h = vs.x or vs.X, vs.y or vs.Y
+        if type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
+          return w, h
+        end
+      end
+    end
+    return get_viewport_size(e)
+  end
+
   function host.get_leader_view_params(leaderInfo)
     if not leaderInfo then
       return nil
     end
-    local lp = safe_get(Players, "LocalPlayer")
-    local vw, vh = get_viewport_size(e)
+    local lp = Players and Players.LocalPlayer
+    local vw, vh = read_cached_viewport_size()
     local screenPoint = nil
-    if CameraService and CameraService.WorldToScreenPoint and e.Vector3 then
-      local okSp, sp = pcall(function()
-        return CameraService:WorldToScreenPoint(e.Vector3.New(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z))
-      end)
+    if CameraService and CameraService.WorldToScreenPoint and vec3New then
+      local okSp, sp = pcall(
+        CameraService.WorldToScreenPoint,
+        CameraService,
+        vec3New(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z)
+      )
       if okSp and sp then
-        screenPoint = { x = sp.x, y = sp.y, z = sp.z }
+        leaderScreenPointBuf.x = sp.x
+        leaderScreenPointBuf.y = sp.y
+        leaderScreenPointBuf.z = sp.z
+        screenPoint = leaderScreenPointBuf
       end
     end
-    return {
-      localUserId = safe_get(lp, "UserId") or host.localUserId,
-      viewportWidth = vw,
-      viewportHeight = vh,
-      screenPoint = screenPoint,
-    }
+    leaderViewParamsBuf.localUserId = (lp and lp.UserId) or host.localUserId
+    leaderViewParamsBuf.viewportWidth = vw
+    leaderViewParamsBuf.viewportHeight = vh
+    leaderViewParamsBuf.screenPoint = screenPoint
+    return leaderViewParamsBuf
   end
 
   return host
@@ -830,7 +1298,16 @@ local function make_legacy_ui_adapter(e, initialRoot, sessionConns)
   end
 
   local function ensure_cache()
-    local curRoot = get_eui_root(e) or initialRoot
+    local lp = Players and Players.LocalPlayer
+    local pg = lp and lp.PlayerGui
+    local em = pg and pg.EuiManager
+    local curRoot = initialRoot
+    if em and em.GetRootNode then
+      local ok, root = pcall(em.GetRootNode, em)
+      if ok and root ~= nil then
+        curRoot = root
+      end
+    end
     if curRoot and curRoot ~= cache.root then
       cache_root_nodes(curRoot)
     end
