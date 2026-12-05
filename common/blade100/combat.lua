@@ -508,27 +508,13 @@ local function mark_hit_guard(hitGuards, defId, atkId, now)
 end
 
 local function find_earliest_body_hit(atkSnap, defSnap)
-  local reach = atkSnap.rOut + Config.BODY_RADIUS + 1e-6
-  if Geometry.xz_distance_sq(atkSnap.x, atkSnap.z, defSnap.x, defSnap.z) > reach * reach then
-    return nil
-  end
   local atk = atkSnap.player
-  local count = atk.stats.bladeCount
-  local bestU = nil
-  for slot = 0, count - 1 do
-    local dur = atk.blades[slot + 1]
-    if dur and dur > 0 then
-      local theta0 = Geometry.slot_angle(atkSnap.thetaPrev, slot, count)
-      local hit, uHit = Geometry.swept_blade_circle_hit(
-        atkSnap.x, atkSnap.z, atkSnap.rIn, atkSnap.rOut, theta0, atkSnap.dTheta,
-        defSnap.x, defSnap.z, Config.BODY_RADIUS
-      )
-      if hit and (bestU == nil or uHit < bestU) then
-        bestU = uHit
-      end
-    end
-  end
-  return bestU
+  return Geometry.swept_blades_circle_earliest_hit(
+    atkSnap.x, atkSnap.z, atkSnap.rIn, atkSnap.rOut,
+    atkSnap.thetaPrev, atkSnap.dTheta,
+    atk.blades, atk.stats.bladeCount,
+    defSnap.x, defSnap.z, Config.BODY_RADIUS
+  )
 end
 
 local function collect_body_hit(pending, hitGuards, atkSnap, defSnap, now)
@@ -643,21 +629,77 @@ local function is_touching_soul_orb(snap, orb, distSq)
     return false
   end
   local p = snap.player
-  local count = p.stats.bladeCount
-  for slot = 0, count - 1 do
-    local dur = p.blades[slot + 1]
-    if dur and dur > 0 then
-      local theta0 = Geometry.slot_angle(snap.thetaPrev, slot, count)
-      local hit = Geometry.swept_blade_circle_hit(
-        snap.x, snap.z, snap.rIn, snap.rOut, theta0, snap.dTheta,
-        orb.x, orb.z, Config.SOUL_ORB_RADIUS
-      )
-      if hit then
-        return true
+  return Geometry.swept_blades_circle_any_hit(
+    snap.x, snap.z, snap.rIn, snap.rOut,
+    snap.thetaPrev, snap.dTheta,
+    p.blades, p.stats.bladeCount,
+    orb.x, orb.z, Config.SOUL_ORB_RADIUS
+  )
+end
+
+---在空间网格的精确包围盒内查找同帧触碰灵魂球的唯一获胜玩家快照（与全量扫描 100% 等价）
+function Combat.find_soul_orb_picker_in_grid(grid, snapshots, orb)
+  if not grid then
+    return Combat.find_soul_orb_picker(snapshots, orb)
+  end
+  local reach = (grid.maxROut or 0.0) + Config.SOUL_ORB_RADIUS + 1e-6
+  local half = Config.ARENA_HALF_EXTENT
+  local invCell = 1.0 / Config.GRID_CELL_SIZE
+  local gridSize = Config.GRID_SIZE
+  local maxIdx = gridSize - 1
+  local xMin = math.floor((orb.x - reach + half) * invCell)
+  local xMax = math.floor((orb.x + reach + half) * invCell)
+  local zMin = math.floor((orb.z - reach + half) * invCell)
+  local zMax = math.floor((orb.z + reach + half) * invCell)
+  if xMin < 0 then xMin = 0 elseif xMin > maxIdx then xMin = maxIdx end
+  if xMax < 0 then xMax = 0 elseif xMax > maxIdx then xMax = maxIdx end
+  if zMin < 0 then zMin = 0 elseif zMin > maxIdx then zMin = maxIdx end
+  if zMax < 0 then zMax = 0 elseif zMax > maxIdx then zMax = maxIdx end
+
+  local cells = grid.cells
+  local lens = grid.lens
+  local aliveState = Config.PLAYER_STATE.ALIVE
+  local bestSnap = nil
+  local bestDistSq = nil
+  local bestUidStr = nil
+
+  for gx = xMin, xMax do
+    local rowBase = gx * gridSize
+    for gz = zMin, zMax do
+      local key = rowBase + gz
+      local len = lens[key]
+      if len and len > 0 then
+        local bucket = cells[key]
+        for bi = 1, len do
+          local snap = bucket[bi]
+          local p = snap.player
+          if p and p.state == aliveState then
+            local dx = snap.x - orb.x
+            local dz = snap.z - orb.z
+            local d2 = dx * dx + dz * dz
+            if is_touching_soul_orb(snap, orb, d2) then
+              local uidStr = tostring(snap.userId)
+              local isBetter = false
+              if not bestSnap then
+                isBetter = true
+              elseif math.abs(d2 - bestDistSq) > 1e-9 then
+                isBetter = d2 < bestDistSq
+              else
+                isBetter = uidStr < bestUidStr
+              end
+              if isBetter then
+                bestSnap = snap
+                bestDistSq = d2
+                bestUidStr = uidStr
+              end
+            end
+          end
+        end
       end
     end
   end
-  return false
+
+  return bestSnap
 end
 
 ---查找同帧触碰指定灵魂强化球的唯一获胜玩家快照（距离最近优先，相等按 UserId 字典序裁决）（R-029a）
