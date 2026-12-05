@@ -118,6 +118,7 @@ function SeHost.create(rawEnv)
   local trackedChars = {}
   local trackedIceUnits = {}
   local trackedSoulOrbs = {}
+  local charSyncCache = setmetatable({}, { __mode = "k" })
   local dummyContainer = nil
   local permStore = nil
   local orderedStores = {}
@@ -258,38 +259,57 @@ function SeHost.create(rawEnv)
     if not char then
       return
     end
+    local cache = charSyncCache[char]
+    if not cache then
+      cache = { attrs = {} }
+      charSyncCache[char] = cache
+    end
     if attrs and char.SetAttribute then
+      local cachedAttrs = cache.attrs
       for k, v in pairs(attrs) do
-        char:SetAttribute(k, v)
+        if cachedAttrs[k] ~= v then
+          cachedAttrs[k] = v
+          char:SetAttribute(k, v)
+        end
       end
     end
     if controllerProps then
       local ctrl = char.Controller
       if ctrl then
-        if controllerProps.maxHealth ~= nil then
+        if controllerProps.maxHealth ~= nil and cache.maxHealth ~= controllerProps.maxHealth then
+          cache.maxHealth = controllerProps.maxHealth
           ctrl.MaxHealth = controllerProps.maxHealth
         end
-        if controllerProps.health ~= nil then
+        if controllerProps.health ~= nil and cache.health ~= controllerProps.health then
+          cache.health = controllerProps.health
           ctrl.Health = controllerProps.health
         end
-        if controllerProps.walkSpeed ~= nil then
+        if controllerProps.walkSpeed ~= nil and cache.walkSpeed ~= controllerProps.walkSpeed then
+          cache.walkSpeed = controllerProps.walkSpeed
           ctrl.WalkSpeed = controllerProps.walkSpeed
         end
-        if controllerProps.jumpingEnabled ~= nil and ctrl.SetStateEnabled and e.Enums then
+        if controllerProps.jumpingEnabled ~= nil and cache.jumpingEnabled ~= controllerProps.jumpingEnabled and ctrl.SetStateEnabled and e.Enums then
           local jumping = e.Enums.ControllerStateType and e.Enums.ControllerStateType.Jumping
           if jumping ~= nil then
+            cache.jumpingEnabled = controllerProps.jumpingEnabled
             ctrl:SetStateEnabled(jumping, controllerProps.jumpingEnabled)
           end
         end
       end
-      if controllerProps.visible ~= nil then
+      if controllerProps.visible ~= nil and cache.visible ~= controllerProps.visible then
+        cache.visible = controllerProps.visible
         char.Visible = controllerProps.visible
       end
       if controllerProps.fresnel and char.EnableFresnelEffect then
         local f = controllerProps.fresnel
         local col = f.color or {}
         local rgb = (col.r or 255) * 65536 + (col.g or 255) * 256 + (col.b or 255)
-        pcall(char.EnableFresnelEffect, char, f.scale, rgb, f.intensity)
+        if cache.fresnelScale ~= f.scale or cache.fresnelRgb ~= rgb or cache.fresnelIntensity ~= f.intensity then
+          cache.fresnelScale = f.scale
+          cache.fresnelRgb = rgb
+          cache.fresnelIntensity = f.intensity
+          pcall(char.EnableFresnelEffect, char, f.scale, rgb, f.intensity)
+        end
       end
     end
   end
@@ -667,6 +687,7 @@ function SeHost.start(rawEnv)
 
   local leftPlayers = {}
   local charReadyCallbacks = {}
+  local pendingRealPlayers = {}
 
   local function attach_player(player)
     local userId = extract_player_user_id(player)
@@ -681,6 +702,7 @@ function SeHost.start(rawEnv)
       if leftPlayers[userId] then
         return
       end
+      pendingRealPlayers[userId] = nil
       host._trackedChars[userId] = char
       if runtime:get_player(userId) then
         host.configure_character(userId)
@@ -692,6 +714,8 @@ function SeHost.start(rawEnv)
 
     if player.Character then
       on_char_ready(player.Character)
+    elseif not Config.is_dummy_user_id(userId) and read_field_safe(player, "isDummy") ~= true then
+      pendingRealPlayers[userId] = player
     end
     if player.CharacterAdded then
       player.CharacterAdded:Connect(on_char_ready)
@@ -699,6 +723,7 @@ function SeHost.start(rawEnv)
     if player.LoseClient then
       player.LoseClient:Connect(function()
         leftPlayers[userId] = true
+        pendingRealPlayers[userId] = nil
         charReadyCallbacks[userId] = nil
         runtime:on_player_leave(userId)
       end)
@@ -713,19 +738,25 @@ function SeHost.start(rawEnv)
     local uid = extract_player_user_id(player)
     if uid then
       leftPlayers[uid] = true
+      pendingRealPlayers[uid] = nil
       charReadyCallbacks[uid] = nil
       runtime:on_player_leave(uid)
     end
   end)
 
   RunService.Heartbeat:Connect(function(dt)
-    for uid, attachedPlayer in pairs(host._trackedPlayers) do
-      if not leftPlayers[uid] and not Config.is_dummy_user_id(uid) and read_field_safe(attachedPlayer, "isDummy") ~= true then
-        local liveChar = read_field_safe(attachedPlayer, "Character")
-        if host._trackedChars[uid] == nil and liveChar ~= nil then
-          local cb = charReadyCallbacks[uid]
-          if cb then
-            cb(liveChar)
+    if next(pendingRealPlayers) ~= nil then
+      for uid, attachedPlayer in pairs(pendingRealPlayers) do
+        if leftPlayers[uid] then
+          pendingRealPlayers[uid] = nil
+        else
+          local liveChar = read_field_safe(attachedPlayer, "Character")
+          if host._trackedChars[uid] == nil and liveChar ~= nil then
+            pendingRealPlayers[uid] = nil
+            local cb = charReadyCallbacks[uid]
+            if cb then
+              cb(liveChar)
+            end
           end
         end
       end

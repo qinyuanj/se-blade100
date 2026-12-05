@@ -520,14 +520,36 @@ function Runtime:_step_dead_timer(player, now, fxEvents)
 end
 
 function Runtime:_step_status_timers(now, fxEvents)
-  local userIds = {}
-  for uid, _ in pairs(self.players) do
-    userIds[#userIds + 1] = uid
+  local activeIds = nil
+  for uid, player in pairs(self.players) do
+    local needStep = false
+    if player.state == Config.PLAYER_STATE.ALIVE then
+      if (player.shieldEnd or 0.0) > 0.0
+        or (player.stunEnd or 0.0) > 0.0
+        or (player.slowEnd or 0.0) > 0.0
+        or (player.reforgeEnd or 0.0) > 0.0 then
+        needStep = true
+      end
+    elseif player.state == Config.PLAYER_STATE.DEAD then
+      needStep = true
+    end
+    if needStep then
+      if not activeIds then
+        activeIds = { uid }
+      else
+        activeIds[#activeIds + 1] = uid
+      end
+    end
   end
-  table.sort(userIds)
+  if not activeIds then
+    return
+  end
+  if #activeIds > 1 then
+    table.sort(activeIds)
+  end
 
-  for _, uid in ipairs(userIds) do
-    local player = self.players[uid]
+  for i = 1, #activeIds do
+    local player = self.players[activeIds[i]]
     if player then
       if player.state == Config.PLAYER_STATE.ALIVE then
         local timerChanged = StateMatrix.step_timers(player, now)
@@ -574,28 +596,47 @@ function Runtime:_refill_ice_blocks()
   end
 end
 
+local function refresh_snapshot_stats(snap, now)
+  if not snap then
+    return
+  end
+  local player = snap.player
+  snap.rIn = player.stats.bodyRadius
+  snap.rOut = player.stats.bodyRadius + player.stats.bladeLength
+  snap.thetaPrev = Geometry.base_angle(player.anchor, now - Config.FIXED_DT)
+  snap.dTheta = player.anchor.omegaRad * Config.FIXED_DT
+end
+
 local function collect_alive_blade_snapshots(players, host, now)
   local list = {}
+  local byUserId = {}
   local tPrev = now - Config.FIXED_DT
+  local fixedDt = Config.FIXED_DT
+  local defaultY = Config.SPAWN_DEFAULT_Y
+  local aliveState = Config.PLAYER_STATE.ALIVE
+  local n = 0
   for _, player in pairs(players) do
-    if player.state == Config.PLAYER_STATE.ALIVE then
+    if player.state == aliveState then
       local px, py, pz = host.get_player_position(player.userId)
       if px ~= nil then
-        list[#list + 1] = {
+        n = n + 1
+        local snap = {
           player = player,
           userId = player.userId,
           x = px,
-          y = py or Config.SPAWN_DEFAULT_Y,
+          y = py or defaultY,
           z = pz,
           thetaPrev = Geometry.base_angle(player.anchor, tPrev),
-          dTheta = player.anchor.omegaRad * Config.FIXED_DT,
+          dTheta = player.anchor.omegaRad * fixedDt,
           rIn = player.stats.bodyRadius,
           rOut = player.stats.bodyRadius + player.stats.bladeLength,
         }
+        list[n] = snap
+        byUserId[player.userId] = snap
       end
     end
   end
-  return list
+  return list, byUserId
 end
 
 local function find_earliest_ice_hit(snap, ice)
@@ -733,11 +774,13 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
   return false
 end
 
-function Runtime:_step_ice_combat(now, fxEvents)
+function Runtime:_step_ice_combat(now, fxEvents, snapshots, snapByUid)
   if self.iceBlockCount <= 0 then
     return
   end
-  local snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+  if not snapshots then
+    snapshots, snapByUid = collect_alive_blade_snapshots(self.players, self.host, now)
+  end
   if #snapshots == 0 then
     return
   end
@@ -754,6 +797,9 @@ function Runtime:_step_ice_combat(now, fxEvents)
       local hits = self:_collect_sorted_ice_hits(snapshots, ice, now)
       for _, hit in ipairs(hits) do
         if self:_apply_ice_hit(iceId, ice, hit, now, fxEvents) then
+          if snapByUid then
+            refresh_snapshot_stats(snapByUid[hit.userId], now)
+          end
           break
         end
       end
@@ -956,11 +1002,13 @@ function Runtime:_spawn_soul_orb(victimId, x, y, z, now, fxEvents, opts)
   }
 end
 
-function Runtime:_step_soul_orb_pickups(now, fxEvents)
+function Runtime:_step_soul_orb_pickups(now, fxEvents, snapshots)
   if self.soulOrbCount <= 0 then
     return
   end
-  local snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+  if not snapshots then
+    snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+  end
   if #snapshots == 0 then
     return
   end
@@ -1025,8 +1073,10 @@ function Runtime:_expire_soul_orbs(now)
   end
 end
 
-function Runtime:_step_pvp_combat(now, fxEvents)
-  local snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid)
+  if not snapshots then
+    snapshots, snapByUid = collect_alive_blade_snapshots(self.players, self.host, now)
+  end
   if #snapshots < 2 then
     return nil
   end
@@ -1085,8 +1135,26 @@ function Runtime:_step_pvp_combat(now, fxEvents)
     for _, bounty in ipairs(deathOpts.pendingBounties) do
       if bounty.killer.state == Config.PLAYER_STATE.ALIVE then
         self:_grant_leader_bounty(bounty.killer, bounty.victim, now, fxEvents)
+        if snapByUid then
+          refresh_snapshot_stats(snapByUid[bounty.killer.userId], now)
+        end
       end
     end
+    -- 原地过滤掉本帧死亡玩家，保证后续复用 snapshots 的阶段与重新采集完全等价
+    local writeIdx = 0
+    for i = 1, #snapshots do
+      local snap = snapshots[i]
+      if not deadIds[snap.userId] then
+        writeIdx = writeIdx + 1
+        snapshots[writeIdx] = snap
+      elseif snapByUid then
+        snapByUid[snap.userId] = nil
+      end
+    end
+    for i = writeIdx + 1, #snapshots do
+      snapshots[i] = nil
+    end
+
     local leaderChange = self.leaderboardStore:recompute_leader(self.players)
     self:_sync_leader_change(leaderChange, now)
     if (not leaderChange.changed) and deathOpts.leaderDied then
@@ -1133,9 +1201,10 @@ function Runtime:_step_tick(now)
   self.tick = self.tick + 1
   local fxEvents = {}
   self:_step_dummy_patrol(now)
-  self:_step_ice_combat(now, fxEvents)
-  local deaths = self:_step_pvp_combat(now, fxEvents)
-  self:_step_soul_orb_pickups(now, fxEvents)
+  local snapshots, snapByUid = collect_alive_blade_snapshots(self.players, self.host, now)
+  self:_step_ice_combat(now, fxEvents, snapshots, snapByUid)
+  local deaths = self:_step_pvp_combat(now, fxEvents, snapshots, snapByUid)
+  self:_step_soul_orb_pickups(now, fxEvents, snapshots)
   if deaths then
     for _, d in ipairs(deaths) do
       local vs = d.victimSnap
