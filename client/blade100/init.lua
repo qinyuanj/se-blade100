@@ -376,22 +376,6 @@ local function make_se_client_host(e, isStudio)
 
     local attrs = {}
     local getAttrFn = unit.GetAttribute
-    local filledByBatch = false
-    local getAllFn = unit.GetAttributes
-    if type(getAllFn) == "function" then
-      local okAll, allAttrs = pcall(getAllFn, unit)
-      if okAll and type(allAttrs) == "table" then
-        for i = 1, #ATTR_KEYS do
-          local key = ATTR_KEYS[i]
-          attrs[key] = allAttrs[key]
-        end
-        filledByBatch = true
-      end
-    end
-    if not filledByBatch then
-      read_attrs_fast(unit, attrs, getAttrFn)
-    end
-
     local eventDriven = false
     local getSigFn = unit.GetAttributeChangedSignal
     if type(getSigFn) == "function" then
@@ -428,6 +412,29 @@ local function make_se_client_host(e, isStudio)
       else
         disconnect_all(conns)
       end
+    end
+
+    -- SE 客户端中 GetAttributes() 可能仅返回空表而不包含服务端复制属性，
+    -- 仅当批量读取至少命中一个有效属性键时才信任批量结果，否则回退逐键初始化读取
+    local filledByBatch = false
+    local getAllFn = unit.GetAttributes
+    if type(getAllFn) == "function" then
+      local okAll, allAttrs = pcall(getAllFn, unit)
+      if okAll and type(allAttrs) == "table" then
+        local hitAny = false
+        for i = 1, #ATTR_KEYS do
+          local key = ATTR_KEYS[i]
+          local val = allAttrs[key]
+          if val ~= nil then
+            attrs[key] = val
+            hitAny = true
+          end
+        end
+        filledByBatch = hitAny
+      end
+    end
+    if not filledByBatch then
+      read_attrs_fast(unit, attrs, getAttrFn)
     end
 
     attrCache[unit] = {

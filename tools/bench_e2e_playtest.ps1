@@ -113,7 +113,7 @@ local RunService = game:GetService("RunService")
 local BladeRenderer = require("client.blade100.blade_renderer")
 
 local origOnFrame = BladeRenderer.on_frame
-local onSum, onMax, onN, giSum, giN, activeLast = 0, 0, 0, 0, 0, 0
+local onSum, onMax, onN, giSum, giN, activeLast, activePlayersLast = 0, 0, 0, 0, 0, 0, 0
 local hookedHost, origGI, refRenderer = false, nil, nil
 
 BladeRenderer.on_frame = function(self, ...)
@@ -136,9 +136,19 @@ BladeRenderer.on_frame = function(self, ...)
   if dt > onMax then onMax = dt end
   onN = onN + 1
   if self and self.active then
-    local c = 0
-    for _ in pairs(self.active) do c = c + 1 end
+    local c, pc = 0, 0
+    for _, v in pairs(self.active) do
+      if type(v) == "table" and v.maxSlot ~= nil then
+        pc = pc + 1
+        for s = 0, v.maxSlot do
+          if v[s] ~= nil then c = c + 1 end
+        end
+      elseif v ~= nil then
+        c = c + 1
+      end
+    end
     activeLast = c
+    activePlayersLast = pc
   end
   return r
 end
@@ -162,10 +172,10 @@ conn = RunService.FrameUpdate:Connect(function()
     for i = 1, #dts do sum = sum + dts[i] end
     local med = dts[math.ceil(#dts * 0.5)]
     local p95 = dts[math.ceil(#dts * 0.95)]
-    print(string.format("[E2E_ROAM_CLI] n=%d med=%.2fms avg=%.2fms p95=%.2fms fps=%.1f | onFrame=%.2fms(max=%.2f) getInputs=%.2fms activeBlades=%d mem=%.0f->%.0fKB",
+    print(string.format("[E2E_ROAM_CLI] n=%d med=%.2fms avg=%.2fms p95=%.2fms fps=%.1f | onFrame=%.2fms(max=%.2f) getInputs=%.2fms activeBlades=%d activePlayers=%d mem=%.0f->%.0fKB",
       #dts, med, sum / #dts, p95, 1000 / math.max(0.01, med),
       onN > 0 and (onSum / onN) or -1, onMax, giN > 0 and (giSum / giN) or -1,
-      activeLast, mem0, collectgarbage("count")))
+      activeLast, activePlayersLast, mem0, collectgarbage("count")))
   end
 end)
 "@ | Set-Content -Encoding UTF8 $CliRoamFile
@@ -259,7 +269,7 @@ local RunService = game:GetService("RunService")
 local BladeRenderer = require("client.blade100.blade_renderer")
 
 local origOnFrame = BladeRenderer.on_frame
-local onSum, onMax, onN, activeMax = 0, 0, 0, 0
+local onSum, onMax, onN, activeMax, activePlayersMax = 0, 0, 0, 0, 0
 local startT = World:GetServerTime()
 local collecting = false
 
@@ -272,9 +282,19 @@ BladeRenderer.on_frame = function(self, ...)
   if dt > onMax then onMax = dt end
   onN = onN + 1
   if self and self.active then
-    local c = 0
-    for _ in pairs(self.active) do c = c + 1 end
+    local c, pc = 0, 0
+    for _, v in pairs(self.active) do
+      if type(v) == "table" and v.maxSlot ~= nil then
+        pc = pc + 1
+        for s = 0, v.maxSlot do
+          if v[s] ~= nil then c = c + 1 end
+        end
+      elseif v ~= nil then
+        c = c + 1
+      end
+    end
     if c > activeMax then activeMax = c end
+    if pc > activePlayersMax then activePlayersMax = pc end
   end
   return r
 end
@@ -297,9 +317,9 @@ conn = RunService.FrameUpdate:Connect(function()
     for i = 1, #dts do sum = sum + dts[i] end
     local med = dts[math.ceil(#dts * 0.5)]
     local p95 = dts[math.ceil(#dts * 0.95)]
-    print(string.format("[E2E_CLUSTER_CLI] n=%d med=%.2fms avg=%.2fms p95=%.2fms fps=%.1f | onFrame=%.2fms(max=%.2f) activeBlades=%d",
+    print(string.format("[E2E_CLUSTER_CLI] n=%d med=%.2fms avg=%.2fms p95=%.2fms fps=%.1f | onFrame=%.2fms(max=%.2f) activeBlades=%d activePlayers=%d",
       #dts, med, sum / #dts, p95, 1000 / math.max(0.01, med),
-      onN > 0 and (onSum / onN) or -1, onMax, activeMax))
+      onN > 0 and (onSum / onN) or -1, onMax, activeMax, activePlayersMax))
   end
 end)
 "@ | Set-Content -Encoding UTF8 $CliClusterFile
@@ -313,9 +333,21 @@ $sid = $startJson.playtest_id
 Write-Host "Playtest started: $sid"
 
 try {
-  Start-Sleep -Seconds 3
+  $ready = $false
+  for ($try = 0; $try -lt 20; $try++) {
+    Start-Sleep -Seconds 1
+    $probe = editor-cli exec "local _ = 1" @instArgs --runtime client 2>&1
+    if ($LASTEXITCODE -eq 0) {
+      $ready = $true
+      break
+    }
+  }
+  if (-not $ready) {
+    throw "Client VM did not become ready within 20s"
+  }
+  Start-Sleep -Seconds 1
   editor-cli exec @instArgs --runtime client --file $CliIdleFile | Out-Null
-  Start-Sleep -Seconds ($WarmupSeconds + 3)
+  Start-Sleep -Seconds ($WarmupSeconds + 4)
 
   editor-cli exec @instArgs --runtime server --file $SrvRoamFile | Out-Null
   editor-cli exec @instArgs --runtime client --file $CliRoamFile | Out-Null
@@ -326,9 +358,9 @@ try {
   Start-Sleep -Seconds 8
 
   Write-Host "=== E2E RESULTS ($sid) ==="
-  editor-cli log grep "E2E_" --play-session $sid
+  editor-cli log grep @instArgs "E2E_" --play-session $sid
   Write-Host "=== ERRORS ($sid) ==="
-  editor-cli log grep "\[error/" --play-session $sid
+  editor-cli log grep @instArgs "\[error/" --play-session $sid
 }
 finally {
   if (-not $SkipPlayStop) {

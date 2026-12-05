@@ -223,4 +223,105 @@ describe("blade100 client pooled renderer & init", function()
     assert.is_nil(disabledCoreGui.JumpButton)
     assert.are.equal(1, #frameCallbacks)
   end)
+
+  it("SE 客户端 GetAttributes 返回空表时回退 GetAttribute 初始化，且无参属性变更信号可实时刷新", function()
+    local attrValues = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_Count = 3,
+      B_Mask = 7,
+      B_Length = 1.5,
+      B_Level = 1,
+      B_AnchorTime = 0.0,
+      B_AnchorTheta = 0.0,
+      B_Omega = math.rad(120),
+    }
+    local sigListeners = {}
+    local char = {
+      GetPosition = function()
+        return { x = 0.0, y = 1.0, z = 0.0 }
+      end,
+      GetAttributes = function()
+        -- 模拟 SE 客户端 GetAttributes 返回空表不含服务端同步属性
+        return {}
+      end,
+      GetAttribute = function(_, k)
+        return attrValues[k]
+      end,
+      GetAttributeChangedSignal = function(_, k)
+        return {
+          Connect = function(_, fn)
+            sigListeners[k] = fn
+            return { Disconnect = function() sigListeners[k] = nil end }
+          end,
+        }
+      end,
+    }
+    local player = { UserId = "u_se_1", Character = char }
+    local createdUnits = {}
+    local mockEnv = {
+      game = {
+        GetService = function(_, name)
+          if name == "World" then
+            return {
+              GetServerTime = function() return 1.0 end,
+              CreateUnit = function(_, _, props)
+                local u = {
+                  ModelVisible = props and props.ModelVisible or false,
+                  PivotTo = function() end,
+                }
+                createdUnits[#createdUnits + 1] = u
+                return u
+              end,
+              GetChildren = function() return {} end,
+            }
+          elseif name == "Players" then
+            return {
+              LocalPlayer = player,
+              GetPlayers = function() return { player } end,
+            }
+          end
+          return nil
+        end,
+      },
+      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
+      CFrame = {
+        New = function(x, y, z) return { x = x, y = y, z = z } end,
+        LookAlong = function(pos) return { x = pos.x, y = pos.y, z = pos.z } end,
+      },
+      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
+    }
+
+    local frameFn = nil
+    local renderer = ClientInit.start({
+      env = mockEnv,
+      isStudio = false,
+      uiHost = {},
+      disableCoreGui = function() end,
+      bindUseItem = function() return nil end,
+      bindRemoteEvents = function() return nil end,
+      bindFrameUpdate = function(fn)
+        frameFn = fn
+        return { Disconnect = function() end }
+      end,
+    })
+
+    frameFn()
+    local vis1 = 0
+    for _, u in ipairs(createdUnits) do
+      if u.ModelVisible then vis1 = vis1 + 1 end
+    end
+    assert.are.equal(3, vis1)
+
+    -- 模拟 SE 服务端修改 B_Mask 且客户端信号不带参数触发（碎掉 1 把刀）
+    attrValues.B_Mask = 5
+    assert.is_function(sigListeners.B_Mask)
+    sigListeners.B_Mask()
+    frameFn()
+    local vis2 = 0
+    for _, u in ipairs(createdUnits) do
+      if u.ModelVisible then vis2 = vis2 + 1 end
+    end
+    assert.are.equal(2, vis2)
+    renderer.destroy()
+  end)
 end)
