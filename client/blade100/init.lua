@@ -51,6 +51,18 @@ local DEFAULT_VIEWPORT_W = 1280
 local DEFAULT_VIEWPORT_H = 720
 local VIEW_DIST_SQ = Config.CLIENT_VIEW_DISTANCE * Config.CLIENT_VIEW_DISTANCE
 local ATTR_IS_LEADER = Config.ATTRS.IS_LEADER
+local ATTR_MASK = Config.ATTRS.MASK
+local ATTR_SHIELD_END = Config.ATTRS.SHIELD_END
+local ATTR_STUN_END = Config.ATTRS.STUN_END
+local ATTR_SLOW_END = Config.ATTRS.SLOW_END
+local ATTR_REFORGE_END = Config.ATTRS.REFORGE_END
+local LOCAL_HUD_ATTR_KEYS = {
+  ATTR_MASK,
+  ATTR_SHIELD_END,
+  ATTR_STUN_END,
+  ATTR_SLOW_END,
+  ATTR_REFORGE_END,
+}
 
 local _activeSession = nil
 
@@ -102,23 +114,46 @@ local function get_env(rawEnv)
   }
 end
 
+local function raw_index(obj, key)
+  return obj[key]
+end
+
+local function raw_newindex(obj, key, val)
+  obj[key] = val
+end
+
+local function call_get_service(g, name)
+  return g:GetService(name)
+end
+
+local function read_character_prop(lp)
+  return lp.Character
+end
+
+local function read_local_player_prop(players)
+  return players.LocalPlayer
+end
+
+local function read_get_position_prop(unit)
+  return unit.GetPosition
+end
+
 local function safe_get(obj, key)
   if not obj then
     return nil
   end
-  local ok, val = pcall(function()
-    return obj[key]
-  end)
-  return ok and val or nil
+  local ok, val = pcall(raw_index, obj, key)
+  if ok then
+    return val
+  end
+  return nil
 end
 
 local function safe_set(obj, key, val)
   if not obj then
     return false
   end
-  return pcall(function()
-    obj[key] = val
-  end)
+  return pcall(raw_newindex, obj, key, val)
 end
 
 local function safe_get_attr(char, key)
@@ -136,10 +171,11 @@ local function get_service_safe(g, name)
   if not g or not g.GetService then
     return nil
   end
-  local ok, svc = pcall(function()
-    return g:GetService(name)
-  end)
-  return ok and svc or nil
+  local ok, svc = pcall(call_get_service, g, name)
+  if ok then
+    return svc
+  end
+  return nil
 end
 
 local function get_eui_manager(e)
@@ -158,12 +194,6 @@ local function get_eui_root(e)
     return em:GetRootNode()
   end)
   return ok and root or nil
-end
-
-local function get_local_character(e)
-  local Players = get_service_safe(e and e.game, "Players")
-  local lp = safe_get(Players, "LocalPlayer")
-  return safe_get(lp, "Character")
 end
 
 -- 仅用于初始化/根节点切换时一次性查找，绝不在帧循环或状态刷新中调用
@@ -305,7 +335,14 @@ local function make_se_client_host(e, isStudio)
   local cachedDummyContainer = nil
   local worldScanInitialized = false
   local hasWorldChildAdded = false
+  local hasWorldChildRemoved = false
   local hasContainerChildAdded = false
+  local hasContainerChildRemoved = false
+  local dummyPatrolTick = 0
+  local skipBatchGetAttributes = false
+  local cachedPlayerUserdataGetPos = nil
+  local cachedDummyUserdataGetPos = nil
+  local dummyPosProbed = false
   local trackedDummyIndex = {}
   local trackedDummyHadParent = {}
   local trackedDummyList = {}
@@ -315,6 +352,7 @@ local function make_se_client_host(e, isStudio)
   local containerConns = {}
   local attrCache = setmetatable({}, { __mode = "k" })
   local attrConnsByUnit = {}
+  local trackedPlayerChar = setmetatable({}, { __mode = "k" })
   local dummyIdConnsByUnit = {}
   local renderInputsBuf = {}
   local lastRenderInputCount = 0
@@ -415,22 +453,29 @@ local function make_se_client_host(e, isStudio)
     end
 
     -- SE 客户端中 GetAttributes() 可能仅返回空表而不包含服务端复制属性，
-    -- 仅当批量读取至少命中一个有效属性键时才信任批量结果，否则回退逐键初始化读取
+    -- 仅当批量读取至少命中一个有效属性键时才信任批量结果，否则回退逐键初始化读取；
+    -- 对非 table（真实 SE userdata）一旦批量无效则记住 skipBatchGetAttributes，消除批量入视距尖刺
+    local isTable = (type(unit) == "table")
     local filledByBatch = false
-    local getAllFn = unit.GetAttributes
-    if type(getAllFn) == "function" then
-      local okAll, allAttrs = pcall(getAllFn, unit)
-      if okAll and type(allAttrs) == "table" then
-        local hitAny = false
-        for i = 1, #ATTR_KEYS do
-          local key = ATTR_KEYS[i]
-          local val = allAttrs[key]
-          if val ~= nil then
-            attrs[key] = val
-            hitAny = true
+    if isTable or not skipBatchGetAttributes then
+      local getAllFn = isTable and unit.GetAttributes or safe_get(unit, "GetAttributes")
+      if type(getAllFn) == "function" then
+        local okAll, allAttrs = pcall(getAllFn, unit)
+        if okAll and type(allAttrs) == "table" then
+          local hitAny = false
+          for i = 1, #ATTR_KEYS do
+            local key = ATTR_KEYS[i]
+            local val = allAttrs[key]
+            if val ~= nil then
+              attrs[key] = val
+              hitAny = true
+            end
           end
+          filledByBatch = hitAny
         end
-        filledByBatch = hitAny
+      end
+      if not isTable and not filledByBatch then
+        skipBatchGetAttributes = true
       end
     end
     if not filledByBatch then
@@ -572,6 +617,7 @@ local function make_se_client_host(e, isStudio)
     disconnect_all(containerConns)
     cachedDummyContainer = container
     hasContainerChildAdded = false
+    hasContainerChildRemoved = false
     if not container then
       return
     end
@@ -593,6 +639,7 @@ local function make_se_client_host(e, isStudio)
         remove_candidate_unit(child)
       end)
       if okConn and conn ~= nil then
+        hasContainerChildRemoved = true
         containerConns[#containerConns + 1] = conn
       end
     end
@@ -643,6 +690,7 @@ local function make_se_client_host(e, isStudio)
         end
       end)
       if okConn and conn ~= nil then
+        hasWorldChildRemoved = true
         hostConns[#hostConns + 1] = conn
       end
     end
@@ -697,7 +745,10 @@ local function make_se_client_host(e, isStudio)
   local playerRemovingSig = safe_get(Players, "PlayerRemoving")
   if playerRemovingSig and playerRemovingSig.Connect then
     local okConn, conn = pcall(playerRemovingSig.Connect, playerRemovingSig, function(player)
-      local char = player and player.Character
+      local char = (player and player.Character) or (player and trackedPlayerChar[player])
+      if player then
+        trackedPlayerChar[player] = nil
+      end
       if char then
         cleanup_unit_attr_cache(char)
       end
@@ -719,6 +770,7 @@ local function make_se_client_host(e, isStudio)
       disconnect_all({ idConn })
     end
     attrCache = setmetatable({}, { __mode = "k" })
+    trackedPlayerChar = setmetatable({}, { __mode = "k" })
     trackedDummyIndex = {}
     trackedDummyHadParent = {}
     trackedDummyList = {}
@@ -729,7 +781,14 @@ local function make_se_client_host(e, isStudio)
     cachedDummyContainer = nil
     worldScanInitialized = false
     hasWorldChildAdded = false
+    hasWorldChildRemoved = false
     hasContainerChildAdded = false
+    hasContainerChildRemoved = false
+    dummyPatrolTick = 0
+    skipBatchGetAttributes = false
+    cachedPlayerUserdataGetPos = nil
+    cachedDummyUserdataGetPos = nil
+    dummyPosProbed = false
   end
 
   function host.get_server_time()
@@ -742,7 +801,16 @@ local function make_se_client_host(e, isStudio)
     if not char then
       return nil
     end
-    local pos = char:GetPosition()
+    local pos
+    if type(char) == "table" then
+      pos = char:GetPosition()
+    else
+      cachedPlayerUserdataGetPos = cachedPlayerUserdataGetPos or char.GetPosition
+      pos = cachedPlayerUserdataGetPos(char)
+    end
+    if not pos then
+      return nil
+    end
     return pos.x, pos.y, pos.z
   end
 
@@ -756,31 +824,48 @@ local function make_se_client_host(e, isStudio)
       for i = 1, #players do
         local player = players[i]
         local char = player and player.Character
-        if char then
-          local pos = char:GetPosition()
-          local px, py, pz = pos.x, pos.y, pos.z
-          local attrs = get_or_init_unit_attrs(char)
-          local include = true
-          if hasViewFilter then
-            local dx = lx - px
-            local dz = lz - pz
-            if (dx * dx + dz * dz) > VIEW_DIST_SQ and not (attrs and attrs[ATTR_IS_LEADER]) then
-              include = false
+        if player then
+          local prevChar = trackedPlayerChar[player]
+          if prevChar ~= char then
+            if prevChar ~= nil then
+              cleanup_unit_attr_cache(prevChar)
             end
+            trackedPlayerChar[player] = char
           end
-          if include then
-            local snap = snapByUnit[char]
-            if snap == nil then
-              snap = {}
-              snapByUnit[char] = snap
+        end
+        if char then
+          local pos
+          if type(char) == "table" then
+            pos = char:GetPosition()
+          else
+            cachedPlayerUserdataGetPos = cachedPlayerUserdataGetPos or char.GetPosition
+            pos = cachedPlayerUserdataGetPos(char)
+          end
+          if pos then
+            local px, py, pz = pos.x, pos.y, pos.z
+            local attrs = get_or_init_unit_attrs(char)
+            local include = true
+            if hasViewFilter then
+              local dx = lx - px
+              local dz = lz - pz
+              if (dx * dx + dz * dz) > VIEW_DIST_SQ and not (attrs and attrs[ATTR_IS_LEADER]) then
+                include = false
+              end
             end
-            snap.userId = player.UserId
-            snap.x = px
-            snap.y = py
-            snap.z = pz
-            snap.attrs = attrs
-            n = n + 1
-            list[n] = snap
+            if include then
+              local snap = snapByUnit[char]
+              if snap == nil then
+                snap = {}
+                snapByUnit[char] = snap
+              end
+              snap.userId = player.UserId
+              snap.x = px
+              snap.y = py
+              snap.z = pz
+              snap.attrs = attrs
+              n = n + 1
+              list[n] = snap
+            end
           end
         end
       end
@@ -809,6 +894,11 @@ local function make_se_client_host(e, isStudio)
         end
       end
 
+      dummyPatrolTick = dummyPatrolTick + 1
+      local fullEventTracked = (hasWorldChildAdded and hasWorldChildRemoved)
+        and (container == nil or (hasContainerChildAdded and hasContainerChildRemoved))
+      local checkParentThisFrame = (not fullEventTracked) or (dummyPatrolTick % 30 == 0)
+
       local i = 1
       local dummyCount = #trackedDummyList
       while i <= dummyCount do
@@ -816,7 +906,7 @@ local function make_se_client_host(e, isStudio)
         local stillValid = true
         if type(unit) == "table" and rawget(unit, "destroyed") == true then
           stillValid = false
-        elseif trackedDummyHadParent[unit] and unit.Parent == nil then
+        elseif checkParentThisFrame and trackedDummyHadParent[unit] and unit.Parent == nil then
           stillValid = false
         end
         if not stillValid then
@@ -828,8 +918,20 @@ local function make_se_client_host(e, isStudio)
             dummyId = get_dummy_id_cached(unit)
           end
           if dummyId ~= nil then
-            local getPos = unit.GetPosition
-            local pos = getPos and getPos(unit) or unit.Position
+            local pos
+            if type(unit) == "table" then
+              local getPos = unit.GetPosition
+              pos = getPos and getPos(unit) or unit.Position
+            else
+              if not dummyPosProbed then
+                dummyPosProbed = true
+                local okGp, gp = pcall(read_get_position_prop, unit)
+                if okGp and type(gp) == "function" then
+                  cachedDummyUserdataGetPos = gp
+                end
+              end
+              pos = cachedDummyUserdataGetPos and cachedDummyUserdataGetPos(unit) or unit.Position
+            end
             if pos then
               local px, py, pz = pos.x, pos.y, pos.z
               local inView = true
@@ -1487,10 +1589,136 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     hud = nil,
     useItemFn = nil,
     hasLiveEndAttrs = false,
-    lastFrameHudSig = nil,
     lastAppliedMask = nil,
+    lastShieldT = nil,
+    lastStunT = nil,
+    lastSlowT = nil,
+    lastReforgeT = nil,
+    lastHudStatsRef = nil,
     lastNow = nil,
   }
+
+  local cachedChar = nil
+  local cachedAttrs = {}
+  local cachedCharEventDriven = false
+  local cachedCharConns = {}
+  local cachedCharGetAttr = nil
+
+  local function ensure_local_char_attrs()
+    if localPlayer == nil and Players ~= nil then
+      if type(Players) == "table" and getmetatable(Players) == nil then
+        localPlayer = Players.LocalPlayer
+      else
+        local okLp, lp = pcall(read_local_player_prop, Players)
+        if okLp then
+          localPlayer = lp
+        end
+      end
+      if localPlayer ~= nil and localUserId == nil then
+        localUserId = safe_get(localPlayer, "UserId") or localUserId
+      end
+    end
+
+    local char = nil
+    if localPlayer ~= nil then
+      if type(localPlayer) == "table" and getmetatable(localPlayer) == nil then
+        char = localPlayer.Character
+      else
+        local okChar, c = pcall(read_character_prop, localPlayer)
+        if okChar then
+          char = c
+        end
+      end
+    end
+
+    if char ~= cachedChar then
+      disconnect_all(cachedCharConns)
+      cachedAttrs = {}
+      cachedCharEventDriven = false
+      cachedCharGetAttr = nil
+      cachedChar = char
+
+      if char ~= nil then
+        local getAttrFn = safe_get(char, "GetAttribute")
+        if type(getAttrFn) == "function" then
+          cachedCharGetAttr = getAttrFn
+          local isTableChar = (type(char) == "table")
+          for i = 1, #LOCAL_HUD_ATTR_KEYS do
+            local key = LOCAL_HUD_ATTR_KEYS[i]
+            if isTableChar then
+              cachedAttrs[key] = getAttrFn(char, key)
+            else
+              local okV, val = pcall(getAttrFn, char, key)
+              if okV then
+                cachedAttrs[key] = val
+              end
+            end
+          end
+        end
+
+        local getSigFn = safe_get(char, "GetAttributeChangedSignal")
+        if type(getSigFn) == "function" then
+          local allConnected = true
+          local targetChar = char
+          local isTableChar = (type(targetChar) == "table")
+          for i = 1, #LOCAL_HUD_ATTR_KEYS do
+            local key = LOCAL_HUD_ATTR_KEYS[i]
+            local okSig, sig = pcall(getSigFn, targetChar, key)
+            if okSig and sig and sig.Connect then
+              local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+                if targetChar ~= cachedChar then
+                  return
+                end
+                if newVal ~= nil then
+                  cachedAttrs[key] = newVal
+                elseif getAttrFn then
+                  if isTableChar then
+                    cachedAttrs[key] = getAttrFn(targetChar, key)
+                  else
+                    local okVal, val = pcall(getAttrFn, targetChar, key)
+                    if okVal then
+                      cachedAttrs[key] = val
+                    end
+                  end
+                end
+              end)
+              if okConn and conn ~= nil then
+                cachedCharConns[#cachedCharConns + 1] = conn
+              else
+                allConnected = false
+                break
+              end
+            else
+              allConnected = false
+              break
+            end
+          end
+          if allConnected then
+            cachedCharEventDriven = true
+          else
+            disconnect_all(cachedCharConns)
+          end
+        end
+      end
+    elseif char ~= nil and not cachedCharEventDriven and cachedCharGetAttr ~= nil then
+      if type(char) == "table" then
+        for i = 1, #LOCAL_HUD_ATTR_KEYS do
+          local key = LOCAL_HUD_ATTR_KEYS[i]
+          cachedAttrs[key] = cachedCharGetAttr(char, key)
+        end
+      else
+        for i = 1, #LOCAL_HUD_ATTR_KEYS do
+          local key = LOCAL_HUD_ATTR_KEYS[i]
+          local okV, val = pcall(cachedCharGetAttr, char, key)
+          if okV then
+            cachedAttrs[key] = val
+          end
+        end
+      end
+    end
+
+    return cachedAttrs
+  end
 
   local function read_now()
     if clientHost and clientHost.get_server_time then
@@ -1504,8 +1732,8 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   end
 
   local function read_local_mask()
-    local char = get_local_character(e)
-    local m = safe_get_attr(char, Config.ATTRS.MASK)
+    local attrs = ensure_local_char_attrs()
+    local m = attrs[ATTR_MASK]
     if type(m) == "number" then
       return m
     end
@@ -1726,16 +1954,16 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
       stateBox.lastNow = now
     end
 
-    local char = get_local_character(e)
-    local bMask = safe_get_attr(char, Config.ATTRS.MASK)
+    local attrs = ensure_local_char_attrs()
+    local bMask = attrs[ATTR_MASK]
     if type(bMask) ~= "number" then
       bMask = nil
     end
 
-    local shieldEnd = safe_get_attr(char, Config.ATTRS.SHIELD_END)
-    local stunEnd = safe_get_attr(char, Config.ATTRS.STUN_END)
-    local slowEnd = safe_get_attr(char, Config.ATTRS.SLOW_END)
-    local reforgeEnd = safe_get_attr(char, Config.ATTRS.REFORGE_END)
+    local shieldEnd = attrs[ATTR_SHIELD_END]
+    local stunEnd = attrs[ATTR_STUN_END]
+    local slowEnd = attrs[ATTR_SLOW_END]
+    local reforgeEnd = attrs[ATTR_REFORGE_END]
 
     local hasLiveEndAttrs = (type(shieldEnd) == "number")
       or (type(stunEnd) == "number")
@@ -1786,18 +2014,22 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     end
 
     if hudStats then
-      local sig = string.format(
-        "%s|%d|%d|%d|%d|%s",
-        tostring(bMask),
-        timer_tenths(hudStats.shieldRemain),
-        timer_tenths(hudStats.stunRemain),
-        timer_tenths(hudStats.slowRemain),
-        timer_tenths(hudStats.reforgeRemain),
-        tostring(hudStats)
-      )
-      if sig ~= stateBox.lastFrameHudSig or bMask ~= stateBox.lastAppliedMask then
-        stateBox.lastFrameHudSig = sig
+      local shieldT = timer_tenths(hudStats.shieldRemain)
+      local stunT = timer_tenths(hudStats.stunRemain)
+      local slowT = timer_tenths(hudStats.slowRemain)
+      local reforgeT = timer_tenths(hudStats.reforgeRemain)
+      if bMask ~= stateBox.lastAppliedMask
+        or shieldT ~= stateBox.lastShieldT
+        or stunT ~= stateBox.lastStunT
+        or slowT ~= stateBox.lastSlowT
+        or reforgeT ~= stateBox.lastReforgeT
+        or hudStats ~= stateBox.lastHudStatsRef then
         stateBox.lastAppliedMask = bMask
+        stateBox.lastShieldT = shieldT
+        stateBox.lastStunT = stunT
+        stateBox.lastSlowT = slowT
+        stateBox.lastReforgeT = reforgeT
+        stateBox.lastHudStatsRef = hudStats
         hudView:UpdateHud(hudStats, bMask, now)
         if gmView then
           gmView:UpdateState(hudStats)
@@ -1809,6 +2041,11 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   end
 
   local function destroy_views()
+    disconnect_all(cachedCharConns)
+    cachedChar = nil
+    cachedAttrs = {}
+    cachedCharEventDriven = false
+    cachedCharGetAttr = nil
     pcall(function() hudView:Destroy() end)
     pcall(function() respawnView:Destroy() end)
     pcall(function() leaderboardView:Destroy() end)
