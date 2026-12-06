@@ -165,13 +165,67 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.get_player_position(userId)
-    local _, char = find_character(Players, trackedPlayers, userId)
+  local cachedUserdataGetPos = nil
+  local userdataYawProbed = false
+  local userdataGetYaw = nil
+
+  local function resolve_char_fast(userId)
+    local tp = trackedPlayers[userId]
+    if tp then
+      local c = tp.Character
+      if c then
+        return c
+      end
+    end
+    if Players and Players.GetPlayerByUserId then
+      local p = Players:GetPlayerByUserId(userId)
+      if p then
+        return p.Character
+      end
+    end
+    return nil
+  end
+
+  function host.get_player_xyz(userId)
+    local char = resolve_char_fast(userId)
     if not char then
       return nil
     end
-    local pos = char:GetPosition()
-    local yaw = char.GetYaw and char:GetYaw() or 0.0
+    local pos
+    if type(char) == "table" then
+      pos = char:GetPosition()
+    else
+      if not cachedUserdataGetPos then
+        cachedUserdataGetPos = char.GetPosition
+      end
+      pos = cachedUserdataGetPos(char)
+    end
+    return pos.x, pos.y, pos.z
+  end
+
+  function host.get_player_position(userId)
+    local char = resolve_char_fast(userId)
+    if not char then
+      return nil
+    end
+    local pos, yaw
+    if type(char) == "table" then
+      pos = char:GetPosition()
+      yaw = char.GetYaw and char:GetYaw() or 0.0
+    else
+      if not cachedUserdataGetPos then
+        cachedUserdataGetPos = char.GetPosition
+      end
+      pos = cachedUserdataGetPos(char)
+      if not userdataYawProbed then
+        userdataYawProbed = true
+        local okYaw, fn = pcall(function() return char.GetYaw end)
+        if okYaw and type(fn) == "function" then
+          userdataGetYaw = fn
+        end
+      end
+      yaw = userdataGetYaw and userdataGetYaw(char) or 0.0
+    end
     return pos.x, pos.y, pos.z, yaw
   end
 
@@ -511,7 +565,11 @@ function SeHost.create(rawEnv)
       return
     end
     local tp = trackedPlayers[userId]
-    if read_field_safe(tp, "isDummy") == true then
+    if type(tp) == "table" then
+      if tp.isDummy == true then
+        return
+      end
+    elseif read_field_safe(tp, "isDummy") == true then
       return
     end
     if not uiEvent and e.RemoteEvent then
@@ -664,7 +722,11 @@ function SeHost.create(rawEnv)
       return
     end
     local tp = trackedPlayers[userId]
-    if read_field_safe(tp, "isDummy") == true then
+    if type(tp) == "table" then
+      if tp.isDummy == true then
+        return
+      end
+    elseif read_field_safe(tp, "isDummy") == true then
       return
     end
     local cs = g:GetService("CommodityService")

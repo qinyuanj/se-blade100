@@ -40,6 +40,13 @@ for cnt = 1, 8 do
   SLOT_STEP_SIN[cnt] = sin(ang)
 end
 
+local function uid_str(id)
+  if type(id) == "string" then
+    return id
+  end
+  return tostring(id)
+end
+
 -- collect_neighbor_pairs 复用的模块级空间网格桶与扁平坐标缓冲（零每帧临时表）
 local neighborCells = {}
 local neighborLens = {}
@@ -52,10 +59,24 @@ local neighborY = {}
 local neighborZ = {}
 local neighborROut = {}
 
+-- 供 Runtime 零分配复用的平坦近邻对缓冲
+local flatPairsBuf = {
+  flat = true,
+  shieldFiltered = false,
+  a = {},
+  b = {},
+  distSq = {},
+  count = 0,
+}
+
 -- collect_substep_clash_hits 复用的模块级玩家刀段缓存池与候选槽位缓冲
 local bladeCachePool = {}
 local bladeCacheBySnap = {}
 local bladeCachedSnaps = {}
+local bladeCacheCount = 0
+local brokenInPrevSubstep = {}
+local brokenSnaps = {}
+local brokenSnapCount = 0
 local candSlotsA = {}
 local candSlotsB = {}
 
@@ -123,17 +144,7 @@ local function mix_str(h, str)
   return mix_int(h, #str)
 end
 
----计算同子步多刀碰撞的确定性伪随机排序键（无静态 ID 偏置，对称于双方顺序）
-function Combat.clash_hash(tick, subStep, idA, slotA, idB, slotB)
-  local sa = tostring(idA)
-  local sb = tostring(idB)
-  local slA = slotA or 0
-  local slB = slotB or 0
-  if sa > sb or (sa == sb and slA > slB) then
-    sa, sb = sb, sa
-    slA, slB = slB, slA
-  end
-
+local function clash_hash_ordered(tick, subStep, sa, slA, sb, slB)
   local h = mix_int(17, tick or 0)
   h = mix_int(h, (subStep or 1) * 997)
   h = mix_str(h, sa)
@@ -144,6 +155,19 @@ function Combat.clash_hash(tick, subStep, idA, slotA, idB, slotB)
   h = mix_int(h, floor(h / 256))
   h = mix_int(h, h % 131071)
   return h
+end
+
+---计算同子步多刀碰撞的确定性伪随机排序键（无静态 ID 偏置，对称于双方顺序）
+function Combat.clash_hash(tick, subStep, idA, slotA, idB, slotB)
+  local sa = uid_str(idA)
+  local sb = uid_str(idB)
+  local slA = slotA or 0
+  local slB = slotB or 0
+  if sa > sb or (sa == sb and slA > slB) then
+    sa, sb = sb, sa
+    slA, slB = slB, slA
+  end
+  return clash_hash_ordered(tick, subStep, sa, slA, sb, slB)
 end
 
 ---将世界 XZ 坐标映射至 20x20 空间网格坐标 [0..19, 0..19]
@@ -250,6 +274,179 @@ function Combat.collect_neighbor_pairs(snapshots)
   end
 
   return pairsList
+end
+
+---零分配平坦近邻对收集（支持复用 Runtime 已构建的空间网格，跳过护盾中玩家，并缓存 distSq 供本体检测复用）
+function Combat.collect_neighbor_pairs_flat(snapshots, prebuiltGrid, now)
+  local count = #snapshots
+  if count < 2 then
+    flatPairsBuf.count = 0
+    flatPairsBuf.shieldFiltered = (now ~= nil)
+    return flatPairsBuf
+  end
+
+  local gridSize = Config.GRID_SIZE
+  local maxIdx = gridSize - 1
+  local maxHeightDiff = Config.MAX_HEIGHT_DIFF
+  local outA = flatPairsBuf.a
+  local outB = flatPairsBuf.b
+  local outDistSq = flatPairsBuf.distSq
+  local pairCount = 0
+
+  if prebuiltGrid and prebuiltGrid.snapCount == count then
+    local cells = prebuiltGrid.cells
+    local lens = prebuiltGrid.lens
+    local coordX = prebuiltGrid.coordX
+    local coordZ = prebuiltGrid.coordZ
+    for i = 1, count do
+      local sA = snapshots[i]
+      local pA = sA.player
+      local shieldA = pA and pA.shieldEnd
+      if now == nil or shieldA == nil or (shieldA - TIME_EPS) <= now then
+        local ax = sA.x
+        local ay = sA.y or 0
+        local az = sA.z
+        local rOutAEps = (sA.rOut or 0) + 1e-6
+        local cx = coordX[i]
+        local cz = coordZ[i]
+        local xMin = cx > 0 and (cx - 1) or 0
+        local xMax = cx < maxIdx and (cx + 1) or maxIdx
+        local zMin = cz > 0 and (cz - 1) or 0
+        local zMax = cz < maxIdx and (cz + 1) or maxIdx
+        for gx = xMin, xMax do
+          local rowBase = gx * gridSize
+          for gz = zMin, zMax do
+            local key = rowBase + gz
+            local len = lens[key]
+            if len and len > 0 then
+              local bucket = cells[key]
+              for bi = 1, len do
+                local sB = bucket[bi]
+                local j = sB._snapIdx
+                if j > i then
+                  local pB = sB.player
+                  local shieldB = pB and pB.shieldEnd
+                  if now == nil or shieldB == nil or (shieldB - TIME_EPS) <= now then
+                    local dy = ay - (sB.y or 0)
+                    if dy < 0 then dy = -dy end
+                    if dy <= maxHeightDiff then
+                      local reach = rOutAEps + (sB.rOut or 0)
+                      local dx = ax - sB.x
+                      local dz = az - sB.z
+                      local d2 = dx * dx + dz * dz
+                      if d2 <= reach * reach then
+                        pairCount = pairCount + 1
+                        outA[pairCount] = sA
+                        outB[pairCount] = sB
+                        outDistSq[pairCount] = d2
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+    flatPairsBuf.count = pairCount
+    flatPairsBuf.shieldFiltered = (now ~= nil)
+    return flatPairsBuf
+  end
+
+  local half = Config.ARENA_HALF_EXTENT
+  local invCell = 1.0 / Config.GRID_CELL_SIZE
+  for u = 1, neighborUsedCount do
+    neighborLens[neighborUsedKeys[u]] = 0
+  end
+  local usedCount = 0
+
+  for i = 1, count do
+    local s = snapshots[i]
+    local sx = s.x
+    local sz = s.z
+    neighborX[i] = sx
+    neighborY[i] = s.y or 0
+    neighborZ[i] = sz
+    neighborROut[i] = s.rOut or 0
+    local cx = floor((sx + half) * invCell)
+    local cz = floor((sz + half) * invCell)
+    if cx < 0 then cx = 0 elseif cx > maxIdx then cx = maxIdx end
+    if cz < 0 then cz = 0 elseif cz > maxIdx then cz = maxIdx end
+    neighborCoordX[i] = cx
+    neighborCoordZ[i] = cz
+    local key = cx * gridSize + cz
+    local len = neighborLens[key] or 0
+    if len == 0 then
+      usedCount = usedCount + 1
+      neighborUsedKeys[usedCount] = key
+    end
+    local bucket = neighborCells[key]
+    if not bucket then
+      bucket = {}
+      neighborCells[key] = bucket
+    end
+    len = len + 1
+    bucket[len] = i
+    neighborLens[key] = len
+  end
+  neighborUsedCount = usedCount
+
+  for i = 1, count do
+    local sA = snapshots[i]
+    local pA = sA.player
+    local shieldA = pA and pA.shieldEnd
+    if now == nil or shieldA == nil or (shieldA - TIME_EPS) <= now then
+      local ax = neighborX[i]
+      local ay = neighborY[i]
+      local az = neighborZ[i]
+      local rOutAEps = neighborROut[i] + 1e-6
+      local cx = neighborCoordX[i]
+      local cz = neighborCoordZ[i]
+      local xMin = cx > 0 and (cx - 1) or 0
+      local xMax = cx < maxIdx and (cx + 1) or maxIdx
+      local zMin = cz > 0 and (cz - 1) or 0
+      local zMax = cz < maxIdx and (cz + 1) or maxIdx
+      for gx = xMin, xMax do
+        local rowBase = gx * gridSize
+        for gz = zMin, zMax do
+          local key = rowBase + gz
+          local len = neighborLens[key]
+          if len and len > 0 then
+            local bucket = neighborCells[key]
+            for bi = 1, len do
+              local j = bucket[bi]
+              if j > i then
+                local sB = snapshots[j]
+                local pB = sB.player
+                local shieldB = pB and pB.shieldEnd
+                if now == nil or shieldB == nil or (shieldB - TIME_EPS) <= now then
+                  local dy = ay - neighborY[j]
+                  if dy < 0 then dy = -dy end
+                  if dy <= maxHeightDiff then
+                    local reach = rOutAEps + neighborROut[j]
+                    local dx = ax - neighborX[j]
+                    local dz = az - neighborZ[j]
+                    local d2 = dx * dx + dz * dz
+                    if d2 <= reach * reach then
+                      pairCount = pairCount + 1
+                      outA[pairCount] = sA
+                      outB[pairCount] = sB
+                      outDistSq[pairCount] = d2
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  flatPairsBuf.count = pairCount
+  flatPairsBuf.shieldFiltered = (now ~= nil)
+  return flatPairsBuf
 end
 
 local function aabb_overlap_2d(ax1, az1, ax2, az2, bx1, bz1, bx2, bz2, e)
@@ -521,11 +718,41 @@ local function compare_clash_hits(a, b)
   return a.slot2 < b.slot2
 end
 
+local function clear_clash_scratch()
+  for ci = 1, bladeCacheCount do
+    local snap = bladeCachedSnaps[ci]
+    if snap ~= nil then
+      bladeCacheBySnap[snap] = nil
+      bladeCachedSnaps[ci] = nil
+    end
+  end
+  bladeCacheCount = 0
+  for bi = 1, brokenSnapCount do
+    local snap = brokenSnaps[bi]
+    if snap ~= nil then
+      brokenInPrevSubstep[snap] = nil
+      brokenSnaps[bi] = nil
+    end
+  end
+  brokenSnapCount = 0
+end
+
 local function alloc_blade_cache(poolIdx)
   local rec = bladeCachePool[poolIdx]
   if not rec then
     rec = {
       uidStr = "",
+      subStep = 0,
+      px = 0.0,
+      pz = 0.0,
+      ch = 1.0,
+      sh = 0.0,
+      pad = 0.0,
+      fullCircle = false,
+      fullMinX = 0.0,
+      fullMaxX = 0.0,
+      fullMinZ = 0.0,
+      fullMaxZ = 0.0,
       subDTheta = 0.0,
       count = 0,
       slots = {},
@@ -542,7 +769,7 @@ end
 
 local function build_blade_cache(snap, uStart, stepFraction, poolIdx)
   local rec = alloc_blade_cache(poolIdx)
-  rec.uidStr = tostring(snap.userId)
+  rec.uidStr = uid_str(snap.userId)
   local p = snap.player
   local cnt = p.stats.bladeCount
   local blades = p.blades
@@ -563,12 +790,16 @@ local function build_blade_cache(snap, uStart, stepFraction, poolIdx)
   local rIn, rOut = snap.rIn, snap.rOut
   local dTheta = snap.dTheta
   local subDTheta = dTheta * stepFraction
+  rec.px = px
+  rec.pz = pz
   rec.subDTheta = subDTheta
 
   local base = snap.thetaPrev + dTheta * uStart
   local c0, s0 = cos(base), sin(base)
   local halfSub = subDTheta * 0.5
   local ch, sh = cos(halfSub), sin(halfSub)
+  rec.ch = ch
+  rec.sh = sh
   local cM = c0 * ch - s0 * sh
   local sM = s0 * ch + c0 * sh
   local c1 = cM * ch - sM * sh
@@ -581,7 +812,7 @@ local function build_blade_cache(snap, uStart, stepFraction, poolIdx)
   local absSub = subDTheta < 0 and -subDTheta or subDTheta
   local fullCircle = absSub > TWO_PI
   local pad = 0.0
-  local fullMinX, fullMaxX, fullMinZ, fullMaxZ
+  local fullMinX, fullMaxX, fullMinZ, fullMaxZ = 0.0, 0.0, 0.0, 0.0
   if fullCircle then
     local fullR = rOut + 1e-3
     fullMinX, fullMaxX = px - fullR, px + fullR
@@ -591,6 +822,12 @@ local function build_blade_cache(snap, uStart, stepFraction, poolIdx)
     if q > HALF_PI then q = HALF_PI end
     pad = rOut * (1.0 - cos(q)) + 1e-3
   end
+  rec.fullCircle = fullCircle
+  rec.pad = pad
+  rec.fullMinX = fullMinX
+  rec.fullMaxX = fullMaxX
+  rec.fullMinZ = fullMinZ
+  rec.fullMaxZ = fullMaxZ
 
   local slots = rec.slots
   local theta0Arr = rec.theta0
@@ -676,40 +913,158 @@ local function build_blade_cache(snap, uStart, stepFraction, poolIdx)
   return rec
 end
 
+local function advance_blade_cache(prevRec, snap)
+  local prevCount = prevRec.count
+  if prevCount == 0 then
+    return prevRec
+  end
+
+  local isBroken = brokenInPrevSubstep[snap]
+  local blades = isBroken and snap.player.blades or nil
+  local px, pz = prevRec.px, prevRec.pz
+  local ch, sh = prevRec.ch, prevRec.sh
+  local subDTheta = prevRec.subDTheta
+  local fullCircle = prevRec.fullCircle
+  local pad = prevRec.pad
+  local fullMinX, fullMaxX, fullMinZ, fullMaxZ = prevRec.fullMinX, prevRec.fullMaxX, prevRec.fullMinZ, prevRec.fullMaxZ
+
+  local slots = prevRec.slots
+  local theta0Arr = prevRec.theta0
+  local x0_1Arr, z0_1Arr, x0_2Arr, z0_2Arr = prevRec.x0_1, prevRec.z0_1, prevRec.x0_2, prevRec.z0_2
+  local xM_1Arr, zM_1Arr, xM_2Arr, zM_2Arr = prevRec.xM_1, prevRec.zM_1, prevRec.xM_2, prevRec.zM_2
+  local x1_1Arr, z1_1Arr, x1_2Arr, z1_2Arr = prevRec.x1_1, prevRec.z1_1, prevRec.x1_2, prevRec.z1_2
+  local minXArr, maxXArr, minZArr, maxZArr = prevRec.minX, prevRec.maxX, prevRec.minZ, prevRec.maxZ
+
+  local writeIdx = 0
+  for k = 1, prevCount do
+    local slot = slots[k]
+    if not isBroken or (blades[slot + 1] or 0) > 0 then
+      writeIdx = writeIdx + 1
+      slots[writeIdx] = slot
+      theta0Arr[writeIdx] = (theta0Arr[k] + subDTheta) % TWO_PI
+
+      local ax0, az0 = x1_1Arr[k], z1_1Arr[k]
+      local ax02, az02 = x1_2Arr[k], z1_2Arr[k]
+      x0_1Arr[writeIdx], z0_1Arr[writeIdx], x0_2Arr[writeIdx], z0_2Arr[writeIdx] = ax0, az0, ax02, az02
+
+      local dx0, dz0 = ax0 - px, az0 - pz
+      local dxM = dx0 * ch - dz0 * sh
+      local dzM = dz0 * ch + dx0 * sh
+      local axM, azM = px + dxM, pz + dzM
+
+      local dx02, dz02 = ax02 - px, az02 - pz
+      local dxM2 = dx02 * ch - dz02 * sh
+      local dzM2 = dz02 * ch + dx02 * sh
+      local axM2, azM2 = px + dxM2, pz + dzM2
+
+      xM_1Arr[writeIdx], zM_1Arr[writeIdx], xM_2Arr[writeIdx], zM_2Arr[writeIdx] = axM, azM, axM2, azM2
+
+      local ax1 = px + (dxM * ch - dzM * sh)
+      local az1 = pz + (dzM * ch + dxM * sh)
+      local ax12 = px + (dxM2 * ch - dzM2 * sh)
+      local az12 = pz + (dzM2 * ch + dxM2 * sh)
+      x1_1Arr[writeIdx], z1_1Arr[writeIdx], x1_2Arr[writeIdx], z1_2Arr[writeIdx] = ax1, az1, ax12, az12
+
+      if fullCircle then
+        minXArr[writeIdx], maxXArr[writeIdx] = fullMinX, fullMaxX
+        minZArr[writeIdx], maxZArr[writeIdx] = fullMinZ, fullMaxZ
+      else
+        local bMinX = ax0
+        if ax02 < bMinX then bMinX = ax02 end
+        if axM < bMinX then bMinX = axM end
+        if axM2 < bMinX then bMinX = axM2 end
+        if ax1 < bMinX then bMinX = ax1 end
+        if ax12 < bMinX then bMinX = ax12 end
+
+        local bMaxX = ax0
+        if ax02 > bMaxX then bMaxX = ax02 end
+        if axM > bMaxX then bMaxX = axM end
+        if axM2 > bMaxX then bMaxX = axM2 end
+        if ax1 > bMaxX then bMaxX = ax1 end
+        if ax12 > bMaxX then bMaxX = ax12 end
+
+        local bMinZ = az0
+        if az02 < bMinZ then bMinZ = az02 end
+        if azM < bMinZ then bMinZ = azM end
+        if azM2 < bMinZ then bMinZ = azM2 end
+        if az1 < bMinZ then bMinZ = az1 end
+        if az12 < bMinZ then bMinZ = az12 end
+
+        local bMaxZ = az0
+        if az02 > bMaxZ then bMaxZ = az02 end
+        if azM > bMaxZ then bMaxZ = azM end
+        if azM2 > bMaxZ then bMaxZ = azM2 end
+        if az1 > bMaxZ then bMaxZ = az1 end
+        if az12 > bMaxZ then bMaxZ = az12 end
+
+        minXArr[writeIdx] = bMinX - pad
+        maxXArr[writeIdx] = bMaxX + pad
+        minZArr[writeIdx] = bMinZ - pad
+        maxZArr[writeIdx] = bMaxZ + pad
+      end
+    end
+  end
+
+  prevRec.count = writeIdx
+  return prevRec
+end
+
 local function collect_substep_clash_hits(combatState, neighborPairs, tick, subStep, uStart, stepFraction, now)
   local hits = {}
   local hitCount = 0
   local cooldowns = combatState.clashCooldowns
   local cdDuration = Config.CLASH_HIT_COOLDOWN
   local nowPlusEps = now + TIME_EPS
-  local cacheCount = 0
 
-  for pi = 1, #neighborPairs do
-    local pair = neighborPairs[pi]
-    local sA = pair.a
-    local sB = pair.b
-    local pA = sA.player
-    local pB = sB.player
-    local shieldA = pA.shieldEnd
-    local shieldB = pB.shieldEnd
-    if (shieldA == nil or (shieldA - TIME_EPS) <= now)
-      and (shieldB == nil or (shieldB - TIME_EPS) <= now)
-    then
+  local isFlat = neighborPairs.flat == true
+  local pairCount = isFlat and neighborPairs.count or #neighborPairs
+  local pairsA = isFlat and neighborPairs.a or nil
+  local pairsB = isFlat and neighborPairs.b or nil
+  local shieldFiltered = isFlat and (neighborPairs.shieldFiltered == true) or false
+
+  for pi = 1, pairCount do
+    local sA, sB
+    if isFlat then
+      sA = pairsA[pi]
+      sB = pairsB[pi]
+    else
+      local pair = neighborPairs[pi]
+      sA = pair.a
+      sB = pair.b
+    end
+    local noShield = shieldFiltered
+    if not noShield then
+      local pA = sA.player
+      local pB = sB.player
+      local shieldA = pA.shieldEnd
+      local shieldB = pB.shieldEnd
+      noShield = (shieldA == nil or (shieldA - TIME_EPS) <= now)
+        and (shieldB == nil or (shieldB - TIME_EPS) <= now)
+    end
+    if noShield then
       local cA = bladeCacheBySnap[sA]
       if not cA then
-        cacheCount = cacheCount + 1
-        cA = build_blade_cache(sA, uStart, stepFraction, cacheCount)
+        bladeCacheCount = bladeCacheCount + 1
+        bladeCachedSnaps[bladeCacheCount] = sA
+        cA = build_blade_cache(sA, uStart, stepFraction, bladeCacheCount)
+        cA.subStep = subStep
         bladeCacheBySnap[sA] = cA
-        bladeCachedSnaps[cacheCount] = sA
+      elseif subStep > 1 and cA.subStep ~= subStep then
+        advance_blade_cache(cA, sA)
+        cA.subStep = subStep
       end
       local nA = cA.count
       if nA > 0 then
         local cB = bladeCacheBySnap[sB]
         if not cB then
-          cacheCount = cacheCount + 1
-          cB = build_blade_cache(sB, uStart, stepFraction, cacheCount)
+          bladeCacheCount = bladeCacheCount + 1
+          bladeCachedSnaps[bladeCacheCount] = sB
+          cB = build_blade_cache(sB, uStart, stepFraction, bladeCacheCount)
+          cB.subStep = subStep
           bladeCacheBySnap[sB] = cB
-          bladeCachedSnaps[cacheCount] = sB
+        elseif subStep > 1 and cB.subStep ~= subStep then
+          advance_blade_cache(cB, sB)
+          cB.subStep = subStep
         end
         local nB = cB.count
         if nB > 0 then
@@ -824,7 +1179,7 @@ local function collect_substep_clash_hits(combatState, neighborPairs, tick, subS
                       ) then
                         hitCount = hitCount + 1
                         hits[hitCount] = {
-                          hash = Combat.clash_hash(tick, subStep, id1, sl1, id2, sl2),
+                          hash = clash_hash_ordered(tick, subStep, str1, sl1, str2, sl2),
                           sA = sA,
                           slotA = slotA,
                           sB = sB,
@@ -846,12 +1201,6 @@ local function collect_substep_clash_hits(combatState, neighborPairs, tick, subS
         end
       end
     end
-  end
-
-  -- 释放当前子步快照引用，避免跨帧滞留影响 GC
-  for ci = 1, cacheCount do
-    bladeCacheBySnap[bladeCachedSnaps[ci]] = nil
-    bladeCachedSnaps[ci] = nil
   end
 
   if hitCount > 1 then
@@ -877,9 +1226,11 @@ end
 
 ---执行阶段 2（2 子步刀碰刀耐久互扣，D2 守恒，同子步确定性 hash 排序与碎刀标记）（R-011, R-022~024）
 function Combat.step_blade_clash(combatState, snapshots, tick, now, fxEvents, neighborPairs)
+  clear_clash_scratch()
   local changed = {}
-  local pairsList = neighborPairs or Combat.collect_neighbor_pairs(snapshots)
-  if #pairsList == 0 then
+  local pairsList = neighborPairs or Combat.collect_neighbor_pairs_flat(snapshots, nil, now)
+  local pairCount = pairsList.flat and pairsList.count or #pairsList
+  if pairCount == 0 then
     return changed
   end
 
@@ -887,49 +1238,65 @@ function Combat.step_blade_clash(combatState, snapshots, tick, now, fxEvents, ne
   local stepFraction = 1.0 / substeps
   local cooldowns = combatState.clashCooldowns
 
-  for subStep = 1, substeps do
-    local uStart = (subStep - 1) * stepFraction
-    local hits = collect_substep_clash_hits(combatState, pairsList, tick, subStep, uStart, stepFraction, now)
-    for hi = 1, #hits do
-      local h = hits[hi]
-      local pA = h.sA.player
-      local pB = h.sB.player
-      local durA = pA.blades[h.slotA + 1] or 0
-      local durB = pB.blades[h.slotB + 1] or 0
-      if durA > 0 and durB > 0 then
-        mark_clash_cooldown(cooldowns, h.id1, h.slot1, h.id2, h.slot2, now)
-        local loss = durA < durB and durA or durB
-        local remA = durA - loss
-        local remB = durB - loss
-        pA.blades[h.slotA + 1] = remA
-        pB.blades[h.slotB + 1] = remB
-        changed[pA.userId] = true
-        changed[pB.userId] = true
+  local ok, err = pcall(function()
+    for subStep = 1, substeps do
+      local uStart = (subStep - 1) * stepFraction
+      local hits = collect_substep_clash_hits(combatState, pairsList, tick, subStep, uStart, stepFraction, now)
+      for hi = 1, #hits do
+        local h = hits[hi]
+        local pA = h.sA.player
+        local pB = h.sB.player
+        local durA = pA.blades[h.slotA + 1] or 0
+        local durB = pB.blades[h.slotB + 1] or 0
+        if durA > 0 and durB > 0 then
+          mark_clash_cooldown(cooldowns, h.id1, h.slot1, h.id2, h.slot2, now)
+          local loss = durA < durB and durA or durB
+          local remA = durA - loss
+          local remB = durB - loss
+          pA.blades[h.slotA + 1] = remA
+          pB.blades[h.slotB + 1] = remB
+          changed[pA.userId] = true
+          changed[pB.userId] = true
 
-        if fxEvents then
-          fxEvents[#fxEvents + 1] = {
-            type = "blade_clash",
-            tick = tick,
-            subStep = subStep,
-            playerA = pA.userId,
-            slotA = h.slotA,
-            playerB = pB.userId,
-            slotB = h.slotB,
-            loss = loss,
-            remainA = remA,
-            remainB = remB,
-            x = (h.sA.x + h.sB.x) * 0.5,
-            z = (h.sA.z + h.sB.z) * 0.5,
-          }
-        end
-        if remA <= 0 then
-          emit_blade_break_fx(fxEvents, h.sA, pB.userId, h.slotA)
-        end
-        if remB <= 0 then
-          emit_blade_break_fx(fxEvents, h.sB, pA.userId, h.slotB)
+          if fxEvents then
+            fxEvents[#fxEvents + 1] = {
+              type = "blade_clash",
+              tick = tick,
+              subStep = subStep,
+              playerA = pA.userId,
+              slotA = h.slotA,
+              playerB = pB.userId,
+              slotB = h.slotB,
+              loss = loss,
+              remainA = remA,
+              remainB = remB,
+              x = (h.sA.x + h.sB.x) * 0.5,
+              z = (h.sA.z + h.sB.z) * 0.5,
+            }
+          end
+          if remA <= 0 then
+            if not brokenInPrevSubstep[h.sA] then
+              brokenInPrevSubstep[h.sA] = true
+              brokenSnapCount = brokenSnapCount + 1
+              brokenSnaps[brokenSnapCount] = h.sA
+            end
+            emit_blade_break_fx(fxEvents, h.sA, pB.userId, h.slotA)
+          end
+          if remB <= 0 then
+            if not brokenInPrevSubstep[h.sB] then
+              brokenInPrevSubstep[h.sB] = true
+              brokenSnapCount = brokenSnapCount + 1
+              brokenSnaps[brokenSnapCount] = h.sB
+            end
+            emit_blade_break_fx(fxEvents, h.sB, pA.userId, h.slotB)
+          end
         end
       end
     end
+  end)
+  clear_clash_scratch()
+  if not ok then
+    error(err, 0)
   end
 
   return changed
@@ -958,11 +1325,17 @@ end
 function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighborPairs)
   local damaged = {}
   local deaths = {}
-  local pairsList = neighborPairs or Combat.collect_neighbor_pairs(snapshots)
-  local pairCount = #pairsList
+  local pairsList = neighborPairs or Combat.collect_neighbor_pairs_flat(snapshots, nil, now)
+  local isFlat = pairsList.flat == true
+  local pairCount = isFlat and pairsList.count or #pairsList
   if pairCount == 0 then
     return damaged, deaths
   end
+
+  local pairsA = isFlat and pairsList.a or nil
+  local pairsB = isFlat and pairsList.b or nil
+  local pairsDistSq = isFlat and pairsList.distSq or nil
+  local shieldFiltered = isFlat and (pairsList.shieldFiltered == true) or false
 
   local pending = {}
   local pendingCount = 0
@@ -973,21 +1346,35 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
   local sweptEarliest = Geometry.swept_blades_circle_earliest_hit
 
   for pi = 1, pairCount do
-    local pair = pairsList[pi]
-    local sA = pair.a
-    local sB = pair.b
+    local sA, sB
+    if isFlat then
+      sA = pairsA[pi]
+      sB = pairsB[pi]
+    else
+      local pair = pairsList[pi]
+      sA = pair.a
+      sB = pair.b
+    end
     local pA = sA.player
     local pB = sB.player
-    local shieldA = pA.shieldEnd
-    local shieldB = pB.shieldEnd
-    if (shieldA == nil or (shieldA - TIME_EPS) <= now)
-      and (shieldB == nil or (shieldB - TIME_EPS) <= now)
-    then
+    local noShield = shieldFiltered
+    if not noShield then
+      local shieldA = pA.shieldEnd
+      local shieldB = pB.shieldEnd
+      noShield = (shieldA == nil or (shieldA - TIME_EPS) <= now)
+        and (shieldB == nil or (shieldB - TIME_EPS) <= now)
+    end
+    if noShield then
       local ax, az = sA.x, sA.z
       local bx, bz = sB.x, sB.z
-      local dx = bx - ax
-      local dz = bz - az
-      local distSq = dx * dx + dz * dz
+      local distSq
+      if pairsDistSq ~= nil then
+        distSq = pairsDistSq[pi]
+      else
+        local dx = bx - ax
+        local dz = bz - az
+        distSq = dx * dx + dz * dz
+      end
 
       -- 方向 A -> B
       local reachA = sA.rOut + bodyRadius + GEO_EPS
