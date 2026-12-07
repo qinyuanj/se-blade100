@@ -185,6 +185,9 @@ function SeHost.create(rawEnv)
       if stateType.Jumping ~= nil then
         ctrl:SetStateEnabled(stateType.Jumping, true)
       end
+      if stateType.EggyRoll ~= nil then
+        ctrl:SetStateEnabled(stateType.EggyRoll, true)
+      end
     end
   end
 
@@ -392,6 +395,17 @@ function SeHost.create(rawEnv)
           if jumping ~= nil then
             cache.jumpingEnabled = controllerProps.jumpingEnabled
             ctrl:SetStateEnabled(jumping, controllerProps.jumpingEnabled)
+          end
+        end
+        local rollEnabled = controllerProps.rollEnabled
+        if rollEnabled == nil then
+          rollEnabled = controllerProps.jumpingEnabled
+        end
+        if rollEnabled ~= nil and cache.rollEnabled ~= rollEnabled and ctrl.SetStateEnabled and e.Enums then
+          local eggyRoll = e.Enums.ControllerStateType and e.Enums.ControllerStateType.EggyRoll
+          if eggyRoll ~= nil then
+            cache.rollEnabled = rollEnabled
+            ctrl:SetStateEnabled(eggyRoll, rollEnabled)
           end
         end
       end

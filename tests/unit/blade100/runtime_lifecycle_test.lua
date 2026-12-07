@@ -65,7 +65,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_near(0.0, z2, 1e-6)
   end)
 
-  it("出生禁用抓举/攀爬/前扑/滚蛋仅留跳跃，并同步初始刀阵与 5s 无敌金光", function()
+  it("出生保留跳跃与默认滚动（仅禁抓举/攀爬/前扑），眩晕期动态禁用 EggyRoll 且结束后恢复", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 7 })
     local rt = Runtime.new(host)
 
@@ -77,7 +77,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_false(char.controller.states.EggyLiftStart)
     assert.is_false(char.controller.states.Climbing)
     assert.is_false(char.controller.states.EggyRush)
-    assert.is_false(char.controller.states.EggyRoll)
+    assert.is_true(char.controller.states.EggyRoll)
     assert.is_true(char.controller.states.Jumping)
 
     assert.are.equal(100, char.controller.health)
@@ -93,6 +93,18 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_near(math.rad(90), char.attrs.B_Omega, 1e-9)
     assert.are.equal(7, char.attrs.B_Mask)
     assert.is_near(15.0, char.attrs.B_ShieldEnd, 1e-9)
+
+    -- 进入眩晕态：禁用跳跃与 EggyRoll；眩晕结束恢复 EggyRoll
+    local p1 = rt:get_player("p1")
+    p1.shieldEnd = 0
+    p1.stunEnd = 13.0
+    rt:_sync_player(p1, host.now())
+    assert.is_false(char.controller.states.Jumping)
+    assert.is_false(char.controller.states.EggyRoll)
+
+    host:tick_frames(rt, 95, 1 / 30)
+    assert.is_true(char.controller.states.Jumping)
+    assert.is_true(char.controller.states.EggyRoll)
   end)
 
   it("30Hz 步进 5s 后无敌保护罩自动过期并关闭金光菲涅尔", function()

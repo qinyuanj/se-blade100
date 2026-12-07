@@ -217,7 +217,7 @@ describe("blade100 client pooled renderer & init", function()
       end,
     })
 
-    assert.is_true(disabledCoreGui.RollButton)
+    assert.is_nil(disabledCoreGui.RollButton)
     assert.is_true(disabledCoreGui.RushButton)
     assert.is_true(disabledCoreGui.LiftButton)
     assert.is_nil(disabledCoreGui.JumpButton)

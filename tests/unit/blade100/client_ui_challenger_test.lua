@@ -346,7 +346,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         end
       end
 
-      -- HUD 主控件全部落在 [0..sw, 0..sh] 且互相零重叠，不侵占摇杆 / 跳跃核心键 / 顶部系统栏
+      -- HUD 主控件全部落在 [0..sw, 0..sh] 且互相零重叠，不侵占摇杆 / 跳跃核心键 / Roll核心键 / 顶部系统栏
       local hudNodes = {
         hv.nodes.panel_topBarOuter,
         hv.nodes.panel_bladeSlots.Parent,
@@ -356,10 +356,9 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         hv.nodes.btn_useHeldItem,
         hv.nodes.panel_miniBoard,
         hv.nodes.panel_fxBanner,
+        hv.nodes.btn_statsToggle,
+        hv.nodes.panel_statsGrid,
       }
-      for _, sn in pairs(hv.nodes.statPanels) do
-        hudNodes[#hudNodes + 1] = sn
-      end
 
       local z = layout.zones
       local jumpCoreRect = {
@@ -368,6 +367,12 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         y1 = z.jumpCore.cy - z.jumpCore.h * 0.5,
         y2 = z.jumpCore.cy + z.jumpCore.h * 0.5,
       }
+      local rollCoreRect = {
+        x1 = z.rollCore.cx - z.rollCore.w * 0.5,
+        x2 = z.rollCore.cx + z.rollCore.w * 0.5,
+        y1 = z.rollCore.cy - z.rollCore.h * 0.5,
+        y2 = z.rollCore.cy + z.rollCore.h * 0.5,
+      }
       local rects = {}
       for _, n in ipairs(hudNodes) do
         local rc = rect_from_node(n)
@@ -375,6 +380,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         assert.is_true(rc.y1 >= -1e-4 and rc.y2 <= layout.sh + 1e-4, "HUD 控件越界 Y: " .. tostring(rc.name))
         assert.is_false(rects_overlap(rc, z.joystick), "侵入左下摇杆: " .. tostring(rc.name))
         assert.is_false(rects_overlap(rc, jumpCoreRect), "侵入跳跃核心键: " .. tostring(rc.name))
+        assert.is_false(rects_overlap(rc, rollCoreRect), "侵入 Roll 核心键: " .. tostring(rc.name))
         assert.is_false(rects_overlap(rc, z.topLeftSys), "侵入左上系统栏: " .. tostring(rc.name))
         assert.is_false(rects_overlap(rc, z.topRightSys), "侵入右上系统栏: " .. tostring(rc.name))
         rects[#rects + 1] = rc
@@ -494,7 +500,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     }, 0, 101.0)
     assert.is_false(hv.nodes.panel_reforge.Visible)
     assert.is_true(hv.nodes.label_bladeAlive.Visible)
-    assert.are.equal("存活 0/8", hv.nodes.label_bladeAlive.Text)
+    assert.are.equal("刀数 0/8", hv.nodes.label_bladeAlive.Text)
 
     hv:UpdateHud({
       state = Config.PLAYER_STATE.DEAD,
@@ -715,7 +721,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local eLegacy = make_challenger_env({ withLegacyHudPanel = true, omitBattleButton = true, sw = 1920, sh = 1080 })
     local rLegacy = ClientInit.start({ env = eLegacy.env })
     assert.are.equal("legacy", rLegacy.uiMode)
-    assert.are.equal(3, #eLegacy.coreGuiCalls)
+    assert.are.equal(2, #eLegacy.coreGuiCalls)
 
     eLegacy.startRuntimeTracking()
     eLegacy.stateSignal:Fire({

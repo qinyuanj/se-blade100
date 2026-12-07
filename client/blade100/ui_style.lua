@@ -144,13 +144,14 @@ local STYLE = {
   BTN_DISABLED_TXT_COLOR= make_color(213, 202, 184, 255), -- --btn-disabled-txt: #d5cab8
   ROW_SELF_BG_COLOR     = make_color(255, 241, 196, 255), -- --row-self-bg: #fff1c4
 
-  -- [6] 字号阶梯（基于 1080p 画布）
-  FONT_TITLE            = 30, -- --fs-title
-  FONT_SUBTITLE         = 22, -- --fs-subtitle
-  FONT_BODY             = 18, -- --fs-body
-  FONT_HUD_NUM          = 24, -- --fs-hud-num
-  FONT_BADGE            = 15, -- --fs-badge
-  FONT_MICRO            = 13, -- --fs-micro
+  -- [6] 移动端大字阶（基于 1080p 画布，全界面严格 >= 20px 底线）
+  FONT_HERO             = 52, -- --fs-hero
+  FONT_TITLE            = 38, -- --fs-title
+  FONT_HUD_NUM          = 32, -- --fs-hud-num
+  FONT_SUBTITLE         = 30, -- --fs-subtitle
+  FONT_BODY             = 26, -- --fs-body
+  FONT_BADGE            = 22, -- --fs-badge
+  FONT_MICRO            = 20, -- --fs-micro
 
   -- [7] 间距与九宫格 StretchArea（top, bottom, left, right）
   SPACE_XS              = 4,  -- --space-xs
@@ -214,6 +215,8 @@ UiStyle.ASSET = {
 
 UiStyle.COLOR = {
   HP_GHOST         = { 255, 226, 168, 225 }, -- 暖金白色延迟追赶血条
+  HP_FLASH_DAMAGE  = { 235, 64, 54, 255 },   -- 受击血条边框闪红
+  HP_FLASH_HEAL    = { 62, 208, 108, 255 },  -- 回血血条边框闪绿
   HIT_VIGNETTE     = { 220, 32, 32, 255 },   -- 受击边缘红晕主色
   FCT_ATTACK       = { 255, 238, 120, 255 }, -- 本地命中对手飘字：明黄
   FCT_ATTACK_HEAVY = { 255, 168, 48, 255 },  -- 重击命中飘字：亮橙金
@@ -260,12 +263,12 @@ UiStyle.HELD_ITEM_META = {
 
 -- HUD 提示文案单一真源（由 hud_controller 与 ui_hud_view 共用，禁止双写）
 UiStyle.UPGRADE_LABELS = {
-  blade_level  = "刀具等级+1",
+  blade_level  = "刀攻耐久+10",
   blade_count  = "刀子数量+1",
-  blade_speed  = "刀子转速+30°/s",
-  blade_length = "刀子长度+1m",
-  walk_speed   = "移动速度+15%",
-  max_health   = "生命上限+30%",
+  blade_speed  = "刀子转速+20°/s",
+  blade_length = "刀子长度+0.5m",
+  walk_speed   = "移动速度+10%",
+  max_health   = "生命上限+30",
   shield       = "无敌保护罩+10s",
   heal_all     = "恢复所有生命",
 }
@@ -307,7 +310,7 @@ UiStyle.STAT_META = {
     label      = "刀子数量",
     shortLabel = "刀数",
     icon       = "official://image/15156",
-    maxLabel   = "8把",
+    maxLabel   = "10把",
   },
   {
     key        = "spd",
@@ -325,7 +328,7 @@ UiStyle.STAT_META = {
     label      = "刀身长度",
     shortLabel = "刀长",
     icon       = "official://image/14048",
-    maxLabel   = "7.0m",
+    maxLabel   = "7.5m",
   },
   {
     key        = "move",
@@ -334,7 +337,7 @@ UiStyle.STAT_META = {
     label      = "移动速度",
     shortLabel = "移速",
     icon       = "official://image/14050",
-    maxLabel   = "+120%",
+    maxLabel   = "Lv.10",
   },
   {
     key        = "hp",
@@ -343,7 +346,7 @@ UiStyle.STAT_META = {
     label      = "生命上限",
     shortLabel = "血量",
     icon       = "official://image/14141",
-    maxLabel   = "+300%",
+    maxLabel   = "400HP",
   },
 }
 

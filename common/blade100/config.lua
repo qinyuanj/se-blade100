@@ -265,12 +265,11 @@ Config.ATTRS = {
   UNIT_ID = "B_UnitId",
 }
 
--- 出生禁用的原生动作状态（仅保留 Jumping）
+-- 出生禁用的原生动作状态（保留 Jumping 与 EggyRoll，仅眩晕期动态禁用 EggyRoll）
 Config.DISABLED_CONTROLLER_STATES = {
   "EggyLiftStart",
   "Climbing",
   "EggyRush",
-  "EggyRoll",
 }
 
 -- 主动持有道具参数（R-036 ~ R-039）

@@ -502,12 +502,12 @@ describe("blade100 client init 双模式与集成契约", function()
         customDisabled[#customDisabled + 1] = name
       end,
     })
-    assert.are.same({ "RollButton", "RushButton", "LiftButton" }, customDisabled)
+    assert.are.same({ "RushButton", "LiftButton" }, customDisabled)
     ClientInit.Destroy()
 
-    -- 默认 StarterGui（仍无 BattleButton）下不报错，且仅禁用存在的 3 个枚举
+    -- 默认 StarterGui（仍无 BattleButton）下不报错，且仅禁用存在的 2 个枚举（保留 RollButton）
     local handles = ClientInit.start({ env = fxNoBattle.env })
-    assert.are.equal(3, #fxNoBattle.coreGuiCalls)
+    assert.are.equal(2, #fxNoBattle.coreGuiCalls)
 
     -- 2) 有 BattleButton 枚举时一并禁用
     ClientInit.Destroy()
@@ -519,7 +519,7 @@ describe("blade100 client init 双模式与集成契约", function()
         customWithBattle[#customWithBattle + 1] = name
       end,
     })
-    assert.are.same({ "RollButton", "RushButton", "LiftButton", "BattleButton" }, customWithBattle)
+    assert.are.same({ "RushButton", "LiftButton", "BattleButton" }, customWithBattle)
     ClientInit.Destroy()
 
     -- 3) on_fx_event 分层防刷屏路由：高优走播报条，低优走 0.8s 节流 ShowTips
