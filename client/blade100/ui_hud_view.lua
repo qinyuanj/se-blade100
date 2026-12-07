@@ -86,8 +86,6 @@ local HIGH_PRIO_FX_TYPES = {
   keep_respawn_restored = true,
 }
 
-local UPGRADE_LABELS = UiStyle.UPGRADE_LABELS
-local HELD_ITEM_LABELS = UiStyle.HELD_ITEM_LABELS
 local HELD_CAST_TIPS = UiStyle.HELD_CAST_TIPS
 local CONTROL_TIPS = UiStyle.CONTROL_TIPS
 
@@ -337,7 +335,7 @@ local FX_FORMATTERS = {
       if ev.overflow then
         return "击杀榜首悬赏！已满血满刀（溢出属性补偿）", 1.8, true, "悬赏"
       end
-      local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId or "强化")
+      local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
       return "击杀榜首悬赏！满血满刀 + " .. label, 1.8, true, "悬赏"
     end
   end,
@@ -367,20 +365,20 @@ local FX_FORMATTERS = {
       if ev.msg then
         return ev.msg, 1.5, false, nil
       end
-      if ev.overflow then
-        return str_format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
+      local msg = UiStyle.FormatIceBreakTip(ev)
+      if msg then
+        return msg, 1.5, false, nil
       end
-      if ev.dropKind == "held" then
-        local label = HELD_ITEM_LABELS[ev.dropId] or tostring(ev.dropId)
-        if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
-          local prevLabel = HELD_ITEM_LABELS[ev.replacedHeldItem] or tostring(ev.replacedHeldItem)
-          return "获得持有道具：" .. label .. "（替换" .. prevLabel .. "）", 1.5, false, nil
-        end
-        return "获得持有道具：" .. label, 1.5, false, nil
+    end
+  end,
+  loot_drop_pickup = function(ev, localId)
+    if is_for_local(ev.userId, localId) then
+      if ev.msg then
+        return ev.msg, 1.5, false, nil
       end
-      if ev.dropKind == "upgrade" then
-        local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
-        return "破冰升级：" .. label, 1.5, false, nil
+      local msg = UiStyle.FormatLootPickupTip(ev)
+      if msg then
+        return msg, 1.5, false, nil
       end
     end
   end,
@@ -430,7 +428,7 @@ local FX_FORMATTERS = {
       if ev.overflow then
         return str_format("灵魂球溢出补偿：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
       end
-      local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
+      local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
       return "拾取灵魂强化球：" .. label, 1.5, false, nil
     end
   end,
@@ -2463,6 +2461,13 @@ local function process_combat_juice(self, ev, localId, tNow)
         spawn_fct(self, str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow)
       end
     end
+  elseif evType == "loot_drop_pickup" then
+    if ids_match(ev.userId, localId) then
+      local healAmt = floor(to_finite(ev.healAmount, 0))
+      if healAmt > 0 then
+        spawn_fct(self, str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow)
+      end
+    end
   end
 end
 
@@ -2509,10 +2514,12 @@ local function push_fx_event_instance(self, ev, localUserId, now)
     return
   end
 
-  -- 低优/高频事件：0.8s 同类节流（ice_break 按 type:dropKind）
+  -- 低优/高频事件：0.8s 同类节流（ice_break / loot_drop_pickup 按 type:rewardKind）
   local throttleKey
   if ev.type == "ice_break" then
-    throttleKey = "ice_break:" .. tostring(ev.dropKind)
+    throttleKey = "ice_break:" .. tostring(ev.rewardKind or ev.dropKind)
+  elseif ev.type == "loot_drop_pickup" then
+    throttleKey = "loot_drop_pickup:" .. tostring(ev.rewardKind or ev.dropKind)
   elseif ev.type == "blade_break" and ev.remainingBlades == 0 then
     throttleKey = "blade_break:zero"
   else

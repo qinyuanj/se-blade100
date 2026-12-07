@@ -529,10 +529,21 @@ describe("blade100 client UiHudView", function()
     view:PushFxEvent({ type = "blade_break", ownerId = "p1", remainingBlades = 2 }, "p1", 20.85) -- 放行
     assert.are.equal(3, #tips)
 
-    view:PushFxEvent({ type = "ice_break", killerId = "p1", dropKind = "upgrade", dropId = "blade_level" }, "p1", 30.0)
-    view:PushFxEvent({ type = "ice_break", killerId = "p1", dropKind = "held", dropId = "Snowball" }, "p1", 30.0) -- 不同 dropKind 不互相阻塞
-    view:PushFxEvent({ type = "ice_break", killerId = "p1", dropKind = "upgrade", dropId = "blade_count" }, "p1", 30.2) -- 同 dropKind 被节流
+    view:PushFxEvent({ type = "ice_break", killerId = "p1", dropId = "drop_18", dropKind = "upgrade", rewardKind = "upgrade", rewardId = "blade_level", dropType = 1 }, "p1", 30.0)
+    view:PushFxEvent({ type = "ice_break", killerId = "p1", dropId = "drop_19", dropKind = "held", rewardKind = "held", rewardId = "Snowball" }, "p1", 30.0) -- 不同 dropKind 不互相阻塞
+    view:PushFxEvent({ type = "ice_break", killerId = "p1", dropId = "drop_20", dropKind = "upgrade", rewardKind = "upgrade", rewardId = "blade_count", dropType = 2 }, "p1", 30.2) -- 同 dropKind 被节流
     assert.are.equal(5, #tips)
+    assert.are.equal("破冰掉落：刀攻耐久+10", tips[4].msg)
+    assert.are.equal("破冰掉落：冰雪球", tips[5].msg)
+    assert.is_nil(tips[4].msg:find("drop_", 1, true))
+    assert.is_nil(tips[5].msg:find("drop_", 1, true))
+
+    -- 拾取世界掉落物弹出正式道具名提示（不泄露 drop_xx）
+    view:PushFxEvent({ type = "loot_drop_pickup", userId = "p1", dropId = "drop_18", rewardKind = "upgrade", rewardId = "blade_level", dropType = 1 }, "p1", 30.1)
+    view:PushFxEvent({ type = "loot_drop_pickup", userId = "p1", dropId = "drop_19", rewardKind = "held", rewardId = "Teleport" }, "p1", 30.1)
+    assert.are.equal(7, #tips)
+    assert.are.equal("拾取强化：刀攻耐久+10", tips[6].msg)
+    assert.are.equal("拾取道具：传送符", tips[7].msg)
 
     assert.are.equal(0, env.get_find_count())
     view:Destroy()

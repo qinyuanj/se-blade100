@@ -292,6 +292,123 @@ UiStyle.CONTROL_TIPS = {
   slow = "受到冰雪球减速，移动速度降低 50%！",
 }
 
+local UPGRADE_ID_BY_TYPE = {
+  [Config.UPGRADE_TYPE.BLADE_LEVEL] = "blade_level",
+  [Config.UPGRADE_TYPE.BLADE_COUNT] = "blade_count",
+  [Config.UPGRADE_TYPE.BLADE_SPEED] = "blade_speed",
+  [Config.UPGRADE_TYPE.BLADE_LENGTH] = "blade_length",
+  [Config.UPGRADE_TYPE.WALK_SPEED] = "walk_speed",
+  [Config.UPGRADE_TYPE.MAX_HEALTH] = "max_health",
+  [Config.UPGRADE_TYPE.SHIELD] = "shield",
+  [Config.UPGRADE_TYPE.HEAL_ALL] = "heal_all",
+}
+UiStyle.UPGRADE_ID_BY_TYPE = UPGRADE_ID_BY_TYPE
+
+local function is_temp_drop_entity_id(id)
+  return type(id) == "string" and id:match("^drop_%d+$") ~= nil
+end
+
+local function to_int_heal(v)
+  local n = tonumber(v)
+  if not n or n ~= n or n == math.huge or n == -math.huge then
+    return 0
+  end
+  return math.floor(n)
+end
+
+-- 解析掉落/破冰/拾取事件的正式中文道具名（优先 rewardId / dropType，兼容旧协议 dropId，绝不回落显示临时实体 ID drop_xx）
+function UiStyle.ResolveRewardLabel(ev, kindOverride)
+  if type(ev) ~= "table" then
+    return "道具"
+  end
+  local kind = kindOverride or ev.rewardKind or ev.dropKind
+  local rewardId = ev.rewardId
+  local dropId = ev.dropId
+  local typeId = ev.dropType ~= nil and UPGRADE_ID_BY_TYPE[ev.dropType] or nil
+
+  if kind == "held" then
+    local label = (rewardId ~= nil and UiStyle.HELD_ITEM_LABELS[rewardId])
+      or (dropId ~= nil and UiStyle.HELD_ITEM_LABELS[dropId])
+    if label then
+      return label
+    end
+    if type(rewardId) == "string" and rewardId ~= "" and not is_temp_drop_entity_id(rewardId) then
+      return rewardId
+    end
+    if type(dropId) == "string" and dropId ~= "" and not is_temp_drop_entity_id(dropId) then
+      return dropId
+    end
+    return "主动道具"
+  end
+
+  if kind == "upgrade" then
+    local label = (rewardId ~= nil and UiStyle.UPGRADE_LABELS[rewardId])
+      or (typeId ~= nil and UiStyle.UPGRADE_LABELS[typeId])
+      or (dropId ~= nil and UiStyle.UPGRADE_LABELS[dropId])
+    if label then
+      return label
+    end
+    if type(rewardId) == "string" and rewardId ~= "" and not is_temp_drop_entity_id(rewardId) then
+      return rewardId
+    end
+    if type(dropId) == "string" and dropId ~= "" and not is_temp_drop_entity_id(dropId) then
+      return dropId
+    end
+    return "强化道具"
+  end
+
+  return (rewardId ~= nil and (UiStyle.HELD_ITEM_LABELS[rewardId] or UiStyle.UPGRADE_LABELS[rewardId]))
+    or (typeId ~= nil and UiStyle.UPGRADE_LABELS[typeId])
+    or (dropId ~= nil and (UiStyle.HELD_ITEM_LABELS[dropId] or UiStyle.UPGRADE_LABELS[dropId]))
+    or "道具"
+end
+
+function UiStyle.FormatIceBreakTip(ev)
+  if type(ev) ~= "table" then
+    return nil
+  end
+  if ev.overflow then
+    return string.format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
+  end
+  local kind = ev.rewardKind or ev.dropKind
+  if kind == "held" then
+    local label = UiStyle.ResolveRewardLabel(ev, "held")
+    if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
+      local prevLabel = UiStyle.HELD_ITEM_LABELS[ev.replacedHeldItem] or tostring(ev.replacedHeldItem)
+      return "获得持有道具：" .. label .. "（替换" .. prevLabel .. "）"
+    end
+    return "破冰掉落：" .. label
+  end
+  if kind == "upgrade" then
+    local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
+    return "破冰掉落：" .. label
+  end
+  return nil
+end
+
+function UiStyle.FormatLootPickupTip(ev)
+  if type(ev) ~= "table" then
+    return nil
+  end
+  if ev.overflow then
+    return string.format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
+  end
+  local kind = ev.rewardKind or ev.dropKind
+  if kind == "held" then
+    local label = UiStyle.ResolveRewardLabel(ev, "held")
+    if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
+      local prevLabel = UiStyle.HELD_ITEM_LABELS[ev.replacedHeldItem] or tostring(ev.replacedHeldItem)
+      return "拾取道具：" .. label .. "（替换" .. prevLabel .. "）"
+    end
+    return "拾取道具：" .. label
+  end
+  if kind == "upgrade" then
+    local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
+    return "拾取强化：" .. label
+  end
+  return nil
+end
+
 -- 6 项成长属性有序表（严格按 lv/cnt/spd/len/move/hp 顺序）
 UiStyle.STAT_META = {
   {

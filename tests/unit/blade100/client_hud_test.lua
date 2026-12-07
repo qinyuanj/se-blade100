@@ -178,11 +178,21 @@ describe("blade100 client visual tiers & HUD controller", function()
         { type = "ice_break", killerId = "other", dropKind = "upgrade", dropId = "blade_level", overflow = false },
         { type = "ice_break", killerId = "p1", dropKind = "upgrade", dropId = "blade_level", overflow = true, healAmount = 26 },
         { type = "ice_break", killerId = "p1", dropKind = "held", dropId = "Snowball" },
+        { type = "ice_break", killerId = "p1", dropId = "drop_12", dropKind = "upgrade", rewardKind = "upgrade", rewardId = "blade_level", dropType = 1 },
+        { type = "ice_break", killerId = "p1", dropId = "drop_13", dropKind = "held", rewardKind = "held", rewardId = "Potion" },
+        { type = "loot_drop_pickup", userId = "p1", dropId = "drop_12", rewardKind = "upgrade", rewardId = "blade_count", dropType = 2 },
+        { type = "loot_drop_pickup", userId = "p1", dropId = "drop_13", rewardKind = "held", rewardId = "Flashbang", replacedHeldItem = "Snowball" },
       },
     })
-    assert.are.equal(2, #tips)
+    assert.are.equal(6, #tips)
     assert.matches("溢出", tips[1].msg)
     assert.matches("冰雪球", tips[2].msg)
+    assert.are.equal("破冰掉落：刀攻耐久+10", tips[3].msg)
+    assert.is_nil(tips[3].msg:find("drop_", 1, true))
+    assert.are.equal("破冰掉落：恢复药", tips[4].msg)
+    assert.is_nil(tips[4].msg:find("drop_", 1, true))
+    assert.are.equal("拾取强化：刀子数量+1", tips[5].msg)
+    assert.are.equal("拾取道具：震撼弹（替换冰雪球）", tips[6].msg)
   end)
 
   it("ClientInit.start 绑定 RemoteEvent 状态/FX 通道并驱动 HUD 与渲染", function()

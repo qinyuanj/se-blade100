@@ -7,8 +7,6 @@ local UiStyle = require("client.blade100.ui_style")
 local HudController = {}
 HudController.__index = HudController
 
-local UPGRADE_LABELS = UiStyle.UPGRADE_LABELS
-local HELD_ITEM_LABELS = UiStyle.HELD_ITEM_LABELS
 local HELD_CAST_TIPS = UiStyle.HELD_CAST_TIPS
 local CONTROL_TIPS = UiStyle.CONTROL_TIPS
 
@@ -27,22 +25,11 @@ function HudController.new(uiHost)
 end
 
 local function format_ice_break_tip(ev)
-  if ev.overflow then
-    return string.format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", ev.healAmount or 0)
-  end
-  if ev.dropKind == "held" then
-    local label = HELD_ITEM_LABELS[ev.dropId] or tostring(ev.dropId)
-    if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
-      local prevLabel = HELD_ITEM_LABELS[ev.replacedHeldItem] or tostring(ev.replacedHeldItem)
-      return "获得持有道具：" .. label .. "（替换" .. prevLabel .. "）"
-    end
-    return "获得持有道具：" .. label
-  end
-  if ev.dropKind == "upgrade" then
-    local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
-    return "破冰升级：" .. label
-  end
-  return nil
+  return UiStyle.FormatIceBreakTip(ev)
+end
+
+local function format_loot_pickup_tip(ev)
+  return UiStyle.FormatLootPickupTip(ev)
 end
 
 local function ids_match(a, b)
@@ -80,7 +67,7 @@ local function format_soul_orb_tip(ev)
   if ev.overflow then
     return string.format("灵魂球溢出补偿：全刀修复 + 回复 %d 生命", ev.healAmount or 0)
   end
-  local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
+  local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
   return "拾取灵魂强化球：" .. label
 end
 
@@ -88,6 +75,11 @@ local FX_TIP_FORMATTERS = {
   ice_break = function(ev, localId)
     if is_for_local(ev.killerId, localId) then
       return format_ice_break_tip(ev), 1.5
+    end
+  end,
+  loot_drop_pickup = function(ev, localId)
+    if is_for_local(ev.userId, localId) then
+      return format_loot_pickup_tip(ev), 1.5
     end
   end,
   held_item_used = function(ev, localId)
@@ -145,7 +137,7 @@ local FX_TIP_FORMATTERS = {
       if ev.overflow then
         return "击杀榜首悬赏！已满血满刀（溢出属性补偿）", 2.0
       end
-      local label = UPGRADE_LABELS[ev.dropId] or tostring(ev.dropId)
+      local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
       return "击杀榜首悬赏！满血满刀 + " .. label, 2.0
     end
   end,
