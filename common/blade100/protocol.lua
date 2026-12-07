@@ -344,12 +344,22 @@ function Protocol.blade_visual_spec(level)
   }
 end
 
----根据冰封类型与剩余血量计算普通/稀有分层视觉规格
-function Protocol.ice_visual_spec(kind, hp, maxHp)
+---根据冰封类型、剩余血量与前置预览道具计算普通/稀有分层视觉规格（D4：冰壳按道具类型着色 + 内置预览信息）
+function Protocol.ice_visual_spec(kind, hp, maxHp, rewardKind, rewardId)
   local key = (kind == Config.ICE_KIND.RARE) and Config.ICE_KIND.RARE or Config.ICE_KIND.NORMAL
   local cfg = Config.ICE_VISUALS[key]
   local maxVal = (maxHp and maxHp > 0) and maxHp or 1
   local ratio = math.max(0.0, math.min(1.0, (hp or maxVal) / maxVal))
+  local r, g, b = cfg.color.r, cfg.color.g, cfg.color.b
+  local ar, ag, ab = cfg.accentColor.r, cfg.accentColor.g, cfg.accentColor.b
+  local preview = rewardId and Config.LOOT_DROP_VISUALS and Config.LOOT_DROP_VISUALS[rewardId] or nil
+  if preview and preview.color then
+    -- 冰壳按道具主色柔和着色，同时保留冰晶质感；accentColor 直接取道具色
+    r = floor(r * 0.45 + preview.color.r * 0.55 + 0.5)
+    g = floor(g * 0.45 + preview.color.g * 0.55 + 0.5)
+    b = floor(b * 0.45 + preview.color.b * 0.55 + 0.5)
+    ar, ag, ab = preview.color.r, preview.color.g, preview.color.b
+  end
   return {
     kind = key,
     tier = key,
@@ -357,12 +367,90 @@ function Protocol.ice_visual_spec(kind, hp, maxHp)
     skinId = cfg.skinId,
     offsetY = cfg.offsetY or 0.0,
     effectOffsetY = cfg.effectOffsetY or 0.0,
-    color = { r = cfg.color.r, g = cfg.color.g, b = cfg.color.b },
-    accentColor = { r = cfg.accentColor.r, g = cfg.accentColor.g, b = cfg.accentColor.b },
+    color = { r = r, g = g, b = b },
+    accentColor = { r = ar, g = ag, b = ab },
     scale = cfg.scale,
     glow = cfg.glow,
     glowIntensity = cfg.glowIntensity,
     alpha = cfg.minAlpha + (1.0 - cfg.minAlpha) * ratio,
+    rewardKind = rewardKind,
+    rewardId = rewardId,
+    previewLabel = preview and preview.label or nil,
+    previewColor = preview and { r = preview.color.r, g = preview.color.g, b = preview.color.b } or nil,
+    previewMeshId = preview and preview.meshId or nil,
+    previewSkinId = preview and preview.skinId or nil,
+    previewScale = preview and preview.scale or nil,
+  }
+end
+
+---获取统一世界掉落物（LootDrop）的客户端渲染视觉规格（含防瞬吸弹跳、最后 5s 闪烁与道具颜色区分）
+function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
+  local cfg = (rewardId and Config.LOOT_DROP_VISUALS and Config.LOOT_DROP_VISUALS[rewardId])
+    or Config.SOUL_ORB_VISUAL
+  local tNow = now or 0.0
+  local isLocked = false
+  local isBlinking = false
+  local bounceOffsetY = 0.0
+  local renderX = drop and drop.x or nil
+  local renderZ = drop and drop.z or nil
+  local scaleMul = 1.0
+  local alpha = 0.95
+  local blinkVisible = true
+
+  if drop then
+    local spawnAt = drop.spawnAt or 0.0
+    local unlockAt = drop.unlockAt or 0.0
+    if unlockAt > spawnAt and tNow < unlockAt then
+      isLocked = true
+      local u = math.max(0.0, math.min(1.0, (tNow - spawnAt) / (unlockAt - spawnAt)))
+      bounceOffsetY = 4.0 * u * (1.0 - u) * 1.4
+      scaleMul = 0.80 + 0.20 * u
+      alpha = 0.65
+      if drop.originX ~= nil and drop.x ~= nil then
+        renderX = drop.originX + (drop.x - drop.originX) * u
+      end
+      if drop.originZ ~= nil and drop.z ~= nil then
+        renderZ = drop.originZ + (drop.z - drop.originZ) * u
+      end
+    else
+      bounceOffsetY = 0.15 * sin(tNow * 4.0)
+    end
+
+    if drop.expireAt ~= nil then
+      local remain = drop.expireAt - tNow
+      local blinkWindow = Config.DROP_BLINK_SEC or 5.0
+      if remain <= blinkWindow then
+        isBlinking = true
+        local phase = floor((blinkWindow - math.max(0.0, remain)) * 6.0) % 2
+        if phase == 1 then
+          alpha = 0.25
+          blinkVisible = false
+        end
+      end
+    end
+  end
+
+  local c = cfg.color or Config.SOUL_ORB_VISUAL.color
+  local ac = cfg.accentColor or Config.SOUL_ORB_VISUAL.accentColor
+  return {
+    rewardKind = rewardKind or "upgrade",
+    rewardId = rewardId or "blade_level",
+    label = cfg.label or "",
+    meshId = cfg.meshId,
+    skinId = cfg.skinId,
+    offsetY = (cfg.offsetY or 0.0) + bounceOffsetY,
+    bounceOffsetY = bounceOffsetY,
+    renderX = renderX,
+    renderZ = renderZ,
+    scale = (cfg.scale or 0.78) * scaleMul,
+    color = { r = c.r, g = c.g, b = c.b },
+    accentColor = { r = ac.r, g = ac.g, b = ac.b },
+    glow = cfg.glow == true,
+    glowIntensity = cfg.glowIntensity or 0,
+    alpha = alpha,
+    isLocked = isLocked,
+    isBlinking = isBlinking,
+    blinkVisible = blinkVisible,
   }
 end
 

@@ -82,6 +82,7 @@ function AiPerception.new_buffer()
     bestOrbX = 0.0,
     bestOrbZ = 0.0,
     bestOrbDist = 0.0,
+    bestOrbValue = 1.0,
     bestOrbThreatNear = false,
     nearObstacleCount = 0,
     nearObstacles = nearObstacles,
@@ -191,7 +192,44 @@ local function insert_threat_sorted(outBuf, maxK, threatScore, enemySnap, enemyP
   return slot
 end
 
-local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfZ, needObstacles, selfPower)
+local function eval_reward_priority(bot, rewardKind, rewardId, selfHpRatio)
+  if not rewardId or rewardId == "" then
+    return 1.0
+  end
+  local stats = bot and bot.stats
+  if rewardKind == "held" then
+    local hasHeld = bot and bot.heldItem ~= nil and bot.heldItem ~= ""
+    if not hasHeld then
+      if rewardId == Config.HELD_ITEM.FLASHBANG or rewardId == Config.HELD_ITEM.SNOWBALL then
+        return 1.40
+      end
+      return 1.30
+    end
+    return 0.92
+  end
+  if rewardId == "blade_level" then
+    if stats and (stats.bladeLevel or 1) >= Config.MAX_LEVEL then
+      return (selfHpRatio < 0.75) and 0.90 or 0.65
+    end
+    return 1.35
+  elseif rewardId == "blade_count" then
+    if stats and (stats.bladeCount or 3) >= Config.MAX_BLADE_COUNT then
+      return (selfHpRatio < 0.75) and 0.90 or 0.65
+    end
+    return 1.30
+  elseif rewardId == "shield" then
+    return (selfHpRatio < 0.65) and 1.45 or 1.25
+  elseif rewardId == "heal_all" then
+    return (selfHpRatio < 0.60) and 1.50 or 0.85
+  elseif rewardId == "blade_speed" or rewardId == "blade_length" then
+    return 1.15
+  elseif rewardId == "walk_speed" or rewardId == "max_health" then
+    return 1.08
+  end
+  return 1.0
+end
+
+local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfZ, needObstacles, selfPower, bot, selfHpRatio)
   local gridSize = Config.GRID_SIZE
   local maxIdx = gridSize - 1
   local xMin = cx - ring
@@ -241,9 +279,10 @@ local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfZ, needOb
               local maxHp = block.maxHp or (isRare and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP)
               local hpRatio = maxHp > 0 and (block.hp / maxHp) or 1.0
               local rarityBonus = isRare and 1.35 or 1.0
+              local previewBonus = eval_reward_priority(bot, block.rewardKind, block.rewardId, selfHpRatio)
               -- 残血冰块优先级提高，前期弱刀时稍微降低高血稀有冰权重以免原地刮痧过久
               local earlyRarePenalty = (isRare and selfPower < 95.0) and 0.85 or 1.0
-              local score = rarityBonus * earlyRarePenalty * (1.0 + 0.35 * (1.0 - hpRatio)) / (dist + 6.0)
+              local score = rarityBonus * previewBonus * earlyRarePenalty * (1.0 + 0.35 * (1.0 - hpRatio)) / (dist + 6.0)
               if score > bestIceScore then
                 bestIceScore = score
                 bestIce = block
@@ -397,35 +436,87 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
 
   -- 2. 扫描增量 iceGrid（先 3x3；若未发现冰块且 LOD <= 1 扩展至 5x5）
   local iceGrid = worldView.iceGrid
+  local selfHpRatio = outBuf.selfHpRatio
   if iceGrid and iceGrid.cells and iceGrid.lens then
-    local found = scan_ice_ring(outBuf, iceGrid, cx, cz, 1, sx, sz, lod <= 1, selfPower)
+    local found = scan_ice_ring(outBuf, iceGrid, cx, cz, 1, sx, sz, lod <= 1, selfPower, bot, selfHpRatio)
     if not found and lod <= 1 then
-      scan_ice_ring(outBuf, iceGrid, cx, cz, 2, sx, sz, false, selfPower)
+      scan_ice_ring(outBuf, iceGrid, cx, cz, 2, sx, sz, false, selfPower, bot, selfHpRatio)
     end
   end
 
-  -- 3. 扫描场上灵魂强化球（通常场内 <= 20 个，直接线性遍历零开销）
-  local soulOrbs = worldView.soulOrbs
-  if soulOrbs and lod <= 1 then
-    local bestOrbDist = 36.0
+  -- 3. 扫描世界掉落物（优先走 20m×20m 增量 dropGrid 3x3 邻域，兼容旧 worldDrops/soulOrbs 表）
+  outBuf.bestOrbValue = 1.0
+  if lod <= 1 then
     local bestOrb = nil
-    for _, orb in pairs(soulOrbs) do
-      if orb and (orb.expireAt == nil or (orb.expireAt - TIME_EPS) > now) then
-        local dx = orb.x - sx
-        local dz = orb.z - sz
-        local dist = sqrt(dx * dx + dz * dz)
-        if dist < bestOrbDist then
+    local bestOrbDist = 36.0
+    local bestOrbScore = -1.0
+    local bestOrbVal = 1.0
+    local maxDropDistSq = 36.0 * 36.0
+
+    local function consider_drop(drop)
+      if not drop then
+        return
+      end
+      if drop.expireAt ~= nil and (drop.expireAt - TIME_EPS) <= now then
+        return
+      end
+      -- 防瞬吸期内允许提前 0.5s 开始靠近，避免傻站等待
+      if drop.unlockAt ~= nil and (drop.unlockAt - now) > 0.50 then
+        return
+      end
+      local dx = drop.x - sx
+      local dz = drop.z - sz
+      local d2 = dx * dx + dz * dz
+      if d2 < maxDropDistSq then
+        local dist = sqrt(d2)
+        local val = eval_reward_priority(bot, drop.rewardKind, drop.rewardId, selfHpRatio)
+        local score = val / (dist + 4.0)
+        if score > bestOrbScore then
+          bestOrbScore = score
           bestOrbDist = dist
-          bestOrb = orb
+          bestOrbVal = val
+          bestOrb = drop
         end
       end
     end
+
+    local dropGrid = worldView.dropGrid
+    if dropGrid and dropGrid.cells and dropGrid.lens then
+      local cells = dropGrid.cells
+      local lens = dropGrid.lens
+      local xMin = cx > 0 and (cx - 1) or 0
+      local xMax = cx < maxIdx and (cx + 1) or maxIdx
+      local zMin = cz > 0 and (cz - 1) or 0
+      local zMax = cz < maxIdx and (cz + 1) or maxIdx
+      for gx = xMin, xMax do
+        local rowBase = gx * gridSize
+        for gz = zMin, zMax do
+          local key = rowBase + gz
+          local len = lens[key]
+          if len and len > 0 then
+            local bucket = cells[key]
+            for i = 1, len do
+              consider_drop(bucket[i])
+            end
+          end
+        end
+      end
+    else
+      local drops = worldView.worldDrops or worldView.soulOrbs
+      if drops then
+        for _, drop in pairs(drops) do
+          consider_drop(drop)
+        end
+      end
+    end
+
     if bestOrb then
       outBuf.bestOrb = bestOrb
       outBuf.bestOrbX = bestOrb.x
       outBuf.bestOrbZ = bestOrb.z
       outBuf.bestOrbDist = bestOrbDist
-      -- 检查灵魂球 8m 内是否有优势强敌蹲守
+      outBuf.bestOrbValue = bestOrbVal
+      -- 检查掉落物 8m 内是否有优势强敌蹲守
       local threats = outBuf.threats
       for i = 1, outBuf.threatCount do
         local t = threats[i]

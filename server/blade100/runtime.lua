@@ -5,6 +5,7 @@ local Geometry = require("common.blade100.geometry")
 local Protocol = require("common.blade100.protocol")
 local Rng = require("common.blade100.rng")
 local Stats = require("common.blade100.stats")
+local LootDrop = require("common.blade100.loot_drop")
 local BatchSpawn = require("server.blade100.batch_spawn")
 local Spawner = require("server.blade100.spawner")
 local LeaderboardStore = require("server.blade100.leaderboard_store")
@@ -137,7 +138,10 @@ function Runtime.new(host, opts)
   self.nextIceId = 0
   self.iceRefillTicks = 0
   self.iceHitCooldowns = {}
-  self.soulOrbs = {}
+  self.lootWorld = LootDrop.new_world()
+  self.worldDrops = self.lootWorld.drops
+  self.dropGrid = self.lootWorld.grid
+  self.soulOrbs = self.lootWorld.drops
   self.soulOrbCount = 0
   self.nextSoulOrbId = 0
   self.combatState = Combat.new_state()
@@ -761,6 +765,7 @@ function Runtime:_refill_ice_blocks()
     local ix, iy, iz = Spawner.pick_ice_position(self.iceBlocks, alivePositions, self.host.rand)
     if ix ~= nil then
       local kind = Spawner.roll_ice_kind(self.host.rand)
+      local reward = Spawner.roll_ice_drop(kind, self.host.rand)
       local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
       self.nextIceId = self.nextIceId + 1
       local id = "ice_" .. tostring(self.nextIceId)
@@ -772,11 +777,14 @@ function Runtime:_refill_ice_blocks()
         z = iz,
         hp = maxHp,
         maxHp = maxHp,
+        rewardKind = reward.kind,
+        rewardId = reward.id,
+        rewardType = reward.type,
       }
       self.iceBlocks[id] = block
       self.iceBlockCount = self.iceBlockCount + 1
       ice_grid_add(self.iceGrid, block)
-      self.host.upsert_ice_block(id, kind, ix, iy, iz, maxHp, maxHp)
+      self.host.upsert_ice_block(id, kind, ix, iy, iz, maxHp, maxHp, block.rewardKind, block.rewardId)
     end
   end
 end
@@ -1003,8 +1011,8 @@ function Runtime:_collect_sorted_ice_hits(snapshots, ice, now)
   return hits
 end
 
-function Runtime:_apply_upgrade_and_sync(player, upgradeType, now)
-  local outcome = Stats.apply_upgrade(player, upgradeType, now)
+function Runtime:_apply_upgrade_and_sync(player, upgradeType, now, opts)
+  local outcome = Stats.apply_upgrade(player, upgradeType, now, opts)
   if outcome.speedChanged and player.anchor then
     Geometry.set_omega_keep_phase(player.anchor, now, outcome.newOmegaRad)
   end
@@ -1013,20 +1021,69 @@ function Runtime:_apply_upgrade_and_sync(player, upgradeType, now)
   return outcome
 end
 
-function Runtime:_grant_ice_reward(player, ice, now)
-  local drop = Spawner.roll_ice_drop(ice.kind, self.host.rand)
-  local outcome = nil
-  if drop.kind == "upgrade" then
-    outcome = self:_apply_upgrade_and_sync(player, drop.type, now)
-  elseif drop.kind == "held" then
-    outcome = Stats.apply_held_item(player, drop.id)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-  else
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
+function Runtime:_host_upsert_drop(drop)
+  if self.host.upsert_world_drop then
+    self.host.upsert_world_drop(drop)
+  elseif self.host.upsert_soul_orb then
+    self.host.upsert_soul_orb(drop.id, drop.x, drop.y, drop.z, drop)
   end
-  return drop, outcome or {}
+end
+
+function Runtime:_host_remove_drop(id)
+  if self.host.remove_world_drop then
+    self.host.remove_world_drop(id)
+  elseif self.host.remove_soul_orb then
+    self.host.remove_soul_orb(id)
+  end
+end
+
+function Runtime:_spawn_world_drop(spec, now, fxEvents)
+  local drop, evicted = LootDrop.spawn(self.lootWorld, spec, now)
+  if evicted then
+    if evicted.gmSpawned then
+      self.gmSpawnedOrbCount = math.max(0, (self.gmSpawnedOrbCount or 0) - 1)
+    end
+    self:_host_remove_drop(evicted.id)
+  end
+  if drop.gmSpawned then
+    self.gmSpawnedOrbCount = (self.gmSpawnedOrbCount or 0) + 1
+  end
+  self.soulOrbCount = self.lootWorld.count
+  self:_host_upsert_drop(drop)
+
+  if fxEvents then
+    fxEvents[#fxEvents + 1] = {
+      type = "loot_drop_spawn",
+      dropId = drop.id,
+      source = drop.source,
+      rewardKind = drop.rewardKind,
+      rewardId = drop.rewardId,
+      rewardType = drop.rewardType,
+      originX = drop.originX,
+      originZ = drop.originZ,
+      x = drop.x,
+      y = drop.y,
+      z = drop.z,
+      unlockAt = drop.unlockAt,
+      expireAt = drop.expireAt,
+      victimId = drop.victimId,
+      iceId = drop.iceId,
+    }
+  end
+  return drop, evicted
+end
+
+function Runtime:_remove_world_drop(id)
+  local removed = LootDrop.remove(self.lootWorld, id)
+  if not removed then
+    return nil
+  end
+  if removed.gmSpawned then
+    self.gmSpawnedOrbCount = math.max(0, (self.gmSpawnedOrbCount or 0) - 1)
+  end
+  self.soulOrbCount = self.lootWorld.count
+  self:_host_remove_drop(id)
+  return removed
 end
 
 function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
@@ -1047,7 +1104,32 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
     end
     self.iceHitCooldowns[iceId] = nil
     self.host.remove_ice_block(iceId)
-    local drop, outcome = self:_grant_ice_reward(hit.player, ice, now)
+
+    local rewardKind = ice.rewardKind
+    local rewardId = ice.rewardId
+    local rewardType = ice.rewardType
+    if not rewardKind or not rewardId then
+      local fallback = Spawner.roll_ice_drop(ice.kind, self.host.rand)
+      rewardKind = fallback.kind
+      rewardId = fallback.id
+      rewardType = fallback.type
+    end
+    local dx, dz = LootDrop.compute_ice_scatter(ice.x, ice.z, self.host.rand)
+    local drop = self:_spawn_world_drop({
+      source = "ice",
+      rewardKind = rewardKind,
+      rewardId = rewardId,
+      rewardType = rewardType,
+      originX = ice.x,
+      originZ = ice.z,
+      x = dx,
+      y = ice.y,
+      z = dz,
+      pickupLockSec = Config.ICE_PICKUP_LOCK_SEC,
+      ttlSec = Config.DROP_TTL_SEC,
+      iceId = iceId,
+    }, now, fxEvents)
+
     fxEvents[#fxEvents + 1] = {
       type = "ice_break",
       iceId = iceId,
@@ -1056,17 +1138,18 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
       x = ice.x,
       y = ice.y,
       z = ice.z,
-      dropKind = drop.kind,
       dropId = drop.id,
-      dropType = drop.type,
-      overflow = outcome.overflow == true,
-      healAmount = outcome.healAmount or 0,
-      replacedHeldItem = outcome.replaced,
+      dropKind = rewardKind,
+      rewardKind = rewardKind,
+      rewardId = rewardId,
+      dropType = rewardType,
+      dropX = drop.x,
+      dropZ = drop.z,
     }
     return true
   end
 
-  self.host.upsert_ice_block(iceId, ice.kind, ice.x, ice.y, ice.z, ice.hp, ice.maxHp)
+  self.host.upsert_ice_block(iceId, ice.kind, ice.x, ice.y, ice.z, ice.hp, ice.maxHp, ice.rewardKind, ice.rewardId)
   fxEvents[#fxEvents + 1] = {
     type = "ice_hit",
     iceId = iceId,
@@ -1381,42 +1464,65 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
   }
 end
 
-function Runtime:_spawn_soul_orb(victimId, x, y, z, now, fxEvents, opts)
-  local ox, oz = Geometry.clamp_to_safe_zone(x, z)
-  local oy = y or Config.SPAWN_DEFAULT_Y
-  self.nextSoulOrbId = self.nextSoulOrbId + 1
-  local id = "soul_" .. tostring(self.nextSoulOrbId)
-  local gmSpawned = opts and opts.gmSpawned == true or false
-  local fromDummy = opts and opts.fromDummy == true or false
-  local orb = {
-    id = id,
-    x = ox,
-    y = oy,
-    z = oz,
-    expireAt = now + Config.SOUL_ORB_DURATION,
-    gmSpawned = gmSpawned,
-    fromDummy = fromDummy,
-  }
-  self.soulOrbs[id] = orb
-  self.soulOrbCount = self.soulOrbCount + 1
-  if gmSpawned then
-    self.gmSpawnedOrbCount = (self.gmSpawnedOrbCount or 0) + 1
+function Runtime:_spawn_kill_drops(victim, x, y, z, now, fxEvents, opts)
+  if not victim or not victim.runStats then
+    return 0
   end
-  self.host.upsert_soul_orb(id, ox, oy, oz)
-
-  fxEvents[#fxEvents + 1] = {
-    type = "soul_orb_spawn",
-    orbId = id,
-    victimId = victimId,
-    x = ox,
-    y = oy,
-    z = oz,
-    expireAt = orb.expireAt,
-  }
+  local rolled = Spawner.roll_kill_drops(victim.runStats, self.host.rand, Config.KILL_DROP_MAX_COUNT)
+  local n = #rolled
+  if n == 0 then
+    return 0
+  end
+  local spots = LootDrop.compute_kill_scatter(x, z, n, self.host.rand)
+  local fromDummy = opts and opts.fromDummy == true or false
+  local oy = y or Config.SPAWN_DEFAULT_Y
+  for i = 1, n do
+    local item = rolled[i]
+    local spot = spots[i]
+    self:_spawn_world_drop({
+      source = "kill",
+      rewardKind = item.kind,
+      rewardId = item.id,
+      rewardType = item.type,
+      originX = x,
+      originZ = z,
+      x = spot.x,
+      y = oy,
+      z = spot.z,
+      pickupLockSec = Config.KILL_PICKUP_LOCK_SEC,
+      ttlSec = Config.DROP_TTL_SEC,
+      fromDummy = fromDummy,
+      victimId = victim.userId,
+    }, now, fxEvents)
+  end
+  return n
 end
 
-function Runtime:_step_soul_orb_pickups(now, fxEvents, snapshots, playerGrid)
-  if self.soulOrbCount <= 0 then
+---兼容接口：GM spawn_soul_orb 或历史测试单点投放升级掉落物
+function Runtime:_spawn_soul_orb(victimId, x, y, z, now, fxEvents, opts)
+  local upgradeType = Combat.roll_soul_orb_upgrade(self.host.rand)
+  local rewardId = UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level"
+  local drop = self:_spawn_world_drop({
+    source = (opts and opts.gmSpawned) and "gm" or "kill",
+    rewardKind = "upgrade",
+    rewardId = rewardId,
+    rewardType = upgradeType,
+    originX = x,
+    originZ = z,
+    x = x,
+    y = y or Config.SPAWN_DEFAULT_Y,
+    z = z,
+    pickupLockSec = 0.0,
+    ttlSec = Config.DROP_TTL_SEC,
+    gmSpawned = opts and opts.gmSpawned == true or false,
+    fromDummy = opts and opts.fromDummy == true or false,
+    victimId = victimId,
+  }, now, fxEvents)
+  return drop
+end
+
+function Runtime:_step_world_drop_pickups(now, fxEvents, snapshots, playerGrid)
+  if (self.lootWorld.count or 0) <= 0 then
     return
   end
   if not snapshots then
@@ -1431,70 +1537,78 @@ function Runtime:_step_soul_orb_pickups(now, fxEvents, snapshots, playerGrid)
     grid = populate_player_grid(ensure_player_grid(self), snapshots)
   end
 
-  local orbIds = {}
-  for id, _ in pairs(self.soulOrbs) do
-    orbIds[#orbIds + 1] = id
+  local candidateIds = nil
+  for id, drop in pairs(self.lootWorld.drops) do
+    if LootDrop.is_pickable(drop, now) then
+      if not candidateIds then
+        candidateIds = { id }
+      else
+        candidateIds[#candidateIds + 1] = id
+      end
+    end
   end
-  if #orbIds > 1 then
-    table.sort(orbIds)
+  if not candidateIds then
+    return
+  end
+  if #candidateIds > 1 then
+    table.sort(candidateIds)
   end
 
-  for i = 1, #orbIds do
-    local orbId = orbIds[i]
-    local orb = self.soulOrbs[orbId]
-    if orb then
-      local pickerSnap = Combat.find_soul_orb_picker_in_grid(grid, snapshots, orb)
+  for i = 1, #candidateIds do
+    local dropId = candidateIds[i]
+    local drop = self.lootWorld.drops[dropId]
+    if drop then
+      local pickerSnap = LootDrop.find_body_picker(grid, drop, now)
       if pickerSnap then
-        self.soulOrbs[orbId] = nil
-        self.soulOrbCount = math.max(0, self.soulOrbCount - 1)
-        if orb.gmSpawned then
-          self.gmSpawnedOrbCount = math.max(0, (self.gmSpawnedOrbCount or 0) - 1)
-        end
-        self.host.remove_soul_orb(orbId)
-
+        self:_remove_world_drop(dropId)
         local picker = pickerSnap.player
-        local upgradeType = Combat.roll_soul_orb_upgrade(self.host.rand)
-        local outcome = self:_apply_upgrade_and_sync(picker, upgradeType, now)
+        local outcome = nil
+        if drop.rewardKind == "held" then
+          outcome = Stats.apply_held_item(picker, drop.rewardId)
+          self:_sync_player(picker, now)
+          self:_send_hud(picker, now)
+        else
+          outcome = self:_apply_upgrade_and_sync(picker, drop.rewardType, now, {
+            flatOverflowHeal = Config.OVERFLOW_FLAT_HEAL,
+          })
+        end
 
-        -- 刷新快照信息，确保同一帧拾取多个球时刀长/刀数/掩码即时生效
-        pickerSnap.rOut = picker.stats.bodyRadius + picker.stats.bladeLength
-        pickerSnap.thetaPrev = Geometry.base_angle(picker.anchor, now - Config.FIXED_DT)
-        pickerSnap.dTheta = picker.anchor.omegaRad * Config.FIXED_DT
+        refresh_snapshot_stats(pickerSnap, now)
         if pickerSnap.rOut > grid.maxROut then
           grid.maxROut = pickerSnap.rOut
         end
 
         fxEvents[#fxEvents + 1] = {
-          type = "soul_orb_pickup",
-          orbId = orbId,
+          type = "loot_drop_pickup",
+          dropId = dropId,
           userId = picker.userId,
-          dropType = upgradeType,
-          dropId = UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level",
-          overflow = outcome.overflow == true,
-          healAmount = outcome.healAmount or 0,
-          x = orb.x,
-          y = orb.y,
-          z = orb.z,
+          source = drop.source,
+          rewardKind = drop.rewardKind,
+          rewardId = drop.rewardId,
+          dropType = drop.rewardType,
+          overflow = outcome and outcome.overflow == true or false,
+          healAmount = outcome and outcome.healAmount or 0,
+          replacedHeldItem = outcome and outcome.replaced or nil,
+          x = drop.x,
+          y = drop.y,
+          z = drop.z,
         }
       end
     end
   end
 end
 
-function Runtime:_expire_soul_orbs(now)
-  if self.soulOrbCount <= 0 then
+function Runtime:_expire_world_drops(now)
+  if (self.lootWorld.count or 0) <= 0 then
     return
   end
-  for id, orb in pairs(self.soulOrbs) do
-    if (now + TIME_EPS) >= orb.expireAt then
-      self.soulOrbs[id] = nil
-      self.soulOrbCount = math.max(0, self.soulOrbCount - 1)
-      if orb.gmSpawned then
-        self.gmSpawnedOrbCount = math.max(0, (self.gmSpawnedOrbCount or 0) - 1)
-      end
-      self.host.remove_soul_orb(id)
+  LootDrop.step_expire(self.lootWorld, now, function(removed)
+    if removed.gmSpawned then
+      self.gmSpawnedOrbCount = math.max(0, (self.gmSpawnedOrbCount or 0) - 1)
     end
-  end
+    self:_host_remove_drop(removed.id)
+  end)
+  self.soulOrbCount = self.lootWorld.count
 end
 
 function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
@@ -1634,7 +1748,7 @@ function Runtime:_step_tick(now)
   self._snapLastCount = snapCount
   local playerGrid = nil
   local hasAiUnits = (self.botCount or 0) > 0 or (self.botManager and next(self.botManager.dummyBrains) ~= nil)
-  if snapCount >= 2 or (snapCount > 0 and (self.iceBlockCount > 0 or self.soulOrbCount > 0 or hasAiUnits)) then
+  if snapCount >= 2 or (snapCount > 0 and (self.iceBlockCount > 0 or (self.lootWorld.count or 0) > 0 or hasAiUnits)) then
     playerGrid = populate_player_grid(ensure_player_grid(self), snapshots, snapCount)
   end
   if self.botManager and hasAiUnits then
@@ -1651,11 +1765,11 @@ function Runtime:_step_tick(now)
         leaderInfo.player = leaderPlayer
       end
     end
-    self.botManager:step_tick(now, self.tick, snapshots, snapByUid, playerGrid, self.iceGrid, self.soulOrbs, leaderInfo)
+    self.botManager:step_tick(now, self.tick, snapshots, snapByUid, playerGrid, self.iceGrid, self.worldDrops, leaderInfo, self.dropGrid)
   end
   self:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
   local deaths = self:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
-  if self.soulOrbCount > 0 then
+  if (self.lootWorld.count or 0) > 0 then
     if playerGrid and deaths and #deaths > 0 then
       -- 有人死亡导致 snapshots 变化，更新 maxROut 即可；bucket 中死亡玩家由 state == ALIVE 过滤跳过
       for i = 1, #snapshots do
@@ -1664,17 +1778,17 @@ function Runtime:_step_tick(now)
         end
       end
     end
-    self:_step_soul_orb_pickups(now, fxEvents, snapshots, playerGrid)
+    self:_step_world_drop_pickups(now, fxEvents, snapshots, playerGrid)
   end
   if deaths then
     for _, d in ipairs(deaths) do
       local vs = d.victimSnap
       local isDummyVictim = (vs.player and vs.player.isDummy == true) or Config.is_dummy_user_id(vs.userId)
-      self:_spawn_soul_orb(vs.userId, vs.x, vs.y, vs.z, now, fxEvents, isDummyVictim and { fromDummy = true } or nil)
+      self:_spawn_kill_drops(vs.player, vs.x, vs.y, vs.z, now, fxEvents, isDummyVictim and { fromDummy = true } or nil)
     end
   end
   self:_step_status_timers(now, fxEvents)
-  self:_expire_soul_orbs(now)
+  self:_expire_world_drops(now)
   self.iceRefillTicks = self.iceRefillTicks + 1
   if self.iceRefillTicks >= Config.ICE_REFILL_TICKS then
     self.iceRefillTicks = 0
@@ -1828,16 +1942,14 @@ function Runtime:_clear_gm_spawned()
   end
   self.gmSpawnedIceCount = 0
 
-  local orbIds = {}
-  for id, orb in pairs(self.soulOrbs) do
-    if orb.gmSpawned or orb.fromDummy then
-      orbIds[#orbIds + 1] = id
+  local dropIds = {}
+  for id, drop in pairs(self.lootWorld.drops) do
+    if drop.gmSpawned or drop.fromDummy then
+      dropIds[#dropIds + 1] = id
     end
   end
-  for _, id in ipairs(orbIds) do
-    self.soulOrbs[id] = nil
-    self.soulOrbCount = math.max(0, self.soulOrbCount - 1)
-    self.host.remove_soul_orb(id)
+  for _, id in ipairs(dropIds) do
+    self:_remove_world_drop(id)
   end
   self.gmSpawnedOrbCount = 0
 end
@@ -2185,6 +2297,7 @@ function Runtime:_execute_gm_action(player, cmd, now, fxEvents)
     end
     local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
     local maxHp = (cmd.kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
+    local reward = Spawner.roll_ice_drop(cmd.kind, self.host.rand)
     self.nextIceId = self.nextIceId + 1
     local id = "gm_ice_" .. tostring(self.nextIceId)
     local block = {
@@ -2195,13 +2308,16 @@ function Runtime:_execute_gm_action(player, cmd, now, fxEvents)
       z = sz,
       hp = maxHp,
       maxHp = maxHp,
+      rewardKind = reward.kind,
+      rewardId = reward.id,
+      rewardType = reward.type,
       gmSpawned = true,
     }
     self.iceBlocks[id] = block
     self.iceBlockCount = self.iceBlockCount + 1
     ice_grid_add(self.iceGrid, block)
     self.gmSpawnedIceCount = (self.gmSpawnedIceCount or 0) + 1
-    self.host.upsert_ice_block(id, cmd.kind, sx, sy, sz, maxHp, maxHp)
+    self.host.upsert_ice_block(id, cmd.kind, sx, sy, sz, maxHp, maxHp, block.rewardKind, block.rewardId)
     return { ok = true, iceId = id }
   elseif action == "spawn_soul_orb" then
     if (self.gmSpawnedOrbCount or 0) >= Config.GM_MAX_SPAWNED_ORBS then
@@ -2401,8 +2517,20 @@ function Runtime:get_ice_block_count()
   return self.iceBlockCount
 end
 
+function Runtime:get_world_drops()
+  return self.lootWorld.drops
+end
+
+function Runtime:get_world_drop_count()
+  return self.lootWorld.count or 0
+end
+
+function Runtime:get_drop_grid()
+  return self.lootWorld.grid
+end
+
 function Runtime:get_soul_orb_count()
-  return self.soulOrbCount
+  return self.lootWorld.count or 0
 end
 
 function Runtime:get_leader_user_id()

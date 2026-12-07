@@ -55,6 +55,8 @@ function BotManager.new(runtime, host, rng, opts)
     playerGrid = nil,
     iceGrid = nil,
     soulOrbs = nil,
+    worldDrops = nil,
+    dropGrid = nil,
     leaderInfo = nil,
   }
   self._realPosX = {}
@@ -410,7 +412,7 @@ local function get_think_stride(tierId, lodLevel)
 end
 
 ---在 30Hz 主循环中执行分片 LOD 思考调度与控制下发（单帧严格 <= AiConfig.MAX_THINKS_PER_TICK，R-069）
-function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, iceGrid, soulOrbs, leaderInfo)
+function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, iceGrid, soulOrbs, leaderInfo, dropGrid)
   self.lastTickThinkCount = 0
   local hasDummyBrains = next(self.dummyBrains) ~= nil
   local botCount = #self.botList
@@ -428,6 +430,8 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
   worldView.playerGrid = playerGrid
   worldView.iceGrid = iceGrid
   worldView.soulOrbs = soulOrbs
+  worldView.worldDrops = soulOrbs
+  worldView.dropGrid = dropGrid
   worldView.leaderInfo = leaderInfo
 
   local maxThinks = AiConfig.MAX_THINKS_PER_TICK

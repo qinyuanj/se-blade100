@@ -599,6 +599,7 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
     host:tick_frames(rt, 180, 1 / 30) -- t=8.0, 双方无敌过期，killer 相位 0°，vic 相位 180°
 
     local vic = rt:get_player("vic")
+    vic.runStats.lv = 1
     vic.health = 10
     vic.blades = { 0, 0, 0 }
     -- 把 killer 放在安全区边外 (193.0, -192.0) 一刀斩杀位于 (195.0, -192.0) 的 vic
@@ -609,22 +610,20 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
     assert.are.equal(Config.PLAYER_STATE.DEAD, vic.state)
     assert.are.equal(1, rt:get_player("killer").killCount)
 
-    local orbs = host:get_soul_orbs()
-    assert.are.equal(1, count_map(orbs))
-    local _, orb = next(orbs)
-    assert.is_true(Geometry.is_in_safe_zone(orb.x, orb.z))
-    assert.is_near(185.0, orb.x, 1e-9)
-    assert.is_near(-185.0, orb.z, 1e-9)
+    local drops = host:get_world_drops()
+    assert.are.equal(1, count_map(drops))
+    local _, drop = next(drops)
+    assert.is_true(Geometry.is_in_safe_zone(drop.x, drop.z))
 
-    -- 移开 killer；29.9s (899 帧) 仍在场，满 30.0s (第 900 帧) 自动销毁
+    -- 移开 killer；24.9s (749 帧) 仍在场，满 25.0s (第 750 帧) 自动销毁
     host:set_player_position("killer", -100.0, 2.0, 0.0)
-    host:tick_frames(rt, 899, 1 / 30)
-    assert.are.equal(1, count_map(host:get_soul_orbs()))
+    host:tick_frames(rt, 749, 1 / 30)
+    assert.are.equal(1, count_map(host:get_world_drops()))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(0, count_map(host:get_soul_orbs()))
+    assert.are.equal(0, count_map(host:get_world_drops()))
   end)
 
-  it("0 刀玩家身体圆触碰拾取灵魂球取消重铸并回满全刀，且刀段触碰与满上限触发溢出补偿", function()
+  it("0 刀玩家度过防瞬吸后本体圆触碰拾取掉落物取消重铸并回满全刀，刀锋不吸取且满上限转化 +30 HP", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host)
 
@@ -637,32 +636,33 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
     host:tick_frames(rt, 240, 1 / 30) -- t = 8.0s 无敌失效
 
     local vic = rt:get_player("vic")
+    vic.runStats.lv = 1
     vic.health = 10
     vic.blades = { 0, 0, 0 }
     host:set_player_position("killer", 48.0, 2.0, 0.0)
     host:set_player_position("vic", 50.0, 2.0, 0.0)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(1, count_map(host:get_soul_orbs()))
+    assert.are.equal(1, count_map(host:get_world_drops()))
+    local _, drop1 = next(host:get_world_drops())
 
-    -- 让 picker 为 0 刀且正在重铸，随后移至距灵魂球 1.7m (< 0.6 + 1.2 = 1.8m) 身体圆拾取
+    -- 让 picker 为 0 刀且正在重铸，度过 0.35s 击杀防瞬吸后移至距掉落物 1.7m (<= 1.8m) 本体触碰拾取
     local picker = rt:get_player("picker")
     picker.blades = { 0, 0, 0 }
     picker.reforgeEnd = host.now() + 2.5
     rt:_sync_player(picker, host.now())
 
     host:set_player_position("killer", -100.0, 2.0, 0.0)
-    host:set_player_position("picker", 51.7, 2.0, 0.0)
-    -- 固定随机抽取 0.0 -> 道具 1 (blade_level +1)
-    host:set_rand_seq({ 0.0 })
+    host:tick_frames(rt, 12, 1 / 30) -- 0.40s > 0.35s
+    host:set_player_position("picker", drop1.x + 1.7, 2.0, drop1.z)
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(0, count_map(host:get_soul_orbs()))
+    assert.are.equal(0, count_map(host:get_world_drops()))
     assert.are.equal(2, picker.stats.bladeLevel)
     assert.same({ 14, 14, 14 }, picker.blades)
     assert.are.equal(0.0, picker.reforgeEnd)
     assert.are.equal(7, host:get_character("picker").attrs.B_Mask)
 
-    -- 再次通过存活刀段触碰（玩家距离 3.5m > 1.8m，但刀扫中 1.2m 球体）验证满级溢出补偿
+    -- 升至满级 Lv10 后验证：刀锋距离 3.0m 不吸取，本体靠近 <= 1.8m 拾取并触发满级转 +30 HP
     for _ = 1, 8 do
       Stats.apply_upgrade(picker, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
@@ -670,32 +670,37 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
     picker.blades[2] = 0
     rt:_sync_player(picker, host.now())
 
-    -- 创建第 2 个灵魂球：再加个 victim2 死在 (0, 0)
     rt:on_player_join("vic2", "V2")
     local v2 = rt:get_player("vic2")
     v2.shieldEnd = 0.0
+    v2.runStats.lv = 1
     v2.health = 10
     v2.blades = { 0, 0, 0 }
-    -- killer 在 (0, 0) 左侧用 0° 刀（当前转角 angK）一刀砍死位于 (0, 0) 的 vic2
     local angK = Geometry.base_angle(rt:get_player("killer").anchor, host.now() + 1 / 60)
     host:set_player_position("killer", -2.0 * math.cos(angK), 2.0, -2.0 * math.sin(angK))
     host:set_player_position("vic2", 0.0, 2.0, 0.0)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(1, count_map(host:get_soul_orbs()))
+    assert.are.equal(1, count_map(host:get_world_drops()))
+    local _, drop2 = next(host:get_world_drops())
 
-    -- 拉开 killer，把 picker 放到距 (0, 0) 3.5m 处并用槽 0 扫中灵魂球（道具 1 已满 Lv10 -> 溢出补偿 +20 HP）
+    -- 推进过防瞬吸期：放在 3.0m 处即使刀锋扫过也不吸取
     host:set_player_position("killer", -100.0, 2.0, 0.0)
+    host:tick_frames(rt, 12, 1 / 30)
     local angP = Geometry.base_angle(picker.anchor, host.now() + 1 / 60)
-    host:set_player_position("picker", -3.0 * math.cos(angP), 2.0, -3.0 * math.sin(angP))
-    host:set_rand_seq({ 0.0 })
+    host:set_player_position("picker", drop2.x - 3.0 * math.cos(angP), 2.0, drop2.z - 3.0 * math.sin(angP))
+    host:tick_frames(rt, 1, 1 / 30)
+    assert.are.equal(1, count_map(host:get_world_drops()))
+
+    -- 本体靠近至 1.0m 内拾取 -> 满级转 +30 HP（60 + 30 = 90）且修满全刀
+    host:set_player_position("picker", drop2.x + 1.0, 2.0, drop2.z)
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(0, count_map(host:get_soul_orbs()))
-    assert.are.equal(80, picker.health) -- 60 + 20% * 100
+    assert.are.equal(0, count_map(host:get_world_drops()))
+    assert.are.equal(90, picker.health)
     assert.same({ 207, 207, 207 }, picker.blades)
   end)
 
-  it("同帧多人触碰同一灵魂强化球时优先归属距离最近者，距离相等按 UserId 字典序裁决", function()
+  it("同帧多人本体触碰同一世界掉落物时优先归属距离最近者，距离相等按 UserId 字典序裁决", function()
     -- 1) 距离最近优先：u_alpha 在 1.5m，u_beta 在 1.0m -> 归属 u_beta
     local host1 = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt1 = Runtime.new(host1)
@@ -710,24 +715,26 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
     host1:tick_frames(rt1, 240, 1 / 30)
 
     local v1 = rt1:get_player("vic")
+    v1.runStats.lv = 1
     v1.health = 10
     v1.blades = { 0, 0, 0 }
     host1:set_player_position("killer", -2.0, 2.0, 0.0)
     host1:set_player_position("vic", 0.0, 2.0, 0.0)
     host1:tick_frames(rt1, 1, 1 / 30)
-    assert.are.equal(1, count_map(host1:get_soul_orbs()))
+    assert.are.equal(1, count_map(host1:get_world_drops()))
+    local _, d1 = next(host1:get_world_drops())
 
     host1:set_player_position("killer", -100.0, 2.0, 0.0)
-    host1:set_player_position("u_alpha", -1.5, 2.0, 0.0)
-    host1:set_player_position("u_beta", 1.0, 2.0, 0.0)
-    host1:set_rand_seq({ 0.0 })
+    host1:tick_frames(rt1, 12, 1 / 30) -- 度过 0.35s 锁定期
+    host1:set_player_position("u_alpha", d1.x - 1.5, 2.0, d1.z)
+    host1:set_player_position("u_beta", d1.x + 1.0, 2.0, d1.z)
     host1:tick_frames(rt1, 1, 1 / 30)
 
-    assert.are.equal(0, count_map(host1:get_soul_orbs()))
+    assert.are.equal(0, count_map(host1:get_world_drops()))
     assert.are.equal(2, rt1:get_player("u_beta").stats.bladeLevel)
     assert.are.equal(1, rt1:get_player("u_alpha").stats.bladeLevel)
 
-    -- 2) 距离相等（均距球心 1.2m）按 UserId 字典序裁决：u_alpha 先于 u_beta
+    -- 2) 距离相等（均距掉落物 1.2m）按 UserId 字典序裁决：u_alpha 先于 u_beta
     local host2 = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt2 = Runtime.new(host2)
     rt2:on_player_join("killer", "K")
@@ -741,20 +748,22 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
     host2:tick_frames(rt2, 240, 1 / 30)
 
     local v2 = rt2:get_player("vic")
+    v2.runStats.lv = 1
     v2.health = 10
     v2.blades = { 0, 0, 0 }
     host2:set_player_position("killer", -2.0, 2.0, 0.0)
     host2:set_player_position("vic", 0.0, 2.0, 0.0)
     host2:tick_frames(rt2, 1, 1 / 30)
-    assert.are.equal(1, count_map(host2:get_soul_orbs()))
+    assert.are.equal(1, count_map(host2:get_world_drops()))
+    local _, d2 = next(host2:get_world_drops())
 
     host2:set_player_position("killer", -100.0, 2.0, 0.0)
-    host2:set_player_position("u_beta", 1.2, 2.0, 0.0)
-    host2:set_player_position("u_alpha", -1.2, 2.0, 0.0)
-    host2:set_rand_seq({ 0.0 })
+    host2:tick_frames(rt2, 12, 1 / 30)
+    host2:set_player_position("u_beta", d2.x + 1.2, 2.0, d2.z)
+    host2:set_player_position("u_alpha", d2.x - 1.2, 2.0, d2.z)
     host2:tick_frames(rt2, 1, 1 / 30)
 
-    assert.are.equal(0, count_map(host2:get_soul_orbs()))
+    assert.are.equal(0, count_map(host2:get_world_drops()))
     assert.are.equal(2, rt2:get_player("u_alpha").stats.bladeLevel)
     assert.are.equal(1, rt2:get_player("u_beta").stats.bladeLevel)
   end)

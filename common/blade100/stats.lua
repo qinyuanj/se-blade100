@@ -147,7 +147,7 @@ local UPGRADE_RUN_KEY = {
 }
 
 ---应用升级道具（1~8）到玩家状态，处理属性上限、溢出补偿、等额加血、无敌净化与全刀修复（R-001~R-003, R-013, R-030）
-function Stats.apply_upgrade(player, upgradeType, now)
+function Stats.apply_upgrade(player, upgradeType, now, opts)
   local ut = Config.UPGRADE_TYPE
   local isSlowed = (player.slowEnd or 0.0) > (now or 0.0)
   local overflow = false
@@ -189,7 +189,9 @@ function Stats.apply_upgrade(player, upgradeType, now)
     player.health = player.stats.maxHealth
     healAmount = player.health - beforeHp
   elseif overflow then
-    local bonus = Stats.round(player.stats.maxHealth * Config.OVERFLOW_HEAL_PCT)
+    local bonus = (opts and opts.flatOverflowHeal ~= nil)
+      and opts.flatOverflowHeal
+      or Stats.round(player.stats.maxHealth * Config.OVERFLOW_HEAL_PCT)
     local beforeHp = player.health
     player.health = math.min(player.stats.maxHealth, player.health + bonus)
     healAmount = player.health - beforeHp

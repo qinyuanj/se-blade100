@@ -119,6 +119,7 @@ function SeHost.create(rawEnv)
   local trackedChars = {}
   local trackedIceUnits = {}
   local trackedSoulOrbs = {}
+  local trackedWorldDrops = {}
   local charSyncCache = setmetatable({}, { __mode = "k" })
   local dummyContainer = nil
   local botContainer = nil
@@ -132,6 +133,7 @@ function SeHost.create(rawEnv)
     _trackedChars = trackedChars,
     _trackedIceUnits = trackedIceUnits,
     _trackedSoulOrbs = trackedSoulOrbs,
+    _trackedWorldDrops = trackedWorldDrops,
   }
 
   local initSeed = tonumber(e.rngSeed)
@@ -566,20 +568,26 @@ function SeHost.create(rawEnv)
     unit.ModelAlpha = visual.alpha
   end
 
-  local function apply_ice_visual(unit, visual, hp, maxHp)
+  local function apply_ice_visual(unit, visual, hp, maxHp, rewardKind, rewardId)
     apply_unit_colors(unit, visual)
     if unit.SetAttribute then
       unit:SetAttribute("B_IceKind", visual.kind)
       unit:SetAttribute("B_IceHp", hp)
       unit:SetAttribute("B_IceMaxHp", maxHp)
+      if rewardKind ~= nil then
+        unit:SetAttribute(Config.ATTRS.ICE_REWARD_KIND, rewardKind)
+      end
+      if rewardId ~= nil then
+        unit:SetAttribute(Config.ATTRS.ICE_REWARD_ID, rewardId)
+      end
     end
   end
 
-  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp)
+  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp, rewardKind, rewardId)
     if not World or not World.CreateUnit then
       return
     end
-    local visual = Protocol.ice_visual_spec(kind, hp, maxHp)
+    local visual = Protocol.ice_visual_spec(kind, hp, maxHp, rewardKind, rewardId)
     local unit = trackedIceUnits[id]
     if not unit then
       local renderY = (y or 0.0) + (visual.offsetY or 0.0)
@@ -618,7 +626,7 @@ function SeHost.create(rawEnv)
       end
     end
     if unit then
-      apply_ice_visual(unit, visual, hp, maxHp)
+      apply_ice_visual(unit, visual, hp, maxHp, rewardKind, rewardId)
     end
   end
 
@@ -667,6 +675,57 @@ function SeHost.create(rawEnv)
   function host.remove_soul_orb(id)
     local unit = trackedSoulOrbs[id]
     trackedSoulOrbs[id] = nil
+    if unit and unit.Destroy then
+      unit:Destroy()
+    end
+  end
+
+  function host.upsert_world_drop(drop)
+    if not World or not World.CreateUnit or not drop then
+      return
+    end
+    local id = drop.id
+    local visual = Protocol.loot_drop_visual_spec(drop.rewardKind, drop.rewardId)
+    local renderY = (drop.y or 0.0) + (visual.offsetY or 0.0)
+    local unit = trackedWorldDrops[id]
+    if not unit then
+      local props = {
+        Name = "LootDrop_" .. tostring(id),
+        Position = e.Vector3.New(drop.x, renderY, drop.z),
+        Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
+        CastShadow = visual.glow == true,
+      }
+      if visual.meshId and visual.meshId ~= "" then
+        props.RenderMeshId = visual.meshId
+      end
+      if visual.skinId and visual.skinId ~= "" then
+        props.SkinId = visual.skinId
+      end
+      unit = World:CreateUnit("RenderUnit", props)
+      trackedWorldDrops[id] = unit
+    elseif unit.PivotTo and e.CFrame then
+      unit:PivotTo(e.CFrame.New(drop.x, renderY, drop.z))
+    end
+    if unit then
+      apply_unit_colors(unit, visual)
+      if unit.SetAttribute then
+        local A = Config.ATTRS
+        unit:SetAttribute(A.DROP_ID, id)
+        unit:SetAttribute(A.DROP_KIND, drop.rewardKind)
+        unit:SetAttribute(A.DROP_REWARD_ID, drop.rewardId)
+        unit:SetAttribute(A.DROP_SOURCE, drop.source or "ice")
+        unit:SetAttribute(A.DROP_UNLOCK_AT, drop.unlockAt or 0.0)
+        unit:SetAttribute(A.DROP_EXPIRE_AT, drop.expireAt or 0.0)
+        unit:SetAttribute(A.DROP_SPAWN_AT, drop.spawnAt or 0.0)
+        unit:SetAttribute(A.DROP_ORIGIN_X, drop.originX or drop.x or 0.0)
+        unit:SetAttribute(A.DROP_ORIGIN_Z, drop.originZ or drop.z or 0.0)
+      end
+    end
+  end
+
+  function host.remove_world_drop(id)
+    local unit = trackedWorldDrops[id]
+    trackedWorldDrops[id] = nil
     if unit and unit.Destroy then
       unit:Destroy()
     end
