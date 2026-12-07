@@ -491,7 +491,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       end
     end
 
-    -- 越界 bladeCount = 12 钳制为 8；aliveBladeCount=0 且 reforgeRemain=0 时重铸面板隐藏；Dead 状态即使 reforgeRemain>0 也不显示重铸面板
+    -- 越界 bladeCount = 12 钳制为 10；aliveBladeCount=0 且 reforgeRemain=0 时重铸面板隐藏；Dead 状态即使 reforgeRemain>0 也不显示重铸面板
     hv:UpdateHud({
       state = Config.PLAYER_STATE.ALIVE,
       bladeCount = 12,
@@ -500,7 +500,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     }, 0, 101.0)
     assert.is_false(hv.nodes.panel_reforge.Visible)
     assert.is_true(hv.nodes.label_bladeAlive.Visible)
-    assert.are.equal("刀数 0/8", hv.nodes.label_bladeAlive.Text)
+    assert.are.equal("刀数 0/10", hv.nodes.label_bladeAlive.Text)
 
     hv:UpdateHud({
       state = Config.PLAYER_STATE.DEAD,

@@ -24,6 +24,11 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
     end
   end
 
+  -- 每次击杀按受害者复活次数轮换干净的决斗坐标，避免踩到上一轮击杀爆出的世界掉落物；并选取存活刀槽瞄准
+  local fightIdx = (victim.respawnCount or 0) % 10
+  local fightX = -90.0 + fightIdx * 20.0
+  local fightZ = ((victim.respawnCount or 0) % 2 == 0) and -40.0 or 40.0
+
   local guard = 0
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
@@ -34,13 +39,26 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
       host:set_player_position(victimId, 160.0, 2.0, -160.0)
       host:tick_frames(rt, 1, 1 / 30)
     else
-      local ang = Geometry.base_angle(killer.anchor, now + 1 / 60)
-      host:set_player_position(killerId, 0.0, 2.0, 0.0)
-      host:set_player_position(victimId, 2.0 * math.cos(ang), 2.0, 2.0 * math.sin(ang))
-      host:tick_frames(rt, 1, 1 / 30)
-      if victim.state == Config.PLAYER_STATE.ALIVE then
+      local aliveSlot = nil
+      for s = 0, killer.stats.bladeCount - 1 do
+        if (killer.blades[s + 1] or 0) > 0 then
+          aliveSlot = s
+          break
+        end
+      end
+      if aliveSlot == nil then
+        host:set_player_position(killerId, -160.0, 2.0, 160.0)
         host:set_player_position(victimId, 160.0, 2.0, -160.0)
-        host:tick_frames(rt, 8, 1 / 30)
+        host:tick_frames(rt, 1, 1 / 30)
+      else
+        local ang = Geometry.slot_angle(Geometry.base_angle(killer.anchor, now + 1 / 60), aliveSlot, killer.stats.bladeCount)
+        host:set_player_position(killerId, fightX, 2.0, fightZ)
+        host:set_player_position(victimId, fightX + 2.0 * math.cos(ang), 2.0, fightZ + 2.0 * math.sin(ang))
+        host:tick_frames(rt, 1, 1 / 30)
+        if victim.state == Config.PLAYER_STATE.ALIVE then
+          host:set_player_position(victimId, 160.0, 2.0, -160.0)
+          host:tick_frames(rt, 8, 1 / 30)
+        end
       end
     end
   end

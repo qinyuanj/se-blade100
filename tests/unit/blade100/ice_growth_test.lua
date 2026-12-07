@@ -6,24 +6,24 @@ local Spawner = require("server.blade100.spawner")
 local Runtime = require("server.blade100.runtime")
 
 describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
-  it("在线人数为 10/20/50/100 时动态冰封目标数精确为 71/87/135/215 且受 [70, 220] 钳制", function()
-    assert.are.equal(70, Spawner.target_ice_count(0))
-    assert.are.equal(70, Spawner.target_ice_count(5))
-    assert.are.equal(71, Spawner.target_ice_count(10))
-    assert.are.equal(87, Spawner.target_ice_count(20))
-    assert.are.equal(135, Spawner.target_ice_count(50))
-    assert.are.equal(215, Spawner.target_ice_count(100))
-    assert.are.equal(220, Spawner.target_ice_count(110))
+  it("在线人数为 10/20/50/100 时动态冰封目标数精确为 114/138/210/330 且受 [110, 330] 钳制", function()
+    assert.are.equal(110, Spawner.target_ice_count(0))
+    assert.are.equal(110, Spawner.target_ice_count(5))
+    assert.are.equal(114, Spawner.target_ice_count(10))
+    assert.are.equal(138, Spawner.target_ice_count(20))
+    assert.are.equal(210, Spawner.target_ice_count(50))
+    assert.are.equal(330, Spawner.target_ice_count(100))
+    assert.are.equal(330, Spawner.target_ice_count(110))
   end)
 
   it("补刷节流单次最多补充缺口的 35%（向上取整）且至少 2 个", function()
-    assert.are.equal(0, Spawner.refill_quota(71, 71))
-    assert.are.equal(0, Spawner.refill_quota(80, 71))
-    assert.are.equal(1, Spawner.refill_quota(70, 71))
-    assert.are.equal(2, Spawner.refill_quota(69, 71))
-    assert.are.equal(2, Spawner.refill_quota(68, 71))
-    assert.are.equal(25, Spawner.refill_quota(0, 71))
-    assert.are.equal(76, Spawner.refill_quota(0, 215))
+    assert.are.equal(0, Spawner.refill_quota(114, 114))
+    assert.are.equal(0, Spawner.refill_quota(120, 114))
+    assert.are.equal(1, Spawner.refill_quota(113, 114))
+    assert.are.equal(2, Spawner.refill_quota(112, 114))
+    assert.are.equal(2, Spawner.refill_quota(111, 114))
+    assert.are.equal(40, Spawner.refill_quota(0, 114))
+    assert.are.equal(116, Spawner.refill_quota(0, 330))
   end)
 
   it("普通冰封占 80%、稀有冰封占 20% 且掉落严格遵循分层池", function()
@@ -54,10 +54,10 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
     assert.is_true((rareCounts.Flashbang or 0) > 0)
   end)
 
-  it("Runtime 目标数随 10/20/50/100 在线人数精确切换为 71/87/135/215", function()
+  it("Runtime 目标数随 10/20/50/100 在线人数精确切换为 114/138/210/330", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 77 })
     local rt = Runtime.new(host)
-    local checkpoints = { [10] = 71, [20] = 87, [50] = 135, [100] = 215 }
+    local checkpoints = { [10] = 114, [20] = 138, [50] = 210, [100] = 330 }
     for i = 1, 100 do
       rt:on_player_join("u" .. i, "U" .. i)
       if checkpoints[i] then
@@ -83,22 +83,24 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     for i = 1, 10 do
       rt:on_player_join("p" .. i, "P" .. i)
     end
-    assert.are.equal(71, rt:get_ice_target_count())
+    assert.are.equal(114, rt:get_ice_target_count())
 
     -- 2.0s 前不补刷
     host:tick_frames(rt, 59, 1 / 30)
     assert.are.equal(0, count_map(host:get_ice_blocks()))
 
-    -- 到达 2.0s（60 帧）触发首次节流补刷：ceil(71 * 0.35) = 25
+    -- 到达 2.0s（60 帧）触发首次节流补刷：ceil(114 * 0.35) = 40
     host:tick_frames(rt, 1, 1 / 30)
     local blocks = host:get_ice_blocks()
-    assert.are.equal(25, count_map(blocks))
+    assert.are.equal(40, count_map(blocks))
 
-    -- 校验安全区 [-185, 185]^2、互相间距 >= 6.0m、距存活玩家 >= 8.0m、血量 30/80
+    -- 校验安全区 [-185, 185]^2、互相间距 >= 4.5m、距存活玩家 >= 8.0m、血量 30/80 且均已前置 roll 预览道具
     local list = {}
     for _, b in pairs(blocks) do
       list[#list + 1] = b
       assert.is_true(Geometry.is_in_safe_zone(b.x, b.z))
+      assert.is_not_nil(b.rewardKind)
+      assert.is_not_nil(b.rewardId)
       if b.kind == "normal" then
         assert.are.equal(30, b.hp)
         assert.are.equal(30, b.maxHp)
@@ -114,19 +116,19 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     end
     for i = 1, #list do
       for j = i + 1, #list do
-        assert.is_true(Geometry.xz_distance(list[i].x, list[i].z, list[j].x, list[j].z) >= 6.0 - 1e-9)
+        assert.is_true(Geometry.xz_distance(list[i].x, list[i].z, list[j].x, list[j].z) >= 4.5 - 1e-9)
       end
     end
 
-    -- 扩容到 50 人时目标变为 135，持续运行多个 2.0s 周期后收敛至 135 并出现普通与稀有两类
+    -- 扩容到 50 人时目标变为 210，持续运行多个 2.0s 周期后收敛至 210 并出现普通与稀有两类
     for i = 11, 50 do
       rt:on_player_join("p" .. i, "P" .. i)
     end
-    assert.are.equal(135, rt:get_ice_target_count())
+    assert.are.equal(210, rt:get_ice_target_count())
     for _ = 1, 20 do
       host:tick_frames(rt, 60, 1 / 30)
     end
-    assert.are.equal(135, count_map(host:get_ice_blocks()))
+    assert.are.equal(210, count_map(host:get_ice_blocks()))
 
     local normalCnt, rareCnt = 0, 0
     for _, b in pairs(host:get_ice_blocks()) do
@@ -152,7 +154,7 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     host:set_player_position("p1", 0.0, 2.0, 0.0)
 
     local seq = {}
-    for _ = 1, 2000 do
+    for _ = 1, 5000 do
       seq[#seq + 1] = 0.5
     end
     host:set_rand_seq(seq)
@@ -282,28 +284,38 @@ describe("blade100 ice break ownership & deterministic tie-break (R-021)", funct
     place_for_uhit(host, "p_a_late", ice, 3.0, 0.75)
     place_for_uhit(host, "p_z_early", ice, 3.0, 0.25)
 
-    -- 固定掉落 0.0 -> 道具 1（blade_level +1）
-    host:set_rand_seq({ 0.0 })
+    -- 设定冰箱前置预览道具为 blade_level；破冰只生成世界掉落物，不直接发奖
+    local rtIce = rt.iceBlocks[ice.id]
+    rtIce.rewardKind = "upgrade"
+    rtIce.rewardId = "blade_level"
+    rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.is_nil(host:get_ice_blocks()[ice.id])
-    assert.are.equal(2, host:get_character("p_z_early").attrs.B_Level)
+    -- 破冰瞬间两人均未直接升级（需等防瞬吸解锁后本体触碰拾取）
+    assert.are.equal(1, host:get_character("p_z_early").attrs.B_Level)
     assert.are.equal(1, host:get_character("p_a_late").attrs.B_Level)
 
     local batches = host:get_fx_batches()
     local lastBatch = batches[#batches]
     local breakEvents = 0
+    local spawnedDropId = nil
     for _, ev in ipairs(lastBatch) do
       if ev.type == "ice_break" and ev.iceId == ice.id then
         breakEvents = breakEvents + 1
         assert.are.equal("p_z_early", ev.killerId)
-        assert.are.equal("blade_level", ev.dropId)
+        assert.are.equal("blade_level", ev.rewardId)
+        spawnedDropId = ev.dropId
       end
     end
     assert.are.equal(1, breakEvents)
+    assert.is_not_nil(spawnedDropId)
+    local drop = host:get_world_drops()[spawnedDropId]
+    assert.is_not_nil(drop)
+    assert.are.equal("blade_level", drop.rewardId)
   end)
 
-  it("同帧扫掠命中时间相等时按 UserId 字典序唯一归属发奖", function()
+  it("同帧扫掠命中时间相等时按 UserId 字典序唯一归属破冰者并生成世界掉落物", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
     local rt = Runtime.new(host)
 
@@ -324,12 +336,23 @@ describe("blade100 ice break ownership & deterministic tie-break (R-021)", funct
     place_for_uhit(host, "u_beta", ice, 3.0, 0.50)
     place_for_uhit(host, "u_alpha", ice, 3.0, 0.50)
 
-    host:set_rand_seq({ 0.0 })
+    local rtIce = rt.iceBlocks[ice.id]
+    rtIce.rewardKind = "upgrade"
+    rtIce.rewardId = "blade_level"
+    rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.is_nil(host:get_ice_blocks()[ice.id])
-    assert.are.equal(2, host:get_character("u_alpha").attrs.B_Level)
-    assert.are.equal(1, host:get_character("u_beta").attrs.B_Level)
+    local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
+    local sawBreak = false
+    for _, ev in ipairs(lastBatch) do
+      if ev.type == "ice_break" and ev.iceId == ice.id then
+        sawBreak = true
+        assert.are.equal("u_alpha", ev.killerId)
+        assert.are.equal("blade_level", ev.rewardId)
+      end
+    end
+    assert.is_true(sawBreak)
   end)
 end)
 
@@ -356,14 +379,39 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     return host, rt, found
   end
 
+  local function set_ice_preroll(rt, ice, kind, randVal)
+    local rolled = Spawner.roll_ice_drop(kind, function() return randVal end)
+    local rtIce = rt.iceBlocks[ice.id]
+    rtIce.rewardKind = rolled.kind
+    rtIce.rewardId = rolled.id
+    rtIce.rewardType = rolled.type
+    return rolled
+  end
+
+  local function find_drop_for_ice(host, iceId)
+    local batches = host:get_fx_batches()
+    for b = #batches, 1, -1 do
+      for _, ev in ipairs(batches[b]) do
+        if ev.type == "ice_break" and ev.iceId == iceId and ev.dropId then
+          return host:get_world_drops()[ev.dropId], ev.dropId
+        end
+      end
+    end
+    return nil, nil
+  end
+
   local function break_ice_with_roll(host, rt, userId, ice, randVal)
+    set_ice_preroll(rt, ice, ice.kind, randVal)
     host:set_player_position(userId, ice.x - 2.0, ice.y, ice.z)
     while host:get_ice_blocks()[ice.id] do
-      if host:get_ice_blocks()[ice.id].hp <= rt:get_player(userId).stats.bladeMaxDur then
-        host:set_rand_seq({ randVal })
-      end
       host:tick_frames(rt, 6, 1 / 30)
     end
+    -- 破冰掉出世界掉落物：推进 0.45s 防瞬吸锁定期（15 帧 = 0.50s），再本体走到掉落物坐标拾取
+    local drop = find_drop_for_ice(host, ice.id)
+    assert.is_not_nil(drop)
+    host:tick_frames(rt, 15, 1 / 30)
+    host:set_player_position(userId, drop.x, drop.y or ice.y, drop.z)
+    host:tick_frames(rt, 1, 1 / 30)
   end
 
   it("纯属性成长：1~6 项升级、硬上限、等额加血、减速状态下移速上限与满上限 20% 溢出补偿", function()
@@ -456,18 +504,27 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
-    -- 1) 升转速（type 3，普通池第3项 -> rand = 2.5/9）检查相位零跳变 (< 1e-6 rad)
+    -- 1) 升转速（type 3，普通池第3项 -> rand = 2.5/9）检查破冰掉落+解锁后拾取时相位零跳变 (< 1e-6 rad)
+    set_ice_preroll(rt, normalList[1], "normal", 2.5 / 9.0)
     host:set_player_position("p1", normalList[1].x - 2.0, normalList[1].y, normalList[1].z)
     host:tick_frames(rt, 1, 1 / 30) -- 30 -> 20
     host:tick_frames(rt, 6, 1 / 30) -- 20 -> 10
-    host:tick_frames(rt, 5, 1 / 30) -- 冷却将满
+    host:tick_frames(rt, 6, 1 / 30) -- 致命一击破冰生成世界掉落物
+    assert.is_nil(host:get_ice_blocks()[normalList[1].id])
+    local spdDrop = find_drop_for_ice(host, normalList[1].id)
+    assert.is_not_nil(spdDrop)
+    -- 防瞬吸期内本体贴脸也不拾取
+    host:set_player_position("p1", spdDrop.x, spdDrop.y or normalList[1].y, spdDrop.z)
+    host:tick_frames(rt, 1, 1 / 30)
+    assert.are.equal(90, p1.stats.bladeSpeedDeg)
+    -- 等待 0.45s 锁定期结束，记录旧锚点并在拾取瞬间校验相位零跳变
+    host:tick_frames(rt, 13, 1 / 30)
     local oldAnchor = {
       anchorTime = p1.anchor.anchorTime,
       anchorTheta = p1.anchor.anchorTheta,
       omegaRad = p1.anchor.omegaRad,
     }
-    host:set_rand_seq({ 2.5 / 9.0 })
-    host:tick_frames(rt, 1, 1 / 30) -- 致命一击升级转速
+    host:tick_frames(rt, 1, 1 / 30) -- 解锁并本体拾取升级转速
     local expectedTheta = Geometry.base_angle(oldAnchor, host.now())
     local afterTheta = Geometry.base_angle(p1.anchor, host.now())
     assert.are.equal(110, p1.stats.bladeSpeedDeg)
@@ -511,7 +568,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
     assert.are.equal(7, char1.attrs.B_Mask) -- 替换旧道具仍不修刀！
 
-    -- 6) 满级 Lv10 后再破冰拾取道具 1 触发端到端溢出补偿（回满刀 + 20% 最大生命）与 FX/HUD 同步
+    -- 6) 满级 Lv10 后再破冰拾取道具 1 触发端到端溢出补偿（D7：回满刀 + 固定 +30 HP）与 FX/HUD 同步
     for _ = 1, 9 do
       Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
@@ -522,14 +579,14 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     break_ice_with_roll(host, rt, "p1", normalList[8], 0.05) -- 道具 1（Lv10 满配溢出）
     assert.are.equal(10, char1.attrs.B_Level)
     assert.are.equal(15, char1.attrs.B_Mask)
-    assert.are.equal(106, char1.controller.health) -- 80 + 20% * 130 (26) = 106
+    assert.are.equal(110, char1.controller.health) -- 80 + 30 (Config.OVERFLOW_FLAT_HEAL) = 110
 
     local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
     local sawOverflow = false
     for _, ev in ipairs(lastBatch) do
-      if ev.type == "ice_break" and ev.overflow then
+      if ev.type == "loot_drop_pickup" and ev.overflow then
         sawOverflow = true
-        assert.are.equal(26, ev.healAmount)
+        assert.are.equal(30, ev.healAmount)
       end
     end
     assert.is_true(sawOverflow)
