@@ -46,4 +46,9 @@ describe("deploy_plan", function()
     HOST_ENTRIES = {}
     assert.same({}, plan.stale(WS, list_entries))
   end)
+
+  it("显式传入空 realms 列表时返回空计划而非隐式回退三端", function()
+    assert.same({}, plan.targets(WS, list_entries, {}))
+    assert.same({}, plan.stale(WS, list_entries, {}))
+  end)
 end)

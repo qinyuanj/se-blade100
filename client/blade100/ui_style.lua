@@ -226,6 +226,37 @@ UiStyle.HELD_ITEM_META = {
   },
 }
 
+-- HUD 提示文案单一真源（由 hud_controller 与 ui_hud_view 共用，禁止双写）
+UiStyle.UPGRADE_LABELS = {
+  blade_level  = "刀具等级+1",
+  blade_count  = "刀子数量+1",
+  blade_speed  = "刀子转速+30°/s",
+  blade_length = "刀子长度+1m",
+  walk_speed   = "移动速度+15%",
+  max_health   = "生命上限+30%",
+  shield       = "无敌保护罩+10s",
+  heal_all     = "恢复所有生命",
+}
+
+UiStyle.HELD_ITEM_LABELS = {
+  Snowball  = "冰雪球",
+  Flashbang = "震撼弹",
+  Teleport  = "传送符",
+  Potion    = "恢复药",
+}
+
+UiStyle.HELD_CAST_TIPS = {
+  Snowball  = "释放冰雪球：30m 内敌人减速",
+  Flashbang = "释放震撼弹：30m 内敌人眩晕",
+  Teleport  = "使用传送符：向前方瞬移",
+  Potion    = "使用恢复药：生命与刀阵已回满",
+}
+
+UiStyle.CONTROL_TIPS = {
+  stun = "受到震撼弹眩晕，无法移动跳跃或使用道具！",
+  slow = "受到冰雪球减速，移动速度降低 50%！",
+}
+
 -- 6 项成长属性有序表（严格按 lv/cnt/spd/len/move/hp 顺序）
 UiStyle.STAT_META = {
   {
