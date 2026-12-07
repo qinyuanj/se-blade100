@@ -703,4 +703,54 @@ describe("blade100 held items & 5x5 state matrix", function()
     -- 射线过滤列表包含玩家角色与冰封单位
     assert.are.equal(2, #lastRaycastParams.FilterDescendantsInstances)
   end)
+
+  it("冰雪球广播的 control_applied 附带目标世界坐标 (x, y, z)，且施法者 slowEnd==0、walkSpeed 不变", function()
+    local host = FakeHost.new({ start_time = 10.0, seed = 505 })
+    local rt = Runtime.new(host)
+
+    rt:on_player_join("caster", "Caster")
+    rt:on_player_join("enemy_1", "Enemy1")
+    rt:spawn_bot_entity("__bot_7", "Bot7", "mid", "chaser", { x = -8.0, y = 3.0, z = 9.5 })
+
+    host:set_time(16.0)
+    rt:_step_status_timers(16.0)
+
+    host:set_player_position("caster", 2.0, 2.0, 3.0)
+    host:set_player_position("enemy_1", 14.5, 2.5, -6.0)
+    host:set_player_position("__bot_7", -8.0, 3.0, 9.5)
+
+    local pCaster = rt:get_player("caster")
+    local casterSpeedBefore = host:get_character("caster").controller.walkSpeed
+    Stats.apply_held_item(pCaster, Config.HELD_ITEM.SNOWBALL)
+    local res = rt:on_intent("caster", { kind = "UseHeldItem" })
+
+    assert.is_true(res.used)
+    assert.are.equal(0.0, pCaster.slowEnd)
+    assert.are.equal(0.0, host:get_character("caster").attrs.B_SlowEnd)
+    assert.is_near(casterSpeedBefore, host:get_character("caster").controller.walkSpeed, 1e-9)
+
+    local batches = host:get_fx_batches()
+    local lastBatch = batches[#batches]
+    assert.is_table(lastBatch)
+
+    local controlByTarget = {}
+    for _, ev in ipairs(lastBatch) do
+      if ev.type == "control_applied" then
+        controlByTarget[ev.targetId] = ev
+      end
+    end
+
+    assert.is_nil(controlByTarget["caster"])
+    assert.is_not_nil(controlByTarget["enemy_1"])
+    assert.are.equal("slow", controlByTarget["enemy_1"].controlKind)
+    assert.is_near(14.5, controlByTarget["enemy_1"].x, 1e-9)
+    assert.is_near(2.5, controlByTarget["enemy_1"].y, 1e-9)
+    assert.is_near(-6.0, controlByTarget["enemy_1"].z, 1e-9)
+
+    assert.is_not_nil(controlByTarget["__bot_7"])
+    assert.are.equal("slow", controlByTarget["__bot_7"].controlKind)
+    assert.is_near(-8.0, controlByTarget["__bot_7"].x, 1e-9)
+    assert.is_near(3.0, controlByTarget["__bot_7"].y, 1e-9)
+    assert.is_near(9.5, controlByTarget["__bot_7"].z, 1e-9)
+  end)
 end)

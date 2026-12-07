@@ -550,4 +550,104 @@ describe("blade100 client visual tiers & HUD controller", function()
     })
     assert.are.equal("KingEggy", leaderNameLabel.Text)
   end)
+
+  it("localUserId==nil 或 PushFxEvent(ev, nil, t) 收到敌方 control_applied(slow) 绝不误弹减速提示，且按 affected 区分命中人数", function()
+    local UiHudView = require("client.blade100.ui_hud_view")
+
+    -- 1) HudController：localUserId 为 nil 时，敌方 control_applied(slow) 不得放行弹出提示
+    local nilTips = {}
+    local hudNil = HudController.new({
+      localUserId = nil,
+      show_tips = function(msg, dur) nilTips[#nilTips + 1] = { msg = msg, dur = dur } end,
+    })
+    hudNil:on_fx_message({
+      events = {
+        { type = "control_applied", controlKind = "slow", casterId = "p1", targetId = "enemy_1", duration = 10.0 },
+        { type = "held_item_used", casterId = "p1", itemId = "Snowball", affected = { "enemy_1" } },
+      },
+    })
+    assert.are.equal(0, #nilTips)
+
+    -- 2) HudController：兼容 number/string ID，且 held_item_used 按 affected 区分命中 0 人 / N 人
+    local casterTips = {}
+    local hudCaster = HudController.new({
+      localUserId = 1001,
+      show_tips = function(msg, dur) casterTips[#casterTips + 1] = { msg = msg, dur = dur } end,
+    })
+    hudCaster:on_fx_message({
+      events = {
+        { type = "held_item_used", casterId = "1001", itemId = "Snowball", affected = {} },
+        { type = "held_item_used", casterId = "1001", itemId = "Snowball", affected = { "e1", "e2" } },
+        { type = "control_applied", controlKind = "slow", casterId = "1001", targetId = "e1", duration = 10.0 },
+      },
+    })
+    assert.are.equal(2, #casterTips)
+    assert.matches("无有效目标", casterTips[1].msg)
+    assert.matches("命中 2 名敌人", casterTips[2].msg)
+
+    -- 3) UiHudView：构造最小 mock world，测试 PushFxEvent(ev, nil, t) 在有无 _localUserId 两种场景下均不误弹敌方减速提示
+    local function make_ui_view(initLocalId)
+      local viewTips = {}
+      local world = {
+        CreateUnit = function(_, unitType, props)
+          local u = { unitType = unitType, Visible = true }
+          for k, v in pairs(props or {}) do u[k] = v end
+          return u
+        end,
+      }
+      local view = UiHudView.new()
+      view:Init({
+        world = world,
+        rootNode = { Name = "Root" },
+        sw = 1280,
+        sh = 720,
+        localUserId = initLocalId,
+        showTipsFn = function(msg, dur) viewTips[#viewTips + 1] = { msg = msg, dur = dur } end,
+      })
+      return view, viewTips
+    end
+
+    -- 3a) 未设置 localUserId 时，PushFxEvent(ev, nil, t) 严格屏蔽敌方 control_applied(slow)
+    local viewNil, tipsNil = make_ui_view(nil)
+    viewNil:PushFxEvent({
+      type = "control_applied",
+      controlKind = "slow",
+      casterId = "caster",
+      targetId = "enemy_1",
+      duration = 10.0,
+    }, nil, 10.0)
+    assert.are.equal(0, #tipsNil)
+    viewNil:Destroy()
+
+    -- 3b) 已设置 localUserId="caster" 时，PushFxEvent(ev, nil, t) 使用回退后的 effLocalId：
+    --     敌方 control_applied(slow) 不误弹；自身 held_item_used(Snowball, affected={}) 提示无有效目标
+    local viewCaster, tipsCaster = make_ui_view("caster")
+    viewCaster:PushFxEvent({
+      type = "held_item_used",
+      casterId = "caster",
+      itemId = "Snowball",
+      affected = {},
+    }, nil, 10.0)
+    viewCaster:PushFxEvent({
+      type = "control_applied",
+      controlKind = "slow",
+      casterId = "caster",
+      targetId = "enemy_1",
+      duration = 10.0,
+    }, nil, 10.1)
+    assert.are.equal(1, #tipsCaster)
+    assert.matches("无有效目标", tipsCaster[1].msg)
+
+    -- 3c) 自己被敌方减速时（targetId == "caster"）正常弹出减速提示
+    viewCaster:PushFxEvent({
+      type = "control_applied",
+      controlKind = "slow",
+      casterId = "enemy_1",
+      targetId = "caster",
+      duration = 10.0,
+    }, nil, 12.0)
+    assert.are.equal(2, #tipsCaster)
+    assert.matches("受到冰雪球减速", tipsCaster[2].msg)
+    viewCaster:Destroy()
+  end)
 end)

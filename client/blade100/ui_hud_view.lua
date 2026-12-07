@@ -315,7 +315,7 @@ end
 -- FX 文案格式化与分层归类
 -- ============================================================================
 local function is_for_local(targetId, localId)
-  return not localId or targetId == localId
+  return ids_match(targetId, localId)
 end
 
 local FX_FORMATTERS = {
@@ -337,9 +337,9 @@ local FX_FORMATTERS = {
     end
   end,
   player_kill = function(ev, localId)
-    if (not localId and ev.killerId ~= nil) or (localId and ev.killerId == localId) then
+    if is_for_local(ev.killerId, localId) then
       return ev.msg or (ev.isDoubleKill and "同帧双杀！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
-    elseif localId and ev.victimId == localId then
+    elseif is_for_local(ev.victimId, localId) then
       return ev.msg or (ev.isDoubleKill and "同帧双杀！已被击败" or "已被击败！"), 1.8, true, "阵亡"
     end
   end,
@@ -381,7 +381,26 @@ local FX_FORMATTERS = {
   end,
   held_item_used = function(ev, localId)
     if is_for_local(ev.casterId, localId) then
-      local msg = ev.msg or HELD_CAST_TIPS[ev.itemId]
+      local msg = ev.msg
+      if not msg then
+        if ev.itemId == Config.HELD_ITEM.SNOWBALL then
+          local hitCount = type(ev.affected) == "table" and #ev.affected or 0
+          if hitCount > 0 then
+            msg = str_format("释放冰雪球：命中 %d 名敌人（减速 10s）", hitCount)
+          else
+            msg = "释放冰雪球：范围内无有效目标"
+          end
+        elseif ev.itemId == Config.HELD_ITEM.FLASHBANG then
+          local hitCount = type(ev.affected) == "table" and #ev.affected or 0
+          if hitCount > 0 then
+            msg = str_format("释放震撼弹：命中 %d 名敌人（眩晕 3s）", hitCount)
+          else
+            msg = "释放震撼弹：范围内无有效目标"
+          end
+        else
+          msg = HELD_CAST_TIPS[ev.itemId]
+        end
+      end
       if msg then
         return msg, 1.5, false, nil
       end
@@ -411,7 +430,7 @@ local FX_FORMATTERS = {
     end
   end,
   player_respawn = function(ev, localId)
-    if (not localId and ev.userId ~= nil) or (localId and ev.userId == localId) then
+    if is_for_local(ev.userId, localId) then
       if ev.msg then
         return ev.msg, 1.8, false, nil
       end
@@ -2328,7 +2347,7 @@ local function push_fx_event_instance(self, ev, localUserId, now)
 
   process_combat_juice(self, ev, effLocalId, tNow)
 
-  local msg, dur, isHighPrio, tagLabel = format_fx_message(ev, localUserId)
+  local msg, dur, isHighPrio, tagLabel = format_fx_message(ev, effLocalId)
   if not msg or msg == "" then
     return
   end

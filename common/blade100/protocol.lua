@@ -117,19 +117,22 @@ local FRESNEL_MODE_MAP = {
   hit_flash = Config.FRESNEL_HIT_FLASH,
 }
 
----按统一优先级裁决角色菲涅尔光效模式（无敌罩 > 榜首 > 眩晕 > 减速 > none）
+local SLOW_FRESNEL_MIN_SCALE = 0.72
+local SLOW_FRESNEL_MIN_INTENSITY = 40
+
+---按统一优先级裁决角色菲涅尔光效模式（无敌罩 > 眩晕 > 减速 > 榜首 > none，确保受控态不被榜首红光吞没）
 function Protocol.resolve_fresnel_mode(isLeader, isShielded, isStunned, isSlowed)
   if isShielded then
     return "shield"
-  end
-  if isLeader then
-    return "leader"
   end
   if isStunned then
     return "stun"
   end
   if isSlowed then
     return "slow"
+  end
+  if isLeader then
+    return "leader"
   end
   return "none"
 end
@@ -146,11 +149,22 @@ end
 function Protocol.fresnel_spec(mode)
   local cfg = FRESNEL_MODE_MAP[mode] or Config.FRESNEL_NONE
   local resolvedMode = FRESNEL_MODE_MAP[mode] and mode or "none"
+  local scale = cfg.scale
+  local intensity = cfg.intensity
+  if resolvedMode == "slow" then
+    -- 抬升减速态冰蓝菲涅尔缩放与强度，避免低强度在亮场景中被吞没
+    if (scale or 0.0) < SLOW_FRESNEL_MIN_SCALE then
+      scale = SLOW_FRESNEL_MIN_SCALE
+    end
+    if (intensity or 0.0) < SLOW_FRESNEL_MIN_INTENSITY then
+      intensity = SLOW_FRESNEL_MIN_INTENSITY
+    end
+  end
   return {
     mode = resolvedMode,
-    scale = cfg.scale,
+    scale = scale,
     color = { r = cfg.r, g = cfg.g, b = cfg.b, a = cfg.a },
-    intensity = cfg.intensity,
+    intensity = intensity,
   }
 end
 

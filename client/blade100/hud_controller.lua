@@ -45,8 +45,35 @@ local function format_ice_break_tip(ev)
   return nil
 end
 
+local function ids_match(a, b)
+  if a == nil or b == nil then
+    return false
+  end
+  if a == b then
+    return true
+  end
+  return type(a) ~= type(b) and tostring(a) == tostring(b)
+end
+
 local function is_for_local(targetId, localId)
-  return not localId or targetId == localId
+  return ids_match(targetId, localId)
+end
+
+local function format_held_item_used_tip(ev)
+  if ev.itemId == Config.HELD_ITEM.SNOWBALL then
+    local hitCount = type(ev.affected) == "table" and #ev.affected or 0
+    if hitCount > 0 then
+      return string.format("释放冰雪球：命中 %d 名敌人（减速 10s）", hitCount)
+    end
+    return "释放冰雪球：范围内无有效目标"
+  elseif ev.itemId == Config.HELD_ITEM.FLASHBANG then
+    local hitCount = type(ev.affected) == "table" and #ev.affected or 0
+    if hitCount > 0 then
+      return string.format("释放震撼弹：命中 %d 名敌人（眩晕 3s）", hitCount)
+    end
+    return "释放震撼弹：范围内无有效目标"
+  end
+  return HELD_CAST_TIPS[ev.itemId]
 end
 
 local function format_soul_orb_tip(ev)
@@ -65,7 +92,7 @@ local FX_TIP_FORMATTERS = {
   end,
   held_item_used = function(ev, localId)
     if is_for_local(ev.casterId, localId) then
-      return HELD_CAST_TIPS[ev.itemId], 1.5
+      return format_held_item_used_tip(ev), 1.5
     end
   end,
   control_applied = function(ev, localId)
@@ -87,14 +114,14 @@ local FX_TIP_FORMATTERS = {
     end
   end,
   player_hit = function(ev, localId)
-    if localId and ev.victimId == localId then
+    if is_for_local(ev.victimId, localId) then
       return string.format("受到攻击 -%d 生命", ev.damage or 0), 1.0
     end
   end,
   player_kill = function(ev, localId)
-    if localId and ev.killerId == localId then
+    if is_for_local(ev.killerId, localId) then
       return (ev.isDoubleKill and "同帧双杀！击杀对手" or "击杀对手！"), 1.5
-    elseif localId and ev.victimId == localId then
+    elseif is_for_local(ev.victimId, localId) then
       return (ev.isDoubleKill and "同帧双杀！已被击败" or "已被击败！"), 2.0
     end
   end,
@@ -104,7 +131,7 @@ local FX_TIP_FORMATTERS = {
     end
   end,
   player_respawn = function(ev, localId)
-    if localId and ev.userId == localId then
+    if is_for_local(ev.userId, localId) then
       if ev.mode == Config.RESPAWN_MODE.KEEP then
         return "保级复活：已保留局内属性并恢复满血满刀！", 1.8
       elseif ev.mode == Config.RESPAWN_MODE.COIN then

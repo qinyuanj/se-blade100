@@ -54,6 +54,8 @@ local TRAUMA_GAIN = JUICE.TRAUMA_GAIN or {}
 
 local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y
 local TELEPORT_ITEM_ID = Config.HELD_ITEM.TELEPORT
+local SNOWBALL_ITEM_ID = Config.HELD_ITEM.SNOWBALL
+local FLASHBANG_ITEM_ID = Config.HELD_ITEM.FLASHBANG
 local VICTIM_HIT_OFFSET = 0.45
 
 local SHAKE_TYPE_BY_KIND = {
@@ -517,6 +519,7 @@ function FxPlayer:_is_self_event(ev)
     or ev.killerId == localId
     or ev.ownerId == localId
     or ev.casterId == localId
+    or ev.targetId == localId
     or ev.userId == localId
     or ev.playerA == localId
     or ev.playerB == localId
@@ -1361,6 +1364,25 @@ function FxPlayer:_handle_held_item_used(ev, now)
     return
   end
 
+  -- 冰雪球受击冰爆特效归属到 control_applied 目标侧，施法者脚下仅播施法音效避免误判为对自己释放
+  if ev.itemId == SNOWBALL_ITEM_ID then
+    if isSelf then
+      local x, y, z = self:_resolve_self_pos(ev, ev.casterId, nil)
+      self:_play_local_or_2d_sound(itemCfg.audioId, x, y, z, itemCfg.duration, itemCfg.volume, nil, now)
+      return
+    end
+    local x, y, z = self:_resolve_pos_in_view(ev, ev.casterId, nil)
+    if x == nil then
+      return
+    end
+    local importance = self:classify_importance(ev, x, z)
+    self:acquire_sound_slot(
+      self.generalSoundPool, GENERAL_SOUND_POOL_MAX,
+      itemCfg.audioId, itemCfg.duration, now, importance, x, y, z, itemCfg.volume, nil
+    )
+    return
+  end
+
   if isSelf then
     local x, y, z = self:_resolve_self_pos(ev, ev.casterId, nil)
     if x ~= nil then
@@ -1382,6 +1404,48 @@ function FxPlayer:_handle_held_item_used(ev, now)
   self:acquire_sound_slot(
     self.generalSoundPool, GENERAL_SOUND_POOL_MAX,
     itemCfg.audioId, itemCfg.duration, now, importance, x, y, z, itemCfg.volume, nil
+  )
+end
+
+function FxPlayer:_handle_control_applied(ev, now)
+  local itemId = (ev.controlKind == "slow" and SNOWBALL_ITEM_ID)
+    or (ev.controlKind == "stun" and FLASHBANG_ITEM_ID)
+    or nil
+  local itemCfg = itemId and FX_ASSETS.held_item_used and FX_ASSETS.held_item_used[itemId]
+  if not itemCfg or not itemCfg.effectId then
+    return
+  end
+
+  local localId = self:_get_local_id()
+  local isLocalTarget = (localId ~= nil and ev.targetId == localId)
+  local isLocalCaster = (localId ~= nil and ev.casterId == localId)
+
+  -- 优先使用事件携带的目标世界坐标 (ev.x, ev.y, ev.z)，支持 Bot/Dummy 无 Players 对象场景
+  if isLocalTarget then
+    local x, y, z = self:_resolve_self_pos(ev, ev.targetId, SPAWN_DEFAULT_Y)
+    if x ~= nil then
+      self:_play_local_effect(itemCfg.effectId, x, y, z, itemCfg.duration, now)
+    end
+    self:_play_local_or_2d_sound(itemCfg.audioId, x, y, z, itemCfg.duration, itemCfg.volume, nil, now)
+    return
+  end
+
+  if isLocalCaster then
+    local x, y, z = self:_resolve_pos(ev, ev.targetId, SPAWN_DEFAULT_Y)
+    if x ~= nil then
+      self:_play_local_effect(itemCfg.effectId, x, y, z, itemCfg.duration, now)
+    end
+    return
+  end
+
+  local x, y, z = self:_resolve_pos_in_view(ev, ev.targetId, SPAWN_DEFAULT_Y)
+  if x == nil then
+    return
+  end
+  local importance = self:classify_importance(ev, x, z)
+  self:acquire_effect_slot(
+    self.generalEffectPool, GENERAL_EFFECT_POOL_MAX,
+    itemCfg.effectId, itemCfg.duration, now, importance, x, y, z
   )
 end
 
@@ -1444,6 +1508,11 @@ function FxPlayer:handle_event(ev)
 
   if kind == "held_item_used" then
     self:_handle_held_item_used(ev, now)
+    return
+  end
+
+  if kind == "control_applied" then
+    self:_handle_control_applied(ev, now)
     return
   end
 

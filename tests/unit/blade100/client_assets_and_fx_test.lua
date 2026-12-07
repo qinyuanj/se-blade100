@@ -368,6 +368,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fxPlayer:handle_event({ type = "player_kill", x = 5.0, y = 2.0, z = 5.0, isDoubleKill = false })
     fxPlayer:handle_event({ type = "player_kill", x = 6.0, y = 2.0, z = 5.0, isDoubleKill = true })
     fxPlayer:handle_event({ type = "held_item_used", itemId = "Snowball", x = 4.0, z = 0.0 })
+    fxPlayer:handle_event({ type = "control_applied", controlKind = "slow", targetId = "enemy_1", x = 14.0, y = 2.0, z = 0.0 })
     fxPlayer:handle_event({ type = "held_item_used", itemId = "Flashbang", x = 4.0, z = 0.0 })
     fxPlayer:handle_event({
       type = "held_item_used", itemId = "Teleport",
@@ -732,5 +733,87 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     now = 2.10
     fxPlayer:begin_frame(now)
     assert.are.equal(shakesAtZero, #shakes)
+  end)
+
+  it("冰雪球特效归属：施法者脚下不播受击冰爆，control_applied(slow/stun) 在目标坐标播特效（支持 Bot/Dummy）", function()
+    local now = 5.0
+    local createdFx, createdSfx, localSounds = {}, {}, {}
+
+    local fxPlayer = FxPlayer.new({
+      get_local_user_id = function() return "caster" end,
+      get_time = function() return now end,
+      get_local_position = function() return 0.0, 2.0, 0.0 end,
+      get_player_position = function(uid)
+        if uid == "caster" then
+          return 0.0, 2.0, 0.0
+        end
+        -- Bot/Dummy 不在 Players 列表中，返回 nil
+        return nil
+      end,
+      create_effect_unit = function(effectId, x, y, z, duration)
+        local u = { effectId = effectId, x = x, y = y, z = z, duration = duration }
+        createdFx[#createdFx + 1] = u
+        return u
+      end,
+      replay_effect_unit = function() end,
+      create_sound_unit = function(audioId, x, y, z, volume)
+        local u = { audioId = audioId, x = x, y = y, z = z, volume = volume }
+        createdSfx[#createdSfx + 1] = u
+        return u
+      end,
+      replay_sound_unit = function() end,
+      play_local_sound = function(audioId, volume, speed)
+        localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
+        return true
+      end,
+    })
+
+    -- 1) 本地施放冰雪球：仅播施法音效，绝不在施法者脚下 (0, 2, 0) 播 official://effect/1228
+    fxPlayer:handle_event({
+      type = "held_item_used",
+      casterId = "caster",
+      itemId = "Snowball",
+      x = 0.0,
+      y = 2.0,
+      z = 0.0,
+      affected = { "__bot_3" },
+    })
+    assert.are.equal(0, #createdFx)
+    assert.are.equal(1, #createdSfx)
+    assert.are.equal("official://audio/10744", createdSfx[1].audioId)
+
+    -- 2) 收到 control_applied(slow, targetId="__bot_3", x=18, y=2.5, z=-6)：在目标坐标播 official://effect/1228
+    fxPlayer:handle_event({
+      type = "control_applied",
+      controlKind = "slow",
+      casterId = "caster",
+      targetId = "__bot_3",
+      x = 18.0,
+      y = 2.5,
+      z = -6.0,
+      duration = 10.0,
+    })
+    assert.are.equal(1, #createdFx)
+    assert.are.equal("official://effect/1228", createdFx[1].effectId)
+    assert.is_near(18.0, createdFx[1].x, 1e-6)
+    assert.is_near(2.5, createdFx[1].y, 1e-6)
+    assert.is_near(-6.0, createdFx[1].z, 1e-6)
+
+    -- 3) 收到 control_applied(stun, targetId="__gm_dummy_1", x=-12, y=2, z=8)：在目标坐标播 official://effect/2264
+    fxPlayer:handle_event({
+      type = "control_applied",
+      controlKind = "stun",
+      casterId = "caster",
+      targetId = "__gm_dummy_1",
+      x = -12.0,
+      y = 2.0,
+      z = 8.0,
+      duration = 3.0,
+    })
+    assert.are.equal(2, #createdFx)
+    assert.are.equal("official://effect/2264", createdFx[2].effectId)
+    assert.is_near(-12.0, createdFx[2].x, 1e-6)
+    assert.is_near(2.0, createdFx[2].y, 1e-6)
+    assert.is_near(8.0, createdFx[2].z, 1e-6)
   end)
 end)

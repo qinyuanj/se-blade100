@@ -546,12 +546,22 @@ function Runtime:on_intent(userId, payload)
           self:_sync_player(target, now)
           self:_send_hud(target, now)
           if controlKind then
+            local tx, ty, tz = nil, nil, nil
+            if self.host.get_player_position then
+              tx, ty, tz = self.host.get_player_position(targetId)
+            end
+            if tx == nil then
+              tx, ty, tz = target.x, target.y, target.z
+            end
             fxEvents[#fxEvents + 1] = {
               type = "control_applied",
               controlKind = controlKind,
               casterId = userId,
               targetId = targetId,
               duration = outcome.duration,
+              x = tx,
+              y = ty,
+              z = tz,
             }
           end
         end
