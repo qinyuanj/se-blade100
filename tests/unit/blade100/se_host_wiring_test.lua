@@ -37,6 +37,9 @@ local function make_mock_se_env()
     RaycastFilterType = {
       Exclude = 0,
     },
+    BodyType = {
+      Static = 1,
+    },
   }
   env.Vector3 = {
     New = function(x, y, z)
@@ -282,7 +285,7 @@ describe("se_host SE 引擎适配连线", function()
     assert.are.equal(0, started.runtime:get_player_count())
   end)
 
-  it("在 SE 环境中创建/区分普通与稀有冰封 RenderUnit 并下发 HUD 与 FX RemoteEvent", function()
+  it("在 SE 环境中创建/区分普通与稀有冰封 WorldUnit 并下发 HUD 与 FX RemoteEvent", function()
     local env, driver = make_mock_se_env()
     local started = SeHost.start(env)
     driver.add_player("u1", "P1")
@@ -293,7 +296,7 @@ describe("se_host SE 引擎适配连线", function()
     assert.are.equal(1, #stateEv.sentClient)
     assert.are.equal("hud_stats", stateEv.sentClient[1].args.kind)
 
-    -- 2.0s 后刷新冰封，创建普通与稀有 RenderUnit 并区分外观与属性
+    -- 2.0s 后刷新冰封，创建普通与稀有 WorldUnit 并区分外观与属性
     for _ = 1, 60 do
       driver.tick(1 / 30)
     end
@@ -302,8 +305,12 @@ describe("se_host SE 引擎适配连线", function()
     local renderUnits, effectUnits = {}, {}
     local sawNormal, rareCount = false, 0
     for _, u in ipairs(units) do
-      if u.unitType == "RenderUnit" then
+      if u.unitType == "WorldUnit" then
         renderUnits[#renderUnits + 1] = u
+        assert.is_true(u.props.CanCollide)
+        assert.is_true(u.props.CanQuery)
+        assert.is_true(u.props.PhysicsActive)
+        assert.are.equal(1, u.props.BodyType)
         if u.attrs.B_IceKind == "normal" then
           sawNormal = true
         elseif u.attrs.B_IceKind == "rare" then

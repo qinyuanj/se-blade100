@@ -672,6 +672,7 @@ describe("blade100 held items & 5x5 state matrix", function()
       Enums = {
         ControllerStateType = { EggyLiftStart = 1, Climbing = 2, EggyRush = 3, EggyRoll = 4, Jumping = 5 },
         RaycastFilterType = { Exclude = 0 },
+        BodyType = { Static = 1 },
       },
       RaycastParams = { New = function() return { FilterDescendantsInstances = {} } end },
       RemoteEvent = {

@@ -117,6 +117,7 @@ local function make_server_mock_env(counters)
       Jumping = "Jumping",
     },
     RaycastFilterType = { Exclude = 0 },
+    BodyType = { Static = 1 },
   }
   env.Vector3 = {
     New = function(x, y, z)

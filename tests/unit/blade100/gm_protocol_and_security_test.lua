@@ -134,6 +134,7 @@ local function make_mock_se_server_env(isStudioValue)
         Jumping = "Jumping",
       },
       RaycastFilterType = { Exclude = 0 },
+      BodyType = { Static = 1 },
     },
     Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
     Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },

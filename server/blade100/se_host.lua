@@ -588,14 +588,22 @@ function SeHost.create(rawEnv)
         Position = e.Vector3.New(x, renderY, z),
         Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
         CastShadow = visual.glow,
+        -- 冰封需要实体碰撞阻挡角色：WorldUnit + 静态刚体，生成后永不移动
+        CanCollide = true,
+        CanQuery = true,
+        Climbable = false,
+        PhysicsActive = true,
       }
+      if e.Enums and e.Enums.BodyType then
+        props.BodyType = e.Enums.BodyType.Static
+      end
       if visual.meshId and visual.meshId ~= "" then
         props.RenderMeshId = visual.meshId
       end
       if visual.skinId and visual.skinId ~= "" then
         props.SkinId = visual.skinId
       end
-      unit = World:CreateUnit("RenderUnit", props)
+      unit = World:CreateUnit("WorldUnit", props)
       trackedIceUnits[id] = unit
       if visual.glow and Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
         local effectY = renderY + (visual.effectOffsetY or 0.0)

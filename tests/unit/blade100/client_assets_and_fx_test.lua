@@ -223,13 +223,19 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       },
       Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
       Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
+      Enums = { BodyType = { Static = 1 } },
     }
     local host = SeHost.create(env)
 
     host.upsert_ice_block("i1", "rare", 12.0, 2.0, -5.0, 80, 80)
     assert.are.equal(2, #created)
     local iceUnit, effUnit = created[1], created[2]
-    assert.are.equal("RenderUnit", iceUnit.unitType)
+    assert.are.equal("WorldUnit", iceUnit.unitType)
+    assert.are.equal(1, iceUnit.props.BodyType)
+    assert.is_true(iceUnit.props.CanCollide)
+    assert.is_true(iceUnit.props.CanQuery)
+    assert.is_true(iceUnit.props.PhysicsActive)
+    assert.is_false(iceUnit.props.Climbable)
     assert.are.equal("official://mesh/250152", iceUnit.props.RenderMeshId)
     assert.are.equal("official://skin/250152_0", iceUnit.props.SkinId)
     assert.is_near(0.0, iceUnit.props.Position.y, 1e-6)
