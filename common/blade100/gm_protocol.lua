@@ -36,8 +36,8 @@ GmProtocol.ACTIONS = {
 GmProtocol.MAX_TOTAL_STEPS = {
   lv = Config.MAX_LEVEL - Config.BASE_LEVEL,
   cnt = Config.MAX_BLADE_COUNT - Config.BASE_BLADE_COUNT,
-  spd = math.floor((Config.MAX_BLADE_SPEED_DEG - Config.BASE_BLADE_SPEED_DEG) / Config.STEP_BLADE_SPEED_DEG),
-  len = math.floor((Config.MAX_BLADE_LENGTH - Config.BASE_BLADE_LENGTH) / Config.STEP_BLADE_LENGTH),
+  spd = math.floor((Config.MAX_BLADE_SPEED_DEG - Config.BASE_BLADE_SPEED_DEG) / Config.STEP_BLADE_SPEED_DEG + 0.5),
+  len = math.floor((Config.MAX_BLADE_LENGTH - Config.BASE_BLADE_LENGTH) / Config.STEP_BLADE_LENGTH + 0.5),
   move = Config.MAX_MOVE_STEPS,
   hp = Config.MAX_HP_STEPS,
 }
@@ -48,9 +48,9 @@ GmProtocol.PANEL_ITEMS = {
   -- 自身 (self): 19 项
   { tab = "self", id = "upgrade_lv", label = "刀具Lv+1", action = "upgrade_stat", args = { stat = "lv" }, tone = "primary" },
   { tab = "self", id = "upgrade_cnt", label = "刀数+1", action = "upgrade_stat", args = { stat = "cnt" }, tone = "primary" },
-  { tab = "self", id = "upgrade_spd", label = "转速+30°", action = "upgrade_stat", args = { stat = "spd" }, tone = "primary" },
-  { tab = "self", id = "upgrade_len", label = "刀长+1m", action = "upgrade_stat", args = { stat = "len" }, tone = "primary" },
-  { tab = "self", id = "upgrade_move", label = "移速+15%", action = "upgrade_stat", args = { stat = "move" }, tone = "primary" },
+  { tab = "self", id = "upgrade_spd", label = "转速+20°", action = "upgrade_stat", args = { stat = "spd" }, tone = "primary" },
+  { tab = "self", id = "upgrade_len", label = "刀长+0.5m", action = "upgrade_stat", args = { stat = "len" }, tone = "primary" },
+  { tab = "self", id = "upgrade_move", label = "移速+10%", action = "upgrade_stat", args = { stat = "move" }, tone = "primary" },
   { tab = "self", id = "upgrade_hp", label = "生命+30%", action = "upgrade_stat", args = { stat = "hp" }, tone = "primary" },
   { tab = "self", id = "max_all_stats", label = "一键满配", action = "max_all_stats", args = {}, tone = "gold" },
   { tab = "self", id = "reset_stats", label = "重设属性", action = "reset_stats", args = {}, tone = "neutral" },

@@ -51,7 +51,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     rt:on_player_join("p1", "Tester")
     local p1 = rt:get_player("p1")
 
-    -- 初始含永久加成：lv=3, cnt=4, spd=120, len=4, move=7.8, maxHealth=160
+    -- 初始含永久加成：lv=3, cnt=4, spd=110, len=3.5, move=7.2, maxHealth=160
     assert.are.equal(3, p1.stats.bladeLevel)
     assert.are.equal(160, p1.stats.maxHealth)
 
@@ -63,7 +63,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(upHp.ok)
     assert.are.equal(190, p1.stats.maxHealth)
     assert.are.equal(80, p1.health)
-    assert.same({ 20, 20, 20, 20 }, p1.blades)
+    assert.same({ 30, 30, 30, 30 }, p1.blades)
     assert.are.equal(0.0, p1.reforgeEnd)
 
     -- 2) R-010 转速升级保持相位连续零跳变 (< 1e-6 rad)
@@ -72,7 +72,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     local thetaBeforeSpd = Geometry.base_angle(p1.anchor, nowBeforeSpd)
     local upSpd = rt:on_gm_command("p1", { action = "upgrade_stat", stat = "spd" }, true)
     assert.is_true(upSpd.ok)
-    assert.are.equal(150, p1.stats.bladeSpeedDeg)
+    assert.are.equal(130, p1.stats.bladeSpeedDeg)
     assert.is_true(Geometry.angle_diff(thetaBeforeSpd, Geometry.base_angle(p1.anchor, nowBeforeSpd)) < 1e-6)
 
     -- 3) max_all_stats：按总上限精确补足 runStats，不超上限，且转速锚点零跳变
@@ -83,16 +83,16 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     p1.blades[1] = 0
     local maxRes = rt:on_gm_command("p1", { action = "max_all_stats" }, true)
     assert.is_true(maxRes.ok)
-    assert.are.same({ lv = 7, cnt = 4, spd = 5, len = 3, move = 6, hp = 8 }, p1.runStats)
+    assert.are.same({ lv = 7, cnt = 6, spd = 8, len = 8, move = 7, hp = 7 }, p1.runStats)
     assert.are.equal(10, p1.stats.bladeLevel)
-    assert.are.equal(8, p1.stats.bladeCount)
+    assert.are.equal(10, p1.stats.bladeCount)
     assert.are.equal(270, p1.stats.bladeSpeedDeg)
-    assert.is_near(7.0, p1.stats.bladeLength, 1e-9)
-    assert.is_near(13.2, p1.stats.walkSpeed, 1e-9)
+    assert.is_near(7.5, p1.stats.bladeLength, 1e-9)
+    assert.is_near(11.4, p1.stats.walkSpeed, 1e-9)
     assert.are.equal(400, p1.stats.maxHealth)
     assert.are.equal(400, p1.health)
-    assert.are.equal(8, #p1.blades)
-    assert.are.equal(207, p1.blades[1])
+    assert.are.equal(10, #p1.blades)
+    assert.are.equal(100, p1.blades[1])
     assert.is_true(Geometry.angle_diff(thetaBeforeMax, Geometry.base_angle(p1.anchor, nowBeforeMax)) < 1e-6)
 
     -- 4) 满上限溢出补偿 20% MaxHP (+80 HP) 并回满刀
@@ -102,7 +102,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(ovRes.ok)
     assert.are.equal(10, p1.stats.bladeLevel)
     assert.are.equal(180, p1.health)
-    assert.are.equal(207, p1.blades[3])
+    assert.are.equal(100, p1.blades[3])
 
     -- 5) reset_stats：清空 runStats/stun/slow，保留 permStats 与 shieldEnd，保持相位连续
     rt:on_gm_command("p1", { action = "apply_shield" }, true)
@@ -317,13 +317,13 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true).ok)
     local dMaxUid, dMax = find_first_dummy_uid(rt)
     assert.are.equal(10, dMax.stats.bladeLevel)
-    assert.are.equal(8, dMax.stats.bladeCount)
+    assert.are.equal(10, dMax.stats.bladeCount)
     assert.are.equal(270, dMax.stats.bladeSpeedDeg)
-    assert.is_near(7.0, dMax.stats.bladeLength, 1e-9)
+    assert.is_near(7.5, dMax.stats.bladeLength, 1e-9)
     assert.are.equal(400, dMax.stats.maxHealth)
     assert.are.equal(400, dMax.health)
-    assert.are.equal(8, #dMax.blades)
-    assert.are.equal(207, dMax.blades[1])
+    assert.are.equal(10, #dMax.blades)
+    assert.are.equal(100, dMax.blades[1])
   end)
 
   it("真实 30Hz 刀碰刀耐久扣减/碎裂、刀碰人伤害/HitGuard、击杀假人掉灵魂球并立即清理实体", function()
@@ -332,7 +332,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
 
     rt:on_player_join("op", "Operator")
     local op = rt:get_player("op")
-    rt:on_gm_command("op", { action = "upgrade_stat", stat = "lv" }, true) -- Lv2 (14 耐)
+    rt:on_gm_command("op", { action = "upgrade_stat", stat = "lv" }, true) -- Lv2 (20 耐)
     rt:on_gm_command("op", { action = "clear_shield" }, true)
 
     -- 推进到 t = 8.0s，使 op 相位回到 0 rad
@@ -348,7 +348,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:set_player_position(dNormUid, 4.0, 2.0, -2.5)
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.same({ 4, 14, 14 }, op.blades)
+    assert.same({ 10, 20, 20 }, op.blades)
     assert.same({ 10, 0, 10 }, dNorm.blades)
     assert.are.equal(5, dNormChar.attrs.B_Mask)
 
@@ -362,25 +362,25 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
 
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
 
-    -- 2) 生成 zero_blade 木桩，先用 max_all_stats 将操作者升到单刀 207 攻，但把木桩设到 250 HP 测 HitGuard 与死亡掉球
+    -- 2) 生成 zero_blade 木桩，先用 max_all_stats 将操作者升到单刀 100 攻，把木桩设到 150 HP 测 HitGuard 与死亡掉球
     assert.is_true(rt:on_gm_command("op", { action = "max_all_stats" }, true).ok)
     assert.is_true(rt:on_gm_command("op", { action = "clear_shield" }, true).ok)
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "zero_blade" }, true).ok)
     local dZeroUid, dZero = find_first_dummy_uid(rt)
-    dZero.stats.maxHealth = 300
-    dZero.health = 300
+    dZero.stats.maxHealth = 150
+    dZero.health = 150
 
     local ang1 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
     host:set_player_position("op", 0.0, 2.0, 0.0)
     host:set_player_position(dZeroUid, 2.0 * math.cos(ang1), 2.0, 2.0 * math.sin(ang1))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(93, dZero.health) -- 300 - 207 = 93
+    assert.are.equal(50, dZero.health) -- 150 - 100 = 50
 
     -- 0.25s 受击保护窗内（第 2 帧）不得二次扣血
     local ang2 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
     host:set_player_position(dZeroUid, 2.0 * math.cos(ang2), 2.0, 2.0 * math.sin(ang2))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(93, dZero.health)
+    assert.are.equal(50, dZero.health)
 
     -- 推进 8 帧超过 0.25s 保护窗，再次命中击杀假人 -> 掉落灵魂球、killCount+1、假人立即销毁清理
     host:set_player_position(dZeroUid, -150.0, 2.0, -150.0)

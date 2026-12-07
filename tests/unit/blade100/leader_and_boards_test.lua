@@ -338,11 +338,11 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local preTheta = Geometry.base_angle(p2.anchor, host.now() + 1 / 30)
     kill_by_pvp(host, rt, "p2", "p1", { "p3" })
 
-    -- p2 必须已回满生命、全部刀槽补满耐久、获得 3 号升级（转速 90 -> 120°/s），且成为新榜首！
+    -- p2 必须已回满生命、全部刀槽补满耐久、获得 3 号升级（转速 90 -> 110°/s），且成为新榜首！
     assert.are.equal(Config.PLAYER_STATE.ALIVE, p2.state)
     assert.are.equal(p2.stats.maxHealth, p2.health)
     assert.same({ 10, 10, 10 }, p2.blades)
-    assert.are.equal(120, p2.stats.bladeSpeedDeg)
+    assert.are.equal(110, p2.stats.bladeSpeedDeg)
     assert.are.equal(2, p2.killCount)
     assert.are.equal("p2", rt:get_leader_user_id())
     assert.is_true(host:get_character("p2").attrs.B_IsLeader)
@@ -385,14 +385,14 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
       Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
     p2.health = 50
-    p2.blades = { 207, 0, 0 }
+    p2.blades = { 100, 0, 0 }
     rt:_sync_player(p2, host.now())
     host:set_rand_seq({ 0.0 }) -- 抽中 1 号等级+1（已达 Lv10 上限）
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
 
     assert.are.equal(10, p2.stats.bladeLevel)
     assert.are.equal(p2.stats.maxHealth, p2.health)
-    assert.same({ 207, 207, 207 }, p2.blades)
+    assert.same({ 100, 100, 100 }, p2.blades)
     local lastBounty
     for _, batch in ipairs(host:get_fx_batches()) do
       for _, ev in ipairs(batch) do

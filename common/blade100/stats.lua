@@ -49,10 +49,10 @@ function Stats.round(value)
   return math.ceil(value - 0.5)
 end
 
----计算指定刀具等级对应的单刀攻击力与最大耐久
+---计算指定刀具等级对应的单刀攻击力与最大耐久（Lv.1=10，每级线性 +10，Lv.10=100）
 function Stats.blade_max_dur(level)
   local clampedLv = Stats.clamp(level or Config.BASE_LEVEL, Config.BASE_LEVEL, Config.MAX_LEVEL)
-  return Stats.round(Config.BASE_BLADE_DUR * (Config.BLADE_DUR_GROWTH ^ (clampedLv - 1)))
+  return Config.BASE_BLADE_DUR + Config.STEP_BLADE_DUR * (clampedLv - Config.BASE_LEVEL)
 end
 
 ---根据永久属性、局内属性及减速状态合成有效角色属性
@@ -81,11 +81,18 @@ function Stats.compute(permStats, runStats, isSlowed)
     Config.MAX_BLADE_LENGTH
   )
 
-  local walkPct = Stats.clamp(moveBonus * Config.STEP_WALK_SPEED_PCT, 0, Config.MAX_WALK_SPEED_BONUS)
+  local moveSteps = Stats.clamp(moveBonus, 0, Config.MAX_MOVE_STEPS)
+  local walkPct = Stats.clamp(moveSteps * Config.STEP_WALK_SPEED_PCT, 0, Config.MAX_WALK_SPEED_BONUS)
   local slowMul = isSlowed and Config.SLOW_SPEED_MULTIPLIER or 1.0
   local walkSpeed = Config.BASE_WALK_SPEED * (1.0 + walkPct) * slowMul
 
-  local hpPct = Stats.clamp(hpBonus * Config.STEP_MAX_HEALTH_PCT, 0, Config.MAX_HEALTH_BONUS)
+  local hpSteps = Stats.clamp(hpBonus, 0, Config.MAX_HP_STEPS)
+  local hpPct
+  if hpSteps >= Config.MAX_HP_STEPS then
+    hpPct = Config.MAX_HEALTH_BONUS
+  else
+    hpPct = Stats.clamp(hpSteps * Config.STEP_MAX_HEALTH_PCT, 0, Config.MAX_HEALTH_BONUS)
+  end
   local maxHealth = Stats.round(Config.BASE_MAX_HEALTH * (1.0 + hpPct))
 
   return {
@@ -200,6 +207,7 @@ function Stats.apply_upgrade(player, upgradeType, now)
   return {
     upgradeType = upgradeType,
     overflow = overflow,
+    atMax = runKey ~= nil and is_upgrade_capped(player, upgradeType) or false,
     healAmount = healAmount,
     speedChanged = speedChanged,
     newOmegaRad = player.stats.bladeSpeedRad,

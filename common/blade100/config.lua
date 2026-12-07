@@ -13,31 +13,35 @@ Config.SPAWN_DEFAULT_Y = 2.0
 Config.SPAWN_SAMPLE_COUNT = 10
 Config.SPAWN_SAFE_MIN_DIST = 15.0
 
--- 角色基础属性与硬上限（R-001）
+-- 角色基础属性与硬上限（R-001，统一 6 项技能 Lv.1 -> Lv.10）
+Config.SKILL_MAX_LEVEL = 10
 Config.BASE_LEVEL = 1
-Config.MAX_LEVEL = 10
-Config.BASE_BLADE_DUR = 10
-Config.BLADE_DUR_GROWTH = 1.4
+Config.MAX_LEVEL = Config.SKILL_MAX_LEVEL
+Config.BLADE_BASE_ATTACK = 10
+Config.BLADE_ATTACK_PER_LEVEL = 10
+Config.BASE_BLADE_DUR = Config.BLADE_BASE_ATTACK
+Config.STEP_BLADE_DUR = Config.BLADE_ATTACK_PER_LEVEL
 
 Config.BASE_BLADE_COUNT = 3
-Config.MAX_BLADE_COUNT = 8
+Config.MAX_BLADE_COUNT = Config.SKILL_MAX_LEVEL
 
 Config.BASE_BLADE_SPEED_DEG = 90
-Config.STEP_BLADE_SPEED_DEG = 30
+Config.STEP_BLADE_SPEED_DEG = 20
 Config.MAX_BLADE_SPEED_DEG = 270
 
 Config.BASE_BLADE_LENGTH = 3.0
-Config.STEP_BLADE_LENGTH = 1.0
-Config.MAX_BLADE_LENGTH = 7.0
+Config.STEP_BLADE_LENGTH = 0.5
+Config.MAX_BLADE_LENGTH = 7.5
 
 Config.BASE_WALK_SPEED = 6.0
-Config.STEP_WALK_SPEED_PCT = 0.15
-Config.MAX_WALK_SPEED_BONUS = 1.20
+Config.STEP_WALK_SPEED_PCT = 0.10
+Config.MAX_WALK_SPEED_BONUS = 0.90
 Config.SLOW_SPEED_MULTIPLIER = 0.5
 
 Config.BASE_MAX_HEALTH = 100
 Config.STEP_MAX_HEALTH_PCT = 0.30
 Config.MAX_HEALTH_BONUS = 3.00
+Config.MAX_HEALTH_CAP = 400
 
 Config.BODY_RADIUS = 0.6
 Config.MAX_HEIGHT_DIFF = 2.5
@@ -58,8 +62,8 @@ Config.SOUL_ORB_UPGRADE_MAX = 6
 Config.SPAWN_SHIELD_DURATION = 5.0
 Config.ITEM_SHIELD_DURATION = 10.0
 Config.MAX_SHIELD_DURATION = 15.0
-Config.MAX_MOVE_STEPS = 8
-Config.MAX_HP_STEPS = 10
+Config.MAX_MOVE_STEPS = Config.SKILL_MAX_LEVEL - 1
+Config.MAX_HP_STEPS = Config.SKILL_MAX_LEVEL - 1
 Config.OVERFLOW_HEAL_PCT = 0.20
 
 -- 冰封道具与动态刷新（R-020, R-042, R-043）
@@ -189,7 +193,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 3,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久刀子转速+30°/s",
+    label = "永久刀子转速+20°/s",
   },
   {
     goodsId = Config.GOODS_ID.PERM_LEN,
@@ -198,7 +202,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 4,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久刀子长度+1m",
+    label = "永久刀子长度+0.5m",
   },
   {
     goodsId = Config.GOODS_ID.PERM_MOVE,
@@ -207,7 +211,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 5,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久移动速度+15%",
+    label = "永久移动速度+10%",
   },
   {
     goodsId = Config.GOODS_ID.PERM_HP,

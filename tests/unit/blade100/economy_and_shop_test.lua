@@ -81,15 +81,15 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     host:tick_frames(rt, 240, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, buyer.state)
     assert.are.equal(3, buyer.stats.bladeLevel)       -- 1 + 2 = Lv3
-    assert.are.equal(20, buyer.stats.bladeMaxDur)
+    assert.are.equal(30, buyer.stats.bladeMaxDur)
     assert.are.equal(5, buyer.stats.bladeCount)        -- 3 + 2 = 5
-    assert.are.equal(150, buyer.stats.bladeSpeedDeg)   -- 90 + 2*30 = 150
-    assert.is_near(5.0, buyer.stats.bladeLength, 1e-9) -- 3 + 2 = 5m
-    assert.is_near(7.8, buyer.stats.walkSpeed, 1e-9)   -- 6 * 1.30 = 7.8
+    assert.are.equal(130, buyer.stats.bladeSpeedDeg)   -- 90 + 2*20 = 130
+    assert.is_near(4.0, buyer.stats.bladeLength, 1e-9) -- 3 + 2*0.5 = 4.0m
+    assert.is_near(7.2, buyer.stats.walkSpeed, 1e-9)   -- 6 * 1.20 = 7.2
     assert.are.equal(160, buyer.stats.maxHealth)       -- 100 * 1.60 = 160
     assert.are.equal(160, buyer.health)
 
-    -- 叠加局内升级仍受总硬上限约束（Lv10 / 8刀 / 270°/s / 7m / 13.2m/s / 400HP）
+    -- 叠加局内升级仍受总硬上限约束（Lv10 / 10刀 / 270°/s / 7.5m / 11.4m/s / 400HP）
     for _ = 1, 10 do
       Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
       Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
@@ -99,10 +99,10 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
       Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
     end
     assert.are.equal(10, buyer.stats.bladeLevel)
-    assert.are.equal(8, buyer.stats.bladeCount)
+    assert.are.equal(10, buyer.stats.bladeCount)
     assert.are.equal(270, buyer.stats.bladeSpeedDeg)
-    assert.is_near(7.0, buyer.stats.bladeLength, 1e-9)
-    assert.is_near(13.2, buyer.stats.walkSpeed, 1e-9)
+    assert.is_near(7.5, buyer.stats.bladeLength, 1e-9)
+    assert.is_near(11.4, buyer.stats.walkSpeed, 1e-9)
     assert.are.equal(400, buyer.stats.maxHealth)
   end)
 
@@ -236,7 +236,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.are.equal(2, hero.stats.bladeLevel)
     assert.are.equal(4, hero.stats.bladeCount)
     assert.are.equal(100, hero.health)
-    assert.same({ 14, 14, 14, 14 }, hero.blades)
+    assert.same({ 20, 20, 20, 20 }, hero.blades)
     assert.is_near(coinTime + 5.0, hero.shieldEnd, 1e-6)
 
     -- 3. 再次发育并死亡，等待期再买 perm_lv（达+2）后使用金豆保级复活：100% 保留 runStats + heldItem + 新老 permStats 叠加
@@ -265,14 +265,14 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
     assert.are.equal(2, hero.respawnCount)
     assert.are.equal(5, hero.stats.bladeLevel)       -- 1 + perm(2) + run(2) = Lv5
-    assert.are.equal(38, hero.stats.bladeMaxDur)
+    assert.are.equal(50, hero.stats.bladeMaxDur)
     assert.are.equal(5, hero.stats.bladeCount)        -- 3 + perm(1) + run(1) = 5
-    assert.are.equal(120, hero.stats.bladeSpeedDeg)
-    assert.is_near(4.0, hero.stats.bladeLength, 1e-9)
-    assert.is_near(6.9, hero.stats.walkSpeed, 1e-9)
+    assert.are.equal(110, hero.stats.bladeSpeedDeg)
+    assert.is_near(3.5, hero.stats.bladeLength, 1e-9)
+    assert.is_near(6.6, hero.stats.walkSpeed, 1e-9)
     assert.are.equal(130, hero.stats.maxHealth)
     assert.are.equal(130, hero.health)
-    assert.same({ 38, 38, 38, 38, 38 }, hero.blades)
+    assert.same({ 50, 50, 50, 50, 50 }, hero.blades)
     assert.are.equal(Config.HELD_ITEM.FLASHBANG, hero.heldItem)
     assert.is_near(keepTime + 5.0, hero.shieldEnd, 1e-6)
 
@@ -431,13 +431,13 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     -- 验证从死亡快照补恢复：runStats + heldItem + permStats 叠加、满血满刀、转速零跳变且不重复 +1 respawnCount
     assert.are.equal(1, hero.respawnCount)
     assert.are.equal(5, hero.stats.bladeLevel)     -- 1 + perm(1) + run(3) = Lv5
-    assert.are.equal(38, hero.stats.bladeMaxDur)
+    assert.are.equal(50, hero.stats.bladeMaxDur)
     assert.are.equal(4, hero.stats.bladeCount)      -- 3 + run(1) = 4
-    assert.are.equal(120, hero.stats.bladeSpeedDeg)
-    assert.is_near(4.0, hero.stats.bladeLength, 1e-9)
+    assert.are.equal(110, hero.stats.bladeSpeedDeg)
+    assert.is_near(3.5, hero.stats.bladeLength, 1e-9)
     assert.are.equal(130, hero.stats.maxHealth)
     assert.are.equal(130, hero.health)
-    assert.same({ 38, 38, 38, 38 }, hero.blades)
+    assert.same({ 50, 50, 50, 50 }, hero.blades)
     assert.are.equal(Config.HELD_ITEM.FLASHBANG, hero.heldItem)
     assert.is_near(thetaBefore, Geometry.base_angle(hero.anchor, recoverTime), 1e-6)
     assert.is_near(recoverTime + 5.0, hero.shieldEnd, 1e-6)

@@ -15,29 +15,47 @@ describe("blade100 stats (R-001)", function()
     assert.are.equal(0.6, s.bodyRadius)
   end)
 
-  it("单刀耐久按 1.4 缓指数成长并在 Lv10 封顶 207", function()
+  it("单刀耐久按每级线性 +10 成长并在 Lv10 封顶 100", function()
+    for lv = 1, 10 do
+      assert.are.equal(10 + 10 * (lv - 1), stats.blade_max_dur(lv))
+    end
     assert.are.equal(10, stats.blade_max_dur(1))
-    assert.are.equal(14, stats.blade_max_dur(2))
-    assert.are.equal(20, stats.blade_max_dur(3))
-    assert.are.equal(38, stats.blade_max_dur(5))
-    assert.are.equal(105, stats.blade_max_dur(8))
-    assert.are.equal(207, stats.blade_max_dur(10))
-    assert.are.equal(207, stats.blade_max_dur(15))
+    assert.are.equal(20, stats.blade_max_dur(2))
+    assert.are.equal(50, stats.blade_max_dur(5))
+    assert.are.equal(100, stats.blade_max_dur(10))
+    assert.are.equal(100, stats.blade_max_dur(15))
   end)
 
-  it("所有成长属性均遵守规格硬上限", function()
+  it("所有成长属性均遵守统一 Lv.10 硬上限与 2*rOut < GRID_CELL_SIZE 网格边界", function()
+    local Config = require("common.blade100.config")
     local s = stats.compute(
       { lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 },
       { lv = 20, cnt = 20, spd = 20, len = 20, move = 20, hp = 20 },
       false
     )
     assert.are.equal(10, s.bladeLevel)
-    assert.are.equal(207, s.bladeMaxDur)
-    assert.are.equal(8, s.bladeCount)
+    assert.are.equal(100, s.bladeMaxDur)
+    assert.are.equal(10, s.bladeCount)
     assert.are.equal(270, s.bladeSpeedDeg)
-    assert.are.equal(7.0, s.bladeLength)
-    assert.is_near(13.2, s.walkSpeed, 1e-9)
+    assert.are.equal(7.5, s.bladeLength)
+    assert.is_near(11.4, s.walkSpeed, 1e-9)
     assert.are.equal(400, s.maxHealth)
+
+    -- 血量 0..9 步严格单调递增，Lv1=100、Lv9=340、Lv10=400
+    local prevHp = 0
+    for step = 0, Config.MAX_HP_STEPS do
+      local st = stats.compute(nil, { hp = step }, false)
+      assert.is_true(st.maxHealth > prevHp)
+      prevHp = st.maxHealth
+    end
+    assert.are.equal(340, stats.compute(nil, { hp = 8 }, false).maxHealth)
+    assert.are.equal(400, stats.compute(nil, { hp = 9 }, false).maxHealth)
+    assert.are.equal(400, stats.compute(nil, { hp = 12 }, false).maxHealth)
+
+    -- 网格边界：2 * rOut = 2 * (0.6 + 7.5) = 16.2m < 20.0m
+    local rOut = s.bodyRadius + s.bladeLength
+    assert.is_near(16.2, 2 * rOut, 1e-9)
+    assert.is_true(2 * rOut < Config.GRID_CELL_SIZE)
   end)
 end)
 
@@ -58,14 +76,33 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_true(geometry.angle_diff(before2, after2) < 1e-6)
   end)
 
-  it("均匀槽位与 8 位掩码在碎刀时保留缺口不重排", function()
+  it("均匀槽位与 10 位掩码在碎刀时保留缺口不重排且无越界", function()
     assert.are.equal(7, geometry.full_mask(3))
     assert.are.equal(255, geometry.full_mask(8))
+    assert.are.equal(1023, geometry.full_mask(10))
+    assert.is_true(geometry.is_slot_alive(1023, 9))
+    assert.is_false(geometry.is_slot_alive(1023 - 512, 9))
+    assert.are.equal(1023, geometry.mask_from_durabilities({ 100, 100, 100, 100, 100, 100, 100, 100, 100, 100 }, 10))
 
     local base = 0.5
     assert.is_near(0.5, geometry.slot_angle(base, 0, 3), 1e-9)
     assert.is_near(0.5 + 2 * math.pi / 3, geometry.slot_angle(base, 1, 3), 1e-9)
     assert.is_near(0.5 + 4 * math.pi / 3, geometry.slot_angle(base, 2, 3), 1e-9)
+
+    -- 10 刀满配时 0..9 号槽位均可正确渲染且第 9 槽位无越界
+    local full10 = protocol.build_render_blades({
+      B_State = "Alive",
+      B_AnchorTime = 0.0,
+      B_AnchorTheta = 0.0,
+      B_Omega = math.rad(270),
+      B_Count = 10,
+      B_Len = 7.5,
+      B_Level = 10,
+      B_Mask = 1023,
+    }, 0.0, 0.0, 2.0, 0.0)
+    assert.are.equal(10, #full10)
+    assert.are.equal(0, full10[1].slot)
+    assert.are.equal(9, full10[10].slot)
 
     -- 仅槽位 0 与 2 存活 (mask = 1 + 4 = 5)
     local blades = protocol.build_render_blades({

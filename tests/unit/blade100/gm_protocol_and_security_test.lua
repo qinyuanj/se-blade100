@@ -399,7 +399,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     local GmProtocol = require("common.blade100.gm_protocol")
 
     assert.are.same({ "self", "items", "range" }, GmProtocol.TAB_ORDER)
-    assert.are.same({ lv = 9, cnt = 5, spd = 6, len = 4, move = 8, hp = 10 }, GmProtocol.MAX_TOTAL_STEPS)
+    assert.are.same({ lv = 9, cnt = 7, spd = 9, len = 9, move = 9, hp = 9 }, GmProtocol.MAX_TOTAL_STEPS)
 
     local seenIds = {}
     local seenActions = {}

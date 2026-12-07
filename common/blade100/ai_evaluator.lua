@@ -85,7 +85,11 @@ function AiEvaluator.evaluate_power(player, now, isSelf, tier, biasSeed)
     bladeDamageRatio = clamp(1.0 - (bladePool / maxPool), 0.0, 1.0)
   end
 
-  local statMul = 1.0 + 0.15 * ((omegaDeg - 90.0) / 180.0) + 0.12 * ((bladeLen - 3.0) / 4.0)
+  local speedSpan = max(1.0, Config.MAX_BLADE_SPEED_DEG - Config.BASE_BLADE_SPEED_DEG)
+  local lengthSpan = max(0.1, Config.MAX_BLADE_LENGTH - Config.BASE_BLADE_LENGTH)
+  local statMul = 1.0
+    + 0.15 * ((omegaDeg - Config.BASE_BLADE_SPEED_DEG) / speedSpan)
+    + 0.12 * ((bladeLen - Config.BASE_BLADE_LENGTH) / lengthSpan)
   local power
   if aliveBlades == 0 then
     power = 0.15 * hp

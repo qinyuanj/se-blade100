@@ -5,7 +5,7 @@ local Geometry = {}
 
 local TWO_PI = math.pi * 2.0
 local PI = math.pi
-local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256 }
+local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 }
 local atan2 = math.atan2 or math.atan
 local abs = math.abs
 local sqrt = math.sqrt
@@ -61,7 +61,7 @@ function Geometry.slot_angle(baseTheta, slotIdx, bladeCount)
   return Geometry.normalize_angle(baseTheta + TWO_PI * slotIdx / bladeCount)
 end
 
----生成全部刀存活的 8 位位掩码
+---生成全部刀存活的位掩码（支持最多 10 把刀）
 function Geometry.full_mask(bladeCount)
   return (POW2[bladeCount] or (2 ^ bladeCount)) - 1
 end

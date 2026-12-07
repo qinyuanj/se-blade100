@@ -379,23 +379,24 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       heldItem = "",
       reforgeEnd = 5.0,
     }
-    -- 已有 perm.lv = 2 -> 初始 Lv3(20耐)，再升 7 次到 Lv10(207耐)
+    -- 已有 perm.lv = 2 -> 初始 Lv3(30耐)，再升 7 次到 Lv10(100耐)
     for _ = 1, 7 do
       local out = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.BLADE_LEVEL, 1.0)
       assert.is_false(out.overflow)
     end
     assert.are.equal(10, player.stats.bladeLevel)
-    assert.are.equal(207, player.stats.bladeMaxDur)
-    assert.same({ 207, 207, 207 }, player.blades)
+    assert.are.equal(100, player.stats.bladeMaxDur)
+    assert.same({ 100, 100, 100 }, player.blades)
     assert.are.equal(0.0, player.reforgeEnd)
 
     -- 满 Lv10 后再拾取刀具等级+1 -> 触发溢出补偿：回满刀 + 20% maxHealth(20)
     player.blades[2] = 0
     local overLv = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.BLADE_LEVEL, 1.0)
     assert.is_true(overLv.overflow)
+    assert.is_true(overLv.atMax)
     assert.are.equal(20, overLv.healAmount)
     assert.are.equal(90, player.health)
-    assert.same({ 207, 207, 207 }, player.blades)
+    assert.same({ 100, 100, 100 }, player.blades)
 
     -- 生命上限+30%（type 6）：ΔMaxHP 等额增加到当前生命（90 + 30 = 120, MaxHP = 130）
     local hpOut = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.MAX_HEALTH, 1.0)
@@ -403,25 +404,26 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(130, player.stats.maxHealth)
     assert.are.equal(120, player.health)
 
-    -- 减速期间移速升至 +120% 硬上限（6.0 * 2.2 * 0.5 = 6.6），再拾取触发溢出补偿
-    for _ = 1, 8 do
+    -- 减速期间移速升至 +90% 硬上限（6.0 * 1.9 * 0.5 = 5.7），再拾取触发溢出补偿
+    for _ = 1, 9 do
       local mvOut = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.WALK_SPEED, 1.0)
       assert.is_false(mvOut.overflow)
     end
-    assert.is_near(6.6, player.stats.walkSpeed, 1e-9)
+    assert.is_near(5.7, player.stats.walkSpeed, 1e-9)
     player.health = 50
     local overMv = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.WALK_SPEED, 1.0)
     assert.is_true(overMv.overflow)
+    assert.is_true(overMv.atMax)
     assert.are.equal(26, overMv.healAmount) -- 20% * 130 = 26
     assert.are.equal(76, player.health)
 
-    -- 验证全部 6 项成长在满上限时均触发 20% 溢出回血 + 回满刀（含 Lv10/8刀/270°/s/7m/+120%/+300%）
+    -- 验证全部 6 项成长在满上限时均触发 20% 溢出回血 + 回满刀（含 Lv10/10刀/270°/s/7.5m/+90%/400HP）
     local maxed = {
       permStats = { lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 },
-      runStats = { lv = 7, cnt = 3, spd = 4, len = 2, move = 6, hp = 8 },
-      stats = Stats.compute({ lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 }, { lv = 7, cnt = 3, spd = 4, len = 2, move = 6, hp = 8 }, false),
+      runStats = { lv = 7, cnt = 5, spd = 7, len = 7, move = 7, hp = 7 },
+      stats = Stats.compute({ lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 }, { lv = 7, cnt = 5, spd = 7, len = 7, move = 7, hp = 7 }, false),
       health = 100,
-      blades = { 0, 0, 0, 0, 0, 0, 0, 0 },
+      blades = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
       shieldEnd = 0.0,
       stunEnd = 0.0,
       slowEnd = 0.0,
@@ -429,19 +431,20 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       reforgeEnd = 0.0,
     }
     assert.are.equal(400, maxed.stats.maxHealth)
-    assert.are.equal(8, maxed.stats.bladeCount)
+    assert.are.equal(10, maxed.stats.bladeCount)
     assert.are.equal(270, maxed.stats.bladeSpeedDeg)
-    assert.is_near(7.0, maxed.stats.bladeLength, 1e-9)
-    assert.is_near(13.2, maxed.stats.walkSpeed, 1e-9)
+    assert.is_near(7.5, maxed.stats.bladeLength, 1e-9)
+    assert.is_near(11.4, maxed.stats.walkSpeed, 1e-9)
 
     for uType = 1, 6 do
       maxed.health = 100
       maxed.blades[1] = 0
       local ov = Stats.apply_upgrade(maxed, uType, 1.0)
       assert.is_true(ov.overflow)
+      assert.is_true(ov.atMax)
       assert.are.equal(80, ov.healAmount) -- 20% * 400 = 80
       assert.are.equal(180, maxed.health)
-      assert.are.equal(207, maxed.blades[1])
+      assert.are.equal(100, maxed.blades[1])
     end
   end)
 
@@ -467,9 +470,9 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     host:tick_frames(rt, 1, 1 / 30) -- 致命一击升级转速
     local expectedTheta = Geometry.base_angle(oldAnchor, host.now())
     local afterTheta = Geometry.base_angle(p1.anchor, host.now())
-    assert.are.equal(120, p1.stats.bladeSpeedDeg)
+    assert.are.equal(110, p1.stats.bladeSpeedDeg)
     assert.is_true(Geometry.angle_diff(expectedTheta, afterTheta) < 1e-6)
-    assert.is_near(math.rad(120), char1.attrs.B_Omega, 1e-9)
+    assert.is_near(math.rad(110), char1.attrs.B_Omega, 1e-9)
 
     -- 2) 升刀数（type 2，普通池第2项 -> rand = 1.5/9）：3 -> 4 刀重新均布且满耐
     p1.blades[2] = 0
@@ -481,7 +484,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     -- 3) 升刀长（type 4 -> rand = 3.5/9）与生命上限（type 6 -> rand = 5.5/9）
     p1.health = 60
     break_ice_with_roll(host, rt, "p1", normalList[3], 3.5 / 9.0)
-    assert.is_near(4.0, char1.attrs.B_Len, 1e-9)
+    assert.is_near(3.5, char1.attrs.B_Len, 1e-9)
     break_ice_with_roll(host, rt, "p1", normalList[4], 5.5 / 9.0)
     assert.are.equal(130, char1.controller.maxHealth)
     assert.are.equal(90, char1.controller.health)

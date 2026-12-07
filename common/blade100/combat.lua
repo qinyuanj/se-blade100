@@ -29,11 +29,11 @@ local GEO_EPS = 1e-9
 local SUBSTEP_EPS = 1e-4
 local TIME_EPS = 1e-9
 
--- 预计算常见刀槽数（1..8）的单位圆步进旋转三角值，消除子步内逐槽位 cos/sin
+-- 预计算常见刀槽数（1..MAX_BLADE_COUNT）的单位圆步进旋转三角值，消除子步内逐槽位 cos/sin
 local SLOT_STEP_COS = {}
 local SLOT_STEP_SIN = {}
 local SLOT_STEP_ANG = {}
-for cnt = 1, 8 do
+for cnt = 1, Config.MAX_BLADE_COUNT do
   local ang = TWO_PI / cnt
   SLOT_STEP_ANG[cnt] = ang
   SLOT_STEP_COS[cnt] = cos(ang)

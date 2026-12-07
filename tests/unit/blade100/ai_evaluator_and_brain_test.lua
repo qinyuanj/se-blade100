@@ -138,6 +138,26 @@ describe("blade100 AI D2 power evaluator (AiEvaluator.evaluate_power)", function
     assert.is_true(pFull > pZero * 3.0)
   end)
 
+  it("满配 10 级属性（10刀/100耐/270°/7.5m/400HP）下战力归一化系数恰好为 1.27 且无越界", function()
+    local now = 10.0
+    local tier = AiConfig.get_tier("standard")
+    local maxed = make_player({
+      userId = "__bot_maxed",
+      runStats = { lv = 9, cnt = 7, spd = 9, len = 9, move = 9, hp = 9 },
+    })
+    assert.are.equal(10, maxed.stats.bladeCount)
+    assert.are.equal(100, maxed.stats.bladeMaxDur)
+    assert.are.equal(270, maxed.stats.bladeSpeedDeg)
+    assert.is_near(7.5, maxed.stats.bladeLength, 1e-9)
+    assert.are.equal(400, maxed.stats.maxHealth)
+
+    local pMax, aliveMax, dmgRatioMax = AiEvaluator.evaluate_power(maxed, now, true, tier, nil)
+    assert.are.equal(10, aliveMax)
+    assert.is_near(0.0, dmgRatioMax, 1e-6)
+    -- bladePool = 10 * 100 = 1000, statMul = 1 + 0.15 + 0.12 = 1.27, hpTerm = 0.55 * 400 = 220 -> 1490
+    assert.is_near(1490.0, pMax, 1e-6)
+  end)
+
   it("standard/elite 自身持有 Potion 时战力折算高于无药，novice 不折算恢复药", function()
     local now = 10.0
     local tierStd = AiConfig.get_tier("standard")
