@@ -223,4 +223,677 @@ describe("blade100 client pooled renderer & init", function()
     assert.is_nil(disabledCoreGui.JumpButton)
     assert.are.equal(1, #frameCallbacks)
   end)
+
+  it("SE 客户端 GetAttributes 返回空表时回退 GetAttribute 初始化，且无参属性变更信号可实时刷新", function()
+    local attrValues = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_Count = 3,
+      B_Mask = 7,
+      B_Length = 1.5,
+      B_Level = 1,
+      B_AnchorTime = 0.0,
+      B_AnchorTheta = 0.0,
+      B_Omega = math.rad(120),
+    }
+    local sigListeners = {}
+    local char = {
+      GetPosition = function()
+        return { x = 0.0, y = 1.0, z = 0.0 }
+      end,
+      GetAttributes = function()
+        -- 模拟 SE 客户端 GetAttributes 返回空表不含服务端同步属性
+        return {}
+      end,
+      GetAttribute = function(_, k)
+        return attrValues[k]
+      end,
+      GetAttributeChangedSignal = function(_, k)
+        return {
+          Connect = function(_, fn)
+            sigListeners[k] = fn
+            return { Disconnect = function() sigListeners[k] = nil end }
+          end,
+        }
+      end,
+    }
+    local player = { UserId = "u_se_1", Character = char }
+    local createdUnits = {}
+    local mockEnv = {
+      game = {
+        GetService = function(_, name)
+          if name == "World" then
+            return {
+              GetServerTime = function() return 1.0 end,
+              CreateUnit = function(_, _, props)
+                local u = {
+                  ModelVisible = props and props.ModelVisible or false,
+                  PivotTo = function() end,
+                }
+                createdUnits[#createdUnits + 1] = u
+                return u
+              end,
+              GetChildren = function() return {} end,
+            }
+          elseif name == "Players" then
+            return {
+              LocalPlayer = player,
+              GetPlayers = function() return { player } end,
+            }
+          end
+          return nil
+        end,
+      },
+      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
+      CFrame = {
+        New = function(x, y, z) return { x = x, y = y, z = z } end,
+        LookAlong = function(pos) return { x = pos.x, y = pos.y, z = pos.z } end,
+      },
+      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
+    }
+
+    local frameFn = nil
+    local renderer = ClientInit.start({
+      env = mockEnv,
+      isStudio = false,
+      uiHost = {},
+      disableCoreGui = function() end,
+      bindUseItem = function() return nil end,
+      bindRemoteEvents = function() return nil end,
+      bindFrameUpdate = function(fn)
+        frameFn = fn
+        return { Disconnect = function() end }
+      end,
+    })
+
+    frameFn()
+    local vis1 = 0
+    for _, u in ipairs(createdUnits) do
+      if u.ModelVisible then vis1 = vis1 + 1 end
+    end
+    assert.are.equal(3, vis1)
+
+    -- 模拟 SE 服务端修改 B_Mask 且客户端信号不带参数触发（碎掉 1 把刀）
+    attrValues.B_Mask = 5
+    assert.is_function(sigListeners.B_Mask)
+    sigListeners.B_Mask()
+    frameFn()
+    local vis2 = 0
+    for _, u in ipairs(createdUnits) do
+      if u.ModelVisible then vis2 = vis2 + 1 end
+    end
+    assert.are.equal(2, vis2)
+    renderer.destroy()
+  end)
+end)
+
+describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重生缓存重建与事件驱动假人巡检", function()
+  local function make_signal()
+    local cbs = {}
+    local nextId = 0
+    return {
+      Connect = function(_, fn)
+        nextId = nextId + 1
+        local id = nextId
+        cbs[id] = fn
+        return {
+          Disconnect = function()
+            cbs[id] = nil
+          end,
+        }
+      end,
+      Fire = function(_, ...)
+        for _, fn in pairs(cbs) do
+          fn(...)
+        end
+      end,
+      count = function()
+        local n = 0
+        for _ in pairs(cbs) do
+          n = n + 1
+        end
+        return n
+      end,
+    }
+  end
+
+  local function with_userdata_proxies(count, fn)
+    local files = {}
+    local store = {}
+    for i = 1, count do
+      local f = assert(io.tmpfile())
+      assert.are.equal("userdata", type(f))
+      files[i] = f
+      store[f] = {}
+    end
+    local mt = debug.getmetatable(files[1])
+    local origIndex = mt.__index
+    local origNewIndex = mt.__newindex
+    local indexHooks = {}
+
+    mt.__index = function(self, key)
+      local data = store[self]
+      if data then
+        local hook = indexHooks[self]
+        if hook then
+          hook(key)
+        end
+        local v = data[key]
+        if v ~= nil then
+          return v
+        end
+        return nil
+      end
+      if type(origIndex) == "table" then
+        return origIndex[key]
+      elseif type(origIndex) == "function" then
+        return origIndex(self, key)
+      end
+      return nil
+    end
+    mt.__newindex = function(self, key, val)
+      local data = store[self]
+      if data then
+        data[key] = val
+        return
+      end
+      if type(origNewIndex) == "function" then
+        origNewIndex(self, key, val)
+      end
+    end
+
+    local ok, err = pcall(fn, files, store, indexHooks)
+
+    mt.__index = origIndex
+    mt.__newindex = origNewIndex
+    for i = 1, #files do
+      files[i]:close()
+    end
+    assert.is_true(ok, tostring(err))
+  end
+
+  local function make_base_attrs(overrides)
+    local t = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_AnchorTime = 0.0,
+      B_AnchorTheta = 0.0,
+      B_Omega = math.rad(90),
+      B_Count = 3,
+      B_Len = 3.0,
+      B_Level = 1,
+      B_Mask = 7,
+      B_ShieldEnd = 0.0,
+      B_StunEnd = 0.0,
+      B_SlowEnd = 0.0,
+      B_ReforgeEnd = 0.0,
+      B_IsLeader = false,
+    }
+    for k, v in pairs(overrides or {}) do
+      t[k] = v
+    end
+    return t
+  end
+
+  local function make_se_test_env(opts)
+    opts = opts or {}
+    local serverTime = opts.startTime or 10.0
+    local frameSignal = make_signal()
+    local inputSignal = make_signal()
+    local stateSignal = make_signal()
+    local fxSignal = make_signal()
+    local worldChildAdded = opts.withWorldChildAdded ~= false and make_signal() or nil
+    local worldChildRemoved = opts.withWorldChildRemoved ~= false and make_signal() or nil
+
+    local createdRenderUnits = {}
+    local createdUiByName = {}
+    local playersList = {}
+    local localPlayer = opts.localPlayer
+
+    local function make_node(className, name, desc)
+      local raw = {
+        ClassName = className,
+        Name = name or className,
+        Visible = true,
+        TouchEnabled = false,
+        children = {},
+        OnClicked = make_signal(),
+        OnTouchBegan = make_signal(),
+        OnTouchEnded = make_signal(),
+      }
+      for k, v in pairs(desc or {}) do
+        raw[k] = v
+      end
+      local node = {
+        FindFirstChild = function() return nil end,
+        AddChild = function(self, child)
+          raw.children[#raw.children + 1] = child
+          child.Parent = self
+          return child
+        end,
+        RemoveFromParent = function() raw.removed = true end,
+        PlayAnimation = function() end,
+        StopAnimation = function() end,
+      }
+      return setmetatable(node, {
+        __index = function(_, k) return raw[k] end,
+        __newindex = function(_, k, v) raw[k] = v end,
+      })
+    end
+
+    local rootNode = make_node("EUILayout", "Root", { Visible = true })
+    if localPlayer and not localPlayer.PlayerGui then
+      localPlayer.PlayerGui = {
+        ScreenGui = { ShowTips = function() end },
+        EuiManager = {
+          GetRootNode = function() return rootNode end,
+          GetDeviceResolution = function() return { x = 1280, y = 720 } end,
+        },
+      }
+    end
+
+    local worldChildren = opts.worldChildren or {}
+    local worldObj = {
+      ChildAdded = worldChildAdded,
+      ChildRemoved = worldChildRemoved,
+      GetServerTime = function() return serverTime end,
+      GetChildren = function() return worldChildren end,
+      FindFirstChild = function(_, name)
+        if opts.dummyContainer and name == Config.GM_DUMMY_CONTAINER_NAME then
+          return opts.dummyContainer
+        end
+        return nil
+      end,
+      CreateUnit = function(_, className, desc)
+        if className == "RenderUnit" then
+          local ru = {
+            ModelVisible = desc and desc.ModelVisible or false,
+            Scale = nil,
+            PivotTo = function() end,
+          }
+          createdRenderUnits[#createdRenderUnits + 1] = ru
+          return ru
+        end
+        local n = make_node(className, desc and desc.Name or className, desc)
+        if n.Name then
+          createdUiByName[n.Name] = n
+        end
+        return n
+      end,
+    }
+
+    local services = {
+      World = worldObj,
+      Players = {
+        LocalPlayer = localPlayer,
+        GetPlayers = function() return playersList end,
+        GetPlayerByUserId = function(_, uid)
+          for _, p in ipairs(playersList) do
+            if p.UserId == uid then return p end
+          end
+          return nil
+        end,
+      },
+      CameraService = {
+        ViewportSize = { x = 1280, y = 720 },
+        WorldToScreenPoint = function() return { x = 640, y = 360, z = 10 }, true end,
+      },
+      StarterGui = { SetCoreGuiEnabled = function() end },
+      UserInputService = { InputBegan = inputSignal },
+      RunService = {
+        FrameUpdate = frameSignal,
+        IsStudio = function() return opts.isStudio == true end,
+      },
+    }
+
+    local env = {
+      Enums = {
+        CoreGuiType = { RollButton = 1, RushButton = 2, LiftButton = 3, BattleButton = 4 },
+        KeyCode = { E = "E", G = "G" },
+        TextFontType = { YUANTI_BOLD = "YUANTI_BOLD", HKXZYT_W9_GB = "HKXZYT_W9_GB" },
+        EUITextHorizontalAlignment = { Left = "Left", Center = "Center", Right = "Right" },
+        EUITextVerticalAlignment = { Top = "Top", Center = "Center", Bottom = "Bottom" },
+        EUIProgressDirection = { Normal = "Normal", Reverse = "Reverse" },
+        EUIScrollDirection = { Vertical = "Vertical" },
+        EUIListviewGravity = { Left = "Left" },
+      },
+      Vector2 = { New = function(x, y) return { x = x, y = y } end },
+      Vector4 = { New = function(t, b, l, r) return { x = t, y = b, z = l, w = r, top = t, bottom = b, left = l, right = r } end },
+      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
+      CFrame = {
+        New = function(x, y, z) return { x = x, y = y, z = z } end,
+        LookAlong = function(pos) return { x = pos.x, y = pos.y, z = pos.z } end,
+      },
+      Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
+      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
+      RemoteEvent = {
+        New = function(name)
+          if name == Config.EVENTS.STATE then
+            return { OnClientEvent = stateSignal }
+          elseif name == Config.EVENTS.FX then
+            return { OnClientEvent = fxSignal }
+          end
+          return { FireServer = function() end, OnClientEvent = make_signal() }
+        end,
+      },
+      game = { GetService = function(_, name) return services[name] end },
+    }
+
+    return {
+      env = env,
+      rootNode = rootNode,
+      worldObj = worldObj,
+      worldChildren = worldChildren,
+      worldChildAdded = worldChildAdded,
+      worldChildRemoved = worldChildRemoved,
+      frameSignal = frameSignal,
+      stateSignal = stateSignal,
+      playersList = playersList,
+      createdRenderUnits = createdRenderUnits,
+      createdUiByName = createdUiByName,
+      set_time = function(t) serverTime = t end,
+      count_visible = function()
+        local n = 0
+        for _, ru in ipairs(createdRenderUnits) do
+          if ru.ModelVisible then n = n + 1 end
+        end
+        return n
+      end,
+    }
+  end
+
+  it("真实 userdata 代理首次 GetAttributes 返回空表后记住跳过后续 userdata 批量调用，且会话隔离、table mock 不受影响", function()
+    with_userdata_proxies(3, function(uds, store)
+      local getAllCalls = { u1 = 0, u2 = 0, u3 = 0, tbl = 0 }
+      local getAttrCalls = { u2 = 0 }
+
+      local function init_ud(ud, tag, x, attrs)
+        store[ud] = {
+          GetPosition = function() return { x = x, y = 2.0, z = 0.0 } end,
+          GetAttributes = function()
+            getAllCalls[tag] = getAllCalls[tag] + 1
+            return {}
+          end,
+          GetAttribute = function(_, k)
+            if getAttrCalls[tag] ~= nil then
+              getAttrCalls[tag] = getAttrCalls[tag] + 1
+            end
+            return attrs[k]
+          end,
+        }
+      end
+
+      init_ud(uds[1], "u1", 0.0, make_base_attrs({ B_Count = 3, B_Mask = 7 }))
+      init_ud(uds[2], "u2", 5.0, make_base_attrs({ B_Count = 2, B_Mask = 3 }))
+      init_ud(uds[3], "u3", 10.0, make_base_attrs({ B_Count = 1, B_Mask = 1 }))
+
+      local tableChar = {
+        GetPosition = function() return { x = 12.0, y = 2.0, z = 0.0 } end,
+        GetAttributes = function()
+          getAllCalls.tbl = getAllCalls.tbl + 1
+          return make_base_attrs({ B_Count = 4, B_Mask = 15 })
+        end,
+        GetAttribute = function() return nil end,
+      }
+
+      local lp = { UserId = "p1", Character = uds[1] }
+      local fx = make_se_test_env({ localPlayer = lp, startTime = 1.0 })
+      fx.playersList[1] = lp
+      fx.playersList[2] = { UserId = "p2", Character = uds[2] }
+      fx.playersList[3] = { UserId = "p_tbl", Character = tableChar }
+
+      ClientInit.start({
+        env = fx.env,
+        isStudio = false,
+        uiHost = {},
+        disableCoreGui = function() end,
+        bindUseItem = function() return nil end,
+        bindRemoteEvents = function() return nil end,
+      })
+
+      -- 第 1 帧：u1 触发 1 次 GetAttributes 返回空表并记住跳过；u2 不再调用 GetAttributes，改走 GetAttribute；tableChar 仍正常走 GetAttributes
+      fx.frameSignal:Fire()
+      assert.are.equal(1, getAllCalls.u1)
+      assert.are.equal(0, getAllCalls.u2)
+      assert.is_true(getAttrCalls.u2 > 0)
+      assert.are.equal(1, getAllCalls.tbl)
+      assert.are.equal(9, fx.count_visible()) -- 3 + 2 + 4
+
+      -- 会话隔离：新会话启动后应重新探测一次 userdata GetAttributes，不共享旧会话标记
+      ClientInit.Destroy()
+      local fx2 = make_se_test_env({ localPlayer = { UserId = "p3", Character = uds[3] }, startTime = 1.0 })
+      fx2.playersList[1] = { UserId = "p3", Character = uds[3] }
+      ClientInit.start({
+        env = fx2.env,
+        isStudio = false,
+        uiHost = {},
+        disableCoreGui = function() end,
+        bindUseItem = function() return nil end,
+        bindRemoteEvents = function() return nil end,
+      })
+      fx2.frameSignal:Fire()
+      assert.are.equal(1, getAllCalls.u3)
+      assert.are.equal(1, fx2.count_visible())
+      ClientInit.Destroy()
+    end)
+  end)
+
+  it("本地角色死亡置 nil 与重生切换后 sync_frame 自动断开旧监听并重绑新角色属性缓存", function()
+    local function make_event_char(initialAttrs)
+      local attrs = make_base_attrs(initialAttrs)
+      local listeners = {}
+      local sigObjects = {}
+      return {
+        attrs = attrs,
+        listeners = listeners,
+        GetPosition = function() return { x = 0.0, y = 2.0, z = 0.0 } end,
+        GetAttribute = function(_, k) return attrs[k] end,
+        GetAttributeChangedSignal = function(_, k)
+          if not sigObjects[k] then
+            sigObjects[k] = make_signal()
+          end
+          local rawSig = sigObjects[k]
+          return {
+            Connect = function(_, fn)
+              local conn = rawSig:Connect(fn)
+              listeners[k] = rawSig
+              return conn
+            end,
+          }
+        end,
+        fire = function(k, newVal)
+          attrs[k] = newVal
+          if sigObjects[k] then
+            sigObjects[k]:Fire(newVal)
+          end
+        end,
+        conn_count = function(k)
+          return sigObjects[k] and sigObjects[k].count() or 0
+        end,
+      }
+    end
+
+    local char1 = make_event_char({ B_Count = 5, B_Mask = 31, B_ShieldEnd = 105.0 })
+    local char2 = make_event_char({ B_Count = 5, B_Mask = 21, B_ShieldEnd = 0.0, B_StunEnd = 103.0 })
+    local lp = { UserId = "p1", Character = char1 }
+
+    local fx = make_se_test_env({ localPlayer = lp, startTime = 100.0 })
+    fx.playersList[1] = lp
+    ClientInit.start({ env = fx.env })
+
+    fx.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 4,
+      bladeMaxDur = 27,
+      bladeCount = 5,
+      aliveBladeCount = 5,
+      health = 100,
+      maxHealth = 130,
+      heldItem = "Teleport",
+      canUseHeldItem = true,
+      caps = {},
+    })
+
+    -- 角色 1 生效：全 5 槽存活，无敌显示 5.0s（clientHost + uiBridge 各建 1 条 B_Mask 监听）
+    fx.frameSignal:Fire()
+    assert.is_near(1.0, fx.createdUiByName.img_bladeSlot_2.Opacity, 1e-6)
+    assert.is_true(fx.createdUiByName.panel_ctrlShield.Visible)
+    assert.are.equal(2, char1.conn_count("B_Mask"))
+
+    -- 角色 1 信号实时更新 B_Mask -> 槽 2 碎裂
+    char1.fire("B_Mask", 29)
+    fx.frameSignal:Fire()
+    assert.are.equal("✕", fx.createdUiByName.label_bladeSlot_2.Text)
+
+    -- 死亡置 nil：断开 char1 所有监听
+    lp.Character = nil
+    fx.set_time(100.5)
+    fx.frameSignal:Fire()
+    assert.are.equal(0, char1.conn_count("B_Mask"))
+    assert.are.equal(0, char1.conn_count("B_ShieldEnd"))
+
+    -- 重生切换为 char2：重绑 char2 缓存并立即可见 char2 的 B_Mask=21 与眩晕，无敌关闭
+    lp.Character = char2
+    fx.set_time(101.0)
+    fx.frameSignal:Fire()
+    assert.are.equal(2, char2.conn_count("B_Mask"))
+    assert.are.equal("✕", fx.createdUiByName.label_bladeSlot_2.Text)
+    assert.are.equal("✕", fx.createdUiByName.label_bladeSlot_4.Text)
+    assert.is_false(fx.createdUiByName.panel_ctrlShield.Visible)
+    assert.is_true(fx.createdUiByName.panel_ctrlStun.Visible)
+    assert.matches("2%.0s", fx.createdUiByName.panel_ctrlStun_label.Text)
+
+    -- char2 信号恢复全刀
+    char2.fire("B_Mask", 31)
+    fx.set_time(101.1)
+    fx.frameSignal:Fire()
+    assert.is_near(1.0, fx.createdUiByName.img_bladeSlot_2.Opacity, 1e-6)
+    ClientInit.Destroy()
+    assert.are.equal(0, char2.conn_count("B_Mask"))
+  end)
+
+  it("事件驱动假人 ChildRemoved 下一帧立即回收，非巡检帧不读 userdata.Parent 且 30 帧兜底回收；缺 ChildRemoved 时每帧即时回收", function()
+    -- 场景 A：World 同时连接 ChildAdded 与 ChildRemoved
+    with_userdata_proxies(2, function(uds, store, indexHooks)
+      local d1, d2 = uds[1], uds[2]
+      local parentReads1 = 0
+      local dummyAttrs = make_base_attrs({ B_Count = 2, B_Mask = 3 })
+
+      local lp = { UserId = "p1", Character = nil }
+      local fx = make_se_test_env({
+        localPlayer = lp,
+        isStudio = true,
+        startTime = 10.0,
+        withWorldChildAdded = true,
+        withWorldChildRemoved = true,
+      })
+
+      local function setup_dummy(ud, id, x)
+        store[ud] = {
+          Name = "Dummy_" .. id,
+          Parent = fx.worldObj,
+          GetPosition = function() return { x = x, y = 2.0, z = 0.0 } end,
+          GetAttributes = function() return {} end,
+          GetAttribute = function(_, k)
+            if k == Config.ATTRS.DUMMY_ID then return id end
+            if k == Config.ATTRS.IS_DUMMY then return true end
+            return dummyAttrs[k]
+          end,
+        }
+      end
+      setup_dummy(d1, "__gm_dummy_1", 4.0)
+      setup_dummy(d2, "__gm_dummy_2", 6.0)
+      fx.worldChildren[1] = d1
+      fx.worldChildren[2] = d2
+
+      ClientInit.start({
+        env = fx.env,
+        isStudio = true,
+        uiHost = {},
+        disableCoreGui = function() end,
+        bindUseItem = function() return nil end,
+        bindRemoteEvents = function() return nil end,
+      })
+
+      -- 第 1 帧注册两个假人，共 4 把可见刀
+      fx.frameSignal:Fire()
+      assert.are.equal(4, fx.count_visible())
+
+      -- d2 通过 ChildRemoved 事件移除：下一帧立即回收 2 把刀
+      store[d2].Parent = nil
+      fx.worldChildRemoved:Fire(d2)
+      fx.frameSignal:Fire()
+      assert.are.equal(2, fx.count_visible())
+
+      -- 对 d1 开始统计 Parent 读取次数，并静默置 Parent = nil（不触发 ChildRemoved）
+      indexHooks[d1] = function(k)
+        if k == "Parent" then parentReads1 = parentReads1 + 1 end
+      end
+      parentReads1 = 0
+      store[d1].Parent = nil
+
+      -- 下一帧（非巡检帧）不读 d1.Parent，刀阵仍在；连续推进至 30 帧兜底巡检触发后必已回收
+      fx.frameSignal:Fire()
+      assert.are.equal(0, parentReads1)
+      assert.are.equal(2, fx.count_visible())
+
+      for _ = 1, 31 do
+        fx.frameSignal:Fire()
+      end
+      assert.is_true(parentReads1 >= 1)
+      assert.are.equal(0, fx.count_visible())
+      ClientInit.Destroy()
+    end)
+
+    -- 场景 B：World 有 ChildAdded+ChildRemoved，但容器存在且缺少 ChildRemoved -> 不得跨通道误降频，必须每帧检查 Parent == nil
+    with_userdata_proxies(1, function(uds, store)
+      local d = uds[1]
+      local dummyAttrs = make_base_attrs({ B_Count = 3, B_Mask = 7 })
+      local container = {
+        Name = Config.GM_DUMMY_CONTAINER_NAME,
+        Parent = nil,
+        ChildAdded = make_signal(),
+        ChildRemoved = nil,
+        GetChildren = function() return { d } end,
+      }
+      store[d] = {
+        Name = "Dummy___gm_dummy_c",
+        Parent = container,
+        GetPosition = function() return { x = 3.0, y = 2.0, z = 0.0 } end,
+        GetAttributes = function() return {} end,
+        GetAttribute = function(_, k)
+          if k == Config.ATTRS.DUMMY_ID then return "__gm_dummy_c" end
+          if k == Config.ATTRS.IS_DUMMY then return true end
+          return dummyAttrs[k]
+        end,
+      }
+
+      local fx = make_se_test_env({
+        localPlayer = { UserId = "p1", Character = nil },
+        isStudio = true,
+        startTime = 10.0,
+        withWorldChildAdded = true,
+        withWorldChildRemoved = true,
+        dummyContainer = container,
+      })
+      container.Parent = fx.worldObj
+
+      ClientInit.start({
+        env = fx.env,
+        isStudio = true,
+        uiHost = {},
+        disableCoreGui = function() end,
+        bindUseItem = function() return nil end,
+        bindRemoteEvents = function() return nil end,
+      })
+
+      fx.frameSignal:Fire()
+      assert.are.equal(3, fx.count_visible())
+
+      -- 静默置 Parent = nil，因为容器缺少 ChildRemoved，下一帧必须立即回收（无需等 30 帧）
+      store[d].Parent = nil
+      fx.frameSignal:Fire()
+      assert.are.equal(0, fx.count_visible())
+      ClientInit.Destroy()
+    end)
+  end)
 end)

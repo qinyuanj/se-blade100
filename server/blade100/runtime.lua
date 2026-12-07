@@ -89,6 +89,9 @@ function Runtime.new(host)
   self.boardBroadcastTicks = 0
   self.tick = 0
   self.acc = 0.0
+  self._snapList = {}
+  self._snapByUid = {}
+  self._snapLastCount = 0
   return self
 end
 
@@ -520,14 +523,36 @@ function Runtime:_step_dead_timer(player, now, fxEvents)
 end
 
 function Runtime:_step_status_timers(now, fxEvents)
-  local userIds = {}
-  for uid, _ in pairs(self.players) do
-    userIds[#userIds + 1] = uid
+  local activeIds = nil
+  for uid, player in pairs(self.players) do
+    local needStep = false
+    if player.state == Config.PLAYER_STATE.ALIVE then
+      if (player.shieldEnd or 0.0) > 0.0
+        or (player.stunEnd or 0.0) > 0.0
+        or (player.slowEnd or 0.0) > 0.0
+        or (player.reforgeEnd or 0.0) > 0.0 then
+        needStep = true
+      end
+    elseif player.state == Config.PLAYER_STATE.DEAD then
+      needStep = true
+    end
+    if needStep then
+      if not activeIds then
+        activeIds = { uid }
+      else
+        activeIds[#activeIds + 1] = uid
+      end
+    end
   end
-  table.sort(userIds)
+  if not activeIds then
+    return
+  end
+  if #activeIds > 1 then
+    table.sort(activeIds)
+  end
 
-  for _, uid in ipairs(userIds) do
-    local player = self.players[uid]
+  for i = 1, #activeIds do
+    local player = self.players[activeIds[i]]
     if player then
       if player.state == Config.PLAYER_STATE.ALIVE then
         local timerChanged = StateMatrix.step_timers(player, now)
@@ -574,28 +599,65 @@ function Runtime:_refill_ice_blocks()
   end
 end
 
-local function collect_alive_blade_snapshots(players, host, now)
-  local list = {}
+local function refresh_snapshot_stats(snap, now)
+  if not snap then
+    return
+  end
+  local player = snap.player
+  snap.rIn = player.stats.bodyRadius
+  snap.rOut = player.stats.bodyRadius + player.stats.bladeLength
+  snap.thetaPrev = Geometry.base_angle(player.anchor, now - Config.FIXED_DT)
+  snap.dTheta = player.anchor.omegaRad * Config.FIXED_DT
+end
+
+local function collect_alive_blade_snapshots(players, host, now, snapList, snapByUid, lastCount)
+  local list = snapList or {}
+  local byUserId = snapByUid or {}
+  if snapByUid then
+    for k in pairs(byUserId) do
+      byUserId[k] = nil
+    end
+  end
+  local getPos = host.get_player_xyz or host.get_player_position
+  local baseAngle = Geometry.base_angle
   local tPrev = now - Config.FIXED_DT
+  local fixedDt = Config.FIXED_DT
+  local defaultY = Config.SPAWN_DEFAULT_Y
+  local aliveState = Config.PLAYER_STATE.ALIVE
+  local n = 0
   for _, player in pairs(players) do
-    if player.state == Config.PLAYER_STATE.ALIVE then
-      local px, py, pz = host.get_player_position(player.userId)
+    if player.state == aliveState then
+      local uid = player.userId
+      local px, py, pz = getPos(uid)
       if px ~= nil then
-        list[#list + 1] = {
-          player = player,
-          userId = player.userId,
-          x = px,
-          y = py or Config.SPAWN_DEFAULT_Y,
-          z = pz,
-          thetaPrev = Geometry.base_angle(player.anchor, tPrev),
-          dTheta = player.anchor.omegaRad * Config.FIXED_DT,
-          rIn = player.stats.bodyRadius,
-          rOut = player.stats.bodyRadius + player.stats.bladeLength,
-        }
+        n = n + 1
+        local snap = player._snap
+        if not snap then
+          snap = { player = player, userId = uid }
+          player._snap = snap
+        end
+        local anchor = player.anchor
+        local stats = player.stats
+        local bodyR = stats.bodyRadius
+        snap.userId = uid
+        snap.x = px
+        snap.y = py or defaultY
+        snap.z = pz
+        snap.thetaPrev = baseAngle(anchor, tPrev)
+        snap.dTheta = anchor.omegaRad * fixedDt
+        snap.rIn = bodyR
+        snap.rOut = bodyR + stats.bladeLength
+        list[n] = snap
+        byUserId[uid] = snap
       end
     end
   end
-  return list
+  if lastCount and n < lastCount then
+    for i = n + 1, lastCount do
+      list[i] = nil
+    end
+  end
+  return list, byUserId, n
 end
 
 local function find_earliest_ice_hit(snap, ice)
@@ -607,22 +669,80 @@ local function find_earliest_ice_hit(snap, ice)
     return nil
   end
   local player = snap.player
-  local count = player.stats.bladeCount
-  local bestU = nil
-  for slot = 0, count - 1 do
-    local dur = player.blades[slot + 1]
-    if dur and dur > 0 then
-      local theta0 = Geometry.slot_angle(snap.thetaPrev, slot, count)
-      local hit, uHit = Geometry.swept_blade_circle_hit(
-        snap.x, snap.z, snap.rIn, snap.rOut, theta0, snap.dTheta,
-        ice.x, ice.z, Config.ICE_BLOCK_RADIUS
-      )
-      if hit and (bestU == nil or uHit < bestU) then
-        bestU = uHit
-      end
-    end
+  return Geometry.swept_blades_circle_earliest_hit(
+    snap.x, snap.z, snap.rIn, snap.rOut,
+    snap.thetaPrev, snap.dTheta,
+    player.blades, player.stats.bladeCount,
+    ice.x, ice.z, Config.ICE_BLOCK_RADIUS
+  )
+end
+
+local function populate_player_grid(grid, snapshots, snapCount)
+  local usedKeys = grid.usedKeys
+  local lens = grid.lens
+  local cells = grid.cells
+  for i = 1, grid.usedCount do
+    lens[usedKeys[i]] = 0
   end
-  return bestU
+  local usedCount = 0
+  local half = Config.ARENA_HALF_EXTENT
+  local invCell = 1.0 / Config.GRID_CELL_SIZE
+  local gridSize = Config.GRID_SIZE
+  local maxIdx = gridSize - 1
+  local maxROut = 0.0
+  local count = snapCount or #snapshots
+  local coordX = grid.coordX
+  local coordZ = grid.coordZ
+
+  for i = 1, count do
+    local snap = snapshots[i]
+    snap._snapIdx = i
+    if snap.rOut > maxROut then
+      maxROut = snap.rOut
+    end
+    local cx = math.floor((snap.x + half) * invCell)
+    local cz = math.floor((snap.z + half) * invCell)
+    if cx < 0 then cx = 0 elseif cx > maxIdx then cx = maxIdx end
+    if cz < 0 then cz = 0 elseif cz > maxIdx then cz = maxIdx end
+    coordX[i] = cx
+    coordZ[i] = cz
+    local key = cx * gridSize + cz
+    local len = lens[key] or 0
+    if len == 0 then
+      usedCount = usedCount + 1
+      usedKeys[usedCount] = key
+    end
+    local bucket = cells[key]
+    if not bucket then
+      bucket = {}
+      cells[key] = bucket
+    end
+    len = len + 1
+    bucket[len] = snap
+    lens[key] = len
+  end
+  grid.usedCount = usedCount
+  grid.maxROut = maxROut
+  grid.snapCount = count
+  return grid
+end
+
+local function ensure_player_grid(self)
+  local grid = self._playerGrid
+  if not grid then
+    grid = {
+      cells = {},
+      lens = {},
+      usedKeys = {},
+      usedCount = 0,
+      maxROut = 0.0,
+      coordX = {},
+      coordZ = {},
+      snapCount = 0,
+    }
+    self._playerGrid = grid
+  end
+  return grid
 end
 
 local function compare_ice_hits(a, b)
@@ -733,28 +853,138 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
   return false
 end
 
-function Runtime:_step_ice_combat(now, fxEvents)
+function Runtime:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
   if self.iceBlockCount <= 0 then
     return
   end
-  local snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+  if not snapshots then
+    snapshots, snapByUid = collect_alive_blade_snapshots(self.players, self.host, now)
+  end
   if #snapshots == 0 then
     return
   end
 
-  local iceIds = {}
-  for id, _ in pairs(self.iceBlocks) do
-    iceIds[#iceIds + 1] = id
+  local grid = playerGrid
+  if not grid then
+    grid = populate_player_grid(ensure_player_grid(self), snapshots)
   end
-  table.sort(iceIds)
 
-  for _, iceId in ipairs(iceIds) do
+  local cells = grid.cells
+  local lens = grid.lens
+  local half = Config.ARENA_HALF_EXTENT
+  local invCell = 1.0 / Config.GRID_CELL_SIZE
+  local gridSize = Config.GRID_SIZE
+  local maxIdx = gridSize - 1
+  local iceReachMax = grid.maxROut + Config.ICE_BLOCK_RADIUS + 1e-6
+  local cooldowns = self.iceHitCooldowns
+  local iceCd = Config.ICE_HIT_COOLDOWN
+
+  -- 先用空间网格快速筛出存在至少一个有效近邻候选的冰块，仅对这些少数冰块按 iceId 排序结算
+  local candidateIds = nil
+  for id, ice in pairs(self.iceBlocks) do
+    if ice and ice.hp > 0 then
+      local xMin = math.floor((ice.x - iceReachMax + half) * invCell)
+      local xMax = math.floor((ice.x + iceReachMax + half) * invCell)
+      local zMin = math.floor((ice.z - iceReachMax + half) * invCell)
+      local zMax = math.floor((ice.z + iceReachMax + half) * invCell)
+      if xMin < 0 then xMin = 0 elseif xMin > maxIdx then xMin = maxIdx end
+      if xMax < 0 then xMax = 0 elseif xMax > maxIdx then xMax = maxIdx end
+      if zMin < 0 then zMin = 0 elseif zMin > maxIdx then zMin = maxIdx end
+      if zMax < 0 then zMax = 0 elseif zMax > maxIdx then zMax = maxIdx end
+
+      local hasNear = false
+      for gx = xMin, xMax do
+        local rowBase = gx * gridSize
+        for gz = zMin, zMax do
+          local len = lens[rowBase + gz]
+          if len and len > 0 then
+            hasNear = true
+            break
+          end
+        end
+        if hasNear then
+          break
+        end
+      end
+
+      if hasNear then
+        if not candidateIds then
+          candidateIds = { id }
+        else
+          candidateIds[#candidateIds + 1] = id
+        end
+      end
+    end
+  end
+
+  if not candidateIds then
+    return
+  end
+  if #candidateIds > 1 then
+    table.sort(candidateIds)
+  end
+
+  for ci = 1, #candidateIds do
+    local iceId = candidateIds[ci]
     local ice = self.iceBlocks[iceId]
     if ice and ice.hp > 0 then
-      local hits = self:_collect_sorted_ice_hits(snapshots, ice, now)
-      for _, hit in ipairs(hits) do
-        if self:_apply_ice_hit(iceId, ice, hit, now, fxEvents) then
-          break
+      local curReachMax = grid.maxROut + Config.ICE_BLOCK_RADIUS + 1e-6
+      local xMin = math.floor((ice.x - curReachMax + half) * invCell)
+      local xMax = math.floor((ice.x + curReachMax + half) * invCell)
+      local zMin = math.floor((ice.z - curReachMax + half) * invCell)
+      local zMax = math.floor((ice.z + curReachMax + half) * invCell)
+      if xMin < 0 then xMin = 0 elseif xMin > maxIdx then xMin = maxIdx end
+      if xMax < 0 then xMax = 0 elseif xMax > maxIdx then xMax = maxIdx end
+      if zMin < 0 then zMin = 0 elseif zMin > maxIdx then zMin = maxIdx end
+      if zMax < 0 then zMax = 0 elseif zMax > maxIdx then zMax = maxIdx end
+
+      local cdMap = cooldowns[iceId]
+      local hits = nil
+      for gx = xMin, xMax do
+        local rowBase = gx * gridSize
+        for gz = zMin, zMax do
+          local key = rowBase + gz
+          local len = lens[key]
+          if len and len > 0 then
+            local bucket = cells[key]
+            for bi = 1, len do
+              local snap = bucket[bi]
+              local lastHit = cdMap and cdMap[snap.userId]
+              if not lastHit or (now + TIME_EPS) >= (lastHit + iceCd) then
+                local uHit = find_earliest_ice_hit(snap, ice)
+                if uHit ~= nil then
+                  if not hits then
+                    hits = {}
+                  end
+                  hits[#hits + 1] = {
+                    player = snap.player,
+                    userId = snap.userId,
+                    uHit = uHit,
+                    uKey = math.floor(uHit * 1e9 + 0.5),
+                  }
+                end
+              end
+            end
+          end
+        end
+      end
+
+      if hits then
+        if #hits > 1 then
+          table.sort(hits, compare_ice_hits)
+        end
+        for hi = 1, #hits do
+          local hit = hits[hi]
+          if self:_apply_ice_hit(iceId, ice, hit, now, fxEvents) then
+            if snapByUid then
+              local killerSnap = snapByUid[hit.userId]
+              refresh_snapshot_stats(killerSnap, now)
+              if killerSnap and killerSnap.rOut > grid.maxROut then
+                grid.maxROut = killerSnap.rOut
+              end
+            end
+            break
+          end
         end
       end
     end
@@ -956,25 +1186,35 @@ function Runtime:_spawn_soul_orb(victimId, x, y, z, now, fxEvents, opts)
   }
 end
 
-function Runtime:_step_soul_orb_pickups(now, fxEvents)
+function Runtime:_step_soul_orb_pickups(now, fxEvents, snapshots, playerGrid)
   if self.soulOrbCount <= 0 then
     return
   end
-  local snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+  if not snapshots then
+    snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+  end
   if #snapshots == 0 then
     return
+  end
+
+  local grid = playerGrid
+  if not grid then
+    grid = populate_player_grid(ensure_player_grid(self), snapshots)
   end
 
   local orbIds = {}
   for id, _ in pairs(self.soulOrbs) do
     orbIds[#orbIds + 1] = id
   end
-  table.sort(orbIds)
+  if #orbIds > 1 then
+    table.sort(orbIds)
+  end
 
-  for _, orbId in ipairs(orbIds) do
+  for i = 1, #orbIds do
+    local orbId = orbIds[i]
     local orb = self.soulOrbs[orbId]
     if orb then
-      local pickerSnap = Combat.find_soul_orb_picker(snapshots, orb)
+      local pickerSnap = Combat.find_soul_orb_picker_in_grid(grid, snapshots, orb)
       if pickerSnap then
         self.soulOrbs[orbId] = nil
         self.soulOrbCount = math.max(0, self.soulOrbCount - 1)
@@ -991,6 +1231,9 @@ function Runtime:_step_soul_orb_pickups(now, fxEvents)
         pickerSnap.rOut = picker.stats.bodyRadius + picker.stats.bladeLength
         pickerSnap.thetaPrev = Geometry.base_angle(picker.anchor, now - Config.FIXED_DT)
         pickerSnap.dTheta = picker.anchor.omegaRad * Config.FIXED_DT
+        if pickerSnap.rOut > grid.maxROut then
+          grid.maxROut = pickerSnap.rOut
+        end
 
         fxEvents[#fxEvents + 1] = {
           type = "soul_orb_pickup",
@@ -1025,13 +1268,16 @@ function Runtime:_expire_soul_orbs(now)
   end
 end
 
-function Runtime:_step_pvp_combat(now, fxEvents)
-  local snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
+  if not snapshots then
+    snapshots, snapByUid = collect_alive_blade_snapshots(self.players, self.host, now)
+  end
   if #snapshots < 2 then
     return nil
   end
-  local neighborPairs = Combat.collect_neighbor_pairs(snapshots)
-  if #neighborPairs == 0 then
+  local neighborPairs = Combat.collect_neighbor_pairs_flat(snapshots, playerGrid, now)
+  local pairCount = neighborPairs.flat and neighborPairs.count or #neighborPairs
+  if pairCount == 0 then
     return nil
   end
 
@@ -1085,8 +1331,26 @@ function Runtime:_step_pvp_combat(now, fxEvents)
     for _, bounty in ipairs(deathOpts.pendingBounties) do
       if bounty.killer.state == Config.PLAYER_STATE.ALIVE then
         self:_grant_leader_bounty(bounty.killer, bounty.victim, now, fxEvents)
+        if snapByUid then
+          refresh_snapshot_stats(snapByUid[bounty.killer.userId], now)
+        end
       end
     end
+    -- 原地过滤掉本帧死亡玩家，保证后续复用 snapshots 的阶段与重新采集完全等价
+    local writeIdx = 0
+    for i = 1, #snapshots do
+      local snap = snapshots[i]
+      if not deadIds[snap.userId] then
+        writeIdx = writeIdx + 1
+        snapshots[writeIdx] = snap
+      elseif snapByUid then
+        snapByUid[snap.userId] = nil
+      end
+    end
+    for i = writeIdx + 1, #snapshots do
+      snapshots[i] = nil
+    end
+
     local leaderChange = self.leaderboardStore:recompute_leader(self.players)
     self:_sync_leader_change(leaderChange, now)
     if (not leaderChange.changed) and deathOpts.leaderDied then
@@ -1114,6 +1378,7 @@ function Runtime:_step_dummy_patrol(now)
     return
   end
   table.sort(dummyIds)
+  local getPos = self.host.get_player_xyz or self.host.get_player_position
   for _, uid in ipairs(dummyIds) do
     local dummy = self.players[uid]
     if dummy and not StateMatrix.is_stunned(dummy, now) then
@@ -1123,7 +1388,7 @@ function Runtime:_step_dummy_patrol(now)
       local origin = dummy.patrolOrigin or { x = 0.0, y = Config.SPAWN_DEFAULT_Y, z = 0.0 }
       local targetX = origin.x + math.sin(phase) * radius
       local nx, nz = Geometry.clamp_to_safe_zone(targetX, origin.z)
-      local _, curY = self.host.get_player_position(uid)
+      local _, curY = getPos(uid)
       self.host.teleport_player(uid, nx, curY or origin.y or Config.SPAWN_DEFAULT_Y, nz)
     end
   end
@@ -1133,9 +1398,28 @@ function Runtime:_step_tick(now)
   self.tick = self.tick + 1
   local fxEvents = {}
   self:_step_dummy_patrol(now)
-  self:_step_ice_combat(now, fxEvents)
-  local deaths = self:_step_pvp_combat(now, fxEvents)
-  self:_step_soul_orb_pickups(now, fxEvents)
+  local snapshots, snapByUid, snapCount = collect_alive_blade_snapshots(
+    self.players, self.host, now,
+    self._snapList, self._snapByUid, self._snapLastCount
+  )
+  self._snapLastCount = snapCount
+  local playerGrid = nil
+  if snapCount >= 2 or (snapCount > 0 and (self.iceBlockCount > 0 or self.soulOrbCount > 0)) then
+    playerGrid = populate_player_grid(ensure_player_grid(self), snapshots, snapCount)
+  end
+  self:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
+  local deaths = self:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
+  if self.soulOrbCount > 0 then
+    if playerGrid and deaths and #deaths > 0 then
+      -- 有人死亡导致 snapshots 变化，更新 maxROut 即可；bucket 中死亡玩家由 state == ALIVE 过滤跳过
+      for i = 1, #snapshots do
+        if snapshots[i].rOut > playerGrid.maxROut then
+          playerGrid.maxROut = snapshots[i].rOut
+        end
+      end
+    end
+    self:_step_soul_orb_pickups(now, fxEvents, snapshots, playerGrid)
+  end
   if deaths then
     for _, d in ipairs(deaths) do
       local vs = d.victimSnap

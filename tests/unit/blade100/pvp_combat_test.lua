@@ -942,6 +942,248 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
   end)
 end)
 
+describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPairsBuf 等价与双路径兼容", function()
+  local function make_clash_player(uid, blades, maxDur)
+    return {
+      userId = uid,
+      state = Config.PLAYER_STATE.ALIVE,
+      shieldEnd = 0.0,
+      stats = {
+        bladeCount = #blades,
+        bladeMaxDur = maxDur or 50,
+        bladeLength = 7.0,
+        bodyRadius = 0.6,
+      },
+      blades = blades,
+      reforgeEnd = 0.0,
+    }
+  end
+
+  local function make_snap(p, x, z, thetaPrev, dTheta, rOut)
+    return {
+      player = p,
+      userId = p.userId,
+      x = x,
+      y = 2.0,
+      z = z,
+      thetaPrev = thetaPrev,
+      dTheta = dTheta,
+      rIn = 0.6,
+      rOut = rOut or 7.6,
+    }
+  end
+
+  it("子步 1 前置槽位碎刀后不参与子步 2，紧凑存活槽位保留精确槽位号、冷却键与耐久守恒，且不跨 tick 泄漏", function()
+    local state = Combat.new_state()
+    local now = 10.0
+
+    -- pA 双刀：槽 0 仅 1 耐（将在子步 1 撞碎），槽 1 有 50 耐（将在子步 2 撞碎 pD）
+    local pA = make_clash_player("pA", { 1, 50 }, 50)
+    local pB = make_clash_player("pB", { 40 }, 40)
+    local pC = make_clash_player("pC", { 30 }, 30)
+    local pD = make_clash_player("pD", { 20 }, 20)
+
+    local snapA = make_snap(pA, 0.0, 0.0, math.rad(-1.5), math.rad(6.0), 7.6)
+    local snapB = make_snap(pB, 3.0, -3.0, math.rad(88.5), math.rad(6.0), 7.6)
+    local snapC = make_snap(pC, 6.0, 3.0, math.rad(267.0), math.rad(4.0), 2.75)
+    local snapD = make_snap(pD, -6.0, -3.0, math.rad(87.0), math.rad(4.0), 2.75)
+
+    local fx = {}
+    local changed = Combat.step_blade_clash(state, { snapA, snapB, snapC, snapD }, 1, now, fx)
+
+    assert.is_true(changed.pA)
+    assert.is_true(changed.pB)
+    assert.is_nil(changed.pC)
+    assert.is_true(changed.pD)
+
+    -- 槽 0 在子步 1 碎裂归零；pC 未在子步 2 被已碎的槽 0 二次命中；槽 1 在子步 2 与 pD 互扣 20
+    assert.are.equal(0, pA.blades[1])
+    assert.are.equal(30, pA.blades[2])
+    assert.are.equal(39, pB.blades[1])
+    assert.are.equal(30, pC.blades[1])
+    assert.are.equal(0, pD.blades[1])
+
+    -- D2 总耐久守恒：141 - (1*2 + 20*2) = 99
+    local totalDur = pA.blades[1] + pA.blades[2] + pB.blades[1] + pC.blades[1] + pD.blades[1]
+    assert.are.equal(99, totalDur)
+
+    -- 验证 FX 中子步 2 碰撞精确记录的是 pA 槽位 1（而非紧凑后的数组索引 0）
+    local clashEvents = {}
+    local breakEvents = {}
+    for _, ev in ipairs(fx) do
+      if ev.type == "blade_clash" then
+        clashEvents[#clashEvents + 1] = ev
+      elseif ev.type == "blade_break" then
+        breakEvents[#breakEvents + 1] = ev
+      end
+    end
+    assert.are.equal(2, #clashEvents)
+    assert.are.equal(1, clashEvents[1].subStep)
+    assert.are.equal(2, clashEvents[2].subStep)
+    local sub2SlotA = (clashEvents[2].playerA == "pA") and clashEvents[2].slotA or clashEvents[2].slotB
+    assert.are.equal(1, sub2SlotA)
+    assert.are.equal(2, #breakEvents)
+
+    -- 0.05s (< 0.10s) 内修复 pD 并按相同子步位置重试：精确命中 (pA slot 1, pD slot 0) 冷却保护不得再扣
+    pD.blades[1] = 20
+    Combat.step_blade_clash(state, { snapA, snapD }, 2, now + 0.05, {})
+    assert.are.equal(30, pA.blades[2])
+    assert.are.equal(20, pD.blades[1])
+
+    -- 同在 tick 2 修复 pA 槽 0 (10耐)：因上一帧子步 1 碎刀标记不得跨 tick 泄漏，且 pA 槽 0 与 pC 无冷却，应正常在子步 2 相撞
+    pA.blades[1] = 10
+    Combat.step_blade_clash(state, { snapA, snapC }, 2, now + 0.05, {})
+    assert.are.equal(0, pA.blades[1])
+    assert.are.equal(20, pC.blades[1])
+
+    -- 满 0.15s (>= 0.10s) 后 (pA slot 1, pD slot 0) 冷却到期恢复碰撞
+    Combat.step_blade_clash(state, { snapA, snapD }, 3, now + 0.15, {})
+    assert.are.equal(10, pA.blades[2])
+    assert.are.equal(0, pD.blades[1])
+  end)
+
+  it("collect_neighbor_pairs_flat 与传统 collect_neighbor_pairs 结果及 distSq 一致，且支持 shieldFiltered 与 prebuiltGrid", function()
+    local now = 10.0
+    local p1 = make_clash_player("u1", { 20 }, 20)
+    local p2 = make_clash_player("u2", { 20 }, 20)
+    local p3 = make_clash_player("u3", { 20 }, 20)
+    p3.shieldEnd = now + 2.0 -- 护盾激活
+    local p4 = make_clash_player("u4", { 20 }, 20)
+
+    local s1 = make_snap(p1, -0.1, 0.0, 0.0, 0.1, 7.6)
+    local s2 = make_snap(p2, 15.0, 0.0, 0.0, 0.1, 7.6)
+    local s3 = make_snap(p3, 2.0, 3.0, 0.0, 0.1, 7.6)
+    local s4 = make_snap(p4, 0.0, 0.0, 0.0, 0.1, 7.6)
+    s4.y = 2.0 + Config.MAX_HEIGHT_DIFF + 1.0 -- 高度差超限应过滤
+    local snaps = { s1, s2, s3, s4 }
+
+    local legacy = Combat.collect_neighbor_pairs(snaps)
+    local flatNoNow = Combat.collect_neighbor_pairs_flat(snaps, nil, nil)
+    assert.is_true(flatNoNow.flat)
+    assert.is_false(flatNoNow.shieldFiltered)
+    assert.are.equal(#legacy, flatNoNow.count)
+
+    local function key_set_legacy(list)
+      local set = {}
+      for _, pair in ipairs(list) do
+        local a, b = pair.a.userId, pair.b.userId
+        if a > b then a, b = b, a end
+        set[a .. "|" .. b] = true
+      end
+      return set
+    end
+
+    local function key_set_flat(buf)
+      local set = {}
+      for i = 1, buf.count do
+        local sA, sB = buf.a[i], buf.b[i]
+        local a, b = sA.userId, sB.userId
+        if a > b then a, b = b, a end
+        set[a .. "|" .. b] = buf.distSq[i]
+      end
+      return set
+    end
+
+    local lSet = key_set_legacy(legacy)
+    local fSet = key_set_flat(flatNoNow)
+    for k in pairs(lSet) do
+      assert.is_not_nil(fSet[k])
+    end
+    for k in pairs(fSet) do
+      assert.is_true(lSet[k])
+    end
+
+    -- 传 now 时过滤护盾玩家 u3，仅剩 (u1, u2)
+    local flatShield = Combat.collect_neighbor_pairs_flat(snaps, nil, now)
+    assert.is_true(flatShield.flat)
+    assert.is_true(flatShield.shieldFiltered)
+    assert.are.equal(1, flatShield.count)
+    local uA, uB = flatShield.a[1].userId, flatShield.b[1].userId
+    assert.is_true((uA == "u1" and uB == "u2") or (uA == "u2" and uB == "u1"))
+    assert.is_near(15.1 * 15.1, flatShield.distSq[1], 1e-6)
+
+    -- 构造等价 prebuiltGrid 并验证复用结果一致；snapCount 不匹配时也必须回退产出相同结果
+    local gridSize = Config.GRID_SIZE
+    local grid = {
+      cells = {},
+      lens = {},
+      coordX = {},
+      coordZ = {},
+      snapCount = #snaps,
+    }
+    for i, s in ipairs(snaps) do
+      s._snapIdx = i
+      local cx, cz = Combat.grid_coords(s.x, s.z)
+      grid.coordX[i] = cx
+      grid.coordZ[i] = cz
+      local key = cx * gridSize + cz
+      grid.cells[key] = grid.cells[key] or {}
+      local len = (grid.lens[key] or 0) + 1
+      grid.cells[key][len] = s
+      grid.lens[key] = len
+    end
+
+    local flatGrid = Combat.collect_neighbor_pairs_flat(snaps, grid, now)
+    assert.are.equal(1, flatGrid.count)
+    assert.is_near(15.1 * 15.1, flatGrid.distSq[1], 1e-6)
+
+    grid.snapCount = 0
+    local flatFallback = Combat.collect_neighbor_pairs_flat(snaps, grid, now)
+    assert.are.equal(1, flatFallback.count)
+  end)
+
+  it("step_blade_clash 与 step_body_combat 在遗留 {a,b} 数组、flatPairsBuf 及 nil 回退三条路径下结果完全一致", function()
+    local now = 10.0
+
+    local function run_scenario(mode)
+      local st = Combat.new_state()
+      local p1 = make_clash_player("p1", { 20, 20, 20 }, 20)
+      local p2 = make_clash_player("p2", { 10, 10, 10 }, 10)
+      local p3 = make_clash_player("p3", { 10, 10, 10 }, 10)
+      p1.health, p2.health, p3.health = 100, 100, 100
+      p3.shieldEnd = now + 3.0 -- 含护盾玩家校验遗留路径与 shieldFiltered 路径一致性
+
+      local s1 = make_snap(p1, 0.0, 0.0, 0.0, math.rad(3.0), 3.6)
+      local s2 = make_snap(p2, 2.8, 0.55, math.rad(0.0), math.rad(3.0), 3.6)
+      local s3 = make_snap(p3, 1.5, 0.0, 0.0, math.rad(3.0), 3.6)
+      local snaps = { s1, s2, s3 }
+
+      local pairsArg = nil
+      if mode == "legacy" then
+        pairsArg = Combat.collect_neighbor_pairs(snaps)
+      elseif mode == "flat" then
+        pairsArg = Combat.collect_neighbor_pairs_flat(snaps, nil, now)
+      end
+
+      local clashFx = {}
+      local bodyFx = {}
+      Combat.step_blade_clash(st, snaps, 1, now, clashFx, pairsArg)
+      local damaged, deaths = Combat.step_body_combat(st, snaps, now, bodyFx, pairsArg)
+      return {
+        b1 = p1.blades,
+        b2 = p2.blades,
+        b3 = p3.blades,
+        hp1 = p1.health,
+        hp2 = p2.health,
+        hp3 = p3.health,
+        clashN = #clashFx,
+        bodyN = #bodyFx,
+        damaged = damaged,
+        deathsN = #deaths,
+      }
+    end
+
+    local resNil = run_scenario("nil")
+    local resLegacy = run_scenario("legacy")
+    local resFlat = run_scenario("flat")
+
+    assert.are.same(resLegacy, resFlat)
+    assert.are.same(resLegacy, resNil)
+    assert.are.equal(100, resFlat.hp3)
+    assert.is_true(resFlat.hp2 < 100 or resFlat.clashN > 0)
+  end)
+end)
+
 
 
 

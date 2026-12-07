@@ -7,6 +7,60 @@ local Protocol = {}
 
 local ATTRS = Config.ATTRS
 local atan2 = math.atan2 or math.atan
+local cos = math.cos
+local sin = math.sin
+local floor = math.floor
+local TWO_PI = math.pi * 2.0
+local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256 }
+local BODY_RADIUS = Config.BODY_RADIUS
+local BASE_BLADE_LENGTH = Config.BASE_BLADE_LENGTH
+local BLADE_HEIGHT_OFFSET = Config.BLADE_HEIGHT_OFFSET
+local BASE_LEVEL = Config.BASE_LEVEL
+local STATE_ALIVE = Config.PLAYER_STATE.ALIVE
+local ATTR_STATE = ATTRS.STATE
+local ATTR_COUNT = ATTRS.COUNT
+local ATTR_MASK = ATTRS.MASK
+local ATTR_LENGTH = ATTRS.LENGTH
+local ATTR_ANCHOR_TIME = ATTRS.ANCHOR_TIME
+local ATTR_ANCHOR_THETA = ATTRS.ANCHOR_THETA
+local ATTR_OMEGA = ATTRS.OMEGA
+local ATTR_LEVEL = ATTRS.LEVEL
+
+-- 预缓存每个刀具等级对应的只读视觉分级规格与各刀数的槽位步进三角函数
+local BLADE_VISUAL_BY_LEVEL = {}
+do
+  local tiers = Config.BLADE_TIERS
+  local fallback = tiers[#tiers]
+  for lv = 1, Config.MAX_LEVEL do
+    local chosen = fallback
+    for i = 1, #tiers do
+      if lv >= tiers[i].minLevel then
+        chosen = tiers[i]
+        break
+      end
+    end
+    BLADE_VISUAL_BY_LEVEL[lv] = {
+      tier = chosen.tier,
+      color = { r = chosen.r, g = chosen.g, b = chosen.b },
+      thicknessScale = chosen.thicknessScale,
+      glowIntensity = chosen.glowIntensity,
+    }
+  end
+end
+
+local STEP_COS = {}
+local STEP_SIN = {}
+local STEP_ANGLE = {}
+for c = 1, Config.MAX_BLADE_COUNT do
+  local step = TWO_PI / c
+  STEP_ANGLE[c] = step
+  STEP_COS[c] = cos(step)
+  STEP_SIN[c] = sin(step)
+end
+
+Protocol.STEP_COS = STEP_COS
+Protocol.STEP_SIN = STEP_SIN
+Protocol.BLADE_VISUAL_BY_LEVEL = BLADE_VISUAL_BY_LEVEL
 
 ---从服务端玩家状态生成 EggyUnit 同步属性表
 function Protocol.pack_player_attrs(playerState)
@@ -91,40 +145,168 @@ function Protocol.fresnel_spec(mode)
   }
 end
 
+---获取刀具等级对应的预缓存只读视觉分级规格（零分配，调用方不得修改返回表）
+function Protocol.blade_visual_readonly(level)
+  local lv = level or BASE_LEVEL
+  local cached = BLADE_VISUAL_BY_LEVEL[lv]
+  if cached then
+    return cached
+  end
+  local tiers = Config.BLADE_TIERS
+  for i = 1, #tiers do
+    if lv >= tiers[i].minLevel then
+      return BLADE_VISUAL_BY_LEVEL[tiers[i].minLevel] or {
+        tier = tiers[i].tier,
+        color = { r = tiers[i].r, g = tiers[i].g, b = tiers[i].b },
+        thicknessScale = tiers[i].thicknessScale,
+        glowIntensity = tiers[i].glowIntensity,
+      }
+    end
+  end
+  return BLADE_VISUAL_BY_LEVEL[1]
+end
+
+---零分配遍历单个玩家的全部存活刀段：每玩家仅算 1 次基准 cos/sin，按槽位步进旋转递推
+---返回渲染的刀数（0 表示死亡、无刀或 mask==0）
+function Protocol.for_each_render_blade(attrs, now, px, py, pz, onSlot)
+  if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
+    return 0
+  end
+
+  local count = attrs[ATTR_COUNT] or 0
+  if count <= 0 then
+    return 0
+  end
+
+  local mask = attrs[ATTR_MASK] or 0
+  if mask <= 0 then
+    return 0
+  end
+
+  local anchorTime = attrs[ATTR_ANCHOR_TIME] or now
+  local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
+  local omega = attrs[ATTR_OMEGA] or 0.0
+  local baseTheta = (anchorTheta + omega * (now - anchorTime)) % TWO_PI
+
+  local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
+  local level = attrs[ATTR_LEVEL] or BASE_LEVEL
+  local visual = Protocol.blade_visual_readonly(level)
+
+  local stepCos = STEP_COS[count]
+  local stepSin = STEP_SIN[count]
+  local stepAng = STEP_ANGLE[count]
+  if not stepCos then
+    stepAng = TWO_PI / count
+    stepCos = cos(stepAng)
+    stepSin = sin(stepAng)
+  end
+
+  local dirX = cos(baseTheta)
+  local dirZ = sin(baseTheta)
+  local y = py or 0.0
+  local midY = y + BLADE_HEIGHT_OFFSET
+  local rIn = BODY_RADIUS
+  local rMid = rIn + length * 0.5
+  local rOut = rIn + length
+  local theta = baseTheta
+  local rendered = 0
+
+  for slot = 0, count - 1 do
+    local bitVal = POW2[slot] or (2 ^ slot)
+    if floor(mask / bitVal) % 2 == 1 then
+      rendered = rendered + 1
+      onSlot(
+        slot,
+        px + dirX * rIn, y, pz + dirZ * rIn,
+        px + dirX * rMid, midY, pz + dirZ * rMid,
+        px + dirX * rOut, pz + dirZ * rOut,
+        dirX, dirZ, theta, length, level, visual
+      )
+    end
+    if slot < count - 1 then
+      local nx = dirX * stepCos - dirZ * stepSin
+      local nz = dirX * stepSin + dirZ * stepCos
+      dirX, dirZ = nx, nz
+      theta = (theta + stepAng) % TWO_PI
+    end
+  end
+
+  return rendered
+end
+
 ---根据同步属性与客户端当前时间，计算所有应渲染刀段的几何变换（60fps 渲染调用）
 function Protocol.build_render_blades(attrs, now, px, py, pz)
   local blades = {}
-  if not attrs or attrs[ATTRS.STATE] ~= Config.PLAYER_STATE.ALIVE then
+  if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
     return blades
   end
 
-  local count = attrs[ATTRS.COUNT] or 0
+  local count = attrs[ATTR_COUNT] or 0
   if count <= 0 then
     return blades
   end
 
-  local mask = attrs[ATTRS.MASK] or 0
-  local length = attrs[ATTRS.LENGTH] or Config.BASE_BLADE_LENGTH
-  local anchor = {
-    anchorTime = attrs[ATTRS.ANCHOR_TIME] or now,
-    anchorTheta = attrs[ATTRS.ANCHOR_THETA] or 0.0,
-    omegaRad = attrs[ATTRS.OMEGA] or 0.0,
-  }
-  local baseTheta = Geometry.base_angle(anchor, now)
-  local level = attrs[ATTRS.LEVEL] or Config.BASE_LEVEL
+  local mask = attrs[ATTR_MASK] or 0
+  if mask <= 0 then
+    return blades
+  end
+
+  local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
+  local anchorTime = attrs[ATTR_ANCHOR_TIME] or now
+  local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
+  local omega = attrs[ATTR_OMEGA] or 0.0
+  local baseTheta = (anchorTheta + omega * (now - anchorTime)) % TWO_PI
+  local level = attrs[ATTR_LEVEL] or BASE_LEVEL
   local visual = Protocol.blade_visual_spec(level)
 
+  local stepCos = STEP_COS[count]
+  local stepSin = STEP_SIN[count]
+  local stepAng = STEP_ANGLE[count]
+  if not stepCos then
+    stepAng = TWO_PI / count
+    stepCos = cos(stepAng)
+    stepSin = sin(stepAng)
+  end
+
+  local dirX = cos(baseTheta)
+  local dirZ = sin(baseTheta)
+  local y = py or 0.0
+  local midY = y + BLADE_HEIGHT_OFFSET
+  local rIn = BODY_RADIUS
+  local rMid = rIn + length * 0.5
+  local rOut = rIn + length
+  local theta = baseTheta
+
   for slot = 0, count - 1 do
-    if Geometry.is_slot_alive(mask, slot) then
-      local theta = Geometry.slot_angle(baseTheta, slot, count)
-      local seg = Geometry.blade_segment(px, py, pz, theta, Config.BODY_RADIUS, length)
-      seg.slot = slot
-      seg.level = level
-      seg.tier = visual.tier
-      seg.color = visual.color
-      seg.thicknessScale = visual.thicknessScale
-      seg.glowIntensity = visual.glowIntensity
-      blades[#blades + 1] = seg
+    local bitVal = POW2[slot] or (2 ^ slot)
+    if floor(mask / bitVal) % 2 == 1 then
+      blades[#blades + 1] = {
+        inX = px + dirX * rIn,
+        inY = y,
+        inZ = pz + dirZ * rIn,
+        outX = px + dirX * rOut,
+        outY = y,
+        outZ = pz + dirZ * rOut,
+        midX = px + dirX * rMid,
+        midY = midY,
+        midZ = pz + dirZ * rMid,
+        dirX = dirX,
+        dirZ = dirZ,
+        theta = theta,
+        length = length,
+        slot = slot,
+        level = level,
+        tier = visual.tier,
+        color = visual.color,
+        thicknessScale = visual.thicknessScale,
+        glowIntensity = visual.glowIntensity,
+      }
+    end
+    if slot < count - 1 then
+      local nx = dirX * stepCos - dirZ * stepSin
+      local nz = dirX * stepSin + dirZ * stepCos
+      dirX, dirZ = nx, nz
+      theta = (theta + stepAng) % TWO_PI
     end
   end
 
@@ -189,6 +371,30 @@ function Protocol.soul_orb_visual_spec()
     glowIntensity = cfg.glowIntensity,
     alpha = cfg.alpha,
   }
+end
+
+---计算头顶持有道具挂件渲染规格并写入复用表 out（零分配；无持有道具时返回 nil）
+function Protocol.held_item_visual_spec_into(out, itemId, x, y, z)
+  local cfg = itemId and itemId ~= "" and Config.HELD_ITEM_VISUALS[itemId]
+  if not cfg then
+    return nil
+  end
+  out.itemId = itemId
+  out.meshId = cfg.meshId
+  out.skinId = cfg.skinId
+  out.x = (x or 0.0) + (cfg.offsetX or 0.0)
+  out.y = (y or 0.0) + (cfg.offsetY or Config.HELD_ITEM_OFFSET_Y)
+  out.z = (z or 0.0) + (cfg.offsetZ or 0.0)
+  out.scale = cfg.scale or Config.HELD_ITEM_SCALE
+  local c = out.color
+  if not c then
+    c = { r = cfg.r, g = cfg.g, b = cfg.b }
+    out.color = c
+  else
+    c.r, c.g, c.b = cfg.r, cfg.g, cfg.b
+  end
+  out.glow = cfg.glow == true
+  return out
 end
 
 ---计算头顶持有道具挂件渲染规格（无持有道具时返回 nil）

@@ -5,20 +5,54 @@ local LeaderboardStore = {}
 LeaderboardStore.__index = LeaderboardStore
 
 local TIME_EPS = 1e-9
+local abs = math.abs
+local min = math.min
+local max = math.max
+local tostring = tostring
+local LEADER_MIN_KILLS = Config.LEADER_MIN_KILLS
+local LEADERBOARD_TOP_LIMIT = Config.LEADERBOARD_TOP_LIMIT
+local BOARD_FLUSH_TICKS = Config.BOARD_FLUSH_TICKS
+local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y
+local PLAYER_STATE_ALIVE = Config.PLAYER_STATE.ALIVE
 
 local function is_dummy(player)
   return player == nil or player.isDummy == true or Config.is_dummy_user_id(player.userId)
 end
 
-local function is_better_rank_entry(a, b)
-  if a.score ~= b.score then
-    return a.score > b.score
+local function is_better_kill_player(a, b)
+  local sa = a.killCount or 0
+  local sb = b.killCount or 0
+  if sa ~= sb then
+    return sa > sb
   end
-  if math.abs(a.achievedAt - b.achievedAt) > TIME_EPS then
-    return a.achievedAt < b.achievedAt
+  local ata = a.killAchievedAt or 0.0
+  local atb = b.killAchievedAt or 0.0
+  if abs(ata - atb) > TIME_EPS then
+    return ata < atb
   end
-  if a.achievedSeq ~= b.achievedSeq then
-    return a.achievedSeq < b.achievedSeq
+  local sqa = a.killAchievedSeq or 0
+  local sqb = b.killAchievedSeq or 0
+  if sqa ~= sqb then
+    return sqa < sqb
+  end
+  return tostring(a.userId) < tostring(b.userId)
+end
+
+local function is_better_respawn_player(a, b)
+  local sa = a.respawnCount or 0
+  local sb = b.respawnCount or 0
+  if sa ~= sb then
+    return sa > sb
+  end
+  local ata = a.respawnAchievedAt or 0.0
+  local atb = b.respawnAchievedAt or 0.0
+  if abs(ata - atb) > TIME_EPS then
+    return ata < atb
+  end
+  local sqa = a.respawnAchievedSeq or 0
+  local sqb = b.respawnAchievedSeq or 0
+  if sqa ~= sqb then
+    return sqa < sqb
   end
   return tostring(a.userId) < tostring(b.userId)
 end
@@ -91,20 +125,46 @@ end
 ---重算房间榜首（人屠榜第 1 名且击杀数 >= 1，同分按先达成时间升序）并同步所有玩家 isLeader 标记
 function LeaderboardStore:recompute_leader(players)
   local bestPlayer = nil
-  local bestCandidate = nil
+  local bestScore = LEADER_MIN_KILLS - 1
+  local bestAt = 0.0
+  local bestSeq = 0
+  local bestUidStr = nil
 
   for _, player in pairs(players) do
+    player.isLeader = false
     local kills = player.killCount or 0
-    if kills >= Config.LEADER_MIN_KILLS then
-      local cand = {
-        userId = player.userId,
-        score = kills,
-        achievedAt = player.killAchievedAt or 0.0,
-        achievedSeq = player.killAchievedSeq or 0,
-      }
-      if not bestCandidate or is_better_rank_entry(cand, bestCandidate) then
-        bestCandidate = cand
+    if kills >= LEADER_MIN_KILLS then
+      local better = false
+      if bestPlayer == nil then
+        better = true
+      elseif kills ~= bestScore then
+        better = kills > bestScore
+      else
+        local at = player.killAchievedAt or 0.0
+        if abs(at - bestAt) > TIME_EPS then
+          better = at < bestAt
+        else
+          local seq = player.killAchievedSeq or 0
+          if seq ~= bestSeq then
+            better = seq < bestSeq
+          else
+            if bestUidStr == nil then
+              bestUidStr = tostring(bestPlayer.userId)
+            end
+            local uidStr = tostring(player.userId)
+            if uidStr < bestUidStr then
+              better = true
+              bestUidStr = uidStr
+            end
+          end
+        end
+      end
+      if better then
         bestPlayer = player
+        bestScore = kills
+        bestAt = player.killAchievedAt or 0.0
+        bestSeq = player.killAchievedSeq or 0
+        bestUidStr = nil
       end
     end
   end
@@ -113,8 +173,8 @@ function LeaderboardStore:recompute_leader(players)
   local newLeaderId = bestPlayer and bestPlayer.userId or nil
   self.leaderUserId = newLeaderId
 
-  for _, player in pairs(players) do
-    player.isLeader = (newLeaderId ~= nil) and (player.userId == newLeaderId)
+  if bestPlayer ~= nil then
+    bestPlayer.isLeader = true
   end
 
   return {
@@ -142,32 +202,58 @@ end
 ---构建房间实时人屠榜或复活榜排序快照（降序 + 先达成时间升序，截断 TopN）
 function LeaderboardStore:get_room_board(players, boardKind, limit)
   local isRespawn = boardKind == "respawn"
-  local rows = {}
-  for _, player in pairs(players) do
-    rows[#rows + 1] = {
-      userId = player.userId,
-      name = player.name or tostring(player.userId),
-      score = isRespawn and (player.respawnCount or 0) or (player.killCount or 0),
-      achievedAt = isRespawn and (player.respawnAchievedAt or 0.0) or (player.killAchievedAt or 0.0),
-      achievedSeq = isRespawn and (player.respawnAchievedSeq or 0) or (player.killAchievedSeq or 0),
-      isLeader = player.isLeader == true,
-    }
-  end
-  if #rows > 1 then
-    table.sort(rows, is_better_rank_entry)
+  local maxK = limit or LEADERBOARD_TOP_LIMIT
+  if maxK <= 0 then
+    return {}
   end
 
-  local maxRows = math.min(#rows, limit or Config.LEADERBOARD_TOP_LIMIT)
+  local cmp = isRespawn and is_better_respawn_player or is_better_kill_player
+  local topPlayers = {}
+  local topCount = 0
+
+  if maxK <= 32 then
+    local worstPlayer = nil
+    local worstScore = -1
+    for _, player in pairs(players) do
+      local score = isRespawn and (player.respawnCount or 0) or (player.killCount or 0)
+      if topCount < maxK or score > worstScore or (score == worstScore and cmp(player, worstPlayer)) then
+        local pos = topCount
+        if pos < maxK then
+          topCount = pos + 1
+          pos = topCount
+        end
+        while pos > 1 and cmp(player, topPlayers[pos - 1]) do
+          topPlayers[pos] = topPlayers[pos - 1]
+          pos = pos - 1
+        end
+        topPlayers[pos] = player
+        worstPlayer = topPlayers[topCount]
+        worstScore = isRespawn and (worstPlayer.respawnCount or 0) or (worstPlayer.killCount or 0)
+      end
+    end
+  else
+    for _, player in pairs(players) do
+      topCount = topCount + 1
+      topPlayers[topCount] = player
+    end
+    if topCount > 1 then
+      table.sort(topPlayers, cmp)
+    end
+    if topCount > maxK then
+      topCount = maxK
+    end
+  end
+
   local out = {}
-  for i = 1, maxRows do
-    local r = rows[i]
+  for i = 1, topCount do
+    local p = topPlayers[i]
     out[i] = {
       rank = i,
-      userId = r.userId,
-      name = r.name,
-      score = r.score,
-      achievedAt = r.achievedAt,
-      isLeader = r.isLeader,
+      userId = p.userId,
+      name = p.name or tostring(p.userId),
+      score = isRespawn and (p.respawnCount or 0) or (p.killCount or 0),
+      achievedAt = isRespawn and (p.respawnAchievedAt or 0.0) or (p.killAchievedAt or 0.0),
+      isLeader = p.isLeader == true,
     }
   end
   return out
@@ -179,7 +265,7 @@ function LeaderboardStore:build_broadcast_payload(players, now, getPosFn)
   local leaderPlayer = leaderId and players[leaderId] or nil
   local leaderSnapshot = nil
   if leaderPlayer then
-    local lx, ly, lz = nil, Config.SPAWN_DEFAULT_Y, nil
+    local lx, ly, lz = nil, SPAWN_DEFAULT_Y, nil
     if getPosFn then
       lx, ly, lz = getPosFn(leaderId)
     end
@@ -187,9 +273,9 @@ function LeaderboardStore:build_broadcast_payload(players, now, getPosFn)
       userId = leaderPlayer.userId,
       name = leaderPlayer.name or tostring(leaderPlayer.userId),
       killCount = leaderPlayer.killCount or 0,
-      state = leaderPlayer.state or Config.PLAYER_STATE.ALIVE,
+      state = leaderPlayer.state or PLAYER_STATE_ALIVE,
       x = lx or 0.0,
-      y = ly or Config.SPAWN_DEFAULT_Y,
+      y = ly or SPAWN_DEFAULT_Y,
       z = lz or 0.0,
     }
   end
@@ -199,8 +285,8 @@ function LeaderboardStore:build_broadcast_payload(players, now, getPosFn)
     serverTime = now or 0.0,
     leaderUserId = leaderId,
     leader = leaderSnapshot,
-    killBoard = self:get_room_board(players, "kill", Config.LEADERBOARD_TOP_LIMIT),
-    respawnBoard = self:get_room_board(players, "respawn", Config.LEADERBOARD_TOP_LIMIT),
+    killBoard = self:get_room_board(players, "kill", LEADERBOARD_TOP_LIMIT),
+    respawnBoard = self:get_room_board(players, "respawn", LEADERBOARD_TOP_LIMIT),
     globalKillBoard = self.globalKillBoard,
     globalRespawnBoard = self.globalRespawnBoard,
     platformBoards = Config.PLATFORM_BOARDS,
@@ -408,8 +494,9 @@ end
 
 ---推进 60s 周期刷盘计数：到点无论是否有待刷脏增量均刷新全服 Top10（R-054）
 function LeaderboardStore:step_flush(players, now, host)
-  self.flushTicks = (self.flushTicks or 0) + 1
-  if self.flushTicks < Config.BOARD_FLUSH_TICKS then
+  local ticks = (self.flushTicks or 0) + 1
+  if ticks < BOARD_FLUSH_TICKS then
+    self.flushTicks = ticks
     return false, nil
   end
   self.flushTicks = 0

@@ -4,8 +4,18 @@ local Config = require("common.blade100.config")
 local Geometry = {}
 
 local TWO_PI = math.pi * 2.0
+local PI = math.pi
 local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256 }
 local atan2 = math.atan2 or math.atan
+local abs = math.abs
+local sqrt = math.sqrt
+local min = math.min
+local max = math.max
+local asin = math.asin
+local acos = math.acos
+local floor = math.floor
+local cos = math.cos
+local sin = math.sin
 local GEO_EPS = 1e-9
 
 ---将角度规范化到 [0, 2*pi)
@@ -143,7 +153,7 @@ end
 local function compute_hit_half_cone(distSq, dist, rIn, rOut, radius)
   local diffSq = distSq - radius * radius
   if dist > radius and diffSq >= rIn * rIn and diffSq <= rOut * rOut then
-    return math.asin(math.min(1.0, radius / dist))
+    return asin(min(1.0, radius / dist))
   end
 
   local tOpt = rIn
@@ -155,9 +165,225 @@ local function compute_hit_half_cone(distSq, dist, rIn, rOut, radius)
     return nil
   end
   if cosMax <= -1.0 then
-    return math.pi
+    return PI
   end
-  return math.acos(math.max(-1.0, math.min(1.0, cosMax)))
+  return acos(max(-1.0, min(1.0, cosMax)))
+end
+
+---判定单个玩家全部存活刀段从 thetaPrev 扫掠 dTheta 与平面圆 (cx, cz, radius) 的最早命中比例 uHit ∈ [0, 1]（同目标仅计算 1 次极坐标与半锥角）
+function Geometry.swept_blades_circle_earliest_hit(px, pz, rIn, rOut, thetaPrev, dTheta, blades, count, cx, cz, radius)
+  if not count or count <= 0 then
+    return nil
+  end
+  local rx = cx - px
+  local rz = cz - pz
+  local distSq = rx * rx + rz * rz
+  local maxReach = rOut + radius + GEO_EPS
+  if distSq > maxReach * maxReach then
+    return nil
+  end
+
+  if distSq <= 1e-18 then
+    if rIn <= radius + GEO_EPS then
+      for i = 1, count do
+        local dur = blades[i]
+        if dur and dur > 0 then
+          return 0.0
+        end
+      end
+    end
+    return nil
+  end
+
+  local dist = sqrt(distSq)
+  if dist + radius + GEO_EPS < rIn then
+    return nil
+  end
+
+  local alphaMax = compute_hit_half_cone(distSq, dist, rIn, rOut, radius)
+  if not alphaMax then
+    return nil
+  end
+
+  local phi = atan2(rz, rx)
+  local alphaTol = alphaMax + 1e-12
+  local stepAng = TWO_PI / count
+  local hasStep = dTheta ~= nil and dTheta ~= 0
+  local bestU = nil
+
+  if not hasStep then
+    for slot = 0, count - 1 do
+      local dur = blades[slot + 1]
+      if dur and dur > 0 then
+        local theta0 = (thetaPrev + stepAng * slot) % TWO_PI
+        local diff = (theta0 - phi) % TWO_PI
+        if diff > PI then
+          diff = diff - TWO_PI
+        end
+        if abs(diff) <= alphaTol then
+          return 0.0
+        end
+      end
+    end
+    return nil
+  end
+
+  if dTheta > 0 then
+    local targetEdge = phi - alphaMax
+    local dThetaTol = dTheta + 1e-12
+    local invDTheta = 1.0 / dTheta
+    for slot = 0, count - 1 do
+      local dur = blades[slot + 1]
+      if dur and dur > 0 then
+        local theta0 = (thetaPrev + stepAng * slot) % TWO_PI
+        local diff = (theta0 - phi) % TWO_PI
+        if diff > PI then
+          diff = diff - TWO_PI
+        end
+        if abs(diff) <= alphaTol then
+          return 0.0
+        end
+        local forwardDist = (targetEdge - theta0) % TWO_PI
+        if forwardDist <= dThetaTol then
+          local uHit = forwardDist * invDTheta
+          if uHit < 0.0 then
+            uHit = 0.0
+          elseif uHit > 1.0 then
+            uHit = 1.0
+          end
+          if bestU == nil or uHit < bestU then
+            bestU = uHit
+          end
+        end
+      end
+    end
+    return bestU
+  end
+
+  local absStep = -dTheta
+  local targetEdge = phi + alphaMax
+  local absStepTol = absStep + 1e-12
+  local invAbsStep = 1.0 / absStep
+  for slot = 0, count - 1 do
+    local dur = blades[slot + 1]
+    if dur and dur > 0 then
+      local theta0 = (thetaPrev + stepAng * slot) % TWO_PI
+      local diff = (theta0 - phi) % TWO_PI
+      if diff > PI then
+        diff = diff - TWO_PI
+      end
+      if abs(diff) <= alphaTol then
+        return 0.0
+      end
+      local backwardDist = (theta0 - targetEdge) % TWO_PI
+      if backwardDist <= absStepTol then
+        local uHit = backwardDist * invAbsStep
+        if uHit < 0.0 then
+          uHit = 0.0
+        elseif uHit > 1.0 then
+          uHit = 1.0
+        end
+        if bestU == nil or uHit < bestU then
+          bestU = uHit
+        end
+      end
+    end
+  end
+  return bestU
+end
+
+---判定单个玩家全部存活刀段在当前扫掠内是否触碰平面圆 (cx, cz, radius)（遇首个命中立即早退）
+function Geometry.swept_blades_circle_any_hit(px, pz, rIn, rOut, thetaPrev, dTheta, blades, count, cx, cz, radius)
+  if not count or count <= 0 then
+    return false
+  end
+  local rx = cx - px
+  local rz = cz - pz
+  local distSq = rx * rx + rz * rz
+  local maxReach = rOut + radius + GEO_EPS
+  if distSq > maxReach * maxReach then
+    return false
+  end
+
+  if distSq <= 1e-18 then
+    if rIn <= radius + GEO_EPS then
+      for i = 1, count do
+        local dur = blades[i]
+        if dur and dur > 0 then
+          return true
+        end
+      end
+    end
+    return false
+  end
+
+  local dist = sqrt(distSq)
+  if dist + radius + GEO_EPS < rIn then
+    return false
+  end
+
+  local alphaMax = compute_hit_half_cone(distSq, dist, rIn, rOut, radius)
+  if not alphaMax then
+    return false
+  end
+
+  local phi = atan2(rz, rx)
+  local alphaTol = alphaMax + 1e-12
+  local stepAng = TWO_PI / count
+  local hasStep = dTheta ~= nil and dTheta ~= 0
+
+  if not hasStep then
+    for slot = 0, count - 1 do
+      local dur = blades[slot + 1]
+      if dur and dur > 0 then
+        local theta0 = (thetaPrev + stepAng * slot) % TWO_PI
+        local diff = (theta0 - phi) % TWO_PI
+        if diff > PI then
+          diff = diff - TWO_PI
+        end
+        if abs(diff) <= alphaTol then
+          return true
+        end
+      end
+    end
+    return false
+  end
+
+  if dTheta > 0 then
+    local targetEdge = phi - alphaMax
+    local dThetaTol = dTheta + 1e-12
+    for slot = 0, count - 1 do
+      local dur = blades[slot + 1]
+      if dur and dur > 0 then
+        local theta0 = (thetaPrev + stepAng * slot) % TWO_PI
+        local diff = (theta0 - phi) % TWO_PI
+        if diff > PI then
+          diff = diff - TWO_PI
+        end
+        if abs(diff) <= alphaTol or ((targetEdge - theta0) % TWO_PI) <= dThetaTol then
+          return true
+        end
+      end
+    end
+    return false
+  end
+
+  local targetEdge = phi + alphaMax
+  local absStepTol = -dTheta + 1e-12
+  for slot = 0, count - 1 do
+    local dur = blades[slot + 1]
+    if dur and dur > 0 then
+      local theta0 = (thetaPrev + stepAng * slot) % TWO_PI
+      local diff = (theta0 - phi) % TWO_PI
+      if diff > PI then
+        diff = diff - TWO_PI
+      end
+      if abs(diff) <= alphaTol or ((theta0 - targetEdge) % TWO_PI) <= absStepTol then
+        return true
+      end
+    end
+  end
+  return false
 end
 
 ---判定旋转刀段从 theta0 扫掠 dTheta 与平面圆 (cx, cz, radius) 是否相交，并返回最早命中比例 uHit ∈ [0, 1]
