@@ -508,10 +508,11 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     rt:on_gm_command("op", { action = "max_all_stats" }, true)
     rt:on_gm_command("op", { action = "clear_shield" }, true)
 
-    -- 1) 在 _step_tick 中击杀 zero_blade 假人，掉落假人灵魂球
+    -- 1) 在 _step_tick 中击杀升过 1 次级的 zero_blade 假人，掉落假人世界掉落物
     rt:on_gm_command("op", { action = "spawn_dummy", preset = "zero_blade" }, true)
     local dUid = find_first_dummy_uid(rt)
     assert.is_not_nil(dUid)
+    rt:get_player(dUid).runStats.lv = 1
 
     local ang1 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
     host:set_player_position("op", 0.0, 2.0, 0.0)
@@ -537,10 +538,11 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(0, rt:get_soul_orb_count())
     assert.are.equal(0, count_map(host:get_soul_orbs()))
 
-    -- 4) 真实玩家击杀 real_vic 产生自然灵魂球，再生成 1 个 GM 灵魂球后调用 clear_spawned：自然灵魂球必须保留
+    -- 4) 真实玩家击杀升过 1 次级的 real_vic 产生自然掉落物，再生成 1 个 GM 掉落物后调用 clear_spawned：自然掉落物必须保留
     rt:on_gm_command("op", { action = "max_all_stats" }, true)
     rt:on_gm_command("op", { action = "clear_shield" }, true)
     realVic.shieldEnd = 0.0
+    realVic.runStats.lv = 1
     realVic.blades = { 0, 0, 0, 0, 0, 0, 0, 0 }
     local ang2 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
     host:set_player_position("op", 0.0, 2.0, 0.0)

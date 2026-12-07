@@ -410,13 +410,14 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, hChar.controller.walkSpeed)
     assert.is_false(hChar.controller.states.Jumping)
 
-    -- 眩晕期间刀阵继续自转并击破稀有冰封（roll=4.5/7 -> 道具 7 无敌保护罩）
+    -- 预设稀有冰块前置 roll 为道具 7（shield）
+    local rtIce = rt.iceBlocks[rareIce.id]
+    rtIce.rewardKind = "upgrade"
+    rtIce.rewardId = "shield"
+    rtIce.rewardType = Config.UPGRADE_TYPE.SHIELD
+
+    -- 眩晕期间刀阵继续自转并击破稀有冰封，生成护盾世界掉落物
     local thetaBefore = Geometry.base_angle(pHero.anchor, host.now())
-    local randRolls = {}
-    for _ = 1, 30 do
-      randRolls[#randRolls + 1] = 4.5 / 7.0
-    end
-    host:set_rand_seq(randRolls)
     local steps = 0
     while host:get_ice_blocks()[rareIce.id] and steps < 45 do
       steps = steps + 1
@@ -425,9 +426,16 @@ describe("blade100 held items & 5x5 state matrix", function()
     local thetaAfter = Geometry.base_angle(pHero.anchor, host.now())
     assert.is_true(steps > 0 and steps < 45)
     assert.is_true(Geometry.angle_diff(thetaBefore, thetaAfter) > 0.04)
-
-    -- 道具 7 立即净化眩晕与减速，恢复跳跃、满速与施法
     assert.is_nil(host:get_ice_blocks()[rareIce.id])
+
+    -- 度过 0.45s 防瞬吸锁定期后本体触碰护盾掉落物，立即净化眩晕与减速，恢复跳跃、满速与施法
+    local _, shieldDrop = next(rt:get_world_drops())
+    assert.is_not_nil(shieldDrop)
+    assert.are.equal("shield", shieldDrop.rewardId)
+    host:tick_frames(rt, 15, 1 / 30) -- 0.50s > 0.45s 防瞬吸
+    host:set_player_position("hero", shieldDrop.x, shieldDrop.y, shieldDrop.z)
+    host:tick_frames(rt, 1, 1 / 30)
+
     assert.are.equal(0.0, hChar.attrs.B_StunEnd)
     assert.are.equal(0.0, hChar.attrs.B_SlowEnd)
     assert.is_true(hChar.controller.states.Jumping)

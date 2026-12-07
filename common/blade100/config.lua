@@ -58,6 +58,20 @@ Config.SOUL_ORB_DURATION = 30.0
 Config.SOUL_ORB_UPGRADE_MIN = 1
 Config.SOUL_ORB_UPGRADE_MAX = 6
 
+-- 统一世界掉落物（LootDrop）常量（切冰掉落 + 击杀掉落）
+Config.MAX_WORLD_DROPS = 160
+Config.DROP_TTL_SEC = 25.0
+Config.DROP_BLINK_SEC = 5.0
+Config.ICE_PICKUP_LOCK_SEC = 0.45
+Config.KILL_PICKUP_LOCK_SEC = 0.35
+Config.PICKUP_RADIUS = 1.8
+Config.ICE_DROP_SCATTER_MIN = 1.8
+Config.ICE_DROP_SCATTER_MAX = 3.2
+Config.KILL_DROP_SCATTER_MIN = 2.5
+Config.KILL_DROP_SCATTER_MAX = 4.2
+Config.KILL_DROP_MAX_COUNT = 3
+Config.OVERFLOW_FLAT_HEAL = 30
+
 -- 无敌保护罩（Shield）与道具成长常量
 Config.SPAWN_SHIELD_DURATION = 5.0
 Config.ITEM_SHIELD_DURATION = 10.0
@@ -76,15 +90,16 @@ Config.ICE_NORMAL_HP = 30
 Config.ICE_RARE_HP = 80
 Config.ICE_NORMAL_PROB = 0.80
 Config.ICE_HIT_COOLDOWN = 0.20
-Config.ICE_TARGET_BASE = 55
-Config.ICE_TARGET_PER_PLAYER = 1.6
-Config.ICE_TARGET_MIN = 70
-Config.ICE_TARGET_MAX = 220
+Config.ICE_TARGET_BASE = 90
+Config.ICE_TARGET_PER_PLAYER = 2.4
+Config.ICE_TARGET_MIN = 110
+Config.ICE_TARGET_MAX = 330
 Config.ICE_REFILL_INTERVAL = 2.0
 Config.ICE_REFILL_TICKS = 60
 Config.ICE_REFILL_RATIO = 0.35
 Config.ICE_REFILL_MIN = 2
-Config.ICE_MIN_BLOCK_DIST = 6.0
+Config.ICE_MIN_BLOCK_DIST = 4.5
+Config.ICE_MIN_SPACING = 4.5
 Config.ICE_MIN_PLAYER_DIST = 8.0
 Config.ICE_SPAWN_MAX_ATTEMPTS = 32
 
@@ -267,6 +282,17 @@ Config.ATTRS = {
   IS_BOT = "B_IsBot",
   BOT_TIER = "B_BotTier",
   UNIT_ID = "B_UnitId",
+  ICE_REWARD_KIND = "B_IceRewardKind",
+  ICE_REWARD_ID = "B_IceRewardId",
+  DROP_ID = "B_DropId",
+  DROP_KIND = "B_DropKind",
+  DROP_REWARD_ID = "B_DropRewardId",
+  DROP_SOURCE = "B_DropSource",
+  DROP_UNLOCK_AT = "B_DropUnlockAt",
+  DROP_EXPIRE_AT = "B_DropExpireAt",
+  DROP_SPAWN_AT = "B_DropSpawnAt",
+  DROP_ORIGIN_X = "B_DropOriginX",
+  DROP_ORIGIN_Z = "B_DropOriginZ",
 }
 
 -- 出生禁用的原生动作状态（保留 Jumping 与 EggyRoll，仅眩晕期动态禁用 EggyRoll）
@@ -414,6 +440,130 @@ Config.SOUL_ORB_VISUAL = {
   glow = true,
   glowIntensity = 45,
   alpha = 0.95,
+}
+
+-- 统一世界掉落物与冰箱前置预览视觉规格（全部复用已验证通过的合法资产 ID）
+Config.LOOT_DROP_VISUALS = {
+  blade_level = {
+    label = "攻+1",
+    meshId = "official://mesh/90001",
+    skinId = "official://skin/90001_0",
+    scale = 0.78,
+    color = { r = 255, g = 95, b = 70 },
+    accentColor = { r = 255, g = 180, b = 120 },
+    glow = true,
+    glowIntensity = 35,
+  },
+  blade_count = {
+    label = "刀+1",
+    meshId = "official://mesh/90001",
+    skinId = "official://skin/90001_0",
+    scale = 0.78,
+    color = { r = 75, g = 185, b = 255 },
+    accentColor = { r = 175, g = 230, b = 255 },
+    glow = true,
+    glowIntensity = 32,
+  },
+  blade_speed = {
+    label = "速+1",
+    meshId = "official://mesh/90001",
+    skinId = "official://skin/90001_0",
+    scale = 0.74,
+    color = { r = 80, g = 240, b = 225 },
+    accentColor = { r = 185, g = 255, b = 245 },
+    glow = false,
+    glowIntensity = 20,
+  },
+  blade_length = {
+    label = "长+1",
+    meshId = "official://mesh/90001",
+    skinId = "official://skin/90001_0",
+    scale = 0.74,
+    color = { r = 195, g = 105, b = 255 },
+    accentColor = { r = 230, g = 180, b = 255 },
+    glow = false,
+    glowIntensity = 22,
+  },
+  walk_speed = {
+    label = "移+1",
+    meshId = "official://mesh/90001",
+    skinId = "official://skin/90001_0",
+    scale = 0.72,
+    color = { r = 110, g = 235, b = 120 },
+    accentColor = { r = 190, g = 255, b = 195 },
+    glow = false,
+    glowIntensity = 18,
+  },
+  max_health = {
+    label = "血+1",
+    meshId = "official://mesh/90001",
+    skinId = "official://skin/90001_0",
+    scale = 0.74,
+    color = { r = 255, g = 110, b = 165 },
+    accentColor = { r = 255, g = 190, b = 215 },
+    glow = false,
+    glowIntensity = 18,
+  },
+  shield = {
+    label = "护盾",
+    meshId = "official://mesh/90001",
+    skinId = "official://skin/90001_0",
+    scale = 0.85,
+    color = { r = 255, g = 215, b = 65 },
+    accentColor = { r = 255, g = 245, b = 170 },
+    glow = true,
+    glowIntensity = 42,
+  },
+  heal_all = {
+    label = "满血",
+    meshId = "official://mesh/90001",
+    skinId = "official://skin/90001_0",
+    scale = 0.75,
+    color = { r = 70, g = 240, b = 140 },
+    accentColor = { r = 180, g = 255, b = 210 },
+    glow = false,
+    glowIntensity = 20,
+  },
+  Snowball = {
+    label = "雪球",
+    meshId = "official://mesh/40246",
+    skinId = "official://skin/40246_0",
+    scale = 0.65,
+    color = { r = 135, g = 225, b = 255 },
+    accentColor = { r = 215, g = 245, b = 255 },
+    glow = true,
+    glowIntensity = 38,
+  },
+  Flashbang = {
+    label = "震爆",
+    meshId = "official://mesh/400833",
+    skinId = "official://skin/400833_0",
+    scale = 0.72,
+    color = { r = 255, g = 220, b = 70 },
+    accentColor = { r = 255, g = 245, b = 175 },
+    glow = true,
+    glowIntensity = 40,
+  },
+  Teleport = {
+    label = "传送",
+    meshId = "official://mesh/50729",
+    skinId = "official://skin/50729_0",
+    scale = 0.14,
+    color = { r = 185, g = 100, b = 255 },
+    accentColor = { r = 225, g = 175, b = 255 },
+    glow = true,
+    glowIntensity = 36,
+  },
+  Potion = {
+    label = "药水",
+    meshId = "official://mesh/55887",
+    skinId = "official://skin/55887_0",
+    scale = 0.14,
+    color = { r = 90, g = 235, b = 130 },
+    accentColor = { r = 180, g = 255, b = 200 },
+    glow = false,
+    glowIntensity = 22,
+  },
 }
 
 -- 菲涅尔视觉配置（Color.New RGBA 0~255）

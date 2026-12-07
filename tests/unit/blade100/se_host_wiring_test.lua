@@ -325,6 +325,8 @@ describe("se_host SE 引擎适配连线", function()
         assert.is_true(u.props.CanQuery)
         assert.is_true(u.props.PhysicsActive)
         assert.are.equal(1, u.props.BodyType)
+        assert.is_string(u.attrs.B_IceRewardKind)
+        assert.is_string(u.attrs.B_IceRewardId)
         if u.attrs.B_IceKind == "normal" then
           sawNormal = true
         elseif u.attrs.B_IceKind == "rare" then
@@ -340,7 +342,7 @@ describe("se_host SE 引擎适配连线", function()
         error("unexpected unitType: " .. tostring(u.unitType))
       end
     end
-    assert.are.equal(25, #renderUnits)
+    assert.are.equal(39, #renderUnits)
     assert.is_true(sawNormal and rareCount > 0)
     if Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
       assert.are.equal(rareCount, #effectUnits)

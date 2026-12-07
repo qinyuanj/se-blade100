@@ -123,30 +123,29 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
 
     -- 推进 2.0s（小于 10s 宽限期）：未死亡时不应立刻在视野内凭空删人
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
-    -- 保持近远位置以防物理积分把近处 Bot 带出 AOI
-    for uid in pairs(nearIds) do
-      if rt:get_player(uid) then
-        host:set_player_position(uid, 12.0, 2.0, 0.0)
+    -- 保持近远位置以防物理积分把近处 Bot 带出 AOI，且彼此错开避免测试期内互杀触发 Dead 优先退场
+    local function park_groups()
+      local ni = 0
+      for uid in pairs(nearIds) do
+        ni = ni + 1
+        if rt:get_player(uid) then
+          local ang = ni * (math.pi * 2.0 / 5.0)
+          host:set_player_position(uid, 18.0 * math.cos(ang), 2.0, 18.0 * math.sin(ang))
+        end
+      end
+      local fi = 0
+      for uid in pairs(farIds) do
+        fi = fi + 1
+        if rt:get_player(uid) then
+          host:set_player_position(uid, 130.0 + fi * 12.0, 2.0, 150.0)
+        end
       end
     end
-    for uid in pairs(farIds) do
-      if rt:get_player(uid) then
-        host:set_player_position(uid, 150.0, 2.0, 150.0)
-      end
-    end
+    park_groups()
 
     -- 推进超过 10s 宽限期（共再跑 12s），每 2s 固定一次近远坐标确保 AOI 区分清晰
     for _ = 1, 6 do
-      for uid in pairs(nearIds) do
-        if rt:get_player(uid) then
-          host:set_player_position(uid, 12.0, 2.0, 0.0)
-        end
-      end
-      for uid in pairs(farIds) do
-        if rt:get_player(uid) then
-          host:set_player_position(uid, 150.0, 2.0, 150.0)
-        end
-      end
+      park_groups()
       step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
     end
 
@@ -258,10 +257,11 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
     local originalUid = bot.userId
     assert.are.equal(1, rt:get_bot_count())
 
-    -- 第 1 次死亡：通过真实 PvP 刀阵命中击杀 Bot，验证掉落 SoulOrb 并进入 Dead 状态
+    -- 第 1 次死亡：给 Bot 赋予 1 次本局升级后通过真实 PvP 刀阵命中击杀，验证掉落世界掉落物并进入 Dead 状态
     local realPlayer = rt:get_player("real_1")
     realPlayer.shieldEnd = 0.0
     bot.shieldEnd = 0.0
+    Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     bot.health = 1
     for i = 1, bot.stats.bladeCount do
       bot.blades[i] = 0
@@ -277,7 +277,7 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
       host:set_player_position(originalUid, 2.0, Config.SPAWN_DEFAULT_Y, 0.0)
     end
     assert.are.equal(Config.PLAYER_STATE.DEAD, bot.state)
-    assert.is_not_nil(next(host:get_soul_orbs()))
+    assert.is_not_nil(next(host:get_world_drops()))
 
     -- 步进自动复活倒计时（基础 8s -> 240 tick，多跑至 270 tick）
     step_ticks(host, rt, 270)

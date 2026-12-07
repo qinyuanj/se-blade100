@@ -185,8 +185,12 @@ function BladeRenderer.new(clientHost)
   self.active = {}
   self.icePool = {}
   self.activeIce = {}
+  self.icePreviewPool = {}
+  self.activeIcePreviews = {}
   self.soulOrbPool = {}
   self.activeSoulOrbs = {}
+  self.worldDropPool = {}
+  self.activeWorldDrops = {}
   self.heldPools = {}
   self.activeHeld = {}
   self.activeHeldKind = {}
@@ -202,7 +206,9 @@ function BladeRenderer.new(clientHost)
   self._seenUserFrame = {}
   self._activeHeldFrame = {}
   self._iceBackMap = {}
+  self._icePreviewBackMap = {}
   self._soulOrbBackMap = {}
+  self._worldDropBackMap = {}
   self._curRenderNow = 0.0
   self._unitSpecs = setmetatable({}, { __mode = "k" })
   self._heldSpecs = setmetatable({}, { __mode = "k" })
@@ -210,10 +216,10 @@ function BladeRenderer.new(clientHost)
   self._leaderInfoBuf = { userId = nil, x = 0.0, y = 0.0, z = 0.0, state = nil }
   self._defaultViewParams = {}
 
-  -- 预绑定冰块/灵魂球规格构造回调，消除每帧闭包分配
+  -- 预绑定冰块/掉落物/灵魂球规格构造回调，消除每帧闭包分配
   local iceSquashes = self.iceSquashes
   self._buildIceVisual = function(ice)
-    local visual = Protocol.ice_visual_spec(ice.kind, ice.hp, ice.maxHp)
+    local visual = Protocol.ice_visual_spec(ice.kind, ice.hp, ice.maxHp, ice.rewardKind, ice.rewardId)
     visual.hp = ice.hp
     visual.maxHp = ice.maxHp
     local base = visual.scale
@@ -232,6 +238,22 @@ function BladeRenderer.new(clientHost)
     visual.scaleY = base * mulY
     visual.scaleZ = base * mulXZ
     return visual
+  end
+  self._buildIcePreviewVisual = function(ice)
+    local visual = Protocol.ice_visual_spec(ice.kind, ice.hp, ice.maxHp, ice.rewardKind, ice.rewardId)
+    return {
+      rewardKind = ice.rewardKind,
+      rewardId = ice.rewardId,
+      label = visual.previewLabel or "",
+      color = visual.previewColor or visual.accentColor,
+      meshId = visual.previewMeshId,
+      skinId = visual.previewSkinId,
+      scale = visual.previewScale or 0.6,
+      offsetY = 1.85,
+    }
+  end
+  self._buildWorldDropVisual = function(drop)
+    return Protocol.loot_drop_visual_spec(drop.rewardKind, drop.rewardId, self._curRenderNow, drop)
   end
   self._buildSoulOrbVisual = function()
     return Protocol.soul_orb_visual_spec()
@@ -830,7 +852,7 @@ function BladeRenderer:_render_ice_blocks(lx, lz, now)
     return
   end
   local iceInputs = self.host.get_ice_render_inputs() or EMPTY_TABLE
-  if #iceInputs == 0 and next(self.activeIce) == nil then
+  if #iceInputs == 0 and next(self.activeIce) == nil and next(self.activeIcePreviews) == nil then
     return
   end
   if now == nil then
@@ -845,6 +867,17 @@ function BladeRenderer:_render_ice_blocks(lx, lz, now)
     self._buildIceVisual, self._iceBackMap
   )
   self._iceBackMap = prevActive
+
+  -- 60m 视距内客户端对象池渲染冰箱内置预览/Billboard（不增加服务端 Unit）
+  if self.host.create_ice_preview_unit and self.host.update_ice_preview_unit and self.host.hide_ice_preview_unit then
+    local prevPreview = self.activeIcePreviews
+    self.activeIcePreviews = self:_render_pooled_items(
+      lx, lz, iceInputs, prevPreview, self.icePreviewPool,
+      self.host.create_ice_preview_unit, self.host.update_ice_preview_unit, self.host.hide_ice_preview_unit,
+      self._buildIcePreviewVisual, self._icePreviewBackMap
+    )
+    self._icePreviewBackMap = prevPreview
+  end
 end
 
 function BladeRenderer:_step_ice_squashes(now)
@@ -873,6 +906,49 @@ function BladeRenderer:_step_ice_squashes(now)
   end
 end
 
+function BladeRenderer:_render_world_drops(lx, lz, now)
+  if not self.host.get_world_drop_render_inputs then
+    return
+  end
+  local dropInputs = self.host.get_world_drop_render_inputs() or EMPTY_TABLE
+  if #dropInputs == 0 and next(self.activeWorldDrops) == nil then
+    return
+  end
+  if now == nil then
+    local getTime = self.host.get_server_time
+    now = getTime and getTime() or 0.0
+  end
+  self._curRenderNow = now
+  local prevActive = self.activeWorldDrops
+  local nextMap = self._worldDropBackMap or {}
+  local pool = self.worldDropPool
+  local createFn = self.host.create_world_drop_unit
+  local updateFn = self.host.update_world_drop_unit
+  local hideFn = self.host.hide_world_drop_unit
+  for i = 1, #dropInputs do
+    local drop = dropInputs[i]
+    if self:_in_view(lx, lz, drop.x, drop.z) then
+      local key = drop.id
+      local unit = prevActive[key]
+      if unit then
+        prevActive[key] = nil
+      else
+        unit = acquire_unit(pool, createFn, drop.rewardKind, drop.rewardId)
+      end
+      local spec = self._buildWorldDropVisual(drop)
+      spec.id = drop.id
+      spec.x = spec.renderX ~= nil and spec.renderX or drop.x
+      spec.y = (drop.y or 0.0) + (spec.offsetY or 0.0)
+      spec.z = spec.renderZ ~= nil and spec.renderZ or drop.z
+      updateFn(unit, spec)
+      nextMap[key] = unit
+    end
+  end
+  recycle_unused(prevActive, pool, hideFn)
+  self.activeWorldDrops = nextMap
+  self._worldDropBackMap = prevActive
+end
+
 function BladeRenderer:_render_soul_orbs(lx, lz)
   if not self.host.get_soul_orb_render_inputs then
     return
@@ -897,6 +973,7 @@ function BladeRenderer:on_frame()
   local snapshots = self:_render_players(now, lx, lz, renderNow)
   self:_render_ice_blocks(lx, lz, now)
   self:_step_ice_squashes(now)
+  self:_render_world_drops(lx, lz, now)
   self:_render_soul_orbs(lx, lz)
   self:_update_leader_arrow(lx, ly, lz, snapshots)
 end

@@ -39,6 +39,7 @@ function FakeHost.new(opts)
   local closeCallbacks = {}
   local iceBlocks = {}
   local soulOrbs = {}
+  local worldDrops = {}
   local staticRaycast = opts.raycast_static
   local customSaveBoardScores = opts.save_board_scores
   local boardTops = opts.board_tops or { kill = {}, respawn = {} }
@@ -259,20 +260,60 @@ function FakeHost.new(opts)
     }
   end
 
-  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp)
-    iceBlocks[id] = { id = id, kind = kind, x = x, y = y, z = z, hp = hp, maxHp = maxHp }
+  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp, rewardKind, rewardId)
+    iceBlocks[id] = {
+      id = id,
+      kind = kind,
+      x = x,
+      y = y,
+      z = z,
+      hp = hp,
+      maxHp = maxHp,
+      rewardKind = rewardKind,
+      rewardId = rewardId,
+    }
   end
 
   function host.remove_ice_block(id)
     iceBlocks[id] = nil
   end
 
-  function host.upsert_soul_orb(id, x, y, z)
-    soulOrbs[id] = { id = id, x = x, y = y, z = z }
+  function host.upsert_world_drop(drop)
+    if not drop then
+      return
+    end
+    worldDrops[drop.id] = {
+      id = drop.id,
+      source = drop.source,
+      rewardKind = drop.rewardKind,
+      rewardId = drop.rewardId,
+      rewardType = drop.rewardType,
+      originX = drop.originX,
+      originZ = drop.originZ,
+      x = drop.x,
+      y = drop.y,
+      z = drop.z,
+      spawnAt = drop.spawnAt,
+      unlockAt = drop.unlockAt,
+      expireAt = drop.expireAt,
+      blinkAt = drop.blinkAt,
+    }
+    soulOrbs[drop.id] = worldDrops[drop.id]
+  end
+
+  function host.remove_world_drop(id)
+    worldDrops[id] = nil
+    soulOrbs[id] = nil
+  end
+
+  function host.upsert_soul_orb(id, x, y, z, extra)
+    soulOrbs[id] = extra or { id = id, x = x, y = y, z = z }
+    worldDrops[id] = soulOrbs[id]
   end
 
   function host.remove_soul_orb(id)
     soulOrbs[id] = nil
+    worldDrops[id] = nil
   end
 
   function host.broadcast_fx(events)
@@ -473,6 +514,10 @@ function FakeHost.new(opts)
 
   function host:get_soul_orbs()
     return soulOrbs
+  end
+
+  function host:get_world_drops()
+    return worldDrops
   end
 
   function host:get_fx_batches()

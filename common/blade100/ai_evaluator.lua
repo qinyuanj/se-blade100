@@ -175,10 +175,14 @@ function AiEvaluator.score_intents(bot, perception, archetype, tier, now, outSco
     end
   end
 
-  -- 2. LootOrb（抢灵魂强化球）
+  -- 2. LootOrb（拾取世界掉落物：刚破冰/击杀近身 10m 内优先主动拾取）
   local orbScore = 0.0
   if perception.bestOrb ~= nil then
+    local closeBoost = (perception.bestOrbDist or 99.0) <= 10.0 and 1.25 or 1.0
+    local valueMul = clamp(perception.bestOrbValue or 1.0, 0.75, 1.35)
     orbScore = 0.88
+      * closeBoost
+      * valueMul
       * dist_decay(perception.bestOrbDist, 28.0)
       * (1.0 + 0.30 * selfBladeDamageRatio)
       * (arch.scav or 1.0)
