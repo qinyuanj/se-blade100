@@ -123,9 +123,7 @@ local function resolve_runtime(ctx)
   end
 
   local sw, sh = nil, nil
-  if type(ctx.sw) == "number" and type(ctx.sh) == "number" and ctx.sw > 0 and ctx.sh > 0 then
-    sw, sh = ctx.sw, ctx.sh
-  elseif euiManager and euiManager.GetDeviceResolution then
+  if euiManager and euiManager.GetDeviceResolution then
     local okRes, res = pcall(euiManager.GetDeviceResolution, euiManager)
     if okRes and res then
       local rx = res.x or res.X
@@ -134,6 +132,9 @@ local function resolve_runtime(ctx)
         sw, sh = rx, ry
       end
     end
+  end
+  if (not sw or not sh) and type(ctx.sw) == "number" and type(ctx.sh) == "number" and ctx.sw > 0 and ctx.sh > 0 then
+    sw, sh = ctx.sw, ctx.sh
   end
   if not sw or not sh then
     if g and g.GetService then

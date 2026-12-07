@@ -563,6 +563,46 @@ describe("blade100 client init 双模式与集成契约", function()
     assert.matches("投币榜", fxNoBattle.tips[#fxNoBattle.tips].msg)
   end)
 
+  it("死亡商城点击购买优先拉起 ShowGoodsDetailPanel，缺失时回退正时长 ShowGoodsPurchasePanel", function()
+    local fx = make_env_fixture({ localUserId = "p1", startTime = 60.0 })
+    local detailPanels = {}
+    local cs = fx.env.game:GetService("CommodityService")
+    cs.ShowGoodsDetailPanel = function(_, player, goodsId)
+      detailPanels[#detailPanels + 1] = { userId = player.UserId, goodsId = goodsId }
+    end
+
+    ClientInit.start({ env = fx.env })
+    fx.stateSignal:Fire({
+      kind = "respawn_state",
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 8.0,
+      displaySeconds = 8,
+      respawnCount = 0,
+      permRespawnCharmCount = 0,
+      permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+      isPaused = false,
+      pauseRemain = 0.0,
+      canAutoRespawn = true,
+    })
+
+    local keepBtn = fx.byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
+    assert.is_not_nil(keepBtn)
+    keepBtn.OnClicked:Fire()
+    assert.are.equal(1, #detailPanels)
+    assert.are.equal("p1", detailPanels[1].userId)
+    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, detailPanels[1].goodsId)
+    assert.are.equal(0, #fx.purchasePanels)
+
+    -- 仅提供 ShowGoodsPurchasePanel 时回退，且 showTime 为正值而非 0
+    cs.ShowGoodsDetailPanel = nil
+    keepBtn.OnClicked:Fire()
+    assert.are.equal(1, #fx.purchasePanels)
+    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, fx.purchasePanels[1].goodsId)
+    assert.is_true((fx.purchasePanels[1].showTime or 0) > 0)
+  end)
+
   it("Combat Juice 端到端接线：FX 包同时驱动 FxPlayer、BladeRenderer 与 UiHudView，且冰块按 World 缓存缩放", function()
     local fx = make_env_fixture({ localUserId = "p1", startTime = 100.0 })
     local world = fx.env.game:GetService("World")

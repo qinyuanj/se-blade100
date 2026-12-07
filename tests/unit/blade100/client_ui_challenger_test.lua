@@ -199,7 +199,7 @@ local function make_challenger_env(opts)
       GetPlayers = function() return { lp } end,
       GetPlayerByUserId = function(_, uid) return uid == lp.UserId and lp or nil end,
     },
-    CameraService = { ViewportSize = { x = sw, y = sh } },
+    CameraService = { ViewportSize = { x = opts.viewportW or sw, y = opts.viewportH or sh } },
     StarterGui = {
       SetCoreGuiEnabled = function(_, ct, enabled)
         coreGuiCalls[#coreGuiCalls + 1] = { ct = ct, enabled = enabled }
@@ -421,6 +421,28 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal(1080, r.views.respawn.nodes.mask.Size.y)
     assert.are.equal(1920, r.views.leaderboard.nodes.mask.Size.x)
     assert.are.equal(1080, r.views.leaderboard.nodes.mask.Size.y)
+    ClientInit.Destroy()
+  end)
+
+  it("1c. [Bug 回归] PC 窗口缩放导致 ViewportSize(1185x889) 与 GetDeviceResolution(1920x1441) 不一致时，弹窗须以 EUI 画布分辨率居中", function()
+    local e = make_challenger_env({
+      sw = 1920,
+      sh = 1441,
+      viewportW = 1185,
+      viewportH = 889,
+    })
+    local r = ClientInit.start({ env = e.env })
+    assert.are.equal(1920, r.views.respawn.nodes.mask.Size.x)
+    assert.are.equal(1441, r.views.respawn.nodes.mask.Size.y)
+    assert.are.equal(960, r.views.respawn.nodes.mask.Position.x)
+    assert.are.equal(720.5, r.views.respawn.nodes.mask.Position.y)
+    assert.are.equal(960, r.views.respawn.nodes.panel.Position.x)
+    assert.are.equal(720.5, r.views.respawn.nodes.panel.Position.y)
+    assert.are.equal(1920, r.views.leaderboard.nodes.mask.Size.x)
+    assert.are.equal(1441, r.views.leaderboard.nodes.mask.Size.y)
+    assert.are.equal(960, r.views.leaderboard.nodes.panel.Position.x)
+    assert.are.equal(720.5, r.views.leaderboard.nodes.panel.Position.y)
+    ClientInit.Destroy()
   end)
 
   it("2. B_Mask 0..255 全边界、bladeCount 越界钳制与 0 刀重铸状态切换", function()

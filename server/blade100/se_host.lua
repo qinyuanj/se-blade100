@@ -853,7 +853,15 @@ function SeHost.create(rawEnv)
     local cs = g:GetService("CommodityService")
     local player = tp or Players:GetPlayerByUserId(userId)
     if cs and player then
-      cs:ShowGoodsPurchasePanel(player, goodsId, 0)
+      if cs.ShowGoodsDetailPanel then
+        local ok = pcall(cs.ShowGoodsDetailPanel, cs, player, goodsId)
+        if ok then
+          return
+        end
+      end
+      if cs.ShowGoodsPurchasePanel then
+        pcall(cs.ShowGoodsPurchasePanel, cs, player, goodsId, Config.RESPAWN_PAUSE_MAX_SECONDS or 15)
+      end
     end
   end
 
