@@ -11,6 +11,8 @@ local LeaderboardStore = require("server.blade100.leaderboard_store")
 local StateMatrix = require("common.blade100.state_matrix")
 local Economy = require("server.blade100.economy")
 local GmProtocol = require("common.blade100.gm_protocol")
+local AiConfig = require("common.blade100.ai_config")
+local BotManager = require("server.blade100.bot_manager")
 
 local Runtime = {}
 Runtime.__index = Runtime
@@ -51,6 +53,59 @@ end
 
 local TIME_EPS = 1e-9
 
+local function compute_grid_cell(x, z)
+  local gridSize = Config.GRID_SIZE
+  local maxIdx = gridSize - 1
+  local half = Config.ARENA_HALF_EXTENT
+  local invCell = 1.0 / Config.GRID_CELL_SIZE
+  local cx = math.floor((x + half) * invCell)
+  local cz = math.floor((z + half) * invCell)
+  if cx < 0 then cx = 0 elseif cx > maxIdx then cx = maxIdx end
+  if cz < 0 then cz = 0 elseif cz > maxIdx then cz = maxIdx end
+  return cx, cz
+end
+
+local function ice_grid_add(iceGrid, block)
+  if not iceGrid or not block then
+    return
+  end
+  local cx, cz = compute_grid_cell(block.x, block.z)
+  local key = cx * Config.GRID_SIZE + cz
+  local bucket = iceGrid.cells[key]
+  if not bucket then
+    bucket = {}
+    iceGrid.cells[key] = bucket
+  end
+  local len = (iceGrid.lens[key] or 0) + 1
+  bucket[len] = block
+  iceGrid.lens[key] = len
+  block._gridKey = key
+  block._gridIdx = len
+end
+
+local function ice_grid_remove(iceGrid, block)
+  if not iceGrid or not block or block._gridKey == nil then
+    return
+  end
+  local key = block._gridKey
+  local idx = block._gridIdx
+  local bucket = iceGrid.cells[key]
+  local len = iceGrid.lens[key] or 0
+  if bucket and idx and idx >= 1 and idx <= len then
+    local last = bucket[len]
+    if idx ~= len then
+      bucket[idx] = last
+      if last then
+        last._gridIdx = idx
+      end
+    end
+    bucket[len] = nil
+    iceGrid.lens[key] = len - 1
+  end
+  block._gridKey = nil
+  block._gridIdx = nil
+end
+
 local function build_fresnel_prop(player, now)
   if player.state ~= Config.PLAYER_STATE.ALIVE then
     return Protocol.fresnel_spec("none")
@@ -64,18 +119,21 @@ local function build_fresnel_prop(player, now)
   return Protocol.fresnel_spec(mode)
 end
 
-function Runtime.new(host)
+function Runtime.new(host, opts)
   assert(host, "Runtime.new 需要注入 host")
+  opts = opts or {}
   local self = setmetatable({}, Runtime)
   self.host = host
   self.players = {}
   self.playerCount = 0
+  self.botCount = 0
   self.dummyCount = 0
   self.nextDummySeq = 0
   self.gmSpawnedIceCount = 0
   self.gmSpawnedOrbCount = 0
   self.iceBlocks = {}
   self.iceBlockCount = 0
+  self.iceGrid = { cells = {}, lens = {} }
   self.nextIceId = 0
   self.iceRefillTicks = 0
   self.iceHitCooldowns = {}
@@ -87,11 +145,19 @@ function Runtime.new(host)
   self.leaderboardStore = LeaderboardStore.new(host)
   self._lastLeaderBroadcast = nil
   self.boardBroadcastTicks = 0
+  self.populationStepTicks = 0
   self.tick = 0
   self.acc = 0.0
   self._snapList = {}
   self._snapByUid = {}
   self._snapLastCount = 0
+  self._leaderInfo = { userId = nil, x = 0.0, z = 0.0, player = nil }
+  local botRng = Rng.new(opts.aiSeed or 20260401)
+  self.botManager = BotManager.new(self, host, botRng, {
+    aiEnabled = (opts.aiEnabled == true),
+    targetPopulation = opts.targetPopulation,
+    maxBots = opts.maxBots,
+  })
   return self
 end
 
@@ -160,7 +226,13 @@ function Runtime:_sync_player(player, now)
   if player.isDummy then
     attrs[Config.ATTRS.IS_DUMMY] = true
     attrs[Config.ATTRS.DUMMY_ID] = player.userId
+    attrs[Config.ATTRS.UNIT_ID] = player.userId
     attrs[Config.ATTRS.DUMMY_PATROL] = player.patrolEnabled == true
+  elseif player.isBot then
+    attrs[Config.ATTRS.IS_BOT] = true
+    attrs[Config.ATTRS.BOT_TIER] = player.botTier or "standard"
+    attrs[Config.ATTRS.UNIT_ID] = player.userId
+    attrs[Config.ATTRS.DUMMY_ID] = player.userId
   end
   local canMove = StateMatrix.can_move(player, now)
   local walkSpeed = canMove and player.stats.walkSpeed or 0.0
@@ -176,7 +248,7 @@ function Runtime:_sync_player(player, now)
 end
 
 function Runtime:_send_hud(player, now)
-  if player and player.isDummy then
+  if not player or player.isDummy or player.isBot or Config.is_virtual_user_id(player.userId) then
     return
   end
   if self.host.send_ui then
@@ -185,7 +257,7 @@ function Runtime:_send_hud(player, now)
 end
 
 function Runtime:_send_respawn_state(player, now, extra)
-  if player and player.isDummy then
+  if not player or player.isDummy or player.isBot or Config.is_virtual_user_id(player.userId) then
     return
   end
   if self.host.send_ui then
@@ -216,7 +288,7 @@ function Runtime:_spawn_into_arena(player, now)
 end
 
 function Runtime:on_player_join(userId, name)
-  if not userId or Config.is_dummy_user_id(userId) or self.players[userId] then
+  if not userId or Config.is_virtual_user_id(userId) or self.players[userId] then
     return
   end
 
@@ -265,8 +337,105 @@ function Runtime:_remove_dummy(dummyUid)
   end
   self.players[dummyUid] = nil
   self.dummyCount = math.max(0, (self.dummyCount or 0) - 1)
+  if self.botManager then
+    self.botManager:on_dummy_removed(dummyUid)
+  end
   clear_player_combat_refs(self, dummyUid)
   self.host.destroy_character(dummyUid)
+  return true
+end
+
+---创建竞技场机器人实体（全 0 档 permStats 公平起步，挂载 B_IsBot 等渲染属性）
+function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts)
+  if not botUid or self.players[botUid] then
+    return nil
+  end
+  local now = self.host.now()
+  local bot = {
+    userId = botUid,
+    name = displayName or botUid,
+    isBot = true,
+    isDummy = false,
+    botTier = tierId or "standard",
+    botArchetype = archetypeId or "farmer",
+    state = Config.PLAYER_STATE.SPAWNING,
+    permStats = copy_stats({}),
+    permRespawnCharmCount = 0,
+    permDirty = false,
+    permLoadFailed = false,
+    runStats = copy_stats(nil),
+    stats = nil,
+    health = 0,
+    blades = {},
+    anchor = nil,
+    shieldEnd = 0.0,
+    stunEnd = 0.0,
+    slowEnd = 0.0,
+    heldItem = "",
+    isLeader = false,
+    reforgeEnd = 0.0,
+    killCount = 0,
+    respawnCount = 0,
+    deathSeq = 0,
+    deathTick = nil,
+    respawnRemain = 0.0,
+    respawnTotal = 0.0,
+    respawnPaused = false,
+    respawnPauseEnd = 0.0,
+    respawnUiBucket = nil,
+    deathSnapshot = nil,
+  }
+
+  bot.stats = Stats.compute(bot.permStats, bot.runStats, false)
+  bot.health = bot.stats.maxHealth
+  Stats.refill_blades(bot)
+  bot.anchor = Geometry.create_anchor(now, 0.0, bot.stats.bladeSpeedRad)
+  bot.shieldEnd = now + Config.SPAWN_SHIELD_DURATION
+
+  local sx, sy, sz
+  if opts and opts.x ~= nil and opts.z ~= nil then
+    sx, sz = Geometry.clamp_to_safe_zone(opts.x, opts.z)
+    sy = opts.y or Config.SPAWN_DEFAULT_Y
+  else
+    local aliveOthers = collect_other_alive_positions(self.players, self.host, botUid)
+    sx, sy, sz = Spawner.pick_spawn_position(aliveOthers, self.host.rand)
+  end
+
+  self.players[botUid] = bot
+  self.botCount = (self.botCount or 0) + 1
+  self.leaderboardStore:on_player_join(bot, now)
+
+  if self.host.create_bot_unit then
+    self.host.create_bot_unit(botUid, bot.name, sx, sy, sz, opts and opts.appearanceSpec)
+    self.host.configure_character(botUid)
+  else
+    self.host.configure_character(botUid)
+    self.host.teleport_player(botUid, sx, sy, sz)
+  end
+
+  bot.state = Config.PLAYER_STATE.ALIVE
+  self:_sync_player(bot, now)
+  return bot
+end
+
+---销毁竞技场机器人实体并同步清理战斗引用与榜首裁决
+function Runtime:despawn_bot_entity(botUid)
+  local bot = botUid and self.players[botUid]
+  if not bot or not bot.isBot then
+    return false
+  end
+  local now = self.host.now()
+  clear_respawn_timer(bot)
+  bot.deathSnapshot = nil
+  bot.runStats = copy_stats(nil)
+  bot.heldItem = ""
+  self.players[botUid] = nil
+  self.botCount = math.max(0, (self.botCount or 0) - 1)
+  clear_player_combat_refs(self, botUid)
+  self.host.destroy_character(botUid)
+
+  local change = self.leaderboardStore:recompute_leader(self.players)
+  self:_sync_leader_change(change, now)
   return true
 end
 
@@ -281,6 +450,14 @@ function Runtime:on_player_leave(userId)
     self:_remove_dummy(userId)
     local change = self.leaderboardStore:recompute_leader(self.players)
     self:_sync_leader_change(change, now)
+    return
+  end
+  if player.isBot then
+    if self.botManager then
+      self.botManager:remove_bot(userId, "leave")
+    else
+      self:despawn_bot_entity(userId)
+    end
     return
   end
   self.economy:flush_player(player, self.host)
@@ -511,6 +688,10 @@ function Runtime:_step_dead_timer(player, now, fxEvents)
 
   player.respawnRemain = math.max(0.0, (player.respawnRemain or 0.0) - Config.FIXED_DT)
   if player.respawnRemain <= TIME_EPS then
+    if player.isBot and self.botManager and self.botManager:should_retire_on_respawn(player, now) then
+      self.botManager:remove_bot(player.userId, "retire")
+      return
+    end
     self:respawn_player(player, Config.RESPAWN_MODE.AUTO, now, { fxEvents = fxEvents })
     return
   end
@@ -594,6 +775,7 @@ function Runtime:_refill_ice_blocks()
       }
       self.iceBlocks[id] = block
       self.iceBlockCount = self.iceBlockCount + 1
+      ice_grid_add(self.iceGrid, block)
       self.host.upsert_ice_block(id, kind, ix, iy, iz, maxHp, maxHp)
     end
   end
@@ -745,6 +927,52 @@ local function ensure_player_grid(self)
   return grid
 end
 
+---Bot 本帧释放传送符后原地更新快照在 playerGrid 中的桶归属，避免本帧战斗幻影命中
+function Runtime:relocate_snap_in_grid(grid, snap)
+  if not grid or not snap or not snap._snapIdx then
+    return
+  end
+  local idx = snap._snapIdx
+  local oldCx = grid.coordX and grid.coordX[idx]
+  local oldCz = grid.coordZ and grid.coordZ[idx]
+  local newCx, newCz = compute_grid_cell(snap.x, snap.z)
+  if oldCx == newCx and oldCz == newCz then
+    return
+  end
+  local gridSize = Config.GRID_SIZE
+  if oldCx ~= nil and oldCz ~= nil then
+    local oldKey = oldCx * gridSize + oldCz
+    local oldBucket = grid.cells[oldKey]
+    local oldLen = grid.lens[oldKey] or 0
+    if oldBucket and oldLen > 0 then
+      for i = 1, oldLen do
+        if oldBucket[i] == snap then
+          oldBucket[i] = oldBucket[oldLen]
+          oldBucket[oldLen] = nil
+          grid.lens[oldKey] = oldLen - 1
+          break
+        end
+      end
+    end
+  end
+  local newKey = newCx * gridSize + newCz
+  local newLen = grid.lens[newKey] or 0
+  if newLen == 0 then
+    grid.usedCount = (grid.usedCount or 0) + 1
+    grid.usedKeys[grid.usedCount] = newKey
+  end
+  local newBucket = grid.cells[newKey]
+  if not newBucket then
+    newBucket = {}
+    grid.cells[newKey] = newBucket
+  end
+  newLen = newLen + 1
+  newBucket[newLen] = snap
+  grid.lens[newKey] = newLen
+  grid.coordX[idx] = newCx
+  grid.coordZ[idx] = newCz
+end
+
 local function compare_ice_hits(a, b)
   if a.uKey ~= b.uKey then
     return a.uKey < b.uKey
@@ -813,6 +1041,7 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
   if ice.hp <= 0 then
     self.iceBlocks[iceId] = nil
     self.iceBlockCount = math.max(0, self.iceBlockCount - 1)
+    ice_grid_remove(self.iceGrid, ice)
     if ice.gmSpawned then
       self.gmSpawnedIceCount = math.max(0, (self.gmSpawnedIceCount or 0) - 1)
     end
@@ -1404,8 +1633,25 @@ function Runtime:_step_tick(now)
   )
   self._snapLastCount = snapCount
   local playerGrid = nil
-  if snapCount >= 2 or (snapCount > 0 and (self.iceBlockCount > 0 or self.soulOrbCount > 0)) then
+  local hasAiUnits = (self.botCount or 0) > 0 or (self.botManager and next(self.botManager.dummyBrains) ~= nil)
+  if snapCount >= 2 or (snapCount > 0 and (self.iceBlockCount > 0 or self.soulOrbCount > 0 or hasAiUnits)) then
     playerGrid = populate_player_grid(ensure_player_grid(self), snapshots, snapCount)
+  end
+  if self.botManager and hasAiUnits then
+    local leaderInfo = nil
+    local leaderId = self.leaderboardStore:get_leader_user_id()
+    if leaderId then
+      local leaderSnap = snapByUid[leaderId]
+      local leaderPlayer = self.players[leaderId]
+      if leaderSnap and leaderPlayer then
+        leaderInfo = self._leaderInfo
+        leaderInfo.userId = leaderId
+        leaderInfo.x = leaderSnap.x
+        leaderInfo.z = leaderSnap.z
+        leaderInfo.player = leaderPlayer
+      end
+    end
+    self.botManager:step_tick(now, self.tick, snapshots, snapByUid, playerGrid, self.iceGrid, self.soulOrbs, leaderInfo)
   end
   self:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
   local deaths = self:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
@@ -1433,6 +1679,13 @@ function Runtime:_step_tick(now)
   if self.iceRefillTicks >= Config.ICE_REFILL_TICKS then
     self.iceRefillTicks = 0
     self:_refill_ice_blocks()
+  end
+  self.populationStepTicks = self.populationStepTicks + 1
+  if self.populationStepTicks >= AiConfig.POPULATION_STEP_TICKS then
+    self.populationStepTicks = 0
+    if self.botManager then
+      self.botManager:step_population(now)
+    end
   end
   self.boardBroadcastTicks = self.boardBroadcastTicks + 1
   if self.boardBroadcastTicks >= Config.LEADERBOARD_BROADCAST_TICKS then
@@ -1486,6 +1739,10 @@ local GM_ANY_STATE_ACTIONS = {
   spawn_ice = true,
   spawn_soul_orb = true,
   add_kill = true,
+  ai_set_enabled = true,
+  ai_set_target = true,
+  ai_clear_bots = true,
+  ai_toggle_dummy_brain = true,
 }
 
 function Runtime:_get_gm_spawn_pos(userId, dist)
@@ -1562,8 +1819,10 @@ function Runtime:_clear_gm_spawned()
     end
   end
   for _, id in ipairs(iceIds) do
+    local ice = self.iceBlocks[id]
     self.iceBlocks[id] = nil
     self.iceBlockCount = math.max(0, self.iceBlockCount - 1)
+    ice_grid_remove(self.iceGrid, ice)
     self.iceHitCooldowns[id] = nil
     self.host.remove_ice_block(id)
   end
@@ -1940,6 +2199,7 @@ function Runtime:_execute_gm_action(player, cmd, now, fxEvents)
     }
     self.iceBlocks[id] = block
     self.iceBlockCount = self.iceBlockCount + 1
+    ice_grid_add(self.iceGrid, block)
     self.gmSpawnedIceCount = (self.gmSpawnedIceCount or 0) + 1
     self.host.upsert_ice_block(id, cmd.kind, sx, sy, sz, maxHp, maxHp)
     return { ok = true, iceId = id }
@@ -1962,6 +2222,18 @@ function Runtime:_execute_gm_action(player, cmd, now, fxEvents)
   elseif action == "clear_dummies" then
     self:_clear_all_dummies(now)
     return { ok = true }
+  elseif action == "ai_set_enabled" then
+    local enabled = (cmd.enabled == "on" or cmd.enabled == true)
+    self:set_ai_enabled(enabled)
+    return { ok = true, enabled = self.botManager:is_enabled() }
+  elseif action == "ai_set_target" then
+    local target = self:set_ai_target_population(cmd.count)
+    return { ok = true, targetPopulation = target }
+  elseif action == "ai_clear_bots" then
+    local removed = self:clear_all_bots()
+    return { ok = true, removed = removed }
+  elseif action == "ai_toggle_dummy_brain" then
+    return self.botManager:toggle_dummy_brain(cmd.dummyUid, cmd.enabled, cmd.tier)
   elseif action == "reset_sandbox" then
     self:_clear_all_dummies(now, { skipLeaderSync = true })
     self:_clear_gm_spawned()
@@ -2000,7 +2272,7 @@ function Runtime:on_gm_command(userId, payload, isStudio)
   if isStudio ~= true then
     return { ok = false, reason = "not_studio" }
   end
-  if not userId or Config.is_dummy_user_id(userId) then
+  if not userId or Config.is_virtual_user_id(userId) then
     return { ok = false, reason = "invalid_sender" }
   end
   local player = self.players[userId]
@@ -2071,6 +2343,48 @@ function Runtime:get_player_count()
   return self.playerCount
 end
 
+function Runtime:get_real_player_count()
+  return self.playerCount
+end
+
+function Runtime:get_bot_count()
+  return self.botCount or 0
+end
+
+function Runtime:set_ai_enabled(enabled)
+  if self.botManager then
+    self.botManager:set_enabled(enabled)
+  end
+end
+
+function Runtime:set_ai_target_population(count)
+  if self.botManager then
+    return self.botManager:set_target_population(count)
+  end
+  return 0
+end
+
+function Runtime:clear_all_bots()
+  if self.botManager then
+    return self.botManager:clear_all_bots()
+  end
+  return 0
+end
+
+function Runtime:spawn_bot(opts)
+  if self.botManager then
+    return self.botManager:spawn_bot(opts)
+  end
+  return nil, "no_bot_manager"
+end
+
+function Runtime:remove_bot(botUid, reason)
+  if self.botManager then
+    return self.botManager:remove_bot(botUid, reason)
+  end
+  return false
+end
+
 function Runtime:get_dummy_count()
   return self.dummyCount or 0
 end
@@ -2080,7 +2394,7 @@ function Runtime:get_server_time()
 end
 
 function Runtime:get_ice_target_count()
-  return Spawner.target_ice_count(self.playerCount)
+  return Spawner.target_ice_count(self.playerCount + (self.botCount or 0))
 end
 
 function Runtime:get_ice_block_count()

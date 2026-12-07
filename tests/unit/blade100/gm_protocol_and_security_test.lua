@@ -479,6 +479,63 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.are.equal("invalid_arg", reason)
     end
 
+    -- AI 联调 4 条指令白名单与严格参数校验
+    assert.are.equal("ai_set_enabled", GmProtocol.ACTIONS.AI_SET_ENABLED)
+    assert.are.equal("ai_set_target", GmProtocol.ACTIONS.AI_SET_TARGET)
+    assert.are.equal("ai_clear_bots", GmProtocol.ACTIONS.AI_CLEAR_BOTS)
+    assert.are.equal("ai_toggle_dummy_brain", GmProtocol.ACTIONS.AI_TOGGLE_DUMMY_BRAIN)
+
+    local okAiOn, normAiOn = GmProtocol.validate_command({ action = "ai_set_enabled", enabled = "on" })
+    assert.is_true(okAiOn)
+    assert.are.equal("on", normAiOn.enabled)
+    local okAiBool, normAiBool = GmProtocol.validate_command({ action = "ai_set_enabled", enabled = false })
+    assert.is_true(okAiBool)
+    assert.are.equal("off", normAiBool.enabled)
+
+    local okAiTarget0, normAiTarget0 = GmProtocol.validate_command({ action = "ai_set_target", count = 0 })
+    assert.is_true(okAiTarget0)
+    assert.are.equal(0, normAiTarget0.count)
+    local okAiTarget100, normAiTarget100 = GmProtocol.validate_command({ action = "ai_set_target", count = 100 })
+    assert.is_true(okAiTarget100)
+    assert.are.equal(100, normAiTarget100.count)
+
+    local okAiClear, normAiClear = GmProtocol.validate_command({ action = "ai_clear_bots" })
+    assert.is_true(okAiClear)
+    assert.are.equal("ai_clear_bots", normAiClear.action)
+
+    local okAiToggleEmpty, normAiToggleEmpty = GmProtocol.validate_command({ action = "ai_toggle_dummy_brain" })
+    assert.is_true(okAiToggleEmpty)
+    assert.is_nil(normAiToggleEmpty.enabled)
+    assert.is_nil(normAiToggleEmpty.tier)
+    local okAiToggleFull, normAiToggleFull = GmProtocol.validate_command({
+      action = "ai_toggle_dummy_brain",
+      enabled = "toggle",
+      tier = "elite",
+    })
+    assert.is_true(okAiToggleFull)
+    assert.are.equal("toggle", normAiToggleFull.enabled)
+    assert.are.equal("elite", normAiToggleFull.tier)
+
+    for _, badAi in ipairs({
+      { action = "ai_set_enabled" },
+      { action = "ai_set_enabled", enabled = "toggle" },
+      { action = "ai_set_enabled", enabled = 1 },
+      { action = "ai_set_enabled", enabled = "on", extra = "x" },
+      { action = "ai_set_target" },
+      { action = "ai_set_target", count = -1 },
+      { action = "ai_set_target", count = 101 },
+      { action = "ai_set_target", count = 15.5 },
+      { action = "ai_set_target", count = "30" },
+      { action = "ai_clear_bots", count = 0 },
+      { action = "ai_toggle_dummy_brain", enabled = "invalid" },
+      { action = "ai_toggle_dummy_brain", tier = "god" },
+      { action = "ai_toggle_dummy_brain", tier = "novice", extra = 1 },
+    }) do
+      local ok, reason = GmProtocol.validate_command(badAi)
+      assert.is_false(ok)
+      assert.are.equal("invalid_arg", reason)
+    end
+
     -- 拒绝非表载荷
     for _, badPayload in ipairs({ nil, 123, "max_all_stats", true, function() end }) do
       local ok, reason = GmProtocol.validate_command(badPayload)

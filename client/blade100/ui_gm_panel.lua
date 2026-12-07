@@ -19,6 +19,7 @@ local BATCH_STEP = Config.GM_BATCH_STEP
 local BATCH_PRESET_ORDER = Config.GM_BATCH_PRESET_ORDER
 local BATCH_PRESET_LABELS = Config.GM_BATCH_PRESET_LABELS
 local BATCH_COUNT_SHORTCUTS = { 10, 30, 50, 100 }
+local AI_TARGET_SHORTCUTS = { 0, 15, 30, 60, 100 }
 
 local UiGmPanel = {}
 UiGmPanel.__index = UiGmPanel
@@ -82,6 +83,10 @@ local FALLBACK_PANEL_ITEMS = {
   { tab = "range", id = "dummy_pull",         label = "拉至面前",  action = "dummy_action", args = { op = "pull" },           tone = "neutral" },
   { tab = "range", id = "dummy_patrol",       label = "巡逻/定身", action = "dummy_action", args = { op = "toggle_patrol" },  tone = "blue"    },
   { tab = "range", id = "dummy_leader",       label = "设为榜首",  action = "dummy_action", args = { op = "make_leader" },    tone = "danger"  },
+  { tab = "range", id = "ai_enable",          label = "开启AI填房", action = "ai_set_enabled", args = { enabled = "on" },     tone = "primary" },
+  { tab = "range", id = "ai_disable",         label = "暂停AI填房", action = "ai_set_enabled", args = { enabled = "off" },    tone = "neutral" },
+  { tab = "range", id = "ai_clear_bots",      label = "清空AI Bot", action = "ai_clear_bots",  args = {},                     tone = "danger"  },
+  { tab = "range", id = "ai_dummy_brain",     label = "假人AI切换", action = "ai_toggle_dummy_brain", args = { enabled = "toggle" }, tone = "blue" },
 }
 
 local TONE_COLORS = {
@@ -104,6 +109,7 @@ local ACK_REASON_LABELS = {
   dummy_limit_reached = "假人已满(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
   quota_exceeded      = "生成物已达上限",
   no_dummy            = "场上无存活假人",
+  ai_unavailable      = "AI 管理器未就绪",
 }
 
 local function resolve_gm_protocol()
@@ -470,6 +476,77 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
   refresh_batch_count_label(self)
 end
 
+local function refresh_ai_target_buttons(self)
+  if not self.nodes then
+    return
+  end
+  local btns = self.nodes.aiTargetBtns
+  if not btns then
+    return
+  end
+  for _, value in ipairs(AI_TARGET_SHORTCUTS) do
+    local handle = btns[value]
+    if handle then
+      local active = (value == self._aiTarget)
+      handle.setColor(
+        active and STYLE.BTN_CTA_BLUE_COLOR or STYLE.PARCHMENT_INSET_COLOR,
+        active and STYLE.BTN_CTA_BLUE_PRESS or STYLE.WOOD_BEVEL_COLOR
+      )
+      if handle.label then
+        handle.label.TextColor = UiStyle.ToColor(
+          self.api,
+          active and STYLE.TXT_ON_ACCENT_COLOR or STYLE.TXT_INK_COLOR
+        )
+      end
+    end
+  end
+end
+
+---在靶场列表内插入 AI 目标人数水位快捷行（0 / 15 / 30 / 60 / 100）
+local function build_ai_rows(self, world, parent, rowW, btnH, rowH, colGap, api, fsMicro)
+  local nodes = self.nodes
+  local aiRow = world:CreateUnit("EUILayout", {
+    Parent       = parent,
+    Name         = "row_gm_aiTargets",
+    Position     = UiStyle.ToVector2(api, 0, 0),
+    Size         = UiStyle.ToVector2(api, rowW, rowH),
+    TouchEnabled = false,
+  })
+  nodes.rows[#nodes.rows + 1] = aiRow
+  nodes.aiTargetBtns = {}
+
+  local count = #AI_TARGET_SHORTCUTS
+  local gap = math.max(3, colGap)
+  local itemW = math.max(20, math.floor((rowW - gap * (count - 1)) / count))
+  for idx, value in ipairs(AI_TARGET_SHORTCUTS) do
+    local tx = itemW * (idx - 0.5) + gap * (idx - 1)
+    local handle = create_batch_btn(self, world, aiRow, api, {
+      name       = "btn_gmAiTarget_" .. tostring(value),
+      labelName  = "label_gmAiTarget_" .. tostring(value),
+      x          = tx,
+      y          = rowH * 0.5,
+      w          = itemW,
+      h          = btnH,
+      color      = STYLE.PARCHMENT_INSET_COLOR,
+      pressColor = STYLE.WOOD_BEVEL_COLOR,
+      text       = "AI:" .. tostring(value),
+      fontSize   = fsMicro,
+      onClick    = function()
+        self._aiTarget = value
+        refresh_ai_target_buttons(self)
+        dispatch_command(self, {
+          action = "ai_set_target",
+          count  = value,
+        })
+      end,
+    })
+    nodes.aiTargetBtns[value] = handle
+    nodes["btn_gmAiTarget_" .. tostring(value)] = handle.root
+  end
+
+  refresh_ai_target_buttons(self)
+end
+
 local function refresh_tabs_and_lists(self)
   if not self.initialized or not self.nodes then
     return
@@ -547,6 +624,7 @@ function UiGmPanel.new()
   self._lastAck = nil
   self._batchPreset = "normal"
   self._batchCount = 10
+  self._aiTarget = Config.AI_DEFAULT_TARGET_POPULATION or 30
   return self
 end
 
@@ -586,6 +664,10 @@ function UiGmPanel:Init(ctx)
   end
   self._actionLabelByAction.reset_sandbox = "一键重置战场"
   self._actionLabelByAction.spawn_dummy_batch = "批量铺假人"
+  self._actionLabelByAction.ai_set_enabled = "AI填房开关"
+  self._actionLabelByAction.ai_set_target = "AI目标水位"
+  self._actionLabelByAction.ai_clear_bots = "清空AI Bot"
+  self._actionLabelByAction.ai_toggle_dummy_brain = "假人AI切换"
 
   self.nodes = {
     tabs    = {},
@@ -895,6 +977,7 @@ function UiGmPanel:Init(ctx)
 
     if tabKey == "range" then
       build_batch_rows(self, world, listView, rowW, btnH, rowH, colGap, api, fsMicro)
+      build_ai_rows(self, world, listView, rowW, btnH, rowH, colGap, api, fsMicro)
     end
 
     local tabItems = itemsByTab[tabKey] or {}
@@ -1042,6 +1125,8 @@ function UiGmPanel:OnAck(ackPayload)
     local actLabel = self._actionLabelByAction[ackPayload.action] or tostring(ackPayload.action or "完成")
     if ackPayload.action == "spawn_dummy_batch" and ackPayload.spawned ~= nil then
       txt = string.format("已铺 %d / 目标 %d", ackPayload.spawned, ackPayload.requested or ackPayload.spawned)
+    elseif ackPayload.action == "ai_set_target" and ackPayload.target ~= nil then
+      txt = string.format("AI目标水位: %d", ackPayload.target)
     else
       txt = "已执行: " .. actLabel
     end

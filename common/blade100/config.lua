@@ -259,6 +259,9 @@ Config.ATTRS = {
   DUMMY_ID = "B_DummyId",
   IS_DUMMY = "B_IsDummy",
   DUMMY_PATROL = "B_DummyPatrol",
+  IS_BOT = "B_IsBot",
+  BOT_TIER = "B_BotTier",
+  UNIT_ID = "B_UnitId",
 }
 
 -- 出生禁用的原生动作状态（仅保留 Jumping）
@@ -316,10 +319,29 @@ Config.GM_BATCH_DUMMY_MIN_DIST_TIERS = { 6.0, 4.0, 2.0 }
 Config.GM_BATCH_EXCLUDE_LEVEL = 8
 Config.GM_BATCH_EXCLUDE_PAD = 1.0
 
+-- 竞技场机器人（ArenaBot）基础标识与全局默认口径（R-060 ~ R-069）
+Config.BOT_USER_PREFIX = "__bot_"
+Config.BOT_CONTAINER_NAME = "Blade100_Bots"
+Config.AI_DEFAULT_TARGET_POPULATION = 30
+Config.AI_MAX_POPULATION = 100
+Config.AI_MAX_BOTS = 99
+Config.BOT_KILLS_COUNT_GLOBAL = false
+
 ---判断 UserId 是否属于沙盒假人虚拟账号段
 function Config.is_dummy_user_id(userId)
   return type(userId) == "string"
     and string.sub(userId, 1, #Config.GM_DUMMY_PREFIX) == Config.GM_DUMMY_PREFIX
+end
+
+---判断 UserId 是否属于竞技场机器人（ArenaBot）虚拟账号段
+function Config.is_bot_user_id(userId)
+  return type(userId) == "string"
+    and string.sub(userId, 1, #Config.BOT_USER_PREFIX) == Config.BOT_USER_PREFIX
+end
+
+---判断 UserId 是否属于任意虚拟单位（沙盒假人或竞技场机器人），用于统一屏蔽 UI / 商城 / 永久存档
+function Config.is_virtual_user_id(userId)
+  return Config.is_dummy_user_id(userId) or Config.is_bot_user_id(userId)
 end
 
 Config.INTENT_KIND = {

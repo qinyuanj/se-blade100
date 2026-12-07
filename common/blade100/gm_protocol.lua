@@ -27,6 +27,10 @@ GmProtocol.ACTIONS = {
   DUMMY_ACTION = "dummy_action",
   CLEAR_DUMMIES = "clear_dummies",
   RESET_SANDBOX = "reset_sandbox",
+  AI_SET_ENABLED = "ai_set_enabled",
+  AI_SET_TARGET = "ai_set_target",
+  AI_CLEAR_BOTS = "ai_clear_bots",
+  AI_TOGGLE_DUMMY_BRAIN = "ai_toggle_dummy_brain",
 }
 
 GmProtocol.MAX_TOTAL_STEPS = {
@@ -86,6 +90,10 @@ GmProtocol.PANEL_ITEMS = {
   { tab = "range", id = "dummy_pull", label = "拉至面前", action = "dummy_action", args = { op = "pull" }, tone = "neutral" },
   { tab = "range", id = "dummy_patrol", label = "巡逻/定身", action = "dummy_action", args = { op = "toggle_patrol" }, tone = "blue" },
   { tab = "range", id = "dummy_leader", label = "设为榜首", action = "dummy_action", args = { op = "make_leader" }, tone = "danger" },
+  { tab = "range", id = "ai_enable", label = "开启AI填房", action = "ai_set_enabled", args = { enabled = "on" }, tone = "primary" },
+  { tab = "range", id = "ai_disable", label = "暂停AI填房", action = "ai_set_enabled", args = { enabled = "off" }, tone = "neutral" },
+  { tab = "range", id = "ai_clear_bots", label = "清空AI Bot", action = "ai_clear_bots", args = {}, tone = "danger" },
+  { tab = "range", id = "ai_dummy_brain", label = "假人AI切换", action = "ai_toggle_dummy_brain", args = { enabled = "toggle" }, tone = "blue" },
 }
 
 local VALID_STATS = {
@@ -135,6 +143,23 @@ local VALID_DUMMY_OPS = {
   make_leader = true,
 }
 
+local VALID_AI_ENABLED = {
+  on = true,
+  off = true,
+}
+
+local VALID_AI_TOGGLE_ENABLED = {
+  on = true,
+  off = true,
+  toggle = true,
+}
+
+local VALID_AI_TIERS = {
+  novice = true,
+  standard = true,
+  elite = true,
+}
+
 local ACTION_SCHEMA = {
   upgrade_stat = { argKey = "stat", enum = VALID_STATS },
   max_all_stats = {},
@@ -165,7 +190,33 @@ local ACTION_SCHEMA = {
   dummy_action = { argKey = "op", enum = VALID_DUMMY_OPS },
   clear_dummies = {},
   reset_sandbox = {},
+  ai_set_enabled = { argKey = "enabled", enum = VALID_AI_ENABLED, boolToOnOff = true },
+  ai_set_target = {
+    intArgKey = "count",
+    intMin = 0,
+    intMax = Config.AI_MAX_POPULATION or 100,
+  },
+  ai_clear_bots = {},
+  ai_toggle_dummy_brain = {
+    optionalEnums = {
+      enabled = VALID_AI_TOGGLE_ENABLED,
+      tier = VALID_AI_TIERS,
+    },
+    boolToOnOffKeys = {
+      enabled = true,
+    },
+  },
 }
+
+local function normalize_enum_arg(val, enumSet, allowBool)
+  if allowBool and type(val) == "boolean" then
+    val = val and "on" or "off"
+  end
+  if type(val) ~= "string" or not enumSet[val] then
+    return nil
+  end
+  return val
+end
 
 ---校验客户端发来的 GM 指令载荷，禁止透传任意数值、函数、userdata 或未知键
 function GmProtocol.validate_command(payload)
@@ -185,8 +236,11 @@ function GmProtocol.validate_command(payload)
 
   local allowedArgKey = schema.argKey
   local intArgKey = schema.intArgKey
+  local optionalEnums = schema.optionalEnums
+  local boolToOnOffKeys = schema.boolToOnOffKeys
   for k, v in pairs(payload) do
-    if k ~= "action" and k ~= allowedArgKey and k ~= intArgKey then
+    local optEnum = optionalEnums and optionalEnums[k] or nil
+    if k ~= "action" and k ~= allowedArgKey and k ~= intArgKey and optEnum == nil then
       return false, "invalid_arg"
     end
     if k == intArgKey then
@@ -194,6 +248,15 @@ function GmProtocol.validate_command(payload)
         return false, "invalid_arg"
       end
       if v < schema.intMin or v > schema.intMax then
+        return false, "invalid_arg"
+      end
+    elseif k == allowedArgKey then
+      if normalize_enum_arg(v, schema.enum, schema.boolToOnOff == true) == nil then
+        return false, "invalid_arg"
+      end
+    elseif optEnum ~= nil then
+      local allowBool = (boolToOnOffKeys ~= nil and boolToOnOffKeys[k] == true)
+      if normalize_enum_arg(v, optEnum, allowBool) == nil then
         return false, "invalid_arg"
       end
     else
@@ -206,11 +269,11 @@ function GmProtocol.validate_command(payload)
 
   local out = { action = action }
   if allowedArgKey then
-    local argVal = payload[allowedArgKey]
-    if type(argVal) ~= "string" or not schema.enum[argVal] then
+    local normVal = normalize_enum_arg(payload[allowedArgKey], schema.enum, schema.boolToOnOff == true)
+    if normVal == nil then
       return false, "invalid_arg"
     end
-    out[allowedArgKey] = argVal
+    out[allowedArgKey] = normVal
   end
   if intArgKey then
     local intVal = payload[intArgKey]
@@ -218,6 +281,19 @@ function GmProtocol.validate_command(payload)
       return false, "invalid_arg"
     end
     out[intArgKey] = intVal
+  end
+  if optionalEnums then
+    for optKey, optEnum in pairs(optionalEnums) do
+      local rawVal = payload[optKey]
+      if rawVal ~= nil then
+        local allowBool = (boolToOnOffKeys ~= nil and boolToOnOffKeys[optKey] == true)
+        local normVal = normalize_enum_arg(rawVal, optEnum, allowBool)
+        if normVal == nil then
+          return false, "invalid_arg"
+        end
+        out[optKey] = normVal
+      end
+    end
   end
 
   return true, out

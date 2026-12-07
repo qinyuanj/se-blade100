@@ -14,8 +14,12 @@ local Init = {}
 local GM_EVENT_NAME = (Config.EVENTS and Config.EVENTS.GM) or "Blade100_GM"
 local GM_DUMMY_CONTAINER_NAME = Config.GM_DUMMY_CONTAINER_NAME or "Blade100_SandboxDummies"
 local GM_DUMMY_PREFIX = Config.GM_DUMMY_PREFIX or "__gm_dummy_"
+local BOT_CONTAINER_NAME = Config.BOT_CONTAINER_NAME or "Blade100_Bots"
+local BOT_USER_PREFIX = Config.BOT_USER_PREFIX or "__bot_"
 local ATTR_DUMMY_ID = (Config.ATTRS and Config.ATTRS.DUMMY_ID) or "B_DummyId"
+local ATTR_UNIT_ID = (Config.ATTRS and Config.ATTRS.UNIT_ID) or "B_UnitId"
 local ATTR_IS_DUMMY = (Config.ATTRS and Config.ATTRS.IS_DUMMY) or "B_IsDummy"
+local ATTR_IS_BOT = (Config.ATTRS and Config.ATTRS.IS_BOT) or "B_IsBot"
 
 local GM_ACK_ERROR_TIPS = {
   not_studio          = "仅 Studio 试玩模式可用",
@@ -28,6 +32,7 @@ local GM_ACK_ERROR_TIPS = {
   dummy_limit_reached = "靶场假人已达上限(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
   quota_exceeded      = "GM生成物已达上限",
   no_dummy            = "场上暂无存活假人",
+  ai_unavailable      = "AI 管理器未就绪",
 }
 
 local ATTR_KEYS = {
@@ -333,11 +338,14 @@ local function make_se_client_host(e, isStudio)
 
   local isStudioFlag = (isStudio == true)
   local cachedDummyContainer = nil
+  local cachedBotContainer = nil
   local worldScanInitialized = false
   local hasWorldChildAdded = false
   local hasWorldChildRemoved = false
   local hasContainerChildAdded = false
   local hasContainerChildRemoved = false
+  local hasBotContainerChildAdded = false
+  local hasBotContainerChildRemoved = false
   local dummyPatrolTick = 0
   local skipBatchGetAttributes = false
   local cachedPlayerUserdataGetPos = nil
@@ -350,6 +358,7 @@ local function make_se_client_host(e, isStudio)
   local dummyById = {}
   local hostConns = {}
   local containerConns = {}
+  local botContainerConns = {}
   local attrCache = setmetatable({}, { __mode = "k" })
   local attrConnsByUnit = {}
   local trackedPlayerChar = setmetatable({}, { __mode = "k" })
@@ -394,10 +403,10 @@ local function make_se_client_host(e, isStudio)
       attrConnsByUnit[unit] = nil
       disconnect_all(conns)
     end
-    local idConn = dummyIdConnsByUnit[unit]
-    if idConn then
+    local idConns = dummyIdConnsByUnit[unit]
+    if idConns then
       dummyIdConnsByUnit[unit] = nil
-      disconnect_all({ idConn })
+      disconnect_all(idConns)
     end
     attrCache[unit] = nil
   end
@@ -506,56 +515,103 @@ local function make_se_client_host(e, isStudio)
     end
   end
 
-  local function get_dummy_id_cached(unit)
-    local cached = trackedDummyId[unit]
-    if cached ~= nil then
-      return cached
-    end
+  local function read_virtual_unit_id(unit)
     local getAttrFn = unit.GetAttribute
     if not getAttrFn then
       return nil
     end
     local val
     if type(unit) == "table" then
-      val = getAttrFn(unit, ATTR_DUMMY_ID)
+      val = getAttrFn(unit, ATTR_UNIT_ID)
+      if val == nil or val == "" then
+        val = getAttrFn(unit, ATTR_DUMMY_ID)
+      end
     else
-      local ok, res = pcall(getAttrFn, unit, ATTR_DUMMY_ID)
-      if ok then
-        val = res
+      local okUnit, resUnit = pcall(getAttrFn, unit, ATTR_UNIT_ID)
+      if okUnit and resUnit ~= nil and resUnit ~= "" then
+        val = resUnit
+      else
+        local okDummy, resDummy = pcall(getAttrFn, unit, ATTR_DUMMY_ID)
+        if okDummy then
+          val = resDummy
+        end
       end
     end
     if val ~= nil and val ~= "" then
+      return val
+    end
+    return nil
+  end
+
+  local function get_dummy_id_cached(unit)
+    local cached = trackedDummyId[unit]
+    if cached ~= nil then
+      return cached
+    end
+    local val = read_virtual_unit_id(unit)
+    if val ~= nil then
       set_dummy_id_mapping(unit, val)
       return val
     end
     return nil
   end
 
-  local function is_dummy_candidate(unit)
-    if not unit or not is_object_like(unit) then
+  local function is_bot_name(name)
+    if type(name) ~= "string" then
       return false
     end
-    local dummyId = safe_get_attr(unit, ATTR_DUMMY_ID)
-    if dummyId ~= nil and dummyId ~= "" then
-      return true, dummyId
+    return string.sub(name, 1, 4) == "Bot_" or string.sub(name, 1, #BOT_USER_PREFIX) == BOT_USER_PREFIX
+  end
+
+  local function is_dummy_name(name)
+    if type(name) ~= "string" then
+      return false
+    end
+    return string.sub(name, 1, 6) == "Dummy_" or string.sub(name, 1, #GM_DUMMY_PREFIX) == GM_DUMMY_PREFIX
+  end
+
+  local function is_dummy_candidate(unit, fromBotContainer)
+    if not unit or not is_object_like(unit) then
+      return false, nil
+    end
+    local unitId = read_virtual_unit_id(unit)
+    local isBotAttr = (safe_get_attr(unit, ATTR_IS_BOT) == true)
+    if not isStudioFlag then
+      -- 非 Studio 线上环境仅追踪 ArenaBot，不追踪 Studio 沙盒假人
+      if fromBotContainer == true or isBotAttr then
+        return true, unitId
+      end
+      if unitId ~= nil and Config.is_bot_user_id and Config.is_bot_user_id(unitId) then
+        return true, unitId
+      end
+      if is_bot_name(unit.Name) then
+        return true, unitId
+      end
+      return false, nil
+    end
+
+    -- Studio 环境同时兼容 ArenaBot 与 GM 沙盒假人
+    if fromBotContainer == true or isBotAttr then
+      return true, unitId
+    end
+    if unitId ~= nil then
+      return true, unitId
     end
     if safe_get_attr(unit, ATTR_IS_DUMMY) == true then
       return true, nil
     end
     local name = unit.Name
-    if type(name) == "string" then
-      if string.sub(name, 1, 6) == "Dummy_" or string.sub(name, 1, #GM_DUMMY_PREFIX) == GM_DUMMY_PREFIX then
-        return true, nil
-      end
+    if is_dummy_name(name) or is_bot_name(name) then
+      return true, nil
     end
     return false, nil
   end
 
-  local function add_candidate_unit(unit)
+  local function add_candidate_unit(unit, fromBotContainer)
     if not unit or trackedDummyIndex[unit] ~= nil then
       return
     end
-    local okCand, initialDummyId = is_dummy_candidate(unit)
+    local okCand, initialDummyId = is_dummy_candidate(unit, fromBotContainer)
     if not okCand then
       return
     end
@@ -570,22 +626,26 @@ local function make_se_client_host(e, isStudio)
     end
     local getSigFn = unit.GetAttributeChangedSignal
     if type(getSigFn) == "function" then
-      local okSig, sig = pcall(getSigFn, unit, ATTR_DUMMY_ID)
-      if okSig and sig and sig.Connect then
-        local getAttrFn = unit.GetAttribute
-        local okConn, conn = pcall(sig.Connect, sig, function(newVal)
-          if newVal ~= nil then
-            set_dummy_id_mapping(unit, newVal)
-          elseif getAttrFn then
-            local okVal, val = pcall(getAttrFn, unit, ATTR_DUMMY_ID)
-            if okVal then
-              set_dummy_id_mapping(unit, val)
+      local idConns = {}
+      local idAttrKeys = { ATTR_UNIT_ID, ATTR_DUMMY_ID }
+      for kIdx = 1, #idAttrKeys do
+        local attrKey = idAttrKeys[kIdx]
+        local okSig, sig = pcall(getSigFn, unit, attrKey)
+        if okSig and sig and sig.Connect then
+          local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+            if newVal ~= nil and newVal ~= "" then
+              set_dummy_id_mapping(unit, newVal)
+            else
+              set_dummy_id_mapping(unit, read_virtual_unit_id(unit))
             end
+          end)
+          if okConn and conn ~= nil then
+            idConns[#idConns + 1] = conn
           end
-        end)
-        if okConn and conn ~= nil then
-          dummyIdConnsByUnit[unit] = conn
         end
+      end
+      if #idConns > 0 then
+        dummyIdConnsByUnit[unit] = idConns
       end
     end
   end
@@ -610,6 +670,68 @@ local function make_se_client_host(e, isStudio)
     cleanup_unit_attr_cache(unit)
   end
 
+  local function scan_container_children(container, fromBotContainer)
+    if not container then
+      return
+    end
+    if container.GetChildren then
+      local okCh, children = pcall(container.GetChildren, container)
+      if okCh and is_object_like(children) then
+        for i = 1, #children do
+          local child = children[i]
+          if child and trackedDummyIndex[child] == nil then
+            add_candidate_unit(child, fromBotContainer)
+          end
+        end
+      end
+    elseif is_object_like(container.children) then
+      local children = container.children
+      for i = 1, #children do
+        local child = children[i]
+        if child and trackedDummyIndex[child] == nil then
+          add_candidate_unit(child, fromBotContainer)
+        end
+      end
+    end
+  end
+
+  local function bind_bot_container(container)
+    if cachedBotContainer == container then
+      return
+    end
+    disconnect_all(botContainerConns)
+    cachedBotContainer = container
+    hasBotContainerChildAdded = false
+    hasBotContainerChildRemoved = false
+    if not container then
+      return
+    end
+
+    local cAdded = safe_get(container, "ChildAdded")
+    if cAdded and cAdded.Connect then
+      local okConn, conn = pcall(cAdded.Connect, cAdded, function(child)
+        add_candidate_unit(child, true)
+      end)
+      if okConn and conn ~= nil then
+        hasBotContainerChildAdded = true
+        botContainerConns[#botContainerConns + 1] = conn
+      end
+    end
+
+    local cRemoved = safe_get(container, "ChildRemoved")
+    if cRemoved and cRemoved.Connect then
+      local okConn, conn = pcall(cRemoved.Connect, cRemoved, function(child)
+        remove_candidate_unit(child)
+      end)
+      if okConn and conn ~= nil then
+        hasBotContainerChildRemoved = true
+        botContainerConns[#botContainerConns + 1] = conn
+      end
+    end
+
+    scan_container_children(container, true)
+  end
+
   local function bind_dummy_container(container)
     if cachedDummyContainer == container then
       return
@@ -625,7 +747,7 @@ local function make_se_client_host(e, isStudio)
     local cAdded = safe_get(container, "ChildAdded")
     if cAdded and cAdded.Connect then
       local okConn, conn = pcall(cAdded.Connect, cAdded, function(child)
-        add_candidate_unit(child)
+        add_candidate_unit(child, false)
       end)
       if okConn and conn ~= nil then
         hasContainerChildAdded = true
@@ -644,23 +766,11 @@ local function make_se_client_host(e, isStudio)
       end
     end
 
-    if container.GetChildren then
-      local okCh, children = pcall(container.GetChildren, container)
-      if okCh and is_object_like(children) then
-        for i = 1, #children do
-          add_candidate_unit(children[i])
-        end
-      end
-    elseif is_object_like(container.children) then
-      local children = container.children
-      for i = 1, #children do
-        add_candidate_unit(children[i])
-      end
-    end
+    scan_container_children(container, false)
   end
 
   local function ensure_world_dummy_tracking()
-    if not isStudioFlag or not World or worldScanInitialized then
+    if not World or worldScanInitialized then
       return
     end
     worldScanInitialized = true
@@ -668,10 +778,12 @@ local function make_se_client_host(e, isStudio)
     local childAddedSig = safe_get(World, "ChildAdded")
     if childAddedSig and childAddedSig.Connect then
       local okConn, conn = pcall(childAddedSig.Connect, childAddedSig, function(child)
-        if child and child.Name == GM_DUMMY_CONTAINER_NAME then
+        if child and child.Name == BOT_CONTAINER_NAME then
+          bind_bot_container(child)
+        elseif isStudioFlag and child and child.Name == GM_DUMMY_CONTAINER_NAME then
           bind_dummy_container(child)
         else
-          add_candidate_unit(child)
+          add_candidate_unit(child, false)
         end
       end)
       if okConn and conn ~= nil then
@@ -683,7 +795,9 @@ local function make_se_client_host(e, isStudio)
     local childRemovedSig = safe_get(World, "ChildRemoved")
     if childRemovedSig and childRemovedSig.Connect then
       local okConn, conn = pcall(childRemovedSig.Connect, childRemovedSig, function(child)
-        if child == cachedDummyContainer then
+        if child == cachedBotContainer then
+          bind_bot_container(nil)
+        elseif isStudioFlag and child == cachedDummyContainer then
           bind_dummy_container(nil)
         else
           remove_candidate_unit(child)
@@ -696,9 +810,15 @@ local function make_se_client_host(e, isStudio)
     end
 
     if World.FindFirstChild then
-      local okFind, found = pcall(World.FindFirstChild, World, GM_DUMMY_CONTAINER_NAME)
-      if okFind and found ~= nil then
-        bind_dummy_container(found)
+      local okBot, foundBot = pcall(World.FindFirstChild, World, BOT_CONTAINER_NAME)
+      if okBot and foundBot ~= nil then
+        bind_bot_container(foundBot)
+      end
+      if isStudioFlag then
+        local okFind, found = pcall(World.FindFirstChild, World, GM_DUMMY_CONTAINER_NAME)
+        if okFind and found ~= nil then
+          bind_dummy_container(found)
+        end
       end
     end
 
@@ -707,8 +827,8 @@ local function make_se_client_host(e, isStudio)
       if okCh and is_object_like(children) then
         for i = 1, #children do
           local child = children[i]
-          if child ~= cachedDummyContainer then
-            add_candidate_unit(child)
+          if child ~= cachedDummyContainer and child ~= cachedBotContainer then
+            add_candidate_unit(child, false)
           end
         end
       end
@@ -716,11 +836,30 @@ local function make_se_client_host(e, isStudio)
       local children = World.children
       for i = 1, #children do
         local child = children[i]
-        if child ~= cachedDummyContainer then
-          add_candidate_unit(child)
+        if child ~= cachedDummyContainer and child ~= cachedBotContainer then
+          add_candidate_unit(child, false)
         end
       end
     end
+  end
+
+  local function resolve_bot_container()
+    if not World then
+      return nil
+    end
+    if cachedBotContainer ~= nil then
+      if cachedBotContainer.Parent ~= nil then
+        return cachedBotContainer
+      end
+      bind_bot_container(nil)
+    end
+    if not hasWorldChildAdded and World.FindFirstChild then
+      local okFind, found = pcall(World.FindFirstChild, World, BOT_CONTAINER_NAME)
+      if okFind and found ~= nil then
+        bind_bot_container(found)
+      end
+    end
+    return cachedBotContainer
   end
 
   local function resolve_dummy_container()
@@ -761,13 +900,14 @@ local function make_se_client_host(e, isStudio)
   function host.destroy()
     disconnect_all(hostConns)
     disconnect_all(containerConns)
+    disconnect_all(botContainerConns)
     for unit, conns in pairs(attrConnsByUnit) do
       attrConnsByUnit[unit] = nil
       disconnect_all(conns)
     end
-    for unit, idConn in pairs(dummyIdConnsByUnit) do
+    for unit, idConns in pairs(dummyIdConnsByUnit) do
       dummyIdConnsByUnit[unit] = nil
-      disconnect_all({ idConn })
+      disconnect_all(idConns)
     end
     attrCache = setmetatable({}, { __mode = "k" })
     trackedPlayerChar = setmetatable({}, { __mode = "k" })
@@ -779,11 +919,14 @@ local function make_se_client_host(e, isStudio)
     bladeStateCache = {}
     heldStateCache = {}
     cachedDummyContainer = nil
+    cachedBotContainer = nil
     worldScanInitialized = false
     hasWorldChildAdded = false
     hasWorldChildRemoved = false
     hasContainerChildAdded = false
     hasContainerChildRemoved = false
+    hasBotContainerChildAdded = false
+    hasBotContainerChildRemoved = false
     dummyPatrolTick = 0
     skipBatchGetAttributes = false
     cachedPlayerUserdataGetPos = nil
@@ -871,31 +1014,20 @@ local function make_se_client_host(e, isStudio)
       end
     end
 
-    if isStudioFlag then
+    if World then
       ensure_world_dummy_tracking()
-      local container = resolve_dummy_container()
+      local botContainer = resolve_bot_container()
+      if botContainer and not hasBotContainerChildAdded then
+        scan_container_children(botContainer, true)
+      end
+      local container = isStudioFlag and resolve_dummy_container() or nil
       if container and not hasContainerChildAdded then
-        local containerChildren = nil
-        if container.GetChildren then
-          local ok, children = pcall(container.GetChildren, container)
-          if ok and is_object_like(children) then
-            containerChildren = children
-          end
-        elseif is_object_like(container.children) then
-          containerChildren = container.children
-        end
-        if containerChildren then
-          for i = 1, #containerChildren do
-            local child = containerChildren[i]
-            if child and trackedDummyIndex[child] == nil then
-              add_candidate_unit(child)
-            end
-          end
-        end
+        scan_container_children(container, false)
       end
 
       dummyPatrolTick = dummyPatrolTick + 1
       local fullEventTracked = (hasWorldChildAdded and hasWorldChildRemoved)
+        and (botContainer == nil or (hasBotContainerChildAdded and hasBotContainerChildRemoved))
         and (container == nil or (hasContainerChildAdded and hasContainerChildRemoved))
       local checkParentThisFrame = (not fullEventTracked) or (dummyPatrolTick % 30 == 0)
 
@@ -934,11 +1066,15 @@ local function make_se_client_host(e, isStudio)
             end
             if pos then
               local px, py, pz = pos.x, pos.y, pos.z
+              local entry = attrCache[unit]
+              local attrs = (entry and entry.eventDriven) and entry.attrs or get_or_init_unit_attrs(unit)
               local inView = true
               if hasViewFilter then
                 local dx = lx - px
                 local dz = lz - pz
-                inView = (dx * dx + dz * dz) <= VIEW_DIST_SQ
+                if (dx * dx + dz * dz) > VIEW_DIST_SQ and not (attrs and attrs[ATTR_IS_LEADER]) then
+                  inView = false
+                end
               end
               if inView then
                 local snap = snapByUnit[unit]
@@ -946,12 +1082,11 @@ local function make_se_client_host(e, isStudio)
                   snap = {}
                   snapByUnit[unit] = snap
                 end
-                local entry = attrCache[unit]
                 snap.userId = dummyId
                 snap.x = px
                 snap.y = py
                 snap.z = pz
-                snap.attrs = (entry and entry.eventDriven) and entry.attrs or get_or_init_unit_attrs(unit)
+                snap.attrs = attrs
                 n = n + 1
                 list[n] = snap
               end
@@ -1209,7 +1344,7 @@ local function make_se_client_host(e, isStudio)
   function host.apply_fresnel(userId, mode)
     local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
     local char = player and player.Character
-    if not char and isStudioFlag then
+    if not char then
       char = dummyById[userId]
       if not char then
         ensure_world_dummy_tracking()

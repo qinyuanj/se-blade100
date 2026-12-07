@@ -19,6 +19,14 @@ local function is_dummy(player)
   return player == nil or player.isDummy == true or Config.is_dummy_user_id(player.userId)
 end
 
+local function is_bot(player)
+  return player ~= nil and (player.isBot == true or Config.is_bot_user_id(player.userId))
+end
+
+local function is_virtual(player)
+  return is_dummy(player) or is_bot(player)
+end
+
 local function is_better_kill_player(a, b)
   local sa = a.killCount or 0
   local sb = b.killCount or 0
@@ -91,7 +99,7 @@ function LeaderboardStore:on_player_join(player, now)
   player.isLeader = false
 end
 
----记录击杀事件（只累增脏标记，绝不直写数据库）并判定是否击杀当前榜首；假人击杀与被杀绝不累增全服脏增量
+---记录击杀事件（只累增脏标记，绝不直写数据库）并判定是否击杀当前榜首；虚拟单位（假人/Bot）绝不写入全服脏增量，真人击杀 Bot 按 Config.BOT_KILLS_COUNT_GLOBAL 控制（R-064）
 function LeaderboardStore:on_kill(killer, victim, now)
   local tNow = now or 0.0
   local prevLeaderId = self.leaderUserId
@@ -99,7 +107,11 @@ function LeaderboardStore:on_kill(killer, victim, now)
   if killer then
     killer.killAchievedAt = tNow
     killer.killAchievedSeq = self:_next_seq()
-    if (not is_dummy(killer)) and (not is_dummy(victim)) then
+    local allowGlobal = (not is_virtual(killer)) and (not is_dummy(victim))
+    if allowGlobal and is_bot(victim) and Config.BOT_KILLS_COUNT_GLOBAL ~= true then
+      allowGlobal = false
+    end
+    if allowGlobal then
       killer.totalKillCount = (killer.totalKillCount or 0) + 1
       killer.dirtyKillDelta = (killer.dirtyKillDelta or 0) + 1
     end
@@ -110,16 +122,19 @@ function LeaderboardStore:on_kill(killer, victim, now)
   }
 end
 
----记录复活事件（更新会话成就时间与全服历史累计脏增量，不破坏 R-050 单次会话 respawnCount；跳过假人）
+---记录复活事件（更新会话成就时间与全服历史累计脏增量，不破坏 R-050 单次会话 respawnCount；假人跳过，Bot 仅更新房间榜达成时间不写全服脏增量）
 function LeaderboardStore:on_respawn(player, now)
   if is_dummy(player) then
     return
   end
   local tNow = now or 0.0
-  player.totalRespawnCount = (player.totalRespawnCount or 0) + 1
-  player.dirtyRespawnDelta = (player.dirtyRespawnDelta or 0) + 1
   player.respawnAchievedAt = tNow
   player.respawnAchievedSeq = self:_next_seq()
+  if is_bot(player) then
+    return
+  end
+  player.totalRespawnCount = (player.totalRespawnCount or 0) + 1
+  player.dirtyRespawnDelta = (player.dirtyRespawnDelta or 0) + 1
 end
 
 ---重算房间榜首（人屠榜第 1 名且击杀数 >= 1，同分按先达成时间升序）并同步所有玩家 isLeader 标记
@@ -208,7 +223,7 @@ function LeaderboardStore:get_room_board(players, boardKind, limit)
   end
 
   local cmp = isRespawn and is_better_respawn_player or is_better_kill_player
-  local topPlayers = {}
+  local rankedPlayers = {}
   local topCount = 0
 
   if maxK <= 32 then
@@ -222,22 +237,22 @@ function LeaderboardStore:get_room_board(players, boardKind, limit)
           topCount = pos + 1
           pos = topCount
         end
-        while pos > 1 and cmp(player, topPlayers[pos - 1]) do
-          topPlayers[pos] = topPlayers[pos - 1]
+        while pos > 1 and cmp(player, rankedPlayers[pos - 1]) do
+          rankedPlayers[pos] = rankedPlayers[pos - 1]
           pos = pos - 1
         end
-        topPlayers[pos] = player
-        worstPlayer = topPlayers[topCount]
+        rankedPlayers[pos] = player
+        worstPlayer = rankedPlayers[topCount]
         worstScore = isRespawn and (worstPlayer.respawnCount or 0) or (worstPlayer.killCount or 0)
       end
     end
   else
     for _, player in pairs(players) do
       topCount = topCount + 1
-      topPlayers[topCount] = player
+      rankedPlayers[topCount] = player
     end
     if topCount > 1 then
-      table.sort(topPlayers, cmp)
+      table.sort(rankedPlayers, cmp)
     end
     if topCount > maxK then
       topCount = maxK
@@ -246,7 +261,7 @@ function LeaderboardStore:get_room_board(players, boardKind, limit)
 
   local out = {}
   for i = 1, topCount do
-    local p = topPlayers[i]
+    local p = rankedPlayers[i]
     out[i] = {
       rank = i,
       userId = p.userId,
@@ -319,7 +334,7 @@ local function enqueue_dirty_entry(queue, userId, board, delta, total, name)
 end
 
 function LeaderboardStore:_harvest_player(player)
-  if is_dummy(player) then
+  if is_virtual(player) then
     return false
   end
   local harvested = false

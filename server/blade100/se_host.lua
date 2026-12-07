@@ -120,6 +120,7 @@ function SeHost.create(rawEnv)
   local trackedSoulOrbs = {}
   local charSyncCache = setmetatable({}, { __mode = "k" })
   local dummyContainer = nil
+  local botContainer = nil
   local permStore = nil
   local orderedStores = {}
   local fxEvent = nil
@@ -151,6 +152,12 @@ function SeHost.create(rawEnv)
     end
     ctrl.ClimbEnabled = false
     ctrl.LiftedEnabled = false
+    local tp = trackedPlayers[userId]
+    if Config.is_bot_user_id(userId) or (type(tp) == "table" and tp.isBot == true) then
+      pcall(function()
+        ctrl.InertiaEnabled = false
+      end)
+    end
     local stateType = e.Enums and e.Enums.ControllerStateType
     if stateType and ctrl.SetStateEnabled then
       for _, stateName in ipairs(Config.DISABLED_CONTROLLER_STATES) do
@@ -260,6 +267,28 @@ function SeHost.create(rawEnv)
       return
     end
     char:SetPosition(e.Vector3.New(x, y, z))
+  end
+
+  function host.move_player(userId, dirX, dirZ)
+    local char = resolve_char_fast(userId)
+    if not char then
+      return
+    end
+    local ctrl = char.Controller
+    if ctrl and ctrl.Move then
+      ctrl:Move(e.Vector3.New(dirX or 0.0, 0.0, dirZ or 0.0), false)
+    end
+  end
+
+  function host.jump_player(userId)
+    local char = resolve_char_fast(userId)
+    if not char then
+      return
+    end
+    local ctrl = char.Controller
+    if ctrl and ctrl.Jump then
+      ctrl:Jump()
+    end
   end
 
   function host.raycast_static(ox, oy, oz, dx, dy, dz)
@@ -432,6 +461,74 @@ function SeHost.create(rawEnv)
     return unit
   end
 
+  local function ensure_bot_container()
+    if not World then
+      return nil
+    end
+    if World.FindFirstChild then
+      local ok, found = pcall(World.FindFirstChild, World, Config.BOT_CONTAINER_NAME)
+      if ok and found then
+        botContainer = found
+        return found
+      end
+    elseif botContainer then
+      return botContainer
+    end
+    if World.CreateUnit then
+      local ok, created = pcall(World.CreateUnit, World, "Folder", {
+        Name = Config.BOT_CONTAINER_NAME,
+      })
+      if ok and created then
+        botContainer = created
+        return created
+      end
+    end
+    return nil
+  end
+
+  function host.create_bot_unit(botUid, displayName, x, y, z, appearanceSpec)
+    if not World or not World.CreateUnit then
+      return nil
+    end
+    local container = ensure_bot_container()
+    local props = {
+      Name = "Bot_" .. tostring(botUid),
+      Position = e.Vector3.New(x, y, z),
+      EnableController = true,
+      EnableAppearance = true,
+    }
+    if container then
+      props.Parent = container
+    end
+    if type(appearanceSpec) == "table" and appearanceSpec.skinId and appearanceSpec.skinId ~= "" then
+      props.SkinId = appearanceSpec.skinId
+    end
+    local unit = World:CreateUnit("EggyUnit", props)
+    if unit then
+      if container then
+        pcall(function()
+          unit.Parent = container
+        end)
+      end
+      if unit.SetAttribute then
+        unit:SetAttribute(Config.ATTRS.IS_BOT, true)
+        unit:SetAttribute(Config.ATTRS.DUMMY_ID, botUid)
+        unit:SetAttribute(Config.ATTRS.UNIT_ID, botUid)
+      end
+      local botLabel = displayName or tostring(botUid)
+      trackedPlayers[botUid] = {
+        UserId = botUid,
+        Character = unit,
+        isBot = true,
+        GetName = function()
+          return botLabel
+        end,
+      }
+      trackedChars[botUid] = unit
+    end
+    return unit
+  end
+
   function host.destroy_character(userId)
     local player, char = find_character(Players, trackedPlayers, userId)
     local targetChar = char or trackedChars[userId]
@@ -561,15 +658,15 @@ function SeHost.create(rawEnv)
   end
 
   function host.send_ui(userId, payload)
-    if Config.is_dummy_user_id(userId) then
+    if Config.is_virtual_user_id(userId) then
       return
     end
     local tp = trackedPlayers[userId]
     if type(tp) == "table" then
-      if tp.isDummy == true then
+      if tp.isDummy == true or tp.isBot == true then
         return
       end
-    elseif read_field_safe(tp, "isDummy") == true then
+    elseif read_field_safe(tp, "isDummy") == true or read_field_safe(tp, "isBot") == true then
       return
     end
     if not uiEvent and e.RemoteEvent then
@@ -718,15 +815,15 @@ function SeHost.create(rawEnv)
   end
 
   function host.prompt_goods(userId, goodsId)
-    if Config.is_dummy_user_id(userId) then
+    if Config.is_virtual_user_id(userId) then
       return
     end
     local tp = trackedPlayers[userId]
     if type(tp) == "table" then
-      if tp.isDummy == true then
+      if tp.isDummy == true or tp.isBot == true then
         return
       end
-    elseif read_field_safe(tp, "isDummy") == true then
+    elseif read_field_safe(tp, "isDummy") == true or read_field_safe(tp, "isBot") == true then
       return
     end
     local cs = g:GetService("CommodityService")
@@ -740,9 +837,23 @@ function SeHost.create(rawEnv)
 end
 
 ---绑定全部 SE 服务端事件并启动 30Hz 权威主循环
-function SeHost.start(rawEnv)
+function SeHost.start(rawEnv, opts)
   local host, e = SeHost.create(rawEnv)
-  local runtime = Runtime.new(host)
+  local aiEnabled
+  if opts and opts.aiEnabled ~= nil then
+    aiEnabled = opts.aiEnabled == true
+  elseif rawEnv and rawEnv.aiEnabled ~= nil then
+    aiEnabled = rawEnv.aiEnabled == true
+  else
+    -- 线上无参启动默认开启竞技场 AI 填房；单测注入 mock env 未显式开启时保持关闭以兼容既有契约
+    aiEnabled = (rawEnv == nil)
+  end
+  local runtime = Runtime.new(host, {
+    aiEnabled = aiEnabled,
+    targetPopulation = (opts and opts.targetPopulation) or (rawEnv and rawEnv.targetPopulation),
+    maxBots = (opts and opts.maxBots) or (rawEnv and rawEnv.maxBots),
+    aiSeed = (opts and opts.aiSeed) or (rawEnv and rawEnv.aiSeed),
+  })
   local g = e.game
   local Players = g:GetService("Players")
   local RunService = g:GetService("RunService")

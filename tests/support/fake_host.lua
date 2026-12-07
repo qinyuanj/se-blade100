@@ -1,5 +1,8 @@
 -- 内存假宿主：实现 Engine Host Seam 契约，供离线 Busted 端到端测试使用
+local Config = require("common.blade100.config")
+
 local FakeHost = {}
+local atan2 = math.atan2 or math.atan
 
 ---创建确定性 LCG 伪随机数生成器（[0, 1)）
 local function make_lcg(seed)
@@ -19,6 +22,10 @@ function FakeHost.new(opts)
   local seqIdx = 0
 
   local characters = {}
+  local botUnits = {}
+  local moveCalls = {}
+  local jumpCalls = {}
+  local moveIntents = {}
   local destroyedHistory = {}
   local permStorage = opts.perm_storage or {}
   local permLoadCalls = {}
@@ -78,7 +85,76 @@ function FakeHost.new(opts)
       EggyRoll = false,
       Jumping = true,
     }
+    if char.isBot or Config.is_bot_user_id(userId) then
+      char.controller.inertiaEnabled = false
+    end
     char.configured = true
+  end
+
+  function host.create_bot_unit(botUid, displayName, x, y, z, appearanceSpec)
+    local char = characters[botUid]
+    if not char then
+      char = {
+        userId = botUid,
+        name = displayName or tostring(botUid),
+        isBot = true,
+        x = x or 0.0,
+        y = y or Config.SPAWN_DEFAULT_Y,
+        z = z or 0.0,
+        yaw = 0.0,
+        attrs = {},
+        controller = {},
+        visible = true,
+        fresnel = { scale = 0, color = nil, intensity = 0 },
+        appearanceSpec = appearanceSpec,
+      }
+      characters[botUid] = char
+    else
+      char.name = displayName or char.name
+      char.isBot = true
+      char.x = x or char.x or 0.0
+      char.y = y or char.y or Config.SPAWN_DEFAULT_Y
+      char.z = z or char.z or 0.0
+      char.appearanceSpec = appearanceSpec
+    end
+    char.attrs[Config.ATTRS.IS_BOT] = true
+    char.attrs[Config.ATTRS.DUMMY_ID] = botUid
+    char.attrs[Config.ATTRS.UNIT_ID] = botUid
+    botUnits[botUid] = char
+    return char
+  end
+
+  function host.move_player(userId, dirX, dirZ)
+    local dx = dirX or 0.0
+    local dz = dirZ or 0.0
+    moveCalls[#moveCalls + 1] = {
+      userId = userId,
+      dirX = dx,
+      dirZ = dz,
+      time = clockNow,
+    }
+    local lenSq = dx * dx + dz * dz
+    if lenSq > 1e-12 then
+      local len = math.sqrt(lenSq)
+      local nx = dx / len
+      local nz = dz / len
+      moveIntents[userId] = { x = nx, z = nz }
+      local char = characters[userId]
+      if char then
+        char.forwardX = nx
+        char.forwardZ = nz
+        char.yaw = atan2(nz, nx)
+      end
+    else
+      moveIntents[userId] = { x = 0.0, z = 0.0 }
+    end
+  end
+
+  function host.jump_player(userId)
+    jumpCalls[#jumpCalls + 1] = {
+      userId = userId,
+      time = clockNow,
+    }
   end
 
   function host.get_player_position(userId)
@@ -167,6 +243,8 @@ function FakeHost.new(opts)
     if characters[userId] then
       characters[userId] = nil
     end
+    botUnits[userId] = nil
+    moveIntents[userId] = nil
     destroyedHistory[#destroyedHistory + 1] = {
       userId = userId,
       time = clockNow,
@@ -194,6 +272,9 @@ function FakeHost.new(opts)
   end
 
   function host.send_ui(userId, payload)
+    if Config.is_virtual_user_id(userId) then
+      return
+    end
     uiMessages[#uiMessages + 1] = { target = userId, payload = payload }
   end
 
@@ -245,7 +326,99 @@ function FakeHost.new(opts)
   end
 
   function host.prompt_goods(userId, goodsId)
+    if Config.is_virtual_user_id(userId) then
+      return
+    end
     promptGoodsCalls[#promptGoodsCalls + 1] = { userId = userId, goodsId = goodsId, time = clockNow }
+  end
+
+  ---离线物理积分：按 moveIntents 与 walkSpeed 积分位置，处理冰块圆形阻挡与 ±200m 空气墙钳制
+  function host.step_physics(arg1, arg2, arg3)
+    local stepDt = arg1
+    local runtimeOrIce = arg2
+    if arg1 == host then
+      stepDt = arg2
+      runtimeOrIce = arg3
+    end
+    if not stepDt or stepDt <= 0 then
+      return
+    end
+
+    local blocks = iceBlocks
+    if type(runtimeOrIce) == "table" then
+      if type(runtimeOrIce.iceBlocks) == "table" then
+        blocks = runtimeOrIce.iceBlocks
+      else
+        blocks = runtimeOrIce
+      end
+    end
+
+    local uids = {}
+    for uid, intent in pairs(moveIntents) do
+      if intent and (intent.x ~= 0.0 or intent.z ~= 0.0) then
+        uids[#uids + 1] = uid
+      end
+    end
+    if #uids == 0 then
+      return
+    end
+    if #uids > 1 then
+      table.sort(uids, function(a, b)
+        return tostring(a) < tostring(b)
+      end)
+    end
+
+    local minIceDist = Config.BODY_RADIUS + Config.ICE_BLOCK_RADIUS
+    local minIceDistSq = minIceDist * minIceDist
+    local half = Config.ARENA_HALF_EXTENT
+
+    for i = 1, #uids do
+      local uid = uids[i]
+      local char = characters[uid]
+      local intent = moveIntents[uid]
+      if char and char.visible ~= false and intent then
+        local walkSpeed = (char.controller and char.controller.walkSpeed)
+        if walkSpeed == nil then
+          walkSpeed = Config.BASE_WALK_SPEED
+        end
+        if walkSpeed > 0 then
+          local nx = (char.x or 0.0) + intent.x * walkSpeed * stepDt
+          local nz = (char.z or 0.0) + intent.z * walkSpeed * stepDt
+
+          if blocks then
+            for _, ice in pairs(blocks) do
+              if ice and (ice.hp == nil or ice.hp > 0) and ice.x ~= nil and ice.z ~= nil then
+                local dx = nx - ice.x
+                local dz = nz - ice.z
+                local d2 = dx * dx + dz * dz
+                if d2 < minIceDistSq then
+                  if d2 > 1e-12 then
+                    local d = math.sqrt(d2)
+                    nx = ice.x + (dx / d) * minIceDist
+                    nz = ice.z + (dz / d) * minIceDist
+                  else
+                    nx = ice.x + minIceDist
+                  end
+                end
+              end
+            end
+          end
+
+          if nx < -half then
+            nx = -half
+          elseif nx > half then
+            nx = half
+          end
+          if nz < -half then
+            nz = -half
+          elseif nz > half then
+            nz = half
+          end
+          char.x = nx
+          char.z = nz
+        end
+      end
+    end
   end
 
   -- 测试驱动辅助接口（控制时钟、读取内部同步结果）
@@ -371,6 +544,26 @@ function FakeHost.new(opts)
 
   function host:get_prompt_goods_calls()
     return promptGoodsCalls
+  end
+
+  function host:get_bot_units()
+    return botUnits
+  end
+
+  function host:get_move_calls()
+    return moveCalls
+  end
+
+  function host:get_jump_calls()
+    return jumpCalls
+  end
+
+  function host:get_move_intent(userId)
+    return moveIntents[userId]
+  end
+
+  function host:clear_move_calls()
+    moveCalls = {}
   end
 
   return host
