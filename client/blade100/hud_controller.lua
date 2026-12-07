@@ -2,39 +2,15 @@
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
 local Stats = require("common.blade100.stats")
+local UiStyle = require("client.blade100.ui_style")
 
 local HudController = {}
 HudController.__index = HudController
 
-local UPGRADE_LABELS = {
-  blade_level = "刀具等级+1",
-  blade_count = "刀子数量+1",
-  blade_speed = "刀子转速+30°/s",
-  blade_length = "刀子长度+1m",
-  walk_speed = "移动速度+15%",
-  max_health = "生命上限+30%",
-  shield = "无敌保护罩+10s",
-  heal_all = "恢复所有生命",
-}
-
-local HELD_ITEM_LABELS = {
-  Snowball = "冰雪球",
-  Flashbang = "震撼弹",
-  Teleport = "传送符",
-  Potion = "恢复药",
-}
-
-local HELD_CAST_TIPS = {
-  Snowball = "释放冰雪球：30m 内敌人减速",
-  Flashbang = "释放震撼弹：30m 内敌人眩晕",
-  Teleport = "使用传送符：向前方瞬移",
-  Potion = "使用恢复药：生命与刀阵已回满",
-}
-
-local CONTROL_TIPS = {
-  stun = "受到震撼弹眩晕，无法移动跳跃或使用道具！",
-  slow = "受到冰雪球减速，移动速度降低 50%！",
-}
+local UPGRADE_LABELS = UiStyle.UPGRADE_LABELS
+local HELD_ITEM_LABELS = UiStyle.HELD_ITEM_LABELS
+local HELD_CAST_TIPS = UiStyle.HELD_CAST_TIPS
+local CONTROL_TIPS = UiStyle.CONTROL_TIPS
 
 function HudController.new(uiHost)
   local self = setmetatable({}, HudController)

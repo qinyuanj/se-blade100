@@ -1,6 +1,7 @@
 -- SE 引擎服务端真实宿主适配器（实现 Engine Host Seam）
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
+local Rng = require("common.blade100.rng")
 local Runtime = require("server.blade100.runtime")
 
 local SeHost = {}
@@ -133,12 +134,27 @@ function SeHost.create(rawEnv)
     _trackedSoulOrbs = trackedSoulOrbs,
   }
 
+  local initSeed = tonumber(e.rngSeed)
+  if not initSeed then
+    local okTime, serverNow = pcall(function()
+      return World and World.GetServerTime and World:GetServerTime() or nil
+    end)
+    if okTime and type(serverNow) == "number" then
+      initSeed = math.floor(serverNow * 1000) + 1
+    elseif os and os.time then
+      initSeed = os.time()
+    else
+      initSeed = 1
+    end
+  end
+  local hostRng = Rng.new(initSeed)
+
   function host.now()
     return World:GetServerTime()
   end
 
   function host.rand()
-    return math.random()
+    return hostRng.nextFloat()
   end
 
   function host.configure_character(userId)

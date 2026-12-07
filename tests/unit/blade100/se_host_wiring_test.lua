@@ -338,6 +338,20 @@ describe("se_host SE 引擎适配连线", function()
     assert.are.equal("ice_break", fxEv.sentAll[1].events[1].type)
   end)
 
+  it("host.rand 使用确定性 LCG：同 rngSeed 产出完全一致序列", function()
+    local env1 = make_mock_se_env()
+    local env2 = make_mock_se_env()
+    env1.rngSeed = 4242
+    env2.rngSeed = 4242
+    local h1 = SeHost.create(env1)
+    local h2 = SeHost.create(env2)
+    for _ = 1, 10 do
+      local v1, v2 = h1.rand(), h2.rand()
+      assert.are.equal(v1, v2)
+      assert.is_true(v1 >= 0 and v1 < 1)
+    end
+  end)
+
   it("GoodsPurchaseCompleted 兼容 userdata、metatable 代理与直接 uid，并支持透传 txId 幂等拦截", function()
     local Config = require("common.blade100.config")
     local env, driver = make_mock_se_env()
