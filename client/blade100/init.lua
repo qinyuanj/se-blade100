@@ -226,6 +226,21 @@ local function read_vec2_positive(v)
 end
 
 local function get_viewport_size(e)
+  -- EggyUI 坐标系以 EuiManager:GetDeviceResolution()（即 EUI 逻辑画布尺寸）为准；
+  -- PC 窗口缩放时 CameraService.ViewportSize 可能小于逻辑画布尺寸，仅作为缺失时的回退。
+  local em = get_eui_manager(e)
+  if em and em.GetDeviceResolution then
+    local okRes, res = pcall(function()
+      return em:GetDeviceResolution()
+    end)
+    if okRes then
+      local w, h = read_vec2_positive(res)
+      if w and h then
+        return w, h
+      end
+    end
+  end
+
   local g = e and e.game
   local cs = get_service_safe(g, "CameraService")
   if cs then
@@ -237,19 +252,6 @@ local function get_viewport_size(e)
     w, h = read_vec2_positive(safe_get(cam, "ViewportSize"))
     if w and h then
       return w, h
-    end
-  end
-
-  local em = get_eui_manager(e)
-  if em and em.GetDeviceResolution then
-    local okRes, res = pcall(function()
-      return em:GetDeviceResolution()
-    end)
-    if okRes then
-      local w, h = read_vec2_positive(res)
-      if w and h then
-        return w, h
-      end
     end
   end
 
@@ -1710,8 +1712,18 @@ local function make_legacy_ui_adapter(e, initialRoot, sessionConns)
     prompt_goods = function(goodsId)
       local cs = get_service_safe(g, "CommodityService")
       local lp = safe_get(Players, "LocalPlayer")
-      if cs and lp and cs.ShowGoodsPurchasePanel then
-        cs:ShowGoodsPurchasePanel(lp, goodsId, 0)
+      if not cs or not lp then
+        return
+      end
+      -- 优先拉起居中顶层商品购买详情模态窗；缺失时回退到推荐悬浮条并传正数展示时长
+      if cs.ShowGoodsDetailPanel then
+        local ok = pcall(cs.ShowGoodsDetailPanel, cs, lp, goodsId)
+        if ok then
+          return
+        end
+      end
+      if cs.ShowGoodsPurchasePanel then
+        pcall(cs.ShowGoodsPurchasePanel, cs, lp, goodsId, Config.RESPAWN_PAUSE_MAX_SECONDS or 15)
       end
     end,
     update_leader_arrow = function(spec)
@@ -2134,8 +2146,18 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     prompt_goods = function(goodsId)
       local cs = get_service_safe(g, "CommodityService")
       local lp = safe_get(Players, "LocalPlayer")
-      if cs and lp and cs.ShowGoodsPurchasePanel then
-        cs:ShowGoodsPurchasePanel(lp, goodsId, 0)
+      if not cs or not lp then
+        return
+      end
+      -- 优先拉起居中顶层商品购买详情模态窗；缺失时回退到推荐悬浮条并传正数展示时长
+      if cs.ShowGoodsDetailPanel then
+        local ok = pcall(cs.ShowGoodsDetailPanel, cs, lp, goodsId)
+        if ok then
+          return
+        end
+      end
+      if cs.ShowGoodsPurchasePanel then
+        pcall(cs.ShowGoodsPurchasePanel, cs, lp, goodsId, Config.RESPAWN_PAUSE_MAX_SECONDS or 15)
       end
     end,
     update_leader_arrow = function(spec)
