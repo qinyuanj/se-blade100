@@ -11,6 +11,8 @@
 --   3. 所有中文 UI 文本与资产 URI 严格遵守 EggyUI 白名单（使用 "EUITextLabel"，不使用 "EUILabel"）。
 -- ============================================================================
 
+local Config = require("common.blade100.config")
+
 local UiStyle = {}
 
 -- 内部：构造颜色值（优先全局 Color.New，离线单测回退纯表，并在 Create* 中按 api.Color 二次转换）
@@ -66,9 +68,22 @@ local function to_color(resolved, c)
   if c == nil then
     return nil
   end
-  if resolved.Color and resolved.Color.New then
-    if type(c) == "table" and c._euiKind == "Color" then
-      return resolved.Color.New(c.r, c.g, c.b, c.a)
+  if type(c) == "table" then
+    if c._euiKind == "Color" then
+      if resolved.Color and resolved.Color.New then
+        return resolved.Color.New(c.r, c.g, c.b, c.a)
+      end
+      return c
+    end
+    if c[1] ~= nil then
+      local r = c[1] or 255
+      local g = c[2] or 255
+      local b = c[3] or 255
+      local a = c[4] ~= nil and c[4] or 255
+      if resolved.Color and resolved.Color.New then
+        return resolved.Color.New(r, g, b, a)
+      end
+      return { r = r, g = g, b = b, a = a, _euiKind = "Color" }
     end
   end
   return c
@@ -191,6 +206,23 @@ local STYLE = {
 }
 
 UiStyle.STYLE = STYLE
+
+-- 基础图元与 Combat Juice 语义配色表（纯 RGBA 四元组，避免破坏 STYLE 的 CSS 1:1 契约）
+UiStyle.ASSET = {
+  WHITE_PIXEL = STYLE.ASSET_SOLID,
+}
+
+UiStyle.COLOR = {
+  HP_GHOST         = { 255, 226, 168, 225 }, -- 暖金白色延迟追赶血条
+  HIT_VIGNETTE     = { 220, 32, 32, 255 },   -- 受击边缘红晕主色
+  FCT_ATTACK       = { 255, 238, 120, 255 }, -- 本地命中对手飘字：明黄
+  FCT_ATTACK_HEAVY = { 255, 168, 48, 255 },  -- 重击命中飘字：亮橙金
+  FCT_VICTIM       = { 255, 86, 86, 255 },   -- 本地受击掉血飘字：醒目红
+  FCT_ICE          = { 130, 225, 255, 255 }, -- 本地敲冰飘字：冰蓝
+  FCT_HEAL         = { 100, 245, 145, 255 }, -- 本地回血飘字：翠绿
+  FCT_KILL         = { 255, 215, 72, 255 },  -- 本地击杀飘字：耀金
+  FCT_BREAK        = { 255, 145, 64, 255 },  -- 本地断刀飘字：橙红
+}
 
 -- ============================================================================
 -- 业务元数据映射表（道具 / 6项成长属性 / 9项商城图标 / 控制与重铸状态）
@@ -315,17 +347,17 @@ UiStyle.STAT_META = {
   },
 }
 
--- 全部 9 个 goodsId 的官方图标 URI 映射
+-- 全部 9 个 goodsId 的官方图标 URI 映射（绑定 Config.GOODS_ID，随真实商品 raw_id 同步）
 UiStyle.SHOP_ICON_MAP = {
-  blade100_perm_lv       = "official://image/14003",
-  blade100_perm_cnt      = "official://image/15156",
-  blade100_perm_spd      = "official://image/14225",
-  blade100_perm_len      = "official://image/14048",
-  blade100_perm_move     = "official://image/14050",
-  blade100_perm_hp       = "official://image/14141",
-  blade100_respawn_charm = "official://image/16307",
-  blade100_coin_respawn  = "official://image/15056",
-  blade100_keep_respawn  = "official://image/15055",
+  [Config.GOODS_ID.PERM_LV]       = "official://image/14003",
+  [Config.GOODS_ID.PERM_CNT]      = "official://image/15156",
+  [Config.GOODS_ID.PERM_SPD]      = "official://image/14225",
+  [Config.GOODS_ID.PERM_LEN]      = "official://image/14048",
+  [Config.GOODS_ID.PERM_MOVE]     = "official://image/14050",
+  [Config.GOODS_ID.PERM_HP]       = "official://image/14141",
+  [Config.GOODS_ID.RESPAWN_CHARM] = "official://image/16307",
+  [Config.GOODS_ID.COIN_RESPAWN]  = "official://image/15056",
+  [Config.GOODS_ID.KEEP_RESPAWN]  = "official://image/15055",
 }
 
 -- 战斗控制/重铸状态徽标元数据

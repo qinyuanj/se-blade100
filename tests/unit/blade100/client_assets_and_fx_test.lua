@@ -486,4 +486,251 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_true(sfx._raw.destroyed)
     assert.is_true(units[4]._raw.destroyed)
   end)
+
+  it("事件分级与预算隔离：路人碰刀占满上限不挤占本地打击，NEARBY 满池拒绝 AMBIENT 抢占", function()
+    local now = 1.0
+    local createdFx, replayedFx, destroyed = {}, {}, 0
+    local localSounds = {}
+
+    local fxPlayer = FxPlayer.new({
+      get_local_user_id = function() return "local" end,
+      get_time = function() return now end,
+      get_local_position = function() return 0.0, 2.0, 0.0 end,
+      create_effect_unit = function(effectId, x, y, z, duration)
+        local u = { id = #createdFx + 1, effectId = effectId, x = x, y = y, z = z, duration = duration }
+        createdFx[#createdFx + 1] = u
+        return u
+      end,
+      replay_effect_unit = function(u, x, y, z, duration)
+        replayedFx[#replayedFx + 1] = { unit = u, x = x, y = y, z = z, duration = duration }
+      end,
+      create_sound_unit = function(audioId, x, y, z, volume, speed)
+        return { audioId = audioId, x = x, y = y, z = z, volume = volume, speed = speed }
+      end,
+      replay_sound_unit = function() end,
+      play_local_sound = function(audioId, volume, speed)
+        localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
+        return true
+      end,
+      destroy_unit = function() destroyed = destroyed + 1 end,
+    })
+
+    -- 1) 路人大量 blade_clash 填满碰刀共享池（16）并占满当帧限流名额（CLASH_EFFECT_MAX_PER_FRAME = 2）
+    for step = 1, 16 do
+      now = 1.0 + step * 0.12
+      fxPlayer:begin_frame(now)
+      fxPlayer:handle_event({ type = "blade_clash", a = "b" .. step, b = "c" .. step, x = 4.0, z = 0.0 })
+      fxPlayer:handle_event({ type = "blade_clash", a = "d" .. step, b = "e" .. step, x = 5.0, z = 0.0 })
+      fxPlayer:handle_event({ type = "blade_clash", a = "f" .. step, b = "g" .. step, x = 6.0, z = 0.0 })
+    end
+    assert.are.equal(Config.FX_LIMITS.CLASH_EFFECT_POOL_MAX, #fxPlayer.clashEffectPool)
+
+    -- 同一帧下，本地玩家的攻击、受击、击冰仍必须通过独立本地池与 2D 音轨播放
+    local fxBeforeLocal = #createdFx
+    local sfxBeforeLocal = #localSounds
+    fxPlayer:handle_event({ type = "player_hit", attackerId = "local", victimId = "e1", damage = 15, maxHealth = 100, x = 3.0, z = 0.0 })
+    fxPlayer:handle_event({ type = "player_hit", attackerId = "e2", victimId = "local", damage = 15, maxHealth = 100, x = 0.0, z = 0.0 })
+    fxPlayer:handle_event({ type = "ice_hit", iceId = "ice1", attackerId = "local", x = 4.0, z = 0.0 })
+
+    assert.are.equal(fxBeforeLocal + 3, #createdFx)
+    assert.are.equal(3, #fxPlayer.localEffectPool)
+    assert.are.equal(sfxBeforeLocal + 2, #localSounds)
+
+    -- 2) Voice Stealing：generalEffectPool 被未过期 NEARBY 占满后，AMBIENT 不可抢占高优先活跃槽
+    local vFxCount, vDestroyed = 0, 0
+    local vNow = 10.0
+    local vPlayer = FxPlayer.new({
+      get_local_user_id = function() return "local" end,
+      get_time = function() return vNow end,
+      get_local_position = function() return 0.0, 2.0, 0.0 end,
+      create_effect_unit = function(effectId, x, y, z)
+        vFxCount = vFxCount + 1
+        return { id = vFxCount, effectId = effectId, x = x, y = y, z = z }
+      end,
+      replay_effect_unit = function() end,
+      destroy_unit = function() vDestroyed = vDestroyed + 1 end,
+    })
+
+    for i = 1, Config.FX_LIMITS.GENERAL_EFFECT_POOL_MAX do
+      vNow = 10.0 + i * 0.01
+      vPlayer:handle_event({ type = "ice_break", iceId = "ib" .. i, killerId = "other" .. i, x = 10.0, z = 0.0 })
+    end
+    assert.are.equal(Config.FX_LIMITS.GENERAL_EFFECT_POOL_MAX, #vPlayer.generalEffectPool)
+    local fxAfterFill = vFxCount
+
+    -- 远距 AMBIENT 事件（x = 30 > NEARBY_THREAT_DISTANCE 18，且处于 60m 视距内）不得抢占或新建
+    vNow = 10.30
+    vPlayer:handle_event({ type = "player_hit", attackerId = "r1", victimId = "r2", x = 30.0, z = 0.0 })
+    assert.are.equal(fxAfterFill, vFxCount)
+    assert.are.equal(0, vDestroyed)
+
+    -- 近距 NEARBY 事件（x = 8 <= 18，同级）允许通过 Voice Stealing 替换最老活跃槽
+    vNow = 10.40
+    vPlayer:handle_event({ type = "player_hit", attackerId = "r3", victimId = "r4", x = 8.0, z = 0.0 })
+    assert.are.equal(fxAfterFill + 1, vFxCount)
+    assert.are.equal(1, vDestroyed)
+  end)
+
+  it("攻守分离、来向偏移、ice_hit 接通与确定性防机关枪轮换", function()
+    local now = 1.0
+    local createdFx, createdSfx, localSounds = {}, {}, {}
+
+    local fxPlayer = FxPlayer.new({
+      get_local_user_id = function() return "local" end,
+      get_time = function() return now end,
+      get_local_position = function() return 10.0, 2.0, 10.0 end,
+      create_effect_unit = function(effectId, x, y, z, duration)
+        local u = { effectId = effectId, x = x, y = y, z = z, duration = duration }
+        createdFx[#createdFx + 1] = u
+        return u
+      end,
+      replay_effect_unit = function() end,
+      create_sound_unit = function(audioId, x, y, z, volume, speed)
+        local u = { audioId = audioId, x = x, y = y, z = z, volume = volume, speed = speed }
+        createdSfx[#createdSfx + 1] = u
+        return u
+      end,
+      replay_sound_unit = function() end,
+      play_local_sound = function(audioId, volume, speed)
+        localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
+        return true
+      end,
+    })
+
+    -- 1) 攻击方优先走 2D 命中确认音，且连续命中确定性轮播（相邻音色/倍速不同，防机关枪）
+    for i = 1, 8 do
+      now = 1.0 + i * 0.05
+      fxPlayer:begin_frame(now)
+      fxPlayer:handle_event({
+        type = "player_hit",
+        attackerId = "local",
+        victimId = "enemy",
+        damage = 14,
+        maxHealth = 100,
+        x = 14.0, y = 2.0, z = 10.0,
+      })
+    end
+    assert.are.equal(8, #localSounds)
+    assert.are.equal(0, #createdSfx)
+    assert.are.equal(Config.FX_ASSETS.player_hit.effectId, createdFx[1].effectId)
+    assert.is_near(14.0, createdFx[1].x, 1e-6)
+
+    local seenSignatures = {}
+    for i = 1, #localSounds do
+      assert.are.equal(Config.FX_ASSETS.player_hit.volume, localSounds[i].volume)
+      local sig = tostring(localSounds[i].audioId) .. "@" .. tostring(localSounds[i].speed)
+      seenSignatures[sig] = true
+      if i > 1 then
+        local prevSig = tostring(localSounds[i - 1].audioId) .. "@" .. tostring(localSounds[i - 1].speed)
+        assert.are_not.equal(prevSig, sig, "相邻命中确认音色或倍速不得完全重复")
+      end
+    end
+    local uniqueSigCount = 0
+    for _ in pairs(seenSignatures) do uniqueSigCount = uniqueSigCount + 1 end
+    assert.is_true(uniqueSigCount >= 4)
+
+    -- 2) 受击方播放低频音色与沿 (-hitDirX, -hitDirZ) 偏移的受击碎裂特效
+    now = 3.0
+    fxPlayer:begin_frame(now)
+    local fxBeforeVic = #createdFx
+    fxPlayer:handle_event({
+      type = "player_hit",
+      attackerId = "enemy",
+      victimId = "local",
+      damage = 18,
+      maxHealth = 100,
+      x = 10.0, y = 2.0, z = 10.0,
+      hitDirX = 0.6, hitDirZ = 0.8,
+    })
+    local vicSfx = localSounds[#localSounds]
+    local isVictimVariant = false
+    for _, id in ipairs(Config.FX_ASSETS.player_hit.victimAudioVariants) do
+      if id == vicSfx.audioId then isVictimVariant = true end
+    end
+    assert.is_true(isVictimVariant)
+    assert.are.equal(Config.FX_ASSETS.player_hit.victimVolume, vicSfx.volume)
+    local vicFx = createdFx[fxBeforeVic + 1]
+    assert.are.equal(Config.FX_ASSETS.player_hit.victimEffectId, vicFx.effectId)
+    assert.is_near(10.0 - 0.6 * 0.45, vicFx.x, 1e-6)
+    assert.is_near(10.0 - 0.8 * 0.45, vicFx.z, 1e-6)
+
+    -- 3) ice_hit 本地与旁观者分级路由
+    now = 4.0
+    fxPlayer:begin_frame(now)
+    fxPlayer:handle_event({ type = "ice_hit", iceId = "ice1", attackerId = "local", x = 12.0, y = 2.0, z = 10.0 })
+    assert.is_true(#createdSfx >= 1)
+    assert.are.equal(Config.FX_ASSETS.ice_hit.volume, createdSfx[#createdSfx].volume)
+    assert.are.equal(Config.FX_ASSETS.ice_hit.effectId, createdFx[#createdFx].effectId)
+
+    now = 4.2
+    fxPlayer:begin_frame(now)
+    fxPlayer:handle_event({ type = "ice_hit", iceId = "ice2", attackerId = "bystander", x = 16.0, y = 2.0, z = 10.0 })
+    assert.are.equal(Config.FX_ASSETS.ice_hit.ambientVolume, createdSfx[#createdSfx].volume)
+    assert.are.equal(1, #fxPlayer.generalEffectPool)
+    assert.are.equal(Config.FX_IMPORTANCE.NEARBY, fxPlayer.generalEffectPool[1].importance)
+  end)
+
+  it("Trauma 相机震屏：仅本地增伤累加并钳制 [0, 1]，振幅服从 trauma^2 且随时间衰减归零", function()
+    local now = 1.0
+    local shakes = {}
+
+    local fxPlayer = FxPlayer.new({
+      get_local_user_id = function() return "local" end,
+      get_time = function() return now end,
+      get_local_position = function() return 0.0, 2.0, 0.0 end,
+      shake_camera = function(shakeType, amplitude, duration, curve)
+        shakes[#shakes + 1] = {
+          shakeType = shakeType,
+          amplitude = amplitude,
+          duration = duration,
+          curve = curve,
+        }
+      end,
+    })
+
+    -- 路人击杀/受击不得增加本地 trauma
+    fxPlayer:handle_event({ type = "player_hit", attackerId = "a", victimId = "b", damage = 50, maxHealth = 100, x = 4.0, z = 0.0 })
+    fxPlayer:handle_event({ type = "player_kill", killerId = "a", victimId = "b", x = 4.0, z = 0.0 })
+    assert.is_near(0.0, fxPlayer:get_trauma(), 1e-6)
+    assert.are.equal(0, #shakes)
+
+    -- 轻击仅增加 0.14：trauma^2 = 0.0196 < TRAUMA_MIN_SHAKE (0.04)，低于阈值不抖动
+    fxPlayer:handle_event({ type = "player_hit", attackerId = "local", victimId = "e1", damage = 10, maxHealth = 100, x = 3.0, z = 0.0 })
+    assert.is_near(Config.COMBAT_JUICE.TRAUMA_GAIN.player_hit_attacker, fxPlayer:get_trauma(), 1e-6)
+    assert.are.equal(0, #shakes)
+
+    -- 重击受击叠加 +0.48 -> 0.492：立即触发 MAX_AMPLITUDE * 0.492^2 的 ROTATE 震屏
+    now = 1.08
+    fxPlayer:begin_frame(now)
+    fxPlayer:handle_event({ type = "player_hit", attackerId = "e1", victimId = "local", damage = 30, maxHealth = 100, x = 0.0, z = 0.0 })
+    local decayedAt108 = math.max(0, Config.COMBAT_JUICE.TRAUMA_GAIN.player_hit_attacker - Config.COMBAT_JUICE.TRAUMA_DECAY_PER_SEC * 0.08)
+    local expectedTrauma = decayedAt108 + Config.COMBAT_JUICE.TRAUMA_GAIN.player_hit_victim_heavy
+    assert.is_near(expectedTrauma, fxPlayer:get_trauma(), 1e-6)
+    assert.are.equal(1, #shakes)
+    assert.are.equal("ROTATE", shakes[1].shakeType)
+    assert.is_near(Config.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * expectedTrauma * expectedTrauma, shakes[1].amplitude, 1e-6)
+
+    -- 两次本地击杀叠加超过 1.0 时严格钳制在 1.0
+    now = 1.20
+    fxPlayer:begin_frame(now)
+    fxPlayer:handle_event({ type = "player_kill", killerId = "local", victimId = "e1", x = 3.0, z = 0.0 })
+    fxPlayer:handle_event({ type = "player_kill", killerId = "local", victimId = "e2", x = 4.0, z = 0.0 })
+    assert.is_near(1.0, fxPlayer:get_trauma(), 1e-6)
+
+    -- 推进帧时间：按 TRAUMA_DECAY_PER_SEC (1.6/s) 线性衰减，振幅严格服从 MAX_AMPLITUDE * trauma^2
+    now = 1.35
+    fxPlayer:begin_frame(now)
+    local decayed = 1.0 - Config.COMBAT_JUICE.TRAUMA_DECAY_PER_SEC * 0.15
+    assert.is_near(decayed, fxPlayer:get_trauma(), 1e-6)
+    assert.is_near(Config.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * decayed * decayed, shakes[#shakes].amplitude, 1e-6)
+
+    -- 继续推进至彻底归零后不再触发抖动
+    now = 2.00
+    fxPlayer:begin_frame(now)
+    assert.is_near(0.0, fxPlayer:get_trauma(), 1e-6)
+    local shakesAtZero = #shakes
+    now = 2.10
+    fxPlayer:begin_frame(now)
+    assert.are.equal(shakesAtZero, #shakes)
+  end)
 end)

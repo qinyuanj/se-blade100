@@ -1457,6 +1457,15 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
     damaged[def.userId] = true
 
     if fxEvents then
+      local dx = h.defSnap.x - h.atkSnap.x
+      local dz = h.defSnap.z - h.atkSnap.z
+      local distSq = dx * dx + dz * dz
+      local hitDirX, hitDirZ = 0.0, 0.0
+      if distSq > 1e-8 then
+        local invDist = 1.0 / sqrt(distSq)
+        hitDirX = dx * invDist
+        hitDirZ = dz * invDist
+      end
       fxEvents[#fxEvents + 1] = {
         type = "player_hit",
         attackerId = h.atkSnap.userId,
@@ -1466,6 +1475,10 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
         maxHealth = def.stats.maxHealth,
         x = h.defSnap.x,
         z = h.defSnap.z,
+        hitDirX = hitDirX,
+        hitDirZ = hitDirZ,
+        attackerX = h.atkSnap.x,
+        attackerZ = h.atkSnap.z,
       }
     end
 

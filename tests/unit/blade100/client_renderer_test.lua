@@ -897,3 +897,195 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
     end)
   end)
 end)
+
+describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop）", function()
+  it("瞬态 White Flash 叠加于护盾/领跑者/减速常驻态之上并在到期自动还原，冷却期不重触发", function()
+    local snap = make_alive_snapshot("p1", 0.0, 0.0, 20.0)
+    local cHost = make_fake_client_host({
+      start_time = 10.0,
+      snapshots = { snap },
+    })
+    local renderer = BladeRenderer.new(cHost)
+
+    -- 1) 护盾态触发白闪 -> 0.09s 后自动还原为 "shield"，不破坏 snap.attrs
+    renderer:on_frame()
+    assert.are.equal("shield", cHost:get_fresnel_calls()[1].mode)
+
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.0)
+    renderer:on_frame()
+    assert.are.equal("hit_flash", cHost:get_fresnel_calls()[2].mode)
+    assert.are.equal(20.0, snap.attrs.B_ShieldEnd)
+
+    cHost:set_time(10.09)
+    renderer:on_frame()
+    assert.are.equal("shield", cHost:get_fresnel_calls()[3].mode)
+
+    -- 冷却期内（< 10.18）再次受击不会重触发或延长白闪
+    local callsBeforeCd = #cHost:get_fresnel_calls()
+    cHost:set_time(10.12)
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.12)
+    renderer:on_frame()
+    assert.are.equal(callsBeforeCd, #cHost:get_fresnel_calls())
+
+    -- 2) 冷却期满后切换至领跑者常驻态，再受击白闪到期还原为 "leader"
+    cHost:set_time(10.20)
+    snap.attrs.B_ShieldEnd = 0.0
+    snap.attrs.B_IsLeader = true
+    renderer:on_frame()
+    assert.are.equal("leader", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
+
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.20)
+    renderer:on_frame()
+    assert.are.equal("hit_flash", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
+
+    cHost:set_time(10.30)
+    renderer:on_frame()
+    assert.are.equal("leader", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
+
+    -- 3) 减速态受击白闪到期还原为 "slow"
+    cHost:set_time(10.45)
+    snap.attrs.B_IsLeader = false
+    snap.attrs.B_SlowEnd = 15.0
+    renderer:on_frame()
+    assert.are.equal("slow", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
+
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.45)
+    renderer:on_frame()
+    assert.are.equal("hit_flash", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
+
+    cHost:set_time(10.55)
+    renderer:on_frame()
+    assert.are.equal("slow", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
+  end)
+
+  it("ice_hit 驱动冰块压扁->过冲->还原纯视觉 Squash and Stretch 并同步池 spec 与世界回调，ice_break 即时清理", function()
+    local cHost = make_fake_client_host({ start_time = 10.0, snapshots = {} })
+    local iceInputs = {
+      { id = "ice_n", kind = "normal", x = 4.0, y = 2.0, z = 0.0, hp = 20, maxHp = 30 },
+      { id = "ice_r", kind = "rare", x = 6.0, y = 2.0, z = 0.0, hp = 60, maxHp = 80 },
+    }
+    local iceUnits = {}
+    local scaleCalls = {}
+    function cHost.get_ice_render_inputs() return iceInputs end
+    function cHost.create_ice_unit()
+      local u = { visible = false, lastSpec = nil }
+      return u
+    end
+    function cHost.update_ice_unit(u, spec)
+      u.visible = true
+      u.lastSpec = spec
+      iceUnits[spec.id] = u
+    end
+    function cHost.hide_ice_unit(u) u.visible = false end
+    function cHost.apply_ice_visual_scale(iceId, sx, sy, sz, kind)
+      scaleCalls[#scaleCalls + 1] = { iceId = iceId, sx = sx, sy = sy, sz = sz, kind = kind }
+    end
+
+    local renderer = BladeRenderer.new(cHost)
+    renderer:on_combat_fx({ type = "ice_hit", iceId = "ice_n", iceKind = "normal" }, 10.0)
+
+    -- 1) 压缩阶段（t = 10.03）
+    cHost:set_time(10.03)
+    renderer:on_frame()
+    local specN = iceUnits.ice_n.lastSpec
+    local callN1 = scaleCalls[#scaleCalls]
+    assert.are.equal("ice_n", callN1.iceId)
+    assert.is_true(callN1.sy < 1.2)
+    assert.is_true(callN1.sx > 1.2)
+    assert.is_near(callN1.sx, callN1.sz, 1e-6)
+    assert.is_near(callN1.sx, specN.scaleX, 1e-6)
+    assert.is_near(callN1.sy, specN.scaleY, 1e-6)
+
+    -- 2) 回弹过冲阶段（t = 10.12，到达 OVERSHOOT_END 峰值）
+    cHost:set_time(10.12)
+    renderer:on_frame()
+    local callN2 = scaleCalls[#scaleCalls]
+    assert.is_true(callN2.sy > 1.2)
+    assert.is_true(callN2.sx < 1.2)
+    assert.is_near(callN2.sy, iceUnits.ice_n.lastSpec.scaleY, 1e-6)
+
+    -- 3) 动画结束精准恢复原始缩放并自动释放状态，后续帧不再写缩放
+    cHost:set_time(10.18)
+    renderer:on_frame()
+    local callN3 = scaleCalls[#scaleCalls]
+    assert.is_near(1.2, callN3.sx, 1e-6)
+    assert.is_near(1.2, callN3.sy, 1e-6)
+    assert.is_near(1.2, callN3.sz, 1e-6)
+    assert.is_near(1.2, iceUnits.ice_n.lastSpec.scaleY, 1e-6)
+
+    local countAfterDone = #scaleCalls
+    cHost:set_time(10.22)
+    renderer:on_frame()
+    assert.are.equal(countAfterDone, #scaleCalls)
+
+    -- 4) 稀有冰块（base = 1.4）受击后遭 ice_break 碎裂，立即清理形变状态不再更新
+    renderer:on_combat_fx({ type = "ice_hit", iceId = "ice_r", iceKind = "rare" }, 10.22)
+    cHost:set_time(10.24)
+    renderer:on_frame()
+    assert.are.equal("ice_r", scaleCalls[#scaleCalls].iceId)
+    assert.is_true(scaleCalls[#scaleCalls].sy < 1.4)
+
+    renderer:on_combat_fx({ type = "ice_break", iceId = "ice_r" }, 10.25)
+    local countBeforeBreakFrame = #scaleCalls
+    iceInputs = { iceInputs[1] }
+    cHost:set_time(10.26)
+    renderer:on_frame()
+    assert.are.equal(countBeforeBreakFrame, #scaleCalls)
+  end)
+
+  it("纯客户端 Local Hitstop 仅在本地击杀/断刀/重击时触发 45ms 冻结、结束后无缝恢复且冷却期内不卡死", function()
+    local omega = math.rad(180) -- pi rad/s
+    local snap = make_alive_snapshot("p1", 0.0, 0.0, 0.0, omega)
+    local cHost = make_fake_client_host({
+      start_time = 1.0,
+      snapshots = { snap },
+    })
+    cHost.get_local_user_id = function() return "p1" end
+
+    local renderer = BladeRenderer.new(cHost)
+    renderer:on_frame()
+    local unit0 = cHost:get_created_units()[1]
+    local expectedAtOne = (omega * 1.0) % (math.pi * 2.0)
+    assert.is_near(expectedAtOne, unit0.lastSpec.theta, 1e-6)
+
+    -- 1) 路人击杀与本地轻击均不触发 Hitstop
+    cHost:set_time(1.02)
+    renderer:on_combat_fx({ type = "player_kill", killerId = "e1", victimId = "e2" }, 1.02)
+    assert.is_false(renderer:is_hitstop_active(1.02))
+
+    cHost:set_time(1.03)
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 10, maxHealth = 100 }, 1.03)
+    assert.is_false(renderer:is_hitstop_active(1.03))
+
+    -- 2) 本地重击（>= 25）触发 45ms 冻结：冻结窗口内刀阵渲染相位定格，到期后无缝跳回实时相位
+    cHost:set_time(1.10)
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 30, maxHealth = 100 }, 1.10)
+    assert.is_true(renderer:is_hitstop_active(1.10))
+    assert.is_true(renderer:is_hitstop_active(1.14))
+
+    local freezeTheta = (omega * 1.10) % (math.pi * 2.0)
+    cHost:set_time(1.125)
+    renderer:on_frame()
+    assert.is_near(freezeTheta, unit0.lastSpec.theta, 1e-6)
+
+    cHost:set_time(1.15) -- >= 1.145 冻结解除
+    assert.is_false(renderer:is_hitstop_active(1.15))
+    renderer:on_frame()
+    assert.is_near((omega * 1.15) % (math.pi * 2.0), unit0.lastSpec.theta, 1e-6)
+
+    -- 3) 冷却期（0.25s 内，即 1.10 ~ 1.35）内再次本地击杀不会连续卡死
+    cHost:set_time(1.20)
+    renderer:on_combat_fx({ type = "player_kill", killerId = "p1", victimId = "e1" }, 1.20)
+    assert.is_false(renderer:is_hitstop_active(1.20))
+
+    -- 4) 冷却期满后：本地击杀与本地断刀均可独立触发 Hitstop
+    cHost:set_time(1.40)
+    renderer:on_combat_fx({ type = "player_kill", killerId = "p1", victimId = "e2" }, 1.40)
+    assert.is_true(renderer:is_hitstop_active(1.40))
+    assert.is_false(renderer:is_hitstop_active(1.45))
+
+    cHost:set_time(1.70)
+    renderer:on_combat_fx({ type = "blade_break", ownerId = "p1", attackerId = "e2" }, 1.70)
+    assert.is_true(renderer:is_hitstop_active(1.70))
+  end)
+end)

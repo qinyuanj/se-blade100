@@ -356,6 +356,7 @@ local function make_se_client_host(e, isStudio)
   local trackedDummyList = {}
   local trackedDummyId = {}
   local dummyById = {}
+  local trackedIceById = {}
   local hostConns = {}
   local containerConns = {}
   local botContainerConns = {}
@@ -373,6 +374,15 @@ local function make_se_client_host(e, isStudio)
   local host = {
     localUserId = safe_get(localPlayer, "UserId"),
   }
+
+  function host.get_local_user_id()
+    local lp = safe_get(Players, "LocalPlayer")
+    local uid = safe_get(lp, "UserId")
+    if uid ~= nil then
+      return uid
+    end
+    return host.localUserId
+  end
 
   local function read_attrs_fast(unit, attrs, getAttrFn)
     if not getAttrFn then
@@ -769,6 +779,35 @@ local function make_se_client_host(e, isStudio)
     scan_container_children(container, false)
   end
 
+  local function extract_ice_id_from_name(unit)
+    if not unit then
+      return nil
+    end
+    local name = safe_get(unit, "Name")
+    if type(name) ~= "string" then
+      return nil
+    end
+    return string.match(name, "^IceBlock_(.+)$")
+  end
+
+  local function track_ice_unit(unit)
+    local iceKey = extract_ice_id_from_name(unit)
+    if iceKey ~= nil then
+      trackedIceById[iceKey] = unit
+      return true
+    end
+    return false
+  end
+
+  local function untrack_ice_unit(unit)
+    local iceKey = extract_ice_id_from_name(unit)
+    if iceKey ~= nil and trackedIceById[iceKey] == unit then
+      trackedIceById[iceKey] = nil
+      return true
+    end
+    return false
+  end
+
   local function ensure_world_dummy_tracking()
     if not World or worldScanInitialized then
       return
@@ -782,7 +821,7 @@ local function make_se_client_host(e, isStudio)
           bind_bot_container(child)
         elseif isStudioFlag and child and child.Name == GM_DUMMY_CONTAINER_NAME then
           bind_dummy_container(child)
-        else
+        elseif not track_ice_unit(child) then
           add_candidate_unit(child, false)
         end
       end)
@@ -799,7 +838,7 @@ local function make_se_client_host(e, isStudio)
           bind_bot_container(nil)
         elseif isStudioFlag and child == cachedDummyContainer then
           bind_dummy_container(nil)
-        else
+        elseif not untrack_ice_unit(child) then
           remove_candidate_unit(child)
         end
       end)
@@ -828,7 +867,9 @@ local function make_se_client_host(e, isStudio)
         for i = 1, #children do
           local child = children[i]
           if child ~= cachedDummyContainer and child ~= cachedBotContainer then
-            add_candidate_unit(child, false)
+            if not track_ice_unit(child) then
+              add_candidate_unit(child, false)
+            end
           end
         end
       end
@@ -837,7 +878,9 @@ local function make_se_client_host(e, isStudio)
       for i = 1, #children do
         local child = children[i]
         if child ~= cachedDummyContainer and child ~= cachedBotContainer then
-          add_candidate_unit(child, false)
+          if not track_ice_unit(child) then
+            add_candidate_unit(child, false)
+          end
         end
       end
     end
@@ -916,6 +959,7 @@ local function make_se_client_host(e, isStudio)
     trackedDummyList = {}
     trackedDummyId = {}
     dummyById = {}
+    trackedIceById = {}
     bladeStateCache = {}
     heldStateCache = {}
     cachedDummyContainer = nil
@@ -1369,6 +1413,38 @@ local function make_se_client_host(e, isStudio)
     pcall(char.EnableFresnelEffect, char, spec.scale, rgb, spec.intensity)
   end
 
+  ---仅更新 IceBlock 渲染缩放（用于冰块纯视觉 Squash & Stretch，严禁改动位置）
+  function host.apply_ice_visual_scale(iceId, scaleX, scaleY, scaleZ)
+    if iceId == nil then
+      return
+    end
+    ensure_world_dummy_tracking()
+    local iceKey = tostring(iceId)
+    local unit = trackedIceById[iceKey]
+    if not unit or (type(unit) == "table" and rawget(unit, "destroyed") == true) or safe_get(unit, "Parent") == nil then
+      trackedIceById[iceKey] = nil
+      unit = nil
+      if World and World.FindFirstChild then
+        local okFind, found = pcall(World.FindFirstChild, World, "IceBlock_" .. iceKey)
+        if okFind and found ~= nil and not (type(found) == "table" and rawget(found, "destroyed") == true) then
+          unit = found
+          if safe_get(found, "Parent") ~= nil then
+            trackedIceById[iceKey] = found
+          end
+        end
+      end
+    end
+    if not unit or not vec3New then
+      return
+    end
+    local nextScale = vec3New(scaleX, scaleY, scaleZ)
+    if type(unit) == "table" and getmetatable(unit) == nil then
+      unit.Scale = nextScale
+    else
+      safe_set(unit, "Scale", nextScale)
+    end
+  end
+
   local leaderScreenPointBuf = { x = 0.0, y = 0.0, z = 0.0 }
   local leaderViewParamsBuf = {
     localUserId = nil,
@@ -1561,7 +1637,7 @@ local function make_legacy_ui_adapter(e, initialRoot, sessionConns)
     cache_root_nodes(initialRoot)
   end
 
-  local uiHost = {
+  uiHost = {
     localUserId = safe_get(localPlayer, "UserId"),
     _bind_controller = function(hud, useItemFn)
       uiRef.hud = hud
@@ -1710,7 +1786,8 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
   local localPlayer = safe_get(Players, "LocalPlayer")
-  local localUserId = safe_get(localPlayer, "UserId") or (clientHost and clientHost.localUserId)
+  local localUserId = safe_get(localPlayer, "UserId")
+    or (clientHost and ((clientHost.get_local_user_id and clientHost.get_local_user_id()) or clientHost.localUserId))
   local euiManager = get_eui_manager(e)
   local intentEvent = e.RemoteEvent and e.RemoteEvent.New(Config.EVENTS.INTENT) or nil
   local rawShowTips = make_show_tips_fn(e)
@@ -1719,6 +1796,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   local respawnView = UiRespawnShopView.new()
   local leaderboardView = UiLeaderboardView.new()
   local gmView = nil
+  local uiHost = nil
 
   local stateBox = {
     hud = nil,
@@ -1751,6 +1829,12 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
       end
       if localPlayer ~= nil and localUserId == nil then
         localUserId = safe_get(localPlayer, "UserId") or localUserId
+        if localUserId ~= nil then
+          hudView:SetLocalUserId(localUserId)
+          if uiHost then
+            uiHost.localUserId = localUserId
+          end
+        end
       end
     end
 
@@ -1944,6 +2028,9 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     onOpenLeaderboards = on_open_leaderboards,
     showTipsFn = rawShowTips,
   })
+  if localUserId ~= nil then
+    hudView:SetLocalUserId(localUserId)
+  end
 
   respawnView:Init({
     world = World,
@@ -2002,7 +2089,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     end
   end
 
-  local uiHost = {
+  uiHost = {
     localUserId = localUserId,
     externalHudTimers = false,
     has_live_hud_timers = function()
@@ -2281,11 +2368,15 @@ local function mount_session(opts)
   local fxPlayer = nil
   if opts.fxHost or (e and e.game) then
     fxPlayer = FxPlayer.new(opts.fxHost or FxPlayer.create_se_host(e, clientHost))
-    local prevCombatFx = uiHost.on_combat_fx
-    uiHost.on_combat_fx = function(ev)
-      if prevCombatFx then
-        prevCombatFx(ev)
-      end
+  end
+  local prevCombatFx = uiHost.on_combat_fx
+  uiHost.on_combat_fx = function(ev)
+    if prevCombatFx then
+      prevCombatFx(ev)
+    end
+    local now = clientHost.get_server_time and clientHost.get_server_time() or nil
+    renderer:on_combat_fx(ev, now)
+    if fxPlayer then
       fxPlayer:handle_event(ev)
     end
   end
