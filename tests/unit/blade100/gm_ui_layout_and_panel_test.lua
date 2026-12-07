@@ -266,6 +266,20 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
       assert.is_true(validOk, "派发命令未通过白名单校验: " .. btnName)
     end
 
+    -- 校验靶场 Tab 中的 AI 水位快捷按钮（0 / 15 / 30 / 60 / 100）
+    for _, targetCount in ipairs({ 0, 15, 30, 60, 100 }) do
+      local aiBtnName = "btn_gmAiTarget_" .. tostring(targetCount)
+      local aiBtn = env.byName[aiBtnName]
+      assert.is_not_nil(aiBtn, "缺少 AI 水位快捷按钮: " .. aiBtnName)
+      local beforeAi = #dispatched
+      aiBtn.OnClicked:Fire("p1")
+      assert.are.equal(beforeAi + 1, #dispatched)
+      local sent = dispatched[#dispatched]
+      assert.are.equal("ai_set_target", sent.action)
+      assert.are.equal(targetCount, sent.count)
+      assert.is_true(GmProtocol.validate_command(sent))
+    end
+
     -- 常驻底部一键重置按钮
     local resetBtn = env.byName.btn_gmResetAll
     assert.is_not_nil(resetBtn)
@@ -717,5 +731,260 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
     assert.is_true(ok, tostring(err))
     assert.are.equal(0, childAddedSignal.count(), "ClientInit.Destroy 必须断开 World.ChildAdded")
     assert.are.equal(0, childRemovedSignal.count(), "ClientInit.Destroy 必须断开 World.ChildRemoved")
+  end)
+
+  it("非 Studio 线上环境持续追踪 Blade100_Bots 容器并渲染 Bot 刀阵与 Fresnel，同时忽略 Blade100_SandboxDummies", function()
+    local ClientInit = require("client.blade100.init")
+    local Protocol = require("common.blade100.protocol")
+
+    local frameSignal = make_signal()
+    local worldChildAdded = make_signal()
+    local worldChildRemoved = make_signal()
+    local botChildAdded = make_signal()
+    local botChildRemoved = make_signal()
+    local stateSignal = make_signal()
+    local fxSignal = make_signal()
+    local inputSignal = make_signal()
+
+    local rootNode = {
+      ClassName = "EUILayout",
+      Name = "Root",
+      Visible = true,
+      children = {},
+      GetChildren = function(self) return self.children end,
+      FindFirstChild = function() return nil end,
+    }
+
+    local renderUnits = {}
+    local botChildren = {}
+    local sandboxFolderQueries = 0
+
+    local localChar = {
+      GetPosition = function() return { x = 0, y = 2, z = 0 } end,
+      GetAttribute = function(_, k)
+        local defaults = {
+          B_State = Config.PLAYER_STATE.ALIVE,
+          B_AnchorTime = 0,
+          B_AnchorTheta = 0,
+          B_Omega = math.rad(90),
+          B_Count = 3,
+          B_Len = 3.0,
+          B_Level = 1,
+          B_Mask = 7,
+          B_ShieldEnd = 0,
+          B_StunEnd = 0,
+          B_SlowEnd = 0,
+          B_ReforgeEnd = 0,
+          B_IsLeader = false,
+        }
+        return defaults[k]
+      end,
+      EnableFresnelEffect = function() end,
+    }
+
+    local localPlayer = {
+      UserId = "p_online",
+      Character = localChar,
+      PlayerGui = {
+        ScreenGui = { ShowTips = function() end },
+        EuiManager = {
+          GetRootNode = function() return rootNode end,
+          GetDeviceResolution = function() return { x = 1280, y = 720 } end,
+        },
+      },
+    }
+
+    local botContainer = {
+      Name = Config.BOT_CONTAINER_NAME,
+      Parent = nil,
+      ChildAdded = botChildAdded,
+      ChildRemoved = botChildRemoved,
+      GetChildren = function() return botChildren end,
+    }
+
+    local dummyContainer = {
+      Name = Config.GM_DUMMY_CONTAINER_NAME,
+      Parent = nil,
+      GetChildren = function()
+        return {
+          make_dummy_unit("Dummy___gm_dummy_ignored", 3.0, 0.0, {
+            B_DummyId = "__gm_dummy_ignored",
+            B_IsDummy = true,
+            B_State = Config.PLAYER_STATE.ALIVE,
+            B_AnchorTime = 0,
+            B_AnchorTheta = 0,
+            B_Omega = math.rad(90),
+            B_Count = 3,
+            B_Len = 3.0,
+            B_Level = 1,
+            B_Mask = 7,
+          }),
+        }
+      end,
+    }
+
+    local worldObj = {
+      ChildAdded = worldChildAdded,
+      ChildRemoved = worldChildRemoved,
+      GetServerTime = function() return 10.0 end,
+      FindFirstChild = function(_, name)
+        if name == Config.BOT_CONTAINER_NAME then
+          return botContainer
+        end
+        if name == Config.GM_DUMMY_CONTAINER_NAME then
+          sandboxFolderQueries = sandboxFolderQueries + 1
+          return dummyContainer
+        end
+        return nil
+      end,
+      GetChildren = function()
+        return { botContainer, dummyContainer }
+      end,
+      CreateUnit = function(_, className)
+        if className == "RenderUnit" then
+          local ru = {
+            ModelVisible = false,
+            Scale = nil,
+            PivotTo = function() end,
+          }
+          renderUnits[#renderUnits + 1] = ru
+          return ru
+        end
+        return {
+          ClassName = className,
+          children = {},
+          GetChildren = function(self) return self.children end,
+          SetAttribute = function() end,
+        }
+      end,
+    }
+    botContainer.Parent = worldObj
+    dummyContainer.Parent = worldObj
+
+    local botUnit = make_dummy_unit("Bot___bot_1", 8.0, 0.0, {
+      B_UnitId = "__bot_1",
+      B_IsBot = true,
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_AnchorTime = 0,
+      B_AnchorTheta = 0,
+      B_Omega = math.rad(90),
+      B_Count = 4,
+      B_Len = 3.0,
+      B_Level = 2,
+      B_Mask = 15,
+      B_ShieldEnd = 20.0,
+      B_StunEnd = 0,
+      B_SlowEnd = 0,
+      B_ReforgeEnd = 0,
+      B_IsLeader = false,
+    })
+    botUnit.Parent = botContainer
+    botChildren[#botChildren + 1] = botUnit
+
+    local services = {
+      World = worldObj,
+      Players = {
+        LocalPlayer = localPlayer,
+        GetPlayers = function() return { localPlayer } end,
+        GetPlayerByUserId = function(_, uid) return uid == localPlayer.UserId and localPlayer or nil end,
+      },
+      CameraService = {
+        ViewportSize = { x = 1280, y = 720 },
+        WorldToScreenPoint = function() return { x = 640, y = 360, z = 10 }, true end,
+      },
+      StarterGui = { SetCoreGuiEnabled = function() end },
+      UserInputService = { InputBegan = inputSignal },
+      RunService = {
+        FrameUpdate = frameSignal,
+        IsStudio = function() return false end,
+      },
+    }
+
+    local cfMt = {
+      __mul = function(a, b)
+        return setmetatable({ pos = a.pos, dir = a.dir, mul = b }, getmetatable(a))
+      end,
+    }
+    local env = {
+      Enums = {
+        CoreGuiType = { RollButton = 1, RushButton = 2, LiftButton = 3, BattleButton = 4 },
+        KeyCode = { E = "E", G = "G" },
+      },
+      Vector2 = { New = function(x, y) return { x = x, y = y } end },
+      Vector4 = { New = function(t, b, l, r) return { x = t, y = b, z = l, w = r, top = t, bottom = b, left = l, right = r } end },
+      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
+      CFrame = {
+        New = function(v) return setmetatable({ pos = v }, cfMt) end,
+        LookAlong = function(pos, dir) return setmetatable({ pos = pos, dir = dir }, cfMt) end,
+        FromEulerAnglesXYZ = function(rx, ry, rz) return setmetatable({ rx = rx, ry = ry, rz = rz }, cfMt) end,
+      },
+      Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
+      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
+      RemoteEvent = {
+        New = function(name)
+          if name == Config.EVENTS.STATE then
+            return { OnClientEvent = stateSignal }
+          elseif name == Config.EVENTS.FX then
+            return { OnClientEvent = fxSignal }
+          end
+          return { FireServer = function() end, OnClientEvent = make_signal() }
+        end,
+      },
+      game = { GetService = function(_, name) return services[name] end },
+    }
+
+    local function count_visible_render_units()
+      local n = 0
+      for _, ru in ipairs(renderUnits) do
+        if ru.ModelVisible == true then
+          n = n + 1
+        end
+      end
+      return n
+    end
+
+    ClientInit.Destroy()
+    local ok, err = pcall(function()
+      ClientInit.Init({
+        env = env,
+        rootNode = rootNode,
+        isStudio = false,
+        uiHost = {
+          init = function() end,
+          set_local_user_id = function() end,
+          set_hud_controller = function() end,
+          update_hud = function() end,
+          step_time = function() end,
+          update_boards = function() end,
+          open_respawn = function() end,
+          close_respawn = function() end,
+          show_toast = function() end,
+          update_leader_banner = function() end,
+        },
+      })
+
+      -- 第 1 帧：本地玩家(3把刀) + 线上 Bot(4把刀) = 7把可见刀；不查询也不追踪 Blade100_SandboxDummies
+      frameSignal:Fire(1 / 60)
+      assert.are.equal(7, count_visible_render_units())
+      assert.are.equal(0, sandboxFolderQueries)
+
+      local shieldSpec = Protocol.fresnel_spec("shield")
+      local expectedShieldRgb = math.floor(shieldSpec.color.r) * 65536
+        + math.floor(shieldSpec.color.g) * 256
+        + math.floor(shieldSpec.color.b)
+      assert.is_true(#botUnit.fresnelCalls >= 1)
+      assert.are.equal(expectedShieldRgb, botUnit.fresnelCalls[#botUnit.fresnelCalls].rgbInt)
+
+      -- Bot 移出容器后立即回收渲染刀
+      botUnit.Parent = nil
+      botChildRemoved:Fire(botUnit)
+      frameSignal:Fire(1 / 60)
+      assert.are.equal(3, count_visible_render_units())
+    end)
+
+    ClientInit.Destroy()
+    assert.is_true(ok, tostring(err))
+    assert.are.equal(0, botChildAdded.count())
+    assert.are.equal(0, botChildRemoved.count())
   end)
 end)

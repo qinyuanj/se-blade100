@@ -111,3 +111,17 @@ _Avoid_: 批量刷怪、一键铺怪 / MassSpawn
 **撒点禁区（SpawnExclusionZone）**:
 批量撒点时不落点的圆形区域，由场上最高等级刀阵的覆盖范围构成，避免新假人一出生就被最强刀阵扫碎。
 _Avoid_: 安全区、避让区 / NoSpawnZone
+
+### 竞技场 AI 与生态
+
+**竞技场机器人（ArenaBot）**:
+在正式对局中参与破冰发育、刀阵对抗、房间实时榜单与榜首悬赏的自动补位机器人单位；与真人共享同一套战斗、状态与道具权威规则，但不收发个人 UI、不参与商城且绝不污染全服历史总榜。
+_Avoid_: 人机、假人、NPC / BotUnit, AiDummy, NPC
+
+**人口水位（PopulationTarget）**:
+房间内维持的“在线真人 + 竞技场机器人”目标活跃人数（默认 30 人，上限 100 人）；不足时按节流节奏自动补位，真人加入导致超额时优先在机器人死亡或处于视野外时优雅退场。
+_Avoid_: 机器人上限、补位人数 / BotCap, RoomFillCount
+
+**行为原型（BotArchetype）**:
+决定竞技场机器人效用偏好的性格模板（发育流 `farmer`、好战流 `brawler`、拾荒流 `scavenger`、猎榜流 `hunter`），与难度梯队组合产生多层次生态行为差异。
+_Avoid_: AI 类型、性格标签 / AiStyle, BotPersona
