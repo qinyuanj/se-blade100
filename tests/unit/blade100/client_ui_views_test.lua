@@ -537,6 +537,214 @@ describe("blade100 client UiHudView", function()
     assert.are.equal(0, env.get_find_count())
     view:Destroy()
   end)
+
+  it("血条 Ghost Bar 延迟停留、平滑追赶、回血同步与静态零冗余写入", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local view = UiHudView.new()
+    view:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      Vector2 = env.api.Vector2,
+      Vector4 = env.api.Vector4,
+      Color = env.api.Color,
+      Enums = env.api.Enums,
+    })
+
+    local function make_stats(hp, maxHp)
+      return {
+        state = Config.PLAYER_STATE.ALIVE,
+        bladeLevel = 3,
+        bladeMaxDur = 27,
+        bladeCount = 4,
+        aliveBladeCount = 4,
+        health = hp,
+        maxHealth = maxHp,
+      }
+    end
+
+    -- 初始满血：主血条与 Ghost Bar 均对齐 100%
+    view:UpdateHud(make_stats(200, 200), 15, 1.0)
+    assert.is_near(100.0, env.byName.bar_hp.Percent, 1e-6)
+    assert.is_near(100.0, env.byName.bar_hpGhost.Percent, 1e-6)
+
+    -- 受击掉血至 40%：主血条立即跌落，Ghost Bar 在滞留期（0.28s）内停留在高位
+    view:UpdateHud(make_stats(80, 200), 15, 1.0)
+    assert.is_near(40.0, env.byName.bar_hp.Percent, 1e-6)
+    assert.is_near(100.0, env.byName.bar_hpGhost.Percent, 1e-6)
+
+    view:Step(1.20, 0.20)
+    assert.is_near(100.0, env.byName.bar_hpGhost.Percent, 1e-6, "滞留期内 Ghost Bar 应维持原高位")
+
+    -- 超过滞留期后按步进平滑追赶（约 55%/s）
+    view:Step(1.48, 0.28)
+    assert.is_true(env.byName.bar_hpGhost.Percent > 40.0 and env.byName.bar_hpGhost.Percent < 100.0,
+      "超过滞留期后 Ghost Bar 应开始平滑追赶")
+
+    -- 继续推进直至完全追平主血条
+    view:Step(2.00, 0.52)
+    view:Step(2.60, 0.60)
+    assert.is_near(40.0, env.byName.bar_hpGhost.Percent, 1e-6)
+
+    -- 追平静止后继续 Step 不应再触发冗余属性写入
+    env.reset_writes()
+    view:Step(2.70, 0.10)
+    view:Step(2.85, 0.15)
+    view:Step(3.00, 0.15)
+    assert.are.equal(0, env.get_write_count("bar_hpGhost", "Percent"), "Ghost Bar 静态后须零冗余写入")
+
+    -- 再次掉血并进入追赶后，回血/复活高于当前 Ghost 值时立即同步，绝不反向拖影
+    view:UpdateHud(make_stats(40, 200), 15, 3.0)
+    assert.is_near(20.0, env.byName.bar_hp.Percent, 1e-6)
+    assert.is_near(40.0, env.byName.bar_hpGhost.Percent, 1e-6)
+
+    view:Step(3.40, 0.40) -- Ghost 下滑至约 33.4%
+    view:UpdateHud(make_stats(180, 200), 15, 3.5)
+    assert.is_near(90.0, env.byName.bar_hp.Percent, 1e-6)
+    assert.is_near(90.0, env.byName.bar_hpGhost.Percent, 1e-6, "回血或复活时 Ghost Bar 须立即同步")
+
+    assert.are.equal(0, env.get_find_count())
+    view:Destroy()
+  end)
+
+  it("受击方向红晕（0 纯文本提示）、全事件 FCT 分级与 10 槽定长对象池零分配复用", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local tips = {}
+    local view = UiHudView.new()
+    view:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      Vector2 = env.api.Vector2,
+      Vector4 = env.api.Vector4,
+      Color = env.api.Color,
+      Enums = env.api.Enums,
+      showTipsFn = function(msg, dur) tips[#tips + 1] = { msg = msg, dur = dur } end,
+    })
+
+    view:SetLocalUserId("p1")
+    local prebuiltNodeCount = #env.created
+    local vignetteNames = {
+      "img_hitVignetteTop",
+      "img_hitVignetteBottom",
+      "img_hitVignetteLeft",
+      "img_hitVignetteRight",
+    }
+    for _, name in ipairs(vignetteNames) do
+      assert.is_not_nil(env.byName[name], "缺少预建受击红晕节点: " .. name)
+      assert.is_false(env.byName[name].Visible)
+    end
+    for i = 1, 10 do
+      local fct = env.byName["label_fct_" .. i]
+      assert.is_not_nil(fct, "缺少预建 FCT 池节点 #" .. i)
+      assert.is_false(fct.Visible)
+    end
+
+    local function find_visible_fct_by_text(text)
+      for i = 1, 10 do
+        local node = env.byName["label_fct_" .. i]
+        if node.Visible and node.Text == text then
+          return node
+        end
+      end
+      return nil
+    end
+
+    -- 1) 本地受击 player_hit：激活方向加权红晕 + 红色 FCT，且不再弹纯文本受击 ShowTips / Banner
+    view:PushFxEvent({
+      type = "player_hit",
+      attackerId = "e1",
+      victimId = "p1",
+      damage = 32,
+      maxHealth = 100,
+      hitDirX = -1,
+      hitDirZ = 0,
+    }, nil, 10.0)
+    assert.are.equal(0, #tips, "受击后不得调用 showTipsFn 弹纯文本提示")
+    assert.is_false(env.byName.panel_fxBanner.Visible)
+    for _, name in ipairs(vignetteNames) do
+      assert.is_true(env.byName[name].Visible)
+    end
+    local initRightOp = env.byName.img_hitVignetteRight.Opacity
+    local initLeftOp = env.byName.img_hitVignetteLeft.Opacity
+    assert.is_true(initRightOp > initLeftOp + 0.1, "hitDirX=-1 时屏幕右侧红晕权重应显著高于左侧")
+
+    local vicFct = find_visible_fct_by_text("-32")
+    assert.is_not_nil(vicFct)
+    assert.are.equal(UiStyle.COLOR.FCT_VICTIM[1], vicFct.TextColor.r)
+    assert.are.equal(UiStyle.COLOR.FCT_VICTIM[2], vicFct.TextColor.g)
+    assert.are.equal(UiStyle.COLOR.FCT_VICTIM[3], vicFct.TextColor.b)
+    local spawnY = vicFct.Position.y
+
+    -- Step 推进：红晕衰减、FCT 上浮，衰减完毕后归零隐藏
+    view:Step(10.2, 0.2)
+    assert.is_true(env.byName.img_hitVignetteRight.Opacity < initRightOp)
+    assert.is_true(vicFct.Position.y > spawnY, "EggyUI +Y 向上漂浮")
+
+    view:Step(10.8, 0.6)
+    for _, name in ipairs(vignetteNames) do
+      assert.is_false(env.byName[name].Visible)
+      assert.is_near(0.0, env.byName[name].Opacity, 1e-6)
+    end
+    assert.is_false(vicFct.Visible)
+
+    -- 2) 路人事件完全忽略，不激活红晕也不占用 FCT 槽位
+    view:PushFxEvent({ type = "player_hit", attackerId = "e1", victimId = "e2", damage = 48, maxHealth = 100 }, nil, 12.0)
+    view:PushFxEvent({ type = "ice_hit", iceId = "ice_9", attackerId = "e2", damage = 15 }, nil, 12.0)
+    view:PushFxEvent({ type = "blade_break", ownerId = "e2", remainingBlades = 2 }, nil, 12.0)
+    view:PushFxEvent({ type = "player_kill", killerId = "e1", victimId = "e2" }, nil, 12.0)
+    for _, name in ipairs(vignetteNames) do
+      assert.is_false(env.byName[name].Visible)
+    end
+    for i = 1, 10 do
+      assert.is_false(env.byName["label_fct_" .. i].Visible)
+    end
+
+    -- 3) 本地攻击轻击/重击、敲冰、断刀与击杀均能从对象池弹出对应 FCT
+    view:PushFxEvent({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 12, maxHealth = 100 }, nil, 14.0)
+    view:PushFxEvent({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 30, maxHealth = 100 }, nil, 14.0)
+    view:PushFxEvent({ type = "ice_hit", iceId = "ice_1", attackerId = "p1", damage = 15 }, nil, 14.0)
+    view:PushFxEvent({ type = "blade_break", ownerId = "p1", remainingBlades = 3 }, nil, 14.0)
+    view:PushFxEvent({ type = "player_kill", killerId = "p1", victimId = "e1" }, nil, 14.0)
+    assert.is_not_nil(find_visible_fct_by_text("-12"))
+    assert.is_not_nil(find_visible_fct_by_text("-30!"))
+    assert.is_not_nil(find_visible_fct_by_text("-15"))
+    assert.is_not_nil(find_visible_fct_by_text("断刀!"))
+    assert.is_not_nil(find_visible_fct_by_text("击杀!"))
+
+    -- 清空上批 FCT
+    view:Step(15.0, 1.0)
+    for i = 1, 10 do
+      assert.is_false(env.byName["label_fct_" .. i].Visible)
+    end
+
+    -- 4) 超过 10 条并发事件：淘汰复用最老槽位，运行期 0 次 CreateUnit 且 0 次 FindFirstChild
+    for i = 1, 12 do
+      view:PushFxEvent({
+        type = "player_hit",
+        attackerId = "p1",
+        victimId = "e1",
+        damage = 10 + i,
+        maxHealth = 500,
+      }, nil, 16.0 + i * 0.01)
+    end
+
+    assert.are.equal(prebuiltNodeCount, #env.created, "FCT 池复用不得触发任何运行时 CreateUnit")
+    assert.are.equal(0, env.get_find_count(), "运行期不得调用 FindFirstChild")
+    for i = 1, 10 do
+      assert.is_true(env.byName["label_fct_" .. i].Visible)
+    end
+    assert.is_nil(find_visible_fct_by_text("-11"), "第 11 条并发事件应覆盖淘汰最老槽位")
+    assert.is_nil(find_visible_fct_by_text("-12"), "第 12 条并发事件应覆盖淘汰次老槽位")
+    assert.are.equal("-21", env.byName.label_fct_1.Text)
+    assert.are.equal("-22", env.byName.label_fct_2.Text)
+
+    view:Step(17.0, 0.88)
+    for i = 1, 10 do
+      assert.is_false(env.byName["label_fct_" .. i].Visible)
+    end
+    view:Destroy()
+  end)
 end)
 
 describe("blade100 client UiRespawnShopView", function()

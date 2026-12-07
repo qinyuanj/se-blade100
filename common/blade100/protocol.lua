@@ -114,6 +114,7 @@ local FRESNEL_MODE_MAP = {
   leader = Config.FRESNEL_LEADER,
   stun = Config.FRESNEL_STUN,
   slow = Config.FRESNEL_SLOW,
+  hit_flash = Config.FRESNEL_HIT_FLASH,
 }
 
 ---按统一优先级裁决角色菲涅尔光效模式（无敌罩 > 榜首 > 眩晕 > 减速 > none）
@@ -131,6 +132,14 @@ function Protocol.resolve_fresnel_mode(isLeader, isShielded, isStunned, isSlowed
     return "slow"
   end
   return "none"
+end
+
+---叠加常驻菲涅尔模式与瞬态受击白闪（白闪激活时覆盖常驻态）
+function Protocol.compose_fresnel_mode(baseMode, isHitFlashActive)
+  if isHitFlashActive == true then
+    return "hit_flash"
+  end
+  return baseMode or "none"
 end
 
 ---根据菲涅尔模式获取统一的颜色与强度配置

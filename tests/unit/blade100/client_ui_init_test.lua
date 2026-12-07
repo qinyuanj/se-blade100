@@ -1,4 +1,5 @@
 local Config = require("common.blade100.config")
+local Protocol = require("common.blade100.protocol")
 local ClientInit = require("client.blade100.init")
 local UiStyle = require("client.blade100.ui_style")
 
@@ -560,5 +561,235 @@ describe("blade100 client init 双模式与集成契约", function()
     handles.hud:open_leaderboard_tab("coin")
     assert.is_true(fxNoBattle.byName.bar_tabAccent_coin.Visible)
     assert.matches("投币榜", fxNoBattle.tips[#fxNoBattle.tips].msg)
+  end)
+
+  it("Combat Juice 端到端接线：FX 包同时驱动 FxPlayer、BladeRenderer 与 UiHudView，且冰块按 World 缓存缩放", function()
+    local fx = make_env_fixture({ localUserId = "p1", startTime = 100.0 })
+    local world = fx.env.game:GetService("World")
+    local cameraService = fx.env.game:GetService("CameraService")
+
+    local localSounds = {}
+    local soundService = {
+      PlayLocalSound = function(_, audioId, volume, speed)
+        localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
+      end,
+    }
+    local origGetService = fx.env.game.GetService
+    fx.env.game.GetService = function(selfGame, name)
+      if name == "SoundService" then
+        return soundService
+      end
+      return origGetService(selfGame, name)
+    end
+
+    local shakeCalls = {}
+    cameraService.ShakeCamera = function(_, player, shakeType, maxAmplitude, shakeTime, shakeCurve)
+      shakeCalls[#shakeCalls + 1] = {
+        userId = player and player.UserId or nil,
+        shakeType = shakeType,
+        maxAmplitude = maxAmplitude,
+        shakeTime = shakeTime,
+        shakeCurve = shakeCurve,
+      }
+    end
+
+    local fresnelCalls = {}
+    fx.localChar.EnableFresnelEffect = function(_, scale, rgb, intensity)
+      fresnelCalls[#fresnelCalls + 1] = { scale = scale, rgb = rgb, intensity = intensity }
+    end
+
+    local worldChildAdded = make_signal()
+    local worldChildRemoved = make_signal()
+    local ice1 = { Name = "IceBlock_ice_1", Parent = world, Scale = { x = 1.2, y = 1.2, z = 1.2 } }
+    local worldChildren = { ice1 }
+    local worldIceByName = { IceBlock_ice_1 = ice1 }
+    local iceFindCount = 0
+
+    world.ChildAdded = worldChildAdded
+    world.ChildRemoved = worldChildRemoved
+    world.GetChildren = function()
+      return worldChildren
+    end
+    world.FindFirstChild = function(_, targetName)
+      if type(targetName) == "string" and string.match(targetName, "^IceBlock_") then
+        iceFindCount = iceFindCount + 1
+      end
+      return worldIceByName[targetName]
+    end
+
+    local renderUnits = {}
+    local effectUnits = {}
+    local soundUnits = {}
+    local origCreateUnit = world.CreateUnit
+    world.CreateUnit = function(selfWorld, className, desc)
+      if className == "RenderUnit" then
+        local unit = {
+          ModelVisible = false,
+          Scale = nil,
+          lastCf = nil,
+          PivotTo = function(selfUnit, cf)
+            selfUnit.lastCf = cf
+          end,
+        }
+        renderUnits[#renderUnits + 1] = unit
+        return unit
+      elseif className == "EffectUnit" or className == "SoundUnit" then
+        local unit = {
+          ClassName = className,
+          Parent = world,
+          EffectId = desc and desc.EffectId or nil,
+          SoundId = desc and desc.SoundId or nil,
+          Position = desc and desc.Position or nil,
+          Duration = desc and desc.Duration or nil,
+          Visible = desc and desc.Visible or nil,
+          Destroy = function(selfUnit)
+            selfUnit.Parent = nil
+          end,
+          Restart = function() end,
+          Play = function() end,
+          Stop = function() end,
+          SetPosition = function(selfUnit, pos)
+            selfUnit.Position = pos
+          end,
+        }
+        if className == "EffectUnit" then
+          effectUnits[#effectUnits + 1] = unit
+        else
+          soundUnits[#soundUnits + 1] = unit
+        end
+        return unit
+      end
+      return origCreateUnit(selfWorld, className, desc)
+    end
+
+    ClientInit.start({ env = fx.env })
+    fx.set_time(100.0)
+    fx.frameSignal:Fire()
+    fx.reset_find_count()
+
+    assert.is_true(#renderUnits >= 5, "本地 5 把刀应创建对应 RenderUnit")
+    local dirBefore = { x = renderUnits[1].lastCf.dir.x, z = renderUnits[1].lastCf.dir.z }
+    local fresnelBeforeCount = #fresnelCalls
+    assert.are.equal(0, iceFindCount, "World:GetChildren 预扫描已缓存 IceBlock，不得调用 FindFirstChild")
+
+    -- 下发同一 FX 包：包含重击受击（dirX=-1 指向西侧）与本地敲冰
+    fx.fxSignal:Fire({
+      events = {
+        {
+          type = "player_hit",
+          attackerId = "e1",
+          victimId = "p1",
+          damage = 30,
+          maxHealth = 100,
+          hitDirX = -1,
+          hitDirZ = 0,
+          x = 0,
+          y = 2,
+          z = 0,
+        },
+        {
+          type = "ice_hit",
+          iceId = "ice_1",
+          iceKind = "normal",
+          attackerId = "p1",
+          damage = 12,
+          x = 3,
+          y = 2,
+          z = 0,
+        },
+      },
+    })
+
+    -- 1) FxPlayer：立即播放本地音效（受击 2D + 敲冰 3D 本地池）并触发 Trauma 震屏（同时受击不触发 ShowTips）
+    assert.is_true(#localSounds >= 1, "受击应触发 2D PlayLocalSound")
+    assert.is_true(#soundUnits >= 1, "敲冰应触发本地 3D SoundUnit")
+    assert.is_true(#effectUnits >= 2, "受击与敲冰均应生成特效")
+    assert.is_true(#shakeCalls >= 1, "本地受击应触发 CameraService.ShakeCamera")
+    assert.are.equal(0, #fx.tips, "player_hit / ice_hit 不应弹 ShowTips")
+
+    -- 2) UiHudView：方向红晕 + FCT 池均已激活
+    assert.is_true(fx.byName.img_hitVignetteRight.Visible)
+    assert.is_true(fx.byName.img_hitVignetteRight.Opacity > fx.byName.img_hitVignetteLeft.Opacity + 0.1)
+    local foundVictimFct = false
+    local foundIceFct = false
+    for i = 1, 10 do
+      local fct = fx.byName["label_fct_" .. i]
+      if fct.Visible and fct.Text == "-30" then
+        foundVictimFct = true
+      elseif fct.Visible and fct.Text == "-12" then
+        foundIceFct = true
+      end
+    end
+    assert.is_true(foundVictimFct, "受击应弹出 -30 FCT")
+    assert.is_true(foundIceFct, "敲冰应弹出 -12 FCT")
+
+    -- 3) Hitstop 冻结窗口（100.02 < 100.045）：White Flash 生效、刀阵相位冻结、冰块压扁、UI 零 FindFirstChild
+    fx.set_time(100.02)
+    fx.frameSignal:Fire()
+
+    local hitFlashSpec = Protocol.fresnel_spec("hit_flash")
+    local fc = hitFlashSpec.color
+    local hitFlashRgb = math.floor(fc.r) * 65536 + math.floor(fc.g) * 256 + math.floor(fc.b)
+    assert.is_true(#fresnelCalls > fresnelBeforeCount, "受击应在首帧触发 White Flash")
+    assert.are.equal(hitFlashRgb, fresnelCalls[#fresnelCalls].rgb)
+    assert.is_near(hitFlashSpec.intensity, fresnelCalls[#fresnelCalls].intensity, 1e-6)
+
+    assert.is_near(dirBefore.x, renderUnits[1].lastCf.dir.x, 1e-6, "Hitstop 窗口内刀阵相位应保持冻结")
+    assert.is_near(dirBefore.z, renderUnits[1].lastCf.dir.z, 1e-6)
+
+    assert.is_true(ice1.Scale.y < 1.2 and ice1.Scale.x > 1.2, "ice_hit 压扁阶段应缩放 IceBlock Scale")
+    assert.are.equal(0, iceFindCount, "已缓存 IceBlock 不应触发 World:FindFirstChild")
+
+    -- 4) Hitstop 与 White Flash 到期后（100.12）：刀阵恢复旋转、白闪还原、冰块到达回弹过冲、红晕/FCT 步进
+    local prevRightOp = fx.byName.img_hitVignetteRight.Opacity
+    fx.set_time(100.12)
+    fx.frameSignal:Fire()
+
+    local noneSpec = Protocol.fresnel_spec("none")
+    assert.is_near(noneSpec.intensity, fresnelCalls[#fresnelCalls].intensity, 1e-6, "White Flash 到期后应自动还原")
+    local moved = math.abs(renderUnits[1].lastCf.dir.x - dirBefore.x) + math.abs(renderUnits[1].lastCf.dir.z - dirBefore.z)
+    assert.is_true(moved > 0.05, "Hitstop 结束后刀阵应无缝恢复实时旋转")
+    assert.is_true(ice1.Scale.y > 1.2 and ice1.Scale.x < 1.2, "ice_hit 到回弹阶段应产生拉伸过冲")
+    assert.is_true(fx.byName.img_hitVignetteRight.Opacity < prevRightOp, "frameConn 须在同步后推进 UiHudView Step")
+
+    -- 5) 冰块动画结束恢复原尺寸
+    fx.set_time(100.20)
+    fx.frameSignal:Fire()
+    assert.is_near(1.2, ice1.Scale.x, 1e-6)
+    assert.is_near(1.2, ice1.Scale.y, 1e-6)
+    assert.is_near(1.2, ice1.Scale.z, 1e-6)
+
+    -- 6) ChildAdded 新增 IceBlock 自动缓存，节点失效(Parent=nil)后懒查一次并重新缓存
+    local ice2 = { Name = "IceBlock_ice_2", Parent = world, Scale = { x = 1.2, y = 1.2, z = 1.2 } }
+    worldChildren[#worldChildren + 1] = ice2
+    worldIceByName.IceBlock_ice_2 = ice2
+    worldChildAdded:Fire(ice2)
+
+    fx.set_time(101.00)
+    fx.fxSignal:Fire({
+      events = { { type = "ice_hit", iceId = "ice_2", iceKind = "normal", attackerId = "p1", damage = 10 } },
+    })
+    fx.set_time(101.03)
+    fx.frameSignal:Fire()
+    assert.is_true(ice2.Scale.y < 1.2)
+    assert.are.equal(0, iceFindCount, "ChildAdded 监听的 IceBlock 不得调用 FindFirstChild")
+
+    ice2.Parent = nil
+    local ice2Replacement = { Name = "IceBlock_ice_2", Parent = world, Scale = { x = 1.2, y = 1.2, z = 1.2 } }
+    worldIceByName.IceBlock_ice_2 = ice2Replacement
+    fx.set_time(101.12)
+    fx.frameSignal:Fire()
+    assert.are.equal(1, iceFindCount, "缓存节点 Parent 失效后应懒查 World:FindFirstChild 一次")
+    assert.is_true(ice2Replacement.Scale.y > 1.2, "懒查替换后的 IceBlock 应继续应用缩放")
+
+    fx.set_time(101.20)
+    fx.frameSignal:Fire()
+    assert.are.equal(1, iceFindCount, "重新缓存后恢复缩放不得再次调用 FindFirstChild")
+    assert.is_near(1.2, ice2Replacement.Scale.y, 1e-6)
+    assert.are.equal(0, fx.get_find_count(), "模块化 UI 全程不得调用 FindFirstChild")
+
+    ClientInit.Destroy()
+    assert.are.equal(0, worldChildAdded.count())
+    assert.are.equal(0, worldChildRemoved.count())
   end)
 end)

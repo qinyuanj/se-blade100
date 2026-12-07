@@ -150,16 +150,17 @@ Config.DEATH_SNAPSHOT_GRACE_SECONDS = 3.0
 Config.MAX_PERM_STEPS = 2
 
 -- 商城商品 ID 与商业化目录（R-004, R-050 ~ R-052）
+-- 全部 9 项均为【地图商城】真实 raw_id
 Config.GOODS_ID = {
-  PERM_LV = "blade100_perm_lv",
-  PERM_CNT = "blade100_perm_cnt",
-  PERM_SPD = "blade100_perm_spd",
-  PERM_LEN = "blade100_perm_len",
-  PERM_MOVE = "blade100_perm_move",
-  PERM_HP = "blade100_perm_hp",
-  RESPAWN_CHARM = "blade100_respawn_charm",
-  COIN_RESPAWN = "blade100_coin_respawn",
-  KEEP_RESPAWN = "blade100_keep_respawn",
+  PERM_LV = "axZUj1BQdlxA3I4+",
+  PERM_CNT = "axZUk1BQdlxA3I4/",
+  PERM_SPD = "axZUllBQdlxA3I5A",
+  PERM_LEN = "axZUmVBQdlxA3I5B",
+  PERM_MOVE = "axZUnVBQdlxA3I5C",
+  PERM_HP = "axZUoFBQdlxA3I5D",
+  RESPAWN_CHARM = "axZYJ1BQdlxA3I5H",
+  COIN_RESPAWN = "axZT51BQdlxA3I47",
+  KEEP_RESPAWN = "axZTlVBQdlxA3I45",
 }
 
 Config.SHOP_CATALOG = {
@@ -458,6 +459,9 @@ Config.FRESNEL_NONE = {
   intensity = 0,
 }
 
+-- 瞬态受击白闪菲涅尔视觉配置
+Config.FRESNEL_HIT_FLASH = { scale = 1.6, r = 255, g = 255, b = 255, a = 1.0, intensity = 3.5 }
+
 -- 头顶持有道具挂件渲染配置（R-035，拍板 4A 具象四池方案）
 Config.HELD_ITEM_OFFSET_Y = 2.55
 Config.HELD_ITEM_SCALE = 0.55
@@ -513,6 +517,29 @@ Config.FX_ASSETS = {
     audioId = "official://audio/4880",
     duration = 0.7,
     volume = 75,
+    pitchSteps = { 1.0, 0.94, 0.88, 0.97, 0.91 },
+  },
+  player_hit = {
+    effectId = "official://effect/2276",
+    victimEffectId = "official://effect/2311",
+    audioId = "official://audio/12166",
+    attackAudioVariants = { "official://audio/12166", "official://audio/4880", "official://audio/12203" },
+    victimAudioVariants = { "official://audio/14850", "official://audio/5152" },
+    duration = 0.6,
+    volume = 85,
+    victimVolume = 92,
+    ambientVolume = 45,
+    attackPitchSteps = { 1.0, 0.95, 0.90, 0.97, 0.92 },
+    victimPitchSteps = { 0.86, 0.82, 0.89, 0.84 },
+  },
+  ice_hit = {
+    effectId = "official://effect/320",
+    audioId = "official://audio/4876",
+    audioVariants = { "official://audio/4876", "official://audio/4880" },
+    pitchSteps = { 0.98, 0.92, 0.87, 0.95, 0.89 },
+    duration = 0.55,
+    volume = 72,
+    ambientVolume = 38,
   },
   blade_break = {
     effectId = "official://effect/2311",
@@ -566,6 +593,67 @@ Config.FX_LIMITS = {
   CLASH_SOUND_MIN_INTERVAL = 0.08,
   GENERAL_EFFECT_POOL_MAX = 12,
   GENERAL_SOUND_POOL_MAX = 6,
+  NEARBY_THREAT_DISTANCE = 18.0,
+  LOCAL_EFFECT_POOL_MAX = 8,
+  LOCAL_SOUND_POOL_MAX = 4,
+  LOCAL_EFFECT_MAX_PER_FRAME = 6,
+  PLAYER_HIT_EFFECT_COOLDOWN = 0.04,
+  ICE_HIT_EFFECT_COOLDOWN = 0.06,
+  ICE_HIT_SOUND_MIN_INTERVAL = 0.06,
+  AMBIENT_HIT_SOUND_MIN_INTERVAL = 0.10,
+}
+
+-- 战斗特效与音效分级重要度（近身优先）
+Config.FX_IMPORTANCE = {
+  AMBIENT = 1,
+  NEARBY = 2,
+  SELF = 3,
+}
+
+-- 战斗打击感反馈参数单一真源（纯客户端表现与 HUD 清晰度）
+Config.COMBAT_JUICE = {
+  -- 角色瞬态白闪
+  HIT_FLASH_DURATION = 0.09,
+  HIT_FLASH_COOLDOWN = 0.18,
+  -- 冰块纯视觉 Squash & Stretch
+  ICE_SQUASH_DURATION = 0.18,
+  ICE_SQUASH_COMPRESS_END = 0.05,
+  ICE_SQUASH_OVERSHOOT_END = 0.12,
+  ICE_SQUASH_MIN_Y = 0.72,
+  ICE_SQUASH_MAX_XZ = 1.18,
+  ICE_SQUASH_OVERSHOOT_Y = 1.09,
+  ICE_SQUASH_OVERSHOOT_XZ = 0.95,
+  -- 纯客户端 Local Hitstop（40-50ms）
+  HITSTOP_DURATION = 0.045,
+  HITSTOP_COOLDOWN = 0.25,
+  HEAVY_HIT_DAMAGE_THRESHOLD = 25,
+  HEAVY_HIT_HP_RATIO = 0.25,
+  -- Trauma 相机震屏（trauma in [0, 1], shake = trauma^2）
+  TRAUMA_DECAY_PER_SEC = 1.6,
+  TRAUMA_MIN_SHAKE = 0.04,
+  TRAUMA_RETRIGGER_INTERVAL = 0.06,
+  TRAUMA_MAX_AMPLITUDE = 1.2,
+  TRAUMA_SHAKE_DURATION = 0.14,
+  TRAUMA_GAIN = {
+    player_kill = 0.65,
+    blade_break = 0.35,
+    player_hit_victim_base = 0.30,
+    player_hit_victim_heavy = 0.48,
+    player_hit_attacker = 0.14,
+    player_hit_attacker_heavy = 0.24,
+    ice_break = 0.24,
+    ice_hit = 0.08,
+    blade_clash = 0.10,
+  },
+  -- HUD 清晰度（边缘红晕、Ghost Bar、FCT 池）
+  VIGNETTE_BASE_ALPHA = 0.42,
+  VIGNETTE_MAX_ALPHA = 0.78,
+  VIGNETTE_DECAY_PER_SEC = 1.8,
+  GHOST_BAR_HOLD_SECONDS = 0.28,
+  GHOST_BAR_CATCHUP_SPEED = 55.0,
+  FCT_POOL_SIZE = 10,
+  FCT_LIFETIME = 0.75,
+  FCT_RISE_PIXELS = 76.0,
 }
 
 -- 榜首标记、悬赏与四大排行榜配置（R-029b, R-054）
