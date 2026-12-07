@@ -63,7 +63,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("no_held_item", emptyRes.reason)
   end)
 
-  it("冰雪球对 <=30m 内其他非无敌存活玩家施加 10s 独立 0.5x 减速（满速降至 6.6 m/s），不伤己、不叠乘、重复仅刷新 (R-036)", function()
+  it("冰雪球对 <=30m 内其他非无敌存活玩家施加 10s 独立 0.5x 减速（满速降至 5.7 m/s），不伤己、不叠乘、重复仅刷新 (R-036)", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 202 })
     local rt = Runtime.new(host)
 
@@ -80,13 +80,13 @@ describe("blade100 held items & 5x5 state matrix", function()
     pShielded.shieldEnd = 25.0
     rt:_sync_player(pShielded, 15.0)
 
-    -- 将 near 升满移速 (+120% -> 13.2 m/s)
+    -- 将 near 升满移速 (+90% -> 11.4 m/s)
     local pNear = rt:get_player("near")
-    for _ = 1, 8 do
+    for _ = 1, 9 do
       Stats.apply_upgrade(pNear, Config.UPGRADE_TYPE.WALK_SPEED, 15.0)
     end
     rt:_sync_player(pNear, 15.0)
-    assert.is_near(13.2, host:get_character("near").controller.walkSpeed, 1e-9)
+    assert.is_near(11.4, host:get_character("near").controller.walkSpeed, 1e-9)
 
     host:set_player_position("caster", 0.0, 2.0, 0.0)
     host:set_player_position("near", 10.0, 2.0, 0.0)
@@ -104,9 +104,9 @@ describe("blade100 held items & 5x5 state matrix", function()
     -- 释放者自身不受影响
     assert.are.equal(0.0, host:get_character("caster").attrs.B_SlowEnd)
     assert.is_near(6.0, host:get_character("caster").controller.walkSpeed, 1e-9)
-    -- near 满移速独立乘区 0.5x -> 6.6 m/s，持续 10s
+    -- near 满移速独立乘区 0.5x -> 5.7 m/s，持续 10s
     assert.is_near(25.0, host:get_character("near").attrs.B_SlowEnd, 1e-9)
-    assert.is_near(6.6, host:get_character("near").controller.walkSpeed, 1e-9)
+    assert.is_near(5.7, host:get_character("near").controller.walkSpeed, 1e-9)
     -- edge 30m 边界命中
     assert.is_near(25.0, host:get_character("edge").attrs.B_SlowEnd, 1e-9)
     assert.is_near(3.0, host:get_character("edge").controller.walkSpeed, 1e-9)
@@ -115,17 +115,17 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(6.0, host:get_character("far").controller.walkSpeed, 1e-9)
     assert.are.equal(0.0, host:get_character("shielded").attrs.B_SlowEnd)
 
-    -- 推进 2.0s 后再次对 near 释放冰雪球：仅刷新剩余时间为 10.0s (17+10=27)，不叠加时长也不叠乘为 3.3 m/s
+    -- 推进 2.0s 后再次对 near 释放冰雪球：仅刷新剩余时间为 10.0s (17+10=27)，不叠加时长也不叠乘为 2.85 m/s
     host:tick_frames(rt, 60, 1 / 30)
     Stats.apply_held_item(pCaster, Config.HELD_ITEM.SNOWBALL)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_near(27.0, host:get_character("near").attrs.B_SlowEnd, 1e-6)
-    assert.is_near(6.6, host:get_character("near").controller.walkSpeed, 1e-9)
+    assert.is_near(5.7, host:get_character("near").controller.walkSpeed, 1e-9)
 
-    -- 推进 10.0s 到期后恢复 13.2 m/s
+    -- 推进 10.0s 到期后恢复 11.4 m/s
     host:tick_frames(rt, 300, 1 / 30)
     assert.are.equal(0.0, host:get_character("near").attrs.B_SlowEnd)
-    assert.is_near(13.2, host:get_character("near").controller.walkSpeed, 1e-9)
+    assert.is_near(11.4, host:get_character("near").controller.walkSpeed, 1e-9)
   end)
 
   it("震撼弹对 <=30m 内其他非无敌存活玩家施加 3s 眩晕：禁移禁跳禁放道具但刀阵保持自转 (R-031, R-037)", function()

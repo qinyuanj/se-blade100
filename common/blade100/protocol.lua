@@ -11,7 +11,7 @@ local cos = math.cos
 local sin = math.sin
 local floor = math.floor
 local TWO_PI = math.pi * 2.0
-local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256 }
+local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 }
 local BODY_RADIUS = Config.BODY_RADIUS
 local BASE_BLADE_LENGTH = Config.BASE_BLADE_LENGTH
 local BLADE_HEIGHT_OFFSET = Config.BLADE_HEIGHT_OFFSET

@@ -291,9 +291,9 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     local hero = rt:get_player("hero")
     local charH = host:get_character("hero")
 
-    -- 验证永久加成入房即生效（Lv2 / 14耐 / 130HP）
+    -- 验证永久加成入房即生效（Lv2 / 20耐 / 130HP）
     assert.are.equal(2, hero.stats.bladeLevel)
-    assert.are.equal(14, hero.stats.bladeMaxDur)
+    assert.are.equal(20, hero.stats.bladeMaxDur)
     assert.are.equal(130, hero.stats.maxHealth)
     assert.are.equal(130, hero.health)
 
@@ -349,11 +349,11 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.are.equal("", hero.heldItem)
     assert.same({ lv = 1, cnt = 0, spd = 0, len = 0, move = 0, hp = 1 }, hero.permStats)
     assert.are.equal(2, hero.stats.bladeLevel)
-    assert.are.equal(14, hero.stats.bladeMaxDur)
+    assert.are.equal(20, hero.stats.bladeMaxDur)
     assert.are.equal(3, hero.stats.bladeCount)
     assert.are.equal(130, hero.stats.maxHealth)
     assert.are.equal(130, hero.health)
-    assert.same({ 14, 14, 14 }, hero.blades)
+    assert.same({ 20, 20, 20 }, hero.blades)
     assert.are.equal(0.0, hero.reforgeEnd)
 
     -- 落点为防贴脸最远点 (50, 0) 且重获 5s 无敌金光与控制恢复
@@ -553,7 +553,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal(4, hero.stats.bladeCount) -- perm(1) + base(3)
     assert.are.equal(130, hero.stats.maxHealth)
     assert.are.equal(130, hero.health)
-    assert.same({ 20, 20, 20, 20 }, hero.blades)
+    assert.same({ 30, 30, 30, 30 }, hero.blades)
     assert.are.equal("Flashbang", hero.heldItem)
     assert.is_near(host.now() + 5.0, hero.shieldEnd, 1e-6)
   end)

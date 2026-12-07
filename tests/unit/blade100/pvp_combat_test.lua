@@ -26,10 +26,12 @@ describe("blade100 pvp combat core: grid, tunnel-free substep & unbiased hash (R
     assert.is_true((aId == "pA" and bId == "pB") or (aId == "pB" and bId == "pA"))
   end)
 
-  it("极限满配（8 刀 / 7.0m / 270°/s）在 2 子步连续碰撞检测下交叉扫掠无隧穿", function()
-    -- 两名极限满配玩家相距 10.0m（刀尖半径 rOut = 7.6m，中间重叠 5.2m）
-    -- tPrev 时 A 的 0 号刀在 -2°（斜向下），B 的 4 号刀（指向左侧 π）在 π - 2°（在 A 刀上方斜向上）
-    -- 经过 dt = 1/30s (转 9°)，两刀在半子步期间交叉穿过彼此，绝不可隧穿漏判
+  it("极限满配（10 刀 / 7.5m / 270°/s）在 2 子步连续碰撞检测下交叉扫掠无隧穿且 2*rOut < GRID_CELL_SIZE", function()
+    -- 两名极限满配玩家相距 10.0m（刀尖半径 rOut = 8.1m，2*rOut = 16.2m < 20.0m 网格边长）
+    local maxROut = Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH
+    assert.is_near(8.1, maxROut, 1e-9)
+    assert.is_true(2 * maxROut < Config.GRID_CELL_SIZE)
+
     local omegaRad = math.rad(Config.MAX_BLADE_SPEED_DEG)
     local dt = Config.FIXED_DT
     local dTheta = omegaRad * dt -- 9 度 = 0.1570796 rad
@@ -40,8 +42,8 @@ describe("blade100 pvp combat core: grid, tunnel-free substep & unbiased hash (R
     local thetaPrevB = math.pi + math.rad(-2.25)
 
     local hit, subStep = Combat.detect_blade_clash_substeps(
-      0.0, 0.0, Config.BODY_RADIUS, Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH, thetaPrevA, dTheta,
-      10.0, 0.0, Config.BODY_RADIUS, Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH, thetaPrevB, dTheta
+      0.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevA, dTheta,
+      10.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevB, dTheta
     )
     assert.is_true(hit)
     assert.are.equal(1, subStep)
@@ -50,16 +52,16 @@ describe("blade100 pvp combat core: grid, tunnel-free substep & unbiased hash (R
     local thetaPrevA2 = math.rad(-6.75)
     local thetaPrevB2 = math.pi + math.rad(-6.75)
     local hit2, subStep2 = Combat.detect_blade_clash_substeps(
-      0.0, 0.0, Config.BODY_RADIUS, Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH, thetaPrevA2, dTheta,
-      10.0, 0.0, Config.BODY_RADIUS, Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH, thetaPrevB2, dTheta
+      0.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevA2, dTheta,
+      10.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevB2, dTheta
     )
     assert.is_true(hit2)
     assert.are.equal(2, subStep2)
 
-    -- 非相交对照：相距 16.0m > 7.6 + 7.6 = 15.2m，必不命中
+    -- 非相交对照：相距 17.0m > 8.1 + 8.1 = 16.2m，必不命中
     local miss = Combat.detect_blade_clash_substeps(
-      0.0, 0.0, Config.BODY_RADIUS, Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH, thetaPrevA, dTheta,
-      16.0, 0.0, Config.BODY_RADIUS, Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH, thetaPrevB, dTheta
+      0.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevA, dTheta,
+      17.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevB, dTheta
     )
     assert.is_false(miss)
   end)
@@ -176,10 +178,10 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     local char1 = host:get_character("p1")
     local char2 = host:get_character("p2")
 
-    -- 让 p1 通过标准升级接口升至 Lv2（14 耐久）
+    -- 让 p1 通过标准升级接口升至 Lv2（20 耐久）
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     rt:_sync_player(p1, host.now())
-    assert.are.equal(14, p1.stats.bladeMaxDur)
+    assert.are.equal(20, p1.stats.bladeMaxDur)
 
     -- 1) 无敌期间（t < 5.0s）：将两人放到相距 5.0m 且 0 号槽在 0 / pi 交叉的位置，推进 1 帧不得发生撞刀
     -- 先把时间推到 t = 4.0s（此时双方各自旋转了 360°，theta = 0 回到 +X，且仍有 1.0s 无敌罩）
@@ -193,7 +195,7 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     host:set_player_position("p1", 0.0, 2.0, 0.0)
     host:set_player_position("p2", 5.0, 2.0, 0.0)
     host:tick_frames(rt, 29, 1 / 30) -- 到 t = 4.9667s（总 149 帧），无敌罩仍在
-    assert.same({ 14, 14, 14 }, p1.blades)
+    assert.same({ 20, 20, 20 }, p1.blades)
     assert.same({ 10, 10, 10 }, p2.blades)
 
     -- 2) 先拉开，走完第 150 帧让无敌失效（t = 5.0s），再在已知交汇角测试撞刀（t = 8.0s 时 theta = 0）
@@ -211,8 +213,8 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     host:set_player_position("p2", 4.0, 2.0, -2.5)
     host:tick_frames(rt, 1, 1 / 30)
 
-    -- p1(Lv2: 14耐) 槽0 应剩 4 耐久；p2(Lv1: 10耐) 槽1 应归零碎裂并在 B_Mask 留下缺口 (1 + 4 = 5)
-    assert.same({ 4, 14, 14 }, p1.blades)
+    -- p1(Lv2: 20耐) 槽0 应剩 10 耐久；p2(Lv1: 10耐) 槽1 应归零碎裂并在 B_Mask 留下缺口 (1 + 4 = 5)
+    assert.same({ 10, 20, 20 }, p1.blades)
     assert.same({ 10, 0, 10 }, p2.blades)
     assert.are.equal(5, char2.attrs.B_Mask)
     assert.are.equal(3, char2.attrs.B_Count)
@@ -247,13 +249,13 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     -- 推进 2 帧（elapsed = 2/30 = 0.0667s < 0.10s）：即使把位置维持在交叉处仍受冷却保护不二次扣减
     -- 注意：为了确保第 3 帧时刀还在交叉处，保持刚相撞后的位置即可（仅转过 6°~9°，线段依然横穿）
     host:tick_frames(rt, 2, 1 / 30)
-    assert.same({ 4, 14, 14 }, p1.blades)
+    assert.same({ 10, 20, 20 }, p1.blades)
     assert.same({ 10, 10, 10 }, p2.blades)
 
-    -- 推进第 3 帧（elapsed = 3/30 = 0.10s），冷却到期，再次触发碰撞：p1 槽 0 (4耐) 碎，p2 槽 1 剩 6 耐！
+    -- 推进第 3 帧（elapsed = 3/30 = 0.10s），冷却到期，再次触发碰撞：p1 槽 0 (10耐) 与 p2 槽 1 (10耐) 同碎！
     host:tick_frames(rt, 1, 1 / 30)
-    assert.same({ 0, 14, 14 }, p1.blades)
-    assert.same({ 10, 6, 10 }, p2.blades)
+    assert.same({ 0, 20, 20 }, p1.blades)
+    assert.same({ 10, 0, 10 }, p2.blades)
     assert.are.equal(6, char1.attrs.B_Mask) -- 2 + 4 = 6（槽 0 缺口）
   end)
 end)
@@ -290,17 +292,17 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.are.equal(0, p1.blades[1])
-    assert.are.equal(4, p2.blades[3])
+    assert.are.equal(10, p2.blades[3])
     assert.are.equal(100, p2.health)
     assert.are.equal(100, host:get_character("p2").controller.health)
 
-    -- 对照验证：把 p1 升至 Lv3（20 耐回满刀），再次在完全相同相对位置对撞（t=12.0s 时 baseTheta=0）：
-    -- 此时 p1 槽 0 (20耐) 反过来打碎 p2 槽 2 (14耐) 后自身仍剩 6 耐存活，
-    -- 因此阶段 3 存活刀命中 p2 本体扣 20 HP（剩 80），且刀碰人不额外消耗刀耐久（仍剩 6 耐）！
+    -- 对照验证：把 p1 升至 Lv3（30 耐回满刀），再次在完全相同相对位置对撞（t=12.0s 时 baseTheta=0）：
+    -- 此时 p1 槽 0 (30耐) 反过来打碎 p2 槽 2 (20耐) 后自身仍剩 10 耐存活，
+    -- 因此阶段 3 存活刀命中 p2 本体扣 30 HP（剩 70），且刀碰人不额外消耗刀耐久（仍剩 10 耐）！
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     rt:_sync_player(p1, host.now())
-    assert.are.equal(20, p1.stats.bladeMaxDur)
+    assert.are.equal(30, p1.stats.bladeMaxDur)
     Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.HEAL_ALL, host.now())
     rt:_sync_player(p2, host.now())
 
@@ -311,10 +313,72 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     host:set_player_position("p2", 2.8, 2.0, 0.55)
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(6, p1.blades[1])
+    assert.are.equal(10, p1.blades[1])
     assert.are.equal(0, p2.blades[3])
-    assert.are.equal(80, p2.health)
-    assert.are.equal(80, host:get_character("p2").controller.health)
+    assert.are.equal(70, p2.health)
+    assert.are.equal(70, host:get_character("p2").controller.health)
+  end)
+
+  it("满配内战（Lv10=100攻 / 10刀 / 400 HP）10 刀位碰撞无越界且 400 HP 需 4 刀击杀", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 43 })
+    local rt = Runtime.new(host)
+
+    rt:on_player_join("atk", "MaxAtk")
+    rt:on_player_join("def", "MaxDef")
+    local atk = rt:get_player("atk")
+    local def = rt:get_player("def")
+
+    -- 双方全部升满至 Lv10（10刀/100攻/270°/7.5m/400HP）
+    for _, p in ipairs({ atk, def }) do
+      for _ = 1, 10 do
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
+      end
+      p.shieldEnd = 0.0
+      rt:_sync_player(p, host.now())
+    end
+
+    assert.are.equal(10, atk.stats.bladeCount)
+    assert.are.equal(100, atk.stats.bladeMaxDur)
+    assert.are.equal(400, def.stats.maxHealth)
+    assert.are.equal(1023, host:get_character("atk").attrs.B_Mask)
+
+    -- 1) 双方 10 刀交错对撞 1 帧无越界、发生正常碎刀并同步有效 10 位 bitmask
+    host:set_player_position("atk", 0.0, 2.0, 0.0)
+    host:set_player_position("def", 12.0, 2.0, 0.0)
+    host:tick_frames(rt, 1, 1 / 30)
+    local maskAtk = host:get_character("atk").attrs.B_Mask
+    local maskDef = host:get_character("def").attrs.B_Mask
+    assert.is_true(maskAtk >= 0 and maskAtk <= 1023)
+    assert.is_true(maskDef >= 0 and maskDef <= 1023)
+
+    -- 2) 验证 400 HP 面对 Lv10 单刀 100 攻需精确 4 刀击杀（遵守 0.25s 受击保护窗）
+    Stats.refill_blades(atk)
+    def.blades = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+    def.health = 400
+    rt:_sync_player(atk, host.now())
+    rt:_sync_player(def, host.now())
+
+    local expectedHpAfterHit = { 300, 200, 100, 0 }
+    for hitIdx = 1, 4 do
+      local ang = Geometry.base_angle(atk.anchor, host.now() + 1 / 60)
+      host:set_player_position("atk", 0.0, 2.0, 0.0)
+      host:set_player_position("def", 3.0 * math.cos(ang), 2.0, 3.0 * math.sin(ang))
+      host:tick_frames(rt, 1, 1 / 30)
+      assert.are.equal(expectedHpAfterHit[hitIdx], def.health)
+      if hitIdx < 4 then
+        assert.are.equal(Config.PLAYER_STATE.ALIVE, def.state)
+        -- 拉开 8 帧超过 0.25s 受击保护窗
+        host:set_player_position("def", -150.0, 2.0, -150.0)
+        host:tick_frames(rt, 8, 1 / 30)
+      else
+        assert.are.equal(Config.PLAYER_STATE.DEAD, def.state)
+        assert.are.equal(1, atk.killCount)
+      end
+    end
   end)
 
   it("0.25s 同攻击者受击保护与多攻击者独立伤害结算；无敌保护罩不伤人也不受伤", function()
@@ -491,10 +555,10 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
     assert.are.equal(0, char1.attrs.B_Mask)
     assert.same({ 0, 0, 0 }, p1.blades)
 
-    -- 第 90 帧（满 3.0s），0 号槽再生 1 把 Lv2 满耐久刀 (14 耐)，其余槽位仍为 0 (B_Mask = 1)
+    -- 第 90 帧（满 3.0s），0 号槽再生 1 把 Lv2 满耐久刀 (20 耐)，其余槽位仍为 0 (B_Mask = 1)
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(1, char1.attrs.B_Mask)
-    assert.same({ 14, 0, 0 }, p1.blades)
+    assert.same({ 20, 0, 0 }, p1.blades)
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
 
     local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
@@ -503,7 +567,7 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
       if ev.type == "blade_reforge" and ev.userId == "p1" then
         sawReforge = true
         assert.are.equal(0, ev.slot)
-        assert.are.equal(14, ev.bladeMaxDur)
+        assert.are.equal(20, ev.bladeMaxDur)
       end
     end
     assert.is_true(sawReforge)
@@ -658,7 +722,7 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
 
     assert.are.equal(0, count_map(host:get_soul_orbs()))
     assert.are.equal(2, picker.stats.bladeLevel)
-    assert.same({ 14, 14, 14 }, picker.blades)
+    assert.same({ 20, 20, 20 }, picker.blades)
     assert.are.equal(0.0, picker.reforgeEnd)
     assert.are.equal(7, host:get_character("picker").attrs.B_Mask)
 
@@ -692,7 +756,7 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
 
     assert.are.equal(0, count_map(host:get_soul_orbs()))
     assert.are.equal(80, picker.health) -- 60 + 20% * 100
-    assert.same({ 207, 207, 207 }, picker.blades)
+    assert.same({ 100, 100, 100 }, picker.blades)
   end)
 
   it("同帧多人触碰同一灵魂强化球时优先归属距离最近者，距离相等按 UserId 字典序裁决", function()
