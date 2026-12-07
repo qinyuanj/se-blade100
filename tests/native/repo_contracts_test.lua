@@ -290,7 +290,7 @@ describe("repo mechanical contracts", function()
     assert.is_true(disabled.EggyLiftStart)
     assert.is_true(disabled.Climbing)
     assert.is_true(disabled.EggyRush)
-    assert.is_true(disabled.EggyRoll)
+    assert.is_nil(disabled.EggyRoll)
     assert.is_nil(disabled.Jumping)
 
     assert.is_true(Config.SAFE_HALF_EXTENT < Config.ARENA_HALF_EXTENT)

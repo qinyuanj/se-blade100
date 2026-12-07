@@ -38,8 +38,10 @@ local RANK_BRONZE_COLOR = { r = 205, g = 138, b = 72,  a = 255, _euiKind = "Colo
 -- 内部工具函数
 -- ============================================================================
 local function scaled_font(basePx, scale, minPx)
-  local v = math.floor(basePx * (scale or 1.0) + 0.5)
-  local floorPx = minPx or 11
+  local s = scale or 1.0
+  local effBase = math.max(STYLE.FONT_MICRO or 20, basePx or STYLE.FONT_BODY or 26)
+  local v = math.floor(effBase * s + 0.5)
+  local floorPx = math.max(minPx or 12, math.floor((STYLE.FONT_MICRO or 20) * s + 0.5))
   if v < floorPx then
     return floorPx
   end
@@ -560,7 +562,7 @@ local function build_view(self, ctx)
   end
 
   -- 2) 子范围切换栏（仅 kill / respawn 显示）
-  local scopeBarH = math.floor(44 * scale)
+  local scopeBarH = math.floor(52 * scale)
   local scopeTopY = tabStripTopY - tabBarH - math.floor(6 * scale)
   local scopeCenterY = scopeTopY - scopeBarH * 0.5
 
@@ -576,8 +578,8 @@ local function build_view(self, ctx)
   })
   self.nodes.scopeBar = scopeBar
 
-  local scopeBtnW = math.floor(156 * scale)
-  local scopeBtnH = math.max(28, scopeBarH - math.floor(10 * scale))
+  local scopeBtnW = math.floor(196 * scale)
+  local scopeBtnH = math.max(32, scopeBarH - math.floor(10 * scale))
   local roomBtn = UiStyle.CreateColorBtn(world, {
     parent     = scopeBar,
     name       = "btn_scope_room",
@@ -700,7 +702,7 @@ local function build_view(self, ctx)
       TouchEnabled = false,
     })
 
-    local rankLblW = math.floor(48 * scale)
+    local rankLblW = math.floor(64 * scale)
     local rankLabel = UiStyle.CreateLabel(world, {
       parent       = rowBg,
       name         = "label_rowRank_" .. tostring(i),
@@ -715,8 +717,8 @@ local function build_view(self, ctx)
       touchEnabled = false,
     }, api)
 
-    local tagW = math.floor(136 * scale)
-    local scoreW = math.floor(130 * scale)
+    local tagW = math.floor(160 * scale)
+    local scoreW = math.floor(152 * scale)
     local nameX = 24 * scale + iconSz + rankLblW
     local nameW = math.max(100, rW - nameX - scoreW - tagW - 24 * scale)
 
@@ -841,8 +843,8 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  local openPlatBtnW = math.floor(260 * scale)
-  local openPlatBtnH = math.max(40, math.floor(52 * scale))
+  local openPlatBtnW = math.floor(320 * scale)
+  local openPlatBtnH = math.max(44, math.floor(58 * scale))
   local openPlatBtn = world:CreateUnit("EUIButton", {
     Parent             = platPanel,
     Name               = "btn_openPlatformBoard",

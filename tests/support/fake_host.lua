@@ -82,7 +82,7 @@ function FakeHost.new(opts)
       EggyLiftStart = false,
       Climbing = false,
       EggyRush = false,
-      EggyRoll = false,
+      EggyRoll = true,
       Jumping = true,
     }
     if char.isBot or Config.is_bot_user_id(userId) then
@@ -224,6 +224,14 @@ function FakeHost.new(opts)
       if controllerProps.jumpingEnabled ~= nil then
         char.controller.states = char.controller.states or {}
         char.controller.states.Jumping = controllerProps.jumpingEnabled
+        local rollEnabled = controllerProps.rollEnabled
+        if rollEnabled == nil then
+          rollEnabled = controllerProps.jumpingEnabled
+        end
+        char.controller.states.EggyRoll = rollEnabled
+      elseif controllerProps.rollEnabled ~= nil then
+        char.controller.states = char.controller.states or {}
+        char.controller.states.EggyRoll = controllerProps.rollEnabled
       end
       if controllerProps.visible ~= nil then
         char.visible = controllerProps.visible

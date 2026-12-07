@@ -31,7 +31,7 @@ local GM_ACK_ERROR_TIPS = {
   player_dead         = "死亡状态无法执行该操作",
   dummy_limit_reached = "靶场假人已达上限(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
   quota_exceeded      = "GM生成物已达上限",
-  no_dummy            = "场上暂无存活假人",
+  no_dummy            = "场上暂无在场假人",
   ai_unavailable      = "AI 管理器未就绪",
 }
 
@@ -2326,7 +2326,7 @@ local function make_se_ui_host(e, rootNode, clientHost, sessionConns, opts, isSt
 end
 
 local function disable_native_actions(disableFn, e, isCustom)
-  disableFn("RollButton")
+  -- 保留原生 RollButton（默认滚动技能），仅隐藏扑飞/举起/战斗按钮
   disableFn("RushButton")
   disableFn("LiftButton")
   local hasBattle = e and e.Enums and e.Enums.CoreGuiType and e.Enums.CoreGuiType.BattleButton ~= nil

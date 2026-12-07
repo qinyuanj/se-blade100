@@ -258,8 +258,22 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_false(char1.Controller.stateEnabled.EggyLiftStart)
     assert.is_false(char1.Controller.stateEnabled.Climbing)
     assert.is_false(char1.Controller.stateEnabled.EggyRush)
-    assert.is_false(char1.Controller.stateEnabled.EggyRoll)
+    assert.is_true(char1.Controller.stateEnabled.EggyRoll)
     assert.is_true(char1.Controller.stateEnabled.Jumping)
+
+    -- 眩晕态动态禁用 EggyRoll，眩晕结束后恢复 true
+    local p1State = started.runtime:get_player("u1")
+    local t0 = started.host.now()
+    p1State.shieldEnd = 0
+    p1State.stunEnd = t0 + 1.0
+    started.runtime:_sync_player(p1State, t0)
+    assert.is_false(char1.Controller.stateEnabled.EggyRoll)
+    for _ = 1, 35 do
+      driver.tick(1 / 30)
+    end
+    assert.is_true(char1.Controller.stateEnabled.EggyRoll)
+    p1State.shieldEnd = started.host.now() + 5.0
+    started.runtime:_sync_player(p1State, started.host.now())
     assert.are.equal(100, char1.Controller.Health)
     assert.are.equal(3, char1.attrs.B_Count)
     assert.are.equal(7, char1.attrs.B_Mask)

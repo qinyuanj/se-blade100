@@ -23,9 +23,11 @@ UiHudView.__index = UiHudView
 
 local BANNER_DURATION = 1.8
 local TIP_THROTTLE_SECONDS = 0.8
-local MAX_BLADE_SLOTS = Config.MAX_BLADE_COUNT or 8
+local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 8, 10)
 local REFORGE_DURATION = Config.REFORGE_DURATION or 3.0
 local MAX_SHIELD_DURATION = Config.MAX_SHIELD_DURATION or 15.0
+local HP_FLASH_DURATION = 0.35
+local HP_DELTA_DURATION = 0.85
 
 local FCT_POOL_SIZE = COMBAT_JUICE.FCT_POOL_SIZE or 10
 local FCT_LIFETIME = COMBAT_JUICE.FCT_LIFETIME or 0.75
@@ -129,9 +131,12 @@ local function resolve_resolution(ctx)
 end
 
 local function scale_font(baseSize, scale)
-  local fs = math.floor((baseSize or 18) * (scale or 1) + 0.5)
-  if fs < 11 then
-    return 11
+  local s = scale or 1
+  local effBase = math.max(STYLE.FONT_MICRO or 20, baseSize or STYLE.FONT_BODY or 26)
+  local fs = math.floor(effBase * s + 0.5)
+  local minFs = math.max(12, math.floor((STYLE.FONT_MICRO or 20) * s + 0.5))
+  if fs < minFs then
+    return minFs
   end
   return fs
 end
@@ -528,6 +533,11 @@ function UiHudView.new()
   self._hpGhostPct = 100
   self._hpGhostHoldUntil = 0.0
   self._hpGhostInitialized = false
+  self._lastHealthVal = nil
+  self._hpFlashRemain = 0.0
+  self._hpFlashKind = nil
+  self._hpDeltaRemain = 0.0
+  self._statsExpanded = true
   self._vignetteAlpha = 0.0
   self._vignetteBias = { top = 1.0, bottom = 1.0, left = 1.0, right = 1.0 }
   self._fctSlots = {}
@@ -617,6 +627,11 @@ local function init_instance(self, ctx)
   self._hpGhostPct = 100
   self._hpGhostHoldUntil = 0.0
   self._hpGhostInitialized = false
+  self._lastHealthVal = nil
+  self._hpFlashRemain = 0.0
+  self._hpFlashKind = nil
+  self._hpDeltaRemain = 0.0
+  self._statsExpanded = true
   self._vignetteAlpha = 0.0
   self._vignetteBias = { top = 1.0, bottom = 1.0, left = 1.0, right = 1.0 }
   self._fctSlots = {}
@@ -741,7 +756,7 @@ local function init_instance(self, ctx)
     y              = hpH * 0.5,
     w              = hpW,
     h              = hpH,
-    fontSize       = scale_font(STYLE.FONT_BADGE, scale),
+    fontSize       = scale_font(STYLE.FONT_HUD_NUM, scale),
     textColor      = STYLE.PARCHMENT_BG_COLOR,
     outlineEnabled = true,
     outlineColor   = STYLE.BORDER_DARK_COLOR,
@@ -750,14 +765,35 @@ local function init_instance(self, ctx)
     zOrder         = 4,
   }, api)
 
+  -- 血量增减跳字提示（固定在血条右上角，受击显示 -XX 红字，回血显示 +XX 绿字）
+  local labelHpDelta = UiStyle.CreateLabel(world, {
+    parent         = panelTopOuter,
+    name           = "label_hpDelta",
+    text           = "",
+    x              = topW - 72 * scale,
+    y              = topH + 14 * scale,
+    w              = 144 * scale,
+    h              = 36 * scale,
+    fontSize       = scale_font(STYLE.FONT_BODY, scale),
+    textColor      = COLOR.FCT_VICTIM,
+    hAlign         = hAlignRight,
+    outlineEnabled = true,
+    outlineColor   = FCT_OUTLINE_COLOR,
+    outlineWidth   = 2,
+    visible        = false,
+    opacity        = 0.0,
+    touchEnabled   = false,
+    zOrder         = 8,
+  }, api)
+
   local labelTopSummary = UiStyle.CreateLabel(world, {
     parent       = panelTopInner,
     name         = "label_topSummary",
     text         = "Lv.1 (10攻/耐) · 击杀 0",
-    x            = topInnerW * 0.5 - 26 * scale,
-    y            = 16 * scale,
-    w            = topInnerW - 78 * scale,
-    h            = 24 * scale,
+    x            = topInnerW * 0.5 - 46 * scale,
+    y            = 20 * scale,
+    w            = topInnerW - 116 * scale,
+    h            = 30 * scale,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hAlignLeft,
@@ -770,10 +806,10 @@ local function init_instance(self, ctx)
     image        = STYLE.ASSET_SOLID,
     color        = STYLE.LEADER_RED_COLOR,
     stretchArea  = STYLE.SA_PANEL,
-    x            = topInnerW - 40 * scale,
-    y            = 16 * scale,
-    w            = 68 * scale,
-    h            = 22 * scale,
+    x            = topInnerW - 56 * scale,
+    y            = 20 * scale,
+    w            = 96 * scale,
+    h            = 30 * scale,
     visible      = false,
     touchEnabled = false,
     zOrder       = 2,
@@ -782,20 +818,20 @@ local function init_instance(self, ctx)
     parent       = badgeLeaderTop,
     name         = "img_leaderCrown",
     image        = STYLE.ASSET_CROWN,
-    x            = 12 * scale,
-    y            = 11 * scale,
-    w            = 16 * scale,
-    h            = 16 * scale,
+    x            = 16 * scale,
+    y            = 15 * scale,
+    w            = 20 * scale,
+    h            = 20 * scale,
     touchEnabled = false,
   })
   UiStyle.CreateLabel(world, {
     parent       = badgeLeaderTop,
     name         = "label_leaderTag",
     text         = "榜首",
-    x            = 42 * scale,
-    y            = 11 * scale,
-    w            = 44 * scale,
-    h            = 20 * scale,
+    x            = 60 * scale,
+    y            = 15 * scale,
+    w            = 60 * scale,
+    h            = 28 * scale,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
     textColor    = STYLE.PARCHMENT_BG_COLOR,
     touchEnabled = false,
@@ -807,12 +843,18 @@ local function init_instance(self, ctx)
   self.nodes.bar_hp = barHp
   self.nodes.bar_shieldOverlay = barShield
   self.nodes.label_hp = labelHp
+  self.nodes.label_hpDelta = labelHpDelta
   self.nodes.label_topSummary = labelTopSummary
   self.nodes.badge_leaderTop = badgeLeaderTop
 
   self.cache.hpGhostPercent = 100
   self.cache.hpPercent = 100
   self.cache.hpText = "HP 100/100"
+  self.cache.hpOuterColor = color_key(STYLE.WOOD_OUTER_COLOR)
+  self.cache.hpDeltaVisible = false
+  self.cache.hpDeltaText = ""
+  self.cache.hpDeltaOpacity = 0.0
+  self.cache.hpDeltaColor = color_key(COLOR.FCT_VICTIM)
   self.cache.shieldBarVisible = false
   self.cache.shieldBarPercent = 0
   self.cache.topSummaryText = "Lv.1 (10攻/耐) · 击杀 0"
@@ -851,10 +893,10 @@ local function init_instance(self, ctx)
   self.nodes.bladeSlots = {}
   self.nodes.bladeSlotLabels = {}
 
-  local slotW = math.floor(24 * scale)
-  local slotH = math.floor(28 * scale)
-  local slotStep = math.floor(28 * scale)
-  local slotStartX = 22 * scale
+  local slotW = math.floor(38 * scale)
+  local slotH = math.floor(38 * scale)
+  local slotStep = math.floor(42 * scale)
+  local slotStartX = 28 * scale
   for i = 1, MAX_BLADE_SLOTS do
     local slotName = "img_bladeSlot_" .. tostring(i)
     local isInitVisible = (i <= 3)
@@ -898,18 +940,18 @@ local function init_instance(self, ctx)
   local labelBladeAlive = UiStyle.CreateLabel(world, {
     parent       = panelBladeSlots,
     name         = "label_bladeAlive",
-    text         = "存活 3/3",
-    x            = bInnerW - 46 * scale,
+    text         = "刀数 3/3",
+    x            = bInnerW - 84 * scale,
     y            = bInnerH * 0.5,
-    w            = 84 * scale,
+    w            = 156 * scale,
     h            = bInnerH,
-    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    fontSize     = scale_font(STYLE.FONT_BADGE, scale),
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hAlignRight,
     touchEnabled = false,
   }, api)
   self.nodes.label_bladeAlive = labelBladeAlive
-  self.cache.bladeAliveText = "存活 3/3"
+  self.cache.bladeAliveText = "刀数 3/3"
   self.cache.bladeAliveVisible = true
 
   -- 0 刀保底重铸读条面板（30013 扇形进度 + 14118 维修图标 + 倒计时秒数）
@@ -999,12 +1041,12 @@ local function init_instance(self, ctx)
   self.cache.reforgeText = "3.0s"
 
   -- 4. 控制状态独立倒计时徽标：panel_ctrlShield / panel_ctrlStun / panel_ctrlSlow
-  local ctrlW = 148 * scale
-  local ctrlH = 30 * scale
+  local ctrlW = 196 * scale
+  local ctrlH = 40 * scale
   local ctrlY = hud.statusRowCenter.y
-  local ctrlShield = build_control_pill(world, api, panelCombatHud, "panel_ctrlShield", UiStyle.CONTROL_META.shield, hud.statusRowCenter.x - ctrlW - 8 * scale, ctrlY, ctrlW, ctrlH, scale)
-  local ctrlStun   = build_control_pill(world, api, panelCombatHud, "panel_ctrlStun",   UiStyle.CONTROL_META.stun,   hud.statusRowCenter.x,                    ctrlY, ctrlW, ctrlH, scale)
-  local ctrlSlow   = build_control_pill(world, api, panelCombatHud, "panel_ctrlSlow",   UiStyle.CONTROL_META.slow,   hud.statusRowCenter.x + ctrlW + 8 * scale, ctrlY, ctrlW, ctrlH, scale)
+  local ctrlShield = build_control_pill(world, api, panelCombatHud, "panel_ctrlShield", UiStyle.CONTROL_META.shield, hud.statusRowCenter.x - ctrlW - 10 * scale, ctrlY, ctrlW, ctrlH, scale)
+  local ctrlStun   = build_control_pill(world, api, panelCombatHud, "panel_ctrlStun",   UiStyle.CONTROL_META.stun,   hud.statusRowCenter.x,                     ctrlY, ctrlW, ctrlH, scale)
+  local ctrlSlow   = build_control_pill(world, api, panelCombatHud, "panel_ctrlSlow",   UiStyle.CONTROL_META.slow,   hud.statusRowCenter.x + ctrlW + 10 * scale, ctrlY, ctrlW, ctrlH, scale)
 
   self.nodes.panel_ctrlShield = ctrlShield.root
   self.nodes.label_ctrlShield = ctrlShield.label
@@ -1016,34 +1058,86 @@ local function init_instance(self, ctx)
   self.cache.ctrlStunVisible = false
   self.cache.ctrlSlowVisible = false
 
-  -- 5. Exp 1 = 1A：左侧安全带常驻 6 项成长微标（panel_stat_lv .. panel_stat_hp）
+  -- 5. 右侧可收放技能板（迷你榜下方 2x3 网格 + 独立收起/展开按钮，默认展开 D6=A）
+  local toggleW = hud.statsToggleSize.w
+  local toggleH = hud.statsToggleSize.h
+  local statsToggleHandle = UiStyle.CreateColorBtn(world, {
+    parent       = panelCombatHud,
+    name         = "btn_statsToggle",
+    x            = hud.statsToggleCenter.x,
+    y            = hud.statsToggleCenter.y,
+    w            = toggleW,
+    h            = toggleH,
+    color        = STYLE.WOOD_MID_COLOR,
+    pressColor   = STYLE.PARCHMENT_INSET_COLOR,
+    text         = "属性面板 ▲",
+    textColor    = STYLE.TXT_INK_COLOR,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    stretchArea  = STYLE.SA_PANEL,
+    touchEnabled = true,
+    swallowTouch = true,
+    zOrder       = 12,
+    onClick      = function()
+      self:ToggleStatsExpanded()
+    end,
+  }, api)
+  for _, c in ipairs(statsToggleHandle.conns) do
+    self.conns[#self.conns + 1] = c
+  end
+  self.nodes.btn_statsToggle = statsToggleHandle.root
+  self.nodes.label_statsToggle = statsToggleHandle.label
+
+  local gridW = hud.statsPanelSize.w
+  local gridH = hud.statsPanelSize.h
+  local gridPad = hud.statsGridPad or (8 * scale)
+  local gridGapX = hud.statsGridGapX or (8 * scale)
+  local gridGapY = hud.statsGridGapY or (8 * scale)
   local statW = hud.statsItemSize.w
   local statH = hud.statsItemSize.h
-  local statStepY = hud.statsItemStepY
-  local statCenterX = hud.statsColCenter.x
-  local statCenterY = hud.statsColCenter.y
+
+  local panelStatsGrid = create_image(world, api, {
+    parent       = panelCombatHud,
+    name         = "panel_statsGrid",
+    image        = STYLE.ASSET_SOLID,
+    color        = STYLE.WOOD_OUTER_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = hud.statsPanelCenter.x,
+    y            = hud.statsPanelCenter.y,
+    w            = gridW,
+    h            = gridH,
+    visible      = true,
+    touchEnabled = false,
+    zOrder       = 11,
+  })
+  self.nodes.panel_statsGrid = panelStatsGrid
+  self.cache.statsExpanded = true
+  self.cache.statsToggleText = "属性面板 ▲"
 
   self.nodes.statPanels = {}
   self.nodes.statLabels = {}
   self.nodes.statCapBadges = {}
 
   for idx, meta in ipairs(UiStyle.STAT_META) do
-    local offsetIdx = 3.5 - idx
-    local sy = statCenterY + offsetIdx * statStepY
+    local colIdx = (idx - 1) % 2
+    local rowIdx = math.floor((idx - 1) / 2)
+    local sx = gridPad + colIdx * (statW + gridGapX) + statW * 0.5
+    local sy = gridH - gridPad - rowIdx * (statH + gridGapY) - statH * 0.5
     local pName = "panel_stat_" .. meta.key
     local outer = create_image(world, api, {
-      parent       = panelCombatHud,
+      parent       = panelStatsGrid,
       name         = pName,
       image        = STYLE.ASSET_SOLID,
       color        = STYLE.WOOD_OUTER_COLOR,
       stretchArea  = STYLE.SA_PANEL,
-      x            = statCenterX,
+      x            = sx,
       y            = sy,
       w            = statW,
       h            = statH,
       touchEnabled = false,
-      zOrder       = 10,
+      zOrder       = 1,
     })
+    local innerW = statW - 4 * scale
+    local innerH = statH - 4 * scale
     local inner = create_image(world, api, {
       parent       = outer,
       name         = pName .. "_inner",
@@ -1052,44 +1146,57 @@ local function init_instance(self, ctx)
       stretchArea  = STYLE.SA_PANEL,
       x            = statW * 0.5,
       y            = statH * 0.5,
-      w            = statW - 4 * scale,
-      h            = statH - 4 * scale,
+      w            = innerW,
+      h            = innerH,
       touchEnabled = false,
     })
-    local iconSz = math.floor(22 * scale)
+    local iconSz = math.floor(26 * scale)
     create_image(world, api, {
       parent       = inner,
       name         = "img_statIcon_" .. meta.key,
       image        = meta.icon,
-      x            = iconSz * 0.5 + 6 * scale,
-      y            = (statH - 4 * scale) * 0.5,
+      x            = iconSz * 0.5 + 8 * scale,
+      y            = innerH - iconSz * 0.5 - 6 * scale,
       w            = iconSz,
       h            = iconSz,
       touchEnabled = false,
     })
+    UiStyle.CreateLabel(world, {
+      parent       = inner,
+      name         = "label_statName_" .. meta.key,
+      text         = meta.shortLabel,
+      x            = iconSz + 52 * scale,
+      y            = innerH - iconSz * 0.5 - 6 * scale,
+      w            = innerW - iconSz - 16 * scale,
+      h            = 26 * scale,
+      fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+      textColor    = STYLE.TXT_MUTED_COLOR,
+      hAlign       = hAlignLeft,
+      touchEnabled = false,
+    }, api)
     local valLabel = UiStyle.CreateLabel(world, {
       parent       = inner,
       name         = "label_stat_" .. meta.key,
       text         = meta.shortLabel,
-      x            = iconSz + 46 * scale,
-      y            = (statH - 4 * scale) * 0.5,
-      w            = statW - iconSz - 48 * scale,
-      h            = statH - 4 * scale,
-      fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+      x            = innerW * 0.5 + 4 * scale,
+      y            = 20 * scale,
+      w            = innerW - 14 * scale,
+      h            = 30 * scale,
+      fontSize     = scale_font(STYLE.FONT_BADGE, scale),
       textColor    = STYLE.TXT_INK_COLOR,
       hAlign       = hAlignLeft,
       touchEnabled = false,
     }, api)
-    local capW = 36 * scale
-    local capH = 18 * scale
+    local capW = 54 * scale
+    local capH = 24 * scale
     local capBadge = create_image(world, api, {
       parent       = inner,
       name         = "badge_statCap_" .. meta.key,
       image        = STYLE.ASSET_SOLID,
       color        = STYLE.CAP_BADGE_COLOR,
       stretchArea  = STYLE.SA_PANEL,
-      x            = statW - capW * 0.5 - 6 * scale,
-      y            = (statH - 4 * scale) * 0.5,
+      x            = innerW - capW * 0.5 - 4 * scale,
+      y            = innerH - capH * 0.5 - 4 * scale,
       w            = capW,
       h            = capH,
       visible      = false,
@@ -1104,7 +1211,7 @@ local function init_instance(self, ctx)
       y            = capH * 0.5,
       w            = capW,
       h            = capH,
-      fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.85),
+      fontSize     = scale_font(STYLE.FONT_MICRO, scale),
       textColor    = STYLE.PARCHMENT_BG_COLOR,
       touchEnabled = false,
     }, api)
@@ -1118,7 +1225,7 @@ local function init_instance(self, ctx)
     self.cache["statOuter_" .. meta.key] = color_key(STYLE.WOOD_OUTER_COLOR)
   end
 
-  -- 6. Exp 4 = 4B：跳跃键左上方 45° 安全位主动道具实木格（11089 / 11094）
+  -- 6. 放大主动道具实木格（164x164px，避开跳跃键、RollButton 与展开态技能板）
   local itemW, itemH = hud.useItemSize.w, hud.useItemSize.h
   local btnUseHeldItem = world:CreateUnit("EUIButton", {
     Parent              = panelCombatHud,
@@ -1168,23 +1275,23 @@ local function init_instance(self, ctx)
     name         = "label_heldItem",
     text         = "无道具",
     x            = itemW * 0.5,
-    y            = itemH * 0.20,
-    w            = itemW - 8 * scale,
-    h            = 26 * scale,
-    fontSize     = scale_font(STYLE.FONT_BADGE, scale),
+    y            = itemH * 0.19,
+    w            = itemW - 10 * scale,
+    h            = 34 * scale,
+    fontSize     = scale_font(STYLE.FONT_BODY, scale),
     textColor    = STYLE.BTN_DISABLED_TXT_COLOR,
     touchEnabled = false,
     zOrder       = 3,
   }, api)
-  local keyBadgeW, keyBadgeH = 36 * scale, 22 * scale
+  local keyBadgeW, keyBadgeH = 48 * scale, 28 * scale
   local badgeHeldKey = create_image(world, api, {
     parent       = btnUseHeldItem,
     name         = "badge_heldKey",
     image        = STYLE.ASSET_SOLID,
     color        = STYLE.BORDER_DARK_COLOR,
     stretchArea  = STYLE.SA_PANEL,
-    x            = itemW - keyBadgeW * 0.5 - 4 * scale,
-    y            = itemH - keyBadgeH * 0.5 - 4 * scale,
+    x            = itemW - keyBadgeW * 0.5 - 6 * scale,
+    y            = itemH - keyBadgeH * 0.5 - 6 * scale,
     w            = keyBadgeW,
     h            = keyBadgeH,
     touchEnabled = false,
@@ -1203,7 +1310,7 @@ local function init_instance(self, ctx)
     touchEnabled = false,
   }, api)
 
-  local lockBadgeW, lockBadgeH = 86 * scale, 20 * scale
+  local lockBadgeW, lockBadgeH = 112 * scale, 28 * scale
   local badgeHeldLock = create_image(world, api, {
     parent       = btnUseHeldItem,
     name         = "badge_heldLock",
@@ -1211,7 +1318,7 @@ local function init_instance(self, ctx)
     color        = STYLE.REFORGE_CRIMSON_COLOR,
     stretchArea  = STYLE.SA_PANEL,
     x            = itemW * 0.5,
-    y            = 4 * scale,
+    y            = 6 * scale,
     w            = lockBadgeW,
     h            = lockBadgeH,
     visible      = false,
@@ -1226,7 +1333,7 @@ local function init_instance(self, ctx)
     y            = lockBadgeH * 0.5,
     w            = lockBadgeW,
     h            = lockBadgeH,
-    fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.88),
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
     textColor    = STYLE.PARCHMENT_BG_COLOR,
     touchEnabled = false,
   }, api)
@@ -1294,20 +1401,20 @@ local function init_instance(self, ctx)
     parent       = btnOpenBoards,
     name         = "img_miniTrophy",
     image        = STYLE.ASSET_TROPHY,
-    x            = 16 * scale,
-    y            = mbInnerH - 15 * scale,
-    w            = 16 * scale,
-    h            = 16 * scale,
+    x            = 18 * scale,
+    y            = mbInnerH - 18 * scale,
+    w            = 22 * scale,
+    h            = 22 * scale,
     touchEnabled = false,
   })
   UiStyle.CreateLabel(world, {
     parent       = btnOpenBoards,
     name         = "label_miniTitle",
     text         = "人屠榜 Top3",
-    x            = 84 * scale,
-    y            = mbInnerH - 15 * scale,
-    w            = 112 * scale,
-    h            = 20 * scale,
+    x            = 118 * scale,
+    y            = mbInnerH - 18 * scale,
+    w            = 168 * scale,
+    h            = 26 * scale,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hAlignLeft,
@@ -1317,11 +1424,11 @@ local function init_instance(self, ctx)
     parent       = btnOpenBoards,
     name         = "label_miniOpenHint",
     text         = "四榜 ▶",
-    x            = mbInnerW - 32 * scale,
-    y            = mbInnerH - 15 * scale,
-    w            = 56 * scale,
-    h            = 20 * scale,
-    fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.92),
+    x            = mbInnerW - 44 * scale,
+    y            = mbInnerH - 18 * scale,
+    w            = 80 * scale,
+    h            = 26 * scale,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
     textColor    = STYLE.BTN_CTA_BLUE_COLOR,
     hAlign       = hAlignRight,
     touchEnabled = false,
@@ -1337,10 +1444,10 @@ local function init_instance(self, ctx)
       name         = rowName,
       text         = initText,
       x            = mbInnerW * 0.5,
-      y            = mbInnerH - (18 + i * 19) * scale,
-      w            = mbInnerW - 14 * scale,
-      h            = 18 * scale,
-      fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.92),
+      y            = mbInnerH - (22 + i * 26) * scale,
+      w            = mbInnerW - 16 * scale,
+      h            = 25 * scale,
+      fontSize     = scale_font(STYLE.FONT_MICRO, scale),
       textColor    = STYLE.TXT_INK_COLOR,
       hAlign       = hAlignLeft,
       touchEnabled = false,
@@ -1357,9 +1464,9 @@ local function init_instance(self, ctx)
     color        = STYLE.ROW_SELF_BG_COLOR,
     stretchArea  = STYLE.SA_PANEL,
     x            = mbInnerW * 0.5,
-    y            = 14 * scale,
+    y            = 18 * scale,
     w            = mbInnerW - 10 * scale,
-    h            = 22 * scale,
+    h            = 30 * scale,
     touchEnabled = false,
   })
   local labelMiniSelf = UiStyle.CreateLabel(world, {
@@ -1367,10 +1474,10 @@ local function init_instance(self, ctx)
     name         = "label_miniSelf",
     text         = "我的排名: 暂无",
     x            = (mbInnerW - 10 * scale) * 0.5,
-    y            = 11 * scale,
+    y            = 15 * scale,
     w            = mbInnerW - 18 * scale,
-    h            = 20 * scale,
-    fontSize     = scale_font(STYLE.FONT_MICRO, scale * 0.92),
+    h            = 28 * scale,
+    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hAlignLeft,
     touchEnabled = false,
@@ -1676,6 +1783,11 @@ local function destroy_instance(self)
   self._hpGhostPct = 100
   self._hpGhostHoldUntil = 0.0
   self._hpGhostInitialized = false
+  self._lastHealthVal = nil
+  self._hpFlashRemain = 0.0
+  self._hpFlashKind = nil
+  self._hpDeltaRemain = 0.0
+  self._statsExpanded = true
   self._vignetteAlpha = 0.0
   self._vignetteBias = { top = 1.0, bottom = 1.0, left = 1.0, right = 1.0 }
   self._fctSlots = {}
@@ -1731,6 +1843,30 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
 
   local hpCurInt = to_int(ceil(health), 0)
   local hpMaxInt = to_int(ceil(maxHealth), 100)
+  if self._lastHealthVal ~= nil and hpCurInt ~= self._lastHealthVal then
+    local diff = hpCurInt - self._lastHealthVal
+    if diff < 0 then
+      self._hpFlashRemain = HP_FLASH_DURATION
+      self._hpFlashKind = "damage"
+      self._hpDeltaRemain = HP_DELTA_DURATION
+      set_color(cache, "hpOuterColor", nodes.panel_topBarOuter, COLOR.HP_FLASH_DAMAGE, api)
+      set_text(cache, "hpDeltaText", nodes.label_hpDelta, str_format("-%d", -diff))
+      set_color(cache, "hpDeltaColor", nodes.label_hpDelta, COLOR.FCT_VICTIM, api, "TextColor")
+      set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, 1.0)
+      set_visible(cache, "hpDeltaVisible", nodes.label_hpDelta, true)
+    elseif diff > 0 then
+      self._hpFlashRemain = HP_FLASH_DURATION
+      self._hpFlashKind = "heal"
+      self._hpDeltaRemain = HP_DELTA_DURATION
+      set_color(cache, "hpOuterColor", nodes.panel_topBarOuter, COLOR.HP_FLASH_HEAL, api)
+      set_text(cache, "hpDeltaText", nodes.label_hpDelta, str_format("+%d", diff))
+      set_color(cache, "hpDeltaColor", nodes.label_hpDelta, COLOR.FCT_HEAL, api, "TextColor")
+      set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, 1.0)
+      set_visible(cache, "hpDeltaVisible", nodes.label_hpDelta, true)
+    end
+  end
+  self._lastHealthVal = hpCurInt
+
   if cache._hpCur ~= hpCurInt or cache._hpMax ~= hpMaxInt then
     cache._hpCur = hpCurInt
     cache._hpMax = hpMaxInt
@@ -1761,8 +1897,9 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   end
   set_visible(cache, "leaderBadgeVisible", nodes.badge_leaderTop, hudStats.isLeader == true)
 
-  -- 2. 2B 独立刀槽灯（1..8）与 0 刀 3s 扇形重铸读条
-  local bladeCount = max(0, min(MAX_BLADE_SLOTS, to_int(hudStats.bladeCount, 0)))
+  -- 2. 2B 独立刀槽灯（1..10）与 0 刀 3s 扇形重铸读条
+  local maxBlades = math.min(Config.MAX_BLADE_COUNT or MAX_BLADE_SLOTS, MAX_BLADE_SLOTS)
+  local bladeCount = max(0, min(maxBlades, to_int(hudStats.bladeCount, 0)))
   local mask = maskOverride
   if mask == nil then
     mask = hudStats.mask
@@ -1850,7 +1987,7 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
     if cache._aliveBladeCnt ~= aliveBladeCount or cache._aliveBladeTot ~= bladeCount then
       cache._aliveBladeCnt = aliveBladeCount
       cache._aliveBladeTot = bladeCount
-      set_text(cache, "bladeAliveText", nodes.label_bladeAlive, str_format("存活 %d/%d", aliveBladeCount, bladeCount))
+      set_text(cache, "bladeAliveText", nodes.label_bladeAlive, str_format("刀数 %d/%d", aliveBladeCount, bladeCount))
     end
   end
 
@@ -1910,7 +2047,7 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   end
 
   if ctrlCount > 0 then
-    local stepX = 156 * scale
+    local stepX = 206 * scale
     local baseCenterX = layout.hud.statusRowCenter.x
     local ctrlY = layout.hud.statusRowCenter.y
     local halfSpan = (ctrlCount + 1) * 0.5
@@ -1935,7 +2072,7 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   end
   if cache._statCnt ~= bladeCount then
     cache._statCnt = bladeCount
-    set_text(cache, STAT_TEXT_KEYS.cnt, statLabels.cnt, str_format("%d/%d", bladeCount, MAX_BLADE_SLOTS))
+    set_text(cache, STAT_TEXT_KEYS.cnt, statLabels.cnt, str_format("%d/%d", bladeCount, Config.MAX_BLADE_COUNT or MAX_BLADE_SLOTS))
   end
   local spdInt = to_round_int(hudStats.bladeSpeedDeg, 90)
   if cache._statSpd ~= spdInt then
@@ -2432,7 +2569,7 @@ local function step_instance(self, now, dt)
   local cache = self.cache
   local api = self.api
 
-  -- 1. 血条 Ghost Bar 延迟追赶
+  -- 1. 血条 Ghost Bar 延迟追赶与增减动效衰减
   if self._hpGhostInitialized and self._hpGhostPct > self._hpTargetPct and effDt > 0 and tNow >= (self._hpGhostHoldUntil or 0) then
     local speed = COMBAT_JUICE.GHOST_BAR_CATCHUP_SPEED or 55.0
     self._hpGhostPct = max(self._hpTargetPct, self._hpGhostPct - speed * effDt)
@@ -2441,6 +2578,26 @@ local function step_instance(self, now, dt)
       self._hpGhostPct = self._hpTargetPct
     end
     set_ghost_percent(cache, "hpGhostPercent", nodes.bar_hpGhost, self._hpGhostPct, reached)
+  end
+
+  if (self._hpFlashRemain or 0) > 0 and effDt > 0 then
+    self._hpFlashRemain = max(0.0, self._hpFlashRemain - effDt)
+    if self._hpFlashRemain <= 0 then
+      self._hpFlashKind = nil
+      set_color(cache, "hpOuterColor", nodes.panel_topBarOuter, STYLE.WOOD_OUTER_COLOR, api)
+    end
+  end
+
+  if (self._hpDeltaRemain or 0) > 0 and effDt > 0 then
+    self._hpDeltaRemain = max(0.0, self._hpDeltaRemain - effDt)
+    if self._hpDeltaRemain <= 0 then
+      set_visible(cache, "hpDeltaVisible", nodes.label_hpDelta, false)
+      set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, 0.0)
+    else
+      local ratio = self._hpDeltaRemain / HP_DELTA_DURATION
+      local op = (ratio < 0.4) and max(0.0, min(1.0, ratio / 0.4)) or 1.0
+      set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, op)
+    end
   end
 
   -- 2. 受击边缘红晕衰减（归零时强制 Visible = false）
@@ -2594,6 +2751,36 @@ function UiHudView.PushFxEvent(selfOrEv, a, b, c)
 end
 
 UiHudView.OnCombatFx = UiHudView.PushFxEvent
+
+local function set_stats_expanded_instance(self, expanded)
+  if not self.initialized then
+    return false
+  end
+  local flag = (expanded == true)
+  self._statsExpanded = flag
+  set_visible(self.cache, "statsExpanded", self.nodes.panel_statsGrid, flag)
+  set_text(self.cache, "statsToggleText", self.nodes.label_statsToggle, flag and "属性面板 ▲" or "属性面板 ▼")
+  return flag
+end
+
+function UiHudView.SetStatsExpanded(selfOrFlag, maybeFlag)
+  if is_instance(selfOrFlag) then
+    return set_stats_expanded_instance(selfOrFlag, maybeFlag)
+  elseif selfOrFlag == UiHudView then
+    return set_stats_expanded_instance(get_default_instance(), maybeFlag)
+  end
+  return set_stats_expanded_instance(get_default_instance(), selfOrFlag)
+end
+
+function UiHudView.ToggleStatsExpanded(maybeSelf)
+  local inst = is_instance(maybeSelf) and maybeSelf or get_default_instance()
+  return set_stats_expanded_instance(inst, not (inst._statsExpanded == true))
+end
+
+function UiHudView.IsStatsExpanded(maybeSelf)
+  local inst = is_instance(maybeSelf) and maybeSelf or get_default_instance()
+  return inst._statsExpanded == true
+end
 
 function UiHudView.Step(selfOrNow, a, b)
   if is_instance(selfOrNow) then

@@ -1,5 +1,5 @@
 -- ============================================================================
--- 《百人转刀大比拼》双画幅（16:9 / 19.5:9）响应式屏幕预算与热区避让纯数学模块
+-- 《百人转刀大比拼》双画幅（16:9 / 20:9）响应式屏幕预算与热区避让纯数学模块
 -- 坐标系：EggyUI 原点在屏幕左下角，x 向右为正，y 向上为正
 -- 特点：零引擎依赖、require 零副作用，支持离线单元测试
 -- ============================================================================
@@ -56,13 +56,21 @@ function UiLayout.Compute(sw, sh)
       x2 = sw,
       y2 = joyH,
     },
-    -- 原生跳跃核心圆键位置（对照 HTML 1080p 基准：right 110 + 74 = 184, bottom 92 + 74 = 166）
+    -- 原生跳跃核心圆键位置（1080p 基准：right 110 + 74 = 184, bottom 92 + 74 = 166）
     jumpCore = {
       cx     = sw - 184 * scale,
       cy     = 166 * scale,
       w      = 148 * scale,
       h      = 148 * scale,
       radius = 74 * scale,
+    },
+    -- 恢复后的原生 EggyRoll 滚动核心圆键位置（跳跃键左下方，1080p 基准：cx = sw - 340, cy = 118）
+    rollCore = {
+      cx     = sw - 340 * scale,
+      cy     = 118 * scale,
+      w      = 116 * scale,
+      h      = 116 * scale,
+      radius = 58 * scale,
     },
     topLeftSys = {
       x1 = 0,
@@ -84,75 +92,182 @@ function UiLayout.Compute(sw, sh)
     },
   }
 
-  -- 战斗态 HUD 布局（0.2s 扫视层）
-  local topPanelW = math.min(520 * scale, sw * 0.30)
-  local hpBarW = math.min(480 * scale, sw * 0.28)
-  local miniBoardW = 250 * scale
-  local miniBoardH = 124 * scale
+  -- ==========================================================================
+  -- 移动端战斗态 HUD 布局（底部血条+刀槽、右侧可收放技能板、放大主动技能键）
+  -- ==========================================================================
+  -- 1) 底部中央大血条 + 刀数槽 + 控制状态条（与左下摇杆和右下 RollButton 均留 >= 210px 间距）
+  local maxBottomW = math.max(320 * scale, sw - 2 * joyW - 40 * scale)
+  local bottomBarW = math.min(640 * scale, maxBottomW)
+  local bottomMargin = 26 * scale
+  local topPanelH = 96 * scale
+  local hpBarW = bottomBarW - 32 * scale
+  local hpBarH = 44 * scale
+  local topCenterY = bottomMargin + topPanelH * 0.5
+
+  local bladeSlotsH = 54 * scale
+  local bladeSlotsCenterY = bottomMargin + topPanelH + 8 * scale + bladeSlotsH * 0.5
+  local statusRowCenterY = bladeSlotsCenterY + bladeSlotsH * 0.5 + 10 * scale + 21 * scale
+
+  -- 2) 右上角迷你前 3 名榜（严格处于 topSafeY 之下，与下方技能板右对齐）
+  local rightPanelW = 340 * scale
+  local miniBoardW = rightPanelW
+  local miniBoardH = 164 * scale
+  local miniBoardTop = topSafeY - 8 * scale
+  local miniBoardCenterY = miniBoardTop - miniBoardH * 0.5
+  local miniBoardBottom = miniBoardTop - miniBoardH
+
+  -- 3) 右侧可收放技能板（位于迷你人屠榜下方，16:9 right=48px / 20:9 right=96px，top≈314px）
+  local statsTopY = miniBoardBottom - 12 * scale
+  local statsToggleW = 196 * scale
+  local statsToggleH = 48 * scale
+  local statsToggleCenterX = sw - safeX - statsToggleW * 0.5
+  local statsToggleCenterY = statsTopY - statsToggleH * 0.5
+
+  local statsGridW = rightPanelW
+  local statsGridPad = 8 * scale
+  local statsGridGapX = 8 * scale
+  local statsGridGapY = 8 * scale
+  local statsCellW = (statsGridW - 2 * statsGridPad - statsGridGapX) * 0.5
+  local statsCellH = 74 * scale
+  local statsGridH = 2 * statsGridPad + 3 * statsCellH + 2 * statsGridGapY
+  local statsGridTop = statsTopY - statsToggleH - 8 * scale
+  local statsGridCenterX = sw - safeX - statsGridW * 0.5
+  local statsGridCenterY = statsGridTop - statsGridH * 0.5
+
+  -- 4) 放大主动技能按钮（164x164px，定位 right≈198px, bottom≈274px，零重叠避让跳跃/Roll/技能板）
+  local useItemW = 164 * scale
+  local useItemH = 164 * scale
+  local useItemRightEdge = sw - (isWide and 246 or 198) * scale
+  local useItemBottomEdge = 274 * scale
+  local useItemCenterX = useItemRightEdge - useItemW * 0.5
+  local useItemCenterY = useItemBottomEdge + useItemH * 0.5
+
+  -- 5) 高优事件轻播报条（顶部中央，低于 topSafeY 且高于 centerClear）
+  local fxBannerH = 52 * scale
+  local fxBannerW = math.min(640 * scale, sw * 0.44)
+  local fxBannerCenterY = topSafeY - fxBannerH * 0.5 - 8 * scale
 
   local hud = {
-    topCenterPos      = { x = sw * 0.5, y = sh - 60 * scale },
-    topPanelSize      = { w = topPanelW, h = 84 * scale },
-    hpBarSize         = { w = hpBarW, h = 28 * scale },
-    bladeSlotsCenter  = { x = sw * 0.5, y = sh - 134 * scale },
-    bladeSlotsSize    = { w = math.min(420 * scale, sw * 0.30), h = 44 * scale },
-    reforgeRingCenter = { x = sw * 0.5 + 152 * scale, y = sh - 134 * scale },
-    reforgeRingSize   = 48 * scale,
-    statusRowCenter   = { x = sw * 0.5, y = sh - 182 * scale },
-    -- 1A 左侧 6 项成长属性常驻微标列（位于左侧安全带 [safeX, 21%W] × [42%H, 84%H]）
-    statsColCenter    = { x = safeX + 86 * scale, y = sh * 0.63 },
-    statsItemStepY    = 44 * scale,
-    statsItemSize     = { w = 148 * scale, h = 36 * scale },
-    -- 4B 主动道具按钮（跳跃键左上方 45° 扇形防误触区：中心距 >= 160 * scale 且边缘零重叠）
-    useItemCenter     = { x = sw - 358 * scale, y = 338 * scale },
-    useItemSize       = { w = 124 * scale, h = 124 * scale },
-    -- 分层防刷屏：中上方高优事件轻播报条（位于 centerClear 上边界之上）
-    fxBannerCenter    = { x = sw * 0.5, y = sh - 228 * scale },
-    fxBannerSize      = { w = math.min(520 * scale, sw * 0.44), h = 38 * scale },
-    -- 必选 3A 右上角迷你前 3 名榜 + 本人排名入口（严格处于 topSafeY 之下）
-    miniBoardCenter   = { x = sw - safeX - miniBoardW * 0.5, y = topSafeY - miniBoardH * 0.5 - 12 * scale },
+    -- 底部大血条与摘要（保留 topCenterPos/topPanelSize/hpBarSize 命名兼容）
+    topCenterPos      = { x = sw * 0.5, y = topCenterY },
+    topPanelSize      = { w = bottomBarW, h = topPanelH },
+    hpBarSize         = { w = hpBarW, h = hpBarH },
+    -- 底部刀数槽与 0 刀重铸环
+    bladeSlotsCenter  = { x = sw * 0.5, y = bladeSlotsCenterY },
+    bladeSlotsSize    = { w = bottomBarW, h = bladeSlotsH },
+    reforgeRingCenter = { x = sw * 0.5 + bottomBarW * 0.5 - 84 * scale, y = bladeSlotsCenterY },
+    reforgeRingSize   = 46 * scale,
+    -- 紧贴底部刀数槽上方的控制状态条（低于 centerClear.y1）
+    statusRowCenter   = { x = sw * 0.5, y = statusRowCenterY },
+    -- 右侧可收放技能板（2x3 网格 + 顶部收起/展开按钮，默认展开）
+    statsToggleCenter = { x = statsToggleCenterX, y = statsToggleCenterY },
+    statsToggleSize   = { w = statsToggleW, h = statsToggleH },
+    statsPanelCenter  = { x = statsGridCenterX, y = statsGridCenterY },
+    statsPanelSize    = { w = statsGridW, h = statsGridH },
+    statsGridPad      = statsGridPad,
+    statsGridGapX     = statsGridGapX,
+    statsGridGapY     = statsGridGapY,
+    -- 兼容旧字段名（指向右侧技能板网格）
+    statsColCenter    = { x = statsGridCenterX, y = statsGridCenterY },
+    statsItemStepY    = statsCellH + statsGridGapY,
+    statsItemSize     = { w = statsCellW, h = statsCellH },
+    -- 放大主动道具按钮（164x164）
+    useItemCenter     = { x = useItemCenterX, y = useItemCenterY },
+    useItemSize       = { w = useItemW, h = useItemH },
+    -- 顶部中央高优事件轻播报条
+    fxBannerCenter    = { x = sw * 0.5, y = fxBannerCenterY },
+    fxBannerSize      = { w = fxBannerW, h = fxBannerH },
+    -- 右上角迷你前 3 名榜
+    miniBoardCenter   = { x = sw - safeX - miniBoardW * 0.5, y = miniBoardCenterY },
     miniBoardSize     = { w = miniBoardW, h = miniBoardH },
   }
 
-  -- 3A 死亡复活与永久商城左右分栏弹窗尺寸
-  local respawnModalW = math.min(1180 * scale, sw - 2 * safeX - 32 * scale)
-  local respawnModalH = math.min(820 * scale, sh * 0.86)
-  local respawnPad = 18 * scale
+  -- ==========================================================================
+  -- 全屏三段复活界面布局（铺满逻辑画布，20:9 自动加宽左右刘海留白）
+  -- ==========================================================================
+  local respawnSafeSide = isWide and (sw * 0.055) or (sw * 0.025)
+  local respawnModalW = math.max(640 * scale, sw - 2 * respawnSafeSide)
+  local respawnModalH = math.max(480 * scale, sh - 48 * scale)
+  local respawnPad = 24 * scale
   local respawnGap = 16 * scale
-  local respawnLeftW = math.floor((respawnModalW - 2 * respawnPad - respawnGap) * 0.38)
-  local respawnRightW = respawnModalW - 2 * respawnPad - respawnGap - respawnLeftW
+  local topSectionH = 168 * scale
+  local bottomSectionH = 176 * scale
+  local midSectionH = math.max(220 * scale, respawnModalH - 2 * respawnPad - topSectionH - bottomSectionH - 2 * respawnGap)
+
+  -- EggyUI 面板内坐标：y=0 为面板底边，y=respawnModalH 为面板顶边
+  local bottomSectionBottomY = respawnPad
+  local bottomSectionTopY = bottomSectionBottomY + bottomSectionH
+  local bottomSectionCenterY = bottomSectionBottomY + bottomSectionH * 0.5
+
+  local midSectionBottomY = bottomSectionTopY + respawnGap
+  local midSectionTopY = midSectionBottomY + midSectionH
+  local midSectionCenterY = midSectionBottomY + midSectionH * 0.5
+
+  local topSectionBottomY = midSectionTopY + respawnGap
+  local topSectionTopY = topSectionBottomY + topSectionH
+  local topSectionCenterY = topSectionBottomY + topSectionH * 0.5
+
+  local ctaGap = 20 * scale
+  local innerW = respawnModalW - 2 * respawnPad
+  local ctaW = math.floor((innerW - ctaGap) * 0.5)
 
   local respawn = {
-    modalW    = respawnModalW,
-    modalH    = respawnModalH,
-    headerH   = 124 * scale,
-    pad       = respawnPad,
-    colGap    = respawnGap,
-    leftColW  = respawnLeftW,
-    rightColW = respawnRightW,
+    isFullscreen  = true,
+    safeSide      = respawnSafeSide,
+    modalW        = respawnModalW,
+    modalH        = respawnModalH,
+    headerH       = topSectionH,
+    pad           = respawnPad,
+    colGap        = ctaGap,
+    sectionGap    = respawnGap,
+    leftColW      = ctaW,
+    rightColW     = innerW - ctaGap - ctaW,
+    topSection    = {
+      y       = topSectionCenterY,
+      h       = topSectionH,
+      topY    = topSectionTopY,
+      bottomY = topSectionBottomY,
+    },
+    midSection    = {
+      y       = midSectionCenterY,
+      h       = midSectionH,
+      topY    = midSectionTopY,
+      bottomY = midSectionBottomY,
+      cols    = 4,
+      rows    = 2,
+      gap     = 14 * scale,
+    },
+    bottomSection = {
+      y       = bottomSectionCenterY,
+      h       = bottomSectionH,
+      topY    = bottomSectionTopY,
+      bottomY = bottomSectionBottomY,
+      ctaGap  = ctaGap,
+      ctaW    = ctaW,
+    },
   }
 
-  -- 四大排行榜 4 Tab 弹窗尺寸
+  -- 四大排行榜 4 Tab 弹窗尺寸（适配大字号略微加宽加高）
   local leaderboard = {
-    modalW  = math.min(980 * scale, sw - 2 * safeX - 32 * scale),
-    modalH  = math.min(760 * scale, sh * 0.84),
-    tabBarH = 52 * scale,
-    rowH    = 44 * scale,
+    modalW  = math.min(1120 * scale, sw - 2 * safeX - 32 * scale),
+    modalH  = math.min(840 * scale, sh * 0.88),
+    tabBarH = 60 * scale,
+    rowH    = 54 * scale,
   }
 
-  -- Studio-only 右侧独立安全带 GM 调试抽屉布局（停靠 C）
+  -- Studio-only 左侧独立安全带 GM 调试抽屉布局（左迁避让右侧技能板）
   local gmGap = 10 * scale
   local gmToggleSize = {
-    w = math.max(120, 136 * scale),
-    h = math.max(44, 46 * scale),
+    w = math.max(120, 148 * scale),
+    h = math.max(44, 48 * scale),
   }
-  local gmDrawerBottom = math.max(zones.jump.y2, hud.useItemCenter.y + hud.useItemSize.h * 0.5) + gmGap
-  local gmDrawerTop = (hud.miniBoardCenter.y - hud.miniBoardSize.h * 0.5) - gmGap
+  local gmDrawerBottom = zones.joystick.y2 + gmGap
+  local gmDrawerTop = topSafeY - gmGap
   local gmDrawerH = math.max(0, gmDrawerTop - gmDrawerBottom)
-  local gmDrawerW = math.max(0, math.min(340 * scale, (sw - safeX) - zones.centerClear.x2 - gmGap))
-  local gmHeaderH = math.max(36, 40 * scale)
-  local gmTabBarH = math.max(34, 36 * scale)
-  local gmFooterH = math.max(44, 46 * scale)
+  local gmDrawerW = math.max(0, math.min(340 * scale, zones.centerClear.x1 - safeX - gmGap))
+  local gmHeaderH = math.max(36, 44 * scale)
+  local gmTabBarH = math.max(34, 42 * scale)
+  local gmFooterH = math.max(44, 50 * scale)
   local gmPadV = 16 * scale
   local gmChromeH = gmHeaderH + gmTabBarH + gmFooterH + gmPadV
   local gmScrollH
@@ -173,12 +288,13 @@ function UiLayout.Compute(sw, sh)
   end
 
   local gm = {
+    side         = "left",
     gap          = gmGap,
     drawerBottom = gmDrawerBottom,
     drawerTop    = gmDrawerTop,
     toggleSize   = gmToggleSize,
     toggleCenter = {
-      x = sw - safeX - gmToggleSize.w * 0.5,
+      x = safeX + gmToggleSize.w * 0.5,
       y = gmDrawerTop - gmToggleSize.h * 0.5,
     },
     drawerSize   = {
@@ -186,7 +302,7 @@ function UiLayout.Compute(sw, sh)
       h = gmDrawerH,
     },
     drawerCenter = {
-      x = sw - safeX - gmDrawerW * 0.5,
+      x = safeX + gmDrawerW * 0.5,
       y = (gmDrawerBottom + gmDrawerTop) * 0.5,
     },
     headerH      = gmHeaderH,

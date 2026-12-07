@@ -194,13 +194,22 @@ describe("blade100 client UiStyle", function()
     assert.is_near(maskAlpha, S.MASK_OVERLAY_OPACITY, 1e-6)
     assert.is_table(S.TXT_ON_ACCENT_COLOR)
 
+    -- 移动端大字阶（1080p 基准全界面 >= 20px）
+    local expectedFonts = {
+      FONT_HERO     = 52,
+      FONT_TITLE    = 38,
+      FONT_HUD_NUM  = 32,
+      FONT_SUBTITLE = 30,
+      FONT_BODY     = 26,
+      FONT_BADGE    = 22,
+      FONT_MICRO    = 20,
+    }
+    for key, expectedPx in pairs(expectedFonts) do
+      assert.are.equal(expectedPx, S[key], key)
+      assert.is_true(S[key] >= 20, key .. " must be >= 20px")
+    end
+
     local pxMap = {
-      ["fs-title"]         = "FONT_TITLE",
-      ["fs-subtitle"]      = "FONT_SUBTITLE",
-      ["fs-body"]          = "FONT_BODY",
-      ["fs-hud-num"]       = "FONT_HUD_NUM",
-      ["fs-badge"]         = "FONT_BADGE",
-      ["fs-micro"]         = "FONT_MICRO",
       ["space-xs"]         = "SPACE_XS",
       ["space-sm"]         = "SPACE_SM",
       ["space-md"]         = "SPACE_MD",
@@ -618,6 +627,56 @@ describe("blade100 client UiLayout", function()
       local outX, outY = UiLayout.ClampLeaderArrow(safeInX, safeInY, layout, customPad)
       assert.is_near(safeInX, outX, 1e-6)
       assert.is_near(safeInY, outY, 1e-6)
+    end
+  end)
+
+  it("移动端 16:9 与 20:9 布局：底部血条距摇杆/RollButton >= 210px、右侧技能板与 164x164 主动键零重叠、GM 左迁、全屏三段复活", function()
+    local function rect_from_center(cx, cy, w, h)
+      return { x1 = cx - w * 0.5, x2 = cx + w * 0.5, y1 = cy - h * 0.5, y2 = cy + h * 0.5 }
+    end
+    local function overlap(a, b)
+      return not (a.x2 <= b.x1 + 1e-4 or b.x2 <= a.x1 + 1e-4 or a.y2 <= b.y1 + 1e-4 or b.y2 <= a.y1 + 1e-4)
+    end
+
+    for _, res in ipairs({ { 1920, 1080 }, { 2400, 1080 } }) do
+      local sw, sh = res[1], res[2]
+      local l = UiLayout.Compute(sw, sh)
+      local h = l.hud
+      local z = l.zones
+
+      -- 1) 底部血条 640px 宽，高 44px，与左下摇杆和右下 RollButton 均留 >= 210px 间距
+      assert.is_near(640, h.topPanelSize.w, 1e-4)
+      assert.is_near(44, h.hpBarSize.h, 1e-4)
+      local hpRect = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h)
+      local rollRect = rect_from_center(z.rollCore.cx, z.rollCore.cy, z.rollCore.w, z.rollCore.h)
+      local jumpRect = rect_from_center(z.jumpCore.cx, z.jumpCore.cy, z.jumpCore.w, z.jumpCore.h)
+      assert.is_true(hpRect.x1 - z.joystick.x2 >= 210 - 1e-4)
+      assert.is_true(rollRect.x1 - hpRect.x2 >= 210 - 1e-4)
+
+      -- 2) 放大主动技能按钮 164x164，与跳跃、Roll、展开态技能板零重叠
+      assert.is_near(164, h.useItemSize.w, 1e-4)
+      assert.is_near(164, h.useItemSize.h, 1e-4)
+      local itemRect = rect_from_center(h.useItemCenter.x, h.useItemCenter.y, h.useItemSize.w, h.useItemSize.h)
+      local statsRect = rect_from_center(h.statsPanelCenter.x, h.statsPanelCenter.y, h.statsPanelSize.w, h.statsPanelSize.h)
+      local toggleRect = rect_from_center(h.statsToggleCenter.x, h.statsToggleCenter.y, h.statsToggleSize.w, h.statsToggleSize.h)
+      assert.is_true(h.statsToggleSize.w >= 184 - 1e-4 and h.statsToggleSize.h >= 48 - 1e-4)
+      assert.is_false(overlap(itemRect, jumpRect))
+      assert.is_false(overlap(itemRect, rollRect))
+      assert.is_false(overlap(itemRect, statsRect))
+      assert.is_false(overlap(toggleRect, statsRect))
+
+      -- 3) Studio GM 抽屉左迁至左侧安全带，与右侧技能板、摇杆、centerClear 零重叠
+      assert.are.equal("left", l.gm.side)
+      local gmRect = rect_from_center(l.gm.drawerCenter.x, l.gm.drawerCenter.y, l.gm.drawerSize.w, l.gm.drawerSize.h)
+      assert.is_false(overlap(gmRect, z.joystick))
+      assert.is_false(overlap(gmRect, z.centerClear))
+      assert.is_false(overlap(gmRect, statsRect))
+
+      -- 4) 全屏三段复活布局垂直顺序（EggyUI y 向上：top > mid > bottom）且下段高 176px
+      assert.is_true(l.respawn.isFullscreen)
+      assert.is_true(l.respawn.topSection.y > l.respawn.midSection.y)
+      assert.is_true(l.respawn.midSection.y > l.respawn.bottomSection.y)
+      assert.is_near(176, l.respawn.bottomSection.h, 1e-4)
     end
   end)
 end)

@@ -351,7 +351,7 @@ describe("blade100 client UiHudView", function()
 
     assert.is_false(env.byName.panel_reforge.Visible)
     assert.is_true(env.byName.label_bladeAlive.Visible)
-    assert.are.equal("存活 3/5", env.byName.label_bladeAlive.Text)
+    assert.are.equal("刀数 3/5", env.byName.label_bladeAlive.Text)
 
     -- 3 个控制胶囊独立倒计时且横向错开
     assert.is_true(env.byName.panel_ctrlShield.Visible)
@@ -417,7 +417,7 @@ describe("blade100 client UiHudView", function()
     assert.is_false(env.byName.fx_reforgeWarn.Visible)
     assert.is_true(env.byName.fx_reforgeWarn.stopCount >= 1)
     assert.is_true(env.byName.label_bladeAlive.Visible)
-    assert.are.equal("存活 1/5", env.byName.label_bladeAlive.Text)
+    assert.are.equal("刀数 1/5", env.byName.label_bladeAlive.Text)
 
     -- 4) MAJOR-2 回归：hudStats.aliveBladeCount 滞后为 5，但实时 maskOverride = 0 时优先按 maskOverride 重算存活刀数并触发重铸环
     view:UpdateHud({
@@ -445,7 +445,7 @@ describe("blade100 client UiHudView", function()
     }, 0, 8.5)
     assert.is_false(env.byName.panel_reforge.Visible)
     assert.is_true(env.byName.label_bladeAlive.Visible)
-    assert.are.equal("存活 0/5", env.byName.label_bladeAlive.Text)
+    assert.are.equal("刀数 0/5", env.byName.label_bladeAlive.Text)
 
     view:Destroy()
   end)
@@ -819,8 +819,12 @@ describe("blade100 client UiRespawnShopView", function()
     assert.is_true(env.byName["img_shopCapped_" .. Config.GOODS_ID.RESPAWN_CHARM].Visible)
 
     assert.is_false(env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].Disabled)
-    assert.are.equal("购买", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].ButtonText)
+    assert.are.equal("购买永久强化", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].ButtonText)
     assert.is_false(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_CNT].Visible)
+
+    -- 全屏三段垂直顺序（EggyUI y 向上：topSection > midSection > bottomSection）
+    assert.is_true(view.nodes.topSection.Position.y > view.nodes.midSection.Position.y)
+    assert.is_true(view.nodes.midSection.Position.y > view.nodes.bottomSection.Position.y)
 
     -- 脏检查：相同状态再次刷新零写入
     env.reset_writes()
@@ -1104,5 +1108,79 @@ describe("blade100 client HudController step 增强", function()
     assert.are.equal(4, respawnUiCalls)
     assert.is_near(8.0, hud:get_respawn_state().respawnRemain, 1e-9)
     assert.is_near(14.83, hud:get_respawn_state().pauseRemain, 1e-6)
+  end)
+
+  it("移动端 HUD 专项：右侧技能板默认展开可收放、血量增减跳字与边框闪红闪绿、1080p 全字号 >= 20px 且无残留“存活”", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local hudView = UiHudView.new()
+    hudView:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      api = env.api,
+      localUserId = "p1",
+    })
+
+    -- 1) 技能板默认展开（D6=A），点击切换按钮一键收起/放出
+    assert.is_true(hudView:IsStatsExpanded())
+    assert.is_true(env.byName.panel_statsGrid.Visible)
+    env.byName.btn_statsToggle.OnClicked:Fire("p1")
+    assert.is_false(hudView:IsStatsExpanded())
+    assert.is_false(env.byName.panel_statsGrid.Visible)
+    env.byName.btn_statsToggle.OnClicked:Fire("p1")
+    assert.is_true(hudView:IsStatsExpanded())
+    assert.is_true(env.byName.panel_statsGrid.Visible)
+
+    -- 2) 血量减少触发 Ghost Bar、边框闪红与右上角 -25 跳字；回血触发边框闪绿与 +15 跳字
+    hudView:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      health = 100,
+      maxHealth = 100,
+      bladeCount = 3,
+      aliveBladeCount = 3,
+    }, 7, 1.0)
+    assert.is_false(env.byName.label_hpDelta.Visible)
+
+    hudView:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      health = 75,
+      maxHealth = 100,
+      bladeCount = 3,
+      aliveBladeCount = 3,
+    }, 7, 1.1)
+    assert.is_true(env.byName.label_hpDelta.Visible)
+    assert.are.equal("-25", env.byName.label_hpDelta.Text)
+    assert.are.equal(UiStyle.COLOR.HP_FLASH_DAMAGE[1], env.byName.panel_topBarOuter.Color.r)
+    assert.is_near(75, env.byName.bar_hp.Percent, 1e-6)
+    assert.is_near(100, env.byName.bar_hpGhost.Percent, 1e-6)
+
+    -- 推进 Step 后 Ghost Bar 追平、边框还原、跳字隐藏
+    hudView:Step(2.5, 1.4)
+    assert.is_near(75, env.byName.bar_hpGhost.Percent, 1e-6)
+    assert.are.equal(UiStyle.STYLE.WOOD_OUTER_COLOR.r, env.byName.panel_topBarOuter.Color.r)
+    assert.is_false(env.byName.label_hpDelta.Visible)
+
+    hudView:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      health = 90,
+      maxHealth = 100,
+      bladeCount = 3,
+      aliveBladeCount = 3,
+    }, 7, 2.6)
+    assert.is_true(env.byName.label_hpDelta.Visible)
+    assert.are.equal("+15", env.byName.label_hpDelta.Text)
+    assert.are.equal(UiStyle.COLOR.HP_FLASH_HEAL[2], env.byName.panel_topBarOuter.Color.g)
+
+    -- 3) 1080p 基准所有文本节点字号 >= 20px 且无残留“存活”
+    for _, node in ipairs(env.created) do
+      if node.ClassName == "EUITextLabel" and node.FontSize ~= nil then
+        assert.is_true(node.FontSize >= 20, "字号低于 20px: " .. tostring(node.Name) .. "=" .. tostring(node.FontSize))
+      end
+      if type(node.Text) == "string" then
+        assert.is_nil(node.Text:find("存活", 1, true), "发现残留“存活”文案: " .. tostring(node.Name) .. "=" .. node.Text)
+      end
+    end
+
+    hudView:Destroy()
   end)
 end)

@@ -1,5 +1,9 @@
 -- ============================================================================
--- 《百人转刀大比拼》死亡复活与永久成长商城视图（调性 B + 3A 左右分栏 + 必选 2 强引导 A）
+-- 《百人转刀大比拼》全屏三段死亡复活与永久成长商城视图（移动端大字适配）
+-- 结构：
+--   - 上段（panel_respawnTopSection）：52px 超大倒计时 + 复活进度条 + 本局战绩/击杀摘要 + 暂停锁提示
+--   - 中段（panel_respawnMidSection）：4×2 网格（7 项永久升级卡片 + 本局损失对比卡）
+--   - 下段（panel_respawnBottomSection）：176px 双超大复活 CTA 并排（左金豆保级复活 / 右快速复活）
 -- 说明：
 --   1. require 本模块零副作用；同时支持 UiRespawnShopView.new() 实例调用与静态代理调用；
 --   2. Init(ctx) 一次性构建全部 EUI 节点并缓存引用，运行期 0 次 FindFirstChild；
@@ -30,43 +34,43 @@ local SHOP_GOODS_ORDER = {
 
 local SHOP_ITEM_META = {
   [GOODS_ID.PERM_LV] = {
-    title   = "永久刀具等级+1",
+    title   = "永久刀攻+10",
     permKey = "lv",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LV],
   },
   [GOODS_ID.PERM_CNT] = {
-    title   = "永久刀子数量+1",
+    title   = "永久刀数+1",
     permKey = "cnt",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_CNT],
   },
   [GOODS_ID.PERM_SPD] = {
-    title   = "永久刀阵转速+30°",
+    title   = "永久转速+20°",
     permKey = "spd",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_SPD],
   },
   [GOODS_ID.PERM_LEN] = {
-    title   = "永久刀身长度+1m",
+    title   = "永久刀长+0.5m",
     permKey = "len",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LEN],
   },
   [GOODS_ID.PERM_MOVE] = {
-    title   = "永久移动速度+15%",
+    title   = "永久移速+10%",
     permKey = "move",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_MOVE],
   },
   [GOODS_ID.PERM_HP] = {
-    title   = "永久生命上限+30%",
+    title   = "永久血量+30",
     permKey = "hp",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_HP],
   },
   [GOODS_ID.RESPAWN_CHARM] = {
-    title   = "减复活道具(-5s)",
+    title   = "减复活(-5s)",
     permKey = "charm",
     cap     = Config.MAX_RESPAWN_CHARMS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.RESPAWN_CHARM],
@@ -91,8 +95,10 @@ local function to_int(v)
 end
 
 local function scaled_font(basePx, scale, minPx)
-  local v = math.floor(basePx * (scale or 1.0) + 0.5)
-  local floorPx = minPx or 11
+  local s = scale or 1.0
+  local effBase = math.max(STYLE.FONT_MICRO or 20, basePx or STYLE.FONT_BODY or 26)
+  local v = math.floor(effBase * s + 0.5)
+  local floorPx = math.max(minPx or 12, math.floor((STYLE.FONT_MICRO or 20) * s + 0.5))
   if v < floorPx then
     return floorPx
   end
@@ -280,19 +286,23 @@ local function format_combined_vs_cap(permKey, itemCurrent, runSteps, hudStats)
     return string.format("总计 %.1fm / 上限 %.1fm", eff, Config.MAX_BLADE_LENGTH)
   end
   if permKey == "move" then
-    local pct = math.min(120, (curInt + runInt) * 15)
+    local maxPct = to_int((Config.MAX_WALK_SPEED_BONUS or 1.2) * 100)
+    local stepPct = to_int((Config.STEP_WALK_SPEED_PCT or 0.15) * 100)
+    local pct = math.min(maxPct, (curInt + runInt) * stepPct)
     local isSlowed = (hud.isSlowed == true) or ((tonumber(hud.slowRemain) or 0) > 0)
     if hud.walkSpeed and hud.walkSpeed > 0 and not isSlowed then
-      pct = math.min(120, math.max(0, math.floor(((hud.walkSpeed / Config.BASE_WALK_SPEED) - 1.0) * 100 + 0.5)))
+      pct = math.min(maxPct, math.max(0, math.floor(((hud.walkSpeed / Config.BASE_WALK_SPEED) - 1.0) * 100 + 0.5)))
     end
-    return string.format("总计 +%d%% / 上限 +120%%", to_int(pct))
+    return string.format("总计 +%d%% / 上限 +%d%%", to_int(pct), maxPct)
   end
   if permKey == "hp" then
-    local pct = math.min(300, (curInt + runInt) * 30)
+    local maxPct = to_int((Config.MAX_HEALTH_BONUS or 3.0) * 100)
+    local stepPct = to_int((Config.STEP_MAX_HEALTH_PCT or 0.30) * 100)
+    local pct = math.min(maxPct, (curInt + runInt) * stepPct)
     if hud.maxHealth and hud.maxHealth > 0 then
-      pct = math.min(300, math.max(0, math.floor(((hud.maxHealth / Config.BASE_MAX_HEALTH) - 1.0) * 100 + 0.5)))
+      pct = math.min(maxPct, math.max(0, math.floor(((hud.maxHealth / Config.BASE_MAX_HEALTH) - 1.0) * 100 + 0.5)))
     end
-    return string.format("总计 +%d%% / 上限 +300%%", to_int(pct))
+    return string.format("总计 +%d%% / 上限 +%d%%", to_int(pct), maxPct)
   end
   return ""
 end
@@ -323,12 +333,22 @@ local function build_view(self, ctx)
 
   local layout = UiLayout.Compute(sw, sh)
   local scale = layout.scale or 1.0
-  local w = layout.respawn.modalW
-  local h = layout.respawn.modalH
-  local pad = layout.respawn.pad
-  local colGap = layout.respawn.colGap
-  local leftW = layout.respawn.leftColW
-  local rightW = layout.respawn.rightColW
+  local resp = layout.respawn
+  local w = resp.modalW
+  local h = resp.modalH
+  local pad = resp.pad
+  local innerW = w - 2 * pad
+
+  local fsHero = scaled_font(STYLE.FONT_HERO, scale, 28)
+  local fsTitle = scaled_font(STYLE.FONT_TITLE, scale, 22)
+  local fsSub = scaled_font(STYLE.FONT_SUBTITLE, scale, 18)
+  local fsBody = scaled_font(STYLE.FONT_BODY, scale, 16)
+  local fsBadge = scaled_font(STYLE.FONT_BADGE, scale, 14)
+  local fsMicro = scaled_font(STYLE.FONT_MICRO, scale, 12)
+
+  local enums = api.Enums
+  local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
+  local hRight = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Right or nil
 
   local shell = UiStyle.CreateModalShell(world, {
     parent        = rootNode,
@@ -343,8 +363,7 @@ local function build_view(self, ctx)
     pad           = pad,
     zOrder        = 60,
     visible       = false,
-    title         = "本局已阵亡 · 复活与永久成长商城",
-    titleFontSize = scaled_font(STYLE.FONT_TITLE, scale, 18),
+    title         = nil,
   }, api)
   append_conns(self.conns, shell.conns)
   if shell.btnClose then
@@ -355,72 +374,89 @@ local function build_view(self, ctx)
   local panel = shell.panel
   self.nodes.mask = shell.mask
   self.nodes.panel = panel
-  self.nodes.titleLabel = shell.titleLabel
 
-  -- 1) 顶部共用状态条（倒计时 + 进度条 + 本局复活次数）
-  local statusW = w - 2 * pad
-  local statusH = math.floor(54 * scale)
-  local statusTopY = h - pad - math.floor(42 * scale)
-  local statusCenterY = statusTopY - statusH * 0.5
-
-  local statusBar = world:CreateUnit("EUIImage", {
+  -- ==========================================================================
+  -- 上段（panel_respawnTopSection）：52px 超大倒计时 + 进度条 + 战绩摘要 + 暂停锁
+  -- ==========================================================================
+  local topSec = resp.topSection
+  local topPanel = world:CreateUnit("EUIImage", {
     Parent       = panel,
-    Name         = "panel_respawnStatusBar",
+    Name         = "panel_respawnTopSection",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, w * 0.5, statusCenterY),
-    Size         = UiStyle.ToVector2(api, statusW, statusH),
+    Position     = UiStyle.ToVector2(api, w * 0.5, topSec.y),
+    Size         = UiStyle.ToVector2(api, innerW, topSec.h),
     TouchEnabled = false,
     LocalZOrder  = 2,
   })
-  self.nodes.statusBar = statusBar
+  self.nodes.topSection = topPanel
+  self.nodes.statusBar = topPanel
 
-  local fsBody = scaled_font(STYLE.FONT_BODY, scale, 13)
-  local fsBadge = scaled_font(STYLE.FONT_BADGE, scale, 12)
-  local fsMicro = scaled_font(STYLE.FONT_MICRO, scale, 11)
-  local fsSub = scaled_font(STYLE.FONT_SUBTITLE, scale, 15)
-
-  local enums = api.Enums
-  local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
-  local hRight = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Right or nil
-
-  self.nodes.countdownLabel = UiStyle.CreateLabel(world, {
-    parent       = statusBar,
-    name         = "label_respawnCountdown",
-    text         = "自动复活: 0s",
-    x            = statusW * 0.25 + 10 * scale,
-    y            = statusH * 0.68,
-    w            = statusW * 0.48,
-    h            = 24 * scale,
-    fontSize     = fsBody,
+  local topH = topSec.h
+  self.nodes.titleLabel = UiStyle.CreateLabel(world, {
+    parent       = topPanel,
+    name         = "label_respawn_title",
+    text         = "本局已阵亡 · 永久强化与复活抉择",
+    x            = innerW * 0.25 + 16 * scale,
+    y            = topH - 26 * scale,
+    w            = innerW * 0.48,
+    h            = 38 * scale,
+    fontSize     = fsSub,
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
   }, api)
 
+  self.nodes.countdownLabel = UiStyle.CreateLabel(world, {
+    parent       = topPanel,
+    name         = "label_respawnCountdown",
+    text         = "自动复活: 0s",
+    x            = innerW * 0.5,
+    y            = topH - 54 * scale,
+    w            = innerW * 0.42,
+    h            = 64 * scale,
+    fontSize     = fsHero,
+    textColor    = STYLE.REFORGE_CRIMSON_COLOR,
+    touchEnabled = false,
+  }, api)
+
+  self.nodes.summaryLabel = UiStyle.CreateLabel(world, {
+    parent       = topPanel,
+    name         = "label_respawnSummary",
+    text         = "本局战绩：0 击杀 · Lv.1 · 3 把刀",
+    x            = innerW * 0.78 - 16 * scale,
+    y            = topH - 28 * scale,
+    w            = innerW * 0.42,
+    h            = 34 * scale,
+    fontSize     = fsBody,
+    textColor    = STYLE.TXT_INK_COLOR,
+    hAlign       = hRight,
+    touchEnabled = false,
+  }, api)
+
   self.nodes.respawnCountLabel = UiStyle.CreateLabel(world, {
-    parent       = statusBar,
+    parent       = topPanel,
     name         = "label_respawnCount",
     text         = "本局复活 0 次 · 减复活 0/12",
-    x            = statusW * 0.74 - 10 * scale,
-    y            = statusH * 0.68,
-    w            = statusW * 0.48,
-    h            = 24 * scale,
+    x            = innerW * 0.78 - 16 * scale,
+    y            = topH - 64 * scale,
+    w            = innerW * 0.42,
+    h            = 30 * scale,
     fontSize     = fsBadge,
     textColor    = STYLE.TXT_MUTED_COLOR,
     hAlign       = hRight,
     touchEnabled = false,
   }, api)
 
-  local progW = statusW - 24 * scale
-  local progH = math.max(10, math.floor(14 * scale))
+  local progW = innerW - 36 * scale
+  local progH = math.max(14, math.floor(20 * scale))
   local progBg = world:CreateUnit("EUIImage", {
-    Parent       = statusBar,
+    Parent       = topPanel,
     Name         = "img_respawnProgressBg",
     Image        = STYLE.ASSET_PROGRESS_BG,
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, statusW * 0.5, statusH * 0.24),
+    Position     = UiStyle.ToVector2(api, innerW * 0.5, 42 * scale),
     Size         = UiStyle.ToVector2(api, progW, progH),
     TouchEnabled = false,
   })
@@ -439,41 +475,40 @@ local function build_view(self, ctx)
   self.nodes.progressBg = progBg
   self.nodes.progressBar = progBar
 
-  -- 2) 15s 支付暂停锁横幅（仅 isPaused == true 时显示）
-  local pauseH = math.floor(42 * scale)
-  local pauseCenterY = statusTopY - statusH - math.floor(6 * scale) - pauseH * 0.5
+  -- 15s 支付暂停锁横幅（仅 isPaused == true 时覆盖显示在上段底部）
+  local pauseH = math.floor(48 * scale)
   local pauseBanner = world:CreateUnit("EUIImage", {
-    Parent       = panel,
+    Parent       = topPanel,
     Name         = "panel_pauseLockBanner",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.STUN_AMBER_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, w * 0.5, pauseCenterY),
-    Size         = UiStyle.ToVector2(api, statusW, pauseH),
+    Position     = UiStyle.ToVector2(api, innerW * 0.5, pauseH * 0.5 + 4 * scale),
+    Size         = UiStyle.ToVector2(api, progW, pauseH),
     Visible      = false,
     TouchEnabled = false,
-    LocalZOrder  = 3,
+    LocalZOrder  = 5,
   })
   self.nodes.pauseBanner = pauseBanner
 
-  local lockSize = math.floor(26 * scale)
+  local lockSize = math.floor(28 * scale)
   self.nodes.pauseLockIcon = world:CreateUnit("EUIImage", {
     Parent       = pauseBanner,
     Name         = "img_pauseLockIcon",
     Image        = STYLE.ASSET_LOCK,
-    Position     = UiStyle.ToVector2(api, 12 * scale + lockSize * 0.5, pauseH * 0.5),
+    Position     = UiStyle.ToVector2(api, 14 * scale + lockSize * 0.5, pauseH * 0.5),
     Size         = UiStyle.ToVector2(api, lockSize, lockSize),
     TouchEnabled = false,
   })
 
-  local cancelW = math.floor(176 * scale)
-  local cancelH = math.max(30, math.floor(34 * scale))
-  local pauseTxtW = statusW - lockSize - cancelW - 44 * scale
+  local cancelW = math.floor(220 * scale)
+  local cancelH = math.max(36, math.floor(40 * scale))
+  local pauseTxtW = progW - lockSize - cancelW - 48 * scale
   self.nodes.pauseLockLabel = UiStyle.CreateLabel(world, {
     parent       = pauseBanner,
     name         = "label_pauseLockText",
     text         = "支付暂停锁 0.0s · 自动复活已冻结",
-    x            = 18 * scale + lockSize + pauseTxtW * 0.5,
+    x            = 20 * scale + lockSize + pauseTxtW * 0.5,
     y            = pauseH * 0.5,
     w            = pauseTxtW,
     h            = pauseH - 6,
@@ -493,7 +528,7 @@ local function build_view(self, ctx)
     ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_PRESS),
     ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
     StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-    Position           = UiStyle.ToVector2(api, statusW - cancelW * 0.5 - 10 * scale, pauseH * 0.5),
+    Position           = UiStyle.ToVector2(api, progW - cancelW * 0.5 - 10 * scale, pauseH * 0.5),
     Size               = UiStyle.ToVector2(api, cancelW, cancelH),
     ButtonText         = "取消支付恢复",
     ButtonTextColor    = UiStyle.ToColor(api, STYLE.TXT_ON_ACCENT_COLOR),
@@ -507,314 +542,50 @@ local function build_view(self, ctx)
     end
   end)
 
-  -- 3) 3A 左右分栏主体区域
-  local bodyTopY = pauseCenterY - pauseH * 0.5 - math.floor(8 * scale)
-  local bodyH = math.max(180, bodyTopY - pad)
-  local bodyCenterY = pad + bodyH * 0.5
-
-  local leftCenterX = pad + leftW * 0.5
-  local leftPanel = world:CreateUnit("EUIImage", {
+  -- ==========================================================================
+  -- 中段（panel_respawnMidSection）：4×2 网格（7 项永久升级卡 + 第 8 格本局损失对比卡）
+  -- ==========================================================================
+  local midSec = resp.midSection
+  local midPanel = world:CreateUnit("EUIImage", {
     Parent       = panel,
-    Name         = "panel_respawnLeft",
+    Name         = "panel_respawnMidSection",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftCenterX, bodyCenterY),
-    Size         = UiStyle.ToVector2(api, leftW, bodyH),
+    Position     = UiStyle.ToVector2(api, w * 0.5, midSec.y),
+    Size         = UiStyle.ToVector2(api, innerW, midSec.h),
     TouchEnabled = false,
+    LocalZOrder  = 2,
   })
-  self.nodes.leftPanel = leftPanel
+  self.nodes.midSection = midPanel
+  self.nodes.rightPanel = midPanel
 
-  local rightCenterX = pad + leftW + colGap + rightW * 0.5
-  local rightPanel = world:CreateUnit("EUIImage", {
-    Parent       = panel,
-    Name         = "panel_respawnRight",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_BG_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, rightCenterX, bodyCenterY),
-    Size         = UiStyle.ToVector2(api, rightW, bodyH),
-    TouchEnabled = false,
-  })
-  self.nodes.rightPanel = rightPanel
+  local gridPad = math.floor(14 * scale)
+  local gridGap = math.floor(midSec.gap or (14 * scale))
+  local cols = midSec.cols or 4
+  local rows = midSec.rows or 2
+  local gridInnerW = innerW - 2 * gridPad
+  local gridInnerH = midSec.h - 2 * gridPad
+  local cellW = math.floor((gridInnerW - (cols - 1) * gridGap) / cols)
+  local cellH = math.floor((gridInnerH - (rows - 1) * gridGap) / rows)
 
-  -- ============================================================================
-  -- 左栏（强引导 A：置顶大金卡 + 乐园币次卡 + 底部自动复活状态条）
-  -- ============================================================================
-  local colPad = math.floor(10 * scale)
-  local leftInnerW = leftW - 2 * colPad
-  local headerLabelH = math.floor(26 * scale)
-
-  UiStyle.CreateLabel(world, {
-    parent       = leftPanel,
-    name         = "label_respawnLeftTitle",
-    text         = "复活方式抉择 · 强引导",
-    x            = leftW * 0.5,
-    y            = bodyH - colPad - headerLabelH * 0.5,
-    w            = leftInnerW,
-    h            = headerLabelH,
-    fontSize     = fsSub,
-    textColor    = STYLE.TXT_INK_COLOR,
-    hAlign       = hLeft,
-    touchEnabled = false,
-  }, api)
-
-  local availLeftH = bodyH - 2 * colPad - headerLabelH - math.floor(16 * scale)
-  local keepCardH = math.floor(availLeftH * 0.48)
-  local coinCardH = math.floor(availLeftH * 0.31)
-  local autoBarH = math.max(52, availLeftH - keepCardH - coinCardH - math.floor(16 * scale))
-
-  local keepTopY = bodyH - colPad - headerLabelH - math.floor(6 * scale)
-  local keepCenterY = keepTopY - keepCardH * 0.5
-
-  -- 金边强调外框（⚠️ approximation: 11017 矩形色块描边）
-  local keepBorder = world:CreateUnit("EUIImage", {
-    Parent       = leftPanel,
-    Name         = "panel_keepRespawnBorder",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftW * 0.5, keepCenterY),
-    Size         = UiStyle.ToVector2(api, leftInnerW, keepCardH),
-    TouchEnabled = false,
-  })
-  local keepCard = world:CreateUnit("EUIImage", {
-    Parent       = keepBorder,
-    Name         = "panel_keepRespawnCard",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.ROW_SELF_BG_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftInnerW * 0.5, keepCardH * 0.5),
-    Size         = UiStyle.ToVector2(api, leftInnerW - 6, keepCardH - 6),
-    TouchEnabled = false,
-  })
-  self.nodes.keepCard = keepCard
-
-  local kcW = leftInnerW - 6
-  local kcH = keepCardH - 6
-  local iconSz = math.floor(26 * scale)
-  world:CreateUnit("EUIImage", {
-    Parent       = keepCard,
-    Name         = "img_keepBeanIcon",
-    Image        = STYLE.ASSET_GOLD_BEAN,
-    Position     = UiStyle.ToVector2(api, 12 * scale + iconSz * 0.5, kcH - 18 * scale),
-    Size         = UiStyle.ToVector2(api, iconSz, iconSz),
-    TouchEnabled = false,
-  })
-
-  UiStyle.CreateLabel(world, {
-    parent       = keepCard,
-    name         = "label_keepCardTitle",
-    text         = "金豆保级复活 · 100%保留成长",
-    x            = 18 * scale + iconSz + (kcW - 28 * scale - iconSz) * 0.5,
-    y            = kcH - 18 * scale,
-    w            = kcW - 28 * scale - iconSz,
-    h            = 26 * scale,
-    fontSize     = fsBody,
-    textColor    = STYLE.TXT_INK_COLOR,
-    hAlign       = hLeft,
-    touchEnabled = false,
-  }, api)
-
-  local keepBtnH = math.max(38, math.floor(48 * scale))
-  local lossBoxH = math.max(54, kcH - keepBtnH - 44 * scale)
-  self.nodes.keepLossLabel = UiStyle.CreateLabel(world, {
-    parent       = keepCard,
-    name         = "label_keepLossSummary",
-    text         = "若自动复活将清零局内成长与道具\n含 3s 支付竞态快照补恢复保障",
-    x            = kcW * 0.5,
-    y            = keepBtnH + 10 * scale + lossBoxH * 0.5,
-    w            = kcW - 20 * scale,
-    h            = lossBoxH,
-    fontSize     = fsMicro,
-    textColor    = STYLE.REFORGE_CRIMSON_COLOR,
-    hAlign       = hLeft,
-    touchEnabled = false,
-  }, api)
-
-  local keepBtn = world:CreateUnit("EUIButton", {
-    Parent             = keepCard,
-    Name               = "btn_shop_" .. GOODS_ID.KEEP_RESPAWN,
-    NormalImage        = STYLE.ASSET_BTN_GOLD,
-    PressImage         = STYLE.ASSET_BTN_GOLD,
-    DisableImage       = STYLE.ASSET_BTN_GOLD,
-    ButtonNormalColor  = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_COLOR),
-    ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_PRESS),
-    ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
-    StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-    Position           = UiStyle.ToVector2(api, kcW * 0.5, keepBtnH * 0.5 + 8 * scale),
-    Size               = UiStyle.ToVector2(api, kcW - 20 * scale, keepBtnH),
-    ButtonText         = "金豆保级复活（保留全部成长）",
-    ButtonTextColor    = UiStyle.ToColor(api, STYLE.TXT_INK_COLOR),
-    ButtonTextFontSize = fsBody,
-    TouchEnabled       = true,
-  })
-  self.nodes.keepBtn = keepBtn
-  bind_conn(self.conns, keepBtn.OnClicked, function()
-    if self.ctx and self.ctx.onBuyShopItem then
-      self.ctx.onBuyShopItem(GOODS_ID.KEEP_RESPAWN)
-    end
-  end)
-
-  -- 次卡：乐园币立即复活
-  local coinTopY = keepTopY - keepCardH - math.floor(8 * scale)
-  local coinCenterY = coinTopY - coinCardH * 0.5
-  local coinBorder = world:CreateUnit("EUIImage", {
-    Parent       = leftPanel,
-    Name         = "panel_coinRespawnBorder",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.BORDER_WARM_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftW * 0.5, coinCenterY),
-    Size         = UiStyle.ToVector2(api, leftInnerW, coinCardH),
-    TouchEnabled = false,
-  })
-  local coinCard = world:CreateUnit("EUIImage", {
-    Parent       = coinBorder,
-    Name         = "panel_coinRespawnCard",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftInnerW * 0.5, coinCardH * 0.5),
-    Size         = UiStyle.ToVector2(api, leftInnerW - 4, coinCardH - 4),
-    TouchEnabled = false,
-  })
-  self.nodes.coinCard = coinCard
-
-  local ccW = leftInnerW - 4
-  local ccH = coinCardH - 4
-  world:CreateUnit("EUIImage", {
-    Parent       = coinCard,
-    Name         = "img_coinGalleryIcon",
-    Image        = STYLE.ASSET_GALLERY_COIN,
-    Position     = UiStyle.ToVector2(api, 12 * scale + iconSz * 0.5, ccH - 18 * scale),
-    Size         = UiStyle.ToVector2(api, iconSz, iconSz),
-    TouchEnabled = false,
-  })
-
-  UiStyle.CreateLabel(world, {
-    parent       = coinCard,
-    name         = "label_coinCardTitle",
-    text         = "乐园币立即复活（跳过等待）",
-    x            = 18 * scale + iconSz + (ccW - 28 * scale - iconSz) * 0.5,
-    y            = ccH - 18 * scale,
-    w            = ccW - 28 * scale - iconSz,
-    h            = 24 * scale,
-    fontSize     = fsBadge,
-    textColor    = STYLE.TXT_INK_COLOR,
-    hAlign       = hLeft,
-    touchEnabled = false,
-  }, api)
-
-  local coinBtnH = math.max(36, math.floor(44 * scale))
-  UiStyle.CreateLabel(world, {
-    parent       = coinCard,
-    name         = "label_coinCardDesc",
-    text         = "立即复活并获 5s 无敌保护；重置局内属性（保留永久属性）",
-    x            = ccW * 0.5,
-    y            = coinBtnH + 8 * scale + (ccH - coinBtnH - 38 * scale) * 0.5,
-    w            = ccW - 20 * scale,
-    h            = math.max(24, ccH - coinBtnH - 38 * scale),
-    fontSize     = fsMicro,
-    textColor    = STYLE.TXT_MUTED_COLOR,
-    hAlign       = hLeft,
-    touchEnabled = false,
-  }, api)
-
-  local coinBtn = world:CreateUnit("EUIButton", {
-    Parent             = coinCard,
-    Name               = "btn_shop_" .. GOODS_ID.COIN_RESPAWN,
-    NormalImage        = STYLE.ASSET_BTN_BLUE,
-    PressImage         = STYLE.ASSET_BTN_BLUE,
-    DisableImage       = STYLE.ASSET_BTN_BLUE,
-    ButtonNormalColor  = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_COLOR),
-    ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_PRESS),
-    ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
-    StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-    Position           = UiStyle.ToVector2(api, ccW * 0.5, coinBtnH * 0.5 + 6 * scale),
-    Size               = UiStyle.ToVector2(api, ccW - 20 * scale, coinBtnH),
-    ButtonText         = "乐园币立即复活",
-    ButtonTextColor    = UiStyle.ToColor(api, STYLE.TXT_ON_ACCENT_COLOR),
-    ButtonTextFontSize = fsBody,
-    TouchEnabled       = true,
-  })
-  self.nodes.coinBtn = coinBtn
-  bind_conn(self.conns, coinBtn.OnClicked, function()
-    if self.ctx and self.ctx.onBuyShopItem then
-      self.ctx.onBuyShopItem(GOODS_ID.COIN_RESPAWN)
-    end
-  end)
-
-  -- 底部自动复活状态条
-  local autoTopY = coinTopY - coinCardH - math.floor(8 * scale)
-  local autoCenterY = math.max(colPad + autoBarH * 0.5, autoTopY - autoBarH * 0.5)
-  local autoBar = world:CreateUnit("EUIImage", {
-    Parent       = leftPanel,
-    Name         = "panel_autoRespawnBar",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftW * 0.5, autoCenterY),
-    Size         = UiStyle.ToVector2(api, leftInnerW, autoBarH),
-    TouchEnabled = false,
-  })
-  self.nodes.autoBar = autoBar
-  self.nodes.autoRespawnLabel = UiStyle.CreateLabel(world, {
-    parent       = autoBar,
-    name         = "label_autoRespawnStatus",
-    text         = "自动复活等待 0s（到期免费复活，局内属性清零）",
-    x            = leftInnerW * 0.5,
-    y            = autoBarH * 0.5,
-    w            = leftInnerW - 16 * scale,
-    h            = autoBarH - 8,
-    fontSize     = fsMicro,
-    textColor    = STYLE.TXT_MUTED_COLOR,
-    hAlign       = hLeft,
-    touchEnabled = false,
-  }, api)
-
-  -- ============================================================================
-  -- 右栏（永久成长商城：6 项永久属性 + 减复活道具共 7 张实木商品卡）
-  -- ============================================================================
-  local rightInnerW = rightW - 2 * colPad
-  UiStyle.CreateLabel(world, {
-    parent       = rightPanel,
-    name         = "label_respawnRightTitle",
-    text         = "永久强化商店（金豆购买 · 跨局永久保留）",
-    x            = rightW * 0.5,
-    y            = bodyH - colPad - headerLabelH * 0.5,
-    w            = rightInnerW,
-    h            = headerLabelH,
-    fontSize     = fsSub,
-    textColor    = STYLE.TXT_INK_COLOR,
-    hAlign       = hLeft,
-    touchEnabled = false,
-  }, api)
-
-  local gridGap = math.floor(8 * scale)
-  local gridTopY = bodyH - colPad - headerLabelH - math.floor(6 * scale)
-  local gridH = math.max(120, gridTopY - colPad)
-  local rowCount = 4
-  local cardH = math.floor((gridH - (rowCount - 1) * gridGap) / rowCount)
-  local halfCardW = math.floor((rightInnerW - gridGap) * 0.5)
+  local buyBtnH = math.max(44, math.floor(56 * scale))
 
   for idx, goodsId in ipairs(SHOP_GOODS_ORDER) do
     local meta = SHOP_ITEM_META[goodsId]
-    local isFullRow = (idx == 7)
-    local rowIdx = math.floor((idx - 1) / 2)
-    local colIdx = (idx - 1) % 2
-    local cW = isFullRow and rightInnerW or halfCardW
-    local cX = isFullRow and (rightW * 0.5) or (colPad + colIdx * (halfCardW + gridGap) + halfCardW * 0.5)
-    local cY = gridTopY - rowIdx * (cardH + gridGap) - cardH * 0.5
+    local colIdx = (idx - 1) % cols
+    local rowIdx = math.floor((idx - 1) / cols)
+    local cX = gridPad + colIdx * (cellW + gridGap) + cellW * 0.5
+    local cY = midSec.h - gridPad - rowIdx * (cellH + gridGap) - cellH * 0.5
 
     local cardBorder = world:CreateUnit("EUIImage", {
-      Parent       = rightPanel,
+      Parent       = midPanel,
       Name         = "panel_shopCardBorder_" .. goodsId,
       Image        = STYLE.ASSET_SOLID,
       Color        = UiStyle.ToColor(api, STYLE.BORDER_WARM_COLOR),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
       Position     = UiStyle.ToVector2(api, cX, cY),
-      Size         = UiStyle.ToVector2(api, cW, cardH),
+      Size         = UiStyle.ToVector2(api, cellW, cellH),
       TouchEnabled = false,
     })
     local cardBg = world:CreateUnit("EUIImage", {
@@ -823,29 +594,27 @@ local function build_view(self, ctx)
       Image        = STYLE.ASSET_SOLID,
       Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position     = UiStyle.ToVector2(api, cW * 0.5, cardH * 0.5),
-      Size         = UiStyle.ToVector2(api, cW - 4, cardH - 4),
+      Position     = UiStyle.ToVector2(api, cellW * 0.5, cellH * 0.5),
+      Size         = UiStyle.ToVector2(api, cellW - 6, cellH - 6),
       TouchEnabled = false,
     })
 
-    local innerW = cW - 4
-    local innerH = cardH - 4
-    local slotSz = math.min(math.floor(56 * scale), innerH - 12)
+    local cW = cellW - 6
+    local cH = cellH - 6
+    local slotSz = math.min(math.floor(64 * scale), math.floor(cH * 0.34))
     local woodSlot = UiStyle.CreateWoodSlot(world, {
       parent       = cardBg,
       name         = "slot_shop_" .. goodsId,
-      x            = 8 * scale + slotSz * 0.5,
-      y            = innerH * 0.5,
+      x            = 12 * scale + slotSz * 0.5,
+      y            = cH - 12 * scale - slotSz * 0.5,
       size         = slotSz,
       iconImage    = meta.icon,
       touchEnabled = false,
     }, api)
     append_conns(self.conns, woodSlot.conns)
 
-    local buyBtnW = math.floor(82 * scale)
-    local buyBtnH = math.min(math.floor(42 * scale), innerH - 12)
-    local infoX = 14 * scale + slotSz
-    local infoW = math.max(60, innerW - infoX - buyBtnW - 12 * scale)
+    local infoX = 20 * scale + slotSz
+    local infoW = math.max(80, cW - infoX - 12 * scale)
     local infoCenterX = infoX + infoW * 0.5
 
     local nameLabel = UiStyle.CreateLabel(world, {
@@ -853,10 +622,10 @@ local function build_view(self, ctx)
       name         = "label_shopName_" .. goodsId,
       text         = meta.title,
       x            = infoCenterX,
-      y            = innerH * 0.75,
+      y            = cH - 26 * scale,
       w            = infoW,
-      h            = 22 * scale,
-      fontSize     = fsBadge,
+      h            = 34 * scale,
+      fontSize     = fsBody,
       textColor    = STYLE.TXT_INK_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
@@ -867,10 +636,10 @@ local function build_view(self, ctx)
       name         = "label_shopTier_" .. goodsId,
       text         = string.format("永久 0/%d", to_int(meta.cap)),
       x            = infoCenterX,
-      y            = innerH * 0.48,
+      y            = cH - 60 * scale,
       w            = infoW,
-      h            = 18 * scale,
-      fontSize     = fsMicro,
+      h            = 28 * scale,
+      fontSize     = fsBadge,
       textColor    = STYLE.TXT_MUTED_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
@@ -880,17 +649,16 @@ local function build_view(self, ctx)
       parent       = cardBg,
       name         = "label_shopTotal_" .. goodsId,
       text         = "",
-      x            = infoCenterX,
-      y            = innerH * 0.22,
-      w            = infoW,
-      h            = 18 * scale,
-      fontSize     = fsMicro,
+      x            = cW * 0.5,
+      y            = buyBtnH + 26 * scale,
+      w            = cW - 24 * scale,
+      h            = 30 * scale,
+      fontSize     = fsBadge,
       textColor    = STYLE.CAP_BADGE_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
     }, api)
 
-    local buyBtnX = innerW - buyBtnW * 0.5 - 8 * scale
     local buyBtn = world:CreateUnit("EUIButton", {
       Parent             = cardBg,
       Name               = "btn_shop_" .. goodsId,
@@ -901,20 +669,20 @@ local function build_view(self, ctx)
       ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_PRESS),
       ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
       StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-      Position           = UiStyle.ToVector2(api, buyBtnX, innerH * 0.5),
-      Size               = UiStyle.ToVector2(api, buyBtnW, buyBtnH),
-      ButtonText         = "购买",
+      Position           = UiStyle.ToVector2(api, cW * 0.5, buyBtnH * 0.5 + 10 * scale),
+      Size               = UiStyle.ToVector2(api, cW - 24 * scale, buyBtnH),
+      ButtonText         = "购买永久强化",
       ButtonTextColor    = UiStyle.ToColor(api, STYLE.TXT_INK_COLOR),
-      ButtonTextFontSize = fsMicro,
+      ButtonTextFontSize = fsBody,
       TouchEnabled       = true,
     })
 
-    local lockBadgeSz = math.floor(18 * scale)
+    local lockBadgeSz = math.floor(24 * scale)
     local cappedBadge = world:CreateUnit("EUIImage", {
       Parent       = cardBg,
       Name         = "img_shopCapped_" .. goodsId,
       Image        = STYLE.ASSET_LOCK,
-      Position     = UiStyle.ToVector2(api, buyBtnX - buyBtnW * 0.5 + lockBadgeSz * 0.4, innerH * 0.5 + buyBtnH * 0.4),
+      Position     = UiStyle.ToVector2(api, cW - lockBadgeSz * 0.5 - 10 * scale, cH - lockBadgeSz * 0.5 - 10 * scale),
       Size         = UiStyle.ToVector2(api, lockBadgeSz, lockBadgeSz),
       Visible      = false,
       TouchEnabled = false,
@@ -937,6 +705,245 @@ local function build_view(self, ctx)
     }
     self.cache.shop[goodsId] = {}
   end
+
+  -- 第 8 格：本局损失对比卡（位于 4×2 网格右下角）
+  local lossCol = 3
+  local lossRow = 1
+  local lossX = gridPad + lossCol * (cellW + gridGap) + cellW * 0.5
+  local lossY = midSec.h - gridPad - lossRow * (cellH + gridGap) - cellH * 0.5
+  local lossBorder = world:CreateUnit("EUIImage", {
+    Parent       = midPanel,
+    Name         = "panel_lossCompareBorder",
+    Image        = STYLE.ASSET_SOLID,
+    Color        = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_COLOR),
+    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
+    Position     = UiStyle.ToVector2(api, lossX, lossY),
+    Size         = UiStyle.ToVector2(api, cellW, cellH),
+    TouchEnabled = false,
+  })
+  local lossCard = world:CreateUnit("EUIImage", {
+    Parent       = lossBorder,
+    Name         = "panel_lossCompareCard",
+    Image        = STYLE.ASSET_SOLID,
+    Color        = UiStyle.ToColor(api, STYLE.ROW_SELF_BG_COLOR),
+    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
+    Position     = UiStyle.ToVector2(api, cellW * 0.5, cellH * 0.5),
+    Size         = UiStyle.ToVector2(api, cellW - 6, cellH - 6),
+    TouchEnabled = false,
+  })
+  self.nodes.lossCard = lossCard
+
+  local lcW = cellW - 6
+  local lcH = cellH - 6
+  UiStyle.CreateLabel(world, {
+    parent       = lossCard,
+    name         = "label_lossCompareTitle",
+    text         = "本局成长损失对比",
+    x            = lcW * 0.5,
+    y            = lcH - 26 * scale,
+    w            = lcW - 24 * scale,
+    h            = 34 * scale,
+    fontSize     = fsBody,
+    textColor    = STYLE.TXT_INK_COLOR,
+    hAlign       = hLeft,
+    touchEnabled = false,
+  }, api)
+
+  self.nodes.keepLossLabel = UiStyle.CreateLabel(world, {
+    parent       = lossCard,
+    name         = "label_keepLossSummary",
+    text         = "若自动复活将清零局内成长与道具\n含 3s 支付竞态快照补恢复保障",
+    x            = lcW * 0.5,
+    y            = (lcH - 44 * scale) * 0.5,
+    w            = lcW - 24 * scale,
+    h            = math.max(60, lcH - 56 * scale),
+    fontSize     = fsBadge,
+    textColor    = STYLE.REFORGE_CRIMSON_COLOR,
+    hAlign       = hLeft,
+    touchEnabled = false,
+  }, api)
+
+  -- ==========================================================================
+  -- 下段（panel_respawnBottomSection）：176px 高双超大复活 CTA 并排
+  -- ==========================================================================
+  local botSec = resp.bottomSection
+  local botPanel = world:CreateUnit("EUILayout", {
+    Parent       = panel,
+    Name         = "panel_respawnBottomSection",
+    Position     = UiStyle.ToVector2(api, w * 0.5, botSec.y),
+    Size         = UiStyle.ToVector2(api, innerW, botSec.h),
+    TouchEnabled = false,
+    LocalZOrder  = 2,
+  })
+  self.nodes.bottomSection = botPanel
+  self.nodes.leftPanel = botPanel
+
+  local ctaGap = botSec.ctaGap or (20 * scale)
+  local ctaW = botSec.ctaW or math.floor((innerW - ctaGap) * 0.5)
+  local ctaH = botSec.h
+
+  -- 左 CTA：金豆保级复活（主标题 38px + 说明 26px）
+  local keepBorder = world:CreateUnit("EUIImage", {
+    Parent       = botPanel,
+    Name         = "panel_keepRespawnBorder",
+    Image        = STYLE.ASSET_SOLID,
+    Color        = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_COLOR),
+    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
+    Position     = UiStyle.ToVector2(api, ctaW * 0.5, ctaH * 0.5),
+    Size         = UiStyle.ToVector2(api, ctaW, ctaH),
+    TouchEnabled = false,
+  })
+  local keepCard = world:CreateUnit("EUIImage", {
+    Parent       = keepBorder,
+    Name         = "panel_keepRespawnCard",
+    Image        = STYLE.ASSET_SOLID,
+    Color        = UiStyle.ToColor(api, STYLE.ROW_SELF_BG_COLOR),
+    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
+    Position     = UiStyle.ToVector2(api, ctaW * 0.5, ctaH * 0.5),
+    Size         = UiStyle.ToVector2(api, ctaW - 6, ctaH - 6),
+    TouchEnabled = false,
+  })
+  self.nodes.keepCard = keepCard
+
+  local kcW = ctaW - 6
+  local kcH = ctaH - 6
+  local keepBtn = world:CreateUnit("EUIButton", {
+    Parent             = keepCard,
+    Name               = "btn_shop_" .. GOODS_ID.KEEP_RESPAWN,
+    NormalImage        = STYLE.ASSET_BTN_GOLD,
+    PressImage         = STYLE.ASSET_BTN_GOLD,
+    DisableImage       = STYLE.ASSET_BTN_GOLD,
+    ButtonNormalColor  = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_COLOR),
+    ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_PRESS),
+    ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
+    StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
+    Position           = UiStyle.ToVector2(api, kcW * 0.5, kcH * 0.5),
+    Size               = UiStyle.ToVector2(api, kcW - 12 * scale, kcH - 12 * scale),
+    ButtonText         = "",
+    TouchEnabled       = true,
+  })
+  self.nodes.keepBtn = keepBtn
+  bind_conn(self.conns, keepBtn.OnClicked, function()
+    if self.ctx and self.ctx.onBuyShopItem then
+      self.ctx.onBuyShopItem(GOODS_ID.KEEP_RESPAWN)
+    end
+  end)
+
+  local iconSz = math.floor(38 * scale)
+  world:CreateUnit("EUIImage", {
+    Parent       = keepBtn,
+    Name         = "img_keepBeanIcon",
+    Image        = STYLE.ASSET_GOLD_BEAN,
+    Position     = UiStyle.ToVector2(api, 34 * scale + iconSz * 0.5, (kcH - 12 * scale) * 0.65),
+    Size         = UiStyle.ToVector2(api, iconSz, iconSz),
+    TouchEnabled = false,
+  })
+  UiStyle.CreateLabel(world, {
+    parent       = keepBtn,
+    name         = "label_keepCardTitle",
+    text         = "金豆保级复活",
+    x            = (kcW - 12 * scale) * 0.5 + 16 * scale,
+    y            = (kcH - 12 * scale) * 0.65,
+    w            = kcW - 100 * scale,
+    h            = 48 * scale,
+    fontSize     = fsTitle,
+    textColor    = STYLE.TXT_INK_COLOR,
+    touchEnabled = false,
+  }, api)
+  UiStyle.CreateLabel(world, {
+    parent       = keepBtn,
+    name         = "label_keepCardDesc",
+    text         = "100%保留局内成长与道具 · 满血满刀立即重返",
+    x            = (kcW - 12 * scale) * 0.5,
+    y            = (kcH - 12 * scale) * 0.28,
+    w            = kcW - 36 * scale,
+    h            = 38 * scale,
+    fontSize     = fsBody,
+    textColor    = STYLE.TXT_INK_COLOR,
+    touchEnabled = false,
+  }, api)
+
+  -- 右 CTA：快速复活 / 乐园币跳过等待（主标题 38px + 说明 26px）
+  local rightCtaW = innerW - ctaGap - ctaW
+  local coinBorder = world:CreateUnit("EUIImage", {
+    Parent       = botPanel,
+    Name         = "panel_coinRespawnBorder",
+    Image        = STYLE.ASSET_SOLID,
+    Color        = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_COLOR),
+    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
+    Position     = UiStyle.ToVector2(api, ctaW + ctaGap + rightCtaW * 0.5, ctaH * 0.5),
+    Size         = UiStyle.ToVector2(api, rightCtaW, ctaH),
+    TouchEnabled = false,
+  })
+  local coinCard = world:CreateUnit("EUIImage", {
+    Parent       = coinBorder,
+    Name         = "panel_coinRespawnCard",
+    Image        = STYLE.ASSET_SOLID,
+    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
+    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
+    Position     = UiStyle.ToVector2(api, rightCtaW * 0.5, ctaH * 0.5),
+    Size         = UiStyle.ToVector2(api, rightCtaW - 6, ctaH - 6),
+    TouchEnabled = false,
+  })
+  self.nodes.coinCard = coinCard
+  self.nodes.autoBar = coinCard
+
+  local ccW = rightCtaW - 6
+  local ccH = ctaH - 6
+  local coinBtn = world:CreateUnit("EUIButton", {
+    Parent             = coinCard,
+    Name               = "btn_shop_" .. GOODS_ID.COIN_RESPAWN,
+    NormalImage        = STYLE.ASSET_BTN_BLUE,
+    PressImage         = STYLE.ASSET_BTN_BLUE,
+    DisableImage       = STYLE.ASSET_BTN_BLUE,
+    ButtonNormalColor  = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_COLOR),
+    ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_PRESS),
+    ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
+    StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
+    Position           = UiStyle.ToVector2(api, ccW * 0.5, ccH * 0.5),
+    Size               = UiStyle.ToVector2(api, ccW - 12 * scale, ccH - 12 * scale),
+    ButtonText         = "",
+    TouchEnabled       = true,
+  })
+  self.nodes.coinBtn = coinBtn
+  bind_conn(self.conns, coinBtn.OnClicked, function()
+    if self.ctx and self.ctx.onBuyShopItem then
+      self.ctx.onBuyShopItem(GOODS_ID.COIN_RESPAWN)
+    end
+  end)
+
+  world:CreateUnit("EUIImage", {
+    Parent       = coinBtn,
+    Name         = "img_coinGalleryIcon",
+    Image        = STYLE.ASSET_GALLERY_COIN,
+    Position     = UiStyle.ToVector2(api, 34 * scale + iconSz * 0.5, (ccH - 12 * scale) * 0.65),
+    Size         = UiStyle.ToVector2(api, iconSz, iconSz),
+    TouchEnabled = false,
+  })
+  UiStyle.CreateLabel(world, {
+    parent       = coinBtn,
+    name         = "label_coinCardTitle",
+    text         = "快速复活（跳过等待）",
+    x            = (ccW - 12 * scale) * 0.5 + 16 * scale,
+    y            = (ccH - 12 * scale) * 0.65,
+    w            = ccW - 100 * scale,
+    h            = 48 * scale,
+    fontSize     = fsTitle,
+    textColor    = STYLE.TXT_ON_ACCENT_COLOR,
+    touchEnabled = false,
+  }, api)
+  self.nodes.autoRespawnLabel = UiStyle.CreateLabel(world, {
+    parent       = coinBtn,
+    name         = "label_autoRespawnStatus",
+    text         = "或等待 0s 免费复活（局内清零，保留永久强化）",
+    x            = (ccW - 12 * scale) * 0.5,
+    y            = (ccH - 12 * scale) * 0.28,
+    w            = ccW - 36 * scale,
+    h            = 38 * scale,
+    fontSize     = fsBody,
+    textColor    = STYLE.TXT_ON_ACCENT_COLOR,
+    touchEnabled = false,
+  }, api)
 
   self._api = api
 end
@@ -994,7 +1001,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local pauseRemain = math.max(0.0, tonumber(rs.pauseRemain) or 0.0)
   local isDead = (rs.state == nil) or (rs.state == Config.PLAYER_STATE.DEAD)
 
-  -- 1) 顶部共用状态条脏检查刷新
+  -- 1) 上段：52px 超大倒计时 + 进度条 + 本局战绩/击杀摘要
   local cdText = string.format("自动复活: %ds", displaySec)
   if total > 0 then
     cdText = string.format("自动复活: %ds / %ds", displaySec, to_int(math.ceil(total)))
@@ -1014,6 +1021,12 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     api
   )
 
+  local killCnt = to_int(hud.killCount)
+  local bladeLv = math.max(1, to_int(hud.bladeLevel or Config.BASE_LEVEL))
+  local bladeCnt = math.max(0, to_int(hud.bladeCount or Config.BASE_BLADE_COUNT))
+  local summaryText = string.format("本局战绩：%d 击杀 · Lv.%d · %d 把刀", killCnt, bladeLv, bladeCnt)
+  set_dirty(cache, "summaryText", summaryText, nodes.summaryLabel, "Text")
+
   local countText = string.format("本局复活 %d 次 · 减复活 %d/%d (-%ds)", respawnCount, charms, to_int(Config.MAX_RESPAWN_CHARMS), charms * 5)
   set_dirty(cache, "countText", countText, nodes.respawnCountLabel, "Text")
 
@@ -1025,25 +1038,25 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     set_dirty(cache, "cancelDisabled", false, nodes.cancelPauseBtn, "Disabled")
   end
 
-  -- 3) 左栏强引导金卡：动态对比清零的局内属性与持有道具
+  -- 3) 中段第 8 格损失对比卡 & 下段右 CTA 自动复活倒计时说明
   local perm = rs.permStats or hud.permStats or {}
   local run = derive_run_stats(hud, perm)
   local heldKey = hud.heldItem or ""
   local heldMeta = (heldKey ~= "") and UiStyle.HELD_ITEM_META[heldKey] or nil
-  local heldPart = heldMeta and (" + 持有道具【" .. heldMeta.label .. "】") or ""
+  local heldPart = heldMeta and (" + 【" .. heldMeta.label .. "】") or ""
   local lossSummary = string.format(
-    "若自动复活将清零局内：等级+%d / 刀数+%d / 转速+%d / 刀长+%d / 移速+%d / 血量+%d%s\n含 3s 支付竞态快照补恢复保障 · 满血满刀复活",
+    "免费复活将清零局内：等级+%d / 刀数+%d / 转速+%d / 刀长+%d / 移速+%d / 血量+%d%s\n保级复活 100%% 保留并含 3s 支付快照补恢复",
     run.lv, run.cnt, run.spd, run.len, run.move, run.hp, heldPart
   )
   set_dirty(cache, "lossSummary", lossSummary, nodes.keepLossLabel, "Text")
 
   local autoText = string.format(
-    "自动复活倒计时 %ds（基础8s + 2s×%d次 - 减复活%d×5s，下限1s；到期清零局内属性）",
+    "或等待 %ds 免费复活（复活%d次 · 减复活%d个，到期清零局内属性）",
     displaySec, respawnCount, charms
   )
   set_dirty(cache, "autoText", autoText, nodes.autoRespawnLabel, "Text")
 
-  -- 4) 商城条目（7 张右栏永久卡 + 2 张左栏付费复活卡）
+  -- 4) 商城条目（7 张中段永久卡 + 2 张下段超大复活 CTA）
   local items = rs.shopItems or Protocol.build_shop_items(perm, charms, isDead)
   local byId = {}
   for _, item in ipairs(items) do
@@ -1081,7 +1094,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
       set_dirty(cCache, "totalText", totalText, card.totalLabel, "Text")
 
       set_dirty(cCache, "disabled", isDisabled, card.buyBtn, "Disabled")
-      set_dirty(cCache, "btnText", (isCapped or isDisabled) and "已满档" or "购买", card.buyBtn, "ButtonText")
+      set_dirty(cCache, "btnText", (isCapped or isDisabled) and "已满档" or "购买永久强化", card.buyBtn, "ButtonText")
       set_dirty(cCache, "cappedVisible", isCapped or isDisabled, card.cappedBadge, "Visible")
       set_dirty_color(
         cCache,

@@ -108,7 +108,7 @@ local ACK_REASON_LABELS = {
   player_dead         = "死亡态不可用",
   dummy_limit_reached = "假人已满(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
   quota_exceeded      = "生成物已达上限",
-  no_dummy            = "场上无存活假人",
+  no_dummy            = "场上无在场假人",
   ai_unavailable      = "AI 管理器未就绪",
 }
 
@@ -153,8 +153,10 @@ local function resolve_resolution(ctx)
 end
 
 local function scaled_font(basePx, scale, minPx)
-  local v = math.floor(basePx * (scale or 1.0) + 0.5)
-  local floorPx = minPx or 11
+  local s = scale or 1.0
+  local effBase = math.max(STYLE.FONT_MICRO or 20, basePx or STYLE.FONT_BODY or 26)
+  local v = math.floor(effBase * s + 0.5)
+  local floorPx = math.max(minPx or 12, math.floor((STYLE.FONT_MICRO or 20) * s + 0.5))
   if v < floorPx then
     return floorPx
   end
@@ -686,7 +688,7 @@ function UiGmPanel:Init(ctx)
   local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
   local hRight = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Right or nil
 
-  -- 1. 右侧悬浮开关按钮 btn_gmToggle（直接挂载于 rootNode，LocalZOrder = 70）
+  -- 1. 左侧悬浮开关按钮 btn_gmToggle（直接挂载于 rootNode，LocalZOrder = 70）
   local toggleHandle = UiStyle.CreateColorBtn(world, {
     parent       = rootNode,
     name         = "btn_gmToggle",
@@ -713,7 +715,7 @@ function UiGmPanel:Init(ctx)
   self.nodes.label_gmToggle = toggleHandle.label
   self.nodes.toggleBtnHandle = toggleHandle
 
-  -- 2. 右侧独立安全带抽屉主框 panel_gmDrawer（直接挂载于 rootNode，LocalZOrder = 70）
+  -- 2. 左侧独立安全带抽屉主框 panel_gmDrawer（直接挂载于 rootNode，LocalZOrder = 70）
   local drawerW = math.max(0, gm.drawerSize.w)
   local drawerH = math.max(0, gm.drawerSize.h)
   local frameThick = math.min(
