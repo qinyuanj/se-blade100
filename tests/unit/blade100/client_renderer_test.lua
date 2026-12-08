@@ -56,7 +56,6 @@ local function make_fake_client_host(opts)
     fresnelCalls[#fresnelCalls + 1] = { userId = userId, mode = mode, time = now }
   end
 
-  -- 测试辅助
   function host:set_time(t)
     now = t
   end
@@ -108,7 +107,6 @@ describe("blade100 client pooled renderer & init", function()
     })
     local renderer = BladeRenderer.new(cHost)
 
-    -- 2 个存活玩家 * 3 把刀 = 6 个可见池化 RenderUnit
     renderer:on_frame()
     local units = cHost:get_created_units()
     assert.are.equal(6, #units)
@@ -116,7 +114,6 @@ describe("blade100 client pooled renderer & init", function()
       assert.is_true(u.visible)
     end
 
-    -- p2 移动到 65m（超出 60m 视距）：回收隐藏 3 个单元
     cHost:set_snapshots({
       make_alive_snapshot("p1", 0.0, 0.0, 5.0),
       make_alive_snapshot("p2", 65.0, 0.0, 0.0),
@@ -131,7 +128,6 @@ describe("blade100 client pooled renderer & init", function()
     assert.are.equal(3, visibleCount)
     assert.are.equal(6, #units)
 
-    -- p2 回到 20m 内：应直接复用池内已有 RenderUnit，不新建任何对象
     cHost:set_snapshots({
       make_alive_snapshot("p1", 0.0, 0.0, 5.0),
       make_alive_snapshot("p2", 20.0, 0.0, 0.0),
@@ -162,7 +158,6 @@ describe("blade100 client pooled renderer & init", function()
     assert.are.equal(1, #calls)
     assert.are.equal("shield", calls[1].mode)
 
-    -- 无敌到期
     cHost:set_time(5.0)
     renderer:on_frame()
     assert.are.equal(2, #calls)
@@ -186,7 +181,6 @@ describe("blade100 client pooled renderer & init", function()
       end
     end
 
-    -- 在 t = 2.0 变更为 270°/s 并写入同步属性
     Geometry.set_omega_keep_phase(anchor, 2.0, math.rad(270))
     snap.attrs.B_AnchorTime = anchor.anchorTime
     snap.attrs.B_AnchorTheta = anchor.anchorTheta
@@ -241,7 +235,6 @@ describe("blade100 client pooled renderer & init", function()
         return { x = 0.0, y = 1.0, z = 0.0 }
       end,
       GetAttributes = function()
-        -- 模拟 SE 客户端 GetAttributes 返回空表不含服务端同步属性
         return {}
       end,
       GetAttribute = function(_, k)
@@ -312,7 +305,6 @@ describe("blade100 client pooled renderer & init", function()
     end
     assert.are.equal(3, vis1)
 
-    -- 模拟 SE 服务端修改 B_Mask 且客户端信号不带参数触发（碎掉 1 把刀）
     attrValues.B_Mask = 5
     assert.is_function(sigListeners.B_Mask)
     sigListeners.B_Mask()
@@ -649,15 +641,13 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
         bindRemoteEvents = function() return nil end,
       })
 
-      -- 第 1 帧：u1 触发 1 次 GetAttributes 返回空表并记住跳过；u2 不再调用 GetAttributes，改走 GetAttribute；tableChar 仍正常走 GetAttributes
       fx.frameSignal:Fire()
       assert.are.equal(1, getAllCalls.u1)
       assert.are.equal(0, getAllCalls.u2)
       assert.is_true(getAttrCalls.u2 > 0)
       assert.are.equal(1, getAllCalls.tbl)
-      assert.are.equal(9, fx.count_visible()) -- 3 + 2 + 4
+      assert.are.equal(9, fx.count_visible())
 
-      -- 会话隔离：新会话启动后应重新探测一次 userdata GetAttributes，不共享旧会话标记
       ClientInit.Destroy()
       local fx2 = make_se_test_env({ localPlayer = { UserId = "p3", Character = uds[3] }, startTime = 1.0 })
       fx2.playersList[1] = { UserId = "p3", Character = uds[3] }
@@ -733,25 +723,21 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
       caps = {},
     })
 
-    -- 角色 1 生效：全 5 槽存活，无敌显示 5.0s（SeWorldAdapter 唯一真源，仅建 1 条 B_Mask 监听）
     fx.frameSignal:Fire()
     assert.is_near(1.0, fx.createdUiByName.img_bladeSlot_2.Opacity, 1e-6)
     assert.is_true(fx.createdUiByName.panel_ctrlShield.Visible)
     assert.are.equal(1, char1.conn_count("B_Mask"))
 
-    -- 角色 1 信号实时更新 B_Mask -> 槽 2 碎裂
     char1.fire("B_Mask", 29)
     fx.frameSignal:Fire()
     assert.are.equal("✕", fx.createdUiByName.label_bladeSlot_2.Text)
 
-    -- 死亡置 nil：断开 char1 所有监听
     lp.Character = nil
     fx.set_time(100.5)
     fx.frameSignal:Fire()
     assert.are.equal(0, char1.conn_count("B_Mask"))
     assert.are.equal(0, char1.conn_count("B_ShieldEnd"))
 
-    -- 重生切换为 char2：重绑 char2 缓存并立即可见 char2 的 B_Mask=21 与眩晕，无敌关闭
     lp.Character = char2
     fx.set_time(101.0)
     fx.frameSignal:Fire()
@@ -762,7 +748,6 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
     assert.is_true(fx.createdUiByName.panel_ctrlStun.Visible)
     assert.matches("2%.0s", fx.createdUiByName.panel_ctrlStun_label.Text)
 
-    -- char2 信号恢复全刀
     char2.fire("B_Mask", 31)
     fx.set_time(101.1)
     fx.frameSignal:Fire()
@@ -772,7 +757,6 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
   end)
 
   it("事件驱动假人 ChildRemoved 下一帧立即回收，非巡检帧不读 userdata.Parent 且 30 帧兜底回收；缺 ChildRemoved 时每帧即时回收", function()
-    -- 场景 A：World 同时连接 ChildAdded 与 ChildRemoved
     with_userdata_proxies(2, function(uds, store, indexHooks)
       local d1, d2 = uds[1], uds[2]
       local parentReads1 = 0
@@ -814,24 +798,20 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
         bindRemoteEvents = function() return nil end,
       })
 
-      -- 第 1 帧注册两个假人，共 4 把可见刀
       fx.frameSignal:Fire()
       assert.are.equal(4, fx.count_visible())
 
-      -- d2 通过 ChildRemoved 事件移除：下一帧立即回收 2 把刀
       store[d2].Parent = nil
       fx.worldChildRemoved:Fire(d2)
       fx.frameSignal:Fire()
       assert.are.equal(2, fx.count_visible())
 
-      -- 对 d1 开始统计 Parent 读取次数，并静默置 Parent = nil（不触发 ChildRemoved）
       indexHooks[d1] = function(k)
         if k == "Parent" then parentReads1 = parentReads1 + 1 end
       end
       parentReads1 = 0
       store[d1].Parent = nil
 
-      -- 下一帧（非巡检帧）不读 d1.Parent，刀阵仍在；连续推进至 30 帧兜底巡检触发后必已回收
       fx.frameSignal:Fire()
       assert.are.equal(0, parentReads1)
       assert.are.equal(2, fx.count_visible())
@@ -844,7 +824,6 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
       ClientInit.Destroy()
     end)
 
-    -- 场景 B：World 有 ChildAdded+ChildRemoved，但容器存在且缺少 ChildRemoved -> 不得跨通道误降频，必须每帧检查 Parent == nil
     with_userdata_proxies(1, function(uds, store)
       local d = uds[1]
       local dummyAttrs = make_base_attrs({ B_Count = 3, B_Mask = 7 })
@@ -889,7 +868,6 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
       fx.frameSignal:Fire()
       assert.are.equal(3, fx.count_visible())
 
-      -- 静默置 Parent = nil，因为容器缺少 ChildRemoved，下一帧必须立即回收（无需等 30 帧）
       store[d].Parent = nil
       fx.frameSignal:Fire()
       assert.are.equal(0, fx.count_visible())
@@ -907,7 +885,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     })
     local renderer = BladeRenderer.new(cHost)
 
-    -- 1) 护盾态触发白闪 -> 0.09s 后自动还原为 "shield"，不破坏 snap.attrs
     renderer:on_frame()
     assert.are.equal("shield", cHost:get_fresnel_calls()[1].mode)
 
@@ -920,14 +897,12 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     renderer:on_frame()
     assert.are.equal("shield", cHost:get_fresnel_calls()[3].mode)
 
-    -- 冷却期内（< 10.18）再次受击不会重触发或延长白闪
     local callsBeforeCd = #cHost:get_fresnel_calls()
     cHost:set_time(10.12)
     renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.12)
     renderer:on_frame()
     assert.are.equal(callsBeforeCd, #cHost:get_fresnel_calls())
 
-    -- 2) 冷却期满后切换至领跑者常驻态，再受击白闪到期还原为 "leader"
     cHost:set_time(10.20)
     snap.attrs.B_ShieldEnd = 0.0
     snap.attrs.B_IsLeader = true
@@ -942,7 +917,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     renderer:on_frame()
     assert.are.equal("leader", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
 
-    -- 3) 减速态受击白闪到期还原为 "slow"
     cHost:set_time(10.45)
     snap.attrs.B_IsLeader = false
     snap.attrs.B_SlowEnd = 15.0
@@ -968,7 +942,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     local renderer = BladeRenderer.new(cHost)
     renderer:on_combat_fx({ type = "ice_hit", iceId = "ice_n", iceKind = "normal" }, 10.0)
 
-    -- 1) 压缩阶段（t = 10.03）
     cHost:set_time(10.03)
     renderer:on_frame()
     local callN1 = scaleCalls[#scaleCalls]
@@ -977,14 +950,12 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.is_true(callN1.sx > 1.2)
     assert.is_near(callN1.sx, callN1.sz, 1e-6)
 
-    -- 2) 回弹过冲阶段（t = 10.12，到达 OVERSHOOT_END 峰值）
     cHost:set_time(10.12)
     renderer:on_frame()
     local callN2 = scaleCalls[#scaleCalls]
     assert.is_true(callN2.sy > 1.2)
     assert.is_true(callN2.sx < 1.2)
 
-    -- 3) 动画结束精准恢复原始缩放并自动释放状态，后续帧不再写缩放
     cHost:set_time(10.18)
     renderer:on_frame()
     local callN3 = scaleCalls[#scaleCalls]
@@ -997,7 +968,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     renderer:on_frame()
     assert.are.equal(countAfterDone, #scaleCalls)
 
-    -- 4) 稀有冰块（base = 1.4）受击后遭 ice_break 碎裂，立即清理形变状态不再更新
     renderer:on_combat_fx({ type = "ice_hit", iceId = "ice_r", iceKind = "rare" }, 10.22)
     cHost:set_time(10.24)
     renderer:on_frame()
@@ -1012,7 +982,7 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
   end)
 
   it("纯客户端 Local Hitstop 仅在本地击杀/断刀/重击时触发 45ms 冻结、结束后无缝恢复且冷却期内不卡死", function()
-    local omega = math.rad(180) -- pi rad/s
+    local omega = math.rad(180)
     local snap = make_alive_snapshot("p1", 0.0, 0.0, 0.0, omega)
     local cHost = make_fake_client_host({
       start_time = 1.0,
@@ -1026,7 +996,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     local expectedAtOne = (omega * 1.0) % (math.pi * 2.0)
     assert.is_near(expectedAtOne, unit0.lastSpec.theta, 1e-6)
 
-    -- 1) 路人击杀与本地轻击均不触发 Hitstop
     cHost:set_time(1.02)
     renderer:on_combat_fx({ type = "player_kill", killerId = "e1", victimId = "e2" }, 1.02)
     assert.is_false(renderer:is_hitstop_active(1.02))
@@ -1035,7 +1004,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     renderer:on_combat_fx({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 10, maxHealth = 100 }, 1.03)
     assert.is_false(renderer:is_hitstop_active(1.03))
 
-    -- 2) 本地重击（>= 25）触发 45ms 冻结：冻结窗口内刀阵渲染相位定格，到期后无缝跳回实时相位
     cHost:set_time(1.10)
     renderer:on_combat_fx({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 30, maxHealth = 100 }, 1.10)
     assert.is_true(renderer:is_hitstop_active(1.10))
@@ -1046,17 +1014,15 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     renderer:on_frame()
     assert.is_near(freezeTheta, unit0.lastSpec.theta, 1e-6)
 
-    cHost:set_time(1.15) -- >= 1.145 冻结解除
+    cHost:set_time(1.15)
     assert.is_false(renderer:is_hitstop_active(1.15))
     renderer:on_frame()
     assert.is_near((omega * 1.15) % (math.pi * 2.0), unit0.lastSpec.theta, 1e-6)
 
-    -- 3) 冷却期（0.25s 内，即 1.10 ~ 1.35）内再次本地击杀不会连续卡死
     cHost:set_time(1.20)
     renderer:on_combat_fx({ type = "player_kill", killerId = "p1", victimId = "e1" }, 1.20)
     assert.is_false(renderer:is_hitstop_active(1.20))
 
-    -- 4) 冷却期满后：本地击杀与本地断刀均可独立触发 Hitstop
     cHost:set_time(1.40)
     renderer:on_combat_fx({ type = "player_kill", killerId = "p1", victimId = "e2" }, 1.40)
     assert.is_true(renderer:is_hitstop_active(1.40))
@@ -1092,13 +1058,11 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
       end,
     })
 
-    -- 1) 无快照内领跑者时回退读取 opts.getLeaderState，并通过 opts.onLeaderArrow 推送箭头
     renderer:on_frame()
     assert.are.equal(1, #arrowSpecs)
     assert.is_true(arrowSpecs[1].visible)
     assert.is_near(40.0, arrowSpecs[1].distance, 1e-6)
 
-    -- 2) 领跑者为本地玩家时，从 clientHost.localUserId 判定并隐藏箭头（不依赖 self.hud）
     fallbackLeader = {
       userId = "local_p1",
       x = 0.0,
@@ -1110,7 +1074,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.are.equal(2, #arrowSpecs)
     assert.is_false(arrowSpecs[2].visible)
 
-    -- 3) 快照中存在 B_IsLeader 时优先采用实时快照坐标
     local snapLeader = make_alive_snapshot("leader_live", 0.0, 25.0, 0.0)
     snapLeader.attrs.B_IsLeader = true
     cHost:set_snapshots({ snapLeader })
@@ -1119,7 +1082,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.is_true(arrowSpecs[3].visible)
     assert.is_near(25.0, arrowSpecs[3].distance, 1e-6)
 
-    -- 4) 未设置 clientHost.localUserId 时，即使外部挂载了 renderer.hud 也不会穿透读取 self.hud.host.localUserId
     local cHostNoUid = make_fake_client_host({ start_time = 2.0, snapshots = {} })
     local r2 = BladeRenderer.new(cHostNoUid)
     r2.hud = { host = { localUserId = "ghost_uid" } }

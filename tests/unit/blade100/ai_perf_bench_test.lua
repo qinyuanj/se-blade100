@@ -1,4 +1,3 @@
--- 百人同屏（1 真人 + 99 Bot）连续 600 ticks（20s）性能基准与帧耗时硬护栏（R-069）测试
 local Config = require("common.kernel.api").Config
 local AiConfig = require("server.ai_bots.api").AiConfig
 local FakeHost = require("tests.support.fake_host")
@@ -14,11 +13,9 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(100)
 
-    -- 1 名真人入房并置于场地中心
     rt:on_player_join("real_host", "BenchPlayer")
     host:set_player_position("real_host", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
 
-    -- 预生成 99 名 Bot 达到 100 人满载
     for _ = 1, 99 do
       local bot = rt:spawn_bot()
       assert.is_not_nil(bot)
@@ -55,7 +52,6 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
       end
       totalThinkCount = totalThinkCount + thinkCount
 
-      -- 每 60 tick 抽查一次所有 Bot 坐标完整性与边界约束
       if tick % 60 == 0 then
         for uid, p in pairs(rt.players or {}) do
           if p and (p.isBot == true or Config.is_bot_user_id(uid)) then
@@ -73,7 +69,6 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
     local avgMsPerTick = (elapsedSec * 1000.0) / totalTicks
     local aiAvgMsPerTick = (aiElapsedSec * 1000.0) / totalTicks
 
-    -- 输出可读压测指标供报告采信
     print(string.format(
       "[ai_perf_bench] 100-player x %d ticks: fullAvg=%.4fms/tick, aiOnlyAvg=%.4fms/tick, totalThinks=%d, maxThinks/tick=%d (cap=%d)",
       totalTicks,
@@ -84,13 +79,11 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
       AiConfig.MAX_THINKS_PER_TICK
     ))
 
-    -- 确认 AI 调度真实运行（非空转）且单帧耗时在红线内
     assert.is_true(totalThinkCount > 0)
     assert.is_true(maxThinkPerTick <= AiConfig.MAX_THINKS_PER_TICK)
     assert.is_true(avgMsPerTick < 15.0)
     assert.is_true(aiAvgMsPerTick < 5.0)
 
-    -- 终态全量校验全部 Bot 无 NaN 坐标且未越出 ±200m 边界
     for uid, p in pairs(rt.players or {}) do
       if p and (p.isBot == true or Config.is_bot_user_id(uid)) then
         local x, y, z = host.get_player_position(uid)

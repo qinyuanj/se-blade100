@@ -1,6 +1,3 @@
--- 唯一 20×20 空间网格深模块（纯 Lua 零引擎依赖）：
--- 统一桶坐标映射、增量实体增删/换桶、每帧快照零分配重建与近邻/环形零分配查询，
--- 取代 combat / loot_drop / arena_bot_brain / runtime 中分散的 5 份手写空间网格实现。
 local Config = require("common.kernel.api").Config
 
 local SpatialGrid = {}
@@ -16,7 +13,6 @@ local INV_CELL = 1.0 / Config.GRID_CELL_SIZE
 
 SpatialGrid.GRID_SIZE = GRID_SIZE
 
----将世界 XZ 坐标钳制映射至 20×20 空间网格坐标 [0..GRID_SIZE-1]
 function SpatialGrid.cell_coords(x, z)
   local cx = floor((x + HALF_EXTENT) * INV_CELL)
   local cz = floor((z + HALF_EXTENT) * INV_CELL)
@@ -25,12 +21,10 @@ function SpatialGrid.cell_coords(x, z)
   return cx, cz
 end
 
----根据网格坐标计算唯一桶键
 function SpatialGrid.cell_key(cx, cz)
   return cx * GRID_SIZE + cz
 end
 
----按世界中心与半径计算钳制后的网格索引包围盒 [xMin..xMax, zMin..zMax]
 function SpatialGrid.cell_bounds(x, z, radius)
   local r = radius or 0.0
   if r < 0.0 then
@@ -47,7 +41,6 @@ function SpatialGrid.cell_bounds(x, z, radius)
   return xMin, xMax, zMin, zMax
 end
 
----按格子坐标与圈数计算钳制后的邻域包围盒 [xMin..xMax, zMin..zMax]
 function SpatialGrid.ring_bounds(cx, cz, ring)
   local r = ring or 1
   local xMin = cx - r
@@ -61,7 +54,6 @@ function SpatialGrid.ring_bounds(cx, cz, ring)
   return xMin, xMax, zMin, zMax
 end
 
----创建可复用 20×20 空间网格实例（同时支持增量实体管理与每帧整批快照零分配重建）
 function SpatialGrid.new()
   return {
     cells = {},
@@ -99,7 +91,6 @@ function SpatialGrid.add(grid, item)
   item._gridIdx = len
 end
 
----从增量空间网格 O(1) swap-remove 移除实体
 function SpatialGrid.remove(grid, item)
   if not grid or not item or item._gridKey == nil then
     return
@@ -124,7 +115,6 @@ function SpatialGrid.remove(grid, item)
   item._gridIdx = nil
 end
 
----增量实体坐标变化后 O(1) 换桶；未跨格直接返回 false
 function SpatialGrid.relocate(grid, item)
   if not grid or not item then
     return false
@@ -191,7 +181,6 @@ function SpatialGrid.rebuild_snapshots(grid, snapshots, snapCount)
   return grid
 end
 
----快照坐标原地更新后（如 Bot 释放传送符）同步刷新其在快照网格中的桶归属，避免本帧战斗幻影命中
 function SpatialGrid.relocate_snapshot(grid, snap)
   if not grid or not snap or not snap._snapIdx then
     return false
@@ -244,7 +233,6 @@ function SpatialGrid.relocate_snapshot(grid, snap)
   return true
 end
 
----粗筛判定：检查以 (x, z) 为中心、radius 为半径的网格包围盒内是否存在任意非空桶（零分配）
 function SpatialGrid.has_any_in_radius(grid, x, z, radius)
   if not grid or not grid.lens then
     return false
@@ -326,7 +314,6 @@ function SpatialGrid.query_ring_raw(grid, cx, cz, ring, outList, outerOnly)
   return n
 end
 
----精确圆形近邻查询：按圆心 (x, z) 与半径 radius 检索实体写入 outList（可选）并返回 (outList, count)
 function SpatialGrid.query_radius(grid, x, z, radius, outList)
   local out = outList or {}
   local n = 0

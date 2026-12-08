@@ -1,11 +1,3 @@
--- ============================================================================
--- 客户端装配与会话生命周期入口
--- 职责：
---   1. 装配 SeWorldAdapter / BladeRenderer / FxPlayer / HudController 与模块化 UI 视图；
---   2. 通过 SpokeTree 专管引擎事件连接（FrameUpdate / RemoteEvent / InputBegan）、UI 面板作用域与子系统 LIFO teardown；
---   3. 60Hz 热路径零分配直调，低频跨面板状态经 spoke.State + spoke.Effect + spoke.batch 合并驱动，提供 Init.Init / Init.start / Init.Destroy。
--- ============================================================================
-
 local Config = require("common.kernel.api").Config
 local GmProtocol = require("common.protocol.api").GmProtocol
 local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
@@ -80,9 +72,6 @@ local function report_panel_error(logger, panelName, err)
   end
 end
 
--- ============================================================================
--- 模块化运行时 UI 桥接（Spoke 面板生命周期 + 低频跨面板协作 + 60Hz 热路径直调）
--- ============================================================================
 local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, uiPanelsDock, isSessionDisposed)
   local g = e.game
   local World = get_service_safe(g, "World")
@@ -103,7 +92,6 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
   local panelAlive = true
   local panelScope = nil
 
-  -- 低频跨面板状态源（不暴露到 renderer，也不用于 60Hz 热路径）
   local hudState = spoke.State.new("HudState", nil)
   local hudRev = spoke.State.new("HudRev", 0)
   local respawnState = spoke.State.new("RespawnState", nil)
@@ -341,7 +329,6 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     end
   end
 
-  -- 将 4 个模块化视图的 LIFO 销毁与低频跨面板响应 Effect 挂载到 ClientSessionTree 下的 uiPanelsDock
   panelScope = uiPanelsDock:call("modular_panels", spoke.LambdaEpoch.new("ModularUiPanels", function(s)
     s:on_cleanup(function()
       pcall(hudView.Destroy, hudView)
@@ -384,7 +371,6 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
       safe_view_call("LeaderboardView", leaderboardView.UpdateLeaderboards, leaderboardView, boards, uid)
     end))
 
-    -- 最后注册，LIFO 卸载时最先置 false，确保卸载期间和卸载后不再操作视图
     s:on_cleanup(function()
       panelAlive = false
     end)
@@ -400,7 +386,6 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
       stateBox.hud = hud
       stateBox.useItemFn = useItemFn
     end,
-    -- 模块化模式不设 uiHost.show_tips，确保所有 FX 统一经 on_fx_event 进入 HudView 分层节流通道
     update_hud = function(state)
       if not state or not is_panel_alive() then
         return
@@ -542,7 +527,6 @@ local function make_se_ui_host(e, rootNode, clientHost, opts, isStudio, uiPanels
 end
 
 local function disable_native_actions(disableFn, e, isCustom)
-  -- 保留原生 RollButton（默认滚动技能），仅隐藏扑飞/举起/战斗按钮
   disableFn("RushButton")
   disableFn("LiftButton")
   local hasBattle = e and e.Enums and e.Enums.CoreGuiType and e.Enums.CoreGuiType.BattleButton ~= nil
@@ -596,8 +580,6 @@ local function mount_session(opts)
   end
 
   local sessionTree = spoke.SpokeTree.spawn("ClientSessionTree", spoke.LambdaEpoch.new("ClientSessionRoot", function(s)
-    -- 注册顺序：底层子系统 cleanup -> uiPanelsDock -> sessionConnDock
-    -- LIFO 释放顺序：先断开全部外部信号，再卸载面板 Effect 与 4 个视图，最后清理 fxPlayer 与 clientHost
     s:on_cleanup(function()
       sessionDisposed = true
       if fxPlayerRef and fxPlayerRef.destroy then
@@ -798,7 +780,6 @@ local function mount_session(opts)
   end)
   own_session_handle(sessionConnDock, "frame_update", frameConn)
 
-  -- 对外会话句柄（BladeRenderer 内部已通过构造注入回调解耦，零 self.hud 读取）
   renderer.hud = hud
   renderer.fxPlayer = fxPlayer
   renderer.destroy = function()
@@ -833,7 +814,6 @@ local function mount_session(opts)
   return renderer
 end
 
----安全销毁当前客户端渲染/UI 会话并断开全部信号连接
 function Init.Destroy()
   local session = _activeSession
   _activeSession = nil
@@ -848,7 +828,6 @@ function Init.Destroy()
   end
 end
 
----标准化幂等挂载：同 rootNode 与同 clientHost 时直接复用已挂载实例，否则先销毁旧会话后重建
 function Init.Init(opts)
   opts = opts or {}
   local e = get_env(opts.env)
@@ -871,7 +850,6 @@ function Init.Init(opts)
   return mount_session(opts)
 end
 
----启动客户端渲染、HUD 控制与原生动作按钮隐藏（每次调用清理上一轮遗留会话并按新 opts 构建独立上下文）
 function Init.start(opts)
   Init.Destroy()
   return mount_session(opts or {})

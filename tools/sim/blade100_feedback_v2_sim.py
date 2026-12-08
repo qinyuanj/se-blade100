@@ -14,9 +14,6 @@ import random
 import statistics
 
 
-# =============================================================================
-# 实验 G：刀攻线性 +10 与“各技能上限 = 10”多口径平衡对比
-# =============================================================================
 def blade_atk_old(lv):
     return round(10 * (1.4 ** (min(lv, 10) - 1)))
 
@@ -48,7 +45,6 @@ def run_experiment_g():
         or_hits = math.ceil(80 / oa)
         nn_hits = math.ceil(30 / na)
         nr_hits = math.ceil(80 / na)
-        # 首刀立刻命中，后续每刀最小间隔 max(0.20s, 刀阵扫过间隔)；此处展示理论最快敲冰耗时 (hits-1)*0.20s
         print(
             f"Lv{lv:<3} | {oa:>4} | {on_hits:>2}刀 / {(on_hits-1)*ice_cd:>4.2f}s | "
             f"{or_hits:>2}刀 / {(or_hits-1)*ice_cd:>4.2f}s | {na:>4} | "
@@ -74,11 +70,8 @@ def run_experiment_g():
             print(f"Lv{lv:<6} | {atk:>6} | " + " | ".join(cells))
 
     print("\n--- G4: 『各技能上限 = 10』的 4 种口径方案综合对比 ---")
-    # 定义综合近战压制力 Power = 刀数 * 单刀攻耐 * (转速/90) * (刀长/3) * (HP/100)
-    # 基准零氪出生：Lv1(10), 3刀, 90°/s, 3.0m, 6.0m/s, 100HP => Power = 30
     base_power = 3 * 10 * 1.0 * 1.0 * 1.0
     schemes = [
-        # (名称, 满配lv, 满配攻, 满配刀数, 满配转速, 满配刀长, 满配移速, 满配HP, 升级次数口径)
         ("现行基线(各异上限)", 10, 207, 8, 270, 7.0, 13.2, 400, "lv9/cnt5/spd6/len4/mv8/hp10"),
         ("口径A_旧步长硬升10次(0->10)", 11, 110, 13, 390, 13.0, 15.0, 400, "全项最多升10次(危险!)"),
         ("口径B_旧步长统一10级(1->10)", 10, 100, 12, 360, 12.0, 14.1, 370, "全项Lv1~Lv10即升9次(仍越界)"),
@@ -113,9 +106,6 @@ def run_experiment_g():
         print(f"  {label:<52} => 战力比 = {p / base_power:>5.1f}x, Lv3秒杀Lv1需 {math.ceil(100/atk)} 刀")
 
 
-# =============================================================================
-# 实验 H：30Hz 旋转刀碰刀扫掠隧穿蒙特卡洛验证（对照 1000Hz 连续真值）
-# =============================================================================
 def seg_intersect(ax1, az1, ax2, az2, bx1, bz1, bx2, bz2, eps=1e-9):
     if max(ax1, ax2) + eps < min(bx1, bx2) or max(bx1, bx2) + eps < min(ax1, ax2):
         return False
@@ -226,11 +216,9 @@ def run_experiment_h():
         misses = {1: 0, 2: 0, 3: 0, 4: 0}
 
         for _ in range(trials):
-            # 重点采样容易擦尖/反相隧穿的近边界距离 [0.65 * 2rOut, 0.99 * 2rOut]
             dist = rng.uniform(0.65 * 2.0 * r_out, 0.995 * 2.0 * r_out)
             th0a = rng.uniform(0.0, math.tau)
             th0b = rng.uniform(0.0, math.tau)
-            # 考虑相对高速旋转（同向与反向对撞最严苛，各占 50%）
             sign_b = 1.0 if rng.random() < 0.5 else -1.0
             gt = detect_ground_truth(0.0, 0.0, r_in, r_out, th0a, dth, dist, 0.0, th0b, dth * sign_b, samples=64)
             if not gt:
@@ -260,15 +248,12 @@ def run_experiment_h():
         )
 
 
-# =============================================================================
-# 实验 I：高密冰箱刷新密度与 370x370 安全区采样成功率 / 供需仿真
-# =============================================================================
 def simulate_dense_ice(num_players, target_nodes, min_block_dist, refill_ratio, duration_s=120, seed=777):
     rng = random.Random(seed)
-    half = 185.0  # 安全区 [-185, 185]^2
+    half = 185.0
     speed = 7.0
     min_b_sq = min_block_dist * min_block_dist
-    min_p_sq = 64.0  # 8m 防贴脸
+    min_p_sq = 64.0
 
     players = [
         {"x": rng.uniform(-175, 175), "z": rng.uniform(-175, 175), "gains": 0, "gains_30s": 0, "cd": 0}

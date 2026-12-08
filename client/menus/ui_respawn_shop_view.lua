@@ -1,20 +1,3 @@
--- ============================================================================
--- 《百人转刀大比拼》全屏三段死亡复活与永久成长商城视图（UX 意图优化版）
--- 翻译自：client/menus/respawn-shop-mock.html（拍板组合：A+A+A）
--- 设计意图：
---   1. 上段（panel_respawnTopSection）：物理三列零重叠（左情绪战绩 / 中超大倒计时 / 右复活进度）
---      + 独立倒计时进度条 + 底部独立展开的 15s 支付暂停锁横幅（不覆盖进度条）；
---   2. 中段（panel_respawnMidSection）：4×2 网格（6 项战斗永久卡 + 浅天蓝减复活加速卡 + 第 8 格损失预警卡）
---      商城按钮降噪为浅蓝轻胶囊（不与底部金色主 CTA 抢焦点）；满档切翠绿成就态；零损失时诚实提示；
---   3. 下段（panel_respawnBottomSection）：42% 左次（快速复活）+ 58% 右主（金豆保级复活），
---      右手黄金拇指区承接主 CTA，且与正上方第 8 格损失预警卡形成垂直因果闭合。
--- 说明：
---   - require 本模块零副作用；统一使用 UiRespawnShopView.new() 实例调用；
---   - Init(ctx) 一次性构建全部 EUI 节点并缓存引用，运行期 0 次 FindFirstChild；
---   - UpdateRespawn(respawnState, hudStats) 内置脏检查，仅在数值/状态变化时写 EUI 属性；
---   - Destroy() 断开全部信号连接并 RemoveFromParent()，清理缓存表。
--- ============================================================================
-
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local UiStyle = require("client.ui_kit.api").UiStyle
@@ -92,9 +75,6 @@ local RUN_LOSS_FIELDS = {
   { key = "hp",   label = "血量" },
 }
 
--- ============================================================================
--- 内部工具函数（复用 EuiPrimitives）
--- ============================================================================
 local clamp = EuiPrimitives.clamp
 local to_int = EuiPrimitives.to_round_int
 local scaled_font = EuiPrimitives.scaled_font
@@ -105,7 +85,6 @@ local resolve_runtime = EuiPrimitives.resolve_runtime
 local set_dirty = EuiPrimitives.set_dirty
 local set_dirty_color = EuiPrimitives.set_dirty_color
 
--- 直接消费服务端 build_hud_payload 下发的权威 runStats（不在客户端反算）
 local function read_run_stats(hudStats)
   local src = (type(hudStats) == "table" and type(hudStats.runStats) == "table") and hudStats.runStats or nil
   if not src then
@@ -191,9 +170,6 @@ local function build_loss_summary(run, heldMeta)
   return true, growthCount, body
 end
 
--- ============================================================================
--- 实例生命周期：new / Init / UpdateRespawn / Destroy
--- ============================================================================
 function UiRespawnShopView.new()
   local self = setmetatable({}, UiRespawnShopView)
   self.ctx = nil
@@ -259,9 +235,6 @@ local function build_view(self, ctx)
   self.nodes.mask = shell.mask
   self.nodes.panel = panel
 
-  -- ==========================================================================
-  -- 上段（panel_respawnTopSection）：物理三列零重叠 + 独立进度条 + 底部暂停锁横幅
-  -- ==========================================================================
   local topSec = resp.topSection
   local topPanel = world:CreateUnit("EUIImage", {
     Parent       = panel,
@@ -289,7 +262,6 @@ local function build_view(self, ctx)
   local midCenterX = leftStartX + leftColW + colGap + midColW * 0.5
   local rightCenterX = innerW - topPadX - rightColW * 0.5
 
-  -- 上段左列：阵亡红胶囊 + 情绪安抚副标 + 本局战绩高光
   local pillW = math.floor(136 * scale)
   local pillH = math.floor(34 * scale)
   local row1Y = topH - 28 * scale
@@ -348,7 +320,6 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  -- 上段中列：唯一视觉第一焦点（52px 超大倒计时 + 状态小标）
   self.nodes.countdownLabel = UiStyle.CreateLabel(world, {
     parent       = topPanel,
     name         = "label_respawnCountdown",
@@ -375,7 +346,6 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  -- 上段右列：本局复活次数 + 减复活符累计效果
   self.nodes.respawnTimesLabel = UiStyle.CreateLabel(world, {
     parent       = topPanel,
     name         = "label_respawnTimes",
@@ -404,7 +374,6 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  -- 独立倒计时进度条（位于三列文字下方、暂停锁上方，永不被遮挡）
   local progW = innerW - 2 * topPadX
   local progH = math.max(14, math.floor(18 * scale))
   local progY = math.floor(68 * scale)
@@ -432,7 +401,6 @@ local function build_view(self, ctx)
   self.nodes.progressBg = progBg
   self.nodes.progressBar = progBar
 
-  -- 15s 支付暂停锁独立横幅（展开于进度条下方；⚠️ approximation: 两层 11017 模拟琥珀描边）
   local pauseH = math.floor(44 * scale)
   local pauseBanner = world:CreateUnit("EUIImage", {
     Parent       = topPanel,
@@ -511,9 +479,6 @@ local function build_view(self, ctx)
     end
   end)
 
-  -- ==========================================================================
-  -- 中段（panel_respawnMidSection）：4×2 网格（6 项战斗卡 + 浅天蓝减复活卡 + 第 8 格损失对比卡）
-  -- ==========================================================================
   local midSec = resp.midSection
   local midPanel = world:CreateUnit("EUIImage", {
     Parent       = panel,
@@ -550,7 +515,6 @@ local function build_view(self, ctx)
     local defaultBorder = meta.isCharm and STYLE.CHARM_CARD_BORDER_COLOR or STYLE.WOOD_OUTER_COLOR
     local defaultBg = meta.isCharm and STYLE.CHARM_CARD_BG_COLOR or STYLE.PARCHMENT_INSET_COLOR
 
-    -- ⚠️ approximation: 两层 11017 模拟 3px 卡片描边
     local cardBorder = world:CreateUnit("EUIImage", {
       Parent       = midPanel,
       Name         = "panel_shopCardBorder_" .. goodsId,
@@ -586,7 +550,6 @@ local function build_view(self, ctx)
     }, api)
     append_conns(self.conns, woodSlot.conns)
 
-    -- 右上角进度胶囊（如 1/2 或翠绿 已满）
     local badgeW = math.floor(66 * scale)
     local badgeH = math.floor(28 * scale)
     local tierBadge = world:CreateUnit("EUIImage", {
@@ -671,7 +634,6 @@ local function build_view(self, ctx)
       touchEnabled = false,
     }, api)
 
-    -- 降噪浅蓝轻操作胶囊按钮（不与底部金色主 CTA 抢焦点；⚠️ approximation: 外层 11017 边框 + EUIButton 纯白染色）
     local btnOuterW = cW - 22 * scale
     local buyBtnBorder = world:CreateUnit("EUIImage", {
       Parent       = cardBg,
@@ -736,7 +698,6 @@ local function build_view(self, ctx)
     self.cache.shop[goodsId] = {}
   end
 
-  -- 第 8 格：本局损失预警卡（位于 4×2 网格右下角，正对下方右主 CTA「金豆保级复活」）
   local lossCol = 3
   local lossRow = 1
   local lossX = gridPad + lossCol * (cellW + gridGap) + cellW * 0.5
@@ -821,9 +782,6 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  -- ==========================================================================
-  -- 下段（panel_respawnBottomSection）：42% 左次（快速复活）+ 58% 右主（金豆保级复活）
-  -- ==========================================================================
   local botSec = resp.bottomSection
   local botPanel = world:CreateUnit("EUILayout", {
     Parent       = panel,
@@ -842,7 +800,6 @@ local function build_view(self, ctx)
   local ctaH = botSec.h
   local iconSz = math.floor(38 * scale)
 
-  -- 左 CTA（42% 宽）：快速复活 / 乐园币跳过等待（次级操作）
   local coinBorder = world:CreateUnit("EUIImage", {
     Parent       = botPanel,
     Name         = "panel_coinRespawnBorder",
@@ -925,7 +882,6 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  -- 右 CTA（58% 宽）：金豆保级复活（右手黄金拇指区主 CTA，与正上方损失卡垂直对齐）
   local keepBorder = world:CreateUnit("EUIImage", {
     Parent       = botPanel,
     Name         = "panel_keepRespawnBorder",
@@ -1007,7 +963,6 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  -- 右上角推荐徽标（仅存在局内成长/道具损失时显示；零损失时隐藏避免误导）
   local recW = math.floor(176 * scale)
   local recH = math.floor(32 * scale)
   local recBadge = world:CreateUnit("EUIImage", {
@@ -1092,7 +1047,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local pauseRemain = math.max(0.0, tonumber(rs.pauseRemain) or 0.0)
   local isDead = (rs.state == nil) or (rs.state == Config.PLAYER_STATE.DEAD)
 
-  -- 1) 上段：三列零重叠（左战绩 / 中超大倒计时 / 右复活次数与减复活进度）
   local cdText = string.format("%ds", displaySec)
   set_dirty(cache, "cdText", cdText, nodes.countdownLabel, "Text")
   set_dirty_color(
@@ -1140,7 +1094,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local countText = string.format("减复活符 %d/%d（已减少 %ds）", charms, to_int(Config.MAX_RESPAWN_CHARMS), charms * 5)
   set_dirty(cache, "countText", countText, nodes.respawnCountLabel, "Text")
 
-  -- 2) 15s 支付暂停锁独立横幅（展开在进度条下方，不遮挡进度条）
   set_dirty(cache, "isPaused", isPaused, nodes.pauseBanner, "Visible")
   if isPaused then
     local pauseText = string.format("支付暂停锁 %.1fs · 自动复活已冻结（剩余 %ds）", pauseRemain, displaySec)
@@ -1148,7 +1101,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     set_dirty(cache, "cancelDisabled", false, nodes.cancelPauseBtn, "Disabled")
   end
 
-  -- 3) 中段第 8 格损失预警卡（含零损失诚实引导态）& 下段双 CTA 动态描述
   local perm = rs.permStats or hud.permStats or {}
   local run = read_run_stats(hud)
   local heldKey = hud.heldItem or ""
@@ -1201,7 +1153,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   )
   set_dirty(cache, "autoText", autoText, nodes.autoRespawnLabel, "Text")
 
-  -- 4) 商城条目（7 张中段永久卡 + 2 张下段主次复活 CTA）
   local items = rs.shopItems or Protocol.build_shop_items(perm, charms, isDead)
   local byId = {}
   for _, item in ipairs(items) do
@@ -1246,7 +1197,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
       set_dirty(cCache, "btnText", (isCapped or isDisabled) and "✓ 已满档" or "+1 永久强化", card.buyBtn, "ButtonText")
       set_dirty(cCache, "cappedVisible", isCapped or isDisabled, card.cappedBadge, "Visible")
 
-      -- 满档切翠绿成就态，未满档保持常规/减复活浅天蓝底 + 浅蓝轻胶囊按钮
       set_dirty_color(
         cCache, "cardBorder",
         (isCapped or isDisabled) and STYLE.CAPPED_CARD_BORDER_COLOR or card.defaultBorder,

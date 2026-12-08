@@ -1,10 +1,8 @@
--- 内存假宿主：实现 Engine Host Seam 契约，供离线 Busted 端到端测试使用
 local Config = require("common.kernel.api").Config
 
 local FakeHost = {}
 local atan2 = math.atan2 or math.atan
 
----创建确定性 LCG 伪随机数生成器（[0, 1)）
 local function make_lcg(seed)
   local state = seed or 123456789
   return function()
@@ -13,7 +11,6 @@ local function make_lcg(seed)
   end
 end
 
----构建实现完整 Engine Host Seam 的内存假宿主实例
 function FakeHost.new(opts)
   opts = opts or {}
   local clockNow = opts.start_time or 0.0
@@ -381,7 +378,6 @@ function FakeHost.new(opts)
     promptGoodsCalls[#promptGoodsCalls + 1] = { userId = userId, goodsId = goodsId, time = clockNow }
   end
 
-  ---离线物理积分：按 moveIntents 与 walkSpeed 积分位置，处理冰块圆形阻挡与 ±200m 空气墙钳制
   function host.step_physics(arg1, arg2, arg3)
     local stepDt = arg1
     local runtimeOrIce = arg2
@@ -470,7 +466,6 @@ function FakeHost.new(opts)
     end
   end
 
-  -- 测试驱动辅助接口（控制时钟、读取内部同步结果）
   function host:advance(dt)
     clockNow = clockNow + dt
     return clockNow

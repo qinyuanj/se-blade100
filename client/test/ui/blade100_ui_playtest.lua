@@ -1,10 +1,3 @@
--- client/test/ui/blade100_ui_playtest.lua
--- 《百人转刀大比拼》Stage 4 Studio 动态注入自测脚本
--- 约束：
---   1. 仅在 Studio 环境运行（RunService:IsStudio() 守卫）；
---   2. 严禁修改 client/main.lua，严禁注册到公共 tests/unit 入口；
---   3. 每次运行仅针对单一目标状态（S1_NORMAL / S2_EXTREME / S3_RESPAWN / S4_BOARDS）并保留一个最终视觉检查点。
-
 local RunService = game:GetService("RunService")
 if not RunService:IsStudio() then
   return {}
@@ -81,7 +74,7 @@ local function build_controlled_session(mode, sentIntents, sentGmCommands)
   local baseTime = 1000.0
 
   local attrOverrides = {
-    [Config.ATTRS.MASK] = (mode == "S2_EXTREME") and 0 or 23, -- S1: 0b10111 槽位 3 缺口；S2: 0 刀
+    [Config.ATTRS.MASK] = (mode == "S2_EXTREME") and 0 or 23,
     [Config.ATTRS.COUNT] = (mode == "S2_EXTREME") and 8 or 5,
     [Config.ATTRS.LEVEL] = (mode == "S2_EXTREME") and 10 or 4,
     [Config.ATTRS.SHIELD_END] = (mode == "S1_NORMAL") and (baseTime + 3.2) or 0.0,
@@ -238,9 +231,9 @@ local function build_controlled_session(mode, sentIntents, sentGmCommands)
 end
 
 local function make_sample_boards(localUid, mode)
-  local lx, lz = 52.4258, -36.7089 -- 64m, screenAngle = +35 deg
+  local lx, lz = 52.4258, -36.7089
   if mode == "S2_EXTREME" then
-    lx, lz = -83.4386, 83.4386 -- 118m, screenAngle = -135 deg（指向左下摇杆区方向）
+    lx, lz = -83.4386, 83.4386
   end
   return {
     kind = "room_leaderboards",
@@ -665,7 +658,6 @@ function M.run(mode)
           local permSpdBtn = TF.findNodeOrFail(r, "btn_shop_" .. Config.GOODS_ID.PERM_SPD, "s3_permSpd")
           r:assertEqual("s3_permSpd_enabled", permSpdBtn.Disabled, false)
 
-          -- 点击满档商品被本地拦截；点击取消暂停锁发 CancelRespawnPause
           local beforeIntents = #sentIntents
           TF.safeClick(r, "btn_shop_" .. Config.GOODS_ID.PERM_LV)
           r:assertEqual("s3_capped_shop_blocked", #sentIntents, beforeIntents)
@@ -676,7 +668,6 @@ function M.run(mode)
             r:assertEqual("s3_cancel_pause_kind", sentIntents[#sentIntents].kind, Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE)
           end
 
-          -- 恢复定格状态以供最终截屏展示 15s 暂停锁横幅
           inject_state("S3_RESPAWN", ctx.renderer, ctx.localUid, ctx.baseTime)
 
         elseif mode == "S4_BOARDS" then
@@ -684,12 +675,10 @@ function M.run(mode)
           r:assertVisible("s4_scope_bar", TF.findNodeOrFail(r, "panel_scopeBar", "s4_scopeBar"))
           r:assertText("s4_row1_name", TF.findNodeOrFail(r, "label_rowName_1", "s4_row1"), "KingEggy")
 
-          -- 切换全服榜验证缺省昵称兜底
           TF.safeClick(r, "btn_scope_global")
           r:assertText("s4_global_row1", TF.findNodeOrFail(r, "label_rowName_1", "s4_g_row1"), "global_9001")
           r:assertText("s4_global_row2", TF.findNodeOrFail(r, "label_rowName_2", "s4_g_row2"), "KingEggy")
 
-          -- 切至贡献榜、投币榜验证平台引导卡，最后切回人屠榜房间实时展示
           TF.safeClick(r, "btn_tab_contribution")
           r:assertVisible("s4_plat_hint", TF.findNodeOrFail(r, "panel_platformBoardHint", "s4_plat"))
           r:assertHidden("s4_scope_hidden_on_plat", TF.findNodeOrFail(r, "panel_scopeBar", "s4_scopeBar_hide"))
@@ -717,7 +706,6 @@ function M.run(mode)
           r:assertVisible("s6_drawer_visible_after_open", gmDrawer)
           assert_gm_layout_safety(r, "panel_gmDrawer")
 
-          -- 校验 3 Tab 切换与对应动作按钮派发
           local listSelf = TF.findNodeOrFail(r, "list_gmActions_self", "s6_list_self")
           local listItems = TF.findNodeOrFail(r, "list_gmActions_items", "s6_list_items")
           local listRange = TF.findNodeOrFail(r, "list_gmActions_range", "s6_list_range")
@@ -749,7 +737,6 @@ function M.run(mode)
             r:assertEqual("s6_cmd_dummy_action", sentGmCommands[#sentGmCommands].action, "spawn_dummy")
           end
 
-          -- 批量撒点：预设选择 + 档位 + 步进 + 生成
           TF.safeClick(r, "btn_gmBatchPreset_mixed")
           TF.safeClick(r, "btn_gmBatchCount_30")
           TF.safeClick(r, "btn_gmBatchPlus")
@@ -766,7 +753,6 @@ function M.run(mode)
             r:assertEqual("s6_cmd_reset_all", sentGmCommands[#sentGmCommands].action, "reset_sandbox")
           end
 
-          -- 关闭按钮折叠互斥 + 重新展开保留截图检查点
           TF.safeClick(r, "btn_gmClose")
           r:assertVisible("s6_toggle_restored_after_close", gmToggle)
           r:assertHidden("s6_drawer_hidden_after_close", gmDrawer)
@@ -804,7 +790,6 @@ function M.run(mode)
   return runner
 end
 
----实机联调辅助：直接驱动当前真实运行中的 Studio GM 面板（不替换服务端/客户端会话）
 function M.runLiveGmCheck(opts)
   opts = opts or {}
   local suiteName = "blade100_ui_GM_LIVE"

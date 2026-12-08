@@ -50,7 +50,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     local world = LootDrop.new_world()
     assert.are.equal(160, Config.MAX_WORLD_DROPS)
 
-    -- 投放 1 个主动道具（最早，t=0）+ 159 个普通升级球（t=1..159）
     local heldDrop = LootDrop.spawn(world, {
       source = "ice",
       rewardKind = "held",
@@ -76,7 +75,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     end
     assert.are.equal(160, world.count)
 
-    -- 第 161 个掉落入场：优先淘汰最老普通升级球，保留更早的主动道具 Snowball
     local extra, evicted = LootDrop.spawn(world, {
       source = "kill",
       rewardKind = "upgrade",
@@ -91,7 +89,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_not_nil(world.drops[heldDrop.id])
     assert.are.equal(160, world.count)
 
-    -- 空间网格近邻检索仅召回附近掉落物
     local nearby = LootDrop.query_nearby(world.grid, 10.5, 10.2, 2.0)
     local sawHeld, sawExtra = false, false
     for _, d in ipairs(nearby) do
@@ -101,7 +98,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_true(sawHeld)
     assert.is_true(sawExtra)
 
-    -- t = 25.1s 时 t=0 的 Snowball 过期被清理
     local expired = {}
     LootDrop.step_expire(world, 25.1, function(d)
       expired[#expired + 1] = d
@@ -146,7 +142,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
         Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
       end
 
-      -- 施加本局升级
       for _ = 1, (tc.run.lv or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now()) end
       for _ = 1, (tc.run.cnt or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_COUNT, host.now()) end
       for _ = 1, (tc.run.spd or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_SPEED, host.now()) end
@@ -157,7 +152,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
 
       kill_by_pvp_clean(host, rt, "killer", "victim", -60.0 + idx * 20.0, 30.0)
 
-      -- 统计本帧击杀生成的 kill 来源世界掉落物数量
       local killDrops = 0
       for _, d in pairs(host:get_world_drops()) do
         if d.source == "kill" then
@@ -166,7 +160,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       end
       assert.are.equal(tc.expectDrops, killDrops)
 
-      -- 校验 deathSnapshot 完整保留未被抽取篡改
       assert.is_not_nil(victim.deathSnapshot)
       assert.are.equal(beforeRunLv, victim.deathSnapshot.runStats.lv)
       assert.are.equal(beforeRunCnt, victim.deathSnapshot.runStats.cnt)
@@ -212,14 +205,12 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_not_nil(drop)
     assert.are.equal("blade_count", drop.rewardId)
 
-    -- 防瞬吸 0.45s 内，looter 本体站到掉落物上也无法拾取
     host:set_player_position("breaker", 170.0, 2.0, 170.0)
     host:set_player_position("looter", drop.x, drop.y or 2.0, drop.z)
     host:tick_frames(rt, 5, 1 / 30)
     assert.are.equal(3, rt:get_player("looter").stats.bladeCount)
     assert.is_not_nil(host:get_world_drops()[drop.id])
 
-    -- 解锁后 looter（非破冰者）自由抢夺成功，刀数 3 -> 4
     host:tick_frames(rt, 12, 1 / 30)
     assert.are.equal(4, rt:get_player("looter").stats.bladeCount)
     assert.is_nil(host:get_world_drops()[drop.id])

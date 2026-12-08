@@ -1,4 +1,3 @@
--- CombatJuice2D 深模块独立单测（不依赖完整 HUD 节点树）
 local CombatJuice2D = require("client.ui_kit.api").CombatJuice2D
 
 local function make_fake_node(initial)
@@ -57,18 +56,15 @@ describe("CombatJuice2D", function()
     assert.is_true(nodes.label_hpDelta.Visible)
     assert.are.equal("-40", nodes.label_hpDelta.Text)
 
-    -- 滞留期内不追赶
     juice:step(1.2, 0.1)
     assert.are.equal(100, nodes.bar_hpGhost.Percent)
 
-    -- 超过滞留期开始追赶，并最终追平至 60%
     juice:step(1.6, 0.4)
     assert.is_true(nodes.bar_hpGhost.Percent < 100)
     juice:step(3.0, 1.4)
     assert.are.equal(60, nodes.bar_hpGhost.Percent)
     assert.is_false(nodes.label_hpDelta.Visible)
 
-    -- 回血立即拉齐 Ghost HP 并显示正向跳字
     juice:sync_hp(85, 100, 3.1)
     assert.are.equal(85, nodes.bar_hpGhost.Percent)
     assert.are.equal("+25", nodes.label_hpDelta.Text)
@@ -100,12 +96,10 @@ describe("CombatJuice2D", function()
     local nodes = make_minimal_nodes(2)
     local juice = CombatJuice2D.new({ nodes = nodes, localUserId = "p1" })
 
-    -- 路人事件不占用 FCT 槽位
     juice:push_fx_event({ type = "player_hit", attackerId = "p2", victimId = "p3", damage = 30, maxHealth = 100 }, "p1", 1.0)
     assert.is_false(nodes.fctLabels[1].Visible)
     assert.is_false(nodes.fctLabels[2].Visible)
 
-    -- 连续产生 3 条本地飘字，2 槽位对象池淘汰第 1 条
     juice:push_fx_event({ type = "player_hit", attackerId = "p1", victimId = "p2", damage = 12, maxHealth = 100 }, "p1", 1.0)
     juice:push_fx_event({ type = "player_hit", attackerId = "p1", victimId = "p2", damage = 30, maxHealth = 100 }, "p1", 1.1)
     assert.are.equal("-12", nodes.fctLabels[1].Text)
@@ -115,7 +109,6 @@ describe("CombatJuice2D", function()
     assert.are.equal("双杀!", nodes.fctLabels[1].Text)
     assert.are.equal("-30!", nodes.fctLabels[2].Text)
 
-    -- 到期后全部回收隐藏
     juice:step(2.5, 1.3)
     assert.is_false(nodes.fctLabels[1].Visible)
     assert.is_false(nodes.fctLabels[2].Visible)

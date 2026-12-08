@@ -1,4 +1,3 @@
--- 安全区随机采样、防贴脸空降选点与动态冰封刷怪（R-040 ~ R-043，纯 Lua 零引擎依赖）
 local Config = require("common.kernel.api").Config
 local Stats = require("common.kernel.api").Stats
 
@@ -42,7 +41,6 @@ local function sample_safe_xz(randFn)
   return -SAFE_HALF_EXTENT + rx * SAFE_SPAN, -SAFE_HALF_EXTENT + rz * SAFE_SPAN
 end
 
----从安全区 [-185, 185]^2 选取防贴脸出生坐标
 function Spawner.pick_spawn_position(alivePositions, randFn)
   local nAlive = alivePositions and #alivePositions or 0
   if nAlive == 0 then
@@ -86,14 +84,12 @@ function Spawner.pick_spawn_position(alivePositions, randFn)
   return bestX, SPAWN_DEFAULT_Y, bestZ
 end
 
----根据当前在线人数计算动态冰封目标数量（R-043）
 function Spawner.target_ice_count(playerCount)
   local p = max(0, playerCount or 0)
   local raw = Stats.round(ICE_TARGET_BASE + ICE_TARGET_PER_PLAYER * p)
   return Stats.clamp(raw, ICE_TARGET_MIN, ICE_TARGET_MAX)
 end
 
----根据当前冰封数量与目标数量计算单次节流补刷数（R-043）
 function Spawner.refill_quota(currentCount, targetCount)
   local cur = currentCount or 0
   local target = targetCount or 0
@@ -105,7 +101,6 @@ function Spawner.refill_quota(currentCount, targetCount)
   return min(deficit, batch)
 end
 
----按 80%/20% 概率抽取冰封类型（R-042）
 function Spawner.roll_ice_kind(randFn)
   local r = max(0.0, min(1.0 - 1e-12, randFn()))
   if r < ICE_NORMAL_PROB then
@@ -133,7 +128,6 @@ local function pick_weighted(entries, randFn)
   return { kind = last.kind, id = last.id, type = last.type }
 end
 
----校验候选冰封坐标是否满足与现有冰封 >= 6m、与存活玩家 >= 8m 的间距要求
 local function is_valid_ice_spot(x, z, existingBlocks, alivePositions, nPlayers)
   for i = 1, nPlayers do
     local pos = alivePositions[i]
@@ -156,7 +150,6 @@ local function is_valid_ice_spot(x, z, existingBlocks, alivePositions, nPlayers)
   return true
 end
 
----在安全区 [-185, 185]^2 内采样不重叠、不贴脸的冰封坐标（R-043）
 function Spawner.pick_ice_position(existingBlocks, alivePositions, randFn)
   local nPlayers = alivePositions and #alivePositions or 0
   for _ = 1, ICE_SPAWN_MAX_ATTEMPTS do
@@ -168,7 +161,6 @@ function Spawner.pick_ice_position(existingBlocks, alivePositions, randFn)
   return nil
 end
 
----按冰封类型从分层池中抽取掉落道具（R-042）
 function Spawner.roll_ice_drop(iceKind, randFn)
   local pool = Config.ICE_DROP_POOLS[iceKind] or Config.ICE_DROP_POOLS.normal
   return pick_weighted(pool, randFn)

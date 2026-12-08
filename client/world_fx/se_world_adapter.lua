@@ -1,15 +1,3 @@
--- ============================================================================
--- 客户端 SE 引擎世界适配器（深模块）
--- 职责：
---   1. 收口实体镜像（玩家角色 / ArenaBot / 沙盒假人 / IceBlock）与容器生命周期追踪；
---   2. 提供唯一本地角色与全单位 Attribute 监听真源（彻底消除双份 GetAttributeChangedSignal）；
---   3. 封装 CFrame 零分配矩阵快路径探测、Blade/Held RenderUnit 操作、Fresnel 与视口投影；
---   4. 提供通用 SE 环境安全访问与商品弹窗拉起（prompt_goods 唯一真源）。
--- 约束：
---   直接经门面 require("common.packages.spoke.api") 管理实体与监听生命周期；
---   SeWorldAdapter.new 仍保留可选 spokeApi / opts.spoke 注入覆盖参数以便测试。
--- ============================================================================
-
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
@@ -50,9 +38,6 @@ local DEFAULT_VIEWPORT_H = 720
 local VIEW_DIST_SQ = VisualAssets.CLIENT_VIEW_DISTANCE * VisualAssets.CLIENT_VIEW_DISTANCE
 local EMPTY_ATTRS = {}
 
--- ============================================================================
--- SE 环境访问与安全反射工具
--- ============================================================================
 local function extract_cframe_components(cf)
   if not cf then
     return nil
@@ -288,7 +273,6 @@ function SeWorldAdapter.prompt_goods(e, goodsId)
   if not cs or not lp then
     return
   end
-  -- 优先拉起居中顶层商品购买详情模态窗；缺失时回退到推荐悬浮条并传正数展示时长
   if cs.ShowGoodsDetailPanel then
     local ok = pcall(cs.ShowGoodsDetailPanel, cs, lp, goodsId)
     if ok then
@@ -359,10 +343,6 @@ local function connect_signal_in_epoch(s, sig, fn)
   return nil
 end
 
--- ============================================================================
--- SeWorldAdapter.new：构建客户端 SE 引擎世界适配器实例
--- 支持位置参数 (e, isStudio, treeServices, spokeApi) 或表参数 ({ env, isStudio, treeServices, spoke })
--- ============================================================================
 function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local e
   if type(eOrOpts) == "table" and (eOrOpts.env ~= nil or eOrOpts.spoke ~= nil or eOrOpts.treeServices ~= nil) and eOrOpts.game == nil then
@@ -687,7 +667,6 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     local unitId = read_virtual_unit_id(unit)
     local isBotAttr = (safe_get_attr(unit, ATTR_IS_BOT) == true)
     if not isStudioFlag then
-      -- 非 Studio 线上环境仅追踪 ArenaBot，不追踪 Studio 沙盒假人
       if fromBotContainer == true or isBotAttr then
         return true, unitId
       end
@@ -700,7 +679,6 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       return false, nil
     end
 
-    -- Studio 环境同时兼容 ArenaBot 与 GM 沙盒假人
     if fromBotContainer == true or isBotAttr then
       return true, unitId
     end
@@ -1100,7 +1078,6 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return SeWorldAdapter.prompt_goods(e, goodsId)
   end
 
-  ---读取本地角色全量属性缓存（唯一属性监听真源，与渲染镜像共享 attrCache 与 UnitAttrs dock）
   function host.get_local_char_attrs()
     if hostDisposed then
       return EMPTY_ATTRS
@@ -1295,7 +1272,6 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     bladeRotOffset = cframeLib.FromEulerAnglesXYZ(rot.x or 0, rot.y or 0, rot.z or 0)
   end
 
-  -- 初始化一次性自验证：确认 12 参 CFrame.New 与 LookAlong * bladeRotOffset 逐分量等价后启用零分配快路径
   local useFastBladeCFrame = false
   local b00, b01, b02 = 1.0, 0.0, 0.0
   local b10, b11, b12 = 0.0, 1.0, 0.0
@@ -1548,7 +1524,6 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     pcall(char.EnableFresnelEffect, char, spec.scale, rgb, spec.intensity)
   end
 
-  ---仅更新 IceBlock 渲染缩放（用于冰块纯视觉 Squash & Stretch，严禁改动位置）
   function host.apply_ice_visual_scale(iceId, scaleX, scaleY, scaleZ)
     if iceId == nil then
       return

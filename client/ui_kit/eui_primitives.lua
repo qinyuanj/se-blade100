@@ -1,10 +1,3 @@
--- ============================================================================
--- 客户端 EggyUI 通用基元（API/分辨率解析、字号缩放、连接管理、脏检查写入）
--- 说明：
---   统一 UiHudView / UiLeaderboardView / UiRespawnShopView / UiGmPanel 的重复样板，
---   纯封装无运行期全局状态，require 零副作用。
--- ============================================================================
-
 local UiStyle = require("client.ui_kit.ui_style")
 
 local STYLE = UiStyle.STYLE
@@ -324,7 +317,6 @@ function EuiPrimitives.set_percent(cache, key, node, pct)
   end
 end
 
--- Ghost Bar 专用脏检查：保留 1 位小数防浮点微抖，追平时可精确收口且静态 0 冗余写
 function EuiPrimitives.set_ghost_percent(cache, key, node, pct, forceExact)
   if not node or not EuiPrimitives.is_finite_number(pct) then
     return

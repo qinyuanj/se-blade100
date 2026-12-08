@@ -1,12 +1,3 @@
--- ============================================================================
--- 《百人转刀大比拼》Studio-only 权威 GM 调试抽屉视图（调性 B + 停靠 C）
--- 约束：
---   1. require 本模块零副作用；严格守卫 ctx.isStudio == true，非 Studio 零创建节点；
---   2. btn_gmToggle 与 panel_gmDrawer 直接挂载于 ctx.rootNode，LocalZOrder = 70（高于 mask_respawn = 60）；
---   3. 全部布局坐标来自 UiLayout.Compute(sw, sh).gm，全部视觉令牌来自 UiStyle.STYLE；
---   4. 严格遵守 EggyUI 白名单（EUIImage / EUILayout / EUITextLabel / EUIListView），禁用 EUILabel。
--- ============================================================================
-
 local UiStyle       = require("client.ui_kit.api").UiStyle
 local UiLayout      = require("client.ui_kit.api").UiLayout
 local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
@@ -127,7 +118,6 @@ local function refresh_batch_preset_buttons(self)
   end
 end
 
----创建批量撒点行内的按钮：统一触控开关与连接收集，仅暴露差异字段
 local function create_batch_btn(self, world, parent, api, spec)
   local handle = UiStyle.CreateColorBtn(world, {
     parent       = parent,
@@ -150,11 +140,9 @@ local function create_batch_btn(self, world, parent, api, spec)
   return handle
 end
 
----在靶场列表首部插入批量撒点控制行：预设四选一 + 步进/生成 + 常用档位
 local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, api, fsMicro)
   local nodes = self.nodes
 
-  -- 行 1：预设四选一
   local presetRow = world:CreateUnit("EUILayout", {
     Parent       = parent,
     Name         = "row_gm_batchPresets",
@@ -190,7 +178,6 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
     nodes["btn_gmBatchPreset_" .. tostring(key)] = handle.root
   end
 
-  -- 行 2：[-5] [数量] [+5] [批量铺]
   local stepRow = world:CreateUnit("EUILayout", {
     Parent       = parent,
     Name         = "row_gm_batchStep",
@@ -281,7 +268,6 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
   })
   nodes.btn_gmBatchSpawn = spawnBtn.root
 
-  -- 行 3：常用档位 10 / 30 / 50 / 100
   local shortcutRow = world:CreateUnit("EUILayout", {
     Parent       = parent,
     Name         = "row_gm_batchShortcuts",
@@ -344,7 +330,6 @@ local function refresh_ai_target_buttons(self)
   end
 end
 
----在靶场列表内插入 AI 目标人数水位快捷行（0 / 15 / 30 / 60 / 100）
 local function build_ai_rows(self, world, parent, rowW, btnH, rowH, colGap, api, fsMicro)
   local nodes = self.nodes
   local aiRow = world:CreateUnit("EUILayout", {
@@ -446,9 +431,6 @@ local function format_hud_summary(hudStats)
   return string.format("Lv.%d · 刀%d/%d · 杀%d%s", lv, alive, cnt, kills, tag)
 end
 
--- ============================================================================
--- 构造函数 & 实例生命周期
--- ============================================================================
 function UiGmPanel.new()
   local self = setmetatable({}, UiGmPanel)
   self.initialized = false
@@ -516,7 +498,6 @@ function UiGmPanel:Init(ctx)
   local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
   local hRight = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Right or nil
 
-  -- 1. 左侧悬浮开关按钮 btn_gmToggle（直接挂载于 rootNode，LocalZOrder = 70）
   local toggleHandle = UiStyle.CreateColorBtn(world, {
     parent       = rootNode,
     name         = "btn_gmToggle",
@@ -543,7 +524,6 @@ function UiGmPanel:Init(ctx)
   self.nodes.label_gmToggle = toggleHandle.label
   self.nodes.toggleBtnHandle = toggleHandle
 
-  -- 2. 左侧独立安全带抽屉主框 panel_gmDrawer（直接挂载于 rootNode，LocalZOrder = 70）
   local drawerW = math.max(0, gm.drawerSize.w)
   local drawerH = math.max(0, gm.drawerSize.h)
   local frameThick = math.min(
@@ -593,7 +573,6 @@ function UiGmPanel:Init(ctx)
   })
   self.nodes.panel_gmDrawerInner = drawerInner
 
-  -- 3. 抽屉顶栏（标题 + 状态摘要 + 折叠按钮 ×）
   local headerCenterY = innerH - headerH * 0.5
   local closeSize = math.max(16, math.min(math.max(16, headerH - 2), math.floor(headerH - 4 * scale)))
   local closeBtn = UiStyle.CreateColorBtn(world, {
@@ -650,7 +629,6 @@ function UiGmPanel:Init(ctx)
   }, api)
   self.nodes.label_gmStatus = labelStatus
 
-  -- 4. 3 书签 Tab 栏（自身 / 道具 / 靶场）
   local tabsW = math.max(0, innerW - 8 * scale)
   local tabBarCenterY = innerH - headerH - tabBarH * 0.5 - 1
   local panelTabs = world:CreateUnit("EUIImage", {
@@ -716,7 +694,6 @@ function UiGmPanel:Init(ctx)
     self.cache.tabs[tabKey] = { active = isActive }
   end
 
-  -- 5. 常驻底栏 panel_gmFooter + btn_gmResetAll
   local footerCenterY = footerH * 0.5 + 1
   local panelFooter = world:CreateUnit("EUIImage", {
     Parent       = drawerInner,
@@ -753,7 +730,6 @@ function UiGmPanel:Init(ctx)
   self.nodes.btn_gmResetAll = resetBtn.root
   self.nodes.resetBtnHandle = resetBtn
 
-  -- 6. 分组滚动容器 list_gmActions_<tab> 与双列动作按钮 btn_gmAct_<id>
   local listBottom = footerH + 2
   local listTop = innerH - headerH - tabBarH - 2
   local availListH = math.max(0, listTop - listBottom)

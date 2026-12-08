@@ -1,19 +1,15 @@
--- 《百人转刀大比拼》核心常量与协议配置（零引擎依赖）
 local Config = {}
 
--- 权威主循环步长与防追帧雪崩限制
 Config.TICK_RATE = 30
 Config.FIXED_DT = 1 / 30
 Config.MAX_STEPS_PER_FRAME = 2
 
--- 竞技场边界（R-040）与防贴脸选点（R-041）
 Config.ARENA_HALF_EXTENT = 200.0
 Config.SAFE_HALF_EXTENT = 185.0
 Config.SPAWN_DEFAULT_Y = 2.0
 Config.SPAWN_SAMPLE_COUNT = 10
 Config.SPAWN_SAFE_MIN_DIST = 15.0
 
--- 角色基础属性与硬上限（R-001，统一 6 项技能 Lv.1 -> Lv.10）
 Config.SKILL_MAX_LEVEL = 10
 Config.BASE_LEVEL = 1
 Config.MAX_LEVEL = Config.SKILL_MAX_LEVEL
@@ -46,7 +42,6 @@ Config.MAX_HEALTH_CAP = 400
 Config.BODY_RADIUS = 0.6
 Config.MAX_HEIGHT_DIFF = 2.5
 
--- PvP 碰撞、空间网格、重铸与灵魂强化球常量（R-014, R-022 ~ R-029a）
 Config.GRID_SIZE = 20
 Config.GRID_CELL_SIZE = 20.0
 Config.CLASH_SUBSTEPS = 2
@@ -58,7 +53,6 @@ Config.SOUL_ORB_DURATION = 30.0
 Config.SOUL_ORB_UPGRADE_MIN = 1
 Config.SOUL_ORB_UPGRADE_MAX = 6
 
--- 统一世界掉落物（LootDrop）常量（切冰掉落 + 击杀掉落）
 Config.MAX_WORLD_DROPS = 160
 Config.DROP_TTL_SEC = 25.0
 Config.DROP_BLINK_SEC = 5.0
@@ -72,7 +66,6 @@ Config.KILL_DROP_SCATTER_MAX = 4.2
 Config.KILL_DROP_MAX_COUNT = 3
 Config.OVERFLOW_FLAT_HEAL = 30
 
--- 无敌保护罩（Shield）与道具成长常量
 Config.SPAWN_SHIELD_DURATION = 5.0
 Config.ITEM_SHIELD_DURATION = 10.0
 Config.MAX_SHIELD_DURATION = 15.0
@@ -80,7 +73,6 @@ Config.MAX_MOVE_STEPS = Config.SKILL_MAX_LEVEL - 1
 Config.MAX_HP_STEPS = Config.SKILL_MAX_LEVEL - 1
 Config.OVERFLOW_HEAL_PCT = 0.20
 
--- 冰封道具与动态刷新（R-020, R-042, R-043）
 Config.ICE_KIND = {
   NORMAL = "normal",
   RARE = "rare",
@@ -103,7 +95,6 @@ Config.ICE_MIN_SPACING = 4.5
 Config.ICE_MIN_PLAYER_DIST = 8.0
 Config.ICE_SPAWN_MAX_ATTEMPTS = 32
 
--- 升级道具类型枚举（1~8）与持有道具枚举
 Config.UPGRADE_TYPE = {
   BLADE_LEVEL = 1,
   BLADE_COUNT = 2,
@@ -143,7 +134,6 @@ Config.ICE_DROP_POOLS = {
   },
 }
 
--- 玩家生命周期状态
 Config.PLAYER_STATE = {
   SPAWNING = "Spawning",
   ALIVE = "Alive",
@@ -151,7 +141,6 @@ Config.PLAYER_STATE = {
   RESPAWNING = "Respawning",
 }
 
--- 复活方式与时间常量（R-004, R-050 ~ R-052）
 Config.RESPAWN_MODE = {
   AUTO = "AutoRespawn",
   COIN = "CoinRespawn",
@@ -168,8 +157,6 @@ Config.RESPAWN_PAUSE_MAX_SECONDS = 15.0
 Config.DEATH_SNAPSHOT_GRACE_SECONDS = 3.0
 Config.MAX_PERM_STEPS = 2
 
--- 商城商品 ID 与商业化目录（R-004, R-050 ~ R-052）
--- 全部 9 项均为【地图商城】真实 raw_id
 Config.GOODS_ID = {
   PERM_LV = "axZUj1BQdlxA3I4+",
   PERM_CNT = "axZUk1BQdlxA3I4/",
@@ -260,7 +247,6 @@ Config.SHOP_CATALOG = {
   },
 }
 
--- 参数化刀阵与状态同步属性键（写入 EggyUnit:SetAttribute）
 Config.ATTRS = {
   ANCHOR_TIME = "B_AnchorTime",
   ANCHOR_THETA = "B_AnchorTheta",
@@ -295,14 +281,12 @@ Config.ATTRS = {
   DROP_ORIGIN_Z = "B_DropOriginZ",
 }
 
--- 出生禁用的原生动作状态（保留 Jumping 与 EggyRoll，仅眩晕期动态禁用 EggyRoll）
 Config.DISABLED_CONTROLLER_STATES = {
   "EggyLiftStart",
   "Climbing",
   "EggyRush",
 }
 
--- 主动持有道具参数（R-036 ~ R-039）
 Config.SNOWBALL_RADIUS = 30.0
 Config.SNOWBALL_DURATION = 10.0
 Config.FLASHBANG_RADIUS = 30.0
@@ -311,7 +295,6 @@ Config.TELEPORT_DISTANCE = 10.0
 Config.TELEPORT_WALL_BACKOFF = 0.8
 Config.TELEPORT_SHIELD_DURATION = 0.2
 
--- RemoteEvent 通道名称（双端共用）
 Config.EVENTS = {
   INTENT = "Blade100_Intent",
   FX = "Blade100_FX",
@@ -319,7 +302,6 @@ Config.EVENTS = {
   GM = "Blade100_GM",
 }
 
--- Studio-only 权威 GM 面板与沙盒假人配置
 Config.GM_DUMMY_PREFIX = "__gm_dummy_"
 Config.GM_DUMMY_CONTAINER_NAME = "Blade100_SandboxDummies"
 Config.GM_MAX_DUMMIES = 100
@@ -329,7 +311,6 @@ Config.GM_SPAWN_FORWARD_DIST = 5.0
 Config.GM_DUMMY_PATROL_RADIUS = 4.0
 Config.GM_DUMMY_PATROL_SPEED = 4.0
 
--- 批量撒点（BatchSpawn）：数量、预设、棋盘间距与撒点禁区
 Config.GM_BATCH_MIN = 1
 Config.GM_BATCH_MAX = 100
 Config.GM_BATCH_STEP = 5
@@ -340,16 +321,13 @@ Config.GM_BATCH_PRESET_LABELS = {
   maxed = "满配",
   mixed = "混合",
 }
--- 混合档构成：普通 60% / 木桩 20% / 满配 20%，余数归普通
 Config.GM_BATCH_MIX = { normal = 0.6, zero_blade = 0.2, maxed = 0.2 }
 Config.GM_BATCH_CELL_JITTER = 0.35
 Config.GM_BATCH_PLAYER_MIN_DIST = 10.0
 Config.GM_BATCH_DUMMY_MIN_DIST_TIERS = { 6.0, 4.0, 2.0 }
--- 撒点禁区：等级 >= 8 的刀阵覆盖圈（半径 = 刀长 + 余量）
 Config.GM_BATCH_EXCLUDE_LEVEL = 8
 Config.GM_BATCH_EXCLUDE_PAD = 1.0
 
--- 竞技场机器人（ArenaBot）基础标识与全局默认口径（R-060 ~ R-069）
 Config.BOT_USER_PREFIX = "__bot_"
 Config.BOT_CONTAINER_NAME = "Blade100_Bots"
 Config.AI_DEFAULT_TARGET_POPULATION = 30
@@ -357,19 +335,16 @@ Config.AI_MAX_POPULATION = 100
 Config.AI_MAX_BOTS = 99
 Config.BOT_KILLS_COUNT_GLOBAL = false
 
----判断 UserId 是否属于沙盒假人虚拟账号段
 function Config.is_dummy_user_id(userId)
   return type(userId) == "string"
     and string.sub(userId, 1, #Config.GM_DUMMY_PREFIX) == Config.GM_DUMMY_PREFIX
 end
 
----判断 UserId 是否属于竞技场机器人（ArenaBot）虚拟账号段
 function Config.is_bot_user_id(userId)
   return type(userId) == "string"
     and string.sub(userId, 1, #Config.BOT_USER_PREFIX) == Config.BOT_USER_PREFIX
 end
 
----判断 UserId 是否属于任意虚拟单位（沙盒假人或竞技场机器人），用于统一屏蔽 UI / 商城 / 永久存档
 function Config.is_virtual_user_id(userId)
   return Config.is_dummy_user_id(userId) or Config.is_bot_user_id(userId)
 end
@@ -380,8 +355,6 @@ Config.INTENT_KIND = {
   CANCEL_RESPAWN_PAUSE = "CancelRespawnPause",
 }
 
--- 双端共享实体高度偏移与世界实体视觉规格（服务端 se_host 创建冰块/掉落物与双端菲涅尔/刀阶共用）
--- 纯客户端独占渲染/网格/特效/音效/打击感配置已剥离至 client/blade100/visual_assets.lua
 Config.BLADE_HEIGHT_OFFSET = 1.0
 Config.ICE_RARE_EFFECT_ID = "official://effect/432"
 
@@ -420,7 +393,6 @@ Config.ICE_VISUALS = {
 }
 
 Config.SOUL_ORB_VISUAL = {
-  -- ugc_钻石体（包围盒半长 3.00 x 2.50 x 3.00）
   meshId = "official://mesh/59302",
   skinId = "official://skin/59302_0",
   scale = 0.28,
@@ -432,11 +404,9 @@ Config.SOUL_ORB_VISUAL = {
   alpha = 0.95,
 }
 
--- 统一世界掉落物与冰箱前置预览视觉规格（全部复用已验证通过的合法官方资产 ID）
 Config.LOOT_DROP_VISUALS = {
   blade_level = {
     label = "攻+1",
-    -- UGC_暴怒神符（包围盒半长 0.68 x 1.20 x 0.80）
     meshId = "official://mesh/57985",
     skinId = "official://skin/57985_0",
     scale = 0.75,
@@ -447,7 +417,6 @@ Config.LOOT_DROP_VISUALS = {
   },
   blade_count = {
     label = "刀+1",
-    -- 哥特长剑（包围盒半长 0.50 x 7.00 x 1.50）
     meshId = "official://mesh/57363",
     skinId = "official://skin/57363_0",
     scale = 0.18,
@@ -458,7 +427,6 @@ Config.LOOT_DROP_VISUALS = {
   },
   blade_speed = {
     label = "速+1",
-    -- 雷电（包围盒半长 0.58 x 2.15 x 0.17）
     meshId = "official://mesh/400794",
     skinId = "official://skin/400794_0",
     scale = 0.48,
@@ -469,7 +437,6 @@ Config.LOOT_DROP_VISUALS = {
   },
   blade_length = {
     label = "长+1",
-    -- 哥特骑枪（包围盒半长 1.00 x 6.50 x 1.00）
     meshId = "official://mesh/57365",
     skinId = "official://skin/57365_0",
     scale = 0.20,
@@ -480,7 +447,6 @@ Config.LOOT_DROP_VISUALS = {
   },
   walk_speed = {
     label = "移+1",
-    -- 加速鞋（包围盒半长 1.88 x 1.42 x 1.08）
     meshId = "official://mesh/400807",
     skinId = "official://skin/400807_0",
     scale = 0.48,
@@ -491,7 +457,6 @@ Config.LOOT_DROP_VISUALS = {
   },
   max_health = {
     label = "血+1",
-    -- 爱心水晶
     meshId = "official://mesh/59472",
     skinId = "official://skin/59472_0",
     scale = 0.30,
@@ -502,7 +467,6 @@ Config.LOOT_DROP_VISUALS = {
   },
   shield = {
     label = "护盾",
-    -- 哥特盾牌（包围盒半长 0.50 x 2.50 x 2.00）
     meshId = "official://mesh/57362",
     skinId = "official://skin/57362_0",
     scale = 0.42,
@@ -513,7 +477,6 @@ Config.LOOT_DROP_VISUALS = {
   },
   heal_all = {
     label = "满血",
-    -- 小型加血包
     meshId = "official://mesh/400620",
     skinId = "official://skin/400620_0",
     scale = 0.65,
@@ -564,7 +527,6 @@ Config.LOOT_DROP_VISUALS = {
   },
 }
 
--- 菲涅尔视觉配置（Color.New RGBA 0~255）
 Config.FRESNEL_SHIELD = {
   scale = 0.6,
   r = 255,
@@ -610,10 +572,8 @@ Config.FRESNEL_NONE = {
   intensity = 0,
 }
 
--- 瞬态受击白闪菲涅尔视觉配置
 Config.FRESNEL_HIT_FLASH = { scale = 1.6, r = 255, g = 255, b = 255, a = 1.0, intensity = 3.5 }
 
--- 榜首标记、悬赏与四大排行榜配置（R-029b, R-054）
 Config.LEADER_MIN_KILLS = 1
 Config.LEADER_ARROW_FADE_DIST = 25.0
 Config.LEADER_BOUNTY_UPGRADE_MIN = 1

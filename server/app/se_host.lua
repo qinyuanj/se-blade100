@@ -1,4 +1,3 @@
--- SE 引擎服务端真实宿主适配器（实现 Engine Host Seam）
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local Rng = require("server.core.api").Rng
@@ -127,7 +126,6 @@ local function extract_purchase_args(goodsArg, txArg)
   return goodsId, txId
 end
 
----创建实现 Engine Host Seam 契约的 SE 服务端适配器
 function SeHost.create(rawEnv)
   local e = get_env(rawEnv)
   local g = e.game
@@ -632,7 +630,6 @@ function SeHost.create(rawEnv)
         Position = e.Vector3.New(x, renderY, z),
         Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
         CastShadow = visual.glow,
-        -- 冰封需要实体碰撞阻挡角色：WorldUnit + 静态刚体，生成后永不移动
         CanCollide = true,
         CanQuery = true,
         Climbable = false,
@@ -963,7 +960,6 @@ function SeHost.create(rawEnv)
   return host, e
 end
 
----绑定全部 SE 服务端事件并启动 30Hz 权威主循环
 function SeHost.start(rawEnv, opts)
   local host, e = SeHost.create(rawEnv)
   local aiEnabled
@@ -972,7 +968,6 @@ function SeHost.start(rawEnv, opts)
   elseif rawEnv and rawEnv.aiEnabled ~= nil then
     aiEnabled = rawEnv.aiEnabled == true
   else
-    -- 线上无参启动默认开启竞技场 AI 填房；单测注入 mock env 未显式开启时保持关闭以兼容既有契约
     aiEnabled = (rawEnv == nil)
   end
   local runtime = Runtime.new(host, {

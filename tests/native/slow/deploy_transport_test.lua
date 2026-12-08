@@ -1,4 +1,3 @@
--- deploy transport：真实 Lua 子进程与 robocopy，仅使用临时假仓库和临时宿主。
 local interpreter = require("tests.support.interpreter")
 local fs = require("tests.support.fs_fixture")
 local seam = require("tools.seam")

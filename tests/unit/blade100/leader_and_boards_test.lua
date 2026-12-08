@@ -5,7 +5,6 @@ local Protocol = require("common.protocol.api").Protocol
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 
--- 通过真实 30Hz PvP 碰撞管线完成击杀（仅经由高层 Runtime/Host Seam 驱动）
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
   local killer = rt:get_player(killerId)
   local victim = rt:get_player(victimId)
@@ -20,7 +19,6 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
     end
   end
 
-  -- 先确保能一刀或两刀打死且不被对方反杀：把 victim 刀清零或拉开后定位到 killer 扫掠线上
   victim.blades = {}
   for i = 1, victim.stats.bladeCount do
     victim.blades[i] = 0
@@ -59,13 +57,11 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     rt:on_player_join("p2", "Bob")
     rt:on_player_join("p3", "Carol")
 
-    -- 初始 0 杀，房间无榜首
     assert.is_nil(rt:get_leader_user_id())
     assert.is_false(host:get_character("p1").attrs.B_IsLeader)
     assert.is_false(host:get_character("p2").attrs.B_IsLeader)
     assert.is_false(host:get_character("p3").attrs.B_IsLeader)
 
-    -- p1 先击杀 p3：p1=1 杀，成为榜首，同步 B_IsLeader=true 与红色菲涅尔且属性无任何削弱
     kill_by_pvp(host, rt, "p1", "p3", { "p2" })
     assert.are.equal("p1", rt:get_leader_user_id())
     local char1 = host:get_character("p1")
@@ -77,9 +73,8 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     assert.are.equal(10, p1.stats.bladeMaxDur)
     assert.are.equal(3, p1.stats.bladeCount)
 
-    -- 复活 p3 后让 p2 击杀 p3：此时 p1=1 与 p2=1 同分，但 p1 先达成 1 杀，榜首仍为 p1
     rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.now())
-    host:tick_frames(rt, 160, 1 / 30) -- 过 5s 出生无敌
+    host:tick_frames(rt, 160, 1 / 30)
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
     assert.are.equal(1, rt:get_player("p1").killCount)
     assert.are.equal(1, rt:get_player("p2").killCount)
@@ -87,7 +82,6 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     assert.is_true(host:get_character("p1").attrs.B_IsLeader)
     assert.is_false(host:get_character("p2").attrs.B_IsLeader)
 
-    -- p3 再次复活后被 p2 击杀：p2=2 杀反超，榜首即时转移至 p2，p1 熄灭红光
     rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.now())
     host:tick_frames(rt, 160, 1 / 30)
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
@@ -97,13 +91,11 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     assert.is_true(host:get_character("p2").attrs.B_IsLeader)
     assert.are.equal("leader", host:get_character("p2").fresnel.mode)
 
-    -- p2 离房后，榜首自动转回仍在线且有 1 杀的 p1
     rt:on_player_leave("p2")
     assert.are.equal("p1", rt:get_leader_user_id())
     assert.is_true(host:get_character("p1").attrs.B_IsLeader)
     assert.are.equal("leader", host:get_character("p1").fresnel.mode)
 
-    -- p1 也离房，房间只剩 0 杀的 p3，榜首清空为 nil
     rt:on_player_leave("p1")
     assert.is_nil(rt:get_leader_user_id())
   end)
@@ -115,7 +107,6 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
   local ClientInit = require("client.app.api").Bootstrap
 
   it("边缘方向箭在距离 >= 25.0m 显示且 < 25.0m 自动淡出，榜首本人及 Dead 状态不显示", function()
-    -- 纯几何/协议距离边界
     local localPos = { x = 0.0, y = 2.0, z = 0.0 }
     local arrowFar = Protocol.compute_leader_arrow(
       localPos,
@@ -144,7 +135,6 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
     assert.is_false(arrowFade.visible)
     assert.is_near(0.0, arrowFade.alpha, 1e-6)
 
-    -- 榜首本人不显示
     local arrowSelf = Protocol.compute_leader_arrow(
       localPos,
       { userId = "leader1", x = 40.0, y = 2.0, z = 0.0, state = Config.PLAYER_STATE.ALIVE },
@@ -152,7 +142,6 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
     )
     assert.is_false(arrowSelf.visible)
 
-    -- 榜首死亡不显示
     local arrowDead = Protocol.compute_leader_arrow(
       localPos,
       { userId = "leader1", x = 40.0, y = 2.0, z = 0.0, state = Config.PLAYER_STATE.DEAD },
@@ -160,7 +149,6 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
     )
     assert.is_false(arrowDead.visible)
 
-    -- 相机背后（WorldToScreenPoint 返回 z < 0）应自动反向到正确的屏幕边缘一侧
     local arrowBehind = Protocol.compute_leader_arrow(
       localPos,
       { userId = "leader1", x = 40.0, y = 2.0, z = 0.0, state = Config.PLAYER_STATE.ALIVE },
@@ -237,7 +225,6 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
     local renderer1, frame1 = make_client_for("p1", arrowsP1)
     local renderer2, frame2 = make_client_for("p2", arrowsP2, fresnelP2Calls)
 
-    -- 转发服务端 broadcast_ui / send_ui 到两个客户端 HudController
     local origBroadcastUi = host.broadcast_ui
     host.broadcast_ui = function(payload)
       origBroadcastUi(payload)
@@ -255,23 +242,18 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
     rt:on_player_join("p2", "Bob")
     rt:on_player_join("p3", "Carol")
 
-    -- p1 击杀 p3 成为榜首
     kill_by_pvp(host, rt, "p1", "p3", { "p2" })
-    -- 把 p1 放到 (100, 2, 0)，p2 放到 (0, 2, 0)：相距 100m
     host:set_player_position("p1", 100.0, 2.0, 0.0)
     host:set_player_position("p2", 0.0, 2.0, 0.0)
     host:tick_frames(rt, 1, 1 / 30)
 
     frame1()
     frame2()
-    -- p1 自己看不到方向箭
     assert.is_false(arrowsP1[#arrowsP1].visible)
-    -- p2 看到指向 +X 的方向箭（100m >= 25m）
     assert.is_true(arrowsP2[#arrowsP2].visible)
     assert.is_near(100.0, arrowsP2[#arrowsP2].distance, 1e-6)
     assert.is_near(1.0, arrowsP2[#arrowsP2].dirX, 1e-6)
 
-    -- 验证 p2 客户端渲染器为 p1 开启了 leader 红光菲涅尔（将 p1 移到 40m 内进入 60m 视距）
     host:set_player_position("p1", 40.0, 2.0, 0.0)
     host:tick_frames(rt, 1, 1 / 30)
     frame2()
@@ -284,7 +266,6 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
     end
     assert.is_true(sawLeaderRed)
 
-    -- p2 走到距榜首 20m（< 25m）时方向箭自动淡出隐藏
     host:set_player_position("p2", 20.0, 2.0, 0.0)
     frame2()
     assert.is_false(arrowsP2[#arrowsP2].visible)
@@ -296,7 +277,6 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
   local HudController = require("client.hud.api").HudController
 
   it("击杀当前榜首立即回满生命、修补全部碎刀、随机发放 1~6 升级（含转速无缝与溢出补偿）并即时转移榜首", function()
-    -- 通过 rand_seq 在悬赏抽取时固定返回 0.45 -> floor(0.45 * 6) + 1 = 3（刀子转速+30°/s），再用另一局测满上限溢出
     local host = FakeHost.new({ start_time = 0.0, seed = 803 })
     local rt = Runtime.new(host)
 
@@ -317,28 +297,23 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     rt:on_player_join("p2", "Hunter")
     rt:on_player_join("p3", "Fodder")
 
-    -- 让 p1 先拿 1 杀成为榜首
     kill_by_pvp(host, rt, "p1", "p3", { "p2" })
     assert.are.equal("p1", rt:get_leader_user_id())
     rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.now())
     host:tick_frames(rt, 160, 1 / 30)
 
-    -- p2 也拿 1 杀（此时 p1=1 与 p2=1 同分，p1 先达成仍为榜首）
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
     assert.are.equal("p1", rt:get_leader_user_id())
 
-    -- 削残 p2（45/100 血、碎了 2 把刀只剩 1 把刀）且让 p2 斩杀当前榜首 p1
     local p2 = rt:get_player("p2")
     p2.health = 45
     p2.blades = { 10, 0, 0 }
     rt:_sync_player(p2, host.now())
 
-    -- 设定下次随机返回 0.4 -> floor(0.4 * 6) + 1 = 3（转速+30°/s，验证锚点连续零跳变）
     host:set_rand_seq({ 0.4 })
     local preTheta = Geometry.base_angle(p2.anchor, host.now() + 1 / 30)
     kill_by_pvp(host, rt, "p2", "p1", { "p3" })
 
-    -- p2 必须已回满生命、全部刀槽补满耐久、获得 3 号升级（转速 90 -> 110°/s），且成为新榜首！
     assert.are.equal(Config.PLAYER_STATE.ALIVE, p2.state)
     assert.are.equal(p2.stats.maxHealth, p2.health)
     assert.same({ 10, 10, 10 }, p2.blades)
@@ -348,7 +323,6 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     assert.is_true(host:get_character("p2").attrs.B_IsLeader)
     assert.is_false(host:get_character("p1").attrs.B_IsLeader)
 
-    -- 验证产生了 leader_bounty FX 事件与客户端飘字
     local sawBountyFx = false
     for _, batch in ipairs(host:get_fx_batches()) do
       for _, ev in ipairs(batch) do
@@ -367,7 +341,6 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     end
     assert.is_true(sawBountyTip)
 
-    -- 情况 B：将 p3 升为榜首，给 p2 叠满 1 号等级上限后击杀榜首 p3，随机抽中 1 号触发溢出补偿
     local p1 = rt:get_player("p1")
     local p3 = rt:get_player("p3")
     rt:respawn_player("p1", Config.RESPAWN_MODE.AUTO, host.now())
@@ -387,7 +360,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     p2.health = 50
     p2.blades = { 100, 0, 0 }
     rt:_sync_player(p2, host.now())
-    host:set_rand_seq({ 0.0 }) -- 抽中 1 号等级+1（已达 Lv10 上限）
+    host:set_rand_seq({ 0.0 })
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
 
     assert.are.equal(10, p2.stats.bladeLevel)
@@ -412,18 +385,16 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 
     rt:on_player_join("p1", "Leader")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
-    host:tick_frames(rt, 60, 1 / 30) -- t=2.0s
+    host:tick_frames(rt, 60, 1 / 30)
 
     rt:on_player_join("p2", "Challenger")
     rt:on_player_join("p3", "Fodder")
     host:set_player_position("p2", 100.0, 2.0, 0.0)
     host:set_player_position("p3", -160.0, 2.0, -160.0)
-    host:tick_frames(rt, 180, 1 / 30) -- t=8.0s, p1 与 p2 相位相差 180°
+    host:tick_frames(rt, 180, 1 / 30)
 
-    -- p1 先击杀 p3 成为榜首
     kill_by_pvp(host, rt, "p1", "p3", { "p2" })
     assert.are.equal("p1", rt:get_leader_user_id())
-    -- 等待 p1 相位对齐整数倍并清除无敌
     while math.abs(Geometry.base_angle(rt:get_player("p1").anchor, host.now())) > 0.08 do
       host:set_player_position("p1", -100.0, 2.0, 0.0)
       host:set_player_position("p2", 100.0, 2.0, 0.0)
@@ -431,7 +402,6 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     end
     local p1 = rt:get_player("p1")
     local p2 = rt:get_player("p2")
-    -- 使 p1 与 p2 相位刚好反相 180°，并沿此刻扫描线方向垂线偏移放置以确保必定同帧互杀
     local ang = Geometry.base_angle(p1.anchor, host.now() + 1 / 60)
     local dx, dz = math.cos(ang), math.sin(ang)
     local nx, nz = -dz, dx
@@ -451,7 +421,6 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     assert.are.equal(Config.PLAYER_STATE.DEAD, p2.state)
     assert.are.equal(2, p1.killCount)
     assert.are.equal(1, p2.killCount)
-    -- 绝不可因榜首悬赏给已死 p2 回血而变成 Alive 或非 0 血
     assert.are.equal(0, p2.health)
   end)
 end)
@@ -481,17 +450,14 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
       hud:on_state_message(payload)
     end
 
-    -- 加入 12 名玩家 u01..u12
     local ids = {}
     for i = 1, 12 do
       local uid = string.format("u%02d", i)
       ids[i] = uid
       rt:on_player_join(uid, "Player" .. tostring(i))
     end
-    -- 推过初始无敌
     host:tick_frames(rt, 155, 1 / 30)
 
-    -- 清空前 155 帧的消息统计，从整周期边界开始测 3.0s 广播节拍
     local function count_room_board_msgs()
       local n = 0
       for _, msg in ipairs(host:get_ui_messages()) do
@@ -502,7 +468,6 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
       return n
     end
 
-    -- 推进至刚好触发一次广播（最多 100 帧防死循环），再测精确 89/90 帧节拍
     for _ = 1, 100 do
       if count_room_board_msgs() > 0 then
         break
@@ -512,8 +477,6 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
     local baseMsgCount = count_room_board_msgs()
     assert.is_true(baseMsgCount >= 1)
 
-    -- 构造人屠榜与复活榜测试数据（通过公开 PvP 与 respawn_player 推进）
-    -- u05 先拿 2 杀，u03 后拿 2 杀；u07 拿 3 杀成为第 1；其余 u01,u02,u04,u06,u08..u12 分别拿 1 杀或 0 杀
     local victim = rt:get_player("u12")
     local function give_kills(kid, count)
       for _ = 1, count do
@@ -536,7 +499,6 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
     give_kills("u10", 1)
     give_kills("u11", 1)
 
-    -- 额外让 u01 和 u02 也分别经历复活：u02 先复活 2 次，u01 后复活 2 次（u12 已在 give_kills 中复活多次）
     local function give_respawns(uid, count)
       for _ = 1, count do
         kill_by_pvp(host, rt, "u07", uid, ids)
@@ -547,7 +509,6 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
     give_respawns("u02", 2)
     give_respawns("u01", 2)
 
-    -- 对齐到最近一次 3.0s 广播边界后测试精确 89 帧不增、第 90 帧恰好增 1 次
     local beforeCycle = count_room_board_msgs()
     for _ = 1, 90 do
       host:tick_frames(rt, 1, 1 / 30)
@@ -561,7 +522,6 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(syncedBase + 1, count_room_board_msgs())
 
-    -- 校验客户端收到的最新 Top10 榜单（唯一规范结构 boards.{kill,respawn}.room）
     local boards = hud:get_leaderboards()
     assert.is_not_nil(boards)
     local roomKill = boards.boards.kill.room
@@ -569,7 +529,6 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
     assert.are.equal(10, #roomKill)
     assert.are.equal(10, #roomRespawn)
 
-    -- 人屠榜第 1 必须是 u07（注意 give_respawns 又加了击杀，始终第一），第 2/3 名中 2 杀的 u05 必须在 u03 之前（同分先达成时间升序）
     assert.are.equal("u07", roomKill[1].userId)
     assert.are.equal("u05", roomKill[2].userId)
     assert.are.equal("u03", roomKill[3].userId)
@@ -577,14 +536,12 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
     assert.are.equal(2, roomKill[3].score)
     assert.is_true(roomKill[2].achievedAt <= roomKill[3].achievedAt)
 
-    -- 复活榜：u12 最高，其次同为 2 次复活的 u02 必须排在 u01 之前（先达成升序）
     assert.are.equal("u12", roomRespawn[1].userId)
     assert.are.equal("u02", roomRespawn[2].userId)
     assert.are.equal("u01", roomRespawn[3].userId)
     assert.are.equal(2, roomRespawn[2].score)
     assert.are.equal(2, roomRespawn[3].score)
 
-    -- 贡献榜与投币榜复用平台默认统计口径
     assert.are.equal("platform_default", boards.boards.contribution.mode)
     assert.are.equal("platform_default", boards.boards.coin.mode)
     hud:open_leaderboard_tab("contribution")
@@ -593,7 +550,6 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
     assert.are.equal("contribution", platformOpens[1].key)
     assert.are.equal("coin", platformOpens[2].key)
 
-    -- 验证 u02 离房再重进，不破坏 R-050 单次会话 respawnCount 重置为 0
     rt:on_player_leave("u02")
     rt:on_player_join("u02", "Player2")
     assert.are.equal(0, rt:get_player("u02").respawnCount)
@@ -612,18 +568,14 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     rt:on_player_join("v1", "Victim")
     rt:on_player_join("idle", "Idle")
 
-    -- 推进过无敌后，k1 连续击杀 v1 2 次（v1 期间被复活 1 次）
     host:tick_frames(rt, 160, 1 / 30)
     kill_by_pvp(host, rt, "k1", "v1", { "idle" })
-    -- v1 第 1 次死亡时本身 0 杀 0 复活，无脏数据不应浪费写库
     assert.are.equal(0, #host:get_board_writes())
 
     rt:respawn_player("v1", Config.RESPAWN_MODE.AUTO, host.now())
     host:tick_frames(rt, 160, 1 / 30)
-    -- v1 复活产生 1 条复活脏增量，但复活当下不直写库
     assert.are.equal(0, #host:get_board_writes())
 
-    -- k1 再杀 v1 第 2 次：击杀本身仍不触发 k1 写库，但 v1 死亡结算时将 v1 先前积累的 1 条复活脏数据刷出！
     kill_by_pvp(host, rt, "k1", "v1", { "idle" })
     assert.are.equal(1, #host:get_board_writes())
     assert.are.equal(1, #host:get_board_writes()[1])
@@ -631,14 +583,11 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal("respawn", host:get_board_writes()[1][1].board)
     assert.are.equal(1, host:get_board_writes()[1][1].delta)
 
-    -- 验证在达到 60.0s 定时前，k1 的 2 杀脏数据暂存内存中未直写；满 60.0s 定时批量刷盘才写入 k1 的 2 杀增量
     local writesBefore60 = #host:get_board_writes()
-    -- 计算距离 60.0s 边界剩余帧数并推进到 60.0s 之前 1 帧（避免 v1 自动复活污染，先让 v1 离房）
     rt:on_player_leave("v1")
     local writesAfterLeave = #host:get_board_writes()
-    assert.are.equal(writesBefore60, writesAfterLeave) -- v1 脏数据已清，离房不产生多余空写
+    assert.are.equal(writesBefore60, writesAfterLeave)
 
-    -- 推进至第 1800 帧（60.0s）完成 60s 周期批量刷盘
     local remainTicks = 1800 - (rt:get_tick() % 1800)
     if remainTicks > 1 then
       host:tick_frames(rt, remainTicks - 1, 1 / 30)
@@ -652,7 +601,6 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal("kill", batch60[1].board)
     assert.are.equal(2, batch60[1].delta)
 
-    -- 再次推进完整 60.0s 若全房无任何新脏数据，绝不空写数据库
     host:tick_frames(rt, 1800, 1 / 30)
     assert.are.equal(writesAfterLeave + 1, #host:get_board_writes())
   end)
@@ -666,7 +614,6 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
       rt:on_close()
     end)
 
-    -- 注入限流故障：前 3 次调用直接模拟限流失败（第 1 次整批抛错，第 2/3 次部分条目失败），之后全部恢复成功
     host:set_save_board_scores(function(entries)
       if failCountdown > 0 then
         failCountdown = failCountdown - 1
@@ -689,7 +636,6 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
       return true
     end)
 
-    -- 100 人同时入房并产生各自的击杀与复活记录（前 50 人离房，后 50 人通过 BindToClose 关服兜底）
     for i = 1, 100 do
       local uid = string.format("p%03d", i)
       rt:on_player_join(uid, "P" .. tostring(i))
@@ -703,16 +649,13 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
       rt:respawn_player(vicId, Config.RESPAWN_MODE.AUTO, host.now())
     end
 
-    -- 验证此时前 50 人离房过程中即便触发限流异常与部分失败，也不崩溃
     for i = 1, 50 do
       local uid = string.format("p%03d", i)
       rt:on_player_leave(uid)
     end
 
-    -- 触发 BindToClose 全量兜底刷盘，将前 50 人重试积压 + 后 50 人在线脏数据全数刷出
     host:trigger_close()
 
-    -- 100 人精确每人 1 杀、每人 1 复活，总落盘增量必须严丝合缝等于 100 杀 + 100 复活，零丢数、零重复！
     local totalKills, totalRespawns = 0, 0
     for i = 1, 100 do
       local uid = string.format("p%03d", i)
@@ -862,7 +805,6 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     started.runtime:_enter_dead_state(pv, pk, { x = 0, y = 2, z = 0 }, serverTime, false, {})
     started.runtime:respawn_player("se_v", Config.RESPAWN_MODE.AUTO, serverTime)
 
-    -- 关服 BindToClose 触发全量写入 OrderedDataStore
     for _, fn in ipairs(closeCallbacks) do
       fn()
     end
@@ -901,7 +843,6 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
       hud:on_state_message(payload)
     end
 
-    -- 1. 初始化时已自动拉取初始全服 Top10（2 张表各读 1 次），首个 3s 广播即可向客户端展示
     assert.is_true(host:get_board_top_reads() >= 2)
     rt:on_player_join("u1", "P1")
     host:tick_frames(rt, 90, 1 / 30)
@@ -912,7 +853,6 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal(1, #boardsInit.boards.respawn.global)
     assert.are.equal("phoenix_1", boardsInit.boards.respawn.global[1].userId)
 
-    -- 2. 模拟其他房间改写了全服榜，本房间 60s 内没有任何击杀或复活脏增量
     host:set_board_tops({
       kill = {
         { rank = 1, userId = "new_king", score = 150 },
@@ -924,9 +864,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     local writesBefore = #host:get_board_writes()
     local readsBefore = host:get_board_top_reads()
 
-    -- 推进补齐首个 60s 周期（1800 - 90 = 1710 帧）再推进 90 帧到达 63s 广播点
     host:tick_frames(rt, 1710, 1 / 30)
-    -- 无脏数据不产生数据库写入，但必须已刷新全服 Top10 读取
     assert.are.equal(writesBefore, #host:get_board_writes())
     assert.is_true(host:get_board_top_reads() >= readsBefore + 2)
 
@@ -936,7 +874,6 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal(150, boardsAfter.boards.kill.global[1].score)
     assert.are.equal("new_phoenix", boardsAfter.boards.respawn.global[1].userId)
 
-    -- 3. 直接校验 LeaderboardStore:step_flush 在 60s 周期无脏增量时仍刷新
     local store = LeaderboardStore.new(host)
     host:set_board_tops({
       kill = { { rank = 1, userId = "direct_top", score = 300 } },

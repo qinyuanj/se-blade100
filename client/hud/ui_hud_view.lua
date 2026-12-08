@@ -1,14 +1,3 @@
--- ============================================================================
--- 《百人转刀大比拼》战斗扫视层运行时 HUD 视图（Stage 3 Milestone 2）
--- 拍板锁定：调性 B（浅白底座 + 实木卡）+ 1A（左侧常驻6微标）+ 2B（8分格刀槽+30013重铸环）
---           + 4B（跳跃左上方45°实木主动道具格）+ 3A（右上常驻Top3迷你榜）+ 分层FX防刷屏
--- 约束：
---   1. require 零副作用；统一使用 UiHudView.new() 实例调用；
---   2. Init(ctx) 一次性 CreateUnit 建树并缓存 nodes，刷新全程 0 次 FindFirstChild；
---   3. 全属性 dirty check（Percent >= 0.5% 或整数变化、Position > 1px、Rotation > 0.5°）；
---   4. 严格遵守 EggyUI 白名单（EUITextLabel / EUILoadingBar / EUIProgressTimer / EUIImage / EUIButton / EUIEffect）。
--- ============================================================================
-
 local Config        = require("common.kernel.api").Config
 local Geometry      = require("common.kernel.api").Geometry
 local VisualAssets  = require("client.ui_kit.api").VisualAssets
@@ -68,7 +57,6 @@ local MINI_ROW_NAMES = { "label_miniRow_1", "label_miniRow_2", "label_miniRow_3"
 local MINI_ROW_COLOR_KEYS = { "label_miniRow_1_color", "label_miniRow_2_color", "label_miniRow_3_color" }
 local EMPTY_CAPS = {}
 
--- 高优事件白名单（走中上方自定义播报条 panel_fxBanner，持续 1.8s）
 local HIGH_PRIO_FX_TYPES = {
   blade_reforge         = true,
   leader_bounty         = true,
@@ -99,9 +87,6 @@ local to_finite = EuiPrimitives.to_finite
 local color_key = EuiPrimitives.color_key
 local ids_match = EuiPrimitives.ids_match
 
--- ============================================================================
--- 脏检查写入原语（复用 EuiPrimitives，避免无意义的 C++ 属性跨越）
--- ============================================================================
 local set_visible = EuiPrimitives.set_visible
 local set_disabled = EuiPrimitives.set_disabled
 local set_text = EuiPrimitives.set_text
@@ -113,9 +98,6 @@ local set_ghost_percent = EuiPrimitives.set_ghost_percent
 local set_position = EuiPrimitives.set_position
 local set_rotation = EuiPrimitives.set_rotation
 
--- ============================================================================
--- FX 文案格式化与分层归类
--- ============================================================================
 local function is_for_local(targetId, localId)
   return ids_match(targetId, localId)
 end
@@ -275,7 +257,6 @@ local function format_fx_message(ev, localId)
   return nil, 1.2, false, nil
 end
 
----暴露唯一 FX 文案格式化真源，供非 HUD 视图测试桩或轻量宿主复用
 UiHudView.FormatFxTip = format_fx_message
 
 local function create_image(world, api, opts)
@@ -312,9 +293,6 @@ local function create_image(world, api, opts)
   return world:CreateUnit("EUIImage", desc)
 end
 
--- ============================================================================
--- 构造函数 & 实例方法：Init / Destroy
--- ============================================================================
 function UiHudView.new()
   local self = setmetatable({}, UiHudView)
   self.initialized = false
@@ -336,7 +314,6 @@ function UiHudView.new()
 end
 
 local function build_control_pill(world, api, parent, name, meta, x, y, w, h, scale)
-  -- ⚠️ approximation: 使用 11017 纯色矩形 + 边框底条模拟圆角状态胶囊
   local pill = create_image(world, api, {
     parent       = parent,
     name         = name,
@@ -416,7 +393,6 @@ local function init_instance(self, ctx)
   self._juice = nil
   self.lastHudStats = nil
 
-  -- 1. 战斗 HUD 根容器（全屏透传触摸，不阻挡摇杆/跳跃/相机）
   local panelCombatHud = world:CreateUnit("EUILayout", {
     Parent              = rootNode,
     Name                = "panel_combatHud",
@@ -429,7 +405,6 @@ local function init_instance(self, ctx)
   })
   self.nodes.panel_combatHud = panelCombatHud
 
-  -- 2. 顶部中央：主血条 + 无敌护盾叠加条 + 等级/击杀/榜首摘要
   local topW, topH = hud.topPanelSize.w, hud.topPanelSize.h
   local topInnerW, topInnerH = topW - 6 * scale, topH - 6 * scale
   local hpW, hpH = hud.hpBarSize.w, hud.hpBarSize.h
@@ -472,7 +447,6 @@ local function init_instance(self, ctx)
     touchEnabled = false,
   })
 
-  -- Ghost Bar：严格位于实血条下方，只露出扣血残影部分
   local barHpGhostDesc = {
     Parent       = imgHpBg,
     Name         = "bar_hpGhost",
@@ -543,7 +517,6 @@ local function init_instance(self, ctx)
     zOrder         = 4,
   }, api)
 
-  -- 血量增减跳字提示（固定在血条右上角，受击显示 -XX 红字，回血显示 +XX 绿字）
   local labelHpDelta = UiStyle.CreateLabel(world, {
     parent         = panelTopOuter,
     name           = "label_hpDelta",
@@ -638,7 +611,6 @@ local function init_instance(self, ctx)
   self.cache.topSummaryText = "Lv.1 (10攻/耐) · 击杀 0"
   self.cache.leaderBadgeVisible = false
 
-  -- 3. Exp 2 = 2B：中上主血条下方 8 个独立刀槽灯 + 0 刀 3s 扇形重铸环
   local bw, bh = hud.bladeSlotsSize.w, hud.bladeSlotsSize.h
   local bInnerW, bInnerH = bw - 6 * scale, bh - 6 * scale
 
@@ -732,7 +704,6 @@ local function init_instance(self, ctx)
   self.cache.bladeAliveText = "刀数 3/3"
   self.cache.bladeAliveVisible = true
 
-  -- 0 刀保底重铸读条面板（30013 扇形进度 + 14118 维修图标 + 倒计时秒数）
   local ringSize = hud.reforgeRingSize
   local reforgeW = 128 * scale
   local reforgeH = math.max(bh + 6 * scale, ringSize + 8 * scale)
@@ -800,7 +771,6 @@ local function init_instance(self, ctx)
     touchEnabled = false,
     zOrder       = 2,
   }, api)
-  -- 循环危机提醒特效（整数 EffectId = 4）
   local fxReforge = world:CreateUnit("EUIEffect", {
     Parent   = panelReforge,
     Name     = "fx_reforgeWarn",
@@ -818,7 +788,6 @@ local function init_instance(self, ctx)
   self.cache.reforgePercent = 0
   self.cache.reforgeText = "3.0s"
 
-  -- 4. 控制状态独立倒计时徽标：panel_ctrlShield / panel_ctrlStun / panel_ctrlSlow
   local ctrlW = 196 * scale
   local ctrlH = 40 * scale
   local ctrlY = hud.statusRowCenter.y
@@ -836,7 +805,6 @@ local function init_instance(self, ctx)
   self.cache.ctrlStunVisible = false
   self.cache.ctrlSlowVisible = false
 
-  -- 5. 右侧可收放技能板（迷你榜下方 2x3 网格 + 独立收起/展开按钮，默认展开 D6=A）
   local toggleW = hud.statsToggleSize.w
   local toggleH = hud.statsToggleSize.h
   local statsToggleHandle = UiStyle.CreateColorBtn(world, {
@@ -1001,7 +969,6 @@ local function init_instance(self, ctx)
     self.cache["statOuter_" .. meta.key] = color_key(STYLE.WOOD_OUTER_COLOR)
   end
 
-  -- 6. 放大主动道具实木格（164x164px，避开跳跃键、RollButton 与展开态技能板）
   local itemW, itemH = hud.useItemSize.w, hud.useItemSize.h
   local btnUseHeldItem = world:CreateUnit("EUIButton", {
     Parent              = panelCombatHud,
@@ -1133,7 +1100,6 @@ local function init_instance(self, ctx)
   self.cache.heldItemTextColor = color_key(STYLE.BTN_DISABLED_TXT_COLOR)
   self.cache.heldLockVisible = false
 
-  -- 7. 必选 3 = A：右上角常驻迷你前 3 名榜 + 本人排名/击杀摘要（整卡可点击唤起四榜）
   local mbW, mbH = hud.miniBoardSize.w, hud.miniBoardSize.h
   local mbInnerW, mbInnerH = mbW - 6 * scale, mbH - 6 * scale
   local panelMiniBoard = create_image(world, api, {
@@ -1259,7 +1225,6 @@ local function init_instance(self, ctx)
   self.nodes.label_miniSelf = labelMiniSelf
   self.cache.miniSelfText = "我的排名: 暂无"
 
-  -- 8. 高优 FX 轻播报条（panel_fxBanner / label_fxBanner，初始隐藏）
   local fxW, fxH = hud.fxBannerSize.w, hud.fxBannerSize.h
   local panelFxBanner = create_image(world, api, {
     parent       = panelCombatHud,
@@ -1334,7 +1299,6 @@ local function init_instance(self, ctx)
   self.cache.fxBannerTag = "播报"
   self.cache.fxBannerTagColor = color_key(STYLE.CAP_BADGE_COLOR)
 
-  -- 9. 榜首追踪方向箭（挂在 rootNode 上，避免父节点影响旋转与生命周期清理）
   local arrowSz = 42 * scale
   local imgLeaderArrow = create_image(world, api, {
     parent       = rootNode,
@@ -1390,7 +1354,6 @@ local function init_instance(self, ctx)
   self.cache.arrowDistPos = { x = layout.sw * 0.5, y = layout.topSafeY - 64 * scale }
   self.cache.arrowDistText = "0m"
 
-  -- 10. 受击边缘红晕（4 条贴边全非交互纯色 EUIImage，不挡屏幕中央）
   local vignetteImg = (UiStyle.ASSET and UiStyle.ASSET.WHITE_PIXEL) or STYLE.ASSET_SOLID
   local vThick = math.max(16, floor(56 * scale + 0.5))
   local fullW, fullH = layout.sw, layout.sh
@@ -1454,7 +1417,6 @@ local function init_instance(self, ctx)
     touchEnabled = false,
     zOrder       = 40,
   })
-  -- 11. 定长对象池 Floating Combat Text (FCT)，Init 期一次性预建，运行期零 CreateUnit
   self.nodes.fctLabels = {}
   local fctW = math.max(120, floor(240 * scale + 0.5))
   local fctH = math.max(24, floor(48 * scale + 0.5))
@@ -1532,9 +1494,6 @@ local function destroy_instance(self)
   self.lastHudStats = nil
 end
 
--- ============================================================================
--- 实例方法：UpdateHud / UpdateLeaderArrow / UpdateMiniBoard / PushFxEvent / Step
--- ============================================================================
 local function update_hud_instance(self, hudStats, maskOverride, now)
   if not self.initialized or type(hudStats) ~= "table" then
     return
@@ -1550,7 +1509,6 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   local layout = self.layout
   local scale = layout.scale
 
-  -- 1. 血条、Ghost Bar 延迟追赶与无敌护盾叠加条
   local hpPct, hpCurInt, hpMaxInt
   if self._juice then
     hpPct, hpCurInt, hpMaxInt = self._juice:sync_hp(hudStats.health, hudStats.maxHealth, now)
@@ -1593,7 +1551,6 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   end
   set_visible(cache, "leaderBadgeVisible", nodes.badge_leaderTop, hudStats.isLeader == true)
 
-  -- 2. 2B 独立刀槽灯（1..10）与 0 刀 3s 扇形重铸读条
   local maxBlades = math.min(Config.MAX_BLADE_COUNT or MAX_BLADE_SLOTS, MAX_BLADE_SLOTS)
   local bladeCount = max(0, min(maxBlades, to_int(hudStats.bladeCount, 0)))
   local mask = maskOverride
@@ -1602,7 +1559,6 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   end
   local aliveBladeCount
   if maskOverride ~= nil then
-    -- 显式传入 maskOverride（如实时 B_Mask）时，优先按 maskOverride 逐位重算 aliveBladeCount
     local cnt = 0
     for slot = 0, bladeCount - 1 do
       if Geometry.is_slot_alive(mask, slot) then
@@ -1687,7 +1643,6 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
     end
   end
 
-  -- 3. 控制状态独立倒计时（shield / stun / slow，零表分配）
   local stunRemain = max(0, to_finite(hudStats.stunRemain, 0))
   local slowRemain = max(0, to_finite(hudStats.slowRemain, 0))
   local ctrlCount = 0
@@ -1756,7 +1711,6 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
     end
   end
 
-  -- 4. 1A 左侧常驻 6 项成长微标（按数值脏检，零表/零冗余 string.format）
   local caps = hudStats.caps or EMPTY_CAPS
   local statLabels = nodes.statLabels
   local statCapBadges = nodes.statCapBadges
@@ -1807,7 +1761,6 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
     )
   end
 
-  -- 5. 4B 主动道具实木格（中文名 + 官方图标 + 眩晕/空置灰）
   local heldKey = hudStats.heldItem or ""
   local heldMeta = (heldKey ~= "") and UiStyle.HELD_ITEM_META[heldKey] or nil
   local isStunned = (hudStats.isStunned == true) or (stunRemain > 0)
@@ -2008,7 +1961,6 @@ local function push_fx_event_instance(self, ev, localUserId, now)
     return
   end
 
-  -- 低优/高频事件：0.8s 同类节流（ice_break / loot_drop_pickup 按 type:rewardKind）
   local throttleKey
   if ev.type == "ice_break" then
     throttleKey = "ice_break:" .. tostring(ev.rewardKind)
@@ -2071,9 +2023,6 @@ local function step_instance(self, now, dt)
   end
 end
 
--- ============================================================================
--- 实例方法导出（统一经 UiHudView.new() 实例调用）
--- ============================================================================
 function UiHudView:Init(ctx)
   return init_instance(self, ctx)
 end

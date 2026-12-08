@@ -1,5 +1,3 @@
--- deploy：预览或应用仓库三端到编辑器宿主的镜像部署。
--- 默认 dry-run；--apply 才写入，任何删除都必须同时提供 --allow-delete。
 package.path = "./?.lua;./?/init.lua;" .. package.path
 
 local workspace = require("tools.eggy_workspace")
@@ -55,7 +53,6 @@ function M.usage()
   }, "\n") .. "\n"
 end
 
--- 两个文件集合的差异：missing 为源有目标无，extra 为目标有源无。
 function M.file_set_diff(src, dst)
   local in_src, in_dst = {}, {}
   for _, path in ipairs(src or {}) do in_src[path] = true end
@@ -83,7 +80,6 @@ local function add(changes, kind, path)
   changes[kind][#changes[kind] + 1] = path
 end
 
--- 比较一个部署目标，并把目标类型变化记为“先删后建”，防止 robocopy 写到错误类型上。
 local function compare_target(target, changes)
   local dst_exists = seam.exists(target.dst)
   local dst_dir = seam.is_dir(target.dst)
@@ -242,7 +238,6 @@ local function run_deploy(opts)
   if not opts.clean then
     local ok, why = seam.preflight()
     if not ok then unavailable("部署工具不可用：" .. tostring(why) .. "，未镜像任何文件") end
-    -- 在磁盘镜像前检查编辑器地图的删除候选，避免写完磁盘才发现缺少删除授权。
     local ready, preflight_err = finalize.preflight(ws, { allow_delete = opts.allow_delete })
     if not ready then fail(preflight_err or "编辑器删除预检失败，未写入任何文件") end
   end
@@ -264,7 +259,6 @@ local function run_deploy(opts)
   end
   print("deploy ok → " .. ws)
 
-  -- 日志清理也是删除，只在本次命令已显式授权删除时执行。
   if opts.allow_delete then host_log.maybe_clean(ws) end
   local ok, why = finalize.run(ws, { allow_delete = opts.allow_delete })
   if not ok then fail(why) end

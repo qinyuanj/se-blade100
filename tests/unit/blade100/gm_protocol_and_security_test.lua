@@ -436,7 +436,6 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     assert.is_true(tabCounts.items >= 9)
     assert.is_true(tabCounts.range >= 12)
 
-    -- 底部常驻 reset_sandbox 也必须在白名单内
     local okReset, normReset = GmProtocol.validate_command({ action = "reset_sandbox" })
     assert.is_true(okReset)
     assert.are.equal("reset_sandbox", normReset.action)
@@ -453,7 +452,6 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.is_true(seenActions[act] == true, "缺少预期动作: " .. act)
     end
 
-    -- 批量撒点：预设枚举 + 数量整数白名单（spawn_dummy_batch 不在 PANEL_ITEMS 中，单独校验）
     assert.are.equal("spawn_dummy_batch", GmProtocol.ACTIONS.SPAWN_DUMMY_BATCH)
     local okBatch, normBatch = GmProtocol.validate_command({
       action = "spawn_dummy_batch",
@@ -481,7 +479,6 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.are.equal("invalid_arg", reason)
     end
 
-    -- AI 联调 4 条指令白名单与严格参数校验
     assert.are.equal("ai_set_enabled", GmProtocol.ACTIONS.AI_SET_ENABLED)
     assert.are.equal("ai_set_target", GmProtocol.ACTIONS.AI_SET_TARGET)
     assert.are.equal("ai_clear_bots", GmProtocol.ACTIONS.AI_CLEAR_BOTS)
@@ -538,14 +535,12 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.are.equal("invalid_arg", reason)
     end
 
-    -- 拒绝非表载荷
     for _, badPayload in ipairs({ nil, 123, "max_all_stats", true, function() end }) do
       local ok, reason = GmProtocol.validate_command(badPayload)
       assert.is_false(ok)
       assert.are.equal("invalid_payload", reason)
     end
 
-    -- 拒绝空动作 / 非白名单动作
     for _, badCmd in ipairs({
       {},
       { action = "" },
@@ -557,7 +552,6 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.is_false(ok)
     end
 
-    -- 拒绝非法枚举参数
     local badEnumCases = {
       { action = "upgrade_stat" },
       { action = "upgrade_stat", stat = "atk" },
@@ -569,7 +563,6 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       { action = "spawn_ice", kind = "epic" },
       { action = "spawn_dummy" },
       { action = "spawn_dummy", preset = "boss" },
-      -- mixed 仅属于批量撒点，单点生成不白名单内
       { action = "spawn_dummy", preset = "mixed" },
       { action = "dummy_action" },
       { action = "dummy_action", op = "nuke" },
@@ -580,12 +573,10 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.are.equal("invalid_arg", reason)
     end
 
-    -- give_held_item 允许 ""（清空道具）
     local okClearItem, normClearItem = GmProtocol.validate_command({ action = "give_held_item", itemId = "" })
     assert.is_true(okClearItem)
     assert.are.equal("", normClearItem.itemId)
 
-    -- 拒绝额外不安全值（函数 / userdata / 嵌套函数），且不得透传任意数值覆写字段
     local tmpUd = assert(io.tmpfile())
     local okFn = GmProtocol.validate_command({ action = "max_all_stats", cb = function() end })
     local okNestedFn = GmProtocol.validate_command({ action = "upgrade_stat", stat = "lv", extra = { fn = function() end } })
@@ -643,7 +634,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     assert.are.equal(uiCountBefore, #host:get_ui_messages())
     assert.are.equal(fxCountBefore, #host:get_fx_batches())
 
-    -- Studio 下校验非法发送者与不存在玩家
     local dummySenderRes = rt:on_gm_command("__gm_dummy_1", { action = "max_all_stats" }, true)
     assert.is_false(dummySenderRes.ok)
     assert.are.equal("invalid_sender", dummySenderRes.reason)
@@ -658,17 +648,14 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
   end)
 
   it("SeHost 非 Studio 跳过创建 Blade100_GM；Studio 下绑定通道并在 send_ui/prompt_goods 跳过假人", function()
-    -- 1) RunService.IsStudio() == false
     local envNonStudio, drvNonStudio = make_mock_se_server_env(false)
     SeHost.start(envNonStudio)
     assert.is_nil(drvNonStudio.get_remote_event(Config.EVENTS.GM))
 
-    -- 2) RunService 无 IsStudio 方法（视作非 Studio）
     local envNoMethod, drvNoMethod = make_mock_se_server_env(nil)
     SeHost.start(envNoMethod)
     assert.is_nil(drvNoMethod.get_remote_event(Config.EVENTS.GM))
 
-    -- 3) RunService.IsStudio() == true
     local envStudio, drvStudio = make_mock_se_server_env(true)
     local started = SeHost.start(envStudio)
     drvStudio.add_player("u1", "Operator")
@@ -689,7 +676,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     end
     assert.is_true(sawAck)
 
-    -- 假人 send_ui 与 prompt_goods 必须静默跳过
     local sentBefore = #stateEv.sentClient
     started.host.send_ui("__gm_dummy_1", { kind = "hud_stats" })
     started.host.prompt_goods("__gm_dummy_1", Config.GOODS_ID.PERM_LV)
@@ -701,7 +687,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
     local fxStudio = make_mock_client_env(true)
 
-    -- 1) UiGmPanel 直接注入 isStudio = false / nil
     for _, flag in ipairs({ false, nil }) do
       local panel = UiGmPanel.new()
       local ok = panel:Init({
@@ -718,7 +703,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
       assert.are.equal(0, #fxStudio.created)
     end
 
-    -- 2) ClientInit.Init 显式传 isStudio = false，即使 RunService:IsStudio() 被 mock 为 true 也不创建 GM
     local rNonStudio = ClientInit.Init({
       env = fxStudio.env,
       isStudio = false,
@@ -729,7 +713,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     assert.is_nil(fxStudio.byName.panel_gmDrawer)
     assert.is_nil(fxStudio.remoteCreated[Config.EVENTS.GM])
 
-    -- 3) 切换为 isStudio = true 创建 GM，再切换回 isStudio = false 必须销毁重建而非误复用
     local rStudio = ClientInit.Init({
       env = fxStudio.env,
       isStudio = true,
@@ -750,7 +733,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
     local origType = _G.type
 
-    -- 1) 构造 SE 风格信号与玩家对象，覆盖全局 _G.type（finally 保证还原）
     local sePlayersTag = {}
     local seConnsTag = {}
     local clientConnsTag = {}
@@ -863,7 +845,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     end
 
     local okTest, testErr = pcall(function()
-      -- 服务端：type(player) == "Player" 必须正常接入并响应 Blade100_GM
       local started = SeHost.start(serverEnv)
       local joined = started.runtime:get_player("se_uid_1")
       assert.is_not_nil(joined)
@@ -874,7 +855,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
       gmEv.OnServerEvent:Fire(srvPlayer, { action = "max_all_stats" })
       assert.are.equal(10, joined.stats.bladeLevel)
 
-      -- 客户端 UiGmPanel：Destroy 必须断开 type(conn) == "Connection" 的连接
       local panel = UiGmPanel.new()
       assert.is_true(panel:Init({
         world = cliFx.env.game:GetService("World"),
@@ -891,7 +871,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
       panel:Destroy()
       assert.are.equal(0, toggleBtn.OnClicked.count())
 
-      -- 客户端 ClientInit：Init + Destroy 必须断开 type(conn) == "Connection" 的 FrameUpdate/按钮连接
       local rCli = ClientInit.Init({ env = cliFx.env, isStudio = true })
       assert.is_not_nil(rCli.views.gm)
       assert.is_true(frameSig.count() > 0)
@@ -904,7 +883,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
       end
     end)
 
-    -- finally: 必定还原全局 _G.type
     _G.type = origType
     assert.is_true(okTest, tostring(testErr))
   end)
@@ -928,12 +906,10 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
 
     rt:on_player_join("real_1", "Hero")
     local pReal = rt:get_player("real_1")
-    -- 确保操作者满配一刀可秒普通假人，且无敌期已过
     rt:on_gm_command("real_1", { action = "clear_shield" }, true)
     rt:on_gm_command("real_1", { action = "max_all_stats" }, true)
     rt:on_gm_command("real_1", { action = "clear_shield" }, true)
 
-    -- 独立测试 LeaderboardStore 单元契约
     local store = LeaderboardStore.new(host)
     local dummyPlayer = { userId = "__gm_dummy_99", name = "Dummy99", isDummy = true, killCount = 5, respawnCount = 0 }
     local realPlayer = { userId = "r99", name = "Real99", killCount = 0, respawnCount = 0 }
@@ -953,7 +929,6 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_false(store:_harvest_player(dummyPlayer))
     assert.is_nil(next(store.pendingQueue))
 
-    -- Runtime 端到端：生成 0 刀木桩并设为房间榜首，真实玩家 30Hz 击杀假人榜首
     local spawnRes = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "zero_blade" }, true)
     assert.is_true(spawnRes.ok)
     local makeLeaderRes = rt:on_gm_command("real_1", { action = "dummy_action", op = "make_leader" }, true)
@@ -969,7 +944,6 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_not_nil(dummyUid)
     assert.are.equal(dummyUid, rt:get_leader_user_id())
 
-    -- 削减操作者 HP 以验证 R-029b 榜首悬赏回满血，并移到可击杀位置
     pReal.health = 100
     host:set_player_position("real_1", 0.0, 2.0, 0.0)
     host:set_player_position(dummyUid, 2.0, 2.0, 0.0)
@@ -991,7 +965,6 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     end
     assert.is_true(sawBountyFx)
 
-    -- 触发 60s 刷盘与 BindToClose，全服 OrderedDataStore 写库次数必须严格为 0
     rt:flush_leaderboards(true)
     rt:on_close()
     assert.are.equal(0, #host:get_board_writes())
@@ -1013,7 +986,6 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     end
     assert.is_not_nil(dummyPlayer)
 
-    -- Economy 隔离检查
     local eco = rt.economy
     eco:mark_dirty(dummyPlayer)
     assert.is_false(dummyPlayer.permDirty == true)
@@ -1027,11 +999,11 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_false(buyRes.ok)
     assert.are.equal("dummy_forbidden", buyRes.reason)
 
-    local pauseRes = eco:pause_respawn_timer(rt, dummyPlayer, host.now(), { goodsId = Config.GOODS_ID.KEEP_RESPAWN })
+    local pauseRes = eco:pause_respawn_timer(dummyPlayer, host.now(), { goodsId = Config.GOODS_ID.KEEP_RESPAWN })
     assert.is_false(pauseRes.ok)
     assert.are.equal("dummy_forbidden", pauseRes.reason)
 
-    local cancelRes = eco:cancel_respawn_pause(rt, dummyPlayer, host.now())
+    local cancelRes = eco:cancel_respawn_pause(dummyPlayer, host.now())
     assert.is_false(cancelRes.ok)
     assert.are.equal("dummy_forbidden", cancelRes.reason)
 

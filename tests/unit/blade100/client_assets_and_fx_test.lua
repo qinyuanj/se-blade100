@@ -179,7 +179,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://skin/59302_0", orb.skinId)
     assert.are.equal(0.28, orb.scale)
 
-    -- 全部世界掉落物均使用具象官方 Mesh，不再回退到圆球 official://mesh/90001
     for rewardId, cfg in pairs(Config.LOOT_DROP_VISUALS) do
       assert.are_not.equal("official://mesh/90001", cfg.meshId, rewardId .. " should not use sphere 90001")
       local spec = Protocol.loot_drop_visual_spec("upgrade", rewardId)
@@ -199,7 +198,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(0.10, tp.scale)
     assert.is_near(4.65, tp.y, 1e-6)
 
-    -- HUD 图标推荐方案 A 与右指 0° 榜首箭头
     assert.are.equal("official://image/21553", UiStyle.STYLE.ASSET_ARROW)
     assert.are.equal("official://image/14058", UiStyle.HELD_ITEM_META.Snowball.icon)
     assert.are.equal("official://image/15569", UiStyle.HELD_ITEM_META.Flashbang.icon)
@@ -290,7 +288,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       bindFrameUpdate = function(fn) frameCb = fn end,
     })
 
-    -- 第 1 帧：创建 1 把刀 + 1 个 Snowball 挂件
     driver.set_time(0.0)
     frameCb()
     local units = driver.get_units()
@@ -305,19 +302,16 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(0.35, blade._raw.Scale.x, 1e-6)
     assert.is_near(3.5 / 7.0, blade._raw.Scale.y, 1e-6)
     assert.is_near(0.25, blade._raw.Scale.z, 1e-6)
-    -- 根部锚点距离原点为 BODY_RADIUS = 0.6（而非中点 2.35）
     local p1 = blade._raw.pivots[1]
     assert.is_near(Config.BODY_RADIUS, p1.pos.x, 1e-6)
     assert.is_near(3.0, p1.pos.y, 1e-6)
     assert.is_near(math.pi / 2, p1.rot.x, 1e-6)
     assert.is_near(math.pi / 2, p1.rot.z, 1e-6)
 
-    -- 头顶道具在创建时一次性绑定 mesh/skin/scale，每帧只做 PivotTo
     assert.are.equal("official://mesh/40246", held._raw.props.RenderMeshId)
     assert.are.equal("official://skin/40246_0", held._raw.props.SkinId)
     assert.are.equal(0, held._raw.writes.Scale)
 
-    -- 连续 5 帧稳态旋转：Scale 与 ModelColor1 写入次数必须保持为 1，PivotTo 持续更新
     for i = 1, 5 do
       driver.set_time(i * 0.05)
       frameCb()
@@ -326,7 +320,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1, blade._raw.writes.ModelColor1)
     assert.are.equal(6, #blade._raw.pivots)
 
-    -- 升级到 Lv.8 并拉长到 7.0m：触发脏更新，Scale 与 ModelColor1 各增加 1 次写入
     attrs.B_Level = 8
     attrs.B_Len = 7.0
     driver.set_time(0.5)
@@ -366,12 +359,10 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       destroy_unit = function() destroyed = destroyed + 1 end,
     })
 
-    -- 1) 视距外事件直接剔除
     fxPlayer:handle_event({ type = "ice_break", x = 80.0, y = 2.0, z = 0.0 })
     assert.are.equal(0, #createdFx)
     assert.are.equal(0, #createdSfx)
 
-    -- 2) 冰破 / 断刀 / 单杀 / 双杀 / 四种持有道具（含瞬移起跳+落点双粒子）
     fxPlayer:handle_event({ type = "ice_break", x = 10.0, y = 2.0, z = 0.0 })
     fxPlayer:handle_event({ type = "blade_break", x = 12.0, z = 0.0 })
     fxPlayer:handle_event({ type = "player_kill", x = 5.0, y = 2.0, z = 5.0, isDoubleKill = false })
@@ -408,7 +399,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_true(sfxIds["official://audio/14828"])
     assert.is_true(sfxIds["official://audio/14855"])
 
-    -- 3) blade_clash 限流：同一帧 5 组碰撞最多新增 2 个火花 + 1 次音效
     local fxBefore = #createdFx
     local sfxBefore = #createdSfx
     now = 2.0
@@ -419,14 +409,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(fxBefore + 2, #createdFx)
     assert.are.equal(sfxBefore + 1, #createdSfx)
 
-    -- 同对在 0.05s 冷却期内不重复触发火花，全局 0.08s 内不重复触发音效
     now = 2.05
     fxPlayer:begin_frame(now)
     fxPlayer:handle_event({ type = "blade_clash", playerA = "p1", playerB = "q1", x = 1, z = 0 })
     assert.are.equal(fxBefore + 2, #createdFx)
     assert.are.equal(sfxBefore + 1, #createdSfx)
 
-    -- 连续多帧打满池上限（16 个火花 / 4 个音效）后转为环形复用
     for step = 1, 20 do
       now = 3.0 + step * 0.12
       fxPlayer:begin_frame(now)
@@ -444,7 +432,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_true(#replayedFx > 0)
     assert.is_true(#replayedSfx > 0)
 
-    -- destroy 清理全部池化单位
     local totalUnits = #createdFx + #createdSfx
     fxPlayer:destroy()
     assert.are.equal(totalUnits, destroyed)
@@ -484,7 +471,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(90, sfx._raw.props.Volume)
     assert.are.equal(1, sfx._raw.plays)
 
-    -- 模拟 SE 引擎 EffectUnit 到期自毁（Parent=nil）：再次触发 ice_break 应原地重建而非复用死节点
     eff._raw.Parent = nil
     onFxCb({ events = { { type = "ice_break", x = 5.0, y = 2.0, z = 6.0 } } })
     assert.are.equal(4, #units)
@@ -525,7 +511,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       destroy_unit = function() destroyed = destroyed + 1 end,
     })
 
-    -- 1) 路人大量 blade_clash 填满碰刀共享池（16）并占满当帧限流名额（CLASH_EFFECT_MAX_PER_FRAME = 2）
     for step = 1, 16 do
       now = 1.0 + step * 0.12
       fxPlayer:begin_frame(now)
@@ -535,7 +520,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     end
     assert.are.equal(VisualAssets.FX_LIMITS.CLASH_EFFECT_POOL_MAX, #fxPlayer.clashEffectPool)
 
-    -- 同一帧下，本地玩家的攻击、受击、击冰仍必须通过独立本地池与 2D 音轨播放
     local fxBeforeLocal = #createdFx
     local sfxBeforeLocal = #localSounds
     fxPlayer:handle_event({ type = "player_hit", attackerId = "local", victimId = "e1", damage = 15, maxHealth = 100, x = 3.0, z = 0.0 })
@@ -546,7 +530,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(3, #fxPlayer.localEffectPool)
     assert.are.equal(sfxBeforeLocal + 2, #localSounds)
 
-    -- 2) Voice Stealing：generalEffectPool 被未过期 NEARBY 占满后，AMBIENT 不可抢占高优先活跃槽
     local vFxCount, vDestroyed = 0, 0
     local vNow = 10.0
     local vPlayer = FxPlayer.new({
@@ -568,13 +551,11 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(VisualAssets.FX_LIMITS.GENERAL_EFFECT_POOL_MAX, #vPlayer.generalEffectPool)
     local fxAfterFill = vFxCount
 
-    -- 远距 AMBIENT 事件（x = 30 > NEARBY_THREAT_DISTANCE 18，且处于 60m 视距内）不得抢占或新建
     vNow = 10.30
     vPlayer:handle_event({ type = "player_hit", attackerId = "r1", victimId = "r2", x = 30.0, z = 0.0 })
     assert.are.equal(fxAfterFill, vFxCount)
     assert.are.equal(0, vDestroyed)
 
-    -- 近距 NEARBY 事件（x = 8 <= 18，同级）允许通过 Voice Stealing 替换最老活跃槽
     vNow = 10.40
     vPlayer:handle_event({ type = "player_hit", attackerId = "r3", victimId = "r4", x = 8.0, z = 0.0 })
     assert.are.equal(fxAfterFill + 1, vFxCount)
@@ -607,7 +588,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       end,
     })
 
-    -- 1) 攻击方优先走 2D 命中确认音，且连续命中确定性轮播（相邻音色/倍速不同，防机关枪）
     for i = 1, 8 do
       now = 1.0 + i * 0.05
       fxPlayer:begin_frame(now)
@@ -639,7 +619,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     for _ in pairs(seenSignatures) do uniqueSigCount = uniqueSigCount + 1 end
     assert.is_true(uniqueSigCount >= 4)
 
-    -- 2) 受击方播放低频音色与沿 (-hitDirX, -hitDirZ) 偏移的受击碎裂特效
     now = 3.0
     fxPlayer:begin_frame(now)
     local fxBeforeVic = #createdFx
@@ -664,7 +643,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(10.0 - 0.6 * 0.45, vicFx.x, 1e-6)
     assert.is_near(10.0 - 0.8 * 0.45, vicFx.z, 1e-6)
 
-    -- 3) ice_hit 本地与旁观者分级路由
     now = 4.0
     fxPlayer:begin_frame(now)
     fxPlayer:handle_event({ type = "ice_hit", iceId = "ice1", attackerId = "local", x = 12.0, y = 2.0, z = 10.0 })
@@ -698,18 +676,15 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       end,
     })
 
-    -- 路人击杀/受击不得增加本地 trauma
     fxPlayer:handle_event({ type = "player_hit", attackerId = "a", victimId = "b", damage = 50, maxHealth = 100, x = 4.0, z = 0.0 })
     fxPlayer:handle_event({ type = "player_kill", killerId = "a", victimId = "b", x = 4.0, z = 0.0 })
     assert.is_near(0.0, fxPlayer:get_trauma(), 1e-6)
     assert.are.equal(0, #shakes)
 
-    -- 轻击仅增加 0.14：trauma^2 = 0.0196 < TRAUMA_MIN_SHAKE (0.04)，低于阈值不抖动
     fxPlayer:handle_event({ type = "player_hit", attackerId = "local", victimId = "e1", damage = 10, maxHealth = 100, x = 3.0, z = 0.0 })
     assert.is_near(VisualAssets.COMBAT_JUICE.TRAUMA_GAIN.player_hit_attacker, fxPlayer:get_trauma(), 1e-6)
     assert.are.equal(0, #shakes)
 
-    -- 重击受击叠加 +0.48 -> 0.492：立即触发 MAX_AMPLITUDE * 0.492^2 的 ROTATE 震屏
     now = 1.08
     fxPlayer:begin_frame(now)
     fxPlayer:handle_event({ type = "player_hit", attackerId = "e1", victimId = "local", damage = 30, maxHealth = 100, x = 0.0, z = 0.0 })
@@ -720,21 +695,18 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("ROTATE", shakes[1].shakeType)
     assert.is_near(VisualAssets.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * expectedTrauma * expectedTrauma, shakes[1].amplitude, 1e-6)
 
-    -- 两次本地击杀叠加超过 1.0 时严格钳制在 1.0
     now = 1.20
     fxPlayer:begin_frame(now)
     fxPlayer:handle_event({ type = "player_kill", killerId = "local", victimId = "e1", x = 3.0, z = 0.0 })
     fxPlayer:handle_event({ type = "player_kill", killerId = "local", victimId = "e2", x = 4.0, z = 0.0 })
     assert.is_near(1.0, fxPlayer:get_trauma(), 1e-6)
 
-    -- 推进帧时间：按 TRAUMA_DECAY_PER_SEC (1.6/s) 线性衰减，振幅严格服从 MAX_AMPLITUDE * trauma^2
     now = 1.35
     fxPlayer:begin_frame(now)
     local decayed = 1.0 - VisualAssets.COMBAT_JUICE.TRAUMA_DECAY_PER_SEC * 0.15
     assert.is_near(decayed, fxPlayer:get_trauma(), 1e-6)
     assert.is_near(VisualAssets.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * decayed * decayed, shakes[#shakes].amplitude, 1e-6)
 
-    -- 继续推进至彻底归零后不再触发抖动
     now = 2.00
     fxPlayer:begin_frame(now)
     assert.is_near(0.0, fxPlayer:get_trauma(), 1e-6)
@@ -756,7 +728,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
         if uid == "caster" then
           return 0.0, 2.0, 0.0
         end
-        -- Bot/Dummy 不在 Players 列表中，返回 nil
         return nil
       end,
       create_effect_unit = function(effectId, x, y, z, duration)
@@ -777,7 +748,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       end,
     })
 
-    -- 1) 本地施放冰雪球：仅播施法音效，绝不在施法者脚下 (0, 2, 0) 播 official://effect/1228
     fxPlayer:handle_event({
       type = "held_item_used",
       casterId = "caster",
@@ -791,7 +761,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1, #createdSfx)
     assert.are.equal("official://audio/10744", createdSfx[1].audioId)
 
-    -- 2) 收到 control_applied(slow, targetId="__bot_3", x=18, y=2.5, z=-6)：在目标坐标播 official://effect/1228
     fxPlayer:handle_event({
       type = "control_applied",
       controlKind = "slow",
@@ -808,7 +777,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(2.5, createdFx[1].y, 1e-6)
     assert.is_near(-6.0, createdFx[1].z, 1e-6)
 
-    -- 3) 收到 control_applied(stun, targetId="__gm_dummy_1", x=-12, y=2, z=8)：在目标坐标播 official://effect/2264
     fxPlayer:handle_event({
       type = "control_applied",
       controlKind = "stun",

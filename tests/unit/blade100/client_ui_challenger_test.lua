@@ -319,14 +319,12 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         killCount = 3,
       }, 170, 100.0)
 
-      -- 所有创建控件宽高必须 > 0
       for _, u in ipairs(e.createdUnits) do
         if u.Size then
           assert.is_true(u.Size.x > 0 and u.Size.y > 0, "控件尺寸非正: " .. tostring(u.Name))
         end
       end
 
-      -- HUD 主控件全部落在 [0..sw, 0..sh] 且互相零重叠，不侵占摇杆 / 跳跃核心键 / Roll核心键 / 顶部系统栏
       local hudNodes = {
         hv.nodes.panel_topBarOuter,
         hv.nodes.panel_bladeSlots.Parent,
@@ -371,7 +369,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         end
       end
 
-      -- 360°（每 5°）x 0..250m 方向箭安全裁剪验证
       local margin = 36 * layout.scale
       for deg = 0, 355, 5 do
         local rad = math.rad(deg)
@@ -436,7 +433,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local r = ClientInit.start({ env = e.env })
     local hv = r.views.hud
 
-    -- 覆盖 bladeCount = 3..8 与 B_Mask = 0..255 全枚举
     for bladeCount = 3, 8 do
       for mask = 0, 255 do
         local alive = 0
@@ -471,7 +467,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       end
     end
 
-    -- 越界 bladeCount = 12 钳制为 10；aliveBladeCount=0 且 reforgeRemain=0 时重铸面板隐藏；Dead 状态即使 reforgeRemain>0 也不显示重铸面板
     hv:UpdateHud({
       state = Config.PLAYER_STATE.ALIVE,
       bladeCount = 12,
@@ -512,7 +507,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     })
     respawnUpdates = 0
 
-    -- 连续 600 帧 (10s) 步进：respawnRemain 绝不偷跑
     for _ = 1, 600 do
       hud:step(1 / 60)
     end
@@ -521,7 +515,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal(14.0, rs.respawnRemain)
     assert.is_true(respawnUpdates <= 105)
 
-    -- 再步进 400 帧耗尽暂停锁，验证 pauseRemain >= 0 且归零后不再触发多余回调
     for _ = 1, 400 do
       hud:step(1 / 60)
     end
@@ -533,7 +526,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     end
     assert.are.equal(settledCount, respawnUpdates)
 
-    -- 解除暂停锁后正常倒计时至 0 后不再回调
     hud:on_state_message({
       kind = "respawn_state",
       serverTime = 25.0,
@@ -555,7 +547,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     end
     assert.are.equal(afterZeroCount, respawnUpdates)
 
-    -- UiHudView:Step 连续 600 帧无异常并正常关闭播报条
     local e = make_challenger_env()
     local r = ClientInit.start({ env = e.env })
     local hv = r.views.hud
@@ -604,7 +595,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local lv = r.views.leaderboard
     local rv = r.views.respawn
 
-    -- 100 次普通碎刀在 0.8s 窗口内只弹 1 次 ShowTips，跨过 0.8s 后恢复
     for i = 1, 100 do
       hv:PushFxEvent({ type = "blade_break", ownerId = 9007199254740993, remainingBlades = (i % 6) + 1 }, 9007199254740993, 10.0 + i * 0.007)
     end
@@ -612,7 +602,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     hv:PushFxEvent({ type = "blade_break", ownerId = 9007199254740993, remainingBlades = 2 }, 9007199254740993, 10.81)
     assert.are.equal(2, #e.tips)
 
-    -- 同 rewardKind 破冰 100 次节流为 1 次；不同 rewardKind 各自独立节流
     local baseTips = #e.tips
     for i = 1, 100 do
       hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, rewardKind = "upgrade", rewardId = "blade_level" }, 9007199254740993, 20.0 + i * 0.005)
@@ -626,7 +615,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     end
     assert.are.equal(2, #e.tips - baseTips)
 
-    -- 50 次高优击杀不占 ShowTips，并在 1.8s 到期后隐藏 panel_fxBanner
     baseTips = #e.tips
     for i = 1, 50 do
       hv:PushFxEvent({ type = "player_kill", killerId = 9007199254740993, isDoubleKill = (i == 50) }, 9007199254740993, 40.0 + i * 0.01)
@@ -639,7 +627,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     hv:Step(42.30, 1 / 60)
     assert.is_false(hv.nodes.panel_fxBanner.Visible)
 
-    -- 排行榜：空榜 -> 含大整数/nil/特殊字符 -> Destroy 后重建无脏缓存
     local Protocol = require("common.protocol.api").Protocol
     lv:Open("kill")
     lv:UpdateLeaderboards(Protocol.build_room_leaderboards_payload({
@@ -669,7 +656,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     rv:UpdateRespawn({ visible = true, state = "Dead", respawnRemain = 5, respawnTotal = 10 }, { heldItem = "Snowball" })
     assert.is_true(rv.nodes.mask.Visible)
 
-    -- Destroy 后重新 Init：所有状态重置为初始干净状态，旧按钮点击不生效
     ClientInit.Destroy()
     local r2 = ClientInit.start({ env = e.env })
     assert.is_false(r2.views.leaderboard:IsOpen())
@@ -699,7 +685,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
   end)
 
   it("5. 无 Destroy 连续多次 Init.start（多分辨率模块化宿主热切换）互不污染、缺失 BattleButton 兼容且每帧 0 次 FindFirstChild", function()
-    -- 第 1 次：1920x1080 模块化宿主（缺失 BattleButton）
     local eFirst = make_challenger_env({ omitBattleButton = true, sw = 1920, sh = 1080 })
     local rFirst = ClientInit.start({ env = eFirst.env })
     assert.are.equal("modular", rFirst.uiMode)
@@ -721,7 +706,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     eFirst.frameSignal:Fire()
     assert.are.equal(0, eFirst.getRuntimeFindCount())
 
-    -- 不调 Destroy，直接第 2 次：2340x1080 超宽屏模块化宿主（缺失 BattleButton）
     local eMod = make_challenger_env({ omitBattleButton = true, sw = 2340, sh = 1080 })
     local rMod = ClientInit.start({ env = eMod.env })
     assert.are.equal("modular", rMod.uiMode)
@@ -730,11 +714,9 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal(0, eFirst.fxSignal.activeCount())
     assert.are.equal(0, eFirst.frameSignal.activeCount())
 
-    -- 触发旧宿主信号不应污染新宿主
     eFirst.stateSignal:Fire({ kind = "hud_stats", bladeLevel = 9 })
     assert.is_nil(rMod.hud:get_hud_state())
 
-    -- 新宿主每帧 FindFirstChild 严格为 0
     eMod.startRuntimeTracking()
     eMod.stateSignal:Fire({
       kind = "hud_stats",
@@ -754,7 +736,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     end
     assert.are.equal(0, eMod.getRuntimeFindCount())
 
-    -- 不调 Destroy，直接第 3 次切换到 1280x720 宿主：第 2 次创建的模块化 UI 树全部从旧 rootNode 移除且信号全断
     local eThird = make_challenger_env({ sw = 1280, sh = 720 })
     local rThird = ClientInit.start({ env = eThird.env })
     assert.are.equal("modular", rThird.uiMode)

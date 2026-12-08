@@ -1,4 +1,3 @@
--- SeHost Spoke 生命周期、竞态、重入、清理归零与故障隔离专项测试
 local SeHost = require("server.app.api").SeHost
 local spoke = require("common.packages.spoke.api")
 
@@ -175,7 +174,6 @@ describe("se_host spoke lifecycle & isolation", function()
       return origLeave(self, uid)
     end
 
-    -- 1. 同账号快速重进：旧玩家 LoseClient 后新玩家立刻重进，旧玩家延迟触发 CharacterAdded 与 PlayerRemoving 不得污染/误踢新会话
     local p1Old = d.make_player("u1", "P1_old", make_char("old"))
     d.set_online(p1Old)
     d.playerAdded:Fire(p1Old)
@@ -195,20 +193,17 @@ describe("se_host spoke lifecycle & isolation", function()
     assert.is_not_nil(started.runtime:get_player("u1"))
     assert.are.equal("new", started.host._trackedChars["u1"]._label)
 
-    -- 旧玩家迟到的 CharacterAdded 与 PlayerRemoving
     p1Old.CharacterAdded:Fire(make_char("ghost"))
     d.playerRemoving:Fire(p1Old)
     assert.is_not_nil(started.runtime:get_player("u1"))
     assert.are.equal("new", started.host._trackedChars["u1"]._label)
     assert.are.equal(1, leaveCount)
 
-    -- 2. 同玩家角色重建（第二次 CharacterAdded）应走 configure_character 而非重复 join
     local respawnChar = make_char("respawned")
     p1New.CharacterAdded:Fire(respawnChar)
     assert.are.equal("respawned", started.host._trackedChars["u1"]._label)
     assert.is_not_nil(started.runtime:get_player("u1"))
 
-    -- 3. LoseClient + PlayerRemoving 双触发（两种顺序）均只触发一次离场
     local leavesBefore = leaveCount
     p1New.LoseClient:Fire()
     d.playerRemoving:Fire(p1New)
@@ -226,7 +221,6 @@ describe("se_host spoke lifecycle & isolation", function()
     assert.are.equal(0, p2.CharacterAdded:count())
     assert.are.equal(0, p2.LoseClient:count())
 
-    -- 4. 无 CharacterAdded 的延迟角色通过 Heartbeat 兜底绑定，并在就绪后立即断开临时监听
     local hbBase = d.heartbeat:count()
     local p3 = d.make_player("u3", "P3", nil)
     d.set_online(p3)
@@ -239,7 +233,6 @@ describe("se_host spoke lifecycle & isolation", function()
     assert.is_not_nil(started.runtime:get_player("u3"))
     assert.are.equal(hbBase, d.heartbeat:count())
 
-    -- 5. 反复进出 10 轮后连接全部归零
     for i = 1, 10 do
       local p = d.make_player("churn_" .. i, "Churn" .. i, make_char("c" .. i))
       d.set_online(p)
@@ -249,7 +242,6 @@ describe("se_host spoke lifecycle & isolation", function()
       assert.are.equal(0, p.LoseClient:count())
     end
 
-    -- 6. stop() 后全局连接与玩家连接全部归零，且多次 stop() 幂等
     started.stop()
     started.stop()
     assert.are.equal(0, p3.CharacterAdded:count())
@@ -291,7 +283,6 @@ describe("se_host spoke lifecycle & isolation", function()
     local env, d = make_se_env()
     local p1 = d.make_player("u_dup", "DupPlayer", make_char("dup_c1"))
     d.set_online(p1)
-    -- 模拟启动时已在房间内的玩家
     local Players = env.game:GetService("Players")
     local origGetPlayers = Players.GetPlayers
     Players.GetPlayers = function()
@@ -310,7 +301,6 @@ describe("se_host spoke lifecycle & isolation", function()
       return origLeave(self, uid)
     end
 
-    -- 引擎补发同一 player 对象的 PlayerAdded
     d.playerAdded:Fire(p1)
     assert.are.equal(0, leaveCount, "同一 player 对象重复 PlayerAdded 不得触发离场")
     assert.is_not_nil(started.runtime:get_player("u_dup"))
@@ -371,7 +361,6 @@ describe("se_host spoke lifecycle & isolation", function()
     assert.is_not_nil(faultTree.fault)
     assert.is_nil(started.tree.fault)
 
-    -- SeHost 主树在旁路树 fault 后仍正常工作
     local p = d.make_player("u_after_fault", "Alive", make_char("alive"))
     d.set_online(p)
     d.playerAdded:Fire(p)

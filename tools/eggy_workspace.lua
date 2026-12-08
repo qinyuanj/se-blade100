@@ -1,6 +1,3 @@
--- deploy 与 sync 共用的编辑器宿主定位。仓库不提供隐式默认目录，
--- 按优先级解析：EGGY_WORKSPACE 环境变量（非空）> 仓库根 .eggy-workspace（gitignored）> 报错，
--- 避免把本机个人路径提交进仓库或误写其他地图的 LuaSource 工程。
 local seam = require("tools.seam")
 
 local M = {}
@@ -32,8 +29,6 @@ local function parse_config(body)
   return nil
 end
 
--- 返回正斜杠绝对路径；未设置或不是绝对路径时返回 nil, 原因。
--- deps = { env = function(name), read_file = function(path), config_path = string } 供测试注入。
 function M.resolve(deps)
   deps = deps or {}
   local get_env = deps.env or seam.windows_env

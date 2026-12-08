@@ -5,16 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>百人转刀大比拼 · EggyUI 实验原型</title>
 <style>
-  /* ============================================================================
-     :root 单一真相源（机械映射至 client/blade100/ui_style.lua 的 STYLE 表）
-     规则：
-       1. 所有颜色、字号、间距、StretchArea、官方资产 ID 集中在此块定义；
-       2. 下方所有选择器一律引用 var(--...)，严禁散落硬编码 #xxxxxx；
-       3. 严禁对游戏 HUD/弹窗/按钮本体使用 linear-gradient / box-shadow / clip-path / :hover；
-          所有不可复刻效果均用 11017 叠层、偏移半透色块或色差近似，并标 ⚠️ approximation。
-     ============================================================================ */
   :root {
-    /* --- [1] 实验室外框与对照区中性底色（非游戏运行时 HUD 节点） --- */
     --lab-bg:               #16120e;
     --lab-surface:          #221c16;
     --lab-card:             #2c241c;
@@ -26,52 +17,48 @@
     --lab-good:             #68c97b;
     --lab-warn:             #f2b646;
     --lab-danger:           #e86352;
-    --lab-viewport-bg:      #39573b;   /* 模拟 400m×400m 草地冰原竞技场背景 */
+    --lab-viewport-bg:      #39573b;
     --lab-arena-grid:       #456947;
     --lab-arena-ice:        #9cd8ec;
     --lab-arena-ice-edge:   #d8f3fc;
 
-    /* --- [2] 拍板锁定默认值（调性 B：蛋仔浅白底座 16347/31003 + 星露谷实木卡融合风，STYLE.*_COLOR） --- */
-    --wood-outer:           #c6d2e3;   /* STYLE.WOOD_OUTER_COLOR       Color.New(198,210,227,255) */
-    --wood-mid:             #ffffff;   /* STYLE.WOOD_MID_COLOR         Color.New(255,255,255,255) */
-    --wood-bevel:           #dce6f4;   /* STYLE.WOOD_BEVEL_COLOR       Color.New(220,230,244,255) */
-    --parchment-bg:         #f8fbff;   /* STYLE.PARCHMENT_BG_COLOR     Color.New(248,251,255,255) */
-    --parchment-inset:      #eaf1fa;   /* STYLE.PARCHMENT_INSET_COLOR  Color.New(234,241,250,255) */
-    --slot-recess:          #d7bc8a;   /* STYLE.SLOT_RECESS_COLOR      Color.New(215,188,138,255) */
-    --hud-plate-bg:         #ffffff;   /* STYLE.HUD_PLATE_BG_COLOR     Color.New(255,255,255,255) */
-    --hud-plate-inner:      #f2e2be;   /* STYLE.HUD_PLATE_INNER_COLOR  Color.New(242,226,190,255) */
-    --mask-overlay:         rgba(18, 11, 6, 0.72); /* STYLE.MASK_OVERLAY_COLOR (14588) */
-    --approx-shadow-color:  rgba(20, 12, 6, 0.45); /* ⚠️ approximation 偏移 11017 投影块 */
+    --wood-outer:           #c6d2e3;
+    --wood-mid:             #ffffff;
+    --wood-bevel:           #dce6f4;
+    --parchment-bg:         #f8fbff;
+    --parchment-inset:      #eaf1fa;
+    --slot-recess:          #d7bc8a;
+    --hud-plate-bg:         #ffffff;
+    --hud-plate-inner:      #f2e2be;
+    --mask-overlay:         rgba(18, 11, 6, 0.72);
+    --approx-shadow-color:  rgba(20, 12, 6, 0.45);
 
-    /* --- [3] 双层描边与书签 Tab 状态色 --- */
-    --border-dark:          #7c91b0;   /* STYLE.BORDER_DARK_COLOR      Color.New(124,145,176,255) */
-    --border-warm:          #a67241;   /* STYLE.BORDER_WARM_COLOR      Color.New(166,114,65,255)  */
-    --tab-bg-deep:          #dfe7f3;   /* STYLE.TAB_BG_DEEP_COLOR      未选中浅蓝灰凹陷槽 */
-    --tab-bg-rise:          #ffffff;   /* STYLE.TAB_BG_RISE_COLOR      选中凸出浅白卡片 */
-    --tab-accent-bar:       #f0a828;   /* STYLE.TAB_ACCENT_BAR_COLOR   4px 选中高亮条 */
+    --border-dark:          #7c91b0;
+    --border-warm:          #a67241;
+    --tab-bg-deep:          #dfe7f3;
+    --tab-bg-rise:          #ffffff;
+    --tab-accent-bar:       #f0a828;
 
-    /* --- [4] 语义与战斗状态色 --- */
-    --txt-ink:              #243147;   /* STYLE.TXT_INK_COLOR          主深海墨蓝字 */
-    --txt-muted:            #5b6c85;   /* STYLE.TXT_MUTED_COLOR        次要灰蓝字 */
-    --txt-on-dark:          #243147;   /* STYLE.TXT_ON_DARK_COLOR      浅白底主字（徽章/深底用 --parchment-bg） */
-    --hp-fill:              #46b34a;   /* STYLE.HP_FILL_COLOR          血条绿 (30007) */
-    --hp-bg:                #cfd9e8;   /* STYLE.HP_BG_COLOR            血条凹槽 (30008) */
-    --shield-gold:          #f6c431;   /* STYLE.SHIELD_GOLD_COLOR      无敌罩金 */
-    --stun-amber:           #f08a24;   /* STYLE.STUN_AMBER_COLOR       眩晕/支付锁琥珀 */
-    --slow-ice:             #4cb7e8;   /* STYLE.SLOW_ICE_COLOR         减速冰霜蓝 */
-    --reforge-crimson:      #d94136;   /* STYLE.REFORGE_CRIMSON_COLOR  0刀重铸警红 */
-    --leader-red:           #d6362c;   /* STYLE.LEADER_RED_COLOR       榜首皇冠红 */
-    --cap-badge:            #d68910;   /* STYLE.CAP_BADGE_COLOR        满上限金印 */
-    --cap-green:            #2e8b57;   /* STYLE.CAP_GREEN_COLOR        满档已达成绿 */
-    --btn-cta-gold:         #f0a828;   /* STYLE.BTN_CTA_GOLD_COLOR     金豆保级主CTA */
-    --btn-cta-gold-press:   #c98314;   /* STYLE.BTN_CTA_GOLD_PRESS     OnTouchBegan 微暗 */
-    --btn-cta-blue:         #3d88d6;   /* STYLE.BTN_CTA_BLUE_COLOR     乐园币/辅助蓝 */
-    --btn-cta-blue-press:   #2966a8;   /* STYLE.BTN_CTA_BLUE_PRESS     OnTouchBegan 微暗 */
-    --btn-disabled-bg:      #8c7d6b;   /* STYLE.BTN_DISABLED_BG_COLOR  满档/禁用置灰 */
-    --btn-disabled-txt:     #d5cab8;   /* STYLE.BTN_DISABLED_TXT_COLOR */
-    --row-self-bg:          #fff1c4;   /* STYLE.ROW_SELF_BG_COLOR      排行榜本人高亮 */
+    --txt-ink:              #243147;
+    --txt-muted:            #5b6c85;
+    --txt-on-dark:          #243147;
+    --hp-fill:              #46b34a;
+    --hp-bg:                #cfd9e8;
+    --shield-gold:          #f6c431;
+    --stun-amber:           #f08a24;
+    --slow-ice:             #4cb7e8;
+    --reforge-crimson:      #d94136;
+    --leader-red:           #d6362c;
+    --cap-badge:            #d68910;
+    --cap-green:            #2e8b57;
+    --btn-cta-gold:         #f0a828;
+    --btn-cta-gold-press:   #c98314;
+    --btn-cta-blue:         #3d88d6;
+    --btn-cta-blue-press:   #2966a8;
+    --btn-disabled-bg:      #8c7d6b;
+    --btn-disabled-txt:     #d5cab8;
+    --row-self-bg:          #fff1c4;
 
-    /* --- [5] CoreGui 热区包络线可视化色 --- */
     --cg-joystick:          rgba(66, 184, 255, 0.24);
     --cg-joystick-line:     #42b8ff;
     --cg-jump:              rgba(255, 188, 66, 0.24);
@@ -81,29 +68,26 @@
     --cg-safe-center:       rgba(104, 201, 123, 0.28);
     --cg-safe-center-line:  #68c97b;
 
-    /* --- [6] 字号阶梯（px，基准 1080p 画布，STYLE.FONT_*） --- */
-    --fs-title:             30px;      /* STYLE.FONT_TITLE */
-    --fs-subtitle:          22px;      /* STYLE.FONT_SUBTITLE */
-    --fs-body:              18px;      /* STYLE.FONT_BODY */
-    --fs-hud-num:           24px;      /* STYLE.FONT_HUD_NUM */
-    --fs-badge:             15px;      /* STYLE.FONT_BADGE */
-    --fs-micro:             13px;      /* STYLE.FONT_MICRO */
+    --fs-title:             30px;
+    --fs-subtitle:          22px;
+    --fs-body:              18px;
+    --fs-hud-num:           24px;
+    --fs-badge:             15px;
+    --fs-micro:             13px;
 
-    /* --- [7] 间距与 StretchArea 参数（STYLE.SPACE_* / STYLE.SA_*） --- */
     --space-xs:             4px;
     --space-sm:             8px;
     --space-md:             14px;
     --space-panel-pad:      18px;
-    --wood-frame-thick:     4px;       /* 三层 11017 叠色每层内缩 4px */
+    --wood-frame-thick:     4px;
     --sa-panel:             "Vector4.New(4,4,4,4)";
     --sa-card:              "Vector4.New(16,16,16,16)";
     --sa-btn:               "Vector4.New(36,36,36,36)";
     --sa-modal:             "Vector4.New(60,60,60,60)";
-    --panel-radius:         14px;      /* 对应 31003/16347 官方大弹窗圆角 */
-    --slot-radius:          8px;       /* 对应 11089/11094 官方实木格自带圆角 */
-    --pill-radius:          12px;      /* 对应 10066/10067 官方按钮自带圆角 */
+    --panel-radius:         14px;
+    --slot-radius:          8px;
+    --pill-radius:          12px;
 
-    /* --- [8] 官方资产 ID 映射（STYLE.ASSET_*） --- */
     --asset-solid:          "official://image/11017";
     --asset-mask:           "official://image/14588";
     --asset-slot-wood-bg:   "official://image/11089";
@@ -130,7 +114,6 @@
     --asset-warn-panel:     "official://image/15930";
   }
 
-  /* 调性 A（预览对照）：纯正星露谷暖木框 + 羊皮纸底板 */
   [data-theme="theme-a"] {
     --wood-outer:           #3a2010;
     --wood-mid:             #7a4621;
@@ -153,7 +136,6 @@
     --panel-radius:         0px;
   }
 
-  /* 调性 B（当前拍板锁定）：蛋仔浅白底座 (16347/31003) + 星露谷实木信息卡 (11089/11094) 融合风 */
   [data-theme="theme-b"] {
     --wood-outer:           #c6d2e3;
     --wood-mid:             #ffffff;
@@ -173,10 +155,9 @@
     --txt-on-dark:          #243147;
     --hp-bg:                #cfd9e8;
     --row-self-bg:          #fff1c4;
-    --panel-radius:         14px;      /* 对应 31003/16347 官方大弹窗圆角 */
+    --panel-radius:         14px;
   }
 
-  /* 调性 C：暗木竞技 HUD（高对比深木暗底）+ 星露谷羊皮纸弹窗分层风 */
   [data-theme="theme-c"] {
     --wood-outer:           #1f140d;
     --wood-mid:             #4a2c18;
@@ -208,7 +189,6 @@
     font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   }
 
-  /* ==================== 顶部实验控制台 ==================== */
   .lab-shell {
     max-width: 1640px;
     margin: 0 auto;
@@ -298,7 +278,6 @@
     border-color: var(--lab-good);
   }
 
-  /* ==================== 主实验舞台容器（真实分辨率等比缩放） ==================== */
   .stage-wrapper {
     background: var(--lab-surface);
     border: 2px solid var(--lab-border);
@@ -341,7 +320,6 @@
     align-items: flex-start;
   }
 
-  /* 真实分辨率画布：1920x1080 或 2340x1080，通过 JS transform: scale() 等比缩放 */
   .game-canvas {
     position: relative;
     width: 1920px;
@@ -357,7 +335,6 @@
     height: 1080px;
   }
 
-  /* 模拟 400x400 竞技场地形网格与中心本地角色刀阵 */
   .arena-backdrop {
     position: absolute;
     inset: 0;
@@ -386,7 +363,6 @@
     justify-content: center;
   }
 
-  /* ==================== CoreGui 原生热区包络线层 ==================== */
   .coregui-overlay {
     position: absolute;
     inset: 0;
@@ -493,8 +469,6 @@
     width: 4%;
   }
 
-  /* ==================== EggyUI 原生近似原语（绝无 box-shadow/gradient/clip-path） ==================== */
-  /* ⚠️ approximation：三层 11017 纯色矩形叠色模拟星露谷双层木框 + 偏置半透深色矩形模拟投影 */
   .eui-wood-panel {
     position: relative;
     background: var(--wood-outer);
@@ -512,13 +486,11 @@
     color: var(--txt-ink);
     border-radius: var(--panel-radius);
   }
-  /* 调性 C 局内 HUD 暗木板变体 */
   [data-theme="theme-c"] .hud-dark-surface > .eui-wood-mid > .eui-wood-inner {
     background: var(--hud-plate-inner);
     color: var(--txt-on-dark);
   }
 
-  /* ⚠️ approximation：下层偏置半透深色 11017 矩形模拟阴影（禁止 CSS box-shadow） */
   .eui-approx-shadow-wrap {
     position: relative;
   }
@@ -546,7 +518,6 @@
     vertical-align: middle;
   }
 
-  /* 官方按钮原语（OnTouchBegan 微暗，无 :hover） */
   .eui-btn-gold {
     background: var(--btn-cta-gold);
     border: 3px solid var(--wood-outer);
@@ -585,8 +556,6 @@
   }
 </style>
 <style>
-  /* ==================== [A] 战斗态 HUD 层（在 1920/2340×1080 画布内绝对定位） ==================== */
-  /* 1. 顶部中央血条 + 无敌罩 + 击杀/等级窄带（避让左右顶部原生系统栏） */
   .hud-top-center {
     position: absolute;
     left: 50%;
@@ -668,7 +637,6 @@
   .status-chip.slow { background: var(--slow-ice); color: var(--border-dark); }
   .status-chip.leader { background: var(--leader-red); color: var(--parchment-bg); }
 
-  /* 2. 刀阵存活缺口 & 0刀重铸组件（位于血条下方或左侧安全区） */
   .hud-blade-cluster {
     position: absolute;
     left: 50%;
@@ -744,7 +712,6 @@
     color: var(--parchment-bg);
   }
 
-  /* 3. 左侧战斗信息安全带：6项成长属性（Exp 1A vs 1B） */
   .hud-left-stats {
     position: absolute;
     left: 3.2%;
@@ -818,7 +785,6 @@
     color: var(--txt-on-dark);
   }
 
-  /* 4. 右上角排行榜入口 / 迷你榜首条（必选 3） */
   .hud-top-right-boards {
     position: absolute;
     right: 3.2%;
@@ -864,17 +830,14 @@
     font-weight: 800;
   }
 
-  /* 5. 右下防误触主动持有道具按钮（Exp 4A vs 4B） */
   .hud-held-item-anchor {
     position: absolute;
     z-index: 35;
   }
-  /* 4A：跳跃键正上方 150px 垂直堆叠 */
   .hud-held-item-anchor.pos-4a {
     right: 120px;
     bottom: 390px;
   }
-  /* 4B：跳跃键左上方 45° 扇形错位（左移 156px，上移 110px） */
   .hud-held-item-anchor.pos-4b {
     right: 296px;
     bottom: 276px;
@@ -928,7 +891,6 @@
     font-weight: 800;
   }
 
-  /* 6. 榜首追踪方向箭（Blade100_LeaderArrow） */
   .leader-arrow-widget {
     position: absolute;
     z-index: 38;
@@ -946,7 +908,6 @@
     color: var(--parchment-bg);
   }
 
-  /* 7. FX 防刷屏轻播报条（中上方，不遮挡中心净空） */
   .fx-banner-wrap {
     position: absolute;
     left: 50%;
@@ -966,7 +927,6 @@
     font-weight: 800;
   }
 
-  /* 8. Studio-only 右侧独立安全带 GM 面板（停靠 C：miniBoard 下方 ~ useItem/Jump 上方） */
   .gm-dock-toggle {
     position: absolute;
     right: 48px;
@@ -1128,7 +1088,6 @@
     font-family: inherit;
   }
 
-  /* ==================== [B] 弹窗层：14588 半透遮罩 + 死亡复活商城 / 四大排行榜 ==================== */
   .modal-mask-14588 {
     position: absolute;
     inset: 0;
@@ -1164,7 +1123,6 @@
     gap: 10px;
   }
 
-  /* 15s 支付暂停锁控制条 */
   .pause-banner {
     padding: 10px 18px;
     display: flex;
@@ -1195,7 +1153,6 @@
     background: var(--reforge-crimson);
   }
 
-  /* Exp 3A 左右分栏 vs 3B 顶部书签 Tab */
   .respawn-split-grid {
     display: grid;
     grid-template-columns: 420px 1fr;
@@ -1208,7 +1165,6 @@
     padding: 10px 18px 0;
     background: var(--wood-outer);
   }
-  /* ⚠️ approximation：无 clip-path，使用 TAB_BG_DEEP vs TAB_BG_RISE + 4px 顶高亮条 + 4px 微凸 */
   .bookmark-tab {
     padding: 10px 22px;
     background: var(--tab-bg-deep);
@@ -1336,7 +1292,6 @@
     gap: 4px;
   }
 
-  /* ==================== [C] 四大排行榜 4 Tab 弹窗 ==================== */
   .boards-modal {
     width: 980px;
   }
@@ -1387,7 +1342,6 @@
     gap: 14px;
   }
 
-  /* ==================== [D] 5 组并排实验变体区 & 待拍板清单 ==================== */
   .section-box {
     background: var(--lab-surface);
     border: 2px solid var(--lab-border);
@@ -1482,7 +1436,6 @@
     color: var(--lab-accent);
   }
 
-  /* 待拍板清单 */
   .decision-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
@@ -1532,7 +1485,6 @@
 
 <div class="lab-shell">
 
-  <!-- ==================== 顶部控制台 ==================== -->
   <div class="lab-topbar">
     <div class="lab-title-row">
       <div class="lab-title">
@@ -1546,7 +1498,6 @@
     </div>
 
     <div class="lab-controls-grid">
-      <!-- 4 态模拟器 -->
       <div class="ctrl-group">
         <span class="ctrl-label">4 态模拟器:</span>
         <button class="ctrl-btn active" data-state="S1_NORMAL">S1 常态战斗</button>
@@ -1555,14 +1506,12 @@
         <button class="ctrl-btn" data-state="S4_BOARDS">S4 四大排行榜 4 Tab</button>
       </div>
 
-      <!-- 双画幅切换 -->
       <div class="ctrl-group">
         <span class="ctrl-label">画幅:</span>
         <button class="ctrl-btn active" data-ratio="16:9">16:9 (1920×1080)</button>
         <button class="ctrl-btn" data-ratio="19.5:9">19.5:9 (2340×1080)</button>
       </div>
 
-      <!-- 3 套视觉调性预设 -->
       <div class="ctrl-group">
         <span class="ctrl-label">视觉调性:</span>
         <button class="ctrl-btn" data-theme-pick="theme-a">调性 A · 纯正星露谷暖木</button>
@@ -1570,13 +1519,11 @@
         <button class="ctrl-btn" data-theme-pick="theme-c">调性 C · 暗木HUD+羊皮纸</button>
       </div>
 
-      <!-- CoreGui 热区包络线开关 -->
       <div class="ctrl-group">
         <span class="ctrl-label">安全区透视:</span>
         <button class="ctrl-btn active" id="btnToggleCoreGui">CoreGui 热区包络线: 开</button>
       </div>
 
-      <!-- Studio GM 调试抽屉预览开关 -->
       <div class="ctrl-group">
         <span class="ctrl-label">GM 抽屉 (Studio):</span>
         <button class="ctrl-btn active" data-gm-mode="collapsed">折叠态</button>
@@ -1585,7 +1532,6 @@
     </div>
   </div>
 
-  <!-- ==================== 主实验舞台 ==================== -->
   <div class="stage-wrapper">
     <div class="stage-meta-bar">
       <div class="stage-meta-tags" id="stageMetaTags"></div>
@@ -1594,17 +1540,14 @@
 
     <div class="stage-viewport-outer" id="stageViewportOuter">
       <div class="game-canvas" id="gameCanvas">
-        <!-- 模拟竞技场草地与冰块 -->
         <div class="arena-backdrop" id="arenaBackdrop">
           <div class="arena-ice-patch" style="left:28%;top:32%;"></div>
           <div class="arena-ice-patch" style="left:66%;top:58%;"></div>
           <div class="arena-ice-patch" style="left:41%;top:69%;"></div>
         </div>
 
-        <!-- 中心模拟玩家角色 + 刀阵示意 SVG -->
         <div class="hero-dummy" id="heroDummy"></div>
 
-        <!-- CoreGui 原生保留热区包络线 -->
         <div class="coregui-overlay visible" id="coreguiOverlay">
           <div class="cg-notch-left"></div>
           <div class="cg-notch-right"></div>
@@ -1618,21 +1561,18 @@
           </div>
         </div>
 
-        <!-- 主舞台动态渲染挂载层 -->
         <div id="hudLayer"></div>
         <div id="modalLayer"></div>
         <div id="gmLayer"></div>
       </div>
     </div>
   </div>
-  <!-- ==================== 5 组并排实验变体对比区 ==================== -->
   <div class="section-box">
     <div class="section-head">
       <h2>🧪 五组并排实验变体对照区（点击“应用到主舞台”可立即在 16:9 / 19.5:9 画布验证）</h2>
       <span style="font-size:12px;color:var(--lab-muted);">每组均按 EggyUI 原生能力边界构建，无虚构 CSS 效果</span>
     </div>
 
-    <!-- Exp 1 -->
     <div class="exp-group">
       <div class="exp-group-title">
         <span>Exp 1 · 战斗态 6 项成长属性的信息密度方案</span>
@@ -1680,7 +1620,6 @@
       </div>
     </div>
 
-    <!-- Exp 2 -->
     <div class="exp-group">
       <div class="exp-group-title">
         <span>Exp 2 · 刀阵存活 / 碎刀缺口与 0 刀重铸读条表达</span>
@@ -1729,7 +1668,6 @@
       </div>
     </div>
 
-    <!-- Exp 3 -->
     <div class="exp-group">
       <div class="exp-group-title">
         <span>Exp 3 · 死亡复活与永久商城的布局结构</span>
@@ -1775,7 +1713,6 @@
       </div>
     </div>
 
-    <!-- Exp 4 -->
     <div class="exp-group">
       <div class="exp-group-title">
         <span>Exp 4 · 主动道具按钮与蛋仔原生跳跃键防误触排布</span>
@@ -1818,7 +1755,6 @@
       </div>
     </div>
 
-    <!-- Exp 5 -->
     <div class="exp-group">
       <div class="exp-group-title">
         <span>Exp 5 · 星露谷双层描边 / 凹槽质感在 EggyUI 下的近似方案</span>
@@ -1873,7 +1809,6 @@
       </div>
     </div>
 
-    <!-- 5 组实验客观观察指标对比表 -->
     <table class="compare-table">
       <thead>
         <tr>
@@ -1936,7 +1871,6 @@
     </table>
   </div>
 
-  <!-- ==================== 待拍板决策清单区（5 项交互选择记录器） ==================== -->
   <div class="section-box">
     <div class="section-head">
       <h2>📋 待拍板决策清单（Stage 2 暂停门控 · 勾选即同步主舞台预览）</h2>
@@ -1944,7 +1878,6 @@
     </div>
 
     <div class="decision-grid" id="decisionGrid">
-      <!-- 必选 1 -->
       <div class="decision-card" data-decision="d1">
         <h3>【必选 1】整体视觉调性</h3>
         <label class="decision-opt" data-d="d1" data-v="A">
@@ -1961,7 +1894,6 @@
         </label>
       </div>
 
-      <!-- 必选 2 -->
       <div class="decision-card" data-decision="d2">
         <h3>【必选 2】死亡界面“金豆保级复活”与永久商城视觉引导强度</h3>
         <label class="decision-opt selected" data-d="d2" data-v="A">
@@ -1978,7 +1910,6 @@
         </label>
       </div>
 
-      <!-- 必选 3 -->
       <div class="decision-card" data-decision="d3">
         <h3>【必选 3】局内右上角排行榜区形态</h3>
         <label class="decision-opt selected" data-d="d3" data-v="A">
@@ -1991,7 +1922,6 @@
         </label>
       </div>
 
-      <!-- 补充 4 -->
       <div class="decision-card" data-decision="d4">
         <h3>【审计补充 4】战斗态 6 项成长属性默认呈现策略（关联 Exp 1）</h3>
         <label class="decision-opt" data-d="d4" data-v="B">
@@ -2004,7 +1934,6 @@
         </label>
       </div>
 
-      <!-- 补充 5 -->
       <div class="decision-card" data-decision="d5">
         <h3>【审计补充 5】原生 ShowTips 与中心上方战斗轻播报条整合策略</h3>
         <label class="decision-opt selected" data-d="d5" data-v="A">
@@ -2027,9 +1956,6 @@
 (function () {
   "use strict";
 
-  /* ============================================================================
-     1. 权威常量映射（对齐 common/blade100/config.lua & protocol.lua & SPEC.md）
-     ============================================================================ */
   var LOCAL_USER_ID = "10086";
 
   var HELD_ITEM_META = {
@@ -2090,7 +2016,6 @@
     }
   };
 
-  /* ==================== 四态模拟载荷基准（对齐 SPEC 4.2） ==================== */
   var SHARED_BOARDS = {
     leaderUserId: "20001",
     killRoom: [
@@ -2106,12 +2031,11 @@
       { rank: 10,userId: "20010", name: "新手转转",   score: 1,  isLeader: false }
     ],
     killGlobal: [
-      /* OrderedDataStore 仅返回 { rank, userId, score }，刻意不带 name 字段以验证兜底策略 */
       { rank: 1, userId: "900101", score: 342 },
-      { rank: 2, userId: "20001",  score: 289 }, /* 房间内存在 20001，可匹配到 roomNameById["20001"] = "冰原霸主" */
+      { rank: 2, userId: "20001",  score: 289 },
       { rank: 3, userId: "900317", score: 265 },
       { rank: 4, userId: "900421", score: 214 },
-      { rank: 5, userId: "10086",  score: 198 }, /* 本地玩家自身匹配 tostring(userId) */
+      { rank: 5, userId: "10086",  score: 198 },
       { rank: 6, userId: "900588", score: 176 },
       { rank: 7, userId: "900612", score: 159 },
       { rank: 8, userId: "20002",  score: 141 },
@@ -2144,7 +2068,7 @@
         hud: {
           state: "Alive",
           bladeLevel: 4, bladeMaxDur: 27,
-          bladeCount: 5, aliveBladeCount: 4, mask: 23, /* 0b10111 -> 槽位3(bit 3)碎裂缺口 */
+          bladeCount: 5, aliveBladeCount: 4, mask: 23,
           bladeSpeedDeg: 150, bladeLength: 4.0, walkSpeed: 7.8,
           health: 115, maxHealth: 130,
           shieldRemain: 3.2, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
@@ -2243,7 +2167,6 @@
       };
     }
 
-    /* S4_BOARDS */
     return {
       hud: {
         state: "Alive",
@@ -2278,10 +2201,10 @@
     gmStatusText: "Studio 就绪",
     exp: { exp1: "1A", exp2: "2B", exp3: "3A", exp4: "4B", exp5: "5B" },
     statsExpanded: false,
-    respawnTab: "choice", /* Exp 3B: "choice" | "shop" */
+    respawnTab: "choice",
     boardModalOpen: false,
-    boardTab: "kill",     /* "kill" | "respawn" | "contribution" | "coin" */
-    boardScope: "room",   /* "room" | "global" */
+    boardTab: "kill",
+    boardScope: "room",
     decisions: { d1: "B", d2: "A", d3: "A", d4: "A", d5: "A" },
     sim: buildPresetData("S1_NORMAL"),
     lastFxTick: 0
@@ -2330,9 +2253,6 @@
     { tab: "range", id: "dummy_leader",     label: "设为榜首",   tone: "danger"  }
   ];
 
-  /* ============================================================================
-     2. SVG 官方资产映射占位 & EggyUI 材质面板原语（零外部图、零硬编码色号）
-     ============================================================================ */
   function svgIcon(kind, size) {
     var s = size || 22;
     if (kind === "crown") {
@@ -2420,7 +2340,6 @@
         + '<path d="M20 12a8 8 0 0 1-14 5.3" fill="none" stroke="var(--parchment-bg)" stroke-width="3"/>'
         + '</svg>';
     }
-    /* 默认刀剑/属性图标 */
     return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true">'
       + '<polygon points="19,3 21,5 10,16 8,14" fill="var(--parchment-bg)" stroke="var(--border-dark)" stroke-width="1.8"/>'
       + '<rect x="5" y="14" width="6" height="3" transform="rotate(45 8 15.5)" fill="var(--wood-bevel)" stroke="var(--border-dark)" stroke-width="1.5"/>'
@@ -2433,7 +2352,6 @@
     var hudCls = isDarkHud ? " hud-dark-surface" : "";
     var cls = (extraClass || "") + hudCls;
     if (mode === "5A") {
-      /* 5A：纯 11017 三层矩形叠色 + 下层偏置半透深色矩形模拟投影（⚠️ approximation） */
       return '<div class="eui-approx-shadow-wrap">'
         + '<div class="eui-approx-shadow-back" style="border-radius:0px;"></div>'
         + '<div class="eui-approx-shadow-front eui-wood-panel ' + cls + '" style="border-radius:0px;">'
@@ -2442,13 +2360,11 @@
         + '</div></div></div>';
     }
     if (mode === "5C") {
-      /* 5C：31003 蛋仔浅白圆角底座 + 暖木嵌格 */
       return '<div class="eui-wood-panel ' + cls + '" style="border-radius:14px;background:var(--border-dark);padding:3px;">'
         + '<div class="eui-wood-mid" style="border-radius:12px;background:var(--parchment-bg);padding:3px;">'
         + '<div class="eui-wood-inner" style="border-radius:10px;">' + innerHtml + '</div>'
         + '</div></div>';
     }
-    /* 5B（推荐默认）：11017 羊皮纸 + 11089/11094 实木格 + 10066/10067 按钮 */
     return '<div class="eui-wood-panel ' + cls + '">'
       + '<div class="eui-wood-mid">'
       + '<div class="eui-wood-inner">' + innerHtml + '</div>'
@@ -2504,20 +2420,17 @@
       + '</svg>';
   }
 
-  /* ============================================================================
-     3. LeaderArrow CoreGui 避让裁剪算法（对应 ui_layout.lua 设计）
-     ============================================================================ */
   function clampLeaderArrow(arrow) {
     var w = appState.ratio === "19.5:9" ? 2340 : 1920;
     var h = 1080;
     var safeX = appState.ratio === "19.5:9" ? w * 0.04 : w * 0.025;
     var minX = safeX + 36;
-    var maxX = w - safeX - 36 - 170; /* 扣除箭徽标自身宽度 */
-    var minY = 148;                  /* 避开顶部 12% 系统栏 (130px) */
+    var maxX = w - safeX - 36 - 170;
+    var minY = 148;
     var maxY = h - 76;
 
     var joyW = (appState.ratio === "19.5:9" ? 0.20 : 0.22) * w;
-    var joyTop = h * 0.62 - 64;      /* 避开底部 38% 摇杆/跳跃热区 */
+    var joyTop = h * 0.62 - 64;
     var jumpLeft = w - joyW - 180;
 
     var cx = w * 0.5 - 85;
@@ -2534,7 +2447,6 @@
     var px = cx + vx * bestT;
     var py = cy + vy * bestT;
 
-    /* 若射线进入左下摇杆区或右下跳跃键区，求与热区外沿的真实交点 */
     if (px < joyW + 24 && py > joyTop) {
       var tx = vx < -1e-5 ? (joyW + 24 - cx) / vx : Infinity;
       var ty = vy > 1e-5 ? (joyTop - cy) / vy : Infinity;
@@ -2567,14 +2479,10 @@
     };
   }
 
-  /* ============================================================================
-     4. 战斗态 HUD 渲染（0.2s 扫视层）
-     ============================================================================ */
   function renderHudLayer() {
     var hud = appState.sim.hud;
     var html = "";
 
-    /* --- [1] 顶部中央：血条 + 无敌罩 + 眩晕/减速独立倒计时 --- */
     var hpPct = hud.maxHealth > 0 ? Math.max(0, Math.min(100, (hud.health / hud.maxHealth) * 100)) : 0;
     var shieldHtml = hud.shieldRemain > 0
       ? '<div class="hp-bar-shield-overlay" style="width:' + Math.min(100, (hud.shieldRemain / 15) * 100).toFixed(1) + '%;"></div>'
@@ -2607,7 +2515,6 @@
       + '</div>';
     html += '<div class="hud-top-center">' + wrapPanel(topBarBody, "", true) + '</div>';
 
-    /* --- [2] 刀阵存活缺口 & 0刀重铸组件（Exp 2A vs 2B） --- */
     var bladeBody = "";
     if (appState.exp.exp2 === "2A") {
       var reforgeBar = hud.reforgeRemain > 0
@@ -2630,7 +2537,6 @@
     }
     html += '<div class="hud-blade-cluster">' + wrapPanel(bladeBody, "", true) + '</div>';
 
-    /* --- [3] 左侧安全带：6 项成长属性（Exp 1A vs 1B） --- */
     var statValues = {
       lv:   "Lv." + hud.bladeLevel,
       cnt:  hud.bladeCount + "/8",
@@ -2678,7 +2584,6 @@
     }
     html += '<div class="hud-left-stats">' + wrapPanel(leftBody, "", true) + '</div>';
 
-    /* --- [4] 右上角：迷你前3名榜 vs 单按钮（必选 3） --- */
     var rightHtml = "";
     if (appState.decisions.d3 === "A") {
       var top3 = SHARED_BOARDS.killRoom.slice(0, 3);
@@ -2702,7 +2607,6 @@
     }
     html += '<div class="hud-top-right-boards">' + wrapPanel(rightHtml, "", true) + '</div>';
 
-    /* --- [5] 右下防误触主动持有道具按钮（Exp 4A vs 4B） --- */
     if (hud.heldItem) {
       var itemMeta = HELD_ITEM_META[hud.heldItem] || { zh: hud.heldItem, assetId: "14046" };
       var disabledCls = hud.canUseHeldItem ? "" : " disabled";
@@ -2721,7 +2625,6 @@
         + '</button></div>';
     }
 
-    /* --- [6] 榜首追踪方向箭（Blade100_LeaderArrow） --- */
     if (appState.sim.leaderArrow && appState.sim.leaderArrow.visible) {
       var arr = appState.sim.leaderArrow;
       var pos = clampLeaderArrow(arr);
@@ -2732,7 +2635,6 @@
         + '</div>';
     }
 
-    /* --- [7] FX 轻播报条（仅补充 5 选 A 且有高优/状态提示时展示） --- */
     if (appState.decisions.d5 === "A" && appState.sim.fxBanner && hud.state === "Alive") {
       var fx = appState.sim.fxBanner;
       var fxInner = '<div class="fx-banner-inner">'
@@ -2745,9 +2647,6 @@
     document.getElementById("hudLayer").innerHTML = html;
   }
 
-  /* ============================================================================
-     5. 死亡复活与商城弹窗 + 四大排行榜弹窗渲染
-     ============================================================================ */
   function buildRespawnChoicesHtml(rs, hud) {
     var d2 = appState.decisions.d2;
     var run = hud.runStats || { lv: 0, cnt: 0, spd: 0, len: 0, move: 0, hp: 0 };
@@ -2797,7 +2696,6 @@
       return '<div class="respawn-col-title"><span>⚖️ 复活方式抉择</span><span style="font-size:12px;color:var(--txt-muted);">平级并列</span></div>'
         + autoCard + coinCard + keepCard;
     }
-    /* d2 === "C" 极简防误触 */
     return '<div class="respawn-col-title"><span>🛡️ 极简防误触排布</span><span style="font-size:12px;color:var(--txt-muted);">拉开付费间距</span></div>'
       + autoCard
       + '<div style="height:18px;"></div>'
@@ -2902,7 +2800,6 @@
     var tab = appState.boardTab;
     var scope = appState.boardScope;
 
-    /* 建立房间内 userId -> name 映射表，供全服榜缺 name 字段时兜底 */
     var roomNameById = {};
     SHARED_BOARDS.killRoom.forEach(function (r) { roomNameById[String(r.userId)] = r.name; });
     SHARED_BOARDS.respawnRoom.forEach(function (r) { roomNameById[String(r.userId)] = r.name; });
@@ -3038,9 +2935,6 @@
       + '</div></div>';
   }
 
-  /* ============================================================================
-     6. 舞台自适应缩放 & 控制台/实验区/待拍板清单同步
-     ============================================================================ */
   function fitCanvasScale() {
     var outer = document.getElementById("stageViewportOuter");
     var canvas = document.getElementById("gameCanvas");
@@ -3102,7 +2996,6 @@
       btn.classList.toggle("active", isExp === appState.gmExpanded);
     });
 
-    /* 同步 5 组并排实验卡片高亮 */
     document.querySelectorAll(".variant-card").forEach(function (card) {
       card.classList.remove("is-applied");
     });
@@ -3117,7 +3010,6 @@
       btn.textContent = match ? "已应用 ✓" : "应用到主舞台";
     });
 
-    /* 同步 5 项待拍板选项单选框与样式 */
     document.querySelectorAll(".decision-opt").forEach(function (label) {
       var d = label.getAttribute("data-d");
       var v = label.getAttribute("data-v");
@@ -3159,9 +3051,6 @@
     fitCanvasScale();
   }
 
-  /* ============================================================================
-     7. 交互事件绑定、键盘 [E] 快捷释放与 S3 实时倒计时模拟
-     ============================================================================ */
   function triggerHeldItem() {
     var hud = appState.sim.hud;
     if (!hud || !hud.heldItem) return;
@@ -3326,7 +3215,6 @@
   }
 
   function bindAllEvents() {
-    /* 1. 4 态切换 */
     document.querySelectorAll("[data-state]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var nextState = btn.getAttribute("data-state");
@@ -3339,7 +3227,6 @@
       });
     });
 
-    /* 2. 双画幅切换 */
     document.querySelectorAll("[data-ratio]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         appState.ratio = btn.getAttribute("data-ratio");
@@ -3348,7 +3235,6 @@
       });
     });
 
-    /* 3. 3 套视觉调性切换（同步必选 1） */
     document.querySelectorAll("[data-theme-pick]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var t = btn.getAttribute("data-theme-pick");
@@ -3359,13 +3245,11 @@
       });
     });
 
-    /* 4. CoreGui 热区开关 */
     document.getElementById("btnToggleCoreGui").addEventListener("click", function () {
       appState.showCoreGui = !appState.showCoreGui;
       syncUIControls();
     });
 
-    /* 4b. Studio GM 抽屉预览开关 */
     document.querySelectorAll("[data-gm-mode]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         appState.gmExpanded = btn.getAttribute("data-gm-mode") === "expanded";
@@ -3375,7 +3259,6 @@
       });
     });
 
-    /* 5. 一键套用拍板锁定组合 */
     document.getElementById("btnApplyRecommended").addEventListener("click", function () {
       Object.keys(RECOMMENDED_EXP).forEach(function (k) {
         appState.exp[k] = RECOMMENDED_EXP[k];
@@ -3386,7 +3269,6 @@
       setStageToast("★ 已恢复拍板锁定组合：1A + 2B + 3A + 4B + 5B（调性 B）");
     });
 
-    /* 6. 5 组并排实验“应用到主舞台” */
     document.querySelectorAll("[data-exp][data-val]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var expKey = btn.getAttribute("data-exp");
@@ -3400,7 +3282,6 @@
       });
     });
 
-    /* 7. 待拍板 5 项决策勾选联动 */
     document.querySelectorAll(".decision-opt").forEach(function (label) {
       label.addEventListener("click", function () {
         var d = label.getAttribute("data-d");
@@ -3415,7 +3296,6 @@
       });
     });
 
-    /* 8. 复制拍板结论 */
     document.getElementById("btnCopyDecision").addEventListener("click", function () {
       var text = document.getElementById("decisionSummaryBox").textContent;
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -3429,12 +3309,10 @@
       }
     });
 
-    /* 9. 舞台内交互事件委托 */
     document.getElementById("gameCanvas").addEventListener("click", function (ev) {
       handleCanvasAction(ev.target);
     });
 
-    /* 10. PC 端 [E] 键释放主动道具 */
     window.addEventListener("keydown", function (ev) {
       if (ev.key === "e" || ev.key === "E") {
         if (appState.stateId === "S1_NORMAL" || appState.stateId === "S2_EXTREME") {
@@ -3443,13 +3321,11 @@
       }
     });
 
-    /* 11. 窗口缩放自适应 */
     window.addEventListener("resize", fitCanvasScale);
     if (typeof ResizeObserver === "function") {
       new ResizeObserver(fitCanvasScale).observe(document.getElementById("stageViewportOuter"));
     }
 
-    /* 12. S3 死亡倒计时 / 15s 支付暂停锁实机步进（就地更新 DOM 防打断点击） */
     setInterval(function () {
       if (appState.stateId !== "S3_RESPAWN" || !appState.sim.respawn || !appState.sim.respawn.visible) {
         return;

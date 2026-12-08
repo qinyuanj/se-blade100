@@ -1,4 +1,3 @@
--- 榜首裁决、悬赏触发与房间/全服排行榜存储管理（R-029b, R-054）
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 
@@ -85,7 +84,6 @@ function LeaderboardStore:_next_seq()
   return self.seq
 end
 
----玩家入房时初始化排行榜达成时间与脏增量字段
 function LeaderboardStore:on_player_join(player, now)
   local tNow = now or 0.0
   local seq = self:_next_seq()
@@ -100,7 +98,6 @@ function LeaderboardStore:on_player_join(player, now)
   player.isLeader = false
 end
 
----记录击杀事件（只累增脏标记，绝不直写数据库）并判定是否击杀当前榜首；虚拟单位（假人/Bot）绝不写入全服脏增量，真人击杀 Bot 按 Config.BOT_KILLS_COUNT_GLOBAL 控制（R-064）
 function LeaderboardStore:on_kill(killer, victim, now)
   local tNow = now or 0.0
   local prevLeaderId = self.leaderUserId
@@ -123,7 +120,6 @@ function LeaderboardStore:on_kill(killer, victim, now)
   }
 end
 
----GM 沙盒覆写玩家房间击杀数（收口 killAchievedAt / killAchievedSeq 写口，不污染全服脏增量）
 function LeaderboardStore:set_sandbox_kills(player, killCount, now)
   if not player then
     return
@@ -133,7 +129,6 @@ function LeaderboardStore:set_sandbox_kills(player, killCount, now)
   player.killAchievedSeq = self:_next_seq()
 end
 
----记录复活事件（更新会话成就时间与全服历史累计脏增量，不破坏 R-050 单次会话 respawnCount；假人跳过，Bot 仅更新房间榜达成时间不写全服脏增量）
 function LeaderboardStore:on_respawn(player, now)
   if is_dummy(player) then
     return
@@ -148,7 +143,6 @@ function LeaderboardStore:on_respawn(player, now)
   player.dirtyRespawnDelta = (player.dirtyRespawnDelta or 0) + 1
 end
 
----重算房间榜首（人屠榜第 1 名且击杀数 >= 1，同分按先达成时间升序）并同步所有玩家 isLeader 标记
 function LeaderboardStore:recompute_leader(players)
   local bestPlayer = nil
   local bestScore = LEADER_MIN_KILLS - 1
@@ -215,7 +209,6 @@ function LeaderboardStore:get_leader_user_id()
   return self.leaderUserId
 end
 
----从升级道具 1~6 中随机抽取 1 项作为击杀榜首悬赏奖励（R-029b）
 function LeaderboardStore:roll_bounty_upgrade(randFn)
   local minT = Config.LEADER_BOUNTY_UPGRADE_MIN
   local maxT = Config.LEADER_BOUNTY_UPGRADE_MAX
@@ -225,7 +218,6 @@ function LeaderboardStore:roll_bounty_upgrade(randFn)
   return minT + math.floor(r * span)
 end
 
----构建房间实时人屠榜或复活榜排序快照（降序 + 先达成时间升序，截断 TopN）
 function LeaderboardStore:get_room_board(players, boardKind, limit)
   local isRespawn = boardKind == "respawn"
   local maxK = limit or LEADERBOARD_TOP_LIMIT
@@ -285,7 +277,6 @@ function LeaderboardStore:get_room_board(players, boardKind, limit)
   return out
 end
 
----构造每 3.0s 广播给客户端的四大排行榜与榜首实时状态载荷（R-029b, R-054）
 function LeaderboardStore:build_broadcast_payload(players, now, getPosFn)
   local leaderId = self.leaderUserId
   local leaderPlayer = leaderId and players[leaderId] or nil
@@ -493,7 +484,6 @@ function LeaderboardStore:_flush_queue(reason, now, force, host)
   }
 end
 
----在玩家死亡结算或离房时刷出其脏数据（无脏数据且无待重试积压时不发起空写）
 function LeaderboardStore:flush_player(player, reason, now, host)
   local hasPlayerDirty = self:_harvest_player(player)
   if (not hasPlayerDirty) and (reason ~= "leave" or next(self.pendingQueue) == nil) then
@@ -502,7 +492,6 @@ function LeaderboardStore:flush_player(player, reason, now, host)
   return self:_flush_queue(reason, now, false, host)
 end
 
----60s 周期批量刷盘或 BindToClose 关服全量兜底刷盘（R-054）
 function LeaderboardStore:flush_dirty_batch(players, reason, now, force, host)
   if players then
     for _, player in pairs(players) do
@@ -517,7 +506,6 @@ function LeaderboardStore:flush_dirty_batch(players, reason, now, force, host)
   return result
 end
 
----推进 60s 周期刷盘计数：到点无论是否有待刷脏增量均刷新全服 Top10（R-054）
 function LeaderboardStore:step_flush(players, now, host)
   local ticks = (self.flushTicks or 0) + 1
   if ticks < BOARD_FLUSH_TICKS then
@@ -528,7 +516,6 @@ function LeaderboardStore:step_flush(players, now, host)
   return true, self:flush_dirty_batch(players, "periodic", now, false, host)
 end
 
----节流刷新全服 OrderedDataStore Top10 缓存
 function LeaderboardStore:refresh_global_boards(host)
   local targetHost = host or self.host
   if not targetHost or not targetHost.load_board_top then

@@ -5,13 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>死亡后全屏UI优化 · 交互预览稿</title>
 <style>
-  /* ============================================================================
-     :root 单一真相源（机械映射至 client/ui_kit/ui_style.lua 的 STYLE 表）
-     遵循调性 B：蛋仔浅白圆角主底板(31003) + 星露谷实木槽(11089/11094) + 金/蓝 CTA(10066/10067)
-     严禁在游戏面板本体使用 linear-gradient / box-shadow / clip-path / :hover（仅外框实验室可用）
-     ============================================================================ */
   :root {
-    /* --- [1] 实验室外框控制条（非游戏运行时节点） --- */
     --lab-bg:                #12151c;
     --lab-surface:           #1b202b;
     --lab-border:            #2e3748;
@@ -21,52 +15,47 @@
     --lab-arena-bg:          #35533a;
     --lab-arena-grid:        #406346;
 
-    /* --- [2] 蛋仔浅白 + 羊皮纸底板阶梯（STYLE.*_COLOR） --- */
-    --wood-outer:            #c6d2e3; /* STYLE.WOOD_OUTER_COLOR */
-    --wood-mid:              #ffffff; /* STYLE.WOOD_MID_COLOR */
-    --wood-bevel:            #dce6f4; /* STYLE.WOOD_BEVEL_COLOR */
-    --parchment-bg:          #f8fbff; /* STYLE.PARCHMENT_BG_COLOR */
-    --parchment-inset:       #eaf1fa; /* STYLE.PARCHMENT_INSET_COLOR */
-    --slot-recess:           #d7bc8a; /* STYLE.SLOT_RECESS_COLOR */
-    --mask-overlay:          rgba(18, 11, 6, 0.72); /* STYLE.MASK_OVERLAY_COLOR (14588) */
+    --wood-outer:            #c6d2e3;
+    --wood-mid:              #ffffff;
+    --wood-bevel:            #dce6f4;
+    --parchment-bg:          #f8fbff;
+    --parchment-inset:       #eaf1fa;
+    --slot-recess:           #d7bc8a;
+    --mask-overlay:          rgba(18, 11, 6, 0.72);
 
-    /* --- [3] 边框与语义底色 --- */
-    --border-dark:           #7c91b0; /* STYLE.BORDER_DARK_COLOR */
-    --border-warm:           #a67241; /* STYLE.BORDER_WARM_COLOR */
-    --row-self-bg:           #fff1c4; /* STYLE.ROW_SELF_BG_COLOR */
-    --loss-card-bg:          #fff4f0; /* 新增 STYLE.LOSS_CARD_BG_COLOR: 浅警示暖红底 */
-    --loss-card-border:      #e06b5c; /* 新增 STYLE.LOSS_CARD_BORDER_COLOR: 损失卡边框 */
-    --charm-card-bg:         #eef7ff; /* 新增 STYLE.CHARM_CARD_BG_COLOR: 减复活符专属浅天蓝底 */
-    --charm-card-border:     #5c9ce6; /* 新增 STYLE.CHARM_CARD_BORDER_COLOR */
-    --capped-card-bg:        #eaf7ef; /* 新增 STYLE.CAPPED_CARD_BG_COLOR: 满档成就浅绿底 */
-    --capped-card-border:    #4caf75; /* 新增 STYLE.CAPPED_CARD_BORDER_COLOR */
+    --border-dark:           #7c91b0;
+    --border-warm:           #a67241;
+    --row-self-bg:           #fff1c4;
+    --loss-card-bg:          #fff4f0;
+    --loss-card-border:      #e06b5c;
+    --charm-card-bg:         #eef7ff;
+    --charm-card-border:     #5c9ce6;
+    --capped-card-bg:        #eaf7ef;
+    --capped-card-border:    #4caf75;
 
-    /* --- [4] 文本与状态色 --- */
-    --txt-ink:               #243147; /* STYLE.TXT_INK_COLOR */
-    --txt-muted:             #5b6c85; /* STYLE.TXT_MUTED_COLOR */
-    --txt-on-accent:         #f8fbff; /* STYLE.TXT_ON_ACCENT_COLOR */
-    --hp-fill:               #46b34a; /* STYLE.HP_FILL_COLOR */
-    --hp-bg:                 #cfd9e8; /* STYLE.HP_BG_COLOR */
-    --stun-amber:            #f08a24; /* STYLE.STUN_AMBER_COLOR */
-    --stun-amber-bg:         #fff3df; /* 新增 STYLE.PAUSE_BANNER_BG_COLOR */
-    --reforge-crimson:       #d94136; /* STYLE.REFORGE_CRIMSON_COLOR */
-    --cap-badge:             #d68910; /* STYLE.CAP_BADGE_COLOR */
-    --cap-green:             #2e8b57; /* STYLE.CAP_GREEN_COLOR */
+    --txt-ink:               #243147;
+    --txt-muted:             #5b6c85;
+    --txt-on-accent:         #f8fbff;
+    --hp-fill:               #46b34a;
+    --hp-bg:                 #cfd9e8;
+    --stun-amber:            #f08a24;
+    --stun-amber-bg:         #fff3df;
+    --reforge-crimson:       #d94136;
+    --cap-badge:             #d68910;
+    --cap-green:             #2e8b57;
 
-    /* --- [5] 按钮色阶 --- */
-    --btn-cta-gold:          #f0a828; /* STYLE.BTN_CTA_GOLD_COLOR (10066) */
-    --btn-cta-gold-press:    #c98314; /* STYLE.BTN_CTA_GOLD_PRESS */
-    --btn-cta-blue:          #3d88d6; /* STYLE.BTN_CTA_BLUE_COLOR (10067) */
-    --btn-cta-blue-press:    #2966a8; /* STYLE.BTN_CTA_BLUE_PRESS */
-    --btn-shop-soft-bg:      #dcebfb; /* 新增 STYLE.BTN_SHOP_SOFT_BG_COLOR (浅蓝轻操作) */
-    --btn-shop-soft-border:  #5a9ae0; /* 新增 STYLE.BTN_SHOP_SOFT_BORDER_COLOR */
-    --btn-shop-soft-txt:     #1c5ca3; /* 新增 STYLE.BTN_SHOP_SOFT_TXT_COLOR */
-    --btn-shop-wood-bg:      #f5e4c3; /* 候选B 暖木轻操作底 */
-    --btn-shop-wood-border:  #a67241; /* 候选B 暖木边框 */
-    --btn-disabled-bg:       #8c7d6b; /* STYLE.BTN_DISABLED_BG_COLOR */
-    --btn-disabled-txt:      #d5cab8; /* STYLE.BTN_DISABLED_TXT_COLOR */
+    --btn-cta-gold:          #f0a828;
+    --btn-cta-gold-press:    #c98314;
+    --btn-cta-blue:          #3d88d6;
+    --btn-cta-blue-press:    #2966a8;
+    --btn-shop-soft-bg:      #dcebfb;
+    --btn-shop-soft-border:  #5a9ae0;
+    --btn-shop-soft-txt:     #1c5ca3;
+    --btn-shop-wood-bg:      #f5e4c3;
+    --btn-shop-wood-border:  #a67241;
+    --btn-disabled-bg:       #8c7d6b;
+    --btn-disabled-txt:      #d5cab8;
 
-    /* --- [6] 1080p 基准字阶（预览按 0.58x 等比缩放展示） --- */
     --s:                     0.58;
     --panel-radius:          14px;
     --card-radius:           10px;
@@ -82,7 +71,6 @@
     line-height: 1.4;
   }
 
-  /* 顶部实验室控制栏 */
   .lab-header {
     display: flex;
     flex-wrap: wrap;
@@ -134,7 +122,6 @@
     color: #241506;
   }
 
-  /* 主体两栏：左实时画布预览 + 右候选变体与UX意图面板 */
   .workspace {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 360px;
@@ -160,7 +147,6 @@
     margin-bottom: 10px;
   }
 
-  /* 游戏画布容器（16:9 = 1114x626, 20:9 = 1392x626，按 0.58 缩放对应 1920x1080 / 2400x1080） */
   .viewport {
     position: relative;
     width: 1114px;
@@ -178,10 +164,9 @@
   }
   .viewport.wide {
     width: 1260px;
-    height: 567px; /* 20:9 */
+    height: 567px;
   }
 
-  /* 14588 半透遮罩 */
   .eui-mask {
     position: absolute;
     inset: 0;
@@ -192,10 +177,9 @@
     padding: 14px 28px;
   }
   .viewport.wide .eui-mask {
-    padding: 14px 66px; /* 20:9 刘海安全区留白 */
+    padding: 14px 66px;
   }
 
-  /* 31003 蛋仔浅白圆角全屏面板 */
   .eui-modal {
     width: 100%;
     height: 100%;
@@ -209,7 +193,6 @@
     color: var(--txt-ink);
   }
 
-  /* === 上段：三列零重叠顶栏 + 独立进度条 + 暂停锁胶囊 === */
   .top-section {
     background: var(--parchment-inset);
     border: 2px solid var(--wood-bevel);
@@ -291,7 +274,6 @@
     color: var(--txt-muted);
   }
 
-  /* 独立倒计时进度条（不被暂停锁遮挡） */
   .prog-track {
     width: 100%;
     height: 12px;
@@ -307,7 +289,6 @@
   }
   .prog-fill.paused { background: var(--stun-amber); }
 
-  /* 支付暂停锁独立横幅（展开在进度条下方） */
   .pause-banner {
     display: none;
     align-items: center;
@@ -344,7 +325,6 @@
     cursor: pointer;
   }
 
-  /* === 中段：4x2 网格（7 张永久升级卡 + 1 张损失对比卡） === */
   .mid-section {
     flex: 1;
     background: var(--parchment-bg);
@@ -455,7 +435,6 @@
     font-size: 11px;
   }
 
-  /* 商城按钮 3 种候选变体 */
   .btn-shop {
     width: 100%;
     height: 30px;
@@ -496,7 +475,6 @@
     cursor: default;
   }
 
-  /* 第 8 格：本局损失预警卡 */
   .loss-card {
     background: var(--loss-card-bg);
     border: 2px solid var(--loss-card-border);
@@ -559,7 +537,6 @@
     border-radius: 5px;
   }
 
-  /* === 下段：非对称主次双 CTA（58% 主 / 42% 次） === */
   .bottom-section {
     display: flex;
     gap: 12px;
@@ -640,7 +617,6 @@
     opacity: 0.92;
   }
 
-  /* 右侧候选与 UX 意图说明面板 */
   .side-panel {
     background: var(--lab-surface);
     border: 1px solid var(--lab-border);
@@ -735,7 +711,6 @@
       <div class="viewport" id="viewport">
         <div class="eui-mask">
           <div class="eui-modal">
-            <!-- 上段：三列零重叠顶栏 + 独立进度条 + 暂停锁横幅 -->
             <div class="top-section">
               <div class="top-row">
                 <div class="top-left">
@@ -772,10 +747,8 @@
               </div>
             </div>
 
-            <!-- 中段：4x2 网格（7 张永久升级卡 + 第 8 格本局损失预警卡） -->
             <div class="mid-section" id="midGrid"></div>
 
-            <!-- 下段：58/42 非对称主次双 CTA -->
             <div class="bottom-section order-right-primary" id="bottomSection">
               <div class="cta-shell cta-keep">
                 <span class="cta-recommend" id="uiKeepBadge">推荐 · 挽回本局</span>
@@ -803,7 +776,6 @@
       </div>
     </div>
 
-    <!-- 右侧候选变体对比 & UX 设计意图 -->
     <aside class="side-panel">
       <div class="side-block">
         <h2>1. 底部双 CTA 顺序与主次（58% / 42%）</h2>
@@ -931,7 +903,6 @@
     document.getElementById('stageLabel').textContent =
       `当前画幅：${state.aspect} · 场景：${s.label}`;
 
-    // 顶栏
     document.getElementById('uiSummary').textContent =
       `本局战绩：${s.kills} 击杀 · Lv.${s.bladeLv} · ${s.bladeCnt} 把刀`;
     const cdEl = document.getElementById('uiCountdown');
@@ -952,7 +923,6 @@
     document.getElementById('uiPauseText').textContent =
       `支付暂停锁 ${s.pauseRemain.toFixed(1)}s · 自动复活已冻结（剩余 ${s.cd}s）`;
 
-    // 中段 4x2 网格
     const grid = document.getElementById('midGrid');
     grid.innerHTML = '';
     ITEMS.forEach(it => {
@@ -992,7 +962,6 @@
       grid.appendChild(card);
     });
 
-    // 第 8 格：本局损失预警卡
     const runPairs = [
       ['等级', s.run.lv], ['刀数', s.run.cnt], ['转速', s.run.spd],
       ['刀长', s.run.len], ['移速', s.run.move], ['血量', s.run.hp],
@@ -1027,7 +996,6 @@
     }
     grid.appendChild(lossEl);
 
-    // 下段双 CTA
     const bot = document.getElementById('bottomSection');
     bot.className = 'bottom-section ' + (state.ctaOrder === 'right-primary' ? 'order-right-primary' : 'order-left-primary');
     document.getElementById('uiKeepBadge').style.display = hasLoss ? 'inline-block' : 'none';

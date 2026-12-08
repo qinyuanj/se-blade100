@@ -261,7 +261,6 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_true(char1.Controller.stateEnabled.EggyRoll)
     assert.is_true(char1.Controller.stateEnabled.Jumping)
 
-    -- 眩晕态动态禁用 EggyRoll，眩晕结束后恢复 true
     local p1State = started.runtime:get_player("u1")
     local t0 = started.host.now()
     p1State.shieldEnd = 0
@@ -280,18 +279,15 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_true(char1.pos.x >= -185 and char1.pos.x <= 185)
     assert.is_true(char1.fresnelHistory[#char1.fresnelHistory].intensity > 0)
 
-    -- 推进 5.0s 后菲涅尔关闭
     for _ = 1, 150 do
       driver.tick(1 / 30)
     end
     assert.are.equal(0, char1.fresnelHistory[#char1.fresnelHistory].intensity)
 
-    -- 离房立即销毁角色
     driver.remove_player(p1)
     assert.is_true(char1.destroyed)
     assert.are.equal(0, started.runtime:get_player_count())
 
-    -- 掉线 LoseClient 同样立即销毁角色且不报错
     local p2, char2 = driver.add_player("u2", "P2")
     assert.are.equal(1, started.runtime:get_player_count())
     p2.LoseClient:Fire()
@@ -304,13 +300,11 @@ describe("se_host SE 引擎适配连线", function()
     local started = SeHost.start(env)
     driver.add_player("u1", "P1")
 
-    -- 加入时已收到初始 Blade100_State HUD 消息
     local stateEv = driver.get_remote_event("Blade100_State")
     assert.is_not_nil(stateEv)
     assert.are.equal(1, #stateEv.sentClient)
     assert.are.equal("hud_stats", stateEv.sentClient[1].args.kind)
 
-    -- 2.0s 后刷新冰封，创建普通与稀有 WorldUnit 并区分外观与属性
     for _ = 1, 60 do
       driver.tick(1 / 30)
     end
@@ -350,7 +344,6 @@ describe("se_host SE 引擎适配连线", function()
       assert.are.equal(0, #effectUnits)
     end
 
-    -- 通过 Host 接口移除冰封触发 Destroy，并广播 FX
     local firstId = renderUnits[1].props.Name:gsub("^IceBlock_", "")
     started.host.remove_ice_block(firstId)
     assert.is_true(renderUnits[1].destroyed)
@@ -380,7 +373,6 @@ describe("se_host SE 引擎适配连线", function()
     local env, driver = make_mock_se_env()
     local started = SeHost.start(env)
 
-    -- 1) 真实 userdata 代理（模拟 SE 引擎 Player 为 userdata）
     local tmpFile = assert(io.tmpfile())
     assert.are.equal("userdata", type(tmpFile))
     local mt = debug.getmetatable(tmpFile)
@@ -428,13 +420,11 @@ describe("se_host SE 引擎适配连线", function()
       local rUd = started.runtime:get_player("u_ud")
       assert.is_not_nil(rUd)
 
-      -- 引擎 3 参数签名传入 userdata Player：不得误判为 missing_player，且可合法连买 2 档
       driver.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 1, tmpFile)
       assert.are.equal(1, rUd.permStats.lv)
       driver.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 1, tmpFile)
       assert.are.equal(2, rUd.permStats.lv)
 
-      -- 2) metatable 代理表 + 第 4 参数 txId 透传去重
       local _, _ = driver.add_player("u_mt", "MtPlayer")
       local mtProxy = setmetatable({}, {
         __index = { UserId = "u_mt" },
@@ -443,7 +433,6 @@ describe("se_host SE 引擎适配连线", function()
       driver.fire_goods_purchase(Config.GOODS_ID.PERM_HP, 1, mtProxy, "tx_se_001")
       assert.are.equal(1, started.runtime:get_player("u_mt").permStats.hp)
 
-      -- 3) 直接传数字 uid 与字符串 uid 兼容、支持商品对象附带 txId 去重；坏对象不崩溃
       driver.add_player(10086, "NumPlayer")
       driver.add_player("u_str", "StrPlayer")
       driver.fire_goods_purchase(Config.GOODS_ID.PERM_CNT, 1, 10086, { txId = "tx_num_1" })

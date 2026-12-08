@@ -1,5 +1,3 @@
--- 回同步计划：宿主根的两份 API 存根与 data/ 导出树。
--- eggy.json 含本机绑定信息，三端由仓库管理，二者都不回灌。
 local M = {}
 
 M.ROOT_FILES = { "EggyAPI.lua", "EggyEditorAPI.lua" }
@@ -11,7 +9,6 @@ function M.normalize_eol(text)
   return (text:gsub("\r\n", "\n"):gsub("\r", "\n"))
 end
 
--- data/.gitkeep 只负责让 Git 跟踪空目录，不参与宿主与仓库的镜像比较。
 function M.is_repo_metadata(rel)
   return M.REPO_METADATA[rel] == true
 end

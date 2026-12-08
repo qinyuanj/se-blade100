@@ -175,7 +175,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.is_true(ok)
     assert.are.equal(0, env.get_find_count())
 
-    -- 严格禁止幻觉类 EUILabel，所有节点名非空且全局唯一
     local seenNames = {}
     for _, node in ipairs(env.created) do
       assert.are_not.equal("EUILabel", node.ClassName)
@@ -185,7 +184,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
       seenNames[node.Name] = true
     end
 
-    -- 挂载于 rootNode 且 LocalZOrder == 70（高于排行榜 50 与复活弹窗 60）
     local btnToggle = env.byName.btn_gmToggle
     local drawer = env.byName.panel_gmDrawer
     assert.is_not_nil(btnToggle)
@@ -195,12 +193,10 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.are.equal(70, btnToggle.LocalZOrder)
     assert.are.equal(70, drawer.LocalZOrder)
 
-    -- 初始折叠态：btn_gmToggle 可见、panel_gmDrawer 隐藏
     assert.is_false(panel:GetExpanded())
     assert.is_true(btnToggle.Visible)
     assert.is_false(drawer.Visible)
 
-    -- ToggleExpanded / SetExpanded / 点击悬浮按钮与关闭按钮互斥切换
     btnToggle.OnClicked:Fire("p1")
     assert.is_true(panel:GetExpanded())
     assert.is_false(btnToggle.Visible)
@@ -221,7 +217,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     panel:SetExpanded(true)
     assert.is_true(panel:GetExpanded())
 
-    -- 3 书签 Tab 切换（self / items / range）
     assert.are.equal("self", panel:GetActiveTab())
     assert.is_true(env.byName.list_gmActions_self.Visible)
     assert.is_false(env.byName.list_gmActions_items.Visible)
@@ -248,7 +243,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     env.byName.btn_gmTab_self.OnClicked:Fire("p1")
     assert.are.equal("self", panel:GetActiveTab())
 
-    -- 校验 GmProtocol.PANEL_ITEMS 全量按钮存在并派发合法白名单命令
     for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
       local btnName = "btn_gmAct_" .. item.id
       local actBtn = env.byName[btnName]
@@ -267,7 +261,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
       assert.is_true(validOk, "派发命令未通过白名单校验: " .. btnName)
     end
 
-    -- 校验靶场 Tab 中的 AI 水位快捷按钮（0 / 15 / 30 / 60 / 100）
     for _, targetCount in ipairs({ 0, 15, 30, 60, 100 }) do
       local aiBtnName = "btn_gmAiTarget_" .. tostring(targetCount)
       local aiBtn = env.byName[aiBtnName]
@@ -281,7 +274,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
       assert.is_true(GmProtocol.validate_command(sent))
     end
 
-    -- 常驻底部一键重置按钮
     local resetBtn = env.byName.btn_gmResetAll
     assert.is_not_nil(resetBtn)
     local beforeReset = #dispatched
@@ -289,7 +281,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.are.equal(beforeReset + 1, #dispatched)
     assert.are.equal("reset_sandbox", dispatched[#dispatched].action)
 
-    -- UpdateState 与 OnAck
     panel:UpdateState({
       state = Config.PLAYER_STATE.ALIVE,
       health = 120,
@@ -307,7 +298,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     panel:OnAck({ kind = "gm_ack", ok = false, action = "dummy_action", reason = "no_dummy" })
     assert.are.equal(0, env.get_find_count())
 
-    -- 幂等重入 Init：先销毁旧节点与旧信号再重建
     local oldToggle = btnToggle
     local oldDrawer = drawer
     local oldResetBtn = resetBtn
@@ -329,7 +319,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.are.equal(0, oldToggle.OnClicked.count())
     assert.are.equal(0, oldResetBtn.OnClicked.count())
 
-    -- Destroy 彻底释放连接与节点
     local newToggle = env2.byName.btn_gmToggle
     local newReset = env2.byName.btn_gmResetAll
     panel:Destroy()
@@ -368,7 +357,6 @@ describe("blade100 GM 双画幅安全区与零重叠几何扫描", function()
       local toggleRect = rect_from_center(gm.toggleCenter.x, gm.toggleCenter.y, gm.toggleSize.w, gm.toggleSize.h)
       local drawerRect = rect_from_center(gm.drawerCenter.x, gm.drawerCenter.y, gm.drawerSize.w, gm.drawerSize.h)
 
-      -- 均处于屏幕横向安全边距与顶部系统栏以下
       for tag, r in pairs({ toggle = toggleRect, drawer = drawerRect }) do
         assert.is_true(r.x1 >= layout.safeX - 1e-6, res.label .. " " .. tag .. " 越过左安全边")
         assert.is_true(r.x2 <= sw - layout.safeX + 1e-6, res.label .. " " .. tag .. " 越过右安全边")
@@ -403,7 +391,6 @@ describe("blade100 GM 双画幅安全区与零重叠几何扫描", function()
         assert.are.equal(0.0, drawerArea, string.format("%s panel_gmDrawer 与 %s 重叠 %.4f px²", res.label, blockerName, drawerArea))
       end
 
-      -- 实机面板建树验证实际节点 Position/Size 与 UiLayout.Compute 一致
       local env = make_mock_eui_env(sw, sh)
       local panel = UiGmPanel.new()
       assert.is_true(panel:Init({
@@ -564,7 +551,6 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       end,
     }
 
-    -- 初始即存在于 World 根下（未放入 Blade100_SandboxDummies），且带减速激活状态以检验 Fresnel
     local dummyInit = make_dummy_unit("Dummy___gm_dummy_init", 4.0, 0.0, {
       B_DummyId = "__gm_dummy_init",
       B_IsDummy = true,
@@ -667,14 +653,12 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
         },
       })
 
-      -- 第 1 帧：发现本地玩家(3把刀) + World 根下初始假人(3把刀) = 6把可见刀
       frameSignal:Fire(1 / 60)
       assert.are.equal(6, count_visible_render_units())
       assert.are.equal(1, sandboxFolderQueries)
       assert.is_true(childAddedSignal.count() >= 1)
       assert.is_true(childRemovedSignal.count() >= 1)
 
-      -- 校验初始假人已按 24-bit int 色值触发 Fresnel（slow 模式）
       local slowSpec = Protocol.fresnel_spec("slow")
       local expectedSlowRgb = math.floor(slowSpec.color.r) * 65536
         + math.floor(slowSpec.color.g) * 256
@@ -684,17 +668,14 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       assert.are.equal("number", type(initFresnel.rgbInt))
       assert.are.equal(expectedSlowRgb, initFresnel.rgbInt)
 
-      -- 动态假人通过 ChildAdded 进入 World，模拟 1 tick 延迟才复制 B_DummyId 等属性
       local dummyDyn = make_dummy_unit("Dummy___gm_dummy_dyn", -5.0, 0.0, {})
       dummyDyn.Parent = worldObj
       worldChildren[#worldChildren + 1] = dummyDyn
       childAddedSignal:Fire(dummyDyn)
 
-      -- 属性尚未复制到位时，该 tick 仍只有 6 把可见刀
       frameSignal:Fire(1 / 60)
       assert.are.equal(6, count_visible_render_units())
 
-      -- 延迟 1 tick 后属性复制到位（2把刀 + stun 状态）
       dummyDyn:SetAttribute("B_DummyId", "__gm_dummy_dyn")
       dummyDyn:SetAttribute("B_IsDummy", true)
       dummyDyn:SetAttribute("B_State", Config.PLAYER_STATE.ALIVE)
@@ -721,7 +702,6 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       assert.is_true(#dummyDyn.fresnelCalls >= 1)
       assert.are.equal(expectedStunRgb, dummyDyn.fresnelCalls[#dummyDyn.fresnelCalls].rgbInt)
 
-      -- ChildRemoved 触发后下一帧立即回收假人渲染刀
       dummyDyn.Parent = nil
       childRemovedSignal:Fire(dummyDyn)
       frameSignal:Fire(1 / 60)
@@ -964,7 +944,6 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
         },
       })
 
-      -- 第 1 帧：本地玩家(3把刀) + 线上 Bot(4把刀) = 7把可见刀；不查询也不追踪 Blade100_SandboxDummies
       frameSignal:Fire(1 / 60)
       assert.are.equal(7, count_visible_render_units())
       assert.are.equal(0, sandboxFolderQueries)
@@ -976,7 +955,6 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       assert.is_true(#botUnit.fresnelCalls >= 1)
       assert.are.equal(expectedShieldRgb, botUnit.fresnelCalls[#botUnit.fresnelCalls].rgbInt)
 
-      -- Bot 移出容器后立即回收渲染刀
       botUnit.Parent = nil
       botChildRemoved:Fire(botUnit)
       frameSignal:Fire(1 / 60)

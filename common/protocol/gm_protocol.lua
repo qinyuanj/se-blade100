@@ -1,4 +1,3 @@
--- Studio-only 权威 GM 面板声明式白名单协议（零引擎依赖，双端共用）
 local Config = require("common.kernel.api").Config
 
 local GmProtocol = {}
@@ -60,7 +59,6 @@ GmProtocol.ACK_REASON_LABELS = {
 }
 
 GmProtocol.PANEL_ITEMS = {
-  -- 自身 (self): 19 项
   { tab = "self", id = "upgrade_lv", label = "刀具Lv+1", action = "upgrade_stat", args = { stat = "lv" }, tone = "primary" },
   { tab = "self", id = "upgrade_cnt", label = "刀数+1", action = "upgrade_stat", args = { stat = "cnt" }, tone = "primary" },
   { tab = "self", id = "upgrade_spd", label = "转速+20°", action = "upgrade_stat", args = { stat = "spd" }, tone = "primary" },
@@ -81,7 +79,6 @@ GmProtocol.PANEL_ITEMS = {
   { tab = "self", id = "kill_self", label = "自杀(测复活)", action = "kill_self", args = {}, tone = "danger" },
   { tab = "self", id = "add_kill", label = "击杀+1", action = "add_kill", args = {}, tone = "gold" },
 
-  -- 道具 (items): 9 项
   { tab = "items", id = "give_snowball", label = "冰雪球", action = "give_held_item", args = { itemId = "Snowball" }, tone = "blue" },
   { tab = "items", id = "give_flashbang", label = "震撼弹", action = "give_held_item", args = { itemId = "Flashbang" }, tone = "gold" },
   { tab = "items", id = "give_teleport", label = "传送符", action = "give_held_item", args = { itemId = "Teleport" }, tone = "primary" },
@@ -92,7 +89,6 @@ GmProtocol.PANEL_ITEMS = {
   { tab = "items", id = "spawn_soul_orb", label = "刷灵魂球", action = "spawn_soul_orb", args = {}, tone = "gold" },
   { tab = "items", id = "clear_spawned", label = "清生成物", action = "clear_spawned", args = {}, tone = "neutral" },
 
-  -- 靶场 (range): 12 项
   { tab = "range", id = "spawn_dummy_zero", label = "木桩(0刀)", action = "spawn_dummy", args = { preset = "zero_blade" }, tone = "neutral" },
   { tab = "range", id = "spawn_dummy_normal", label = "普通假人", action = "spawn_dummy", args = { preset = "normal" }, tone = "primary" },
   { tab = "range", id = "spawn_dummy_maxed", label = "满配假人", action = "spawn_dummy", args = { preset = "maxed" }, tone = "danger" },
@@ -139,7 +135,6 @@ local VALID_DUMMY_PRESETS = {
   maxed = true,
 }
 
--- mixed 仅用于批量撒点，单点生成不接受
 local VALID_BATCH_PRESETS = {
   zero_blade = true,
   normal = true,
@@ -233,7 +228,6 @@ local function normalize_enum_arg(val, enumSet, allowBool)
   return val
 end
 
----校验客户端发来的 GM 指令载荷，禁止透传任意数值、函数、userdata 或未知键
 function GmProtocol.validate_command(payload)
   if type(payload) ~= "table" then
     return false, "invalid_payload"
@@ -314,7 +308,6 @@ function GmProtocol.validate_command(payload)
   return true, out
 end
 
--- 动作中文标签单一真源（由 PANEL_ITEMS 与扩展动作共同派生）
 GmProtocol.ACTION_LABELS = {}
 for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
   if item.action and not GmProtocol.ACTION_LABELS[item.action] then
@@ -328,7 +321,6 @@ GmProtocol.ACTION_LABELS.ai_set_target = "AI目标水位"
 GmProtocol.ACTION_LABELS.ai_clear_bots = "清空AI Bot"
 GmProtocol.ACTION_LABELS.ai_toggle_dummy_brain = "假人AI切换"
 
----构造规范的 gm_ack 跨端回执载荷（禁止裸表散落发送）
 function GmProtocol.build_ack(ok, action, reason, extra)
   local ack = {
     kind = GmProtocol.ACK_KIND,
@@ -350,7 +342,6 @@ function GmProtocol.build_ack(ok, action, reason, extra)
   return ack
 end
 
----判断载荷是否为规范的 gm_ack 回执
 function GmProtocol.validate_ack(payload)
   if type(payload) ~= "table" or payload.kind ~= GmProtocol.ACK_KIND then
     return false, "invalid_ack"
@@ -367,13 +358,11 @@ function GmProtocol.validate_ack(payload)
   return true, payload
 end
 
----快捷判断载荷是否为 gm_ack 回执
 function GmProtocol.is_ack(payload)
   local ok = GmProtocol.validate_ack(payload)
   return ok
 end
 
----统一格式化 GM 失败提示文本（ui_gm_panel 与 client/init 共用单一真源）
 function GmProtocol.format_ack_error(reason)
   local key = tostring(reason or "unknown")
   return GmProtocol.ACK_REASON_LABELS[key] or key

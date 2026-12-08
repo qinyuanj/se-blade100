@@ -1,8 +1,3 @@
--- 全仓唯一发起外部进程与文件系统探测的模块（ADR-0002）。
--- 文件系统探测全部纯 Lua（lfs + io/os）；外部进程只有一种形状：spawn{ argv, ... }。
--- 需要读回输出时用 capture{ argv, ... }——它内部仍是 spawn，只把两路输出重定向到临时文件再读回。
--- 路径只有一种形式：仓库内相对、离开仓库正斜杠+盘符；系统返回的反斜杠进本模块即归一。
--- 本模块假定进程 cwd 是仓库根（与 tools/cli.lua 一致），临时输出落 tmp/（gitignored）。
 local lfs = require("lfs")
 
 local M = {}
@@ -21,9 +16,6 @@ M.LOG_FILE = "tmp/robocopy.log"
 local CMD_LINE_LIMIT = 8191
 M.CMD_LINE_LIMIT = CMD_LINE_LIMIT
 
--- ============================ 路径归一 ============================
-
--- 反斜杠折成正斜杠。路径只有一种形式。
 function M.normalize(path)
   if path == nil then return nil end
   return (tostring(path):gsub(BACKSLASH, "/"))
@@ -33,14 +25,12 @@ local function is_absolute(path)
   return path:match("^%a:/") ~= nil or path:sub(1, 2) == "//"
 end
 
--- 折叠 "." 与 ".."，保留盘符与 UNC 前缀。
 local function collapse(path)
   local unc = path:sub(1, 2) == "//"
   local leading = path:sub(1, 1) == "/"
   local segs = {}
   for seg in path:gmatch("[^/]+") do
     if seg == "." then
-      -- 跳过
     elseif seg == ".." then
       if #segs > 0 and segs[#segs] ~= ".." then
         segs[#segs] = nil
@@ -58,7 +48,6 @@ local function collapse(path)
   return body
 end
 
--- 绝对化：已是绝对路径就归一返回，否则拼上当前目录再折叠。失败返回 nil, 原因。
 function M.absolute(path)
   if path == nil then return nil, "路径为空" end
   local p = M.normalize(tostring(path))
@@ -71,14 +60,11 @@ function M.absolute(path)
   return collapse(p)
 end
 
--- ============================ 文件系统探测 ============================
-
 function M.exists(path)
   if path == nil then return false end
   return lfs.attributes(tostring(path)) ~= nil
 end
 
--- 名字是否被占用：存在，或是 symlink（含断开的——它也占着名字）。
 -- Windows 上 lfs.symlinkattributes 对目录会直接抛错（attempt to index a nil value），
 -- 所以先试 symlinkattributes 并用 pcall 兜住。这里的 pcall 是刻意的语义：查不出类型时
 -- 不能断言「不占名」，失败结果不丢——回退到 exists，两种口径都判不出才算不占名。
@@ -95,20 +81,16 @@ function M.is_dir(path)
   return lfs.attributes(tostring(path), "mode") == "directory"
 end
 
--- 文件字节数；不存在或不是文件返回 nil。
 function M.size(path)
   if path == nil then return nil end
   return lfs.attributes(tostring(path), "size")
 end
 
--- 文件最后修改时间（Unix 秒）；不存在返回 nil。
 function M.mtime(path)
   if path == nil then return nil end
   return lfs.attributes(tostring(path), "modification")
 end
 
--- 打开目录迭代器。调用方已确认目标是目录，所以这里的失败是真错误（权限、句柄耗尽）；
--- 不能返回空表——deploy 会把读不出的宿主目录当成「没有残留」而放行。
 local function open_dir(path)
   local ok, iter, state, ctrl = pcall(lfs.dir, path)
   if not ok then
@@ -118,7 +100,6 @@ local function open_dir(path)
   return iter, state, ctrl
 end
 
--- 目录一级条目 { {name=, dir=}, ... }，按名排序；目录不存在返回空表。
 function M.list_entries(dir)
   local out = {}
   if not M.is_dir(dir) then return out end
@@ -147,7 +128,6 @@ local function walk_files(dir, prefix, acc)
   end
 end
 
--- 目录下全部文件（递归），返回相对 dir 的 / 分隔路径，按名排序；目录不存在返回 nil。
 function M.list_files(dir)
   if not M.is_dir(dir) then return nil end
   local acc = {}
@@ -156,7 +136,6 @@ function M.list_files(dir)
   return acc
 end
 
--- 递归建目录；已存在不算失败。
 function M.ensure_dir(path)
   path = M.normalize(path)
   if path == "" then return end
@@ -187,16 +166,11 @@ local function rmrf(path)
   end
 end
 
--- 递归删除（纯 Lua；不设 rmdir 降级）。目标不存在不算失败。
--- target = { dir = <bool>, dst = <path> }：dir 只是调用方的意图标记，实际按目标自身的
--- 文件属性递归删（目录 lfs.rmdir、文件 os.remove），所以 dir 与真实类型不一致也不会删错。
 function M.remove(target)
   if type(target) ~= "table" or target.dst == nil then return true end
   rmrf(M.normalize(target.dst))
   return true
 end
-
--- ============================ cmd 引用 ============================
 
 -- 对尾随反斜杠加倍：CRT 会把引号前的反斜杠当转义，尾随反斜杠跟着闭合引号会被吃掉。
 local function double_trailing_backslashes(s)
@@ -217,8 +191,6 @@ function M.quote(value)
   return DQUOTE .. s .. DQUOTE
 end
 
--- ============================ 子进程 ============================
-
 local function read_file(path)
   local f = io.open(path, "rb")
   if not f then return "" end
@@ -229,8 +201,6 @@ end
 
 local dir_counter = 0
 
--- 每个子进程调用独占一个临时目录：lfs.mkdir 是原子的，同名已被别的进程占住就换下一个，
--- 两个进程（例如 hook 与手动 test 同时跑）不会抢同一个目录。capture 与 spawn_bg 共用这一份。
 local function unique_dir(base, prefix, label)
   for _ = 1, 1000 do
     dir_counter = dir_counter + 1
@@ -240,9 +210,6 @@ local function unique_dir(base, prefix, label)
   error(string.format("%s: 无法在 %s 下创建临时目录", label, base), 0)
 end
 
--- 跑一条命令并读回 stdout+stderr：只收 argv，不收整条命令串（ADR-0002）。
--- spec = { argv=<字符串数组>, cwd=<?>, env=<?>, tmp_dir=<? 默认 tmp> }
--- 内部仍是 spawn：两路输出重定向到临时文件，读完即删。返回 退出码, 输出文本。
 function M.capture(spec)
   assert(type(spec) == "table", "capture 需要一个 table 参数")
   local base = M.normalize(spec.tmp_dir or "tmp")
@@ -256,7 +223,6 @@ function M.capture(spec)
   return code, body
 end
 
--- 宿主侧工具就位（至少 robocopy 可用）。成功 true；失败 nil, 原因。
 function M.preflight()
   local raw = os.getenv("PATH") or ""
   for entry in (raw .. ";"):gmatch("([^;]*);") do
@@ -269,7 +235,6 @@ function M.preflight()
   return nil, "PATH 上找不到 robocopy.exe"
 end
 
--- 按 PATH 找命令的候选绝对路径（name.exe / name.bat）。不做真实调用验证。
 local function path_candidates(name)
   local names
   if name:match("%.[%a]+$") then
@@ -305,7 +270,6 @@ local function version_ok(exe)
   return code == 0 and has_output(out)
 end
 
--- 按 PATH 找命令，并对候选做一次真实调用验证。返回可执行绝对路径或 nil。
 function M.which(name)
   for _, exe in ipairs(path_candidates(name)) do
     if version_ok(exe) then return exe end
@@ -313,8 +277,6 @@ function M.which(name)
   return nil
 end
 
--- 环境变量前缀：一条一条的 `set "K=V"`，怎么拼由调用方决定
--- （spawn 用 && 串进同一行，spawn_bg 写成 batch 的独立行）。
 local function env_assignments(env)
   local parts = {}
   if not env then return parts end
@@ -327,7 +289,6 @@ local function env_assignments(env)
   return parts
 end
 
--- argv 逐个 cmd 引用后拼成一行：spawn 与 spawn_bg 共用这一份，拼法只有这里一处。
 local function render_argv(argv)
   local rendered = {}
   for i = 1, #argv do rendered[i] = M.quote(argv[i]) end
@@ -342,10 +303,6 @@ local function assert_line_limit(text, label)
   end
 end
 
--- 唯一子进程形状：只收 argv，不收整条命令串。
--- spec = { argv=<字符串数组>, cwd=<?>, env=<table|nil>, stdout=<?文件>, stderr=<?文件> }
--- cmd 引用、cd /d、set 前缀、输出重定向都由本函数拼；超过 8191 字符断言报错。
--- 返回子进程退出码。
 function M.spawn(spec)
   assert(type(spec) == "table", "spawn 需要一个 table 参数")
   local argv = spec.argv
@@ -373,8 +330,6 @@ function M.spawn(spec)
   return tonumber(code) or 1
 end
 
--- ============================ 并发子进程 ============================
-
 -- 目标是不是「cmd 会把控制权交给它」的那种：批处理要 call，否则 run.cmd 后面的退出码与
 -- 完成标记一行都不会执行；没有扩展名的命令同样要 call（PATH 上命中的往往正是 .bat）。
 local function needs_call(cmd)
@@ -382,15 +337,6 @@ local function needs_call(cmd)
   return not cmd:match("%.[%w]+$")
 end
 
--- 并发形状：argv 与 spawn 完全一样，只把「起来」与「等完」拆成两步。
--- 需要它的理由只有一个：spawn 走 os.execute，会一直等到子进程退出，而测试分片要并跑就得
--- 先把所有分片都起来，再按完成顺序收。
--- 落地方式是给每次调用写一份 run.cmd 再 `start /B` 起后台：命令行的拼法仍是接缝这一份
--- （quote / env_assignments / cd /d），调用方依旧只交 argv；单行上限照旧断言。
--- 子进程把 stdout+stderr 合并进 out.log，退出码写 code.txt，最后写 done.txt 当完成标记。
--- 判完成看 done.txt 而不是 out.log 的非空：done.txt 由 batch 最后一行写，它出现即说明
--- 前一行（code.txt）已经写完并关闭，不会读到半个数字。
--- spec = { argv, cwd, env, tmp_dir=<? 默认 tmp> }。返回句柄，交给 bg_done / bg_output / bg_close。
 function M.spawn_bg(spec)
   assert(type(spec) == "table", "spawn_bg 需要一个 table 参数")
   local argv = spec.argv
@@ -415,12 +361,7 @@ function M.spawn_bg(spec)
 
   local lines = { "@echo off" }
   for _, assign in ipairs(env_assignments(spec.env)) do lines[#lines + 1] = assign end
-  -- 批处理目标必须用 call 调：在 batch 里直接写另一个 batch 会把控制权交给它，回来时
-  -- 整份 run.cmd 已经结束，后面的退出码与完成标记一行都不会执行（busted 正是 .bat）。
-  -- 可执行文件不加 call，保持与 spawn 同一种调用形态。
   local lead = needs_call(argv[1]) and "call " or ""
-  -- cd 与命令并到同一行：cd 失败时命令不该照跑（跑在错误的 cwd 里比直接失败更难查），
-  -- 这个语义与 spawn 的 `cd /d ... &&` 对齐。
   local prefix = ""
   if spec.cwd then prefix = "cd /d " .. M.quote(spec.cwd) .. " && " end
   lines[#lines + 1] = prefix .. lead .. command .. " > " .. M.quote(handle.out) .. " 2>&1"
@@ -458,20 +399,17 @@ function M.spawn_bg(spec)
     handle.out, handle.cmd), 0)
 end
 
--- 子进程结束了吗：结束返回退出码，还在跑返回 nil。
 function M.bg_done(handle)
   assert(type(handle) == "table" and handle.done, "bg_done 需要一个 spawn_bg 返回的句柄")
   if not M.exists(handle.done) then return nil end
   return tonumber((read_file(handle.code):gsub("%s", ""))) or 1
 end
 
--- 子进程到目前为止的输出（stdout 与 stderr 合并）。只能在 bg_done 返回退出码之后读全文。
 function M.bg_output(handle)
   assert(type(handle) == "table" and handle.out, "bg_output 需要一个 spawn_bg 返回的句柄")
   return read_file(handle.out)
 end
 
--- 删掉这次并发调用的临时目录（日志已读走时调用）。删不干净返回 false，由调用方决定要不要提示。
 -- 不能只删一次：完成标记由子进程最后一行写，我们读到时它往往还没退出，句柄没关，
 -- 这时 lfs.dir 或 os.remove 会撞上共享冲突、整轮什么都没删掉（实测留下过完整的 run.cmd/out.log）。
 -- 所以中间退避再试。
@@ -493,22 +431,16 @@ function M.sleep(ms)
   while os.clock() < deadline do end
 end
 
--- ============================ 路径推导 ============================
-
--- 读进程环境变量并归一为正斜杠。
 function M.windows_env(name)
   local value = os.getenv(name)
   if value == nil then return nil end
   return M.normalize(value)
 end
 
--- 只认文件：目录或断链都不算命中。
 local function is_file(path)
   return lfs.attributes(tostring(path), "mode") == "file"
 end
 
--- 在 PATH 上按目录找 editor-cli：Windows 先找 .exe，再退到无扩展名。
--- 只做存在性探测；不走 which（which 会起进程做 --version 验证，用来找工具太重）。
 local function editor_cli_on_path(env, exists)
   local raw = env("PATH") or ""
   for entry in (raw .. ";"):gmatch("([^;]*);") do
@@ -524,10 +456,6 @@ local function editor_cli_on_path(env, exists)
   return nil
 end
 
--- editor-cli 可执行文件解析顺序：环境变量 EGGITOR_CLI（存在且是文件）→
--- <USERPROFILE>/.eggitor/cli/editor-cli.exe → PATH 上的 editor-cli.exe / editor-cli。
--- 都找不到时返回 nil 与可操作原因。deps = { env = function(name), exists = function(path) }
--- 可注入，默认读真实环境与磁盘——测试靠它钉住优先级，不依赖本机安装。
 function M.editor_cli(deps)
   deps = deps or {}
   local env = deps.env or os.getenv
@@ -554,12 +482,9 @@ function M.editor_cli(deps)
     default or "（USERPROFILE 未设置）", M.EDITOR_CLI_HINT)
 end
 
--- %TEMP%。
 function M.windows_temp()
   return M.windows_env("TEMP")
 end
-
--- ============================ robocopy 镜像 ============================
 
 local ROBOCOPY_ARGS = { "/NFL", "/NDL", "/NJS", "/NP", "/R:2", "/W:1" }
 
@@ -568,7 +493,6 @@ local function robocopy_exe()
   return candidates[1]
 end
 
--- 目标 -> robocopy argv（dir 走 /MIR；单文件按文件名过滤，目的地目录由 robocopy 自建）。
 local function mirror_argv(target)
   local args = { robocopy_exe() or "robocopy" }
   if target.dir then
@@ -586,7 +510,6 @@ local function mirror_argv(target)
   return args
 end
 
--- 可读命令字符串（失败文案放命令原文用）。
 function M.mirror_cmd(target)
   local rendered = {}
   for i, a in ipairs(mirror_argv(target)) do rendered[i] = M.quote(a) end
@@ -595,7 +518,6 @@ end
 
 -- robocopy 退出码 0-7 成功，>=8 失败；但退回码 1 也意味着"命令没起来"，
 -- 所以还要求有命令确实跑过的证据：日志里的 ROBOCOPY 横幅（故意不带 /NJH）。
--- 成功返回 true, 退出码；失败返回 nil, { cmd=, code=, output=, executed= }。
 function M.mirror(target)
   local argv = mirror_argv(target)
   local command = M.mirror_cmd(target)

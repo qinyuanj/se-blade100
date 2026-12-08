@@ -1,7 +1,3 @@
--- 《百人转刀大比拼》统一世界掉落物 + 高密预览冰箱 百人峰值性能压测原型
--- 复用 tools/bench_blade100.lua 思路，不修改任何生产代码，评估 30Hz 服务端与 60fps 客户端开销
--- 用法：lua tools/bench_drops_and_dense_ice.lua
-
 local function setup_package_path()
   local sep = package.config:sub(1, 1)
   local add = "./?.lua;./?/init.lua"
@@ -38,7 +34,7 @@ local DROP_PICKUP_DELAY = 0.35
 local DROP_TTL = 25.0
 local DROP_SCATTER_MIN = 2.2
 local DROP_SCATTER_MAX = 4.2
-local DROP_MAX_GLOBAL = 240 -- 全局掉落物硬上限（FIFO 淘汰最早过期项）
+local DROP_MAX_GLOBAL = 240
 
 local function grid_cell(x, z)
   local cx = floor((x + HALF) * INV_CELL)
@@ -87,7 +83,6 @@ local function drop_grid_remove(g, d)
 end
 
 local function spawn_world_drop(state, rng, sourceKind, dropKind, dropId, dropType, ox, oy, oz, now, idxInBurst, burstTotal)
-  -- 全局硬上限防百人混战实体爆炸：淘汰最早生成的一枚
   if state.dropCount >= state.maxDrops then
     local oldestId, oldestTime = nil, math.huge
     for id, d in pairs(state.drops) do
@@ -105,7 +100,6 @@ local function spawn_world_drop(state, rng, sourceKind, dropKind, dropId, dropTy
     end
   end
 
-  -- 确定性扇形弹射落点（避开出生点正中央，防刚切冰/刚击杀瞬吸看不清掉落物）
   local baseAng = rng.nextFloat() * TWO_PI
   local ang = baseAng + (idxInBurst - 1) * (TWO_PI / max(1, burstTotal))
   local dist = DROP_SCATTER_MIN + rng.nextFloat() * (DROP_SCATTER_MAX - DROP_SCATTER_MIN)
@@ -115,8 +109,8 @@ local function spawn_world_drop(state, rng, sourceKind, dropKind, dropId, dropTy
   local id = state.nextDropId
   local drop = {
     id = id,
-    sourceKind = sourceKind, -- "ice" | "kill"
-    dropKind = dropKind,     -- "upgrade" | "held"
+    sourceKind = sourceKind,
+    dropKind = dropKind,
     dropId = dropId,
     dropType = dropType,
     x = tx,
@@ -140,7 +134,6 @@ local function spawn_world_drop(state, rng, sourceKind, dropKind, dropId, dropTy
   return drop
 end
 
--- 击杀掉落：从受害者升级过的局内属性池随机抽取 min(3, totalUpgrades) 件（不重复抽超已升次数）
 local function spawn_kill_drops(state, rng, victimRunStats, vx, vy, vz, now)
   local bag = {}
   local keys = {
@@ -163,7 +156,6 @@ local function spawn_kill_drops(state, rng, victimRunStats, vx, vy, vz, now)
     return 0
   end
   local dropN = min(3, total)
-  -- Fisher-Yates 部分洗牌（确定性 RNG）
   for i = 1, dropN do
     local j = i + floor(rng.nextFloat() * (total - i + 1))
     bag[i], bag[j] = bag[j], bag[i]
@@ -198,7 +190,6 @@ local function build_scenario(spec)
     pickupChecks = 0,
   }
 
-  -- 100 名玩家分簇分布并持续移动
   local clusters = 6
   for i = 1, spec.playerCount do
     local c = (i - 1) % clusters
@@ -238,7 +229,6 @@ local function build_scenario(spec)
     state.snapshots[i] = snap
   end
 
-  -- 预刷高密冰箱（前置 roll 决定内部道具，供客户端直接预览！）
   for i = 1, spec.iceCount do
     local ix = -175.0 + rng.nextFloat() * 350.0
     local iz = -175.0 + rng.nextFloat() * 350.0
@@ -254,7 +244,6 @@ local function build_scenario(spec)
       z = iz,
       hp = maxHp,
       maxHp = maxHp,
-      -- 前置 roll 好的内含道具，冰箱一出生即确定外观预览
       previewKind = previewDrop.kind,
       previewId = previewDrop.id,
       previewType = previewDrop.type,
@@ -262,7 +251,6 @@ local function build_scenario(spec)
     state.iceCount = state.iceCount + 1
   end
 
-  -- 预铺初始世界掉落物（模拟激战稳态峰值）
   for i = 1, spec.initDrops do
     local dx = -165.0 + rng.nextFloat() * 330.0
     local dz = -165.0 + rng.nextFloat() * 330.0
@@ -283,7 +271,6 @@ local function step_player_grid(state)
   local n = #snaps
   for i = 1, n do
     local s = snaps[i]
-    -- 模拟移动反弹
     local nx = s.x + s.vx * FIXED_DT
     local nz = s.z + s.vz * FIXED_DT
     if nx < -180 or nx > 180 then s.vx = -s.vx; nx = max(-180, min(180, nx)) end
@@ -316,7 +303,6 @@ local function step_drops_pickup(state, now)
   local snaps = state.snapshots
 
   if state.useDropGrid then
-    -- 玩家查周围 1 格内掉落物（或掉落物查 playerGrid，此处按玩家查 dropGrid，因掉落物不移动只需更新一次）
     local cells = state.dropGrid.cells
     local lens = state.dropGrid.lens
     local coordX = state.playerGrid.coordX
@@ -348,7 +334,6 @@ local function step_drops_pickup(state, now)
                   drop_grid_remove(state.dropGrid, d)
                   state.pickedDrops = state.pickedDrops + 1
                   len = lens[key] or 0
-                  -- 当前槽被末尾覆盖，继续检查 bi
                 else
                   bi = bi + 1
                 end
@@ -361,7 +346,6 @@ local function step_drops_pickup(state, now)
       end
     end
   else
-    -- 线性遍历（现行 soulOrbs 做法对比）
     local toRemove = {}
     for id, d in pairs(state.drops) do
       if now >= d.pickupReadyAt then
@@ -402,7 +386,7 @@ local function step_expire_drops(state, now)
 end
 
 local function run_server_bench(spec)
-  local ticks = 300 -- 10 秒 30Hz 模拟
+  local ticks = 300
   local runs = 5
   local times = {}
   local lastState
@@ -418,7 +402,6 @@ local function run_server_bench(spec)
       now = now + FIXED_DT
       step_player_grid(state)
 
-      -- 模拟每帧冰块破冰产生 1 个掉落物（按 spec.iceBreaksPerSec）
       if spec.iceBreaksPerTick > 0 and (tick % spec.iceBreakStride == 0) then
         for b = 1, spec.iceBreaksPerTick do
           local s = state.snapshots[((tick * 7 + b) % #state.snapshots) + 1]
@@ -428,17 +411,14 @@ local function run_server_bench(spec)
         end
       end
 
-      -- 模拟百人激战击杀产生最多 3 个掉落物（按 spec.killsPerSec）
       if spec.killStride > 0 and (tick % spec.killStride == 0) then
         local victim = state.snapshots[(tick % #state.snapshots) + 1]
         spawn_kill_drops(state, rng, victim.player.runStats, victim.x, victim.y, victim.z, now)
         state.kills = state.kills + 1
       end
 
-      -- 拾取判定（统一世界掉落物）
       step_drops_pickup(state, now)
 
-      -- 过期清理（每 10 tick 即 3Hz 扫描一次 vs 每 tick）
       if spec.lazyExpire then
         if tick % 10 == 0 then step_expire_drops(state, now) end
       else
@@ -462,7 +442,6 @@ local function run_server_bench(spec)
   ))
 end
 
--- 客户端 60m AOI 内高密冰箱预览 + 弹跳掉落物视觉单位数估算
 local function run_client_entity_budget()
   print("\n--- 客户端 60m 视距（面积 pi*60^2 ≈ 11,310 m^2，占 370x370 安全区 8.26%）同屏渲染单位预算 ---")
   local areaRatio = (math.pi * 60.0 * 60.0) / (370.0 * 370.0)
@@ -477,7 +456,6 @@ local function run_client_entity_budget()
   for _, c in ipairs(cases) do
     local visIce = c.ice * areaRatio
     local visDrops = c.drops * areaRatio
-    -- 团战热点按 2.2x 局部聚集系数估算峰值
     local peakVisUnits = (visIce * (1 + c.previewUnitsPerIce) + visDrops) * 2.2
     print(string.format(
       "%-38s | %3d / %3d | %8.1f | %8.1f | 均%4.1f / 热点%5.1f",

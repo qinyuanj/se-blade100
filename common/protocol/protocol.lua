@@ -1,4 +1,3 @@
--- 同步属性打包与客户端渲染刀段计算（双端共用）
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
@@ -26,7 +25,6 @@ local ATTR_ANCHOR_THETA = ATTRS.ANCHOR_THETA
 local ATTR_OMEGA = ATTRS.OMEGA
 local ATTR_LEVEL = ATTRS.LEVEL
 
--- 预缓存每个刀具等级对应的只读视觉分级规格与各刀数的槽位步进三角函数
 local BLADE_VISUAL_BY_LEVEL = {}
 do
   local tiers = Config.BLADE_TIERS
@@ -62,7 +60,6 @@ Protocol.STEP_COS = STEP_COS
 Protocol.STEP_SIN = STEP_SIN
 Protocol.BLADE_VISUAL_BY_LEVEL = BLADE_VISUAL_BY_LEVEL
 
----从服务端玩家状态生成 EggyUnit 同步属性表
 function Protocol.pack_player_attrs(playerState)
   local anchor = playerState.anchor
   local computed = playerState.stats
@@ -94,17 +91,14 @@ local function is_attr_time_active(attrs, key, now)
   return endTime > now
 end
 
----判断在时刻 now 玩家是否处于无敌保护罩状态
 function Protocol.is_shield_active(attrs, now)
   return is_attr_time_active(attrs, ATTRS.SHIELD_END, now)
 end
 
----判断在时刻 now 玩家是否处于眩晕控制中
 function Protocol.is_stun_active(attrs, now)
   return is_attr_time_active(attrs, ATTRS.STUN_END, now)
 end
 
----判断在时刻 now 玩家是否处于冰雪减速中
 function Protocol.is_slow_active(attrs, now)
   return is_attr_time_active(attrs, ATTRS.SLOW_END, now)
 end
@@ -120,7 +114,6 @@ local FRESNEL_MODE_MAP = {
 local SLOW_FRESNEL_MIN_SCALE = 0.72
 local SLOW_FRESNEL_MIN_INTENSITY = 40
 
----按统一优先级裁决角色菲涅尔光效模式（无敌罩 > 眩晕 > 减速 > 榜首 > none，确保受控态不被榜首红光吞没）
 function Protocol.resolve_fresnel_mode(isLeader, isShielded, isStunned, isSlowed)
   if isShielded then
     return "shield"
@@ -137,7 +130,6 @@ function Protocol.resolve_fresnel_mode(isLeader, isShielded, isStunned, isSlowed
   return "none"
 end
 
----叠加常驻菲涅尔模式与瞬态受击白闪（白闪激活时覆盖常驻态）
 function Protocol.compose_fresnel_mode(baseMode, isHitFlashActive)
   if isHitFlashActive == true then
     return "hit_flash"
@@ -145,14 +137,12 @@ function Protocol.compose_fresnel_mode(baseMode, isHitFlashActive)
   return baseMode or "none"
 end
 
----根据菲涅尔模式获取统一的颜色与强度配置
 function Protocol.fresnel_spec(mode)
   local cfg = FRESNEL_MODE_MAP[mode] or Config.FRESNEL_NONE
   local resolvedMode = FRESNEL_MODE_MAP[mode] and mode or "none"
   local scale = cfg.scale
   local intensity = cfg.intensity
   if resolvedMode == "slow" then
-    -- 抬升减速态冰蓝菲涅尔缩放与强度，避免低强度在亮场景中被吞没
     if (scale or 0.0) < SLOW_FRESNEL_MIN_SCALE then
       scale = SLOW_FRESNEL_MIN_SCALE
     end
@@ -189,8 +179,6 @@ function Protocol.blade_visual_readonly(level)
   return BLADE_VISUAL_BY_LEVEL[1]
 end
 
----零分配遍历单个玩家的全部存活刀段：每玩家仅算 1 次基准 cos/sin，按槽位步进旋转递推
----返回渲染的刀数（0 表示死亡、无刀或 mask==0）
 function Protocol.for_each_render_blade(attrs, now, px, py, pz, onSlot)
   if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
     return 0
@@ -257,7 +245,6 @@ function Protocol.for_each_render_blade(attrs, now, px, py, pz, onSlot)
   return rendered
 end
 
----根据同步属性与客户端当前时间，计算所有应渲染刀段的几何变换（60fps 渲染调用）
 function Protocol.build_render_blades(attrs, now, px, py, pz)
   local blades = {}
   if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
@@ -336,7 +323,6 @@ function Protocol.build_render_blades(attrs, now, px, py, pz)
   return blades
 end
 
----根据刀具等级计算视觉分级规格（Lv1~2/Lv3~4/Lv5~7/Lv8~10）
 function Protocol.blade_visual_spec(level)
   local lv = level or Config.BASE_LEVEL
   for _, spec in ipairs(Config.BLADE_TIERS) do
@@ -358,7 +344,6 @@ function Protocol.blade_visual_spec(level)
   }
 end
 
----根据冰封类型、剩余血量与前置预览道具计算普通/稀有分层视觉规格（D4：冰壳按道具类型着色 + 内置预览信息）
 function Protocol.ice_visual_spec(kind, hp, maxHp, rewardKind, rewardId)
   local key = (kind == Config.ICE_KIND.RARE) and Config.ICE_KIND.RARE or Config.ICE_KIND.NORMAL
   local cfg = Config.ICE_VISUALS[key]
@@ -368,7 +353,6 @@ function Protocol.ice_visual_spec(kind, hp, maxHp, rewardKind, rewardId)
   local ar, ag, ab = cfg.accentColor.r, cfg.accentColor.g, cfg.accentColor.b
   local preview = rewardId and Config.LOOT_DROP_VISUALS and Config.LOOT_DROP_VISUALS[rewardId] or nil
   if preview and preview.color then
-    -- 冰壳按道具主色柔和着色，同时保留冰晶质感；accentColor 直接取道具色
     r = floor(r * 0.45 + preview.color.r * 0.55 + 0.5)
     g = floor(g * 0.45 + preview.color.g * 0.55 + 0.5)
     b = floor(b * 0.45 + preview.color.b * 0.55 + 0.5)
@@ -397,7 +381,6 @@ function Protocol.ice_visual_spec(kind, hp, maxHp, rewardKind, rewardId)
   }
 end
 
----获取统一世界掉落物（LootDrop）的客户端渲染视觉规格（含防瞬吸弹跳、最后 5s 闪烁与道具颜色区分）
 function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
   local cfg = (rewardId and Config.LOOT_DROP_VISUALS and Config.LOOT_DROP_VISUALS[rewardId])
     or Config.SOUL_ORB_VISUAL
@@ -468,7 +451,6 @@ function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
   }
 end
 
----获取灵魂强化球的客户端渲染视觉规格
 function Protocol.soul_orb_visual_spec()
   local cfg = Config.SOUL_ORB_VISUAL
   return {
@@ -484,7 +466,6 @@ function Protocol.soul_orb_visual_spec()
   }
 end
 
----构建永久属性与减复活道具满档状态表（R-004, R-050）
 function Protocol.build_perm_caps(permStats, permRespawnCharmCount)
   local perm = Stats.copy_stats(permStats, Config.MAX_PERM_STEPS)
   local caps = {
@@ -496,7 +477,6 @@ function Protocol.build_perm_caps(permStats, permRespawnCharmCount)
   return caps
 end
 
----构建死亡等待商城条目的可点击与置灰状态（R-004, R-050 ~ R-052）
 function Protocol.build_shop_items(permStats, permRespawnCharmCount, isDead)
   local perm = Stats.copy_stats(permStats, Config.MAX_PERM_STEPS)
   local charms = Stats.clamp(permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
@@ -530,7 +510,6 @@ function Protocol.build_shop_items(permStats, permRespawnCharmCount, isDead)
   return items
 end
 
----构建发送给客户端战斗 HUD 的属性载荷
 function Protocol.build_hud_payload(playerState, now)
   local tNow = now or 0.0
   local s = playerState.stats
@@ -590,7 +569,6 @@ function Protocol.build_hud_payload(playerState, now)
   }
 end
 
----构建发送给客户端复活倒计时与操作界面的同步载荷（R-030, R-050）
 function Protocol.build_respawn_payload(playerState, now, extra)
   local tNow = now or 0.0
   local opts = extra or {}
@@ -627,7 +605,6 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   }
 end
 
----构建榜首身份与全图位置同步载荷（R-029b，供 60m AOI 外玩家边缘方向箭使用）
 function Protocol.build_leader_state_payload(leaderPlayer, pos, now)
   local leader = nil
   if leaderPlayer then
@@ -679,7 +656,6 @@ local function clamp_ray_to_rect(vx, vy, halfW, halfH)
   return vx * t, vy * t
 end
 
----计算其余玩家屏幕边缘指向当前榜首的方向指示箭纯数学参数（双方距离 < 25.0m 时淡出；R-029b）
 function Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
   local params = viewParams or {}
   if not localPos or not leaderInfo or not leaderInfo.userId then
@@ -740,10 +716,6 @@ function Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
   }
 end
 
--- ============================================================================
--- 跨端排行榜与 Blade100_FX 统一协议构造与校验 Seam
--- ============================================================================
-
 Protocol.FX_EVENT_TYPE = {
   HELD_ITEM_USED = "held_item_used",
   CONTROL_APPLIED = "control_applied",
@@ -780,7 +752,6 @@ local UPGRADE_ID_BY_TYPE = {
 }
 Protocol.UPGRADE_ID_BY_TYPE = UPGRADE_ID_BY_TYPE
 
----校验单条 Blade100_FX 事件载荷是否合法
 function Protocol.validate_fx_event(ev)
   if type(ev) ~= "table" then
     return false, "invalid_fx_event"
@@ -791,7 +762,6 @@ function Protocol.validate_fx_event(ev)
   return true, nil
 end
 
----构造规范的 Blade100_FX 单条事件载荷（禁止裸表散落发送）
 function Protocol.build_fx_event(eventType, fields)
   if type(eventType) ~= "string" or not VALID_FX_EVENT_TYPES[eventType] then
     error("Protocol.build_fx_event: unknown eventType " .. tostring(eventType), 2)
@@ -822,7 +792,6 @@ function Protocol.build_fx_event(eventType, fields)
   return ev
 end
 
----校验并打包 FX 事件数组（供服务端 host.broadcast_fx 发出前统一过检）
 function Protocol.pack_fx_batch(events)
   if type(events) ~= "table" then
     return {}
@@ -838,14 +807,12 @@ function Protocol.pack_fx_batch(events)
   return out
 end
 
----构造规范的 Blade100_FX 跨端消息信封
 function Protocol.build_fx_envelope(events)
   return {
     events = Protocol.pack_fx_batch(events),
   }
 end
 
----解析并校验客户端收到的 Blade100_FX 跨端信封（仅接受规范 { events = { ... } }，不猜测裸数组）
 function Protocol.parse_fx_envelope(payload)
   if type(payload) ~= "table" or type(payload.events) ~= "table" then
     return nil
@@ -861,7 +828,6 @@ function Protocol.parse_fx_envelope(payload)
   return out
 end
 
----构造规范的 room_leaderboards 跨端载荷（唯一结构：boards.{kill,respawn}.{room,global} + boards.{contribution,coin}）
 function Protocol.build_room_leaderboards_payload(opts)
   local o = opts or {}
   local roomKill = type(o.killBoard) == "table" and o.killBoard or {}
@@ -891,7 +857,6 @@ function Protocol.build_room_leaderboards_payload(opts)
   }
 end
 
----校验客户端收到的 room_leaderboards 跨端载荷（消费唯一规范结构，不做字段重塑或形态猜谜）
 function Protocol.parse_room_leaderboards_payload(payload)
   if type(payload) ~= "table" or payload.kind ~= "room_leaderboards" then
     return nil
