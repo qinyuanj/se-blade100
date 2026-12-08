@@ -1,4 +1,4 @@
-local SeHost = require("server.blade100.se_host")
+local SeHost = require("server.app.api").SeHost
 
 local function make_signal()
   local handlers = {}
@@ -314,7 +314,7 @@ describe("se_host SE 引擎适配连线", function()
     for _ = 1, 60 do
       driver.tick(1 / 30)
     end
-    local Config = require("common.blade100.config")
+    local Config = require("common.kernel.api").Config
     local units = driver.get_created_units()
     local renderUnits, effectUnits = {}, {}
     local sawNormal, rareCount = false, 0
@@ -376,7 +376,7 @@ describe("se_host SE 引擎适配连线", function()
   end)
 
   it("GoodsPurchaseCompleted 兼容 userdata、metatable 代理与直接 uid，并支持透传 txId 幂等拦截", function()
-    local Config = require("common.blade100.config")
+    local Config = require("common.kernel.api").Config
     local env, driver = make_mock_se_env()
     local started = SeHost.start(env)
 

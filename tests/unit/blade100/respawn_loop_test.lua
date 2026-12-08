@@ -1,11 +1,11 @@
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Stats = require("common.blade100.stats")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
-local Runtime = require("server.blade100.runtime")
-local BladeRenderer = require("client.blade100.blade_renderer")
-local HudController = require("client.blade100.hud_controller")
-local ClientInit = require("client.blade100.init")
+local Runtime = require("server.app.api").Runtime
+local BladeRenderer = require("client.world_fx.api").BladeRenderer
+local HudController = require("client.hud.api").HudController
+local ClientInit = require("client.app.api").Bootstrap
 
 local function rand_for_coord(val)
   return (val + 185.0) / 370.0
@@ -492,7 +492,7 @@ describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", func
 end)
 
 describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", function()
-  local SeHost = require("server.blade100.se_host")
+  local SeHost = require("server.app.api").SeHost
 
   it("连续 26 次复活达 60s 等待上限并完整步进复活；AutoRespawn 后保留 deathSnapshot 供 #7 补恢复，KeepRespawn 路径保留 runStats 与 heldItem", function()
     local host = FakeHost.new({

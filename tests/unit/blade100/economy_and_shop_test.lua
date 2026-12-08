@@ -1,8 +1,8 @@
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Stats = require("common.blade100.stats")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
-local Runtime = require("server.blade100.runtime")
+local Runtime = require("server.app.api").Runtime
 
 -- 通过真实 30Hz PvP 碰撞将目标玩家击杀至 Dead 状态
 local function kill_by_pvp(host, rt, killerId, victimId)
@@ -735,8 +735,8 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
 end)
 
 describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wiring", function()
-  local HudController = require("client.blade100.hud_controller")
-  local SeHost = require("server.blade100.se_host")
+  local HudController = require("client.hud.api").HudController
+  local SeHost = require("server.app.api").SeHost
 
   it("HudController 满档商城按钮置灰并拦截重复购买，拉起付费复活自动发 PauseRespawnTimer / CancelRespawnPause", function()
     local host = FakeHost.new({
@@ -993,7 +993,7 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
 end)
 
 describe("Economy 独立纯效果指令与复活暂停锁单一所有权契约", function()
-  local Economy = require("server.blade100.economy")
+  local Economy = require("server.shop_rank.api").Economy
 
   it("零 runtime 依赖：pause / cancel / step_respawn_pause 与 process_purchase 仅返回纯效果指令", function()
     local eco = Economy.new()

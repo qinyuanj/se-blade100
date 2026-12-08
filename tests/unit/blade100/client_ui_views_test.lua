@@ -1,10 +1,10 @@
-local Config = require("common.blade100.config")
-local UiStyle = require("client.blade100.ui_style")
-local UiLayout = require("client.blade100.ui_layout")
-local UiHudView = require("client.blade100.ui_hud_view")
-local UiRespawnShopView = require("client.blade100.ui_respawn_shop_view")
-local UiLeaderboardView = require("client.blade100.ui_leaderboard_view")
-local HudController = require("client.blade100.hud_controller")
+local Config = require("common.kernel.api").Config
+local UiStyle = require("client.ui_kit.api").UiStyle
+local UiLayout = require("client.ui_kit.api").UiLayout
+local UiHudView = require("client.hud.api").UiHudView
+local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
+local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
+local HudController = require("client.hud.api").HudController
 
 local function make_signal()
   local cbs = {}
@@ -490,7 +490,7 @@ describe("blade100 client UiHudView", function()
     assert.is_near(0.0, env.byName.img_leaderArrow.Opacity, 1e-6)
 
     -- 右上迷你榜刷新
-    local Protocol = require("common.blade100.protocol")
+    local Protocol = require("common.protocol.api").Protocol
     view:UpdateMiniBoard({ userId = "u1", name = "King", killCount = 12 }, Protocol.build_room_leaderboards_payload({
       killBoard = {
         { rank = 1, userId = "u1", name = "King", score = 12, isLeader = true },

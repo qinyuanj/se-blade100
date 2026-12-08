@@ -1,7 +1,7 @@
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local BladeRenderer = require("client.blade100.blade_renderer")
-local ClientInit = require("client.blade100.init")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local BladeRenderer = require("client.world_fx.api").BladeRenderer
+local ClientInit = require("client.app.api").Bootstrap
 
 local function make_fake_client_host(opts)
   opts = opts or {}

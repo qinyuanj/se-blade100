@@ -1,8 +1,8 @@
-local Config = require("common.blade100.config")
-local Protocol = require("common.blade100.protocol")
-local BladeRenderer = require("client.blade100.blade_renderer")
-local HudController = require("client.blade100.hud_controller")
-local ClientInit = require("client.blade100.init")
+local Config = require("common.kernel.api").Config
+local Protocol = require("common.protocol.api").Protocol
+local BladeRenderer = require("client.world_fx.api").BladeRenderer
+local HudController = require("client.hud.api").HudController
+local ClientInit = require("client.app.api").Bootstrap
 
 local function make_fake_client_host(opts)
   opts = opts or {}
@@ -500,7 +500,7 @@ describe("blade100 client visual tiers & HUD controller", function()
   end)
 
   it("localUserId==nil 或 PushFxEvent(ev, nil, t) 收到敌方 control_applied(slow) 绝不误弹减速提示，且按 affected 区分命中人数", function()
-    local UiHudView = require("client.blade100.ui_hud_view")
+    local UiHudView = require("client.hud.api").UiHudView
 
     -- 1) HudController：localUserId 为 nil 时，敌方 control_applied(slow) 不得放行弹出提示
     local nilTips = {}

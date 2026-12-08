@@ -1,10 +1,10 @@
-local Config = require("common.blade100.config")
-local Protocol = require("common.blade100.protocol")
-local VisualAssets = require("client.blade100.visual_assets")
-local SeHost = require("server.blade100.se_host")
-local ClientInit = require("client.blade100.init")
-local FxPlayer = require("client.blade100.fx_player")
-local UiStyle = require("client.blade100.ui_style")
+local Config = require("common.kernel.api").Config
+local Protocol = require("common.protocol.api").Protocol
+local VisualAssets = require("client.ui_kit.api").VisualAssets
+local SeHost = require("server.app.api").SeHost
+local ClientInit = require("client.app.api").Bootstrap
+local FxPlayer = require("client.world_fx.api").FxPlayer
+local UiStyle = require("client.ui_kit.api").UiStyle
 
 local function make_vec3(x, y, z)
   return { x = x, y = y, z = z }

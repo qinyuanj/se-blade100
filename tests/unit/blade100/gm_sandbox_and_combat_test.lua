@@ -1,7 +1,7 @@
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
 local FakeHost = require("tests.support.fake_host")
-local Runtime = require("server.blade100.runtime")
+local Runtime = require("server.app.api").Runtime
 
 local function count_map(tbl)
   local n = 0

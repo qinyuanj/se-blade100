@@ -1,7 +1,7 @@
-local Config = require("common.blade100.config")
-local Protocol = require("common.blade100.protocol")
-local ClientInit = require("client.blade100.init")
-local UiStyle = require("client.blade100.ui_style")
+local Config = require("common.kernel.api").Config
+local Protocol = require("common.protocol.api").Protocol
+local ClientInit = require("client.app.api").Bootstrap
+local UiStyle = require("client.ui_kit.api").UiStyle
 
 local function make_signal()
   local cbs = {}

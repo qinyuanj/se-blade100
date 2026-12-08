@@ -12,16 +12,16 @@ local function setup_package_path()
 end
 setup_package_path()
 
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Protocol = require("common.blade100.protocol")
-local Combat = require("server.blade100.domain.combat")
-local LootDrop = require("server.blade100.domain.loot_drop")
-local Rng = require("server.blade100.domain.rng")
-local Runtime = require("server.blade100.runtime")
-local SeHost = require("server.blade100.se_host")
-local BladeRenderer = require("client.blade100.blade_renderer")
-local ClientInit = require("client.blade100.init")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Protocol = require("common.protocol.api").Protocol
+local Combat = require("server.combat_arena.api").Combat
+local LootDrop = require("server.combat_arena.api").LootDrop
+local Rng = require("server.core.api").Rng
+local Runtime = require("server.app.api").Runtime
+local SeHost = require("server.app.api").SeHost
+local BladeRenderer = require("client.world_fx.api").BladeRenderer
+local ClientInit = require("client.app.api").Bootstrap
 
 local function parse_args(argv)
   local opts = {
@@ -334,9 +334,9 @@ local function build_server_scenario(spec)
     p.runStats.spd = 6
     p.runStats.len = 4
     p.runStats.hp = 8
-    p.stats = require("common.blade100.stats").compute(p.permStats, p.runStats, false)
+    p.stats = require("common.kernel.api").Stats.compute(p.permStats, p.runStats, false)
     p.health = p.stats.maxHealth
-    require("common.blade100.stats").refill_blades(p)
+    require("common.kernel.api").Stats.refill_blades(p)
     p.anchor = Geometry.create_anchor(100.0, (i * 0.37) % (math.pi * 2), p.stats.bladeSpeedRad)
     p.shieldEnd = 0.0
     host.teleport_player(uid, x, Config.SPAWN_DEFAULT_Y, z)
@@ -373,9 +373,9 @@ local function build_server_scenario(spec)
       killCount = 0,
       respawnCount = 0,
     }
-    p.stats = require("common.blade100.stats").compute(p.permStats, p.runStats, false)
+    p.stats = require("common.kernel.api").Stats.compute(p.permStats, p.runStats, false)
     p.health = p.stats.maxHealth
-    require("common.blade100.stats").refill_blades(p)
+    require("common.kernel.api").Stats.refill_blades(p)
     p.anchor = Geometry.create_anchor(100.0, (globalIdx * 0.53) % (math.pi * 2), p.stats.bladeSpeedRad)
     rt.players[uid] = p
     rt.dummyCount = rt.dummyCount + 1

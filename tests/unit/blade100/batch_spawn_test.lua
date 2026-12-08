@@ -1,8 +1,8 @@
-local GmSandbox = require("server.blade100.gm_sandbox")
+local GmSandbox = require("server.devtools.gm.api").GmSandbox
 local BatchSpawn = GmSandbox
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Rng = require("server.blade100.domain.rng")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Rng = require("server.core.api").Rng
 
 describe("blade100 批量撒点纯逻辑（BatchSpawn）", function()
   local function count_presets(list)

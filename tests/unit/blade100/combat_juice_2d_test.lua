@@ -1,5 +1,5 @@
 -- CombatJuice2D 深模块独立单测（不依赖完整 HUD 节点树）
-local CombatJuice2D = require("client.blade100.combat_juice_2d")
+local CombatJuice2D = require("client.ui_kit.api").CombatJuice2D
 
 local function make_fake_node(initial)
   local n = {

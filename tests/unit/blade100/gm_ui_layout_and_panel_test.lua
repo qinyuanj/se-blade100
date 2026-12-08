@@ -1,6 +1,6 @@
-local GmProtocol = require("common.blade100.gm_protocol")
-local UiLayout = require("client.blade100.ui_layout")
-local Config = require("common.blade100.config")
+local GmProtocol = require("common.protocol.api").GmProtocol
+local UiLayout = require("client.ui_kit.api").UiLayout
+local Config = require("common.kernel.api").Config
 
 local function make_signal()
   local cbs = {}
@@ -136,14 +136,15 @@ local function intersection_area(a, b)
 end
 
 describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", function()
-  it("require client.blade100.ui_gm_panel 零引擎依赖且零全局副作用", function()
-    package.loaded["client.blade100.ui_gm_panel"] = nil
+  it("require client.devtools.gm.api.UiGmPanel 零引擎依赖且零全局副作用", function()
+    package.loaded["client.devtools.gm.api"] = nil
+    package.loaded["client.devtools.gm.ui_gm_panel"] = nil
     local beforeKeys = {}
     for k, _ in pairs(_G) do
       beforeKeys[k] = true
     end
 
-    local UiGmPanel = require("client.blade100.ui_gm_panel")
+    local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
     assert.is_table(UiGmPanel)
     assert.is_function(UiGmPanel.new)
 
@@ -153,7 +154,7 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
   end)
 
   it("LocalZOrder=70、Init/Destroy 幂等、折叠/展开互斥显隐、3 Tab 切换与全量按钮唯一命名及分发", function()
-    local UiGmPanel = require("client.blade100.ui_gm_panel")
+    local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
     local env = make_mock_eui_env(1920, 1080)
     local dispatched = {}
 
@@ -353,7 +354,7 @@ describe("blade100 GM 双画幅安全区与零重叠几何扫描", function()
   }
 
   it("六分辨率（含 800x480）下折叠态 btn_gmToggle (>=44px) 与展开态 panel_gmDrawer 与全量 CoreGui 热区及既有 HUD 严格 0.0 px² 重叠", function()
-    local UiGmPanel = require("client.blade100.ui_gm_panel")
+    local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
 
     for _, res in ipairs(RESOLUTIONS) do
       local sw, sh = res.sw, res.sh
@@ -472,8 +473,8 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
   end
 
   it("Blade100_SandboxDummies 为 nil 时仍从 World:GetChildren 与 ChildAdded(含1tick延迟属性) 发现假人、应用24位整数Fresnel、在ChildRemoved回收并在Destroy断开信号", function()
-    local ClientInit = require("client.blade100.init")
-    local Protocol = require("common.blade100.protocol")
+    local ClientInit = require("client.app.api").Bootstrap
+    local Protocol = require("common.protocol.api").Protocol
 
     local frameSignal = make_signal()
     local childAddedSignal = make_signal()
@@ -734,8 +735,8 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
   end)
 
   it("非 Studio 线上环境持续追踪 Blade100_Bots 容器并渲染 Bot 刀阵与 Fresnel，同时忽略 Blade100_SandboxDummies", function()
-    local ClientInit = require("client.blade100.init")
-    local Protocol = require("common.blade100.protocol")
+    local ClientInit = require("client.app.api").Bootstrap
+    local Protocol = require("common.protocol.api").Protocol
 
     local frameSignal = make_signal()
     local worldChildAdded = make_signal()

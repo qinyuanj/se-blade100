@@ -1,14 +1,14 @@
 local FakeHost = require("tests.support.fake_host")
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Protocol = require("common.blade100.protocol")
-local Stats = require("common.blade100.stats")
-local StateMatrix = require("server.blade100.domain.state_matrix")
-local Runtime = require("server.blade100.runtime")
-local SeHost = require("server.blade100.se_host")
-local BladeRenderer = require("client.blade100.blade_renderer")
-local HudController = require("client.blade100.hud_controller")
-local ClientInit = require("client.blade100.init")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Protocol = require("common.protocol.api").Protocol
+local Stats = require("common.kernel.api").Stats
+local StateMatrix = require("server.core.api").StateMatrix
+local Runtime = require("server.app.api").Runtime
+local SeHost = require("server.app.api").SeHost
+local BladeRenderer = require("client.world_fx.api").BladeRenderer
+local HudController = require("client.hud.api").HudController
+local ClientInit = require("client.app.api").Bootstrap
 
 describe("blade100 held items & 5x5 state matrix", function()
   it("持有道具最多 1 种、覆盖替换不回刀，恢复药回满血与全刀且满状态可消耗释放 (R-035, R-039, R-013)", function()

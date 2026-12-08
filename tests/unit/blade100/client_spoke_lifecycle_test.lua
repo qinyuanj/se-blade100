@@ -1,7 +1,7 @@
 -- ClientInit Spoke 连接生命周期、单次同步刷新、回调重入、面板级异常隔离与归零专项测试
-local Config = require("common.blade100.config")
-local ClientInit = require("client.blade100.init")
-local SeWorldAdapter = require("client.blade100.se_world_adapter")
+local Config = require("common.kernel.api").Config
+local ClientInit = require("client.app.api").Bootstrap
+local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
 
 local function make_countable_signal()
   local listeners = {}
@@ -391,7 +391,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
 
     -- 3. room_leaderboards 同包同时写 leaderState 与 leaderboards：MiniBoard 合并仅刷新 1 次且同步可见
     miniBoardCalls = 0
-    local Protocol = require("common.blade100.protocol")
+    local Protocol = require("common.protocol.api").Protocol
     fx.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
       serverTime = 101.0,
       leaderUserId = "p2",
@@ -520,7 +520,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       maxHealth = 200,
       caps = {},
     })
-    local Protocol = require("common.blade100.protocol")
+    local Protocol = require("common.protocol.api").Protocol
     fx.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
       serverTime = 102.0,
       leaderUserId = "p1",

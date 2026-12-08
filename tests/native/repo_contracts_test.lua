@@ -1,9 +1,9 @@
 -- 仓库级机械契约测试：将原本散落在文档/规范中的可判定规则转为 CI 可执行门禁。
 local lfs = require("lfs")
 local json = require("dkjson")
-local Config = require("common.blade100.config")
-local VisualAssets = require("client.blade100.visual_assets")
-local UiStyle = require("client.blade100.ui_style")
+local Config = require("common.kernel.api").Config
+local VisualAssets = require("client.ui_kit.api").VisualAssets
+local UiStyle = require("client.ui_kit.api").UiStyle
 
 local function read_text(path)
   local f, err = io.open(path, "rb")
@@ -114,7 +114,23 @@ local function strip_comments_only(src)
 end
 
 describe("repo mechanical contracts", function()
-  local bladeDirs = { "common/blade100", "server/blade100", "server/blade100/domain", "client/blade100" }
+  local moduleDirs = {
+    "common/kernel",
+    "common/protocol",
+    "server/core",
+    "server/combat_arena",
+    "server/ai_bots",
+    "server/shop_rank",
+    "server/devtools/gm",
+    "server/app",
+    "client/ui_kit",
+    "client/world_fx",
+    "client/hud",
+    "client/menus",
+    "client/devtools/gm",
+    "client/app",
+  }
+  local bladeDirs = moduleDirs
 
   it("确定性契约：blade100 三端源码禁止调用 math.random / math.randomseed", function()
     local violations = {}
@@ -129,16 +145,21 @@ describe("repo mechanical contracts", function()
     assert.are.same({}, violations)
   end)
 
-  it("分层边界：common/blade100 仅保留真双端共享模块，common 与 server/domain 零引擎依赖且禁止反向 require", function()
-    -- 1. 校验 common/blade100 仅保留 5 个真双端共享模块，防止服务端独占逻辑回流
-    local expectedCommonFiles = {
-      "common/blade100/config.lua",
-      "common/blade100/geometry.lua",
-      "common/blade100/gm_protocol.lua",
-      "common/blade100/protocol.lua",
-      "common/blade100/stats.lua",
+  it("分层边界：common 仅保留双端共享模块，common 与服务端非宿主模块零引擎依赖且禁止跨端反向 require", function()
+    -- 1. 校验 common/kernel 与 common/protocol 仅保留真双端共享模块与门面，防止服务端独占逻辑回流
+    local expectedKernelFiles = {
+      "common/kernel/api.lua",
+      "common/kernel/config.lua",
+      "common/kernel/geometry.lua",
+      "common/kernel/stats.lua",
     }
-    assert.are.same(expectedCommonFiles, list_lua_files("common/blade100"))
+    local expectedProtocolFiles = {
+      "common/protocol/api.lua",
+      "common/protocol/gm_protocol.lua",
+      "common/protocol/protocol.lua",
+    }
+    assert.are.same(expectedKernelFiles, list_lua_files("common/kernel"))
+    assert.are.same(expectedProtocolFiles, list_lua_files("common/protocol"))
 
     local engineGlobals = {
       "World", "Game", "game", "RunService", "Players", "PhysicsService",
@@ -159,49 +180,63 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    for _, path in ipairs(list_lua_files("common/blade100")) do
-      local raw = read_text(path)
-      local noComments = strip_comments_only(raw)
-      local code = strip_comments_and_strings(raw)
-      for mod in noComments:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
-        if mod:match("^server%.") or mod:match("^client%.") or mod:match("^tools%.") or mod:match("packages%.") then
-          violations[#violations + 1] = path .. ": forbidden require " .. mod
+    for _, dir in ipairs({ "common/kernel", "common/protocol" }) do
+      for _, path in ipairs(list_lua_files(dir)) do
+        local raw = read_text(path)
+        local noComments = strip_comments_only(raw)
+        local code = strip_comments_and_strings(raw)
+        for mod in noComments:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+          if mod:match("^server%.") or mod:match("^client%.") or mod:match("^tools%.") or mod:match("packages%.") then
+            violations[#violations + 1] = path .. ": forbidden require " .. mod
+          end
         end
-      end
-      check_no_engine_globals(path, code)
-    end
-
-    -- 2. server/blade100/domain 必须纯 Lua 零引擎依赖，且严禁反向 require 编排/宿主层
-    local domainFiles = list_lua_files("server/blade100/domain")
-    assert.is_true(#domainFiles > 0, "server/blade100/domain 不得为空")
-    for _, path in ipairs(domainFiles) do
-      local raw = read_text(path)
-      local noComments = strip_comments_only(raw)
-      local code = strip_comments_and_strings(raw)
-      for mod in noComments:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
-        if mod:match("^client%.") or mod:match("^tools%.") or mod:match("packages%.") then
-          violations[#violations + 1] = path .. ": domain forbidden require " .. mod
-        elseif mod:match("^server%.") and not mod:match("^server%.blade100%.domain%.") then
-          violations[#violations + 1] = path .. ": domain must not reverse-require orchestration/host " .. mod
-        end
-      end
-      check_no_engine_globals(path, code)
-    end
-
-    for _, path in ipairs(list_lua_files("client/blade100")) do
-      local noComments = strip_comments_only(read_text(path))
-      for mod in noComments:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
-        if mod:match("^server%.") or mod:match("^tools%.") then
-          violations[#violations + 1] = path .. ": client must not require " .. mod
-        end
+        check_no_engine_globals(path, code)
       end
     end
 
-    for _, path in ipairs(list_lua_files("server/blade100")) do
-      local noComments = strip_comments_only(read_text(path))
-      for mod in noComments:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
-        if mod:match("^client%.") or mod:match("^tools%.") then
-          violations[#violations + 1] = path .. ": server must not require " .. mod
+    -- 2. 服务端全部非宿主模块（除 server/app/se_host.lua 与 server/app/api.lua 外）必须纯 Lua 零引擎依赖
+    local pureServerDirs = {
+      "server/core",
+      "server/combat_arena",
+      "server/ai_bots",
+      "server/shop_rank",
+      "server/devtools/gm",
+    }
+    for _, dir in ipairs(pureServerDirs) do
+      local files = list_lua_files(dir)
+      assert.is_true(#files > 0, dir .. " 不得为空")
+      for _, path in ipairs(files) do
+        local raw = read_text(path)
+        local noComments = strip_comments_only(raw)
+        local code = strip_comments_and_strings(raw)
+        for mod in noComments:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+          if mod:match("^client%.") or mod:match("^tools%.") or mod:match("packages%.") or mod:match("^server%.app%.") then
+            violations[#violations + 1] = path .. ": pure server module forbidden require " .. mod
+          end
+        end
+        check_no_engine_globals(path, code)
+      end
+    end
+    check_no_engine_globals("server/app/runtime.lua", strip_comments_and_strings(read_text("server/app/runtime.lua")))
+
+    for _, dir in ipairs({ "client/ui_kit", "client/world_fx", "client/hud", "client/menus", "client/devtools/gm", "client/app" }) do
+      for _, path in ipairs(list_lua_files(dir)) do
+        local noComments = strip_comments_only(read_text(path))
+        for mod in noComments:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+          if mod:match("^server%.") or mod:match("^tools%.") then
+            violations[#violations + 1] = path .. ": client must not require " .. mod
+          end
+        end
+      end
+    end
+
+    for _, dir in ipairs({ "server/core", "server/combat_arena", "server/ai_bots", "server/shop_rank", "server/devtools/gm", "server/app" }) do
+      for _, path in ipairs(list_lua_files(dir)) do
+        local noComments = strip_comments_only(read_text(path))
+        for mod in noComments:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+          if mod:match("^client%.") or mod:match("^tools%.") then
+            violations[#violations + 1] = path .. ": server must not require " .. mod
+          end
         end
       end
     end
@@ -267,9 +302,9 @@ describe("repo mechanical contracts", function()
       "official://mesh/54559", "official://mesh/400702", "official://mesh/58545", "official://mesh/40611",
       "official://mesh/54102", "official://mesh/54121",
     }
-    local cfgText = strip_comments_only(read_text("common/blade100/config.lua"))
-    local visualText = strip_comments_only(read_text("client/blade100/visual_assets.lua"))
-    local styleText = strip_comments_only(read_text("client/blade100/ui_style.lua"))
+    local cfgText = strip_comments_only(read_text("common/kernel/config.lua"))
+    local visualText = strip_comments_only(read_text("client/ui_kit/visual_assets.lua"))
+    local styleText = strip_comments_only(read_text("client/ui_kit/ui_style.lua"))
     local badHits = {}
     for _, uri in ipairs(blacklisted) do
       if cfgText:find(uri, 1, true) then badHits[#badHits + 1] = "config.lua:" .. uri end
@@ -278,8 +313,8 @@ describe("repo mechanical contracts", function()
     end
     assert.are.same({}, badHits)
 
-    -- 4. RenderUnit 无 SetPosition 方法：blade_renderer / client init 必须走 PivotTo
-    for _, path in ipairs({ "client/blade100/blade_renderer.lua", "client/blade100/init.lua" }) do
+    -- 4. RenderUnit 无 SetPosition 方法：blade_renderer / client bootstrap 必须走 PivotTo
+    for _, path in ipairs({ "client/world_fx/blade_renderer.lua", "client/app/bootstrap.lua" }) do
       local code = strip_comments_and_strings(read_text(path))
       assert.is_nil(code:find("SetPosition"), path .. " must use PivotTo for RenderUnit, not SetPosition")
     end
@@ -373,8 +408,8 @@ describe("repo mechanical contracts", function()
   end)
 
   it("持有道具跨端对齐、客户端独占资产剥离与协议 Seam 单一真源契约", function()
-    local Protocol = require("common.blade100.protocol")
-    local GmProtocol = require("common.blade100.gm_protocol")
+    local Protocol = require("common.protocol.api").Protocol
+    local GmProtocol = require("common.protocol.api").GmProtocol
     for _, itemId in pairs(Config.HELD_ITEM) do
       if type(itemId) == "string" and itemId ~= "" then
         assert.is_not_nil(VisualAssets.HELD_ITEM_VISUALS[itemId], "VisualAssets.HELD_ITEM_VISUALS missing " .. itemId)
@@ -398,12 +433,12 @@ describe("repo mechanical contracts", function()
       assert.is_not_nil(VisualAssets[clientOnlyKey], "client/visual_assets.lua 缺少客户端独占键 " .. clientOnlyKey)
     end
 
-    -- 防止 ui_gm_panel / client init 再次复制粘贴 GM fallback 表与双份错误表
-    local gmPanelCode = strip_comments_only(read_text("client/blade100/ui_gm_panel.lua"))
+    -- 防止 ui_gm_panel / client bootstrap 再次复制粘贴 GM fallback 表与双份错误表
+    local gmPanelCode = strip_comments_only(read_text("client/devtools/gm/ui_gm_panel.lua"))
     assert.is_nil(gmPanelCode:match("FALLBACK_PANEL_ITEMS"), "ui_gm_panel.lua 不得保留 FALLBACK_PANEL_ITEMS 副本")
     assert.is_nil(gmPanelCode:match("local%s+ACK_REASON_LABELS%s*=%s*{"), "ui_gm_panel.lua 必须复用 GmProtocol.ACK_REASON_LABELS")
-    local initCode = strip_comments_only(read_text("client/blade100/init.lua"))
-    assert.is_nil(initCode:match("local%s+GM_ACK_ERROR_TIPS%s*=%s*{"), "client/init.lua 必须复用 GmProtocol.format_ack_error")
+    local initCode = strip_comments_only(read_text("client/app/bootstrap.lua"))
+    assert.is_nil(initCode:match("local%s+GM_ACK_ERROR_TIPS%s*=%s*{"), "client/app/bootstrap.lua 必须复用 GmProtocol.format_ack_error")
 
     -- 校验跨端协议构造与解析接口就绪
     assert.is_function(Protocol.build_fx_event)
@@ -417,7 +452,7 @@ describe("repo mechanical contracts", function()
     assert.is_function(GmProtocol.format_ack_error)
 
     -- 防止 hud_controller 与 ui_hud_view 再次复制粘贴四张文案表
-    for _, path in ipairs({ "client/blade100/hud_controller.lua", "client/blade100/ui_hud_view.lua" }) do
+    for _, path in ipairs({ "client/hud/hud_controller.lua", "client/hud/ui_hud_view.lua" }) do
       local code = strip_comments_only(read_text(path))
       for _, tbl in ipairs({ "UPGRADE_LABELS", "HELD_ITEM_LABELS", "HELD_CAST_TIPS", "CONTROL_TIPS" }) do
         assert.is_nil(code:match("local%s+" .. tbl .. "%s*=%s*{"), path .. " must import " .. tbl .. " from UiStyle")
@@ -426,10 +461,10 @@ describe("repo mechanical contracts", function()
   end)
 
   it("核心运行时公共 API 表面契约：防止测试或调用方误用不存在的周期方法名", function()
-    local BladeRenderer = require("client.blade100.blade_renderer")
-    local FxPlayer = require("client.blade100.fx_player")
-    local HudController = require("client.blade100.hud_controller")
-    local Runtime = require("server.blade100.runtime")
+    local BladeRenderer = require("client.world_fx.api").BladeRenderer
+    local FxPlayer = require("client.world_fx.api").FxPlayer
+    local HudController = require("client.hud.api").HudController
+    local Runtime = require("server.app.api").Runtime
 
     assert.is_function(BladeRenderer.on_frame)
     assert.is_nil(BladeRenderer.step)
@@ -486,10 +521,10 @@ describe("repo mechanical contracts", function()
       assert.are.equal(expectedByRel[rel].bytes, #raw, "spoke 文件字节数与台账不一致: " .. rel)
     end
 
-    -- 3. 仅允许 client/blade100/init.lua 与 server/blade100/se_host.lua 引用 spoke，且只能经 common.packages.spoke.api
+    -- 3. 仅允许 client/app/bootstrap.lua 与 server/app/se_host.lua 引用 spoke，且只能经 common.packages.spoke.api
     local allowedSpokeImporters = {
-      ["client/blade100/init.lua"] = true,
-      ["server/blade100/se_host.lua"] = true,
+      ["client/app/bootstrap.lua"] = true,
+      ["server/app/se_host.lua"] = true,
     }
     for _, dir in ipairs(bladeDirs) do
       for _, path in ipairs(list_lua_files(dir)) do
@@ -524,19 +559,19 @@ describe("repo mechanical contracts", function()
     assert.is_table(spoke.Effect)
 
     -- 6. 服务端迁移防回退守卫：se_host.lua 禁止回退旧手工三表协调状态与手工 pendingHeartbeatConn
-    local seHostCode = strip_comments_only(read_text("server/blade100/se_host.lua"))
+    local seHostCode = strip_comments_only(read_text("server/app/se_host.lua"))
     for _, legacyTbl in ipairs({
       "leftPlayers", "charReadyCallbacks", "pendingRealPlayers",
       "pendingHeartbeatConn", "clear_pending_heartbeat",
     }) do
       assert.is_nil(
         seHostCode:match("%f[%w_]" .. legacyTbl .. "%f[^%w_]"),
-        "server/blade100/se_host.lua 不得回退旧手工状态表或连接清理 " .. legacyTbl
+        "server/app/se_host.lua 不得回退旧手工状态表或连接清理 " .. legacyTbl
       )
     end
 
-    -- 7. 客户端迁移防回退守卫：client/blade100/init.lua 禁止回退旧手工连接表与手工断开函数
-    local clientInitCode = strip_comments_only(read_text("client/blade100/init.lua"))
+    -- 7. 客户端迁移防回退守卫：client/app/bootstrap.lua 禁止回退旧手工连接表与手工断开函数
+    local clientInitCode = strip_comments_only(read_text("client/app/bootstrap.lua"))
     for _, legacySym in ipairs({
       "hostConns", "containerConns", "botContainerConns",
       "attrConnsByUnit", "dummyIdConnsByUnit",
@@ -545,7 +580,7 @@ describe("repo mechanical contracts", function()
     }) do
       assert.is_nil(
         clientInitCode:match("%f[%w_]" .. legacySym .. "%f[^%w_]"),
-        "client/blade100/init.lua 不得回退旧手工连接标识 " .. legacySym
+        "client/app/bootstrap.lua 不得回退旧手工连接标识 " .. legacySym
       )
     end
   end)
@@ -588,20 +623,20 @@ describe("repo mechanical contracts", function()
       spoke = {
         allowedFacade = { ["common.packages.spoke.api"] = true },
         allowedImporters = {
-          ["client/blade100/init.lua"] = true,
-          ["server/blade100/se_host.lua"] = true,
+          ["client/app/bootstrap.lua"] = true,
+          ["server/app/se_host.lua"] = true,
         },
       },
       attr_rule = {
         allowedFacade = { ["server.packages.attr_rule.api"] = true },
         allowedImporters = {
-          ["server/blade100/se_host.lua"] = true,
+          ["server/app/se_host.lua"] = true,
         },
       },
       official_ai_feature = {
         allowedFacade = { ["server.packages.official_ai_feature.api"] = true },
         allowedImporters = {
-          ["server/blade100/se_host.lua"] = true,
+          ["server/app/se_host.lua"] = true,
         },
       },
       modifier_system = {
@@ -637,20 +672,22 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 2. 反向依赖禁令：三端 packages/ 下源码不得 require 任何 *.blade100.*
+    -- 2. 反向依赖禁令：三端 packages/ 下源码不得 require 任何业务域模块（非 packages/）
     for _, pkgRoot in ipairs({ "common/packages", "server/packages", "client/packages" }) do
       for _, path in ipairs(list_lua_recursive(pkgRoot)) do
         local code = strip_comments_only(read_text(path))
         for _, mod in ipairs(extract_requires(code)) do
-          if mod:match("%.blade100%.") or mod:match("^blade100%.") then
-            violations[#violations + 1] = path .. ": package must not reverse-require blade100 (" .. mod .. ")"
+          local isRealmMod = mod:match("^common%.") or mod:match("^server%.") or mod:match("^client%.")
+          local isPkgMod = mod:match("^common%.packages%.") or mod:match("^server%.packages%.") or mod:match("^client%.packages%.")
+          if isRealmMod and not isPkgMod then
+            violations[#violations + 1] = path .. ": package must not reverse-require business module (" .. mod .. ")"
           end
         end
       end
     end
 
     -- 3. 确认 se_host.lua 确实接入了 attr_rule 与 official_ai_feature 门面
-    local seHostCode = strip_comments_only(read_text("server/blade100/se_host.lua"))
+    local seHostCode = strip_comments_only(read_text("server/app/se_host.lua"))
     local seHostMods = {}
     for _, mod in ipairs(extract_requires(seHostCode)) do
       seHostMods[mod] = true
@@ -659,5 +696,218 @@ describe("repo mechanical contracts", function()
     assert.is_true(seHostMods["server.packages.official_ai_feature.api"] == true, "se_host.lua 必须通过门面引入 official_ai_feature")
 
     assert.are.same({}, violations)
+  end)
+
+  -- ============================ 目录作为模块边界机械契约 ============================
+  local ALLOWED_MODULE_DEPS = {
+    ["common.kernel"]      = {},
+    ["common.protocol"]    = { ["common.kernel"] = true },
+
+    ["server.core"]        = { ["common.kernel"] = true },
+    ["server.combat_arena"]= { ["common.kernel"] = true, ["common.protocol"] = true, ["server.core"] = true },
+    ["server.ai_bots"]     = { ["common.kernel"] = true, ["server.core"] = true },
+    ["server.shop_rank"]   = { ["common.kernel"] = true, ["common.protocol"] = true },
+    ["server.devtools.gm"] = { ["common.kernel"] = true, ["common.protocol"] = true, ["server.core"] = true, ["server.combat_arena"] = true },
+    ["server.app"]         = {
+      ["common.kernel"] = true, ["common.protocol"] = true,
+      ["server.core"] = true, ["server.combat_arena"] = true,
+      ["server.ai_bots"] = true, ["server.shop_rank"] = true,
+      ["server.devtools.gm"] = true,
+    },
+    ["server.entry"]       = { ["server.app"] = true },
+
+    ["client.ui_kit"]      = { ["common.kernel"] = true },
+    ["client.world_fx"]    = { ["common.kernel"] = true, ["common.protocol"] = true, ["client.ui_kit"] = true },
+    ["client.hud"]         = { ["common.kernel"] = true, ["common.protocol"] = true, ["client.ui_kit"] = true },
+    ["client.menus"]       = { ["common.kernel"] = true, ["common.protocol"] = true, ["client.ui_kit"] = true },
+    ["client.devtools.gm"] = { ["common.kernel"] = true, ["common.protocol"] = true, ["client.ui_kit"] = true },
+    ["client.app"]         = {
+      ["common.kernel"] = true, ["common.protocol"] = true,
+      ["client.world_fx"] = true, ["client.hud"] = true,
+      ["client.menus"] = true, ["client.devtools.gm"] = true,
+    },
+    ["client.entry"]       = { ["client.app"] = true },
+  }
+
+  local function tarjan_cycles(nodes, adj)
+    local index, stack, onStack, indices, lowlink, cycles = 0, {}, {}, {}, {}, {}
+    local function strongconnect(v)
+      index = index + 1
+      indices[v] = index
+      lowlink[v] = index
+      stack[#stack + 1] = v
+      onStack[v] = true
+      for _, w in ipairs(adj[v] or {}) do
+        if not indices[w] then
+          strongconnect(w)
+          if lowlink[w] < lowlink[v] then lowlink[v] = lowlink[w] end
+        elseif onStack[w] then
+          if indices[w] < lowlink[v] then lowlink[v] = indices[w] end
+        end
+      end
+      if lowlink[v] == indices[v] then
+        local comp = {}
+        while true do
+          local w = table.remove(stack)
+          onStack[w] = false
+          comp[#comp + 1] = w
+          if w == v then break end
+        end
+        if #comp > 1 then
+          table.sort(comp)
+          cycles[#cycles + 1] = comp
+        else
+          local only = comp[1]
+          for _, w in ipairs(adj[only] or {}) do
+            if w == only then cycles[#cycles + 1] = comp end
+          end
+        end
+      end
+    end
+    table.sort(nodes)
+    for _, v in ipairs(nodes) do
+      if not indices[v] then strongconnect(v) end
+    end
+    return cycles
+  end
+
+  local function check_module_boundaries(edges, module_of, allowed_deps)
+    local violations = {}
+    local fileNodesSet, modNodesSet = {}, {}
+    local fileAdj, modAdj, modEdgeSeen = {}, {}, {}
+
+    local function ensure_node(set, adj, n)
+      if not set[n] then set[n] = true; adj[n] = {} end
+    end
+
+    for _, e in ipairs(edges) do
+      local src, dst = e.src, e.dst
+      local sm = module_of[src]
+      local dm = module_of[dst]
+      if sm and dm then
+        ensure_node(fileNodesSet, fileAdj, src)
+        ensure_node(fileNodesSet, fileAdj, dst)
+        fileAdj[src][#fileAdj[src] + 1] = dst
+
+        ensure_node(modNodesSet, modAdj, sm)
+        ensure_node(modNodesSet, modAdj, dm)
+
+        if sm ~= dm then
+          local expectedFacade = dm .. ".api"
+          if dst ~= expectedFacade then
+            violations[#violations + 1] = string.format(
+              "facade_bypass: %s -> %s (must require %s)", src, dst, expectedFacade
+            )
+          end
+          local allowed = allowed_deps[sm]
+          if not allowed or not allowed[dm] then
+            violations[#violations + 1] = string.format(
+              "forbidden_direction: %s (%s) -> %s (%s)", src, sm, dst, dm
+            )
+          end
+          local mkey = sm .. "->" .. dm
+          if not modEdgeSeen[mkey] then
+            modEdgeSeen[mkey] = true
+            modAdj[sm][#modAdj[sm] + 1] = dm
+          end
+        end
+      end
+    end
+
+    local fileNodes, modNodes = {}, {}
+    for n in pairs(fileNodesSet) do fileNodes[#fileNodes + 1] = n end
+    for n in pairs(modNodesSet) do modNodes[#modNodes + 1] = n end
+
+    for _, c in ipairs(tarjan_cycles(fileNodes, fileAdj)) do
+      violations[#violations + 1] = "file_cycle: " .. table.concat(c, " <-> ")
+    end
+    for _, c in ipairs(tarjan_cycles(modNodes, modAdj)) do
+      violations[#violations + 1] = "module_cycle: " .. table.concat(c, " <-> ")
+    end
+    table.sort(violations)
+    return violations
+  end
+
+  it("目录作为模块边界机械契约：零循环依赖、禁绕过 api.lua 门面穿透、严格分层方向且禁 init.lua", function()
+    local moduleOf = {
+      ["server.main"] = "server.entry",
+      ["client.main"] = "client.entry",
+    }
+    local allFiles = { "server/main.lua", "client/main.lua" }
+    local initViolations = {}
+
+    for _, dir in ipairs(moduleDirs) do
+      local modName = dir:gsub("/", ".")
+      local files = list_lua_files(dir)
+      assert.is_true(#files > 0, dir .. " 不得为空")
+      local hasApi = false
+      for _, path in ipairs(files) do
+        local node = path:gsub("%.lua$", ""):gsub("/", ".")
+        moduleOf[node] = modName
+        allFiles[#allFiles + 1] = path
+        if path == dir .. "/api.lua" then hasApi = true end
+        if path:match("/init%.lua$") then
+          initViolations[#initViolations + 1] = path .. ": 业务模块禁止使用 init.lua，请使用 api.lua"
+        end
+      end
+      assert.is_true(hasApi, dir .. " 缺少模块门面 api.lua")
+    end
+    assert.are.same({}, initViolations)
+
+    local edges = {}
+    for _, path in ipairs(allFiles) do
+      local src = path:gsub("%.lua$", ""):gsub("/", ".")
+      local code = strip_comments_only(read_text(path))
+      for dst in code:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+        if moduleOf[dst] then
+          edges[#edges + 1] = { src = src, dst = dst }
+        end
+      end
+    end
+
+    local violations = check_module_boundaries(edges, moduleOf, ALLOWED_MODULE_DEPS)
+    assert.are.same({}, violations)
+  end)
+
+  it("模块边界机械契约负例自测：精准拦截循环依赖、绕过门面穿透与违规依赖方向", function()
+    local fakeModOf = {
+      ["server.combat_arena.api"] = "server.combat_arena",
+      ["server.combat_arena.combat"] = "server.combat_arena",
+      ["server.ai_bots.api"] = "server.ai_bots",
+      ["server.ai_bots.bot_manager"] = "server.ai_bots",
+      ["server.core.api"] = "server.core",
+      ["server.core.rng"] = "server.core",
+      ["server.devtools.gm.api"] = "server.devtools.gm",
+    }
+
+    -- 1. 绕过门面直接穿透内部文件
+    local vBypass = check_module_boundaries({
+      { src = "server.combat_arena.combat", dst = "server.core.rng" },
+    }, fakeModOf, ALLOWED_MODULE_DEPS)
+    assert.is_true(#vBypass == 1 and vBypass[1]:find("facade_bypass:", 1, true) ~= nil)
+
+    -- 2. 违规依赖方向（核心业务域横向耦合 + 反向依赖 devtools/gm）
+    local vDir = check_module_boundaries({
+      { src = "server.combat_arena.combat", dst = "server.ai_bots.api" },
+      { src = "server.combat_arena.combat", dst = "server.devtools.gm.api" },
+    }, fakeModOf, ALLOWED_MODULE_DEPS)
+    assert.are.equal(2, #vDir)
+    assert.is_true(vDir[1]:find("forbidden_direction:", 1, true) ~= nil)
+    assert.is_true(vDir[2]:find("forbidden_direction:", 1, true) ~= nil)
+
+    -- 3. 循环依赖（文件级 + 模块级）
+    local vCycle = check_module_boundaries({
+      { src = "server.combat_arena.combat", dst = "server.ai_bots.api" },
+      { src = "server.ai_bots.api", dst = "server.ai_bots.bot_manager" },
+      { src = "server.ai_bots.bot_manager", dst = "server.combat_arena.api" },
+      { src = "server.combat_arena.api", dst = "server.combat_arena.combat" },
+    }, fakeModOf, ALLOWED_MODULE_DEPS)
+    local hasFileCycle, hasModCycle = false, false
+    for _, msg in ipairs(vCycle) do
+      if msg:find("file_cycle:", 1, true) then hasFileCycle = true end
+      if msg:find("module_cycle:", 1, true) then hasModCycle = true end
+    end
+    assert.is_true(hasFileCycle, "应拦截文件级循环依赖")
+    assert.is_true(hasModCycle, "应拦截模块级循环依赖")
   end)
 end)

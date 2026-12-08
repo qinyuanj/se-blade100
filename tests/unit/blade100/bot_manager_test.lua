@@ -1,11 +1,11 @@
 -- BotManager 直接单元测试：验证窄端口边界、游标轮询、LOD 刷新、多假人脑切换与人口水位管理
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Stats = require("common.blade100.stats")
-local AiConfig = require("server.blade100.domain.ai_config")
-local Rng = require("server.blade100.domain.rng")
-local SpatialGrid = require("server.blade100.domain.spatial_grid")
-local BotManager = require("server.blade100.bot_manager")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
+local AiConfig = require("server.ai_bots.api").AiConfig
+local Rng = require("server.core.api").Rng
+local SpatialGrid = require("server.core.api").SpatialGrid
+local BotManager = require("server.ai_bots.api").BotManager
 
 local function make_unit(userId, opts)
   opts = opts or {}

@@ -1,11 +1,11 @@
-local Config = require("common.blade100.config")
+local Config = require("common.kernel.api").Config
 local FakeHost = require("tests.support.fake_host")
-local Runtime = require("server.blade100.runtime")
-local LeaderboardStore = require("server.blade100.leaderboard_store")
-local Economy = require("server.blade100.economy")
-local SeHost = require("server.blade100.se_host")
-local ClientInit = require("client.blade100.init")
-local Stats = require("common.blade100.stats")
+local Runtime = require("server.app.api").Runtime
+local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+local Economy = require("server.shop_rank.api").Economy
+local SeHost = require("server.app.api").SeHost
+local ClientInit = require("client.app.api").Bootstrap
+local Stats = require("common.kernel.api").Stats
 
 local function make_signal()
   local cbs = {}
@@ -378,14 +378,15 @@ local function make_mock_client_env(isStudioReturn)
 end
 
 describe("blade100 GM 协议声明式白名单与零副作用校验", function()
-  it("require common.blade100.gm_protocol 零引擎依赖且零全局副作用", function()
-    package.loaded["common.blade100.gm_protocol"] = nil
+  it("require common.protocol.api.GmProtocol 零引擎依赖且零全局副作用", function()
+    package.loaded["common.protocol.api"] = nil
+    package.loaded["common.protocol.gm_protocol"] = nil
     local beforeKeys = {}
     for k, _ in pairs(_G) do
       beforeKeys[k] = true
     end
 
-    local GmProtocol = require("common.blade100.gm_protocol")
+    local GmProtocol = require("common.protocol.api").GmProtocol
     assert.is_table(GmProtocol)
     assert.is_table(GmProtocol.PANEL_ITEMS)
     assert.is_function(GmProtocol.validate_command)
@@ -396,7 +397,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
   end)
 
   it("PANEL_ITEMS 完整性、TAB_ORDER、MAX_TOTAL_STEPS 与 validate_command 白名单校验", function()
-    local GmProtocol = require("common.blade100.gm_protocol")
+    local GmProtocol = require("common.protocol.api").GmProtocol
 
     assert.are.same({ "self", "items", "range" }, GmProtocol.TAB_ORDER)
     assert.are.same({ lv = 9, cnt = 7, spd = 9, len = 9, move = 9, hp = 9 }, GmProtocol.MAX_TOTAL_STEPS)
@@ -697,7 +698,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
   end)
 
   it("UiGmPanel:Init({ isStudio = false }) 与 ClientInit.Init({ isStudio = false }) 在 RunService:IsStudio()==true 下仍零创建节点", function()
-    local UiGmPanel = require("client.blade100.ui_gm_panel")
+    local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
     local fxStudio = make_mock_client_env(true)
 
     -- 1) UiGmPanel 直接注入 isStudio = false / nil
@@ -746,7 +747,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
   end)
 
   it("兼容 SE 自定义对象类型（type(player)=='Player' 与 type(conn)=='Connection'）", function()
-    local UiGmPanel = require("client.blade100.ui_gm_panel")
+    local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
     local origType = _G.type
 
     -- 1) 构造 SE 风格信号与玩家对象，覆盖全局 _G.type（finally 保证还原）
