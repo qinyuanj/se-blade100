@@ -1,6 +1,7 @@
 -- 客户端 Combat Juice 3D/2D 特效音效与相机震屏播放器（重要度分级、预算隔离、Voice Stealing、攻守分离、Trauma 震屏）
 local Config = require("common.blade100.config")
 local VisualAssets = require("client.blade100.visual_assets")
+local CombatJuice2D = require("client.blade100.combat_juice_2d")
 
 local FxPlayer = {}
 FxPlayer.__index = FxPlayer
@@ -1086,10 +1087,7 @@ function FxPlayer:_handle_player_hit(ev, now)
       end
     end
 
-    local dmg = ev.damage or 0
-    local maxHp = ev.maxHealth or 0
-    local isHeavy = (dmg >= HEAVY_HIT_DAMAGE_THRESHOLD)
-      or (maxHp > 0 and (dmg / maxHp) >= HEAVY_HIT_HP_RATIO)
+    local isHeavy = CombatJuice2D.is_heavy_hit(ev)
     local gain = isHeavy
       and (TRAUMA_GAIN.player_hit_attacker_heavy or 0.24)
       or (TRAUMA_GAIN.player_hit_attacker or 0.14)
@@ -1124,8 +1122,7 @@ function FxPlayer:_handle_player_hit(ev, now)
     local maxHp = ev.maxHealth or 0
     local baseGain = TRAUMA_GAIN.player_hit_victim_base or 0.30
     local heavyGain = TRAUMA_GAIN.player_hit_victim_heavy or 0.48
-    local isHeavy = (dmg >= HEAVY_HIT_DAMAGE_THRESHOLD)
-      or (maxHp > 0 and (dmg / maxHp) >= HEAVY_HIT_HP_RATIO)
+    local isHeavy = CombatJuice2D.is_heavy_hit(ev)
     local gain
     if isHeavy then
       gain = heavyGain

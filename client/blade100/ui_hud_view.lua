@@ -15,10 +15,10 @@ local VisualAssets  = require("client.blade100.visual_assets")
 local UiStyle       = require("client.blade100.ui_style")
 local UiLayout      = require("client.blade100.ui_layout")
 local EuiPrimitives = require("client.blade100.eui_primitives")
+local CombatJuice2D = require("client.blade100.combat_juice_2d")
 
 local STYLE = UiStyle.STYLE
 local COLOR = UiStyle.COLOR
-local COMBAT_JUICE = VisualAssets.COMBAT_JUICE or {}
 
 local UiHudView = {}
 UiHudView.__index = UiHudView
@@ -28,21 +28,9 @@ local TIP_THROTTLE_SECONDS = 0.8
 local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 8, 10)
 local REFORGE_DURATION = Config.REFORGE_DURATION or 3.0
 local MAX_SHIELD_DURATION = Config.MAX_SHIELD_DURATION or 15.0
-local HP_FLASH_DURATION = 0.35
-local HP_DELTA_DURATION = 0.85
 
-local FCT_POOL_SIZE = COMBAT_JUICE.FCT_POOL_SIZE or 10
-local FCT_LIFETIME = COMBAT_JUICE.FCT_LIFETIME or 0.75
-local FCT_RISE_PIXELS = COMBAT_JUICE.FCT_RISE_PIXELS or 76.0
-local FCT_OFFSET_X = { 0, -54, 54, -92, 92, -30, 30, -76, 76, 0 }
-local FCT_OFFSET_Y = { 0, 14, -10, 22, -18, 8, -14, 18, -8, 12 }
-
-local VIGNETTE_DIRS = {
-  { biasKey = "top",    nodeKey = "img_hitVignetteTop",    visKey = "vignetteTopVis",    opKey = "vignetteTopOp" },
-  { biasKey = "bottom", nodeKey = "img_hitVignetteBottom", visKey = "vignetteBottomVis", opKey = "vignetteBottomOp" },
-  { biasKey = "left",   nodeKey = "img_hitVignetteLeft",   visKey = "vignetteLeftVis",   opKey = "vignetteLeftOp" },
-  { biasKey = "right",  nodeKey = "img_hitVignetteRight",  visKey = "vignetteRightVis",  opKey = "vignetteRightOp" },
-}
+local FCT_POOL_SIZE = CombatJuice2D.FCT_POOL_SIZE
+local FCT_OUTLINE_COLOR = CombatJuice2D.FCT_OUTLINE_COLOR
 
 local floor = math.floor
 local ceil = math.ceil
@@ -97,7 +85,6 @@ end
 
 local BTN_PRESS_TINT = make_rgba(218, 202, 178, 255)
 local BTN_WHITE_TINT = make_rgba(255, 255, 255, 255)
-local FCT_OUTLINE_COLOR = make_rgba(20, 22, 30, 235)
 
 local build_api = EuiPrimitives.build_api
 local resolve_resolution = EuiPrimitives.resolve_resolution
@@ -342,19 +329,8 @@ function UiHudView.new()
   self._localUserId = nil
   self._bannerExpireAt = nil
   self._bannerRemain = 0
-  self._hpTargetPct = 100
-  self._hpGhostPct = 100
-  self._hpGhostHoldUntil = 0.0
-  self._hpGhostInitialized = false
-  self._lastHealthVal = nil
-  self._hpFlashRemain = 0.0
-  self._hpFlashKind = nil
-  self._hpDeltaRemain = 0.0
   self._statsExpanded = true
-  self._vignetteAlpha = 0.0
-  self._vignetteBias = { top = 1.0, bottom = 1.0, left = 1.0, right = 1.0 }
-  self._fctSlots = {}
-  self._fctSeq = 0
+  self._juice = nil
   self.lastHudStats = nil
   return self
 end
@@ -436,19 +412,8 @@ local function init_instance(self, ctx)
   self._localUserId = ctx.localUserId
   self._bannerExpireAt = nil
   self._bannerRemain = 0
-  self._hpTargetPct = 100
-  self._hpGhostPct = 100
-  self._hpGhostHoldUntil = 0.0
-  self._hpGhostInitialized = false
-  self._lastHealthVal = nil
-  self._hpFlashRemain = 0.0
-  self._hpFlashKind = nil
-  self._hpDeltaRemain = 0.0
   self._statsExpanded = true
-  self._vignetteAlpha = 0.0
-  self._vignetteBias = { top = 1.0, bottom = 1.0, left = 1.0, right = 1.0 }
-  self._fctSlots = {}
-  self._fctSeq = 0
+  self._juice = nil
   self.lastHudStats = nil
 
   -- 1. 战斗 HUD 根容器（全屏透传触摸，不阻挡摇杆/跳跃/相机）
@@ -1489,18 +1454,11 @@ local function init_instance(self, ctx)
     touchEnabled = false,
     zOrder       = 40,
   })
-  for i = 1, #VIGNETTE_DIRS do
-    local d = VIGNETTE_DIRS[i]
-    self.cache[d.visKey] = false
-    self.cache[d.opKey] = 0.0
-  end
-
   -- 11. 定长对象池 Floating Combat Text (FCT)，Init 期一次性预建，运行期零 CreateUnit
   self.nodes.fctLabels = {}
   local fctW = math.max(120, floor(240 * scale + 0.5))
   local fctH = math.max(24, floor(48 * scale + 0.5))
   local fctInitFs = scale_font(26, scale)
-  local fctInitColorKey = color_key(COLOR.FCT_ATTACK)
   local initX, initY = fullW * 0.5, fullH * 0.5
   for i = 1, FCT_POOL_SIZE do
     local fctName = "label_fct_" .. tostring(i)
@@ -1525,25 +1483,14 @@ local function init_instance(self, ctx)
     }, api)
     self.nodes[fctName] = fctNode
     self.nodes.fctLabels[i] = fctNode
-    self._fctSlots[i] = {
-      node      = fctNode,
-      active    = false,
-      visible   = false,
-      seq       = 0,
-      spawnTime = 0.0,
-      duration  = FCT_LIFETIME,
-      baseX     = initX,
-      baseY     = initY,
-      driftX    = 0.0,
-      riseY     = FCT_RISE_PIXELS * scale,
-      posX      = initX,
-      posY      = initY,
-      opacity   = 1.0,
-      text      = "",
-      fontSize  = fctInitFs,
-      colorKey  = fctInitColorKey,
-    }
   end
+
+  self._juice = CombatJuice2D.new({
+    nodes       = self.nodes,
+    api         = api,
+    layout      = layout,
+    localUserId = ctx.localUserId,
+  })
 
   self.initialized = true
   return true
@@ -1580,19 +1527,8 @@ local function destroy_instance(self)
   self._localUserId = nil
   self._bannerExpireAt = nil
   self._bannerRemain = 0
-  self._hpTargetPct = 100
-  self._hpGhostPct = 100
-  self._hpGhostHoldUntil = 0.0
-  self._hpGhostInitialized = false
-  self._lastHealthVal = nil
-  self._hpFlashRemain = 0.0
-  self._hpFlashKind = nil
-  self._hpDeltaRemain = 0.0
   self._statsExpanded = true
-  self._vignetteAlpha = 0.0
-  self._vignetteBias = { top = 1.0, bottom = 1.0, left = 1.0, right = 1.0 }
-  self._fctSlots = {}
-  self._fctSeq = 0
+  self._juice = nil
   self.lastHudStats = nil
 end
 
@@ -1615,58 +1551,17 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   local scale = layout.scale
 
   -- 1. 血条、Ghost Bar 延迟追赶与无敌护盾叠加条
-  local health = max(0, to_finite(hudStats.health, 0))
-  local maxHealth = max(1, to_finite(hudStats.maxHealth, 100))
-  local hpPct = max(0, min(100, (health / maxHealth) * 100))
-  set_percent(cache, "hpPercent", nodes.bar_hp, hpPct)
-
-  local holdSeconds = COMBAT_JUICE.GHOST_BAR_HOLD_SECONDS or 0.28
-  if not self._hpGhostInitialized then
-    self._hpGhostInitialized = true
-    self._hpTargetPct = hpPct
-    self._hpGhostPct = hpPct
-    self._hpGhostHoldUntil = self._lastNow or 0.0
-    set_ghost_percent(cache, "hpGhostPercent", nodes.bar_hpGhost, hpPct, true)
-  elseif hpPct < self._hpTargetPct then
-    if self._hpGhostPct < self._hpTargetPct then
-      self._hpGhostPct = self._hpTargetPct
-      set_ghost_percent(cache, "hpGhostPercent", nodes.bar_hpGhost, self._hpGhostPct, true)
-    end
-    self._hpGhostHoldUntil = (self._lastNow or 0.0) + holdSeconds
-    self._hpTargetPct = hpPct
+  local hpPct, hpCurInt, hpMaxInt
+  if self._juice then
+    hpPct, hpCurInt, hpMaxInt = self._juice:sync_hp(hudStats.health, hudStats.maxHealth, now)
   else
-    self._hpTargetPct = hpPct
-    if hpPct >= self._hpGhostPct then
-      self._hpGhostPct = hpPct
-      set_ghost_percent(cache, "hpGhostPercent", nodes.bar_hpGhost, hpPct, true)
-    end
+    local health = max(0, to_finite(hudStats.health, 0))
+    local maxHealth = max(1, to_finite(hudStats.maxHealth, 100))
+    hpPct = max(0, min(100, (health / maxHealth) * 100))
+    hpCurInt = to_int(ceil(health), 0)
+    hpMaxInt = to_int(ceil(maxHealth), 100)
   end
-
-  local hpCurInt = to_int(ceil(health), 0)
-  local hpMaxInt = to_int(ceil(maxHealth), 100)
-  if self._lastHealthVal ~= nil and hpCurInt ~= self._lastHealthVal then
-    local diff = hpCurInt - self._lastHealthVal
-    if diff < 0 then
-      self._hpFlashRemain = HP_FLASH_DURATION
-      self._hpFlashKind = "damage"
-      self._hpDeltaRemain = HP_DELTA_DURATION
-      set_color(cache, "hpOuterColor", nodes.panel_topBarOuter, COLOR.HP_FLASH_DAMAGE, api)
-      set_text(cache, "hpDeltaText", nodes.label_hpDelta, str_format("-%d", -diff))
-      set_color(cache, "hpDeltaColor", nodes.label_hpDelta, COLOR.FCT_VICTIM, api, "TextColor")
-      set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, 1.0)
-      set_visible(cache, "hpDeltaVisible", nodes.label_hpDelta, true)
-    elseif diff > 0 then
-      self._hpFlashRemain = HP_FLASH_DURATION
-      self._hpFlashKind = "heal"
-      self._hpDeltaRemain = HP_DELTA_DURATION
-      set_color(cache, "hpOuterColor", nodes.panel_topBarOuter, COLOR.HP_FLASH_HEAL, api)
-      set_text(cache, "hpDeltaText", nodes.label_hpDelta, str_format("+%d", diff))
-      set_color(cache, "hpDeltaColor", nodes.label_hpDelta, COLOR.FCT_HEAL, api, "TextColor")
-      set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, 1.0)
-      set_visible(cache, "hpDeltaVisible", nodes.label_hpDelta, true)
-    end
-  end
-  self._lastHealthVal = hpCurInt
+  set_percent(cache, "hpPercent", nodes.bar_hp, hpPct)
 
   if cache._hpCur ~= hpCurInt or cache._hpMax ~= hpMaxInt then
     cache._hpCur = hpCurInt
@@ -2068,211 +1963,6 @@ local function update_mini_board_instance(self, leaderState, boardState, localUs
   set_text(cache, "miniSelfText", nodes.label_miniSelf, selfText)
 end
 
-local function trigger_damage_vignette(self, ev)
-  local nodes = self.nodes
-  local cache = self.cache
-  local maxHp = to_finite(ev.maxHealth, 0)
-  if maxHp <= 0 and self.lastHudStats then
-    maxHp = to_finite(self.lastHudStats.maxHealth, 0)
-  end
-  maxHp = max(1, maxHp)
-  local dmg = max(0, to_finite(ev.damage, 0))
-  local ratio = max(0, min(1, dmg / maxHp))
-
-  local baseA = COMBAT_JUICE.VIGNETTE_BASE_ALPHA or 0.42
-  local maxA = COMBAT_JUICE.VIGNETTE_MAX_ALPHA or 0.78
-  local heavyRatio = max(0.05, COMBAT_JUICE.HEAVY_HIT_HP_RATIO or 0.25)
-  local intensity = min(1.0, ratio / heavyRatio)
-  local targetAlpha = baseA + (maxA - baseA) * intensity
-
-  self._vignetteAlpha = max(self._vignetteAlpha or 0.0, targetAlpha)
-
-  local dx = ev.hitDirX
-  local dz = ev.hitDirZ
-  if not is_finite_number(dx) or not is_finite_number(dz) then
-    if is_finite_number(ev.x) and is_finite_number(ev.z) and is_finite_number(ev.attackerX) and is_finite_number(ev.attackerZ) then
-      dx = ev.x - ev.attackerX
-      dz = ev.z - ev.attackerZ
-    end
-  end
-
-  local bias = self._vignetteBias
-  if is_finite_number(dx) and is_finite_number(dz) then
-    local len = math.sqrt(dx * dx + dz * dz)
-    if len > 1e-6 then
-      local nx = dx / len
-      local nz = dz / len
-      -- hitDir 由攻击者指向受击者，来向取反；EggyUI 屏幕 +X 向右、+Y 向上（对应世界 -Z）
-      local inScreenX = -nx
-      local inScreenY = nz
-      bias.right  = 0.65 + 0.35 * max(0, inScreenX)
-      bias.left   = 0.65 + 0.35 * max(0, -inScreenX)
-      bias.top    = 0.65 + 0.35 * max(0, inScreenY)
-      bias.bottom = 0.65 + 0.35 * max(0, -inScreenY)
-    else
-      bias.top, bias.bottom, bias.left, bias.right = 1.0, 1.0, 1.0, 1.0
-    end
-  else
-    bias.top, bias.bottom, bias.left, bias.right = 1.0, 1.0, 1.0, 1.0
-  end
-
-  local alpha = self._vignetteAlpha
-  for i = 1, #VIGNETTE_DIRS do
-    local d = VIGNETTE_DIRS[i]
-    local node = nodes[d.nodeKey]
-    local op = max(0.0, min(1.0, alpha * (bias[d.biasKey] or 1.0)))
-    set_visible(cache, d.visKey, node, true)
-    set_opacity(cache, d.opKey, node, op)
-  end
-end
-
-local function spawn_fct(self, text, colorRgb, fontSize, originX, originY, spawnNow)
-  local slots = self._fctSlots
-  if not slots or #slots == 0 then
-    return
-  end
-
-  local chosen = nil
-  for i = 1, #slots do
-    if not slots[i].active then
-      chosen = slots[i]
-      break
-    end
-  end
-  if not chosen then
-    -- 对象池满时按 (spawnTime, seq) 淘汰最老槽位，避免创建新节点或频繁跳过同槽
-    local oldest = slots[1]
-    for i = 2, #slots do
-      local s = slots[i]
-      if s.spawnTime < oldest.spawnTime or (s.spawnTime == oldest.spawnTime and s.seq < oldest.seq) then
-        oldest = s
-      end
-    end
-    chosen = oldest
-  end
-
-  local scale = (self.layout and self.layout.scale) or 1.0
-  self._fctSeq = (self._fctSeq or 0) + 1
-  local offsetIdx = ((self._fctSeq - 1) % #FCT_OFFSET_X) + 1
-  local offX = FCT_OFFSET_X[offsetIdx] * scale
-  local offY = FCT_OFFSET_Y[offsetIdx] * scale
-  local baseX = originX + offX
-  local baseY = originY + offY
-
-  chosen.active = true
-  chosen.seq = self._fctSeq
-  chosen.spawnTime = spawnNow
-  chosen.duration = FCT_LIFETIME
-  chosen.baseX = baseX
-  chosen.baseY = baseY
-  chosen.driftX = offX * 0.25
-  chosen.riseY = FCT_RISE_PIXELS * scale
-
-  local node = chosen.node
-  if not node then
-    return
-  end
-
-  local api = self.api
-  local s = tostring(text)
-  if chosen.text ~= s then
-    chosen.text = s
-    node.Text = s
-  end
-
-  local cKey = color_key(colorRgb)
-  if chosen.colorKey ~= cKey then
-    chosen.colorKey = cKey
-    node.TextColor = UiStyle.ToColor(api, colorRgb)
-  end
-
-  local fs = scale_font(fontSize, scale)
-  if chosen.fontSize ~= fs then
-    chosen.fontSize = fs
-    node.FontSize = fs
-  end
-
-  if abs(baseX - chosen.posX) > 0.5 or abs(baseY - chosen.posY) > 0.5 then
-    chosen.posX = baseX
-    chosen.posY = baseY
-    node.Position = UiStyle.ToVector2(api, baseX, baseY)
-  end
-
-  if chosen.opacity ~= 1.0 then
-    chosen.opacity = 1.0
-    node.Opacity = 1.0
-  end
-
-  if chosen.visible ~= true then
-    chosen.visible = true
-    node.Visible = true
-  end
-end
-
-local function process_combat_juice(self, ev, localId, tNow)
-  -- 仅针对本地参与事件触发红晕与 FCT，旁观/路人事件绝不占用槽位
-  if localId == nil then
-    return
-  end
-  local layout = self.layout
-  if not layout then
-    return
-  end
-  local sw, sh = layout.sw, layout.sh
-  local cx = sw * 0.5
-  local evType = ev.type
-
-  if evType == "player_hit" then
-    local dmg = to_round_int(max(0, to_finite(ev.damage, 0)), 0)
-    local maxHp = to_finite(ev.maxHealth, 0)
-    if maxHp <= 0 and self.lastHudStats then
-      maxHp = to_finite(self.lastHudStats.maxHealth, 0)
-    end
-    local heavyDmg = COMBAT_JUICE.HEAVY_HIT_DAMAGE_THRESHOLD or 25
-    local heavyRatio = COMBAT_JUICE.HEAVY_HIT_HP_RATIO or 0.25
-    local isHeavy = (dmg >= heavyDmg) or (maxHp > 0 and (dmg / maxHp) >= heavyRatio)
-
-    if ids_match(ev.attackerId, localId) then
-      local txt = isHeavy and str_format("-%d!", dmg) or str_format("-%d", dmg)
-      local clr = isHeavy and COLOR.FCT_ATTACK_HEAVY or COLOR.FCT_ATTACK
-      local fs = isHeavy and 32 or 26
-      spawn_fct(self, txt, clr, fs, cx, sh * 0.58, tNow)
-    end
-    if ids_match(ev.victimId, localId) then
-      spawn_fct(self, str_format("-%d", dmg), COLOR.FCT_VICTIM, 28, cx, sh * 0.42, tNow)
-      trigger_damage_vignette(self, ev)
-    end
-  elseif evType == "ice_hit" then
-    if ids_match(ev.attackerId, localId) then
-      local dmg = to_round_int(max(0, to_finite(ev.damage, 0)), 0)
-      spawn_fct(self, str_format("-%d", dmg), COLOR.FCT_ICE, 24, cx, sh * 0.56, tNow)
-    end
-  elseif evType == "blade_break" then
-    if ids_match(ev.ownerId, localId) then
-      spawn_fct(self, "断刀!", COLOR.FCT_BREAK, 28, cx, sh * 0.46, tNow)
-    end
-  elseif evType == "player_kill" then
-    if ids_match(ev.killerId, localId) then
-      local txt = ev.isDoubleKill and "双杀!" or "击杀!"
-      spawn_fct(self, txt, COLOR.FCT_KILL, 34, cx, sh * 0.62, tNow)
-    end
-  elseif evType == "ice_break" then
-    if ids_match(ev.killerId, localId) then
-      local healAmt = floor(to_finite(ev.healAmount, 0))
-      if healAmt > 0 then
-        spawn_fct(self, str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow)
-      end
-    end
-  elseif evType == "loot_drop_pickup" then
-    if ids_match(ev.userId, localId) then
-      local healAmt = floor(to_finite(ev.healAmount, 0))
-      if healAmt > 0 then
-        spawn_fct(self, str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow)
-      end
-    end
-  end
-end
-
 local function push_fx_event_instance(self, ev, localUserId, now)
   if not self.initialized or type(ev) ~= "table" then
     return
@@ -2289,7 +1979,9 @@ local function push_fx_event_instance(self, ev, localUserId, now)
     effLocalId = self._localUserId
   end
 
-  process_combat_juice(self, ev, effLocalId, tNow)
+  if self._juice then
+    self._juice:push_fx_event(ev, effLocalId, tNow)
+  end
 
   local msg, dur, isHighPrio, tagLabel = format_fx_message(ev, effLocalId)
   if not msg or msg == "" then
@@ -2374,106 +2066,8 @@ local function step_instance(self, now, dt)
     tNow = prevNow or 0
   end
 
-  local nodes = self.nodes
-  local cache = self.cache
-  local api = self.api
-
-  -- 1. 血条 Ghost Bar 延迟追赶与增减动效衰减
-  if self._hpGhostInitialized and self._hpGhostPct > self._hpTargetPct and effDt > 0 and tNow >= (self._hpGhostHoldUntil or 0) then
-    local speed = COMBAT_JUICE.GHOST_BAR_CATCHUP_SPEED or 55.0
-    self._hpGhostPct = max(self._hpTargetPct, self._hpGhostPct - speed * effDt)
-    local reached = (self._hpGhostPct <= self._hpTargetPct + 1e-6)
-    if reached then
-      self._hpGhostPct = self._hpTargetPct
-    end
-    set_ghost_percent(cache, "hpGhostPercent", nodes.bar_hpGhost, self._hpGhostPct, reached)
-  end
-
-  if (self._hpFlashRemain or 0) > 0 and effDt > 0 then
-    self._hpFlashRemain = max(0.0, self._hpFlashRemain - effDt)
-    if self._hpFlashRemain <= 0 then
-      self._hpFlashKind = nil
-      set_color(cache, "hpOuterColor", nodes.panel_topBarOuter, STYLE.WOOD_OUTER_COLOR, api)
-    end
-  end
-
-  if (self._hpDeltaRemain or 0) > 0 and effDt > 0 then
-    self._hpDeltaRemain = max(0.0, self._hpDeltaRemain - effDt)
-    if self._hpDeltaRemain <= 0 then
-      set_visible(cache, "hpDeltaVisible", nodes.label_hpDelta, false)
-      set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, 0.0)
-    else
-      local ratio = self._hpDeltaRemain / HP_DELTA_DURATION
-      local op = (ratio < 0.4) and max(0.0, min(1.0, ratio / 0.4)) or 1.0
-      set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, op)
-    end
-  end
-
-  -- 2. 受击边缘红晕衰减（归零时强制 Visible = false）
-  if (self._vignetteAlpha or 0) > 0 and effDt > 0 then
-    local decay = COMBAT_JUICE.VIGNETTE_DECAY_PER_SEC or 1.8
-    self._vignetteAlpha = max(0.0, self._vignetteAlpha - decay * effDt)
-    if self._vignetteAlpha <= 0 then
-      self._vignetteAlpha = 0.0
-      for i = 1, #VIGNETTE_DIRS do
-        local d = VIGNETTE_DIRS[i]
-        local node = nodes[d.nodeKey]
-        set_visible(cache, d.visKey, node, false)
-        set_opacity(cache, d.opKey, node, 0.0)
-      end
-    else
-      local bias = self._vignetteBias
-      local alpha = self._vignetteAlpha
-      for i = 1, #VIGNETTE_DIRS do
-        local d = VIGNETTE_DIRS[i]
-        local node = nodes[d.nodeKey]
-        set_opacity(cache, d.opKey, node, max(0.0, min(1.0, alpha * (bias[d.biasKey] or 1.0))))
-      end
-    end
-  end
-
-  -- 3. 定长 FCT 对象池步进（EggyUI +Y 向上，缓出上浮 + 尾段 40% 淡出）
-  local slots = self._fctSlots
-  if slots then
-    for i = 1, #slots do
-      local slot = slots[i]
-      if slot.active then
-        local dur = slot.duration
-        local progress = (dur > 0) and ((tNow - slot.spawnTime) / dur) or 1.0
-        if progress < 0 then
-          progress = 0
-        end
-        if progress >= 1.0 then
-          slot.active = false
-          if slot.visible ~= false then
-            slot.visible = false
-            slot.node.Visible = false
-          end
-          if slot.opacity ~= 0 then
-            slot.opacity = 0
-            slot.node.Opacity = 0
-          end
-        else
-          local inv = 1.0 - progress
-          local easeOut = 1.0 - inv * inv
-          local newX = slot.baseX + slot.driftX * progress
-          local newY = slot.baseY + slot.riseY * easeOut
-          if abs(newX - slot.posX) > 0.5 or abs(newY - slot.posY) > 0.5 then
-            slot.posX = newX
-            slot.posY = newY
-            slot.node.Position = UiStyle.ToVector2(api, newX, newY)
-          end
-          local newOp = 1.0
-          if progress >= 0.6 then
-            newOp = max(0.0, min(1.0, 1.0 - (progress - 0.6) / 0.4))
-          end
-          if abs(newOp - slot.opacity) > 0.01 or (newOp == 0 and slot.opacity ~= 0) or (newOp == 1 and slot.opacity ~= 1) then
-            slot.opacity = newOp
-            slot.node.Opacity = newOp
-          end
-        end
-      end
-    end
+  if self._juice then
+    self._juice:step(now, dt)
   end
 end
 
@@ -2490,6 +2084,9 @@ end
 
 function UiHudView:SetLocalUserId(localUserId)
   self._localUserId = localUserId
+  if self._juice then
+    self._juice:set_local_user_id(localUserId)
+  end
 end
 
 function UiHudView:UpdateHud(stats, bMask, now)

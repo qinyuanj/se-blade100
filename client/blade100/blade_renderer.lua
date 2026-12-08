@@ -2,6 +2,7 @@
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
 local VisualAssets = require("client.blade100.visual_assets")
+local CombatJuice2D = require("client.blade100.combat_juice_2d")
 
 local BladeRenderer = {}
 BladeRenderer.__index = BladeRenderer
@@ -68,20 +69,7 @@ local function smoothstep01(u)
   return u * u * (3.0 - 2.0 * u)
 end
 
-local function is_heavy_hit(ev)
-  local dmg = ev.damage
-  if type(dmg) ~= "number" or dmg <= 0.0 then
-    return false
-  end
-  if dmg >= HEAVY_HIT_DAMAGE_THRESHOLD then
-    return true
-  end
-  local maxHp = ev.maxHealth
-  if type(maxHp) == "number" and maxHp > 0.0 and (dmg / maxHp) >= HEAVY_HIT_HP_RATIO then
-    return true
-  end
-  return false
-end
+local is_heavy_hit = CombatJuice2D.is_heavy_hit
 
 ---计算冰块纯视觉 Squash and Stretch 曲线倍率，返回 mulY, mulXZ, finished
 function BladeRenderer.compute_ice_squash_multipliers(elapsed)
