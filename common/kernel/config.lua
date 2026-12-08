@@ -420,9 +420,10 @@ Config.ICE_VISUALS = {
 }
 
 Config.SOUL_ORB_VISUAL = {
-  meshId = "official://mesh/90001",
-  skinId = "official://skin/90001_0",
-  scale = 0.80,
+  -- ugc_钻石体（包围盒半长 3.00 x 2.50 x 3.00）
+  meshId = "official://mesh/59302",
+  skinId = "official://skin/59302_0",
+  scale = 0.28,
   offsetY = 0.0,
   color = { r = 255, g = 215, b = 90 },
   accentColor = { r = 175, g = 90, b = 255 },
@@ -431,13 +432,14 @@ Config.SOUL_ORB_VISUAL = {
   alpha = 0.95,
 }
 
--- 统一世界掉落物与冰箱前置预览视觉规格（全部复用已验证通过的合法资产 ID）
+-- 统一世界掉落物与冰箱前置预览视觉规格（全部复用已验证通过的合法官方资产 ID）
 Config.LOOT_DROP_VISUALS = {
   blade_level = {
     label = "攻+1",
-    meshId = "official://mesh/90001",
-    skinId = "official://skin/90001_0",
-    scale = 0.78,
+    -- UGC_暴怒神符（包围盒半长 0.68 x 1.20 x 0.80）
+    meshId = "official://mesh/57985",
+    skinId = "official://skin/57985_0",
+    scale = 0.75,
     color = { r = 255, g = 95, b = 70 },
     accentColor = { r = 255, g = 180, b = 120 },
     glow = true,
@@ -445,9 +447,10 @@ Config.LOOT_DROP_VISUALS = {
   },
   blade_count = {
     label = "刀+1",
-    meshId = "official://mesh/90001",
-    skinId = "official://skin/90001_0",
-    scale = 0.78,
+    -- 哥特长剑（包围盒半长 0.50 x 7.00 x 1.50）
+    meshId = "official://mesh/57363",
+    skinId = "official://skin/57363_0",
+    scale = 0.18,
     color = { r = 75, g = 185, b = 255 },
     accentColor = { r = 175, g = 230, b = 255 },
     glow = true,
@@ -455,9 +458,10 @@ Config.LOOT_DROP_VISUALS = {
   },
   blade_speed = {
     label = "速+1",
-    meshId = "official://mesh/90001",
-    skinId = "official://skin/90001_0",
-    scale = 0.74,
+    -- 雷电（包围盒半长 0.58 x 2.15 x 0.17）
+    meshId = "official://mesh/400794",
+    skinId = "official://skin/400794_0",
+    scale = 0.48,
     color = { r = 80, g = 240, b = 225 },
     accentColor = { r = 185, g = 255, b = 245 },
     glow = false,
@@ -465,9 +469,10 @@ Config.LOOT_DROP_VISUALS = {
   },
   blade_length = {
     label = "长+1",
-    meshId = "official://mesh/90001",
-    skinId = "official://skin/90001_0",
-    scale = 0.74,
+    -- 哥特骑枪（包围盒半长 1.00 x 6.50 x 1.00）
+    meshId = "official://mesh/57365",
+    skinId = "official://skin/57365_0",
+    scale = 0.20,
     color = { r = 195, g = 105, b = 255 },
     accentColor = { r = 230, g = 180, b = 255 },
     glow = false,
@@ -475,9 +480,10 @@ Config.LOOT_DROP_VISUALS = {
   },
   walk_speed = {
     label = "移+1",
-    meshId = "official://mesh/90001",
-    skinId = "official://skin/90001_0",
-    scale = 0.72,
+    -- 加速鞋（包围盒半长 1.88 x 1.42 x 1.08）
+    meshId = "official://mesh/400807",
+    skinId = "official://skin/400807_0",
+    scale = 0.48,
     color = { r = 110, g = 235, b = 120 },
     accentColor = { r = 190, g = 255, b = 195 },
     glow = false,
@@ -485,9 +491,10 @@ Config.LOOT_DROP_VISUALS = {
   },
   max_health = {
     label = "血+1",
-    meshId = "official://mesh/90001",
-    skinId = "official://skin/90001_0",
-    scale = 0.74,
+    -- 爱心水晶
+    meshId = "official://mesh/59472",
+    skinId = "official://skin/59472_0",
+    scale = 0.30,
     color = { r = 255, g = 110, b = 165 },
     accentColor = { r = 255, g = 190, b = 215 },
     glow = false,
@@ -495,9 +502,10 @@ Config.LOOT_DROP_VISUALS = {
   },
   shield = {
     label = "护盾",
-    meshId = "official://mesh/90001",
-    skinId = "official://skin/90001_0",
-    scale = 0.85,
+    -- 哥特盾牌（包围盒半长 0.50 x 2.50 x 2.00）
+    meshId = "official://mesh/57362",
+    skinId = "official://skin/57362_0",
+    scale = 0.42,
     color = { r = 255, g = 215, b = 65 },
     accentColor = { r = 255, g = 245, b = 170 },
     glow = true,
@@ -505,9 +513,10 @@ Config.LOOT_DROP_VISUALS = {
   },
   heal_all = {
     label = "满血",
-    meshId = "official://mesh/90001",
-    skinId = "official://skin/90001_0",
-    scale = 0.75,
+    -- 小型加血包
+    meshId = "official://mesh/400620",
+    skinId = "official://skin/400620_0",
+    scale = 0.65,
     color = { r = 70, g = 240, b = 140 },
     accentColor = { r = 180, g = 255, b = 210 },
     glow = false,
