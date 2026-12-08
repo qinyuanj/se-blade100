@@ -958,25 +958,9 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.are.equal("slow", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
   end)
 
-  it("ice_hit 驱动冰块压扁->过冲->还原纯视觉 Squash and Stretch 并同步池 spec 与世界回调，ice_break 即时清理", function()
+  it("ice_hit 驱动冰块压扁->过冲->还原纯视觉 Squash and Stretch 并驱动世界缩放回调，ice_break 即时清理", function()
     local cHost = make_fake_client_host({ start_time = 10.0, snapshots = {} })
-    local iceInputs = {
-      { id = "ice_n", kind = "normal", x = 4.0, y = 2.0, z = 0.0, hp = 20, maxHp = 30 },
-      { id = "ice_r", kind = "rare", x = 6.0, y = 2.0, z = 0.0, hp = 60, maxHp = 80 },
-    }
-    local iceUnits = {}
     local scaleCalls = {}
-    function cHost.get_ice_render_inputs() return iceInputs end
-    function cHost.create_ice_unit()
-      local u = { visible = false, lastSpec = nil }
-      return u
-    end
-    function cHost.update_ice_unit(u, spec)
-      u.visible = true
-      u.lastSpec = spec
-      iceUnits[spec.id] = u
-    end
-    function cHost.hide_ice_unit(u) u.visible = false end
     function cHost.apply_ice_visual_scale(iceId, sx, sy, sz, kind)
       scaleCalls[#scaleCalls + 1] = { iceId = iceId, sx = sx, sy = sy, sz = sz, kind = kind }
     end
@@ -987,14 +971,11 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     -- 1) 压缩阶段（t = 10.03）
     cHost:set_time(10.03)
     renderer:on_frame()
-    local specN = iceUnits.ice_n.lastSpec
     local callN1 = scaleCalls[#scaleCalls]
     assert.are.equal("ice_n", callN1.iceId)
     assert.is_true(callN1.sy < 1.2)
     assert.is_true(callN1.sx > 1.2)
     assert.is_near(callN1.sx, callN1.sz, 1e-6)
-    assert.is_near(callN1.sx, specN.scaleX, 1e-6)
-    assert.is_near(callN1.sy, specN.scaleY, 1e-6)
 
     -- 2) 回弹过冲阶段（t = 10.12，到达 OVERSHOOT_END 峰值）
     cHost:set_time(10.12)
@@ -1002,7 +983,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     local callN2 = scaleCalls[#scaleCalls]
     assert.is_true(callN2.sy > 1.2)
     assert.is_true(callN2.sx < 1.2)
-    assert.is_near(callN2.sy, iceUnits.ice_n.lastSpec.scaleY, 1e-6)
 
     -- 3) 动画结束精准恢复原始缩放并自动释放状态，后续帧不再写缩放
     cHost:set_time(10.18)
@@ -1011,7 +991,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.is_near(1.2, callN3.sx, 1e-6)
     assert.is_near(1.2, callN3.sy, 1e-6)
     assert.is_near(1.2, callN3.sz, 1e-6)
-    assert.is_near(1.2, iceUnits.ice_n.lastSpec.scaleY, 1e-6)
 
     local countAfterDone = #scaleCalls
     cHost:set_time(10.22)
@@ -1027,7 +1006,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
 
     renderer:on_combat_fx({ type = "ice_break", iceId = "ice_r" }, 10.25)
     local countBeforeBreakFrame = #scaleCalls
-    iceInputs = { iceInputs[1] }
     cHost:set_time(10.26)
     renderer:on_frame()
     assert.are.equal(countBeforeBreakFrame, #scaleCalls)
@@ -1087,5 +1065,65 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     cHost:set_time(1.70)
     renderer:on_combat_fx({ type = "blade_break", ownerId = "p1", attackerId = "e2" }, 1.70)
     assert.is_true(renderer:is_hitstop_active(1.70))
+  end)
+
+  it("构造注入 opts.getLeaderState 与 opts.onLeaderArrow 驱动榜首箭头，且仅从 clientHost 解析 localUserId", function()
+    local cHost = make_fake_client_host({
+      start_time = 5.0,
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = {},
+    })
+    cHost.localUserId = "local_p1"
+
+    local fallbackLeader = {
+      userId = "leader_remote",
+      x = 40.0,
+      y = 2.0,
+      z = 0.0,
+      state = Config.PLAYER_STATE.ALIVE,
+    }
+    local arrowSpecs = {}
+    local renderer = BladeRenderer.new(cHost, {
+      getLeaderState = function()
+        return fallbackLeader
+      end,
+      onLeaderArrow = function(spec)
+        arrowSpecs[#arrowSpecs + 1] = spec
+      end,
+    })
+
+    -- 1) 无快照内领跑者时回退读取 opts.getLeaderState，并通过 opts.onLeaderArrow 推送箭头
+    renderer:on_frame()
+    assert.are.equal(1, #arrowSpecs)
+    assert.is_true(arrowSpecs[1].visible)
+    assert.is_near(40.0, arrowSpecs[1].distance, 1e-6)
+
+    -- 2) 领跑者为本地玩家时，从 clientHost.localUserId 判定并隐藏箭头（不依赖 self.hud）
+    fallbackLeader = {
+      userId = "local_p1",
+      x = 0.0,
+      y = 2.0,
+      z = 0.0,
+      state = Config.PLAYER_STATE.ALIVE,
+    }
+    renderer:on_frame()
+    assert.are.equal(2, #arrowSpecs)
+    assert.is_false(arrowSpecs[2].visible)
+
+    -- 3) 快照中存在 B_IsLeader 时优先采用实时快照坐标
+    local snapLeader = make_alive_snapshot("leader_live", 0.0, 25.0, 0.0)
+    snapLeader.attrs.B_IsLeader = true
+    cHost:set_snapshots({ snapLeader })
+    renderer:on_frame()
+    assert.are.equal(3, #arrowSpecs)
+    assert.is_true(arrowSpecs[3].visible)
+    assert.is_near(25.0, arrowSpecs[3].distance, 1e-6)
+
+    -- 4) 未设置 clientHost.localUserId 时，即使外部挂载了 renderer.hud 也不会穿透读取 self.hud.host.localUserId
+    local cHostNoUid = make_fake_client_host({ start_time = 2.0, snapshots = {} })
+    local r2 = BladeRenderer.new(cHostNoUid)
+    r2.hud = { host = { localUserId = "ghost_uid" } }
+    r2:on_combat_fx({ type = "player_kill", killerId = "ghost_uid", victimId = "e2" }, 2.0)
+    assert.is_false(r2:is_hitstop_active(2.0))
   end)
 end)

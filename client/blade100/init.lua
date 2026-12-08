@@ -599,7 +599,6 @@ local function mount_session(opts)
   if ownsClientHost then
     ownedClientHostRef = clientHost
   end
-  local renderer = BladeRenderer.new(clientHost)
   local rootNode = opts.rootNode or get_eui_root(e)
 
   local uiBridge = nil
@@ -618,21 +617,30 @@ local function mount_session(opts)
     fxPlayer = FxPlayer.new(opts.fxHost or FxPlayer.create_se_host(e, clientHost))
     fxPlayerRef = fxPlayer
   end
+  local renderer = nil
   local prevCombatFx = uiHost.on_combat_fx
   uiHost.on_combat_fx = function(ev)
     if prevCombatFx then
       prevCombatFx(ev)
     end
     local now = clientHost.get_server_time and clientHost.get_server_time() or nil
-    renderer:on_combat_fx(ev, now)
+    if renderer then
+      renderer:on_combat_fx(ev, now)
+    end
     if fxPlayer then
       fxPlayer:handle_event(ev)
     end
   end
 
   local hud = HudController.new(uiHost)
-  renderer.hud = hud
-  renderer.fxPlayer = fxPlayer
+  renderer = BladeRenderer.new(clientHost, {
+    getLeaderState = function()
+      return hud:get_leader_state()
+    end,
+    onLeaderArrow = function(spec)
+      hud:set_leader_arrow(spec)
+    end,
+  })
 
   local rawShowTips = (uiBridge and uiBridge.rawShowTips) or make_show_tips_fn(e)
   local isModular = (uiBridge and uiBridge.mode == "modular") == true
@@ -757,6 +765,9 @@ local function mount_session(opts)
   end)
   own_session_handle(sessionConnDock, "frame_update", frameConn)
 
+  -- 对外会话句柄（BladeRenderer 内部已通过构造注入回调解耦，零 self.hud 读取）
+  renderer.hud = hud
+  renderer.fxPlayer = fxPlayer
   renderer.destroy = function()
     Init.Destroy()
   end

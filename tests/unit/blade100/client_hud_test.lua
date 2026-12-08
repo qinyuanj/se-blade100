@@ -9,18 +9,14 @@ local function make_fake_client_host(opts)
   local now = opts.start_time or 0.0
   local localPos = opts.local_pos or { x = 0.0, y = 2.0, z = 0.0 }
   local snapshots = opts.snapshots or {}
-  local iceInputs = opts.ice_inputs or {}
 
   local nextBladeId = 0
-  local nextIceId = 0
   local createdBlades = {}
-  local createdIces = {}
 
   local host = {}
   function host.get_server_time() return now end
   function host.get_local_position() return localPos.x, localPos.y, localPos.z end
   function host.get_player_render_inputs() return snapshots end
-  function host.get_ice_render_inputs() return iceInputs end
 
   function host.create_blade_unit()
     nextBladeId = nextBladeId + 1
@@ -38,26 +34,8 @@ local function make_fake_client_host(opts)
     unit.visible = false
   end
 
-  function host.create_ice_unit()
-    nextIceId = nextIceId + 1
-    local u = { id = nextIceId, visible = false, lastSpec = nil }
-    createdIces[#createdIces + 1] = u
-    return u
-  end
-
-  function host.update_ice_unit(unit, spec)
-    unit.visible = true
-    unit.lastSpec = spec
-  end
-
-  function host.hide_ice_unit(unit)
-    unit.visible = false
-  end
-
   function host:set_snapshots(s) snapshots = s end
-  function host:set_ice_inputs(i) iceInputs = i end
   function host:get_created_blades() return createdBlades end
-  function host:get_created_ices() return createdIces end
   return host
 end
 
@@ -108,40 +86,15 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(u.lastSpec.glowIntensity > 0)
   end)
 
-  it("按普通/稀有冰封分层池化渲染外观差异（金紫发光与尺度）", function()
-    local cHost = make_fake_client_host({
-      ice_inputs = {
-        { id = "ice_1", kind = "normal", x = 10.0, y = 2.0, z = 0.0, hp = 30, maxHp = 30 },
-        { id = "ice_2", kind = "rare", x = 15.0, y = 2.0, z = 0.0, hp = 80, maxHp = 80 },
-        { id = "ice_far", kind = "rare", x = 120.0, y = 2.0, z = 0.0, hp = 80, maxHp = 80 },
-      },
-    })
-    local renderer = BladeRenderer.new(cHost)
+  it("按普通/稀有冰封区分外观规格差异（金紫发光与尺度）", function()
+    local normalSpec = Protocol.ice_visual_spec("normal", 30, 30)
+    local rareSpec = Protocol.ice_visual_spec("rare", 80, 80)
 
-    renderer:on_frame()
-    local ices = cHost:get_created_ices()
-    assert.are.equal(2, #ices) -- ice_far 超出 60m 不创建
-
-    local byId = {}
-    for _, u in ipairs(ices) do
-      byId[u.lastSpec.id] = u.lastSpec
-    end
-    assert.is_false(byId.ice_1.glow)
-    assert.is_true(byId.ice_2.glow)
-    assert.is_true(byId.ice_2.glowIntensity > 0)
-    assert.is_true(byId.ice_2.scale > byId.ice_1.scale)
-    assert.are_not.same(byId.ice_1.color, byId.ice_2.color)
-
-    -- 移除 ice_1 后隐藏回收，再次出现复用池化单位
-    cHost:set_ice_inputs({
-      { id = "ice_2", kind = "rare", x = 15.0, y = 2.0, z = 0.0, hp = 40, maxHp = 80 },
-    })
-    renderer:on_frame()
-    local visibleCnt = 0
-    for _, u in ipairs(ices) do
-      if u.visible then visibleCnt = visibleCnt + 1 end
-    end
-    assert.are.equal(1, visibleCnt)
+    assert.is_false(normalSpec.glow)
+    assert.is_true(rareSpec.glow)
+    assert.is_true(rareSpec.glowIntensity > 0)
+    assert.is_true(rareSpec.scale > normalSpec.scale)
+    assert.are_not.same(normalSpec.color, rareSpec.color)
   end)
 
   it("HudController 响应服务器属性同步更新战斗 HUD 并展示破冰/溢出/持有道具飘字", function()

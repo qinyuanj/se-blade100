@@ -871,7 +871,7 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
   local HudController = require("client.blade100.hud_controller")
   local SeHost = require("server.blade100.se_host")
 
-  it("客户端渲染器依据服务端同步 B_Mask 实时隐藏碎裂刀槽并保持其余槽位角度缺口，同时 60m 视距池化渲染灵魂球", function()
+  it("客户端渲染器依据服务端同步 B_Mask 实时隐藏碎裂刀槽并保持其余槽位角度缺口", function()
     -- 先通过真实 Runtime 跑出一场碎刀（槽 1 碎裂 -> mask = 5）
     local sHost = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(sHost)
@@ -888,14 +888,10 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
     sHost:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(5, sHost:get_character("p2").attrs.B_Mask)
 
-    -- 构造客户端渲染宿主接收服务端同步属性与灵魂球
+    -- 构造客户端渲染宿主接收服务端同步属性
     local now = sHost.now()
-    local nextBladeId, nextOrbId = 0, 0
-    local createdBlades, createdOrbs = {}, {}
-    local orbInputs = {
-      { id = "soul_1", x = 10.0, y = 2.0, z = 0.0 },
-      { id = "soul_far", x = 90.0, y = 2.0, z = 0.0 },
-    }
+    local nextBladeId = 0
+    local createdBlades = {}
     local snapshots = {
       {
         userId = "p2",
@@ -910,7 +906,6 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
       get_server_time = function() return now end,
       get_local_position = function() return 0.0, 2.0, 0.0 end,
       get_player_render_inputs = function() return snapshots end,
-      get_soul_orb_render_inputs = function() return orbInputs end,
       create_blade_unit = function()
         nextBladeId = nextBladeId + 1
         local u = { id = nextBladeId, visible = false, lastSpec = nil }
@@ -919,14 +914,6 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
       end,
       update_blade_unit = function(u, spec) u.visible = true; u.lastSpec = spec end,
       hide_blade_unit = function(u) u.visible = false end,
-      create_soul_orb_unit = function()
-        nextOrbId = nextOrbId + 1
-        local u = { id = nextOrbId, visible = false, lastSpec = nil }
-        createdOrbs[#createdOrbs + 1] = u
-        return u
-      end,
-      update_soul_orb_unit = function(u, spec) u.visible = true; u.lastSpec = spec end,
-      hide_soul_orb_unit = function(u) u.visible = false end,
     }
 
     local renderer = BladeRenderer.new(cHost)
@@ -948,21 +935,6 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
     assert.is_nil(bySlot[1])
     assert.is_not_nil(bySlot[2])
     assert.is_near(2 * math.pi / 3, Geometry.angle_diff(bySlot[0].theta, bySlot[2].theta), 1e-6)
-
-    -- 灵魂球：仅在 60m 视距内创建 1 个（soul_far 超距不创建），且移出后池化隐藏复用
-    assert.are.equal(1, #createdOrbs)
-    assert.is_true(createdOrbs[1].visible)
-    assert.are.equal("soul_1", createdOrbs[1].lastSpec.id)
-    assert.is_true(createdOrbs[1].lastSpec.glow)
-
-    orbInputs = {}
-    renderer:on_frame()
-    assert.is_false(createdOrbs[1].visible)
-    orbInputs = { { id = "soul_2", x = 5.0, y = 2.0, z = 0.0 } }
-    renderer:on_frame()
-    assert.are.equal(1, #createdOrbs)
-    assert.is_true(createdOrbs[1].visible)
-    assert.are.equal("soul_2", createdOrbs[1].lastSpec.id)
   end)
 
   it("HudController 展示碎刀/重铸/受击/击杀与灵魂球拾取反馈，并透传战斗 FX 事件", function()
