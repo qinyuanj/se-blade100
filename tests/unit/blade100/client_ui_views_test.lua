@@ -1197,4 +1197,21 @@ describe("blade100 client HudController step 增强", function()
 
     hudView:Destroy()
   end)
+
+  it("UiStyle.STAT_META 上限文案与 Config 单源配置严格一致", function()
+    local expectedMaxLabels = {
+      lv   = string.format("Lv.%d", Config.MAX_LEVEL),
+      cnt  = string.format("%d把", Config.MAX_BLADE_COUNT),
+      spd  = string.format("%d°/s", Config.MAX_BLADE_SPEED_DEG),
+      len  = string.format("%.1fm", Config.MAX_BLADE_LENGTH),
+      move = string.format("Lv.%d", Config.BASE_LEVEL + Config.MAX_MOVE_STEPS),
+      hp   = string.format("%dHP", Config.MAX_HEALTH_CAP),
+    }
+
+    assert.are.equal(6, #UiStyle.STAT_META)
+    for _, meta in ipairs(UiStyle.STAT_META) do
+      assert.is_not_nil(expectedMaxLabels[meta.key], "未知 STAT_META.key: " .. tostring(meta.key))
+      assert.are.equal(expectedMaxLabels[meta.key], meta.maxLabel, "maxLabel 与 Config 不一致: " .. tostring(meta.key))
+    end
+  end)
 end)

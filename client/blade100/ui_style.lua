@@ -395,7 +395,7 @@ function UiStyle.FormatLootPickupTip(ev)
   return nil
 end
 
--- 6 项成长属性有序表（严格按 lv/cnt/spd/len/move/hp 顺序）
+-- 6 项成长属性有序表（严格按 lv/cnt/spd/len/move/hp 顺序，maxLabel 由 Config 单源派生）
 UiStyle.STAT_META = {
   {
     key        = "lv",
@@ -404,7 +404,7 @@ UiStyle.STAT_META = {
     label      = "刀具等级",
     shortLabel = "等级",
     icon       = "official://image/14003",
-    maxLabel   = "Lv.10",
+    maxLabel   = string.format("Lv.%d", Config.MAX_LEVEL),
   },
   {
     key        = "cnt",
@@ -413,7 +413,7 @@ UiStyle.STAT_META = {
     label      = "刀子数量",
     shortLabel = "刀数",
     icon       = "official://image/15156",
-    maxLabel   = "10把",
+    maxLabel   = string.format("%d把", Config.MAX_BLADE_COUNT),
   },
   {
     key        = "spd",
@@ -422,7 +422,7 @@ UiStyle.STAT_META = {
     label      = "刀阵转速",
     shortLabel = "转速",
     icon       = "official://image/14225",
-    maxLabel   = "270°/s",
+    maxLabel   = string.format("%d°/s", Config.MAX_BLADE_SPEED_DEG),
   },
   {
     key        = "len",
@@ -431,7 +431,7 @@ UiStyle.STAT_META = {
     label      = "刀身长度",
     shortLabel = "刀长",
     icon       = "official://image/14048",
-    maxLabel   = "7.5m",
+    maxLabel   = string.format("%.1fm", Config.MAX_BLADE_LENGTH),
   },
   {
     key        = "move",
@@ -440,7 +440,7 @@ UiStyle.STAT_META = {
     label      = "移动速度",
     shortLabel = "移速",
     icon       = "official://image/14050",
-    maxLabel   = "Lv.10",
+    maxLabel   = string.format("Lv.%d", Config.BASE_LEVEL + Config.MAX_MOVE_STEPS),
   },
   {
     key        = "hp",
@@ -449,7 +449,7 @@ UiStyle.STAT_META = {
     label      = "生命上限",
     shortLabel = "血量",
     icon       = "official://image/14141",
-    maxLabel   = "400HP",
+    maxLabel   = string.format("%dHP", Config.MAX_HEALTH_CAP),
   },
 }
 
