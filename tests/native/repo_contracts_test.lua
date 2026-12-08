@@ -524,9 +524,10 @@ describe("repo mechanical contracts", function()
       assert.are.equal(expectedByRel[rel].bytes, #raw, "spoke 文件字节数与台账不一致: " .. rel)
     end
 
-    -- 3. 仅允许 client/app/bootstrap.lua 与 server/app/se_host.lua 引用 spoke，且只能经 common.packages.spoke.api
+    -- 3. 仅允许 client/app/bootstrap.lua、client/world_fx/se_world_adapter.lua 与 server/app/se_host.lua 引用 spoke，且只能经 common.packages.spoke.api
     local allowedSpokeImporters = {
       ["client/app/bootstrap.lua"] = true,
+      ["client/world_fx/se_world_adapter.lua"] = true,
       ["server/app/se_host.lua"] = true,
     }
     for _, dir in ipairs(bladeDirs) do
@@ -627,6 +628,7 @@ describe("repo mechanical contracts", function()
         allowedFacade = { ["common.packages.spoke.api"] = true },
         allowedImporters = {
           ["client/app/bootstrap.lua"] = true,
+          ["client/world_fx/se_world_adapter.lua"] = true,
           ["server/app/se_host.lua"] = true,
         },
       },

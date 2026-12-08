@@ -6,13 +6,14 @@
 --   3. 封装 CFrame 零分配矩阵快路径探测、Blade/Held RenderUnit 操作、Fresnel 与视口投影；
 --   4. 提供通用 SE 环境安全访问与商品弹窗拉起（prompt_goods 唯一真源）。
 -- 约束：
---   Spoke 生命周期库由 client/blade100/init.lua 注入（本模块不直接 require spoke），
---   在未注入 spoke 时自动退化为内建轻量清理器，便于纯 Lua 独立单测。
+--   直接经门面 require("common.packages.spoke.api") 管理实体与监听生命周期；
+--   SeWorldAdapter.new 仍保留可选 spokeApi / opts.spoke 注入覆盖参数以便测试。
 -- ============================================================================
 
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
+local Spoke = require("common.packages.spoke.api")
 
 local SeWorldAdapter = {}
 
@@ -358,78 +359,6 @@ local function connect_signal_in_epoch(s, sig, fn)
   return nil
 end
 
--- 无 spoke 注入时的极简回退生命周期，便于单测独立驱动 SeWorldAdapter
-local function make_fallback_lifecycle()
-  local function make_dock()
-    local entries = {}
-    local dock = { is_detached = false, _is_detaching = false }
-    function dock:drop(key)
-      local cleanups = entries[key]
-      if cleanups then
-        entries[key] = nil
-        for i = #cleanups, 1, -1 do
-          pcall(cleanups[i])
-        end
-      end
-    end
-    function dock:call(key, effectObj)
-      if dock.is_detached or dock._is_detaching then
-        return
-      end
-      dock:drop(key)
-      local cleanups = {}
-      entries[key] = cleanups
-      local scope = {
-        on_cleanup = function(_, fn)
-          cleanups[#cleanups + 1] = fn
-        end,
-      }
-      effectObj.fn(scope)
-    end
-    function dock:_dispose()
-      dock._is_detaching = true
-      for key in pairs(entries) do
-        dock:drop(key)
-      end
-      dock._is_detaching = false
-      dock.is_detached = true
-    end
-    return dock
-  end
-
-  return {
-    Effect = {
-      new = function(_, fn)
-        return { fn = fn }
-      end,
-    },
-    SpokeTree = {
-      spawn = function(_, rootEffect)
-        local docks = {}
-        local tree = { is_detached = false }
-        local rootScope = {
-          dock = function()
-            local d = make_dock()
-            docks[#docks + 1] = d
-            return d
-          end,
-        }
-        rootEffect.fn(rootScope)
-        function tree:dispose()
-          if tree.is_detached then
-            return
-          end
-          tree.is_detached = true
-          for i = #docks, 1, -1 do
-            docks[i]:_dispose()
-          end
-        end
-        return tree
-      end,
-    },
-  }
-end
-
 -- ============================================================================
 -- SeWorldAdapter.new：构建客户端 SE 引擎世界适配器实例
 -- 支持位置参数 (e, isStudio, treeServices, spokeApi) 或表参数 ({ env, isStudio, treeServices, spoke })
@@ -445,7 +374,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     e = SeWorldAdapter.get_env(eOrOpts)
   end
 
-  local lifecycle = spokeApi or make_fallback_lifecycle()
+  local lifecycle = spokeApi or Spoke
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
