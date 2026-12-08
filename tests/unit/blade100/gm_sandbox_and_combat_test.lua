@@ -481,9 +481,19 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_false(overOrb.ok)
     assert.are.equal("quota_exceeded", overOrb.reason)
 
-    -- 注入一个非 gmSpawned 的战斗灵魂球，验证 clear_spawned 只清理 gmSpawned
+    -- 注入一个非 gmSpawned 的战斗升级掉落物，验证 clear_spawned 只清理 gmSpawned
     local fxTmp = {}
-    rt:_spawn_soul_orb("combat_vic", -150.0, 2.0, -150.0, host.now(), fxTmp)
+    rt:_spawn_world_drop({
+      source = "kill",
+      rewardKind = "upgrade",
+      rewardId = "blade_level",
+      rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL,
+      x = -150.0,
+      y = 2.0,
+      z = -150.0,
+      pickupLockSec = 0.0,
+      victimId = "combat_vic",
+    }, host.now(), fxTmp)
     assert.are.equal(Config.GM_MAX_SPAWNED_ORBS + 1, rt:get_soul_orb_count())
 
     assert.is_true(rt:on_gm_command("op", { action = "clear_spawned" }, true).ok)

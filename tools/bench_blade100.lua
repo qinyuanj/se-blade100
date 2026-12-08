@@ -13,10 +13,11 @@ end
 setup_package_path()
 
 local Config = require("common.blade100.config")
-local Combat = require("common.blade100.combat")
 local Geometry = require("common.blade100.geometry")
 local Protocol = require("common.blade100.protocol")
-local Rng = require("common.blade100.rng")
+local Combat = require("server.blade100.domain.combat")
+local LootDrop = require("server.blade100.domain.loot_drop")
+local Rng = require("server.blade100.domain.rng")
 local Runtime = require("server.blade100.runtime")
 local SeHost = require("server.blade100.se_host")
 local BladeRenderer = require("client.blade100.blade_renderer")
@@ -396,17 +397,24 @@ local function build_server_scenario(spec)
     host.upsert_ice_block(id, kind, gx, Config.SPAWN_DEFAULT_Y, gz, maxHp, maxHp)
   end
 
-  -- 4. 铺满灵魂球
+  -- 4. 铺满世界掉落物
   for i = 1, spec.orbCount do
-    local id = "soul_" .. tostring(i)
+    local id = "drop_bench_" .. tostring(i)
     local ox = -120.0 + ((i - 1) % 8) * 35.0
     local oz = (i <= 8) and -35.0 or 35.0
-    rt.soulOrbs[id] = {
-      id = id, x = ox, y = Config.SPAWN_DEFAULT_Y, z = oz, expireAt = 200.0,
-    }
-    rt.soulOrbCount = rt.soulOrbCount + 1
-    rt.nextSoulOrbId = i
-    host.upsert_soul_orb(id, ox, Config.SPAWN_DEFAULT_Y, oz)
+    local upgradeType, rewardId = LootDrop.roll_random_upgrade(rt.host.rand)
+    rt:_spawn_world_drop({
+      id = id,
+      source = "kill",
+      rewardKind = "upgrade",
+      rewardId = rewardId,
+      rewardType = upgradeType,
+      x = ox,
+      y = Config.SPAWN_DEFAULT_Y,
+      z = oz,
+      pickupLockSec = 0.0,
+      ttlSec = 200.0,
+    }, 0.0, nil)
   end
 
   -- 重置计数器，仅测量稳态 tick 阶段
@@ -431,7 +439,7 @@ local function compute_server_checksum(rt)
     end
   end
   return string.format("alive=%d hp=%d dur=%d ice=%d orbs=%d",
-    aliveCount, hpSum, bladesDurSum, rt.iceBlockCount, rt.soulOrbCount)
+    aliveCount, hpSum, bladesDurSum, rt.iceBlockCount, rt:get_world_drop_count())
 end
 
 local function run_server_sample(spec, ticks)
@@ -898,17 +906,17 @@ local function run_profile(ticks, frames)
     local t2 = os.clock()
     local deaths = rt:_step_pvp_combat(now, fxEvents)
     local t3 = os.clock()
-    rt:_step_soul_orb_pickups(now, fxEvents)
+    rt:_step_world_drop_pickups(now, fxEvents)
     local t4 = os.clock()
     if deaths then
       for _, d in ipairs(deaths) do
         local vs = d.victimSnap
-        rt:_spawn_soul_orb(vs.userId, vs.x, vs.y, vs.z, now, fxEvents)
+        rt:_spawn_kill_drops(vs.player, vs.x, vs.y, vs.z, now, fxEvents)
       end
     end
     rt:_step_status_timers(now, fxEvents)
     local t5 = os.clock()
-    rt:_expire_soul_orbs(now)
+    rt:_expire_world_drops(now)
     local t6 = os.clock()
     rt.iceRefillTicks = rt.iceRefillTicks + 1
     if rt.iceRefillTicks >= Config.ICE_REFILL_TICKS then
@@ -961,8 +969,8 @@ local function run_profile(ticks, frames)
       end
     end
     local a1 = os.clock()
-    local pairsList = Combat.collect_neighbor_pairs(snaps)
-    pairCountSum = pairCountSum + #pairsList
+    local pairsList = Combat.collect_neighbor_pairs_flat(snaps, nil, now2)
+    pairCountSum = pairCountSum + pairsList.count
     local a2 = os.clock()
     local fx = {}
     Combat.step_blade_clash(rt2.combatState, snaps, tick, now2, fx, pairsList)

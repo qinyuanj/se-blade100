@@ -1,7 +1,7 @@
 -- SE 引擎服务端真实宿主适配器（实现 Engine Host Seam）
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
-local Rng = require("common.blade100.rng")
+local Rng = require("server.blade100.domain.rng")
 local Runtime = require("server.blade100.runtime")
 local spoke = require("common.packages.spoke.api")
 

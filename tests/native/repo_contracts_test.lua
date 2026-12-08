@@ -114,7 +114,7 @@ local function strip_comments_only(src)
 end
 
 describe("repo mechanical contracts", function()
-  local bladeDirs = { "common/blade100", "server/blade100", "client/blade100" }
+  local bladeDirs = { "common/blade100", "server/blade100", "server/blade100/domain", "client/blade100" }
 
   it("确定性契约：blade100 三端源码禁止调用 math.random / math.randomseed", function()
     local violations = {}
@@ -129,13 +129,35 @@ describe("repo mechanical contracts", function()
     assert.are.same({}, violations)
   end)
 
-  it("分层边界：common/blade100 保持纯 Lua 零引擎依赖且三端不反向 require", function()
+  it("分层边界：common/blade100 仅保留真双端共享模块，common 与 server/domain 零引擎依赖且禁止反向 require", function()
+    -- 1. 校验 common/blade100 仅保留 5 个真双端共享模块，防止服务端独占逻辑回流
+    local expectedCommonFiles = {
+      "common/blade100/config.lua",
+      "common/blade100/geometry.lua",
+      "common/blade100/gm_protocol.lua",
+      "common/blade100/protocol.lua",
+      "common/blade100/stats.lua",
+    }
+    assert.are.same(expectedCommonFiles, list_lua_files("common/blade100"))
+
     local engineGlobals = {
       "World", "Game", "game", "RunService", "Players", "PhysicsService",
       "DataStoreService", "CommodityService", "EggyUI", "Vector3", "CFrame",
       "Color3", "Enums", "RemoteEvent", "RaycastParams",
     }
     local violations = {}
+
+    local function check_no_engine_globals(path, code)
+      for _, g in ipairs(engineGlobals) do
+        -- 仅拦截顶层/独立全局访问，放行形如 obj.players / obj.World 的字段访问。
+        for pre in code:gmatch("([^%w_%.])" .. g .. "[^%w_]") do
+          if pre ~= ":" then
+            violations[#violations + 1] = path .. ": forbidden engine global " .. g
+            break
+          end
+        end
+      end
+    end
 
     for _, path in ipairs(list_lua_files("common/blade100")) do
       local raw = read_text(path)
@@ -146,15 +168,24 @@ describe("repo mechanical contracts", function()
           violations[#violations + 1] = path .. ": forbidden require " .. mod
         end
       end
-      for _, g in ipairs(engineGlobals) do
-        -- 仅拦截顶层/独立全局访问，放行形如 obj.players / obj.World 的字段访问。
-        for pre in code:gmatch("([^%w_%.])" .. g .. "[^%w_]") do
-          if pre ~= ":" then
-            violations[#violations + 1] = path .. ": forbidden engine global " .. g
-            break
-          end
+      check_no_engine_globals(path, code)
+    end
+
+    -- 2. server/blade100/domain 必须纯 Lua 零引擎依赖，且严禁反向 require 编排/宿主层
+    local domainFiles = list_lua_files("server/blade100/domain")
+    assert.is_true(#domainFiles > 0, "server/blade100/domain 不得为空")
+    for _, path in ipairs(domainFiles) do
+      local raw = read_text(path)
+      local noComments = strip_comments_only(raw)
+      local code = strip_comments_and_strings(raw)
+      for mod in noComments:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+        if mod:match("^client%.") or mod:match("^tools%.") or mod:match("packages%.") then
+          violations[#violations + 1] = path .. ": domain forbidden require " .. mod
+        elseif mod:match("^server%.") and not mod:match("^server%.blade100%.domain%.") then
+          violations[#violations + 1] = path .. ": domain must not reverse-require orchestration/host " .. mod
         end
       end
+      check_no_engine_globals(path, code)
     end
 
     for _, path in ipairs(list_lua_files("client/blade100")) do

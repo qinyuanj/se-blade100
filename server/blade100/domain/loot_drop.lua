@@ -1,7 +1,9 @@
--- 统一世界掉落物（LootDrop）深模块：合并切冰掉落与击杀掉落，内置 20m×20m 增量空间网格（纯 Lua 零引擎依赖）
+-- 统一世界掉落物（LootDrop）深模块：合并切冰掉落与击杀掉落，复用唯一 SpatialGrid（纯 Lua 零引擎依赖）
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
+local Protocol = require("common.blade100.protocol")
 local Stats = require("common.blade100.stats")
+local SpatialGrid = require("server.blade100.domain.spatial_grid")
 
 local LootDrop = {}
 
@@ -33,6 +35,9 @@ local UPGRADE_ID_TO_TYPE = {
   heal_all = Config.UPGRADE_TYPE.HEAL_ALL,
 }
 
+-- find_body_picker 复用的零分配候选缓冲
+local pickerQueryBuf = {}
+
 local function clamp01(r)
   if r == nil or r < 0.0 then
     return 0.0
@@ -43,120 +48,21 @@ local function clamp01(r)
   return r
 end
 
----将世界 XZ 坐标映射至 20x20 增量空间网格坐标 [0..GRID_SIZE-1]
-function LootDrop.grid_coords(x, z)
-  local gridSize = Config.GRID_SIZE
-  local maxIdx = gridSize - 1
-  local half = Config.ARENA_HALF_EXTENT
-  local invCell = 1.0 / Config.GRID_CELL_SIZE
-  local cx = floor((x + half) * invCell)
-  local cz = floor((z + half) * invCell)
-  if cx < 0 then cx = 0 elseif cx > maxIdx then cx = maxIdx end
-  if cz < 0 then cz = 0 elseif cz > maxIdx then cz = maxIdx end
-  return cx, cz
-end
+-- 空间网格原语统一委托 SpatialGrid（保留兼容导出名）
+LootDrop.grid_coords = SpatialGrid.cell_coords
+LootDrop.new_grid = SpatialGrid.new
+LootDrop.grid_add = SpatialGrid.add
+LootDrop.grid_remove = SpatialGrid.remove
+LootDrop.query_nearby = SpatialGrid.query_radius
 
----创建 20m×20m 增量空间网格
-function LootDrop.new_grid()
-  return {
-    cells = {},
-    lens = {},
-  }
-end
-
----向增量空间网格插入一个掉落物（O(1)）
-function LootDrop.grid_add(grid, drop)
-  if not grid or not drop then
-    return
-  end
-  local cx, cz = LootDrop.grid_coords(drop.x, drop.z)
-  local key = cx * Config.GRID_SIZE + cz
-  local bucket = grid.cells[key]
-  if not bucket then
-    bucket = {}
-    grid.cells[key] = bucket
-  end
-  local len = (grid.lens[key] or 0) + 1
-  bucket[len] = drop
-  grid.lens[key] = len
-  drop._gridKey = key
-  drop._gridIdx = len
-end
-
----从增量空间网格移除一个掉落物（O(1) swap-remove）
-function LootDrop.grid_remove(grid, drop)
-  if not grid or not drop or drop._gridKey == nil then
-    return
-  end
-  local key = drop._gridKey
-  local idx = drop._gridIdx
-  local bucket = grid.cells[key]
-  local len = grid.lens[key] or 0
-  if bucket and idx and idx >= 1 and idx <= len then
-    local last = bucket[len]
-    if idx ~= len then
-      bucket[idx] = last
-      if last then
-        last._gridIdx = idx
-      end
-    end
-    bucket[len] = nil
-    grid.lens[key] = len - 1
-  end
-  drop._gridKey = nil
-  drop._gridIdx = nil
-end
-
----按给定圆心与半径查询附近网格内的掉落物，写入 outList（可选）并返回数量
-function LootDrop.query_nearby(grid, x, z, radius, outList)
-  local out = outList or {}
-  local n = 0
-  if not grid or not grid.cells or not grid.lens then
-    return out, 0
-  end
-  local r = max(0.0, radius or 0.0)
-  local rSq = r * r
-  local half = Config.ARENA_HALF_EXTENT
-  local invCell = 1.0 / Config.GRID_CELL_SIZE
-  local gridSize = Config.GRID_SIZE
-  local maxIdx = gridSize - 1
-
-  local xMin = floor((x - r + half) * invCell)
-  local xMax = floor((x + r + half) * invCell)
-  local zMin = floor((z - r + half) * invCell)
-  local zMax = floor((z + r + half) * invCell)
-  if xMin < 0 then xMin = 0 elseif xMin > maxIdx then xMin = maxIdx end
-  if xMax < 0 then xMax = 0 elseif xMax > maxIdx then xMax = maxIdx end
-  if zMin < 0 then zMin = 0 elseif zMin > maxIdx then zMin = maxIdx end
-  if zMax < 0 then zMax = 0 elseif zMax > maxIdx then zMax = maxIdx end
-
-  local cells = grid.cells
-  local lens = grid.lens
-  for gx = xMin, xMax do
-    local rowBase = gx * gridSize
-    for gz = zMin, zMax do
-      local key = rowBase + gz
-      local len = lens[key]
-      if len and len > 0 then
-        local bucket = cells[key]
-        for i = 1, len do
-          local drop = bucket[i]
-          if drop then
-            local dx = drop.x - x
-            local dz = drop.z - z
-            if dx * dx + dz * dz <= rSq + 1e-9 then
-              n = n + 1
-              out[n] = drop
-            end
-          end
-        end
-      end
-    end
-  end
-  for i = n + 1, #out do
-    out[i] = nil
-  end
-  return out, n
+---从基础升级类型 1~6 中等概率随机抽取 1 项，返回 (upgradeType, rewardId)
+function LootDrop.roll_random_upgrade(randFn)
+  local minT = Config.SOUL_ORB_UPGRADE_MIN
+  local maxT = Config.SOUL_ORB_UPGRADE_MAX
+  local span = maxT - minT + 1
+  local upgradeType = minT + floor(clamp01(randFn()) * span)
+  local rewardId = Protocol.UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level"
+  return upgradeType, rewardId
 end
 
 ---破冰掉落弹射落点：径向随机散射 [1.8m, 3.2m] 并钳制在安全区内
@@ -247,7 +153,7 @@ function LootDrop.new_world()
     count = 0,
     nextId = 0,
     seq = 0,
-    grid = LootDrop.new_grid(),
+    grid = SpatialGrid.new(),
   }
 end
 
@@ -303,7 +209,7 @@ function LootDrop.remove(world, id)
   end
   world.drops[id] = nil
   world.count = max(0, (world.count or 0) - 1)
-  LootDrop.grid_remove(world.grid, drop)
+  SpatialGrid.remove(world.grid, drop)
   return drop
 end
 
@@ -363,7 +269,7 @@ function LootDrop.spawn(world, spec, now)
   }
   world.drops[id] = drop
   world.count = (world.count or 0) + 1
-  LootDrop.grid_add(world.grid, drop)
+  SpatialGrid.add(world.grid, drop)
   return drop, evicted
 end
 
@@ -374,53 +280,32 @@ function LootDrop.find_body_picker(playerGrid, drop, now)
   end
   local r = Config.PICKUP_RADIUS
   local rSq = r * r + 1e-9
-  local half = Config.ARENA_HALF_EXTENT
-  local invCell = 1.0 / Config.GRID_CELL_SIZE
-  local gridSize = Config.GRID_SIZE
-  local maxIdx = gridSize - 1
+  local candCount = SpatialGrid.query_box_raw(playerGrid, drop.x, drop.z, r, pickerQueryBuf)
+  if candCount == 0 then
+    return nil
+  end
 
-  local xMin = floor((drop.x - r + half) * invCell)
-  local xMax = floor((drop.x + r + half) * invCell)
-  local zMin = floor((drop.z - r + half) * invCell)
-  local zMax = floor((drop.z + r + half) * invCell)
-  if xMin < 0 then xMin = 0 elseif xMin > maxIdx then xMin = maxIdx end
-  if xMax < 0 then xMax = 0 elseif xMax > maxIdx then xMax = maxIdx end
-  if zMin < 0 then zMin = 0 elseif zMin > maxIdx then zMin = maxIdx end
-  if zMax < 0 then zMax = 0 elseif zMax > maxIdx then zMax = maxIdx end
-
-  local cells = playerGrid.cells
-  local lens = playerGrid.lens
   local aliveState = Config.PLAYER_STATE.ALIVE
   local bestSnap = nil
   local bestDistSq = nil
 
-  for gx = xMin, xMax do
-    local rowBase = gx * gridSize
-    for gz = zMin, zMax do
-      local key = rowBase + gz
-      local len = lens[key]
-      if len and len > 0 then
-        local bucket = cells[key]
-        for i = 1, len do
-          local snap = bucket[i]
-          local p = snap and snap.player
-          if p and p.state == aliveState and Geometry.height_diff_ok(snap.y, drop.y) then
-            local dx = snap.x - drop.x
-            local dz = snap.z - drop.z
-            local d2 = dx * dx + dz * dz
-            if d2 <= rSq then
-              if not bestSnap then
-                bestSnap = snap
-                bestDistSq = d2
-              elseif d2 < bestDistSq - 1e-9 then
-                bestSnap = snap
-                bestDistSq = d2
-              elseif (d2 - bestDistSq) <= 1e-9 and tostring(snap.userId) < tostring(bestSnap.userId) then
-                bestSnap = snap
-                bestDistSq = d2
-              end
-            end
-          end
+  for i = 1, candCount do
+    local snap = pickerQueryBuf[i]
+    local p = snap and snap.player
+    if p and p.state == aliveState and Geometry.height_diff_ok(snap.y, drop.y) then
+      local dx = snap.x - drop.x
+      local dz = snap.z - drop.z
+      local d2 = dx * dx + dz * dz
+      if d2 <= rSq then
+        if not bestSnap then
+          bestSnap = snap
+          bestDistSq = d2
+        elseif d2 < bestDistSq - 1e-9 then
+          bestSnap = snap
+          bestDistSq = d2
+        elseif (d2 - bestDistSq) <= 1e-9 and tostring(snap.userId) < tostring(bestSnap.userId) then
+          bestSnap = snap
+          bestDistSq = d2
         end
       end
     end

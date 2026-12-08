@@ -1,7 +1,7 @@
 local BatchSpawn = require("server.blade100.batch_spawn")
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
-local Rng = require("common.blade100.rng")
+local Rng = require("server.blade100.domain.rng")
 
 describe("blade100 批量撒点纯逻辑（BatchSpawn）", function()
   local function count_presets(list)

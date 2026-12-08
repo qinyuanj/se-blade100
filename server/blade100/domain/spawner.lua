@@ -1,7 +1,6 @@
--- 安全区随机采样、防贴脸空降选点与动态冰封刷怪（R-040 ~ R-043）
+-- 安全区随机采样、防贴脸空降选点与动态冰封刷怪（R-040 ~ R-043，纯 Lua 零引擎依赖）
 local Config = require("common.blade100.config")
 local Stats = require("common.blade100.stats")
-local LootDrop = require("common.blade100.loot_drop")
 
 local Spawner = {}
 
@@ -173,11 +172,6 @@ end
 function Spawner.roll_ice_drop(iceKind, randFn)
   local pool = Config.ICE_DROP_POOLS[iceKind] or Config.ICE_DROP_POOLS.normal
   return pick_weighted(pool, randFn)
-end
-
----击杀掉落抽取（D2=A）：仅统计受害者本局升级记录 runStats，无放回随机抽 min(3, totalUpgraded) 件
-function Spawner.roll_kill_drops(runStats, randFn, maxCount)
-  return LootDrop.roll_kill_drops(runStats, randFn, maxCount)
 end
 
 return Spawner

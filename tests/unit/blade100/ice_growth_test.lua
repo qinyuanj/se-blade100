@@ -2,7 +2,7 @@ local FakeHost = require("tests.support.fake_host")
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
 local Stats = require("common.blade100.stats")
-local Spawner = require("server.blade100.spawner")
+local Spawner = require("server.blade100.domain.spawner")
 local Runtime = require("server.blade100.runtime")
 
 describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()

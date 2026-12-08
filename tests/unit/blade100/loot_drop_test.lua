@@ -1,6 +1,6 @@
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
-local LootDrop = require("common.blade100.loot_drop")
+local LootDrop = require("server.blade100.domain.loot_drop")
 local Stats = require("common.blade100.stats")
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.blade100.runtime")

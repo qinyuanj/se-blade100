@@ -1,16 +1,40 @@
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
-local Combat = require("common.blade100.combat")
+local Protocol = require("common.blade100.protocol")
+local SpatialGrid = require("server.blade100.domain.spatial_grid")
+local Combat = require("server.blade100.domain.combat")
 
-describe("blade100 pvp combat core: grid, tunnel-free substep & unbiased hash (R-022, R-023)", function()
-  it("20x20 空间网格精确映射 [-200, 200]^2 并确保 15.2m 内极限满配近邻不漏检", function()
-    local cx0, cz0 = Combat.grid_coords(-200.0, -200.0)
+describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased hash (R-022, R-023)", function()
+  it("20x20 SpatialGrid 精确映射 [-200, 200]^2 并确保 15.2m 内极限满配近邻不漏检（含增删/换桶/环形查询）", function()
+    local cx0, cz0 = SpatialGrid.cell_coords(-200.0, -200.0)
     assert.are.equal(0, cx0)
     assert.are.equal(0, cz0)
 
-    local cx1, cz1 = Combat.grid_coords(200.0, 200.0)
+    local cx1, cz1 = SpatialGrid.cell_coords(200.0, 200.0)
     assert.are.equal(19, cx1)
     assert.are.equal(19, cz1)
+
+    -- 验证增量 SpatialGrid 的 add / relocate / remove / query_radius / query_ring_raw
+    local dynGrid = SpatialGrid.new()
+    local e1 = { id = "e1", x = 5.0, z = 5.0 }
+    local e2 = { id = "e2", x = 45.0, z = 5.0 }
+    SpatialGrid.add(dynGrid, e1)
+    SpatialGrid.add(dynGrid, e2)
+    local near1, n1 = SpatialGrid.query_radius(dynGrid, 6.0, 5.0, 3.0)
+    assert.are.equal(1, n1)
+    assert.are.equal("e1", near1[1].id)
+
+    -- e2 跨格迁到 (7.0, 5.0)
+    e2.x = 7.0
+    assert.is_true(SpatialGrid.relocate(dynGrid, e2))
+    assert.is_false(SpatialGrid.relocate(dynGrid, e2))
+    local near2, n2 = SpatialGrid.query_radius(dynGrid, 6.0, 5.0, 3.0)
+    assert.are.equal(2, n2)
+    assert.is_true(SpatialGrid.has_any_in_radius(dynGrid, 6.0, 5.0, 3.0))
+
+    SpatialGrid.remove(dynGrid, e1)
+    SpatialGrid.remove(dynGrid, e2)
+    assert.is_false(SpatialGrid.has_any_in_radius(dynGrid, 6.0, 5.0, 3.0))
 
     -- 玩家 A 在格边界左侧 (-0.1, 0)，玩家 B 在格边界右侧 (15.0, 0) 相距 15.1m < 15.2m
     -- 跨越格子 (9, 10) 与 (10, 10)，仍处于 3x3 邻域中
@@ -19,14 +43,14 @@ describe("blade100 pvp combat core: grid, tunnel-free substep & unbiased hash (R
       { userId = "pB", x = 15.0, y = 2.0, z = 0.0, rOut = 7.6 },
       { userId = "pFar", x = 50.0, y = 2.0, z = 50.0, rOut = 7.6 },
     }
-    local pairsList = Combat.collect_neighbor_pairs(snapshots)
-    assert.are.equal(1, #pairsList)
-    local aId = pairsList[1].a.userId
-    local bId = pairsList[1].b.userId
+    local pairsFlat = Combat.collect_neighbor_pairs_flat(snapshots, nil, nil)
+    assert.are.equal(1, pairsFlat.count)
+    local aId = pairsFlat.a[1].userId
+    local bId = pairsFlat.b[1].userId
     assert.is_true((aId == "pA" and bId == "pB") or (aId == "pB" and bId == "pA"))
   end)
 
-  it("极限满配（10 刀 / 7.5m / 270°/s）在 2 子步连续碰撞检测下交叉扫掠无隧穿且 2*rOut < GRID_CELL_SIZE", function()
+  it("极限满配（10 刀 / 7.5m / 270°/s）在 2 子步热路径 step_blade_clash 下交叉扫掠无隧穿且 FX 均合协议", function()
     -- 两名极限满配玩家相距 10.0m（刀尖半径 rOut = 8.1m，2*rOut = 16.2m < 20.0m 网格边长）
     local maxROut = Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH
     assert.is_near(8.1, maxROut, 1e-9)
@@ -36,34 +60,39 @@ describe("blade100 pvp combat core: grid, tunnel-free substep & unbiased hash (R
     local dt = Config.FIXED_DT
     local dTheta = omegaRad * dt -- 9 度 = 0.1570796 rad
 
-    -- 构造在 subStep 1（u = 0.25 时刻）互相穿过但端点刚好错开的情景：
-    -- u=0 时 A 刀在 -2.25°，B 刀在 π - 2.25°；u=0.5 (sub1结束) 时 A 在 +2.25°，B 在 π + 2.25°
-    local thetaPrevA = math.rad(-2.25)
-    local thetaPrevB = math.pi + math.rad(-2.25)
+    local function run_pair(xB, thetaPrevA, thetaPrevB)
+      local st = Combat.new_state()
+      local pA = { userId = "pA", state = Config.PLAYER_STATE.ALIVE, shieldEnd = 0.0, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20 } }
+      local pB = { userId = "pB", state = Config.PLAYER_STATE.ALIVE, shieldEnd = 0.0, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20 } }
+      local sA = { userId = "pA", player = pA, x = 0.0, y = 2.0, z = 0.0, thetaPrev = thetaPrevA, dTheta = dTheta, rIn = Config.BODY_RADIUS, rOut = maxROut }
+      local sB = { userId = "pB", player = pB, x = xB, y = 2.0, z = 0.0, thetaPrev = thetaPrevB, dTheta = dTheta, rIn = Config.BODY_RADIUS, rOut = maxROut }
+      local fx = {}
+      Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+      for _, ev in ipairs(fx) do
+        assert.is_true(Protocol.validate_fx_event(ev))
+      end
+      return pA.blades[1], pB.blades[1], fx
+    end
 
-    local hit, subStep = Combat.detect_blade_clash_substeps(
-      0.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevA, dTheta,
-      10.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevB, dTheta
-    )
-    assert.is_true(hit)
-    assert.are.equal(1, subStep)
+    -- 构造在 subStep 1（u = 0.25 时刻）互相穿过但端点刚好错开的情景
+    local remA1, remB1, fx1 = run_pair(10.0, math.rad(-2.25), math.pi + math.rad(-2.25))
+    assert.are.equal(0, remA1)
+    assert.are.equal(0, remB1)
+    assert.are.equal("blade_clash", fx1[1].type)
+    assert.are.equal(1, fx1[1].subStep)
 
     -- 同样在 subStep 2（u = 0.75 时刻）交叉穿过也必须命中
-    local thetaPrevA2 = math.rad(-6.75)
-    local thetaPrevB2 = math.pi + math.rad(-6.75)
-    local hit2, subStep2 = Combat.detect_blade_clash_substeps(
-      0.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevA2, dTheta,
-      10.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevB2, dTheta
-    )
-    assert.is_true(hit2)
-    assert.are.equal(2, subStep2)
+    local remA2, remB2, fx2 = run_pair(10.0, math.rad(-6.75), math.pi + math.rad(-6.75))
+    assert.are.equal(0, remA2)
+    assert.are.equal(0, remB2)
+    assert.are.equal("blade_clash", fx2[1].type)
+    assert.are.equal(2, fx2[1].subStep)
 
     -- 非相交对照：相距 17.0m > 8.1 + 8.1 = 16.2m，必不命中
-    local miss = Combat.detect_blade_clash_substeps(
-      0.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevA, dTheta,
-      17.0, 0.0, Config.BODY_RADIUS, maxROut, thetaPrevB, dTheta
-    )
-    assert.is_false(miss)
+    local remA3, remB3, fx3 = run_pair(17.0, math.rad(-2.25), math.pi + math.rad(-2.25))
+    assert.are.equal(20, remA3)
+    assert.are.equal(20, remB3)
+    assert.are.equal(0, #fx3)
   end)
 
   it("同子步多碰撞确定性伪随机 hash 连续 1000 帧无静态 ID 偏置（误差 < 5%）且对称可复现", function()
@@ -1115,7 +1144,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     assert.are.equal(0, pD.blades[1])
   end)
 
-  it("collect_neighbor_pairs_flat 与传统 collect_neighbor_pairs 结果及 distSq 一致，且支持 shieldFiltered 与 prebuiltGrid", function()
+  it("collect_neighbor_pairs_flat 支持高度差过滤、护盾过滤、SpatialGrid 复用与 snapCount 失配回退", function()
     local now = 10.0
     local p1 = make_clash_player("u1", { 20 }, 20)
     local p2 = make_clash_player("u2", { 20 }, 20)
@@ -1130,41 +1159,21 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     s4.y = 2.0 + Config.MAX_HEIGHT_DIFF + 1.0 -- 高度差超限应过滤
     local snaps = { s1, s2, s3, s4 }
 
-    local legacy = Combat.collect_neighbor_pairs(snaps)
+    -- now = nil 时不过滤护盾，包含 (u1, u2)、(u1, u3)、(u2, u3) 共 3 对，且排除高度差超限的 u4
     local flatNoNow = Combat.collect_neighbor_pairs_flat(snaps, nil, nil)
     assert.is_true(flatNoNow.flat)
     assert.is_false(flatNoNow.shieldFiltered)
-    assert.are.equal(#legacy, flatNoNow.count)
+    assert.are.equal(3, flatNoNow.count)
 
-    local function key_set_legacy(list)
-      local set = {}
-      for _, pair in ipairs(list) do
-        local a, b = pair.a.userId, pair.b.userId
-        if a > b then a, b = b, a end
-        set[a .. "|" .. b] = true
-      end
-      return set
+    local pairKeys = {}
+    for i = 1, flatNoNow.count do
+      local a, b = flatNoNow.a[i].userId, flatNoNow.b[i].userId
+      if a > b then a, b = b, a end
+      pairKeys[a .. "|" .. b] = flatNoNow.distSq[i]
     end
-
-    local function key_set_flat(buf)
-      local set = {}
-      for i = 1, buf.count do
-        local sA, sB = buf.a[i], buf.b[i]
-        local a, b = sA.userId, sB.userId
-        if a > b then a, b = b, a end
-        set[a .. "|" .. b] = buf.distSq[i]
-      end
-      return set
-    end
-
-    local lSet = key_set_legacy(legacy)
-    local fSet = key_set_flat(flatNoNow)
-    for k in pairs(lSet) do
-      assert.is_not_nil(fSet[k])
-    end
-    for k in pairs(fSet) do
-      assert.is_true(lSet[k])
-    end
+    assert.is_not_nil(pairKeys["u1|u2"])
+    assert.is_not_nil(pairKeys["u1|u3"])
+    assert.is_not_nil(pairKeys["u2|u3"])
 
     -- 传 now 时过滤护盾玩家 u3，仅剩 (u1, u2)
     local flatShield = Combat.collect_neighbor_pairs_flat(snaps, nil, now)
@@ -1175,27 +1184,8 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     assert.is_true((uA == "u1" and uB == "u2") or (uA == "u2" and uB == "u1"))
     assert.is_near(15.1 * 15.1, flatShield.distSq[1], 1e-6)
 
-    -- 构造等价 prebuiltGrid 并验证复用结果一致；snapCount 不匹配时也必须回退产出相同结果
-    local gridSize = Config.GRID_SIZE
-    local grid = {
-      cells = {},
-      lens = {},
-      coordX = {},
-      coordZ = {},
-      snapCount = #snaps,
-    }
-    for i, s in ipairs(snaps) do
-      s._snapIdx = i
-      local cx, cz = Combat.grid_coords(s.x, s.z)
-      grid.coordX[i] = cx
-      grid.coordZ[i] = cz
-      local key = cx * gridSize + cz
-      grid.cells[key] = grid.cells[key] or {}
-      local len = (grid.lens[key] or 0) + 1
-      grid.cells[key][len] = s
-      grid.lens[key] = len
-    end
-
+    -- 经 SpatialGrid.rebuild_snapshots 构造 prebuiltGrid 并验证复用结果一致；snapCount 失配时回退产出相同结果
+    local grid = SpatialGrid.rebuild_snapshots(SpatialGrid.new(), snaps)
     local flatGrid = Combat.collect_neighbor_pairs_flat(snaps, grid, now)
     assert.are.equal(1, flatGrid.count)
     assert.is_near(15.1 * 15.1, flatGrid.distSq[1], 1e-6)
@@ -1205,7 +1195,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     assert.are.equal(1, flatFallback.count)
   end)
 
-  it("step_blade_clash 与 step_body_combat 在遗留 {a,b} 数组、flatPairsBuf 及 nil 回退三条路径下结果完全一致", function()
+  it("step_blade_clash 与 step_body_combat 在 flatPairsBuf 与 nil 回退两条路径下结果完全一致且 FX 合法", function()
     local now = 10.0
 
     local function run_scenario(mode)
@@ -1214,7 +1204,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
       local p2 = make_clash_player("p2", { 10, 10, 10 }, 10)
       local p3 = make_clash_player("p3", { 10, 10, 10 }, 10)
       p1.health, p2.health, p3.health = 100, 100, 100
-      p3.shieldEnd = now + 3.0 -- 含护盾玩家校验遗留路径与 shieldFiltered 路径一致性
+      p3.shieldEnd = now + 3.0 -- 含护盾玩家校验护盾免疫一致性
 
       local s1 = make_snap(p1, 0.0, 0.0, 0.0, math.rad(3.0), 3.6)
       local s2 = make_snap(p2, 2.8, 0.55, math.rad(0.0), math.rad(3.0), 3.6)
@@ -1222,9 +1212,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
       local snaps = { s1, s2, s3 }
 
       local pairsArg = nil
-      if mode == "legacy" then
-        pairsArg = Combat.collect_neighbor_pairs(snaps)
-      elseif mode == "flat" then
+      if mode == "flat" then
         pairsArg = Combat.collect_neighbor_pairs_flat(snaps, nil, now)
       end
 
@@ -1232,6 +1220,12 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
       local bodyFx = {}
       Combat.step_blade_clash(st, snaps, 1, now, clashFx, pairsArg)
       local damaged, deaths = Combat.step_body_combat(st, snaps, now, bodyFx, pairsArg)
+      for _, ev in ipairs(clashFx) do
+        assert.is_true(Protocol.validate_fx_event(ev))
+      end
+      for _, ev in ipairs(bodyFx) do
+        assert.is_true(Protocol.validate_fx_event(ev))
+      end
       return {
         b1 = p1.blades,
         b2 = p2.blades,
@@ -1247,11 +1241,9 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     end
 
     local resNil = run_scenario("nil")
-    local resLegacy = run_scenario("legacy")
     local resFlat = run_scenario("flat")
 
-    assert.are.same(resLegacy, resFlat)
-    assert.are.same(resLegacy, resNil)
+    assert.are.same(resNil, resFlat)
     assert.are.equal(100, resFlat.hp3)
     assert.is_true(resFlat.hp2 < 100 or resFlat.clashN > 0)
   end)

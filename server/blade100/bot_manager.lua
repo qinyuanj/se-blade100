@@ -1,8 +1,8 @@
 -- 竞技场机器人（ArenaBot）服务端调度与人口水位管理器（R-060 ~ R-069）
 local Config = require("common.blade100.config")
-local AiConfig = require("common.blade100.ai_config")
-local StateMatrix = require("common.blade100.state_matrix")
-local AiBrain = require("common.blade100.ai_brain")
+local AiConfig = require("server.blade100.domain.ai_config")
+local StateMatrix = require("server.blade100.domain.state_matrix")
+local ArenaBotBrain = require("server.blade100.domain.arena_bot_brain")
 
 local BotManager = {}
 BotManager.__index = BotManager
@@ -54,7 +54,6 @@ function BotManager.new(runtime, host, rng, opts)
   self._worldView = {
     playerGrid = nil,
     iceGrid = nil,
-    soulOrbs = nil,
     worldDrops = nil,
     dropGrid = nil,
     leaderInfo = nil,
@@ -125,7 +124,7 @@ function BotManager:spawn_bot(opts)
   end
 
   self.usedNames[displayName] = true
-  local aiState = AiBrain.create_state(botUid, tierId, archetypeId, self.rng)
+  local aiState = ArenaBotBrain.create_state(botUid, tierId, archetypeId, self.rng)
   local liquidityMax = self.rng.nextInt(AiConfig.LIQUIDITY_RESPAWN_MIN, AiConfig.LIQUIDITY_RESPAWN_MAX)
   local entry = {
     userId = botUid,
@@ -252,7 +251,7 @@ function BotManager:toggle_dummy_brain(dummyUid, enabled, tierId)
         userId = uid,
         tier = tier,
         archetype = archetype,
-        aiState = AiBrain.create_state(uid, tier, archetype, self.rng),
+        aiState = ArenaBotBrain.create_state(uid, tier, archetype, self.rng),
         lodLevel = 0,
         lastThinkTick = nil,
         lastDirX = 0.0,
@@ -349,7 +348,7 @@ local function stop_entry_movement(host, uid, entry)
   end
 end
 
----将单次 AiBrain.think 决策下发至权威道具意图与节流后的移动/跳跃原语
+---将单次 ArenaBotBrain.decide 决策下发至权威道具意图与节流后的移动/跳跃原语
 function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
   if not decision then
     return
@@ -412,7 +411,7 @@ local function get_think_stride(tierId, lodLevel)
 end
 
 ---在 30Hz 主循环中执行分片 LOD 思考调度与控制下发（单帧严格 <= AiConfig.MAX_THINKS_PER_TICK，R-069）
-function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, iceGrid, soulOrbs, leaderInfo, dropGrid)
+function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, iceGrid, worldDrops, leaderInfo, dropGrid)
   self.lastTickThinkCount = 0
   local hasDummyBrains = next(self.dummyBrains) ~= nil
   local botCount = #self.botList
@@ -429,8 +428,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
   local worldView = self._worldView
   worldView.playerGrid = playerGrid
   worldView.iceGrid = iceGrid
-  worldView.soulOrbs = soulOrbs
-  worldView.worldDrops = soulOrbs
+  worldView.worldDrops = worldDrops
   worldView.dropGrid = dropGrid
   worldView.leaderInfo = leaderInfo
 
@@ -457,7 +455,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
           if entry.lastThinkTick == nil or (tickCount - entry.lastThinkTick) >= stride then
             entry.lastThinkTick = tickCount
             thinksDone = thinksDone + 1
-            local decision = AiBrain.think(botSnap, entry.aiState, worldView, now, entry.lodLevel, self.rng)
+            local decision = ArenaBotBrain.decide(botSnap, entry.aiState, worldView, now, entry.lodLevel, self.rng)
             self:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
           end
         end
@@ -499,7 +497,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
             if entry.lastThinkTick == nil or (tickCount - entry.lastThinkTick) >= stride then
               entry.lastThinkTick = tickCount
               thinksDone = thinksDone + 1
-              local decision = AiBrain.think(botSnap, entry.aiState, worldView, now, 0, self.rng)
+              local decision = ArenaBotBrain.decide(botSnap, entry.aiState, worldView, now, 0, self.rng)
               self:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
             end
           end

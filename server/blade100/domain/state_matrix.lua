@@ -1,4 +1,4 @@
--- 5x5 状态交互矩阵与四大主动持有道具纯逻辑（R-030 ~ R-039）
+-- 5x5 状态交互矩阵与四大主动持有道具纯逻辑（R-030 ~ R-039，纯 Lua 零引擎依赖）
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
 local Stats = require("common.blade100.stats")

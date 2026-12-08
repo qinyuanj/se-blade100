@@ -3,7 +3,7 @@ local Config = require("common.blade100.config")
 
 local AiConfig = {}
 
--- 意图枚举（与 ai_evaluator / ai_steering / ai_brain 共用）
+-- 意图枚举（供 ArenaBotBrain 内部与测试共用）
 AiConfig.INTENT = {
   FLEE = "Flee",
   LOOT_ORB = "LootOrb",

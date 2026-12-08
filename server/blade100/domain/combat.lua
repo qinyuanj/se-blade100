@@ -1,19 +1,15 @@
--- PvP 刀阵碰撞、空间网格、确定性 hash 与伤害结算纯逻辑（R-011~R-014, R-022~R-029a）
+-- PvP 刀阵碰撞、确定性 hash 与伤害结算纯逻辑（R-011~R-014, R-022~R-029，纯 Lua 零引擎依赖）
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
+local Protocol = require("common.blade100.protocol")
+local SpatialGrid = require("server.blade100.domain.spatial_grid")
 
 local Combat = {}
 
-local abs = math.abs
 local floor = math.floor
-local min = math.min
-local max = math.max
 local sqrt = math.sqrt
 local cos = math.cos
 local sin = math.sin
-local asin = math.asin
-local acos = math.acos
-local atan2 = math.atan2 or math.atan
 local PI = math.pi
 local HALF_PI = PI * 0.5
 local TWO_PI = PI * 2.0
@@ -28,6 +24,11 @@ local HASH_MULT = 48271
 local GEO_EPS = 1e-9
 local SUBSTEP_EPS = 1e-4
 local TIME_EPS = 1e-9
+
+local FX_TYPE_BLADE_BREAK = Protocol.FX_EVENT_TYPE.BLADE_BREAK
+local FX_TYPE_BLADE_CLASH = Protocol.FX_EVENT_TYPE.BLADE_CLASH
+local FX_TYPE_PLAYER_HIT = Protocol.FX_EVENT_TYPE.PLAYER_HIT
+local build_fx_event = Protocol.build_fx_event
 
 -- 预计算常见刀槽数（1..MAX_BLADE_COUNT）的单位圆步进旋转三角值，消除子步内逐槽位 cos/sin
 local SLOT_STEP_COS = {}
@@ -47,19 +48,9 @@ local function uid_str(id)
   return tostring(id)
 end
 
--- collect_neighbor_pairs 复用的模块级空间网格桶与扁平坐标缓冲（零每帧临时表）
-local neighborCells = {}
-local neighborLens = {}
-local neighborUsedKeys = {}
-local neighborUsedCount = 0
-local neighborCoordX = {}
-local neighborCoordZ = {}
-local neighborX = {}
-local neighborY = {}
-local neighborZ = {}
-local neighborROut = {}
-
--- 供 Runtime 零分配复用的平坦近邻对缓冲
+-- collect_neighbor_pairs_flat 复用的零分配回退网格、3x3 候选缓冲与平坦近邻对缓冲
+local fallbackGrid = SpatialGrid.new()
+local neighborCandBuf = {}
 local flatPairsBuf = {
   flat = true,
   shieldFiltered = false,
@@ -79,6 +70,9 @@ local brokenSnaps = {}
 local brokenSnapCount = 0
 local candSlotsA = {}
 local candSlotsB = {}
+
+---将世界 XZ 坐标映射至 20x20 空间网格坐标 [0..19, 0..19]（委托唯一 SpatialGrid）
+Combat.grid_coords = SpatialGrid.cell_coords
 
 ---创建 PvP 战斗冷却与受击保护状态容器
 function Combat.new_state()
@@ -170,113 +164,7 @@ function Combat.clash_hash(tick, subStep, idA, slotA, idB, slotB)
   return clash_hash_ordered(tick, subStep, sa, slA, sb, slB)
 end
 
----将世界 XZ 坐标映射至 20x20 空间网格坐标 [0..19, 0..19]
-function Combat.grid_coords(x, z)
-  local half = Config.ARENA_HALF_EXTENT
-  local invCell = 1.0 / Config.GRID_CELL_SIZE
-  local maxIdx = Config.GRID_SIZE - 1
-  local cx = floor((x + half) * invCell)
-  local cz = floor((z + half) * invCell)
-  if cx < 0 then cx = 0 elseif cx > maxIdx then cx = maxIdx end
-  if cz < 0 then cz = 0 elseif cz > maxIdx then cz = maxIdx end
-  return cx, cz
-end
-
----构建 20x20 空间网格并收集高度差及圆包围盒粗筛通过的近邻玩家对
-function Combat.collect_neighbor_pairs(snapshots)
-  local count = #snapshots
-  if count < 2 then
-    return {}
-  end
-
-  local gridSize = Config.GRID_SIZE
-  local maxIdx = gridSize - 1
-  local half = Config.ARENA_HALF_EXTENT
-  local invCell = 1.0 / Config.GRID_CELL_SIZE
-  local maxHeightDiff = Config.MAX_HEIGHT_DIFF
-
-  for u = 1, neighborUsedCount do
-    neighborLens[neighborUsedKeys[u]] = 0
-  end
-  local usedCount = 0
-
-  for i = 1, count do
-    local s = snapshots[i]
-    local sx = s.x
-    local sz = s.z
-    neighborX[i] = sx
-    neighborY[i] = s.y or 0
-    neighborZ[i] = sz
-    neighborROut[i] = s.rOut or 0
-    local cx = floor((sx + half) * invCell)
-    local cz = floor((sz + half) * invCell)
-    if cx < 0 then cx = 0 elseif cx > maxIdx then cx = maxIdx end
-    if cz < 0 then cz = 0 elseif cz > maxIdx then cz = maxIdx end
-    neighborCoordX[i] = cx
-    neighborCoordZ[i] = cz
-    local key = cx * gridSize + cz
-    local len = neighborLens[key] or 0
-    if len == 0 then
-      usedCount = usedCount + 1
-      neighborUsedKeys[usedCount] = key
-    end
-    local bucket = neighborCells[key]
-    if not bucket then
-      bucket = {}
-      neighborCells[key] = bucket
-    end
-    len = len + 1
-    bucket[len] = i
-    neighborLens[key] = len
-  end
-  neighborUsedCount = usedCount
-
-  local pairsList = {}
-  local pairCount = 0
-  for i = 1, count do
-    local sA = snapshots[i]
-    local ax = neighborX[i]
-    local ay = neighborY[i]
-    local az = neighborZ[i]
-    local rOutAEps = neighborROut[i] + 1e-6
-    local cx = neighborCoordX[i]
-    local cz = neighborCoordZ[i]
-    local xMin = cx > 0 and (cx - 1) or 0
-    local xMax = cx < maxIdx and (cx + 1) or maxIdx
-    local zMin = cz > 0 and (cz - 1) or 0
-    local zMax = cz < maxIdx and (cz + 1) or maxIdx
-    for gx = xMin, xMax do
-      local rowBase = gx * gridSize
-      for gz = zMin, zMax do
-        local key = rowBase + gz
-        local len = neighborLens[key]
-        if len and len > 0 then
-          local bucket = neighborCells[key]
-          for bi = 1, len do
-            local j = bucket[bi]
-            if j > i then
-              local dy = ay - neighborY[j]
-              if dy < 0 then dy = -dy end
-              if dy <= maxHeightDiff then
-                local reach = rOutAEps + neighborROut[j]
-                local dx = ax - neighborX[j]
-                local dz = az - neighborZ[j]
-                if dx * dx + dz * dz <= reach * reach then
-                  pairCount = pairCount + 1
-                  pairsList[pairCount] = { a = sA, b = snapshots[j] }
-                end
-              end
-            end
-          end
-        end
-      end
-    end
-  end
-
-  return pairsList
-end
-
----零分配平坦近邻对收集（支持复用 Runtime 已构建的空间网格，跳过护盾中玩家，并缓存 distSq 供本体检测复用）
+---零分配平坦近邻对收集（统一复用 SpatialGrid，跳过护盾中玩家，并缓存 distSq 供本体检测复用）
 function Combat.collect_neighbor_pairs_flat(snapshots, prebuiltGrid, now)
   local count = #snapshots
   if count < 2 then
@@ -285,157 +173,50 @@ function Combat.collect_neighbor_pairs_flat(snapshots, prebuiltGrid, now)
     return flatPairsBuf
   end
 
-  local gridSize = Config.GRID_SIZE
-  local maxIdx = gridSize - 1
+  local grid
+  if prebuiltGrid and prebuiltGrid.snapCount == count then
+    grid = prebuiltGrid
+  else
+    grid = SpatialGrid.rebuild_snapshots(fallbackGrid, snapshots, count)
+  end
+
   local maxHeightDiff = Config.MAX_HEIGHT_DIFF
+  local coordX = grid.coordX
+  local coordZ = grid.coordZ
   local outA = flatPairsBuf.a
   local outB = flatPairsBuf.b
   local outDistSq = flatPairsBuf.distSq
   local pairCount = 0
-
-  if prebuiltGrid and prebuiltGrid.snapCount == count then
-    local cells = prebuiltGrid.cells
-    local lens = prebuiltGrid.lens
-    local coordX = prebuiltGrid.coordX
-    local coordZ = prebuiltGrid.coordZ
-    for i = 1, count do
-      local sA = snapshots[i]
-      local pA = sA.player
-      local shieldA = pA and pA.shieldEnd
-      if now == nil or shieldA == nil or (shieldA - TIME_EPS) <= now then
-        local ax = sA.x
-        local ay = sA.y or 0
-        local az = sA.z
-        local rOutAEps = (sA.rOut or 0) + 1e-6
-        local cx = coordX[i]
-        local cz = coordZ[i]
-        local xMin = cx > 0 and (cx - 1) or 0
-        local xMax = cx < maxIdx and (cx + 1) or maxIdx
-        local zMin = cz > 0 and (cz - 1) or 0
-        local zMax = cz < maxIdx and (cz + 1) or maxIdx
-        for gx = xMin, xMax do
-          local rowBase = gx * gridSize
-          for gz = zMin, zMax do
-            local key = rowBase + gz
-            local len = lens[key]
-            if len and len > 0 then
-              local bucket = cells[key]
-              for bi = 1, len do
-                local sB = bucket[bi]
-                local j = sB._snapIdx
-                if j > i then
-                  local pB = sB.player
-                  local shieldB = pB and pB.shieldEnd
-                  if now == nil or shieldB == nil or (shieldB - TIME_EPS) <= now then
-                    local dy = ay - (sB.y or 0)
-                    if dy < 0 then dy = -dy end
-                    if dy <= maxHeightDiff then
-                      local reach = rOutAEps + (sB.rOut or 0)
-                      local dx = ax - sB.x
-                      local dz = az - sB.z
-                      local d2 = dx * dx + dz * dz
-                      if d2 <= reach * reach then
-                        pairCount = pairCount + 1
-                        outA[pairCount] = sA
-                        outB[pairCount] = sB
-                        outDistSq[pairCount] = d2
-                      end
-                    end
-                  end
-                end
-              end
-            end
-          end
-        end
-      end
-    end
-    flatPairsBuf.count = pairCount
-    flatPairsBuf.shieldFiltered = (now ~= nil)
-    return flatPairsBuf
-  end
-
-  local half = Config.ARENA_HALF_EXTENT
-  local invCell = 1.0 / Config.GRID_CELL_SIZE
-  for u = 1, neighborUsedCount do
-    neighborLens[neighborUsedKeys[u]] = 0
-  end
-  local usedCount = 0
-
-  for i = 1, count do
-    local s = snapshots[i]
-    local sx = s.x
-    local sz = s.z
-    neighborX[i] = sx
-    neighborY[i] = s.y or 0
-    neighborZ[i] = sz
-    neighborROut[i] = s.rOut or 0
-    local cx = floor((sx + half) * invCell)
-    local cz = floor((sz + half) * invCell)
-    if cx < 0 then cx = 0 elseif cx > maxIdx then cx = maxIdx end
-    if cz < 0 then cz = 0 elseif cz > maxIdx then cz = maxIdx end
-    neighborCoordX[i] = cx
-    neighborCoordZ[i] = cz
-    local key = cx * gridSize + cz
-    local len = neighborLens[key] or 0
-    if len == 0 then
-      usedCount = usedCount + 1
-      neighborUsedKeys[usedCount] = key
-    end
-    local bucket = neighborCells[key]
-    if not bucket then
-      bucket = {}
-      neighborCells[key] = bucket
-    end
-    len = len + 1
-    bucket[len] = i
-    neighborLens[key] = len
-  end
-  neighborUsedCount = usedCount
 
   for i = 1, count do
     local sA = snapshots[i]
     local pA = sA.player
     local shieldA = pA and pA.shieldEnd
     if now == nil or shieldA == nil or (shieldA - TIME_EPS) <= now then
-      local ax = neighborX[i]
-      local ay = neighborY[i]
-      local az = neighborZ[i]
-      local rOutAEps = neighborROut[i] + 1e-6
-      local cx = neighborCoordX[i]
-      local cz = neighborCoordZ[i]
-      local xMin = cx > 0 and (cx - 1) or 0
-      local xMax = cx < maxIdx and (cx + 1) or maxIdx
-      local zMin = cz > 0 and (cz - 1) or 0
-      local zMax = cz < maxIdx and (cz + 1) or maxIdx
-      for gx = xMin, xMax do
-        local rowBase = gx * gridSize
-        for gz = zMin, zMax do
-          local key = rowBase + gz
-          local len = neighborLens[key]
-          if len and len > 0 then
-            local bucket = neighborCells[key]
-            for bi = 1, len do
-              local j = bucket[bi]
-              if j > i then
-                local sB = snapshots[j]
-                local pB = sB.player
-                local shieldB = pB and pB.shieldEnd
-                if now == nil or shieldB == nil or (shieldB - TIME_EPS) <= now then
-                  local dy = ay - neighborY[j]
-                  if dy < 0 then dy = -dy end
-                  if dy <= maxHeightDiff then
-                    local reach = rOutAEps + neighborROut[j]
-                    local dx = ax - neighborX[j]
-                    local dz = az - neighborZ[j]
-                    local d2 = dx * dx + dz * dz
-                    if d2 <= reach * reach then
-                      pairCount = pairCount + 1
-                      outA[pairCount] = sA
-                      outB[pairCount] = sB
-                      outDistSq[pairCount] = d2
-                    end
-                  end
-                end
+      local ax = sA.x
+      local ay = sA.y or 0
+      local az = sA.z
+      local rOutAEps = (sA.rOut or 0) + 1e-6
+      local candCount = SpatialGrid.query_ring_raw(grid, coordX[i], coordZ[i], 1, neighborCandBuf)
+      for bi = 1, candCount do
+        local sB = neighborCandBuf[bi]
+        local j = sB._snapIdx
+        if j > i then
+          local pB = sB.player
+          local shieldB = pB and pB.shieldEnd
+          if now == nil or shieldB == nil or (shieldB - TIME_EPS) <= now then
+            local dy = ay - (sB.y or 0)
+            if dy < 0 then dy = -dy end
+            if dy <= maxHeightDiff then
+              local reach = rOutAEps + (sB.rOut or 0)
+              local dx = ax - sB.x
+              local dz = az - sB.z
+              local d2 = dx * dx + dz * dz
+              if d2 <= reach * reach then
+                pairCount = pairCount + 1
+                outA[pairCount] = sA
+                outB[pairCount] = sB
+                outDistSq[pairCount] = d2
               end
             end
           end
@@ -486,11 +267,6 @@ local function segments_intersect_2d_fast(ax1, az1, ax2, az2, bx1, bz1, bx2, bz2
     return false
   end
   return true
-end
-
----判定两条 2D 线段在允许误差 eps 下是否相交（含共线重叠与端点相触）
-function Combat.segments_intersect_2d(ax1, az1, ax2, az2, bx1, bz1, bx2, bz2, eps)
-  return segments_intersect_2d_fast(ax1, az1, ax2, az2, bx1, bz1, bx2, bz2, eps or GEO_EPS)
 end
 
 local function test_single_crossing(
@@ -637,54 +413,6 @@ local function detect_substep_from_endpoints(
     if hit then return true, uHit end
   end
 
-  return false, nil
-end
-
----单个子步内连续检测两条旋转刀段是否在同时刻相交（防止离散帧穿透且无幽灵擦肩误判）
-function Combat.detect_blade_substep_hit(pxA, pzA, rInA, rOutA, theta0A, subDThetaA, pxB, pzB, rInB, rOutB, theta0B, subDThetaB)
-  local cA0, sA0 = cos(theta0A), sin(theta0A)
-  local cAh, sAh = cos(subDThetaA * 0.5), sin(subDThetaA * 0.5)
-  local cAM = cA0 * cAh - sA0 * sAh
-  local sAM = sA0 * cAh + cA0 * sAh
-  local cA1 = cAM * cAh - sAM * sAh
-  local sA1 = sAM * cAh + cAM * sAh
-
-  local cB0, sB0 = cos(theta0B), sin(theta0B)
-  local cBh, sBh = cos(subDThetaB * 0.5), sin(subDThetaB * 0.5)
-  local cBM = cB0 * cBh - sB0 * sBh
-  local sBM = sB0 * cBh + cB0 * sBh
-  local cB1 = cBM * cBh - sBM * sBh
-  local sB1 = sBM * cBh + cBM * sBh
-
-  return detect_substep_from_endpoints(
-    pxA + cA0 * rInA, pzA + sA0 * rInA, pxA + cA0 * rOutA, pzA + sA0 * rOutA,
-    pxA + cAM * rInA, pzA + sAM * rInA, pxA + cAM * rOutA, pzA + sAM * rOutA,
-    pxA + cA1 * rInA, pzA + sA1 * rInA, pxA + cA1 * rOutA, pzA + sA1 * rOutA,
-    pxB + cB0 * rInB, pzB + sB0 * rInB, pxB + cB0 * rOutB, pzB + sB0 * rOutB,
-    pxB + cBM * rInB, pzB + sBM * rInB, pxB + cBM * rOutB, pzB + sBM * rOutB,
-    pxB + cB1 * rInB, pzB + sB1 * rInB, pxB + cB1 * rOutB, pzB + sB1 * rOutB,
-    pxA, pzA, rInA, rOutA, theta0A, subDThetaA,
-    pxB, pzB, rInB, rOutB, theta0B, subDThetaB
-  )
-end
-
----对单帧内的 2 个子步依次执行刀碰刀碰撞检测
-function Combat.detect_blade_clash_substeps(pxA, pzA, rInA, rOutA, thetaPrevA, dThetaA, pxB, pzB, rInB, rOutB, thetaPrevB, dThetaB)
-  local substeps = Config.CLASH_SUBSTEPS
-  local stepFraction = 1.0 / substeps
-  local subDThetaA = dThetaA * stepFraction
-  local subDThetaB = dThetaB * stepFraction
-
-  for subStep = 1, substeps do
-    local uStart = (subStep - 1) * stepFraction
-    local hit = Combat.detect_blade_substep_hit(
-      pxA, pzA, rInA, rOutA, thetaPrevA + dThetaA * uStart, subDThetaA,
-      pxB, pzB, rInB, rOutB, thetaPrevB + dThetaB * uStart, subDThetaB
-    )
-    if hit then
-      return true, subStep
-    end
-  end
   return false, nil
 end
 
@@ -1213,15 +941,14 @@ local function emit_blade_break_fx(fxEvents, ownerSnap, attackerId, slot)
   if not fxEvents then
     return
   end
-  fxEvents[#fxEvents + 1] = {
-    type = "blade_break",
+  fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_BLADE_BREAK, {
     ownerId = ownerSnap.userId,
     attackerId = attackerId,
     slot = slot,
     remainingBlades = Combat.count_alive_blades(ownerSnap.player),
     x = ownerSnap.x,
     z = ownerSnap.z,
-  }
+  })
 end
 
 ---执行阶段 2（2 子步刀碰刀耐久互扣，D2 守恒，同子步确定性 hash 排序与碎刀标记）（R-011, R-022~024）
@@ -1259,8 +986,7 @@ function Combat.step_blade_clash(combatState, snapshots, tick, now, fxEvents, ne
           changed[pB.userId] = true
 
           if fxEvents then
-            fxEvents[#fxEvents + 1] = {
-              type = "blade_clash",
+            fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_BLADE_CLASH, {
               tick = tick,
               subStep = subStep,
               playerA = pA.userId,
@@ -1272,7 +998,7 @@ function Combat.step_blade_clash(combatState, snapshots, tick, now, fxEvents, ne
               remainB = remB,
               x = (h.sA.x + h.sB.x) * 0.5,
               z = (h.sA.z + h.sB.z) * 0.5,
-            }
+            })
           end
           if remA <= 0 then
             if not brokenInPrevSubstep[h.sA] then
@@ -1466,8 +1192,7 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
         hitDirX = dx * invDist
         hitDirZ = dz * invDist
       end
-      fxEvents[#fxEvents + 1] = {
-        type = "player_hit",
+      fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_PLAYER_HIT, {
         attackerId = h.atkSnap.userId,
         victimId = h.defSnap.userId,
         damage = h.damage,
@@ -1479,7 +1204,7 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
         hitDirZ = hitDirZ,
         attackerX = h.atkSnap.x,
         attackerZ = h.atkSnap.z,
-      }
+      })
     end
 
     if prevHp > 0 and nextHp <= 0 then
@@ -1503,157 +1228,6 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
   end
 
   return damaged, deaths
-end
-
-local function is_touching_soul_orb(snap, orb, distSq)
-  if not Geometry.height_diff_ok(snap.y, orb.y) then
-    return false
-  end
-  local bodyReach = Config.BODY_RADIUS + Config.SOUL_ORB_RADIUS + 1e-6
-  if distSq <= bodyReach * bodyReach then
-    return true
-  end
-  local bladeReach = snap.rOut + Config.SOUL_ORB_RADIUS + 1e-6
-  if distSq > bladeReach * bladeReach then
-    return false
-  end
-  local p = snap.player
-  return Geometry.swept_blades_circle_any_hit(
-    snap.x, snap.z, snap.rIn, snap.rOut,
-    snap.thetaPrev, snap.dTheta,
-    p.blades, p.stats.bladeCount,
-    orb.x, orb.z, Config.SOUL_ORB_RADIUS
-  )
-end
-
----在空间网格的精确包围盒内查找同帧触碰灵魂球的唯一获胜玩家快照（与全量扫描 100% 等价）
-function Combat.find_soul_orb_picker_in_grid(grid, snapshots, orb)
-  if not grid then
-    return Combat.find_soul_orb_picker(snapshots, orb)
-  end
-  local orbX, orbY, orbZ = orb.x, orb.y or 0, orb.z
-  local orbRadius = Config.SOUL_ORB_RADIUS
-  local maxHeightDiff = Config.MAX_HEIGHT_DIFF
-  local bodyReach = Config.BODY_RADIUS + orbRadius + 1e-6
-  local bodyReachSq = bodyReach * bodyReach
-  local reach = (grid.maxROut or 0.0) + orbRadius + 1e-6
-  local half = Config.ARENA_HALF_EXTENT
-  local invCell = 1.0 / Config.GRID_CELL_SIZE
-  local gridSize = Config.GRID_SIZE
-  local maxIdx = gridSize - 1
-  local xMin = floor((orbX - reach + half) * invCell)
-  local xMax = floor((orbX + reach + half) * invCell)
-  local zMin = floor((orbZ - reach + half) * invCell)
-  local zMax = floor((orbZ + reach + half) * invCell)
-  if xMin < 0 then xMin = 0 elseif xMin > maxIdx then xMin = maxIdx end
-  if xMax < 0 then xMax = 0 elseif xMax > maxIdx then xMax = maxIdx end
-  if zMin < 0 then zMin = 0 elseif zMin > maxIdx then zMin = maxIdx end
-  if zMax < 0 then zMax = 0 elseif zMax > maxIdx then zMax = maxIdx end
-
-  local cells = grid.cells
-  local lens = grid.lens
-  local aliveState = Config.PLAYER_STATE.ALIVE
-  local sweptAny = Geometry.swept_blades_circle_any_hit
-  local bestSnap = nil
-  local bestDistSq = nil
-  local bestUidStr = nil
-
-  for gx = xMin, xMax do
-    local rowBase = gx * gridSize
-    for gz = zMin, zMax do
-      local key = rowBase + gz
-      local len = lens[key]
-      if len and len > 0 then
-        local bucket = cells[key]
-        for bi = 1, len do
-          local snap = bucket[bi]
-          local p = snap.player
-          if p and p.state == aliveState then
-            local dy = (snap.y or 0) - orbY
-            if dy < 0 then dy = -dy end
-            if dy <= maxHeightDiff then
-              local dx = snap.x - orbX
-              local dz = snap.z - orbZ
-              local d2 = dx * dx + dz * dz
-              local touched = false
-              if d2 <= bodyReachSq then
-                touched = true
-              else
-                local bladeReach = snap.rOut + orbRadius + 1e-6
-                if d2 <= bladeReach * bladeReach then
-                  touched = sweptAny(
-                    snap.x, snap.z, snap.rIn, snap.rOut,
-                    snap.thetaPrev, snap.dTheta,
-                    p.blades, p.stats.bladeCount,
-                    orbX, orbZ, orbRadius
-                  )
-                end
-              end
-              if touched then
-                local uidStr = tostring(snap.userId)
-                local isBetter = false
-                if not bestSnap then
-                  isBetter = true
-                elseif abs(d2 - bestDistSq) > 1e-9 then
-                  isBetter = d2 < bestDistSq
-                else
-                  isBetter = uidStr < bestUidStr
-                end
-                if isBetter then
-                  bestSnap = snap
-                  bestDistSq = d2
-                  bestUidStr = uidStr
-                end
-              end
-            end
-          end
-        end
-      end
-    end
-  end
-
-  return bestSnap
-end
-
----查找同帧触碰指定灵魂强化球的唯一获胜玩家快照（距离最近优先，相等按 UserId 字典序裁决）（R-029a）
-function Combat.find_soul_orb_picker(snapshots, orb)
-  local bestSnap = nil
-  local bestDistSq = nil
-  local bestUidStr = nil
-
-  for _, snap in ipairs(snapshots) do
-    local p = snap.player
-    if p and p.state == Config.PLAYER_STATE.ALIVE then
-      local d2 = Geometry.xz_distance_sq(snap.x, snap.z, orb.x, orb.z)
-      if is_touching_soul_orb(snap, orb, d2) then
-        local uidStr = tostring(snap.userId)
-        local isBetter = false
-        if not bestSnap then
-          isBetter = true
-        elseif math.abs(d2 - bestDistSq) > 1e-9 then
-          isBetter = d2 < bestDistSq
-        else
-          isBetter = uidStr < bestUidStr
-        end
-        if isBetter then
-          bestSnap = snap
-          bestDistSq = d2
-          bestUidStr = uidStr
-        end
-      end
-    end
-  end
-
-  return bestSnap
-end
-
----从升级道具 1~6 中等概率随机抽取 1 项（R-029a）
-function Combat.roll_soul_orb_upgrade(randFn)
-  local minT = Config.SOUL_ORB_UPGRADE_MIN
-  local maxT = Config.SOUL_ORB_UPGRADE_MAX
-  local span = maxT - minT + 1
-  local r = math.max(0.0, math.min(1.0 - 1e-12, randFn()))
-  return minT + math.floor(r * span)
 end
 
 return Combat

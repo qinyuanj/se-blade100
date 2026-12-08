@@ -1,6 +1,6 @@
 -- 百人同屏（1 真人 + 99 Bot）连续 600 ticks（20s）性能基准与帧耗时硬护栏（R-069）测试
 local Config = require("common.blade100.config")
-local AiConfig = require("common.blade100.ai_config")
+local AiConfig = require("server.blade100.domain.ai_config")
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.blade100.runtime")
 

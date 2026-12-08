@@ -2,8 +2,8 @@
 -- 榜首与全服防污染(R-064)、自动复活与换人流动性(R-065)、全链路确定性(R-068) 离线单测
 local Config = require("common.blade100.config")
 local Stats = require("common.blade100.stats")
-local AiConfig = require("common.blade100.ai_config")
-local Spawner = require("server.blade100.spawner")
+local AiConfig = require("server.blade100.domain.ai_config")
+local Spawner = require("server.blade100.domain.spawner")
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.blade100.runtime")
 
@@ -363,5 +363,58 @@ describe("blade100 AI full-pipeline determinism (R-068)", function()
       assert.is_near(snapA[i].y, snapB[i].y, 1e-9)
       assert.is_near(snapA[i].z, snapB[i].z, 1e-9)
     end
+  end)
+end)
+
+describe("blade100 BotManager direct behavior: round-robin cursor & multi-dummy brain toggle", function()
+  it("动态移除 Bot 后轮询游标不越界且覆盖剩余全部 Bot，多假人 AI 脑开关与移除清理保持一致", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 202609 })
+    local rt = Runtime.new(host, { aiEnabled = true })
+    rt:on_player_join("op", "Operator")
+    host:set_player_position("op", 0.0, 2.0, 0.0)
+
+    -- 1) 生成 20 个 Bot（超过单帧 MAX_THINKS_PER_TICK=16），步进 1 帧后游标推进，移除前半部分 Bot 游标自动回正不越界
+    local spawned = {}
+    for i = 1, 20 do
+      local p = rt:spawn_bot({ tier = "elite" })
+      assert.is_not_nil(p)
+      spawned[i] = p.userId
+    end
+    step_ticks(host, rt, 1)
+    assert.is_true(rt.botManager.lastTickThinkCount <= AiConfig.MAX_THINKS_PER_TICK)
+    assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= rt:get_bot_count())
+
+    for i = 1, 10 do
+      assert.is_true(rt:remove_bot(spawned[i], "test_remove"))
+    end
+    assert.are.equal(10, rt:get_bot_count())
+    assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= 10)
+    step_ticks(host, rt, 6)
+    assert.is_true(rt.botManager.lastTickThinkCount <= AiConfig.MAX_THINKS_PER_TICK)
+
+    -- 2) 多 GM 假人开启/关闭 AI 脑及清场同步清理 dummyBrains
+    rt:set_ai_enabled(false)
+    rt:clear_all_bots()
+    assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
+
+    local enableRes = rt.botManager:toggle_dummy_brain(nil, true, "elite")
+    assert.is_true(enableRes.ok)
+    assert.are.equal(2, enableRes.toggled)
+    assert.is_true(enableRes.enabled)
+
+    step_ticks(host, rt, 3)
+    assert.is_true(rt.botManager.lastTickThinkCount <= AiConfig.MAX_THINKS_PER_TICK)
+
+    local disableRes = rt.botManager:toggle_dummy_brain(nil, false)
+    assert.is_true(disableRes.ok)
+    assert.are.equal(2, disableRes.toggled)
+    assert.is_false(disableRes.enabled)
+    assert.is_nil(next(rt.botManager.dummyBrains))
+
+    -- 重新开启后清场假人，dummyBrains 必须同步归零
+    assert.is_true(rt.botManager:toggle_dummy_brain(nil, true, "standard").ok)
+    assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+    assert.is_nil(next(rt.botManager.dummyBrains))
   end)
 end)
