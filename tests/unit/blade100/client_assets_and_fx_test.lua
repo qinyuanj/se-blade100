@@ -175,9 +175,17 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1.4, rareIce.effectOffsetY)
 
     local orb = Protocol.soul_orb_visual_spec()
-    assert.are.equal("official://mesh/90001", orb.meshId)
-    assert.are.equal("official://skin/90001_0", orb.skinId)
-    assert.are.equal(0.80, orb.scale)
+    assert.are.equal("official://mesh/59302", orb.meshId)
+    assert.are.equal("official://skin/59302_0", orb.skinId)
+    assert.are.equal(0.28, orb.scale)
+
+    -- 全部世界掉落物均使用具象官方 Mesh，不再回退到圆球 official://mesh/90001
+    for rewardId, cfg in pairs(Config.LOOT_DROP_VISUALS) do
+      assert.are_not.equal("official://mesh/90001", cfg.meshId, rewardId .. " should not use sphere 90001")
+      local spec = Protocol.loot_drop_visual_spec("upgrade", rewardId)
+      assert.are.equal(cfg.meshId, spec.meshId)
+      assert.are.equal(cfg.skinId, spec.skinId)
+    end
 
     local flash = VisualAssets.held_item_visual_spec("Flashbang", 10.0, 2.0, 4.0)
     assert.are.equal("official://mesh/400833", flash.meshId)
@@ -248,10 +256,10 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
 
     host.upsert_soul_orb("s1", 3.0, 2.0, 4.0)
     local orbUnit = created[3]
-    assert.are.equal("official://mesh/90001", orbUnit.props.RenderMeshId)
-    assert.are.equal("official://skin/90001_0", orbUnit.props.SkinId)
+    assert.are.equal("official://mesh/59302", orbUnit.props.RenderMeshId)
+    assert.are.equal("official://skin/59302_0", orbUnit.props.SkinId)
     assert.is_near(2.0, orbUnit.props.Position.y, 1e-6)
-    assert.is_near(0.80, orbUnit.props.Scale.x, 1e-6)
+    assert.is_near(0.28, orbUnit.props.Scale.x, 1e-6)
   end)
 
   it("客户端刀阵使用根部锚点与欧拉偏置且稳态帧零重复写入 Scale/ModelColor1", function()

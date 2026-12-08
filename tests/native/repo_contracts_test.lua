@@ -259,6 +259,9 @@ describe("repo mechanical contracts", function()
       assert_mesh_skin(spec.meshId, spec.skinId, "IceBlock." .. kind)
     end
     assert_mesh_skin(Config.SOUL_ORB_VISUAL.meshId, Config.SOUL_ORB_VISUAL.skinId, "SoulOrb")
+    for rewardId, spec in pairs(Config.LOOT_DROP_VISUALS) do
+      assert_mesh_skin(spec.meshId, spec.skinId, "LootDrop." .. rewardId)
+    end
     for itemId, spec in pairs(VisualAssets.HELD_ITEM_VISUALS) do
       assert_mesh_skin(spec.meshId, spec.skinId, "HeldItem." .. itemId)
     end
