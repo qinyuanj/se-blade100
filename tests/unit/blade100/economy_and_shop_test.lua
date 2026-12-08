@@ -991,3 +991,62 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     assert.are.equal(2, permTable.uErr.permRespawnCharmCount)
   end)
 end)
+
+describe("Economy 独立纯效果指令与复活暂停锁单一所有权契约", function()
+  local Economy = require("server.blade100.economy")
+
+  it("零 runtime 依赖：pause / cancel / step_respawn_pause 与 process_purchase 仅返回纯效果指令", function()
+    local eco = Economy.new()
+    local player = {
+      userId = "solo_1",
+      state = Config.PLAYER_STATE.DEAD,
+      permStats = Stats.copy_stats(nil),
+      permRespawnCharmCount = 0,
+      permDirty = false,
+      permLoadFailed = false,
+      runStats = Stats.copy_stats(nil),
+      stats = Stats.compute(nil, nil, false),
+      health = 0,
+      blades = {},
+      respawnRemain = 6.0,
+      respawnCount = 0,
+    }
+
+    Economy.init_respawn_pause(player)
+    assert.is_false(player.respawnPaused)
+    assert.are.equal(Config.RESPAWN_PAUSE_MAX_SECONDS, player.respawnPauseBudget)
+
+    -- 开启暂停锁返回 sendRespawnState + promptGoods 效果指令，不触发外部副作用
+    local pRes, pEff = eco:pause_respawn_timer(player, 100.0, {
+      goodsId = Config.GOODS_ID.KEEP_RESPAWN,
+      prompt = true,
+      duration = 10.0,
+    })
+    assert.is_true(pRes.ok)
+    assert.is_true(pEff.sendRespawnState)
+    assert.are.equal("solo_1", pEff.promptGoods.userId)
+    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, pEff.promptGoods.goodsId)
+
+    -- 推进未到期 -> paused=true；到期 -> expired=true 且 sendRespawnState=true 并耗尽预算
+    local midStep = eco:step_respawn_pause(player, 105.0)
+    assert.is_true(midStep.paused)
+    assert.is_false(midStep.expired)
+
+    local expStep = eco:step_respawn_pause(player, 110.0)
+    assert.is_false(expStep.paused)
+    assert.is_true(expStep.expired)
+    assert.is_true(expStep.sendRespawnState)
+    assert.is_true(player.respawnPauseExhausted)
+
+    -- 付费复活返回 respawn 指令，确认前不提前锁定交易号，confirm_transaction 后幂等生效
+    local buyRes, buyEff = eco:process_purchase(player, "solo_1", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_pure_1", 111.0)
+    assert.is_true(buyRes.ok)
+    assert.is_not_nil(buyEff.respawn)
+    assert.are.equal(Config.RESPAWN_MODE.KEEP, buyEff.respawn.mode)
+    assert.is_true(buyEff.respawn.restoreSnapshot)
+    eco:confirm_transaction("tx_pure_1")
+    local dupRes = eco:process_purchase(player, "solo_1", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_pure_1", 112.0)
+    assert.is_false(dupRes.ok)
+    assert.is_true(dupRes.duplicate)
+  end)
+end)

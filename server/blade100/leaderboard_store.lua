@@ -123,6 +123,16 @@ function LeaderboardStore:on_kill(killer, victim, now)
   }
 end
 
+---GM 沙盒覆写玩家房间击杀数（收口 killAchievedAt / killAchievedSeq 写口，不污染全服脏增量）
+function LeaderboardStore:set_sandbox_kills(player, killCount, now)
+  if not player then
+    return
+  end
+  player.killCount = math.max(0, math.floor(killCount or 0))
+  player.killAchievedAt = now or 0.0
+  player.killAchievedSeq = self:_next_seq()
+end
+
 ---记录复活事件（更新会话成就时间与全服历史累计脏增量，不破坏 R-050 单次会话 respawnCount；假人跳过，Bot 仅更新房间榜达成时间不写全服脏增量）
 function LeaderboardStore:on_respawn(player, now)
   if is_dummy(player) then

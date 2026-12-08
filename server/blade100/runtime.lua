@@ -3,7 +3,6 @@ local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
 local Protocol = require("common.blade100.protocol")
 local Stats = require("common.blade100.stats")
-local GmProtocol = require("common.blade100.gm_protocol")
 local SpatialGrid = require("server.blade100.domain.spatial_grid")
 local Combat = require("server.blade100.domain.combat")
 local Rng = require("server.blade100.domain.rng")
@@ -11,10 +10,10 @@ local LootDrop = require("server.blade100.domain.loot_drop")
 local Spawner = require("server.blade100.domain.spawner")
 local StateMatrix = require("server.blade100.domain.state_matrix")
 local AiConfig = require("server.blade100.domain.ai_config")
-local BatchSpawn = require("server.blade100.batch_spawn")
 local LeaderboardStore = require("server.blade100.leaderboard_store")
 local Economy = require("server.blade100.economy")
 local BotManager = require("server.blade100.bot_manager")
+local GmSandbox = require("server.blade100.gm_sandbox")
 
 local Runtime = {}
 Runtime.__index = Runtime
@@ -44,11 +43,7 @@ end
 local function clear_respawn_timer(player)
   player.respawnRemain = 0.0
   player.respawnTotal = 0.0
-  player.respawnPaused = false
-  player.respawnPauseEnd = 0.0
-  player.respawnPauseStart = 0.0
-  player.respawnPauseBudget = 0.0
-  player.respawnPauseExhausted = false
+  Economy.clear_respawn_pause(player)
   player.respawnUiBucket = nil
   player.deathTick = nil
 end
@@ -69,6 +64,266 @@ local function build_fresnel_prop(player, now)
   return Protocol.fresnel_spec(mode)
 end
 
+local function build_bot_ports(self)
+  local host = self.host
+  local getPos = host.get_player_xyz or host.get_player_position
+  local aliveState = Config.PLAYER_STATE.ALIVE
+  return {
+    spawn_bot_entity = function(botUid, displayName, tierId, archetypeId, botOpts)
+      return self:spawn_bot_entity(botUid, displayName, tierId, archetypeId, botOpts)
+    end,
+    despawn_bot_entity = function(botUid, reason)
+      return self:despawn_bot_entity(botUid, reason)
+    end,
+    move_player = host.move_player,
+    jump_player = host.jump_player,
+    cast_held_item = function(uid, dirX, dirZ, botSnap, playerGrid)
+      local outcome = self:on_intent(uid, {
+        kind = Config.INTENT_KIND.USE_HELD_ITEM,
+        dir = { x = dirX, z = dirZ },
+      })
+      -- 瞬移成功后由 Runtime 原地刷新本帧快照坐标与 playerGrid 桶归属，避免本帧战斗幻影命中
+      if outcome and outcome.used and outcome.itemId == Config.HELD_ITEM.TELEPORT and outcome.toX ~= nil and botSnap then
+        botSnap.x = outcome.toX
+        if outcome.toY ~= nil then
+          botSnap.y = outcome.toY
+        end
+        botSnap.z = outcome.toZ
+        if playerGrid then
+          SpatialGrid.relocate_snapshot(playerGrid, botSnap)
+        end
+      end
+      return outcome
+    end,
+    set_dummy_patrol = function(uid, enabled)
+      self.gmSandbox:set_dummy_patrol(uid, enabled)
+    end,
+    get_player_position = getPos,
+    get_real_player_count = function()
+      return self.playerCount
+    end,
+    get_leader_user_id = function()
+      return self.leaderboardStore:get_leader_user_id()
+    end,
+    is_player_dead = function(uid)
+      local p = self.players[uid]
+      return p ~= nil and p.state == Config.PLAYER_STATE.DEAD
+    end,
+    get_dummy = function(uid)
+      local p = self.players[uid]
+      return (p and p.isDummy) and p or nil
+    end,
+    list_dummy_ids = function()
+      local ids = {}
+      for uid, p in pairs(self.players) do
+        if p.isDummy then
+          ids[#ids + 1] = uid
+        end
+      end
+      return ids
+    end,
+    collect_alive_real_positions = function(snapByUid, outX, outZ)
+      local count = 0
+      for uid, player in pairs(self.players) do
+        if (not player.isBot) and (not player.isDummy) and player.state == aliveState then
+          local px, pz
+          local snap = snapByUid and snapByUid[uid]
+          if snap then
+            px, pz = snap.x, snap.z
+          else
+            px, _, pz = getPos(uid)
+          end
+          if px ~= nil then
+            count = count + 1
+            outX[count] = px
+            outZ[count] = pz
+          end
+        end
+      end
+      return count
+    end,
+  }
+end
+
+local function build_gm_ports(self)
+  local host = self.host
+  return {
+    now = host.now,
+    rand = host.rand,
+    get_tick = function()
+      return self.tick
+    end,
+    get_player = function(uid)
+      return self.players[uid]
+    end,
+    for_each_player = function(fn)
+      for uid, p in pairs(self.players) do
+        fn(uid, p)
+      end
+    end,
+    get_player_position = host.get_player_position,
+    get_player_xyz = host.get_player_xyz,
+    get_player_forward = host.get_player_forward,
+    teleport_player = host.teleport_player,
+    sync_player = function(player, now)
+      self:_sync_player(player, now)
+    end,
+    send_hud = function(player, now)
+      self:_send_hud(player, now)
+    end,
+    send_ui = host.send_ui,
+    broadcast_fx = function(fxEvents)
+      if host.broadcast_fx then
+        host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
+      end
+    end,
+    register_dummy = function(dummy, sx, sy, sz, now)
+      local dummyUid = dummy.userId
+      self.players[dummyUid] = dummy
+      self.dummyCount = (self.dummyCount or 0) + 1
+      self.leaderboardStore:on_player_join(dummy, now)
+      if host.create_dummy_unit ~= nil then
+        host.create_dummy_unit(dummyUid, dummy.name, sx, sy, sz)
+        host.configure_character(dummyUid)
+      else
+        host.teleport_player(dummyUid, sx, sy, sz)
+        host.configure_character(dummyUid)
+      end
+      self:_sync_player(dummy, now)
+    end,
+    unregister_dummy = function(dummyUid)
+      self.players[dummyUid] = nil
+      self.dummyCount = math.max(0, (self.dummyCount or 0) - 1)
+      if self.botManager then
+        self.botManager:on_dummy_removed(dummyUid)
+      end
+      clear_player_combat_refs(self, dummyUid)
+      host.destroy_character(dummyUid)
+    end,
+    get_dummy_count = function()
+      return self.dummyCount or 0
+    end,
+    apply_upgrade = function(player, upgradeType, now)
+      return self:_apply_upgrade_and_sync(player, upgradeType, now)
+    end,
+    kill_player = function(player, now, fxEvents)
+      self:_enter_dead_state(player, nil, nil, now, false, fxEvents)
+    end,
+    set_sandbox_kills = function(player, killCount, now)
+      self.leaderboardStore:set_sandbox_kills(player, killCount, now)
+    end,
+    recompute_and_sync_leader = function(now)
+      local change = self.leaderboardStore:recompute_leader(self.players)
+      self:_sync_leader_change(change, now)
+      return change
+    end,
+    spawn_gm_ice = function(kind, sx, sy, sz)
+      local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
+      local reward = Spawner.roll_ice_drop(kind, host.rand)
+      self.nextIceId = self.nextIceId + 1
+      local id = "gm_ice_" .. tostring(self.nextIceId)
+      local block = {
+        id = id,
+        kind = kind,
+        x = sx,
+        y = sy,
+        z = sz,
+        hp = maxHp,
+        maxHp = maxHp,
+        rewardKind = reward.kind,
+        rewardId = reward.id,
+        rewardType = reward.type,
+        gmSpawned = true,
+      }
+      self.iceBlocks[id] = block
+      self.iceBlockCount = self.iceBlockCount + 1
+      SpatialGrid.add(self.iceGrid, block)
+      host.upsert_ice_block(id, kind, sx, sy, sz, maxHp, maxHp, block.rewardKind, block.rewardId)
+      return id
+    end,
+    clear_gm_ice = function()
+      local iceIds = {}
+      for id, ice in pairs(self.iceBlocks) do
+        if ice.gmSpawned then
+          iceIds[#iceIds + 1] = id
+        end
+      end
+      for _, id in ipairs(iceIds) do
+        local ice = self.iceBlocks[id]
+        self.iceBlocks[id] = nil
+        self.iceBlockCount = math.max(0, self.iceBlockCount - 1)
+        SpatialGrid.remove(self.iceGrid, ice)
+        self.iceHitCooldowns[id] = nil
+        host.remove_ice_block(id)
+      end
+    end,
+    spawn_gm_drop = function(sx, sy, sz, now, fxEvents)
+      local upgradeType, rewardId = LootDrop.roll_random_upgrade(host.rand)
+      self:_spawn_world_drop({
+        source = "gm",
+        rewardKind = "upgrade",
+        rewardId = rewardId,
+        rewardType = upgradeType,
+        originX = sx,
+        originZ = sz,
+        x = sx,
+        y = sy or Config.SPAWN_DEFAULT_Y,
+        z = sz,
+        pickupLockSec = 0.0,
+        ttlSec = Config.DROP_TTL_SEC,
+        gmSpawned = true,
+      }, now, fxEvents)
+    end,
+    clear_gm_drops = function()
+      local dropIds = {}
+      for id, drop in pairs(self.lootWorld.drops) do
+        if drop.gmSpawned or drop.fromDummy then
+          dropIds[#dropIds + 1] = id
+        end
+      end
+      for _, id in ipairs(dropIds) do
+        self:_remove_world_drop(id)
+      end
+    end,
+    set_ai_enabled = function(enabled)
+      self:set_ai_enabled(enabled)
+      return self.botManager:is_enabled()
+    end,
+    set_ai_target_population = function(count)
+      return self:set_ai_target_population(count)
+    end,
+    clear_all_bots = function()
+      return self:clear_all_bots()
+    end,
+    toggle_dummy_brain = function(dummyUid, enabled, tier)
+      return self.botManager:toggle_dummy_brain(dummyUid, enabled, tier)
+    end,
+    reset_player_for_sandbox = function(player, now)
+      player.runStats = copy_stats(nil)
+      player.heldItem = ""
+      player.stunEnd = 0.0
+      player.slowEnd = 0.0
+      player.shieldEnd = 0.0
+      player.reforgeEnd = 0.0
+      self.leaderboardStore:set_sandbox_kills(player, 0, now)
+
+      clear_respawn_timer(player)
+      player.deathSnapshot = nil
+      clear_player_combat_refs(self, player.userId)
+      self:_send_respawn_state(player, now, { visible = false })
+
+      self:_spawn_into_arena(player, now)
+
+      local change = self.leaderboardStore:recompute_leader(self.players)
+      self:_sync_leader_change(change, now)
+      if not (change and change.changed) then
+        self:_broadcast_leader_state(now, true)
+      end
+      self:_broadcast_room_leaderboards(now)
+    end,
+  }
+end
+
 function Runtime.new(host, opts)
   assert(host, "Runtime.new 需要注入 host")
   opts = opts or {}
@@ -78,9 +333,6 @@ function Runtime.new(host, opts)
   self.playerCount = 0
   self.botCount = 0
   self.dummyCount = 0
-  self.nextDummySeq = 0
-  self.gmSpawnedIceCount = 0
-  self.gmSpawnedOrbCount = 0
   self.iceBlocks = {}
   self.iceBlockCount = 0
   self.iceGrid = SpatialGrid.new()
@@ -102,8 +354,9 @@ function Runtime.new(host, opts)
   self._snapByUid = {}
   self._snapLastCount = 0
   self._leaderInfo = { userId = nil, x = 0.0, z = 0.0, player = nil }
+  self.gmSandbox = GmSandbox.new(build_gm_ports(self))
   local botRng = Rng.new(opts.aiSeed or 20260401)
-  self.botManager = BotManager.new(self, host, botRng, {
+  self.botManager = BotManager.new(build_bot_ports(self), botRng, {
     aiEnabled = (opts.aiEnabled == true),
     targetPopulation = opts.targetPopulation,
     maxBots = opts.maxBots,
@@ -269,30 +522,14 @@ function Runtime:on_player_join(userId, name)
     deathTick = nil,
     respawnRemain = 0.0,
     respawnTotal = 0.0,
-    respawnPaused = false,
-    respawnPauseEnd = 0.0,
     respawnUiBucket = nil,
     deathSnapshot = nil,
   }
+  Economy.clear_respawn_pause(player)
   self.players[userId] = player
   self.playerCount = self.playerCount + 1
   self.leaderboardStore:on_player_join(player, now)
   self:_spawn_into_arena(player, now)
-end
-
-function Runtime:_remove_dummy(dummyUid)
-  local dummy = dummyUid and self.players[dummyUid]
-  if not dummy or not dummy.isDummy then
-    return false
-  end
-  self.players[dummyUid] = nil
-  self.dummyCount = math.max(0, (self.dummyCount or 0) - 1)
-  if self.botManager then
-    self.botManager:on_dummy_removed(dummyUid)
-  end
-  clear_player_combat_refs(self, dummyUid)
-  self.host.destroy_character(dummyUid)
-  return true
 end
 
 ---创建竞技场机器人实体（全 0 档 permStats 公平起步，挂载 B_IsBot 等渲染属性）
@@ -330,11 +567,10 @@ function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts
     deathTick = nil,
     respawnRemain = 0.0,
     respawnTotal = 0.0,
-    respawnPaused = false,
-    respawnPauseEnd = 0.0,
     respawnUiBucket = nil,
     deathSnapshot = nil,
   }
+  Economy.clear_respawn_pause(bot)
 
   bot.stats = Stats.compute(bot.permStats, bot.runStats, false)
   bot.health = bot.stats.maxHealth
@@ -397,7 +633,7 @@ function Runtime:on_player_leave(userId)
 
   local now = self.host.now()
   if player.isDummy then
-    self:_remove_dummy(userId)
+    self.gmSandbox:remove_dummy(userId)
     local change = self.leaderboardStore:recompute_leader(self.players)
     self:_sync_leader_change(change, now)
     return
@@ -426,6 +662,47 @@ function Runtime:on_player_leave(userId)
   self:_sync_leader_change(change, now)
 end
 
+---统一消费 Economy 返回的纯效果指令（同步、HUD、复活态、付费复活、商品弹窗与 FX 广播）
+function Runtime:_apply_economy_effects(player, res, effects, now)
+  if not effects then
+    return res
+  end
+
+  if effects.respawn then
+    local spec = effects.respawn
+    local r = self:respawn_player(player, spec.mode, now, {
+      restoreSnapshot = spec.restoreSnapshot,
+    })
+    if not r or not r.respawned then
+      return { ok = false, reason = r and r.reason or "respawn_failed", goodsId = res and res.goodsId or nil }
+    end
+    if spec.markKeepRestored and player.deathSnapshot then
+      player.deathSnapshot.keepRestored = true
+      player.deathSnapshot.keepRestoredAt = now
+    end
+    res.respawnCount = r.respawnCount
+    self.economy:confirm_transaction(spec.txId)
+  end
+
+  if effects.syncPlayer then
+    self:_sync_player(player, now)
+  end
+  if effects.sendHud then
+    self:_send_hud(player, now)
+  end
+  if effects.sendRespawnState then
+    self:_send_respawn_state(player, now)
+  end
+  if effects.promptGoods and self.host.prompt_goods then
+    self.host.prompt_goods(effects.promptGoods.userId, effects.promptGoods.goodsId)
+  end
+  if effects.fxEvents and #effects.fxEvents > 0 and self.host.broadcast_fx then
+    self.host.broadcast_fx(Protocol.pack_fx_batch(effects.fxEvents))
+  end
+
+  return res
+end
+
 function Runtime:on_intent(userId, payload)
   if type(payload) ~= "table" then
     return { handled = false, used = false, reason = "invalid_payload" }
@@ -437,13 +714,17 @@ function Runtime:on_intent(userId, payload)
     if not player then
       return { handled = true, ok = false, reason = "missing_player" }
     end
-    return self.economy:pause_respawn_timer(self, player, self.host.now(), payload)
+    local now = self.host.now()
+    local res, effects = self.economy:pause_respawn_timer(player, now, payload)
+    return self:_apply_economy_effects(player, res, effects, now)
   elseif kind == Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE then
     local player = userId and self.players[userId]
     if not player then
       return { handled = true, ok = false, reason = "missing_player" }
     end
-    return self.economy:cancel_respawn_pause(self, player, self.host.now())
+    local now = self.host.now()
+    local res, effects = self.economy:cancel_respawn_pause(player, now)
+    return self:_apply_economy_effects(player, res, effects, now)
   elseif kind ~= Config.INTENT_KIND.USE_HELD_ITEM then
     return { handled = false, used = false, reason = "unknown_intent" }
   end
@@ -521,7 +802,10 @@ function Runtime:on_intent(userId, payload)
 end
 
 function Runtime:on_purchase_completed(userId, goodsId, count, txId)
-  return self.economy:process_purchase(self, userId, goodsId, count, txId, self.host.now())
+  local now = self.host.now()
+  local player = userId and self.players[userId] or nil
+  local res, effects = self.economy:process_purchase(player, userId, goodsId, count, txId, now)
+  return self:_apply_economy_effects(player, res, effects, now)
 end
 
 function Runtime:on_close()
@@ -629,16 +913,8 @@ function Runtime:_step_dead_timer(player, now, fxEvents)
   if player.deathTick == self.tick then
     return
   end
-  local pauseExpired = false
-  if player.respawnPaused and (player.respawnPauseEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.respawnPauseEnd then
-    player.respawnPaused = false
-    player.respawnPauseEnd = 0.0
-    player.respawnPauseStart = 0.0
-    player.respawnPauseBudget = 0.0
-    player.respawnPauseExhausted = true
-    pauseExpired = true
-  end
-  if player.respawnPaused then
+  local pauseState = self.economy:step_respawn_pause(player, now)
+  if pauseState.paused then
     return
   end
 
@@ -653,7 +929,7 @@ function Runtime:_step_dead_timer(player, now, fxEvents)
   end
 
   local bucket = math.ceil(player.respawnRemain - TIME_EPS)
-  if bucket ~= player.respawnUiBucket or pauseExpired then
+  if bucket ~= player.respawnUiBucket or pauseState.sendRespawnState then
     player.respawnUiBucket = bucket
     self:_send_respawn_state(player, now)
   end
@@ -828,39 +1104,11 @@ local function ensure_player_grid(self)
   return grid
 end
 
----Bot 本帧释放传送符后原地更新快照在 playerGrid 中的桶归属，避免本帧战斗幻影命中
-function Runtime:relocate_snap_in_grid(grid, snap)
-  SpatialGrid.relocate_snapshot(grid, snap)
-end
-
 local function compare_ice_hits(a, b)
   if a.uKey ~= b.uKey then
     return a.uKey < b.uKey
   end
   return tostring(a.userId) < tostring(b.userId)
-end
-
-function Runtime:_collect_sorted_ice_hits(snapshots, ice, now)
-  local cdMap = self.iceHitCooldowns[ice.id]
-  local hits = {}
-  for _, snap in ipairs(snapshots) do
-    local lastHit = cdMap and cdMap[snap.userId]
-    if not lastHit or (now + TIME_EPS) >= (lastHit + Config.ICE_HIT_COOLDOWN) then
-      local uHit = find_earliest_ice_hit(snap, ice)
-      if uHit ~= nil then
-        hits[#hits + 1] = {
-          player = snap.player,
-          userId = snap.userId,
-          uHit = uHit,
-          uKey = math.floor(uHit * 1e9 + 0.5),
-        }
-      end
-    end
-  end
-  if #hits > 1 then
-    table.sort(hits, compare_ice_hits)
-  end
-  return hits
 end
 
 function Runtime:_apply_upgrade_and_sync(player, upgradeType, now, opts)
@@ -893,12 +1141,12 @@ function Runtime:_spawn_world_drop(spec, now, fxEvents)
   local drop, evicted = LootDrop.spawn(self.lootWorld, spec, now)
   if evicted then
     if evicted.gmSpawned then
-      self.gmSpawnedOrbCount = math.max(0, (self.gmSpawnedOrbCount or 0) - 1)
+      self.gmSandbox:on_gm_drop_removed()
     end
     self:_host_remove_drop(evicted.id)
   end
   if drop.gmSpawned then
-    self.gmSpawnedOrbCount = (self.gmSpawnedOrbCount or 0) + 1
+    self.gmSandbox:on_gm_drop_spawned()
   end
   self:_host_upsert_drop(drop)
 
@@ -929,7 +1177,7 @@ function Runtime:_remove_world_drop(id)
     return nil
   end
   if removed.gmSpawned then
-    self.gmSpawnedOrbCount = math.max(0, (self.gmSpawnedOrbCount or 0) - 1)
+    self.gmSandbox:on_gm_drop_removed()
   end
   self:_host_remove_drop(id)
   return removed
@@ -949,7 +1197,7 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
     self.iceBlockCount = math.max(0, self.iceBlockCount - 1)
     SpatialGrid.remove(self.iceGrid, ice)
     if ice.gmSpawned then
-      self.gmSpawnedIceCount = math.max(0, (self.gmSpawnedIceCount or 0) - 1)
+      self.gmSandbox:on_gm_ice_removed()
     end
     self.iceHitCooldowns[iceId] = nil
     self.host.remove_ice_block(iceId)
@@ -1099,22 +1347,13 @@ function Runtime:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGri
   end
 end
 
-local UPGRADE_ID_BY_TYPE = {
-  [1] = "blade_level",
-  [2] = "blade_count",
-  [3] = "blade_speed",
-  [4] = "blade_length",
-  [5] = "walk_speed",
-  [6] = "max_health",
-}
-
 function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
   killer.health = killer.stats.maxHealth
   local upgradeType = self.leaderboardStore:roll_bounty_upgrade(self.host.rand)
   local outcome = self:_apply_upgrade_and_sync(killer, upgradeType, now)
 
   if fxEvents then
-    local rewardId = UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level"
+    local rewardId = Protocol.UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level"
     fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LEADER_BOUNTY, {
       killerId = killer.userId,
       victimId = victim and victim.userId or nil,
@@ -1144,7 +1383,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
   if victim.isDummy then
     StateMatrix.enter_dead_state(victim)
     victim.blades = {}
-    self:_remove_dummy(victim.userId)
+    self.gmSandbox:remove_dummy(victim.userId)
     if killer and killer ~= victim and not killer.isDummy then
       self:_send_hud(killer, now)
     end
@@ -1205,11 +1444,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
   local waitSec = Stats.respawn_wait_seconds(victim.respawnCount, victim.permRespawnCharmCount)
   victim.respawnTotal = waitSec
   victim.respawnRemain = waitSec
-  victim.respawnPaused = false
-  victim.respawnPauseEnd = 0.0
-  victim.respawnPauseStart = 0.0
-  victim.respawnPauseBudget = Config.RESPAWN_PAUSE_MAX_SECONDS
-  victim.respawnPauseExhausted = false
+  Economy.init_respawn_pause(victim)
   victim.respawnUiBucket = math.ceil(waitSec - TIME_EPS)
 
   StateMatrix.enter_dead_state(victim)
@@ -1376,7 +1611,7 @@ function Runtime:_expire_world_drops(now)
   end
   LootDrop.step_expire(self.lootWorld, now, function(removed)
     if removed.gmSpawned then
-      self.gmSpawnedOrbCount = math.max(0, (self.gmSpawnedOrbCount or 0) - 1)
+      self.gmSandbox:on_gm_drop_removed()
     end
     self:_host_remove_drop(removed.id)
   end)
@@ -1476,49 +1711,20 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
 end
 
 function Runtime:_step_dummy_patrol(now)
-  if (self.dummyCount or 0) <= 0 then
-    return
-  end
-  local radius = Config.GM_DUMMY_PATROL_RADIUS
-  local speed = Config.GM_DUMMY_PATROL_SPEED
-  local angSpeed = (radius > 1e-6) and (speed / radius) or 0.0
-  local dummyIds = {}
-  for uid, player in pairs(self.players) do
-    if player.isDummy and player.state == Config.PLAYER_STATE.ALIVE and player.patrolEnabled then
-      dummyIds[#dummyIds + 1] = uid
-    end
-  end
-  if #dummyIds == 0 then
-    return
-  end
-  table.sort(dummyIds)
-  local getPos = self.host.get_player_xyz or self.host.get_player_position
-  for _, uid in ipairs(dummyIds) do
-    local dummy = self.players[uid]
-    if dummy and not StateMatrix.is_stunned(dummy, now) then
-      local mul = StateMatrix.is_slowed(dummy, now) and Config.SLOW_SPEED_MULTIPLIER or 1.0
-      local phase = (dummy.patrolPhase or 0.0) + angSpeed * mul * Config.FIXED_DT
-      dummy.patrolPhase = phase
-      local origin = dummy.patrolOrigin or { x = 0.0, y = Config.SPAWN_DEFAULT_Y, z = 0.0 }
-      local targetX = origin.x + math.sin(phase) * radius
-      local nx, nz = Geometry.clamp_to_safe_zone(targetX, origin.z)
-      local _, curY = getPos(uid)
-      self.host.teleport_player(uid, nx, curY or origin.y or Config.SPAWN_DEFAULT_Y, nz)
-    end
-  end
+  self.gmSandbox:step_dummy_patrol(now)
 end
 
 function Runtime:_step_tick(now)
   self.tick = self.tick + 1
   local fxEvents = {}
-  self:_step_dummy_patrol(now)
+  self.gmSandbox:step_dummy_patrol(now)
   local snapshots, snapByUid, snapCount = collect_alive_blade_snapshots(
     self.players, self.host, now,
     self._snapList, self._snapByUid, self._snapLastCount
   )
   self._snapLastCount = snapCount
   local playerGrid = nil
-  local hasAiUnits = (self.botCount or 0) > 0 or (self.botManager and next(self.botManager.dummyBrains) ~= nil)
+  local hasAiUnits = (self.botCount or 0) > 0 or (self.botManager and self.botManager:has_dummy_brains())
   if snapCount >= 2 or (snapCount > 0 and (self.iceBlockCount > 0 or (self.lootWorld.count or 0) > 0 or hasAiUnits)) then
     playerGrid = SpatialGrid.rebuild_snapshots(ensure_player_grid(self), snapshots, snapCount)
   end
@@ -1605,615 +1811,9 @@ function Runtime:on_step(dt)
   end
 end
 
-local GM_UPGRADE_BY_STAT = {
-  lv = Config.UPGRADE_TYPE.BLADE_LEVEL,
-  cnt = Config.UPGRADE_TYPE.BLADE_COUNT,
-  spd = Config.UPGRADE_TYPE.BLADE_SPEED,
-  len = Config.UPGRADE_TYPE.BLADE_LENGTH,
-  move = Config.UPGRADE_TYPE.WALK_SPEED,
-  hp = Config.UPGRADE_TYPE.MAX_HEALTH,
-}
-
-local GM_ANY_STATE_ACTIONS = {
-  reset_sandbox = true,
-  clear_dummies = true,
-  clear_spawned = true,
-  spawn_dummy = true,
-  spawn_dummy_batch = true,
-  dummy_action = true,
-  spawn_ice = true,
-  spawn_soul_orb = true,
-  add_kill = true,
-  ai_set_enabled = true,
-  ai_set_target = true,
-  ai_clear_bots = true,
-  ai_toggle_dummy_brain = true,
-}
-
-function Runtime:_get_gm_spawn_pos(userId, dist)
-  local px, py, pz, yaw = self.host.get_player_position(userId)
-  local sy = py or Config.SPAWN_DEFAULT_Y
-  local fbx, fbz = nil, nil
-  if self.host.get_player_forward then
-    fbx, fbz = self.host.get_player_forward(userId)
-  elseif yaw ~= nil then
-    fbx, fbz = math.cos(yaw), math.sin(yaw)
-  end
-  local fx, fz = StateMatrix.resolve_horizontal_direction(nil, fbx, fbz)
-  local stepDist = dist or Config.GM_SPAWN_FORWARD_DIST
-  local sx, sz = Geometry.clamp_to_safe_zone((px or 0.0) + fx * stepDist, (pz or 0.0) + fz * stepDist)
-  return sx, sy, sz
-end
-
-function Runtime:_find_nearest_dummy(userId)
-  local px, _, pz = self.host.get_player_position(userId)
-  local refX = px or 0.0
-  local refZ = pz or 0.0
-  local bestDummy = nil
-  local bestDistSq = nil
-  local bestUid = nil
-
-  for uid, p in pairs(self.players) do
-    if p.isDummy and p.state == Config.PLAYER_STATE.ALIVE then
-      local dx, _, dz = self.host.get_player_position(uid)
-      local tx = dx or (p.patrolOrigin and p.patrolOrigin.x) or 0.0
-      local tz = dz or (p.patrolOrigin and p.patrolOrigin.z) or 0.0
-      local d2 = Geometry.xz_distance_sq(refX, refZ, tx, tz)
-      local isBetter = false
-      if not bestDummy then
-        isBetter = true
-      elseif math.abs(d2 - bestDistSq) > 1e-9 then
-        isBetter = d2 < bestDistSq
-      else
-        isBetter = tostring(uid) < tostring(bestUid)
-      end
-      if isBetter then
-        bestDummy = p
-        bestDistSq = d2
-        bestUid = uid
-      end
-    end
-  end
-
-  return bestDummy
-end
-
-function Runtime:_clear_all_dummies(now, opts)
-  local dummyIds = {}
-  for uid, p in pairs(self.players) do
-    if p.isDummy then
-      dummyIds[#dummyIds + 1] = uid
-    end
-  end
-  table.sort(dummyIds)
-  for _, uid in ipairs(dummyIds) do
-    self:_remove_dummy(uid)
-  end
-  self.dummyCount = 0
-  if not (opts and opts.skipLeaderSync) then
-    local change = self.leaderboardStore:recompute_leader(self.players)
-    self:_sync_leader_change(change, now)
-  end
-end
-
-function Runtime:_clear_gm_spawned()
-  local iceIds = {}
-  for id, ice in pairs(self.iceBlocks) do
-    if ice.gmSpawned then
-      iceIds[#iceIds + 1] = id
-    end
-  end
-  for _, id in ipairs(iceIds) do
-    local ice = self.iceBlocks[id]
-    self.iceBlocks[id] = nil
-    self.iceBlockCount = math.max(0, self.iceBlockCount - 1)
-    SpatialGrid.remove(self.iceGrid, ice)
-    self.iceHitCooldowns[id] = nil
-    self.host.remove_ice_block(id)
-  end
-  self.gmSpawnedIceCount = 0
-
-  local dropIds = {}
-  for id, drop in pairs(self.lootWorld.drops) do
-    if drop.gmSpawned or drop.fromDummy then
-      dropIds[#dropIds + 1] = id
-    end
-  end
-  for _, id in ipairs(dropIds) do
-    self:_remove_world_drop(id)
-  end
-  self.gmSpawnedOrbCount = 0
-end
-
-function Runtime:_create_dummy(preset, sx, sy, sz, now)
-  self.nextDummySeq = (self.nextDummySeq or 0) + 1
-  local seq = self.nextDummySeq
-  local dummyUid = Config.GM_DUMMY_PREFIX .. tostring(seq)
-  local dummyName = "Dummy#" .. tostring(seq)
-
-  local runStats
-  if preset == "maxed" then
-    runStats = copy_stats(GmProtocol.MAX_TOTAL_STEPS)
-  else
-    runStats = copy_stats(nil)
-  end
-  local computedStats = Stats.compute(nil, runStats, false)
-  local disableReforge = (preset == "zero_blade")
-
-  local dummy = {
-    userId = dummyUid,
-    name = dummyName,
-    isDummy = true,
-    state = Config.PLAYER_STATE.ALIVE,
-    permStats = copy_stats(nil),
-    permRespawnCharmCount = 0,
-    permDirty = false,
-    permLoadFailed = false,
-    runStats = runStats,
-    stats = computedStats,
-    health = computedStats.maxHealth,
-    blades = {},
-    anchor = Geometry.create_anchor(now, 0.0, computedStats.bladeSpeedRad),
-    shieldEnd = 0.0,
-    stunEnd = 0.0,
-    slowEnd = 0.0,
-    heldItem = "",
-    isLeader = false,
-    reforgeEnd = 0.0,
-    killCount = 0,
-    respawnCount = 0,
-    deathSeq = 0,
-    patrolEnabled = false,
-    patrolOrigin = { x = sx, y = sy, z = sz },
-    patrolPhase = 0.0,
-    disableReforge = disableReforge,
-  }
-
-  if disableReforge then
-    for i = 1, computedStats.bladeCount do
-      dummy.blades[i] = 0
-    end
-  else
-    Stats.refill_blades(dummy)
-  end
-
-  self.players[dummyUid] = dummy
-  self.dummyCount = (self.dummyCount or 0) + 1
-  self.leaderboardStore:on_player_join(dummy, now)
-
-  if self.host.create_dummy_unit ~= nil then
-    self.host.create_dummy_unit(dummyUid, dummyName, sx, sy, sz)
-    self.host.configure_character(dummyUid)
-  else
-    self.host.teleport_player(dummyUid, sx, sy, sz)
-    self.host.configure_character(dummyUid)
-  end
-  self:_sync_player(dummy, now)
-
-  return dummy
-end
-
-function Runtime:_gm_spawn_dummy(userId, preset, now)
-  if (self.dummyCount or 0) >= Config.GM_MAX_DUMMIES then
-    return { ok = false, reason = "dummy_limit_reached" }
-  end
-
-  local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
-  local dummy = self:_create_dummy(preset, sx, sy, sz, now)
-  return { ok = true, dummyId = dummy.userId }
-end
-
----一次扫描存活单位：同时产出最小间距坐标与高等级刀阵禁区
-local function collect_spawn_context(self)
-  local positions = {}
-  local zones = {}
-  for uid, p in pairs(self.players) do
-    if p.state == Config.PLAYER_STATE.ALIVE then
-      local px, _, pz = self.host.get_player_position(uid)
-      if px ~= nil then
-        positions[#positions + 1] = { x = px, z = pz }
-        if p.stats and (p.stats.bladeLevel or 0) >= Config.GM_BATCH_EXCLUDE_LEVEL then
-          zones[#zones + 1] = {
-            x = px,
-            z = pz,
-            r = (p.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD,
-          }
-        end
-      end
-    end
-  end
-  return positions, zones
-end
-
----批量撒点：先清空 GM 假人，再按棋盘格 + 软约束铺满 count 个假人
-function Runtime:_gm_spawn_dummy_batch(preset, count, now)
-  local requested = math.max(Config.GM_BATCH_MIN, math.min(Config.GM_BATCH_MAX, math.floor(count or 0)))
-  self:_clear_all_dummies(now)
-
-  local seed = (self.tick or 0) * 2654435761 + requested * 40503 + (now * 1000.0)
-  local rng = Rng.new(math.floor(seed))
-  local presets = BatchSpawn.build_presets(preset, requested, rng)
-  local playerPositions, exclusionZones = collect_spawn_context(self)
-  local y = Config.SPAWN_DEFAULT_Y
-
-  local spawned = BatchSpawn.place({
-    count = requested,
-    rng = rng,
-    presets = presets,
-    playerPositions = playerPositions,
-    exclusionZones = exclusionZones,
-    onCreate = function(cx, cz, dummyPreset)
-      local dummy = self:_create_dummy(dummyPreset, cx, y, cz, now)
-      if dummyPreset == "maxed" then
-        return { zoneRadius = (dummy.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD }
-      end
-      return {}
-    end,
-  })
-
-  return { ok = true, spawned = spawned, requested = requested }
-end
-
-function Runtime:_gm_dummy_action(userId, op, now)
-  local dummy = self:_find_nearest_dummy(userId)
-  if not dummy then
-    return { ok = false, reason = "no_dummy" }
-  end
-
-  if op == "shield" then
-    StateMatrix.apply_shield(dummy, Config.ITEM_SHIELD_DURATION, now)
-    self:_sync_player(dummy, now)
-    return { ok = true, dummyId = dummy.userId }
-  elseif op == "stun" then
-    local out = StateMatrix.apply_stun(dummy, Config.FLASHBANG_DURATION, now)
-    self:_sync_player(dummy, now)
-    return { ok = true, applied = out.applied == true, dummyId = dummy.userId }
-  elseif op == "slow" then
-    local out = StateMatrix.apply_slow(dummy, Config.SNOWBALL_DURATION, now)
-    self:_sync_player(dummy, now)
-    return { ok = true, applied = out.applied == true, dummyId = dummy.userId }
-  elseif op == "break_all" then
-    dummy.blades = dummy.blades or {}
-    for i = 1, dummy.stats.bladeCount do
-      dummy.blades[i] = 0
-    end
-    if (not dummy.disableReforge) and (dummy.reforgeEnd or 0.0) <= 0.0 then
-      dummy.reforgeEnd = now + Config.REFORGE_DURATION
-    end
-    self:_sync_player(dummy, now)
-    return { ok = true, dummyId = dummy.userId }
-  elseif op == "refill" then
-    dummy.disableReforge = false
-    dummy.health = dummy.stats.maxHealth
-    Stats.refill_blades(dummy)
-    self:_sync_player(dummy, now)
-    return { ok = true, dummyId = dummy.userId }
-  elseif op == "pull" then
-    local tx, ty, tz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
-    self.host.teleport_player(dummy.userId, tx, ty, tz)
-    dummy.patrolOrigin = { x = tx, y = ty, z = tz }
-    dummy.patrolPhase = 0.0
-    return { ok = true, dummyId = dummy.userId }
-  elseif op == "toggle_patrol" then
-    dummy.patrolEnabled = not (dummy.patrolEnabled == true)
-    if dummy.patrolEnabled then
-      local dx, dy, dz = self.host.get_player_position(dummy.userId)
-      dummy.patrolOrigin = {
-        x = dx or 0.0,
-        y = dy or Config.SPAWN_DEFAULT_Y,
-        z = dz or 0.0,
-      }
-      dummy.patrolPhase = 0.0
-    end
-    self:_sync_player(dummy, now)
-    return { ok = true, dummyId = dummy.userId, patrolEnabled = dummy.patrolEnabled }
-  elseif op == "make_leader" then
-    local maxKills = 0
-    for _, p in pairs(self.players) do
-      local k = p.killCount or 0
-      if k > maxKills then
-        maxKills = k
-      end
-    end
-    dummy.killCount = math.max(Config.LEADER_MIN_KILLS, maxKills + 1)
-    dummy.killAchievedAt = now
-    dummy.killAchievedSeq = self.leaderboardStore:_next_seq()
-    local change = self.leaderboardStore:recompute_leader(self.players)
-    self:_sync_leader_change(change, now)
-    return { ok = true, dummyId = dummy.userId }
-  end
-
-  return { ok = false, reason = "invalid_arg" }
-end
-
-function Runtime:_execute_gm_action(player, cmd, now, fxEvents)
-  local action = cmd.action
-  local userId = player.userId
-
-  if action == "upgrade_stat" then
-    local upgradeType = GM_UPGRADE_BY_STAT[cmd.stat]
-    self:_apply_upgrade_and_sync(player, upgradeType, now)
-    return { ok = true }
-  elseif action == "max_all_stats" then
-    player.runStats = player.runStats or copy_stats(nil)
-    local perm = player.permStats or {}
-    for k, maxTotal in pairs(GmProtocol.MAX_TOTAL_STEPS) do
-      player.runStats[k] = math.max(0, maxTotal - (perm[k] or 0))
-    end
-    local isSlowed = StateMatrix.is_slowed(player, now)
-    local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, isSlowed)
-    if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
-      Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
-    end
-    player.health = player.stats.maxHealth
-    Stats.refill_blades(player)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "reset_stats" then
-    player.runStats = copy_stats(nil)
-    player.stunEnd = 0.0
-    player.slowEnd = 0.0
-    local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, false)
-    if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
-      Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
-    end
-    player.health = player.stats.maxHealth
-    Stats.refill_blades(player)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "apply_shield" then
-    StateMatrix.apply_shield(player, Config.ITEM_SHIELD_DURATION, now)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "clear_shield" then
-    player.shieldEnd = 0.0
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "apply_stun" then
-    local out = StateMatrix.apply_stun(player, Config.FLASHBANG_DURATION, now)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true, applied = out.applied == true }
-  elseif action == "apply_slow" then
-    local out = StateMatrix.apply_slow(player, Config.SNOWBALL_DURATION, now)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true, applied = out.applied == true }
-  elseif action == "clear_controls" then
-    player.stunEnd = 0.0
-    player.slowEnd = 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, false)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "break_one_blade" then
-    player.blades = player.blades or {}
-    local targetSlot = nil
-    for i = 1, player.stats.bladeCount do
-      if (player.blades[i] or 0) > 0 then
-        targetSlot = i
-        break
-      end
-    end
-    if not targetSlot then
-      return { ok = false, reason = "no_alive_blades" }
-    end
-    player.blades[targetSlot] = 0
-    if Combat.count_alive_blades(player) == 0 and (player.reforgeEnd or 0.0) <= 0.0 then
-      player.reforgeEnd = now + Config.REFORGE_DURATION
-    end
-    local px, _, pz = self.host.get_player_position(userId)
-    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.BLADE_BREAK, {
-      ownerId = userId,
-      attackerId = userId,
-      slot = targetSlot - 1,
-      remainingBlades = Combat.count_alive_blades(player),
-      x = px or 0.0,
-      z = pz or 0.0,
-    })
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "break_all_blades" then
-    player.blades = player.blades or {}
-    for i = 1, player.stats.bladeCount do
-      player.blades[i] = 0
-    end
-    if (player.reforgeEnd or 0.0) <= 0.0 then
-      player.reforgeEnd = now + Config.REFORGE_DURATION
-    end
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "refill_blades" then
-    Stats.refill_blades(player)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "damage_self_half" then
-    local dmg = (player.health > 1)
-      and math.min(player.health - 1, math.max(1, math.floor(player.health * 0.5)))
-      or 0
-    local out = StateMatrix.apply_damage(player, dmg, now)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true, applied = out.applied == true }
-  elseif action == "kill_self" then
-    player.shieldEnd = 0.0
-    self:_enter_dead_state(player, nil, nil, now, false, fxEvents)
-    return { ok = true }
-  elseif action == "add_kill" then
-    player.killCount = (player.killCount or 0) + 1
-    player.killAchievedAt = now
-    player.killAchievedSeq = self.leaderboardStore:_next_seq()
-    local change = self.leaderboardStore:recompute_leader(self.players)
-    self:_sync_leader_change(change, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "give_held_item" then
-    Stats.apply_held_item(player, cmd.itemId)
-    self:_sync_player(player, now)
-    self:_send_hud(player, now)
-    return { ok = true }
-  elseif action == "spawn_ice" then
-    if (self.gmSpawnedIceCount or 0) >= Config.GM_MAX_SPAWNED_ICE then
-      return { ok = false, reason = "quota_exceeded" }
-    end
-    local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
-    local maxHp = (cmd.kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
-    local reward = Spawner.roll_ice_drop(cmd.kind, self.host.rand)
-    self.nextIceId = self.nextIceId + 1
-    local id = "gm_ice_" .. tostring(self.nextIceId)
-    local block = {
-      id = id,
-      kind = cmd.kind,
-      x = sx,
-      y = sy,
-      z = sz,
-      hp = maxHp,
-      maxHp = maxHp,
-      rewardKind = reward.kind,
-      rewardId = reward.id,
-      rewardType = reward.type,
-      gmSpawned = true,
-    }
-    self.iceBlocks[id] = block
-    self.iceBlockCount = self.iceBlockCount + 1
-    SpatialGrid.add(self.iceGrid, block)
-    self.gmSpawnedIceCount = (self.gmSpawnedIceCount or 0) + 1
-    self.host.upsert_ice_block(id, cmd.kind, sx, sy, sz, maxHp, maxHp, block.rewardKind, block.rewardId)
-    return { ok = true, iceId = id }
-  elseif action == "spawn_soul_orb" then
-    if (self.gmSpawnedOrbCount or 0) >= Config.GM_MAX_SPAWNED_ORBS then
-      return { ok = false, reason = "quota_exceeded" }
-    end
-    local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
-    local upgradeType, rewardId = LootDrop.roll_random_upgrade(self.host.rand)
-    self:_spawn_world_drop({
-      source = "gm",
-      rewardKind = "upgrade",
-      rewardId = rewardId,
-      rewardType = upgradeType,
-      originX = sx,
-      originZ = sz,
-      x = sx,
-      y = sy or Config.SPAWN_DEFAULT_Y,
-      z = sz,
-      pickupLockSec = 0.0,
-      ttlSec = Config.DROP_TTL_SEC,
-      gmSpawned = true,
-    }, now, fxEvents)
-    return { ok = true }
-  elseif action == "clear_spawned" then
-    self:_clear_gm_spawned()
-    return { ok = true }
-  elseif action == "spawn_dummy" then
-    return self:_gm_spawn_dummy(userId, cmd.preset, now)
-  elseif action == "spawn_dummy_batch" then
-    return self:_gm_spawn_dummy_batch(cmd.preset, cmd.count, now)
-  elseif action == "dummy_action" then
-    return self:_gm_dummy_action(userId, cmd.op, now)
-  elseif action == "clear_dummies" then
-    self:_clear_all_dummies(now)
-    return { ok = true }
-  elseif action == "ai_set_enabled" then
-    local enabled = (cmd.enabled == "on" or cmd.enabled == true)
-    self:set_ai_enabled(enabled)
-    return { ok = true, enabled = self.botManager:is_enabled() }
-  elseif action == "ai_set_target" then
-    local target = self:set_ai_target_population(cmd.count)
-    return { ok = true, targetPopulation = target }
-  elseif action == "ai_clear_bots" then
-    local removed = self:clear_all_bots()
-    return { ok = true, removed = removed }
-  elseif action == "ai_toggle_dummy_brain" then
-    return self.botManager:toggle_dummy_brain(cmd.dummyUid, cmd.enabled, cmd.tier)
-  elseif action == "reset_sandbox" then
-    self:_clear_all_dummies(now, { skipLeaderSync = true })
-    self:_clear_gm_spawned()
-
-    player.runStats = copy_stats(nil)
-    player.heldItem = ""
-    player.stunEnd = 0.0
-    player.slowEnd = 0.0
-    player.shieldEnd = 0.0
-    player.reforgeEnd = 0.0
-    player.killCount = 0
-    player.killAchievedAt = now
-    player.killAchievedSeq = self.leaderboardStore:_next_seq()
-
-    clear_respawn_timer(player)
-    player.deathSnapshot = nil
-    clear_player_combat_refs(self, player.userId)
-    self:_send_respawn_state(player, now, { visible = false })
-
-    self:_spawn_into_arena(player, now)
-
-    local change = self.leaderboardStore:recompute_leader(self.players)
-    self:_sync_leader_change(change, now)
-    if not (change and change.changed) then
-      self:_broadcast_leader_state(now, true)
-    end
-    self:_broadcast_room_leaderboards(now)
-    return { ok = true }
-  end
-
-  return { ok = false, reason = "unknown_action" }
-end
-
----Studio-only 权威 GM 面板指令唯一入口（非 Studio 首行硬拒，严禁旁路）
+---Studio-only 权威 GM 面板指令唯一入口（委托给 GmSandbox 深模块，非 Studio 首行硬拒）
 function Runtime:on_gm_command(userId, payload, isStudio)
-  if isStudio ~= true then
-    return { ok = false, reason = "not_studio" }
-  end
-  if not userId or Config.is_virtual_user_id(userId) then
-    return { ok = false, reason = "invalid_sender" }
-  end
-  local player = self.players[userId]
-  if not player then
-    return { ok = false, reason = "missing_player" }
-  end
-
-  local valid, cmdOrErr = GmProtocol.validate_command(payload)
-  if not valid then
-    local actionName = type(payload) == "table" and type(payload.action) == "string" and payload.action or nil
-    if self.host.send_ui then
-      self.host.send_ui(userId, GmProtocol.build_ack(false, actionName, cmdOrErr))
-    end
-    return { ok = false, reason = cmdOrErr }
-  end
-
-  local cmd = cmdOrErr
-  if (not GM_ANY_STATE_ACTIONS[cmd.action]) and player.state ~= Config.PLAYER_STATE.ALIVE then
-    if self.host.send_ui then
-      self.host.send_ui(userId, GmProtocol.build_ack(false, cmd.action, "player_dead"))
-    end
-    return { ok = false, reason = "player_dead" }
-  end
-
-  local now = self.host.now()
-  local fxEvents = {}
-  local res = self:_execute_gm_action(player, cmd, now, fxEvents)
-
-  if #fxEvents > 0 and self.host.broadcast_fx then
-    self.host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
-  end
-  if self.host.send_ui then
-    local ack = GmProtocol.build_ack(res.ok == true, cmd.action, res.reason, {
-      spawned = res.spawned,
-      requested = res.requested,
-      target = res.targetPopulation,
-    })
-    self.host.send_ui(userId, ack)
-  end
-
-  return res
+  return self.gmSandbox:on_gm_command(userId, payload, isStudio)
 end
 
 function Runtime:get_tick()
@@ -2271,7 +1871,7 @@ function Runtime:remove_bot(botUid, reason)
 end
 
 function Runtime:get_dummy_count()
-  return self.dummyCount or 0
+  return self.gmSandbox:get_dummy_count()
 end
 
 function Runtime:get_server_time()

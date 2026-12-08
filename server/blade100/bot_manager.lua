@@ -1,4 +1,5 @@
 -- 竞技场机器人（ArenaBot）服务端调度与人口水位管理器（R-060 ~ R-069）
+-- 通过显式窄端口（只读世界查询 + 指令回调）与运行时解耦，不持有 runtime 引用。
 local Config = require("common.blade100.config")
 local AiConfig = require("server.blade100.domain.ai_config")
 local StateMatrix = require("server.blade100.domain.state_matrix")
@@ -34,11 +35,13 @@ local function compute_lod_level(dist)
   return 2
 end
 
-function BotManager.new(runtime, host, rng, opts)
+---创建 BotManager（仅接收窄端口 ports、确定性 rng 与配置 opts）
+function BotManager.new(ports, rng, opts)
+  assert(type(ports) == "table", "BotManager.new 需要注入 ports 窄端口表")
+  assert(rng, "BotManager.new 需要注入确定性 rng")
   opts = opts or {}
   local self = setmetatable({}, BotManager)
-  self.runtime = runtime
-  self.host = host
+  self.ports = ports
   self.rng = rng
   self.enabled = (opts.aiEnabled == true)
   self.targetPopulation = clamp_population(opts.targetPopulation or AiConfig.DEFAULT_TARGET_POPULATION)
@@ -67,11 +70,16 @@ function BotManager:is_enabled()
   return self.enabled == true
 end
 
+function BotManager:has_dummy_brains()
+  return next(self.dummyBrains) ~= nil
+end
+
 function BotManager:set_enabled(enabled)
   local nextEnabled = (enabled == true)
   self.enabled = nextEnabled
   if not nextEnabled then
     self.excessSince = nil
+    local moveFn = self.ports.move_player
     for i = 1, #self.botList do
       local uid = self.botList[i]
       local entry = self.bots[uid]
@@ -79,8 +87,8 @@ function BotManager:set_enabled(enabled)
         entry.lastMoving = false
         entry.lastDirX = 0.0
         entry.lastDirZ = 0.0
-        if self.host.move_player then
-          self.host.move_player(uid, 0.0, 0.0)
+        if moveFn then
+          moveFn(uid, 0.0, 0.0)
         end
       end
     end
@@ -118,7 +126,8 @@ function BotManager:spawn_bot(opts)
   local archetypeId = opts.archetype or AiConfig.pick_archetype(self.rng)
   local displayName = opts.displayName or AiConfig.pick_display_name(self.rng, self.usedNames, seq)
 
-  local player = self.runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts)
+  local spawnFn = self.ports.spawn_bot_entity
+  local player = spawnFn and spawnFn(botUid, displayName, tierId, archetypeId, opts) or nil
   if not player then
     return nil, "spawn_failed"
   end
@@ -153,8 +162,8 @@ function BotManager:remove_bot(botUid, reason)
     return false
   end
 
-  if self.host.move_player then
-    self.host.move_player(botUid, 0.0, 0.0)
+  if self.ports.move_player then
+    self.ports.move_player(botUid, 0.0, 0.0)
   end
   if entry.displayName then
     self.usedNames[entry.displayName] = nil
@@ -174,7 +183,9 @@ function BotManager:remove_bot(botUid, reason)
     end
   end
 
-  self.runtime:despawn_bot_entity(botUid, reason)
+  if self.ports.despawn_bot_entity then
+    self.ports.despawn_bot_entity(botUid, reason)
+  end
   return true
 end
 
@@ -203,28 +214,24 @@ end
 
 ---为指定或全部 GM 假人切换 AI 驱动脑（供 Studio 靶场单挑验证）
 function BotManager:toggle_dummy_brain(dummyUid, enabled, tierId)
-  local targets = {}
+  local targetIds = {}
   if dummyUid and dummyUid ~= "" then
-    local p = self.runtime.players[dummyUid]
-    if p and p.isDummy then
-      targets[1] = p
+    if self.ports.get_dummy and self.ports.get_dummy(dummyUid) then
+      targetIds[1] = dummyUid
     end
-  else
-    local ids = {}
-    for uid, p in pairs(self.runtime.players) do
-      if p.isDummy then
-        ids[#ids + 1] = uid
+  elseif self.ports.list_dummy_ids then
+    local ids = self.ports.list_dummy_ids()
+    if ids then
+      for i = 1, #ids do
+        targetIds[i] = ids[i]
       end
     end
-    if #ids > 1 then
-      table.sort(ids)
-    end
-    for i = 1, #ids do
-      targets[i] = self.runtime.players[ids[i]]
+    if #targetIds > 1 then
+      table.sort(targetIds)
     end
   end
 
-  if #targets == 0 then
+  if #targetIds == 0 then
     return { ok = false, reason = "no_dummy", toggled = 0 }
   end
 
@@ -237,9 +244,10 @@ function BotManager:toggle_dummy_brain(dummyUid, enabled, tierId)
 
   local toggled = 0
   local lastState = false
-  for i = 1, #targets do
-    local dummy = targets[i]
-    local uid = dummy.userId
+  local setPatrolFn = self.ports.set_dummy_patrol
+  local moveFn = self.ports.move_player
+  for i = 1, #targetIds do
+    local uid = targetIds[i]
     local wantEnable = resolvedMode
     if wantEnable == nil then
       wantEnable = (self.dummyBrains[uid] == nil)
@@ -258,14 +266,16 @@ function BotManager:toggle_dummy_brain(dummyUid, enabled, tierId)
         lastDirZ = 0.0,
         lastMoving = false,
       }
-      dummy.patrolEnabled = false
+      if setPatrolFn then
+        setPatrolFn(uid, false)
+      end
       lastState = true
     else
       if self.dummyBrains[uid] then
         self.dummyBrains[uid] = nil
       end
-      if self.host.move_player then
-        self.host.move_player(uid, 0.0, 0.0)
+      if moveFn then
+        moveFn(uid, 0.0, 0.0)
       end
       lastState = false
     end
@@ -280,25 +290,11 @@ function BotManager:_refresh_lod(snapByUid)
   local realPosX = self._realPosX
   local realPosZ = self._realPosZ
   local realCount = 0
-  local getPos = self.host.get_player_xyz or self.host.get_player_position
-
-  for uid, player in pairs(self.runtime.players) do
-    if (not player.isBot) and (not player.isDummy) and player.state == Config.PLAYER_STATE.ALIVE then
-      local px, pz
-      local snap = snapByUid and snapByUid[uid]
-      if snap then
-        px, pz = snap.x, snap.z
-      else
-        px, _, pz = getPos(uid)
-      end
-      if px ~= nil then
-        realCount = realCount + 1
-        realPosX[realCount] = px
-        realPosZ[realCount] = pz
-      end
-    end
+  if self.ports.collect_alive_real_positions then
+    realCount = self.ports.collect_alive_real_positions(snapByUid, realPosX, realPosZ) or 0
   end
 
+  local getPos = self.ports.get_player_position
   local list = self.botList
   local bots = self.bots
   for i = 1, #list do
@@ -309,7 +305,7 @@ function BotManager:_refresh_lod(snapByUid)
       local snap = snapByUid and snapByUid[uid]
       if snap then
         bx, bz = snap.x, snap.z
-      else
+      elseif getPos then
         bx, _, bz = getPos(uid)
       end
       if bx == nil then
@@ -337,49 +333,36 @@ function BotManager:_refresh_lod(snapByUid)
   end
 end
 
-local function stop_entry_movement(host, uid, entry)
+local function stop_entry_movement(ports, uid, entry)
   if entry.lastMoving then
     entry.lastMoving = false
     entry.lastDirX = 0.0
     entry.lastDirZ = 0.0
-    if host.move_player then
-      host.move_player(uid, 0.0, 0.0)
+    if ports.move_player then
+      ports.move_player(uid, 0.0, 0.0)
     end
   end
 end
 
----将单次 ArenaBotBrain.decide 决策下发至权威道具意图与节流后的移动/跳跃原语
+---将单次 ArenaBotBrain.decide 决策下发至权威道具意图端口与节流后的移动/跳跃端口
 function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
   if not decision then
     return
   end
 
-  if decision.castItem then
-    local outcome = self.runtime:on_intent(uid, {
-      kind = Config.INTENT_KIND.USE_HELD_ITEM,
-      dir = { x = decision.castDirX, z = decision.castDirZ },
-    })
-    -- 瞬移成功后立即同步刷新本帧快照坐标与 playerGrid 桶归属，避免本帧战斗幻影命中
-    if outcome and outcome.used and outcome.itemId == Config.HELD_ITEM.TELEPORT and outcome.toX ~= nil then
-      botSnap.x = outcome.toX
-      if outcome.toY ~= nil then
-        botSnap.y = outcome.toY
-      end
-      botSnap.z = outcome.toZ
-      if playerGrid and self.runtime.relocate_snap_in_grid then
-        self.runtime:relocate_snap_in_grid(playerGrid, botSnap)
-      end
-    end
+  local ports = self.ports
+  if decision.castItem and ports.cast_held_item then
+    ports.cast_held_item(uid, decision.castDirX, decision.castDirZ, botSnap, playerGrid)
   end
 
   if decision.stop or not StateMatrix.can_move(player, now) then
-    stop_entry_movement(self.host, uid, entry)
+    stop_entry_movement(ports, uid, entry)
   else
     local mx = decision.moveX or 0.0
     local mz = decision.moveZ or 0.0
     local lenSq = mx * mx + mz * mz
     if lenSq <= 1e-8 then
-      stop_entry_movement(self.host, uid, entry)
+      stop_entry_movement(ports, uid, entry)
     else
       local invLen = 1.0 / sqrt(lenSq)
       mx = mx * invLen
@@ -389,15 +372,15 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
         entry.lastMoving = true
         entry.lastDirX = mx
         entry.lastDirZ = mz
-        if self.host.move_player then
-          self.host.move_player(uid, mx, mz)
+        if ports.move_player then
+          ports.move_player(uid, mx, mz)
         end
       end
     end
   end
 
-  if decision.wantJump and StateMatrix.can_jump(player, now) and self.host.jump_player then
-    self.host.jump_player(uid)
+  if decision.wantJump and StateMatrix.can_jump(player, now) and ports.jump_player then
+    ports.jump_player(uid)
   end
 end
 
@@ -449,7 +432,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
       if entry and botSnap and botSnap.player and StateMatrix.is_alive(botSnap.player) then
         local player = botSnap.player
         if StateMatrix.is_stunned(player, now) then
-          stop_entry_movement(self.host, uid, entry)
+          stop_entry_movement(self.ports, uid, entry)
         else
           local stride = get_think_stride(entry.tier, entry.lodLevel)
           if entry.lastThinkTick == nil or (tickCount - entry.lastThinkTick) >= stride then
@@ -460,7 +443,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
           end
         end
       elseif entry then
-        stop_entry_movement(self.host, uid, entry)
+        stop_entry_movement(self.ports, uid, entry)
       end
 
       scanned = scanned + 1
@@ -481,17 +464,18 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     if #dummyIds > 1 then
       table.sort(dummyIds)
     end
+    local getDummy = self.ports.get_dummy
     for i = 1, #dummyIds do
       local uid = dummyIds[i]
       local entry = self.dummyBrains[uid]
-      local player = self.runtime.players[uid]
+      local player = getDummy and getDummy(uid) or nil
       if not player or not player.isDummy then
         self.dummyBrains[uid] = nil
       elseif thinksDone < maxThinks then
         local botSnap = snapByUid and snapByUid[uid]
         if botSnap and StateMatrix.is_alive(player) then
           if StateMatrix.is_stunned(player, now) then
-            stop_entry_movement(self.host, uid, entry)
+            stop_entry_movement(self.ports, uid, entry)
           else
             local stride = get_think_stride(entry.tier, 0)
             if entry.lastThinkTick == nil or (tickCount - entry.lastThinkTick) >= stride then
@@ -502,7 +486,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
             end
           end
         else
-          stop_entry_movement(self.host, uid, entry)
+          stop_entry_movement(self.ports, uid, entry)
         end
       end
     end
@@ -525,7 +509,7 @@ function BotManager:step_population(now)
     return
   end
 
-  local R = self.runtime:get_real_player_count()
+  local R = self.ports.get_real_player_count and self.ports.get_real_player_count() or 0
   local B = #self.botList
   local T = self.targetPopulation
   local hardCap = Config.AI_MAX_POPULATION
@@ -554,17 +538,19 @@ function BotManager:step_population(now)
       self.excessSince = now
     end
 
-    local leaderUid = self.runtime.get_leader_user_id and self.runtime:get_leader_user_id() or nil
+    local leaderUid = self.ports.get_leader_user_id and self.ports.get_leader_user_id() or nil
+    local isDeadFn = self.ports.is_player_dead
 
     -- 优先直接退场已处于 Dead 状态的非榜首 Bot（死亡态已隐藏，不造成视野内凭空消失）
     local deadToRemove = {}
-    for i = 1, B do
-      local uid = self.botList[i]
-      local p = self.runtime.players[uid]
-      if p and p.state == Config.PLAYER_STATE.DEAD and uid ~= leaderUid then
-        deadToRemove[#deadToRemove + 1] = uid
-        if #deadToRemove >= excess then
-          break
+    if isDeadFn then
+      for i = 1, B do
+        local uid = self.botList[i]
+        if uid ~= leaderUid and isDeadFn(uid) then
+          deadToRemove[#deadToRemove + 1] = uid
+          if #deadToRemove >= excess then
+            break
+          end
         end
       end
     end
@@ -633,11 +619,8 @@ function BotManager:step_population(now)
         table.sort(aoiOutCandidates, compare_retire_candidate)
       end
 
-      local removed = 0
       for i = 1, min(excess, #aoiOutCandidates) do
-        if self:remove_bot(aoiOutCandidates[i].userId, "excess_retire") then
-          removed = removed + 1
-        end
+        self:remove_bot(aoiOutCandidates[i].userId, "excess_retire")
       end
 
       -- 仅当超出 100 硬上限且 AOI 外无足够可移除 Bot 时，兜底按最远非榜首移除超出 100 的部分
@@ -678,7 +661,7 @@ function BotManager:should_retire_on_respawn(player, now)
     return true
   end
 
-  local R = self.runtime:get_real_player_count()
+  local R = self.ports.get_real_player_count and self.ports.get_real_player_count() or 0
   local B = #self.botList
   if entry.pendingRetire or (R + B) > self.targetPopulation or (R + B) > Config.AI_MAX_POPULATION then
     return true

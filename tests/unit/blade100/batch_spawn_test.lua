@@ -1,4 +1,5 @@
-local BatchSpawn = require("server.blade100.batch_spawn")
+local GmSandbox = require("server.blade100.gm_sandbox")
+local BatchSpawn = GmSandbox
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
 local Rng = require("server.blade100.domain.rng")
