@@ -1,5 +1,6 @@
 -- 榜首裁决、悬赏触发与房间/全服排行榜存储管理（R-029b, R-054）
 local Config = require("common.blade100.config")
+local Protocol = require("common.blade100.protocol")
 
 local LeaderboardStore = {}
 LeaderboardStore.__index = LeaderboardStore
@@ -295,8 +296,7 @@ function LeaderboardStore:build_broadcast_payload(players, now, getPosFn)
     }
   end
 
-  return {
-    kind = "room_leaderboards",
+  return Protocol.build_room_leaderboards_payload({
     serverTime = now or 0.0,
     leaderUserId = leaderId,
     leader = leaderSnapshot,
@@ -305,7 +305,7 @@ function LeaderboardStore:build_broadcast_payload(players, now, getPosFn)
     globalKillBoard = self.globalKillBoard,
     globalRespawnBoard = self.globalRespawnBoard,
     platformBoards = Config.PLATFORM_BOARDS,
-  }
+  })
 end
 
 local function enqueue_dirty_entry(queue, userId, board, delta, total, name)

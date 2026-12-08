@@ -136,6 +136,7 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
 
   it("Protocol.resolve_fresnel_mode 按 shield > stun > slow > leader > none 裁决，且减速菲涅尔具备高辨识度", function()
     local Config = require("common.blade100.config")
+    local VisualAssets = require("client.blade100.visual_assets")
     assert.are.equal("shield", protocol.resolve_fresnel_mode(true, true, true, true))
     assert.are.equal("stun", protocol.resolve_fresnel_mode(true, false, true, true))
     assert.are.equal("slow", protocol.resolve_fresnel_mode(true, false, false, true))
@@ -147,7 +148,60 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_true(slowSpec.scale >= 0.72)
     assert.is_true(slowSpec.intensity >= 40)
 
-    assert.is_not_nil(Config.BLADE_RENDER_MESH_ID)
+    assert.is_not_nil(VisualAssets.BLADE_RENDER_MESH_ID)
     assert.is_not_nil(Config.ICE_RARE_EFFECT_ID)
+  end)
+
+  it("跨端协议 Seam：build_hud_payload 下发 runStats，FX/排行榜/gm_ack 统一构造与校验", function()
+    local GmProtocol = require("common.blade100.gm_protocol")
+    local Stats = require("common.blade100.stats")
+
+    -- 1. build_hud_payload 直接下发完整 runStats（不被 MAX_PERM_STEPS=2 截断）
+    local perm = { lv = 2, cnt = 1, spd = 0, len = 0, move = 1, hp = 0 }
+    local run = { lv = 5, cnt = 3, spd = 4, len = 2, move = 3, hp = 4 }
+    local computed = Stats.compute(perm, run, false)
+    local hudPayload = protocol.build_hud_payload({
+      state = "Alive",
+      stats = computed,
+      blades = { 80, 80, 80, 80, 80, 80, 80 },
+      health = 220,
+      permStats = perm,
+      runStats = run,
+    }, 10.0)
+    assert.are.same(run, hudPayload.runStats)
+    assert.are_not.equal(run, hudPayload.runStats)
+
+    -- 2. Blade100_FX 构造/信封校验：接受合法事件信封，拒绝未知类型与裸数组
+    local ev = protocol.build_fx_event(protocol.FX_EVENT_TYPE.LEADER_BOUNTY, {
+      killerId = "u1",
+      dropType = 1,
+    })
+    assert.are.equal("leader_bounty", ev.type)
+    assert.are.equal("upgrade", ev.rewardKind)
+    assert.are.equal("blade_level", ev.rewardId)
+    local env = protocol.build_fx_envelope({ ev, { type = "bogus_event" } })
+    local parsed = protocol.parse_fx_envelope(env)
+    assert.are.equal(1, #parsed)
+    assert.are.equal("leader_bounty", parsed[1].type)
+    assert.is_nil(protocol.parse_fx_envelope({ ev }))
+
+    -- 3. room_leaderboards 构造与校验：唯一 boards.{kill,respawn}.{room,global} 结构，拒绝裸表
+    local boardPayload = protocol.build_room_leaderboards_payload({
+      serverTime = 12.0,
+      leaderUserId = "u1",
+      leader = { userId = "u1", name = "King", killCount = 5 },
+      killBoard = { { rank = 1, userId = "u1", name = "King", score = 5, isLeader = true } },
+    })
+    assert.are.equal(boardPayload, protocol.parse_room_leaderboards_payload(boardPayload))
+    assert.is_nil(protocol.parse_room_leaderboards_payload({ kind = "room_leaderboards", killBoard = {} }))
+
+    -- 4. gm_ack 构造、校验与错误标签单一真源
+    local ack = GmProtocol.build_ack(true, "ai_set_target", nil, { target = 60 })
+    assert.is_true(GmProtocol.is_ack(ack))
+    assert.are.equal(60, ack.target)
+    local errAck = GmProtocol.build_ack(false, "dummy_action", "no_dummy")
+    assert.is_true(GmProtocol.is_ack(errAck))
+    assert.are.equal(GmProtocol.ACK_REASON_LABELS.no_dummy, GmProtocol.format_ack_error(errAck.reason))
+    assert.is_false(GmProtocol.is_ack({ kind = "gm_ack" }))
   end)
 end)

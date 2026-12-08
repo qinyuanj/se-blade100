@@ -632,17 +632,17 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     hv:PushFxEvent({ type = "blade_break", ownerId = 9007199254740993, remainingBlades = 2 }, 9007199254740993, 10.81)
     assert.are.equal(2, #e.tips)
 
-    -- 同 dropKind 破冰 100 次节流为 1 次；不同 dropKind 各自独立节流
+    -- 同 rewardKind 破冰 100 次节流为 1 次；不同 rewardKind 各自独立节流
     local baseTips = #e.tips
     for i = 1, 100 do
-      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, dropKind = "upgrade", dropId = "blade_level" }, 9007199254740993, 20.0 + i * 0.005)
+      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, rewardKind = "upgrade", rewardId = "blade_level" }, 9007199254740993, 20.0 + i * 0.005)
     end
     assert.are.equal(1, #e.tips - baseTips)
 
     baseTips = #e.tips
     for i = 1, 50 do
-      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, dropKind = "upgrade", dropId = "blade_speed" }, 9007199254740993, 30.0 + i * 0.005)
-      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, dropKind = "held", dropId = "Snowball" }, 9007199254740993, 30.0 + i * 0.005)
+      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, rewardKind = "upgrade", rewardId = "blade_speed" }, 9007199254740993, 30.0 + i * 0.005)
+      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, rewardKind = "held", rewardId = "Snowball" }, 9007199254740993, 30.0 + i * 0.005)
     end
     assert.are.equal(2, #e.tips - baseTips)
 
@@ -660,12 +660,16 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.is_false(hv.nodes.panel_fxBanner.Visible)
 
     -- 排行榜：空榜 -> 含大整数/nil/特殊字符 -> Destroy 后重建无脏缓存
+    local Protocol = require("common.blade100.protocol")
     lv:Open("kill")
-    lv:UpdateLeaderboards({ killBoard = {}, globalKillBoard = {} }, 9007199254740993)
+    lv:UpdateLeaderboards(Protocol.build_room_leaderboards_payload({
+      killBoard = {},
+      globalKillBoard = {},
+    }), 9007199254740993)
     assert.is_true(lv.nodes.emptyHintLabel.Visible)
     assert.is_false(lv.nodes.listView.Visible)
 
-    lv:UpdateLeaderboards({
+    lv:UpdateLeaderboards(Protocol.build_room_leaderboards_payload({
       killBoard = {
         { rank = 1, userId = 9007199254740993, name = "Eggy%s%d\n<Boss>", score = 25, isLeader = true },
         { rank = 2, userId = nil, name = nil, score = 0 },
@@ -674,7 +678,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         { rank = 1, userId = 9007199254740993, score = 999 },
         { rank = 2, userId = 8888888888888888, score = 100 },
       },
-    }, 9007199254740993)
+    }), 9007199254740993)
     assert.is_true(lv.nodes.listView.Visible)
     assert.matches("Eggy%%s%%d", lv.nodes.rows[1].nameLabel.Text)
     assert.matches("%(你%)", lv.nodes.rows[1].nameLabel.Text)
@@ -703,16 +707,14 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local e = make_challenger_env({ sw = 1280, sh = 720, localUserId = "u1" })
     local r = ClientInit.start({ env = e.env })
     r.views.leaderboard:Open("kill")
-    r.views.leaderboard:UpdateLeaderboards({
+    local Protocol = require("common.blade100.protocol")
+    local boardPayload = Protocol.build_room_leaderboards_payload({
       killBoard = {
         { rank = 1, userId = "u1", name = "Alpha", score = 12.5, isLeader = true },
       },
-    }, "u1")
-    r.views.hud:UpdateMiniBoard(nil, {
-      killBoard = {
-        { rank = 1, userId = "u1", name = "Alpha", score = 12.5, isLeader = true },
-      },
-    }, "u1")
+    })
+    r.views.leaderboard:UpdateLeaderboards(boardPayload, "u1")
+    r.views.hud:UpdateMiniBoard(nil, boardPayload, "u1")
     assert.matches("12", r.views.leaderboard.nodes.rows[1].scoreLabel.Text)
   end)
 

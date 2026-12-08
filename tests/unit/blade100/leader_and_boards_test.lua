@@ -561,26 +561,28 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(syncedBase + 1, count_room_board_msgs())
 
-    -- 校验客户端收到的最新 Top10 榜单
+    -- 校验客户端收到的最新 Top10 榜单（唯一规范结构 boards.{kill,respawn}.room）
     local boards = hud:get_leaderboards()
     assert.is_not_nil(boards)
-    assert.are.equal(10, #boards.roomKillBoard)
-    assert.are.equal(10, #boards.roomRespawnBoard)
+    local roomKill = boards.boards.kill.room
+    local roomRespawn = boards.boards.respawn.room
+    assert.are.equal(10, #roomKill)
+    assert.are.equal(10, #roomRespawn)
 
     -- 人屠榜第 1 必须是 u07（注意 give_respawns 又加了击杀，始终第一），第 2/3 名中 2 杀的 u05 必须在 u03 之前（同分先达成时间升序）
-    assert.are.equal("u07", boards.roomKillBoard[1].userId)
-    assert.are.equal("u05", boards.roomKillBoard[2].userId)
-    assert.are.equal("u03", boards.roomKillBoard[3].userId)
-    assert.are.equal(2, boards.roomKillBoard[2].score)
-    assert.are.equal(2, boards.roomKillBoard[3].score)
-    assert.is_true(boards.roomKillBoard[2].achievedAt <= boards.roomKillBoard[3].achievedAt)
+    assert.are.equal("u07", roomKill[1].userId)
+    assert.are.equal("u05", roomKill[2].userId)
+    assert.are.equal("u03", roomKill[3].userId)
+    assert.are.equal(2, roomKill[2].score)
+    assert.are.equal(2, roomKill[3].score)
+    assert.is_true(roomKill[2].achievedAt <= roomKill[3].achievedAt)
 
     -- 复活榜：u12 最高，其次同为 2 次复活的 u02 必须排在 u01 之前（先达成升序）
-    assert.are.equal("u12", boards.roomRespawnBoard[1].userId)
-    assert.are.equal("u02", boards.roomRespawnBoard[2].userId)
-    assert.are.equal("u01", boards.roomRespawnBoard[3].userId)
-    assert.are.equal(2, boards.roomRespawnBoard[2].score)
-    assert.are.equal(2, boards.roomRespawnBoard[3].score)
+    assert.are.equal("u12", roomRespawn[1].userId)
+    assert.are.equal("u02", roomRespawn[2].userId)
+    assert.are.equal("u01", roomRespawn[3].userId)
+    assert.are.equal(2, roomRespawn[2].score)
+    assert.are.equal(2, roomRespawn[3].score)
 
     -- 贡献榜与投币榜复用平台默认统计口径
     assert.are.equal("platform_default", boards.boards.contribution.mode)
@@ -905,10 +907,10 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     host:tick_frames(rt, 90, 1 / 30)
     local boardsInit = hud:get_leaderboards()
     assert.is_not_nil(boardsInit)
-    assert.are.equal(2, #boardsInit.globalKillBoard)
-    assert.are.equal("champ_1", boardsInit.globalKillBoard[1].userId)
-    assert.are.equal(1, #boardsInit.globalRespawnBoard)
-    assert.are.equal("phoenix_1", boardsInit.globalRespawnBoard[1].userId)
+    assert.are.equal(2, #boardsInit.boards.kill.global)
+    assert.are.equal("champ_1", boardsInit.boards.kill.global[1].userId)
+    assert.are.equal(1, #boardsInit.boards.respawn.global)
+    assert.are.equal("phoenix_1", boardsInit.boards.respawn.global[1].userId)
 
     -- 2. 模拟其他房间改写了全服榜，本房间 60s 内没有任何击杀或复活脏增量
     host:set_board_tops({
@@ -930,9 +932,9 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
 
     host:tick_frames(rt, 90, 1 / 30)
     local boardsAfter = hud:get_leaderboards()
-    assert.are.equal("new_king", boardsAfter.globalKillBoard[1].userId)
-    assert.are.equal(150, boardsAfter.globalKillBoard[1].score)
-    assert.are.equal("new_phoenix", boardsAfter.globalRespawnBoard[1].userId)
+    assert.are.equal("new_king", boardsAfter.boards.kill.global[1].userId)
+    assert.are.equal(150, boardsAfter.boards.kill.global[1].score)
+    assert.are.equal("new_phoenix", boardsAfter.boards.respawn.global[1].userId)
 
     -- 3. 直接校验 LeaderboardStore:step_flush 在 60s 周期无脏增量时仍刷新
     local store = LeaderboardStore.new(host)

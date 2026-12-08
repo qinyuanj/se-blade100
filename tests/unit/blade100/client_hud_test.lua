@@ -175,11 +175,11 @@ describe("blade100 client visual tiers & HUD controller", function()
 
     hud:on_fx_message({
       events = {
-        { type = "ice_break", killerId = "other", dropKind = "upgrade", dropId = "blade_level", overflow = false },
-        { type = "ice_break", killerId = "p1", dropKind = "upgrade", dropId = "blade_level", overflow = true, healAmount = 26 },
-        { type = "ice_break", killerId = "p1", dropKind = "held", dropId = "Snowball" },
-        { type = "ice_break", killerId = "p1", dropId = "drop_12", dropKind = "upgrade", rewardKind = "upgrade", rewardId = "blade_level", dropType = 1 },
-        { type = "ice_break", killerId = "p1", dropId = "drop_13", dropKind = "held", rewardKind = "held", rewardId = "Potion" },
+        { type = "ice_break", killerId = "other", rewardKind = "upgrade", rewardId = "blade_level", overflow = false },
+        { type = "ice_break", killerId = "p1", rewardKind = "upgrade", rewardId = "blade_level", overflow = true, healAmount = 26 },
+        { type = "ice_break", killerId = "p1", rewardKind = "held", rewardId = "Snowball" },
+        { type = "ice_break", killerId = "p1", dropId = "drop_12", rewardKind = "upgrade", rewardId = "blade_level", dropType = 1 },
+        { type = "ice_break", killerId = "p1", dropId = "drop_13", rewardKind = "held", rewardId = "Potion" },
         { type = "loot_drop_pickup", userId = "p1", dropId = "drop_12", rewardKind = "upgrade", rewardId = "blade_count", dropType = 2 },
         { type = "loot_drop_pickup", userId = "p1", dropId = "drop_13", rewardKind = "held", rewardId = "Flashbang", replacedHeldItem = "Snowball" },
       },
@@ -554,10 +554,9 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_near(0.0, leaderArrow.Opacity, 1e-6)
 
     -- 排行榜面板更新
-    stateSignal:Fire({
-      kind = "room_leaderboards",
+    stateSignal:Fire(Protocol.build_room_leaderboards_payload({
       leader = { userId = "leader_1", name = "KingEggy" },
-    })
+    }))
     assert.are.equal("KingEggy", leaderNameLabel.Text)
   end)
 

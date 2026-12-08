@@ -334,10 +334,9 @@ describe("blade100 client init 双模式与集成契约", function()
       fx1.set_time(10.0 + i * 0.05)
       fx1.frameSignal:Fire()
     end
-    fx1.stateSignal:Fire({
-      kind = "room_leaderboards",
+    fx1.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
       leader = { userId = "u1", name = "King" },
-    })
+    }))
     assert.are.equal(0, fx1.get_find_count(), "兼容模式运行期不得再调用 FindFirstChild")
 
     -- 不调用 Destroy()，连续第二次调用 Init.start 绑定全新的 fx2

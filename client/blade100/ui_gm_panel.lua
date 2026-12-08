@@ -7,9 +7,10 @@
 --   4. 严格遵守 EggyUI 白名单（EUIImage / EUILayout / EUITextLabel / EUIListView），禁用 EUILabel。
 -- ============================================================================
 
-local UiStyle  = require("client.blade100.ui_style")
-local UiLayout = require("client.blade100.ui_layout")
-local Config   = require("common.blade100.config")
+local UiStyle    = require("client.blade100.ui_style")
+local UiLayout   = require("client.blade100.ui_layout")
+local Config     = require("common.blade100.config")
+local GmProtocol = require("common.blade100.gm_protocol")
 
 local STYLE = UiStyle.STYLE
 
@@ -38,57 +39,6 @@ local VALID_TABS = {
   range = true,
 }
 
-local FALLBACK_TAB_ORDER = { "self", "items", "range" }
-
-local FALLBACK_PANEL_ITEMS = {
-  { tab = "self",  id = "upgrade_lv",       label = "刀具Lv+1",   action = "upgrade_stat",     args = { stat = "lv" },         tone = "primary" },
-  { tab = "self",  id = "upgrade_cnt",      label = "刀数+1",     action = "upgrade_stat",     args = { stat = "cnt" },        tone = "primary" },
-  { tab = "self",  id = "upgrade_spd",      label = "转速+30°",   action = "upgrade_stat",     args = { stat = "spd" },        tone = "primary" },
-  { tab = "self",  id = "upgrade_len",      label = "刀长+1m",    action = "upgrade_stat",     args = { stat = "len" },        tone = "primary" },
-  { tab = "self",  id = "upgrade_move",     label = "移速+15%",   action = "upgrade_stat",     args = { stat = "move" },       tone = "primary" },
-  { tab = "self",  id = "upgrade_hp",       label = "生命+30%",   action = "upgrade_stat",     args = { stat = "hp" },         tone = "primary" },
-  { tab = "self",  id = "max_all_stats",    label = "一键满配",   action = "max_all_stats",    args = {},                    tone = "gold"    },
-  { tab = "self",  id = "reset_stats",      label = "重设属性",   action = "reset_stats",      args = {},                    tone = "neutral" },
-  { tab = "self",  id = "apply_shield",     label = "无敌+10s",   action = "apply_shield",     args = {},                    tone = "gold"    },
-  { tab = "self",  id = "clear_shield",     label = "解除无敌",   action = "clear_shield",     args = {},                    tone = "neutral" },
-  { tab = "self",  id = "apply_stun",       label = "眩晕3s",     action = "apply_stun",       args = {},                    tone = "warn"    },
-  { tab = "self",  id = "apply_slow",       label = "减速10s",    action = "apply_slow",       args = {},                    tone = "blue"    },
-  { tab = "self",  id = "clear_controls",   label = "清除控制",   action = "clear_controls",   args = {},                    tone = "neutral" },
-  { tab = "self",  id = "break_one_blade",  label = "碎1把刀",    action = "break_one_blade",  args = {},                    tone = "warn"    },
-  { tab = "self",  id = "break_all_blades", label = "全碎(重铸)", action = "break_all_blades", args = {},                    tone = "danger"  },
-  { tab = "self",  id = "refill_blades",    label = "回满刀耐久", action = "refill_blades",    args = {},                    tone = "primary" },
-  { tab = "self",  id = "damage_self_half", label = "扣血50%",    action = "damage_self_half", args = {},                    tone = "warn"    },
-  { tab = "self",  id = "kill_self",        label = "自杀(测复活)", action = "kill_self",      args = {},                    tone = "danger"  },
-  { tab = "self",  id = "add_kill",         label = "击杀+1",     action = "add_kill",         args = {},                    tone = "gold"    },
-
-  { tab = "items", id = "give_snowball",    label = "冰雪球",     action = "give_held_item",   args = { itemId = "Snowball" },  tone = "blue"    },
-  { tab = "items", id = "give_flashbang",   label = "震撼弹",     action = "give_held_item",   args = { itemId = "Flashbang" }, tone = "gold"    },
-  { tab = "items", id = "give_teleport",    label = "传送符",     action = "give_held_item",   args = { itemId = "Teleport" },  tone = "primary" },
-  { tab = "items", id = "give_potion",      label = "恢复药",     action = "give_held_item",   args = { itemId = "Potion" },    tone = "primary" },
-  { tab = "items", id = "clear_held_item",  label = "清空道具",   action = "give_held_item",   args = { itemId = "" },          tone = "neutral" },
-  { tab = "items", id = "spawn_ice_normal", label = "刷普通冰",   action = "spawn_ice",        args = { kind = "normal" },      tone = "blue"    },
-  { tab = "items", id = "spawn_ice_rare",   label = "刷稀有冰",   action = "spawn_ice",        args = { kind = "rare" },        tone = "gold"    },
-  { tab = "items", id = "spawn_soul_orb",   label = "刷灵魂球",   action = "spawn_soul_orb",   args = {},                    tone = "gold"    },
-  { tab = "items", id = "clear_spawned",    label = "清生成物",   action = "clear_spawned",    args = {},                    tone = "neutral" },
-
-  { tab = "range", id = "spawn_dummy_zero",   label = "木桩(0刀)", action = "spawn_dummy",  args = { preset = "zero_blade" }, tone = "neutral" },
-  { tab = "range", id = "spawn_dummy_normal", label = "普通假人",  action = "spawn_dummy",  args = { preset = "normal" },     tone = "primary" },
-  { tab = "range", id = "spawn_dummy_maxed",  label = "满配假人",  action = "spawn_dummy",  args = { preset = "maxed" },      tone = "danger"  },
-  { tab = "range", id = "clear_dummies",      label = "清除假人",  action = "clear_dummies",args = {},                        tone = "danger"  },
-  { tab = "range", id = "dummy_shield",       label = "假人无敌",  action = "dummy_action", args = { op = "shield" },         tone = "gold"    },
-  { tab = "range", id = "dummy_stun",         label = "假人眩晕",  action = "dummy_action", args = { op = "stun" },           tone = "warn"    },
-  { tab = "range", id = "dummy_slow",         label = "假人减速",  action = "dummy_action", args = { op = "slow" },           tone = "blue"    },
-  { tab = "range", id = "dummy_break_all",    label = "假人全碎",  action = "dummy_action", args = { op = "break_all" },      tone = "warn"    },
-  { tab = "range", id = "dummy_refill",       label = "假人回满",  action = "dummy_action", args = { op = "refill" },         tone = "primary" },
-  { tab = "range", id = "dummy_pull",         label = "拉至面前",  action = "dummy_action", args = { op = "pull" },           tone = "neutral" },
-  { tab = "range", id = "dummy_patrol",       label = "巡逻/定身", action = "dummy_action", args = { op = "toggle_patrol" },  tone = "blue"    },
-  { tab = "range", id = "dummy_leader",       label = "设为榜首",  action = "dummy_action", args = { op = "make_leader" },    tone = "danger"  },
-  { tab = "range", id = "ai_enable",          label = "开启AI填房", action = "ai_set_enabled", args = { enabled = "on" },     tone = "primary" },
-  { tab = "range", id = "ai_disable",         label = "暂停AI填房", action = "ai_set_enabled", args = { enabled = "off" },    tone = "neutral" },
-  { tab = "range", id = "ai_clear_bots",      label = "清空AI Bot", action = "ai_clear_bots",  args = {},                     tone = "danger"  },
-  { tab = "range", id = "ai_dummy_brain",     label = "假人AI切换", action = "ai_toggle_dummy_brain", args = { enabled = "toggle" }, tone = "blue" },
-}
-
 local TONE_COLORS = {
   primary = { normal = STYLE.PARCHMENT_INSET_COLOR, press = STYLE.WOOD_BEVEL_COLOR,   text = STYLE.TXT_INK_COLOR },
   gold    = { normal = STYLE.BTN_CTA_GOLD_COLOR,    press = STYLE.BTN_CTA_GOLD_PRESS, text = STYLE.TXT_INK_COLOR },
@@ -97,31 +47,6 @@ local TONE_COLORS = {
   danger  = { normal = STYLE.REFORGE_CRIMSON_COLOR, press = STYLE.BORDER_WARM_COLOR,  text = STYLE.TXT_ON_ACCENT_COLOR },
   neutral = { normal = STYLE.TAB_BG_DEEP_COLOR,     press = STYLE.WOOD_OUTER_COLOR,   text = STYLE.TXT_INK_COLOR },
 }
-
-local ACK_REASON_LABELS = {
-  not_studio          = "仅 Studio 可用",
-  invalid_sender      = "发送者无效",
-  missing_player      = "玩家未就绪",
-  unknown_action      = "未知指令",
-  invalid_payload     = "载荷无效",
-  invalid_arg         = "参数无效",
-  player_dead         = "死亡态不可用",
-  dummy_limit_reached = "假人已满(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
-  quota_exceeded      = "生成物已达上限",
-  no_dummy            = "场上无在场假人",
-  ai_unavailable      = "AI 管理器未就绪",
-}
-
-local function resolve_gm_protocol()
-  local ok, mod = pcall(require, "common.blade100.gm_protocol")
-  if ok and type(mod) == "table" and type(mod.PANEL_ITEMS) == "table" then
-    return mod
-  end
-  return {
-    TAB_ORDER   = FALLBACK_TAB_ORDER,
-    PANEL_ITEMS = FALLBACK_PANEL_ITEMS,
-  }
-end
 
 local function build_api(ctx)
   local raw = {
@@ -558,7 +483,7 @@ local function refresh_tabs_and_lists(self)
   local nodes = self.nodes
   local cache = self.cache
 
-  for _, tabKey in ipairs(self._tabOrder or FALLBACK_TAB_ORDER) do
+  for _, tabKey in ipairs(self._tabOrder or GmProtocol.TAB_ORDER) do
     local isActive = (tabKey == activeTab)
     local tNode = nodes.tabs[tabKey]
     local tCache = cache.tabs[tabKey]
@@ -620,8 +545,8 @@ function UiGmPanel.new()
   self.conns = nil
   self._expanded = false
   self._activeTab = "self"
-  self._tabOrder = FALLBACK_TAB_ORDER
-  self._actionLabelByAction = {}
+  self._tabOrder = GmProtocol.TAB_ORDER
+  self._actionLabelByAction = GmProtocol.ACTION_LABELS
   self._lastHudStats = nil
   self._lastAck = nil
   self._batchPreset = "normal"
@@ -648,9 +573,8 @@ function UiGmPanel:Init(ctx)
   local gm = layout.gm
   local enums = api.Enums
 
-  local gmProto = resolve_gm_protocol()
-  local tabOrder = gmProto.TAB_ORDER or FALLBACK_TAB_ORDER
-  local panelItems = gmProto.PANEL_ITEMS or FALLBACK_PANEL_ITEMS
+  local tabOrder = GmProtocol.TAB_ORDER
+  local panelItems = GmProtocol.PANEL_ITEMS
 
   self.ctx = ctx
   self.api = api
@@ -658,18 +582,7 @@ function UiGmPanel:Init(ctx)
   self._tabOrder = tabOrder
   self._expanded = false
   self._activeTab = VALID_TABS[self._activeTab] and self._activeTab or (tabOrder[1] or "self")
-  self._actionLabelByAction = {}
-  for _, item in ipairs(panelItems) do
-    if item.action and not self._actionLabelByAction[item.action] then
-      self._actionLabelByAction[item.action] = item.label
-    end
-  end
-  self._actionLabelByAction.reset_sandbox = "一键重置战场"
-  self._actionLabelByAction.spawn_dummy_batch = "批量铺假人"
-  self._actionLabelByAction.ai_set_enabled = "AI填房开关"
-  self._actionLabelByAction.ai_set_target = "AI目标水位"
-  self._actionLabelByAction.ai_clear_bots = "清空AI Bot"
-  self._actionLabelByAction.ai_toggle_dummy_brain = "假人AI切换"
+  self._actionLabelByAction = GmProtocol.ACTION_LABELS
 
   self.nodes = {
     tabs    = {},
@@ -1110,16 +1023,18 @@ function UiGmPanel:UpdateState(hudStats)
 end
 
 function UiGmPanel:OnAck(ackPayload)
+  if not GmProtocol.is_ack(ackPayload) then
+    return
+  end
   self._lastAck = ackPayload
-  if not self.initialized or not self.nodes or type(ackPayload) ~= "table" then
+  if not self.initialized or not self.nodes then
     return
   end
   local txt
   local color
   local colorTag
   if ackPayload.ok == false then
-    local reason = tostring(ackPayload.reason or "unknown")
-    local reasonLabel = ACK_REASON_LABELS[reason] or reason
+    local reasonLabel = GmProtocol.format_ack_error(ackPayload.reason)
     txt = "失败: " .. reasonLabel
     color = STYLE.REFORGE_CRIMSON_COLOR
     colorTag = "err"

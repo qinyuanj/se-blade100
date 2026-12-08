@@ -201,16 +201,13 @@ local function collect_room_names(boardState)
     end
   end
 
-  add_rows(boardState.roomKillBoard)
-  add_rows(boardState.roomRespawnBoard)
-  add_rows(boardState.killBoard)
-  add_rows(boardState.respawnBoard)
-  if boardState.boards then
-    if boardState.boards.kill then
-      add_rows(boardState.boards.kill.room)
+  local boards = boardState.boards
+  if type(boards) == "table" then
+    if type(boards.kill) == "table" then
+      add_rows(boards.kill.room)
     end
-    if boardState.boards.respawn then
-      add_rows(boardState.boards.respawn.room)
+    if type(boards.respawn) == "table" then
+      add_rows(boards.respawn.room)
     end
   end
   if boardState.leader and boardState.leader.userId ~= nil and boardState.leader.name and boardState.leader.name ~= "" then
@@ -220,23 +217,12 @@ local function collect_room_names(boardState)
 end
 
 local function resolve_board_rows(boardState, tabKey, scopeKey)
-  if not boardState then
+  if type(boardState) ~= "table" or type(boardState.boards) ~= "table" then
     return {}
   end
-  local boards = boardState.boards
-  if boards and boards[tabKey] and type(boards[tabKey][scopeKey]) == "table" then
-    return boards[tabKey][scopeKey]
-  end
-  if tabKey == "kill" then
-    if scopeKey == "global" then
-      return boardState.globalKillBoard or {}
-    end
-    return boardState.roomKillBoard or boardState.killBoard or {}
-  elseif tabKey == "respawn" then
-    if scopeKey == "global" then
-      return boardState.globalRespawnBoard or {}
-    end
-    return boardState.roomRespawnBoard or boardState.respawnBoard or {}
+  local tabBoard = boardState.boards[tabKey]
+  if type(tabBoard) == "table" and type(tabBoard[scopeKey]) == "table" then
+    return tabBoard[scopeKey]
   end
   return {}
 end

@@ -1,6 +1,7 @@
 -- 商业化付费复活、支付竞态兜底、永久属性上限与持久化（R-004, R-050 ~ R-053）
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
+local Protocol = require("common.blade100.protocol")
 local Stats = require("common.blade100.stats")
 
 local Economy = {}
@@ -242,17 +243,16 @@ local function apply_perm_stat_purchase(self, runtime, player, item, qty, now)
     runtime:_send_respawn_state(player, now)
   end
   if runtime.host.broadcast_fx then
-    runtime.host.broadcast_fx({
-      {
-        type = "perm_item_purchased",
+    runtime.host.broadcast_fx(Protocol.pack_fx_batch({
+      Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PERM_ITEM_PURCHASED, {
         userId = player.userId,
         goodsId = item.goodsId,
         category = item.category,
         permKey = key,
         newValue = player.permStats[key],
         label = item.label,
-      },
-    })
+      }),
+    }))
   end
 
   return {
@@ -290,17 +290,16 @@ local function apply_respawn_charm_purchase(self, runtime, player, item, qty, no
 
   runtime:_send_hud(player, now)
   if runtime.host.broadcast_fx then
-    runtime.host.broadcast_fx({
-      {
-        type = "perm_item_purchased",
+    runtime.host.broadcast_fx(Protocol.pack_fx_batch({
+      Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PERM_ITEM_PURCHASED, {
         userId = player.userId,
         goodsId = item.goodsId,
         category = item.category,
         newValue = player.permRespawnCharmCount,
         respawnRemain = player.respawnRemain,
         label = item.label,
-      },
-    })
+      }),
+    }))
   end
 
   return {
@@ -334,14 +333,13 @@ local function recover_keep_from_snapshot(runtime, player, snap, now, goodsId)
   runtime:_sync_player(player, now)
   runtime:_send_hud(player, now)
   if runtime.host.broadcast_fx then
-    runtime.host.broadcast_fx({
-      {
-        type = "keep_respawn_restored",
+    runtime.host.broadcast_fx(Protocol.pack_fx_batch({
+      Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.KEEP_RESPAWN_RESTORED, {
         userId = player.userId,
         mode = Config.RESPAWN_MODE.KEEP,
         deathId = snap.deathId,
-      },
-    })
+      }),
+    }))
   end
 
   return {

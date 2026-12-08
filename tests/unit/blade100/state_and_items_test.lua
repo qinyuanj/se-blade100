@@ -604,7 +604,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     -- 收到替换道具与受控 FX 时弹出可读飘字
     hud:on_fx_message({
       events = {
-        { type = "ice_break", killerId = "p1", dropKind = "held", dropId = "Potion", replacedHeldItem = "Snowball" },
+        { type = "ice_break", killerId = "p1", rewardKind = "held", rewardId = "Potion", replacedHeldItem = "Snowball" },
         { type = "control_applied", controlKind = "stun", targetId = "p1", casterId = "p2", duration = 3.0 },
         { type = "held_item_used", casterId = "p1", itemId = "Potion", healAmount = 40 },
       },

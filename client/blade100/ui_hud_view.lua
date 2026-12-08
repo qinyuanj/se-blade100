@@ -9,14 +9,15 @@
 --   4. 严格遵守 EggyUI 白名单（EUITextLabel / EUILoadingBar / EUIProgressTimer / EUIImage / EUIButton / EUIEffect）。
 -- ============================================================================
 
-local Config   = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local UiStyle  = require("client.blade100.ui_style")
-local UiLayout = require("client.blade100.ui_layout")
+local Config       = require("common.blade100.config")
+local Geometry     = require("common.blade100.geometry")
+local VisualAssets = require("client.blade100.visual_assets")
+local UiStyle      = require("client.blade100.ui_style")
+local UiLayout     = require("client.blade100.ui_layout")
 
 local STYLE = UiStyle.STYLE
 local COLOR = UiStyle.COLOR
-local COMBAT_JUICE = Config.COMBAT_JUICE or {}
+local COMBAT_JUICE = VisualAssets.COMBAT_JUICE or {}
 
 local UiHudView = {}
 UiHudView.__index = UiHudView
@@ -2207,16 +2208,15 @@ local function update_mini_board_instance(self, leaderState, boardState, localUs
   local cache = self.cache
   local api = self.api
 
-  local killRows = nil
+  local killRows = {}
   if type(boardState) == "table" then
-    killRows = boardState.roomKillBoard
-      or boardState.killBoard
-      or (boardState.boards and boardState.boards.kill and boardState.boards.kill.room)
+    if type(boardState.boards) == "table" and type(boardState.boards.kill) == "table" and type(boardState.boards.kill.room) == "table" then
+      killRows = boardState.boards.kill.room
+    end
     if not leaderState and boardState.leader then
       leaderState = boardState.leader
     end
   end
-  killRows = killRows or {}
 
   local localUidStr = localUserId ~= nil and tostring(localUserId) or nil
   local selfRow = nil
@@ -2517,9 +2517,9 @@ local function push_fx_event_instance(self, ev, localUserId, now)
   -- 低优/高频事件：0.8s 同类节流（ice_break / loot_drop_pickup 按 type:rewardKind）
   local throttleKey
   if ev.type == "ice_break" then
-    throttleKey = "ice_break:" .. tostring(ev.rewardKind or ev.dropKind)
+    throttleKey = "ice_break:" .. tostring(ev.rewardKind)
   elseif ev.type == "loot_drop_pickup" then
-    throttleKey = "loot_drop_pickup:" .. tostring(ev.rewardKind or ev.dropKind)
+    throttleKey = "loot_drop_pickup:" .. tostring(ev.rewardKind)
   elseif ev.type == "blade_break" and ev.remainingBlades == 0 then
     throttleKey = "blade_break:zero"
   else

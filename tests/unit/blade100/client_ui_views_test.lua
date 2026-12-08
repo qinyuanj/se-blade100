@@ -490,13 +490,14 @@ describe("blade100 client UiHudView", function()
     assert.is_near(0.0, env.byName.img_leaderArrow.Opacity, 1e-6)
 
     -- 右上迷你榜刷新
-    view:UpdateMiniBoard({ userId = "u1", name = "King", killCount = 12 }, {
-      roomKillBoard = {
+    local Protocol = require("common.blade100.protocol")
+    view:UpdateMiniBoard({ userId = "u1", name = "King", killCount = 12 }, Protocol.build_room_leaderboards_payload({
+      killBoard = {
         { rank = 1, userId = "u1", name = "King", score = 12, isLeader = true },
         { rank = 2, userId = "u2", name = "Alice", score = 7 },
         { rank = 3, userId = "p1", name = "Me", score = 4 },
       },
-    }, "p1")
+    }), "p1")
     assert.matches("King", env.byName.label_miniRow_1.Text)
     assert.matches("Alice", env.byName.label_miniRow_2.Text)
     assert.matches("#3", env.byName.label_miniSelf.Text)
@@ -783,6 +784,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.is_false(env.byName.panel_pauseLockBanner.Visible)
 
     local permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 2, hp = 0 }
+    local runStats = { lv = 2, cnt = 2, spd = 3, len = 2, move = 3, hp = 2 }
     local hudStats = {
       state = Config.PLAYER_STATE.DEAD,
       bladeLevel = 5,
@@ -793,6 +795,7 @@ describe("blade100 client UiRespawnShopView", function()
       maxHealth = 160,
       heldItem = "Snowball",
       permStats = permStats,
+      runStats = runStats,
     }
     local rsNormal = {
       kind = "respawn_state",

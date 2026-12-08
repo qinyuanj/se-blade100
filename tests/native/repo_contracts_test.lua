@@ -2,6 +2,7 @@
 local lfs = require("lfs")
 local json = require("dkjson")
 local Config = require("common.blade100.config")
+local VisualAssets = require("client.blade100.visual_assets")
 local UiStyle = require("client.blade100.ui_style")
 
 local function read_text(path)
@@ -187,12 +188,12 @@ describe("repo mechanical contracts", function()
       assert.are.equal("official://skin/" .. id .. "_0", skinId, label .. " skinId mismatch")
     end
 
-    assert_mesh_skin(Config.BLADE_RENDER_MESH_ID, Config.BLADE_RENDER_SKIN_ID, "Blade")
+    assert_mesh_skin(VisualAssets.BLADE_RENDER_MESH_ID, VisualAssets.BLADE_RENDER_SKIN_ID, "Blade")
     for kind, spec in pairs(Config.ICE_VISUALS) do
       assert_mesh_skin(spec.meshId, spec.skinId, "IceBlock." .. kind)
     end
     assert_mesh_skin(Config.SOUL_ORB_VISUAL.meshId, Config.SOUL_ORB_VISUAL.skinId, "SoulOrb")
-    for itemId, spec in pairs(Config.HELD_ITEM_VISUALS) do
+    for itemId, spec in pairs(VisualAssets.HELD_ITEM_VISUALS) do
       assert_mesh_skin(spec.meshId, spec.skinId, "HeldItem." .. itemId)
     end
 
@@ -216,7 +217,7 @@ describe("repo mechanical contracts", function()
       assert.is_true(type(entry.duration) == "number" and entry.duration > 0, label .. " duration must be > 0")
     end
 
-    for key, val in pairs(Config.FX_ASSETS) do
+    for key, val in pairs(VisualAssets.FX_ASSETS) do
       if key == "held_item_used" then
         for subKey, subVal in pairs(val) do
           check_fx_entry(subVal, "FX_ASSETS.held_item_used." .. subKey)
@@ -236,10 +237,12 @@ describe("repo mechanical contracts", function()
       "official://mesh/54102", "official://mesh/54121",
     }
     local cfgText = strip_comments_only(read_text("common/blade100/config.lua"))
+    local visualText = strip_comments_only(read_text("client/blade100/visual_assets.lua"))
     local styleText = strip_comments_only(read_text("client/blade100/ui_style.lua"))
     local badHits = {}
     for _, uri in ipairs(blacklisted) do
       if cfgText:find(uri, 1, true) then badHits[#badHits + 1] = "config.lua:" .. uri end
+      if visualText:find(uri, 1, true) then badHits[#badHits + 1] = "visual_assets.lua:" .. uri end
       if styleText:find(uri, 1, true) then badHits[#badHits + 1] = "ui_style.lua:" .. uri end
     end
     assert.are.same({}, badHits)
@@ -338,12 +341,13 @@ describe("repo mechanical contracts", function()
     end
   end)
 
-  it("持有道具跨端对齐与 HUD 文案单一真源契约", function()
+  it("持有道具跨端对齐、客户端独占资产剥离与协议 Seam 单一真源契约", function()
+    local Protocol = require("common.blade100.protocol")
     local GmProtocol = require("common.blade100.gm_protocol")
     for _, itemId in pairs(Config.HELD_ITEM) do
       if type(itemId) == "string" and itemId ~= "" then
-        assert.is_not_nil(Config.HELD_ITEM_VISUALS[itemId], "HELD_ITEM_VISUALS missing " .. itemId)
-        assert.is_not_nil(Config.FX_ASSETS.held_item_used[itemId], "FX_ASSETS.held_item_used missing " .. itemId)
+        assert.is_not_nil(VisualAssets.HELD_ITEM_VISUALS[itemId], "VisualAssets.HELD_ITEM_VISUALS missing " .. itemId)
+        assert.is_not_nil(VisualAssets.FX_ASSETS.held_item_used[itemId], "VisualAssets.FX_ASSETS.held_item_used missing " .. itemId)
         assert.is_not_nil(UiStyle.HELD_ITEM_META[itemId], "UiStyle.HELD_ITEM_META missing " .. itemId)
         assert.is_string(UiStyle.HELD_ITEM_LABELS[itemId], "UiStyle.HELD_ITEM_LABELS missing " .. itemId)
         assert.is_string(UiStyle.HELD_CAST_TIPS[itemId], "UiStyle.HELD_CAST_TIPS missing " .. itemId)
@@ -351,6 +355,35 @@ describe("repo mechanical contracts", function()
         assert.is_true(ok, "GmProtocol.validate_command rejected held item " .. itemId)
       end
     end
+
+    -- 防止客户端独占资产表回流进 common/blade100/config.lua
+    for _, clientOnlyKey in ipairs({
+      "CLIENT_VIEW_DISTANCE", "BLADE_BASE_RENDER_LENGTH", "BLADE_RENDER_THICKNESS",
+      "BLADE_RENDER_HEIGHT", "BLADE_ROTATION_OFFSET", "BLADE_RENDER_MESH_ID",
+      "BLADE_RENDER_SKIN_ID", "HELD_ITEM_OFFSET_Y", "HELD_ITEM_SCALE",
+      "HELD_ITEM_VISUALS", "FX_ASSETS", "FX_LIMITS", "FX_IMPORTANCE", "COMBAT_JUICE",
+    }) do
+      assert.is_nil(Config[clientOnlyKey], "common/config.lua 不得再包含客户端独占键 " .. clientOnlyKey)
+      assert.is_not_nil(VisualAssets[clientOnlyKey], "client/visual_assets.lua 缺少客户端独占键 " .. clientOnlyKey)
+    end
+
+    -- 防止 ui_gm_panel / client init 再次复制粘贴 GM fallback 表与双份错误表
+    local gmPanelCode = strip_comments_only(read_text("client/blade100/ui_gm_panel.lua"))
+    assert.is_nil(gmPanelCode:match("FALLBACK_PANEL_ITEMS"), "ui_gm_panel.lua 不得保留 FALLBACK_PANEL_ITEMS 副本")
+    assert.is_nil(gmPanelCode:match("local%s+ACK_REASON_LABELS%s*=%s*{"), "ui_gm_panel.lua 必须复用 GmProtocol.ACK_REASON_LABELS")
+    local initCode = strip_comments_only(read_text("client/blade100/init.lua"))
+    assert.is_nil(initCode:match("local%s+GM_ACK_ERROR_TIPS%s*=%s*{"), "client/init.lua 必须复用 GmProtocol.format_ack_error")
+
+    -- 校验跨端协议构造与解析接口就绪
+    assert.is_function(Protocol.build_fx_event)
+    assert.is_function(Protocol.pack_fx_batch)
+    assert.is_function(Protocol.build_fx_envelope)
+    assert.is_function(Protocol.parse_fx_envelope)
+    assert.is_function(Protocol.build_room_leaderboards_payload)
+    assert.is_function(Protocol.parse_room_leaderboards_payload)
+    assert.is_function(GmProtocol.build_ack)
+    assert.is_function(GmProtocol.is_ack)
+    assert.is_function(GmProtocol.format_ack_error)
 
     -- 防止 hud_controller 与 ui_hud_view 再次复制粘贴四张文案表
     for _, path in ipairs({ "client/blade100/hud_controller.lua", "client/blade100/ui_hud_view.lua" }) do

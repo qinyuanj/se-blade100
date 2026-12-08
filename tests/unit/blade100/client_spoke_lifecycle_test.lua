@@ -414,14 +414,14 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
 
     -- 3. room_leaderboards 同包同时写 leaderState 与 leaderboards：MiniBoard 合并仅刷新 1 次且同步可见
     miniBoardCalls = 0
-    fx.stateSignal:Fire({
-      kind = "room_leaderboards",
+    local Protocol = require("common.blade100.protocol")
+    fx.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
       serverTime = 101.0,
       leaderUserId = "p2",
       leader = { userId = "p2", name = "Ace", kills = 9 },
       killBoard = { { userId = "p2", name = "Ace", kills = 9 } },
       respawnBoard = {},
-    })
+    }))
     assert.are.equal(1, miniBoardCalls, "room_leaderboards 应经 batch 合并为 1 次 UpdateMiniBoard")
   end)
 
@@ -548,14 +548,14 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       maxHealth = 200,
       caps = {},
     })
-    fx.stateSignal:Fire({
-      kind = "room_leaderboards",
+    local Protocol = require("common.blade100.protocol")
+    fx.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
       serverTime = 102.0,
       leaderUserId = "p1",
       leader = { userId = "p1", name = "Survivor", kills = 12 },
       killBoard = { { userId = "p1", name = "Survivor", kills = 12 } },
       respawnBoard = {},
-    })
+    }))
     assert.are.equal(1, hudUpdates)
     assert.are.equal(1, gmUpdates)
     assert.are.equal(1, boardUpdates)

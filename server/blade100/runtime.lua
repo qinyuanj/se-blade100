@@ -523,8 +523,7 @@ function Runtime:on_intent(userId, payload)
   self:_sync_player(caster, now)
   self:_send_hud(caster, now)
   local fxEvents = {
-    {
-      type = "held_item_used",
+    Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.HELD_ITEM_USED, {
       casterId = userId,
       itemId = outcome.itemId,
       healAmount = outcome.healAmount,
@@ -537,7 +536,7 @@ function Runtime:on_intent(userId, payload)
       z = outcome.z,
       radius = outcome.radius,
       affected = outcome.affected,
-    },
+    }),
   }
   local controlKind = (outcome.itemId == Config.HELD_ITEM.SNOWBALL and "slow")
     or (outcome.itemId == Config.HELD_ITEM.FLASHBANG and "stun")
@@ -557,8 +556,7 @@ function Runtime:on_intent(userId, payload)
             if tx == nil then
               tx, ty, tz = target.x, target.y, target.z
             end
-            fxEvents[#fxEvents + 1] = {
-              type = "control_applied",
+            fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.CONTROL_APPLIED, {
               controlKind = controlKind,
               casterId = userId,
               targetId = targetId,
@@ -566,13 +564,13 @@ function Runtime:on_intent(userId, payload)
               x = tx,
               y = ty,
               z = tz,
-            }
+            })
           end
         end
       end
     end
   end
-  self.host.broadcast_fx(fxEvents)
+  self.host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
   return outcome
 end
 
@@ -604,12 +602,11 @@ local function step_player_reforge(player, now, fxEvents)
       player.blades[i] = (i == 1) and player.stats.bladeMaxDur or 0
     end
     if fxEvents then
-      fxEvents[#fxEvents + 1] = {
-        type = "blade_reforge",
+      fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.BLADE_REFORGE, {
         userId = player.userId,
         slot = 0,
         bladeMaxDur = player.stats.bladeMaxDur,
-      }
+      })
     end
     return true
   end
@@ -658,19 +655,18 @@ function Runtime:respawn_player(userIdOrPlayer, mode, now, opts)
     self:_broadcast_leader_state(tNow, true)
   end
 
-  local ev = {
-    type = "player_respawn",
+  local ev = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_RESPAWN, {
     userId = player.userId,
     mode = resolvedMode,
     x = sx,
     y = sy,
     z = sz,
     respawnCount = player.respawnCount,
-  }
+  })
   if opts and opts.fxEvents then
     opts.fxEvents[#opts.fxEvents + 1] = ev
   elseif self.host.broadcast_fx then
-    self.host.broadcast_fx({ ev })
+    self.host.broadcast_fx(Protocol.pack_fx_batch({ ev }))
   end
 
   return {
@@ -1062,8 +1058,7 @@ function Runtime:_spawn_world_drop(spec, now, fxEvents)
   self:_host_upsert_drop(drop)
 
   if fxEvents then
-    fxEvents[#fxEvents + 1] = {
-      type = "loot_drop_spawn",
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LOOT_DROP_SPAWN, {
       dropId = drop.id,
       source = drop.source,
       rewardKind = drop.rewardKind,
@@ -1078,7 +1073,7 @@ function Runtime:_spawn_world_drop(spec, now, fxEvents)
       expireAt = drop.expireAt,
       victimId = drop.victimId,
       iceId = drop.iceId,
-    }
+    })
   end
   return drop, evicted
 end
@@ -1140,8 +1135,7 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
       iceId = iceId,
     }, now, fxEvents)
 
-    fxEvents[#fxEvents + 1] = {
-      type = "ice_break",
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.ICE_BREAK, {
       iceId = iceId,
       iceKind = ice.kind,
       killerId = hit.userId,
@@ -1149,19 +1143,17 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
       y = ice.y,
       z = ice.z,
       dropId = drop.id,
-      dropKind = rewardKind,
       rewardKind = rewardKind,
       rewardId = rewardId,
       dropType = rewardType,
       dropX = drop.x,
       dropZ = drop.z,
-    }
+    })
     return true
   end
 
   self.host.upsert_ice_block(iceId, ice.kind, ice.x, ice.y, ice.z, ice.hp, ice.maxHp, ice.rewardKind, ice.rewardId)
-  fxEvents[#fxEvents + 1] = {
-    type = "ice_hit",
+  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.ICE_HIT, {
     iceId = iceId,
     iceKind = ice.kind,
     attackerId = hit.userId,
@@ -1171,7 +1163,7 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
     x = ice.x,
     y = ice.y,
     z = ice.z,
-  }
+  })
   return false
 end
 
@@ -1328,15 +1320,17 @@ function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
   local outcome = self:_apply_upgrade_and_sync(killer, upgradeType, now)
 
   if fxEvents then
-    fxEvents[#fxEvents + 1] = {
-      type = "leader_bounty",
+    local rewardId = UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level"
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LEADER_BOUNTY, {
       killerId = killer.userId,
       victimId = victim and victim.userId or nil,
+      rewardKind = "upgrade",
+      rewardId = rewardId,
       dropType = upgradeType,
-      dropId = UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level",
+      dropId = rewardId,
       overflow = outcome.overflow == true,
       healAmount = outcome.healAmount or 0,
-    }
+    })
   end
 end
 
@@ -1385,15 +1379,14 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
       end
     end
 
-    fxEvents[#fxEvents + 1] = {
-      type = "player_kill",
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
       killerId = killer and killer.userId or nil,
       victimId = victim.userId,
       isDoubleKill = isDoubleKill == true,
       x = pos.x,
       y = pos.y,
       z = pos.z,
-    }
+    })
     return
   end
 
@@ -1463,15 +1456,14 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
     end
   end
 
-  fxEvents[#fxEvents + 1] = {
-    type = "player_kill",
+  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
     killerId = killer and killer.userId or nil,
     victimId = victim.userId,
     isDoubleKill = isDoubleKill == true,
     x = pos.x,
     y = pos.y,
     z = pos.z,
-  }
+  })
 end
 
 function Runtime:_spawn_kill_drops(victim, x, y, z, now, fxEvents, opts)
@@ -1588,8 +1580,7 @@ function Runtime:_step_world_drop_pickups(now, fxEvents, snapshots, playerGrid)
           grid.maxROut = pickerSnap.rOut
         end
 
-        fxEvents[#fxEvents + 1] = {
-          type = "loot_drop_pickup",
+        fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP, {
           dropId = dropId,
           userId = picker.userId,
           source = drop.source,
@@ -1602,7 +1593,7 @@ function Runtime:_step_world_drop_pickups(now, fxEvents, snapshots, playerGrid)
           x = drop.x,
           y = drop.y,
           z = drop.z,
-        }
+        })
       end
     end
   end
@@ -1821,7 +1812,7 @@ function Runtime:_step_tick(now)
     self:_broadcast_leader_state(now, false)
   end
   if #fxEvents > 0 then
-    self.host.broadcast_fx(fxEvents)
+    self.host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
   end
 end
 
@@ -2248,15 +2239,14 @@ function Runtime:_execute_gm_action(player, cmd, now, fxEvents)
       player.reforgeEnd = now + Config.REFORGE_DURATION
     end
     local px, _, pz = self.host.get_player_position(userId)
-    fxEvents[#fxEvents + 1] = {
-      type = "blade_break",
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.BLADE_BREAK, {
       ownerId = userId,
       attackerId = userId,
       slot = targetSlot - 1,
       remainingBlades = Combat.count_alive_blades(player),
       x = px or 0.0,
       z = pz or 0.0,
-    }
+    })
     self:_sync_player(player, now)
     self:_send_hud(player, now)
     return { ok = true }
@@ -2410,12 +2400,7 @@ function Runtime:on_gm_command(userId, payload, isStudio)
   if not valid then
     local actionName = type(payload) == "table" and type(payload.action) == "string" and payload.action or nil
     if self.host.send_ui then
-      self.host.send_ui(userId, {
-        kind = "gm_ack",
-        ok = false,
-        action = actionName,
-        reason = cmdOrErr,
-      })
+      self.host.send_ui(userId, GmProtocol.build_ack(false, actionName, cmdOrErr))
     end
     return { ok = false, reason = cmdOrErr }
   end
@@ -2423,12 +2408,7 @@ function Runtime:on_gm_command(userId, payload, isStudio)
   local cmd = cmdOrErr
   if (not GM_ANY_STATE_ACTIONS[cmd.action]) and player.state ~= Config.PLAYER_STATE.ALIVE then
     if self.host.send_ui then
-      self.host.send_ui(userId, {
-        kind = "gm_ack",
-        ok = false,
-        action = cmd.action,
-        reason = "player_dead",
-      })
+      self.host.send_ui(userId, GmProtocol.build_ack(false, cmd.action, "player_dead"))
     end
     return { ok = false, reason = "player_dead" }
   end
@@ -2438,19 +2418,14 @@ function Runtime:on_gm_command(userId, payload, isStudio)
   local res = self:_execute_gm_action(player, cmd, now, fxEvents)
 
   if #fxEvents > 0 and self.host.broadcast_fx then
-    self.host.broadcast_fx(fxEvents)
+    self.host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
   end
   if self.host.send_ui then
-    local ack = {
-      kind = "gm_ack",
-      ok = res.ok == true,
-      action = cmd.action,
-      reason = res.reason,
-    }
-    if res.spawned ~= nil then
-      ack.spawned = res.spawned
-      ack.requested = res.requested
-    end
+    local ack = GmProtocol.build_ack(res.ok == true, cmd.action, res.reason, {
+      spawned = res.spawned,
+      requested = res.requested,
+      target = res.targetPopulation,
+    })
     self.host.send_ui(userId, ack)
   end
 

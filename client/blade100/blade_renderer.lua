@@ -2,11 +2,12 @@
 local Config = require("common.blade100.config")
 local Geometry = require("common.blade100.geometry")
 local Protocol = require("common.blade100.protocol")
+local VisualAssets = require("client.blade100.visual_assets")
 
 local BladeRenderer = {}
 BladeRenderer.__index = BladeRenderer
 
-local VIEW_DIST_SQ = Config.CLIENT_VIEW_DISTANCE * Config.CLIENT_VIEW_DISTANCE
+local VIEW_DIST_SQ = VisualAssets.CLIENT_VIEW_DISTANCE * VisualAssets.CLIENT_VIEW_DISTANCE
 local ATTRS = Config.ATTRS
 local ATTR_STATE = ATTRS.STATE
 local ATTR_IS_LEADER = ATTRS.IS_LEADER
@@ -26,13 +27,13 @@ local BODY_RADIUS = Config.BODY_RADIUS
 local BASE_BLADE_LENGTH = Config.BASE_BLADE_LENGTH
 local BLADE_HEIGHT_OFFSET = Config.BLADE_HEIGHT_OFFSET
 local BASE_LEVEL = Config.BASE_LEVEL
-local HELD_ITEM_VISUALS = Config.HELD_ITEM_VISUALS
-local HELD_ITEM_OFFSET_Y = Config.HELD_ITEM_OFFSET_Y
+local HELD_ITEM_VISUALS = VisualAssets.HELD_ITEM_VISUALS
+local HELD_ITEM_OFFSET_Y = VisualAssets.HELD_ITEM_OFFSET_Y
 local EMPTY_TABLE = {}
 local ICE_VISUALS = Config.ICE_VISUALS or EMPTY_TABLE
 local ICE_KIND_NORMAL = (Config.ICE_KIND and Config.ICE_KIND.NORMAL) or "normal"
 local ICE_KIND_RARE = (Config.ICE_KIND and Config.ICE_KIND.RARE) or "rare"
-local COMBAT_JUICE = Config.COMBAT_JUICE or EMPTY_TABLE
+local COMBAT_JUICE = VisualAssets.COMBAT_JUICE or EMPTY_TABLE
 local HIT_FLASH_DURATION = COMBAT_JUICE.HIT_FLASH_DURATION or 0.09
 local HIT_FLASH_COOLDOWN = COMBAT_JUICE.HIT_FLASH_COOLDOWN or 0.18
 local ICE_SQUASH_DURATION = COMBAT_JUICE.ICE_SQUASH_DURATION or 0.18
@@ -55,7 +56,7 @@ local STEP_SIN = Protocol.STEP_SIN
 local BLADE_VISUAL_BY_LEVEL = Protocol.BLADE_VISUAL_BY_LEVEL
 local blade_visual_readonly = Protocol.blade_visual_readonly
 local for_each_render_blade = Protocol.for_each_render_blade
-local held_item_visual_spec_into = Protocol.held_item_visual_spec_into
+local held_item_visual_spec_into = VisualAssets.held_item_visual_spec_into
 local resolve_fresnel_mode = Protocol.resolve_fresnel_mode
 local compose_fresnel_mode = Protocol.compose_fresnel_mode
 
@@ -401,7 +402,7 @@ function BladeRenderer:on_combat_fx(ev, now)
   elseif kind == "ice_hit" then
     local iceId = ev.iceId
     if iceId ~= nil then
-      local rawKind = ev.iceKind or ev.kind
+      local rawKind = ev.iceKind
       local rec = self.iceSquashes[iceId]
       local iceKind
       if rawKind ~= nil then

@@ -1,5 +1,6 @@
 -- 客户端 Combat Juice 3D/2D 特效音效与相机震屏播放器（重要度分级、预算隔离、Voice Stealing、攻守分离、Trauma 震屏）
 local Config = require("common.blade100.config")
+local VisualAssets = require("client.blade100.visual_assets")
 
 local FxPlayer = {}
 FxPlayer.__index = FxPlayer
@@ -14,10 +15,10 @@ local pcall = pcall
 local getmetatable = getmetatable
 local pairs = pairs
 
-local LIMITS = Config.FX_LIMITS
-local IMPORTANCE = Config.FX_IMPORTANCE or { AMBIENT = 1, NEARBY = 2, SELF = 3 }
-local JUICE = Config.COMBAT_JUICE or {}
-local FX_ASSETS = Config.FX_ASSETS
+local LIMITS = VisualAssets.FX_LIMITS
+local IMPORTANCE = VisualAssets.FX_IMPORTANCE
+local JUICE = VisualAssets.COMBAT_JUICE
+local FX_ASSETS = VisualAssets.FX_ASSETS
 
 local IMP_AMBIENT = IMPORTANCE.AMBIENT or 1
 local IMP_NEARBY = IMPORTANCE.NEARBY or 2
@@ -156,8 +157,8 @@ local function map_shake_type(shakeKind)
 end
 
 local function make_pair_key(ev, x, z)
-  local a = ev.a or ev.attackerId or ev.playerA
-  local b = ev.b or ev.defenderId or ev.playerB
+  local a = ev.playerA
+  local b = ev.playerB
   if a ~= nil and b ~= nil then
     local ta, tb = type(a), type(b)
     if ta == tb and (ta == "string" or ta == "number") then
@@ -234,7 +235,7 @@ function FxPlayer.create_se_host(env, clientHost)
   local Vector3 = e.Vector3 or _G.Vector3
   local CFrame = e.CFrame or _G.CFrame
   local Enums = e.Enums or _G.Enums
-  local fadeDist = Config.FX_LIMITS.VIEW_DISTANCE
+  local fadeDist = VisualAssets.FX_LIMITS.VIEW_DISTANCE
 
   local cachedLocalPlayer = nil
   local userdataSpeedCache = { probed = false, prop = nil }
@@ -523,7 +524,6 @@ function FxPlayer:_is_self_event(ev)
     or ev.userId == localId
     or ev.playerA == localId
     or ev.playerB == localId
-    or (ev.type == "blade_clash" and (ev.a == localId or ev.b == localId))
 end
 
 ---判定事件重要度：SELF(3) > NEARBY(2) > AMBIENT(1)
@@ -1215,10 +1215,10 @@ function FxPlayer:_handle_blade_clash(ev, now)
   end
   local localId = self:_get_local_id()
   local isSelf = localId ~= nil
-    and (ev.playerA == localId or ev.playerB == localId or ev.a == localId or ev.b == localId)
+    and (ev.playerA == localId or ev.playerB == localId)
 
   if isSelf then
-    local x, y, z = self:_resolve_self_pos(ev, ev.playerA or ev.a or ev.playerB or ev.b, nil)
+    local x, y, z = self:_resolve_self_pos(ev, ev.playerA or ev.playerB, nil)
     if x ~= nil then
       self:_play_local_effect(cfg.effectId, x, y, z, cfg.duration, now)
     end
@@ -1241,7 +1241,7 @@ function FxPlayer:_handle_blade_clash(ev, now)
   if not canEffect and not canSound then
     return
   end
-  local x, y, z = self:_resolve_pos_in_view(ev, ev.a or ev.b or ev.playerA or ev.playerB, nil)
+  local x, y, z = self:_resolve_pos_in_view(ev, ev.playerA or ev.playerB, nil)
   if x == nil then
     return
   end

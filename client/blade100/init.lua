@@ -1,6 +1,8 @@
 -- 客户端装配与 SE 引擎渲染入口（支持模块化运行时视图与既有测试桩兼容双模式）
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
+local GmProtocol = require("common.blade100.gm_protocol")
+local VisualAssets = require("client.blade100.visual_assets")
 local BladeRenderer = require("client.blade100.blade_renderer")
 local FxPlayer = require("client.blade100.fx_player")
 local HudController = require("client.blade100.hud_controller")
@@ -22,20 +24,6 @@ local ATTR_UNIT_ID = (Config.ATTRS and Config.ATTRS.UNIT_ID) or "B_UnitId"
 local ATTR_IS_DUMMY = (Config.ATTRS and Config.ATTRS.IS_DUMMY) or "B_IsDummy"
 local ATTR_IS_BOT = (Config.ATTRS and Config.ATTRS.IS_BOT) or "B_IsBot"
 
-local GM_ACK_ERROR_TIPS = {
-  not_studio          = "仅 Studio 试玩模式可用",
-  invalid_sender      = "无效的发送者",
-  missing_player      = "玩家尚未进入竞技场",
-  unknown_action      = "未知的 GM 指令",
-  invalid_payload     = "GM 请求格式无效",
-  invalid_arg         = "GM 参数无效",
-  player_dead         = "死亡状态无法执行该操作",
-  dummy_limit_reached = "靶场假人已达上限(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
-  quota_exceeded      = "GM生成物已达上限",
-  no_dummy            = "场上暂无在场假人",
-  ai_unavailable      = "AI 管理器未就绪",
-}
-
 local ATTR_KEYS = {
   Config.ATTRS.ANCHOR_TIME,
   Config.ATTRS.ANCHOR_THETA,
@@ -55,7 +43,7 @@ local ATTR_KEYS = {
 
 local DEFAULT_VIEWPORT_W = 1280
 local DEFAULT_VIEWPORT_H = 720
-local VIEW_DIST_SQ = Config.CLIENT_VIEW_DISTANCE * Config.CLIENT_VIEW_DISTANCE
+local VIEW_DIST_SQ = VisualAssets.CLIENT_VIEW_DISTANCE * VisualAssets.CLIENT_VIEW_DISTANCE
 local ATTR_IS_LEADER = Config.ATTRS.IS_LEADER
 local ATTR_MASK = Config.ATTRS.MASK
 local ATTR_SHIELD_END = Config.ATTRS.SHIELD_END
@@ -1227,8 +1215,8 @@ local function make_se_client_host(e, isStudio, treeServices)
   local cframeLookAlong = cframeLib and cframeLib.LookAlong or nil
   local upVec = vec3New and vec3New(0, 1, 0) or nil
   local bladeRotOffset = nil
-  if Config.BLADE_ROTATION_OFFSET and cframeLib and cframeLib.FromEulerAnglesXYZ then
-    local rot = Config.BLADE_ROTATION_OFFSET
+  if VisualAssets.BLADE_ROTATION_OFFSET and cframeLib and cframeLib.FromEulerAnglesXYZ then
+    local rot = VisualAssets.BLADE_ROTATION_OFFSET
     bladeRotOffset = cframeLib.FromEulerAnglesXYZ(rot.x or 0, rot.y or 0, rot.z or 0)
   end
 
@@ -1309,9 +1297,9 @@ local function make_se_client_host(e, isStudio, treeServices)
     end
   end
 
-  local bladeBaseRenderLen = Config.BLADE_BASE_RENDER_LENGTH
-  local bladeRenderHeight = Config.BLADE_RENDER_HEIGHT
-  local bladeRenderThickness = Config.BLADE_RENDER_THICKNESS
+  local bladeBaseRenderLen = VisualAssets.BLADE_BASE_RENDER_LENGTH
+  local bladeRenderHeight = VisualAssets.BLADE_RENDER_HEIGHT
+  local bladeRenderThickness = VisualAssets.BLADE_RENDER_THICKNESS
   local bladeHeightOffset = Config.BLADE_HEIGHT_OFFSET
   local baseBladeLen = Config.BASE_BLADE_LENGTH
 
@@ -1320,11 +1308,11 @@ local function make_se_client_host(e, isStudio, treeServices)
       ModelVisible = false,
       CastShadow = false,
     }
-    if Config.BLADE_RENDER_MESH_ID and Config.BLADE_RENDER_MESH_ID ~= "" then
-      props.RenderMeshId = Config.BLADE_RENDER_MESH_ID
+    if VisualAssets.BLADE_RENDER_MESH_ID and VisualAssets.BLADE_RENDER_MESH_ID ~= "" then
+      props.RenderMeshId = VisualAssets.BLADE_RENDER_MESH_ID
     end
-    if Config.BLADE_RENDER_SKIN_ID and Config.BLADE_RENDER_SKIN_ID ~= "" then
-      props.SkinId = Config.BLADE_RENDER_SKIN_ID
+    if VisualAssets.BLADE_RENDER_SKIN_ID and VisualAssets.BLADE_RENDER_SKIN_ID ~= "" then
+      props.SkinId = VisualAssets.BLADE_RENDER_SKIN_ID
     end
     local unit = World:CreateUnit("RenderUnit", props)
     if unit ~= nil then
@@ -1405,8 +1393,8 @@ local function make_se_client_host(e, isStudio, treeServices)
   end
 
   function host.create_held_unit(itemId)
-    local cfg = itemId and Config.HELD_ITEM_VISUALS and Config.HELD_ITEM_VISUALS[itemId] or nil
-    local scale = (cfg and cfg.scale) or Config.HELD_ITEM_SCALE
+    local cfg = itemId and VisualAssets.HELD_ITEM_VISUALS and VisualAssets.HELD_ITEM_VISUALS[itemId] or nil
+    local scale = (cfg and cfg.scale) or VisualAssets.HELD_ITEM_SCALE
     local props = {
       ModelVisible = false,
       CastShadow = false,
@@ -2758,13 +2746,12 @@ local function mount_session(opts)
   if bindRemoteFn then
     local remoteRes = bindRemoteFn(
       function(payload)
-        if isStudio and type(payload) == "table" and payload.kind == "gm_ack" then
+        if isStudio and GmProtocol.is_ack(payload) then
           if gmView then
             gmView:OnAck(payload)
           end
           if payload.ok == false then
-            local reason = tostring(payload.reason or "unknown")
-            local tipMsg = GM_ACK_ERROR_TIPS[reason] or ("GM 操作失败: " .. reason)
+            local tipMsg = GmProtocol.format_ack_error(payload.reason)
             rawShowTips(tipMsg, 1.5)
           end
           return

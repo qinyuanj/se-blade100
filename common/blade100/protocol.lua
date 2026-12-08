@@ -484,49 +484,6 @@ function Protocol.soul_orb_visual_spec()
   }
 end
 
----计算头顶持有道具挂件渲染规格并写入复用表 out（零分配；无持有道具时返回 nil）
-function Protocol.held_item_visual_spec_into(out, itemId, x, y, z)
-  local cfg = itemId and itemId ~= "" and Config.HELD_ITEM_VISUALS[itemId]
-  if not cfg then
-    return nil
-  end
-  out.itemId = itemId
-  out.meshId = cfg.meshId
-  out.skinId = cfg.skinId
-  out.x = (x or 0.0) + (cfg.offsetX or 0.0)
-  out.y = (y or 0.0) + (cfg.offsetY or Config.HELD_ITEM_OFFSET_Y)
-  out.z = (z or 0.0) + (cfg.offsetZ or 0.0)
-  out.scale = cfg.scale or Config.HELD_ITEM_SCALE
-  local c = out.color
-  if not c then
-    c = { r = cfg.r, g = cfg.g, b = cfg.b }
-    out.color = c
-  else
-    c.r, c.g, c.b = cfg.r, cfg.g, cfg.b
-  end
-  out.glow = cfg.glow == true
-  return out
-end
-
----计算头顶持有道具挂件渲染规格（无持有道具时返回 nil）
-function Protocol.held_item_visual_spec(itemId, x, y, z)
-  local cfg = itemId and itemId ~= "" and Config.HELD_ITEM_VISUALS[itemId]
-  if not cfg then
-    return nil
-  end
-  return {
-    itemId = itemId,
-    meshId = cfg.meshId,
-    skinId = cfg.skinId,
-    x = (x or 0.0) + (cfg.offsetX or 0.0),
-    y = (y or 0.0) + (cfg.offsetY or Config.HELD_ITEM_OFFSET_Y),
-    z = (z or 0.0) + (cfg.offsetZ or 0.0),
-    scale = cfg.scale or Config.HELD_ITEM_SCALE,
-    color = { r = cfg.r, g = cfg.g, b = cfg.b },
-    glow = cfg.glow == true,
-  }
-end
-
 ---构建永久属性与减复活道具满档状态表（R-004, R-050）
 function Protocol.build_perm_caps(permStats, permRespawnCharmCount)
   local perm = Stats.copy_stats(permStats, Config.MAX_PERM_STEPS)
@@ -620,6 +577,7 @@ function Protocol.build_hud_payload(playerState, now)
     respawnRemain = math.max(0.0, playerState.respawnRemain or 0.0),
     permRespawnCharmCount = playerState.permRespawnCharmCount or 0,
     permStats = Stats.copy_stats(perm, Config.MAX_PERM_STEPS),
+    runStats = Stats.copy_stats(run),
     permCaps = Protocol.build_perm_caps(perm, playerState.permRespawnCharmCount or 0),
     caps = {
       bladeLevel = s.bladeLevel >= Config.MAX_LEVEL,
@@ -780,6 +738,172 @@ function Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
     edgeY = h * 0.5 + offY,
     leaderUserId = leaderInfo.userId,
   }
+end
+
+-- ============================================================================
+-- 跨端排行榜与 Blade100_FX 统一协议构造与校验 Seam
+-- ============================================================================
+
+Protocol.FX_EVENT_TYPE = {
+  HELD_ITEM_USED = "held_item_used",
+  CONTROL_APPLIED = "control_applied",
+  BLADE_REFORGE = "blade_reforge",
+  PLAYER_RESPAWN = "player_respawn",
+  LOOT_DROP_SPAWN = "loot_drop_spawn",
+  ICE_BREAK = "ice_break",
+  ICE_HIT = "ice_hit",
+  LEADER_BOUNTY = "leader_bounty",
+  PLAYER_KILL = "player_kill",
+  LOOT_DROP_PICKUP = "loot_drop_pickup",
+  BLADE_BREAK = "blade_break",
+  BLADE_CLASH = "blade_clash",
+  PLAYER_HIT = "player_hit",
+  PERM_ITEM_PURCHASED = "perm_item_purchased",
+  KEEP_RESPAWN_RESTORED = "keep_respawn_restored",
+  SOUL_ORB_PICKUP = "soul_orb_pickup",
+}
+
+local VALID_FX_EVENT_TYPES = {}
+for _, evType in pairs(Protocol.FX_EVENT_TYPE) do
+  VALID_FX_EVENT_TYPES[evType] = true
+end
+
+local UPGRADE_ID_BY_TYPE = {
+  [Config.UPGRADE_TYPE.BLADE_LEVEL] = "blade_level",
+  [Config.UPGRADE_TYPE.BLADE_COUNT] = "blade_count",
+  [Config.UPGRADE_TYPE.BLADE_SPEED] = "blade_speed",
+  [Config.UPGRADE_TYPE.BLADE_LENGTH] = "blade_length",
+  [Config.UPGRADE_TYPE.WALK_SPEED] = "walk_speed",
+  [Config.UPGRADE_TYPE.MAX_HEALTH] = "max_health",
+  [Config.UPGRADE_TYPE.SHIELD] = "shield",
+  [Config.UPGRADE_TYPE.HEAL_ALL] = "heal_all",
+}
+Protocol.UPGRADE_ID_BY_TYPE = UPGRADE_ID_BY_TYPE
+
+---校验单条 Blade100_FX 事件载荷是否合法
+function Protocol.validate_fx_event(ev)
+  if type(ev) ~= "table" then
+    return false, "invalid_fx_event"
+  end
+  if type(ev.type) ~= "string" or not VALID_FX_EVENT_TYPES[ev.type] then
+    return false, "unknown_fx_event_type"
+  end
+  return true, nil
+end
+
+---构造规范的 Blade100_FX 单条事件载荷（禁止裸表散落发送）
+function Protocol.build_fx_event(eventType, fields)
+  if type(eventType) ~= "string" or not VALID_FX_EVENT_TYPES[eventType] then
+    error("Protocol.build_fx_event: unknown eventType " .. tostring(eventType), 2)
+  end
+  local ev = { type = eventType }
+  if type(fields) == "table" then
+    for k, v in pairs(fields) do
+      if k ~= "type" then
+        ev[k] = v
+      end
+    end
+  end
+  if eventType == Protocol.FX_EVENT_TYPE.LEADER_BOUNTY then
+    if ev.rewardKind == nil then
+      ev.rewardKind = "upgrade"
+    end
+    if ev.rewardId == nil and ev.dropType ~= nil then
+      ev.rewardId = UPGRADE_ID_BY_TYPE[ev.dropType] or "blade_level"
+    end
+  elseif eventType == Protocol.FX_EVENT_TYPE.SOUL_ORB_PICKUP then
+    if ev.rewardKind == nil then
+      ev.rewardKind = "upgrade"
+    end
+    if ev.rewardId == nil and ev.dropType ~= nil then
+      ev.rewardId = UPGRADE_ID_BY_TYPE[ev.dropType] or "blade_level"
+    end
+  end
+  return ev
+end
+
+---校验并打包 FX 事件数组（供服务端 host.broadcast_fx 发出前统一过检）
+function Protocol.pack_fx_batch(events)
+  if type(events) ~= "table" then
+    return {}
+  end
+  local out = {}
+  for i = 1, #events do
+    local ev = events[i]
+    local ok = Protocol.validate_fx_event(ev)
+    if ok then
+      out[#out + 1] = ev
+    end
+  end
+  return out
+end
+
+---构造规范的 Blade100_FX 跨端消息信封
+function Protocol.build_fx_envelope(events)
+  return {
+    events = Protocol.pack_fx_batch(events),
+  }
+end
+
+---解析并校验客户端收到的 Blade100_FX 跨端信封（仅接受规范 { events = { ... } }，不猜测裸数组）
+function Protocol.parse_fx_envelope(payload)
+  if type(payload) ~= "table" or type(payload.events) ~= "table" then
+    return nil
+  end
+  local raw = payload.events
+  local out = {}
+  for i = 1, #raw do
+    local ev = raw[i]
+    if Protocol.validate_fx_event(ev) then
+      out[#out + 1] = ev
+    end
+  end
+  return out
+end
+
+---构造规范的 room_leaderboards 跨端载荷（唯一结构：boards.{kill,respawn}.{room,global} + boards.{contribution,coin}）
+function Protocol.build_room_leaderboards_payload(opts)
+  local o = opts or {}
+  local roomKill = type(o.killBoard) == "table" and o.killBoard or {}
+  local roomRespawn = type(o.respawnBoard) == "table" and o.respawnBoard or {}
+  local globalKill = type(o.globalKillBoard) == "table" and o.globalKillBoard or {}
+  local globalRespawn = type(o.globalRespawnBoard) == "table" and o.globalRespawnBoard or {}
+  local platform = type(o.platformBoards) == "table" and o.platformBoards or Config.PLATFORM_BOARDS
+  return {
+    kind = "room_leaderboards",
+    serverTime = o.serverTime or 0.0,
+    leaderUserId = o.leaderUserId,
+    leader = o.leader,
+    boards = {
+      kill = {
+        mode = "room_and_global",
+        room = roomKill,
+        global = globalKill,
+      },
+      respawn = {
+        mode = "room_and_global",
+        room = roomRespawn,
+        global = globalRespawn,
+      },
+      contribution = platform.contribution or Config.PLATFORM_BOARDS.contribution,
+      coin = platform.coin or Config.PLATFORM_BOARDS.coin,
+    },
+  }
+end
+
+---校验客户端收到的 room_leaderboards 跨端载荷（消费唯一规范结构，不做字段重塑或形态猜谜）
+function Protocol.parse_room_leaderboards_payload(payload)
+  if type(payload) ~= "table" or payload.kind ~= "room_leaderboards" then
+    return nil
+  end
+  local boards = payload.boards
+  if type(boards) ~= "table"
+    or type(boards.kill) ~= "table" or type(boards.kill.room) ~= "table" or type(boards.kill.global) ~= "table"
+    or type(boards.respawn) ~= "table" or type(boards.respawn.room) ~= "table" or type(boards.respawn.global) ~= "table"
+  then
+    return nil
+  end
+  return payload
 end
 
 return Protocol

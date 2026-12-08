@@ -1,5 +1,6 @@
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
+local VisualAssets = require("client.blade100.visual_assets")
 local SeHost = require("server.blade100.se_host")
 local ClientInit = require("client.blade100.init")
 local FxPlayer = require("client.blade100.fx_player")
@@ -155,11 +156,11 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   end)
 
   it("配置与协议完整对齐 1A/2A/3A/4A/5A 推荐 URI 与几何校准参数", function()
-    assert.are.equal("official://mesh/57363", Config.BLADE_RENDER_MESH_ID)
-    assert.are.equal("official://skin/57363_0", Config.BLADE_RENDER_SKIN_ID)
-    assert.are.equal(7.0, Config.BLADE_BASE_RENDER_LENGTH)
-    assert.are.equal(0.35, Config.BLADE_RENDER_HEIGHT)
-    assert.are.equal(0.25, Config.BLADE_RENDER_THICKNESS)
+    assert.are.equal("official://mesh/57363", VisualAssets.BLADE_RENDER_MESH_ID)
+    assert.are.equal("official://skin/57363_0", VisualAssets.BLADE_RENDER_SKIN_ID)
+    assert.are.equal(7.0, VisualAssets.BLADE_BASE_RENDER_LENGTH)
+    assert.are.equal(0.35, VisualAssets.BLADE_RENDER_HEIGHT)
+    assert.are.equal(0.25, VisualAssets.BLADE_RENDER_THICKNESS)
 
     local normalIce = Protocol.ice_visual_spec("normal", 30, 30)
     assert.are.equal("official://mesh/250152", normalIce.meshId)
@@ -178,14 +179,14 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://skin/90001_0", orb.skinId)
     assert.are.equal(0.80, orb.scale)
 
-    local flash = Protocol.held_item_visual_spec("Flashbang", 10.0, 2.0, 4.0)
+    local flash = VisualAssets.held_item_visual_spec("Flashbang", 10.0, 2.0, 4.0)
     assert.are.equal("official://mesh/400833", flash.meshId)
     assert.are.equal("official://skin/400833_0", flash.skinId)
     assert.is_near(10.13, flash.x, 1e-6)
     assert.is_near(4.55, flash.y, 1e-6)
     assert.are.equal(0.65, flash.scale)
 
-    local tp = Protocol.held_item_visual_spec("Teleport", 0.0, 2.0, 0.0)
+    local tp = VisualAssets.held_item_visual_spec("Teleport", 0.0, 2.0, 0.0)
     assert.are.equal("official://mesh/50729", tp.meshId)
     assert.are.equal(0.10, tp.scale)
     assert.is_near(4.65, tp.y, 1e-6)
@@ -405,7 +406,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     now = 2.0
     fxPlayer:begin_frame(now)
     for i = 1, 5 do
-      fxPlayer:handle_event({ type = "blade_clash", a = "p" .. i, b = "q" .. i, x = i, z = 0 })
+      fxPlayer:handle_event({ type = "blade_clash", playerA = "p" .. i, playerB = "q" .. i, x = i, z = 0 })
     end
     assert.are.equal(fxBefore + 2, #createdFx)
     assert.are.equal(sfxBefore + 1, #createdSfx)
@@ -413,7 +414,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     -- 同对在 0.05s 冷却期内不重复触发火花，全局 0.08s 内不重复触发音效
     now = 2.05
     fxPlayer:begin_frame(now)
-    fxPlayer:handle_event({ type = "blade_clash", a = "p1", b = "q1", x = 1, z = 0 })
+    fxPlayer:handle_event({ type = "blade_clash", playerA = "p1", playerB = "q1", x = 1, z = 0 })
     assert.are.equal(fxBefore + 2, #createdFx)
     assert.are.equal(sfxBefore + 1, #createdSfx)
 
@@ -421,7 +422,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     for step = 1, 20 do
       now = 3.0 + step * 0.12
       fxPlayer:begin_frame(now)
-      fxPlayer:handle_event({ type = "blade_clash", a = "a" .. step, b = "b" .. step, x = 2, z = 0 })
+      fxPlayer:handle_event({ type = "blade_clash", playerA = "a" .. step, playerB = "b" .. step, x = 2, z = 0 })
     end
     local clashFxCreated, clashSfxCreated = 0, 0
     for _, u in ipairs(createdFx) do
@@ -520,11 +521,11 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     for step = 1, 16 do
       now = 1.0 + step * 0.12
       fxPlayer:begin_frame(now)
-      fxPlayer:handle_event({ type = "blade_clash", a = "b" .. step, b = "c" .. step, x = 4.0, z = 0.0 })
-      fxPlayer:handle_event({ type = "blade_clash", a = "d" .. step, b = "e" .. step, x = 5.0, z = 0.0 })
-      fxPlayer:handle_event({ type = "blade_clash", a = "f" .. step, b = "g" .. step, x = 6.0, z = 0.0 })
+      fxPlayer:handle_event({ type = "blade_clash", playerA = "b" .. step, playerB = "c" .. step, x = 4.0, z = 0.0 })
+      fxPlayer:handle_event({ type = "blade_clash", playerA = "d" .. step, playerB = "e" .. step, x = 5.0, z = 0.0 })
+      fxPlayer:handle_event({ type = "blade_clash", playerA = "f" .. step, playerB = "g" .. step, x = 6.0, z = 0.0 })
     end
-    assert.are.equal(Config.FX_LIMITS.CLASH_EFFECT_POOL_MAX, #fxPlayer.clashEffectPool)
+    assert.are.equal(VisualAssets.FX_LIMITS.CLASH_EFFECT_POOL_MAX, #fxPlayer.clashEffectPool)
 
     -- 同一帧下，本地玩家的攻击、受击、击冰仍必须通过独立本地池与 2D 音轨播放
     local fxBeforeLocal = #createdFx
@@ -552,11 +553,11 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       destroy_unit = function() vDestroyed = vDestroyed + 1 end,
     })
 
-    for i = 1, Config.FX_LIMITS.GENERAL_EFFECT_POOL_MAX do
+    for i = 1, VisualAssets.FX_LIMITS.GENERAL_EFFECT_POOL_MAX do
       vNow = 10.0 + i * 0.01
       vPlayer:handle_event({ type = "ice_break", iceId = "ib" .. i, killerId = "other" .. i, x = 10.0, z = 0.0 })
     end
-    assert.are.equal(Config.FX_LIMITS.GENERAL_EFFECT_POOL_MAX, #vPlayer.generalEffectPool)
+    assert.are.equal(VisualAssets.FX_LIMITS.GENERAL_EFFECT_POOL_MAX, #vPlayer.generalEffectPool)
     local fxAfterFill = vFxCount
 
     -- 远距 AMBIENT 事件（x = 30 > NEARBY_THREAT_DISTANCE 18，且处于 60m 视距内）不得抢占或新建
@@ -613,12 +614,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     end
     assert.are.equal(8, #localSounds)
     assert.are.equal(0, #createdSfx)
-    assert.are.equal(Config.FX_ASSETS.player_hit.effectId, createdFx[1].effectId)
+    assert.are.equal(VisualAssets.FX_ASSETS.player_hit.effectId, createdFx[1].effectId)
     assert.is_near(14.0, createdFx[1].x, 1e-6)
 
     local seenSignatures = {}
     for i = 1, #localSounds do
-      assert.are.equal(Config.FX_ASSETS.player_hit.volume, localSounds[i].volume)
+      assert.are.equal(VisualAssets.FX_ASSETS.player_hit.volume, localSounds[i].volume)
       local sig = tostring(localSounds[i].audioId) .. "@" .. tostring(localSounds[i].speed)
       seenSignatures[sig] = true
       if i > 1 then
@@ -645,13 +646,13 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     })
     local vicSfx = localSounds[#localSounds]
     local isVictimVariant = false
-    for _, id in ipairs(Config.FX_ASSETS.player_hit.victimAudioVariants) do
+    for _, id in ipairs(VisualAssets.FX_ASSETS.player_hit.victimAudioVariants) do
       if id == vicSfx.audioId then isVictimVariant = true end
     end
     assert.is_true(isVictimVariant)
-    assert.are.equal(Config.FX_ASSETS.player_hit.victimVolume, vicSfx.volume)
+    assert.are.equal(VisualAssets.FX_ASSETS.player_hit.victimVolume, vicSfx.volume)
     local vicFx = createdFx[fxBeforeVic + 1]
-    assert.are.equal(Config.FX_ASSETS.player_hit.victimEffectId, vicFx.effectId)
+    assert.are.equal(VisualAssets.FX_ASSETS.player_hit.victimEffectId, vicFx.effectId)
     assert.is_near(10.0 - 0.6 * 0.45, vicFx.x, 1e-6)
     assert.is_near(10.0 - 0.8 * 0.45, vicFx.z, 1e-6)
 
@@ -660,15 +661,15 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fxPlayer:begin_frame(now)
     fxPlayer:handle_event({ type = "ice_hit", iceId = "ice1", attackerId = "local", x = 12.0, y = 2.0, z = 10.0 })
     assert.is_true(#createdSfx >= 1)
-    assert.are.equal(Config.FX_ASSETS.ice_hit.volume, createdSfx[#createdSfx].volume)
-    assert.are.equal(Config.FX_ASSETS.ice_hit.effectId, createdFx[#createdFx].effectId)
+    assert.are.equal(VisualAssets.FX_ASSETS.ice_hit.volume, createdSfx[#createdSfx].volume)
+    assert.are.equal(VisualAssets.FX_ASSETS.ice_hit.effectId, createdFx[#createdFx].effectId)
 
     now = 4.2
     fxPlayer:begin_frame(now)
     fxPlayer:handle_event({ type = "ice_hit", iceId = "ice2", attackerId = "bystander", x = 16.0, y = 2.0, z = 10.0 })
-    assert.are.equal(Config.FX_ASSETS.ice_hit.ambientVolume, createdSfx[#createdSfx].volume)
+    assert.are.equal(VisualAssets.FX_ASSETS.ice_hit.ambientVolume, createdSfx[#createdSfx].volume)
     assert.are.equal(1, #fxPlayer.generalEffectPool)
-    assert.are.equal(Config.FX_IMPORTANCE.NEARBY, fxPlayer.generalEffectPool[1].importance)
+    assert.are.equal(VisualAssets.FX_IMPORTANCE.NEARBY, fxPlayer.generalEffectPool[1].importance)
   end)
 
   it("Trauma 相机震屏：仅本地增伤累加并钳制 [0, 1]，振幅服从 trauma^2 且随时间衰减归零", function()
@@ -697,19 +698,19 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
 
     -- 轻击仅增加 0.14：trauma^2 = 0.0196 < TRAUMA_MIN_SHAKE (0.04)，低于阈值不抖动
     fxPlayer:handle_event({ type = "player_hit", attackerId = "local", victimId = "e1", damage = 10, maxHealth = 100, x = 3.0, z = 0.0 })
-    assert.is_near(Config.COMBAT_JUICE.TRAUMA_GAIN.player_hit_attacker, fxPlayer:get_trauma(), 1e-6)
+    assert.is_near(VisualAssets.COMBAT_JUICE.TRAUMA_GAIN.player_hit_attacker, fxPlayer:get_trauma(), 1e-6)
     assert.are.equal(0, #shakes)
 
     -- 重击受击叠加 +0.48 -> 0.492：立即触发 MAX_AMPLITUDE * 0.492^2 的 ROTATE 震屏
     now = 1.08
     fxPlayer:begin_frame(now)
     fxPlayer:handle_event({ type = "player_hit", attackerId = "e1", victimId = "local", damage = 30, maxHealth = 100, x = 0.0, z = 0.0 })
-    local decayedAt108 = math.max(0, Config.COMBAT_JUICE.TRAUMA_GAIN.player_hit_attacker - Config.COMBAT_JUICE.TRAUMA_DECAY_PER_SEC * 0.08)
-    local expectedTrauma = decayedAt108 + Config.COMBAT_JUICE.TRAUMA_GAIN.player_hit_victim_heavy
+    local decayedAt108 = math.max(0, VisualAssets.COMBAT_JUICE.TRAUMA_GAIN.player_hit_attacker - VisualAssets.COMBAT_JUICE.TRAUMA_DECAY_PER_SEC * 0.08)
+    local expectedTrauma = decayedAt108 + VisualAssets.COMBAT_JUICE.TRAUMA_GAIN.player_hit_victim_heavy
     assert.is_near(expectedTrauma, fxPlayer:get_trauma(), 1e-6)
     assert.are.equal(1, #shakes)
     assert.are.equal("ROTATE", shakes[1].shakeType)
-    assert.is_near(Config.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * expectedTrauma * expectedTrauma, shakes[1].amplitude, 1e-6)
+    assert.is_near(VisualAssets.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * expectedTrauma * expectedTrauma, shakes[1].amplitude, 1e-6)
 
     -- 两次本地击杀叠加超过 1.0 时严格钳制在 1.0
     now = 1.20
@@ -721,9 +722,9 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     -- 推进帧时间：按 TRAUMA_DECAY_PER_SEC (1.6/s) 线性衰减，振幅严格服从 MAX_AMPLITUDE * trauma^2
     now = 1.35
     fxPlayer:begin_frame(now)
-    local decayed = 1.0 - Config.COMBAT_JUICE.TRAUMA_DECAY_PER_SEC * 0.15
+    local decayed = 1.0 - VisualAssets.COMBAT_JUICE.TRAUMA_DECAY_PER_SEC * 0.15
     assert.is_near(decayed, fxPlayer:get_trauma(), 1e-6)
-    assert.is_near(Config.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * decayed * decayed, shakes[#shakes].amplitude, 1e-6)
+    assert.is_near(VisualAssets.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * decayed * decayed, shakes[#shakes].amplitude, 1e-6)
 
     -- 继续推进至彻底归零后不再触发抖动
     now = 2.00

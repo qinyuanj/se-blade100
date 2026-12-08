@@ -231,34 +231,19 @@ local function set_dirty_color(cache, key, colorVal, tag, node, prop, api)
   return true
 end
 
--- 从 hudStats 推导当前局内额外加成档位（兼容直接传 runStats 或标准 protocol.hud_stats）
-local function derive_run_stats(hudStats, permStats)
-  local hud = hudStats or {}
-  if type(hud.runStats) == "table" then
-    return {
-      lv   = math.max(0, to_int(hud.runStats.lv)),
-      cnt  = math.max(0, to_int(hud.runStats.cnt)),
-      spd  = math.max(0, to_int(hud.runStats.spd)),
-      len  = math.max(0, to_int(hud.runStats.len)),
-      move = math.max(0, to_int(hud.runStats.move)),
-      hp   = math.max(0, to_int(hud.runStats.hp)),
-    }
+-- 直接消费服务端 build_hud_payload 下发的权威 runStats（不再在客户端反算）
+local function read_run_stats(hudStats)
+  local src = (type(hudStats) == "table" and type(hudStats.runStats) == "table") and hudStats.runStats or nil
+  if not src then
+    return { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
   end
-
-  local perm = permStats or hud.permStats or {}
-  local isSlowed = (hud.isSlowed == true) or ((tonumber(hud.slowRemain) or 0) > 0)
-  local rawWalk = hud.walkSpeed or Config.BASE_WALK_SPEED
-  local effectiveWalk = (isSlowed and rawWalk > 0) and (rawWalk / Config.SLOW_SPEED_MULTIPLIER) or rawWalk
-  local totalMoveSteps = math.max(0, math.floor(((effectiveWalk / Config.BASE_WALK_SPEED) - 1.0) / Config.STEP_WALK_SPEED_PCT + 0.5))
-  local totalHpSteps = math.max(0, math.floor((((hud.maxHealth or Config.BASE_MAX_HEALTH) / Config.BASE_MAX_HEALTH) - 1.0) / Config.STEP_MAX_HEALTH_PCT + 0.5))
-
   return {
-    lv   = math.max(0, to_int((hud.bladeLevel or Config.BASE_LEVEL) - Config.BASE_LEVEL - (perm.lv or 0))),
-    cnt  = math.max(0, to_int((hud.bladeCount or Config.BASE_BLADE_COUNT) - Config.BASE_BLADE_COUNT - (perm.cnt or 0))),
-    spd  = math.max(0, math.floor(((hud.bladeSpeedDeg or Config.BASE_BLADE_SPEED_DEG) - Config.BASE_BLADE_SPEED_DEG) / Config.STEP_BLADE_SPEED_DEG + 0.5) - to_int(perm.spd)),
-    len  = math.max(0, math.floor(((hud.bladeLength or Config.BASE_BLADE_LENGTH) - Config.BASE_BLADE_LENGTH) / Config.STEP_BLADE_LENGTH + 0.5) - to_int(perm.len)),
-    move = math.max(0, totalMoveSteps - to_int(perm.move)),
-    hp   = math.max(0, totalHpSteps - to_int(perm.hp)),
+    lv   = math.max(0, to_int(src.lv)),
+    cnt  = math.max(0, to_int(src.cnt)),
+    spd  = math.max(0, to_int(src.spd)),
+    len  = math.max(0, to_int(src.len)),
+    move = math.max(0, to_int(src.move)),
+    hp   = math.max(0, to_int(src.hp)),
   }
 end
 
@@ -1040,7 +1025,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
   -- 3) 中段第 8 格损失对比卡 & 下段右 CTA 自动复活倒计时说明
   local perm = rs.permStats or hud.permStats or {}
-  local run = derive_run_stats(hud, perm)
+  local run = read_run_stats(hud)
   local heldKey = hud.heldItem or ""
   local heldMeta = (heldKey ~= "") and UiStyle.HELD_ITEM_META[heldKey] or nil
   local heldPart = heldMeta and (" + 【" .. heldMeta.label .. "】") or ""

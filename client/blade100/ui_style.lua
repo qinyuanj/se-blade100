@@ -304,10 +304,6 @@ local UPGRADE_ID_BY_TYPE = {
 }
 UiStyle.UPGRADE_ID_BY_TYPE = UPGRADE_ID_BY_TYPE
 
-local function is_temp_drop_entity_id(id)
-  return type(id) == "string" and id:match("^drop_%d+$") ~= nil
-end
-
 local function to_int_heal(v)
   local n = tonumber(v)
   if not n or n ~= n or n == math.huge or n == -math.huge then
@@ -316,27 +312,22 @@ local function to_int_heal(v)
   return math.floor(n)
 end
 
--- 解析掉落/破冰/拾取事件的正式中文道具名（优先 rewardId / dropType，兼容旧协议 dropId，绝不回落显示临时实体 ID drop_xx）
+-- 解析掉落/破冰/拾取事件的正式中文道具名（消费唯一规范协议字段 rewardKind / rewardId / dropType）
 function UiStyle.ResolveRewardLabel(ev, kindOverride)
   if type(ev) ~= "table" then
     return "道具"
   end
-  local kind = kindOverride or ev.rewardKind or ev.dropKind
+  local kind = kindOverride or ev.rewardKind
   local rewardId = ev.rewardId
-  local dropId = ev.dropId
   local typeId = ev.dropType ~= nil and UPGRADE_ID_BY_TYPE[ev.dropType] or nil
 
   if kind == "held" then
-    local label = (rewardId ~= nil and UiStyle.HELD_ITEM_LABELS[rewardId])
-      or (dropId ~= nil and UiStyle.HELD_ITEM_LABELS[dropId])
+    local label = rewardId ~= nil and UiStyle.HELD_ITEM_LABELS[rewardId] or nil
     if label then
       return label
     end
-    if type(rewardId) == "string" and rewardId ~= "" and not is_temp_drop_entity_id(rewardId) then
+    if type(rewardId) == "string" and rewardId ~= "" then
       return rewardId
-    end
-    if type(dropId) == "string" and dropId ~= "" and not is_temp_drop_entity_id(dropId) then
-      return dropId
     end
     return "主动道具"
   end
@@ -344,22 +335,17 @@ function UiStyle.ResolveRewardLabel(ev, kindOverride)
   if kind == "upgrade" then
     local label = (rewardId ~= nil and UiStyle.UPGRADE_LABELS[rewardId])
       or (typeId ~= nil and UiStyle.UPGRADE_LABELS[typeId])
-      or (dropId ~= nil and UiStyle.UPGRADE_LABELS[dropId])
     if label then
       return label
     end
-    if type(rewardId) == "string" and rewardId ~= "" and not is_temp_drop_entity_id(rewardId) then
+    if type(rewardId) == "string" and rewardId ~= "" then
       return rewardId
-    end
-    if type(dropId) == "string" and dropId ~= "" and not is_temp_drop_entity_id(dropId) then
-      return dropId
     end
     return "强化道具"
   end
 
   return (rewardId ~= nil and (UiStyle.HELD_ITEM_LABELS[rewardId] or UiStyle.UPGRADE_LABELS[rewardId]))
     or (typeId ~= nil and UiStyle.UPGRADE_LABELS[typeId])
-    or (dropId ~= nil and (UiStyle.HELD_ITEM_LABELS[dropId] or UiStyle.UPGRADE_LABELS[dropId]))
     or "道具"
 end
 
@@ -370,7 +356,7 @@ function UiStyle.FormatIceBreakTip(ev)
   if ev.overflow then
     return string.format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
   end
-  local kind = ev.rewardKind or ev.dropKind
+  local kind = ev.rewardKind
   if kind == "held" then
     local label = UiStyle.ResolveRewardLabel(ev, "held")
     if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
@@ -393,7 +379,7 @@ function UiStyle.FormatLootPickupTip(ev)
   if ev.overflow then
     return string.format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
   end
-  local kind = ev.rewardKind or ev.dropKind
+  local kind = ev.rewardKind
   if kind == "held" then
     local label = UiStyle.ResolveRewardLabel(ev, "held")
     if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then

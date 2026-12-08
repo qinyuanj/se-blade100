@@ -43,6 +43,21 @@ GmProtocol.MAX_TOTAL_STEPS = {
 }
 
 GmProtocol.TAB_ORDER = { "self", "items", "range" }
+GmProtocol.ACK_KIND = "gm_ack"
+
+GmProtocol.ACK_REASON_LABELS = {
+  not_studio = "仅 Studio 试玩模式可用",
+  invalid_sender = "发送者无效",
+  missing_player = "玩家尚未就绪",
+  unknown_action = "未知 GM 指令",
+  invalid_payload = "GM 载荷无效",
+  invalid_arg = "GM 参数无效",
+  player_dead = "死亡状态不可用",
+  dummy_limit_reached = "靶场假人已满(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
+  quota_exceeded = "生成物已达上限",
+  no_dummy = "场上无在场假人",
+  ai_unavailable = "AI 管理器未就绪",
+}
 
 GmProtocol.PANEL_ITEMS = {
   -- 自身 (self): 19 项
@@ -297,6 +312,71 @@ function GmProtocol.validate_command(payload)
   end
 
   return true, out
+end
+
+-- 动作中文标签单一真源（由 PANEL_ITEMS 与扩展动作共同派生）
+GmProtocol.ACTION_LABELS = {}
+for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
+  if item.action and not GmProtocol.ACTION_LABELS[item.action] then
+    GmProtocol.ACTION_LABELS[item.action] = item.label
+  end
+end
+GmProtocol.ACTION_LABELS.reset_sandbox = "一键重置战场"
+GmProtocol.ACTION_LABELS.spawn_dummy_batch = "批量铺假人"
+GmProtocol.ACTION_LABELS.ai_set_enabled = "AI填房开关"
+GmProtocol.ACTION_LABELS.ai_set_target = "AI目标水位"
+GmProtocol.ACTION_LABELS.ai_clear_bots = "清空AI Bot"
+GmProtocol.ACTION_LABELS.ai_toggle_dummy_brain = "假人AI切换"
+
+---构造规范的 gm_ack 跨端回执载荷（禁止裸表散落发送）
+function GmProtocol.build_ack(ok, action, reason, extra)
+  local ack = {
+    kind = GmProtocol.ACK_KIND,
+    ok = (ok == true),
+    action = type(action) == "string" and action or nil,
+    reason = type(reason) == "string" and reason or nil,
+  }
+  if type(extra) == "table" then
+    if type(extra.spawned) == "number" then
+      ack.spawned = extra.spawned
+    end
+    if type(extra.requested) == "number" then
+      ack.requested = extra.requested
+    end
+    if type(extra.target) == "number" then
+      ack.target = extra.target
+    end
+  end
+  return ack
+end
+
+---判断载荷是否为规范的 gm_ack 回执
+function GmProtocol.validate_ack(payload)
+  if type(payload) ~= "table" or payload.kind ~= GmProtocol.ACK_KIND then
+    return false, "invalid_ack"
+  end
+  if type(payload.ok) ~= "boolean" then
+    return false, "invalid_ack"
+  end
+  if payload.action ~= nil and type(payload.action) ~= "string" then
+    return false, "invalid_ack"
+  end
+  if payload.reason ~= nil and type(payload.reason) ~= "string" then
+    return false, "invalid_ack"
+  end
+  return true, payload
+end
+
+---快捷判断载荷是否为 gm_ack 回执
+function GmProtocol.is_ack(payload)
+  local ok = GmProtocol.validate_ack(payload)
+  return ok
+end
+
+---统一格式化 GM 失败提示文本（ui_gm_panel 与 client/init 共用单一真源）
+function GmProtocol.format_ack_error(reason)
+  local key = tostring(reason or "unknown")
+  return GmProtocol.ACK_REASON_LABELS[key] or key
 end
 
 return GmProtocol

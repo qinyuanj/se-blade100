@@ -212,23 +212,12 @@ function HudController:on_state_message(payload)
       self.host.update_leader_state(self.leaderState)
     end
   elseif payload.kind == "room_leaderboards" then
-    self.leaderState = payload.leader
-    local platform = payload.platformBoards or Config.PLATFORM_BOARDS
-    self.leaderboards = {
-      serverTime = payload.serverTime or 0.0,
-      leaderUserId = payload.leaderUserId,
-      leader = payload.leader,
-      roomKillBoard = payload.killBoard or {},
-      roomRespawnBoard = payload.respawnBoard or {},
-      globalKillBoard = payload.globalKillBoard or {},
-      globalRespawnBoard = payload.globalRespawnBoard or {},
-      boards = {
-        kill = { mode = "room_and_global", room = payload.killBoard or {}, global = payload.globalKillBoard or {} },
-        respawn = { mode = "room_and_global", room = payload.respawnBoard or {}, global = payload.globalRespawnBoard or {} },
-        contribution = platform.contribution or Config.PLATFORM_BOARDS.contribution,
-        coin = platform.coin or Config.PLATFORM_BOARDS.coin,
-      },
-    }
+    local boardPayload = Protocol.parse_room_leaderboards_payload(payload)
+    if not boardPayload then
+      return
+    end
+    self.leaderState = boardPayload.leader
+    self.leaderboards = boardPayload
     if self.host.update_leaderboards then
       self.host.update_leaderboards(self.leaderboards)
     end
@@ -236,11 +225,8 @@ function HudController:on_state_message(payload)
 end
 
 function HudController:on_fx_message(payload)
-  if type(payload) ~= "table" then
-    return
-  end
-  local events = payload.events or payload
-  if type(events) ~= "table" then
+  local events = Protocol.parse_fx_envelope(payload)
+  if not events then
     return
   end
 
