@@ -1,5 +1,5 @@
 local Config = require("common.kernel.api").Config
-local AiConfig = require("server.ai_bots.api").AiConfig
+local AiConfig = require("server.ai_bots.ai_config")
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 

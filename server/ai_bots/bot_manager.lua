@@ -51,6 +51,7 @@ function BotManager.new(ports, rng, opts)
   self.excessSince = nil
   self.dummyBrains = {}
   self.lastTickThinkCount = 0
+  self._populationStepTicks = 0
   self._worldView = {
     playerGrid = nil,
     iceGrid = nil,
@@ -488,6 +489,15 @@ local function compare_retire_candidate(a, b)
     return a.dist > b.dist
   end
   return tostring(a.userId) < tostring(b.userId)
+end
+
+function BotManager:tick_population(now)
+  self._populationStepTicks = self._populationStepTicks + 1
+  if self._populationStepTicks >= AiConfig.POPULATION_STEP_TICKS then
+    self._populationStepTicks = 0
+    return self:step_population(now)
+  end
+  return nil
 end
 
 function BotManager:step_population(now)

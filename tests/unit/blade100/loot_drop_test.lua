@@ -1,6 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
-local LootDrop = require("server.combat_arena.api").LootDrop
+local LootDrop = require("server.combat_arena.loot_drop")
 local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
