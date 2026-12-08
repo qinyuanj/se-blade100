@@ -818,27 +818,42 @@ describe("blade100 client UiRespawnShopView", function()
     assert.is_near(60.0, env.byName.bar_respawnProgress.Percent, 0.5)
     assert.matches("12/12", env.byName.label_respawnCount.Text)
 
-    -- 强引导金卡：列出清零局内成长、持有道具中文名及 3s 快照保障
+    -- 强引导损失预警卡：列出清零局内成长、持有道具中文名及冻结倒计时说明（去工程黑话）
     local lossTxt = env.byName.label_keepLossSummary.Text
     assert.matches("冰雪球", lossTxt)
-    assert.matches("3s", lossTxt)
+    assert.matches("自动冻结倒计时", lossTxt)
     assert.matches("等级%+2", lossTxt) -- Lv5 - 基础1 - 永久2 = 局内+2
+    assert.is_true(env.byName.badge_keepRecommend.Visible)
 
-    -- 满档置灰与锁印（lv=2/2, move=2/2, charm=12/12 满档；cnt=1/2, hp=0/2 未满）
+    -- 满档翠绿成就态与锁印（lv=2/2, move=2/2, charm=12/12 满档；cnt=1/2, hp=0/2 未满）
     assert.is_true(env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV].Disabled)
-    assert.are.equal("已满档", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV].ButtonText)
+    assert.are.equal("✓ 已满档", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV].ButtonText)
     assert.is_true(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_LV].Visible)
 
     assert.is_true(env.byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM].Disabled)
     assert.is_true(env.byName["img_shopCapped_" .. Config.GOODS_ID.RESPAWN_CHARM].Visible)
 
     assert.is_false(env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].Disabled)
-    assert.are.equal("购买永久强化", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].ButtonText)
+    assert.are.equal("+1 永久强化", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].ButtonText)
     assert.is_false(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_CNT].Visible)
 
     -- 全屏三段垂直顺序（EggyUI y 向上：topSection > midSection > bottomSection）
     assert.is_true(view.nodes.topSection.Position.y > view.nodes.midSection.Position.y)
     assert.is_true(view.nodes.midSection.Position.y > view.nodes.bottomSection.Position.y)
+
+    -- 顶栏物理三列零重叠：左战绩 < 中倒计时 < 右复活进度；进度条在暂停锁上方不被遮挡
+    local leftSummary = env.byName.label_respawnSummary
+    local midCountdown = env.byName.label_respawnCountdown
+    local rightCount = env.byName.label_respawnCount
+    assert.is_true((leftSummary.Position.x + leftSummary.Size.x * 0.5) < (midCountdown.Position.x - midCountdown.Size.x * 0.5))
+    assert.is_true((midCountdown.Position.x + midCountdown.Size.x * 0.5) < (rightCount.Position.x - rightCount.Size.x * 0.5))
+    assert.is_true(env.byName.img_respawnProgressBg.Position.y > env.byName.panel_pauseLockBanner.Position.y)
+
+    -- 下段非对称主次 CTA：左次(42% 快速复活) < 右主(58% 金豆保级复活)
+    local coinBorder = env.byName.panel_coinRespawnBorder
+    local keepBorder = env.byName.panel_keepRespawnBorder
+    assert.is_true(coinBorder.Position.x < keepBorder.Position.x)
+    assert.is_true(keepBorder.Size.x > coinBorder.Size.x)
 
     -- 脏检查：相同状态再次刷新零写入
     env.reset_writes()
@@ -846,6 +861,20 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.equal(0, env.get_write_count("label_respawnCountdown", "Text"))
     assert.are.equal(0, env.get_write_count("bar_respawnProgress", "Percent"))
     assert.are.equal(0, env.get_write_count("btn_shop_" .. Config.GOODS_ID.PERM_LV, "Disabled"))
+
+    -- 开局零损失诚实引导态：隐藏推荐保级徽标，提示无需保级
+    local hudZeroLoss = {
+      state = Config.PLAYER_STATE.DEAD,
+      bladeLevel = 1,
+      bladeCount = 3,
+      heldItem = "",
+      permStats = permStats,
+      runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+    }
+    view:UpdateRespawn(rsNormal, hudZeroLoss)
+    assert.is_false(env.byName.badge_keepRecommend.Visible)
+    assert.are.equal("本局暂无局内损失", env.byName.label_lossCompareTitle.Text)
+    assert.matches("无需保级", env.byName.label_keepLossSummary.Text)
 
     -- 15s 支付暂停锁显隐与 btn_cancelPause 触发
     local rsPaused = {

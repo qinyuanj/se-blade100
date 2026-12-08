@@ -190,7 +190,8 @@ function UiLayout.Compute(sw, sh)
   local respawnModalH = math.max(480 * scale, sh - 48 * scale)
   local respawnPad = 24 * scale
   local respawnGap = 16 * scale
-  local topSectionH = 168 * scale
+  -- 上段预留独立进度条 + 暂停锁胶囊条空间，避免暂停锁覆盖进度条
+  local topSectionH = 184 * scale
   local bottomSectionH = 176 * scale
   local midSectionH = math.max(220 * scale, respawnModalH - 2 * respawnPad - topSectionH - bottomSectionH - 2 * respawnGap)
 
@@ -207,9 +208,11 @@ function UiLayout.Compute(sw, sh)
   local topSectionTopY = topSectionBottomY + topSectionH
   local topSectionCenterY = topSectionBottomY + topSectionH * 0.5
 
+  -- 底部双 CTA 非对称主次权重：左次(42% 快速复活) + 右主(58% 金豆保级复活，右手黄金拇指区)
   local ctaGap = 20 * scale
   local innerW = respawnModalW - 2 * respawnPad
-  local ctaW = math.floor((innerW - ctaGap) * 0.5)
+  local leftCtaW = math.floor((innerW - ctaGap) * 0.42)
+  local rightCtaW = innerW - ctaGap - leftCtaW
 
   local respawn = {
     isFullscreen  = true,
@@ -220,8 +223,8 @@ function UiLayout.Compute(sw, sh)
     pad           = respawnPad,
     colGap        = ctaGap,
     sectionGap    = respawnGap,
-    leftColW      = ctaW,
-    rightColW     = innerW - ctaGap - ctaW,
+    leftColW      = leftCtaW,
+    rightColW     = rightCtaW,
     topSection    = {
       y       = topSectionCenterY,
       h       = topSectionH,
@@ -238,12 +241,14 @@ function UiLayout.Compute(sw, sh)
       gap     = 14 * scale,
     },
     bottomSection = {
-      y       = bottomSectionCenterY,
-      h       = bottomSectionH,
-      topY    = bottomSectionTopY,
-      bottomY = bottomSectionBottomY,
-      ctaGap  = ctaGap,
-      ctaW    = ctaW,
+      y         = bottomSectionCenterY,
+      h         = bottomSectionH,
+      topY      = bottomSectionTopY,
+      bottomY   = bottomSectionBottomY,
+      ctaGap    = ctaGap,
+      ctaW      = leftCtaW,
+      leftCtaW  = leftCtaW,
+      rightCtaW = rightCtaW,
     },
   }
 
