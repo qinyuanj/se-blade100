@@ -1,4 +1,3 @@
--- BotManager 直接单元测试：验证窄端口边界、游标轮询、LOD 刷新、多假人脑切换与人口水位管理
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
@@ -201,7 +200,6 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
 
     local snaps, byUid, grid = world.build_snapshots(1.0)
     local origX, origZ = byUid[bot.userId].x, byUid[bot.userId].z
-    -- 直接检验 _apply_decision 经 cast_held_item / move_player / jump_player 端口发出指令且不直接改写 botSnap
     mgr:_apply_decision(bot.userId, bot, byUid[bot.userId], entry, {
       castItem = true,
       castDirX = 1.0,
@@ -222,7 +220,6 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.is_near(0.8, world.moveCalls[1].z, 1e-6)
     assert.are.equal(1, #world.jumpCalls)
 
-    -- 关闭 AI 必须下发 (0, 0) 停移指令
     mgr:set_enabled(false)
     assert.are.equal(2, #world.moveCalls)
     assert.are.equal(0.0, world.moveCalls[2].x)
@@ -244,14 +241,12 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.are.equal(AiConfig.MAX_THINKS_PER_TICK, t1)
     assert.are.equal(AiConfig.MAX_THINKS_PER_TICK + 1, mgr.roundRobinCursor)
 
-    -- 移除游标前方的 5 个 Bot：游标同步前移 5 位保持指向原下一个 Bot
     for i = 1, 5 do
       assert.is_true(mgr:remove_bot(ids[i], "shrink"))
     end
     assert.are.equal(15, mgr:get_bot_count())
     assert.are.equal(AiConfig.MAX_THINKS_PER_TICK + 1 - 5, mgr.roundRobinCursor)
 
-    -- 再步进一帧，剩余 4 个未思考过的 Bot 全部获得思考机会
     local snaps2, byUid2, grid2 = world.build_snapshots(1.0 + Config.FIXED_DT)
     local t2 = mgr:step_tick(1.0 + Config.FIXED_DT, 2, snaps2, byUid2, grid2, SpatialGrid.new(), {}, nil, SpatialGrid.new())
     assert.is_true(t2 >= 4 and t2 <= AiConfig.MAX_THINKS_PER_TICK)
@@ -275,7 +270,6 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.are.equal(1, mgr.bots[bMid.userId].lodLevel)
     assert.are.equal(2, mgr.bots[bFar.userId].lodLevel)
 
-    -- 真人全部死亡后按距场地中心距离判定 LOD，且 nearestRealDist 置为 9999
     world.entities["r1"].state = Config.PLAYER_STATE.DEAD
     world.set_pos(bFar.userId, 5.0, 0.0)
     local _, byUid2 = world.build_snapshots(2.0)
@@ -288,7 +282,6 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     local world = make_mock_world()
     local mgr = BotManager.new(world.ports, Rng.new(404), { aiEnabled = false })
 
-    -- 无假人返回 no_dummy
     local emptyRes = mgr:toggle_dummy_brain(nil, true, "elite")
     assert.is_false(emptyRes.ok)
     assert.are.equal("no_dummy", emptyRes.reason)
@@ -296,7 +289,6 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     local d1 = world.add_dummy("dummy_1", 10.0, 0.0, true)
     local d2 = world.add_dummy("dummy_2", -10.0, 0.0, true)
 
-    -- 全量开启：必须通过 set_dummy_patrol 端口关闭巡逻而非直接写实体字段
     local onRes = mgr:toggle_dummy_brain(nil, true, "elite")
     assert.is_true(onRes.ok)
     assert.are.equal(2, onRes.toggled)
@@ -305,12 +297,10 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.is_false(d1.patrolEnabled)
     assert.is_false(d2.patrolEnabled)
 
-    -- 仅开启假人脑且全局 aiEnabled=false 时，step_tick 仍驱动假人思考
     local snaps, byUid, grid = world.build_snapshots(1.0)
     local thinks = mgr:step_tick(1.0, 1, snaps, byUid, grid, SpatialGrid.new(), {}, nil, SpatialGrid.new())
     assert.are.equal(2, thinks)
 
-    -- 单假人关闭 + 移除清理
     local offOne = mgr:toggle_dummy_brain("dummy_1", false)
     assert.is_true(offOne.ok)
     assert.are.equal(1, offOne.toggled)
@@ -326,33 +316,28 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     world.add_real("r1", 0.0, 0.0)
     local mgr = BotManager.new(world.ports, Rng.new(505), { aiEnabled = true, targetPopulation = 6 })
 
-    -- 第 1 步最多补 MAX_SPAWN_PER_STEP(4) 个
     mgr:step_population(0.0)
     assert.are.equal(AiConfig.MAX_SPAWN_PER_STEP, mgr:get_bot_count())
-    -- 第 2 步补齐至 5 Bot（+ 1 真人 = 6）
     mgr:step_population(2.0)
     assert.are.equal(5, mgr:get_bot_count())
 
     local b1, b2, b3, b4, b5 = mgr.botList[1], mgr.botList[2], mgr.botList[3], mgr.botList[4], mgr.botList[5]
-    world.set_pos(b1, 10.0, 0.0)  -- AOI 内
-    world.set_pos(b2, 12.0, 0.0)  -- AOI 内，设成榜首
-    world.set_pos(b3, 15.0, 0.0)  -- AOI 内，设成 Dead
-    world.set_pos(b4, 160.0, 0.0) -- AOI 外
-    world.set_pos(b5, 180.0, 0.0) -- AOI 外
+    world.set_pos(b1, 10.0, 0.0)
+    world.set_pos(b2, 12.0, 0.0)
+    world.set_pos(b3, 15.0, 0.0)
+    world.set_pos(b4, 160.0, 0.0)
+    world.set_pos(b5, 180.0, 0.0)
     world.leaderUid = b2
     world.entities[b3].state = Config.PLAYER_STATE.DEAD
 
-    -- 新增 2 真人制造 excess=2（3 真人 + 5 Bot = 8 > 6）
     world.add_real("r2", 2.0, 0.0)
     world.add_real("r3", -2.0, 0.0)
 
-    -- 立即步进：优先退场 Dead 非榜首 b3；剩余 excess=1 未满宽限期不删存活 Bot
     mgr:step_population(10.0)
     assert.is_nil(mgr.bots[b3])
     assert.are.equal(4, mgr:get_bot_count())
     assert.is_true(mgr.bots[b5].pendingRetire)
 
-    -- 宽限期满后优先淘汰最远的 AOI 外非榜首 b5，保留近处与榜首
     mgr:step_population(10.0 + AiConfig.EXCESS_GRACE_SECONDS)
     assert.is_nil(mgr.bots[b5])
     assert.is_not_nil(mgr.bots[b1])

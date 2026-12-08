@@ -194,7 +194,6 @@ describe("blade100 client UiStyle", function()
     assert.is_near(maskAlpha, S.MASK_OVERLAY_OPACITY, 1e-6)
     assert.is_table(S.TXT_ON_ACCENT_COLOR)
 
-    -- 移动端大字阶（1080p 基准全界面 >= 20px）
     local expectedFonts = {
       FONT_HERO     = 52,
       FONT_TITLE    = 38,
@@ -338,7 +337,6 @@ describe("blade100 client UiStyle", function()
     local api = make_mock_api()
     local root = { Name = "Root", children = {} }
 
-    -- 1) CreateLabel：必须创建 EUITextLabel，严禁 EUILabel
     local lbl = UiStyle.CreateLabel(world, {
       parent = root,
       name = "label_title",
@@ -362,7 +360,6 @@ describe("blade100 client UiStyle", function()
     assert.is_true(lbl.ShadowEnabled)
     assert.are.equal(3, lbl.ShadowOffset.x)
 
-    -- 2) CreateColorBtn：支持按压态色彩切换、禁用屏蔽与动态改色
     local clickedPlayers = {}
     local btnHandle = UiStyle.CreateColorBtn(world, {
       parent = root,
@@ -413,13 +410,12 @@ describe("blade100 client UiStyle", function()
     btnHandle.root.OnClicked:Fire("p2")
     assert.are.equal(2, #clickedPlayers)
 
-    -- 3) CreateModalShell：14588 遮罩 + 31003 底板 + 17014 关闭按钮 + 可选标题
     local closedCount = 0
     local shell = UiStyle.CreateModalShell(world, {
       parent = root,
       name = "shop",
       sw = 1920,
-      sh = 480, -- 测试低分辨率下 closeSize >= 36 下限
+      sh = 480,
       w = 960,
       h = 400,
       title = "永久强化商城",
@@ -443,7 +439,6 @@ describe("blade100 client UiStyle", function()
     shell.btnClose.OnClicked:Fire("p1")
     assert.are.equal(1, closedCount)
 
-    -- 4) CreateWoodSlot：11089 实木底 + 11094 边框 + 内嵌图标
     local slotWithIcon = UiStyle.CreateWoodSlot(world, {
       parent = root,
       name = "slot_item",
@@ -469,11 +464,10 @@ describe("blade100 client UiStyle", function()
       parent = root,
       name = "slot_empty",
       size = 80,
-    }, nil) -- 无 api 时验证纯表安全回退
+    }, nil)
     assert.is_false(slotEmpty.icon.Visible)
     assert.is_false(slotEmpty.root.TouchEnabled)
 
-    -- 全局白名单检查：绝不出现幻觉类 EUILabel
     for _, node in ipairs(world.created) do
       assert.are_not.equal("EUILabel", node.ClassName)
     end
@@ -485,7 +479,6 @@ describe("blade100 client UiLayout", function()
     local z = layout.zones
     local h = layout.hud
 
-    -- 左侧 6 项常驻微标列整体矩形
     local statsTotalH = 5 * h.statsItemStepY + h.statsItemSize.h
     local statsRect = rect_from_center(h.statsColCenter.x, h.statsColCenter.y, h.statsItemSize.w, statsTotalH)
     assert.is_true(statsRect.x1 >= layout.safeX - 1e-6)
@@ -493,7 +486,6 @@ describe("blade100 client UiLayout", function()
     assert.is_false(rects_overlap(statsRect, z.topLeftSys), "左侧属性列不得与左上系统栏重叠")
     assert.is_false(rects_overlap(statsRect, z.centerClear), "左侧属性列不得侵入中心净空区")
 
-    -- 右下主动道具格（跳跃键左上方 45° 安全位）
     local useRect = rect_from_center(h.useItemCenter.x, h.useItemCenter.y, h.useItemSize.w, h.useItemSize.h)
     local jumpCoreRect = rect_from_center(z.jumpCore.cx, z.jumpCore.cy, z.jumpCore.w, z.jumpCore.h)
     assert.is_true(useRect.x2 <= layout.sw - layout.safeX + 1e-6)
@@ -507,7 +499,6 @@ describe("blade100 client UiLayout", function()
     local centerDist = math.sqrt(dx * dx + dy * dy)
     assert.is_true(centerDist >= 160 * layout.scale, "主动道具与跳跃键中心距须 >= 160*scale")
 
-    -- 顶部中央 HUD 与 0 刀重铸 / 轻播报条
     local topRect = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h)
     local slotsRect = rect_from_center(h.bladeSlotsCenter.x, h.bladeSlotsCenter.y, h.bladeSlotsSize.w, h.bladeSlotsSize.h)
     local bannerRect = rect_from_center(h.fxBannerCenter.x, h.fxBannerCenter.y, h.fxBannerSize.w, h.fxBannerSize.h)
@@ -525,7 +516,6 @@ describe("blade100 client UiLayout", function()
     assert.is_false(rects_overlap(miniRect, useRect), "迷你榜与主动道具格不得重叠")
     assert.is_false(rects_overlap(miniRect, z.jump), "迷你榜不得落入右下跳跃区")
 
-    -- 弹窗与分栏几何自洽
     assert.is_true(layout.respawn.modalW <= layout.sw - 2 * layout.safeX + 1e-6)
     assert.is_true(layout.respawn.modalH <= layout.sh + 1e-6)
     assert.are.equal(
@@ -622,7 +612,6 @@ describe("blade100 client UiLayout", function()
         assert.is_false(inJump, string.format("(%s,%s) 裁剪后仍侵入右下跳跃区: (%f,%f)", tostring(pt[1]), tostring(pt[2]), cx, cy))
       end
 
-      -- 安全区内部点原样保留
       local safeInX, safeInY = sw * 0.5, sh * 0.72
       local outX, outY = UiLayout.ClampLeaderArrow(safeInX, safeInY, layout, customPad)
       assert.is_near(safeInX, outX, 1e-6)
@@ -644,7 +633,6 @@ describe("blade100 client UiLayout", function()
       local h = l.hud
       local z = l.zones
 
-      -- 1) 底部血条 640px 宽，高 44px，与左下摇杆和右下 RollButton 均留 >= 210px 间距
       assert.is_near(640, h.topPanelSize.w, 1e-4)
       assert.is_near(44, h.hpBarSize.h, 1e-4)
       local hpRect = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h)
@@ -653,7 +641,6 @@ describe("blade100 client UiLayout", function()
       assert.is_true(hpRect.x1 - z.joystick.x2 >= 210 - 1e-4)
       assert.is_true(rollRect.x1 - hpRect.x2 >= 210 - 1e-4)
 
-      -- 2) 放大主动技能按钮 164x164，与跳跃、Roll、展开态技能板零重叠
       assert.is_near(164, h.useItemSize.w, 1e-4)
       assert.is_near(164, h.useItemSize.h, 1e-4)
       local itemRect = rect_from_center(h.useItemCenter.x, h.useItemCenter.y, h.useItemSize.w, h.useItemSize.h)
@@ -665,14 +652,12 @@ describe("blade100 client UiLayout", function()
       assert.is_false(overlap(itemRect, statsRect))
       assert.is_false(overlap(toggleRect, statsRect))
 
-      -- 3) Studio GM 抽屉左迁至左侧安全带，与右侧技能板、摇杆、centerClear 零重叠
       assert.are.equal("left", l.gm.side)
       local gmRect = rect_from_center(l.gm.drawerCenter.x, l.gm.drawerCenter.y, l.gm.drawerSize.w, l.gm.drawerSize.h)
       assert.is_false(overlap(gmRect, z.joystick))
       assert.is_false(overlap(gmRect, z.centerClear))
       assert.is_false(overlap(gmRect, statsRect))
 
-      -- 4) 全屏三段复活布局垂直顺序（EggyUI y 向上：top > mid > bottom）且下段高 176px
       assert.is_true(l.respawn.isFullscreen)
       assert.is_true(l.respawn.topSection.y > l.respawn.midSection.y)
       assert.is_true(l.respawn.midSection.y > l.respawn.bottomSection.y)

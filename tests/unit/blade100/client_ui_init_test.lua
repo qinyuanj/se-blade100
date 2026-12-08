@@ -270,7 +270,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     local handles1 = ClientInit.start({ env = fx1.env })
     assert.are.equal("modular", handles1.uiMode)
 
-    -- 运行期清零计数：重复刷新 HUD / 死亡倒计时 / 排行榜 / 12 帧 FrameUpdate，FindFirstChild 必须严格为 0
     fx1.reset_find_count()
     fx1.stateSignal:Fire({
       kind = "hud_stats",
@@ -306,7 +305,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     }))
     assert.are.equal(0, fx1.get_find_count(), "模块化运行时不得调用 FindFirstChild")
 
-    -- 不调用 Destroy()，连续第二次调用 Init.start 绑定全新的 fx2
     local fx2 = make_env_fixture({ localUserId = "p2", startTime = 20.0 })
     local handles2 = ClientInit.start({ env = fx2.env })
     assert.are_not.equal(handles1, handles2)
@@ -347,7 +345,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
       assert.are_not.equal("EUILabel", n.ClassName)
     end
 
-    -- 同一 env/rootNode 再次调用 Init.Init 必须幂等复用同一实例，不重复建树/连接
     local nodeCountBefore = #fx.created
     local frameConnBefore = fx.frameSignal.count()
     local h2 = ClientInit.Init({ env = fx.env })
@@ -355,7 +352,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.equal(nodeCountBefore, #fx.created)
     assert.are.equal(frameConnBefore, fx.frameSignal.count())
 
-    -- Init.Destroy 清理全部节点与信号连接
     ClientInit.Destroy()
     assert.is_true(fx.byName.panel_combatHud.removed)
     assert.is_true(fx.byName.mask_respawn.removed)
@@ -379,7 +375,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
         B_Count = 5,
         B_Len = 4.0,
         B_Level = 4,
-        B_Mask = 21, -- 0b10101：槽位 1,3,5 存活，2,4 碎裂
+        B_Mask = 21,
         B_ShieldEnd = 104.5,
         B_StunEnd = 102.0,
         B_SlowEnd = 106.0,
@@ -391,7 +387,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     ClientInit.start({ env = fx.env })
     fx.reset_find_count()
 
-    -- 下发一次初始 hud_stats（刻意给 0 残余，由 FrameUpdate 根据角色属性实时计算）
     fx.stateSignal:Fire({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -413,14 +408,12 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     fx.set_time(100.0)
     fx.frameSignal:Fire()
 
-    -- B_Mask = 21（1,3,5 存活，2,4 碎裂）
     assert.is_near(1.0, fx.byName.img_bladeSlot_1.Opacity, 1e-6)
     assert.are.equal("✕", fx.byName.label_bladeSlot_2.Text)
     assert.is_near(1.0, fx.byName.img_bladeSlot_3.Opacity, 1e-6)
     assert.are.equal("✕", fx.byName.label_bladeSlot_4.Text)
     assert.is_near(1.0, fx.byName.img_bladeSlot_5.Opacity, 1e-6)
 
-    -- 实时控制倒计时与眩晕禁用主动道具
     assert.is_true(fx.byName.panel_ctrlShield.Visible)
     assert.matches("4%.5s", fx.byName.panel_ctrlShield_label.Text)
     assert.is_true(fx.byName.panel_ctrlStun.Visible)
@@ -430,7 +423,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.is_true(fx.byName.btn_useHeldItem.Disabled)
     assert.is_true(fx.byName.badge_heldLock.Visible)
 
-    -- 推进时间至 102.5：眩晕到期解除，道具恢复可用
     fx.set_time(102.5)
     fx.frameSignal:Fire()
     assert.is_false(fx.byName.panel_ctrlStun.Visible)
@@ -438,7 +430,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.matches("2%.0s", fx.byName.panel_ctrlShield_label.Text)
     assert.matches("3%.5s", fx.byName.panel_ctrlSlow_label.Text)
 
-    -- 模拟 0 刀保底重铸：B_Mask = 0, aliveBladeCount = 0, B_ReforgeEnd = 104.9 (剩余 2.4s)
     fx.localAttrs.B_Mask = 0
     fx.localAttrs.B_ReforgeEnd = 104.9
     fx.stateSignal:Fire({
@@ -460,7 +451,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
   end)
 
   it("新模块化运行时模式：CoreGui 安全守卫、on_fx_event 分层防刷屏路由与 open_platform_board 联动", function()
-    -- 1) 无 BattleButton 枚举时：自定义 disableCoreGui 不传 BattleButton，默认 StarterGui 不报错
     local fxNoBattle = make_env_fixture({ localUserId = "p1", withBattleButton = false, startTime = 50.0 })
     local customDisabled = {}
     ClientInit.start({
@@ -472,11 +462,9 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.same({ "RushButton", "LiftButton" }, customDisabled)
     ClientInit.Destroy()
 
-    -- 默认 StarterGui（仍无 BattleButton）下不报错，且仅禁用存在的 2 个枚举（保留 RollButton）
     local handles = ClientInit.start({ env = fxNoBattle.env })
     assert.are.equal(2, #fxNoBattle.coreGuiCalls)
 
-    -- 2) 有 BattleButton 枚举时一并禁用
     ClientInit.Destroy()
     local fxWithBattle = make_env_fixture({ localUserId = "p1", withBattleButton = true, startTime = 50.0 })
     local customWithBattle = {}
@@ -489,7 +477,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.same({ "RushButton", "LiftButton", "BattleButton" }, customWithBattle)
     ClientInit.Destroy()
 
-    -- 3) on_fx_event 分层防刷屏路由：高优走播报条，低优走 0.8s 节流 ShowTips
     handles = ClientInit.start({ env = fxNoBattle.env })
     fxNoBattle.fxSignal:Fire({
       events = {
@@ -499,7 +486,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.is_true(fxNoBattle.byName.panel_fxBanner.Visible)
     assert.are.equal(0, #fxNoBattle.tips, "高优事件不应直通 ShowTips")
 
-    -- 同时间连发两条低优 blade_break，ShowTips 仅触发 1 次（0.8s 节流）
     fxNoBattle.fxSignal:Fire({
       events = {
         { type = "blade_break", ownerId = "p1", remainingBlades = 4 },
@@ -517,7 +503,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     })
     assert.are.equal(2, #fxNoBattle.tips)
 
-    -- 4) open_platform_board 联动开启排行榜对应 Tab
     handles.hud:open_leaderboard_tab("contribution")
     assert.is_true(handles.views.leaderboard:IsOpen())
     assert.is_true(fxNoBattle.byName.mask_leaderboards.Visible)
@@ -562,7 +547,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, detailPanels[1].goodsId)
     assert.are.equal(0, #fx.purchasePanels)
 
-    -- 仅提供 ShowGoodsPurchasePanel 时回退，且 showTime 为正值而非 0
     cs.ShowGoodsDetailPanel = nil
     keepBtn.OnClicked:Fire()
     assert.are.equal(1, #fx.purchasePanels)
@@ -679,7 +663,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     local fresnelBeforeCount = #fresnelCalls
     assert.are.equal(0, iceFindCount, "World:GetChildren 预扫描已缓存 IceBlock，不得调用 FindFirstChild")
 
-    -- 下发同一 FX 包：包含重击受击（dirX=-1 指向西侧）与本地敲冰
     fx.fxSignal:Fire({
       events = {
         {
@@ -707,14 +690,12 @@ describe("blade100 client init 模块化运行时与集成契约", function()
       },
     })
 
-    -- 1) FxPlayer：立即播放本地音效（受击 2D + 敲冰 3D 本地池）并触发 Trauma 震屏（同时受击不触发 ShowTips）
     assert.is_true(#localSounds >= 1, "受击应触发 2D PlayLocalSound")
     assert.is_true(#soundUnits >= 1, "敲冰应触发本地 3D SoundUnit")
     assert.is_true(#effectUnits >= 2, "受击与敲冰均应生成特效")
     assert.is_true(#shakeCalls >= 1, "本地受击应触发 CameraService.ShakeCamera")
     assert.are.equal(0, #fx.tips, "player_hit / ice_hit 不应弹 ShowTips")
 
-    -- 2) UiHudView：方向红晕 + FCT 池均已激活
     assert.is_true(fx.byName.img_hitVignetteRight.Visible)
     assert.is_true(fx.byName.img_hitVignetteRight.Opacity > fx.byName.img_hitVignetteLeft.Opacity + 0.1)
     local foundVictimFct = false
@@ -730,7 +711,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.is_true(foundVictimFct, "受击应弹出 -30 FCT")
     assert.is_true(foundIceFct, "敲冰应弹出 -12 FCT")
 
-    -- 3) Hitstop 冻结窗口（100.02 < 100.045）：White Flash 生效、刀阵相位冻结、冰块压扁、UI 零 FindFirstChild
     fx.set_time(100.02)
     fx.frameSignal:Fire()
 
@@ -747,7 +727,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.is_true(ice1.Scale.y < 1.2 and ice1.Scale.x > 1.2, "ice_hit 压扁阶段应缩放 IceBlock Scale")
     assert.are.equal(0, iceFindCount, "已缓存 IceBlock 不应触发 World:FindFirstChild")
 
-    -- 4) Hitstop 与 White Flash 到期后（100.12）：刀阵恢复旋转、白闪还原、冰块到达回弹过冲、红晕/FCT 步进
     local prevRightOp = fx.byName.img_hitVignetteRight.Opacity
     fx.set_time(100.12)
     fx.frameSignal:Fire()
@@ -759,14 +738,12 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.is_true(ice1.Scale.y > 1.2 and ice1.Scale.x < 1.2, "ice_hit 到回弹阶段应产生拉伸过冲")
     assert.is_true(fx.byName.img_hitVignetteRight.Opacity < prevRightOp, "frameConn 须在同步后推进 UiHudView Step")
 
-    -- 5) 冰块动画结束恢复原尺寸
     fx.set_time(100.20)
     fx.frameSignal:Fire()
     assert.is_near(1.2, ice1.Scale.x, 1e-6)
     assert.is_near(1.2, ice1.Scale.y, 1e-6)
     assert.is_near(1.2, ice1.Scale.z, 1e-6)
 
-    -- 6) ChildAdded 新增 IceBlock 自动缓存，节点失效(Parent=nil)后懒查一次并重新缓存
     local ice2 = { Name = "IceBlock_ice_2", Parent = world, Scale = { x = 1.2, y = 1.2, z = 1.2 } }
     worldChildren[#worldChildren + 1] = ice2
     worldIceByName.IceBlock_ice_2 = ice2

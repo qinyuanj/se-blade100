@@ -1,4 +1,3 @@
--- ClientBootstrap 模块化 UI 面板 Spoke 生命周期、低频跨面板状态合并与 LIFO 卸载专项测试
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
@@ -233,7 +232,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       return origRespawn(selfView, rs, hs)
     end
 
-    -- 1. 初始尚未进入复活态时，hud_stats 不应触发 RespawnView:UpdateRespawn
     fx.stateSignal:Fire({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -246,7 +244,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     })
     assert.are.equal(0, #calls)
 
-    -- 2. 进入死亡态显示复活面板
     fx.stateSignal:Fire({
       kind = "respawn_state",
       serverTime = 100.0,
@@ -259,7 +256,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(1, #calls)
     assert.is_true(fx.byName.mask_respawn.Visible)
 
-    -- 3. 复活面板可见期间下发死亡态 hud_stats，经 spoke.Effect 自动同步刷新 RespawnView
     calls = {}
     local deadHud = {
       kind = "hud_stats",
@@ -275,7 +271,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(1, #calls)
     assert.are.equal(deadHud, calls[1].hs)
 
-    -- 4. 显式 spoke.batch 同时写入 update_hud + update_respawn_ui，合并为 1 次 UpdateRespawn
     calls = {}
     local aliveHud = {
       kind = "hud_stats",
@@ -305,7 +300,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(aliveHud, calls[1].hs)
     assert.is_false(fx.byName.mask_respawn.Visible)
 
-    -- 5. 经 stateSignal 下发存活态 hud_stats（HudController 同包同时调用 update_hud + update_respawn_ui），经 spoke.batch 合并为 1 次
     calls = {}
     fx.stateSignal:Fire({
       kind = "hud_stats",
@@ -320,7 +314,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(1, #calls, "stateSignal 存活态 hud_stats 同包隐藏复活面板应合并为 1 次 UpdateRespawn")
     assert.is_false(fx.byName.mask_respawn.Visible)
 
-    -- 6. 复活面板隐藏后，后续存活态 hud_stats 不再订阅 hudState，0 次冗余重绘
     calls = {}
     fx.stateSignal:Fire({
       kind = "hud_stats",
@@ -370,7 +363,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       return origOpen(selfView, tabKey)
     end
 
-    -- 1. 下发 room_leaderboards，经 LeaderboardPanelSync 立即同步到 LeaderboardView
     local payload = Protocol.build_room_leaderboards_payload({
       serverTime = 101.0,
       leaderUserId = "p2",
@@ -386,13 +378,11 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_table(lastBoardsArg)
     assert.is_nil(lastUidArg)
 
-    -- 2. 延迟解析 localUserId 后，下一帧触发 localUserIdState 更新并自动重同步 LeaderboardView
     resolvedUid = "p1"
     fx.frameSignal:Fire()
     assert.are.equal(2, updateBoardCalls)
     assert.are.equal("p1", lastUidArg)
 
-    -- 3. 触发 on_open_leaderboards：直接打开弹窗并渲染最新榜单，不再重复调用 UpdateLeaderboards
     local beforeOpenUpdates = updateBoardCalls
     renderer.views.hud.ctx.onOpenLeaderboards()
     assert.are.equal(1, openCalls)
@@ -427,12 +417,10 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     local uiHost = renderer.hud.host
 
     ClientInit.Destroy()
-    -- 重复 Destroy 幂等，不二次销毁视图
     ClientInit.Destroy()
 
     assert.are.same({ "gm", "leaderboard", "respawn", "hud" }, destroyOrder, "4 个视图须按严格 LIFO 顺序销毁")
 
-    -- 销毁后挂载探针，确认所有后续回调与状态写入均不触碰已销毁视图
     renderer.views.hud.UpdateHud = function() postDestroyHits[#postDestroyHits + 1] = "hud.UpdateHud" end
     renderer.views.hud.UpdateMiniBoard = function() postDestroyHits[#postDestroyHits + 1] = "hud.UpdateMiniBoard" end
     renderer.views.hud.UpdateLeaderArrow = function() postDestroyHits[#postDestroyHits + 1] = "hud.UpdateLeaderArrow" end

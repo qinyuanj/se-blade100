@@ -1,4 +1,3 @@
--- 客户端 60m 视距池化刀阵渲染器（零物理刚体，按同步参数 PivotTo 驱动）
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
@@ -71,7 +70,6 @@ end
 
 local is_heavy_hit = CombatJuice2D.is_heavy_hit
 
----计算冰块纯视觉 Squash and Stretch 曲线倍率，返回 mulY, mulXZ, finished
 function BladeRenderer.compute_ice_squash_multipliers(elapsed)
   if type(elapsed) ~= "number" or elapsed ~= elapsed then
     return 1.0, 1.0, true
@@ -186,7 +184,6 @@ function BladeRenderer.new(clientHost, opts)
   self._leaderInfoBuf = { userId = nil, x = 0.0, y = 0.0, z = 0.0, state = nil }
   self._defaultViewParams = {}
 
-  -- 预绑定单刀回调，消除每帧闭包分配与字符串键拼接
   local pool = self.pool
   local unitSpecs = self._unitSpecs
   local createBladeFn = clientHost.create_blade_unit
@@ -278,7 +275,6 @@ function BladeRenderer:_trigger_hitstop(now)
   end
 end
 
----处理战斗 FX 瞬态反馈事件（白闪、冰块压扁回弹、本地 Hitstop）
 function BladeRenderer:on_combat_fx(ev, now)
   if type(ev) ~= "table" or not ev.type then
     return
@@ -474,7 +470,6 @@ function BladeRenderer:_render_player_blades(snap, now, fid)
       end
     end
 
-    -- 清理本帧未存活的旧槽位（碎刀/降刀数）
     if maxSlot >= 0 then
       local hideFn = self.host.hide_blade_unit
       local newMax = -1
@@ -508,7 +503,6 @@ function BladeRenderer:_render_player_blades(snap, now, fid)
     snap.attrs, now, snap.x, snap.y, snap.z, self._onBladeSlot
   )
 
-  -- 清理本帧未存活的旧槽位（碎刀/降刀数/死亡）
   local maxSlot = slots.maxSlot
   if maxSlot >= 0 then
     local hideFn = self.host.hide_blade_unit
@@ -629,7 +623,6 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
     end
   end
 
-  -- 回收离场/超视距玩家的全部刀单元
   local active = self.active
   local bladePool = self.pool
   local hideBladeFn = host.hide_blade_unit
@@ -641,7 +634,6 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
     end
   end
 
-  -- 回收不再持有道具或超视距玩家的头顶挂件
   if hasHeldHooks then
     local activeHeld = self.activeHeld
     local activeHeldKind = self.activeHeldKind

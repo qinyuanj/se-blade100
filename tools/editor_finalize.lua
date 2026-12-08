@@ -1,27 +1,9 @@
--- 编辑器收尾：镜像落盘后执行 code validate --strict --json → （与编辑器有差异时）code push →
--- code diff 复核。validate 的判据是结构化 JSON（ok / data.valid / issues / warnings），不认文本。
--- 三端（client/common/server）里地图有、宿主没有的文件是本地已删的代码，用
--- code push --delete --yes 一并删掉；三端以外的地图独有文件（temp/ 等编辑器生成物）只提示、保留。
--- 两类同时出现时 --delete 分不开它们，失败关闭、不推送。push 之后仍不一致才报告尚未同步。
---
--- 本模块依赖正在运行的编辑器与宿主侧的 editor-cli.exe（位置由接缝层 tools.seam 解析，顺序见
--- tools/seam 的 editor_cli）。editor-cli 找不到、编辑器没装、宿主未绑定或地图未打开时打印跳过并
--- 带上短原因，磁盘镜像仍算完成，但不宣称编辑器内代码已同步（调用方据此输出 editor_verified 标记）。
--- 宿主必须有自己的 eggy.json，避免 CLI 向上下层目录寻找绑定而读到别的工程。
---
--- 子进程一律走 seam.spawn / seam.capture（argv 形式，不拼整条命令串，也不再有 wslpath）；
--- 需要读输出时用 capture，它内部把 stdout/stderr 重定向到临时文件再读回。
---
--- 纯解析部分（parse_changelist / map_only / split_map_only / behind_count）单独导出，可脱离编辑器测。
 local dkjson = require("dkjson")
 local seam = require("tools.seam")
 local plan = require("tools.deploy_plan")
 
 local M = {}
 
--- 跑一条 code 子命令：argv 形式，--workspace 传 Windows 正斜杠路径（ws 由 eggy_workspace 给出）。
--- 必须给 --workspace：不给就按进程 cwd 找绑定，而 cwd 是仓库根。
--- 输出由 seam.capture 落临时文件再读回（接缝只认 argv，不拼命令串）。
 local function editor_cli(exe, ws, args)
   local argv = { exe }
   for _, a in ipairs(args) do argv[#argv + 1] = a end
@@ -30,9 +12,6 @@ local function editor_cli(exe, ws, args)
   return seam.capture({ argv = argv })
 end
 
--- `code validate --strict --json` 的结构化判据：ok=true、data.valid=true、
--- data.issues 与 warnings 均为空。返回 true 或 nil, 可读原因。
--- dkjson 解出的 JSON 空数组是「没有数组部分的 table」，JSON null 是 dkjson.null 哨兵。
 local function empty_list(value)
   if value == nil or value == dkjson.null then return true end
   return type(value) == "table" and #value == 0
@@ -62,8 +41,6 @@ function M.validate_verdict(out)
   return true
 end
 
--- 解析 `code diff` 文本里的 changelist 行：
--- changelist: only-local=N differs=N only-on-map=N unchanged=N
 function M.parse_changelist(out)
   local line = out:match("changelist:[^\r\n]*")
   if not line then return nil end
@@ -72,8 +49,6 @@ function M.parse_changelist(out)
   return cl
 end
 
--- 解析 `code diff` 文本里逐行列出的地图独有文件（`  only-on-map  <路径>`）。
--- 清单条数与 changelist 计数对不上时返回 nil, 原因：分不清删除候选就不能带 --delete 推送。
 function M.map_only(out, cl)
   local paths = {}
   for line in out:gmatch("[^\r\n]+") do
@@ -88,7 +63,6 @@ function M.map_only(out, cl)
   return paths
 end
 
--- 按部署白名单把地图独有文件分成三端内（本仓库拥有，可删）与三端外（编辑器生成物，保留）。
 function M.split_map_only(paths)
   local owned, foreign = {}, {}
   for _, path in ipairs(paths) do
@@ -102,12 +76,10 @@ function M.split_map_only(paths)
   return owned, foreign
 end
 
--- 落后编辑器的文件数：本地独有 + 两侧不同 + 三端内的地图独有（本地已删、待从地图删）。
 function M.behind_count(cl, owned_map_only)
   return (cl["only-local"] or 0) + (cl["differs"] or 0) + (owned_map_only or 0)
 end
 
--- 读一次 diff 输出：changelist 与三端内外的地图独有清单；任何一步读不出都返回 nil, 原因。
 local function read_diff(out)
   local cl = M.parse_changelist(out)
   if not cl then return nil, "读不到 changelist" end
@@ -131,8 +103,6 @@ local function deletion_verdict(diff, allow_delete)
   return true
 end
 
--- apply 前的只读预检：编辑器地图删除候选也必须在任何磁盘写入之前获得授权。
--- 找不到编辑器、未绑定或地图未打开时与 run 一样返回 true, <跳过原因>。
 function M.preflight(ws, opts)
   opts = opts or {}
   ws = seam.normalize(ws)
@@ -148,14 +118,11 @@ function M.preflight(ws, opts)
   return deletion_verdict(diff, opts.allow_delete == true)
 end
 
--- 跳过收尾：打印中文提示，返回 true + 短原因；deploy 据此输出 editor_verified=false reason=<短原因>。
 local function skipped(reason, message)
   print(message)
   return true, reason
 end
 
--- 返回 true 表示收尾完成；跳过时返回 true, <短原因>。失败返回 nil, 原因。
--- opts.allow_delete 控制 code push --delete；缺省禁止删除编辑器地图文件。
 function M.run(ws, opts)
   opts = opts or {}
   ws = seam.normalize(ws)

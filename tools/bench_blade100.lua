@@ -1,7 +1,3 @@
--- 《百人转刀大比拼》服务端与客户端性能基准测试工具（零外部依赖，确定性可复跑）
--- 用法：
---   lua tools/bench_blade100.lua [--mode all|server|client|profile] [--runs 7] [--ticks 60] [--frames 120]
-
 local function setup_package_path()
   local sep = package.config:sub(1, 1)
   local add = "./?.lua;./?/init.lua"
@@ -100,9 +96,6 @@ local function make_signal()
   }
 end
 
--- ============================================================================
--- 服务端基准构造（SeHost + Runtime 完整 30Hz 权威仿真）
--- ============================================================================
 local function make_server_mock_env(counters)
   local serverTime = 100.0
   local playerById = {}
@@ -308,7 +301,6 @@ local function build_server_scenario(spec)
 
   local rt = Runtime.new(host)
 
-  -- 1. 构造真实玩家（成团分布在多个交战簇中，满配 8 刀 + 7m 刀长 + 270deg/s 转速，无保护罩）
   local clusterCount = spec.clusters or 5
   local totalPlayers = spec.realPlayers + spec.dummies
   local function cluster_pos(idx)
@@ -343,7 +335,6 @@ local function build_server_scenario(spec)
     rt:_sync_player(p, 100.0)
   end
 
-  -- 2. 构造沙盒满配巡逻假人
   for i = 1, spec.dummies do
     local globalIdx = spec.realPlayers + i
     local uid = Config.GM_DUMMY_PREFIX .. string.format("%03d", i)
@@ -382,7 +373,6 @@ local function build_server_scenario(spec)
     rt:_sync_player(p, 100.0)
   end
 
-  -- 3. 铺满冰块
   for i = 1, spec.iceCount do
     local id = "ice_" .. tostring(i)
     local gx = -170.0 + ((i - 1) % 15) * 24.0
@@ -397,7 +387,6 @@ local function build_server_scenario(spec)
     host.upsert_ice_block(id, kind, gx, Config.SPAWN_DEFAULT_Y, gz, maxHp, maxHp)
   end
 
-  -- 4. 铺满世界掉落物
   for i = 1, spec.orbCount do
     local id = "drop_bench_" .. tostring(i)
     local ox = -120.0 + ((i - 1) % 8) * 35.0
@@ -417,7 +406,6 @@ local function build_server_scenario(spec)
     }, 0.0, nil)
   end
 
-  -- 重置计数器，仅测量稳态 tick 阶段
   for k in pairs(counters) do
     counters[k] = 0
   end
@@ -469,9 +457,6 @@ local function run_server_sample(spec, ticks)
   }
 end
 
--- ============================================================================
--- 客户端基准构造（ClientInit.start 完整 60fps 帧循环 + SE 宿主适配 + 渲染器 + HUD）
--- ============================================================================
 local function make_cframe_lib(counters)
   local CFrameMT = {}
   CFrameMT.__index = CFrameMT
@@ -535,7 +520,6 @@ local function make_cframe_lib(counters)
     end
     local zx, zy, zz = -fx, -fy, -fz
     local ux, uy, uz = (up and up.x or 0), (up and up.y or 1), (up and up.z or 0)
-    -- right = normalize(up x z)
     local rx = uy * zz - uz * zy
     local ry = uz * zx - ux * zz
     local rz = ux * zy - uy * zx
@@ -545,7 +529,6 @@ local function make_cframe_lib(counters)
     else
       rx, ry, rz = 1, 0, 0
     end
-    -- trueUp = z x right
     local tux = zy * rz - zz * ry
     local tuy = zz * rx - zx * rz
     local tuz = zx * ry - zy * rx
@@ -671,7 +654,6 @@ local function make_client_mock_env(spec, counters)
     return attrs
   end
 
-  -- 本地玩家在 (0, 2, 0)
   for i = 1, spec.realPlayers do
     local uid = string.format("p_%03d", i)
     local x, z = 0.0, 0.0
@@ -841,9 +823,7 @@ local function run_client_sample(spec, frames)
     isStudio = true,
   })
 
-  -- 预热 1 帧完成渲染单元池创建
   ctrl.step_frame()
-  -- 重置计数器仅测稳态帧
   for k in pairs(counters) do
     counters[k] = 0
   end
@@ -857,7 +837,6 @@ local function run_client_sample(spec, frames)
   for f = 1, frames do
     now = now + dt
     ctrl.set_time(now)
-    -- 模拟部分玩家轻微移动
     local p2 = ctrl.playersList[2]
     if p2 and p2.Character and p2.Character._pos then
       p2.Character._pos.x = p2.Character._pos.x + 0.02
@@ -881,9 +860,6 @@ local function run_client_sample(spec, frames)
   }
 end
 
--- ============================================================================
--- 子阶段热点剖析（仅 --mode profile 使用，回答 "Why not double?"）
--- ============================================================================
 local function run_profile(ticks, frames)
   print("=== SERVER PROFILE (100p combat, " .. tostring(ticks) .. " ticks) ===")
   local rt, ctrl = build_server_scenario({
@@ -942,7 +918,6 @@ local function run_profile(ticks, frames)
       k, v * 1000 / ticks, total > 0 and (v / total * 100) or 0))
   end
 
-  -- 细分 PvP 内部子阶段
   local rt2, ctrl2 = build_server_scenario({
     realPlayers = 20, dummies = 80, clusters = 5, iceCount = 220, orbCount = 16,
   })
@@ -1006,7 +981,6 @@ local function run_profile(ticks, frames)
     local lx, ly, lz = cHost.get_local_position()
     local snaps = cHost.get_player_render_inputs()
     local c1 = os.clock()
-    -- 仅测 render_players 内部除 get_player_render_inputs 外的时间
     local savedFn = cHost.get_player_render_inputs
     cHost.get_player_render_inputs = function() return snaps end
     renderer:_render_players(nowC, lx, lz)
@@ -1025,11 +999,7 @@ local function run_profile(ticks, frames)
   renderer.destroy()
 end
 
--- ============================================================================
--- 主入口
--- ============================================================================
 local function run_suite(label, runs, fn)
-  -- 1 次 warmup
   fn()
   local times = {}
   local mems = {}

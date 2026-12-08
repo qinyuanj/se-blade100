@@ -1,7 +1,3 @@
--- client/test/ui/ui_playtest_framework.lua
--- 唯一真源位于 .codemaker/skills/eggy-se-ui-dev/references/playtest/references/ui-playtest-framework.lua
--- 复制到 client/test/ui/ui_playtest_framework.lua 使用
--- Studio-only: 非 Studio 环境不初始化、不创建节点、不注册计时器
 local TF = {}
 local RunService = game:GetService("RunService")
 if not RunService:IsStudio() then return TF end
@@ -10,7 +6,6 @@ local function Studio()
     if not RunService:IsStudio() then error("NOT_STUDIO") end
 end
 
--- EuiManager
 local initOk, initErr = pcall(function()
     local localPlayer = game:GetService("Players").LocalPlayer
     TF.localPlayer = localPlayer
@@ -22,14 +17,13 @@ if not initOk then
 end
 local rootNode = TF.rootNode
 
--- runner
 function TF.createRunner(suiteName)
     Studio()
     local runner = {
         suiteName = suiteName,
         passed = 0,
         failed = 0,
-        shared = {},  -- 步骤间共享数据，替代 _G 全局变量
+        shared = {},
     }
 
     print("[TEST:BEGIN] " .. suiteName)
@@ -148,7 +142,6 @@ function TF.runAction(action, ...)
     return pcall(action, ...)
 end
 
--- findNode
 function TF.findNode(name)
     Studio()
     return rootNode:FindFirstChild(name, true)
@@ -173,11 +166,9 @@ function TF.getAABB(node)
     local scale = node.Scale
     local rot = node.Rotation or 0
 
-    -- 缩放后的尺寸
     local scaledW = sz.x * scale.x
     local scaledH = sz.y * scale.y
 
-    -- 四个角相对于锚点的偏移（缩放后、旋转前）
     local corners = {
         { x = -scaledW * an.x,       y = -scaledH * an.y },
         { x =  scaledW * (1 - an.x), y = -scaledH * an.y },
@@ -185,7 +176,6 @@ function TF.getAABB(node)
         { x = -scaledW * an.x,       y =  scaledH * (1 - an.y) },
     }
 
-    -- 若有旋转，对每个角应用旋转变换
     if math.abs(rot) > 0.01 then
         local rad = math.rad(rot)
         local cosR = math.cos(rad)
@@ -198,7 +188,6 @@ function TF.getAABB(node)
         end
     end
 
-    -- 求旋转后的 AABB
     local minX, maxX = corners[1].x, corners[1].x
     local minY, maxY = corners[1].y, corners[1].y
     for i = 2, 4 do
@@ -221,9 +210,6 @@ function TF.isOverlap(a, b)
        and a.bottom < b.top  and a.top    > b.bottom
 end
 
--- ============ 高级 API (v2) ============
-
---- 查找节点并断言非 nil（合并 findNode + assertNotNil）
 function TF.findNodeOrFail(runner, name, stepPrefix)
     local node = TF.findNode(name)
     local prefix = stepPrefix or name
@@ -231,7 +217,6 @@ function TF.findNodeOrFail(runner, name, stepPrefix)
     return node
 end
 
---- 安全派发点击信号：查找 + 断言存在 + OnClicked:Fire
 function TF.safeClick(runner, name)
     local node = TF.findNode(name)
     if node == nil then
@@ -243,14 +228,12 @@ function TF.safeClick(runner, name)
     return ok
 end
 
---- 安全调用业务动作：用于拖拽、滑动等无法公开注入真实输入的逻辑测试
 function TF.safeAction(runner, name, action, ...)
     local ok, err = TF.runAction(action, ...)
     runner:assert(name, ok, err)
     return ok
 end
 
---- 场景分隔标记：插入到 steps 数组中，在日志输出 [TEST:SCENE] 标记
 function TF.scene(name)
     return {
         name = "scene_" .. name,
@@ -261,7 +244,6 @@ function TF.scene(name)
     }
 end
 
---- 验证节点 Transform（Position/Rotation/Anchor/Scale），nil 字段跳过
 function TF.assertTransform(runner, stepName, node, expectations)
     if not node then
         runner:assert(stepName .. "_node_exists", false, "node is nil, cannot check transform")
@@ -293,7 +275,6 @@ function TF.assertTransform(runner, stepName, node, expectations)
     end
 end
 
---- 获取根节点直接子节点数量（泄漏检测用）
 function TF.getRootChildCount()
     local children = rootNode:GetChildren()
     if type(children) == "table" then
@@ -319,9 +300,6 @@ function TF.screenshotStep(label)
     }
 end
 
--- runSteps (同步串行执行)
--- steps: { { name, delay, fn } }
--- step.fn 必须是同步函数，不支持异步等待
 function TF.runSteps(runner, steps)
     Studio()
     local timerService = game:GetService("TimerService")

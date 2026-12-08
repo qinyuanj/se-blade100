@@ -1,5 +1,3 @@
--- 测试支撑层唯一入口：只提供环境事实与最少落盘助手，不承载断言（ADR-0002）。
--- 纯 Lua/lfs 实现，与生产侧 tools.seam 相互独立（夹具不依赖生产工具）。
 local lfs = require("lfs")
 
 local M = {}
@@ -21,7 +19,6 @@ local function is_dir(path)
   return lfs.attributes(tostring(path), "mode") == "directory"
 end
 
--- 仓库根：从 cwd 向上找到同时含 .busted 与 AGENTS.md 的目录。
 function M.repo_root()
   if M._root then return M._root end
   local dir = M.normalize(lfs.currentdir())
@@ -44,7 +41,6 @@ local temp_counter = 0
 -- （分片号拼在跑批号后面）。不靠时钟：MSVC 的 clock() 只有毫秒粒度，并起的进程会撞在同一毫秒，
 -- 而撞同一毫秒正是要拦的那个 bug。直接跑 busted（不经 tools/test.lua）时退回进程时钟值：
 -- 那种情形一个进程独占 tmp/，进程内序号已经够用。
--- 也不用 math.random：tests/support/random_guard.lua 会换掉它的引用，夹具不该依赖它。
 local PROCESS_TOKEN = os.getenv("SE_TEST_PROCESS")
   or string.format("%d", math.floor(os.clock() * 1000 + 0.5))
 
@@ -113,7 +109,6 @@ function M.rmrf(path)
   rmrf(M.normalize(path))
 end
 
--- 目录一级条目名，按名排序；目录不存在返回空表。
 function M.list_dir(dir)
   local out = {}
   if not is_dir(dir) then return out end
@@ -126,7 +121,6 @@ function M.list_dir(dir)
   return out
 end
 
--- 按 PATH 找命令（name.exe / name.bat），只判存在，不做真实调用验证。
 function M.find_on_path(name)
   local raw = os.getenv("PATH") or ""
   local names = { name .. ".exe", name .. ".bat" }

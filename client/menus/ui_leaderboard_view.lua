@@ -1,12 +1,3 @@
--- ============================================================================
--- 《百人转刀大比拼》四大排行榜 4 Tab 弹窗视图（调性 B）
--- 说明：
---   1. require 本模块零副作用；统一使用 UiLeaderboardView.new() 实例调用；
---   2. Init(ctx) 预建 4 Tab、作用域切换栏、EUIListView 固定 10 行复用池与平台榜提示卡；
---   3. 运行期 0 次 FindFirstChild，全部属性刷新经脏检查过滤；
---   4. Destroy() 断开全部信号连接并 RemoveFromParent()，清理缓存表。
--- ============================================================================
-
 local Config = require("common.kernel.api").Config
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
@@ -35,9 +26,6 @@ local VALID_TABS = {
 local RANK_SILVER_COLOR = { r = 192, g = 204, b = 218, a = 255, _euiKind = "Color" }
 local RANK_BRONZE_COLOR = { r = 205, g = 138, b = 72,  a = 255, _euiKind = "Color" }
 
--- ============================================================================
--- 内部工具函数（复用 EuiPrimitives）
--- ============================================================================
 local scaled_font = EuiPrimitives.scaled_font
 local to_int = EuiPrimitives.to_trunc_int
 local bind_conn = EuiPrimitives.bind_conn
@@ -89,9 +77,6 @@ local function resolve_board_rows(boardState, tabKey, scopeKey)
   return {}
 end
 
--- ============================================================================
--- 实例生命周期与渲染刷新
--- ============================================================================
 function UiLeaderboardView.new()
   local self = setmetatable({}, UiLeaderboardView)
   self.ctx = nil
@@ -118,7 +103,6 @@ local function render_board(self)
   local boardState = self._lastBoardState
   local localUserId = self._lastLocalUserId or (self.ctx and self.ctx.localUserId)
 
-  -- 1) 4 个书签 Tab 状态（⚠️ approximation: 色差 + 4px 顶高亮条 + 2px 纵移微凸）
   for _, def in ipairs(TAB_DEFS) do
     local tNode = nodes.tabs[def.key]
     local tCache = cache.tabs[def.key]
@@ -145,7 +129,6 @@ local function render_board(self)
 
   local isPlatform = (tab == "contribution" or tab == "coin")
 
-  -- 2) 子范围栏与平台原生榜单提示切换
   set_dirty(cache, "scopeBarVisible", not isPlatform, nodes.scopeBar, "Visible")
   set_dirty(cache, "platformHintVisible", isPlatform, nodes.platformHintPanel, "Visible")
 
@@ -168,7 +151,6 @@ local function render_board(self)
     return
   end
 
-  -- 3) 房间实时 / 全服历史子按钮高亮
   local isRoom = (scope == "room")
   if cache._appliedRoomScope ~= isRoom then
     cache._appliedRoomScope = isRoom
@@ -193,7 +175,6 @@ local function render_board(self)
     or "全服 60s 节流刷新 · 缺省昵称自动兜底"
   set_dirty(cache, "scopeHint", scopeHintTxt, nodes.scopeHintLabel, "Text")
 
-  -- 4) 预建 10 行固定复用池渲染（零销毁重建）
   local rows = resolve_board_rows(boardState, tab, scope)
   local hasRows = (#rows > 0)
   set_dirty(cache, "listVisible", hasRows, nodes.listView, "Visible")
@@ -226,17 +207,14 @@ local function render_board(self)
       local isLeaderRow = (rankNum == 1 and tab == "kill" and isRoom) or (row.isLeader == true)
       local tagText = isLeaderRow and "榜首悬赏中" or ("ID:" .. uidStr)
 
-      -- 行底色（本人行高亮 > 常规底）
       local bgTag = isSelf and "self" or ((rankNum == 1) and "top1" or "normal")
       local bgColor = isSelf and STYLE.ROW_SELF_BG_COLOR or STYLE.PARCHMENT_INSET_COLOR
       set_dirty_color(rCache, "bgColor", bgColor, bgTag, rNode.bg, "Color", api)
 
-      -- 边框强调（本人金边 / 第1名红边 / 其余暖边）
       local borderTag = isSelf and "self" or ((rankNum == 1) and "top1" or "normal")
       local borderColor = isSelf and STYLE.BTN_CTA_GOLD_COLOR or ((rankNum == 1) and STYLE.LEADER_RED_COLOR or STYLE.BORDER_WARM_COLOR)
       set_dirty_color(rCache, "borderColor", borderColor, borderTag, rNode.border, "Color", api)
 
-      -- 前 3 名金 / 银 / 铜配色区分
       local rankColor = STYLE.TXT_INK_COLOR
       local rankTag = "normal"
       if rankNum == 1 then
@@ -342,7 +320,6 @@ local function build_view(self, ctx)
   local fsBadge = scaled_font(STYLE.FONT_BADGE, scale, 12)
   local fsMicro = scaled_font(STYLE.FONT_MICRO, scale, 11)
 
-  -- 1) 4 个书签 Tab（⚠️ approximation: 色差 + 4px 顶高亮条 + 2px 纵移微凸）
   local innerW = w - 2 * pad
   local tabStripTopY = h - pad - math.floor(44 * scale)
   local tabStripBg = world:CreateUnit("EUIImage", {
@@ -409,7 +386,6 @@ local function build_view(self, ctx)
     self.cache.tabs[def.key] = {}
   end
 
-  -- 2) 子范围切换栏（仅 kill / respawn 显示）
   local scopeBarH = math.floor(52 * scale)
   local scopeTopY = tabStripTopY - tabBarH - math.floor(6 * scale)
   local scopeCenterY = scopeTopY - scopeBarH * 0.5
@@ -483,7 +459,6 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  -- 3) 列表容器 list_boardRows（EUIListView + 透明底 11017 + 预建 10 行固定复用池）
   local listTopY = scopeTopY - scopeBarH - math.floor(8 * scale)
   local listH = math.max(160, listTopY - pad)
   local listCenterY = pad + listH * 0.5
@@ -639,7 +614,6 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  -- 4) 平台原生榜单提示卡（contribution / coin 时显示）
   local platH = math.max(180, scopeTopY - pad)
   local platCenterY = pad + platH * 0.5
   local platPanel = world:CreateUnit("EUIImage", {

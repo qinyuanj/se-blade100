@@ -1,7 +1,3 @@
--- 仓库 CLI 的唯一公开入口。必须在仓库根运行：
---   lua tools/cli.lua <子命令> [args...]
--- 退出码：0 成功 / 1 业务失败 / 2 用法错误 / 3 外部工具不可用。
-
 if _VERSION ~= "Lua 5.4" then
   io.stderr:write("tools/cli.lua 需要 Lua 5.4，当前是 " .. tostring(_VERSION)
     .. "；请用 Lua 5.4 运行\n")
@@ -16,13 +12,11 @@ M.commands = {
   { name = "sync", mod = "tools.sync", summary = "预览或应用 API 存根与 data/ 从编辑器宿主到仓库的回同步" },
 }
 
--- 被测试 require 时只交出路由表。
 local loaded_as = ...
 if loaded_as == "tools.cli" then
   return M
 end
 
--- 从入口脚本位置推导模块搜索根；部署与同步的数据路径仍按进程 cwd 解析。
 local function repo_root()
   local script = (arg and arg[0] or "tools/cli.lua"):gsub("\\", "/")
   local dir = script:match("^(.*)/[^/]*$") or "."

@@ -1,4 +1,3 @@
--- 服务端权威主控骨架（30Hz 固定步长与生命周期主控）
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
@@ -82,7 +81,6 @@ local function build_bot_ports(self)
         kind = Config.INTENT_KIND.USE_HELD_ITEM,
         dir = { x = dirX, z = dirZ },
       })
-      -- 瞬移成功后由 Runtime 原地刷新本帧快照坐标与 playerGrid 桶归属，避免本帧战斗幻影命中
       if outcome and outcome.used and outcome.itemId == Config.HELD_ITEM.TELEPORT and outcome.toX ~= nil and botSnap then
         botSnap.x = outcome.toX
         if outcome.toY ~= nil then
@@ -532,7 +530,6 @@ function Runtime:on_player_join(userId, name)
   self:_spawn_into_arena(player, now)
 end
 
----创建竞技场机器人实体（全 0 档 permStats 公平起步，挂载 B_IsBot 等渲染属性）
 function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts)
   if not botUid or self.players[botUid] then
     return nil
@@ -604,7 +601,6 @@ function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts
   return bot
 end
 
----销毁竞技场机器人实体并同步清理战斗引用与榜首裁决
 function Runtime:despawn_bot_entity(botUid)
   local bot = botUid and self.players[botUid]
   if not bot or not bot.isBot then
@@ -662,7 +658,6 @@ function Runtime:on_player_leave(userId)
   self:_sync_leader_change(change, now)
 end
 
----统一消费 Economy 返回的纯效果指令（同步、HUD、复活态、付费复活、商品弹窗与 FX 广播）
 function Runtime:_apply_economy_effects(player, res, effects, now)
   if not effects then
     return res
@@ -843,7 +838,6 @@ local function step_player_reforge(player, now, fxEvents)
   return false
 end
 
----统一复活玩家主路径（供自动复活、乐园币复活与金豆保级复活共用；R-041, R-051, R-052）
 function Runtime:respawn_player(userIdOrPlayer, mode, now, opts)
   local player = type(userIdOrPlayer) == "table" and userIdOrPlayer
     or (userIdOrPlayer and self.players[userIdOrPlayer])
@@ -1279,7 +1273,6 @@ function Runtime:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGri
   local cooldowns = self.iceHitCooldowns
   local iceCd = Config.ICE_HIT_COOLDOWN
 
-  -- 先用空间网格快速筛出存在至少一个有效近邻候选的冰块，仅对这些少数冰块按 iceId 排序结算
   local candidateIds = nil
   for id, ice in pairs(self.iceBlocks) do
     if ice and ice.hp > 0 and SpatialGrid.has_any_in_radius(grid, ice.x, ice.z, iceReachMax) then
@@ -1367,7 +1360,6 @@ function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
   end
 end
 
----玩家生命归零进入死亡状态：记录击杀、清理增益控制、隐藏刀阵、保存死亡快照并启动复活倒计时（R-030, R-050）；假人死亡立即清理且不进复活循环
 function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill, fxEvents, opts)
   if killer then
     killer.killCount = (killer.killCount or 0) + 1
@@ -1685,7 +1677,6 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
         end
       end
     end
-    -- 原地过滤掉本帧死亡玩家，保证后续复用 snapshots 的阶段与重新采集完全等价
     local writeIdx = 0
     for i = 1, #snapshots do
       local snap = snapshots[i]
@@ -1748,7 +1739,6 @@ function Runtime:_step_tick(now)
   local deaths = self:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
   if (self.lootWorld.count or 0) > 0 then
     if playerGrid and deaths and #deaths > 0 then
-      -- 有人死亡导致 snapshots 变化，更新 maxROut 即可；bucket 中死亡玩家由 state == ALIVE 过滤跳过
       for i = 1, #snapshots do
         if snapshots[i].rOut > playerGrid.maxROut then
           playerGrid.maxROut = snapshots[i].rOut
@@ -1805,13 +1795,11 @@ function Runtime:on_step(dt)
     self:_step_tick(self.host.now())
   end
 
-  -- 超过单帧追帧上限时截断残余时间，防止卡顿雪崩
   if steps >= Config.MAX_STEPS_PER_FRAME and self.acc >= Config.FIXED_DT then
     self.acc = 0.0
   end
 end
 
----Studio-only 权威 GM 面板指令唯一入口（委托给 GmSandbox 深模块，非 Studio 首行硬拒）
 function Runtime:on_gm_command(userId, payload, isStudio)
   return self.gmSandbox:on_gm_command(userId, payload, isStudio)
 end

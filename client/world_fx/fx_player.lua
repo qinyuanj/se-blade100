@@ -1,4 +1,3 @@
--- 客户端 Combat Juice 3D/2D 特效音效与相机震屏播放器（重要度分级、预算隔离、Voice Stealing、攻守分离、Trauma 震屏）
 local Config = require("common.kernel.api").Config
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local CombatJuice2D = require("client.ui_kit.api").CombatJuice2D
@@ -184,7 +183,6 @@ function FxPlayer.new(fxHost)
   local self = setmetatable({}, FxPlayer)
   self.host = fxHost
 
-  -- 独立本地保留池与共享世界池
   self.localEffectPool = {}
   self.localSoundPool = {}
   self.generalEffectPool = {}
@@ -193,7 +191,6 @@ function FxPlayer.new(fxHost)
   self.clashSoundPool = {}
   self._slotSeq = 0
 
-  -- 碰刀与命中限流状态（本地预算与路人预算完全隔离）
   self.clashPairLastTime = {}
   self._clashPairCount = 0
   self._clashPairPruneAt = -1e9
@@ -213,10 +210,8 @@ function FxPlayer.new(fxHost)
   self.lastAmbientIceHitEffectAt = -1e9
   self.lastAmbientIceHitSoundAt = -1e9
 
-  -- 防机关枪确定性变体/音高轮播游标
   self.variantCursors = {}
 
-  -- Trauma 相机震屏状态
   self.trauma = 0.0
   self.lastTraumaTime = nil
   self.lastShakeTriggerAt = -1e9
@@ -225,7 +220,6 @@ function FxPlayer.new(fxHost)
   return self
 end
 
----构造对接 SE 引擎 World 的默认 fxHost（支持测试环境 env 注入）
 function FxPlayer.create_se_host(env, clientHost)
   local e = env or {}
   local g = e.game
@@ -287,7 +281,6 @@ function FxPlayer.create_se_host(env, clientHost)
       end
       return
     end
-    -- 真实 SE userdata：仅首次探测 Speed / PlaybackSpeed 并缓存可用属性名
     apply_cached_speed(userdataSpeedCache, unit, speed)
   end
 
@@ -527,7 +520,6 @@ function FxPlayer:_is_self_event(ev)
     or ev.playerB == localId
 end
 
----判定事件重要度：SELF(3) > NEARBY(2) > AMBIENT(1)
 function FxPlayer:classify_importance(ev, x, z)
   if self:_is_self_event(ev) then
     return IMP_SELF
@@ -547,7 +539,6 @@ function FxPlayer:classify_importance(ev, x, z)
   return IMP_AMBIENT
 end
 
----确定性防机关枪音频变体与音高/倍速步进（纯确定性轮播，不使用随机数）
 function FxPlayer:next_audio_variant(channelKey, defaultAudioId, variants, pitchSteps)
   local cursors = self.variantCursors
   local key = channelKey or "default"
@@ -798,7 +789,6 @@ local function select_pool_slot(pool, maxCap, assetId, now, imp, isAliveFn)
   return nil, "reject"
 end
 
----从指定特效池获取或抢占槽位并完成创建/复用
 function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, importance, x, y, z)
   local host = self.host
   local createFn = host.create_effect_unit
@@ -852,7 +842,6 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
     return target
   end
 
-  -- dead 槽位或跨资产 Voice Stealing：先创建新单位，成功后销毁旧活单位并覆写槽位
   local fresh = createFn(effectId, px, py, pz, dur)
   if fresh == nil then
     return nil
@@ -870,7 +859,6 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   return target
 end
 
----从指定音效池获取或抢占槽位并完成创建/复用
 function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, importance, x, y, z, volume, speed)
   local host = self.host
   local createFn = host.create_sound_unit
@@ -1361,7 +1349,6 @@ function FxPlayer:_handle_held_item_used(ev, now)
     return
   end
 
-  -- 冰雪球受击冰爆特效归属到 control_applied 目标侧，施法者脚下仅播施法音效避免误判为对自己释放
   if ev.itemId == SNOWBALL_ITEM_ID then
     if isSelf then
       local x, y, z = self:_resolve_self_pos(ev, ev.casterId, nil)
@@ -1417,7 +1404,6 @@ function FxPlayer:_handle_control_applied(ev, now)
   local isLocalTarget = (localId ~= nil and ev.targetId == localId)
   local isLocalCaster = (localId ~= nil and ev.casterId == localId)
 
-  -- 优先使用事件携带的目标世界坐标 (ev.x, ev.y, ev.z)，支持 Bot/Dummy 无 Players 对象场景
   if isLocalTarget then
     local x, y, z = self:_resolve_self_pos(ev, ev.targetId, SPAWN_DEFAULT_Y)
     if x ~= nil then
@@ -1477,7 +1463,6 @@ function FxPlayer:_handle_standard_event(ev, cfg, effectId, fallbackUserId, fall
   )
 end
 
----处理单条 Blade100_FX 战斗事件
 function FxPlayer:handle_event(ev)
   if type(ev) ~= "table" then
     return
@@ -1551,7 +1536,6 @@ local function destroy_pool(pool, destroyFn, isAliveFn)
   end
 end
 
----销毁所有池化 EffectUnit 与 SoundUnit 并重置状态
 function FxPlayer:destroy()
   local destroyFn = self.host.destroy_unit
   local effAliveFn = self.host.is_effect_unit_alive

@@ -1,4 +1,3 @@
--- sync transport：真实 CLI 子进程，仅读写临时假宿主与临时假仓库。
 local interpreter = require("tests.support.interpreter")
 local fs = require("tests.support.fs_fixture")
 local seam = require("tools.seam")

@@ -1,17 +1,3 @@
--- test 子命令：lua tools/cli.lua test [fast|full] [--jobs N] [--compact] [-- <busted 参数>...]。
--- 车道名与 .busted 任务同名，始终显式传 --run=<车道>。
--- 进程调用只经 tools/seam.lua（唯一接缝）：seam.which 找 busted，seam.spawn / seam.spawn_bg 在仓库根执行。
--- 退出码：busted 通过 0；busted 非 0 一律收成 1（业务失败）——busted 的退出码是失败数加错误数，
--- 原样透传时恰好 3 个失败会与「工具不可用」的 3 冲突；未知车道或参数 2；busted 不在 PATH 上 3。
---
--- 分片并行：--jobs N 把一段车道按文件分给 N 个 busted 进程并跑，缺省 1（串行，行为与以前完全一致：
--- 一条命令、busted 自己按 .busted 发现文件、输出直接到控制台）。
--- 并行时文件表从 .busted 现读（车道真源只有这一份，这里不抄第二份），按文件字节数做 LPT 装箱；
--- 写固定路径的车道段（slow）不分片，单独成段串行跑。段序与 .busted 的 ROOT 顺序一致；
--- 每片内部仍按文件名字典序跑，但跨片是并发的，所以用例的整体交错顺序与串行跑时不同
--- （文件级隔离靠 .busted 的 auto-insulate，不靠顺序）。
--- 并行时末行是聚合出来的 `N successes / M failures / E errors / P pending : T seconds`，
--- T 是两位小数的墙钟：分片互相争用，各分片自报的时间求和没有意义。
 local seam = require("tools.seam")
 local exit_code = require("tools.exit_code")
 
@@ -25,12 +11,8 @@ M.DEFAULT_LANE = "fast"
 M.DEFAULT_JOBS = 1
 M.DEFAULT_SHARD_TIMEOUT = 120
 
--- 并行上限 8：12 逻辑核上实测 4 路 5.7 秒、6 路 4.5 秒、8 路 4.3 秒、10 路与 12 路仍在 4.3 秒上下。
--- 再往上只是把同一次读盘争用摊薄（每个 busted 进程都要重新读一遍文件，过一遍防病毒过滤），
--- 墙钟不再下降，所以封顶。
 M.MAX_JOBS = 8
 
--- 写固定路径、不能与别的段并跑的 ROOT，连同原因。加车道时先看这张表。
 M.SERIAL_ROOTS = {
   ["tests/native/slow"] = "使用固定路径 tmp/sync-transport-test 与 tmp/deploy-transport-test",
 }
@@ -72,15 +54,12 @@ local function is_lane(name)
   return false
 end
 
--- 仓库根：CLI 入口给的是 Windows 绝对路径（cli.lua 已用 lfs.currentdir 推导，不读 PWD）。
--- 直接跑本模块时没有 env，用接缝按当前目录绝对化兜底。
 local function repo_root(env)
   local root = env and env.repo_root
   if root and (root:match("^%a:/") or root:sub(1, 2) == "//") then return root end
   return assert(seam.absolute("."))
 end
 
--- 解析参数；用法错误返回 nil, 原因。
 local function parse(args)
   local opts = {
     lane = M.DEFAULT_LANE,
@@ -134,7 +113,6 @@ local function parse(args)
   return opts
 end
 
--- 读 .busted：它是纯 Lua，文件里写明「便于工具以 dofile 读取真实配置」。
 local function load_config(root)
   local path = root .. "/.busted"
   local ok, cfg = pcall(dofile, path)
@@ -143,8 +121,6 @@ local function load_config(root)
   return cfg
 end
 
--- 车道分段：连续的、可以并跑的 ROOT 合成一段；不能并跑的 ROOT 各自成段（段内可以多个）。
--- 段序与 .busted 的 ROOT 顺序一致；跨段是有先后的，段内分片是并发的。
 local function segments_of(task)
   local segments = {}
   for _, dir in ipairs(task.ROOT) do
@@ -159,8 +135,6 @@ local function segments_of(task)
   return segments
 end
 
--- SERIAL_ROOTS 的键抄的是 .busted ROOT 的目录字面量：车道改名或换目录后这里会静默失配，
--- 本该串行的段就会悄悄并行，回到跨进程抢写固定路径。所以每次并行前核对一遍。
 local function stale_serial_roots(cfg)
   local seen = {}
   for _, task in pairs(cfg) do
@@ -176,8 +150,6 @@ local function stale_serial_roots(cfg)
   return stale
 end
 
--- lane 级可以覆盖 _all 的发现口径：busted 是 _all 与任务级合并、任务级优先，
--- 这里只看 _all 会在车道写了 pattern/recursive 时与 busted 自己的发现分叉（静默少跑）。
 local function lane_setting(task, all, key, default)
   local value = task[key]
   if value == nil then value = all[key] end
@@ -185,7 +157,6 @@ local function lane_setting(task, all, key, default)
   return value
 end
 
--- 一个 ROOT 下的测试文件（相对仓库根，按名排序）。
 -- 发现口径对齐 busted 2.3.0 的 test_file_loader：recursive=false 只看一级文件，
 -- basename 命中 pattern 才算（busted 是 basename:find(pattern)，不是整条路径），再由 lua 加载器认 .lua。
 -- busted 版本固定为 2.3.0，升级时要跟着复核这里的文件发现口径。
@@ -216,8 +187,6 @@ local function root_files(root, dir, recursive, pattern)
   return files
 end
 
--- LPT 装箱：大文件先落，每次都进当前最轻的分片。权重取文件字节数——现算、不会过期，
--- 与用例体量的相关性也够用；并行只追求分片大小大致均衡，不据此推断单文件耗时。
 local function shard(root, files, jobs)
   local weighted = {}
   for _, file in ipairs(files) do
@@ -241,14 +210,10 @@ local function shard(root, files, jobs)
   return buckets
 end
 
--- busted 的汇总行：`12 successes / 0 failures / 0 errors / 0 pending : 0.123 seconds`。
 local SUMMARY = "(%d+) successes? / (%d+) failures? / (%d+) errors? / (%d+) pending : ([%d%.]+) second"
 
--- 取最后一次命中：分片输出里本该只有一条，留出「输出里恰好引用了这句话」的余地。
 local function summary_of(text)
   local found
-  -- 第 5 个捕获（各分片自报的秒数）只用来确认这一行是汇总行：分片互相争用，求和没有意义，
-  -- 末行的 T 用本进程的墙钟差值。
   for successes, failures, errors, pending in text:gmatch(SUMMARY) do
     found = {
       successes = tonumber(successes),
@@ -273,9 +238,6 @@ local function is_clean_pass(code, output)
   return sum ~= nil and sum.failures == 0 and sum.errors == 0
 end
 
--- 分片并跑：先全部起来，再按完成顺序收。哪片先完就先打哪片，失败现场不必等别的分片。
--- 分片卡死时 done.txt 永不出现，整段受 shard_timeout 墙钟上限保护（缺省 120s），
--- 超时分片按崩溃计（code=nil → 无汇总行 → errors+1），打印其文件清单并保留日志目录。
 local function run_shards(root, tmp_dir, plans, compact, shard_timeout)
   local timeout = shard_timeout or M.DEFAULT_SHARD_TIMEOUT
   local started = os.clock()
@@ -315,7 +277,6 @@ local function run_shards(root, tmp_dir, plans, compact, shard_timeout)
           local clean = is_clean_pass(code, item.output)
           local header = string.format("--- 分片 %d/%d（%d 个文件）退出码 %d ---",
             item.index, #items, item.count, code)
-          -- 失败的分片留日志目录，成功的不留（tmp/ 不堆东西）。
           if code ~= 0 then
             header = header .. "\n--- 日志目录 " .. item.handle.dir .. " ---"
           else
@@ -327,7 +288,6 @@ local function run_shards(root, tmp_dir, plans, compact, shard_timeout)
         end
       end
     end
-    -- 50 ms 一轮：分片是秒级的，多等几十毫秒不影响墙钟，却少空转一些。
     if finished < #items then seam.sleep(50) end
   end
   return items
@@ -359,7 +319,6 @@ function M.main(args, env)
   local base_argv = { busted, "--run=" .. opts.lane }
   for _, a in ipairs(opts.rest) do base_argv[#base_argv + 1] = a end
 
-  -- 串行：缺省保持原来的行为（直接透传到控制台）；--compact 时捕获输出，通过仅打末行汇总，失败全量打印。
   if opts.jobs <= 1 then
     if not opts.compact then
       if seam.spawn({ argv = base_argv, cwd = root, env = child_env() }) ~= 0 then return exit_code.FAILURE end
@@ -385,7 +344,6 @@ function M.main(args, env)
     return exit_code.OK
   end
 
-  -- 并行：busted 的 ROOT 参数交给分片后就没法按车道发现文件了，宁可报用法错误也不猜。
   -- 只拦「确实是路径」的参数：busted 还有空格取值的写法（如 `--filter pat`），值不以 - 开头，
   -- 按「不以 - 开头就是 ROOT」判会把人引到错误的改法上。
   for _, a in ipairs(opts.rest) do
@@ -419,8 +377,6 @@ function M.main(args, env)
   -- 墙钟用 os.clock：本仓只跑 Windows（ADR-0002），MSVC 的 clock() 是「进程启动至今的墙钟」而不是
   -- CPU 时间（实测空跑 ping 2 秒差值 2.07）。os.time 只有整秒，2.7 秒的运行会被写成 2 秒。
   local started = os.clock()
-  -- crashed 计入 errors：分片没跑完（busted 起不来、Lua 崩溃、被信号打断）时输出里没有汇总行，
-  -- 此时宁可让末行难看，也不能让它看起来全绿。
   local totals = { successes = 0, failures = 0, errors = 0, pending = 0, crashed = 0 }
   local failed = false
 
@@ -441,7 +397,6 @@ function M.main(args, env)
   for _, segment in ipairs(segments_of(task)) do
     local dirs = table.concat(segment.roots, ", ")
     if segment.blocked then
-      -- 串行段：一条命令跑这段的全部 ROOT（busted 自己发现文件），输出收齐再打，好让末行能聚合它。
       if not opts.compact then
         io.stdout:write(string.format("--- 串行段 %s（%s）---\n", dirs, segment.blocked))
       end
@@ -487,8 +442,6 @@ function M.main(args, env)
     end
   end
 
-  -- 提示写在契约行之前、走 stdout：末行必须始终是契约行（`2>&1` 收流时也一样），
-  -- 崩片场景恰恰最需要那行被脚本判读。
   if totals.crashed > 0 then
     io.stdout:write(string.format("test: %d 个分片没有输出汇总行（没跑完或超时），已计入 errors\n", totals.crashed))
   end

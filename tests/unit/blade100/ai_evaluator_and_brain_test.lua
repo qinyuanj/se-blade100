@@ -1,4 +1,3 @@
--- ArenaBotBrain 深模块可观察行为单测（意图决策、迟滞防抖、无敌罩约束 R-066、主动持有道具 R-067 与眩晕禁动 R-061）
 local Config = require("common.kernel.api").Config
 local Stats = require("common.kernel.api").Stats
 local Rng = require("server.core.api").Rng
@@ -8,7 +7,6 @@ local ArenaBotBrain = require("server.ai_bots.api").ArenaBotBrain
 
 local INTENT = AiConfig.INTENT
 
----构造符合 Stats / StateMatrix 契约的离线玩家状态表
 local function make_player(opts)
   opts = opts or {}
   local perm = Stats.copy_stats(opts.permStats, Config.MAX_PERM_STEPS)
@@ -43,7 +41,6 @@ local function make_player(opts)
   }
 end
 
----构造玩家空间快照
 local function make_snap(player, x, z, y)
   local rOut = Config.BODY_RADIUS + (player.stats and player.stats.bladeLength or Config.BASE_BLADE_LENGTH)
   return {
@@ -56,7 +53,6 @@ local function make_snap(player, x, z, y)
   }
 end
 
----通过唯一 SpatialGrid 构造离线 worldView
 local function make_world(opts)
   opts = opts or {}
   local playerGrid = SpatialGrid.rebuild_snapshots(SpatialGrid.new(), opts.snaps or {})
@@ -92,7 +88,6 @@ describe("ArenaBotBrain deep module surface & observable intent decisions", func
     local rng1 = Rng.new(1001)
     local rng2 = Rng.new(1001)
 
-    -- 1) 0 刀残血遇近敌 -> Flee
     local botWeak = make_player({ userId = "__bot_flee", health = 40, blades = { 0, 0, 0 } })
     local enemyStrong = make_player({ userId = "p1", runStats = { lv = 2, cnt = 1 }, health = 100 })
     local botWeakSnap = make_snap(botWeak, 0.0, 0.0)
@@ -110,7 +105,6 @@ describe("ArenaBotBrain deep module surface & observable intent decisions", func
     assert.is_near(d1.moveX, d2.moveX, 1e-12)
     assert.is_near(d1.moveZ, d2.moveZ, 1e-12)
 
-    -- 2) 满配优势遇 0 刀残血弱敌 -> Engage
     local botStrong = make_player({
       userId = "__bot_eng",
       runStats = { lv = 5, cnt = 3, len = 2 },
@@ -151,8 +145,6 @@ describe("ArenaBotBrain deep module surface & observable intent decisions", func
 
   it("standard 残刀持 Potion 比无药更敢保留战意，novice 不折算恢复药战力", function()
     local now = 20.0
-    -- 满刀上限高（5 刀 lv5）但当前仅剩 1 把残刀，面对中等近敌：
-    -- 无药 standard 判定劣势 Flee；持 Potion 时 standard 折算满状态战力转为 Engage；novice 不折算仍 Flee
     local enemy = make_player({ userId = "p_mid", health = 80, blades = { 15, 15, 0 } })
     local enemySnap = make_snap(enemy, 10.0, 0.0)
 
@@ -185,7 +177,6 @@ describe("ArenaBotBrain deep module surface & observable intent decisions", func
     assert.are.equal(INTENT.FLEE, outStdNo.intent)
     assert.are.equal(INTENT.ENGAGE, outStdYes.intent)
 
-    -- novice 不折算恢复药战力：无药与持药均 Flee
     local stNovNo = ArenaBotBrain.create_state("__bot_np", "novice", "brawler", Rng.new(111))
     local stNovYes = ArenaBotBrain.create_state("__bot_wp", "novice", "brawler", Rng.new(111))
     local outNovNo = ArenaBotBrain.decide(snapNoPot, stNovNo, worldNoPot, now, 0, Rng.new(111))
@@ -203,7 +194,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local bot = make_player({ userId = "__bot_hyst", health = 100 })
     local botSnap = make_snap(bot, 0.0, 0.0)
 
-    -- t = 10.0s：先锁定 FarmIce
     local worldIce = make_world({
       snaps = { botSnap },
       iceBlocks = { { id = 1, kind = Config.ICE_KIND.NORMAL, x = 8.0, z = 0.0, hp = 30, maxHp = 30 } },
@@ -211,7 +201,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local out1 = ArenaBotBrain.decide(botSnap, aiState, worldIce, 10.0, 0, rng)
     assert.are.equal(INTENT.FARM_ICE, out1.intent)
 
-    -- t = 10.2s（小于 INTENT_MIN_HOLD_SEC = 0.75s）：较远处出现掉落物，分差不大时保持 FarmIce 不抽搐
     local worldIceAndFarDrop = make_world({
       snaps = { botSnap },
       iceBlocks = { { id = 1, kind = Config.ICE_KIND.NORMAL, x = 8.0, z = 0.0, hp = 30, maxHp = 30 } },
@@ -220,7 +209,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local out2 = ArenaBotBrain.decide(botSnap, aiState, worldIceAndFarDrop, 10.2, 0, rng)
     assert.are.equal(INTENT.FARM_ICE, out2.intent)
 
-    -- t = 10.3s（仍在最小保持期内）：突然 0 刀且强敌贴近至 8m，必须立即打破保持期切为 Flee
     bot.blades = { 0, 0, 0 }
     local strongEnemy = make_player({ userId = "p_boss", runStats = { lv = 4, cnt = 2 }, health = 100 })
     local enemySnap = make_snap(strongEnemy, 8.0, 0.0)
@@ -240,7 +228,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
       userId = "__bot_shield",
       runStats = { lv = 6, cnt = 3, len = 2 },
       health = 100,
-      shieldEnd = now + 3.0, -- 剩余 3.0s > 0.8s
+      shieldEnd = now + 3.0,
     })
     local weakEnemy = make_player({
       userId = "p_leader",
@@ -260,7 +248,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outShielded = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now, 0, rng)
     assert.is_true(outShielded.intent == INTENT.FARM_ICE or outShielded.intent == INTENT.LOOT_ORB)
 
-    -- 当 shieldRemain <= 0.8s（剩余 0.5s）且无冰块干扰时，恢复进攻选 Engage
     bot.shieldEnd = now + 0.5
     local worldFightOnly = make_world({
       snaps = { botSnap, enemySnap },
@@ -276,7 +263,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
 
     local bot = make_player({
       userId = "__bot_pot",
-      runStats = { cnt = 2 }, -- 共 5 把刀
+      runStats = { cnt = 2 },
       health = 100,
       heldItem = Config.HELD_ITEM.POTION,
     })
@@ -287,16 +274,13 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
 
     local aiState = ArenaBotBrain.create_state("__bot_pot", "elite", "brawler", rng)
 
-    -- 满血满刀不应空喝
     local outFull = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
     assert.is_false(outFull.castItem)
 
-    -- 残血遇敌应立即喝药
     bot.health = 20
     local outLowHp = ArenaBotBrain.decide(botSnap, aiState, world, now + 1.0, 0, rng)
     assert.is_true(outLowHp.castItem)
 
-    -- 满血但 elite 残刀（存活 <= 35%，5 把刀只剩 1 把）遇敌也应触发喝药
     bot.health = 100
     bot.blades = { 10, 0, 0, 0, 0 }
     local outLowBlade = ArenaBotBrain.decide(botSnap, aiState, world, now + 2.0, 0, rng)
@@ -323,11 +307,9 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
 
     local aiState = ArenaBotBrain.create_state("__bot_fb", "standard", "brawler", rng)
 
-    -- 敌人无敌：严禁空放震撼弹
     local outShielded = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
     assert.is_false(outShielded.castItem)
 
-    -- 敌人解除无敌且进入射程：触发震撼弹
     shieldedEnemy.shieldEnd = 0.0
     local outVuln = ArenaBotBrain.decide(botSnap, aiState, world, now + 1.0, 0, rng)
     assert.is_true(outVuln.castItem)
@@ -356,7 +338,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outShielded = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
     assert.is_false(outShielded.castItem)
 
-    -- 解除无敌，触发冰雪球
     enemy.shieldEnd = 0.0
     local outSnow = ArenaBotBrain.decide(botSnap, aiState, world, now + 1.0, 0, rng)
     assert.is_true(outSnow.castItem)
@@ -366,7 +347,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local now = 70.0
     local rng = Rng.new(304)
 
-    -- Bot 处于靠近 +X 边界的 (194, 0)，强敌在 (189, 0) 逼近，但往 +X 会撞 +200 空气墙
     local bot = make_player({
       userId = "__bot_tp",
       health = 45,

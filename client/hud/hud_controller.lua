@@ -1,4 +1,3 @@
--- 客户端战斗 HUD、主动道具释放与控制状态提示控制器
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
@@ -121,7 +120,6 @@ function HudController:on_fx_message(payload)
   end
 end
 
----客户端发起主动持有道具释放（本地校验死亡/眩晕拦截并经 Intent 通道上报服务端）
 function HudController:request_use_held_item(dir)
   local s = self.hudStats
   if not s or not s.heldItem or s.heldItem == "" then
@@ -209,7 +207,6 @@ function HudController:open_leaderboard_tab(boardKey)
   return self.leaderboards.boards[boardKey]
 end
 
----获取当前死亡等待商城条目列表（含满档置灰状态）
 function HudController:get_shop_items()
   if self.respawnState and self.respawnState.shopItems then
     return self.respawnState.shopItems
@@ -219,7 +216,6 @@ function HudController:get_shop_items()
   return Protocol.build_shop_items(s.permStats, s.permRespawnCharmCount, isDead)
 end
 
----查找指定商品条目当前状态
 function HudController:get_shop_item(goodsId)
   if not goodsId then
     return nil
@@ -232,7 +228,6 @@ function HudController:get_shop_item(goodsId)
   return nil
 end
 
----判断商城按钮是否应当置灰禁用（达到上限或当前状态不可购买）
 function HudController:is_shop_item_disabled(goodsId)
   local item = self:get_shop_item(goodsId)
   if not item then
@@ -241,7 +236,6 @@ function HudController:is_shop_item_disabled(goodsId)
   return item.disabled == true
 end
 
----客户端发起商城购买请求（满档置灰直接拦截；付费复活先发 PauseRespawnTimer 暂停锁）
 function HudController:request_buy_shop_item(goodsId)
   local item = self:get_shop_item(goodsId)
   if not item then
@@ -267,7 +261,6 @@ function HudController:request_buy_shop_item(goodsId)
   return true, nil
 end
 
----客户端快捷发起乐园币复活或金豆保级复活支付
 function HudController:request_paid_respawn(modeOrGoodsId)
   local goodsId = modeOrGoodsId
   if modeOrGoodsId == Config.RESPAWN_MODE.COIN then
@@ -278,7 +271,6 @@ function HudController:request_paid_respawn(modeOrGoodsId)
   return self:request_buy_shop_item(goodsId)
 end
 
----客户端取消付费复活支付，通知服务端解除倒计时暂停锁
 function HudController:cancel_paid_respawn()
   if self.host.send_intent then
     return self.host.send_intent({
@@ -322,7 +314,6 @@ local function advance_hud_timer(s, field, dt)
   return true, changed
 end
 
----在客户端渲染帧推进战斗态倒计时与本地复活倒计时显示（仅在展示刻度或阈值变化时通知 UI，服务端下发时覆盖校准）
 function HudController:step(dt)
   if type(dt) ~= "number" or dt <= 0.0 or dt ~= dt or dt >= math.huge then
     return
@@ -408,7 +399,6 @@ function HudController:step(dt)
   end
 end
 
----基于本地角色实时属性截止时间戳校准 HUD 控制与重铸倒计时（避免外部直接修改 hudStats）
 function HudController:sync_live_timers(now, dt, shieldEnd, stunEnd, slowEnd, reforgeEnd)
   local hasLiveEndAttrs = (type(shieldEnd) == "number")
     or (type(stunEnd) == "number")

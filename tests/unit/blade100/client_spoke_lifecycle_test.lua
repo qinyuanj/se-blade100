@@ -1,4 +1,3 @@
--- ClientInit Spoke 连接生命周期、单次同步刷新、回调重入、面板级异常隔离与归零专项测试
 local Config = require("common.kernel.api").Config
 local Spoke = require("common.packages.spoke.api")
 local ClientInit = require("client.app.api").Bootstrap
@@ -322,7 +321,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
 
       lastTrees = renderer._trees
       ClientInit.Destroy()
-      -- 重复 Destroy 幂等安全
       ClientInit.Destroy()
 
       assert.are.equal(0, fx.frameSignal:count(), "round " .. round .. " FrameUpdate 未归零")
@@ -362,7 +360,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       return origMini(selfView, leader, boards, uid)
     end
 
-    -- 1. 先进入死亡状态显示复活面板
     fx.stateSignal:Fire({
       kind = "respawn_state",
       serverTime = 100.0,
@@ -375,7 +372,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_true(fx.byName.mask_respawn.Visible, "事件返回即同步可见")
     assert.are.equal(1, respawnCalls)
 
-    -- 2. 下发存活态 hud_stats：同包同时触发 update_hud 与 update_respawn_ui，经 spoke.batch 合并后 Respawn 仅刷新 1 次
     respawnCalls = 0
     fx.stateSignal:Fire({
       kind = "hud_stats",
@@ -390,7 +386,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(1, respawnCalls, "同包 hud_stats + respawn 隐藏应合并为 1 次 UpdateRespawn")
     assert.is_false(fx.byName.mask_respawn.Visible, "事件返回即同步隐藏复活面板")
 
-    -- 3. room_leaderboards 同包同时写 leaderState 与 leaderboards：MiniBoard 合并仅刷新 1 次且同步可见
     miniBoardCalls = 0
     local Protocol = require("common.protocol.api").Protocol
     fx.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
@@ -437,7 +432,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, fx.stateSignal:count())
     assert.are.equal(0, fx.localChar._totalAttrConnCount())
 
-    -- 再次启动并在回调内重入热切换 Init.start 到全新环境 fx2
     local fx2 = make_env({ isStudio = true, startTime = 200.0 })
     local renderer2 = ClientInit.start({ env = fx.env, isStudio = true })
     local reloaded = nil
@@ -470,7 +464,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     }
     local renderer = ClientInit.start({ env = fx.env, isStudio = true, logger = silentLogger })
 
-    -- 令 RespawnView 首次收到 respawn_state 时抛出异常
     renderer.views.respawn.UpdateRespawn = function()
       error("simulated respawn panel failure")
     end
@@ -510,7 +503,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_nil(renderer._trees.session.fault)
     assert.is_nil(renderer._trees.clientHost.fault)
 
-    -- 故障之后下发 hud_stats 与 room_leaderboards，其余面板仍照常响应
     fx.stateSignal:Fire({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -542,7 +534,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     fx.frameSignal:Fire()
     assert.is_true(fx.localChar._totalAttrConnCount() > 0)
 
-    -- 切换本地角色到 charB，旧 charA 连接必须立刻归零
     local charB = make_attr_char("Player_p1_respawn", default_char_attrs())
     fx.localPlayer.Character = charB
     fx.set_time(100.1)
@@ -550,13 +541,11 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, fx.localChar._totalAttrConnCount(), "切换角色后旧角色属性监听须立即 drop 归零")
     assert.is_true(charB._totalAttrConnCount() > 0)
 
-    -- 角色清空为 nil，charB 连接归零
     fx.localPlayer.Character = nil
     fx.set_time(100.2)
     fx.frameSignal:Fire()
     assert.are.equal(0, charB._totalAttrConnCount())
 
-    -- 验证 update_leader_arrow 直调路径不触发 HudView:UpdateHud
     local hudCalls = 0
     local origHud = renderer.views.hud.UpdateHud
     renderer.views.hud.UpdateHud = function(selfView, hs, mask, now)
@@ -661,12 +650,10 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(15, attrs1[Config.ATTRS.MASK])
     assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
-    -- 同帧拉取渲染快照复用同一份属性监听，连接数不翻倍
     local inputs = adapter.get_player_render_inputs(0.0, 0.0)
     assert.is_true(#inputs >= 1)
     assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
-    -- 实时事件更新透传到同一缓存表
     fx.localChar:SetAttribute(Config.ATTRS.MASK, 7)
     assert.are.equal(7, adapter.get_local_char_attrs()[Config.ATTRS.MASK])
 
@@ -686,7 +673,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     fx.frameSignal:Fire()
     assert.is_true(fx.botUnit._totalAttrConnCount() > 0)
 
-    -- 模拟引擎直接从 World 移除整个 BotContainer 而不逐子触发 ChildRemoved
     local oldContainer = fx.botUnit.Parent
     oldContainer.Parent = nil
     fx.worldChildRemoved:Fire(oldContainer)
@@ -694,7 +680,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, fx.botChildAdded:count())
     assert.are.equal(0, fx.botChildRemoved:count())
 
-    -- 模拟重建全新 BotContainer 并装入新 botUnit2
     local botUnit2 = make_attr_char("Bot_2", default_char_attrs())
     botUnit2:SetAttribute(Config.ATTRS.IS_BOT, true)
     botUnit2:SetAttribute(Config.ATTRS.UNIT_ID, Config.BOT_USER_PREFIX .. "2")

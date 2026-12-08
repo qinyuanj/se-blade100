@@ -19,15 +19,13 @@ describe("blade100 held items & 5x5 state matrix", function()
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
-    -- 先制造残血与碎刀、重铸倒计时
     p1.health = 45
     p1.blades[2] = 0
     p1.blades[3] = 4
     p1.reforgeEnd = 20.0
     rt:_sync_player(p1, host.now())
-    assert.are.equal(5, char1.attrs.B_Mask) -- 1 + 4 = 5
+    assert.are.equal(5, char1.attrs.B_Mask)
 
-    -- 拾取 Teleport，再被 Potion 静默替换：均不触发回满刀
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
     rt:_sync_player(p1, host.now())
     assert.are.equal("Teleport", char1.attrs.B_HeldItem)
@@ -40,7 +38,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(5, char1.attrs.B_Mask)
     assert.are.equal(45, char1.controller.health)
 
-    -- 主动释放恢复药：回满血与全部刀槽，清重铸，并消耗道具
     local res = rt:on_intent("p1", { kind = "UseHeldItem" })
     assert.is_true(res.used)
     assert.are.equal("Potion", res.itemId)
@@ -50,14 +47,12 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.same({ 10, 10, 10 }, p1.blades)
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
 
-    -- 满血满刀再次拾取恢复药并释放：仍允许消耗释放
     Stats.apply_held_item(p1, Config.HELD_ITEM.POTION)
     rt:_sync_player(p1, host.now())
     local fullRes = rt:on_intent("p1", { kind = "UseHeldItem" })
     assert.is_true(fullRes.used)
     assert.are.equal("", char1.attrs.B_HeldItem)
 
-    -- 无持有道具时再次释放：安全拒收
     local emptyRes = rt:on_intent("p1", { kind = "UseHeldItem" })
     assert.is_false(emptyRes.used)
     assert.are.equal("no_held_item", emptyRes.reason)
@@ -73,14 +68,12 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:on_player_join("far", "Far")
     rt:on_player_join("shielded", "Shielded")
 
-    -- 让 caster/near/edge/far 无敌失效；shielded 保留无敌
     host:set_time(15.0)
     rt:_step_status_timers(15.0)
     local pShielded = rt:get_player("shielded")
     pShielded.shieldEnd = 25.0
     rt:_sync_player(pShielded, 15.0)
 
-    -- 将 near 升满移速 (+90% -> 11.4 m/s)
     local pNear = rt:get_player("near")
     for _ = 1, 9 do
       Stats.apply_upgrade(pNear, Config.UPGRADE_TYPE.WALK_SPEED, 15.0)
@@ -90,8 +83,8 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     host:set_player_position("caster", 0.0, 2.0, 0.0)
     host:set_player_position("near", 10.0, 2.0, 0.0)
-    host:set_player_position("edge", 30.0, 2.0, 0.0) -- 精确 30.0m 边界应命中
-    host:set_player_position("far", 30.1, 2.0, 0.0) -- 超过 30m 应不受影响
+    host:set_player_position("edge", 30.0, 2.0, 0.0)
+    host:set_player_position("far", 30.1, 2.0, 0.0)
     host:set_player_position("shielded", 5.0, 2.0, 0.0)
 
     local pCaster = rt:get_player("caster")
@@ -101,28 +94,22 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(res.used)
     assert.are.equal("Snowball", res.itemId)
     assert.are.equal("", host:get_character("caster").attrs.B_HeldItem)
-    -- 释放者自身不受影响
     assert.are.equal(0.0, host:get_character("caster").attrs.B_SlowEnd)
     assert.is_near(6.0, host:get_character("caster").controller.walkSpeed, 1e-9)
-    -- near 满移速独立乘区 0.5x -> 5.7 m/s，持续 10s
     assert.is_near(25.0, host:get_character("near").attrs.B_SlowEnd, 1e-9)
     assert.is_near(5.7, host:get_character("near").controller.walkSpeed, 1e-9)
-    -- edge 30m 边界命中
     assert.is_near(25.0, host:get_character("edge").attrs.B_SlowEnd, 1e-9)
     assert.is_near(3.0, host:get_character("edge").controller.walkSpeed, 1e-9)
-    -- far 与 shielded 均不受影响
     assert.are.equal(0.0, host:get_character("far").attrs.B_SlowEnd)
     assert.is_near(6.0, host:get_character("far").controller.walkSpeed, 1e-9)
     assert.are.equal(0.0, host:get_character("shielded").attrs.B_SlowEnd)
 
-    -- 推进 2.0s 后再次对 near 释放冰雪球：仅刷新剩余时间为 10.0s (17+10=27)，不叠加时长也不叠乘为 2.85 m/s
     host:tick_frames(rt, 60, 1 / 30)
     Stats.apply_held_item(pCaster, Config.HELD_ITEM.SNOWBALL)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_near(27.0, host:get_character("near").attrs.B_SlowEnd, 1e-6)
     assert.is_near(5.7, host:get_character("near").controller.walkSpeed, 1e-9)
 
-    -- 推进 10.0s 到期后恢复 11.4 m/s
     host:tick_frames(rt, 300, 1 / 30)
     assert.are.equal(0.0, host:get_character("near").attrs.B_SlowEnd)
     assert.is_near(11.4, host:get_character("near").controller.walkSpeed, 1e-9)
@@ -162,26 +149,21 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(28.0, vChar.attrs.B_StunEnd, 1e-9)
     assert.are.equal(0.0, vChar.controller.walkSpeed)
     assert.is_false(vChar.controller.states.Jumping)
-    -- 刀阵转速保持自转不归零
     assert.is_near(omegaBefore, vChar.attrs.B_Omega, 1e-9)
-    -- 释放者、无敌者、超距者未受影响
     assert.are.equal(0.0, host:get_character("caster").attrs.B_StunEnd)
     assert.are.equal(0.0, host:get_character("shielded").attrs.B_StunEnd)
     assert.are.equal(0.0, host:get_character("far").attrs.B_StunEnd)
 
-    -- 眩晕期间禁止释放主动道具且不消耗持有道具
     local blockedRes = rt:on_intent("victim", { kind = "UseHeldItem" })
     assert.is_false(blockedRes.used)
     assert.are.equal("stunned", blockedRes.reason)
     assert.are.equal("Potion", vChar.attrs.B_HeldItem)
 
-    -- 推进 1.0s 再补一发震撼弹：刷新到 now + 3.0 = 29.0s，不叠加成 5.0s
     host:tick_frames(rt, 30, 1 / 30)
     Stats.apply_held_item(pCaster, Config.HELD_ITEM.FLASHBANG)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_near(29.0, vChar.attrs.B_StunEnd, 1e-6)
 
-    -- 到期后恢复移速、跳跃与主动道具释放能力
     host:tick_frames(rt, 90, 1 / 30)
     assert.are.equal(0.0, vChar.attrs.B_StunEnd)
     assert.is_near(6.0, vChar.controller.walkSpeed, 1e-9)
@@ -215,9 +197,8 @@ describe("blade100 held items & 5x5 state matrix", function()
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
     host:set_player_position("p1", 10.0, 2.0, 0.0)
-    host:set_player_forward("p1", 0.0, 1.0) -- 默认面向 +Z
+    host:set_player_forward("p1", 0.0, 1.0)
 
-    -- 1) 无阻挡 + 客户端零向量回退服务端前向 (+Z) -> 瞬移至 (10, 2, 10) 并附带 0.2s 落点保护
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
     local res1 = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 0, z = 0 } })
     assert.is_true(res1.used)
@@ -228,17 +209,15 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(10.0, z1, 1e-9)
     assert.is_near(5.2, char1.attrs.B_ShieldEnd, 1e-9)
 
-    -- 0.2s 保护期内免疫震撼弹（t=5.1），0.2s 过期后（t=5.2）可正常受影响
     host:set_time(5.1)
     host:set_player_position("caster", 12.0, 2.0, 10.0)
     Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.are.equal(0.0, char1.attrs.B_StunEnd)
 
-    host:tick_frames(rt, 4, 1 / 30) -- 推进到 ~5.233s 保护期过期
+    host:tick_frames(rt, 4, 1 / 30)
     assert.are.equal(0.0, char1.attrs.B_ShieldEnd)
 
-    -- 2) 遇前方 5m 静态障碍物射线截断退回 0.8m -> 仅前移 4.2m；且已有减速不被传送清除
     local tNow = host.now()
     Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
     rt:on_intent("caster", { kind = "UseHeldItem" })
@@ -249,16 +228,14 @@ describe("blade100 held items & 5x5 state matrix", function()
       return { hit = true, x = ox + 5.0, y = oy, z = oz, distance = 5.0 }
     end
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
-    local res2 = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 3.0, z = 0.0 } }) -- 归一化 (+1, 0)
+    local res2 = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 3.0, z = 0.0 } })
     assert.is_true(res2.used)
     local x2, _, z2 = host.get_player_position("p1")
     assert.is_near(14.2, x2, 1e-9)
     assert.is_near(10.0, z2, 1e-9)
-    -- 传送后减速保持！
     assert.is_near(tNow + 10.0, char1.attrs.B_SlowEnd, 1e-6)
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
 
-    -- 3) 贴近障碍物 (< 0.8m) 不倒穿墙；无命中时钳制在 [-200, 200]^2 边界内；不覆写更长无敌罩
     host:set_player_position("p1", 196.0, 2.0, 0.0)
     p1.shieldEnd = host.now() + 8.0
     p1.slowEnd = 0.0
@@ -297,7 +274,6 @@ describe("blade100 held items & 5x5 state matrix", function()
       }
     end
 
-    -- 1) 无敌罩行：叠加封顶 15s、免疫眩晕/减速/伤害、不可伤人或撞刀、允许破冰与传送
     local pS = make_player("s")
     StateMatrix.apply_shield(pS, 5.0, 10.0)
     assert.is_true(StateMatrix.is_shielded(pS, 10.0))
@@ -307,14 +283,13 @@ describe("blade100 held items & 5x5 state matrix", function()
     local s2 = StateMatrix.apply_shield(pS, 10.0, 10.0)
     assert.is_near(25.0, s2.shieldEnd, 1e-9)
     local s3 = StateMatrix.apply_shield(pS, 10.0, 10.0)
-    assert.is_near(25.0, s3.shieldEnd, 1e-9) -- 封顶 15s
+    assert.is_near(25.0, s3.shieldEnd, 1e-9)
     assert.is_false(StateMatrix.apply_stun(pS, 3.0, 11.0).applied)
     assert.is_false(StateMatrix.apply_slow(pS, 10.0, 11.0).applied)
     local dmgShield = StateMatrix.apply_damage(pS, 999, 11.0)
     assert.is_false(dmgShield.applied)
     assert.are.equal(100, pS.health)
 
-    -- 2) 眩晕行 + 减速行并存与无敌净化
     local pCtrl = make_player("ctrl")
     StateMatrix.apply_slow(pCtrl, 10.0, 0.0)
     StateMatrix.apply_stun(pCtrl, 3.0, 0.0)
@@ -327,14 +302,12 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(okUse)
     assert.are.equal("stunned", whyUse)
 
-    -- 3.0s 后眩晕过期，减速 (剩余 7s) 依然有效
     StateMatrix.step_timers(pCtrl, 3.0)
     assert.is_false(StateMatrix.is_stunned(pCtrl, 3.0))
     assert.is_true(StateMatrix.is_slowed(pCtrl, 3.0))
     assert.is_near(3.0, StateMatrix.effective_walk_speed(pCtrl, 3.0), 1e-9)
     assert.is_true(StateMatrix.can_jump(pCtrl, 3.0))
 
-    -- 重新加眩晕与减速后，获得无敌罩立即同时净化两者
     StateMatrix.apply_stun(pCtrl, 3.0, 3.5)
     local purifyOut = StateMatrix.apply_shield(pCtrl, 10.0, 4.0)
     assert.is_true(purifyOut.purifiedStun)
@@ -343,7 +316,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(StateMatrix.is_slowed(pCtrl, 4.0))
     assert.is_near(6.0, StateMatrix.effective_walk_speed(pCtrl, 4.0), 1e-9)
 
-    -- 3) 死亡清态与 Dead 行：正常扣血致死清除眩晕/减速/无敌并拒收道具，Dead 忽略所有增益与控制
     local pVictim = make_player("v")
     StateMatrix.apply_slow(pVictim, 10.0, 0.0)
     StateMatrix.apply_stun(pVictim, 3.0, 0.0)
@@ -367,7 +339,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
     local rt = Runtime.new(host)
 
-    -- 刷出一批冰封，找一个稀有冰封
     rt:on_player_join("seed", "Seed")
     local rareIce = nil
     while not rareIce do
@@ -381,7 +352,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     end
     rt:on_player_leave("seed")
 
-    -- 先用临时玩家将稀有冰封削减至 10 HP（剩 1 刀击破）
     rt:on_player_join("prep", "Prep")
     host:set_player_position("prep", rareIce.x - 2.0, rareIce.y, rareIce.z)
     while host:get_ice_blocks()[rareIce.id].hp > 10 do
@@ -400,7 +370,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_player_position("hero", rareIce.x - 2.0, rareIce.y, rareIce.z)
     host:set_player_position("caster", rareIce.x, rareIce.y, rareIce.z + 5.0)
 
-    -- 先给 hero 挂持有道具并施加眩晕 + 减速
     Stats.apply_held_item(pHero, Config.HELD_ITEM.POTION)
     pHero.health = 60
     Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
@@ -410,13 +379,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, hChar.controller.walkSpeed)
     assert.is_false(hChar.controller.states.Jumping)
 
-    -- 预设稀有冰块前置 roll 为道具 7（shield）
     local rtIce = rt.iceBlocks[rareIce.id]
     rtIce.rewardKind = "upgrade"
     rtIce.rewardId = "shield"
     rtIce.rewardType = Config.UPGRADE_TYPE.SHIELD
 
-    -- 眩晕期间刀阵继续自转并击破稀有冰封，生成护盾世界掉落物
     local thetaBefore = Geometry.base_angle(pHero.anchor, host.now())
     local steps = 0
     while host:get_ice_blocks()[rareIce.id] and steps < 45 do
@@ -428,11 +395,10 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(Geometry.angle_diff(thetaBefore, thetaAfter) > 0.04)
     assert.is_nil(host:get_ice_blocks()[rareIce.id])
 
-    -- 度过 0.45s 防瞬吸锁定期后本体触碰护盾掉落物，立即净化眩晕与减速，恢复跳跃、满速与施法
     local _, shieldDrop = next(rt:get_world_drops())
     assert.is_not_nil(shieldDrop)
     assert.are.equal("shield", shieldDrop.rewardId)
-    host:tick_frames(rt, 15, 1 / 30) -- 0.50s > 0.45s 防瞬吸
+    host:tick_frames(rt, 15, 1 / 30)
     host:set_player_position("hero", shieldDrop.x, shieldDrop.y, shieldDrop.z)
     host:tick_frames(rt, 1, 1 / 30)
 
@@ -442,7 +408,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(6.0, hChar.controller.walkSpeed, 1e-9)
     assert.is_true(rt:on_intent("hero", { kind = "UseHeldItem" }).used)
 
-    -- 进入 Dead 后持有道具不可再释放
     Stats.apply_held_item(pHero, Config.HELD_ITEM.TELEPORT)
     StateMatrix.enter_dead_state(pHero)
     rt:_sync_player(pHero, host.now())
@@ -505,7 +470,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     }
     snapshots = { snap }
 
-    -- 帧1：眩晕优先于减速显示 stun 菲涅尔；头顶创建 1 个冰雪球挂件
     renderer:on_frame()
     assert.are.equal(1, #createdHeld)
     assert.is_true(createdHeld[1].visible)
@@ -513,7 +477,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(createdHeld[1].spec.y > snap.y)
     assert.are.equal("stun", fresnelCalls[#fresnelCalls].mode)
 
-    -- 替换道具为 Potion -> 四池隔离：隐藏 Snowball 挂件并从 Potion 池新建；眩晕过期后切换 slow 菲涅尔
     now = 5.0
     snap.attrs.B_HeldItem = "Potion"
     renderer:on_frame()
@@ -523,7 +486,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("Potion", createdHeld[2].spec.itemId)
     assert.are.equal("slow", fresnelCalls[#fresnelCalls].mode)
 
-    -- 再次切回 Snowball -> 复用 Snowball 池已有实例，不新建第 3 个对象
     now = 6.0
     snap.attrs.B_HeldItem = "Snowball"
     renderer:on_frame()
@@ -532,7 +494,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(createdHeld[2].visible)
     assert.are.equal("Snowball", createdHeld[1].spec.itemId)
 
-    -- 消耗道具且减速过期 -> 隐藏挂件且熄灭菲涅尔
     now = 11.0
     snap.attrs.B_HeldItem = ""
     renderer:on_frame()
@@ -540,7 +501,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(createdHeld[2].visible)
     assert.are.equal("none", fresnelCalls[#fresnelCalls].mode)
 
-    -- HUD 主动释放入口与眩晕/死亡拦截
     local sentIntents = {}
     local tips = {}
     local useTrigger = nil
@@ -560,7 +520,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     local hud = handles.hud
     assert.is_not_nil(useTrigger)
 
-    -- 同步眩晕态 HUD：本地拦截释放并给飘字提示
     hud:on_state_message(Protocol.build_hud_payload({
       state = Config.PLAYER_STATE.ALIVE,
       stats = Stats.compute(nil, nil, true),
@@ -583,7 +542,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0, #sentIntents)
     assert.is_true(#tips >= 1)
 
-    -- 解除眩晕后允许发送 UseHeldItem 意图
     hud:on_state_message(Protocol.build_hud_payload({
       state = Config.PLAYER_STATE.ALIVE,
       stats = Stats.compute(nil, nil, true),
@@ -601,7 +559,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("UseHeldItem", sentIntents[1].kind)
     assert.same({ x = 0, z = -1 }, sentIntents[1].dir)
 
-    -- 收到替换道具与受控 FX 时弹出可读飘字
     hud:on_fx_message({
       events = {
         { type = "ice_break", killerId = "p1", rewardKind = "held", rewardId = "Potion", replacedHeldItem = "Snowball" },
@@ -701,14 +658,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     char.pos = { x = 0, y = 2, z = 0 }
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
 
-    -- 模拟客户端触发 Blade100_Intent RemoteEvent
     intentSignal:Fire(player, { kind = "UseHeldItem" })
 
-    -- 沿 GetPivot.LookVector (0, 0, -1) 命中 6m 障碍并退回 0.8m -> z = -5.2
     assert.is_near(0.0, char.pos.x, 1e-9)
     assert.is_near(-5.2, char.pos.z, 1e-9)
     assert.are.equal("", char.attrs.B_HeldItem)
-    -- 射线过滤列表包含玩家角色与冰封单位
     assert.are.equal(2, #lastRaycastParams.FilterDescendantsInstances)
   end)
 

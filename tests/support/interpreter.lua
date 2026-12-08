@@ -6,11 +6,8 @@
 -- 只读 arg[-1] 会在带启动选项时把语句原文当解释器，因此向前查找真实可执行文件。
 local M = {}
 
--- 往回最多找 8 个负下标：够覆盖已知启动形态，又不会误取到更早的命令行参数。
 local MAX_BACK = 8
 
--- 像解释器的条目：不是启动选项（不以 - 开头），且当前真的读得到。
--- 判据不写死 ".exe"，否则非 Windows 上会伪失败。
 local function looks_like_exe(value)
   if type(value) ~= "string" or value == "" or value:match("^%-") then
     return false
@@ -23,7 +20,6 @@ local function looks_like_exe(value)
   return true
 end
 
--- 找不到就回落 "lua"（交给 PATH）。
 function M.path()
   for index = -1, -MAX_BACK, -1 do
     if looks_like_exe(arg[index]) then

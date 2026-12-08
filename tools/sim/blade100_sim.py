@@ -11,9 +11,6 @@ import random
 import statistics
 
 
-# =============================================================================
-# 实验 A：刀具等级成长曲线对比（TTK、跨级换刀比与秒杀阈值）
-# =============================================================================
 def run_experiment_a():
     print("=" * 78)
     print("实验 A：刀具等级成长曲线对比（攻击 = 最大耐久，基准生命 = 100）")
@@ -46,17 +43,14 @@ def run_experiment_a():
         print(f"{name:<32} | {s3:<12} | {s5:<12} | {r5_1:<16} | {r10_5:<16}")
 
 
-# =============================================================================
-# 实验 B：刀数 / 刀长 / 转速几何覆盖密度与 30Hz 隧穿漏判分析
-# =============================================================================
 def run_experiment_b():
     print("\n" + "=" * 78)
     print("实验 B：刀阵几何覆盖、30Hz 单帧扫掠隧穿风险与穿隙突进概率")
     print("=" * 78)
     fps = 30.0
     dt = 1.0 / fps
-    body_r = 0.6        # 蛋仔角色碰撞半径 (m)
-    base_speed = 6.0    # 基准移速 (m/s)
+    body_r = 0.6
+    base_speed = 6.0
 
     configs = [
         ("初始态", 3, 3.0, 90),
@@ -71,18 +65,14 @@ def run_experiment_b():
     print("-" * 112)
     for label, n, length, deg_s in configs:
         omega = math.radians(deg_s)
-        r_tip = body_r + length  # 对齐 R-012: P_out = pos + dir * (bodyRadius + bladeLength)
+        r_tip = body_r + length
         v_tip = omega * r_tip
         step_arc = v_tip * dt
         substep_arc = step_arc / 2.0
         tunnel = "高(必扫掠)" if step_arc >= 2 * body_r else ("中(近阈值)" if step_arc > body_r else "低")
 
-        # 估算从距离 L+body_r 直线以 1.3x 移速突进到本体(2*body_r)不被任何刀扫到的概率
-        # 需要穿越径向距离 d = length - body_r，耗时 t_in = d / (base_speed * 1.3)
-        # 在 t_in 内刀阵转过角度 omega * t_in；如果 omega * t_in + 角宽度 >= 2*pi/N 则必被扫到
         t_in = max(0.0, (length - body_r)) / (base_speed * 1.3)
         angular_gap = 2 * math.pi / n
-        # 角色在平均半径 r_mid 处所占角宽度
         r_mid = max(body_r * 1.5, body_r + length * 0.5)
         body_angle = 2 * math.asin(min(1.0, body_r / r_mid))
         swept = omega * t_in + body_angle
@@ -90,9 +80,6 @@ def run_experiment_b():
         print(f"{label:<14} | {n:>4} | {length:>5.1f} | {deg_s:>7} | {v_tip:>11.2f} | {step_arc:>9.2f} | {substep_arc:>10.2f} | {tunnel:<10} | {survive_prob*100:>12.1f}%")
 
 
-# =============================================================================
-# 实验 C：移速与生命“叠加 vs 叠乘”对比 + 冰雪球减速公式对比
-# =============================================================================
 def run_experiment_c():
     print("\n" + "=" * 78)
     print("实验 C：移速/生命 叠加(Additive) vs 叠乘(Multiplicative) 增长对比")
@@ -115,9 +102,6 @@ def run_experiment_c():
     print(f"  独立乘区 Base*(1+bonus)*0.5: {multiplicative_slow:.2f} m/s (实际精确减速 50.0% -> 推荐)")
 
 
-# =============================================================================
-# 实验 D：刀碰刀耐久结算模型对照（D1 按攻击力互扣 vs D2 按剩余耐久互扣）
-# =============================================================================
 def simulate_clash(atk_a, n_a, atk_b, n_b, mode="remaining_dur", trials=2000):
     """模拟两组刀阵持续随机对撞直至一方刀数清零，返回 A 胜率与 A 剩余刀数均值。"""
     wins_a = 0
@@ -131,11 +115,9 @@ def simulate_clash(atk_a, n_a, atk_b, n_b, mode="remaining_dur", trials=2000):
             ib = rng.randrange(len(blades_b))
             da, db = blades_a[ia], blades_b[ib]
             if mode == "attack_stat":
-                # D1：按武器攻击力（满耐久值）互扣
                 blades_a[ia] -= atk_b
                 blades_b[ib] -= atk_a
             elif mode == "remaining_dur":
-                # D2：按当前剩余耐久互扣（能量守恒）
                 dmg = min(da, db)
                 blades_a[ia] -= dmg
                 blades_b[ib] -= dmg
@@ -161,7 +143,6 @@ def run_experiment_d():
     ]
     for title, aa, na, ab, nb in scenarios:
         if "残血测试" in title:
-            # 直接展示确定性结果
             print(f"\n[{title}]")
             print("  D1(按攻击力互扣): A(1耐/80攻) 撞 B(80耐/80攻) -> 同归于尽！(1耐久换掉80耐久，严重反直觉)")
             print("  D2(按剩余耐久互扣): A(1耐) 撞 B(80耐) -> A碎裂，B剩79耐久。(完全守恒，公平可预期)")
@@ -173,9 +154,6 @@ def run_experiment_d():
         print(f"  D2(按剩余耐久互扣): A胜率={w2*100:5.1f}%, 胜场均余刀数={r2:.2f}")
 
 
-# =============================================================================
-# 实验 E：10 / 20 / 50 / 100 人在线时的冰封刷新密度与供需平衡仿真
-# =============================================================================
 def simulate_map_economy(num_players, target_nodes, duration_s=120, seed=123):
     """
     400x400 地图上的轻量多智能体采集仿真（步长 1.0s）：
@@ -194,7 +172,6 @@ def simulate_map_economy(num_players, target_nodes, duration_s=120, seed=123):
     nodes = [(rng.uniform(15, 385), rng.uniform(15, 385)) for _ in range(target_nodes)]
 
     for t in range(1, duration_s + 1):
-        # 玩家移动与采集
         claimed = set()
         for p in players:
             if p["break_cd"] > 0:
@@ -203,7 +180,6 @@ def simulate_map_economy(num_players, target_nodes, duration_s=120, seed=123):
             if not nodes:
                 p["travel_ticks"] += 1
                 continue
-            # 找最近冰封
             best_i = -1
             best_d2 = 1e18
             px, py = p["x"], p["y"]
@@ -225,17 +201,15 @@ def simulate_map_economy(num_players, target_nodes, duration_s=120, seed=123):
                 p["gains"] += 1
                 if t <= 30:
                     p["gains_30s"] += 1
-                p["break_cd"] = 1  # 约1~2秒破冰动作
+                p["break_cd"] = 1
             else:
                 p["x"] += (nx - px) / d * speed
                 p["y"] += (ny - py) / d * speed
                 p["travel_ticks"] += 1
 
-        # 移除被击破冰封
         if claimed:
             nodes = [n for i, n in enumerate(nodes) if i not in claimed]
 
-        # 每 2 秒按缺口动态补充
         if t % 2 == 0 and len(nodes) < target_nodes:
             deficit = target_nodes - len(nodes)
             spawn_cnt = min(deficit, max(2, math.ceil(deficit * 0.35)))
@@ -264,9 +238,6 @@ def run_experiment_e():
             print(f"{strat_name:<26} | {p:>4} | {cap:>10} | {gpm:>14.2f} | {interval:>12.1f}s | {starved:>10.1f}%")
 
 
-# =============================================================================
-# 实验 F：复活惩罚曲线与金豆永久加成对新人/付费玩家战力比的影响
-# =============================================================================
 def run_experiment_f():
     print("\n" + "=" * 78)
     print("实验 F：复活时间公式边界分析 & 金豆永久加成战力倍数对照")
@@ -283,7 +254,6 @@ def run_experiment_f():
 
     print("\n--- F2: 永久加成(道具1~6)在不同上限档位下，满氪出生 vs 零氪出生的有效战力比 ---")
     print("  定义有效近战压制力 Power = 刀数 * 单刀攻耐 * (转速/90) * (刀长/3) * (HP/100)")
-    # 基准零氪出生：Lv1(10), 3刀, 90°/s, 3m, 100HP => Power = 3 * 10 * 1 * 1 * 1 = 30
     base_power = 3 * 10 * 1.0 * 1.0 * 1.0
     tiers = [
         ("保守档(永久上限各+2档, A2曲线)", 3, 5, 150, 5.0, 160, lambda lv: round(10 * (1.4 ** (lv - 1)))),

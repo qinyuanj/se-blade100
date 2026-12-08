@@ -1,6 +1,3 @@
--- 宿主运行日志（<宿主目录>/log.txt）按阈值清理模块。
--- 内部模块，供 tools/deploy.lua 日常调用。
--- 仅在 log.txt 超过体积或静置时长阈值时直接删除；若被编辑器占用则打印提示并跳过，不中断部署。
 local seam = require("tools.seam")
 
 local M = {}
@@ -9,7 +6,6 @@ M.LOG_NAME = "log.txt"
 M.MAX_BYTES = 512 * 1024
 M.MAX_AGE_SEC = 4 * 3600
 
--- 纯判定：是否应当清理。返回 should_clean, reason。
 function M.should_clean(info, opts)
   opts = opts or {}
   local size = type(info) == "table" and info.size or nil
@@ -31,8 +27,6 @@ function M.should_clean(info, opts)
   return false, "below_threshold"
 end
 
--- 执行宿主 log.txt 阈值清理。
--- 返回 { status = "removed"|"skipped"|"locked", reason = <string>, size = <int> }。
 function M.clean(ws, opts)
   opts = opts or {}
   if not ws or ws == "" then
@@ -58,7 +52,6 @@ local REASON_LABEL = {
   age = "超过 4 小时未写入",
 }
 
--- 供 deploy 调用：未达阈值时静默，清理或遇锁时打印一行提示，绝不中断主流程。
 function M.maybe_clean(ws, opts)
   local ok, res = pcall(M.clean, ws, opts)
   if not ok then

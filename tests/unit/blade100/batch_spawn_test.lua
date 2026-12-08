@@ -100,13 +100,11 @@ describe("blade100 批量撒点纯逻辑（BatchSpawn）", function()
       cells = cells,
       onCreate = function(x, z)
         if x > 0 then
-          -- 第一格以自身为禁区中心，半径 40m 覆盖第二格
           return { zoneRadius = 40.0 }
         end
         return {}
       end,
     }))
-    -- 两格均在首个满配禁区覆盖下，需等禁区半径减半的阶段才能落下第二格
     assert.are.equal(2, spawned)
   end)
 
@@ -133,7 +131,6 @@ describe("blade100 批量撒点纯逻辑（BatchSpawn）", function()
       playerPositions = { { x = spawnedAt.x, z = spawnedAt.z } },
       playerMinDist = 50.0,
     }))
-    -- 只有一个格子且被玩家占住，任何阶段都无法满足玩家距离
     assert.are.equal(0, blocked)
   end)
 
@@ -151,7 +148,6 @@ describe("blade100 批量撒点纯逻辑（BatchSpawn）", function()
         return {}
       end,
     }))
-    -- 同格只能靠最后一阶段 dist=0 补上第二个
     assert.are.equal(2, spawned)
     assert.are.equal(2, #placed)
     local dist = math.sqrt(Geometry.xz_distance_sq(placed[1].x, placed[1].z, placed[2].x, placed[2].z))
@@ -171,7 +167,6 @@ describe("blade100 批量撒点纯逻辑（BatchSpawn）", function()
       end,
     }))
     assert.are.equal(0, spawned)
-    -- 每阶段每格最多尝试一次（共 5 个阶段）
     assert.are.equal(5, calls)
   end)
 end)

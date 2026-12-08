@@ -1,4 +1,3 @@
--- 仓库级机械契约测试：将原本散落在文档/规范中的可判定规则转为 CI 可执行门禁。
 local lfs = require("lfs")
 local json = require("dkjson")
 local Config = require("common.kernel.api").Config
@@ -28,7 +27,6 @@ local function list_lua_files(dir)
   return files
 end
 
--- 剥离 Lua 注释（-- 与 --[[...]]）与双/单引号字符串字面量，保留换行便于定位。
 local function strip_comments_and_strings(src)
   local out = {}
   local i, n = 1, #src
@@ -146,7 +144,6 @@ describe("repo mechanical contracts", function()
   end)
 
   it("分层边界：common 仅保留双端共享模块，common 与服务端非宿主模块零引擎依赖且禁止跨端反向 require", function()
-    -- 1. 校验 common/kernel 与 common/protocol 仅保留真双端共享模块与门面，防止服务端独占逻辑回流
     local expectedKernelFiles = {
       "common/kernel/api.lua",
       "common/kernel/config.lua",
@@ -170,7 +167,6 @@ describe("repo mechanical contracts", function()
 
     local function check_no_engine_globals(path, code)
       for _, g in ipairs(engineGlobals) do
-        -- 仅拦截顶层/独立全局访问，放行形如 obj.players / obj.World 的字段访问。
         for pre in code:gmatch("([^%w_%.])" .. g .. "[^%w_]") do
           if pre ~= ":" then
             violations[#violations + 1] = path .. ": forbidden engine global " .. g
@@ -194,7 +190,6 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 2. 服务端全部非宿主模块（除 server/app/se_host.lua 与 server/app/api.lua 外）必须纯 Lua 零引擎依赖
     local pureServerDirs = {
       "server/core",
       "server/combat_arena",
@@ -245,7 +240,6 @@ describe("repo mechanical contracts", function()
   end)
 
   it("SE 引擎渲染与资产契约：SkinId 必绑、URI 类型严格、淘汰黑名单封禁、RenderUnit 禁 SetPosition", function()
-    -- 1. 动态 RenderMeshId 必须匹配同编号默认 SkinId
     local function assert_mesh_skin(meshId, skinId, label)
       assert.is_string(meshId, label .. " missing meshId")
       assert.is_string(skinId, label .. " missing skinId")
@@ -266,7 +260,6 @@ describe("repo mechanical contracts", function()
       assert_mesh_skin(spec.meshId, spec.skinId, "HeldItem." .. itemId)
     end
 
-    -- 2. FX_ASSETS 全部 URI 类型严格且瞬时特效 duration > 0（防 EffectUnit 默认 -1 永不销毁）
     local function check_fx_entry(entry, label)
       if entry.effectId then
         assert.is_not_nil(entry.effectId:match("^official://effect/%d+$"), label .. " bad effectId")
@@ -296,7 +289,6 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 3. 封禁实机淘汰的黑名单坏资产（截断音频、超标遮挡特效、失效黑底图标、失色/错轴网格）
     local blacklisted = {
       "official://audio/14856", "official://audio/5098", "official://audio/7531", "official://audio/7532",
       "official://effect/2125", "official://effect/2200", "official://effect/2206",
@@ -316,13 +308,11 @@ describe("repo mechanical contracts", function()
     end
     assert.are.same({}, badHits)
 
-    -- 4. RenderUnit 无 SetPosition 方法：blade_renderer / client bootstrap 必须走 PivotTo
     for _, path in ipairs({ "client/world_fx/blade_renderer.lua", "client/app/bootstrap.lua" }) do
       local code = strip_comments_and_strings(read_text(path))
       assert.is_nil(code:find("SetPosition"), path .. " must use PivotTo for RenderUnit, not SetPosition")
     end
 
-    -- 5. HUD 图标 URI 类型严格（全部 official://image/）
     for itemId, meta in pairs(UiStyle.HELD_ITEM_META) do
       assert.is_not_nil(meta.icon:match("^official://image/%d+$"), "UiStyle.HELD_ITEM_META." .. itemId)
     end
@@ -338,7 +328,6 @@ describe("repo mechanical contracts", function()
       "SlayerRank", "DeathRank", "MassSpawn", "NoSpawnZone",
       "BotUnit", "AiDummy", "BotCap", "RoomFillCount", "AiStyle", "BotPersona",
     }
-    -- 仅对历史旧存盘字段/旧 UI 节点名精确放行，禁止扩散到其他文件
     local violations = {}
     for _, dir in ipairs(bladeDirs) do
       for _, path in ipairs(list_lua_files(dir)) do
@@ -425,7 +414,6 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 防止客户端独占资产表回流进 common/blade100/config.lua
     for _, clientOnlyKey in ipairs({
       "CLIENT_VIEW_DISTANCE", "BLADE_BASE_RENDER_LENGTH", "BLADE_RENDER_THICKNESS",
       "BLADE_RENDER_HEIGHT", "BLADE_ROTATION_OFFSET", "BLADE_RENDER_MESH_ID",
@@ -436,14 +424,12 @@ describe("repo mechanical contracts", function()
       assert.is_not_nil(VisualAssets[clientOnlyKey], "client/visual_assets.lua 缺少客户端独占键 " .. clientOnlyKey)
     end
 
-    -- 防止 ui_gm_panel / client bootstrap 再次复制粘贴 GM fallback 表与双份错误表
     local gmPanelCode = strip_comments_only(read_text("client/devtools/gm/ui_gm_panel.lua"))
     assert.is_nil(gmPanelCode:match("FALLBACK_PANEL_ITEMS"), "ui_gm_panel.lua 不得保留 FALLBACK_PANEL_ITEMS 副本")
     assert.is_nil(gmPanelCode:match("local%s+ACK_REASON_LABELS%s*=%s*{"), "ui_gm_panel.lua 必须复用 GmProtocol.ACK_REASON_LABELS")
     local initCode = strip_comments_only(read_text("client/app/bootstrap.lua"))
     assert.is_nil(initCode:match("local%s+GM_ACK_ERROR_TIPS%s*=%s*{"), "client/app/bootstrap.lua 必须复用 GmProtocol.format_ack_error")
 
-    -- 校验跨端协议构造与解析接口就绪
     assert.is_function(Protocol.build_fx_event)
     assert.is_function(Protocol.pack_fx_batch)
     assert.is_function(Protocol.build_fx_envelope)
@@ -454,7 +440,6 @@ describe("repo mechanical contracts", function()
     assert.is_function(GmProtocol.is_ack)
     assert.is_function(GmProtocol.format_ack_error)
 
-    -- 防止 hud_controller 与 ui_hud_view 再次复制粘贴四张文案表
     for _, path in ipairs({ "client/hud/hud_controller.lua", "client/hud/ui_hud_view.lua" }) do
       local code = strip_comments_only(read_text(path))
       for _, tbl in ipairs({ "UPGRADE_LABELS", "HELD_ITEM_LABELS", "HELD_CAST_TIPS", "CONTROL_TIPS" }) do
@@ -486,7 +471,6 @@ describe("repo mechanical contracts", function()
     assert.are.equal("common/packages/spoke", manifest.package_root)
     assert.are.equal(#manifest.files, manifest.file_count)
 
-    -- 1. 递归扫描 common/packages/spoke 实际文件集合，与台账 1:1 校验（零幽灵、零缺失、禁 init.lua）
     local function list_all_files_recursive(root, prefix, out)
       out = out or {}
       for entry in lfs.dir(root) do
@@ -516,7 +500,6 @@ describe("repo mechanical contracts", function()
     table.sort(expectedFiles)
     assert.are.same(expectedFiles, actualFiles)
 
-    -- 2. 每个镜像文件必须 LF 无 BOM 且字节数与台账一致
     for _, rel in ipairs(actualFiles) do
       local raw = read_text(manifest.package_root .. "/" .. rel)
       assert.is_nil(raw:find("\r", 1, true), "spoke 文件禁止 CR/CRLF: " .. rel)
@@ -524,7 +507,6 @@ describe("repo mechanical contracts", function()
       assert.are.equal(expectedByRel[rel].bytes, #raw, "spoke 文件字节数与台账不一致: " .. rel)
     end
 
-    -- 3. 仅允许 client/app/bootstrap.lua、client/world_fx/se_world_adapter.lua 与 server/app/se_host.lua 引用 spoke，且只能经 common.packages.spoke.api
     local allowedSpokeImporters = {
       ["client/app/bootstrap.lua"] = true,
       ["client/world_fx/se_world_adapter.lua"] = true,
@@ -549,12 +531,10 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 4. 确认部署根计划不包含 .agents 或 docs，防止文档/台账/skill 被部署进宿主
     local deployPlanSrc = read_text("tools/deploy_plan.lua")
     assert.is_nil(deployPlanSrc:find("%.agents"), "deploy_plan 不得包含 .agents")
     assert.is_nil(deployPlanSrc:find("docs"), "deploy_plan 不得包含 docs")
 
-    -- 5. 验证门面可加载并导出 batch/SpokeTree/Dock/State/Effect
     local spoke = require("common.packages.spoke.api")
     assert.is_function(spoke.batch)
     assert.is_table(spoke.SpokeTree)
@@ -562,7 +542,6 @@ describe("repo mechanical contracts", function()
     assert.is_table(spoke.State)
     assert.is_table(spoke.Effect)
 
-    -- 6. 服务端迁移防回退守卫：se_host.lua 禁止回退旧手工三表协调状态与手工 pendingHeartbeatConn
     local seHostCode = strip_comments_only(read_text("server/app/se_host.lua"))
     for _, legacyTbl in ipairs({
       "leftPlayers", "charReadyCallbacks", "pendingRealPlayers",
@@ -574,7 +553,6 @@ describe("repo mechanical contracts", function()
       )
     end
 
-    -- 7. 客户端迁移防回退守卫：client/app/bootstrap.lua 禁止回退旧手工连接表与手工断开函数
     local clientInitCode = strip_comments_only(read_text("client/app/bootstrap.lua"))
     for _, legacySym in ipairs({
       "hostConns", "containerConns", "botContainerConns",
@@ -622,7 +600,6 @@ describe("repo mechanical contracts", function()
       return out
     end
 
-    -- 1. packages 白名单与唯一门面入口：仅允许 spoke 经 common.packages.spoke.api 引入，禁止穿透或引入其他包
     local packageRules = {
       spoke = {
         allowedFacade = { ["common.packages.spoke.api"] = true },
@@ -657,7 +634,6 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 2. 反向依赖禁令：三端 packages/ 下源码不得 require 任何业务域模块（非 packages/）
     for _, pkgRoot in ipairs({ "common/packages", "server/packages", "client/packages" }) do
       for _, path in ipairs(list_lua_recursive(pkgRoot)) do
         local code = strip_comments_only(read_text(path))
@@ -671,7 +647,6 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 3. 确认已移除的四官方包目录不再存在，防止误回流
     for _, removedDir in ipairs({
       "common/packages/attr_rule",
       "common/packages/modifier_system",
@@ -686,7 +661,6 @@ describe("repo mechanical contracts", function()
     assert.are.same({}, violations)
   end)
 
-  -- ============================ 目录作为模块边界机械契约 ============================
   local ALLOWED_MODULE_DEPS = {
     ["common.kernel"]      = {},
     ["common.protocol"]    = { ["common.kernel"] = true },
@@ -868,13 +842,11 @@ describe("repo mechanical contracts", function()
       ["server.devtools.gm.api"] = "server.devtools.gm",
     }
 
-    -- 1. 绕过门面直接穿透内部文件
     local vBypass = check_module_boundaries({
       { src = "server.combat_arena.combat", dst = "server.core.rng" },
     }, fakeModOf, ALLOWED_MODULE_DEPS)
     assert.is_true(#vBypass == 1 and vBypass[1]:find("facade_bypass:", 1, true) ~= nil)
 
-    -- 2. 违规依赖方向（核心业务域横向耦合 + 反向依赖 devtools/gm）
     local vDir = check_module_boundaries({
       { src = "server.combat_arena.combat", dst = "server.ai_bots.api" },
       { src = "server.combat_arena.combat", dst = "server.devtools.gm.api" },
@@ -883,7 +855,6 @@ describe("repo mechanical contracts", function()
     assert.is_true(vDir[1]:find("forbidden_direction:", 1, true) ~= nil)
     assert.is_true(vDir[2]:find("forbidden_direction:", 1, true) ~= nil)
 
-    -- 3. 循环依赖（文件级 + 模块级）
     local vCycle = check_module_boundaries({
       { src = "server.combat_arena.combat", dst = "server.ai_bots.api" },
       { src = "server.ai_bots.api", dst = "server.ai_bots.bot_manager" },

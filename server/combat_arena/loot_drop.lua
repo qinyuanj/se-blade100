@@ -1,4 +1,3 @@
--- 统一世界掉落物（LootDrop）深模块：合并切冰掉落与击杀掉落，复用唯一 SpatialGrid（纯 Lua 零引擎依赖）
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
@@ -35,7 +34,6 @@ local UPGRADE_ID_TO_TYPE = {
   heal_all = Config.UPGRADE_TYPE.HEAL_ALL,
 }
 
--- find_body_picker 复用的零分配候选缓冲
 local pickerQueryBuf = {}
 
 local function clamp01(r)
@@ -48,14 +46,12 @@ local function clamp01(r)
   return r
 end
 
--- 空间网格原语统一委托 SpatialGrid（保留兼容导出名）
 LootDrop.grid_coords = SpatialGrid.cell_coords
 LootDrop.new_grid = SpatialGrid.new
 LootDrop.grid_add = SpatialGrid.add
 LootDrop.grid_remove = SpatialGrid.remove
 LootDrop.query_nearby = SpatialGrid.query_radius
 
----从基础升级类型 1~6 中等概率随机抽取 1 项，返回 (upgradeType, rewardId)
 function LootDrop.roll_random_upgrade(randFn)
   local minT = Config.SOUL_ORB_UPGRADE_MIN
   local maxT = Config.SOUL_ORB_UPGRADE_MAX
@@ -65,7 +61,6 @@ function LootDrop.roll_random_upgrade(randFn)
   return upgradeType, rewardId
 end
 
----破冰掉落弹射落点：径向随机散射 [1.8m, 3.2m] 并钳制在安全区内
 function LootDrop.compute_ice_scatter(originX, originZ, randFn)
   local ang = clamp01(randFn()) * TWO_PI
   local distMin = Config.ICE_DROP_SCATTER_MIN
@@ -76,7 +71,6 @@ function LootDrop.compute_ice_scatter(originX, originZ, randFn)
   return Geometry.clamp_to_safe_zone(tx, tz)
 end
 
----击杀掉落弹射落点：1~3 件按均匀扇形（3 件为 120°）散射 [2.5m, 4.2m] 并钳制在安全区内
 function LootDrop.compute_kill_scatter(originX, originZ, count, randFn)
   local out = {}
   local n = floor(count or 0)
@@ -98,8 +92,6 @@ function LootDrop.compute_kill_scatter(originX, originZ, count, randFn)
   return out
 end
 
----击杀掉落抽取（D2=A）：仅统计受害者本局升级记录 runStats（不计 permStats，绝不修改输入表）
----按本局升级明细无放回随机抽 min(maxCount, totalUpgraded) 件；未升级返回空表
 function LootDrop.roll_kill_drops(runStats, randFn, maxCount)
   if type(runStats) ~= "table" then
     return {}
@@ -125,7 +117,6 @@ function LootDrop.roll_kill_drops(runStats, randFn, maxCount)
   local limit = maxCount or Config.KILL_DROP_MAX_COUNT
   local take = min(limit, poolLen)
   local out = {}
-  -- Fisher-Yates 部分无放回洗牌
   for i = 1, take do
     local remain = poolLen - i + 1
     local offset = floor(clamp01(randFn()) * remain)
@@ -146,7 +137,6 @@ function LootDrop.roll_kill_drops(runStats, randFn, maxCount)
   return out
 end
 
----创建统一世界掉落物容器
 function LootDrop.new_world()
   return {
     drops = {},
@@ -157,7 +147,6 @@ function LootDrop.new_world()
   }
 end
 
----判断掉落物当前是否可拾取（度过防瞬吸锁定期且未过期）
 function LootDrop.is_pickable(drop, now)
   if not drop then
     return false
@@ -172,7 +161,6 @@ function LootDrop.is_pickable(drop, now)
   return true
 end
 
----判断掉落物当前是否进入最后 5s 闪烁期
 function LootDrop.is_blinking(drop, now)
   if not drop or drop.expireAt == nil then
     return false
@@ -181,7 +169,6 @@ function LootDrop.is_blinking(drop, now)
   return remain <= (Config.DROP_BLINK_SEC + TIME_EPS)
 end
 
--- FIFO 淘汰：超 MAX_WORLD_DROPS 上限时优先淘汰最老普通升级球（rewardKind == "upgrade"），优先保留主动道具（"held"）
 local function pick_eviction_victim(world)
   local oldestUpgrade = nil
   local oldestAny = nil
@@ -198,7 +185,6 @@ local function pick_eviction_victim(world)
   return oldestUpgrade or oldestAny
 end
 
----移除指定 ID 的世界掉落物，返回被移除的 drop（若存在）
 function LootDrop.remove(world, id)
   if not world or not id then
     return nil
@@ -213,7 +199,6 @@ function LootDrop.remove(world, id)
   return drop
 end
 
----生成一个新的世界掉落物并写入空间网格；超限时自动执行 FIFO 淘汰并返回 (drop, evictedDrop)
 function LootDrop.spawn(world, spec, now)
   assert(world and spec, "LootDrop.spawn 需要 world 与 spec")
   local tNow = now or 0.0
@@ -273,7 +258,6 @@ function LootDrop.spawn(world, spec, now)
   return drop, evicted
 end
 
----使用 playerGrid 查找单个掉落物的本体碰撞拾取者（仅本体半径 PICKUP_RADIUS，刀锋不吸取；同帧最近优先，等距按 UserId 字典序）
 function LootDrop.find_body_picker(playerGrid, drop, now)
   if not playerGrid or not drop or not LootDrop.is_pickable(drop, now) then
     return nil
@@ -314,7 +298,6 @@ function LootDrop.find_body_picker(playerGrid, drop, now)
   return bestSnap
 end
 
----过期清理并更新剩余掉落物的最后 5s 闪烁标记；对每个过期掉落物调用 onExpire(drop)
 function LootDrop.step_expire(world, now, onExpire)
   if not world or (world.count or 0) <= 0 then
     return 0

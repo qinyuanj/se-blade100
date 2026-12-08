@@ -1,5 +1,3 @@
--- sync：预览或应用编辑器宿主到仓库的回同步。
--- 默认 dry-run；--apply 才写入，删除仓库 data/ 文件还需 --allow-delete。
 package.path = "./?.lua;./?/init.lua;" .. package.path
 
 local workspace = require("tools.eggy_workspace")
@@ -43,7 +41,6 @@ local function write_file(path, body)
   file:close()
 end
 
--- 先读全源并归一行尾；任何来源缺失都不会产生写入。
 local function read_sources(ws)
   local missing = {}
   local write_order, contents = {}, {}

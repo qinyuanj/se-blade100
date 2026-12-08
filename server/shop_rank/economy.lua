@@ -1,4 +1,3 @@
--- 商业化付费复活、支付竞态兜底、复活暂停锁状态机、永久属性上限与持久化（R-004, R-050 ~ R-053）
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
@@ -27,15 +26,6 @@ local function build_catalog_index(overrides)
   return byId
 end
 
----兼容早期测试以 (ignoredCtx, player, now, payload) 传入的调用方式，绝不访问首参任何字段
-local function unwrap_player_args(a, b, c, d)
-  if type(a) == "table" and a.userId == nil and a.isDummy == nil
-    and type(b) == "table" and (b.userId ~= nil or b.isDummy ~= nil) then
-    return b, c, d
-  end
-  return a, b, c
-end
-
 function Economy.new(opts)
   opts = opts or {}
   local self = setmetatable({}, Economy)
@@ -45,7 +35,6 @@ function Economy.new(opts)
   return self
 end
 
----解析商品元数据（不存在则返回 nil）
 function Economy:resolve_goods(goodsId)
   if type(goodsId) ~= "string" or goodsId == "" then
     return nil
@@ -53,7 +42,6 @@ function Economy:resolve_goods(goodsId)
   return self.catalogById[goodsId]
 end
 
----构造用于写入 Blade100_Perm_v1 的独立持久化记录
 function Economy.build_perm_record(player)
   return {
     version = 1,
@@ -66,7 +54,6 @@ function Economy.build_perm_record(player)
   }
 end
 
----初始化单次死亡周期的支付暂停锁状态（单一所有权入口；R-052）
 function Economy.init_respawn_pause(player)
   if not player then
     return
@@ -78,7 +65,6 @@ function Economy.init_respawn_pause(player)
   player.respawnPauseExhausted = false
 end
 
----清空支付暂停锁状态（复活、离房、沙盒重置统一入口；R-052）
 function Economy.clear_respawn_pause(player)
   if not player then
     return
@@ -90,7 +76,6 @@ function Economy.clear_respawn_pause(player)
   player.respawnPauseExhausted = false
 end
 
----从存储端口读取玩家永久属性（优先保留本进程内曾写盘失败的未落盘记录，并兼容旧存档键名；跳过假人）
 function Economy:load_player_perm(host, userId)
   if Config.is_dummy_user_id(userId) then
     return Stats.copy_stats(nil, Config.MAX_PERM_STEPS), 0, false, true
@@ -123,7 +108,6 @@ function Economy:load_player_perm(host, userId)
   return permStats, Stats.clamp(charms, 0, Config.MAX_RESPAWN_CHARMS), false, loadOk
 end
 
----标记玩家永久资产存在未持久化变更（假人隔离）
 function Economy:mark_dirty(player)
   if not player or not player.userId or player.permLoadFailed or is_dummy_user(player.userId, player) then
     return
@@ -154,7 +138,6 @@ local function flush_record(self, host, userId, record, player)
   return false, err
 end
 
----将单个玩家的脏永久资产写入 Blade100_Perm_v1（无变更时不写库；读档失败禁止覆写；假人隔离）
 function Economy:flush_player(player, host)
   if not player or not player.userId or is_dummy_user(player.userId, player) then
     return true, 0
@@ -171,7 +154,6 @@ function Economy:flush_player(player, host)
   return ok, ok and 1 or 0, err
 end
 
----关服前全量刷盘所有在线脏玩家及离房失败残留脏记录（R-053）
 function Economy:flush_all(players, host)
   local recordsByUid = {}
   local uids = {}
@@ -236,7 +218,6 @@ local function mark_tx_processed(self, txId)
   self.processedTx[tostring(txId)] = true
 end
 
----记录交易流水已完成（供编排层在消费完付费复活指令后确认幂等）
 function Economy:confirm_transaction(txId)
   mark_tx_processed(self, txId)
 end
@@ -447,10 +428,7 @@ function Economy:step_respawn_pause(player, now)
   return { paused = true, expired = false, sendRespawnState = false }
 end
 
----开启死亡倒计时支付暂停锁（同一次死亡周期总计最长 15s，防重复发送续期或超时重锁；R-052）
----返回 (result, effects)，由编排层统一执行 UI 下发与商品弹窗
-function Economy:pause_respawn_timer(playerArg, nowArg, payloadArg, legacyPayload)
-  local player, now, payload = unwrap_player_args(playerArg, nowArg, payloadArg, legacyPayload)
+function Economy:pause_respawn_timer(player, now, payload)
   if is_dummy_user(player and player.userId, player) then
     return { handled = true, ok = false, reason = "dummy_forbidden" }, nil
   end
@@ -528,10 +506,7 @@ function Economy:pause_respawn_timer(playerArg, nowArg, payloadArg, legacyPayloa
   }
 end
 
----取消支付并解除死亡倒计时暂停锁（扣除已消耗预算防止取消后无限重锁；R-052）
----返回 (result, effects)，由编排层统一执行 UI 下发
-function Economy:cancel_respawn_pause(playerArg, nowArg, legacyNow)
-  local player, now = unwrap_player_args(playerArg, nowArg, legacyNow)
+function Economy:cancel_respawn_pause(player, now)
   if is_dummy_user(player and player.userId, player) then
     return { handled = true, ok = false, reason = "dummy_forbidden" }, nil
   end
@@ -568,8 +543,6 @@ function Economy:cancel_respawn_pause(playerArg, nowArg, legacyNow)
   }
 end
 
----处理服务端商业化权威回调（GoodsPurchaseCompleted 唯一发奖入口）
----返回 (result, effects)，由编排层统一执行复活、同步、HUD 与 FX 广播
 function Economy:process_purchase(player, userId, goodsId, count, txId, now)
   if not userId then
     return { ok = false, reason = "missing_user" }, nil
@@ -619,7 +592,6 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
     res = { ok = false, reason = "unsupported_goods", goodsId = goodsId }
   end
 
-  -- 付费复活需要编排层执行复活成功后通过 confirm_transaction 确认；其他立即生效类当场记录流水幂等
   if res.ok and not (effects and effects.respawn) then
     mark_tx_processed(self, txId)
   end

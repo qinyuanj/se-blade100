@@ -1,5 +1,3 @@
--- AI 虚拟实体隔离(R-060)、动态人口水位与优雅退场(R-062)、冰封联动(R-063)、
--- 榜首与全服防污染(R-064)、自动复活与换人流动性(R-065)、全链路确定性(R-068) 离线单测
 local Config = require("common.kernel.api").Config
 local Stats = require("common.kernel.api").Stats
 local AiConfig = require("server.ai_bots.api").AiConfig
@@ -7,7 +5,6 @@ local Spawner = require("server.combat_arena.api").Spawner
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 
----兼容 FakeHost 物理积分的步进辅助：优先在每帧调用 host.step_physics（若已扩展）
 local function step_ticks(host, rt, count)
   local dt = Config.FIXED_DT
   for _ = 1, count do
@@ -19,7 +16,6 @@ local function step_ticks(host, rt, count)
   end
 end
 
----收集当前 Runtime 中全部按 userId 排序的 Bot 列表
 local function list_bots(rt)
   local out = {}
   for uid, p in pairs(rt.players or {}) do
@@ -33,7 +29,6 @@ local function list_bots(rt)
   return out
 end
 
----强制对目标执行致死结算（走 Runtime 权威死亡管线以测试掉落/榜单/复活）
 local function force_kill(rt, host, killer, victim)
   local vx, vy, vz = host.get_player_position(victim.userId)
   local pos = { x = vx or 0.0, y = vy or Config.SPAWN_DEFAULT_Y, z = vz or 0.0 }
@@ -52,26 +47,22 @@ describe("blade100 AI virtual entity isolation (R-060)", function()
     assert.is_true(Config.is_bot_user_id(bot.userId))
     assert.is_true(Config.is_virtual_user_id(bot.userId))
 
-    -- 推进补位与正常步进，经历升级、死亡、自动复活与移除
     step_ticks(host, rt, 180)
     Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     force_kill(rt, host, rt:get_player("real_1"), bot)
-    step_ticks(host, rt, 270) -- 经过 8s+ 自动复活
+    step_ticks(host, rt, 270)
     rt:remove_bot(bot.userId, "test_cleanup")
 
-    -- 校验 send_ui 绝不定向发给任何 Bot
     for _, msg in ipairs(host:get_ui_messages()) do
       if msg.target ~= "all" then
         assert.is_false(Config.is_bot_user_id(msg.target))
       end
     end
 
-    -- 校验 prompt_goods 绝不针对任何 Bot 弹窗
     for _, call in ipairs(host:get_prompt_goods_calls()) do
       assert.is_false(Config.is_bot_user_id(call.userId))
     end
 
-    -- 校验 load_perm / save_perm 绝不读写任何 Bot 存档
     for _, uid in ipairs(host:get_perm_load_calls()) do
       assert.is_false(Config.is_bot_user_id(uid))
     end
@@ -87,20 +78,16 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(10)
 
-    -- 加入 1 名真人，目标水位 10 -> 需补 9 名 Bot
     rt:on_player_join("real_1", "Alice")
     assert.are.equal(0, rt:get_bot_count())
 
-    -- 第 1 批（60 tick = 2.0s）：单批最多补 4 个
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
     local afterBatch1 = rt:get_bot_count()
     assert.is_true(afterBatch1 >= 1 and afterBatch1 <= AiConfig.MAX_SPAWN_PER_STEP)
 
-    -- 再推进 3 批（共 8.0s），应精准达到目标水位 10（1 真人 + 9 Bot）
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 3)
     assert.are.equal(9, rt:get_bot_count())
 
-    -- 将真人放到 (0, 2, 0)，固定前 5 个 Bot 在 AOI 内（距真人 15m），后 4 个 Bot 在 AOI 外（距真人 > 120m）
     local bots = list_bots(rt)
     host:set_player_position("real_1", 0.0, 2.0, 0.0)
     local nearIds = {}
@@ -115,15 +102,12 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
       end
     end
 
-    -- 真人加入导致超额（新增 2 名真人 -> 总计 12 人 > 水位 10，excess = 2）
     rt:on_player_join("real_2", "Bob")
     rt:on_player_join("real_3", "Carol")
     host:set_player_position("real_2", 2.0, 2.0, 2.0)
     host:set_player_position("real_3", -2.0, 2.0, 2.0)
 
-    -- 推进 2.0s（小于 10s 宽限期）：未死亡时不应立刻在视野内凭空删人
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
-    -- 保持近远位置以防物理积分把近处 Bot 带出 AOI，且彼此错开避免测试期内互杀触发 Dead 优先退场
     local function park_groups()
       local ni = 0
       for uid in pairs(nearIds) do
@@ -143,16 +127,13 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
     end
     park_groups()
 
-    -- 推进超过 10s 宽限期（共再跑 12s），每 2s 固定一次近远坐标确保 AOI 区分清晰
     for _ = 1, 6 do
       park_groups()
       step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
     end
 
-    -- 应已优雅淘汰 2 名超额 Bot（总计 3 真人 + 7 Bot = 10）
     assert.are.equal(7, rt:get_bot_count())
 
-    -- 确认 5 名 AOI 内近处 Bot 全部未被凭空删除，被淘汰的全是 AOI 外远处 Bot
     for uid in pairs(nearIds) do
       assert.is_not_nil(rt:get_player(uid))
     end
@@ -168,9 +149,7 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
     local b2 = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
     assert.are.equal(2, rt:get_bot_count())
 
-    -- 加入第 2 名真人制造超额（2 真人 + 2 Bot = 4 > 3）
     rt:on_player_join("real_2", "Bob")
-    -- 击杀 b1：应在死亡结算或下一人口/复活步进时直接退场而不复活
     force_kill(rt, host, rt:get_player("real_1"), b1)
     step_ticks(host, rt, 60)
 
@@ -194,7 +173,6 @@ describe("blade100 AI ice target scaling (R-063)", function()
     local expected = Spawner.target_ice_count(30)
     assert.are.equal(expected, rt:get_ice_target_count())
 
-    -- 通过 Studio GM 命令添加 5 个靶场假人，绝不能抬高冰封目标数
     for _ = 1, 5 do
       local res = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "zero_blade" }, true)
       assert.is_true(res and res.ok)
@@ -213,15 +191,12 @@ describe("blade100 AI leader participation & global board zero-pollution (R-064)
     local botA = rt:spawn_bot({ tier = "elite", archetype = "hunter" })
     local botB = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
 
-    -- botA 击杀 botB：botA 进入房间人屠榜并成为房间 Leader 榜首
     force_kill(rt, host, botA, botB)
     assert.are.equal(1, botA.killCount)
     assert.are.equal(botA.userId, rt:get_leader_user_id())
     assert.is_true(host:get_character(botA.userId).attrs.B_IsLeader)
     assert.are.equal(0, botA.dirtyKillDelta or 0)
 
-    -- botB 复活后被真人 real_1 击杀：默认 Config.BOT_KILLS_COUNT_GLOBAL == false
-    -- real_1 计房间榜 killCount，但不污染全服 dirtyKillDelta
     assert.is_false(Config.BOT_KILLS_COUNT_GLOBAL)
     rt:respawn_player(botB.userId, Config.RESPAWN_MODE.AUTO, host.now())
     assert.are.equal(0, botB.dirtyRespawnDelta or 0)
@@ -230,7 +205,6 @@ describe("blade100 AI leader participation & global board zero-pollution (R-064)
     assert.are.equal(1, rt:get_player("real_1").killCount)
     assert.are.equal(0, rt:get_player("real_1").dirtyKillDelta or 0)
 
-    -- 推进 60s 刷盘 + 离房 + 关服兜底，确认所有 OrderedDataStore 写入中零 Bot 条目且零真人杀 Bot 脏写
     step_ticks(host, rt, Config.BOARD_FLUSH_TICKS + 5)
     rt:on_player_leave("real_1")
     rt:on_close()
@@ -257,7 +231,6 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
     local originalUid = bot.userId
     assert.are.equal(1, rt:get_bot_count())
 
-    -- 第 1 次死亡：给 Bot 赋予 1 次本局升级后通过真实 PvP 刀阵命中击杀，验证掉落世界掉落物并进入 Dead 状态
     local realPlayer = rt:get_player("real_1")
     realPlayer.shieldEnd = 0.0
     bot.shieldEnd = 0.0
@@ -273,19 +246,16 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
       if bot.state == Config.PLAYER_STATE.DEAD then
         break
       end
-      -- 防止 Bot 跑远，保持在 real_1 刀阵扫掠圈内直到受击致死
       host:set_player_position(originalUid, 2.0, Config.SPAWN_DEFAULT_Y, 0.0)
     end
     assert.are.equal(Config.PLAYER_STATE.DEAD, bot.state)
     assert.is_not_nil(next(host:get_world_drops()))
 
-    -- 步进自动复活倒计时（基础 8s -> 240 tick，多跑至 270 tick）
     step_ticks(host, rt, 270)
     assert.is_not_nil(rt:get_player(originalUid))
     assert.are.equal(Config.PLAYER_STATE.ALIVE, bot.state)
     assert.are.equal(1, bot.respawnCount)
 
-    -- 持续击杀并等待自动复活，直到触发流动性换人（阈值 3~6 次复活后概率退房）
     local rotated = false
     for _ = 1, 16 do
       local cur = rt:get_player(originalUid)
@@ -294,7 +264,6 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
         break
       end
       force_kill(rt, host, rt:get_player("real_1"), cur)
-      -- 复活等待时间随 respawnCount 递增（8 + 2*n 秒），按需步进充足帧数
       local waitSec = Stats.respawn_wait_seconds(cur.respawnCount, 0) + 1.5
       local waitTicks = math.ceil(waitSec * Config.TICK_RATE)
       step_ticks(host, rt, waitTicks)
@@ -305,7 +274,6 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
     end
 
     assert.is_true(rotated)
-    -- 再推进 1 个补位周期（2.0s），应由新 Bot 补位顶上，房间恢复水位 2（1 真人 + 1 新 Bot）
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS + 5)
     assert.are.equal(1, rt:get_bot_count())
     local botsNow = list_bots(rt)
@@ -373,7 +341,6 @@ describe("blade100 BotManager direct behavior: round-robin cursor & multi-dummy 
     rt:on_player_join("op", "Operator")
     host:set_player_position("op", 0.0, 2.0, 0.0)
 
-    -- 1) 生成 20 个 Bot（超过单帧 MAX_THINKS_PER_TICK=16），步进 1 帧后游标推进，移除前半部分 Bot 游标自动回正不越界
     local spawned = {}
     for i = 1, 20 do
       local p = rt:spawn_bot({ tier = "elite" })
@@ -392,7 +359,6 @@ describe("blade100 BotManager direct behavior: round-robin cursor & multi-dummy 
     step_ticks(host, rt, 6)
     assert.is_true(rt.botManager.lastTickThinkCount <= AiConfig.MAX_THINKS_PER_TICK)
 
-    -- 2) 多 GM 假人开启/关闭 AI 脑及清场同步清理 dummyBrains
     rt:set_ai_enabled(false)
     rt:clear_all_bots()
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
@@ -412,7 +378,6 @@ describe("blade100 BotManager direct behavior: round-robin cursor & multi-dummy 
     assert.is_false(disableRes.enabled)
     assert.is_nil(next(rt.botManager.dummyBrains))
 
-    -- 重新开启后清场假人，dummyBrains 必须同步归零
     assert.is_true(rt.botManager:toggle_dummy_brain(nil, true, "standard").ok)
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
     assert.is_nil(next(rt.botManager.dummyBrains))

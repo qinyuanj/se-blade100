@@ -1,5 +1,3 @@
--- Studio-only GM 沙盒与批量撒点深模块（收编原 runtime GM 沙盒逻辑 + batch_spawn 算法）
--- 仅通过显式窄端口与 Runtime 协作，不持有 runtime 引用、不穿透 host 私有实现。
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
@@ -39,12 +37,6 @@ local GM_ANY_STATE_ACTIONS = {
   ai_toggle_dummy_brain = true,
 }
 
--- ============================================================================
--- 批量撒点纯算法（原 batch_spawn.lua 收编，零引擎依赖，供离线单测与 GM 批量刷怪共用）
--- ============================================================================
-
----按预设（含 mixed）构建本批假人预设序列，混合档用确定性洗牌打散
----混合档按 60% 普通 / 20% 木桩 / 20% 满配，两成桶向下取整，余数归普通
 function GmSandbox.build_presets(preset, count, rng)
   local out = {}
   if preset ~= "mixed" then
@@ -70,7 +62,6 @@ function GmSandbox.build_presets(preset, count, rng)
   return Rng.shuffle(out, rng)
 end
 
----构建覆盖安全区的正方形棋盘格（格中心 + 格边长）
 function GmSandbox.build_grid(count)
   local n = math.max(1, math.ceil(math.sqrt(count)))
   local extent = Config.SAFE_HALF_EXTENT
@@ -108,7 +99,6 @@ local function inside_exclusion_zone(x, z, zones, scale)
   return false
 end
 
----软约束逐级放宽：间距 6→4→2，再放弃禁区，最后允许同格微偏移；每级整盘扫一遍
 local function build_phases()
   local tiers = Config.GM_BATCH_DUMMY_MIN_DIST_TIERS
   return {
@@ -174,10 +164,6 @@ function GmSandbox.place(opts)
 
   return spawned
 end
-
--- ============================================================================
--- GM 沙盒实例：假人生命周期、巡逻与 GM 指令执行
--- ============================================================================
 
 function GmSandbox.new(ports)
   assert(type(ports) == "table", "GmSandbox.new 需要注入 ports 窄端口表")
@@ -395,7 +381,6 @@ function GmSandbox:_gm_spawn_dummy(userId, preset, now)
   return { ok = true, dummyId = dummy.userId }
 end
 
----一次扫描存活单位：同时产出最小间距坐标与高等级刀阵禁区
 local function collect_spawn_context(ports)
   local positions = {}
   local zones = {}
@@ -417,7 +402,6 @@ local function collect_spawn_context(ports)
   return positions, zones
 end
 
----批量撒点：先清空 GM 假人，再按棋盘格 + 软约束铺满 count 个假人
 function GmSandbox:_gm_spawn_dummy_batch(preset, count, now)
   local requested = math.max(Config.GM_BATCH_MIN, math.min(Config.GM_BATCH_MAX, math.floor(count or 0)))
   self:clear_all_dummies(now)
@@ -698,7 +682,6 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
   return { ok = false, reason = "unknown_action" }
 end
 
----Studio-only 权威 GM 面板指令唯一入口（非 Studio 首行硬拒，严禁旁路）
 function GmSandbox:on_gm_command(userId, payload, isStudio)
   if isStudio ~= true then
     return { ok = false, reason = "not_studio" }

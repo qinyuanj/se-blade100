@@ -1,11 +1,9 @@
--- 属性合成与数值公式（R-001）
 local Config = require("common.kernel.config")
 
 local Stats = {}
 
 Stats.PERM_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
 
----复制并按可选上限钳制 6 项成长档位表
 function Stats.copy_stats(src, maxVal)
   local s = src or {}
   local out = {}
@@ -19,18 +17,15 @@ function Stats.copy_stats(src, maxVal)
   return out
 end
 
----判断单项永久属性是否达到 +2 档硬上限（R-004）
 function Stats.is_perm_stat_capped(permStats, permKey)
   local val = permStats and permStats[permKey] or 0
   return val >= Config.MAX_PERM_STEPS
 end
 
----判断减复活道具是否达到 12 个硬上限（R-050）
 function Stats.is_respawn_charm_capped(count)
   return (count or 0) >= Config.MAX_RESPAWN_CHARMS
 end
 
----将数值钳制在 [minVal, maxVal] 区间内
 function Stats.clamp(value, minVal, maxVal)
   if value < minVal then
     return minVal
@@ -41,7 +36,6 @@ function Stats.clamp(value, minVal, maxVal)
   return value
 end
 
----四舍五入至最近整数
 function Stats.round(value)
   if value >= 0 then
     return math.floor(value + 0.5)
@@ -49,13 +43,11 @@ function Stats.round(value)
   return math.ceil(value - 0.5)
 end
 
----计算指定刀具等级对应的单刀攻击力与最大耐久（Lv.1=10，每级线性 +10，Lv.10=100）
 function Stats.blade_max_dur(level)
   local clampedLv = Stats.clamp(level or Config.BASE_LEVEL, Config.BASE_LEVEL, Config.MAX_LEVEL)
   return Config.BASE_BLADE_DUR + Config.STEP_BLADE_DUR * (clampedLv - Config.BASE_LEVEL)
 end
 
----根据永久属性、局内属性及减速状态合成有效角色属性
 function Stats.compute(permStats, runStats, isSlowed)
   local perm = permStats or {}
   local run = runStats or {}
@@ -108,7 +100,6 @@ function Stats.compute(permStats, runStats, isSlowed)
   }
 end
 
----将玩家所有刀槽修复至当前等级满耐久并清除重铸计时（R-013）
 function Stats.refill_blades(player)
   local count = player.stats.bladeCount
   local maxDur = player.stats.bladeMaxDur
@@ -153,7 +144,6 @@ local UPGRADE_RUN_KEY = {
   [6] = "hp",
 }
 
----应用升级道具（1~8）到玩家状态，处理属性上限、溢出补偿、等额加血、无敌净化与全刀修复（R-001~R-003, R-013, R-030）
 function Stats.apply_upgrade(player, upgradeType, now, opts)
   local ut = Config.UPGRADE_TYPE
   local isSlowed = (player.slowEnd or 0.0) > (now or 0.0)
@@ -216,7 +206,6 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
   }
 end
 
----拾取主动持有道具：静默替换旧道具且不触发回满刀子（R-035）
 function Stats.apply_held_item(player, itemId)
   local prev = player.heldItem or ""
   player.heldItem = itemId or ""
@@ -226,7 +215,6 @@ function Stats.apply_held_item(player, itemId)
   }
 end
 
----计算单次进房会话内死亡复活等待秒数（R-050）
 function Stats.respawn_wait_seconds(respawnCount, permRespawnCharmCount)
   local count = math.max(0, respawnCount or 0)
   local charms = Stats.clamp(permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)

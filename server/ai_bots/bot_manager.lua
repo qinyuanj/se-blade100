@@ -1,5 +1,3 @@
--- 竞技场机器人（ArenaBot）服务端调度与人口水位管理器（R-060 ~ R-069）
--- 通过显式窄端口（只读世界查询 + 指令回调）与运行时解耦，不持有 runtime 引用。
 local Config = require("common.kernel.api").Config
 local AiConfig = require("server.ai_bots.ai_config")
 local StateMatrix = require("server.core.api").StateMatrix
@@ -35,7 +33,6 @@ local function compute_lod_level(dist)
   return 2
 end
 
----创建 BotManager（仅接收窄端口 ports、确定性 rng 与配置 opts）
 function BotManager.new(ports, rng, opts)
   assert(type(ports) == "table", "BotManager.new 需要注入 ports 窄端口表")
   assert(rng, "BotManager.new 需要注入确定性 rng")
@@ -112,7 +109,6 @@ function BotManager:get_bots()
   return self.bots
 end
 
----生成一个竞技场机器人实体并挂载确定性 AI 决策状态
 function BotManager:spawn_bot(opts)
   opts = opts or {}
   if #self.botList >= self.maxBots then
@@ -155,7 +151,6 @@ function BotManager:spawn_bot(opts)
   return player, entry
 end
 
----移除指定竞技场机器人并释放其昵称与实体
 function BotManager:remove_bot(botUid, reason)
   local entry = botUid and self.bots[botUid]
   if not entry then
@@ -189,7 +184,6 @@ function BotManager:remove_bot(botUid, reason)
   return true
 end
 
----清场移除全部竞技场机器人，返回移除数量
 function BotManager:clear_all_bots()
   local removed = 0
   while #self.botList > 0 do
@@ -205,14 +199,12 @@ function BotManager:clear_all_bots()
   return removed
 end
 
----在 GM 假人被移除时同步清理临时 AI 脑状态
 function BotManager:on_dummy_removed(dummyUid)
   if dummyUid and self.dummyBrains[dummyUid] then
     self.dummyBrains[dummyUid] = nil
   end
 end
 
----为指定或全部 GM 假人切换 AI 驱动脑（供 Studio 靶场单挑验证）
 function BotManager:toggle_dummy_brain(dummyUid, enabled, tierId)
   local targetIds = {}
   if dummyUid and dummyUid ~= "" then
@@ -285,7 +277,6 @@ function BotManager:toggle_dummy_brain(dummyUid, enabled, tierId)
   return { ok = true, toggled = toggled, enabled = lastState }
 end
 
----刷新所有 Bot 距最近存活真人的水平距离与 3 级 AOI LOD（无真人时按距中心判定 LOD，距离记为远距）
 function BotManager:_refresh_lod(snapByUid)
   local realPosX = self._realPosX
   local realPosZ = self._realPosZ
@@ -344,7 +335,6 @@ local function stop_entry_movement(ports, uid, entry)
   end
 end
 
----将单次 ArenaBotBrain.decide 决策下发至权威道具意图端口与节流后的移动/跳跃端口
 function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
   if not decision then
     return
@@ -393,7 +383,6 @@ local function get_think_stride(tierId, lodLevel)
   return AiConfig.LOD.LOD2_STRIDE
 end
 
----在 30Hz 主循环中执行分片 LOD 思考调度与控制下发（单帧严格 <= AiConfig.MAX_THINKS_PER_TICK，R-069）
 function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, iceGrid, worldDrops, leaderInfo, dropGrid)
   self.lastTickThinkCount = 0
   local hasDummyBrains = next(self.dummyBrains) ~= nil
@@ -418,7 +407,6 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
   local maxThinks = AiConfig.MAX_THINKS_PER_TICK
   local thinksDone = 0
 
-  -- 1. 确定性轮询分片步进在场 ArenaBot
   if self.enabled and botCount > 0 then
     local cursor = self.roundRobinCursor
     if cursor < 1 or cursor > botCount then
@@ -455,7 +443,6 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     self.roundRobinCursor = cursor
   end
 
-  -- 2. 步进启用了 AI 脑的 GM 假人（纳入单帧思考配额）
   if hasDummyBrains and thinksDone < maxThinks then
     local dummyIds = {}
     for uid in pairs(self.dummyBrains) do
@@ -503,7 +490,6 @@ local function compare_retire_candidate(a, b)
   return tostring(a.userId) < tostring(b.userId)
 end
 
----每 2.0s 执行一次人口水位节流补位与 AOI 外优先优雅退场（R-062）
 function BotManager:step_population(now)
   if not self.enabled then
     return
@@ -515,7 +501,6 @@ function BotManager:step_population(now)
   local hardCap = Config.AI_MAX_POPULATION
   local effectiveTarget = min(T, hardCap)
 
-  -- 情况 A：人数不足，按单批上限 MAX_SPAWN_PER_STEP 节流补位
   if (R + B) < effectiveTarget and B < self.maxBots then
     self.excessSince = nil
     for i = 1, B do
@@ -531,7 +516,6 @@ function BotManager:step_population(now)
     return
   end
 
-  -- 情况 B：人数超额，先退场已处于 Dead 状态的非榜首 Bot，再标记其余非榜首 Bot 死后退房；满宽限期后优先淘汰 AOI 外非榜首 Bot
   if (R + B) > effectiveTarget or (R + B) > hardCap then
     local excess = max(R + B - effectiveTarget, R + B - hardCap)
     if self.excessSince == nil then
@@ -541,7 +525,6 @@ function BotManager:step_population(now)
     local leaderUid = self.ports.get_leader_user_id and self.ports.get_leader_user_id() or nil
     local isDeadFn = self.ports.is_player_dead
 
-    -- 优先直接退场已处于 Dead 状态的非榜首 Bot（死亡态已隐藏，不造成视野内凭空消失）
     local deadToRemove = {}
     if isDeadFn then
       for i = 1, B do
@@ -623,7 +606,6 @@ function BotManager:step_population(now)
         self:remove_bot(aoiOutCandidates[i].userId, "excess_retire")
       end
 
-      -- 仅当超出 100 硬上限且 AOI 外无足够可移除 Bot 时，兜底按最远非榜首移除超出 100 的部分
       local curTotal = R + #self.botList
       if curTotal > hardCap and #fallbackCandidates > 0 then
         table.sort(fallbackCandidates, function(a, b)
@@ -648,7 +630,6 @@ function BotManager:step_population(now)
   self.excessSince = nil
 end
 
----Bot 死亡倒计时结束前判定是否直接退房换人（R-062, R-065）
 function BotManager:should_retire_on_respawn(player, now)
   if not player then
     return false

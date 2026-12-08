@@ -387,7 +387,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     local useItemBtn = byName.btn_useHeldItem
     local leaderArrow = byName.img_leaderArrow
 
-    -- 1) HUD 状态更新 + 移动端主动道具按钮点击绑定
     stateSignal:Fire({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -414,7 +413,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(1, #sentIntents)
     assert.are.equal(Config.INTENT_KIND.USE_HELD_ITEM, sentIntents[1].kind)
 
-    -- 眩晕后移动端按钮置灰且点击被拦截
     stateSignal:Fire({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -433,7 +431,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     useItemBtn.OnClicked:Fire(localPlayer)
     assert.are.equal(1, #sentIntents)
 
-    -- 2) 死亡复活商城：使用 EUIButton.Disabled 置灰，不写 Enabled / SetEnabled；并绑定按钮点击事件
     stateSignal:Fire({
       kind = "respawn_state",
       serverTime = 10.0,
@@ -456,7 +453,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_false(btnPermCnt.Disabled)
     assert.is_false(btnKeep.Disabled)
 
-    -- 点击已满档按钮被拦截，点击未满档按钮拉起商品面板，点击保级复活发 PauseRespawnTimer + 拉起商品
     btnPermLv.OnClicked:Fire(localPlayer)
     assert.are.equal(0, #purchasePanels)
 
@@ -471,26 +467,22 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(2, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, purchasePanels[2].goodsId)
 
-    -- 3) 动态 1920x1080 视口更新榜首指示箭 Position / Opacity / Rotation / Visible；视口不可用时 pcall 兜底 1280x720
     frameSignal:Fire()
     assert.is_true(leaderArrow.Visible)
     assert.is_near(1.0, leaderArrow.Opacity, 1e-6)
     assert.is_table(leaderArrow.Position)
-    assert.is_true(leaderArrow.Position.x > 1280) -- 使用 1920x1080 真实宽度而非死写 1280
+    assert.is_true(leaderArrow.Position.x > 1280)
 
-    -- 视口抛错时安全 pcall 兜底 1280x720 不崩溃
     viewportMode = "error"
     frameSignal:Fire()
     assert.is_true(leaderArrow.Visible)
     assert.is_true(leaderArrow.Position.x <= 1280)
 
-    -- 距离 < 25m 时隐藏且 Opacity = 0
     leaderChar.pos = { x = 10.0, y = 2.0, z = 0.0 }
     frameSignal:Fire()
     assert.is_false(leaderArrow.Visible)
     assert.is_near(0.0, leaderArrow.Opacity, 1e-6)
 
-    -- 排行榜面板更新
     stateSignal:Fire(Protocol.build_room_leaderboards_payload({
       leader = { userId = "leader_1", name = "KingEggy", kills = 7 },
       killBoard = { { rank = 1, userId = "leader_1", name = "KingEggy", score = 7 } },
@@ -502,7 +494,6 @@ describe("blade100 client visual tiers & HUD controller", function()
   it("localUserId==nil 或 PushFxEvent(ev, nil, t) 收到敌方 control_applied(slow) 绝不误弹减速提示，且按 affected 区分命中人数", function()
     local UiHudView = require("client.hud.api").UiHudView
 
-    -- 1) HudController：localUserId 为 nil 时，敌方 control_applied(slow) 不得放行弹出提示
     local nilTips = {}
     local hudNil = HudController.new({
       localUserId = nil,
@@ -516,7 +507,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     })
     assert.are.equal(0, #nilTips)
 
-    -- 2) HudController：兼容 number/string ID，且 held_item_used 按 affected 区分命中 0 人 / N 人
     local casterTips = {}
     local hudCaster = HudController.new({
       localUserId = 1001,
@@ -533,7 +523,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.matches("无有效目标", casterTips[1].msg)
     assert.matches("命中 2 名敌人", casterTips[2].msg)
 
-    -- 3) UiHudView：构造最小 mock world，测试 PushFxEvent(ev, nil, t) 在有无 _localUserId 两种场景下均不误弹敌方减速提示
     local function make_ui_view(initLocalId)
       local viewTips = {}
       local world = {
@@ -555,7 +544,6 @@ describe("blade100 client visual tiers & HUD controller", function()
       return view, viewTips
     end
 
-    -- 3a) 未设置 localUserId 时，PushFxEvent(ev, nil, t) 严格屏蔽敌方 control_applied(slow)
     local viewNil, tipsNil = make_ui_view(nil)
     viewNil:PushFxEvent({
       type = "control_applied",
@@ -567,8 +555,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(0, #tipsNil)
     viewNil:Destroy()
 
-    -- 3b) 已设置 localUserId="caster" 时，PushFxEvent(ev, nil, t) 使用回退后的 effLocalId：
-    --     敌方 control_applied(slow) 不误弹；自身 held_item_used(Snowball, affected={}) 提示无有效目标
     local viewCaster, tipsCaster = make_ui_view("caster")
     viewCaster:PushFxEvent({
       type = "held_item_used",
@@ -586,7 +572,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(1, #tipsCaster)
     assert.matches("无有效目标", tipsCaster[1].msg)
 
-    -- 3c) 自己被敌方减速时（targetId == "caster"）正常弹出减速提示
     viewCaster:PushFxEvent({
       type = "control_applied",
       controlKind = "slow",

@@ -1,16 +1,3 @@
--- ============================================================================
--- 客户端 2D 战斗动效引擎（CombatJuice2D）
--- 职责：
---   1. Ghost HP 血条滞留与缓动追赶、血量增减边框闪烁与跳字反馈；
---   2. 受击方向加权边缘红晕（4 条贴边 EUIImage）的触发与衰减；
---   3. 定长对象池 Floating Combat Text（FCT）的分配、最老槽位淘汰、上浮与淡出；
---   4. 统一重击判定 is_heavy_hit(event, fallbackMaxHealth)，供 2D HUD 与 3D FxPlayer 复用。
--- 约束：
---   1. 严格复用 EuiPrimitives 脏写原语，静态零冗余属性写入；
---   2. 纯确定性实现，严禁调用 math.random / math.randomseed；
---   3. require 零副作用，支持无完整 HUD 节点树的独立单元测试。
--- ============================================================================
-
 local VisualAssets  = require("client.ui_kit.visual_assets")
 local UiStyle       = require("client.ui_kit.ui_style")
 local EuiPrimitives = require("client.ui_kit.eui_primitives")
@@ -74,7 +61,6 @@ CombatJuice2D.FCT_POOL_SIZE     = FCT_POOL_SIZE
 CombatJuice2D.FCT_OUTLINE_COLOR = FCT_OUTLINE_COLOR
 CombatJuice2D.VIGNETTE_DIRS     = VIGNETTE_DIRS
 
----统一重击判定：伤害绝对值达到阈值，或占最大生命值比例达到阈值即视为重击
 function CombatJuice2D.is_heavy_hit(event, fallbackMaxHealth)
   if type(event) ~= "table" then
     return false
@@ -194,7 +180,6 @@ function CombatJuice2D:set_local_user_id(localUserId)
   self._localUserId = localUserId
 end
 
----同步血量并驱动 Ghost HP 滞留/回血同步、边框闪色与增减跳字
 function CombatJuice2D:sync_hp(healthVal, maxHealthVal, now)
   if is_finite_number(now) then
     self._lastNow = now
@@ -259,7 +244,6 @@ function CombatJuice2D:sync_hp(healthVal, maxHealthVal, now)
   return hpPct, hpCurInt, hpMaxInt
 end
 
----触发受击方向加权边缘红晕
 function CombatJuice2D:trigger_damage_vignette(ev)
   if type(ev) ~= "table" then
     return
@@ -319,7 +303,6 @@ function CombatJuice2D:trigger_damage_vignette(ev)
   end
 end
 
----从定长 FCT 对象池分配槽位（池满按最老 spawnTime/seq 淘汰）并激活飘字
 function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spawnNow)
   local slots = self._fctSlots
   if not slots or #slots == 0 then
@@ -377,7 +360,6 @@ function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spa
   return chosen
 end
 
----处理单条战斗事件的 2D 动效（仅响应本地玩家参与事件，旁观/路人事件绝不占用槽位）
 function CombatJuice2D:process_combat_juice(ev, localId, tNow)
   if type(ev) ~= "table" or localId == nil then
     return
@@ -435,7 +417,6 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow)
   end
 end
 
----入口：推送单条 FX 事件并触发 2D 动效
 function CombatJuice2D:push_fx_event(ev, localUserId, now)
   if type(ev) ~= "table" then
     return
@@ -455,7 +436,6 @@ function CombatJuice2D:push_fx_event(ev, localUserId, now)
   self:process_combat_juice(ev, effLocalId, tNow)
 end
 
----按帧推进 Ghost HP 缓动、边框闪色/跳字、边缘红晕衰减与 FCT 飘字池
 function CombatJuice2D:step(now, dt)
   local hasNow = is_finite_number(now)
   local hasDt = is_finite_number(dt) and dt > 0
@@ -482,7 +462,6 @@ function CombatJuice2D:step(now, dt)
   local cache = self._cache
   local api = self.api
 
-  -- 1. 血条 Ghost Bar 延迟追赶与增减动效衰减
   if self._hpGhostInitialized and self._hpGhostPct > self._hpTargetPct and effDt > 0 and tNow >= (self._hpGhostHoldUntil or 0) then
     self._hpGhostPct = max(self._hpTargetPct, self._hpGhostPct - GHOST_BAR_CATCHUP_SPEED * effDt)
     local reached = (self._hpGhostPct <= self._hpTargetPct + 1e-6)
@@ -512,7 +491,6 @@ function CombatJuice2D:step(now, dt)
     end
   end
 
-  -- 2. 受击边缘红晕衰减（归零时强制 Visible = false）
   if (self._vignetteAlpha or 0) > 0 and effDt > 0 then
     self._vignetteAlpha = max(0.0, self._vignetteAlpha - VIGNETTE_DECAY_PER_SEC * effDt)
     if self._vignetteAlpha <= 0 then
@@ -534,7 +512,6 @@ function CombatJuice2D:step(now, dt)
     end
   end
 
-  -- 3. 定长 FCT 对象池步进（EggyUI +Y 向上，缓出上浮 + 尾段 40% 淡出）
   local slots = self._fctSlots
   if slots then
     for i = 1, #slots do

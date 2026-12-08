@@ -21,7 +21,6 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
   end)
 
   it("防贴脸空降首次采样即 >= 15m 时提前返回", function()
-    -- p1 落在 (0, 0)；为 p2 准备样本1 = (20, 0) [距20m >= 15m]，样本2 = (100, 0) [更远但应已提前返回]
     local host = FakeHost.new({
       rand_seq = {
         rand_for_coord(0), rand_for_coord(0),
@@ -40,7 +39,6 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
   end)
 
   it("首次采样 < 15m 时在 10 次采样中选取距最近存活敌方最远的点", function()
-    -- p1 落在 (0, 0)；p2 采样1 = (5, 0)，采样2..10 中最远为第 7 次 (14, 0)
     local seq = {
       rand_for_coord(0), rand_for_coord(0),
       rand_for_coord(5), rand_for_coord(0),
@@ -94,7 +92,6 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.are.equal(7, char.attrs.B_Mask)
     assert.is_near(15.0, char.attrs.B_ShieldEnd, 1e-9)
 
-    -- 进入眩晕态：禁用跳跃与 EggyRoll；眩晕结束恢复 EggyRoll
     local p1 = rt:get_player("p1")
     p1.shieldEnd = 0
     p1.stunEnd = 13.0
@@ -153,7 +150,6 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.are.equal(1, #destroyed)
     assert.are.equal("p1", destroyed[1].userId)
 
-    -- 重复触发（例如 LoseClient 后紧接 PlayerRemoving）应幂等安全
     rt:on_player_leave("p1")
     assert.are.equal(1, #host:get_destroyed_history())
   end)

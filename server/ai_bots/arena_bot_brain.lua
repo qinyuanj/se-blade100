@@ -1,7 +1,3 @@
--- 竞技场机器人（ArenaBot）决策深模块（纯 Lua 零引擎依赖）：
--- 将局部感知（SpatialGrid）、D2 战力估值、6 意图 Utility 效用打分、迟滞防抖状态机、
--- 12 方向 Context Steering 与四大主动持有道具决策折叠进单一深模块；
--- 对外仅暴露 create_state / decide，所有状态与零分配缓冲字段完全封装于内部。
 local Config = require("common.kernel.api").Config
 local AiConfig = require("server.ai_bots.ai_config")
 local StateMatrix = require("server.core.api").StateMatrix
@@ -27,7 +23,6 @@ local pairs = pairs
 
 local TIME_EPS = 1e-9
 
--- 12 方向 Context Steering 单位方向表（模块级预计算）
 local SLOT_COUNT = 12
 local DIR_X = {}
 local DIR_Z = {}
@@ -37,12 +32,7 @@ for k = 1, SLOT_COUNT do
   DIR_Z[k] = sin(angle)
 end
 
--- SpatialGrid.query_ring_raw 复用的模块级零分配查询缓冲（单帧同步调用，无重入）
 local gridQueryBuf = {}
-
--- ============================================================================
--- 内部几何与确定性工具函数
--- ============================================================================
 
 local function clamp(v, lo, hi)
   if v < lo then
@@ -77,7 +67,6 @@ local function dist_decay(dist, refDist)
   return 1.0 / (1.0 + d / refDist)
 end
 
--- 基于 (biasSeed, userId) 的确定性 [-1, 1] 哈希，严禁使用 math.random（R-068）
 local function deterministic_bias_unit(biasSeed, userId)
   local h = floor(biasSeed or 1) % 2147483647
   if h <= 0 then
@@ -92,7 +81,6 @@ local function deterministic_bias_unit(biasSeed, userId)
   return ((h % 20001) / 10000.0) - 1.0
 end
 
--- 为传送符选取不撞出竞技场安全边界的归一化方向（R-038, R-067）
 local function resolve_safe_teleport_dir(sx, sz, rawDx, rawDz)
   local dx, dz, ok = normalize_xz(rawDx, rawDz)
   if not ok then
@@ -132,10 +120,6 @@ local function resolve_safe_teleport_dir(sx, sz, rawDx, rawDz)
 
   return dx, dz
 end
-
--- ============================================================================
--- 内部零分配缓冲构造
--- ============================================================================
 
 local function new_perception_buffer()
   local threats = {}
@@ -231,10 +215,6 @@ local function new_steering_buffer()
   }
 end
 
--- ============================================================================
--- 内部阶段 1：D2 战力估值与局部环境感知（复用 SpatialGrid）
--- ============================================================================
-
 local function evaluate_power(player, isSelf, tier, biasSeed)
   if not player then
     return 0.0, 0, 1.0
@@ -279,7 +259,6 @@ local function evaluate_power(player, isSelf, tier, biasSeed)
     power = bladePool * statMul + 0.55 * hp
   end
 
-  -- 自身持有恢复药时，按满状态折算可战能力，支持残刀换血后秒喝反打
   if isSelf and player.heldItem == HELD_ITEM.POTION and tier then
     local potionFactor = tier.potionPowerFactor or 0.0
     if potionFactor > 0.0 then
@@ -291,7 +270,6 @@ local function evaluate_power(player, isSelf, tier, biasSeed)
     end
   end
 
-  -- 评估敌方战力时按难度叠加确定性静态估值误差
   if not isSelf and tier then
     local errRange = tier.powerErrorRange or 0.0
     if errRange > 0.0 then
@@ -519,7 +497,6 @@ local function perceive(botSnap, aiState, worldView, now, lodLevel, outBuf)
   local cx, cz = SpatialGrid.cell_coords(sx, sz)
   local lod = lodLevel or 0
 
-  -- 1. 扫描 20x20 playerGrid 的 3x3 邻域（LOD 2 跳过精细敌情仅做低开销破冰与游荡）
   local playerGrid = worldView.playerGrid
   if lod <= 1 and playerGrid then
     local candCount = SpatialGrid.query_ring_raw(playerGrid, cx, cz, 1, gridQueryBuf)
@@ -542,7 +519,7 @@ local function perceive(botSnap, aiState, worldView, now, lodLevel, outBuf)
               local dx = ex - sx
               local dz = ez - sz
               local d2 = dx * dx + dz * dz
-              if d2 <= 1600.0 then -- 40m 有效感知半径
+              if d2 <= 1600.0 then
                 local dist = sqrt(d2)
                 local eShielded = StateMatrix.is_shielded(ePlayer, now)
                 local eStunned = StateMatrix.is_stunned(ePlayer, now)
@@ -591,7 +568,6 @@ local function perceive(botSnap, aiState, worldView, now, lodLevel, outBuf)
     end
   end
 
-  -- 2. 扫描增量 iceGrid（先 3x3；若未发现冰块且 LOD <= 1 扩展至 5x5 外环）
   local iceGrid = worldView.iceGrid
   local selfHpRatio = outBuf.selfHpRatio
   if iceGrid then
@@ -601,7 +577,6 @@ local function perceive(botSnap, aiState, worldView, now, lodLevel, outBuf)
     end
   end
 
-  -- 3. 扫描世界掉落物（优先走 SpatialGrid dropGrid 3x3 邻域，兼容离线 worldDrops / soulOrbs 字典）
   if lod <= 1 then
     local bestOrb = nil
     local bestOrbDist = 36.0
@@ -682,7 +657,6 @@ local function perceive(botSnap, aiState, worldView, now, lodLevel, outBuf)
     end
   end
 
-  -- 4. 读取全局榜首信息（供 HuntLeader 决策）
   local leaderInfo = worldView.leaderInfo
   if leaderInfo and leaderInfo.userId and leaderInfo.userId ~= botSnap.userId and leaderInfo.x ~= nil then
     local ldx = leaderInfo.x - sx
@@ -701,10 +675,6 @@ local function perceive(botSnap, aiState, worldView, now, lodLevel, outBuf)
 
   return outBuf
 end
-
--- ============================================================================
--- 内部阶段 2：6 意图 Utility 效用打分
--- ============================================================================
 
 local function find_active_threat(perception)
   local primary = perception.primaryThreat
@@ -731,10 +701,8 @@ local function score_intents(bot, perception, archetype, outScores)
   local selfHpRatio = perception.selfHpRatio or 1.0
   local selfShielded = perception.selfShielded == true
   local selfShieldRemain = perception.selfShieldRemain or 0.0
-  -- R-066：无敌罩剩余 > 0.8s 期间禁止发起 Engage / HuntLeader，聚焦破冰与拾球发育
   local shieldLocked = selfShielded and (selfShieldRemain > AiConfig.SHIELD_PRE_ENGAGE_SEC)
 
-  -- 1. Flee（逃生拉扯）
   local fleeScore = 0.0
   if not shieldLocked then
     local threat = find_active_threat(perception)
@@ -756,7 +724,6 @@ local function score_intents(bot, perception, archetype, outScores)
     end
   end
 
-  -- 2. LootOrb（拾取世界掉落物：近身 10m 内优先主动拾取）
   local orbScore = 0.0
   if perception.bestOrb ~= nil then
     local closeBoost = (perception.bestOrbDist or 99.0) <= 10.0 and 1.25 or 1.0
@@ -773,7 +740,6 @@ local function score_intents(bot, perception, archetype, outScores)
     orbScore = clamp(orbScore, 0.0, 1.5)
   end
 
-  -- 3. FarmIce（破冰发育）
   local iceScore = 0.0
   if perception.bestIce ~= nil then
     local rareBonus = perception.bestIceRare and 0.25 or 0.0
@@ -788,7 +754,6 @@ local function score_intents(bot, perception, archetype, outScores)
     iceScore = clamp(iceScore, 0.0, 1.5)
   end
 
-  -- 4. Engage（刀阵追杀）
   local engageScore = 0.0
   local target = perception.bestTarget
   if not shieldLocked and selfAliveBlades > 0 and target ~= nil and not target.shielded then
@@ -803,7 +768,6 @@ local function score_intents(bot, perception, archetype, outScores)
     engageScore = clamp(engageScore, 0.0, 1.5)
   end
 
-  -- 5. HuntLeader（围剿榜首；25m 内交由 Engage / Flee 精细交战）
   local huntScore = 0.0
   if not shieldLocked and selfAliveBlades > 0 and perception.leaderValid and (perception.leaderDist or 0.0) > 25.0 then
     local bladeLevel = (bot and bot.stats and bot.stats.bladeLevel) or Config.BASE_LEVEL
@@ -816,7 +780,6 @@ local function score_intents(bot, perception, archetype, outScores)
     end
   end
 
-  -- 6. Roam（安全区巡航兜底基线）
   scores[INTENT.FLEE] = fleeScore
   scores[INTENT.LOOT_ORB] = orbScore
   scores[INTENT.FARM_ICE] = iceScore
@@ -826,10 +789,6 @@ local function score_intents(bot, perception, archetype, outScores)
 
   return scores
 end
-
--- ============================================================================
--- 内部阶段 3：12 方向 Context Steering 运动合成与防卡死脱困
--- ============================================================================
 
 local function ensure_roam_waypoint(aiState, sx, sz, now, rng)
   if not aiState then
@@ -863,7 +822,6 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
   local orbitSign = (aiState and aiState.orbitSign) or 1
 
   if intent == INTENT.FARM_ICE and perception.bestIce then
-    -- 破冰切向轨道（Orbit-to-Break）：保持刀阵中段高速切碎冰块，绝不直冲冰心顶死静刚体
     local dx = perception.bestIceX - sx
     local dz = perception.bestIceZ - sz
     local d = sqrt(dx * dx + dz * dz)
@@ -961,7 +919,6 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
 end
 
 local function apply_danger_fields(danger, step, intent, perception, aiState, sx, sz, rBody)
-  -- 1. 敌方刀阵危险圈
   local threats = perception.threats
   local tCount = perception.threatCount or 0
   local isFlee = (intent == INTENT.FLEE)
@@ -988,7 +945,6 @@ local function apply_danger_fields(danger, step, intent, perception, aiState, sx
     end
   end
 
-  -- 2. 非目标冰封静态刚体避障（< 3.5m，覆盖 ±45° 方向槽，按 orbitSign 打破 0° 对称抵消）
   local targetIceId = nil
   if intent == INTENT.FARM_ICE and perception.bestIce then
     targetIceId = perception.bestIce.id
@@ -1021,7 +977,6 @@ local function apply_danger_fields(danger, step, intent, perception, aiState, sx
     end
   end
 
-  -- 3. 竞技场空气墙防贴边（|x/z| > 175m 起平滑排斥，192m 达 1.0）
   local wallStart = AiConfig.WALL_AVOID_START
   local wallSpan = max(1.0, AiConfig.WALL_AVOID_HARD - wallStart)
   if sx > wallStart then
@@ -1137,7 +1092,6 @@ local function compute_move_vector(bot, intent, perception, aiState, tier, lodLe
     end
   end
 
-  -- LOD 2 快速路径：直向目标 + 边界折返，极致节省远景算力
   if lod >= 2 then
     local wallStart = AiConfig.WALL_AVOID_START
     if sx > wallStart and desX > 0.0 then
@@ -1159,7 +1113,6 @@ local function compute_move_vector(bot, intent, perception, aiState, tier, lodLe
     return move
   end
 
-  -- LOD 0 遍历 12 方向（step=1）；LOD 1 仅遍历奇数槽 6 方向（step=2）
   local step = (lod == 1) and 2 or 1
   local interest = steerBuf.interest
   local danger = steerBuf.danger
@@ -1196,7 +1149,6 @@ local function compute_move_vector(bot, intent, perception, aiState, tier, lodLe
     mz = DIR_Z[fallbackK]
   end
 
-  -- LOD 0 拟人低频相位微操噪声（确定性相位，无 math.random）
   if lod == 0 and tier and (tier.steerNoiseRad or 0.0) > 0.0 then
     local seedMod = ((aiState and aiState.powerBiasSeed) or 1) % 997
     local phase = (now or 0.0) * 1.7 + seedMod * 0.013
@@ -1208,7 +1160,6 @@ local function compute_move_vector(bot, intent, perception, aiState, tier, lodLe
     end
   end
 
-  -- LOD 0 防卡死监测与脱困偏转
   if lod == 0 and not perception.selfStunned then
     mx, mz = apply_anti_stuck(aiState, sx, sz, mx, mz, now or 0.0, rng, move)
   end
@@ -1217,10 +1168,6 @@ local function compute_move_vector(bot, intent, perception, aiState, tier, lodLe
   move.moveZ = mz
   return move
 end
-
--- ============================================================================
--- 内部阶段 4：四大主动持有道具触发决策（R-067）
--- ============================================================================
 
 local function find_nearest_non_shielded_dist(perception)
   local threats = perception.threats
@@ -1246,7 +1193,6 @@ local function decide_held_item(bot, perception, aiState, tier, lodLevel, now, r
   end
 
   local itemId = bot.heldItem
-  -- LOD 1 仅允许使用恢复药，节省远景控场开销
   if lod == 1 and itemId ~= HELD_ITEM.POTION then
     return false, 0.0, 0.0
   end
@@ -1264,7 +1210,6 @@ local function decide_held_item(bot, perception, aiState, tier, lodLevel, now, r
   local threats = perception.threats
   local tCount = perception.threatCount or 0
 
-  -- 1. 恢复药（Potion）
   if itemId == HELD_ITEM.POTION then
     local hpRatio = perception.selfHpRatio or 1.0
     local aliveBlades = perception.selfAliveBlades or 0
@@ -1297,7 +1242,6 @@ local function decide_held_item(bot, perception, aiState, tier, lodLevel, now, r
     return false, 0.0, 0.0
   end
 
-  -- 2. 震撼弹（Flashbang, 30m 眩晕）：严禁对无敌敌空放
   if itemId == HELD_ITEM.FLASHBANG then
     if (perception.enemiesInFlashRange or 0) <= 0 then
       return false, 0.0, 0.0
@@ -1354,7 +1298,6 @@ local function decide_held_item(bot, perception, aiState, tier, lodLevel, now, r
     return false, 0.0, 0.0
   end
 
-  -- 3. 冰雪球（Snowball, 30m 减速）：严禁对无敌敌空放
   if itemId == HELD_ITEM.SNOWBALL then
     if (perception.enemiesInSnowRange or 0) <= 0 then
       return false, 0.0, 0.0
@@ -1403,7 +1346,6 @@ local function decide_held_item(bot, perception, aiState, tier, lodLevel, now, r
     return false, 0.0, 0.0
   end
 
-  -- 4. 传送符（Teleport, 10m 带安全方向）
   if itemId == HELD_ITEM.TELEPORT then
     local hpRatio = perception.selfHpRatio or 1.0
     local curIntent = (aiState and aiState.currentIntent) or INTENT.ROAM
@@ -1455,11 +1397,6 @@ local function decide_held_item(bot, perception, aiState, tier, lodLevel, now, r
   return false, 0.0, 0.0
 end
 
--- ============================================================================
--- 公开窄接口（仅 create_state 与 decide）
--- ============================================================================
-
----创建 Bot 全预分配可复用 AI 内部状态对象（零热路径表分配）
 function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
   local resolvedTier = tierId or (rng and AiConfig.pick_tier(rng) or "standard")
   local resolvedArch = archetypeId or (rng and AiConfig.pick_archetype(rng) or "farmer")
@@ -1519,7 +1456,6 @@ function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
   }
 end
 
----执行一次完整的 Bot 决策周期（感知 -> 效用打分 -> 迟滞切换 -> Steering -> 主动道具决策）
 function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
   local tNow = now or 0.0
   local lod = lodLevel or 0
@@ -1528,10 +1464,8 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
   local arch = AiConfig.get_archetype(aiState.archetype)
   local out = aiState.decisionOut
 
-  -- 1. 零分配局部环境感知
   local perception = perceive(botSnap, aiState, worldView, tNow, lod, aiState.perceptionBuf)
 
-  -- 眩晕期间严格禁止移动、跳跃与释放道具（R-061）
   if perception.selfStunned then
     out.intent = aiState.currentIntent
     out.moveX = 0.0
@@ -1545,10 +1479,8 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
     return out
   end
 
-  -- 2. 6 意图 Utility 效用打分
   local scores = score_intents(bot, perception, arch, aiState.scoresBuf)
 
-  -- 3. Utility + Hysteresis 防抖状态机选择意图
   local curIntent = aiState.currentIntent or INTENT.ROAM
   local fleeScore = scores[INTENT.FLEE] or 0.0
   local emergencyFlee = (fleeScore >= 0.75)
@@ -1593,12 +1525,10 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
 
   local activeIntent = aiState.currentIntent
 
-  -- 4. 12 方向 Context Steering 运动合成
   local move = compute_move_vector(
     bot, activeIntent, perception, aiState, tier, lod, rng, tNow, aiState.steerBuf, aiState.moveOut
   )
 
-  -- 5. 四大主动持有道具触发决策（R-067）
   local castItem, castDirX, castDirZ = decide_held_item(
     bot, perception, aiState, tier, lod, tNow, rng
   )

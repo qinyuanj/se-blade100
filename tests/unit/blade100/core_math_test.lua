@@ -41,7 +41,6 @@ describe("blade100 stats (R-001)", function()
     assert.is_near(11.4, s.walkSpeed, 1e-9)
     assert.are.equal(400, s.maxHealth)
 
-    -- 血量 0..9 步严格单调递增，Lv1=100、Lv9=340、Lv10=400
     local prevHp = 0
     for step = 0, Config.MAX_HP_STEPS do
       local st = stats.compute(nil, { hp = step }, false)
@@ -52,7 +51,6 @@ describe("blade100 stats (R-001)", function()
     assert.are.equal(400, stats.compute(nil, { hp = 9 }, false).maxHealth)
     assert.are.equal(400, stats.compute(nil, { hp = 12 }, false).maxHealth)
 
-    -- 网格边界：2 * rOut = 2 * (0.6 + 7.5) = 16.2m < 20.0m
     local rOut = s.bodyRadius + s.bladeLength
     assert.is_near(16.2, 2 * rOut, 1e-9)
     assert.is_true(2 * rOut < Config.GRID_CELL_SIZE)
@@ -89,7 +87,6 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_near(0.5 + 2 * math.pi / 3, geometry.slot_angle(base, 1, 3), 1e-9)
     assert.is_near(0.5 + 4 * math.pi / 3, geometry.slot_angle(base, 2, 3), 1e-9)
 
-    -- 10 刀满配时 0..9 号槽位均可正确渲染且第 9 槽位无越界
     local full10 = protocol.build_render_blades({
       B_State = "Alive",
       B_AnchorTime = 0.0,
@@ -104,7 +101,6 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.are.equal(0, full10[1].slot)
     assert.are.equal(9, full10[10].slot)
 
-    -- 仅槽位 0 与 2 存活 (mask = 1 + 4 = 5)
     local blades = protocol.build_render_blades({
       B_State = "Alive",
       B_AnchorTime = 0.0,
@@ -156,7 +152,6 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     local GmProtocol = require("common.protocol.api").GmProtocol
     local Stats = require("common.kernel.api").Stats
 
-    -- 1. build_hud_payload 直接下发完整 runStats（不被 MAX_PERM_STEPS=2 截断）
     local perm = { lv = 2, cnt = 1, spd = 0, len = 0, move = 1, hp = 0 }
     local run = { lv = 5, cnt = 3, spd = 4, len = 2, move = 3, hp = 4 }
     local computed = Stats.compute(perm, run, false)
@@ -171,7 +166,6 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.are.same(run, hudPayload.runStats)
     assert.are_not.equal(run, hudPayload.runStats)
 
-    -- 2. Blade100_FX 构造/信封校验：接受合法事件信封，拒绝未知类型与裸数组
     local ev = protocol.build_fx_event(protocol.FX_EVENT_TYPE.LEADER_BOUNTY, {
       killerId = "u1",
       dropType = 1,
@@ -185,7 +179,6 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.are.equal("leader_bounty", parsed[1].type)
     assert.is_nil(protocol.parse_fx_envelope({ ev }))
 
-    -- 3. room_leaderboards 构造与校验：唯一 boards.{kill,respawn}.{room,global} 结构，拒绝裸表
     local boardPayload = protocol.build_room_leaderboards_payload({
       serverTime = 12.0,
       leaderUserId = "u1",
@@ -195,7 +188,6 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.are.equal(boardPayload, protocol.parse_room_leaderboards_payload(boardPayload))
     assert.is_nil(protocol.parse_room_leaderboards_payload({ kind = "room_leaderboards", killBoard = {} }))
 
-    -- 4. gm_ack 构造、校验与错误标签单一真源
     local ack = GmProtocol.build_ack(true, "ai_set_target", nil, { target = 60 })
     assert.is_true(GmProtocol.is_ack(ack))
     assert.are.equal(60, ack.target)

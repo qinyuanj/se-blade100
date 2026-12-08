@@ -1,4 +1,3 @@
--- PvP 刀阵碰撞、确定性 hash 与伤害结算纯逻辑（R-011~R-014, R-022~R-029，纯 Lua 零引擎依赖）
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
@@ -30,7 +29,6 @@ local FX_TYPE_BLADE_CLASH = Protocol.FX_EVENT_TYPE.BLADE_CLASH
 local FX_TYPE_PLAYER_HIT = Protocol.FX_EVENT_TYPE.PLAYER_HIT
 local build_fx_event = Protocol.build_fx_event
 
--- 预计算常见刀槽数（1..MAX_BLADE_COUNT）的单位圆步进旋转三角值，消除子步内逐槽位 cos/sin
 local SLOT_STEP_COS = {}
 local SLOT_STEP_SIN = {}
 local SLOT_STEP_ANG = {}
@@ -48,7 +46,6 @@ local function uid_str(id)
   return tostring(id)
 end
 
--- collect_neighbor_pairs_flat 复用的零分配回退网格、3x3 候选缓冲与平坦近邻对缓冲
 local fallbackGrid = SpatialGrid.new()
 local neighborCandBuf = {}
 local flatPairsBuf = {
@@ -60,7 +57,6 @@ local flatPairsBuf = {
   count = 0,
 }
 
--- collect_substep_clash_hits 复用的模块级玩家刀段缓存池与候选槽位缓冲
 local bladeCachePool = {}
 local bladeCacheBySnap = {}
 local bladeCachedSnaps = {}
@@ -71,10 +67,8 @@ local brokenSnapCount = 0
 local candSlotsA = {}
 local candSlotsB = {}
 
----将世界 XZ 坐标映射至 20x20 空间网格坐标 [0..19, 0..19]（委托唯一 SpatialGrid）
 Combat.grid_coords = SpatialGrid.cell_coords
 
----创建 PvP 战斗冷却与受击保护状态容器
 function Combat.new_state()
   return {
     clashCooldowns = {},
@@ -82,7 +76,6 @@ function Combat.new_state()
   }
 end
 
----清理指定玩家在战斗冷却表与受击保护表中的所有记录
 function Combat.clear_player(combatState, userId)
   if not combatState or not userId then
     return
@@ -101,7 +94,6 @@ function Combat.clear_player(combatState, userId)
   end
 end
 
----判断玩家当前是否处于无敌保护罩状态
 function Combat.is_shield_active(player, now)
   if not player then
     return false
@@ -109,7 +101,6 @@ function Combat.is_shield_active(player, now)
   return player.shieldEnd ~= nil and (player.shieldEnd - TIME_EPS) > now
 end
 
----统计玩家当前仍存活的刀数量
 function Combat.count_alive_blades(player)
   local alive = 0
   if not player or not player.blades or not player.stats then
@@ -145,13 +136,11 @@ local function clash_hash_ordered(tick, subStep, sa, slA, sb, slB)
   h = mix_int(h, slA + 1)
   h = mix_str(h, sb)
   h = mix_int(h, slB + 1)
-  -- 二次雪崩混洗，消除相邻 tick 的线性相关性
   h = mix_int(h, floor(h / 256))
   h = mix_int(h, h % 131071)
   return h
 end
 
----计算同子步多刀碰撞的确定性伪随机排序键（无静态 ID 偏置，对称于双方顺序）
 function Combat.clash_hash(tick, subStep, idA, slotA, idB, slotB)
   local sa = uid_str(idA)
   local sb = uid_str(idB)
@@ -164,7 +153,6 @@ function Combat.clash_hash(tick, subStep, idA, slotA, idB, slotB)
   return clash_hash_ordered(tick, subStep, sa, slA, sb, slB)
 end
 
----零分配平坦近邻对收集（统一复用 SpatialGrid，跳过护盾中玩家，并缓存 distSq 供本体检测复用）
 function Combat.collect_neighbor_pairs_flat(snapshots, prebuiltGrid, now)
   local count = #snapshots
   if count < 2 then
@@ -293,7 +281,6 @@ local function test_single_crossing(
     return true, u1
   end
 
-  -- 一次割线修正消除小角度扫掠下的二次矢高误差
   local v1
   if idx == 1 then
     v1 = (bx2 - bx1) * (az1 - bz1) - (bz2 - bz1) * (ax1 - bx1)
@@ -335,7 +322,6 @@ local function detect_substep_from_endpoints(
   pxA, pzA, rInA, rOutA, theta0A, subDThetaA,
   pxB, pzB, rInB, rOutB, theta0B, subDThetaB
 )
-  -- u = 0.0
   local dxB0, dzB0 = bx02 - bx0, bz02 - bz0
   local d1_0 = dxB0 * (az0 - bz0) - dzB0 * (ax0 - bx0)
   local d2_0 = dxB0 * (az02 - bz0) - dzB0 * (ax02 - bx0)
@@ -349,7 +335,6 @@ local function detect_substep_from_endpoints(
     return true, 0.0
   end
 
-  -- u = 1.0
   local dxB1, dzB1 = bx12 - bx1, bz12 - bz1
   local d1_1 = dxB1 * (az1 - bz1) - dzB1 * (ax1 - bx1)
   local d2_1 = dxB1 * (az12 - bz1) - dzB1 * (ax12 - bx1)
@@ -363,7 +348,6 @@ local function detect_substep_from_endpoints(
     return true, 1.0
   end
 
-  -- u = 0.5
   local dxBM, dzBM = bxM2 - bxM, bzM2 - bzM
   local d1_M = dxBM * (azM - bzM) - dzBM * (axM - bxM)
   local d2_M = dxBM * (azM2 - bzM) - dzBM * (axM2 - bxM)
@@ -377,7 +361,6 @@ local function detect_substep_from_endpoints(
     return true, 0.5
   end
 
-  -- 区间 [0.0, 0.5] 变号零点检测
   if d1_0 * d1_M <= 0 then
     local hit, uHit = test_single_crossing(1, 0.0, 0.5, d1_0, d1_M, pxA, pzA, rInA, rOutA, theta0A, subDThetaA, pxB, pzB, rInB, rOutB, theta0B, subDThetaB)
     if hit then return true, uHit end
@@ -395,7 +378,6 @@ local function detect_substep_from_endpoints(
     if hit then return true, uHit end
   end
 
-  -- 区间 [0.5, 1.0] 变号零点检测
   if d1_M * d1_1 <= 0 then
     local hit, uHit = test_single_crossing(1, 0.5, 1.0, d1_M, d1_1, pxA, pzA, rInA, rOutA, theta0A, subDThetaA, pxB, pzB, rInB, rOutB, theta0B, subDThetaB)
     if hit then return true, uHit end
@@ -796,7 +778,6 @@ local function collect_substep_clash_hits(combatState, neighborPairs, tick, subS
         end
         local nB = cB.count
         if nB > 0 then
-          -- 先用 B 的外圆包围盒过滤 A 的候选刀，并同步收紧候选 A 的联合包围盒
           local bx, bz = sB.x, sB.z
           local bReach = sB.rOut + 1e-3
           local bBoxMinX, bBoxMaxX = bx - bReach, bx + bReach
@@ -826,7 +807,6 @@ local function collect_substep_clash_hits(combatState, neighborPairs, tick, subS
           end
 
           if mA > 0 then
-            -- 用候选 A 的联合包围盒过滤 B 的候选刀
             local bMinXArr, bMaxXArr = cB.minX, cB.maxX
             local bMinZArr, bMaxZArr = cB.minZ, cB.maxZ
             local mB = 0
@@ -951,7 +931,6 @@ local function emit_blade_break_fx(fxEvents, ownerSnap, attackerId, slot)
   })
 end
 
----执行阶段 2（2 子步刀碰刀耐久互扣，D2 守恒，同子步确定性 hash 排序与碎刀标记）（R-011, R-022~024）
 function Combat.step_blade_clash(combatState, snapshots, tick, now, fxEvents, neighborPairs)
   clear_clash_scratch()
   local changed = {}
@@ -1047,7 +1026,6 @@ local function compare_body_hits(a, b)
   return a.defStr < b.defStr
 end
 
----执行阶段 3（仅用未碎存活刀扫掠对方本体圆，受 0.25s 同攻击者保护，延迟统一扣血支持双杀）（R-025~R-029）
 function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighborPairs)
   local damaged = {}
   local deaths = {}
@@ -1102,7 +1080,6 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
         distSq = dx * dx + dz * dz
       end
 
-      -- 方向 A -> B
       local reachA = sA.rOut + bodyRadius + GEO_EPS
       if distSq <= reachA * reachA then
         local idA = sA.userId
@@ -1132,7 +1109,6 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
         end
       end
 
-      -- 方向 B -> A
       local reachB = sB.rOut + bodyRadius + GEO_EPS
       if distSq <= reachB * reachB then
         local idA = sA.userId

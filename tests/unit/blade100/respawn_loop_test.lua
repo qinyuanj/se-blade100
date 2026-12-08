@@ -11,7 +11,6 @@ local function rand_for_coord(val)
   return (val + 185.0) / 370.0
 end
 
--- 通过真实 30Hz PvP 碰撞流水线完成击杀（仅经由公开 Seam 推进）
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
   local killer = rt:get_player(killerId)
   local victim = rt:get_player(victimId)
@@ -24,7 +23,6 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
     end
   end
 
-  -- 每次击杀按受害者复活次数轮换干净的决斗坐标，避免踩到上一轮击杀爆出的世界掉落物；并选取存活刀槽瞄准
   local fightIdx = (victim.respawnCount or 0) % 10
   local fightX = -90.0 + fightIdx * 20.0
   local fightZ = ((victim.respawnCount or 0) % 2 == 0) and -40.0 or 40.0
@@ -67,21 +65,16 @@ end
 
 describe("blade100 respawn wait formula (R-050)", function()
   it("复活等待时间满足 8 + respawnCount * 2 - permRespawnCharmCount * 5 且钳制在 [1, 60] 秒", function()
-    -- 首次死亡 (0 次复活, 0 个减复活道具) = 8s
     assert.is_near(8.0, Stats.respawn_wait_seconds(0, 0), 1e-9)
-    -- 第 1 次复活后死亡 = 10s，第 5 次 = 18s，第 15 次 = 38s
     assert.is_near(10.0, Stats.respawn_wait_seconds(1, 0), 1e-9)
     assert.is_near(18.0, Stats.respawn_wait_seconds(5, 0), 1e-9)
     assert.is_near(38.0, Stats.respawn_wait_seconds(15, 0), 1e-9)
-    -- 第 26 次达 60s 上限，更多次数仍钳制在 60s
     assert.is_near(60.0, Stats.respawn_wait_seconds(26, 0), 1e-9)
     assert.is_near(60.0, Stats.respawn_wait_seconds(40, 0), 1e-9)
 
-    -- 减复活道具每个减 5s，最低钳制 1s，且道具计数上限 12 个
     assert.is_near(1.0, Stats.respawn_wait_seconds(0, 4), 1e-9)
     assert.is_near(8.0, Stats.respawn_wait_seconds(10, 4), 1e-9)
     assert.is_near(1.0, Stats.respawn_wait_seconds(26, Config.MAX_RESPAWN_CHARMS), 1e-9)
-    -- 超过 12 个上限的异常输入不继续减：第 27 次仍为 8 + 54 - 60 = 2s
     assert.is_near(2.0, Stats.respawn_wait_seconds(27, 20), 1e-9)
   end)
 end)
@@ -159,7 +152,6 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     })
     local hud = renderer.hud
 
-    -- 包装 send_ui/broadcast_fx 转发至被害者本地客户端 HudController
     local origSendUi = host.send_ui
     host.send_ui = function(uid, payload)
       origSendUi(uid, payload)
@@ -178,7 +170,6 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     local killer = rt:get_player("killer")
     local victim = rt:get_player("victim")
 
-    -- 让 killer 升满级便于快速击杀；给 victim 叠加局内成长、持有道具与控制状态
     for _ = 1, 9 do
       Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
@@ -187,7 +178,6 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
     Stats.apply_held_item(victim, Config.HELD_ITEM.TELEPORT)
 
-    -- 推进过 5s 出生无敌，给 victim 挂上减速再施以致命击杀
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:set_player_position("victim", 160.0, 2.0, -160.0)
     host:tick_frames(rt, 155, 1 / 30)
@@ -196,7 +186,6 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     rt:on_intent("killer", { kind = "UseHeldItem" })
     assert.is_true(host:get_character("victim").attrs.B_SlowEnd > host.now())
 
-    -- 击杀前先渲染 1 帧，确认被害者原本有可见刀阵与头顶道具
     frameCb()
     local anyBladeVisibleBefore = false
     for _, u in ipairs(createdBlades) do
@@ -205,12 +194,10 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     assert.is_true(anyBladeVisibleBefore)
     assert.is_true(createdHeld[1].visible)
 
-    -- 执行致命击杀
     kill_by_pvp(host, rt, "killer", "victim")
     local deathTime = host.now()
     local charV = host:get_character("victim")
 
-    -- 验证死亡状态与增益控制清理
     assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
     assert.are.equal("Dead", charV.attrs.B_State)
     assert.are.equal(0, charV.attrs.B_Mask)
@@ -223,22 +210,18 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     assert.is_false(charV.controller.states.Jumping)
     assert.is_false(charV.visible)
 
-    -- 验证服务端拒收死亡玩家的主动道具意图
     local deadCast = rt:on_intent("victim", { kind = "UseHeldItem" })
     assert.is_false(deadCast.used)
     assert.are.equal("dead", deadCast.reason)
 
-    -- 验证死亡快照完整保存本次局内属性与持有道具（为 #7 预留）
     assert.is_not_nil(victim.deathSnapshot)
     assert.is_near(deathTime, victim.deathSnapshot.deathTime, 1e-9)
     assert.are.equal("Teleport", victim.deathSnapshot.heldItem)
     assert.are.equal(1, victim.deathSnapshot.runStats.lv)
     assert.are.equal(1, victim.deathSnapshot.runStats.cnt)
     assert.are.equal(1, victim.deathSnapshot.runStats.move)
-    -- 深拷贝隔离：修改运行期表不影响快照
     assert.are_not.equal(victim.runStats, victim.deathSnapshot.runStats)
 
-    -- 验证客户端渲染器在死亡帧立即隐藏被害者刀阵、头顶道具与菲涅尔
     frameCb()
     assert.is_false(createdHeld[1].visible)
     local lastVictimFresnel = nil
@@ -249,7 +232,6 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     end
     assert.are.equal("none", lastVictimFresnel)
 
-    -- 验证客户端弹出复活倒计时界面并实时展示剩余秒数与复活状态
     local rs = hud:get_respawn_state()
     assert.is_not_nil(rs)
     assert.is_true(rs.visible)
@@ -259,7 +241,6 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     assert.are.equal(8, rs.displaySeconds)
     assert.is_true(#respawnUiEvents >= 1)
 
-    -- 推进 3.0s（90 帧）：剩余倒计时精确更新为 5.0s / 5s，仍为 Dead
     host:tick_frames(rt, 90, 1 / 30)
     frameCb()
     rs = hud:get_respawn_state()
@@ -309,7 +290,6 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     local hero = rt:get_player("hero")
     local charH = host:get_character("hero")
 
-    -- 验证永久加成入房即生效（Lv2 / 20耐 / 130HP）
     assert.are.equal(2, hero.stats.bladeLevel)
     assert.are.equal(20, hero.stats.bladeMaxDur)
     assert.are.equal(130, hero.stats.maxHealth)
@@ -319,7 +299,6 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
       Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
 
-    -- 局内拾取多次成长（总计 Lv4 / 4刀 / 4m刀 / +15%移速）+ 持有道具 Potion
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
@@ -329,15 +308,12 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.are.equal(4, hero.stats.bladeLevel)
     assert.are.equal(4, hero.stats.bladeCount)
 
-    -- 击杀 hero（首次死亡等待 8s）
     kill_by_pvp(host, rt, "killer", "hero")
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
     assert.are.equal(0, hero.respawnCount)
     assert.is_true(hud:get_respawn_state().visible)
 
-    -- 把 killer 放在 (0, 0)；为 hero 自动复活防贴脸提供首点 (2, 0) [太近 2m<15m] -> 再采样 10 点中挑出最远 (50, 0)
     host:set_player_position("killer", 0.0, 2.0, 0.0)
-    -- 推进 239 帧（7.9667s < 8.0s）仍为 Dead
     host:tick_frames(rt, 239, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
     assert.is_true(hud:get_respawn_state().visible)
@@ -356,13 +332,11 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     }
     host:set_rand_seq(randSeq)
 
-    -- 第 240 帧（满 8.0s）精确触发自动复活
     host:tick_frames(rt, 1, 1 / 30)
     local respawnNow = host.now()
 
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
     assert.are.equal(1, hero.respawnCount)
-    -- 局内属性与持有道具清零，永久属性保留
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, hero.runStats)
     assert.are.equal("", hero.heldItem)
     assert.same({ lv = 1, cnt = 0, spd = 0, len = 0, move = 0, hp = 1 }, hero.permStats)
@@ -374,7 +348,6 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.same({ 20, 20, 20 }, hero.blades)
     assert.are.equal(0.0, hero.reforgeEnd)
 
-    -- 落点为防贴脸最远点 (50, 0) 且重获 5s 无敌金光与控制恢复
     local hx, _, hz = host.get_player_position("hero")
     assert.is_near(50.0, hx, 1e-6)
     assert.is_near(0.0, hz, 1e-6)
@@ -387,7 +360,6 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.is_true(charH.controller.states.Jumping)
     assert.is_near(6.0, charH.controller.walkSpeed, 1e-9)
 
-    -- 复活面板关闭、HUD 恢复、FX 广播与客户端飘字提示
     assert.is_false(hud:get_respawn_state().visible)
     assert.are.equal("Alive", hud:get_hud_state().state)
     assert.are.equal(130, hud:get_hud_state().health)
@@ -410,7 +382,6 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     end
     assert.is_true(sawRespawnTip)
 
-    -- 第二次击杀 hero：本次等待时间必须递增为 8 + 1*2 = 10.0s（299 帧仍在 Dead，第 300 帧复活）
     kill_by_pvp(host, rt, "killer", "hero")
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
     assert.is_near(10.0, hud:get_respawn_state().respawnRemain, 1e-6)
@@ -441,12 +412,10 @@ describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", func
     Stats.apply_upgrade(leaver, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     Stats.apply_held_item(leaver, Config.HELD_ITEM.TELEPORT)
 
-    -- 先让 leaver 死亡并自动复活 1 次，确保其 respawnCount = 1（下次等待应为 10s）
     kill_by_pvp(host, rt, "killer", "leaver", { "stayer" })
     host:tick_frames(rt, 240, 1 / 30)
     assert.are.equal(1, leaver.respawnCount)
 
-    -- 再次击杀 leaver（本次等待 10s），随后立即击杀 stayer（等待 8s）
     kill_by_pvp(host, rt, "killer", "leaver", { "stayer" })
     assert.are.equal(Config.PLAYER_STATE.DEAD, leaver.state)
     assert.is_near(10.0, leaver.respawnRemain, 1e-6)
@@ -454,7 +423,6 @@ describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", func
     assert.are.equal(Config.PLAYER_STATE.DEAD, stayer.state)
     assert.is_near(8.0, stayer.respawnRemain, 1e-6)
 
-    -- 推进 2 秒后 leaver 在 Dead 状态掉线/离房
     host:tick_frames(rt, 60, 1 / 30)
     rt:on_player_leave("leaver")
 
@@ -464,7 +432,6 @@ describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", func
     assert.are.equal(0.0, leaver.respawnRemain)
     assert.is_nil(leaver.deathSnapshot)
 
-    -- 继续推进 6 秒（满 stayer 的 8s），stayer 正常自动复活，不触发已离房的 leaver 复活事件
     local fxBefore = #host:get_fx_batches()
     host:tick_frames(rt, 180, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, stayer.state)
@@ -479,7 +446,6 @@ describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", func
       end
     end
 
-    -- 再推进 5 秒确认 leaver 不会幽灵复活，随后 leaver 重新进房：会话 respawnCount 重置为 0，再次死亡等待 8s 而非 12s
     host:tick_frames(rt, 150, 1 / 30)
     rt:on_player_join("leaver", "L")
     local leaverRejoined = rt:get_player("leaver")
@@ -515,7 +481,6 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
       Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
 
-    -- 模拟同一进房会话经历 26 次死亡与复活（前 25 次经由公开 respawn_player 验证 Keep/Auto 与计数递增）
     for i = 1, 26 do
       kill_by_pvp(host, rt, "killer", "hero")
       local expectedWait = math.min(60.0, 8.0 + (i - 1) * 2.0)
@@ -526,12 +491,10 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
       end
     end
 
-    -- 第 26 次（respawnCount == 25 -> 等等：i=26 时已完成 25 次，wait = 8 + 25*2 = 58s；再复活一次到 26 次后再死达 60s）
     assert.is_near(58.0, hero.respawnRemain, 1e-6)
     rt:respawn_player("hero", Config.RESPAWN_MODE.AUTO, host.now())
     assert.are.equal(26, hero.respawnCount)
 
-    -- 给 hero 叠加局内属性与持有道具后迎来第 27 次死亡（已复活 26 次 -> 60s 上限！）
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.SNOWBALL)
@@ -540,14 +503,12 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.is_near(60.0, hero.respawnRemain, 1e-6)
     assert.is_near(60.0, hero.respawnTotal, 1e-6)
 
-    -- 1799 帧（59.9667s）仍在 Dead；第 1800 帧（满 60.0s）自动复活
     host:tick_frames(rt, 1799, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
     assert.are.equal(27, hero.respawnCount)
 
-    -- AutoRespawn 后 runStats 与 heldItem 清空，但 deathSnapshot 仍保留供 #7 在 3s 竞态窗口内补恢复
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, hero.runStats)
     assert.are.equal("", hero.heldItem)
     assert.is_not_nil(hero.deathSnapshot)
@@ -557,7 +518,6 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal(1, hero.deathSnapshot.runStats.hp)
     assert.are.equal("Snowball", hero.deathSnapshot.heldItem)
 
-    -- 验证 KeepRespawn 模式经由同一 respawn_player 路径保留 runStats + heldItem 并叠加 permStats（1+1=Lv3, 100->130HP）
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.FLASHBANG)
@@ -567,8 +527,8 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.is_true(keepRes.respawned)
     assert.are.equal(Config.RESPAWN_MODE.KEEP, keepRes.mode)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
-    assert.are.equal(3, hero.stats.bladeLevel) -- perm(1) + run(1) + base(1)
-    assert.are.equal(4, hero.stats.bladeCount) -- perm(1) + base(3)
+    assert.are.equal(3, hero.stats.bladeLevel)
+    assert.are.equal(4, hero.stats.bladeCount)
     assert.are.equal(130, hero.stats.maxHealth)
     assert.are.equal(130, hero.health)
     assert.same({ 30, 30, 30, 30 }, hero.blades)
@@ -687,7 +647,6 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
       Stats.apply_upgrade(pK, Config.UPGRADE_TYPE.BLADE_LEVEL, serverTime)
     end
 
-    -- 推进 5s 过无敌，让 uK 一刀斩杀 uV
     for _ = 1, 155 do
       charK.pos = { x = -120, y = 2, z = 0 }
       charV.pos = { x = 120, y = 2, z = 0 }
@@ -705,7 +664,6 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.is_false(charV.Visible)
     assert.are.equal(0, charV.fresnelIntensity)
 
-    -- 推进 8.0s（240 帧），验证自动复活：Visible 恢复、满血满刀、5s 无敌金光、且下发关闭复活界面消息
     charK.pos = { x = -120, y = 2, z = 0 }
     for _ = 1, 240 do
       serverTime = serverTime + 1 / 30

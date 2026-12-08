@@ -1,7 +1,5 @@
--- 客户端独占渲染、网格、特效、音效与 Combat Juice 表现配置（纯客户端模块，服务端禁止引用）
 local VisualAssets = {}
 
--- 视距与刀阵网格几何校准常量
 VisualAssets.CLIENT_VIEW_DISTANCE = 60.0
 VisualAssets.BLADE_BASE_RENDER_LENGTH = 7.0
 VisualAssets.BLADE_RENDER_THICKNESS = 0.25
@@ -11,11 +9,9 @@ VisualAssets.BLADE_ROTATION_OFFSET = {
   y = 0.0,
   z = math.pi / 2,
 }
--- 编辑器官方资产 ID（拍板 1A/2A/3A/4A/5A）：刀阵“哥特长剑”
 VisualAssets.BLADE_RENDER_MESH_ID = "official://mesh/57363"
 VisualAssets.BLADE_RENDER_SKIN_ID = "official://skin/57363_0"
 
--- 头顶持有道具挂件渲染配置（R-035，拍板 4A 具象四池方案）
 VisualAssets.HELD_ITEM_OFFSET_Y = 2.55
 VisualAssets.HELD_ITEM_SCALE = 0.55
 VisualAssets.HELD_ITEM_VISUALS = {
@@ -57,7 +53,6 @@ VisualAssets.HELD_ITEM_VISUALS = {
   },
 }
 
----计算头顶持有道具挂件渲染规格并写入复用表 out（零分配；无持有道具时返回 nil）
 function VisualAssets.held_item_visual_spec_into(out, itemId, x, y, z)
   local cfg = itemId and itemId ~= "" and VisualAssets.HELD_ITEM_VISUALS[itemId]
   if not cfg then
@@ -81,7 +76,6 @@ function VisualAssets.held_item_visual_spec_into(out, itemId, x, y, z)
   return out
 end
 
----计算头顶持有道具挂件渲染规格（无持有道具时返回 nil）
 function VisualAssets.held_item_visual_spec(itemId, x, y, z)
   local cfg = itemId and itemId ~= "" and VisualAssets.HELD_ITEM_VISUALS[itemId]
   if not cfg then
@@ -100,7 +94,6 @@ function VisualAssets.held_item_visual_spec(itemId, x, y, z)
   }
 end
 
--- P0 核心战斗特效与音效配置（拍板 5A 竞技克制型，SoundUnit.Volume 刻度为 0~100）
 VisualAssets.FX_ASSETS = {
   ice_break = {
     effectId = "official://effect/320",
@@ -179,7 +172,6 @@ VisualAssets.FX_ASSETS = {
   },
 }
 
--- 百人同屏 VFX/SFX 对象池与限流阈值
 VisualAssets.FX_LIMITS = {
   VIEW_DISTANCE = VisualAssets.CLIENT_VIEW_DISTANCE,
   CLASH_EFFECT_POOL_MAX = 16,
@@ -199,19 +191,15 @@ VisualAssets.FX_LIMITS = {
   AMBIENT_HIT_SOUND_MIN_INTERVAL = 0.10,
 }
 
--- 战斗特效与音效分级重要度（近身优先）
 VisualAssets.FX_IMPORTANCE = {
   AMBIENT = 1,
   NEARBY = 2,
   SELF = 3,
 }
 
--- 战斗打击感反馈参数单一真源（纯客户端表现与 HUD 清晰度）
 VisualAssets.COMBAT_JUICE = {
-  -- 角色瞬态白闪
   HIT_FLASH_DURATION = 0.09,
   HIT_FLASH_COOLDOWN = 0.18,
-  -- 冰块纯视觉 Squash & Stretch
   ICE_SQUASH_DURATION = 0.18,
   ICE_SQUASH_COMPRESS_END = 0.05,
   ICE_SQUASH_OVERSHOOT_END = 0.12,
@@ -219,12 +207,10 @@ VisualAssets.COMBAT_JUICE = {
   ICE_SQUASH_MAX_XZ = 1.18,
   ICE_SQUASH_OVERSHOOT_Y = 1.09,
   ICE_SQUASH_OVERSHOOT_XZ = 0.95,
-  -- 纯客户端 Local Hitstop（40-50ms）
   HITSTOP_DURATION = 0.045,
   HITSTOP_COOLDOWN = 0.25,
   HEAVY_HIT_DAMAGE_THRESHOLD = 25,
   HEAVY_HIT_HP_RATIO = 0.25,
-  -- Trauma 相机震屏（trauma in [0, 1], shake = trauma^2）
   TRAUMA_DECAY_PER_SEC = 1.6,
   TRAUMA_MIN_SHAKE = 0.04,
   TRAUMA_RETRIGGER_INTERVAL = 0.06,
@@ -241,7 +227,6 @@ VisualAssets.COMBAT_JUICE = {
     ice_hit = 0.08,
     blade_clash = 0.10,
   },
-  -- HUD 清晰度（边缘红晕、Ghost Bar、FCT 池）
   VIGNETTE_BASE_ALPHA = 0.42,
   VIGNETTE_MAX_ALPHA = 0.78,
   VIGNETTE_DECAY_PER_SEC = 1.8,
