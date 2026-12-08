@@ -1,1 +1,1 @@
-require("client.blade100.init").start()
+require("client.app.api").start()

@@ -11,10 +11,10 @@ if not RunService:IsStudio() then
 end
 
 local TF = require("client.test.ui.ui_playtest_framework")
-local Config = require("common.blade100.config")
-local ClientInit = require("client.blade100.init")
-local UiLayout = require("client.blade100.ui_layout")
-local UiStyle = require("client.blade100.ui_style")
+local Config = require("common.kernel.api").Config
+local ClientInit = require("client.app.api").Bootstrap
+local UiLayout = require("client.ui_kit.api").UiLayout
+local UiStyle = require("client.ui_kit.api").UiStyle
 
 local M = {}
 

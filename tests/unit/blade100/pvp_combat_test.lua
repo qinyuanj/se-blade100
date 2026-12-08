@@ -1,8 +1,8 @@
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Protocol = require("common.blade100.protocol")
-local SpatialGrid = require("server.blade100.domain.spatial_grid")
-local Combat = require("server.blade100.domain.combat")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Protocol = require("common.protocol.api").Protocol
+local SpatialGrid = require("server.core.api").SpatialGrid
+local Combat = require("server.combat_arena.api").Combat
 
 describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased hash (R-022, R-023)", function()
   it("20x20 SpatialGrid 精确映射 [-200, 200]^2 并确保 15.2m 内极限满配近邻不漏检（含增删/换桶/环形查询）", function()
@@ -124,8 +124,8 @@ end)
 
 describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, R-022~024)", function()
   local FakeHost = require("tests.support.fake_host")
-  local Stats = require("common.blade100.stats")
-  local Runtime = require("server.blade100.runtime")
+  local Stats = require("common.kernel.api").Stats
+  local Runtime = require("server.app.api").Runtime
 
   it("D2 守恒扣减（1 耐久换 80 耐久剩 79）且同子步先碎的刀跳过后续碰撞", function()
     local state = Combat.new_state()
@@ -291,8 +291,8 @@ end)
 
 describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutual kill (R-023~029, R-030)", function()
   local FakeHost = require("tests.support.fake_host")
-  local Stats = require("common.blade100.stats")
-  local Runtime = require("server.blade100.runtime")
+  local Stats = require("common.kernel.api").Stats
+  local Runtime = require("server.app.api").Runtime
 
   it("同帧阶段 2 碎裂的刀不再于阶段 3 伤害本体；存活刀伤人扣 bladeMaxDur 且不耗刀耐", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
@@ -542,8 +542,8 @@ end)
 
 describe("blade100 zero-blade reforge & cancellation (R-014)", function()
   local FakeHost = require("tests.support.fake_host")
-  local Stats = require("common.blade100.stats")
-  local Runtime = require("server.blade100.runtime")
+  local Stats = require("common.kernel.api").Stats
+  local Runtime = require("server.app.api").Runtime
 
   it("0 刀存活自动开启 3.0s 保底重铸，到期在 0 号槽再生 1 把当前等级满耐久刀", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
@@ -668,8 +668,8 @@ end)
 
 describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function()
   local FakeHost = require("tests.support.fake_host")
-  local Stats = require("common.blade100.stats")
-  local Runtime = require("server.blade100.runtime")
+  local Stats = require("common.kernel.api").Stats
+  local Runtime = require("server.app.api").Runtime
 
   local function count_map(tbl)
     local n = 0
@@ -864,12 +864,12 @@ end)
 
 describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeHost wiring", function()
   local FakeHost = require("tests.support.fake_host")
-  local Protocol = require("common.blade100.protocol")
-  local Stats = require("common.blade100.stats")
-  local Runtime = require("server.blade100.runtime")
-  local BladeRenderer = require("client.blade100.blade_renderer")
-  local HudController = require("client.blade100.hud_controller")
-  local SeHost = require("server.blade100.se_host")
+  local Protocol = require("common.protocol.api").Protocol
+  local Stats = require("common.kernel.api").Stats
+  local Runtime = require("server.app.api").Runtime
+  local BladeRenderer = require("client.world_fx.api").BladeRenderer
+  local HudController = require("client.hud.api").HudController
+  local SeHost = require("server.app.api").SeHost
 
   it("客户端渲染器依据服务端同步 B_Mask 实时隐藏碎裂刀槽并保持其余槽位角度缺口", function()
     -- 先通过真实 Runtime 跑出一场碎刀（槽 1 碎裂 -> mask = 5）

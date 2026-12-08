@@ -1,12 +1,12 @@
-local Config = require("common.blade100.config")
-local Protocol = require("common.blade100.protocol")
-local Geometry = require("common.blade100.geometry")
-local UiLayout = require("client.blade100.ui_layout")
-local UiHudView = require("client.blade100.ui_hud_view")
-local UiRespawnShopView = require("client.blade100.ui_respawn_shop_view")
-local UiLeaderboardView = require("client.blade100.ui_leaderboard_view")
-local HudController = require("client.blade100.hud_controller")
-local ClientInit = require("client.blade100.init")
+local Config = require("common.kernel.api").Config
+local Protocol = require("common.protocol.api").Protocol
+local Geometry = require("common.kernel.api").Geometry
+local UiLayout = require("client.ui_kit.api").UiLayout
+local UiHudView = require("client.hud.api").UiHudView
+local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
+local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
+local HudController = require("client.hud.api").HudController
+local ClientInit = require("client.app.api").Bootstrap
 
 local function make_signal()
   local cbs = {}
@@ -640,7 +640,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.is_false(hv.nodes.panel_fxBanner.Visible)
 
     -- 排行榜：空榜 -> 含大整数/nil/特殊字符 -> Destroy 后重建无脏缓存
-    local Protocol = require("common.blade100.protocol")
+    local Protocol = require("common.protocol.api").Protocol
     lv:Open("kill")
     lv:UpdateLeaderboards(Protocol.build_room_leaderboards_payload({
       killBoard = {},
@@ -687,7 +687,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local e = make_challenger_env({ sw = 1280, sh = 720, localUserId = "u1" })
     local r = ClientInit.start({ env = e.env })
     r.views.leaderboard:Open("kill")
-    local Protocol = require("common.blade100.protocol")
+    local Protocol = require("common.protocol.api").Protocol
     local boardPayload = Protocol.build_room_leaderboards_payload({
       killBoard = {
         { rank = 1, userId = "u1", name = "Alpha", score = 12.5, isLeader = true },

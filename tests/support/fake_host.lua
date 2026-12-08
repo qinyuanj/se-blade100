@@ -1,5 +1,5 @@
 -- 内存假宿主：实现 Engine Host Seam 契约，供离线 Busted 端到端测试使用
-local Config = require("common.blade100.config")
+local Config = require("common.kernel.api").Config
 
 local FakeHost = {}
 local atan2 = math.atan2 or math.atan

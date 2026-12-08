@@ -1,10 +1,10 @@
 -- ArenaBotBrain 深模块可观察行为单测（意图决策、迟滞防抖、无敌罩约束 R-066、主动持有道具 R-067 与眩晕禁动 R-061）
-local Config = require("common.blade100.config")
-local Stats = require("common.blade100.stats")
-local Rng = require("server.blade100.domain.rng")
-local SpatialGrid = require("server.blade100.domain.spatial_grid")
-local AiConfig = require("server.blade100.domain.ai_config")
-local ArenaBotBrain = require("server.blade100.domain.arena_bot_brain")
+local Config = require("common.kernel.api").Config
+local Stats = require("common.kernel.api").Stats
+local Rng = require("server.core.api").Rng
+local SpatialGrid = require("server.core.api").SpatialGrid
+local AiConfig = require("server.ai_bots.api").AiConfig
+local ArenaBotBrain = require("server.ai_bots.api").ArenaBotBrain
 
 local INTENT = AiConfig.INTENT
 

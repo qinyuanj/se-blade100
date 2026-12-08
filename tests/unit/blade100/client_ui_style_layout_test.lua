@@ -1,6 +1,6 @@
-local Config = require("common.blade100.config")
-local UiStyle = require("client.blade100.ui_style")
-local UiLayout = require("client.blade100.ui_layout")
+local Config = require("common.kernel.api").Config
+local UiStyle = require("client.ui_kit.api").UiStyle
+local UiLayout = require("client.ui_kit.api").UiLayout
 
 local function read_text_file(path)
   local fh, err = io.open(path, "rb")
@@ -134,7 +134,7 @@ end
 
 describe("blade100 client UiStyle", function()
   it("STYLE 常量与 blade100-hud-mock.html :root（锁定 theme-b）一一对应且资产带规范 URI", function()
-    local html = read_text_file("client/blade100/blade100-hud-mock.html")
+    local html = read_text_file("client/ui_kit/blade100-hud-mock.html")
     assert.matches('data%-theme="theme%-b"', html)
 
     local vars = parse_html_root_vars(html)

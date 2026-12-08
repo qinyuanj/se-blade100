@@ -1,9 +1,9 @@
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local LootDrop = require("server.blade100.domain.loot_drop")
-local Stats = require("common.blade100.stats")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local LootDrop = require("server.combat_arena.api").LootDrop
+local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
-local Runtime = require("server.blade100.runtime")
+local Runtime = require("server.app.api").Runtime
 
 local function count_map(tbl)
   local n = 0

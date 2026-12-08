@@ -1,11 +1,11 @@
 -- AI 虚拟实体隔离(R-060)、动态人口水位与优雅退场(R-062)、冰封联动(R-063)、
 -- 榜首与全服防污染(R-064)、自动复活与换人流动性(R-065)、全链路确定性(R-068) 离线单测
-local Config = require("common.blade100.config")
-local Stats = require("common.blade100.stats")
-local AiConfig = require("server.blade100.domain.ai_config")
-local Spawner = require("server.blade100.domain.spawner")
+local Config = require("common.kernel.api").Config
+local Stats = require("common.kernel.api").Stats
+local AiConfig = require("server.ai_bots.api").AiConfig
+local Spawner = require("server.combat_arena.api").Spawner
 local FakeHost = require("tests.support.fake_host")
-local Runtime = require("server.blade100.runtime")
+local Runtime = require("server.app.api").Runtime
 
 ---兼容 FakeHost 物理积分的步进辅助：优先在每帧调用 host.step_physics（若已扩展）
 local function step_ticks(host, rt, count)

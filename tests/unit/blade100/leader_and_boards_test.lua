@@ -1,9 +1,9 @@
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Stats = require("common.blade100.stats")
-local Protocol = require("common.blade100.protocol")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
+local Protocol = require("common.protocol.api").Protocol
 local FakeHost = require("tests.support.fake_host")
-local Runtime = require("server.blade100.runtime")
+local Runtime = require("server.app.api").Runtime
 
 -- 通过真实 30Hz PvP 碰撞管线完成击杀（仅经由高层 Runtime/Host Seam 驱动）
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
@@ -110,9 +110,9 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
 end)
 
 describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
-  local BladeRenderer = require("client.blade100.blade_renderer")
-  local HudController = require("client.blade100.hud_controller")
-  local ClientInit = require("client.blade100.init")
+  local BladeRenderer = require("client.world_fx.api").BladeRenderer
+  local HudController = require("client.hud.api").HudController
+  local ClientInit = require("client.app.api").Bootstrap
 
   it("边缘方向箭在距离 >= 25.0m 显示且 < 25.0m 自动淡出，榜首本人及 Dead 状态不显示", function()
     -- 纯几何/协议距离边界
@@ -293,7 +293,7 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
 end)
 
 describe("blade100 leader bounty reward & transfer (R-029b)", function()
-  local HudController = require("client.blade100.hud_controller")
+  local HudController = require("client.hud.api").HudController
 
   it("击杀当前榜首立即回满生命、修补全部碎刀、随机发放 1~6 升级（含转速无缝与溢出补偿）并即时转移榜首", function()
     -- 通过 rand_seq 在悬赏抽取时固定返回 0.45 -> floor(0.45 * 6) + 1 = 3（刀子转速+30°/s），再用另一局测满上限溢出
@@ -457,7 +457,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 end)
 
 describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (R-054)", function()
-  local HudController = require("client.blade100.hud_controller")
+  local HudController = require("client.hud.api").HudController
 
   it("房间人屠榜与复活榜按降序与先达成时间升序稳定排序、截断 Top10、每 3.0s 广播，且保留 R-050 会话重置与平台默认口径", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 805 })
@@ -602,7 +602,7 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
 end)
 
 describe("blade100 global OrderedDataStore throttling, 100-player flush & BindToClose (R-054)", function()
-  local SeHost = require("server.blade100.se_host")
+  local SeHost = require("server.app.api").SeHost
 
   it("严格节流：击杀不直写库，仅死亡结算(有脏数据时)/离房/60s批量刷盘触发写入", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 806 })
@@ -877,8 +877,8 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
   end)
 
   it("初始化拉取初始全服 Top10，且 60s 周期即使无脏增量 (skipped) 仍调用 refresh_global_boards 刷新全服 Top10", function()
-    local LeaderboardStore = require("server.blade100.leaderboard_store")
-    local HudController = require("client.blade100.hud_controller")
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local HudController = require("client.hud.api").HudController
 
     local host = FakeHost.new({
       start_time = 0.0,

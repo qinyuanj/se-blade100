@@ -1,6 +1,6 @@
-local stats = require("common.blade100.stats")
-local geometry = require("common.blade100.geometry")
-local protocol = require("common.blade100.protocol")
+local stats = require("common.kernel.api").Stats
+local geometry = require("common.kernel.api").Geometry
+local protocol = require("common.protocol.api").Protocol
 
 describe("blade100 stats (R-001)", function()
   it("无加成时产出规格规定的初始属性", function()
@@ -27,7 +27,7 @@ describe("blade100 stats (R-001)", function()
   end)
 
   it("所有成长属性均遵守统一 Lv.10 硬上限与 2*rOut < GRID_CELL_SIZE 网格边界", function()
-    local Config = require("common.blade100.config")
+    local Config = require("common.kernel.api").Config
     local s = stats.compute(
       { lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 },
       { lv = 20, cnt = 20, spd = 20, len = 20, move = 20, hp = 20 },
@@ -135,8 +135,8 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
   end)
 
   it("Protocol.resolve_fresnel_mode 按 shield > stun > slow > leader > none 裁决，且减速菲涅尔具备高辨识度", function()
-    local Config = require("common.blade100.config")
-    local VisualAssets = require("client.blade100.visual_assets")
+    local Config = require("common.kernel.api").Config
+    local VisualAssets = require("client.ui_kit.api").VisualAssets
     assert.are.equal("shield", protocol.resolve_fresnel_mode(true, true, true, true))
     assert.are.equal("stun", protocol.resolve_fresnel_mode(true, false, true, true))
     assert.are.equal("slow", protocol.resolve_fresnel_mode(true, false, false, true))
@@ -153,8 +153,8 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
   end)
 
   it("跨端协议 Seam：build_hud_payload 下发 runStats，FX/排行榜/gm_ack 统一构造与校验", function()
-    local GmProtocol = require("common.blade100.gm_protocol")
-    local Stats = require("common.blade100.stats")
+    local GmProtocol = require("common.protocol.api").GmProtocol
+    local Stats = require("common.kernel.api").Stats
 
     -- 1. build_hud_payload 直接下发完整 runStats（不被 MAX_PERM_STEPS=2 截断）
     local perm = { lv = 2, cnt = 1, spd = 0, len = 0, move = 1, hp = 0 }

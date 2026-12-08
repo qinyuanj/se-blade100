@@ -1,9 +1,9 @@
 local FakeHost = require("tests.support.fake_host")
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Stats = require("common.blade100.stats")
-local Spawner = require("server.blade100.domain.spawner")
-local Runtime = require("server.blade100.runtime")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
+local Spawner = require("server.combat_arena.api").Spawner
+local Runtime = require("server.app.api").Runtime
 
 describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
   it("在线人数为 10/20/50/100 时动态冰封目标数精确为 114/138/210/330 且受 [110, 330] 钳制", function()

@@ -1,7 +1,7 @@
 -- 官方包适配层集成测试：基于 FakeSeEnv 零修改加载真实 attr_rule 与 official_ai_feature 源码
-local Config = require("common.blade100.config")
-local Stats = require("common.blade100.stats")
-local SeHost = require("server.blade100.se_host")
+local Config = require("common.kernel.api").Config
+local Stats = require("common.kernel.api").Stats
+local SeHost = require("server.app.api").SeHost
 local FakeSeEnv = require("tests.support.fake_se_env")
 
 describe("se_host official packages adapter (real attr_rule & official_ai_feature)", function()

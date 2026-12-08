@@ -1,5 +1,5 @@
 -- SeHost Spoke 生命周期、竞态、重入、清理归零与故障隔离专项测试
-local SeHost = require("server.blade100.se_host")
+local SeHost = require("server.app.api").SeHost
 local spoke = require("common.packages.spoke.api")
 
 local function make_countable_signal()

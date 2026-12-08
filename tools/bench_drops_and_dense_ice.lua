@@ -12,12 +12,12 @@ local function setup_package_path()
 end
 setup_package_path()
 
-local Config = require("common.blade100.config")
-local Geometry = require("common.blade100.geometry")
-local Stats = require("common.blade100.stats")
-local Combat = require("server.blade100.domain.combat")
-local Rng = require("server.blade100.domain.rng")
-local Spawner = require("server.blade100.domain.spawner")
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
+local Combat = require("server.combat_arena.api").Combat
+local Rng = require("server.core.api").Rng
+local Spawner = require("server.combat_arena.api").Spawner
 
 local floor = math.floor
 local cos = math.cos
