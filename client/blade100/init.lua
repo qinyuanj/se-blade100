@@ -8,6 +8,7 @@ local UiHudView = require("client.blade100.ui_hud_view")
 local UiRespawnShopView = require("client.blade100.ui_respawn_shop_view")
 local UiLeaderboardView = require("client.blade100.ui_leaderboard_view")
 local UiGmPanel = require("client.blade100.ui_gm_panel")
+local spoke = require("common.packages.spoke.api")
 
 local Init = {}
 
@@ -270,33 +271,67 @@ local function is_object_like(v)
   return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
 end
 
-local function track_conn(conns, conn)
-  if conns and conn ~= nil then
-    conns[#conns + 1] = conn
+local function disconnect_handle(conn)
+  if conn == nil then
+    return
   end
+  if is_object_like(conn) then
+    local okGet, discFn = pcall(function()
+      return conn.Disconnect or conn.disconnect
+    end)
+    if okGet and discFn then
+      pcall(discFn, conn)
+    end
+  elseif type(conn) == "function" then
+    pcall(conn)
+  end
+end
+
+local function is_dock_alive(dock)
+  return dock ~= nil and not dock.is_detached and not dock._is_detaching
+end
+
+local function own_handle_in_epoch(s, conn)
+  if conn == nil then
+    return nil
+  end
+  local cleaned = false
+  s:on_cleanup(function()
+    if not cleaned then
+      cleaned = true
+      disconnect_handle(conn)
+    end
+  end)
   return conn
 end
 
-local function disconnect_all(conns)
-  if not conns then
+local function own_handle_list_in_epoch(s, handles)
+  if not handles then
     return
   end
-  for i = #conns, 1, -1 do
-    local conn = conns[i]
-    conns[i] = nil
-    if conn then
-      if is_object_like(conn) then
-        local okGet, discFn = pcall(function()
-          return conn.Disconnect or conn.disconnect
-        end)
-        if okGet and discFn then
-          pcall(discFn, conn)
-        end
-      elseif type(conn) == "function" then
-        pcall(conn)
-      end
+  local cleaned = false
+  s:on_cleanup(function()
+    if cleaned then
+      return
     end
+    cleaned = true
+    for i = #handles, 1, -1 do
+      local h = handles[i]
+      handles[i] = nil
+      disconnect_handle(h)
+    end
+  end)
+end
+
+local function connect_signal_in_epoch(s, sig, fn)
+  if not sig or not sig.Connect then
+    return nil
   end
+  local okConn, conn = pcall(sig.Connect, sig, fn)
+  if okConn and conn ~= nil then
+    return own_handle_in_epoch(s, conn)
+  end
+  return nil
 end
 
 local function make_show_tips_fn(e)
@@ -332,7 +367,7 @@ local function resolve_is_studio(opts, e)
   return false
 end
 
-local function make_se_client_host(e, isStudio)
+local function make_se_client_host(e, isStudio, treeServices)
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
@@ -359,18 +394,38 @@ local function make_se_client_host(e, isStudio)
   local trackedDummyId = {}
   local dummyById = {}
   local trackedIceById = {}
-  local hostConns = {}
-  local containerConns = {}
-  local botContainerConns = {}
   local attrCache = setmetatable({}, { __mode = "k" })
-  local attrConnsByUnit = {}
   local trackedPlayerChar = setmetatable({}, { __mode = "k" })
-  local dummyIdConnsByUnit = {}
+  local unitKeyByObj = setmetatable({}, { __mode = "k" })
+  local nextUnitKeySeq = 0
   local renderInputsBuf = {}
   local lastRenderInputCount = 0
   local snapByUnit = setmetatable({}, { __mode = "k" })
   local bladeStateCache = {}
   local heldStateCache = {}
+
+  local hostDisposed = false
+  local worldDock = nil
+  local containerDock = nil
+  local unitAttrDock = nil
+  local unitIdDock = nil
+
+  local clientHostTree = spoke.SpokeTree.spawn("ClientHostTree", spoke.Effect.new("ClientHostRoot", function(s)
+    worldDock = s:dock("WorldHost")
+    containerDock = s:dock("Containers")
+    unitAttrDock = s:dock("UnitAttrs")
+    unitIdDock = s:dock("UnitIds")
+  end), treeServices)
+
+  local function get_unit_dock_key(unit)
+    local key = unitKeyByObj[unit]
+    if key == nil then
+      nextUnitKeySeq = nextUnitKeySeq + 1
+      key = "u:" .. tostring(nextUnitKeySeq)
+      unitKeyByObj[unit] = key
+    end
+    return key
+  end
 
   local localPlayer = safe_get(Players, "LocalPlayer")
   local host = {
@@ -410,15 +465,14 @@ local function make_se_client_host(e, isStudio)
     if not unit then
       return
     end
-    local conns = attrConnsByUnit[unit]
-    if conns then
-      attrConnsByUnit[unit] = nil
-      disconnect_all(conns)
-    end
-    local idConns = dummyIdConnsByUnit[unit]
-    if idConns then
-      dummyIdConnsByUnit[unit] = nil
-      disconnect_all(idConns)
+    local unitKey = unitKeyByObj[unit]
+    if unitKey ~= nil and not hostDisposed then
+      if is_dock_alive(unitAttrDock) then
+        unitAttrDock:drop(unitKey)
+      end
+      if is_dock_alive(unitIdDock) then
+        unitIdDock:drop(unitKey)
+      end
     end
     attrCache[unit] = nil
   end
@@ -437,39 +491,42 @@ local function make_se_client_host(e, isStudio)
     local getAttrFn = unit.GetAttribute
     local eventDriven = false
     local getSigFn = unit.GetAttributeChangedSignal
-    if type(getSigFn) == "function" then
-      local conns = {}
+    if type(getSigFn) == "function" and is_dock_alive(unitAttrDock) and not hostDisposed then
+      local unitKey = get_unit_dock_key(unit)
       local allConnected = true
-      for i = 1, #ATTR_KEYS do
-        local key = ATTR_KEYS[i]
-        local okSig, sig = pcall(getSigFn, unit, key)
-        if okSig and sig and sig.Connect then
-          local okConn, conn = pcall(sig.Connect, sig, function(newVal)
-            if newVal ~= nil then
-              attrs[key] = newVal
-            elseif getAttrFn then
-              local okVal, val = pcall(getAttrFn, unit, key)
-              if okVal then
-                attrs[key] = val
+      unitAttrDock:call(unitKey, spoke.Effect.new("UnitAttrs:" .. unitKey, function(s)
+        local handles = {}
+        own_handle_list_in_epoch(s, handles)
+        for i = 1, #ATTR_KEYS do
+          local key = ATTR_KEYS[i]
+          local okSig, sig = pcall(getSigFn, unit, key)
+          if okSig and sig and sig.Connect then
+            local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+              if newVal ~= nil then
+                attrs[key] = newVal
+              elseif getAttrFn then
+                local okVal, val = pcall(getAttrFn, unit, key)
+                if okVal then
+                  attrs[key] = val
+                end
               end
+            end)
+            if okConn and conn ~= nil then
+              handles[#handles + 1] = conn
+            else
+              allConnected = false
+              break
             end
-          end)
-          if okConn and conn ~= nil then
-            conns[#conns + 1] = conn
           else
             allConnected = false
             break
           end
-        else
-          allConnected = false
-          break
         end
-      end
+      end))
       if allConnected then
         eventDriven = true
-        attrConnsByUnit[unit] = conns
       else
-        disconnect_all(conns)
+        unitAttrDock:drop(unitKey)
       end
     end
 
@@ -637,27 +694,33 @@ local function make_se_client_host(e, isStudio)
       set_dummy_id_mapping(unit, initialDummyId)
     end
     local getSigFn = unit.GetAttributeChangedSignal
-    if type(getSigFn) == "function" then
-      local idConns = {}
-      local idAttrKeys = { ATTR_UNIT_ID, ATTR_DUMMY_ID }
-      for kIdx = 1, #idAttrKeys do
-        local attrKey = idAttrKeys[kIdx]
-        local okSig, sig = pcall(getSigFn, unit, attrKey)
-        if okSig and sig and sig.Connect then
-          local okConn, conn = pcall(sig.Connect, sig, function(newVal)
-            if newVal ~= nil and newVal ~= "" then
-              set_dummy_id_mapping(unit, newVal)
-            else
-              set_dummy_id_mapping(unit, read_virtual_unit_id(unit))
+    if type(getSigFn) == "function" and is_dock_alive(unitIdDock) and not hostDisposed then
+      local unitKey = get_unit_dock_key(unit)
+      local connectedAny = false
+      unitIdDock:call(unitKey, spoke.Effect.new("DummyId:" .. unitKey, function(s)
+        local handles = {}
+        own_handle_list_in_epoch(s, handles)
+        local idAttrKeys = { ATTR_UNIT_ID, ATTR_DUMMY_ID }
+        for kIdx = 1, #idAttrKeys do
+          local attrKey = idAttrKeys[kIdx]
+          local okSig, sig = pcall(getSigFn, unit, attrKey)
+          if okSig and sig and sig.Connect then
+            local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+              if newVal ~= nil and newVal ~= "" then
+                set_dummy_id_mapping(unit, newVal)
+              else
+                set_dummy_id_mapping(unit, read_virtual_unit_id(unit))
+              end
+            end)
+            if okConn and conn ~= nil then
+              handles[#handles + 1] = conn
+              connectedAny = true
             end
-          end)
-          if okConn and conn ~= nil then
-            idConns[#idConns + 1] = conn
           end
         end
-      end
-      if #idConns > 0 then
-        dummyIdConnsByUnit[unit] = idConns
+      end))
+      if not connectedAny then
+        unitIdDock:drop(unitKey)
       end
     end
   end
@@ -707,39 +770,51 @@ local function make_se_client_host(e, isStudio)
     end
   end
 
+  local function remove_units_in_container(oldContainer)
+    if oldContainer == nil then
+      return
+    end
+    for i = #trackedDummyList, 1, -1 do
+      local unit = trackedDummyList[i]
+      if unit ~= nil and safe_get(unit, "Parent") == oldContainer then
+        remove_candidate_unit(unit)
+      end
+    end
+  end
+
   local function bind_bot_container(container)
     if cachedBotContainer == container then
       return
     end
-    disconnect_all(botContainerConns)
+    local prevContainer = cachedBotContainer
+    if is_dock_alive(containerDock) and not hostDisposed then
+      containerDock:drop("bot")
+    end
     cachedBotContainer = container
     hasBotContainerChildAdded = false
     hasBotContainerChildRemoved = false
-    if not container then
+    if prevContainer ~= nil then
+      remove_units_in_container(prevContainer)
+    end
+    if not container or not is_dock_alive(containerDock) or hostDisposed then
       return
     end
 
-    local cAdded = safe_get(container, "ChildAdded")
-    if cAdded and cAdded.Connect then
-      local okConn, conn = pcall(cAdded.Connect, cAdded, function(child)
+    containerDock:call("bot", spoke.Effect.new("BotContainerWatcher", function(s)
+      local cAdded = safe_get(container, "ChildAdded")
+      if connect_signal_in_epoch(s, cAdded, function(child)
         add_candidate_unit(child, true)
-      end)
-      if okConn and conn ~= nil then
+      end) ~= nil then
         hasBotContainerChildAdded = true
-        botContainerConns[#botContainerConns + 1] = conn
       end
-    end
 
-    local cRemoved = safe_get(container, "ChildRemoved")
-    if cRemoved and cRemoved.Connect then
-      local okConn, conn = pcall(cRemoved.Connect, cRemoved, function(child)
+      local cRemoved = safe_get(container, "ChildRemoved")
+      if connect_signal_in_epoch(s, cRemoved, function(child)
         remove_candidate_unit(child)
-      end)
-      if okConn and conn ~= nil then
+      end) ~= nil then
         hasBotContainerChildRemoved = true
-        botContainerConns[#botContainerConns + 1] = conn
       end
-    end
+    end))
 
     scan_container_children(container, true)
   end
@@ -748,35 +823,35 @@ local function make_se_client_host(e, isStudio)
     if cachedDummyContainer == container then
       return
     end
-    disconnect_all(containerConns)
+    local prevContainer = cachedDummyContainer
+    if is_dock_alive(containerDock) and not hostDisposed then
+      containerDock:drop("dummy")
+    end
     cachedDummyContainer = container
     hasContainerChildAdded = false
     hasContainerChildRemoved = false
-    if not container then
+    if prevContainer ~= nil then
+      remove_units_in_container(prevContainer)
+    end
+    if not container or not is_dock_alive(containerDock) or hostDisposed then
       return
     end
 
-    local cAdded = safe_get(container, "ChildAdded")
-    if cAdded and cAdded.Connect then
-      local okConn, conn = pcall(cAdded.Connect, cAdded, function(child)
+    containerDock:call("dummy", spoke.Effect.new("DummyContainerWatcher", function(s)
+      local cAdded = safe_get(container, "ChildAdded")
+      if connect_signal_in_epoch(s, cAdded, function(child)
         add_candidate_unit(child, false)
-      end)
-      if okConn and conn ~= nil then
+      end) ~= nil then
         hasContainerChildAdded = true
-        containerConns[#containerConns + 1] = conn
       end
-    end
 
-    local cRemoved = safe_get(container, "ChildRemoved")
-    if cRemoved and cRemoved.Connect then
-      local okConn, conn = pcall(cRemoved.Connect, cRemoved, function(child)
+      local cRemoved = safe_get(container, "ChildRemoved")
+      if connect_signal_in_epoch(s, cRemoved, function(child)
         remove_candidate_unit(child)
-      end)
-      if okConn and conn ~= nil then
+      end) ~= nil then
         hasContainerChildRemoved = true
-        containerConns[#containerConns + 1] = conn
       end
-    end
+    end))
 
     scan_container_children(container, false)
   end
@@ -811,43 +886,39 @@ local function make_se_client_host(e, isStudio)
   end
 
   local function ensure_world_dummy_tracking()
-    if not World or worldScanInitialized then
+    if not World or worldScanInitialized or hostDisposed then
       return
     end
     worldScanInitialized = true
 
-    local childAddedSig = safe_get(World, "ChildAdded")
-    if childAddedSig and childAddedSig.Connect then
-      local okConn, conn = pcall(childAddedSig.Connect, childAddedSig, function(child)
-        if child and child.Name == BOT_CONTAINER_NAME then
-          bind_bot_container(child)
-        elseif isStudioFlag and child and child.Name == GM_DUMMY_CONTAINER_NAME then
-          bind_dummy_container(child)
-        elseif not track_ice_unit(child) then
-          add_candidate_unit(child, false)
+    if worldDock ~= nil then
+      worldDock:call("world_children", spoke.Effect.new("WorldChildrenWatcher", function(s)
+        local childAddedSig = safe_get(World, "ChildAdded")
+        if connect_signal_in_epoch(s, childAddedSig, function(child)
+          if child and child.Name == BOT_CONTAINER_NAME then
+            bind_bot_container(child)
+          elseif isStudioFlag and child and child.Name == GM_DUMMY_CONTAINER_NAME then
+            bind_dummy_container(child)
+          elseif not track_ice_unit(child) then
+            add_candidate_unit(child, false)
+          end
+        end) ~= nil then
+          hasWorldChildAdded = true
         end
-      end)
-      if okConn and conn ~= nil then
-        hasWorldChildAdded = true
-        hostConns[#hostConns + 1] = conn
-      end
-    end
 
-    local childRemovedSig = safe_get(World, "ChildRemoved")
-    if childRemovedSig and childRemovedSig.Connect then
-      local okConn, conn = pcall(childRemovedSig.Connect, childRemovedSig, function(child)
-        if child == cachedBotContainer then
-          bind_bot_container(nil)
-        elseif isStudioFlag and child == cachedDummyContainer then
-          bind_dummy_container(nil)
-        elseif not untrack_ice_unit(child) then
-          remove_candidate_unit(child)
+        local childRemovedSig = safe_get(World, "ChildRemoved")
+        if connect_signal_in_epoch(s, childRemovedSig, function(child)
+          if child == cachedBotContainer then
+            bind_bot_container(nil)
+          elseif isStudioFlag and child == cachedDummyContainer then
+            bind_dummy_container(nil)
+          elseif not untrack_ice_unit(child) then
+            remove_candidate_unit(child)
+          end
+        end) ~= nil then
+          hasWorldChildRemoved = true
         end
-      end)
-      if okConn and conn ~= nil then
-        hasWorldChildRemoved = true
-        hostConns[#hostConns + 1] = conn
-      end
+      end))
     end
 
     if World.FindFirstChild then
@@ -927,35 +998,34 @@ local function make_se_client_host(e, isStudio)
   end
 
   local playerRemovingSig = safe_get(Players, "PlayerRemoving")
-  if playerRemovingSig and playerRemovingSig.Connect then
-    local okConn, conn = pcall(playerRemovingSig.Connect, playerRemovingSig, function(player)
-      local char = (player and player.Character) or (player and trackedPlayerChar[player])
-      if player then
-        trackedPlayerChar[player] = nil
-      end
-      if char then
-        cleanup_unit_attr_cache(char)
-      end
-    end)
-    if okConn and conn ~= nil then
-      hostConns[#hostConns + 1] = conn
-    end
+  if playerRemovingSig and playerRemovingSig.Connect and worldDock ~= nil then
+    worldDock:call("player_removing", spoke.Effect.new("PlayerRemovingWatcher", function(s)
+      connect_signal_in_epoch(s, playerRemovingSig, function(player)
+        local char = (player and player.Character) or (player and trackedPlayerChar[player])
+        if player then
+          trackedPlayerChar[player] = nil
+        end
+        if char then
+          cleanup_unit_attr_cache(char)
+        end
+      end)
+    end))
   end
 
+  host._tree = clientHostTree
+
   function host.destroy()
-    disconnect_all(hostConns)
-    disconnect_all(containerConns)
-    disconnect_all(botContainerConns)
-    for unit, conns in pairs(attrConnsByUnit) do
-      attrConnsByUnit[unit] = nil
-      disconnect_all(conns)
-    end
-    for unit, idConns in pairs(dummyIdConnsByUnit) do
-      dummyIdConnsByUnit[unit] = nil
-      disconnect_all(idConns)
+    if not hostDisposed then
+      hostDisposed = true
+      clientHostTree:dispose()
+      worldDock = nil
+      containerDock = nil
+      unitAttrDock = nil
+      unitIdDock = nil
     end
     attrCache = setmetatable({}, { __mode = "k" })
     trackedPlayerChar = setmetatable({}, { __mode = "k" })
+    unitKeyByObj = setmetatable({}, { __mode = "k" })
     trackedDummyIndex = {}
     trackedDummyHadParent = {}
     trackedDummyList = {}
@@ -1525,7 +1595,7 @@ end
 -- ============================================================================
 -- 模式 A：既有测试桩 / 预摆节点兼容适配器（仅首次查找并缓存，运行期 0 FindFirstChild）
 -- ============================================================================
-local function make_legacy_ui_adapter(e, initialRoot, sessionConns)
+local function make_legacy_ui_adapter(e, initialRoot, sessionConnDock)
   local g = e.game
   local Players = get_service_safe(g, "Players")
   local localPlayer = safe_get(Players, "LocalPlayer")
@@ -1538,44 +1608,59 @@ local function make_legacy_ui_adapter(e, initialRoot, sessionConns)
   }
   local dirty = {}
   local set_dirty = make_dirty_setter(dirty)
-  local boundButtons = {}
+  local boundRoot = nil
+  local boundHud = nil
   local uiRef = { hud = nil, useItemFn = nil }
-
-  local function connect_cached_btn(btn, handler)
-    if not btn or boundButtons[btn] then
-      return
-    end
-    local sig = safe_get(btn, "OnClicked")
-    if sig and sig.Connect then
-      boundButtons[btn] = true
-      track_conn(sessionConns, sig:Connect(handler))
-    end
-  end
 
   local function bind_cached_buttons()
     local hud = uiRef.hud
-    if not hud then
+    if not hud or not is_dock_alive(sessionConnDock) then
       return
     end
-    if cache.useItemBtn and uiRef.useItemFn then
-      connect_cached_btn(cache.useItemBtn, function()
-        uiRef.useItemFn()
-      end)
+    if boundRoot == cache.root and boundHud == hud then
+      return
     end
-    for _, entry in ipairs(Config.SHOP_CATALOG) do
-      local goodsId = entry.goodsId
-      local btn = cache.shopBtns[goodsId]
-      if btn then
-        connect_cached_btn(btn, function()
-          hud:request_buy_shop_item(goodsId)
+    boundRoot = cache.root
+    boundHud = hud
+
+    sessionConnDock:call("legacy_btns", spoke.Effect.new("LegacyRootButtons", function(s)
+      local handles = {}
+      own_handle_list_in_epoch(s, handles)
+      local seenBtns = {}
+      local function bind_btn(btn, handler)
+        if not btn or seenBtns[btn] then
+          return
+        end
+        local sig = safe_get(btn, "OnClicked")
+        if sig and sig.Connect then
+          seenBtns[btn] = true
+          local okConn, conn = pcall(sig.Connect, sig, handler)
+          if okConn and conn ~= nil then
+            handles[#handles + 1] = conn
+          end
+        end
+      end
+
+      if cache.useItemBtn and uiRef.useItemFn then
+        bind_btn(cache.useItemBtn, function()
+          uiRef.useItemFn()
         end)
       end
-    end
-    if cache.cancelBtn then
-      connect_cached_btn(cache.cancelBtn, function()
-        hud:cancel_paid_respawn()
-      end)
-    end
+      for _, entry in ipairs(Config.SHOP_CATALOG) do
+        local goodsId = entry.goodsId
+        local btn = cache.shopBtns[goodsId]
+        if btn then
+          bind_btn(btn, function()
+            hud:request_buy_shop_item(goodsId)
+          end)
+        end
+      end
+      if cache.cancelBtn then
+        bind_btn(cache.cancelBtn, function()
+          hud:cancel_paid_respawn()
+        end)
+      end
+    end))
   end
 
   local function cache_root_nodes(root)
@@ -1639,7 +1724,7 @@ local function make_legacy_ui_adapter(e, initialRoot, sessionConns)
     cache_root_nodes(initialRoot)
   end
 
-  uiHost = {
+  local uiHost = {
     localUserId = safe_get(localPlayer, "UserId"),
     _bind_controller = function(hud, useItemFn)
       uiRef.hud = hud
@@ -1790,10 +1875,14 @@ local function make_legacy_ui_adapter(e, initialRoot, sessionConns)
   }
 end
 
+local function never_equal()
+  return false
+end
+
 -- ============================================================================
 -- 模式 B：新模块化运行时桥接（UiHudView + UiRespawnShopView + UiLeaderboardView）
 -- ============================================================================
-local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
+local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, treeServices)
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
@@ -1810,6 +1899,12 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   local gmView = nil
   local uiHost = nil
 
+  local bridgeDisposed = false
+  local localCharDock = nil
+  local localCharTree = spoke.SpokeTree.spawn("ClientLocalCharTree", spoke.Effect.new("LocalCharRoot", function(s)
+    localCharDock = s:dock("LocalCharAttrs")
+  end), treeServices)
+
   local stateBox = {
     hud = nil,
     useItemFn = nil,
@@ -1821,12 +1916,16 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     lastReforgeT = nil,
     lastHudStatsRef = nil,
     lastNow = nil,
+    latestHudMask = nil,
+    latestHudNow = nil,
+    hasHudPacketWrite = false,
+    hasRespawnWrite = false,
+    hasMiniBoardWrite = false,
   }
 
   local cachedChar = nil
   local cachedAttrs = {}
   local cachedCharEventDriven = false
-  local cachedCharConns = {}
   local cachedCharGetAttr = nil
 
   local function ensure_local_char_attrs()
@@ -1863,7 +1962,9 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     end
 
     if char ~= cachedChar then
-      disconnect_all(cachedCharConns)
+      if localCharDock ~= nil and not bridgeDisposed then
+        localCharDock:drop("char")
+      end
       cachedAttrs = {}
       cachedCharEventDriven = false
       cachedCharGetAttr = nil
@@ -1888,46 +1989,50 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
         end
 
         local getSigFn = safe_get(char, "GetAttributeChangedSignal")
-        if type(getSigFn) == "function" then
+        if type(getSigFn) == "function" and is_dock_alive(localCharDock) and not bridgeDisposed then
           local allConnected = true
           local targetChar = char
           local isTableChar = (type(targetChar) == "table")
-          for i = 1, #LOCAL_HUD_ATTR_KEYS do
-            local key = LOCAL_HUD_ATTR_KEYS[i]
-            local okSig, sig = pcall(getSigFn, targetChar, key)
-            if okSig and sig and sig.Connect then
-              local okConn, conn = pcall(sig.Connect, sig, function(newVal)
-                if targetChar ~= cachedChar then
-                  return
-                end
-                if newVal ~= nil then
-                  cachedAttrs[key] = newVal
-                elseif getAttrFn then
-                  if isTableChar then
-                    cachedAttrs[key] = getAttrFn(targetChar, key)
-                  else
-                    local okVal, val = pcall(getAttrFn, targetChar, key)
-                    if okVal then
-                      cachedAttrs[key] = val
+          localCharDock:call("char", spoke.Effect.new("LocalCharAttrsWatcher", function(s)
+            local handles = {}
+            own_handle_list_in_epoch(s, handles)
+            for i = 1, #LOCAL_HUD_ATTR_KEYS do
+              local key = LOCAL_HUD_ATTR_KEYS[i]
+              local okSig, sig = pcall(getSigFn, targetChar, key)
+              if okSig and sig and sig.Connect then
+                local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+                  if bridgeDisposed or targetChar ~= cachedChar then
+                    return
+                  end
+                  if newVal ~= nil then
+                    cachedAttrs[key] = newVal
+                  elseif getAttrFn then
+                    if isTableChar then
+                      cachedAttrs[key] = getAttrFn(targetChar, key)
+                    else
+                      local okVal, val = pcall(getAttrFn, targetChar, key)
+                      if okVal then
+                        cachedAttrs[key] = val
+                      end
                     end
                   end
+                end)
+                if okConn and conn ~= nil then
+                  handles[#handles + 1] = conn
+                else
+                  allConnected = false
+                  break
                 end
-              end)
-              if okConn and conn ~= nil then
-                cachedCharConns[#cachedCharConns + 1] = conn
               else
                 allConnected = false
                 break
               end
-            else
-              allConnected = false
-              break
             end
-          end
+          end))
           if allConnected then
             cachedCharEventDriven = true
           else
-            disconnect_all(cachedCharConns)
+            localCharDock:drop("char")
           end
         end
       end
@@ -2101,6 +2206,90 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     end
   end
 
+  local hudDisplayState = spoke.State.new("HudDisplay", nil, never_equal)
+  local hudPacketState = spoke.State.new("HudPacket", nil, never_equal)
+  local respawnPanelState = spoke.State.new("RespawnPanel", nil, never_equal)
+  local leaderStateSig = spoke.State.new("LeaderState", nil, never_equal)
+  local leaderboardsSig = spoke.State.new("Leaderboards", nil, never_equal)
+
+  local hudPanelTree = spoke.SpokeTree.spawn("HudPanelTree", spoke.Effect.new("HudPanelRoot", function(s)
+    s:effect("HudCombatEffect", function(es)
+      if bridgeDisposed then
+        return
+      end
+      local hs = es:d(hudDisplayState)
+      if hs ~= nil then
+        hudView:UpdateHud(hs, stateBox.latestHudMask, stateBox.latestHudNow)
+      end
+    end)
+    s:effect("HudMiniBoardEffect", function(es)
+      if bridgeDisposed then
+        return
+      end
+      local leader = es:d(leaderStateSig)
+      local boards = es:d(leaderboardsSig)
+      if not stateBox.hasMiniBoardWrite then
+        return
+      end
+      local effectiveBoards = boards or (stateBox.hud and stateBox.hud:get_leaderboards() or nil)
+      hudView:UpdateMiniBoard(leader, effectiveBoards, localUserId)
+    end)
+  end), treeServices)
+
+  local respawnPanelTree = spoke.SpokeTree.spawn("RespawnPanelTree", spoke.Effect.new("RespawnPanelRoot", function(s)
+    if bridgeDisposed then
+      return
+    end
+    local rs = s:d(respawnPanelState)
+    local hs = s:d(hudPacketState)
+    if not stateBox.hasRespawnWrite and not stateBox.hasHudPacketWrite then
+      return
+    end
+    if not stateBox.hasRespawnWrite then
+      if stateBox.hud then
+        respawnView:UpdateRespawn(stateBox.hud:get_respawn_state(), hs)
+      end
+      return
+    end
+    local effectiveHs = hs or (stateBox.hud and stateBox.hud:get_hud_state() or nil)
+    respawnView:UpdateRespawn(rs, effectiveHs)
+  end), treeServices)
+
+  local leaderboardPanelTree = spoke.SpokeTree.spawn("LeaderboardPanelTree", spoke.Effect.new("LeaderboardPanelRoot", function(s)
+    if bridgeDisposed then
+      return
+    end
+    local boards = s:d(leaderboardsSig)
+    if boards ~= nil then
+      leaderboardView:UpdateLeaderboards(boards, localUserId)
+    end
+  end), treeServices)
+
+  local gmPanelTree = nil
+  if gmView then
+    gmPanelTree = spoke.SpokeTree.spawn("GmPanelTree", spoke.Effect.new("GmPanelRoot", function(s)
+      if bridgeDisposed then
+        return
+      end
+      local hs = s:d(hudDisplayState)
+      if hs ~= nil then
+        gmView:UpdateState(hs)
+      end
+    end), treeServices)
+  end
+
+  local function batch_update_hud(state)
+    stateBox.hasHudPacketWrite = true
+    hudDisplayState:set(state)
+    hudPacketState:set(state)
+  end
+
+  local function batch_update_leaderboards(boardState)
+    stateBox.hasMiniBoardWrite = true
+    leaderStateSig:set(boardState and boardState.leader or nil)
+    leaderboardsSig:set(boardState)
+  end
+
   uiHost = {
     localUserId = localUserId,
     externalHudTimers = false,
@@ -2113,35 +2302,33 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     end,
     -- 模块化模式不设 uiHost.show_tips，确保所有 FX 统一经 on_fx_event 进入 HudView 分层节流通道
     update_hud = function(state)
-      if not state then
+      if not state or bridgeDisposed then
         return
       end
       local mask = read_local_mask()
       local now = read_now()
       stateBox.lastAppliedMask = mask
-      hudView:UpdateHud(state, mask, now)
-      if gmView then
-        gmView:UpdateState(state)
-      end
-      if stateBox.hud then
-        respawnView:UpdateRespawn(stateBox.hud:get_respawn_state(), state)
-      end
+      stateBox.latestHudMask = mask
+      stateBox.latestHudNow = now
+      spoke.batch(batch_update_hud, state)
     end,
     update_hud_timers = function(state)
-      if not state then
+      if not state or bridgeDisposed then
         return
       end
       local mask = read_local_mask()
       local now = read_now()
       stateBox.lastAppliedMask = mask
-      hudView:UpdateHud(state, mask, now)
-      if gmView then
-        gmView:UpdateState(state)
-      end
+      stateBox.latestHudMask = mask
+      stateBox.latestHudNow = now
+      hudDisplayState:set(state)
     end,
     update_respawn_ui = function(state)
-      local hudStats = stateBox.hud and stateBox.hud:get_hud_state() or nil
-      respawnView:UpdateRespawn(state, hudStats)
+      if bridgeDisposed then
+        return
+      end
+      stateBox.hasRespawnWrite = true
+      respawnPanelState:set(state)
     end,
     prompt_goods = function(goodsId)
       local cs = get_service_safe(g, "CommodityService")
@@ -2161,21 +2348,34 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
       end
     end,
     update_leader_arrow = function(spec)
+      if bridgeDisposed then
+        return
+      end
       hudView:UpdateLeaderArrow(spec)
     end,
     update_leader_state = function(leaderState)
-      local boards = stateBox.hud and stateBox.hud:get_leaderboards() or nil
-      hudView:UpdateMiniBoard(leaderState, boards, localUserId)
+      if bridgeDisposed then
+        return
+      end
+      stateBox.hasMiniBoardWrite = true
+      leaderStateSig:set(leaderState)
     end,
     update_leaderboards = function(boardState)
-      local leader = boardState and boardState.leader or nil
-      hudView:UpdateMiniBoard(leader, boardState, localUserId)
-      leaderboardView:UpdateLeaderboards(boardState, localUserId)
+      if bridgeDisposed then
+        return
+      end
+      spoke.batch(batch_update_leaderboards, boardState)
     end,
     on_fx_event = function(ev)
+      if bridgeDisposed then
+        return
+      end
       hudView:PushFxEvent(ev, localUserId, read_now())
     end,
     open_platform_board = function(boardKey, meta)
+      if bridgeDisposed then
+        return
+      end
       if stateBox.hud then
         local boards = stateBox.hud:get_leaderboards()
         if boards then
@@ -2193,7 +2393,41 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     end,
   }
 
+  local function sync_hud_display_if_dirty(hudStats, bMask, now)
+    if not hudStats or bridgeDisposed then
+      return
+    end
+    local shieldT = timer_tenths(hudStats.shieldRemain)
+    local stunT = timer_tenths(hudStats.stunRemain)
+    local slowT = timer_tenths(hudStats.slowRemain)
+    local reforgeT = timer_tenths(hudStats.reforgeRemain)
+    if bMask ~= stateBox.lastAppliedMask
+      or shieldT ~= stateBox.lastShieldT
+      or stunT ~= stateBox.lastStunT
+      or slowT ~= stateBox.lastSlowT
+      or reforgeT ~= stateBox.lastReforgeT
+      or hudStats ~= stateBox.lastHudStatsRef then
+      stateBox.lastAppliedMask = bMask
+      stateBox.lastShieldT = shieldT
+      stateBox.lastStunT = stunT
+      stateBox.lastSlowT = slowT
+      stateBox.lastReforgeT = reforgeT
+      stateBox.lastHudStatsRef = hudStats
+      stateBox.latestHudMask = bMask
+      stateBox.latestHudNow = now
+      hudDisplayState:set(hudStats)
+    end
+  end
+
+  local function batch_step_and_sync_hud(hud, now, bMask)
+    hud:step_time(now)
+    sync_hud_display_if_dirty(hud:get_hud_state(), bMask, now)
+  end
+
   local function sync_frame(now, dt)
+    if bridgeDisposed then
+      return
+    end
     if type(now) == "number" then
       stateBox.lastNow = now
     end
@@ -2253,39 +2487,28 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     end
 
     if hud and type(now) == "number" then
-      hud:step_time(now)
-      hudStats = hud:get_hud_state()
+      spoke.batch(batch_step_and_sync_hud, hud, now, bMask)
+    else
+      sync_hud_display_if_dirty(hudStats, bMask, now)
     end
 
-    if hudStats then
-      local shieldT = timer_tenths(hudStats.shieldRemain)
-      local stunT = timer_tenths(hudStats.stunRemain)
-      local slowT = timer_tenths(hudStats.slowRemain)
-      local reforgeT = timer_tenths(hudStats.reforgeRemain)
-      if bMask ~= stateBox.lastAppliedMask
-        or shieldT ~= stateBox.lastShieldT
-        or stunT ~= stateBox.lastStunT
-        or slowT ~= stateBox.lastSlowT
-        or reforgeT ~= stateBox.lastReforgeT
-        or hudStats ~= stateBox.lastHudStatsRef then
-        stateBox.lastAppliedMask = bMask
-        stateBox.lastShieldT = shieldT
-        stateBox.lastStunT = stunT
-        stateBox.lastSlowT = slowT
-        stateBox.lastReforgeT = reforgeT
-        stateBox.lastHudStatsRef = hudStats
-        hudView:UpdateHud(hudStats, bMask, now)
-        if gmView then
-          gmView:UpdateState(hudStats)
-        end
-      end
+    if not bridgeDisposed then
+      hudView:Step(now, dt)
     end
-
-    hudView:Step(now, dt)
   end
 
   local function destroy_views()
-    disconnect_all(cachedCharConns)
+    if not bridgeDisposed then
+      bridgeDisposed = true
+      localCharTree:dispose()
+      hudPanelTree:dispose()
+      respawnPanelTree:dispose()
+      leaderboardPanelTree:dispose()
+      if gmPanelTree then
+        gmPanelTree:dispose()
+      end
+      localCharDock = nil
+    end
     cachedChar = nil
     cachedAttrs = {}
     cachedCharEventDriven = false
@@ -2307,22 +2530,36 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
       leaderboard = leaderboardView,
       gm = gmView,
     },
+    trees = {
+      localChar = localCharTree,
+      hud = hudPanelTree,
+      respawn = respawnPanelTree,
+      leaderboard = leaderboardPanelTree,
+      gm = gmPanelTree,
+    },
+    states = {
+      hudDisplay = hudDisplayState,
+      hudPacket = hudPacketState,
+      respawn = respawnPanelState,
+      leader = leaderStateSig,
+      leaderboards = leaderboardsSig,
+    },
     sync_frame = sync_frame,
     destroy = destroy_views,
     rawShowTips = rawShowTips,
   }
 end
 
-local function make_se_ui_host(e, rootNode, clientHost, sessionConns, opts, isStudio)
+local function make_se_ui_host(e, rootNode, clientHost, sessionConnDock, opts, isStudio, treeServices)
   if not e or not e.game then
     return { mode = "noop", uiHost = {} }
   end
   local world = get_service_safe(e.game, "World")
   local legacyHudPanel = rootNode and find_once(rootNode, "Blade100_HudPanel") or nil
   if legacyHudPanel ~= nil or not world or not world.CreateUnit or not rootNode then
-    return make_legacy_ui_adapter(e, rootNode, sessionConns)
+    return make_legacy_ui_adapter(e, rootNode, sessionConnDock)
   end
-  return make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
+  return make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, treeServices)
 end
 
 local function disable_native_actions(disableFn, e, isCustom)
@@ -2335,20 +2572,30 @@ local function disable_native_actions(disableFn, e, isCustom)
   end
 end
 
-local function track_remote_result(sessionConns, res)
-  if not is_object_like(res) then
+local function own_session_handle(dock, key, handle)
+  if dock == nil or handle == nil then
+    return nil
+  end
+  dock:call(key, spoke.Effect.new("SessionHandle:" .. key, function(s)
+    own_handle_in_epoch(s, handle)
+  end))
+  return handle
+end
+
+local function track_remote_result(dock, res)
+  if dock == nil or not is_object_like(res) then
     return
   end
   local okDisc, hasDisc = pcall(function()
     return res.Disconnect or res.disconnect
   end)
   if okDisc and hasDisc then
-    track_conn(sessionConns, res)
+    own_session_handle(dock, "remote_res:0", res)
     return
   end
   if type(res) == "table" then
-    for _, item in ipairs(res) do
-      track_conn(sessionConns, item)
+    for i, item in ipairs(res) do
+      own_session_handle(dock, "remote_res:" .. tostring(i), item)
     end
   end
 end
@@ -2357,7 +2604,30 @@ local function mount_session(opts)
   opts = opts or {}
   local e = get_env(opts.env)
   local isStudio = resolve_is_studio(opts, e)
-  local sessionConns = {}
+  local treeServices = (opts.logger ~= nil) and { logger = opts.logger } or nil
+
+  local sessionDisposed = false
+  local sessionConnDock = nil
+  local ownedClientHostRef = nil
+  local fxPlayerRef = nil
+  local uiBridgeRef = nil
+
+  local sessionTree = spoke.SpokeTree.spawn("ClientSessionTree", spoke.Effect.new("ClientSessionRoot", function(s)
+    -- 先注册子系统 teardown，再建 sessionConnDock；LIFO 释放时确保先断开所有外部信号再清理子系统
+    s:on_cleanup(function()
+      sessionDisposed = true
+      if ownedClientHostRef and ownedClientHostRef.destroy then
+        pcall(ownedClientHostRef.destroy)
+      end
+      if fxPlayerRef and fxPlayerRef.destroy then
+        pcall(fxPlayerRef.destroy, fxPlayerRef)
+      end
+      if uiBridgeRef and uiBridgeRef.destroy then
+        pcall(uiBridgeRef.destroy)
+      end
+    end)
+    sessionConnDock = s:dock("SessionConns")
+  end), treeServices)
 
   local isCustomDisable = (opts.disableCoreGui ~= nil)
   local disableFn = opts.disableCoreGui
@@ -2373,14 +2643,18 @@ local function mount_session(opts)
   disable_native_actions(disableFn, e, isCustomDisable)
 
   local ownsClientHost = (opts.clientHost == nil)
-  local clientHost = opts.clientHost or make_se_client_host(e, isStudio)
+  local clientHost = opts.clientHost or make_se_client_host(e, isStudio, treeServices)
+  if ownsClientHost then
+    ownedClientHostRef = clientHost
+  end
   local renderer = BladeRenderer.new(clientHost)
   local rootNode = opts.rootNode or get_eui_root(e)
 
   local uiBridge = nil
   local uiHost = opts.uiHost
   if not uiHost then
-    uiBridge = make_se_ui_host(e, rootNode, clientHost, sessionConns, opts, isStudio)
+    uiBridge = make_se_ui_host(e, rootNode, clientHost, sessionConnDock, opts, isStudio, treeServices)
+    uiBridgeRef = uiBridge
     uiHost = uiBridge.uiHost
   end
   if opts.sendIntent then
@@ -2390,6 +2664,7 @@ local function mount_session(opts)
   local fxPlayer = nil
   if opts.fxHost or (e and e.game) then
     fxPlayer = FxPlayer.new(opts.fxHost or FxPlayer.create_se_host(e, clientHost))
+    fxPlayerRef = fxPlayer
   end
   local prevCombatFx = uiHost.on_combat_fx
   uiHost.on_combat_fx = function(ev)
@@ -2428,40 +2703,55 @@ local function mount_session(opts)
   end
 
   if opts.bindUseItem then
-    track_conn(sessionConns, opts.bindUseItem(useItemFn))
+    own_session_handle(sessionConnDock, "use_item_custom", opts.bindUseItem(useItemFn))
     if isStudio and gmView and e.game and e.Enums and e.Enums.KeyCode and e.Enums.KeyCode.G ~= nil then
       local uis = get_service_safe(e.game, "UserInputService")
-      if uis and uis.InputBegan and uis.InputBegan.Connect then
-        track_conn(sessionConns, uis.InputBegan:Connect(function(inputObj, processed)
-          if not processed and isStudio and inputObj and inputObj.KeyCode == e.Enums.KeyCode.G then
-            gmView:ToggleExpanded()
-          end
+      if uis and uis.InputBegan and uis.InputBegan.Connect and sessionConnDock ~= nil then
+        sessionConnDock:call("input_gm_toggle", spoke.Effect.new("InputGmToggleWatcher", function(s)
+          connect_signal_in_epoch(s, uis.InputBegan, function(inputObj, processed)
+            if not sessionDisposed and not processed and isStudio and inputObj and inputObj.KeyCode == e.Enums.KeyCode.G then
+              gmView:ToggleExpanded()
+            end
+          end)
         end))
       end
     end
   elseif e.game and e.Enums and e.Enums.KeyCode then
     local uis = get_service_safe(e.game, "UserInputService")
-    if uis and uis.InputBegan and uis.InputBegan.Connect then
-      track_conn(sessionConns, uis.InputBegan:Connect(function(inputObj, processed)
-        if not processed and inputObj and inputObj.KeyCode == e.Enums.KeyCode.E then
-          useItemFn()
-        elseif not processed and isStudio and gmView and e.Enums.KeyCode.G ~= nil and inputObj and inputObj.KeyCode == e.Enums.KeyCode.G then
-          gmView:ToggleExpanded()
-        end
+    if uis and uis.InputBegan and uis.InputBegan.Connect and sessionConnDock ~= nil then
+      sessionConnDock:call("input_began", spoke.Effect.new("InputBeganWatcher", function(s)
+        connect_signal_in_epoch(s, uis.InputBegan, function(inputObj, processed)
+          if sessionDisposed then
+            return
+          end
+          if not processed and inputObj and inputObj.KeyCode == e.Enums.KeyCode.E then
+            useItemFn()
+          elseif not processed and isStudio and gmView and e.Enums.KeyCode.G ~= nil and inputObj and inputObj.KeyCode == e.Enums.KeyCode.G then
+            gmView:ToggleExpanded()
+          end
+        end)
       end))
     end
+  end
+
+  local function batch_dispatch_state_message(payload)
+    hud:on_state_message(payload)
   end
 
   local bindRemoteFn = opts.bindRemoteEvents
   if not bindRemoteFn and e.RemoteEvent then
     bindRemoteFn = function(onState, onFx)
       local stateEv = e.RemoteEvent.New(Config.EVENTS.STATE)
-      if stateEv and stateEv.OnClientEvent and stateEv.OnClientEvent.Connect then
-        track_conn(sessionConns, stateEv.OnClientEvent:Connect(onState))
+      if stateEv and stateEv.OnClientEvent and stateEv.OnClientEvent.Connect and sessionConnDock ~= nil then
+        sessionConnDock:call("remote_state", spoke.Effect.new("RemoteStateWatcher", function(s)
+          connect_signal_in_epoch(s, stateEv.OnClientEvent, onState)
+        end))
       end
       local fxEv = e.RemoteEvent.New(Config.EVENTS.FX)
-      if fxEv and fxEv.OnClientEvent and fxEv.OnClientEvent.Connect then
-        track_conn(sessionConns, fxEv.OnClientEvent:Connect(onFx))
+      if fxEv and fxEv.OnClientEvent and fxEv.OnClientEvent.Connect and sessionConnDock ~= nil then
+        sessionConnDock:call("remote_fx", spoke.Effect.new("RemoteFxWatcher", function(s)
+          connect_signal_in_epoch(s, fxEv.OnClientEvent, onFx)
+        end))
       end
     end
   end
@@ -2479,11 +2769,13 @@ local function mount_session(opts)
           end
           return
         end
-        hud:on_state_message(payload)
+        spoke.batch(batch_dispatch_state_message, payload)
       end,
-      function(payload) hud:on_fx_message(payload) end
+      function(payload)
+        hud:on_fx_message(payload)
+      end
     )
-    track_remote_result(sessionConns, remoteRes)
+    track_remote_result(sessionConnDock, remoteRes)
   end
 
   local lastFrameTime = nil
@@ -2516,7 +2808,7 @@ local function mount_session(opts)
       hud:step_time(now)
     end
   end)
-  track_conn(sessionConns, frameConn)
+  own_session_handle(sessionConnDock, "frame_update", frameConn)
 
   renderer.destroy = function()
     Init.Destroy()
@@ -2525,6 +2817,14 @@ local function mount_session(opts)
     renderer.views = uiBridge.views
   end
   renderer.uiMode = uiBridge and uiBridge.mode or "custom"
+  renderer._trees = {
+    session = sessionTree,
+    clientHost = clientHost._tree,
+    ui = uiBridge and uiBridge.trees or nil,
+  }
+  if uiBridge and uiBridge.states then
+    renderer._uiStates = uiBridge.states
+  end
 
   _activeSession = {
     rootNode = rootNode,
@@ -2534,7 +2834,10 @@ local function mount_session(opts)
     usesDefaultClientHost = (opts.clientHost == nil),
     uiHostArg = opts.uiHost,
     isStudio = isStudio,
-    conns = sessionConns,
+    sessionTree = sessionTree,
+    markDisposed = function()
+      sessionDisposed = true
+    end,
     uiBridge = uiBridge,
     fxPlayer = fxPlayer,
     renderer = renderer,
@@ -2550,15 +2853,11 @@ function Init.Destroy()
   if not session then
     return
   end
-  disconnect_all(session.conns)
-  if session.ownedClientHost and session.ownedClientHost.destroy then
-    pcall(session.ownedClientHost.destroy)
+  if session.markDisposed then
+    session.markDisposed()
   end
-  if session.fxPlayer and session.fxPlayer.destroy then
-    session.fxPlayer:destroy()
-  end
-  if session.uiBridge and session.uiBridge.destroy then
-    session.uiBridge.destroy()
+  if session.sessionTree then
+    session.sessionTree:dispose()
   end
 end
 

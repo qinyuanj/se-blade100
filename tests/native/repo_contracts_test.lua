@@ -375,4 +375,111 @@ describe("repo mechanical contracts", function()
     assert.is_function(Runtime.on_step)
     assert.is_nil(Runtime.step)
   end)
+
+  it("spoke 供应链与三端依赖边界契约：版本台账、LF 无 BOM、零幽灵文件、仅编排层经 api.lua 引用", function()
+    local manifest = assert(json.decode(read_text("docs/spoke_vendor_manifest.json")))
+    assert.is_string(manifest.upstream_commit)
+    assert.is_not_nil(manifest.upstream_commit:match("^[0-9a-f]+$"))
+    assert.are.equal(40, #manifest.upstream_commit)
+    assert.are.equal("common/packages/spoke", manifest.package_root)
+    assert.are.equal(#manifest.files, manifest.file_count)
+
+    -- 1. 递归扫描 common/packages/spoke 实际文件集合，与台账 1:1 校验（零幽灵、零缺失、禁 init.lua）
+    local function list_all_files_recursive(root, prefix, out)
+      out = out or {}
+      for entry in lfs.dir(root) do
+        if entry ~= "." and entry ~= ".." then
+          local full = root .. "/" .. entry
+          local rel = prefix ~= "" and (prefix .. "/" .. entry) or entry
+          local attr = lfs.attributes(full)
+          if attr and attr.mode == "directory" then
+            list_all_files_recursive(full, rel, out)
+          elseif attr and attr.mode == "file" then
+            out[#out + 1] = rel
+          end
+        end
+      end
+      table.sort(out)
+      return out
+    end
+
+    local actualFiles = list_all_files_recursive(manifest.package_root, "")
+    local expectedFiles = {}
+    local expectedByRel = {}
+    for _, item in ipairs(manifest.files) do
+      expectedFiles[#expectedFiles + 1] = item.path
+      expectedByRel[item.path] = item
+      assert.is_false(item.path == "init.lua" or item.path:match("/init%.lua$") ~= nil, "spoke 包内禁止 init.lua: " .. item.path)
+    end
+    table.sort(expectedFiles)
+    assert.are.same(expectedFiles, actualFiles)
+
+    -- 2. 每个镜像文件必须 LF 无 BOM 且字节数与台账一致
+    for _, rel in ipairs(actualFiles) do
+      local raw = read_text(manifest.package_root .. "/" .. rel)
+      assert.is_nil(raw:find("\r", 1, true), "spoke 文件禁止 CR/CRLF: " .. rel)
+      assert.is_false(raw:sub(1, 3) == "\239\187\191", "spoke 文件禁止 UTF-8 BOM: " .. rel)
+      assert.are.equal(expectedByRel[rel].bytes, #raw, "spoke 文件字节数与台账不一致: " .. rel)
+    end
+
+    -- 3. 仅允许 client/blade100/init.lua 与 server/blade100/se_host.lua 引用 spoke，且只能经 common.packages.spoke.api
+    local allowedSpokeImporters = {
+      ["client/blade100/init.lua"] = true,
+      ["server/blade100/se_host.lua"] = true,
+    }
+    for _, dir in ipairs(bladeDirs) do
+      for _, path in ipairs(list_lua_files(dir)) do
+        local code = strip_comments_only(read_text(path))
+        for mod in code:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+          if mod:match("^common%.packages%.spoke") then
+            assert.is_true(
+              allowedSpokeImporters[path] == true,
+              path .. " 不在 spoke 编排白名单中，禁止直接依赖 " .. mod
+            )
+            assert.are.equal(
+              "common.packages.spoke.api",
+              mod,
+              path .. " 必须仅经门面 common.packages.spoke.api 引入 spoke，禁止穿透 " .. mod
+            )
+          end
+        end
+      end
+    end
+
+    -- 4. 确认部署根计划不包含 .agents 或 docs，防止文档/台账/skill 被部署进宿主
+    local deployPlanSrc = read_text("tools/deploy_plan.lua")
+    assert.is_nil(deployPlanSrc:find("%.agents"), "deploy_plan 不得包含 .agents")
+    assert.is_nil(deployPlanSrc:find("docs"), "deploy_plan 不得包含 docs")
+
+    -- 5. 验证门面可加载并导出 batch/SpokeTree/Dock/State/Effect
+    local spoke = require("common.packages.spoke.api")
+    assert.is_function(spoke.batch)
+    assert.is_table(spoke.SpokeTree)
+    assert.is_table(spoke.Dock)
+    assert.is_table(spoke.State)
+    assert.is_table(spoke.Effect)
+
+    -- 6. 服务端迁移防回退守卫：se_host.lua 禁止回退旧手工三表协调状态
+    local seHostCode = strip_comments_only(read_text("server/blade100/se_host.lua"))
+    for _, legacyTbl in ipairs({ "leftPlayers", "charReadyCallbacks", "pendingRealPlayers" }) do
+      assert.is_nil(
+        seHostCode:match("%f[%w_]" .. legacyTbl .. "%f[^%w_]"),
+        "server/blade100/se_host.lua 不得回退旧手工状态表 " .. legacyTbl
+      )
+    end
+
+    -- 7. 客户端迁移防回退守卫：client/blade100/init.lua 禁止回退旧手工连接表与手工断开函数
+    local clientInitCode = strip_comments_only(read_text("client/blade100/init.lua"))
+    for _, legacySym in ipairs({
+      "hostConns", "containerConns", "botContainerConns",
+      "attrConnsByUnit", "dummyIdConnsByUnit",
+      "cachedCharConns", "sessionConns",
+      "track_conn", "disconnect_all",
+    }) do
+      assert.is_nil(
+        clientInitCode:match("%f[%w_]" .. legacySym .. "%f[^%w_]"),
+        "client/blade100/init.lua 不得回退旧手工连接标识 " .. legacySym
+      )
+    end
+  end)
 end)

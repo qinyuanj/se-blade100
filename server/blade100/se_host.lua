@@ -3,8 +3,28 @@ local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
 local Rng = require("common.blade100.rng")
 local Runtime = require("server.blade100.runtime")
+local spoke = require("common.packages.spoke.api")
 
 local SeHost = {}
+
+local function player_session_key(userId)
+  return type(userId) .. ":" .. tostring(userId)
+end
+
+local function connect_signal(s, signal, fn)
+  if not signal or type(signal.Connect) ~= "function" then
+    return nil
+  end
+  local conn = signal:Connect(fn)
+  local disconnected = false
+  s:on_cleanup(function()
+    if not disconnected and conn ~= nil and type(conn.Disconnect) == "function" then
+      disconnected = true
+      conn:Disconnect()
+    end
+  end)
+  return conn
+end
 
 local function get_env(env)
   if env then
@@ -962,122 +982,189 @@ function SeHost.start(rawEnv, opts)
   local g = e.game
   local Players = g:GetService("Players")
   local RunService = g:GetService("RunService")
+  local isStudio = (RunService ~= nil and RunService.IsStudio ~= nil and RunService:IsStudio() == true)
 
-  local leftPlayers = {}
-  local charReadyCallbacks = {}
-  local pendingRealPlayers = {}
+  local sessionDock = nil
+  local activeSessionPlayer = {}
+  local stopped = false
+
+  local function make_player_session_epoch(player, userId, key)
+    return spoke.Effect.new("PlayerSession:" .. key, function(s)
+      local name = player.GetName and player:GetName() or tostring(userId)
+      local sessionAlive = true
+      local pendingHeartbeatConn = nil
+
+      activeSessionPlayer[key] = player
+      host._trackedPlayers[userId] = player
+
+      local function clear_pending_heartbeat()
+        if pendingHeartbeatConn ~= nil then
+          local c = pendingHeartbeatConn
+          pendingHeartbeatConn = nil
+          if type(c.Disconnect) == "function" then
+            c:Disconnect()
+          end
+        end
+      end
+
+      local function on_char_ready(char)
+        if not sessionAlive or char == nil then
+          return
+        end
+        clear_pending_heartbeat()
+        host._trackedChars[userId] = char
+        if runtime:get_player(userId) then
+          host.configure_character(userId)
+        else
+          runtime:on_player_join(userId, name)
+        end
+      end
+
+      s:on_cleanup(function()
+        sessionAlive = false
+        clear_pending_heartbeat()
+        local ownsSession = (activeSessionPlayer[key] == player)
+        if ownsSession then
+          activeSessionPlayer[key] = nil
+          runtime:on_player_leave(userId)
+        end
+        if host._trackedPlayers[userId] == player then
+          host._trackedPlayers[userId] = nil
+          host._trackedChars[userId] = nil
+        end
+      end)
+
+      connect_signal(s, player.CharacterAdded, on_char_ready)
+      connect_signal(s, player.LoseClient, function()
+        if not stopped and activeSessionPlayer[key] == player and sessionDock ~= nil then
+          sessionDock:drop(key)
+        end
+      end)
+
+      local existingChar = read_field_safe(player, "Character")
+      if existingChar ~= nil then
+        on_char_ready(existingChar)
+      elseif not Config.is_dummy_user_id(userId) and read_field_safe(player, "isDummy") ~= true then
+        if RunService and RunService.Heartbeat and type(RunService.Heartbeat.Connect) == "function" then
+          pendingHeartbeatConn = RunService.Heartbeat:Connect(function()
+            if not sessionAlive then
+              clear_pending_heartbeat()
+              return
+            end
+            local liveChar = read_field_safe(player, "Character")
+            if host._trackedChars[userId] == nil and liveChar ~= nil then
+              on_char_ready(liveChar)
+            end
+          end)
+        end
+      end
+    end)
+  end
 
   local function attach_player(player)
+    if stopped or sessionDock == nil then
+      return
+    end
     local userId = extract_player_user_id(player)
     if not userId then
       return
     end
-    leftPlayers[userId] = nil
-    local name = player.GetName and player:GetName() or tostring(userId)
-    host._trackedPlayers[userId] = player
-
-    local function on_char_ready(char)
-      if leftPlayers[userId] then
-        return
-      end
-      pendingRealPlayers[userId] = nil
-      host._trackedChars[userId] = char
-      if runtime:get_player(userId) then
-        host.configure_character(userId)
-      else
-        runtime:on_player_join(userId, name)
-      end
+    local key = player_session_key(userId)
+    -- 幂等守卫：Players:GetPlayers() 与 PlayerAdded 竞态对同一 player 对象重复触发时不得踢掉在线会话
+    if activeSessionPlayer[key] == player then
+      return
     end
-    charReadyCallbacks[userId] = on_char_ready
-
-    if player.Character then
-      on_char_ready(player.Character)
-    elseif not Config.is_dummy_user_id(userId) and read_field_safe(player, "isDummy") ~= true then
-      pendingRealPlayers[userId] = player
-    end
-    if player.CharacterAdded then
-      player.CharacterAdded:Connect(on_char_ready)
-    end
-    if player.LoseClient then
-      player.LoseClient:Connect(function()
-        leftPlayers[userId] = true
-        pendingRealPlayers[userId] = nil
-        charReadyCallbacks[userId] = nil
-        runtime:on_player_leave(userId)
-      end)
-    end
+    sessionDock:call(key, make_player_session_epoch(player, userId, key))
   end
 
-  for _, player in pairs(Players:GetPlayers()) do
-    attach_player(player)
-  end
-  Players.PlayerAdded:Connect(attach_player)
-  Players.PlayerRemoving:Connect(function(player)
+  local function detach_player(player)
+    if stopped or sessionDock == nil then
+      return
+    end
     local uid = extract_player_user_id(player)
-    if uid then
-      leftPlayers[uid] = true
-      pendingRealPlayers[uid] = nil
-      charReadyCallbacks[uid] = nil
-      runtime:on_player_leave(uid)
+    if not uid then
+      return
     end
-  end)
+    local key = player_session_key(uid)
+    local current = activeSessionPlayer[key]
+    if current == nil then
+      return
+    end
+    -- 仅当传入的是当前活跃 player 对象（或非对象直接传 uid）时才移除，防止快速重进时旧 PlayerRemoving 误踢新会话
+    if is_object_like(player) and current ~= player then
+      return
+    end
+    sessionDock:drop(key)
+  end
 
-  RunService.Heartbeat:Connect(function(dt)
-    if next(pendingRealPlayers) ~= nil then
-      for uid, attachedPlayer in pairs(pendingRealPlayers) do
-        if leftPlayers[uid] then
-          pendingRealPlayers[uid] = nil
-        else
-          local liveChar = read_field_safe(attachedPlayer, "Character")
-          if host._trackedChars[uid] == nil and liveChar ~= nil then
-            pendingRealPlayers[uid] = nil
-            local cb = charReadyCallbacks[uid]
-            if cb then
-              cb(liveChar)
-            end
-          end
+  local treeServices = nil
+  if opts and opts.logger then
+    treeServices = { logger = opts.logger }
+  end
+
+  local hostTree = spoke.SpokeTree.spawn("SeHostTree", spoke.Effect.new("SeHostRoot", function(s)
+    sessionDock = s:dock("PlayerSessions")
+
+    if Players then
+      if Players.GetPlayers then
+        for _, player in pairs(Players:GetPlayers()) do
+          attach_player(player)
         end
       end
+      connect_signal(s, Players.PlayerAdded, attach_player)
+      connect_signal(s, Players.PlayerRemoving, detach_player)
     end
-    runtime:on_step(dt)
-  end)
 
-  local isStudio = (RunService ~= nil and RunService.IsStudio ~= nil and RunService:IsStudio() == true)
-
-  if e.RemoteEvent then
-    local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
-    if intentEvent and intentEvent.OnServerEvent then
-      intentEvent.OnServerEvent:Connect(function(player, payload)
-        local uid = extract_player_user_id(player)
-        if uid then
-          runtime:on_intent(uid, payload)
-        end
+    if RunService then
+      connect_signal(s, RunService.Heartbeat, function(dt)
+        runtime:on_step(dt)
       end)
     end
 
-    if isStudio then
-      local gmEvent = e.RemoteEvent.New(Config.EVENTS.GM)
-      if gmEvent and gmEvent.OnServerEvent then
-        gmEvent.OnServerEvent:Connect(function(player, payload)
+    if e.RemoteEvent then
+      local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
+      if intentEvent and intentEvent.OnServerEvent then
+        connect_signal(s, intentEvent.OnServerEvent, function(player, payload)
           local uid = extract_player_user_id(player)
           if uid then
-            runtime:on_gm_command(uid, payload, isStudio)
+            runtime:on_intent(uid, payload)
           end
         end)
       end
-    end
-  end
 
-  local CommodityService = g:GetService("CommodityService")
-  if CommodityService and CommodityService.GoodsPurchaseCompleted then
-    -- SE 引擎标准签名为 (goodsId, goodsNum, player)，Player 为 userdata；支持透传可选第 4 参数或商品对象内交易流水号
-    CommodityService.GoodsPurchaseCompleted:Connect(function(goodsId, goodsNum, player, txInfo)
-      local uid = extract_player_user_id(player)
-      local resolvedGoodsId, txId = extract_purchase_args(goodsId, txInfo)
-      if uid and resolvedGoodsId then
-        runtime:on_purchase_completed(uid, resolvedGoodsId, goodsNum, txId)
+      if isStudio then
+        local gmEvent = e.RemoteEvent.New(Config.EVENTS.GM)
+        if gmEvent and gmEvent.OnServerEvent then
+          connect_signal(s, gmEvent.OnServerEvent, function(player, payload)
+            local uid = extract_player_user_id(player)
+            if uid then
+              runtime:on_gm_command(uid, payload, isStudio)
+            end
+          end)
+        end
       end
-    end)
+    end
+
+    local CommodityService = g:GetService("CommodityService")
+    if CommodityService and CommodityService.GoodsPurchaseCompleted then
+      -- SE 引擎标准签名为 (goodsId, goodsNum, player)，Player 为 userdata；支持透传可选第 4 参数或商品对象内交易流水号
+      connect_signal(s, CommodityService.GoodsPurchaseCompleted, function(goodsId, goodsNum, player, txInfo)
+        local uid = extract_player_user_id(player)
+        local resolvedGoodsId, txId = extract_purchase_args(goodsId, txInfo)
+        if uid and resolvedGoodsId then
+          runtime:on_purchase_completed(uid, resolvedGoodsId, goodsNum, txId)
+        end
+      end)
+    end
+  end), treeServices)
+
+  local function stop()
+    if stopped then
+      return
+    end
+    stopped = true
+    hostTree:dispose()
+    sessionDock = nil
   end
 
   host.bind_to_close(function()
@@ -1087,6 +1174,8 @@ function SeHost.start(rawEnv, opts)
   return {
     host = host,
     runtime = runtime,
+    tree = hostTree,
+    stop = stop,
   }
 end
 
