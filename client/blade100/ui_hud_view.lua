@@ -3,17 +3,18 @@
 -- 拍板锁定：调性 B（浅白底座 + 实木卡）+ 1A（左侧常驻6微标）+ 2B（8分格刀槽+30013重铸环）
 --           + 4B（跳跃左上方45°实木主动道具格）+ 3A（右上常驻Top3迷你榜）+ 分层FX防刷屏
 -- 约束：
---   1. require 零副作用；支持 UiHudView.new() 实例态与 UiHudView.Init(ctx) 模块态代理；
+--   1. require 零副作用；统一使用 UiHudView.new() 实例调用；
 --   2. Init(ctx) 一次性 CreateUnit 建树并缓存 nodes，刷新全程 0 次 FindFirstChild；
 --   3. 全属性 dirty check（Percent >= 0.5% 或整数变化、Position > 1px、Rotation > 0.5°）；
 --   4. 严格遵守 EggyUI 白名单（EUITextLabel / EUILoadingBar / EUIProgressTimer / EUIImage / EUIButton / EUIEffect）。
 -- ============================================================================
 
-local Config       = require("common.blade100.config")
-local Geometry     = require("common.blade100.geometry")
-local VisualAssets = require("client.blade100.visual_assets")
-local UiStyle      = require("client.blade100.ui_style")
-local UiLayout     = require("client.blade100.ui_layout")
+local Config        = require("common.blade100.config")
+local Geometry      = require("common.blade100.geometry")
+local VisualAssets  = require("client.blade100.visual_assets")
+local UiStyle       = require("client.blade100.ui_style")
+local UiLayout      = require("client.blade100.ui_layout")
+local EuiPrimitives = require("client.blade100.eui_primitives")
 
 local STYLE = UiStyle.STYLE
 local COLOR = UiStyle.COLOR
@@ -98,222 +99,32 @@ local BTN_PRESS_TINT = make_rgba(218, 202, 178, 255)
 local BTN_WHITE_TINT = make_rgba(255, 255, 255, 255)
 local FCT_OUTLINE_COLOR = make_rgba(20, 22, 30, 235)
 
-local function build_api(ctx)
-  local raw = {
-    Vector2 = (ctx and ctx.api and ctx.api.Vector2) or (ctx and ctx.Vector2) or _G.Vector2,
-    Vector4 = (ctx and ctx.api and ctx.api.Vector4) or (ctx and ctx.Vector4) or _G.Vector4,
-    Color   = (ctx and ctx.api and ctx.api.Color)   or (ctx and ctx.Color)   or _G.Color,
-    Enums   = (ctx and ctx.api and ctx.api.Enums)   or (ctx and ctx.Enums)   or _G.Enums,
-  }
-  return UiStyle.ResolveApi(raw)
-end
-
-local function resolve_resolution(ctx)
-  local em = ctx and ctx.euiManager
-  if em and em.GetDeviceResolution then
-    local ok, res = pcall(function()
-      return em:GetDeviceResolution()
-    end)
-    if ok and res then
-      local okDim, w, h = pcall(function()
-        return res.x or res.X, res.y or res.Y
-      end)
-      if okDim and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
-        return w, h
-      end
-    end
-  end
-  if ctx and type(ctx.sw) == "number" and type(ctx.sh) == "number" and ctx.sw > 0 and ctx.sh > 0 then
-    return ctx.sw, ctx.sh
-  end
-  return nil, nil
-end
-
-local function scale_font(baseSize, scale)
-  local s = scale or 1
-  local effBase = math.max(STYLE.FONT_MICRO or 20, baseSize or STYLE.FONT_BODY or 26)
-  local fs = math.floor(effBase * s + 0.5)
-  local minFs = math.max(12, math.floor((STYLE.FONT_MICRO or 20) * s + 0.5))
-  if fs < minFs then
-    return minFs
-  end
-  return fs
-end
-
-local function connect_signal(sig, fn, conns)
-  if sig and sig.Connect then
-    local conn = sig:Connect(fn)
-    if conn then
-      conns[#conns + 1] = conn
-    end
-    return conn
-  end
-  return nil
-end
-
-local function is_finite_number(v)
-  return type(v) == "number" and v == v and v > -math.huge and v < math.huge
-end
-
-local function to_int(v, defaultVal)
-  local n = tonumber(v)
-  if not is_finite_number(n) then
-    return defaultVal or 0
-  end
-  return math.floor(n)
-end
-
-local function to_round_int(v, defaultVal)
-  local n = tonumber(v)
-  if not is_finite_number(n) then
-    return defaultVal or 0
-  end
-  return math.floor(n + 0.5)
-end
-
-local function to_finite(v, defaultVal)
-  local n = tonumber(v)
-  if not is_finite_number(n) then
-    return defaultVal or 0
-  end
-  return n
-end
-
-local function color_key(c)
-  if type(c) == "table" then
-    if c.r ~= nil then
-      return to_int(c.r, 0) * 16777216 + to_int(c.g, 0) * 65536 + to_int(c.b, 0) * 256 + to_int(c.a, 255)
-    elseif c[1] ~= nil then
-      return to_int(c[1], 0) * 16777216 + to_int(c[2], 0) * 65536 + to_int(c[3], 0) * 256 + to_int(c[4], 255)
-    end
-  end
-  return tostring(c)
-end
-
-local function ids_match(a, b)
-  if a == nil or b == nil then
-    return false
-  end
-  if a == b then
-    return true
-  end
-  return type(a) ~= type(b) and tostring(a) == tostring(b)
-end
+local build_api = EuiPrimitives.build_api
+local resolve_resolution = EuiPrimitives.resolve_resolution
+local scale_font = EuiPrimitives.scaled_font
+local bind_conn = EuiPrimitives.bind_conn
+local append_conns = EuiPrimitives.append_conns
+local disconnect_all = EuiPrimitives.disconnect_all
+local is_finite_number = EuiPrimitives.is_finite_number
+local to_int = EuiPrimitives.to_int
+local to_round_int = EuiPrimitives.to_round_int
+local to_finite = EuiPrimitives.to_finite
+local color_key = EuiPrimitives.color_key
+local ids_match = EuiPrimitives.ids_match
 
 -- ============================================================================
--- 脏检查写入原语（避免无意义的 C++ 属性跨越）
+-- 脏检查写入原语（复用 EuiPrimitives，避免无意义的 C++ 属性跨越）
 -- ============================================================================
-local function set_visible(cache, key, node, visible)
-  local v = (visible == true)
-  if node and cache[key] ~= v then
-    cache[key] = v
-    node.Visible = v
-  end
-end
-
-local function set_disabled(cache, key, node, disabled)
-  local v = (disabled == true)
-  if node and cache[key] ~= v then
-    cache[key] = v
-    node.Disabled = v
-  end
-end
-
-local function set_text(cache, key, node, text)
-  local s = text ~= nil and tostring(text) or ""
-  if node and cache[key] ~= s then
-    cache[key] = s
-    node.Text = s
-  end
-end
-
-local function set_image(cache, key, node, uri)
-  local s = uri ~= nil and tostring(uri) or ""
-  if node and cache[key] ~= s then
-    cache[key] = s
-    node.Image = s
-  end
-end
-
-local function set_color(cache, key, node, c, api, propName)
-  if not node or c == nil then
-    return
-  end
-  local tag = color_key(c)
-  if cache[key] ~= tag then
-    cache[key] = tag
-    node[propName or "Color"] = UiStyle.ToColor(api, c)
-  end
-end
-
-local function set_opacity(cache, key, node, opacity)
-  if not node or not is_finite_number(opacity) then
-    return
-  end
-  local prev = cache[key]
-  if prev == nil or math.abs(opacity - prev) > 0.01 or (opacity == 0 and prev ~= 0) or (opacity == 1 and prev ~= 1) then
-    cache[key] = opacity
-    node.Opacity = opacity
-  end
-end
-
-local function set_percent(cache, key, node, pct)
-  if not node or not is_finite_number(pct) then
-    return
-  end
-  local clamped = math.max(0, math.min(100, pct))
-  local prev = cache[key]
-  local boundaryDiff = prev == nil
-    or ((clamped <= 0) ~= (prev <= 0))
-    or ((clamped >= 100) ~= (prev >= 100))
-  if boundaryDiff or math.abs(clamped - prev) >= 0.5 or math.floor(clamped) ~= math.floor(prev) then
-    cache[key] = clamped
-    node.Percent = clamped
-  end
-end
-
--- Ghost Bar 专用脏检查：保留 1 位小数防浮点微抖，追平时可精确收口且静态 0 冗余写
-local function set_ghost_percent(cache, key, node, pct, forceExact)
-  if not node or not is_finite_number(pct) then
-    return
-  end
-  local clamped = max(0, min(100, pct))
-  local targetVal = forceExact and clamped or (floor(clamped * 10 + 0.5) * 0.1)
-  local prev = cache[key]
-  local boundaryDiff = prev == nil
-    or ((clamped <= 0) ~= (prev <= 0))
-    or ((clamped >= 100) ~= (prev >= 100))
-  if boundaryDiff or (forceExact and abs(clamped - prev) > 1e-6) or abs(targetVal - prev) >= 0.1 then
-    cache[key] = targetVal
-    node.Percent = targetVal
-  end
-end
-
-local function set_position(cache, key, node, x, y, api)
-  if not node or not is_finite_number(x) or not is_finite_number(y) then
-    return
-  end
-  local prev = cache[key]
-  if not prev then
-    cache[key] = { x = x, y = y }
-    node.Position = UiStyle.ToVector2(api, x, y)
-  elseif abs(x - prev.x) > 1 or abs(y - prev.y) > 1 then
-    prev.x = x
-    prev.y = y
-    node.Position = UiStyle.ToVector2(api, x, y)
-  end
-end
-
-local function set_rotation(cache, key, node, deg)
-  if not node or not is_finite_number(deg) then
-    return
-  end
-  local prev = cache[key]
-  if prev == nil or math.abs(deg - prev) > 0.5 then
-    cache[key] = deg
-    node.Rotation = deg
-  end
-end
+local set_visible = EuiPrimitives.set_visible
+local set_disabled = EuiPrimitives.set_disabled
+local set_text = EuiPrimitives.set_text
+local set_image = EuiPrimitives.set_image
+local set_color = EuiPrimitives.set_color
+local set_opacity = EuiPrimitives.set_opacity
+local set_percent = EuiPrimitives.set_percent
+local set_ghost_percent = EuiPrimitives.set_ghost_percent
+local set_position = EuiPrimitives.set_position
+local set_rotation = EuiPrimitives.set_rotation
 
 -- ============================================================================
 -- FX 文案格式化与分层归类
@@ -476,6 +287,9 @@ local function format_fx_message(ev, localId)
   end
   return nil, 1.2, false, nil
 end
+
+---暴露唯一 FX 文案格式化真源，供非 HUD 视图测试桩或轻量宿主复用
+UiHudView.FormatFxTip = format_fx_message
 
 local function create_image(world, api, opts)
   local desc = {
@@ -1080,9 +894,7 @@ local function init_instance(self, ctx)
       self:ToggleStatsExpanded()
     end,
   }, api)
-  for _, c in ipairs(statsToggleHandle.conns) do
-    self.conns[#self.conns + 1] = c
-  end
+  append_conns(self.conns, statsToggleHandle.conns)
   self.nodes.btn_statsToggle = statsToggleHandle.root
   self.nodes.label_statsToggle = statsToggleHandle.label
 
@@ -1337,11 +1149,11 @@ local function init_instance(self, ctx)
     touchEnabled = false,
   }, api)
 
-  connect_signal(btnUseHeldItem.OnClicked, function(player)
+  bind_conn(self.conns, btnUseHeldItem.OnClicked, function(player)
     if self.ctx and self.ctx.onUseHeldItem then
       pcall(self.ctx.onUseHeldItem, player)
     end
-  end, self.conns)
+  end)
 
   self.nodes.btn_useHeldItem = btnUseHeldItem
   self.nodes.img_heldItemIcon = imgHeldItemIcon
@@ -1391,9 +1203,7 @@ local function init_instance(self, ctx)
       end
     end,
   }, api)
-  for _, c in ipairs(openBoardsBtnHandle.conns) do
-    self.conns[#self.conns + 1] = c
-  end
+  append_conns(self.conns, openBoardsBtnHandle.conns)
   local btnOpenBoards = openBoardsBtnHandle.root
 
   create_image(world, api, {
@@ -1740,15 +1550,7 @@ local function init_instance(self, ctx)
 end
 
 local function destroy_instance(self)
-  if self.conns then
-    for _, conn in ipairs(self.conns) do
-      if conn and conn.Disconnect then
-        pcall(function()
-          conn:Disconnect()
-        end)
-      end
-    end
-  end
+  disconnect_all(self.conns)
 
   local nodes = self.nodes
   if nodes then
@@ -2676,90 +2478,41 @@ local function step_instance(self, now, dt)
 end
 
 -- ============================================================================
--- 双形态导出：既支持 inst:Method(...) 也支持 UiHudView.Method(...) 静态调用
+-- 实例方法导出（统一经 UiHudView.new() 实例调用）
 -- ============================================================================
-local _defaultInstance = nil
-
-local function get_default_instance()
-  if not _defaultInstance then
-    _defaultInstance = UiHudView.new()
-  end
-  return _defaultInstance
+function UiHudView:Init(ctx)
+  return init_instance(self, ctx)
 end
 
-local function is_instance(obj)
-  return type(obj) == "table" and getmetatable(obj) == UiHudView
+function UiHudView:Destroy()
+  return destroy_instance(self)
 end
 
-function UiHudView.Init(selfOrCtx, maybeCtx)
-  if is_instance(selfOrCtx) then
-    return init_instance(selfOrCtx, maybeCtx)
-  elseif selfOrCtx == UiHudView then
-    return init_instance(get_default_instance(), maybeCtx)
-  end
-  return init_instance(get_default_instance(), selfOrCtx)
+function UiHudView:SetLocalUserId(localUserId)
+  self._localUserId = localUserId
 end
 
-function UiHudView.Destroy(maybeSelf)
-  if is_instance(maybeSelf) then
-    return destroy_instance(maybeSelf)
-  end
-  if _defaultInstance then
-    return destroy_instance(_defaultInstance)
-  end
-end
-
-function UiHudView.SetLocalUserId(selfOrId, maybeId)
-  if is_instance(selfOrId) then
-    selfOrId._localUserId = maybeId
-  elseif selfOrId == UiHudView then
-    get_default_instance()._localUserId = maybeId
-  else
-    get_default_instance()._localUserId = selfOrId
-  end
-end
-
-function UiHudView.UpdateHud(selfOrStats, a, b, c)
-  if is_instance(selfOrStats) then
-    return update_hud_instance(selfOrStats, a, b, c)
-  elseif selfOrStats == UiHudView then
-    return update_hud_instance(get_default_instance(), a, b, c)
-  end
-  return update_hud_instance(get_default_instance(), selfOrStats, a, b)
+function UiHudView:UpdateHud(stats, bMask, now)
+  return update_hud_instance(self, stats, bMask, now)
 end
 
 UiHudView.UpdateStats = UiHudView.UpdateHud
 
-function UiHudView.UpdateLeaderArrow(selfOrSpec, maybeSpec)
-  if is_instance(selfOrSpec) then
-    return update_leader_arrow_instance(selfOrSpec, maybeSpec)
-  elseif selfOrSpec == UiHudView then
-    return update_leader_arrow_instance(get_default_instance(), maybeSpec)
-  end
-  return update_leader_arrow_instance(get_default_instance(), selfOrSpec)
+function UiHudView:UpdateLeaderArrow(spec)
+  return update_leader_arrow_instance(self, spec)
 end
 
-function UiHudView.UpdateMiniBoard(selfOrLeader, a, b, c)
-  if is_instance(selfOrLeader) then
-    return update_mini_board_instance(selfOrLeader, a, b, c)
-  elseif selfOrLeader == UiHudView then
-    return update_mini_board_instance(get_default_instance(), a, b, c)
-  end
-  return update_mini_board_instance(get_default_instance(), selfOrLeader, a, b)
+function UiHudView:UpdateMiniBoard(leader, boards, localUserId)
+  return update_mini_board_instance(self, leader, boards, localUserId)
 end
 
-function UiHudView.PushFxEvent(selfOrEv, a, b, c)
-  if is_instance(selfOrEv) then
-    return push_fx_event_instance(selfOrEv, a, b, c)
-  elseif selfOrEv == UiHudView then
-    return push_fx_event_instance(get_default_instance(), a, b, c)
-  end
-  return push_fx_event_instance(get_default_instance(), selfOrEv, a, b)
+function UiHudView:PushFxEvent(ev, localUserId, now)
+  return push_fx_event_instance(self, ev, localUserId, now)
 end
 
 UiHudView.OnCombatFx = UiHudView.PushFxEvent
 
-local function set_stats_expanded_instance(self, expanded)
+function UiHudView:SetStatsExpanded(expanded)
   if not self.initialized then
     return false
   end
@@ -2770,32 +2523,16 @@ local function set_stats_expanded_instance(self, expanded)
   return flag
 end
 
-function UiHudView.SetStatsExpanded(selfOrFlag, maybeFlag)
-  if is_instance(selfOrFlag) then
-    return set_stats_expanded_instance(selfOrFlag, maybeFlag)
-  elseif selfOrFlag == UiHudView then
-    return set_stats_expanded_instance(get_default_instance(), maybeFlag)
-  end
-  return set_stats_expanded_instance(get_default_instance(), selfOrFlag)
+function UiHudView:ToggleStatsExpanded()
+  return self:SetStatsExpanded(not (self._statsExpanded == true))
 end
 
-function UiHudView.ToggleStatsExpanded(maybeSelf)
-  local inst = is_instance(maybeSelf) and maybeSelf or get_default_instance()
-  return set_stats_expanded_instance(inst, not (inst._statsExpanded == true))
+function UiHudView:IsStatsExpanded()
+  return self._statsExpanded == true
 end
 
-function UiHudView.IsStatsExpanded(maybeSelf)
-  local inst = is_instance(maybeSelf) and maybeSelf or get_default_instance()
-  return inst._statsExpanded == true
-end
-
-function UiHudView.Step(selfOrNow, a, b)
-  if is_instance(selfOrNow) then
-    return step_instance(selfOrNow, a, b)
-  elseif selfOrNow == UiHudView then
-    return step_instance(get_default_instance(), a, b)
-  end
-  return step_instance(get_default_instance(), selfOrNow, a)
+function UiHudView:Step(now, dt)
+  return step_instance(self, now, dt)
 end
 
 return UiHudView

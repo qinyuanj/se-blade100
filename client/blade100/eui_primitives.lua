@@ -1,0 +1,370 @@
+-- ============================================================================
+-- 客户端 EggyUI 通用基元（API/分辨率解析、字号缩放、连接管理、脏检查写入）
+-- 说明：
+--   统一 UiHudView / UiLeaderboardView / UiRespawnShopView / UiGmPanel 的重复样板，
+--   纯封装无运行期全局状态，require 零副作用。
+-- ============================================================================
+
+local UiStyle = require("client.blade100.ui_style")
+
+local STYLE = UiStyle.STYLE
+local floor = math.floor
+local ceil = math.ceil
+local abs = math.abs
+local max = math.max
+local min = math.min
+
+local EuiPrimitives = {}
+
+function EuiPrimitives.is_object_like(v)
+  local t = type(v)
+  return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
+end
+
+function EuiPrimitives.is_finite_number(v)
+  return type(v) == "number" and v == v and v > -math.huge and v < math.huge
+end
+
+function EuiPrimitives.clamp(val, minVal, maxVal)
+  if val < minVal then
+    return minVal
+  end
+  if val > maxVal then
+    return maxVal
+  end
+  return val
+end
+
+function EuiPrimitives.to_int(v, defaultVal)
+  local n = tonumber(v)
+  if not EuiPrimitives.is_finite_number(n) then
+    return defaultVal or 0
+  end
+  return floor(n)
+end
+
+function EuiPrimitives.to_trunc_int(v)
+  local n = tonumber(v)
+  if not EuiPrimitives.is_finite_number(n) then
+    return 0
+  end
+  if n >= 0 then
+    return floor(n)
+  end
+  return ceil(n)
+end
+
+function EuiPrimitives.to_round_int(v, defaultVal)
+  local n = tonumber(v)
+  if not EuiPrimitives.is_finite_number(n) then
+    return defaultVal or 0
+  end
+  return floor(n + 0.5)
+end
+
+function EuiPrimitives.to_finite(v, defaultVal)
+  local n = tonumber(v)
+  if not EuiPrimitives.is_finite_number(n) then
+    return defaultVal or 0
+  end
+  return n
+end
+
+function EuiPrimitives.ids_match(a, b)
+  if a == nil or b == nil then
+    return false
+  end
+  if a == b then
+    return true
+  end
+  return type(a) ~= type(b) and tostring(a) == tostring(b)
+end
+
+function EuiPrimitives.build_api(ctx)
+  local raw = {
+    Vector2 = (ctx and ctx.api and ctx.api.Vector2) or (ctx and ctx.Vector2) or _G.Vector2,
+    Vector4 = (ctx and ctx.api and ctx.api.Vector4) or (ctx and ctx.Vector4) or _G.Vector4,
+    Color   = (ctx and ctx.api and ctx.api.Color)   or (ctx and ctx.Color)   or _G.Color,
+    Enums   = (ctx and ctx.api and ctx.api.Enums)   or (ctx and ctx.Enums)   or _G.Enums,
+  }
+  return UiStyle.ResolveApi(raw)
+end
+
+function EuiPrimitives.resolve_resolution(ctx, euiManager)
+  local em = euiManager or (ctx and ctx.euiManager)
+  if em and em.GetDeviceResolution then
+    local ok, res = pcall(em.GetDeviceResolution, em)
+    if ok and res then
+      local okDim, w, h = pcall(function()
+        return res.x or res.X, res.y or res.Y
+      end)
+      if okDim and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
+        return w, h
+      end
+    end
+  end
+  if ctx and type(ctx.sw) == "number" and type(ctx.sh) == "number" and ctx.sw > 0 and ctx.sh > 0 then
+    return ctx.sw, ctx.sh
+  end
+  return nil, nil
+end
+
+function EuiPrimitives.resolve_runtime(ctx)
+  ctx = ctx or {}
+  local g = _G.game
+  local world = ctx.world
+  if not world and g and g.GetService then
+    local ok, w = pcall(g.GetService, g, "World")
+    if ok then
+      world = w
+    end
+  end
+
+  local euiManager = ctx.euiManager
+  local rootNode = ctx.rootNode
+  if (not euiManager or not rootNode) and g and g.GetService then
+    local okP, players = pcall(g.GetService, g, "Players")
+    local lp = okP and players and players.LocalPlayer or nil
+    local pg = lp and lp.PlayerGui or nil
+    if pg then
+      euiManager = euiManager or pg.EuiManager
+      if not rootNode and euiManager and euiManager.GetRootNode then
+        local okR, rn = pcall(euiManager.GetRootNode, euiManager)
+        if okR then
+          rootNode = rn
+        end
+      end
+    end
+  end
+
+  local sw, sh = EuiPrimitives.resolve_resolution(ctx, euiManager)
+  if not sw or not sh then
+    if g and g.GetService then
+      local okC, cs = pcall(g.GetService, g, "CameraService")
+      if okC and cs then
+        local okV, vs = pcall(function()
+          return cs.ViewportSize
+        end)
+        if okV and vs then
+          local vx = vs.x or vs.X
+          local vy = vs.y or vs.Y
+          if type(vx) == "number" and type(vy) == "number" and vx > 0 and vy > 0 then
+            sw, sh = vx, vy
+          end
+        end
+      end
+    end
+  end
+  if not sw or not sh then
+    sw, sh = 1280, 720
+  end
+
+  local api = EuiPrimitives.build_api(ctx)
+  return world, rootNode, euiManager, sw, sh, api
+end
+
+function EuiPrimitives.scaled_font(basePx, scale, minPx)
+  local s = scale or 1.0
+  local effBase = max(STYLE.FONT_MICRO or 20, basePx or STYLE.FONT_BODY or 26)
+  local v = floor(effBase * s + 0.5)
+  local floorPx = max(minPx or 12, floor((STYLE.FONT_MICRO or 20) * s + 0.5))
+  if v < floorPx then
+    return floorPx
+  end
+  return v
+end
+
+function EuiPrimitives.bind_conn(conns, signal, fn)
+  if signal and signal.Connect then
+    local conn = signal:Connect(fn)
+    if conn and conns then
+      conns[#conns + 1] = conn
+    end
+    return conn
+  end
+  return nil
+end
+
+function EuiPrimitives.append_conns(dst, src)
+  if not dst or not src then
+    return
+  end
+  for i = 1, #src do
+    dst[#dst + 1] = src[i]
+  end
+end
+
+function EuiPrimitives.disconnect_all(conns)
+  if not conns then
+    return
+  end
+  for i = #conns, 1, -1 do
+    local c = conns[i]
+    conns[i] = nil
+    if c ~= nil then
+      if EuiPrimitives.is_object_like(c) then
+        local okGet, discFn = pcall(function()
+          return c.Disconnect or c.disconnect
+        end)
+        if okGet and discFn then
+          pcall(discFn, c)
+        end
+      elseif type(c) == "function" then
+        pcall(c)
+      end
+    end
+  end
+end
+
+function EuiPrimitives.color_key(c)
+  if type(c) == "table" then
+    if c.r ~= nil then
+      return EuiPrimitives.to_int(c.r, 0) * 16777216
+        + EuiPrimitives.to_int(c.g, 0) * 65536
+        + EuiPrimitives.to_int(c.b, 0) * 256
+        + EuiPrimitives.to_int(c.a, 255)
+    elseif c[1] ~= nil then
+      return EuiPrimitives.to_int(c[1], 0) * 16777216
+        + EuiPrimitives.to_int(c[2], 0) * 65536
+        + EuiPrimitives.to_int(c[3], 0) * 256
+        + EuiPrimitives.to_int(c[4], 255)
+    end
+  end
+  return tostring(c)
+end
+
+function EuiPrimitives.set_dirty(cache, key, val, node, prop)
+  if cache[key] == val then
+    return false
+  end
+  cache[key] = val
+  if node then
+    node[prop] = val
+  end
+  return true
+end
+
+function EuiPrimitives.set_dirty_color(cache, key, colorVal, tag, node, prop, api)
+  if cache[key] == tag then
+    return false
+  end
+  cache[key] = tag
+  if node then
+    node[prop] = UiStyle.ToColor(api, colorVal)
+  end
+  return true
+end
+
+function EuiPrimitives.set_visible(cache, key, node, visible)
+  local v = (visible == true)
+  if node and cache[key] ~= v then
+    cache[key] = v
+    node.Visible = v
+  end
+end
+
+function EuiPrimitives.set_disabled(cache, key, node, disabled)
+  local v = (disabled == true)
+  if node and cache[key] ~= v then
+    cache[key] = v
+    node.Disabled = v
+  end
+end
+
+function EuiPrimitives.set_text(cache, key, node, text)
+  local s = text ~= nil and tostring(text) or ""
+  if node and cache[key] ~= s then
+    cache[key] = s
+    node.Text = s
+  end
+end
+
+function EuiPrimitives.set_image(cache, key, node, uri)
+  local s = uri ~= nil and tostring(uri) or ""
+  if node and cache[key] ~= s then
+    cache[key] = s
+    node.Image = s
+  end
+end
+
+function EuiPrimitives.set_color(cache, key, node, c, api, propName)
+  if not node or c == nil then
+    return
+  end
+  local tag = EuiPrimitives.color_key(c)
+  if cache[key] ~= tag then
+    cache[key] = tag
+    node[propName or "Color"] = UiStyle.ToColor(api, c)
+  end
+end
+
+function EuiPrimitives.set_opacity(cache, key, node, opacity)
+  if not node or not EuiPrimitives.is_finite_number(opacity) then
+    return
+  end
+  local prev = cache[key]
+  if prev == nil or abs(opacity - prev) > 0.01 or (opacity == 0 and prev ~= 0) or (opacity == 1 and prev ~= 1) then
+    cache[key] = opacity
+    node.Opacity = opacity
+  end
+end
+
+function EuiPrimitives.set_percent(cache, key, node, pct)
+  if not node or not EuiPrimitives.is_finite_number(pct) then
+    return
+  end
+  local clamped = max(0, min(100, pct))
+  local prev = cache[key]
+  local boundaryDiff = prev == nil
+    or ((clamped <= 0) ~= (prev <= 0))
+    or ((clamped >= 100) ~= (prev >= 100))
+  if boundaryDiff or abs(clamped - prev) >= 0.5 or floor(clamped) ~= floor(prev) then
+    cache[key] = clamped
+    node.Percent = clamped
+  end
+end
+
+-- Ghost Bar 专用脏检查：保留 1 位小数防浮点微抖，追平时可精确收口且静态 0 冗余写
+function EuiPrimitives.set_ghost_percent(cache, key, node, pct, forceExact)
+  if not node or not EuiPrimitives.is_finite_number(pct) then
+    return
+  end
+  local clamped = max(0, min(100, pct))
+  local targetVal = forceExact and clamped or (floor(clamped * 10 + 0.5) * 0.1)
+  local prev = cache[key]
+  local boundaryDiff = prev == nil
+    or ((clamped <= 0) ~= (prev <= 0))
+    or ((clamped >= 100) ~= (prev >= 100))
+  if boundaryDiff or (forceExact and abs(clamped - prev) > 1e-6) or abs(targetVal - prev) >= 0.1 then
+    cache[key] = targetVal
+    node.Percent = targetVal
+  end
+end
+
+function EuiPrimitives.set_position(cache, key, node, x, y, api)
+  if not node or not EuiPrimitives.is_finite_number(x) or not EuiPrimitives.is_finite_number(y) then
+    return
+  end
+  local prev = cache[key]
+  if not prev then
+    cache[key] = { x = x, y = y }
+    node.Position = UiStyle.ToVector2(api, x, y)
+  elseif abs(x - prev.x) > 1 or abs(y - prev.y) > 1 then
+    prev.x = x
+    prev.y = y
+    node.Position = UiStyle.ToVector2(api, x, y)
+  end
+end
+
+function EuiPrimitives.set_rotation(cache, key, node, deg)
+  if not node or not EuiPrimitives.is_finite_number(deg) then
+    return
+  end
+  local prev = cache[key]
+  if prev == nil or abs(deg - prev) > 0.5 then
+    cache[key] = deg
+    node.Rotation = deg
+  end
+end
+
+return EuiPrimitives

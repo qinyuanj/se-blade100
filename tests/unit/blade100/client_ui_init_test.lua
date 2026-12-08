@@ -259,53 +259,16 @@ local function make_env_fixture(opts)
   }
 end
 
-local function attach_legacy_stub_tree(fx)
-  local hudPanel = fx.rootNode:AddChild(fx.make_node("EUIImage", "Blade100_HudPanel"))
-  local lvLabel = hudPanel:AddChild(fx.make_node("EUITextLabel", "LevelLabel"))
-  local bladeLabel = hudPanel:AddChild(fx.make_node("EUITextLabel", "BladeCountLabel"))
-  local hpLabel = hudPanel:AddChild(fx.make_node("EUITextLabel", "HealthLabel"))
-  local killLabel = hudPanel:AddChild(fx.make_node("EUITextLabel", "KillCountLabel"))
-  local heldLabel = hudPanel:AddChild(fx.make_node("EUITextLabel", "HeldItemLabel"))
-  local useItemBtn = fx.rootNode:AddChild(fx.make_node("EUIButton", "Blade100_UseItemButton", { Disabled = true }))
-
-  local respawnPanel = fx.rootNode:AddChild(fx.make_node("EUIImage", "Blade100_RespawnPanel", { Visible = false }))
-  local cdLabel = respawnPanel:AddChild(fx.make_node("EUITextLabel", "CountdownLabel"))
-  for _, entry in ipairs(Config.SHOP_CATALOG) do
-    respawnPanel:AddChild(fx.make_node("EUIButton", "ShopItem_" .. tostring(entry.goodsId), { Disabled = false }))
-  end
-  respawnPanel:AddChild(fx.make_node("EUIButton", "CancelPaidRespawnButton"))
-
-  local leaderArrow = fx.rootNode:AddChild(fx.make_node("EUIImage", "Blade100_LeaderArrow", { Visible = false }))
-  local boardPanel = fx.rootNode:AddChild(fx.make_node("EUIImage", "Blade100_LeaderboardPanel"))
-  local leaderNameLabel = boardPanel:AddChild(fx.make_node("EUITextLabel", "LeaderNameLabel"))
-
-  return {
-    hudPanel = hudPanel,
-    lvLabel = lvLabel,
-    bladeLabel = bladeLabel,
-    hpLabel = hpLabel,
-    killLabel = killLabel,
-    heldLabel = heldLabel,
-    useItemBtn = useItemBtn,
-    respawnPanel = respawnPanel,
-    cdLabel = cdLabel,
-    leaderArrow = leaderArrow,
-    leaderNameLabel = leaderNameLabel,
-  }
-end
-
-describe("blade100 client init 双模式与集成契约", function()
+describe("blade100 client init 模块化运行时与集成契约", function()
   after_each(function()
     ClientInit.Destroy()
   end)
 
-  it("兼容模式（注入 Blade100_HudPanel）：运行期零 FindFirstChild，连续两次 Init.start 独立绑定新 opts", function()
+  it("连续两次 Init.start 独立绑定新 opts，旧会话信号严格归零且运行期零 FindFirstChild", function()
     local fx1 = make_env_fixture({ localUserId = "p1", startTime = 10.0 })
-    local stub1 = attach_legacy_stub_tree(fx1)
 
     local handles1 = ClientInit.start({ env = fx1.env })
-    assert.are.equal("legacy", handles1.uiMode)
-    assert.is_true(fx1.get_find_count() > 0) -- 仅初始化时查找一次并缓存
+    assert.are.equal("modular", handles1.uiMode)
 
     -- 运行期清零计数：重复刷新 HUD / 死亡倒计时 / 排行榜 / 12 帧 FrameUpdate，FindFirstChild 必须严格为 0
     fx1.reset_find_count()
@@ -319,8 +282,9 @@ describe("blade100 client init 双模式与集成契约", function()
       maxHealth = 100,
       heldItem = "Snowball",
       canUseHeldItem = true,
+      caps = {},
     })
-    assert.are.equal("Snowball", stub1.heldLabel.Text)
+    assert.matches("冰雪球", fx1.byName.label_heldItem.Text)
 
     fx1.stateSignal:Fire({
       kind = "respawn_state",
@@ -328,22 +292,25 @@ describe("blade100 client init 双模式与集成契约", function()
       visible = true,
       state = Config.PLAYER_STATE.DEAD,
       respawnRemain = 8.0,
+      respawnTotal = 8.0,
       displaySeconds = 8,
     })
+    assert.is_true(fx1.byName.mask_respawn.Visible)
     for i = 1, 12 do
       fx1.set_time(10.0 + i * 0.05)
       fx1.frameSignal:Fire()
     end
     fx1.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
-      leader = { userId = "u1", name = "King" },
+      leader = { userId = "u1", name = "King", kills = 5 },
+      killBoard = { { rank = 1, userId = "u1", name = "King", score = 5 } },
     }))
-    assert.are.equal(0, fx1.get_find_count(), "兼容模式运行期不得再调用 FindFirstChild")
+    assert.are.equal(0, fx1.get_find_count(), "模块化运行时不得调用 FindFirstChild")
 
     -- 不调用 Destroy()，连续第二次调用 Init.start 绑定全新的 fx2
     local fx2 = make_env_fixture({ localUserId = "p2", startTime = 20.0 })
-    local stub2 = attach_legacy_stub_tree(fx2)
     local handles2 = ClientInit.start({ env = fx2.env })
     assert.are_not.equal(handles1, handles2)
+    assert.are.equal("modular", handles2.uiMode)
     assert.are.equal(0, fx1.frameSignal.count(), "新 start 须清理旧会话 FrameUpdate 连接")
     assert.are.equal(0, fx1.stateSignal.count(), "新 start 须清理旧会话 State 连接")
     assert.are.equal(0, fx1.fxSignal.count(), "新 start 须清理旧会话 FX 连接")
@@ -359,9 +326,10 @@ describe("blade100 client init 双模式与集成契约", function()
       maxHealth = 250,
       heldItem = "Teleport",
       canUseHeldItem = true,
+      caps = {},
     })
-    assert.are.equal("Teleport", stub2.heldLabel.Text)
-    assert.are.equal("Lv.7", stub2.lvLabel.Text)
+    assert.matches("传送符", fx2.byName.label_heldItem.Text)
+    assert.matches("Lv%.7", fx2.byName.label_topSummary.Text)
     assert.are.equal(0, fx2.get_find_count())
   end)
 

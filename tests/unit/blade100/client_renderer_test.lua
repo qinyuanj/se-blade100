@@ -733,11 +733,11 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
       caps = {},
     })
 
-    -- 角色 1 生效：全 5 槽存活，无敌显示 5.0s（clientHost + uiBridge 各建 1 条 B_Mask 监听）
+    -- 角色 1 生效：全 5 槽存活，无敌显示 5.0s（SeWorldAdapter 唯一真源，仅建 1 条 B_Mask 监听）
     fx.frameSignal:Fire()
     assert.is_near(1.0, fx.createdUiByName.img_bladeSlot_2.Opacity, 1e-6)
     assert.is_true(fx.createdUiByName.panel_ctrlShield.Visible)
-    assert.are.equal(2, char1.conn_count("B_Mask"))
+    assert.are.equal(1, char1.conn_count("B_Mask"))
 
     -- 角色 1 信号实时更新 B_Mask -> 槽 2 碎裂
     char1.fire("B_Mask", 29)
@@ -755,7 +755,7 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
     lp.Character = char2
     fx.set_time(101.0)
     fx.frameSignal:Fire()
-    assert.are.equal(2, char2.conn_count("B_Mask"))
+    assert.are.equal(1, char2.conn_count("B_Mask"))
     assert.are.equal("✕", fx.createdUiByName.label_bladeSlot_2.Text)
     assert.are.equal("✕", fx.createdUiByName.label_bladeSlot_4.Text)
     assert.is_false(fx.createdUiByName.panel_ctrlShield.Visible)

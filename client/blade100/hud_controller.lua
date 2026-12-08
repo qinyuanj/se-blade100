@@ -2,13 +2,10 @@
 local Config = require("common.blade100.config")
 local Protocol = require("common.blade100.protocol")
 local Stats = require("common.blade100.stats")
-local UiStyle = require("client.blade100.ui_style")
+local UiHudView = require("client.blade100.ui_hud_view")
 
 local HudController = {}
 HudController.__index = HudController
-
-local HELD_CAST_TIPS = UiStyle.HELD_CAST_TIPS
-local CONTROL_TIPS = UiStyle.CONTROL_TIPS
 
 function HudController.new(uiHost)
   local self = setmetatable({}, HudController)
@@ -24,137 +21,6 @@ function HudController.new(uiHost)
   return self
 end
 
-local function format_ice_break_tip(ev)
-  return UiStyle.FormatIceBreakTip(ev)
-end
-
-local function format_loot_pickup_tip(ev)
-  return UiStyle.FormatLootPickupTip(ev)
-end
-
-local function ids_match(a, b)
-  if a == nil or b == nil then
-    return false
-  end
-  if a == b then
-    return true
-  end
-  return type(a) ~= type(b) and tostring(a) == tostring(b)
-end
-
-local function is_for_local(targetId, localId)
-  return ids_match(targetId, localId)
-end
-
-local function format_held_item_used_tip(ev)
-  if ev.itemId == Config.HELD_ITEM.SNOWBALL then
-    local hitCount = type(ev.affected) == "table" and #ev.affected or 0
-    if hitCount > 0 then
-      return string.format("释放冰雪球：命中 %d 名敌人（减速 10s）", hitCount)
-    end
-    return "释放冰雪球：范围内无有效目标"
-  elseif ev.itemId == Config.HELD_ITEM.FLASHBANG then
-    local hitCount = type(ev.affected) == "table" and #ev.affected or 0
-    if hitCount > 0 then
-      return string.format("释放震撼弹：命中 %d 名敌人（眩晕 3s）", hitCount)
-    end
-    return "释放震撼弹：范围内无有效目标"
-  end
-  return HELD_CAST_TIPS[ev.itemId]
-end
-
-local function format_soul_orb_tip(ev)
-  if ev.overflow then
-    return string.format("灵魂球溢出补偿：全刀修复 + 回复 %d 生命", ev.healAmount or 0)
-  end
-  local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
-  return "拾取灵魂强化球：" .. label
-end
-
-local FX_TIP_FORMATTERS = {
-  ice_break = function(ev, localId)
-    if is_for_local(ev.killerId, localId) then
-      return format_ice_break_tip(ev), 1.5
-    end
-  end,
-  loot_drop_pickup = function(ev, localId)
-    if is_for_local(ev.userId, localId) then
-      return format_loot_pickup_tip(ev), 1.5
-    end
-  end,
-  held_item_used = function(ev, localId)
-    if is_for_local(ev.casterId, localId) then
-      return format_held_item_used_tip(ev), 1.5
-    end
-  end,
-  control_applied = function(ev, localId)
-    if is_for_local(ev.targetId, localId) then
-      return CONTROL_TIPS[ev.controlKind], 1.5
-    end
-  end,
-  blade_break = function(ev, localId)
-    if is_for_local(ev.ownerId, localId) then
-      if ev.remainingBlades == 0 then
-        return "刀阵全部碎裂，3秒后保底重铸", 1.5
-      end
-      return string.format("刀子碎裂，剩余 %d 把", ev.remainingBlades or 0), 1.0
-    end
-  end,
-  blade_reforge = function(ev, localId)
-    if is_for_local(ev.userId, localId) then
-      return "保底重铸完成：获得 1 把满耐久刀", 1.5
-    end
-  end,
-  player_hit = function(ev, localId)
-    if is_for_local(ev.victimId, localId) then
-      return string.format("受到攻击 -%d 生命", ev.damage or 0), 1.0
-    end
-  end,
-  player_kill = function(ev, localId)
-    if is_for_local(ev.killerId, localId) then
-      return (ev.isDoubleKill and "同帧双杀！击杀对手" or "击杀对手！"), 1.5
-    elseif is_for_local(ev.victimId, localId) then
-      return (ev.isDoubleKill and "同帧双杀！已被击败" or "已被击败！"), 2.0
-    end
-  end,
-  soul_orb_pickup = function(ev, localId)
-    if is_for_local(ev.userId, localId) then
-      return format_soul_orb_tip(ev), 1.5
-    end
-  end,
-  player_respawn = function(ev, localId)
-    if is_for_local(ev.userId, localId) then
-      if ev.mode == Config.RESPAWN_MODE.KEEP then
-        return "保级复活：已保留局内属性并恢复满血满刀！", 1.8
-      elseif ev.mode == Config.RESPAWN_MODE.COIN then
-        return "乐园币复活：已重返战场（5秒无敌保护）！", 1.8
-      end
-      return "自动复活：已重返战场（5秒无敌保护）！", 1.8
-    end
-  end,
-  leader_bounty = function(ev, localId)
-    if is_for_local(ev.killerId, localId) then
-      if ev.overflow then
-        return "击杀榜首悬赏！已满血满刀（溢出属性补偿）", 2.0
-      end
-      local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
-      return "击杀榜首悬赏！满血满刀 + " .. label, 2.0
-    end
-  end,
-  perm_item_purchased = function(ev, localId)
-    if is_for_local(ev.userId, localId) then
-      if ev.category == "respawn_charm" then
-        return string.format("购买减复活道具成功（%d/%d），倒计时缩短 5s", ev.newValue or 0, Config.MAX_RESPAWN_CHARMS), 1.5
-      end
-      return string.format("购买成功：%s（%d/%d）", ev.label or tostring(ev.goodsId), ev.newValue or 0, Config.MAX_PERM_STEPS), 1.5
-    end
-  end,
-  keep_respawn_restored = function(ev, localId)
-    if is_for_local(ev.userId, localId) then
-      return "网络延迟保级补恢复：已从死亡快照恢复局内属性与满血满刀！", 2.0
-    end
-  end,
-}
 function HudController:on_state_message(payload)
   if type(payload) ~= "table" then
     return
@@ -238,12 +104,12 @@ function HudController:on_fx_message(payload)
   for i = 1, #events do
     local ev = events[i]
     if showTips then
-      local formatter = FX_TIP_FORMATTERS[ev.type]
-      if formatter then
-        local msg, dur = formatter(ev, localId)
-        if msg then
-          showTips(msg, dur)
-        end
+      local msg, dur = UiHudView.FormatFxTip(ev, localId)
+      if not msg and ev.type == "player_hit" and localId ~= nil and tostring(ev.victimId) == tostring(localId) then
+        msg, dur = string.format("受到攻击 -%d 生命", ev.damage or 0), 1.0
+      end
+      if msg then
+        showTips(msg, dur)
       end
     end
     if onCombatFx then
@@ -540,6 +406,53 @@ function HudController:step(dt)
   if host.step_hud_fx then
     host.step_hud_fx(dt, self._lastStepTime)
   end
+end
+
+---基于本地角色实时属性截止时间戳校准 HUD 控制与重铸倒计时（避免外部直接修改 hudStats）
+function HudController:sync_live_timers(now, dt, shieldEnd, stunEnd, slowEnd, reforgeEnd)
+  local hasLiveEndAttrs = (type(shieldEnd) == "number")
+    or (type(stunEnd) == "number")
+    or (type(slowEnd) == "number")
+    or (type(reforgeEnd) == "number")
+  local s = self.hudStats
+  if not hasLiveEndAttrs or not s or type(now) ~= "number" then
+    return hasLiveEndAttrs
+  end
+
+  local hasDt = (type(dt) == "number" and dt > 0)
+  if type(shieldEnd) == "number" then
+    s.shieldRemain = math.max(0.0, shieldEnd - now)
+  elseif hasDt and type(s.shieldRemain) == "number" and s.shieldRemain > 0 then
+    s.shieldRemain = math.max(0.0, s.shieldRemain - dt)
+  end
+  s.isShielded = (s.shieldRemain or 0.0) > 0.0
+
+  if type(stunEnd) == "number" then
+    s.stunRemain = math.max(0.0, stunEnd - now)
+  elseif hasDt and type(s.stunRemain) == "number" and s.stunRemain > 0 then
+    s.stunRemain = math.max(0.0, s.stunRemain - dt)
+  end
+  s.isStunned = (s.stunRemain or 0.0) > 0.0
+
+  if type(slowEnd) == "number" then
+    s.slowRemain = math.max(0.0, slowEnd - now)
+  elseif hasDt and type(s.slowRemain) == "number" and s.slowRemain > 0 then
+    s.slowRemain = math.max(0.0, s.slowRemain - dt)
+  end
+  s.isSlowed = (s.slowRemain or 0.0) > 0.0
+
+  if type(reforgeEnd) == "number" then
+    s.reforgeRemain = math.max(0.0, reforgeEnd - now)
+  elseif hasDt and type(s.reforgeRemain) == "number" and s.reforgeRemain > 0 then
+    s.reforgeRemain = math.max(0.0, s.reforgeRemain - dt)
+  end
+
+  local held = s.heldItem or ""
+  s.canUseHeldItem = (s.state ~= Config.PLAYER_STATE.DEAD)
+    and (held ~= "")
+    and not s.isStunned
+
+  return true
 end
 
 function HudController:step_time(now)

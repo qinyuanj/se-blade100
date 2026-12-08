@@ -1,7 +1,7 @@
 -- ============================================================================
 -- 《百人转刀大比拼》四大排行榜 4 Tab 弹窗视图（调性 B）
 -- 说明：
---   1. require 本模块零副作用；同时支持 UiLeaderboardView.new() 实例调用与静态代理调用；
+--   1. require 本模块零副作用；统一使用 UiLeaderboardView.new() 实例调用；
 --   2. Init(ctx) 预建 4 Tab、作用域切换栏、EUIListView 固定 10 行复用池与平台榜提示卡；
 --   3. 运行期 0 次 FindFirstChild，全部属性刷新经脏检查过滤；
 --   4. Destroy() 断开全部信号连接并 RemoveFromParent()，清理缓存表。
@@ -10,6 +10,7 @@
 local Config = require("common.blade100.config")
 local UiStyle = require("client.blade100.ui_style")
 local UiLayout = require("client.blade100.ui_layout")
+local EuiPrimitives = require("client.blade100.eui_primitives")
 
 local UiLeaderboardView = {}
 UiLeaderboardView.__index = UiLeaderboardView
@@ -35,155 +36,16 @@ local RANK_SILVER_COLOR = { r = 192, g = 204, b = 218, a = 255, _euiKind = "Colo
 local RANK_BRONZE_COLOR = { r = 205, g = 138, b = 72,  a = 255, _euiKind = "Color" }
 
 -- ============================================================================
--- 内部工具函数
+-- 内部工具函数（复用 EuiPrimitives）
 -- ============================================================================
-local function scaled_font(basePx, scale, minPx)
-  local s = scale or 1.0
-  local effBase = math.max(STYLE.FONT_MICRO or 20, basePx or STYLE.FONT_BODY or 26)
-  local v = math.floor(effBase * s + 0.5)
-  local floorPx = math.max(minPx or 12, math.floor((STYLE.FONT_MICRO or 20) * s + 0.5))
-  if v < floorPx then
-    return floorPx
-  end
-  return v
-end
-
-local function to_int(v)
-  local n = tonumber(v) or 0
-  if n ~= n or n == math.huge or n == -math.huge then
-    return 0
-  end
-  if n >= 0 then
-    return math.floor(n)
-  end
-  return math.ceil(n)
-end
-
-local function bind_conn(conns, signal, fn)
-  if signal and signal.Connect then
-    local conn = signal:Connect(fn)
-    if conn then
-      conns[#conns + 1] = conn
-    end
-    return conn
-  end
-  return nil
-end
-
-local function append_conns(dst, src)
-  if not src then
-    return
-  end
-  for i = 1, #src do
-    dst[#dst + 1] = src[i]
-  end
-end
-
-local function disconnect_all(conns)
-  if not conns then
-    return
-  end
-  for i = 1, #conns do
-    local c = conns[i]
-    if c then
-      if type(c) == "table" or type(c) == "userdata" then
-        if c.Disconnect then
-          pcall(c.Disconnect, c)
-        elseif c.disconnect then
-          pcall(c.disconnect, c)
-        end
-      end
-    end
-  end
-end
-
-local function resolve_runtime(ctx)
-  local g = _G.game
-  local world = ctx.world
-  if not world and g and g.GetService then
-    local ok, w = pcall(g.GetService, g, "World")
-    if ok then
-      world = w
-    end
-  end
-
-  local euiManager = ctx.euiManager
-  local rootNode = ctx.rootNode
-  if (not euiManager or not rootNode) and g and g.GetService then
-    local okP, players = pcall(g.GetService, g, "Players")
-    local lp = okP and players and players.LocalPlayer or nil
-    local pg = lp and lp.PlayerGui or nil
-    if pg then
-      euiManager = euiManager or pg.EuiManager
-      if not rootNode and euiManager and euiManager.GetRootNode then
-        local okR, rn = pcall(euiManager.GetRootNode, euiManager)
-        if okR then
-          rootNode = rn
-        end
-      end
-    end
-  end
-
-  local sw, sh = nil, nil
-  if euiManager and euiManager.GetDeviceResolution then
-    local okRes, res = pcall(euiManager.GetDeviceResolution, euiManager)
-    if okRes and res then
-      local rx = res.x or res.X
-      local ry = res.y or res.Y
-      if type(rx) == "number" and type(ry) == "number" and rx > 0 and ry > 0 then
-        sw, sh = rx, ry
-      end
-    end
-  end
-  if (not sw or not sh) and type(ctx.sw) == "number" and type(ctx.sh) == "number" and ctx.sw > 0 and ctx.sh > 0 then
-    sw, sh = ctx.sw, ctx.sh
-  end
-  if not sw or not sh then
-    if g and g.GetService then
-      local okC, cs = pcall(g.GetService, g, "CameraService")
-      if okC and cs then
-        local okV, vs = pcall(function()
-          return cs.ViewportSize
-        end)
-        if okV and vs then
-          local vx = vs.x or vs.X
-          local vy = vs.y or vs.Y
-          if type(vx) == "number" and type(vy) == "number" and vx > 0 and vy > 0 then
-            sw, sh = vx, vy
-          end
-        end
-      end
-    end
-  end
-  if not sw or not sh then
-    sw, sh = 1280, 720
-  end
-
-  local api = UiStyle.ResolveApi(ctx)
-  return world, rootNode, euiManager, sw, sh, api
-end
-
-local function set_dirty(cache, key, val, node, prop)
-  if cache[key] == val then
-    return false
-  end
-  cache[key] = val
-  if node then
-    node[prop] = val
-  end
-  return true
-end
-
-local function set_dirty_color(cache, key, colorVal, tag, node, prop, api)
-  if cache[key] == tag then
-    return false
-  end
-  cache[key] = tag
-  if node then
-    node[prop] = UiStyle.ToColor(api, colorVal)
-  end
-  return true
-end
+local scaled_font = EuiPrimitives.scaled_font
+local to_int = EuiPrimitives.to_trunc_int
+local bind_conn = EuiPrimitives.bind_conn
+local append_conns = EuiPrimitives.append_conns
+local disconnect_all = EuiPrimitives.disconnect_all
+local resolve_runtime = EuiPrimitives.resolve_runtime
+local set_dirty = EuiPrimitives.set_dirty
+local set_dirty_color = EuiPrimitives.set_dirty_color
 
 local function collect_room_names(boardState)
   local map = {}
@@ -919,90 +781,6 @@ end
 
 function UiLeaderboardView:IsOpen()
   return self._isOpen == true
-end
-
--- ============================================================================
--- 静态代理支持（同时兼容 UiLeaderboardView.Init(ctx) / :Init(ctx) 与实例调用）
--- ============================================================================
-local defaultInstance = nil
-
-local function get_default_instance()
-  if not defaultInstance then
-    defaultInstance = UiLeaderboardView.new()
-  end
-  return defaultInstance
-end
-
-local origInit = UiLeaderboardView.Init
-function UiLeaderboardView.Init(arg1, arg2)
-  if arg1 == UiLeaderboardView then
-    return origInit(get_default_instance(), arg2)
-  elseif getmetatable(arg1) == UiLeaderboardView then
-    return origInit(arg1, arg2)
-  end
-  return origInit(get_default_instance(), arg1)
-end
-
-local origDestroy = UiLeaderboardView.Destroy
-function UiLeaderboardView.Destroy(arg1)
-  if arg1 == UiLeaderboardView or arg1 == nil then
-    if defaultInstance then
-      origDestroy(defaultInstance)
-      defaultInstance = nil
-    end
-    return
-  end
-  if getmetatable(arg1) == UiLeaderboardView then
-    return origDestroy(arg1)
-  end
-  if defaultInstance then
-    origDestroy(defaultInstance)
-    defaultInstance = nil
-  end
-end
-
-local origUpdate = UiLeaderboardView.UpdateLeaderboards
-function UiLeaderboardView.UpdateLeaderboards(arg1, arg2, arg3)
-  if arg1 == UiLeaderboardView then
-    return origUpdate(get_default_instance(), arg2, arg3)
-  elseif getmetatable(arg1) == UiLeaderboardView then
-    return origUpdate(arg1, arg2, arg3)
-  end
-  return origUpdate(get_default_instance(), arg1, arg2)
-end
-
-local origOpen = UiLeaderboardView.Open
-function UiLeaderboardView.Open(arg1, arg2)
-  if arg1 == UiLeaderboardView then
-    return origOpen(get_default_instance(), arg2)
-  elseif getmetatable(arg1) == UiLeaderboardView then
-    return origOpen(arg1, arg2)
-  end
-  return origOpen(get_default_instance(), arg1)
-end
-
-function UiLeaderboardView.OpenTab(arg1, arg2)
-  return UiLeaderboardView.Open(arg1, arg2)
-end
-
-local origClose = UiLeaderboardView.Close
-function UiLeaderboardView.Close(arg1)
-  if arg1 == UiLeaderboardView or arg1 == nil then
-    return origClose(get_default_instance())
-  elseif getmetatable(arg1) == UiLeaderboardView then
-    return origClose(arg1)
-  end
-  return origClose(get_default_instance())
-end
-
-local origIsOpen = UiLeaderboardView.IsOpen
-function UiLeaderboardView.IsOpen(arg1)
-  if arg1 == UiLeaderboardView or arg1 == nil then
-    return origIsOpen(get_default_instance())
-  elseif getmetatable(arg1) == UiLeaderboardView then
-    return origIsOpen(arg1)
-  end
-  return origIsOpen(get_default_instance())
 end
 
 return UiLeaderboardView

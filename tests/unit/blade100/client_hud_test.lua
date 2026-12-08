@@ -227,91 +227,55 @@ describe("blade100 client visual tiers & HUD controller", function()
     local function make_signal()
       local cbs = {}
       return {
-        Connect = function(_, fn) cbs[#cbs + 1] = fn end,
+        Connect = function(_, fn)
+          cbs[#cbs + 1] = fn
+          local idx = #cbs
+          return { Disconnect = function() cbs[idx] = nil end }
+        end,
         Fire = function(_, ...)
-          for _, fn in ipairs(cbs) do fn(...) end
+          for _, fn in pairs(cbs) do fn(...) end
         end,
       }
     end
 
-    local function make_strict_eui_node(name, allowedFields)
-      local data = { Name = name, children = {}, Visible = false }
-      for k, v in pairs(allowedFields or {}) do
+    local byName = {}
+    local function make_eui_node(className, props)
+      local data = {
+        ClassName = className,
+        Name = (props and props.Name) or className,
+        Visible = true,
+        Disabled = false,
+        Opacity = 1.0,
+        Rotation = 0.0,
+        Position = nil,
+        Text = "",
+        ButtonText = "",
+        children = {},
+        OnClicked = make_signal(),
+        OnTouchBegan = make_signal(),
+        OnTouchEnded = make_signal(),
+      }
+      for k, v in pairs(props or {}) do
         data[k] = v
       end
       local node = {}
-      function node:FindFirstChild(targetName, recursive)
-        for _, ch in ipairs(data.children) do
-          if ch.Name == targetName then
-            return ch
-          end
-          if recursive then
-            local found = ch:FindFirstChild(targetName, true)
-            if found then
-              return found
-            end
-          end
-        end
-        return nil
-      end
-      function node:AddChild(child)
-        data.children[#data.children + 1] = child
-        return child
-      end
+      function node:RemoveFromParent() data.removed = true end
+      function node:PlayAnimation() end
+      function node:StopAnimation() end
       return setmetatable(node, {
         __index = function(_, key)
           return data[key]
         end,
         __newindex = function(_, key, val)
-          if allowedFields and allowedFields[key] == nil then
-            error("forbidden EUI property write on " .. tostring(name) .. ": " .. tostring(key))
+          if className == "EUIButton" and (key == "Enabled" or key == "SetEnabled") then
+            error("forbidden EUIButton property write: " .. tostring(key))
           end
           data[key] = val
         end,
       })
     end
 
-    local EUI_NODE_FIELDS = { Visible = true, Position = true, Opacity = true, Rotation = true }
-    local EUI_LABEL_FIELDS = { Visible = true, Text = true }
-    local EUI_BTN_FIELDS = { Visible = true, Disabled = true, ButtonText = true }
-
-    local rootNode = make_strict_eui_node("Root", EUI_NODE_FIELDS)
-    local hudPanel = rootNode:AddChild(make_strict_eui_node("Blade100_HudPanel", EUI_NODE_FIELDS))
-    local lvLabel = hudPanel:AddChild(make_strict_eui_node("LevelLabel", EUI_LABEL_FIELDS))
-    local bladeCntLabel = hudPanel:AddChild(make_strict_eui_node("BladeCountLabel", EUI_LABEL_FIELDS))
-    local hpLabel = hudPanel:AddChild(make_strict_eui_node("HealthLabel", EUI_LABEL_FIELDS))
-    local killLabel = hudPanel:AddChild(make_strict_eui_node("KillCountLabel", EUI_LABEL_FIELDS))
-    local heldLabel = hudPanel:AddChild(make_strict_eui_node("HeldItemLabel", EUI_LABEL_FIELDS))
-    local useItemBtn = hudPanel:AddChild(make_strict_eui_node("Blade100_UseItemButton", {
-      Visible = true,
-      Disabled = true,
-      ButtonText = "",
-      OnClicked = make_signal(),
-    }))
-
-    local respawnPanel = rootNode:AddChild(make_strict_eui_node("Blade100_RespawnPanel", EUI_NODE_FIELDS))
-    local cdLabel = respawnPanel:AddChild(make_strict_eui_node("CountdownLabel", EUI_LABEL_FIELDS))
-    local shopButtons = {}
-    for _, entry in ipairs(Config.SHOP_CATALOG) do
-      local btn = make_strict_eui_node("ShopItem_" .. tostring(entry.goodsId), {
-        Visible = true,
-        Disabled = false,
-        ButtonText = entry.label,
-        OnClicked = make_signal(),
-      })
-      respawnPanel:AddChild(btn)
-      shopButtons[entry.goodsId] = btn
-    end
-
-    local leaderArrow = rootNode:AddChild(make_strict_eui_node("Blade100_LeaderArrow", {
-      Visible = false,
-      Position = false,
-      Opacity = 0,
-      Rotation = 0,
-    }))
-    local boardPanel = rootNode:AddChild(make_strict_eui_node("Blade100_LeaderboardPanel", EUI_NODE_FIELDS))
-    local leaderNameLabel = boardPanel:AddChild(make_strict_eui_node("LeaderNameLabel", EUI_LABEL_FIELDS))
-
+    local rootNode = make_eui_node("EUILayout", { Name = "Root" })
     local tips = {}
     local sentIntents = {}
     local purchasePanels = {}
@@ -320,23 +284,17 @@ describe("blade100 client visual tiers & HUD controller", function()
     local frameSignal = make_signal()
     local serverTime = 10.0
 
-    local leaderSnapshot = {
-      userId = "leader_1",
-      x = 120.0,
-      y = 2.0,
-      z = 0.0,
-      attrs = {
-        B_State = Config.PLAYER_STATE.ALIVE,
-        B_AnchorTime = 0.0,
-        B_AnchorTheta = 0.0,
-        B_Omega = math.rad(90),
-        B_Count = 3,
-        B_Len = 3.0,
-        B_Level = 1,
-        B_Mask = 7,
-        B_ShieldEnd = 0.0,
-        B_IsLeader = true,
-      },
+    local leaderAttrs = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_AnchorTime = 0.0,
+      B_AnchorTheta = 0.0,
+      B_Omega = math.rad(90),
+      B_Count = 3,
+      B_Len = 3.0,
+      B_Level = 1,
+      B_Mask = 7,
+      B_ShieldEnd = 0.0,
+      B_IsLeader = true,
     }
     local localChar = {
       pos = { x = 0.0, y = 2.0, z = 0.0 },
@@ -358,7 +316,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     }
     local leaderChar = {
       pos = { x = 120.0, y = 2.0, z = 0.0 },
-      attrs = leaderSnapshot.attrs,
+      attrs = leaderAttrs,
       GetPosition = function(self) return self.pos end,
       GetAttribute = function(self, k) return self.attrs[k] end,
       EnableFresnelEffect = function() end,
@@ -401,7 +359,16 @@ describe("blade100 client visual tiers & HUD controller", function()
     local services = {
       World = {
         GetServerTime = function() return serverTime end,
-        CreateUnit = function() return { ModelVisible = false, Scale = nil, PivotTo = function() end } end,
+        CreateUnit = function(_, className, desc)
+          if className == "RenderUnit" then
+            return { ModelVisible = false, Scale = nil, PivotTo = function() end }
+          end
+          local node = make_eui_node(className, desc)
+          if node.Name then
+            byName[node.Name] = node
+          end
+          return node
+        end,
       },
       Players = {
         LocalPlayer = localPlayer,
@@ -424,8 +391,15 @@ describe("blade100 client visual tiers & HUD controller", function()
       Enums = {
         CoreGuiType = { RollButton = 1, RushButton = 2, LiftButton = 3 },
         KeyCode = { E = "E" },
+        TextFontType = { YUANTI_BOLD = "YUANTI_BOLD", HKXZYT_W9_GB = "HKXZYT_W9_GB" },
+        EUITextHorizontalAlignment = { Left = "Left", Center = "Center", Right = "Right" },
+        EUITextVerticalAlignment = { Top = "Top", Center = "Center", Bottom = "Bottom" },
+        EUIProgressDirection = { Normal = "Normal", Reverse = "Reverse" },
+        EUIScrollDirection = { Vertical = "Vertical" },
+        EUIListviewGravity = { Left = "Left" },
       },
       Vector2 = { New = function(x, y) return { x = x, y = y } end },
+      Vector4 = { New = function(t, b, l, r) return { x = t, y = b, z = l, w = r } end },
       Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
       CFrame = {
         New = function(v) return { pos = v } end,
@@ -454,7 +428,11 @@ describe("blade100 client visual tiers & HUD controller", function()
       },
     }
 
-    ClientInit.start({ env = env })
+    local renderer = ClientInit.start({ env = env })
+    assert.are.equal("modular", renderer.uiMode)
+
+    local useItemBtn = byName.btn_useHeldItem
+    local leaderArrow = byName.img_leaderArrow
 
     -- 1) HUD 状态更新 + 移动端主动道具按钮点击绑定
     stateSignal:Fire({
@@ -471,12 +449,12 @@ describe("blade100 client visual tiers & HUD controller", function()
       killCount = 3,
       heldItem = Config.HELD_ITEM.SNOWBALL,
       canUseHeldItem = true,
+      caps = {},
     })
-    assert.matches("4", lvLabel.Text)
-    assert.matches("4/5", bladeCntLabel.Text)
-    assert.matches("115/130", hpLabel.Text)
-    assert.matches("3", killLabel.Text)
-    assert.matches("Snowball", heldLabel.Text)
+    assert.matches("Lv%.4", byName.label_topSummary.Text)
+    assert.matches("3", byName.label_topSummary.Text)
+    assert.matches("115/130", byName.label_hp.Text)
+    assert.matches("冰雪球", byName.label_heldItem.Text)
     assert.is_false(useItemBtn.Disabled)
 
     useItemBtn.OnClicked:Fire(localPlayer)
@@ -496,6 +474,7 @@ describe("blade100 client visual tiers & HUD controller", function()
       isStunned = true,
       stunRemain = 2.5,
       canUseHeldItem = false,
+      caps = {},
     })
     assert.is_true(useItemBtn.Disabled)
     useItemBtn.OnClicked:Fire(localPlayer)
@@ -508,26 +487,31 @@ describe("blade100 client visual tiers & HUD controller", function()
       visible = true,
       state = Config.PLAYER_STATE.DEAD,
       respawnRemain = 8.0,
+      respawnTotal = 8.0,
       displaySeconds = 8,
       permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
       permRespawnCharmCount = 12,
     })
-    assert.is_true(respawnPanel.Visible)
-    assert.matches("8", cdLabel.Text)
-    assert.is_true(shopButtons[Config.GOODS_ID.PERM_LV].Disabled)
-    assert.is_true(shopButtons[Config.GOODS_ID.RESPAWN_CHARM].Disabled)
-    assert.is_false(shopButtons[Config.GOODS_ID.PERM_CNT].Disabled)
-    assert.is_false(shopButtons[Config.GOODS_ID.KEEP_RESPAWN].Disabled)
+    assert.is_true(byName.mask_respawn.Visible)
+    assert.matches("8s", byName.label_respawnCountdown.Text)
+    local btnPermLv = byName["btn_shop_" .. Config.GOODS_ID.PERM_LV]
+    local btnCharm = byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM]
+    local btnPermCnt = byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
+    local btnKeep = byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
+    assert.is_true(btnPermLv.Disabled)
+    assert.is_true(btnCharm.Disabled)
+    assert.is_false(btnPermCnt.Disabled)
+    assert.is_false(btnKeep.Disabled)
 
     -- 点击已满档按钮被拦截，点击未满档按钮拉起商品面板，点击保级复活发 PauseRespawnTimer + 拉起商品
-    shopButtons[Config.GOODS_ID.PERM_LV].OnClicked:Fire(localPlayer)
+    btnPermLv.OnClicked:Fire(localPlayer)
     assert.are.equal(0, #purchasePanels)
 
-    shopButtons[Config.GOODS_ID.PERM_CNT].OnClicked:Fire(localPlayer)
+    btnPermCnt.OnClicked:Fire(localPlayer)
     assert.are.equal(1, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.PERM_CNT, purchasePanels[1].goodsId)
 
-    shopButtons[Config.GOODS_ID.KEEP_RESPAWN].OnClicked:Fire(localPlayer)
+    btnKeep.OnClicked:Fire(localPlayer)
     assert.are.equal(2, #sentIntents)
     assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, sentIntents[2].kind)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, sentIntents[2].goodsId)
@@ -555,9 +539,11 @@ describe("blade100 client visual tiers & HUD controller", function()
 
     -- 排行榜面板更新
     stateSignal:Fire(Protocol.build_room_leaderboards_payload({
-      leader = { userId = "leader_1", name = "KingEggy" },
+      leader = { userId = "leader_1", name = "KingEggy", kills = 7 },
+      killBoard = { { rank = 1, userId = "leader_1", name = "KingEggy", score = 7 } },
     }))
-    assert.are.equal("KingEggy", leaderNameLabel.Text)
+    assert.matches("KingEggy", byName.label_miniRow_1.Text)
+    ClientInit.Destroy()
   end)
 
   it("localUserId==nil 或 PushFxEvent(ev, nil, t) 收到敌方 control_applied(slow) 绝不误弹减速提示，且按 affected 区分命中人数", function()

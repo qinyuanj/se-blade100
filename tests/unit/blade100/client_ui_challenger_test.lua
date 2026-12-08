@@ -123,26 +123,6 @@ local function make_challenger_env(opts)
   end
 
   local rootNode = make_node("EUILayout", "Root", { Size = { x = sw, y = sh } })
-  if opts.withLegacyHudPanel then
-    local hp = rootNode:AddChild(make_node("EUILayout", "Blade100_HudPanel"))
-    hp:AddChild(make_node("EUITextLabel", "LevelLabel", { Text = "" }))
-    hp:AddChild(make_node("EUITextLabel", "BladeCountLabel", { Text = "" }))
-    hp:AddChild(make_node("EUITextLabel", "HealthLabel", { Text = "" }))
-    hp:AddChild(make_node("EUITextLabel", "KillCountLabel", { Text = "" }))
-    hp:AddChild(make_node("EUITextLabel", "HeldItemLabel", { Text = "" }))
-    hp:AddChild(make_node("EUIButton", "Blade100_UseItemButton", { Disabled = true }))
-
-    local rp = rootNode:AddChild(make_node("EUILayout", "Blade100_RespawnPanel"))
-    rp:AddChild(make_node("EUITextLabel", "CountdownLabel", { Text = "" }))
-    for _, entry in ipairs(Config.SHOP_CATALOG) do
-      rp:AddChild(make_node("EUIButton", "ShopItem_" .. tostring(entry.goodsId), { Disabled = false }))
-    end
-    rp:AddChild(make_node("EUIButton", "CancelPaidRespawnButton", { Disabled = false }))
-
-    rootNode:AddChild(make_node("EUIImage", "Blade100_LeaderArrow", { Visible = false }))
-    local bp = rootNode:AddChild(make_node("EUILayout", "Blade100_LeaderboardPanel"))
-    bp:AddChild(make_node("EUITextLabel", "LeaderNameLabel", { Text = "" }))
-  end
 
   local now = opts.startTime or 100.0
   local localChar = {
@@ -718,15 +698,15 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.matches("12", r.views.leaderboard.nodes.rows[1].scoreLabel.Text)
   end)
 
-  it("5. 无 Destroy 连续两次 Init.start（legacy <-> modular）互不污染、缺失 BattleButton 兼容且每帧 0 次 FindFirstChild", function()
-    -- 第 1 次：legacy 宿主（带 Blade100_HudPanel，缺失 BattleButton）
-    local eLegacy = make_challenger_env({ withLegacyHudPanel = true, omitBattleButton = true, sw = 1920, sh = 1080 })
-    local rLegacy = ClientInit.start({ env = eLegacy.env })
-    assert.are.equal("legacy", rLegacy.uiMode)
-    assert.are.equal(2, #eLegacy.coreGuiCalls)
+  it("5. 无 Destroy 连续多次 Init.start（多分辨率模块化宿主热切换）互不污染、缺失 BattleButton 兼容且每帧 0 次 FindFirstChild", function()
+    -- 第 1 次：1920x1080 模块化宿主（缺失 BattleButton）
+    local eFirst = make_challenger_env({ omitBattleButton = true, sw = 1920, sh = 1080 })
+    local rFirst = ClientInit.start({ env = eFirst.env })
+    assert.are.equal("modular", rFirst.uiMode)
+    assert.are.equal(2, #eFirst.coreGuiCalls)
 
-    eLegacy.startRuntimeTracking()
-    eLegacy.stateSignal:Fire({
+    eFirst.startRuntimeTracking()
+    eFirst.stateSignal:Fire({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
       bladeLevel = 4,
@@ -736,20 +716,22 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       maxHealth = 120,
       heldItem = Config.HELD_ITEM.SNOWBALL,
       canUseHeldItem = true,
+      caps = {},
     })
-    eLegacy.frameSignal:Fire()
-    assert.are.equal(0, eLegacy.getRuntimeFindCount())
+    eFirst.frameSignal:Fire()
+    assert.are.equal(0, eFirst.getRuntimeFindCount())
 
-    -- 不调 Destroy，直接第 2 次：modular 宿主（无 Blade100_HudPanel，缺失 BattleButton）
-    local eMod = make_challenger_env({ withLegacyHudPanel = false, omitBattleButton = true, sw = 2340, sh = 1080 })
+    -- 不调 Destroy，直接第 2 次：2340x1080 超宽屏模块化宿主（缺失 BattleButton）
+    local eMod = make_challenger_env({ omitBattleButton = true, sw = 2340, sh = 1080 })
     local rMod = ClientInit.start({ env = eMod.env })
     assert.are.equal("modular", rMod.uiMode)
-    assert.are.equal(0, eLegacy.stateSignal.activeCount())
-    assert.are.equal(0, eLegacy.fxSignal.activeCount())
-    assert.are.equal(0, eLegacy.frameSignal.activeCount())
+    assert.are.equal(0, #eFirst.rootNode.children)
+    assert.are.equal(0, eFirst.stateSignal.activeCount())
+    assert.are.equal(0, eFirst.fxSignal.activeCount())
+    assert.are.equal(0, eFirst.frameSignal.activeCount())
 
     -- 触发旧宿主信号不应污染新宿主
-    eLegacy.stateSignal:Fire({ kind = "hud_stats", bladeLevel = 9 })
+    eFirst.stateSignal:Fire({ kind = "hud_stats", bladeLevel = 9 })
     assert.is_nil(rMod.hud:get_hud_state())
 
     -- 新宿主每帧 FindFirstChild 严格为 0
@@ -764,6 +746,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       maxHealth = 200,
       heldItem = Config.HELD_ITEM.TELEPORT,
       canUseHeldItem = true,
+      caps = {},
     })
     for f = 1, 60 do
       eMod.setNow(100.0 + f / 60)
@@ -771,10 +754,10 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     end
     assert.are.equal(0, eMod.getRuntimeFindCount())
 
-    -- 不调 Destroy，直接第 3 次切回 legacy 宿主：第 2 次创建的模块化 UI 树全部从旧 rootNode 移除且信号全断
-    local eLegacy2 = make_challenger_env({ withLegacyHudPanel = true, sw = 1280, sh = 720 })
-    local rLegacy2 = ClientInit.start({ env = eLegacy2.env })
-    assert.are.equal("legacy", rLegacy2.uiMode)
+    -- 不调 Destroy，直接第 3 次切换到 1280x720 宿主：第 2 次创建的模块化 UI 树全部从旧 rootNode 移除且信号全断
+    local eThird = make_challenger_env({ sw = 1280, sh = 720 })
+    local rThird = ClientInit.start({ env = eThird.env })
+    assert.are.equal("modular", rThird.uiMode)
     assert.are.equal(0, #eMod.rootNode.children)
     assert.are.equal(0, eMod.stateSignal.activeCount())
     assert.are.equal(0, eMod.frameSignal.activeCount())

@@ -7,10 +7,11 @@
 --   4. 严格遵守 EggyUI 白名单（EUIImage / EUILayout / EUITextLabel / EUIListView），禁用 EUILabel。
 -- ============================================================================
 
-local UiStyle    = require("client.blade100.ui_style")
-local UiLayout   = require("client.blade100.ui_layout")
-local Config     = require("common.blade100.config")
-local GmProtocol = require("common.blade100.gm_protocol")
+local UiStyle       = require("client.blade100.ui_style")
+local UiLayout      = require("client.blade100.ui_layout")
+local EuiPrimitives = require("client.blade100.eui_primitives")
+local Config        = require("common.blade100.config")
+local GmProtocol    = require("common.blade100.gm_protocol")
 
 local STYLE = UiStyle.STYLE
 
@@ -48,77 +49,13 @@ local TONE_COLORS = {
   neutral = { normal = STYLE.TAB_BG_DEEP_COLOR,     press = STYLE.WOOD_OUTER_COLOR,   text = STYLE.TXT_INK_COLOR },
 }
 
-local function build_api(ctx)
-  local raw = {
-    Vector2 = (ctx and ctx.api and ctx.api.Vector2) or (ctx and ctx.Vector2) or _G.Vector2,
-    Vector4 = (ctx and ctx.api and ctx.api.Vector4) or (ctx and ctx.Vector4) or _G.Vector4,
-    Color   = (ctx and ctx.api and ctx.api.Color)   or (ctx and ctx.Color)   or _G.Color,
-    Enums   = (ctx and ctx.api and ctx.api.Enums)   or (ctx and ctx.Enums)   or _G.Enums,
-  }
-  return UiStyle.ResolveApi(raw)
-end
-
-local function resolve_resolution(ctx)
-  local em = ctx and ctx.euiManager
-  if em and em.GetDeviceResolution then
-    local ok, res = pcall(em.GetDeviceResolution, em)
-    if ok and res then
-      local okDim, w, h = pcall(function()
-        return res.x or res.X, res.y or res.Y
-      end)
-      if okDim and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
-        return w, h
-      end
-    end
-  end
-  if ctx and type(ctx.sw) == "number" and type(ctx.sh) == "number" and ctx.sw > 0 and ctx.sh > 0 then
-    return ctx.sw, ctx.sh
-  end
-  return nil, nil
-end
-
-local function scaled_font(basePx, scale, minPx)
-  local s = scale or 1.0
-  local effBase = math.max(STYLE.FONT_MICRO or 20, basePx or STYLE.FONT_BODY or 26)
-  local v = math.floor(effBase * s + 0.5)
-  local floorPx = math.max(minPx or 12, math.floor((STYLE.FONT_MICRO or 20) * s + 0.5))
-  if v < floorPx then
-    return floorPx
-  end
-  return v
-end
-
-local function append_conns(dst, src)
-  if not src then
-    return
-  end
-  for i = 1, #src do
-    dst[#dst + 1] = src[i]
-  end
-end
-
-local function is_object_like(v)
-  local t = type(v)
-  return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
-end
-
-local function disconnect_all(conns)
-  if not conns then
-    return
-  end
-  for i = #conns, 1, -1 do
-    local c = conns[i]
-    conns[i] = nil
-    if c and is_object_like(c) then
-      local okGet, discFn = pcall(function()
-        return c.Disconnect or c.disconnect
-      end)
-      if okGet and discFn then
-        pcall(discFn, c)
-      end
-    end
-  end
-end
+local build_api = EuiPrimitives.build_api
+local resolve_resolution = EuiPrimitives.resolve_resolution
+local scaled_font = EuiPrimitives.scaled_font
+local append_conns = EuiPrimitives.append_conns
+local disconnect_all = EuiPrimitives.disconnect_all
+local set_dirty = EuiPrimitives.set_dirty
+local set_dirty_color = EuiPrimitives.set_dirty_color
 
 local function build_command_payload(item)
   local payload = { action = item.action }
@@ -128,28 +65,6 @@ local function build_command_payload(item)
     end
   end
   return payload
-end
-
-local function set_dirty(cache, key, val, node, prop)
-  if cache[key] == val then
-    return false
-  end
-  cache[key] = val
-  if node then
-    node[prop] = val
-  end
-  return true
-end
-
-local function set_dirty_color(cache, key, colorVal, tag, node, prop, api)
-  if cache[key] == tag then
-    return false
-  end
-  cache[key] = tag
-  if node then
-    node[prop] = UiStyle.ToColor(api, colorVal)
-  end
-  return true
 end
 
 local function dispatch_command(self, payload)

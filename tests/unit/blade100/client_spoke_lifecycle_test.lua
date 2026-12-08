@@ -1,6 +1,7 @@
--- ClientInit Spoke 生命周期、batch 合并、回调重入、面板级故障隔离与归零专项测试
+-- ClientInit Spoke 连接生命周期、单次同步刷新、回调重入、面板级异常隔离与归零专项测试
 local Config = require("common.blade100.config")
 local ClientInit = require("client.blade100.init")
+local SeWorldAdapter = require("client.blade100.se_world_adapter")
 
 local function make_countable_signal()
   local listeners = {}
@@ -35,21 +36,6 @@ local function make_countable_signal()
     return c
   end
   return sig
-end
-
-local function count_state_subs(state)
-  local trig = state and state._trigger
-  local subs = trig and trig._subs
-  if type(subs) ~= "table" then
-    return 0
-  end
-  local c = 0
-  for i = 1, #subs do
-    if subs[i] and subs[i].fn ~= nil then
-      c = c + 1
-    end
-  end
-  return c
 end
 
 local function make_attr_char(name, initAttrs)
@@ -308,14 +294,14 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     ClientInit.Destroy()
   end)
 
-  it("15 轮反复 Init.start/Init.Destroy 后全部引擎连接、属性监听、SpokeTree 与 State 订阅严格归零", function()
+  it("15 轮反复 Init.start/Init.Destroy 后全部引擎连接、唯一属性监听与 SpokeTree 严格归零", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local lastTrees = nil
-    local lastStates = nil
 
     for round = 1, 15 do
       local renderer = ClientInit.start({ env = fx.env, isStudio = true })
       assert.are.equal("modular", renderer.uiMode)
+      assert.is_nil(renderer._uiStates, "已拆除 never_equal Spoke UI State 胶水，不应再暴露 _uiStates")
       fx.set_time(100.0 + round * 0.1)
       fx.frameSignal:Fire()
       fx.stateSignal:Fire({
@@ -329,12 +315,11 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
         caps = {},
       })
       assert.is_true(fx.frameSignal:count() > 0)
-      assert.is_true(fx.localChar._totalAttrConnCount() > 0)
+      assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount(), "localChar 应仅有一份唯一真源属性监听")
       assert.is_true(fx.dummyUnit._totalAttrConnCount() > 0)
       assert.is_true(fx.botUnit._totalAttrConnCount() > 0)
 
       lastTrees = renderer._trees
-      lastStates = renderer._uiStates
       ClientInit.Destroy()
       -- 重复 Destroy 幂等安全
       ClientInit.Destroy()
@@ -355,14 +340,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       assert.are.equal(0, fx.botUnit._totalAttrConnCount(), "round " .. round .. " botUnit 属性监听未归零")
       assert.is_true(lastTrees.session.is_detached)
       assert.is_true(lastTrees.clientHost.is_detached)
-      assert.is_true(lastTrees.ui.localChar.is_detached)
-      assert.is_true(lastTrees.ui.hud.is_detached)
-      assert.is_true(lastTrees.ui.respawn.is_detached)
-      assert.is_true(lastTrees.ui.leaderboard.is_detached)
-      assert.is_true(lastTrees.ui.gm.is_detached)
-      for name, st in pairs(lastStates) do
-        assert.are.equal(0, count_state_subs(st), "State " .. name .. " 订阅未归零")
-      end
     end
   end)
 
@@ -453,9 +430,8 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
 
     assert.is_true(destroyedOnce)
     assert.is_nil(trees1.session.fault)
-    assert.is_nil(trees1.ui.hud.fault)
     assert.is_true(trees1.session.is_detached)
-    assert.is_true(trees1.ui.hud.is_detached)
+    assert.is_true(trees1.clientHost.is_detached)
     assert.are.equal(0, fx.frameSignal:count())
     assert.are.equal(0, fx.stateSignal:count())
     assert.are.equal(0, fx.localChar._totalAttrConnCount())
@@ -484,7 +460,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(1, fx2.frameSignal:count())
   end)
 
-  it("面板级 tree.fault 故障隔离：RespawnPanelTree 抛错仅令自身 fault，Hud/Leaderboard/Gm/Session 树照常运行", function()
+  it("面板级异常隔离：RespawnView 抛错被捕获记录，Hud/Leaderboard/Gm/Session 照常运行", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local loggedErrors = {}
     local silentLogger = {
@@ -493,7 +469,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     }
     local renderer = ClientInit.start({ env = fx.env, isStudio = true, logger = silentLogger })
 
-    -- 令 RespawnPanelTree 首次收到 respawn_state 时抛出异常
+    -- 令 RespawnView 首次收到 respawn_state 时抛出异常
     renderer.views.respawn.UpdateRespawn = function()
       error("simulated respawn panel failure")
     end
@@ -529,11 +505,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       displaySeconds = 6,
     })
 
-    assert.is_not_nil(renderer._trees.ui.respawn.fault, "RespawnPanelTree 应进入 fault 状态")
-    assert.is_true(#loggedErrors >= 1)
-    assert.is_nil(renderer._trees.ui.hud.fault, "HudPanelTree 不得受 RespawnPanelTree 故障连坐")
-    assert.is_nil(renderer._trees.ui.leaderboard.fault)
-    assert.is_nil(renderer._trees.ui.gm.fault)
+    assert.is_true(#loggedErrors >= 1, "RespawnView 抛错应被捕获并上报 logger")
     assert.is_nil(renderer._trees.session.fault)
     assert.is_nil(renderer._trees.clientHost.fault)
 
@@ -602,12 +574,12 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, hudCalls)
   end)
 
-  it("同批次兄弟 Effect 重入安全：HudCombatEffect 内 Destroy 后兄弟 HudMiniBoardEffect 不得操作已销毁视图", function()
-    local spoke = require("common.packages.spoke.api")
+  it("Destroy 后后续回调安全：UpdateHud 内重入 Destroy 后同链路后续视图与状态消息不再操作已销毁视图", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })
 
     local destroyed = false
+    local gmRanAfterDestroy = false
     local miniRanAfterDestroy = false
     local origHud = renderer.views.hud.UpdateHud
     renderer.views.hud.UpdateHud = function(selfView, hs, mask, now)
@@ -617,6 +589,13 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
         ClientInit.Destroy()
       end
     end
+    local origGm = renderer.views.gm.UpdateState
+    renderer.views.gm.UpdateState = function(selfView, hs)
+      if destroyed then
+        gmRanAfterDestroy = true
+      end
+      return origGm(selfView, hs)
+    end
     local origMini = renderer.views.hud.UpdateMiniBoard
     renderer.views.hud.UpdateMiniBoard = function(selfView, leader, boards, uid)
       if destroyed then
@@ -625,25 +604,24 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       return origMini(selfView, leader, boards, uid)
     end
 
-    spoke.batch(function()
-      renderer.hud:on_state_message({
-        kind = "hud_stats",
-        state = Config.PLAYER_STATE.ALIVE,
-        bladeLevel = 3,
-        bladeCount = 4,
-        aliveBladeCount = 4,
-        health = 100,
-        maxHealth = 100,
-        caps = {},
-      })
-      renderer.hud:on_state_message({
-        kind = "leader_state",
-        leader = { userId = "p2", name = "King", kills = 7 },
-      })
-    end)
+    renderer.hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      caps = {},
+    })
+    renderer.hud:on_state_message({
+      kind = "leader_state",
+      leader = { userId = "p2", name = "King", kills = 7 },
+    })
 
     assert.is_true(destroyed)
-    assert.is_false(miniRanAfterDestroy, "Destroy 后同树兄弟 Effect 不得继续调用已销毁视图")
+    assert.is_false(gmRanAfterDestroy, "Destroy 后同链路后续 GM 面板不得被调用")
+    assert.is_false(miniRanAfterDestroy, "Destroy 后后续状态消息不得操作已销毁视图")
   end)
 
   it("RespawnPanelTree 精确透传 update_respawn_ui(nil)，不会误回退旧 respawnState", function()
@@ -672,70 +650,28 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_nil(lastRs, "显式 update_respawn_ui(nil) 须透传 nil 而非旧缓存")
   end)
 
-  it("Legacy UI 适配器切 root 自动清理旧按钮连接，且 Destroy 后切换 root 不抛 Cannot Call while detaching", function()
-    local btn1 = { Name = "Blade100_UseItemButton", OnClicked = make_countable_signal() }
-    local btn2 = { Name = "Blade100_UseItemButton", OnClicked = make_countable_signal() }
-    local hudPanel = { Name = "Blade100_HudPanel", FindFirstChild = function() return nil end }
-    local root1 = {
-      Name = "Root1",
-      FindFirstChild = function(_, n)
-        if n == "Blade100_HudPanel" then return hudPanel end
-        if n == "Blade100_UseItemButton" then return btn1 end
-        return nil
-      end,
-    }
-    local root2 = {
-      Name = "Root2",
-      FindFirstChild = function(_, n)
-        if n == "Blade100_HudPanel" then return hudPanel end
-        if n == "Blade100_UseItemButton" then return btn2 end
-        return nil
-      end,
-    }
-    local root3 = {
-      Name = "Root3",
-      FindFirstChild = function(_, n)
-        if n == "Blade100_HudPanel" then return hudPanel end
-        if n == "Blade100_UseItemButton" then return { Name = "Blade100_UseItemButton", OnClicked = make_countable_signal() } end
-        return nil
-      end,
-    }
+  it("SeWorldAdapter 独立使用（无 spoke 注入）支持唯一本地属性监听与 destroy 完整归零", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
 
-    local curRoot = root1
-    local lp = { UserId = "p1", PlayerGui = { EuiManager = { GetRootNode = function() return curRoot end } } }
-    local services = {
-      Players = { LocalPlayer = lp, GetPlayers = function() return { lp } end },
-      RunService = { FrameUpdate = make_countable_signal() },
-      World = { GetServerTime = function() return 100.0 end },
-      StarterGui = { SetCoreGuiEnabled = function() end },
-    }
-    local env = {
-      game = { GetService = function(_, n) return services[n] end },
-      Vector2 = { New = function(x, y) return { x = x, y = y } end },
-      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
-      Enums = { CoreGuiType = {} },
-      RemoteEvent = { New = function() return { OnClientEvent = make_countable_signal(), FireServer = function() end } end },
-    }
+    local attrs1 = adapter.get_local_char_attrs()
+    assert.are.equal(15, attrs1[Config.ATTRS.MASK])
+    assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
-    local renderer = ClientInit.start({ env = env })
-    assert.are.equal("legacy", renderer.uiMode)
-    assert.are.equal(1, btn1.OnClicked:count())
+    -- 同帧拉取渲染快照复用同一份属性监听，连接数不翻倍
+    local inputs = adapter.get_player_render_inputs(0.0, 0.0)
+    assert.is_true(#inputs >= 1)
+    assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
-    -- 运行期切换 rootNode，旧 root1 按钮连接自动归零，新 root2 按钮接管
-    curRoot = root2
-    renderer.hud.host.update_hud({ bladeLevel = 2 })
-    assert.are.equal(0, btn1.OnClicked:count(), "切 root 后旧按钮监听应自动断开")
-    assert.are.equal(1, btn2.OnClicked:count())
+    -- 实时事件更新透传到同一缓存表
+    fx.localChar:SetAttribute(Config.ATTRS.MASK, 7)
+    assert.are.equal(7, adapter.get_local_char_attrs()[Config.ATTRS.MASK])
 
-    -- Destroy 后连接归零，且继续调用 update_hud 切 root3 不得崩溃
-    local uiHost = renderer.hud.host
-    ClientInit.Destroy()
-    assert.are.equal(0, btn2.OnClicked:count())
-    curRoot = root3
-    local ok, err = pcall(function()
-      uiHost.update_hud({ bladeLevel = 3 })
-    end)
-    assert.is_true(ok, "Destroy 后 legacy adapter 不得抛错: " .. tostring(err))
+    adapter.destroy()
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
+    assert.are.equal(0, fx.botUnit._totalAttrConnCount())
+    assert.are.equal(0, fx.worldChildAdded:count())
+    assert.are.equal(0, fx.playerRemovingSignal:count())
   end)
 
   it("BotContainer 整体移除与重建（无逐子 ChildRemoved）时旧单位属性监听严格归零且新容器可正常接管", function()
