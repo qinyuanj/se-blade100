@@ -588,7 +588,7 @@ describe("repo mechanical contracts", function()
     end
   end)
 
-  it("五官方包门面隔离、白名单边界与反向依赖禁令契约", function()
+  it("packages 门面隔离、白名单边界与反向依赖禁令契约（仅保留 spoke）", function()
     local function extract_requires(code)
       local mods = {}
       for mod in code:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
@@ -621,7 +621,7 @@ describe("repo mechanical contracts", function()
       return out
     end
 
-    -- 1. 官方包白名单与唯一门面入口：禁止穿透内部模块，禁止未接入包偷跑引入
+    -- 1. packages 白名单与唯一门面入口：仅允许 spoke 经 common.packages.spoke.api 引入，禁止穿透或引入其他包
     local packageRules = {
       spoke = {
         allowedFacade = { ["common.packages.spoke.api"] = true },
@@ -629,26 +629,6 @@ describe("repo mechanical contracts", function()
           ["client/app/bootstrap.lua"] = true,
           ["server/app/se_host.lua"] = true,
         },
-      },
-      attr_rule = {
-        allowedFacade = { ["server.packages.attr_rule.api"] = true },
-        allowedImporters = {
-          ["server/app/se_host.lua"] = true,
-        },
-      },
-      official_ai_feature = {
-        allowedFacade = { ["server.packages.official_ai_feature.api"] = true },
-        allowedImporters = {
-          ["server/app/se_host.lua"] = true,
-        },
-      },
-      modifier_system = {
-        allowedFacade = {},
-        allowedImporters = {},
-      },
-      ability_system = {
-        allowedFacade = {},
-        allowedImporters = {},
       },
     }
 
@@ -689,14 +669,17 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 3. 确认 se_host.lua 确实接入了 attr_rule 与 official_ai_feature 门面
-    local seHostCode = strip_comments_only(read_text("server/app/se_host.lua"))
-    local seHostMods = {}
-    for _, mod in ipairs(extract_requires(seHostCode)) do
-      seHostMods[mod] = true
+    -- 3. 确认已移除的四官方包目录不再存在，防止误回流
+    for _, removedDir in ipairs({
+      "common/packages/attr_rule",
+      "common/packages/modifier_system",
+      "common/packages/ability_system",
+      "common/packages/official_ai_feature",
+      "server/packages",
+      "client/packages",
+    }) do
+      assert.is_nil(lfs.attributes(removedDir), "已移除的官方包目录不得回流: " .. removedDir)
     end
-    assert.is_true(seHostMods["server.packages.attr_rule.api"] == true, "se_host.lua 必须通过门面引入 attr_rule")
-    assert.is_true(seHostMods["server.packages.official_ai_feature.api"] == true, "se_host.lua 必须通过门面引入 official_ai_feature")
 
     assert.are.same({}, violations)
   end)

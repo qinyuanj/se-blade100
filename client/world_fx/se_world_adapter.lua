@@ -7,7 +7,7 @@
 --   4. 提供通用 SE 环境安全访问与商品弹窗拉起（prompt_goods 唯一真源）。
 -- 约束：
 --   Spoke 生命周期库由 client/blade100/init.lua 注入（本模块不直接 require spoke），
---   在未注入 spoke 时自动退化为内建轻量清理器，便于使用 fake_se_env 独立单测。
+--   在未注入 spoke 时自动退化为内建轻量清理器，便于纯 Lua 独立单测。
 -- ============================================================================
 
 local Config = require("common.kernel.api").Config

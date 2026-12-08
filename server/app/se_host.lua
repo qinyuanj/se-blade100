@@ -42,42 +42,6 @@ local function get_env(env)
   }
 end
 
-local function log_diag(e, msg)
-  if e and type(e.logger) == "function" then
-    e.logger(msg)
-  elseif print then
-    print(msg)
-  end
-end
-
-local function resolve_attr_rule_api(rawEnv, e)
-  if rawEnv and rawEnv.attrRuleApi ~= nil then
-    return rawEnv.attrRuleApi or nil
-  end
-  if rawEnv == nil then
-    local ok, api = pcall(require, "server.packages.attr_rule.api")
-    if ok and type(api) == "table" and api.Funcs and api.Enums then
-      return api
-    end
-    log_diag(e, "[Blade100][attr_rule] load failed: " .. tostring(api))
-  end
-  return nil
-end
-
-local function resolve_official_ai_api(rawEnv, e)
-  if rawEnv and rawEnv.officialAiApi ~= nil then
-    return rawEnv.officialAiApi or nil
-  end
-  if rawEnv == nil then
-    local ok, api = pcall(require, "server.packages.official_ai_feature.api")
-    if ok and type(api) == "table" and api.Funcs then
-      return api
-    end
-    log_diag(e, "[Blade100][official_ai_feature] load failed: " .. tostring(api))
-  end
-  return nil
-end
-
 local function find_character(Players, trackedPlayers, userId)
   local player = trackedPlayers[userId] or (Players and Players:GetPlayerByUserId(userId))
   if not player then
@@ -177,9 +141,6 @@ function SeHost.create(rawEnv)
   local trackedSoulOrbs = {}
   local trackedWorldDrops = {}
   local charSyncCache = setmetatable({}, { __mode = "k" })
-  local attrProjDiag = setmetatable({}, { __mode = "k" })
-  local attrRuleApi = resolve_attr_rule_api(rawEnv, e)
-  local officialAiApi = resolve_official_ai_api(rawEnv, e)
   local dummyContainer = nil
   local botContainer = nil
   local permStore = nil
@@ -249,9 +210,6 @@ function SeHost.create(rawEnv)
       if stateType.EggyRoll ~= nil then
         ctrl:SetStateEnabled(stateType.EggyRoll, true)
       end
-    end
-    if officialAiApi and officialAiApi.Funcs and officialAiApi.Funcs.StopMove then
-      officialAiApi.Funcs.StopMove(char, 0)
     end
   end
 
@@ -359,10 +317,6 @@ function SeHost.create(rawEnv)
     end
     local dx = dirX or 0.0
     local dz = dirZ or 0.0
-    if dx == 0.0 and dz == 0.0 and officialAiApi and officialAiApi.Funcs and officialAiApi.Funcs.StopMove then
-      officialAiApi.Funcs.StopMove(char, 0)
-      return
-    end
     local ctrl = char.Controller
     if ctrl and ctrl.Move then
       ctrl:Move(e.Vector3.New(dx, 0.0, dz), false)
@@ -372,10 +326,6 @@ function SeHost.create(rawEnv)
   function host.jump_player(userId)
     local char = resolve_char_fast(userId)
     if not char then
-      return
-    end
-    if officialAiApi and officialAiApi.Funcs and officialAiApi.Funcs.Jump then
-      officialAiApi.Funcs.Jump(char)
       return
     end
     local ctrl = char.Controller
@@ -430,33 +380,6 @@ function SeHost.create(rawEnv)
     }
   end
 
-  local function project_real_player_attr(userId, char, cache, cacheKey, attrKey, value)
-    local baseType = attrRuleApi.Enums.AttrComponentType.Base
-    local ok, err = attrRuleApi.Funcs.SetAttrComponent(char, attrKey, baseType, value)
-    if ok then
-      cache[cacheKey] = value
-      local diag = attrProjDiag[char]
-      if diag and diag[attrKey] ~= nil then
-        diag[attrKey] = nil
-      end
-      return true
-    end
-    local errText = tostring(err or "unknown")
-    local diag = attrProjDiag[char]
-    if not diag then
-      diag = {}
-      attrProjDiag[char] = diag
-    end
-    if diag[attrKey] ~= errText then
-      diag[attrKey] = errText
-      log_diag(e, string.format(
-        "[Blade100][attr_rule] SetAttrComponent failed: uid=%s attr=%s val=%s err=%s",
-        tostring(userId), tostring(attrKey), tostring(value), errText
-      ))
-    end
-    return false
-  end
-
   function host.sync_player(userId, attrs, controllerProps)
     local _, char = find_character(Players, trackedPlayers, userId)
     if not char then
@@ -478,31 +401,18 @@ function SeHost.create(rawEnv)
     end
     if controllerProps then
       local ctrl = char.Controller
-      local useAttrRule = (attrRuleApi ~= nil) and (not Config.is_virtual_user_id(userId))
       if ctrl then
         if controllerProps.maxHealth ~= nil and cache.maxHealth ~= controllerProps.maxHealth then
-          if useAttrRule then
-            project_real_player_attr(userId, char, cache, "maxHealth", "MaxHealth", controllerProps.maxHealth)
-          else
-            cache.maxHealth = controllerProps.maxHealth
-            ctrl.MaxHealth = controllerProps.maxHealth
-          end
+          cache.maxHealth = controllerProps.maxHealth
+          ctrl.MaxHealth = controllerProps.maxHealth
         end
         if controllerProps.health ~= nil and cache.health ~= controllerProps.health then
-          if useAttrRule then
-            project_real_player_attr(userId, char, cache, "health", "Health", controllerProps.health)
-          else
-            cache.health = controllerProps.health
-            ctrl.Health = controllerProps.health
-          end
+          cache.health = controllerProps.health
+          ctrl.Health = controllerProps.health
         end
         if controllerProps.walkSpeed ~= nil and cache.walkSpeed ~= controllerProps.walkSpeed then
-          if useAttrRule then
-            project_real_player_attr(userId, char, cache, "walkSpeed", "WalkSpeed", controllerProps.walkSpeed)
-          else
-            cache.walkSpeed = controllerProps.walkSpeed
-            ctrl.WalkSpeed = controllerProps.walkSpeed
-          end
+          cache.walkSpeed = controllerProps.walkSpeed
+          ctrl.WalkSpeed = controllerProps.walkSpeed
         end
         if controllerProps.jumpingEnabled ~= nil and cache.jumpingEnabled ~= controllerProps.jumpingEnabled and ctrl.SetStateEnabled and e.Enums then
           local jumping = e.Enums.ControllerStateType and e.Enums.ControllerStateType.Jumping
@@ -524,12 +434,8 @@ function SeHost.create(rawEnv)
         end
       end
       if controllerProps.visible ~= nil and cache.visible ~= controllerProps.visible then
-        local wasHidden = (cache.visible == false)
         cache.visible = controllerProps.visible
         char.Visible = controllerProps.visible
-        if wasHidden and controllerProps.visible == true and officialAiApi and officialAiApi.Funcs and officialAiApi.Funcs.StopMove then
-          officialAiApi.Funcs.StopMove(char, 0)
-        end
       end
       if controllerProps.fresnel and char.EnableFresnelEffect then
         local f = controllerProps.fresnel
