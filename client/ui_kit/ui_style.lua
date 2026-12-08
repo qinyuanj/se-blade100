@@ -144,6 +144,19 @@ local STYLE = {
   BTN_DISABLED_TXT_COLOR= make_color(213, 202, 184, 255), -- --btn-disabled-txt: #d5cab8
   ROW_SELF_BG_COLOR     = make_color(255, 241, 196, 255), -- --row-self-bg: #fff1c4
 
+  -- [4b] 死亡后全屏复活界面语义扩展色（翻译自 client/menus/respawn-shop-mock.html :root）
+  LOSS_CARD_BG_COLOR          = make_color(255, 244, 240, 255), -- --loss-card-bg: #fff4f0
+  LOSS_CARD_BORDER_COLOR      = make_color(224, 107, 92, 255),  -- --loss-card-border: #e06b5c
+  CHARM_CARD_BG_COLOR         = make_color(238, 247, 255, 255), -- --charm-card-bg: #eef7ff
+  CHARM_CARD_BORDER_COLOR     = make_color(92, 156, 230, 255),  -- --charm-card-border: #5c9ce6
+  CAPPED_CARD_BG_COLOR        = make_color(234, 247, 239, 255), -- --capped-card-bg: #eaf7ef
+  CAPPED_CARD_BORDER_COLOR    = make_color(76, 175, 117, 255),  -- --capped-card-border: #4caf75
+  PAUSE_BANNER_BG_COLOR       = make_color(255, 243, 223, 255), -- --stun-amber-bg: #fff3df
+  BTN_SHOP_SOFT_BG_COLOR      = make_color(220, 235, 251, 255), -- --btn-shop-soft-bg: #dcebfb
+  BTN_SHOP_SOFT_PRESS_COLOR   = make_color(189, 218, 247, 255), -- 浅蓝轻操作按压态
+  BTN_SHOP_SOFT_BORDER_COLOR  = make_color(90, 154, 224, 255),  -- --btn-shop-soft-border: #5a9ae0
+  BTN_SHOP_SOFT_TXT_COLOR     = make_color(28, 92, 163, 255),   -- --btn-shop-soft-txt: #1c5ca3
+
   -- [6] 移动端大字阶（基于 1080p 画布，全界面严格 >= 20px 底线）
   FONT_HERO             = 52, -- --fs-hero
   FONT_TITLE            = 38, -- --fs-title
