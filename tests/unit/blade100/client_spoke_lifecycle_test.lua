@@ -1,5 +1,6 @@
 -- ClientInit Spoke 连接生命周期、单次同步刷新、回调重入、面板级异常隔离与归零专项测试
 local Config = require("common.kernel.api").Config
+local Spoke = require("common.packages.spoke.api")
 local ClientInit = require("client.app.api").Bootstrap
 local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
 
@@ -650,9 +651,11 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_nil(lastRs, "显式 update_respawn_ui(nil) 须透传 nil 而非旧缓存")
   end)
 
-  it("SeWorldAdapter 独立使用（无 spoke 注入）支持唯一本地属性监听与 destroy 完整归零", function()
+  it("SeWorldAdapter 独立使用（默认直连真实 spoke）支持唯一本地属性监听与 destroy 完整归零", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    assert.are.equal(Spoke.SpokeTree, getmetatable(adapter._tree))
+    assert.is_false(adapter._tree.is_detached)
 
     local attrs1 = adapter.get_local_char_attrs()
     assert.are.equal(15, attrs1[Config.ATTRS.MASK])
@@ -668,6 +671,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(7, adapter.get_local_char_attrs()[Config.ATTRS.MASK])
 
     adapter.destroy()
+    assert.is_true(adapter._tree.is_detached)
     assert.are.equal(0, fx.localChar._totalAttrConnCount())
     assert.are.equal(0, fx.botUnit._totalAttrConnCount())
     assert.are.equal(0, fx.worldChildAdded:count())

@@ -2,8 +2,8 @@
 -- 客户端装配与会话生命周期入口
 -- 职责：
 --   1. 装配 SeWorldAdapter / BladeRenderer / FxPlayer / HudController 与模块化 UI 视图；
---   2. 通过 SpokeTree 专管引擎事件连接（FrameUpdate / RemoteEvent / InputBegan）与子系统 LIFO teardown；
---   3. 直接驱动各 View:Update*（带面板级异常隔离与重入保护），提供 Init.Init / Init.start / Init.Destroy。
+--   2. 通过 SpokeTree 专管引擎事件连接（FrameUpdate / RemoteEvent / InputBegan）、UI 面板作用域与子系统 LIFO teardown；
+--   3. 60Hz 热路径零分配直调，低频跨面板状态经 spoke.State + spoke.Effect + spoke.batch 合并驱动，提供 Init.Init / Init.start / Init.Destroy。
 -- ============================================================================
 
 local Config = require("common.kernel.api").Config
@@ -81,9 +81,9 @@ local function report_panel_error(logger, panelName, err)
 end
 
 -- ============================================================================
--- 模块化运行时 UI 桥接（直调 View:Update* + 面板级异常隔离 + 重入保护）
+-- 模块化运行时 UI 桥接（Spoke 面板生命周期 + 低频跨面板协作 + 60Hz 热路径直调）
 -- ============================================================================
-local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
+local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, uiPanelsDock, isSessionDisposed)
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
@@ -100,7 +100,32 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   local leaderboardView = UiLeaderboardView.new()
   local gmView = nil
   local uiHost = nil
-  local bridgeDisposed = false
+  local panelAlive = true
+  local panelScope = nil
+
+  -- 低频跨面板状态源（不暴露到 renderer，也不用于 60Hz 热路径）
+  local hudState = spoke.State.new("HudState", nil)
+  local hudRev = spoke.State.new("HudRev", 0)
+  local respawnState = spoke.State.new("RespawnState", nil)
+  local respawnRev = spoke.State.new("RespawnRev", 0)
+  local leaderboardsState = spoke.State.new("LeaderboardsState", nil)
+  local leaderboardsRev = spoke.State.new("LeaderboardsRev", 0)
+  local localUserIdState = spoke.State.new("LocalUserId", localUserId)
+
+  local function commit_hud_state(state)
+    hudState:set(state)
+    hudRev:set(hudRev:now() + 1)
+  end
+
+  local function commit_respawn_state(state)
+    respawnState:set(state)
+    respawnRev:set(respawnRev:now() + 1)
+  end
+
+  local function commit_leaderboards_state(boardState)
+    leaderboardsState:set(boardState)
+    leaderboardsRev:set(leaderboardsRev:now() + 1)
+  end
 
   local stateBox = {
     hud = nil,
@@ -115,8 +140,15 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     lastNow = nil,
   }
 
+  local function is_panel_alive()
+    return panelAlive
+      and not (isSessionDisposed and isSessionDisposed())
+      and panelScope ~= nil
+      and not panelScope.is_detached
+  end
+
   local function safe_view_call(panelName, fn, ...)
-    if bridgeDisposed or not fn then
+    if not is_panel_alive() or not fn then
       return false
     end
     local ok, err = pcall(fn, ...)
@@ -139,6 +171,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
         if uiHost then
           uiHost.localUserId = uid
         end
+        localUserIdState:set(uid)
       end
     end
     return attrs
@@ -174,14 +207,11 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   end
 
   local function push_hud_display(hudStats, bMask, now)
-    if not hudStats or bridgeDisposed then
+    if not hudStats or not is_panel_alive() then
       return
     end
     record_hud_snapshot(hudStats, bMask)
     safe_view_call("HudView", hudView.UpdateHud, hudView, hudStats, bMask, now)
-    if bridgeDisposed then
-      return
-    end
     if gmView then
       safe_view_call("GmPanel", gmView.UpdateState, gmView, hudStats)
     end
@@ -205,12 +235,6 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   end
 
   local function on_open_leaderboards()
-    if stateBox.hud then
-      local boards = stateBox.hud:get_leaderboards()
-      if boards then
-        safe_view_call("LeaderboardView", leaderboardView.UpdateLeaderboards, leaderboardView, boards, localUserId)
-      end
-    end
     safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
   end
 
@@ -317,6 +341,55 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     end
   end
 
+  -- 将 4 个模块化视图的 LIFO 销毁与低频跨面板响应 Effect 挂载到 ClientSessionTree 下的 uiPanelsDock
+  panelScope = uiPanelsDock:call("modular_panels", spoke.LambdaEpoch.new("ModularUiPanels", function(s)
+    s:on_cleanup(function()
+      pcall(hudView.Destroy, hudView)
+    end)
+    s:on_cleanup(function()
+      pcall(respawnView.Destroy, respawnView)
+    end)
+    s:on_cleanup(function()
+      pcall(leaderboardView.Destroy, leaderboardView)
+    end)
+    if gmView then
+      s:on_cleanup(function()
+        pcall(gmView.Destroy, gmView)
+      end)
+    end
+
+    s:call(spoke.Effect.new("RespawnPanelSync", function(es)
+      local rev = es:d(respawnRev)
+      local rs = es:d(respawnState)
+      if rev == 0 then
+        return
+      end
+      local hs = nil
+      if rs and rs.visible then
+        es:d(hudRev)
+        hs = es:d(hudState)
+      else
+        hs = hudState:now()
+      end
+      safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, hs)
+    end))
+
+    s:call(spoke.Effect.new("LeaderboardPanelSync", function(es)
+      local rev = es:d(leaderboardsRev)
+      local boards = es:d(leaderboardsState)
+      local uid = es:d(localUserIdState)
+      if rev == 0 or boards == nil then
+        return
+      end
+      safe_view_call("LeaderboardView", leaderboardView.UpdateLeaderboards, leaderboardView, boards, uid)
+    end))
+
+    -- 最后注册，LIFO 卸载时最先置 false，确保卸载期间和卸载后不再操作视图
+    s:on_cleanup(function()
+      panelAlive = false
+    end)
+  end))
+
   uiHost = {
     localUserId = localUserId,
     externalHudTimers = false,
@@ -329,80 +402,52 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
     end,
     -- 模块化模式不设 uiHost.show_tips，确保所有 FX 统一经 on_fx_event 进入 HudView 分层节流通道
     update_hud = function(state)
-      if not state or bridgeDisposed then
+      if not state or not is_panel_alive() then
         return
       end
-      local mask = read_local_mask()
-      local now = read_now()
-      push_hud_display(state, mask, now)
-      if bridgeDisposed then
-        return
-      end
-      -- 存活态 hud_stats 会由 HudController 紧接着调用 update_respawn_ui 隐藏面板，避免重复刷新
-      if stateBox.hud then
-        local rs = stateBox.hud:get_respawn_state()
-        if rs and rs.visible and state.state ~= Config.PLAYER_STATE.ALIVE then
-          safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, state)
-        end
+      push_hud_display(state, read_local_mask(), read_now())
+      if is_panel_alive() then
+        spoke.batch(commit_hud_state, state)
       end
     end,
     update_hud_timers = function(state)
-      if not state or bridgeDisposed then
+      if not state then
         return
       end
       push_hud_display(state, read_local_mask(), read_now())
     end,
     update_respawn_ui = function(state)
-      if bridgeDisposed then
+      if not is_panel_alive() then
         return
       end
-      local hs = stateBox.hud and stateBox.hud:get_hud_state() or nil
-      safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, state, hs)
+      spoke.batch(commit_respawn_state, state)
     end,
     prompt_goods = function(goodsId)
       SeWorldAdapter.prompt_goods(e, goodsId)
     end,
     update_leader_arrow = function(spec)
-      if bridgeDisposed then
-        return
-      end
       safe_view_call("HudView", hudView.UpdateLeaderArrow, hudView, spec)
     end,
     update_leader_state = function(leaderState)
-      if bridgeDisposed then
-        return
-      end
-      local boards = stateBox.hud and stateBox.hud:get_leaderboards() or nil
+      local boards = leaderboardsState:now() or (stateBox.hud and stateBox.hud:get_leaderboards() or nil)
       safe_view_call("HudView", hudView.UpdateMiniBoard, hudView, leaderState, boards, localUserId)
     end,
     update_leaderboards = function(boardState)
-      if bridgeDisposed then
+      if not is_panel_alive() then
         return
       end
       local leader = boardState and boardState.leader or nil
       safe_view_call("HudView", hudView.UpdateMiniBoard, hudView, leader, boardState, localUserId)
-      if bridgeDisposed then
-        return
-      end
-      if boardState ~= nil then
-        safe_view_call("LeaderboardView", leaderboardView.UpdateLeaderboards, leaderboardView, boardState, localUserId)
+      if boardState ~= nil and is_panel_alive() then
+        spoke.batch(commit_leaderboards_state, boardState)
       end
     end,
     on_fx_event = function(ev)
-      if bridgeDisposed then
-        return
-      end
       safe_view_call("HudView", hudView.PushFxEvent, hudView, ev, localUserId, read_now())
     end,
     open_platform_board = function(boardKey, meta)
-      if bridgeDisposed then
+      if not is_panel_alive() then
         return
-      end
-      if stateBox.hud then
-        local boards = stateBox.hud:get_leaderboards()
-        if boards then
-          safe_view_call("LeaderboardView", leaderboardView.UpdateLeaderboards, leaderboardView, boards, localUserId)
-        end
       end
       safe_view_call("LeaderboardView", leaderboardView.OpenTab, leaderboardView, boardKey)
       local label = (meta and meta.label) or (boardKey == "coin" and "投币榜" or "贡献榜")
@@ -416,7 +461,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   }
 
   local function sync_hud_display_if_dirty(hudStats, bMask, now)
-    if not hudStats or bridgeDisposed then
+    if not hudStats or not is_panel_alive() then
       return
     end
     local shieldT = timer_tenths(hudStats.shieldRemain)
@@ -434,7 +479,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
   end
 
   local function sync_frame(now, dt)
-    if bridgeDisposed then
+    if not is_panel_alive() then
       return
     end
     if type(now) == "number" then
@@ -467,25 +512,8 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
         or (type(attrs[ATTR_REFORGE_END]) == "number")
     end
 
-    if not bridgeDisposed then
-      sync_hud_display_if_dirty(hud and hud:get_hud_state() or nil, bMask, now)
-    end
-    if not bridgeDisposed then
-      safe_view_call("HudView", hudView.Step, hudView, now, dt)
-    end
-  end
-
-  local function destroy_views()
-    if bridgeDisposed then
-      return
-    end
-    bridgeDisposed = true
-    pcall(function() hudView:Destroy() end)
-    pcall(function() respawnView:Destroy() end)
-    pcall(function() leaderboardView:Destroy() end)
-    if gmView then
-      pcall(function() gmView:Destroy() end)
-    end
+    sync_hud_display_if_dirty(hud and hud:get_hud_state() or nil, bMask, now)
+    safe_view_call("HudView", hudView.Step, hudView, now, dt)
   end
 
   return {
@@ -498,12 +526,11 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
       gm = gmView,
     },
     sync_frame = sync_frame,
-    destroy = destroy_views,
     rawShowTips = rawShowTips,
   }
 end
 
-local function make_se_ui_host(e, rootNode, clientHost, opts, isStudio)
+local function make_se_ui_host(e, rootNode, clientHost, opts, isStudio, uiPanelsDock, isSessionDisposed)
   if not e or not e.game then
     return { mode = "noop", uiHost = {} }
   end
@@ -511,7 +538,7 @@ local function make_se_ui_host(e, rootNode, clientHost, opts, isStudio)
   if not world or not world.CreateUnit or not rootNode then
     return { mode = "noop", uiHost = {} }
   end
-  return make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio)
+  return make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, uiPanelsDock, isSessionDisposed)
 end
 
 local function disable_native_actions(disableFn, e, isCustom)
@@ -528,7 +555,7 @@ local function own_session_handle(dock, key, handle)
   if dock == nil or handle == nil then
     return nil
   end
-  dock:call(key, spoke.Effect.new("SessionHandle:" .. key, function(s)
+  dock:call(key, spoke.LambdaEpoch.new("SessionHandle:" .. key, function(s)
     own_handle_in_epoch(s, handle)
   end))
   return handle
@@ -560,25 +587,28 @@ local function mount_session(opts)
 
   local sessionDisposed = false
   local sessionConnDock = nil
+  local uiPanelsDock = nil
   local ownedClientHostRef = nil
   local fxPlayerRef = nil
-  local uiBridgeRef = nil
 
-  local sessionTree = spoke.SpokeTree.spawn("ClientSessionTree", spoke.Effect.new("ClientSessionRoot", function(s)
-    -- 先注册子系统 teardown，再建 sessionConnDock；LIFO 释放时确保先断开所有外部信号再清理子系统
+  local function is_session_disposed()
+    return sessionDisposed
+  end
+
+  local sessionTree = spoke.SpokeTree.spawn("ClientSessionTree", spoke.LambdaEpoch.new("ClientSessionRoot", function(s)
+    -- 注册顺序：底层子系统 cleanup -> uiPanelsDock -> sessionConnDock
+    -- LIFO 释放顺序：先断开全部外部信号，再卸载面板 Effect 与 4 个视图，最后清理 fxPlayer 与 clientHost
     s:on_cleanup(function()
       sessionDisposed = true
-      if ownedClientHostRef and ownedClientHostRef.destroy then
-        pcall(ownedClientHostRef.destroy)
-      end
       if fxPlayerRef and fxPlayerRef.destroy then
         pcall(fxPlayerRef.destroy, fxPlayerRef)
       end
-      if uiBridgeRef and uiBridgeRef.destroy then
-        pcall(uiBridgeRef.destroy)
+      if ownedClientHostRef and ownedClientHostRef.destroy then
+        pcall(ownedClientHostRef.destroy)
       end
     end)
-    sessionConnDock = s:dock("SessionConns")
+    uiPanelsDock = s:call(spoke.Dock.new("UiPanels"))
+    sessionConnDock = s:call(spoke.Dock.new("SessionConns"))
   end), treeServices)
 
   local isCustomDisable = (opts.disableCoreGui ~= nil)
@@ -604,8 +634,7 @@ local function mount_session(opts)
   local uiBridge = nil
   local uiHost = opts.uiHost
   if not uiHost then
-    uiBridge = make_se_ui_host(e, rootNode, clientHost, opts, isStudio)
-    uiBridgeRef = uiBridge
+    uiBridge = make_se_ui_host(e, rootNode, clientHost, opts, isStudio, uiPanelsDock, is_session_disposed)
     uiHost = uiBridge.uiHost
   end
   if opts.sendIntent then
@@ -667,7 +696,7 @@ local function mount_session(opts)
     if isStudio and gmView and e.game and e.Enums and e.Enums.KeyCode and e.Enums.KeyCode.G ~= nil then
       local uis = get_service_safe(e.game, "UserInputService")
       if uis and uis.InputBegan and uis.InputBegan.Connect and sessionConnDock ~= nil then
-        sessionConnDock:call("input_gm_toggle", spoke.Effect.new("InputGmToggleWatcher", function(s)
+        sessionConnDock:call("input_gm_toggle", spoke.LambdaEpoch.new("InputGmToggleWatcher", function(s)
           connect_signal_in_epoch(s, uis.InputBegan, function(inputObj, processed)
             if not sessionDisposed and not processed and isStudio and inputObj and inputObj.KeyCode == e.Enums.KeyCode.G then
               gmView:ToggleExpanded()
@@ -679,7 +708,7 @@ local function mount_session(opts)
   elseif e.game and e.Enums and e.Enums.KeyCode then
     local uis = get_service_safe(e.game, "UserInputService")
     if uis and uis.InputBegan and uis.InputBegan.Connect and sessionConnDock ~= nil then
-      sessionConnDock:call("input_began", spoke.Effect.new("InputBeganWatcher", function(s)
+      sessionConnDock:call("input_began", spoke.LambdaEpoch.new("InputBeganWatcher", function(s)
         connect_signal_in_epoch(s, uis.InputBegan, function(inputObj, processed)
           if sessionDisposed then
             return
@@ -699,18 +728,22 @@ local function mount_session(opts)
     bindRemoteFn = function(onState, onFx)
       local stateEv = e.RemoteEvent.New(Config.EVENTS.STATE)
       if stateEv and stateEv.OnClientEvent and stateEv.OnClientEvent.Connect and sessionConnDock ~= nil then
-        sessionConnDock:call("remote_state", spoke.Effect.new("RemoteStateWatcher", function(s)
+        sessionConnDock:call("remote_state", spoke.LambdaEpoch.new("RemoteStateWatcher", function(s)
           connect_signal_in_epoch(s, stateEv.OnClientEvent, onState)
         end))
       end
       local fxEv = e.RemoteEvent.New(Config.EVENTS.FX)
       if fxEv and fxEv.OnClientEvent and fxEv.OnClientEvent.Connect and sessionConnDock ~= nil then
-        sessionConnDock:call("remote_fx", spoke.Effect.new("RemoteFxWatcher", function(s)
+        sessionConnDock:call("remote_fx", spoke.LambdaEpoch.new("RemoteFxWatcher", function(s)
           connect_signal_in_epoch(s, fxEv.OnClientEvent, onFx)
         end))
       end
     end
   end
+  local function dispatch_state_message(payload)
+    hud:on_state_message(payload)
+  end
+
   if bindRemoteFn then
     local remoteRes = bindRemoteFn(
       function(payload)
@@ -724,7 +757,7 @@ local function mount_session(opts)
           end
           return
         end
-        hud:on_state_message(payload)
+        spoke.batch(dispatch_state_message, payload)
       end,
       function(payload)
         hud:on_fx_message(payload)
