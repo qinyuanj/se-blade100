@@ -42,6 +42,42 @@ local function get_env(env)
   }
 end
 
+local function log_diag(e, msg)
+  if e and type(e.logger) == "function" then
+    e.logger(msg)
+  elseif print then
+    print(msg)
+  end
+end
+
+local function resolve_attr_rule_api(rawEnv, e)
+  if rawEnv and rawEnv.attrRuleApi ~= nil then
+    return rawEnv.attrRuleApi or nil
+  end
+  if rawEnv == nil then
+    local ok, api = pcall(require, "server.packages.attr_rule.api")
+    if ok and type(api) == "table" and api.Funcs and api.Enums then
+      return api
+    end
+    log_diag(e, "[Blade100][attr_rule] load failed: " .. tostring(api))
+  end
+  return nil
+end
+
+local function resolve_official_ai_api(rawEnv, e)
+  if rawEnv and rawEnv.officialAiApi ~= nil then
+    return rawEnv.officialAiApi or nil
+  end
+  if rawEnv == nil then
+    local ok, api = pcall(require, "server.packages.official_ai_feature.api")
+    if ok and type(api) == "table" and api.Funcs then
+      return api
+    end
+    log_diag(e, "[Blade100][official_ai_feature] load failed: " .. tostring(api))
+  end
+  return nil
+end
+
 local function find_character(Players, trackedPlayers, userId)
   local player = trackedPlayers[userId] or (Players and Players:GetPlayerByUserId(userId))
   if not player then
@@ -141,6 +177,9 @@ function SeHost.create(rawEnv)
   local trackedSoulOrbs = {}
   local trackedWorldDrops = {}
   local charSyncCache = setmetatable({}, { __mode = "k" })
+  local attrProjDiag = setmetatable({}, { __mode = "k" })
+  local attrRuleApi = resolve_attr_rule_api(rawEnv, e)
+  local officialAiApi = resolve_official_ai_api(rawEnv, e)
   local dummyContainer = nil
   local botContainer = nil
   local permStore = nil
@@ -210,6 +249,9 @@ function SeHost.create(rawEnv)
       if stateType.EggyRoll ~= nil then
         ctrl:SetStateEnabled(stateType.EggyRoll, true)
       end
+    end
+    if officialAiApi and officialAiApi.Funcs and officialAiApi.Funcs.StopMove then
+      officialAiApi.Funcs.StopMove(char, 0)
     end
   end
 
@@ -315,15 +357,25 @@ function SeHost.create(rawEnv)
     if not char then
       return
     end
+    local dx = dirX or 0.0
+    local dz = dirZ or 0.0
+    if dx == 0.0 and dz == 0.0 and officialAiApi and officialAiApi.Funcs and officialAiApi.Funcs.StopMove then
+      officialAiApi.Funcs.StopMove(char, 0)
+      return
+    end
     local ctrl = char.Controller
     if ctrl and ctrl.Move then
-      ctrl:Move(e.Vector3.New(dirX or 0.0, 0.0, dirZ or 0.0), false)
+      ctrl:Move(e.Vector3.New(dx, 0.0, dz), false)
     end
   end
 
   function host.jump_player(userId)
     local char = resolve_char_fast(userId)
     if not char then
+      return
+    end
+    if officialAiApi and officialAiApi.Funcs and officialAiApi.Funcs.Jump then
+      officialAiApi.Funcs.Jump(char)
       return
     end
     local ctrl = char.Controller
@@ -378,6 +430,33 @@ function SeHost.create(rawEnv)
     }
   end
 
+  local function project_real_player_attr(userId, char, cache, cacheKey, attrKey, value)
+    local baseType = attrRuleApi.Enums.AttrComponentType.Base
+    local ok, err = attrRuleApi.Funcs.SetAttrComponent(char, attrKey, baseType, value)
+    if ok then
+      cache[cacheKey] = value
+      local diag = attrProjDiag[char]
+      if diag and diag[attrKey] ~= nil then
+        diag[attrKey] = nil
+      end
+      return true
+    end
+    local errText = tostring(err or "unknown")
+    local diag = attrProjDiag[char]
+    if not diag then
+      diag = {}
+      attrProjDiag[char] = diag
+    end
+    if diag[attrKey] ~= errText then
+      diag[attrKey] = errText
+      log_diag(e, string.format(
+        "[Blade100][attr_rule] SetAttrComponent failed: uid=%s attr=%s val=%s err=%s",
+        tostring(userId), tostring(attrKey), tostring(value), errText
+      ))
+    end
+    return false
+  end
+
   function host.sync_player(userId, attrs, controllerProps)
     local _, char = find_character(Players, trackedPlayers, userId)
     if not char then
@@ -399,18 +478,31 @@ function SeHost.create(rawEnv)
     end
     if controllerProps then
       local ctrl = char.Controller
+      local useAttrRule = (attrRuleApi ~= nil) and (not Config.is_virtual_user_id(userId))
       if ctrl then
         if controllerProps.maxHealth ~= nil and cache.maxHealth ~= controllerProps.maxHealth then
-          cache.maxHealth = controllerProps.maxHealth
-          ctrl.MaxHealth = controllerProps.maxHealth
+          if useAttrRule then
+            project_real_player_attr(userId, char, cache, "maxHealth", "MaxHealth", controllerProps.maxHealth)
+          else
+            cache.maxHealth = controllerProps.maxHealth
+            ctrl.MaxHealth = controllerProps.maxHealth
+          end
         end
         if controllerProps.health ~= nil and cache.health ~= controllerProps.health then
-          cache.health = controllerProps.health
-          ctrl.Health = controllerProps.health
+          if useAttrRule then
+            project_real_player_attr(userId, char, cache, "health", "Health", controllerProps.health)
+          else
+            cache.health = controllerProps.health
+            ctrl.Health = controllerProps.health
+          end
         end
         if controllerProps.walkSpeed ~= nil and cache.walkSpeed ~= controllerProps.walkSpeed then
-          cache.walkSpeed = controllerProps.walkSpeed
-          ctrl.WalkSpeed = controllerProps.walkSpeed
+          if useAttrRule then
+            project_real_player_attr(userId, char, cache, "walkSpeed", "WalkSpeed", controllerProps.walkSpeed)
+          else
+            cache.walkSpeed = controllerProps.walkSpeed
+            ctrl.WalkSpeed = controllerProps.walkSpeed
+          end
         end
         if controllerProps.jumpingEnabled ~= nil and cache.jumpingEnabled ~= controllerProps.jumpingEnabled and ctrl.SetStateEnabled and e.Enums then
           local jumping = e.Enums.ControllerStateType and e.Enums.ControllerStateType.Jumping
@@ -432,8 +524,12 @@ function SeHost.create(rawEnv)
         end
       end
       if controllerProps.visible ~= nil and cache.visible ~= controllerProps.visible then
+        local wasHidden = (cache.visible == false)
         cache.visible = controllerProps.visible
         char.Visible = controllerProps.visible
+        if wasHidden and controllerProps.visible == true and officialAiApi and officialAiApi.Funcs and officialAiApi.Funcs.StopMove then
+          officialAiApi.Funcs.StopMove(char, 0)
+        end
       end
       if controllerProps.fresnel and char.EnableFresnelEffect then
         local f = controllerProps.fresnel
@@ -991,27 +1087,17 @@ function SeHost.start(rawEnv, opts)
   local function make_player_session_epoch(player, userId, key)
     return spoke.Effect.new("PlayerSession:" .. key, function(s)
       local name = player.GetName and player:GetName() or tostring(userId)
+      local pendingDock = s:dock("PendingCharReady")
       local sessionAlive = true
-      local pendingHeartbeatConn = nil
 
       activeSessionPlayer[key] = player
       host._trackedPlayers[userId] = player
-
-      local function clear_pending_heartbeat()
-        if pendingHeartbeatConn ~= nil then
-          local c = pendingHeartbeatConn
-          pendingHeartbeatConn = nil
-          if type(c.Disconnect) == "function" then
-            c:Disconnect()
-          end
-        end
-      end
 
       local function on_char_ready(char)
         if not sessionAlive or char == nil then
           return
         end
-        clear_pending_heartbeat()
+        pendingDock:drop("poll")
         host._trackedChars[userId] = char
         if runtime:get_player(userId) then
           host.configure_character(userId)
@@ -1022,7 +1108,6 @@ function SeHost.start(rawEnv, opts)
 
       s:on_cleanup(function()
         sessionAlive = false
-        clear_pending_heartbeat()
         local ownsSession = (activeSessionPlayer[key] == player)
         if ownsSession then
           activeSessionPlayer[key] = nil
@@ -1046,16 +1131,14 @@ function SeHost.start(rawEnv, opts)
         on_char_ready(existingChar)
       elseif not Config.is_dummy_user_id(userId) and read_field_safe(player, "isDummy") ~= true then
         if RunService and RunService.Heartbeat and type(RunService.Heartbeat.Connect) == "function" then
-          pendingHeartbeatConn = RunService.Heartbeat:Connect(function()
-            if not sessionAlive then
-              clear_pending_heartbeat()
-              return
-            end
-            local liveChar = read_field_safe(player, "Character")
-            if host._trackedChars[userId] == nil and liveChar ~= nil then
-              on_char_ready(liveChar)
-            end
-          end)
+          pendingDock:call("poll", spoke.Effect.new("PendingCharPoll:" .. key, function(ps)
+            connect_signal(ps, RunService.Heartbeat, function()
+              local liveChar = read_field_safe(player, "Character")
+              if host._trackedChars[userId] == nil and liveChar ~= nil then
+                on_char_ready(liveChar)
+              end
+            end)
+          end))
         end
       end
     end)
