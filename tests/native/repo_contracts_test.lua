@@ -459,12 +459,15 @@ describe("repo mechanical contracts", function()
     assert.is_table(spoke.State)
     assert.is_table(spoke.Effect)
 
-    -- 6. 服务端迁移防回退守卫：se_host.lua 禁止回退旧手工三表协调状态
+    -- 6. 服务端迁移防回退守卫：se_host.lua 禁止回退旧手工三表协调状态与手工 pendingHeartbeatConn
     local seHostCode = strip_comments_only(read_text("server/blade100/se_host.lua"))
-    for _, legacyTbl in ipairs({ "leftPlayers", "charReadyCallbacks", "pendingRealPlayers" }) do
+    for _, legacyTbl in ipairs({
+      "leftPlayers", "charReadyCallbacks", "pendingRealPlayers",
+      "pendingHeartbeatConn", "clear_pending_heartbeat",
+    }) do
       assert.is_nil(
         seHostCode:match("%f[%w_]" .. legacyTbl .. "%f[^%w_]"),
-        "server/blade100/se_host.lua 不得回退旧手工状态表 " .. legacyTbl
+        "server/blade100/se_host.lua 不得回退旧手工状态表或连接清理 " .. legacyTbl
       )
     end
 
@@ -481,5 +484,116 @@ describe("repo mechanical contracts", function()
         "client/blade100/init.lua 不得回退旧手工连接标识 " .. legacySym
       )
     end
+  end)
+
+  it("五官方包门面隔离、白名单边界与反向依赖禁令契约", function()
+    local function extract_requires(code)
+      local mods = {}
+      for mod in code:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+        mods[#mods + 1] = mod
+      end
+      for mod in code:gmatch('pcall%s*%(%s*require%s*,%s*["\']([^"\']+)["\']') do
+        mods[#mods + 1] = mod
+      end
+      return mods
+    end
+
+    local function list_lua_recursive(root, out)
+      out = out or {}
+      local attr = lfs.attributes(root)
+      if not attr or attr.mode ~= "directory" then
+        return out
+      end
+      for entry in lfs.dir(root) do
+        if entry ~= "." and entry ~= ".." then
+          local full = root .. "/" .. entry
+          local eattr = lfs.attributes(full)
+          if eattr and eattr.mode == "directory" then
+            list_lua_recursive(full, out)
+          elseif eattr and eattr.mode == "file" and entry:match("%.lua$") then
+            out[#out + 1] = full
+          end
+        end
+      end
+      table.sort(out)
+      return out
+    end
+
+    -- 1. 官方包白名单与唯一门面入口：禁止穿透内部模块，禁止未接入包偷跑引入
+    local packageRules = {
+      spoke = {
+        allowedFacade = { ["common.packages.spoke.api"] = true },
+        allowedImporters = {
+          ["client/blade100/init.lua"] = true,
+          ["server/blade100/se_host.lua"] = true,
+        },
+      },
+      attr_rule = {
+        allowedFacade = { ["server.packages.attr_rule.api"] = true },
+        allowedImporters = {
+          ["server/blade100/se_host.lua"] = true,
+        },
+      },
+      official_ai_feature = {
+        allowedFacade = { ["server.packages.official_ai_feature.api"] = true },
+        allowedImporters = {
+          ["server/blade100/se_host.lua"] = true,
+        },
+      },
+      modifier_system = {
+        allowedFacade = {},
+        allowedImporters = {},
+      },
+      ability_system = {
+        allowedFacade = {},
+        allowedImporters = {},
+      },
+    }
+
+    local violations = {}
+    for _, dir in ipairs(bladeDirs) do
+      for _, path in ipairs(list_lua_files(dir)) do
+        local code = strip_comments_only(read_text(path))
+        for _, mod in ipairs(extract_requires(code)) do
+          local side, pkg = mod:match("^(%w+)%.packages%.([%w_]+)")
+          if side and pkg then
+            local rule = packageRules[pkg]
+            if not rule then
+              violations[#violations + 1] = path .. ": unknown package " .. mod
+            else
+              if not rule.allowedImporters[path] then
+                violations[#violations + 1] = path .. ": not in allowlist for package " .. pkg .. " (" .. mod .. ")"
+              end
+              if not rule.allowedFacade[mod] then
+                violations[#violations + 1] = path .. ": must import " .. pkg .. " only via api facade, got " .. mod
+              end
+            end
+          end
+        end
+      end
+    end
+
+    -- 2. 反向依赖禁令：三端 packages/ 下源码不得 require 任何 *.blade100.*
+    for _, pkgRoot in ipairs({ "common/packages", "server/packages", "client/packages" }) do
+      for _, path in ipairs(list_lua_recursive(pkgRoot)) do
+        local code = strip_comments_only(read_text(path))
+        for _, mod in ipairs(extract_requires(code)) do
+          if mod:match("%.blade100%.") or mod:match("^blade100%.") then
+            violations[#violations + 1] = path .. ": package must not reverse-require blade100 (" .. mod .. ")"
+          end
+        end
+      end
+    end
+
+    -- 3. 确认 se_host.lua 确实接入了 attr_rule 与 official_ai_feature 门面
+    local seHostCode = strip_comments_only(read_text("server/blade100/se_host.lua"))
+    local seHostMods = {}
+    for _, mod in ipairs(extract_requires(seHostCode)) do
+      seHostMods[mod] = true
+    end
+    assert.is_true(seHostMods["server.packages.attr_rule.api"] == true, "se_host.lua 必须通过门面引入 attr_rule")
+    assert.is_true(seHostMods["server.packages.official_ai_feature.api"] == true, "se_host.lua 必须通过门面引入 official_ai_feature")
+
+    assert.are.same({}, violations)
   end)
 end)
