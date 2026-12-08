@@ -2,8 +2,8 @@ local Config = require("common.kernel.api").Config
 local Stats = require("common.kernel.api").Stats
 local Rng = require("server.core.api").Rng
 local SpatialGrid = require("server.core.api").SpatialGrid
-local AiConfig = require("server.ai_bots.api").AiConfig
-local ArenaBotBrain = require("server.ai_bots.api").ArenaBotBrain
+local AiConfig = require("server.ai_bots.ai_config")
+local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
 
 local INTENT = AiConfig.INTENT
 

@@ -2,7 +2,7 @@ local FakeHost = require("tests.support.fake_host")
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
-local Spawner = require("server.combat_arena.api").Spawner
+local Spawner = require("server.combat_arena.spawner")
 local Runtime = require("server.app.api").Runtime
 
 describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()

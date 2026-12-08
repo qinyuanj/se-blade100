@@ -2,7 +2,7 @@ local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local SpatialGrid = require("server.core.api").SpatialGrid
-local Combat = require("server.combat_arena.api").Combat
+local Combat = require("server.combat_arena.combat")
 
 describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased hash (R-022, R-023)", function()
   it("20x20 SpatialGrid 精确映射 [-200, 200]^2 并确保 15.2m 内极限满配近邻不漏检（含增删/换桶/环形查询）", function()

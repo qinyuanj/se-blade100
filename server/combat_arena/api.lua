@@ -1,9 +1,7 @@
-local Combat = require("server.combat_arena.combat")
-local LootDrop = require("server.combat_arena.loot_drop")
-local Spawner = require("server.combat_arena.spawner")
+local Arena = require("server.combat_arena.arena")
 
 return {
-  Combat = Combat,
-  LootDrop = LootDrop,
-  Spawner = Spawner,
+  Arena = Arena,
+  new = Arena.new,
+  count_alive_blades = Arena.count_alive_blades,
 }

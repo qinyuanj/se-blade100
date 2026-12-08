@@ -463,6 +463,30 @@ describe("repo mechanical contracts", function()
     assert.is_nil(Runtime.step)
   end)
 
+  it("信息隐藏契约：深模块 api.lua 禁止泄露内部实现子模块，runtime 禁止回流子系统内部状态", function()
+    local AiBotsApi = require("server.ai_bots.api")
+    assert.is_table(AiBotsApi.BotManager)
+    assert.is_function(AiBotsApi.new)
+    assert.is_nil(AiBotsApi.AiConfig, "server.ai_bots.api 不得暴露内部配置 AiConfig")
+    assert.is_nil(AiBotsApi.ArenaBotBrain, "server.ai_bots.api 不得暴露内部决策实现 ArenaBotBrain")
+
+    local CombatArenaApi = require("server.combat_arena.api")
+    assert.is_table(CombatArenaApi.Arena)
+    assert.is_function(CombatArenaApi.new)
+    assert.is_function(CombatArenaApi.count_alive_blades)
+    assert.is_nil(CombatArenaApi.Combat, "server.combat_arena.api 不得透传内部模块 Combat")
+    assert.is_nil(CombatArenaApi.LootDrop, "server.combat_arena.api 不得透传内部模块 LootDrop")
+    assert.is_nil(CombatArenaApi.Spawner, "server.combat_arena.api 不得透传内部模块 Spawner")
+
+    local runtimeCode = strip_comments_only(read_text("server/app/runtime.lua"))
+    for _, leakedField in ipairs({ "self%.combatState", "self%.lootWorld", "self%.populationStepTicks" }) do
+      assert.is_nil(
+        runtimeCode:match(leakedField),
+        "server/app/runtime.lua 不得回流子系统内部状态: " .. leakedField
+      )
+    end
+  end)
+
   it("spoke 供应链与三端依赖边界契约：版本台账、LF 无 BOM、零幽灵文件、仅编排层经 api.lua 引用", function()
     local manifest = assert(json.decode(read_text("docs/spoke_vendor_manifest.json")))
     assert.is_string(manifest.upstream_commit)

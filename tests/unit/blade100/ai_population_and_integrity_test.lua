@@ -1,7 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Stats = require("common.kernel.api").Stats
-local AiConfig = require("server.ai_bots.api").AiConfig
-local Spawner = require("server.combat_arena.api").Spawner
+local AiConfig = require("server.ai_bots.ai_config")
+local Spawner = require("server.combat_arena.spawner")
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 

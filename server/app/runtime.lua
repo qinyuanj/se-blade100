@@ -1,16 +1,16 @@
-local Config = require("common.kernel.api").Config
-local Geometry = require("common.kernel.api").Geometry
+local Kernel = require("common.kernel.api")
+local Config = Kernel.Config
+local Geometry = Kernel.Geometry
+local Stats = Kernel.Stats
 local Protocol = require("common.protocol.api").Protocol
-local Stats = require("common.kernel.api").Stats
-local SpatialGrid = require("server.core.api").SpatialGrid
-local Combat = require("server.combat_arena.api").Combat
-local Rng = require("server.core.api").Rng
-local LootDrop = require("server.combat_arena.api").LootDrop
-local Spawner = require("server.combat_arena.api").Spawner
-local StateMatrix = require("server.core.api").StateMatrix
-local AiConfig = require("server.ai_bots.api").AiConfig
-local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
-local Economy = require("server.shop_rank.api").Economy
+local ServerCore = require("server.core.api")
+local SpatialGrid = ServerCore.SpatialGrid
+local Rng = ServerCore.Rng
+local StateMatrix = ServerCore.StateMatrix
+local CombatArena = require("server.combat_arena.api")
+local ShopRank = require("server.shop_rank.api")
+local LeaderboardStore = ShopRank.LeaderboardStore
+local Economy = ShopRank.Economy
 local BotManager = require("server.ai_bots.api").BotManager
 local GmSandbox = require("server.devtools.gm.api").GmSandbox
 
@@ -36,7 +36,7 @@ local function clear_player_combat_refs(self, userId)
   for _, cdMap in pairs(self.iceHitCooldowns) do
     cdMap[userId] = nil
   end
-  Combat.clear_player(self.combatState, userId)
+  self.arena:clear_player(userId)
 end
 
 local function clear_respawn_timer(player)
@@ -217,7 +217,7 @@ local function build_gm_ports(self)
     end,
     spawn_gm_ice = function(kind, sx, sy, sz)
       local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
-      local reward = Spawner.roll_ice_drop(kind, host.rand)
+      local reward = self.arena:roll_ice_drop(kind, host.rand)
       self.nextIceId = self.nextIceId + 1
       local id = "gm_ice_" .. tostring(self.nextIceId)
       local block = {
@@ -256,29 +256,12 @@ local function build_gm_ports(self)
       end
     end,
     spawn_gm_drop = function(sx, sy, sz, now, fxEvents)
-      local upgradeType, rewardId = LootDrop.roll_random_upgrade(host.rand)
-      self:_spawn_world_drop({
-        source = "gm",
-        rewardKind = "upgrade",
-        rewardId = rewardId,
-        rewardType = upgradeType,
-        originX = sx,
-        originZ = sz,
-        x = sx,
-        y = sy or Config.SPAWN_DEFAULT_Y,
-        z = sz,
-        pickupLockSec = 0.0,
-        ttlSec = Config.DROP_TTL_SEC,
-        gmSpawned = true,
-      }, now, fxEvents)
+      self:_spawn_world_drop(self.arena:build_gm_drop_spec(sx, sy, sz, host.rand), now, fxEvents)
     end,
     clear_gm_drops = function()
-      local dropIds = {}
-      for id, drop in pairs(self.lootWorld.drops) do
-        if drop.gmSpawned or drop.fromDummy then
-          dropIds[#dropIds + 1] = id
-        end
-      end
+      local dropIds = self.arena:collect_drop_ids(function(drop)
+        return drop.gmSpawned or drop.fromDummy
+      end)
       for _, id in ipairs(dropIds) do
         self:_remove_world_drop(id)
       end
@@ -337,15 +320,11 @@ function Runtime.new(host, opts)
   self.nextIceId = 0
   self.iceRefillTicks = 0
   self.iceHitCooldowns = {}
-  self.lootWorld = LootDrop.new_world()
-  self.worldDrops = self.lootWorld.drops
-  self.dropGrid = self.lootWorld.grid
-  self.combatState = Combat.new_state()
+  self.arena = CombatArena.new()
   self.economy = Economy.new()
   self.leaderboardStore = LeaderboardStore.new(host)
   self._lastLeaderBroadcast = nil
   self.boardBroadcastTicks = 0
-  self.populationStepTicks = 0
   self.tick = 0
   self.acc = 0.0
   self._snapList = {}
@@ -478,7 +457,7 @@ function Runtime:_spawn_into_arena(player, now)
   player.shieldEnd = now + Config.SPAWN_SHIELD_DURATION
 
   local aliveOthers = collect_other_alive_positions(self.players, self.host, player.userId)
-  local sx, sy, sz = Spawner.pick_spawn_position(aliveOthers, self.host.rand)
+  local sx, sy, sz = self.arena:pick_spawn_position(aliveOthers, self.host.rand)
   self.host.configure_character(player.userId)
   self.host.teleport_player(player.userId, sx, sy, sz)
 
@@ -581,7 +560,7 @@ function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts
     sy = opts.y or Config.SPAWN_DEFAULT_Y
   else
     local aliveOthers = collect_other_alive_positions(self.players, self.host, botUid)
-    sx, sy, sz = Spawner.pick_spawn_position(aliveOthers, self.host.rand)
+    sx, sy, sz = self.arena:pick_spawn_position(aliveOthers, self.host.rand)
   end
 
   self.players[botUid] = bot
@@ -816,7 +795,7 @@ local function step_player_reforge(player, now, fxEvents)
   if player.state ~= Config.PLAYER_STATE.ALIVE or (player.reforgeEnd or 0.0) <= 0.0 then
     return false
   end
-  if Combat.count_alive_blades(player) > 0 then
+  if CombatArena.count_alive_blades(player) > 0 then
     player.reforgeEnd = 0.0
     return true
   end
@@ -977,38 +956,27 @@ end
 
 function Runtime:_refill_ice_blocks()
   local target = self:get_ice_target_count()
-  local quota = Spawner.refill_quota(self.iceBlockCount, target)
-  if quota <= 0 then
-    return
-  end
-
   local alivePositions = collect_other_alive_positions(self.players, self.host, nil)
-  for _ = 1, quota do
-    local ix, iy, iz = Spawner.pick_ice_position(self.iceBlocks, alivePositions, self.host.rand)
-    if ix ~= nil then
-      local kind = Spawner.roll_ice_kind(self.host.rand)
-      local reward = Spawner.roll_ice_drop(kind, self.host.rand)
-      local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
-      self.nextIceId = self.nextIceId + 1
-      local id = "ice_" .. tostring(self.nextIceId)
-      local block = {
-        id = id,
-        kind = kind,
-        x = ix,
-        y = iy,
-        z = iz,
-        hp = maxHp,
-        maxHp = maxHp,
-        rewardKind = reward.kind,
-        rewardId = reward.id,
-        rewardType = reward.type,
-      }
-      self.iceBlocks[id] = block
-      self.iceBlockCount = self.iceBlockCount + 1
-      SpatialGrid.add(self.iceGrid, block)
-      self.host.upsert_ice_block(id, kind, ix, iy, iz, maxHp, maxHp, block.rewardKind, block.rewardId)
-    end
-  end
+  self.arena:refill_ice(self.iceBlocks, self.iceBlockCount, target, alivePositions, self.host.rand, function(ix, iy, iz, kind, maxHp, reward)
+    self.nextIceId = self.nextIceId + 1
+    local id = "ice_" .. tostring(self.nextIceId)
+    local block = {
+      id = id,
+      kind = kind,
+      x = ix,
+      y = iy,
+      z = iz,
+      hp = maxHp,
+      maxHp = maxHp,
+      rewardKind = reward.kind,
+      rewardId = reward.id,
+      rewardType = reward.type,
+    }
+    self.iceBlocks[id] = block
+    self.iceBlockCount = self.iceBlockCount + 1
+    SpatialGrid.add(self.iceGrid, block)
+    self.host.upsert_ice_block(id, kind, ix, iy, iz, maxHp, maxHp, block.rewardKind, block.rewardId)
+  end)
 end
 
 local function refresh_snapshot_stats(snap, now)
@@ -1132,7 +1100,7 @@ function Runtime:_host_remove_drop(id)
 end
 
 function Runtime:_spawn_world_drop(spec, now, fxEvents)
-  local drop, evicted = LootDrop.spawn(self.lootWorld, spec, now)
+  local drop, evicted = self.arena:spawn_drop(spec, now)
   if evicted then
     if evicted.gmSpawned then
       self.gmSandbox:on_gm_drop_removed()
@@ -1166,7 +1134,7 @@ function Runtime:_spawn_world_drop(spec, now, fxEvents)
 end
 
 function Runtime:_remove_world_drop(id)
-  local removed = LootDrop.remove(self.lootWorld, id)
+  local removed = self.arena:remove_drop(id)
   if not removed then
     return nil
   end
@@ -1196,30 +1164,8 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
     self.iceHitCooldowns[iceId] = nil
     self.host.remove_ice_block(iceId)
 
-    local rewardKind = ice.rewardKind
-    local rewardId = ice.rewardId
-    local rewardType = ice.rewardType
-    if not rewardKind or not rewardId then
-      local fallback = Spawner.roll_ice_drop(ice.kind, self.host.rand)
-      rewardKind = fallback.kind
-      rewardId = fallback.id
-      rewardType = fallback.type
-    end
-    local dx, dz = LootDrop.compute_ice_scatter(ice.x, ice.z, self.host.rand)
-    local drop = self:_spawn_world_drop({
-      source = "ice",
-      rewardKind = rewardKind,
-      rewardId = rewardId,
-      rewardType = rewardType,
-      originX = ice.x,
-      originZ = ice.z,
-      x = dx,
-      y = ice.y,
-      z = dz,
-      pickupLockSec = Config.ICE_PICKUP_LOCK_SEC,
-      ttlSec = Config.DROP_TTL_SEC,
-      iceId = iceId,
-    }, now, fxEvents)
+    local dropSpec = self.arena:build_ice_drop_spec(iceId, ice, self.host.rand)
+    local drop = self:_spawn_world_drop(dropSpec, now, fxEvents)
 
     fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.ICE_BREAK, {
       iceId = iceId,
@@ -1229,9 +1175,9 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
       y = ice.y,
       z = ice.z,
       dropId = drop.id,
-      rewardKind = rewardKind,
-      rewardId = rewardId,
-      dropType = rewardType,
+      rewardKind = dropSpec.rewardKind,
+      rewardId = dropSpec.rewardId,
+      dropType = dropSpec.rewardType,
       dropX = drop.x,
       dropZ = drop.z,
     })
@@ -1443,7 +1389,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
   victim.lastKillerId = killer and killer.userId or nil
   victim.lastDeathTime = now
   victim.blades = {}
-  Combat.clear_player(self.combatState, victim.userId)
+  self.arena:clear_player(victim.userId)
 
   self:_sync_player(victim, now)
   self:_send_hud(victim, now)
@@ -1488,41 +1434,18 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
 end
 
 function Runtime:_spawn_kill_drops(victim, x, y, z, now, fxEvents, opts)
-  if not victim or not victim.runStats then
+  local specs = self.arena:build_kill_drop_specs(victim, x, y, z, self.host.rand, opts)
+  if not specs then
     return 0
   end
-  local rolled = LootDrop.roll_kill_drops(victim.runStats, self.host.rand, Config.KILL_DROP_MAX_COUNT)
-  local n = #rolled
-  if n == 0 then
-    return 0
+  for i = 1, #specs do
+    self:_spawn_world_drop(specs[i], now, fxEvents)
   end
-  local spots = LootDrop.compute_kill_scatter(x, z, n, self.host.rand)
-  local fromDummy = opts and opts.fromDummy == true or false
-  local oy = y or Config.SPAWN_DEFAULT_Y
-  for i = 1, n do
-    local item = rolled[i]
-    local spot = spots[i]
-    self:_spawn_world_drop({
-      source = "kill",
-      rewardKind = item.kind,
-      rewardId = item.id,
-      rewardType = item.type,
-      originX = x,
-      originZ = z,
-      x = spot.x,
-      y = oy,
-      z = spot.z,
-      pickupLockSec = Config.KILL_PICKUP_LOCK_SEC,
-      ttlSec = Config.DROP_TTL_SEC,
-      fromDummy = fromDummy,
-      victimId = victim.userId,
-    }, now, fxEvents)
-  end
-  return n
+  return #specs
 end
 
 function Runtime:_step_world_drop_pickups(now, fxEvents, snapshots, playerGrid)
-  if (self.lootWorld.count or 0) <= 0 then
+  if not self.arena:has_drops() then
     return
   end
   if not snapshots then
@@ -1537,71 +1460,44 @@ function Runtime:_step_world_drop_pickups(now, fxEvents, snapshots, playerGrid)
     grid = SpatialGrid.rebuild_snapshots(ensure_player_grid(self), snapshots)
   end
 
-  local candidateIds = nil
-  for id, drop in pairs(self.lootWorld.drops) do
-    if LootDrop.is_pickable(drop, now) then
-      if not candidateIds then
-        candidateIds = { id }
-      else
-        candidateIds[#candidateIds + 1] = id
-      end
+  self.arena:step_pickups(grid, now, function(dropId, drop, pickerSnap)
+    self:_remove_world_drop(dropId)
+    local picker = pickerSnap.player
+    local outcome = nil
+    if drop.rewardKind == "held" then
+      outcome = Stats.apply_held_item(picker, drop.rewardId)
+      self:_sync_player(picker, now)
+      self:_send_hud(picker, now)
+    else
+      outcome = self:_apply_upgrade_and_sync(picker, drop.rewardType, now, {
+        flatOverflowHeal = Config.OVERFLOW_FLAT_HEAL,
+      })
     end
-  end
-  if not candidateIds then
-    return
-  end
-  if #candidateIds > 1 then
-    table.sort(candidateIds)
-  end
 
-  for i = 1, #candidateIds do
-    local dropId = candidateIds[i]
-    local drop = self.lootWorld.drops[dropId]
-    if drop then
-      local pickerSnap = LootDrop.find_body_picker(grid, drop, now)
-      if pickerSnap then
-        self:_remove_world_drop(dropId)
-        local picker = pickerSnap.player
-        local outcome = nil
-        if drop.rewardKind == "held" then
-          outcome = Stats.apply_held_item(picker, drop.rewardId)
-          self:_sync_player(picker, now)
-          self:_send_hud(picker, now)
-        else
-          outcome = self:_apply_upgrade_and_sync(picker, drop.rewardType, now, {
-            flatOverflowHeal = Config.OVERFLOW_FLAT_HEAL,
-          })
-        end
-
-        refresh_snapshot_stats(pickerSnap, now)
-        if pickerSnap.rOut > grid.maxROut then
-          grid.maxROut = pickerSnap.rOut
-        end
-
-        fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP, {
-          dropId = dropId,
-          userId = picker.userId,
-          source = drop.source,
-          rewardKind = drop.rewardKind,
-          rewardId = drop.rewardId,
-          dropType = drop.rewardType,
-          overflow = outcome and outcome.overflow == true or false,
-          healAmount = outcome and outcome.healAmount or 0,
-          replacedHeldItem = outcome and outcome.replaced or nil,
-          x = drop.x,
-          y = drop.y,
-          z = drop.z,
-        })
-      end
+    refresh_snapshot_stats(pickerSnap, now)
+    if pickerSnap.rOut > grid.maxROut then
+      grid.maxROut = pickerSnap.rOut
     end
-  end
+
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP, {
+      dropId = dropId,
+      userId = picker.userId,
+      source = drop.source,
+      rewardKind = drop.rewardKind,
+      rewardId = drop.rewardId,
+      dropType = drop.rewardType,
+      overflow = outcome and outcome.overflow == true or false,
+      healAmount = outcome and outcome.healAmount or 0,
+      replacedHeldItem = outcome and outcome.replaced or nil,
+      x = drop.x,
+      y = drop.y,
+      z = drop.z,
+    })
+  end)
 end
 
 function Runtime:_expire_world_drops(now)
-  if (self.lootWorld.count or 0) <= 0 then
-    return
-  end
-  LootDrop.step_expire(self.lootWorld, now, function(removed)
+  self.arena:expire_drops(now, function(removed)
     if removed.gmSpawned then
       self.gmSandbox:on_gm_drop_removed()
     end
@@ -1616,14 +1512,10 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
   if #snapshots < 2 then
     return nil
   end
-  local neighborPairs = Combat.collect_neighbor_pairs_flat(snapshots, playerGrid, now)
-  local pairCount = neighborPairs.flat and neighborPairs.count or #neighborPairs
-  if pairCount == 0 then
+  local clashChanged, damaged, deaths = self.arena:step_pvp(snapshots, playerGrid, self.tick, now, fxEvents)
+  if not clashChanged then
     return nil
   end
-
-  local clashChanged = Combat.step_blade_clash(self.combatState, snapshots, self.tick, now, fxEvents, neighborPairs)
-  local damaged, deaths = Combat.step_body_combat(self.combatState, snapshots, now, fxEvents, neighborPairs)
 
   local deadIds = {}
   for _, d in ipairs(deaths) do
@@ -1634,7 +1526,7 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
   for uid, _ in pairs(clashChanged) do
     if not deadIds[uid] then
       local p = self.players[uid]
-      if p and p.state == Config.PLAYER_STATE.ALIVE and Combat.count_alive_blades(p) == 0 and (p.reforgeEnd or 0.0) <= 0.0 then
+      if p and p.state == Config.PLAYER_STATE.ALIVE and CombatArena.count_alive_blades(p) == 0 and (p.reforgeEnd or 0.0) <= 0.0 then
         if not p.disableReforge then
           p.reforgeEnd = now + Config.REFORGE_DURATION
         end
@@ -1716,7 +1608,7 @@ function Runtime:_step_tick(now)
   self._snapLastCount = snapCount
   local playerGrid = nil
   local hasAiUnits = (self.botCount or 0) > 0 or (self.botManager and self.botManager:has_dummy_brains())
-  if snapCount >= 2 or (snapCount > 0 and (self.iceBlockCount > 0 or (self.lootWorld.count or 0) > 0 or hasAiUnits)) then
+  if snapCount >= 2 or (snapCount > 0 and (self.iceBlockCount > 0 or self.arena:has_drops() or hasAiUnits)) then
     playerGrid = SpatialGrid.rebuild_snapshots(ensure_player_grid(self), snapshots, snapCount)
   end
   if self.botManager and hasAiUnits then
@@ -1733,11 +1625,12 @@ function Runtime:_step_tick(now)
         leaderInfo.player = leaderPlayer
       end
     end
-    self.botManager:step_tick(now, self.tick, snapshots, snapByUid, playerGrid, self.iceGrid, self.worldDrops, leaderInfo, self.dropGrid)
+    local worldDrops, dropGrid = self.arena:get_drop_view()
+    self.botManager:step_tick(now, self.tick, snapshots, snapByUid, playerGrid, self.iceGrid, worldDrops, leaderInfo, dropGrid)
   end
   self:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
   local deaths = self:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
-  if (self.lootWorld.count or 0) > 0 then
+  if self.arena:has_drops() then
     if playerGrid and deaths and #deaths > 0 then
       for i = 1, #snapshots do
         if snapshots[i].rOut > playerGrid.maxROut then
@@ -1761,12 +1654,8 @@ function Runtime:_step_tick(now)
     self.iceRefillTicks = 0
     self:_refill_ice_blocks()
   end
-  self.populationStepTicks = self.populationStepTicks + 1
-  if self.populationStepTicks >= AiConfig.POPULATION_STEP_TICKS then
-    self.populationStepTicks = 0
-    if self.botManager then
-      self.botManager:step_population(now)
-    end
+  if self.botManager then
+    self.botManager:tick_population(now)
   end
   self.boardBroadcastTicks = self.boardBroadcastTicks + 1
   if self.boardBroadcastTicks >= Config.LEADERBOARD_BROADCAST_TICKS then
@@ -1867,7 +1756,7 @@ function Runtime:get_server_time()
 end
 
 function Runtime:get_ice_target_count()
-  return Spawner.target_ice_count(self.playerCount + (self.botCount or 0))
+  return self.arena:target_ice_count(self.playerCount + (self.botCount or 0))
 end
 
 function Runtime:get_ice_block_count()
@@ -1875,19 +1764,21 @@ function Runtime:get_ice_block_count()
 end
 
 function Runtime:get_world_drops()
-  return self.lootWorld.drops
+  local drops = self.arena:get_drop_view()
+  return drops
 end
 
 function Runtime:get_world_drop_count()
-  return self.lootWorld.count or 0
+  return self.arena:get_drop_count()
 end
 
 function Runtime:get_drop_grid()
-  return self.lootWorld.grid
+  local _, grid = self.arena:get_drop_view()
+  return grid
 end
 
 function Runtime:get_soul_orb_count()
-  return self.lootWorld.count or 0
+  return self.arena:get_drop_count()
 end
 
 function Runtime:get_leader_user_id()
