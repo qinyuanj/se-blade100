@@ -131,6 +131,50 @@ local STYLE = {
   BTN_SHOP_SOFT_BORDER_COLOR  = make_color(90, 154, 224, 255),
   BTN_SHOP_SOFT_TXT_COLOR     = make_color(28, 92, 163, 255),
 
+  RESPAWN_SCRIM_COLOR           = make_color(7, 11, 18, 255),
+  RESPAWN_SCRIM_OPACITY         = 0.96,
+  RESPAWN_PANEL_BG_COLOR        = make_color(16, 24, 39, 255),
+  RESPAWN_PANEL_BORDER_COLOR    = make_color(45, 63, 94, 255),
+  RESPAWN_TOP_BG_COLOR          = make_color(24, 35, 54, 255),
+  RESPAWN_MID_BG_COLOR          = make_color(19, 29, 46, 255),
+  RESPAWN_TXT_PRIMARY_COLOR     = make_color(244, 248, 255, 255),
+  RESPAWN_TXT_MUTED_COLOR       = make_color(180, 197, 220, 255),
+  RESPAWN_CD_NORMAL_COLOR       = make_color(255, 107, 99, 255),
+  RESPAWN_CD_PAUSED_COLOR       = make_color(255, 180, 67, 255),
+  RESPAWN_PROGRESS_BG_COLOR     = make_color(37, 52, 77, 255),
+  RESPAWN_PROGRESS_PAUSED_COLOR = make_color(245, 158, 11, 255),
+  RESPAWN_PAUSE_BORDER_COLOR    = make_color(245, 158, 11, 255),
+  RESPAWN_PAUSE_BG_COLOR        = make_color(58, 39, 16, 255),
+  RESPAWN_PAUSE_TXT_COLOR       = make_color(255, 229, 184, 255),
+  RESPAWN_CANCEL_BG_COLOR       = make_color(31, 102, 184, 255),
+  RESPAWN_CANCEL_PRESS_COLOR    = make_color(22, 77, 143, 255),
+  RESPAWN_CARD_BORDER_COLOR     = make_color(51, 72, 107, 255),
+  RESPAWN_CARD_BG_COLOR         = make_color(29, 42, 64, 255),
+  RESPAWN_CHARM_BORDER_COLOR    = make_color(78, 148, 228, 255),
+  RESPAWN_CHARM_BG_COLOR        = make_color(22, 45, 76, 255),
+  RESPAWN_CAPPED_BORDER_COLOR   = make_color(52, 168, 110, 255),
+  RESPAWN_CAPPED_BG_COLOR       = make_color(20, 48, 37, 255),
+  RESPAWN_TOTAL_BG_COLOR        = make_color(18, 27, 43, 255),
+  RESPAWN_TOTAL_TXT_COLOR       = make_color(255, 209, 102, 255),
+  RESPAWN_BUY_OPEN_BG_COLOR     = make_color(24, 56, 94, 255),
+  RESPAWN_BUY_OPEN_PRESS_COLOR  = make_color(18, 43, 74, 255),
+  RESPAWN_BUY_OPEN_TXT_COLOR    = make_color(157, 209, 255, 255),
+  RESPAWN_BUY_CAPPED_BG_COLOR   = make_color(20, 53, 40, 255),
+  RESPAWN_BUY_CAPPED_TXT_COLOR  = make_color(110, 231, 168, 255),
+  RESPAWN_LOSS_BORDER_COLOR     = make_color(224, 90, 82, 255),
+  RESPAWN_LOSS_BG_COLOR         = make_color(56, 27, 30, 255),
+  RESPAWN_LOSS_TITLE_COLOR      = make_color(255, 138, 128, 255),
+  RESPAWN_LOSS_BODY_COLOR       = make_color(245, 215, 213, 255),
+  RESPAWN_CTA_BLUE_BG_COLOR     = make_color(29, 98, 181, 255),
+  RESPAWN_CTA_BLUE_PRESS_COLOR  = make_color(21, 74, 138, 255),
+  RESPAWN_CTA_BLUE_TXT_COLOR    = make_color(255, 255, 255, 255),
+  RESPAWN_CTA_BLUE_SUB_COLOR    = make_color(232, 243, 255, 255),
+  RESPAWN_CTA_GOLD_BG_COLOR     = make_color(245, 176, 39, 255),
+  RESPAWN_CTA_GOLD_PRESS_COLOR  = make_color(201, 131, 20, 255),
+  RESPAWN_CTA_GOLD_TXT_COLOR    = make_color(28, 20, 6, 255),
+  RESPAWN_CTA_GOLD_SUB_COLOR    = make_color(38, 27, 8, 255),
+  RESPAWN_CTA_DISABLED_BG_COLOR = make_color(58, 69, 86, 255),
+
   FONT_HERO             = 52,
   FONT_TITLE            = 38,
   FONT_HUD_NUM          = 32,
@@ -654,31 +698,50 @@ function UiStyle.CreateModalShell(world, opts, api)
     closeSize = 36
   end
 
-  local mask = world:CreateUnit("EUIImage", {
+  -- 根节点使用不透明 EUILayout，将半透明 scrim 与实体 panel 拆为兄弟节点，避免父节点 Opacity 级联透底
+  local mask = world:CreateUnit("EUILayout", {
     Parent              = opts.parent,
     Name                = opts.maskName or ("mask_" .. baseName),
-    Image               = STYLE.ASSET_MASK,
-    Color               = to_color(resolved, STYLE.MASK_OVERLAY_COLOR),
-    StretchArea         = to_vec4(resolved, STYLE.SA_PANEL),
     Position            = to_vec2(resolved, sw * 0.5, sh * 0.5),
     Size                = to_vec2(resolved, sw, sh),
-    Opacity             = STYLE.MASK_OVERLAY_OPACITY,
-    TouchEnabled        = true,
-    SwallowTouchEnabled = true,
+    Opacity             = 1.0,
+    TouchEnabled        = false,
+    SwallowTouchEnabled = false,
     LocalZOrder         = opts.zOrder or 50,
     Visible             = (opts.visible ~= false),
   })
 
-  local panel = world:CreateUnit("EUIImage", {
+  local scrimOpacity = opts.scrimOpacity ~= nil and opts.scrimOpacity or STYLE.MASK_OVERLAY_OPACITY
+  local scrim = world:CreateUnit("EUIImage", {
+    Parent              = mask,
+    Name                = opts.scrimName or ("scrim_" .. baseName),
+    Image               = opts.scrimImage or STYLE.ASSET_MASK,
+    Color               = to_color(resolved, opts.scrimColor or STYLE.MASK_OVERLAY_COLOR),
+    StretchArea         = to_vec4(resolved, STYLE.SA_PANEL),
+    Position            = to_vec2(resolved, sw * 0.5, sh * 0.5),
+    Size                = to_vec2(resolved, sw, sh),
+    Opacity             = scrimOpacity,
+    TouchEnabled        = true,
+    SwallowTouchEnabled = true,
+    LocalZOrder         = 0,
+  })
+
+  local panelDesc = {
     Parent              = mask,
     Name                = opts.panelName or ("panel_" .. baseName),
     Image               = opts.modalImage or STYLE.ASSET_MODAL_LIGHT,
     StretchArea         = to_vec4(resolved, opts.stretchArea or STYLE.SA_MODAL),
     Position            = to_vec2(resolved, sw * 0.5, sh * 0.5),
     Size                = to_vec2(resolved, w, h),
+    Opacity             = 1.0,
     TouchEnabled        = true,
     SwallowTouchEnabled = true,
-  })
+    LocalZOrder         = 1,
+  }
+  if opts.panelColor ~= nil then
+    panelDesc.Color = to_color(resolved, opts.panelColor)
+  end
+  local panel = world:CreateUnit("EUIImage", panelDesc)
 
   local btnClose = world:CreateUnit("EUIButton", {
     Parent       = panel,
@@ -716,6 +779,7 @@ function UiStyle.CreateModalShell(world, opts, api)
 
   return {
     mask       = mask,
+    scrim      = scrim,
     panel      = panel,
     btnClose   = btnClose,
     titleLabel = titleLabel,

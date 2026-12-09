@@ -797,15 +797,34 @@ describe("blade100 client UiRespawnShopView", function()
     assert.is_nil(env.byName.badge_keepRecommend)
     assert.is_nil(env.byName.badge_deathPill)
 
-    assert.is_true(env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV].Disabled)
-    assert.are.equal("已满档", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV].ButtonText)
+    assert.are.equal("EUILayout", env.byName.mask_respawn.ClassName)
+    assert.is_near(1.0, env.byName.mask_respawn.Opacity, 1e-6)
+    assert.are.equal(UiStyle.STYLE.ASSET_SOLID, env.byName.scrim_respawn.Image)
+    assert.is_near(UiStyle.STYLE.RESPAWN_SCRIM_OPACITY, env.byName.scrim_respawn.Opacity, 1e-6)
+    assert.is_near(1.0, env.byName.panel_respawnShop.Opacity, 1e-6)
+    assert.are.equal(env.byName.mask_respawn, env.byName.panel_respawnShop.Parent)
+
+    local permLvBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV]
+    local permLvLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV]
+    assert.are.equal("EUIImage", permLvBtn.ClassName)
+    assert.are.equal("已满档", permLvLbl.Text)
+    assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, permLvBtn.Color.r)
     assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_LV])
 
-    assert.is_true(env.byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM].Disabled)
+    local charmBtn = env.byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM]
+    local charmLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM]
+    assert.are.equal("已满档", charmLbl.Text)
+    assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, charmBtn.Color.r)
     assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.RESPAWN_CHARM])
 
-    assert.is_false(env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].Disabled)
-    assert.are.equal("+1 永久强化", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].ButtonText)
+    local permCntBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
+    local permCntLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.PERM_CNT]
+    assert.are.equal("+1 永久强化", permCntLbl.Text)
+    assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, permCntBtn.Color.r)
+
+    permLvBtn.OnClicked:Fire("p1")
+    charmBtn.OnClicked:Fire("p1")
+    assert.are.equal(0, #boughtGoods)
 
     assert.is_true(view.nodes.topSection.Position.y > view.nodes.midSection.Position.y)
     assert.is_true(view.nodes.midSection.Position.y > view.nodes.bottomSection.Position.y)
@@ -821,6 +840,10 @@ describe("blade100 client UiRespawnShopView", function()
     local keepBtn = env.byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
     assert.is_nil(env.byName.panel_coinRespawnBorder)
     assert.is_nil(env.byName.panel_keepRespawnBorder)
+    assert.are.equal("EUIImage", coinBtn.ClassName)
+    assert.are.equal("EUIImage", keepBtn.ClassName)
+    assert.are.equal(UiStyle.STYLE.RESPAWN_CTA_BLUE_BG_COLOR.r, coinBtn.Color.r)
+    assert.are.equal(UiStyle.STYLE.RESPAWN_CTA_GOLD_BG_COLOR.r, keepBtn.Color.r)
     assert.is_true(coinBtn.Position.x < keepBtn.Position.x)
     assert.is_true(keepBtn.Size.x > coinBtn.Size.x)
     assert.are.equal("快速复活", env.byName.label_coinCardTitle.Text)
@@ -829,7 +852,7 @@ describe("blade100 client UiRespawnShopView", function()
     view:UpdateRespawn(rsNormal, hudStats)
     assert.are.equal(0, env.get_write_count("label_respawnCountdown", "Text"))
     assert.are.equal(0, env.get_write_count("bar_respawnProgress", "Percent"))
-    assert.are.equal(0, env.get_write_count("btn_shop_" .. Config.GOODS_ID.PERM_LV, "Disabled"))
+    assert.are.equal(0, env.get_write_count("btn_shop_" .. Config.GOODS_ID.PERM_LV, "Color"))
 
     local hudZeroLoss = {
       state = Config.PLAYER_STATE.DEAD,
@@ -860,7 +883,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.is_true(env.byName.panel_pauseLockBanner.Visible)
     assert.matches("11%.4s", env.byName.label_pauseLockText.Text)
     assert.is_nil(env.byName.label_pauseLockText.Text:find("支付暂停锁", 1, true))
-    assert.is_false(env.byName.btn_cancelPause.Disabled)
+    assert.are.equal(UiStyle.STYLE.RESPAWN_CANCEL_BG_COLOR.r, env.byName.btn_cancelPause.Color.r)
 
     env.byName.btn_cancelPause.OnClicked:Fire("p1")
     env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].OnClicked:Fire("p1")

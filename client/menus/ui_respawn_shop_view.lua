@@ -178,6 +178,18 @@ function UiRespawnShopView.new()
   return self
 end
 
+local function set_dirty_disabled(cache, key, disabled, btnHandle)
+  local flag = (disabled == true)
+  if cache[key] == flag then
+    return false
+  end
+  cache[key] = flag
+  if btnHandle and btnHandle.setDisabled then
+    btnHandle.setDisabled(flag)
+  end
+  return true
+end
+
 local function build_view(self, ctx)
   ctx = ctx or {}
   self.ctx = ctx
@@ -211,8 +223,15 @@ local function build_view(self, ctx)
     parent        = rootNode,
     name          = "respawn",
     maskName      = "mask_respawn",
+    scrimName     = "scrim_respawn",
     panelName     = "panel_respawnShop",
     closeBtnName  = "btn_closeRespawn",
+    scrimImage    = STYLE.ASSET_SOLID,
+    scrimColor    = STYLE.RESPAWN_SCRIM_COLOR,
+    scrimOpacity  = STYLE.RESPAWN_SCRIM_OPACITY,
+    modalImage    = STYLE.ASSET_SOLID,
+    panelColor    = STYLE.RESPAWN_PANEL_BG_COLOR,
+    stretchArea   = STYLE.SA_PANEL,
     sw            = sw,
     sh            = sh,
     w             = w,
@@ -230,6 +249,7 @@ local function build_view(self, ctx)
 
   local panel = shell.panel
   self.nodes.mask = shell.mask
+  self.nodes.scrim = shell.scrim
   self.nodes.panel = panel
 
   local topSec = resp.topSection
@@ -237,7 +257,7 @@ local function build_view(self, ctx)
     Parent       = panel,
     Name         = "panel_respawnTopSection",
     Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.RESPAWN_TOP_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, w * 0.5, topSec.y),
     Size         = UiStyle.ToVector2(api, innerW, topSec.h),
@@ -271,7 +291,7 @@ local function build_view(self, ctx)
     w            = leftColW,
     h            = 36 * scale,
     fontSize     = fsSub,
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.RESPAWN_TXT_PRIMARY_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
   }, api)
@@ -285,7 +305,7 @@ local function build_view(self, ctx)
     w            = leftColW,
     h            = 34 * scale,
     fontSize     = fsBody,
-    textColor    = STYLE.TXT_MUTED_COLOR,
+    textColor    = STYLE.RESPAWN_TXT_MUTED_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
   }, api)
@@ -299,7 +319,7 @@ local function build_view(self, ctx)
     w            = midColW,
     h            = 58 * scale,
     fontSize     = fsHero,
-    textColor    = STYLE.REFORGE_CRIMSON_COLOR,
+    textColor    = STYLE.RESPAWN_CD_NORMAL_COLOR,
     touchEnabled = false,
   }, api)
 
@@ -312,7 +332,7 @@ local function build_view(self, ctx)
     w            = midColW,
     h            = 28 * scale,
     fontSize     = fsBadge,
-    textColor    = STYLE.TXT_MUTED_COLOR,
+    textColor    = STYLE.RESPAWN_TXT_MUTED_COLOR,
     touchEnabled = false,
   }, api)
 
@@ -325,7 +345,7 @@ local function build_view(self, ctx)
     w            = rightColW,
     h            = 36 * scale,
     fontSize     = fsBody,
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.RESPAWN_TXT_PRIMARY_COLOR,
     hAlign       = hRight,
     touchEnabled = false,
   }, api)
@@ -339,7 +359,7 @@ local function build_view(self, ctx)
     w            = rightColW,
     h            = 32 * scale,
     fontSize     = fsBadge,
-    textColor    = STYLE.TXT_MUTED_COLOR,
+    textColor    = STYLE.RESPAWN_TXT_MUTED_COLOR,
     hAlign       = hRight,
     touchEnabled = false,
   }, api)
@@ -350,7 +370,8 @@ local function build_view(self, ctx)
   local progBg = world:CreateUnit("EUIImage", {
     Parent       = topPanel,
     Name         = "img_respawnProgressBg",
-    Image        = STYLE.ASSET_PROGRESS_BG,
+    Image        = STYLE.ASSET_SOLID,
+    Color        = UiStyle.ToColor(api, STYLE.RESPAWN_PROGRESS_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, innerW * 0.5, progY),
     Size         = UiStyle.ToVector2(api, progW, progH),
@@ -376,7 +397,7 @@ local function build_view(self, ctx)
     Parent       = topPanel,
     Name         = "panel_pauseLockBanner",
     Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.STUN_AMBER_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.RESPAWN_PAUSE_BORDER_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, innerW * 0.5, pauseH * 0.5 + 8 * scale),
     Size         = UiStyle.ToVector2(api, progW, pauseH),
@@ -388,7 +409,7 @@ local function build_view(self, ctx)
     Parent       = pauseBanner,
     Name         = "panel_pauseLockInner",
     Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PAUSE_BANNER_BG_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.RESPAWN_PAUSE_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, progW * 0.5, pauseH * 0.5),
     Size         = UiStyle.ToVector2(api, progW - 4, pauseH - 4),
@@ -420,41 +441,41 @@ local function build_view(self, ctx)
     w            = pauseTxtW,
     h            = pInH - 4,
     fontSize     = fsBadge,
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.RESPAWN_PAUSE_TXT_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
   }, api)
 
-  local cancelBtn = world:CreateUnit("EUIButton", {
-    Parent             = pauseInner,
-    Name               = "btn_cancelPause",
-    NormalImage        = STYLE.ASSET_BTN_BLUE,
-    PressImage         = STYLE.ASSET_BTN_BLUE,
-    DisableImage       = STYLE.ASSET_BTN_BLUE,
-    ButtonNormalColor  = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_COLOR),
-    ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_PRESS),
-    ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
-    StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-    Position           = UiStyle.ToVector2(api, pInW - cancelW * 0.5 - 8 * scale, pInH * 0.5),
-    Size               = UiStyle.ToVector2(api, cancelW, cancelH),
-    ButtonText         = "取消支付恢复",
-    ButtonTextColor    = UiStyle.ToColor(api, STYLE.TXT_ON_ACCENT_COLOR),
-    ButtonTextFontSize = fsBadge,
-    TouchEnabled       = true,
-  })
-  self.nodes.cancelPauseBtn = cancelBtn
-  bind_conn(self.conns, cancelBtn.OnClicked, function()
-    if self.ctx and self.ctx.onCancelPause then
-      self.ctx.onCancelPause()
-    end
-  end)
+  local cancelHandle = UiStyle.CreateColorBtn(world, {
+    parent        = pauseInner,
+    name          = "btn_cancelPause",
+    labelName     = "label_cancelPause",
+    x             = pInW - cancelW * 0.5 - 8 * scale,
+    y             = pInH * 0.5,
+    w             = cancelW,
+    h             = cancelH,
+    color         = STYLE.RESPAWN_CANCEL_BG_COLOR,
+    pressColor    = STYLE.RESPAWN_CANCEL_PRESS_COLOR,
+    disabledColor = STYLE.RESPAWN_CTA_DISABLED_BG_COLOR,
+    text          = "取消支付恢复",
+    textColor     = STYLE.RESPAWN_CTA_BLUE_TXT_COLOR,
+    fontSize      = fsBadge,
+    onClick       = function()
+      if self.ctx and self.ctx.onCancelPause then
+        self.ctx.onCancelPause()
+      end
+    end,
+  }, api)
+  append_conns(self.conns, cancelHandle.conns)
+  self.nodes.cancelPauseBtn = cancelHandle.root
+  self.nodes.cancelPauseHandle = cancelHandle
 
   local midSec = resp.midSection
   local midPanel = world:CreateUnit("EUIImage", {
     Parent       = panel,
     Name         = "panel_respawnMidSection",
     Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_BG_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.RESPAWN_MID_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, w * 0.5, midSec.y),
     Size         = UiStyle.ToVector2(api, innerW, midSec.h),
@@ -482,8 +503,8 @@ local function build_view(self, ctx)
     local cX = gridPad + colIdx * (cellW + gridGap) + cellW * 0.5
     local cY = midSec.h - gridPad - rowIdx * (cellH + gridGap) - cellH * 0.5
 
-    local defaultBorder = meta.isCharm and STYLE.CHARM_CARD_BORDER_COLOR or STYLE.WOOD_OUTER_COLOR
-    local defaultBg = meta.isCharm and STYLE.CHARM_CARD_BG_COLOR or STYLE.PARCHMENT_INSET_COLOR
+    local defaultBorder = meta.isCharm and STYLE.RESPAWN_CHARM_BORDER_COLOR or STYLE.RESPAWN_CARD_BORDER_COLOR
+    local defaultBg = meta.isCharm and STYLE.RESPAWN_CHARM_BG_COLOR or STYLE.RESPAWN_CARD_BG_COLOR
 
     local cardBorder = world:CreateUnit("EUIImage", {
       Parent       = midPanel,
@@ -533,7 +554,7 @@ local function build_view(self, ctx)
       w            = infoW,
       h            = 34 * scale,
       fontSize     = fsBody,
-      textColor    = STYLE.TXT_INK_COLOR,
+      textColor    = STYLE.RESPAWN_TXT_PRIMARY_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
     }, api)
@@ -547,7 +568,7 @@ local function build_view(self, ctx)
       w            = infoW,
       h            = 28 * scale,
       fontSize     = fsBadge,
-      textColor    = STYLE.TXT_MUTED_COLOR,
+      textColor    = STYLE.RESPAWN_TXT_MUTED_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
     }, api)
@@ -558,7 +579,7 @@ local function build_view(self, ctx)
       Parent       = cardBg,
       Name         = "panel_shopTotal_" .. goodsId,
       Image        = STYLE.ASSET_SOLID,
-      Color        = UiStyle.ToColor(api, STYLE.WOOD_MID_COLOR),
+      Color        = UiStyle.ToColor(api, STYLE.RESPAWN_TOTAL_BG_COLOR),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
       Position     = UiStyle.ToVector2(api, cW * 0.5, buyBtnH + 30 * scale),
       Size         = UiStyle.ToVector2(api, totalStripW, totalStripH),
@@ -573,35 +594,33 @@ local function build_view(self, ctx)
       w            = totalStripW - 14 * scale,
       h            = totalStripH,
       fontSize     = fsBadge,
-      textColor    = STYLE.CAP_BADGE_COLOR,
+      textColor    = STYLE.RESPAWN_TOTAL_TXT_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
     }, api)
 
     local btnOuterW = cW - 22 * scale
-    local buyBtn = world:CreateUnit("EUIButton", {
-      Parent             = cardBg,
-      Name               = "btn_shop_" .. goodsId,
-      NormalImage        = STYLE.ASSET_SOLID,
-      PressImage         = STYLE.ASSET_SOLID,
-      DisableImage       = STYLE.ASSET_SOLID,
-      ButtonNormalColor  = UiStyle.ToColor(api, STYLE.BTN_SHOP_SOFT_BG_COLOR),
-      ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_SHOP_SOFT_PRESS_COLOR),
-      ButtonDisableColor = UiStyle.ToColor(api, STYLE.CAPPED_CARD_BG_COLOR),
-      StretchArea        = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position           = UiStyle.ToVector2(api, cW * 0.5, buyBtnH * 0.5 + 10 * scale),
-      Size               = UiStyle.ToVector2(api, btnOuterW, buyBtnH),
-      ButtonText         = "+1 永久强化",
-      ButtonTextColor    = UiStyle.ToColor(api, STYLE.BTN_SHOP_SOFT_TXT_COLOR),
-      ButtonTextFontSize = fsBody,
-      TouchEnabled       = true,
-    })
-
-    bind_conn(self.conns, buyBtn.OnClicked, function()
-      if self.ctx and self.ctx.onBuyShopItem then
-        self.ctx.onBuyShopItem(goodsId)
-      end
-    end)
+    local buyHandle = UiStyle.CreateColorBtn(world, {
+      parent        = cardBg,
+      name          = "btn_shop_" .. goodsId,
+      labelName     = "label_shopBtn_" .. goodsId,
+      x             = cW * 0.5,
+      y             = buyBtnH * 0.5 + 10 * scale,
+      w             = btnOuterW,
+      h             = buyBtnH,
+      color         = STYLE.RESPAWN_BUY_OPEN_BG_COLOR,
+      pressColor    = STYLE.RESPAWN_BUY_OPEN_PRESS_COLOR,
+      disabledColor = STYLE.RESPAWN_BUY_CAPPED_BG_COLOR,
+      text          = "+1 永久强化",
+      textColor     = STYLE.RESPAWN_BUY_OPEN_TXT_COLOR,
+      fontSize      = fsBody,
+      onClick       = function()
+        if self.ctx and self.ctx.onBuyShopItem then
+          self.ctx.onBuyShopItem(goodsId)
+        end
+      end,
+    }, api)
+    append_conns(self.conns, buyHandle.conns)
 
     self.nodes.shopCards[goodsId] = {
       border         = cardBorder,
@@ -609,7 +628,9 @@ local function build_view(self, ctx)
       nameLabel      = nameLabel,
       tierLabel      = tierLabel,
       totalLabel     = totalLabel,
-      buyBtn         = buyBtn,
+      buyBtn         = buyHandle.root,
+      buyLabel       = buyHandle.label,
+      buyHandle      = buyHandle,
       defaultBorder  = defaultBorder,
       defaultBg      = defaultBg,
     }
@@ -624,7 +645,7 @@ local function build_view(self, ctx)
     Parent       = midPanel,
     Name         = "panel_lossCompareBorder",
     Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.LOSS_CARD_BORDER_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.RESPAWN_LOSS_BORDER_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, lossX, lossY),
     Size         = UiStyle.ToVector2(api, cellW, cellH),
@@ -634,7 +655,7 @@ local function build_view(self, ctx)
     Parent       = lossBorder,
     Name         = "panel_lossCompareCard",
     Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.LOSS_CARD_BG_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.RESPAWN_LOSS_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, cellW * 0.5, cellH * 0.5),
     Size         = UiStyle.ToVector2(api, cellW - 6, cellH - 6),
@@ -655,7 +676,7 @@ local function build_view(self, ctx)
     w            = lcW - 24 * scale,
     h            = 34 * scale,
     fontSize     = fsBody,
-    textColor    = STYLE.REFORGE_CRIMSON_COLOR,
+    textColor    = STYLE.RESPAWN_LOSS_TITLE_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
   }, api)
@@ -669,7 +690,7 @@ local function build_view(self, ctx)
     w            = lcW - 24 * scale,
     h            = math.max(60, lcH - 54 * scale),
     fontSize     = fsBadge,
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.RESPAWN_LOSS_BODY_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
   }, api)
@@ -692,29 +713,29 @@ local function build_view(self, ctx)
   local ctaH = botSec.h
   local iconSz = math.floor(38 * scale)
 
-  local coinBtn = world:CreateUnit("EUIButton", {
-    Parent             = botPanel,
-    Name               = "btn_shop_" .. GOODS_ID.COIN_RESPAWN,
-    NormalImage        = STYLE.ASSET_BTN_BLUE,
-    PressImage         = STYLE.ASSET_BTN_BLUE,
-    DisableImage       = STYLE.ASSET_BTN_BLUE,
-    ButtonNormalColor  = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_COLOR),
-    ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_PRESS),
-    ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
-    StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-    Position           = UiStyle.ToVector2(api, leftCtaW * 0.5, ctaH * 0.5),
-    Size               = UiStyle.ToVector2(api, leftCtaW, ctaH),
-    ButtonText         = "",
-    TouchEnabled       = true,
-  })
+  local coinHandle = UiStyle.CreateColorBtn(world, {
+    parent        = botPanel,
+    name          = "btn_shop_" .. GOODS_ID.COIN_RESPAWN,
+    x             = leftCtaW * 0.5,
+    y             = ctaH * 0.5,
+    w             = leftCtaW,
+    h             = ctaH,
+    color         = STYLE.RESPAWN_CTA_BLUE_BG_COLOR,
+    pressColor    = STYLE.RESPAWN_CTA_BLUE_PRESS_COLOR,
+    disabledColor = STYLE.RESPAWN_CTA_DISABLED_BG_COLOR,
+    stretchArea   = STYLE.SA_BTN,
+    onClick       = function()
+      if self.ctx and self.ctx.onBuyShopItem then
+        self.ctx.onBuyShopItem(GOODS_ID.COIN_RESPAWN)
+      end
+    end,
+  }, api)
+  append_conns(self.conns, coinHandle.conns)
+  local coinBtn = coinHandle.root
   self.nodes.coinCard = coinBtn
   self.nodes.autoBar = coinBtn
   self.nodes.coinBtn = coinBtn
-  bind_conn(self.conns, coinBtn.OnClicked, function()
-    if self.ctx and self.ctx.onBuyShopItem then
-      self.ctx.onBuyShopItem(GOODS_ID.COIN_RESPAWN)
-    end
-  end)
+  self.nodes.coinHandle = coinHandle
 
   local coinBtnW = leftCtaW
   local coinBtnH = ctaH
@@ -735,7 +756,7 @@ local function build_view(self, ctx)
     w            = coinBtnW - 88 * scale,
     h            = 44 * scale,
     fontSize     = fsSub,
-    textColor    = STYLE.TXT_ON_ACCENT_COLOR,
+    textColor    = STYLE.RESPAWN_CTA_BLUE_TXT_COLOR,
     touchEnabled = false,
   }, api)
   self.nodes.autoRespawnLabel = UiStyle.CreateLabel(world, {
@@ -747,32 +768,32 @@ local function build_view(self, ctx)
     w            = coinBtnW - 32 * scale,
     h            = 36 * scale,
     fontSize     = fsBadge,
-    textColor    = STYLE.TXT_ON_ACCENT_COLOR,
+    textColor    = STYLE.RESPAWN_CTA_BLUE_SUB_COLOR,
     touchEnabled = false,
   }, api)
 
-  local keepBtn = world:CreateUnit("EUIButton", {
-    Parent             = botPanel,
-    Name               = "btn_shop_" .. GOODS_ID.KEEP_RESPAWN,
-    NormalImage        = STYLE.ASSET_BTN_GOLD,
-    PressImage         = STYLE.ASSET_BTN_GOLD,
-    DisableImage       = STYLE.ASSET_BTN_GOLD,
-    ButtonNormalColor  = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_COLOR),
-    ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_PRESS),
-    ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
-    StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-    Position           = UiStyle.ToVector2(api, leftCtaW + ctaGap + rightCtaW * 0.5, ctaH * 0.5),
-    Size               = UiStyle.ToVector2(api, rightCtaW, ctaH),
-    ButtonText         = "",
-    TouchEnabled       = true,
-  })
+  local keepHandle = UiStyle.CreateColorBtn(world, {
+    parent        = botPanel,
+    name          = "btn_shop_" .. GOODS_ID.KEEP_RESPAWN,
+    x             = leftCtaW + ctaGap + rightCtaW * 0.5,
+    y             = ctaH * 0.5,
+    w             = rightCtaW,
+    h             = ctaH,
+    color         = STYLE.RESPAWN_CTA_GOLD_BG_COLOR,
+    pressColor    = STYLE.RESPAWN_CTA_GOLD_PRESS_COLOR,
+    disabledColor = STYLE.RESPAWN_CTA_DISABLED_BG_COLOR,
+    stretchArea   = STYLE.SA_BTN,
+    onClick       = function()
+      if self.ctx and self.ctx.onBuyShopItem then
+        self.ctx.onBuyShopItem(GOODS_ID.KEEP_RESPAWN)
+      end
+    end,
+  }, api)
+  append_conns(self.conns, keepHandle.conns)
+  local keepBtn = keepHandle.root
   self.nodes.keepCard = keepBtn
   self.nodes.keepBtn = keepBtn
-  bind_conn(self.conns, keepBtn.OnClicked, function()
-    if self.ctx and self.ctx.onBuyShopItem then
-      self.ctx.onBuyShopItem(GOODS_ID.KEEP_RESPAWN)
-    end
-  end)
+  self.nodes.keepHandle = keepHandle
 
   local keepBtnW = rightCtaW
   local keepBtnH = ctaH
@@ -793,7 +814,7 @@ local function build_view(self, ctx)
     w            = keepBtnW - 100 * scale,
     h            = 48 * scale,
     fontSize     = fsTitle,
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.RESPAWN_CTA_GOLD_TXT_COLOR,
     touchEnabled = false,
   }, api)
   self.nodes.keepDescLabel = UiStyle.CreateLabel(world, {
@@ -805,7 +826,7 @@ local function build_view(self, ctx)
     w            = keepBtnW - 36 * scale,
     h            = 38 * scale,
     fontSize     = fsBody,
-    textColor    = STYLE.TXT_INK_COLOR,
+    textColor    = STYLE.RESPAWN_CTA_GOLD_SUB_COLOR,
     touchEnabled = false,
   }, api)
 
@@ -870,7 +891,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   set_dirty_color(
     cache,
     "cdColor",
-    isPaused and STYLE.STUN_AMBER_COLOR or STYLE.REFORGE_CRIMSON_COLOR,
+    isPaused and STYLE.RESPAWN_CD_PAUSED_COLOR or STYLE.RESPAWN_CD_NORMAL_COLOR,
     isPaused and "paused" or "normal",
     nodes.countdownLabel,
     "TextColor",
@@ -893,7 +914,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   set_dirty_color(
     cache,
     "progressColor",
-    isPaused and STYLE.STUN_AMBER_COLOR or STYLE.HP_FILL_COLOR,
+    isPaused and STYLE.RESPAWN_PROGRESS_PAUSED_COLOR or STYLE.HP_FILL_COLOR,
     isPaused and "paused" or "normal",
     nodes.progressBar,
     "Color",
@@ -916,7 +937,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   if isPaused then
     local pauseText = string.format("支付中，倒计时已暂停（%.1fs，剩余 %ds）", pauseRemain, displaySec)
     set_dirty(cache, "pauseText", pauseText, nodes.pauseLockLabel, "Text")
-    set_dirty(cache, "cancelDisabled", false, nodes.cancelPauseBtn, "Disabled")
+    set_dirty_disabled(cache, "cancelDisabled", false, nodes.cancelPauseHandle)
   end
 
   local perm = rs.permStats or hud.permStats or {}
@@ -931,18 +952,23 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local lossToneKey = hasLoss and "loss" or "zero"
   set_dirty_color(
     cache, "lossBorderColor",
-    hasLoss and STYLE.LOSS_CARD_BORDER_COLOR or STYLE.CAPPED_CARD_BORDER_COLOR,
+    hasLoss and STYLE.RESPAWN_LOSS_BORDER_COLOR or STYLE.RESPAWN_CAPPED_BORDER_COLOR,
     lossToneKey, nodes.lossBorder, "Color", api
   )
   set_dirty_color(
     cache, "lossBgColor",
-    hasLoss and STYLE.LOSS_CARD_BG_COLOR or STYLE.CAPPED_CARD_BG_COLOR,
+    hasLoss and STYLE.RESPAWN_LOSS_BG_COLOR or STYLE.RESPAWN_CAPPED_BG_COLOR,
     lossToneKey, nodes.lossCard, "Color", api
   )
   set_dirty_color(
     cache, "lossTitleColor",
-    hasLoss and STYLE.REFORGE_CRIMSON_COLOR or STYLE.CAP_GREEN_COLOR,
+    hasLoss and STYLE.RESPAWN_LOSS_TITLE_COLOR or STYLE.RESPAWN_BUY_CAPPED_TXT_COLOR,
     lossToneKey, nodes.lossTitleLabel, "TextColor", api
+  )
+  set_dirty_color(
+    cache, "lossBodyColor",
+    hasLoss and STYLE.RESPAWN_LOSS_BODY_COLOR or STYLE.RESPAWN_TXT_MUTED_COLOR,
+    lossToneKey, nodes.keepLossLabel, "TextColor", api
   )
 
   local keepDescText
@@ -974,11 +1000,11 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
   local keepItem = byId[GOODS_ID.KEEP_RESPAWN]
   local keepDisabled = (keepItem and keepItem.disabled == true) or (not isDead)
-  set_dirty(cache, "keepDisabled", keepDisabled, nodes.keepBtn, "Disabled")
+  set_dirty_disabled(cache, "keepDisabled", keepDisabled, nodes.keepHandle)
 
   local coinItem = byId[GOODS_ID.COIN_RESPAWN]
   local coinDisabled = (coinItem and coinItem.disabled == true) or (not isDead)
-  set_dirty(cache, "coinDisabled", coinDisabled, nodes.coinBtn, "Disabled")
+  set_dirty_disabled(cache, "coinDisabled", coinDisabled, nodes.coinHandle)
 
   for _, goodsId in ipairs(SHOP_GOODS_ORDER) do
     local card = nodes.shopCards[goodsId]
@@ -1001,23 +1027,23 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
       set_dirty(cCache, "totalText", totalText, card.totalLabel, "Text")
 
       local capStateKey = (isCapped or isDisabled) and "capped" or "open"
-      set_dirty(cCache, "disabled", isDisabled, card.buyBtn, "Disabled")
-      set_dirty(cCache, "btnText", (isCapped or isDisabled) and "已满档" or "+1 永久强化", card.buyBtn, "ButtonText")
+      set_dirty_disabled(cCache, "disabled", isDisabled, card.buyHandle)
+      set_dirty(cCache, "btnText", (isCapped or isDisabled) and "已满档" or "+1 永久强化", card.buyLabel, "Text")
 
       set_dirty_color(
         cCache, "cardBorder",
-        (isCapped or isDisabled) and STYLE.CAPPED_CARD_BORDER_COLOR or card.defaultBorder,
+        (isCapped or isDisabled) and STYLE.RESPAWN_CAPPED_BORDER_COLOR or card.defaultBorder,
         capStateKey, card.border, "Color", api
       )
       set_dirty_color(
         cCache, "cardBg",
-        (isCapped or isDisabled) and STYLE.CAPPED_CARD_BG_COLOR or card.defaultBg,
+        (isCapped or isDisabled) and STYLE.RESPAWN_CAPPED_BG_COLOR or card.defaultBg,
         capStateKey, card.bg, "Color", api
       )
       set_dirty_color(
         cCache, "btnTxtColor",
-        (isCapped or isDisabled) and STYLE.CAP_GREEN_COLOR or STYLE.BTN_SHOP_SOFT_TXT_COLOR,
-        capStateKey, card.buyBtn, "ButtonTextColor", api
+        (isCapped or isDisabled) and STYLE.RESPAWN_BUY_CAPPED_TXT_COLOR or STYLE.RESPAWN_BUY_OPEN_TXT_COLOR,
+        capStateKey, card.buyLabel, "TextColor", api
       )
     end
   end

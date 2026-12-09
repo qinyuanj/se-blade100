@@ -1809,7 +1809,8 @@ local function update_leader_arrow_instance(self, arrowSpec)
   local layout = self.layout
   local scale = layout.scale
 
-  if type(arrowSpec) ~= "table" or arrowSpec.visible ~= true then
+  self._lastArrowSpec = arrowSpec
+  if self._combatHudSuppressed == true or type(arrowSpec) ~= "table" or arrowSpec.visible ~= true then
     if cache.arrowVisible ~= false or cache.arrowDistVisible ~= false then
       set_visible(cache, "arrowVisible", nodes.img_leaderArrow, false)
       set_opacity(cache, "arrowOpacity", nodes.img_leaderArrow, 0.0)
@@ -2076,6 +2077,28 @@ end
 
 function UiHudView:IsStatsExpanded()
   return self._statsExpanded == true
+end
+
+function UiHudView:SetCombatHudSuppressed(suppressed)
+  if not self.initialized then
+    return false
+  end
+  local flag = (suppressed == true)
+  self._combatHudSuppressed = flag
+  set_visible(self.cache, "combatHudVisible", self.nodes.panel_combatHud, not flag)
+  if flag then
+    set_visible(self.cache, "arrowVisible", self.nodes.img_leaderArrow, false)
+    set_opacity(self.cache, "arrowOpacity", self.nodes.img_leaderArrow, 0.0)
+    set_visible(self.cache, "arrowDistVisible", self.nodes.bg_leaderArrowDist, false)
+    set_opacity(self.cache, "arrowDistOpacity", self.nodes.bg_leaderArrowDist, 0.0)
+  elseif self._lastArrowSpec ~= nil then
+    update_leader_arrow_instance(self, self._lastArrowSpec)
+  end
+  return flag
+end
+
+function UiHudView:IsCombatHudSuppressed()
+  return self._combatHudSuppressed == true
 end
 
 function UiHudView:Step(now, dt)
