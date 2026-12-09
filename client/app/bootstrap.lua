@@ -358,6 +358,8 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
       else
         hs = hudState:now()
       end
+      local isRespawnVisible = (rs ~= nil and rs.visible == true)
+      safe_view_call("HudView", hudView.SetCombatHudSuppressed, hudView, isRespawnVisible)
       safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, hs)
     end))
 

@@ -443,17 +443,19 @@ describe("blade100 client visual tiers & HUD controller", function()
       permRespawnCharmCount = 12,
     })
     assert.is_true(byName.mask_respawn.Visible)
+    assert.is_false(byName.panel_combatHud.Visible)
     assert.matches("8s", byName.label_respawnCountdown.Text)
     local btnPermLv = byName["btn_shop_" .. Config.GOODS_ID.PERM_LV]
     local btnCharm = byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM]
     local btnPermCnt = byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
     local btnKeep = byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
-    assert.is_true(btnPermLv.Disabled)
-    assert.is_true(btnCharm.Disabled)
-    assert.is_false(btnPermCnt.Disabled)
-    assert.is_false(btnKeep.Disabled)
+    assert.are.equal("已满档", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV].Text)
+    assert.are.equal("已满档", byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM].Text)
+    assert.are.equal("+1 永久强化", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("EUIImage", btnKeep.ClassName)
 
     btnPermLv.OnClicked:Fire(localPlayer)
+    btnCharm.OnClicked:Fire(localPlayer)
     assert.are.equal(0, #purchasePanels)
 
     btnPermCnt.OnClicked:Fire(localPlayer)
@@ -466,6 +468,21 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, sentIntents[2].goodsId)
     assert.are.equal(2, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, purchasePanels[2].goodsId)
+
+    frameSignal:Fire()
+    assert.is_false(leaderArrow.Visible)
+
+    stateSignal:Fire({
+      kind = "respawn_state",
+      serverTime = 11.0,
+      visible = false,
+      state = Config.PLAYER_STATE.ALIVE,
+      respawnRemain = 0.0,
+      respawnTotal = 0.0,
+      displaySeconds = 0,
+    })
+    assert.is_false(byName.mask_respawn.Visible)
+    assert.is_true(byName.panel_combatHud.Visible)
 
     frameSignal:Fire()
     assert.is_true(leaderArrow.Visible)
