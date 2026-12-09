@@ -25,6 +25,11 @@ local VALID_TABS = {
 
 local RANK_SILVER_COLOR = { r = 192, g = 204, b = 218, a = 255, _euiKind = "Color" }
 local RANK_BRONZE_COLOR = { r = 205, g = 138, b = 72,  a = 255, _euiKind = "Color" }
+local ROW_ODD_BG_COLOR = { r = 246, g = 250, b = 255, a = 255, _euiKind = "Color" }
+local ROW_EVEN_BG_COLOR = { r = 236, g = 243, b = 252, a = 255, _euiKind = "Color" }
+local ROW_TOP1_BG_COLOR = { r = 255, g = 246, b = 238, a = 255, _euiKind = "Color" }
+local ROW_TOP1_ACCENT_COLOR = { r = 232, g = 148, b = 96, a = 255, _euiKind = "Color" }
+local ROW_SELF_ACCENT_COLOR = { r = 240, g = 192, b = 96, a = 255, _euiKind = "Color" }
 
 local scaled_font = EuiPrimitives.scaled_font
 local to_int = EuiPrimitives.to_trunc_int
@@ -137,12 +142,10 @@ local function render_board(self)
     set_dirty(cache, "emptyHintVisible", false, nodes.emptyHintLabel, "Visible")
 
     local isCoin = (tab == "coin")
-    local titleTxt = isCoin and "投币榜 (Coin) · 蛋仔平台原生榜单" or "贡献榜 (Contribution) · 蛋仔平台原生榜单"
-    local descTxt = string.format(
-      "根据 LeaderboardStore 契约（mode = \"platform_default\"），%s由蛋仔派对平台侧直接托管统计与展示。\n点击下方按钮将调用平台原生榜单入口。",
-      isCoin and "投币榜" or "贡献榜"
-    )
-    local btnTxt = isCoin and "打开平台原生投币榜" or "打开平台原生贡献榜"
+    local boardLabel = isCoin and "投币榜" or "贡献榜"
+    local titleTxt = boardLabel
+    local descTxt = string.format("%s由平台统一统计，点击下方按钮查看完整榜单。", boardLabel)
+    local btnTxt = "查看" .. boardLabel
     local iconImg = isCoin and STYLE.ASSET_GOLD_BEAN or STYLE.ASSET_TROPHY
     set_dirty(cache, "platformTitle", titleTxt, nodes.platformTitleLabel, "Text")
     set_dirty(cache, "platformDesc", descTxt, nodes.platformDescLabel, "Text")
@@ -171,8 +174,8 @@ local function render_board(self)
   end
 
   local scopeHintTxt = isRoom
-    and "本局每 3.0s 同步 · 自身行高亮"
-    or "全服 60s 节流刷新 · 缺省昵称自动兜底"
+    and "本局战绩排行"
+    or "全服历史排行"
   set_dirty(cache, "scopeHint", scopeHintTxt, nodes.scopeHintLabel, "Text")
 
   local rows = resolve_board_rows(boardState, tab, scope)
@@ -205,14 +208,28 @@ local function render_board(self)
       local scoreText = string.format("%d %s", to_int(row.score), scoreUnit)
 
       local isLeaderRow = (rankNum == 1 and tab == "kill" and isRoom) or (row.isLeader == true)
-      local tagText = isLeaderRow and "榜首悬赏中" or ("ID:" .. uidStr)
+      local tagText = ""
+      local tagColor = STYLE.TXT_MUTED_COLOR
+      local tagColorTag = "muted"
+      if isLeaderRow then
+        tagText = "本局领主"
+        tagColor = STYLE.LEADER_RED_COLOR
+        tagColorTag = "leader"
+      elseif isSelf then
+        tagText = "我"
+        tagColor = STYLE.BTN_CTA_GOLD_PRESS
+        tagColorTag = "self"
+      end
 
-      local bgTag = isSelf and "self" or ((rankNum == 1) and "top1" or "normal")
-      local bgColor = isSelf and STYLE.ROW_SELF_BG_COLOR or STYLE.PARCHMENT_INSET_COLOR
+      local isEvenRow = (i % 2 == 0)
+      local baseRowColor = isEvenRow and ROW_EVEN_BG_COLOR or ROW_ODD_BG_COLOR
+      local baseRowTag = isEvenRow and "even" or "odd"
+      local bgTag = isSelf and "self" or ((rankNum == 1) and "top1" or baseRowTag)
+      local bgColor = isSelf and STYLE.ROW_SELF_BG_COLOR or ((rankNum == 1) and ROW_TOP1_BG_COLOR or baseRowColor)
       set_dirty_color(rCache, "bgColor", bgColor, bgTag, rNode.bg, "Color", api)
 
-      local borderTag = isSelf and "self" or ((rankNum == 1) and "top1" or "normal")
-      local borderColor = isSelf and STYLE.BTN_CTA_GOLD_COLOR or ((rankNum == 1) and STYLE.LEADER_RED_COLOR or STYLE.BORDER_WARM_COLOR)
+      local borderTag = isSelf and "self" or ((rankNum == 1) and "top1" or baseRowTag)
+      local borderColor = isSelf and ROW_SELF_ACCENT_COLOR or ((rankNum == 1) and ROW_TOP1_ACCENT_COLOR or baseRowColor)
       set_dirty_color(rCache, "borderColor", borderColor, borderTag, rNode.border, "Color", api)
 
       local rankColor = STYLE.TXT_INK_COLOR
@@ -253,8 +270,8 @@ local function render_board(self)
       set_dirty_color(
         rCache,
         "tagColor",
-        isLeaderRow and STYLE.LEADER_RED_COLOR or STYLE.TXT_MUTED_COLOR,
-        isLeaderRow and "leader" or "muted",
+        tagColor,
+        tagColorTag,
         rNode.tagLabel,
         "TextColor",
         api
@@ -448,7 +465,7 @@ local function build_view(self, ctx)
   self.nodes.scopeHintLabel = UiStyle.CreateLabel(world, {
     parent       = scopeBar,
     name         = "label_scopeHint",
-    text         = "本局每 3.0s 同步 · 自身行高亮",
+    text         = "本局战绩排行",
     x            = innerW - 12 * scale - hintW * 0.5,
     y            = scopeBarH * 0.5,
     w            = hintW,
@@ -470,7 +487,7 @@ local function build_view(self, ctx)
     BackgroundOpacity   = 0,
     Position            = UiStyle.ToVector2(api, w * 0.5, listCenterY),
     Size                = UiStyle.ToVector2(api, innerW, listH),
-    ItemsMargin         = math.floor(6 * scale),
+    ItemsMargin         = math.floor(4 * scale),
     BounceEnabled       = true,
     ClippingEnabled     = true,
     ScrollEnabled       = true,
@@ -489,11 +506,12 @@ local function build_view(self, ctx)
   local rowW = innerW - 4
   local actualRowH = math.max(34, math.floor(rowH))
   for i = 1, MAX_ROWS do
+    local initRowColor = (i % 2 == 0) and ROW_EVEN_BG_COLOR or ROW_ODD_BG_COLOR
     local border = world:CreateUnit("EUIImage", {
       Parent       = listView,
       Name         = "row_board_" .. tostring(i),
       Image        = STYLE.ASSET_SOLID,
-      Color        = UiStyle.ToColor(api, STYLE.BORDER_WARM_COLOR),
+      Color        = UiStyle.ToColor(api, initRowColor),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
       Position     = UiStyle.ToVector2(api, 0, 0),
       Size         = UiStyle.ToVector2(api, rowW, actualRowH),
@@ -505,15 +523,15 @@ local function build_view(self, ctx)
       Parent       = border,
       Name         = "row_boardBg_" .. tostring(i),
       Image        = STYLE.ASSET_SOLID,
-      Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
+      Color        = UiStyle.ToColor(api, initRowColor),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
       Position     = UiStyle.ToVector2(api, rowW * 0.5, actualRowH * 0.5),
-      Size         = UiStyle.ToVector2(api, rowW - 4, actualRowH - 4),
+      Size         = UiStyle.ToVector2(api, rowW - 2, actualRowH - 2),
       TouchEnabled = false,
     })
 
-    local rW = rowW - 4
-    local rH = actualRowH - 4
+    local rW = rowW - 2
+    local rH = actualRowH - 2
     local iconSz = math.min(math.floor(24 * scale), rH - 6)
     local rankIcon = world:CreateUnit("EUIImage", {
       Parent       = rowBg,
@@ -642,7 +660,7 @@ local function build_view(self, ctx)
   self.nodes.platformTitleLabel = UiStyle.CreateLabel(world, {
     parent       = platPanel,
     name         = "label_platformBoardTitle",
-    text         = "贡献榜 · 蛋仔平台原生榜单",
+    text         = "贡献榜",
     x            = innerW * 0.5,
     y            = platH * 0.56,
     w            = innerW - 40 * scale,
@@ -655,7 +673,7 @@ local function build_view(self, ctx)
   self.nodes.platformDescLabel = UiStyle.CreateLabel(world, {
     parent       = platPanel,
     name         = "label_platformBoardDesc",
-    text         = "由蛋仔派对平台侧直接托管统计与展示。",
+    text         = "贡献榜由平台统一统计，点击下方按钮查看完整榜单。",
     x            = innerW * 0.5,
     y            = platH * 0.39,
     w            = innerW - 80 * scale,
@@ -679,7 +697,7 @@ local function build_view(self, ctx)
     StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
     Position           = UiStyle.ToVector2(api, innerW * 0.5, platH * 0.18),
     Size               = UiStyle.ToVector2(api, openPlatBtnW, openPlatBtnH),
-    ButtonText         = "打开平台原生榜单",
+    ButtonText         = "查看贡献榜",
     ButtonTextColor    = UiStyle.ToColor(api, STYLE.TXT_INK_COLOR),
     ButtonTextFontSize = fsBody,
     TouchEnabled       = true,

@@ -196,6 +196,7 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.is_false(panel:GetExpanded())
     assert.is_true(btnToggle.Visible)
     assert.is_false(drawer.Visible)
+    assert.are.equal("--", env.byName.label_gmStatus.Text)
 
     btnToggle.OnClicked:Fire("p1")
     assert.is_true(panel:GetExpanded())
@@ -206,6 +207,7 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.is_false(panel:GetExpanded())
     assert.is_true(btnToggle.Visible)
     assert.is_false(drawer.Visible)
+    assert.are.equal("--", env.byName.label_gmStatus.Text)
 
     panel:ToggleExpanded()
     assert.is_true(panel:GetExpanded())

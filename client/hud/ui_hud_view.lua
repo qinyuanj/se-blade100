@@ -114,7 +114,7 @@ local FX_FORMATTERS = {
         return ev.msg, 1.8, true, "悬赏"
       end
       if ev.overflow then
-        return "击杀榜首悬赏！已满血满刀（溢出属性补偿）", 1.8, true, "悬赏"
+        return "击杀榜首悬赏！已满血满刀（属性已满回复）", 1.8, true, "悬赏"
       end
       local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
       return "击杀榜首悬赏！满血满刀 + " .. label, 1.8, true, "悬赏"
@@ -122,14 +122,14 @@ local FX_FORMATTERS = {
   end,
   player_kill = function(ev, localId)
     if is_for_local(ev.killerId, localId) then
-      return ev.msg or (ev.isDoubleKill and "同帧双杀！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
+      return ev.msg or (ev.isDoubleKill and "双杀！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
     elseif is_for_local(ev.victimId, localId) then
-      return ev.msg or (ev.isDoubleKill and "同帧双杀！已被击败" or "已被击败！"), 1.8, true, "阵亡"
+      return ev.msg or (ev.isDoubleKill and "同归于尽！已被击败" or "已被击败！"), 1.8, true, "阵亡"
     end
   end,
   keep_respawn_restored = function(ev, localId)
     if is_for_local(ev.userId, localId) then
-      return ev.msg or "网络延迟保级补恢复：已从死亡快照恢复局内属性与满血满刀！", 1.8, true, "保级"
+      return ev.msg or "保级复活成功：已恢复本局属性与满血满刀", 1.8, true, "保级"
     end
   end,
   control_applied = function(ev, localId)
@@ -207,7 +207,7 @@ local FX_FORMATTERS = {
         return ev.msg, 1.5, false, nil
       end
       if ev.overflow then
-        return str_format("灵魂球溢出补偿：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
+        return str_format("属性已满：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
       end
       local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
       return "拾取灵魂强化球：" .. label, 1.5, false, nil
@@ -307,7 +307,7 @@ function UiHudView.new()
   self._localUserId = nil
   self._bannerExpireAt = nil
   self._bannerRemain = 0
-  self._statsExpanded = true
+  self._statsExpanded = false
   self._juice = nil
   self.lastHudStats = nil
   return self
@@ -389,7 +389,7 @@ local function init_instance(self, ctx)
   self._localUserId = ctx.localUserId
   self._bannerExpireAt = nil
   self._bannerRemain = 0
-  self._statsExpanded = true
+  self._statsExpanded = false
   self._juice = nil
   self.lastHudStats = nil
 
@@ -816,7 +816,7 @@ local function init_instance(self, ctx)
     h            = toggleH,
     color        = STYLE.WOOD_MID_COLOR,
     pressColor   = STYLE.PARCHMENT_INSET_COLOR,
-    text         = "属性面板 ▲",
+    text         = "属性面板 ▼",
     textColor    = STYLE.TXT_INK_COLOR,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
     stretchArea  = STYLE.SA_PANEL,
@@ -849,13 +849,13 @@ local function init_instance(self, ctx)
     y            = hud.statsPanelCenter.y,
     w            = gridW,
     h            = gridH,
-    visible      = true,
+    visible      = false,
     touchEnabled = false,
     zOrder       = 11,
   })
   self.nodes.panel_statsGrid = panelStatsGrid
-  self.cache.statsExpanded = true
-  self.cache.statsToggleText = "属性面板 ▲"
+  self.cache.statsExpanded = false
+  self.cache.statsToggleText = "属性面板 ▼"
 
   self.nodes.statPanels = {}
   self.nodes.statLabels = {}
@@ -1026,7 +1026,7 @@ local function init_instance(self, ctx)
     touchEnabled = false,
     zOrder       = 3,
   }, api)
-  local keyBadgeW, keyBadgeH = 48 * scale, 28 * scale
+  local keyBadgeW, keyBadgeH = 28 * scale, 22 * scale
   local badgeHeldKey = create_image(world, api, {
     parent       = btnUseHeldItem,
     name         = "badge_heldKey",
@@ -1037,19 +1037,20 @@ local function init_instance(self, ctx)
     y            = itemH - keyBadgeH * 0.5 - 6 * scale,
     w            = keyBadgeW,
     h            = keyBadgeH,
+    opacity      = 0.72,
     touchEnabled = false,
     zOrder       = 4,
   })
   UiStyle.CreateLabel(world, {
     parent       = badgeHeldKey,
     name         = "label_heldKey",
-    text         = "[E]",
+    text         = "E",
     x            = keyBadgeW * 0.5,
     y            = keyBadgeH * 0.5,
     w            = keyBadgeW,
     h            = keyBadgeH,
     fontSize     = scale_font(STYLE.FONT_MICRO, scale),
-    textColor    = STYLE.SHIELD_GOLD_COLOR,
+    textColor    = STYLE.TXT_ON_ACCENT_COLOR,
     touchEnabled = false,
   }, api)
 
@@ -1253,6 +1254,7 @@ local function init_instance(self, ctx)
     touchEnabled = false,
   })
   local fxTagW = 54 * scale
+  -- 保留标签节点句柄供兼容引用，默认隐藏避免与横幅正文前缀重复
   local badgeFxTag = create_image(world, api, {
     parent       = fxInner,
     name         = "badge_fxBannerTag",
@@ -1263,6 +1265,7 @@ local function init_instance(self, ctx)
     y            = (fxH - 6 * scale) * 0.5,
     w            = fxTagW,
     h            = 24 * scale,
+    visible      = false,
     touchEnabled = false,
   })
   local labelFxTag = UiStyle.CreateLabel(world, {
@@ -1281,13 +1284,12 @@ local function init_instance(self, ctx)
     parent       = fxInner,
     name         = "label_fxBanner",
     text         = "",
-    x            = (fxW - 6 * scale + fxTagW + 10 * scale) * 0.5,
+    x            = (fxW - 6 * scale) * 0.5,
     y            = (fxH - 6 * scale) * 0.5,
-    w            = fxW - fxTagW - 28 * scale,
+    w            = fxW - 24 * scale,
     h            = fxH - 8 * scale,
     fontSize     = scale_font(STYLE.FONT_BADGE, scale),
     textColor    = STYLE.TXT_INK_COLOR,
-    hAlign       = hAlignLeft,
     touchEnabled = false,
   }, api)
   self.nodes.panel_fxBanner = panelFxBanner
@@ -1885,8 +1887,7 @@ local function update_mini_board_instance(self, leaderState, boardState, localUs
     if row then
       local uidStr = tostring(row.userId or "")
       local name = (row.name ~= nil and row.name ~= "") and tostring(row.name) or ("UID:" .. uidStr)
-      local crown = (row.isLeader or i == 1) and "👑 " or ""
-      text = str_format("#%d %s%s · %d杀", to_int(row.rank, i), crown, name, to_int(row.score, 0))
+      text = str_format("#%d %s · %d杀", to_int(row.rank, i), name, to_int(row.score, 0))
       if localUidStr and uidStr == localUidStr then
         textColor = STYLE.CAP_BADGE_COLOR
       elseif i == 1 then
@@ -1895,7 +1896,7 @@ local function update_mini_board_instance(self, leaderState, boardState, localUs
     elseif i == 1 and type(leaderState) == "table" and leaderState.userId ~= nil then
       local uidStr = tostring(leaderState.userId)
       local name = (leaderState.name ~= nil and leaderState.name ~= "") and tostring(leaderState.name) or ("UID:" .. uidStr)
-      text = str_format("#1 👑 %s · %d杀", name, to_int(leaderState.killCount, 0))
+      text = str_format("#1 %s · %d杀", name, to_int(leaderState.killCount, 0))
       textColor = STYLE.LEADER_RED_COLOR
     else
       text = str_format("#%d --", i)

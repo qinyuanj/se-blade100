@@ -93,7 +93,7 @@ local STYLE = {
   APPROX_SHADOW_COLOR   = make_color(20, 12, 6, 115),
 
   BORDER_DARK_COLOR     = make_color(124, 145, 176, 255),
-  BORDER_WARM_COLOR     = make_color(166, 114, 65, 255),
+  BORDER_WARM_COLOR     = make_color(148, 170, 200, 255),
   TAB_BG_DEEP_COLOR     = make_color(223, 231, 243, 255),
   TAB_BG_RISE_COLOR     = make_color(255, 255, 255, 255),
   TAB_ACCENT_BAR_COLOR  = make_color(240, 168, 40, 255),
@@ -264,8 +264,8 @@ UiStyle.HELD_CAST_TIPS = {
 }
 
 UiStyle.CONTROL_TIPS = {
-  stun = "受到震撼弹眩晕，无法移动跳跃或使用道具！",
-  slow = "受到冰雪球减速，移动速度降低 50%！",
+  stun = "被震撼弹眩晕",
+  slow = "被冰雪球减速",
 }
 
 local UPGRADE_ID_BY_TYPE = {
@@ -329,7 +329,7 @@ function UiStyle.FormatIceBreakTip(ev)
     return nil
   end
   if ev.overflow then
-    return string.format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
+    return string.format("属性已满：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
   end
   local kind = ev.rewardKind
   if kind == "held" then
@@ -352,7 +352,7 @@ function UiStyle.FormatLootPickupTip(ev)
     return nil
   end
   if ev.overflow then
-    return string.format("属性满配溢出补偿：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
+    return string.format("属性已满：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
   end
   local kind = ev.rewardKind
   if kind == "held" then
