@@ -185,6 +185,13 @@ local function render_board(self)
 
   local roomNameById = collect_room_names(boardState)
   local localUidStr = (localUserId ~= nil) and tostring(localUserId) or nil
+  local leaderUidStr = nil
+  if isRoom and type(boardState) == "table" then
+    local luid = boardState.leaderUserId or (boardState.leader and boardState.leader.userId)
+    if luid ~= nil then
+      leaderUidStr = tostring(luid)
+    end
+  end
   local scoreUnit = (tab == "kill") and "击杀" or "复活"
 
   for i = 1, MAX_ROWS do
@@ -207,12 +214,19 @@ local function render_board(self)
       local nameText = isSelf and (displayName .. " (你)") or displayName
       local scoreText = string.format("%d %s", to_int(row.score), scoreUnit)
 
-      local isLeaderRow = (rankNum == 1 and tab == "kill" and isRoom) or (row.isLeader == true)
+      local isLeaderRow = false
+      if isRoom then
+        if row.isLeader ~= nil then
+          isLeaderRow = (row.isLeader == true)
+        elseif leaderUidStr ~= nil then
+          isLeaderRow = (uidStr == leaderUidStr)
+        end
+      end
       local tagText = ""
       local tagColor = STYLE.TXT_MUTED_COLOR
       local tagColorTag = "muted"
       if isLeaderRow then
-        tagText = "本局领主"
+        tagText = "榜首"
         tagColor = STYLE.LEADER_RED_COLOR
         tagColorTag = "leader"
       elseif isSelf then

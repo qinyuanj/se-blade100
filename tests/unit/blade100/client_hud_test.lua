@@ -141,7 +141,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     for i = 1, #tips do
       assert.is_nil(tips[i].msg:find("破冰", 1, true))
     end
-    assert.are.equal("拾取强化：刀子数量+1", tips[1].msg)
+    assert.are.equal("拾取强化：刀数+1", tips[1].msg)
     assert.are.equal("拾取道具：震撼弹（替换冰雪球）", tips[2].msg)
   end)
 

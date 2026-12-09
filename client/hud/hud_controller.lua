@@ -127,7 +127,7 @@ function HudController:request_use_held_item(dir)
   end
   if s.state == Config.PLAYER_STATE.DEAD then
     if self.host.show_tips then
-      self.host.show_tips("死亡状态无法使用道具", 1.2)
+      self.host.show_tips("阵亡状态无法使用道具", 1.2)
     end
     return false, "dead"
   end

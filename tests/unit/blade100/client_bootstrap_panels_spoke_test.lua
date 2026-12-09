@@ -504,7 +504,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     renderer.views.leaderboard:Open("kill")
 
     assert.are.equal("本局战绩排行", fx.byName.label_scopeHint.Text)
-    assert.are.equal("本局领主", fx.byName.label_rowTag_1.Text)
+    assert.are.equal("榜首", fx.byName.label_rowTag_1.Text)
     assert.are.equal("我", fx.byName.label_rowTag_2.Text)
     assert.are.equal("", fx.byName.label_rowTag_3.Text)
     assert.are.equal(fx.byName.row_boardBg_3.Color.r, fx.byName.row_board_3.Color.r)

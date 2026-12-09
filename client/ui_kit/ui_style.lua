@@ -284,12 +284,12 @@ UiStyle.HELD_ITEM_META = {
 
 UiStyle.UPGRADE_LABELS = {
   blade_level  = "刀攻耐久+10",
-  blade_count  = "刀子数量+1",
-  blade_speed  = "刀子转速+20°/s",
-  blade_length = "刀子长度+0.5m",
-  walk_speed   = "移动速度+10%",
+  blade_count  = "刀数+1",
+  blade_speed  = "转速+20°/s",
+  blade_length = "刀长+0.5m",
+  walk_speed   = "移速+10%",
   max_health   = "生命上限+30",
-  shield       = "无敌保护罩+10s",
+  shield       = "护盾+10s",
   heal_all     = "恢复所有生命",
 }
 
@@ -348,7 +348,7 @@ function UiStyle.ResolveRewardLabel(ev, kindOverride)
     if type(rewardId) == "string" and rewardId ~= "" then
       return rewardId
     end
-    return "主动道具"
+    return "道具"
   end
 
   if kind == "upgrade" then
@@ -360,7 +360,7 @@ function UiStyle.ResolveRewardLabel(ev, kindOverride)
     if type(rewardId) == "string" and rewardId ~= "" then
       return rewardId
     end
-    return "强化道具"
+    return "强化"
   end
 
   return (rewardId ~= nil and (UiStyle.HELD_ITEM_LABELS[rewardId] or UiStyle.UPGRADE_LABELS[rewardId]))
@@ -380,7 +380,7 @@ function UiStyle.FormatIceBreakTip(ev)
     local label = UiStyle.ResolveRewardLabel(ev, "held")
     if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
       local prevLabel = UiStyle.HELD_ITEM_LABELS[ev.replacedHeldItem] or tostring(ev.replacedHeldItem)
-      return "获得持有道具：" .. label .. "（替换" .. prevLabel .. "）"
+      return "获得道具：" .. label .. "（替换" .. prevLabel .. "）"
     end
     return "破冰掉落：" .. label
   end
@@ -428,7 +428,7 @@ UiStyle.STAT_META = {
     key        = "cnt",
     capKey     = "bladeCount",
     permKey    = "cnt",
-    label      = "刀子数量",
+    label      = "刀数上限",
     shortLabel = "刀数",
     icon       = "official://image/15156",
     maxLabel   = string.format("%d把", Config.MAX_BLADE_COUNT),
@@ -437,7 +437,7 @@ UiStyle.STAT_META = {
     key        = "spd",
     capKey     = "bladeSpeed",
     permKey    = "spd",
-    label      = "刀阵转速",
+    label      = "转速",
     shortLabel = "转速",
     icon       = "official://image/14225",
     maxLabel   = string.format("%d°/s", Config.MAX_BLADE_SPEED_DEG),
@@ -446,7 +446,7 @@ UiStyle.STAT_META = {
     key        = "len",
     capKey     = "bladeLength",
     permKey    = "len",
-    label      = "刀身长度",
+    label      = "刀长",
     shortLabel = "刀长",
     icon       = "official://image/14048",
     maxLabel   = string.format("%.1fm", Config.MAX_BLADE_LENGTH),
@@ -455,7 +455,7 @@ UiStyle.STAT_META = {
     key        = "move",
     capKey     = "walkSpeed",
     permKey    = "move",
-    label      = "移动速度",
+    label      = "移速",
     shortLabel = "移速",
     icon       = "official://image/14050",
     maxLabel   = string.format("Lv.%d", Config.BASE_LEVEL + Config.MAX_MOVE_STEPS),

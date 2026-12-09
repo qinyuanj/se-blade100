@@ -492,7 +492,7 @@ describe("blade100 client UiHudView", function()
 
     view:PushFxEvent({ type = "player_kill", killerId = "p1", isDoubleKill = true }, "p1", 10.0)
     assert.is_true(env.byName.panel_fxBanner.Visible)
-    assert.matches("双杀", env.byName.label_fxBanner.Text)
+    assert.matches("同归于尽", env.byName.label_fxBanner.Text)
     assert.are.equal(0, #tips)
 
     view:Step(11.0)
@@ -692,7 +692,7 @@ describe("blade100 client UiHudView", function()
     assert.is_not_nil(find_visible_fct_by_text("-12"))
     assert.is_not_nil(find_visible_fct_by_text("-30!"))
     assert.is_not_nil(find_visible_fct_by_text("-15"))
-    assert.is_not_nil(find_visible_fct_by_text("断刀!"))
+    assert.is_not_nil(find_visible_fct_by_text("碎刀!"))
     assert.is_not_nil(find_visible_fct_by_text("击杀!"))
 
     view:Step(15.0, 1.0)
@@ -843,7 +843,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.equal(UiStyle.STYLE.RESPAWN_CTA_GOLD_BG_COLOR.r, keepBtn.Color.r)
     assert.is_true(coinBtn.Position.x < keepBtn.Position.x)
     assert.is_true(keepBtn.Size.x > coinBtn.Size.x)
-    assert.are.equal("快速复活", env.byName.label_coinCardTitle.Text)
+    assert.are.equal("乐园币复活", env.byName.label_coinCardTitle.Text)
 
     env.reset_writes()
     view:UpdateRespawn(rsNormal, hudStats)
@@ -1210,5 +1210,77 @@ describe("blade100 client HudController step 增强", function()
       assert.is_not_nil(expectedMaxLabels[meta.key], "未知 STAT_META.key: " .. tostring(meta.key))
       assert.are.equal(expectedMaxLabels[meta.key], meta.maxLabel, "maxLabel 与 Config 不一致: " .. tostring(meta.key))
     end
+  end)
+
+  it("UiLeaderboardView 仅按服务端下发的榜首判定显示“榜首”标签，0 击杀第 1 名不标榜首", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local view = UiLeaderboardView.new()
+    view:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      Vector2 = env.api.Vector2,
+      Vector4 = env.api.Vector4,
+      Color = env.api.Color,
+      Enums = env.api.Enums,
+      localUserId = 1001,
+    })
+
+    -- 0 击杀场景：房间人屠榜第 1 名 isLeader=false 且无 leader，不得标榜首
+    view:UpdateLeaderboards({
+      leader = nil,
+      leaderUserId = nil,
+      boards = {
+        kill = {
+          room = {
+            { rank = 1, userId = "1001", name = "ZeroSelf", score = 0, isLeader = false },
+            { rank = 2, userId = "1002", name = "ZeroOther", score = 0, isLeader = false },
+          },
+          global = {},
+        },
+        respawn = { room = {}, global = {} },
+      },
+    }, 1001)
+    view:Open("kill")
+    assert.are.equal("我", env.byName.label_rowTag_1.Text)
+    assert.are.equal("", env.byName.label_rowTag_2.Text)
+
+    -- 0 击杀且第 1 名不是本地玩家时，标签应为空
+    view:UpdateLeaderboards({
+      leader = nil,
+      leaderUserId = nil,
+      boards = {
+        kill = {
+          room = {
+            { rank = 1, userId = "1002", name = "ZeroOther", score = 0, isLeader = false },
+            { rank = 2, userId = "1001", name = "ZeroSelf", score = 0, isLeader = false },
+          },
+          global = {},
+        },
+        respawn = { room = {}, global = {} },
+      },
+    }, 1001)
+    assert.are.equal("", env.byName.label_rowTag_1.Text)
+    assert.are.equal("我", env.byName.label_rowTag_2.Text)
+
+    -- 服务端判定榜首（>= 1 击杀，isLeader=true）时，显示术语表统一的“榜首”
+    view:UpdateLeaderboards({
+      leader = { userId = "1002", name = "KingEggy", killCount = 1 },
+      leaderUserId = "1002",
+      boards = {
+        kill = {
+          room = {
+            { rank = 1, userId = "1002", name = "KingEggy", score = 1, isLeader = true },
+            { rank = 2, userId = "1001", name = "ZeroSelf", score = 0, isLeader = false },
+          },
+          global = {},
+        },
+        respawn = { room = {}, global = {} },
+      },
+    }, 1001)
+    assert.are.equal("榜首", env.byName.label_rowTag_1.Text)
+    assert.are.equal("我", env.byName.label_rowTag_2.Text)
+
+    view:Destroy()
   end)
 end)

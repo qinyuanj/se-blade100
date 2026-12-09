@@ -78,6 +78,81 @@ local function strip_comments_and_strings(src)
   return table.concat(out)
 end
 
+local function extract_string_literals(src)
+  local literals = {}
+  local i, n = 1, #src
+  while i <= n do
+    local c = src:sub(i, i)
+    local two = src:sub(i, i + 1)
+    if two == "--" then
+      local eq = src:match("^%-%-%[(=*)%[", i)
+      if eq then
+        local close = "]" .. eq .. "]"
+        local _, e = src:find(close, i + 4 + #eq, true)
+        i = e and (e + 1) or (n + 1)
+      else
+        local nl = src:find("\n", i, true)
+        i = nl and (nl + 1) or (n + 1)
+      end
+    elseif c == '"' or c == "'" then
+      local q = c
+      local startPos = i + 1
+      i = i + 1
+      while i <= n do
+        local ch = src:sub(i, i)
+        if ch == "\\" then
+          i = i + 2
+        elseif ch == q then
+          literals[#literals + 1] = src:sub(startPos, i - 1)
+          i = i + 1
+          break
+        else
+          i = i + 1
+        end
+      end
+    elseif c == "[" then
+      local eq = src:match("^%[(=*)%[", i)
+      if eq then
+        local startPos = i + 2 + #eq
+        local close = "]" .. eq .. "]"
+        local s, e = src:find(close, startPos, true)
+        if e then
+          literals[#literals + 1] = src:sub(startPos, s - 1)
+          i = e + 1
+        else
+          i = n + 1
+        end
+      else
+        i = i + 1
+      end
+    else
+      i = i + 1
+    end
+  end
+  return literals
+end
+
+local function list_lua_files_recursive(root, out)
+  out = out or {}
+  local attr = lfs.attributes(root)
+  if not attr or attr.mode ~= "directory" then
+    return out
+  end
+  for entry in lfs.dir(root) do
+    if entry ~= "." and entry ~= ".." then
+      local full = root .. "/" .. entry
+      local eattr = lfs.attributes(full)
+      if eattr and eattr.mode == "directory" then
+        list_lua_files_recursive(full, out)
+      elseif eattr and eattr.mode == "file" and entry:match("%.lua$") then
+        out[#out + 1] = full
+      end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
 local function strip_comments_only(src)
   local out = {}
   local i, n = 1, #src
@@ -892,5 +967,37 @@ describe("repo mechanical contracts", function()
     end
     assert.is_true(hasFileCycle, "应拦截文件级循环依赖")
     assert.is_true(hasModCycle, "应拦截模块级循环依赖")
+  end)
+
+  it("术语表玩家可见文案契约：client/ 与 common/ 的 Lua 字符串禁止出现精选禁用词", function()
+    local forbiddenWords = {
+      "双杀",
+      "灵魂强化球",
+      "灵魂球",
+      "已被击败",
+      "本局领主",
+      "保底重铸",
+      "断刀",
+      "无敌保护罩",
+      "减复活道具",
+      "复活商店",
+    }
+
+    local violations = {}
+    for _, root in ipairs({ "client", "common" }) do
+      for _, path in ipairs(list_lua_files_recursive(root)) do
+        local literals = extract_string_literals(read_text(path))
+        local seen = {}
+        for _, lit in ipairs(literals) do
+          for _, word in ipairs(forbiddenWords) do
+            if not seen[word] and lit:find(word, 1, true) then
+              seen[word] = true
+              violations[#violations + 1] = path .. ": forbidden glossary copy \"" .. word .. "\""
+            end
+          end
+        end
+      end
+    end
+    assert.are.same({}, violations)
   end)
 end)

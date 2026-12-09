@@ -868,8 +868,8 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
     assert.matches("重铸", tips[1].msg)
     assert.matches("重铸完成", tips[2].msg)
     assert.matches("14", tips[3].msg)
-    assert.matches("双杀", tips[4].msg)
-    assert.matches("灵魂强化球", tips[5].msg)
+    assert.matches("同归于尽", tips[4].msg)
+    assert.matches("掉落物", tips[5].msg)
   end)
 
   it("SeHost 正确创建、更新与销毁灵魂强化球 RenderUnit", function()

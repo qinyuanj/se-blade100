@@ -214,7 +214,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
       local ok, reason = stateBox.hud:request_use_held_item()
       if not ok then
         if reason == "dead" then
-          rawShowTips("死亡状态无法使用道具", 1.2)
+          rawShowTips("阵亡状态无法使用道具", 1.2)
         elseif reason == "stunned" then
           rawShowTips("眩晕中无法释放道具", 1.2)
         end
@@ -663,7 +663,7 @@ local function mount_session(opts)
     local ok, reason = hud:request_use_held_item(dir)
     if not ok and isModular then
       if reason == "dead" then
-        rawShowTips("死亡状态无法使用道具", 1.2)
+        rawShowTips("阵亡状态无法使用道具", 1.2)
       elseif reason == "stunned" then
         rawShowTips("眩晕中无法释放道具", 1.2)
       end
