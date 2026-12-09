@@ -439,7 +439,7 @@ function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
     bounceOffsetY = bounceOffsetY,
     renderX = renderX,
     renderZ = renderZ,
-    scale = (cfg.scale or 0.78) * scaleMul,
+    scale = (cfg.scale or 0.78) * scaleMul * (Config.LOOT_DROP_WORLD_SCALE_MUL or 1.0),
     color = { r = c.r, g = c.g, b = c.b },
     accentColor = { r = ac.r, g = ac.g, b = ac.b },
     glow = cfg.glow == true,

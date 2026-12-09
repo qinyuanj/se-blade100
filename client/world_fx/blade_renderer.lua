@@ -756,6 +756,10 @@ function BladeRenderer:on_frame()
   local lx, ly, lz = self.host.get_local_position()
   local snapshots = self:_render_players(now, lx, lz, renderNow)
   self:_step_ice_squashes(now)
+  local stepDropHover = self.host.step_loot_drop_hover
+  if stepDropHover then
+    stepDropHover(now, lx, lz)
+  end
   self:_update_leader_arrow(lx, ly, lz, snapshots)
 end
 

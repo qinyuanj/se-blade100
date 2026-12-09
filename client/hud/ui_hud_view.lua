@@ -141,17 +141,6 @@ local FX_FORMATTERS = {
       end
     end
   end,
-  ice_break = function(ev, localId)
-    if is_for_local(ev.killerId, localId) then
-      if ev.msg then
-        return ev.msg, 1.5, false, nil
-      end
-      local msg = UiStyle.FormatIceBreakTip(ev)
-      if msg then
-        return msg, 1.5, false, nil
-      end
-    end
-  end,
   loot_drop_pickup = function(ev, localId)
     if is_for_local(ev.userId, localId) then
       if ev.msg then
@@ -1964,9 +1953,7 @@ local function push_fx_event_instance(self, ev, localUserId, now)
   end
 
   local throttleKey
-  if ev.type == "ice_break" then
-    throttleKey = "ice_break:" .. tostring(ev.rewardKind)
-  elseif ev.type == "loot_drop_pickup" then
+  if ev.type == "loot_drop_pickup" then
     throttleKey = "loot_drop_pickup:" .. tostring(ev.rewardKind)
   elseif ev.type == "blade_break" and ev.remainingBlades == 0 then
     throttleKey = "blade_break:zero"

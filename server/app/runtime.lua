@@ -1099,7 +1099,22 @@ function Runtime:_host_remove_drop(id)
   end
 end
 
+-- 世界掉落贴地：在最终落点（与 LootDrop 相同的安全区钳制）上方向下射线取静态地面高度
+function Runtime:_resolve_drop_ground_y(x, y, z)
+  local tx, tz = Geometry.clamp_to_safe_zone(x or 0.0, z or 0.0)
+  local raycast = self.host.raycast_static
+  if raycast then
+    local fromY = (y or Config.SPAWN_DEFAULT_Y) + Config.DROP_GROUND_PROBE_UP
+    local hit = raycast(tx, fromY, tz, 0.0, -Config.DROP_GROUND_PROBE_DEPTH, 0.0)
+    if hit and type(hit.y) == "number" then
+      return hit.y
+    end
+  end
+  return Config.DROP_GROUND_FALLBACK_Y
+end
+
 function Runtime:_spawn_world_drop(spec, now, fxEvents)
+  spec.y = self:_resolve_drop_ground_y(spec.x, spec.y, spec.z)
   local drop, evicted = self.arena:spawn_drop(spec, now)
   if evicted then
     if evicted.gmSpawned then

@@ -216,4 +216,27 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_nil(host:get_world_drops()[drop.id])
     assert.are.equal(0, count_map(host:get_world_drops()))
   end)
+
+  it("动态生成的世界掉落向下射线贴地，未命中时回落到地面兜底高度", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 951 })
+    local rt = Runtime.new(host)
+    local rays = {}
+    host:set_raycast_static(function(ox, oy, oz, dx, dy, dz)
+      rays[#rays + 1] = { ox = ox, oy = oy, oz = oz, dx = dx, dy = dy, dz = dz }
+      return { hit = true, x = ox, y = 0.4, z = oz }
+    end)
+
+    local drop = rt:_spawn_world_drop(rt.arena:build_gm_drop_spec(10.0, 2.0, 10.0, host.rand), host.now(), nil)
+    assert.is_not_nil(drop)
+    assert.are.equal(1, #rays)
+    assert.is_true(rays[1].dy < 0)
+    assert.are.equal(0, rays[1].dx)
+    assert.are.equal(0, rays[1].dz)
+    assert.is_true(rays[1].oy > 2.0)
+    assert.is_near(0.4, host:get_world_drops()[drop.id].y, 1e-9)
+
+    host:set_raycast_static(nil)
+    local drop2 = rt:_spawn_world_drop(rt.arena:build_gm_drop_spec(-10.0, 2.0, -10.0, host.rand), host.now(), nil)
+    assert.is_near(Config.DROP_GROUND_FALLBACK_Y, host:get_world_drops()[drop2.id].y, 1e-9)
+  end)
 end)

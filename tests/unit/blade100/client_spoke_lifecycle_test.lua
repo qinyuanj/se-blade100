@@ -665,6 +665,50 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, fx.playerRemovingSignal:count())
   end)
 
+  it("SeWorldAdapter 对 World 下 LootDrop_* 本地贴地起伏+自转，ChildRemoved 后停止，视距外剔除", function()
+    local VisualAssets = require("client.ui_kit.api").VisualAssets
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local pivots = {}
+    local drop = {
+      Name = "LootDrop_drop_7",
+      Parent = true,
+      Position = { x = 5.0, y = 0.0, z = 5.0 },
+      PivotTo = function(_, cf) pivots[#pivots + 1] = cf end,
+    }
+    adapter.step_loot_drop_hover(0.0, 0.0, 0.0)
+    fx.worldChildAdded:Fire(drop)
+
+    local H = VisualAssets.LOOT_DROP_HOVER
+    for i = 1, 20 do
+      adapter.step_loot_drop_hover(i * 0.1, 0.0, 0.0)
+    end
+    assert.are.equal(20, #pivots)
+    local minY, maxY = math.huge, -math.huge
+    for _, cf in ipairs(pivots) do
+      local pos = cf.pos or cf
+      assert.are.equal(5.0, pos.x)
+      assert.are.equal(5.0, pos.z)
+      minY = math.min(minY, pos.y)
+      maxY = math.max(maxY, pos.y)
+    end
+    assert.is_true(minY >= -1e-9, "起伏最低点不得穿地")
+    assert.is_true(maxY <= H.BOB_AMPLITUDE + 1e-9)
+    assert.is_true(maxY - minY > 0.05, "掉落应上下起伏")
+    assert.are.equal(0.0, drop.Position.y, "不得回写服务端位置")
+
+    -- 视距外不驱动
+    adapter.step_loot_drop_hover(3.0, 9999.0, 9999.0)
+    assert.are.equal(20, #pivots)
+
+    drop.Parent = nil
+    fx.worldChildRemoved:Fire(drop)
+    adapter.step_loot_drop_hover(3.1, 0.0, 0.0)
+    assert.are.equal(20, #pivots)
+
+    adapter.destroy()
+  end)
+
   it("BotContainer 整体移除与重建（无逐子 ChildRemoved）时旧单位属性监听严格归零且新容器可正常接管", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })

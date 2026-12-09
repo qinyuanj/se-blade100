@@ -137,15 +137,12 @@ describe("blade100 client visual tiers & HUD controller", function()
         { type = "loot_drop_pickup", userId = "p1", dropId = "drop_13", rewardKind = "held", rewardId = "Flashbang", replacedHeldItem = "Snowball" },
       },
     })
-    assert.are.equal(6, #tips)
-    assert.matches("属性已满", tips[1].msg)
-    assert.matches("冰雪球", tips[2].msg)
-    assert.are.equal("破冰掉落：刀攻耐久+10", tips[3].msg)
-    assert.is_nil(tips[3].msg:find("drop_", 1, true))
-    assert.are.equal("破冰掉落：恢复药", tips[4].msg)
-    assert.is_nil(tips[4].msg:find("drop_", 1, true))
-    assert.are.equal("拾取强化：刀子数量+1", tips[5].msg)
-    assert.are.equal("拾取道具：震撼弹（替换冰雪球）", tips[6].msg)
+    assert.are.equal(2, #tips)
+    for i = 1, #tips do
+      assert.is_nil(tips[i].msg:find("破冰", 1, true))
+    end
+    assert.are.equal("拾取强化：刀子数量+1", tips[1].msg)
+    assert.are.equal("拾取道具：震撼弹（替换冰雪球）", tips[2].msg)
   end)
 
   it("ClientInit.start 绑定 RemoteEvent 状态/FX 通道并驱动 HUD 与渲染", function()
