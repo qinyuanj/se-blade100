@@ -16,7 +16,7 @@ local BANNER_DURATION = 1.8
 local TIP_THROTTLE_SECONDS = 0.8
 local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 8, 10)
 local REFORGE_DURATION = Config.REFORGE_DURATION or 3.0
-local MAX_SHIELD_DURATION = Config.MAX_SHIELD_DURATION or 15.0
+local MAX_INVULNERABLE_DURATION = Config.MAX_INVULNERABLE_DURATION or 15.0
 
 local FCT_POOL_SIZE = CombatJuice2D.FCT_POOL_SIZE
 local FCT_OUTLINE_COLOR = CombatJuice2D.FCT_OUTLINE_COLOR
@@ -122,9 +122,9 @@ local FX_FORMATTERS = {
   end,
   player_kill = function(ev, localId)
     if is_for_local(ev.killerId, localId) then
-      return ev.msg or (ev.isDoubleKill and "同归于尽！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
+      return ev.msg or (ev.isMutualKill and "同归于尽！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
     elseif is_for_local(ev.victimId, localId) then
-      return ev.msg or (ev.isDoubleKill and "同归于尽！已阵亡" or "已阵亡！"), 1.8, true, "阵亡"
+      return ev.msg or (ev.isMutualKill and "同归于尽！已阵亡" or "已阵亡！"), 1.8, true, "阵亡"
     end
   end,
   keep_respawn_restored = function(ev, localId)
@@ -188,18 +188,6 @@ local FX_FORMATTERS = {
         return "刀阵全部碎裂，3秒后重铸", 1.5, false, nil
       end
       return str_format("碎刀，剩余 %d 把", to_int(ev.remainingBlades, 0)), 1.0, false, nil
-    end
-  end,
-  soul_orb_pickup = function(ev, localId)
-    if is_for_local(ev.userId, localId) then
-      if ev.msg then
-        return ev.msg, 1.5, false, nil
-      end
-      if ev.overflow then
-        return str_format("属性已满：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
-      end
-      local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
-      return "拾取掉落物：" .. label, 1.5, false, nil
     end
   end,
   player_respawn = function(ev, localId)
@@ -1518,12 +1506,12 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
     set_text(cache, "hpText", nodes.label_hp, str_format("HP %d/%d", hpCurInt, hpMaxInt))
   end
 
-  local shieldRemain = max(0, to_finite(hudStats.shieldRemain, 0))
-  local shieldBarVisible = shieldRemain > 0
-  set_visible(cache, "shieldBarVisible", nodes.bar_shieldOverlay, shieldBarVisible)
-  if shieldBarVisible then
-    local shieldPct = max(0, min(100, (shieldRemain / MAX_SHIELD_DURATION) * 100))
-    set_percent(cache, "shieldBarPercent", nodes.bar_shieldOverlay, shieldPct)
+  local invulnerableRemain = max(0, to_finite(hudStats.invulnerableRemain, 0))
+  local invulBarVisible = invulnerableRemain > 0
+  set_visible(cache, "shieldBarVisible", nodes.bar_shieldOverlay, invulBarVisible)
+  if invulBarVisible then
+    local invulPct = max(0, min(100, (invulnerableRemain / MAX_INVULNERABLE_DURATION) * 100))
+    set_percent(cache, "shieldBarPercent", nodes.bar_shieldOverlay, invulPct)
   end
 
   local bladeLevel = to_int(hudStats.bladeLevel, 1)
@@ -1639,12 +1627,12 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   local ctrlCount = 0
   local c1k, c1n, c2k, c2n, c3k, c3n
 
-  if shieldRemain > 0 then
+  if invulnerableRemain > 0 then
     set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, true)
-    local st = floor(shieldRemain * 10 + 0.5)
+    local st = floor(invulnerableRemain * 10 + 0.5)
     if cache._shieldTenths ~= st then
       cache._shieldTenths = st
-      set_text(cache, "ctrlShieldText", nodes.label_ctrlShield, str_format("无敌 %.1fs", shieldRemain))
+      set_text(cache, "ctrlShieldText", nodes.label_ctrlShield, str_format("无敌 %.1fs", invulnerableRemain))
     end
     ctrlCount = 1
     c1k, c1n = "ctrlShieldPos", nodes.panel_ctrlShield

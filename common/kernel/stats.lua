@@ -165,9 +165,9 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
       player.runStats[runKey] = (player.runStats[runKey] or 0) + 1
     end
   elseif upgradeType == ut.SHIELD then
-    local remain = math.max(0.0, (player.shieldEnd or 0.0) - (now or 0.0))
-    local nextRemain = math.min(Config.MAX_SHIELD_DURATION, remain + Config.ITEM_SHIELD_DURATION)
-    player.shieldEnd = (now or 0.0) + nextRemain
+    local remain = math.max(0.0, (player.invulnerableEnd or 0.0) - (now or 0.0))
+    local nextRemain = math.min(Config.MAX_INVULNERABLE_DURATION, remain + Config.ITEM_SHIELD_DURATION)
+    player.invulnerableEnd = (now or 0.0) + nextRemain
     player.stunEnd = 0.0
     player.slowEnd = 0.0
     isSlowed = false

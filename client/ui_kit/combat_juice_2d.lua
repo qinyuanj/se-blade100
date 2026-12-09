@@ -397,7 +397,7 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow)
     end
   elseif evType == "player_kill" then
     if ids_match(ev.killerId, localId) then
-      local txt = ev.isDoubleKill and "同归于尽!" or "击杀!"
+      local txt = ev.isMutualKill and "同归于尽!" or "击杀!"
       self:spawn_fct(txt, COLOR.FCT_KILL, 34, cx, sh * 0.62, tNow)
     end
   elseif evType == "ice_break" then

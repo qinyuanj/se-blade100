@@ -105,7 +105,7 @@ describe("CombatJuice2D", function()
     assert.are.equal("-12", nodes.fctLabels[1].Text)
     assert.are.equal("-30!", nodes.fctLabels[2].Text)
 
-    juice:push_fx_event({ type = "player_kill", killerId = "p1", isDoubleKill = true }, "p1", 1.2)
+    juice:push_fx_event({ type = "player_kill", killerId = "p1", isMutualKill = true }, "p1", 1.2)
     assert.are.equal("同归于尽!", nodes.fctLabels[1].Text)
     assert.are.equal("-30!", nodes.fctLabels[2].Text)
 

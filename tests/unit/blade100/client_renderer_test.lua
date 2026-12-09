@@ -75,7 +75,7 @@ local function make_fake_client_host(opts)
   return host
 end
 
-local function make_alive_snapshot(userId, x, z, shieldEnd, omegaRad)
+local function make_alive_snapshot(userId, x, z, invulnerableEnd, omegaRad)
   return {
     userId = userId,
     x = x,
@@ -90,7 +90,7 @@ local function make_alive_snapshot(userId, x, z, shieldEnd, omegaRad)
       B_Len = 3.0,
       B_Level = 1,
       B_Mask = 7,
-      B_ShieldEnd = shieldEnd or 5.0,
+      B_InvulnerableEnd = invulnerableEnd or 5.0,
       B_IsLeader = false,
     },
   }
@@ -413,7 +413,7 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
       B_Len = 3.0,
       B_Level = 1,
       B_Mask = 7,
-      B_ShieldEnd = 0.0,
+      B_InvulnerableEnd = 0.0,
       B_StunEnd = 0.0,
       B_SlowEnd = 0.0,
       B_ReforgeEnd = 0.0,
@@ -701,8 +701,8 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
       }
     end
 
-    local char1 = make_event_char({ B_Count = 5, B_Mask = 31, B_ShieldEnd = 105.0 })
-    local char2 = make_event_char({ B_Count = 5, B_Mask = 21, B_ShieldEnd = 0.0, B_StunEnd = 103.0 })
+    local char1 = make_event_char({ B_Count = 5, B_Mask = 31, B_InvulnerableEnd = 105.0 })
+    local char2 = make_event_char({ B_Count = 5, B_Mask = 21, B_InvulnerableEnd = 0.0, B_StunEnd = 103.0 })
     local lp = { UserId = "p1", Character = char1 }
 
     local fx = make_se_test_env({ localPlayer = lp, startTime = 100.0 })
@@ -736,7 +736,7 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
     fx.set_time(100.5)
     fx.frameSignal:Fire()
     assert.are.equal(0, char1.conn_count("B_Mask"))
-    assert.are.equal(0, char1.conn_count("B_ShieldEnd"))
+    assert.are.equal(0, char1.conn_count("B_InvulnerableEnd"))
 
     lp.Character = char2
     fx.set_time(101.0)
@@ -891,7 +891,7 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.0)
     renderer:on_frame()
     assert.are.equal("hit_flash", cHost:get_fresnel_calls()[2].mode)
-    assert.are.equal(20.0, snap.attrs.B_ShieldEnd)
+    assert.are.equal(20.0, snap.attrs.B_InvulnerableEnd)
 
     cHost:set_time(10.09)
     renderer:on_frame()
@@ -904,7 +904,7 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.are.equal(callsBeforeCd, #cHost:get_fresnel_calls())
 
     cHost:set_time(10.20)
-    snap.attrs.B_ShieldEnd = 0.0
+    snap.attrs.B_InvulnerableEnd = 0.0
     snap.attrs.B_IsLeader = true
     renderer:on_frame()
     assert.are.equal("leader", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)

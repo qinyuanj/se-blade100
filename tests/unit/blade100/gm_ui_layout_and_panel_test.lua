@@ -287,7 +287,7 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
       state = Config.PLAYER_STATE.ALIVE,
       health = 120,
       maxHealth = 160,
-      shieldRemain = 4.2,
+      invulnerableRemain = 4.2,
       stunRemain = 0,
       slowRemain = 1.5,
       aliveBladeCount = 4,
@@ -497,7 +497,7 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
           B_Len = 3.0,
           B_Level = 1,
           B_Mask = 7,
-          B_ShieldEnd = 0,
+          B_InvulnerableEnd = 0,
           B_StunEnd = 0,
           B_SlowEnd = 0,
           B_ReforgeEnd = 0,
@@ -564,7 +564,7 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       B_Len = 3.0,
       B_Level = 1,
       B_Mask = 7,
-      B_ShieldEnd = 0,
+      B_InvulnerableEnd = 0,
       B_StunEnd = 0,
       B_SlowEnd = 20.0,
       B_ReforgeEnd = 0,
@@ -688,7 +688,7 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       dummyDyn:SetAttribute("B_Len", 3.0)
       dummyDyn:SetAttribute("B_Level", 1)
       dummyDyn:SetAttribute("B_Mask", 3)
-      dummyDyn:SetAttribute("B_ShieldEnd", 0)
+      dummyDyn:SetAttribute("B_InvulnerableEnd", 0)
       dummyDyn:SetAttribute("B_StunEnd", 20.0)
       dummyDyn:SetAttribute("B_SlowEnd", 0)
       dummyDyn:SetAttribute("B_ReforgeEnd", 0)
@@ -754,7 +754,7 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
           B_Len = 3.0,
           B_Level = 1,
           B_Mask = 7,
-          B_ShieldEnd = 0,
+          B_InvulnerableEnd = 0,
           B_StunEnd = 0,
           B_SlowEnd = 0,
           B_ReforgeEnd = 0,
@@ -855,7 +855,7 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       B_Len = 3.0,
       B_Level = 2,
       B_Mask = 15,
-      B_ShieldEnd = 20.0,
+      B_InvulnerableEnd = 20.0,
       B_StunEnd = 0,
       B_SlowEnd = 0,
       B_ReforgeEnd = 0,

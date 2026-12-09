@@ -21,8 +21,8 @@ local function is_timer_active(player, field, now)
   return ((player[field] or 0.0) - TIME_EPS) > (now or 0.0)
 end
 
-function StateMatrix.is_shielded(player, now)
-  return is_timer_active(player, "shieldEnd", now)
+function StateMatrix.is_invulnerable(player, now)
+  return is_timer_active(player, "invulnerableEnd", now)
 end
 
 function StateMatrix.is_stunned(player, now)
@@ -33,7 +33,7 @@ function StateMatrix.is_slowed(player, now)
   return is_timer_active(player, "slowEnd", now)
 end
 
-function StateMatrix.apply_shield(player, duration, now, opts)
+function StateMatrix.apply_invulnerable(player, duration, now, opts)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead" }
   end
@@ -42,22 +42,22 @@ function StateMatrix.apply_shield(player, duration, now, opts)
   local cfg = opts or {}
 
   if cfg.purify == false then
-    player.shieldEnd = math.max(player.shieldEnd or 0.0, tNow + dur)
+    player.invulnerableEnd = math.max(player.invulnerableEnd or 0.0, tNow + dur)
     return {
       applied = true,
-      shieldEnd = player.shieldEnd,
+      invulnerableEnd = player.invulnerableEnd,
       purifiedStun = false,
       purifiedSlow = false,
     }
   end
 
-  local maxDur = cfg.maxDuration or Config.MAX_SHIELD_DURATION
+  local maxDur = cfg.maxDuration or Config.MAX_INVULNERABLE_DURATION
   if cfg.accumulate == false then
-    player.shieldEnd = math.max(player.shieldEnd or 0.0, tNow + math.min(maxDur, dur))
+    player.invulnerableEnd = math.max(player.invulnerableEnd or 0.0, tNow + math.min(maxDur, dur))
   else
-    local remain = math.max(0.0, (player.shieldEnd or 0.0) - tNow)
+    local remain = math.max(0.0, (player.invulnerableEnd or 0.0) - tNow)
     local nextRemain = math.min(maxDur, remain + dur)
-    player.shieldEnd = tNow + nextRemain
+    player.invulnerableEnd = tNow + nextRemain
   end
 
   local purifiedStun = ((player.stunEnd or 0.0) - TIME_EPS) > tNow
@@ -67,7 +67,7 @@ function StateMatrix.apply_shield(player, duration, now, opts)
   player.stats = Stats.compute(player.permStats, player.runStats, false)
   return {
     applied = true,
-    shieldEnd = player.shieldEnd,
+    invulnerableEnd = player.invulnerableEnd,
     purifiedStun = purifiedStun,
     purifiedSlow = purifiedSlow,
   }
@@ -127,8 +127,8 @@ function StateMatrix.apply_stun(player, duration, now)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead" }
   end
-  if StateMatrix.is_shielded(player, now) then
-    return { applied = false, reason = "shielded" }
+  if StateMatrix.is_invulnerable(player, now) then
+    return { applied = false, reason = "invulnerable" }
   end
   local tNow = now or 0.0
   local dur = duration or Config.FLASHBANG_DURATION
@@ -140,8 +140,8 @@ function StateMatrix.apply_slow(player, duration, now)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead" }
   end
-  if StateMatrix.is_shielded(player, now) then
-    return { applied = false, reason = "shielded" }
+  if StateMatrix.is_invulnerable(player, now) then
+    return { applied = false, reason = "invulnerable" }
   end
   local tNow = now or 0.0
   local dur = duration or Config.SNOWBALL_DURATION
@@ -167,11 +167,11 @@ function StateMatrix.can_break_ice(player)
 end
 
 function StateMatrix.can_clash_or_hurt_others(player, now)
-  return StateMatrix.is_alive(player) and not StateMatrix.is_shielded(player, now)
+  return StateMatrix.is_alive(player) and not StateMatrix.is_invulnerable(player, now)
 end
 
 function StateMatrix.can_take_damage(player, now)
-  return StateMatrix.is_alive(player) and not StateMatrix.is_shielded(player, now)
+  return StateMatrix.is_alive(player) and not StateMatrix.is_invulnerable(player, now)
 end
 
 function StateMatrix.effective_walk_speed(player, now)
@@ -204,7 +204,7 @@ function StateMatrix.enter_dead_state(player)
   end
   player.state = Config.PLAYER_STATE.DEAD
   player.health = 0
-  player.shieldEnd = 0.0
+  player.invulnerableEnd = 0.0
   player.stunEnd = 0.0
   player.slowEnd = 0.0
   player.reforgeEnd = 0.0
@@ -216,8 +216,8 @@ function StateMatrix.apply_damage(player, amount, now)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead", damage = 0, died = false }
   end
-  if StateMatrix.is_shielded(player, now) then
-    return { applied = false, reason = "shielded", damage = 0, died = false }
+  if StateMatrix.is_invulnerable(player, now) then
+    return { applied = false, reason = "invulnerable", damage = 0, died = false }
   end
   local dmg = math.max(0, amount or 0)
   player.health = math.max(0, (player.health or 0) - dmg)
@@ -234,8 +234,8 @@ function StateMatrix.step_timers(player, now)
   end
   local changed = false
   local slowExpired = false
-  if (player.shieldEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.shieldEnd then
-    player.shieldEnd = 0.0
+  if (player.invulnerableEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.invulnerableEnd then
+    player.invulnerableEnd = 0.0
     changed = true
   end
   if (player.stunEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.stunEnd then
@@ -320,7 +320,7 @@ local function cast_teleport(caster, context, now, payload)
   if context.teleportPlayer then
     context.teleportPlayer(caster.userId, tx, ty, tz)
   end
-  StateMatrix.apply_shield(caster, Config.TELEPORT_SHIELD_DURATION, now, { purify = false })
+  StateMatrix.apply_invulnerable(caster, Config.TELEPORT_INVULNERABLE_DURATION, now, { purify = false })
   return {
     used = true,
     itemId = Config.HELD_ITEM.TELEPORT,
@@ -333,7 +333,7 @@ local function cast_teleport(caster, context, now, payload)
     dirZ = fz,
     blocked = blocked,
     travel = travel,
-    shieldEnd = caster.shieldEnd,
+    invulnerableEnd = caster.invulnerableEnd,
     affected = { caster.userId },
   }
 end

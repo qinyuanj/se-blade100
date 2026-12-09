@@ -2071,7 +2071,7 @@
           bladeCount: 5, aliveBladeCount: 4, mask: 23,
           bladeSpeedDeg: 150, bladeLength: 4.0, walkSpeed: 7.8,
           health: 115, maxHealth: 130,
-          shieldRemain: 3.2, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
+          invulnerableRemain: 3.2, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
           heldItem: "Teleport", canUseHeldItem: true,
           killCount: 4, isLeader: false,
           runStats: { lv: 2, cnt: 1, spd: 2, len: 1, move: 2, hp: 1 },
@@ -2099,7 +2099,7 @@
           bladeCount: 8, aliveBladeCount: 0, mask: 0,
           bladeSpeedDeg: 270, bladeLength: 7.0, walkSpeed: 6.6,
           health: 142, maxHealth: 400,
-          shieldRemain: 0, stunRemain: 2.4, slowRemain: 7.8, reforgeRemain: 2.1,
+          invulnerableRemain: 0, stunRemain: 2.4, slowRemain: 7.8, reforgeRemain: 2.1,
           heldItem: "Flashbang", canUseHeldItem: false,
           killCount: 11, isLeader: false,
           runStats: { lv: 7, cnt: 3, spd: 5, len: 4, move: 6, hp: 10 },
@@ -2129,7 +2129,7 @@
           bladeCount: 8, aliveBladeCount: 0, mask: 0,
           bladeSpeedDeg: 210, bladeLength: 5.0, walkSpeed: 11.4,
           health: 0, maxHealth: 220,
-          shieldRemain: 0, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
+          invulnerableRemain: 0, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
           heldItem: "Snowball", canUseHeldItem: false,
           killCount: 7, isLeader: false,
           runStats: { lv: 4, cnt: 3, spd: 3, len: 2, move: 4, hp: 4 },
@@ -2174,7 +2174,7 @@
         bladeCount: 6, aliveBladeCount: 6, mask: 63,
         bladeSpeedDeg: 180, bladeLength: 5.0, walkSpeed: 9.6,
         health: 190, maxHealth: 190,
-        shieldRemain: 0, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
+        invulnerableRemain: 0, stunRemain: 0, slowRemain: 0, reforgeRemain: 0,
         heldItem: "Potion", canUseHeldItem: true,
         killCount: 9, isLeader: false,
         runStats: { lv: 4, cnt: 2, spd: 2, len: 2, move: 3, hp: 3 },
@@ -2237,7 +2237,7 @@
     { tab: "items", id: "clear_held_item",  label: "清空道具",   tone: "neutral" },
     { tab: "items", id: "spawn_ice_normal", label: "刷普通冰",   tone: "blue"    },
     { tab: "items", id: "spawn_ice_rare",   label: "刷稀有冰",   tone: "gold"    },
-    { tab: "items", id: "spawn_soul_orb",   label: "刷灵魂球",   tone: "gold"    },
+    { tab: "items", id: "spawn_loot_drop",  label: "刷掉落物",   tone: "gold"    },
     { tab: "items", id: "clear_spawned",    label: "清生成物",   tone: "neutral" },
     { tab: "range", id: "spawn_dummy_zero", label: "木桩(0刀)",  tone: "neutral" },
     { tab: "range", id: "spawn_dummy_normal", label: "普通假人", tone: "primary" },
@@ -2399,7 +2399,7 @@
     }
 
     var auraSvg = "";
-    if (hud.shieldRemain > 0 && !isDead) {
+    if (hud.invulnerableRemain > 0 && !isDead) {
       auraSvg += '<circle cx="120" cy="120" r="106" fill="none" stroke="var(--shield-gold)" stroke-width="5" opacity="0.85"/>';
     }
     if (hud.stunRemain > 0 && !isDead) {
@@ -2484,15 +2484,15 @@
     var html = "";
 
     var hpPct = hud.maxHealth > 0 ? Math.max(0, Math.min(100, (hud.health / hud.maxHealth) * 100)) : 0;
-    var shieldHtml = hud.shieldRemain > 0
-      ? '<div class="hp-bar-shield-overlay" style="width:' + Math.min(100, (hud.shieldRemain / 15) * 100).toFixed(1) + '%;"></div>'
+    var shieldHtml = hud.invulnerableRemain > 0
+      ? '<div class="hp-bar-shield-overlay" style="width:' + Math.min(100, (hud.invulnerableRemain / 15) * 100).toFixed(1) + '%;"></div>'
       : "";
 
     var statusChips = "";
     statusChips += '<span class="status-chip">Lv.' + hud.bladeLevel + ' (' + hud.bladeMaxDur + '攻/耐)</span>';
     statusChips += '<span class="status-chip">击杀 ' + hud.killCount + '</span>';
-    if (hud.shieldRemain > 0) {
-      statusChips += '<span class="status-chip shield">' + svgIcon("shield", 16) + ' 无敌 ' + hud.shieldRemain.toFixed(1) + 's</span>';
+    if (hud.invulnerableRemain > 0) {
+      statusChips += '<span class="status-chip shield">' + svgIcon("shield", 16) + ' 无敌 ' + hud.invulnerableRemain.toFixed(1) + 's</span>';
     }
     if (hud.stunRemain > 0) {
       statusChips += '<span class="status-chip stun">' + svgIcon("stun", 16) + ' 眩晕禁动 ' + hud.stunRemain.toFixed(1) + 's</span>';

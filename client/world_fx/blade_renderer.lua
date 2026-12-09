@@ -10,7 +10,7 @@ local VIEW_DIST_SQ = VisualAssets.CLIENT_VIEW_DISTANCE * VisualAssets.CLIENT_VIE
 local ATTRS = Config.ATTRS
 local ATTR_STATE = ATTRS.STATE
 local ATTR_IS_LEADER = ATTRS.IS_LEADER
-local ATTR_SHIELD_END = ATTRS.SHIELD_END
+local ATTR_INVULNERABLE_END = ATTRS.INVULNERABLE_END
 local ATTR_STUN_END = ATTRS.STUN_END
 local ATTR_SLOW_END = ATTRS.SLOW_END
 local ATTR_HELD_ITEM = ATTRS.HELD_ITEM
@@ -357,12 +357,12 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
   local baseMode = "none"
   local isAlive = (attrs ~= nil and attrs[ATTR_STATE] == STATE_ALIVE)
   if isAlive then
-    local shieldEnd = attrs[ATTR_SHIELD_END]
+    local invulnerableEnd = attrs[ATTR_INVULNERABLE_END]
     local stunEnd = attrs[ATTR_STUN_END]
     local slowEnd = attrs[ATTR_SLOW_END]
     baseMode = resolve_fresnel_mode(
       attrs[ATTR_IS_LEADER] == true,
-      shieldEnd ~= nil and shieldEnd > now,
+      invulnerableEnd ~= nil and invulnerableEnd > now,
       stunEnd ~= nil and stunEnd > now,
       slowEnd ~= nil and slowEnd > now
     )

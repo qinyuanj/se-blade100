@@ -201,7 +201,7 @@ describe("blade100 swept blade vs ice block & cooldown (R-020)", function()
 
     rt:on_player_join("p1", "Alice")
     local char1 = host:get_character("p1")
-    assert.is_true(char1.attrs.B_ShieldEnd > host.now())
+    assert.is_true(char1.attrs.B_InvulnerableEnd > host.now())
 
     host:set_player_position("p1", normalIce.x - 2.0, normalIce.y + 2.6, normalIce.z)
     host:tick_frames(rt, 1, 1 / 30)
@@ -400,7 +400,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       stats = Stats.compute({ lv = 2 }, nil, false),
       health = 70,
       blades = { 5, 0, 12 },
-      shieldEnd = 0.0,
+      invulnerableEnd = 0.0,
       stunEnd = 0.0,
       slowEnd = 10.0,
       heldItem = "",
@@ -446,7 +446,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       stats = Stats.compute({ lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 }, { lv = 7, cnt = 5, spd = 7, len = 7, move = 7, hp = 7 }, false),
       health = 100,
       blades = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-      shieldEnd = 0.0,
+      invulnerableEnd = 0.0,
       stunEnd = 0.0,
       slowEnd = 0.0,
       heldItem = "",
@@ -587,11 +587,11 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(0.0, char1.attrs.B_SlowEnd)
     assert.is_true(char1.controller.states.Jumping)
     assert.is_near(6.0, char1.controller.walkSpeed, 1e-9)
-    local remain1 = char1.attrs.B_ShieldEnd - host.now()
+    local remain1 = char1.attrs.B_InvulnerableEnd - host.now()
     assert.is_true(remain1 > 10.0 and remain1 <= 15.0 + 1e-9)
 
     break_ice_with_roll(host, rt, "p1", rareList[2], 4.5 / 7.0)
-    local remain2 = char1.attrs.B_ShieldEnd - host.now()
+    local remain2 = char1.attrs.B_InvulnerableEnd - host.now()
     assert.is_near(15.0, remain2, 0.25)
     assert.is_true(remain2 <= 15.0 + 1e-9)
   end)

@@ -14,7 +14,7 @@ local Init = {}
 
 local GM_EVENT_NAME = (Config.EVENTS and Config.EVENTS.GM) or "Blade100_GM"
 local ATTR_MASK = Config.ATTRS.MASK
-local ATTR_SHIELD_END = Config.ATTRS.SHIELD_END
+local ATTR_INVULNERABLE_END = Config.ATTRS.INVULNERABLE_END
 local ATTR_STUN_END = Config.ATTRS.STUN_END
 local ATTR_SLOW_END = Config.ATTRS.SLOW_END
 local ATTR_REFORGE_END = Config.ATTRS.REFORGE_END
@@ -120,7 +120,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     useItemFn = nil,
     hasLiveEndAttrs = false,
     lastAppliedMask = nil,
-    lastShieldT = nil,
+    lastInvulnerableT = nil,
     lastStunT = nil,
     lastSlowT = nil,
     lastReforgeT = nil,
@@ -187,7 +187,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
 
   local function record_hud_snapshot(hudStats, bMask)
     stateBox.lastAppliedMask = bMask
-    stateBox.lastShieldT = timer_tenths(hudStats.shieldRemain)
+    stateBox.lastInvulnerableT = timer_tenths(hudStats.invulnerableRemain)
     stateBox.lastStunT = timer_tenths(hudStats.stunRemain)
     stateBox.lastSlowT = timer_tenths(hudStats.slowRemain)
     stateBox.lastReforgeT = timer_tenths(hudStats.reforgeRemain)
@@ -451,12 +451,12 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     if not hudStats or not is_panel_alive() then
       return
     end
-    local shieldT = timer_tenths(hudStats.shieldRemain)
+    local invulnerableT = timer_tenths(hudStats.invulnerableRemain)
     local stunT = timer_tenths(hudStats.stunRemain)
     local slowT = timer_tenths(hudStats.slowRemain)
     local reforgeT = timer_tenths(hudStats.reforgeRemain)
     if bMask ~= stateBox.lastAppliedMask
-      or shieldT ~= stateBox.lastShieldT
+      or invulnerableT ~= stateBox.lastInvulnerableT
       or stunT ~= stateBox.lastStunT
       or slowT ~= stateBox.lastSlowT
       or reforgeT ~= stateBox.lastReforgeT
@@ -484,7 +484,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
       stateBox.hasLiveEndAttrs = hud:sync_live_timers(
         now,
         dt,
-        attrs[ATTR_SHIELD_END],
+        attrs[ATTR_INVULNERABLE_END],
         attrs[ATTR_STUN_END],
         attrs[ATTR_SLOW_END],
         attrs[ATTR_REFORGE_END]
@@ -493,7 +493,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
         hud:step_time(now)
       end
     else
-      stateBox.hasLiveEndAttrs = (type(attrs[ATTR_SHIELD_END]) == "number")
+      stateBox.hasLiveEndAttrs = (type(attrs[ATTR_INVULNERABLE_END]) == "number")
         or (type(attrs[ATTR_STUN_END]) == "number")
         or (type(attrs[ATTR_SLOW_END]) == "number")
         or (type(attrs[ATTR_REFORGE_END]) == "number")

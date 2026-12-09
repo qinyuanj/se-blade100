@@ -99,7 +99,7 @@ local function make_env(opts)
     B_Len = 4.0,
     B_Level = 3,
     B_Mask = 15,
-    B_ShieldEnd = 0.0,
+    B_InvulnerableEnd = 0.0,
     B_StunEnd = 0.0,
     B_SlowEnd = 0.0,
     B_ReforgeEnd = 0.0,
@@ -433,7 +433,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     renderer.views.gm.UpdateState = function() postDestroyHits[#postDestroyHits + 1] = "gm.UpdateState" end
 
     uiHost.update_hud({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, health = 100, maxHealth = 100 })
-    uiHost.update_hud_timers({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, shieldRemain = 1.0 })
+    uiHost.update_hud_timers({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, invulnerableRemain = 1.0 })
     uiHost.update_respawn_ui({ visible = true, state = Config.PLAYER_STATE.DEAD })
     uiHost.update_leader_state({ userId = "p2", name = "Ace", kills = 5 })
     uiHost.update_leaderboards({ leader = { userId = "p2", name = "Ace", kills = 5 }, boards = {} })

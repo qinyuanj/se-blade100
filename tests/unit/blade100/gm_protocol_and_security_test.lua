@@ -269,7 +269,7 @@ local function make_mock_client_env(isStudioReturn)
       B_Len = 3.0,
       B_Level = 1,
       B_Mask = 7,
-      B_ShieldEnd = 0,
+      B_InvulnerableEnd = 0,
       B_StunEnd = 0,
       B_SlowEnd = 0,
       B_ReforgeEnd = 0,
@@ -445,7 +445,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       "upgrade_stat", "max_all_stats", "reset_stats",
       "apply_shield", "clear_shield", "apply_stun", "apply_slow", "clear_controls",
       "break_one_blade", "break_all_blades", "refill_blades", "damage_self_half", "kill_self", "add_kill",
-      "give_held_item", "spawn_ice", "spawn_soul_orb", "clear_spawned",
+      "give_held_item", "spawn_ice", "spawn_loot_drop", "clear_spawned",
       "spawn_dummy", "dummy_action", "clear_dummies", "reset_sandbox",
     }
     for _, act in ipairs(expectedActions) do

@@ -136,7 +136,6 @@ function SeHost.create(rawEnv)
   local trackedPlayers = {}
   local trackedChars = {}
   local trackedIceUnits = {}
-  local trackedSoulOrbs = {}
   local trackedWorldDrops = {}
   local charSyncCache = setmetatable({}, { __mode = "k" })
   local dummyContainer = nil
@@ -150,7 +149,6 @@ function SeHost.create(rawEnv)
     _trackedPlayers = trackedPlayers,
     _trackedChars = trackedChars,
     _trackedIceUnits = trackedIceUnits,
-    _trackedSoulOrbs = trackedSoulOrbs,
     _trackedWorldDrops = trackedWorldDrops,
   }
 
@@ -666,48 +664,6 @@ function SeHost.create(rawEnv)
   function host.remove_ice_block(id)
     local unit = trackedIceUnits[id]
     trackedIceUnits[id] = nil
-    if unit and unit.Destroy then
-      unit:Destroy()
-    end
-  end
-
-  function host.upsert_soul_orb(id, x, y, z)
-    if not World or not World.CreateUnit then
-      return
-    end
-    local visual = Protocol.soul_orb_visual_spec()
-    local renderY = (y or 0.0) + (visual.offsetY or 0.0)
-    local unit = trackedSoulOrbs[id]
-    if not unit then
-      local props = {
-        Name = "SoulOrb_" .. tostring(id),
-        Position = e.Vector3.New(x, renderY, z),
-        Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
-        CastShadow = visual.glow,
-      }
-      if visual.meshId and visual.meshId ~= "" then
-        props.RenderMeshId = visual.meshId
-      end
-      if visual.skinId and visual.skinId ~= "" then
-        props.SkinId = visual.skinId
-      end
-      unit = World:CreateUnit("RenderUnit", props)
-      trackedSoulOrbs[id] = unit
-    elseif unit.PivotTo and e.CFrame then
-      unit:PivotTo(e.CFrame.New(x, renderY, z))
-    end
-    if unit then
-      apply_unit_colors(unit, visual)
-      if unit.SetAttribute then
-        unit:SetAttribute("B_SoulOrb", true)
-        unit:SetAttribute("B_SoulOrbId", id)
-      end
-    end
-  end
-
-  function host.remove_soul_orb(id)
-    local unit = trackedSoulOrbs[id]
-    trackedSoulOrbs[id] = nil
     if unit and unit.Destroy then
       unit:Destroy()
     end

@@ -53,8 +53,8 @@ LootDrop.grid_remove = SpatialGrid.remove
 LootDrop.query_nearby = SpatialGrid.query_radius
 
 function LootDrop.roll_random_upgrade(randFn)
-  local minT = Config.SOUL_ORB_UPGRADE_MIN
-  local maxT = Config.SOUL_ORB_UPGRADE_MAX
+  local minT = Config.LOOT_DROP_UPGRADE_MIN
+  local maxT = Config.LOOT_DROP_UPGRADE_MAX
   local span = maxT - minT + 1
   local upgradeType = minT + floor(clamp01(randFn()) * span)
   local rewardId = Protocol.UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level"

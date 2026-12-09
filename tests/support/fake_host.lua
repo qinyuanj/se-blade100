@@ -35,7 +35,6 @@ function FakeHost.new(opts)
   local uiMessages = {}
   local closeCallbacks = {}
   local iceBlocks = {}
-  local soulOrbs = {}
   local worldDrops = {}
   local staticRaycast = opts.raycast_static
   local customSaveBoardScores = opts.save_board_scores
@@ -295,21 +294,9 @@ function FakeHost.new(opts)
       expireAt = drop.expireAt,
       blinkAt = drop.blinkAt,
     }
-    soulOrbs[drop.id] = worldDrops[drop.id]
   end
 
   function host.remove_world_drop(id)
-    worldDrops[id] = nil
-    soulOrbs[id] = nil
-  end
-
-  function host.upsert_soul_orb(id, x, y, z, extra)
-    soulOrbs[id] = extra or { id = id, x = x, y = y, z = z }
-    worldDrops[id] = soulOrbs[id]
-  end
-
-  function host.remove_soul_orb(id)
-    soulOrbs[id] = nil
     worldDrops[id] = nil
   end
 
@@ -505,10 +492,6 @@ function FakeHost.new(opts)
 
   function host:get_ice_blocks()
     return iceBlocks
-  end
-
-  function host:get_soul_orbs()
-    return soulOrbs
   end
 
   function host:get_world_drops()

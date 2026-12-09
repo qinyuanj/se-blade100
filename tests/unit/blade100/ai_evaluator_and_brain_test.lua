@@ -34,7 +34,7 @@ local function make_player(opts)
     blades = blades,
     health = opts.health ~= nil and opts.health or st.maxHealth,
     heldItem = opts.heldItem or "",
-    shieldEnd = opts.shieldEnd or 0.0,
+    invulnerableEnd = opts.invulnerableEnd or 0.0,
     stunEnd = opts.stunEnd or 0.0,
     slowEnd = opts.slowEnd or 0.0,
     reforgeEnd = opts.reforgeEnd or 0.0,
@@ -135,7 +135,7 @@ describe("ArenaBotBrain deep module surface & observable intent decisions", func
     })
     local stLoot = ArenaBotBrain.create_state("__bot_scav", "standard", "scavenger", rng)
     local outLoot = ArenaBotBrain.decide(botSnap, stLoot, worldDrop, now, 0, rng)
-    assert.are.equal(INTENT.LOOT_ORB, outLoot.intent)
+    assert.are.equal(INTENT.LOOT_DROP, outLoot.intent)
 
     local worldEmpty = make_world({ snaps = { botSnap } })
     local stRoam = ArenaBotBrain.create_state("__bot_roam", "standard", "farmer", rng)
@@ -228,7 +228,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
       userId = "__bot_shield",
       runStats = { lv = 6, cnt = 3, len = 2 },
       health = 100,
-      shieldEnd = now + 3.0,
+      invulnerableEnd = now + 3.0,
     })
     local weakEnemy = make_player({
       userId = "p_leader",
@@ -246,9 +246,9 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
 
     local aiState = ArenaBotBrain.create_state("__bot_shield", "elite", "hunter", rng)
     local outShielded = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now, 0, rng)
-    assert.is_true(outShielded.intent == INTENT.FARM_ICE or outShielded.intent == INTENT.LOOT_ORB)
+    assert.is_true(outShielded.intent == INTENT.FARM_ICE or outShielded.intent == INTENT.LOOT_DROP)
 
-    bot.shieldEnd = now + 0.5
+    bot.invulnerableEnd = now + 0.5
     local worldFightOnly = make_world({
       snaps = { botSnap, enemySnap },
       leaderInfo = { userId = "p_leader", player = weakEnemy, x = 9.0, z = 0.0 },
@@ -299,7 +299,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local shieldedEnemy = make_player({
       userId = "p_sh",
       health = 100,
-      shieldEnd = now + 5.0,
+      invulnerableEnd = now + 5.0,
     })
     local botSnap = make_snap(bot, 0.0, 0.0)
     local enemySnap = make_snap(shieldedEnemy, 10.0, 0.0)
@@ -310,7 +310,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outShielded = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
     assert.is_false(outShielded.castItem)
 
-    shieldedEnemy.shieldEnd = 0.0
+    shieldedEnemy.invulnerableEnd = 0.0
     local outVuln = ArenaBotBrain.decide(botSnap, aiState, world, now + 1.0, 0, rng)
     assert.is_true(outVuln.castItem)
   end)
@@ -327,7 +327,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local enemy = make_player({
       userId = "p_run",
       health = 100,
-      shieldEnd = now + 5.0,
+      invulnerableEnd = now + 5.0,
     })
     local botSnap = make_snap(bot, 0.0, 0.0)
     local enemySnap = make_snap(enemy, 14.0, 0.0)
@@ -338,7 +338,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outShielded = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
     assert.is_false(outShielded.castItem)
 
-    enemy.shieldEnd = 0.0
+    enemy.invulnerableEnd = 0.0
     local outSnow = ArenaBotBrain.decide(botSnap, aiState, world, now + 1.0, 0, rng)
     assert.is_true(outSnow.castItem)
   end)

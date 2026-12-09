@@ -245,7 +245,7 @@ describe("blade100 client UiHudView", function()
       walkSpeed = 7.8,
       health = 115,
       maxHealth = 130,
-      shieldRemain = 3.2,
+      invulnerableRemain = 3.2,
       stunRemain = 0,
       slowRemain = 0,
       reforgeRemain = 0,
@@ -312,7 +312,7 @@ describe("blade100 client UiHudView", function()
       walkSpeed = 6.6,
       health = 140,
       maxHealth = 200,
-      shieldRemain = 4.2,
+      invulnerableRemain = 4.2,
       stunRemain = 2.1,
       slowRemain = 7.5,
       reforgeRemain = 0,
@@ -490,7 +490,7 @@ describe("blade100 client UiHudView", function()
     assert.matches("Alice", env.byName.label_miniRow_2.Text)
     assert.matches("#3", env.byName.label_miniSelf.Text)
 
-    view:PushFxEvent({ type = "player_kill", killerId = "p1", isDoubleKill = true }, "p1", 10.0)
+    view:PushFxEvent({ type = "player_kill", killerId = "p1", isMutualKill = true }, "p1", 10.0)
     assert.is_true(env.byName.panel_fxBanner.Visible)
     assert.matches("同归于尽", env.byName.label_fxBanner.Text)
     assert.are.equal(0, #tips)
@@ -1032,12 +1032,12 @@ describe("blade100 client HudController step 增强", function()
     hud:on_state_message({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
-      shieldRemain = 1.0,
+      invulnerableRemain = 1.0,
       stunRemain = 0.5,
       slowRemain = 1.0,
       reforgeRemain = 0.3,
       heldItem = "Snowball",
-      isShielded = true,
+      isInvulnerable = true,
       isStunned = true,
       isSlowed = true,
       canUseHeldItem = false,
@@ -1065,11 +1065,11 @@ describe("blade100 client HudController step 增强", function()
     extHud:on_state_message({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
-      shieldRemain = 2.0,
+      invulnerableRemain = 2.0,
       stunRemain = 1.0,
     })
     extHud:step(0.5)
-    assert.is_near(2.0, extHud:get_hud_state().shieldRemain, 1e-9)
+    assert.is_near(2.0, extHud:get_hud_state().invulnerableRemain, 1e-9)
     assert.is_near(1.0, extHud:get_hud_state().stunRemain, 1e-9)
     assert.are.equal(0, extCalls)
   end)

@@ -138,7 +138,7 @@ VisualAssets.FX_ASSETS = {
   },
   player_kill = {
     effectId = "official://effect/2032",
-    doubleKillEffectId = "official://effect/2073",
+    mutualKillEffectId = "official://effect/2073",
     audioId = "official://audio/5331",
     duration = 1.0,
     volume = 100,

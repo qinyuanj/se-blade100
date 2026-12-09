@@ -18,8 +18,8 @@ local function kill_by_pvp(host, rt, killerId, victimId)
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
     local now = host.now()
-    local shieldEnd = math.max(killer.shieldEnd or 0.0, victim.shieldEnd or 0.0)
-    if shieldEnd > now then
+    local invulnerableEnd = math.max(killer.invulnerableEnd or 0.0, victim.invulnerableEnd or 0.0)
+    if invulnerableEnd > now then
       host:set_player_position(killerId, -160.0, 2.0, 160.0)
       host:set_player_position(victimId, 160.0, 2.0, -160.0)
       host:tick_frames(rt, 1, 1 / 30)
@@ -239,7 +239,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.are.equal(4, hero.stats.bladeCount)
     assert.are.equal(100, hero.health)
     assert.same({ 20, 20, 20, 20 }, hero.blades)
-    assert.is_near(coinTime + 5.0, hero.shieldEnd, 1e-6)
+    assert.is_near(coinTime + 5.0, hero.invulnerableEnd, 1e-6)
 
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
@@ -274,7 +274,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.are.equal(130, hero.health)
     assert.same({ 50, 50, 50, 50, 50 }, hero.blades)
     assert.are.equal(Config.HELD_ITEM.FLASHBANG, hero.heldItem)
-    assert.is_near(keepTime + 5.0, hero.shieldEnd, 1e-6)
+    assert.is_near(keepTime + 5.0, hero.invulnerableEnd, 1e-6)
 
     local keepDupTx = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_1")
     assert.is_false(keepDupTx.ok)
@@ -425,7 +425,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.same({ 50, 50, 50, 50 }, hero.blades)
     assert.are.equal(Config.HELD_ITEM.FLASHBANG, hero.heldItem)
     assert.is_near(thetaBefore, Geometry.base_angle(hero.anchor, recoverTime), 1e-6)
-    assert.is_near(recoverTime + 5.0, hero.shieldEnd, 1e-6)
+    assert.is_near(recoverTime + 5.0, hero.invulnerableEnd, 1e-6)
 
     local charH = host:get_character("hero")
     assert.are.equal(5, charH.attrs.B_Level)

@@ -88,7 +88,7 @@ local function default_char_attrs()
     B_Len = 4.0,
     B_Level = 3,
     B_Mask = 15,
-    B_ShieldEnd = 0.0,
+    B_InvulnerableEnd = 0.0,
     B_StunEnd = 0.0,
     B_SlowEnd = 0.0,
     B_ReforgeEnd = 0.0,

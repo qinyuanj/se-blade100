@@ -100,7 +100,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(100, p1.blades[3])
 
     rt:on_gm_command("p1", { action = "apply_shield" }, true)
-    local savedShieldEnd = p1.shieldEnd
+    local savedShieldEnd = p1.invulnerableEnd
     assert.is_true(savedShieldEnd > host.now())
     host:tick_frames(rt, 13, 1 / 30)
     local nowBeforeReset = host.now()
@@ -110,7 +110,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(resetRes.ok)
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, p1.runStats)
     assert.same({ lv = 2, cnt = 1, spd = 1, len = 1, move = 2, hp = 2 }, p1.permStats)
-    assert.is_near(savedShieldEnd, p1.shieldEnd, 1e-9)
+    assert.is_near(savedShieldEnd, p1.invulnerableEnd, 1e-9)
     assert.are.equal(3, p1.stats.bladeLevel)
     assert.are.equal(4, p1.stats.bladeCount)
     assert.are.equal(160, p1.stats.maxHealth)
@@ -126,7 +126,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     local char1 = host:get_character("p1")
 
     assert.is_true(rt:on_gm_command("p1", { action = "clear_shield" }, true).ok)
-    assert.are.equal(0.0, p1.shieldEnd)
+    assert.are.equal(0.0, p1.invulnerableEnd)
 
     assert.is_true(rt:on_gm_command("p1", { action = "break_one_blade" }, true).ok)
     assert.same({ 0, 10, 10 }, p1.blades)
@@ -168,12 +168,12 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(rt:on_gm_command("p1", { action = "apply_shield" }, true).ok)
     assert.are.equal(0.0, p1.stunEnd)
     assert.are.equal(0.0, p1.slowEnd)
-    assert.is_near(host.now() + 10.0, p1.shieldEnd, 1e-6)
+    assert.is_near(host.now() + 10.0, p1.invulnerableEnd, 1e-6)
     assert.is_near(6.0, char1.controller.walkSpeed, 1e-9)
     assert.is_true(char1.controller.states.Jumping)
 
     assert.is_true(rt:on_gm_command("p1", { action = "apply_shield" }, true).ok)
-    assert.is_near(host.now() + 15.0, p1.shieldEnd, 1e-6)
+    assert.is_near(host.now() + 15.0, p1.invulnerableEnd, 1e-6)
 
     assert.is_true(rt:on_gm_command("p1", { action = "damage_self_half" }, true).ok)
     assert.are.equal(100, p1.health)
@@ -200,7 +200,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
 
     assert.is_true(rt:on_gm_command("p1", { action = "spawn_dummy", preset = "normal" }, true).ok)
     assert.is_true(rt:on_gm_command("p1", { action = "spawn_ice", kind = "normal" }, true).ok)
-    assert.is_true(rt:on_gm_command("p1", { action = "spawn_soul_orb" }, true).ok)
+    assert.is_true(rt:on_gm_command("p1", { action = "spawn_loot_drop" }, true).ok)
 
     assert.is_true(rt:on_gm_command("p1", { action = "kill_self" }, true).ok)
     assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
@@ -228,9 +228,9 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal("", p1.heldItem)
     assert.are.equal(100, p1.health)
     assert.same({ 10, 10, 10 }, p1.blades)
-    assert.is_near(host.now() + Config.SPAWN_SHIELD_DURATION, p1.shieldEnd, 1e-6)
+    assert.is_near(host.now() + Config.SPAWN_INVULNERABLE_DURATION, p1.invulnerableEnd, 1e-6)
     assert.is_nil(find_first_dummy_uid(rt))
-    assert.are.equal(0, count_map(host:get_soul_orbs()))
+    assert.are.equal(0, count_map(host:get_world_drops()))
     assert.are.equal(0, count_map(host:get_ice_blocks()))
     assert.are.equal(0, #host:get_board_writes())
 
@@ -248,7 +248,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
 end)
 
 describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", function()
-  it("playerCount 仅统计真实玩家，假人在操作者高度 py 出生且 shieldEnd=0，zero_blade/normal/maxed 预设正确", function()
+  it("playerCount 仅统计真实玩家，假人在操作者高度 py 出生且 invulnerableEnd=0，zero_blade/normal/maxed 预设正确", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 603 })
     local rt = Runtime.new(host)
 
@@ -263,7 +263,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local dZeroUid, dZero = find_first_dummy_uid(rt)
     assert.is_not_nil(dZeroUid)
     assert.is_true(Config.is_dummy_user_id(dZeroUid))
-    assert.are.equal(0.0, dZero.shieldEnd)
+    assert.are.equal(0.0, dZero.invulnerableEnd)
     assert.are.same({ 0, 0, 0 }, dZero.blades)
     assert.are.equal(0.0, dZero.reforgeEnd)
     assert.is_true(dZero.disableReforge)
@@ -364,7 +364,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.are.equal(1, op.killCount)
-    assert.are.equal(1, count_map(host:get_soul_orbs()))
+    assert.are.equal(1, count_map(host:get_world_drops()))
     assert.is_nil(rt:get_player(dZeroUid))
     assert.is_nil(host:get_character(dZeroUid))
     assert.are.equal(1, rt:get_player_count())
@@ -403,7 +403,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "slow" }, true).ok)
     assert.is_true(dPlayer.slowEnd > host.now())
     assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "shield" }, true).ok)
-    assert.is_true(dPlayer.shieldEnd > host.now())
+    assert.is_true(dPlayer.invulnerableEnd > host.now())
     assert.are.equal(0.0, dPlayer.stunEnd)
     assert.are.equal(0.0, dPlayer.slowEnd)
 
@@ -439,10 +439,10 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal("quota_exceeded", overIce.reason)
 
     host:set_player_position("op", 170.0, 2.0, 170.0)
-    for _ = 1, Config.GM_MAX_SPAWNED_ORBS do
-      assert.is_true(rt:on_gm_command("op", { action = "spawn_soul_orb" }, true).ok)
+    for _ = 1, Config.GM_MAX_SPAWNED_DROPS do
+      assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
     end
-    local overOrb = rt:on_gm_command("op", { action = "spawn_soul_orb" }, true)
+    local overOrb = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
     assert.is_false(overOrb.ok)
     assert.are.equal("quota_exceeded", overOrb.reason)
 
@@ -458,13 +458,13 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
       pickupLockSec = 0.0,
       victimId = "combat_vic",
     }, host.now(), fxTmp)
-    assert.are.equal(Config.GM_MAX_SPAWNED_ORBS + 1, rt:get_soul_orb_count())
+    assert.are.equal(Config.GM_MAX_SPAWNED_DROPS + 1, rt:get_world_drop_count())
 
     assert.is_true(rt:on_gm_command("op", { action = "clear_spawned" }, true).ok)
     assert.are.equal(naturalIceCount, rt:get_ice_block_count())
-    assert.are.equal(1, rt:get_soul_orb_count())
+    assert.are.equal(1, rt:get_world_drop_count())
     assert.is_true(rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true).ok)
-    assert.is_true(rt:on_gm_command("op", { action = "spawn_soul_orb" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
   end)
 
   it("假人死亡掉落灵魂球不占用 GM 配额且 reset_sandbox 彻底清除，真实玩家死亡自然灵魂球被 clear_spawned 保留", function()
@@ -491,25 +491,25 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.is_nil(rt:get_player(dUid))
-    assert.are.equal(1, rt:get_soul_orb_count())
-    assert.are.equal(1, count_map(host:get_soul_orbs()))
+    assert.are.equal(1, rt:get_world_drop_count())
+    assert.are.equal(1, count_map(host:get_world_drops()))
 
     host:set_player_position("op", 170.0, 2.0, 170.0)
-    for _ = 1, Config.GM_MAX_SPAWNED_ORBS do
-      assert.is_true(rt:on_gm_command("op", { action = "spawn_soul_orb" }, true).ok)
+    for _ = 1, Config.GM_MAX_SPAWNED_DROPS do
+      assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
     end
-    assert.are.equal(Config.GM_MAX_SPAWNED_ORBS + 1, rt:get_soul_orb_count())
-    local overRes = rt:on_gm_command("op", { action = "spawn_soul_orb" }, true)
+    assert.are.equal(Config.GM_MAX_SPAWNED_DROPS + 1, rt:get_world_drop_count())
+    local overRes = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
     assert.is_false(overRes.ok)
     assert.are.equal("quota_exceeded", overRes.reason)
 
     assert.is_true(rt:on_gm_command("op", { action = "reset_sandbox" }, true).ok)
-    assert.are.equal(0, rt:get_soul_orb_count())
-    assert.are.equal(0, count_map(host:get_soul_orbs()))
+    assert.are.equal(0, rt:get_world_drop_count())
+    assert.are.equal(0, count_map(host:get_world_drops()))
 
     rt:on_gm_command("op", { action = "max_all_stats" }, true)
     rt:on_gm_command("op", { action = "clear_shield" }, true)
-    realVic.shieldEnd = 0.0
+    realVic.invulnerableEnd = 0.0
     realVic.runStats.lv = 1
     realVic.blades = { 0, 0, 0, 0, 0, 0, 0, 0 }
     local ang2 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
@@ -518,15 +518,15 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.are.equal(Config.PLAYER_STATE.DEAD, realVic.state)
-    assert.are.equal(1, rt:get_soul_orb_count())
+    assert.are.equal(1, rt:get_world_drop_count())
 
     host:set_player_position("op", 170.0, 2.0, 170.0)
-    assert.is_true(rt:on_gm_command("op", { action = "spawn_soul_orb" }, true).ok)
-    assert.are.equal(2, rt:get_soul_orb_count())
+    assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
+    assert.are.equal(2, rt:get_world_drop_count())
 
     assert.is_true(rt:on_gm_command("op", { action = "clear_spawned" }, true).ok)
-    assert.are.equal(1, rt:get_soul_orb_count())
-    assert.are.equal(1, count_map(host:get_soul_orbs()))
+    assert.are.equal(1, rt:get_world_drop_count())
+    assert.are.equal(1, count_map(host:get_world_drops()))
   end)
 end)
 

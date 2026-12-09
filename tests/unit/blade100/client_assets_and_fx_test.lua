@@ -174,10 +174,10 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(-2.0, rareIce.offsetY)
     assert.are.equal(1.4, rareIce.effectOffsetY)
 
-    local orb = Protocol.soul_orb_visual_spec()
-    assert.are.equal("official://mesh/59302", orb.meshId)
-    assert.are.equal("official://skin/59302_0", orb.skinId)
-    assert.are.equal(0.28, orb.scale)
+    local fallbackDrop = Protocol.loot_drop_visual_spec("upgrade", "__unknown_reward__")
+    assert.are.equal("official://mesh/59302", fallbackDrop.meshId)
+    assert.are.equal("official://skin/59302_0", fallbackDrop.skinId)
+    assert.is_near(0.28 * Config.LOOT_DROP_WORLD_SCALE_MUL, fallbackDrop.scale, 1e-6)
 
     for rewardId, cfg in pairs(Config.LOOT_DROP_VISUALS) do
       assert.are_not.equal("official://mesh/90001", cfg.meshId, rewardId .. " should not use sphere 90001")
@@ -226,7 +226,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://image/15580", UiStyle.HELD_ITEM_META.Potion.icon)
   end)
 
-  it("服务端 SeHost 为冰封与灵魂球传入默认皮肤与接地/特效中心高度校准", function()
+  it("服务端 SeHost 为冰块与掉落物传入默认皮肤与接地/特效中心高度校准", function()
     local created = {}
     local World
   World = {
@@ -273,12 +273,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(iceUnit, effUnit.props.Parent)
     assert.is_near(1.4, effUnit.props.Position.y, 1e-6)
 
-    host.upsert_soul_orb("s1", 3.0, 2.0, 4.0)
-    local orbUnit = created[3]
-    assert.are.equal("official://mesh/59302", orbUnit.props.RenderMeshId)
-    assert.are.equal("official://skin/59302_0", orbUnit.props.SkinId)
-    assert.is_near(2.0, orbUnit.props.Position.y, 1e-6)
-    assert.is_near(0.28, orbUnit.props.Scale.x, 1e-6)
+    host.upsert_world_drop({ id = "s1", rewardKind = "upgrade", rewardId = "__unknown__", x = 3.0, y = 2.0, z = 4.0 })
+    local dropUnit = created[3]
+    assert.are.equal("official://mesh/59302", dropUnit.props.RenderMeshId)
+    assert.are.equal("official://skin/59302_0", dropUnit.props.SkinId)
+    assert.is_near(2.0, dropUnit.props.Position.y, 1e-6)
+    assert.is_near(0.28 * Config.LOOT_DROP_WORLD_SCALE_MUL, dropUnit.props.Scale.x, 1e-6)
   end)
 
   it("客户端刀阵使用根部锚点与欧拉偏置且稳态帧零重复写入 Scale/ModelColor1", function()
@@ -386,8 +386,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
 
     fxPlayer:handle_event({ type = "ice_break", x = 10.0, y = 2.0, z = 0.0 })
     fxPlayer:handle_event({ type = "blade_break", x = 12.0, z = 0.0 })
-    fxPlayer:handle_event({ type = "player_kill", x = 5.0, y = 2.0, z = 5.0, isDoubleKill = false })
-    fxPlayer:handle_event({ type = "player_kill", x = 6.0, y = 2.0, z = 5.0, isDoubleKill = true })
+    fxPlayer:handle_event({ type = "player_kill", x = 5.0, y = 2.0, z = 5.0, isMutualKill = false })
+    fxPlayer:handle_event({ type = "player_kill", x = 6.0, y = 2.0, z = 5.0, isMutualKill = true })
     fxPlayer:handle_event({ type = "held_item_used", itemId = "Snowball", x = 4.0, z = 0.0 })
     fxPlayer:handle_event({ type = "control_applied", controlKind = "slow", targetId = "enemy_1", x = 14.0, y = 2.0, z = 0.0 })
     fxPlayer:handle_event({ type = "held_item_used", itemId = "Flashbang", x = 4.0, z = 0.0 })
