@@ -56,7 +56,7 @@ local function build_fresnel_prop(player, now)
   end
   local mode = Protocol.resolve_fresnel_mode(
     player.isLeader == true,
-    StateMatrix.is_shielded(player, now),
+    StateMatrix.is_invulnerable(player, now),
     StateMatrix.is_stunned(player, now),
     StateMatrix.is_slowed(player, now)
   )
@@ -284,7 +284,7 @@ local function build_gm_ports(self)
       player.heldItem = ""
       player.stunEnd = 0.0
       player.slowEnd = 0.0
-      player.shieldEnd = 0.0
+      player.invulnerableEnd = 0.0
       player.reforgeEnd = 0.0
       self.leaderboardStore:set_sandbox_kills(player, 0, now)
 
@@ -454,7 +454,7 @@ function Runtime:_spawn_into_arena(player, now)
   player.health = player.stats.maxHealth
   Stats.refill_blades(player)
   player.anchor = Geometry.create_anchor(now, 0.0, player.stats.bladeSpeedRad)
-  player.shieldEnd = now + Config.SPAWN_SHIELD_DURATION
+  player.invulnerableEnd = now + Config.SPAWN_INVULNERABLE_DURATION
 
   local aliveOthers = collect_other_alive_positions(self.players, self.host, player.userId)
   local sx, sy, sz = self.arena:pick_spawn_position(aliveOthers, self.host.rand)
@@ -487,7 +487,7 @@ function Runtime:on_player_join(userId, name)
     health = 0,
     blades = {},
     anchor = nil,
-    shieldEnd = 0.0,
+    invulnerableEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -531,7 +531,7 @@ function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts
     health = 0,
     blades = {},
     anchor = nil,
-    shieldEnd = 0.0,
+    invulnerableEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -552,7 +552,7 @@ function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts
   bot.health = bot.stats.maxHealth
   Stats.refill_blades(bot)
   bot.anchor = Geometry.create_anchor(now, 0.0, bot.stats.bladeSpeedRad)
-  bot.shieldEnd = now + Config.SPAWN_SHIELD_DURATION
+  bot.invulnerableEnd = now + Config.SPAWN_INVULNERABLE_DURATION
 
   local sx, sy, sz
   if opts and opts.x ~= nil and opts.z ~= nil then
@@ -913,7 +913,7 @@ function Runtime:_step_status_timers(now, fxEvents)
   for uid, player in pairs(self.players) do
     local needStep = false
     if player.state == Config.PLAYER_STATE.ALIVE then
-      if (player.shieldEnd or 0.0) > 0.0
+      if (player.invulnerableEnd or 0.0) > 0.0
         or (player.stunEnd or 0.0) > 0.0
         or (player.slowEnd or 0.0) > 0.0
         or (player.reforgeEnd or 0.0) > 0.0 then
@@ -1086,16 +1086,12 @@ end
 function Runtime:_host_upsert_drop(drop)
   if self.host.upsert_world_drop then
     self.host.upsert_world_drop(drop)
-  elseif self.host.upsert_soul_orb then
-    self.host.upsert_soul_orb(drop.id, drop.x, drop.y, drop.z, drop)
   end
 end
 
 function Runtime:_host_remove_drop(id)
   if self.host.remove_world_drop then
     self.host.remove_world_drop(id)
-  elseif self.host.remove_soul_orb then
-    self.host.remove_soul_orb(id)
   end
 end
 
@@ -1321,7 +1317,7 @@ function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
   end
 end
 
-function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill, fxEvents, opts)
+function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill, fxEvents, opts)
   if killer then
     killer.killCount = (killer.killCount or 0) + 1
   end
@@ -1368,7 +1364,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
     fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
       killerId = killer and killer.userId or nil,
       victimId = victim.userId,
-      isDoubleKill = isDoubleKill == true,
+      isMutualKill = isMutualKill == true,
       x = pos.x,
       y = pos.y,
       z = pos.z,
@@ -1385,7 +1381,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
     deathTime = now,
     deathTick = self.tick,
     killerId = killer and killer.userId or nil,
-    isDoubleKill = isDoubleKill == true,
+    isMutualKill = isMutualKill == true,
     pos = { x = pos.x, y = pos.y, z = pos.z },
     runStats = copy_stats(victim.runStats),
     heldItem = victim.heldItem or "",
@@ -1441,7 +1437,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isDoubleKill,
   fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
     killerId = killer and killer.userId or nil,
     victimId = victim.userId,
-    isDoubleKill = isDoubleKill == true,
+    isMutualKill = isMutualKill == true,
     x = pos.x,
     y = pos.y,
     z = pos.z,
@@ -1572,7 +1568,7 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
   for _, d in ipairs(deaths) do
     local victim = d.victimSnap.player
     local killer = d.killerSnap and d.killerSnap.player or nil
-    self:_enter_dead_state(victim, killer, d.victimSnap, now, d.isDoubleKill, fxEvents, deathOpts)
+    self:_enter_dead_state(victim, killer, d.victimSnap, now, d.isMutualKill, fxEvents, deathOpts)
   end
 
   if #deaths > 0 then
@@ -1790,10 +1786,6 @@ end
 function Runtime:get_drop_grid()
   local _, grid = self.arena:get_drop_view()
   return grid
-end
-
-function Runtime:get_soul_orb_count()
-  return self.arena:get_drop_count()
 end
 
 function Runtime:get_leader_user_id()

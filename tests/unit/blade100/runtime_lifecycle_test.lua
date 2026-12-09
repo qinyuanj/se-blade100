@@ -90,10 +90,10 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_near(3.0, char.attrs.B_Len, 1e-9)
     assert.is_near(math.rad(90), char.attrs.B_Omega, 1e-9)
     assert.are.equal(7, char.attrs.B_Mask)
-    assert.is_near(15.0, char.attrs.B_ShieldEnd, 1e-9)
+    assert.is_near(15.0, char.attrs.B_InvulnerableEnd, 1e-9)
 
     local p1 = rt:get_player("p1")
-    p1.shieldEnd = 0
+    p1.invulnerableEnd = 0
     p1.stunEnd = 13.0
     rt:_sync_player(p1, host.now())
     assert.is_false(char.controller.states.Jumping)
@@ -118,7 +118,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     rt:on_step(1 / 30)
     assert.are.equal("none", char.fresnel.mode)
     assert.are.equal(0, char.fresnel.intensity)
-    assert.are.equal(0.0, char.attrs.B_ShieldEnd)
+    assert.are.equal(0.0, char.attrs.B_InvulnerableEnd)
   end)
 
   it("30Hz 主循环单帧最多追 2 步且不重放溢出债务", function()

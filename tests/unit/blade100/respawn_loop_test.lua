@@ -31,8 +31,8 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
     local now = host.now()
-    local shieldEnd = math.max(killer.shieldEnd or 0.0, victim.shieldEnd or 0.0)
-    if shieldEnd > now then
+    local invulnerableEnd = math.max(killer.invulnerableEnd or 0.0, victim.invulnerableEnd or 0.0)
+    if invulnerableEnd > now then
       host:set_player_position(killerId, -160.0, 2.0, 160.0)
       host:set_player_position(victimId, 160.0, 2.0, -160.0)
       host:tick_frames(rt, 1, 1 / 30)
@@ -201,7 +201,7 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
     assert.are.equal("Dead", charV.attrs.B_State)
     assert.are.equal(0, charV.attrs.B_Mask)
-    assert.are.equal(0.0, charV.attrs.B_ShieldEnd)
+    assert.are.equal(0.0, charV.attrs.B_InvulnerableEnd)
     assert.are.equal(0.0, charV.attrs.B_StunEnd)
     assert.are.equal(0.0, charV.attrs.B_SlowEnd)
     assert.are.equal(0.0, charV.attrs.B_ReforgeEnd)
@@ -354,7 +354,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.are.equal("Alive", charH.attrs.B_State)
     assert.are.equal(7, charH.attrs.B_Mask)
     assert.are.equal("", charH.attrs.B_HeldItem)
-    assert.is_near(respawnNow + 5.0, charH.attrs.B_ShieldEnd, 1e-6)
+    assert.is_near(respawnNow + 5.0, charH.attrs.B_InvulnerableEnd, 1e-6)
     assert.is_true(charH.visible)
     assert.are.equal("shield", charH.fresnel.mode)
     assert.is_true(charH.controller.states.Jumping)
@@ -533,7 +533,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal(130, hero.health)
     assert.same({ 30, 30, 30, 30 }, hero.blades)
     assert.are.equal("Flashbang", hero.heldItem)
-    assert.is_near(host.now() + 5.0, hero.shieldEnd, 1e-6)
+    assert.is_near(host.now() + 5.0, hero.invulnerableEnd, 1e-6)
   end)
 
   it("SeHost 全链路驱动死亡、复活倒计时下发、8s 后自动复活与角色显隐/属性恢复", function()
@@ -676,7 +676,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.is_true(charV.Visible)
     assert.are.equal(100, charV.Controller.Health)
     assert.is_true(charV.fresnelIntensity > 0)
-    assert.is_near(serverTime + 5.0, charV.attrs.B_ShieldEnd, 1e-6)
+    assert.is_near(serverTime + 5.0, charV.attrs.B_InvulnerableEnd, 1e-6)
 
     local stateMsgs = remoteEvents[Config.EVENTS.STATE].sentClient
     local sawOpen, sawClose = false, false

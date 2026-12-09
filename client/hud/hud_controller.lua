@@ -155,10 +155,10 @@ function HudController:get_control_status()
   local s = self.hudStats or {}
   local isStunned = s.isStunned == true or (s.stunRemain or 0.0) > 0.0
   local isSlowed = s.isSlowed == true or (s.slowRemain or 0.0) > 0.0
-  local isShielded = s.isShielded == true or (s.shieldRemain or 0.0) > 0.0
+  local isInvulnerable = s.isInvulnerable == true or (s.invulnerableRemain or 0.0) > 0.0
   local heldItem = s.heldItem or ""
   return {
-    isShielded = isShielded,
+    isInvulnerable = isInvulnerable,
     isStunned = isStunned,
     isSlowed = isSlowed,
     heldItem = heldItem,
@@ -323,9 +323,9 @@ function HudController:step(dt)
   local s = self.hudStats
   if s and s.state == Config.PLAYER_STATE.ALIVE and not is_external_hud_timers(host) then
     local timerChanged = false
-    local active, changed = advance_hud_timer(s, "shieldRemain", dt)
+    local active, changed = advance_hud_timer(s, "invulnerableRemain", dt)
     if active then
-      s.isShielded = s.shieldRemain > 0.0
+      s.isInvulnerable = s.invulnerableRemain > 0.0
       if changed then
         timerChanged = true
       end
@@ -399,8 +399,8 @@ function HudController:step(dt)
   end
 end
 
-function HudController:sync_live_timers(now, dt, shieldEnd, stunEnd, slowEnd, reforgeEnd)
-  local hasLiveEndAttrs = (type(shieldEnd) == "number")
+function HudController:sync_live_timers(now, dt, invulnerableEnd, stunEnd, slowEnd, reforgeEnd)
+  local hasLiveEndAttrs = (type(invulnerableEnd) == "number")
     or (type(stunEnd) == "number")
     or (type(slowEnd) == "number")
     or (type(reforgeEnd) == "number")
@@ -410,12 +410,12 @@ function HudController:sync_live_timers(now, dt, shieldEnd, stunEnd, slowEnd, re
   end
 
   local hasDt = (type(dt) == "number" and dt > 0)
-  if type(shieldEnd) == "number" then
-    s.shieldRemain = math.max(0.0, shieldEnd - now)
-  elseif hasDt and type(s.shieldRemain) == "number" and s.shieldRemain > 0 then
-    s.shieldRemain = math.max(0.0, s.shieldRemain - dt)
+  if type(invulnerableEnd) == "number" then
+    s.invulnerableRemain = math.max(0.0, invulnerableEnd - now)
+  elseif hasDt and type(s.invulnerableRemain) == "number" and s.invulnerableRemain > 0 then
+    s.invulnerableRemain = math.max(0.0, s.invulnerableRemain - dt)
   end
-  s.isShielded = (s.shieldRemain or 0.0) > 0.0
+  s.isInvulnerable = (s.invulnerableRemain or 0.0) > 0.0
 
   if type(stunEnd) == "number" then
     s.stunRemain = math.max(0.0, stunEnd - now)

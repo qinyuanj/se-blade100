@@ -33,7 +33,7 @@ local function make_player(opts)
     blades = blades,
     health = opts.health ~= nil and opts.health or st.maxHealth,
     heldItem = opts.heldItem or "",
-    shieldEnd = opts.shieldEnd or 0.0,
+    invulnerableEnd = opts.invulnerableEnd or 0.0,
     stunEnd = opts.stunEnd or 0.0,
     slowEnd = opts.slowEnd or 0.0,
     reforgeEnd = 0.0,
@@ -112,7 +112,7 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     local aiState = ArenaBotBrain.create_state("__bot_obs", "elite", "scavenger", rng)
     local out = ArenaBotBrain.decide(botSnap, aiState, worldBlocked, now, 0, rng)
 
-    assert.are.equal(INTENT.LOOT_ORB, out.intent)
+    assert.are.equal(INTENT.LOOT_DROP, out.intent)
     assert.is_false(out.stop)
     assert.is_true(out.moveZ < -0.15)
   end)
@@ -138,7 +138,7 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     })
     local aiState2 = ArenaBotBrain.create_state("__bot_wall2", "elite", "scavenger", Rng.new(403))
     local outDrop = ArenaBotBrain.decide(botSnap, aiState2, worldDrop, now, 0, Rng.new(403))
-    assert.are.equal(INTENT.LOOT_ORB, outDrop.intent)
+    assert.are.equal(INTENT.LOOT_DROP, outDrop.intent)
     assert.is_false(outDrop.stop)
     assert.is_true(outDrop.moveX < 0.15)
   end)
@@ -180,7 +180,7 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     local aiState = ArenaBotBrain.create_state("__bot_stuck", "elite", "scavenger", rng)
 
     local out0 = ArenaBotBrain.decide(botSnap, aiState, world, 10.0, 0, rng)
-    assert.are.equal(INTENT.LOOT_ORB, out0.intent)
+    assert.are.equal(INTENT.LOOT_DROP, out0.intent)
     local baseX, baseZ = out0.moveX, out0.moveZ
     assert.is_true(baseX > 0.85)
     assert.is_false(out0.wantJump)

@@ -327,7 +327,7 @@ describe("repo mechanical contracts", function()
     for kind, spec in pairs(Config.ICE_VISUALS) do
       assert_mesh_skin(spec.meshId, spec.skinId, "IceBlock." .. kind)
     end
-    assert_mesh_skin(Config.SOUL_ORB_VISUAL.meshId, Config.SOUL_ORB_VISUAL.skinId, "SoulOrb")
+    assert_mesh_skin(Config.LOOT_DROP_VISUAL.meshId, Config.LOOT_DROP_VISUAL.skinId, "LootDrop.fallback")
     for rewardId, spec in pairs(Config.LOOT_DROP_VISUALS) do
       assert_mesh_skin(spec.meshId, spec.skinId, "LootDrop." .. rewardId)
     end
@@ -339,8 +339,8 @@ describe("repo mechanical contracts", function()
       if entry.effectId then
         assert.is_not_nil(entry.effectId:match("^official://effect/%d+$"), label .. " bad effectId")
       end
-      if entry.doubleKillEffectId then
-        assert.is_not_nil(entry.doubleKillEffectId:match("^official://effect/%d+$"), label .. " bad doubleKillEffectId")
+      if entry.mutualKillEffectId then
+        assert.is_not_nil(entry.mutualKillEffectId:match("^official://effect/%d+$"), label .. " bad mutualKillEffectId")
       end
       if entry.departEffectId then
         assert.is_not_nil(entry.departEffectId:match("^official://effect/%d+$"), label .. " bad departEffectId")
@@ -402,6 +402,7 @@ describe("repo mechanical contracts", function()
       "ShutdownReward", "FreeRespawn", "FastRespawn", "BeanRespawn",
       "SlayerRank", "DeathRank", "MassSpawn", "NoSpawnZone",
       "BotUnit", "AiDummy", "BotCap", "RoomFillCount", "AiStyle", "BotPersona",
+      "SoulOrb", "soul_orb", "DoubleKill", "double_kill",
     }
     local violations = {}
     for _, dir in ipairs(bladeDirs) do
@@ -432,7 +433,7 @@ describe("repo mechanical contracts", function()
     assert.is_true(Config.SAFE_HALF_EXTENT < Config.ARENA_HALF_EXTENT)
     assert.are.equal(2, Config.MAX_PERM_STEPS)
     assert.are.equal(12, Config.MAX_RESPAWN_CHARMS)
-    assert.are.equal(15.0, Config.MAX_SHIELD_DURATION)
+    assert.are.equal(15.0, Config.MAX_INVULNERABLE_DURATION)
     assert.are.equal(10, Config.SKILL_MAX_LEVEL)
     assert.are.equal(10, Config.MAX_LEVEL)
     assert.are.equal(10, Config.MAX_BLADE_COUNT)

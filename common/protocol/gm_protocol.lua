@@ -19,7 +19,7 @@ GmProtocol.ACTIONS = {
   ADD_KILL = "add_kill",
   GIVE_HELD_ITEM = "give_held_item",
   SPAWN_ICE = "spawn_ice",
-  SPAWN_SOUL_ORB = "spawn_soul_orb",
+  SPAWN_LOOT_DROP = "spawn_loot_drop",
   CLEAR_SPAWNED = "clear_spawned",
   SPAWN_DUMMY = "spawn_dummy",
   SPAWN_DUMMY_BATCH = "spawn_dummy_batch",
@@ -86,7 +86,7 @@ GmProtocol.PANEL_ITEMS = {
   { tab = "items", id = "clear_held_item", label = "清空道具", action = "give_held_item", args = { itemId = "" }, tone = "neutral" },
   { tab = "items", id = "spawn_ice_normal", label = "刷普通冰块", action = "spawn_ice", args = { kind = "normal" }, tone = "blue" },
   { tab = "items", id = "spawn_ice_rare", label = "刷稀有冰块", action = "spawn_ice", args = { kind = "rare" }, tone = "gold" },
-  { tab = "items", id = "spawn_soul_orb", label = "刷掉落物", action = "spawn_soul_orb", args = {}, tone = "gold" },
+  { tab = "items", id = "spawn_loot_drop", label = "刷掉落物", action = "spawn_loot_drop", args = {}, tone = "gold" },
   { tab = "items", id = "clear_spawned", label = "清生成物", action = "clear_spawned", args = {}, tone = "neutral" },
 
   { tab = "range", id = "spawn_dummy_zero", label = "全碎假人", action = "spawn_dummy", args = { preset = "zero_blade" }, tone = "neutral" },
@@ -187,7 +187,7 @@ local ACTION_SCHEMA = {
   add_kill = {},
   give_held_item = { argKey = "itemId", enum = VALID_HELD_ITEMS },
   spawn_ice = { argKey = "kind", enum = VALID_ICE_KINDS },
-  spawn_soul_orb = {},
+  spawn_loot_drop = {},
   clear_spawned = {},
   spawn_dummy = { argKey = "preset", enum = VALID_DUMMY_PRESETS },
   spawn_dummy_batch = {

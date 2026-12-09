@@ -29,7 +29,7 @@ local GM_ANY_STATE_ACTIONS = {
   spawn_dummy_batch = true,
   dummy_action = true,
   spawn_ice = true,
-  spawn_soul_orb = true,
+  spawn_loot_drop = true,
   add_kill = true,
   ai_set_enabled = true,
   ai_set_target = true,
@@ -172,7 +172,7 @@ function GmSandbox.new(ports)
   self.dummyCount = 0
   self.nextDummySeq = 0
   self.gmSpawnedIceCount = 0
-  self.gmSpawnedOrbCount = 0
+  self.gmSpawnedDropCount = 0
   return self
 end
 
@@ -185,11 +185,11 @@ function GmSandbox:on_gm_ice_removed()
 end
 
 function GmSandbox:on_gm_drop_spawned()
-  self.gmSpawnedOrbCount = (self.gmSpawnedOrbCount or 0) + 1
+  self.gmSpawnedDropCount = (self.gmSpawnedDropCount or 0) + 1
 end
 
 function GmSandbox:on_gm_drop_removed()
-  self.gmSpawnedOrbCount = math.max(0, (self.gmSpawnedOrbCount or 0) - 1)
+  self.gmSpawnedDropCount = math.max(0, (self.gmSpawnedDropCount or 0) - 1)
 end
 
 function GmSandbox:set_dummy_patrol(dummyUid, enabled)
@@ -311,7 +311,7 @@ function GmSandbox:clear_gm_spawned()
   self.ports.clear_gm_ice()
   self.gmSpawnedIceCount = 0
   self.ports.clear_gm_drops()
-  self.gmSpawnedOrbCount = 0
+  self.gmSpawnedDropCount = 0
 end
 
 function GmSandbox:create_dummy(preset, sx, sy, sz, now)
@@ -343,7 +343,7 @@ function GmSandbox:create_dummy(preset, sx, sy, sz, now)
     health = computedStats.maxHealth,
     blades = {},
     anchor = Geometry.create_anchor(now, 0.0, computedStats.bladeSpeedRad),
-    shieldEnd = 0.0,
+    invulnerableEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -438,7 +438,7 @@ function GmSandbox:_gm_dummy_action(userId, op, now)
   end
 
   if op == "shield" then
-    StateMatrix.apply_shield(dummy, Config.ITEM_SHIELD_DURATION, now)
+    StateMatrix.apply_invulnerable(dummy, Config.ITEM_SHIELD_DURATION, now)
     self.ports.sync_player(dummy, now)
     return { ok = true, dummyId = dummy.userId }
   elseif op == "stun" then
@@ -541,12 +541,12 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     ports.send_hud(player, now)
     return { ok = true }
   elseif action == "apply_shield" then
-    StateMatrix.apply_shield(player, Config.ITEM_SHIELD_DURATION, now)
+    StateMatrix.apply_invulnerable(player, Config.ITEM_SHIELD_DURATION, now)
     ports.sync_player(player, now)
     ports.send_hud(player, now)
     return { ok = true }
   elseif action == "clear_shield" then
-    player.shieldEnd = 0.0
+    player.invulnerableEnd = 0.0
     ports.sync_player(player, now)
     ports.send_hud(player, now)
     return { ok = true }
@@ -620,7 +620,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     ports.send_hud(player, now)
     return { ok = true, applied = out.applied == true }
   elseif action == "kill_self" then
-    player.shieldEnd = 0.0
+    player.invulnerableEnd = 0.0
     ports.kill_player(player, now, fxEvents)
     return { ok = true }
   elseif action == "add_kill" then
@@ -641,8 +641,8 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     local id = ports.spawn_gm_ice(cmd.kind, sx, sy, sz)
     self.gmSpawnedIceCount = (self.gmSpawnedIceCount or 0) + 1
     return { ok = true, iceId = id }
-  elseif action == "spawn_soul_orb" then
-    if (self.gmSpawnedOrbCount or 0) >= Config.GM_MAX_SPAWNED_ORBS then
+  elseif action == "spawn_loot_drop" then
+    if (self.gmSpawnedDropCount or 0) >= Config.GM_MAX_SPAWNED_DROPS then
       return { ok = false, reason = "quota_exceeded" }
     end
     local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)

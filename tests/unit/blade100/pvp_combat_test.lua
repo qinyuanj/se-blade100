@@ -57,8 +57,8 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
 
     local function run_pair(xB, thetaPrevA, thetaPrevB)
       local st = Combat.new_state()
-      local pA = { userId = "pA", state = Config.PLAYER_STATE.ALIVE, shieldEnd = 0.0, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20 } }
-      local pB = { userId = "pB", state = Config.PLAYER_STATE.ALIVE, shieldEnd = 0.0, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20 } }
+      local pA = { userId = "pA", state = Config.PLAYER_STATE.ALIVE, invulnerableEnd = 0.0, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20 } }
+      local pB = { userId = "pB", state = Config.PLAYER_STATE.ALIVE, invulnerableEnd = 0.0, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20 } }
       local sA = { userId = "pA", player = pA, x = 0.0, y = 2.0, z = 0.0, thetaPrev = thetaPrevA, dTheta = dTheta, rIn = Config.BODY_RADIUS, rOut = maxROut }
       local sB = { userId = "pB", player = pB, x = xB, y = 2.0, z = 0.0, thetaPrev = thetaPrevB, dTheta = dTheta, rIn = Config.BODY_RADIUS, rOut = maxROut }
       local fx = {}
@@ -119,7 +119,7 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     local pA = {
       userId = "pA",
       state = Config.PLAYER_STATE.ALIVE,
-      shieldEnd = 0.0,
+      invulnerableEnd = 0.0,
       stats = { bladeCount = 1, bladeMaxDur = 80, bladeLength = 7.0, bodyRadius = 0.6 },
       blades = { 1 },
       anchor = Geometry.create_anchor(0.0, 0.0, math.rad(90)),
@@ -128,7 +128,7 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     local pB = {
       userId = "pB",
       state = Config.PLAYER_STATE.ALIVE,
-      shieldEnd = 0.0,
+      invulnerableEnd = 0.0,
       stats = { bladeCount = 1, bladeMaxDur = 80, bladeLength = 7.0, bodyRadius = 0.6 },
       blades = { 80 },
       anchor = Geometry.create_anchor(0.0, math.pi, math.rad(90)),
@@ -137,7 +137,7 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     local pC = {
       userId = "pC",
       state = Config.PLAYER_STATE.ALIVE,
-      shieldEnd = 0.0,
+      invulnerableEnd = 0.0,
       stats = { bladeCount = 1, bladeMaxDur = 80, bladeLength = 7.0, bodyRadius = 0.6 },
       blades = { 80 },
       anchor = Geometry.create_anchor(0.0, math.pi, math.rad(90)),
@@ -197,8 +197,8 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     host:set_player_position("p1", -100.0, 2.0, 0.0)
     host:set_player_position("p2", 100.0, 2.0, 0.0)
     host:tick_frames(rt, 120, 1 / 30)
-    assert.is_true(char1.attrs.B_ShieldEnd > host.now())
-    assert.is_true(char2.attrs.B_ShieldEnd > host.now())
+    assert.is_true(char1.attrs.B_InvulnerableEnd > host.now())
+    assert.is_true(char2.attrs.B_InvulnerableEnd > host.now())
 
     host:set_player_position("p1", 0.0, 2.0, 0.0)
     host:set_player_position("p2", 5.0, 2.0, 0.0)
@@ -209,8 +209,8 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     host:set_player_position("p1", -100.0, 2.0, 0.0)
     host:set_player_position("p2", 100.0, 2.0, 0.0)
     host:tick_frames(rt, 91, 1 / 30)
-    assert.are.equal(0.0, char1.attrs.B_ShieldEnd)
-    assert.are.equal(0.0, char2.attrs.B_ShieldEnd)
+    assert.are.equal(0.0, char1.attrs.B_InvulnerableEnd)
+    assert.are.equal(0.0, char2.attrs.B_InvulnerableEnd)
 
     host:set_player_position("p1", 0.0, 2.0, 0.0)
     host:set_player_position("p2", 4.0, 2.0, -2.5)
@@ -307,7 +307,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
         Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
         Stats.apply_upgrade(p, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
       end
-      p.shieldEnd = 0.0
+      p.invulnerableEnd = 0.0
       rt:_sync_player(p, host.now())
     end
 
@@ -458,7 +458,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     for _, ev in ipairs(lastBatch) do
       if ev.type == "player_kill" then
         killEvents = killEvents + 1
-        assert.is_true(ev.isDoubleKill)
+        assert.is_true(ev.isMutualKill)
       end
     end
     assert.are.equal(2, killEvents)
@@ -579,7 +579,7 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
   end)
 end)
 
-describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function()
+describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
   local FakeHost = require("tests.support.fake_host")
   local Stats = require("common.kernel.api").Stats
   local Runtime = require("server.app.api").Runtime
@@ -674,7 +674,7 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
 
     rt:on_player_join("vic2", "V2")
     local v2 = rt:get_player("vic2")
-    v2.shieldEnd = 0.0
+    v2.invulnerableEnd = 0.0
     v2.runStats.lv = 1
     v2.health = 10
     v2.blades = { 0, 0, 0 }
@@ -767,7 +767,7 @@ describe("blade100 soul orb drop, expiry, pickup & tie-break (R-029a)", function
   end)
 end)
 
-describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeHost wiring", function()
+describe("blade100 client gap sync, combat FX feedback, loot drop rendering & SeHost wiring", function()
   local FakeHost = require("tests.support.fake_host")
   local Protocol = require("common.protocol.api").Protocol
   local Stats = require("common.kernel.api").Stats
@@ -858,8 +858,8 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
         { type = "blade_break", ownerId = "p1", remainingBlades = 0 },
         { type = "blade_reforge", userId = "p1", slot = 0, bladeMaxDur = 14 },
         { type = "player_hit", attackerId = "p2", victimId = "p1", damage = 14 },
-        { type = "player_kill", killerId = "p1", victimId = "p2", isDoubleKill = true },
-        { type = "soul_orb_pickup", userId = "p1", dropId = "blade_speed", overflow = false },
+        { type = "player_kill", killerId = "p1", victimId = "p2", isMutualKill = true },
+        { type = "loot_drop_pickup", userId = "p1", dropId = "drop_1", rewardKind = "upgrade", rewardId = "blade_speed", overflow = false },
       },
     })
 
@@ -869,10 +869,10 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
     assert.matches("重铸完成", tips[2].msg)
     assert.matches("14", tips[3].msg)
     assert.matches("同归于尽", tips[4].msg)
-    assert.matches("掉落物", tips[5].msg)
+    assert.matches("转速", tips[5].msg)
   end)
 
-  it("SeHost 正确创建、更新与销毁灵魂强化球 RenderUnit", function()
+  it("SeHost 正确创建、更新与销毁掉落物 RenderUnit", function()
     local created = {}
     local env = {
       Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
@@ -906,14 +906,15 @@ describe("blade100 client gap sync, combat FX feedback, soul orb rendering & SeH
     }
 
     local host = SeHost.create(env)
-    host.upsert_soul_orb("soul_1", 12.0, 2.0, -8.0)
+    host.upsert_world_drop({ id = "drop_1", rewardKind = "upgrade", rewardId = "blade_speed", x = 12.0, y = 2.0, z = -8.0 })
     assert.are.equal(1, #created)
     assert.are.equal("RenderUnit", created[1].unitType)
-    assert.are.equal("SoulOrb_soul_1", created[1].props.Name)
-    assert.is_true(created[1].attrs.B_SoulOrb)
-    assert.are.equal("soul_1", created[1].attrs.B_SoulOrbId)
+    assert.are.equal("LootDrop_drop_1", created[1].props.Name)
+    assert.are.equal("drop_1", created[1].attrs[Config.ATTRS.DROP_ID])
+    assert.are.equal("upgrade", created[1].attrs[Config.ATTRS.DROP_KIND])
+    assert.are.equal("blade_speed", created[1].attrs[Config.ATTRS.DROP_REWARD_ID])
 
-    host.remove_soul_orb("soul_1")
+    host.remove_world_drop("drop_1")
     assert.is_true(created[1].destroyed)
   end)
 end)
@@ -923,7 +924,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     return {
       userId = uid,
       state = Config.PLAYER_STATE.ALIVE,
-      shieldEnd = 0.0,
+      invulnerableEnd = 0.0,
       stats = {
         bladeCount = #blades,
         bladeMaxDur = maxDur or 50,
@@ -1016,7 +1017,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     local p1 = make_clash_player("u1", { 20 }, 20)
     local p2 = make_clash_player("u2", { 20 }, 20)
     local p3 = make_clash_player("u3", { 20 }, 20)
-    p3.shieldEnd = now + 2.0
+    p3.invulnerableEnd = now + 2.0
     local p4 = make_clash_player("u4", { 20 }, 20)
 
     local s1 = make_snap(p1, -0.1, 0.0, 0.0, 0.1, 7.6)
@@ -1068,7 +1069,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
       local p2 = make_clash_player("p2", { 10, 10, 10 }, 10)
       local p3 = make_clash_player("p3", { 10, 10, 10 }, 10)
       p1.health, p2.health, p3.health = 100, 100, 100
-      p3.shieldEnd = now + 3.0
+      p3.invulnerableEnd = now + 3.0
 
       local s1 = make_snap(p1, 0.0, 0.0, 0.0, math.rad(3.0), 3.6)
       local s2 = make_snap(p2, 2.8, 0.55, math.rad(0.0), math.rad(3.0), 3.6)

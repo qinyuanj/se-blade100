@@ -1517,7 +1517,7 @@ function FxPlayer:handle_event(ev)
   if kind == "player_kill" then
     local cfg = FX_ASSETS.player_kill
     if cfg then
-      local effectId = (ev.isDoubleKill == true and cfg.doubleKillEffectId) or cfg.effectId
+      local effectId = (ev.isMutualKill == true and cfg.mutualKillEffectId) or cfg.effectId
       self:_handle_standard_event(ev, cfg, effectId, ev.victimId, SPAWN_DEFAULT_Y, "player_kill", now)
     end
   end

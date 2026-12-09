@@ -311,7 +311,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         aliveBladeCount = 4,
         health = 100,
         maxHealth = 200,
-        shieldRemain = 5.0,
+        invulnerableRemain = 5.0,
         stunRemain = 2.0,
         slowRemain = 4.0,
         heldItem = Config.HELD_ITEM.POTION,
@@ -618,7 +618,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
     baseTips = #e.tips
     for i = 1, 50 do
-      hv:PushFxEvent({ type = "player_kill", killerId = 9007199254740993, isDoubleKill = (i == 50) }, 9007199254740993, 40.0 + i * 0.01)
+      hv:PushFxEvent({ type = "player_kill", killerId = 9007199254740993, isMutualKill = (i == 50) }, 9007199254740993, 40.0 + i * 0.01)
     end
     assert.are.equal(baseTips, #e.tips)
     assert.is_true(hv.nodes.panel_fxBanner.Visible)

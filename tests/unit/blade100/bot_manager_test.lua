@@ -23,7 +23,7 @@ local function make_unit(userId, opts)
     health = stats.maxHealth,
     blades = {},
     anchor = Geometry.create_anchor(0.0, 0.0, stats.bladeSpeedRad),
-    shieldEnd = 0.0,
+    invulnerableEnd = 0.0,
     stunEnd = opts.stunEnd or 0.0,
     slowEnd = 0.0,
     heldItem = opts.heldItem or "",

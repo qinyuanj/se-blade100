@@ -23,7 +23,7 @@ local ATTR_KEYS = {
   Config.ATTRS.LENGTH,
   Config.ATTRS.LEVEL,
   Config.ATTRS.MASK,
-  Config.ATTRS.SHIELD_END,
+  Config.ATTRS.INVULNERABLE_END,
   Config.ATTRS.STUN_END,
   Config.ATTRS.SLOW_END,
   Config.ATTRS.HELD_ITEM,

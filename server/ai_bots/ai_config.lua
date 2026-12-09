@@ -4,7 +4,7 @@ local AiConfig = {}
 
 AiConfig.INTENT = {
   FLEE = "Flee",
-  LOOT_ORB = "LootOrb",
+  LOOT_DROP = "LootDrop",
   FARM_ICE = "FarmIce",
   ENGAGE = "Engage",
   HUNT_LEADER = "HuntLeader",
@@ -13,7 +13,7 @@ AiConfig.INTENT = {
 
 AiConfig.INTENT_ORDER = {
   AiConfig.INTENT.FLEE,
-  AiConfig.INTENT.LOOT_ORB,
+  AiConfig.INTENT.LOOT_DROP,
   AiConfig.INTENT.FARM_ICE,
   AiConfig.INTENT.ENGAGE,
   AiConfig.INTENT.HUNT_LEADER,
@@ -124,7 +124,7 @@ AiConfig.MOVE_DIR_DOT_THRESHOLD = 0.990
 
 AiConfig.HYSTERESIS_BONUS = 0.18
 AiConfig.INTENT_MIN_HOLD_SEC = 0.75
-AiConfig.SHIELD_PRE_ENGAGE_SEC = 0.80
+AiConfig.INVULNERABLE_PRE_ENGAGE_SEC = 0.80
 AiConfig.ROAM_HALF_EXTENT = 160.0
 AiConfig.ROAM_REACH_DIST = 6.0
 AiConfig.ROAM_TIMEOUT_SEC = 8.0

@@ -29,8 +29,8 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
     local now = host.now()
-    local shieldEnd = math.max(killer.shieldEnd or 0.0, victim.shieldEnd or 0.0)
-    if shieldEnd > now then
+    local invulnerableEnd = math.max(killer.invulnerableEnd or 0.0, victim.invulnerableEnd or 0.0)
+    if invulnerableEnd > now then
       host:set_player_position(killerId, -160.0, 2.0, 160.0)
       host:set_player_position(victimId, 160.0, 2.0, -160.0)
       host:tick_frames(rt, 1, 1 / 30)

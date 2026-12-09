@@ -112,7 +112,7 @@ local function make_env_fixture(opts)
     B_Len = 4.0,
     B_Level = 4,
     B_Mask = 31,
-    B_ShieldEnd = 0.0,
+    B_InvulnerableEnd = 0.0,
     B_StunEnd = 0.0,
     B_SlowEnd = 0.0,
     B_ReforgeEnd = 0.0,
@@ -376,7 +376,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
         B_Len = 4.0,
         B_Level = 4,
         B_Mask = 21,
-        B_ShieldEnd = 104.5,
+        B_InvulnerableEnd = 104.5,
         B_StunEnd = 102.0,
         B_SlowEnd = 106.0,
         B_ReforgeEnd = 0.0,
@@ -396,7 +396,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
       aliveBladeCount = 5,
       health = 115,
       maxHealth = 130,
-      shieldRemain = 0.0,
+      invulnerableRemain = 0.0,
       stunRemain = 0.0,
       slowRemain = 0.0,
       reforgeRemain = 0.0,
@@ -480,7 +480,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     handles = ClientInit.start({ env = fxNoBattle.env })
     fxNoBattle.fxSignal:Fire({
       events = {
-        { type = "player_kill", killerId = "p1", isDoubleKill = false },
+        { type = "player_kill", killerId = "p1", isMutualKill = false },
       },
     })
     assert.is_true(fxNoBattle.byName.panel_fxBanner.Visible)

@@ -71,7 +71,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_time(15.0)
     rt:_step_status_timers(15.0)
     local pShielded = rt:get_player("shielded")
-    pShielded.shieldEnd = 25.0
+    pShielded.invulnerableEnd = 25.0
     rt:_sync_player(pShielded, 15.0)
 
     local pNear = rt:get_player("near")
@@ -126,7 +126,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     host:set_time(25.0)
     rt:_step_status_timers(25.0)
-    rt:get_player("shielded").shieldEnd = 35.0
+    rt:get_player("shielded").invulnerableEnd = 35.0
     rt:_sync_player(rt:get_player("shielded"), 25.0)
 
     host:set_player_position("caster", 0.0, 2.0, 0.0)
@@ -207,7 +207,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(10.0, x1, 1e-9)
     assert.is_near(2.0, y1, 1e-9)
     assert.is_near(10.0, z1, 1e-9)
-    assert.is_near(5.2, char1.attrs.B_ShieldEnd, 1e-9)
+    assert.is_near(5.2, char1.attrs.B_InvulnerableEnd, 1e-9)
 
     host:set_time(5.1)
     host:set_player_position("caster", 12.0, 2.0, 10.0)
@@ -216,7 +216,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, char1.attrs.B_StunEnd)
 
     host:tick_frames(rt, 4, 1 / 30)
-    assert.are.equal(0.0, char1.attrs.B_ShieldEnd)
+    assert.are.equal(0.0, char1.attrs.B_InvulnerableEnd)
 
     local tNow = host.now()
     Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
@@ -237,7 +237,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
 
     host:set_player_position("p1", 196.0, 2.0, 0.0)
-    p1.shieldEnd = host.now() + 8.0
+    p1.invulnerableEnd = host.now() + 8.0
     p1.slowEnd = 0.0
     p1.stats = Stats.compute(p1.permStats, p1.runStats, false)
     rayHits.handler = function(ox, oy, oz)
@@ -247,7 +247,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
     local x3 = host.get_player_position("p1")
     assert.is_near(196.0, x3, 1e-9)
-    assert.is_near(host.now() + 8.0, char1.attrs.B_ShieldEnd, 1e-9)
+    assert.is_near(host.now() + 8.0, char1.attrs.B_InvulnerableEnd, 1e-9)
 
     rayHits.handler = nil
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
@@ -266,7 +266,7 @@ describe("blade100 held items & 5x5 state matrix", function()
         stats = Stats.compute(nil, nil, false),
         health = 100,
         blades = { 10, 10, 10 },
-        shieldEnd = 0.0,
+        invulnerableEnd = 0.0,
         stunEnd = 0.0,
         slowEnd = 0.0,
         heldItem = Config.HELD_ITEM.TELEPORT,
@@ -275,15 +275,15 @@ describe("blade100 held items & 5x5 state matrix", function()
     end
 
     local pS = make_player("s")
-    StateMatrix.apply_shield(pS, 5.0, 10.0)
-    assert.is_true(StateMatrix.is_shielded(pS, 10.0))
+    StateMatrix.apply_invulnerable(pS, 5.0, 10.0)
+    assert.is_true(StateMatrix.is_invulnerable(pS, 10.0))
     assert.is_false(StateMatrix.can_clash_or_hurt_others(pS, 10.0))
     assert.is_true(StateMatrix.can_break_ice(pS))
     assert.is_true(StateMatrix.can_use_held_item(pS, 10.0))
-    local s2 = StateMatrix.apply_shield(pS, 10.0, 10.0)
-    assert.is_near(25.0, s2.shieldEnd, 1e-9)
-    local s3 = StateMatrix.apply_shield(pS, 10.0, 10.0)
-    assert.is_near(25.0, s3.shieldEnd, 1e-9)
+    local s2 = StateMatrix.apply_invulnerable(pS, 10.0, 10.0)
+    assert.is_near(25.0, s2.invulnerableEnd, 1e-9)
+    local s3 = StateMatrix.apply_invulnerable(pS, 10.0, 10.0)
+    assert.is_near(25.0, s3.invulnerableEnd, 1e-9)
     assert.is_false(StateMatrix.apply_stun(pS, 3.0, 11.0).applied)
     assert.is_false(StateMatrix.apply_slow(pS, 10.0, 11.0).applied)
     local dmgShield = StateMatrix.apply_damage(pS, 999, 11.0)
@@ -309,7 +309,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(StateMatrix.can_jump(pCtrl, 3.0))
 
     StateMatrix.apply_stun(pCtrl, 3.0, 3.5)
-    local purifyOut = StateMatrix.apply_shield(pCtrl, 10.0, 4.0)
+    local purifyOut = StateMatrix.apply_invulnerable(pCtrl, 10.0, 4.0)
     assert.is_true(purifyOut.purifiedStun)
     assert.is_true(purifyOut.purifiedSlow)
     assert.is_false(StateMatrix.is_stunned(pCtrl, 4.0))
@@ -325,8 +325,8 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(Config.PLAYER_STATE.DEAD, pVictim.state)
     assert.are.equal(0.0, pVictim.stunEnd)
     assert.are.equal(0.0, pVictim.slowEnd)
-    assert.are.equal(0.0, pVictim.shieldEnd)
-    assert.is_false(StateMatrix.apply_shield(pVictim, 10.0, 2.0).applied)
+    assert.are.equal(0.0, pVictim.invulnerableEnd)
+    assert.is_false(StateMatrix.apply_invulnerable(pVictim, 10.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_stun(pVictim, 3.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_slow(pVictim, 10.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_damage(pVictim, 50, 2.0).applied)
@@ -461,7 +461,7 @@ describe("blade100 held items & 5x5 state matrix", function()
         B_Len = 3.0,
         B_Level = 1,
         B_Mask = 0,
-        B_ShieldEnd = 0.0,
+        B_InvulnerableEnd = 0.0,
         B_StunEnd = 4.0,
         B_SlowEnd = 10.0,
         B_HeldItem = "Snowball",
@@ -525,7 +525,7 @@ describe("blade100 held items & 5x5 state matrix", function()
       stats = Stats.compute(nil, nil, true),
       blades = { 10, 10, 10 },
       health = 100,
-      shieldEnd = 0.0,
+      invulnerableEnd = 0.0,
       stunEnd = 14.0,
       slowEnd = 20.0,
       heldItem = "Teleport",
@@ -547,7 +547,7 @@ describe("blade100 held items & 5x5 state matrix", function()
       stats = Stats.compute(nil, nil, true),
       blades = { 10, 10, 10 },
       health = 100,
-      shieldEnd = 0.0,
+      invulnerableEnd = 0.0,
       stunEnd = 0.0,
       slowEnd = 20.0,
       heldItem = "Teleport",

@@ -221,7 +221,7 @@ describe("blade100 AI leader participation & global board zero-pollution (R-064)
 end)
 
 describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
-  it("Bot 死亡掉落 SoulOrb 并走 Dead 倒计时自动复活，多次复活达到流动性阈值后退房并由新 Bot 补位", function()
+  it("Bot 死亡掉落 LootDrop 并走 Dead 倒计时自动复活，多次复活达到流动性阈值后退房并由新 Bot 补位", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6006 })
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(2)
@@ -232,8 +232,8 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
     assert.are.equal(1, rt:get_bot_count())
 
     local realPlayer = rt:get_player("real_1")
-    realPlayer.shieldEnd = 0.0
-    bot.shieldEnd = 0.0
+    realPlayer.invulnerableEnd = 0.0
+    bot.invulnerableEnd = 0.0
     Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     bot.health = 1
     for i = 1, bot.stats.bladeCount do

@@ -94,11 +94,11 @@ function Combat.clear_player(combatState, userId)
   end
 end
 
-function Combat.is_shield_active(player, now)
+function Combat.is_invulnerable(player, now)
   if not player then
     return false
   end
-  return player.shieldEnd ~= nil and (player.shieldEnd - TIME_EPS) > now
+  return player.invulnerableEnd ~= nil and (player.invulnerableEnd - TIME_EPS) > now
 end
 
 function Combat.count_alive_blades(player)
@@ -179,8 +179,8 @@ function Combat.collect_neighbor_pairs_flat(snapshots, prebuiltGrid, now)
   for i = 1, count do
     local sA = snapshots[i]
     local pA = sA.player
-    local shieldA = pA and pA.shieldEnd
-    if now == nil or shieldA == nil or (shieldA - TIME_EPS) <= now then
+    local invulA = pA and pA.invulnerableEnd
+    if now == nil or invulA == nil or (invulA - TIME_EPS) <= now then
       local ax = sA.x
       local ay = sA.y or 0
       local az = sA.z
@@ -191,8 +191,8 @@ function Combat.collect_neighbor_pairs_flat(snapshots, prebuiltGrid, now)
         local j = sB._snapIdx
         if j > i then
           local pB = sB.player
-          local shieldB = pB and pB.shieldEnd
-          if now == nil or shieldB == nil or (shieldB - TIME_EPS) <= now then
+          local invulB = pB and pB.invulnerableEnd
+          if now == nil or invulB == nil or (invulB - TIME_EPS) <= now then
             local dy = ay - (sB.y or 0)
             if dy < 0 then dy = -dy end
             if dy <= maxHeightDiff then
@@ -746,10 +746,10 @@ local function collect_substep_clash_hits(combatState, neighborPairs, tick, subS
     if not noShield then
       local pA = sA.player
       local pB = sB.player
-      local shieldA = pA.shieldEnd
-      local shieldB = pB.shieldEnd
-      noShield = (shieldA == nil or (shieldA - TIME_EPS) <= now)
-        and (shieldB == nil or (shieldB - TIME_EPS) <= now)
+      local invulA = pA.invulnerableEnd
+      local invulB = pB.invulnerableEnd
+      noShield = (invulA == nil or (invulA - TIME_EPS) <= now)
+        and (invulB == nil or (invulB - TIME_EPS) <= now)
     end
     if noShield then
       local cA = bladeCacheBySnap[sA]
@@ -1063,10 +1063,10 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
     local pB = sB.player
     local noShield = shieldFiltered
     if not noShield then
-      local shieldA = pA.shieldEnd
-      local shieldB = pB.shieldEnd
-      noShield = (shieldA == nil or (shieldA - TIME_EPS) <= now)
-        and (shieldB == nil or (shieldB - TIME_EPS) <= now)
+      local invulA = pA.invulnerableEnd
+      local invulB = pB.invulnerableEnd
+      noShield = (invulA == nil or (invulA - TIME_EPS) <= now)
+        and (invulB == nil or (invulB - TIME_EPS) <= now)
     end
     if noShield then
       local ax, az = sA.x, sA.z
@@ -1189,7 +1189,7 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
       deaths[deathCount] = {
         victimSnap = h.defSnap,
         killerSnap = h.atkSnap,
-        isDoubleKill = false,
+        isMutualKill = false,
       }
     end
   end
@@ -1199,7 +1199,7 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
     local vid = d.victimSnap.userId
     local kid = d.killerSnap and d.killerSnap.userId
     if kid and killerByVictim[kid] == vid then
-      d.isDoubleKill = true
+      d.isMutualKill = true
     end
   end
 

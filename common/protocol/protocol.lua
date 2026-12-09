@@ -73,7 +73,7 @@ function Protocol.pack_player_attrs(playerState)
     [ATTRS.LENGTH] = computed.bladeLength,
     [ATTRS.LEVEL] = computed.bladeLevel,
     [ATTRS.MASK] = mask,
-    [ATTRS.SHIELD_END] = playerState.shieldEnd or 0.0,
+    [ATTRS.INVULNERABLE_END] = playerState.invulnerableEnd or 0.0,
     [ATTRS.STUN_END] = playerState.stunEnd or 0.0,
     [ATTRS.SLOW_END] = playerState.slowEnd or 0.0,
     [ATTRS.HELD_ITEM] = playerState.heldItem or "",
@@ -91,8 +91,8 @@ local function is_attr_time_active(attrs, key, now)
   return endTime > now
 end
 
-function Protocol.is_shield_active(attrs, now)
-  return is_attr_time_active(attrs, ATTRS.SHIELD_END, now)
+function Protocol.is_invulnerable_active(attrs, now)
+  return is_attr_time_active(attrs, ATTRS.INVULNERABLE_END, now)
 end
 
 function Protocol.is_stun_active(attrs, now)
@@ -114,8 +114,8 @@ local FRESNEL_MODE_MAP = {
 local SLOW_FRESNEL_MIN_SCALE = 0.72
 local SLOW_FRESNEL_MIN_INTENSITY = 40
 
-function Protocol.resolve_fresnel_mode(isLeader, isShielded, isStunned, isSlowed)
-  if isShielded then
+function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSlowed)
+  if isInvulnerable then
     return "shield"
   end
   if isStunned then
@@ -383,7 +383,7 @@ end
 
 function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
   local cfg = (rewardId and Config.LOOT_DROP_VISUALS and Config.LOOT_DROP_VISUALS[rewardId])
-    or Config.SOUL_ORB_VISUAL
+    or Config.LOOT_DROP_VISUAL
   local tNow = now or 0.0
   local isLocked = false
   local isBlinking = false
@@ -427,8 +427,8 @@ function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
     end
   end
 
-  local c = cfg.color or Config.SOUL_ORB_VISUAL.color
-  local ac = cfg.accentColor or Config.SOUL_ORB_VISUAL.accentColor
+  local c = cfg.color or Config.LOOT_DROP_VISUAL.color
+  local ac = cfg.accentColor or Config.LOOT_DROP_VISUAL.accentColor
   return {
     rewardKind = rewardKind or "upgrade",
     rewardId = rewardId or "blade_level",
@@ -448,21 +448,6 @@ function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
     isLocked = isLocked,
     isBlinking = isBlinking,
     blinkVisible = blinkVisible,
-  }
-end
-
-function Protocol.soul_orb_visual_spec()
-  local cfg = Config.SOUL_ORB_VISUAL
-  return {
-    meshId = cfg.meshId,
-    skinId = cfg.skinId,
-    offsetY = cfg.offsetY or 0.0,
-    scale = cfg.scale,
-    color = { r = cfg.color.r, g = cfg.color.g, b = cfg.color.b },
-    accentColor = { r = cfg.accentColor.r, g = cfg.accentColor.g, b = cfg.accentColor.b },
-    glow = cfg.glow,
-    glowIntensity = cfg.glowIntensity,
-    alpha = cfg.alpha,
   }
 end
 
@@ -523,7 +508,7 @@ function Protocol.build_hud_payload(playerState, now)
     end
   end
 
-  local shieldRemain = math.max(0.0, (playerState.shieldEnd or 0.0) - tNow)
+  local invulnerableRemain = math.max(0.0, (playerState.invulnerableEnd or 0.0) - tNow)
   local stunRemain = math.max(0.0, (playerState.stunEnd or 0.0) - tNow)
   local slowRemain = math.max(0.0, (playerState.slowEnd or 0.0) - tNow)
   local state = playerState.state or Config.PLAYER_STATE.ALIVE
@@ -541,11 +526,11 @@ function Protocol.build_hud_payload(playerState, now)
     walkSpeed = s.walkSpeed,
     health = playerState.health,
     maxHealth = s.maxHealth,
-    shieldRemain = shieldRemain,
+    invulnerableRemain = invulnerableRemain,
     stunRemain = stunRemain,
     slowRemain = slowRemain,
     reforgeRemain = math.max(0.0, (playerState.reforgeEnd or 0.0) - tNow),
-    isShielded = shieldRemain > 0.0,
+    isInvulnerable = invulnerableRemain > 0.0,
     isStunned = stunRemain > 0.0,
     isSlowed = slowRemain > 0.0,
     heldItem = heldItem,
@@ -732,7 +717,6 @@ Protocol.FX_EVENT_TYPE = {
   PLAYER_HIT = "player_hit",
   PERM_ITEM_PURCHASED = "perm_item_purchased",
   KEEP_RESPAWN_RESTORED = "keep_respawn_restored",
-  SOUL_ORB_PICKUP = "soul_orb_pickup",
 }
 
 local VALID_FX_EVENT_TYPES = {}
@@ -774,14 +758,9 @@ function Protocol.build_fx_event(eventType, fields)
       end
     end
   end
-  if eventType == Protocol.FX_EVENT_TYPE.LEADER_BOUNTY then
-    if ev.rewardKind == nil then
-      ev.rewardKind = "upgrade"
-    end
-    if ev.rewardId == nil and ev.dropType ~= nil then
-      ev.rewardId = UPGRADE_ID_BY_TYPE[ev.dropType] or "blade_level"
-    end
-  elseif eventType == Protocol.FX_EVENT_TYPE.SOUL_ORB_PICKUP then
+  if eventType == Protocol.FX_EVENT_TYPE.LEADER_BOUNTY
+    or eventType == Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP
+  then
     if ev.rewardKind == nil then
       ev.rewardKind = "upgrade"
     end

@@ -56,7 +56,7 @@ describe("blade100 client visual tiers & HUD controller", function()
           B_Len = 3.0,
           B_Level = lv,
           B_Mask = 1,
-          B_ShieldEnd = 0.0,
+          B_InvulnerableEnd = 0.0,
           B_IsLeader = false,
         },
       }
@@ -117,7 +117,7 @@ describe("blade100 client visual tiers & HUD controller", function()
       walkSpeed = 6.9,
       health = 130,
       maxHealth = 130,
-      shieldRemain = 5.0,
+      invulnerableRemain = 5.0,
       heldItem = "Teleport",
       caps = { bladeLevel = false },
     })
@@ -243,7 +243,7 @@ describe("blade100 client visual tiers & HUD controller", function()
       B_Len = 3.0,
       B_Level = 1,
       B_Mask = 7,
-      B_ShieldEnd = 0.0,
+      B_InvulnerableEnd = 0.0,
       B_IsLeader = true,
     }
     local localChar = {
@@ -257,7 +257,7 @@ describe("blade100 client visual tiers & HUD controller", function()
         B_Len = 3.0,
         B_Level = 1,
         B_Mask = 7,
-        B_ShieldEnd = 0.0,
+        B_InvulnerableEnd = 0.0,
         B_IsLeader = false,
       },
       GetPosition = function(self) return self.pos end,
