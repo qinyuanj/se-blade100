@@ -621,7 +621,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     end
     assert.are.equal(baseTips, #e.tips)
     assert.is_true(hv.nodes.panel_fxBanner.Visible)
-    assert.are.equal("同帧双杀！击杀对手", hv.nodes.label_fxBanner.Text)
+    assert.are.equal("双杀！击杀对手", hv.nodes.label_fxBanner.Text)
     hv:Step(42.29, 1 / 60)
     assert.is_true(hv.nodes.panel_fxBanner.Visible)
     hv:Step(42.30, 1 / 60)

@@ -152,7 +152,6 @@ describe("blade100 client UiStyle", function()
       ["mask-overlay"]        = "MASK_OVERLAY_COLOR",
       ["approx-shadow-color"] = "APPROX_SHADOW_COLOR",
       ["border-dark"]         = "BORDER_DARK_COLOR",
-      ["border-warm"]         = "BORDER_WARM_COLOR",
       ["tab-bg-deep"]         = "TAB_BG_DEEP_COLOR",
       ["tab-bg-rise"]         = "TAB_BG_RISE_COLOR",
       ["tab-accent-bar"]      = "TAB_ACCENT_BAR_COLOR",
@@ -193,6 +192,15 @@ describe("blade100 client UiStyle", function()
     local _, _, _, _, maskAlpha = parse_css_color(vars["mask-overlay"])
     assert.is_near(maskAlpha, S.MASK_OVERLAY_OPACITY, 1e-6)
     assert.is_table(S.TXT_ON_ACCENT_COLOR)
+    -- BORDER_WARM_COLOR 统一调整为与冷色系面板协调的中性冷灰蓝 (#94aac8)
+    assert.are.equal(148, S.BORDER_WARM_COLOR.r)
+    assert.are.equal(170, S.BORDER_WARM_COLOR.g)
+    assert.are.equal(200, S.BORDER_WARM_COLOR.b)
+    assert.are.equal(255, S.BORDER_WARM_COLOR.a)
+    assert.are.equal("被震撼弹眩晕", UiStyle.CONTROL_TIPS.stun)
+    assert.are.equal("被冰雪球减速", UiStyle.CONTROL_TIPS.slow)
+    assert.are.equal("属性已满：全刀修复 + 回复 26 生命", UiStyle.FormatIceBreakTip({ overflow = true, healAmount = 26 }))
+    assert.are.equal("属性已满：全刀修复 + 回复 30 生命", UiStyle.FormatLootPickupTip({ overflow = true, healAmount = 30 }))
 
     local expectedFonts = {
       FONT_HERO     = 52,

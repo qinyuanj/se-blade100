@@ -792,20 +792,20 @@ describe("blade100 client UiRespawnShopView", function()
 
     local lossTxt = env.byName.label_keepLossSummary.Text
     assert.matches("冰雪球", lossTxt)
-    assert.matches("自动冻结倒计时", lossTxt)
+    assert.is_nil(lossTxt:find("自动冻结倒计时", 1, true))
     assert.matches("等级%+2", lossTxt)
-    assert.is_true(env.byName.badge_keepRecommend.Visible)
+    assert.is_nil(env.byName.badge_keepRecommend)
+    assert.is_nil(env.byName.badge_deathPill)
 
     assert.is_true(env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV].Disabled)
-    assert.are.equal("✓ 已满档", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV].ButtonText)
-    assert.is_true(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_LV].Visible)
+    assert.are.equal("已满档", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV].ButtonText)
+    assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_LV])
 
     assert.is_true(env.byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM].Disabled)
-    assert.is_true(env.byName["img_shopCapped_" .. Config.GOODS_ID.RESPAWN_CHARM].Visible)
+    assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.RESPAWN_CHARM])
 
     assert.is_false(env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].Disabled)
     assert.are.equal("+1 永久强化", env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].ButtonText)
-    assert.is_false(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_CNT].Visible)
 
     assert.is_true(view.nodes.topSection.Position.y > view.nodes.midSection.Position.y)
     assert.is_true(view.nodes.midSection.Position.y > view.nodes.bottomSection.Position.y)
@@ -817,10 +817,13 @@ describe("blade100 client UiRespawnShopView", function()
     assert.is_true((midCountdown.Position.x + midCountdown.Size.x * 0.5) < (rightCount.Position.x - rightCount.Size.x * 0.5))
     assert.is_true(env.byName.img_respawnProgressBg.Position.y > env.byName.panel_pauseLockBanner.Position.y)
 
-    local coinBorder = env.byName.panel_coinRespawnBorder
-    local keepBorder = env.byName.panel_keepRespawnBorder
-    assert.is_true(coinBorder.Position.x < keepBorder.Position.x)
-    assert.is_true(keepBorder.Size.x > coinBorder.Size.x)
+    local coinBtn = env.byName["btn_shop_" .. Config.GOODS_ID.COIN_RESPAWN]
+    local keepBtn = env.byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
+    assert.is_nil(env.byName.panel_coinRespawnBorder)
+    assert.is_nil(env.byName.panel_keepRespawnBorder)
+    assert.is_true(coinBtn.Position.x < keepBtn.Position.x)
+    assert.is_true(keepBtn.Size.x > coinBtn.Size.x)
+    assert.are.equal("快速复活", env.byName.label_coinCardTitle.Text)
 
     env.reset_writes()
     view:UpdateRespawn(rsNormal, hudStats)
@@ -837,7 +840,6 @@ describe("blade100 client UiRespawnShopView", function()
       runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
     }
     view:UpdateRespawn(rsNormal, hudZeroLoss)
-    assert.is_false(env.byName.badge_keepRecommend.Visible)
     assert.are.equal("本局暂无局内损失", env.byName.label_lossCompareTitle.Text)
     assert.matches("无需保级", env.byName.label_keepLossSummary.Text)
 
@@ -857,6 +859,7 @@ describe("blade100 client UiRespawnShopView", function()
     view:UpdateRespawn(rsPaused, hudStats)
     assert.is_true(env.byName.panel_pauseLockBanner.Visible)
     assert.matches("11%.4s", env.byName.label_pauseLockText.Text)
+    assert.is_nil(env.byName.label_pauseLockText.Text:find("支付暂停锁", 1, true))
     assert.is_false(env.byName.btn_cancelPause.Disabled)
 
     env.byName.btn_cancelPause.OnClicked:Fire("p1")
@@ -1102,7 +1105,7 @@ describe("blade100 client HudController step 增强", function()
     assert.is_near(14.83, hud:get_respawn_state().pauseRemain, 1e-6)
   end)
 
-  it("移动端 HUD 专项：右侧技能板默认展开可收放、血量增减跳字与边框闪红闪绿、1080p 全字号 >= 20px 且无残留“存活”", function()
+  it("移动端 HUD 专项：右侧技能板默认收起可展开、血量增减跳字与边框闪红闪绿、1080p 全字号 >= 20px 且无残留“存活”", function()
     local env = make_mock_eui_env(1920, 1080)
     local hudView = UiHudView.new()
     hudView:Init({
@@ -1113,14 +1116,14 @@ describe("blade100 client HudController step 增强", function()
       localUserId = "p1",
     })
 
-    assert.is_true(hudView:IsStatsExpanded())
-    assert.is_true(env.byName.panel_statsGrid.Visible)
-    env.byName.btn_statsToggle.OnClicked:Fire("p1")
     assert.is_false(hudView:IsStatsExpanded())
     assert.is_false(env.byName.panel_statsGrid.Visible)
     env.byName.btn_statsToggle.OnClicked:Fire("p1")
     assert.is_true(hudView:IsStatsExpanded())
     assert.is_true(env.byName.panel_statsGrid.Visible)
+    env.byName.btn_statsToggle.OnClicked:Fire("p1")
+    assert.is_false(hudView:IsStatsExpanded())
+    assert.is_false(env.byName.panel_statsGrid.Visible)
 
     hudView:UpdateHud({
       state = Config.PLAYER_STATE.ALIVE,

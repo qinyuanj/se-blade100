@@ -164,9 +164,7 @@ local function build_loss_summary(run, heldMeta)
     and ("将清零：" .. table.concat(parts, " · "))
     or "将清零：无局内属性成长"
   local itemLine = heldMeta and ("丢失道具：【" .. heldMeta.label .. "】") or nil
-  local body = itemLine
-    and (growthLine .. "\n" .. itemLine .. "\n保级复活 100% 保留 · 支付时自动冻结倒计时")
-    or (growthLine .. "\n保级复活 100% 保留 · 支付时自动冻结倒计时")
+  local body = itemLine and (growthLine .. "\n" .. itemLine) or growthLine
   return true, growthCount, body
 end
 
@@ -204,7 +202,6 @@ local function build_view(self, ctx)
   local fsSub = scaled_font(STYLE.FONT_SUBTITLE, scale, 18)
   local fsBody = scaled_font(STYLE.FONT_BODY, scale, 16)
   local fsBadge = scaled_font(STYLE.FONT_BADGE, scale, 14)
-  local fsMicro = scaled_font(STYLE.FONT_MICRO, scale, 12)
 
   local enums = api.Enums
   local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
@@ -262,45 +259,18 @@ local function build_view(self, ctx)
   local midCenterX = leftStartX + leftColW + colGap + midColW * 0.5
   local rightCenterX = innerW - topPadX - rightColW * 0.5
 
-  local pillW = math.floor(136 * scale)
-  local pillH = math.floor(34 * scale)
   local row1Y = topH - 28 * scale
   local row2Y = topH - 70 * scale
 
-  local deathPill = world:CreateUnit("EUIImage", {
-    Parent       = topPanel,
-    Name         = "badge_deathPill",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.REFORGE_CRIMSON_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftStartX + pillW * 0.5, row1Y),
-    Size         = UiStyle.ToVector2(api, pillW, pillH),
-    TouchEnabled = false,
-  })
-  UiStyle.CreateLabel(world, {
-    parent       = deathPill,
-    name         = "label_deathPill",
-    text         = "本局已阵亡",
-    x            = pillW * 0.5,
-    y            = pillH * 0.5,
-    w            = pillW,
-    h            = pillH,
-    fontSize     = fsBadge,
-    textColor    = STYLE.TXT_ON_ACCENT_COLOR,
-    touchEnabled = false,
-  }, api)
-
-  local subTitleX = leftStartX + pillW + 12 * scale
-  local subTitleW = math.max(100, leftColW - pillW - 12 * scale)
   self.nodes.titleLabel = UiStyle.CreateLabel(world, {
     parent       = topPanel,
     name         = "label_respawn_title",
-    text         = "别灰心，强化后立即重返战场",
-    x            = subTitleX + subTitleW * 0.5,
+    text         = "复活商店",
+    x            = leftStartX + leftColW * 0.5,
     y            = row1Y,
-    w            = subTitleW,
+    w            = leftColW,
     h            = 36 * scale,
-    fontSize     = fsBody,
+    fontSize     = fsSub,
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
@@ -444,7 +414,7 @@ local function build_view(self, ctx)
   self.nodes.pauseLockLabel = UiStyle.CreateLabel(world, {
     parent       = pauseInner,
     name         = "label_pauseLockText",
-    text         = "支付暂停锁 0.0s · 自动复活已冻结",
+    text         = "支付中，倒计时已暂停（0.0s）",
     x            = 18 * scale + lockSize + pauseTxtW * 0.5,
     y            = pInH * 0.5,
     w            = pauseTxtW,
@@ -550,34 +520,8 @@ local function build_view(self, ctx)
     }, api)
     append_conns(self.conns, woodSlot.conns)
 
-    local badgeW = math.floor(66 * scale)
-    local badgeH = math.floor(28 * scale)
-    local tierBadge = world:CreateUnit("EUIImage", {
-      Parent       = cardBg,
-      Name         = "badge_shopTier_" .. goodsId,
-      Image        = STYLE.ASSET_SOLID,
-      Color        = UiStyle.ToColor(api, STYLE.WOOD_MID_COLOR),
-      StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position     = UiStyle.ToVector2(api, cW - badgeW * 0.5 - 10 * scale, cH - badgeH * 0.5 - 12 * scale),
-      Size         = UiStyle.ToVector2(api, badgeW, badgeH),
-      TouchEnabled = false,
-      LocalZOrder  = 3,
-    })
-    local tierBadgeLabel = UiStyle.CreateLabel(world, {
-      parent       = tierBadge,
-      name         = "label_shopBadge_" .. goodsId,
-      text         = string.format("0/%d", to_int(meta.cap)),
-      x            = badgeW * 0.5,
-      y            = badgeH * 0.5,
-      w            = badgeW,
-      h            = badgeH,
-      fontSize     = fsMicro,
-      textColor    = STYLE.TXT_MUTED_COLOR,
-      touchEnabled = false,
-    }, api)
-
     local infoX = 18 * scale + slotSz
-    local infoW = math.max(80, cW - infoX - badgeW - 16 * scale)
+    local infoW = math.max(80, cW - infoX - 12 * scale)
     local infoCenterX = infoX + infoW * 0.5
 
     local nameLabel = UiStyle.CreateLabel(world, {
@@ -598,9 +542,9 @@ local function build_view(self, ctx)
       parent       = cardBg,
       name         = "label_shopTier_" .. goodsId,
       text         = string.format("永久 0/%d", to_int(meta.cap)),
-      x            = infoX + math.max(80, cW - infoX - 12 * scale) * 0.5,
+      x            = infoCenterX,
       y            = cH - 60 * scale,
-      w            = math.max(80, cW - infoX - 12 * scale),
+      w            = infoW,
       h            = 28 * scale,
       fontSize     = fsBadge,
       textColor    = STYLE.TXT_MUTED_COLOR,
@@ -635,18 +579,8 @@ local function build_view(self, ctx)
     }, api)
 
     local btnOuterW = cW - 22 * scale
-    local buyBtnBorder = world:CreateUnit("EUIImage", {
-      Parent       = cardBg,
-      Name         = "panel_shopBtnBorder_" .. goodsId,
-      Image        = STYLE.ASSET_SOLID,
-      Color        = UiStyle.ToColor(api, STYLE.BTN_SHOP_SOFT_BORDER_COLOR),
-      StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position     = UiStyle.ToVector2(api, cW * 0.5, buyBtnH * 0.5 + 10 * scale),
-      Size         = UiStyle.ToVector2(api, btnOuterW, buyBtnH),
-      TouchEnabled = false,
-    })
     local buyBtn = world:CreateUnit("EUIButton", {
-      Parent             = buyBtnBorder,
+      Parent             = cardBg,
       Name               = "btn_shop_" .. goodsId,
       NormalImage        = STYLE.ASSET_SOLID,
       PressImage         = STYLE.ASSET_SOLID,
@@ -655,24 +589,12 @@ local function build_view(self, ctx)
       ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_SHOP_SOFT_PRESS_COLOR),
       ButtonDisableColor = UiStyle.ToColor(api, STYLE.CAPPED_CARD_BG_COLOR),
       StretchArea        = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position           = UiStyle.ToVector2(api, btnOuterW * 0.5, buyBtnH * 0.5),
-      Size               = UiStyle.ToVector2(api, btnOuterW - 4, buyBtnH - 4),
+      Position           = UiStyle.ToVector2(api, cW * 0.5, buyBtnH * 0.5 + 10 * scale),
+      Size               = UiStyle.ToVector2(api, btnOuterW, buyBtnH),
       ButtonText         = "+1 永久强化",
       ButtonTextColor    = UiStyle.ToColor(api, STYLE.BTN_SHOP_SOFT_TXT_COLOR),
       ButtonTextFontSize = fsBody,
       TouchEnabled       = true,
-    })
-
-    local lockBadgeSz = math.floor(22 * scale)
-    local cappedBadge = world:CreateUnit("EUIImage", {
-      Parent       = cardBg,
-      Name         = "img_shopCapped_" .. goodsId,
-      Image        = STYLE.ASSET_LOCK,
-      Position     = UiStyle.ToVector2(api, cW - badgeW - lockBadgeSz * 0.5 - 14 * scale, cH - badgeH * 0.5 - 12 * scale),
-      Size         = UiStyle.ToVector2(api, lockBadgeSz, lockBadgeSz),
-      Visible      = false,
-      TouchEnabled = false,
-      LocalZOrder  = 4,
     })
 
     bind_conn(self.conns, buyBtn.OnClicked, function()
@@ -686,12 +608,8 @@ local function build_view(self, ctx)
       bg             = cardBg,
       nameLabel      = nameLabel,
       tierLabel      = tierLabel,
-      tierBadge      = tierBadge,
-      tierBadgeLabel = tierBadgeLabel,
       totalLabel     = totalLabel,
-      buyBtnBorder   = buyBtnBorder,
       buyBtn         = buyBtn,
-      cappedBadge    = cappedBadge,
       defaultBorder  = defaultBorder,
       defaultBg      = defaultBg,
     }
@@ -727,16 +645,14 @@ local function build_view(self, ctx)
 
   local lcW = cellW - 6
   local lcH = cellH - 6
-  local arrowPillW = math.floor(132 * scale)
-  local arrowPillH = math.floor(28 * scale)
 
   self.nodes.lossTitleLabel = UiStyle.CreateLabel(world, {
     parent       = lossCard,
     name         = "label_lossCompareTitle",
     text         = "免费复活将清零",
-    x            = 12 * scale + math.max(80, lcW - arrowPillW - 28 * scale) * 0.5,
+    x            = lcW * 0.5,
     y            = lcH - 26 * scale,
-    w            = math.max(80, lcW - arrowPillW - 28 * scale),
+    w            = lcW - 24 * scale,
     h            = 34 * scale,
     fontSize     = fsBody,
     textColor    = STYLE.REFORGE_CRIMSON_COLOR,
@@ -744,34 +660,10 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  local lossArrowPill = world:CreateUnit("EUIImage", {
-    Parent       = lossCard,
-    Name         = "badge_lossCompareArrow",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.REFORGE_CRIMSON_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, lcW - arrowPillW * 0.5 - 10 * scale, lcH - 26 * scale),
-    Size         = UiStyle.ToVector2(api, arrowPillW, arrowPillH),
-    TouchEnabled = false,
-  })
-  self.nodes.lossArrowPill = lossArrowPill
-  self.nodes.lossArrowLabel = UiStyle.CreateLabel(world, {
-    parent       = lossArrowPill,
-    name         = "label_lossCompareArrow",
-    text         = "↓ 下方可保级",
-    x            = arrowPillW * 0.5,
-    y            = arrowPillH * 0.5,
-    w            = arrowPillW,
-    h            = arrowPillH,
-    fontSize     = fsMicro,
-    textColor    = STYLE.TXT_ON_ACCENT_COLOR,
-    touchEnabled = false,
-  }, api)
-
   self.nodes.keepLossLabel = UiStyle.CreateLabel(world, {
     parent       = lossCard,
     name         = "label_keepLossSummary",
-    text         = "将清零局内成长与持有道具\n保级复活 100% 保留 · 支付时自动冻结倒计时",
+    text         = "将清零局内成长与持有道具",
     x            = lcW * 0.5,
     y            = (lcH - 44 * scale) * 0.5,
     w            = lcW - 24 * scale,
@@ -800,33 +692,8 @@ local function build_view(self, ctx)
   local ctaH = botSec.h
   local iconSz = math.floor(38 * scale)
 
-  local coinBorder = world:CreateUnit("EUIImage", {
-    Parent       = botPanel,
-    Name         = "panel_coinRespawnBorder",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_PRESS),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftCtaW * 0.5, ctaH * 0.5),
-    Size         = UiStyle.ToVector2(api, leftCtaW, ctaH),
-    TouchEnabled = false,
-  })
-  local coinCard = world:CreateUnit("EUIImage", {
-    Parent       = coinBorder,
-    Name         = "panel_coinRespawnCard",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftCtaW * 0.5, ctaH * 0.5),
-    Size         = UiStyle.ToVector2(api, leftCtaW - 6, ctaH - 6),
-    TouchEnabled = false,
-  })
-  self.nodes.coinCard = coinCard
-  self.nodes.autoBar = coinCard
-
-  local ccW = leftCtaW - 6
-  local ccH = ctaH - 6
   local coinBtn = world:CreateUnit("EUIButton", {
-    Parent             = coinCard,
+    Parent             = botPanel,
     Name               = "btn_shop_" .. GOODS_ID.COIN_RESPAWN,
     NormalImage        = STYLE.ASSET_BTN_BLUE,
     PressImage         = STYLE.ASSET_BTN_BLUE,
@@ -835,11 +702,13 @@ local function build_view(self, ctx)
     ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_BLUE_PRESS),
     ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
     StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-    Position           = UiStyle.ToVector2(api, ccW * 0.5, ccH * 0.5),
-    Size               = UiStyle.ToVector2(api, ccW - 12 * scale, ccH - 12 * scale),
+    Position           = UiStyle.ToVector2(api, leftCtaW * 0.5, ctaH * 0.5),
+    Size               = UiStyle.ToVector2(api, leftCtaW, ctaH),
     ButtonText         = "",
     TouchEnabled       = true,
   })
+  self.nodes.coinCard = coinBtn
+  self.nodes.autoBar = coinBtn
   self.nodes.coinBtn = coinBtn
   bind_conn(self.conns, coinBtn.OnClicked, function()
     if self.ctx and self.ctx.onBuyShopItem then
@@ -847,8 +716,8 @@ local function build_view(self, ctx)
     end
   end)
 
-  local coinBtnW = ccW - 12 * scale
-  local coinBtnH = ccH - 12 * scale
+  local coinBtnW = leftCtaW
+  local coinBtnH = ctaH
   world:CreateUnit("EUIImage", {
     Parent       = coinBtn,
     Name         = "img_coinGalleryIcon",
@@ -860,7 +729,7 @@ local function build_view(self, ctx)
   UiStyle.CreateLabel(world, {
     parent       = coinBtn,
     name         = "label_coinCardTitle",
-    text         = "快速复活（跳过等待）",
+    text         = "快速复活",
     x            = coinBtnW * 0.5 + 18 * scale,
     y            = coinBtnH * 0.64,
     w            = coinBtnW - 88 * scale,
@@ -882,32 +751,8 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  local keepBorder = world:CreateUnit("EUIImage", {
-    Parent       = botPanel,
-    Name         = "panel_keepRespawnBorder",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_PRESS),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, leftCtaW + ctaGap + rightCtaW * 0.5, ctaH * 0.5),
-    Size         = UiStyle.ToVector2(api, rightCtaW, ctaH),
-    TouchEnabled = false,
-  })
-  local keepCard = world:CreateUnit("EUIImage", {
-    Parent       = keepBorder,
-    Name         = "panel_keepRespawnCard",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.ROW_SELF_BG_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, rightCtaW * 0.5, ctaH * 0.5),
-    Size         = UiStyle.ToVector2(api, rightCtaW - 6, ctaH - 6),
-    TouchEnabled = false,
-  })
-  self.nodes.keepCard = keepCard
-
-  local kcW = rightCtaW - 6
-  local kcH = ctaH - 6
   local keepBtn = world:CreateUnit("EUIButton", {
-    Parent             = keepCard,
+    Parent             = botPanel,
     Name               = "btn_shop_" .. GOODS_ID.KEEP_RESPAWN,
     NormalImage        = STYLE.ASSET_BTN_GOLD,
     PressImage         = STYLE.ASSET_BTN_GOLD,
@@ -916,11 +761,12 @@ local function build_view(self, ctx)
     ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_PRESS),
     ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
     StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-    Position           = UiStyle.ToVector2(api, kcW * 0.5, kcH * 0.5),
-    Size               = UiStyle.ToVector2(api, kcW - 12 * scale, kcH - 12 * scale),
+    Position           = UiStyle.ToVector2(api, leftCtaW + ctaGap + rightCtaW * 0.5, ctaH * 0.5),
+    Size               = UiStyle.ToVector2(api, rightCtaW, ctaH),
     ButtonText         = "",
     TouchEnabled       = true,
   })
+  self.nodes.keepCard = keepBtn
   self.nodes.keepBtn = keepBtn
   bind_conn(self.conns, keepBtn.OnClicked, function()
     if self.ctx and self.ctx.onBuyShopItem then
@@ -928,8 +774,8 @@ local function build_view(self, ctx)
     end
   end)
 
-  local keepBtnW = kcW - 12 * scale
-  local keepBtnH = kcH - 12 * scale
+  local keepBtnW = rightCtaW
+  local keepBtnH = ctaH
   world:CreateUnit("EUIImage", {
     Parent       = keepBtn,
     Name         = "img_keepBeanIcon",
@@ -962,34 +808,6 @@ local function build_view(self, ctx)
     textColor    = STYLE.TXT_INK_COLOR,
     touchEnabled = false,
   }, api)
-
-  local recW = math.floor(176 * scale)
-  local recH = math.floor(32 * scale)
-  local recBadge = world:CreateUnit("EUIImage", {
-    Parent       = keepBorder,
-    Name         = "badge_keepRecommend",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.REFORGE_CRIMSON_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, rightCtaW - recW * 0.5 - 18 * scale, ctaH - 6 * scale),
-    Size         = UiStyle.ToVector2(api, recW, recH),
-    Visible      = false,
-    TouchEnabled = false,
-    LocalZOrder  = 6,
-  })
-  UiStyle.CreateLabel(world, {
-    parent       = recBadge,
-    name         = "label_keepRecommend",
-    text         = "推荐 · 挽回本局",
-    x            = recW * 0.5,
-    y            = recH * 0.5,
-    w            = recW,
-    h            = recH,
-    fontSize     = fsMicro,
-    textColor    = STYLE.TXT_ON_ACCENT_COLOR,
-    touchEnabled = false,
-  }, api)
-  self.nodes.keepRecommendBadge = recBadge
 
   self._api = api
 end
@@ -1096,7 +914,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
   set_dirty(cache, "isPaused", isPaused, nodes.pauseBanner, "Visible")
   if isPaused then
-    local pauseText = string.format("支付暂停锁 %.1fs · 自动复活已冻结（剩余 %ds）", pauseRemain, displaySec)
+    local pauseText = string.format("支付中，倒计时已暂停（%.1fs，剩余 %ds）", pauseRemain, displaySec)
     set_dirty(cache, "pauseText", pauseText, nodes.pauseLockLabel, "Text")
     set_dirty(cache, "cancelDisabled", false, nodes.cancelPauseBtn, "Disabled")
   end
@@ -1109,8 +927,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
   set_dirty(cache, "lossSummary", lossSummary, nodes.keepLossLabel, "Text")
   set_dirty(cache, "lossTitle", hasLoss and "免费复活将清零" or "本局暂无局内损失", nodes.lossTitleLabel, "Text")
-  set_dirty(cache, "lossArrowText", hasLoss and "↓ 下方可保级" or "可免费等待", nodes.lossArrowLabel, "Text")
-  set_dirty(cache, "keepRecVisible", hasLoss, nodes.keepRecommendBadge, "Visible")
 
   local lossToneKey = hasLoss and "loss" or "zero"
   set_dirty_color(
@@ -1127,11 +943,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     cache, "lossTitleColor",
     hasLoss and STYLE.REFORGE_CRIMSON_COLOR or STYLE.CAP_GREEN_COLOR,
     lossToneKey, nodes.lossTitleLabel, "TextColor", api
-  )
-  set_dirty_color(
-    cache, "lossArrowColor",
-    hasLoss and STYLE.REFORGE_CRIMSON_COLOR or STYLE.CAP_GREEN_COLOR,
-    lossToneKey, nodes.lossArrowPill, "Color", api
   )
 
   local keepDescText
@@ -1186,16 +997,12 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
         or string.format("永久 %d/%d · 局内+%d", cur, maxCap, to_int(run[meta.permKey]))
       set_dirty(cCache, "tierText", tierText, card.tierLabel, "Text")
 
-      local badgeText = isCapped and "已满" or string.format("%d/%d", cur, maxCap)
-      set_dirty(cCache, "badgeText", badgeText, card.tierBadgeLabel, "Text")
-
       local totalText = format_combined_vs_cap(meta.permKey, cur, run[meta.permKey] or 0, hud)
       set_dirty(cCache, "totalText", totalText, card.totalLabel, "Text")
 
       local capStateKey = (isCapped or isDisabled) and "capped" or "open"
       set_dirty(cCache, "disabled", isDisabled, card.buyBtn, "Disabled")
-      set_dirty(cCache, "btnText", (isCapped or isDisabled) and "✓ 已满档" or "+1 永久强化", card.buyBtn, "ButtonText")
-      set_dirty(cCache, "cappedVisible", isCapped or isDisabled, card.cappedBadge, "Visible")
+      set_dirty(cCache, "btnText", (isCapped or isDisabled) and "已满档" or "+1 永久强化", card.buyBtn, "ButtonText")
 
       set_dirty_color(
         cCache, "cardBorder",
@@ -1206,21 +1013,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
         cCache, "cardBg",
         (isCapped or isDisabled) and STYLE.CAPPED_CARD_BG_COLOR or card.defaultBg,
         capStateKey, card.bg, "Color", api
-      )
-      set_dirty_color(
-        cCache, "badgeBg",
-        (isCapped or isDisabled) and STYLE.CAP_GREEN_COLOR or STYLE.WOOD_MID_COLOR,
-        capStateKey, card.tierBadge, "Color", api
-      )
-      set_dirty_color(
-        cCache, "badgeTxtColor",
-        (isCapped or isDisabled) and STYLE.TXT_ON_ACCENT_COLOR or STYLE.TXT_MUTED_COLOR,
-        capStateKey, card.tierBadgeLabel, "TextColor", api
-      )
-      set_dirty_color(
-        cCache, "btnBorder",
-        (isCapped or isDisabled) and STYLE.CAPPED_CARD_BORDER_COLOR or STYLE.BTN_SHOP_SOFT_BORDER_COLOR,
-        capStateKey, card.buyBtnBorder, "Color", api
       )
       set_dirty_color(
         cCache, "btnTxtColor",

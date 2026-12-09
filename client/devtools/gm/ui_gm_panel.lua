@@ -36,7 +36,7 @@ local TONE_COLORS = {
   gold    = { normal = STYLE.BTN_CTA_GOLD_COLOR,    press = STYLE.BTN_CTA_GOLD_PRESS, text = STYLE.TXT_INK_COLOR },
   blue    = { normal = STYLE.BTN_CTA_BLUE_COLOR,    press = STYLE.BTN_CTA_BLUE_PRESS, text = STYLE.TXT_ON_ACCENT_COLOR },
   warn    = { normal = STYLE.STUN_AMBER_COLOR,      press = STYLE.BTN_CTA_GOLD_PRESS, text = STYLE.TXT_INK_COLOR },
-  danger  = { normal = STYLE.REFORGE_CRIMSON_COLOR, press = STYLE.BORDER_WARM_COLOR,  text = STYLE.TXT_ON_ACCENT_COLOR },
+  danger  = { normal = STYLE.REFORGE_CRIMSON_COLOR, press = STYLE.LEADER_RED_COLOR,  text = STYLE.TXT_ON_ACCENT_COLOR },
   neutral = { normal = STYLE.TAB_BG_DEEP_COLOR,     press = STYLE.WOOD_OUTER_COLOR,   text = STYLE.TXT_INK_COLOR },
 }
 
@@ -410,7 +410,7 @@ end
 
 local function format_hud_summary(hudStats)
   if type(hudStats) ~= "table" then
-    return "Studio 就绪"
+    return "--"
   end
   local lv = math.floor(tonumber(hudStats.bladeLevel) or 1)
   local alive = math.floor(tonumber(hudStats.aliveBladeCount) or 0)
@@ -617,7 +617,7 @@ function UiGmPanel:Init(ctx)
   local labelStatus = UiStyle.CreateLabel(world, {
     parent       = drawerInner,
     name         = "label_gmStatus",
-    text         = "Studio 就绪",
+    text         = "--",
     x            = 10 * scale + titleW + statusW * 0.5,
     y            = headerCenterY,
     w            = statusW,
@@ -716,7 +716,7 @@ function UiGmPanel:Init(ctx)
     w            = math.max(40, tabsW - 12 * scale),
     h            = math.max(16, footerH - math.min(math.floor(8 * scale), math.floor(footerH * 0.25))),
     color        = STYLE.REFORGE_CRIMSON_COLOR,
-    pressColor   = STYLE.BORDER_WARM_COLOR,
+    pressColor   = STYLE.LEADER_RED_COLOR,
     text         = "一键重置战场",
     textColor    = STYLE.TXT_ON_ACCENT_COLOR,
     fontSize     = fsBadge,
