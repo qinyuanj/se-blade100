@@ -450,7 +450,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.equal(0, fx.get_find_count(), "模块化模式运行期不得调用 FindFirstChild")
   end)
 
-  it("新模块化运行时模式：CoreGui 安全守卫、on_fx_event 分层防刷屏路由与 open_platform_board 联动", function()
+  it("新模块化运行时模式：CoreGui 安全守卫、on_fx_event 分层防刷屏路由与排行榜两榜入口", function()
     local fxNoBattle = make_env_fixture({ localUserId = "p1", withBattleButton = false, startTime = 50.0 })
     local customDisabled = {}
     ClientInit.start({
@@ -503,16 +503,13 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     })
     assert.are.equal(2, #fxNoBattle.tips)
 
-    handles.hud:open_leaderboard_tab("contribution")
-    assert.is_true(handles.views.leaderboard:IsOpen())
-    assert.is_true(fxNoBattle.byName.mask_leaderboards.Visible)
-    assert.is_true(fxNoBattle.byName.panel_platformBoardHint.Visible)
-    assert.is_true(fxNoBattle.byName.bar_tabAccent_contribution.Visible)
-    assert.matches("贡献榜", fxNoBattle.tips[#fxNoBattle.tips].msg)
-
-    handles.hud:open_leaderboard_tab("coin")
-    assert.is_true(fxNoBattle.byName.bar_tabAccent_coin.Visible)
-    assert.matches("投币榜", fxNoBattle.tips[#fxNoBattle.tips].msg)
+    assert.is_nil(handles.hud.host.open_platform_board)
+    assert.is_nil(fxNoBattle.byName.btn_tab_contribution)
+    assert.is_nil(fxNoBattle.byName.btn_tab_coin)
+    assert.is_nil(fxNoBattle.byName.panel_platformBoardHint)
+    assert.are.equal("榜单 ▶", fxNoBattle.byName.label_miniOpenHint.Text)
+    assert.is_nil(handles.hud:open_leaderboard_tab("contribution"))
+    assert.is_nil(handles.hud:open_leaderboard_tab("coin"))
   end)
 
   it("死亡商城点击购买优先拉起 ShowGoodsDetailPanel，缺失时回退正时长 ShowGoodsPurchasePanel", function()

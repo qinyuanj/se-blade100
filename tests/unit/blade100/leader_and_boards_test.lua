@@ -425,22 +425,18 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
   end)
 end)
 
-describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (R-054)", function()
+describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (R-054)", function()
   local HudController = require("client.hud.api").HudController
 
-  it("房间人屠榜与复活榜按降序与先达成时间升序稳定排序、截断 Top10、每 3.0s 广播，且保留 R-050 会话重置与平台默认口径", function()
+  it("房间人屠榜与复活榜按降序与先达成时间升序稳定排序、截断 Top10、每 3.0s 广播，且仅保留人屠榜与复活榜", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 805 })
     local rt = Runtime.new(host)
 
     local boardUpdates = {}
-    local platformOpens = {}
     local hud = HudController.new({
       localUserId = "u1",
       update_leaderboards = function(state)
         boardUpdates[#boardUpdates + 1] = state
-      end,
-      open_platform_board = function(key, meta)
-        platformOpens[#platformOpens + 1] = { key = key, meta = meta }
       end,
     })
 
@@ -542,13 +538,12 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 4-board client view (
     assert.are.equal(2, roomRespawn[2].score)
     assert.are.equal(2, roomRespawn[3].score)
 
-    assert.are.equal("platform_default", boards.boards.contribution.mode)
-    assert.are.equal("platform_default", boards.boards.coin.mode)
-    hud:open_leaderboard_tab("contribution")
-    hud:open_leaderboard_tab("coin")
-    assert.are.equal(2, #platformOpens)
-    assert.are.equal("contribution", platformOpens[1].key)
-    assert.are.equal("coin", platformOpens[2].key)
+    assert.is_nil(boards.boards.contribution)
+    assert.is_nil(boards.boards.coin)
+    assert.is_nil(hud:open_leaderboard_tab("contribution"))
+    assert.is_nil(hud:open_leaderboard_tab("coin"))
+    assert.are.equal(boards.boards.kill, hud:open_leaderboard_tab("kill"))
+    assert.are.equal(boards.boards.respawn, hud:open_leaderboard_tab("respawn"))
 
     rt:on_player_leave("u02")
     rt:on_player_join("u02", "Player2")

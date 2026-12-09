@@ -246,14 +246,6 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     end
   end
 
-  local function on_select_tab(tabKey, meta)
-    if (tabKey == "contribution" or tabKey == "coin") and meta and meta.fromHintButton then
-      local platformMeta = Config.PLATFORM_BOARDS and Config.PLATFORM_BOARDS[tabKey]
-      local label = (platformMeta and platformMeta.label) or (tabKey == "coin" and "投币榜" or "贡献榜")
-      rawShowTips(string.format("请在平台榜单中查看%s", tostring(label)), 1.6)
-    end
-  end
-
   hudView:Init({
     world = World,
     rootNode = rootNode,
@@ -297,7 +289,6 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     Color = e.Color,
     Enums = e.Enums,
     localUserId = localUserId,
-    onSelectTab = on_select_tab,
   })
 
   if isStudio == true then
@@ -431,14 +422,6 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     end,
     on_fx_event = function(ev)
       safe_view_call("HudView", hudView.PushFxEvent, hudView, ev, localUserId, read_now())
-    end,
-    open_platform_board = function(boardKey, meta)
-      if not is_panel_alive() then
-        return
-      end
-      safe_view_call("LeaderboardView", leaderboardView.OpenTab, leaderboardView, boardKey)
-      local label = (meta and meta.label) or (boardKey == "coin" and "投币榜" or "贡献榜")
-      rawShowTips(string.format("请在平台榜单中查看%s", tostring(label)), 1.6)
     end,
     send_intent = function(payload)
       if intentEvent then
