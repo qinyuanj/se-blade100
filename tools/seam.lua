@@ -498,6 +498,7 @@ local function mirror_argv(target)
   if target.dir then
     args[#args + 1] = M.normalize(target.src)
     args[#args + 1] = M.normalize(target.dst)
+    args[#args + 1] = "*.lua"
     args[#args + 1] = "/MIR"
   else
     local src_dir, name = M.normalize(target.src):match("^(.*)/([^/]+)$")

@@ -51,4 +51,43 @@ describe("deploy_plan", function()
     assert.same({}, plan.targets(WS, list_entries, {}))
     assert.same({}, plan.stale(WS, list_entries, {}))
   end)
+
+  it("排除端根非 lua 文件并把宿主残留非 lua 文件列为删除", function()
+    local custom = {
+      client = {
+        { name = "main.lua", dir = false },
+        { name = "notes.md", dir = false },
+        { name = "mock.html", dir = false },
+        { name = "packages", dir = true },
+      },
+      common = {},
+      server = {},
+    }
+    local host = {
+      client = {
+        { name = "main.lua", dir = false },
+        { name = "mock.html", dir = false },
+        { name = "packages", dir = true },
+      },
+      common = {},
+      server = {},
+    }
+    local function list_custom(path)
+      local prefix = WS .. "/"
+      if path:sub(1, #prefix) == prefix then
+        return host[path:sub(#prefix + 1)] or {}
+      end
+      return custom[path] or {}
+    end
+    local targets = plan.targets(WS, list_custom)
+    assert.are.equal(2, #targets)
+    assert.are.equal("client/main.lua", targets[1].rel)
+    assert.are.equal("client/packages", targets[2].rel)
+
+    local stale = plan.stale(WS, list_custom)
+    assert.are.equal(1, #stale)
+    assert.are.equal("client/mock.html", stale[1].rel)
+
+    assert.same({ "a.lua", "sub/B.LUA" }, plan.filter_lua_files({ "a.lua", "mock.html", ".lua", "sub/B.LUA", "log.txt" }))
+  end)
 end)

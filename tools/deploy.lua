@@ -37,7 +37,7 @@ function M.usage()
   return table.concat({
     "用法: lua tools/cli.lua deploy [--clean] [--apply] [--allow-delete]",
     "",
-    "把仓库 client/common/server 三端根下的一级条目镜像到编辑器宿主目录。",
+    "把仓库 client/common/server 三端根下的 .lua 文件与目录镜像到编辑器宿主目录（自动排除非 .lua 文件）。",
     "默认只显示新增、修改、删除与未变计划，不写宿主，也不连接编辑器。",
     "--apply 执行镜像与编辑器收尾；计划含删除时必须同时给 --allow-delete，否则预检失败且零写入。",
     "编辑器地图中本地已删除的三端文件也受 --allow-delete 保护。",
@@ -84,8 +84,9 @@ local function compare_target(target, changes)
   local dst_exists = seam.exists(target.dst)
   local dst_dir = seam.is_dir(target.dst)
   if target.dir then
-    local src_files = seam.list_files(target.src)
-    if not src_files then fail("源目录读不出来: " .. target.src) end
+    local raw_src_files = seam.list_files(target.src)
+    if not raw_src_files then fail("源目录读不出来: " .. target.src) end
+    local src_files = plan.filter_lua_files(raw_src_files)
     if dst_exists and not dst_dir then
       target.replace = true
       add(changes, "delete", target.rel)
@@ -184,10 +185,23 @@ local function mirror_and_verify(target)
   end
 
   if target.dir then
-    local src = seam.list_files(target.src)
+    local raw_src = seam.list_files(target.src)
     local dst = seam.list_files(target.dst)
-    if not src or not dst then
+    if not raw_src or not dst then
       return nil, failure_text(target, seam.mirror_cmd(target), result, { "镜像后无法读取源或目标目录" })
+    end
+    -- robocopy 的 *.lua /MIR 只会清理匹配 *.lua 的多余文件，宿主目录中已有的非 .lua 文件需额外清除。
+    local cleaned = false
+    for _, file in ipairs(dst) do
+      if not plan.is_lua_file(file) then
+        seam.remove({ dir = false, dst = target.dst .. "/" .. file })
+        cleaned = true
+      end
+    end
+    if cleaned then dst = seam.list_files(target.dst) end
+    local src = plan.filter_lua_files(raw_src)
+    if not dst then
+      return nil, failure_text(target, seam.mirror_cmd(target), result, { "清理非 .lua 文件后无法读取目标目录" })
     end
     local missing, extra = M.file_set_diff(src, dst)
     if #missing > 0 or #extra > 0 then
