@@ -1141,7 +1141,7 @@ local function init_instance(self, ctx)
   UiStyle.CreateLabel(world, {
     parent       = btnOpenBoards,
     name         = "label_miniOpenHint",
-    text         = "四榜 ▶",
+    text         = "榜单 ▶",
     x            = mbInnerW - 44 * scale,
     y            = mbInnerH - 18 * scale,
     w            = 80 * scale,

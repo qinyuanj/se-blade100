@@ -594,9 +594,5 @@ Config.BOARD_STORE_NAMES = {
   KILL = "Blade100_KillBoard_v1",
   RESPAWN = "Blade100_RespawnBoard_v1",
 }
-Config.PLATFORM_BOARDS = {
-  contribution = { mode = "platform_default", label = "贡献榜" },
-  coin = { mode = "platform_default", label = "投币榜" },
-}
 
 return Config

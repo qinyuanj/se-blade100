@@ -10,17 +10,13 @@ local STYLE = UiStyle.STYLE
 local MAX_ROWS = Config.LEADERBOARD_TOP_LIMIT or 10
 
 local TAB_DEFS = {
-  { key = "kill",         label = "人屠榜", isPlatform = false },
-  { key = "respawn",      label = "复活榜", isPlatform = false },
-  { key = "contribution", label = "贡献榜", isPlatform = true },
-  { key = "coin",         label = "投币榜", isPlatform = true },
+  { key = "kill",    label = "人屠榜" },
+  { key = "respawn", label = "复活榜" },
 }
 
 local VALID_TABS = {
   kill = true,
   respawn = true,
-  contribution = true,
-  coin = true,
 }
 
 local RANK_SILVER_COLOR = { r = 192, g = 204, b = 218, a = 255, _euiKind = "Color" }
@@ -33,7 +29,6 @@ local ROW_SELF_ACCENT_COLOR = { r = 240, g = 192, b = 96, a = 255, _euiKind = "C
 
 local scaled_font = EuiPrimitives.scaled_font
 local to_int = EuiPrimitives.to_trunc_int
-local bind_conn = EuiPrimitives.bind_conn
 local append_conns = EuiPrimitives.append_conns
 local disconnect_all = EuiPrimitives.disconnect_all
 local resolve_runtime = EuiPrimitives.resolve_runtime
@@ -130,28 +125,6 @@ local function render_board(self)
         end
       end
     end
-  end
-
-  local isPlatform = (tab == "contribution" or tab == "coin")
-
-  set_dirty(cache, "scopeBarVisible", not isPlatform, nodes.scopeBar, "Visible")
-  set_dirty(cache, "platformHintVisible", isPlatform, nodes.platformHintPanel, "Visible")
-
-  if isPlatform then
-    set_dirty(cache, "listVisible", false, nodes.listView, "Visible")
-    set_dirty(cache, "emptyHintVisible", false, nodes.emptyHintLabel, "Visible")
-
-    local isCoin = (tab == "coin")
-    local boardLabel = isCoin and "投币榜" or "贡献榜"
-    local titleTxt = boardLabel
-    local descTxt = string.format("%s由平台统一统计，点击下方按钮查看完整榜单。", boardLabel)
-    local btnTxt = "查看" .. boardLabel
-    local iconImg = isCoin and STYLE.ASSET_GOLD_BEAN or STYLE.ASSET_TROPHY
-    set_dirty(cache, "platformTitle", titleTxt, nodes.platformTitleLabel, "Text")
-    set_dirty(cache, "platformDesc", descTxt, nodes.platformDescLabel, "Text")
-    set_dirty(cache, "platformBtnText", btnTxt, nodes.platformOpenBtn, "ButtonText")
-    set_dirty(cache, "platformIcon", iconImg, nodes.platformIcon, "Image")
-    return
   end
 
   local isRoom = (scope == "room")
@@ -329,7 +302,7 @@ local function build_view(self, ctx)
     pad           = pad,
     zOrder        = 65,
     visible       = false,
-    title         = "百人转刀 · 四大排行榜",
+    title         = "百人转刀 · 排行榜",
     titleFontSize = scaled_font(STYLE.FONT_TITLE, scale, 18),
     onClose       = function()
       self:Close()
@@ -389,7 +362,7 @@ local function build_view(self, ctx)
         self._activeTab = def.key
         render_board(self)
         if self.ctx and self.ctx.onSelectTab then
-          self.ctx.onSelectTab(def.key, { fromHintButton = false })
+          self.ctx.onSelectTab(def.key)
         end
       end,
     }, api)
@@ -645,83 +618,6 @@ local function build_view(self, ctx)
     visible      = false,
     touchEnabled = false,
   }, api)
-
-  local platH = math.max(180, scopeTopY - pad)
-  local platCenterY = pad + platH * 0.5
-  local platPanel = world:CreateUnit("EUIImage", {
-    Parent       = panel,
-    Name         = "panel_platformBoardHint",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, w * 0.5, platCenterY),
-    Size         = UiStyle.ToVector2(api, innerW, platH),
-    Visible      = false,
-    TouchEnabled = false,
-  })
-  self.nodes.platformHintPanel = platPanel
-
-  local platIconSz = math.floor(56 * scale)
-  self.nodes.platformIcon = world:CreateUnit("EUIImage", {
-    Parent       = platPanel,
-    Name         = "img_platformBoardIcon",
-    Image        = STYLE.ASSET_TROPHY,
-    Position     = UiStyle.ToVector2(api, innerW * 0.5, platH * 0.74),
-    Size         = UiStyle.ToVector2(api, platIconSz, platIconSz),
-    TouchEnabled = false,
-  })
-
-  self.nodes.platformTitleLabel = UiStyle.CreateLabel(world, {
-    parent       = platPanel,
-    name         = "label_platformBoardTitle",
-    text         = "贡献榜",
-    x            = innerW * 0.5,
-    y            = platH * 0.56,
-    w            = innerW - 40 * scale,
-    h            = 34 * scale,
-    fontSize     = fsSub,
-    textColor    = STYLE.TXT_INK_COLOR,
-    touchEnabled = false,
-  }, api)
-
-  self.nodes.platformDescLabel = UiStyle.CreateLabel(world, {
-    parent       = platPanel,
-    name         = "label_platformBoardDesc",
-    text         = "贡献榜由平台统一统计，点击下方按钮查看完整榜单。",
-    x            = innerW * 0.5,
-    y            = platH * 0.39,
-    w            = innerW - 80 * scale,
-    h            = 64 * scale,
-    fontSize     = fsBody,
-    textColor    = STYLE.TXT_MUTED_COLOR,
-    touchEnabled = false,
-  }, api)
-
-  local openPlatBtnW = math.floor(320 * scale)
-  local openPlatBtnH = math.max(44, math.floor(58 * scale))
-  local openPlatBtn = world:CreateUnit("EUIButton", {
-    Parent             = platPanel,
-    Name               = "btn_openPlatformBoard",
-    NormalImage        = STYLE.ASSET_BTN_GOLD,
-    PressImage         = STYLE.ASSET_BTN_GOLD,
-    DisableImage       = STYLE.ASSET_BTN_GOLD,
-    ButtonNormalColor  = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_COLOR),
-    ButtonPressColor   = UiStyle.ToColor(api, STYLE.BTN_CTA_GOLD_PRESS),
-    ButtonDisableColor = UiStyle.ToColor(api, STYLE.BTN_DISABLED_BG_COLOR),
-    StretchArea        = UiStyle.ToVector4(api, STYLE.SA_BTN),
-    Position           = UiStyle.ToVector2(api, innerW * 0.5, platH * 0.18),
-    Size               = UiStyle.ToVector2(api, openPlatBtnW, openPlatBtnH),
-    ButtonText         = "查看贡献榜",
-    ButtonTextColor    = UiStyle.ToColor(api, STYLE.TXT_INK_COLOR),
-    ButtonTextFontSize = fsBody,
-    TouchEnabled       = true,
-  })
-  self.nodes.platformOpenBtn = openPlatBtn
-  bind_conn(self.conns, openPlatBtn.OnClicked, function()
-    if self.ctx and self.ctx.onSelectTab then
-      self.ctx.onSelectTab(self._activeTab, { fromHintButton = true })
-    end
-  end)
 
   self._api = api
 end

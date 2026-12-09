@@ -439,7 +439,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     uiHost.update_leaderboards({ leader = { userId = "p2", name = "Ace", kills = 5 }, boards = {} })
     uiHost.update_leader_arrow({ visible = true, screenAngleDeg = 0, normX = 0.5, normY = 0.5, alpha = 1.0 })
     uiHost.on_fx_event({ type = "kill" })
-    uiHost.open_platform_board("coin", { label = "投币榜" })
     onOpenBoards()
 
     assert.are.same({}, postDestroyHits, "Destroy 后所有 UI 回调与状态更新不得操作已销毁视图")
@@ -485,7 +484,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(4, destroyCount)
   end)
 
-  it("排行榜文案去除工程术语与主键泄漏、扁平化普通行边框且平台榜提示文案自然", function()
+  it("排行榜文案去除工程术语与主键泄漏、扁平化普通行边框且仅保留人屠榜与复活榜", function()
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p2" })
     local renderer = ClientInit.start({ env = fx.env, isStudio = false })
 
@@ -514,21 +513,9 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     fx.byName.btn_scope_global.OnClicked:Fire("p2")
     assert.are.equal("全服历史排行", fx.byName.label_scopeHint.Text)
 
-    fx.byName.btn_tab_contribution.OnClicked:Fire("p2")
-    assert.are.equal("贡献榜", fx.byName.label_platformBoardTitle.Text)
-    assert.are.equal("贡献榜由平台统一统计，点击下方按钮查看完整榜单。", fx.byName.label_platformBoardDesc.Text)
-    assert.are.equal("查看贡献榜", fx.byName.btn_openPlatformBoard.ButtonText)
-    fx.byName.btn_openPlatformBoard.OnClicked:Fire("p2")
-    assert.are.equal("请在平台榜单中查看贡献榜", fx.tips[#fx.tips].msg)
-
-    fx.byName.btn_tab_coin.OnClicked:Fire("p2")
-    assert.are.equal("投币榜", fx.byName.label_platformBoardTitle.Text)
-    assert.are.equal("投币榜由平台统一统计，点击下方按钮查看完整榜单。", fx.byName.label_platformBoardDesc.Text)
-    assert.are.equal("查看投币榜", fx.byName.btn_openPlatformBoard.ButtonText)
-    fx.byName.btn_openPlatformBoard.OnClicked:Fire("p2")
-    assert.are.equal("请在平台榜单中查看投币榜", fx.tips[#fx.tips].msg)
-
-    renderer.hud.host.open_platform_board("coin", { label = "投币榜" })
-    assert.are.equal("请在平台榜单中查看投币榜", fx.tips[#fx.tips].msg)
+    assert.is_nil(fx.byName.btn_tab_contribution)
+    assert.is_nil(fx.byName.btn_tab_coin)
+    assert.is_nil(fx.byName.panel_platformBoardHint)
+    assert.is_nil(renderer.hud.host.open_platform_board)
   end)
 end)

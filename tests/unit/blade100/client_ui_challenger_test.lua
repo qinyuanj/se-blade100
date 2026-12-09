@@ -652,7 +652,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.matches("%(你%)", lv.nodes.rows[1].nameLabel.Text)
     assert.are.equal("未知玩家", lv.nodes.rows[2].nameLabel.Text)
 
-    lv:Open("contribution")
+    lv:Open("respawn")
     local oldTabBtn = lv.nodes.tabs.kill.btn.root
     rv:UpdateRespawn({ visible = true, state = "Dead", respawnRemain = 5, respawnTotal = 10 }, { heldItem = "Snowball" })
     assert.is_true(rv.nodes.mask.Visible)

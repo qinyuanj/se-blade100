@@ -305,7 +305,6 @@ function LeaderboardStore:build_broadcast_payload(players, now, getPosFn)
     respawnBoard = self:get_room_board(players, "respawn", LEADERBOARD_TOP_LIMIT),
     globalKillBoard = self.globalKillBoard,
     globalRespawnBoard = self.globalRespawnBoard,
-    platformBoards = Config.PLATFORM_BOARDS,
   })
 end
 

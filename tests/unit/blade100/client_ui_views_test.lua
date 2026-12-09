@@ -902,7 +902,7 @@ describe("blade100 client UiRespawnShopView", function()
 end)
 
 describe("blade100 client UiLeaderboardView", function()
-  it("4 Tab 切换、room/global 切换、10 行复用池、缺省昵称兜底、tostring 本人高亮与平台入口回调", function()
+  it("2 Tab 切换、room/global 切换、10 行复用池、缺省昵称兜底、tostring 本人高亮与非法 tab 兜底", function()
     local env = make_mock_eui_env(1920, 1080)
     local selectedTabs = {}
     local selectEvents = {}
@@ -917,11 +917,10 @@ describe("blade100 client UiLeaderboardView", function()
       Color = env.api.Color,
       Enums = env.api.Enums,
       localUserId = 1002,
-      onSelectTab = function(tabKey, meta)
+      onSelectTab = function(tabKey)
         selectedTabs[#selectedTabs + 1] = tabKey
         selectEvents[#selectEvents + 1] = {
           tabKey = tabKey,
-          fromHintButton = meta and meta.fromHintButton,
         }
       end,
     })
@@ -969,7 +968,11 @@ describe("blade100 client UiLeaderboardView", function()
     assert.is_true(env.byName.mask_leaderboards.Visible)
     assert.is_true(env.byName.panel_scopeBar.Visible)
     assert.is_true(env.byName.list_boardRows.Visible)
-    assert.is_false(env.byName.panel_platformBoardHint.Visible)
+    assert.is_nil(env.byName.panel_platformBoardHint)
+    assert.is_nil(env.byName.btn_tab_contribution)
+    assert.is_nil(env.byName.btn_tab_coin)
+    assert.is_nil(env.byName.btn_openPlatformBoard)
+    assert.are.equal("百人转刀 · 排行榜", view.nodes.titleLabel.Text)
 
     assert.is_true(env.byName.row_board_1.Visible)
     assert.is_true(env.byName.row_board_2.Visible)
@@ -987,24 +990,19 @@ describe("blade100 client UiLeaderboardView", function()
     env.byName.btn_tab_respawn.OnClicked:Fire("p1")
     assert.are.equal("HeroB (你)", env.byName.label_rowName_1.Text)
     assert.matches("5 复活", env.byName.label_rowScore_1.Text)
-
-    env.byName.btn_tab_contribution.OnClicked:Fire("p1")
-    assert.is_false(env.byName.panel_scopeBar.Visible)
-    assert.is_false(env.byName.list_boardRows.Visible)
-    assert.is_true(env.byName.panel_platformBoardHint.Visible)
-    assert.is_true(env.byName.bar_tabAccent_contribution.Visible)
+    assert.is_true(env.byName.bar_tabAccent_respawn.Visible)
     assert.is_false(env.byName.bar_tabAccent_kill.Visible)
 
-    env.byName.btn_openPlatformBoard.OnClicked:Fire("p1")
-    env.byName.btn_tab_coin.OnClicked:Fire("p1")
-    env.byName.btn_openPlatformBoard.OnClicked:Fire("p1")
-    assert.are.same({ "respawn", "contribution", "contribution", "coin", "coin" }, selectedTabs)
+    view:Open("contribution")
+    assert.are.equal("respawn", view._activeTab)
+    assert.is_true(env.byName.panel_scopeBar.Visible)
+    assert.is_true(env.byName.list_boardRows.Visible)
+
+    env.byName.btn_tab_kill.OnClicked:Fire("p1")
+    assert.are.same({ "respawn", "kill" }, selectedTabs)
     assert.are.same({
-      { tabKey = "respawn", fromHintButton = false },
-      { tabKey = "contribution", fromHintButton = false },
-      { tabKey = "contribution", fromHintButton = true },
-      { tabKey = "coin", fromHintButton = false },
-      { tabKey = "coin", fromHintButton = true },
+      { tabKey = "respawn" },
+      { tabKey = "kill" },
     }, selectEvents)
 
     env.byName.btn_closeBoards.OnClicked:Fire("p1")

@@ -194,13 +194,6 @@ function HudController:get_leaderboards()
 end
 
 function HudController:open_leaderboard_tab(boardKey)
-  local platformMeta = Config.PLATFORM_BOARDS[boardKey]
-  if platformMeta then
-    if self.host.open_platform_board then
-      self.host.open_platform_board(boardKey, platformMeta)
-    end
-    return { mode = platformMeta.mode, board = boardKey, meta = platformMeta }
-  end
   if not self.leaderboards then
     return nil
   end

@@ -813,7 +813,6 @@ function Protocol.build_room_leaderboards_payload(opts)
   local roomRespawn = type(o.respawnBoard) == "table" and o.respawnBoard or {}
   local globalKill = type(o.globalKillBoard) == "table" and o.globalKillBoard or {}
   local globalRespawn = type(o.globalRespawnBoard) == "table" and o.globalRespawnBoard or {}
-  local platform = type(o.platformBoards) == "table" and o.platformBoards or Config.PLATFORM_BOARDS
   return {
     kind = "room_leaderboards",
     serverTime = o.serverTime or 0.0,
@@ -830,8 +829,6 @@ function Protocol.build_room_leaderboards_payload(opts)
         room = roomRespawn,
         global = globalRespawn,
       },
-      contribution = platform.contribution or Config.PLATFORM_BOARDS.contribution,
-      coin = platform.coin or Config.PLATFORM_BOARDS.coin,
     },
   }
 end
