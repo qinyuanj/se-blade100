@@ -404,6 +404,13 @@ Config.SOUL_ORB_VISUAL = {
   alpha = 0.95,
 }
 
+-- 场上动态生成的世界掉落（破冰 / 击杀 / GM）统一放大倍率，叠乘在各道具 scale 之上
+Config.LOOT_DROP_WORLD_SCALE_MUL = 2.0
+-- 世界掉落贴地：生成时自掉落点上方向下射线取地面高度；未命中时回退到场地地面高度
+Config.DROP_GROUND_PROBE_UP = 3.0
+Config.DROP_GROUND_PROBE_DEPTH = 30.0
+Config.DROP_GROUND_FALLBACK_Y = 0.0
+
 Config.LOOT_DROP_VISUALS = {
   blade_level = {
     label = "攻+1",

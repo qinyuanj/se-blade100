@@ -237,4 +237,33 @@ VisualAssets.COMBAT_JUICE = {
   FCT_RISE_PIXELS = 76.0,
 }
 
+-- 世界掉落悬浮（参考 DOOM 拾取物）：最低点贴地、向上起伏并绕 Y 轴匀速自转；仅客户端本地表现
+VisualAssets.LOOT_DROP_HOVER = {
+  BOB_AMPLITUDE = 0.35,
+  BOB_SPEED = 3.0,
+  SPIN_RAD_PER_SEC = math.rad(90),
+}
+
+local TWO_PI = math.pi * 2.0
+
+-- 按掉落 key 生成稳定相位，避免满地掉落同步起伏
+function VisualAssets.loot_drop_hover_phase(key)
+  local s = tostring(key or "")
+  local h = 0
+  for i = 1, #s do
+    h = (h * 31 + string.byte(s, i)) % 1000003
+  end
+  -- 黄金比例散列：相邻 id（drop_443/444）也能得到明显错开的相位
+  return ((h * 0.6180339887) % 1.0) * TWO_PI
+end
+
+-- 返回渲染 y 与偏航角（弧度）；groundY 为模型底部（枢轴）应贴住的地面高度
+function VisualAssets.loot_drop_hover_pose(groundY, t, phase)
+  local cfg = VisualAssets.LOOT_DROP_HOVER
+  local p = phase or 0.0
+  local y = (groundY or 0.0) + cfg.BOB_AMPLITUDE * (0.5 - 0.5 * math.cos(t * cfg.BOB_SPEED + p))
+  local yaw = (t * cfg.SPIN_RAD_PER_SEC + p) % TWO_PI
+  return y, yaw
+end
+
 return VisualAssets

@@ -381,6 +381,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local trackedDummyId = {}
   local dummyById = {}
   local trackedIceById = {}
+  local trackedDropByKey = {}
   local attrCache = setmetatable({}, { __mode = "k" })
   local trackedPlayerChar = setmetatable({}, { __mode = "k" })
   local unitKeyByObj = setmetatable({}, { __mode = "k" })
@@ -904,6 +905,54 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return false
   end
 
+  local function extract_drop_key_from_name(unit)
+    if not unit then
+      return nil
+    end
+    local name = safe_get(unit, "Name")
+    if type(name) ~= "string" then
+      return nil
+    end
+    return string.match(name, "^LootDrop_(.+)$")
+  end
+
+  -- 世界掉落由服务端创建在贴地落点；客户端以名字为键记录服务端落点，
+  -- 之后只在本地做悬浮起伏与自转（SE 客户端每次取到的单位代理不稳定，不能以单位对象为键）
+  local function track_drop_unit(unit)
+    local dropKey = extract_drop_key_from_name(unit)
+    if dropKey == nil then
+      return false
+    end
+    local pos = safe_get(unit, "Position")
+    if pos ~= nil and trackedDropByKey[dropKey] == nil then
+      trackedDropByKey[dropKey] = {
+        unit = unit,
+        x = pos.x,
+        y = pos.y,
+        z = pos.z,
+        phase = VisualAssets.loot_drop_hover_phase(dropKey),
+      }
+    end
+    return true
+  end
+
+  local function untrack_drop_unit(unit)
+    local dropKey = extract_drop_key_from_name(unit)
+    if dropKey == nil then
+      return false
+    end
+    trackedDropByKey[dropKey] = nil
+    return true
+  end
+
+  local function track_world_visual_unit(unit)
+    return track_ice_unit(unit) or track_drop_unit(unit)
+  end
+
+  local function untrack_world_visual_unit(unit)
+    return untrack_ice_unit(unit) or untrack_drop_unit(unit)
+  end
+
   local function ensure_world_dummy_tracking()
     if not World or worldScanInitialized or hostDisposed then
       return
@@ -918,7 +967,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
             bind_bot_container(child)
           elseif isStudioFlag and child and child.Name == GM_DUMMY_CONTAINER_NAME then
             bind_dummy_container(child)
-          elseif not track_ice_unit(child) then
+          elseif not track_world_visual_unit(child) then
             add_candidate_unit(child, false)
           end
         end) ~= nil then
@@ -931,7 +980,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
             bind_bot_container(nil)
           elseif isStudioFlag and child == cachedDummyContainer then
             bind_dummy_container(nil)
-          elseif not untrack_ice_unit(child) then
+          elseif not untrack_world_visual_unit(child) then
             remove_candidate_unit(child)
           end
         end) ~= nil then
@@ -959,7 +1008,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         for i = 1, #children do
           local child = children[i]
           if child ~= cachedDummyContainer and child ~= cachedBotContainer then
-            if not track_ice_unit(child) then
+            if not track_world_visual_unit(child) then
               add_candidate_unit(child, false)
             end
           end
@@ -970,7 +1019,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       for i = 1, #children do
         local child = children[i]
         if child ~= cachedDummyContainer and child ~= cachedBotContainer then
-          if not track_ice_unit(child) then
+          if not track_world_visual_unit(child) then
             add_candidate_unit(child, false)
           end
         end
@@ -1051,6 +1100,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     trackedDummyId = {}
     dummyById = {}
     trackedIceById = {}
+    trackedDropByKey = {}
     bladeStateCache = {}
     heldStateCache = {}
     cachedDummyContainer = nil
@@ -1552,6 +1602,76 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       unit.Scale = nextScale
     else
       safe_set(unit, "Scale", nextScale)
+    end
+  end
+
+  -- 绕 Y 轴旋转的 12 分量快速 CFrame：探测引擎行主序与旋转方向，失败时回退为 位置 * 欧拉角
+  local fromEulerXYZ = cframeLib and cframeLib.FromEulerAnglesXYZ or nil
+  local fastYawSign = nil
+  if cframeNew and fromEulerXYZ then
+    local okYaw = pcall(function()
+      local probeYaw = 0.7
+      local c, s = math.cos(probeYaw), math.sin(probeYaw)
+      local refCf = cframeNew(1.0, 2.0, 3.0) * fromEulerXYZ(0.0, probeYaw, 0.0)
+      local rx, ry, rz, rr00, rr01, rr02, rr10, rr11, rr12, rr20, rr21, rr22 = extract_cframe_components(refCf)
+      if rx == nil then
+        return
+      end
+      for _, sign in ipairs({ 1.0, -1.0 }) do
+        local fastCf = cframeNew(1.0, 2.0, 3.0, c, 0.0, sign * s, 0.0, 1.0, 0.0, -sign * s, 0.0, c)
+        local fx, fy, fz, fr00, fr01, fr02, fr10, fr11, fr12, fr20, fr21, fr22 = extract_cframe_components(fastCf)
+        if fx ~= nil and components_near(
+          rx, ry, rz, rr00, rr01, rr02, rr10, rr11, rr12, rr20, rr21, rr22,
+          fx, fy, fz, fr00, fr01, fr02, fr10, fr11, fr12, fr20, fr21, fr22
+        ) then
+          fastYawSign = sign
+          return
+        end
+      end
+    end)
+    if not okYaw then
+      fastYawSign = nil
+    end
+  end
+
+  local function build_yaw_cframe(x, y, z, yaw)
+    if fastYawSign ~= nil then
+      local c, s = math.cos(yaw), math.sin(yaw)
+      return cframeNew(x, y, z, c, 0.0, fastYawSign * s, 0.0, 1.0, 0.0, -fastYawSign * s, 0.0, c)
+    end
+    local base = useFastHeldCFrame and cframeNew(x, y, z) or cframeNew(vec3New(x, y, z))
+    if fromEulerXYZ then
+      return base * fromEulerXYZ(0.0, yaw, 0.0)
+    end
+    return base
+  end
+
+  local hoverPose = VisualAssets.loot_drop_hover_pose
+
+  local function pivot_unit(unit, cf)
+    unit:PivotTo(cf)
+  end
+
+  -- 每帧驱动视距内世界掉落的本地悬浮与自转；位置只写客户端本地副本，不回写服务端
+  function host.step_loot_drop_hover(now, lx, lz)
+    if not cframeNew then
+      return
+    end
+    ensure_world_dummy_tracking()
+    local t = now or 0.0
+    for dropKey, rec in pairs(trackedDropByKey) do
+      local inView = true
+      if lx ~= nil and lz ~= nil then
+        local dx, dz = rec.x - lx, rec.z - lz
+        inView = (dx * dx + dz * dz) <= VIEW_DIST_SQ
+      end
+      if inView then
+        local y, yaw = hoverPose(rec.y, t, rec.phase)
+        local ok = pcall(pivot_unit, rec.unit, build_yaw_cframe(rec.x, y, rec.z, yaw))
+        if not ok then
+          trackedDropByKey[dropKey] = nil
+        end
+      end
     end
   end
 

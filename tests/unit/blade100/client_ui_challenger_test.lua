@@ -606,12 +606,13 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     for i = 1, 100 do
       hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, rewardKind = "upgrade", rewardId = "blade_level" }, 9007199254740993, 20.0 + i * 0.005)
     end
-    assert.are.equal(1, #e.tips - baseTips)
+    -- 破冰不再弹 tips
+    assert.are.equal(0, #e.tips - baseTips)
 
     baseTips = #e.tips
     for i = 1, 50 do
-      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, rewardKind = "upgrade", rewardId = "blade_speed" }, 9007199254740993, 30.0 + i * 0.005)
-      hv:PushFxEvent({ type = "ice_break", killerId = 9007199254740993, rewardKind = "held", rewardId = "Snowball" }, 9007199254740993, 30.0 + i * 0.005)
+      hv:PushFxEvent({ type = "loot_drop_pickup", userId = 9007199254740993, rewardKind = "upgrade", rewardId = "blade_speed" }, 9007199254740993, 30.0 + i * 0.005)
+      hv:PushFxEvent({ type = "loot_drop_pickup", userId = 9007199254740993, rewardKind = "held", rewardId = "Snowball" }, 9007199254740993, 30.0 + i * 0.005)
     end
     assert.are.equal(2, #e.tips - baseTips)
 

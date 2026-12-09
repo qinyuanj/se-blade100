@@ -566,7 +566,10 @@ describe("blade100 held items & 5x5 state matrix", function()
         { type = "held_item_used", casterId = "p1", itemId = "Potion", healAmount = 40 },
       },
     })
-    assert.is_true(#tips >= 4)
+    assert.is_true(#tips >= 3)
+    for i = 1, #tips do
+      assert.is_nil(tostring(tips[i]):find("破冰", 1, true))
+    end
   end)
 
   it("SeHost 绑定 Blade100_Intent.OnServerEvent 并使用 GetPivot.LookVector 与过滤冰封的射线传送", function()

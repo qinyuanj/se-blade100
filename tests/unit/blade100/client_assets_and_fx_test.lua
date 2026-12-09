@@ -184,7 +184,28 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       local spec = Protocol.loot_drop_visual_spec("upgrade", rewardId)
       assert.are.equal(cfg.meshId, spec.meshId)
       assert.are.equal(cfg.skinId, spec.skinId)
+      -- 世界掉落统一放大 LOOT_DROP_WORLD_SCALE_MUL 倍（默认 2 倍）
+      assert.is_near((cfg.scale or 0.78) * Config.LOOT_DROP_WORLD_SCALE_MUL, spec.scale, 1e-6)
     end
+    assert.are.equal(2.0, Config.LOOT_DROP_WORLD_SCALE_MUL)
+
+    -- DOOM 式悬浮：最低点贴地、振幅受限、偏航持续推进、相位稳定
+    local H = VisualAssets.LOOT_DROP_HOVER
+    local phase = VisualAssets.loot_drop_hover_phase("drop_42")
+    assert.are.equal(phase, VisualAssets.loot_drop_hover_phase("drop_42"))
+    assert.is_true(phase >= 0 and phase < 2 * math.pi)
+    local baseY = VisualAssets.loot_drop_hover_pose(0.5, 0.0, 0.0)
+    assert.is_near(0.5, baseY, 1e-9)
+    for i = 0, 40 do
+      local py, pyaw = VisualAssets.loot_drop_hover_pose(0.5, i * 0.137, phase)
+      assert.is_true(py >= 0.5 - 1e-9 and py <= 0.5 + H.BOB_AMPLITUDE + 1e-9)
+      assert.is_true(pyaw >= 0 and pyaw < 2 * math.pi)
+    end
+    local topY = VisualAssets.loot_drop_hover_pose(0.0, math.pi / H.BOB_SPEED, 0.0)
+    assert.is_near(H.BOB_AMPLITUDE, topY, 1e-9)
+    local _, y1 = VisualAssets.loot_drop_hover_pose(0.0, 0.1, 0.0)
+    local _, y2 = VisualAssets.loot_drop_hover_pose(0.0, 0.2, 0.0)
+    assert.is_near(H.SPIN_RAD_PER_SEC * 0.1, y2 - y1, 1e-9)
 
     local flash = VisualAssets.held_item_visual_spec("Flashbang", 10.0, 2.0, 4.0)
     assert.are.equal("official://mesh/400833", flash.meshId)
