@@ -58,7 +58,7 @@ local SHOP_ITEM_META = {
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_HP],
   },
   [GOODS_ID.RESPAWN_CHARM] = {
-    title   = "减复活(-5s)",
+    title   = "减时卡(-5s)",
     permKey = "charm",
     cap     = Config.MAX_RESPAWN_CHARMS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.RESPAWN_CHARM],
@@ -157,12 +157,12 @@ local function build_loss_summary(run, heldMeta)
   local growthCount = #parts
   local hasLoss = (growthCount > 0) or (heldMeta ~= nil)
   if not hasLoss then
-    return false, 0, "局内成长均为 0 · 无持有道具\n无需保级，等待倒计时或直接快速复活"
+    return false, 0, "局内成长均为 0 · 无道具\n无需保级，等待倒计时或直接乐园币复活"
   end
 
   local growthLine = (growthCount > 0)
     and ("将清零：" .. table.concat(parts, " · "))
-    or "将清零：无局内属性成长"
+    or "将清零：无局内成长"
   local itemLine = heldMeta and ("丢失道具：【" .. heldMeta.label .. "】") or nil
   local body = itemLine and (growthLine .. "\n" .. itemLine) or growthLine
   return true, growthCount, body
@@ -285,7 +285,7 @@ local function build_view(self, ctx)
   self.nodes.titleLabel = UiStyle.CreateLabel(world, {
     parent       = topPanel,
     name         = "label_respawn_title",
-    text         = "复活商店",
+    text         = "商城",
     x            = leftStartX + leftColW * 0.5,
     y            = row1Y,
     w            = leftColW,
@@ -353,7 +353,7 @@ local function build_view(self, ctx)
   self.nodes.respawnCountLabel = UiStyle.CreateLabel(world, {
     parent       = topPanel,
     name         = "label_respawnCount",
-    text         = "减复活符 0/12（已减少 0s）",
+    text         = "减时卡 0/12（已减少 0s）",
     x            = rightCenterX,
     y            = row2Y,
     w            = rightColW,
@@ -684,7 +684,7 @@ local function build_view(self, ctx)
   self.nodes.keepLossLabel = UiStyle.CreateLabel(world, {
     parent       = lossCard,
     name         = "label_keepLossSummary",
-    text         = "将清零局内成长与持有道具",
+    text         = "将清零局内成长与道具",
     x            = lcW * 0.5,
     y            = (lcH - 44 * scale) * 0.5,
     w            = lcW - 24 * scale,
@@ -750,7 +750,7 @@ local function build_view(self, ctx)
   UiStyle.CreateLabel(world, {
     parent       = coinBtn,
     name         = "label_coinCardTitle",
-    text         = "快速复活",
+    text         = "乐园币复活",
     x            = coinBtnW * 0.5 + 18 * scale,
     y            = coinBtnH * 0.64,
     w            = coinBtnW - 88 * scale,
@@ -820,7 +820,7 @@ local function build_view(self, ctx)
   self.nodes.keepDescLabel = UiStyle.CreateLabel(world, {
     parent       = keepBtn,
     name         = "label_keepCardDesc",
-    text         = "100% 保留局内成长与持有道具 · 满血满刀立即重返",
+    text         = "100% 保留局内成长与道具 · 满血满刀立即重返",
     x            = keepBtnW * 0.5,
     y            = keepBtnH * 0.27,
     w            = keepBtnW - 36 * scale,
@@ -930,7 +930,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local timesText = string.format("本局已复活 %d 次", respawnCount)
   set_dirty(cache, "timesText", timesText, nodes.respawnTimesLabel, "Text")
 
-  local countText = string.format("减复活符 %d/%d（已减少 %ds）", charms, to_int(Config.MAX_RESPAWN_CHARMS), charms * 5)
+  local countText = string.format("减时卡 %d/%d（已减少 %ds）", charms, to_int(Config.MAX_RESPAWN_CHARMS), charms * 5)
   set_dirty(cache, "countText", countText, nodes.respawnCountLabel, "Text")
 
   set_dirty(cache, "isPaused", isPaused, nodes.pauseBanner, "Visible")
@@ -975,9 +975,9 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   if hasLoss then
     local itemPart = heldMeta and ("与【" .. heldMeta.label .. "】") or ""
     if growthCount > 0 then
-      keepDescText = string.format("100%% 保留本局 %d 项成长%s · 满血满刀立即重返", growthCount, itemPart)
+      keepDescText = string.format("100%% 保留 %d 项局内成长%s · 满血满刀立即重返", growthCount, itemPart)
     else
-      keepDescText = string.format("100%% 保留持有道具【%s】· 满血满刀立即重返", heldMeta.label)
+      keepDescText = string.format("100%% 保留道具【%s】· 满血满刀立即重返", heldMeta.label)
     end
   else
     keepDescText = "满血满刀立即重返战场（本局暂无局内成长可损失）"

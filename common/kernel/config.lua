@@ -186,7 +186,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 2,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久刀子数量+1",
+    label = "永久刀数+1",
   },
   {
     goodsId = Config.GOODS_ID.PERM_SPD,
@@ -195,7 +195,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 3,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久刀子转速+20°/s",
+    label = "永久转速+20°/s",
   },
   {
     goodsId = Config.GOODS_ID.PERM_LEN,
@@ -204,7 +204,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 4,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久刀子长度+0.5m",
+    label = "永久刀长+0.5m",
   },
   {
     goodsId = Config.GOODS_ID.PERM_MOVE,
@@ -213,7 +213,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 5,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久移动速度+10%",
+    label = "永久移速+10%",
   },
   {
     goodsId = Config.GOODS_ID.PERM_HP,
@@ -229,7 +229,7 @@ Config.SHOP_CATALOG = {
     category = "respawn_charm",
     currency = "gold",
     cap = Config.MAX_RESPAWN_CHARMS,
-    label = "减复活道具(-5s)",
+    label = "减时卡(-5s)",
   },
   {
     goodsId = Config.GOODS_ID.COIN_RESPAWN,
@@ -316,7 +316,7 @@ Config.GM_BATCH_MAX = 100
 Config.GM_BATCH_STEP = 5
 Config.GM_BATCH_PRESET_ORDER = { "zero_blade", "normal", "maxed", "mixed" }
 Config.GM_BATCH_PRESET_LABELS = {
-  zero_blade = "木桩",
+  zero_blade = "全碎",
   normal = "普通",
   maxed = "满配",
   mixed = "混合",
@@ -493,7 +493,7 @@ Config.LOOT_DROP_VISUALS = {
     glowIntensity = 20,
   },
   Snowball = {
-    label = "雪球",
+    label = "冰雪球",
     meshId = "official://mesh/40246",
     skinId = "official://skin/40246_0",
     scale = 0.65,
@@ -503,7 +503,7 @@ Config.LOOT_DROP_VISUALS = {
     glowIntensity = 38,
   },
   Flashbang = {
-    label = "震爆",
+    label = "震撼弹",
     meshId = "official://mesh/400833",
     skinId = "official://skin/400833_0",
     scale = 0.72,
@@ -513,7 +513,7 @@ Config.LOOT_DROP_VISUALS = {
     glowIntensity = 40,
   },
   Teleport = {
-    label = "传送",
+    label = "传送符",
     meshId = "official://mesh/50729",
     skinId = "official://skin/50729_0",
     scale = 0.14,
@@ -523,7 +523,7 @@ Config.LOOT_DROP_VISUALS = {
     glowIntensity = 36,
   },
   Potion = {
-    label = "药水",
+    label = "恢复药",
     meshId = "official://mesh/55887",
     skinId = "official://skin/55887_0",
     scale = 0.14,

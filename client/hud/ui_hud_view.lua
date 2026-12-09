@@ -105,7 +105,7 @@ end
 local FX_FORMATTERS = {
   blade_reforge = function(ev, localId)
     if is_for_local(ev.userId, localId) then
-      return ev.msg or "保底重铸完成：获得 1 把满耐久刀", 1.8, true, "重铸"
+      return ev.msg or "重铸完成：获得 1 把满耐久刀", 1.8, true, "重铸"
     end
   end,
   leader_bounty = function(ev, localId)
@@ -122,14 +122,14 @@ local FX_FORMATTERS = {
   end,
   player_kill = function(ev, localId)
     if is_for_local(ev.killerId, localId) then
-      return ev.msg or (ev.isDoubleKill and "双杀！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
+      return ev.msg or (ev.isDoubleKill and "同归于尽！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
     elseif is_for_local(ev.victimId, localId) then
-      return ev.msg or (ev.isDoubleKill and "同归于尽！已被击败" or "已被击败！"), 1.8, true, "阵亡"
+      return ev.msg or (ev.isDoubleKill and "同归于尽！已阵亡" or "已阵亡！"), 1.8, true, "阵亡"
     end
   end,
   keep_respawn_restored = function(ev, localId)
     if is_for_local(ev.userId, localId) then
-      return ev.msg or "保级复活成功：已恢复本局属性与满血满刀", 1.8, true, "保级"
+      return ev.msg or "保级复活成功：已恢复局内成长与满血满刀", 1.8, true, "保级"
     end
   end,
   control_applied = function(ev, localId)
@@ -185,9 +185,9 @@ local FX_FORMATTERS = {
         return ev.msg, 1.2, false, nil
       end
       if ev.remainingBlades == 0 then
-        return "刀阵全部碎裂，3秒后保底重铸", 1.5, false, nil
+        return "刀阵全部碎裂，3秒后重铸", 1.5, false, nil
       end
-      return str_format("刀子碎裂，剩余 %d 把", to_int(ev.remainingBlades, 0)), 1.0, false, nil
+      return str_format("碎刀，剩余 %d 把", to_int(ev.remainingBlades, 0)), 1.0, false, nil
     end
   end,
   soul_orb_pickup = function(ev, localId)
@@ -199,7 +199,7 @@ local FX_FORMATTERS = {
         return str_format("属性已满：全刀修复 + 回复 %d 生命", to_int(ev.healAmount, 0)), 1.5, false, nil
       end
       local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
-      return "拾取灵魂强化球：" .. label, 1.5, false, nil
+      return "拾取掉落物：" .. label, 1.5, false, nil
     end
   end,
   player_respawn = function(ev, localId)
@@ -208,11 +208,11 @@ local FX_FORMATTERS = {
         return ev.msg, 1.8, false, nil
       end
       if ev.mode == Config.RESPAWN_MODE.KEEP then
-        return "保级复活：已保留局内属性并恢复满血满刀！", 1.8, false, nil
+        return "保级复活：已保留局内成长并恢复满血满刀！", 1.8, false, nil
       elseif ev.mode == Config.RESPAWN_MODE.COIN then
-        return "乐园币复活：已重返战场（5秒无敌保护）！", 1.8, false, nil
+        return "乐园币复活：已重返战场（5秒无敌）！", 1.8, false, nil
       end
-      return "自动复活：已重返战场（5秒无敌保护）！", 1.8, false, nil
+      return "免费复活：已重返战场（5秒无敌）！", 1.8, false, nil
     end
   end,
   perm_item_purchased = function(ev, localId)
@@ -221,7 +221,7 @@ local FX_FORMATTERS = {
         return ev.msg, 1.5, false, nil
       end
       if ev.category == "respawn_charm" then
-        return str_format("购买减复活道具成功（%d/%d），倒计时缩短 5s", to_int(ev.newValue, 0), to_int(Config.MAX_RESPAWN_CHARMS, 12)), 1.5, false, nil
+        return str_format("购买减时卡成功（%d/%d），倒计时缩短 5s", to_int(ev.newValue, 0), to_int(Config.MAX_RESPAWN_CHARMS, 12)), 1.5, false, nil
       end
       return str_format("购买成功：%s（%d/%d）", ev.label or tostring(ev.goodsId), to_int(ev.newValue, 0), to_int(Config.MAX_PERM_STEPS, 2)), 1.5, false, nil
     end

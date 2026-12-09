@@ -393,11 +393,11 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow)
     end
   elseif evType == "blade_break" then
     if ids_match(ev.ownerId, localId) then
-      self:spawn_fct("断刀!", COLOR.FCT_BREAK, 28, cx, sh * 0.46, tNow)
+      self:spawn_fct("碎刀!", COLOR.FCT_BREAK, 28, cx, sh * 0.46, tNow)
     end
   elseif evType == "player_kill" then
     if ids_match(ev.killerId, localId) then
-      local txt = ev.isDoubleKill and "双杀!" or "击杀!"
+      local txt = ev.isDoubleKill and "同归于尽!" or "击杀!"
       self:spawn_fct(txt, COLOR.FCT_KILL, 34, cx, sh * 0.62, tNow)
     end
   elseif evType == "ice_break" then

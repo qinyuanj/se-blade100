@@ -376,7 +376,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.is_true(sawRespawnFx)
     local sawRespawnTip = false
     for _, t in ipairs(tips) do
-      if string.find(t.msg, "自动复活", 1, true) then
+      if string.find(t.msg, "免费复活", 1, true) then
         sawRespawnTip = true
       end
     end
