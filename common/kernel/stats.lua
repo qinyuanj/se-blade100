@@ -115,6 +115,20 @@ function Stats.refill_blades(player)
   return blades
 end
 
+function Stats.count_alive_blades(player)
+  local alive = 0
+  if not player or not player.blades or not player.stats then
+    return 0
+  end
+  for i = 1, player.stats.bladeCount do
+    local dur = player.blades[i]
+    if dur and dur > 0 then
+      alive = alive + 1
+    end
+  end
+  return alive
+end
+
 local function is_upgrade_capped(player, upgradeType)
   local perm = player.permStats or {}
   local run = player.runStats or {}

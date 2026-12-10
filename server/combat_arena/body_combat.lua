@@ -1,0 +1,212 @@
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
+local Protocol = require("common.protocol.api").Protocol
+
+local BodyCombat = {}
+
+local floor = math.floor
+local sqrt = math.sqrt
+local tostring = tostring
+local sort = table.sort
+local pairs = pairs
+
+local GEO_EPS = 1e-9
+local TIME_EPS = 1e-9
+
+local FX_TYPE_PLAYER_HIT = Protocol.FX_EVENT_TYPE.PLAYER_HIT
+local build_fx_event = Protocol.build_fx_event
+local swept_blades_circle_earliest_hit = Geometry.swept_blades_circle_earliest_hit
+
+function BodyCombat.new_state()
+  return {
+    hitGuards = {},
+  }
+end
+
+function BodyCombat.clear_player(bodyState, userId)
+  if not bodyState or not userId then
+    return
+  end
+  local hitGuards = bodyState.hitGuards
+  hitGuards[userId] = nil
+  for _, attackers in pairs(hitGuards) do
+    if attackers then
+      attackers[userId] = nil
+    end
+  end
+end
+
+local function mark_hit_guard(hitGuards, defId, atkId, now)
+  local byDef = hitGuards[defId]
+  if not byDef then
+    byDef = {}
+    hitGuards[defId] = byDef
+  end
+  byDef[atkId] = now
+end
+
+local function compare_body_hits(a, b)
+  if a.uKey ~= b.uKey then
+    return a.uKey < b.uKey
+  end
+  if a.atkStr ~= b.atkStr then
+    return a.atkStr < b.atkStr
+  end
+  return a.defStr < b.defStr
+end
+
+function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
+  local damaged = {}
+  local deaths = {}
+  local pairCount = pairsBuf and pairsBuf.count or 0
+  if pairCount == 0 then
+    return damaged, deaths
+  end
+
+  local pairsA = pairsBuf.a
+  local pairsB = pairsBuf.b
+  local pairsDistSq = pairsBuf.distSq
+
+  local pending = {}
+  local pendingCount = 0
+  local hitGuards = bodyState.hitGuards
+  local guardDuration = Config.HIT_GUARD_DURATION
+  local nowPlusEps = now + TIME_EPS
+
+  for pi = 1, pairCount do
+    local sA = pairsA[pi]
+    local sB = pairsB[pi]
+    local pA = sA.player
+    local pB = sB.player
+    local bodyRadiusA = sA.bodyRadius or (pA.stats and pA.stats.bodyRadius) or Config.BODY_RADIUS
+    local bodyRadiusB = sB.bodyRadius or (pB.stats and pB.stats.bodyRadius) or Config.BODY_RADIUS
+    local ax, az = sA.x, sA.z
+    local bx, bz = sB.x, sB.z
+    local distSq = pairsDistSq[pi]
+
+    local reachA = sA.rOut + bodyRadiusB + GEO_EPS
+    if distSq <= reachA * reachA then
+      local idA = sA.userId
+      local idB = sB.userId
+      local byDef = hitGuards[idB]
+      local lastHit = byDef and byDef[idA]
+      if lastHit == nil or nowPlusEps >= (lastHit + guardDuration) then
+        local bestU = swept_blades_circle_earliest_hit(
+          ax, az, sA.rIn, sA.rOut,
+          sA.thetaPrev, sA.dTheta,
+          pA.blades, pA.stats.bladeCount,
+          bx, bz, bodyRadiusB
+        )
+        if bestU ~= nil then
+          mark_hit_guard(hitGuards, idB, idA, now)
+          pendingCount = pendingCount + 1
+          pending[pendingCount] = {
+            atkSnap = sA,
+            defSnap = sB,
+            damage = pA.stats.bladeMaxDur,
+            uHit = bestU,
+            uKey = floor(bestU * 1e9 + 0.5),
+            atkStr = tostring(idA),
+            defStr = tostring(idB),
+          }
+        end
+      end
+    end
+
+    local reachB = sB.rOut + bodyRadiusA + GEO_EPS
+    if distSq <= reachB * reachB then
+      local idA = sA.userId
+      local idB = sB.userId
+      local byDef = hitGuards[idA]
+      local lastHit = byDef and byDef[idB]
+      if lastHit == nil or nowPlusEps >= (lastHit + guardDuration) then
+        local bestU = swept_blades_circle_earliest_hit(
+          bx, bz, sB.rIn, sB.rOut,
+          sB.thetaPrev, sB.dTheta,
+          pB.blades, pB.stats.bladeCount,
+          ax, az, bodyRadiusA
+        )
+        if bestU ~= nil then
+          mark_hit_guard(hitGuards, idA, idB, now)
+          pendingCount = pendingCount + 1
+          pending[pendingCount] = {
+            atkSnap = sB,
+            defSnap = sA,
+            damage = pB.stats.bladeMaxDur,
+            uHit = bestU,
+            uKey = floor(bestU * 1e9 + 0.5),
+            atkStr = tostring(idB),
+            defStr = tostring(idA),
+          }
+        end
+      end
+    end
+  end
+
+  if pendingCount == 0 then
+    return damaged, deaths
+  end
+  if pendingCount > 1 then
+    sort(pending, compare_body_hits)
+  end
+
+  local killerByVictim = {}
+  local deathCount = 0
+  for i = 1, pendingCount do
+    local h = pending[i]
+    local def = h.defSnap.player
+    local prevHp = def.health
+    local nextHp = prevHp - h.damage
+    if nextHp < 0 then nextHp = 0 end
+    def.health = nextHp
+    damaged[def.userId] = true
+
+    if fxEvents then
+      local dx = h.defSnap.x - h.atkSnap.x
+      local dz = h.defSnap.z - h.atkSnap.z
+      local distSq = dx * dx + dz * dz
+      local hitDirX, hitDirZ = 0.0, 0.0
+      if distSq > 1e-8 then
+        local invDist = 1.0 / sqrt(distSq)
+        hitDirX = dx * invDist
+        hitDirZ = dz * invDist
+      end
+      fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_PLAYER_HIT, {
+        attackerId = h.atkSnap.userId,
+        victimId = h.defSnap.userId,
+        damage = h.damage,
+        health = nextHp,
+        maxHealth = def.stats.maxHealth,
+        x = h.defSnap.x,
+        z = h.defSnap.z,
+        hitDirX = hitDirX,
+        hitDirZ = hitDirZ,
+        attackerX = h.atkSnap.x,
+        attackerZ = h.atkSnap.z,
+      })
+    end
+
+    if prevHp > 0 and nextHp <= 0 then
+      killerByVictim[def.userId] = h.atkSnap.userId
+      deathCount = deathCount + 1
+      deaths[deathCount] = {
+        victimSnap = h.defSnap,
+        killerSnap = h.atkSnap,
+        isMutualKill = false,
+      }
+    end
+  end
+
+  for i = 1, deathCount do
+    local d = deaths[i]
+    local vid = d.victimSnap.userId
+    local kid = d.killerSnap and d.killerSnap.userId
+    if kid and killerByVictim[kid] == vid then
+      d.isMutualKill = true
+    end
+  end
+
+  return damaged, deaths
+end
+
+return BodyCombat

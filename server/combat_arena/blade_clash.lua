@@ -1,0 +1,174 @@
+local Config = require("common.kernel.api").Config
+local Stats = require("common.kernel.api").Stats
+local Protocol = require("common.protocol.api").Protocol
+local ClashSolver = require("server.combat_arena.clash_solver")
+
+local BladeClash = {}
+
+local pairs = pairs
+
+local TIME_EPS = 1e-9
+local BLADE_HEIGHT_OFFSET = Config.BLADE_HEIGHT_OFFSET or 0.0
+local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y or 2.0
+
+local FX_TYPE_BLADE_BREAK = Protocol.FX_EVENT_TYPE.BLADE_BREAK
+local FX_TYPE_BLADE_CLASH = Protocol.FX_EVENT_TYPE.BLADE_CLASH
+local build_fx_event = Protocol.build_fx_event
+
+-- 复用单帧上下文表，避免在热路径上每 tick 为回调函数构造闭包或临时表
+local stepCtx = {
+  cooldowns = nil,
+  cdDuration = 0.0,
+  now = 0.0,
+  nowPlusEps = 0.0,
+  tick = 0,
+  fxEvents = nil,
+  changed = nil,
+}
+
+local function clear_step_ctx()
+  stepCtx.cooldowns = nil
+  stepCtx.fxEvents = nil
+  stepCtx.changed = nil
+end
+
+function BladeClash.new_state()
+  return {
+    cooldowns = {},
+  }
+end
+
+function BladeClash.clear_player(clashState, userId)
+  if not clashState or not userId then
+    return
+  end
+  local cooldowns = clashState.cooldowns
+  cooldowns[userId] = nil
+  for _, inner in pairs(cooldowns) do
+    if inner then
+      inner[userId] = nil
+    end
+  end
+end
+
+local function is_pair_on_cooldown(ctx, id1, slot1, id2, slot2)
+  local byId1 = ctx.cooldowns[id1]
+  local pairCd = byId1 and byId1[id2]
+  if not pairCd then
+    return false
+  end
+  local lastHit = pairCd[slot1 * 64 + slot2]
+  return lastHit ~= nil and ctx.nowPlusEps < (lastHit + ctx.cdDuration)
+end
+
+local function mark_clash_cooldown(cooldowns, id1, slot1, id2, slot2, now)
+  local byId1 = cooldowns[id1]
+  if not byId1 then
+    byId1 = {}
+    cooldowns[id1] = byId1
+  end
+  local byId2 = byId1[id2]
+  if not byId2 then
+    byId2 = {}
+    byId1[id2] = byId2
+  end
+  byId2[slot1 * 64 + slot2] = now
+end
+
+local function emit_blade_break_fx(fxEvents, ownerSnap, attackerId, slot)
+  if not fxEvents then
+    return
+  end
+  fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_BLADE_BREAK, {
+    ownerId = ownerSnap.userId,
+    attackerId = attackerId,
+    slot = slot,
+    remainingBlades = Stats.count_alive_blades(ownerSnap.player),
+    x = ownerSnap.x,
+    z = ownerSnap.z,
+  })
+end
+
+local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFraction, markBroken)
+  local cooldowns = ctx.cooldowns
+  local now = ctx.now
+  local tick = ctx.tick
+  local fxEvents = ctx.fxEvents
+  local changed = ctx.changed
+
+  for hi = 1, hitCount do
+    local h = hits[hi]
+    local pA = h.sA.player
+    local pB = h.sB.player
+    local durA = pA.blades[h.slotA + 1] or 0
+    local durB = pB.blades[h.slotB + 1] or 0
+    if durA > 0 and durB > 0 then
+      mark_clash_cooldown(cooldowns, h.id1, h.slot1, h.id2, h.slot2, now)
+      local loss = durA < durB and durA or durB
+      local remA = durA - loss
+      local remB = durB - loss
+      pA.blades[h.slotA + 1] = remA
+      pB.blades[h.slotB + 1] = remB
+      changed[pA.userId] = true
+      changed[pB.userId] = true
+
+      if fxEvents then
+        local contactX = h.cx ~= nil and h.cx or ((h.sA.x + h.sB.x) * 0.5)
+        local contactZ = h.cz ~= nil and h.cz or ((h.sA.z + h.sB.z) * 0.5)
+        local contactY = ((h.sA.y or SPAWN_DEFAULT_Y) + (h.sB.y or SPAWN_DEFAULT_Y)) * 0.5 + BLADE_HEIGHT_OFFSET
+        local toi = uStart + (h.uHit or 0.0) * stepFraction
+        fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_BLADE_CLASH, {
+          tick = tick,
+          subStep = subStep,
+          toi = toi,
+          playerA = pA.userId,
+          slotA = h.slotA,
+          playerB = pB.userId,
+          slotB = h.slotB,
+          loss = loss,
+          remainA = remA,
+          remainB = remB,
+          x = contactX,
+          y = contactY,
+          z = contactZ,
+        })
+      end
+      if remA <= 0 then
+        markBroken(h.sA)
+        emit_blade_break_fx(fxEvents, h.sA, pB.userId, h.slotA)
+      end
+      if remB <= 0 then
+        markBroken(h.sB)
+        emit_blade_break_fx(fxEvents, h.sB, pA.userId, h.slotB)
+      end
+    end
+  end
+end
+
+function BladeClash.step(clashState, pairsBuf, tick, now, fxEvents)
+  local changed = {}
+  if not pairsBuf or pairsBuf.count == 0 then
+    return changed
+  end
+
+  stepCtx.cooldowns = clashState.cooldowns
+  stepCtx.cdDuration = Config.CLASH_HIT_COOLDOWN
+  stepCtx.now = now
+  stepCtx.nowPlusEps = now + TIME_EPS
+  stepCtx.tick = tick
+  stepCtx.fxEvents = fxEvents
+  stepCtx.changed = changed
+
+  local ok, err = pcall(
+    ClashSolver.solve_tick,
+    pairsBuf, tick, is_pair_on_cooldown, apply_substep_hits, stepCtx
+  )
+  clear_step_ctx()
+  if not ok then
+    error(err, 0)
+  end
+
+  return changed
+end
+
+return BladeClash
