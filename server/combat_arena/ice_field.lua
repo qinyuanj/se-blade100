@@ -135,17 +135,24 @@ function IceField.refill(field, target, alivePositions, rand, onSpawn)
   return spawned
 end
 
-function IceField.step_refill(field, target, alivePositionsOrFn, rand, onSpawn)
+function IceField.tick_refill(field)
   field.refillTicks = field.refillTicks + 1
   if field.refillTicks < Config.ICE_REFILL_TICKS then
-    return 0, false
+    return false
   end
   field.refillTicks = 0
+  return true
+end
+
+function IceField.step_refill(field, target, alivePositionsOrFn, rand, onSpawn)
+  if not IceField.tick_refill(field) then
+    return 0, false
+  end
   local alivePositions = type(alivePositionsOrFn) == "function" and alivePositionsOrFn() or alivePositionsOrFn
   return IceField.refill(field, target, alivePositions, rand, onSpawn), true
 end
 
-function IceField.step_combat(field, snapshots, playerGrid, now, onHit)
+function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)
   if (field.count or 0) <= 0 then
     return
   end
@@ -231,7 +238,7 @@ function IceField.step_combat(field, snapshots, playerGrid, now, onHit)
           end
 
           if onHit then
-            onHit(iceId, ice, hit, dmg, broken)
+            onHit(iceId, ice, hit, dmg, broken, userCtx)
           end
           if broken then
             break

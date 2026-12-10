@@ -229,10 +229,12 @@ function CombatSettlement.remove_world_drop(ctx, id)
 end
 
 function CombatSettlement.step_ice_refill(ctx)
+  if not ctx.arena:tick_ice_refill() then
+    return
+  end
   local target = ctx.arena:target_ice_count(ctx.playerCount + (ctx.botCount or 0))
-  ctx.arena:step_ice_refill(target, function()
-    return SyncBroadcast.collect_other_alive_positions(ctx, nil)
-  end, ctx.host.rand, function(block)
+  local alivePositions = SyncBroadcast.collect_other_alive_positions(ctx, nil)
+  ctx.arena:refill_ice(target, alivePositions, ctx.host.rand, function(block)
     ctx.host.upsert_ice_block(
       block.id, block.kind, block.x, block.y, block.z,
       block.hp, block.maxHp, block.rewardKind, block.rewardId
@@ -281,6 +283,17 @@ local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
   })
 end
 
+local function on_ice_combat_hit(iceId, ice, hit, dmg, broken, args)
+  handle_ice_hit(args.ctx, iceId, ice, hit, dmg, broken, args.now, args.fxEvents)
+  if broken and args.snapByUid then
+    local killerSnap = args.snapByUid[hit.userId]
+    SyncBroadcast.refresh_snapshot_stats(killerSnap, args.now)
+    if killerSnap and killerSnap.rOut > args.grid.maxROut then
+      args.grid.maxROut = killerSnap.rOut
+    end
+  end
+end
+
 function CombatSettlement.step_ice_combat(ctx, now, fxEvents, snapshots, snapByUid, playerGrid)
   if not ctx.arena:has_ice_blocks() then
     return
@@ -297,16 +310,19 @@ function CombatSettlement.step_ice_combat(ctx, now, fxEvents, snapshots, snapByU
     grid = SyncBroadcast.rebuild_player_grid(ctx, snapshots)
   end
 
-  ctx.arena:step_ice_combat(snapshots, grid, now, function(iceId, ice, hit, dmg, broken)
-    handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
-    if broken and snapByUid then
-      local killerSnap = snapByUid[hit.userId]
-      SyncBroadcast.refresh_snapshot_stats(killerSnap, now)
-      if killerSnap and killerSnap.rOut > grid.maxROut then
-        grid.maxROut = killerSnap.rOut
-      end
-    end
-  end)
+  local args = ctx._iceCombatArgs
+  if not args then
+    args = { ctx = ctx }
+    ctx._iceCombatArgs = args
+  end
+  args.now = now
+  args.fxEvents = fxEvents
+  args.snapByUid = snapByUid
+  args.grid = grid
+  ctx.arena:step_ice_combat(snapshots, grid, now, on_ice_combat_hit, args)
+  args.fxEvents = nil
+  args.snapByUid = nil
+  args.grid = nil
 end
 
 function CombatSettlement.grant_leader_bounty(ctx, killer, victim, now, fxEvents)
@@ -326,6 +342,39 @@ function CombatSettlement.grant_leader_bounty(ctx, killer, victim, now, fxEvents
       overflow = outcome.overflow == true,
       healAmount = outcome.healAmount or 0,
     })
+  end
+end
+
+local function finalize_death_leader_and_events(
+  ctx, victim, killer, killInfo, now, fxEvents, opts, playerKillEvent, isShutdown, endedRedNameStreak
+)
+  local batchDeadIds = opts and opts.deadIds or nil
+  local killerAlive = killer and killer ~= victim
+    and (not batchDeadIds or not batchDeadIds[killer.userId])
+    and killer.state == Config.PLAYER_STATE.ALIVE
+  local shouldBounty = killInfo.wasLeaderKill and killerAlive
+
+  if opts and opts.deferLeaderUpdate then
+    if shouldBounty and opts.pendingBounties then
+      opts.pendingBounties[#opts.pendingBounties + 1] = { killer = killer, victim = victim }
+    end
+    if victim.isLeader then
+      opts.leaderDied = true
+    end
+  else
+    if shouldBounty then
+      CombatSettlement.grant_leader_bounty(ctx, killer, victim, now, fxEvents)
+    end
+    local leaderChange = ctx.leaderboardStore:recompute_leader(ctx.players)
+    SyncBroadcast.sync_leader_change(ctx, leaderChange, now)
+    if (not leaderChange.changed) and victim.isLeader then
+      SyncBroadcast.broadcast_leader_state(ctx, now, true)
+    end
+  end
+
+  fxEvents[#fxEvents + 1] = playerKillEvent
+  if isShutdown then
+    append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
   end
 end
 
@@ -393,35 +442,9 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     if killer and killer ~= victim and not killer.isDummy then
       SyncBroadcast.send_hud(ctx, killer, now)
     end
-
-    local batchDeadIds = opts and opts.deadIds or nil
-    local killerAlive = killer and killer ~= victim
-      and (not batchDeadIds or not batchDeadIds[killer.userId])
-      and killer.state == Config.PLAYER_STATE.ALIVE
-    local shouldBounty = killInfo.wasLeaderKill and killerAlive
-
-    if opts and opts.deferLeaderUpdate then
-      if shouldBounty and opts.pendingBounties then
-        opts.pendingBounties[#opts.pendingBounties + 1] = { killer = killer, victim = victim }
-      end
-      if victim.isLeader then
-        opts.leaderDied = true
-      end
-    else
-      if shouldBounty then
-        CombatSettlement.grant_leader_bounty(ctx, killer, victim, now, fxEvents)
-      end
-      local leaderChange = ctx.leaderboardStore:recompute_leader(ctx.players)
-      SyncBroadcast.sync_leader_change(ctx, leaderChange, now)
-      if (not leaderChange.changed) and victim.isLeader then
-        SyncBroadcast.broadcast_leader_state(ctx, now, true)
-      end
-    end
-
-    fxEvents[#fxEvents + 1] = playerKillEvent
-    if isShutdown then
-      append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
-    end
+    finalize_death_leader_and_events(
+      ctx, victim, killer, killInfo, now, fxEvents, opts, playerKillEvent, isShutdown, endedRedNameStreak
+    )
     return
   end
 
@@ -465,34 +488,9 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     SyncBroadcast.send_hud(ctx, killer, now)
   end
 
-  local batchDeadIds = opts and opts.deadIds or nil
-  local killerAlive = killer and killer ~= victim
-    and (not batchDeadIds or not batchDeadIds[killer.userId])
-    and killer.state == Config.PLAYER_STATE.ALIVE
-  local shouldBounty = killInfo.wasLeaderKill and killerAlive
-
-  if opts and opts.deferLeaderUpdate then
-    if shouldBounty and opts.pendingBounties then
-      opts.pendingBounties[#opts.pendingBounties + 1] = { killer = killer, victim = victim }
-    end
-    if victim.isLeader then
-      opts.leaderDied = true
-    end
-  else
-    if shouldBounty then
-      CombatSettlement.grant_leader_bounty(ctx, killer, victim, now, fxEvents)
-    end
-    local leaderChange = ctx.leaderboardStore:recompute_leader(ctx.players)
-    SyncBroadcast.sync_leader_change(ctx, leaderChange, now)
-    if (not leaderChange.changed) and victim.isLeader then
-      SyncBroadcast.broadcast_leader_state(ctx, now, true)
-    end
-  end
-
-  fxEvents[#fxEvents + 1] = playerKillEvent
-  if isShutdown then
-    append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
-  end
+  finalize_death_leader_and_events(
+    ctx, victim, killer, killInfo, now, fxEvents, opts, playerKillEvent, isShutdown, endedRedNameStreak
+  )
 end
 
 function CombatSettlement.spawn_kill_drops(ctx, victim, x, y, z, now, fxEvents, opts)
@@ -574,6 +572,9 @@ function CombatSettlement.step_world_drop_pickups(ctx, now, fxEvents, snapshots,
 end
 
 function CombatSettlement.expire_world_drops(ctx, now)
+  if not ctx.arena:has_drops() then
+    return
+  end
   ctx.arena:expire_drops(now, function(removed)
     if removed.gmSpawned then
       ctx.gmSandbox:on_gm_drop_removed()

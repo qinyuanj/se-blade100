@@ -209,12 +209,16 @@ function Arena:refill_ice(target, alivePositions, rand, onSpawn)
   return IceField.refill(self._iceField, target, alivePositions, rand, onSpawn)
 end
 
+function Arena:tick_ice_refill()
+  return IceField.tick_refill(self._iceField)
+end
+
 function Arena:step_ice_refill(target, alivePositionsOrFn, rand, onSpawn)
   return IceField.step_refill(self._iceField, target, alivePositionsOrFn, rand, onSpawn)
 end
 
-function Arena:step_ice_combat(snapshots, playerGrid, now, onHit)
-  return IceField.step_combat(self._iceField, snapshots, playerGrid, now, onHit)
+function Arena:step_ice_combat(snapshots, playerGrid, now, onHit, userCtx)
+  return IceField.step_combat(self._iceField, snapshots, playerGrid, now, onHit, userCtx)
 end
 
 function Arena:spawn_gm_ice(kind, sx, sy, sz, rand)
