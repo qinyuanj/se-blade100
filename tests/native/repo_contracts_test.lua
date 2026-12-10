@@ -287,7 +287,11 @@ describe("repo mechanical contracts", function()
         check_no_engine_globals(path, code)
       end
     end
-    check_no_engine_globals("server/app/runtime.lua", strip_comments_and_strings(read_text("server/app/runtime.lua")))
+    for _, path in ipairs(list_lua_files("server/app")) do
+      if path ~= "server/app/se_host.lua" then
+        check_no_engine_globals(path, strip_comments_and_strings(read_text(path)))
+      end
+    end
 
     for _, dir in ipairs({ "client/ui_kit", "client/world_fx", "client/hud", "client/menus", "client/devtools/gm", "client/app" }) do
       for _, path in ipairs(list_lua_files(dir)) do
@@ -537,6 +541,9 @@ describe("repo mechanical contracts", function()
     assert.is_function(HudController.step)
     assert.is_function(Runtime.on_step)
     assert.is_nil(Runtime.step)
+    assert.is_nil(Runtime._step_status_timers)
+    assert.is_nil(Runtime._enter_dead_state)
+    assert.is_nil(Runtime._spawn_world_drop)
   end)
 
   it("信息隐藏契约：深模块 api.lua 禁止泄露内部实现子模块，runtime 禁止回流子系统内部状态", function()
@@ -558,13 +565,47 @@ describe("repo mechanical contracts", function()
     assert.is_nil(CombatArenaApi.ClashSolver, "server.combat_arena.api 不得透传内部模块 ClashSolver")
     assert.is_nil(CombatArenaApi.LootDrop, "server.combat_arena.api 不得透传内部模块 LootDrop")
     assert.is_nil(CombatArenaApi.Spawner, "server.combat_arena.api 不得透传内部模块 Spawner")
+    assert.is_nil(CombatArenaApi.IceField, "server.combat_arena.api 不得透传内部模块 IceField")
+
+    local ServerAppApi = require("server.app.api")
+    assert.is_table(ServerAppApi.Runtime)
+    assert.is_table(ServerAppApi.SeHost)
+    assert.is_function(ServerAppApi.start)
+    assert.is_nil(ServerAppApi.SyncBroadcast, "server.app.api 不得透传内部协作者 SyncBroadcast")
+    assert.is_nil(ServerAppApi.SessionLifecycle, "server.app.api 不得透传内部协作者 SessionLifecycle")
+    assert.is_nil(ServerAppApi.CombatSettlement, "server.app.api 不得透传内部协作者 CombatSettlement")
+    assert.is_nil(ServerAppApi.SubsystemPorts, "server.app.api 不得透传内部协作者 SubsystemPorts")
 
     local runtimeCode = strip_comments_only(read_text("server/app/runtime.lua"))
-    for _, leakedField in ipairs({ "self%.combatState", "self%.lootWorld", "self%.populationStepTicks" }) do
+    for _, leakedField in ipairs({
+      "self%.combatState",
+      "self%.lootWorld",
+      "self%.populationStepTicks",
+      "self%.iceBlocks",
+      "self%.iceBlockCount",
+      "self%.iceGrid",
+      "self%.nextIceId",
+      "self%.iceRefillTicks",
+      "self%.iceHitCooldowns",
+    }) do
       assert.is_nil(
         runtimeCode:match(leakedField),
         "server/app/runtime.lua 不得回流子系统内部状态: " .. leakedField
       )
+    end
+
+    -- 应用层内部协作者不得反向依赖 server.app.runtime
+    for _, path in ipairs(list_lua_files("server/app")) do
+      if path ~= "server/app/api.lua" and path ~= "server/app/se_host.lua" and path ~= "server/app/runtime.lua" then
+        local collabCode = strip_comments_only(read_text(path))
+        for mod in collabCode:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+          assert.are_not.equal(
+            "server.app.runtime",
+            mod,
+            path .. " 不得反向依赖 server.app.runtime"
+          )
+        end
+      end
     end
   end)
 

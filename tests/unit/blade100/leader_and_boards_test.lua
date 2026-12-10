@@ -678,17 +678,42 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
       return true
     end)
 
+    local function park_slot(index)
+      local col = (index - 1) % 10
+      local row = math.floor((index - 1) / 10)
+      return -180.0 + col * 20.0, 2.0, -180.0 + row * 20.0
+    end
+
     for i = 1, 100 do
       local uid = string.format("p%03d", i)
       rt:on_player_join(uid, "P" .. tostring(i))
+      local px, py, pz = park_slot(i)
+      host:set_player_position(uid, px, py, pz)
     end
     for i = 1, 100 do
       local uid = string.format("p%03d", i)
-      local vicId = string.format("p%03d", (i % 100) + 1)
+      local vicIdx = (i % 100) + 1
+      local vicId = string.format("p%03d", vicIdx)
       local killer = rt:get_player(uid)
       local vic = rt:get_player(vicId)
-      rt:_enter_dead_state(vic, killer, { x = 0, y = 2, z = 0 }, host.now(), false, {})
+      killer.invulnerableEnd = 0.0
+      vic.invulnerableEnd = 0.0
+      vic.blades = {}
+      for b = 1, vic.stats.bladeCount do
+        vic.blades[b] = 0
+      end
+      vic.health = 1
+      local ang = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
+      host:set_player_position(uid, 175.0, 2.0, 175.0)
+      host:set_player_position(vicId, 175.0 + 2.0 * math.cos(ang), 2.0, 175.0 + 2.0 * math.sin(ang))
+      host:tick_frames(rt, 1, Config.FIXED_DT)
+      assert.are.equal(Config.PLAYER_STATE.DEAD, vic.state)
+
+      local kx, ky, kz = park_slot(i)
+      host:set_player_position(uid, kx, ky, kz)
       rt:respawn_player(vicId, Config.RESPAWN_MODE.AUTO, host.now())
+      local vx, vy, vz = park_slot(vicIdx)
+      host:set_player_position(vicId, vx, vy, vz)
     end
 
     for i = 1, 50 do
@@ -844,7 +869,19 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     local pk = started.runtime:get_player("se_k")
     local pv = started.runtime:get_player("se_v")
 
-    started.runtime:_enter_dead_state(pv, pk, { x = 0, y = 2, z = 0 }, serverTime, false, {})
+    pk.invulnerableEnd = 0.0
+    pv.invulnerableEnd = 0.0
+    pv.blades = {}
+    for b = 1, pv.stats.bladeCount do
+      pv.blades[b] = 0
+    end
+    pv.health = 1
+    serverTime = serverTime + Config.FIXED_DT
+    local ang = Geometry.base_angle(pk.anchor, serverTime - Config.FIXED_DT * 0.5)
+    playerById["se_k"].Character.pos = { x = 0.0, y = 2.0, z = 0.0 }
+    playerById["se_v"].Character.pos = { x = 2.0 * math.cos(ang), y = 2.0, z = 2.0 * math.sin(ang) }
+    heartbeat:Fire(Config.FIXED_DT)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, pv.state)
     started.runtime:respawn_player("se_v", Config.RESPAWN_MODE.AUTO, serverTime)
 
     for _, fn in ipairs(closeCallbacks) do

@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
 local AiConfig = require("server.ai_bots.ai_config")
 local Spawner = require("server.combat_arena.spawner")
@@ -30,9 +31,54 @@ local function list_bots(rt)
 end
 
 local function force_kill(rt, host, killer, victim)
-  local vx, vy, vz = host.get_player_position(victim.userId)
-  local pos = { x = vx or 0.0, y = vy or Config.SPAWN_DEFAULT_Y, z = vz or 0.0 }
-  rt:_enter_dead_state(victim, killer, pos, host.now(), false, {})
+  assert.is_not_nil(killer)
+  assert.is_not_nil(victim)
+  local savedPos = {}
+  local parkIdx = 0
+  for uid, p in pairs(rt.players or {}) do
+    if uid ~= killer.userId and uid ~= victim.userId and p.state == Config.PLAYER_STATE.ALIVE then
+      local px, py, pz = host.get_player_position(uid)
+      savedPos[uid] = { x = px, y = py, z = pz }
+      parkIdx = parkIdx + 1
+      local col = (parkIdx - 1) % 10
+      local row = math.floor((parkIdx - 1) / 10)
+      host:set_player_position(uid, -180.0 + col * 16.0, Config.SPAWN_DEFAULT_Y, -180.0 + row * 16.0)
+    end
+  end
+
+  local kx, ky, kz = host.get_player_position(killer.userId)
+  local prevKillerInvul = killer.invulnerableEnd
+  killer.invulnerableEnd = 0.0
+  victim.invulnerableEnd = 0.0
+  if Stats.count_alive_blades(killer) == 0 then
+    Stats.refill_blades(killer)
+  end
+  victim.blades = {}
+  for i = 1, victim.stats.bladeCount do
+    victim.blades[i] = 0
+  end
+  victim.health = 1
+
+  local guard = 0
+  while victim.state == Config.PLAYER_STATE.ALIVE and guard < 30 do
+    guard = guard + 1
+    local ang = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
+    host:set_player_position(killer.userId, 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
+    host:set_player_position(victim.userId, 2.0 * math.cos(ang), Config.SPAWN_DEFAULT_Y, 2.0 * math.sin(ang))
+    host:advance(Config.FIXED_DT)
+    rt:on_step(Config.FIXED_DT)
+  end
+  assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
+
+  killer.invulnerableEnd = prevKillerInvul
+  if kx ~= nil then
+    host:set_player_position(killer.userId, kx, ky or Config.SPAWN_DEFAULT_Y, kz)
+  end
+  for uid, pos in pairs(savedPos) do
+    if pos.x ~= nil then
+      host:set_player_position(uid, pos.x, pos.y or Config.SPAWN_DEFAULT_Y, pos.z)
+    end
+  end
 end
 
 describe("blade100 AI virtual entity isolation (R-060)", function()

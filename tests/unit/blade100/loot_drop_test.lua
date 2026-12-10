@@ -181,7 +181,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       end
     end
     assert.is_not_nil(ice)
-    local rtIce = rt.iceBlocks[ice.id]
+    local rtIce = rt:get_ice_blocks()[ice.id]
     rtIce.rewardKind = "upgrade"
     rtIce.rewardId = "blade_count"
     rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_COUNT
@@ -220,23 +220,38 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
   it("动态生成的世界掉落向下射线贴地，未命中时回落到地面兜底高度", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 951 })
     local rt = Runtime.new(host)
+    rt:on_player_join("op", "Op")
+    host:set_player_position("op", 10.0, 2.0, 10.0)
+    host:set_player_forward("op", 0.0, 1.0)
     local rays = {}
     host:set_raycast_static(function(ox, oy, oz, dx, dy, dz)
       rays[#rays + 1] = { ox = ox, oy = oy, oz = oz, dx = dx, dy = dy, dz = dz }
       return { hit = true, x = ox, y = 0.4, z = oz }
     end)
 
-    local drop = rt:_spawn_world_drop(rt.arena:build_gm_drop_spec(10.0, 2.0, 10.0, host.rand), host.now(), nil)
-    assert.is_not_nil(drop)
+    local r1 = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
+    assert.is_true(r1 and r1.ok)
+    local dropId1, drop1 = next(host:get_world_drops())
+    assert.is_not_nil(drop1)
     assert.are.equal(1, #rays)
     assert.is_true(rays[1].dy < 0)
     assert.are.equal(0, rays[1].dx)
     assert.are.equal(0, rays[1].dz)
     assert.is_true(rays[1].oy > 2.0)
-    assert.is_near(0.4, host:get_world_drops()[drop.id].y, 1e-9)
+    assert.is_near(0.4, drop1.y, 1e-9)
 
     host:set_raycast_static(nil)
-    local drop2 = rt:_spawn_world_drop(rt.arena:build_gm_drop_spec(-10.0, 2.0, -10.0, host.rand), host.now(), nil)
-    assert.is_near(Config.DROP_GROUND_FALLBACK_Y, host:get_world_drops()[drop2.id].y, 1e-9)
+    host:set_player_position("op", -10.0, 2.0, -10.0)
+    local r2 = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
+    assert.is_true(r2 and r2.ok)
+    local drop2 = nil
+    for id, d in pairs(host:get_world_drops()) do
+      if id ~= dropId1 then
+        drop2 = d
+        break
+      end
+    end
+    assert.is_not_nil(drop2)
+    assert.is_near(Config.DROP_GROUND_FALLBACK_Y, drop2.y, 1e-9)
   end)
 end)

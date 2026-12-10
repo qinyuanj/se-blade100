@@ -267,7 +267,7 @@ describe("blade100 ice break ownership & deterministic tie-break (R-021)", funct
     place_for_uhit(host, "p_a_late", ice, 3.0, 0.75)
     place_for_uhit(host, "p_z_early", ice, 3.0, 0.25)
 
-    local rtIce = rt.iceBlocks[ice.id]
+    local rtIce = rt:get_ice_blocks()[ice.id]
     rtIce.rewardKind = "upgrade"
     rtIce.rewardId = "blade_level"
     rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL
@@ -316,7 +316,7 @@ describe("blade100 ice break ownership & deterministic tie-break (R-021)", funct
     place_for_uhit(host, "u_beta", ice, 3.0, 0.50)
     place_for_uhit(host, "u_alpha", ice, 3.0, 0.50)
 
-    local rtIce = rt.iceBlocks[ice.id]
+    local rtIce = rt:get_ice_blocks()[ice.id]
     rtIce.rewardKind = "upgrade"
     rtIce.rewardId = "blade_level"
     rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL
@@ -361,7 +361,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
 
   local function set_ice_preroll(rt, ice, kind, randVal)
     local rolled = Spawner.roll_ice_drop(kind, function() return randVal end)
-    local rtIce = rt.iceBlocks[ice.id]
+    local rtIce = rt:get_ice_blocks()[ice.id]
     rtIce.rewardKind = rolled.kind
     rtIce.rewardId = rolled.id
     rtIce.rewardType = rolled.type

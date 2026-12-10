@@ -1,0 +1,706 @@
+local Kernel = require("common.kernel.api")
+local Config = Kernel.Config
+local Geometry = Kernel.Geometry
+local Stats = Kernel.Stats
+local Protocol = require("common.protocol.api").Protocol
+local StateMatrix = require("server.core.api").StateMatrix
+local Economy = require("server.shop_rank.api").Economy
+local SyncBroadcast = require("server.app.sync_broadcast")
+local SessionLifecycle = require("server.app.session_lifecycle")
+
+local CombatSettlement = {}
+
+local copy_stats = Stats.copy_stats
+local TIME_EPS = 1e-9
+
+local function advance_multi_kill_state(state, now)
+  if state.count <= 0 or now > state.expireAt then
+    state.count = 0
+  end
+  state.count = state.count + 1
+  state.expireAt = now + Config.MULTI_KILL_WINDOW_SECONDS
+end
+
+local function record_multi_kill(player, now)
+  local state = {
+    count = player.multiKillCount or 0,
+    expireAt = player.multiKillExpireAt or 0.0,
+  }
+  advance_multi_kill_state(state, now)
+  player.multiKillCount = state.count
+  player.multiKillExpireAt = state.expireAt
+  return {
+    multiKillCount = state.count,
+    suppressMultiKillPresentation = false,
+  }
+end
+
+local function advance_kill_streak_state(state, isDummy)
+  state.count = state.count + 1
+  local becameRedName = not isDummy
+    and not state.isRedName
+    and state.count >= Config.RED_NAME_KILL_STREAK_THRESHOLD
+  if becameRedName then
+    state.isRedName = true
+  end
+  return becameRedName
+end
+
+local function record_kill_streak(player)
+  local state = {
+    count = player.killStreak or 0,
+    isRedName = player.isRedName == true,
+  }
+  local becameRedName = advance_kill_streak_state(state, player.isDummy)
+  player.killStreak = state.count
+  player.isRedName = state.isRedName
+  return {
+    killStreak = state.count,
+    becameRedName = becameRedName,
+  }
+end
+
+local function append_red_name_entry(fxEvents, killer, killStreak)
+  local nickname = killer.name or tostring(killer.userId)
+  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.RED_NAME_ENTER, {
+    userId = killer.userId,
+    nickname = nickname,
+    killStreak = killStreak,
+    msg = string.format("红名降临：%s 达成5连杀！", nickname),
+  })
+end
+
+local function append_red_name_shutdown(fxEvents, killer, victim, endedRedNameStreak)
+  local killerName = killer.name or tostring(killer.userId)
+  local victimName = victim.name or tostring(victim.userId)
+  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.RED_NAME_SHUTDOWN, {
+    killerId = killer.userId,
+    victimId = victim.userId,
+    killerName = killerName,
+    victimName = victimName,
+    endedRedNameStreak = endedRedNameStreak,
+    msg = string.format("%s终结了红名玩家：%s，特此嘉奖", killerName, victimName),
+  })
+end
+
+local function prepare_multi_kill_batch(deaths, deadIds, now)
+  local events = {}
+  local statesByKiller = {}
+  local finalDeathByKiller = {}
+  for i, death in ipairs(deaths) do
+    local killer = death.killerSnap and death.killerSnap.player or nil
+    local victim = death.victimSnap.player
+    if killer and killer ~= victim then
+      local killerId = killer.userId
+      local state = statesByKiller[killerId]
+      if not state then
+        state = {
+          player = killer,
+          count = killer.multiKillCount or 0,
+          expireAt = killer.multiKillExpireAt or 0.0,
+        }
+        statesByKiller[killerId] = state
+      end
+      advance_multi_kill_state(state, now)
+      events[i] = {
+        killerId = killerId,
+        multiKillCount = state.count,
+        suppressMultiKillPresentation = true,
+      }
+      finalDeathByKiller[killerId] = i
+    end
+  end
+  for i, event in pairs(events) do
+    if not deadIds[event.killerId] and finalDeathByKiller[event.killerId] == i then
+      event.suppressMultiKillPresentation = false
+    end
+  end
+  return events, statesByKiller
+end
+
+local function prepare_kill_streak_batch(deaths, deadIds)
+  local events = {}
+  local statesByKiller = {}
+  for i, death in ipairs(deaths) do
+    local killer = death.killerSnap and death.killerSnap.player or nil
+    local victim = death.victimSnap.player
+    if killer and killer ~= victim then
+      local killerId = killer.userId
+      local state = statesByKiller[killerId]
+      if not state then
+        state = {
+          player = killer,
+          count = killer.killStreak or 0,
+          isRedName = killer.isRedName == true,
+        }
+        statesByKiller[killerId] = state
+      end
+      local becameRedName = advance_kill_streak_state(state, killer.isDummy)
+      events[i] = {
+        killStreak = state.count,
+        becameRedName = becameRedName and not deadIds[killerId] or false,
+      }
+    end
+  end
+  return events, statesByKiller
+end
+
+local function host_upsert_drop(ctx, drop)
+  if ctx.host.upsert_world_drop then
+    ctx.host.upsert_world_drop(drop)
+  end
+end
+
+local function host_remove_drop(ctx, id)
+  if ctx.host.remove_world_drop then
+    ctx.host.remove_world_drop(id)
+  end
+end
+
+-- 世界掉落贴地：在最终落点（与 LootDrop 相同的安全区钳制）上方向下射线取静态地面高度
+local function resolve_drop_ground_y(ctx, x, y, z)
+  local tx, tz = Geometry.clamp_to_safe_zone(x or 0.0, z or 0.0)
+  local raycast = ctx.host.raycast_static
+  if raycast then
+    local fromY = (y or Config.SPAWN_DEFAULT_Y) + Config.DROP_GROUND_PROBE_UP
+    local hit = raycast(tx, fromY, tz, 0.0, -Config.DROP_GROUND_PROBE_DEPTH, 0.0)
+    if hit and type(hit.y) == "number" then
+      return hit.y
+    end
+  end
+  return Config.DROP_GROUND_FALLBACK_Y
+end
+
+function CombatSettlement.apply_upgrade_and_sync(ctx, player, upgradeType, now, opts)
+  local outcome = Stats.apply_upgrade(player, upgradeType, now, opts)
+  if outcome.speedChanged and player.anchor then
+    Geometry.set_omega_keep_phase(player.anchor, now, outcome.newOmegaRad)
+  end
+  SyncBroadcast.sync_player(ctx, player, now)
+  SyncBroadcast.send_hud(ctx, player, now)
+  return outcome
+end
+
+function CombatSettlement.spawn_world_drop(ctx, spec, now, fxEvents)
+  spec.y = resolve_drop_ground_y(ctx, spec.x, spec.y, spec.z)
+  local drop, evicted = ctx.arena:spawn_drop(spec, now)
+  if evicted then
+    if evicted.gmSpawned then
+      ctx.gmSandbox:on_gm_drop_removed()
+    end
+    host_remove_drop(ctx, evicted.id)
+  end
+  if drop.gmSpawned then
+    ctx.gmSandbox:on_gm_drop_spawned()
+  end
+  host_upsert_drop(ctx, drop)
+
+  if fxEvents then
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LOOT_DROP_SPAWN, {
+      dropId = drop.id,
+      source = drop.source,
+      rewardKind = drop.rewardKind,
+      rewardId = drop.rewardId,
+      rewardType = drop.rewardType,
+      originX = drop.originX,
+      originZ = drop.originZ,
+      x = drop.x,
+      y = drop.y,
+      z = drop.z,
+      unlockAt = drop.unlockAt,
+      expireAt = drop.expireAt,
+      victimId = drop.victimId,
+      iceId = drop.iceId,
+    })
+  end
+  return drop, evicted
+end
+
+function CombatSettlement.remove_world_drop(ctx, id)
+  local removed = ctx.arena:remove_drop(id)
+  if not removed then
+    return nil
+  end
+  if removed.gmSpawned then
+    ctx.gmSandbox:on_gm_drop_removed()
+  end
+  host_remove_drop(ctx, id)
+  return removed
+end
+
+function CombatSettlement.step_ice_refill(ctx)
+  if not ctx.arena:tick_ice_refill() then
+    return
+  end
+  local target = ctx.arena:target_ice_count(ctx.playerCount + (ctx.botCount or 0))
+  local alivePositions = SyncBroadcast.collect_other_alive_positions(ctx, nil)
+  ctx.arena:refill_ice(target, alivePositions, ctx.host.rand, function(block)
+    ctx.host.upsert_ice_block(
+      block.id, block.kind, block.x, block.y, block.z,
+      block.hp, block.maxHp, block.rewardKind, block.rewardId
+    )
+  end)
+end
+
+local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
+  if broken then
+    if ice.gmSpawned then
+      ctx.gmSandbox:on_gm_ice_removed()
+    end
+    ctx.host.remove_ice_block(iceId)
+
+    local dropSpec = ctx.arena:build_ice_drop_spec(iceId, ice, ctx.host.rand)
+    local drop = CombatSettlement.spawn_world_drop(ctx, dropSpec, now, fxEvents)
+
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.ICE_BREAK, {
+      iceId = iceId,
+      iceKind = ice.kind,
+      killerId = hit.userId,
+      x = ice.x,
+      y = ice.y,
+      z = ice.z,
+      dropId = drop.id,
+      rewardKind = dropSpec.rewardKind,
+      rewardId = dropSpec.rewardId,
+      dropType = dropSpec.rewardType,
+      dropX = drop.x,
+      dropZ = drop.z,
+    })
+    return
+  end
+
+  ctx.host.upsert_ice_block(iceId, ice.kind, ice.x, ice.y, ice.z, ice.hp, ice.maxHp, ice.rewardKind, ice.rewardId)
+  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.ICE_HIT, {
+    iceId = iceId,
+    iceKind = ice.kind,
+    attackerId = hit.userId,
+    damage = dmg,
+    hp = ice.hp,
+    maxHp = ice.maxHp,
+    x = ice.x,
+    y = ice.y,
+    z = ice.z,
+  })
+end
+
+local function on_ice_combat_hit(iceId, ice, hit, dmg, broken, args)
+  handle_ice_hit(args.ctx, iceId, ice, hit, dmg, broken, args.now, args.fxEvents)
+  if broken and args.snapByUid then
+    local killerSnap = args.snapByUid[hit.userId]
+    SyncBroadcast.refresh_snapshot_stats(killerSnap, args.now)
+    if killerSnap and killerSnap.rOut > args.grid.maxROut then
+      args.grid.maxROut = killerSnap.rOut
+    end
+  end
+end
+
+function CombatSettlement.step_ice_combat(ctx, now, fxEvents, snapshots, snapByUid, playerGrid)
+  if not ctx.arena:has_ice_blocks() then
+    return
+  end
+  if not snapshots then
+    snapshots, snapByUid = SyncBroadcast.collect_alive_blade_snapshots(ctx, now, false)
+  end
+  if #snapshots == 0 then
+    return
+  end
+
+  local grid = playerGrid
+  if not grid then
+    grid = SyncBroadcast.rebuild_player_grid(ctx, snapshots)
+  end
+
+  local args = ctx._iceCombatArgs
+  if not args then
+    args = { ctx = ctx }
+    ctx._iceCombatArgs = args
+  end
+  args.now = now
+  args.fxEvents = fxEvents
+  args.snapByUid = snapByUid
+  args.grid = grid
+  ctx.arena:step_ice_combat(snapshots, grid, now, on_ice_combat_hit, args)
+  args.fxEvents = nil
+  args.snapByUid = nil
+  args.grid = nil
+end
+
+function CombatSettlement.grant_leader_bounty(ctx, killer, victim, now, fxEvents)
+  killer.health = killer.stats.maxHealth
+  local upgradeType = ctx.leaderboardStore:roll_bounty_upgrade(ctx.host.rand)
+  local outcome = CombatSettlement.apply_upgrade_and_sync(ctx, killer, upgradeType, now)
+
+  if fxEvents then
+    local rewardId = Protocol.UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level"
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LEADER_BOUNTY, {
+      killerId = killer.userId,
+      victimId = victim and victim.userId or nil,
+      rewardKind = "upgrade",
+      rewardId = rewardId,
+      dropType = upgradeType,
+      dropId = rewardId,
+      overflow = outcome.overflow == true,
+      healAmount = outcome.healAmount or 0,
+    })
+  end
+end
+
+local function finalize_death_leader_and_events(
+  ctx, victim, killer, killInfo, now, fxEvents, opts, playerKillEvent, isShutdown, endedRedNameStreak
+)
+  local batchDeadIds = opts and opts.deadIds or nil
+  local killerAlive = killer and killer ~= victim
+    and (not batchDeadIds or not batchDeadIds[killer.userId])
+    and killer.state == Config.PLAYER_STATE.ALIVE
+  local shouldBounty = killInfo.wasLeaderKill and killerAlive
+
+  if opts and opts.deferLeaderUpdate then
+    if shouldBounty and opts.pendingBounties then
+      opts.pendingBounties[#opts.pendingBounties + 1] = { killer = killer, victim = victim }
+    end
+    if victim.isLeader then
+      opts.leaderDied = true
+    end
+  else
+    if shouldBounty then
+      CombatSettlement.grant_leader_bounty(ctx, killer, victim, now, fxEvents)
+    end
+    local leaderChange = ctx.leaderboardStore:recompute_leader(ctx.players)
+    SyncBroadcast.sync_leader_change(ctx, leaderChange, now)
+    if (not leaderChange.changed) and victim.isLeader then
+      SyncBroadcast.broadcast_leader_state(ctx, now, true)
+    end
+  end
+
+  fxEvents[#fxEvents + 1] = playerKillEvent
+  if isShutdown then
+    append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
+  end
+end
+
+function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, isMutualKill, fxEvents, opts)
+  local multiKillEvent = opts and opts.multiKillEvents and opts.multiKillEvents[opts.deathIndex] or nil
+  local killStreakEvent = opts and opts.killStreakEvents and opts.killStreakEvents[opts.deathIndex] or nil
+  if killer then
+    killer.killCount = (killer.killCount or 0) + 1
+    if killer ~= victim and not multiKillEvent then
+      multiKillEvent = record_multi_kill(killer, now)
+    end
+    if killer ~= victim and not (opts and opts.killStreakEvents) then
+      killStreakEvent = record_kill_streak(killer)
+      killer.stats = Stats.compute(killer.permStats, killer.runStats, StateMatrix.is_slowed(killer, now), killer.isRedName)
+      SyncBroadcast.sync_player(ctx, killer, now)
+    end
+  end
+
+  local endedRedName = victim.isRedName == true and not victim.isDummy
+  local endedRedNameStreak = endedRedName and (victim.killStreak or 0) or nil
+  local isShutdown = endedRedName and killer ~= nil and killer ~= victim
+  if opts and opts.death then
+    opts.death.endedRedName = endedRedName
+    opts.death.endedRedNameStreak = endedRedNameStreak
+    opts.death.isShutdown = isShutdown
+    opts.death.killerName = killer and killer.name or nil
+    opts.death.victimName = victim.name
+  end
+  if killStreakEvent and killStreakEvent.becameRedName then
+    append_red_name_entry(fxEvents, killer, killStreakEvent.killStreak)
+  end
+  SessionLifecycle.reset_multi_kill(victim)
+  SessionLifecycle.reset_kill_streak(victim)
+  local killInfo = ctx.leaderboardStore:on_kill(killer, victim, now)
+
+  local pos = victimPos
+  if not pos then
+    local vx, vy, vz = ctx.host.get_player_position(victim.userId)
+    pos = { x = vx or 0.0, y = vy or Config.SPAWN_DEFAULT_Y, z = vz or 0.0 }
+  end
+
+  local playerKillEvent = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
+    killerId = killer and killer.userId or nil,
+    victimId = victim.userId,
+    isMutualKill = isMutualKill == true,
+    multiKillCount = multiKillEvent and multiKillEvent.multiKillCount or nil,
+    suppressMultiKillPresentation = multiKillEvent and multiKillEvent.suppressMultiKillPresentation,
+    killStreak = killStreakEvent and killStreakEvent.killStreak or nil,
+    becameRedName = killStreakEvent and killStreakEvent.becameRedName or false,
+    endedRedName = endedRedName,
+    endedRedNameStreak = endedRedNameStreak,
+    killerName = killer and killer.name or nil,
+    victimName = victim.name,
+    x = pos.x,
+    y = pos.y,
+    z = pos.z,
+  })
+
+  if victim.isDummy then
+    StateMatrix.enter_dead_state(victim)
+    victim._lastSnapX = nil
+    victim._lastSnapZ = nil
+    victim.blades = {}
+    ctx.gmSandbox:remove_dummy(victim.userId)
+    if killer and killer ~= victim and not killer.isDummy then
+      SyncBroadcast.send_hud(ctx, killer, now)
+    end
+    finalize_death_leader_and_events(
+      ctx, victim, killer, killInfo, now, fxEvents, opts, playerKillEvent, isShutdown, endedRedNameStreak
+    )
+    return
+  end
+
+  victim.deathSeq = (victim.deathSeq or 0) + 1
+  victim.deathTick = ctx.tick
+  victim.deathSnapshot = {
+    deathId = tostring(victim.userId) .. "#" .. tostring(victim.deathSeq),
+    deathSeq = victim.deathSeq,
+    userId = victim.userId,
+    deathTime = now,
+    deathTick = ctx.tick,
+    killerId = killer and killer.userId or nil,
+    isMutualKill = isMutualKill == true,
+    pos = { x = pos.x, y = pos.y, z = pos.z },
+    runStats = copy_stats(victim.runStats),
+    heldItem = victim.heldItem or "",
+    respawnMode = nil,
+    autoRespawnAt = nil,
+    keepRestored = false,
+  }
+
+  local waitSec = Stats.respawn_wait_seconds(victim.respawnCount, victim.permRespawnCharmCount)
+  victim.respawnTotal = waitSec
+  victim.respawnRemain = waitSec
+  Economy.init_respawn_pause(victim)
+  victim.respawnUiBucket = math.ceil(waitSec - TIME_EPS)
+
+  StateMatrix.enter_dead_state(victim)
+  victim._lastSnapX = nil
+  victim._lastSnapZ = nil
+  victim.lastKillerId = killer and killer.userId or nil
+  victim.lastDeathTime = now
+  victim.blades = {}
+  ctx.arena:clear_player(victim.userId)
+
+  SyncBroadcast.sync_player(ctx, victim, now)
+  SyncBroadcast.send_hud(ctx, victim, now)
+  SyncBroadcast.send_respawn_state(ctx, victim, now)
+  ctx.leaderboardStore:flush_player(victim, "death", now)
+  if killer and killer ~= victim then
+    SyncBroadcast.send_hud(ctx, killer, now)
+  end
+
+  finalize_death_leader_and_events(
+    ctx, victim, killer, killInfo, now, fxEvents, opts, playerKillEvent, isShutdown, endedRedNameStreak
+  )
+end
+
+function CombatSettlement.spawn_kill_drops(ctx, victim, x, y, z, now, fxEvents, opts)
+  local specs = ctx.arena:build_kill_drop_specs(victim, x, y, z, ctx.host.rand, opts)
+  if not specs then
+    return 0
+  end
+  for i = 1, #specs do
+    CombatSettlement.spawn_world_drop(ctx, specs[i], now, fxEvents)
+  end
+  return #specs
+end
+
+function CombatSettlement.spawn_deaths_kill_drops(ctx, deaths, now, fxEvents)
+  if not deaths then
+    return
+  end
+  for _, d in ipairs(deaths) do
+    local vs = d.victimSnap
+    local isDummyVictim = (vs.player and vs.player.isDummy == true) or Config.is_dummy_user_id(vs.userId)
+    local dropOpts = nil
+    if isDummyVictim or d.isShutdown then
+      dropOpts = { fromDummy = isDummyVictim, shutdown = d.isShutdown == true }
+    end
+    CombatSettlement.spawn_kill_drops(ctx, vs.player, vs.x, vs.y, vs.z, now, fxEvents, dropOpts)
+  end
+end
+
+function CombatSettlement.step_world_drop_pickups(ctx, now, fxEvents, snapshots, playerGrid)
+  if not ctx.arena:has_drops() then
+    return
+  end
+  if not snapshots then
+    snapshots = SyncBroadcast.collect_alive_blade_snapshots(ctx, now, false)
+  end
+  if #snapshots == 0 then
+    return
+  end
+
+  local grid = playerGrid
+  if not grid then
+    grid = SyncBroadcast.rebuild_player_grid(ctx, snapshots)
+  end
+
+  ctx.arena:step_pickups(grid, now, function(dropId, drop, pickerSnap)
+    CombatSettlement.remove_world_drop(ctx, dropId)
+    local picker = pickerSnap.player
+    local outcome = nil
+    if drop.rewardKind == "held" then
+      outcome = Stats.apply_held_item(picker, drop.rewardId)
+      SyncBroadcast.sync_player(ctx, picker, now)
+      SyncBroadcast.send_hud(ctx, picker, now)
+    else
+      outcome = CombatSettlement.apply_upgrade_and_sync(ctx, picker, drop.rewardType, now, {
+        flatOverflowHeal = Config.OVERFLOW_FLAT_HEAL,
+      })
+    end
+
+    SyncBroadcast.refresh_snapshot_stats(pickerSnap, now)
+    if pickerSnap.rOut > grid.maxROut then
+      grid.maxROut = pickerSnap.rOut
+    end
+
+    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP, {
+      dropId = dropId,
+      userId = picker.userId,
+      source = drop.source,
+      rewardKind = drop.rewardKind,
+      rewardId = drop.rewardId,
+      dropType = drop.rewardType,
+      overflow = outcome and outcome.overflow == true or false,
+      healAmount = outcome and outcome.healAmount or 0,
+      replacedHeldItem = outcome and outcome.replaced or nil,
+      x = drop.x,
+      y = drop.y,
+      z = drop.z,
+    })
+  end)
+end
+
+function CombatSettlement.expire_world_drops(ctx, now)
+  if not ctx.arena:has_drops() then
+    return
+  end
+  ctx.arena:expire_drops(now, function(removed)
+    if removed.gmSpawned then
+      ctx.gmSandbox:on_gm_drop_removed()
+    end
+    host_remove_drop(ctx, removed.id)
+  end)
+end
+
+function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByUid, playerGrid)
+  if not snapshots then
+    snapshots, snapByUid = SyncBroadcast.collect_alive_blade_snapshots(ctx, now, false)
+  end
+  if #snapshots < 2 then
+    return nil
+  end
+  local clashChanged, damaged, deaths = ctx.arena:step_pvp(snapshots, playerGrid, ctx.tick, now, fxEvents)
+  if not clashChanged then
+    return nil
+  end
+
+  local deadIds = {}
+  for _, d in ipairs(deaths) do
+    deadIds[d.victimSnap.userId] = true
+  end
+
+  local toSync = {}
+  for uid, _ in pairs(clashChanged) do
+    if not deadIds[uid] then
+      local p = ctx.players[uid]
+      if p and p.state == Config.PLAYER_STATE.ALIVE and Stats.count_alive_blades(p) == 0 and (p.reforgeEnd or 0.0) <= 0.0 then
+        if not p.disableReforge then
+          p.reforgeEnd = now + Config.REFORGE_DURATION
+        end
+      end
+      toSync[uid] = true
+    end
+  end
+  for uid, _ in pairs(damaged) do
+    if not deadIds[uid] then
+      toSync[uid] = true
+    end
+  end
+
+  for uid, _ in pairs(toSync) do
+    local p = ctx.players[uid]
+    if p then
+      SyncBroadcast.sync_player(ctx, p, now)
+      SyncBroadcast.send_hud(ctx, p, now)
+    end
+  end
+
+  local deathOpts = {
+    deadIds = deadIds,
+    deferLeaderUpdate = true,
+    pendingBounties = {},
+    shutdownEvents = {},
+    leaderDied = false,
+  }
+  deathOpts.multiKillEvents, deathOpts.multiKillStates = prepare_multi_kill_batch(deaths, deadIds, now)
+  deathOpts.killStreakEvents, deathOpts.killStreakStates = prepare_kill_streak_batch(deaths, deadIds)
+  for deathIndex, d in ipairs(deaths) do
+    deathOpts.deathIndex = deathIndex
+    deathOpts.death = d
+    local victim = d.victimSnap.player
+    local killer = d.killerSnap and d.killerSnap.player or nil
+    CombatSettlement.enter_dead_state(ctx, victim, killer, d.victimSnap, now, d.isMutualKill, fxEvents, deathOpts)
+  end
+  for killerId, state in pairs(deathOpts.multiKillStates) do
+    if deadIds[killerId] then
+      SessionLifecycle.reset_multi_kill(state.player)
+    else
+      state.player.multiKillCount = state.count
+      state.player.multiKillExpireAt = state.expireAt
+    end
+  end
+  for killerId, state in pairs(deathOpts.killStreakStates) do
+    if deadIds[killerId] then
+      SessionLifecycle.reset_kill_streak(state.player)
+    else
+      state.player.killStreak = state.count
+      state.player.isRedName = state.isRedName
+      state.player.stats = Stats.compute(
+        state.player.permStats,
+        state.player.runStats,
+        StateMatrix.is_slowed(state.player, now),
+        state.player.isRedName
+      )
+      SyncBroadcast.sync_player(ctx, state.player, now)
+    end
+  end
+
+  for _, event in ipairs(deathOpts.shutdownEvents) do
+    fxEvents[#fxEvents + 1] = event
+  end
+
+  if #deaths > 0 then
+    for _, bounty in ipairs(deathOpts.pendingBounties) do
+      if bounty.killer.state == Config.PLAYER_STATE.ALIVE then
+        CombatSettlement.grant_leader_bounty(ctx, bounty.killer, bounty.victim, now, fxEvents)
+        if snapByUid then
+          SyncBroadcast.refresh_snapshot_stats(snapByUid[bounty.killer.userId], now)
+        end
+      end
+    end
+    local writeIdx = 0
+    for i = 1, #snapshots do
+      local snap = snapshots[i]
+      if not deadIds[snap.userId] then
+        writeIdx = writeIdx + 1
+        snapshots[writeIdx] = snap
+      elseif snapByUid then
+        snapByUid[snap.userId] = nil
+      end
+    end
+    for i = writeIdx + 1, #snapshots do
+      snapshots[i] = nil
+    end
+
+    local leaderChange = ctx.leaderboardStore:recompute_leader(ctx.players)
+    SyncBroadcast.sync_leader_change(ctx, leaderChange, now)
+    if (not leaderChange.changed) and deathOpts.leaderDied then
+      SyncBroadcast.broadcast_leader_state(ctx, now, true)
+    end
+  end
+
+  return deaths
+end
+
+return CombatSettlement
