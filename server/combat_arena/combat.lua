@@ -1044,7 +1044,6 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
   local pending = {}
   local pendingCount = 0
   local hitGuards = combatState.hitGuards
-  local bodyRadius = Config.BODY_RADIUS
   local guardDuration = Config.HIT_GUARD_DURATION
   local nowPlusEps = now + TIME_EPS
   local sweptEarliest = Geometry.swept_blades_circle_earliest_hit
@@ -1061,6 +1060,8 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
     end
     local pA = sA.player
     local pB = sB.player
+    local bodyRadiusA = sA.bodyRadius or (pA.stats and pA.stats.bodyRadius) or Config.BODY_RADIUS
+    local bodyRadiusB = sB.bodyRadius or (pB.stats and pB.stats.bodyRadius) or Config.BODY_RADIUS
     local noShield = shieldFiltered
     if not noShield then
       local invulA = pA.invulnerableEnd
@@ -1080,7 +1081,7 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
         distSq = dx * dx + dz * dz
       end
 
-      local reachA = sA.rOut + bodyRadius + GEO_EPS
+      local reachA = sA.rOut + bodyRadiusB + GEO_EPS
       if distSq <= reachA * reachA then
         local idA = sA.userId
         local idB = sB.userId
@@ -1091,7 +1092,7 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
             ax, az, sA.rIn, sA.rOut,
             sA.thetaPrev, sA.dTheta,
             pA.blades, pA.stats.bladeCount,
-            bx, bz, bodyRadius
+            bx, bz, bodyRadiusB
           )
           if bestU ~= nil then
             mark_hit_guard(hitGuards, idB, idA, now)
@@ -1109,7 +1110,7 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
         end
       end
 
-      local reachB = sB.rOut + bodyRadius + GEO_EPS
+      local reachB = sB.rOut + bodyRadiusA + GEO_EPS
       if distSq <= reachB * reachB then
         local idA = sA.userId
         local idB = sB.userId
@@ -1120,7 +1121,7 @@ function Combat.step_body_combat(combatState, snapshots, now, fxEvents, neighbor
             bx, bz, sB.rIn, sB.rOut,
             sB.thetaPrev, sB.dTheta,
             pB.blades, pB.stats.bladeCount,
-            ax, az, bodyRadius
+            ax, az, bodyRadiusA
           )
           if bestU ~= nil then
             mark_hit_guard(hitGuards, idA, idB, now)

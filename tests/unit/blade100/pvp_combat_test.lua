@@ -290,6 +290,45 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     assert.are.equal(70, host:get_character("p2").controller.health)
   end)
 
+  it("Red Name real PvP uses the victim radius and shifts the attacker Blade Ring outward", function()
+    local function run_body_hit(redAttacker, redVictim)
+      local host = FakeHost.new({ start_time = 0.0, seed = 47 })
+      local rt = Runtime.new(host)
+      rt:on_player_join("atk", "Attacker")
+      rt:on_player_join("def", "Defender")
+      local atk = rt:get_player("atk")
+      local def = rt:get_player("def")
+      atk.invulnerableEnd = 0.0
+      def.invulnerableEnd = 0.0
+      atk.blades = { 10, 0, 0 }
+      def.blades = { 0, 0, 0 }
+      atk.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
+
+      for player, isRedName in pairs({ [atk] = redAttacker, [def] = redVictim }) do
+        player.isRedName = isRedName
+        player.stats = Stats.compute(player.permStats, player.runStats, false, isRedName)
+        rt:_sync_player(player, host.now())
+      end
+      host:set_player_position("atk", 0.0, 2.0, 0.0)
+      host:set_player_position("def", 4.35, 2.0, 0.0)
+      host:tick_frames(rt, 1, Config.FIXED_DT)
+      return atk, def
+    end
+
+    local normalAtk, normalDef = run_body_hit(false, false)
+    assert.are.equal(100, normalDef.health)
+    assert.are.equal(Config.BODY_RADIUS, normalAtk.stats.bodyRadius)
+
+    local _, enlargedDef = run_body_hit(false, true)
+    assert.are.equal(90, enlargedDef.health)
+    assert.is_near(0.9, enlargedDef.stats.bodyRadius, 1e-9)
+
+    local enlargedAtk, defAgainstEnlargedRing = run_body_hit(true, false)
+    assert.are.equal(90, defAgainstEnlargedRing.health)
+    assert.is_near(0.9, enlargedAtk.stats.bodyRadius, 1e-9)
+    assert.are.equal(Config.BASE_BLADE_LENGTH, enlargedAtk.stats.bladeLength)
+  end)
+
   it("满配内战（Lv10=100攻 / 10刀 / 400 HP）10 刀位碰撞无越界且 400 HP 需 4 刀击杀", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 43 })
     local rt = Runtime.new(host)

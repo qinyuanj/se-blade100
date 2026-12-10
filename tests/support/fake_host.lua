@@ -233,6 +233,10 @@ function FakeHost.new(opts)
       if controllerProps.visible ~= nil then
         char.visible = controllerProps.visible
       end
+      if controllerProps.scale ~= nil and char.scale ~= controllerProps.scale then
+        char.scale = controllerProps.scale
+        char.scaleWriteCount = (char.scaleWriteCount or 0) + 1
+      end
       if controllerProps.fresnel ~= nil then
         char.fresnel = {
           mode = controllerProps.fresnel.mode,
