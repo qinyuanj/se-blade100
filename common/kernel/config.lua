@@ -1,11 +1,13 @@
+local SpatialTopology = require("common.kernel.spatial_topology")
+
 local Config = {}
 
 Config.TICK_RATE = 30
 Config.FIXED_DT = 1 / 30
 Config.MAX_STEPS_PER_FRAME = 2
 
-Config.ARENA_HALF_EXTENT = 200.0
-Config.SAFE_HALF_EXTENT = 185.0
+Config.ARENA_HALF_EXTENT = SpatialTopology.ARENA_HALF_EXTENT
+Config.SAFE_HALF_EXTENT = SpatialTopology.SAFE_HALF_EXTENT
 Config.SPAWN_DEFAULT_Y = 2.0
 Config.SPAWN_SAMPLE_COUNT = 10
 Config.SPAWN_SAFE_MIN_DIST = 15.0
@@ -42,7 +44,7 @@ Config.MAX_HEALTH_CAP = 1000
 Config.BODY_RADIUS = 0.6
 Config.MAX_HEIGHT_DIFF = 2.5
 
-Config.GRID_SIZE = 16
+Config.GRID_SIZE = 8
 Config.GRID_CELL_SIZE = 25.0
 Config.CLASH_SUBSTEPS = 2
 Config.CLASH_SUBSTEPS_MIN = 2

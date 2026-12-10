@@ -1,5 +1,7 @@
-local Config = require("common.kernel.api").Config
-local Geometry = require("common.kernel.api").Geometry
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local Geometry = KernelApi.Geometry
+local SpatialTopology = KernelApi.SpatialTopology
 local Protocol = require("common.protocol.api").Protocol
 
 local BodyCombat = {}
@@ -16,6 +18,7 @@ local TIME_EPS = 1e-9
 local FX_TYPE_PLAYER_HIT = Protocol.FX_EVENT_TYPE.PLAYER_HIT
 local build_fx_event = Protocol.build_fx_event
 local swept_blades_circle_earliest_hit = Geometry.swept_blades_circle_earliest_hit
+local segment_occluded_2d = SpatialTopology.segment_occluded_2d
 
 function BodyCombat.new_state()
   return {
@@ -83,9 +86,15 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     local ax, az = sA.x, sA.z
     local bx, bz = sB.x, sB.z
     local distSq = pairsDistSq[pi]
+    local yPlane = ((sA.y or 0.0) + (sB.y or 0.0)) * 0.5
+    local occluded = nil
 
     local reachA = sA.rOut + bodyRadiusB + GEO_EPS
     if distSq <= reachA * reachA then
+      if occluded == nil then
+        occluded = segment_occluded_2d(ax, az, bx, bz, yPlane) and true or false
+      end
+      if not occluded then
       local idA = sA.userId
       local idB = sB.userId
       local byDef = hitGuards[idB]
@@ -111,10 +120,15 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
           }
         end
       end
+      end
     end
 
     local reachB = sB.rOut + bodyRadiusA + GEO_EPS
     if distSq <= reachB * reachB then
+      if occluded == nil then
+        occluded = segment_occluded_2d(ax, az, bx, bz, yPlane) and true or false
+      end
+      if not occluded then
       local idA = sA.userId
       local idB = sB.userId
       local byDef = hitGuards[idA]
@@ -139,6 +153,7 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
             defStr = tostring(idA),
           }
         end
+      end
       end
     end
   end

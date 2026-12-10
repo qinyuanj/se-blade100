@@ -36,8 +36,8 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
       host:tick_frames(rt, 1, 1 / 30)
     else
       local ang = Geometry.base_angle(killer.anchor, now + 1 / 60)
-      host:set_player_position(killerId, 0.0, 2.0, 0.0)
-      host:set_player_position(victimId, 2.0 * math.cos(ang), 2.0, 2.0 * math.sin(ang))
+      host:set_player_position(killerId, 0.0, 2.0, 30.0)
+      host:set_player_position(victimId, 2.0 * math.cos(ang), 2.0, 30.0 + 2.0 * math.sin(ang))
       host:tick_frames(rt, 1, 1 / 30)
       if victim.state == Config.PLAYER_STATE.ALIVE then
         host:set_player_position(victimId, 160.0, 2.0, -160.0)
@@ -460,8 +460,8 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     rt:_sync_player(p1, host.now())
     rt:_sync_player(p2, host.now())
 
-    host:set_player_position("p1", 0.25 * nx, 2.0, 0.25 * nz)
-    host:set_player_position("p2", 2.5 * dx - 0.25 * nx, 2.0, 2.5 * dz - 0.25 * nz)
+    host:set_player_position("p1", 0.25 * nx, 2.0, 30.0 + 0.25 * nz)
+    host:set_player_position("p2", 2.5 * dx - 0.25 * nx, 2.0, 30.0 + 2.5 * dz - 0.25 * nz)
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)

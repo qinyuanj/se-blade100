@@ -1,8 +1,10 @@
+local Config = require("common.kernel.api").Config
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 
 local function rand_for_coord(val)
-  return (val + 185.0) / 370.0
+  local safe = Config.SAFE_HALF_EXTENT
+  return (val + safe) / (safe * 2.0)
 end
 
 describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
