@@ -33,6 +33,7 @@ __pycache__/
 /venv/
 
 # ===== 工具链临时文件与缓存 =====
+/.scratch/
 /tmp/
 /build/
 /target/
