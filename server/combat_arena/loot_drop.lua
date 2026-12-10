@@ -15,6 +15,7 @@ local max = math.max
 local TWO_PI = math.pi * 2.0
 local TIME_EPS = 1e-9
 local DROP_OBSTACLE_PAD = Config.DROP_OBSTACLE_PAD or 1.0
+local DROP_SUPPORT_MARGIN = 0.4
 local SCATTER_RETRY_STEPS = 12
 local SCATTER_RETRY_STEP_ANG = TWO_PI / SCATTER_RETRY_STEPS
 
@@ -70,13 +71,15 @@ local function resolve_unblocked_scatter(ox, oz, baseAng, dist, oy)
   for step = 0, SCATTER_RETRY_STEPS - 1 do
     local ang = baseAng + step * SCATTER_RETRY_STEP_ANG
     local tx, tz = Geometry.clamp_to_safe_zone(ox + cos(ang) * dist, oz + sin(ang) * dist)
-    if not SpatialTopology.is_point_blocked(tx, y, tz, DROP_OBSTACLE_PAD) then
+    if not SpatialTopology.is_point_blocked(tx, y, tz, DROP_OBSTACLE_PAD)
+      and SpatialTopology.is_point_supported(tx, y, tz, DROP_SUPPORT_MARGIN)
+    then
       return tx, tz
     end
   end
   local fx, fz = Geometry.clamp_to_safe_zone(ox, oz)
-  if not SpatialTopology.is_point_blocked(fx, y, fz, DROP_OBSTACLE_PAD) then
-    return fx, fz
+  if not SpatialTopology.is_point_supported(fx, y, fz, DROP_SUPPORT_MARGIN) then
+    return SpatialTopology.clamp_to_floor_support(fx, y, fz, DROP_SUPPORT_MARGIN)
   end
   return fx, fz
 end

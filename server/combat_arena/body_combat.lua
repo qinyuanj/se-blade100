@@ -87,73 +87,65 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     local bx, bz = sB.x, sB.z
     local distSq = pairsDistSq[pi]
     local yPlane = ((sA.y or 0.0) + (sB.y or 0.0)) * 0.5
-    local occluded = nil
-
     local reachA = sA.rOut + bodyRadiusB + GEO_EPS
-    if distSq <= reachA * reachA then
-      if occluded == nil then
-        occluded = segment_occluded_2d(ax, az, bx, bz, yPlane) and true or false
-      end
-      if not occluded then
-      local idA = sA.userId
-      local idB = sB.userId
-      local byDef = hitGuards[idB]
-      local lastHit = byDef and byDef[idA]
-      if lastHit == nil or nowPlusEps >= (lastHit + guardDuration) then
-        local bestU = swept_blades_circle_earliest_hit(
-          ax, az, sA.rIn, sA.rOut,
-          sA.thetaPrev, sA.dTheta,
-          pA.blades, pA.stats.bladeCount,
-          bx, bz, bodyRadiusB
-        )
-        if bestU ~= nil then
-          mark_hit_guard(hitGuards, idB, idA, now)
-          pendingCount = pendingCount + 1
-          pending[pendingCount] = {
-            atkSnap = sA,
-            defSnap = sB,
-            damage = pA.stats.bladeMaxDur,
-            uHit = bestU,
-            uKey = floor(bestU * 1e9 + 0.5),
-            atkStr = tostring(idA),
-            defStr = tostring(idB),
-          }
-        end
-      end
-      end
-    end
-
     local reachB = sB.rOut + bodyRadiusA + GEO_EPS
-    if distSq <= reachB * reachB then
-      if occluded == nil then
-        occluded = segment_occluded_2d(ax, az, bx, bz, yPlane) and true or false
-      end
-      if not occluded then
+    local inReachA = distSq <= reachA * reachA
+    local inReachB = distSq <= reachB * reachB
+
+    if (inReachA or inReachB) and not segment_occluded_2d(ax, az, bx, bz, yPlane) then
       local idA = sA.userId
       local idB = sB.userId
-      local byDef = hitGuards[idA]
-      local lastHit = byDef and byDef[idB]
-      if lastHit == nil or nowPlusEps >= (lastHit + guardDuration) then
-        local bestU = swept_blades_circle_earliest_hit(
-          bx, bz, sB.rIn, sB.rOut,
-          sB.thetaPrev, sB.dTheta,
-          pB.blades, pB.stats.bladeCount,
-          ax, az, bodyRadiusA
-        )
-        if bestU ~= nil then
-          mark_hit_guard(hitGuards, idA, idB, now)
-          pendingCount = pendingCount + 1
-          pending[pendingCount] = {
-            atkSnap = sB,
-            defSnap = sA,
-            damage = pB.stats.bladeMaxDur,
-            uHit = bestU,
-            uKey = floor(bestU * 1e9 + 0.5),
-            atkStr = tostring(idB),
-            defStr = tostring(idA),
-          }
+
+      if inReachA then
+        local byDef = hitGuards[idB]
+        local lastHit = byDef and byDef[idA]
+        if lastHit == nil or nowPlusEps >= (lastHit + guardDuration) then
+          local bestU = swept_blades_circle_earliest_hit(
+            ax, az, sA.rIn, sA.rOut,
+            sA.thetaPrev, sA.dTheta,
+            pA.blades, pA.stats.bladeCount,
+            bx, bz, bodyRadiusB
+          )
+          if bestU ~= nil then
+            mark_hit_guard(hitGuards, idB, idA, now)
+            pendingCount = pendingCount + 1
+            pending[pendingCount] = {
+              atkSnap = sA,
+              defSnap = sB,
+              damage = pA.stats.bladeMaxDur,
+              uHit = bestU,
+              uKey = floor(bestU * 1e9 + 0.5),
+              atkStr = tostring(idA),
+              defStr = tostring(idB),
+            }
+          end
         end
       end
+
+      if inReachB then
+        local byDef = hitGuards[idA]
+        local lastHit = byDef and byDef[idB]
+        if lastHit == nil or nowPlusEps >= (lastHit + guardDuration) then
+          local bestU = swept_blades_circle_earliest_hit(
+            bx, bz, sB.rIn, sB.rOut,
+            sB.thetaPrev, sB.dTheta,
+            pB.blades, pB.stats.bladeCount,
+            ax, az, bodyRadiusA
+          )
+          if bestU ~= nil then
+            mark_hit_guard(hitGuards, idA, idB, now)
+            pendingCount = pendingCount + 1
+            pending[pendingCount] = {
+              atkSnap = sB,
+              defSnap = sA,
+              damage = pB.stats.bladeMaxDur,
+              uHit = bestU,
+              uKey = floor(bestU * 1e9 + 0.5),
+              atkStr = tostring(idB),
+              defStr = tostring(idA),
+            }
+          end
+        end
       end
     end
   end

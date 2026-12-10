@@ -815,25 +815,18 @@ local function sample_channel_roam_point(rng)
   local safe = SpatialTopology.SAFE_HALF_EXTENT
   local roll = rng.nextFloat()
   if roll < 0.45 then
-    -- 外环发育带：r ∈ [76, 94]，裁剪在安全区内
-    local angle = rng.nextFloat() * (2.0 * pi)
-    local r = SpatialTopology.OUTER_RING.minRadius
-      + rng.nextFloat() * (SpatialTopology.OUTER_RING.maxRadius - SpatialTopology.OUTER_RING.minRadius)
-    local rx = clamp(cos(angle) * r, -safe, safe)
-    local rz = clamp(sin(angle) * r, -safe, safe)
-    return rx, rz
+    -- 外环发育带：面积均匀 sqrt 分布，裁剪在安全区内
+    local rx, rz = SpatialTopology.sample_outer_ring_xz(rng.nextFloat(), rng.nextFloat())
+    return clamp(rx, -safe, safe), clamp(rz, -safe, safe)
   elseif roll < 0.80 then
-    -- 18m 十字主干道（主 Quad 外 |coord| ∈ [26, 90]）
-    local halfW = SpatialTopology.CROSS_CORRIDORS.halfWidth - 1.0
-    local inner = SpatialTopology.CROSS_CORRIDORS.innerClear
-    local outer = safe - 4.0
-    local along = inner + rng.nextFloat() * (outer - inner)
-    local sign = (rng.nextInt(0, 1) == 0) and 1.0 or -1.0
-    local lateral = (rng.nextFloat() * 2.0 - 1.0) * halfW
-    if rng.nextInt(0, 1) == 0 then
-      return lateral, sign * along
-    end
-    return sign * along, lateral
+    -- 18m 十字主干道（主 Quad 外 |coord| ∈ [26, 94]）
+    local cx, cz = SpatialTopology.sample_cross_corridor_xz(
+      rng.nextFloat(),
+      rng.nextFloat(),
+      rng.nextFloat(),
+      rng.nextFloat()
+    )
+    return clamp(cx, -safe, safe), clamp(cz, -safe, safe)
   else
     -- 宽坡入口锚点附近
     local entries = AiConfig.RAMP_ENTRIES
@@ -876,7 +869,8 @@ end
 
 local function find_nearest_ramp_entry(sx, sz)
   local entries = AiConfig.RAMP_ENTRIES
-  local bestX, bestZ = 0.0, -26.0
+  local first = entries[1]
+  local bestX, bestZ = first and first.x or 35.5, first and first.z or 0.0
   local bestD2 = 1e18
   for i = 1, #entries do
     local e = entries[i]

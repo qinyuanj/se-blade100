@@ -4,9 +4,23 @@
 local SpatialTopology = {}
 
 local abs = math.abs
+local sqrt = math.sqrt
+local cos = math.cos
+local sin = math.sin
+local TWO_PI = math.pi * 2.0
 
 local EPS = 1e-6
 local RAY_EPS = 1e-9
+
+local function clamp01(r)
+  if r == nil or r < 0.0 then
+    return 0.0
+  end
+  if r >= 1.0 then
+    return 1.0 - 1e-12
+  end
+  return r
+end
 
 -- ============================================================
 -- 1. 全局边界与 Batch 0 锁定标高
@@ -49,6 +63,43 @@ SpatialTopology.CROSS_CORRIDORS = {
   halfWidth = 9.0,
   innerClear = 26.0,
   outerExtent = SpatialTopology.SAFE_HALF_EXTENT,
+}
+
+local OUTER_MIN_R_SQ = SpatialTopology.OUTER_RING.minRadius * SpatialTopology.OUTER_RING.minRadius
+local OUTER_MAX_R_SQ = SpatialTopology.OUTER_RING.maxRadius * SpatialTopology.OUTER_RING.maxRadius
+local CORRIDOR_HALF_WIDTH = SpatialTopology.CROSS_CORRIDORS.halfWidth
+local CORRIDOR_INNER = SpatialTopology.CROSS_CORRIDORS.innerClear
+local CORRIDOR_OUTER = SpatialTopology.CROSS_CORRIDORS.outerExtent
+
+-- 有效宽坡入口单一真源（仅包含真实宽坡入口，不含主 Quad 南北攀爬墙）
+SpatialTopology.RAMP_ENTRIES = {
+  { id = "main_east_ramp", x = 35.5, z = 0.0, zone = "main_quad" },
+  { id = "main_west_ramp", x = -35.5, z = 0.0, zone = "main_quad" },
+  { id = "ne_south_ramp", x = 54.0, z = -39.0, zone = "ne_quad" },
+  { id = "nw_east_ramp", x = -39.0, z = -54.0, zone = "nw_quad" },
+  { id = "se_west_ramp", x = 39.0, z = 54.0, zone = "se_quad" },
+  { id = "sw_east_ramp", x = -39.0, z = 54.0, zone = "sw_quad" },
+}
+
+-- 高层楼面有效承重支撑矩形（与 Batch 1/2 物理灰盒一致，供 L1/L2 掉落物防悬空约束使用）
+SpatialTopology.FLOOR_SUPPORTS = {
+  L1 = {
+    -- 中央主 Quad L1 环廊四边
+    { id = "main_l1_n", minX = -26.0, maxX = 26.0, minZ = -26.0, maxZ = -18.0 },
+    { id = "main_l1_s", minX = -26.0, maxX = 26.0, minZ = 18.0, maxZ = 26.0 },
+    { id = "main_l1_w", minX = -26.0, maxX = -18.0, minZ = -18.0, maxZ = 18.0 },
+    { id = "main_l1_e", minX = 18.0, maxX = 26.0, minZ = -18.0, maxZ = 18.0 },
+    -- 四个卫星区 L1 台面
+    { id = "ne_l1", minX = 39.0, maxX = 69.0, minZ = -69.0, maxZ = -39.0 },
+    { id = "nw_l1", minX = -69.0, maxX = -39.0, minZ = -69.0, maxZ = -39.0 },
+    { id = "se_l1", minX = 39.0, maxX = 69.0, minZ = 39.0, maxZ = 69.0 },
+    { id = "sw_l1", minX = -69.0, maxX = -39.0, minZ = 39.0, maxZ = 69.0 },
+  },
+  L2 = {
+    -- 中央王座与西侧起跳台
+    { id = "main_l2_throne", minX = -7.0, maxX = 7.0, minZ = -7.0, maxZ = 7.0 },
+    { id = "main_l2_west_pad", minX = -22.0, maxX = -15.0, minZ = -5.0, maxZ = 5.0 },
+  },
 }
 
 -- ============================================================
@@ -259,6 +310,97 @@ function SpatialTopology.is_in_cross_corridor(x, z)
     return true
   end
   return false
+end
+
+---外环发育带面积均匀采样（输入两个 [0, 1) 随机数，零 math.random 依赖）
+function SpatialTopology.sample_outer_ring_xz(u1, u2)
+  local u = clamp01(u1)
+  local ang = clamp01(u2) * TWO_PI
+  local r = sqrt(OUTER_MIN_R_SQ + u * (OUTER_MAX_R_SQ - OUTER_MIN_R_SQ))
+  return cos(ang) * r, sin(ang) * r
+end
+
+---18m 十字主干道均匀采样（输入四个 [0, 1) 随机数，零 math.random 依赖）
+function SpatialTopology.sample_cross_corridor_xz(uAxis, uSign, uLong, uLat)
+  local along = CORRIDOR_INNER + clamp01(uLong) * (CORRIDOR_OUTER - CORRIDOR_INNER)
+  local sign = (clamp01(uSign) < 0.5) and -1.0 or 1.0
+  local lateral = (clamp01(uLat) * 2.0 - 1.0) * CORRIDOR_HALF_WIDTH
+  if clamp01(uAxis) < 0.5 then
+    return lateral, sign * along
+  end
+  return sign * along, lateral
+end
+
+-- 高台支撑判定高度阈值（兼容 SPAWN_DEFAULT_Y = 2.0 的 L0 地面高度，避免误判为 L1）
+local L1_SUPPORT_MIN_Y = SpatialTopology.L1_Y - 0.5
+local L2_SUPPORT_MIN_Y = SpatialTopology.L2_Y - 0.5
+
+---判断点 (x, y, z) 是否落在对应楼层的有效承重支撑范围内（向内缩进 margin）。
+---L0 只要在 SAFE_HALF_EXTENT 内即受支撑；L1/L2 需落在 FLOOR_SUPPORTS 任一矩形内缩 margin 范围内。
+function SpatialTopology.is_point_supported(x, y, z, margin)
+  local m = margin or 0.0
+  if m < 0.0 then
+    m = 0.0
+  end
+  local yy = y or 0.0
+  if yy < L1_SUPPORT_MIN_Y then
+    local limit = SpatialTopology.SAFE_HALF_EXTENT - m
+    return abs(x) <= limit and abs(z) <= limit, nil
+  end
+  local list = (yy < L2_SUPPORT_MIN_Y) and SpatialTopology.FLOOR_SUPPORTS.L1 or SpatialTopology.FLOOR_SUPPORTS.L2
+  for i = 1, #list do
+    local rect = list[i]
+    if x >= (rect.minX + m) and x <= (rect.maxX - m)
+      and z >= (rect.minZ + m) and z <= (rect.maxZ - m)
+    then
+      return true, rect
+    end
+  end
+  return false, nil
+end
+
+---将 (x, z) 钳制到对应楼层最近的 FLOOR_SUPPORTS 矩形内（内缩 margin），用于高台边缘掉落物安全回退。
+function SpatialTopology.clamp_to_floor_support(x, y, z, margin)
+  local m = margin or 0.0
+  if m < 0.0 then
+    m = 0.0
+  end
+  local yy = y or 0.0
+  if yy < L1_SUPPORT_MIN_Y then
+    local limit = SpatialTopology.SAFE_HALF_EXTENT - m
+    local cx = x < -limit and -limit or (x > limit and limit or x)
+    local cz = z < -limit and -limit or (z > limit and limit or z)
+    return cx, cz
+  end
+  local list = (yy < L2_SUPPORT_MIN_Y) and SpatialTopology.FLOOR_SUPPORTS.L1 or SpatialTopology.FLOOR_SUPPORTS.L2
+  local bestX, bestZ = x, z
+  local bestDistSq = nil
+  for i = 1, #list do
+    local rect = list[i]
+    local minX = rect.minX + m
+    local maxX = rect.maxX - m
+    if minX > maxX then
+      local mid = (rect.minX + rect.maxX) * 0.5
+      minX, maxX = mid, mid
+    end
+    local minZ = rect.minZ + m
+    local maxZ = rect.maxZ - m
+    if minZ > maxZ then
+      local mid = (rect.minZ + rect.maxZ) * 0.5
+      minZ, maxZ = mid, mid
+    end
+    local cx = x < minX and minX or (x > maxX and maxX or x)
+    local cz = z < minZ and minZ or (z > maxZ and maxZ or z)
+    local dx = cx - x
+    local dz = cz - z
+    local d2 = dx * dx + dz * dz
+    if bestDistSq == nil or d2 < bestDistSq then
+      bestDistSq = d2
+      bestX = cx
+      bestZ = cz
+    end
+  end
+  return bestX, bestZ
 end
 
 ---判断点 (x, y, z)（带水平安全外扩 pad）是否落入任意垂直重叠的静态障碍 AABB。

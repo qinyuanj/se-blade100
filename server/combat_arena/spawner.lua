@@ -8,11 +8,6 @@ local abs = math.abs
 local max = math.max
 local min = math.min
 local ceil = math.ceil
-local floor = math.floor
-local sqrt = math.sqrt
-local cos = math.cos
-local sin = math.sin
-local TWO_PI = math.pi * 2.0
 
 local SAFE_HALF_EXTENT = Config.SAFE_HALF_EXTENT
 local SAFE_SPAN = SAFE_HALF_EXTENT * 2.0
@@ -36,12 +31,6 @@ local ICE_KIND_RARE = Config.ICE_KIND.RARE
 local ICE_MIN_BLOCK_DIST_SQ = Config.ICE_MIN_BLOCK_DIST * Config.ICE_MIN_BLOCK_DIST
 local ICE_MIN_PLAYER_DIST_SQ = Config.ICE_MIN_PLAYER_DIST * Config.ICE_MIN_PLAYER_DIST
 local ICE_SPAWN_MAX_ATTEMPTS = Config.ICE_SPAWN_MAX_ATTEMPTS
-
-local OUTER_MIN_R_SQ = SpatialTopology.OUTER_RING.minRadius * SpatialTopology.OUTER_RING.minRadius
-local OUTER_MAX_R_SQ = SpatialTopology.OUTER_RING.maxRadius * SpatialTopology.OUTER_RING.maxRadius
-local CORRIDOR_HALF_WIDTH = SpatialTopology.CROSS_CORRIDORS.halfWidth
-local CORRIDOR_INNER = SpatialTopology.CROSS_CORRIDORS.innerClear
-local CORRIDOR_OUTER = SpatialTopology.CROSS_CORRIDORS.outerExtent
 
 -- 展平的三层策展 POI 锚点池（L2 -> L1 -> L0）
 local ALL_POI_ANCHORS = {}
@@ -68,24 +57,11 @@ local function clamp01(r)
 end
 
 local function sample_outer_ring_xz(randFn)
-  local u = clamp01(randFn())
-  local ang = clamp01(randFn()) * TWO_PI
-  local r = sqrt(OUTER_MIN_R_SQ + u * (OUTER_MAX_R_SQ - OUTER_MIN_R_SQ))
-  return cos(ang) * r, sin(ang) * r
+  return SpatialTopology.sample_outer_ring_xz(randFn(), randFn())
 end
 
 local function sample_cross_corridor_xz(randFn)
-  local arm = floor(clamp01(randFn()) * 4)
-  local along = CORRIDOR_INNER + clamp01(randFn()) * (CORRIDOR_OUTER - CORRIDOR_INNER)
-  local across = (clamp01(randFn()) * 2.0 - 1.0) * CORRIDOR_HALF_WIDTH
-  if arm == 0 then
-    return across, -along
-  elseif arm == 1 then
-    return across, along
-  elseif arm == 2 then
-    return -along, across
-  end
-  return along, across
+  return SpatialTopology.sample_cross_corridor_xz(randFn(), randFn(), randFn(), randFn())
 end
 
 local function sample_safe_l0_xz(randFn, pad)

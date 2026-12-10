@@ -108,9 +108,10 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
     local yPlane = ((h.sA.y or 0.0) + (h.sB.y or 0.0)) * 0.5
     local contactX = h.cx ~= nil and h.cx or ((h.sA.x + h.sB.x) * 0.5)
     local contactZ = h.cz ~= nil and h.cz or ((h.sA.z + h.sB.z) * 0.5)
+    -- 仅检测两把刀各自到接触点的射线是否被同层实体障碍阻断：
+    -- 隔墙面对面时必然至少有一把刀穿墙；墙角外开阔区刀尖相碰则合法拼刀。
     local occluded = durA > 0 and durB > 0 and (
-      segment_occluded_2d(h.sA.x, h.sA.z, h.sB.x, h.sB.z, yPlane)
-      or segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yPlane)
+      segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yPlane)
       or segment_occluded_2d(h.sB.x, h.sB.z, contactX, contactZ, yPlane)
     )
     if durA > 0 and durB > 0 and not occluded then
