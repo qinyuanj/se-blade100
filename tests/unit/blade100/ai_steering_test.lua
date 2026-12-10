@@ -183,7 +183,7 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
         isRedName = targetIsRedName,
       })
       local botSnap = make_snap(bot, 0.0, 0.0)
-      local targetSnap = make_snap(target, 3.4, 0.0)
+      local targetSnap = make_snap(target, 2.4, 0.0)
       targetSnap.rOut = nil
       assert.is_near(targetIsRedName and 0.9 or 0.6, targetSnap.bodyRadius, 1e-9)
       local world = make_world({ snaps = { botSnap, targetSnap } })

@@ -1525,7 +1525,7 @@ end
 function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
   killer.health = killer.stats.maxHealth
   local upgradeType = self.leaderboardStore:roll_bounty_upgrade(self.host.rand)
-  local outcome = self:_apply_upgrade_and_sync(killer, upgradeType, now)
+  local outcome = self:_apply_upgrade_and_sync(killer, upgradeType, now, { refillAllBlades = true })
 
   if fxEvents then
     local rewardId = Protocol.UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level"

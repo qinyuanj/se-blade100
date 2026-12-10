@@ -71,7 +71,7 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     assert.are.equal(6.0, p1.stats.walkSpeed)
     assert.are.equal(100, p1.stats.maxHealth)
     assert.are.equal(10, p1.stats.bladeMaxDur)
-    assert.are.equal(3, p1.stats.bladeCount)
+    assert.are.equal(2, p1.stats.bladeCount)
 
     rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.now())
     host:tick_frames(rt, 160, 1 / 30)
@@ -307,7 +307,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 
     local p2 = rt:get_player("p2")
     p2.health = 45
-    p2.blades = { 10, 0, 0 }
+    p2.blades = { 10, 0 }
     rt:_sync_player(p2, host.now())
 
     host:set_rand_seq({ 0.4 })
@@ -316,8 +316,8 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 
     assert.are.equal(Config.PLAYER_STATE.ALIVE, p2.state)
     assert.are.equal(p2.stats.maxHealth, p2.health)
-    assert.same({ 10, 10, 10 }, p2.blades)
-    assert.are.equal(110, p2.stats.bladeSpeedDeg)
+    assert.same({ 10, 10 }, p2.blades)
+    assert.are.equal(90, p2.stats.bladeSpeedDeg)
     assert.are.equal(2, p2.killCount)
     assert.are.equal("p2", rt:get_leader_user_id())
     assert.is_true(host:get_character("p2").attrs.B_IsLeader)
@@ -354,18 +354,18 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     end
     assert.are.equal("p3", rt:get_leader_user_id())
 
-    for _ = 1, 9 do
+    for _ = 1, 10 do
       Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
     p2.health = 50
-    p2.blades = { 100, 0, 0 }
+    p2.blades = { 110, 0 }
     rt:_sync_player(p2, host.now())
     host:set_rand_seq({ 0.0 })
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
 
-    assert.are.equal(10, p2.stats.bladeLevel)
+    assert.are.equal(11, p2.stats.bladeLevel)
     assert.are.equal(p2.stats.maxHealth, p2.health)
-    assert.same({ 100, 100, 100 }, p2.blades)
+    assert.same({ 110, 110 }, p2.blades)
     local lastBounty
     for _, batch in ipairs(host:get_fx_batches()) do
       for _, ev in ipairs(batch) do
@@ -393,14 +393,14 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     leader.isRedName = true
     local hunter = rt:get_player("p2")
     hunter.health = 40
-    hunter.blades = { 10, 0, 0 }
+    hunter.blades = { 10, 0 }
     host:set_rand_seq({ 0.4 })
 
     kill_by_pvp(host, rt, "p2", "p1", { "p3" })
 
     assert.are.equal(hunter.stats.maxHealth, hunter.health)
-    assert.same({ 10, 10, 10 }, hunter.blades)
-    assert.are.equal(110, hunter.stats.bladeSpeedDeg)
+    assert.same({ 10, 10 }, hunter.blades)
+    assert.are.equal(90, hunter.stats.bladeSpeedDeg)
     local sawBounty = false
     local sawShutdown = false
     for _, event in ipairs(host:get_fx_batches()[#host:get_fx_batches()]) do

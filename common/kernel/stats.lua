@@ -115,6 +115,45 @@ function Stats.refill_blades(player)
   return blades
 end
 
+function Stats.repair_one_blade(player)
+  local count = player.stats.bladeCount
+  local maxDur = player.stats.bladeMaxDur
+  local blades = player.blades or {}
+  local bestSlot = nil
+  local bestDur = nil
+
+  for i = 1, count do
+    local dur = blades[i]
+    if dur == nil or dur < 0 then
+      dur = 0
+      blades[i] = 0
+    elseif dur > maxDur then
+      dur = maxDur
+      blades[i] = maxDur
+    end
+    if dur < maxDur then
+      if bestDur == nil or dur < bestDur then
+        bestDur = dur
+        bestSlot = i
+      end
+    end
+  end
+
+  for i = count + 1, #blades do
+    blades[i] = nil
+  end
+
+  if bestSlot ~= nil then
+    blades[bestSlot] = maxDur
+  end
+
+  player.blades = blades
+  if Stats.count_alive_blades(player) > 0 then
+    player.reforgeEnd = 0.0
+  end
+  return bestSlot
+end
+
 function Stats.count_alive_blades(player)
   local alive = 0
   if not player or not player.blades or not player.stats then
@@ -165,6 +204,8 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
   local speedChanged = false
   local healAmount = 0
   local oldMaxHealth = nil
+  local oldCount = player.stats and player.stats.bladeCount or 0
+  local oldMaxDur = player.stats and player.stats.bladeMaxDur or 0
 
   local runKey = UPGRADE_RUN_KEY[upgradeType]
   if runKey then
@@ -208,7 +249,46 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
     healAmount = player.health - beforeHp
   end
 
-  Stats.refill_blades(player)
+  if opts and opts.refillAllBlades then
+    Stats.refill_blades(player)
+  else
+    local newCount = player.stats.bladeCount
+    local newMaxDur = player.stats.bladeMaxDur
+    local blades = player.blades or {}
+    player.blades = blades
+
+    local durDelta = newMaxDur - oldMaxDur
+    if durDelta > 0 then
+      local keepCount = math.min(oldCount, newCount)
+      for i = 1, keepCount do
+        local dur = blades[i]
+        if dur and dur > 0 then
+          blades[i] = math.min(newMaxDur, dur + durDelta)
+        end
+      end
+    end
+
+    if newCount > oldCount then
+      for i = 1, oldCount do
+        if blades[i] == nil or blades[i] < 0 then
+          blades[i] = 0
+        elseif blades[i] > newMaxDur then
+          blades[i] = newMaxDur
+        end
+      end
+      for i = oldCount + 1, newCount do
+        blades[i] = newMaxDur
+      end
+      for i = newCount + 1, #blades do
+        blades[i] = nil
+      end
+      if Stats.count_alive_blades(player) > 0 then
+        player.reforgeEnd = 0.0
+      end
+    else
+      Stats.repair_one_blade(player)
+    end
+  end
 
   return {
     upgradeType = upgradeType,
