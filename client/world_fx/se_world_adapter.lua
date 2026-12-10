@@ -396,6 +396,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local snapByUnit = setmetatable({}, { __mode = "k" })
   local bladeStateCache = {}
   local heldStateCache = {}
+  local debugMarkerStateCache = {}
   local activeRedNameBadges = {}
 
   local hostDisposed = false
@@ -1095,6 +1096,15 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
           host.remove_red_name_badge(userId)
         end
       end
+      for unit in pairs(debugMarkerStateCache) do
+        if unit ~= nil then
+          if unit.Destroy then
+            pcall(unit.Destroy, unit)
+          else
+            pcall(function() unit.ModelVisible = false end)
+          end
+        end
+      end
       hostDisposed = true
       clientHostTree:dispose()
       worldDock = nil
@@ -1114,6 +1124,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     trackedDropByKey = {}
     bladeStateCache = {}
     heldStateCache = {}
+    debugMarkerStateCache = {}
     activeRedNameBadges = {}
     cachedDummyContainer = nil
     cachedBotContainer = nil
@@ -1552,6 +1563,60 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
 
   function host.hide_held_unit(unit)
     local cache = heldStateCache[unit]
+    if cache then
+      cache.visible = false
+    end
+    unit.ModelVisible = false
+  end
+
+  function host.create_debug_marker_unit()
+    if hostDisposed or not World or not World.CreateUnit then
+      return nil
+    end
+    local unit = World:CreateUnit("RenderUnit", {
+      ModelVisible = false,
+      CastShadow = false,
+      ModelAlpha = 0.65,
+    })
+    if unit ~= nil then
+      debugMarkerStateCache[unit] = { visible = false }
+    end
+    return unit
+  end
+
+  function host.update_debug_marker_unit(unit, x, y, z, sx, sy, sz, r, gVal, b)
+    if unit == nil then
+      return
+    end
+    local cache = debugMarkerStateCache[unit]
+    if not cache then
+      cache = {}
+      debugMarkerStateCache[unit] = cache
+    end
+    if cache.visible ~= true then
+      unit.ModelVisible = true
+      cache.visible = true
+    end
+    if vec3New and (cache.sx ~= sx or cache.sy ~= sy or cache.sz ~= sz) then
+      unit.Scale = vec3New(sx, sy, sz)
+      cache.sx, cache.sy, cache.sz = sx, sy, sz
+    end
+    if color3FromRGB and r ~= nil and (cache.r ~= r or cache.g ~= gVal or cache.b ~= b) then
+      unit.ModelColor1 = color3FromRGB(r, gVal, b)
+      cache.r, cache.g, cache.b = r, gVal, b
+    end
+    if useFastHeldCFrame then
+      unit:PivotTo(cframeNew(x, y, z))
+    elseif cframeNew and vec3New then
+      unit:PivotTo(cframeNew(vec3New(x, y, z)))
+    end
+  end
+
+  function host.hide_debug_marker_unit(unit)
+    if unit == nil then
+      return
+    end
+    local cache = debugMarkerStateCache[unit]
     if cache then
       cache.visible = false
     end

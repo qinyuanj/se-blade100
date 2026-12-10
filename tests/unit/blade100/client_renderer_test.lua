@@ -1219,4 +1219,112 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     r2:on_combat_fx({ type = "player_kill", killerId = "ghost_uid", victimId = "e2" }, 2.0)
     assert.is_false(r2:is_hitstop_active(2.0))
   end)
+
+  it("逻辑半径与刀尖 Debug Visualization 默认关闭零分配；开启后精确对齐逻辑外径 rOut、刀尖与拼刀接触点并在关闭时全量回收复用", function()
+    local snap = make_alive_snapshot("p1", 10.0, -4.0, 0.0, math.rad(90))
+    snap.attrs.B_Count = 3
+    snap.attrs.B_Mask = 5 -- slot 0 与 slot 2 存活
+    snap.attrs.B_Len = 4.5
+    snap.attrs.B_BodyRadius = 0.6
+
+    local cHost = make_fake_client_host({
+      start_time = 1.0,
+      local_pos = { x = 10.0, y = 2.0, z = -4.0 },
+      snapshots = { snap },
+    })
+
+    local debugUnits = {}
+    cHost.create_debug_marker_unit = function()
+      local u = { id = #debugUnits + 1, visible = false }
+      debugUnits[#debugUnits + 1] = u
+      return u
+    end
+    cHost.update_debug_marker_unit = function(u, x, y, z, sx, sy, sz, r, g, b)
+      u.visible = true
+      u.x, u.y, u.z = x, y, z
+      u.sx, u.sy, u.sz = sx, sy, sz
+      u.r, u.g, u.b = r, g, b
+    end
+    cHost.hide_debug_marker_unit = function(u)
+      u.visible = false
+    end
+
+    local renderer = BladeRenderer.new(cHost)
+    assert.is_false(renderer:is_hitbox_debug_enabled())
+    renderer:on_frame()
+    assert.are.equal(0, #debugUnits)
+
+    renderer:set_hitbox_debug_enabled(true)
+    assert.is_true(renderer:is_hitbox_debug_enabled())
+    renderer:on_frame()
+
+    -- 1 个中心点 + 16 个外圈点 + 2 个存活刀尖 = 19 个可见标点
+    local visibleTips = {}
+    local visibleRing = {}
+    local visibleCount = 0
+    for _, u in ipairs(debugUnits) do
+      if u.visible then
+        visibleCount = visibleCount + 1
+        if u.r == 255 and u.g == 225 and u.b == 45 then
+          visibleTips[#visibleTips + 1] = u
+        elseif u.r == 40 and u.g == 240 and u.b == 160 then
+          visibleRing[#visibleRing + 1] = u
+        end
+      end
+    end
+    assert.are.equal(19, visibleCount)
+    assert.are.equal(16, #visibleRing)
+    assert.are.equal(2, #visibleTips)
+
+    -- 校验每个外圈标点到玩家中心距离严格等于逻辑 rOut = bodyRadius + bladeLength
+    local expectedROut = 0.6 + 4.5
+    local expectedY = 2.0 + Config.BLADE_HEIGHT_OFFSET
+    for _, u in ipairs(visibleRing) do
+      local dist = math.sqrt((u.x - 10.0) ^ 2 + (u.z + 4.0) ^ 2)
+      assert.is_near(expectedROut, dist, 1e-6)
+      assert.is_near(expectedY, u.y, 1e-6)
+    end
+
+    -- 校验逻辑刀尖坐标与服务端 Geometry.blade_segment 精确一致，且尺寸覆盖 2 * contactOffset
+    local baseTheta = Geometry.base_angle(Geometry.create_anchor(0.0, 0.0, math.rad(90)), 1.0)
+    local seg0 = Geometry.blade_segment(10.0, 2.0, -4.0, Geometry.slot_angle(baseTheta, 0, 3), 0.6, 4.5)
+    local seg2 = Geometry.blade_segment(10.0, 2.0, -4.0, Geometry.slot_angle(baseTheta, 2, 3), 0.6, 4.5)
+    assert.is_near(seg0.outX, visibleTips[1].x, 1e-6)
+    assert.is_near(seg0.outZ, visibleTips[1].z, 1e-6)
+    assert.is_near(seg2.outX, visibleTips[2].x, 1e-6)
+    assert.is_near(seg2.outZ, visibleTips[2].z, 1e-6)
+    assert.is_true(visibleTips[1].sx >= Config.BLADE_CLASH_CONTACT_OFFSET * 2.0 - 1e-9)
+
+    -- 收到 blade_clash FX 后标出 Contact Manifold 接触点，TTL 过期后自动隐藏回收
+    renderer:on_combat_fx({ type = "blade_clash", x = 15.1, y = expectedY, z = -4.0 }, 1.0)
+    renderer:on_frame()
+    local clashMarkers = 0
+    for _, u in ipairs(debugUnits) do
+      if u.visible and u.r == 255 and u.g == 60 and u.b == 220 then
+        clashMarkers = clashMarkers + 1
+        assert.is_near(15.1, u.x, 1e-6)
+        assert.is_near(-4.0, u.z, 1e-6)
+      end
+    end
+    assert.are.equal(1, clashMarkers)
+    local peakCreated = #debugUnits
+    assert.are.equal(20, peakCreated)
+
+    cHost:set_time(2.0)
+    renderer:on_frame()
+    local afterExpireVisible = 0
+    for _, u in ipairs(debugUnits) do
+      if u.visible then afterExpireVisible = afterExpireVisible + 1 end
+    end
+    assert.are.equal(19, afterExpireVisible)
+
+    -- 关闭后全部隐藏，再开启零分配复用对象池
+    renderer:set_hitbox_debug_enabled(false)
+    for _, u in ipairs(debugUnits) do
+      assert.is_false(u.visible)
+    end
+    renderer:set_hitbox_debug_enabled(true)
+    renderer:on_frame()
+    assert.are.equal(peakCreated, #debugUnits)
+  end)
 end)
