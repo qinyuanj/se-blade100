@@ -150,6 +150,93 @@ local function make_mock_client_env()
   }
 end
 
+local function start_multi_kill_client()
+  local env, driver = make_mock_client_env()
+  local localSounds = {}
+  local shakes = {}
+  local soundService = {
+    PlayLocalSound = function(_, audioId, volume, speed)
+      localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
+    end,
+  }
+  local cameraService = {
+    ShakeCamera = function(_, player, shakeType, amplitude, duration, curve)
+      shakes[#shakes + 1] = {
+        userId = player and player.UserId or nil,
+        shakeType = shakeType,
+        amplitude = amplitude,
+        duration = duration,
+        curve = curve,
+      }
+    end,
+  }
+  local getService = env.game.GetService
+  env.game.GetService = function(self, name)
+    if name == "SoundService" then return soundService end
+    if name == "CameraService" then return cameraService end
+    return getService(self, name)
+  end
+  driver.set_players({
+    {
+      UserId = "local",
+      Character = {
+        GetPosition = function() return make_vec3(0, 2, 0) end,
+        GetAttribute = function() return nil end,
+      },
+    },
+  })
+
+  local onFxCb = nil
+  local frameCb = nil
+  ClientInit.start({
+    env = env,
+    disableCoreGui = function() end,
+    bindRemoteEvents = function(_, onFx) onFxCb = onFx end,
+    bindFrameUpdate = function(fn) frameCb = fn end,
+  })
+
+  return {
+    localSounds = localSounds,
+    shakes = shakes,
+    units = driver.get_units(),
+    at = function(now)
+      driver.set_time(now)
+      frameCb()
+    end,
+    emit_events = function(events)
+      onFxCb({ events = events })
+    end,
+    emit_kill = function(count, opts)
+      local event = {
+        type = "player_kill",
+        killerId = "local",
+        victimId = "victim" .. tostring(count),
+        isMutualKill = false,
+        multiKillCount = count,
+        suppressMultiKillPresentation = false,
+        x = 3.0,
+        y = 2.0,
+        z = 0.0,
+      }
+      for key, value in pairs(opts or {}) do
+        event[key] = value
+      end
+      onFxCb({ events = { event } })
+    end,
+  }
+end
+
+local function new_sound_units(units, firstIndex)
+  local result = {}
+  for i = firstIndex, #units do
+    local unit = units[i]
+    if unit._raw.unitType == "SoundUnit" then
+      result[#result + 1] = unit
+    end
+  end
+  return result
+end
+
 describe("blade100 dynamic assets & P0 FxPlayer", function()
   after_each(function()
     ClientInit.Destroy()
@@ -677,6 +764,220 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(VisualAssets.FX_ASSETS.ice_hit.ambientVolume, createdSfx[#createdSfx].volume)
     assert.are.equal(1, #fxPlayer.generalEffectPool)
     assert.are.equal(VisualAssets.FX_IMPORTANCE.NEARBY, fxPlayer.generalEffectPool[1].importance)
+  end)
+
+  it("Multi-Kill 通过 Client Bootstrap 以档位音效替代单杀音效并保留受抑制事件的世界特效", function()
+    local fx = start_multi_kill_client()
+
+    fx.at(1.0)
+    fx.emit_kill(1)
+    local singleSounds = new_sound_units(fx.units, 1)
+    assert.are.equal(1, #singleSounds)
+    assert.are.equal("official://audio/5331", singleSounds[1]._raw.props.SoundId)
+    assert.are.equal("3D", singleSounds[1]._raw.props.SoundType)
+    assert.are.equal(0, #fx.localSounds)
+
+    local expectedByCount = {
+      [2] = "official://audio/7531",
+      [3] = "official://audio/7532",
+      [4] = "official://audio/7533",
+    }
+    for count = 2, 4 do
+      local firstNewUnit = #fx.units + 1
+      fx.at(count)
+      fx.emit_kill(count)
+      local sounds = new_sound_units(fx.units, firstNewUnit)
+      assert.are.equal(1, #sounds)
+      assert.are.equal(expectedByCount[count], sounds[1]._raw.props.SoundId)
+      assert.are.equal("2D", sounds[1]._raw.props.SoundType)
+      assert.are.equal(0, #fx.localSounds, "多杀不得叠加 5331")
+      assert.are.equal(1, sounds[1]._raw.plays)
+    end
+
+    local firstSuppressedUnit = #fx.units + 1
+    fx.at(5.0)
+    fx.emit_kill(3, { suppressMultiKillPresentation = true })
+    assert.are.equal(0, #new_sound_units(fx.units, firstSuppressedUnit))
+    assert.are.equal(0, #fx.localSounds)
+    local suppressedEffect = fx.units[firstSuppressedUnit]
+    assert.are.equal("EffectUnit", suppressedEffect._raw.unitType)
+    assert.are.equal("official://effect/2032", suppressedEffect._raw.props.EffectId)
+
+    local firstMutualUnit = #fx.units + 1
+    fx.at(6.0)
+    fx.emit_kill(4, { isMutualKill = true, suppressMultiKillPresentation = true })
+    local mutualSounds = new_sound_units(fx.units, firstMutualUnit)
+    assert.are.equal(1, #mutualSounds)
+    assert.are.equal("official://audio/5331", mutualSounds[1]._raw.props.SoundId)
+    assert.are.equal("3D", mutualSounds[1]._raw.props.SoundType)
+    assert.are.equal(0, #fx.localSounds)
+    local mutualEffect = fx.units[firstMutualUnit]
+    assert.are.equal("EffectUnit", mutualEffect._raw.unitType)
+    assert.are.equal("official://effect/2073", mutualEffect._raw.props.EffectId)
+  end)
+
+  it("Multi-Kill 专用单槽在升档与连续 5+ 时停止旧音效并刷新可配置复合庆祝 cue", function()
+    local fx = start_multi_kill_client()
+
+    fx.at(1.0)
+    fx.emit_kill(2)
+    local doubleUnit = fx.units[#fx.units]
+    assert.are.equal("official://audio/7531", doubleUnit._raw.props.SoundId)
+
+    fx.at(1.1)
+    fx.emit_kill(3)
+    local tripleUnit = fx.units[#fx.units]
+    assert.are.equal("official://audio/7532", tripleUnit._raw.props.SoundId)
+    assert.are.equal(1, doubleUnit._raw.stops)
+    assert.is_true(doubleUnit._raw.destroyed)
+
+    fx.at(1.2)
+    fx.emit_kill(5)
+    local firstPentaPrimary = fx.units[#fx.units - 1]
+    local firstPentaSecondary = fx.units[#fx.units]
+    assert.are.equal("official://audio/7533", firstPentaPrimary._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", firstPentaSecondary._raw.props.SoundId)
+    assert.are.equal(1, tripleUnit._raw.stops)
+    assert.is_true(tripleUnit._raw.destroyed)
+
+    fx.at(1.3)
+    fx.emit_kill(6)
+    local refreshedPrimary = fx.units[#fx.units - 1]
+    local refreshedSecondary = fx.units[#fx.units]
+    assert.are.equal("official://audio/7533", refreshedPrimary._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", refreshedSecondary._raw.props.SoundId)
+    assert.are_not.equal(firstPentaPrimary, refreshedPrimary)
+    assert.are.equal(1, firstPentaPrimary._raw.stops)
+    assert.are.equal(1, firstPentaSecondary._raw.stops)
+    assert.is_true(firstPentaPrimary._raw.destroyed)
+    assert.is_true(firstPentaSecondary._raw.destroyed)
+
+    local audio = VisualAssets.MULTI_KILL.TIERS[4].audio
+    local oldPrimary, oldSecondary = audio.primaryAudioId, audio.secondaryAudioId
+    audio.primaryAudioId = "custom://voice/five-kill"
+    audio.secondaryAudioId = nil
+    local ok, err = pcall(function()
+      local firstCustomUnit = #fx.units + 1
+      fx.at(1.4)
+      fx.emit_kill(7)
+      local customSounds = new_sound_units(fx.units, firstCustomUnit)
+      assert.are.equal(1, #customSounds)
+      assert.are.equal("custom://voice/five-kill", customSounds[1]._raw.props.SoundId)
+      assert.are.equal(1, refreshedPrimary._raw.stops)
+      assert.are.equal(1, refreshedSecondary._raw.stops)
+    end)
+    audio.primaryAudioId, audio.secondaryAudioId = oldPrimary, oldSecondary
+    assert.is_true(ok, err)
+  end)
+
+  it("Shutdown uses a separate cue channel and delays only its collision with local Multi-Kill audio", function()
+    local fx = start_multi_kill_client()
+    fx.at(3.0)
+    fx.emit_events({
+      {
+        type = "player_kill",
+        killerId = "local",
+        victimId = "red",
+        multiKillCount = 5,
+        suppressMultiKillPresentation = false,
+        x = 3.0,
+        y = 2.0,
+        z = 0.0,
+      },
+      {
+        type = "red_name_shutdown",
+        killerId = "local",
+        victimId = "red",
+        killerName = "Local",
+        victimName = "Red",
+        endedRedNameStreak = 5,
+      },
+    })
+    local immediate = new_sound_units(fx.units, 1)
+    assert.are.equal(2, #immediate)
+    assert.are.equal("official://audio/7533", immediate[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", immediate[2]._raw.props.SoundId)
+    assert.are.equal("official://audio/5150", VisualAssets.FX_ASSETS.red_name_shutdown.audioId)
+
+    local unitCountAfterImmediate = #fx.units
+    fx.at(3.19)
+    assert.are.equal(unitCountAfterImmediate, #fx.units)
+    fx.at(3.2)
+    local delayed = new_sound_units(fx.units, unitCountAfterImmediate + 1)
+    assert.are.equal(1, #delayed)
+    assert.are.equal("official://audio/5150", delayed[1]._raw.props.SoundId)
+    assert.are.equal("2D", delayed[1]._raw.props.SoundType)
+    assert.are.equal(1, delayed[1]._raw.plays)
+    assert.are.equal(0, immediate[1]._raw.stops)
+    assert.are.equal(0, immediate[2]._raw.stops)
+
+    fx.at(3.21)
+    fx.emit_kill(6)
+    assert.are.equal(0, delayed[1]._raw.stops)
+    assert.is_false(delayed[1]._raw.destroyed)
+    assert.are.equal(1, immediate[1]._raw.stops)
+    assert.are.equal(1, immediate[2]._raw.stops)
+
+    local solo = start_multi_kill_client()
+    solo.at(8.0)
+    solo.emit_events({
+      { type = "red_name_shutdown", killerId = "other", victimId = "red" },
+    })
+    local soloSounds = new_sound_units(solo.units, 1)
+    assert.are.equal(1, #soloSounds)
+    assert.are.equal("official://audio/5150", soloSounds[1]._raw.props.SoundId)
+
+    local mutual = start_multi_kill_client()
+    mutual.at(10.0)
+    mutual.emit_events({
+      {
+        type = "player_kill",
+        killerId = "local",
+        victimId = "red",
+        multiKillCount = 5,
+        suppressMultiKillPresentation = true,
+        isMutualKill = true,
+        x = 3.0,
+        y = 2.0,
+        z = 0.0,
+      },
+      { type = "red_name_shutdown", killerId = "local", victimId = "red" },
+    })
+    local mutualSounds = new_sound_units(mutual.units, 1)
+    assert.are.equal(2, #mutualSounds)
+    assert.are.equal("official://audio/5331", mutualSounds[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5150", mutualSounds[2]._raw.props.SoundId)
+  end)
+
+  it("Multi-Kill 镜头冲击逐档轻微增强且有界，单杀与受抑制击杀保持原基线", function()
+    local amplitudes = {}
+    for count = 1, 5 do
+      local fx = start_multi_kill_client()
+      fx.at(10.0)
+      fx.emit_kill(count)
+      assert.are.equal(1, #fx.shakes)
+      amplitudes[count] = fx.shakes[1].amplitude
+    end
+
+    local baseline = VisualAssets.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE
+      * VisualAssets.COMBAT_JUICE.TRAUMA_GAIN.player_kill
+      * VisualAssets.COMBAT_JUICE.TRAUMA_GAIN.player_kill
+    assert.is_near(baseline, amplitudes[1], 1e-6)
+    assert.is_true(amplitudes[2] > amplitudes[1])
+    assert.is_true(amplitudes[3] > amplitudes[2])
+    assert.is_true(amplitudes[4] > amplitudes[3])
+    assert.is_near(amplitudes[4], amplitudes[5], 1e-6)
+    assert.is_true(amplitudes[5] <= VisualAssets.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE)
+
+    local suppressed = start_multi_kill_client()
+    suppressed.at(10.0)
+    suppressed.emit_kill(5, { suppressMultiKillPresentation = true })
+    assert.is_near(baseline, suppressed.shakes[1].amplitude, 1e-6)
+
+    local mutual = start_multi_kill_client()
+    mutual.at(10.0)
+    mutual.emit_kill(5, { isMutualKill = true, suppressMultiKillPresentation = true })
+    assert.is_near(baseline, mutual.shakes[1].amplitude, 1e-6)
   end)
 
   it("Trauma 相机震屏：仅本地增伤累加并钳制 [0, 1]，振幅服从 trauma^2 且随时间衰减归零", function()

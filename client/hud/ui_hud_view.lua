@@ -61,6 +61,8 @@ local HIGH_PRIO_FX_TYPES = {
   blade_reforge         = true,
   leader_bounty         = true,
   player_kill           = true,
+  red_name_enter        = true,
+  red_name_shutdown     = true,
   keep_respawn_restored = true,
 }
 
@@ -122,10 +124,29 @@ local FX_FORMATTERS = {
   end,
   player_kill = function(ev, localId)
     if is_for_local(ev.killerId, localId) then
-      return ev.msg or (ev.isMutualKill and "同归于尽！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
+      if ev.isMutualKill then
+        return ev.msg or "同归于尽！击杀对手", 1.8, true, "击杀"
+      end
+      if ev.suppressMultiKillPresentation then
+        return nil
+      end
+      local multiKill = VisualAssets.resolve_multi_kill_presentation(ev.multiKillCount)
+      if multiKill then
+        return ev.msg or multiKill.bannerText, 1.8, true, "多杀"
+      end
+      return ev.msg or "击杀对手！", 1.8, true, "击杀"
     elseif is_for_local(ev.victimId, localId) then
       return ev.msg or (ev.isMutualKill and "同归于尽！已阵亡" or "已阵亡！"), 1.8, true, "阵亡"
     end
+  end,
+  red_name_enter = function(ev)
+    local nickname = ev.nickname or ev.killerName or tostring(ev.userId or "")
+    return ev.msg or str_format("红名降临：%s 达成5连杀！", nickname), 1.8, true, "红名"
+  end,
+  red_name_shutdown = function(ev)
+    local killerName = ev.killerName or tostring(ev.killerId or "")
+    local victimName = ev.victimName or tostring(ev.victimId or "")
+    return ev.msg or str_format("%s终结了红名玩家：%s，特此嘉奖", killerName, victimName), 1.8, true, "终结"
   end,
   keep_respawn_restored = function(ev, localId)
     if is_for_local(ev.userId, localId) then
@@ -366,6 +387,8 @@ local function init_instance(self, ctx)
   self._localUserId = ctx.localUserId
   self._bannerExpireAt = nil
   self._bannerRemain = 0
+  self._bannerPriority = 0
+  self._pendingMultiKillBanner = nil
   self._statsExpanded = false
   self._juice = nil
   self.lastHudStats = nil
@@ -1396,6 +1419,26 @@ local function init_instance(self, ctx)
     touchEnabled = false,
     zOrder       = 40,
   })
+  self.nodes.label_multiKill = UiStyle.CreateLabel(world, {
+    parent         = panelCombatHud,
+    name           = "label_multiKill",
+    text           = "",
+    x              = fullW * 0.5,
+    y              = fullH * 0.30,
+    w              = math.max(480, floor(900 * scale + 0.5)),
+    h              = math.max(72, floor(120 * scale + 0.5)),
+    anchor         = { x = 0.5, y = 0.5 },
+    fontSize       = scale_font(44, scale),
+    textColor      = COLOR.FCT_KILL,
+    outlineEnabled = true,
+    outlineColor   = FCT_OUTLINE_COLOR,
+    outlineWidth   = 3,
+    visible        = false,
+    opacity        = 0.0,
+    touchEnabled   = false,
+    zOrder         = 50,
+  }, api)
+
   self.nodes.fctLabels = {}
   local fctW = math.max(120, floor(240 * scale + 0.5))
   local fctH = math.max(24, floor(48 * scale + 0.5))
@@ -1895,6 +1938,39 @@ local function update_mini_board_instance(self, leaderState, boardState, localUs
   set_text(cache, "miniSelfText", nodes.label_miniSelf, selfText)
 end
 
+local function present_fx_banner(self, ev, msg, tagLabel, bannerPriority, tNow)
+  local tagColor = STYLE.CAP_BADGE_COLOR
+  if ev.type == "blade_reforge" then
+    tagColor = STYLE.REFORGE_CRIMSON_COLOR
+  elseif ev.type == "leader_bounty" or ev.type == "player_kill" or ev.type == "red_name_enter" or ev.type == "red_name_shutdown" then
+    tagColor = STYLE.LEADER_RED_COLOR
+  elseif ev.type == "control_applied" then
+    tagColor = STYLE.STUN_AMBER_COLOR
+  end
+
+  set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, true)
+  set_text(self.cache, "fxBannerTag", self.nodes.label_fxBannerTag, tagLabel or "播报")
+  set_color(self.cache, "fxBannerTagColor", self.nodes.badge_fxBannerTag, tagColor, self.api)
+  set_text(self.cache, "fxBannerText", self.nodes.label_fxBanner, msg)
+
+  self._bannerRemain = BANNER_DURATION
+  self._bannerExpireAt = tNow + BANNER_DURATION
+  self._bannerPriority = bannerPriority
+end
+
+local function expire_fx_banner(self, tNow)
+  set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
+  self._bannerExpireAt = nil
+  self._bannerRemain = 0
+  self._bannerPriority = 0
+
+  local pending = self._pendingMultiKillBanner
+  self._pendingMultiKillBanner = nil
+  if pending then
+    present_fx_banner(self, pending.event, pending.msg, pending.tagLabel, pending.priority, tNow)
+  end
+end
+
 local function push_fx_event_instance(self, ev, localUserId, now)
   if not self.initialized or type(ev) ~= "table" then
     return
@@ -1921,22 +1997,24 @@ local function push_fx_event_instance(self, ev, localUserId, now)
   end
 
   if isHighPrio then
-    local tagColor = STYLE.CAP_BADGE_COLOR
-    if ev.type == "blade_reforge" then
-      tagColor = STYLE.REFORGE_CRIMSON_COLOR
-    elseif ev.type == "leader_bounty" or ev.type == "player_kill" then
-      tagColor = STYLE.LEADER_RED_COLOR
-    elseif ev.type == "control_applied" then
-      tagColor = STYLE.STUN_AMBER_COLOR
+    local bannerPriority = 10
+    if ev.type == "red_name_enter" then
+      bannerPriority = 100
+    elseif ev.type == "red_name_shutdown" then
+      bannerPriority = 110
     end
-
-    set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, true)
-    set_text(self.cache, "fxBannerTag", self.nodes.label_fxBannerTag, tagLabel or "播报")
-    set_color(self.cache, "fxBannerTagColor", self.nodes.badge_fxBannerTag, tagColor, self.api)
-    set_text(self.cache, "fxBannerText", self.nodes.label_fxBanner, msg)
-
-    self._bannerRemain = BANNER_DURATION
-    self._bannerExpireAt = tNow + BANNER_DURATION
+    if self.cache.fxBannerVisible and (self._bannerPriority or 0) > bannerPriority then
+      if ev.type == "player_kill" and VisualAssets.resolve_multi_kill_presentation(ev.multiKillCount) then
+        self._pendingMultiKillBanner = {
+          event = ev,
+          msg = msg,
+          tagLabel = tagLabel,
+          priority = bannerPriority,
+        }
+      end
+      return
+    end
+    present_fx_banner(self, ev, msg, tagLabel, bannerPriority, tNow)
     return
   end
 
@@ -1977,9 +2055,7 @@ local function step_instance(self, now, dt)
     tNow = now
     self._lastNow = now
     if self.cache.fxBannerVisible and self._bannerExpireAt ~= nil and now >= self._bannerExpireAt then
-      set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
-      self._bannerExpireAt = nil
-      self._bannerRemain = 0
+      expire_fx_banner(self, now)
     end
   elseif effDt > 0 then
     tNow = (prevNow or 0) + effDt
@@ -1987,8 +2063,7 @@ local function step_instance(self, now, dt)
     if self.cache.fxBannerVisible then
       self._bannerRemain = max(0, (self._bannerRemain or 0) - effDt)
       if self._bannerRemain <= 0 then
-        set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
-        self._bannerExpireAt = nil
+        expire_fx_banner(self, tNow)
       end
     end
   else

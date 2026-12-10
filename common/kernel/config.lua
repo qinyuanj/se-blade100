@@ -47,6 +47,10 @@ Config.GRID_CELL_SIZE = 20.0
 Config.CLASH_SUBSTEPS = 2
 Config.CLASH_HIT_COOLDOWN = 0.10
 Config.HIT_GUARD_DURATION = 0.25
+Config.MULTI_KILL_WINDOW_SECONDS = 8.0
+Config.RED_NAME_KILL_STREAK_THRESHOLD = 5
+Config.RED_NAME_SCALE = 1.5
+Config.SHUTDOWN_EXTRA_DROP_COUNT = 3
 Config.REFORGE_DURATION = 3.0
 Config.LOOT_DROP_UPGRADE_MIN = 1
 Config.LOOT_DROP_UPGRADE_MAX = 6
@@ -260,6 +264,10 @@ Config.ATTRS = {
   IS_LEADER = "B_IsLeader",
   STATE = "B_State",
   REFORGE_END = "B_ReforgeEnd",
+  KILL_STREAK = "B_KillStreak",
+  IS_RED_NAME = "B_IsRedName",
+  BODY_RADIUS = "B_BodyRadius",
+  DISPLAY_NAME = "B_DisplayName",
   DUMMY_ID = "B_DummyId",
   IS_DUMMY = "B_IsDummy",
   DUMMY_PATROL = "B_DummyPatrol",
@@ -548,6 +556,15 @@ Config.FRESNEL_LEADER = {
   b = 60,
   a = 255,
   intensity = 35,
+}
+
+Config.FRESNEL_RED_NAME = {
+  scale = 0.45,
+  r = 120,
+  g = 0,
+  b = 0,
+  a = 255,
+  intensity = 12,
 }
 
 Config.FRESNEL_STUN = {

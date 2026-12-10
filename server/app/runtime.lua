@@ -50,6 +50,148 @@ end
 local TIME_EPS = 1e-9
 local iceCombatCandBuf = {}
 
+local function reset_multi_kill(player)
+  player.multiKillCount = 0
+  player.multiKillExpireAt = 0.0
+end
+
+local function advance_multi_kill_state(state, now)
+  if state.count <= 0 or now > state.expireAt then
+    state.count = 0
+  end
+  state.count = state.count + 1
+  state.expireAt = now + Config.MULTI_KILL_WINDOW_SECONDS
+end
+
+local function record_multi_kill(player, now)
+  local state = {
+    count = player.multiKillCount or 0,
+    expireAt = player.multiKillExpireAt or 0.0,
+  }
+  advance_multi_kill_state(state, now)
+  player.multiKillCount = state.count
+  player.multiKillExpireAt = state.expireAt
+  return {
+    multiKillCount = state.count,
+    suppressMultiKillPresentation = false,
+  }
+end
+
+local function reset_kill_streak(player)
+  player.killStreak = 0
+  player.isRedName = false
+end
+
+local function advance_kill_streak_state(state, isDummy)
+  state.count = state.count + 1
+  local becameRedName = not isDummy
+    and not state.isRedName
+    and state.count >= Config.RED_NAME_KILL_STREAK_THRESHOLD
+  if becameRedName then
+    state.isRedName = true
+  end
+  return becameRedName
+end
+
+local function record_kill_streak(player)
+  local state = {
+    count = player.killStreak or 0,
+    isRedName = player.isRedName == true,
+  }
+  local becameRedName = advance_kill_streak_state(state, player.isDummy)
+  player.killStreak = state.count
+  player.isRedName = state.isRedName
+  return {
+    killStreak = state.count,
+    becameRedName = becameRedName,
+  }
+end
+
+local function append_red_name_entry(fxEvents, killer, killStreak)
+  local nickname = killer.name or tostring(killer.userId)
+  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.RED_NAME_ENTER, {
+    userId = killer.userId,
+    nickname = nickname,
+    killStreak = killStreak,
+    msg = string.format("红名降临：%s 达成5连杀！", nickname),
+  })
+end
+
+local function append_red_name_shutdown(fxEvents, killer, victim, endedRedNameStreak)
+  local killerName = killer.name or tostring(killer.userId)
+  local victimName = victim.name or tostring(victim.userId)
+  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.RED_NAME_SHUTDOWN, {
+    killerId = killer.userId,
+    victimId = victim.userId,
+    killerName = killerName,
+    victimName = victimName,
+    endedRedNameStreak = endedRedNameStreak,
+    msg = string.format("%s终结了红名玩家：%s，特此嘉奖", killerName, victimName),
+  })
+end
+
+local function prepare_multi_kill_batch(deaths, deadIds, now)
+  local events = {}
+  local statesByKiller = {}
+  local finalDeathByKiller = {}
+  for i, death in ipairs(deaths) do
+    local killer = death.killerSnap and death.killerSnap.player or nil
+    local victim = death.victimSnap.player
+    if killer and killer ~= victim then
+      local killerId = killer.userId
+      local state = statesByKiller[killerId]
+      if not state then
+        state = {
+          player = killer,
+          count = killer.multiKillCount or 0,
+          expireAt = killer.multiKillExpireAt or 0.0,
+        }
+        statesByKiller[killerId] = state
+      end
+      advance_multi_kill_state(state, now)
+      events[i] = {
+        killerId = killerId,
+        multiKillCount = state.count,
+        suppressMultiKillPresentation = true,
+      }
+      finalDeathByKiller[killerId] = i
+    end
+  end
+  for i, event in pairs(events) do
+    if not deadIds[event.killerId] and finalDeathByKiller[event.killerId] == i then
+      event.suppressMultiKillPresentation = false
+    end
+  end
+  return events, statesByKiller
+end
+
+local function prepare_kill_streak_batch(deaths, deadIds)
+  local events = {}
+  local statesByKiller = {}
+  for i, death in ipairs(deaths) do
+    local killer = death.killerSnap and death.killerSnap.player or nil
+    local victim = death.victimSnap.player
+    if killer and killer ~= victim then
+      local killerId = killer.userId
+      local state = statesByKiller[killerId]
+      if not state then
+        state = {
+          player = killer,
+          count = killer.killStreak or 0,
+          isRedName = killer.isRedName == true,
+        }
+        statesByKiller[killerId] = state
+      end
+      local becameRedName = advance_kill_streak_state(state, killer.isDummy)
+      events[i] = {
+        killStreak = state.count,
+        becameRedName = becameRedName and not deadIds[killerId] or false,
+      }
+    end
+  end
+  return events, statesByKiller
+end
+
 local function build_fresnel_prop(player, now)
   if player.state ~= Config.PLAYER_STATE.ALIVE then
     return Protocol.fresnel_spec("none")
@@ -58,7 +200,8 @@ local function build_fresnel_prop(player, now)
     player.isLeader == true,
     StateMatrix.is_invulnerable(player, now),
     StateMatrix.is_stunned(player, now),
-    StateMatrix.is_slowed(player, now)
+    StateMatrix.is_slowed(player, now),
+    player.isRedName == true
   )
   return Protocol.fresnel_spec(mode)
 end
@@ -190,6 +333,11 @@ local function build_gm_ports(self)
       self:_sync_player(dummy, now)
     end,
     unregister_dummy = function(dummyUid)
+      local dummy = self.players[dummyUid]
+      if dummy then
+        reset_multi_kill(dummy)
+        reset_kill_streak(dummy)
+      end
       self.players[dummyUid] = nil
       self.dummyCount = math.max(0, (self.dummyCount or 0) - 1)
       if self.botManager then
@@ -422,6 +570,7 @@ function Runtime:_sync_player(player, now)
     walkSpeed = walkSpeed,
     jumpingEnabled = canMove,
     visible = player.state == Config.PLAYER_STATE.ALIVE,
+    scale = player.isRedName == true and Config.RED_NAME_SCALE or 1.0,
     fresnel = build_fresnel_prop(player, now),
   }
   self.host.sync_player(player.userId, attrs, controllerProps)
@@ -446,6 +595,8 @@ function Runtime:_send_respawn_state(player, now, extra)
 end
 
 function Runtime:_spawn_into_arena(player, now)
+  reset_multi_kill(player)
+  reset_kill_streak(player)
   player.state = Config.PLAYER_STATE.SPAWNING
   player.stunEnd = 0.0
   player.slowEnd = 0.0
@@ -494,6 +645,10 @@ function Runtime:on_player_join(userId, name)
     isLeader = false,
     reforgeEnd = 0.0,
     killCount = 0,
+    multiKillCount = 0,
+    multiKillExpireAt = 0.0,
+    killStreak = 0,
+    isRedName = false,
     respawnCount = 0,
     deathSeq = 0,
     deathTick = nil,
@@ -538,6 +693,10 @@ function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts
     isLeader = false,
     reforgeEnd = 0.0,
     killCount = 0,
+    multiKillCount = 0,
+    multiKillExpireAt = 0.0,
+    killStreak = 0,
+    isRedName = false,
     respawnCount = 0,
     deathSeq = 0,
     deathTick = nil,
@@ -587,6 +746,13 @@ function Runtime:despawn_bot_entity(botUid)
   end
   local now = self.host.now()
   clear_respawn_timer(bot)
+  reset_multi_kill(bot)
+  local wasRedName = bot.isRedName == true
+  reset_kill_streak(bot)
+  if wasRedName then
+    bot.stats = Stats.compute(bot.permStats, bot.runStats, StateMatrix.is_slowed(bot, now), false)
+    self:_sync_player(bot, now)
+  end
   bot.deathSnapshot = nil
   bot.runStats = copy_stats(nil)
   bot.heldItem = ""
@@ -607,6 +773,13 @@ function Runtime:on_player_leave(userId)
   end
 
   local now = self.host.now()
+  reset_multi_kill(player)
+  local wasRedName = player.isRedName == true
+  reset_kill_streak(player)
+  if wasRedName then
+    player.stats = Stats.compute(player.permStats, player.runStats, StateMatrix.is_slowed(player, now), false)
+    self:_sync_player(player, now)
+  end
   if player.isDummy then
     self.gmSandbox:remove_dummy(userId)
     local change = self.leaderboardStore:recompute_leader(self.players)
@@ -916,7 +1089,8 @@ function Runtime:_step_status_timers(now, fxEvents)
       if (player.invulnerableEnd or 0.0) > 0.0
         or (player.stunEnd or 0.0) > 0.0
         or (player.slowEnd or 0.0) > 0.0
-        or (player.reforgeEnd or 0.0) > 0.0 then
+        or (player.reforgeEnd or 0.0) > 0.0
+        or (player.multiKillExpireAt or 0.0) > 0.0 then
         needStep = true
       end
     elseif player.state == Config.PLAYER_STATE.DEAD then
@@ -941,6 +1115,9 @@ function Runtime:_step_status_timers(now, fxEvents)
     local player = self.players[activeIds[i]]
     if player then
       if player.state == Config.PLAYER_STATE.ALIVE then
+        if (player.multiKillExpireAt or 0.0) > 0.0 and now > player.multiKillExpireAt then
+          reset_multi_kill(player)
+        end
         local timerChanged = StateMatrix.step_timers(player, now)
         local reforgeChanged = step_player_reforge(player, now, fxEvents)
         if timerChanged or reforgeChanged then
@@ -984,8 +1161,9 @@ local function refresh_snapshot_stats(snap, now)
     return
   end
   local player = snap.player
-  snap.rIn = player.stats.bodyRadius
-  snap.rOut = player.stats.bodyRadius + player.stats.bladeLength
+  snap.bodyRadius = player.stats.bodyRadius
+  snap.rIn = snap.bodyRadius
+  snap.rOut = snap.bodyRadius + player.stats.bladeLength
   snap.thetaPrev = Geometry.base_angle(player.anchor, now - Config.FIXED_DT)
   snap.dTheta = player.anchor.omegaRad * Config.FIXED_DT
 end
@@ -1025,6 +1203,7 @@ local function collect_alive_blade_snapshots(players, host, now, snapList, snapB
         snap.z = pz
         snap.thetaPrev = baseAngle(anchor, tPrev)
         snap.dTheta = anchor.omegaRad * fixedDt
+        snap.bodyRadius = bodyR
         snap.rIn = bodyR
         snap.rOut = bodyR + stats.bladeLength
         list[n] = snap
@@ -1318,9 +1497,35 @@ function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
 end
 
 function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill, fxEvents, opts)
+  local multiKillEvent = opts and opts.multiKillEvents and opts.multiKillEvents[opts.deathIndex] or nil
+  local killStreakEvent = opts and opts.killStreakEvents and opts.killStreakEvents[opts.deathIndex] or nil
   if killer then
     killer.killCount = (killer.killCount or 0) + 1
+    if killer ~= victim and not multiKillEvent then
+      multiKillEvent = record_multi_kill(killer, now)
+    end
+    if killer ~= victim and not (opts and opts.killStreakEvents) then
+      killStreakEvent = record_kill_streak(killer)
+      killer.stats = Stats.compute(killer.permStats, killer.runStats, StateMatrix.is_slowed(killer, now), killer.isRedName)
+      self:_sync_player(killer, now)
+    end
   end
+
+  local endedRedName = victim.isRedName == true and not victim.isDummy
+  local endedRedNameStreak = endedRedName and (victim.killStreak or 0) or nil
+  local isShutdown = endedRedName and killer ~= nil and killer ~= victim
+  if opts and opts.death then
+    opts.death.endedRedName = endedRedName
+    opts.death.endedRedNameStreak = endedRedNameStreak
+    opts.death.isShutdown = isShutdown
+    opts.death.killerName = killer and killer.name or nil
+    opts.death.victimName = victim.name
+  end
+  if killStreakEvent and killStreakEvent.becameRedName then
+    append_red_name_entry(fxEvents, killer, killStreakEvent.killStreak)
+  end
+  reset_multi_kill(victim)
+  reset_kill_streak(victim)
   local killInfo = self.leaderboardStore:on_kill(killer, victim, now)
 
   local pos = victimPos
@@ -1328,6 +1533,23 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
     local vx, vy, vz = self.host.get_player_position(victim.userId)
     pos = { x = vx or 0.0, y = vy or Config.SPAWN_DEFAULT_Y, z = vz or 0.0 }
   end
+
+  local playerKillEvent = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
+    killerId = killer and killer.userId or nil,
+    victimId = victim.userId,
+    isMutualKill = isMutualKill == true,
+    multiKillCount = multiKillEvent and multiKillEvent.multiKillCount or nil,
+    suppressMultiKillPresentation = multiKillEvent and multiKillEvent.suppressMultiKillPresentation,
+    killStreak = killStreakEvent and killStreakEvent.killStreak or nil,
+    becameRedName = killStreakEvent and killStreakEvent.becameRedName or false,
+    endedRedName = endedRedName,
+    endedRedNameStreak = endedRedNameStreak,
+    killerName = killer and killer.name or nil,
+    victimName = victim.name,
+    x = pos.x,
+    y = pos.y,
+    z = pos.z,
+  })
 
   if victim.isDummy then
     StateMatrix.enter_dead_state(victim)
@@ -1361,14 +1583,10 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
       end
     end
 
-    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
-      killerId = killer and killer.userId or nil,
-      victimId = victim.userId,
-      isMutualKill = isMutualKill == true,
-      x = pos.x,
-      y = pos.y,
-      z = pos.z,
-    })
+    fxEvents[#fxEvents + 1] = playerKillEvent
+    if isShutdown then
+      append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
+    end
     return
   end
 
@@ -1434,14 +1652,10 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
     end
   end
 
-  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
-    killerId = killer and killer.userId or nil,
-    victimId = victim.userId,
-    isMutualKill = isMutualKill == true,
-    x = pos.x,
-    y = pos.y,
-    z = pos.z,
-  })
+  fxEvents[#fxEvents + 1] = playerKillEvent
+  if isShutdown then
+    append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
+  end
 end
 
 function Runtime:_spawn_kill_drops(victim, x, y, z, now, fxEvents, opts)
@@ -1563,12 +1777,44 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
     deadIds = deadIds,
     deferLeaderUpdate = true,
     pendingBounties = {},
+    shutdownEvents = {},
     leaderDied = false,
   }
-  for _, d in ipairs(deaths) do
+  deathOpts.multiKillEvents, deathOpts.multiKillStates = prepare_multi_kill_batch(deaths, deadIds, now)
+  deathOpts.killStreakEvents, deathOpts.killStreakStates = prepare_kill_streak_batch(deaths, deadIds)
+  for deathIndex, d in ipairs(deaths) do
+    deathOpts.deathIndex = deathIndex
+    deathOpts.death = d
     local victim = d.victimSnap.player
     local killer = d.killerSnap and d.killerSnap.player or nil
     self:_enter_dead_state(victim, killer, d.victimSnap, now, d.isMutualKill, fxEvents, deathOpts)
+  end
+  for killerId, state in pairs(deathOpts.multiKillStates) do
+    if deadIds[killerId] then
+      reset_multi_kill(state.player)
+    else
+      state.player.multiKillCount = state.count
+      state.player.multiKillExpireAt = state.expireAt
+    end
+  end
+  for killerId, state in pairs(deathOpts.killStreakStates) do
+    if deadIds[killerId] then
+      reset_kill_streak(state.player)
+    else
+      state.player.killStreak = state.count
+      state.player.isRedName = state.isRedName
+      state.player.stats = Stats.compute(
+        state.player.permStats,
+        state.player.runStats,
+        StateMatrix.is_slowed(state.player, now),
+        state.player.isRedName
+      )
+      self:_sync_player(state.player, now)
+    end
+  end
+
+  for _, event in ipairs(deathOpts.shutdownEvents) do
+    fxEvents[#fxEvents + 1] = event
   end
 
   if #deaths > 0 then
@@ -1655,7 +1901,11 @@ function Runtime:_step_tick(now)
     for _, d in ipairs(deaths) do
       local vs = d.victimSnap
       local isDummyVictim = (vs.player and vs.player.isDummy == true) or Config.is_dummy_user_id(vs.userId)
-      self:_spawn_kill_drops(vs.player, vs.x, vs.y, vs.z, now, fxEvents, isDummyVictim and { fromDummy = true } or nil)
+      local dropOpts = nil
+      if isDummyVictim or d.isShutdown then
+        dropOpts = { fromDummy = isDummyVictim, shutdown = d.isShutdown == true }
+      end
+      self:_spawn_kill_drops(vs.player, vs.x, vs.y, vs.z, now, fxEvents, dropOpts)
     end
   end
   self:_step_status_timers(now, fxEvents)

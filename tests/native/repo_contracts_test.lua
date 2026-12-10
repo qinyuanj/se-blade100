@@ -365,7 +365,7 @@ describe("repo mechanical contracts", function()
     end
 
     local blacklisted = {
-      "official://audio/14856", "official://audio/5098", "official://audio/7531", "official://audio/7532",
+      "official://audio/14856", "official://audio/5098",
       "official://effect/2125", "official://effect/2200", "official://effect/2206",
       "official://image/21701", "official://image/20306", "official://image/15313", "official://image/21749",
       "official://mesh/20201038", "official://mesh/54319", "official://mesh/55016", "official://mesh/55015",

@@ -353,7 +353,10 @@ local function insert_threat_sorted(outBuf, maxK, threatScore, enemySnap, enemyP
   slot.vz = vz
   slot.dist = dist
   slot.distSq = distSq
-  slot.rOut = enemySnap.rOut or (Config.BODY_RADIUS + (enemyPlayer.stats and enemyPlayer.stats.bladeLength or Config.BASE_BLADE_LENGTH))
+  slot.bodyRadius = enemySnap.bodyRadius
+    or (enemyPlayer.stats and enemyPlayer.stats.bodyRadius)
+    or Config.BODY_RADIUS
+  slot.rOut = enemySnap.rOut or (slot.bodyRadius + (enemyPlayer.stats and enemyPlayer.stats.bladeLength or Config.BASE_BLADE_LENGTH))
   slot.power = ePower
   slot.advRatio = advRatio
   slot.aliveBlades = aliveBlades
@@ -469,7 +472,8 @@ local function perceive(botSnap, aiState, worldView, now, lodLevel, outBuf)
   outBuf.selfX = sx
   outBuf.selfY = sy
   outBuf.selfZ = sz
-  outBuf.selfROut = botSnap.rOut or (Config.BODY_RADIUS + (bot.stats and bot.stats.bladeLength or Config.BASE_BLADE_LENGTH))
+  local selfBodyRadius = botSnap.bodyRadius or (bot.stats and bot.stats.bodyRadius) or Config.BODY_RADIUS
+  outBuf.selfROut = botSnap.rOut or (selfBodyRadius + (bot.stats and bot.stats.bladeLength or Config.BASE_BLADE_LENGTH))
   outBuf.selfPower = selfPower
   outBuf.selfAliveBlades = selfAliveBlades
   outBuf.selfBladeDamageRatio = selfBladeDamageRatio
@@ -867,7 +871,7 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
       if isFinisher then
         return rx, rz
       end
-      local dFight = max(rOut - 0.45, 1.6)
+      local dFight = max(rOut + (target.bodyRadius or Config.BODY_RADIUS) - 0.45, 1.6)
       if d > dFight + 0.7 then
         return 0.85 * rx + 0.25 * tx, 0.85 * rz + 0.25 * tz
       elseif d >= dFight - 0.5 then
@@ -925,7 +929,7 @@ local function apply_danger_fields(danger, step, intent, perception, aiState, sx
   for i = 1, tCount do
     local t = threats[i]
     if t and not t.invulnerable and (isFlee or (t.advRatio or 1.0) < 0.92) then
-      local dSafe = (t.rOut or (Config.BODY_RADIUS + Config.BASE_BLADE_LENGTH)) + rBody + 1.8
+      local dSafe = (t.rOut or ((t.bodyRadius or Config.BODY_RADIUS) + Config.BASE_BLADE_LENGTH)) + rBody + 1.8
       local outer = dSafe + 6.0
       local dist = t.dist or 0.0
       if dist < outer and dist > 1e-4 then
@@ -1206,7 +1210,8 @@ local function decide_held_item(bot, perception, aiState, tier, lodLevel, now, r
   local tierId = cfgTier.id or "standard"
   local sx = perception.selfX or 0.0
   local sz = perception.selfZ or 0.0
-  local selfROut = perception.selfROut or (Config.BODY_RADIUS + Config.BASE_BLADE_LENGTH)
+  local selfROut = perception.selfROut
+    or (((bot.stats and bot.stats.bodyRadius) or Config.BODY_RADIUS) + Config.BASE_BLADE_LENGTH)
   local threats = perception.threats
   local tCount = perception.threatCount or 0
 

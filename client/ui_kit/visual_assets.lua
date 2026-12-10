@@ -12,6 +12,14 @@ VisualAssets.BLADE_ROTATION_OFFSET = {
 VisualAssets.BLADE_RENDER_MESH_ID = "official://mesh/57363"
 VisualAssets.BLADE_RENDER_SKIN_ID = "official://skin/57363_0"
 
+VisualAssets.RED_NAME_BADGE = {
+  offsetY = 3.0,
+  width = 320,
+  height = 64,
+  fontSize = 36,
+  textColor = { r = 230, g = 32, b = 32, a = 255 },
+}
+
 VisualAssets.HELD_ITEM_OFFSET_Y = 2.55
 VisualAssets.HELD_ITEM_SCALE = 0.55
 VisualAssets.HELD_ITEM_VISUALS = {
@@ -143,6 +151,17 @@ VisualAssets.FX_ASSETS = {
     duration = 1.0,
     volume = 100,
   },
+  red_name_enter = {
+    audioId = "official://audio/5793",
+    duration = 1.8,
+    volume = 100,
+  },
+  red_name_shutdown = {
+    audioId = "official://audio/5150",
+    duration = 1.8,
+    volume = 100,
+    collisionDelaySec = 0.2,
+  },
   held_item_used = {
     Snowball = {
       effectId = "official://effect/1228",
@@ -196,6 +215,32 @@ VisualAssets.FX_IMPORTANCE = {
   NEARBY = 2,
   SELF = 3,
 }
+
+VisualAssets.MULTI_KILL = {
+  DISPLAY_DURATION = 1.4,
+  POP_IN_DURATION = 0.16,
+  POP_IN_START_SCALE = 0.65,
+  TIERS = {
+    { englishText = "DOUBLE KILL!", bannerText = "双" .. "杀！", fontSize = 44, color = { r = 110, g = 220, b = 255, a = 255 }, audio = { primaryAudioId = "official://audio/7531" }, cameraShakeMultiplier = 1.05 },
+    { englishText = "TRIPLE KILL!", bannerText = "三杀！", fontSize = 52, color = { r = 255, g = 215, b = 72, a = 255 }, audio = { primaryAudioId = "official://audio/7532" }, cameraShakeMultiplier = 1.10 },
+    { englishText = "QUADRA KILL!", bannerText = "四杀！", fontSize = 60, color = { r = 255, g = 145, b = 55, a = 255 }, audio = { primaryAudioId = "official://audio/7533" }, cameraShakeMultiplier = 1.15 },
+    { englishText = "PENTA KILL!", bannerText = "五杀！", fontSize = 70, color = { r = 255, g = 72, b = 92, a = 255 }, audio = { primaryAudioId = "official://audio/7533", secondaryAudioId = "official://audio/5793" }, cameraShakeMultiplier = 1.15 },
+  },
+}
+
+function VisualAssets.resolve_multi_kill_presentation(count)
+  local numericCount = math.floor(tonumber(count) or 0)
+  if numericCount < 2 then
+    return nil
+  end
+  local tier = VisualAssets.MULTI_KILL.TIERS[math.min(4, numericCount - 1)]
+  return {
+    englishText = numericCount > 5 and (tostring(numericCount) .. " KILL!") or tier.englishText,
+    bannerText = numericCount > 5 and (tostring(numericCount) .. "连杀！") or tier.bannerText,
+    fontSize = tier.fontSize,
+    color = tier.color,
+  }
+end
 
 VisualAssets.COMBAT_JUICE = {
   HIT_FLASH_DURATION = 0.09,

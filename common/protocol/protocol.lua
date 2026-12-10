@@ -24,6 +24,7 @@ local ATTR_ANCHOR_TIME = ATTRS.ANCHOR_TIME
 local ATTR_ANCHOR_THETA = ATTRS.ANCHOR_THETA
 local ATTR_OMEGA = ATTRS.OMEGA
 local ATTR_LEVEL = ATTRS.LEVEL
+local ATTR_BODY_RADIUS = ATTRS.BODY_RADIUS
 
 local BLADE_VISUAL_BY_LEVEL = {}
 do
@@ -80,6 +81,10 @@ function Protocol.pack_player_attrs(playerState)
     [ATTRS.IS_LEADER] = playerState.isLeader == true,
     [ATTRS.STATE] = playerState.state or Config.PLAYER_STATE.ALIVE,
     [ATTRS.REFORGE_END] = playerState.reforgeEnd or 0.0,
+    [ATTRS.KILL_STREAK] = playerState.killStreak or 0,
+    [ATTRS.IS_RED_NAME] = playerState.isRedName == true,
+    [ATTRS.BODY_RADIUS] = computed.bodyRadius or Config.BODY_RADIUS,
+    [ATTRS.DISPLAY_NAME] = playerState.name or tostring(playerState.userId or ""),
   }
 end
 
@@ -106,6 +111,7 @@ end
 local FRESNEL_MODE_MAP = {
   shield = Config.FRESNEL_SHIELD,
   leader = Config.FRESNEL_LEADER,
+  red_name = Config.FRESNEL_RED_NAME,
   stun = Config.FRESNEL_STUN,
   slow = Config.FRESNEL_SLOW,
   hit_flash = Config.FRESNEL_HIT_FLASH,
@@ -114,7 +120,7 @@ local FRESNEL_MODE_MAP = {
 local SLOW_FRESNEL_MIN_SCALE = 0.72
 local SLOW_FRESNEL_MIN_INTENSITY = 40
 
-function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSlowed)
+function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSlowed, isRedName)
   if isInvulnerable then
     return "shield"
   end
@@ -123,6 +129,9 @@ function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSl
   end
   if isSlowed then
     return "slow"
+  end
+  if isRedName then
+    return "red_name"
   end
   if isLeader then
     return "leader"
@@ -216,7 +225,7 @@ function Protocol.for_each_render_blade(attrs, now, px, py, pz, onSlot)
   local dirZ = sin(baseTheta)
   local y = py or 0.0
   local midY = y + BLADE_HEIGHT_OFFSET
-  local rIn = BODY_RADIUS
+  local rIn = attrs[ATTR_BODY_RADIUS] or BODY_RADIUS
   local rMid = rIn + length * 0.5
   local rOut = rIn + length
   local theta = baseTheta
@@ -282,7 +291,7 @@ function Protocol.build_render_blades(attrs, now, px, py, pz)
   local dirZ = sin(baseTheta)
   local y = py or 0.0
   local midY = y + BLADE_HEIGHT_OFFSET
-  local rIn = BODY_RADIUS
+  local rIn = attrs[ATTR_BODY_RADIUS] or BODY_RADIUS
   local rMid = rIn + length * 0.5
   local rOut = rIn + length
   local theta = baseTheta
@@ -711,6 +720,8 @@ Protocol.FX_EVENT_TYPE = {
   ICE_HIT = "ice_hit",
   LEADER_BOUNTY = "leader_bounty",
   PLAYER_KILL = "player_kill",
+  RED_NAME_ENTER = "red_name_enter",
+  RED_NAME_SHUTDOWN = "red_name_shutdown",
   LOOT_DROP_PICKUP = "loot_drop_pickup",
   BLADE_BREAK = "blade_break",
   BLADE_CLASH = "blade_clash",
