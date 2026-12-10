@@ -48,7 +48,12 @@ local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
 
   host:tick_frames(runtime, 1, Config.FIXED_DT)
   for _, victimId in ipairs(victimIds) do
-    assert.are.equal(Config.PLAYER_STATE.DEAD, runtime:get_player(victimId).state)
+    local victim = runtime:get_player(victimId)
+    if victim then
+      assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
+    else
+      assert.is_true(Config.is_dummy_user_id(victimId))
+    end
   end
   return host.now()
 end
@@ -101,6 +106,168 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(1, #expiredKills)
     assert.are.equal(1, expiredKills[1].multiKillCount)
     assert.is_false(expiredKills[1].suppressMultiKillPresentation)
+  end)
+
+  it("keeps an independent Kill Streak across quiet periods and announces only the first Red Name promotion", function()
+    local host, runtime = new_runtime({ "attacker", "victim1", "victim2", "victim3", "victim4", "victim5", "victim6" })
+    local attacker = runtime:get_player("attacker")
+    assert.are.equal(0, attacker.killStreak)
+    assert.is_false(attacker.isRedName)
+
+    kill_with_stationary_blade(host, runtime, "attacker", { "victim1", "victim2" })
+    assert.are.equal(2, attacker.killStreak)
+    assert.are.equal(2, attacker.multiKillCount)
+    local firstKills = kill_events(host:get_fx_batches()[#host:get_fx_batches()], "attacker")
+    assert.are.equal(1, firstKills[1].killStreak)
+    assert.are.equal(2, firstKills[2].killStreak)
+    assert.are.equal(1, firstKills[1].multiKillCount)
+    assert.are.equal(2, firstKills[2].multiKillCount)
+
+    host:set_time(host.now() + 9.0)
+    kill_with_stationary_blade(host, runtime, "attacker", { "victim3" })
+    assert.are.equal(3, attacker.killStreak)
+    assert.are.equal(1, attacker.multiKillCount)
+    kill_with_stationary_blade(host, runtime, "attacker", { "victim4" })
+    kill_with_stationary_blade(host, runtime, "attacker", { "victim5" })
+
+    assert.are.equal(5, attacker.killStreak)
+    assert.is_true(attacker.isRedName)
+    local attrs = host:get_character("attacker").attrs
+    assert.are.equal(5, attrs[Config.ATTRS.KILL_STREAK])
+    assert.is_true(attrs[Config.ATTRS.IS_RED_NAME])
+    assert.are.equal("attacker", attrs[Config.ATTRS.DISPLAY_NAME])
+
+    local promotionCount = 0
+    for _, batch in ipairs(host:get_fx_batches()) do
+      for _, event in ipairs(batch) do
+        if event.type == "red_name_enter" and event.userId == "attacker" then
+          promotionCount = promotionCount + 1
+          assert.are.equal(5, event.killStreak)
+          assert.are.equal("红名降临：attacker 达成5连杀！", event.msg)
+        end
+      end
+    end
+    assert.are.equal(1, promotionCount)
+
+    kill_with_stationary_blade(host, runtime, "attacker", { "victim6" })
+    assert.are.equal(6, attacker.killStreak)
+    assert.is_true(attacker.isRedName)
+    assert.are.equal(6, host:get_character("attacker").attrs[Config.ATTRS.KILL_STREAK])
+    local finalKills = kill_events(host:get_fx_batches()[#host:get_fx_batches()], "attacker")
+    assert.are.equal(6, finalKills[1].killStreak)
+    assert.is_false(finalKills[1].becameRedName)
+    for _, event in ipairs(host:get_fx_batches()[#host:get_fx_batches()]) do
+      assert.are_not.equal("red_name_enter", event.type)
+    end
+  end)
+
+  it("clears Red Name on death and every respawn mode while preserving pre-death Shutdown data", function()
+    local host, runtime = new_runtime({ "killer", "hero" })
+    local killer = runtime:get_player("killer")
+    local hero = runtime:get_player("hero")
+    hero.name = "HeroName"
+    hero.killStreak = 7
+    hero.isRedName = true
+    hero.runStats.lv = 2
+    hero.heldItem = Config.HELD_ITEM.POTION
+
+    kill_with_stationary_blade(host, runtime, "killer", { "hero" })
+    assert.are.equal(0, hero.killStreak)
+    assert.is_false(hero.isRedName)
+    assert.are.equal(0, host:get_character("hero").attrs[Config.ATTRS.KILL_STREAK])
+    assert.is_false(host:get_character("hero").attrs[Config.ATTRS.IS_RED_NAME])
+    assert.is_nil(hero.deathSnapshot.killStreak)
+    assert.is_nil(hero.deathSnapshot.isRedName)
+
+    local deathEvent = kill_events(host:get_fx_batches()[#host:get_fx_batches()], "killer")[1]
+    assert.is_true(deathEvent.endedRedName)
+    assert.are.equal(7, deathEvent.endedRedNameStreak)
+    assert.are.equal("killer", deathEvent.killerName)
+    assert.are.equal("HeroName", deathEvent.victimName)
+
+    local kept = runtime:respawn_player("hero", Config.RESPAWN_MODE.KEEP, host.now(), { restoreSnapshot = true })
+    assert.is_true(kept.respawned)
+    assert.are.equal(2, hero.runStats.lv)
+    assert.are.equal(Config.HELD_ITEM.POTION, hero.heldItem)
+    assert.are.equal(0, hero.killStreak)
+    assert.is_false(hero.isRedName)
+
+    for _, mode in ipairs({ Config.RESPAWN_MODE.AUTO, Config.RESPAWN_MODE.COIN }) do
+      hero.killStreak = 6
+      hero.isRedName = true
+      kill_with_stationary_blade(host, runtime, "killer", { "hero" })
+      local result = runtime:respawn_player("hero", mode, host.now(), { restoreSnapshot = true })
+      assert.is_true(result.respawned)
+      assert.are.equal(0, hero.runStats.lv)
+      assert.are.equal("", hero.heldItem)
+      assert.are.equal(0, hero.killStreak)
+      assert.is_false(hero.isRedName)
+    end
+
+    hero.killStreak = 4
+    assert.is_true(runtime:on_gm_command("hero", { action = "reset_sandbox" }, true).ok)
+    assert.are.equal(0, hero.killStreak)
+    assert.is_false(hero.isRedName)
+    assert.are.equal(3, killer.killStreak)
+  end)
+
+  it("promotes an AI Eggy once after five same-tick kills with synchronized display data", function()
+    local host, runtime = new_runtime({ "victim1", "victim2", "victim3", "victim4", "victim5" })
+    local bot = runtime:spawn_bot_entity("__bot_red", "Bot Red", "standard", "farmer", { x = -100.0, z = -100.0 })
+    bot.invulnerableEnd = 0.0
+
+    kill_with_stationary_blade(host, runtime, bot.userId, { "victim1", "victim2", "victim3", "victim4", "victim5" })
+    assert.are.equal(5, bot.killStreak)
+    assert.is_true(bot.isRedName)
+    assert.are.equal(5, host:get_character(bot.userId).attrs[Config.ATTRS.KILL_STREAK])
+    assert.are.equal("Bot Red", host:get_character(bot.userId).attrs[Config.ATTRS.DISPLAY_NAME])
+
+    local kills = kill_events(host:get_fx_batches()[#host:get_fx_batches()], bot.userId)
+    assert.are.equal(5, #kills)
+    for index, event in ipairs(kills) do
+      assert.are.equal(index, event.killStreak)
+      assert.are.equal(index, event.multiKillCount)
+    end
+    local promotions = 0
+    for _, event in ipairs(host:get_fx_batches()[#host:get_fx_batches()]) do
+      if event.type == "red_name_enter" then
+        promotions = promotions + 1
+        assert.are.equal("红名降临：Bot Red 达成5连杀！", event.msg)
+      end
+    end
+    assert.are.equal(1, promotions)
+
+    assert.is_true(runtime:despawn_bot_entity(bot.userId))
+    assert.are.equal(0, bot.killStreak)
+    assert.is_false(bot.isRedName)
+    assert.is_nil(host:get_character(bot.userId))
+  end)
+
+  it("counts Dummy victims but never promotes a Dummy killer", function()
+    local host, runtime = new_runtime({ "attacker", "victim1", "victim2", "victim3", "victim4", "victim5" })
+    local spawned = runtime:on_gm_command("attacker", { action = "spawn_dummy", preset = "normal" }, true)
+    assert.is_true(spawned.ok)
+    local dummy = runtime:get_player(spawned.dummyId)
+    dummy.invulnerableEnd = 0.0
+
+    kill_with_stationary_blade(host, runtime, dummy.userId, { "victim1", "victim2", "victim3", "victim4", "victim5" })
+    assert.are.equal(5, dummy.killStreak)
+    assert.is_false(dummy.isRedName)
+    assert.are.equal(5, host:get_character(dummy.userId).attrs[Config.ATTRS.KILL_STREAK])
+    assert.is_false(host:get_character(dummy.userId).attrs[Config.ATTRS.IS_RED_NAME])
+    for _, batch in ipairs(host:get_fx_batches()) do
+      for _, event in ipairs(batch) do
+        assert.are_not.equal("red_name_enter", event.type)
+      end
+    end
+
+    kill_with_stationary_blade(host, runtime, "attacker", { dummy.userId })
+    local attacker = runtime:get_player("attacker")
+    assert.are.equal(1, attacker.killStreak)
+    assert.is_false(attacker.isRedName)
+    local kill = kill_events(host:get_fx_batches()[#host:get_fx_batches()], "attacker")[1]
+    assert.are.equal(1, kill.killStreak)
+    assert.is_false(kill.endedRedName)
   end)
 
   it("keeps same-tick Mutual Kill accounting but clears and suppresses the dead killer's celebration", function()

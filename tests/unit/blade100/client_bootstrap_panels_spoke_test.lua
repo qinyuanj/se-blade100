@@ -47,6 +47,10 @@ local function make_env(opts)
   local inputSignal = make_countable_signal()
   local byName = {}
   local tips = {}
+  local sounds = {}
+  local sceneNodes = {}
+  local attrSignals = {}
+  local playerList = {}
 
   local function make_node(className, name, props)
     local raw = {
@@ -111,7 +115,11 @@ local function make_env(opts)
     pos = { x = 0.0, y = 2.0, z = 0.0 },
     GetPosition = function(self) return self.pos end,
     GetAttribute = function(_, k) return attrs[k] end,
-    GetAttributeChangedSignal = function() return make_countable_signal() end,
+    GetAttributeChangedSignal = function(_, key)
+      local signal = make_countable_signal()
+      attrSignals[key] = signal
+      return signal
+    end,
     EnableFresnelEffect = function() end,
   }
 
@@ -133,6 +141,7 @@ local function make_env(opts)
   if opts.localUserId == nil and not opts.allowNilLocalUserId then
     localPlayer.UserId = "p1"
   end
+  playerList[1] = localPlayer
 
   local services = {
     World = {
@@ -156,9 +165,23 @@ local function make_env(opts)
     Players = {
       LocalPlayer = localPlayer,
       PlayerRemoving = make_countable_signal(),
-      GetPlayers = function() return { localPlayer } end,
+      GetPlayers = function() return playerList end,
       GetPlayerByUserId = function(_, uid)
         return uid == localPlayer.UserId and localPlayer or nil
+      end,
+    },
+    SceneGui = {
+      CreateSceneNodeAttachUnit = function(_, unit, socket, offset, inheritVisible, nodeInfo)
+        local node = make_node("EUISceneNode", "RedNameBadge", nodeInfo)
+        sceneNodes[#sceneNodes + 1] = {
+          node = node,
+          unit = unit,
+          socket = socket,
+          offset = offset,
+          inheritVisible = inheritVisible,
+          nodeInfo = nodeInfo,
+        }
+        return node
       end,
     },
     CameraService = {
@@ -167,6 +190,11 @@ local function make_env(opts)
     },
     StarterGui = { SetCoreGuiEnabled = function() end },
     UserInputService = { InputBegan = inputSignal },
+    SoundService = {
+      PlayLocalSound = function(_, audioId, volume, speed)
+        sounds[#sounds + 1] = { audioId = audioId, volume = volume, speed = speed }
+      end,
+    },
     RunService = {
       FrameUpdate = frameSignal,
       IsStudio = function() return opts.isStudio == true end,
@@ -212,6 +240,15 @@ local function make_env(opts)
     inputSignal = inputSignal,
     byName = byName,
     tips = tips,
+    sounds = sounds,
+    sceneNodes = sceneNodes,
+    players = playerList,
+    set_attr = function(key, value)
+      attrs[key] = value
+      if attrSignals[key] then
+        attrSignals[key]:Fire(value)
+      end
+    end,
     set_time = function(t) serverTime = t end,
   }
 end
@@ -558,6 +595,95 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal("同归于尽！击杀对手", fx.byName.label_fxBanner.Text)
     assert.are_not.equal("7 KILL!", fx.byName.label_multiKill.Text)
     assert.is_false(fx.byName.label_multiKill.Visible)
+  end)
+
+  it("RED_NAME_ENTER broadcasts exact high-priority wording and its distinct cue without routine tip replacement", function()
+    local VisualAssets = require("client.ui_kit.api").VisualAssets
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "observer" })
+    ClientInit.start({ env = fx.env, isStudio = false })
+
+    fx.fxSignal:Fire({ events = {
+      {
+        type = "red_name_enter",
+        userId = "p1",
+        nickname = "Alice",
+        killStreak = 5,
+        msg = "红名降临：Alice 达成5连杀！",
+      },
+    } })
+
+    assert.is_true(fx.byName.panel_fxBanner.Visible)
+    assert.are.equal("红名", fx.byName.label_fxBannerTag.Text)
+    assert.are.equal("红名降临：Alice 达成5连杀！", fx.byName.label_fxBanner.Text)
+    assert.are.equal(1, #fx.sounds)
+    assert.are.equal(VisualAssets.FX_ASSETS.red_name_enter.audioId, fx.sounds[1].audioId)
+    assert.are_not.equal(VisualAssets.FX_ASSETS.player_kill.audioId, fx.sounds[1].audioId)
+
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", killerId = "observer", victimId = "routine", multiKillCount = 1 },
+    } })
+    assert.are.equal("红名降临：Alice 达成5连杀！", fx.byName.label_fxBanner.Text)
+
+    fx.fxSignal:Fire({ events = {
+      {
+        type = "loot_drop_pickup",
+        userId = "observer",
+        rewardKind = "upgrade",
+        rewardId = "blade_level",
+        dropType = Config.UPGRADE_TYPE.BLADE_LEVEL,
+      },
+    } })
+    assert.are.equal("红名降临：Alice 达成5连杀！", fx.byName.label_fxBanner.Text)
+  end)
+
+  it("synchronized Red Name attributes attach update and clean up 3D badges for self and nearby players", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    local remoteAttrs = {
+      [Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE,
+      [Config.ATTRS.IS_RED_NAME] = true,
+      [Config.ATTRS.KILL_STREAK] = 7,
+      [Config.ATTRS.DISPLAY_NAME] = "Bob",
+    }
+    local remoteChar = {
+      Name = "Player_remote",
+      Parent = true,
+      GetPosition = function() return { x = 5.0, y = 2.0, z = 0.0 } end,
+      GetAttribute = function(_, key) return remoteAttrs[key] end,
+      GetAttributeChangedSignal = function() return make_countable_signal() end,
+    }
+    fx.players[#fx.players + 1] = { UserId = "remote", Character = remoteChar }
+    fx.set_attr(Config.ATTRS.IS_RED_NAME, true)
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 5)
+    fx.set_attr(Config.ATTRS.DISPLAY_NAME, "Alice")
+    ClientInit.start({ env = fx.env, isStudio = false })
+
+    fx.frameSignal:Fire()
+    assert.are.equal(2, #fx.sceneNodes)
+    local texts = {}
+    for _, badge in ipairs(fx.sceneNodes) do
+      assert.is_true(badge.inheritVisible)
+      local label = badge.node.children[1]
+      assert.is_not_nil(label)
+      texts[label.Text] = true
+      assert.is_true(label.TextColor.r > label.TextColor.g)
+    end
+    assert.is_true(texts["Alice [5]"])
+    assert.is_true(texts["Bob [7]"])
+
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 6)
+    fx.frameSignal:Fire()
+    assert.are.equal(2, #fx.sceneNodes)
+    assert.is_true(texts["Alice [5]"])
+    assert.are.equal("Alice [6]", fx.sceneNodes[1].node.children[1].Text)
+
+    fx.players[2] = nil
+    fx.frameSignal:Fire()
+    assert.is_true(fx.sceneNodes[2].node.removed)
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    fx.set_attr(Config.ATTRS.IS_RED_NAME, false)
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 0)
+    fx.frameSignal:Fire()
+    assert.is_true(fx.sceneNodes[1].node.removed)
   end)
 
   it("多杀独立槽位不受伤害飘字挤占，升级立即重播弹出动画并在 1.4 秒后消失", function()

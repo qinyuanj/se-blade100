@@ -1520,6 +1520,14 @@ function FxPlayer:handle_event(ev)
       local effectId = (ev.isMutualKill == true and cfg.mutualKillEffectId) or cfg.effectId
       self:_handle_standard_event(ev, cfg, effectId, ev.victimId, SPAWN_DEFAULT_Y, "player_kill", now)
     end
+    return
+  end
+
+  if kind == "red_name_enter" then
+    local cfg = FX_ASSETS.red_name_enter
+    if cfg then
+      self:_play_2d_with_fallback(cfg.audioId, nil, nil, nil, cfg.duration, cfg.volume, nil, now)
+    end
   end
 end
 

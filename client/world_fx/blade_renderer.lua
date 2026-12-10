@@ -178,6 +178,7 @@ function BladeRenderer.new(clientHost, opts)
   self._slotMapPool = {}
   self._seenUserFrame = {}
   self._activeHeldFrame = {}
+  self._activeRedNameFrame = {}
   self._unitSpecs = setmetatable({}, { __mode = "k" })
   self._heldSpecs = setmetatable({}, { __mode = "k" })
   self._localPosBuf = { x = 0.0, y = 0.0, z = 0.0 }
@@ -601,6 +602,7 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
   local hasHeldHooks = host.create_held_unit ~= nil
     and host.update_held_unit ~= nil
     and host.hide_held_unit ~= nil
+  local hasRedNameHooks = host.update_red_name_badge ~= nil and host.remove_red_name_badge ~= nil
   local seenUserFrame = self._seenUserFrame
   local hasLocalPos = (lx ~= nil and lz ~= nil)
 
@@ -619,6 +621,22 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
       self:_render_player_blades(snap, renderNow, fid)
       if hasHeldHooks then
         self:_render_player_held(snap, fid)
+      end
+      if hasRedNameHooks then
+        local attrs = snap.attrs
+        if attrs and attrs[ATTR_STATE] == STATE_ALIVE and attrs[ATTRS.IS_RED_NAME] == true then
+          host.update_red_name_badge(uid, attrs[ATTRS.DISPLAY_NAME] or tostring(uid), attrs[ATTRS.KILL_STREAK] or 0)
+          self._activeRedNameFrame[uid] = fid
+        end
+      end
+    end
+  end
+
+  if hasRedNameHooks then
+    for uid in pairs(self._activeRedNameFrame) do
+      if self._activeRedNameFrame[uid] ~= fid then
+        host.remove_red_name_badge(uid)
+        self._activeRedNameFrame[uid] = nil
       end
     end
   end
