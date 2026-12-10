@@ -341,7 +341,7 @@ describe("blade100 GM 双画幅安全区与零重叠几何扫描", function()
     { sw = 2340, sh = 1080, label = "19.5:9 2340", minDrawerW = 180 },
     { sw = 2532, sh = 1170, label = "19.5:9 2532", minDrawerW = 180 },
     { sw = 1920, sh = 1441, label = "SE 预览 1920x1441", minDrawerW = 180 },
-    { sw = 800,  sh = 480,  label = "极限小屏 800x480", minDrawerW = 1 },
+    { sw = 800,  sh = 480,  label = "极限小屏 800x480", minDrawerW = 132 },
   }
 
   it("六分辨率（含 800x480）下折叠态 btn_gmToggle (>=44px) 与展开态 panel_gmDrawer 与全量 CoreGui 热区及既有 HUD 严格 0.0 px² 重叠", function()

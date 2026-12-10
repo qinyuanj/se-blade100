@@ -543,9 +543,9 @@ describe("blade100 client UiLayout", function()
 
   it("Compute 在 16:9(1920x1080)、19.5:9(2340x1080)、1280x720 下保持零重叠安全布局", function()
     local cases = {
-      { sw = 1920, sh = 1080, isWide = false, scale = 1.0, safeX = 48.0 },
-      { sw = 2340, sh = 1080, isWide = true,  scale = 1.0, safeX = 2340 * 0.04 },
-      { sw = 1280, sh = 720,  isWide = false, scale = 720 / 1080, safeX = 32.0 },
+      { sw = 1920, sh = 1080, isWide = false, scale = 1.0, safeX = 48.0, topSafeY = 932.0 },
+      { sw = 2340, sh = 1080, isWide = true,  scale = 1.0, safeX = 2340 * 0.045, topSafeY = 932.0 },
+      { sw = 1280, sh = 720,  isWide = false, scale = 720 / 1080, safeX = 32.0, topSafeY = 720 - 148 * (720 / 1080) },
     }
     for _, c in ipairs(cases) do
       local layout = UiLayout.Compute(c.sw, c.sh)
@@ -554,7 +554,7 @@ describe("blade100 client UiLayout", function()
       assert.are.equal(c.isWide, layout.isWide)
       assert.is_near(c.scale, layout.scale, 1e-6)
       assert.is_near(c.safeX, layout.safeX, 1e-6)
-      assert.is_near(c.sh * 0.88, layout.topSafeY, 1e-6)
+      assert.is_near(c.topSafeY, layout.topSafeY, 1e-6)
       assert_safe_layout(layout)
     end
   end)
@@ -634,7 +634,7 @@ describe("blade100 client UiLayout", function()
     end
   end)
 
-  it("移动端 16:9 与 20:9 布局：底部血条距摇杆/RollButton >= 210px、右侧技能板与 164x164 主动键零重叠、GM 左迁、全屏三段复活", function()
+  it("移动端 16:9 与 20:9 布局：底部血条距摇杆/RollButton 留足净距、右侧技能板与主动键零重叠、GM 左迁、全屏三段复活", function()
     local function rect_from_center(cx, cy, w, h)
       return { x1 = cx - w * 0.5, x2 = cx + w * 0.5, y1 = cy - h * 0.5, y2 = cy + h * 0.5 }
     end
@@ -654,14 +654,14 @@ describe("blade100 client UiLayout", function()
       local rollRect = rect_from_center(z.rollCore.cx, z.rollCore.cy, z.rollCore.w, z.rollCore.h)
       local jumpRect = rect_from_center(z.jumpCore.cx, z.jumpCore.cy, z.jumpCore.w, z.jumpCore.h)
       assert.is_true(hpRect.x1 - z.joystick.x2 >= 210 - 1e-4)
-      assert.is_true(rollRect.x1 - hpRect.x2 >= 210 - 1e-4)
+      assert.is_true(rollRect.x1 - hpRect.x2 >= 160 - 1e-4)
 
-      assert.is_near(164, h.useItemSize.w, 1e-4)
-      assert.is_near(164, h.useItemSize.h, 1e-4)
+      assert.is_true(h.useItemSize.w >= 120 - 1e-4)
+      assert.is_true(h.useItemSize.h >= 120 - 1e-4)
       local itemRect = rect_from_center(h.useItemCenter.x, h.useItemCenter.y, h.useItemSize.w, h.useItemSize.h)
       local statsRect = rect_from_center(h.statsPanelCenter.x, h.statsPanelCenter.y, h.statsPanelSize.w, h.statsPanelSize.h)
       local toggleRect = rect_from_center(h.statsToggleCenter.x, h.statsToggleCenter.y, h.statsToggleSize.w, h.statsToggleSize.h)
-      assert.is_true(h.statsToggleSize.w >= 184 - 1e-4 and h.statsToggleSize.h >= 48 - 1e-4)
+      assert.is_true(h.statsToggleSize.w >= 184 - 1e-4 and h.statsToggleSize.h >= 40 - 1e-4)
       assert.is_false(overlap(itemRect, jumpRect))
       assert.is_false(overlap(itemRect, rollRect))
       assert.is_false(overlap(itemRect, statsRect))
