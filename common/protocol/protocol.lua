@@ -130,11 +130,11 @@ function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSl
   if isSlowed then
     return "slow"
   end
-  if isLeader then
-    return "leader"
-  end
   if isRedName then
     return "red_name"
+  end
+  if isLeader then
+    return "leader"
   end
   return "none"
 end

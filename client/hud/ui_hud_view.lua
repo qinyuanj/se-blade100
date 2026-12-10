@@ -388,6 +388,7 @@ local function init_instance(self, ctx)
   self._bannerExpireAt = nil
   self._bannerRemain = 0
   self._bannerPriority = 0
+  self._pendingMultiKillBanner = nil
   self._statsExpanded = false
   self._juice = nil
   self.lastHudStats = nil
@@ -1937,6 +1938,39 @@ local function update_mini_board_instance(self, leaderState, boardState, localUs
   set_text(cache, "miniSelfText", nodes.label_miniSelf, selfText)
 end
 
+local function present_fx_banner(self, ev, msg, tagLabel, bannerPriority, tNow)
+  local tagColor = STYLE.CAP_BADGE_COLOR
+  if ev.type == "blade_reforge" then
+    tagColor = STYLE.REFORGE_CRIMSON_COLOR
+  elseif ev.type == "leader_bounty" or ev.type == "player_kill" or ev.type == "red_name_enter" or ev.type == "red_name_shutdown" then
+    tagColor = STYLE.LEADER_RED_COLOR
+  elseif ev.type == "control_applied" then
+    tagColor = STYLE.STUN_AMBER_COLOR
+  end
+
+  set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, true)
+  set_text(self.cache, "fxBannerTag", self.nodes.label_fxBannerTag, tagLabel or "播报")
+  set_color(self.cache, "fxBannerTagColor", self.nodes.badge_fxBannerTag, tagColor, self.api)
+  set_text(self.cache, "fxBannerText", self.nodes.label_fxBanner, msg)
+
+  self._bannerRemain = BANNER_DURATION
+  self._bannerExpireAt = tNow + BANNER_DURATION
+  self._bannerPriority = bannerPriority
+end
+
+local function expire_fx_banner(self, tNow)
+  set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
+  self._bannerExpireAt = nil
+  self._bannerRemain = 0
+  self._bannerPriority = 0
+
+  local pending = self._pendingMultiKillBanner
+  self._pendingMultiKillBanner = nil
+  if pending then
+    present_fx_banner(self, pending.event, pending.msg, pending.tagLabel, pending.priority, tNow)
+  end
+end
+
 local function push_fx_event_instance(self, ev, localUserId, now)
   if not self.initialized or type(ev) ~= "table" then
     return
@@ -1970,25 +2004,17 @@ local function push_fx_event_instance(self, ev, localUserId, now)
       bannerPriority = 110
     end
     if self.cache.fxBannerVisible and (self._bannerPriority or 0) > bannerPriority then
+      if ev.type == "player_kill" and VisualAssets.resolve_multi_kill_presentation(ev.multiKillCount) then
+        self._pendingMultiKillBanner = {
+          event = ev,
+          msg = msg,
+          tagLabel = tagLabel,
+          priority = bannerPriority,
+        }
+      end
       return
     end
-    local tagColor = STYLE.CAP_BADGE_COLOR
-    if ev.type == "blade_reforge" then
-      tagColor = STYLE.REFORGE_CRIMSON_COLOR
-    elseif ev.type == "leader_bounty" or ev.type == "player_kill" or ev.type == "red_name_enter" or ev.type == "red_name_shutdown" then
-      tagColor = STYLE.LEADER_RED_COLOR
-    elseif ev.type == "control_applied" then
-      tagColor = STYLE.STUN_AMBER_COLOR
-    end
-
-    set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, true)
-    set_text(self.cache, "fxBannerTag", self.nodes.label_fxBannerTag, tagLabel or "播报")
-    set_color(self.cache, "fxBannerTagColor", self.nodes.badge_fxBannerTag, tagColor, self.api)
-    set_text(self.cache, "fxBannerText", self.nodes.label_fxBanner, msg)
-
-    self._bannerRemain = BANNER_DURATION
-    self._bannerExpireAt = tNow + BANNER_DURATION
-    self._bannerPriority = bannerPriority
+    present_fx_banner(self, ev, msg, tagLabel, bannerPriority, tNow)
     return
   end
 
@@ -2029,10 +2055,7 @@ local function step_instance(self, now, dt)
     tNow = now
     self._lastNow = now
     if self.cache.fxBannerVisible and self._bannerExpireAt ~= nil and now >= self._bannerExpireAt then
-      set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
-      self._bannerExpireAt = nil
-      self._bannerRemain = 0
-      self._bannerPriority = 0
+      expire_fx_banner(self, now)
     end
   elseif effDt > 0 then
     tNow = (prevNow or 0) + effDt
@@ -2040,9 +2063,7 @@ local function step_instance(self, now, dt)
     if self.cache.fxBannerVisible then
       self._bannerRemain = max(0, (self._bannerRemain or 0) - effDt)
       if self._bannerRemain <= 0 then
-        set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
-        self._bannerExpireAt = nil
-        self._bannerPriority = 0
+        expire_fx_banner(self, tNow)
       end
     end
   else

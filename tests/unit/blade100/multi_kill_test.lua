@@ -237,7 +237,7 @@ describe("Multi-Kill server runtime", function()
     kill_with_stationary_blade(host, runtime, "attacker", { "victim1", "victim2", "victim3", "victim4", "victim5" })
     assert.are.equal(1.5, char.scale)
     assert.are.equal(2, char.scaleWriteCount)
-    assert.are.equal("leader", char.fresnel.mode)
+    assert.are.equal("red_name", char.fresnel.mode)
 
     runtime:_sync_player(attacker, host.now())
     kill_with_stationary_blade(host, runtime, "attacker", { "victim6" })
@@ -262,7 +262,7 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal("red_name", char.fresnel.mode)
     attacker.isLeader = true
     runtime:_sync_player(attacker, host.now())
-    assert.are.equal("leader", char.fresnel.mode)
+    assert.are.equal("red_name", char.fresnel.mode)
 
     kill_with_stationary_blade(host, runtime, "killer", { "attacker" })
     assert.are.equal(1.0, char.scale)

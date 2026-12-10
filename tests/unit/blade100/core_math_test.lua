@@ -130,14 +130,16 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_near(-5.0, seg.midZ, 1e-9)
   end)
 
-  it("Protocol.resolve_fresnel_mode 按 shield > stun > slow > leader > none 裁决，且减速菲涅尔具备高辨识度", function()
+  it("Protocol.resolve_fresnel_mode 按 shield > stun > slow > red_name > leader > none 裁决，且减速菲涅尔具备高辨识度", function()
     local Config = require("common.kernel.api").Config
     local VisualAssets = require("client.ui_kit.api").VisualAssets
-    assert.are.equal("shield", protocol.resolve_fresnel_mode(true, true, true, true))
-    assert.are.equal("stun", protocol.resolve_fresnel_mode(true, false, true, true))
-    assert.are.equal("slow", protocol.resolve_fresnel_mode(true, false, false, true))
-    assert.are.equal("leader", protocol.resolve_fresnel_mode(true, false, false, false))
-    assert.are.equal("none", protocol.resolve_fresnel_mode(false, false, false, false))
+    assert.are.equal("shield", protocol.resolve_fresnel_mode(true, true, true, true, true))
+    assert.are.equal("stun", protocol.resolve_fresnel_mode(true, false, true, true, true))
+    assert.are.equal("slow", protocol.resolve_fresnel_mode(true, false, false, true, true))
+    assert.are.equal("red_name", protocol.resolve_fresnel_mode(true, false, false, false, true))
+    assert.are.equal("leader", protocol.resolve_fresnel_mode(true, false, false, false, false))
+    assert.are.equal("red_name", protocol.resolve_fresnel_mode(false, false, false, false, true))
+    assert.are.equal("none", protocol.resolve_fresnel_mode(false, false, false, false, false))
 
     local slowSpec = protocol.fresnel_spec("slow")
     assert.are.equal("slow", slowSpec.mode)

@@ -1,6 +1,9 @@
 local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
+local FakeHost = require("tests.support.fake_host")
+local Runtime = require("server.app.api").Runtime
 local spoke = require("common.packages.spoke.api")
 
 local function make_countable_signal()
@@ -251,6 +254,25 @@ local function make_env(opts)
     end,
     set_time = function(t) serverTime = t end,
   }
+end
+
+local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
+  local killer = runtime:get_player(killerId)
+  killer.invulnerableEnd = 0.0
+  killer.blades = { 10, 0, 0 }
+  killer.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
+  host:set_player_position(killerId, 0.0, 2.0, 0.0)
+
+  for _, victimId in ipairs(victimIds) do
+    local victim = runtime:get_player(victimId)
+    victim.invulnerableEnd = 0.0
+    victim.health = 10
+    victim.blades = { 0, 0, 0 }
+    host:set_player_position(victimId, 2.0, 2.0, 0.0)
+  end
+
+  host:tick_frames(runtime, 1, Config.FIXED_DT)
+  return host:get_fx_batches()[#host:get_fx_batches()]
 end
 
 describe("client bootstrap modular panels spoke coordination & lifecycle", function()
@@ -595,6 +617,81 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal("同归于尽！击杀对手", fx.byName.label_fxBanner.Text)
     assert.are_not.equal("7 KILL!", fx.byName.label_multiKill.Text)
     assert.is_false(fx.byName.label_multiKill.Visible)
+  end)
+
+  it("真实第五杀红名公告后排队展示五杀，后续 N 连杀个人播报不被丢弃", function()
+    local host = FakeHost.new({ start_time = 100.0, seed = 4401 })
+    local runtime = Runtime.new(host)
+    local victimIds = { "victim1", "victim2", "victim3", "victim4", "victim5" }
+    runtime:on_player_join("attacker", "attacker")
+    for _, victimId in ipairs(victimIds) do
+      runtime:on_player_join(victimId, victimId)
+    end
+
+    local fifthBatch = kill_with_stationary_blade(host, runtime, "attacker", victimIds)
+    local redNameEnterIndex = nil
+    local fifthKillIndex = nil
+    for index, event in ipairs(fifthBatch) do
+      if event.type == "red_name_enter" and event.userId == "attacker" then
+        redNameEnterIndex = index
+      elseif event.type == "player_kill" and event.killerId == "attacker"
+        and event.multiKillCount == 5 and not event.suppressMultiKillPresentation then
+        fifthKillIndex = index
+      end
+    end
+    assert.is_not_nil(redNameEnterIndex)
+    assert.is_not_nil(fifthKillIndex)
+    assert.is_true(redNameEnterIndex < fifthKillIndex)
+
+    local fx = make_env({ isStudio = false, startTime = host.now(), localUserId = "attacker" })
+    ClientInit.start({ env = fx.env, isStudio = false })
+    fx.fxSignal:Fire({ events = fifthBatch })
+    assert.are.equal("红名降临：attacker 达成5连杀！", fx.byName.label_fxBanner.Text)
+    assert.are.equal("PENTA KILL!", fx.byName.label_multiKill.Text)
+
+    fx.set_time(101.84)
+    fx.frameSignal:Fire()
+    assert.are.equal("五杀！", fx.byName.label_fxBanner.Text)
+    assert.are.equal("多杀", fx.byName.label_fxBannerTag.Text)
+
+    runtime:on_player_join("victim6", "victim6")
+    local sixthBatch = kill_with_stationary_blade(host, runtime, "attacker", { "victim6" })
+    fx.fxSignal:Fire({ events = sixthBatch })
+    assert.are.equal("6连杀！", fx.byName.label_fxBanner.Text)
+    assert.are.equal("6 KILL!", fx.byName.label_multiKill.Text)
+
+    runtime:on_player_join("victim7", "victim7")
+    local seventhBatch = kill_with_stationary_blade(host, runtime, "attacker", { "victim7" })
+    fx.fxSignal:Fire({ events = seventhBatch })
+    assert.are.equal("7连杀！", fx.byName.label_fxBanner.Text)
+    assert.are.equal("7 KILL!", fx.byName.label_multiKill.Text)
+  end)
+
+  it("红名公告期间的后续多杀排队展示并保留最新 N 连杀", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "attacker" })
+    ClientInit.start({ env = fx.env, isStudio = false })
+    fx.fxSignal:Fire({ events = {
+      {
+        type = "red_name_enter",
+        userId = "attacker",
+        nickname = "attacker",
+        killStreak = 5,
+        msg = "红名降临：attacker 达成5连杀！",
+      },
+    } })
+
+    for count = 6, 7 do
+      fx.fxSignal:Fire({ events = {
+        { type = "player_kill", killerId = "attacker", victimId = "victim" .. count, multiKillCount = count },
+      } })
+      assert.are.equal("红名降临：attacker 达成5连杀！", fx.byName.label_fxBanner.Text)
+      assert.are.equal(count .. " KILL!", fx.byName.label_multiKill.Text)
+    end
+
+    fx.set_time(101.81)
+    fx.frameSignal:Fire()
+    assert.are.equal("7连杀！", fx.byName.label_fxBanner.Text)
+    assert.are.equal("多杀", fx.byName.label_fxBannerTag.Text)
   end)
 
   it("RED_NAME_ENTER broadcasts exact high-priority wording and its distinct cue without routine tip replacement", function()

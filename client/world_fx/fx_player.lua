@@ -1517,6 +1517,20 @@ function FxPlayer:_stop_multi_kill_audio()
   self.multiKillSoundUnits = {}
 end
 
+function FxPlayer:_create_local_sound_unit(audioId, volume)
+  local unit = nil
+  if self.host.create_local_sound_unit then
+    unit = self.host.create_local_sound_unit(audioId, volume, 1.0)
+  end
+  if unit == nil and self.host.create_sound_unit and self.host.get_local_position then
+    local x, y, z = self.host.get_local_position()
+    if x ~= nil and z ~= nil then
+      unit = self.host.create_sound_unit(audioId, x, y or SPAWN_DEFAULT_Y, z, volume, 1.0)
+    end
+  end
+  return unit
+end
+
 function FxPlayer:_play_multi_kill_audio(count, cfg, now)
   self:_stop_multi_kill_audio()
   local tiers = MULTI_KILL and MULTI_KILL.TIERS or nil
@@ -1527,27 +1541,14 @@ function FxPlayer:_play_multi_kill_audio(count, cfg, now)
     return false
   end
 
-  local function create_unit(audioId)
-    if self.host.create_local_sound_unit then
-      return self.host.create_local_sound_unit(audioId, cfg.volume, 1.0)
-    end
-    if self.host.create_sound_unit and self.host.get_local_position then
-      local x, y, z = self.host.get_local_position()
-      if x ~= nil and z ~= nil then
-        return self.host.create_sound_unit(audioId, x, y or SPAWN_DEFAULT_Y, z, cfg.volume, 1.0)
-      end
-    end
-    return nil
-  end
-
-  local primaryUnit = create_unit(primaryAudioId)
+  local primaryUnit = self:_create_local_sound_unit(primaryAudioId, cfg.volume)
   if primaryUnit == nil then
     return false
   end
   self.multiKillSoundUnits[#self.multiKillSoundUnits + 1] = primaryUnit
   self.lastMultiKillAudioAt = now
   if audio.secondaryAudioId and audio.secondaryAudioId ~= "" then
-    local secondaryUnit = create_unit(audio.secondaryAudioId)
+    local secondaryUnit = self:_create_local_sound_unit(audio.secondaryAudioId, cfg.volume)
     if secondaryUnit ~= nil then
       self.multiKillSoundUnits[#self.multiKillSoundUnits + 1] = secondaryUnit
     end
@@ -1556,16 +1557,7 @@ function FxPlayer:_play_multi_kill_audio(count, cfg, now)
 end
 
 function FxPlayer:_play_shutdown_audio(cfg)
-  local unit = nil
-  if self.host.create_local_sound_unit then
-    unit = self.host.create_local_sound_unit(cfg.audioId, cfg.volume, 1.0)
-  end
-  if unit == nil and self.host.create_sound_unit and self.host.get_local_position then
-    local x, y, z = self.host.get_local_position()
-    if x ~= nil and z ~= nil then
-      unit = self.host.create_sound_unit(cfg.audioId, x, y or SPAWN_DEFAULT_Y, z, cfg.volume, 1.0)
-    end
-  end
+  local unit = self:_create_local_sound_unit(cfg.audioId, cfg.volume)
   if unit ~= nil then
     self.shutdownSoundUnits[#self.shutdownSoundUnits + 1] = unit
     return true
