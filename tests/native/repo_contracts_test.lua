@@ -287,7 +287,11 @@ describe("repo mechanical contracts", function()
         check_no_engine_globals(path, code)
       end
     end
-    check_no_engine_globals("server/app/runtime.lua", strip_comments_and_strings(read_text("server/app/runtime.lua")))
+    for _, path in ipairs(list_lua_files("server/app")) do
+      if path ~= "server/app/se_host.lua" then
+        check_no_engine_globals(path, strip_comments_and_strings(read_text(path)))
+      end
+    end
 
     for _, dir in ipairs({ "client/ui_kit", "client/world_fx", "client/hud", "client/menus", "client/devtools/gm", "client/app" }) do
       for _, path in ipairs(list_lua_files(dir)) do
@@ -576,6 +580,20 @@ describe("repo mechanical contracts", function()
         runtimeCode:match(leakedField),
         "server/app/runtime.lua 不得回流子系统内部状态: " .. leakedField
       )
+    end
+
+    -- 应用层内部协作者不得反向依赖 server.app.runtime
+    for _, path in ipairs(list_lua_files("server/app")) do
+      if path ~= "server/app/api.lua" and path ~= "server/app/se_host.lua" and path ~= "server/app/runtime.lua" then
+        local collabCode = strip_comments_only(read_text(path))
+        for mod in collabCode:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+          assert.are_not.equal(
+            "server.app.runtime",
+            mod,
+            path .. " 不得反向依赖 server.app.runtime"
+          )
+        end
+      end
     end
   end)
 

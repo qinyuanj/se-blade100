@@ -13,22 +13,10 @@ local LeaderboardStore = ShopRank.LeaderboardStore
 local Economy = ShopRank.Economy
 local BotManager = require("server.ai_bots.api").BotManager
 local GmSandbox = require("server.devtools.gm.api").GmSandbox
+local SyncBroadcast = require("server.app.sync_broadcast")
 
 local Runtime = {}
 Runtime.__index = Runtime
-
-local function collect_other_alive_positions(players, host, excludeUserId)
-  local list = {}
-  for uid, p in pairs(players) do
-    if uid ~= excludeUserId and p.state == Config.PLAYER_STATE.ALIVE then
-      local px, py, pz = host.get_player_position(uid)
-      if px ~= nil then
-        list[#list + 1] = { x = px, y = py or Config.SPAWN_DEFAULT_Y, z = pz }
-      end
-    end
-  end
-  return list
-end
 
 local copy_stats = Stats.copy_stats
 
@@ -188,20 +176,6 @@ local function prepare_kill_streak_batch(deaths, deadIds)
   return events, statesByKiller
 end
 
-local function build_fresnel_prop(player, now)
-  if player.state ~= Config.PLAYER_STATE.ALIVE then
-    return Protocol.fresnel_spec("none")
-  end
-  local mode = Protocol.resolve_fresnel_mode(
-    player.isLeader == true,
-    StateMatrix.is_invulnerable(player, now),
-    StateMatrix.is_stunned(player, now),
-    StateMatrix.is_slowed(player, now),
-    player.isRedName == true
-  )
-  return Protocol.fresnel_spec(mode)
-end
-
 local function build_bot_ports(self)
   local host = self.host
   local getPos = host.get_player_xyz or host.get_player_position
@@ -310,10 +284,10 @@ local function build_gm_ports(self)
       return host.teleport_player(uid, tx, ty, tz)
     end,
     sync_player = function(player, now)
-      self:_sync_player(player, now)
+      SyncBroadcast.sync_player(self, player, now)
     end,
     send_hud = function(player, now)
-      self:_send_hud(player, now)
+      SyncBroadcast.send_hud(self, player, now)
     end,
     send_ui = host.send_ui,
     broadcast_fx = function(fxEvents)
@@ -365,7 +339,7 @@ local function build_gm_ports(self)
     end,
     recompute_and_sync_leader = function(now)
       local change = self.leaderboardStore:recompute_leader(self.players)
-      self:_sync_leader_change(change, now)
+      SyncBroadcast.sync_leader_change(self, change, now)
       return change
     end,
     spawn_gm_ice = function(kind, sx, sy, sz)
@@ -414,16 +388,16 @@ local function build_gm_ports(self)
       clear_respawn_timer(player)
       player.deathSnapshot = nil
       clear_player_combat_refs(self, player.userId)
-      self:_send_respawn_state(player, now, { visible = false })
+      SyncBroadcast.send_respawn_state(self, player, now, { visible = false })
 
       self:_spawn_into_arena(player, now)
 
       local change = self.leaderboardStore:recompute_leader(self.players)
-      self:_sync_leader_change(change, now)
+      SyncBroadcast.sync_leader_change(self, change, now)
       if not (change and change.changed) then
-        self:_broadcast_leader_state(now, true)
+        SyncBroadcast.broadcast_leader_state(self, now, true)
       end
-      self:_broadcast_room_leaderboards(now)
+      SyncBroadcast.broadcast_room_leaderboards(self, now)
     end,
   }
 end
@@ -458,109 +432,8 @@ function Runtime.new(host, opts)
   return self
 end
 
-function Runtime:_broadcast_room_leaderboards(now)
-  if not self.host.broadcast_ui then
-    return
-  end
-  local payload = self.leaderboardStore:build_broadcast_payload(self.players, now, self.host.get_player_position)
-  self.host.broadcast_ui(payload)
-end
-
-function Runtime:_broadcast_leader_state(now, force)
-  if not self.host.broadcast_ui then
-    return
-  end
-  local leaderId = self.leaderboardStore:get_leader_user_id()
-  local leaderPlayer = leaderId and self.players[leaderId] or nil
-  local lx, ly, lz = nil, nil, nil
-  if leaderPlayer then
-    lx, ly, lz = self.host.get_player_position(leaderId)
-  end
-  local state = leaderPlayer and leaderPlayer.state or nil
-  local prev = self._lastLeaderBroadcast
-  local changed = force or (prev == nil)
-    or prev.userId ~= leaderId
-    or prev.state ~= state
-  if not changed and leaderPlayer and lx ~= nil and prev.x ~= nil then
-    if Geometry.xz_distance_sq(lx, lz, prev.x, prev.z) > 0.0625 then
-      changed = true
-    end
-  elseif not changed and leaderPlayer and (lx ~= prev.x or lz ~= prev.z) then
-    changed = true
-  end
-  if not changed then
-    return
-  end
-  self._lastLeaderBroadcast = {
-    userId = leaderId,
-    state = state,
-    x = lx,
-    z = lz,
-  }
-  local pos = (lx ~= nil) and { x = lx, y = ly or Config.SPAWN_DEFAULT_Y, z = lz } or nil
-  self.host.broadcast_ui(Protocol.build_leader_state_payload(leaderPlayer, pos, now))
-end
-
-function Runtime:_sync_leader_change(change, now)
-  if not change or not change.changed then
-    return
-  end
-  if change.prevLeaderId and self.players[change.prevLeaderId] then
-    local prevLeader = self.players[change.prevLeaderId]
-    self:_sync_player(prevLeader, now)
-    self:_send_hud(prevLeader, now)
-  end
-  if change.newLeaderId and self.players[change.newLeaderId] then
-    local newLeader = self.players[change.newLeaderId]
-    self:_sync_player(newLeader, now)
-    self:_send_hud(newLeader, now)
-  end
-  self:_broadcast_leader_state(now, true)
-end
-
 function Runtime:_sync_player(player, now)
-  local attrs = Protocol.pack_player_attrs(player)
-  if player.isDummy then
-    attrs[Config.ATTRS.IS_DUMMY] = true
-    attrs[Config.ATTRS.DUMMY_ID] = player.userId
-    attrs[Config.ATTRS.UNIT_ID] = player.userId
-    attrs[Config.ATTRS.DUMMY_PATROL] = player.patrolEnabled == true
-  elseif player.isBot then
-    attrs[Config.ATTRS.IS_BOT] = true
-    attrs[Config.ATTRS.BOT_TIER] = player.botTier or "standard"
-    attrs[Config.ATTRS.UNIT_ID] = player.userId
-    attrs[Config.ATTRS.DUMMY_ID] = player.userId
-  end
-  local canMove = StateMatrix.can_move(player, now)
-  local walkSpeed = canMove and player.stats.walkSpeed or 0.0
-  local controllerProps = {
-    maxHealth = player.stats.maxHealth,
-    health = player.health,
-    walkSpeed = walkSpeed,
-    jumpingEnabled = canMove,
-    visible = player.state == Config.PLAYER_STATE.ALIVE,
-    scale = player.isRedName == true and Config.RED_NAME_SCALE or 1.0,
-    fresnel = build_fresnel_prop(player, now),
-  }
-  self.host.sync_player(player.userId, attrs, controllerProps)
-end
-
-function Runtime:_send_hud(player, now)
-  if not player or player.isDummy or player.isBot or Config.is_virtual_user_id(player.userId) then
-    return
-  end
-  if self.host.send_ui then
-    self.host.send_ui(player.userId, Protocol.build_hud_payload(player, now))
-  end
-end
-
-function Runtime:_send_respawn_state(player, now, extra)
-  if not player or player.isDummy or player.isBot or Config.is_virtual_user_id(player.userId) then
-    return
-  end
-  if self.host.send_ui then
-    self.host.send_ui(player.userId, Protocol.build_respawn_payload(player, now, extra))
-  end
+  SyncBroadcast.sync_player(self, player, now)
 end
 
 function Runtime:_spawn_into_arena(player, now)
@@ -576,7 +449,7 @@ function Runtime:_spawn_into_arena(player, now)
   player.anchor = Geometry.create_anchor(now, 0.0, player.stats.bladeSpeedRad)
   player.invulnerableEnd = now + Config.SPAWN_INVULNERABLE_DURATION
 
-  local aliveOthers = collect_other_alive_positions(self.players, self.host, player.userId)
+  local aliveOthers = SyncBroadcast.collect_other_alive_positions(self, player.userId)
   local sx, sy, sz = self.arena:pick_spawn_position(aliveOthers, self.host.rand)
   self.host.configure_character(player.userId)
   self.host.teleport_player(player.userId, sx, sy, sz)
@@ -584,8 +457,8 @@ function Runtime:_spawn_into_arena(player, now)
   player._lastSnapZ = nil
 
   player.state = Config.PLAYER_STATE.ALIVE
-  self:_sync_player(player, now)
-  self:_send_hud(player, now)
+  SyncBroadcast.sync_player(self, player, now)
+  SyncBroadcast.send_hud(self, player, now)
   return sx, sy, sz
 end
 
@@ -689,7 +562,7 @@ function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts
     sx, sz = Geometry.clamp_to_safe_zone(opts.x, opts.z)
     sy = opts.y or Config.SPAWN_DEFAULT_Y
   else
-    local aliveOthers = collect_other_alive_positions(self.players, self.host, botUid)
+    local aliveOthers = SyncBroadcast.collect_other_alive_positions(self, botUid)
     sx, sy, sz = self.arena:pick_spawn_position(aliveOthers, self.host.rand)
   end
 
@@ -735,7 +608,7 @@ function Runtime:despawn_bot_entity(botUid)
   self.host.destroy_character(botUid)
 
   local change = self.leaderboardStore:recompute_leader(self.players)
-  self:_sync_leader_change(change, now)
+  SyncBroadcast.sync_leader_change(self, change, now)
   return true
 end
 
@@ -756,7 +629,7 @@ function Runtime:on_player_leave(userId)
   if player.isDummy then
     self.gmSandbox:remove_dummy(userId)
     local change = self.leaderboardStore:recompute_leader(self.players)
-    self:_sync_leader_change(change, now)
+    SyncBroadcast.sync_leader_change(self, change, now)
     return
   end
   if player.isBot then
@@ -780,7 +653,7 @@ function Runtime:on_player_leave(userId)
   self.host.destroy_character(userId)
 
   local change = self.leaderboardStore:recompute_leader(self.players)
-  self:_sync_leader_change(change, now)
+  SyncBroadcast.sync_leader_change(self, change, now)
 end
 
 function Runtime:_apply_economy_effects(player, res, effects, now)
@@ -805,13 +678,13 @@ function Runtime:_apply_economy_effects(player, res, effects, now)
   end
 
   if effects.syncPlayer then
-    self:_sync_player(player, now)
+    SyncBroadcast.sync_player(self, player, now)
   end
   if effects.sendHud then
-    self:_send_hud(player, now)
+    SyncBroadcast.send_hud(self, player, now)
   end
   if effects.sendRespawnState then
-    self:_send_respawn_state(player, now)
+    SyncBroadcast.send_respawn_state(self, player, now)
   end
   if effects.promptGoods and self.host.prompt_goods then
     self.host.prompt_goods(effects.promptGoods.userId, effects.promptGoods.goodsId)
@@ -872,8 +745,8 @@ function Runtime:on_intent(userId, payload)
     caster._lastSnapZ = nil
   end
 
-  self:_sync_player(caster, now)
-  self:_send_hud(caster, now)
+  SyncBroadcast.sync_player(self, caster, now)
+  SyncBroadcast.send_hud(self, caster, now)
   local fxEvents = {
     Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.HELD_ITEM_USED, {
       casterId = userId,
@@ -898,8 +771,8 @@ function Runtime:on_intent(userId, payload)
       if targetId ~= userId then
         local target = self.players[targetId]
         if target then
-          self:_sync_player(target, now)
-          self:_send_hud(target, now)
+          SyncBroadcast.sync_player(self, target, now)
+          SyncBroadcast.send_hud(self, target, now)
           if controlKind then
             local tx, ty, tz = nil, nil, nil
             if self.host.get_player_position then
@@ -1004,9 +877,9 @@ function Runtime:respawn_player(userIdOrPlayer, mode, now, opts)
 
   clear_player_combat_refs(self, player.userId)
   local sx, sy, sz = self:_spawn_into_arena(player, tNow)
-  self:_send_respawn_state(player, tNow, { visible = false, lastMode = resolvedMode })
+  SyncBroadcast.send_respawn_state(self, player, tNow, { visible = false, lastMode = resolvedMode })
   if player.isLeader then
-    self:_broadcast_leader_state(tNow, true)
+    SyncBroadcast.broadcast_leader_state(self, tNow, true)
   end
 
   local ev = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_RESPAWN, {
@@ -1055,7 +928,7 @@ function Runtime:_step_dead_timer(player, now, fxEvents)
   local bucket = math.ceil(player.respawnRemain - TIME_EPS)
   if bucket ~= player.respawnUiBucket or pauseState.sendRespawnState then
     player.respawnUiBucket = bucket
-    self:_send_respawn_state(player, now)
+    SyncBroadcast.send_respawn_state(self, player, now)
   end
 end
 
@@ -1099,8 +972,8 @@ function Runtime:_step_status_timers(now, fxEvents)
         local timerChanged = StateMatrix.step_timers(player, now)
         local reforgeChanged = step_player_reforge(player, now, fxEvents)
         if timerChanged or reforgeChanged then
-          self:_sync_player(player, now)
-          self:_send_hud(player, now)
+          SyncBroadcast.sync_player(self, player, now)
+          SyncBroadcast.send_hud(self, player, now)
         end
       elseif player.state == Config.PLAYER_STATE.DEAD then
         self:_step_dead_timer(player, now, fxEvents)
@@ -1112,110 +985,10 @@ end
 function Runtime:_step_ice_refill()
   local target = self:get_ice_target_count()
   self.arena:step_ice_refill(target, function()
-    return collect_other_alive_positions(self.players, self.host, nil)
+    return SyncBroadcast.collect_other_alive_positions(self, nil)
   end, self.host.rand, function(block)
     self.host.upsert_ice_block(block.id, block.kind, block.x, block.y, block.z, block.hp, block.maxHp, block.rewardKind, block.rewardId)
   end)
-end
-
-local function refresh_snapshot_stats(snap, now)
-  if not snap then
-    return
-  end
-  local player = snap.player
-  snap.bodyRadius = player.stats.bodyRadius
-  snap.rIn = snap.bodyRadius
-  snap.rOut = snap.bodyRadius + player.stats.bladeLength
-  snap.thetaPrev = Geometry.base_angle(player.anchor, now - Config.FIXED_DT)
-  snap.dTheta = player.anchor.omegaRad * Config.FIXED_DT
-end
-
-local function collect_alive_blade_snapshots(players, host, now, snapList, snapByUid, lastCount)
-  local list = snapList or {}
-  local byUserId = snapByUid or {}
-  if snapByUid then
-    for k in pairs(byUserId) do
-      byUserId[k] = nil
-    end
-  end
-  local getPos = host.get_player_xyz or host.get_player_position
-  local baseAngle = Geometry.base_angle
-  local tPrev = now - Config.FIXED_DT
-  local fixedDt = Config.FIXED_DT
-  local defaultY = Config.SPAWN_DEFAULT_Y
-  local aliveState = Config.PLAYER_STATE.ALIVE
-  local contactOffset = Config.BLADE_CLASH_CONTACT_OFFSET or 0.0
-  local maxTickDisp = Config.BLADE_CLASH_MAX_TICK_DISP or 2.0
-  local maxTickDispSq = maxTickDisp * maxTickDisp
-  local sqrt = math.sqrt
-  local n = 0
-  for _, player in pairs(players) do
-    if player.state == aliveState then
-      local uid = player.userId
-      local px, py, pz = getPos(uid)
-      if px ~= nil then
-        n = n + 1
-        local snap = player._snap
-        if not snap then
-          snap = { player = player, userId = uid }
-          player._snap = snap
-        end
-        local anchor = player.anchor
-        local stats = player.stats
-        local bodyR = stats.bodyRadius
-        local prevX = player._lastSnapX
-        local prevZ = player._lastSnapZ
-        local disp = 0.0
-        if prevX == nil or prevZ == nil then
-          prevX = px
-          prevZ = pz
-        else
-          local dx = px - prevX
-          local dz = pz - prevZ
-          local d2 = dx * dx + dz * dz
-          if d2 > maxTickDispSq then
-            -- 超过单 tick 物理位移上限（如瞬移/拉回）时退化为静止点，避免横扫误判
-            prevX = px
-            prevZ = pz
-          elseif d2 > 0.0 then
-            disp = sqrt(d2)
-          end
-        end
-        player._lastSnapX = px
-        player._lastSnapZ = pz
-        snap.userId = uid
-        snap.x = px
-        snap.y = py or defaultY
-        snap.z = pz
-        snap.prevX = prevX
-        snap.prevZ = prevZ
-        snap.disp = disp
-        snap.contactOffset = contactOffset
-        snap.thetaPrev = baseAngle(anchor, tPrev)
-        snap.dTheta = anchor.omegaRad * fixedDt
-        snap.bodyRadius = bodyR
-        snap.rIn = bodyR
-        snap.rOut = bodyR + stats.bladeLength
-        list[n] = snap
-        byUserId[uid] = snap
-      end
-    end
-  end
-  if lastCount and n < lastCount then
-    for i = n + 1, lastCount do
-      list[i] = nil
-    end
-  end
-  return list, byUserId, n
-end
-
-local function ensure_player_grid(self)
-  local grid = self._playerGrid
-  if not grid then
-    grid = SpatialGrid.new()
-    self._playerGrid = grid
-  end
-  return grid
 end
 
 function Runtime:_apply_upgrade_and_sync(player, upgradeType, now, opts)
@@ -1223,8 +996,8 @@ function Runtime:_apply_upgrade_and_sync(player, upgradeType, now, opts)
   if outcome.speedChanged and player.anchor then
     Geometry.set_omega_keep_phase(player.anchor, now, outcome.newOmegaRad)
   end
-  self:_sync_player(player, now)
-  self:_send_hud(player, now)
+  SyncBroadcast.sync_player(self, player, now)
+  SyncBroadcast.send_hud(self, player, now)
   return outcome
 end
 
@@ -1347,7 +1120,7 @@ function Runtime:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGri
     return
   end
   if not snapshots then
-    snapshots, snapByUid = collect_alive_blade_snapshots(self.players, self.host, now)
+    snapshots, snapByUid = SyncBroadcast.collect_alive_blade_snapshots(self, now, false)
   end
   if #snapshots == 0 then
     return
@@ -1355,14 +1128,14 @@ function Runtime:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGri
 
   local grid = playerGrid
   if not grid then
-    grid = SpatialGrid.rebuild_snapshots(ensure_player_grid(self), snapshots)
+    grid = SyncBroadcast.rebuild_player_grid(self, snapshots)
   end
 
   self.arena:step_ice_combat(snapshots, grid, now, function(iceId, ice, hit, dmg, broken)
     self:_handle_ice_hit(iceId, ice, hit, dmg, broken, now, fxEvents)
     if broken and snapByUid then
       local killerSnap = snapByUid[hit.userId]
-      refresh_snapshot_stats(killerSnap, now)
+      SyncBroadcast.refresh_snapshot_stats(killerSnap, now)
       if killerSnap and killerSnap.rOut > grid.maxROut then
         grid.maxROut = killerSnap.rOut
       end
@@ -1452,7 +1225,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
     victim.blades = {}
     self.gmSandbox:remove_dummy(victim.userId)
     if killer and killer ~= victim and not killer.isDummy then
-      self:_send_hud(killer, now)
+      SyncBroadcast.send_hud(self, killer, now)
     end
 
     local batchDeadIds = opts and opts.deadIds or nil
@@ -1473,9 +1246,9 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
         self:_grant_leader_bounty(killer, victim, now, fxEvents)
       end
       local leaderChange = self.leaderboardStore:recompute_leader(self.players)
-      self:_sync_leader_change(leaderChange, now)
+      SyncBroadcast.sync_leader_change(self, leaderChange, now)
       if (not leaderChange.changed) and victim.isLeader then
-        self:_broadcast_leader_state(now, true)
+        SyncBroadcast.broadcast_leader_state(self, now, true)
       end
     end
 
@@ -1518,12 +1291,12 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
   victim.blades = {}
   self.arena:clear_player(victim.userId)
 
-  self:_sync_player(victim, now)
-  self:_send_hud(victim, now)
-  self:_send_respawn_state(victim, now)
+  SyncBroadcast.sync_player(self, victim, now)
+  SyncBroadcast.send_hud(self, victim, now)
+  SyncBroadcast.send_respawn_state(self, victim, now)
   self.leaderboardStore:flush_player(victim, "death", now)
   if killer and killer ~= victim then
-    self:_send_hud(killer, now)
+    SyncBroadcast.send_hud(self, killer, now)
   end
 
   local batchDeadIds = opts and opts.deadIds or nil
@@ -1544,9 +1317,9 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
       self:_grant_leader_bounty(killer, victim, now, fxEvents)
     end
     local leaderChange = self.leaderboardStore:recompute_leader(self.players)
-    self:_sync_leader_change(leaderChange, now)
+    SyncBroadcast.sync_leader_change(self, leaderChange, now)
     if (not leaderChange.changed) and victim.isLeader then
-      self:_broadcast_leader_state(now, true)
+      SyncBroadcast.broadcast_leader_state(self, now, true)
     end
   end
 
@@ -1572,7 +1345,7 @@ function Runtime:_step_world_drop_pickups(now, fxEvents, snapshots, playerGrid)
     return
   end
   if not snapshots then
-    snapshots = collect_alive_blade_snapshots(self.players, self.host, now)
+    snapshots = SyncBroadcast.collect_alive_blade_snapshots(self, now, false)
   end
   if #snapshots == 0 then
     return
@@ -1580,7 +1353,7 @@ function Runtime:_step_world_drop_pickups(now, fxEvents, snapshots, playerGrid)
 
   local grid = playerGrid
   if not grid then
-    grid = SpatialGrid.rebuild_snapshots(ensure_player_grid(self), snapshots)
+    grid = SyncBroadcast.rebuild_player_grid(self, snapshots)
   end
 
   self.arena:step_pickups(grid, now, function(dropId, drop, pickerSnap)
@@ -1589,15 +1362,15 @@ function Runtime:_step_world_drop_pickups(now, fxEvents, snapshots, playerGrid)
     local outcome = nil
     if drop.rewardKind == "held" then
       outcome = Stats.apply_held_item(picker, drop.rewardId)
-      self:_sync_player(picker, now)
-      self:_send_hud(picker, now)
+      SyncBroadcast.sync_player(self, picker, now)
+      SyncBroadcast.send_hud(self, picker, now)
     else
       outcome = self:_apply_upgrade_and_sync(picker, drop.rewardType, now, {
         flatOverflowHeal = Config.OVERFLOW_FLAT_HEAL,
       })
     end
 
-    refresh_snapshot_stats(pickerSnap, now)
+    SyncBroadcast.refresh_snapshot_stats(pickerSnap, now)
     if pickerSnap.rOut > grid.maxROut then
       grid.maxROut = pickerSnap.rOut
     end
@@ -1630,7 +1403,7 @@ end
 
 function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
   if not snapshots then
-    snapshots, snapByUid = collect_alive_blade_snapshots(self.players, self.host, now)
+    snapshots, snapByUid = SyncBroadcast.collect_alive_blade_snapshots(self, now, false)
   end
   if #snapshots < 2 then
     return nil
@@ -1666,8 +1439,8 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
   for uid, _ in pairs(toSync) do
     local p = self.players[uid]
     if p then
-      self:_sync_player(p, now)
-      self:_send_hud(p, now)
+      SyncBroadcast.sync_player(self, p, now)
+      SyncBroadcast.send_hud(self, p, now)
     end
   end
 
@@ -1720,7 +1493,7 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
       if bounty.killer.state == Config.PLAYER_STATE.ALIVE then
         self:_grant_leader_bounty(bounty.killer, bounty.victim, now, fxEvents)
         if snapByUid then
-          refresh_snapshot_stats(snapByUid[bounty.killer.userId], now)
+          SyncBroadcast.refresh_snapshot_stats(snapByUid[bounty.killer.userId], now)
         end
       end
     end
@@ -1739,9 +1512,9 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
     end
 
     local leaderChange = self.leaderboardStore:recompute_leader(self.players)
-    self:_sync_leader_change(leaderChange, now)
+    SyncBroadcast.sync_leader_change(self, leaderChange, now)
     if (not leaderChange.changed) and deathOpts.leaderDied then
-      self:_broadcast_leader_state(now, true)
+      SyncBroadcast.broadcast_leader_state(self, now, true)
     end
   end
 
@@ -1756,15 +1529,11 @@ function Runtime:_step_tick(now)
   self.tick = self.tick + 1
   local fxEvents = {}
   self.gmSandbox:step_dummy_patrol(now)
-  local snapshots, snapByUid, snapCount = collect_alive_blade_snapshots(
-    self.players, self.host, now,
-    self._snapList, self._snapByUid, self._snapLastCount
-  )
-  self._snapLastCount = snapCount
+  local snapshots, snapByUid, snapCount = SyncBroadcast.collect_alive_blade_snapshots(self, now, true)
   local playerGrid = nil
   local hasAiUnits = (self.botCount or 0) > 0 or (self.botManager and self.botManager:has_dummy_brains())
   if snapCount >= 2 or (snapCount > 0 and (self.arena:has_ice_blocks() or self.arena:has_drops() or hasAiUnits)) then
-    playerGrid = SpatialGrid.rebuild_snapshots(ensure_player_grid(self), snapshots, snapCount)
+    playerGrid = SyncBroadcast.rebuild_player_grid(self, snapshots, snapCount)
   end
   if self.botManager and hasAiUnits then
     local leaderInfo = nil
@@ -1813,14 +1582,10 @@ function Runtime:_step_tick(now)
   if self.botManager then
     self.botManager:tick_population(now)
   end
-  self.boardBroadcastTicks = self.boardBroadcastTicks + 1
-  if self.boardBroadcastTicks >= Config.LEADERBOARD_BROADCAST_TICKS then
-    self.boardBroadcastTicks = 0
-    self:_broadcast_room_leaderboards(now)
-  end
+  SyncBroadcast.step_room_leaderboards(self, now)
   self.leaderboardStore:step_flush(self.players, now, self.host)
   if self.leaderboardStore:get_leader_user_id() then
-    self:_broadcast_leader_state(now, false)
+    SyncBroadcast.broadcast_leader_state(self, now, false)
   end
   if #fxEvents > 0 then
     self.host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
