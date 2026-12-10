@@ -55,16 +55,24 @@ local function reset_multi_kill(player)
   player.multiKillExpireAt = 0.0
 end
 
-local function record_multi_kill(player, now)
-  local count = player.multiKillCount or 0
-  if count <= 0 or now > (player.multiKillExpireAt or 0.0) then
-    count = 0
+local function advance_multi_kill_state(state, now)
+  if state.count <= 0 or now > state.expireAt then
+    state.count = 0
   end
-  count = count + 1
-  player.multiKillCount = count
-  player.multiKillExpireAt = now + Config.MULTI_KILL_WINDOW_SECONDS
+  state.count = state.count + 1
+  state.expireAt = now + Config.MULTI_KILL_WINDOW_SECONDS
+end
+
+local function record_multi_kill(player, now)
+  local state = {
+    count = player.multiKillCount or 0,
+    expireAt = player.multiKillExpireAt or 0.0,
+  }
+  advance_multi_kill_state(state, now)
+  player.multiKillCount = state.count
+  player.multiKillExpireAt = state.expireAt
   return {
-    multiKillCount = count,
+    multiKillCount = state.count,
     suppressMultiKillPresentation = false,
   }
 end
@@ -74,15 +82,27 @@ local function reset_kill_streak(player)
   player.isRedName = false
 end
 
+local function advance_kill_streak_state(state, isDummy)
+  state.count = state.count + 1
+  local becameRedName = not isDummy
+    and not state.isRedName
+    and state.count >= Config.RED_NAME_KILL_STREAK_THRESHOLD
+  if becameRedName then
+    state.isRedName = true
+  end
+  return becameRedName
+end
+
 local function record_kill_streak(player)
-  local count = (player.killStreak or 0) + 1
-  local becameRedName = not player.isDummy
-    and not player.isRedName
-    and count >= Config.RED_NAME_KILL_STREAK_THRESHOLD
-  player.killStreak = count
-  player.isRedName = player.isRedName == true or becameRedName
+  local state = {
+    count = player.killStreak or 0,
+    isRedName = player.isRedName == true,
+  }
+  local becameRedName = advance_kill_streak_state(state, player.isDummy)
+  player.killStreak = state.count
+  player.isRedName = state.isRedName
   return {
-    killStreak = count,
+    killStreak = state.count,
     becameRedName = becameRedName,
   }
 end
@@ -121,15 +141,14 @@ local function prepare_multi_kill_batch(deaths, deadIds, now)
       local killerId = killer.userId
       local state = statesByKiller[killerId]
       if not state then
-        local count = killer.multiKillCount or 0
-        if count <= 0 or now > (killer.multiKillExpireAt or 0.0) then
-          count = 0
-        end
-        state = { player = killer, count = count }
+        state = {
+          player = killer,
+          count = killer.multiKillCount or 0,
+          expireAt = killer.multiKillExpireAt or 0.0,
+        }
         statesByKiller[killerId] = state
       end
-      state.count = state.count + 1
-      state.expireAt = now + Config.MULTI_KILL_WINDOW_SECONDS
+      advance_multi_kill_state(state, now)
       events[i] = {
         killerId = killerId,
         multiKillCount = state.count,
@@ -163,13 +182,7 @@ local function prepare_kill_streak_batch(deaths, deadIds)
         }
         statesByKiller[killerId] = state
       end
-      state.count = state.count + 1
-      local becameRedName = not killer.isDummy
-        and not state.isRedName
-        and state.count >= Config.RED_NAME_KILL_STREAK_THRESHOLD
-      if becameRedName then
-        state.isRedName = true
-      end
+      local becameRedName = advance_kill_streak_state(state, killer.isDummy)
       events[i] = {
         killStreak = state.count,
         becameRedName = becameRedName and not deadIds[killerId] or false,
@@ -1521,6 +1534,23 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
     pos = { x = vx or 0.0, y = vy or Config.SPAWN_DEFAULT_Y, z = vz or 0.0 }
   end
 
+  local playerKillEvent = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
+    killerId = killer and killer.userId or nil,
+    victimId = victim.userId,
+    isMutualKill = isMutualKill == true,
+    multiKillCount = multiKillEvent and multiKillEvent.multiKillCount or nil,
+    suppressMultiKillPresentation = multiKillEvent and multiKillEvent.suppressMultiKillPresentation,
+    killStreak = killStreakEvent and killStreakEvent.killStreak or nil,
+    becameRedName = killStreakEvent and killStreakEvent.becameRedName or false,
+    endedRedName = endedRedName,
+    endedRedNameStreak = endedRedNameStreak,
+    killerName = killer and killer.name or nil,
+    victimName = victim.name,
+    x = pos.x,
+    y = pos.y,
+    z = pos.z,
+  })
+
   if victim.isDummy then
     StateMatrix.enter_dead_state(victim)
     victim.blades = {}
@@ -1553,22 +1583,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
       end
     end
 
-    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
-      killerId = killer and killer.userId or nil,
-      victimId = victim.userId,
-      isMutualKill = isMutualKill == true,
-      multiKillCount = multiKillEvent and multiKillEvent.multiKillCount or nil,
-      suppressMultiKillPresentation = multiKillEvent and multiKillEvent.suppressMultiKillPresentation,
-      killStreak = killStreakEvent and killStreakEvent.killStreak or nil,
-      becameRedName = killStreakEvent and killStreakEvent.becameRedName or false,
-      endedRedName = endedRedName,
-      endedRedNameStreak = endedRedNameStreak,
-      killerName = killer and killer.name or nil,
-      victimName = victim.name,
-      x = pos.x,
-      y = pos.y,
-      z = pos.z,
-    })
+    fxEvents[#fxEvents + 1] = playerKillEvent
     if isShutdown then
       append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
     end
@@ -1637,22 +1652,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
     end
   end
 
-  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
-    killerId = killer and killer.userId or nil,
-    victimId = victim.userId,
-    isMutualKill = isMutualKill == true,
-    multiKillCount = multiKillEvent and multiKillEvent.multiKillCount or nil,
-    suppressMultiKillPresentation = multiKillEvent and multiKillEvent.suppressMultiKillPresentation,
-    killStreak = killStreakEvent and killStreakEvent.killStreak or nil,
-    becameRedName = killStreakEvent and killStreakEvent.becameRedName or false,
-    endedRedName = endedRedName,
-    endedRedNameStreak = endedRedNameStreak,
-    killerName = killer and killer.name or nil,
-    victimName = victim.name,
-    x = pos.x,
-    y = pos.y,
-    z = pos.z,
-  })
+  fxEvents[#fxEvents + 1] = playerKillEvent
   if isShutdown then
     append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
   end

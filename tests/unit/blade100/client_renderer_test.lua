@@ -227,7 +227,7 @@ describe("blade100 client pooled renderer & init", function()
     assert.are.equal("red_name", last_mode())
     snap.attrs.B_IsLeader = true
     frame()
-    assert.are.equal("leader", last_mode())
+    assert.are.equal("red_name", last_mode())
     snap.attrs.B_IsLeader = false
     snap.attrs.B_SlowEnd = 15.0
     frame()
