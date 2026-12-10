@@ -197,6 +197,32 @@ VisualAssets.FX_IMPORTANCE = {
   SELF = 3,
 }
 
+VisualAssets.MULTI_KILL = {
+  DISPLAY_DURATION = 1.4,
+  POP_IN_DURATION = 0.16,
+  POP_IN_START_SCALE = 0.65,
+  TIERS = {
+    { englishText = "DOUBLE KILL!", bannerText = "双" .. "杀！", fontSize = 44, color = { r = 110, g = 220, b = 255, a = 255 } },
+    { englishText = "TRIPLE KILL!", bannerText = "三杀！", fontSize = 52, color = { r = 255, g = 215, b = 72, a = 255 } },
+    { englishText = "QUADRA KILL!", bannerText = "四杀！", fontSize = 60, color = { r = 255, g = 145, b = 55, a = 255 } },
+    { englishText = "PENTA KILL!", bannerText = "五杀！", fontSize = 70, color = { r = 255, g = 72, b = 92, a = 255 } },
+  },
+}
+
+function VisualAssets.resolve_multi_kill_presentation(count)
+  local numericCount = math.floor(tonumber(count) or 0)
+  if numericCount < 2 then
+    return nil
+  end
+  local tier = VisualAssets.MULTI_KILL.TIERS[math.min(4, numericCount - 1)]
+  return {
+    englishText = numericCount > 5 and (tostring(numericCount) .. " KILL!") or tier.englishText,
+    bannerText = numericCount > 5 and (tostring(numericCount) .. "连杀！") or tier.bannerText,
+    fontSize = tier.fontSize,
+    color = tier.color,
+  }
+end
+
 VisualAssets.COMBAT_JUICE = {
   HIT_FLASH_DURATION = 0.09,
   HIT_FLASH_COOLDOWN = 0.18,

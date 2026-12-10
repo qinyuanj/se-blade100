@@ -518,4 +518,95 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_nil(fx.byName.panel_platformBoardHint)
     assert.is_nil(renderer.hud.host.open_platform_board)
   end)
+
+  it("PLAYER_KILL 真实事件驱动多杀专属英文文案与个人中文顶部播报", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    ClientInit.start({ env = fx.env, isStudio = false })
+    local expected = {
+      [2] = { "DOUBLE KILL!", "双杀！" },
+      [3] = { "TRIPLE KILL!", "三杀！" },
+      [4] = { "QUADRA KILL!", "四杀！" },
+      [5] = { "PENTA KILL!", "五杀！" },
+      [6] = { "6 KILL!", "6连杀！" },
+    }
+
+    for count = 2, 6 do
+      fx.set_time(100.0 + count)
+      fx.fxSignal:Fire({ events = {
+        { type = "player_kill", killerId = "p1", victimId = "victim" .. count, multiKillCount = count },
+      } })
+      assert.is_true(fx.byName.label_multiKill.Visible)
+      assert.are.equal(expected[count][1], fx.byName.label_multiKill.Text)
+      assert.are.equal(expected[count][2], fx.byName.label_fxBanner.Text)
+    end
+
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", killerId = "p1", victimId = "ordinary", multiKillCount = 1 },
+    } })
+    assert.are.equal("击杀对手！", fx.byName.label_fxBanner.Text)
+
+    fx.fxSignal:Fire({ events = {
+      {
+        type = "player_kill",
+        killerId = "p1",
+        victimId = "mutual",
+        multiKillCount = 7,
+        suppressMultiKillPresentation = true,
+        isMutualKill = true,
+      },
+    } })
+    assert.are.equal("同归于尽！击杀对手", fx.byName.label_fxBanner.Text)
+    assert.are_not.equal("7 KILL!", fx.byName.label_multiKill.Text)
+    assert.is_false(fx.byName.label_multiKill.Visible)
+  end)
+
+  it("多杀独立槽位不受伤害飘字挤占，升级立即重播弹出动画并在 1.4 秒后消失", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    ClientInit.start({ env = fx.env, isStudio = false })
+
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", killerId = "p1", victimId = "v2", multiKillCount = 2 },
+    } })
+    local doubleColor = fx.byName.label_multiKill.TextColor
+    fx.set_time(100.16)
+    fx.frameSignal:Fire()
+    local doubleFontSize = fx.byName.label_multiKill.FontSize
+
+    for i = 1, 14 do
+      fx.fxSignal:Fire({ events = {
+        { type = "player_hit", attackerId = "p1", victimId = "target", damage = i, maxHealth = 100 },
+      } })
+    end
+    assert.is_true(fx.byName.label_multiKill.Visible)
+    assert.are.equal("DOUBLE KILL!", fx.byName.label_multiKill.Text)
+
+    fx.set_time(100.20)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", killerId = "p1", victimId = "v3", multiKillCount = 3 },
+    } })
+    assert.are.equal("TRIPLE KILL!", fx.byName.label_multiKill.Text)
+    assert.is_true(fx.byName.label_multiKill.FontSize < doubleFontSize, "更高档位须立即重播弹出动画")
+    assert.are_not.equal(doubleColor, fx.byName.label_multiKill.TextColor)
+
+    fx.fxSignal:Fire({ events = {
+      {
+        type = "player_kill",
+        killerId = "p1",
+        victimId = "coalesced",
+        multiKillCount = 4,
+        suppressMultiKillPresentation = true,
+      },
+    } })
+    assert.are.equal("TRIPLE KILL!", fx.byName.label_multiKill.Text)
+
+    fx.set_time(100.36)
+    fx.frameSignal:Fire()
+    assert.is_true(fx.byName.label_multiKill.FontSize > doubleFontSize, "档位字体须逐级放大")
+    fx.set_time(101.59)
+    fx.frameSignal:Fire()
+    assert.is_true(fx.byName.label_multiKill.Visible)
+    fx.set_time(101.61)
+    fx.frameSignal:Fire()
+    assert.is_false(fx.byName.label_multiKill.Visible)
+  end)
 end)

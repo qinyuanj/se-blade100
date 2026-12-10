@@ -122,7 +122,17 @@ local FX_FORMATTERS = {
   end,
   player_kill = function(ev, localId)
     if is_for_local(ev.killerId, localId) then
-      return ev.msg or (ev.isMutualKill and "同归于尽！击杀对手" or "击杀对手！"), 1.8, true, "击杀"
+      if ev.isMutualKill then
+        return ev.msg or "同归于尽！击杀对手", 1.8, true, "击杀"
+      end
+      if ev.suppressMultiKillPresentation then
+        return nil
+      end
+      local multiKill = VisualAssets.resolve_multi_kill_presentation(ev.multiKillCount)
+      if multiKill then
+        return ev.msg or multiKill.bannerText, 1.8, true, "多杀"
+      end
+      return ev.msg or "击杀对手！", 1.8, true, "击杀"
     elseif is_for_local(ev.victimId, localId) then
       return ev.msg or (ev.isMutualKill and "同归于尽！已阵亡" or "已阵亡！"), 1.8, true, "阵亡"
     end
@@ -1396,6 +1406,26 @@ local function init_instance(self, ctx)
     touchEnabled = false,
     zOrder       = 40,
   })
+  self.nodes.label_multiKill = UiStyle.CreateLabel(world, {
+    parent         = panelCombatHud,
+    name           = "label_multiKill",
+    text           = "",
+    x              = fullW * 0.5,
+    y              = fullH * 0.30,
+    w              = math.max(480, floor(900 * scale + 0.5)),
+    h              = math.max(72, floor(120 * scale + 0.5)),
+    anchor         = { x = 0.5, y = 0.5 },
+    fontSize       = scale_font(44, scale),
+    textColor      = COLOR.FCT_KILL,
+    outlineEnabled = true,
+    outlineColor   = FCT_OUTLINE_COLOR,
+    outlineWidth   = 3,
+    visible        = false,
+    opacity        = 0.0,
+    touchEnabled   = false,
+    zOrder         = 50,
+  }, api)
+
   self.nodes.fctLabels = {}
   local fctW = math.max(120, floor(240 * scale + 0.5))
   local fctH = math.max(24, floor(48 * scale + 0.5))

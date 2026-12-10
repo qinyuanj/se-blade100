@@ -350,6 +350,8 @@ function GmSandbox:create_dummy(preset, sx, sy, sz, now)
     isLeader = false,
     reforgeEnd = 0.0,
     killCount = 0,
+    multiKillCount = 0,
+    multiKillExpireAt = 0.0,
     respawnCount = 0,
     deathSeq = 0,
     patrolEnabled = false,

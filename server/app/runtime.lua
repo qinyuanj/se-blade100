@@ -50,6 +50,61 @@ end
 local TIME_EPS = 1e-9
 local iceCombatCandBuf = {}
 
+local function reset_multi_kill(player)
+  player.multiKillCount = 0
+  player.multiKillExpireAt = 0.0
+end
+
+local function record_multi_kill(player, now)
+  local count = player.multiKillCount or 0
+  if count <= 0 or now > (player.multiKillExpireAt or 0.0) then
+    count = 0
+  end
+  count = count + 1
+  player.multiKillCount = count
+  player.multiKillExpireAt = now + Config.MULTI_KILL_WINDOW_SECONDS
+  return {
+    multiKillCount = count,
+    suppressMultiKillPresentation = false,
+  }
+end
+
+local function prepare_multi_kill_batch(deaths, deadIds, now)
+  local events = {}
+  local statesByKiller = {}
+  local finalDeathByKiller = {}
+  for i, death in ipairs(deaths) do
+    local killer = death.killerSnap and death.killerSnap.player or nil
+    local victim = death.victimSnap.player
+    if killer and killer ~= victim then
+      local killerId = killer.userId
+      local state = statesByKiller[killerId]
+      if not state then
+        local count = killer.multiKillCount or 0
+        if count <= 0 or now > (killer.multiKillExpireAt or 0.0) then
+          count = 0
+        end
+        state = { player = killer, count = count }
+        statesByKiller[killerId] = state
+      end
+      state.count = state.count + 1
+      state.expireAt = now + Config.MULTI_KILL_WINDOW_SECONDS
+      events[i] = {
+        killerId = killerId,
+        multiKillCount = state.count,
+        suppressMultiKillPresentation = true,
+      }
+      finalDeathByKiller[killerId] = i
+    end
+  end
+  for i, event in pairs(events) do
+    if not deadIds[event.killerId] and finalDeathByKiller[event.killerId] == i then
+      event.suppressMultiKillPresentation = false
+    end
+  end
+  return events, statesByKiller
+end
+
 local function build_fresnel_prop(player, now)
   if player.state ~= Config.PLAYER_STATE.ALIVE then
     return Protocol.fresnel_spec("none")
@@ -446,6 +501,7 @@ function Runtime:_send_respawn_state(player, now, extra)
 end
 
 function Runtime:_spawn_into_arena(player, now)
+  reset_multi_kill(player)
   player.state = Config.PLAYER_STATE.SPAWNING
   player.stunEnd = 0.0
   player.slowEnd = 0.0
@@ -494,6 +550,8 @@ function Runtime:on_player_join(userId, name)
     isLeader = false,
     reforgeEnd = 0.0,
     killCount = 0,
+    multiKillCount = 0,
+    multiKillExpireAt = 0.0,
     respawnCount = 0,
     deathSeq = 0,
     deathTick = nil,
@@ -538,6 +596,8 @@ function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts
     isLeader = false,
     reforgeEnd = 0.0,
     killCount = 0,
+    multiKillCount = 0,
+    multiKillExpireAt = 0.0,
     respawnCount = 0,
     deathSeq = 0,
     deathTick = nil,
@@ -916,7 +976,8 @@ function Runtime:_step_status_timers(now, fxEvents)
       if (player.invulnerableEnd or 0.0) > 0.0
         or (player.stunEnd or 0.0) > 0.0
         or (player.slowEnd or 0.0) > 0.0
-        or (player.reforgeEnd or 0.0) > 0.0 then
+        or (player.reforgeEnd or 0.0) > 0.0
+        or (player.multiKillExpireAt or 0.0) > 0.0 then
         needStep = true
       end
     elseif player.state == Config.PLAYER_STATE.DEAD then
@@ -941,6 +1002,9 @@ function Runtime:_step_status_timers(now, fxEvents)
     local player = self.players[activeIds[i]]
     if player then
       if player.state == Config.PLAYER_STATE.ALIVE then
+        if (player.multiKillExpireAt or 0.0) > 0.0 and now > player.multiKillExpireAt then
+          reset_multi_kill(player)
+        end
         local timerChanged = StateMatrix.step_timers(player, now)
         local reforgeChanged = step_player_reforge(player, now, fxEvents)
         if timerChanged or reforgeChanged then
@@ -1318,9 +1382,14 @@ function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
 end
 
 function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill, fxEvents, opts)
+  local multiKillEvent = opts and opts.multiKillEvents and opts.multiKillEvents[opts.deathIndex] or nil
   if killer then
     killer.killCount = (killer.killCount or 0) + 1
+    if killer ~= victim and not multiKillEvent then
+      multiKillEvent = record_multi_kill(killer, now)
+    end
   end
+  reset_multi_kill(victim)
   local killInfo = self.leaderboardStore:on_kill(killer, victim, now)
 
   local pos = victimPos
@@ -1365,6 +1434,8 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
       killerId = killer and killer.userId or nil,
       victimId = victim.userId,
       isMutualKill = isMutualKill == true,
+      multiKillCount = multiKillEvent and multiKillEvent.multiKillCount or nil,
+      suppressMultiKillPresentation = multiKillEvent and multiKillEvent.suppressMultiKillPresentation,
       x = pos.x,
       y = pos.y,
       z = pos.z,
@@ -1438,6 +1509,8 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
     killerId = killer and killer.userId or nil,
     victimId = victim.userId,
     isMutualKill = isMutualKill == true,
+    multiKillCount = multiKillEvent and multiKillEvent.multiKillCount or nil,
+    suppressMultiKillPresentation = multiKillEvent and multiKillEvent.suppressMultiKillPresentation,
     x = pos.x,
     y = pos.y,
     z = pos.z,
@@ -1565,10 +1638,20 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
     pendingBounties = {},
     leaderDied = false,
   }
-  for _, d in ipairs(deaths) do
+  deathOpts.multiKillEvents, deathOpts.multiKillStates = prepare_multi_kill_batch(deaths, deadIds, now)
+  for deathIndex, d in ipairs(deaths) do
+    deathOpts.deathIndex = deathIndex
     local victim = d.victimSnap.player
     local killer = d.killerSnap and d.killerSnap.player or nil
     self:_enter_dead_state(victim, killer, d.victimSnap, now, d.isMutualKill, fxEvents, deathOpts)
+  end
+  for killerId, state in pairs(deathOpts.multiKillStates) do
+    if deadIds[killerId] then
+      reset_multi_kill(state.player)
+    else
+      state.player.multiKillCount = state.count
+      state.player.multiKillExpireAt = state.expireAt
+    end
   end
 
   if #deaths > 0 then
