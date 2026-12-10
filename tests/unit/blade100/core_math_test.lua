@@ -130,6 +130,43 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_near(-5.0, seg.midZ, 1e-9)
   end)
 
+  it("Geometry.seg_seg_closest_2d 覆盖相交、端点最近、平行居中、共线重叠与退化点线段", function()
+    local d2, ax, az, bx, bz = geometry.seg_seg_closest_2d(0, 0, 4, 0, 2, -2, 2, 2)
+    assert.is_near(0.0, d2, 1e-9)
+    assert.is_near(2.0, ax, 1e-9)
+    assert.is_near(0.0, az, 1e-9)
+    assert.is_near(2.0, bx, 1e-9)
+    assert.is_near(0.0, bz, 1e-9)
+
+    local d2Sep, sax, saz, sbx, sbz = geometry.seg_seg_closest_2d(0, 0, 3, 0, 4, 1, 6, 3)
+    assert.is_near(2.0, d2Sep, 1e-9)
+    assert.is_near(3.0, sax, 1e-9)
+    assert.is_near(0.0, saz, 1e-9)
+    assert.is_near(4.0, sbx, 1e-9)
+    assert.is_near(1.0, sbz, 1e-9)
+
+    local d2Par, pax, paz, pbx, pbz = geometry.seg_seg_closest_2d(0, 0, 4, 0, 2, 1, 6, 1)
+    assert.is_near(1.0, d2Par, 1e-9)
+    assert.is_near(3.0, pax, 1e-9)
+    assert.is_near(0.0, paz, 1e-9)
+    assert.is_near(3.0, pbx, 1e-9)
+    assert.is_near(1.0, pbz, 1e-9)
+
+    local d2Col, cax, caz, cbx, cbz = geometry.seg_seg_closest_2d(0, 0, 4, 0, 2, 0, 6, 0)
+    assert.is_near(0.0, d2Col, 1e-9)
+    assert.is_near(3.0, cax, 1e-9)
+    assert.is_near(0.0, caz, 1e-9)
+    assert.is_near(3.0, cbx, 1e-9)
+    assert.is_near(0.0, cbz, 1e-9)
+
+    local d2Deg, dax, daz, dbx, dbz = geometry.seg_seg_closest_2d(1, 1, 1, 1, 1, 3, 1, 3)
+    assert.is_near(4.0, d2Deg, 1e-9)
+    assert.is_near(1.0, dax, 1e-9)
+    assert.is_near(1.0, daz, 1e-9)
+    assert.is_near(1.0, dbx, 1e-9)
+    assert.is_near(3.0, dbz, 1e-9)
+  end)
+
   it("Protocol.resolve_fresnel_mode 按 shield > stun > slow > red_name > leader > none 裁决，且减速菲涅尔具备高辨识度", function()
     local Config = require("common.kernel.api").Config
     local VisualAssets = require("client.ui_kit.api").VisualAssets

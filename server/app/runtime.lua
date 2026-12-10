@@ -305,7 +305,14 @@ local function build_gm_ports(self)
     get_player_position = host.get_player_position,
     get_player_xyz = host.get_player_xyz,
     get_player_forward = host.get_player_forward,
-    teleport_player = host.teleport_player,
+    teleport_player = function(uid, tx, ty, tz)
+      local p = self.players[uid]
+      if p then
+        p._lastSnapX = nil
+        p._lastSnapZ = nil
+      end
+      return host.teleport_player(uid, tx, ty, tz)
+    end,
     sync_player = function(player, now)
       self:_sync_player(player, now)
     end,
@@ -330,6 +337,8 @@ local function build_gm_ports(self)
         host.teleport_player(dummyUid, sx, sy, sz)
         host.configure_character(dummyUid)
       end
+      dummy._lastSnapX = nil
+      dummy._lastSnapZ = nil
       self:_sync_player(dummy, now)
     end,
     unregister_dummy = function(dummyUid)
@@ -611,6 +620,8 @@ function Runtime:_spawn_into_arena(player, now)
   local sx, sy, sz = self.arena:pick_spawn_position(aliveOthers, self.host.rand)
   self.host.configure_character(player.userId)
   self.host.teleport_player(player.userId, sx, sy, sz)
+  player._lastSnapX = nil
+  player._lastSnapZ = nil
 
   player.state = Config.PLAYER_STATE.ALIVE
   self:_sync_player(player, now)
@@ -734,6 +745,8 @@ function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts
     self.host.teleport_player(botUid, sx, sy, sz)
   end
 
+  bot._lastSnapX = nil
+  bot._lastSnapZ = nil
   bot.state = Config.PLAYER_STATE.ALIVE
   self:_sync_player(bot, now)
   return bot
@@ -892,6 +905,11 @@ function Runtime:on_intent(userId, payload)
 
   if not outcome.used then
     return outcome
+  end
+
+  if outcome.itemId == Config.HELD_ITEM.TELEPORT then
+    caster._lastSnapX = nil
+    caster._lastSnapZ = nil
   end
 
   self:_sync_player(caster, now)
@@ -1182,6 +1200,10 @@ local function collect_alive_blade_snapshots(players, host, now, snapList, snapB
   local fixedDt = Config.FIXED_DT
   local defaultY = Config.SPAWN_DEFAULT_Y
   local aliveState = Config.PLAYER_STATE.ALIVE
+  local contactOffset = Config.BLADE_CLASH_CONTACT_OFFSET or 0.0
+  local maxTickDisp = Config.BLADE_CLASH_MAX_TICK_DISP or 2.0
+  local maxTickDispSq = maxTickDisp * maxTickDisp
+  local sqrt = math.sqrt
   local n = 0
   for _, player in pairs(players) do
     if player.state == aliveState then
@@ -1197,10 +1219,34 @@ local function collect_alive_blade_snapshots(players, host, now, snapList, snapB
         local anchor = player.anchor
         local stats = player.stats
         local bodyR = stats.bodyRadius
+        local prevX = player._lastSnapX
+        local prevZ = player._lastSnapZ
+        local disp = 0.0
+        if prevX == nil or prevZ == nil then
+          prevX = px
+          prevZ = pz
+        else
+          local dx = px - prevX
+          local dz = pz - prevZ
+          local d2 = dx * dx + dz * dz
+          if d2 > maxTickDispSq then
+            -- 超过单 tick 物理位移上限（如瞬移/拉回）时退化为静止点，避免横扫误判
+            prevX = px
+            prevZ = pz
+          elseif d2 > 0.0 then
+            disp = sqrt(d2)
+          end
+        end
+        player._lastSnapX = px
+        player._lastSnapZ = pz
         snap.userId = uid
         snap.x = px
         snap.y = py or defaultY
         snap.z = pz
+        snap.prevX = prevX
+        snap.prevZ = prevZ
+        snap.disp = disp
+        snap.contactOffset = contactOffset
         snap.thetaPrev = baseAngle(anchor, tPrev)
         snap.dTheta = anchor.omegaRad * fixedDt
         snap.bodyRadius = bodyR
@@ -1553,6 +1599,8 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
 
   if victim.isDummy then
     StateMatrix.enter_dead_state(victim)
+    victim._lastSnapX = nil
+    victim._lastSnapZ = nil
     victim.blades = {}
     self.gmSandbox:remove_dummy(victim.userId)
     if killer and killer ~= victim and not killer.isDummy then
@@ -1615,6 +1663,8 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
   victim.respawnUiBucket = math.ceil(waitSec - TIME_EPS)
 
   StateMatrix.enter_dead_state(victim)
+  victim._lastSnapX = nil
+  victim._lastSnapZ = nil
   victim.lastKillerId = killer and killer.userId or nil
   victim.lastDeathTime = now
   victim.blades = {}
