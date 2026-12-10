@@ -267,6 +267,249 @@ local function render_board(self)
   end
 end
 
+local function update_color_btn_rect(btn, x, y, w, h, fontSize, api)
+  if not btn then
+    return
+  end
+  if btn.root then
+    btn.root.Position = UiStyle.ToVector2(api, x, y)
+    btn.root.Size = UiStyle.ToVector2(api, w, h)
+  end
+  if btn.label then
+    btn.label.Position = UiStyle.ToVector2(api, w * 0.5, h * 0.5)
+    btn.label.Size = UiStyle.ToVector2(api, w, h)
+    if fontSize then
+      btn.label.FontSize = fontSize
+    end
+  end
+end
+
+local function compute_leaderboard_metrics(layout)
+  local scale = layout.scale or 1.0
+  local lb = layout.leaderboard
+  local w = lb.modalW
+  local h = lb.modalH
+  local pad = math.min(math.floor(18 * scale), math.floor(math.min(w, h) * 0.06))
+  local innerW = math.max(4, w - 2 * pad)
+
+  local closeSize = math.max(36, math.floor(48 * scale))
+  local minSide = math.min(w, h)
+  if minSide < closeSize + pad * 1.2 then
+    closeSize = math.max(16, math.min(closeSize, math.floor(minSide * 0.45)))
+  end
+  local closePad = math.min(pad * 0.6, math.max(0, (minSide - closeSize) * 0.5))
+  local closeBottomY = h - closePad - closeSize
+
+  local titleH = math.min(math.max(24, math.floor(40 * scale)), math.max(16, math.floor(h * 0.14)))
+  local titleY = math.min(h - titleH * 0.5 - pad * 0.5, h - pad - math.max(12, math.floor(18 * scale)))
+  local headerGap = math.max(4, math.floor(6 * scale))
+  local tabStripTopY = math.min(closeBottomY, titleY - titleH * 0.5) - headerGap
+
+  local availBodyH = math.max(12, tabStripTopY - pad)
+  local tabBarH = lb.tabBarH
+  local scopeBarH = math.floor(52 * scale)
+  local secGap = math.floor(6 * scale)
+  local listGap = math.floor(8 * scale)
+  local minListH = math.min(math.max(48, math.floor(80 * scale)), availBodyH * 0.45)
+  local chromeNeed = tabBarH + secGap + scopeBarH + listGap
+  if chromeNeed + minListH > availBodyH then
+    local k = math.max(0.1, (availBodyH - minListH) / math.max(1, chromeNeed))
+    tabBarH = math.max(18, math.floor(tabBarH * k))
+    scopeBarH = math.max(18, math.floor(scopeBarH * k))
+    secGap = math.max(2, math.floor(secGap * k))
+    listGap = math.max(2, math.floor(listGap * k))
+  end
+
+  local tabCenterY = tabStripTopY - tabBarH * 0.5
+  local tabGap = math.min(math.floor(6 * scale), math.floor(innerW * 0.02))
+  local tabW = math.max(1, math.floor((innerW - tabGap * (#TAB_DEFS + 1)) / #TAB_DEFS))
+  local tabH = math.max(16, math.min(tabBarH - 4, math.max(32, tabBarH - math.floor(8 * scale))))
+
+  local scopeTopY = tabStripTopY - tabBarH - secGap
+  local scopeCenterY = scopeTopY - scopeBarH * 0.5
+  local scopeEdgePad = math.min(12 * scale, innerW * 0.04)
+  local scopeBtnGap = math.min(8 * scale, innerW * 0.025)
+  local scopeBtnW = math.max(1, math.min(math.floor(196 * scale), math.floor((innerW - 2 * scopeEdgePad - scopeBtnGap) * 0.42)))
+  local scopeBtnH = math.max(14, math.min(scopeBarH - 2, math.max(32, scopeBarH - math.floor(10 * scale))))
+  local roomBtnX = scopeEdgePad + scopeBtnW * 0.5
+  local globalBtnX = scopeEdgePad + scopeBtnW + scopeBtnGap + scopeBtnW * 0.5
+  local globalRight = scopeEdgePad + 2 * scopeBtnW + scopeBtnGap
+  local hintW = math.max(1, innerW - globalRight - scopeEdgePad - scopeBtnGap)
+  local hintX = globalRight + scopeBtnGap + hintW * 0.5
+
+  local listTopY = scopeTopY - scopeBarH - listGap
+  local listH = math.max(1, listTopY - pad)
+  local listCenterY = pad + listH * 0.5
+
+  local rowW = math.max(4, innerW - 4)
+  local actualRowH = math.max(24, math.min(math.max(34, math.floor(lb.rowH)), math.max(24, listH)))
+  local rW = math.max(2, rowW - 2)
+  local rH = math.max(2, actualRowH - 2)
+
+  local colEdgePad = math.min(12 * scale, rW * 0.03)
+  local colGap = math.min(6 * scale, rW * 0.015)
+  local iconSz = math.max(8, math.min(math.floor(24 * scale), math.max(8, rH - 6)))
+  local rankLblW = math.floor(64 * scale)
+  local scoreW = math.floor(152 * scale)
+  local tagW = math.floor(160 * scale)
+  local minNameW = math.floor(100 * scale)
+  local fixedNeed = 2 * colEdgePad + 4 * colGap + iconSz + rankLblW + minNameW + scoreW + tagW
+  if fixedNeed > rW then
+    local colK = math.max(0.1, (rW - 2 * colEdgePad - 4 * colGap) / math.max(1, iconSz + rankLblW + minNameW + scoreW + tagW))
+    iconSz = math.max(4, math.floor(iconSz * colK))
+    rankLblW = math.max(12, math.floor(rankLblW * colK))
+    scoreW = math.max(20, math.floor(scoreW * colK))
+    tagW = math.max(16, math.floor(tagW * colK))
+  end
+  local iconX = colEdgePad + iconSz * 0.5
+  local rankLeft = colEdgePad + iconSz + colGap
+  local rankX = rankLeft + rankLblW * 0.5
+  local tagRight = rW - colEdgePad
+  local tagLeft = tagRight - tagW
+  local tagX = tagLeft + tagW * 0.5
+  local scoreRight = tagLeft - colGap
+  local scoreLeft = scoreRight - scoreW
+  local scoreX = scoreLeft + scoreW * 0.5
+  local nameLeft = rankLeft + rankLblW + colGap
+  local nameRight = math.max(nameLeft + 1, scoreLeft - colGap)
+  local nameW = nameRight - nameLeft
+  local nameX = nameLeft + nameW * 0.5
+
+  return {
+    scale        = scale,
+    w            = w,
+    h            = h,
+    pad          = pad,
+    innerW       = innerW,
+    closeSize    = closeSize,
+    titleH       = titleH,
+    titleY       = titleY,
+    tabBarH      = tabBarH,
+    tabCenterY   = tabCenterY,
+    tabGap       = tabGap,
+    tabW         = tabW,
+    tabH         = tabH,
+    scopeBarH    = scopeBarH,
+    scopeCenterY = scopeCenterY,
+    scopeBtnW    = scopeBtnW,
+    scopeBtnH    = scopeBtnH,
+    roomBtnX     = roomBtnX,
+    globalBtnX   = globalBtnX,
+    hintW        = hintW,
+    hintX        = hintX,
+    listH        = listH,
+    listCenterY  = listCenterY,
+    itemsMargin  = math.max(2, math.floor(4 * scale)),
+    rowW         = rowW,
+    actualRowH   = actualRowH,
+    rW           = rW,
+    rH           = rH,
+    iconSz       = iconSz,
+    iconX        = iconX,
+    rankLblW     = rankLblW,
+    rankX        = rankX,
+    nameW        = nameW,
+    nameX        = nameX,
+    scoreW       = scoreW,
+    scoreX       = scoreX,
+    tagW         = tagW,
+    tagX         = tagX,
+    fsTitle      = scaled_font(STYLE.FONT_TITLE, scale, 18),
+    fsSub        = scaled_font(STYLE.FONT_SUBTITLE, scale, 15),
+    fsBody       = scaled_font(STYLE.FONT_BODY, scale, 13),
+    fsBadge      = scaled_font(STYLE.FONT_BADGE, scale, 12),
+    fsMicro      = scaled_font(STYLE.FONT_MICRO, scale, 11),
+  }
+end
+
+local function apply_layout_to_nodes(self, layout)
+  local nodes = self.nodes
+  local api = self._api
+  local m = compute_leaderboard_metrics(layout)
+
+  if self._shell and self._shell.relayout then
+    self._shell.relayout(layout, {
+      w             = m.w,
+      h             = m.h,
+      pad           = m.pad,
+      closeBtnSize  = m.closeSize,
+      titleFontSize = m.fsTitle,
+      titleY        = m.titleY,
+      titleH        = m.titleH,
+    })
+  end
+
+  nodes.tabStripBg.Position = UiStyle.ToVector2(api, m.w * 0.5, m.tabCenterY)
+  nodes.tabStripBg.Size = UiStyle.ToVector2(api, m.innerW, m.tabBarH)
+
+  local activeTab = self._activeTab or "kill"
+  for idx, def in ipairs(TAB_DEFS) do
+    local tNode = nodes.tabs[def.key]
+    if tNode then
+      local tabX = m.pad + m.tabGap * idx + m.tabW * (idx - 0.5)
+      local isActive = (activeTab == def.key)
+      tNode.baseX = tabX
+      tNode.baseY = m.tabCenterY
+      update_color_btn_rect(
+        tNode.btn,
+        tabX,
+        isActive and (m.tabCenterY + 2) or m.tabCenterY,
+        m.tabW,
+        m.tabH,
+        m.fsBadge,
+        api
+      )
+      if tNode.accentBar then
+        tNode.accentBar.Position = UiStyle.ToVector2(api, m.tabW * 0.5, m.tabH - 2)
+        tNode.accentBar.Size = UiStyle.ToVector2(api, m.tabW, 4)
+      end
+    end
+  end
+
+  nodes.scopeBar.Position = UiStyle.ToVector2(api, m.w * 0.5, m.scopeCenterY)
+  nodes.scopeBar.Size = UiStyle.ToVector2(api, m.innerW, m.scopeBarH)
+  update_color_btn_rect(nodes.scopeRoomBtn, m.roomBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
+  update_color_btn_rect(nodes.scopeGlobalBtn, m.globalBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
+
+  nodes.scopeHintLabel.Position = UiStyle.ToVector2(api, m.hintX, m.scopeBarH * 0.5)
+  nodes.scopeHintLabel.Size = UiStyle.ToVector2(api, m.hintW, math.max(12, m.scopeBarH - 6))
+  nodes.scopeHintLabel.FontSize = m.fsMicro
+
+  nodes.listView.Position = UiStyle.ToVector2(api, m.w * 0.5, m.listCenterY)
+  nodes.listView.Size = UiStyle.ToVector2(api, m.innerW, m.listH)
+  nodes.listView.ItemsMargin = m.itemsMargin
+
+  local lblH = math.max(10, m.rH - 4)
+  for i = 1, MAX_ROWS do
+    local rNode = nodes.rows[i]
+    if rNode then
+      rNode.border.Size = UiStyle.ToVector2(api, m.rowW, m.actualRowH)
+      rNode.bg.Position = UiStyle.ToVector2(api, m.rowW * 0.5, m.actualRowH * 0.5)
+      rNode.bg.Size = UiStyle.ToVector2(api, m.rW, m.rH)
+      rNode.rankIcon.Position = UiStyle.ToVector2(api, m.iconX, m.rH * 0.5)
+      rNode.rankIcon.Size = UiStyle.ToVector2(api, m.iconSz, m.iconSz)
+      rNode.rankLabel.Position = UiStyle.ToVector2(api, m.rankX, m.rH * 0.5)
+      rNode.rankLabel.Size = UiStyle.ToVector2(api, m.rankLblW, lblH)
+      rNode.rankLabel.FontSize = m.fsBody
+      rNode.nameLabel.Position = UiStyle.ToVector2(api, m.nameX, m.rH * 0.5)
+      rNode.nameLabel.Size = UiStyle.ToVector2(api, m.nameW, lblH)
+      rNode.nameLabel.FontSize = m.fsBody
+      rNode.scoreLabel.Position = UiStyle.ToVector2(api, m.scoreX, m.rH * 0.5)
+      rNode.scoreLabel.Size = UiStyle.ToVector2(api, m.scoreW, lblH)
+      rNode.scoreLabel.FontSize = m.fsBody
+      rNode.tagLabel.Position = UiStyle.ToVector2(api, m.tagX, m.rH * 0.5)
+      rNode.tagLabel.Size = UiStyle.ToVector2(api, m.tagW, lblH)
+      rNode.tagLabel.FontSize = m.fsMicro
+    end
+  end
+
+  nodes.emptyHintLabel.Position = UiStyle.ToVector2(api, m.w * 0.5, m.listCenterY)
+  nodes.emptyHintLabel.Size = UiStyle.ToVector2(api, m.innerW, math.min(m.listH, 48 * m.scale))
+  nodes.emptyHintLabel.FontSize = m.fsSub
+
+  self._layout = layout
+end
+
 local function build_view(self, ctx)
   ctx = ctx or {}
   self.ctx = ctx
@@ -282,12 +525,11 @@ local function build_view(self, ctx)
   assert(rootNode, "UiLeaderboardView.Init requires ctx.rootNode")
 
   local layout = UiLayout.Compute(sw, sh)
-  local scale = layout.scale or 1.0
-  local w = layout.leaderboard.modalW
-  local h = layout.leaderboard.modalH
-  local tabBarH = layout.leaderboard.tabBarH
-  local rowH = layout.leaderboard.rowH
-  local pad = math.floor(18 * scale)
+  local m = compute_leaderboard_metrics(layout)
+  local scale = m.scale
+  local w = m.w
+  local h = m.h
+  local pad = m.pad
 
   local shell = UiStyle.CreateModalShell(world, {
     parent        = rootNode,
@@ -300,18 +542,24 @@ local function build_view(self, ctx)
     w             = w,
     h             = h,
     pad           = pad,
+    scale         = scale,
+    closeBtnSize  = m.closeSize,
+    titleY        = m.titleY,
+    titleH        = m.titleH,
     zOrder        = 65,
     visible       = false,
     title         = "百人转刀 · 排行榜",
-    titleFontSize = scaled_font(STYLE.FONT_TITLE, scale, 18),
+    titleFontSize = m.fsTitle,
     onClose       = function()
       self:Close()
     end,
   }, api)
   append_conns(self.conns, shell.conns)
+  self._shell = shell
 
   local panel = shell.panel
   self.nodes.mask = shell.mask
+  self.nodes.scrim = shell.scrim
   self.nodes.panel = panel
   self.nodes.btnClose = shell.btnClose
   self.nodes.titleLabel = shell.titleLabel
@@ -319,44 +567,33 @@ local function build_view(self, ctx)
   local enums = api.Enums
   local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
   local hRight = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Right or nil
-  local fsSub = scaled_font(STYLE.FONT_SUBTITLE, scale, 15)
-  local fsBody = scaled_font(STYLE.FONT_BODY, scale, 13)
-  local fsBadge = scaled_font(STYLE.FONT_BADGE, scale, 12)
-  local fsMicro = scaled_font(STYLE.FONT_MICRO, scale, 11)
 
-  local innerW = w - 2 * pad
-  local tabStripTopY = h - pad - math.floor(44 * scale)
   local tabStripBg = world:CreateUnit("EUIImage", {
     Parent       = panel,
     Name         = "panel_boardTabsBar",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.WOOD_OUTER_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, w * 0.5, tabStripTopY - tabBarH * 0.5),
-    Size         = UiStyle.ToVector2(api, innerW, tabBarH),
+    Position     = UiStyle.ToVector2(api, w * 0.5, m.tabCenterY),
+    Size         = UiStyle.ToVector2(api, m.innerW, m.tabBarH),
     TouchEnabled = false,
   })
   self.nodes.tabStripBg = tabStripBg
 
-  local tabGap = math.floor(6 * scale)
-  local tabW = math.floor((innerW - tabGap * (#TAB_DEFS + 1)) / #TAB_DEFS)
-  local tabH = math.max(32, tabBarH - math.floor(8 * scale))
-  local tabCenterY = tabStripTopY - tabBarH * 0.5
-
   for idx, def in ipairs(TAB_DEFS) do
-    local tabX = pad + tabGap * idx + tabW * (idx - 0.5)
+    local tabX = pad + m.tabGap * idx + m.tabW * (idx - 0.5)
     local btnHandle = UiStyle.CreateColorBtn(world, {
       parent     = panel,
       name       = "btn_tab_" .. def.key,
       x          = tabX,
-      y          = tabCenterY,
-      w          = tabW,
-      h          = tabH,
+      y          = m.tabCenterY,
+      w          = m.tabW,
+      h          = m.tabH,
       color      = STYLE.TAB_BG_DEEP_COLOR,
       pressColor = STYLE.TAB_BG_RISE_COLOR,
       text       = def.label,
       textColor  = STYLE.TXT_MUTED_COLOR,
-      fontSize   = fsBadge,
+      fontSize   = m.fsBadge,
       zOrder     = 3,
       onClick    = function()
         self._activeTab = def.key
@@ -374,8 +611,8 @@ local function build_view(self, ctx)
       Image        = STYLE.ASSET_SOLID,
       Color        = UiStyle.ToColor(api, STYLE.TAB_ACCENT_BAR_COLOR),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position     = UiStyle.ToVector2(api, tabW * 0.5, tabH - 2),
-      Size         = UiStyle.ToVector2(api, tabW, 4),
+      Position     = UiStyle.ToVector2(api, m.tabW * 0.5, m.tabH - 2),
+      Size         = UiStyle.ToVector2(api, m.tabW, 4),
       Visible      = false,
       TouchEnabled = false,
       LocalZOrder  = 4,
@@ -385,14 +622,10 @@ local function build_view(self, ctx)
       btn       = btnHandle,
       accentBar = accentBar,
       baseX     = tabX,
-      baseY     = tabCenterY,
+      baseY     = m.tabCenterY,
     }
     self.cache.tabs[def.key] = {}
   end
-
-  local scopeBarH = math.floor(52 * scale)
-  local scopeTopY = tabStripTopY - tabBarH - math.floor(6 * scale)
-  local scopeCenterY = scopeTopY - scopeBarH * 0.5
 
   local scopeBar = world:CreateUnit("EUIImage", {
     Parent       = panel,
@@ -400,26 +633,24 @@ local function build_view(self, ctx)
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, w * 0.5, scopeCenterY),
-    Size         = UiStyle.ToVector2(api, innerW, scopeBarH),
+    Position     = UiStyle.ToVector2(api, w * 0.5, m.scopeCenterY),
+    Size         = UiStyle.ToVector2(api, m.innerW, m.scopeBarH),
     TouchEnabled = false,
   })
   self.nodes.scopeBar = scopeBar
 
-  local scopeBtnW = math.floor(196 * scale)
-  local scopeBtnH = math.max(32, scopeBarH - math.floor(10 * scale))
   local roomBtn = UiStyle.CreateColorBtn(world, {
     parent     = scopeBar,
     name       = "btn_scope_room",
-    x          = 12 * scale + scopeBtnW * 0.5,
-    y          = scopeBarH * 0.5,
-    w          = scopeBtnW,
-    h          = scopeBtnH,
+    x          = m.roomBtnX,
+    y          = m.scopeBarH * 0.5,
+    w          = m.scopeBtnW,
+    h          = m.scopeBtnH,
     color      = STYLE.BTN_CTA_GOLD_COLOR,
     pressColor = STYLE.BTN_CTA_GOLD_PRESS,
     text       = "本局实时 Top10",
     textColor  = STYLE.TXT_INK_COLOR,
-    fontSize   = fsMicro,
+    fontSize   = m.fsMicro,
     onClick    = function()
       self._activeScope = "room"
       render_board(self)
@@ -431,15 +662,15 @@ local function build_view(self, ctx)
   local globalBtn = UiStyle.CreateColorBtn(world, {
     parent     = scopeBar,
     name       = "btn_scope_global",
-    x          = 20 * scale + scopeBtnW * 1.5,
-    y          = scopeBarH * 0.5,
-    w          = scopeBtnW,
-    h          = scopeBtnH,
+    x          = m.globalBtnX,
+    y          = m.scopeBarH * 0.5,
+    w          = m.scopeBtnW,
+    h          = m.scopeBtnH,
     color      = STYLE.TAB_BG_DEEP_COLOR,
     pressColor = STYLE.BTN_CTA_GOLD_PRESS,
     text       = "全服历史 Top10",
     textColor  = STYLE.TXT_MUTED_COLOR,
-    fontSize   = fsMicro,
+    fontSize   = m.fsMicro,
     onClick    = function()
       self._activeScope = "global"
       render_board(self)
@@ -448,33 +679,28 @@ local function build_view(self, ctx)
   append_conns(self.conns, globalBtn.conns)
   self.nodes.scopeGlobalBtn = globalBtn
 
-  local hintW = math.max(120, innerW - 2 * scopeBtnW - 44 * scale)
   self.nodes.scopeHintLabel = UiStyle.CreateLabel(world, {
     parent       = scopeBar,
     name         = "label_scopeHint",
     text         = "本局战绩排行",
-    x            = innerW - 12 * scale - hintW * 0.5,
-    y            = scopeBarH * 0.5,
-    w            = hintW,
-    h            = scopeBarH - 6,
-    fontSize     = fsMicro,
+    x            = m.hintX,
+    y            = m.scopeBarH * 0.5,
+    w            = m.hintW,
+    h            = math.max(12, m.scopeBarH - 6),
+    fontSize     = m.fsMicro,
     textColor    = STYLE.TXT_MUTED_COLOR,
     hAlign       = hRight,
     touchEnabled = false,
   }, api)
-
-  local listTopY = scopeTopY - scopeBarH - math.floor(8 * scale)
-  local listH = math.max(160, listTopY - pad)
-  local listCenterY = pad + listH * 0.5
 
   local listDesc = {
     Parent              = panel,
     Name                = "list_boardRows",
     BackgroundImage     = STYLE.ASSET_SOLID,
     BackgroundOpacity   = 0,
-    Position            = UiStyle.ToVector2(api, w * 0.5, listCenterY),
-    Size                = UiStyle.ToVector2(api, innerW, listH),
-    ItemsMargin         = math.floor(4 * scale),
+    Position            = UiStyle.ToVector2(api, w * 0.5, m.listCenterY),
+    Size                = UiStyle.ToVector2(api, m.innerW, m.listH),
+    ItemsMargin         = m.itemsMargin,
     BounceEnabled       = true,
     ClippingEnabled     = true,
     ScrollEnabled       = true,
@@ -490,8 +716,7 @@ local function build_view(self, ctx)
   local listView = world:CreateUnit("EUIListView", listDesc)
   self.nodes.listView = listView
 
-  local rowW = innerW - 4
-  local actualRowH = math.max(34, math.floor(rowH))
+  local lblH = math.max(10, m.rH - 4)
   for i = 1, MAX_ROWS do
     local initRowColor = (i % 2 == 0) and ROW_EVEN_BG_COLOR or ROW_ODD_BG_COLOR
     local border = world:CreateUnit("EUIImage", {
@@ -501,7 +726,7 @@ local function build_view(self, ctx)
       Color        = UiStyle.ToColor(api, initRowColor),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
       Position     = UiStyle.ToVector2(api, 0, 0),
-      Size         = UiStyle.ToVector2(api, rowW, actualRowH),
+      Size         = UiStyle.ToVector2(api, m.rowW, m.actualRowH),
       Visible      = false,
       TouchEnabled = false,
     })
@@ -512,53 +737,44 @@ local function build_view(self, ctx)
       Image        = STYLE.ASSET_SOLID,
       Color        = UiStyle.ToColor(api, initRowColor),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position     = UiStyle.ToVector2(api, rowW * 0.5, actualRowH * 0.5),
-      Size         = UiStyle.ToVector2(api, rowW - 2, actualRowH - 2),
+      Position     = UiStyle.ToVector2(api, m.rowW * 0.5, m.actualRowH * 0.5),
+      Size         = UiStyle.ToVector2(api, m.rW, m.rH),
       TouchEnabled = false,
     })
 
-    local rW = rowW - 2
-    local rH = actualRowH - 2
-    local iconSz = math.min(math.floor(24 * scale), rH - 6)
     local rankIcon = world:CreateUnit("EUIImage", {
       Parent       = rowBg,
       Name         = "img_rowRankIcon_" .. tostring(i),
       Image        = STYLE.ASSET_CROWN,
-      Position     = UiStyle.ToVector2(api, 14 * scale + iconSz * 0.5, rH * 0.5),
-      Size         = UiStyle.ToVector2(api, iconSz, iconSz),
+      Position     = UiStyle.ToVector2(api, m.iconX, m.rH * 0.5),
+      Size         = UiStyle.ToVector2(api, m.iconSz, m.iconSz),
       Visible      = false,
       TouchEnabled = false,
     })
 
-    local rankLblW = math.floor(64 * scale)
     local rankLabel = UiStyle.CreateLabel(world, {
       parent       = rowBg,
       name         = "label_rowRank_" .. tostring(i),
       text         = "#" .. tostring(i),
-      x            = 18 * scale + iconSz + rankLblW * 0.5,
-      y            = rH * 0.5,
-      w            = rankLblW,
-      h            = rH - 4,
-      fontSize     = fsBody,
+      x            = m.rankX,
+      y            = m.rH * 0.5,
+      w            = m.rankLblW,
+      h            = lblH,
+      fontSize     = m.fsBody,
       textColor    = STYLE.TXT_INK_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
     }, api)
 
-    local tagW = math.floor(160 * scale)
-    local scoreW = math.floor(152 * scale)
-    local nameX = 24 * scale + iconSz + rankLblW
-    local nameW = math.max(100, rW - nameX - scoreW - tagW - 24 * scale)
-
     local nameLabel = UiStyle.CreateLabel(world, {
       parent       = rowBg,
       name         = "label_rowName_" .. tostring(i),
       text         = "",
-      x            = nameX + nameW * 0.5,
-      y            = rH * 0.5,
-      w            = nameW,
-      h            = rH - 4,
-      fontSize     = fsBody,
+      x            = m.nameX,
+      y            = m.rH * 0.5,
+      w            = m.nameW,
+      h            = lblH,
+      fontSize     = m.fsBody,
       textColor    = STYLE.TXT_INK_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
@@ -568,11 +784,11 @@ local function build_view(self, ctx)
       parent       = rowBg,
       name         = "label_rowScore_" .. tostring(i),
       text         = "0",
-      x            = rW - tagW - scoreW * 0.5 - 12 * scale,
-      y            = rH * 0.5,
-      w            = scoreW,
-      h            = rH - 4,
-      fontSize     = fsBody,
+      x            = m.scoreX,
+      y            = m.rH * 0.5,
+      w            = m.scoreW,
+      h            = lblH,
+      fontSize     = m.fsBody,
       textColor    = STYLE.TXT_INK_COLOR,
       hAlign       = hRight,
       touchEnabled = false,
@@ -582,11 +798,11 @@ local function build_view(self, ctx)
       parent       = rowBg,
       name         = "label_rowTag_" .. tostring(i),
       text         = "",
-      x            = rW - tagW * 0.5 - 10 * scale,
-      y            = rH * 0.5,
-      w            = tagW,
-      h            = rH - 4,
-      fontSize     = fsMicro,
+      x            = m.tagX,
+      y            = m.rH * 0.5,
+      w            = m.tagW,
+      h            = lblH,
+      fontSize     = m.fsMicro,
       textColor    = STYLE.TXT_MUTED_COLOR,
       hAlign       = hRight,
       touchEnabled = false,
@@ -610,16 +826,35 @@ local function build_view(self, ctx)
     name         = "label_boardEmptyHint",
     text         = "暂无排行数据，参与战斗后刷新",
     x            = w * 0.5,
-    y            = listCenterY,
-    w            = innerW,
-    h            = 48 * scale,
-    fontSize     = fsSub,
+    y            = m.listCenterY,
+    w            = m.innerW,
+    h            = math.min(m.listH, 48 * scale),
+    fontSize     = m.fsSub,
     textColor    = STYLE.TXT_MUTED_COLOR,
     visible      = false,
     touchEnabled = false,
   }, api)
 
   self._api = api
+  self._layout = layout
+end
+
+function UiLeaderboardView.ComputeLayout(sw, sh)
+  return UiLayout.Compute(sw, sh)
+end
+
+function UiLeaderboardView:ApplyLayout(layoutOrSw, sh)
+  if not self.nodes then
+    return false
+  end
+  local layout
+  if type(layoutOrSw) == "table" and layoutOrSw.sw and layoutOrSw.sh and layoutOrSw.leaderboard then
+    layout = layoutOrSw
+  else
+    layout = UiLayout.Compute(layoutOrSw, sh)
+  end
+  apply_layout_to_nodes(self, layout)
+  return true
 end
 
 function UiLeaderboardView:Init(ctx)
@@ -639,6 +874,8 @@ function UiLeaderboardView:Destroy()
   self.conns = nil
   self.ctx = nil
   self._api = nil
+  self._shell = nil
+  self._layout = nil
   self._isOpen = false
   self._lastBoardState = nil
   self._lastLocalUserId = nil
