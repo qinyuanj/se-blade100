@@ -39,6 +39,11 @@ local VIGNETTE_BASE_ALPHA        = COMBAT_JUICE.VIGNETTE_BASE_ALPHA or 0.42
 local VIGNETTE_MAX_ALPHA         = COMBAT_JUICE.VIGNETTE_MAX_ALPHA or 0.78
 local VIGNETTE_DECAY_PER_SEC     = COMBAT_JUICE.VIGNETTE_DECAY_PER_SEC or 1.8
 
+local MULTI_KILL = VisualAssets.MULTI_KILL
+local MULTI_KILL_LIFETIME = MULTI_KILL.DISPLAY_DURATION
+local MULTI_KILL_POP_IN_DURATION = MULTI_KILL.POP_IN_DURATION
+local MULTI_KILL_POP_IN_START_SCALE = MULTI_KILL.POP_IN_START_SCALE
+
 local FCT_POOL_SIZE   = COMBAT_JUICE.FCT_POOL_SIZE or 10
 local FCT_LIFETIME    = COMBAT_JUICE.FCT_LIFETIME or 0.75
 local FCT_RISE_PIXELS = COMBAT_JUICE.FCT_RISE_PIXELS or 76.0
@@ -174,6 +179,11 @@ function CombatJuice2D:reset()
   self._vignetteBias = { top = 1.0, bottom = 1.0, left = 1.0, right = 1.0 }
   self._fctSlots = build_fct_slots(self.nodes.fctLabels, self.layout)
   self._fctSeq = 0
+  self._multiKill = {
+    active = false,
+    spawnTime = 0.0,
+    fontSize = 44,
+  }
 end
 
 function CombatJuice2D:set_local_user_id(localUserId)
@@ -360,6 +370,29 @@ function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spa
   return chosen
 end
 
+function CombatJuice2D:spawn_multi_kill(count, spawnNow)
+  local presentation = VisualAssets.resolve_multi_kill_presentation(count)
+  local node = self.nodes.label_multiKill
+  if not presentation or not node then
+    return
+  end
+
+  local state = self._multiKill
+  state.active = true
+  state.spawnTime = is_finite_number(spawnNow) and spawnNow or (self._lastNow or 0.0)
+  state.fontSize = presentation.fontSize
+
+  local layout = self.layout
+  local scale = layout.scale or 1.0
+  local cache = self._cache
+  set_text(cache, "multiKillText", node, presentation.englishText)
+  set_color(cache, "multiKillColor", node, presentation.color, self.api, "TextColor")
+  set_position(cache, "multiKillPos", node, layout.sw * 0.5, layout.sh * 0.30, self.api)
+  set_dirty(cache, "multiKillFontSize", scale_font(presentation.fontSize * MULTI_KILL_POP_IN_START_SCALE, scale), node, "FontSize")
+  set_opacity(cache, "multiKillOpacity", node, 1.0)
+  set_visible(cache, "multiKillVisible", node, true)
+end
+
 function CombatJuice2D:process_combat_juice(ev, localId, tNow)
   if type(ev) ~= "table" or localId == nil then
     return
@@ -397,8 +430,19 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow)
     end
   elseif evType == "player_kill" then
     if ids_match(ev.killerId, localId) then
-      local txt = ev.isMutualKill and "同归于尽!" or "击杀!"
-      self:spawn_fct(txt, COLOR.FCT_KILL, 34, cx, sh * 0.62, tNow)
+      if ev.isMutualKill then
+        self._multiKill.active = false
+        set_visible(self._cache, "multiKillVisible", self.nodes.label_multiKill, false)
+        set_opacity(self._cache, "multiKillOpacity", self.nodes.label_multiKill, 0.0)
+        self:spawn_fct("同归于尽!", COLOR.FCT_KILL, 34, cx, sh * 0.62, tNow)
+      elseif not ev.suppressMultiKillPresentation then
+        local presentation = VisualAssets.resolve_multi_kill_presentation(ev.multiKillCount)
+        if presentation then
+          self:spawn_multi_kill(ev.multiKillCount, tNow)
+        else
+          self:spawn_fct("击杀!", COLOR.FCT_KILL, 34, cx, sh * 0.62, tNow)
+        end
+      end
     end
   elseif evType == "ice_break" then
     if ids_match(ev.killerId, localId) then
@@ -509,6 +553,26 @@ function CombatJuice2D:step(now, dt)
         local node = nodes[d.nodeKey]
         set_opacity(cache, d.opKey, node, max(0.0, min(1.0, alpha * (bias[d.biasKey] or 1.0))))
       end
+    end
+  end
+
+  local multiKill = self._multiKill
+  if multiKill and multiKill.active then
+    local elapsed = max(0.0, tNow - multiKill.spawnTime)
+    local progress = elapsed / MULTI_KILL_LIFETIME
+    local node = nodes.label_multiKill
+    if progress >= 1.0 then
+      multiKill.active = false
+      set_visible(cache, "multiKillVisible", node, false)
+      set_opacity(cache, "multiKillOpacity", node, 0.0)
+    else
+      local popProgress = min(1.0, elapsed / MULTI_KILL_POP_IN_DURATION)
+      local popInv = 1.0 - popProgress
+      local popScale = 1.0 - (1.0 - MULTI_KILL_POP_IN_START_SCALE) * popInv * popInv
+      local scale = (self.layout and self.layout.scale) or 1.0
+      set_dirty(cache, "multiKillFontSize", scale_font(multiKill.fontSize * popScale, scale), node, "FontSize")
+      local opacity = progress > 0.75 and (1.0 - (progress - 0.75) / 0.25) or 1.0
+      set_opacity(cache, "multiKillOpacity", node, max(0.0, opacity))
     end
   end
 
