@@ -359,4 +359,63 @@ function EuiPrimitives.set_rotation(cache, key, node, deg)
   end
 end
 
+function EuiPrimitives.set_size(cache, key, node, w, h, api)
+  if not node or not EuiPrimitives.is_finite_number(w) or not EuiPrimitives.is_finite_number(h) then
+    return false
+  end
+  if w < 0 or h < 0 then
+    return false
+  end
+  local prev = cache and cache[key] or nil
+  if not prev then
+    if cache then
+      cache[key] = { w = w, h = h }
+    end
+    node.Size = UiStyle.ToVector2(api, w, h)
+    return true
+  elseif abs(w - prev.w) > 0.5 or abs(h - prev.h) > 0.5 then
+    prev.w = w
+    prev.h = h
+    node.Size = UiStyle.ToVector2(api, w, h)
+    return true
+  end
+  return false
+end
+
+function EuiPrimitives.set_font_size(cache, key, node, size)
+  if not node or not EuiPrimitives.is_finite_number(size) or size <= 0 then
+    return false
+  end
+  local rounded = max(1, floor(size + 0.5))
+  if not cache or cache[key] ~= rounded then
+    if cache then
+      cache[key] = rounded
+    end
+    node.FontSize = rounded
+    return true
+  end
+  return false
+end
+
+function EuiPrimitives.set_scale(cache, key, node, sx, sy, api)
+  local effSy = (sy == nil) and sx or sy
+  if not node or not EuiPrimitives.is_finite_number(sx) or not EuiPrimitives.is_finite_number(effSy) then
+    return false
+  end
+  local prev = cache and cache[key] or nil
+  if not prev then
+    if cache then
+      cache[key] = { x = sx, y = effSy }
+    end
+    node.Scale = UiStyle.ToVector2(api, sx, effSy)
+    return true
+  elseif abs(sx - prev.x) > 1e-3 or abs(effSy - prev.y) > 1e-3 then
+    prev.x = sx
+    prev.y = effSy
+    node.Scale = UiStyle.ToVector2(api, sx, effSy)
+    return true
+  end
+  return false
+end
+
 return EuiPrimitives

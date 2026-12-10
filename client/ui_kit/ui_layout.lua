@@ -27,50 +27,54 @@ function UiLayout.Compute(sw, sh)
   end
 
   local aspect = sw / sh
-  local isWide = aspect >= 2.0
-  local scale = clamp(sh / 1080, 0.55, 1.35)
-  local safeX = isWide and (sw * 0.04) or (sw * 0.025)
-  local topSafeY = sh * 0.88
+  local isWide = aspect >= 1.95
+  local scale = clamp(math.min(sh / 1080, sw / 1728), 0.55, 1.35)
+  local coreScale = math.min(sh / 1080, sw / 1920, 1.0)
+  local safeX = isWide and (sw * 0.045) or (sw * 0.025)
+  local safeBottom = isWide and (18 * scale) or 0
+  local topSafeY = math.min(sh - 148 * coreScale, sh * 0.865)
+  local topLeftSafeY = math.min(sh - 196 * coreScale, sh * 0.82)
 
-  local joyRatioW = isWide and 0.20 or 0.22
-  local joyW = sw * joyRatioW
-  local joyH = sh * 0.38
+  local joyX2 = math.min(sw * 0.45, math.max(430 * coreScale, sw * 0.18))
+  local joyY2 = math.min(sh * 0.45, math.max(400 * coreScale, sh * 0.35))
+  local jumpW = math.min(sw * 0.45, math.max(480 * coreScale, sw * 0.21))
+  local jumpY2 = math.min(sh * 0.46, math.max(448 * coreScale, sh * 0.415))
 
   local zones = {
     joystick = {
       x1 = 0,
       y1 = 0,
-      x2 = joyW,
-      y2 = joyH,
+      x2 = joyX2,
+      y2 = joyY2,
     },
     jump = {
-      x1 = sw - joyW,
+      x1 = sw - jumpW,
       y1 = 0,
       x2 = sw,
-      y2 = joyH,
+      y2 = jumpY2,
     },
     jumpCore = {
-      cx     = sw - 184 * scale,
-      cy     = 166 * scale,
-      w      = 148 * scale,
-      h      = 148 * scale,
-      radius = 74 * scale,
+      cx     = sw - 246 * coreScale,
+      cy     = 296 * coreScale,
+      w      = 280 * coreScale,
+      h      = 280 * coreScale,
+      radius = 140 * coreScale,
     },
     rollCore = {
-      cx     = sw - 340 * scale,
-      cy     = 118 * scale,
-      w      = 116 * scale,
-      h      = 116 * scale,
-      radius = 58 * scale,
+      cx     = sw - 393 * coreScale,
+      cy     = 94 * coreScale,
+      w      = 156 * coreScale,
+      h      = 156 * coreScale,
+      radius = 78 * coreScale,
     },
     topLeftSys = {
       x1 = 0,
-      y1 = topSafeY,
-      x2 = sw * 0.34,
+      y1 = topLeftSafeY,
+      x2 = math.min(sw * 0.40, math.max(416 * coreScale, sw * 0.22)),
       y2 = sh,
     },
     topRightSys = {
-      x1 = sw * 0.66,
+      x1 = sw - math.min(sw * 0.40, math.max(280 * coreScale, sw * 0.16)),
       y1 = topSafeY,
       x2 = sw,
       y2 = sh,
@@ -83,61 +87,132 @@ function UiLayout.Compute(sw, sh)
     },
   }
 
-  local maxBottomW = math.max(320 * scale, sw - 2 * joyW - 40 * scale)
-  local bottomBarW = math.min(640 * scale, maxBottomW)
-  local bottomMargin = 26 * scale
-  local topPanelH = 96 * scale
-  local hpBarW = bottomBarW - 32 * scale
-  local hpBarH = 44 * scale
+  local safeInnerW = math.max(1, sw - 2 * safeX)
+  local bottomLeftLimit = zones.joystick.x2
+  local bottomRightLimit = math.min(zones.jump.x1, zones.rollCore.cx - zones.rollCore.radius)
+  local availBottomHalf = math.min(sw * 0.5 - bottomLeftLimit, bottomRightLimit - sw * 0.5) - 16 * scale
+  local maxBottomW = availBottomHalf > 0 and (2 * availBottomHalf) or safeInnerW
+  local bottomBarW = math.min(640 * scale, maxBottomW, safeInnerW)
+  bottomBarW = math.max(math.min(120 * scale, safeInnerW), bottomBarW)
+  local bottomMargin = 26 * scale + safeBottom
+  local topPanelH = math.min(96 * scale, sh * 0.16)
+  local hpBarW = math.max(1, bottomBarW - math.min(32 * scale, bottomBarW * 0.25))
+  local hpBarH = math.min(44 * scale, topPanelH * 0.65)
   local topCenterY = bottomMargin + topPanelH * 0.5
 
-  local bladeSlotsH = 54 * scale
+  local bladeSlotsH = math.min(54 * scale, sh * 0.10)
   local bladeSlotsCenterY = bottomMargin + topPanelH + 8 * scale + bladeSlotsH * 0.5
   local statusRowCenterY = bladeSlotsCenterY + bladeSlotsH * 0.5 + 10 * scale + 21 * scale
 
-  local rightPanelW = 340 * scale
+  local rightClearW = (sw - safeX) - zones.centerClear.x2 - 8 * scale
+  local rightPanelW
+  if rightClearW >= 120 * scale then
+    rightPanelW = math.min(340 * scale, rightClearW)
+  else
+    rightPanelW = math.min(math.max(1, rightClearW), safeInnerW)
+  end
+  rightPanelW = math.max(1, math.min(rightPanelW, safeInnerW))
+
+  local baseUseItemSize = 120 * scale
+  if sh >= 720 and sw >= 1024 then
+    baseUseItemSize = math.max(80, baseUseItemSize)
+  end
+  local useItemBottomEdge = zones.jumpCore.cy + zones.jumpCore.radius + 16 * coreScale
+  local maxUseItemH = math.max(1, (topSafeY - 8 * scale - useItemBottomEdge) * 0.45)
+  local useItemW = math.max(1, math.min(baseUseItemSize, rightPanelW, maxUseItemH))
+  local useItemH = useItemW
+  if useItemBottomEdge + useItemH > topSafeY - 4 * scale then
+    useItemBottomEdge = math.max(0, topSafeY - 4 * scale - useItemH)
+  end
+  local useItemRightEdge = sw - safeX
+  local useItemCenterX = useItemRightEdge - useItemW * 0.5
+  local useItemCenterY = useItemBottomEdge + useItemH * 0.5
+  local useItemTopEdge = useItemBottomEdge + useItemH
+
+  local rightTopGap = 6 * scale
+  local rightSecGap = 6 * scale
+  local rightItemGap = 8 * scale
+  local upperTopY = topSafeY - rightTopGap
+  local upperBudget = math.max(1, upperTopY - (useItemTopEdge + rightItemGap))
+
+  local idealMiniH = 164 * scale
+  local idealToggleH = 48 * scale
+  local idealStatsPad = 8 * scale
+  local idealStatsGapY = 8 * scale
+  local idealStatsCellH = 74 * scale
+  local idealStatsH = 2 * idealStatsPad + 3 * idealStatsCellH + 2 * idealStatsGapY
+  local idealUpperH = idealMiniH + rightSecGap + idealToggleH + rightSecGap + idealStatsH
+
+  local miniBoardH, statsToggleH, statsGridPad, statsGridGapY, statsCellH, statsGridH
+  if upperBudget >= idealUpperH then
+    miniBoardH = idealMiniH
+    statsToggleH = idealToggleH
+    statsGridPad = idealStatsPad
+    statsGridGapY = idealStatsGapY
+    statsCellH = idealStatsCellH
+    statsGridH = idealStatsH
+  else
+    local compactRef = 336 * scale
+    local t = clamp((upperBudget - compactRef) / math.max(1, idealUpperH - compactRef), 0, 1)
+    miniBoardH = (140 + 24 * t) * scale
+    statsToggleH = (40 + 8 * t) * scale
+    statsGridPad = (6 + 2 * t) * scale
+    statsGridGapY = (5 + 3 * t) * scale
+    local availStatsH = upperBudget - miniBoardH - statsToggleH - 2 * rightSecGap
+    if availStatsH < 60 * scale then
+      local totalNeed = miniBoardH + statsToggleH + 60 * scale + 2 * rightSecGap
+      local r = upperBudget / math.max(1, totalNeed)
+      miniBoardH = math.max(1, miniBoardH * r)
+      statsToggleH = math.max(1, statsToggleH * r)
+      rightSecGap = rightSecGap * r
+      statsGridPad = statsGridPad * r
+      statsGridGapY = statsGridGapY * r
+      availStatsH = math.max(1, upperBudget - miniBoardH - statsToggleH - 2 * rightSecGap)
+    end
+    local innerGridH = availStatsH - 2 * statsGridPad - 2 * statsGridGapY
+    if innerGridH <= 3 then
+      statsGridPad = 0
+      statsGridGapY = 0
+      statsCellH = math.max(1, availStatsH / 3)
+    else
+      statsCellH = innerGridH / 3
+    end
+    statsGridH = math.min(availStatsH, 2 * statsGridPad + 3 * statsCellH + 2 * statsGridGapY)
+  end
+
   local miniBoardW = rightPanelW
-  local miniBoardH = 164 * scale
-  local miniBoardTop = topSafeY - 8 * scale
+  local miniBoardTop = upperTopY
   local miniBoardCenterY = miniBoardTop - miniBoardH * 0.5
   local miniBoardBottom = miniBoardTop - miniBoardH
 
-  local statsTopY = miniBoardBottom - 12 * scale
-  local statsToggleW = 196 * scale
-  local statsToggleH = 48 * scale
+  local statsTopY = miniBoardBottom - rightSecGap
+  local statsToggleW = math.min(196 * scale, rightPanelW)
   local statsToggleCenterX = sw - safeX - statsToggleW * 0.5
   local statsToggleCenterY = statsTopY - statsToggleH * 0.5
 
   local statsGridW = rightPanelW
-  local statsGridPad = 8 * scale
-  local statsGridGapX = 8 * scale
-  local statsGridGapY = 8 * scale
-  local statsCellW = (statsGridW - 2 * statsGridPad - statsGridGapX) * 0.5
-  local statsCellH = 74 * scale
-  local statsGridH = 2 * statsGridPad + 3 * statsCellH + 2 * statsGridGapY
-  local statsGridTop = statsTopY - statsToggleH - 8 * scale
+  local statsGridGapX = math.min(8 * scale, statsGridW * 0.05)
+  local statsCellW = math.max(1, (statsGridW - 2 * statsGridPad - statsGridGapX) * 0.5)
+  local statsGridTop = statsTopY - statsToggleH - rightSecGap
   local statsGridCenterX = sw - safeX - statsGridW * 0.5
   local statsGridCenterY = statsGridTop - statsGridH * 0.5
 
-  local useItemW = 164 * scale
-  local useItemH = 164 * scale
-  local useItemRightEdge = sw - (isWide and 246 or 198) * scale
-  local useItemBottomEdge = 274 * scale
-  local useItemCenterX = useItemRightEdge - useItemW * 0.5
-  local useItemCenterY = useItemBottomEdge + useItemH * 0.5
+  local fxBannerH = math.min(52 * scale, math.max(1, topSafeY - zones.centerClear.y2 - 2 * rightTopGap))
+  local miniBoardLeft = sw - safeX - miniBoardW
+  local maxBannerHalf = math.min(miniBoardLeft - sw * 0.5, sw * 0.5 - zones.topLeftSys.x2) - 12 * scale
+  local maxBannerW = maxBannerHalf > 0 and (2 * maxBannerHalf) or safeInnerW
+  local fxBannerW = math.max(1, math.min(640 * scale, sw * 0.44, maxBannerW, safeInnerW))
+  local fxBannerCenterY = upperTopY - fxBannerH * 0.5
 
-  local fxBannerH = 52 * scale
-  local fxBannerW = math.min(640 * scale, sw * 0.44)
-  local fxBannerCenterY = topSafeY - fxBannerH * 0.5 - 8 * scale
-
+  local reforgeInset = math.min(84 * scale, bottomBarW * 0.25)
   local hud = {
     topCenterPos      = { x = sw * 0.5, y = topCenterY },
     topPanelSize      = { w = bottomBarW, h = topPanelH },
     hpBarSize         = { w = hpBarW, h = hpBarH },
     bladeSlotsCenter  = { x = sw * 0.5, y = bladeSlotsCenterY },
     bladeSlotsSize    = { w = bottomBarW, h = bladeSlotsH },
-    reforgeRingCenter = { x = sw * 0.5 + bottomBarW * 0.5 - 84 * scale, y = bladeSlotsCenterY },
-    reforgeRingSize   = 46 * scale,
+    reforgeRingCenter = { x = sw * 0.5 + bottomBarW * 0.5 - reforgeInset, y = bladeSlotsCenterY },
+    reforgeRingSize   = math.min(46 * scale, bladeSlotsH),
     statusRowCenter   = { x = sw * 0.5, y = statusRowCenterY },
     statsToggleCenter = { x = statsToggleCenterX, y = statsToggleCenterY },
     statsToggleSize   = { w = statsToggleW, h = statsToggleH },
@@ -158,13 +233,25 @@ function UiLayout.Compute(sw, sh)
   }
 
   local respawnSafeSide = isWide and (sw * 0.055) or (sw * 0.025)
-  local respawnModalW = math.max(640 * scale, sw - 2 * respawnSafeSide)
-  local respawnModalH = math.max(480 * scale, sh - 48 * scale)
-  local respawnPad = 24 * scale
-  local respawnGap = 16 * scale
+  local availRespawnW = math.max(1, sw - 2 * respawnSafeSide)
+  local respawnModalW = math.min(availRespawnW, 1760 * scale)
+  local maxRespawnH = math.max(1, sh - 2 * safeBottom)
+  local respawnModalH = math.min(maxRespawnH, math.max(sh * 0.86, sh - 48 * scale - safeBottom))
+  local respawnPad = math.min(24 * scale, respawnModalW * 0.04, respawnModalH * 0.04)
+  local respawnGap = math.min(16 * scale, respawnModalH * 0.03)
+  local innerRespawnH = math.max(3, respawnModalH - 2 * respawnPad - 2 * respawnGap)
   local topSectionH = 184 * scale
   local bottomSectionH = 176 * scale
-  local midSectionH = math.max(220 * scale, respawnModalH - 2 * respawnPad - topSectionH - bottomSectionH - 2 * respawnGap)
+  local minMidSectionH = 220 * scale
+  local midSectionH
+  if topSectionH + bottomSectionH + minMidSectionH > innerRespawnH then
+    local ratio = innerRespawnH / (topSectionH + bottomSectionH + minMidSectionH)
+    topSectionH = topSectionH * ratio
+    bottomSectionH = bottomSectionH * ratio
+    midSectionH = math.max(1, innerRespawnH - topSectionH - bottomSectionH)
+  else
+    midSectionH = innerRespawnH - topSectionH - bottomSectionH
+  end
 
   local bottomSectionBottomY = respawnPad
   local bottomSectionTopY = bottomSectionBottomY + bottomSectionH
@@ -178,16 +265,22 @@ function UiLayout.Compute(sw, sh)
   local topSectionTopY = topSectionBottomY + topSectionH
   local topSectionCenterY = topSectionBottomY + topSectionH * 0.5
 
-  local ctaGap = 20 * scale
-  local innerW = respawnModalW - 2 * respawnPad
-  local leftCtaW = math.floor((innerW - ctaGap) * 0.42)
+  local ctaGap = math.min(20 * scale, respawnModalW * 0.04)
+  local innerW = math.max(2, respawnModalW - 2 * respawnPad)
+  local leftCtaW = math.max(1, math.floor((innerW - ctaGap) * 0.42))
   local rightCtaW = innerW - ctaGap - leftCtaW
+  if rightCtaW <= 0 then
+    leftCtaW = (innerW - ctaGap) * 0.42
+    rightCtaW = innerW - ctaGap - leftCtaW
+  end
+  local cardGap = math.min(14 * scale, innerW * 0.02, midSectionH * 0.05)
 
   local respawn = {
     isFullscreen  = true,
     safeSide      = respawnSafeSide,
     modalW        = respawnModalW,
     modalH        = respawnModalH,
+    modalCenter   = { x = sw * 0.5, y = sh * 0.5 },
     headerH       = topSectionH,
     pad           = respawnPad,
     colGap        = ctaGap,
@@ -207,7 +300,9 @@ function UiLayout.Compute(sw, sh)
       bottomY = midSectionBottomY,
       cols    = 4,
       rows    = 2,
-      gap     = 14 * scale,
+      gap     = cardGap,
+      cardW   = (innerW - 3 * cardGap) / 4,
+      cardH   = (midSectionH - cardGap) / 2,
     },
     bottomSection = {
       y         = bottomSectionCenterY,
@@ -221,22 +316,33 @@ function UiLayout.Compute(sw, sh)
     },
   }
 
+  local lbAvailW = math.max(1, sw - 2 * safeX - math.min(32 * scale, safeInnerW * 0.1))
   local leaderboard = {
-    modalW  = math.min(1120 * scale, sw - 2 * safeX - 32 * scale),
-    modalH  = math.min(840 * scale, sh * 0.88),
+    modalW  = math.max(1, math.min(1120 * scale, lbAvailW, safeInnerW)),
+    modalH  = math.max(1, math.min(840 * scale, sh * 0.88, maxRespawnH)),
     tabBarH = 60 * scale,
     rowH    = 54 * scale,
   }
 
   local gmGap = 10 * scale
+  local gmToggleW = math.min(math.max(120, 148 * scale), safeInnerW)
+  local gmToggleH = math.min(math.max(44, 48 * scale), math.max(1, topLeftSafeY))
   local gmToggleSize = {
-    w = math.max(120, 148 * scale),
-    h = math.max(44, 48 * scale),
+    w = gmToggleW,
+    h = gmToggleH,
   }
   local gmDrawerBottom = zones.joystick.y2 + gmGap
-  local gmDrawerTop = topSafeY - gmGap
+  local gmDrawerTop = topLeftSafeY - gmGap
+  if gmDrawerTop < gmDrawerBottom then
+    gmDrawerTop = math.max(gmToggleH, topLeftSafeY)
+    gmDrawerBottom = math.max(0, math.min(zones.joystick.y2, gmDrawerTop - gmToggleH))
+  end
   local gmDrawerH = math.max(0, gmDrawerTop - gmDrawerBottom)
-  local gmDrawerW = math.max(0, math.min(340 * scale, zones.centerClear.x1 - safeX - gmGap))
+  local gmMinUsableW = math.min(240 * scale, safeInnerW)
+  local gmClearW = zones.centerClear.x1 - safeX - gmGap
+  local gmCompactFallback = gmClearW < gmMinUsableW
+  local gmDrawerW = math.min(340 * scale, math.max(gmClearW, gmMinUsableW))
+  gmDrawerW = math.max(0, math.min(gmDrawerW, safeInnerW))
   local gmHeaderH = math.max(36, 44 * scale)
   local gmTabBarH = math.max(34, 42 * scale)
   local gmFooterH = math.max(44, 50 * scale)
@@ -260,42 +366,46 @@ function UiLayout.Compute(sw, sh)
   end
 
   local gm = {
-    side         = "left",
-    gap          = gmGap,
-    drawerBottom = gmDrawerBottom,
-    drawerTop    = gmDrawerTop,
-    toggleSize   = gmToggleSize,
-    toggleCenter = {
+    side              = "left",
+    gap               = gmGap,
+    isCompactFallback = gmCompactFallback,
+    drawerBottom      = gmDrawerBottom,
+    drawerTop         = gmDrawerTop,
+    toggleSize        = gmToggleSize,
+    toggleCenter      = {
       x = safeX + gmToggleSize.w * 0.5,
       y = gmDrawerTop - gmToggleSize.h * 0.5,
     },
-    drawerSize   = {
+    drawerSize        = {
       w = gmDrawerW,
       h = gmDrawerH,
     },
-    drawerCenter = {
+    drawerCenter      = {
       x = safeX + gmDrawerW * 0.5,
       y = (gmDrawerBottom + gmDrawerTop) * 0.5,
     },
-    headerH      = gmHeaderH,
-    tabBarH      = gmTabBarH,
-    footerH      = gmFooterH,
-    scrollH      = gmScrollH,
+    headerH           = gmHeaderH,
+    tabBarH           = gmTabBarH,
+    footerH           = gmFooterH,
+    scrollH           = gmScrollH,
   }
 
   return {
-    sw          = sw,
-    sh          = sh,
-    aspect      = aspect,
-    isWide      = isWide,
-    scale       = scale,
-    safeX       = safeX,
-    topSafeY    = topSafeY,
-    zones       = zones,
-    hud         = hud,
-    respawn     = respawn,
-    leaderboard = leaderboard,
-    gm          = gm,
+    sw           = sw,
+    sh           = sh,
+    aspect       = aspect,
+    isWide       = isWide,
+    scale        = scale,
+    coreScale    = coreScale,
+    safeX        = safeX,
+    safeBottom   = safeBottom,
+    topSafeY     = topSafeY,
+    topLeftSafeY = topLeftSafeY,
+    zones        = zones,
+    hud          = hud,
+    respawn      = respawn,
+    leaderboard  = leaderboard,
+    gm           = gm,
   }
 end
 
@@ -356,15 +466,15 @@ function UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
     maxX = sw * 0.5
   end
 
-  local minY = margin
+  local minY = (layout.safeBottom or 0) + margin
   local maxY = layout.topSafeY - margin
   if minY > maxY then
     minY = sh * 0.5
     maxY = sh * 0.5
   end
 
-  local rawX = (type(edgeX) == "number" and edgeX == edgeX) and edgeX or (sw * 0.5)
-  local rawY = (type(edgeY) == "number" and edgeY == edgeY) and edgeY or maxY
+  local rawX = (type(edgeX) == "number" and edgeX == edgeX and edgeX > -math.huge and edgeX < math.huge) and edgeX or (sw * 0.5)
+  local rawY = (type(edgeY) == "number" and edgeY == edgeY and edgeY > -math.huge and edgeY < math.huge) and edgeY or maxY
 
   local x = clamp(rawX, minX, maxX)
   local y = clamp(rawY, minY, maxY)
