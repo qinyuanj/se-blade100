@@ -26,6 +26,7 @@ local safe_get = SeWorldAdapter.safe_get
 local get_service_safe = SeWorldAdapter.get_service_safe
 local get_eui_manager = SeWorldAdapter.get_eui_manager
 local get_eui_root = SeWorldAdapter.get_eui_root
+local poll_viewport_size = SeWorldAdapter.poll_viewport_size
 local get_viewport_size = SeWorldAdapter.get_viewport_size
 local is_object_like = SeWorldAdapter.is_object_like
 local disconnect_handle = SeWorldAdapter.disconnect_handle
@@ -33,6 +34,8 @@ local make_show_tips_fn = SeWorldAdapter.make_show_tips_fn
 local resolve_is_studio = SeWorldAdapter.resolve_is_studio
 
 local _activeSession = nil
+
+local RELAYOUT_MIN_DELTA_PX = 2.0
 
 local function timer_tenths(v)
   if type(v) ~= "number" or v <= 1e-9 then
@@ -206,6 +209,34 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
   end
 
   local vw, vh = get_viewport_size(e)
+  local lastViewportW, lastViewportH = vw, vh
+
+  local function dispatch_view_layout(panelName, view, layout)
+    if view and type(view.ApplyLayout) == "function" then
+      safe_view_call(panelName, view.ApplyLayout, view, layout)
+    end
+  end
+
+  local function sync_viewport_relayout()
+    local nw, nh = poll_viewport_size(e)
+    if not nw or not nh then
+      return false
+    end
+    if math.abs(nw - lastViewportW) < RELAYOUT_MIN_DELTA_PX
+      and math.abs(nh - lastViewportH) < RELAYOUT_MIN_DELTA_PX then
+      return false
+    end
+    lastViewportW = nw
+    lastViewportH = nh
+    local layout = UiHudView.ComputeLayout(nw, nh)
+    dispatch_view_layout("HudView", hudView, layout)
+    dispatch_view_layout("RespawnView", respawnView, layout)
+    dispatch_view_layout("LeaderboardView", leaderboardView, layout)
+    if gmView then
+      dispatch_view_layout("GmPanel", gmView, layout)
+    end
+    return true
+  end
 
   local function on_use_held_item_click()
     if stateBox.useItemFn then
@@ -220,6 +251,16 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
         end
       end
     end
+  end
+
+  local function sync_combat_hud_suppressed()
+    if not is_panel_alive() then
+      return
+    end
+    local rs = respawnState:now()
+    local isRespawnVisible = (rs ~= nil and rs.visible == true)
+    local isLeaderboardOpen = (leaderboardView and leaderboardView.IsOpen and leaderboardView:IsOpen() == true)
+    safe_view_call("HudView", hudView.SetCombatHudSuppressed, hudView, isRespawnVisible or isLeaderboardOpen)
   end
 
   local function on_open_leaderboards()
@@ -289,6 +330,9 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     Color = e.Color,
     Enums = e.Enums,
     localUserId = localUserId,
+    onVisibilityChange = function()
+      sync_combat_hud_suppressed()
+    end,
   })
 
   if isStudio == true then
@@ -349,8 +393,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
       else
         hs = hudState:now()
       end
-      local isRespawnVisible = (rs ~= nil and rs.visible == true)
-      safe_view_call("HudView", hudView.SetCombatHudSuppressed, hudView, isRespawnVisible)
+      sync_combat_hud_suppressed()
       safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, hs)
     end))
 
@@ -452,6 +495,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     if not is_panel_alive() then
       return
     end
+    sync_viewport_relayout()
     if type(now) == "number" then
       stateBox.lastNow = now
     end

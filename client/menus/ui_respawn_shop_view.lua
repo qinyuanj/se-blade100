@@ -174,7 +174,11 @@ function UiRespawnShopView.new()
   self.nodes = nil
   self.cache = nil
   self.conns = nil
+  self._api = nil
+  self._shell = nil
+  self._layout = nil
   self._lastHudStats = nil
+  self._lastRespawnState = nil
   return self
 end
 
@@ -190,6 +194,404 @@ local function set_dirty_disabled(cache, key, disabled, btnHandle)
   return true
 end
 
+local function fit_font(baseFs, boxH)
+  local maxFs = math.max(8, math.floor((boxH or 16) * 0.92))
+  return math.min(baseFs, maxFs)
+end
+
+local function update_wood_slot_rect(slot, x, y, size, api)
+  if not slot then
+    return
+  end
+  local iconSz = size * 0.68
+  if slot.root then
+    slot.root.Position = UiStyle.ToVector2(api, x, y)
+    slot.root.Size = UiStyle.ToVector2(api, size, size)
+  end
+  if slot.border then
+    slot.border.Position = UiStyle.ToVector2(api, size * 0.5, size * 0.5)
+    slot.border.Size = UiStyle.ToVector2(api, size, size)
+  end
+  if slot.icon then
+    slot.icon.Position = UiStyle.ToVector2(api, size * 0.5, size * 0.5)
+    slot.icon.Size = UiStyle.ToVector2(api, iconSz, iconSz)
+  end
+end
+
+local function compute_cta_metrics(btnW, btnH, scale, baseTitleFs, baseSubFs)
+  local padX = math.min(20 * scale, math.max(4, btnW * 0.05))
+  local padY = math.min(12 * scale, math.max(2, btnH * 0.08))
+  local rowGap = math.min(10 * scale, math.max(2, btnH * 0.06))
+  local availH = math.max(12, btnH - 2 * padY - rowGap)
+
+  local topRowH = math.min(math.floor(48 * scale), math.max(8, math.floor(availH * 0.56)))
+  local botRowH = math.min(math.floor(38 * scale), math.max(6, math.floor(availH - topRowH)))
+  local blockH = topRowH + rowGap + botRowH
+  local blockBottom = (btnH - blockH) * 0.5
+  local botRowY = blockBottom + botRowH * 0.5
+  local topRowY = blockBottom + botRowH + rowGap + topRowH * 0.5
+
+  local iconSz = math.max(8, math.min(math.floor(38 * scale), topRowH, math.floor(btnW * 0.16)))
+  local iconGap = math.min(10 * scale, math.max(2, btnW * 0.03))
+  local iconX = padX + iconSz * 0.5
+  local titleLeft = padX + iconSz + iconGap
+  local titleW = math.max(8, btnW - titleLeft - padX)
+  local titleX = titleLeft + titleW * 0.5
+  local subW = math.max(8, btnW - 2 * padX)
+
+  return {
+    iconX   = iconX,
+    iconY   = topRowY,
+    iconSz  = iconSz,
+    titleX  = titleX,
+    titleY  = topRowY,
+    titleW  = titleW,
+    titleH  = topRowH,
+    titleFs = fit_font(baseTitleFs, topRowH),
+    subX    = btnW * 0.5,
+    subY    = botRowY,
+    subW    = subW,
+    subH    = botRowH,
+    subFs   = fit_font(baseSubFs, botRowH),
+  }
+end
+
+local function compute_respawn_metrics(layout)
+  local scale = layout.scale or 1.0
+  local resp = layout.respawn
+  local w = resp.modalW
+  local h = resp.modalH
+  local pad = resp.pad
+  local innerW = math.max(16, w - 2 * pad)
+
+  local fsHero = scaled_font(STYLE.FONT_HERO, scale, 22)
+  local fsTitle = scaled_font(STYLE.FONT_TITLE, scale, 18)
+  local fsSub = scaled_font(STYLE.FONT_SUBTITLE, scale, 15)
+  local fsBody = scaled_font(STYLE.FONT_BODY, scale, 13)
+  local fsBadge = scaled_font(STYLE.FONT_BADGE, scale, 12)
+
+  local topSec = resp.topSection
+  local topH = topSec.h
+  local topScale = math.min(scale, topH / 184)
+  local topPadX = math.min(18 * scale, math.max(4, innerW * 0.025))
+  local colGap = math.min(16 * scale, math.max(4, innerW * 0.018))
+  local usableTopW = math.max(12, innerW - 2 * topPadX)
+  local leftColW = math.max(4, math.floor((usableTopW - 2 * colGap) * 0.36))
+  local midColW = math.max(4, math.floor((usableTopW - 2 * colGap) * 0.28))
+  local rightColW = math.max(4, usableTopW - 2 * colGap - leftColW - midColW)
+  local leftCenterX = topPadX + leftColW * 0.5
+  local midCenterX = topPadX + leftColW + colGap + midColW * 0.5
+  local rightCenterX = innerW - topPadX - rightColW * 0.5
+
+  local pausePadB = math.max(2, math.floor(8 * topScale))
+  local pauseH = math.max(14, math.min(math.floor(44 * topScale), math.max(14, math.floor(topH * 0.28))))
+  local pauseY = pausePadB + pauseH * 0.5
+  local progGap = math.max(2, math.floor(7 * topScale))
+  local progH = math.max(6, math.min(math.floor(18 * topScale), math.max(6, math.floor(topH * 0.14))))
+  local progW = usableTopW
+  local progY = pausePadB + pauseH + progGap + progH * 0.5
+  local progTopY = progY + progH * 0.5
+
+  local infoGap = math.max(2, math.floor(6 * topScale))
+  local topPadT = math.max(2, math.floor(6 * topScale))
+  local infoBottomY = progTopY + infoGap
+  local infoTopY = math.max(infoBottomY + 12, topH - topPadT)
+  local infoAreaH = math.max(12, infoTopY - infoBottomY)
+
+  local sideRowGap = math.max(2, math.floor(6 * topScale))
+  local sideRow1H = math.max(5, math.floor((infoAreaH - sideRowGap) * 0.52))
+  local sideRow2H = math.max(5, infoAreaH - sideRowGap - sideRow1H)
+  local row1Y = infoTopY - sideRow1H * 0.5
+  local row2Y = infoBottomY + sideRow2H * 0.5
+
+  local midRowGap = math.max(2, math.floor(4 * topScale))
+  local cdH = math.max(6, math.floor((infoAreaH - midRowGap) * 0.66))
+  local cdSubH = math.max(4, infoAreaH - midRowGap - cdH)
+  local cdY = infoTopY - cdH * 0.5
+  local cdSubY = infoBottomY + cdSubH * 0.5
+
+  local pauseInset = math.min(2, math.max(1, math.floor(pauseH * 0.12)))
+  local pInW = math.max(4, progW - 2 * pauseInset)
+  local pInH = math.max(4, pauseH - 2 * pauseInset)
+  local lockPadL = math.min(12 * scale, pInW * 0.03)
+  local cancelPadR = math.min(8 * scale, pInW * 0.025)
+  local pauseInnerGap = math.min(8 * scale, pInW * 0.02)
+  local lockSize = math.max(6, math.min(math.floor(26 * scale), math.max(6, pInH - 2), math.floor(pInW * 0.12)))
+  local cancelW = math.max(36, math.min(math.floor(216 * scale), math.floor(pInW * 0.42)))
+  local cancelH = math.max(8, math.min(pInH - 2, math.max(24, math.floor(34 * topScale))))
+  local pauseTxtLeft = lockPadL + lockSize + pauseInnerGap
+  local pauseTxtRight = pInW - cancelPadR - cancelW - pauseInnerGap
+  local pauseTxtW = math.max(8, pauseTxtRight - pauseTxtLeft)
+
+  local midSec = resp.midSection
+  local cols = midSec.cols or 4
+  local rows = midSec.rows or 2
+  local gridPad = math.min(math.floor(14 * scale), math.max(2, math.floor(innerW * 0.02)), math.max(2, math.floor(midSec.h * 0.04)))
+  local gridGap = math.min(math.floor(midSec.gap or (14 * scale)), math.max(2, math.floor(innerW * 0.02)), math.max(2, math.floor(midSec.h * 0.04)))
+  local cellW = math.max(16, math.floor((innerW - 2 * gridPad - (cols - 1) * gridGap) / cols))
+  local cellH = math.max(16, math.floor((midSec.h - 2 * gridPad - (rows - 1) * gridGap) / rows))
+  local cardInset = math.min(3, math.max(1, math.floor(math.min(cellW, cellH) * 0.08)))
+  local cW = math.max(10, cellW - 2 * cardInset)
+  local cH = math.max(10, cellH - 2 * cardInset)
+
+  local cardPadX = math.min(11 * scale, math.max(2, cW * 0.06))
+  local cardPadY = math.min(10 * scale, math.max(1, cH * 0.05))
+  local cardRowGap = math.min(6 * scale, math.max(1, cH * 0.035))
+  local availCardH = math.max(6, cH - 2 * cardPadY - 2 * cardRowGap)
+  local targetBuyH = math.max(42, math.floor(52 * scale))
+  local targetStripH = math.max(18, math.floor(32 * scale))
+  local targetHeaderH = math.max(44, math.floor(66 * scale))
+  local buyBtnH, totalStripH, headerH, stripGap
+  if targetBuyH + targetStripH + targetHeaderH <= availCardH then
+    buyBtnH = targetBuyH
+    totalStripH = targetStripH
+    headerH = targetHeaderH
+    stripGap = math.min(math.floor(14 * scale), math.max(cardRowGap, availCardH - buyBtnH - totalStripH - headerH))
+  else
+    local sumH = targetBuyH + targetStripH + targetHeaderH
+    local minBuyH = math.min(8, math.max(1, availCardH - 2))
+    buyBtnH = math.max(minBuyH, math.floor(availCardH * (targetBuyH / sumH)))
+    local remH = math.max(2, availCardH - buyBtnH)
+    local nonBuySum = targetStripH + targetHeaderH
+    totalStripH = math.max(1, math.min(remH - 1, math.floor(remH * (targetStripH / nonBuySum))))
+    headerH = math.max(1, remH - totalStripH)
+    stripGap = cardRowGap
+  end
+
+  local buyBtnY = cardPadY + buyBtnH * 0.5
+  local totalStripY = cardPadY + buyBtnH + stripGap + totalStripH * 0.5
+  local headerTopY = cH - cardPadY
+  local headerBottomY = headerTopY - headerH
+  local slotSz = math.max(6, math.min(math.floor(62 * scale), math.floor(headerH), math.floor(cW * 0.28)))
+  local slotCenterX = cardPadX + slotSz * 0.5
+  local slotCenterY = headerBottomY + headerH * 0.5
+  local infoColGap = math.min(8 * scale, math.max(2, cW * 0.03))
+  local infoX = cardPadX + slotSz + infoColGap
+  local infoW = math.max(8, cW - infoX - cardPadX)
+  local infoCenterX = infoX + infoW * 0.5
+  local tierGap = (headerH >= 5) and math.max(1, math.min(math.floor(4 * scale), headerH - 4)) or 0
+  local availHeaderH = math.max(2, headerH - tierGap)
+  local nameH = math.max(1, math.min(availHeaderH - 1, math.floor(availHeaderH * 0.54)))
+  local tierH = math.max(1, availHeaderH - nameH)
+  local nameY = headerTopY - nameH * 0.5
+  local tierY = headerBottomY + tierH * 0.5
+  local totalStripW = math.max(8, cW - 2 * cardPadX)
+  local totalLabelW = math.max(6, totalStripW - math.min(14 * scale, totalStripW * 0.15))
+
+  local lossPadX = math.min(12 * scale, math.max(2, cW * 0.06))
+  local lossPadY = math.min(10 * scale, math.max(2, cH * 0.06))
+  local lossGap = math.min(6 * scale, math.max(1, cH * 0.04))
+  local lossTitleH = math.min(math.floor(34 * scale), math.max(6, math.floor((cH - 2 * lossPadY - lossGap) * 0.34)))
+  local lossTitleY = cH - lossPadY - lossTitleH * 0.5
+  local lossBodyH = math.max(6, cH - 2 * lossPadY - lossTitleH - lossGap)
+  local lossBodyY = lossPadY + lossBodyH * 0.5
+  local lossTextW = math.max(8, cW - 2 * lossPadX)
+
+  local botSec = resp.bottomSection
+  local ctaGap = botSec.ctaGap or (20 * scale)
+  local leftCtaW = botSec.leftCtaW or botSec.ctaW or math.floor((innerW - ctaGap) * 0.42)
+  local rightCtaW = botSec.rightCtaW or (innerW - ctaGap - leftCtaW)
+  local ctaH = botSec.h
+
+  return {
+    scale         = scale,
+    w             = w,
+    h             = h,
+    pad           = pad,
+    innerW        = innerW,
+    topSec        = topSec,
+    leftColW      = leftColW,
+    midColW       = midColW,
+    rightColW     = rightColW,
+    leftCenterX   = leftCenterX,
+    midCenterX    = midCenterX,
+    rightCenterX  = rightCenterX,
+    sideRow1H     = sideRow1H,
+    sideRow2H     = sideRow2H,
+    row1Y         = row1Y,
+    row2Y         = row2Y,
+    cdH           = cdH,
+    cdSubH        = cdSubH,
+    cdY           = cdY,
+    cdSubY        = cdSubY,
+    progW         = progW,
+    progH         = progH,
+    progY         = progY,
+    pauseH        = pauseH,
+    pauseY        = pauseY,
+    pInW          = pInW,
+    pInH          = pInH,
+    lockX         = lockPadL + lockSize * 0.5,
+    lockSize      = lockSize,
+    pauseTxtX     = pauseTxtLeft + pauseTxtW * 0.5,
+    pauseTxtW     = pauseTxtW,
+    cancelX       = pInW - cancelPadR - cancelW * 0.5,
+    cancelW       = cancelW,
+    cancelH       = cancelH,
+    midSec        = midSec,
+    cols          = cols,
+    rows          = rows,
+    gridPad       = gridPad,
+    gridGap       = gridGap,
+    cellW         = cellW,
+    cellH         = cellH,
+    cW            = cW,
+    cH            = cH,
+    slotSz        = slotSz,
+    slotCenterX   = slotCenterX,
+    slotCenterY   = slotCenterY,
+    infoCenterX   = infoCenterX,
+    infoW         = infoW,
+    nameY         = nameY,
+    nameH         = nameH,
+    tierY         = tierY,
+    tierH         = tierH,
+    totalStripW   = totalStripW,
+    totalStripH   = totalStripH,
+    totalStripY   = totalStripY,
+    totalLabelW   = totalLabelW,
+    buyBtnW       = totalStripW,
+    buyBtnH       = buyBtnH,
+    buyBtnY       = buyBtnY,
+    lossTitleY    = lossTitleY,
+    lossTitleH    = lossTitleH,
+    lossBodyY     = lossBodyY,
+    lossBodyH     = lossBodyH,
+    lossTextW     = lossTextW,
+    botSec        = botSec,
+    ctaGap        = ctaGap,
+    leftCtaW      = leftCtaW,
+    rightCtaW     = rightCtaW,
+    ctaH          = ctaH,
+    coinCta       = compute_cta_metrics(leftCtaW, ctaH, scale, fsSub, fsBadge),
+    keepCta       = compute_cta_metrics(rightCtaW, ctaH, scale, fsTitle, fsBody),
+    fsHero        = fit_font(fsHero, cdH),
+    fsTitle       = fsTitle,
+    fsSub         = fit_font(fsSub, sideRow1H),
+    fsSideBody    = fit_font(fsBody, sideRow2H),
+    fsSideBadge   = fit_font(fsBadge, sideRow2H),
+    fsCdSub       = fit_font(fsBadge, cdSubH),
+    fsPause       = fit_font(fsBadge, math.min(pInH - 2, cancelH)),
+    fsCardName    = fit_font(fsBody, nameH),
+    fsCardTier    = fit_font(fsBadge, tierH),
+    fsCardTotal   = fit_font(fsBadge, totalStripH),
+    fsCardBuy     = fit_font(fsBody, buyBtnH),
+    fsLossTitle   = fit_font(fsBody, lossTitleH),
+    fsLossBody    = fit_font(fsBadge, lossBodyH),
+  }
+end
+
+local function apply_top_layout(nodes, m, api)
+  nodes.topSection.Position = UiStyle.ToVector2(api, m.w * 0.5, m.topSec.y)
+  nodes.topSection.Size = UiStyle.ToVector2(api, m.innerW, m.topSec.h)
+
+  UiStyle.RelayoutLabel(nodes.titleLabel, m.leftCenterX, m.row1Y, m.leftColW, m.sideRow1H, m.fsSub, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.summaryLabel, m.leftCenterX, m.row2Y, m.leftColW, m.sideRow2H, m.fsSideBody, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.countdownLabel, m.midCenterX, m.cdY, m.midColW, m.cdH, m.fsHero, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.countdownSubLabel, m.midCenterX, m.cdSubY, m.midColW, m.cdSubH, m.fsCdSub, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.respawnTimesLabel, m.rightCenterX, m.row1Y, m.rightColW, m.sideRow1H, m.fsSideBody, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.respawnCountLabel, m.rightCenterX, m.row2Y, m.rightColW, m.sideRow2H, m.fsSideBadge, nil, nil, api)
+
+  nodes.progressBg.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.progY)
+  nodes.progressBg.Size = UiStyle.ToVector2(api, m.progW, m.progH)
+  nodes.progressBar.Position = UiStyle.ToVector2(api, 0, 0)
+  nodes.progressBar.Size = UiStyle.ToVector2(api, m.progW, m.progH)
+
+  nodes.pauseBanner.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.pauseY)
+  nodes.pauseBanner.Size = UiStyle.ToVector2(api, m.progW, m.pauseH)
+  nodes.pauseInner.Position = UiStyle.ToVector2(api, m.progW * 0.5, m.pauseH * 0.5)
+  nodes.pauseInner.Size = UiStyle.ToVector2(api, m.pInW, m.pInH)
+  nodes.pauseLockIcon.Position = UiStyle.ToVector2(api, m.lockX, m.pInH * 0.5)
+  nodes.pauseLockIcon.Size = UiStyle.ToVector2(api, m.lockSize, m.lockSize)
+  UiStyle.RelayoutLabel(nodes.pauseLockLabel, m.pauseTxtX, m.pInH * 0.5, m.pauseTxtW, math.max(4, m.pInH - 2), m.fsPause, nil, nil, api)
+  UiStyle.RelayoutColorBtn(nodes.cancelPauseHandle, m.cancelX, m.pInH * 0.5, m.cancelW, m.cancelH, m.fsPause, nil, nil, api)
+end
+
+local function apply_cta_inner_layout(iconNode, titleNode, subNode, cm, api)
+  if iconNode then
+    iconNode.Position = UiStyle.ToVector2(api, cm.iconX, cm.iconY)
+    iconNode.Size = UiStyle.ToVector2(api, cm.iconSz, cm.iconSz)
+  end
+  UiStyle.RelayoutLabel(titleNode, cm.titleX, cm.titleY, cm.titleW, cm.titleH, cm.titleFs, nil, nil, api)
+  UiStyle.RelayoutLabel(subNode, cm.subX, cm.subY, cm.subW, cm.subH, cm.subFs, nil, nil, api)
+end
+
+local function apply_mid_layout(nodes, m, api)
+  nodes.midSection.Position = UiStyle.ToVector2(api, m.w * 0.5, m.midSec.y)
+  nodes.midSection.Size = UiStyle.ToVector2(api, m.innerW, m.midSec.h)
+
+  for idx, goodsId in ipairs(SHOP_GOODS_ORDER) do
+    local card = nodes.shopCards[goodsId]
+    if card then
+      local colIdx = (idx - 1) % m.cols
+      local rowIdx = math.floor((idx - 1) / m.cols)
+      local cX = m.gridPad + colIdx * (m.cellW + m.gridGap) + m.cellW * 0.5
+      local cY = m.midSec.h - m.gridPad - rowIdx * (m.cellH + m.gridGap) - m.cellH * 0.5
+
+      card.border.Position = UiStyle.ToVector2(api, cX, cY)
+      card.border.Size = UiStyle.ToVector2(api, m.cellW, m.cellH)
+      card.bg.Position = UiStyle.ToVector2(api, m.cellW * 0.5, m.cellH * 0.5)
+      card.bg.Size = UiStyle.ToVector2(api, m.cW, m.cH)
+
+      update_wood_slot_rect(card.woodSlot, m.slotCenterX, m.slotCenterY, m.slotSz, api)
+      UiStyle.RelayoutLabel(card.nameLabel, m.infoCenterX, m.nameY, m.infoW, m.nameH, m.fsCardName, nil, nil, api)
+      UiStyle.RelayoutLabel(card.tierLabel, m.infoCenterX, m.tierY, m.infoW, m.tierH, m.fsCardTier, nil, nil, api)
+
+      card.totalStrip.Position = UiStyle.ToVector2(api, m.cW * 0.5, m.totalStripY)
+      card.totalStrip.Size = UiStyle.ToVector2(api, m.totalStripW, m.totalStripH)
+      UiStyle.RelayoutLabel(card.totalLabel, m.totalStripW * 0.5, m.totalStripH * 0.5, m.totalLabelW, m.totalStripH, m.fsCardTotal, nil, nil, api)
+      UiStyle.RelayoutColorBtn(card.buyHandle, m.cW * 0.5, m.buyBtnY, m.buyBtnW, m.buyBtnH, m.fsCardBuy, nil, nil, api)
+    end
+  end
+
+  local lossX = m.gridPad + 3 * (m.cellW + m.gridGap) + m.cellW * 0.5
+  local lossY = m.midSec.h - m.gridPad - 1 * (m.cellH + m.gridGap) - m.cellH * 0.5
+  nodes.lossBorder.Position = UiStyle.ToVector2(api, lossX, lossY)
+  nodes.lossBorder.Size = UiStyle.ToVector2(api, m.cellW, m.cellH)
+  nodes.lossCard.Position = UiStyle.ToVector2(api, m.cellW * 0.5, m.cellH * 0.5)
+  nodes.lossCard.Size = UiStyle.ToVector2(api, m.cW, m.cH)
+  UiStyle.RelayoutLabel(nodes.lossTitleLabel, m.cW * 0.5, m.lossTitleY, m.lossTextW, m.lossTitleH, m.fsLossTitle, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.keepLossLabel, m.cW * 0.5, m.lossBodyY, m.lossTextW, m.lossBodyH, m.fsLossBody, nil, nil, api)
+end
+
+local function apply_bottom_layout(nodes, m, api)
+  nodes.bottomSection.Position = UiStyle.ToVector2(api, m.w * 0.5, m.botSec.y)
+  nodes.bottomSection.Size = UiStyle.ToVector2(api, m.innerW, m.botSec.h)
+
+  UiStyle.RelayoutColorBtn(nodes.coinHandle, m.leftCtaW * 0.5, m.ctaH * 0.5, m.leftCtaW, m.ctaH, nil, nil, nil, api)
+  apply_cta_inner_layout(nodes.coinIcon, nodes.coinTitleLabel, nodes.autoRespawnLabel, m.coinCta, api)
+
+  local keepX = m.leftCtaW + m.ctaGap + m.rightCtaW * 0.5
+  UiStyle.RelayoutColorBtn(nodes.keepHandle, keepX, m.ctaH * 0.5, m.rightCtaW, m.ctaH, nil, nil, nil, api)
+  apply_cta_inner_layout(nodes.keepIcon, nodes.keepTitleLabel, nodes.keepDescLabel, m.keepCta, api)
+end
+
+local function apply_layout_to_nodes(self, layout)
+  local nodes = self.nodes
+  local api = self._api
+  local m = compute_respawn_metrics(layout)
+
+  if self._shell and self._shell.relayout then
+    self._shell.relayout(layout, {
+      w      = m.w,
+      h      = m.h,
+      pad    = m.pad,
+      scale  = m.scale,
+      panelX = layout.respawn.modalCenter.x,
+      panelY = layout.respawn.modalCenter.y,
+    })
+  end
+  if nodes.btnClose then
+    nodes.btnClose.Visible = false
+    nodes.btnClose.TouchEnabled = false
+  end
+
+  apply_top_layout(nodes, m, api)
+  apply_mid_layout(nodes, m, api)
+  apply_bottom_layout(nodes, m, api)
+  self._layout = layout
+end
+
 local function build_view(self, ctx)
   ctx = ctx or {}
   self.ctx = ctx
@@ -202,18 +604,11 @@ local function build_view(self, ctx)
   assert(rootNode, "UiRespawnShopView.Init requires ctx.rootNode")
 
   local layout = UiLayout.Compute(sw, sh)
-  local scale = layout.scale or 1.0
-  local resp = layout.respawn
-  local w = resp.modalW
-  local h = resp.modalH
-  local pad = resp.pad
-  local innerW = w - 2 * pad
-
-  local fsHero = scaled_font(STYLE.FONT_HERO, scale, 28)
-  local fsTitle = scaled_font(STYLE.FONT_TITLE, scale, 22)
-  local fsSub = scaled_font(STYLE.FONT_SUBTITLE, scale, 18)
-  local fsBody = scaled_font(STYLE.FONT_BODY, scale, 16)
-  local fsBadge = scaled_font(STYLE.FONT_BADGE, scale, 14)
+  local m = compute_respawn_metrics(layout)
+  local w = m.w
+  local h = m.h
+  local pad = m.pad
+  local innerW = m.innerW
 
   local enums = api.Enums
   local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
@@ -236,12 +631,16 @@ local function build_view(self, ctx)
     sh            = sh,
     w             = w,
     h             = h,
+    panelX        = layout.respawn.modalCenter.x,
+    panelY        = layout.respawn.modalCenter.y,
     pad           = pad,
+    scale         = m.scale,
     zOrder        = 60,
     visible       = false,
     title         = nil,
   }, api)
   append_conns(self.conns, shell.conns)
+  self._shell = shell
   if shell.btnClose then
     shell.btnClose.Visible = false
     shell.btnClose.TouchEnabled = false
@@ -251,46 +650,31 @@ local function build_view(self, ctx)
   self.nodes.mask = shell.mask
   self.nodes.scrim = shell.scrim
   self.nodes.panel = panel
+  self.nodes.btnClose = shell.btnClose
 
-  local topSec = resp.topSection
   local topPanel = world:CreateUnit("EUIImage", {
     Parent       = panel,
     Name         = "panel_respawnTopSection",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.RESPAWN_TOP_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, w * 0.5, topSec.y),
-    Size         = UiStyle.ToVector2(api, innerW, topSec.h),
+    Position     = UiStyle.ToVector2(api, w * 0.5, m.topSec.y),
+    Size         = UiStyle.ToVector2(api, innerW, m.topSec.h),
     TouchEnabled = false,
     LocalZOrder  = 2,
   })
   self.nodes.topSection = topPanel
   self.nodes.statusBar = topPanel
 
-  local topH = topSec.h
-  local topPadX = 18 * scale
-  local colGap = 16 * scale
-  local usableTopW = innerW - 2 * topPadX
-  local leftColW = math.floor((usableTopW - 2 * colGap) * 0.36)
-  local midColW = math.floor((usableTopW - 2 * colGap) * 0.28)
-  local rightColW = usableTopW - 2 * colGap - leftColW - midColW
-
-  local leftStartX = topPadX
-  local midCenterX = leftStartX + leftColW + colGap + midColW * 0.5
-  local rightCenterX = innerW - topPadX - rightColW * 0.5
-
-  local row1Y = topH - 28 * scale
-  local row2Y = topH - 70 * scale
-
   self.nodes.titleLabel = UiStyle.CreateLabel(world, {
     parent       = topPanel,
     name         = "label_respawn_title",
     text         = "商城",
-    x            = leftStartX + leftColW * 0.5,
-    y            = row1Y,
-    w            = leftColW,
-    h            = 36 * scale,
-    fontSize     = fsSub,
+    x            = m.leftCenterX,
+    y            = m.row1Y,
+    w            = m.leftColW,
+    h            = m.sideRow1H,
+    fontSize     = m.fsSub,
     textColor    = STYLE.RESPAWN_TXT_PRIMARY_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
@@ -300,11 +684,11 @@ local function build_view(self, ctx)
     parent       = topPanel,
     name         = "label_respawnSummary",
     text         = "本局战绩：0 击杀 · Lv.1 · 3 把刀",
-    x            = leftStartX + leftColW * 0.5,
-    y            = row2Y,
-    w            = leftColW,
-    h            = 34 * scale,
-    fontSize     = fsBody,
+    x            = m.leftCenterX,
+    y            = m.row2Y,
+    w            = m.leftColW,
+    h            = m.sideRow2H,
+    fontSize     = m.fsSideBody,
     textColor    = STYLE.RESPAWN_TXT_MUTED_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
@@ -314,11 +698,11 @@ local function build_view(self, ctx)
     parent       = topPanel,
     name         = "label_respawnCountdown",
     text         = "0s",
-    x            = midCenterX,
-    y            = topH - 36 * scale,
-    w            = midColW,
-    h            = 58 * scale,
-    fontSize     = fsHero,
+    x            = m.midCenterX,
+    y            = m.cdY,
+    w            = m.midColW,
+    h            = m.cdH,
+    fontSize     = m.fsHero,
     textColor    = STYLE.RESPAWN_CD_NORMAL_COLOR,
     touchEnabled = false,
   }, api)
@@ -327,11 +711,11 @@ local function build_view(self, ctx)
     parent       = topPanel,
     name         = "label_respawnCountdownSub",
     text         = "后免费复活",
-    x            = midCenterX,
-    y            = topH - 76 * scale,
-    w            = midColW,
-    h            = 28 * scale,
-    fontSize     = fsBadge,
+    x            = m.midCenterX,
+    y            = m.cdSubY,
+    w            = m.midColW,
+    h            = m.cdSubH,
+    fontSize     = m.fsCdSub,
     textColor    = STYLE.RESPAWN_TXT_MUTED_COLOR,
     touchEnabled = false,
   }, api)
@@ -340,11 +724,11 @@ local function build_view(self, ctx)
     parent       = topPanel,
     name         = "label_respawnTimes",
     text         = "本局已复活 0 次",
-    x            = rightCenterX,
-    y            = row1Y,
-    w            = rightColW,
-    h            = 36 * scale,
-    fontSize     = fsBody,
+    x            = m.rightCenterX,
+    y            = m.row1Y,
+    w            = m.rightColW,
+    h            = m.sideRow1H,
+    fontSize     = m.fsSideBody,
     textColor    = STYLE.RESPAWN_TXT_PRIMARY_COLOR,
     hAlign       = hRight,
     touchEnabled = false,
@@ -354,27 +738,24 @@ local function build_view(self, ctx)
     parent       = topPanel,
     name         = "label_respawnCount",
     text         = "减时卡 0/12（已减少 0s）",
-    x            = rightCenterX,
-    y            = row2Y,
-    w            = rightColW,
-    h            = 32 * scale,
-    fontSize     = fsBadge,
+    x            = m.rightCenterX,
+    y            = m.row2Y,
+    w            = m.rightColW,
+    h            = m.sideRow2H,
+    fontSize     = m.fsSideBadge,
     textColor    = STYLE.RESPAWN_TXT_MUTED_COLOR,
     hAlign       = hRight,
     touchEnabled = false,
   }, api)
 
-  local progW = innerW - 2 * topPadX
-  local progH = math.max(14, math.floor(18 * scale))
-  local progY = math.floor(68 * scale)
   local progBg = world:CreateUnit("EUIImage", {
     Parent       = topPanel,
     Name         = "img_respawnProgressBg",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.RESPAWN_PROGRESS_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, innerW * 0.5, progY),
-    Size         = UiStyle.ToVector2(api, progW, progH),
+    Position     = UiStyle.ToVector2(api, innerW * 0.5, m.progY),
+    Size         = UiStyle.ToVector2(api, m.progW, m.progH),
     TouchEnabled = false,
   })
   local progBar = world:CreateUnit("EUILoadingBar", {
@@ -383,7 +764,7 @@ local function build_view(self, ctx)
     Image        = STYLE.ASSET_PROGRESS_FILL,
     Anchor       = UiStyle.ToVector2(api, 0, 0),
     Position     = UiStyle.ToVector2(api, 0, 0),
-    Size         = UiStyle.ToVector2(api, progW, progH),
+    Size         = UiStyle.ToVector2(api, m.progW, m.progH),
     Percent      = 100,
     Direction    = enums and enums.EUIProgressDirection and enums.EUIProgressDirection.Normal or nil,
     Color        = UiStyle.ToColor(api, STYLE.HP_FILL_COLOR),
@@ -392,15 +773,14 @@ local function build_view(self, ctx)
   self.nodes.progressBg = progBg
   self.nodes.progressBar = progBar
 
-  local pauseH = math.floor(44 * scale)
   local pauseBanner = world:CreateUnit("EUIImage", {
     Parent       = topPanel,
     Name         = "panel_pauseLockBanner",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.RESPAWN_PAUSE_BORDER_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, innerW * 0.5, pauseH * 0.5 + 8 * scale),
-    Size         = UiStyle.ToVector2(api, progW, pauseH),
+    Position     = UiStyle.ToVector2(api, innerW * 0.5, m.pauseY),
+    Size         = UiStyle.ToVector2(api, m.progW, m.pauseH),
     Visible      = false,
     TouchEnabled = false,
     LocalZOrder  = 5,
@@ -411,36 +791,31 @@ local function build_view(self, ctx)
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.RESPAWN_PAUSE_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, progW * 0.5, pauseH * 0.5),
-    Size         = UiStyle.ToVector2(api, progW - 4, pauseH - 4),
+    Position     = UiStyle.ToVector2(api, m.progW * 0.5, m.pauseH * 0.5),
+    Size         = UiStyle.ToVector2(api, m.pInW, m.pInH),
     TouchEnabled = false,
   })
   self.nodes.pauseBanner = pauseBanner
+  self.nodes.pauseInner = pauseInner
 
-  local pInW = progW - 4
-  local pInH = pauseH - 4
-  local lockSize = math.floor(26 * scale)
   self.nodes.pauseLockIcon = world:CreateUnit("EUIImage", {
     Parent       = pauseInner,
     Name         = "img_pauseLockIcon",
     Image        = STYLE.ASSET_LOCK,
-    Position     = UiStyle.ToVector2(api, 12 * scale + lockSize * 0.5, pInH * 0.5),
-    Size         = UiStyle.ToVector2(api, lockSize, lockSize),
+    Position     = UiStyle.ToVector2(api, m.lockX, m.pInH * 0.5),
+    Size         = UiStyle.ToVector2(api, m.lockSize, m.lockSize),
     TouchEnabled = false,
   })
 
-  local cancelW = math.floor(216 * scale)
-  local cancelH = math.max(32, math.floor(34 * scale))
-  local pauseTxtW = math.max(120, pInW - lockSize - cancelW - 44 * scale)
   self.nodes.pauseLockLabel = UiStyle.CreateLabel(world, {
     parent       = pauseInner,
     name         = "label_pauseLockText",
     text         = "支付中，倒计时已暂停（0.0s）",
-    x            = 18 * scale + lockSize + pauseTxtW * 0.5,
-    y            = pInH * 0.5,
-    w            = pauseTxtW,
-    h            = pInH - 4,
-    fontSize     = fsBadge,
+    x            = m.pauseTxtX,
+    y            = m.pInH * 0.5,
+    w            = m.pauseTxtW,
+    h            = math.max(4, m.pInH - 2),
+    fontSize     = m.fsPause,
     textColor    = STYLE.RESPAWN_PAUSE_TXT_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
@@ -450,16 +825,16 @@ local function build_view(self, ctx)
     parent        = pauseInner,
     name          = "btn_cancelPause",
     labelName     = "label_cancelPause",
-    x             = pInW - cancelW * 0.5 - 8 * scale,
-    y             = pInH * 0.5,
-    w             = cancelW,
-    h             = cancelH,
+    x             = m.cancelX,
+    y             = m.pInH * 0.5,
+    w             = m.cancelW,
+    h             = m.cancelH,
     color         = STYLE.RESPAWN_CANCEL_BG_COLOR,
     pressColor    = STYLE.RESPAWN_CANCEL_PRESS_COLOR,
     disabledColor = STYLE.RESPAWN_CTA_DISABLED_BG_COLOR,
     text          = "取消支付恢复",
     textColor     = STYLE.RESPAWN_CTA_BLUE_TXT_COLOR,
-    fontSize      = fsBadge,
+    fontSize      = m.fsPause,
     onClick       = function()
       if self.ctx and self.ctx.onCancelPause then
         self.ctx.onCancelPause()
@@ -470,38 +845,26 @@ local function build_view(self, ctx)
   self.nodes.cancelPauseBtn = cancelHandle.root
   self.nodes.cancelPauseHandle = cancelHandle
 
-  local midSec = resp.midSection
   local midPanel = world:CreateUnit("EUIImage", {
     Parent       = panel,
     Name         = "panel_respawnMidSection",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.RESPAWN_MID_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, w * 0.5, midSec.y),
-    Size         = UiStyle.ToVector2(api, innerW, midSec.h),
+    Position     = UiStyle.ToVector2(api, w * 0.5, m.midSec.y),
+    Size         = UiStyle.ToVector2(api, innerW, m.midSec.h),
     TouchEnabled = false,
     LocalZOrder  = 2,
   })
   self.nodes.midSection = midPanel
   self.nodes.rightPanel = midPanel
 
-  local gridPad = math.floor(14 * scale)
-  local gridGap = math.floor(midSec.gap or (14 * scale))
-  local cols = midSec.cols or 4
-  local rows = midSec.rows or 2
-  local gridInnerW = innerW - 2 * gridPad
-  local gridInnerH = midSec.h - 2 * gridPad
-  local cellW = math.floor((gridInnerW - (cols - 1) * gridGap) / cols)
-  local cellH = math.floor((gridInnerH - (rows - 1) * gridGap) / rows)
-
-  local buyBtnH = math.max(42, math.floor(52 * scale))
-
   for idx, goodsId in ipairs(SHOP_GOODS_ORDER) do
     local meta = SHOP_ITEM_META[goodsId]
-    local colIdx = (idx - 1) % cols
-    local rowIdx = math.floor((idx - 1) / cols)
-    local cX = gridPad + colIdx * (cellW + gridGap) + cellW * 0.5
-    local cY = midSec.h - gridPad - rowIdx * (cellH + gridGap) - cellH * 0.5
+    local colIdx = (idx - 1) % m.cols
+    local rowIdx = math.floor((idx - 1) / m.cols)
+    local cX = m.gridPad + colIdx * (m.cellW + m.gridGap) + m.cellW * 0.5
+    local cY = m.midSec.h - m.gridPad - rowIdx * (m.cellH + m.gridGap) - m.cellH * 0.5
 
     local defaultBorder = meta.isCharm and STYLE.RESPAWN_CHARM_BORDER_COLOR or STYLE.RESPAWN_CARD_BORDER_COLOR
     local defaultBg = meta.isCharm and STYLE.RESPAWN_CHARM_BG_COLOR or STYLE.RESPAWN_CARD_BG_COLOR
@@ -513,7 +876,7 @@ local function build_view(self, ctx)
       Color        = UiStyle.ToColor(api, defaultBorder),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
       Position     = UiStyle.ToVector2(api, cX, cY),
-      Size         = UiStyle.ToVector2(api, cellW, cellH),
+      Size         = UiStyle.ToVector2(api, m.cellW, m.cellH),
       TouchEnabled = false,
     })
     local cardBg = world:CreateUnit("EUIImage", {
@@ -522,38 +885,31 @@ local function build_view(self, ctx)
       Image        = STYLE.ASSET_SOLID,
       Color        = UiStyle.ToColor(api, defaultBg),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position     = UiStyle.ToVector2(api, cellW * 0.5, cellH * 0.5),
-      Size         = UiStyle.ToVector2(api, cellW - 6, cellH - 6),
+      Position     = UiStyle.ToVector2(api, m.cellW * 0.5, m.cellH * 0.5),
+      Size         = UiStyle.ToVector2(api, m.cW, m.cH),
       TouchEnabled = false,
     })
 
-    local cW = cellW - 6
-    local cH = cellH - 6
-    local slotSz = math.min(math.floor(62 * scale), math.floor(cH * 0.34))
     local woodSlot = UiStyle.CreateWoodSlot(world, {
       parent       = cardBg,
       name         = "slot_shop_" .. goodsId,
-      x            = 12 * scale + slotSz * 0.5,
-      y            = cH - 12 * scale - slotSz * 0.5,
-      size         = slotSz,
+      x            = m.slotCenterX,
+      y            = m.slotCenterY,
+      size         = m.slotSz,
       iconImage    = meta.icon,
       touchEnabled = false,
     }, api)
     append_conns(self.conns, woodSlot.conns)
 
-    local infoX = 18 * scale + slotSz
-    local infoW = math.max(80, cW - infoX - 12 * scale)
-    local infoCenterX = infoX + infoW * 0.5
-
     local nameLabel = UiStyle.CreateLabel(world, {
       parent       = cardBg,
       name         = "label_shopName_" .. goodsId,
       text         = meta.title,
-      x            = infoCenterX,
-      y            = cH - 26 * scale,
-      w            = infoW,
-      h            = 34 * scale,
-      fontSize     = fsBody,
+      x            = m.infoCenterX,
+      y            = m.nameY,
+      w            = m.infoW,
+      h            = m.nameH,
+      fontSize     = m.fsCardName,
       textColor    = STYLE.RESPAWN_TXT_PRIMARY_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
@@ -563,57 +919,54 @@ local function build_view(self, ctx)
       parent       = cardBg,
       name         = "label_shopTier_" .. goodsId,
       text         = string.format("永久 0/%d", to_int(meta.cap)),
-      x            = infoCenterX,
-      y            = cH - 60 * scale,
-      w            = infoW,
-      h            = 28 * scale,
-      fontSize     = fsBadge,
+      x            = m.infoCenterX,
+      y            = m.tierY,
+      w            = m.infoW,
+      h            = m.tierH,
+      fontSize     = m.fsCardTier,
       textColor    = STYLE.RESPAWN_TXT_MUTED_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
     }, api)
 
-    local totalStripW = cW - 22 * scale
-    local totalStripH = math.floor(32 * scale)
     local totalStrip = world:CreateUnit("EUIImage", {
       Parent       = cardBg,
       Name         = "panel_shopTotal_" .. goodsId,
       Image        = STYLE.ASSET_SOLID,
       Color        = UiStyle.ToColor(api, STYLE.RESPAWN_TOTAL_BG_COLOR),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position     = UiStyle.ToVector2(api, cW * 0.5, buyBtnH + 30 * scale),
-      Size         = UiStyle.ToVector2(api, totalStripW, totalStripH),
+      Position     = UiStyle.ToVector2(api, m.cW * 0.5, m.totalStripY),
+      Size         = UiStyle.ToVector2(api, m.totalStripW, m.totalStripH),
       TouchEnabled = false,
     })
     local totalLabel = UiStyle.CreateLabel(world, {
       parent       = totalStrip,
       name         = "label_shopTotal_" .. goodsId,
       text         = "",
-      x            = totalStripW * 0.5,
-      y            = totalStripH * 0.5,
-      w            = totalStripW - 14 * scale,
-      h            = totalStripH,
-      fontSize     = fsBadge,
+      x            = m.totalStripW * 0.5,
+      y            = m.totalStripH * 0.5,
+      w            = m.totalLabelW,
+      h            = m.totalStripH,
+      fontSize     = m.fsCardTotal,
       textColor    = STYLE.RESPAWN_TOTAL_TXT_COLOR,
       hAlign       = hLeft,
       touchEnabled = false,
     }, api)
 
-    local btnOuterW = cW - 22 * scale
     local buyHandle = UiStyle.CreateColorBtn(world, {
       parent        = cardBg,
       name          = "btn_shop_" .. goodsId,
       labelName     = "label_shopBtn_" .. goodsId,
-      x             = cW * 0.5,
-      y             = buyBtnH * 0.5 + 10 * scale,
-      w             = btnOuterW,
-      h             = buyBtnH,
+      x             = m.cW * 0.5,
+      y             = m.buyBtnY,
+      w             = m.buyBtnW,
+      h             = m.buyBtnH,
       color         = STYLE.RESPAWN_BUY_OPEN_BG_COLOR,
       pressColor    = STYLE.RESPAWN_BUY_OPEN_PRESS_COLOR,
       disabledColor = STYLE.RESPAWN_BUY_CAPPED_BG_COLOR,
       text          = "+1 永久强化",
       textColor     = STYLE.RESPAWN_BUY_OPEN_TXT_COLOR,
-      fontSize      = fsBody,
+      fontSize      = m.fsCardBuy,
       onClick       = function()
         if self.ctx and self.ctx.onBuyShopItem then
           self.ctx.onBuyShopItem(goodsId)
@@ -625,8 +978,10 @@ local function build_view(self, ctx)
     self.nodes.shopCards[goodsId] = {
       border         = cardBorder,
       bg             = cardBg,
+      woodSlot       = woodSlot,
       nameLabel      = nameLabel,
       tierLabel      = tierLabel,
+      totalStrip     = totalStrip,
       totalLabel     = totalLabel,
       buyBtn         = buyHandle.root,
       buyLabel       = buyHandle.label,
@@ -637,10 +992,8 @@ local function build_view(self, ctx)
     self.cache.shop[goodsId] = {}
   end
 
-  local lossCol = 3
-  local lossRow = 1
-  local lossX = gridPad + lossCol * (cellW + gridGap) + cellW * 0.5
-  local lossY = midSec.h - gridPad - lossRow * (cellH + gridGap) - cellH * 0.5
+  local lossX = m.gridPad + 3 * (m.cellW + m.gridGap) + m.cellW * 0.5
+  local lossY = m.midSec.h - m.gridPad - 1 * (m.cellH + m.gridGap) - m.cellH * 0.5
   local lossBorder = world:CreateUnit("EUIImage", {
     Parent       = midPanel,
     Name         = "panel_lossCompareBorder",
@@ -648,7 +1001,7 @@ local function build_view(self, ctx)
     Color        = UiStyle.ToColor(api, STYLE.RESPAWN_LOSS_BORDER_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position     = UiStyle.ToVector2(api, lossX, lossY),
-    Size         = UiStyle.ToVector2(api, cellW, cellH),
+    Size         = UiStyle.ToVector2(api, m.cellW, m.cellH),
     TouchEnabled = false,
   })
   local lossCard = world:CreateUnit("EUIImage", {
@@ -657,25 +1010,22 @@ local function build_view(self, ctx)
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.RESPAWN_LOSS_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, cellW * 0.5, cellH * 0.5),
-    Size         = UiStyle.ToVector2(api, cellW - 6, cellH - 6),
+    Position     = UiStyle.ToVector2(api, m.cellW * 0.5, m.cellH * 0.5),
+    Size         = UiStyle.ToVector2(api, m.cW, m.cH),
     TouchEnabled = false,
   })
   self.nodes.lossBorder = lossBorder
   self.nodes.lossCard = lossCard
 
-  local lcW = cellW - 6
-  local lcH = cellH - 6
-
   self.nodes.lossTitleLabel = UiStyle.CreateLabel(world, {
     parent       = lossCard,
     name         = "label_lossCompareTitle",
     text         = "免费复活将清零",
-    x            = lcW * 0.5,
-    y            = lcH - 26 * scale,
-    w            = lcW - 24 * scale,
-    h            = 34 * scale,
-    fontSize     = fsBody,
+    x            = m.cW * 0.5,
+    y            = m.lossTitleY,
+    w            = m.lossTextW,
+    h            = m.lossTitleH,
+    fontSize     = m.fsLossTitle,
     textColor    = STYLE.RESPAWN_LOSS_TITLE_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
@@ -685,41 +1035,34 @@ local function build_view(self, ctx)
     parent       = lossCard,
     name         = "label_keepLossSummary",
     text         = "将清零局内成长与道具",
-    x            = lcW * 0.5,
-    y            = (lcH - 44 * scale) * 0.5,
-    w            = lcW - 24 * scale,
-    h            = math.max(60, lcH - 54 * scale),
-    fontSize     = fsBadge,
+    x            = m.cW * 0.5,
+    y            = m.lossBodyY,
+    w            = m.lossTextW,
+    h            = m.lossBodyH,
+    fontSize     = m.fsLossBody,
     textColor    = STYLE.RESPAWN_LOSS_BODY_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
   }, api)
 
-  local botSec = resp.bottomSection
   local botPanel = world:CreateUnit("EUILayout", {
     Parent       = panel,
     Name         = "panel_respawnBottomSection",
-    Position     = UiStyle.ToVector2(api, w * 0.5, botSec.y),
-    Size         = UiStyle.ToVector2(api, innerW, botSec.h),
+    Position     = UiStyle.ToVector2(api, w * 0.5, m.botSec.y),
+    Size         = UiStyle.ToVector2(api, innerW, m.botSec.h),
     TouchEnabled = false,
     LocalZOrder  = 2,
   })
   self.nodes.bottomSection = botPanel
   self.nodes.leftPanel = botPanel
 
-  local ctaGap = botSec.ctaGap or (20 * scale)
-  local leftCtaW = botSec.leftCtaW or botSec.ctaW or math.floor((innerW - ctaGap) * 0.42)
-  local rightCtaW = botSec.rightCtaW or (innerW - ctaGap - leftCtaW)
-  local ctaH = botSec.h
-  local iconSz = math.floor(38 * scale)
-
   local coinHandle = UiStyle.CreateColorBtn(world, {
     parent        = botPanel,
     name          = "btn_shop_" .. GOODS_ID.COIN_RESPAWN,
-    x             = leftCtaW * 0.5,
-    y             = ctaH * 0.5,
-    w             = leftCtaW,
-    h             = ctaH,
+    x             = m.leftCtaW * 0.5,
+    y             = m.ctaH * 0.5,
+    w             = m.leftCtaW,
+    h             = m.ctaH,
     color         = STYLE.RESPAWN_CTA_BLUE_BG_COLOR,
     pressColor    = STYLE.RESPAWN_CTA_BLUE_PRESS_COLOR,
     disabledColor = STYLE.RESPAWN_CTA_DISABLED_BG_COLOR,
@@ -737,25 +1080,24 @@ local function build_view(self, ctx)
   self.nodes.coinBtn = coinBtn
   self.nodes.coinHandle = coinHandle
 
-  local coinBtnW = leftCtaW
-  local coinBtnH = ctaH
-  world:CreateUnit("EUIImage", {
+  local cm = m.coinCta
+  self.nodes.coinIcon = world:CreateUnit("EUIImage", {
     Parent       = coinBtn,
     Name         = "img_coinGalleryIcon",
     Image        = STYLE.ASSET_GALLERY_COIN,
-    Position     = UiStyle.ToVector2(api, 28 * scale + iconSz * 0.5, coinBtnH * 0.64),
-    Size         = UiStyle.ToVector2(api, iconSz, iconSz),
+    Position     = UiStyle.ToVector2(api, cm.iconX, cm.iconY),
+    Size         = UiStyle.ToVector2(api, cm.iconSz, cm.iconSz),
     TouchEnabled = false,
   })
-  UiStyle.CreateLabel(world, {
+  self.nodes.coinTitleLabel = UiStyle.CreateLabel(world, {
     parent       = coinBtn,
     name         = "label_coinCardTitle",
     text         = "乐园币复活",
-    x            = coinBtnW * 0.5 + 18 * scale,
-    y            = coinBtnH * 0.64,
-    w            = coinBtnW - 88 * scale,
-    h            = 44 * scale,
-    fontSize     = fsSub,
+    x            = cm.titleX,
+    y            = cm.titleY,
+    w            = cm.titleW,
+    h            = cm.titleH,
+    fontSize     = cm.titleFs,
     textColor    = STYLE.RESPAWN_CTA_BLUE_TXT_COLOR,
     touchEnabled = false,
   }, api)
@@ -763,11 +1105,11 @@ local function build_view(self, ctx)
     parent       = coinBtn,
     name         = "label_autoRespawnStatus",
     text         = "跳过 0s 等待 · 清空局内成长，保留全部永久强化",
-    x            = coinBtnW * 0.5,
-    y            = coinBtnH * 0.27,
-    w            = coinBtnW - 32 * scale,
-    h            = 36 * scale,
-    fontSize     = fsBadge,
+    x            = cm.subX,
+    y            = cm.subY,
+    w            = cm.subW,
+    h            = cm.subH,
+    fontSize     = cm.subFs,
     textColor    = STYLE.RESPAWN_CTA_BLUE_SUB_COLOR,
     touchEnabled = false,
   }, api)
@@ -775,10 +1117,10 @@ local function build_view(self, ctx)
   local keepHandle = UiStyle.CreateColorBtn(world, {
     parent        = botPanel,
     name          = "btn_shop_" .. GOODS_ID.KEEP_RESPAWN,
-    x             = leftCtaW + ctaGap + rightCtaW * 0.5,
-    y             = ctaH * 0.5,
-    w             = rightCtaW,
-    h             = ctaH,
+    x             = m.leftCtaW + m.ctaGap + m.rightCtaW * 0.5,
+    y             = m.ctaH * 0.5,
+    w             = m.rightCtaW,
+    h             = m.ctaH,
     color         = STYLE.RESPAWN_CTA_GOLD_BG_COLOR,
     pressColor    = STYLE.RESPAWN_CTA_GOLD_PRESS_COLOR,
     disabledColor = STYLE.RESPAWN_CTA_DISABLED_BG_COLOR,
@@ -795,25 +1137,24 @@ local function build_view(self, ctx)
   self.nodes.keepBtn = keepBtn
   self.nodes.keepHandle = keepHandle
 
-  local keepBtnW = rightCtaW
-  local keepBtnH = ctaH
-  world:CreateUnit("EUIImage", {
+  local km = m.keepCta
+  self.nodes.keepIcon = world:CreateUnit("EUIImage", {
     Parent       = keepBtn,
     Name         = "img_keepBeanIcon",
     Image        = STYLE.ASSET_GOLD_BEAN,
-    Position     = UiStyle.ToVector2(api, 34 * scale + iconSz * 0.5, keepBtnH * 0.64),
-    Size         = UiStyle.ToVector2(api, iconSz, iconSz),
+    Position     = UiStyle.ToVector2(api, km.iconX, km.iconY),
+    Size         = UiStyle.ToVector2(api, km.iconSz, km.iconSz),
     TouchEnabled = false,
   })
-  UiStyle.CreateLabel(world, {
+  self.nodes.keepTitleLabel = UiStyle.CreateLabel(world, {
     parent       = keepBtn,
     name         = "label_keepCardTitle",
     text         = "金豆保级复活",
-    x            = keepBtnW * 0.5 + 16 * scale,
-    y            = keepBtnH * 0.64,
-    w            = keepBtnW - 100 * scale,
-    h            = 48 * scale,
-    fontSize     = fsTitle,
+    x            = km.titleX,
+    y            = km.titleY,
+    w            = km.titleW,
+    h            = km.titleH,
+    fontSize     = km.titleFs,
     textColor    = STYLE.RESPAWN_CTA_GOLD_TXT_COLOR,
     touchEnabled = false,
   }, api)
@@ -821,16 +1162,31 @@ local function build_view(self, ctx)
     parent       = keepBtn,
     name         = "label_keepCardDesc",
     text         = "100% 保留局内成长与道具 · 满血满刀立即重返",
-    x            = keepBtnW * 0.5,
-    y            = keepBtnH * 0.27,
-    w            = keepBtnW - 36 * scale,
-    h            = 38 * scale,
-    fontSize     = fsBody,
+    x            = km.subX,
+    y            = km.subY,
+    w            = km.subW,
+    h            = km.subH,
+    fontSize     = km.subFs,
     textColor    = STYLE.RESPAWN_CTA_GOLD_SUB_COLOR,
     touchEnabled = false,
   }, api)
 
   self._api = api
+  self._layout = layout
+end
+
+function UiRespawnShopView:ApplyLayout(layoutOrSw, sh)
+  if not self.nodes then
+    return false
+  end
+  local layout
+  if type(layoutOrSw) == "table" and layoutOrSw.sw and layoutOrSw.sh and layoutOrSw.respawn then
+    layout = layoutOrSw
+  else
+    layout = UiLayout.Compute(layoutOrSw, sh)
+  end
+  apply_layout_to_nodes(self, layout)
+  return true
 end
 
 function UiRespawnShopView:Init(ctx)
@@ -850,15 +1206,19 @@ function UiRespawnShopView:Destroy()
   self.conns = nil
   self.ctx = nil
   self._api = nil
+  self._shell = nil
+  self._layout = nil
   self._lastHudStats = nil
+  self._lastRespawnState = nil
 end
 
 function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
-  if not self.nodes then
-    return
-  end
+  self._lastRespawnState = respawnState
   if hudStats ~= nil then
     self._lastHudStats = hudStats
+  end
+  if not self.nodes then
+    return
   end
   local rs = respawnState
   local cache = self.cache

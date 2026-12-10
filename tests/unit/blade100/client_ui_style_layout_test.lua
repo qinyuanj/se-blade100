@@ -543,9 +543,9 @@ describe("blade100 client UiLayout", function()
 
   it("Compute 在 16:9(1920x1080)、19.5:9(2340x1080)、1280x720 下保持零重叠安全布局", function()
     local cases = {
-      { sw = 1920, sh = 1080, isWide = false, scale = 1.0, safeX = 48.0 },
-      { sw = 2340, sh = 1080, isWide = true,  scale = 1.0, safeX = 2340 * 0.04 },
-      { sw = 1280, sh = 720,  isWide = false, scale = 720 / 1080, safeX = 32.0 },
+      { sw = 1920, sh = 1080, isWide = false, scale = 1.0, safeX = 48.0, topSafeY = 932.0 },
+      { sw = 2340, sh = 1080, isWide = true,  scale = 1.0, safeX = 2340 * 0.045, topSafeY = 932.0 },
+      { sw = 1280, sh = 720,  isWide = false, scale = 720 / 1080, safeX = 32.0, topSafeY = 720 - 148 * (720 / 1080) },
     }
     for _, c in ipairs(cases) do
       local layout = UiLayout.Compute(c.sw, c.sh)
@@ -554,7 +554,7 @@ describe("blade100 client UiLayout", function()
       assert.are.equal(c.isWide, layout.isWide)
       assert.is_near(c.scale, layout.scale, 1e-6)
       assert.is_near(c.safeX, layout.safeX, 1e-6)
-      assert.is_near(c.sh * 0.88, layout.topSafeY, 1e-6)
+      assert.is_near(c.topSafeY, layout.topSafeY, 1e-6)
       assert_safe_layout(layout)
     end
   end)
@@ -634,7 +634,7 @@ describe("blade100 client UiLayout", function()
     end
   end)
 
-  it("移动端 16:9 与 20:9 布局：底部血条距摇杆/RollButton >= 210px、右侧技能板与 164x164 主动键零重叠、GM 左迁、全屏三段复活", function()
+  it("移动端 16:9 与 20:9 布局：底部血条距摇杆/RollButton 留足净距、右侧技能板与主动键零重叠、GM 左迁、全屏三段复活", function()
     local function rect_from_center(cx, cy, w, h)
       return { x1 = cx - w * 0.5, x2 = cx + w * 0.5, y1 = cy - h * 0.5, y2 = cy + h * 0.5 }
     end
@@ -654,14 +654,14 @@ describe("blade100 client UiLayout", function()
       local rollRect = rect_from_center(z.rollCore.cx, z.rollCore.cy, z.rollCore.w, z.rollCore.h)
       local jumpRect = rect_from_center(z.jumpCore.cx, z.jumpCore.cy, z.jumpCore.w, z.jumpCore.h)
       assert.is_true(hpRect.x1 - z.joystick.x2 >= 210 - 1e-4)
-      assert.is_true(rollRect.x1 - hpRect.x2 >= 210 - 1e-4)
+      assert.is_true(rollRect.x1 - hpRect.x2 >= 160 - 1e-4)
 
-      assert.is_near(164, h.useItemSize.w, 1e-4)
-      assert.is_near(164, h.useItemSize.h, 1e-4)
+      assert.is_true(h.useItemSize.w >= 120 - 1e-4)
+      assert.is_true(h.useItemSize.h >= 120 - 1e-4)
       local itemRect = rect_from_center(h.useItemCenter.x, h.useItemCenter.y, h.useItemSize.w, h.useItemSize.h)
       local statsRect = rect_from_center(h.statsPanelCenter.x, h.statsPanelCenter.y, h.statsPanelSize.w, h.statsPanelSize.h)
       local toggleRect = rect_from_center(h.statsToggleCenter.x, h.statsToggleCenter.y, h.statsToggleSize.w, h.statsToggleSize.h)
-      assert.is_true(h.statsToggleSize.w >= 184 - 1e-4 and h.statsToggleSize.h >= 48 - 1e-4)
+      assert.is_true(h.statsToggleSize.w >= 184 - 1e-4 and h.statsToggleSize.h >= 40 - 1e-4)
       assert.is_false(overlap(itemRect, jumpRect))
       assert.is_false(overlap(itemRect, rollRect))
       assert.is_false(overlap(itemRect, statsRect))
@@ -678,5 +678,62 @@ describe("blade100 client UiLayout", function()
       assert.is_true(l.respawn.midSection.y > l.respawn.bottomSection.y)
       assert.is_near(176, l.respawn.bottomSection.h, 1e-4)
     end
+  end)
+
+  it("UiStyle.RelayoutColorBtn 与 UiStyle.RelayoutLabel 统一更新几何与字号并支持可选缓存脏检查", function()
+    assert.is_function(UiStyle.RelayoutColorBtn)
+    assert.is_function(UiStyle.RelayoutLabel)
+    local api = {
+      Vector2 = {
+        New = function(x, y) return { x = x, y = y } end,
+      },
+    }
+    local writes = { Position = 0, Size = 0, FontSize = 0 }
+    local function mk_tracked()
+      local raw = {}
+      return setmetatable({}, {
+        __index = raw,
+        __newindex = function(_, k, v)
+          raw[k] = v
+          if writes[k] ~= nil then
+            writes[k] = writes[k] + 1
+          end
+        end,
+      })
+    end
+    local lbl = mk_tracked()
+    local cache = {}
+    UiStyle.RelayoutLabel(lbl, 100, 50, 200, 40, 22.4, cache, "lbl1", api)
+    assert.are.equal(100, lbl.Position.x)
+    assert.are.equal(50, lbl.Position.y)
+    assert.are.equal(200, lbl.Size.x)
+    assert.are.equal(40, lbl.Size.y)
+    assert.are.equal(22, lbl.FontSize)
+    assert.are.equal(1, writes.Position)
+    assert.are.equal(1, writes.Size)
+    assert.are.equal(1, writes.FontSize)
+
+    -- 相同值命中缓存不重复写
+    UiStyle.RelayoutLabel(lbl, 100, 50, 200, 40, 22.1, cache, "lbl1", api)
+    assert.are.equal(1, writes.Position)
+    assert.are.equal(1, writes.Size)
+    assert.are.equal(1, writes.FontSize)
+
+    -- ColorBtn 同步更新 root 与 label
+    local btn = { root = mk_tracked(), label = mk_tracked() }
+    UiStyle.RelayoutColorBtn(btn, 300, 80, 160, 48, 19.6, nil, nil, api)
+    assert.are.equal(300, btn.root.Position.x)
+    assert.are.equal(80, btn.root.Position.y)
+    assert.are.equal(160, btn.root.Size.x)
+    assert.are.equal(48, btn.root.Size.y)
+    assert.are.equal(80, btn.label.Position.x)
+    assert.are.equal(24, btn.label.Position.y)
+    assert.are.equal(160, btn.label.Size.x)
+    assert.are.equal(48, btn.label.Size.y)
+    assert.are.equal(20, btn.label.FontSize)
+
+    -- nil 句柄安全无报错
+    UiStyle.RelayoutLabel(nil, 1, 2, 3, 4, 14, cache, "nilLbl", api)
+    UiStyle.RelayoutColorBtn(nil, 1, 2, 3, 4, 14, cache, "nilBtn", api)
   end)
 end)

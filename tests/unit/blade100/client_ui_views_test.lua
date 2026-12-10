@@ -1183,7 +1183,17 @@ describe("blade100 client HudController step 增强", function()
 
     for _, node in ipairs(env.created) do
       if node.ClassName == "EUITextLabel" and node.FontSize ~= nil then
-        assert.is_true(node.FontSize >= 20, "字号低于 20px: " .. tostring(node.Name) .. "=" .. tostring(node.FontSize))
+        local name = tostring(node.Name or "")
+        local isStatCellLabel = name:match("^label_statName_") ~= nil
+          or name:match("^label_stat_") ~= nil
+          or name:match("^label_statCap_") ~= nil
+        if isStatCellLabel then
+          local rowH = node.Size and node.Size.y or math.huge
+          assert.is_true(node.FontSize >= 11 and node.FontSize <= rowH + 1e-4,
+            "属性格字号须满足行高防裁切范围 [11, rowH]: " .. name .. "=" .. tostring(node.FontSize) .. " rowH=" .. tostring(rowH))
+        else
+          assert.is_true(node.FontSize >= 20, "字号低于 20px: " .. name .. "=" .. tostring(node.FontSize))
+        end
       end
       if type(node.Text) == "string" then
         assert.is_nil(node.Text:find("存活", 1, true), "发现残留“存活”文案: " .. tostring(node.Name) .. "=" .. node.Text)

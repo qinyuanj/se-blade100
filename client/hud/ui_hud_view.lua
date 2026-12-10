@@ -99,6 +99,8 @@ local set_percent = EuiPrimitives.set_percent
 local set_ghost_percent = EuiPrimitives.set_ghost_percent
 local set_position = EuiPrimitives.set_position
 local set_rotation = EuiPrimitives.set_rotation
+local set_size = EuiPrimitives.set_size
+local set_font_size = EuiPrimitives.set_font_size
 
 local function is_for_local(targetId, localId)
   return ids_match(targetId, localId)
@@ -307,8 +309,97 @@ function UiHudView.new()
   self._bannerRemain = 0
   self._statsExpanded = false
   self._juice = nil
+  self._metrics = nil
   self.lastHudStats = nil
   return self
+end
+
+local function set_node_rect(node, x, y, w, h, api)
+  if not node then
+    return
+  end
+  node.Position = UiStyle.ToVector2(api, x, y)
+  node.Size = UiStyle.ToVector2(api, w, h)
+end
+
+local function fit_font(basePx, scale, rowH, minPx)
+  local target = scale_font(basePx, scale)
+  if not is_finite_number(rowH) or rowH <= 0 then
+    return target
+  end
+  local maxFs = max(minPx or 11, floor(rowH * 0.85))
+  return min(target, maxFs)
+end
+
+local function compute_hud_metrics(layout)
+  local scale = layout.scale
+  local hud = layout.hud
+  local sw, sh = layout.sw, layout.sh
+
+  local topW, topH = hud.topPanelSize.w, hud.topPanelSize.h
+  local topBorder = min(6 * scale, max(0, min(topW, topH) * 0.12))
+  local topInnerW = max(1, topW - topBorder)
+  local topInnerH = max(1, topH - topBorder)
+  local hpW = max(1, min(hud.hpBarSize.w, topInnerW - 4))
+  local hpH = max(1, min(hud.hpBarSize.h, topInnerH * 0.58))
+  local hpTopPad = min(8 * scale, max(2, (topInnerH - hpH) * 0.22))
+  local hpCenterY = topInnerH - hpH * 0.5 - hpTopPad
+  local hpBottomY = hpCenterY - hpH * 0.5
+  local subAreaH = max(1, hpBottomY - 2)
+  local subCenterY = subAreaH * 0.5 + 1
+  local subRowH = min(30 * scale, subAreaH)
+  local leaderW = min(96 * scale, topInnerW * 0.28)
+  local leaderPadR = min(8 * scale, topInnerW * 0.03)
+  local leaderX = topInnerW - leaderW * 0.5 - leaderPadR
+  local summaryW = max(1, topInnerW - leaderW - leaderPadR * 2 - 4 * scale)
+  local summaryX = leaderPadR + summaryW * 0.5
+
+  local bw, bh = hud.bladeSlotsSize.w, hud.bladeSlotsSize.h
+  local bBorder = min(6 * scale, max(0, min(bw, bh) * 0.12))
+  local bInnerW = max(1, bw - bBorder)
+  local bInnerH = max(1, bh - bBorder)
+  local aliveLblW = min(156 * scale, max(40, bInnerW * 0.28))
+  local alivePadR = min(8 * scale, bInnerW * 0.02)
+  local availSlotsW = max(20, bInnerW - aliveLblW - alivePadR - 12 * scale)
+  local slotStep = min(floor(42 * scale), max(6, floor(availSlotsW / MAX_BLADE_SLOTS)))
+  local slotH = max(8, min(floor(38 * scale), max(8, floor(bInnerH - 4))))
+  local slotW = max(6, min(floor(38 * scale), max(6, slotStep - 2)))
+  local slotStartX
+  if slotStep >= floor(42 * scale) and (28 * scale + (MAX_BLADE_SLOTS - 1) * slotStep + slotW * 0.5) <= (bInnerW - aliveLblW - alivePadR) then
+    slotStartX = 28 * scale
+  else
+    slotStartX = 6 * scale + slotW * 0.5
+  end
+
+  local ringSize = hud.reforgeRingSize
+  local reforgeW = max(36, min(128 * scale, bw * 0.5))
+  local reforgeH = max(bh + 6 * scale, ringSize + 8 * scale)
+  local reforgeLblW = max(16, reforgeW - ringSize - 12 * scale)
+
+  local ctrlGap = min(10 * scale, max(2, topW * 0.02))
+  local maxCtrlW = max(1, (topW - 2 * ctrlGap) / 3)
+  local ctrlW = max(1, min(196 * scale, maxCtrlW))
+  local ctrlH = max(12, min(40 * scale, sh * 0.08))
+  local ctrlStepX = ctrlW + ctrlGap
+
+  return {
+    scale = scale,
+    sw = sw,
+    sh = sh,
+    fsHudNum = scale_font(STYLE.FONT_HUD_NUM, scale),
+    fsBody   = scale_font(STYLE.FONT_BODY, scale),
+    fsBadge  = scale_font(STYLE.FONT_BADGE, scale),
+    fsMicro  = scale_font(STYLE.FONT_MICRO, scale),
+    topW = topW, topH = topH, topInnerW = topInnerW, topInnerH = topInnerH,
+    hpW = hpW, hpH = hpH, hpCenterY = hpCenterY,
+    subCenterY = subCenterY, subRowH = subRowH,
+    leaderW = leaderW, leaderX = leaderX, summaryW = summaryW, summaryX = summaryX,
+    bw = bw, bh = bh, bInnerW = bInnerW, bInnerH = bInnerH,
+    aliveLblW = aliveLblW, alivePadR = alivePadR,
+    slotW = slotW, slotH = slotH, slotStep = slotStep, slotStartX = slotStartX,
+    ringSize = ringSize, reforgeW = reforgeW, reforgeH = reforgeH, reforgeLblW = reforgeLblW,
+    ctrlW = ctrlW, ctrlH = ctrlH, ctrlStepX = ctrlStepX,
+  }
 end
 
 local function build_control_pill(world, api, parent, name, meta, x, y, w, h, scale)
@@ -353,6 +444,8 @@ local function build_control_pill(world, api, parent, name, meta, x, y, w, h, sc
   }, api)
   return { root = pill, icon = icon, label = label }
 end
+
+local apply_layout_instance
 
 local function init_instance(self, ctx)
   if self.initialized then
@@ -565,7 +658,7 @@ local function init_instance(self, ctx)
     touchEnabled = false,
     zOrder       = 2,
   })
-  create_image(world, api, {
+  local imgLeaderCrown = create_image(world, api, {
     parent       = badgeLeaderTop,
     name         = "img_leaderCrown",
     image        = STYLE.ASSET_CROWN,
@@ -575,7 +668,7 @@ local function init_instance(self, ctx)
     h            = 20 * scale,
     touchEnabled = false,
   })
-  UiStyle.CreateLabel(world, {
+  local labelLeaderTag = UiStyle.CreateLabel(world, {
     parent       = badgeLeaderTop,
     name         = "label_leaderTag",
     text         = "榜首",
@@ -590,6 +683,7 @@ local function init_instance(self, ctx)
 
   self.nodes.panel_topBarOuter = panelTopOuter
   self.nodes.panel_topBarInner = panelTopInner
+  self.nodes.img_hpBg = imgHpBg
   self.nodes.bar_hpGhost = barHpGhost
   self.nodes.bar_hp = barHp
   self.nodes.bar_shieldOverlay = barShield
@@ -597,6 +691,8 @@ local function init_instance(self, ctx)
   self.nodes.label_hpDelta = labelHpDelta
   self.nodes.label_topSummary = labelTopSummary
   self.nodes.badge_leaderTop = badgeLeaderTop
+  self.nodes.img_leaderCrown = imgLeaderCrown
+  self.nodes.label_leaderTag = labelLeaderTag
 
   self.cache.hpGhostPercent = 100
   self.cache.hpPercent = 100
@@ -639,6 +735,7 @@ local function init_instance(self, ctx)
     h            = bInnerH,
     touchEnabled = false,
   })
+  self.nodes.panel_bladeSlotsOuter = panelBladeOuter
   self.nodes.panel_bladeSlots = panelBladeSlots
   self.nodes.bladeSlots = {}
   self.nodes.bladeSlotLabels = {}
@@ -747,7 +844,7 @@ local function init_instance(self, ctx)
     ringDesc.Direction = progressNormal
   end
   local ringReforge = world:CreateUnit("EUIProgressTimer", ringDesc)
-  create_image(world, api, {
+  local imgReforgeIcon = create_image(world, api, {
     parent       = ringBg,
     name         = "img_reforgeIcon",
     image        = UiStyle.CONTROL_META.reforge.icon,
@@ -781,7 +878,9 @@ local function init_instance(self, ctx)
     Visible  = false,
   })
   self.nodes.panel_reforge = panelReforge
+  self.nodes.img_reforgeRingBg = ringBg
   self.nodes.ring_reforge = ringReforge
+  self.nodes.img_reforgeIcon = imgReforgeIcon
   self.nodes.label_reforge = labelReforge
   self.nodes.fx_reforgeWarn = fxReforge
   self.cache.reforgeVisible = false
@@ -795,6 +894,9 @@ local function init_instance(self, ctx)
   local ctrlStun   = build_control_pill(world, api, panelCombatHud, "panel_ctrlStun",   UiStyle.CONTROL_META.stun,   hud.statusRowCenter.x,                     ctrlY, ctrlW, ctrlH, scale)
   local ctrlSlow   = build_control_pill(world, api, panelCombatHud, "panel_ctrlSlow",   UiStyle.CONTROL_META.slow,   hud.statusRowCenter.x + ctrlW + 10 * scale, ctrlY, ctrlW, ctrlH, scale)
 
+  self.nodes.ctrlShield       = ctrlShield
+  self.nodes.ctrlStun         = ctrlStun
+  self.nodes.ctrlSlow         = ctrlSlow
   self.nodes.panel_ctrlShield = ctrlShield.root
   self.nodes.label_ctrlShield = ctrlShield.label
   self.nodes.panel_ctrlStun   = ctrlStun.root
@@ -858,8 +960,12 @@ local function init_instance(self, ctx)
   self.cache.statsToggleText = "属性面板 ▼"
 
   self.nodes.statPanels = {}
+  self.nodes.statInners = {}
+  self.nodes.statIcons = {}
+  self.nodes.statNameLabels = {}
   self.nodes.statLabels = {}
   self.nodes.statCapBadges = {}
+  self.nodes.statCapLabels = {}
 
   for idx, meta in ipairs(UiStyle.STAT_META) do
     local colIdx = (idx - 1) % 2
@@ -895,7 +1001,7 @@ local function init_instance(self, ctx)
       touchEnabled = false,
     })
     local iconSz = math.floor(26 * scale)
-    create_image(world, api, {
+    local statIcon = create_image(world, api, {
       parent       = inner,
       name         = "img_statIcon_" .. meta.key,
       image        = meta.icon,
@@ -905,7 +1011,7 @@ local function init_instance(self, ctx)
       h            = iconSz,
       touchEnabled = false,
     })
-    UiStyle.CreateLabel(world, {
+    local statNameLabel = UiStyle.CreateLabel(world, {
       parent       = inner,
       name         = "label_statName_" .. meta.key,
       text         = meta.shortLabel,
@@ -947,7 +1053,7 @@ local function init_instance(self, ctx)
       touchEnabled = false,
       zOrder       = 2,
     })
-    UiStyle.CreateLabel(world, {
+    local statCapLabel = UiStyle.CreateLabel(world, {
       parent       = capBadge,
       name         = "label_statCap_" .. meta.key,
       text         = "MAX",
@@ -961,9 +1067,14 @@ local function init_instance(self, ctx)
     }, api)
 
     self.nodes[pName] = outer
+    self.nodes[pName .. "_inner"] = inner
     self.nodes.statPanels[meta.key] = outer
+    self.nodes.statInners[meta.key] = inner
+    self.nodes.statIcons[meta.key] = statIcon
+    self.nodes.statNameLabels[meta.key] = statNameLabel
     self.nodes.statLabels[meta.key] = valLabel
     self.nodes.statCapBadges[meta.key] = capBadge
+    self.nodes.statCapLabels[meta.key] = statCapLabel
     self.cache["statText_" .. meta.key] = meta.shortLabel
     self.cache["statCap_" .. meta.key] = false
     self.cache["statOuter_" .. meta.key] = color_key(STYLE.WOOD_OUTER_COLOR)
@@ -988,7 +1099,7 @@ local function init_instance(self, ctx)
     SwallowTouchEnabled = true,
     LocalZOrder         = 15,
   })
-  create_image(world, api, {
+  local imgHeldItemBorder = create_image(world, api, {
     parent       = btnUseHeldItem,
     name         = "img_heldItemBorder",
     image        = STYLE.ASSET_SLOT_WOOD_BDR,
@@ -1041,7 +1152,7 @@ local function init_instance(self, ctx)
     touchEnabled = false,
     zOrder       = 4,
   })
-  UiStyle.CreateLabel(world, {
+  local labelHeldKey = UiStyle.CreateLabel(world, {
     parent       = badgeHeldKey,
     name         = "label_heldKey",
     text         = "E",
@@ -1069,7 +1180,7 @@ local function init_instance(self, ctx)
     touchEnabled = false,
     zOrder       = 5,
   })
-  UiStyle.CreateLabel(world, {
+  local labelHeldLock = UiStyle.CreateLabel(world, {
     parent       = badgeHeldLock,
     name         = "label_heldLock",
     text         = "眩晕禁用",
@@ -1089,9 +1200,13 @@ local function init_instance(self, ctx)
   end)
 
   self.nodes.btn_useHeldItem = btnUseHeldItem
+  self.nodes.img_heldItemBorder = imgHeldItemBorder
   self.nodes.img_heldItemIcon = imgHeldItemIcon
   self.nodes.label_heldItem = labelHeldItem
+  self.nodes.badge_heldKey = badgeHeldKey
+  self.nodes.label_heldKey = labelHeldKey
   self.nodes.badge_heldLock = badgeHeldLock
+  self.nodes.label_heldLock = labelHeldLock
   self.cache.useItemDisabled = true
   self.cache.useItemOpacity = 0.78
   self.cache.heldItemIconVisible = false
@@ -1138,7 +1253,7 @@ local function init_instance(self, ctx)
   append_conns(self.conns, openBoardsBtnHandle.conns)
   local btnOpenBoards = openBoardsBtnHandle.root
 
-  create_image(world, api, {
+  local imgMiniTrophy = create_image(world, api, {
     parent       = btnOpenBoards,
     name         = "img_miniTrophy",
     image        = STYLE.ASSET_TROPHY,
@@ -1148,7 +1263,7 @@ local function init_instance(self, ctx)
     h            = 22 * scale,
     touchEnabled = false,
   })
-  UiStyle.CreateLabel(world, {
+  local labelMiniTitle = UiStyle.CreateLabel(world, {
     parent       = btnOpenBoards,
     name         = "label_miniTitle",
     text         = "人屠榜 Top3",
@@ -1161,7 +1276,7 @@ local function init_instance(self, ctx)
     hAlign       = hAlignLeft,
     touchEnabled = false,
   }, api)
-  UiStyle.CreateLabel(world, {
+  local labelMiniOpenHint = UiStyle.CreateLabel(world, {
     parent       = btnOpenBoards,
     name         = "label_miniOpenHint",
     text         = "榜单 ▶",
@@ -1177,6 +1292,9 @@ local function init_instance(self, ctx)
 
   self.nodes.panel_miniBoard = panelMiniBoard
   self.nodes.btn_openBoards = btnOpenBoards
+  self.nodes.img_miniTrophy = imgMiniTrophy
+  self.nodes.label_miniTitle = labelMiniTitle
+  self.nodes.label_miniOpenHint = labelMiniOpenHint
   for i = 1, 3 do
     local rowName = "label_miniRow_" .. tostring(i)
     local initText = (i == 1) and "#1 暂无榜首" or ("#" .. tostring(i) .. " --")
@@ -1223,6 +1341,7 @@ local function init_instance(self, ctx)
     hAlign       = hAlignLeft,
     touchEnabled = false,
   }, api)
+  self.nodes.bg_miniSelf = bgMiniSelf
   self.nodes.label_miniSelf = labelMiniSelf
   self.cache.miniSelfText = "我的排名: 暂无"
 
@@ -1293,6 +1412,7 @@ local function init_instance(self, ctx)
     touchEnabled = false,
   }, api)
   self.nodes.panel_fxBanner = panelFxBanner
+  self.nodes.panel_fxBannerInner = fxInner
   self.nodes.badge_fxBannerTag = badgeFxTag
   self.nodes.label_fxBannerTag = labelFxTag
   self.nodes.label_fxBanner = labelFxBanner
@@ -1477,6 +1597,7 @@ local function init_instance(self, ctx)
   })
 
   self.initialized = true
+  apply_layout_instance(self, layout)
   return true
 end
 
@@ -1513,7 +1634,335 @@ local function destroy_instance(self)
   self._bannerRemain = 0
   self._statsExpanded = true
   self._juice = nil
+  self._metrics = nil
+  self._arrowLayout = nil
+  self._lastArrowSpec = nil
+  self._lastArrowScale = nil
   self.lastHudStats = nil
+end
+
+local function apply_ctrl_pill_inner(pill, ctrlW, ctrlH, scale, fsMicro, api)
+  if not pill then
+    return
+  end
+  if pill.root then
+    pill.root.Size = UiStyle.ToVector2(api, ctrlW, ctrlH)
+  end
+  local iconSize = max(8, floor(ctrlH * 0.72))
+  local padL = min(6 * scale, max(2, ctrlW * 0.04))
+  set_node_rect(pill.icon, iconSize * 0.5 + padL, ctrlH * 0.5, iconSize, iconSize, api)
+  local lblLeft = padL + iconSize + max(2, 4 * scale)
+  local lblW = max(1, ctrlW - lblLeft - padL)
+  UiStyle.RelayoutLabel(pill.label, lblLeft + lblW * 0.5, ctrlH * 0.5, lblW, ctrlH, fsMicro, nil, nil, api)
+end
+
+local function apply_bottom_hud_layout(self, layout, m)
+  local nodes = self.nodes
+  local cache = self.cache
+  local api = self.api
+  local hud = layout.hud
+  local scale = m.scale
+
+  set_node_rect(nodes.panel_topBarOuter, hud.topCenterPos.x, hud.topCenterPos.y, m.topW, m.topH, api)
+  set_node_rect(nodes.panel_topBarInner, m.topW * 0.5, m.topH * 0.5, m.topInnerW, m.topInnerH, api)
+  set_node_rect(nodes.img_hpBg, m.topInnerW * 0.5, m.hpCenterY, m.hpW, m.hpH, api)
+
+  local hpSize = UiStyle.ToVector2(api, m.hpW, m.hpH)
+  if nodes.bar_hpGhost then nodes.bar_hpGhost.Size = hpSize end
+  if nodes.bar_hp then nodes.bar_hp.Size = hpSize end
+  if nodes.bar_shieldOverlay then nodes.bar_shieldOverlay.Size = hpSize end
+  UiStyle.RelayoutLabel(nodes.label_hp, m.hpW * 0.5, m.hpH * 0.5, m.hpW, m.hpH, m.fsHudNum, nil, nil, api)
+
+  local deltaW = min(144 * scale, m.topW * 0.5)
+  local deltaH = min(36 * scale, m.topH * 0.5)
+  UiStyle.RelayoutLabel(nodes.label_hpDelta, m.topW - deltaW * 0.5, m.topH + 14 * scale, deltaW, deltaH, m.fsBody, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.label_topSummary, m.summaryX, m.subCenterY, m.summaryW, m.subRowH, m.fsMicro, nil, nil, api)
+
+  set_node_rect(nodes.badge_leaderTop, m.leaderX, m.subCenterY, m.leaderW, m.subRowH, api)
+  local crownSz = max(8, min(20 * scale, m.subRowH * 0.72, m.leaderW * 0.28))
+  local crownPad = min(6 * scale, m.leaderW * 0.08)
+  set_node_rect(nodes.img_leaderCrown, crownPad + crownSz * 0.5, m.subRowH * 0.5, crownSz, crownSz, api)
+  local tagLeft = crownPad + crownSz + max(2, 3 * scale)
+  local tagW = max(1, m.leaderW - tagLeft - crownPad)
+  UiStyle.RelayoutLabel(nodes.label_leaderTag, tagLeft + tagW * 0.5, m.subRowH * 0.5, tagW, m.subRowH, m.fsMicro, nil, nil, api)
+
+  set_node_rect(nodes.panel_bladeSlotsOuter, hud.bladeSlotsCenter.x, hud.bladeSlotsCenter.y, m.bw, m.bh, api)
+  set_node_rect(nodes.panel_bladeSlots, m.bw * 0.5, m.bh * 0.5, m.bInnerW, m.bInnerH, api)
+  for i = 1, MAX_BLADE_SLOTS do
+    local sx = m.slotStartX + (i - 1) * m.slotStep
+    set_node_rect(nodes.bladeSlots[i], sx, m.bInnerH * 0.5, m.slotW, m.slotH, api)
+    UiStyle.RelayoutLabel(nodes.bladeSlotLabels[i], m.slotW * 0.5, m.slotH * 0.5, m.slotW, m.slotH, m.fsMicro, nil, nil, api)
+  end
+  UiStyle.RelayoutLabel(nodes.label_bladeAlive, m.bInnerW - m.alivePadR - m.aliveLblW * 0.5, m.bInnerH * 0.5, m.aliveLblW, m.bInnerH, m.fsBadge, nil, nil, api)
+
+  set_node_rect(nodes.panel_reforge, hud.reforgeRingCenter.x, hud.reforgeRingCenter.y, m.reforgeW, m.reforgeH, api)
+  local ringPad = min(8 * scale, m.reforgeW * 0.08)
+  local ringCx = m.ringSize * 0.5 + ringPad
+  set_node_rect(nodes.img_reforgeRingBg, ringCx, m.reforgeH * 0.5, m.ringSize, m.ringSize, api)
+  if nodes.ring_reforge then
+    nodes.ring_reforge.Size = UiStyle.ToVector2(api, m.ringSize, m.ringSize)
+  end
+  set_node_rect(nodes.img_reforgeIcon, m.ringSize * 0.5, m.ringSize * 0.5, m.ringSize * 0.56, m.ringSize * 0.56, api)
+  local refLblLeft = ringPad + m.ringSize + max(2, 4 * scale)
+  local refLblW = max(1, m.reforgeW - refLblLeft - ringPad * 0.5)
+  UiStyle.RelayoutLabel(nodes.label_reforge, refLblLeft + refLblW * 0.5, m.reforgeH * 0.5, refLblW, m.reforgeH, m.fsBadge, nil, nil, api)
+  set_node_rect(nodes.fx_reforgeWarn, ringCx, m.reforgeH * 0.5, m.ringSize * 1.25, m.ringSize * 1.25, api)
+
+  apply_ctrl_pill_inner(nodes.ctrlShield, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
+  apply_ctrl_pill_inner(nodes.ctrlStun, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
+  apply_ctrl_pill_inner(nodes.ctrlSlow, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
+
+  local baseX = hud.statusRowCenter.x
+  local ctrlY = hud.statusRowCenter.y
+  local defaults = {
+    { vis = cache.ctrlShieldVisible == true, key = "ctrlShieldPos", node = nodes.panel_ctrlShield, dx = -m.ctrlStepX },
+    { vis = cache.ctrlStunVisible == true,   key = "ctrlStunPos",   node = nodes.panel_ctrlStun,   dx = 0 },
+    { vis = cache.ctrlSlowVisible == true,   key = "ctrlSlowPos",   node = nodes.panel_ctrlSlow,   dx = m.ctrlStepX },
+  }
+  local activeList = {}
+  for i = 1, 3 do
+    local item = defaults[i]
+    if item.vis then
+      activeList[#activeList + 1] = item
+    elseif item.node then
+      local px = baseX + item.dx
+      item.node.Position = UiStyle.ToVector2(api, px, ctrlY)
+      cache[item.key] = { x = px, y = ctrlY }
+    end
+  end
+  local activeCnt = #activeList
+  local halfSpan = (activeCnt + 1) * 0.5
+  for i = 1, activeCnt do
+    local item = activeList[i]
+    if item.node then
+      local px = baseX + (i - halfSpan) * m.ctrlStepX
+      item.node.Position = UiStyle.ToVector2(api, px, ctrlY)
+      cache[item.key] = { x = px, y = ctrlY }
+    end
+  end
+end
+
+local function apply_right_hud_layout(self, layout, m)
+  local nodes = self.nodes
+  local api = self.api
+  local hud = layout.hud
+  local scale = m.scale
+
+  -- 属性折叠开关与 2x3 属性面板
+  local toggleW, toggleH = hud.statsToggleSize.w, hud.statsToggleSize.h
+  set_node_rect(nodes.btn_statsToggle, hud.statsToggleCenter.x, hud.statsToggleCenter.y, toggleW, toggleH, api)
+  UiStyle.RelayoutLabel(nodes.label_statsToggle, toggleW * 0.5, toggleH * 0.5, toggleW, toggleH, m.fsMicro, nil, nil, api)
+
+  local gridW, gridH = hud.statsPanelSize.w, hud.statsPanelSize.h
+  local gridPad = hud.statsGridPad or (8 * scale)
+  local gridGapX = hud.statsGridGapX or (8 * scale)
+  local gridGapY = hud.statsGridGapY or (8 * scale)
+  local statW, statH = hud.statsItemSize.w, hud.statsItemSize.h
+  set_node_rect(nodes.panel_statsGrid, hud.statsPanelCenter.x, hud.statsPanelCenter.y, gridW, gridH, api)
+
+  local borderPad = min(4 * scale, max(0, min(statW, statH) * 0.12))
+  local innerW = max(1, statW - borderPad)
+  local innerH = max(1, statH - borderPad)
+  local topRowH = max(1, innerH * 0.44)
+  local topRowY = innerH * 0.76
+  local valRowH = max(1, innerH * 0.48)
+  local valRowY = innerH * 0.26
+  local padX = min(6 * scale, innerW * 0.06)
+  local iconSz = max(6, min(floor(26 * scale), floor(topRowH), floor(innerW * 0.24)))
+  local capW = max(1, min(54 * scale, innerW * 0.36))
+  local capH = max(1, min(24 * scale, topRowH))
+  local nameLeft = padX + iconSz + max(2, 4 * scale)
+  local nameW = max(1, innerW - nameLeft - padX)
+  local statNameFs = fit_font(STYLE.FONT_MICRO, scale, topRowH, 11)
+  local statValFs = fit_font(STYLE.FONT_BADGE, scale, valRowH, 11)
+  local statCapFs = fit_font(STYLE.FONT_MICRO, scale, capH, 11)
+
+  for idx, meta in ipairs(UiStyle.STAT_META) do
+    local k = meta.key
+    local colIdx = (idx - 1) % 2
+    local rowIdx = floor((idx - 1) / 2)
+    local sx = gridPad + colIdx * (statW + gridGapX) + statW * 0.5
+    local sy = gridH - gridPad - rowIdx * (statH + gridGapY) - statH * 0.5
+    set_node_rect(nodes.statPanels[k], sx, sy, statW, statH, api)
+    set_node_rect(nodes.statInners[k], statW * 0.5, statH * 0.5, innerW, innerH, api)
+    set_node_rect(nodes.statIcons[k], padX + iconSz * 0.5, topRowY, iconSz, iconSz, api)
+    UiStyle.RelayoutLabel(nodes.statNameLabels[k], nameLeft + nameW * 0.5, topRowY, nameW, topRowH, statNameFs, nil, nil, api)
+    UiStyle.RelayoutLabel(nodes.statLabels[k], innerW * 0.5 + min(4 * scale, padX * 0.5), valRowY, max(1, innerW - padX * 2), valRowH, statValFs, nil, nil, api)
+    set_node_rect(nodes.statCapBadges[k], innerW - capW * 0.5 - padX * 0.5, topRowY, capW, capH, api)
+    UiStyle.RelayoutLabel(nodes.statCapLabels[k], capW * 0.5, capH * 0.5, capW, capH, statCapFs, nil, nil, api)
+  end
+
+  -- 右上迷你榜（标题行 + 3 榜单行 + 我的排名底条，严格零垂直重叠）
+  local mbW, mbH = hud.miniBoardSize.w, hud.miniBoardSize.h
+  local mbBorder = min(6 * scale, max(0, min(mbW, mbH) * 0.10))
+  local mbInnerW = max(1, mbW - mbBorder)
+  local mbInnerH = max(1, mbH - mbBorder)
+  set_node_rect(nodes.panel_miniBoard, hud.miniBoardCenter.x, hud.miniBoardCenter.y, mbW, mbH, api)
+  set_node_rect(nodes.btn_openBoards, mbW * 0.5, mbH * 0.5, mbInnerW, mbInnerH, api)
+
+  local mbPadX = min(8 * scale, mbInnerW * 0.04)
+  local mbPadY = min(4 * scale, mbInnerH * 0.04)
+  local headerH = max(1, min(26 * scale, mbInnerH * 0.20))
+  local headerY = mbInnerH - mbPadY - headerH * 0.5
+  local trophySz = max(6, min(22 * scale, headerH * 0.85, mbInnerW * 0.14))
+  local hintW = max(1, min(80 * scale, mbInnerW * 0.30))
+  local titleLeft = mbPadX + trophySz + max(2, 4 * scale)
+  local titleRight = mbInnerW - mbPadX - hintW - max(2, 4 * scale)
+  local titleW = max(1, titleRight - titleLeft)
+  set_node_rect(nodes.img_miniTrophy, mbPadX + trophySz * 0.5, headerY, trophySz, trophySz, api)
+  UiStyle.RelayoutLabel(nodes.label_miniTitle, titleLeft + titleW * 0.5, headerY, titleW, headerH, m.fsMicro, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.label_miniOpenHint, mbInnerW - mbPadX - hintW * 0.5, headerY, hintW, headerH, m.fsMicro, nil, nil, api)
+
+  local selfH = max(1, min(30 * scale, mbInnerH * 0.22))
+  local selfW = max(1, mbInnerW - mbPadX * 1.25)
+  local selfY = mbPadY + selfH * 0.5
+  set_node_rect(nodes.bg_miniSelf, mbInnerW * 0.5, selfY, selfW, selfH, api)
+  UiStyle.RelayoutLabel(nodes.label_miniSelf, selfW * 0.5, selfH * 0.5, max(1, selfW - mbPadX), max(1, selfH - 2), m.fsMicro, nil, nil, api)
+
+  local rowGap = min(2 * scale, mbInnerH * 0.02)
+  local rowsTop = headerY - headerH * 0.5 - rowGap
+  local rowsBottom = selfY + selfH * 0.5 + rowGap
+  local rowsSpan = max(3, rowsTop - rowsBottom)
+  local rowStep = rowsSpan / 3
+  local rowH = max(1, min(25 * scale, rowStep - 0.5))
+  local rowW = max(1, mbInnerW - mbPadX * 2)
+  for i = 1, 3 do
+    local rowY = rowsTop - (i - 0.5) * rowStep
+    UiStyle.RelayoutLabel(nodes[MINI_ROW_NAMES[i]], mbInnerW * 0.5, rowY, rowW, rowH, m.fsMicro, nil, nil, api)
+  end
+end
+
+local function apply_item_and_banner_layout(self, layout, m)
+  local nodes = self.nodes
+  local api = self.api
+  local hud = layout.hud
+  local scale = m.scale
+
+  local itemW, itemH = hud.useItemSize.w, hud.useItemSize.h
+  set_node_rect(nodes.btn_useHeldItem, hud.useItemCenter.x, hud.useItemCenter.y, itemW, itemH, api)
+  set_node_rect(nodes.img_heldItemBorder, itemW * 0.5, itemH * 0.5, itemW, itemH, api)
+  set_node_rect(nodes.img_heldItemIcon, itemW * 0.5, itemH * 0.58, itemW * 0.52, itemH * 0.52, api)
+  UiStyle.RelayoutLabel(nodes.label_heldItem, itemW * 0.5, itemH * 0.19, max(1, itemW - min(10 * scale, itemW * 0.12)), min(34 * scale, itemH * 0.34), m.fsBody, nil, nil, api)
+
+  local keyPad = min(6 * scale, itemW * 0.08)
+  local keyW = max(1, min(28 * scale, itemW * 0.32))
+  local keyH = max(1, min(22 * scale, itemH * 0.26))
+  set_node_rect(nodes.badge_heldKey, itemW - keyW * 0.5 - keyPad, itemH - keyH * 0.5 - keyPad, keyW, keyH, api)
+  UiStyle.RelayoutLabel(nodes.label_heldKey, keyW * 0.5, keyH * 0.5, keyW, keyH, m.fsMicro, nil, nil, api)
+
+  local lockW = max(1, min(112 * scale, itemW - 4))
+  local lockH = max(1, min(28 * scale, itemH * 0.28))
+  local lockY = max(lockH * 0.5, min(6 * scale, itemH - lockH * 0.5))
+  set_node_rect(nodes.badge_heldLock, itemW * 0.5, lockY, lockW, lockH, api)
+  UiStyle.RelayoutLabel(nodes.label_heldLock, lockW * 0.5, lockH * 0.5, lockW, lockH, m.fsMicro, nil, nil, api)
+
+  local fxW, fxH = hud.fxBannerSize.w, hud.fxBannerSize.h
+  local fxBorder = min(6 * scale, max(0, min(fxW, fxH) * 0.15))
+  local fxInnerW = max(1, fxW - fxBorder)
+  local fxInnerH = max(1, fxH - fxBorder)
+  set_node_rect(nodes.panel_fxBanner, hud.fxBannerCenter.x, hud.fxBannerCenter.y, fxW, fxH, api)
+  set_node_rect(nodes.panel_fxBannerInner, fxW * 0.5, fxH * 0.5, fxInnerW, fxInnerH, api)
+  local fxTagW = max(1, min(54 * scale, fxInnerW * 0.25))
+  local fxTagH = max(1, min(24 * scale, fxInnerH * 0.72))
+  local fxTagPad = min(8 * scale, fxInnerW * 0.04)
+  set_node_rect(nodes.badge_fxBannerTag, fxTagW * 0.5 + fxTagPad, fxInnerH * 0.5, fxTagW, fxTagH, api)
+  UiStyle.RelayoutLabel(nodes.label_fxBannerTag, fxTagW * 0.5, fxTagH * 0.5, fxTagW, fxTagH, m.fsMicro, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.label_fxBanner, fxInnerW * 0.5, fxInnerH * 0.5, max(1, fxW - min(24 * scale, fxW * 0.12)), max(1, fxH - min(8 * scale, fxH * 0.18)), m.fsBadge, nil, nil, api)
+end
+
+local function apply_leader_arrow_layout(self, layout, oldSw, oldSh)
+  local nodes = self.nodes
+  local cache = self.cache
+  local api = self.api
+  local scale = layout.scale
+
+  self._arrowLayout = nil
+  self._lastArrowScale = scale
+
+  local arrowSz = 42 * scale
+  local distPillW, distPillH = 68 * scale, 22 * scale
+  set_size(cache, "arrowSize", nodes.img_leaderArrow, arrowSz, arrowSz, api)
+  set_size(cache, "arrowDistSize", nodes.bg_leaderArrowDist, distPillW, distPillH, api)
+  set_size(cache, "arrowDistLabelSize", nodes.label_leaderArrowDist, distPillW, distPillH, api)
+  if nodes.label_leaderArrowDist then
+    nodes.label_leaderArrowDist.Position = UiStyle.ToVector2(api, distPillW * 0.5, distPillH * 0.5)
+    cache.arrowDistLabelPos = { x = distPillW * 0.5, y = distPillH * 0.5 }
+  end
+  set_font_size(cache, "arrowDistFontSize", nodes.label_leaderArrowDist, scale_font(STYLE.FONT_MICRO, scale))
+
+  local spec = self._lastArrowSpec
+  if type(spec) == "table" then
+    local nextSpec = {}
+    for k, v in pairs(spec) do
+      nextSpec[k] = v
+    end
+    local edgeX, edgeY = spec.edgeX, spec.edgeY
+    if is_finite_number(edgeX) and is_finite_number(edgeY) then
+      local refW = (is_finite_number(spec.viewportWidth) and spec.viewportWidth > 0) and spec.viewportWidth or oldSw
+      local refH = (is_finite_number(spec.viewportHeight) and spec.viewportHeight > 0) and spec.viewportHeight or oldSh
+      if is_finite_number(refW) and refW > 0 and is_finite_number(refH) and refH > 0 then
+        edgeX = edgeX * (layout.sw / refW)
+        edgeY = edgeY * (layout.sh / refH)
+      end
+      nextSpec.edgeX = edgeX
+      nextSpec.edgeY = edgeY
+    end
+    nextSpec.viewportWidth = layout.sw
+    nextSpec.viewportHeight = layout.sh
+    self._lastArrowSpec = nextSpec
+
+    if self._combatHudSuppressed ~= true and nextSpec.visible == true then
+      local renderX, renderY = edgeX, edgeY
+      if not (is_finite_number(renderX) and is_finite_number(renderY)) then
+        local nx = to_finite(nextSpec.normX, 0)
+        local ny = to_finite(nextSpec.normY, 0)
+        renderX = layout.sw * 0.5 + nx * max(1.0, layout.sw * 0.5 - 48 * scale)
+        renderY = layout.sh * 0.5 + ny * max(1.0, layout.sh * 0.5 - 48 * scale)
+      end
+      local cx, cy = UiLayout.ClampLeaderArrow(renderX, renderY, layout, 46 * scale)
+      local distY = max((layout.safeBottom or 0) + 11 * scale, cy - 28 * scale)
+      if nodes.img_leaderArrow then
+        nodes.img_leaderArrow.Position = UiStyle.ToVector2(api, cx, cy)
+        cache.arrowPos = { x = cx, y = cy }
+      end
+      if nodes.bg_leaderArrowDist then
+        nodes.bg_leaderArrowDist.Position = UiStyle.ToVector2(api, cx, distY)
+        cache.arrowDistPos = { x = cx, y = distY }
+      end
+    end
+  end
+end
+
+function apply_layout_instance(self, layoutOrSw, sh)
+  if not self.initialized then
+    return false
+  end
+  local layout
+  if type(layoutOrSw) == "table" and layoutOrSw.hud and is_finite_number(layoutOrSw.sw) and is_finite_number(layoutOrSw.sh) then
+    layout = layoutOrSw
+  elseif is_finite_number(layoutOrSw) and is_finite_number(sh) then
+    layout = UiLayout.Compute(layoutOrSw, sh)
+  else
+    return false
+  end
+
+  local oldLayout = self.layout
+  local oldSw = oldLayout and oldLayout.sw or layout.sw
+  local oldSh = oldLayout and oldLayout.sh or layout.sh
+
+  self.layout = layout
+  local m = compute_hud_metrics(layout)
+  self._metrics = m
+
+  set_node_rect(self.nodes.panel_combatHud, layout.sw * 0.5, layout.sh * 0.5, layout.sw, layout.sh, self.api)
+  apply_bottom_hud_layout(self, layout, m)
+  apply_right_hud_layout(self, layout, m)
+  apply_item_and_banner_layout(self, layout, m)
+  apply_leader_arrow_layout(self, layout, oldSw, oldSh)
+  if self._juice and self._juice.Relayout then
+    self._juice:Relayout(layout)
+  end
+  return true
 end
 
 local function update_hud_instance(self, hudStats, maskOverride, now)
@@ -1720,7 +2169,7 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
   end
 
   if ctrlCount > 0 then
-    local stepX = 206 * scale
+    local stepX = (self._metrics and self._metrics.ctrlStepX) or (206 * scale)
     local baseCenterX = layout.hud.statusRowCenter.x
     local ctrlY = layout.hud.statusRowCenter.y
     local halfSpan = (ctrlCount + 1) * 0.5
@@ -1827,7 +2276,6 @@ local function update_leader_arrow_instance(self, arrowSpec)
   local cache = self.cache
   local api = self.api
   local layout = self.layout
-  local scale = layout.scale
 
   self._lastArrowSpec = arrowSpec
   if self._combatHudSuppressed == true or type(arrowSpec) ~= "table" or arrowSpec.visible ~= true then
@@ -1838,6 +2286,34 @@ local function update_leader_arrow_instance(self, arrowSpec)
       set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, 0.0)
     end
     return
+  end
+
+  local specW = arrowSpec.viewportWidth
+  local specH = arrowSpec.viewportHeight
+  if is_finite_number(specW) and specW > 0 and is_finite_number(specH) and specH > 0 then
+    if abs(specW - layout.sw) >= 1 or abs(specH - layout.sh) >= 1 then
+      local cached = self._arrowLayout
+      if not cached or abs(specW - cached.sw) >= 1 or abs(specH - cached.sh) >= 1 then
+        cached = UiLayout.Compute(specW, specH)
+        self._arrowLayout = cached
+      end
+      layout = cached
+    else
+      self._arrowLayout = nil
+    end
+  end
+  local scale = layout.scale
+
+  local prevArrowScale = self._lastArrowScale or self.layout.scale
+  if abs(scale - prevArrowScale) > 1e-4 then
+    self._lastArrowScale = scale
+    local arrowSz = 42 * scale
+    local distPillW, distPillH = 68 * scale, 22 * scale
+    EuiPrimitives.set_size(cache, "arrowSize", nodes.img_leaderArrow, arrowSz, arrowSz, api)
+    EuiPrimitives.set_size(cache, "arrowDistSize", nodes.bg_leaderArrowDist, distPillW, distPillH, api)
+    EuiPrimitives.set_size(cache, "arrowDistLabelSize", nodes.label_leaderArrowDist, distPillW, distPillH, api)
+    set_position(cache, "arrowDistLabelPos", nodes.label_leaderArrowDist, distPillW * 0.5, distPillH * 0.5, api)
+    EuiPrimitives.set_font_size(cache, "arrowDistFontSize", nodes.label_leaderArrowDist, scale_font(STYLE.FONT_MICRO, scale))
   end
 
   local edgeX = arrowSpec.edgeX
@@ -1860,7 +2336,9 @@ local function update_leader_arrow_instance(self, arrowSpec)
   set_rotation(cache, "arrowRotation", nodes.img_leaderArrow, angleDeg)
   set_position(cache, "arrowPos", nodes.img_leaderArrow, cx, cy, api)
 
-  local distY = max(16 * scale, cy - 28 * scale)
+  local distHalfH = 11 * scale
+  local minDistY = (layout.safeBottom or 0) + distHalfH
+  local distY = max(minDistY, cy - 28 * scale)
   set_visible(cache, "arrowDistVisible", nodes.bg_leaderArrowDist, true)
   set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, alpha)
   set_position(cache, "arrowDistPos", nodes.bg_leaderArrowDist, cx, distY, api)
@@ -2150,6 +2628,16 @@ end
 function UiHudView:IsCombatHudSuppressed()
   return self._combatHudSuppressed == true
 end
+
+function UiHudView.ComputeLayout(sw, sh)
+  return UiLayout.Compute(sw, sh)
+end
+
+function UiHudView:ApplyLayout(layoutOrSw, sh)
+  return apply_layout_instance(self, layoutOrSw, sh)
+end
+
+UiHudView.Relayout = UiHudView.ApplyLayout
 
 function UiHudView:Step(now, dt)
   return step_instance(self, now, dt)

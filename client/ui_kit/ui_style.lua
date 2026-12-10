@@ -684,6 +684,21 @@ function UiStyle.CreateColorBtn(world, opts, api)
   return handle
 end
 
+local function compute_modal_close_geom(w, h, pad, scale, explicitSize)
+  local closeSize = explicitSize or math.floor(48 * scale)
+  if closeSize < 36 then
+    closeSize = 36
+  end
+  local minSide = math.min(w, h)
+  if minSide < closeSize + pad * 1.2 then
+    closeSize = math.max(16, math.min(closeSize, math.floor(minSide * 0.45)))
+  end
+  local closePad = math.min(pad * 0.6, math.max(0, (minSide - closeSize) * 0.5))
+  local closeX = w - closeSize * 0.5 - closePad
+  local closeY = h - closeSize * 0.5 - closePad
+  return closeSize, closePad, closeX, closeY
+end
+
 function UiStyle.CreateModalShell(world, opts, api)
   opts = opts or {}
   local resolved = resolve_api(api)
@@ -693,10 +708,11 @@ function UiStyle.CreateModalShell(world, opts, api)
   local h  = opts.h or 680
   local baseName = opts.name or "modal"
   local pad = opts.pad or STYLE.SPACE_PANEL_PAD
-  local closeSize = opts.closeBtnSize or math.floor(48 * (sh / 1080))
-  if closeSize < 36 then
-    closeSize = 36
-  end
+  local initScale = opts.scale or (sh / 1080)
+  local closeSize, _, closeX, closeY = compute_modal_close_geom(w, h, pad, initScale, opts.closeBtnSize)
+  local titleH = opts.titleH or math.max(24, math.floor(40 * initScale))
+  local titleY = opts.titleY or (h - pad - math.max(12, math.floor(18 * initScale)))
+  local titleW = math.max(1, w - closeSize * 2 - pad * 2)
 
   -- 根节点使用不透明 EUILayout，将半透明 scrim 与实体 panel 拆为兄弟节点，避免父节点 Opacity 级联透底
   local mask = world:CreateUnit("EUILayout", {
@@ -726,12 +742,14 @@ function UiStyle.CreateModalShell(world, opts, api)
     LocalZOrder         = 0,
   })
 
+  local panelX = opts.panelX or (sw * 0.5)
+  local panelY = opts.panelY or (sh * 0.5)
   local panelDesc = {
     Parent              = mask,
     Name                = opts.panelName or ("panel_" .. baseName),
     Image               = opts.modalImage or STYLE.ASSET_MODAL_LIGHT,
     StretchArea         = to_vec4(resolved, opts.stretchArea or STYLE.SA_MODAL),
-    Position            = to_vec2(resolved, sw * 0.5, sh * 0.5),
+    Position            = to_vec2(resolved, panelX, panelY),
     Size                = to_vec2(resolved, w, h),
     Opacity             = 1.0,
     TouchEnabled        = true,
@@ -748,7 +766,7 @@ function UiStyle.CreateModalShell(world, opts, api)
     Name         = opts.closeBtnName or ("btn_close_" .. baseName),
     NormalImage  = STYLE.ASSET_BTN_CLOSE,
     PressImage   = STYLE.ASSET_BTN_CLOSE,
-    Position     = to_vec2(resolved, w - closeSize * 0.5 - pad * 0.6, h - closeSize * 0.5 - pad * 0.6),
+    Position     = to_vec2(resolved, closeX, closeY),
     Size         = to_vec2(resolved, closeSize, closeSize),
     TouchEnabled = true,
     LocalZOrder  = 5,
@@ -768,13 +786,64 @@ function UiStyle.CreateModalShell(world, opts, api)
       name         = "label_" .. baseName .. "_title",
       text         = opts.title,
       x            = w * 0.5,
-      y            = h - pad - 18,
-      w            = w - closeSize * 2 - pad * 2,
-      h            = 40,
+      y            = titleY,
+      w            = titleW,
+      h            = titleH,
       fontSize     = opts.titleFontSize or STYLE.FONT_TITLE,
       textColor    = STYLE.TXT_INK_COLOR,
       touchEnabled = false,
     }, resolved)
+  end
+
+  local curSw, curSh, curW, curH, curPad = sw, sh, w, h, pad
+  local function relayout(layout, relayoutOpts)
+    relayoutOpts = relayoutOpts or {}
+    local nSw = relayoutOpts.sw or (layout and layout.sw) or curSw
+    local nSh = relayoutOpts.sh or (layout and layout.sh) or curSh
+    local nW = relayoutOpts.w or curW
+    local nH = relayoutOpts.h or curH
+    local nPad = relayoutOpts.pad ~= nil and relayoutOpts.pad or curPad
+    local nScale = relayoutOpts.scale or (layout and layout.scale) or (nSh / 1080)
+    local panelX = relayoutOpts.panelX or (nSw * 0.5)
+    local panelY = relayoutOpts.panelY or (nSh * 0.5)
+
+    curSw, curSh, curW, curH, curPad = nSw, nSh, nW, nH, nPad
+
+    mask.Position = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
+    mask.Size = to_vec2(resolved, nSw, nSh)
+    scrim.Position = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
+    scrim.Size = to_vec2(resolved, nSw, nSh)
+    panel.Position = to_vec2(resolved, panelX, panelY)
+    panel.Size = to_vec2(resolved, nW, nH)
+
+    local nCloseSize, nClosePad, nCloseX, nCloseY = compute_modal_close_geom(
+      nW, nH, nPad, nScale, relayoutOpts.closeBtnSize
+    )
+    btnClose.Position = to_vec2(resolved, nCloseX, nCloseY)
+    btnClose.Size = to_vec2(resolved, nCloseSize, nCloseSize)
+
+    if titleLabel then
+      local nTitleH = relayoutOpts.titleH or math.max(24, math.floor(40 * nScale))
+      local nTitleW = math.max(1, nW - nCloseSize * 2 - nPad * 2)
+      local nTitleY = relayoutOpts.titleY or (nH - nPad - math.max(12, math.floor(18 * nScale)))
+      titleLabel.Position = to_vec2(resolved, nW * 0.5, nTitleY)
+      titleLabel.Size = to_vec2(resolved, nTitleW, nTitleH)
+      if relayoutOpts.titleFontSize ~= nil then
+        titleLabel.FontSize = math.max(1, math.floor(relayoutOpts.titleFontSize + 0.5))
+      end
+    end
+
+    return {
+      sw        = nSw,
+      sh        = nSh,
+      w         = nW,
+      h         = nH,
+      pad       = nPad,
+      closeSize = nCloseSize,
+      closePad  = nClosePad,
+      panelX    = panelX,
+      panelY    = panelY,
+    }
   end
 
   return {
@@ -784,6 +853,7 @@ function UiStyle.CreateModalShell(world, opts, api)
     btnClose   = btnClose,
     titleLabel = titleLabel,
     conns      = conns,
+    relayout   = relayout,
   }
 end
 
@@ -845,6 +915,87 @@ function UiStyle.CreateWoodSlot(world, opts, api)
     icon   = icon,
     conns  = conns,
   }
+end
+
+local function is_finite_num(v)
+  return type(v) == "number" and v == v and v > -math.huge and v < math.huge
+end
+
+local function apply_node_rect_cached(node, x, y, w, h, cache, keyPrefix, resolved)
+  if is_finite_num(x) and is_finite_num(y) then
+    if cache and keyPrefix then
+      local pk = keyPrefix .. "_pos"
+      local prev = cache[pk]
+      if not prev or math.abs(x - prev.x) > 0.5 or math.abs(y - prev.y) > 0.5 then
+        if not prev then
+          prev = {}
+          cache[pk] = prev
+        end
+        prev.x = x
+        prev.y = y
+        node.Position = to_vec2(resolved, x, y)
+      end
+    else
+      node.Position = to_vec2(resolved, x, y)
+    end
+  end
+  if is_finite_num(w) and is_finite_num(h) and w > 0 and h > 0 then
+    if cache and keyPrefix then
+      local sk = keyPrefix .. "_sz"
+      local prev = cache[sk]
+      if not prev or math.abs(w - prev.x) > 0.5 or math.abs(h - prev.y) > 0.5 then
+        if not prev then
+          prev = {}
+          cache[sk] = prev
+        end
+        prev.x = w
+        prev.y = h
+        node.Size = to_vec2(resolved, w, h)
+      end
+    else
+      node.Size = to_vec2(resolved, w, h)
+    end
+  end
+end
+
+local function apply_font_size_cached(label, fontSize, cache, keyPrefix)
+  if not is_finite_num(fontSize) or fontSize <= 0 then
+    return
+  end
+  local rounded = math.max(1, math.floor(fontSize + 0.5))
+  if cache and keyPrefix then
+    local fk = keyPrefix .. "_fs"
+    if cache[fk] == rounded then
+      return
+    end
+    cache[fk] = rounded
+  end
+  label.FontSize = rounded
+end
+
+function UiStyle.RelayoutLabel(label, x, y, w, h, fontSize, cache, keyPrefix, api)
+  if not label then
+    return
+  end
+  local resolved = resolve_api(api)
+  apply_node_rect_cached(label, x, y, w, h, cache, keyPrefix, resolved)
+  apply_font_size_cached(label, fontSize, cache, keyPrefix)
+end
+
+function UiStyle.RelayoutColorBtn(btnHandle, x, y, w, h, fontSize, cache, keyPrefix, api)
+  if not btnHandle or not btnHandle.root then
+    return
+  end
+  local resolved = resolve_api(api)
+  local rootPrefix = keyPrefix and (keyPrefix .. "_root") or nil
+  apply_node_rect_cached(btnHandle.root, x, y, w, h, cache, rootPrefix, resolved)
+  if btnHandle.label then
+    local lblPrefix = keyPrefix and (keyPrefix .. "_lbl") or nil
+    local lx = is_finite_num(w) and (w * 0.5) or nil
+    local ly = is_finite_num(h) and (h * 0.5) or nil
+    apply_node_rect_cached(btnHandle.label, lx, ly, w, h, cache, lblPrefix, resolved)
+    apply_font_size_cached(btnHandle.label, fontSize, cache, lblPrefix)
+  end
 end
 
 return UiStyle

@@ -27,6 +27,8 @@ local set_color         = EuiPrimitives.set_color
 local set_opacity       = EuiPrimitives.set_opacity
 local set_ghost_percent = EuiPrimitives.set_ghost_percent
 local set_position      = EuiPrimitives.set_position
+local set_size          = EuiPrimitives.set_size
+local set_font_size     = EuiPrimitives.set_font_size
 
 local HP_FLASH_DURATION = 0.35
 local HP_DELTA_DURATION = 0.85
@@ -105,6 +107,7 @@ local function build_fct_slots(fctLabels, layout)
       baseY       = initY,
       driftX      = 0.0,
       riseY       = FCT_RISE_PIXELS * scale,
+      baseFontSize = 26,
       visKey      = "fctVis_" .. i,
       opKey       = "fctOp_" .. i,
       textKey     = "fctText_" .. i,
@@ -353,6 +356,7 @@ function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spa
   chosen.baseY = baseY
   chosen.driftX = offX * 0.25
   chosen.riseY = FCT_RISE_PIXELS * scale
+  chosen.baseFontSize = fontSize or 26
 
   local node = chosen.node
   if not node then
@@ -605,6 +609,135 @@ function CombatJuice2D:step(now, dt)
       end
     end
   end
+end
+
+function CombatJuice2D:Relayout(newLayout)
+  if type(newLayout) ~= "table" then
+    return false
+  end
+  local oldLayout = self.layout or { sw = 1920, sh = 1080, scale = 1.0 }
+  local oldSw = (is_finite_number(oldLayout.sw) and oldLayout.sw > 0) and oldLayout.sw or 1920
+  local oldSh = (is_finite_number(oldLayout.sh) and oldLayout.sh > 0) and oldLayout.sh or 1080
+  local oldScale = (is_finite_number(oldLayout.scale) and oldLayout.scale > 0) and oldLayout.scale or 1.0
+
+  local newSw = (is_finite_number(newLayout.sw) and newLayout.sw > 0) and newLayout.sw or oldSw
+  local newSh = (is_finite_number(newLayout.sh) and newLayout.sh > 0) and newLayout.sh or oldSh
+  local newScale = (is_finite_number(newLayout.scale) and newLayout.scale > 0) and newLayout.scale or oldScale
+
+  local rx = newSw / oldSw
+  local ry = newSh / oldSh
+
+  self.layout = newLayout
+  local nodes = self.nodes
+  local cache = self._cache
+  local api = self.api
+  if not nodes then
+    return true
+  end
+
+  local vThick = max(16, floor(56 * newScale + 0.5))
+  local maxThick = max(1, floor(min(newSw, newSh) * 0.30))
+  if vThick > maxThick then
+    vThick = maxThick
+  end
+  local function apply_rect(node, keyPrefix, x, y, w, h)
+    if not node then
+      return
+    end
+    node.Position = UiStyle.ToVector2(api, x, y)
+    if cache then
+      cache[keyPrefix .. "Pos"] = { x = x, y = y }
+    end
+    set_size(cache, keyPrefix .. "Size", node, w, h, api)
+  end
+
+  apply_rect(nodes.img_hitVignetteTop,    "vignetteTop",    newSw * 0.5,          newSh - vThick * 0.5, newSw,  vThick)
+  apply_rect(nodes.img_hitVignetteBottom, "vignetteBottom", newSw * 0.5,          vThick * 0.5,         newSw,  vThick)
+  apply_rect(nodes.img_hitVignetteLeft,   "vignetteLeft",   vThick * 0.5,         newSh * 0.5,          vThick, newSh)
+  apply_rect(nodes.img_hitVignetteRight,  "vignetteRight",  newSw - vThick * 0.5, newSh * 0.5,          vThick, newSh)
+
+  local hud = newLayout.hud
+  if hud and hud.topPanelSize and hud.hpBarSize and nodes.bar_hpGhost then
+    local topW, topH = hud.topPanelSize.w, hud.topPanelSize.h
+    local topBorder = min(6 * newScale, max(0, min(topW, topH) * 0.12))
+    local topInnerW = max(1, topW - topBorder)
+    local topInnerH = max(1, topH - topBorder)
+    local hpW = max(1, min(hud.hpBarSize.w, topInnerW - 4))
+    local hpH = max(1, min(hud.hpBarSize.h, topInnerH * 0.58))
+    set_size(cache, "hpGhostSize", nodes.bar_hpGhost, hpW, hpH, api)
+  end
+
+  local mkNode = nodes.label_multiKill
+  if mkNode then
+    local mkW = min(newSw, max(min(480, newSw), floor(900 * newScale + 0.5)))
+    local mkH = max(48, floor(120 * newScale + 0.5))
+    local mkX, mkY = newSw * 0.5, newSh * 0.30
+    mkNode.Position = UiStyle.ToVector2(api, mkX, mkY)
+    cache.multiKillPos = { x = mkX, y = mkY }
+    set_size(cache, "multiKillSize", mkNode, mkW, mkH, api)
+    local multiKill = self._multiKill
+    local mkFs
+    if multiKill and multiKill.active then
+      local tNow = self._lastNow or multiKill.spawnTime
+      local elapsed = max(0.0, tNow - multiKill.spawnTime)
+      local popProgress = min(1.0, elapsed / MULTI_KILL_POP_IN_DURATION)
+      local popInv = 1.0 - popProgress
+      local popScale = 1.0 - (1.0 - MULTI_KILL_POP_IN_START_SCALE) * popInv * popInv
+      mkFs = scale_font(multiKill.fontSize * popScale, newScale)
+    else
+      mkFs = scale_font(44, newScale)
+    end
+    set_font_size(cache, "multiKillFontSize", mkNode, mkFs)
+  end
+
+  local slots = self._fctSlots
+  if slots then
+    local fctW = min(newSw, max(min(120, newSw), floor(240 * newScale + 0.5)))
+    local fctH = max(24, floor(48 * newScale + 0.5))
+    local tNow = self._lastNow
+    for i = 1, #slots do
+      local slot = slots[i]
+      local node = slot.node
+      if node then
+        set_size(cache, "fctSize_" .. i, node, fctW, fctH, api)
+      end
+      if slot.active then
+        slot.baseX = slot.baseX * rx
+        slot.baseY = slot.baseY * ry
+        slot.driftX = slot.driftX * rx
+        slot.riseY = slot.riseY * ry
+        if node then
+          local dur = slot.duration
+          local refNow = is_finite_number(tNow) and tNow or slot.spawnTime
+          local progress = (dur > 0) and ((refNow - slot.spawnTime) / dur) or 0
+          if progress < 0 then
+            progress = 0
+          elseif progress > 1 then
+            progress = 1
+          end
+          local inv = 1.0 - progress
+          local easeOut = 1.0 - inv * inv
+          local curX = slot.baseX + slot.driftX * progress
+          local curY = slot.baseY + slot.riseY * easeOut
+          node.Position = UiStyle.ToVector2(api, curX, curY)
+          cache[slot.posKey] = { x = curX, y = curY }
+          set_font_size(cache, slot.fontSizeKey, node, scale_font(slot.baseFontSize or 26, newScale))
+        end
+      else
+        slot.baseX = newSw * 0.5
+        slot.baseY = newSh * 0.5
+        slot.driftX = 0.0
+        slot.riseY = FCT_RISE_PIXELS * newScale
+        if node then
+          node.Position = UiStyle.ToVector2(api, slot.baseX, slot.baseY)
+          cache[slot.posKey] = { x = slot.baseX, y = slot.baseY }
+          set_font_size(cache, slot.fontSizeKey, node, scale_font(26, newScale))
+        end
+      end
+    end
+  end
+
+  return true
 end
 
 return CombatJuice2D
