@@ -597,10 +597,12 @@ local function apply_layout_to_nodes(self, layout)
 
   if self._shell and self._shell.relayout then
     self._shell.relayout(layout, {
-      w     = m.w,
-      h     = m.h,
-      pad   = m.pad,
-      scale = m.scale,
+      w      = m.w,
+      h      = m.h,
+      pad    = m.pad,
+      scale  = m.scale,
+      panelX = layout.respawn.modalCenter.x,
+      panelY = layout.respawn.modalCenter.y,
     })
   end
   if nodes.btnClose then
@@ -653,6 +655,8 @@ local function build_view(self, ctx)
     sh            = sh,
     w             = w,
     h             = h,
+    panelX        = layout.respawn.modalCenter.x,
+    panelY        = layout.respawn.modalCenter.y,
     pad           = pad,
     scale         = m.scale,
     zOrder        = 60,

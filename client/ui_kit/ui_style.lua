@@ -742,12 +742,14 @@ function UiStyle.CreateModalShell(world, opts, api)
     LocalZOrder         = 0,
   })
 
+  local panelX = opts.panelX or (sw * 0.5)
+  local panelY = opts.panelY or (sh * 0.5)
   local panelDesc = {
     Parent              = mask,
     Name                = opts.panelName or ("panel_" .. baseName),
     Image               = opts.modalImage or STYLE.ASSET_MODAL_LIGHT,
     StretchArea         = to_vec4(resolved, opts.stretchArea or STYLE.SA_MODAL),
-    Position            = to_vec2(resolved, sw * 0.5, sh * 0.5),
+    Position            = to_vec2(resolved, panelX, panelY),
     Size                = to_vec2(resolved, w, h),
     Opacity             = 1.0,
     TouchEnabled        = true,

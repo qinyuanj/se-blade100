@@ -600,4 +600,35 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.are.equal(0, fx.get_create_count())
     assert.are.equal(0, fx.get_find_count())
   end)
+
+  it("E. 顶栏标题与状态在五档下使用紧凑单行字号与精简格式，避免裁切与折行 (#59)", function()
+    local fx = make_relayout_env({ sw = 1922, sh = 1080 })
+    local rt = ClientInit.start({ env = fx.env, isStudio = true })
+    local gm = rt.views.gm
+    gm:SetExpanded(true)
+    gm:UpdateState({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      aliveBladeCount = 5,
+      bladeCount = 5,
+      kills = 0,
+      invulnerableRemain = 3.5,
+    })
+
+    assert.are.equal("Lv.3 刀5/5 杀0 [无敌]", fx.byName.label_gmStatus.Text)
+    local presets = {
+      { name = "4:3", sw = 1920, sh = 1440 },
+      { name = "16:10", sw = 1920, sh = 1200 },
+      { name = "16:9", sw = 1922, sh = 1080 },
+      { name = "19:9", sw = 2280, sh = 1080 },
+      { name = "20:9", sw = 2402, sh = 1080 },
+    }
+    for _, preset in ipairs(presets) do
+      local layout = UiLayout.Compute(preset.sw, preset.sh)
+      assert.is_true(gm:ApplyLayout(preset.sw, preset.sh))
+      assert.is_true(fx.byName.label_gmTitle.FontSize <= math.ceil(17 * layout.scale), preset.name .. " title font")
+      assert.is_true(fx.byName.label_gmStatus.FontSize <= math.ceil(14 * layout.scale), preset.name .. " status font")
+      assert.is_true(fx.byName.label_gmStatus.Size.x > fx.byName.label_gmTitle.Size.x, preset.name .. " status wider than title")
+    end
+  end)
 end)

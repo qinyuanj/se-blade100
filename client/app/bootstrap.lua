@@ -293,6 +293,16 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     end
   end
 
+  local function sync_combat_hud_suppressed()
+    if not is_panel_alive() then
+      return
+    end
+    local rs = respawnState:now()
+    local isRespawnVisible = (rs ~= nil and rs.visible == true)
+    local isLeaderboardOpen = (leaderboardView and leaderboardView.IsOpen and leaderboardView:IsOpen() == true)
+    safe_view_call("HudView", hudView.SetCombatHudSuppressed, hudView, isRespawnVisible or isLeaderboardOpen)
+  end
+
   local function on_open_leaderboards()
     safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
   end
@@ -360,6 +370,9 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     Color = e.Color,
     Enums = e.Enums,
     localUserId = localUserId,
+    onVisibilityChange = function()
+      sync_combat_hud_suppressed()
+    end,
   })
 
   if isStudio == true then
@@ -420,8 +433,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
       else
         hs = hudState:now()
       end
-      local isRespawnVisible = (rs ~= nil and rs.visible == true)
-      safe_view_call("HudView", hudView.SetCombatHudSuppressed, hudView, isRespawnVisible)
+      sync_combat_hud_suppressed()
       safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, hs)
     end))
 
