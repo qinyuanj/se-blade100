@@ -314,15 +314,15 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     rt:on_gm_command("op", { action = "upgrade_stat", stat = "lv" }, true)
     rt:on_gm_command("op", { action = "clear_shield" }, true)
 
-    host:set_player_position("op", -150.0, 2.0, 0.0)
+    host:set_player_position("op", -90.0, 2.0, 0.0)
     host:tick_frames(rt, 240, 1 / 30)
 
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
     local dNormUid, dNorm = find_first_dummy_uid(rt)
     local dNormChar = host:get_character(dNormUid)
 
-    host:set_player_position("op", 0.0, 2.0, 0.0)
-    host:set_player_position(dNormUid, 3.5, 2.0, 0.0)
+    host:set_player_position("op", 0.0, 2.0, 30.0)
+    host:set_player_position(dNormUid, 3.5, 2.0, 30.0)
     op.anchor = Geometry.create_anchor(host.now(), 0.0, op.stats.bladeSpeedRad)
     dNorm.anchor = Geometry.create_anchor(host.now(), 0.0, dNorm.stats.bladeSpeedRad)
     host:tick_frames(rt, 1, 1 / 30)
@@ -346,22 +346,23 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local dZeroUid, dZero = find_first_dummy_uid(rt)
     dZero.stats.maxHealth = 150
     dZero.health = 150
+    dZero.runStats.lv = 1
 
     local ang1 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
-    host:set_player_position("op", 0.0, 2.0, 0.0)
-    host:set_player_position(dZeroUid, 2.0 * math.cos(ang1), 2.0, 2.0 * math.sin(ang1))
+    host:set_player_position("op", 0.0, 7.2, 0.0)
+    host:set_player_position(dZeroUid, 2.0 * math.cos(ang1), 7.2, 2.0 * math.sin(ang1))
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(40, dZero.health)
 
     local ang2 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
-    host:set_player_position(dZeroUid, 2.0 * math.cos(ang2), 2.0, 2.0 * math.sin(ang2))
+    host:set_player_position(dZeroUid, 2.0 * math.cos(ang2), 7.2, 2.0 * math.sin(ang2))
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(40, dZero.health)
 
-    host:set_player_position(dZeroUid, -150.0, 2.0, -150.0)
+    host:set_player_position(dZeroUid, -90.0, 7.2, -90.0)
     host:tick_frames(rt, 7, 1 / 30)
     local angKill = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
-    host:set_player_position(dZeroUid, 2.0 * math.cos(angKill), 2.0, 2.0 * math.sin(angKill))
+    host:set_player_position(dZeroUid, 2.0 * math.cos(angKill), 7.2, 2.0 * math.sin(angKill))
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.are.equal(1, op.killCount)
@@ -487,8 +488,8 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     rt:get_player(dUid).runStats.lv = 1
 
     local ang1 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
-    host:set_player_position("op", 0.0, 2.0, 0.0)
-    host:set_player_position(dUid, 2.0 * math.cos(ang1), 2.0, 2.0 * math.sin(ang1))
+    host:set_player_position("op", 0.0, 2.0, 30.0)
+    host:set_player_position(dUid, 2.0 * math.cos(ang1), 2.0, 30.0 + 2.0 * math.sin(ang1))
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.is_nil(rt:get_player(dUid))
@@ -514,8 +515,8 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     realVic.runStats.lv = 1
     realVic.blades = { 0, 0, 0, 0, 0, 0, 0, 0 }
     local ang2 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
-    host:set_player_position("op", 0.0, 2.0, 0.0)
-    host:set_player_position("real_vic", 2.0 * math.cos(ang2), 2.0, 2.0 * math.sin(ang2))
+    host:set_player_position("op", 0.0, 2.0, 30.0)
+    host:set_player_position("real_vic", 2.0 * math.cos(ang2), 2.0, 30.0 + 2.0 * math.sin(ang2))
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.are.equal(Config.PLAYER_STATE.DEAD, realVic.state)

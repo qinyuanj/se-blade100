@@ -70,22 +70,22 @@ describe("blade100 批量撒点纯逻辑（BatchSpawn）", function()
 
   it("落点避开撒点禁区（改选其它格）", function()
     local cells = {
-      { x = -100.0, z = 0.0, size = 10.0 },
-      { x = 100.0, z = 0.0, size = 10.0 },
+      { x = -80.0, z = 0.0, size = 10.0 },
+      { x = 80.0, z = 0.0, size = 10.0 },
     }
     local spawnedAt = nil
     local spawned = BatchSpawn.place(make_opts({
       count = 1,
       rng = Rng.new(3),
       cells = cells,
-      exclusionZones = { { x = -100.0, z = 0.0, r = 50.0 } },
+      exclusionZones = { { x = -80.0, z = 0.0, r = 50.0 } },
       onCreate = function(x, z)
         spawnedAt = { x = x, z = z }
         return {}
       end,
     }))
     assert.are.equal(1, spawned)
-    assert.is_near(100.0, spawnedAt.x, 1e-9)
+    assert.is_near(80.0, spawnedAt.x, 1e-9)
     assert.is_near(0.0, spawnedAt.z, 1e-9)
   end)
 

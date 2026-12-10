@@ -223,6 +223,7 @@ describe("repo mechanical contracts", function()
       "common/kernel/api.lua",
       "common/kernel/config.lua",
       "common/kernel/geometry.lua",
+      "common/kernel/spatial_topology.lua",
       "common/kernel/stats.lua",
     }
     local expectedProtocolFiles = {

@@ -235,7 +235,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(tNow + 10.0, char1.attrs.B_SlowEnd, 1e-6)
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
 
-    host:set_player_position("p1", 196.0, 2.0, 0.0)
+    host:set_player_position("p1", 96.0, 2.0, 0.0)
     p1.invulnerableEnd = host.now() + 8.0
     p1.slowEnd = 0.0
     p1.stats = Stats.compute(p1.permStats, p1.runStats, false)
@@ -245,14 +245,14 @@ describe("blade100 held items & 5x5 state matrix", function()
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
     rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
     local x3 = host.get_player_position("p1")
-    assert.is_near(196.0, x3, 1e-9)
+    assert.is_near(96.0, x3, 1e-9)
     assert.is_near(host.now() + 8.0, char1.attrs.B_InvulnerableEnd, 1e-9)
 
     rayHits.handler = nil
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
     rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
     local x4 = host.get_player_position("p1")
-    assert.is_near(200.0, x4, 1e-9)
+    assert.is_near(Config.ARENA_HALF_EXTENT, x4, 1e-9)
   end)
 
   it("完整覆盖 5x5 状态交互矩阵：无敌免疫/净化/15s封顶、眩晕与减速并存独立计时、死亡清态禁道具 (R-030, R-031)", function()

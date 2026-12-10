@@ -1,5 +1,7 @@
-local Config = require("common.kernel.api").Config
-local Stats = require("common.kernel.api").Stats
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local SpatialTopology = KernelApi.SpatialTopology
+local Stats = KernelApi.Stats
 local Protocol = require("common.protocol.api").Protocol
 local ClashSolver = require("server.combat_arena.clash_solver")
 
@@ -14,6 +16,7 @@ local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y or 2.0
 local FX_TYPE_BLADE_BREAK = Protocol.FX_EVENT_TYPE.BLADE_BREAK
 local FX_TYPE_BLADE_CLASH = Protocol.FX_EVENT_TYPE.BLADE_CLASH
 local build_fx_event = Protocol.build_fx_event
+local segment_occluded_2d = SpatialTopology.segment_occluded_2d
 
 -- 复用单帧上下文表，避免在热路径上每 tick 为回调函数构造闭包或临时表
 local stepCtx = {
@@ -102,7 +105,15 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
     local pB = h.sB.player
     local durA = pA.blades[h.slotA + 1] or 0
     local durB = pB.blades[h.slotB + 1] or 0
-    if durA > 0 and durB > 0 then
+    local yPlane = ((h.sA.y or 0.0) + (h.sB.y or 0.0)) * 0.5
+    local contactX = h.cx ~= nil and h.cx or ((h.sA.x + h.sB.x) * 0.5)
+    local contactZ = h.cz ~= nil and h.cz or ((h.sA.z + h.sB.z) * 0.5)
+    local occluded = durA > 0 and durB > 0 and (
+      segment_occluded_2d(h.sA.x, h.sA.z, h.sB.x, h.sB.z, yPlane)
+      or segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yPlane)
+      or segment_occluded_2d(h.sB.x, h.sB.z, contactX, contactZ, yPlane)
+    )
+    if durA > 0 and durB > 0 and not occluded then
       mark_clash_cooldown(cooldowns, h.id1, h.slot1, h.id2, h.slot2, now)
       local loss = durA < durB and durA or durB
       local remA = durA - loss
@@ -113,8 +124,6 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
       changed[pB.userId] = true
 
       if fxEvents then
-        local contactX = h.cx ~= nil and h.cx or ((h.sA.x + h.sB.x) * 0.5)
-        local contactZ = h.cz ~= nil and h.cz or ((h.sA.z + h.sB.z) * 0.5)
         local contactY = ((h.sA.y or SPAWN_DEFAULT_Y) + (h.sB.y or SPAWN_DEFAULT_Y)) * 0.5 + BLADE_HEIGHT_OFFSET
         local toi = uStart + (h.uHit or 0.0) * stepFraction
         fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_BLADE_CLASH, {

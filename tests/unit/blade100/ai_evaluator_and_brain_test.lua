@@ -358,8 +358,8 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
       runStats = { lv = 5, cnt = 2 },
       health = 100,
     })
-    local botSnap = make_snap(bot, 194.0, 0.0)
-    local enemySnap = make_snap(strongEnemy, 189.0, 0.0)
+    local botSnap = make_snap(bot, 94.0, 0.0)
+    local enemySnap = make_snap(strongEnemy, 89.0, 0.0)
     local world = make_world({ snaps = { botSnap, enemySnap } })
 
     local aiState = ArenaBotBrain.create_state("__bot_tp", "standard", "farmer", rng)

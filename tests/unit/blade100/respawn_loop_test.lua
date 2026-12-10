@@ -8,7 +8,8 @@ local HudController = require("client.hud.api").HudController
 local ClientInit = require("client.app.api").Bootstrap
 
 local function rand_for_coord(val)
-  return (val + 185.0) / 370.0
+  local safe = Config.SAFE_HALF_EXTENT
+  return (val + safe) / (safe * 2.0)
 end
 
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
@@ -655,8 +656,8 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
       heartbeat:Fire(1 / 30)
     end
     local ang = Geometry.base_angle(pK.anchor, serverTime + 1 / 60)
-    charK.pos = { x = 0, y = 2, z = 0 }
-    charV.pos = { x = 2.0 * math.cos(ang), y = 2, z = 2.0 * math.sin(ang) }
+    charK.pos = { x = 0, y = 2, z = 30 }
+    charV.pos = { x = 2.0 * math.cos(ang), y = 2, z = 30 + 2.0 * math.sin(ang) }
     serverTime = serverTime + 1 / 30
     heartbeat:Fire(1 / 30)
 

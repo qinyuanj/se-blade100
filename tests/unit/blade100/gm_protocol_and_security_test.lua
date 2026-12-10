@@ -945,8 +945,8 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.are.equal(dummyUid, rt:get_leader_user_id())
 
     pReal.health = 100
-    host:set_player_position("real_1", 0.0, 2.0, 0.0)
-    host:set_player_position(dummyUid, 2.0, 2.0, 0.0)
+    host:set_player_position("real_1", 0.0, 2.0, 30.0)
+    host:set_player_position(dummyUid, 2.0, 2.0, 30.0)
     host:tick_frames(rt, 10, 1 / 30)
 
     assert.is_nil(rt:get_player(dummyUid))
