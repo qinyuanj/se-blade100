@@ -118,6 +118,167 @@ local function refresh_batch_preset_buttons(self)
   end
 end
 
+local function update_color_btn_rect(btn, x, y, w, h, fontSize, api)
+  if not btn then
+    return
+  end
+  if btn.root then
+    btn.root.Position = UiStyle.ToVector2(api, x, y)
+    btn.root.Size = UiStyle.ToVector2(api, w, h)
+  end
+  if btn.label then
+    btn.label.Position = UiStyle.ToVector2(api, w * 0.5, h * 0.5)
+    btn.label.Size = UiStyle.ToVector2(api, w, h)
+    if fontSize then
+      btn.label.FontSize = fontSize
+    end
+  end
+end
+
+local function compute_uniform_row_metrics(rowW, count, preferredGap)
+  local n = math.max(1, count or 1)
+  local gap = (n > 1) and math.min(math.max(1, preferredGap or 2), math.floor(rowW / (n * 4))) or 0
+  local avail = math.max(n, rowW - gap * (n - 1))
+  local itemW = math.max(1, math.floor(avail / n))
+  local usedW = itemW * n + gap * (n - 1)
+  local startX = math.max(0, (rowW - usedW) * 0.5)
+  return itemW, gap, startX
+end
+
+local function compute_step_row_metrics(rowW, preferredGap)
+  local gap = math.min(math.max(1, preferredGap or 3), math.floor(rowW * 0.03))
+  local avail = math.max(4, rowW - gap * 3)
+  local minusW = math.max(1, math.floor(avail * 0.17))
+  local countW = math.max(1, math.floor(avail * 0.22))
+  local plusW = minusW
+  local spawnW = math.max(1, avail - minusW - countW - plusW)
+  local usedW = minusW + countW + plusW + spawnW + gap * 3
+  local startX = math.max(0, (rowW - usedW) * 0.5)
+  local xMinus = startX + minusW * 0.5
+  local xCount = startX + minusW + gap + countW * 0.5
+  local xPlus = startX + minusW + gap + countW + gap + plusW * 0.5
+  local xSpawn = startX + minusW + gap + countW + gap + plusW + gap + spawnW * 0.5
+  return {
+    minusW = minusW,
+    countW = countW,
+    plusW  = plusW,
+    spawnW = spawnW,
+    xMinus = xMinus,
+    xCount = xCount,
+    xPlus  = xPlus,
+    xSpawn = xSpawn,
+  }
+end
+
+local function compute_gm_metrics(layout, tabCount)
+  local scale = layout.scale or 1.0
+  local gm = layout.gm
+  local drawerW = math.max(0, gm.drawerSize.w)
+  local drawerH = math.max(0, gm.drawerSize.h)
+  local frameThick = math.min(
+    math.max(1, math.floor(STYLE.WOOD_FRAME_THICK * scale)),
+    math.floor(math.min(drawerW, drawerH) * 0.1)
+  )
+  local innerW = math.max(0, drawerW - frameThick * 2)
+  local innerH = math.max(0, drawerH - frameThick * 2)
+
+  local gapV = (innerH >= 24) and 1 or 0
+  local padTotal = 4 * gapV
+  local headerH = gm.headerH
+  local tabBarH = gm.tabBarH
+  local footerH = gm.footerH
+  local scrollH = gm.scrollH
+  local totalFixed = headerH + tabBarH + footerH
+  local usableInnerH = math.max(0, innerH - padTotal)
+  if totalFixed + scrollH > usableInnerH and usableInnerH > 0 then
+    local availScale = usableInnerH / math.max(1, totalFixed + scrollH)
+    headerH = math.floor(headerH * availScale)
+    tabBarH = math.floor(tabBarH * availScale)
+    footerH = math.floor(footerH * availScale)
+    scrollH = math.max(0, usableInnerH - headerH - tabBarH - footerH)
+  end
+
+  local headerCenterY = innerH - headerH * 0.5
+  local hdrPadX = math.min(math.max(2, math.floor(6 * scale)), math.floor(innerW * 0.05))
+  local hdrGapX = math.min(math.max(2, math.floor(4 * scale)), math.floor(innerW * 0.03))
+  local maxCloseByH = math.max(1, headerH - 2)
+  local closeSize = math.min(maxCloseByH, math.max(12, math.floor(headerH - 4 * scale)), math.max(1, math.floor(innerW * 0.25)))
+  local closeRight = innerW - hdrPadX
+  local closeLeft = math.max(hdrPadX, closeRight - closeSize)
+  local closeX = closeLeft + closeSize * 0.5
+
+  local availTextW = math.max(2, closeLeft - hdrPadX - hdrGapX * 2)
+  local titleW = math.max(1, math.floor(availTextW * 0.40))
+  local statusW = math.max(1, availTextW - titleW)
+  local titleX = hdrPadX + titleW * 0.5
+  local statusX = hdrPadX + titleW + hdrGapX + statusW * 0.5
+
+  local sideInset = math.min(math.floor(4 * scale), math.floor(innerW * 0.04))
+  local tabsW = math.max(0, innerW - sideInset * 2)
+  local tabBarCenterY = innerH - headerH - tabBarH * 0.5 - gapV
+  local nTabs = math.max(1, tabCount or 3)
+  local tabW, tabGap, tabStartX = compute_uniform_row_metrics(tabsW, nTabs, math.max(2, math.floor(4 * scale)))
+  local tabH = math.max(1, math.min(math.max(1, tabBarH - 2), tabBarH - math.min(math.floor(6 * scale), math.floor(tabBarH * 0.25))))
+  local accentH = math.min(3, math.max(1, math.floor(tabH * 0.2)))
+
+  local footerCenterY = footerH * 0.5 + gapV
+  local resetPadX = math.min(math.floor(6 * scale), math.floor(tabsW * 0.08))
+  local resetW = math.max(1, tabsW - resetPadX * 2)
+  local resetH = math.max(1, math.min(math.max(1, footerH - 2), footerH - math.min(math.floor(8 * scale), math.floor(footerH * 0.25))))
+
+  local listBottom = footerH + 2 * gapV
+  local listTop = math.max(listBottom, innerH - headerH - tabBarH - 2 * gapV)
+  local availListH = math.max(0, listTop - listBottom)
+  local listH = math.min(scrollH, availListH)
+  local listCenterY = listBottom + availListH * 0.5
+  local listInset = math.min(math.floor(5 * scale), math.floor(innerW * 0.04))
+  local listW = math.max(0, innerW - listInset * 2)
+  local rowW = math.max(4, listW - 4)
+  local colGap = math.max(3, math.floor(6 * scale))
+  local btnH = math.max(18, math.floor(38 * scale))
+  local rowH = btnH + math.max(2, math.floor(4 * scale))
+
+  return {
+    scale         = scale,
+    gm            = gm,
+    drawerW       = drawerW,
+    drawerH       = drawerH,
+    innerW        = innerW,
+    innerH        = innerH,
+    headerH       = headerH,
+    headerCenterY = headerCenterY,
+    closeSize     = closeSize,
+    closeX        = closeX,
+    titleW        = titleW,
+    titleX        = titleX,
+    statusW       = statusW,
+    statusX       = statusX,
+    tabsW         = tabsW,
+    tabBarH       = tabBarH,
+    tabBarCenterY = tabBarCenterY,
+    tabW          = tabW,
+    tabGap        = tabGap,
+    tabStartX     = tabStartX,
+    tabH          = tabH,
+    accentH       = accentH,
+    footerH       = footerH,
+    footerCenterY = footerCenterY,
+    resetW        = resetW,
+    resetH        = resetH,
+    listW         = listW,
+    listH         = listH,
+    listCenterY   = listCenterY,
+    itemsMargin   = math.max(3, math.floor(4 * scale)),
+    rowW          = rowW,
+    colGap        = colGap,
+    btnH          = btnH,
+    rowH          = rowH,
+    fsBody        = scaled_font(STYLE.FONT_BODY, scale, 13),
+    fsBadge       = scaled_font(STYLE.FONT_BADGE, scale, 12),
+    fsMicro       = scaled_font(STYLE.FONT_MICRO, scale, 11),
+  }
+end
+
 local function create_batch_btn(self, world, parent, api, spec)
   local handle = UiStyle.CreateColorBtn(world, {
     parent       = parent,
@@ -151,13 +312,13 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
     TouchEnabled = false,
   })
   nodes.rows[#nodes.rows + 1] = presetRow
+  nodes.batchPresetRow = presetRow
   nodes.batchPresetBtns = {}
 
   local presetCount = math.max(1, #BATCH_PRESET_ORDER)
-  local presetGap = math.max(3, colGap)
-  local presetW = math.max(20, math.floor((rowW - presetGap * (presetCount - 1)) / presetCount))
+  local presetW, presetGap, presetStartX = compute_uniform_row_metrics(rowW, presetCount, math.max(3, colGap))
   for idx, key in ipairs(BATCH_PRESET_ORDER) do
-    local px = presetW * (idx - 0.5) + presetGap * (idx - 1)
+    local px = presetStartX + presetW * (idx - 0.5) + presetGap * (idx - 1)
     local handle = create_batch_btn(self, world, presetRow, api, {
       name      = "btn_gmBatchPreset_" .. tostring(key),
       labelName = "label_gmBatchPreset_" .. tostring(key),
@@ -186,23 +347,15 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
     TouchEnabled = false,
   })
   nodes.rows[#nodes.rows + 1] = stepRow
+  nodes.batchStepRow = stepRow
 
-  local gapW = math.max(3, colGap)
-  local minusW = math.max(28, math.floor(rowW * 0.16))
-  local countW = math.max(40, math.floor(rowW * 0.22))
-  local plusW = minusW
-  local spawnW = math.max(40, rowW - minusW - countW - plusW - gapW * 3)
-  local xMinus = minusW * 0.5
-  local xCount = minusW + gapW + countW * 0.5
-  local xPlus = minusW + gapW + countW + gapW + plusW * 0.5
-  local xSpawn = minusW + gapW + countW + gapW + plusW + gapW + spawnW * 0.5
-
+  local sm = compute_step_row_metrics(rowW, colGap)
   local minusBtn = create_batch_btn(self, world, stepRow, api, {
     name      = "btn_gmBatchMinus",
     labelName = "label_gmBatchMinus",
-    x         = xMinus,
+    x         = sm.xMinus,
     y         = rowH * 0.5,
-    w         = minusW,
+    w         = sm.minusW,
     h         = btnH,
     color     = STYLE.TAB_BG_DEEP_COLOR,
     pressColor = STYLE.WOOD_OUTER_COLOR,
@@ -214,14 +367,15 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
     end,
   })
   nodes.btn_gmBatchMinus = minusBtn.root
+  nodes.batchMinusHandle = minusBtn
 
   local countLabel = UiStyle.CreateLabel(world, {
     parent       = stepRow,
     name         = "label_gmBatchCount",
     text         = tostring(self._batchCount),
-    x            = xCount,
+    x            = sm.xCount,
     y            = rowH * 0.5,
-    w            = countW,
+    w            = sm.countW,
     h            = btnH,
     fontSize     = fsMicro,
     textColor    = STYLE.TXT_INK_COLOR,
@@ -232,9 +386,9 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
   local plusBtn = create_batch_btn(self, world, stepRow, api, {
     name      = "btn_gmBatchPlus",
     labelName = "label_gmBatchPlus",
-    x         = xPlus,
+    x         = sm.xPlus,
     y         = rowH * 0.5,
-    w         = plusW,
+    w         = sm.plusW,
     h         = btnH,
     color     = STYLE.TAB_BG_DEEP_COLOR,
     pressColor = STYLE.WOOD_OUTER_COLOR,
@@ -246,13 +400,14 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
     end,
   })
   nodes.btn_gmBatchPlus = plusBtn.root
+  nodes.batchPlusHandle = plusBtn
 
   local spawnBtn = create_batch_btn(self, world, stepRow, api, {
     name      = "btn_gmBatchSpawn",
     labelName = "label_gmBatchSpawn",
-    x         = xSpawn,
+    x         = sm.xSpawn,
     y         = rowH * 0.5,
-    w         = spawnW,
+    w         = sm.spawnW,
     h         = btnH,
     color     = STYLE.BTN_CTA_GOLD_COLOR,
     pressColor = STYLE.BTN_CTA_GOLD_PRESS,
@@ -267,6 +422,7 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
     end,
   })
   nodes.btn_gmBatchSpawn = spawnBtn.root
+  nodes.batchSpawnHandle = spawnBtn
 
   local shortcutRow = world:CreateUnit("EUILayout", {
     Parent       = parent,
@@ -276,11 +432,13 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
     TouchEnabled = false,
   })
   nodes.rows[#nodes.rows + 1] = shortcutRow
+  nodes.batchShortcutRow = shortcutRow
+  nodes.batchShortcutBtns = {}
 
   local shortcutCount = #BATCH_COUNT_SHORTCUTS
-  local shortcutW = math.max(20, math.floor((rowW - presetGap * (shortcutCount - 1)) / shortcutCount))
+  local shortcutW, shortcutGap, shortcutStartX = compute_uniform_row_metrics(rowW, shortcutCount, math.max(3, colGap))
   for idx, value in ipairs(BATCH_COUNT_SHORTCUTS) do
-    local sx = shortcutW * (idx - 0.5) + presetGap * (idx - 1)
+    local sx = shortcutStartX + shortcutW * (idx - 0.5) + shortcutGap * (idx - 1)
     local handle = create_batch_btn(self, world, shortcutRow, api, {
       name      = "btn_gmBatchCount_" .. tostring(value),
       labelName = "label_gmBatchCount_" .. tostring(value),
@@ -297,6 +455,7 @@ local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, a
         refresh_batch_count_label(self)
       end,
     })
+    nodes.batchShortcutBtns[idx] = handle
     nodes["btn_gmBatchCount_" .. tostring(value)] = handle.root
   end
 
@@ -340,13 +499,13 @@ local function build_ai_rows(self, world, parent, rowW, btnH, rowH, colGap, api,
     TouchEnabled = false,
   })
   nodes.rows[#nodes.rows + 1] = aiRow
+  nodes.aiTargetRow = aiRow
   nodes.aiTargetBtns = {}
 
   local count = #AI_TARGET_SHORTCUTS
-  local gap = math.max(3, colGap)
-  local itemW = math.max(20, math.floor((rowW - gap * (count - 1)) / count))
+  local itemW, gap, aiStartX = compute_uniform_row_metrics(rowW, count, math.max(3, colGap))
   for idx, value in ipairs(AI_TARGET_SHORTCUTS) do
-    local tx = itemW * (idx - 0.5) + gap * (idx - 1)
+    local tx = aiStartX + itemW * (idx - 0.5) + gap * (idx - 1)
     local handle = create_batch_btn(self, world, aiRow, api, {
       name       = "btn_gmAiTarget_" .. tostring(value),
       labelName  = "label_gmAiTarget_" .. tostring(value),
@@ -466,12 +625,12 @@ function UiGmPanel:Init(ctx)
   local api = build_api(ctx)
   local sw, sh = resolve_resolution(ctx)
   local layout = UiLayout.Compute(sw, sh)
-  local scale = layout.scale or 1.0
   local gm = layout.gm
   local enums = api.Enums
 
   local tabOrder = GmProtocol.TAB_ORDER
   local panelItems = GmProtocol.PANEL_ITEMS
+  local m = compute_gm_metrics(layout, #tabOrder)
 
   self.ctx = ctx
   self.api = api
@@ -482,19 +641,17 @@ function UiGmPanel:Init(ctx)
   self._actionLabelByAction = GmProtocol.ACTION_LABELS
 
   self.nodes = {
-    tabs    = {},
-    lists   = {},
-    rows    = {},
-    buttons = {},
+    tabs       = {},
+    lists      = {},
+    rows       = {},
+    actionRows = {},
+    buttons    = {},
   }
   self.cache = {
     tabs = {},
   }
   self.conns = {}
 
-  local fsBody = scaled_font(STYLE.FONT_BODY, scale, 13)
-  local fsBadge = scaled_font(STYLE.FONT_BADGE, scale, 12)
-  local fsMicro = scaled_font(STYLE.FONT_MICRO, scale, 11)
   local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
   local hRight = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Right or nil
 
@@ -510,7 +667,7 @@ function UiGmPanel:Init(ctx)
     pressColor   = STYLE.BTN_CTA_GOLD_PRESS,
     text         = "GM 面板",
     textColor    = STYLE.TXT_INK_COLOR,
-    fontSize     = fsBadge,
+    fontSize     = m.fsBadge,
     visible      = true,
     touchEnabled = true,
     swallowTouch = true,
@@ -524,28 +681,6 @@ function UiGmPanel:Init(ctx)
   self.nodes.label_gmToggle = toggleHandle.label
   self.nodes.toggleBtnHandle = toggleHandle
 
-  local drawerW = math.max(0, gm.drawerSize.w)
-  local drawerH = math.max(0, gm.drawerSize.h)
-  local frameThick = math.min(
-    math.max(1, math.floor(STYLE.WOOD_FRAME_THICK * scale)),
-    math.floor(math.min(drawerW, drawerH) * 0.1)
-  )
-  local innerW = math.max(0, drawerW - frameThick * 2)
-  local innerH = math.max(0, drawerH - frameThick * 2)
-
-  local headerH = gm.headerH
-  local tabBarH = gm.tabBarH
-  local footerH = gm.footerH
-  local scrollH = gm.scrollH
-  local totalFixed = headerH + tabBarH + footerH
-  if totalFixed + scrollH > innerH and innerH > 0 then
-    local availScale = innerH / math.max(1, totalFixed + scrollH)
-    headerH = math.floor(headerH * availScale)
-    tabBarH = math.floor(tabBarH * availScale)
-    footerH = math.floor(footerH * availScale)
-    scrollH = math.max(0, innerH - headerH - tabBarH - footerH)
-  end
-
   local drawer = world:CreateUnit("EUIImage", {
     Parent              = rootNode,
     Name                = "panel_gmDrawer",
@@ -553,7 +688,7 @@ function UiGmPanel:Init(ctx)
     Color               = UiStyle.ToColor(api, STYLE.WOOD_OUTER_COLOR),
     StretchArea         = UiStyle.ToVector4(api, STYLE.SA_PANEL),
     Position            = UiStyle.ToVector2(api, gm.drawerCenter.x, gm.drawerCenter.y),
-    Size                = UiStyle.ToVector2(api, drawerW, drawerH),
+    Size                = UiStyle.ToVector2(api, m.drawerW, m.drawerH),
     Visible             = false,
     TouchEnabled        = true,
     SwallowTouchEnabled = true,
@@ -567,27 +702,25 @@ function UiGmPanel:Init(ctx)
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_BG_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, drawerW * 0.5, drawerH * 0.5),
-    Size         = UiStyle.ToVector2(api, innerW, innerH),
+    Position     = UiStyle.ToVector2(api, m.drawerW * 0.5, m.drawerH * 0.5),
+    Size         = UiStyle.ToVector2(api, m.innerW, m.innerH),
     TouchEnabled = false,
   })
   self.nodes.panel_gmDrawerInner = drawerInner
 
-  local headerCenterY = innerH - headerH * 0.5
-  local closeSize = math.max(16, math.min(math.max(16, headerH - 2), math.floor(headerH - 4 * scale)))
   local closeBtn = UiStyle.CreateColorBtn(world, {
     parent       = drawerInner,
     name         = "btn_gmClose",
     labelName    = "label_gmClose",
-    x            = innerW - closeSize * 0.5 - 6 * scale,
-    y            = headerCenterY,
-    w            = closeSize,
-    h            = closeSize,
+    x            = m.closeX,
+    y            = m.headerCenterY,
+    w            = m.closeSize,
+    h            = m.closeSize,
     color        = STYLE.TAB_BG_DEEP_COLOR,
     pressColor   = STYLE.WOOD_OUTER_COLOR,
     text         = "×",
     textColor    = STYLE.TXT_INK_COLOR,
-    fontSize     = fsBody,
+    fontSize     = m.fsBody,
     touchEnabled = true,
     swallowTouch = true,
     onClick      = function()
@@ -596,18 +729,17 @@ function UiGmPanel:Init(ctx)
   }, api)
   append_conns(self.conns, closeBtn.conns)
   self.nodes.btn_gmClose = closeBtn.root
+  self.nodes.closeBtnHandle = closeBtn
 
-  local titleW = math.max(40, math.floor((innerW - closeSize - 18 * scale) * 0.36))
-  local statusW = math.max(40, innerW - closeSize - titleW - 22 * scale)
   local labelTitle = UiStyle.CreateLabel(world, {
     parent       = drawerInner,
     name         = "label_gmTitle",
     text         = "GM 调试台",
-    x            = 8 * scale + titleW * 0.5,
-    y            = headerCenterY,
-    w            = titleW,
-    h            = headerH,
-    fontSize     = fsBadge,
+    x            = m.titleX,
+    y            = m.headerCenterY,
+    w            = m.titleW,
+    h            = m.headerH,
+    fontSize     = m.fsBadge,
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
@@ -618,52 +750,45 @@ function UiGmPanel:Init(ctx)
     parent       = drawerInner,
     name         = "label_gmStatus",
     text         = "--",
-    x            = 10 * scale + titleW + statusW * 0.5,
-    y            = headerCenterY,
-    w            = statusW,
-    h            = headerH,
-    fontSize     = fsMicro,
+    x            = m.statusX,
+    y            = m.headerCenterY,
+    w            = m.statusW,
+    h            = m.headerH,
+    fontSize     = m.fsMicro,
     textColor    = STYLE.TXT_MUTED_COLOR,
     hAlign       = hRight,
     touchEnabled = false,
   }, api)
   self.nodes.label_gmStatus = labelStatus
 
-  local tabsW = math.max(0, innerW - 8 * scale)
-  local tabBarCenterY = innerH - headerH - tabBarH * 0.5 - 1
   local panelTabs = world:CreateUnit("EUIImage", {
     Parent       = drawerInner,
     Name         = "panel_gmTabs",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.WOOD_OUTER_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, innerW * 0.5, tabBarCenterY),
-    Size         = UiStyle.ToVector2(api, tabsW, tabBarH),
+    Position     = UiStyle.ToVector2(api, m.innerW * 0.5, m.tabBarCenterY),
+    Size         = UiStyle.ToVector2(api, m.tabsW, m.tabBarH),
     TouchEnabled = false,
   })
   self.nodes.panel_gmTabs = panelTabs
 
-  local tabCount = math.max(1, #tabOrder)
-  local tabGap = math.max(3, math.floor(4 * scale))
-  local tabW = math.max(20, math.floor((tabsW - tabGap * (tabCount + 1)) / tabCount))
-  local tabH = math.max(14, tabBarH - math.min(math.floor(6 * scale), math.floor(tabBarH * 0.25)))
-
   for idx, tabKey in ipairs(tabOrder) do
-    local tabX = tabGap * idx + tabW * (idx - 0.5)
+    local tabX = m.tabStartX + m.tabW * (idx - 0.5) + m.tabGap * (idx - 1)
     local isActive = (tabKey == self._activeTab)
     local btnTab = UiStyle.CreateColorBtn(world, {
       parent       = panelTabs,
       name         = "btn_gmTab_" .. tostring(tabKey),
       labelName    = "label_gmTab_" .. tostring(tabKey),
       x            = tabX,
-      y            = tabBarH * 0.5,
-      w            = tabW,
-      h            = tabH,
+      y            = m.tabBarH * 0.5,
+      w            = m.tabW,
+      h            = m.tabH,
       color        = isActive and STYLE.TAB_BG_RISE_COLOR or STYLE.TAB_BG_DEEP_COLOR,
       pressColor   = STYLE.TAB_BG_RISE_COLOR,
       text         = TAB_LABELS[tabKey] or tostring(tabKey),
       textColor    = isActive and STYLE.TXT_INK_COLOR or STYLE.TXT_MUTED_COLOR,
-      fontSize     = fsMicro,
+      fontSize     = m.fsMicro,
       touchEnabled = true,
       swallowTouch = true,
       onClick      = function()
@@ -678,8 +803,8 @@ function UiGmPanel:Init(ctx)
       Image        = STYLE.ASSET_SOLID,
       Color        = UiStyle.ToColor(api, STYLE.TAB_ACCENT_BAR_COLOR),
       StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-      Position     = UiStyle.ToVector2(api, tabW * 0.5, tabH - 2),
-      Size         = UiStyle.ToVector2(api, tabW, 3),
+      Position     = UiStyle.ToVector2(api, m.tabW * 0.5, m.tabH - m.accentH * 0.5),
+      Size         = UiStyle.ToVector2(api, m.tabW, m.accentH),
       Visible      = isActive,
       TouchEnabled = false,
       LocalZOrder  = 2,
@@ -694,15 +819,14 @@ function UiGmPanel:Init(ctx)
     self.cache.tabs[tabKey] = { active = isActive }
   end
 
-  local footerCenterY = footerH * 0.5 + 1
   local panelFooter = world:CreateUnit("EUIImage", {
     Parent       = drawerInner,
     Name         = "panel_gmFooter",
     Image        = STYLE.ASSET_SOLID,
     Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR),
     StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, innerW * 0.5, footerCenterY),
-    Size         = UiStyle.ToVector2(api, tabsW, footerH),
+    Position     = UiStyle.ToVector2(api, m.innerW * 0.5, m.footerCenterY),
+    Size         = UiStyle.ToVector2(api, m.tabsW, m.footerH),
     TouchEnabled = false,
   })
   self.nodes.panel_gmFooter = panelFooter
@@ -711,15 +835,15 @@ function UiGmPanel:Init(ctx)
     parent       = panelFooter,
     name         = "btn_gmResetAll",
     labelName    = "label_gmResetAll",
-    x            = tabsW * 0.5,
-    y            = footerH * 0.5,
-    w            = math.max(40, tabsW - 12 * scale),
-    h            = math.max(16, footerH - math.min(math.floor(8 * scale), math.floor(footerH * 0.25))),
+    x            = m.tabsW * 0.5,
+    y            = m.footerH * 0.5,
+    w            = m.resetW,
+    h            = m.resetH,
     color        = STYLE.REFORGE_CRIMSON_COLOR,
     pressColor   = STYLE.LEADER_RED_COLOR,
     text         = "一键重置战场",
     textColor    = STYLE.TXT_ON_ACCENT_COLOR,
-    fontSize     = fsBadge,
+    fontSize     = m.fsBadge,
     touchEnabled = true,
     swallowTouch = true,
     onClick      = function()
@@ -730,17 +854,7 @@ function UiGmPanel:Init(ctx)
   self.nodes.btn_gmResetAll = resetBtn.root
   self.nodes.resetBtnHandle = resetBtn
 
-  local listBottom = footerH + 2
-  local listTop = innerH - headerH - tabBarH - 2
-  local availListH = math.max(0, listTop - listBottom)
-  local listH = math.min(scrollH, availListH)
-  local listCenterY = listBottom + availListH * 0.5
-  local listW = math.max(0, innerW - 10 * scale)
-  local rowW = math.max(40, listW - 4)
-  local colGap = math.max(4, math.floor(6 * scale))
-  local btnW = math.max(20, math.floor((rowW - colGap) * 0.5))
-  local btnH = math.max(24, math.floor(38 * scale))
-  local rowH = btnH + math.max(2, math.floor(4 * scale))
+  local btnW, actGap, actStartX = compute_uniform_row_metrics(m.rowW, 2, m.colGap)
 
   local itemsByTab = {}
   for _, tabKey in ipairs(tabOrder) do
@@ -760,9 +874,9 @@ function UiGmPanel:Init(ctx)
       Name                = "list_gmActions_" .. tostring(tabKey),
       BackgroundImage     = STYLE.ASSET_SOLID,
       BackgroundOpacity   = 0,
-      Position            = UiStyle.ToVector2(api, innerW * 0.5, listCenterY),
-      Size                = UiStyle.ToVector2(api, listW, listH),
-      ItemsMargin         = math.max(3, math.floor(4 * scale)),
+      Position            = UiStyle.ToVector2(api, m.innerW * 0.5, m.listCenterY),
+      Size                = UiStyle.ToVector2(api, m.listW, m.listH),
+      ItemsMargin         = m.itemsMargin,
       BounceEnabled       = true,
       ClippingEnabled     = true,
       ScrollEnabled       = true,
@@ -782,8 +896,8 @@ function UiGmPanel:Init(ctx)
     self.cache["listVis_" .. tabKey] = isVis
 
     if tabKey == "range" then
-      build_batch_rows(self, world, listView, rowW, btnH, rowH, colGap, api, fsMicro)
-      build_ai_rows(self, world, listView, rowW, btnH, rowH, colGap, api, fsMicro)
+      build_batch_rows(self, world, listView, m.rowW, m.btnH, m.rowH, m.colGap, api, m.fsMicro)
+      build_ai_rows(self, world, listView, m.rowW, m.btnH, m.rowH, m.colGap, api, m.fsMicro)
     end
 
     local tabItems = itemsByTab[tabKey] or {}
@@ -793,30 +907,31 @@ function UiGmPanel:Init(ctx)
         Parent       = listView,
         Name         = string.format("row_gm_%s_%d", tostring(tabKey), rowIdx),
         Position     = UiStyle.ToVector2(api, 0, 0),
-        Size         = UiStyle.ToVector2(api, rowW, rowH),
+        Size         = UiStyle.ToVector2(api, m.rowW, m.rowH),
         TouchEnabled = false,
       })
       self.nodes.rows[#self.nodes.rows + 1] = rowNode
+      local rowEntry = { row = rowNode }
 
       for colIdx = 1, 2 do
         local itemIdx = (rowIdx - 1) * 2 + colIdx
         local item = tabItems[itemIdx]
         if item then
           local tone = TONE_COLORS[item.tone] or TONE_COLORS.primary
-          local btnX = (colIdx == 1) and (btnW * 0.5) or (btnW * 1.5 + colGap)
+          local btnX = actStartX + btnW * (colIdx - 0.5) + actGap * (colIdx - 1)
           local actBtn = UiStyle.CreateColorBtn(world, {
             parent       = rowNode,
             name         = "btn_gmAct_" .. tostring(item.id),
             labelName    = "label_gmAct_" .. tostring(item.id),
             x            = btnX,
-            y            = rowH * 0.5,
+            y            = m.rowH * 0.5,
             w            = btnW,
-            h            = btnH,
+            h            = m.btnH,
             color        = tone.normal,
             pressColor   = tone.press,
             text         = item.label,
             textColor    = tone.text,
-            fontSize     = fsMicro,
+            fontSize     = m.fsMicro,
             touchEnabled = true,
             swallowTouch = true,
             onClick      = function()
@@ -826,8 +941,14 @@ function UiGmPanel:Init(ctx)
           append_conns(self.conns, actBtn.conns)
           self.nodes["btn_gmAct_" .. tostring(item.id)] = actBtn.root
           self.nodes.buttons[item.id] = actBtn
+          if colIdx == 1 then
+            rowEntry.left = actBtn
+          else
+            rowEntry.right = actBtn
+          end
         end
       end
+      self.nodes.actionRows[#self.nodes.actionRows + 1] = rowEntry
     end
   end
 
@@ -836,6 +957,170 @@ function UiGmPanel:Init(ctx)
   if self._lastHudStats then
     self:UpdateState(self._lastHudStats)
   end
+  return true
+end
+
+local function relayout_range_rows(nodes, m, api)
+  local rowW, rowH, btnH = m.rowW, m.rowH, m.btnH
+  local prefGap = math.max(3, m.colGap)
+
+  if nodes.batchPresetRow then
+    nodes.batchPresetRow.Size = UiStyle.ToVector2(api, rowW, rowH)
+    local presetCount = math.max(1, #BATCH_PRESET_ORDER)
+    local presetW, presetGap, presetStartX = compute_uniform_row_metrics(rowW, presetCount, prefGap)
+    local btns = nodes.batchPresetBtns
+    if btns then
+      for idx, key in ipairs(BATCH_PRESET_ORDER) do
+        local px = presetStartX + presetW * (idx - 0.5) + presetGap * (idx - 1)
+        update_color_btn_rect(btns[key], px, rowH * 0.5, presetW, btnH, m.fsMicro, api)
+      end
+    end
+  end
+
+  if nodes.batchStepRow then
+    nodes.batchStepRow.Size = UiStyle.ToVector2(api, rowW, rowH)
+    local sm = compute_step_row_metrics(rowW, m.colGap)
+    update_color_btn_rect(nodes.batchMinusHandle, sm.xMinus, rowH * 0.5, sm.minusW, btnH, m.fsMicro, api)
+    if nodes.label_gmBatchCount then
+      nodes.label_gmBatchCount.Position = UiStyle.ToVector2(api, sm.xCount, rowH * 0.5)
+      nodes.label_gmBatchCount.Size = UiStyle.ToVector2(api, sm.countW, btnH)
+      nodes.label_gmBatchCount.FontSize = m.fsMicro
+    end
+    update_color_btn_rect(nodes.batchPlusHandle, sm.xPlus, rowH * 0.5, sm.plusW, btnH, m.fsMicro, api)
+    update_color_btn_rect(nodes.batchSpawnHandle, sm.xSpawn, rowH * 0.5, sm.spawnW, btnH, m.fsMicro, api)
+  end
+
+  if nodes.batchShortcutRow then
+    nodes.batchShortcutRow.Size = UiStyle.ToVector2(api, rowW, rowH)
+    local sCount = #BATCH_COUNT_SHORTCUTS
+    local sW, sGap, sStartX = compute_uniform_row_metrics(rowW, sCount, prefGap)
+    local sBtns = nodes.batchShortcutBtns
+    if sBtns then
+      for idx = 1, sCount do
+        local sx = sStartX + sW * (idx - 0.5) + sGap * (idx - 1)
+        update_color_btn_rect(sBtns[idx], sx, rowH * 0.5, sW, btnH, m.fsMicro, api)
+      end
+    end
+  end
+
+  if nodes.aiTargetRow then
+    nodes.aiTargetRow.Size = UiStyle.ToVector2(api, rowW, rowH)
+    local aCount = #AI_TARGET_SHORTCUTS
+    local aW, aGap, aStartX = compute_uniform_row_metrics(rowW, aCount, prefGap)
+    local aBtns = nodes.aiTargetBtns
+    if aBtns then
+      for idx, value in ipairs(AI_TARGET_SHORTCUTS) do
+        local tx = aStartX + aW * (idx - 0.5) + aGap * (idx - 1)
+        update_color_btn_rect(aBtns[value], tx, rowH * 0.5, aW, btnH, m.fsMicro, api)
+      end
+    end
+  end
+end
+
+local function apply_layout_to_nodes(self, layout)
+  local nodes = self.nodes
+  local api = self.api
+  local tabOrder = self._tabOrder or GmProtocol.TAB_ORDER
+  local m = compute_gm_metrics(layout, #tabOrder)
+  local gm = m.gm
+
+  update_color_btn_rect(
+    nodes.toggleBtnHandle,
+    gm.toggleCenter.x,
+    gm.toggleCenter.y,
+    gm.toggleSize.w,
+    gm.toggleSize.h,
+    m.fsBadge,
+    api
+  )
+
+  if nodes.panel_gmDrawer then
+    nodes.panel_gmDrawer.Position = UiStyle.ToVector2(api, gm.drawerCenter.x, gm.drawerCenter.y)
+    nodes.panel_gmDrawer.Size = UiStyle.ToVector2(api, m.drawerW, m.drawerH)
+  end
+  if nodes.panel_gmDrawerInner then
+    nodes.panel_gmDrawerInner.Position = UiStyle.ToVector2(api, m.drawerW * 0.5, m.drawerH * 0.5)
+    nodes.panel_gmDrawerInner.Size = UiStyle.ToVector2(api, m.innerW, m.innerH)
+  end
+
+  update_color_btn_rect(nodes.closeBtnHandle, m.closeX, m.headerCenterY, m.closeSize, m.closeSize, m.fsBody, api)
+  if nodes.label_gmTitle then
+    nodes.label_gmTitle.Position = UiStyle.ToVector2(api, m.titleX, m.headerCenterY)
+    nodes.label_gmTitle.Size = UiStyle.ToVector2(api, m.titleW, m.headerH)
+    nodes.label_gmTitle.FontSize = m.fsBadge
+  end
+  if nodes.label_gmStatus then
+    nodes.label_gmStatus.Position = UiStyle.ToVector2(api, m.statusX, m.headerCenterY)
+    nodes.label_gmStatus.Size = UiStyle.ToVector2(api, m.statusW, m.headerH)
+    nodes.label_gmStatus.FontSize = m.fsMicro
+  end
+
+  if nodes.panel_gmTabs then
+    nodes.panel_gmTabs.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.tabBarCenterY)
+    nodes.panel_gmTabs.Size = UiStyle.ToVector2(api, m.tabsW, m.tabBarH)
+  end
+  for idx, tabKey in ipairs(tabOrder) do
+    local tNode = nodes.tabs and nodes.tabs[tabKey]
+    if tNode then
+      local tabX = m.tabStartX + m.tabW * (idx - 0.5) + m.tabGap * (idx - 1)
+      update_color_btn_rect(tNode.btn, tabX, m.tabBarH * 0.5, m.tabW, m.tabH, m.fsMicro, api)
+      if tNode.accentBar then
+        tNode.accentBar.Position = UiStyle.ToVector2(api, m.tabW * 0.5, m.tabH - m.accentH * 0.5)
+        tNode.accentBar.Size = UiStyle.ToVector2(api, m.tabW, m.accentH)
+      end
+    end
+  end
+
+  if nodes.panel_gmFooter then
+    nodes.panel_gmFooter.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.footerCenterY)
+    nodes.panel_gmFooter.Size = UiStyle.ToVector2(api, m.tabsW, m.footerH)
+  end
+  update_color_btn_rect(nodes.resetBtnHandle, m.tabsW * 0.5, m.footerH * 0.5, m.resetW, m.resetH, m.fsBadge, api)
+
+  for _, tabKey in ipairs(tabOrder) do
+    local listView = nodes.lists and nodes.lists[tabKey]
+    if listView then
+      listView.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.listCenterY)
+      listView.Size = UiStyle.ToVector2(api, m.listW, m.listH)
+      listView.ItemsMargin = m.itemsMargin
+    end
+  end
+
+  relayout_range_rows(nodes, m, api)
+
+  local btnW, actGap, actStartX = compute_uniform_row_metrics(m.rowW, 2, m.colGap)
+  local xLeft = actStartX + btnW * 0.5
+  local xRight = actStartX + btnW * 1.5 + actGap
+  for _, entry in ipairs(nodes.actionRows or {}) do
+    if entry.row then
+      entry.row.Size = UiStyle.ToVector2(api, m.rowW, m.rowH)
+    end
+    if entry.left then
+      update_color_btn_rect(entry.left, xLeft, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, api)
+    end
+    if entry.right then
+      update_color_btn_rect(entry.right, xRight, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, api)
+    end
+  end
+
+  self.layout = layout
+end
+
+function UiGmPanel.ComputeLayout(sw, sh)
+  return UiLayout.Compute(sw, sh)
+end
+
+function UiGmPanel:ApplyLayout(layoutOrSw, sh)
+  if not self.initialized or not self.nodes then
+    return false
+  end
+  local layout
+  if type(layoutOrSw) == "table" and layoutOrSw.sw and layoutOrSw.sh and layoutOrSw.gm then
+    layout = layoutOrSw
+  else
+    layout = UiLayout.Compute(layoutOrSw, sh)
+  end
+  apply_layout_to_nodes(self, layout)
   return true
 end
 
