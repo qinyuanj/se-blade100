@@ -215,10 +215,10 @@ VisualAssets.MULTI_KILL = {
   POP_IN_DURATION = 0.16,
   POP_IN_START_SCALE = 0.65,
   TIERS = {
-    { englishText = "DOUBLE KILL!", bannerText = "双" .. "杀！", fontSize = 44, color = { r = 110, g = 220, b = 255, a = 255 } },
-    { englishText = "TRIPLE KILL!", bannerText = "三杀！", fontSize = 52, color = { r = 255, g = 215, b = 72, a = 255 } },
-    { englishText = "QUADRA KILL!", bannerText = "四杀！", fontSize = 60, color = { r = 255, g = 145, b = 55, a = 255 } },
-    { englishText = "PENTA KILL!", bannerText = "五杀！", fontSize = 70, color = { r = 255, g = 72, b = 92, a = 255 } },
+    { englishText = "DOUBLE KILL!", bannerText = "双" .. "杀！", fontSize = 44, color = { r = 110, g = 220, b = 255, a = 255 }, audio = { primaryAudioId = "official://audio/7531" }, cameraShakeMultiplier = 1.05 },
+    { englishText = "TRIPLE KILL!", bannerText = "三杀！", fontSize = 52, color = { r = 255, g = 215, b = 72, a = 255 }, audio = { primaryAudioId = "official://audio/7532" }, cameraShakeMultiplier = 1.10 },
+    { englishText = "QUADRA KILL!", bannerText = "四杀！", fontSize = 60, color = { r = 255, g = 145, b = 55, a = 255 }, audio = { primaryAudioId = "official://audio/7533" }, cameraShakeMultiplier = 1.15 },
+    { englishText = "PENTA KILL!", bannerText = "五杀！", fontSize = 70, color = { r = 255, g = 72, b = 92, a = 255 }, audio = { primaryAudioId = "official://audio/7533", secondaryAudioId = "official://audio/5793" }, cameraShakeMultiplier = 1.15 },
   },
 }
 

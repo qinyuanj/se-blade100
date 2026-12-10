@@ -19,6 +19,7 @@ local LIMITS = VisualAssets.FX_LIMITS
 local IMPORTANCE = VisualAssets.FX_IMPORTANCE
 local JUICE = VisualAssets.COMBAT_JUICE
 local FX_ASSETS = VisualAssets.FX_ASSETS
+local MULTI_KILL = VisualAssets.MULTI_KILL
 
 local IMP_AMBIENT = IMPORTANCE.AMBIENT or 1
 local IMP_NEARBY = IMPORTANCE.NEARBY or 2
@@ -185,6 +186,7 @@ function FxPlayer.new(fxHost)
 
   self.localEffectPool = {}
   self.localSoundPool = {}
+  self.multiKillSoundUnits = {}
   self.generalEffectPool = {}
   self.generalSoundPool = {}
   self.clashEffectPool = {}
@@ -414,6 +416,36 @@ function FxPlayer.create_se_host(env, clientHost)
   end
 
   host.play_sound_unit = host.replay_sound_unit
+
+  function host.create_local_sound_unit(audioId, volume, speed)
+    if not World or not World.CreateUnit or not audioId or audioId == "" then
+      return nil
+    end
+    local ok, unit = pcall(World.CreateUnit, World, "SoundUnit", {
+      SoundId = audioId,
+      SoundType = "2D",
+      Volume = volume,
+      Looped = false,
+      Duration = -1.0,
+      Playing = false,
+    })
+    if not ok or not unit then
+      return nil
+    end
+    if type(speed) == "number" then
+      apply_sound_speed(unit, speed)
+    end
+    if unit.Play then
+      pcall(unit.Play, unit)
+    end
+    return unit
+  end
+
+  function host.stop_sound_unit(unit)
+    if unit and unit.Stop then
+      pcall(unit.Stop, unit)
+    end
+  end
 
   function host.play_local_sound(audioId, volume, speed)
     if not SoundService or not SoundService.PlayLocalSound or not audioId or audioId == "" then
@@ -1463,6 +1495,59 @@ function FxPlayer:_handle_standard_event(ev, cfg, effectId, fallbackUserId, fall
   )
 end
 
+function FxPlayer:_stop_multi_kill_audio()
+  local units = self.multiKillSoundUnits
+  local stopFn = self.host.stop_sound_unit
+  local destroyFn = self.host.destroy_unit
+  for i = 1, #units do
+    local unit = units[i]
+    if stopFn then
+      stopFn(unit)
+    end
+    if destroyFn then
+      destroyFn(unit)
+    end
+  end
+  self.multiKillSoundUnits = {}
+end
+
+function FxPlayer:_play_multi_kill_audio(count, cfg)
+  self:_stop_multi_kill_audio()
+  local tiers = MULTI_KILL and MULTI_KILL.TIERS or nil
+  local tier = tiers and tiers[min(4, max(1, count - 1))] or nil
+  local audio = tier and tier.audio or nil
+  local primaryAudioId = audio and audio.primaryAudioId or nil
+  if not primaryAudioId or primaryAudioId == "" then
+    return false
+  end
+
+  local function create_unit(audioId)
+    if self.host.create_local_sound_unit then
+      return self.host.create_local_sound_unit(audioId, cfg.volume, 1.0)
+    end
+    if self.host.create_sound_unit and self.host.get_local_position then
+      local x, y, z = self.host.get_local_position()
+      if x ~= nil and z ~= nil then
+        return self.host.create_sound_unit(audioId, x, y or SPAWN_DEFAULT_Y, z, cfg.volume, 1.0)
+      end
+    end
+    return nil
+  end
+
+  local primaryUnit = create_unit(primaryAudioId)
+  if primaryUnit == nil then
+    return false
+  end
+  self.multiKillSoundUnits[#self.multiKillSoundUnits + 1] = primaryUnit
+  if audio.secondaryAudioId and audio.secondaryAudioId ~= "" then
+    local secondaryUnit = create_unit(audio.secondaryAudioId)
+    if secondaryUnit ~= nil then
+      self.multiKillSoundUnits[#self.multiKillSoundUnits + 1] = secondaryUnit
+    end
+  end
+  return true
+end
+
 function FxPlayer:handle_event(ev)
   if type(ev) ~= "table" then
     return
@@ -1518,7 +1603,30 @@ function FxPlayer:handle_event(ev)
     local cfg = FX_ASSETS.player_kill
     if cfg then
       local effectId = (ev.isMutualKill == true and cfg.mutualKillEffectId) or cfg.effectId
-      self:_handle_standard_event(ev, cfg, effectId, ev.victimId, SPAWN_DEFAULT_Y, "player_kill", now)
+      local localId = self:_get_local_id()
+      if localId ~= nil and ev.killerId == localId then
+        local x, y, z = self:_resolve_self_pos(ev, ev.victimId, SPAWN_DEFAULT_Y)
+        if x ~= nil then
+          self:_play_local_effect(effectId, x, y, z, cfg.duration, now)
+        end
+        local count = floor(tonumber(ev.multiKillCount) or 1)
+        local playMultiKill = count >= 2 and not ev.suppressMultiKillPresentation and ev.isMutualKill ~= true
+        if playMultiKill then
+          self:_play_multi_kill_audio(count, cfg)
+        elseif ev.isMutualKill == true or not ev.suppressMultiKillPresentation then
+          self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, nil, now)
+        end
+        if TRAUMA_GAIN.player_kill then
+          local traumaGain = TRAUMA_GAIN.player_kill
+          if playMultiKill then
+            local tier = MULTI_KILL.TIERS[min(4, max(1, count - 1))]
+            traumaGain = traumaGain * (tier.cameraShakeMultiplier or 1.0)
+          end
+          self:add_trauma(traumaGain, "player_kill", now)
+        end
+      else
+        self:_handle_standard_event(ev, cfg, effectId, ev.victimId, SPAWN_DEFAULT_Y, "player_kill", now)
+      end
     end
     return
   end
@@ -1545,6 +1653,7 @@ local function destroy_pool(pool, destroyFn, isAliveFn)
 end
 
 function FxPlayer:destroy()
+  self:_stop_multi_kill_audio()
   local destroyFn = self.host.destroy_unit
   local effAliveFn = self.host.is_effect_unit_alive
   local sfxAliveFn = self.host.is_sound_unit_alive
