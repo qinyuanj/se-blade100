@@ -12,6 +12,14 @@ VisualAssets.BLADE_ROTATION_OFFSET = {
 VisualAssets.BLADE_RENDER_MESH_ID = "official://mesh/57363"
 VisualAssets.BLADE_RENDER_SKIN_ID = "official://skin/57363_0"
 
+VisualAssets.RED_NAME_BADGE = {
+  offsetY = 3.0,
+  width = 320,
+  height = 64,
+  fontSize = 36,
+  textColor = { r = 230, g = 32, b = 32, a = 255 },
+}
+
 VisualAssets.HELD_ITEM_OFFSET_Y = 2.55
 VisualAssets.HELD_ITEM_SCALE = 0.55
 VisualAssets.HELD_ITEM_VISUALS = {
@@ -141,6 +149,11 @@ VisualAssets.FX_ASSETS = {
     mutualKillEffectId = "official://effect/2073",
     audioId = "official://audio/5331",
     duration = 1.0,
+    volume = 100,
+  },
+  red_name_enter = {
+    audioId = "official://audio/5793",
+    duration = 1.8,
     volume = 100,
   },
   held_item_used = {

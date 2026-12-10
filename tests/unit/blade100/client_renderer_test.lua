@@ -218,6 +218,38 @@ describe("blade100 client pooled renderer & init", function()
     assert.are.equal(1, #frameCallbacks)
   end)
 
+  it("Red Name entry uses the room banner event without duplicating a routine local tip", function()
+    local remoteFx = nil
+    local tips = {}
+    local bannerEvents = {}
+    ClientInit.start({
+      clientHost = make_fake_client_host(),
+      uiHost = {
+        localUserId = "observer",
+        show_tips = function(msg) tips[#tips + 1] = msg end,
+        on_fx_event = function(ev) bannerEvents[#bannerEvents + 1] = ev end,
+      },
+      disableCoreGui = function() end,
+      bindFrameUpdate = function() end,
+      bindRemoteEvents = function(_, onFx) remoteFx = onFx end,
+      bindUseItem = function() end,
+    })
+
+    remoteFx({ events = {
+      {
+        type = "red_name_enter",
+        userId = "p1",
+        nickname = "Alice",
+        killStreak = 5,
+        msg = "红名降临：Alice 达成5连杀！",
+      },
+    } })
+    assert.are.equal(0, #tips)
+    assert.are.equal(1, #bannerEvents)
+    assert.are.equal("红名降临：Alice 达成5连杀！", bannerEvents[1].msg)
+    ClientInit.Destroy()
+  end)
+
   it("SE 客户端 GetAttributes 返回空表时回退 GetAttribute 初始化，且无参属性变更信号可实时刷新", function()
     local attrValues = {
       B_State = Config.PLAYER_STATE.ALIVE,

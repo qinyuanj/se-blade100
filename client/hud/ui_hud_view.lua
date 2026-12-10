@@ -61,6 +61,7 @@ local HIGH_PRIO_FX_TYPES = {
   blade_reforge         = true,
   leader_bounty         = true,
   player_kill           = true,
+  red_name_enter        = true,
   keep_respawn_restored = true,
 }
 
@@ -136,6 +137,10 @@ local FX_FORMATTERS = {
     elseif is_for_local(ev.victimId, localId) then
       return ev.msg or (ev.isMutualKill and "同归于尽！已阵亡" or "已阵亡！"), 1.8, true, "阵亡"
     end
+  end,
+  red_name_enter = function(ev)
+    local nickname = ev.nickname or ev.killerName or tostring(ev.userId or "")
+    return ev.msg or str_format("红名降临：%s 达成5连杀！", nickname), 1.8, true, "红名"
   end,
   keep_respawn_restored = function(ev, localId)
     if is_for_local(ev.userId, localId) then
@@ -376,6 +381,7 @@ local function init_instance(self, ctx)
   self._localUserId = ctx.localUserId
   self._bannerExpireAt = nil
   self._bannerRemain = 0
+  self._bannerPriority = 0
   self._statsExpanded = false
   self._juice = nil
   self.lastHudStats = nil
@@ -1951,10 +1957,14 @@ local function push_fx_event_instance(self, ev, localUserId, now)
   end
 
   if isHighPrio then
+    local bannerPriority = ev.type == "red_name_enter" and 100 or 10
+    if self.cache.fxBannerVisible and (self._bannerPriority or 0) > bannerPriority then
+      return
+    end
     local tagColor = STYLE.CAP_BADGE_COLOR
     if ev.type == "blade_reforge" then
       tagColor = STYLE.REFORGE_CRIMSON_COLOR
-    elseif ev.type == "leader_bounty" or ev.type == "player_kill" then
+    elseif ev.type == "leader_bounty" or ev.type == "player_kill" or ev.type == "red_name_enter" then
       tagColor = STYLE.LEADER_RED_COLOR
     elseif ev.type == "control_applied" then
       tagColor = STYLE.STUN_AMBER_COLOR
@@ -1967,6 +1977,7 @@ local function push_fx_event_instance(self, ev, localUserId, now)
 
     self._bannerRemain = BANNER_DURATION
     self._bannerExpireAt = tNow + BANNER_DURATION
+    self._bannerPriority = bannerPriority
     return
   end
 
@@ -2010,6 +2021,7 @@ local function step_instance(self, now, dt)
       set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
       self._bannerExpireAt = nil
       self._bannerRemain = 0
+      self._bannerPriority = 0
     end
   elseif effDt > 0 then
     tNow = (prevNow or 0) + effDt
@@ -2019,6 +2031,7 @@ local function step_instance(self, now, dt)
       if self._bannerRemain <= 0 then
         set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
         self._bannerExpireAt = nil
+        self._bannerPriority = 0
       end
     end
   else

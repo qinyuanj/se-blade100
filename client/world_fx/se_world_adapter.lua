@@ -30,6 +30,9 @@ local ATTR_KEYS = {
   Config.ATTRS.IS_LEADER,
   Config.ATTRS.STATE,
   Config.ATTRS.REFORGE_END,
+  Config.ATTRS.KILL_STREAK,
+  Config.ATTRS.IS_RED_NAME,
+  Config.ATTRS.DISPLAY_NAME,
 }
 SeWorldAdapter.ATTR_KEYS = ATTR_KEYS
 
@@ -359,6 +362,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
   local CameraService = get_service_safe(g, "CameraService")
+  local SceneGui = get_service_safe(g, "SceneGui")
 
   local isStudioFlag = (isStudio == true)
   local cachedDummyContainer = nil
@@ -391,6 +395,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local snapByUnit = setmetatable({}, { __mode = "k" })
   local bladeStateCache = {}
   local heldStateCache = {}
+  local activeRedNameBadges = {}
 
   local hostDisposed = false
   local worldDock = nil
@@ -1084,6 +1089,11 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
 
   function host.destroy()
     if not hostDisposed then
+      for userId in pairs(activeRedNameBadges) do
+        if host.remove_red_name_badge then
+          host.remove_red_name_badge(userId)
+        end
+      end
       hostDisposed = true
       clientHostTree:dispose()
       worldDock = nil
@@ -1103,6 +1113,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     trackedDropByKey = {}
     bladeStateCache = {}
     heldStateCache = {}
+    activeRedNameBadges = {}
     cachedDummyContainer = nil
     cachedBotContainer = nil
     cachedLocalPlayer = nil
@@ -1544,6 +1555,118 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       cache.visible = false
     end
     unit.ModelVisible = false
+  end
+
+  local function resolve_red_name_character(userId)
+    local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
+    if not player and Players and Players.GetPlayers then
+      local okPlayers, players = pcall(Players.GetPlayers, Players)
+      if okPlayers and type(players) == "table" then
+        for i = 1, #players do
+          local candidate = players[i]
+          if candidate and tostring(safe_get(candidate, "UserId")) == tostring(userId) then
+            player = candidate
+            break
+          end
+        end
+      end
+    end
+    local char = player and safe_get(player, "Character") or nil
+    if char then
+      return char
+    end
+    char = dummyById[userId]
+    if char then
+      return char
+    end
+    ensure_world_dummy_tracking()
+    for i = 1, #trackedDummyList do
+      local unit = trackedDummyList[i]
+      if get_dummy_id_cached(unit) == userId then
+        return unit
+      end
+    end
+    return nil
+  end
+
+  function host.remove_red_name_badge(userId)
+    local rec = activeRedNameBadges[userId]
+    if not rec then
+      return
+    end
+    activeRedNameBadges[userId] = nil
+    local root = rec.root
+    if root then
+      if safe_get(root, "RemoveFromParent") then
+        pcall(root.RemoveFromParent, root)
+      end
+      if safe_get(root, "Release") then
+        pcall(root.Release, root)
+      elseif safe_get(root, "Destroy") then
+        pcall(root.Destroy, root)
+      end
+    end
+  end
+
+  function host.update_red_name_badge(userId, displayName, killStreak)
+    if hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New then
+      return false
+    end
+    local char = resolve_red_name_character(userId)
+    if not char then
+      host.remove_red_name_badge(userId)
+      return false
+    end
+    local text = string.format("%s [%d]", tostring(displayName or userId), math.floor(tonumber(killStreak) or 0))
+    local rec = activeRedNameBadges[userId]
+    if rec and rec.unit ~= char then
+      host.remove_red_name_badge(userId)
+      rec = nil
+    end
+    if not rec then
+      local cfg = VisualAssets.RED_NAME_BADGE
+      local okRoot, root = pcall(
+        SceneGui.CreateSceneNodeAttachUnit,
+        SceneGui,
+        char,
+        "",
+        vec3New(0.0, cfg.offsetY or 3.0, 0.0),
+        true,
+        { MaxVisibleDistance = VisualAssets.CLIENT_VIEW_DISTANCE }
+      )
+      if not okRoot or not root then
+        return false
+      end
+      local color = cfg.textColor or { r = 230, g = 32, b = 32, a = 255 }
+      local textColor = e.Color and e.Color.New
+        and e.Color.New(color.r or 230, color.g or 32, color.b or 32, color.a or 255)
+        or color
+      local size = e.Vector2 and e.Vector2.New
+        and e.Vector2.New(cfg.width or 320, cfg.height or 64)
+        or { x = cfg.width or 320, y = cfg.height or 64 }
+      local okLabel, label = pcall(World.CreateUnit, World, "EUITextLabel", {
+        Parent = root,
+        Name = "RedNameBadgeText",
+        Text = text,
+        TextColor = textColor,
+        FontSize = cfg.fontSize or 36,
+        Size = size,
+        OutlineEnabled = true,
+        OutlineWidth = 2,
+      })
+      if not okLabel or not label then
+        if safe_get(root, "RemoveFromParent") then
+          pcall(root.RemoveFromParent, root)
+        end
+        return false
+      end
+      rec = { root = root, label = label, unit = char, text = text }
+      activeRedNameBadges[userId] = rec
+    elseif rec.text ~= text then
+      safe_set(rec.label, "Text", text)
+      rec.text = text
+    end
+    return true
   end
 
   function host.apply_fresnel(userId, mode)

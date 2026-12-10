@@ -80,6 +80,9 @@ function Protocol.pack_player_attrs(playerState)
     [ATTRS.IS_LEADER] = playerState.isLeader == true,
     [ATTRS.STATE] = playerState.state or Config.PLAYER_STATE.ALIVE,
     [ATTRS.REFORGE_END] = playerState.reforgeEnd or 0.0,
+    [ATTRS.KILL_STREAK] = playerState.killStreak or 0,
+    [ATTRS.IS_RED_NAME] = playerState.isRedName == true,
+    [ATTRS.DISPLAY_NAME] = playerState.name or tostring(playerState.userId or ""),
   }
 end
 
@@ -711,6 +714,7 @@ Protocol.FX_EVENT_TYPE = {
   ICE_HIT = "ice_hit",
   LEADER_BOUNTY = "leader_bounty",
   PLAYER_KILL = "player_kill",
+  RED_NAME_ENTER = "red_name_enter",
   LOOT_DROP_PICKUP = "loot_drop_pickup",
   BLADE_BREAK = "blade_break",
   BLADE_CLASH = "blade_clash",
