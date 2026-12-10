@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
+local SpatialTopology = require("common.kernel.api").SpatialTopology
 local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
 local SpatialGrid = require("server.core.api").SpatialGrid
@@ -13,6 +14,9 @@ local min = math.min
 local max = math.max
 local TWO_PI = math.pi * 2.0
 local TIME_EPS = 1e-9
+local DROP_OBSTACLE_PAD = Config.DROP_OBSTACLE_PAD or 1.0
+local SCATTER_RETRY_STEPS = 12
+local SCATTER_RETRY_STEP_ANG = TWO_PI / SCATTER_RETRY_STEPS
 
 local STAT_TO_REWARD = {
   lv = { id = "blade_level", type = Config.UPGRADE_TYPE.BLADE_LEVEL },
@@ -61,17 +65,31 @@ function LootDrop.roll_random_upgrade(randFn)
   return upgradeType, rewardId
 end
 
-function LootDrop.compute_ice_scatter(originX, originZ, randFn)
+local function resolve_unblocked_scatter(ox, oz, baseAng, dist, oy)
+  local y = oy ~= nil and oy or SpatialTopology.L0_Y
+  for step = 0, SCATTER_RETRY_STEPS - 1 do
+    local ang = baseAng + step * SCATTER_RETRY_STEP_ANG
+    local tx, tz = Geometry.clamp_to_safe_zone(ox + cos(ang) * dist, oz + sin(ang) * dist)
+    if not SpatialTopology.is_point_blocked(tx, y, tz, DROP_OBSTACLE_PAD) then
+      return tx, tz
+    end
+  end
+  local fx, fz = Geometry.clamp_to_safe_zone(ox, oz)
+  if not SpatialTopology.is_point_blocked(fx, y, fz, DROP_OBSTACLE_PAD) then
+    return fx, fz
+  end
+  return fx, fz
+end
+
+function LootDrop.compute_ice_scatter(originX, originZ, randFn, originY)
   local ang = clamp01(randFn()) * TWO_PI
   local distMin = Config.ICE_DROP_SCATTER_MIN
   local distMax = Config.ICE_DROP_SCATTER_MAX
   local dist = distMin + clamp01(randFn()) * (distMax - distMin)
-  local tx = (originX or 0.0) + cos(ang) * dist
-  local tz = (originZ or 0.0) + sin(ang) * dist
-  return Geometry.clamp_to_safe_zone(tx, tz)
+  return resolve_unblocked_scatter(originX or 0.0, originZ or 0.0, ang, dist, originY)
 end
 
-function LootDrop.compute_kill_scatter(originX, originZ, count, randFn)
+function LootDrop.compute_kill_scatter(originX, originZ, count, randFn, originY)
   local out = {}
   local n = floor(count or 0)
   if n <= 0 then
@@ -86,7 +104,7 @@ function LootDrop.compute_kill_scatter(originX, originZ, count, randFn)
   for i = 1, n do
     local ang = baseAng + (i - 1) * stepAng
     local dist = distMin + clamp01(randFn()) * (distMax - distMin)
-    local tx, tz = Geometry.clamp_to_safe_zone(ox + cos(ang) * dist, oz + sin(ang) * dist)
+    local tx, tz = resolve_unblocked_scatter(ox, oz, ang, dist, originY)
     out[i] = { x = tx, z = tz }
   end
   return out

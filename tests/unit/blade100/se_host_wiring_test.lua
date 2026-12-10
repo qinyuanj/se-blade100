@@ -336,7 +336,7 @@ describe("se_host SE 引擎适配连线", function()
         error("unexpected unitType: " .. tostring(u.unitType))
       end
     end
-    assert.are.equal(39, #renderUnits)
+    assert.are.equal(23, #renderUnits)
     assert.is_true(sawNormal and rareCount > 0)
     if Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
       assert.are.equal(rareCount, #effectUnits)

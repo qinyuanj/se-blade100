@@ -440,7 +440,7 @@ describe("repo mechanical contracts", function()
     assert.are.equal(11, Config.MAX_BLADE_COUNT)
     assert.is_true(2.0 * (Config.BODY_RADIUS * Config.RED_NAME_SCALE + Config.MAX_BLADE_LENGTH) < Config.GRID_CELL_SIZE)
     assert.are.equal(160, Config.MAX_WORLD_DROPS)
-    assert.are.equal(330, Config.ICE_TARGET_MAX)
+    assert.are.equal(180, Config.ICE_TARGET_MAX)
   end)
 
   it("工程配置契约：eggy.json / policy.edn / uml-quality.json / .busted / .gitignore 保持自洽", function()

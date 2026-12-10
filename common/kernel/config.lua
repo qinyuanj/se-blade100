@@ -91,10 +91,10 @@ Config.ICE_NORMAL_HP = 30
 Config.ICE_RARE_HP = 80
 Config.ICE_NORMAL_PROB = 0.80
 Config.ICE_HIT_COOLDOWN = 0.20
-Config.ICE_TARGET_BASE = 90
-Config.ICE_TARGET_PER_PLAYER = 2.4
-Config.ICE_TARGET_MIN = 110
-Config.ICE_TARGET_MAX = 330
+Config.ICE_TARGET_BASE = 54
+Config.ICE_TARGET_PER_PLAYER = 1.4
+Config.ICE_TARGET_MIN = 64
+Config.ICE_TARGET_MAX = 180
 Config.ICE_REFILL_INTERVAL = 2.0
 Config.ICE_REFILL_TICKS = 60
 Config.ICE_REFILL_RATIO = 0.35
@@ -103,6 +103,11 @@ Config.ICE_MIN_BLOCK_DIST = 4.5
 Config.ICE_MIN_SPACING = 4.5
 Config.ICE_MIN_PLAYER_DIST = 8.0
 Config.ICE_SPAWN_MAX_ATTEMPTS = 32
+Config.SPAWN_OBSTACLE_PAD = 1.8
+Config.ICE_OBSTACLE_PAD = 2.0
+Config.DROP_OBSTACLE_PAD = 1.0
+Config.ICE_POI_L1_RARE_PROB = 0.55
+Config.ICE_POI_L2_RARE_PROB = 0.85
 
 Config.UPGRADE_TYPE = {
   BLADE_LEVEL = 1,
@@ -138,6 +143,15 @@ Config.ICE_DROP_POOLS = {
     { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
     { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
     { kind = "upgrade", id = "shield", type = 7, weight = 1 },
+    { kind = "held", id = "Snowball", weight = 1 },
+    { kind = "held", id = "Flashbang", weight = 1 },
+  },
+  rare_high = {
+    { kind = "upgrade", id = "shield", type = 7, weight = 3 },
+    { kind = "upgrade", id = "heal_all", type = 8, weight = 2 },
+    { kind = "held", id = "Potion", weight = 2 },
+    { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
+    { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
     { kind = "held", id = "Snowball", weight = 1 },
     { kind = "held", id = "Flashbang", weight = 1 },
   },

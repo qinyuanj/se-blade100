@@ -366,7 +366,13 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.are.equal(1, op.killCount)
-    assert.are.equal(1, count_map(host:get_world_drops()))
+    local killDropCount = 0
+    for _, d in pairs(host:get_world_drops()) do
+      if d.source == "kill" then
+        killDropCount = killDropCount + 1
+      end
+    end
+    assert.are.equal(1, killDropCount)
     assert.is_nil(rt:get_player(dZeroUid))
     assert.is_nil(host:get_character(dZeroUid))
     assert.are.equal(1, rt:get_player_count())
