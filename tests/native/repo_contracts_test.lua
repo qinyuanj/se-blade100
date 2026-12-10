@@ -567,6 +567,15 @@ describe("repo mechanical contracts", function()
     assert.is_nil(CombatArenaApi.Spawner, "server.combat_arena.api 不得透传内部模块 Spawner")
     assert.is_nil(CombatArenaApi.IceField, "server.combat_arena.api 不得透传内部模块 IceField")
 
+    local ServerAppApi = require("server.app.api")
+    assert.is_table(ServerAppApi.Runtime)
+    assert.is_table(ServerAppApi.SeHost)
+    assert.is_function(ServerAppApi.start)
+    assert.is_nil(ServerAppApi.SyncBroadcast, "server.app.api 不得透传内部协作者 SyncBroadcast")
+    assert.is_nil(ServerAppApi.SessionLifecycle, "server.app.api 不得透传内部协作者 SessionLifecycle")
+    assert.is_nil(ServerAppApi.CombatSettlement, "server.app.api 不得透传内部协作者 CombatSettlement")
+    assert.is_nil(ServerAppApi.SubsystemPorts, "server.app.api 不得透传内部协作者 SubsystemPorts")
+
     local runtimeCode = strip_comments_only(read_text("server/app/runtime.lua"))
     for _, leakedField in ipairs({
       "self%.combatState",
