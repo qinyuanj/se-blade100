@@ -512,6 +512,37 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.is_nil(handles.hud:open_leaderboard_tab("coin"))
   end)
 
+  it("Shutdown banner uses exact room-wide wording and outranks routine combat and pickup feedback", function()
+    local fx = make_env_fixture({ localUserId = "p1", startTime = 55.0 })
+    ClientInit.start({ env = fx.env })
+
+    fx.fxSignal:Fire({
+      events = {
+        {
+          type = "red_name_shutdown",
+          killerId = "hunter",
+          victimId = "red",
+          killerName = "Hunter",
+          victimName = "Red Nick",
+          endedRedNameStreak = 8,
+        },
+      },
+    })
+    assert.is_true(fx.byName.panel_fxBanner.Visible)
+    assert.are.equal("Hunter终结了红名玩家：Red Nick，特此嘉奖", fx.byName.label_fxBanner.Text)
+    assert.are.equal("终结", fx.byName.label_fxBannerTag.Text)
+    assert.are.equal(0, #fx.tips, "Shutdown 不应重复直通 ShowTips")
+
+    fx.fxSignal:Fire({
+      events = {
+        { type = "player_hit", attackerId = "p1", victimId = "other", damage = 10 },
+        { type = "loot_drop_pickup", userId = "p1", rewardKind = "upgrade", rewardId = "blade_level", dropType = 1 },
+        { type = "player_kill", killerId = "p1", victimId = "other", multiKillCount = 2 },
+      },
+    })
+    assert.are.equal("Hunter终结了红名玩家：Red Nick，特此嘉奖", fx.byName.label_fxBanner.Text)
+  end)
+
   it("死亡商城点击购买优先拉起 ShowGoodsDetailPanel，缺失时回退正时长 ShowGoodsPurchasePanel", function()
     local fx = make_env_fixture({ localUserId = "p1", startTime = 60.0 })
     local detailPanels = {}

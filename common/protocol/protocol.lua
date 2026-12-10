@@ -721,6 +721,7 @@ Protocol.FX_EVENT_TYPE = {
   LEADER_BOUNTY = "leader_bounty",
   PLAYER_KILL = "player_kill",
   RED_NAME_ENTER = "red_name_enter",
+  RED_NAME_SHUTDOWN = "red_name_shutdown",
   LOOT_DROP_PICKUP = "loot_drop_pickup",
   BLADE_BREAK = "blade_break",
   BLADE_CLASH = "blade_clash",

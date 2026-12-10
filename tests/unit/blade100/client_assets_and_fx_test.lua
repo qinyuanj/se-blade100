@@ -203,6 +203,9 @@ local function start_multi_kill_client()
       driver.set_time(now)
       frameCb()
     end,
+    emit_events = function(events)
+      onFxCb({ events = events })
+    end,
     emit_kill = function(count, opts)
       local event = {
         type = "player_kill",
@@ -865,6 +868,85 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     end)
     audio.primaryAudioId, audio.secondaryAudioId = oldPrimary, oldSecondary
     assert.is_true(ok, err)
+  end)
+
+  it("Shutdown uses a separate cue channel and delays only its collision with local Multi-Kill audio", function()
+    local fx = start_multi_kill_client()
+    fx.at(3.0)
+    fx.emit_events({
+      {
+        type = "player_kill",
+        killerId = "local",
+        victimId = "red",
+        multiKillCount = 5,
+        suppressMultiKillPresentation = false,
+        x = 3.0,
+        y = 2.0,
+        z = 0.0,
+      },
+      {
+        type = "red_name_shutdown",
+        killerId = "local",
+        victimId = "red",
+        killerName = "Local",
+        victimName = "Red",
+        endedRedNameStreak = 5,
+      },
+    })
+    local immediate = new_sound_units(fx.units, 1)
+    assert.are.equal(2, #immediate)
+    assert.are.equal("official://audio/7533", immediate[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", immediate[2]._raw.props.SoundId)
+    assert.are.equal("official://audio/5150", VisualAssets.FX_ASSETS.red_name_shutdown.audioId)
+
+    local unitCountAfterImmediate = #fx.units
+    fx.at(3.19)
+    assert.are.equal(unitCountAfterImmediate, #fx.units)
+    fx.at(3.2)
+    local delayed = new_sound_units(fx.units, unitCountAfterImmediate + 1)
+    assert.are.equal(1, #delayed)
+    assert.are.equal("official://audio/5150", delayed[1]._raw.props.SoundId)
+    assert.are.equal("2D", delayed[1]._raw.props.SoundType)
+    assert.are.equal(1, delayed[1]._raw.plays)
+    assert.are.equal(0, immediate[1]._raw.stops)
+    assert.are.equal(0, immediate[2]._raw.stops)
+
+    fx.at(3.21)
+    fx.emit_kill(6)
+    assert.are.equal(0, delayed[1]._raw.stops)
+    assert.is_false(delayed[1]._raw.destroyed)
+    assert.are.equal(1, immediate[1]._raw.stops)
+    assert.are.equal(1, immediate[2]._raw.stops)
+
+    local solo = start_multi_kill_client()
+    solo.at(8.0)
+    solo.emit_events({
+      { type = "red_name_shutdown", killerId = "other", victimId = "red" },
+    })
+    local soloSounds = new_sound_units(solo.units, 1)
+    assert.are.equal(1, #soloSounds)
+    assert.are.equal("official://audio/5150", soloSounds[1]._raw.props.SoundId)
+
+    local mutual = start_multi_kill_client()
+    mutual.at(10.0)
+    mutual.emit_events({
+      {
+        type = "player_kill",
+        killerId = "local",
+        victimId = "red",
+        multiKillCount = 5,
+        suppressMultiKillPresentation = true,
+        isMutualKill = true,
+        x = 3.0,
+        y = 2.0,
+        z = 0.0,
+      },
+      { type = "red_name_shutdown", killerId = "local", victimId = "red" },
+    })
+    local mutualSounds = new_sound_units(mutual.units, 1)
+    assert.are.equal(2, #mutualSounds)
+    assert.are.equal("official://audio/5331", mutualSounds[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5150", mutualSounds[2]._raw.props.SoundId)
   end)
 
   it("Multi-Kill 镜头冲击逐档轻微增强且有界，单杀与受抑制击杀保持原基线", function()

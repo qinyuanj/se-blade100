@@ -102,7 +102,10 @@ function HudController:on_fx_message(payload)
   local onFxEvent = host.on_fx_event
   for i = 1, #events do
     local ev = events[i]
-    if showTips and ev.type ~= Protocol.FX_EVENT_TYPE.RED_NAME_ENTER then
+    if showTips
+      and ev.type ~= Protocol.FX_EVENT_TYPE.RED_NAME_ENTER
+      and ev.type ~= Protocol.FX_EVENT_TYPE.RED_NAME_SHUTDOWN
+    then
       local msg, dur = UiHudView.FormatFxTip(ev, localId)
       if not msg and ev.type == "player_hit" and localId ~= nil and tostring(ev.victimId) == tostring(localId) then
         msg, dur = string.format("受到攻击 -%d 生命", ev.damage or 0), 1.0

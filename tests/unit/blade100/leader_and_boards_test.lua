@@ -379,6 +379,50 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     assert.is_true(preTheta >= 0)
   end)
 
+  it("Leader Bounty and Shutdown execute independently when the victim holds both statuses", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 804 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("p1", "Red Leader")
+    rt:on_player_join("p2", "Hunter")
+    rt:on_player_join("p3", "Fodder")
+
+    kill_by_pvp(host, rt, "p1", "p3", { "p2" })
+    assert.are.equal("p1", rt:get_leader_user_id())
+    local leader = rt:get_player("p1")
+    leader.killStreak = 5
+    leader.isRedName = true
+    local hunter = rt:get_player("p2")
+    hunter.health = 40
+    hunter.blades = { 10, 0, 0 }
+    host:set_rand_seq({ 0.4 })
+
+    kill_by_pvp(host, rt, "p2", "p1", { "p3" })
+
+    assert.are.equal(hunter.stats.maxHealth, hunter.health)
+    assert.same({ 10, 10, 10 }, hunter.blades)
+    assert.are.equal(110, hunter.stats.bladeSpeedDeg)
+    local sawBounty = false
+    local sawShutdown = false
+    for _, event in ipairs(host:get_fx_batches()[#host:get_fx_batches()]) do
+      if event.type == "leader_bounty" and event.killerId == "p2" and event.victimId == "p1" then
+        sawBounty = true
+        assert.are.equal(Config.UPGRADE_TYPE.BLADE_SPEED, event.dropType)
+      elseif event.type == "red_name_shutdown" and event.killerId == "p2" and event.victimId == "p1" then
+        sawShutdown = true
+        assert.are.equal(5, event.endedRedNameStreak)
+      end
+    end
+    assert.is_true(sawBounty)
+    assert.is_true(sawShutdown)
+    local shutdownDrops = 0
+    for _, drop in pairs(host:get_world_drops()) do
+      if drop.source == "kill" then
+        shutdownDrops = shutdownDrops + 1
+      end
+    end
+    assert.are.equal(3, shutdownDrops)
+  end)
+
   it("同帧双杀榜首时：双方计杀并正常死亡，不向已死亡的攻击者发放回血复活悬赏", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 804 })
     local rt = Runtime.new(host)

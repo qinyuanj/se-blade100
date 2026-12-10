@@ -156,6 +156,12 @@ VisualAssets.FX_ASSETS = {
     duration = 1.8,
     volume = 100,
   },
+  red_name_shutdown = {
+    audioId = "official://audio/5150",
+    duration = 1.8,
+    volume = 100,
+    collisionDelaySec = 0.2,
+  },
   held_item_used = {
     Snowball = {
       effectId = "official://effect/1228",

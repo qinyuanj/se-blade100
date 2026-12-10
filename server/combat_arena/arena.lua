@@ -105,11 +105,19 @@ function Arena:build_kill_drop_specs(victim, x, y, z, rand, opts)
   end
   local rolled = LootDrop.roll_kill_drops(victim.runStats, rand, Config.KILL_DROP_MAX_COUNT)
   local n = #rolled
+  local fromDummy = opts and opts.fromDummy == true or false
+  local isShutdown = opts and opts.shutdown == true and not fromDummy
+  if isShutdown then
+    for _ = 1, Config.SHUTDOWN_EXTRA_DROP_COUNT do
+      local upgradeType, rewardId = LootDrop.roll_random_upgrade(rand)
+      n = n + 1
+      rolled[n] = { kind = "upgrade", id = rewardId, type = upgradeType }
+    end
+  end
   if n == 0 then
     return nil
   end
   local spots = LootDrop.compute_kill_scatter(x, z, n, rand)
-  local fromDummy = opts and opts.fromDummy == true or false
   local oy = y or Config.SPAWN_DEFAULT_Y
   local specs = {}
   for i = 1, n do
