@@ -1,7 +1,12 @@
-local Config = require("common.kernel.api").Config
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local SpatialTopology = KernelApi.SpatialTopology
 local AiConfig = require("server.ai_bots.ai_config")
 local StateMatrix = require("server.core.api").StateMatrix
 local SpatialGrid = require("server.core.api").SpatialGrid
+
+local STATIC_OBSTACLES = SpatialTopology.OBSTACLES
+local STATIC_OBSTACLE_COUNT = #STATIC_OBSTACLES
 
 local ArenaBotBrain = {}
 
@@ -407,7 +412,7 @@ local function eval_reward_priority(bot, rewardKind, rewardId, selfHpRatio)
   return 1.0
 end
 
-local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfZ, needObstacles, selfPower, bot, selfHpRatio)
+local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfY, selfZ, needObstacles, selfPower, bot, selfHpRatio)
   local candCount = SpatialGrid.query_ring_raw(iceGrid, cx, cz, ring, gridQueryBuf, ring > 1)
   if candCount == 0 then
     return outBuf.bestIce ~= nil
@@ -415,16 +420,22 @@ local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfZ, needOb
 
   local obsDistSqMax = AiConfig.OBSTACLE_AVOID_DIST * AiConfig.OBSTACLE_AVOID_DIST
   local obsMax = AiConfig.OBSTACLE_AVOID_MAX
+  local heightThresh = AiConfig.ICE_HEIGHT_PENALTY_THRESHOLD
+  local heightFactor = AiConfig.ICE_HEIGHT_PENALTY_FACTOR
+  local channelBonus = AiConfig.ICE_CHANNEL_PREF_BONUS
+  local sy = selfY or 0.0
   local bestIce = outBuf.bestIce
   local bestIceScore = -1.0
 
   for i = 1, candCount do
     local block = gridQueryBuf[i]
     if block and (block.hp or 0) > 0 then
+      local by = block.y or 0.0
+      local dy = abs(by - sy)
       local dx = block.x - selfX
       local dz = block.z - selfZ
       local d2 = dx * dx + dz * dz
-      if needObstacles and d2 <= obsDistSqMax and outBuf.nearObstacleCount < obsMax then
+      if needObstacles and dy <= heightThresh and d2 <= obsDistSqMax and outBuf.nearObstacleCount < obsMax then
         local oi = outBuf.nearObstacleCount + 1
         outBuf.nearObstacleCount = oi
         local ob = outBuf.nearObstacles[oi]
@@ -442,12 +453,18 @@ local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfZ, needOb
       local rarityBonus = isRare and 1.35 or 1.0
       local previewBonus = eval_reward_priority(bot, block.rewardKind, block.rewardId, selfHpRatio)
       local earlyRarePenalty = (isRare and selfPower < 95.0) and 0.85 or 1.0
-      local score = rarityBonus * previewBonus * earlyRarePenalty * (1.0 + 0.35 * (1.0 - hpRatio)) / (dist + 6.0)
+      local verticalFactor = (dy > heightThresh) and heightFactor or 1.0
+      local prefBonus = 1.0
+      if dy <= heightThresh and (SpatialTopology.is_in_outer_ring(block.x, block.z) or SpatialTopology.is_in_cross_corridor(block.x, block.z)) then
+        prefBonus = channelBonus
+      end
+      local score = rarityBonus * previewBonus * earlyRarePenalty * verticalFactor * prefBonus * (1.0 + 0.35 * (1.0 - hpRatio)) / (dist + 6.0)
       if score > bestIceScore then
         bestIceScore = score
         bestIce = block
         outBuf.bestIce = block
         outBuf.bestIceX = block.x
+        outBuf.bestIceY = by
         outBuf.bestIceZ = block.z
         outBuf.bestIceDist = dist
         outBuf.bestIceRare = isRare
@@ -575,9 +592,9 @@ local function perceive(botSnap, aiState, worldView, now, lodLevel, outBuf)
   local iceGrid = worldView.iceGrid
   local selfHpRatio = outBuf.selfHpRatio
   if iceGrid then
-    local found = scan_ice_ring(outBuf, iceGrid, cx, cz, 1, sx, sz, lod <= 1, selfPower, bot, selfHpRatio)
+    local found = scan_ice_ring(outBuf, iceGrid, cx, cz, 1, sx, sy, sz, lod <= 1, selfPower, bot, selfHpRatio)
     if not found and lod <= 1 then
-      scan_ice_ring(outBuf, iceGrid, cx, cz, 2, sx, sz, false, selfPower, bot, selfHpRatio)
+      scan_ice_ring(outBuf, iceGrid, cx, cz, 2, sx, sy, sz, false, selfPower, bot, selfHpRatio)
     end
   end
 
@@ -794,26 +811,85 @@ local function score_intents(bot, perception, archetype, outScores)
   return scores
 end
 
+local function sample_channel_roam_point(rng)
+  local safe = SpatialTopology.SAFE_HALF_EXTENT
+  local roll = rng.nextFloat()
+  if roll < 0.45 then
+    -- 外环发育带：r ∈ [76, 94]，裁剪在安全区内
+    local angle = rng.nextFloat() * (2.0 * pi)
+    local r = SpatialTopology.OUTER_RING.minRadius
+      + rng.nextFloat() * (SpatialTopology.OUTER_RING.maxRadius - SpatialTopology.OUTER_RING.minRadius)
+    local rx = clamp(cos(angle) * r, -safe, safe)
+    local rz = clamp(sin(angle) * r, -safe, safe)
+    return rx, rz
+  elseif roll < 0.80 then
+    -- 18m 十字主干道（主 Quad 外 |coord| ∈ [26, 90]）
+    local halfW = SpatialTopology.CROSS_CORRIDORS.halfWidth - 1.0
+    local inner = SpatialTopology.CROSS_CORRIDORS.innerClear
+    local outer = safe - 4.0
+    local along = inner + rng.nextFloat() * (outer - inner)
+    local sign = (rng.nextInt(0, 1) == 0) and 1.0 or -1.0
+    local lateral = (rng.nextFloat() * 2.0 - 1.0) * halfW
+    if rng.nextInt(0, 1) == 0 then
+      return lateral, sign * along
+    end
+    return sign * along, lateral
+  else
+    -- 宽坡入口锚点附近
+    local entries = AiConfig.RAMP_ENTRIES
+    local idx = rng.nextInt(1, #entries)
+    local anchor = entries[idx]
+    local jx = (rng.nextFloat() * 2.0 - 1.0) * 4.0
+    local jz = (rng.nextFloat() * 2.0 - 1.0) * 4.0
+    return clamp(anchor.x + jx, -safe, safe), clamp(anchor.z + jz, -safe, safe)
+  end
+end
+
 local function ensure_roam_waypoint(aiState, sx, sz, now, rng)
   if not aiState then
-    return 0.0, 0.0
+    return 0.0, -35.0
   end
   local dx = (aiState.roamX or 0.0) - sx
   local dz = (aiState.roamZ or 0.0) - sz
   local reachSq = AiConfig.ROAM_REACH_DIST * AiConfig.ROAM_REACH_DIST
   local expired = (aiState.roamExpireAt or 0.0) <= now
   if expired or (dx * dx + dz * dz) <= reachSq then
-    local half = AiConfig.ROAM_HALF_EXTENT
     if rng then
-      aiState.roamX = (rng.nextFloat() * 2.0 - 1.0) * half
-      aiState.roamZ = (rng.nextFloat() * 2.0 - 1.0) * half
+      local pickedX, pickedZ = 0.0, -35.0
+      for _ = 1, 6 do
+        local cx, cz = sample_channel_roam_point(rng)
+        if not SpatialTopology.is_point_blocked(cx, 0.0, cz, 1.5) then
+          pickedX, pickedZ = cx, cz
+          break
+        end
+      end
+      aiState.roamX = pickedX
+      aiState.roamZ = pickedZ
     else
       aiState.roamX = 0.0
-      aiState.roamZ = 0.0
+      aiState.roamZ = -35.0
     end
     aiState.roamExpireAt = now + AiConfig.ROAM_TIMEOUT_SEC
   end
   return aiState.roamX, aiState.roamZ
+end
+
+local function find_nearest_ramp_entry(sx, sz)
+  local entries = AiConfig.RAMP_ENTRIES
+  local bestX, bestZ = 0.0, -26.0
+  local bestD2 = 1e18
+  for i = 1, #entries do
+    local e = entries[i]
+    local dx = e.x - sx
+    local dz = e.z - sz
+    local d2 = dx * dx + dz * dz
+    if d2 < bestD2 then
+      bestD2 = d2
+      bestX = e.x
+      bestZ = e.z
+    end
+  end
+  return bestX, bestZ
 end
 
 local function compute_desired_direction(bot, intent, perception, aiState, tier, lod, rng, now)
@@ -826,9 +902,15 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
   local orbitSign = (aiState and aiState.orbitSign) or 1
 
   if intent == INTENT.FARM_ICE and perception.bestIce then
+    local sy = perception.selfY or 0.0
+    local iceY = perception.bestIceY or 0.0
     local dx = perception.bestIceX - sx
     local dz = perception.bestIceZ - sz
     local d = sqrt(dx * dx + dz * dz)
+    if abs(iceY - sy) > AiConfig.ICE_HEIGHT_PENALTY_THRESHOLD and d < 14.0 then
+      local rampX, rampZ = find_nearest_ramp_entry(sx, sz)
+      return rampX - sx, rampZ - sz
+    end
     local dOptMax = max(2.2, rOut - 0.35)
     local dOpt = clamp(rBody + 0.65 * bladeLen, 2.2, dOptMax)
     if d > 1e-4 then
@@ -922,7 +1004,22 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
   return rx - sx, rz - sz
 end
 
-local function apply_danger_fields(danger, step, intent, perception, aiState, sx, sz, rBody)
+local function has_nearby_static_obstacle(sx, sy, sz, margin)
+  if sy >= (SpatialTopology.L1_Y - 1e-6) then
+    return false
+  end
+  for i = 1, STATIC_OBSTACLE_COUNT do
+    local ob = STATIC_OBSTACLES[i]
+    if sx >= (ob.minX - margin) and sx <= (ob.maxX + margin)
+      and sz >= (ob.minZ - margin) and sz <= (ob.maxZ + margin)
+    then
+      return true
+    end
+  end
+  return false
+end
+
+local function apply_danger_fields(danger, interest, step, intent, perception, aiState, sx, sy, sz, rBody, desX, desZ)
   local threats = perception.threats
   local tCount = perception.threatCount or 0
   local isFlee = (intent == INTENT.FLEE)
@@ -981,6 +1078,47 @@ local function apply_danger_fields(danger, step, intent, perception, aiState, sx
     end
   end
 
+  -- 静态立体障碍（中央 12m 核心、SE 粗柱、四大卫星 Quad 墙基）射线斥力与切向滑墙引导
+  local lookahead = AiConfig.STATIC_OBSTACLE_LOOKAHEAD
+  local pad = rBody + AiConfig.STATIC_OBSTACLE_PAD
+  if has_nearby_static_obstacle(sx, sy, sz, lookahead + pad) then
+    local tangentBonus = AiConfig.STATIC_OBSTACLE_TANGENT_BONUS
+    local bestTx, bestTz = 0.0, 0.0
+    local hasTangent = false
+    for k = 1, SLOT_COUNT, step do
+      local ex = sx + DIR_X[k] * lookahead
+      local ez = sz + DIR_Z[k] * lookahead
+      local hit, t, nx, nz = SpatialTopology.raycast_obstacles_2d(sx, sz, ex, ez, sy, pad, false)
+      if hit and (nx ~= 0.0 or nz ~= 0.0) then
+        local val = clamp(1.0 - (t or 0.0) * 0.68, 0.40, 1.0)
+        if val > danger[k] then
+          danger[k] = val
+        end
+        if not hasTangent and (interest[k] or 0.0) >= 0.55 then
+          local tx1, tz1 = -nz, nx
+          local dot1 = tx1 * desX + tz1 * desZ
+          if abs(dot1) < 0.08 then
+            bestTx = tx1 * breakSign
+            bestTz = tz1 * breakSign
+          elseif dot1 > 0.0 then
+            bestTx, bestTz = tx1, tz1
+          else
+            bestTx, bestTz = -tx1, -tz1
+          end
+          hasTangent = true
+        end
+      end
+    end
+    if hasTangent then
+      for k = 1, SLOT_COUNT, step do
+        local tAlign = DIR_X[k] * bestTx + DIR_Z[k] * bestTz
+        if tAlign > 0.35 and danger[k] < 0.5 then
+          interest[k] = interest[k] + tAlign * tangentBonus
+        end
+      end
+    end
+  end
+
   local wallStart = AiConfig.WALL_AVOID_START
   local wallSpan = max(1.0, AiConfig.WALL_AVOID_HARD - wallStart)
   if sx > wallStart then
@@ -1028,7 +1166,7 @@ local function apply_danger_fields(danger, step, intent, perception, aiState, sx
   end
 end
 
-local function apply_anti_stuck(aiState, sx, sz, mx, mz, now, rng, outMove)
+local function apply_anti_stuck(aiState, sx, sy, sz, mx, mz, now, rng, outMove)
   if not aiState then
     return mx, mz
   end
@@ -1056,8 +1194,21 @@ local function apply_anti_stuck(aiState, sx, sz, mx, mz, now, rng, outMove)
     if movedSq < minDistSq then
       local count = (aiState.stuckCount or 0) + 1
       aiState.stuckCount = count
-      local sign = (rng and rng.nextInt(0, 1) == 0) and 1.0 or -1.0
-      local ex, ez = rotate_xz(mx, mz, sign * AiConfig.STUCK_ESCAPE_ANGLE_RAD)
+      local ex, ez
+      local checkDist = AiConfig.STUCK_OBSTACLE_CHECK_DIST
+      local hitObs, _, nx, nz = SpatialTopology.raycast_obstacles_2d(
+        sx, sz, sx + mx * checkDist, sz + mz * checkDist, sy or 0.0, 0.9, false
+      )
+      if hitObs and (nx ~= 0.0 or nz ~= 0.0) then
+        local sign = ((aiState.orbitSign or 1) * ((count % 2 == 1) and 1 or -1))
+        local tx = -nz * sign
+        local tz = nx * sign
+        ex = tx * 0.85 + nx * 0.52
+        ez = tz * 0.85 + nz * 0.52
+      else
+        local sign = (rng and rng.nextInt(0, 1) == 0) and 1.0 or -1.0
+        ex, ez = rotate_xz(mx, mz, sign * AiConfig.STUCK_ESCAPE_ANGLE_RAD)
+      end
       local enx, enz, ok = normalize_xz(ex, ez)
       if not ok then
         enx, enz = 1.0, 0.0
@@ -1084,6 +1235,7 @@ local function compute_move_vector(bot, intent, perception, aiState, tier, lodLe
 
   local lod = lodLevel or 0
   local sx = perception.selfX or 0.0
+  local sy = perception.selfY or 0.0
   local sz = perception.selfZ or 0.0
   local rBody = (bot and bot.stats and bot.stats.bodyRadius) or Config.BODY_RADIUS
 
@@ -1108,6 +1260,18 @@ local function compute_move_vector(bot, intent, perception, aiState, tier, lodLe
     elseif sz < -wallStart and desZ < 0.0 then
       desZ = abs(desZ)
     end
+    local lookahead = AiConfig.STATIC_OBSTACLE_LOOKAHEAD
+    local pad = rBody + AiConfig.STATIC_OBSTACLE_PAD
+    if has_nearby_static_obstacle(sx, sy, sz, lookahead + pad) then
+      local hit, _, nx, nz = SpatialTopology.raycast_obstacles_2d(
+        sx, sz, sx + desX * lookahead, sz + desZ * lookahead, sy, pad, false
+      )
+      if hit and (nx ~= 0.0 or nz ~= 0.0) then
+        local sign = (aiState and aiState.orbitSign == -1) and -1.0 or 1.0
+        desX = (-nz * sign) * 0.85 + nx * 0.35
+        desZ = (nx * sign) * 0.85 + nz * 0.35
+      end
+    end
     local nx, nz, normOk = normalize_xz(desX, desZ)
     if normOk then
       move.moveX, move.moveZ = nx, nz
@@ -1126,7 +1290,7 @@ local function compute_move_vector(bot, intent, perception, aiState, tier, lodLe
     danger[k] = 0.0
   end
 
-  apply_danger_fields(danger, step, intent, perception, aiState, sx, sz, rBody)
+  apply_danger_fields(danger, interest, step, intent, perception, aiState, sx, sy, sz, rBody, desX, desZ)
 
   local sumX, sumZ = 0.0, 0.0
   local fallbackK = 1
@@ -1164,8 +1328,8 @@ local function compute_move_vector(bot, intent, perception, aiState, tier, lodLe
     end
   end
 
-  if lod == 0 and not perception.selfStunned then
-    mx, mz = apply_anti_stuck(aiState, sx, sz, mx, mz, now or 0.0, rng, move)
+  if lod <= 1 and not perception.selfStunned then
+    mx, mz = apply_anti_stuck(aiState, sx, sy, sz, mx, mz, now or 0.0, rng, move)
   end
 
   move.moveX = mx
