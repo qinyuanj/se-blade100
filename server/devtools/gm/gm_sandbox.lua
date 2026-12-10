@@ -519,7 +519,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     end
     local isSlowed = StateMatrix.is_slowed(player, now)
     local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, isSlowed)
+    player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName)
     if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
       Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
     end
@@ -533,7 +533,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.stunEnd = 0.0
     player.slowEnd = 0.0
     local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, false)
+    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
     if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
       Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
     end
@@ -565,7 +565,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
   elseif action == "clear_controls" then
     player.stunEnd = 0.0
     player.slowEnd = 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, false)
+    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
     ports.sync_player(player, now)
     ports.send_hud(player, now)
     return { ok = true }

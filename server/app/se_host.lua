@@ -433,6 +433,10 @@ function SeHost.create(rawEnv)
         cache.visible = controllerProps.visible
         char.Visible = controllerProps.visible
       end
+      if controllerProps.scale ~= nil and cache.scale ~= controllerProps.scale and char.SetScale then
+        cache.scale = controllerProps.scale
+        pcall(char.SetScale, char, controllerProps.scale, controllerProps.scale, controllerProps.scale)
+      end
       if controllerProps.fresnel and char.EnableFresnelEffect then
         local f = controllerProps.fresnel
         local col = f.color or {}

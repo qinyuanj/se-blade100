@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 
@@ -161,6 +162,90 @@ describe("Multi-Kill server runtime", function()
     end
   end)
 
+  it("derives and synchronizes enlarged Red Name geometry without changing other combat stats", function()
+    local host, runtime = new_runtime({ "attacker", "victim1", "victim2", "victim3", "victim4", "victim5" })
+    local attacker = runtime:get_player("attacker")
+    local originalBladeLength = attacker.stats.bladeLength
+    local originalWalkSpeed = attacker.stats.walkSpeed
+    local originalMaxHealth = attacker.stats.maxHealth
+
+    kill_with_stationary_blade(host, runtime, "attacker", { "victim1", "victim2", "victim3", "victim4", "victim5" })
+
+    assert.are.equal(1.5, Config.RED_NAME_SCALE)
+    assert.is_near(0.9, attacker.stats.bodyRadius, 1e-9)
+    assert.are.equal(originalBladeLength, attacker.stats.bladeLength)
+    assert.are.equal(originalWalkSpeed, attacker.stats.walkSpeed)
+    assert.are.equal(originalMaxHealth, attacker.stats.maxHealth)
+    assert.is_near(0.9, host:get_character("attacker").attrs[Config.ATTRS.BODY_RADIUS], 1e-9)
+
+    Stats.apply_upgrade(attacker, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
+    runtime:_sync_player(attacker, host.now())
+    assert.are.equal(originalBladeLength + Config.STEP_BLADE_LENGTH, attacker.stats.bladeLength)
+    assert.is_near(0.9, attacker.stats.bodyRadius, 1e-9)
+    assert.is_near(0.9, host:get_character("attacker").attrs[Config.ATTRS.BODY_RADIUS], 1e-9)
+  end)
+
+  it("applies cached Red Name scale and yields its outline to combat states before restoring on death", function()
+    local host, runtime = new_runtime({ "attacker", "victim1", "victim2", "victim3", "victim4", "victim5", "victim6", "killer" })
+    local attacker = runtime:get_player("attacker")
+    local char = host:get_character("attacker")
+    assert.are.equal(1.0, char.scale)
+    assert.are.equal(1, char.scaleWriteCount)
+
+    kill_with_stationary_blade(host, runtime, "attacker", { "victim1", "victim2", "victim3", "victim4", "victim5" })
+    assert.are.equal(1.5, char.scale)
+    assert.are.equal(2, char.scaleWriteCount)
+    assert.are.equal("leader", char.fresnel.mode)
+
+    runtime:_sync_player(attacker, host.now())
+    kill_with_stationary_blade(host, runtime, "attacker", { "victim6" })
+    assert.are.equal(2, char.scaleWriteCount)
+
+    attacker.isLeader = false
+    runtime:_sync_player(attacker, host.now())
+    assert.are.equal("red_name", char.fresnel.mode)
+    attacker.invulnerableEnd = host.now() + 5.0
+    attacker.stunEnd = host.now() + 5.0
+    attacker.slowEnd = host.now() + 5.0
+    runtime:_sync_player(attacker, host.now())
+    assert.are.equal("shield", char.fresnel.mode)
+    attacker.invulnerableEnd = 0.0
+    runtime:_sync_player(attacker, host.now())
+    assert.are.equal("stun", char.fresnel.mode)
+    attacker.stunEnd = 0.0
+    runtime:_sync_player(attacker, host.now())
+    assert.are.equal("slow", char.fresnel.mode)
+    attacker.slowEnd = 0.0
+    runtime:_sync_player(attacker, host.now())
+    assert.are.equal("red_name", char.fresnel.mode)
+    attacker.isLeader = true
+    runtime:_sync_player(attacker, host.now())
+    assert.are.equal("leader", char.fresnel.mode)
+
+    kill_with_stationary_blade(host, runtime, "killer", { "attacker" })
+    assert.are.equal(1.0, char.scale)
+    assert.are.equal(3, char.scaleWriteCount)
+    assert.is_near(0.6, attacker.stats.bodyRadius, 1e-9)
+    assert.is_near(0.6, char.attrs[Config.ATTRS.BODY_RADIUS], 1e-9)
+    assert.are.equal("none", char.fresnel.mode)
+
+    local respawned = runtime:respawn_player("attacker", Config.RESPAWN_MODE.KEEP, host.now(), { restoreSnapshot = true })
+    assert.is_true(respawned.respawned)
+    assert.are.equal(1.0, char.scale)
+    assert.are.equal(3, char.scaleWriteCount)
+    assert.is_near(0.6, attacker.stats.bodyRadius, 1e-9)
+
+    attacker.isRedName = true
+    attacker.stats = Stats.compute(attacker.permStats, attacker.runStats, false, true)
+    runtime:_sync_player(attacker, host.now())
+    assert.are.equal(1.5, char.scale)
+    assert.are.equal(4, char.scaleWriteCount)
+    runtime:on_player_leave("attacker")
+    assert.are.equal(1.0, char.scale)
+    assert.are.equal(5, char.scaleWriteCount)
+    assert.is_nil(runtime:get_player("attacker"))
+  end)
+
   it("clears Red Name on death and every respawn mode while preserving pre-death Shutdown data", function()
     local host, runtime = new_runtime({ "killer", "hero" })
     local killer = runtime:get_player("killer")
@@ -221,6 +306,8 @@ describe("Multi-Kill server runtime", function()
     assert.is_true(bot.isRedName)
     assert.are.equal(5, host:get_character(bot.userId).attrs[Config.ATTRS.KILL_STREAK])
     assert.are.equal("Bot Red", host:get_character(bot.userId).attrs[Config.ATTRS.DISPLAY_NAME])
+    assert.are.equal(1.5, host:get_character(bot.userId).scale)
+    assert.are.equal(2, host:get_character(bot.userId).scaleWriteCount)
 
     local kills = kill_events(host:get_fx_batches()[#host:get_fx_batches()], bot.userId)
     assert.are.equal(5, #kills)
@@ -237,7 +324,10 @@ describe("Multi-Kill server runtime", function()
     end
     assert.are.equal(1, promotions)
 
+    local botChar = host:get_character(bot.userId)
     assert.is_true(runtime:despawn_bot_entity(bot.userId))
+    assert.are.equal(1.0, botChar.scale)
+    assert.are.equal(3, botChar.scaleWriteCount)
     assert.are.equal(0, bot.killStreak)
     assert.is_false(bot.isRedName)
     assert.is_nil(host:get_character(bot.userId))

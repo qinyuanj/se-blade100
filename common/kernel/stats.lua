@@ -48,7 +48,7 @@ function Stats.blade_max_dur(level)
   return Config.BASE_BLADE_DUR + Config.STEP_BLADE_DUR * (clampedLv - Config.BASE_LEVEL)
 end
 
-function Stats.compute(permStats, runStats, isSlowed)
+function Stats.compute(permStats, runStats, isSlowed, isRedName)
   local perm = permStats or {}
   local run = runStats or {}
 
@@ -96,7 +96,7 @@ function Stats.compute(permStats, runStats, isSlowed)
     bladeLength = bladeLength,
     walkSpeed = walkSpeed,
     maxHealth = maxHealth,
-    bodyRadius = Config.BODY_RADIUS,
+    bodyRadius = Config.BODY_RADIUS * (isRedName == true and Config.RED_NAME_SCALE or 1.0),
   }
 end
 
@@ -173,7 +173,7 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
     isSlowed = false
   end
 
-  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed)
+  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName)
 
   if oldMaxHealth then
     local delta = player.stats.maxHealth - oldMaxHealth

@@ -21,6 +21,7 @@ local ATTR_ANCHOR_TIME = ATTRS.ANCHOR_TIME
 local ATTR_ANCHOR_THETA = ATTRS.ANCHOR_THETA
 local ATTR_OMEGA = ATTRS.OMEGA
 local ATTR_LEVEL = ATTRS.LEVEL
+local ATTR_BODY_RADIUS = ATTRS.BODY_RADIUS
 local STATE_ALIVE = Config.PLAYER_STATE.ALIVE
 local BODY_RADIUS = Config.BODY_RADIUS
 local BASE_BLADE_LENGTH = Config.BASE_BLADE_LENGTH
@@ -365,7 +366,8 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
       attrs[ATTR_IS_LEADER] == true,
       invulnerableEnd ~= nil and invulnerableEnd > now,
       stunEnd ~= nil and stunEnd > now,
-      slowEnd ~= nil and slowEnd > now
+      slowEnd ~= nil and slowEnd > now,
+      attrs[ATTRS.IS_RED_NAME] == true
     )
   end
 
@@ -432,6 +434,7 @@ function BladeRenderer:_render_player_blades(snap, now, fid)
     local px = snap.x
     local rootY = (snap.y or 0.0) + BLADE_HEIGHT_OFFSET
     local pz = snap.z
+    local bodyRadius = attrs[ATTR_BODY_RADIUS] or BODY_RADIUS
     local bladePool = self.pool
     local createBladeFn = self.host.create_blade_unit
     local slotFrames = slots.f
@@ -459,7 +462,7 @@ function BladeRenderer:_render_player_blades(snap, now, fid)
         slotFrames[slot] = fid
         updateFast(
           unit,
-          px + dirX * BODY_RADIUS, rootY, pz + dirZ * BODY_RADIUS,
+          px + dirX * bodyRadius, rootY, pz + dirZ * bodyRadius,
           dirX, dirZ,
           length, thickScale, r, g, b
         )
@@ -681,8 +684,11 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
   end
 
   local fresnelModes = self.fresnelModes
-  for uid in pairs(fresnelModes) do
+  for uid, mode in pairs(fresnelModes) do
     if seenUserFrame[uid] ~= fid then
+      if mode ~= "none" and host.apply_fresnel then
+        host.apply_fresnel(uid, "none")
+      end
       fresnelModes[uid] = nil
       seenUserFrame[uid] = nil
     end

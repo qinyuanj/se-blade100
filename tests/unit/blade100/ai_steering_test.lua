@@ -11,7 +11,7 @@ local function make_player(opts)
   opts = opts or {}
   local perm = Stats.copy_stats(opts.permStats, Config.MAX_PERM_STEPS)
   local run = Stats.copy_stats(opts.runStats)
-  local st = Stats.compute(perm, run, false)
+  local st = Stats.compute(perm, run, false, opts.isRedName == true)
   local blades = {}
   if opts.blades then
     for i = 1, #opts.blades do
@@ -37,17 +37,21 @@ local function make_player(opts)
     stunEnd = opts.stunEnd or 0.0,
     slowEnd = opts.slowEnd or 0.0,
     reforgeEnd = 0.0,
+    isRedName = opts.isRedName == true,
   }
 end
 
 local function make_snap(player, x, z, y)
-  local rOut = Config.BODY_RADIUS + (player.stats and player.stats.bladeLength or Config.BASE_BLADE_LENGTH)
+  local bodyRadius = (player.stats and player.stats.bodyRadius) or Config.BODY_RADIUS
+  local rOut = bodyRadius + (player.stats and player.stats.bladeLength or Config.BASE_BLADE_LENGTH)
   return {
     userId = player.userId,
     player = player,
     x = x or 0.0,
     y = y or Config.SPAWN_DEFAULT_Y,
     z = z or 0.0,
+    bodyRadius = bodyRadius,
+    rIn = bodyRadius,
     rOut = rOut,
   }
 end
@@ -163,6 +167,36 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     assert.are.equal(INTENT.FLEE, out.intent)
     assert.is_false(out.stop)
     assert.is_true(out.moveX < -0.5)
+  end)
+
+  it("Engage spacing includes the target effective body radius for normal and Red Name entities", function()
+    local function engage_move_x(targetIsRedName)
+      local now = 24.0
+      local bot = make_player({
+        userId = targetIsRedName and "__bot_red_target" or "__bot_normal_target",
+        runStats = { lv = 5, cnt = 3 },
+        health = 100,
+      })
+      local target = make_player({
+        userId = targetIsRedName and "red_target" or "normal_target",
+        health = 100,
+        isRedName = targetIsRedName,
+      })
+      local botSnap = make_snap(bot, 0.0, 0.0)
+      local targetSnap = make_snap(target, 3.4, 0.0)
+      targetSnap.rOut = nil
+      assert.is_near(targetIsRedName and 0.9 or 0.6, targetSnap.bodyRadius, 1e-9)
+      local world = make_world({ snaps = { botSnap, targetSnap } })
+      local aiState = ArenaBotBrain.create_state(bot.userId, "elite", "brawler", Rng.new(4701))
+      local out = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, Rng.new(4701))
+      assert.are.equal(INTENT.ENGAGE, out.intent)
+      return out.moveX
+    end
+
+    local normalMoveX = engage_move_x(false)
+    local redTargetMoveX = engage_move_x(true)
+    assert.is_true(normalMoveX > 0.0, "normal target moveX=" .. tostring(normalMoveX))
+    assert.is_true(redTargetMoveX < 0.0, "Red Name target moveX=" .. tostring(redTargetMoveX))
   end)
 
   it("防卡死脱困（Anti-Stuck）：非眩晕持续移动 1.0s 原地不动触发偏转脱困，连续第 2 次卡死触发 wantJump = true", function()

@@ -174,7 +174,8 @@ local function build_fresnel_prop(player, now)
     player.isLeader == true,
     StateMatrix.is_invulnerable(player, now),
     StateMatrix.is_stunned(player, now),
-    StateMatrix.is_slowed(player, now)
+    StateMatrix.is_slowed(player, now),
+    player.isRedName == true
   )
   return Protocol.fresnel_spec(mode)
 end
@@ -543,6 +544,7 @@ function Runtime:_sync_player(player, now)
     walkSpeed = walkSpeed,
     jumpingEnabled = canMove,
     visible = player.state == Config.PLAYER_STATE.ALIVE,
+    scale = player.isRedName == true and Config.RED_NAME_SCALE or 1.0,
     fresnel = build_fresnel_prop(player, now),
   }
   self.host.sync_player(player.userId, attrs, controllerProps)
@@ -719,7 +721,12 @@ function Runtime:despawn_bot_entity(botUid)
   local now = self.host.now()
   clear_respawn_timer(bot)
   reset_multi_kill(bot)
+  local wasRedName = bot.isRedName == true
   reset_kill_streak(bot)
+  if wasRedName then
+    bot.stats = Stats.compute(bot.permStats, bot.runStats, StateMatrix.is_slowed(bot, now), false)
+    self:_sync_player(bot, now)
+  end
   bot.deathSnapshot = nil
   bot.runStats = copy_stats(nil)
   bot.heldItem = ""
@@ -741,7 +748,12 @@ function Runtime:on_player_leave(userId)
 
   local now = self.host.now()
   reset_multi_kill(player)
+  local wasRedName = player.isRedName == true
   reset_kill_streak(player)
+  if wasRedName then
+    player.stats = Stats.compute(player.permStats, player.runStats, StateMatrix.is_slowed(player, now), false)
+    self:_sync_player(player, now)
+  end
   if player.isDummy then
     self.gmSandbox:remove_dummy(userId)
     local change = self.leaderboardStore:recompute_leader(self.players)
@@ -1123,8 +1135,9 @@ local function refresh_snapshot_stats(snap, now)
     return
   end
   local player = snap.player
-  snap.rIn = player.stats.bodyRadius
-  snap.rOut = player.stats.bodyRadius + player.stats.bladeLength
+  snap.bodyRadius = player.stats.bodyRadius
+  snap.rIn = snap.bodyRadius
+  snap.rOut = snap.bodyRadius + player.stats.bladeLength
   snap.thetaPrev = Geometry.base_angle(player.anchor, now - Config.FIXED_DT)
   snap.dTheta = player.anchor.omegaRad * Config.FIXED_DT
 end
@@ -1164,6 +1177,7 @@ local function collect_alive_blade_snapshots(players, host, now, snapList, snapB
         snap.z = pz
         snap.thetaPrev = baseAngle(anchor, tPrev)
         snap.dTheta = anchor.omegaRad * fixedDt
+        snap.bodyRadius = bodyR
         snap.rIn = bodyR
         snap.rOut = bodyR + stats.bladeLength
         list[n] = snap
@@ -1466,6 +1480,7 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
     end
     if killer ~= victim and not (opts and opts.killStreakEvents) then
       killStreakEvent = record_kill_streak(killer)
+      killer.stats = Stats.compute(killer.permStats, killer.runStats, StateMatrix.is_slowed(killer, now), killer.isRedName)
       self:_sync_player(killer, now)
     end
   end
@@ -1766,6 +1781,12 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
     else
       state.player.killStreak = state.count
       state.player.isRedName = state.isRedName
+      state.player.stats = Stats.compute(
+        state.player.permStats,
+        state.player.runStats,
+        StateMatrix.is_slowed(state.player, now),
+        state.player.isRedName
+      )
       self:_sync_player(state.player, now)
     end
   end

@@ -499,6 +499,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.SNOWBALL)
 
+    hero.blades = { 0, 0, 0, 0 }
     kill_by_pvp(host, rt, "killer", "hero")
     assert.is_near(60.0, hero.respawnRemain, 1e-6)
     assert.is_near(60.0, hero.respawnTotal, 1e-6)

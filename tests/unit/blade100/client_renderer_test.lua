@@ -143,6 +143,48 @@ describe("blade100 client pooled renderer & init", function()
     assert.are.equal(6, #units)
   end)
 
+  it("Client Bootstrap renders synchronized Red Name Blade Ring radius on fast and fallback paths", function()
+    for _, useFastPath in ipairs({ false, true }) do
+      local redSnap = make_alive_snapshot("red", 0.0, 0.0, 0.0, 0.0)
+      redSnap.attrs.B_BodyRadius = 0.9
+      local normalSnap = make_alive_snapshot("normal", 0.0, 0.0, 0.0, 0.0)
+      local cHost = make_fake_client_host({
+        start_time = 0.0,
+        snapshots = { redSnap, normalSnap },
+      })
+      if useFastPath then
+        cHost.update_blade_unit_fast = function(unit, x, y, z, dirX, dirZ, length)
+          unit.visible = true
+          unit.fastSpec = { x = x, y = y, z = z, dirX = dirX, dirZ = dirZ, length = length }
+        end
+      end
+
+      local frame
+      ClientInit.start({
+        clientHost = cHost,
+        disableCoreGui = function() end,
+        bindFrameUpdate = function(fn) frame = fn end,
+        bindRemoteEvents = function() end,
+        bindUseItem = function() end,
+      })
+      frame()
+      local units = cHost:get_created_units()
+      assert.are.equal(6, #units)
+      if useFastPath then
+        assert.is_near(0.9, units[1].fastSpec.x, 1e-9)
+        assert.is_near(3.9, units[1].fastSpec.x + units[1].fastSpec.length, 1e-9)
+        assert.is_near(0.6, units[4].fastSpec.x, 1e-9)
+        assert.is_near(3.6, units[4].fastSpec.x + units[4].fastSpec.length, 1e-9)
+      else
+        assert.is_near(0.9, units[1].lastSpec.inX, 1e-9)
+        assert.is_near(3.9, units[1].lastSpec.outX, 1e-9)
+        assert.is_near(0.6, units[4].lastSpec.inX, 1e-9)
+        assert.is_near(3.6, units[4].lastSpec.outX, 1e-9)
+      end
+      ClientInit.Destroy()
+    end
+  end)
+
   it("按同步无敌时间戳展示和熄灭金光菲涅尔，且稳态不重复调用", function()
     local cHost = make_fake_client_host({
       start_time = 1.0,
@@ -162,6 +204,63 @@ describe("blade100 client pooled renderer & init", function()
     renderer:on_frame()
     assert.are.equal(2, #calls)
     assert.are.equal("none", calls[2].mode)
+  end)
+
+  it("Client Bootstrap keeps Red Name outline below combat states and cleans it up on death and departure", function()
+    local snap = make_alive_snapshot("red", 0.0, 0.0, 0.0, 0.0)
+    snap.attrs.B_IsRedName = true
+    local cHost = make_fake_client_host({ start_time = 10.0, snapshots = { snap } })
+    local frame
+    local renderer = ClientInit.start({
+      clientHost = cHost,
+      disableCoreGui = function() end,
+      bindFrameUpdate = function(fn) frame = fn end,
+      bindRemoteEvents = function() end,
+      bindUseItem = function() end,
+    })
+    local function last_mode()
+      local calls = cHost:get_fresnel_calls()
+      return calls[#calls] and calls[#calls].mode or nil
+    end
+
+    frame()
+    assert.are.equal("red_name", last_mode())
+    snap.attrs.B_IsLeader = true
+    frame()
+    assert.are.equal("leader", last_mode())
+    snap.attrs.B_IsLeader = false
+    snap.attrs.B_SlowEnd = 15.0
+    frame()
+    assert.are.equal("slow", last_mode())
+    snap.attrs.B_StunEnd = 15.0
+    frame()
+    assert.are.equal("stun", last_mode())
+    snap.attrs.B_InvulnerableEnd = 15.0
+    frame()
+    assert.are.equal("shield", last_mode())
+
+    snap.attrs.B_InvulnerableEnd = 0.0
+    snap.attrs.B_StunEnd = 0.0
+    snap.attrs.B_SlowEnd = 0.0
+    frame()
+    assert.are.equal("red_name", last_mode())
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "other", victimId = "red", damage = 10 }, 10.0)
+    frame()
+    assert.are.equal("hit_flash", last_mode())
+    cHost:set_time(10.1)
+    frame()
+    assert.are.equal("red_name", last_mode())
+
+    snap.attrs.B_State = Config.PLAYER_STATE.DEAD
+    frame()
+    assert.are.equal("none", last_mode())
+    snap.attrs.B_State = Config.PLAYER_STATE.ALIVE
+    frame()
+    assert.are.equal("red_name", last_mode())
+    cHost:set_snapshots({})
+    frame()
+    assert.are.equal("none", last_mode())
+    ClientInit.Destroy()
   end)
 
   it("转速无缝变更时客户端刀阵渲染位置连续无跳变", function()

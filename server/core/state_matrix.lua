@@ -64,7 +64,7 @@ function StateMatrix.apply_invulnerable(player, duration, now, opts)
   local purifiedSlow = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
   player.stunEnd = 0.0
   player.slowEnd = 0.0
-  player.stats = Stats.compute(player.permStats, player.runStats, false)
+  player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
   return {
     applied = true,
     invulnerableEnd = player.invulnerableEnd,
@@ -146,7 +146,7 @@ function StateMatrix.apply_slow(player, duration, now)
   local tNow = now or 0.0
   local dur = duration or Config.SNOWBALL_DURATION
   player.slowEnd = math.max(player.slowEnd or 0.0, tNow + dur)
-  player.stats = Stats.compute(player.permStats, player.runStats, true)
+  player.stats = Stats.compute(player.permStats, player.runStats, true, player.isRedName)
   return { applied = true, slowEnd = player.slowEnd, walkSpeed = player.stats.walkSpeed }
 end
 
@@ -179,7 +179,7 @@ function StateMatrix.effective_walk_speed(player, now)
     return 0.0
   end
   local isSlowed = StateMatrix.is_slowed(player, now)
-  return Stats.compute(player.permStats, player.runStats, isSlowed).walkSpeed
+  return Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName).walkSpeed
 end
 
 function StateMatrix.can_use_held_item(player, now)
@@ -208,7 +208,7 @@ function StateMatrix.enter_dead_state(player)
   player.stunEnd = 0.0
   player.slowEnd = 0.0
   player.reforgeEnd = 0.0
-  player.stats = Stats.compute(player.permStats, player.runStats, false)
+  player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
   return true
 end
 
@@ -248,7 +248,7 @@ function StateMatrix.step_timers(player, now)
     changed = true
   end
   if slowExpired then
-    player.stats = Stats.compute(player.permStats, player.runStats, false)
+    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
   end
   return changed
 end
