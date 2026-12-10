@@ -235,12 +235,11 @@ function UiLayout.Compute(sw, sh)
   local respawnSafeSide = isWide and (sw * 0.055) or (sw * 0.025)
   local availRespawnW = math.max(1, sw - 2 * respawnSafeSide)
   local respawnModalW = math.min(availRespawnW, 1760 * scale)
-  -- 主内容区顶缘避让顶部原生返回/日志与警示栏，底部留出 safeBottom，暗幕 scrim 仍铺满全屏
-  local maxRespawnH = math.max(1, sh - 2 * safeBottom)
-  local respawnBottom = math.min(safeBottom, math.max(0, sh * 0.1))
-  local respawnTop = math.max(respawnBottom + 1, topSafeY)
-  local respawnModalH = math.max(1, respawnTop - respawnBottom)
-  local respawnCenterY = (respawnTop + respawnBottom) * 0.5
+  -- 主内容区严格水平垂直居中（modalCenter.y = sh * 0.5），对称半高受左上/顶部原生 CoreGui 与底安全区约束，暗幕 scrim 仍铺满全屏
+  local respawnCenterY = sh * 0.5
+  local safeHalfH = math.min(topLeftSafeY - respawnCenterY, respawnCenterY - safeBottom)
+  local maxHalfH = (safeHalfH >= 120) and safeHalfH or math.max(1, safeHalfH)
+  local respawnModalH = math.max(1, 2 * maxHalfH)
   local respawnPad = math.min(24 * scale, respawnModalW * 0.04, respawnModalH * 0.04)
   local respawnGap = math.min(16 * scale, respawnModalH * 0.03)
   local innerRespawnH = math.max(3, respawnModalH - 2 * respawnPad - 2 * respawnGap)
@@ -320,12 +319,13 @@ function UiLayout.Compute(sw, sh)
     },
   }
 
+  local lbSafeH = math.max(1, sh - 2 * safeBottom)
   local lbAvailW = math.max(1, sw - 2 * safeX - math.min(32 * scale, safeInnerW * 0.1))
   local lbCenteredHalfH = math.min(topSafeY - sh * 0.5, sh * 0.5 - safeBottom)
-  local lbAvailH = lbCenteredHalfH > 0 and (2 * lbCenteredHalfH) or maxRespawnH
+  local lbAvailH = lbCenteredHalfH > 0 and (2 * lbCenteredHalfH) or lbSafeH
   local leaderboard = {
     modalW  = math.max(1, math.min(1120 * scale, lbAvailW, safeInnerW)),
-    modalH  = math.max(1, math.min(840 * scale, sh * 0.88, maxRespawnH, lbAvailH)),
+    modalH  = math.max(1, math.min(840 * scale, sh * 0.88, lbSafeH, lbAvailH)),
     tabBarH = 60 * scale,
     rowH    = 54 * scale,
   }
@@ -415,7 +415,7 @@ function UiLayout.Compute(sw, sh)
   }
 end
 
-local function push_out_bottom_corner(px, py, cx, cy, edgeX, edgeY, boundX, boundY, isLeftCorner)
+local function push_out_corner_rect(px, py, cx, cy, edgeX, edgeY, boundX, boundY, isLeftCorner, isBottomCorner)
   local vx = edgeX - cx
   local vy = edgeY - cy
   local bestT = math.huge
@@ -424,13 +424,13 @@ local function push_out_bottom_corner(px, py, cx, cy, edgeX, edgeY, boundX, boun
     local tx = (boundX - cx) / vx
     if tx > 0 then
       local iy = cy + vy * tx
-      if iy <= boundY + 1e-5 then
+      if (isBottomCorner and iy <= boundY + 1e-5) or ((not isBottomCorner) and iy >= boundY - 1e-5) then
         bestT = math.min(bestT, tx)
       end
     end
   end
 
-  if vy < -1e-5 then
+  if (isBottomCorner and vy < -1e-5) or ((not isBottomCorner) and vy > 1e-5) then
     local ty = (boundY - cy) / vy
     if ty > 0 then
       local ix = cx + vx * ty
@@ -445,44 +445,7 @@ local function push_out_bottom_corner(px, py, cx, cy, edgeX, edgeY, boundX, boun
   end
 
   local dx = isLeftCorner and (boundX - px) or (px - boundX)
-  local dy = boundY - py
-  if dx < dy then
-    return boundX, py
-  end
-  return px, boundY
-end
-
-local function push_out_top_left_corner(px, py, cx, cy, edgeX, edgeY, boundX, boundY)
-  local vx = edgeX - cx
-  local vy = edgeY - cy
-  local bestT = math.huge
-
-  if vx < -1e-5 then
-    local tx = (boundX - cx) / vx
-    if tx > 0 then
-      local iy = cy + vy * tx
-      if iy >= boundY - 1e-5 then
-        bestT = math.min(bestT, tx)
-      end
-    end
-  end
-
-  if vy > 1e-5 then
-    local ty = (boundY - cy) / vy
-    if ty > 0 then
-      local ix = cx + vx * ty
-      if ix <= boundX + 1e-5 then
-        bestT = math.min(bestT, ty)
-      end
-    end
-  end
-
-  if bestT < math.huge then
-    return cx + vx * bestT, cy + vy * bestT
-  end
-
-  local dx = boundX - px
-  local dy = py - boundY
+  local dy = isBottomCorner and (boundY - py) or (py - boundY)
   if dx < dy then
     return boundX, py
   end
@@ -530,7 +493,7 @@ function UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
     local joyRight = joy.x2 + margin
     local joyTop = joy.y2 + margin
     if x < joyRight and y < joyTop then
-      x, y = push_out_bottom_corner(x, y, cx, cy, rawX, rawY, joyRight, joyTop, true)
+      x, y = push_out_corner_rect(x, y, cx, cy, rawX, rawY, joyRight, joyTop, true, true)
     end
   end
 
@@ -539,7 +502,7 @@ function UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
     local jumpLeft = jump.x1 - margin
     local jumpTop = jump.y2 + margin
     if x > jumpLeft and y < jumpTop then
-      x, y = push_out_bottom_corner(x, y, cx, cy, rawX, rawY, jumpLeft, jumpTop, false)
+      x, y = push_out_corner_rect(x, y, cx, cy, rawX, rawY, jumpLeft, jumpTop, false, true)
     end
   end
 
@@ -548,7 +511,7 @@ function UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
     local tlRight = topLeft.x2 + margin
     local tlBottom = topLeft.y1 - margin
     if tlBottom > minY and tlRight < maxX and x < tlRight and y > tlBottom then
-      x, y = push_out_top_left_corner(x, y, cx, cy, rawX, rawY, tlRight, tlBottom)
+      x, y = push_out_corner_rect(x, y, cx, cy, rawX, rawY, tlRight, tlBottom, true, false)
     end
   end
 

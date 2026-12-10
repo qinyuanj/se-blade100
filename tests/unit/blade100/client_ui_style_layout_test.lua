@@ -679,4 +679,61 @@ describe("blade100 client UiLayout", function()
       assert.is_near(176, l.respawn.bottomSection.h, 1e-4)
     end
   end)
+
+  it("UiStyle.RelayoutColorBtn 与 UiStyle.RelayoutLabel 统一更新几何与字号并支持可选缓存脏检查", function()
+    assert.is_function(UiStyle.RelayoutColorBtn)
+    assert.is_function(UiStyle.RelayoutLabel)
+    local api = {
+      Vector2 = {
+        New = function(x, y) return { x = x, y = y } end,
+      },
+    }
+    local writes = { Position = 0, Size = 0, FontSize = 0 }
+    local function mk_tracked()
+      local raw = {}
+      return setmetatable({}, {
+        __index = raw,
+        __newindex = function(_, k, v)
+          raw[k] = v
+          if writes[k] ~= nil then
+            writes[k] = writes[k] + 1
+          end
+        end,
+      })
+    end
+    local lbl = mk_tracked()
+    local cache = {}
+    UiStyle.RelayoutLabel(lbl, 100, 50, 200, 40, 22.4, cache, "lbl1", api)
+    assert.are.equal(100, lbl.Position.x)
+    assert.are.equal(50, lbl.Position.y)
+    assert.are.equal(200, lbl.Size.x)
+    assert.are.equal(40, lbl.Size.y)
+    assert.are.equal(22, lbl.FontSize)
+    assert.are.equal(1, writes.Position)
+    assert.are.equal(1, writes.Size)
+    assert.are.equal(1, writes.FontSize)
+
+    -- 相同值命中缓存不重复写
+    UiStyle.RelayoutLabel(lbl, 100, 50, 200, 40, 22.1, cache, "lbl1", api)
+    assert.are.equal(1, writes.Position)
+    assert.are.equal(1, writes.Size)
+    assert.are.equal(1, writes.FontSize)
+
+    -- ColorBtn 同步更新 root 与 label
+    local btn = { root = mk_tracked(), label = mk_tracked() }
+    UiStyle.RelayoutColorBtn(btn, 300, 80, 160, 48, 19.6, nil, nil, api)
+    assert.are.equal(300, btn.root.Position.x)
+    assert.are.equal(80, btn.root.Position.y)
+    assert.are.equal(160, btn.root.Size.x)
+    assert.are.equal(48, btn.root.Size.y)
+    assert.are.equal(80, btn.label.Position.x)
+    assert.are.equal(24, btn.label.Position.y)
+    assert.are.equal(160, btn.label.Size.x)
+    assert.are.equal(48, btn.label.Size.y)
+    assert.are.equal(20, btn.label.FontSize)
+
+    -- nil 句柄安全无报错
+    UiStyle.RelayoutLabel(nil, 1, 2, 3, 4, 14, cache, "nilLbl", api)
+    UiStyle.RelayoutColorBtn(nil, 1, 2, 3, 4, 14, cache, "nilBtn", api)
+  end)
 end)

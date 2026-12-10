@@ -336,14 +336,16 @@ local function assert_respawn_geometry(fx, sw, sh, tag, checkStrictNoOverlap)
   assert.is_near(sw, scrimRect.x2, 1e-2, tag .. " scrim.x2")
   assert.is_near(sh, scrimRect.y2, 1e-2, tag .. " scrim.y2")
 
-  -- 2) 主面板水平居中、纵向避让顶部原生栏与底安全区、受 1760*scale 上限与左右安全边约束
+  -- 2) 主面板水平垂直居中、纵向避让左上/顶部原生栏与底安全区、受 1760*scale 上限与左右安全边约束
   local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
   assert.is_near(layout.respawn.modalCenter.x, panelRect.cx, 1e-2, tag .. " panel.cx")
+  assert.is_near(sh * 0.5, panelRect.cy, 1e-2, tag .. " panel.cy centered")
   assert.is_near(layout.respawn.modalCenter.y, panelRect.cy, 1e-2, tag .. " panel.cy")
   assert.is_near(layout.respawn.modalW, panelRect.w, 1e-2, tag .. " panel.w")
   assert.is_near(layout.respawn.modalH, panelRect.h, 1e-2, tag .. " panel.h")
   assert.is_true(panelRect.w <= 1760 * layout.scale + 1e-2, tag .. " max width cap")
   assert.is_true(panelRect.y2 <= layout.topSafeY + 1e-2, tag .. " panel top must clear topSafeY")
+  assert.is_true(panelRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " panel top must clear topLeftSafeY")
   assert_inside(panelRect, screenRect, tag .. " panel in screen")
   if checkStrictNoOverlap then
     assert.is_true(panelRect.x1 >= layout.respawn.safeSide - 1e-2, tag .. " left safeSide")

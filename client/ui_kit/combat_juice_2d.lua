@@ -740,7 +740,4 @@ function CombatJuice2D:Relayout(newLayout)
   return true
 end
 
-CombatJuice2D.relayout = CombatJuice2D.Relayout
-CombatJuice2D.apply_layout = CombatJuice2D.Relayout
-
 return CombatJuice2D

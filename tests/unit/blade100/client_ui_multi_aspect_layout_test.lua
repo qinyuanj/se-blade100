@@ -172,6 +172,9 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
       assert.is_true(r.modalW <= 1760 * l.scale + 1e-5, item.label .. " modalW 超过 1760*scale 上限")
       assert.is_true(r.modalW <= item.sw - 2 * l.safeX + 1e-5, item.label .. " modalW 越出左右安全区")
       assert.is_true(r.modalH <= item.sh + 1e-5, item.label .. " modalH 越出屏高")
+      assert.is_near(item.sh * 0.5, r.modalCenter.y, 1e-5, item.label .. " 复活商城须严格垂直居中")
+      local modalTop = r.modalCenter.y + r.modalH * 0.5
+      assert.is_true(modalTop <= l.topLeftSafeY + 1e-5, item.label .. " 复活商城顶缘须避开左上原生 CoreGui")
       assert.is_near(r.modalW, r.leftColW + r.rightColW + 2 * r.pad + r.colGap, 1e-6, item.label .. " modalW 恒等式")
       assert.is_true(r.leftColW > 0 and r.rightColW > 0, item.label .. " CTA 宽度须为正")
       assert.is_true(r.topSection.h > 0 and r.midSection.h > 0 and r.bottomSection.h > 0, item.label .. " 三段高度须为正")
@@ -303,7 +306,7 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     end
   end)
 
-  it("EuiPrimitives 脏检查写助手 set_size / set_font_size / set_scale 去重、精度与非法值拦截", function()
+  it("EuiPrimitives 脏检查写助手 set_size / set_font_size 去重、精度与非法值拦截", function()
     local api = {
       Vector2 = {
         New = function(x, y)
@@ -311,7 +314,7 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
         end,
       },
     }
-    local writes = { Size = 0, FontSize = 0, Scale = 0 }
+    local writes = { Size = 0, FontSize = 0 }
     local raw = {}
     local node = setmetatable({}, {
       __index = raw,
@@ -326,7 +329,7 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
 
     assert.is_function(EuiPrimitives.set_size)
     assert.is_function(EuiPrimitives.set_font_size)
-    assert.is_function(EuiPrimitives.set_scale)
+    assert.is_nil(EuiPrimitives.set_scale)
 
     -- set_size: 首次写入 -> 重复/亚像素跳过 -> 超阈值更新 -> 非法值拦截
     assert.is_true(EuiPrimitives.set_size(cache, "sz", node, 320, 120, api))
@@ -362,23 +365,5 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     assert.is_false(EuiPrimitives.set_font_size(cache, "fs", node, -5))
     assert.is_false(EuiPrimitives.set_font_size(cache, "fs", node, math.huge))
     assert.are.equal(2, writes.FontSize)
-
-    -- set_scale: 支持 (sx, sy) 与等比简写 (sx, nil) + 去重 + 非法值拦截
-    assert.is_true(EuiPrimitives.set_scale(cache, "sc", node, 0.833, nil, api))
-    assert.are.equal(1, writes.Scale)
-    assert.is_near(0.833, node.Scale.x, 1e-6)
-    assert.is_near(0.833, node.Scale.y, 1e-6)
-
-    assert.is_false(EuiPrimitives.set_scale(cache, "sc", node, 0.8334, 0.8328, api))
-    assert.are.equal(1, writes.Scale)
-
-    assert.is_true(EuiPrimitives.set_scale(cache, "sc", node, 1.0, 0.9, api))
-    assert.are.equal(2, writes.Scale)
-    assert.is_near(1.0, node.Scale.x, 1e-6)
-    assert.is_near(0.9, node.Scale.y, 1e-6)
-
-    assert.is_false(EuiPrimitives.set_scale(cache, "sc", node, 0 / 0, 1.0, api))
-    assert.is_false(EuiPrimitives.set_scale(cache, "sc", node, 1.0, "bad", api))
-    assert.are.equal(2, writes.Scale)
   end)
 end)

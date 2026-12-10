@@ -397,25 +397,4 @@ function EuiPrimitives.set_font_size(cache, key, node, size)
   return false
 end
 
-function EuiPrimitives.set_scale(cache, key, node, sx, sy, api)
-  local effSy = (sy == nil) and sx or sy
-  if not node or not EuiPrimitives.is_finite_number(sx) or not EuiPrimitives.is_finite_number(effSy) then
-    return false
-  end
-  local prev = cache and cache[key] or nil
-  if not prev then
-    if cache then
-      cache[key] = { x = sx, y = effSy }
-    end
-    node.Scale = UiStyle.ToVector2(api, sx, effSy)
-    return true
-  elseif abs(sx - prev.x) > 1e-3 or abs(effSy - prev.y) > 1e-3 then
-    prev.x = sx
-    prev.y = effSy
-    node.Scale = UiStyle.ToVector2(api, sx, effSy)
-    return true
-  end
-  return false
-end
-
 return EuiPrimitives

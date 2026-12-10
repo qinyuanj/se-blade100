@@ -26,6 +26,7 @@ local safe_get = SeWorldAdapter.safe_get
 local get_service_safe = SeWorldAdapter.get_service_safe
 local get_eui_manager = SeWorldAdapter.get_eui_manager
 local get_eui_root = SeWorldAdapter.get_eui_root
+local poll_viewport_size = SeWorldAdapter.poll_viewport_size
 local get_viewport_size = SeWorldAdapter.get_viewport_size
 local is_object_like = SeWorldAdapter.is_object_like
 local disconnect_handle = SeWorldAdapter.disconnect_handle
@@ -35,47 +36,6 @@ local resolve_is_studio = SeWorldAdapter.resolve_is_studio
 local _activeSession = nil
 
 local RELAYOUT_MIN_DELTA_PX = 2.0
-
-local function is_valid_viewport_dim(v)
-  return type(v) == "number" and v > 0 and v == v and v < math.huge
-end
-
-local function read_vec2_finite_positive(v)
-  if v == nil then
-    return nil, nil
-  end
-  local ok, x, y = pcall(function()
-    return v.x or v.X, v.y or v.Y
-  end)
-  if ok and is_valid_viewport_dim(x) and is_valid_viewport_dim(y) then
-    return x, y
-  end
-  return nil, nil
-end
-
-local function poll_viewport_size(e)
-  local em = get_eui_manager(e)
-  if em and em.GetDeviceResolution then
-    local okRes, res = pcall(em.GetDeviceResolution, em)
-    if okRes and res ~= nil then
-      return read_vec2_finite_positive(res)
-    end
-  end
-  local g = e and e.game
-  local cs = get_service_safe(g, "CameraService")
-  if cs then
-    local w, h = read_vec2_finite_positive(safe_get(cs, "ViewportSize"))
-    if w and h then
-      return w, h
-    end
-    local cam = safe_get(cs, "LiveCamera") or safe_get(cs, "MainCamera")
-    w, h = read_vec2_finite_positive(safe_get(cam, "ViewportSize"))
-    if w and h then
-      return w, h
-    end
-  end
-  return nil, nil
-end
 
 local function timer_tenths(v)
   if type(v) ~= "number" or v <= 1e-9 then
@@ -268,7 +228,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     end
     lastViewportW = nw
     lastViewportH = nh
-    local layout = UiLeaderboardView.ComputeLayout(nw, nh)
+    local layout = UiHudView.ComputeLayout(nw, nh)
     dispatch_view_layout("HudView", hudView, layout)
     dispatch_view_layout("RespawnView", respawnView, layout)
     dispatch_view_layout("LeaderboardView", leaderboardView, layout)
