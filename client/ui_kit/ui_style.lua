@@ -373,7 +373,7 @@ function UiStyle.FormatIceBreakTip(ev)
     return nil
   end
   if ev.overflow then
-    return string.format("属性已满：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
+    return string.format("属性已满：修复 1 把刀 + 回复 %d 生命", to_int_heal(ev.healAmount))
   end
   local kind = ev.rewardKind
   if kind == "held" then
@@ -396,7 +396,7 @@ function UiStyle.FormatLootPickupTip(ev)
     return nil
   end
   if ev.overflow then
-    return string.format("属性已满：全刀修复 + 回复 %d 生命", to_int_heal(ev.healAmount))
+    return string.format("属性已满：修复 1 把刀 + 回复 %d 生命", to_int_heal(ev.healAmount))
   end
   local kind = ev.rewardKind
   if kind == "held" then

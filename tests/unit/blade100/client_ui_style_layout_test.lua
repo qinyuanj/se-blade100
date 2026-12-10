@@ -199,8 +199,8 @@ describe("blade100 client UiStyle", function()
     assert.are.equal(255, S.BORDER_WARM_COLOR.a)
     assert.are.equal("被震撼弹眩晕", UiStyle.CONTROL_TIPS.stun)
     assert.are.equal("被冰雪球减速", UiStyle.CONTROL_TIPS.slow)
-    assert.are.equal("属性已满：全刀修复 + 回复 26 生命", UiStyle.FormatIceBreakTip({ overflow = true, healAmount = 26 }))
-    assert.are.equal("属性已满：全刀修复 + 回复 30 生命", UiStyle.FormatLootPickupTip({ overflow = true, healAmount = 30 }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 26 生命", UiStyle.FormatIceBreakTip({ overflow = true, healAmount = 26 }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", UiStyle.FormatLootPickupTip({ overflow = true, healAmount = 30 }))
 
     local expectedFonts = {
       FONT_HERO     = 52,

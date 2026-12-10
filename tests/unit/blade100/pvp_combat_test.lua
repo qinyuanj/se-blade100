@@ -636,7 +636,8 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.HEAL_ALL, host.now())
     rt:_sync_player(p1, host.now())
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
-    assert.are.equal(3, char1.attrs.B_Mask)
+    assert.are.equal(1, char1.attrs.B_Mask)
+    assert.same({ 10, 0 }, p1.blades)
 
     host:tick_frames(rt, 80, 1 / 30)
     p1.blades = { 10, 0 }
@@ -715,7 +716,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     assert.are.equal(0, count_map(host:get_world_drops()))
   end)
 
-  it("0 刀玩家度过防瞬吸后本体圆触碰拾取掉落物取消重铸并回满全刀，刀锋不吸取且满上限转化 +30 HP", function()
+  it("0 刀玩家度过防瞬吸后本体圆触碰拾取掉落物取消重铸并恢复 1 把满耐久刀，刀锋不吸取且满上限转化 +30 HP", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host)
 
@@ -752,9 +753,9 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
 
     assert.are.equal(0, count_map(host:get_world_drops()))
     assert.are.equal(2, picker.stats.bladeLevel)
-    assert.same({ 20, 20 }, picker.blades)
+    assert.same({ 20, 0 }, picker.blades)
     assert.are.equal(0.0, picker.reforgeEnd)
-    assert.are.equal(3, host:get_character("picker").attrs.B_Mask)
+    assert.are.equal(1, host:get_character("picker").attrs.B_Mask)
 
     for _ = 1, 9 do
       Stats.apply_upgrade(picker, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
