@@ -446,6 +446,43 @@ local function push_out_bottom_corner(px, py, cx, cy, edgeX, edgeY, boundX, boun
   return px, boundY
 end
 
+local function push_out_top_left_corner(px, py, cx, cy, edgeX, edgeY, boundX, boundY)
+  local vx = edgeX - cx
+  local vy = edgeY - cy
+  local bestT = math.huge
+
+  if vx < -1e-5 then
+    local tx = (boundX - cx) / vx
+    if tx > 0 then
+      local iy = cy + vy * tx
+      if iy >= boundY - 1e-5 then
+        bestT = math.min(bestT, tx)
+      end
+    end
+  end
+
+  if vy > 1e-5 then
+    local ty = (boundY - cy) / vy
+    if ty > 0 then
+      local ix = cx + vx * ty
+      if ix <= boundX + 1e-5 then
+        bestT = math.min(bestT, ty)
+      end
+    end
+  end
+
+  if bestT < math.huge then
+    return cx + vx * bestT, cy + vy * bestT
+  end
+
+  local dx = boundX - px
+  local dy = py - boundY
+  if dx < dy then
+    return boundX, py
+  end
+  return px, boundY
+end
+
 ---将榜首追踪箭边缘坐标裁剪出顶部系统栏、左右刘海、左下摇杆及右下跳跃键热区
 ---@param edgeX number 原始边缘 X（左下角原点）
 ---@param edgeY number 原始边缘 Y（左下角原点）
@@ -497,6 +534,15 @@ function UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
     local jumpTop = jump.y2 + margin
     if x > jumpLeft and y < jumpTop then
       x, y = push_out_bottom_corner(x, y, cx, cy, rawX, rawY, jumpLeft, jumpTop, false)
+    end
+  end
+
+  local topLeft = layout.zones and layout.zones.topLeftSys
+  if topLeft then
+    local tlRight = topLeft.x2 + margin
+    local tlBottom = topLeft.y1 - margin
+    if tlBottom > minY and tlRight < maxX and x < tlRight and y > tlBottom then
+      x, y = push_out_top_left_corner(x, y, cx, cy, rawX, rawY, tlRight, tlBottom)
     end
   end
 

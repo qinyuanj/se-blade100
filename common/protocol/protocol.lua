@@ -691,7 +691,8 @@ function Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
 
   local normX, normY = clamp_ray_to_rect(svx, svy, 1.0, 1.0)
   local offX, offY = clamp_ray_to_rect(svx, svy, halfW, halfH)
-  local screenAngleDeg = math.deg(atan2(svy, svx))
+  -- EUI 坐标系原点在左下（+Y 向上），SE 节点 Rotation 正值为顺时针（0° 朝右），故对 svy 取反
+  local screenAngleDeg = math.deg(atan2(svy == 0 and 0 or -svy, svx))
 
   return {
     visible = true,
@@ -706,6 +707,8 @@ function Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
     normY = normY,
     edgeX = w * 0.5 + offX,
     edgeY = h * 0.5 + offY,
+    viewportWidth = w,
+    viewportHeight = h,
     leaderUserId = leaderInfo.userId,
   }
 end

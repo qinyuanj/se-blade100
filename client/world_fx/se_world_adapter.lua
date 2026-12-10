@@ -177,17 +177,53 @@ function SeWorldAdapter.get_eui_root(e)
   return ok and root or nil
 end
 
+local function is_finite_number(v)
+  return type(v) == "number" and v == v and v > -math.huge and v < math.huge
+end
+
+local function read_xy_props(v)
+  return v.x or v.X, v.y or v.Y
+end
+
+local function read_xyz_props(v)
+  return v.x or v.X, v.y or v.Y, v.z or v.Z
+end
+
+local function call_get_device_resolution(em)
+  return em:GetDeviceResolution()
+end
+
 local function read_vec2_positive(v)
   if not v then
     return nil, nil
   end
-  local ok, x, y = pcall(function()
-    return v.x or v.X, v.y or v.Y
-  end)
-  if ok and type(x) == "number" and type(y) == "number" and x > 0 and y > 0 then
+  local ok, x, y = pcall(read_xy_props, v)
+  if ok and is_finite_number(x) and is_finite_number(y) and x > 0 and y > 0 then
     return x, y
   end
   return nil, nil
+end
+
+local function read_vec2_finite(v)
+  if not v then
+    return nil, nil
+  end
+  local ok, x, y = pcall(read_xy_props, v)
+  if ok and is_finite_number(x) and is_finite_number(y) then
+    return x, y
+  end
+  return nil, nil
+end
+
+local function read_vec3_finite(v)
+  if not v then
+    return nil, nil, nil
+  end
+  local ok, x, y, z = pcall(read_xyz_props, v)
+  if ok and is_finite_number(x) and is_finite_number(y) then
+    return x, y, is_finite_number(z) and z or 1.0
+  end
+  return nil, nil, nil
 end
 
 function SeWorldAdapter.get_viewport_size(e)
@@ -363,6 +399,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
   local CameraService = get_service_safe(g, "CameraService")
+  local UserInputService = get_service_safe(g, "UserInputService")
   local SceneGui = get_service_safe(g, "SceneGui")
 
   local isStudioFlag = (isStudio == true)
@@ -1322,6 +1359,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return list
   end
 
+  local vec2New = e.Vector2 and e.Vector2.New or nil
   local vec3New = e.Vector3 and e.Vector3.New or nil
   local color3FromRGB = e.Color3 and e.Color3.FromRGB or nil
   local cframeLib = e.CFrame
@@ -1800,6 +1838,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   local leaderScreenPointBuf = { x = 0.0, y = 0.0, z = 0.0 }
+  local leaderScreenInputBuf = { x = 0.0, y = 0.0 }
   local leaderViewParamsBuf = {
     localUserId = nil,
     viewportWidth = DEFAULT_VIEWPORT_W,
@@ -1807,22 +1846,76 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     screenPoint = nil,
   }
 
-  local function read_cached_viewport_size()
-    if CameraService then
-      local vs
-      if type(CameraService) == "table" and getmetatable(CameraService) == nil then
-        vs = CameraService.ViewportSize
-      else
-        vs = safe_get(CameraService, "ViewportSize")
+  local function read_camera_viewport_size()
+    if not CameraService then
+      return nil, nil
+    end
+    local vs
+    if type(CameraService) == "table" and getmetatable(CameraService) == nil then
+      vs = CameraService.ViewportSize
+    else
+      vs = safe_get(CameraService, "ViewportSize")
+    end
+    local w, h = read_vec2_positive(vs)
+    if w and h then
+      return w, h
+    end
+    local cam = safe_get(CameraService, "LiveCamera") or safe_get(CameraService, "MainCamera")
+    if cam then
+      w, h = read_vec2_positive(safe_get(cam, "ViewportSize"))
+      if w and h then
+        return w, h
       end
-      if vs then
-        local w, h = vs.x or vs.X, vs.y or vs.Y
-        if type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
+    end
+    return nil, nil
+  end
+
+  local function read_ui_canvas_size(camW, camH)
+    local em = SeWorldAdapter.get_eui_manager(e)
+    local getResFn = em and safe_get(em, "GetDeviceResolution") or nil
+    if type(getResFn) == "function" then
+      local okRes, res = pcall(call_get_device_resolution, em)
+      if okRes then
+        local w, h = read_vec2_positive(res)
+        if w and h then
           return w, h
         end
       end
     end
-    return SeWorldAdapter.get_viewport_size(e)
+    if camW and camH then
+      return camW, camH
+    end
+    return DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H
+  end
+
+  local function convert_screen_to_ui(sx, sy, uiW, uiH, vpW, vpH)
+    if UserInputService then
+      local convertFn = (type(UserInputService) == "table" and getmetatable(UserInputService) == nil)
+        and UserInputService.ConvertScreenToUIPosition
+        or safe_get(UserInputService, "ConvertScreenToUIPosition")
+      if type(convertFn) == "function" then
+        local arg
+        if vec2New then
+          arg = vec2New(sx, sy)
+        else
+          leaderScreenInputBuf.x = sx
+          leaderScreenInputBuf.y = sy
+          arg = leaderScreenInputBuf
+        end
+        local okUi, uiPos = pcall(convertFn, UserInputService, arg)
+        if okUi and uiPos ~= nil then
+          local ux, uy = read_vec2_finite(uiPos)
+          if ux and uy then
+            return ux, uy
+          end
+        end
+      end
+    end
+    -- #52 实机等价兜底：屏幕物理像素（左上原点，+Y 向下）-> EUI 逻辑画布（左下原点，+Y 向上）
+    if vpW and vpH and vpW > 0 and vpH > 0 then
+      return sx * (uiW / vpW), (vpH - sy) * (uiH / vpH)
+    end
+    return sx, uiH - sy
   end
 
   function host.get_leader_view_params(leaderInfo)
@@ -1830,7 +1923,8 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       return nil
     end
     local lp = Players and Players.LocalPlayer
-    local vw, vh = read_cached_viewport_size()
+    local camW, camH = read_camera_viewport_size()
+    local uiW, uiH = read_ui_canvas_size(camW, camH)
     local screenPoint = nil
     if CameraService and CameraService.WorldToScreenPoint and vec3New then
       local okSp, sp = pcall(
@@ -1838,16 +1932,20 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         CameraService,
         vec3New(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z)
       )
-      if okSp and sp then
-        leaderScreenPointBuf.x = sp.x
-        leaderScreenPointBuf.y = sp.y
-        leaderScreenPointBuf.z = sp.z
-        screenPoint = leaderScreenPointBuf
+      if okSp and sp ~= nil then
+        local sx, sy, sz = read_vec3_finite(sp)
+        if sx and sy then
+          local ux, uy = convert_screen_to_ui(sx, sy, uiW, uiH, camW, camH)
+          leaderScreenPointBuf.x = ux
+          leaderScreenPointBuf.y = uy
+          leaderScreenPointBuf.z = sz
+          screenPoint = leaderScreenPointBuf
+        end
       end
     end
     leaderViewParamsBuf.localUserId = (lp and lp.UserId) or host.localUserId
-    leaderViewParamsBuf.viewportWidth = vw
-    leaderViewParamsBuf.viewportHeight = vh
+    leaderViewParamsBuf.viewportWidth = uiW
+    leaderViewParamsBuf.viewportHeight = uiH
     leaderViewParamsBuf.screenPoint = screenPoint
     return leaderViewParamsBuf
   end
