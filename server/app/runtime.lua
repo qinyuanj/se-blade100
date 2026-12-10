@@ -1,6 +1,7 @@
 local Kernel = require("common.kernel.api")
 local Config = Kernel.Config
 local Geometry = Kernel.Geometry
+local SpatialTopology = Kernel.SpatialTopology
 local Stats = Kernel.Stats
 local Protocol = require("common.protocol.api").Protocol
 local ServerCore = require("server.core.api")
@@ -1330,6 +1331,9 @@ function Runtime:_resolve_drop_ground_y(x, y, z)
     if hit and type(hit.y) == "number" then
       return hit.y
     end
+  end
+  if y ~= nil and y >= (SpatialTopology.L1_Y - 0.5) then
+    return SpatialTopology.get_floor_y(y)
   end
   return Config.DROP_GROUND_FALLBACK_Y
 end

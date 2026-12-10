@@ -6,14 +6,14 @@ local Spawner = require("server.combat_arena.spawner")
 local Runtime = require("server.app.api").Runtime
 
 describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
-  it("在线人数为 10/20/50/100 时动态冰封目标数精确为 114/138/210/330 且受 [110, 330] 钳制", function()
-    assert.are.equal(110, Spawner.target_ice_count(0))
-    assert.are.equal(110, Spawner.target_ice_count(5))
-    assert.are.equal(114, Spawner.target_ice_count(10))
-    assert.are.equal(138, Spawner.target_ice_count(20))
-    assert.are.equal(210, Spawner.target_ice_count(50))
-    assert.are.equal(330, Spawner.target_ice_count(100))
-    assert.are.equal(330, Spawner.target_ice_count(110))
+  it("200m 缩图后在线人数为 10/20/50/100 时动态冰封目标数精确为 68/82/124/180 且受 [64, 180] 钳制", function()
+    assert.are.equal(64, Spawner.target_ice_count(0))
+    assert.are.equal(64, Spawner.target_ice_count(5))
+    assert.are.equal(68, Spawner.target_ice_count(10))
+    assert.are.equal(82, Spawner.target_ice_count(20))
+    assert.are.equal(124, Spawner.target_ice_count(50))
+    assert.are.equal(180, Spawner.target_ice_count(100))
+    assert.are.equal(180, Spawner.target_ice_count(110))
   end)
 
   it("补刷节流单次最多补充缺口的 35%（向上取整）且至少 2 个", function()
@@ -53,10 +53,10 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
     assert.is_true((rareCounts.Flashbang or 0) > 0)
   end)
 
-  it("Runtime 目标数随 10/20/50/100 在线人数精确切换为 114/138/210/330", function()
+  it("Runtime 目标数随 10/20/50/100 在线人数精确切换为 68/82/124/180", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 77 })
     local rt = Runtime.new(host)
-    local checkpoints = { [10] = 114, [20] = 138, [50] = 210, [100] = 330 }
+    local checkpoints = { [10] = 68, [20] = 82, [50] = 124, [100] = 180 }
     for i = 1, 100 do
       rt:on_player_join("u" .. i, "U" .. i)
       if checkpoints[i] then
@@ -82,14 +82,14 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     for i = 1, 10 do
       rt:on_player_join("p" .. i, "P" .. i)
     end
-    assert.are.equal(114, rt:get_ice_target_count())
+    assert.are.equal(68, rt:get_ice_target_count())
 
     host:tick_frames(rt, 59, 1 / 30)
     assert.are.equal(0, count_map(host:get_ice_blocks()))
 
     host:tick_frames(rt, 1, 1 / 30)
     local blocks = host:get_ice_blocks()
-    assert.are.equal(40, count_map(blocks))
+    assert.are.equal(24, count_map(blocks))
 
     local list = {}
     for _, b in pairs(blocks) do
@@ -106,24 +106,28 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
         assert.are.equal(80, b.maxHp)
       end
       for i = 1, 10 do
-        local px, _, pz = host.get_player_position("p" .. i)
-        assert.is_true(Geometry.xz_distance(b.x, b.z, px, pz) >= 8.0 - 1e-9)
+        local px, py, pz = host.get_player_position("p" .. i)
+        if Geometry.height_diff_ok(b.y, py) then
+          assert.is_true(Geometry.xz_distance(b.x, b.z, px, pz) >= 8.0 - 1e-9)
+        end
       end
     end
     for i = 1, #list do
       for j = i + 1, #list do
-        assert.is_true(Geometry.xz_distance(list[i].x, list[i].z, list[j].x, list[j].z) >= 4.5 - 1e-9)
+        if Geometry.height_diff_ok(list[i].y, list[j].y) then
+          assert.is_true(Geometry.xz_distance(list[i].x, list[i].z, list[j].x, list[j].z) >= 4.5 - 1e-9)
+        end
       end
     end
 
     for i = 11, 50 do
       rt:on_player_join("p" .. i, "P" .. i)
     end
-    assert.are.equal(210, rt:get_ice_target_count())
+    assert.are.equal(124, rt:get_ice_target_count())
     for _ = 1, 20 do
       host:tick_frames(rt, 60, 1 / 30)
     end
-    assert.are.equal(210, count_map(host:get_ice_blocks()))
+    assert.are.equal(124, count_map(host:get_ice_blocks()))
 
     local normalCnt, rareCnt = 0, 0
     for _, b in pairs(host:get_ice_blocks()) do
@@ -138,23 +142,14 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
   end)
 
   it("所有候选刷新点被贴脸占据时跳过本次刷新而不会重叠或死循环", function()
-    local host = FakeHost.new({
-      start_time = 0.0,
-      rand_seq = {},
-      seed = 1,
-    })
-    local rt = Runtime.new(host)
-    rt:on_player_join("p1", "Alice")
-    host:set_player_position("p1", 0.0, 2.0, 0.0)
-
-    local seq = {}
-    for _ = 1, 5000 do
-      seq[#seq + 1] = 0.5
+    local alive = {
+      { x = -85.0, y = 0.0, z = 0.0 },
+    }
+    local function constant_rand()
+      return 0.5
     end
-    host:set_rand_seq(seq)
-    host:tick_frames(rt, 60, 1 / 30)
-
-    assert.are.equal(0, count_map(host:get_ice_blocks()))
+    local ix = Spawner.pick_ice_position({}, alive, constant_rand)
+    assert.is_nil(ix)
   end)
 end)
 

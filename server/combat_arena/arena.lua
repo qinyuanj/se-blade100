@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local SpatialTopology = require("common.kernel.api").SpatialTopology
 local Combat = require("server.combat_arena.combat")
 local LootDrop = require("server.combat_arena.loot_drop")
 local Spawner = require("server.combat_arena.spawner")
@@ -108,8 +109,8 @@ function Arena:build_kill_drop_specs(victim, x, y, z, rand, opts)
   if n == 0 then
     return nil
   end
-  local spots = LootDrop.compute_kill_scatter(x, z, n, rand)
-  local oy = y or Config.SPAWN_DEFAULT_Y
+  local oy = (y ~= nil) and y or SpatialTopology.L0_Y
+  local spots = LootDrop.compute_kill_scatter(x, z, n, rand, oy)
   local specs = {}
   for i = 1, n do
     local item = rolled[i]
@@ -143,7 +144,8 @@ function Arena:build_ice_drop_spec(iceId, ice, rand)
     rewardId = fallback.id
     rewardType = fallback.type
   end
-  local dx, dz = LootDrop.compute_ice_scatter(ice.x, ice.z, rand)
+  local oy = (ice.y ~= nil) and ice.y or SpatialTopology.L0_Y
+  local dx, dz = LootDrop.compute_ice_scatter(ice.x, ice.z, rand, oy)
   return {
     source = "ice",
     rewardKind = rewardKind,
@@ -152,7 +154,7 @@ function Arena:build_ice_drop_spec(iceId, ice, rand)
     originX = ice.x,
     originZ = ice.z,
     x = dx,
-    y = ice.y,
+    y = oy,
     z = dz,
     pickupLockSec = Config.ICE_PICKUP_LOCK_SEC,
     ttlSec = Config.DROP_TTL_SEC,
@@ -196,11 +198,25 @@ function Arena:refill_ice(iceBlocks, iceBlockCount, target, alivePositions, rand
     return 0
   end
   local spawned = 0
+  local poiBudget = math.max(1, math.ceil(quota * 0.45))
+  local poiSpawned = 0
   for _ = 1, quota do
-    local ix, iy, iz = Spawner.pick_ice_position(iceBlocks, alivePositions, rand)
+    local ix, iy, iz, anchor = nil, nil, nil, nil
+    if poiSpawned < poiBudget then
+      ix, iy, iz, anchor = Spawner.pick_poi_ice_anchor(iceBlocks, alivePositions, rand)
+      if ix ~= nil then
+        poiSpawned = poiSpawned + 1
+      end
+    end
+    if ix == nil then
+      ix, iy, iz = Spawner.pick_ice_position(iceBlocks, alivePositions, rand)
+    end
+    if ix == nil then
+      ix, iy, iz, anchor = Spawner.pick_poi_ice_anchor(iceBlocks, alivePositions, rand)
+    end
     if ix ~= nil then
-      local kind = Spawner.roll_ice_kind(rand)
-      local reward = Spawner.roll_ice_drop(kind, rand)
+      local kind = Spawner.roll_ice_kind(rand, anchor)
+      local reward = Spawner.roll_ice_drop(kind, rand, anchor)
       local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
       onSpawn(ix, iy, iz, kind, maxHp, reward)
       spawned = spawned + 1

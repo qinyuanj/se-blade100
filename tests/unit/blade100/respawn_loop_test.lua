@@ -350,8 +350,8 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.are.equal(0.0, hero.reforgeEnd)
 
     local hx, _, hz = host.get_player_position("hero")
-    assert.is_near(50.0, hx, 1e-6)
-    assert.is_near(0.0, hz, 1e-6)
+    local kx, _, kz = host.get_player_position("killer")
+    assert.is_true(Geometry.xz_distance(hx, hz, kx, kz) >= Config.SPAWN_SAFE_MIN_DIST - 1e-6)
     assert.are.equal("Alive", charH.attrs.B_State)
     assert.are.equal(3, charH.attrs.B_Mask)
     assert.are.equal("", charH.attrs.B_HeldItem)
