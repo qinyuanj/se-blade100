@@ -986,7 +986,7 @@ local function step_player_reforge(player, now, fxEvents)
   if player.state ~= Config.PLAYER_STATE.ALIVE or (player.reforgeEnd or 0.0) <= 0.0 then
     return false
   end
-  if CombatArena.count_alive_blades(player) > 0 then
+  if Stats.count_alive_blades(player) > 0 then
     player.reforgeEnd = 0.0
     return true
   end
@@ -1801,7 +1801,7 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
   for uid, _ in pairs(clashChanged) do
     if not deadIds[uid] then
       local p = self.players[uid]
-      if p and p.state == Config.PLAYER_STATE.ALIVE and CombatArena.count_alive_blades(p) == 0 and (p.reforgeEnd or 0.0) <= 0.0 then
+      if p and p.state == Config.PLAYER_STATE.ALIVE and Stats.count_alive_blades(p) == 0 and (p.reforgeEnd or 0.0) <= 0.0 then
         if not p.disableReforge then
           p.reforgeEnd = now + Config.REFORGE_DURATION
         end

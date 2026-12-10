@@ -2,7 +2,8 @@ local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local SpatialGrid = require("server.core.api").SpatialGrid
-local Combat = require("server.combat_arena.combat")
+local Arena = require("server.combat_arena.api").Arena
+local ClashSolver = require("server.combat_arena.clash_solver")
 
 describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased hash (R-022, R-023)", function()
   it("20x20 SpatialGrid 精确映射 [-200, 200]^2 并确保 15.2m 内极限满配近邻不漏检（含增删/换桶/环形查询）", function()
@@ -34,19 +35,36 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
     SpatialGrid.remove(dynGrid, e2)
     assert.is_false(SpatialGrid.has_any_in_radius(dynGrid, 6.0, 5.0, 3.0))
 
+    local function make_simple_player(uid)
+      return {
+        userId = uid,
+        state = Config.PLAYER_STATE.ALIVE,
+        invulnerableEnd = 0.0,
+        health = 100,
+        blades = { 20 },
+        stats = { bladeCount = 1, bladeMaxDur = 20, maxHealth = 100, bodyRadius = Config.BODY_RADIUS },
+      }
+    end
+    local pA = make_simple_player("pA")
+    local pB = make_simple_player("pB")
+    local pFar = make_simple_player("pFar")
     local snapshots = {
-      { userId = "pA", x = -0.1, y = 2.0, z = 0.0, rOut = 7.6 },
-      { userId = "pB", x = 15.0, y = 2.0, z = 0.0, rOut = 7.6 },
-      { userId = "pFar", x = 50.0, y = 2.0, z = 50.0, rOut = 7.6 },
+      { userId = "pA", player = pA, x = -0.1, y = 2.0, z = 0.0, thetaPrev = 0.0, dTheta = 0.05, rIn = 0.6, rOut = 7.6 },
+      { userId = "pB", player = pB, x = 15.0, y = 2.0, z = 0.0, thetaPrev = math.pi, dTheta = 0.05, rIn = 0.6, rOut = 7.6 },
+      { userId = "pFar", player = pFar, x = 50.0, y = 2.0, z = 50.0, thetaPrev = 0.0, dTheta = 0.05, rIn = 0.6, rOut = 7.6 },
     }
-    local pairsFlat = Combat.collect_neighbor_pairs_flat(snapshots, nil, nil)
-    assert.are.equal(1, pairsFlat.count)
-    local aId = pairsFlat.a[1].userId
-    local bId = pairsFlat.b[1].userId
-    assert.is_true((aId == "pA" and bId == "pB") or (aId == "pB" and bId == "pA"))
+    local arena = Arena.new()
+    local fx = {}
+    local changed = arena:step_pvp(snapshots, nil, 1, 10.0, fx)
+    assert.is_true(changed.pA)
+    assert.is_true(changed.pB)
+    assert.is_nil(changed.pFar)
+    assert.are.equal(0, pA.blades[1])
+    assert.are.equal(0, pB.blades[1])
+    assert.are.equal(20, pFar.blades[1])
   end)
 
-  it("极限满配（10 刀 / 7.5m / 270°/s）在 2 子步热路径 step_blade_clash 下交叉扫掠无隧穿且 FX 均合协议", function()
+  it("极限满配（10 刀 / 7.5m / 270°/s）在 2 子步热路径 Arena:step_pvp 下交叉扫掠无隧穿且 FX 均合协议", function()
     local maxROut = Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH
     assert.is_near(8.1, maxROut, 1e-9)
     assert.is_true(2 * maxROut < Config.GRID_CELL_SIZE)
@@ -56,13 +74,13 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
     local dTheta = omegaRad * dt
 
     local function run_pair(xB, thetaPrevA, thetaPrevB)
-      local st = Combat.new_state()
-      local pA = { userId = "pA", state = Config.PLAYER_STATE.ALIVE, invulnerableEnd = 0.0, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20 } }
-      local pB = { userId = "pB", state = Config.PLAYER_STATE.ALIVE, invulnerableEnd = 0.0, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20 } }
+      local arena = Arena.new()
+      local pA = { userId = "pA", state = Config.PLAYER_STATE.ALIVE, invulnerableEnd = 0.0, health = 100, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20, maxHealth = 100 } }
+      local pB = { userId = "pB", state = Config.PLAYER_STATE.ALIVE, invulnerableEnd = 0.0, health = 100, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20, maxHealth = 100 } }
       local sA = { userId = "pA", player = pA, x = 0.0, y = 2.0, z = 0.0, thetaPrev = thetaPrevA, dTheta = dTheta, rIn = Config.BODY_RADIUS, rOut = maxROut }
       local sB = { userId = "pB", player = pB, x = xB, y = 2.0, z = 0.0, thetaPrev = thetaPrevB, dTheta = dTheta, rIn = Config.BODY_RADIUS, rOut = maxROut }
       local fx = {}
-      Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+      arena:step_pvp({ sA, sB }, nil, 1, 10.0, fx)
       for _, ev in ipairs(fx) do
         assert.is_true(Protocol.validate_fx_event(ev))
       end
@@ -88,18 +106,18 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
   end)
 
   it("同子步多碰撞确定性伪随机 hash 连续 1000 帧无静态 ID 偏置（误差 < 5%）且对称可复现", function()
-    local h1 = Combat.clash_hash(10, 1, "p_001", 0, "p_999", 2)
-    local h2 = Combat.clash_hash(10, 1, "p_999", 2, "p_001", 0)
+    local h1 = ClashSolver.clash_hash(10, 1, "p_001", 0, "p_999", 2)
+    local h2 = ClashSolver.clash_hash(10, 1, "p_999", 2, "p_001", 0)
     assert.are.equal(h1, h2)
 
-    local h3 = Combat.clash_hash(10, 1, "p_001", 2, "p_999", 0)
+    local h3 = ClashSolver.clash_hash(10, 1, "p_001", 2, "p_999", 0)
     assert.are_not.equal(h1, h3)
 
     local firstSmall = 0
     local trials = 1000
     for tick = 1, trials do
-      local kSmall = Combat.clash_hash(tick, 1, "p_001", 0, "p_050", 0)
-      local kLarge = Combat.clash_hash(tick, 1, "p_050", 0, "p_999", 0)
+      local kSmall = ClashSolver.clash_hash(tick, 1, "p_001", 0, "p_050", 0)
+      local kLarge = ClashSolver.clash_hash(tick, 1, "p_050", 0, "p_999", 0)
       if kSmall < kLarge then
         firstSmall = firstSmall + 1
       end
@@ -115,12 +133,13 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
   local Runtime = require("server.app.api").Runtime
 
   it("D2 守恒扣减（1 耐久换 80 耐久剩 79）且同子步先碎的刀跳过后续碰撞", function()
-    local state = Combat.new_state()
+    local arena = Arena.new()
     local pA = {
       userId = "pA",
       state = Config.PLAYER_STATE.ALIVE,
       invulnerableEnd = 0.0,
-      stats = { bladeCount = 1, bladeMaxDur = 80, bladeLength = 7.0, bodyRadius = 0.6 },
+      health = 100,
+      stats = { bladeCount = 1, bladeMaxDur = 80, bladeLength = 7.0, bodyRadius = 0.6, maxHealth = 100 },
       blades = { 1 },
       anchor = Geometry.create_anchor(0.0, 0.0, math.rad(90)),
       reforgeEnd = 0.0,
@@ -129,7 +148,8 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
       userId = "pB",
       state = Config.PLAYER_STATE.ALIVE,
       invulnerableEnd = 0.0,
-      stats = { bladeCount = 1, bladeMaxDur = 80, bladeLength = 7.0, bodyRadius = 0.6 },
+      health = 100,
+      stats = { bladeCount = 1, bladeMaxDur = 80, bladeLength = 7.0, bodyRadius = 0.6, maxHealth = 100 },
       blades = { 80 },
       anchor = Geometry.create_anchor(0.0, math.pi, math.rad(90)),
       reforgeEnd = 0.0,
@@ -138,7 +158,8 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
       userId = "pC",
       state = Config.PLAYER_STATE.ALIVE,
       invulnerableEnd = 0.0,
-      stats = { bladeCount = 1, bladeMaxDur = 80, bladeLength = 7.0, bodyRadius = 0.6 },
+      health = 100,
+      stats = { bladeCount = 1, bladeMaxDur = 80, bladeLength = 7.0, bodyRadius = 0.6, maxHealth = 100 },
       blades = { 80 },
       anchor = Geometry.create_anchor(0.0, math.pi, math.rad(90)),
       reforgeEnd = 0.0,
@@ -171,7 +192,7 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     }
 
     local fx = {}
-    local changed = Combat.step_blade_clash(state, snaps, 1, now, fx)
+    local changed = arena:step_pvp(snaps, nil, 1, now, fx)
     assert.is_true(changed.pA)
     assert.are.equal(0, pA.blades[1])
     assert.are.equal(159, pB.blades[1] + pC.blades[1])
@@ -958,17 +979,19 @@ describe("blade100 client gap sync, combat FX feedback, loot drop rendering & Se
   end)
 end)
 
-describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPairsBuf 等价与双路径兼容", function()
+describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、宽相过滤与网格复用一致性", function()
   local function make_clash_player(uid, blades, maxDur)
     return {
       userId = uid,
       state = Config.PLAYER_STATE.ALIVE,
       invulnerableEnd = 0.0,
+      health = 100,
       stats = {
         bladeCount = #blades,
         bladeMaxDur = maxDur or 50,
         bladeLength = 7.0,
         bodyRadius = 0.6,
+        maxHealth = 100,
       },
       blades = blades,
       reforgeEnd = 0.0,
@@ -990,7 +1013,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
   end
 
   it("子步 1 前置槽位碎刀后不参与子步 2，紧凑存活槽位保留精确槽位号、冷却键与耐久守恒，且不跨 tick 泄漏", function()
-    local state = Combat.new_state()
+    local arena = Arena.new()
     local now = 10.0
 
     local pA = make_clash_player("pA", { 1, 50 }, 50)
@@ -1004,7 +1027,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     local snapD = make_snap(pD, -6.0, -3.0, math.rad(87.0), math.rad(4.0), 2.55)
 
     local fx = {}
-    local changed = Combat.step_blade_clash(state, { snapA, snapB, snapC, snapD }, 1, now, fx)
+    local changed = arena:step_pvp({ snapA, snapB, snapC, snapD }, nil, 1, now, fx)
 
     assert.is_true(changed.pA)
     assert.is_true(changed.pB)
@@ -1037,77 +1060,93 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     assert.are.equal(2, #breakEvents)
 
     pD.blades[1] = 20
-    Combat.step_blade_clash(state, { snapA, snapD }, 2, now + 0.05, {})
+    arena:step_pvp({ snapA, snapD }, nil, 2, now + 0.05, {})
     assert.are.equal(30, pA.blades[2])
     assert.are.equal(20, pD.blades[1])
 
     pA.blades[1] = 10
-    Combat.step_blade_clash(state, { snapA, snapC }, 2, now + 0.05, {})
+    arena:step_pvp({ snapA, snapC }, nil, 2, now + 0.05, {})
     assert.are.equal(0, pA.blades[1])
     assert.are.equal(20, pC.blades[1])
 
-    Combat.step_blade_clash(state, { snapA, snapD }, 3, now + 0.15, {})
+    arena:step_pvp({ snapA, snapD }, nil, 3, now + 0.15, {})
     assert.are.equal(10, pA.blades[2])
     assert.are.equal(0, pD.blades[1])
   end)
 
-  it("collect_neighbor_pairs_flat 支持高度差过滤、护盾过滤、SpatialGrid 复用与 snapCount 失配回退", function()
+  it("Arena:step_pvp 宽相严格执行高度差过滤、无敌过滤、SpatialGrid 复用与 snapCount 失配回退", function()
     local now = 10.0
-    local p1 = make_clash_player("u1", { 20 }, 20)
-    local p2 = make_clash_player("u2", { 20 }, 20)
-    local p3 = make_clash_player("u3", { 20 }, 20)
-    p3.invulnerableEnd = now + 2.0
-    local p4 = make_clash_player("u4", { 20 }, 20)
 
-    local s1 = make_snap(p1, -0.1, 0.0, 0.0, 0.1, 7.6)
-    local s2 = make_snap(p2, 15.0, 0.0, 0.0, 0.1, 7.6)
-    local s3 = make_snap(p3, 2.0, 3.0, 0.0, 0.1, 7.6)
-    local s4 = make_snap(p4, 0.0, 0.0, 0.0, 0.1, 7.6)
-    s4.y = 2.0 + Config.MAX_HEIGHT_DIFF + 1.0
-    local snaps = { s1, s2, s3, s4 }
+    local function run_filter_case(gridMode)
+      local arena = Arena.new()
+      local p1 = make_clash_player("u1", { 20 }, 20)
+      local p2 = make_clash_player("u2", { 20 }, 20)
+      local p3 = make_clash_player("u3", { 20 }, 20)
+      p3.invulnerableEnd = now + 2.0
+      local p4 = make_clash_player("u4", { 20 }, 20)
 
-    local flatNoNow = Combat.collect_neighbor_pairs_flat(snaps, nil, nil)
-    assert.is_true(flatNoNow.flat)
-    assert.is_false(flatNoNow.shieldFiltered)
-    assert.are.equal(3, flatNoNow.count)
+      local s1 = make_snap(p1, -0.1, 0.0, 0.0, 0.05, 7.6)
+      local s2 = make_snap(p2, 15.0, 0.0, math.pi, 0.05, 7.6)
+      local s3 = make_snap(p3, 2.0, 3.0, 0.0, 0.1, 7.6)
+      local s4 = make_snap(p4, 0.0, 0.0, 0.0, 0.1, 7.6)
+      s4.y = 2.0 + Config.MAX_HEIGHT_DIFF + 1.0
+      local snaps = { s1, s2, s3, s4 }
 
-    local pairKeys = {}
-    for i = 1, flatNoNow.count do
-      local a, b = flatNoNow.a[i].userId, flatNoNow.b[i].userId
-      if a > b then a, b = b, a end
-      pairKeys[a .. "|" .. b] = flatNoNow.distSq[i]
+      local grid = nil
+      if gridMode == "prebuilt" then
+        grid = SpatialGrid.rebuild_snapshots(SpatialGrid.new(), snaps)
+      elseif gridMode == "mismatch" then
+        grid = SpatialGrid.rebuild_snapshots(SpatialGrid.new(), snaps)
+        grid.snapCount = 0
+      end
+
+      local fx = {}
+      local changed, damaged, deaths = arena:step_pvp(snaps, grid, 1, now, fx)
+      for _, ev in ipairs(fx) do
+        assert.is_true(Protocol.validate_fx_event(ev))
+      end
+      return {
+        b1 = p1.blades[1],
+        b2 = p2.blades[1],
+        b3 = p3.blades[1],
+        b4 = p4.blades[1],
+        hp1 = p1.health,
+        hp2 = p2.health,
+        hp3 = p3.health,
+        hp4 = p4.health,
+        changed = changed,
+        damaged = damaged,
+        deathsN = #deaths,
+        fxN = #fx,
+      }
     end
-    assert.is_not_nil(pairKeys["u1|u2"])
-    assert.is_not_nil(pairKeys["u1|u3"])
-    assert.is_not_nil(pairKeys["u2|u3"])
 
-    local flatShield = Combat.collect_neighbor_pairs_flat(snaps, nil, now)
-    assert.is_true(flatShield.flat)
-    assert.is_true(flatShield.shieldFiltered)
-    assert.are.equal(1, flatShield.count)
-    local uA, uB = flatShield.a[1].userId, flatShield.b[1].userId
-    assert.is_true((uA == "u1" and uB == "u2") or (uA == "u2" and uB == "u1"))
-    assert.is_near(15.1 * 15.1, flatShield.distSq[1], 1e-6)
+    local resNil = run_filter_case("nil")
+    local resGrid = run_filter_case("prebuilt")
+    local resMismatch = run_filter_case("mismatch")
 
-    local grid = SpatialGrid.rebuild_snapshots(SpatialGrid.new(), snaps)
-    local flatGrid = Combat.collect_neighbor_pairs_flat(snaps, grid, now)
-    assert.are.equal(1, flatGrid.count)
-    assert.is_near(15.1 * 15.1, flatGrid.distSq[1], 1e-6)
-
-    grid.snapCount = 0
-    local flatFallback = Combat.collect_neighbor_pairs_flat(snaps, grid, now)
-    assert.are.equal(1, flatFallback.count)
+    assert.are.same(resNil, resGrid)
+    assert.are.same(resNil, resMismatch)
+    assert.are.equal(0, resGrid.b1)
+    assert.are.equal(0, resGrid.b2)
+    assert.are.equal(20, resGrid.b3)
+    assert.are.equal(20, resGrid.b4)
+    assert.are.equal(100, resGrid.hp3)
+    assert.are.equal(100, resGrid.hp4)
+    assert.is_true(resGrid.changed.u1)
+    assert.is_true(resGrid.changed.u2)
+    assert.is_nil(resGrid.changed.u3)
+    assert.is_nil(resGrid.changed.u4)
   end)
 
-  it("step_blade_clash 与 step_body_combat 在 flatPairsBuf 与 nil 回退两条路径下结果完全一致且 FX 合法", function()
+  it("Arena:step_pvp 在传入预构建网格与 nil 回退下拼刀/本体受击混合场景结果完全一致且 FX 合法", function()
     local now = 10.0
 
-    local function run_scenario(mode)
-      local st = Combat.new_state()
+    local function run_scenario(useGrid)
+      local arena = Arena.new()
       local p1 = make_clash_player("p1", { 20, 20, 20 }, 20)
       local p2 = make_clash_player("p2", { 10, 10, 10 }, 10)
       local p3 = make_clash_player("p3", { 10, 10, 10 }, 10)
-      p1.health, p2.health, p3.health = 100, 100, 100
       p3.invulnerableEnd = now + 3.0
 
       local s1 = make_snap(p1, 0.0, 0.0, 0.0, math.rad(3.0), 3.6)
@@ -1115,19 +1154,10 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
       local s3 = make_snap(p3, 1.5, 0.0, 0.0, math.rad(3.0), 3.6)
       local snaps = { s1, s2, s3 }
 
-      local pairsArg = nil
-      if mode == "flat" then
-        pairsArg = Combat.collect_neighbor_pairs_flat(snaps, nil, now)
-      end
-
-      local clashFx = {}
-      local bodyFx = {}
-      Combat.step_blade_clash(st, snaps, 1, now, clashFx, pairsArg)
-      local damaged, deaths = Combat.step_body_combat(st, snaps, now, bodyFx, pairsArg)
-      for _, ev in ipairs(clashFx) do
-        assert.is_true(Protocol.validate_fx_event(ev))
-      end
-      for _, ev in ipairs(bodyFx) do
+      local grid = useGrid and SpatialGrid.rebuild_snapshots(SpatialGrid.new(), snaps) or nil
+      local fx = {}
+      local clashChanged, damaged, deaths = arena:step_pvp(snaps, grid, 1, now, fx)
+      for _, ev in ipairs(fx) do
         assert.is_true(Protocol.validate_fx_event(ev))
       end
       return {
@@ -1137,19 +1167,19 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
         hp1 = p1.health,
         hp2 = p2.health,
         hp3 = p3.health,
-        clashN = #clashFx,
-        bodyN = #bodyFx,
+        clashChanged = clashChanged,
         damaged = damaged,
         deathsN = #deaths,
+        fxN = #fx,
       }
     end
 
-    local resNil = run_scenario("nil")
-    local resFlat = run_scenario("flat")
+    local resNil = run_scenario(false)
+    local resGrid = run_scenario(true)
 
-    assert.are.same(resNil, resFlat)
-    assert.are.equal(100, resFlat.hp3)
-    assert.is_true(resFlat.hp2 < 100 or resFlat.clashN > 0)
+    assert.are.same(resNil, resGrid)
+    assert.are.equal(100, resGrid.hp3)
+    assert.is_true(resGrid.hp2 < 100 or resGrid.fxN > 0)
   end)
 end)
 
@@ -1163,11 +1193,13 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
       userId = uid,
       state = Config.PLAYER_STATE.ALIVE,
       invulnerableEnd = 0.0,
+      health = 100,
       stats = {
         bladeCount = 1,
         bladeMaxDur = dur or 20,
         bladeLength = len,
         bodyRadius = Config.BODY_RADIUS,
+        maxHealth = 100,
       },
       blades = { dur or 20 },
       reforgeEnd = 0.0,
@@ -1182,7 +1214,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     -- 覆盖多个非对称/非二分相位的掠射时刻，确认 d = 2*rOut 与 d = 2*rOut + 0.20 均不漏判
     for _, xB in ipairs({ 2 * maxROut, 2 * maxROut + off * 1.65 }) do
       for _, uTrue in ipairs({ 0.13, 0.37, 0.61, 0.89 }) do
-        local st = Combat.new_state()
+        local arena = Arena.new()
         local pA = make_p("pA", 20, maxROut)
         local pB = make_p("pB", 20, maxROut)
         local sA = {
@@ -1196,7 +1228,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
           rIn = Config.BODY_RADIUS, rOut = maxROut,
         }
         local fx = {}
-        Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+        arena:step_pvp({ sA, sB }, nil, 1, 10.0, fx)
         assert.are.equal(0, pA.blades[1], "glancing clash missed at xB=" .. tostring(xB) .. " u=" .. tostring(uTrue))
         assert.are.equal(0, pB.blades[1])
         assert.are.equal("blade_clash", fx[1].type)
@@ -1207,7 +1239,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
 
     -- 同一外扩距离下将 contactOffset 设为 0.0 时严格不命中
     do
-      local st = Combat.new_state()
+      local arena = Arena.new()
       local pA = make_p("pA", 20, maxROut)
       local pB = make_p("pB", 20, maxROut)
       local sA = {
@@ -1221,7 +1253,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
         rIn = Config.BODY_RADIUS, rOut = maxROut, contactOffset = 0.0,
       }
       local fx = {}
-      Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+      arena:step_pvp({ sA, sB }, nil, 1, 10.0, fx)
       assert.are.equal(20, pA.blades[1])
       assert.are.equal(20, pB.blades[1])
       assert.are.equal(0, #fx)
@@ -1229,7 +1261,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
 
     -- 超出 2*rOut + 2*contactOffset 时不误判
     do
-      local st = Combat.new_state()
+      local arena = Arena.new()
       local pA = make_p("pA", 20, maxROut)
       local pB = make_p("pB", 20, maxROut)
       local sA = {
@@ -1243,7 +1275,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
         rIn = Config.BODY_RADIUS, rOut = maxROut,
       }
       local fx = {}
-      Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+      arena:step_pvp({ sA, sB }, nil, 1, 10.0, fx)
       assert.are.equal(20, pA.blades[1])
       assert.are.equal(20, pB.blades[1])
       assert.are.equal(0, #fx)
@@ -1257,7 +1289,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     local dTheta = math.rad(180) * Config.FIXED_DT
     local uTrue = 0.72
 
-    local st = Combat.new_state()
+    local arena = Arena.new()
     local pA = make_p("pA", 20, rOutA)
     local pB = make_p("pB", 20, rOutB)
     local sA = {
@@ -1271,7 +1303,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
       rIn = Config.BODY_RADIUS, rOut = rOutB,
     }
     local fx = {}
-    Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+    arena:step_pvp({ sA, sB }, nil, 1, 10.0, fx)
     assert.are.equal(0, pA.blades[1])
     assert.are.equal(0, pB.blades[1])
     local clashEv = fx[1]
@@ -1287,40 +1319,73 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     local maxROut = Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH -- 8.1m
     local off = Config.BLADE_CLASH_CONTACT_OFFSET                -- 0.12m
     -- 双方各带 2.0m 单 tick 位移 => 单侧扩展半径 10.22m，双方总触达 20.44m > GRID_CELL_SIZE (20.0m)
-    local sA = {
-      userId = "pA", x = -0.1, y = 2.0, z = 0.0,
-      prevX = 1.9, prevZ = 0.0, disp = 2.0,
-      rOut = maxROut, contactOffset = off, dTheta = math.rad(270) * Config.FIXED_DT,
-    }
-    local sB = {
-      userId = "pB", x = 20.2, y = 2.0, z = 0.0,
-      prevX = 18.2, prevZ = 0.0, disp = 2.0,
-      rOut = maxROut, contactOffset = off, dTheta = math.rad(270) * Config.FIXED_DT,
-    }
-    local sFar = {
-      userId = "pFar", x = 20.6, y = 2.0, z = 0.0,
-      prevX = 18.6, prevZ = 0.0, disp = 2.0,
-      rOut = maxROut, contactOffset = off, dTheta = math.rad(270) * Config.FIXED_DT,
-    }
+    do
+      local arena = Arena.new()
+      local pA = make_p("pA", 20, maxROut)
+      local pB = make_p("pB", 20, maxROut)
+      local sA = {
+        userId = "pA", player = pA, x = -0.1, y = 2.0, z = 0.0,
+        prevX = 1.9, prevZ = 0.0, disp = 2.0,
+        thetaPrev = 0.0, dTheta = math.rad(270) * Config.FIXED_DT,
+        rIn = Config.BODY_RADIUS, rOut = maxROut, contactOffset = off,
+      }
+      local sB = {
+        userId = "pB", player = pB, x = 20.2, y = 2.0, z = 0.0,
+        prevX = 18.2, prevZ = 0.0, disp = 2.0,
+        thetaPrev = math.pi, dTheta = math.rad(270) * Config.FIXED_DT,
+        rIn = Config.BODY_RADIUS, rOut = maxROut, contactOffset = off,
+      }
+      local fxHit = {}
+      local changed = arena:step_pvp({ sA, sB }, nil, 1, 10.0, fxHit)
+      assert.is_true(changed.pA)
+      assert.is_true(changed.pB)
+      assert.are.equal(0, pA.blades[1])
+      assert.are.equal(0, pB.blades[1])
+    end
 
-    local pairsHit = Combat.collect_neighbor_pairs_flat({ sA, sB }, nil, nil)
-    assert.are.equal(1, pairsHit.count)
+    do
+      local arena = Arena.new()
+      local pA = make_p("pA", 20, maxROut)
+      local pFar = make_p("pFar", 20, maxROut)
+      local sA = {
+        userId = "pA", player = pA, x = -0.1, y = 2.0, z = 0.0,
+        prevX = 1.9, prevZ = 0.0, disp = 2.0,
+        thetaPrev = 0.0, dTheta = math.rad(270) * Config.FIXED_DT,
+        rIn = Config.BODY_RADIUS, rOut = maxROut, contactOffset = off,
+      }
+      local sFar = {
+        userId = "pFar", player = pFar, x = 20.6, y = 2.0, z = 0.0,
+        prevX = 18.6, prevZ = 0.0, disp = 2.0,
+        thetaPrev = math.pi, dTheta = math.rad(270) * Config.FIXED_DT,
+        rIn = Config.BODY_RADIUS, rOut = maxROut, contactOffset = off,
+      }
+      local fxMiss = {}
+      local changed = arena:step_pvp({ sA, sFar }, nil, 1, 10.0, fxMiss)
+      assert.is_nil(changed)
+      assert.are.equal(20, pA.blades[1])
+      assert.are.equal(20, pFar.blades[1])
+      assert.are.equal(0, #fxMiss)
+    end
 
-    local pairsMiss = Combat.collect_neighbor_pairs_flat({ sA, sFar }, nil, nil)
-    assert.are.equal(0, pairsMiss.count)
-
-    local lowSub = Combat.compute_adaptive_substeps({
-      { rOut = 3.6, dTheta = math.rad(90) * Config.FIXED_DT, disp = 0.0 },
+    local idle = { rOut = 3.6, dTheta = 0.0, disp = 0.0 }
+    local lowSub = ClashSolver.compute_adaptive_substeps({
+      count = 1,
+      a = { { rOut = 3.6, dTheta = math.rad(90) * Config.FIXED_DT, disp = 0.0 } },
+      b = { idle },
     })
     assert.are.equal(Config.CLASH_SUBSTEPS_MIN, lowSub)
 
-    local midSub = Combat.compute_adaptive_substeps({
-      { rOut = maxROut, dTheta = math.rad(270) * Config.FIXED_DT, disp = 0.65 },
+    local midSub = ClashSolver.compute_adaptive_substeps({
+      count = 1,
+      a = { { rOut = maxROut, dTheta = math.rad(270) * Config.FIXED_DT, disp = 0.65 } },
+      b = { idle },
     })
     assert.is_true(midSub >= 3 and midSub <= Config.CLASH_SUBSTEPS_MAX)
 
-    local capSub = Combat.compute_adaptive_substeps({
-      { rOut = maxROut, dTheta = math.rad(900) * Config.FIXED_DT, disp = 2.0 },
+    local capSub = ClashSolver.compute_adaptive_substeps({
+      count = 1,
+      a = { { rOut = maxROut, dTheta = math.rad(900) * Config.FIXED_DT, disp = 2.0 } },
+      b = { idle },
     })
     assert.are.equal(Config.CLASH_SUBSTEPS_MAX, capSub)
   end)

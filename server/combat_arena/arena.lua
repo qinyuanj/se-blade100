@@ -13,8 +13,6 @@ function Arena.new()
   return self
 end
 
-Arena.count_alive_blades = Combat.count_alive_blades
-
 function Arena:has_drops()
   return (self._lootWorld.count or 0) > 0
 end
@@ -32,14 +30,7 @@ function Arena:clear_player(userId)
 end
 
 function Arena:step_pvp(snapshots, playerGrid, tick, now, fxEvents)
-  local neighborPairs = Combat.collect_neighbor_pairs_flat(snapshots, playerGrid, now)
-  local pairCount = neighborPairs.flat and neighborPairs.count or #neighborPairs
-  if pairCount == 0 then
-    return nil, nil, nil
-  end
-  local clashChanged = Combat.step_blade_clash(self._combatState, snapshots, tick, now, fxEvents, neighborPairs)
-  local damaged, deaths = Combat.step_body_combat(self._combatState, snapshots, now, fxEvents, neighborPairs)
-  return clashChanged, damaged, deaths
+  return Combat.step_pvp(self._combatState, snapshots, playerGrid, tick, now, fxEvents)
 end
 
 function Arena:spawn_drop(spec, now)

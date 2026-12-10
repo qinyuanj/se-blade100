@@ -3,7 +3,6 @@ local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
 local GmProtocol = require("common.protocol.api").GmProtocol
-local CombatArena = require("server.combat_arena.api")
 local Rng = require("server.core.api").Rng
 local StateMatrix = require("server.core.api").StateMatrix
 
@@ -582,7 +581,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
       return { ok = false, reason = "no_alive_blades" }
     end
     player.blades[targetSlot] = 0
-    if CombatArena.count_alive_blades(player) == 0 and (player.reforgeEnd or 0.0) <= 0.0 then
+    if Stats.count_alive_blades(player) == 0 and (player.reforgeEnd or 0.0) <= 0.0 then
       player.reforgeEnd = now + Config.REFORGE_DURATION
     end
     local px, _, pz = ports.get_player_position(userId)
@@ -590,7 +589,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
       ownerId = userId,
       attackerId = userId,
       slot = targetSlot - 1,
-      remainingBlades = CombatArena.count_alive_blades(player),
+      remainingBlades = Stats.count_alive_blades(player),
       x = px or 0.0,
       z = pz or 0.0,
     })

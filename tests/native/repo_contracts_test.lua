@@ -547,10 +547,15 @@ describe("repo mechanical contracts", function()
     assert.is_nil(AiBotsApi.ArenaBotBrain, "server.ai_bots.api 不得暴露内部决策实现 ArenaBotBrain")
 
     local CombatArenaApi = require("server.combat_arena.api")
+    local Stats = require("common.kernel.api").Stats
     assert.is_table(CombatArenaApi.Arena)
     assert.is_function(CombatArenaApi.new)
-    assert.is_function(CombatArenaApi.count_alive_blades)
+    assert.is_nil(CombatArenaApi.count_alive_blades, "count_alive_blades 应归属 common.kernel.stats，不得经 combat_arena.api 透传")
+    assert.is_function(Stats.count_alive_blades)
     assert.is_nil(CombatArenaApi.Combat, "server.combat_arena.api 不得透传内部模块 Combat")
+    assert.is_nil(CombatArenaApi.BladeClash, "server.combat_arena.api 不得透传内部模块 BladeClash")
+    assert.is_nil(CombatArenaApi.BodyCombat, "server.combat_arena.api 不得透传内部模块 BodyCombat")
+    assert.is_nil(CombatArenaApi.ClashSolver, "server.combat_arena.api 不得透传内部模块 ClashSolver")
     assert.is_nil(CombatArenaApi.LootDrop, "server.combat_arena.api 不得透传内部模块 LootDrop")
     assert.is_nil(CombatArenaApi.Spawner, "server.combat_arena.api 不得透传内部模块 Spawner")
 
