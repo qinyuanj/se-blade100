@@ -1,6 +1,7 @@
 local FakeHost = require("tests.support.fake_host")
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
+local SpatialTopology = require("common.kernel.api").SpatialTopology
 local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
 local StateMatrix = require("server.core.api").StateMatrix
@@ -252,7 +253,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
     rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
     local x4 = host.get_player_position("p1")
-    assert.is_near(Config.ARENA_HALF_EXTENT, x4, 1e-9)
+    assert.is_near(Config.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF, x4, 1e-9)
   end)
 
   it("完整覆盖 5x5 状态交互矩阵：无敌免疫/净化/15s封顶、眩晕与减速并存独立计时、死亡清态禁道具 (R-030, R-031)", function()
@@ -655,15 +656,15 @@ describe("blade100 held items & 5x5 state matrix", function()
     }
 
     local started = SeHost.start(env)
-    started.host.upsert_ice_block("ice_1", "normal", 3, 2, 0, 30, 30)
+    started.host.upsert_ice_block("ice_1", "normal", 3, 2, -20, 30, 30)
     local p1 = started.runtime:get_player("u1")
-    char.pos = { x = 0, y = 2, z = 0 }
+    char.pos = { x = 0, y = 2, z = -20 }
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
 
     intentSignal:Fire(player, { kind = "UseHeldItem" })
 
     assert.is_near(0.0, char.pos.x, 1e-9)
-    assert.is_near(-5.2, char.pos.z, 1e-9)
+    assert.is_near(-25.2, char.pos.z, 1e-9)
     assert.are.equal("", char.attrs.B_HeldItem)
     assert.are.equal(2, #lastRaycastParams.FilterDescendantsInstances)
   end)
@@ -716,5 +717,133 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(-8.0, controlByTarget["__bot_7"].x, 1e-9)
     assert.is_near(3.0, controlByTarget["__bot_7"].y, 1e-9)
     assert.is_near(9.5, controlByTarget["__bot_7"].z, 1e-9)
+  end)
+
+  it("AOE 道具垂直截断：L1/L2 释放冰雪球与震撼弹仅命中同层 |ΔY|<=3.0m 敌方，跨层 L0 水平重合不受控 (#69)", function()
+    local host = FakeHost.new({ start_time = 30.0, seed = 6901 })
+    local rt = Runtime.new(host)
+
+    rt:on_player_join("caster", "Caster")
+    rt:on_player_join("same_l1", "SameL1")
+    rt:on_player_join("edge_y", "EdgeY")
+    rt:on_player_join("below_l0", "BelowL0")
+    rt:on_player_join("above_l2", "AboveL2")
+
+    host:set_time(36.0)
+    rt:_step_status_timers(36.0)
+
+    -- 1. 在 L1 (y=3.6) 释放冰雪球：同层 L1 与 |ΔY|=3.0 命中，L0 (y=0.0, ΔY=3.6) 与 L2 (y=7.2, ΔY=3.6) 不受控
+    host:set_player_position("caster", 20.0, SpatialTopology.L1_Y, 0.0)
+    host:set_player_position("same_l1", 28.0, SpatialTopology.L1_Y, 0.0)
+    host:set_player_position("edge_y", 22.0, SpatialTopology.L1_Y - 3.0, 0.0)
+    host:set_player_position("below_l0", 20.0, SpatialTopology.L0_Y, 0.0)
+    host:set_player_position("above_l2", 20.0, SpatialTopology.L2_Y, 0.0)
+
+    local pCaster = rt:get_player("caster")
+    Stats.apply_held_item(pCaster, Config.HELD_ITEM.SNOWBALL)
+    local snowRes = rt:on_intent("caster", { kind = "UseHeldItem" })
+    assert.is_true(snowRes.used)
+    assert.are.equal("Snowball", snowRes.itemId)
+
+    assert.is_near(46.0, host:get_character("same_l1").attrs.B_SlowEnd, 1e-9)
+    assert.is_near(3.0, host:get_character("same_l1").controller.walkSpeed, 1e-9)
+    assert.is_near(46.0, host:get_character("edge_y").attrs.B_SlowEnd, 1e-9)
+    assert.are.equal(0.0, host:get_character("below_l0").attrs.B_SlowEnd)
+    assert.is_near(6.0, host:get_character("below_l0").controller.walkSpeed, 1e-9)
+    assert.are.equal(0.0, host:get_character("above_l2").attrs.B_SlowEnd)
+
+    -- 2. 在 L2 (y=7.2) 释放震撼弹：同层 L2 命中，下方 L1 (ΔY=3.6) 与 L0 (ΔY=7.2) 水平重合不受眩晕
+    host:set_player_position("caster", 0.0, SpatialTopology.L2_Y, 0.0)
+    host:set_player_position("above_l2", 3.5, SpatialTopology.L2_Y, 3.5)
+    host:set_player_position("same_l1", 0.0, SpatialTopology.L1_Y, 0.0)
+    host:set_player_position("below_l0", 0.0, SpatialTopology.L0_Y, 0.0)
+
+    Stats.apply_held_item(pCaster, Config.HELD_ITEM.FLASHBANG)
+    local flashRes = rt:on_intent("caster", { kind = "UseHeldItem" })
+    assert.is_true(flashRes.used)
+    assert.are.equal("Flashbang", flashRes.itemId)
+
+    assert.is_near(39.0, host:get_character("above_l2").attrs.B_StunEnd, 1e-9)
+    assert.are.equal(0.0, host:get_character("above_l2").controller.walkSpeed)
+    assert.are.equal(0.0, host:get_character("same_l1").attrs.B_StunEnd)
+    assert.are.equal(0.0, host:get_character("below_l0").attrs.B_StunEnd)
+  end)
+
+  it("传送符面向 7.5m-8.5m 悬空断隙完整前进 10.0m 越过断隙并获得 0.2s 落地无敌 (#69)", function()
+    local host = FakeHost.new({ start_time = 10.0, seed = 6902 })
+    local rt = Runtime.new(host)
+
+    rt:on_player_join("p1", "GapRunner")
+    host:set_time(16.0)
+    rt:_step_status_timers(16.0)
+
+    local p1 = rt:get_player("p1")
+    local char1 = host:get_character("p1")
+
+    -- L2 平台西侧边缘 (x=-6.0, y=7.2, z=0.0) 面向西侧 8.0m 断隙 (-x 方向)，同层无障碍阻挡
+    host:set_player_position("p1", -6.0, SpatialTopology.L2_Y, 0.0)
+    Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
+    local res = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = -1.0, z = 0.0 } })
+
+    assert.is_true(res.used)
+    assert.are.equal("Teleport", res.itemId)
+    assert.is_false(res.blocked)
+    assert.is_near(Config.TELEPORT_DISTANCE, res.travel, 1e-9)
+
+    local x1, y1, z1 = host.get_player_position("p1")
+    assert.is_near(-16.0, x1, 1e-9)
+    assert.is_near(SpatialTopology.L2_Y, y1, 1e-9)
+    assert.is_near(0.0, z1, 1e-9)
+    assert.is_near(16.0 + Config.TELEPORT_INVULNERABLE_DURATION, char1.attrs.B_InvulnerableEnd, 1e-9)
+  end)
+
+  it("传送符静态障碍安全校验：撞向中央核心、SE 粗柱或 200m 边界均提前 0.8m 停在障碍外侧，零穿墙零卡核零出界 (#69)", function()
+    -- 1. 离线纯静态拓扑路径（无引擎射线）：面向中央 12m x 12m 核心 (minX=-6, maxX=6, minZ=-6, maxZ=6)
+    local tx1, ty1, tz1, blocked1, travel1 = StateMatrix.compute_teleport_target(
+      -10.0, 0.0, 0.0, 1.0, 0.0, nil
+    )
+    assert.is_true(blocked1)
+    assert.is_near(-6.8, tx1, 1e-9)
+    assert.is_near(0.0, ty1, 1e-9)
+    assert.is_near(0.0, tz1, 1e-9)
+    assert.is_near(3.2, travel1, 1e-9)
+    assert.is_false(SpatialTopology.is_point_blocked(tx1, ty1, tz1, 0.0))
+
+    -- 2. 面向 SE 5.5m x 5.5m 粗柱 se_pillar_nw (minX=43.75, maxX=49.25, minZ=43.75, maxZ=49.25)
+    local tx2, ty2, tz2, blocked2, travel2 = StateMatrix.compute_teleport_target(
+      40.0, 1.0, 46.5, 1.0, 0.0, nil
+    )
+    assert.is_true(blocked2)
+    assert.is_near(43.75 - Config.TELEPORT_WALL_BACKOFF, tx2, 1e-9)
+    assert.is_near(46.5, tz2, 1e-9)
+    assert.is_near(43.75 - 40.0 - Config.TELEPORT_WALL_BACKOFF, travel2, 1e-9)
+    assert.is_false(SpatialTopology.is_point_blocked(tx2, ty2, tz2, 0.0))
+
+    -- 3. 实机路径（引擎射线命中更近墙体时取更近值，引擎射线未命中时由静态 AABB 兜底）
+    local tx3, _, tz3, blocked3 = StateMatrix.compute_teleport_target(
+      -10.0, 0.0, 0.0, 1.0, 0.0,
+      function(ox, oy, oz)
+        return { hit = true, x = ox + 2.0, y = oy, z = oz, distance = 2.0 }
+      end
+    )
+    assert.is_true(blocked3)
+    assert.is_near(-8.8, tx3, 1e-9)
+    assert.is_near(0.0, tz3, 1e-9)
+    assert.is_false(SpatialTopology.is_point_blocked(tx3, 0.0, tz3, 0.0))
+
+    -- 4. 面向 200m 战场边界 (±100m)：提前 0.8m 停在 ±99.2m 内不越界
+    local tx4, _, tz4, blocked4 = StateMatrix.compute_teleport_target(
+      95.0, 0.0, 0.0, 1.0, 0.0, nil
+    )
+    assert.is_true(blocked4)
+    assert.is_near(SpatialTopology.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF, tx4, 1e-9)
+    assert.is_near(0.0, tz4, 1e-9)
+
+    local tx5, _, tz5, blocked5 = StateMatrix.compute_teleport_target(
+      0.0, 0.0, -96.0, 0.0, -1.0, nil
+    )
+    assert.is_true(blocked5)
+    assert.is_near(0.0, tx5, 1e-9)
+    assert.is_near(-(SpatialTopology.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF), tz5, 1e-9)
   end)
 end)
