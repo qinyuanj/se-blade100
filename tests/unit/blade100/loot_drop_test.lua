@@ -181,7 +181,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       end
     end
     assert.is_not_nil(ice)
-    local rtIce = rt.iceBlocks[ice.id]
+    local rtIce = rt:get_ice_blocks()[ice.id]
     rtIce.rewardKind = "upgrade"
     rtIce.rewardId = "blade_count"
     rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_COUNT

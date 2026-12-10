@@ -379,7 +379,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, hChar.controller.walkSpeed)
     assert.is_false(hChar.controller.states.Jumping)
 
-    local rtIce = rt.iceBlocks[rareIce.id]
+    local rtIce = rt:get_ice_blocks()[rareIce.id]
     rtIce.rewardKind = "upgrade"
     rtIce.rewardId = "shield"
     rtIce.rewardType = Config.UPGRADE_TYPE.SHIELD

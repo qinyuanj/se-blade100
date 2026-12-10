@@ -33,9 +33,6 @@ end
 local copy_stats = Stats.copy_stats
 
 local function clear_player_combat_refs(self, userId)
-  for _, cdMap in pairs(self.iceHitCooldowns) do
-    cdMap[userId] = nil
-  end
   self.arena:clear_player(userId)
 end
 
@@ -48,7 +45,6 @@ local function clear_respawn_timer(player)
 end
 
 local TIME_EPS = 1e-9
-local iceCombatCandBuf = {}
 
 local function reset_multi_kill(player)
   player.multiKillCount = 0
@@ -373,44 +369,14 @@ local function build_gm_ports(self)
       return change
     end,
     spawn_gm_ice = function(kind, sx, sy, sz)
-      local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
-      local reward = self.arena:roll_ice_drop(kind, host.rand)
-      self.nextIceId = self.nextIceId + 1
-      local id = "gm_ice_" .. tostring(self.nextIceId)
-      local block = {
-        id = id,
-        kind = kind,
-        x = sx,
-        y = sy,
-        z = sz,
-        hp = maxHp,
-        maxHp = maxHp,
-        rewardKind = reward.kind,
-        rewardId = reward.id,
-        rewardType = reward.type,
-        gmSpawned = true,
-      }
-      self.iceBlocks[id] = block
-      self.iceBlockCount = self.iceBlockCount + 1
-      SpatialGrid.add(self.iceGrid, block)
-      host.upsert_ice_block(id, kind, sx, sy, sz, maxHp, maxHp, block.rewardKind, block.rewardId)
-      return id
+      local block = self.arena:spawn_gm_ice(kind, sx, sy, sz, host.rand)
+      host.upsert_ice_block(block.id, block.kind, block.x, block.y, block.z, block.hp, block.maxHp, block.rewardKind, block.rewardId)
+      return block.id
     end,
     clear_gm_ice = function()
-      local iceIds = {}
-      for id, ice in pairs(self.iceBlocks) do
-        if ice.gmSpawned then
-          iceIds[#iceIds + 1] = id
-        end
-      end
-      for _, id in ipairs(iceIds) do
-        local ice = self.iceBlocks[id]
-        self.iceBlocks[id] = nil
-        self.iceBlockCount = math.max(0, self.iceBlockCount - 1)
-        SpatialGrid.remove(self.iceGrid, ice)
-        self.iceHitCooldowns[id] = nil
+      self.arena:clear_gm_ice(function(id)
         host.remove_ice_block(id)
-      end
+      end)
     end,
     spawn_gm_drop = function(sx, sy, sz, now, fxEvents)
       self:_spawn_world_drop(self.arena:build_gm_drop_spec(sx, sy, sz, host.rand), now, fxEvents)
@@ -471,12 +437,6 @@ function Runtime.new(host, opts)
   self.playerCount = 0
   self.botCount = 0
   self.dummyCount = 0
-  self.iceBlocks = {}
-  self.iceBlockCount = 0
-  self.iceGrid = SpatialGrid.new()
-  self.nextIceId = 0
-  self.iceRefillTicks = 0
-  self.iceHitCooldowns = {}
   self.arena = CombatArena.new()
   self.economy = Economy.new()
   self.leaderboardStore = LeaderboardStore.new(host)
@@ -1149,28 +1109,12 @@ function Runtime:_step_status_timers(now, fxEvents)
   end
 end
 
-function Runtime:_refill_ice_blocks()
+function Runtime:_step_ice_refill()
   local target = self:get_ice_target_count()
-  local alivePositions = collect_other_alive_positions(self.players, self.host, nil)
-  self.arena:refill_ice(self.iceBlocks, self.iceBlockCount, target, alivePositions, self.host.rand, function(ix, iy, iz, kind, maxHp, reward)
-    self.nextIceId = self.nextIceId + 1
-    local id = "ice_" .. tostring(self.nextIceId)
-    local block = {
-      id = id,
-      kind = kind,
-      x = ix,
-      y = iy,
-      z = iz,
-      hp = maxHp,
-      maxHp = maxHp,
-      rewardKind = reward.kind,
-      rewardId = reward.id,
-      rewardType = reward.type,
-    }
-    self.iceBlocks[id] = block
-    self.iceBlockCount = self.iceBlockCount + 1
-    SpatialGrid.add(self.iceGrid, block)
-    self.host.upsert_ice_block(id, kind, ix, iy, iz, maxHp, maxHp, block.rewardKind, block.rewardId)
+  self.arena:step_ice_refill(target, function()
+    return collect_other_alive_positions(self.players, self.host, nil)
+  end, self.host.rand, function(block)
+    self.host.upsert_ice_block(block.id, block.kind, block.x, block.y, block.z, block.hp, block.maxHp, block.rewardKind, block.rewardId)
   end)
 end
 
@@ -1265,23 +1209,6 @@ local function collect_alive_blade_snapshots(players, host, now, snapList, snapB
   return list, byUserId, n
 end
 
-local function find_earliest_ice_hit(snap, ice)
-  if not Geometry.height_diff_ok(snap.y, ice.y) then
-    return nil
-  end
-  local reach = snap.rOut + Config.ICE_BLOCK_RADIUS + 1e-6
-  if math.abs(snap.x - ice.x) > reach or math.abs(snap.z - ice.z) > reach then
-    return nil
-  end
-  local player = snap.player
-  return Geometry.swept_blades_circle_earliest_hit(
-    snap.x, snap.z, snap.rIn, snap.rOut,
-    snap.thetaPrev, snap.dTheta,
-    player.blades, player.stats.bladeCount,
-    ice.x, ice.z, Config.ICE_BLOCK_RADIUS
-  )
-end
-
 local function ensure_player_grid(self)
   local grid = self._playerGrid
   if not grid then
@@ -1289,13 +1216,6 @@ local function ensure_player_grid(self)
     self._playerGrid = grid
   end
   return grid
-end
-
-local function compare_ice_hits(a, b)
-  if a.uKey ~= b.uKey then
-    return a.uKey < b.uKey
-  end
-  return tostring(a.userId) < tostring(b.userId)
 end
 
 function Runtime:_apply_upgrade_and_sync(player, upgradeType, now, opts)
@@ -1381,23 +1301,11 @@ function Runtime:_remove_world_drop(id)
   return removed
 end
 
-function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
-  local cdMap = self.iceHitCooldowns[iceId]
-  if not cdMap then
-    cdMap = {}
-    self.iceHitCooldowns[iceId] = cdMap
-  end
-  cdMap[hit.userId] = now
-  local dmg = hit.player.stats.bladeMaxDur
-  ice.hp = ice.hp - dmg
-  if ice.hp <= 0 then
-    self.iceBlocks[iceId] = nil
-    self.iceBlockCount = math.max(0, self.iceBlockCount - 1)
-    SpatialGrid.remove(self.iceGrid, ice)
+function Runtime:_handle_ice_hit(iceId, ice, hit, dmg, broken, now, fxEvents)
+  if broken then
     if ice.gmSpawned then
       self.gmSandbox:on_gm_ice_removed()
     end
-    self.iceHitCooldowns[iceId] = nil
     self.host.remove_ice_block(iceId)
 
     local dropSpec = self.arena:build_ice_drop_spec(iceId, ice, self.host.rand)
@@ -1417,7 +1325,7 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
       dropX = drop.x,
       dropZ = drop.z,
     })
-    return true
+    return
   end
 
   self.host.upsert_ice_block(iceId, ice.kind, ice.x, ice.y, ice.z, ice.hp, ice.maxHp, ice.rewardKind, ice.rewardId)
@@ -1432,11 +1340,10 @@ function Runtime:_apply_ice_hit(iceId, ice, hit, now, fxEvents)
     y = ice.y,
     z = ice.z,
   })
-  return false
 end
 
 function Runtime:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
-  if self.iceBlockCount <= 0 then
+  if not self.arena:has_ice_blocks() then
     return
   end
   if not snapshots then
@@ -1451,75 +1358,16 @@ function Runtime:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGri
     grid = SpatialGrid.rebuild_snapshots(ensure_player_grid(self), snapshots)
   end
 
-  local iceReachMax = grid.maxROut + Config.ICE_BLOCK_RADIUS + 1e-6
-  local cooldowns = self.iceHitCooldowns
-  local iceCd = Config.ICE_HIT_COOLDOWN
-
-  local candidateIds = nil
-  for id, ice in pairs(self.iceBlocks) do
-    if ice and ice.hp > 0 and SpatialGrid.has_any_in_radius(grid, ice.x, ice.z, iceReachMax) then
-      if not candidateIds then
-        candidateIds = { id }
-      else
-        candidateIds[#candidateIds + 1] = id
+  self.arena:step_ice_combat(snapshots, grid, now, function(iceId, ice, hit, dmg, broken)
+    self:_handle_ice_hit(iceId, ice, hit, dmg, broken, now, fxEvents)
+    if broken and snapByUid then
+      local killerSnap = snapByUid[hit.userId]
+      refresh_snapshot_stats(killerSnap, now)
+      if killerSnap and killerSnap.rOut > grid.maxROut then
+        grid.maxROut = killerSnap.rOut
       end
     end
-  end
-
-  if not candidateIds then
-    return
-  end
-  if #candidateIds > 1 then
-    table.sort(candidateIds)
-  end
-
-  for ci = 1, #candidateIds do
-    local iceId = candidateIds[ci]
-    local ice = self.iceBlocks[iceId]
-    if ice and ice.hp > 0 then
-      local curReachMax = grid.maxROut + Config.ICE_BLOCK_RADIUS + 1e-6
-      local candCount = SpatialGrid.query_box_raw(grid, ice.x, ice.z, curReachMax, iceCombatCandBuf)
-      local cdMap = cooldowns[iceId]
-      local hits = nil
-      for bi = 1, candCount do
-        local snap = iceCombatCandBuf[bi]
-        local lastHit = cdMap and cdMap[snap.userId]
-        if not lastHit or (now + TIME_EPS) >= (lastHit + iceCd) then
-          local uHit = find_earliest_ice_hit(snap, ice)
-          if uHit ~= nil then
-            if not hits then
-              hits = {}
-            end
-            hits[#hits + 1] = {
-              player = snap.player,
-              userId = snap.userId,
-              uHit = uHit,
-              uKey = math.floor(uHit * 1e9 + 0.5),
-            }
-          end
-        end
-      end
-
-      if hits then
-        if #hits > 1 then
-          table.sort(hits, compare_ice_hits)
-        end
-        for hi = 1, #hits do
-          local hit = hits[hi]
-          if self:_apply_ice_hit(iceId, ice, hit, now, fxEvents) then
-            if snapByUid then
-              local killerSnap = snapByUid[hit.userId]
-              refresh_snapshot_stats(killerSnap, now)
-              if killerSnap and killerSnap.rOut > grid.maxROut then
-                grid.maxROut = killerSnap.rOut
-              end
-            end
-            break
-          end
-        end
-      end
-    end
-  end
+  end)
 end
 
 function Runtime:_grant_leader_bounty(killer, victim, now, fxEvents)
@@ -1915,7 +1763,7 @@ function Runtime:_step_tick(now)
   self._snapLastCount = snapCount
   local playerGrid = nil
   local hasAiUnits = (self.botCount or 0) > 0 or (self.botManager and self.botManager:has_dummy_brains())
-  if snapCount >= 2 or (snapCount > 0 and (self.iceBlockCount > 0 or self.arena:has_drops() or hasAiUnits)) then
+  if snapCount >= 2 or (snapCount > 0 and (self.arena:has_ice_blocks() or self.arena:has_drops() or hasAiUnits)) then
     playerGrid = SpatialGrid.rebuild_snapshots(ensure_player_grid(self), snapshots, snapCount)
   end
   if self.botManager and hasAiUnits then
@@ -1932,8 +1780,9 @@ function Runtime:_step_tick(now)
         leaderInfo.player = leaderPlayer
       end
     end
+    local _, iceGrid = self.arena:get_ice_view()
     local worldDrops, dropGrid = self.arena:get_drop_view()
-    self.botManager:step_tick(now, self.tick, snapshots, snapByUid, playerGrid, self.iceGrid, worldDrops, leaderInfo, dropGrid)
+    self.botManager:step_tick(now, self.tick, snapshots, snapByUid, playerGrid, iceGrid, worldDrops, leaderInfo, dropGrid)
   end
   self:_step_ice_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
   local deaths = self:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGrid)
@@ -1960,11 +1809,7 @@ function Runtime:_step_tick(now)
   end
   self:_step_status_timers(now, fxEvents)
   self:_expire_world_drops(now)
-  self.iceRefillTicks = self.iceRefillTicks + 1
-  if self.iceRefillTicks >= Config.ICE_REFILL_TICKS then
-    self.iceRefillTicks = 0
-    self:_refill_ice_blocks()
-  end
+  self:_step_ice_refill()
   if self.botManager then
     self.botManager:tick_population(now)
   end
@@ -2070,8 +1915,13 @@ function Runtime:get_ice_target_count()
   return self.arena:target_ice_count(self.playerCount + (self.botCount or 0))
 end
 
+function Runtime:get_ice_blocks()
+  local blocks = self.arena:get_ice_view()
+  return blocks
+end
+
 function Runtime:get_ice_block_count()
-  return self.iceBlockCount
+  return self.arena:get_ice_count()
 end
 
 function Runtime:get_world_drops()

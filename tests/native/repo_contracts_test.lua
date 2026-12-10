@@ -558,9 +558,20 @@ describe("repo mechanical contracts", function()
     assert.is_nil(CombatArenaApi.ClashSolver, "server.combat_arena.api 不得透传内部模块 ClashSolver")
     assert.is_nil(CombatArenaApi.LootDrop, "server.combat_arena.api 不得透传内部模块 LootDrop")
     assert.is_nil(CombatArenaApi.Spawner, "server.combat_arena.api 不得透传内部模块 Spawner")
+    assert.is_nil(CombatArenaApi.IceField, "server.combat_arena.api 不得透传内部模块 IceField")
 
     local runtimeCode = strip_comments_only(read_text("server/app/runtime.lua"))
-    for _, leakedField in ipairs({ "self%.combatState", "self%.lootWorld", "self%.populationStepTicks" }) do
+    for _, leakedField in ipairs({
+      "self%.combatState",
+      "self%.lootWorld",
+      "self%.populationStepTicks",
+      "self%.iceBlocks",
+      "self%.iceBlockCount",
+      "self%.iceGrid",
+      "self%.nextIceId",
+      "self%.iceRefillTicks",
+      "self%.iceHitCooldowns",
+    }) do
       assert.is_nil(
         runtimeCode:match(leakedField),
         "server/app/runtime.lua 不得回流子系统内部状态: " .. leakedField

@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Combat = require("server.combat_arena.combat")
+local IceField = require("server.combat_arena.ice_field")
 local LootDrop = require("server.combat_arena.loot_drop")
 local Spawner = require("server.combat_arena.spawner")
 
@@ -9,8 +10,21 @@ Arena.__index = Arena
 function Arena.new()
   local self = setmetatable({}, Arena)
   self._combatState = Combat.new_state()
+  self._iceField = IceField.new()
   self._lootWorld = LootDrop.new_world()
   return self
+end
+
+function Arena:has_ice_blocks()
+  return (self._iceField.count or 0) > 0
+end
+
+function Arena:get_ice_count()
+  return self._iceField.count or 0
+end
+
+function Arena:get_ice_view()
+  return self._iceField.blocks, self._iceField.grid
 end
 
 function Arena:has_drops()
@@ -27,6 +41,7 @@ end
 
 function Arena:clear_player(userId)
   Combat.clear_player(self._combatState, userId)
+  IceField.clear_player(self._iceField, userId)
 end
 
 function Arena:step_pvp(snapshots, playerGrid, tick, now, fxEvents)
@@ -190,23 +205,24 @@ function Arena:roll_ice_drop(kind, rand)
   return Spawner.roll_ice_drop(kind, rand)
 end
 
-function Arena:refill_ice(iceBlocks, iceBlockCount, target, alivePositions, rand, onSpawn)
-  local quota = Spawner.refill_quota(iceBlockCount, target)
-  if quota <= 0 then
-    return 0
-  end
-  local spawned = 0
-  for _ = 1, quota do
-    local ix, iy, iz = Spawner.pick_ice_position(iceBlocks, alivePositions, rand)
-    if ix ~= nil then
-      local kind = Spawner.roll_ice_kind(rand)
-      local reward = Spawner.roll_ice_drop(kind, rand)
-      local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
-      onSpawn(ix, iy, iz, kind, maxHp, reward)
-      spawned = spawned + 1
-    end
-  end
-  return spawned
+function Arena:refill_ice(target, alivePositions, rand, onSpawn)
+  return IceField.refill(self._iceField, target, alivePositions, rand, onSpawn)
+end
+
+function Arena:step_ice_refill(target, alivePositionsOrFn, rand, onSpawn)
+  return IceField.step_refill(self._iceField, target, alivePositionsOrFn, rand, onSpawn)
+end
+
+function Arena:step_ice_combat(snapshots, playerGrid, now, onHit)
+  return IceField.step_combat(self._iceField, snapshots, playerGrid, now, onHit)
+end
+
+function Arena:spawn_gm_ice(kind, sx, sy, sz, rand)
+  return IceField.spawn_gm_ice(self._iceField, kind, sx, sy, sz, rand)
+end
+
+function Arena:clear_gm_ice(onRemoved)
+  return IceField.clear_gm_ice(self._iceField, onRemoved)
 end
 
 return Arena
