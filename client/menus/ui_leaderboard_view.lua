@@ -267,23 +267,6 @@ local function render_board(self)
   end
 end
 
-local function update_color_btn_rect(btn, x, y, w, h, fontSize, api)
-  if not btn then
-    return
-  end
-  if btn.root then
-    btn.root.Position = UiStyle.ToVector2(api, x, y)
-    btn.root.Size = UiStyle.ToVector2(api, w, h)
-  end
-  if btn.label then
-    btn.label.Position = UiStyle.ToVector2(api, w * 0.5, h * 0.5)
-    btn.label.Size = UiStyle.ToVector2(api, w, h)
-    if fontSize then
-      btn.label.FontSize = fontSize
-    end
-  end
-end
-
 local function compute_leaderboard_metrics(layout)
   local scale = layout.scale or 1.0
   local lb = layout.leaderboard
@@ -450,13 +433,15 @@ local function apply_layout_to_nodes(self, layout)
       local isActive = (activeTab == def.key)
       tNode.baseX = tabX
       tNode.baseY = m.tabCenterY
-      update_color_btn_rect(
+      UiStyle.RelayoutColorBtn(
         tNode.btn,
         tabX,
         isActive and (m.tabCenterY + 2) or m.tabCenterY,
         m.tabW,
         m.tabH,
         m.fsBadge,
+        nil,
+        nil,
         api
       )
       if tNode.accentBar then
@@ -468,12 +453,10 @@ local function apply_layout_to_nodes(self, layout)
 
   nodes.scopeBar.Position = UiStyle.ToVector2(api, m.w * 0.5, m.scopeCenterY)
   nodes.scopeBar.Size = UiStyle.ToVector2(api, m.innerW, m.scopeBarH)
-  update_color_btn_rect(nodes.scopeRoomBtn, m.roomBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
-  update_color_btn_rect(nodes.scopeGlobalBtn, m.globalBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
+  UiStyle.RelayoutColorBtn(nodes.scopeRoomBtn, m.roomBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, nil, nil, api)
+  UiStyle.RelayoutColorBtn(nodes.scopeGlobalBtn, m.globalBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, nil, nil, api)
 
-  nodes.scopeHintLabel.Position = UiStyle.ToVector2(api, m.hintX, m.scopeBarH * 0.5)
-  nodes.scopeHintLabel.Size = UiStyle.ToVector2(api, m.hintW, math.max(12, m.scopeBarH - 6))
-  nodes.scopeHintLabel.FontSize = m.fsMicro
+  UiStyle.RelayoutLabel(nodes.scopeHintLabel, m.hintX, m.scopeBarH * 0.5, m.hintW, math.max(12, m.scopeBarH - 6), m.fsMicro, nil, nil, api)
 
   if nodes.listBg then
     nodes.listBg.Position = UiStyle.ToVector2(api, m.w * 0.5, m.listCenterY)
@@ -858,10 +841,6 @@ local function build_view(self, ctx)
 
   self._api = api
   self._layout = layout
-end
-
-function UiLeaderboardView.ComputeLayout(sw, sh)
-  return UiLayout.Compute(sw, sh)
 end
 
 function UiLeaderboardView:ApplyLayout(layoutOrSw, sh)

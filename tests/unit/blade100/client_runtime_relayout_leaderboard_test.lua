@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
+local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
 local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
@@ -132,7 +133,7 @@ local function make_relayout_env(opts)
     Character = localChar,
     PlayerGui = {
       ScreenGui = { ShowTips = function() end },
-      EuiManager = euiManager,
+      EuiManager = (not opts.omitEuiManager) and euiManager or nil,
     },
   }
 
@@ -421,6 +422,81 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     local scrimRect = compute_screen_rect(fx.byName.scrim_leaderboards, fx.rootNode)
     assert.is_near(2402, scrimRect.w, 1e-3)
     assert.is_near(1080, scrimRect.h, 1e-3)
+  end)
+
+  it("A3. SeWorldAdapter.poll_viewport_size 优先设备分辨率、回退 CameraService 并在全非法时返回 nil；缺失 EuiManager 时运行期缩放正常触发重排", function()
+    assert.is_function(SeWorldAdapter.poll_viewport_size)
+
+    -- 1) 无 EuiManager 时回退 CameraService.ViewportSize
+    local csOnlyEnv = {
+      game = {
+        GetService = function(_, name)
+          if name == "CameraService" then
+            return { ViewportSize = { x = 2280, y = 1080 } }
+          end
+          return nil
+        end,
+      },
+    }
+    local pw, ph = SeWorldAdapter.poll_viewport_size(csOnlyEnv)
+    assert.are.equal(2280, pw)
+    assert.are.equal(1080, ph)
+
+    -- 2) 回退 LiveCamera / MainCamera.ViewportSize
+    local camOnlyEnv = {
+      game = {
+        GetService = function(_, name)
+          if name == "CameraService" then
+            return { LiveCamera = { ViewportSize = { x = 1920, y = 1441 } } }
+          end
+          return nil
+        end,
+      },
+    }
+    pw, ph = SeWorldAdapter.poll_viewport_size(camOnlyEnv)
+    assert.are.equal(1920, pw)
+    assert.are.equal(1441, ph)
+
+    -- 3) 全部不可用或非法（0/负数/NaN/Inf）时 poll 返回 nil, nil（不伪造 1280x720），get 回退 1280x720
+    local badSamples = {
+      { x = 0, y = 1080 },
+      { x = -10, y = 720 },
+      { x = 0 / 0, y = 1080 },
+      { x = math.huge, y = 1080 },
+    }
+    for _, sample in ipairs(badSamples) do
+      local badEnv = {
+        game = {
+          GetService = function(_, name)
+            if name == "CameraService" then
+              return { ViewportSize = sample }
+            end
+            return nil
+          end,
+        },
+      }
+      local bw, bh = SeWorldAdapter.poll_viewport_size(badEnv)
+      assert.is_nil(bw)
+      assert.is_nil(bh)
+      local gw, gh = SeWorldAdapter.get_viewport_size(badEnv)
+      assert.are.equal(1280, gw)
+      assert.are.equal(720, gh)
+    end
+
+    -- 4) 运行期完全缺失 EuiManager（显式传 rootNode）时，CameraService.ViewportSize 变化 >= 2px 触发原地重排
+    local fx = make_relayout_env({ sw = 1920, sh = 1080, camW = 1920, camH = 1080, omitEuiManager = true })
+    ClientInit.Init({ env = fx.env, rootNode = fx.rootNode })
+    fx.reset_create_count()
+    fx.reset_find_count()
+
+    fx.set_camera_viewport(2402, 1080)
+    fx.set_time(10.2)
+    fx.frameSignal:Fire()
+    local scrimRect = compute_screen_rect(fx.byName.scrim_leaderboards, fx.rootNode)
+    assert.is_near(2402, scrimRect.w, 1e-3)
+    assert.is_near(1080, scrimRect.h, 1e-3)
+    assert.are.equal(0, fx.get_create_count())
+    assert.are.equal(0, fx.get_find_count())
   end)
 
   it("B1. UiStyle.CreateModalShell.relayout 原地更新遮罩、暗幕、面板、关闭按钮与标题且零新建查找", function()

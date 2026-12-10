@@ -636,6 +636,84 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     assert.matches("三杀", fx.byName.label_fxBanner.Text)
   end)
 
+  it("B2. 弹窗压制期间缩放后解除压制，榜首箭头立即以新画布安全区落位且无单帧回弹", function()
+    local fx = make_hud_env({ sw = 1922, sh = 1080 })
+    local rt = ClientInit.Init({ env = fx.env })
+    local hudView = rt.views.hud
+
+    -- 1) 在 1922x1080 下显示榜首箭头（靠近右缘）
+    hudView:UpdateLeaderArrow({
+      visible = true,
+      edgeX = 1880,
+      edgeY = 620,
+      angleDeg = 15,
+      distance = 42,
+      viewportWidth = 1922,
+      viewportHeight = 1080,
+    })
+    assert.is_true(fx.byName.img_leaderArrow.Visible)
+
+    -- 2) 打开弹窗压制战斗 HUD -> 运行期切换到 1280x720
+    hudView:SetCombatHudSuppressed(true)
+    assert.is_false(fx.byName.img_leaderArrow.Visible)
+
+    assert.is_true(hudView:ApplyLayout(1280, 720))
+
+    -- 3) 关闭弹窗解除压制 -> 当帧立即断言箭头位置与尺寸已处于 1280x720 新画布安全区，绝不回弹到旧坐标
+    hudView:SetCombatHudSuppressed(false)
+    assert.is_true(fx.byName.img_leaderArrow.Visible)
+    local newLayout = UiLayout.Compute(1280, 720)
+    local arrowPos = fx.byName.img_leaderArrow.Position
+    local arrowSize = fx.byName.img_leaderArrow.Size
+    local expectedEdge = 42 * newLayout.scale
+    local pad = 46 * newLayout.scale
+    assert.is_near(expectedEdge, arrowSize.x, 1.0, "解除压制后箭头尺寸应为新画布尺度")
+    assert.is_near(expectedEdge, arrowSize.y, 1.0, "解除压制后箭头高度应为新画布尺度")
+    assert.is_true(arrowPos.x >= newLayout.safeX + pad - 1.0 and arrowPos.x <= 1280 - newLayout.safeX - pad + 1.0,
+      "解除压制后箭头 x 须在 1280x720 安全区内，实际=" .. tostring(arrowPos.x))
+    assert.is_true(arrowPos.y >= newLayout.safeBottom + pad - 1.0 and arrowPos.y <= newLayout.topSafeY - pad + 1.0,
+      "解除压制后箭头 y 须在 1280x720 安全区内，实际=" .. tostring(arrowPos.y))
+  end)
+
+  it("B3. 1080p 与五档实机分辨率下属性展开面板名称/数值/封顶标签字号不超过各自子行高度", function()
+    local fx = make_hud_env({ sw = 1920, sh = 1080 })
+    local rt = ClientInit.Init({ env = fx.env })
+    local hudView = rt.views.hud
+    hudView:SetStatsExpanded(true)
+    hudView:UpdateHud(make_full_combat_stats(), 0, 10.0)
+
+    local presets = {
+      { "16:9 ref",   1920, 1080 },
+      { "16:9 real",  1922, 1080 },
+      { "19:9 real",  2280, 1080 },
+      { "20:9 real",  2402, 1080 },
+      { "4:3 real",   1920, 1441 },
+    }
+    local statKeys = { "lv", "cnt", "spd", "len", "move", "hp" }
+    local t = 10.1
+    for _, p in ipairs(presets) do
+      local tag, w, h = p[1], p[2], p[3]
+      fx.set_device_resolution(w, h)
+      t = t + 0.05
+      fx.set_time(t)
+      fx.frameSignal:Fire(0.05)
+      for _, k in ipairs(statKeys) do
+        local nameLbl = fx.byName["label_statName_" .. k]
+        local valLbl = fx.byName["label_stat_" .. k]
+        local capLbl = fx.byName["label_statCap_" .. k]
+        assert.is_not_nil(nameLbl)
+        assert.is_not_nil(valLbl)
+        assert.is_not_nil(capLbl)
+        assert.is_true(nameLbl.FontSize >= 11 and nameLbl.FontSize <= nameLbl.Size.y + 1e-4,
+          string.format("%s statName_%s FontSize=%s 超过行高=%s", tag, k, tostring(nameLbl.FontSize), tostring(nameLbl.Size.y)))
+        assert.is_true(valLbl.FontSize >= 11 and valLbl.FontSize <= valLbl.Size.y + 1e-4,
+          string.format("%s stat_%s FontSize=%s 超过行高=%s", tag, k, tostring(valLbl.FontSize), tostring(valLbl.Size.y)))
+        assert.is_true(capLbl.FontSize >= 11 and capLbl.FontSize <= capLbl.Size.y + 1e-4,
+          string.format("%s statCap_%s FontSize=%s 超过行高=%s", tag, k, tostring(capLbl.FontSize), tostring(capLbl.Size.y)))
+      end
+    end
+  end)
+
   it("C1. CombatJuice2D:Relayout 独立验证：在播 FCT 与多杀按比例平滑重映射且自然结束", function()
     local function mk_node()
       return { Visible = false, Opacity = 0, Text = "", Percent = 100, FontSize = 24, Position = { x = 0, y = 0 }, Size = { x = 10, y = 10 } }

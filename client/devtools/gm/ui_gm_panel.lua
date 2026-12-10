@@ -118,23 +118,6 @@ local function refresh_batch_preset_buttons(self)
   end
 end
 
-local function update_color_btn_rect(btn, x, y, w, h, fontSize, api)
-  if not btn then
-    return
-  end
-  if btn.root then
-    btn.root.Position = UiStyle.ToVector2(api, x, y)
-    btn.root.Size = UiStyle.ToVector2(api, w, h)
-  end
-  if btn.label then
-    btn.label.Position = UiStyle.ToVector2(api, w * 0.5, h * 0.5)
-    btn.label.Size = UiStyle.ToVector2(api, w, h)
-    if fontSize then
-      btn.label.FontSize = fontSize
-    end
-  end
-end
-
 local function compute_uniform_row_metrics(rowW, count, preferredGap)
   local n = math.max(1, count or 1)
   local gap = (n > 1) and math.min(math.max(1, preferredGap or 2), math.floor(rowW / (n * 4))) or 0
@@ -978,7 +961,7 @@ local function relayout_range_rows(nodes, m, api)
     if btns then
       for idx, key in ipairs(BATCH_PRESET_ORDER) do
         local px = presetStartX + presetW * (idx - 0.5) + presetGap * (idx - 1)
-        update_color_btn_rect(btns[key], px, rowH * 0.5, presetW, btnH, m.fsMicro, api)
+        UiStyle.RelayoutColorBtn(btns[key], px, rowH * 0.5, presetW, btnH, m.fsMicro, nil, nil, api)
       end
     end
   end
@@ -986,14 +969,10 @@ local function relayout_range_rows(nodes, m, api)
   if nodes.batchStepRow then
     nodes.batchStepRow.Size = UiStyle.ToVector2(api, rowW, rowH)
     local sm = compute_step_row_metrics(rowW, m.colGap)
-    update_color_btn_rect(nodes.batchMinusHandle, sm.xMinus, rowH * 0.5, sm.minusW, btnH, m.fsMicro, api)
-    if nodes.label_gmBatchCount then
-      nodes.label_gmBatchCount.Position = UiStyle.ToVector2(api, sm.xCount, rowH * 0.5)
-      nodes.label_gmBatchCount.Size = UiStyle.ToVector2(api, sm.countW, btnH)
-      nodes.label_gmBatchCount.FontSize = m.fsMicro
-    end
-    update_color_btn_rect(nodes.batchPlusHandle, sm.xPlus, rowH * 0.5, sm.plusW, btnH, m.fsMicro, api)
-    update_color_btn_rect(nodes.batchSpawnHandle, sm.xSpawn, rowH * 0.5, sm.spawnW, btnH, m.fsMicro, api)
+    UiStyle.RelayoutColorBtn(nodes.batchMinusHandle, sm.xMinus, rowH * 0.5, sm.minusW, btnH, m.fsMicro, nil, nil, api)
+    UiStyle.RelayoutLabel(nodes.label_gmBatchCount, sm.xCount, rowH * 0.5, sm.countW, btnH, m.fsMicro, nil, nil, api)
+    UiStyle.RelayoutColorBtn(nodes.batchPlusHandle, sm.xPlus, rowH * 0.5, sm.plusW, btnH, m.fsMicro, nil, nil, api)
+    UiStyle.RelayoutColorBtn(nodes.batchSpawnHandle, sm.xSpawn, rowH * 0.5, sm.spawnW, btnH, m.fsMicro, nil, nil, api)
   end
 
   if nodes.batchShortcutRow then
@@ -1004,7 +983,7 @@ local function relayout_range_rows(nodes, m, api)
     if sBtns then
       for idx = 1, sCount do
         local sx = sStartX + sW * (idx - 0.5) + sGap * (idx - 1)
-        update_color_btn_rect(sBtns[idx], sx, rowH * 0.5, sW, btnH, m.fsMicro, api)
+        UiStyle.RelayoutColorBtn(sBtns[idx], sx, rowH * 0.5, sW, btnH, m.fsMicro, nil, nil, api)
       end
     end
   end
@@ -1017,7 +996,7 @@ local function relayout_range_rows(nodes, m, api)
     if aBtns then
       for idx, value in ipairs(AI_TARGET_SHORTCUTS) do
         local tx = aStartX + aW * (idx - 0.5) + aGap * (idx - 1)
-        update_color_btn_rect(aBtns[value], tx, rowH * 0.5, aW, btnH, m.fsMicro, api)
+        UiStyle.RelayoutColorBtn(aBtns[value], tx, rowH * 0.5, aW, btnH, m.fsMicro, nil, nil, api)
       end
     end
   end
@@ -1030,13 +1009,15 @@ local function apply_layout_to_nodes(self, layout)
   local m = compute_gm_metrics(layout, #tabOrder)
   local gm = m.gm
 
-  update_color_btn_rect(
+  UiStyle.RelayoutColorBtn(
     nodes.toggleBtnHandle,
     gm.toggleCenter.x,
     gm.toggleCenter.y,
     gm.toggleSize.w,
     gm.toggleSize.h,
     m.fsBadge,
+    nil,
+    nil,
     api
   )
 
@@ -1049,17 +1030,9 @@ local function apply_layout_to_nodes(self, layout)
     nodes.panel_gmDrawerInner.Size = UiStyle.ToVector2(api, m.innerW, m.innerH)
   end
 
-  update_color_btn_rect(nodes.closeBtnHandle, m.closeX, m.headerCenterY, m.closeSize, m.closeSize, m.fsBody, api)
-  if nodes.label_gmTitle then
-    nodes.label_gmTitle.Position = UiStyle.ToVector2(api, m.titleX, m.headerCenterY)
-    nodes.label_gmTitle.Size = UiStyle.ToVector2(api, m.titleW, m.headerH)
-    nodes.label_gmTitle.FontSize = m.fsHeaderTitle
-  end
-  if nodes.label_gmStatus then
-    nodes.label_gmStatus.Position = UiStyle.ToVector2(api, m.statusX, m.headerCenterY)
-    nodes.label_gmStatus.Size = UiStyle.ToVector2(api, m.statusW, m.headerH)
-    nodes.label_gmStatus.FontSize = m.fsHeaderStatus
-  end
+  UiStyle.RelayoutColorBtn(nodes.closeBtnHandle, m.closeX, m.headerCenterY, m.closeSize, m.closeSize, m.fsBody, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.label_gmTitle, m.titleX, m.headerCenterY, m.titleW, m.headerH, m.fsHeaderTitle, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.label_gmStatus, m.statusX, m.headerCenterY, m.statusW, m.headerH, m.fsHeaderStatus, nil, nil, api)
 
   if nodes.panel_gmTabs then
     nodes.panel_gmTabs.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.tabBarCenterY)
@@ -1069,7 +1042,7 @@ local function apply_layout_to_nodes(self, layout)
     local tNode = nodes.tabs and nodes.tabs[tabKey]
     if tNode then
       local tabX = m.tabStartX + m.tabW * (idx - 0.5) + m.tabGap * (idx - 1)
-      update_color_btn_rect(tNode.btn, tabX, m.tabBarH * 0.5, m.tabW, m.tabH, m.fsMicro, api)
+      UiStyle.RelayoutColorBtn(tNode.btn, tabX, m.tabBarH * 0.5, m.tabW, m.tabH, m.fsMicro, nil, nil, api)
       if tNode.accentBar then
         tNode.accentBar.Position = UiStyle.ToVector2(api, m.tabW * 0.5, m.tabH - m.accentH * 0.5)
         tNode.accentBar.Size = UiStyle.ToVector2(api, m.tabW, m.accentH)
@@ -1081,7 +1054,7 @@ local function apply_layout_to_nodes(self, layout)
     nodes.panel_gmFooter.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.footerCenterY)
     nodes.panel_gmFooter.Size = UiStyle.ToVector2(api, m.tabsW, m.footerH)
   end
-  update_color_btn_rect(nodes.resetBtnHandle, m.tabsW * 0.5, m.footerH * 0.5, m.resetW, m.resetH, m.fsBadge, api)
+  UiStyle.RelayoutColorBtn(nodes.resetBtnHandle, m.tabsW * 0.5, m.footerH * 0.5, m.resetW, m.resetH, m.fsBadge, nil, nil, api)
 
   for _, tabKey in ipairs(tabOrder) do
     local listView = nodes.lists and nodes.lists[tabKey]
@@ -1102,18 +1075,14 @@ local function apply_layout_to_nodes(self, layout)
       entry.row.Size = UiStyle.ToVector2(api, m.rowW, m.rowH)
     end
     if entry.left then
-      update_color_btn_rect(entry.left, xLeft, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, api)
+      UiStyle.RelayoutColorBtn(entry.left, xLeft, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, nil, nil, api)
     end
     if entry.right then
-      update_color_btn_rect(entry.right, xRight, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, api)
+      UiStyle.RelayoutColorBtn(entry.right, xRight, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, nil, nil, api)
     end
   end
 
   self.layout = layout
-end
-
-function UiGmPanel.ComputeLayout(sw, sh)
-  return UiLayout.Compute(sw, sh)
 end
 
 function UiGmPanel:ApplyLayout(layoutOrSw, sh)

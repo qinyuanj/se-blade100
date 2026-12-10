@@ -199,23 +199,6 @@ local function fit_font(baseFs, boxH)
   return math.min(baseFs, maxFs)
 end
 
-local function update_color_btn_rect(btn, x, y, w, h, fontSize, api)
-  if not btn then
-    return
-  end
-  if btn.root then
-    btn.root.Position = UiStyle.ToVector2(api, x, y)
-    btn.root.Size = UiStyle.ToVector2(api, w, h)
-  end
-  if btn.label then
-    btn.label.Position = UiStyle.ToVector2(api, w * 0.5, h * 0.5)
-    btn.label.Size = UiStyle.ToVector2(api, w, h)
-    if fontSize then
-      btn.label.FontSize = fontSize
-    end
-  end
-end
-
 local function update_wood_slot_rect(slot, x, y, size, api)
   if not slot then
     return
@@ -366,9 +349,12 @@ local function compute_respawn_metrics(layout)
     stripGap = math.min(math.floor(14 * scale), math.max(cardRowGap, availCardH - buyBtnH - totalStripH - headerH))
   else
     local sumH = targetBuyH + targetStripH + targetHeaderH
-    buyBtnH = math.max(1, math.floor(availCardH * (targetBuyH / sumH)))
-    totalStripH = math.max(1, math.floor(availCardH * (targetStripH / sumH)))
-    headerH = math.max(1, availCardH - buyBtnH - totalStripH)
+    local minBuyH = math.min(8, math.max(1, availCardH - 2))
+    buyBtnH = math.max(minBuyH, math.floor(availCardH * (targetBuyH / sumH)))
+    local remH = math.max(2, availCardH - buyBtnH)
+    local nonBuySum = targetStripH + targetHeaderH
+    totalStripH = math.max(1, math.min(remH - 1, math.floor(remH * (targetStripH / nonBuySum))))
+    headerH = math.max(1, remH - totalStripH)
     stripGap = cardRowGap
   end
 
@@ -383,9 +369,10 @@ local function compute_respawn_metrics(layout)
   local infoX = cardPadX + slotSz + infoColGap
   local infoW = math.max(8, cW - infoX - cardPadX)
   local infoCenterX = infoX + infoW * 0.5
-  local tierGap = math.max(1, math.min(math.floor(4 * scale), math.max(1, headerH - 8)))
-  local nameH = math.max(4, math.floor((headerH - tierGap) * 0.54))
-  local tierH = math.max(3, headerH - tierGap - nameH)
+  local tierGap = (headerH >= 5) and math.max(1, math.min(math.floor(4 * scale), headerH - 4)) or 0
+  local availHeaderH = math.max(2, headerH - tierGap)
+  local nameH = math.max(1, math.min(availHeaderH - 1, math.floor(availHeaderH * 0.54)))
+  local tierH = math.max(1, availHeaderH - nameH)
   local nameY = headerTopY - nameH * 0.5
   local tierY = headerBottomY + tierH * 0.5
   local totalStripW = math.max(8, cW - 2 * cardPadX)
@@ -494,27 +481,16 @@ local function compute_respawn_metrics(layout)
   }
 end
 
-local function update_label_rect(node, x, y, w, h, fontSize, api)
-  if not node then
-    return
-  end
-  node.Position = UiStyle.ToVector2(api, x, y)
-  node.Size = UiStyle.ToVector2(api, w, h)
-  if fontSize then
-    node.FontSize = fontSize
-  end
-end
-
 local function apply_top_layout(nodes, m, api)
   nodes.topSection.Position = UiStyle.ToVector2(api, m.w * 0.5, m.topSec.y)
   nodes.topSection.Size = UiStyle.ToVector2(api, m.innerW, m.topSec.h)
 
-  update_label_rect(nodes.titleLabel, m.leftCenterX, m.row1Y, m.leftColW, m.sideRow1H, m.fsSub, api)
-  update_label_rect(nodes.summaryLabel, m.leftCenterX, m.row2Y, m.leftColW, m.sideRow2H, m.fsSideBody, api)
-  update_label_rect(nodes.countdownLabel, m.midCenterX, m.cdY, m.midColW, m.cdH, m.fsHero, api)
-  update_label_rect(nodes.countdownSubLabel, m.midCenterX, m.cdSubY, m.midColW, m.cdSubH, m.fsCdSub, api)
-  update_label_rect(nodes.respawnTimesLabel, m.rightCenterX, m.row1Y, m.rightColW, m.sideRow1H, m.fsSideBody, api)
-  update_label_rect(nodes.respawnCountLabel, m.rightCenterX, m.row2Y, m.rightColW, m.sideRow2H, m.fsSideBadge, api)
+  UiStyle.RelayoutLabel(nodes.titleLabel, m.leftCenterX, m.row1Y, m.leftColW, m.sideRow1H, m.fsSub, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.summaryLabel, m.leftCenterX, m.row2Y, m.leftColW, m.sideRow2H, m.fsSideBody, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.countdownLabel, m.midCenterX, m.cdY, m.midColW, m.cdH, m.fsHero, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.countdownSubLabel, m.midCenterX, m.cdSubY, m.midColW, m.cdSubH, m.fsCdSub, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.respawnTimesLabel, m.rightCenterX, m.row1Y, m.rightColW, m.sideRow1H, m.fsSideBody, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.respawnCountLabel, m.rightCenterX, m.row2Y, m.rightColW, m.sideRow2H, m.fsSideBadge, nil, nil, api)
 
   nodes.progressBg.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.progY)
   nodes.progressBg.Size = UiStyle.ToVector2(api, m.progW, m.progH)
@@ -527,8 +503,8 @@ local function apply_top_layout(nodes, m, api)
   nodes.pauseInner.Size = UiStyle.ToVector2(api, m.pInW, m.pInH)
   nodes.pauseLockIcon.Position = UiStyle.ToVector2(api, m.lockX, m.pInH * 0.5)
   nodes.pauseLockIcon.Size = UiStyle.ToVector2(api, m.lockSize, m.lockSize)
-  update_label_rect(nodes.pauseLockLabel, m.pauseTxtX, m.pInH * 0.5, m.pauseTxtW, math.max(4, m.pInH - 2), m.fsPause, api)
-  update_color_btn_rect(nodes.cancelPauseHandle, m.cancelX, m.pInH * 0.5, m.cancelW, m.cancelH, m.fsPause, api)
+  UiStyle.RelayoutLabel(nodes.pauseLockLabel, m.pauseTxtX, m.pInH * 0.5, m.pauseTxtW, math.max(4, m.pInH - 2), m.fsPause, nil, nil, api)
+  UiStyle.RelayoutColorBtn(nodes.cancelPauseHandle, m.cancelX, m.pInH * 0.5, m.cancelW, m.cancelH, m.fsPause, nil, nil, api)
 end
 
 local function apply_cta_inner_layout(iconNode, titleNode, subNode, cm, api)
@@ -536,8 +512,8 @@ local function apply_cta_inner_layout(iconNode, titleNode, subNode, cm, api)
     iconNode.Position = UiStyle.ToVector2(api, cm.iconX, cm.iconY)
     iconNode.Size = UiStyle.ToVector2(api, cm.iconSz, cm.iconSz)
   end
-  update_label_rect(titleNode, cm.titleX, cm.titleY, cm.titleW, cm.titleH, cm.titleFs, api)
-  update_label_rect(subNode, cm.subX, cm.subY, cm.subW, cm.subH, cm.subFs, api)
+  UiStyle.RelayoutLabel(titleNode, cm.titleX, cm.titleY, cm.titleW, cm.titleH, cm.titleFs, nil, nil, api)
+  UiStyle.RelayoutLabel(subNode, cm.subX, cm.subY, cm.subW, cm.subH, cm.subFs, nil, nil, api)
 end
 
 local function apply_mid_layout(nodes, m, api)
@@ -558,13 +534,13 @@ local function apply_mid_layout(nodes, m, api)
       card.bg.Size = UiStyle.ToVector2(api, m.cW, m.cH)
 
       update_wood_slot_rect(card.woodSlot, m.slotCenterX, m.slotCenterY, m.slotSz, api)
-      update_label_rect(card.nameLabel, m.infoCenterX, m.nameY, m.infoW, m.nameH, m.fsCardName, api)
-      update_label_rect(card.tierLabel, m.infoCenterX, m.tierY, m.infoW, m.tierH, m.fsCardTier, api)
+      UiStyle.RelayoutLabel(card.nameLabel, m.infoCenterX, m.nameY, m.infoW, m.nameH, m.fsCardName, nil, nil, api)
+      UiStyle.RelayoutLabel(card.tierLabel, m.infoCenterX, m.tierY, m.infoW, m.tierH, m.fsCardTier, nil, nil, api)
 
       card.totalStrip.Position = UiStyle.ToVector2(api, m.cW * 0.5, m.totalStripY)
       card.totalStrip.Size = UiStyle.ToVector2(api, m.totalStripW, m.totalStripH)
-      update_label_rect(card.totalLabel, m.totalStripW * 0.5, m.totalStripH * 0.5, m.totalLabelW, m.totalStripH, m.fsCardTotal, api)
-      update_color_btn_rect(card.buyHandle, m.cW * 0.5, m.buyBtnY, m.buyBtnW, m.buyBtnH, m.fsCardBuy, api)
+      UiStyle.RelayoutLabel(card.totalLabel, m.totalStripW * 0.5, m.totalStripH * 0.5, m.totalLabelW, m.totalStripH, m.fsCardTotal, nil, nil, api)
+      UiStyle.RelayoutColorBtn(card.buyHandle, m.cW * 0.5, m.buyBtnY, m.buyBtnW, m.buyBtnH, m.fsCardBuy, nil, nil, api)
     end
   end
 
@@ -574,19 +550,19 @@ local function apply_mid_layout(nodes, m, api)
   nodes.lossBorder.Size = UiStyle.ToVector2(api, m.cellW, m.cellH)
   nodes.lossCard.Position = UiStyle.ToVector2(api, m.cellW * 0.5, m.cellH * 0.5)
   nodes.lossCard.Size = UiStyle.ToVector2(api, m.cW, m.cH)
-  update_label_rect(nodes.lossTitleLabel, m.cW * 0.5, m.lossTitleY, m.lossTextW, m.lossTitleH, m.fsLossTitle, api)
-  update_label_rect(nodes.keepLossLabel, m.cW * 0.5, m.lossBodyY, m.lossTextW, m.lossBodyH, m.fsLossBody, api)
+  UiStyle.RelayoutLabel(nodes.lossTitleLabel, m.cW * 0.5, m.lossTitleY, m.lossTextW, m.lossTitleH, m.fsLossTitle, nil, nil, api)
+  UiStyle.RelayoutLabel(nodes.keepLossLabel, m.cW * 0.5, m.lossBodyY, m.lossTextW, m.lossBodyH, m.fsLossBody, nil, nil, api)
 end
 
 local function apply_bottom_layout(nodes, m, api)
   nodes.bottomSection.Position = UiStyle.ToVector2(api, m.w * 0.5, m.botSec.y)
   nodes.bottomSection.Size = UiStyle.ToVector2(api, m.innerW, m.botSec.h)
 
-  update_color_btn_rect(nodes.coinHandle, m.leftCtaW * 0.5, m.ctaH * 0.5, m.leftCtaW, m.ctaH, nil, api)
+  UiStyle.RelayoutColorBtn(nodes.coinHandle, m.leftCtaW * 0.5, m.ctaH * 0.5, m.leftCtaW, m.ctaH, nil, nil, nil, api)
   apply_cta_inner_layout(nodes.coinIcon, nodes.coinTitleLabel, nodes.autoRespawnLabel, m.coinCta, api)
 
   local keepX = m.leftCtaW + m.ctaGap + m.rightCtaW * 0.5
-  update_color_btn_rect(nodes.keepHandle, keepX, m.ctaH * 0.5, m.rightCtaW, m.ctaH, nil, api)
+  UiStyle.RelayoutColorBtn(nodes.keepHandle, keepX, m.ctaH * 0.5, m.rightCtaW, m.ctaH, nil, nil, nil, api)
   apply_cta_inner_layout(nodes.keepIcon, nodes.keepTitleLabel, nodes.keepDescLabel, m.keepCta, api)
 end
 
@@ -1197,10 +1173,6 @@ local function build_view(self, ctx)
 
   self._api = api
   self._layout = layout
-end
-
-function UiRespawnShopView.ComputeLayout(sw, sh)
-  return UiLayout.Compute(sw, sh)
 end
 
 function UiRespawnShopView:ApplyLayout(layoutOrSw, sh)

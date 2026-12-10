@@ -917,4 +917,85 @@ function UiStyle.CreateWoodSlot(world, opts, api)
   }
 end
 
+local function is_finite_num(v)
+  return type(v) == "number" and v == v and v > -math.huge and v < math.huge
+end
+
+local function apply_node_rect_cached(node, x, y, w, h, cache, keyPrefix, resolved)
+  if is_finite_num(x) and is_finite_num(y) then
+    if cache and keyPrefix then
+      local pk = keyPrefix .. "_pos"
+      local prev = cache[pk]
+      if not prev or math.abs(x - prev.x) > 0.5 or math.abs(y - prev.y) > 0.5 then
+        if not prev then
+          prev = {}
+          cache[pk] = prev
+        end
+        prev.x = x
+        prev.y = y
+        node.Position = to_vec2(resolved, x, y)
+      end
+    else
+      node.Position = to_vec2(resolved, x, y)
+    end
+  end
+  if is_finite_num(w) and is_finite_num(h) and w > 0 and h > 0 then
+    if cache and keyPrefix then
+      local sk = keyPrefix .. "_sz"
+      local prev = cache[sk]
+      if not prev or math.abs(w - prev.x) > 0.5 or math.abs(h - prev.y) > 0.5 then
+        if not prev then
+          prev = {}
+          cache[sk] = prev
+        end
+        prev.x = w
+        prev.y = h
+        node.Size = to_vec2(resolved, w, h)
+      end
+    else
+      node.Size = to_vec2(resolved, w, h)
+    end
+  end
+end
+
+local function apply_font_size_cached(label, fontSize, cache, keyPrefix)
+  if not is_finite_num(fontSize) or fontSize <= 0 then
+    return
+  end
+  local rounded = math.max(1, math.floor(fontSize + 0.5))
+  if cache and keyPrefix then
+    local fk = keyPrefix .. "_fs"
+    if cache[fk] == rounded then
+      return
+    end
+    cache[fk] = rounded
+  end
+  label.FontSize = rounded
+end
+
+function UiStyle.RelayoutLabel(label, x, y, w, h, fontSize, cache, keyPrefix, api)
+  if not label then
+    return
+  end
+  local resolved = resolve_api(api)
+  apply_node_rect_cached(label, x, y, w, h, cache, keyPrefix, resolved)
+  apply_font_size_cached(label, fontSize, cache, keyPrefix)
+end
+
+function UiStyle.RelayoutColorBtn(btnHandle, x, y, w, h, fontSize, cache, keyPrefix, api)
+  if not btnHandle or not btnHandle.root then
+    return
+  end
+  local resolved = resolve_api(api)
+  local rootPrefix = keyPrefix and (keyPrefix .. "_root") or nil
+  apply_node_rect_cached(btnHandle.root, x, y, w, h, cache, rootPrefix, resolved)
+  if btnHandle.label then
+    local lblPrefix = keyPrefix and (keyPrefix .. "_lbl") or nil
+    local lx = is_finite_num(w) and (w * 0.5) or nil
+    local ly = is_finite_num(h) and (h * 0.5) or nil
+    apply_node_rect_cached(btnHandle.label, lx, ly, w, h, cache, lblPrefix, resolved)
+    apply_font_size_cached(btnHandle.label, fontSize, cache, lblPrefix)
+  end
+end
+
 return UiStyle

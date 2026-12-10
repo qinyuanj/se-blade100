@@ -13,7 +13,7 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$EditorInstance,
 
-  [string]$CliPath = "C:\Users\Lzx_8\.eggitor\cli\editor-cli.exe",
+  [string]$CliPath = (Join-Path $env:USERPROFILE ".eggitor\cli\editor-cli.exe"),
 
   [string]$OutDir = "",
 

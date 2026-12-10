@@ -1,5 +1,15 @@
 -- tools/e2e/ui_aspect_probe.lua
 -- 编辑器实机多画幅 UI E2E 探针（由 tools/e2e/ui_aspect_e2e.ps1 通过 exec --platform client 注入）
+local okRunService, RunService = pcall(function()
+  return game and game:GetService("RunService")
+end)
+local okStudio, isStudio = pcall(function()
+  return RunService and RunService.IsStudio and RunService:IsStudio()
+end)
+if not (okRunService and okStudio and isStudio == true) then
+  return
+end
+
 local Bootstrap = require("client.app.bootstrap")
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
@@ -239,7 +249,7 @@ function M.arrow_4q()
     )
     local cx, cy = UiLayout.ClampLeaderArrow(spec.edgeX, spec.edgeY, layout)
     local bad = in_rect(cx, cy, z.joystick)
-      or in_rect(cx, cy, z.jumpZone)
+      or in_rect(cx, cy, z.jump)
       or in_circle(cx, cy, z.rollCore)
       or in_rect(cx, cy, z.topLeftSys)
       or in_rect(cx, cy, z.topRightSys)

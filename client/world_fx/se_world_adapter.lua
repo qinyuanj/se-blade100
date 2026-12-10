@@ -226,19 +226,15 @@ local function read_vec3_finite(v)
   return nil, nil, nil
 end
 
-function SeWorldAdapter.get_viewport_size(e)
+function SeWorldAdapter.poll_viewport_size(e)
   -- EggyUI 坐标系以 EuiManager:GetDeviceResolution()（即 EUI 逻辑画布尺寸）为准；
-  -- PC 窗口缩放时 CameraService.ViewportSize 可能小于逻辑画布尺寸，仅作为缺失时的回退。
+  -- 仅在缺失或返回 nil 时回退 CameraService.ViewportSize 及 LiveCamera/MainCamera.ViewportSize。
+  -- 若全部不可用或为非正/NaN/Inf，返回 nil, nil（不静默伪造 1280x720）。
   local em = SeWorldAdapter.get_eui_manager(e)
   if em and em.GetDeviceResolution then
-    local okRes, res = pcall(function()
-      return em:GetDeviceResolution()
-    end)
-    if okRes then
-      local w, h = read_vec2_positive(res)
-      if w and h then
-        return w, h
-      end
+    local okRes, res = pcall(call_get_device_resolution, em)
+    if okRes and res ~= nil then
+      return read_vec2_positive(res)
     end
   end
 
@@ -256,6 +252,14 @@ function SeWorldAdapter.get_viewport_size(e)
     end
   end
 
+  return nil, nil
+end
+
+function SeWorldAdapter.get_viewport_size(e)
+  local w, h = SeWorldAdapter.poll_viewport_size(e)
+  if w and h then
+    return w, h
+  end
   return DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H
 end
 
