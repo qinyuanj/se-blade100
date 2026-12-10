@@ -14,7 +14,7 @@ UiHudView.__index = UiHudView
 
 local BANNER_DURATION = 1.8
 local TIP_THROTTLE_SECONDS = 0.8
-local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 8, 10)
+local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 11, 11)
 local REFORGE_DURATION = Config.REFORGE_DURATION or 3.0
 local MAX_INVULNERABLE_DURATION = Config.MAX_INVULNERABLE_DURATION or 15.0
 
@@ -707,8 +707,9 @@ local function init_instance(self, ctx)
   self.cache.topSummaryText = "Lv.1 (10攻/耐) · 击杀 0"
   self.cache.leaderBadgeVisible = false
 
-  local bw, bh = hud.bladeSlotsSize.w, hud.bladeSlotsSize.h
-  local bInnerW, bInnerH = bw - 6 * scale, bh - 6 * scale
+  local bm = compute_hud_metrics(layout)
+  local bw, bh = bm.bw, bm.bh
+  local bInnerW, bInnerH = bm.bInnerW, bm.bInnerH
 
   local panelBladeOuter = create_image(world, api, {
     parent       = panelCombatHud,
@@ -740,13 +741,14 @@ local function init_instance(self, ctx)
   self.nodes.bladeSlots = {}
   self.nodes.bladeSlotLabels = {}
 
-  local slotW = math.floor(38 * scale)
-  local slotH = math.floor(38 * scale)
-  local slotStep = math.floor(42 * scale)
-  local slotStartX = 28 * scale
+  local slotW = bm.slotW
+  local slotH = bm.slotH
+  local slotStep = bm.slotStep
+  local slotStartX = bm.slotStartX
+  local initBladeCount = Config.BASE_BLADE_COUNT or 2
   for i = 1, MAX_BLADE_SLOTS do
     local slotName = "img_bladeSlot_" .. tostring(i)
-    local isInitVisible = (i <= 3)
+    local isInitVisible = (i <= initBladeCount)
     local sx = slotStartX + (i - 1) * slotStep
     local slotImg = create_image(world, api, {
       parent       = panelBladeSlots,
@@ -784,21 +786,22 @@ local function init_instance(self, ctx)
     self.cache["slotTxtColor_" .. i] = color_key(STYLE.TXT_INK_COLOR)
   end
 
+  local initBladeAliveText = str_format("刀数 %d/%d", initBladeCount, initBladeCount)
   local labelBladeAlive = UiStyle.CreateLabel(world, {
     parent       = panelBladeSlots,
     name         = "label_bladeAlive",
-    text         = "刀数 3/3",
-    x            = bInnerW - 84 * scale,
+    text         = initBladeAliveText,
+    x            = bInnerW - bm.alivePadR - bm.aliveLblW * 0.5,
     y            = bInnerH * 0.5,
-    w            = 156 * scale,
+    w            = bm.aliveLblW,
     h            = bInnerH,
-    fontSize     = scale_font(STYLE.FONT_BADGE, scale),
+    fontSize     = bm.fsBadge,
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hAlignRight,
     touchEnabled = false,
   }, api)
   self.nodes.label_bladeAlive = labelBladeAlive
-  self.cache.bladeAliveText = "刀数 3/3"
+  self.cache.bladeAliveText = initBladeAliveText
   self.cache.bladeAliveVisible = true
 
   local ringSize = hud.reforgeRingSize
@@ -2195,12 +2198,12 @@ local function update_hud_instance(self, hudStats, maskOverride, now)
     cache._statCnt = bladeCount
     set_text(cache, STAT_TEXT_KEYS.cnt, statLabels.cnt, str_format("%d/%d", bladeCount, Config.MAX_BLADE_COUNT or MAX_BLADE_SLOTS))
   end
-  local spdInt = to_round_int(hudStats.bladeSpeedDeg, 90)
+  local spdInt = to_round_int(hudStats.bladeSpeedDeg, Config.BASE_BLADE_SPEED_DEG)
   if cache._statSpd ~= spdInt then
     cache._statSpd = spdInt
     set_text(cache, STAT_TEXT_KEYS.spd, statLabels.spd, str_format("%d°", spdInt))
   end
-  local lenVal = to_finite(hudStats.bladeLength, 3.0)
+  local lenVal = to_finite(hudStats.bladeLength, Config.BASE_BLADE_LENGTH)
   local lenTenths = floor(lenVal * 10 + 0.5)
   if cache._statLen ~= lenTenths then
     cache._statLen = lenTenths

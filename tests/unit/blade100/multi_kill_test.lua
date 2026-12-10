@@ -540,13 +540,15 @@ describe("Multi-Kill server runtime", function()
     p1.multiKillExpireAt = host.now() + 8.0
     p1.health = 10
     p2.health = 10
-    p1.blades = { 10, 0, 0 }
-    p2.blades = { 10, 0, 0 }
+    p1.blades = { 10, 0 }
+    p2.blades = { 10, 0 }
     p2.killStreak = 6
     p2.isRedName = true
+    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.now(), math.pi, p2.stats.bladeSpeedRad)
     host:set_rand_seq({ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 })
     host:set_player_position("p1", 0.0, 2.0, 0.25)
-    host:set_player_position("p2", 2.5, 2.0, -0.25)
+    host:set_player_position("p2", 2.0, 2.0, -0.25)
     host:tick_frames(runtime, 1, Config.FIXED_DT)
 
     assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
@@ -584,7 +586,7 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(3, count_kill_drops(host))
     for _, drop in pairs(host:get_world_drops()) do
       if drop.source == "kill" then
-        assert.is_near(2.5, drop.originX, 1e-9)
+        assert.is_near(2.0, drop.originX, 1e-9)
         assert.is_near(-0.25, drop.originZ, 1e-9)
       end
     end

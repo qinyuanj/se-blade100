@@ -285,10 +285,10 @@ UiStyle.HELD_ITEM_META = {
 UiStyle.UPGRADE_LABELS = {
   blade_level  = "刀攻耐久+10",
   blade_count  = "刀数+1",
-  blade_speed  = "转速+20°/s",
-  blade_length = "刀长+0.5m",
-  walk_speed   = "移速+10%",
-  max_health   = "生命上限+30",
+  blade_speed  = "转速+30°/s",
+  blade_length = "刀长+1.0m",
+  walk_speed   = "移速+20%",
+  max_health   = "生命上限+100%",
   shield       = "护盾+10s",
   heal_all     = "恢复所有生命",
 }

@@ -210,16 +210,16 @@ describe("blade100 swept blade vs ice block & cooldown (R-020)", function()
     host:set_player_position("p1", normalIce.x - 2.0, normalIce.y, normalIce.z)
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(20, host:get_ice_blocks()[normalIce.id].hp)
-    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.are.equal(3, char1.attrs.B_Mask)
     local p1 = rt:get_player("p1")
-    assert.same({ 10, 10, 10 }, p1.blades)
+    assert.same({ 10, 10 }, p1.blades)
 
     host:tick_frames(rt, 5, 1 / 30)
     assert.are.equal(20, host:get_ice_blocks()[normalIce.id].hp)
 
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(10, host:get_ice_blocks()[normalIce.id].hp)
-    assert.same({ 10, 10, 10 }, p1.blades)
+    assert.same({ 10, 10 }, p1.blades)
   end)
 end)
 
@@ -399,20 +399,20 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
       stats = Stats.compute({ lv = 2 }, nil, false),
       health = 70,
-      blades = { 5, 0, 12 },
+      blades = { 5, 0 },
       invulnerableEnd = 0.0,
       stunEnd = 0.0,
       slowEnd = 10.0,
       heldItem = "",
       reforgeEnd = 5.0,
     }
-    for _ = 1, 7 do
+    for _ = 1, 8 do
       local out = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.BLADE_LEVEL, 1.0)
       assert.is_false(out.overflow)
     end
-    assert.are.equal(10, player.stats.bladeLevel)
-    assert.are.equal(100, player.stats.bladeMaxDur)
-    assert.same({ 100, 100, 100 }, player.blades)
+    assert.are.equal(11, player.stats.bladeLevel)
+    assert.are.equal(110, player.stats.bladeMaxDur)
+    assert.same({ 110, 110 }, player.blades)
     assert.are.equal(0.0, player.reforgeEnd)
 
     player.blades[2] = 0
@@ -421,42 +421,42 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_true(overLv.atMax)
     assert.are.equal(20, overLv.healAmount)
     assert.are.equal(90, player.health)
-    assert.same({ 100, 100, 100 }, player.blades)
+    assert.same({ 110, 110 }, player.blades)
 
     local hpOut = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.MAX_HEALTH, 1.0)
     assert.is_false(hpOut.overflow)
-    assert.are.equal(130, player.stats.maxHealth)
-    assert.are.equal(120, player.health)
+    assert.are.equal(200, player.stats.maxHealth)
+    assert.are.equal(190, player.health)
 
     for _ = 1, 9 do
       local mvOut = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.WALK_SPEED, 1.0)
       assert.is_false(mvOut.overflow)
     end
-    assert.is_near(5.7, player.stats.walkSpeed, 1e-9)
+    assert.is_near(8.4, player.stats.walkSpeed, 1e-9)
     player.health = 50
     local overMv = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.WALK_SPEED, 1.0)
     assert.is_true(overMv.overflow)
     assert.is_true(overMv.atMax)
-    assert.are.equal(26, overMv.healAmount)
-    assert.are.equal(76, player.health)
+    assert.are.equal(40, overMv.healAmount)
+    assert.are.equal(90, player.health)
 
     local maxed = {
       permStats = { lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 },
-      runStats = { lv = 7, cnt = 5, spd = 7, len = 7, move = 7, hp = 7 },
-      stats = Stats.compute({ lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 }, { lv = 7, cnt = 5, spd = 7, len = 7, move = 7, hp = 7 }, false),
+      runStats = { lv = 8, cnt = 7, spd = 7, len = 7, move = 7, hp = 7 },
+      stats = Stats.compute({ lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 }, { lv = 8, cnt = 7, spd = 7, len = 7, move = 7, hp = 7 }, false),
       health = 100,
-      blades = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+      blades = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
       invulnerableEnd = 0.0,
       stunEnd = 0.0,
       slowEnd = 0.0,
       heldItem = "",
       reforgeEnd = 0.0,
     }
-    assert.are.equal(400, maxed.stats.maxHealth)
-    assert.are.equal(10, maxed.stats.bladeCount)
-    assert.are.equal(270, maxed.stats.bladeSpeedDeg)
-    assert.is_near(7.5, maxed.stats.bladeLength, 1e-9)
-    assert.is_near(11.4, maxed.stats.walkSpeed, 1e-9)
+    assert.are.equal(1000, maxed.stats.maxHealth)
+    assert.are.equal(11, maxed.stats.bladeCount)
+    assert.are.equal(330, maxed.stats.bladeSpeedDeg)
+    assert.is_near(11.0, maxed.stats.bladeLength, 1e-9)
+    assert.is_near(16.8, maxed.stats.walkSpeed, 1e-9)
 
     for uType = 1, 6 do
       maxed.health = 100
@@ -464,9 +464,9 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       local ov = Stats.apply_upgrade(maxed, uType, 1.0)
       assert.is_true(ov.overflow)
       assert.is_true(ov.atMax)
-      assert.are.equal(80, ov.healAmount)
-      assert.are.equal(180, maxed.health)
-      assert.are.equal(100, maxed.blades[1])
+      assert.are.equal(200, ov.healAmount)
+      assert.are.equal(300, maxed.health)
+      assert.are.equal(110, maxed.blades[1])
     end
   end)
 
@@ -488,7 +488,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_not_nil(spdDrop)
     host:set_player_position("p1", spdDrop.x, spdDrop.y or normalList[1].y, spdDrop.z)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(90, p1.stats.bladeSpeedDeg)
+    assert.are.equal(60, p1.stats.bladeSpeedDeg)
     host:tick_frames(rt, 13, 1 / 30)
     local oldAnchor = {
       anchorTime = p1.anchor.anchorTime,
@@ -498,53 +498,53 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     host:tick_frames(rt, 1, 1 / 30)
     local expectedTheta = Geometry.base_angle(oldAnchor, host.now())
     local afterTheta = Geometry.base_angle(p1.anchor, host.now())
-    assert.are.equal(110, p1.stats.bladeSpeedDeg)
+    assert.are.equal(90, p1.stats.bladeSpeedDeg)
     assert.is_true(Geometry.angle_diff(expectedTheta, afterTheta) < 1e-6)
-    assert.is_near(math.rad(110), char1.attrs.B_Omega, 1e-9)
+    assert.is_near(math.rad(90), char1.attrs.B_Omega, 1e-9)
 
     p1.blades[2] = 0
     break_ice_with_roll(host, rt, "p1", normalList[2], 1.5 / 9.0)
-    assert.are.equal(4, char1.attrs.B_Count)
-    assert.are.equal(15, char1.attrs.B_Mask)
-    assert.same({ 10, 10, 10, 10 }, p1.blades)
+    assert.are.equal(3, char1.attrs.B_Count)
+    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.same({ 10, 10, 10 }, p1.blades)
 
     p1.health = 60
     break_ice_with_roll(host, rt, "p1", normalList[3], 3.5 / 9.0)
-    assert.is_near(3.5, char1.attrs.B_Len, 1e-9)
+    assert.is_near(3.0, char1.attrs.B_Len, 1e-9)
     break_ice_with_roll(host, rt, "p1", normalList[4], 5.5 / 9.0)
-    assert.are.equal(130, char1.controller.maxHealth)
-    assert.are.equal(90, char1.controller.health)
+    assert.are.equal(200, char1.controller.maxHealth)
+    assert.are.equal(160, char1.controller.health)
 
-    p1.health = 130
+    p1.health = 200
     p1.blades[1] = 3
     p1.blades[3] = 0
     rt:_sync_player(p1, host.now())
-    assert.are.equal(11, char1.attrs.B_Mask)
+    assert.are.equal(3, char1.attrs.B_Mask)
     break_ice_with_roll(host, rt, "p1", normalList[5], 6.5 / 9.0)
     assert.is_nil(host:get_ice_blocks()[normalList[5].id])
-    assert.are.equal(15, char1.attrs.B_Mask)
-    assert.same({ 10, 10, 10, 10 }, p1.blades)
+    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.same({ 10, 10, 10 }, p1.blades)
 
-    p1.blades[4] = 0
+    p1.blades[3] = 0
     rt:_sync_player(p1, host.now())
     break_ice_with_roll(host, rt, "p1", normalList[6], 7.5 / 9.0)
     assert.are.equal("Teleport", char1.attrs.B_HeldItem)
-    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.are.equal(3, char1.attrs.B_Mask)
 
     break_ice_with_roll(host, rt, "p1", normalList[7], 8.5 / 9.0)
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
-    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.are.equal(3, char1.attrs.B_Mask)
 
-    for _ = 1, 9 do
+    for _ = 1, 10 do
       Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
-    assert.are.equal(10, p1.stats.bladeLevel)
+    assert.are.equal(11, p1.stats.bladeLevel)
     p1.health = 80
-    p1.blades[4] = 0
+    p1.blades[3] = 0
     rt:_sync_player(p1, host.now())
     break_ice_with_roll(host, rt, "p1", normalList[8], 0.05)
-    assert.are.equal(10, char1.attrs.B_Level)
-    assert.are.equal(15, char1.attrs.B_Mask)
+    assert.are.equal(11, char1.attrs.B_Level)
+    assert.are.equal(7, char1.attrs.B_Mask)
     assert.are.equal(110, char1.controller.health)
 
     local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
@@ -575,6 +575,9 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     local char1 = host:get_character("p1")
 
     host:tick_frames(rt, 30, 1 / 30)
+    for _ = 1, 3 do
+      Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    end
     p1.stunEnd = host.now() + 3.0
     p1.slowEnd = host.now() + 10.0
     p1.stats = Stats.compute(p1.permStats, p1.runStats, true)

@@ -476,7 +476,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     }, 0, 101.0)
     assert.is_false(hv.nodes.panel_reforge.Visible)
     assert.is_true(hv.nodes.label_bladeAlive.Visible)
-    assert.are.equal("刀数 0/10", hv.nodes.label_bladeAlive.Text)
+    assert.are.equal("刀数 0/11", hv.nodes.label_bladeAlive.Text)
 
     hv:UpdateHud({
       state = Config.PLAYER_STATE.DEAD,
@@ -744,5 +744,120 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal(0, #eMod.rootNode.children)
     assert.are.equal(0, eMod.stateSignal.activeCount())
     assert.are.equal(0, eMod.frameSignal.activeCount())
+  end)
+
+  it("6. 11 把满配刀数 HUD 在 4:3/16:10/16:9/19:9/20:9 及运行期自由比例缩放下零重叠、零裁剪、零动态新建节点", function()
+    local function assert_11_slots_clean(hv, tag)
+      local panel = hv.nodes.panel_bladeSlots
+      local innerW = panel.Size.x
+      local innerH = panel.Size.y
+      assert.are.equal("刀数 11/11", hv.nodes.label_bladeAlive.Text)
+      assert.is_true(hv.nodes.label_bladeAlive.Visible)
+
+      local aliveRc = rect_from_node(hv.nodes.label_bladeAlive)
+      assert.is_true(aliveRc.x1 >= -1e-4 and aliveRc.x2 <= innerW + 1e-4, tag .. " label_bladeAlive X 越界")
+      assert.is_true(aliveRc.y1 >= -1e-4 and aliveRc.y2 <= innerH + 1e-4, tag .. " label_bladeAlive Y 越界")
+
+      local prevRc = nil
+      for i = 1, 11 do
+        local slot = hv.nodes.bladeSlots[i]
+        assert.is_not_nil(slot, tag .. " 缺少刀槽 " .. tostring(i))
+        assert.is_true(slot.Visible, tag .. " 刀槽未显示 " .. tostring(i))
+        local rc = rect_from_node(slot)
+        assert.is_true(slot.Size.x > 0 and slot.Size.y > 0, tag .. " 刀槽尺寸非正 " .. tostring(i))
+        assert.is_true(rc.x1 >= -1e-4 and rc.x2 <= innerW + 1e-4, tag .. " 刀槽 X 裁剪 " .. tostring(i))
+        assert.is_true(rc.y1 >= -1e-4 and rc.y2 <= innerH + 1e-4, tag .. " 刀槽 Y 裁剪 " .. tostring(i))
+        assert.is_false(rects_overlap(rc, aliveRc), tag .. " 刀槽与刀数文本重叠 " .. tostring(i))
+        if prevRc then
+          assert.is_false(rects_overlap(prevRc, rc), tag .. " 相邻刀槽重叠 " .. tostring(i - 1) .. "/" .. tostring(i))
+        end
+        prevRc = rc
+      end
+    end
+
+    local maxHudStats = {
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 11,
+      bladeMaxDur = 110,
+      bladeCount = 11,
+      aliveBladeCount = 11,
+      bladeLength = 11.0,
+      bladeSpeedDeg = 330,
+      walkSpeed = 16.8,
+      health = 1000,
+      maxHealth = 1000,
+      killCount = 5,
+    }
+
+    local ratios = {
+      { name = "4:3",   sw = 1024, sh = 768 },
+      { name = "16:10", sw = 1440, sh = 900 },
+      { name = "16:9",  sw = 1920, sh = 1080 },
+      { name = "19:9",  sw = 2280, sh = 1080 },
+      { name = "20:9",  sw = 2400, sh = 1080 },
+    }
+    for _, rSpec in ipairs(ratios) do
+      local e = make_challenger_env({ sw = rSpec.sw, sh = rSpec.sh })
+      local r = ClientInit.start({ env = e.env })
+      local countAfterInit = #e.createdUnits
+      r.views.hud:UpdateHud(maxHudStats, 2047, 100.0)
+      assert.are.equal(countAfterInit, #e.createdUnits, rSpec.name .. " UpdateHud 不得动态新建节点")
+      assert_11_slots_clean(r.views.hud, rSpec.name)
+    end
+
+    local eDyn = make_challenger_env({ sw = 1920, sh = 1080 })
+    local rDyn = ClientInit.start({ env = eDyn.env })
+    local countBeforeResize = #eDyn.createdUnits
+    rDyn.views.hud:UpdateHud(maxHudStats, 2047, 100.0)
+    local freeSizes = {
+      { 1024, 768 },
+      { 1366, 768 },
+      { 1440, 900 },
+      { 2280, 1080 },
+      { 2400, 1080 },
+      { 1180, 820 },
+    }
+    for _, sz in ipairs(freeSizes) do
+      rDyn.views.hud:ApplyLayout(sz[1], sz[2])
+      assert.are.equal(countBeforeResize, #eDyn.createdUnits, "自由比例缩放不得动态新建节点")
+      assert_11_slots_clean(rDyn.views.hud, tostring(sz[1]) .. "x" .. tostring(sz[2]))
+    end
+  end)
+
+  it("7. 商城永久强化条目、步进文案与上限状态准确反映 v1.1 数值", function()
+    local e = make_challenger_env({ sw = 1920, sh = 1080 })
+    local r = ClientInit.start({ env = e.env })
+    local shop = r.views.respawn
+    assert.is_not_nil(shop)
+
+    shop:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      gold = 500,
+      permStats = { lv = 1, cnt = 1, spd = 1, len = 1, move = 1, hp = 1 },
+      runStats = { lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 },
+      shopItems = {},
+    }, {
+      bladeLevel = 4,
+      bladeCount = 5,
+      bladeSpeedDeg = 150,
+      bladeLength = 5.0,
+      walkSpeed = 9.6,
+      maxHealth = 400,
+    })
+
+    local cards = shop.nodes.shopCards
+    assert.are.equal("永久转速+30°/s", cards[Config.GOODS_ID.PERM_SPD].nameLabel.Text)
+    assert.are.equal("永久刀长+1.0m", cards[Config.GOODS_ID.PERM_LEN].nameLabel.Text)
+    assert.are.equal("永久移速+20%", cards[Config.GOODS_ID.PERM_MOVE].nameLabel.Text)
+    assert.are.equal("永久生命+100%", cards[Config.GOODS_ID.PERM_HP].nameLabel.Text)
+
+    assert.matches("上限 Lv%.11", cards[Config.GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.matches("上限 11把", cards[Config.GOODS_ID.PERM_CNT].totalLabel.Text)
+    assert.matches("上限 330°/s", cards[Config.GOODS_ID.PERM_SPD].totalLabel.Text)
+    assert.matches("上限 11%.0m", cards[Config.GOODS_ID.PERM_LEN].totalLabel.Text)
+    assert.matches("上限 %+180%%", cards[Config.GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.matches("上限 %+900%%", cards[Config.GOODS_ID.PERM_HP].totalLabel.Text)
   end)
 end)

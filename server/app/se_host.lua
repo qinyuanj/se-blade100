@@ -184,7 +184,7 @@ function SeHost.create(rawEnv)
     if not ctrl then
       return
     end
-    ctrl.ClimbEnabled = false
+    ctrl.ClimbEnabled = true
     ctrl.LiftedEnabled = false
     local tp = trackedPlayers[userId]
     if Config.is_bot_user_id(userId) or (type(tp) == "table" and tp.isBot == true) then
@@ -199,6 +199,9 @@ function SeHost.create(rawEnv)
         if st ~= nil then
           ctrl:SetStateEnabled(st, false)
         end
+      end
+      if stateType.Climbing ~= nil then
+        ctrl:SetStateEnabled(stateType.Climbing, true)
       end
       if stateType.Jumping ~= nil then
         ctrl:SetStateEnabled(stateType.Jumping, true)
