@@ -50,6 +50,20 @@ local HEAVY_HIT_HP_RATIO = COMBAT_JUICE.HEAVY_HIT_HP_RATIO or 0.25
 local TWO_PI = math.pi * 2.0
 local cos = math.cos
 local sin = math.sin
+local max = math.max
+local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y or 2.0
+
+local DEBUG_RING_SEGMENTS = 16
+local DEBUG_RING_COS = {}
+local DEBUG_RING_SIN = {}
+for i = 1, DEBUG_RING_SEGMENTS do
+  local ang = TWO_PI * (i - 1) / DEBUG_RING_SEGMENTS
+  DEBUG_RING_COS[i] = cos(ang)
+  DEBUG_RING_SIN[i] = sin(ang)
+end
+local DEBUG_CLASH_MARKER_TTL = 0.45
+local DEBUG_CLASH_MARKER_MAX = 24
+local DEBUG_CONTACT_OFFSET = Config.BLADE_CLASH_CONTACT_OFFSET or 0.12
 
 local STEP_COS = Protocol.STEP_COS
 local STEP_SIN = Protocol.STEP_SIN
@@ -174,6 +188,13 @@ function BladeRenderer.new(clientHost, opts)
   self.hitstopEnd = 0.0
   self.hitstopFreezeTime = 0.0
   self.hitstopCooldownEnd = 0.0
+
+  self._hitboxDebugEnabled = (opts.hitboxDebug == true)
+  self._debugMarkerPool = {}
+  self._debugMarkerActive = {}
+  self._debugMarkerActiveCount = 0
+  self._debugClashMarkers = {}
+  self._debugClashCursor = 0
 
   self._frameId = 0
   self._slotMapPool = {}
@@ -348,7 +369,185 @@ function BladeRenderer:on_combat_fx(ev, now)
     if localId ~= nil and (ev.ownerId == localId or ev.attackerId == localId) then
       self:_trigger_hitstop(now)
     end
+  elseif kind == "blade_clash" then
+    if self._hitboxDebugEnabled and type(ev.x) == "number" and type(ev.z) == "number" then
+      local cursor = (self._debugClashCursor % DEBUG_CLASH_MARKER_MAX) + 1
+      self._debugClashCursor = cursor
+      local rec = self._debugClashMarkers[cursor]
+      if rec == nil then
+        rec = {}
+        self._debugClashMarkers[cursor] = rec
+      end
+      rec.x = ev.x
+      rec.y = type(ev.y) == "number" and ev.y or (SPAWN_DEFAULT_Y + BLADE_HEIGHT_OFFSET)
+      rec.z = ev.z
+      rec.expireAt = now + DEBUG_CLASH_MARKER_TTL
+    end
   end
+end
+
+function BladeRenderer:is_hitbox_debug_enabled()
+  return self._hitboxDebugEnabled == true
+end
+
+function BladeRenderer:_release_all_debug_markers()
+  local hideFn = self.host and self.host.hide_debug_marker_unit
+  local active = self._debugMarkerActive
+  local pool = self._debugMarkerPool
+  local n = self._debugMarkerActiveCount or 0
+  for i = 1, n do
+    local unit = active[i]
+    if unit ~= nil then
+      if hideFn then
+        hideFn(unit)
+      end
+      pool[#pool + 1] = unit
+      active[i] = nil
+    end
+  end
+  self._debugMarkerActiveCount = 0
+end
+
+function BladeRenderer:set_hitbox_debug_enabled(enabled)
+  local nextState = (enabled == true)
+  if self._hitboxDebugEnabled == nextState then
+    return nextState
+  end
+  self._hitboxDebugEnabled = nextState
+  if not nextState then
+    self:_release_all_debug_markers()
+    local clashes = self._debugClashMarkers
+    for i = 1, #clashes do
+      clashes[i].expireAt = -1.0
+    end
+  end
+  return nextState
+end
+
+function BladeRenderer:_render_hitbox_debug(snapshots, now, lx, lz, renderNow)
+  local host = self.host
+  local createFn = host.create_debug_marker_unit
+  local updateFn = host.update_debug_marker_unit
+  local hideFn = host.hide_debug_marker_unit
+  if not createFn or not updateFn or not hideFn then
+    return
+  end
+
+  local active = self._debugMarkerActive
+  local pool = self._debugMarkerPool
+  local prevCount = self._debugMarkerActiveCount or 0
+  local used = 0
+
+  local function emit_marker(x, y, z, sx, sy, sz, r, g, b)
+    used = used + 1
+    local unit = active[used]
+    if unit == nil then
+      local pn = #pool
+      if pn > 0 then
+        unit = pool[pn]
+        pool[pn] = nil
+      else
+        unit = createFn()
+      end
+      if unit == nil then
+        used = used - 1
+        return
+      end
+      active[used] = unit
+    end
+    updateFn(unit, x, y, z, sx, sy, sz, r, g, b)
+  end
+
+  local hasLocalPos = (lx ~= nil and lz ~= nil)
+  local tipDia = max(0.18, (Config.BLADE_CLASH_CONTACT_OFFSET or DEBUG_CONTACT_OFFSET) * 2.0)
+
+  for i = 1, #snapshots do
+    local snap = snapshots[i]
+    local attrs = snap.attrs
+    if attrs and attrs[ATTR_STATE] == STATE_ALIVE then
+      local inView = true
+      if hasLocalPos then
+        local dx = lx - snap.x
+        local dz = lz - snap.z
+        inView = (dx * dx + dz * dz) <= VIEW_DIST_SQ
+      end
+      if inView then
+        local px = snap.x
+        local rootY = (snap.y or 0.0) + BLADE_HEIGHT_OFFSET
+        local pz = snap.z
+        local bodyRadius = attrs[ATTR_BODY_RADIUS] or BODY_RADIUS
+        local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
+        local rOut = bodyRadius + length
+
+        emit_marker(px, rootY, pz, bodyRadius * 2.0, 0.06, bodyRadius * 2.0, 60, 170, 255)
+
+        for seg = 1, DEBUG_RING_SEGMENTS do
+          emit_marker(
+            px + DEBUG_RING_COS[seg] * rOut,
+            rootY,
+            pz + DEBUG_RING_SIN[seg] * rOut,
+            0.16, 0.08, 0.16,
+            40, 240, 160
+          )
+        end
+
+        local count = attrs[ATTR_COUNT] or 0
+        local mask = attrs[ATTR_MASK] or 0
+        if count > 0 and mask > 0 then
+          local anchorTime = attrs[ATTR_ANCHOR_TIME] or renderNow
+          local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
+          local omega = attrs[ATTR_OMEGA] or 0.0
+          local baseTheta = (anchorTheta + omega * (renderNow - anchorTime)) % TWO_PI
+          local stepCos = STEP_COS[count]
+          local stepSin = STEP_SIN[count]
+          if not stepCos then
+            local stepAng = TWO_PI / count
+            stepCos = cos(stepAng)
+            stepSin = sin(stepAng)
+          end
+          local dirX = cos(baseTheta)
+          local dirZ = sin(baseTheta)
+          local m = mask
+          for slot = 0, count - 1 do
+            local bit = m % 2
+            m = (m - bit) * 0.5
+            if bit == 1 then
+              emit_marker(
+                px + dirX * rOut,
+                rootY,
+                pz + dirZ * rOut,
+                tipDia, tipDia, tipDia,
+                255, 225, 45
+              )
+            end
+            if slot < count - 1 then
+              local nx = dirX * stepCos - dirZ * stepSin
+              local nz = dirX * stepSin + dirZ * stepCos
+              dirX, dirZ = nx, nz
+            end
+          end
+        end
+      end
+    end
+  end
+
+  local clashes = self._debugClashMarkers
+  for i = 1, #clashes do
+    local rec = clashes[i]
+    if rec and rec.expireAt and now < rec.expireAt then
+      emit_marker(rec.x, rec.y, rec.z, 0.26, 0.26, 0.26, 255, 60, 220)
+    end
+  end
+
+  for i = used + 1, prevCount do
+    local unit = active[i]
+    if unit ~= nil then
+      hideFn(unit)
+      pool[#pool + 1] = unit
+      active[i] = nil
+    end
+  end
+  self._debugMarkerActiveCount = used
 end
 
 function BladeRenderer:_sync_fresnel(userId, attrs, now)
@@ -779,6 +978,9 @@ function BladeRenderer:on_frame()
   local renderNow = (now < self.hitstopEnd) and self.hitstopFreezeTime or now
   local lx, ly, lz = self.host.get_local_position()
   local snapshots = self:_render_players(now, lx, lz, renderNow)
+  if self._hitboxDebugEnabled then
+    self:_render_hitbox_debug(snapshots, now, lx, lz, renderNow)
+  end
   self:_step_ice_squashes(now)
   local stepDropHover = self.host.step_loot_drop_hover
   if stepDropHover then

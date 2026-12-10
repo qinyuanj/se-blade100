@@ -674,6 +674,7 @@ local function mount_session(opts)
 
   local hud = HudController.new(uiHost)
   renderer = BladeRenderer.new(clientHost, {
+    hitboxDebug = opts.hitboxDebug == true,
     getLeaderState = function()
       return hud:get_leader_state()
     end,
@@ -702,15 +703,28 @@ local function mount_session(opts)
     uiHost._bind_controller(hud, useItemFn)
   end
 
+  local function toggle_hitbox_debug()
+    local nextEnabled = not renderer:is_hitbox_debug_enabled()
+    renderer:set_hitbox_debug_enabled(nextEnabled)
+    rawShowTips(nextEnabled and "逻辑半径/刀尖调试: 开启" or "逻辑半径/刀尖调试: 关闭", 1.2)
+  end
+
   if opts.bindUseItem then
     own_session_handle(sessionConnDock, "use_item_custom", opts.bindUseItem(useItemFn))
-    if isStudio and gmView and e.game and e.Enums and e.Enums.KeyCode and e.Enums.KeyCode.G ~= nil then
+    if isStudio and e.game and e.Enums and e.Enums.KeyCode
+      and ((gmView and e.Enums.KeyCode.G ~= nil) or e.Enums.KeyCode.H ~= nil)
+    then
       local uis = get_service_safe(e.game, "UserInputService")
       if uis and uis.InputBegan and uis.InputBegan.Connect and sessionConnDock ~= nil then
         sessionConnDock:call("input_gm_toggle", spoke.LambdaEpoch.new("InputGmToggleWatcher", function(s)
           connect_signal_in_epoch(s, uis.InputBegan, function(inputObj, processed)
-            if not sessionDisposed and not processed and isStudio and inputObj and inputObj.KeyCode == e.Enums.KeyCode.G then
+            if sessionDisposed or processed or not isStudio or not inputObj then
+              return
+            end
+            if gmView and e.Enums.KeyCode.G ~= nil and inputObj.KeyCode == e.Enums.KeyCode.G then
               gmView:ToggleExpanded()
+            elseif e.Enums.KeyCode.H ~= nil and inputObj.KeyCode == e.Enums.KeyCode.H then
+              toggle_hitbox_debug()
             end
           end)
         end))
@@ -728,6 +742,8 @@ local function mount_session(opts)
             useItemFn()
           elseif not processed and isStudio and gmView and e.Enums.KeyCode.G ~= nil and inputObj and inputObj.KeyCode == e.Enums.KeyCode.G then
             gmView:ToggleExpanded()
+          elseif not processed and isStudio and e.Enums.KeyCode.H ~= nil and inputObj and inputObj.KeyCode == e.Enums.KeyCode.H then
+            toggle_hitbox_debug()
           end
         end)
       end))

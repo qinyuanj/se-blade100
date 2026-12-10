@@ -1000,8 +1000,8 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
 
     local snapA = make_snap(pA, 0.0, 0.0, math.rad(-1.5), math.rad(6.0), 7.6)
     local snapB = make_snap(pB, 3.0, -3.0, math.rad(88.5), math.rad(6.0), 7.6)
-    local snapC = make_snap(pC, 6.0, 3.0, math.rad(267.0), math.rad(4.0), 2.75)
-    local snapD = make_snap(pD, -6.0, -3.0, math.rad(87.0), math.rad(4.0), 2.75)
+    local snapC = make_snap(pC, 6.0, 3.0, math.rad(267.0), math.rad(4.0), 2.55)
+    local snapD = make_snap(pD, -6.0, -3.0, math.rad(87.0), math.rad(4.0), 2.55)
 
     local fx = {}
     local changed = Combat.step_blade_clash(state, { snapA, snapB, snapC, snapD }, 1, now, fx)
@@ -1150,6 +1150,242 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、flatPa
     assert.are.same(resNil, resFlat)
     assert.are.equal(100, resFlat.hp3)
     assert.is_true(resFlat.hp2 < 100 or resFlat.clashN > 0)
+  end)
+end)
+
+describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Contact Manifold", function()
+  local FakeHost = require("tests.support.fake_host")
+  local Runtime = require("server.app.api").Runtime
+
+  local function make_p(uid, dur, rOut)
+    local len = (rOut or 8.1) - Config.BODY_RADIUS
+    return {
+      userId = uid,
+      state = Config.PLAYER_STATE.ALIVE,
+      invulnerableEnd = 0.0,
+      stats = {
+        bladeCount = 1,
+        bladeMaxDur = dur or 20,
+        bladeLength = len,
+        bodyRadius = Config.BODY_RADIUS,
+      },
+      blades = { dur or 20 },
+      reforgeEnd = 0.0,
+    }
+  end
+
+  it("外围极限距离 d ≈ rOutA + rOutB 刀尖旋转掠射在 2D Capsule 下零漏判，并严格遵守 Contact Offset 边界", function()
+    local maxROut = Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH
+    local dTheta = math.rad(Config.MAX_BLADE_SPEED_DEG) * Config.FIXED_DT
+    local off = Config.BLADE_CLASH_CONTACT_OFFSET
+
+    -- 覆盖多个非对称/非二分相位的掠射时刻，确认 d = 2*rOut 与 d = 2*rOut + 0.20 均不漏判
+    for _, xB in ipairs({ 2 * maxROut, 2 * maxROut + off * 1.65 }) do
+      for _, uTrue in ipairs({ 0.13, 0.37, 0.61, 0.89 }) do
+        local st = Combat.new_state()
+        local pA = make_p("pA", 20, maxROut)
+        local pB = make_p("pB", 20, maxROut)
+        local sA = {
+          userId = "pA", player = pA, x = 0.0, y = 2.0, z = 0.0,
+          thetaPrev = -dTheta * uTrue, dTheta = dTheta,
+          rIn = Config.BODY_RADIUS, rOut = maxROut,
+        }
+        local sB = {
+          userId = "pB", player = pB, x = xB, y = 2.0, z = 0.0,
+          thetaPrev = math.pi - dTheta * uTrue, dTheta = dTheta,
+          rIn = Config.BODY_RADIUS, rOut = maxROut,
+        }
+        local fx = {}
+        Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+        assert.are.equal(0, pA.blades[1], "glancing clash missed at xB=" .. tostring(xB) .. " u=" .. tostring(uTrue))
+        assert.are.equal(0, pB.blades[1])
+        assert.are.equal("blade_clash", fx[1].type)
+        assert.is_true(fx[1].toi >= 0.0 and fx[1].toi <= 1.0)
+        assert.is_true(Protocol.validate_fx_event(fx[1]))
+      end
+    end
+
+    -- 同一外扩距离下将 contactOffset 设为 0.0 时严格不命中
+    do
+      local st = Combat.new_state()
+      local pA = make_p("pA", 20, maxROut)
+      local pB = make_p("pB", 20, maxROut)
+      local sA = {
+        userId = "pA", player = pA, x = 0.0, y = 2.0, z = 0.0,
+        thetaPrev = -dTheta * 0.37, dTheta = dTheta,
+        rIn = Config.BODY_RADIUS, rOut = maxROut, contactOffset = 0.0,
+      }
+      local sB = {
+        userId = "pB", player = pB, x = 2 * maxROut + off * 1.65, y = 2.0, z = 0.0,
+        thetaPrev = math.pi - dTheta * 0.37, dTheta = dTheta,
+        rIn = Config.BODY_RADIUS, rOut = maxROut, contactOffset = 0.0,
+      }
+      local fx = {}
+      Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+      assert.are.equal(20, pA.blades[1])
+      assert.are.equal(20, pB.blades[1])
+      assert.are.equal(0, #fx)
+    end
+
+    -- 超出 2*rOut + 2*contactOffset 时不误判
+    do
+      local st = Combat.new_state()
+      local pA = make_p("pA", 20, maxROut)
+      local pB = make_p("pB", 20, maxROut)
+      local sA = {
+        userId = "pA", player = pA, x = 0.0, y = 2.0, z = 0.0,
+        thetaPrev = -dTheta * 0.5, dTheta = dTheta,
+        rIn = Config.BODY_RADIUS, rOut = maxROut,
+      }
+      local sB = {
+        userId = "pB", player = pB, x = 2 * maxROut + off * 2.0 + 0.05, y = 2.0, z = 0.0,
+        thetaPrev = math.pi - dTheta * 0.5, dTheta = dTheta,
+        rIn = Config.BODY_RADIUS, rOut = maxROut,
+      }
+      local fx = {}
+      Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+      assert.are.equal(20, pA.blades[1])
+      assert.are.equal(20, pB.blades[1])
+      assert.are.equal(0, #fx)
+    end
+  end)
+
+  it("非对称刀长拼刀输出精确 TOI 与 Contact Manifold 交点（落在刀尖接触处而非玩家连线中点）", function()
+    local rOutA = Config.BODY_RADIUS + Config.BASE_BLADE_LENGTH -- 3.6m
+    local rOutB = Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH  -- 8.1m
+    local xB = rOutA + rOutB + 0.05                             -- 11.75m（中点在 5.875m，实际刀尖交界在 3.625m）
+    local dTheta = math.rad(180) * Config.FIXED_DT
+    local uTrue = 0.72
+
+    local st = Combat.new_state()
+    local pA = make_p("pA", 20, rOutA)
+    local pB = make_p("pB", 20, rOutB)
+    local sA = {
+      userId = "pA", player = pA, x = 0.0, y = 2.0, z = 0.0,
+      thetaPrev = -dTheta * uTrue, dTheta = dTheta,
+      rIn = Config.BODY_RADIUS, rOut = rOutA,
+    }
+    local sB = {
+      userId = "pB", player = pB, x = xB, y = 2.0, z = 0.0,
+      thetaPrev = math.pi - dTheta * uTrue, dTheta = dTheta,
+      rIn = Config.BODY_RADIUS, rOut = rOutB,
+    }
+    local fx = {}
+    Combat.step_blade_clash(st, { sA, sB }, 1, 10.0, fx)
+    assert.are.equal(0, pA.blades[1])
+    assert.are.equal(0, pB.blades[1])
+    local clashEv = fx[1]
+    assert.are.equal("blade_clash", clashEv.type)
+    assert.is_near(rOutA + 0.025, clashEv.x, 0.20)
+    assert.is_true(math.abs(clashEv.x - xB * 0.5) > 1.5, "交点应位于刀尖接触处而非玩家中点")
+    assert.is_near(2.0 + Config.BLADE_HEIGHT_OFFSET, clashEv.y, 1e-6)
+    assert.is_near(0.0, clashEv.z, 0.30)
+    assert.is_true(clashEv.toi > 0.35 and clashEv.toi <= uTrue + 0.05)
+  end)
+
+  it("Broad-Phase 扩展距离纳入胶囊半径与本 tick 位移且跨 20m 网格边界不漏对，同时自适应 Sub-stepping 按最大刀尖弧长动态扩步", function()
+    local maxROut = Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH -- 8.1m
+    local off = Config.BLADE_CLASH_CONTACT_OFFSET                -- 0.12m
+    -- 双方各带 2.0m 单 tick 位移 => 单侧扩展半径 10.22m，双方总触达 20.44m > GRID_CELL_SIZE (20.0m)
+    local sA = {
+      userId = "pA", x = -0.1, y = 2.0, z = 0.0,
+      prevX = 1.9, prevZ = 0.0, disp = 2.0,
+      rOut = maxROut, contactOffset = off, dTheta = math.rad(270) * Config.FIXED_DT,
+    }
+    local sB = {
+      userId = "pB", x = 20.2, y = 2.0, z = 0.0,
+      prevX = 18.2, prevZ = 0.0, disp = 2.0,
+      rOut = maxROut, contactOffset = off, dTheta = math.rad(270) * Config.FIXED_DT,
+    }
+    local sFar = {
+      userId = "pFar", x = 20.6, y = 2.0, z = 0.0,
+      prevX = 18.6, prevZ = 0.0, disp = 2.0,
+      rOut = maxROut, contactOffset = off, dTheta = math.rad(270) * Config.FIXED_DT,
+    }
+
+    local pairsHit = Combat.collect_neighbor_pairs_flat({ sA, sB }, nil, nil)
+    assert.are.equal(1, pairsHit.count)
+
+    local pairsMiss = Combat.collect_neighbor_pairs_flat({ sA, sFar }, nil, nil)
+    assert.are.equal(0, pairsMiss.count)
+
+    local lowSub = Combat.compute_adaptive_substeps({
+      { rOut = 3.6, dTheta = math.rad(90) * Config.FIXED_DT, disp = 0.0 },
+    })
+    assert.are.equal(Config.CLASH_SUBSTEPS_MIN, lowSub)
+
+    local midSub = Combat.compute_adaptive_substeps({
+      { rOut = maxROut, dTheta = math.rad(270) * Config.FIXED_DT, disp = 0.65 },
+    })
+    assert.is_true(midSub >= 3 and midSub <= Config.CLASH_SUBSTEPS_MAX)
+
+    local capSub = Combat.compute_adaptive_substeps({
+      { rOut = maxROut, dTheta = math.rad(900) * Config.FIXED_DT, disp = 2.0 },
+    })
+    assert.are.equal(Config.CLASH_SUBSTEPS_MAX, capSub)
+  end)
+
+  it("Runtime 移动态连续扫掠捕获 tick 中途外围掠射，超单 tick 位移上限瞬移退化为静止点不误判", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 901 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("p1", "RunnerA")
+    rt:on_player_join("p2", "RunnerB")
+
+    local p1 = rt:get_player("p1")
+    local p2 = rt:get_player("p2")
+
+    -- 消耗出生无敌并停靠远离
+    host:set_player_position("p1", -100.0, 2.0, 0.0)
+    host:set_player_position("p2", 100.0, 2.0, 0.0)
+    host:tick_frames(rt, 180, 1 / 30)
+
+    -- 将两玩家置于单刀对称状态：tick 起点 z=-0.9 与 z=+0.9 错开，tick 内相对擦肩而过（位移 1.8m <= 2.0m），
+    -- 仅在 tick 中点 u=0.5 时两人均经过 z=0 且刀尖相向擦碰，tick 末两人已互相越过拉开距离
+    p1.blades = { 10, 0, 0 }
+    p2.blades = { 10, 0, 0 }
+    local rOut = p1.stats.bodyRadius + p1.stats.bladeLength -- 3.6m
+    local xDist = 2 * rOut + 0.08                           -- 7.28m（依赖 2D Capsule 容差）
+    local now0 = host.now()
+    local dTheta = p1.stats.bladeSpeedRad * Config.FIXED_DT
+    p1.anchor = Geometry.create_anchor(now0, -dTheta * 0.5, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(now0, math.pi - dTheta * 0.5, p2.stats.bladeSpeedRad)
+    rt:_sync_player(p1, now0)
+    rt:_sync_player(p2, now0)
+
+    -- 第 1 帧记录起点位置（此时相距较远不拼刀）
+    host:set_player_position("p1", 0.0, 2.0, -0.9)
+    host:set_player_position("p2", xDist, 2.0, 0.9)
+    host:tick_frames(rt, 1, 1 / 30)
+    assert.are.equal(10, p1.blades[1])
+    assert.are.equal(10, p2.blades[1])
+
+    -- 对齐下一帧中点相位并让双方各移动 1.8m 擦肩穿过 z=0
+    local now1 = host.now()
+    p1.anchor = Geometry.create_anchor(now1, -dTheta * 0.5, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(now1, math.pi - dTheta * 0.5, p2.stats.bladeSpeedRad)
+    rt:_sync_player(p1, now1)
+    rt:_sync_player(p2, now1)
+    host:set_player_position("p1", 0.0, 2.0, 0.9)
+    host:set_player_position("p2", xDist, 2.0, -0.9)
+    host:tick_frames(rt, 1, 1 / 30)
+
+    assert.are.equal(0, p1.blades[1])
+    assert.are.equal(0, p2.blades[1])
+
+    -- 验证超 BLADE_CLASH_MAX_TICK_DISP 瞬移穿越不产生横扫误判
+    p1.blades = { 10, 0, 0 }
+    p2.blades = { 10, 0, 0 }
+    host:set_player_position("p1", 0.0, 2.0, -10.0)
+    host:set_player_position("p2", 0.0, 2.0, 0.0)
+    host:tick_frames(rt, 4, 1 / 30)
+    assert.are.equal(10, p1.blades[1])
+    assert.are.equal(10, p2.blades[1])
+
+    -- p1 单 tick 瞬移 20m 直接跨过 p2（超过 2.0m 上限），两端均远离 p2，不应误触发拼刀
+    host:set_player_position("p1", 0.0, 2.0, 10.0)
+    host:tick_frames(rt, 1, 1 / 30)
+    assert.are.equal(10, p1.blades[1])
+    assert.are.equal(10, p2.blades[1])
   end)
 end)
 

@@ -110,6 +110,71 @@ function Geometry.xz_distance(ax, az, bx, bz)
   return math.sqrt(Geometry.xz_distance_sq(ax, az, bx, bz))
 end
 
+-- 二维线段最近点求解（零分配），返回最小距离平方及两线段最近点 (cxA, czA, cxB, czB)。
+-- 供 2D 胶囊 Minkowski Sum 拼刀窄相与 Contact Manifold 交点计算使用。
+function Geometry.seg_seg_closest_2d(ax1, az1, ax2, az2, bx1, bz1, bx2, bz2)
+  local d1x = ax2 - ax1
+  local d1z = az2 - az1
+  local d2x = bx2 - bx1
+  local d2z = bz2 - bz1
+  local rx = ax1 - bx1
+  local rz = az1 - bz1
+
+  local a = d1x * d1x + d1z * d1z
+  local e = d2x * d2x + d2z * d2z
+  local f = d2x * rx + d2z * rz
+  local s, t
+
+  if a <= 1e-12 and e <= 1e-12 then
+    s, t = 0.0, 0.0
+  elseif a <= 1e-12 then
+    s = 0.0
+    t = f / e
+    if t < 0.0 then t = 0.0 elseif t > 1.0 then t = 1.0 end
+  else
+    local c = d1x * rx + d1z * rz
+    if e <= 1e-12 then
+      t = 0.0
+      s = -c / a
+      if s < 0.0 then s = 0.0 elseif s > 1.0 then s = 1.0 end
+    else
+      local b = d1x * d2x + d1z * d2z
+      local denom = a * e - b * b
+      if denom > 1e-12 then
+        s = (b * f - c * e) / denom
+        if s < 0.0 then s = 0.0 elseif s > 1.0 then s = 1.0 end
+        t = (b * s + f) / e
+        if t < 0.0 then
+          t = 0.0
+          s = -c / a
+          if s < 0.0 then s = 0.0 elseif s > 1.0 then s = 1.0 end
+        elseif t > 1.0 then
+          t = 1.0
+          s = (b - c) / a
+          if s < 0.0 then s = 0.0 elseif s > 1.0 then s = 1.0 end
+        end
+      else
+        -- 平行或共线：将 B 的两端点投影到 A 上，取重叠区间中点以给出居中接触点
+        local s0 = -c / a
+        if s0 < 0.0 then s0 = 0.0 elseif s0 > 1.0 then s0 = 1.0 end
+        local s1 = (b - c) / a
+        if s1 < 0.0 then s1 = 0.0 elseif s1 > 1.0 then s1 = 1.0 end
+        s = (s0 + s1) * 0.5
+        t = (b * s + f) / e
+        if t < 0.0 then t = 0.0 elseif t > 1.0 then t = 1.0 end
+      end
+    end
+  end
+
+  local cxA = ax1 + d1x * s
+  local czA = az1 + d1z * s
+  local cxB = bx1 + d2x * t
+  local czB = bz1 + d2z * t
+  local dx = cxA - cxB
+  local dz = czA - czB
+  return dx * dx + dz * dz, cxA, czA, cxB, czB
+end
+
 function Geometry.height_diff_ok(yA, yB)
   return math.abs((yA or 0) - (yB or 0)) <= Config.MAX_HEIGHT_DIFF
 end

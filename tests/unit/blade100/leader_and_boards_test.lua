@@ -439,6 +439,9 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 
     kill_by_pvp(host, rt, "p1", "p3", { "p2" })
     assert.are.equal("p1", rt:get_leader_user_id())
+    host:set_player_position("p1", -100.0, 2.0, 0.0)
+    host:set_player_position("p2", 100.0, 2.0, 0.0)
+    host:tick_frames(rt, 1, 1 / 30)
     while math.abs(Geometry.base_angle(rt:get_player("p1").anchor, host.now())) > 0.08 do
       host:set_player_position("p1", -100.0, 2.0, 0.0)
       host:set_player_position("p2", 100.0, 2.0, 0.0)
