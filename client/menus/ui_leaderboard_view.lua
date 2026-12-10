@@ -475,6 +475,11 @@ local function apply_layout_to_nodes(self, layout)
   nodes.scopeHintLabel.Size = UiStyle.ToVector2(api, m.hintW, math.max(12, m.scopeBarH - 6))
   nodes.scopeHintLabel.FontSize = m.fsMicro
 
+  if nodes.listBg then
+    nodes.listBg.Position = UiStyle.ToVector2(api, m.w * 0.5, m.listCenterY)
+    nodes.listBg.Size = UiStyle.ToVector2(api, m.innerW, m.listH)
+  end
+
   nodes.listView.Position = UiStyle.ToVector2(api, m.w * 0.5, m.listCenterY)
   nodes.listView.Size = UiStyle.ToVector2(api, m.innerW, m.listH)
   nodes.listView.ItemsMargin = m.itemsMargin
@@ -693,6 +698,20 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
+  -- 列表与空态区域铺设实色底板，避免 ASSET_MODAL_LIGHT 在高画幅下 9-slice 拉伸露出透底横缝
+  local listBg = world:CreateUnit("EUIImage", {
+    Parent       = panel,
+    Name         = "panel_boardListBg",
+    Image        = STYLE.ASSET_SOLID,
+    Color        = UiStyle.ToColor(api, STYLE.PARCHMENT_BG_COLOR),
+    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
+    Position     = UiStyle.ToVector2(api, w * 0.5, m.listCenterY),
+    Size         = UiStyle.ToVector2(api, m.innerW, m.listH),
+    TouchEnabled = false,
+    LocalZOrder  = 1,
+  })
+  self.nodes.listBg = listBg
+
   local listDesc = {
     Parent              = panel,
     Name                = "list_boardRows",
@@ -705,6 +724,7 @@ local function build_view(self, ctx)
     ClippingEnabled     = true,
     ScrollEnabled       = true,
     SwallowTouchEnabled = true,
+    LocalZOrder         = 2,
   }
   if enums and enums.EUIScrollDirection then
     listDesc.ScrollDirection = enums.EUIScrollDirection.Vertical
@@ -833,6 +853,7 @@ local function build_view(self, ctx)
     textColor    = STYLE.TXT_MUTED_COLOR,
     visible      = false,
     touchEnabled = false,
+    zOrder       = 3,
   }, api)
 
   self._api = api
@@ -898,12 +919,15 @@ function UiLeaderboardView:Open(tabKey)
   if tabKey and VALID_TABS[tabKey] then
     self._activeTab = tabKey
   end
+  local changed = (self._isOpen ~= true)
   self._isOpen = true
-  if not self.nodes then
-    return
+  if self.nodes then
+    set_dirty(self.cache, "modalVisible", true, self.nodes.mask, "Visible")
+    render_board(self)
   end
-  set_dirty(self.cache, "modalVisible", true, self.nodes.mask, "Visible")
-  render_board(self)
+  if changed and self.ctx and type(self.ctx.onVisibilityChange) == "function" then
+    pcall(self.ctx.onVisibilityChange, true)
+  end
 end
 
 function UiLeaderboardView:OpenTab(tabKey)
@@ -911,11 +935,14 @@ function UiLeaderboardView:OpenTab(tabKey)
 end
 
 function UiLeaderboardView:Close()
+  local changed = (self._isOpen == true)
   self._isOpen = false
-  if not self.nodes then
-    return
+  if self.nodes then
+    set_dirty(self.cache, "modalVisible", false, self.nodes.mask, "Visible")
   end
-  set_dirty(self.cache, "modalVisible", false, self.nodes.mask, "Visible")
+  if changed and self.ctx and type(self.ctx.onVisibilityChange) == "function" then
+    pcall(self.ctx.onVisibilityChange, false)
+  end
 end
 
 function UiLeaderboardView:IsOpen()

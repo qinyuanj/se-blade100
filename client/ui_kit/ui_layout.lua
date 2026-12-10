@@ -235,8 +235,12 @@ function UiLayout.Compute(sw, sh)
   local respawnSafeSide = isWide and (sw * 0.055) or (sw * 0.025)
   local availRespawnW = math.max(1, sw - 2 * respawnSafeSide)
   local respawnModalW = math.min(availRespawnW, 1760 * scale)
+  -- 主内容区顶缘避让顶部原生返回/日志与警示栏，底部留出 safeBottom，暗幕 scrim 仍铺满全屏
   local maxRespawnH = math.max(1, sh - 2 * safeBottom)
-  local respawnModalH = math.min(maxRespawnH, math.max(sh * 0.86, sh - 48 * scale - safeBottom))
+  local respawnBottom = math.min(safeBottom, math.max(0, sh * 0.1))
+  local respawnTop = math.max(respawnBottom + 1, topSafeY)
+  local respawnModalH = math.max(1, respawnTop - respawnBottom)
+  local respawnCenterY = (respawnTop + respawnBottom) * 0.5
   local respawnPad = math.min(24 * scale, respawnModalW * 0.04, respawnModalH * 0.04)
   local respawnGap = math.min(16 * scale, respawnModalH * 0.03)
   local innerRespawnH = math.max(3, respawnModalH - 2 * respawnPad - 2 * respawnGap)
@@ -280,7 +284,7 @@ function UiLayout.Compute(sw, sh)
     safeSide      = respawnSafeSide,
     modalW        = respawnModalW,
     modalH        = respawnModalH,
-    modalCenter   = { x = sw * 0.5, y = sh * 0.5 },
+    modalCenter   = { x = sw * 0.5, y = respawnCenterY },
     headerH       = topSectionH,
     pad           = respawnPad,
     colGap        = ctaGap,

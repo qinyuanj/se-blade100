@@ -686,4 +686,34 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     end
     view:Destroy()
   end)
+
+  it("E2. 排行榜打开时压制战斗 HUD 并提供实色列表底板，关闭时按复活商城态决定是否恢复 HUD (#59)", function()
+    local fx = make_relayout_env({ sw = 1920, sh = 1440 })
+    local rt = ClientInit.start({ env = fx.env, isStudio = false })
+    assert.is_true(fx.byName.panel_combatHud.Visible)
+
+    -- 打开排行榜：战斗 HUD 应立即被压制，避免遮挡排行榜右上关闭按钮，且列表实色底板对齐 listView
+    rt.views.leaderboard:Open("kill")
+    assert.is_true(fx.byName.mask_leaderboards.Visible)
+    assert.is_false(fx.byName.panel_combatHud.Visible)
+    assert.is_not_nil(fx.byName.panel_boardListBg)
+    assert.is_near(fx.byName.list_boardRows.Size.x, fx.byName.panel_boardListBg.Size.x, 1e-2)
+    assert.is_near(fx.byName.list_boardRows.Size.y, fx.byName.panel_boardListBg.Size.y, 1e-2)
+    assert.is_near(fx.byName.list_boardRows.Position.y, fx.byName.panel_boardListBg.Position.y, 1e-2)
+
+    -- 关闭排行榜（复活商城未打开）：战斗 HUD 立即恢复
+    rt.views.leaderboard:Close()
+    assert.is_false(fx.byName.mask_leaderboards.Visible)
+    assert.is_true(fx.byName.panel_combatHud.Visible)
+
+    -- 复活商城打开期间开/关排行榜：关闭排行榜后战斗 HUD 仍保持压制
+    rt.hud.host.update_respawn_ui({ visible = true, remain = 10, totalWait = 15 })
+    assert.is_false(fx.byName.panel_combatHud.Visible)
+    rt.views.leaderboard:Open("respawn")
+    assert.is_false(fx.byName.panel_combatHud.Visible)
+    rt.views.leaderboard:Close()
+    assert.is_false(fx.byName.panel_combatHud.Visible)
+    rt.hud.host.update_respawn_ui({ visible = false, remain = 0, totalWait = 15 })
+    assert.is_true(fx.byName.panel_combatHud.Visible)
+  end)
 end)

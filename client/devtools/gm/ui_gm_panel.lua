@@ -170,6 +170,10 @@ local function compute_step_row_metrics(rowW, preferredGap)
   }
 end
 
+local function compact_font(basePx, scale, minPx)
+  return math.max(minPx or 10, math.floor(basePx * (scale or 1.0) + 0.5))
+end
+
 local function compute_gm_metrics(layout, tabCount)
   local scale = layout.scale or 1.0
   local gm = layout.gm
@@ -208,7 +212,7 @@ local function compute_gm_metrics(layout, tabCount)
   local closeX = closeLeft + closeSize * 0.5
 
   local availTextW = math.max(2, closeLeft - hdrPadX - hdrGapX * 2)
-  local titleW = math.max(1, math.floor(availTextW * 0.40))
+  local titleW = math.max(1, math.floor(availTextW * 0.35))
   local statusW = math.max(1, availTextW - titleW)
   local titleX = hdrPadX + titleW * 0.5
   local statusX = hdrPadX + titleW + hdrGapX + statusW * 0.5
@@ -273,9 +277,11 @@ local function compute_gm_metrics(layout, tabCount)
     colGap        = colGap,
     btnH          = btnH,
     rowH          = rowH,
-    fsBody        = scaled_font(STYLE.FONT_BODY, scale, 13),
-    fsBadge       = scaled_font(STYLE.FONT_BADGE, scale, 12),
-    fsMicro       = scaled_font(STYLE.FONT_MICRO, scale, 11),
+    fsBody         = scaled_font(STYLE.FONT_BODY, scale, 13),
+    fsBadge        = scaled_font(STYLE.FONT_BADGE, scale, 12),
+    fsMicro        = scaled_font(STYLE.FONT_MICRO, scale, 11),
+    fsHeaderTitle  = compact_font(16, scale, 11),
+    fsHeaderStatus = compact_font(13, scale, 10),
   }
 end
 
@@ -587,7 +593,7 @@ local function format_hud_summary(hudStats)
   elseif hudStats.isInvulnerable or (hudStats.invulnerableRemain or 0) > 0 then
     tag = " [无敌]"
   end
-  return string.format("Lv.%d · 刀%d/%d · 杀%d%s", lv, alive, cnt, kills, tag)
+  return string.format("Lv.%d 刀%d/%d 杀%d%s", lv, alive, cnt, kills, tag)
 end
 
 function UiGmPanel.new()
@@ -739,7 +745,7 @@ function UiGmPanel:Init(ctx)
     y            = m.headerCenterY,
     w            = m.titleW,
     h            = m.headerH,
-    fontSize     = m.fsBadge,
+    fontSize     = m.fsHeaderTitle,
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hLeft,
     touchEnabled = false,
@@ -754,7 +760,7 @@ function UiGmPanel:Init(ctx)
     y            = m.headerCenterY,
     w            = m.statusW,
     h            = m.headerH,
-    fontSize     = m.fsMicro,
+    fontSize     = m.fsHeaderStatus,
     textColor    = STYLE.TXT_MUTED_COLOR,
     hAlign       = hRight,
     touchEnabled = false,
@@ -1047,12 +1053,12 @@ local function apply_layout_to_nodes(self, layout)
   if nodes.label_gmTitle then
     nodes.label_gmTitle.Position = UiStyle.ToVector2(api, m.titleX, m.headerCenterY)
     nodes.label_gmTitle.Size = UiStyle.ToVector2(api, m.titleW, m.headerH)
-    nodes.label_gmTitle.FontSize = m.fsBadge
+    nodes.label_gmTitle.FontSize = m.fsHeaderTitle
   end
   if nodes.label_gmStatus then
     nodes.label_gmStatus.Position = UiStyle.ToVector2(api, m.statusX, m.headerCenterY)
     nodes.label_gmStatus.Size = UiStyle.ToVector2(api, m.statusW, m.headerH)
-    nodes.label_gmStatus.FontSize = m.fsMicro
+    nodes.label_gmStatus.FontSize = m.fsHeaderStatus
   end
 
   if nodes.panel_gmTabs then
