@@ -684,6 +684,21 @@ function UiStyle.CreateColorBtn(world, opts, api)
   return handle
 end
 
+local function compute_modal_close_geom(w, h, pad, scale, explicitSize)
+  local closeSize = explicitSize or math.floor(48 * scale)
+  if closeSize < 36 then
+    closeSize = 36
+  end
+  local minSide = math.min(w, h)
+  if minSide < closeSize + pad * 1.2 then
+    closeSize = math.max(16, math.min(closeSize, math.floor(minSide * 0.45)))
+  end
+  local closePad = math.min(pad * 0.6, math.max(0, (minSide - closeSize) * 0.5))
+  local closeX = w - closeSize * 0.5 - closePad
+  local closeY = h - closeSize * 0.5 - closePad
+  return closeSize, closePad, closeX, closeY
+end
+
 function UiStyle.CreateModalShell(world, opts, api)
   opts = opts or {}
   local resolved = resolve_api(api)
@@ -693,10 +708,11 @@ function UiStyle.CreateModalShell(world, opts, api)
   local h  = opts.h or 680
   local baseName = opts.name or "modal"
   local pad = opts.pad or STYLE.SPACE_PANEL_PAD
-  local closeSize = opts.closeBtnSize or math.floor(48 * (sh / 1080))
-  if closeSize < 36 then
-    closeSize = 36
-  end
+  local initScale = opts.scale or (sh / 1080)
+  local closeSize, _, closeX, closeY = compute_modal_close_geom(w, h, pad, initScale, opts.closeBtnSize)
+  local titleH = opts.titleH or math.max(24, math.floor(40 * initScale))
+  local titleY = opts.titleY or (h - pad - math.max(12, math.floor(18 * initScale)))
+  local titleW = math.max(1, w - closeSize * 2 - pad * 2)
 
   -- 根节点使用不透明 EUILayout，将半透明 scrim 与实体 panel 拆为兄弟节点，避免父节点 Opacity 级联透底
   local mask = world:CreateUnit("EUILayout", {
@@ -748,7 +764,7 @@ function UiStyle.CreateModalShell(world, opts, api)
     Name         = opts.closeBtnName or ("btn_close_" .. baseName),
     NormalImage  = STYLE.ASSET_BTN_CLOSE,
     PressImage   = STYLE.ASSET_BTN_CLOSE,
-    Position     = to_vec2(resolved, w - closeSize * 0.5 - pad * 0.6, h - closeSize * 0.5 - pad * 0.6),
+    Position     = to_vec2(resolved, closeX, closeY),
     Size         = to_vec2(resolved, closeSize, closeSize),
     TouchEnabled = true,
     LocalZOrder  = 5,
@@ -768,13 +784,64 @@ function UiStyle.CreateModalShell(world, opts, api)
       name         = "label_" .. baseName .. "_title",
       text         = opts.title,
       x            = w * 0.5,
-      y            = h - pad - 18,
-      w            = w - closeSize * 2 - pad * 2,
-      h            = 40,
+      y            = titleY,
+      w            = titleW,
+      h            = titleH,
       fontSize     = opts.titleFontSize or STYLE.FONT_TITLE,
       textColor    = STYLE.TXT_INK_COLOR,
       touchEnabled = false,
     }, resolved)
+  end
+
+  local curSw, curSh, curW, curH, curPad = sw, sh, w, h, pad
+  local function relayout(layout, relayoutOpts)
+    relayoutOpts = relayoutOpts or {}
+    local nSw = relayoutOpts.sw or (layout and layout.sw) or curSw
+    local nSh = relayoutOpts.sh or (layout and layout.sh) or curSh
+    local nW = relayoutOpts.w or curW
+    local nH = relayoutOpts.h or curH
+    local nPad = relayoutOpts.pad ~= nil and relayoutOpts.pad or curPad
+    local nScale = relayoutOpts.scale or (layout and layout.scale) or (nSh / 1080)
+    local panelX = relayoutOpts.panelX or (nSw * 0.5)
+    local panelY = relayoutOpts.panelY or (nSh * 0.5)
+
+    curSw, curSh, curW, curH, curPad = nSw, nSh, nW, nH, nPad
+
+    mask.Position = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
+    mask.Size = to_vec2(resolved, nSw, nSh)
+    scrim.Position = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
+    scrim.Size = to_vec2(resolved, nSw, nSh)
+    panel.Position = to_vec2(resolved, panelX, panelY)
+    panel.Size = to_vec2(resolved, nW, nH)
+
+    local nCloseSize, nClosePad, nCloseX, nCloseY = compute_modal_close_geom(
+      nW, nH, nPad, nScale, relayoutOpts.closeBtnSize
+    )
+    btnClose.Position = to_vec2(resolved, nCloseX, nCloseY)
+    btnClose.Size = to_vec2(resolved, nCloseSize, nCloseSize)
+
+    if titleLabel then
+      local nTitleH = relayoutOpts.titleH or math.max(24, math.floor(40 * nScale))
+      local nTitleW = math.max(1, nW - nCloseSize * 2 - nPad * 2)
+      local nTitleY = relayoutOpts.titleY or (nH - nPad - math.max(12, math.floor(18 * nScale)))
+      titleLabel.Position = to_vec2(resolved, nW * 0.5, nTitleY)
+      titleLabel.Size = to_vec2(resolved, nTitleW, nTitleH)
+      if relayoutOpts.titleFontSize ~= nil then
+        titleLabel.FontSize = math.max(1, math.floor(relayoutOpts.titleFontSize + 0.5))
+      end
+    end
+
+    return {
+      sw        = nSw,
+      sh        = nSh,
+      w         = nW,
+      h         = nH,
+      pad       = nPad,
+      closeSize = nCloseSize,
+      closePad  = nClosePad,
+      panelX    = panelX,
+      panelY    = panelY,
+    }
   end
 
   return {
@@ -784,6 +851,7 @@ function UiStyle.CreateModalShell(world, opts, api)
     btnClose   = btnClose,
     titleLabel = titleLabel,
     conns      = conns,
+    relayout   = relayout,
   }
 end
 

@@ -317,9 +317,11 @@ function UiLayout.Compute(sw, sh)
   }
 
   local lbAvailW = math.max(1, sw - 2 * safeX - math.min(32 * scale, safeInnerW * 0.1))
+  local lbCenteredHalfH = math.min(topSafeY - sh * 0.5, sh * 0.5 - safeBottom)
+  local lbAvailH = lbCenteredHalfH > 0 and (2 * lbCenteredHalfH) or maxRespawnH
   local leaderboard = {
     modalW  = math.max(1, math.min(1120 * scale, lbAvailW, safeInnerW)),
-    modalH  = math.max(1, math.min(840 * scale, sh * 0.88, maxRespawnH)),
+    modalH  = math.max(1, math.min(840 * scale, sh * 0.88, maxRespawnH, lbAvailH)),
     tabBarH = 60 * scale,
     rowH    = 54 * scale,
   }

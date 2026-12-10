@@ -34,6 +34,49 @@ local resolve_is_studio = SeWorldAdapter.resolve_is_studio
 
 local _activeSession = nil
 
+local RELAYOUT_MIN_DELTA_PX = 2.0
+
+local function is_valid_viewport_dim(v)
+  return type(v) == "number" and v > 0 and v == v and v < math.huge
+end
+
+local function read_vec2_finite_positive(v)
+  if v == nil then
+    return nil, nil
+  end
+  local ok, x, y = pcall(function()
+    return v.x or v.X, v.y or v.Y
+  end)
+  if ok and is_valid_viewport_dim(x) and is_valid_viewport_dim(y) then
+    return x, y
+  end
+  return nil, nil
+end
+
+local function poll_viewport_size(e)
+  local em = get_eui_manager(e)
+  if em and em.GetDeviceResolution then
+    local okRes, res = pcall(em.GetDeviceResolution, em)
+    if okRes and res ~= nil then
+      return read_vec2_finite_positive(res)
+    end
+  end
+  local g = e and e.game
+  local cs = get_service_safe(g, "CameraService")
+  if cs then
+    local w, h = read_vec2_finite_positive(safe_get(cs, "ViewportSize"))
+    if w and h then
+      return w, h
+    end
+    local cam = safe_get(cs, "LiveCamera") or safe_get(cs, "MainCamera")
+    w, h = read_vec2_finite_positive(safe_get(cam, "ViewportSize"))
+    if w and h then
+      return w, h
+    end
+  end
+  return nil, nil
+end
+
 local function timer_tenths(v)
   if type(v) ~= "number" or v <= 1e-9 then
     return 0
@@ -206,6 +249,34 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
   end
 
   local vw, vh = get_viewport_size(e)
+  local lastViewportW, lastViewportH = vw, vh
+
+  local function dispatch_view_layout(panelName, view, layout)
+    if view and type(view.ApplyLayout) == "function" then
+      safe_view_call(panelName, view.ApplyLayout, view, layout)
+    end
+  end
+
+  local function sync_viewport_relayout()
+    local nw, nh = poll_viewport_size(e)
+    if not nw or not nh then
+      return false
+    end
+    if math.abs(nw - lastViewportW) < RELAYOUT_MIN_DELTA_PX
+      and math.abs(nh - lastViewportH) < RELAYOUT_MIN_DELTA_PX then
+      return false
+    end
+    lastViewportW = nw
+    lastViewportH = nh
+    local layout = UiLeaderboardView.ComputeLayout(nw, nh)
+    dispatch_view_layout("HudView", hudView, layout)
+    dispatch_view_layout("RespawnView", respawnView, layout)
+    dispatch_view_layout("LeaderboardView", leaderboardView, layout)
+    if gmView then
+      dispatch_view_layout("GmPanel", gmView, layout)
+    end
+    return true
+  end
 
   local function on_use_held_item_click()
     if stateBox.useItemFn then
@@ -452,6 +523,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     if not is_panel_alive() then
       return
     end
+    sync_viewport_relayout()
     if type(now) == "number" then
       stateBox.lastNow = now
     end
