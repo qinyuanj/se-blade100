@@ -541,6 +541,7 @@ describe("repo mechanical contracts", function()
     assert.is_function(HudController.step)
     assert.is_function(Runtime.on_step)
     assert.is_nil(Runtime.step)
+    assert.is_nil(Runtime._step_status_timers)
   end)
 
   it("信息隐藏契约：深模块 api.lua 禁止泄露内部实现子模块，runtime 禁止回流子系统内部状态", function()

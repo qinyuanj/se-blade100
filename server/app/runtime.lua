@@ -14,30 +14,15 @@ local Economy = ShopRank.Economy
 local BotManager = require("server.ai_bots.api").BotManager
 local GmSandbox = require("server.devtools.gm.api").GmSandbox
 local SyncBroadcast = require("server.app.sync_broadcast")
+local SessionLifecycle = require("server.app.session_lifecycle")
 
 local Runtime = {}
 Runtime.__index = Runtime
 
 local copy_stats = Stats.copy_stats
-
-local function clear_player_combat_refs(self, userId)
-  self.arena:clear_player(userId)
-end
-
-local function clear_respawn_timer(player)
-  player.respawnRemain = 0.0
-  player.respawnTotal = 0.0
-  Economy.clear_respawn_pause(player)
-  player.respawnUiBucket = nil
-  player.deathTick = nil
-end
-
 local TIME_EPS = 1e-9
-
-local function reset_multi_kill(player)
-  player.multiKillCount = 0
-  player.multiKillExpireAt = 0.0
-end
+local reset_multi_kill = SessionLifecycle.reset_multi_kill
+local reset_kill_streak = SessionLifecycle.reset_kill_streak
 
 local function advance_multi_kill_state(state, now)
   if state.count <= 0 or now > state.expireAt then
@@ -59,11 +44,6 @@ local function record_multi_kill(player, now)
     multiKillCount = state.count,
     suppressMultiKillPresentation = false,
   }
-end
-
-local function reset_kill_streak(player)
-  player.killStreak = 0
-  player.isRedName = false
 end
 
 local function advance_kill_streak_state(state, isDummy)
@@ -322,7 +302,7 @@ local function build_gm_ports(self)
       if self.botManager then
         self.botManager:on_dummy_removed(dummyUid)
       end
-      clear_player_combat_refs(self, dummyUid)
+      self.arena:clear_player(dummyUid)
       host.destroy_character(dummyUid)
     end,
     get_dummy_count = function()
@@ -385,12 +365,12 @@ local function build_gm_ports(self)
       player.reforgeEnd = 0.0
       self.leaderboardStore:set_sandbox_kills(player, 0, now)
 
-      clear_respawn_timer(player)
+      SessionLifecycle.clear_respawn_timer(player)
       player.deathSnapshot = nil
-      clear_player_combat_refs(self, player.userId)
+      self.arena:clear_player(player.userId)
       SyncBroadcast.send_respawn_state(self, player, now, { visible = false })
 
-      self:_spawn_into_arena(player, now)
+      SessionLifecycle.spawn_into_arena(self, player, now)
 
       local change = self.leaderboardStore:recompute_leader(self.players)
       SyncBroadcast.sync_leader_change(self, change, now)
@@ -436,550 +416,36 @@ function Runtime:_sync_player(player, now)
   SyncBroadcast.sync_player(self, player, now)
 end
 
-function Runtime:_spawn_into_arena(player, now)
-  reset_multi_kill(player)
-  reset_kill_streak(player)
-  player.state = Config.PLAYER_STATE.SPAWNING
-  player.stunEnd = 0.0
-  player.slowEnd = 0.0
-  player.reforgeEnd = 0.0
-  player.stats = Stats.compute(player.permStats, player.runStats, false)
-  player.health = player.stats.maxHealth
-  Stats.refill_blades(player)
-  player.anchor = Geometry.create_anchor(now, 0.0, player.stats.bladeSpeedRad)
-  player.invulnerableEnd = now + Config.SPAWN_INVULNERABLE_DURATION
-
-  local aliveOthers = SyncBroadcast.collect_other_alive_positions(self, player.userId)
-  local sx, sy, sz = self.arena:pick_spawn_position(aliveOthers, self.host.rand)
-  self.host.configure_character(player.userId)
-  self.host.teleport_player(player.userId, sx, sy, sz)
-  player._lastSnapX = nil
-  player._lastSnapZ = nil
-
-  player.state = Config.PLAYER_STATE.ALIVE
-  SyncBroadcast.sync_player(self, player, now)
-  SyncBroadcast.send_hud(self, player, now)
-  return sx, sy, sz
-end
-
 function Runtime:on_player_join(userId, name)
-  if not userId or Config.is_virtual_user_id(userId) or self.players[userId] then
-    return
-  end
-
-  local now = self.host.now()
-  local permStats, permRespawnCharmCount, permDirty, loadOk = self.economy:load_player_perm(self.host, userId)
-  local player = {
-    userId = userId,
-    name = name or userId,
-    state = Config.PLAYER_STATE.SPAWNING,
-    permStats = permStats,
-    permRespawnCharmCount = permRespawnCharmCount,
-    permDirty = permDirty == true,
-    permLoadFailed = (loadOk == false),
-    runStats = copy_stats(nil),
-    stats = nil,
-    health = 0,
-    blades = {},
-    anchor = nil,
-    invulnerableEnd = 0.0,
-    stunEnd = 0.0,
-    slowEnd = 0.0,
-    heldItem = "",
-    isLeader = false,
-    reforgeEnd = 0.0,
-    killCount = 0,
-    multiKillCount = 0,
-    multiKillExpireAt = 0.0,
-    killStreak = 0,
-    isRedName = false,
-    respawnCount = 0,
-    deathSeq = 0,
-    deathTick = nil,
-    respawnRemain = 0.0,
-    respawnTotal = 0.0,
-    respawnUiBucket = nil,
-    deathSnapshot = nil,
-  }
-  Economy.clear_respawn_pause(player)
-  self.players[userId] = player
-  self.playerCount = self.playerCount + 1
-  self.leaderboardStore:on_player_join(player, now)
-  self:_spawn_into_arena(player, now)
+  return SessionLifecycle.on_player_join(self, userId, name)
 end
 
 function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts)
-  if not botUid or self.players[botUid] then
-    return nil
-  end
-  local now = self.host.now()
-  local bot = {
-    userId = botUid,
-    name = displayName or botUid,
-    isBot = true,
-    isDummy = false,
-    botTier = tierId or "standard",
-    botArchetype = archetypeId or "farmer",
-    state = Config.PLAYER_STATE.SPAWNING,
-    permStats = copy_stats({}),
-    permRespawnCharmCount = 0,
-    permDirty = false,
-    permLoadFailed = false,
-    runStats = copy_stats(nil),
-    stats = nil,
-    health = 0,
-    blades = {},
-    anchor = nil,
-    invulnerableEnd = 0.0,
-    stunEnd = 0.0,
-    slowEnd = 0.0,
-    heldItem = "",
-    isLeader = false,
-    reforgeEnd = 0.0,
-    killCount = 0,
-    multiKillCount = 0,
-    multiKillExpireAt = 0.0,
-    killStreak = 0,
-    isRedName = false,
-    respawnCount = 0,
-    deathSeq = 0,
-    deathTick = nil,
-    respawnRemain = 0.0,
-    respawnTotal = 0.0,
-    respawnUiBucket = nil,
-    deathSnapshot = nil,
-  }
-  Economy.clear_respawn_pause(bot)
-
-  bot.stats = Stats.compute(bot.permStats, bot.runStats, false)
-  bot.health = bot.stats.maxHealth
-  Stats.refill_blades(bot)
-  bot.anchor = Geometry.create_anchor(now, 0.0, bot.stats.bladeSpeedRad)
-  bot.invulnerableEnd = now + Config.SPAWN_INVULNERABLE_DURATION
-
-  local sx, sy, sz
-  if opts and opts.x ~= nil and opts.z ~= nil then
-    sx, sz = Geometry.clamp_to_safe_zone(opts.x, opts.z)
-    sy = opts.y or Config.SPAWN_DEFAULT_Y
-  else
-    local aliveOthers = SyncBroadcast.collect_other_alive_positions(self, botUid)
-    sx, sy, sz = self.arena:pick_spawn_position(aliveOthers, self.host.rand)
-  end
-
-  self.players[botUid] = bot
-  self.botCount = (self.botCount or 0) + 1
-  self.leaderboardStore:on_player_join(bot, now)
-
-  if self.host.create_bot_unit then
-    self.host.create_bot_unit(botUid, bot.name, sx, sy, sz, opts and opts.appearanceSpec)
-    self.host.configure_character(botUid)
-  else
-    self.host.configure_character(botUid)
-    self.host.teleport_player(botUid, sx, sy, sz)
-  end
-
-  bot._lastSnapX = nil
-  bot._lastSnapZ = nil
-  bot.state = Config.PLAYER_STATE.ALIVE
-  self:_sync_player(bot, now)
-  return bot
+  return SessionLifecycle.spawn_bot_entity(self, botUid, displayName, tierId, archetypeId, opts)
 end
 
 function Runtime:despawn_bot_entity(botUid)
-  local bot = botUid and self.players[botUid]
-  if not bot or not bot.isBot then
-    return false
-  end
-  local now = self.host.now()
-  clear_respawn_timer(bot)
-  reset_multi_kill(bot)
-  local wasRedName = bot.isRedName == true
-  reset_kill_streak(bot)
-  if wasRedName then
-    bot.stats = Stats.compute(bot.permStats, bot.runStats, StateMatrix.is_slowed(bot, now), false)
-    self:_sync_player(bot, now)
-  end
-  bot.deathSnapshot = nil
-  bot.runStats = copy_stats(nil)
-  bot.heldItem = ""
-  self.players[botUid] = nil
-  self.botCount = math.max(0, (self.botCount or 0) - 1)
-  clear_player_combat_refs(self, botUid)
-  self.host.destroy_character(botUid)
-
-  local change = self.leaderboardStore:recompute_leader(self.players)
-  SyncBroadcast.sync_leader_change(self, change, now)
-  return true
+  return SessionLifecycle.despawn_bot_entity(self, botUid)
 end
 
 function Runtime:on_player_leave(userId)
-  local player = userId and self.players[userId]
-  if not player then
-    return
-  end
-
-  local now = self.host.now()
-  reset_multi_kill(player)
-  local wasRedName = player.isRedName == true
-  reset_kill_streak(player)
-  if wasRedName then
-    player.stats = Stats.compute(player.permStats, player.runStats, StateMatrix.is_slowed(player, now), false)
-    self:_sync_player(player, now)
-  end
-  if player.isDummy then
-    self.gmSandbox:remove_dummy(userId)
-    local change = self.leaderboardStore:recompute_leader(self.players)
-    SyncBroadcast.sync_leader_change(self, change, now)
-    return
-  end
-  if player.isBot then
-    if self.botManager then
-      self.botManager:remove_bot(userId, "leave")
-    else
-      self:despawn_bot_entity(userId)
-    end
-    return
-  end
-  self.economy:flush_player(player, self.host)
-  self.leaderboardStore:flush_player(player, "leave", now)
-  clear_respawn_timer(player)
-  player.deathSnapshot = nil
-  player.runStats = copy_stats(nil)
-  player.heldItem = ""
-
-  self.players[userId] = nil
-  self.playerCount = math.max(0, self.playerCount - 1)
-  clear_player_combat_refs(self, userId)
-  self.host.destroy_character(userId)
-
-  local change = self.leaderboardStore:recompute_leader(self.players)
-  SyncBroadcast.sync_leader_change(self, change, now)
-end
-
-function Runtime:_apply_economy_effects(player, res, effects, now)
-  if not effects then
-    return res
-  end
-
-  if effects.respawn then
-    local spec = effects.respawn
-    local r = self:respawn_player(player, spec.mode, now, {
-      restoreSnapshot = spec.restoreSnapshot,
-    })
-    if not r or not r.respawned then
-      return { ok = false, reason = r and r.reason or "respawn_failed", goodsId = res and res.goodsId or nil }
-    end
-    if spec.markKeepRestored and player.deathSnapshot then
-      player.deathSnapshot.keepRestored = true
-      player.deathSnapshot.keepRestoredAt = now
-    end
-    res.respawnCount = r.respawnCount
-    self.economy:confirm_transaction(spec.txId)
-  end
-
-  if effects.syncPlayer then
-    SyncBroadcast.sync_player(self, player, now)
-  end
-  if effects.sendHud then
-    SyncBroadcast.send_hud(self, player, now)
-  end
-  if effects.sendRespawnState then
-    SyncBroadcast.send_respawn_state(self, player, now)
-  end
-  if effects.promptGoods and self.host.prompt_goods then
-    self.host.prompt_goods(effects.promptGoods.userId, effects.promptGoods.goodsId)
-  end
-  if effects.fxEvents and #effects.fxEvents > 0 and self.host.broadcast_fx then
-    self.host.broadcast_fx(Protocol.pack_fx_batch(effects.fxEvents))
-  end
-
-  return res
+  return SessionLifecycle.on_player_leave(self, userId)
 end
 
 function Runtime:on_intent(userId, payload)
-  if type(payload) ~= "table" then
-    return { handled = false, used = false, reason = "invalid_payload" }
-  end
-
-  local kind = payload.kind
-  if kind == Config.INTENT_KIND.PAUSE_RESPAWN_TIMER then
-    local player = userId and self.players[userId]
-    if not player then
-      return { handled = true, ok = false, reason = "missing_player" }
-    end
-    local now = self.host.now()
-    local res, effects = self.economy:pause_respawn_timer(player, now, payload)
-    return self:_apply_economy_effects(player, res, effects, now)
-  elseif kind == Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE then
-    local player = userId and self.players[userId]
-    if not player then
-      return { handled = true, ok = false, reason = "missing_player" }
-    end
-    local now = self.host.now()
-    local res, effects = self.economy:cancel_respawn_pause(player, now)
-    return self:_apply_economy_effects(player, res, effects, now)
-  elseif kind ~= Config.INTENT_KIND.USE_HELD_ITEM then
-    return { handled = false, used = false, reason = "unknown_intent" }
-  end
-
-  local caster = userId and self.players[userId]
-  if not caster then
-    return { handled = true, used = false, reason = "missing_player" }
-  end
-
-  local now = self.host.now()
-  local outcome = StateMatrix.cast_held_item(caster, {
-    players = self.players,
-    getPosition = self.host.get_player_position,
-    getForward = self.host.get_player_forward,
-    raycastStatic = self.host.raycast_static,
-    teleportPlayer = self.host.teleport_player,
-  }, now, payload)
-
-  if not outcome.used then
-    return outcome
-  end
-
-  if outcome.itemId == Config.HELD_ITEM.TELEPORT then
-    caster._lastSnapX = nil
-    caster._lastSnapZ = nil
-  end
-
-  SyncBroadcast.sync_player(self, caster, now)
-  SyncBroadcast.send_hud(self, caster, now)
-  local fxEvents = {
-    Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.HELD_ITEM_USED, {
-      casterId = userId,
-      itemId = outcome.itemId,
-      healAmount = outcome.healAmount,
-      fromX = outcome.fromX,
-      fromZ = outcome.fromZ,
-      toX = outcome.toX,
-      toY = outcome.toY,
-      toZ = outcome.toZ,
-      x = outcome.x,
-      z = outcome.z,
-      radius = outcome.radius,
-      affected = outcome.affected,
-    }),
-  }
-  local controlKind = (outcome.itemId == Config.HELD_ITEM.SNOWBALL and "slow")
-    or (outcome.itemId == Config.HELD_ITEM.FLASHBANG and "stun")
-    or nil
-  if outcome.affected then
-    for _, targetId in ipairs(outcome.affected) do
-      if targetId ~= userId then
-        local target = self.players[targetId]
-        if target then
-          SyncBroadcast.sync_player(self, target, now)
-          SyncBroadcast.send_hud(self, target, now)
-          if controlKind then
-            local tx, ty, tz = nil, nil, nil
-            if self.host.get_player_position then
-              tx, ty, tz = self.host.get_player_position(targetId)
-            end
-            if tx == nil then
-              tx, ty, tz = target.x, target.y, target.z
-            end
-            fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.CONTROL_APPLIED, {
-              controlKind = controlKind,
-              casterId = userId,
-              targetId = targetId,
-              duration = outcome.duration,
-              x = tx,
-              y = ty,
-              z = tz,
-            })
-          end
-        end
-      end
-    end
-  end
-  self.host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
-  return outcome
+  return SessionLifecycle.on_intent(self, userId, payload)
 end
 
 function Runtime:on_purchase_completed(userId, goodsId, count, txId)
-  local now = self.host.now()
-  local player = userId and self.players[userId] or nil
-  local res, effects = self.economy:process_purchase(player, userId, goodsId, count, txId, now)
-  return self:_apply_economy_effects(player, res, effects, now)
+  return SessionLifecycle.on_purchase_completed(self, userId, goodsId, count, txId)
 end
 
 function Runtime:on_close()
-  local ecoRes = self.economy:flush_all(self.players, self.host)
-  local boardRes = self.leaderboardStore:flush_dirty_batch(self.players, "close", self.host.now(), true)
-  return {
-    economy = ecoRes,
-    leaderboards = boardRes,
-  }
-end
-
-local function step_player_reforge(player, now, fxEvents)
-  if player.state ~= Config.PLAYER_STATE.ALIVE or (player.reforgeEnd or 0.0) <= 0.0 then
-    return false
-  end
-  if Stats.count_alive_blades(player) > 0 then
-    player.reforgeEnd = 0.0
-    return true
-  end
-  if (now + TIME_EPS) >= player.reforgeEnd then
-    player.reforgeEnd = 0.0
-    player.blades = player.blades or {}
-    for i = 1, player.stats.bladeCount do
-      player.blades[i] = (i == 1) and player.stats.bladeMaxDur or 0
-    end
-    if fxEvents then
-      fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.BLADE_REFORGE, {
-        userId = player.userId,
-        slot = 0,
-        bladeMaxDur = player.stats.bladeMaxDur,
-      })
-    end
-    return true
-  end
-  return false
+  return SessionLifecycle.on_close(self)
 end
 
 function Runtime:respawn_player(userIdOrPlayer, mode, now, opts)
-  local player = type(userIdOrPlayer) == "table" and userIdOrPlayer
-    or (userIdOrPlayer and self.players[userIdOrPlayer])
-  if not player or not self.players[player.userId] then
-    return { respawned = false, reason = "missing_player" }
-  end
-  if player.state ~= Config.PLAYER_STATE.DEAD then
-    return { respawned = false, reason = "not_dead" }
-  end
-
-  local tNow = now or self.host.now()
-  local resolvedMode = mode or Config.RESPAWN_MODE.AUTO
-
-  player.state = Config.PLAYER_STATE.RESPAWNING
-  if resolvedMode == Config.RESPAWN_MODE.KEEP then
-    if opts and opts.restoreSnapshot and player.deathSnapshot then
-      player.runStats = copy_stats(player.deathSnapshot.runStats)
-      player.heldItem = player.deathSnapshot.heldItem or ""
-    end
-  else
-    player.runStats = copy_stats(nil)
-    player.heldItem = ""
-  end
-
-  player.respawnCount = (player.respawnCount or 0) + 1
-  self.leaderboardStore:on_respawn(player, tNow)
-  clear_respawn_timer(player)
-  if player.deathSnapshot then
-    player.deathSnapshot.respawnMode = resolvedMode
-    if resolvedMode == Config.RESPAWN_MODE.AUTO then
-      player.deathSnapshot.autoRespawnAt = tNow
-    end
-  end
-
-  clear_player_combat_refs(self, player.userId)
-  local sx, sy, sz = self:_spawn_into_arena(player, tNow)
-  SyncBroadcast.send_respawn_state(self, player, tNow, { visible = false, lastMode = resolvedMode })
-  if player.isLeader then
-    SyncBroadcast.broadcast_leader_state(self, tNow, true)
-  end
-
-  local ev = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_RESPAWN, {
-    userId = player.userId,
-    mode = resolvedMode,
-    x = sx,
-    y = sy,
-    z = sz,
-    respawnCount = player.respawnCount,
-  })
-  if opts and opts.fxEvents then
-    opts.fxEvents[#opts.fxEvents + 1] = ev
-  elseif self.host.broadcast_fx then
-    self.host.broadcast_fx(Protocol.pack_fx_batch({ ev }))
-  end
-
-  return {
-    respawned = true,
-    mode = resolvedMode,
-    respawnCount = player.respawnCount,
-    x = sx,
-    y = sy,
-    z = sz,
-  }
-end
-
-function Runtime:_step_dead_timer(player, now, fxEvents)
-  if player.deathTick == self.tick then
-    return
-  end
-  local pauseState = self.economy:step_respawn_pause(player, now)
-  if pauseState.paused then
-    return
-  end
-
-  player.respawnRemain = math.max(0.0, (player.respawnRemain or 0.0) - Config.FIXED_DT)
-  if player.respawnRemain <= TIME_EPS then
-    if player.isBot and self.botManager and self.botManager:should_retire_on_respawn(player, now) then
-      self.botManager:remove_bot(player.userId, "retire")
-      return
-    end
-    self:respawn_player(player, Config.RESPAWN_MODE.AUTO, now, { fxEvents = fxEvents })
-    return
-  end
-
-  local bucket = math.ceil(player.respawnRemain - TIME_EPS)
-  if bucket ~= player.respawnUiBucket or pauseState.sendRespawnState then
-    player.respawnUiBucket = bucket
-    SyncBroadcast.send_respawn_state(self, player, now)
-  end
-end
-
-function Runtime:_step_status_timers(now, fxEvents)
-  local activeIds = nil
-  for uid, player in pairs(self.players) do
-    local needStep = false
-    if player.state == Config.PLAYER_STATE.ALIVE then
-      if (player.invulnerableEnd or 0.0) > 0.0
-        or (player.stunEnd or 0.0) > 0.0
-        or (player.slowEnd or 0.0) > 0.0
-        or (player.reforgeEnd or 0.0) > 0.0
-        or (player.multiKillExpireAt or 0.0) > 0.0 then
-        needStep = true
-      end
-    elseif player.state == Config.PLAYER_STATE.DEAD then
-      needStep = true
-    end
-    if needStep then
-      if not activeIds then
-        activeIds = { uid }
-      else
-        activeIds[#activeIds + 1] = uid
-      end
-    end
-  end
-  if not activeIds then
-    return
-  end
-  if #activeIds > 1 then
-    table.sort(activeIds)
-  end
-
-  for i = 1, #activeIds do
-    local player = self.players[activeIds[i]]
-    if player then
-      if player.state == Config.PLAYER_STATE.ALIVE then
-        if (player.multiKillExpireAt or 0.0) > 0.0 and now > player.multiKillExpireAt then
-          reset_multi_kill(player)
-        end
-        local timerChanged = StateMatrix.step_timers(player, now)
-        local reforgeChanged = step_player_reforge(player, now, fxEvents)
-        if timerChanged or reforgeChanged then
-          SyncBroadcast.sync_player(self, player, now)
-          SyncBroadcast.send_hud(self, player, now)
-        end
-      elseif player.state == Config.PLAYER_STATE.DEAD then
-        self:_step_dead_timer(player, now, fxEvents)
-      end
-    end
-  end
+  return SessionLifecycle.respawn_player(self, userIdOrPlayer, mode, now, opts)
 end
 
 function Runtime:_step_ice_refill()
@@ -1576,7 +1042,7 @@ function Runtime:_step_tick(now)
       self:_spawn_kill_drops(vs.player, vs.x, vs.y, vs.z, now, fxEvents, dropOpts)
     end
   end
-  self:_step_status_timers(now, fxEvents)
+  SessionLifecycle.step_status_timers(self, now, fxEvents)
   self:_expire_world_drops(now)
   self:_step_ice_refill()
   if self.botManager then
