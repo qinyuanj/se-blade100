@@ -5,9 +5,6 @@
 /evidence/
 /.eggy-workspace
 
-# ===== 本地策划资料 =====
-/docs/design/
-
 # ===== AI 助手 / teamai 分发文件（工具自动下发，可重新生成）=====
 /.agents/
 /.claude/
