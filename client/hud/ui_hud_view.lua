@@ -1827,7 +1827,6 @@ local function update_leader_arrow_instance(self, arrowSpec)
   local cache = self.cache
   local api = self.api
   local layout = self.layout
-  local scale = layout.scale
 
   self._lastArrowSpec = arrowSpec
   if self._combatHudSuppressed == true or type(arrowSpec) ~= "table" or arrowSpec.visible ~= true then
@@ -1838,6 +1837,34 @@ local function update_leader_arrow_instance(self, arrowSpec)
       set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, 0.0)
     end
     return
+  end
+
+  local specW = arrowSpec.viewportWidth
+  local specH = arrowSpec.viewportHeight
+  if is_finite_number(specW) and specW > 0 and is_finite_number(specH) and specH > 0 then
+    if abs(specW - layout.sw) >= 1 or abs(specH - layout.sh) >= 1 then
+      local cached = self._arrowLayout
+      if not cached or abs(specW - cached.sw) >= 1 or abs(specH - cached.sh) >= 1 then
+        cached = UiLayout.Compute(specW, specH)
+        self._arrowLayout = cached
+      end
+      layout = cached
+    else
+      self._arrowLayout = nil
+    end
+  end
+  local scale = layout.scale
+
+  local prevArrowScale = self._lastArrowScale or self.layout.scale
+  if abs(scale - prevArrowScale) > 1e-4 then
+    self._lastArrowScale = scale
+    local arrowSz = 42 * scale
+    local distPillW, distPillH = 68 * scale, 22 * scale
+    EuiPrimitives.set_size(cache, "arrowSize", nodes.img_leaderArrow, arrowSz, arrowSz, api)
+    EuiPrimitives.set_size(cache, "arrowDistSize", nodes.bg_leaderArrowDist, distPillW, distPillH, api)
+    EuiPrimitives.set_size(cache, "arrowDistLabelSize", nodes.label_leaderArrowDist, distPillW, distPillH, api)
+    set_position(cache, "arrowDistLabelPos", nodes.label_leaderArrowDist, distPillW * 0.5, distPillH * 0.5, api)
+    EuiPrimitives.set_font_size(cache, "arrowDistFontSize", nodes.label_leaderArrowDist, scale_font(STYLE.FONT_MICRO, scale))
   end
 
   local edgeX = arrowSpec.edgeX
@@ -1860,7 +1887,9 @@ local function update_leader_arrow_instance(self, arrowSpec)
   set_rotation(cache, "arrowRotation", nodes.img_leaderArrow, angleDeg)
   set_position(cache, "arrowPos", nodes.img_leaderArrow, cx, cy, api)
 
-  local distY = max(16 * scale, cy - 28 * scale)
+  local distHalfH = 11 * scale
+  local minDistY = (layout.safeBottom or 0) + distHalfH
+  local distY = max(minDistY, cy - 28 * scale)
   set_visible(cache, "arrowDistVisible", nodes.bg_leaderArrowDist, true)
   set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, alpha)
   set_position(cache, "arrowDistPos", nodes.bg_leaderArrowDist, cx, distY, api)
