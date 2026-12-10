@@ -97,6 +97,19 @@ local function append_red_name_entry(fxEvents, killer, killStreak)
   })
 end
 
+local function append_red_name_shutdown(fxEvents, killer, victim, endedRedNameStreak)
+  local killerName = killer.name or tostring(killer.userId)
+  local victimName = victim.name or tostring(victim.userId)
+  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.RED_NAME_SHUTDOWN, {
+    killerId = killer.userId,
+    victimId = victim.userId,
+    killerName = killerName,
+    victimName = victimName,
+    endedRedNameStreak = endedRedNameStreak,
+    msg = string.format("%s终结了红名玩家：%s，特此嘉奖", killerName, victimName),
+  })
+end
+
 local function prepare_multi_kill_batch(deaths, deadIds, now)
   local events = {}
   local statesByKiller = {}
@@ -1470,11 +1483,13 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
     end
   end
 
-  local endedRedName = victim.isRedName == true
+  local endedRedName = victim.isRedName == true and not victim.isDummy
   local endedRedNameStreak = endedRedName and (victim.killStreak or 0) or nil
+  local isShutdown = endedRedName and killer ~= nil and killer ~= victim
   if opts and opts.death then
     opts.death.endedRedName = endedRedName
     opts.death.endedRedNameStreak = endedRedNameStreak
+    opts.death.isShutdown = isShutdown
     opts.death.killerName = killer and killer.name or nil
     opts.death.victimName = victim.name
   end
@@ -1539,6 +1554,9 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
       y = pos.y,
       z = pos.z,
     })
+    if isShutdown then
+      append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
+    end
     return
   end
 
@@ -1620,6 +1638,9 @@ function Runtime:_enter_dead_state(victim, killer, victimPos, now, isMutualKill,
     y = pos.y,
     z = pos.z,
   })
+  if isShutdown then
+    append_red_name_shutdown(opts and opts.shutdownEvents or fxEvents, killer, victim, endedRedNameStreak)
+  end
 end
 
 function Runtime:_spawn_kill_drops(victim, x, y, z, now, fxEvents, opts)
@@ -1741,6 +1762,7 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
     deadIds = deadIds,
     deferLeaderUpdate = true,
     pendingBounties = {},
+    shutdownEvents = {},
     leaderDied = false,
   }
   deathOpts.multiKillEvents, deathOpts.multiKillStates = prepare_multi_kill_batch(deaths, deadIds, now)
@@ -1768,6 +1790,10 @@ function Runtime:_step_pvp_combat(now, fxEvents, snapshots, snapByUid, playerGri
       state.player.isRedName = state.isRedName
       self:_sync_player(state.player, now)
     end
+  end
+
+  for _, event in ipairs(deathOpts.shutdownEvents) do
+    fxEvents[#fxEvents + 1] = event
   end
 
   if #deaths > 0 then
@@ -1854,7 +1880,11 @@ function Runtime:_step_tick(now)
     for _, d in ipairs(deaths) do
       local vs = d.victimSnap
       local isDummyVictim = (vs.player and vs.player.isDummy == true) or Config.is_dummy_user_id(vs.userId)
-      self:_spawn_kill_drops(vs.player, vs.x, vs.y, vs.z, now, fxEvents, isDummyVictim and { fromDummy = true } or nil)
+      local dropOpts = nil
+      if isDummyVictim or d.isShutdown then
+        dropOpts = { fromDummy = isDummyVictim, shutdown = d.isShutdown == true }
+      end
+      self:_spawn_kill_drops(vs.player, vs.x, vs.y, vs.z, now, fxEvents, dropOpts)
     end
   end
   self:_step_status_timers(now, fxEvents)

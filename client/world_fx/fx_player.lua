@@ -187,6 +187,9 @@ function FxPlayer.new(fxHost)
   self.localEffectPool = {}
   self.localSoundPool = {}
   self.multiKillSoundUnits = {}
+  self.shutdownSoundUnits = {}
+  self.pendingShutdownAudio = {}
+  self.lastMultiKillAudioAt = nil
   self.generalEffectPool = {}
   self.generalSoundPool = {}
   self.clashEffectPool = {}
@@ -651,6 +654,9 @@ end
 
 function FxPlayer:step(now, dt)
   local t = now ~= nil and now or (self.host.get_time and self.host.get_time() or nil)
+  if t ~= nil then
+    self:_step_shutdown_audio(t)
+  end
   if dt == nil then
     if t ~= nil and self.lastTraumaTime ~= nil then
       dt = t - self.lastTraumaTime
@@ -1511,7 +1517,7 @@ function FxPlayer:_stop_multi_kill_audio()
   self.multiKillSoundUnits = {}
 end
 
-function FxPlayer:_play_multi_kill_audio(count, cfg)
+function FxPlayer:_play_multi_kill_audio(count, cfg, now)
   self:_stop_multi_kill_audio()
   local tiers = MULTI_KILL and MULTI_KILL.TIERS or nil
   local tier = tiers and tiers[min(4, max(1, count - 1))] or nil
@@ -1539,6 +1545,7 @@ function FxPlayer:_play_multi_kill_audio(count, cfg)
     return false
   end
   self.multiKillSoundUnits[#self.multiKillSoundUnits + 1] = primaryUnit
+  self.lastMultiKillAudioAt = now
   if audio.secondaryAudioId and audio.secondaryAudioId ~= "" then
     local secondaryUnit = create_unit(audio.secondaryAudioId)
     if secondaryUnit ~= nil then
@@ -1546,6 +1553,57 @@ function FxPlayer:_play_multi_kill_audio(count, cfg)
     end
   end
   return true
+end
+
+function FxPlayer:_play_shutdown_audio(cfg)
+  local unit = nil
+  if self.host.create_local_sound_unit then
+    unit = self.host.create_local_sound_unit(cfg.audioId, cfg.volume, 1.0)
+  end
+  if unit == nil and self.host.create_sound_unit and self.host.get_local_position then
+    local x, y, z = self.host.get_local_position()
+    if x ~= nil and z ~= nil then
+      unit = self.host.create_sound_unit(cfg.audioId, x, y or SPAWN_DEFAULT_Y, z, cfg.volume, 1.0)
+    end
+  end
+  if unit ~= nil then
+    self.shutdownSoundUnits[#self.shutdownSoundUnits + 1] = unit
+    return true
+  end
+  return self:_play_2d_with_fallback(cfg.audioId, nil, nil, nil, cfg.duration, cfg.volume, nil, self:_get_now())
+end
+
+function FxPlayer:_step_shutdown_audio(now)
+  local pending = self.pendingShutdownAudio
+  if #pending == 0 then
+    return
+  end
+  local remaining = nil
+  for index = 1, #pending do
+    local request = pending[index]
+    if now + 1e-9 >= request.playAt then
+      self:_play_shutdown_audio(request.cfg)
+    else
+      remaining = remaining or {}
+      remaining[#remaining + 1] = request
+    end
+  end
+  self.pendingShutdownAudio = remaining or {}
+end
+
+function FxPlayer:_handle_shutdown_audio(now)
+  local cfg = FX_ASSETS.red_name_shutdown
+  if not cfg then
+    return
+  end
+  local delay = cfg.collisionDelaySec or 0.2
+  local multiKillAt = self.lastMultiKillAudioAt
+  if multiKillAt ~= nil and now < multiKillAt + delay - 1e-9 then
+    local pending = self.pendingShutdownAudio
+    pending[#pending + 1] = { playAt = multiKillAt + delay, cfg = cfg }
+    return
+  end
+  self:_play_shutdown_audio(cfg)
 end
 
 function FxPlayer:handle_event(ev)
@@ -1612,7 +1670,7 @@ function FxPlayer:handle_event(ev)
         local count = floor(tonumber(ev.multiKillCount) or 1)
         local playMultiKill = count >= 2 and not ev.suppressMultiKillPresentation and ev.isMutualKill ~= true
         if playMultiKill then
-          self:_play_multi_kill_audio(count, cfg)
+          self:_play_multi_kill_audio(count, cfg, now)
         elseif ev.isMutualKill == true or not ev.suppressMultiKillPresentation then
           self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, nil, now)
         end
@@ -1636,6 +1694,11 @@ function FxPlayer:handle_event(ev)
     if cfg then
       self:_play_2d_with_fallback(cfg.audioId, nil, nil, nil, cfg.duration, cfg.volume, nil, now)
     end
+    return
+  end
+
+  if kind == "red_name_shutdown" then
+    self:_handle_shutdown_audio(now)
   end
 end
 
@@ -1655,6 +1718,19 @@ end
 function FxPlayer:destroy()
   self:_stop_multi_kill_audio()
   local destroyFn = self.host.destroy_unit
+  local stopFn = self.host.stop_sound_unit
+  for index = 1, #self.shutdownSoundUnits do
+    local unit = self.shutdownSoundUnits[index]
+    if stopFn then
+      stopFn(unit)
+    end
+    if destroyFn then
+      destroyFn(unit)
+    end
+  end
+  self.shutdownSoundUnits = {}
+  self.pendingShutdownAudio = {}
+  self.lastMultiKillAudioAt = nil
   local effAliveFn = self.host.is_effect_unit_alive
   local sfxAliveFn = self.host.is_sound_unit_alive
   destroy_pool(self.localEffectPool, destroyFn, effAliveFn)
@@ -1666,6 +1742,9 @@ function FxPlayer:destroy()
 
   self.localEffectPool = {}
   self.localSoundPool = {}
+  self.shutdownSoundUnits = {}
+  self.pendingShutdownAudio = {}
+  self.lastMultiKillAudioAt = nil
   self.generalEffectPool = {}
   self.generalSoundPool = {}
   self.clashEffectPool = {}

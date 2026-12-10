@@ -62,6 +62,7 @@ local HIGH_PRIO_FX_TYPES = {
   leader_bounty         = true,
   player_kill           = true,
   red_name_enter        = true,
+  red_name_shutdown     = true,
   keep_respawn_restored = true,
 }
 
@@ -141,6 +142,11 @@ local FX_FORMATTERS = {
   red_name_enter = function(ev)
     local nickname = ev.nickname or ev.killerName or tostring(ev.userId or "")
     return ev.msg or str_format("红名降临：%s 达成5连杀！", nickname), 1.8, true, "红名"
+  end,
+  red_name_shutdown = function(ev)
+    local killerName = ev.killerName or tostring(ev.killerId or "")
+    local victimName = ev.victimName or tostring(ev.victimId or "")
+    return ev.msg or str_format("%s终结了红名玩家：%s，特此嘉奖", killerName, victimName), 1.8, true, "终结"
   end,
   keep_respawn_restored = function(ev, localId)
     if is_for_local(ev.userId, localId) then
@@ -1957,14 +1963,19 @@ local function push_fx_event_instance(self, ev, localUserId, now)
   end
 
   if isHighPrio then
-    local bannerPriority = ev.type == "red_name_enter" and 100 or 10
+    local bannerPriority = 10
+    if ev.type == "red_name_enter" then
+      bannerPriority = 100
+    elseif ev.type == "red_name_shutdown" then
+      bannerPriority = 110
+    end
     if self.cache.fxBannerVisible and (self._bannerPriority or 0) > bannerPriority then
       return
     end
     local tagColor = STYLE.CAP_BADGE_COLOR
     if ev.type == "blade_reforge" then
       tagColor = STYLE.REFORGE_CRIMSON_COLOR
-    elseif ev.type == "leader_bounty" or ev.type == "player_kill" or ev.type == "red_name_enter" then
+    elseif ev.type == "leader_bounty" or ev.type == "player_kill" or ev.type == "red_name_enter" or ev.type == "red_name_shutdown" then
       tagColor = STYLE.LEADER_RED_COLOR
     elseif ev.type == "control_applied" then
       tagColor = STYLE.STUN_AMBER_COLOR

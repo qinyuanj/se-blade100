@@ -68,6 +68,16 @@ local function kill_events(batch, killerId)
   return events
 end
 
+local function count_kill_drops(host)
+  local count = 0
+  for _, drop in pairs(host:get_world_drops()) do
+    if drop.source == "kill" then
+      count = count + 1
+    end
+  end
+  return count
+end
+
 describe("Multi-Kill server runtime", function()
   it("refreshes an 8-second sliding window, expires it, and presents only the final same-tick kill", function()
     local host, runtime = new_runtime({ "attacker", "victim1", "victim2", "victim3", "victim4" })
@@ -106,6 +116,38 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(1, #expiredKills)
     assert.are.equal(1, expiredKills[1].multiKillCount)
     assert.is_false(expiredKills[1].suppressMultiKillPresentation)
+  end)
+
+  it("emits same-tick Shutdown after the final coalesced Multi-Kill presentation event", function()
+    local host, runtime = new_runtime({ "attacker", "red", "other" })
+    local attacker = runtime:get_player("attacker")
+    attacker.multiKillCount = 1
+    attacker.multiKillExpireAt = host.now() + 8.0
+    local red = runtime:get_player("other")
+    red.killStreak = 5
+    red.isRedName = true
+
+    kill_with_stationary_blade(host, runtime, "attacker", { "red", "other" })
+
+    local batch = host:get_fx_batches()[#host:get_fx_batches()]
+    local lastKillIndex = 0
+    local shutdownIndex = nil
+    local kills = {}
+    for index, event in ipairs(batch) do
+      if event.type == "player_kill" and event.killerId == "attacker" then
+        lastKillIndex = index
+        kills[#kills + 1] = event
+      elseif event.type == "red_name_shutdown" then
+        shutdownIndex = index
+      end
+    end
+    assert.are.equal(2, #kills)
+    assert.are.equal("other", kills[1].victimId)
+    assert.is_true(kills[1].suppressMultiKillPresentation)
+    assert.are.equal(3, kills[2].multiKillCount)
+    assert.is_false(kills[2].suppressMultiKillPresentation)
+    assert.is_not_nil(shutdownIndex)
+    assert.is_true(shutdownIndex > lastKillIndex)
   end)
 
   it("keeps an independent Kill Streak across quiet periods and announces only the first Red Name promotion", function()
@@ -211,6 +253,128 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(3, killer.killStreak)
   end)
 
+  it("records a Shutdown and creates three locked random upgrades even without ordinary drops", function()
+    local host, runtime = new_runtime({ "hunter", "red" })
+    local red = runtime:get_player("red")
+    red.name = "Red Nick"
+    red.killStreak = 7
+    red.isRedName = true
+    host:set_rand_seq({ 0.0, 0.2, 0.4, 0.25, 0.0, 0.5, 1.0 })
+
+    local deathAt = kill_with_stationary_blade(host, runtime, "hunter", { "red" })
+    assert.are.equal(3, Config.SHUTDOWN_EXTRA_DROP_COUNT)
+
+    local batch = host:get_fx_batches()[#host:get_fx_batches()]
+    local shutdown = nil
+    for _, event in ipairs(batch) do
+      if event.type == "red_name_shutdown" then
+        shutdown = event
+      end
+    end
+    assert.is_not_nil(shutdown)
+    assert.are.equal("hunter", shutdown.killerId)
+    assert.are.equal("red", shutdown.victimId)
+    assert.are.equal("hunter", shutdown.killerName)
+    assert.are.equal("Red Nick", shutdown.victimName)
+    assert.are.equal(7, shutdown.endedRedNameStreak)
+    assert.are.equal("hunter终结了红名玩家：Red Nick，特此嘉奖", shutdown.msg)
+
+    local spawnEvents = {}
+    for _, event in ipairs(batch) do
+      if event.type == "loot_drop_spawn" then
+        spawnEvents[event.dropId] = event
+      end
+    end
+    local expectedRewards = { "blade_level", "blade_count", "blade_speed" }
+    local baseAngle = 0.25 * math.pi * 2.0
+    for index = 1, 3 do
+      local dropId = "drop_" .. tostring(index)
+      local drop = host:get_world_drops()[dropId]
+      assert.is_not_nil(drop)
+      assert.are.equal("kill", drop.source)
+      assert.are.equal("red", spawnEvents[dropId].victimId)
+      assert.are.equal(expectedRewards[index], drop.rewardId)
+      assert.is_near(2.0, drop.originX, 1e-9)
+      assert.is_near(0.0, drop.originZ, 1e-9)
+      assert.is_near(deathAt + Config.KILL_PICKUP_LOCK_SEC, drop.unlockAt, 1e-9)
+      assert.is_near(deathAt + Config.DROP_TTL_SEC, drop.expireAt, 1e-9)
+      local distanceScale = ({ 0.0, 0.5, 1.0 })[index]
+      local distance = Config.KILL_DROP_SCATTER_MIN
+        + distanceScale * (Config.KILL_DROP_SCATTER_MAX - Config.KILL_DROP_SCATTER_MIN)
+      local angle = baseAngle + (index - 1) * math.pi * 2.0 / 3.0
+      assert.is_near(2.0 + math.cos(angle) * distance, drop.x, 1e-9)
+      assert.is_near(math.sin(angle) * distance, drop.z, 1e-9)
+    end
+    assert.is_nil(host:get_world_drops().drop_4)
+  end)
+
+  it("merges ordinary Kill Drops and Shutdown rewards into one evenly spaced six-item ring", function()
+    local host, runtime = new_runtime({ "hunter", "red" })
+    local red = runtime:get_player("red")
+    red.killStreak = 5
+    red.isRedName = true
+    red.runStats.lv = 1
+    red.runStats.cnt = 1
+    red.runStats.spd = 1
+    local zeroRolls = {}
+    for index = 1, 13 do
+      zeroRolls[index] = 0.0
+    end
+    host:set_rand_seq(zeroRolls)
+
+    kill_with_stationary_blade(host, runtime, "hunter", { "red" })
+
+    local expectedRewards = {
+      "blade_level", "blade_count", "blade_speed",
+      "blade_level", "blade_level", "blade_level",
+    }
+    for index = 1, 6 do
+      local drop = host:get_world_drops()["drop_" .. tostring(index)]
+      assert.is_not_nil(drop)
+      assert.are.equal(expectedRewards[index], drop.rewardId)
+      local angle = (index - 1) * math.pi * 2.0 / 6.0
+      assert.is_near(2.0 + math.cos(angle) * Config.KILL_DROP_SCATTER_MIN, drop.x, 1e-9)
+      assert.is_near(math.sin(angle) * Config.KILL_DROP_SCATTER_MIN, drop.z, 1e-9)
+    end
+    assert.is_nil(host:get_world_drops().drop_7)
+  end)
+
+  it("applies Shutdown to an AI Eggy victim but never adds Shutdown rewards for a Dummy", function()
+    local host, runtime = new_runtime({ "hunter" })
+    local bot = runtime:spawn_bot_entity("__bot_shutdown", "Bot Red", "standard", "farmer", { x = 2.0, z = 0.0 })
+    bot.killStreak = 6
+    bot.isRedName = true
+    host:set_rand_seq({ 0.0 })
+    kill_with_stationary_blade(host, runtime, "hunter", { bot.userId })
+
+    local batch = host:get_fx_batches()[#host:get_fx_batches()]
+    local sawBotShutdown = false
+    for _, event in ipairs(batch) do
+      if event.type == "red_name_shutdown" and event.victimId == bot.userId then
+        sawBotShutdown = true
+        assert.are.equal(6, event.endedRedNameStreak)
+      end
+    end
+    assert.is_true(sawBotShutdown)
+    assert.are.equal(3, count_kill_drops(host))
+
+    local spawned = runtime:on_gm_command("hunter", { action = "spawn_dummy", preset = "normal" }, true)
+    assert.is_true(spawned.ok)
+    local dummy = runtime:get_player(spawned.dummyId)
+    dummy.runStats.lv = 1
+    dummy.killStreak = 9
+    dummy.isRedName = true
+    kill_with_stationary_blade(host, runtime, "hunter", { dummy.userId })
+    assert.are.equal(4, count_kill_drops(host))
+    batch = host:get_fx_batches()[#host:get_fx_batches()]
+    for _, event in ipairs(batch) do
+      assert.are_not.equal("red_name_shutdown", event.type)
+      if event.type == "player_kill" and event.victimId == dummy.userId then
+        assert.is_false(event.endedRedName)
+      end
+    end
+  end)
+
   it("promotes an AI Eggy once after five same-tick kills with synchronized display data", function()
     local host, runtime = new_runtime({ "victim1", "victim2", "victim3", "victim4", "victim5" })
     local bot = runtime:spawn_bot_entity("__bot_red", "Bot Red", "standard", "farmer", { x = -100.0, z = -100.0 })
@@ -288,6 +452,9 @@ describe("Multi-Kill server runtime", function()
     p2.health = 10
     p1.blades = { 10, 0, 0 }
     p2.blades = { 10, 0, 0 }
+    p2.killStreak = 6
+    p2.isRedName = true
+    host:set_rand_seq({ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 })
     host:set_player_position("p1", 0.0, 2.0, 0.25)
     host:set_player_position("p2", 2.5, 2.0, -0.25)
     host:tick_frames(runtime, 1, Config.FIXED_DT)
@@ -312,6 +479,25 @@ describe("Multi-Kill server runtime", function()
     assert.is_true(p2Kills[1].isMutualKill)
     assert.are.equal(1, p2Kills[1].multiKillCount)
     assert.is_true(p2Kills[1].suppressMultiKillPresentation)
+
+    local shutdown = nil
+    for _, event in ipairs(batch) do
+      if event.type == "red_name_shutdown" then
+        shutdown = event
+      end
+    end
+    assert.is_not_nil(shutdown)
+    assert.are.equal("p1", shutdown.killerId)
+    assert.are.equal("p2", shutdown.victimId)
+    assert.are.equal(6, shutdown.endedRedNameStreak)
+    assert.are.equal("Alice终结了红名玩家：Bob，特此嘉奖", shutdown.msg)
+    assert.are.equal(3, count_kill_drops(host))
+    for _, drop in pairs(host:get_world_drops()) do
+      if drop.source == "kill" then
+        assert.is_near(2.5, drop.originX, 1e-9)
+        assert.is_near(-0.25, drop.originZ, 1e-9)
+      end
+    end
 
     p1.multiKillCount = 4
     p1.multiKillExpireAt = host.now() + 8.0
