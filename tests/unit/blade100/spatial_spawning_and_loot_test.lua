@@ -182,4 +182,55 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     host:tick_frames(rt, 1, Config.FIXED_DT)
     assert.is_nil(host:get_world_drops()[iceDrop.id])
   end)
+
+  it("L2 王座边缘与 L1 平台边缘破冰/击杀掉落物全部落在有效楼层支撑范围内，绝不悬空", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 6805 })
+    local rt = Runtime.new(host)
+
+    -- 1. L2 王座边缘 (6.6, 7.2, 6.6) 连续破冰与击杀散布
+    local victimL2Edge = {
+      userId = "victim_l2_edge",
+      runStats = { lv = 2, cnt = 2, spd = 2, len = 1, move = 0, hp = 0 },
+    }
+    for _ = 1, 20 do
+      local iceEdgeL2 = {
+        id = "ice_l2_edge",
+        kind = Config.ICE_KIND.RARE,
+        x = 6.6,
+        y = SpatialTopology.L2_Y,
+        z = 6.6,
+        rewardKind = "upgrade",
+        rewardId = "shield",
+        rewardType = Config.UPGRADE_TYPE.SHIELD,
+      }
+      local iceSpec = rt.arena:build_ice_drop_spec(iceEdgeL2.id, iceEdgeL2, host.rand)
+      assert.is_near(SpatialTopology.L2_Y, iceSpec.y, 1e-6)
+      assert.is_true(SpatialTopology.is_point_supported(iceSpec.x, iceSpec.y, iceSpec.z, 0.4))
+
+      local killSpecs = rt.arena:build_kill_drop_specs(
+        victimL2Edge, 6.6, SpatialTopology.L2_Y, 6.6, host.rand, { shutdown = true }
+      )
+      for i = 1, #killSpecs do
+        local sp = killSpecs[i]
+        assert.is_near(SpatialTopology.L2_Y, sp.y, 1e-6)
+        assert.is_true(SpatialTopology.is_point_supported(sp.x, sp.y, sp.z, 0.4))
+      end
+    end
+
+    -- 2. L1 主 Quad 环廊内沿 (25.6, 3.6, -18.4) 与略微出边源点回退钳制
+    local victimL1Edge = {
+      userId = "victim_l1_edge",
+      runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
+    }
+    for _ = 1, 20 do
+      local killSpecsL1 = rt.arena:build_kill_drop_specs(
+        victimL1Edge, 25.6, SpatialTopology.L1_Y, -18.4, host.rand, { shutdown = false }
+      )
+      for i = 1, #killSpecsL1 do
+        local sp = killSpecsL1[i]
+        assert.is_near(SpatialTopology.L1_Y, sp.y, 1e-6)
+        assert.is_true(SpatialTopology.is_point_supported(sp.x, sp.y, sp.z, 0.4))
+      end
+    end
+  end)
 end)

@@ -327,4 +327,18 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     assert.is_true(sawEscapeDeflection)
     assert.is_true(sawSecondStuckJump)
   end)
+
+  it("RAMP_ENTRIES 收归 SpatialTopology 单一真源，不含主 Quad 南北攀爬墙 (0, ±26) 且全部入口无障碍", function()
+    assert.are.equal(SpatialTopology.RAMP_ENTRIES, AiConfig.RAMP_ENTRIES)
+    assert.are.equal(6, #AiConfig.RAMP_ENTRIES)
+
+    for _, entry in ipairs(AiConfig.RAMP_ENTRIES) do
+      local isClimbWall = (math.abs(entry.x) < 1e-6) and (math.abs(math.abs(entry.z) - 26.0) < 1e-6)
+      assert.is_false(isClimbWall, "RAMP_ENTRIES must not contain climb wall (0, ±26)")
+      assert.is_false(
+        SpatialTopology.is_point_blocked(entry.x, SpatialTopology.L0_Y, entry.z, 0.5),
+        "ramp entry blocked: " .. tostring(entry.id)
+      )
+    end
+  end)
 end)

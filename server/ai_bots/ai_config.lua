@@ -142,20 +142,7 @@ AiConfig.ICE_HEIGHT_PENALTY_THRESHOLD = 2.5
 AiConfig.ICE_HEIGHT_PENALTY_FACTOR = 0.22
 AiConfig.ICE_CHANNEL_PREF_BONUS = 1.18
 AiConfig.STUCK_OBSTACLE_CHECK_DIST = 2.6
-AiConfig.RAMP_ENTRIES = {
-  { x = -26.0, z = 0.0 },
-  { x = 26.0, z = 0.0 },
-  { x = 0.0, z = -26.0 },
-  { x = 0.0, z = 26.0 },
-  { x = -45.0, z = 0.0 },
-  { x = 45.0, z = 0.0 },
-  { x = 0.0, z = -45.0 },
-  { x = 0.0, z = 45.0 },
-  { x = 54.0, z = -34.0 },
-  { x = -54.0, z = -34.0 },
-  { x = 54.0, z = 34.0 },
-  { x = -54.0, z = 34.0 },
-}
+AiConfig.RAMP_ENTRIES = SpatialTopology.RAMP_ENTRIES
 AiConfig.THREAT_TOP_K = 4
 AiConfig.STUCK_CHECK_INTERVAL = 1.0
 AiConfig.STUCK_MIN_DIST = 0.45

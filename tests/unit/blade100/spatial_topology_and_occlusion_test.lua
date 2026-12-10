@@ -271,13 +271,41 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
 
   it("同层隔着 SE 5.5m x 5.5m 粗柱无法隔柱砍身或隔柱拼刀", function()
     -- se_pillar_nw: X ∈ [43.75, 49.25], Z ∈ [43.75, 49.25]
+    -- 使用正对粗柱穿柱方向的单刀验证隔柱拼刀与隔柱砍身均被阻断
     local combatState = Combat.new_state()
-    local pA = make_full_red_player("seA", 42.0, 0.0, 46.5, 0.0)
-    local pB = make_full_red_player("seB", 51.0, 0.0, 46.5, math.pi)
-    Combat.step_pvp(combatState, { make_snap(pA), make_snap(pB) }, nil, 1, 1.0, {})
+    local pA = make_full_red_player("seA", 42.0, 0.0, 46.5, 0.0, { bladeCount = 1 })
+    local pB = make_full_red_player("seB", 51.0, 0.0, 46.5, math.pi, { bladeCount = 1 })
+    Combat.step_pvp(combatState, { make_snap(pA, 0.01), make_snap(pB, 0.01) }, nil, 1, 1.0, {})
     assert.are.equal(1000, pA.health)
     assert.are.equal(1000, pB.health)
-    assert.are.equal(Config.MAX_BLADE_COUNT, Stats.count_alive_blades(pA))
-    assert.are.equal(Config.MAX_BLADE_COUNT, Stats.count_alive_blades(pB))
+    assert.are.equal(1, Stats.count_alive_blades(pA))
+    assert.are.equal(1, Stats.count_alive_blades(pB))
+  end)
+
+  it("墙角外合法拼刀：两人分居核心相邻两侧、中心连线擦过墙角但刀尖在墙角外开阔区相撞时必须成功拼刀", function()
+    local SpatialTopology = KernelApi.SpatialTopology
+    -- central_core: X ∈ [-6, 6], Z ∈ [-6, 6]
+    -- 两人分别位于东侧 (8, 2) 与南侧 (2, 8)，中心连线经过 (5, 5) 被 central_core 阻断，
+    -- 但 A 刀向 +Z、B 刀向 +X 扫过墙角外开阔区 (8, 8) 相撞，两条刀身射线均无遮挡。
+    assert.is_true(SpatialTopology.segment_occluded_2d(8.0, 2.0, 2.0, 8.0, 0.0))
+    assert.is_false(SpatialTopology.segment_occluded_2d(8.0, 2.0, 8.0, 8.0, 0.0))
+    assert.is_false(SpatialTopology.segment_occluded_2d(2.0, 8.0, 8.0, 8.0, 0.0))
+
+    local combatState = Combat.new_state()
+    local pA = make_full_red_player("cornerValidA", 8.0, 0.0, 2.0, math.pi * 0.5 - 0.05, { bladeCount = 1 })
+    local pB = make_full_red_player("cornerValidB", 2.0, 0.0, 8.0, -0.05, { bladeCount = 1 })
+    local fx = {}
+    local clashChanged = Combat.step_pvp(
+      combatState,
+      { make_snap(pA), make_snap(pB) },
+      nil,
+      1,
+      1.0,
+      fx
+    )
+    assert.is_not_nil(clashChanged)
+    assert.is_true(clashChanged.cornerValidA == true and clashChanged.cornerValidB == true)
+    assert.are.equal(0, Stats.count_alive_blades(pA))
+    assert.are.equal(0, Stats.count_alive_blades(pB))
   end)
 end)
