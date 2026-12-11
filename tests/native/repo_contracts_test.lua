@@ -298,6 +298,8 @@ describe("repo mechanical contracts", function()
       "client/world_fx/fx_player.lua",
       "client/world_fx/blade_renderer.lua",
       "client/world_fx/leader_tracker.lua",
+      "client/hud/session_ui_tips.lua",
+      "client/hud/hud_controller.lua",
     }
     for _, path in ipairs(pureClientFiles) do
       local code = strip_comments_and_strings(read_text(path))
@@ -534,7 +536,11 @@ describe("repo mechanical contracts", function()
     assert.is_function(GmProtocol.is_ack)
     assert.is_function(GmProtocol.format_ack_error)
 
-    for _, path in ipairs({ "client/hud/hud_controller.lua", "client/hud/ui_hud_view.lua" }) do
+    for _, path in ipairs({
+      "client/hud/hud_controller.lua",
+      "client/hud/session_ui_tips.lua",
+      "client/hud/ui_hud_view.lua",
+    }) do
       local code = strip_comments_only(read_text(path))
       for _, tbl in ipairs({ "UPGRADE_LABELS", "HELD_ITEM_LABELS", "HELD_CAST_TIPS", "CONTROL_TIPS" }) do
         assert.is_nil(code:match("local%s+" .. tbl .. "%s*=%s*{"), path .. " must import " .. tbl .. " from UiStyle")
@@ -546,7 +552,10 @@ describe("repo mechanical contracts", function()
     local BladeRenderer = require("client.world_fx.api").BladeRenderer
     local FxPlayer = require("client.world_fx.api").FxPlayer
     local LeaderTracker = require("client.world_fx.api").LeaderTracker
-    local HudController = require("client.hud.api").HudController
+    local HudApi = require("client.hud.api")
+    local HudController = HudApi.HudController
+    local SessionUiTips = HudApi.SessionUiTips
+    local UiHudView = HudApi.UiHudView
     local Runtime = require("server.app.api").Runtime
 
     assert.is_function(BladeRenderer.on_frame)
@@ -559,6 +568,16 @@ describe("repo mechanical contracts", function()
     assert.is_function(HudController.step)
     assert.is_nil(HudController.set_leader_arrow, "HudController 不得再保留 set_leader_arrow 纯透传方法")
     assert.is_nil(HudController.get_leader_arrow, "HudController 不得再保留 get_leader_arrow 纯透传方法")
+    assert.is_table(SessionUiTips)
+    assert.is_function(SessionUiTips.format_fx_tip)
+    assert.is_function(SessionUiTips.format_loot_pickup_tip)
+    assert.is_function(SessionUiTips.format_ice_break_tip)
+    assert.is_function(SessionUiTips.format_disabled_action_tip)
+    assert.is_function(SessionUiTips.resolve_reward_label)
+    assert.is_nil(UiHudView.FormatFxTip, "UiHudView 不得再暴露 FormatFxTip，提示格式化须归属 SessionUiTips 单一真源")
+    assert.is_nil(UiStyle.FormatLootPickupTip, "UiStyle 不得再暴露 FormatLootPickupTip 业务提示格式化函数")
+    assert.is_nil(UiStyle.FormatIceBreakTip, "UiStyle 不得再暴露 FormatIceBreakTip 业务提示格式化函数")
+    assert.is_nil(UiStyle.ResolveRewardLabel, "UiStyle 不得再暴露 ResolveRewardLabel 业务提示格式化函数")
     assert.is_function(Runtime.on_step)
     assert.is_nil(Runtime.step)
     assert.is_nil(Runtime._step_status_timers)
@@ -771,6 +790,75 @@ describe("repo mechanical contracts", function()
       assert.is_nil(
         hudControllerSrc:match(forbiddenMember),
         "client/hud/hud_controller.lua 不得回流榜首箭头纯透传成员: " .. forbiddenMember
+      )
+    end
+
+    -- Session UI 提示单一真源与防回流契约（#88）
+    local HudApi = require("client.hud.api")
+    local hudExported = {}
+    for k in pairs(HudApi) do
+      hudExported[#hudExported + 1] = k
+    end
+    table.sort(hudExported)
+    assert.are.same({ "HudController", "SessionUiTips", "UiHudView" }, hudExported)
+
+    assert.is_nil(
+      hudControllerSrc:match('require%s*%(?%s*["\']client%.hud%.ui_hud_view["\']'),
+      "client/hud/hud_controller.lua 不得反向依赖 client.hud.ui_hud_view"
+    )
+    assert.is_nil(
+      hudControllerSrc:match("FormatFxTip"),
+      "client/hud/hud_controller.lua 不得调用 FormatFxTip"
+    )
+
+    local uiHudViewSrc = strip_comments_only(read_text("client/hud/ui_hud_view.lua"))
+    assert.is_nil(
+      uiHudViewSrc:match("FormatFxTip"),
+      "client/hud/ui_hud_view.lua 不得保留 FormatFxTip 独立实现"
+    )
+    assert.is_nil(
+      uiHudViewSrc:match("FX_FORMATTERS"),
+      "client/hud/ui_hud_view.lua 不得保留 FX_FORMATTERS 独立实现"
+    )
+
+    local sessionUiTipsSrc = strip_comments_only(read_text("client/hud/session_ui_tips.lua"))
+    for _, forbiddenTipDep in ipairs({
+      'require%s*%(?%s*["\']client%.hud%.hud_controller["\']',
+      'require%s*%(?%s*["\']client%.hud%.ui_hud_view["\']',
+    }) do
+      assert.is_nil(
+        sessionUiTipsSrc:match(forbiddenTipDep),
+        "client/hud/session_ui_tips.lua 不得反向依赖同目录控制器或视图"
+      )
+    end
+
+    local uiStyleSrc = strip_comments_only(read_text("client/ui_kit/ui_style.lua"))
+    for _, forbiddenStyleFn in ipairs({
+      "FormatLootPickupTip",
+      "FormatIceBreakTip",
+      "ResolveRewardLabel",
+    }) do
+      assert.is_nil(
+        uiStyleSrc:match(forbiddenStyleFn),
+        "client/ui_kit/ui_style.lua 不得回流业务提示格式化函数: " .. forbiddenStyleFn
+      )
+    end
+
+    local bootstrapSrc = strip_comments_only(read_text("client/app/bootstrap.lua"))
+    local disabledTipTexts = {
+      "阵亡状态无法使用道具",
+      "眩晕中无法释放道具",
+      "已达购买上限，无法重复购买",
+      "当前状态不可购买",
+    }
+    for _, tipText in ipairs(disabledTipTexts) do
+      assert.is_nil(
+        bootstrapSrc:find(tipText, 1, true),
+        "client/app/bootstrap.lua 不得回流重复禁用提示文案: " .. tipText
+      )
+      assert.is_nil(
+        hudControllerSrc:find(tipText, 1, true),
+        "client/hud/hud_controller.lua 不得重复硬编码禁用提示文案（须走 SessionUiTips）: " .. tipText
       )
     end
 
