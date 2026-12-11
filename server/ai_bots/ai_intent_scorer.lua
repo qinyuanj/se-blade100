@@ -59,9 +59,7 @@ function AiIntentScorer.score(bot, perception, archetype, outScores)
   local selfAliveBlades = perception.selfAliveBlades or 0
   local selfBladeDamageRatio = perception.selfBladeDamageRatio or 0.0
   local selfHpRatio = perception.selfHpRatio or 1.0
-  local selfInvulnerable = perception.selfInvulnerable == true
-  local selfInvulnerableRemain = perception.selfInvulnerableRemain or 0.0
-  local invulnerableLocked = selfInvulnerable and (selfInvulnerableRemain > AiConfig.INVULNERABLE_PRE_ENGAGE_SEC)
+  local invulnerableLocked = perception.invulnerableLocked == true
 
   local fleeScore = 0.0
   if not invulnerableLocked then

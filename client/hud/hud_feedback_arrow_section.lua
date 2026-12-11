@@ -38,40 +38,6 @@ local relayout_label = EuiPrimitives.relayout_label
 local HudFeedbackArrowSection = {}
 HudFeedbackArrowSection.__index = HudFeedbackArrowSection
 
-local function create_image(world, api, opts)
-  local desc = {
-    Parent              = opts.parent,
-    Name                = opts.name or "img_node",
-    Image               = opts.image or STYLE.ASSET_SOLID,
-    Position            = UiStyle.ToVector2(api, opts.x or 0, opts.y or 0),
-    Size                = UiStyle.ToVector2(api, opts.w or 32, opts.h or 32),
-    TouchEnabled        = (opts.touchEnabled == true),
-    SwallowTouchEnabled = (opts.swallowTouch == true),
-  }
-  if opts.color ~= nil then
-    desc.Color = UiStyle.ToColor(api, opts.color)
-  end
-  if opts.stretchArea ~= nil then
-    desc.StretchArea = UiStyle.ToVector4(api, opts.stretchArea)
-  end
-  if opts.anchor ~= nil then
-    desc.Anchor = UiStyle.ToVector2(api, opts.anchor.x or 0.5, opts.anchor.y or 0.5)
-  end
-  if opts.visible ~= nil then
-    desc.Visible = opts.visible
-  end
-  if opts.opacity ~= nil then
-    desc.Opacity = opts.opacity
-  end
-  if opts.rotation ~= nil then
-    desc.Rotation = opts.rotation
-  end
-  if opts.zOrder ~= nil then
-    desc.LocalZOrder = opts.zOrder
-  end
-  return world:CreateUnit("EUIImage", desc)
-end
-
 function HudFeedbackArrowSection.new()
   local self = setmetatable({}, HudFeedbackArrowSection)
   self.nodes = {}
@@ -119,7 +85,7 @@ function HudFeedbackArrowSection:init(opts)
   self._showTipsFn = opts.showTipsFn
 
   local fxW, fxH = hud.fxBannerSize.w, hud.fxBannerSize.h
-  local panelFxBanner = create_image(world, api, {
+  local panelFxBanner = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "panel_fxBanner",
     image        = STYLE.ASSET_SOLID,
@@ -132,8 +98,8 @@ function HudFeedbackArrowSection:init(opts)
     visible      = false,
     touchEnabled = false,
     zOrder       = 30,
-  })
-  local fxInner = create_image(world, api, {
+  }, api)
+  local fxInner = UiStyle.CreateImage(world, {
     parent       = panelFxBanner,
     name         = "panel_fxBannerInner",
     image        = STYLE.ASSET_SOLID,
@@ -144,9 +110,9 @@ function HudFeedbackArrowSection:init(opts)
     w            = fxW - 6 * scale,
     h            = fxH - 6 * scale,
     touchEnabled = false,
-  })
+  }, api)
   local fxTagW = 54 * scale
-  local badgeFxTag = create_image(world, api, {
+  local badgeFxTag = UiStyle.CreateImage(world, {
     parent       = fxInner,
     name         = "badge_fxBannerTag",
     image        = STYLE.ASSET_SOLID,
@@ -158,7 +124,7 @@ function HudFeedbackArrowSection:init(opts)
     h            = 24 * scale,
     visible      = false,
     touchEnabled = false,
-  })
+  }, api)
   local labelFxTag = UiStyle.CreateLabel(world, {
     parent       = badgeFxTag,
     name         = "label_fxBannerTag",
@@ -194,7 +160,7 @@ function HudFeedbackArrowSection:init(opts)
   self.cache.fxBannerTagColor = color_key(STYLE.CAP_BADGE_COLOR)
 
   local arrowSz = 42 * scale
-  local imgLeaderArrow = create_image(world, api, {
+  local imgLeaderArrow = UiStyle.CreateImage(world, {
     parent       = rootNode,
     name         = "img_leaderArrow",
     image        = STYLE.ASSET_ARROW,
@@ -208,9 +174,9 @@ function HudFeedbackArrowSection:init(opts)
     rotation     = 0,
     touchEnabled = false,
     zOrder       = 25,
-  })
+  }, api)
   local distPillW, distPillH = 68 * scale, 22 * scale
-  local bgLeaderArrowDist = create_image(world, api, {
+  local bgLeaderArrowDist = UiStyle.CreateImage(world, {
     parent       = rootNode,
     name         = "bg_leaderArrowDist",
     image        = STYLE.ASSET_SOLID,
@@ -224,7 +190,7 @@ function HudFeedbackArrowSection:init(opts)
     opacity      = 0.0,
     touchEnabled = false,
     zOrder       = 25,
-  })
+  }, api)
   local labelLeaderArrowDist = UiStyle.CreateLabel(world, {
     parent       = bgLeaderArrowDist,
     name         = "label_leaderArrowDist",
@@ -251,7 +217,7 @@ function HudFeedbackArrowSection:init(opts)
   local vignetteImg = (UiStyle.ASSET and UiStyle.ASSET.WHITE_PIXEL) or STYLE.ASSET_SOLID
   local vThick = max(16, floor(56 * scale + 0.5))
   local fullW, fullH = layout.sw, layout.sh
-  self.nodes.img_hitVignetteTop = create_image(world, api, {
+  self.nodes.img_hitVignetteTop = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "img_hitVignetteTop",
     image        = vignetteImg,
@@ -265,8 +231,8 @@ function HudFeedbackArrowSection:init(opts)
     opacity      = 0.0,
     touchEnabled = false,
     zOrder       = 40,
-  })
-  self.nodes.img_hitVignetteBottom = create_image(world, api, {
+  }, api)
+  self.nodes.img_hitVignetteBottom = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "img_hitVignetteBottom",
     image        = vignetteImg,
@@ -280,8 +246,8 @@ function HudFeedbackArrowSection:init(opts)
     opacity      = 0.0,
     touchEnabled = false,
     zOrder       = 40,
-  })
-  self.nodes.img_hitVignetteLeft = create_image(world, api, {
+  }, api)
+  self.nodes.img_hitVignetteLeft = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "img_hitVignetteLeft",
     image        = vignetteImg,
@@ -295,8 +261,8 @@ function HudFeedbackArrowSection:init(opts)
     opacity      = 0.0,
     touchEnabled = false,
     zOrder       = 40,
-  })
-  self.nodes.img_hitVignetteRight = create_image(world, api, {
+  }, api)
+  self.nodes.img_hitVignetteRight = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "img_hitVignetteRight",
     image        = vignetteImg,
@@ -310,7 +276,7 @@ function HudFeedbackArrowSection:init(opts)
     opacity      = 0.0,
     touchEnabled = false,
     zOrder       = 40,
-  })
+  }, api)
   self.nodes.label_multiKill = UiStyle.CreateLabel(world, {
     parent         = parent,
     name           = "label_multiKill",
@@ -464,15 +430,13 @@ function HudFeedbackArrowSection:apply_layout(layout, oldSw, oldSh, api)
     self._lastArrowSpec = nextSpec
 
     if self._suppressed ~= true and nextSpec.visible == true then
-      local renderX, renderY = edgeX, edgeY
-      if not (is_finite_number(renderX) and is_finite_number(renderY)) then
-        local nx = to_finite(nextSpec.normX, 0)
-        local ny = to_finite(nextSpec.normY, 0)
-        renderX = layout.sw * 0.5 + nx * max(1.0, layout.sw * 0.5 - 48 * scale)
-        renderY = layout.sh * 0.5 + ny * max(1.0, layout.sh * 0.5 - 48 * scale)
-      end
-      local cx, cy = UiLayout.ClampLeaderArrow(renderX, renderY, layout, 46 * scale)
-      local distY = max((layout.safeBottom or 0) + 11 * scale, cy - 28 * scale)
+      local cx, cy, distY = UiLayout.ResolveLeaderArrowLayout(
+        edgeX,
+        edgeY,
+        nextSpec.normX,
+        nextSpec.normY,
+        layout
+      )
       set_position(cache, "arrowPos", nodes.img_leaderArrow, cx, cy, api, 0.5)
       set_position(cache, "arrowDistPos", nodes.bg_leaderArrowDist, cx, distY, api, 0.5)
     end
@@ -537,22 +501,16 @@ function HudFeedbackArrowSection:update_leader_arrow(arrowSpec, baseLayout, api)
     if is_finite_number(arrowSpec.distY) then
       distY = arrowSpec.distY
     else
-      local distHalfH = 11 * scale
-      distY = max((layout.safeBottom or 0) + distHalfH, cy - 28 * scale)
+      distY = UiLayout.ResolveLeaderArrowDistY(cy, layout)
     end
   else
-    local edgeX = arrowSpec.edgeX
-    local edgeY = arrowSpec.edgeY
-    if not is_finite_number(edgeX) or not is_finite_number(edgeY) then
-      local nx = to_finite(arrowSpec.normX, 0)
-      local ny = to_finite(arrowSpec.normY, 0)
-      edgeX = layout.sw * 0.5 + nx * max(1.0, layout.sw * 0.5 - 48 * scale)
-      edgeY = layout.sh * 0.5 + ny * max(1.0, layout.sh * 0.5 - 48 * scale)
-    end
-    local pad = 46 * scale
-    cx, cy = UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
-    local distHalfH = 11 * scale
-    distY = max((layout.safeBottom or 0) + distHalfH, cy - 28 * scale)
+    cx, cy, distY = UiLayout.ResolveLeaderArrowLayout(
+      arrowSpec.edgeX,
+      arrowSpec.edgeY,
+      arrowSpec.normX,
+      arrowSpec.normY,
+      layout
+    )
   end
 
   local alpha = arrowSpec.alpha ~= nil and max(0, min(1, to_finite(arrowSpec.alpha, 1.0))) or 1.0

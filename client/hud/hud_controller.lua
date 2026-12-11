@@ -722,10 +722,18 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     hudTimerChanged, respawnChanged = step_timers_internal(self, stepDt)
   end
 
+  local liveTimerBucketChanged = false
+  if self.hudStats then
+    liveTimerBucketChanged = timer_bucket_tenths(self.hudStats.invulnerableRemain) ~= self._lastDisplayInvulnerableT
+      or timer_bucket_tenths(self.hudStats.stunRemain) ~= self._lastDisplayStunT
+      or timer_bucket_tenths(self.hudStats.slowRemain) ~= self._lastDisplaySlowT
+      or timer_bucket_tenths(self.hudStats.reforgeRemain) ~= self._lastDisplayReforgeT
+  end
+
   if is_display_dirty(self, self.hudStats, self.bladeMask) then
     record_display_snapshot(self, self.hudStats, self.bladeMask)
     mark("hud")
-    if hudTimerChanged then
+    if hudTimerChanged or liveTimerBucketChanged then
       mark("hudTimersChanged")
     end
   elseif hudTimerChanged then

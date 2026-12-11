@@ -38,31 +38,6 @@ end
 local HudStatsSection = {}
 HudStatsSection.__index = HudStatsSection
 
-local function create_image(world, api, opts)
-  local desc = {
-    Parent              = opts.parent,
-    Name                = opts.name or "img_node",
-    Image               = opts.image or STYLE.ASSET_SOLID,
-    Position            = UiStyle.ToVector2(api, opts.x or 0, opts.y or 0),
-    Size                = UiStyle.ToVector2(api, opts.w or 32, opts.h or 32),
-    TouchEnabled        = (opts.touchEnabled == true),
-    SwallowTouchEnabled = (opts.swallowTouch == true),
-  }
-  if opts.color ~= nil then
-    desc.Color = UiStyle.ToColor(api, opts.color)
-  end
-  if opts.stretchArea ~= nil then
-    desc.StretchArea = UiStyle.ToVector4(api, opts.stretchArea)
-  end
-  if opts.visible ~= nil then
-    desc.Visible = opts.visible
-  end
-  if opts.zOrder ~= nil then
-    desc.LocalZOrder = opts.zOrder
-  end
-  return world:CreateUnit("EUIImage", desc)
-end
-
 function HudStatsSection.new()
   local self = setmetatable({}, HudStatsSection)
   self.nodes = {}
@@ -129,7 +104,7 @@ function HudStatsSection:init(opts)
   local statW = hud.statsItemSize.w
   local statH = hud.statsItemSize.h
 
-  local panelStatsGrid = create_image(world, api, {
+  local panelStatsGrid = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "panel_statsGrid",
     image        = STYLE.ASSET_SOLID,
@@ -142,7 +117,7 @@ function HudStatsSection:init(opts)
     visible      = false,
     touchEnabled = false,
     zOrder       = 11,
-  })
+  }, api)
   self.nodes.panel_statsGrid = panelStatsGrid
   self.cache.statsExpanded = false
   self.cache.statsToggleText = "属性面板 ▼"
@@ -161,7 +136,7 @@ function HudStatsSection:init(opts)
     local sx = gridPad + colIdx * (statW + gridGapX) + statW * 0.5
     local sy = gridH - gridPad - rowIdx * (statH + gridGapY) - statH * 0.5
     local pName = "panel_stat_" .. meta.key
-    local outer = create_image(world, api, {
+    local outer = UiStyle.CreateImage(world, {
       parent       = panelStatsGrid,
       name         = pName,
       image        = STYLE.ASSET_SOLID,
@@ -173,10 +148,10 @@ function HudStatsSection:init(opts)
       h            = statH,
       touchEnabled = false,
       zOrder       = 1,
-    })
+    }, api)
     local innerW = statW - 4 * scale
     local innerH = statH - 4 * scale
-    local inner = create_image(world, api, {
+    local inner = UiStyle.CreateImage(world, {
       parent       = outer,
       name         = pName .. "_inner",
       image        = STYLE.ASSET_SOLID,
@@ -187,9 +162,9 @@ function HudStatsSection:init(opts)
       w            = innerW,
       h            = innerH,
       touchEnabled = false,
-    })
+    }, api)
     local iconSz = floor(26 * scale)
-    local statIcon = create_image(world, api, {
+    local statIcon = UiStyle.CreateImage(world, {
       parent       = inner,
       name         = "img_statIcon_" .. meta.key,
       image        = meta.icon,
@@ -198,7 +173,7 @@ function HudStatsSection:init(opts)
       w            = iconSz,
       h            = iconSz,
       touchEnabled = false,
-    })
+    }, api)
     local statNameLabel = UiStyle.CreateLabel(world, {
       parent       = inner,
       name         = "label_statName_" .. meta.key,
@@ -227,7 +202,7 @@ function HudStatsSection:init(opts)
     }, api)
     local capW = 54 * scale
     local capH = 24 * scale
-    local capBadge = create_image(world, api, {
+    local capBadge = UiStyle.CreateImage(world, {
       parent       = inner,
       name         = "badge_statCap_" .. meta.key,
       image        = STYLE.ASSET_SOLID,
@@ -240,7 +215,7 @@ function HudStatsSection:init(opts)
       visible      = false,
       touchEnabled = false,
       zOrder       = 2,
-    })
+    }, api)
     local statCapLabel = UiStyle.CreateLabel(world, {
       parent       = capBadge,
       name         = "label_statCap_" .. meta.key,

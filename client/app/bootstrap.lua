@@ -659,7 +659,15 @@ local function mount_session(opts)
     end
   end
 
+  local function sync_local_user_id()
+    local uid = read_local_user_id()
+    if uid ~= nil and hud and hud:get_local_user_id() ~= uid then
+      hud:set_local_user_id(uid)
+    end
+  end
+
   local function dispatch_state_message(payload)
+    sync_local_user_id()
     if panels then
       hud:on_state_message(payload, read_local_attrs(), read_server_time())
     else
@@ -683,6 +691,7 @@ local function mount_session(opts)
         spoke.batch(dispatch_state_message, payload)
       end,
       function(payload)
+        sync_local_user_id()
         hud:on_fx_message(payload, read_server_time())
       end
     )

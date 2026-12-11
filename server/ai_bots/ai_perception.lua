@@ -97,6 +97,7 @@ function AiPerception.new_buffer()
     selfHpRatio = 1.0,
     selfInvulnerable = false,
     selfInvulnerableRemain = 0.0,
+    invulnerableLocked = false,
     selfStunned = false,
     selfSlowed = false,
     threatCount = 0,
@@ -411,6 +412,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.selfHpRatio = maxHp > 0 and max(0.0, min(1.0, (bot.health or 0.0) / maxHp)) or 0.0
   outBuf.selfInvulnerable = selfInvulnerable
   outBuf.selfInvulnerableRemain = selfInvulnerableRemain
+  outBuf.invulnerableLocked = selfInvulnerable and (selfInvulnerableRemain > AiConfig.INVULNERABLE_PRE_ENGAGE_SEC)
   outBuf.selfStunned = StateMatrix.is_stunned(bot, now)
   outBuf.selfSlowed = StateMatrix.is_slowed(bot, now)
 

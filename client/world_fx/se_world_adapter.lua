@@ -1224,8 +1224,19 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   function world.get_local_position()
-    local lp = Players and Players.LocalPlayer
-    local char = lp and lp.Character
+    local lp = resolve_local_player()
+    if lp == nil then
+      return nil
+    end
+    local char = nil
+    if type(lp) == "table" and getmetatable(lp) == nil then
+      char = lp.Character
+    else
+      local okChar, c = pcall(read_character_prop, lp)
+      if okChar then
+        char = c
+      end
+    end
     if not char then
       return nil
     end
@@ -2098,7 +2109,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   local function read_ui_canvas_size(camW, camH)
-    local lp = safe_get(Players, "LocalPlayer")
+    local lp = resolve_local_player()
     local pg = safe_get(lp, "PlayerGui")
     local em = safe_get(pg, "EuiManager")
     local getResFn = em and safe_get(em, "GetDeviceResolution") or nil
@@ -2151,7 +2162,6 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     if not leaderInfo then
       return nil
     end
-    local lp = Players and Players.LocalPlayer
     local camW, camH = read_camera_viewport_size()
     local uiW, uiH = read_ui_canvas_size(camW, camH)
     local screenPoint = nil
@@ -2172,7 +2182,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         end
       end
     end
-    leaderViewParamsBuf.localUserId = (lp and lp.UserId) or cachedLocalUserId
+    leaderViewParamsBuf.localUserId = world.get_local_user_id()
     leaderViewParamsBuf.viewportWidth = uiW
     leaderViewParamsBuf.viewportHeight = uiH
     leaderViewParamsBuf.screenPoint = screenPoint

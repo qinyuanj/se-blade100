@@ -931,4 +931,73 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("p1", fxEvents[1].localId)
     assert.are.equal(105.0, fxEvents[1].now)
   end)
+
+  it("step_frame 实时倒计时跨 0.1s 刻度时同步标记 dirty.hudTimersChanged 并触发旧端口 update_hud_timers", function()
+    local stateDirties = {}
+    local timerCalls = {}
+    local hudCalls = {}
+
+    local hud = HudController.new({
+      localUserId = "p1",
+      on_state_change = function(_, dirty)
+        stateDirties[#stateDirties + 1] = dirty
+      end,
+      update_hud = function(stats)
+        hudCalls[#hudCalls + 1] = stats
+      end,
+      update_hud_timers = function(stats)
+        timerCalls[#timerCalls + 1] = {
+          invulnerableRemain = stats.invulnerableRemain,
+          stunRemain = stats.stunRemain,
+          reforgeRemain = stats.reforgeRemain,
+        }
+      end,
+    })
+
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 2,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      invulnerableRemain = 3.0,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+      heldItem = "",
+      canUseHeldItem = false,
+      caps = {},
+    }, { [Config.ATTRS.MASK] = 15 }, 100.0)
+
+    assert.are.equal(1, #hudCalls)
+    assert.are.equal(0, #timerCalls)
+
+    local liveAttrs = {
+      [Config.ATTRS.MASK] = 15,
+      [Config.ATTRS.INVULNERABLE_END] = 103.0,
+      [Config.ATTRS.STUN_END] = 0.0,
+      [Config.ATTRS.SLOW_END] = 0.0,
+      [Config.ATTRS.REFORGE_END] = 0.0,
+    }
+
+    -- 同刻度桶内推进（3.0 -> 2.98，仍为 30）：不触发
+    hud:step_frame(100.02, 0.02, liveAttrs, "p1")
+    assert.are.equal(0, #timerCalls)
+
+    -- 跨 0.1s 刻度（100.12 -> 2.88，刻度 29）：同步标 dirty.hudTimersChanged 并回调 update_hud_timers
+    hud:step_frame(100.12, 0.10, liveAttrs, "p1")
+    assert.are.equal(1, #timerCalls)
+    assert.is_near(2.88, timerCalls[1].invulnerableRemain, 1e-6)
+    assert.is_true(stateDirties[#stateDirties].hud)
+    assert.is_true(stateDirties[#stateDirties].hudTimersChanged)
+
+    -- 仅 B_Mask 变化而倒计时刻度未变：只标 dirty.hud，不误触发 update_hud_timers
+    liveAttrs[Config.ATTRS.MASK] = 7
+    hud:step_frame(100.13, 0.01, liveAttrs, "p1")
+    assert.are.equal(1, #timerCalls)
+    assert.is_true(stateDirties[#stateDirties].hud)
+    assert.is_nil(stateDirties[#stateDirties].hudTimersChanged)
+  end)
 end)

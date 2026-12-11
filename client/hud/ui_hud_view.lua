@@ -242,10 +242,6 @@ function UiHudView:IsCombatHudSuppressed()
   return self._combatHudSuppressed == true
 end
 
-function UiHudView.ComputeLayout(sw, sh)
-  return UiLayout.Compute(sw, sh)
-end
-
 function UiHudView:ApplyLayout(layoutOrSw, sh)
   if not self.initialized then
     return false

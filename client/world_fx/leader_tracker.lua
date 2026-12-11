@@ -10,9 +10,6 @@ local ATTR_STATE = ATTRS.STATE
 local ATTR_IS_LEADER = ATTRS.IS_LEADER
 local EMPTY_TABLE = {}
 
-local ARROW_PAD_BASE = 46.0
-local DIST_OFFSET_Y_BASE = 28.0
-local DIST_HALF_H_BASE = 11.0
 local DEFAULT_VIEWPORT_W = 1280
 local DEFAULT_VIEWPORT_H = 720
 
@@ -180,21 +177,15 @@ function LeaderTracker:compute(fallbackLeader, snapshots, layout, lx, ly, lz)
   local activeLayout = self:_resolve_layout(spec.viewportWidth, spec.viewportHeight, layout)
   local scale = activeLayout.scale or 1.0
 
-  local rawEdgeX = spec.edgeX
-  local rawEdgeY = spec.edgeY
-  if not is_finite_number(rawEdgeX) or not is_finite_number(rawEdgeY) then
-    local nx = to_finite(spec.normX, 0.0)
-    local ny = to_finite(spec.normY, 0.0)
-    rawEdgeX = activeLayout.sw * 0.5 + nx * max(1.0, activeLayout.sw * 0.5 - 48.0 * scale)
-    rawEdgeY = activeLayout.sh * 0.5 + ny * max(1.0, activeLayout.sh * 0.5 - 48.0 * scale)
-  end
-
-  local pad = ARROW_PAD_BASE * scale
-  local cx, cy = UiLayout.ClampLeaderArrow(rawEdgeX, rawEdgeY, activeLayout, pad)
+  local cx, cy, distY, rawEdgeX, rawEdgeY = UiLayout.ResolveLeaderArrowLayout(
+    spec.edgeX,
+    spec.edgeY,
+    spec.normX,
+    spec.normY,
+    activeLayout
+  )
   local alpha = spec.alpha ~= nil and max(0.0, min(1.0, to_finite(spec.alpha, 1.0))) or 1.0
   local distMeters = to_round_int(max(0.0, to_finite(spec.distance, 0.0)))
-  local minDistY = (activeLayout.safeBottom or 0.0) + DIST_HALF_H_BASE * scale
-  local distY = max(minDistY, cy - DIST_OFFSET_Y_BASE * scale)
 
   spec.alpha = alpha
   spec.rawEdgeX = rawEdgeX
