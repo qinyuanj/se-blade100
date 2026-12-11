@@ -543,6 +543,10 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_controller.lua",
       "client/hud/session_ui_tips.lua",
       "client/hud/ui_hud_view.lua",
+      "client/hud/hud_survival_section.lua",
+      "client/hud/hud_stats_section.lua",
+      "client/hud/hud_item_miniboard_section.lua",
+      "client/hud/hud_feedback_arrow_section.lua",
     }) do
       local code = strip_comments_only(read_text(path))
       for _, tbl in ipairs({ "UPGRADE_LABELS", "HELD_ITEM_LABELS", "HELD_CAST_TIPS", "CONTROL_TIPS" }) do
@@ -805,7 +809,7 @@ describe("repo mechanical contracts", function()
       )
     end
 
-    -- Session UI 提示单一真源与防回流契约（#88）
+    -- Session UI 提示单一真源与防回流契约（#88）及 HUD 四功能区块信息隐藏守卫（#91）
     local HudApi = require("client.hud.api")
     local hudExported = {}
     for k in pairs(HudApi) do
@@ -813,6 +817,40 @@ describe("repo mechanical contracts", function()
     end
     table.sort(hudExported)
     assert.are.same({ "HudController", "SessionUiTips", "UiHudView" }, hudExported)
+    assert.is_nil(HudApi.HudSurvivalSection, "client.hud.api 不得泄露内部区块 HudSurvivalSection")
+    assert.is_nil(HudApi.HudStatsSection, "client.hud.api 不得泄露内部区块 HudStatsSection")
+    assert.is_nil(HudApi.HudItemMiniboardSection, "client.hud.api 不得泄露内部区块 HudItemMiniboardSection")
+    assert.is_nil(HudApi.HudFeedbackArrowSection, "client.hud.api 不得泄露内部区块 HudFeedbackArrowSection")
+
+    local hudApiSrc = strip_comments_only(read_text("client/hud/api.lua"))
+    assert.is_nil(
+      hudApiSrc:match('require%s*%(?%s*["\']client%.hud%.hud_[%w_]+_section["\']'),
+      "client/hud/api.lua 不得直接引用任何内部区块子模块"
+    )
+
+    local hudSectionFiles = {
+      "client/hud/hud_survival_section.lua",
+      "client/hud/hud_stats_section.lua",
+      "client/hud/hud_item_miniboard_section.lua",
+      "client/hud/hud_feedback_arrow_section.lua",
+    }
+    local forbiddenHudSectionDeps = {
+      ["client.hud.ui_hud_view"] = true,
+      ["client.hud.hud_controller"] = true,
+      ["client.hud.hud_survival_section"] = true,
+      ["client.hud.hud_stats_section"] = true,
+      ["client.hud.hud_item_miniboard_section"] = true,
+      ["client.hud.hud_feedback_arrow_section"] = true,
+    }
+    for _, sectionPath in ipairs(hudSectionFiles) do
+      local sectionSrc = strip_comments_only(read_text(sectionPath))
+      for mod in sectionSrc:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+        assert.is_nil(
+          forbiddenHudSectionDeps[mod],
+          sectionPath .. " 不得反向或横向依赖 " .. mod
+        )
+      end
+    end
 
     assert.is_nil(
       hudControllerSrc:match('require%s*%(?%s*["\']client%.hud%.ui_hud_view["\']'),
@@ -837,10 +875,11 @@ describe("repo mechanical contracts", function()
     for _, forbiddenTipDep in ipairs({
       'require%s*%(?%s*["\']client%.hud%.hud_controller["\']',
       'require%s*%(?%s*["\']client%.hud%.ui_hud_view["\']',
+      'require%s*%(?%s*["\']client%.hud%.hud_[%w_]+_section["\']',
     }) do
       assert.is_nil(
         sessionUiTipsSrc:match(forbiddenTipDep),
-        "client/hud/session_ui_tips.lua 不得反向依赖同目录控制器或视图"
+        "client/hud/session_ui_tips.lua 不得反向依赖同目录控制器、视图或内部区块"
       )
     end
 
@@ -875,6 +914,10 @@ describe("repo mechanical contracts", function()
 
     for _, panelPath in ipairs({
       "client/hud/ui_hud_view.lua",
+      "client/hud/hud_survival_section.lua",
+      "client/hud/hud_stats_section.lua",
+      "client/hud/hud_item_miniboard_section.lua",
+      "client/hud/hud_feedback_arrow_section.lua",
       "client/menus/ui_respawn_shop_view.lua",
       "client/menus/ui_leaderboard_view.lua",
       "client/devtools/gm/ui_gm_panel.lua",
