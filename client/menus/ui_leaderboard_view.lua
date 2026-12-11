@@ -34,6 +34,11 @@ local disconnect_all = EuiPrimitives.disconnect_all
 local resolve_runtime = EuiPrimitives.resolve_runtime
 local set_dirty = EuiPrimitives.set_dirty
 local set_dirty_color = EuiPrimitives.set_dirty_color
+local set_position = EuiPrimitives.set_position
+local set_size = EuiPrimitives.set_size
+local set_rect = EuiPrimitives.set_rect
+local relayout_label = EuiPrimitives.relayout_label
+local relayout_color_btn = EuiPrimitives.relayout_color_btn
 
 local function collect_room_names(boardState)
   local map = {}
@@ -82,6 +87,7 @@ function UiLeaderboardView.new()
   self.ctx = nil
   self.nodes = nil
   self.cache = nil
+  self._layoutCache = nil
   self.conns = nil
   self._isOpen = false
   self._activeTab = "kill"
@@ -121,7 +127,15 @@ local function render_board(self)
           tNode.accentBar.Visible = isActive
         end
         if tNode.btn.root then
-          tNode.btn.root.Position = UiStyle.ToVector2(api, tNode.baseX, isActive and (tNode.baseY + 2) or tNode.baseY)
+          set_position(
+            self._layoutCache,
+            "tab_" .. def.key .. "_root_pos",
+            tNode.btn.root,
+            tNode.baseX,
+            isActive and (tNode.baseY + 2) or tNode.baseY,
+            api,
+            0.5
+          )
         end
       end
     end
@@ -408,6 +422,7 @@ end
 local function apply_layout_to_nodes(self, layout)
   local nodes = self.nodes
   local api = self._api
+  local layoutCache = self._layoutCache
   local m = compute_leaderboard_metrics(layout)
 
   if self._shell and self._shell.relayout then
@@ -422,8 +437,7 @@ local function apply_layout_to_nodes(self, layout)
     })
   end
 
-  nodes.tabStripBg.Position = UiStyle.ToVector2(api, m.w * 0.5, m.tabCenterY)
-  nodes.tabStripBg.Size = UiStyle.ToVector2(api, m.innerW, m.tabBarH)
+  set_rect(layoutCache, "tabStripBg", nodes.tabStripBg, m.w * 0.5, m.tabCenterY, m.innerW, m.tabBarH, api)
 
   local activeTab = self._activeTab or "kill"
   for idx, def in ipairs(TAB_DEFS) do
@@ -433,67 +447,48 @@ local function apply_layout_to_nodes(self, layout)
       local isActive = (activeTab == def.key)
       tNode.baseX = tabX
       tNode.baseY = m.tabCenterY
-      UiStyle.RelayoutColorBtn(
+      relayout_color_btn(
+        layoutCache,
+        "tab_" .. def.key,
         tNode.btn,
         tabX,
         isActive and (m.tabCenterY + 2) or m.tabCenterY,
         m.tabW,
         m.tabH,
         m.fsBadge,
-        nil,
-        nil,
         api
       )
-      if tNode.accentBar then
-        tNode.accentBar.Position = UiStyle.ToVector2(api, m.tabW * 0.5, m.tabH - 2)
-        tNode.accentBar.Size = UiStyle.ToVector2(api, m.tabW, 4)
-      end
+      set_rect(layoutCache, "tabAccent_" .. def.key, tNode.accentBar, m.tabW * 0.5, m.tabH - 2, m.tabW, 4, api)
     end
   end
 
-  nodes.scopeBar.Position = UiStyle.ToVector2(api, m.w * 0.5, m.scopeCenterY)
-  nodes.scopeBar.Size = UiStyle.ToVector2(api, m.innerW, m.scopeBarH)
-  UiStyle.RelayoutColorBtn(nodes.scopeRoomBtn, m.roomBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, nil, nil, api)
-  UiStyle.RelayoutColorBtn(nodes.scopeGlobalBtn, m.globalBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, nil, nil, api)
+  set_rect(layoutCache, "scopeBar", nodes.scopeBar, m.w * 0.5, m.scopeCenterY, m.innerW, m.scopeBarH, api)
+  relayout_color_btn(layoutCache, "scopeRoomBtn", nodes.scopeRoomBtn, m.roomBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
+  relayout_color_btn(layoutCache, "scopeGlobalBtn", nodes.scopeGlobalBtn, m.globalBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
 
-  UiStyle.RelayoutLabel(nodes.scopeHintLabel, m.hintX, m.scopeBarH * 0.5, m.hintW, math.max(12, m.scopeBarH - 6), m.fsMicro, nil, nil, api)
+  relayout_label(layoutCache, "scopeHintLabel", nodes.scopeHintLabel, m.hintX, m.scopeBarH * 0.5, m.hintW, math.max(12, m.scopeBarH - 6), m.fsMicro, api)
 
-  if nodes.listBg then
-    nodes.listBg.Position = UiStyle.ToVector2(api, m.w * 0.5, m.listCenterY)
-    nodes.listBg.Size = UiStyle.ToVector2(api, m.innerW, m.listH)
-  end
+  set_rect(layoutCache, "listBg", nodes.listBg, m.w * 0.5, m.listCenterY, m.innerW, m.listH, api)
 
-  nodes.listView.Position = UiStyle.ToVector2(api, m.w * 0.5, m.listCenterY)
-  nodes.listView.Size = UiStyle.ToVector2(api, m.innerW, m.listH)
-  nodes.listView.ItemsMargin = m.itemsMargin
+  set_rect(layoutCache, "listView", nodes.listView, m.w * 0.5, m.listCenterY, m.innerW, m.listH, api)
+  set_dirty(layoutCache, "listItemsMargin", m.itemsMargin, nodes.listView, "ItemsMargin")
 
   local lblH = math.max(10, m.rH - 4)
   for i = 1, MAX_ROWS do
     local rNode = nodes.rows[i]
     if rNode then
-      rNode.border.Size = UiStyle.ToVector2(api, m.rowW, m.actualRowH)
-      rNode.bg.Position = UiStyle.ToVector2(api, m.rowW * 0.5, m.actualRowH * 0.5)
-      rNode.bg.Size = UiStyle.ToVector2(api, m.rW, m.rH)
-      rNode.rankIcon.Position = UiStyle.ToVector2(api, m.iconX, m.rH * 0.5)
-      rNode.rankIcon.Size = UiStyle.ToVector2(api, m.iconSz, m.iconSz)
-      rNode.rankLabel.Position = UiStyle.ToVector2(api, m.rankX, m.rH * 0.5)
-      rNode.rankLabel.Size = UiStyle.ToVector2(api, m.rankLblW, lblH)
-      rNode.rankLabel.FontSize = m.fsBody
-      rNode.nameLabel.Position = UiStyle.ToVector2(api, m.nameX, m.rH * 0.5)
-      rNode.nameLabel.Size = UiStyle.ToVector2(api, m.nameW, lblH)
-      rNode.nameLabel.FontSize = m.fsBody
-      rNode.scoreLabel.Position = UiStyle.ToVector2(api, m.scoreX, m.rH * 0.5)
-      rNode.scoreLabel.Size = UiStyle.ToVector2(api, m.scoreW, lblH)
-      rNode.scoreLabel.FontSize = m.fsBody
-      rNode.tagLabel.Position = UiStyle.ToVector2(api, m.tagX, m.rH * 0.5)
-      rNode.tagLabel.Size = UiStyle.ToVector2(api, m.tagW, lblH)
-      rNode.tagLabel.FontSize = m.fsMicro
+      local rp = "row_" .. i
+      set_size(layoutCache, rp .. "_border_sz", rNode.border, m.rowW, m.actualRowH, api)
+      set_rect(layoutCache, rp .. "_bg", rNode.bg, m.rowW * 0.5, m.actualRowH * 0.5, m.rW, m.rH, api)
+      set_rect(layoutCache, rp .. "_rankIcon", rNode.rankIcon, m.iconX, m.rH * 0.5, m.iconSz, m.iconSz, api)
+      relayout_label(layoutCache, rp .. "_rankLbl", rNode.rankLabel, m.rankX, m.rH * 0.5, m.rankLblW, lblH, m.fsBody, api)
+      relayout_label(layoutCache, rp .. "_nameLbl", rNode.nameLabel, m.nameX, m.rH * 0.5, m.nameW, lblH, m.fsBody, api)
+      relayout_label(layoutCache, rp .. "_scoreLbl", rNode.scoreLabel, m.scoreX, m.rH * 0.5, m.scoreW, lblH, m.fsBody, api)
+      relayout_label(layoutCache, rp .. "_tagLbl", rNode.tagLabel, m.tagX, m.rH * 0.5, m.tagW, lblH, m.fsMicro, api)
     end
   end
 
-  nodes.emptyHintLabel.Position = UiStyle.ToVector2(api, m.w * 0.5, m.listCenterY)
-  nodes.emptyHintLabel.Size = UiStyle.ToVector2(api, m.innerW, math.min(m.listH, 48 * m.scale))
-  nodes.emptyHintLabel.FontSize = m.fsSub
+  relayout_label(layoutCache, "emptyHintLabel", nodes.emptyHintLabel, m.w * 0.5, m.listCenterY, m.innerW, math.min(m.listH, 48 * m.scale), m.fsSub, api)
 
   self._layout = layout
 end
@@ -503,6 +498,7 @@ local function build_view(self, ctx)
   self.ctx = ctx
   self.nodes = { tabs = {}, rows = {} }
   self.cache = { tabs = {}, rows = {} }
+  self._layoutCache = {}
   self.conns = {}
   self._isOpen = false
   self._activeTab = "kill"
@@ -871,6 +867,7 @@ function UiLeaderboardView:Destroy()
   end
   self.nodes = nil
   self.cache = nil
+  self._layoutCache = nil
   self.conns = nil
   self.ctx = nil
   self._api = nil
