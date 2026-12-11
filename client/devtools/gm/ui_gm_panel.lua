@@ -1161,8 +1161,17 @@ function UiGmPanel:OnAck(ackPayload)
     return
   end
   self._lastAck = ackPayload
+  local syncAiTarget = (ackPayload.ok == true)
+    and (ackPayload.action == "ai_set_target" or ackPayload.action == "ai_clear_bots")
+    and ackPayload.target ~= nil
+  if syncAiTarget then
+    self._aiTarget = ackPayload.target
+  end
   if not self.initialized or not self.nodes then
     return
+  end
+  if syncAiTarget then
+    refresh_ai_target_buttons(self)
   end
   local txt
   local color
@@ -1177,7 +1186,7 @@ function UiGmPanel:OnAck(ackPayload)
     if ackPayload.action == "spawn_dummy_batch" and ackPayload.spawned ~= nil then
       txt = string.format("已铺 %d / 目标 %d", ackPayload.spawned, ackPayload.requested or ackPayload.spawned)
     elseif ackPayload.action == "ai_set_target" and ackPayload.target ~= nil then
-      txt = string.format("AI目标水位: %d", ackPayload.target)
+      txt = string.format("AI 目标人数: %d", ackPayload.target)
     else
       txt = "已执行: " .. actLabel
     end

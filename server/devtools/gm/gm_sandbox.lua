@@ -30,10 +30,8 @@ local GM_ANY_STATE_ACTIONS = {
   spawn_ice = true,
   spawn_loot_drop = true,
   add_kill = true,
-  ai_set_enabled = true,
   ai_set_target = true,
   ai_clear_bots = true,
-  ai_toggle_dummy_brain = true,
 }
 
 function GmSandbox.build_presets(preset, count, rng)
@@ -189,13 +187,6 @@ end
 
 function GmSandbox:on_gm_drop_removed()
   self.gmSpawnedDropCount = math.max(0, (self.gmSpawnedDropCount or 0) - 1)
-end
-
-function GmSandbox:set_dummy_patrol(dummyUid, enabled)
-  local dummy = dummyUid and self.ports.get_player(dummyUid)
-  if dummy and dummy.isDummy then
-    dummy.patrolEnabled = (enabled == true)
-  end
 end
 
 function GmSandbox:remove_dummy(dummyUid)
@@ -661,18 +652,13 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
   elseif action == "clear_dummies" then
     self:clear_all_dummies(now)
     return { ok = true }
-  elseif action == "ai_set_enabled" then
-    local enabled = (cmd.enabled == "on" or cmd.enabled == true)
-    local actual = ports.set_ai_enabled(enabled)
-    return { ok = true, enabled = actual }
   elseif action == "ai_set_target" then
     local target = ports.set_ai_target_population(cmd.count)
     return { ok = true, targetPopulation = target }
   elseif action == "ai_clear_bots" then
+    local target = ports.set_ai_target_population(0)
     local removed = ports.clear_all_bots()
-    return { ok = true, removed = removed }
-  elseif action == "ai_toggle_dummy_brain" then
-    return ports.toggle_dummy_brain(cmd.dummyUid, cmd.enabled, cmd.tier)
+    return { ok = true, removed = removed, targetPopulation = target }
   elseif action == "reset_sandbox" then
     self:clear_all_dummies(now, { skipLeaderSync = true })
     self:clear_gm_spawned()

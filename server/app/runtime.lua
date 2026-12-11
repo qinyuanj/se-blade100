@@ -92,7 +92,7 @@ function Runtime:_step_tick(now)
   self.gmSandbox:step_dummy_patrol(now)
   local snapshots, snapByUid, snapCount = SyncBroadcast.collect_alive_blade_snapshots(self, now, true)
   local playerGrid = nil
-  local hasAiUnits = (self.botCount or 0) > 0 or (self.botManager and self.botManager:has_dummy_brains())
+  local hasAiUnits = (self.botCount or 0) > 0
   if snapCount >= 2 or (snapCount > 0 and (self.arena:has_ice_blocks() or self.arena:has_drops() or hasAiUnits)) then
     playerGrid = SyncBroadcast.rebuild_player_grid(self, snapshots, snapCount)
   end

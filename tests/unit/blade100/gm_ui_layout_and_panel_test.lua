@@ -1,5 +1,6 @@
 local GmProtocol = require("common.protocol.api").GmProtocol
 local UiLayout = require("client.ui_kit.api").UiLayout
+local UiStyle = require("client.ui_kit.api").UiStyle
 local Config = require("common.kernel.api").Config
 
 local function make_signal()
@@ -298,6 +299,34 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
 
     panel:OnAck({ kind = "gm_ack", ok = true, action = "max_all_stats" })
     panel:OnAck({ kind = "gm_ack", ok = false, action = "dummy_action", reason = "no_dummy" })
+
+    -- 已移除的旧 AI 动作按钮不存在；清场按钮文案与 ACK 水位高亮同步对齐 GLOSSARY
+    assert.is_nil(env.byName.btn_gmAct_ai_enable)
+    assert.is_nil(env.byName.btn_gmAct_ai_disable)
+    assert.is_nil(env.byName.btn_gmAct_ai_dummy_brain)
+    assert.is_not_nil(env.byName.btn_gmAct_ai_clear_bots)
+    assert.are.equal("清空AI蛋仔", env.byName.label_gmAct_ai_clear_bots.Text)
+
+    local style = UiStyle.STYLE
+    env.byName.btn_gmAiTarget_60.OnClicked:Fire("p1")
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.r, env.byName.btn_gmAiTarget_60.Color.r)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.g, env.byName.btn_gmAiTarget_60.Color.g)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.b, env.byName.btn_gmAiTarget_60.Color.b)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "ai_set_target", target = 60 })
+    assert.are.equal("AI 目标人数: 60", env.byName.label_gmStatus.Text)
+
+    local beforeClear = #dispatched
+    env.byName.btn_gmAct_ai_clear_bots.OnClicked:Fire("p1")
+    assert.are.equal(beforeClear + 1, #dispatched)
+    assert.are.equal("ai_clear_bots", dispatched[#dispatched].action)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "ai_clear_bots", target = 0 })
+    assert.are.equal("已执行: 清空AI蛋仔", env.byName.label_gmStatus.Text)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.r, env.byName.btn_gmAiTarget_0.Color.r)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.g, env.byName.btn_gmAiTarget_0.Color.g)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.b, env.byName.btn_gmAiTarget_0.Color.b)
+    assert.are.equal(style.TXT_ON_ACCENT_COLOR.r, env.byName.label_gmAiTarget_0.TextColor.r)
+    assert.are.equal(style.PARCHMENT_INSET_COLOR.r, env.byName.btn_gmAiTarget_60.Color.r)
+    assert.are.equal(style.TXT_INK_COLOR.r, env.byName.label_gmAiTarget_60.TextColor.r)
     assert.are.equal(0, env.get_find_count())
 
     local oldToggle = btnToggle

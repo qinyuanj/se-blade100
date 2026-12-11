@@ -2,6 +2,7 @@ local Config = require("common.kernel.api").Config
 local GmProtocol = require("common.protocol.api").GmProtocol
 local ClientInit = require("client.app.api").Bootstrap
 local UiLayout = require("client.ui_kit.api").UiLayout
+local UiStyle = require("client.ui_kit.api").UiStyle
 local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
 
 local function make_signal()
@@ -532,7 +533,7 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     local origDrawerW = fx.byName.panel_gmDrawer.Size.x
     local origDrawerY = fx.byName.panel_gmDrawer.Position.y
     local origStatusTxt = fx.byName.label_gmStatus.Text
-    assert.are.equal("AI目标水位: 60", origStatusTxt)
+    assert.are.equal("AI 目标人数: 60", origStatusTxt)
     assert.are.equal(tostring(expectedBatchCount), fx.byName.label_gmBatchCount.Text)
 
     fx.reset_create_count()
@@ -567,6 +568,9 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.is_true(fx.byName.bar_gmTabAccent_range.Visible)
     assert.are.equal(tostring(expectedBatchCount), fx.byName.label_gmBatchCount.Text)
     assert.are.equal(origStatusTxt, fx.byName.label_gmStatus.Text)
+    local style = UiStyle.STYLE
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.r, fx.byName.btn_gmAiTarget_60.Color.r)
+    assert.are.equal(style.PARCHMENT_INSET_COLOR.r, fx.byName.btn_gmAiTarget_0.Color.r)
 
     -- 几何确实同步到最终画幅 1440x1080（区别于初始 1922x1080）
     local finalLayout = UiLayout.Compute(1440, 1080)
@@ -576,6 +580,21 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.is_near(finalLayout.gm.toggleCenter.x, fx.byName.btn_gmToggle.Position.x, 1e-2)
     assert.is_near(finalLayout.gm.toggleCenter.y, fx.byName.btn_gmToggle.Position.y, 1e-2)
     assert_gm_internal_geometry(fx, "after resize 1440x1080")
+
+    -- 点击「清空AI蛋仔」并收到 target=0 ACK 后高亮切回 AI:0，且再次缩放仍保留 AI:0 高亮且零新建/零查找
+    local clearBefore = #fx.gmEventsSent
+    fx.byName.btn_gmAct_ai_clear_bots.OnClicked:Fire("p1")
+    assert.are.equal(clearBefore + 1, #fx.gmEventsSent)
+    assert.are.equal("ai_clear_bots", fx.gmEventsSent[#fx.gmEventsSent].action)
+    gm:OnAck({ kind = "gm_ack", ok = true, action = "ai_clear_bots", target = 0 })
+    assert.are.equal("已执行: 清空AI蛋仔", fx.byName.label_gmStatus.Text)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.r, fx.byName.btn_gmAiTarget_0.Color.r)
+    assert.are.equal(style.PARCHMENT_INSET_COLOR.r, fx.byName.btn_gmAiTarget_60.Color.r)
+    assert.is_true(gm:ApplyLayout(1920, 1080))
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.r, fx.byName.btn_gmAiTarget_0.Color.r)
+    assert.are.equal(style.PARCHMENT_INSET_COLOR.r, fx.byName.btn_gmAiTarget_60.Color.r)
+    assert.are.equal(0, fx.get_create_count())
+    assert.are.equal(0, fx.get_find_count())
 
     -- 缩放后点击“批量铺”仍沿用保留的 preset="maxed" 与 count
     local sentBefore = #fx.gmEventsSent
