@@ -1,6 +1,5 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
-local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
 local GmProtocol = require("common.protocol.api").GmProtocol
 local Rng = require("server.core.api").Rng
@@ -519,6 +518,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.runStats = copy_stats(nil)
     player.stunEnd = 0.0
     player.slowEnd = 0.0
+    player.invulnerableEnd = 0.0
     local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
     player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
     if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
@@ -534,56 +534,6 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     ports.sync_player(player, now)
     ports.send_hud(player, now)
     return { ok = true }
-  elseif action == "clear_shield" then
-    player.invulnerableEnd = 0.0
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true }
-  elseif action == "apply_stun" then
-    local out = StateMatrix.apply_stun(player, Config.FLASHBANG_DURATION, now)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true, applied = out.applied == true }
-  elseif action == "apply_slow" then
-    local out = StateMatrix.apply_slow(player, Config.SNOWBALL_DURATION, now)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true, applied = out.applied == true }
-  elseif action == "clear_controls" then
-    player.stunEnd = 0.0
-    player.slowEnd = 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true }
-  elseif action == "break_one_blade" then
-    player.blades = player.blades or {}
-    local targetSlot = nil
-    for i = 1, player.stats.bladeCount do
-      if (player.blades[i] or 0) > 0 then
-        targetSlot = i
-        break
-      end
-    end
-    if not targetSlot then
-      return { ok = false, reason = "no_alive_blades" }
-    end
-    player.blades[targetSlot] = 0
-    if Stats.count_alive_blades(player) == 0 and (player.reforgeEnd or 0.0) <= 0.0 then
-      player.reforgeEnd = now + Config.REFORGE_DURATION
-    end
-    local px, _, pz = ports.get_player_position(userId)
-    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.BLADE_BREAK, {
-      ownerId = userId,
-      attackerId = userId,
-      slot = targetSlot - 1,
-      remainingBlades = Stats.count_alive_blades(player),
-      x = px or 0.0,
-      z = pz or 0.0,
-    })
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true }
   elseif action == "break_all_blades" then
     player.blades = player.blades or {}
     for i = 1, player.stats.bladeCount do
@@ -595,19 +545,6 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     ports.sync_player(player, now)
     ports.send_hud(player, now)
     return { ok = true }
-  elseif action == "refill_blades" then
-    Stats.refill_blades(player)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true }
-  elseif action == "damage_self_half" then
-    local dmg = (player.health > 1)
-      and math.min(player.health - 1, math.max(1, math.floor(player.health * 0.5)))
-      or 0
-    local out = StateMatrix.apply_damage(player, dmg, now)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true, applied = out.applied == true }
   elseif action == "kill_self" then
     player.invulnerableEnd = 0.0
     ports.kill_player(player, now, fxEvents)
