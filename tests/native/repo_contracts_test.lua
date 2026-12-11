@@ -298,9 +298,12 @@ describe("repo mechanical contracts", function()
       "client/world_fx/fx_player.lua",
       "client/world_fx/blade_renderer.lua",
       "client/world_fx/leader_tracker.lua",
-      "client/hud/session_ui_tips.lua",
-      "client/hud/hud_controller.lua",
     }
+    for _, path in ipairs(list_lua_files("client/hud")) do
+      if path ~= "client/hud/ui_hud_view.lua" then
+        pureClientFiles[#pureClientFiles + 1] = path
+      end
+    end
     for _, path in ipairs(pureClientFiles) do
       local code = strip_comments_and_strings(read_text(path))
       check_no_engine_globals(path, code)
@@ -566,6 +569,15 @@ describe("repo mechanical contracts", function()
     assert.is_function(LeaderTracker.compute)
     assert.is_function(HudController.on_fx_message)
     assert.is_function(HudController.step)
+    assert.is_function(HudController.step_frame)
+    assert.is_function(HudController.step_time)
+    assert.is_function(HudController.get_snapshot)
+    assert.is_function(HudController.set_leaderboard_open)
+    assert.is_function(HudController.set_local_user_id)
+    assert.is_function(HudController.clear_respawn_state)
+    assert.is_function(HudController.is_combat_hud_suppressed)
+    assert.is_nil(HudController.sync_live_timers, "sync_live_timers 须收拢进 HudController:step_frame，不再暴露拆分原语")
+    assert.is_nil(HudController.open_platform_board, "HudController 不得暴露平台原生榜单入口")
     assert.is_nil(HudController.set_leader_arrow, "HudController 不得再保留 set_leader_arrow 纯透传方法")
     assert.is_nil(HudController.get_leader_arrow, "HudController 不得再保留 get_leader_arrow 纯透传方法")
     assert.is_table(SessionUiTips)
@@ -862,6 +874,42 @@ describe("repo mechanical contracts", function()
       )
     end
 
+    -- 深 Session UI 状态真源与启动装配层瘦身防回流契约（#89）
+    for _, forbiddenBootstrapSym in ipairs({
+      "stateBox",
+      "timer_tenths",
+      "externalHudTimers",
+      "has_live_hud_timers",
+      "sync_live_timers",
+      "sync_hud_display_if_dirty",
+      "record_hud_snapshot",
+      "sync_combat_hud_suppressed",
+      "_bind_controller",
+    }) do
+      assert.is_nil(
+        bootstrapSrc:match("%f[%w_]" .. forbiddenBootstrapSym .. "%f[^%w_]"),
+        "client/app/bootstrap.lua 不得回流镜像状态盒或松散桥接胶水: " .. forbiddenBootstrapSym
+      )
+    end
+    assert.is_nil(
+      bootstrapSrc:match("UiHudView%.ComputeLayout"),
+      "client/app/bootstrap.lua 不得借道 UiHudView.ComputeLayout，全屏重排须直连 UiLayout.Compute"
+    )
+    assert.is_not_nil(
+      bootstrapSrc:match("UiLayout%.Compute"),
+      "client/app/bootstrap.lua 须经 client.ui_kit.api 的 UiLayout.Compute 执行全屏布局计算"
+    )
+
+    for _, forbiddenHudSym in ipairs({
+      "externalHudTimers",
+      "has_live_hud_timers",
+    }) do
+      assert.is_nil(
+        hudControllerSrc:match("%f[%w_]" .. forbiddenHudSym .. "%f[^%w_]"),
+        "client/hud/hud_controller.lua 不得回流外部计时器松散桥接标志: " .. forbiddenHudSym
+      )
+    end
+
     local leaderTrackerSrc = strip_comments_only(read_text("client/world_fx/leader_tracker.lua"))
     for _, forbiddenDep in ipairs({
       'require%s*%(?%s*["\']client%.world_fx%.blade_renderer["\']',
@@ -1129,6 +1177,7 @@ describe("repo mechanical contracts", function()
     ["client.devtools.gm"] = { ["common.kernel"] = true, ["common.protocol"] = true, ["client.ui_kit"] = true },
     ["client.app"]         = {
       ["common.kernel"] = true, ["common.protocol"] = true,
+      ["client.ui_kit"] = true,
       ["client.world_fx"] = true, ["client.hud"] = true,
       ["client.menus"] = true, ["client.devtools.gm"] = true,
     },

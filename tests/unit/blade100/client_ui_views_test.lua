@@ -1019,7 +1019,7 @@ describe("blade100 client UiLeaderboardView", function()
 end)
 
 describe("blade100 client HudController step 增强", function()
-  it("战斗态 4 项倒计时按 0.1s 刻度节流递减，externalHudTimers 下不重复扣时", function()
+  it("战斗态 4 项倒计时按 0.1s 刻度节流递减，实时 B_*End 属性下由结束时间戳驱动且不重复扣时", function()
     local timerCalls = 0
     local hud = HudController.new({
       update_hud_timers = function()
@@ -1055,21 +1055,35 @@ describe("blade100 client HudController step 增强", function()
     assert.is_true(st.canUseHeldItem)
     assert.is_near(0.0, st.reforgeRemain, 1e-9)
 
-    local extCalls = 0
-    local extHud = HudController.new({
-      externalHudTimers = true,
-      update_hud_timers = function() extCalls = extCalls + 1 end,
+    local liveChanges = 0
+    local liveHud = HudController.new({
+      on_state_change = function(_, dirty)
+        if dirty.hud and not dirty.hudStatsChanged then
+          liveChanges = liveChanges + 1
+        end
+      end,
     })
-    extHud:on_state_message({
+    liveHud:on_state_message({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
       invulnerableRemain = 2.0,
       stunRemain = 1.0,
-    })
-    extHud:step(0.5)
-    assert.is_near(2.0, extHud:get_hud_state().invulnerableRemain, 1e-9)
-    assert.is_near(1.0, extHud:get_hud_state().stunRemain, 1e-9)
-    assert.are.equal(0, extCalls)
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+    }, nil, 100.0)
+    local liveAttrs = {
+      [Config.ATTRS.INVULNERABLE_END] = 102.0,
+      [Config.ATTRS.STUN_END] = 101.0,
+    }
+    -- 首帧对齐结束时间戳，随后推进 0.5s：应精准等于 end - now，不得额外本地扣减第二次
+    liveHud:step_frame(100.0, nil, liveAttrs)
+    assert.are.equal(0, liveChanges)
+    liveHud:step_frame(100.02, 0.02, liveAttrs)
+    assert.are.equal(0, liveChanges, "同一 0.1s 刻度桶内不得触发冗余重绘")
+    liveHud:step_frame(100.5, 0.48, liveAttrs)
+    assert.are.equal(1, liveChanges)
+    assert.is_near(1.5, liveHud:get_hud_state().invulnerableRemain, 1e-9)
+    assert.is_near(0.5, liveHud:get_hud_state().stunRemain, 1e-9)
   end)
 
   it("死亡态 0.05s 防空刷通知并在 isPaused 时冻结 respawnRemain 同时推进 pauseRemain", function()

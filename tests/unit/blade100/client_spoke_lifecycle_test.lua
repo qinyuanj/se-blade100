@@ -615,7 +615,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_false(miniRanAfterDestroy, "Destroy 后后续状态消息不得操作已销毁视图")
   end)
 
-  it("RespawnPanelTree 精确透传 update_respawn_ui(nil)，不会误回退旧 respawnState", function()
+  it("RespawnPanelTree 精确透传 clear_respawn_state 的 nil，不会误回退旧 respawnState 并恢复战斗 HUD", function()
     local fx = make_env({ isStudio = false, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = false })
 
@@ -636,9 +636,11 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       displaySeconds = 6,
     })
     assert.is_table(lastRs)
+    assert.is_true(renderer.hud:is_combat_hud_suppressed())
 
-    renderer.hud.host.update_respawn_ui(nil)
-    assert.is_nil(lastRs, "显式 update_respawn_ui(nil) 须透传 nil 而非旧缓存")
+    renderer.hud:clear_respawn_state()
+    assert.is_nil(lastRs, "显式 clear_respawn_state 须透传 nil 而非旧缓存")
+    assert.is_false(renderer.hud:is_combat_hud_suppressed())
   end)
 
   it("SeWorldAdapter 独立使用（默认直连真实 spoke）支持唯一本地属性监听与 destroy 完整归零", function()
