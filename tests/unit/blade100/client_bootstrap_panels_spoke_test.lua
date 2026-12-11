@@ -849,4 +849,42 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     fx.frameSignal:Fire()
     assert.is_false(fx.byName.label_multiKill.Visible)
   end)
+
+  it("首帧前初始 localUserId 为空时，状态与特效消息分发前即时回填 localUserId", function()
+    -- 场景 1：状态消息到达前 localUserId 才就绪，首帧未触发前即完成回填并正确高亮本人排行
+    local fx1 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
+    local r1 = ClientInit.start({ env = fx1.env, isStudio = false })
+    assert.is_nil(r1.hud:get_local_user_id())
+
+    fx1.players[1].UserId = "p_late_state"
+    fx1.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
+      serverTime = 100.1,
+      leaderUserId = "p_other",
+      leader = { userId = "p_other", name = "King", kills = 8 },
+      killBoard = {
+        { userId = "p_other", name = "King", kills = 8 },
+        { userId = "p_late_state", name = "LateSelf", kills = 3 },
+      },
+      respawnBoard = {},
+    }))
+    assert.are.equal("p_late_state", r1.hud:get_local_user_id())
+    r1.views.leaderboard:Open("kill")
+    assert.are.equal("我", fx1.byName.label_rowTag_2.Text)
+    ClientInit.Destroy()
+
+    -- 场景 2：特效消息到达前 localUserId 才就绪，首帧未触发前即完成回填并触发本人多杀展示
+    local fx2 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
+    local r2 = ClientInit.start({ env = fx2.env, isStudio = false })
+    assert.is_nil(r2.hud:get_local_user_id())
+
+    fx2.players[1].UserId = "p_late_fx"
+    fx2.fxSignal:Fire({
+      events = {
+        { type = "player_kill", killerId = "p_late_fx", victimId = "v2", multiKillCount = 2 },
+      },
+    })
+    assert.are.equal("p_late_fx", r2.hud:get_local_user_id())
+    assert.is_true(fx2.byName.label_multiKill.Visible)
+    assert.are.equal("DOUBLE KILL!", fx2.byName.label_multiKill.Text)
+  end)
 end)

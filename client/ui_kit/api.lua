@@ -1,7 +1,7 @@
 local VisualAssets = require("client.ui_kit.visual_assets")
+local EuiPrimitives = require("client.ui_kit.eui_primitives")
 local UiStyle = require("client.ui_kit.ui_style")
 local UiLayout = require("client.ui_kit.ui_layout")
-local EuiPrimitives = require("client.ui_kit.eui_primitives")
 local CombatJuice2D = require("client.ui_kit.combat_juice_2d")
 
 return {

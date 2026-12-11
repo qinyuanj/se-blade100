@@ -36,34 +36,6 @@ local BTN_WHITE_TINT = make_rgba(255, 255, 255, 255)
 local HudItemMiniboardSection = {}
 HudItemMiniboardSection.__index = HudItemMiniboardSection
 
-local function create_image(world, api, opts)
-  local desc = {
-    Parent              = opts.parent,
-    Name                = opts.name or "img_node",
-    Image               = opts.image or STYLE.ASSET_SOLID,
-    Position            = UiStyle.ToVector2(api, opts.x or 0, opts.y or 0),
-    Size                = UiStyle.ToVector2(api, opts.w or 32, opts.h or 32),
-    TouchEnabled        = (opts.touchEnabled == true),
-    SwallowTouchEnabled = (opts.swallowTouch == true),
-  }
-  if opts.color ~= nil then
-    desc.Color = UiStyle.ToColor(api, opts.color)
-  end
-  if opts.stretchArea ~= nil then
-    desc.StretchArea = UiStyle.ToVector4(api, opts.stretchArea)
-  end
-  if opts.visible ~= nil then
-    desc.Visible = opts.visible
-  end
-  if opts.opacity ~= nil then
-    desc.Opacity = opts.opacity
-  end
-  if opts.zOrder ~= nil then
-    desc.LocalZOrder = opts.zOrder
-  end
-  return world:CreateUnit("EUIImage", desc)
-end
-
 function HudItemMiniboardSection.new()
   local self = setmetatable({}, HudItemMiniboardSection)
   self.nodes = {}
@@ -111,7 +83,7 @@ function HudItemMiniboardSection:init(opts)
     SwallowTouchEnabled = true,
     LocalZOrder         = 15,
   })
-  local imgHeldItemBorder = create_image(world, api, {
+  local imgHeldItemBorder = UiStyle.CreateImage(world, {
     parent       = btnUseHeldItem,
     name         = "img_heldItemBorder",
     image        = STYLE.ASSET_SLOT_WOOD_BDR,
@@ -122,8 +94,8 @@ function HudItemMiniboardSection:init(opts)
     h            = itemH,
     touchEnabled = false,
     zOrder       = 2,
-  })
-  local imgHeldItemIcon = create_image(world, api, {
+  }, api)
+  local imgHeldItemIcon = UiStyle.CreateImage(world, {
     parent       = btnUseHeldItem,
     name         = "img_heldItemIcon",
     image        = STYLE.ASSET_SOLID,
@@ -135,7 +107,7 @@ function HudItemMiniboardSection:init(opts)
     opacity      = 0.45,
     touchEnabled = false,
     zOrder       = 1,
-  })
+  }, api)
   local labelHeldItem = UiStyle.CreateLabel(world, {
     parent       = btnUseHeldItem,
     name         = "label_heldItem",
@@ -150,7 +122,7 @@ function HudItemMiniboardSection:init(opts)
     zOrder       = 3,
   }, api)
   local keyBadgeW, keyBadgeH = 28 * scale, 22 * scale
-  local badgeHeldKey = create_image(world, api, {
+  local badgeHeldKey = UiStyle.CreateImage(world, {
     parent       = btnUseHeldItem,
     name         = "badge_heldKey",
     image        = STYLE.ASSET_SOLID,
@@ -163,7 +135,7 @@ function HudItemMiniboardSection:init(opts)
     opacity      = 0.72,
     touchEnabled = false,
     zOrder       = 4,
-  })
+  }, api)
   local labelHeldKey = UiStyle.CreateLabel(world, {
     parent       = badgeHeldKey,
     name         = "label_heldKey",
@@ -178,7 +150,7 @@ function HudItemMiniboardSection:init(opts)
   }, api)
 
   local lockBadgeW, lockBadgeH = 112 * scale, 28 * scale
-  local badgeHeldLock = create_image(world, api, {
+  local badgeHeldLock = UiStyle.CreateImage(world, {
     parent       = btnUseHeldItem,
     name         = "badge_heldLock",
     image        = STYLE.ASSET_SOLID,
@@ -191,7 +163,7 @@ function HudItemMiniboardSection:init(opts)
     visible      = false,
     touchEnabled = false,
     zOrder       = 5,
-  })
+  }, api)
   local labelHeldLock = UiStyle.CreateLabel(world, {
     parent       = badgeHeldLock,
     name         = "label_heldLock",
@@ -230,7 +202,7 @@ function HudItemMiniboardSection:init(opts)
 
   local mbW, mbH = hud.miniBoardSize.w, hud.miniBoardSize.h
   local mbInnerW, mbInnerH = mbW - 6 * scale, mbH - 6 * scale
-  local panelMiniBoard = create_image(world, api, {
+  local panelMiniBoard = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "panel_miniBoard",
     image        = STYLE.ASSET_SOLID,
@@ -242,7 +214,7 @@ function HudItemMiniboardSection:init(opts)
     h            = mbH,
     touchEnabled = false,
     zOrder       = 12,
-  })
+  }, api)
 
   local openBoardsBtnHandle = UiStyle.CreateColorBtn(world, {
     parent       = panelMiniBoard,
@@ -265,7 +237,7 @@ function HudItemMiniboardSection:init(opts)
   append_conns(self.conns, openBoardsBtnHandle.conns)
   local btnOpenBoards = openBoardsBtnHandle.root
 
-  local imgMiniTrophy = create_image(world, api, {
+  local imgMiniTrophy = UiStyle.CreateImage(world, {
     parent       = btnOpenBoards,
     name         = "img_miniTrophy",
     image        = STYLE.ASSET_TROPHY,
@@ -274,7 +246,7 @@ function HudItemMiniboardSection:init(opts)
     w            = 22 * scale,
     h            = 22 * scale,
     touchEnabled = false,
-  })
+  }, api)
   local labelMiniTitle = UiStyle.CreateLabel(world, {
     parent       = btnOpenBoards,
     name         = "label_miniTitle",
@@ -328,7 +300,7 @@ function HudItemMiniboardSection:init(opts)
     self.cache[MINI_ROW_COLOR_KEYS[i]] = color_key(STYLE.TXT_INK_COLOR)
   end
 
-  local bgMiniSelf = create_image(world, api, {
+  local bgMiniSelf = UiStyle.CreateImage(world, {
     parent       = btnOpenBoards,
     name         = "bg_miniSelf",
     image        = STYLE.ASSET_SOLID,
@@ -339,7 +311,7 @@ function HudItemMiniboardSection:init(opts)
     w            = mbInnerW - 10 * scale,
     h            = 30 * scale,
     touchEnabled = false,
-  })
+  }, api)
   local labelMiniSelf = UiStyle.CreateLabel(world, {
     parent       = bgMiniSelf,
     name         = "label_miniSelf",

@@ -270,8 +270,7 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
       end
     end
 
-    local invulnerableLocked = perception.selfInvulnerable
-      and ((perception.selfInvulnerableRemain or 0.0) > AiConfig.INVULNERABLE_PRE_ENGAGE_SEC)
+    local invulnerableLocked = perception.invulnerableLocked == true
     if cfgTier.canOffensiveTeleport and not invulnerableLocked and (perception.selfAliveBlades or 0) > 0 then
       local target = perception.bestTarget
       if target and not target.invulnerable then

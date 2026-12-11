@@ -411,6 +411,45 @@ describe("repo mechanical contracts", function()
       assert.is_nil(code:find("SetPosition"), path .. " must use PivotTo for RenderUnit, not SetPosition")
     end
 
+    local adapterRaw = read_text("client/world_fx/se_world_adapter.lua")
+    local adapterStripped = strip_comments_only(adapterRaw)
+    assert.is_not_nil(
+      adapterStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
+      "se_world_adapter.lua must own RenderUnit creation for contract guard"
+    )
+    local adapterCode = strip_comments_and_strings(adapterRaw)
+    -- SoundUnit 3D 音频定位（fx.play_sound_3d）合法使用 SetPosition；其余区域（含全部 RenderUnit 路径）严禁 SetPosition
+    local sound3dStart = adapterCode:find("function%s+fx%.play_sound_3d%s*%(")
+    local sound2dStart = adapterCode:find("function%s+fx%.spawn_sound_2d%s*%(")
+    assert.is_not_nil(sound3dStart, "se_world_adapter.lua must define fx.play_sound_3d")
+    assert.is_not_nil(sound2dStart, "se_world_adapter.lua must define fx.spawn_sound_2d")
+    assert.is_true(sound3dStart < sound2dStart)
+    local adapterNonSound3d = adapterCode:sub(1, sound3dStart - 1) .. "\n" .. adapterCode:sub(sound2dStart)
+    assert.is_nil(
+      adapterNonSound3d:find("SetPosition"),
+      "client/world_fx/se_world_adapter.lua must use PivotTo for RenderUnit, not SetPosition"
+    )
+    for _, fnName in ipairs({ "update_blade_unit", "update_held_unit", "update_debug_marker_unit" }) do
+      local sIdx = adapterCode:find("local%s+function%s+" .. fnName .. "%s*%(")
+      local eIdx = adapterCode:find("local%s+function%s+hide_" .. fnName:sub(8) .. "%s*%(")
+      assert.is_not_nil(sIdx, "missing " .. fnName)
+      assert.is_not_nil(eIdx, "missing hide companion for " .. fnName)
+      local body = adapterCode:sub(sIdx, eIdx - 1)
+      assert.is_not_nil(body:find(":PivotTo%s*%("), fnName .. " must position RenderUnit via PivotTo")
+      assert.is_nil(body:find("SetPosition"), fnName .. " must not call SetPosition on RenderUnit")
+    end
+    -- 本地玩家查找须统一收敛至 resolve_local_player，禁止外部路径散落直读 Players.LocalPlayer
+    local localPlayerHits = 0
+    for _ in adapterCode:gmatch("%.LocalPlayer") do
+      localPlayerHits = localPlayerHits + 1
+    end
+    assert.are.equal(2, localPlayerHits, "se_world_adapter.lua 仅允许 read_local_player_prop 与 resolve_local_player 读取 .LocalPlayer")
+    assert.is_nil(
+      adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', 1, false)
+        and adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', (adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']') or 0) + 1),
+      "se_world_adapter.lua 不得在初始化缓存之外再调用 safe_get(Players, 'LocalPlayer')"
+    )
+
     for itemId, meta in pairs(UiStyle.HELD_ITEM_META) do
       assert.is_not_nil(meta.icon:match("^official://image/%d+$"), "UiStyle.HELD_ITEM_META." .. itemId)
     end

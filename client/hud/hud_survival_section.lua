@@ -51,40 +51,6 @@ end
 local HudSurvivalSection = {}
 HudSurvivalSection.__index = HudSurvivalSection
 
-local function create_image(world, api, opts)
-  local desc = {
-    Parent              = opts.parent,
-    Name                = opts.name or "img_node",
-    Image               = opts.image or STYLE.ASSET_SOLID,
-    Position            = UiStyle.ToVector2(api, opts.x or 0, opts.y or 0),
-    Size                = UiStyle.ToVector2(api, opts.w or 32, opts.h or 32),
-    TouchEnabled        = (opts.touchEnabled == true),
-    SwallowTouchEnabled = (opts.swallowTouch == true),
-  }
-  if opts.color ~= nil then
-    desc.Color = UiStyle.ToColor(api, opts.color)
-  end
-  if opts.stretchArea ~= nil then
-    desc.StretchArea = UiStyle.ToVector4(api, opts.stretchArea)
-  end
-  if opts.anchor ~= nil then
-    desc.Anchor = UiStyle.ToVector2(api, opts.anchor.x or 0.5, opts.anchor.y or 0.5)
-  end
-  if opts.visible ~= nil then
-    desc.Visible = opts.visible
-  end
-  if opts.opacity ~= nil then
-    desc.Opacity = opts.opacity
-  end
-  if opts.rotation ~= nil then
-    desc.Rotation = opts.rotation
-  end
-  if opts.zOrder ~= nil then
-    desc.LocalZOrder = opts.zOrder
-  end
-  return world:CreateUnit("EUIImage", desc)
-end
-
 local function compute_metrics(layout)
   local scale = layout.scale
   local hud = layout.hud
@@ -157,7 +123,7 @@ local function compute_metrics(layout)
 end
 
 local function build_control_pill(world, api, parent, name, meta, x, y, w, h, scale)
-  local pill = create_image(world, api, {
+  local pill = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = name,
     image        = STYLE.ASSET_SOLID,
@@ -170,9 +136,9 @@ local function build_control_pill(world, api, parent, name, meta, x, y, w, h, sc
     visible      = false,
     touchEnabled = false,
     zOrder       = 12,
-  })
+  }, api)
   local iconSize = floor(h * 0.72)
-  local icon = create_image(world, api, {
+  local icon = UiStyle.CreateImage(world, {
     parent       = pill,
     name         = name .. "_icon",
     image        = meta.icon,
@@ -181,7 +147,7 @@ local function build_control_pill(world, api, parent, name, meta, x, y, w, h, sc
     w            = iconSize,
     h            = iconSize,
     touchEnabled = false,
-  })
+  }, api)
   local hAlignLeft = api.Enums and api.Enums.EUITextHorizontalAlignment and api.Enums.EUITextHorizontalAlignment.Left
   local label = UiStyle.CreateLabel(world, {
     parent       = pill,
@@ -242,7 +208,7 @@ function HudSurvivalSection:init(opts)
   local topInnerW, topInnerH = topW - 6 * scale, topH - 6 * scale
   local hpW, hpH = hud.hpBarSize.w, hud.hpBarSize.h
 
-  local panelTopOuter = create_image(world, api, {
+  local panelTopOuter = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "panel_topBarOuter",
     image        = STYLE.ASSET_SOLID,
@@ -254,8 +220,8 @@ function HudSurvivalSection:init(opts)
     h            = topH,
     touchEnabled = false,
     zOrder       = 10,
-  })
-  local panelTopInner = create_image(world, api, {
+  }, api)
+  local panelTopInner = UiStyle.CreateImage(world, {
     parent       = panelTopOuter,
     name         = "panel_topBarInner",
     image        = STYLE.ASSET_SOLID,
@@ -266,8 +232,8 @@ function HudSurvivalSection:init(opts)
     w            = topInnerW,
     h            = topInnerH,
     touchEnabled = false,
-  })
-  local imgHpBg = create_image(world, api, {
+  }, api)
+  local imgHpBg = UiStyle.CreateImage(world, {
     parent       = panelTopInner,
     name         = "img_hpBg",
     image        = STYLE.ASSET_HP_BG,
@@ -278,7 +244,7 @@ function HudSurvivalSection:init(opts)
     w            = hpW,
     h            = hpH,
     touchEnabled = false,
-  })
+  }, api)
 
   local barHpGhostDesc = {
     Parent       = imgHpBg,
@@ -384,7 +350,7 @@ function HudSurvivalSection:init(opts)
     touchEnabled = false,
   }, api)
 
-  local badgeLeaderTop = create_image(world, api, {
+  local badgeLeaderTop = UiStyle.CreateImage(world, {
     parent       = panelTopInner,
     name         = "badge_leaderTop",
     image        = STYLE.ASSET_SOLID,
@@ -397,8 +363,8 @@ function HudSurvivalSection:init(opts)
     visible      = false,
     touchEnabled = false,
     zOrder       = 2,
-  })
-  local imgLeaderCrown = create_image(world, api, {
+  }, api)
+  local imgLeaderCrown = UiStyle.CreateImage(world, {
     parent       = badgeLeaderTop,
     name         = "img_leaderCrown",
     image        = STYLE.ASSET_CROWN,
@@ -407,7 +373,7 @@ function HudSurvivalSection:init(opts)
     w            = 20 * scale,
     h            = 20 * scale,
     touchEnabled = false,
-  })
+  }, api)
   local labelLeaderTag = UiStyle.CreateLabel(world, {
     parent       = badgeLeaderTop,
     name         = "label_leaderTag",
@@ -446,7 +412,7 @@ function HudSurvivalSection:init(opts)
   local bw, bh = bm.bw, bm.bh
   local bInnerW, bInnerH = bm.bInnerW, bm.bInnerH
 
-  local panelBladeOuter = create_image(world, api, {
+  local panelBladeOuter = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "panel_bladeSlotsOuter",
     image        = STYLE.ASSET_SOLID,
@@ -458,8 +424,8 @@ function HudSurvivalSection:init(opts)
     h            = bh,
     touchEnabled = false,
     zOrder       = 10,
-  })
-  local panelBladeSlots = create_image(world, api, {
+  }, api)
+  local panelBladeSlots = UiStyle.CreateImage(world, {
     parent       = panelBladeOuter,
     name         = "panel_bladeSlots",
     image        = STYLE.ASSET_SOLID,
@@ -470,7 +436,7 @@ function HudSurvivalSection:init(opts)
     w            = bInnerW,
     h            = bInnerH,
     touchEnabled = false,
-  })
+  }, api)
   self.nodes.panel_bladeSlotsOuter = panelBladeOuter
   self.nodes.panel_bladeSlots = panelBladeSlots
   self.nodes.bladeSlots = {}
@@ -485,7 +451,7 @@ function HudSurvivalSection:init(opts)
     local slotName = "img_bladeSlot_" .. tostring(i)
     local isInitVisible = (i <= initBladeCount)
     local sx = slotStartX + (i - 1) * slotStep
-    local slotImg = create_image(world, api, {
+    local slotImg = UiStyle.CreateImage(world, {
       parent       = panelBladeSlots,
       name         = slotName,
       image        = STYLE.ASSET_SOLID,
@@ -498,7 +464,7 @@ function HudSurvivalSection:init(opts)
       visible      = isInitVisible,
       opacity      = 1.0,
       touchEnabled = false,
-    })
+    }, api)
     local slotLabel = UiStyle.CreateLabel(world, {
       parent       = slotImg,
       name         = "label_bladeSlot_" .. tostring(i),
@@ -542,7 +508,7 @@ function HudSurvivalSection:init(opts)
   local ringSize = hud.reforgeRingSize
   local reforgeW = 128 * scale
   local reforgeH = max(bh + 6 * scale, ringSize + 8 * scale)
-  local panelReforge = create_image(world, api, {
+  local panelReforge = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "panel_reforge",
     image        = STYLE.ASSET_SOLID,
@@ -555,8 +521,8 @@ function HudSurvivalSection:init(opts)
     visible      = false,
     touchEnabled = false,
     zOrder       = 14,
-  })
-  local ringBg = create_image(world, api, {
+  }, api)
+  local ringBg = UiStyle.CreateImage(world, {
     parent       = panelReforge,
     name         = "img_reforgeRingBg",
     image        = STYLE.ASSET_RING_BG,
@@ -565,7 +531,7 @@ function HudSurvivalSection:init(opts)
     w            = ringSize,
     h            = ringSize,
     touchEnabled = false,
-  })
+  }, api)
   local ringDesc = {
     Parent       = ringBg,
     Name         = "ring_reforge",
@@ -582,7 +548,7 @@ function HudSurvivalSection:init(opts)
     ringDesc.Direction = progressNormal
   end
   local ringReforge = world:CreateUnit("EUIProgressTimer", ringDesc)
-  local imgReforgeIcon = create_image(world, api, {
+  local imgReforgeIcon = UiStyle.CreateImage(world, {
     parent       = ringBg,
     name         = "img_reforgeIcon",
     image        = UiStyle.CONTROL_META.reforge.icon,
@@ -592,7 +558,7 @@ function HudSurvivalSection:init(opts)
     h            = ringSize * 0.56,
     touchEnabled = false,
     zOrder       = 2,
-  })
+  }, api)
   local labelReforge = UiStyle.CreateLabel(world, {
     parent       = panelReforge,
     name         = "label_reforge",

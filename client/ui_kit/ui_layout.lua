@@ -520,4 +520,48 @@ function UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
   return x, y
 end
 
+local LEADER_ARROW_FALLBACK_INSET_BASE = 48.0
+local LEADER_ARROW_PAD_BASE = 46.0
+local LEADER_ARROW_DIST_HALF_H_BASE = 11.0
+local LEADER_ARROW_DIST_OFFSET_Y_BASE = 28.0
+
+local function is_finite_num(v)
+  return type(v) == "number" and v == v and v > -math.huge and v < math.huge
+end
+
+---计算榜首追踪箭距离标签 Y 坐标（保证不低于底部安全区）
+---@param cy number 已裁剪的箭头中心 Y
+---@param layout table|nil UiLayout.Compute 返回值
+---@return number distY
+function UiLayout.ResolveLeaderArrowDistY(cy, layout)
+  layout = layout or UiLayout.Compute()
+  local scale = layout.scale or 1.0
+  local minDistY = (layout.safeBottom or 0.0) + LEADER_ARROW_DIST_HALF_H_BASE * scale
+  return math.max(minDistY, cy - LEADER_ARROW_DIST_OFFSET_Y_BASE * scale)
+end
+
+---统一计算榜首追踪箭的原始回退坐标、热区裁剪坐标与距离标签 Y 坐标
+---@param edgeX number|nil 原始边缘 X（缺失或非有限数时按 normX 回退）
+---@param edgeY number|nil 原始边缘 Y（缺失或非有限数时按 normY 回退）
+---@param normX number|nil 归一化方向 X（回退用）
+---@param normY number|nil 归一化方向 Y（回退用）
+---@param layout table|nil UiLayout.Compute 返回值
+---@return number cx, number cy, number distY, number rawEdgeX, number rawEdgeY
+function UiLayout.ResolveLeaderArrowLayout(edgeX, edgeY, normX, normY, layout)
+  layout = layout or UiLayout.Compute()
+  local scale = layout.scale or 1.0
+  local rawX = edgeX
+  local rawY = edgeY
+  if not is_finite_num(rawX) or not is_finite_num(rawY) then
+    local nx = is_finite_num(normX) and normX or 0.0
+    local ny = is_finite_num(normY) and normY or 0.0
+    local inset = LEADER_ARROW_FALLBACK_INSET_BASE * scale
+    rawX = layout.sw * 0.5 + nx * math.max(1.0, layout.sw * 0.5 - inset)
+    rawY = layout.sh * 0.5 + ny * math.max(1.0, layout.sh * 0.5 - inset)
+  end
+  local cx, cy = UiLayout.ClampLeaderArrow(rawX, rawY, layout, LEADER_ARROW_PAD_BASE * scale)
+  local distY = UiLayout.ResolveLeaderArrowDistY(cy, layout)
+  return cx, cy, distY, rawX, rawY
+end
+
 return UiLayout

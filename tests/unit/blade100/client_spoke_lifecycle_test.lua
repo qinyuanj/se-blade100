@@ -750,4 +750,66 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, newBotAdded:count())
     assert.are.equal(0, newBotRemoved:count())
   end)
+
+  it("SeWorldAdapter 统一经 resolve_local_player 懒解析本地玩家（位置/画布/榜首参数一致且安全回退）", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0 })
+    local currentLp = nil
+    local rawPlayers = fx.env.game:GetService("Players")
+    local proxiedPlayers = setmetatable({}, {
+      __index = function(_, k)
+        if k == "LocalPlayer" then
+          return currentLp
+        end
+        return rawPlayers[k]
+      end,
+    })
+    local origGetService = fx.env.game.GetService
+    fx.env.game.GetService = function(selfGame, name)
+      if name == "Players" then
+        return proxiedPlayers
+      end
+      return origGetService(selfGame, name)
+    end
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = false })
+    -- 初始 LocalPlayer 为空：位置安全返回 nil，榜首视图安全回退到 CameraService 分辨率
+    assert.is_nil(adapter.world.get_local_user_id())
+    assert.is_nil(adapter.world.get_local_position())
+    local vpNil = adapter.world.get_leader_view_params({ x = 10, y = 2, z = 20 })
+    assert.is_nil(vpNil.localUserId)
+    assert.are.equal(1920, vpNil.viewportWidth)
+    assert.are.equal(1080, vpNil.viewportHeight)
+
+    -- 延迟就绪带 metatable 的 LocalPlayer（含自定义 EuiManager 分辨率 2280x1080）
+    local lateChar = {
+      GetPosition = function() return { x = 12, y = 1, z = -34 } end,
+    }
+    currentLp = setmetatable({}, {
+      __index = function(_, k)
+        if k == "UserId" then return "late_uid_42" end
+        if k == "Character" then return lateChar end
+        if k == "PlayerGui" then
+          return {
+            EuiManager = {
+              GetDeviceResolution = function() return { x = 2280, y = 1080 } end,
+            },
+          }
+        end
+        return nil
+      end,
+    })
+
+    local lx, ly, lz = adapter.world.get_local_position()
+    assert.are.equal(12, lx)
+    assert.are.equal(1, ly)
+    assert.are.equal(-34, lz)
+
+    local vpLate = adapter.world.get_leader_view_params({ x = 10, y = 2, z = 20 })
+    assert.are.equal("late_uid_42", vpLate.localUserId)
+    assert.are.equal(2280, vpLate.viewportWidth)
+    assert.are.equal(1080, vpLate.viewportHeight)
+    assert.are.equal("late_uid_42", adapter.world.get_local_user_id())
+
+    adapter.destroy()
+  end)
 end)

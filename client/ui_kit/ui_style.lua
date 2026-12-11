@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local EuiPrimitives = require("client.ui_kit.eui_primitives")
 
 local UiStyle = {}
 
@@ -21,58 +22,10 @@ local function make_vec4(top, bottom, left, right)
   }
 end
 
-local function resolve_api(api)
-  return {
-    Vector2 = (api and api.Vector2) or _G.Vector2,
-    Vector4 = (api and api.Vector4) or _G.Vector4,
-    Color   = (api and api.Color)   or _G.Color,
-    Enums   = (api and api.Enums)   or _G.Enums,
-  }
-end
-
-local function to_vec2(resolved, x, y)
-  if resolved.Vector2 and resolved.Vector2.New then
-    return resolved.Vector2.New(x, y)
-  end
-  return { x = x, y = y }
-end
-
-local function to_vec4(resolved, v)
-  if v == nil then
-    return nil
-  end
-  if resolved.Vector4 and resolved.Vector4.New then
-    if type(v) == "table" and v._euiKind == "Vector4" then
-      return resolved.Vector4.New(v.top, v.bottom, v.left, v.right)
-    end
-  end
-  return v
-end
-
-local function to_color(resolved, c)
-  if c == nil then
-    return nil
-  end
-  if type(c) == "table" then
-    if c._euiKind == "Color" then
-      if resolved.Color and resolved.Color.New then
-        return resolved.Color.New(c.r, c.g, c.b, c.a)
-      end
-      return c
-    end
-    if c[1] ~= nil then
-      local r = c[1] or 255
-      local g = c[2] or 255
-      local b = c[3] or 255
-      local a = c[4] ~= nil and c[4] or 255
-      if resolved.Color and resolved.Color.New then
-        return resolved.Color.New(r, g, b, a)
-      end
-      return { r = r, g = g, b = b, a = a, _euiKind = "Color" }
-    end
-  end
-  return c
-end
+local resolve_api = EuiPrimitives.resolve_api
+local to_vec2     = EuiPrimitives.to_vec2
+local to_vec4     = EuiPrimitives.to_vec4
+local to_color    = EuiPrimitives.to_color
 
 UiStyle.ResolveApi = resolve_api
 UiStyle.ToVector2  = to_vec2
@@ -179,9 +132,9 @@ local STYLE = {
   FONT_TITLE            = 38,
   FONT_HUD_NUM          = 32,
   FONT_SUBTITLE         = 30,
-  FONT_BODY             = 26,
+  FONT_BODY             = EuiPrimitives.DEFAULT_FONT_BODY,
   FONT_BADGE            = 22,
-  FONT_MICRO            = 20,
+  FONT_MICRO            = EuiPrimitives.DEFAULT_FONT_MICRO,
 
   SPACE_XS              = 4,
   SPACE_SM              = 8,
@@ -707,9 +660,22 @@ function UiStyle.CreateModalShell(world, opts, api)
 
   local initTitleFs = math.max(1, math.floor((opts.titleFontSize or STYLE.FONT_TITLE) + 0.5))
   local curSw, curSh, curW, curH, curPad = sw, sh, w, h, pad
-  local curPanelX, curPanelY = panelX, panelY
-  local curCloseSize, curCloseX, curCloseY = closeSize, closeX, closeY
-  local curTitleX, curTitleY, curTitleW, curTitleH, curTitleFs = w * 0.5, titleY, titleW, titleH, initTitleFs
+  local relayoutCache = {
+    mask_pos  = { x = sw * 0.5, y = sh * 0.5 },
+    mask_sz   = { w = sw, h = sh },
+    scrim_pos = { x = sw * 0.5, y = sh * 0.5 },
+    scrim_sz  = { w = sw, h = sh },
+    panel_pos = { x = panelX, y = panelY },
+    panel_sz  = { w = w, h = h },
+    close_pos = { x = closeX, y = closeY },
+    close_sz  = { w = closeSize, h = closeSize },
+  }
+  if titleLabel then
+    relayoutCache.title_pos = { x = w * 0.5, y = titleY }
+    relayoutCache.title_sz = { w = titleW, h = titleH }
+    relayoutCache.title_fs = initTitleFs
+  end
+
   local function relayout(layout, relayoutOpts)
     relayoutOpts = relayoutOpts or {}
     local nSw = relayoutOpts.sw or (layout and layout.sw) or curSw
@@ -721,58 +687,25 @@ function UiStyle.CreateModalShell(world, opts, api)
     local nextPanelX = relayoutOpts.panelX or (nSw * 0.5)
     local nextPanelY = relayoutOpts.panelY or (nSh * 0.5)
 
-    if math.abs(nSw - curSw) > 0.5 or math.abs(nSh - curSh) > 0.5 then
-      curSw, curSh = nSw, nSh
-      local halfVec = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
-      local fullVec = to_vec2(resolved, nSw, nSh)
-      mask.Position = halfVec
-      mask.Size = fullVec
-      scrim.Position = halfVec
-      scrim.Size = fullVec
-    end
-    curPad = nPad
+    curSw, curSh, curW, curH, curPad = nSw, nSh, nW, nH, nPad
 
-    if math.abs(nextPanelX - curPanelX) > 0.5 or math.abs(nextPanelY - curPanelY) > 0.5 then
-      curPanelX, curPanelY = nextPanelX, nextPanelY
-      panel.Position = to_vec2(resolved, nextPanelX, nextPanelY)
-    end
-    if math.abs(nW - curW) > 0.5 or math.abs(nH - curH) > 0.5 then
-      curW, curH = nW, nH
-      panel.Size = to_vec2(resolved, nW, nH)
-    end
+    EuiPrimitives.set_rect(relayoutCache, "mask", mask, nSw * 0.5, nSh * 0.5, nSw, nSh, resolved)
+    EuiPrimitives.set_rect(relayoutCache, "scrim", scrim, nSw * 0.5, nSh * 0.5, nSw, nSh, resolved)
+    EuiPrimitives.set_rect(relayoutCache, "panel", panel, nextPanelX, nextPanelY, nW, nH, resolved)
 
     local nCloseSize, nClosePad, nCloseX, nCloseY = compute_modal_close_geom(
       nW, nH, nPad, nScale, relayoutOpts.closeBtnSize
     )
-    if math.abs(nCloseX - curCloseX) > 0.5 or math.abs(nCloseY - curCloseY) > 0.5 then
-      curCloseX, curCloseY = nCloseX, nCloseY
-      btnClose.Position = to_vec2(resolved, nCloseX, nCloseY)
-    end
-    if math.abs(nCloseSize - curCloseSize) > 0.5 then
-      curCloseSize = nCloseSize
-      btnClose.Size = to_vec2(resolved, nCloseSize, nCloseSize)
-    end
+    EuiPrimitives.set_rect(relayoutCache, "close", btnClose, nCloseX, nCloseY, nCloseSize, nCloseSize, resolved)
 
     if titleLabel then
       local nTitleX = nW * 0.5
       local nTitleH = relayoutOpts.titleH or math.max(24, math.floor(40 * nScale))
       local nTitleW = math.max(1, nW - nCloseSize * 2 - nPad * 2)
       local nTitleY = relayoutOpts.titleY or (nH - nPad - math.max(12, math.floor(18 * nScale)))
-      if math.abs(nTitleX - curTitleX) > 0.5 or math.abs(nTitleY - curTitleY) > 0.5 then
-        curTitleX, curTitleY = nTitleX, nTitleY
-        titleLabel.Position = to_vec2(resolved, nTitleX, nTitleY)
-      end
-      if math.abs(nTitleW - curTitleW) > 0.5 or math.abs(nTitleH - curTitleH) > 0.5 then
-        curTitleW, curTitleH = nTitleW, nTitleH
-        titleLabel.Size = to_vec2(resolved, nTitleW, nTitleH)
-      end
-      if relayoutOpts.titleFontSize ~= nil then
-        local nTitleFs = math.max(1, math.floor(relayoutOpts.titleFontSize + 0.5))
-        if nTitleFs ~= curTitleFs then
-          curTitleFs = nTitleFs
-          titleLabel.FontSize = nTitleFs
-        end
-      end
+      EuiPrimitives.relayout_label(
+        relayoutCache, "title", titleLabel, nTitleX, nTitleY, nTitleW, nTitleH, relayoutOpts.titleFontSize, resolved
+      )
     end
 
     return {
@@ -857,6 +790,42 @@ function UiStyle.CreateWoodSlot(world, opts, api)
     icon   = icon,
     conns  = conns,
   }
+end
+
+function UiStyle.CreateImage(world, opts, api)
+  opts = opts or {}
+  local resolved = resolve_api(api)
+  local desc = {
+    Parent              = opts.parent,
+    Name                = opts.name or "img_node",
+    Image               = opts.image or STYLE.ASSET_SOLID,
+    Position            = to_vec2(resolved, opts.x or 0, opts.y or 0),
+    Size                = to_vec2(resolved, opts.w or 32, opts.h or 32),
+    TouchEnabled        = (opts.touchEnabled == true),
+    SwallowTouchEnabled = (opts.swallowTouch == true),
+  }
+  if opts.color ~= nil then
+    desc.Color = to_color(resolved, opts.color)
+  end
+  if opts.stretchArea ~= nil then
+    desc.StretchArea = to_vec4(resolved, opts.stretchArea)
+  end
+  if opts.anchor ~= nil then
+    desc.Anchor = to_vec2(resolved, opts.anchor.x or 0.5, opts.anchor.y or 0.5)
+  end
+  if opts.visible ~= nil then
+    desc.Visible = opts.visible
+  end
+  if opts.opacity ~= nil then
+    desc.Opacity = opts.opacity
+  end
+  if opts.rotation ~= nil then
+    desc.Rotation = opts.rotation
+  end
+  if opts.zOrder ~= nil then
+    desc.LocalZOrder = opts.zOrder
+  end
+  return world:CreateUnit("EUIImage", desc)
 end
 
 return UiStyle

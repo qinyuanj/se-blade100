@@ -87,8 +87,7 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
   local fleeScore = scores[INTENT.FLEE] or 0.0
   local emergencyFlee = (fleeScore >= 0.75)
     or ((perception.selfAliveBlades or 0) == 0 and fleeScore > 0.0)
-  local invulnerableLocked = perception.selfInvulnerable
-    and ((perception.selfInvulnerableRemain or 0.0) > AiConfig.INVULNERABLE_PRE_ENGAGE_SEC)
+  local invulnerableLocked = perception.invulnerableLocked == true
   local invulnerableForceBreak = invulnerableLocked
     and (curIntent == INTENT.ENGAGE or curIntent == INTENT.HUNT_LEADER)
   local holdExpired = (tNow - (aiState.intentStartTime or 0.0)) >= AiConfig.INTENT_MIN_HOLD_SEC
