@@ -1,10 +1,24 @@
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
-local UiHudView = require("client.hud.ui_hud_view")
+local SessionUiTips = require("client.hud.session_ui_tips")
 
 local HudController = {}
 HudController.__index = HudController
+
+local function emit_disabled_action_tip(host, reason)
+  if not host then
+    return
+  end
+  local tipFn = host.show_action_tip or host.show_tips
+  if not tipFn then
+    return
+  end
+  local msg, dur = SessionUiTips.format_disabled_action_tip(reason)
+  if msg then
+    tipFn(msg, dur)
+  end
+end
 
 function HudController.new(uiHost)
   local self = setmetatable({}, HudController)
@@ -105,10 +119,7 @@ function HudController:on_fx_message(payload)
       and ev.type ~= Protocol.FX_EVENT_TYPE.RED_NAME_ENTER
       and ev.type ~= Protocol.FX_EVENT_TYPE.RED_NAME_SHUTDOWN
     then
-      local msg, dur = UiHudView.FormatFxTip(ev, localId)
-      if not msg and ev.type == "player_hit" and localId ~= nil and tostring(ev.victimId) == tostring(localId) then
-        msg, dur = string.format("受到攻击 -%d 生命", ev.damage or 0), 1.0
-      end
+      local msg, dur = SessionUiTips.format_fx_tip(ev, localId, { includeLocalHitFallback = true })
       if msg then
         showTips(msg, dur)
       end
@@ -128,15 +139,11 @@ function HudController:request_use_held_item(dir)
     return false, "no_held_item"
   end
   if s.state == Config.PLAYER_STATE.DEAD then
-    if self.host.show_tips then
-      self.host.show_tips("阵亡状态无法使用道具", 1.2)
-    end
+    emit_disabled_action_tip(self.host, "dead")
     return false, "dead"
   end
   if s.isStunned or (s.stunRemain or 0.0) > 0.0 then
-    if self.host.show_tips then
-      self.host.show_tips("眩晕中无法释放道具", 1.2)
-    end
+    emit_disabled_action_tip(self.host, "stunned")
     return false, "stunned"
   end
 
@@ -226,11 +233,9 @@ function HudController:request_buy_shop_item(goodsId)
     return false, "unknown_goods"
   end
   if item.disabled then
-    if self.host.show_tips then
-      local msg = item.capped and "已达购买上限，无法重复购买" or "当前状态不可购买"
-      self.host.show_tips(msg, 1.2)
-    end
-    return false, item.capped and "capped" or "disabled"
+    local reason = item.capped and "capped" or "disabled"
+    emit_disabled_action_tip(self.host, reason)
+    return false, reason
   end
 
   if item.category == "respawn" and self.host.send_intent then

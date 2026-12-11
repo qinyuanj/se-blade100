@@ -2,6 +2,7 @@ local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local HudController = require("client.hud.api").HudController
+local SessionUiTips = require("client.hud.api").SessionUiTips
 local ClientInit = require("client.app.api").Bootstrap
 local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
@@ -402,6 +403,27 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(useItemBtn.Disabled)
     useItemBtn.OnClicked:Fire(localPlayer)
     assert.are.equal(1, #sentIntents)
+    assert.are.equal(1, #tips)
+    assert.are.equal("眩晕中无法释放道具", tips[1].msg)
+    assert.are.equal(1.2, tips[1].dur)
+
+    stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.DEAD,
+      bladeLevel = 4,
+      bladeCount = 5,
+      aliveBladeCount = 0,
+      health = 0,
+      maxHealth = 130,
+      heldItem = Config.HELD_ITEM.SNOWBALL,
+      canUseHeldItem = false,
+      caps = {},
+    })
+    services.UserInputService.InputBegan:Fire({ KeyCode = env.Enums.KeyCode.E }, false)
+    assert.are.equal(1, #sentIntents)
+    assert.are.equal(2, #tips)
+    assert.are.equal("阵亡状态无法使用道具", tips[2].msg)
+    assert.are.equal(1.2, tips[2].dur)
 
     stateSignal:Fire({
       kind = "respawn_state",
@@ -430,6 +452,12 @@ describe("blade100 client visual tiers & HUD controller", function()
     btnCharm.OnClicked:Fire(localPlayer)
     assert.are.equal(0, #purchasePanels)
 
+    renderer.views.respawn.ctx.onBuyShopItem(Config.GOODS_ID.PERM_LV)
+    assert.are.equal(0, #purchasePanels)
+    assert.are.equal(3, #tips)
+    assert.are.equal("已达购买上限，无法重复购买", tips[3].msg)
+    assert.are.equal(1.2, tips[3].dur)
+
     btnPermCnt.OnClicked:Fire(localPlayer)
     assert.are.equal(1, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.PERM_CNT, purchasePanels[1].goodsId)
@@ -455,6 +483,11 @@ describe("blade100 client visual tiers & HUD controller", function()
     })
     assert.is_false(byName.mask_respawn.Visible)
     assert.is_true(byName.panel_combatHud.Visible)
+
+    renderer.views.respawn.ctx.onBuyShopItem(Config.GOODS_ID.COIN_RESPAWN)
+    assert.are.equal(4, #tips)
+    assert.are.equal("当前状态不可购买", tips[4].msg)
+    assert.are.equal(1.2, tips[4].dur)
 
     frameSignal:Fire()
     assert.is_true(leaderArrow.Visible)
@@ -576,5 +609,169 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(2, #tipsCaster)
     assert.matches("被冰雪球减速", tipsCaster[2].msg)
     viewCaster:Destroy()
+  end)
+
+  it("SessionUiTips 单一提示真源统一承接战斗特效、掉落物拾取、破冰与四条禁用拦截文案", function()
+    -- 1. 战斗特效播报：文案、持续时长、高优标记、标签与横幅优先级
+    local msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({ type = "blade_reforge", userId = "p1" }, "p1")
+    assert.are.equal("重铸完成：获得 1 把满耐久刀", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("重铸", tag)
+    assert.are.equal(10, prio)
+
+    msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({ type = "leader_bounty", killerId = "p1", rewardId = "blade_speed" }, "p1")
+    assert.are.equal("击杀榜首悬赏！满血满刀 + 转速+30°/s", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("悬赏", tag)
+    assert.are.equal(10, prio)
+
+    msg = SessionUiTips.format_fx_tip({ type = "leader_bounty", killerId = "p1", overflow = true }, "p1")
+    assert.are.equal("击杀榜首悬赏！已满血满刀（属性已满回复）", msg)
+
+    msg, dur, high, tag = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "p1", victimId = "e1" }, "p1")
+    assert.are.equal("击杀对手！", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("击杀", tag)
+
+    msg, _, high, tag = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "p1", victimId = "e1", isMutualKill = true }, "p1")
+    assert.are.equal("同归于尽！击杀对手", msg)
+    assert.is_true(high)
+    assert.are.equal("击杀", tag)
+
+    msg, _, high, tag = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "p1", victimId = "e1", multiKillCount = 3 }, "p1")
+    assert.are.equal("三杀！", msg)
+    assert.is_true(high)
+    assert.are.equal("多杀", tag)
+
+    msg = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "p1", victimId = "e1", suppressMultiKillPresentation = true }, "p1")
+    assert.is_nil(msg)
+
+    msg, _, high, tag = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "e1", victimId = "p1" }, "p1")
+    assert.are.equal("已阵亡！", msg)
+    assert.is_true(high)
+    assert.are.equal("阵亡", tag)
+
+    msg = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "e1", victimId = "p1", isMutualKill = true }, "p1")
+    assert.are.equal("同归于尽！已阵亡", msg)
+
+    msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({ type = "red_name_enter", nickname = "Ace" }, "p1")
+    assert.are.equal("红名降临：Ace 达成5连杀！", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("红名", tag)
+    assert.are.equal(100, prio)
+
+    msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({
+      type = "red_name_shutdown",
+      killerName = "Hunter",
+      victimName = "Ace",
+    }, "p1")
+    assert.are.equal("Hunter终结了红名玩家：Ace，特此嘉奖", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("终结", tag)
+    assert.are.equal(110, prio)
+
+    msg, dur, high, tag = SessionUiTips.format_fx_tip({ type = "keep_respawn_restored", userId = "p1" }, "p1")
+    assert.are.equal("保级复活成功：已恢复局内成长与满血满刀", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("保级", tag)
+
+    msg, dur, high, tag = SessionUiTips.format_fx_tip({ type = "control_applied", targetId = "p1", controlKind = "stun" }, "p1")
+    assert.are.equal("被震撼弹眩晕", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("眩晕", tag)
+
+    msg, dur, high, tag = SessionUiTips.format_fx_tip({ type = "control_applied", targetId = "p1", controlKind = "slow" }, "p1")
+    assert.are.equal("被冰雪球减速", msg)
+    assert.are.equal(1.5, dur)
+    assert.is_false(high)
+    assert.is_nil(tag)
+
+    msg, dur, high = SessionUiTips.format_fx_tip({ type = "blade_break", ownerId = "p1", remainingBlades = 0 }, "p1")
+    assert.are.equal("刀阵全部碎裂，3秒后重铸", msg)
+    assert.are.equal(1.5, dur)
+    assert.is_false(high)
+
+    msg, dur = SessionUiTips.format_fx_tip({ type = "blade_break", ownerId = "p1", remainingBlades = 3 }, "p1")
+    assert.are.equal("碎刀，剩余 3 把", msg)
+    assert.are.equal(1.0, dur)
+
+    msg, dur = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.KEEP }, "p1")
+    assert.are.equal("保级复活：已保留局内成长并恢复满血满刀！", msg)
+    assert.are.equal(1.8, dur)
+
+    msg = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.COIN }, "p1")
+    assert.are.equal("乐园币复活：已重返战场（5秒无敌）！", msg)
+
+    msg = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.FREE }, "p1")
+    assert.are.equal("免费复活：已重返战场（5秒无敌）！", msg)
+
+    msg, dur = SessionUiTips.format_fx_tip({
+      type = "perm_item_purchased",
+      userId = "p1",
+      category = "respawn_charm",
+      newValue = 3,
+    }, "p1")
+    assert.are.equal("购买减时卡成功（3/12），倒计时缩短 5s", msg)
+    assert.are.equal(1.5, dur)
+
+    msg, dur = SessionUiTips.format_fx_tip({
+      type = "perm_item_purchased",
+      userId = "p1",
+      label = "永久刀攻",
+      newValue = 2,
+    }, "p1")
+    assert.are.equal("购买成功：永久刀攻（2/2）", msg)
+    assert.are.equal(1.5, dur)
+
+    msg = SessionUiTips.format_fx_tip({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.FLASHBANG, affected = { "e1" } }, "p1")
+    assert.are.equal("释放震撼弹：命中 1 名敌人（眩晕 3s）", msg)
+
+    msg = SessionUiTips.format_fx_tip({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.TELEPORT }, "p1")
+    assert.are.equal("使用传送符：向前方瞬移", msg)
+
+    -- player_hit 默认不弹纯文本，仅在 includeLocalHitFallback=true 时兜底
+    msg = SessionUiTips.format_fx_tip({ type = "player_hit", victimId = "p1", damage = 14 }, "p1")
+    assert.is_nil(msg)
+    msg, dur = SessionUiTips.format_fx_tip({ type = "player_hit", victimId = "p1", damage = 14 }, "p1", { includeLocalHitFallback = true })
+    assert.are.equal("受到攻击 -14 生命", msg)
+    assert.are.equal(1.0, dur)
+
+    -- 2. 掉落物拾取与满级补偿提示
+    assert.are.equal("拾取强化：刀数+1", SessionUiTips.format_loot_pickup_tip({ rewardKind = "upgrade", rewardId = "blade_count" }))
+    assert.are.equal("拾取道具：冰雪球", SessionUiTips.format_loot_pickup_tip({ rewardKind = "held", rewardId = "Snowball" }))
+    assert.are.equal("拾取道具：震撼弹（替换冰雪球）", SessionUiTips.format_loot_pickup_tip({ rewardKind = "held", rewardId = "Flashbang", replacedHeldItem = "Snowball" }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", SessionUiTips.format_loot_pickup_tip({ overflow = true, healAmount = 30 }))
+
+    -- 3. 破冰掉落与满级补偿提示
+    assert.are.equal("破冰掉落：刀攻耐久+10", SessionUiTips.format_ice_break_tip({ rewardKind = "upgrade", dropType = Config.UPGRADE_TYPE.BLADE_LEVEL }))
+    assert.are.equal("破冰掉落：传送符", SessionUiTips.format_ice_break_tip({ rewardKind = "held", rewardId = "Teleport" }))
+    assert.are.equal("获得道具：恢复药（替换传送符）", SessionUiTips.format_ice_break_tip({ rewardKind = "held", rewardId = "Potion", replacedHeldItem = "Teleport" }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 26 生命", SessionUiTips.format_ice_break_tip({ overflow = true, healAmount = 26 }))
+
+    -- 4. 四条道具与商城交互禁用提示
+    local deadMsg, deadDur = SessionUiTips.format_disabled_action_tip("dead")
+    assert.are.equal("阵亡状态无法使用道具", deadMsg)
+    assert.are.equal(1.2, deadDur)
+
+    local stunMsg, stunDur = SessionUiTips.format_disabled_action_tip("stunned")
+    assert.are.equal("眩晕中无法释放道具", stunMsg)
+    assert.are.equal(1.2, stunDur)
+
+    local capMsg, capDur = SessionUiTips.format_disabled_action_tip("capped")
+    assert.are.equal("已达购买上限，无法重复购买", capMsg)
+    assert.are.equal(1.2, capDur)
+
+    local disMsg, disDur = SessionUiTips.format_disabled_action_tip("disabled")
+    assert.are.equal("当前状态不可购买", disMsg)
+    assert.are.equal(1.2, disDur)
+
+    assert.is_nil(SessionUiTips.format_disabled_action_tip("unknown_reason"))
   end)
 end)

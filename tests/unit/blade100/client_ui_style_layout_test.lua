@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
+local SessionUiTips = require("client.hud.api").SessionUiTips
 
 local function read_text_file(path)
   local fh, err = io.open(path, "rb")
@@ -199,8 +200,8 @@ describe("blade100 client UiStyle", function()
     assert.are.equal(255, S.BORDER_WARM_COLOR.a)
     assert.are.equal("被震撼弹眩晕", UiStyle.CONTROL_TIPS.stun)
     assert.are.equal("被冰雪球减速", UiStyle.CONTROL_TIPS.slow)
-    assert.are.equal("属性已满：修复 1 把刀 + 回复 26 生命", UiStyle.FormatIceBreakTip({ overflow = true, healAmount = 26 }))
-    assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", UiStyle.FormatLootPickupTip({ overflow = true, healAmount = 30 }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 26 生命", SessionUiTips.format_ice_break_tip({ overflow = true, healAmount = 26 }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", SessionUiTips.format_loot_pickup_tip({ overflow = true, healAmount = 30 }))
 
     local expectedFonts = {
       FONT_HERO     = 52,

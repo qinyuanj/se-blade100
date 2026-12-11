@@ -246,14 +246,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     if stateBox.useItemFn then
       stateBox.useItemFn()
     elseif stateBox.hud then
-      local ok, reason = stateBox.hud:request_use_held_item()
-      if not ok then
-        if reason == "dead" then
-          rawShowTips("阵亡状态无法使用道具", 1.2)
-        elseif reason == "stunned" then
-          rawShowTips("眩晕中无法释放道具", 1.2)
-        end
-      end
+      stateBox.hud:request_use_held_item()
     end
   end
 
@@ -272,16 +265,8 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
   end
 
   local function on_buy_shop_item(goodsId)
-    if not stateBox.hud then
-      return
-    end
-    local ok, reason = stateBox.hud:request_buy_shop_item(goodsId)
-    if not ok then
-      if reason == "capped" then
-        rawShowTips("已达购买上限，无法重复购买", 1.2)
-      elseif reason == "disabled" then
-        rawShowTips("当前状态不可购买", 1.2)
-      end
+    if stateBox.hud then
+      stateBox.hud:request_buy_shop_item(goodsId)
     end
   end
 
@@ -450,6 +435,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
     prompt_goods = function(goodsId)
       prompt_goods(e, goodsId)
     end,
+    show_action_tip = rawShowTips,
     update_leader_arrow = function(spec)
       safe_view_call("HudView", hudView.UpdateLeaderArrow, hudView, spec)
     end,
@@ -716,15 +702,7 @@ local function mount_session(opts)
   local gmView = (isStudio and isModular and uiBridge and uiBridge.views and uiBridge.views.gm) or nil
 
   local useItemFn = function(dir)
-    local ok, reason = hud:request_use_held_item(dir)
-    if not ok and isModular then
-      if reason == "dead" then
-        rawShowTips("阵亡状态无法使用道具", 1.2)
-      elseif reason == "stunned" then
-        rawShowTips("眩晕中无法释放道具", 1.2)
-      end
-    end
-    return ok, reason
+    return hud:request_use_held_item(dir)
   end
 
   if uiHost._bind_controller then
