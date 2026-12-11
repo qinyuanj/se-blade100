@@ -254,4 +254,241 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_not_nil(drop2)
     assert.is_near(Config.DROP_GROUND_FALLBACK_Y, drop2.y, 1e-9)
   end)
+
+  it("眩晕期间停留在可拾取的护盾、属性强化与主动道具掉落物上均不触发拾取，眩晕结束后恢复拾取", function()
+    local Protocol = require("common.protocol.api").Protocol
+    local cases = {
+      {
+        label = "shield",
+        rewardKind = "upgrade",
+        rewardId = "shield",
+        rewardType = Config.UPGRADE_TYPE.SHIELD,
+        assertNotPicked = function(rt, host)
+          assert.are.equal(0.0, host:get_character("victim").attrs.B_InvulnerableEnd)
+        end,
+        assertPicked = function(rt, host)
+          assert.is_true(host:get_character("victim").attrs.B_InvulnerableEnd > host.now())
+        end,
+      },
+      {
+        label = "blade_count",
+        rewardKind = "upgrade",
+        rewardId = "blade_count",
+        rewardType = Config.UPGRADE_TYPE.BLADE_COUNT,
+        assertNotPicked = function(rt)
+          assert.are.equal(2, rt:get_player("victim").stats.bladeCount)
+        end,
+        assertPicked = function(rt)
+          assert.are.equal(3, rt:get_player("victim").stats.bladeCount)
+        end,
+      },
+      {
+        label = "held_item",
+        rewardKind = "held",
+        rewardId = Config.HELD_ITEM.SNOWBALL,
+        rewardType = nil,
+        assertNotPicked = function(rt, host)
+          assert.are.equal("", host:get_character("victim").attrs.B_HeldItem)
+        end,
+        assertPicked = function(rt, host)
+          assert.are.equal(Config.HELD_ITEM.SNOWBALL, host:get_character("victim").attrs.B_HeldItem)
+        end,
+      },
+    }
+
+    for idx, tc in ipairs(cases) do
+      local host = FakeHost.new({ start_time = 0.0, seed = 960 + idx })
+      local rt = Runtime.new(host)
+      rt:on_player_join("seed_bot", "Seed")
+      host:tick_frames(rt, 60, 1 / 30)
+      rt:on_player_leave("seed_bot")
+
+      local ice = nil
+      for _, b in pairs(host:get_ice_blocks()) do
+        if b.kind == "normal" then
+          ice = b
+          break
+        end
+      end
+      assert.is_not_nil(ice)
+      local rtIce = rt:get_ice_blocks()[ice.id]
+      rtIce.rewardKind = tc.rewardKind
+      rtIce.rewardId = tc.rewardId
+      rtIce.rewardType = tc.rewardType
+
+      rt:on_player_join("breaker", "Breaker")
+      host:set_player_position("breaker", ice.x - 2.0, ice.y, ice.z)
+      while host:get_ice_blocks()[ice.id] do
+        host:tick_frames(rt, 6, 1 / 30)
+      end
+      rt:on_player_leave("breaker")
+
+      local dropId, drop = next(host:get_world_drops())
+      assert.is_not_nil(drop)
+      assert.are.equal(tc.rewardId, drop.rewardId)
+
+      -- 推进过防瞬吸锁并等待双方出生期结束
+      rt:on_player_join("caster", "Caster")
+      rt:on_player_join("victim", "Victim")
+      host:set_player_position("caster", 160.0, 2.0, 160.0)
+      host:set_player_position("victim", -160.0, 2.0, -160.0)
+      host:set_time(host.now() + 5.5)
+      rt:on_step(Config.FIXED_DT)
+
+      -- 眩晕 victim 后放到已解锁掉落物正上方
+      host:set_player_position("caster", drop.x + 8.0, drop.y, drop.z)
+      host:set_player_position("victim", drop.x, drop.y, drop.z)
+      Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+      local castRes = rt:on_intent("caster", { kind = "UseHeldItem" })
+      assert.is_true(castRes.used)
+      assert.is_true(host:get_character("victim").attrs.B_StunEnd > host.now())
+
+      local fxCountBefore = #host:get_fx_batches()
+      host:tick_frames(rt, 15, 1 / 30)
+
+      assert.is_not_nil(host:get_world_drops()[dropId], "stunned player must not pick up " .. tc.label)
+      tc.assertNotPicked(rt, host)
+      local pickupFxDuringStun = 0
+      local batches = host:get_fx_batches()
+      for bi = fxCountBefore + 1, #batches do
+        for _, ev in ipairs(batches[bi]) do
+          if ev.type == Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP and ev.dropId == dropId then
+            pickupFxDuringStun = pickupFxDuringStun + 1
+          end
+        end
+      end
+      assert.are.equal(0, pickupFxDuringStun)
+
+      -- 眩晕结束后立即拾取成功
+      local fxCountBeforeRecover = #host:get_fx_batches()
+      local remainStun = math.max(0.0, host:get_character("victim").attrs.B_StunEnd - host.now())
+      host:tick_frames(rt, math.ceil(remainStun * 30) + 2, 1 / 30)
+      assert.is_nil(host:get_world_drops()[dropId], "recovered player must pick up " .. tc.label)
+      tc.assertPicked(rt, host)
+      local pickupOwnerAfterRecover = nil
+      batches = host:get_fx_batches()
+      for bi = fxCountBeforeRecover + 1, #batches do
+        for _, ev in ipairs(batches[bi]) do
+          if ev.type == Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP and ev.dropId == dropId then
+            pickupOwnerAfterRecover = ev.userId
+          end
+        end
+      end
+      assert.are.equal("victim", pickupOwnerAfterRecover)
+    end
+  end)
+
+  it("多名蛋仔同处拾取半径内且眩晕蛋仔更近时，跳过眩晕者并按最近距离与字典序由合法未眩晕候选者拾取", function()
+    local Protocol = require("common.protocol.api").Protocol
+
+    local function spawn_unlocked_upgrade_drop(seed)
+      local host = FakeHost.new({ start_time = 0.0, seed = seed })
+      local rt = Runtime.new(host)
+      rt:on_player_join("seed_bot", "Seed")
+      host:tick_frames(rt, 60, 1 / 30)
+      rt:on_player_leave("seed_bot")
+
+      local ice = nil
+      for _, b in pairs(host:get_ice_blocks()) do
+        if b.kind == "normal" then
+          ice = b
+          break
+        end
+      end
+      assert.is_not_nil(ice)
+      local rtIce = rt:get_ice_blocks()[ice.id]
+      rtIce.rewardKind = "upgrade"
+      rtIce.rewardId = "blade_count"
+      rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_COUNT
+
+      rt:on_player_join("breaker", "Breaker")
+      host:set_player_position("breaker", ice.x - 2.0, ice.y, ice.z)
+      while host:get_ice_blocks()[ice.id] do
+        host:tick_frames(rt, 6, 1 / 30)
+      end
+      rt:on_player_leave("breaker")
+
+      local dropId, drop = next(host:get_world_drops())
+      assert.is_not_nil(drop)
+      return host, rt, dropId, drop
+    end
+
+    -- 场景 1：a_stunned 距离 0m 且字典序更小但处于眩晕，b_ready 与 c_ready 同距 1.2m 且未眩晕 -> b_ready 胜出
+    do
+      local host, rt, dropId, drop = spawn_unlocked_upgrade_drop(971)
+      rt:on_player_join("caster", "Caster")
+      rt:on_player_join("a_stunned", "AStunned")
+      rt:on_player_join("b_ready", "BReady")
+      rt:on_player_join("c_ready", "CReady")
+      host:set_player_position("caster", 160.0, 2.0, 160.0)
+      host:set_player_position("a_stunned", -160.0, 2.0, -160.0)
+      host:set_player_position("b_ready", 160.0, 2.0, -160.0)
+      host:set_player_position("c_ready", -160.0, 2.0, 160.0)
+      host:set_time(host.now() + 5.5)
+      rt:on_step(Config.FIXED_DT)
+
+      -- 仅眩晕 a_stunned（b_ready / c_ready 在 30m 之外）
+      host:set_player_position("caster", drop.x + 5.0, drop.y, drop.z)
+      host:set_player_position("a_stunned", drop.x, drop.y, drop.z)
+      Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+      assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
+      assert.is_true(host:get_character("a_stunned").attrs.B_StunEnd > host.now())
+      assert.are.equal(0.0, host:get_character("b_ready").attrs.B_StunEnd)
+      assert.are.equal(0.0, host:get_character("c_ready").attrs.B_StunEnd)
+
+      -- 移走 caster，让 b_ready 与 c_ready 以同距 1.2m 进入拾取半径
+      host:set_player_position("caster", 160.0, 2.0, 160.0)
+      host:set_player_position("b_ready", drop.x + 1.2, drop.y, drop.z)
+      host:set_player_position("c_ready", drop.x - 1.2, drop.y, drop.z)
+
+      local fxCountBefore = #host:get_fx_batches()
+      host:tick_frames(rt, 1, 1 / 30)
+
+      assert.is_nil(host:get_world_drops()[dropId])
+      assert.are.equal(2, rt:get_player("a_stunned").stats.bladeCount)
+      assert.are.equal(3, rt:get_player("b_ready").stats.bladeCount)
+      assert.are.equal(2, rt:get_player("c_ready").stats.bladeCount)
+
+      local pickupOwner = nil
+      local batches = host:get_fx_batches()
+      for bi = fxCountBefore + 1, #batches do
+        for _, ev in ipairs(batches[bi]) do
+          if ev.type == Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP and ev.dropId == dropId then
+            pickupOwner = ev.userId
+          end
+        end
+      end
+      assert.are.equal("b_ready", pickupOwner)
+    end
+
+    -- 场景 2：a_stunned 距离 0m 眩晕，b_far 距 1.5m 未眩晕，c_near 距 0.8m 未眩晕 -> 跳过 a_stunned，由最近的 c_near 胜出
+    do
+      local host, rt, dropId, drop = spawn_unlocked_upgrade_drop(972)
+      rt:on_player_join("caster", "Caster")
+      rt:on_player_join("a_stunned", "AStunned")
+      rt:on_player_join("b_far", "BFar")
+      rt:on_player_join("c_near", "CNear")
+      host:set_player_position("caster", 160.0, 2.0, 160.0)
+      host:set_player_position("a_stunned", -160.0, 2.0, -160.0)
+      host:set_player_position("b_far", 160.0, 2.0, -160.0)
+      host:set_player_position("c_near", -160.0, 2.0, 160.0)
+      host:set_time(host.now() + 5.5)
+      rt:on_step(Config.FIXED_DT)
+
+      host:set_player_position("caster", drop.x + 5.0, drop.y, drop.z)
+      host:set_player_position("a_stunned", drop.x, drop.y, drop.z)
+      Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+      assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
+
+      host:set_player_position("caster", 160.0, 2.0, 160.0)
+      host:set_player_position("b_far", drop.x + 1.5, drop.y, drop.z)
+      host:set_player_position("c_near", drop.x - 0.8, drop.y, drop.z)
+      host:tick_frames(rt, 1, 1 / 30)
+
+      assert.is_nil(host:get_world_drops()[dropId])
+      assert.are.equal(2, rt:get_player("a_stunned").stats.bladeCount)
+      assert.are.equal(2, rt:get_player("b_far").stats.bladeCount)
+      assert.are.equal(3, rt:get_player("c_near").stats.bladeCount)
+    end
+  end)
 end)
