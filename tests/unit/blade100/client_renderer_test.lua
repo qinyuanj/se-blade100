@@ -1079,55 +1079,7 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.is_true(renderer:is_hitstop_active(1.70))
   end)
 
-  it("构造注入 opts.getLeaderState 与 opts.onLeaderArrow 驱动榜首箭头，且仅从 WorldFx 端口解析 localUserId", function()
-    local cHost = make_fake_client_host({
-      start_time = 5.0,
-      local_user_id = "local_p1",
-      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
-      snapshots = {},
-    })
-
-    local fallbackLeader = {
-      userId = "leader_remote",
-      x = 40.0,
-      y = 2.0,
-      z = 0.0,
-      state = Config.PLAYER_STATE.ALIVE,
-    }
-    local arrowSpecs = {}
-    local renderer = BladeRenderer.new(cHost, {
-      getLeaderState = function()
-        return fallbackLeader
-      end,
-      onLeaderArrow = function(spec)
-        arrowSpecs[#arrowSpecs + 1] = spec
-      end,
-    })
-
-    renderer:on_frame()
-    assert.are.equal(1, #arrowSpecs)
-    assert.is_true(arrowSpecs[1].visible)
-    assert.is_near(40.0, arrowSpecs[1].distance, 1e-6)
-
-    fallbackLeader = {
-      userId = "local_p1",
-      x = 0.0,
-      y = 2.0,
-      z = 0.0,
-      state = Config.PLAYER_STATE.ALIVE,
-    }
-    renderer:on_frame()
-    assert.are.equal(2, #arrowSpecs)
-    assert.is_false(arrowSpecs[2].visible)
-
-    local snapLeader = make_alive_snapshot("leader_live", 0.0, 25.0, 0.0)
-    snapLeader.attrs.B_IsLeader = true
-    cHost:set_snapshots({ snapLeader })
-    renderer:on_frame()
-    assert.are.equal(3, #arrowSpecs)
-    assert.is_true(arrowSpecs[3].visible)
-    assert.is_near(25.0, arrowSpecs[3].distance, 1e-6)
-
+  it("仅从 WorldFx 端口解析 localUserId（不回退读取外部挂载的 hud.host.localUserId），且不再感知榜首追踪状态", function()
     local cHostNoUid = make_fake_client_host({ start_time = 2.0, snapshots = {} })
     local r2 = BladeRenderer.new(cHostNoUid)
     r2.hud = { host = { localUserId = "ghost_uid" } }

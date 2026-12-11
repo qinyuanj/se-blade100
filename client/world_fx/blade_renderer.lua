@@ -126,8 +126,6 @@ function BladeRenderer.new(worldFx, opts)
   self.worldFx = worldFx
   self._world = worldFx.world
   self._visuals = worldFx.visuals
-  self._getLeaderState = opts.getLeaderState
-  self._onLeaderArrow = opts.onLeaderArrow
 
   self.fresnelModes = {}
   self.hitFlashes = {}
@@ -142,9 +140,6 @@ function BladeRenderer.new(worldFx, opts)
 
   self._frameId = 0
   self._seenUserFrame = {}
-  self._localPosBuf = { x = 0.0, y = 0.0, z = 0.0 }
-  self._leaderInfoBuf = { userId = nil, x = 0.0, y = 0.0, z = 0.0, state = nil }
-  self._defaultViewParams = {}
 
   return self
 end
@@ -561,53 +556,6 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
   return snapshots
 end
 
-function BladeRenderer:_resolve_leader_info(snapshots)
-  local hudLeader = self._getLeaderState and self._getLeaderState() or nil
-  for i = 1, #snapshots do
-    local snap = snapshots[i]
-    local attrs = snap.attrs
-    if attrs and attrs[ATTR_IS_LEADER] then
-      local buf = self._leaderInfoBuf
-      buf.userId = snap.userId
-      buf.x = snap.x
-      buf.y = snap.y
-      buf.z = snap.z
-      buf.state = attrs[ATTR_STATE]
-      return buf
-    end
-  end
-  return hudLeader
-end
-
-function BladeRenderer:_update_leader_arrow(lx, ly, lz, snapshots)
-  local onLeaderArrow = self._onLeaderArrow
-  if not onLeaderArrow then
-    return
-  end
-  local localPos = nil
-  if lx ~= nil then
-    localPos = self._localPosBuf
-    localPos.x = lx
-    localPos.y = ly or 0.0
-    localPos.z = lz
-  end
-  local leaderInfo = self:_resolve_leader_info(snapshots)
-  local viewParams = nil
-  local getLeaderViewParams = self._world.get_leader_view_params
-  if localPos and leaderInfo and getLeaderViewParams then
-    viewParams = getLeaderViewParams(leaderInfo)
-  end
-  if not viewParams then
-    viewParams = self._defaultViewParams
-    viewParams.localUserId = nil
-  end
-  if not viewParams.localUserId then
-    viewParams.localUserId = self:_get_local_user_id()
-  end
-  local spec = Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
-  onLeaderArrow(spec)
-end
-
 function BladeRenderer:_step_ice_squashes(now)
   local iceSquashes = self.iceSquashes
   if next(iceSquashes) == nil then
@@ -660,7 +608,7 @@ function BladeRenderer:on_frame()
   if stepDropHover then
     stepDropHover(now, lx, lz)
   end
-  self:_update_leader_arrow(lx, ly, lz, snapshots)
+  return snapshots, lx, ly, lz
 end
 
 return BladeRenderer

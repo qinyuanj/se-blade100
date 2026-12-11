@@ -1899,7 +1899,8 @@ local function apply_leader_arrow_layout(self, layout, oldSw, oldSh)
     for k, v in pairs(spec) do
       nextSpec[k] = v
     end
-    local edgeX, edgeY = spec.edgeX, spec.edgeY
+    local edgeX = is_finite_number(spec.rawEdgeX) and spec.rawEdgeX or spec.edgeX
+    local edgeY = is_finite_number(spec.rawEdgeY) and spec.rawEdgeY or spec.edgeY
     if is_finite_number(edgeX) and is_finite_number(edgeY) then
       local refW = (is_finite_number(spec.viewportWidth) and spec.viewportWidth > 0) and spec.viewportWidth or oldSw
       local refH = (is_finite_number(spec.viewportHeight) and spec.viewportHeight > 0) and spec.viewportHeight or oldSh
@@ -1909,7 +1910,13 @@ local function apply_leader_arrow_layout(self, layout, oldSw, oldSh)
       end
       nextSpec.edgeX = edgeX
       nextSpec.edgeY = edgeY
+      nextSpec.rawEdgeX = edgeX
+      nextSpec.rawEdgeY = edgeY
     end
+    nextSpec.clamped = nil
+    nextSpec.clampedX = nil
+    nextSpec.clampedY = nil
+    nextSpec.distY = nil
     nextSpec.viewportWidth = layout.sw
     nextSpec.viewportHeight = layout.sh
     self._lastArrowSpec = nextSpec
@@ -2319,29 +2326,45 @@ local function update_leader_arrow_instance(self, arrowSpec)
     EuiPrimitives.set_font_size(cache, "arrowDistFontSize", nodes.label_leaderArrowDist, scale_font(STYLE.FONT_MICRO, scale))
   end
 
-  local edgeX = arrowSpec.edgeX
-  local edgeY = arrowSpec.edgeY
-  if not is_finite_number(edgeX) or not is_finite_number(edgeY) then
-    local nx = to_finite(arrowSpec.normX, 0)
-    local ny = to_finite(arrowSpec.normY, 0)
-    edgeX = layout.sw * 0.5 + nx * max(1.0, layout.sw * 0.5 - 48 * scale)
-    edgeY = layout.sh * 0.5 + ny * max(1.0, layout.sh * 0.5 - 48 * scale)
+  local cx, cy, distY
+  if arrowSpec.clamped == true
+    and is_finite_number(arrowSpec.clampedX)
+    and is_finite_number(arrowSpec.clampedY)
+  then
+    cx = arrowSpec.clampedX
+    cy = arrowSpec.clampedY
+    if is_finite_number(arrowSpec.distY) then
+      distY = arrowSpec.distY
+    else
+      local distHalfH = 11 * scale
+      distY = max((layout.safeBottom or 0) + distHalfH, cy - 28 * scale)
+    end
+  else
+    local edgeX = arrowSpec.edgeX
+    local edgeY = arrowSpec.edgeY
+    if not is_finite_number(edgeX) or not is_finite_number(edgeY) then
+      local nx = to_finite(arrowSpec.normX, 0)
+      local ny = to_finite(arrowSpec.normY, 0)
+      edgeX = layout.sw * 0.5 + nx * max(1.0, layout.sw * 0.5 - 48 * scale)
+      edgeY = layout.sh * 0.5 + ny * max(1.0, layout.sh * 0.5 - 48 * scale)
+    end
+    local pad = 46 * scale
+    cx, cy = UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
+    local distHalfH = 11 * scale
+    distY = max((layout.safeBottom or 0) + distHalfH, cy - 28 * scale)
   end
 
-  local pad = 46 * scale
-  local cx, cy = UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
   local alpha = arrowSpec.alpha ~= nil and max(0, min(1, to_finite(arrowSpec.alpha, 1.0))) or 1.0
   local angleDeg = to_finite(arrowSpec.screenAngleDeg or arrowSpec.angleDeg, 0)
-  local distMeters = to_round_int(max(0, to_finite(arrowSpec.distance, 0)), 0)
+  local distMeters = is_finite_number(arrowSpec.distMeters)
+    and to_round_int(max(0, arrowSpec.distMeters), 0)
+    or to_round_int(max(0, to_finite(arrowSpec.distance, 0)), 0)
 
   set_visible(cache, "arrowVisible", nodes.img_leaderArrow, true)
   set_opacity(cache, "arrowOpacity", nodes.img_leaderArrow, alpha)
   set_rotation(cache, "arrowRotation", nodes.img_leaderArrow, angleDeg)
   set_position(cache, "arrowPos", nodes.img_leaderArrow, cx, cy, api)
 
-  local distHalfH = 11 * scale
-  local minDistY = (layout.safeBottom or 0) + distHalfH
-  local distY = max(minDistY, cy - 28 * scale)
   set_visible(cache, "arrowDistVisible", nodes.bg_leaderArrowDist, true)
   set_opacity(cache, "arrowDistOpacity", nodes.bg_leaderArrowDist, alpha)
   set_position(cache, "arrowDistPos", nodes.bg_leaderArrowDist, cx, distY, api)

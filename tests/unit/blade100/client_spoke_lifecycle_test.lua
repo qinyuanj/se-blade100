@@ -559,7 +559,8 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       return origArrow(selfView, spec)
     end
 
-    renderer.hud:set_leader_arrow({ visible = true, screenAngleDeg = 45, normX = 0.7, normY = 0.7, alpha = 1.0 })
+    fx.set_time(100.3)
+    fx.frameSignal:Fire()
     assert.are.equal(1, arrowCalls)
     assert.are.equal(0, hudCalls)
   end)

@@ -3,6 +3,7 @@ local GmProtocol = require("common.protocol.api").GmProtocol
 local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local FxPlayer = require("client.world_fx.api").FxPlayer
+local LeaderTracker = require("client.world_fx.api").LeaderTracker
 local HudController = require("client.hud.api").HudController
 local UiHudView = require("client.hud.api").UiHudView
 local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
@@ -707,13 +708,8 @@ local function mount_session(opts)
   local hud = HudController.new(uiHost)
   renderer = BladeRenderer.new(clientHost, {
     hitboxDebug = opts.hitboxDebug == true,
-    getLeaderState = function()
-      return hud:get_leader_state()
-    end,
-    onLeaderArrow = function(spec)
-      hud:set_leader_arrow(spec)
-    end,
   })
+  local leaderTracker = LeaderTracker.new(clientHost)
 
   local rawShowTips = (uiBridge and uiBridge.rawShowTips) or make_show_tips_fn(e)
   local isModular = (uiBridge and uiBridge.mode == "modular") == true
@@ -841,7 +837,7 @@ local function mount_session(opts)
     if fxPlayer and type(now) == "number" then
       fxPlayer:begin_frame(now)
     end
-    renderer:on_frame()
+    local snapshots, lx, ly, lz = renderer:on_frame()
     local dt = nil
     if type(now) == "number" then
       if lastFrameTime ~= nil and now > lastFrameTime then
@@ -853,6 +849,11 @@ local function mount_session(opts)
       uiBridge.sync_frame(now, dt)
     elseif type(now) == "number" then
       hud:step_time(now)
+    end
+    if uiHost.update_leader_arrow then
+      local currentLayout = (uiBridge and uiBridge.views and uiBridge.views.hud and uiBridge.views.hud.layout) or nil
+      local arrowSpec = leaderTracker:compute(hud:get_leader_state(), snapshots, currentLayout, lx, ly, lz)
+      uiHost.update_leader_arrow(arrowSpec)
     end
   end)
   own_session_handle(sessionConnDock, "frame_update", frameConn)
