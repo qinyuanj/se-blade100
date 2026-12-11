@@ -298,6 +298,11 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.is_true(#env.byName.label_gmStatus.Text > 0)
 
     panel:OnAck({ kind = "gm_ack", ok = true, action = "max_all_stats" })
+    assert.are.equal("已执行: 一键满配", env.byName.label_gmStatus.Text)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "reset_stats" })
+    assert.are.equal("已执行: 重置局内成长", env.byName.label_gmStatus.Text)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "upgrade_stat" })
+    assert.are.equal("已执行: 刀具等级+1", env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = false, action = "dummy_action", reason = "no_dummy" })
 
     -- 已移除的旧 AI 动作按钮不存在；清场按钮文案与 ACK 水位高亮同步对齐 GLOSSARY
@@ -327,6 +332,38 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.are.equal(style.TXT_ON_ACCENT_COLOR.r, env.byName.label_gmAiTarget_0.TextColor.r)
     assert.are.equal(style.PARCHMENT_INSET_COLOR.r, env.byName.btn_gmAiTarget_60.Color.r)
     assert.are.equal(style.TXT_INK_COLOR.r, env.byName.label_gmAiTarget_60.TextColor.r)
+
+    assert.is_not_nil(env.byName.row_gm_self_6)
+    assert.is_nil(env.byName.row_gm_self_7)
+    for _, removedId in ipairs({
+      "clear_shield",
+      "apply_stun",
+      "apply_slow",
+      "clear_controls",
+      "break_one_blade",
+      "refill_blades",
+      "damage_self_half",
+    }) do
+      assert.is_nil(env.byName["btn_gmAct_" .. removedId], "已删自身按钮不应被创建: " .. removedId)
+    end
+    for _, expectedSelf in ipairs({
+      { id = "upgrade_lv", label = "刀具等级+1" },
+      { id = "upgrade_cnt", label = "刀数上限+1" },
+      { id = "upgrade_spd", label = "转速+30°" },
+      { id = "upgrade_len", label = "刀长+1.0m" },
+      { id = "upgrade_move", label = "移速+20%" },
+      { id = "upgrade_hp", label = "生命+100%" },
+      { id = "max_all_stats", label = "一键满配" },
+      { id = "reset_stats", label = "重置局内成长" },
+      { id = "apply_shield", label = "无敌+10s" },
+      { id = "break_all_blades", label = "全碎(重铸)" },
+      { id = "kill_self", label = "自杀(测复活)" },
+      { id = "add_kill", label = "击杀+1" },
+    }) do
+      local lblNode = env.byName["label_gmAct_" .. expectedSelf.id]
+      assert.is_not_nil(lblNode, "缺少自身按钮文案节点: " .. expectedSelf.id)
+      assert.are.equal(expectedSelf.label, lblNode.Text)
+    end
     assert.are.equal(0, env.get_find_count())
 
     local oldToggle = btnToggle

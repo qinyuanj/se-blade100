@@ -432,9 +432,33 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.are.equal(item.action, norm.action)
     end
 
-    assert.is_true(tabCounts.self >= 19)
+    assert.are.equal(12, tabCounts.self)
     assert.is_true(tabCounts.items >= 9)
     assert.is_true(tabCounts.range >= 12)
+
+    local actualSelfItems = {}
+    for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
+      if item.tab == "self" then
+        actualSelfItems[#actualSelfItems + 1] = { id = item.id, label = item.label }
+      end
+    end
+    assert.are.same({
+      { id = "upgrade_lv", label = "刀具等级+1" },
+      { id = "upgrade_cnt", label = "刀数上限+1" },
+      { id = "upgrade_spd", label = "转速+30°" },
+      { id = "upgrade_len", label = "刀长+1.0m" },
+      { id = "upgrade_move", label = "移速+20%" },
+      { id = "upgrade_hp", label = "生命+100%" },
+      { id = "max_all_stats", label = "一键满配" },
+      { id = "reset_stats", label = "重置局内成长" },
+      { id = "apply_shield", label = "无敌+10s" },
+      { id = "break_all_blades", label = "全碎(重铸)" },
+      { id = "kill_self", label = "自杀(测复活)" },
+      { id = "add_kill", label = "击杀+1" },
+    }, actualSelfItems)
+
+    assert.are.equal("刀具等级+1", GmProtocol.ACTION_LABELS.upgrade_stat)
+    assert.are.equal("重置局内成长", GmProtocol.ACTION_LABELS.reset_stats)
 
     local okReset, normReset = GmProtocol.validate_command({ action = "reset_sandbox" })
     assert.is_true(okReset)
@@ -443,13 +467,38 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
 
     local expectedActions = {
       "upgrade_stat", "max_all_stats", "reset_stats",
-      "apply_shield", "clear_shield", "apply_stun", "apply_slow", "clear_controls",
-      "break_one_blade", "break_all_blades", "refill_blades", "damage_self_half", "kill_self", "add_kill",
+      "apply_shield", "break_all_blades", "kill_self", "add_kill",
       "give_held_item", "spawn_ice", "spawn_loot_drop", "clear_spawned",
       "spawn_dummy", "dummy_action", "clear_dummies", "reset_sandbox",
     }
     for _, act in ipairs(expectedActions) do
       assert.is_true(seenActions[act] == true, "缺少预期动作: " .. act)
+    end
+
+    for _, removedSelfAction in ipairs({
+      "clear_shield",
+      "apply_stun",
+      "apply_slow",
+      "clear_controls",
+      "break_one_blade",
+      "refill_blades",
+      "damage_self_half",
+    }) do
+      assert.is_nil(GmProtocol.ACTION_LABELS[removedSelfAction], "已删动作不应保留 ACTION_LABELS: " .. removedSelfAction)
+      local okRemoved, reasonRemoved = GmProtocol.validate_command({ action = removedSelfAction })
+      assert.is_false(okRemoved, "已删动作必须被拒绝: " .. removedSelfAction)
+      assert.are.equal("unknown_action", reasonRemoved)
+    end
+    for _, removedConst in ipairs({
+      "CLEAR_SHIELD",
+      "APPLY_STUN",
+      "APPLY_SLOW",
+      "CLEAR_CONTROLS",
+      "BREAK_ONE_BLADE",
+      "REFILL_BLADES",
+      "DAMAGE_SELF_HALF",
+    }) do
+      assert.is_nil(GmProtocol.ACTIONS[removedConst], "已删动作常量不应保留: " .. removedConst)
     end
 
     assert.are.equal("spawn_dummy_batch", GmProtocol.ACTIONS.SPAWN_DUMMY_BATCH)
@@ -906,9 +955,9 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
 
     rt:on_player_join("real_1", "Hero")
     local pReal = rt:get_player("real_1")
-    rt:on_gm_command("real_1", { action = "clear_shield" }, true)
+    pReal.invulnerableEnd = 0.0
     rt:on_gm_command("real_1", { action = "max_all_stats" }, true)
-    rt:on_gm_command("real_1", { action = "clear_shield" }, true)
+    pReal.invulnerableEnd = 0.0
 
     local store = LeaderboardStore.new(host)
     local dummyPlayer = { userId = "__gm_dummy_99", name = "Dummy99", isDummy = true, killCount = 5, respawnCount = 0 }

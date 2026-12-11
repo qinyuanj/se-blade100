@@ -1,6 +1,5 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
-local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
 local GmProtocol = require("common.protocol.api").GmProtocol
 local Rng = require("server.core.api").Rng
@@ -232,7 +231,57 @@ function GmSandbox:step_dummy_patrol(now)
   end
 end
 
-function GmSandbox:_get_gm_spawn_pos(userId, dist)
+local SQRT_HALF = math.sqrt(0.5)
+local DUMMY_SPAWN_ROTATIONS = {
+  { c = 1.0, s = 0.0 },
+  { c = SQRT_HALF, s = SQRT_HALF },
+  { c = SQRT_HALF, s = -SQRT_HALF },
+  { c = 0.0, s = 1.0 },
+  { c = 0.0, s = -1.0 },
+  { c = -SQRT_HALF, s = SQRT_HALF },
+  { c = -SQRT_HALF, s = -SQRT_HALF },
+  { c = -1.0, s = 0.0 },
+}
+
+local function pick_safe_dummy_spawn_xz(px, pz, fx, fz, targetDist)
+  local requiredDist = math.max(0.0, targetDist - 1e-6)
+  local requiredDistSq = requiredDist * requiredDist
+  local bestX, bestZ, bestDistSq = nil, nil, -1.0
+
+  local function try_dir(dx, dz)
+    local cx, cz = Geometry.clamp_to_safe_zone(px + dx * targetDist, pz + dz * targetDist)
+    local d2 = Geometry.xz_distance_sq(px, pz, cx, cz)
+    if d2 >= requiredDistSq then
+      return cx, cz
+    end
+    if bestX == nil or d2 > bestDistSq + 1e-9 then
+      bestX, bestZ, bestDistSq = cx, cz, d2
+    end
+    return nil, nil
+  end
+
+  for _, rot in ipairs(DUMMY_SPAWN_ROTATIONS) do
+    local dx = fx * rot.c - fz * rot.s
+    local dz = fx * rot.s + fz * rot.c
+    local rx, rz = try_dir(dx, dz)
+    if rx ~= nil then
+      return rx, rz
+    end
+  end
+
+  local centerDistSq = px * px + pz * pz
+  if centerDistSq > 1e-8 then
+    local invLen = 1.0 / math.sqrt(centerDistSq)
+    local rx, rz = try_dir(-px * invLen, -pz * invLen)
+    if rx ~= nil then
+      return rx, rz
+    end
+  end
+
+  return bestX, bestZ
+end
+
+function GmSandbox:_get_player_pos_and_forward(userId)
   local px, py, pz, yaw = self.ports.get_player_position(userId)
   local sy = py or Config.SPAWN_DEFAULT_Y
   local fbx, fbz = nil, nil
@@ -242,8 +291,19 @@ function GmSandbox:_get_gm_spawn_pos(userId, dist)
     fbx, fbz = math.cos(yaw), math.sin(yaw)
   end
   local fx, fz = StateMatrix.resolve_horizontal_direction(nil, fbx, fbz)
+  return px or 0.0, sy, pz or 0.0, fx, fz
+end
+
+function GmSandbox:_get_gm_spawn_pos(userId, dist)
+  local px, sy, pz, fx, fz = self:_get_player_pos_and_forward(userId)
   local stepDist = dist or Config.GM_SPAWN_FORWARD_DIST
-  local sx, sz = Geometry.clamp_to_safe_zone((px or 0.0) + fx * stepDist, (pz or 0.0) + fz * stepDist)
+  local sx, sz = Geometry.clamp_to_safe_zone(px + fx * stepDist, pz + fz * stepDist)
+  return sx, sy, sz
+end
+
+function GmSandbox:_get_dummy_spawn_pos(userId, targetDist)
+  local px, sy, pz, fx, fz = self:_get_player_pos_and_forward(userId)
+  local sx, sz = pick_safe_dummy_spawn_xz(px, pz, fx, fz, targetDist)
   return sx, sy, sz
 end
 
@@ -363,12 +423,31 @@ function GmSandbox:create_dummy(preset, sx, sy, sz, now)
   return dummy
 end
 
+local function compute_dummy_outer_radius(preset)
+  if preset == "zero_blade" then
+    return Config.BODY_RADIUS
+  elseif preset == "maxed" then
+    return Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH
+  end
+  return Config.BODY_RADIUS + Config.BASE_BLADE_LENGTH
+end
+
+local function compute_dummy_spawn_distance(preset, playerBodyRadius)
+  local dummyROut = compute_dummy_outer_radius(preset)
+  local bodyRadius = playerBodyRadius or Config.BODY_RADIUS
+  local safeDist = dummyROut + bodyRadius + Config.GM_DUMMY_SPAWN_SAFE_BUFFER
+  return math.max(Config.GM_SPAWN_FORWARD_DIST, safeDist)
+end
+
 function GmSandbox:_gm_spawn_dummy(userId, preset, now)
   if (self.dummyCount or 0) >= Config.GM_MAX_DUMMIES then
     return { ok = false, reason = "dummy_limit_reached" }
   end
 
-  local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
+  local player = self.ports.get_player(userId)
+  local playerBodyRadius = (player and player.stats and player.stats.bodyRadius) or Config.BODY_RADIUS
+  local targetDist = compute_dummy_spawn_distance(preset, playerBodyRadius)
+  local sx, sy, sz = self:_get_dummy_spawn_pos(userId, targetDist)
   local dummy = self:create_dummy(preset, sx, sy, sz, now)
   return { ok = true, dummyId = dummy.userId }
 end
@@ -522,6 +601,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.runStats = copy_stats(nil)
     player.stunEnd = 0.0
     player.slowEnd = 0.0
+    player.invulnerableEnd = 0.0
     local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
     player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
     if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
@@ -537,56 +617,6 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     ports.sync_player(player, now)
     ports.send_hud(player, now)
     return { ok = true }
-  elseif action == "clear_shield" then
-    player.invulnerableEnd = 0.0
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true }
-  elseif action == "apply_stun" then
-    local out = StateMatrix.apply_stun(player, Config.FLASHBANG_DURATION, now)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true, applied = out.applied == true }
-  elseif action == "apply_slow" then
-    local out = StateMatrix.apply_slow(player, Config.SNOWBALL_DURATION, now)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true, applied = out.applied == true }
-  elseif action == "clear_controls" then
-    player.stunEnd = 0.0
-    player.slowEnd = 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true }
-  elseif action == "break_one_blade" then
-    player.blades = player.blades or {}
-    local targetSlot = nil
-    for i = 1, player.stats.bladeCount do
-      if (player.blades[i] or 0) > 0 then
-        targetSlot = i
-        break
-      end
-    end
-    if not targetSlot then
-      return { ok = false, reason = "no_alive_blades" }
-    end
-    player.blades[targetSlot] = 0
-    if Stats.count_alive_blades(player) == 0 and (player.reforgeEnd or 0.0) <= 0.0 then
-      player.reforgeEnd = now + Config.REFORGE_DURATION
-    end
-    local px, _, pz = ports.get_player_position(userId)
-    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.BLADE_BREAK, {
-      ownerId = userId,
-      attackerId = userId,
-      slot = targetSlot - 1,
-      remainingBlades = Stats.count_alive_blades(player),
-      x = px or 0.0,
-      z = pz or 0.0,
-    })
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true }
   elseif action == "break_all_blades" then
     player.blades = player.blades or {}
     for i = 1, player.stats.bladeCount do
@@ -598,19 +628,6 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     ports.sync_player(player, now)
     ports.send_hud(player, now)
     return { ok = true }
-  elseif action == "refill_blades" then
-    Stats.refill_blades(player)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true }
-  elseif action == "damage_self_half" then
-    local dmg = (player.health > 1)
-      and math.min(player.health - 1, math.max(1, math.floor(player.health * 0.5)))
-      or 0
-    local out = StateMatrix.apply_damage(player, dmg, now)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
-    return { ok = true, applied = out.applied == true }
   elseif action == "kill_self" then
     player.invulnerableEnd = 0.0
     ports.kill_player(player, now, fxEvents)
