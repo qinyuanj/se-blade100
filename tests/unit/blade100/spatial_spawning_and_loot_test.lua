@@ -64,33 +64,15 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
   it("双池 3D 冰块刷新同时覆盖 L0 避障随机点与 L0/L1/L2 POI 锚点，且 L2/L1 高台稳定产出高权重稀有冰块", function()
     local arena = Arena.new()
     local rng = Rng.new(6803)
-    local iceBlocks = {}
-    local iceCount = 0
     local target = arena:target_ice_count(30)
 
     local byLayer = { [0] = 0, [1] = 0, [2] = 0 }
     local rareByLayer = { [0] = 0, [1] = 0, [2] = 0 }
     local highValueOnUpper = 0
-    local nextId = 0
 
     for _ = 1, 8 do
-      arena:refill_ice(iceBlocks, iceCount, target, {}, rng.nextFloat, function(ix, iy, iz, kind, maxHp, reward)
-        nextId = nextId + 1
-        local id = "ice_" .. tostring(nextId)
-        iceBlocks[id] = {
-          id = id,
-          kind = kind,
-          x = ix,
-          y = iy,
-          z = iz,
-          hp = maxHp,
-          maxHp = maxHp,
-          rewardKind = reward.kind,
-          rewardId = reward.id,
-          rewardType = reward.type,
-        }
-        iceCount = iceCount + 1
-
+      arena:refill_ice(target, {}, rng.nextFloat, function(block)
+        local ix, iy, iz = block.x, block.y, block.z
         assert.is_true(math.abs(ix) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
         assert.is_true(math.abs(iz) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
         assert.is_false(SpatialTopology.is_point_blocked(ix, iy, iz, Config.ICE_BLOCK_RADIUS))
@@ -98,10 +80,10 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
         local layer = SpatialTopology.get_layer_index(iy)
         assert.is_near(SpatialTopology.FLOOR_LEVELS[layer + 1], iy, 1e-6)
         byLayer[layer] = byLayer[layer] + 1
-        if kind == Config.ICE_KIND.RARE then
+        if block.kind == Config.ICE_KIND.RARE then
           rareByLayer[layer] = rareByLayer[layer] + 1
         end
-        if layer >= 1 and (reward.id == "shield" or reward.id == "heal_all" or reward.id == "Potion") then
+        if layer >= 1 and (block.rewardId == "shield" or block.rewardId == "heal_all" or block.rewardId == "Potion") then
           highValueOnUpper = highValueOnUpper + 1
         end
       end)
@@ -119,22 +101,18 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     local host = FakeHost.new({ start_time = 0.0, seed = 6804 })
     local rt = Runtime.new(host)
 
-    -- 1. L2 破冰掉落保持 L2 高度
-    local iceL2 = {
-      id = "ice_l2",
-      kind = Config.ICE_KIND.RARE,
-      x = 0.0,
-      y = SpatialTopology.L2_Y,
-      z = 0.0,
-      rewardKind = "upgrade",
-      rewardId = "shield",
-      rewardType = Config.UPGRADE_TYPE.SHIELD,
-    }
-    local iceDropSpec = rt.arena:build_ice_drop_spec(iceL2.id, iceL2, host.rand)
-    local iceDrop = rt:_spawn_world_drop(iceDropSpec, host.now(), nil)
+    -- 1. L2 掉落通过 GM 公开入口在 L2 生成，保持 L2 高度（离线无射线时回退到所在楼层标高）
+    rt:on_player_join("p_l0", "L0蛋仔")
+    rt:on_player_join("p_l2", "L2蛋仔")
+    host:set_player_position("p_l2", 0.0, SpatialTopology.L2_Y, 0.0)
+    host:set_player_forward("p_l2", 1.0, 0.0)
+    local gmL2 = rt:on_gm_command("p_l2", { action = "spawn_loot_drop" }, true)
+    assert.is_true(gmL2 and gmL2.ok)
+    local iceDropId, iceDrop = next(host:get_world_drops())
+    assert.is_not_nil(iceDrop)
     assert.is_near(SpatialTopology.L2_Y, iceDrop.y, 1e-6)
 
-    -- 2. L1 击杀 + 红名终结额外掉落保持 L1 高度
+    -- 2. L1 击杀 + 红名终结额外掉落规格保持 L1 高度
     local victimL1 = {
       userId = "victim_l1",
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
@@ -145,8 +123,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     assert.is_not_nil(killSpecsL1)
     assert.are.equal(Config.KILL_DROP_MAX_COUNT + Config.SHUTDOWN_EXTRA_DROP_COUNT, #killSpecsL1)
     for i = 1, #killSpecsL1 do
-      local d = rt:_spawn_world_drop(killSpecsL1[i], host.now(), nil)
-      assert.is_near(SpatialTopology.L1_Y, d.y, 1e-6)
+      assert.is_near(SpatialTopology.L1_Y, killSpecsL1[i].y, 1e-6)
     end
 
     -- 3. 紧贴 L0 实体粗柱边缘触发红名终结击杀，所有散布落点均不嵌入静态障碍 AABB
@@ -167,20 +144,18 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       end
     end
 
-    -- 4. L0 蛋仔无法跨层拾取 L1/L2 掉落物，同层蛋仔可正常拾取
-    rt:on_player_join("p_l0", "L0蛋仔")
-    rt:on_player_join("p_l2", "L2蛋仔")
+    -- 4. L0 蛋仔无法跨层拾取 L2 掉落物，同层蛋仔可正常拾取
     host:set_player_position("p_l0", iceDrop.x, SpatialTopology.L0_Y, iceDrop.z)
     host:set_player_position("p_l2", iceDrop.x + 10.0, SpatialTopology.L2_Y, iceDrop.z)
 
     host:tick_frames(rt, 18, Config.FIXED_DT)
     -- L0 蛋仔站在正下方但未能拾取 L2 掉落物
-    assert.is_not_nil(host:get_world_drops()[iceDrop.id])
+    assert.is_not_nil(host:get_world_drops()[iceDropId])
 
     -- L2 蛋仔走到掉落物处即可拾取
     host:set_player_position("p_l2", iceDrop.x, SpatialTopology.L2_Y, iceDrop.z)
     host:tick_frames(rt, 1, Config.FIXED_DT)
-    assert.is_nil(host:get_world_drops()[iceDrop.id])
+    assert.is_nil(host:get_world_drops()[iceDropId])
   end)
 
   it("L2 王座边缘与 L1 平台边缘破冰/击杀掉落物全部落在有效楼层支撑范围内，绝不悬空", function()

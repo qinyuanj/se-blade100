@@ -69,7 +69,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:on_player_join("shielded", "Shielded")
 
     host:set_time(15.0)
-    rt:_step_status_timers(15.0)
+    rt:on_step(Config.FIXED_DT)
     local pShielded = rt:get_player("shielded")
     pShielded.invulnerableEnd = 25.0
     rt:_sync_player(pShielded, 15.0)
@@ -125,7 +125,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:on_player_join("far", "Far")
 
     host:set_time(25.0)
-    rt:_step_status_timers(25.0)
+    rt:on_step(Config.FIXED_DT)
     rt:get_player("shielded").invulnerableEnd = 35.0
     rt:_sync_player(rt:get_player("shielded"), 25.0)
 
@@ -192,7 +192,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("caster", "Caster")
     host:set_time(5.0)
-    rt:_step_status_timers(5.0)
+    rt:on_step(Config.FIXED_DT)
 
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
@@ -363,7 +363,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:on_player_join("caster", "Caster")
     rt:on_player_join("hero", "Hero")
     host:set_time(host.now() + 5.0)
-    rt:_step_status_timers(host.now())
+    rt:on_step(Config.FIXED_DT)
 
     local pHero = rt:get_player("hero")
     local hChar = host:get_character("hero")
@@ -379,7 +379,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, hChar.controller.walkSpeed)
     assert.is_false(hChar.controller.states.Jumping)
 
-    local rtIce = rt.iceBlocks[rareIce.id]
+    local rtIce = rt:get_ice_blocks()[rareIce.id]
     rtIce.rewardKind = "upgrade"
     rtIce.rewardId = "shield"
     rtIce.rewardType = Config.UPGRADE_TYPE.SHIELD
@@ -678,7 +678,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:spawn_bot_entity("__bot_7", "Bot7", "mid", "chaser", { x = -8.0, y = 3.0, z = 9.5 })
 
     host:set_time(16.0)
-    rt:_step_status_timers(16.0)
+    rt:on_step(Config.FIXED_DT)
 
     host:set_player_position("caster", 2.0, 2.0, 3.0)
     host:set_player_position("enemy_1", 14.5, 2.5, -6.0)
@@ -730,7 +730,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:on_player_join("above_l2", "AboveL2")
 
     host:set_time(36.0)
-    rt:_step_status_timers(36.0)
+    rt:on_step(Config.FIXED_DT)
 
     -- 1. 在 L1 (y=3.6) 释放冰雪球：同层 L1 与 |ΔY|=3.0 命中，L0 (y=0.0, ΔY=3.6) 与 L2 (y=7.2, ΔY=3.6) 不受控
     host:set_player_position("caster", 20.0, SpatialTopology.L1_Y, 0.0)
@@ -775,7 +775,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     rt:on_player_join("p1", "GapRunner")
     host:set_time(16.0)
-    rt:_step_status_timers(16.0)
+    rt:on_step(Config.FIXED_DT)
 
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")

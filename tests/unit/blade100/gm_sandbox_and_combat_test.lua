@@ -454,18 +454,39 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_false(overOrb.ok)
     assert.are.equal("quota_exceeded", overOrb.reason)
 
-    local fxTmp = {}
-    rt:_spawn_world_drop({
-      source = "kill",
-      rewardKind = "upgrade",
-      rewardId = "blade_level",
-      rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL,
-      x = -150.0,
-      y = 2.0,
-      z = -150.0,
-      pickupLockSec = 0.0,
-      victimId = "combat_vic",
-    }, host.now(), fxTmp)
+    -- 通过真实战斗击杀产生 1 枚非 GM 击杀掉落（不占 GM 配额且不被 clear_spawned 清除）
+    rt:on_player_join("combat_vic", "CombatVic")
+    local op = rt:get_player("op")
+    local combatVic = rt:get_player("combat_vic")
+    op.invulnerableEnd = 0.0
+    combatVic.invulnerableEnd = 0.0
+    combatVic.runStats.lv = 1
+    combatVic.blades = {}
+    for b = 1, combatVic.stats.bladeCount do
+      combatVic.blades[b] = 0
+    end
+    combatVic.health = 1
+    local duelX, duelZ = -180.0, -180.0
+    for tryIdx = 0, 20 do
+      local cx = -180.0 + tryIdx * 12.0
+      local cz = -180.0
+      local clear = true
+      for _, ice in pairs(rt:get_ice_blocks()) do
+        if Geometry.xz_distance_sq(cx, cz, ice.x, ice.z) < 100.0 then
+          clear = false
+          break
+        end
+      end
+      if clear then
+        duelX, duelZ = cx, cz
+        break
+      end
+    end
+    local ang = Geometry.base_angle(op.anchor, host.now() + Config.FIXED_DT * 0.5)
+    host:set_player_position("op", duelX, 2.0, duelZ)
+    host:set_player_position("combat_vic", duelX + 2.0 * math.cos(ang), 2.0, duelZ + 2.0 * math.sin(ang))
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, combatVic.state)
     assert.are.equal(Config.GM_MAX_SPAWNED_DROPS + 1, rt:get_world_drop_count())
 
     assert.is_true(rt:on_gm_command("op", { action = "clear_spawned" }, true).ok)

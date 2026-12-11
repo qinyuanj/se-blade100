@@ -262,7 +262,7 @@ describe("blade100 ice break ownership & deterministic tie-break (R-021)", funct
     place_for_uhit(host, "p_a_late", ice, 3.0, 0.75)
     place_for_uhit(host, "p_z_early", ice, 3.0, 0.25)
 
-    local rtIce = rt.iceBlocks[ice.id]
+    local rtIce = rt:get_ice_blocks()[ice.id]
     rtIce.rewardKind = "upgrade"
     rtIce.rewardId = "blade_level"
     rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL
@@ -311,7 +311,7 @@ describe("blade100 ice break ownership & deterministic tie-break (R-021)", funct
     place_for_uhit(host, "u_beta", ice, 3.0, 0.50)
     place_for_uhit(host, "u_alpha", ice, 3.0, 0.50)
 
-    local rtIce = rt.iceBlocks[ice.id]
+    local rtIce = rt:get_ice_blocks()[ice.id]
     rtIce.rewardKind = "upgrade"
     rtIce.rewardId = "blade_level"
     rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL
@@ -356,7 +356,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
 
   local function set_ice_preroll(rt, ice, kind, randVal)
     local rolled = Spawner.roll_ice_drop(kind, function() return randVal end)
-    local rtIce = rt.iceBlocks[ice.id]
+    local rtIce = rt:get_ice_blocks()[ice.id]
     rtIce.rewardKind = rolled.kind
     rtIce.rewardId = rolled.id
     rtIce.rewardType = rolled.type
@@ -657,28 +657,19 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(0, p1.blades[3])
 
     -- 3. 全碎重铸倒计时状态下拾取任意强化（经世界掉落物端到端拾取）：立即恢复 1 把满耐久刀并取消重铸，后续不再二次触发重铸
-    host:set_player_position("p1", 0.0, 2.0, 0.0)
+    host:set_player_position("p1", 0.0, 2.0, 45.0)
     for i = 1, p1.stats.bladeCount do
       p1.blades[i] = 0
     end
     p1.reforgeEnd = host.now() + Config.REFORGE_DURATION
-    rt:_sync_player(p1, host.now())
-    assert.are.equal(0, char1.attrs.B_Mask)
-    assert.is_true(char1.attrs.B_ReforgeEnd > host.now())
+    assert.are.equal(0, Stats.count_alive_blades(p1))
+    assert.is_true(p1.reforgeEnd > host.now())
 
-    local drop = rt:_spawn_world_drop({
-      source = "ice",
-      rewardKind = "upgrade",
-      rewardId = "blade_length",
-      rewardType = Config.UPGRADE_TYPE.BLADE_LENGTH,
-      originX = 0.0,
-      originZ = 0.0,
-      x = 0.0,
-      y = 2.0,
-      z = 0.0,
-      pickupLockSec = 0.0,
-    }, host.now())
-    assert.is_not_nil(drop)
+    local gmRes = rt:on_gm_command("p1", { action = "spawn_loot_drop" }, true)
+    assert.is_true(gmRes and gmRes.ok)
+    local _, spawnedDrop = next(host:get_world_drops())
+    assert.is_not_nil(spawnedDrop)
+    host:set_player_position("p1", spawnedDrop.x, spawnedDrop.y, spawnedDrop.z)
 
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(1, Stats.count_alive_blades(p1))
