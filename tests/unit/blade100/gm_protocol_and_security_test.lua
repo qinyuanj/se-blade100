@@ -434,7 +434,20 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
 
     assert.is_true(tabCounts.self >= 19)
     assert.is_true(tabCounts.items >= 9)
-    assert.is_true(tabCounts.range >= 12)
+    assert.is_true(tabCounts.range >= 10)
+
+    for _, removedId in ipairs({
+      "dummy_shield", "dummy_stun", "dummy_slow",
+      "dummy_break_all", "dummy_refill", "dummy_pull",
+    }) do
+      assert.is_nil(seenIds[removedId], "已移除假人微操不应出现在 PANEL_ITEMS: " .. removedId)
+    end
+    for _, keptId in ipairs({
+      "spawn_dummy_zero", "spawn_dummy_normal", "spawn_dummy_maxed",
+      "clear_dummies", "dummy_patrol", "dummy_leader",
+    }) do
+      assert.is_true(seenIds[keptId] == true, "缺少保留的靶场假人按钮: " .. keptId)
+    end
 
     local okReset, normReset = GmProtocol.validate_command({ action = "reset_sandbox" })
     assert.is_true(okReset)
@@ -452,32 +465,36 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.is_true(seenActions[act] == true, "缺少预期动作: " .. act)
     end
 
-    assert.are.equal("spawn_dummy_batch", GmProtocol.ACTIONS.SPAWN_DUMMY_BATCH)
-    local okBatch, normBatch = GmProtocol.validate_command({
-      action = "spawn_dummy_batch",
-      preset = "mixed",
-      count = 30,
-    })
-    assert.is_true(okBatch)
-    assert.are.equal("spawn_dummy_batch", normBatch.action)
-    assert.are.equal("mixed", normBatch.preset)
-    assert.are.equal(30, normBatch.count)
+    assert.is_nil(GmProtocol.ACTIONS.SPAWN_DUMMY_BATCH)
+    assert.is_nil(GmProtocol.ACTION_LABELS.spawn_dummy_batch)
 
-    for _, badBatch in ipairs({
-      { action = "spawn_dummy_batch", preset = "normal" },
-      { action = "spawn_dummy_batch", count = 10 },
-      { action = "spawn_dummy_batch", preset = "boss", count = 10 },
-      { action = "spawn_dummy_batch", preset = "normal", count = 0 },
-      { action = "spawn_dummy_batch", preset = "normal", count = Config.GM_BATCH_MAX + 1 },
-      { action = "spawn_dummy_batch", preset = "normal", count = 1.5 },
-      { action = "spawn_dummy_batch", preset = "normal", count = "10" },
-      { action = "spawn_dummy_batch", preset = "normal", count = 10, extra = 1 },
-      { action = "spawn_dummy_batch", preset = "normal", count = 10, op = "break_all" },
+    for _, removedCfgKey in ipairs({
+      "GM_BATCH_MIN", "GM_BATCH_MAX", "GM_BATCH_STEP",
+      "GM_BATCH_PRESET_ORDER", "GM_BATCH_PRESET_LABELS", "GM_BATCH_MIX",
+      "GM_BATCH_CELL_JITTER", "GM_BATCH_PLAYER_MIN_DIST",
+      "GM_BATCH_DUMMY_MIN_DIST_TIERS", "GM_BATCH_EXCLUDE_LEVEL", "GM_BATCH_EXCLUDE_PAD",
     }) do
-      local ok, reason = GmProtocol.validate_command(badBatch)
-      assert.is_false(ok)
-      assert.are.equal("invalid_arg", reason)
+      assert.is_nil(Config[removedCfgKey], "已移除批量假人配置项不应保留: " .. removedCfgKey)
     end
+
+    for _, legacyBatch in ipairs({
+      { action = "spawn_dummy_batch", preset = "normal", count = 10 },
+      { action = "spawn_dummy_batch", preset = "mixed", count = 30 },
+      { action = "spawn_dummy_batch" },
+    }) do
+      local ok, reason = GmProtocol.validate_command(legacyBatch)
+      assert.is_false(ok)
+      assert.are.equal("unknown_action", reason)
+    end
+
+    local ack = GmProtocol.build_ack(true, "spawn_dummy", nil, {
+      spawned = 10,
+      requested = 10,
+      target = 60,
+    })
+    assert.is_nil(ack.spawned)
+    assert.is_nil(ack.requested)
+    assert.are.equal(60, ack.target)
 
     assert.are.equal("ai_set_enabled", GmProtocol.ACTIONS.AI_SET_ENABLED)
     assert.are.equal("ai_set_target", GmProtocol.ACTIONS.AI_SET_TARGET)
@@ -566,11 +583,24 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       { action = "spawn_dummy", preset = "mixed" },
       { action = "dummy_action" },
       { action = "dummy_action", op = "nuke" },
+      { action = "dummy_action", op = "shield" },
+      { action = "dummy_action", op = "stun" },
+      { action = "dummy_action", op = "slow" },
+      { action = "dummy_action", op = "break_all" },
+      { action = "dummy_action", op = "refill" },
+      { action = "dummy_action", op = "pull" },
     }
     for _, badCmd in ipairs(badEnumCases) do
       local ok, reason = GmProtocol.validate_command(badCmd)
       assert.is_false(ok)
       assert.are.equal("invalid_arg", reason)
+    end
+
+    for _, keptOp in ipairs({ "toggle_patrol", "make_leader" }) do
+      local ok, norm = GmProtocol.validate_command({ action = "dummy_action", op = keptOp })
+      assert.is_true(ok)
+      assert.are.equal("dummy_action", norm.action)
+      assert.are.equal(keptOp, norm.op)
     end
 
     local okClearItem, normClearItem = GmProtocol.validate_command({ action = "give_held_item", itemId = "" })

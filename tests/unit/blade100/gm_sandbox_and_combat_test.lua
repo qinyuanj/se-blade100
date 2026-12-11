@@ -2,6 +2,7 @@ local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
+local GmSandbox = require("server.devtools.gm.api").GmSandbox
 
 local function count_map(tbl)
   local n = 0
@@ -331,13 +332,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.same({ 10, 0 }, dNorm.blades)
     assert.are.equal(1, dNormChar.attrs.B_Mask)
 
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "break_all" }, true).ok)
-    assert.same({ 0, 0 }, dNorm.blades)
-    assert.is_near(host.now() + 3.0, dNorm.reforgeEnd, 1e-6)
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "refill" }, true).ok)
-    assert.same({ 10, 10 }, dNorm.blades)
-    assert.are.equal(0.0, dNorm.reforgeEnd)
-
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
 
     assert.is_true(rt:on_gm_command("op", { action = "max_all_stats" }, true).ok)
@@ -378,12 +372,12 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(1, rt:get_player_count())
   end)
 
-  it("假人巡逻、pull/控制动作、无假人返回 no_dummy，以及 12 假人 / 24 冰封 / 16 灵魂球资源上限", function()
+  it("假人巡逻、设榜首、无假人返回 no_dummy，以及假人/冰块/掉落资源上限", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 605 })
     local rt = Runtime.new(host)
     rt:on_player_join("op", "Operator")
 
-    local noDummyRes = rt:on_gm_command("op", { action = "dummy_action", op = "pull" }, true)
+    local noDummyRes = rt:on_gm_command("op", { action = "dummy_action", op = "toggle_patrol" }, true)
     assert.is_false(noDummyRes.ok)
     assert.are.equal("no_dummy", noDummyRes.reason)
 
@@ -401,26 +395,16 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(math.abs(px1 - dPlayer.patrolOrigin.x) <= Config.GM_DUMMY_PATROL_RADIUS + 1e-4)
     assert.is_near(3.5, py1, 1e-6)
 
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "stun" }, true).ok)
-    local pxStun, _, pzStun = host.get_player_position(dUid)
+    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "toggle_patrol" }, true).ok)
+    assert.is_false(dPlayer.patrolEnabled)
+    local stopX, _, stopZ = host.get_player_position(dUid)
     host:tick_frames(rt, 10, 1 / 30)
-    local pxAfterStun, _, pzAfterStun = host.get_player_position(dUid)
-    assert.is_near(pxStun, pxAfterStun, 1e-6)
-    assert.is_near(pzStun, pzAfterStun, 1e-6)
+    local afterStopX, _, afterStopZ = host.get_player_position(dUid)
+    assert.is_near(stopX, afterStopX, 1e-6)
+    assert.is_near(stopZ, afterStopZ, 1e-6)
 
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "slow" }, true).ok)
-    assert.is_true(dPlayer.slowEnd > host.now())
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "shield" }, true).ok)
-    assert.is_true(dPlayer.invulnerableEnd > host.now())
-    assert.are.equal(0.0, dPlayer.stunEnd)
-    assert.are.equal(0.0, dPlayer.slowEnd)
-
-    host:set_player_position("op", -30.0, 2.0, 20.0)
-    host:set_player_forward("op", 0.0, 1.0)
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "pull" }, true).ok)
-    local pullX, _, pullZ = host.get_player_position(dUid)
-    assert.is_near(-30.0, pullX, 1e-6)
-    assert.is_near(25.0, pullZ, 1e-6)
+    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "make_leader" }, true).ok)
+    assert.is_true((dPlayer.killCount or 0) >= Config.LEADER_MIN_KILLS)
 
     for _ = 2, Config.GM_MAX_DUMMIES do
       assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "zero_blade" }, true).ok)
@@ -559,131 +543,46 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
   end)
 end)
 
-describe("blade100 GM 批量撒点（BatchSpawn）", function()
-  local function collect_dummy_positions(rt)
-    local list = {}
-    for uid, p in pairs(rt.players) do
-      if p.isDummy then
-        local x, _, z = rt.host.get_player_position(uid)
-        list[#list + 1] = { x = x, z = z, player = p }
-      end
-    end
-    table.sort(list, function(a, b)
-      if a.x == b.x then
-        return a.z < b.z
-      end
-      return a.x < b.x
-    end)
-    return list
-  end
+describe("blade100 GM 靶场假人收敛与刷冰贴地", function()
+  it("彻底移除批量铺假人接口与 6 个冗余假人微操，旧载荷分别返回 unknown_action / invalid_arg", function()
+    assert.is_nil(GmSandbox.build_presets)
+    assert.is_nil(GmSandbox.build_grid)
+    assert.is_nil(GmSandbox.place)
 
-  local function min_pairwise_dist(list)
-    local minD = math.huge
-    for i = 1, #list do
-      for j = i + 1, #list do
-        local d = math.sqrt(Geometry.xz_distance_sq(list[i].x, list[i].z, list[j].x, list[j].z))
-        if d < minD then
-          minD = d
-        end
-      end
-    end
-    return minD
-  end
-
-  it("数量/安全区/间距/幂等/上限与同 tick 确定性", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 701 })
     local rt = Runtime.new(host)
-    rt:on_player_join("p1", "Tester")
-    host:set_player_position("p1", 0.0, 2.0, 0.0)
+    rt:on_player_join("op", "Operator")
+    host:set_player_position("op", 0.0, 2.0, 0.0)
 
-    local res = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "normal", count = 10 }, true)
-    assert.is_true(res.ok)
-    assert.are.equal(10, res.spawned)
-    assert.are.equal(10, res.requested)
-    assert.are.equal(10, rt:get_dummy_count())
+    local batchRes = rt:on_gm_command("op", { action = "spawn_dummy_batch", preset = "normal", count = 10 }, true)
+    assert.is_false(batchRes.ok)
+    assert.are.equal("unknown_action", batchRes.reason)
+    assert.are.equal(0, rt:get_dummy_count())
 
-    local positions = collect_dummy_positions(rt)
-    assert.are.equal(10, #positions)
-    for _, pos in ipairs(positions) do
-      assert.is_true(math.abs(pos.x) <= Config.SAFE_HALF_EXTENT + 1e-6)
-      assert.is_true(math.abs(pos.z) <= Config.SAFE_HALF_EXTENT + 1e-6)
-      local d = math.sqrt(Geometry.xz_distance_sq(pos.x, pos.z, 0.0, 0.0))
-      assert.is_true(d >= Config.GM_BATCH_PLAYER_MIN_DIST - 1e-6)
+    local uiMessages = host:get_ui_messages()
+    local lastMsg = uiMessages[#uiMessages]
+    assert.is_not_nil(lastMsg)
+    assert.are.equal("op", lastMsg.target)
+    local lastAck = lastMsg.payload
+    assert.is_not_nil(lastAck)
+    assert.is_false(lastAck.ok)
+    assert.are.equal("unknown_action", lastAck.reason)
+    assert.is_nil(lastAck.spawned)
+    assert.is_nil(lastAck.requested)
+
+    assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
+    assert.are.equal(1, rt:get_dummy_count())
+
+    for _, removedOp in ipairs({ "shield", "stun", "slow", "break_all", "refill", "pull" }) do
+      local opRes = rt:on_gm_command("op", { action = "dummy_action", op = removedOp }, true)
+      assert.is_false(opRes.ok, "已移除微操必须被拒绝: " .. removedOp)
+      assert.are.equal("invalid_arg", opRes.reason)
     end
-    assert.is_true(min_pairwise_dist(positions) >= Config.GM_BATCH_DUMMY_MIN_DIST_TIERS[1] - 1e-6)
 
-    local again = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "normal", count = 10 }, true)
-    assert.is_true(again.ok)
-    local positionsAgain = collect_dummy_positions(rt)
-    assert.are.equal(#positions, #positionsAgain)
-    for i = 1, #positions do
-      assert.is_near(positions[i].x, positionsAgain[i].x, 1e-9)
-      assert.is_near(positions[i].z, positionsAgain[i].z, 1e-9)
-    end
-
-    local res2 = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "normal", count = 5 }, true)
-    assert.is_true(res2.ok)
-    assert.are.equal(5, res2.spawned)
-    assert.are.equal(5, rt:get_dummy_count())
-
-    local resMax = rt:on_gm_command("p1", {
-      action = "spawn_dummy_batch",
-      preset = "zero_blade",
-      count = Config.GM_BATCH_MAX,
-    }, true)
-    assert.is_true(resMax.ok)
-    assert.are.equal(Config.GM_BATCH_MAX, resMax.spawned)
-    assert.are.equal(Config.GM_MAX_DUMMIES, rt:get_dummy_count())
-
-    local over = rt:on_gm_command("p1", { action = "spawn_dummy", preset = "normal" }, true)
-    assert.is_false(over.ok)
-    assert.are.equal("dummy_limit_reached", over.reason)
-  end)
-
-  it("混合档构成：普通 60% / 木桩 20% / 满配 20%", function()
-    local host = FakeHost.new({ start_time = 30.0, seed = 702 })
-    local rt = Runtime.new(host)
-    rt:on_player_join("p1", "Tester")
-
-    local res = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "mixed", count = 10 }, true)
-    assert.is_true(res.ok)
-    assert.are.equal(10, res.spawned)
-
-    local counts = { zero_blade = 0, normal = 0, maxed = 0 }
-    for _, p in pairs(rt.players) do
-      if p.isDummy then
-        if p.disableReforge then
-          counts.zero_blade = counts.zero_blade + 1
-        elseif p.stats.bladeLevel == Config.MAX_LEVEL then
-          counts.maxed = counts.maxed + 1
-        else
-          counts.normal = counts.normal + 1
-        end
-      end
-    end
-    assert.are.equal(6, counts.normal)
-    assert.are.equal(2, counts.zero_blade)
-    assert.are.equal(2, counts.maxed)
-  end)
-
-  it("满配批量：后铺假人必须避开已铺满配刀阵覆盖圈（刀长 + 1m）", function()
-    local host = FakeHost.new({ start_time = 40.0, seed = 703 })
-    local rt = Runtime.new(host)
-    rt:on_player_join("p1", "Tester")
-
-    local res = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "maxed", count = 10 }, true)
-    assert.is_true(res.ok)
-    assert.are.equal(10, res.spawned)
-
-    local positions = collect_dummy_positions(rt)
-    local minZoneDist = math.huge
-    for _, p in pairs(rt.players) do
-      if p.isDummy then
-        minZoneDist = math.min(minZoneDist, (p.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD)
-      end
-    end
-    assert.is_true(minZoneDist < math.huge)
-    assert.is_true(min_pairwise_dist(positions) >= minZoneDist - 1e-6)
+    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "toggle_patrol" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "make_leader" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+    assert.are.equal(0, rt:get_dummy_count())
   end)
 
   it("GM 刷冰通过静态射线吸附楼面并在无射线时回退 L0 标高，避免空中刷冰浮空", function()

@@ -330,24 +330,18 @@ local function assert_gm_internal_geometry(fx, tag)
   }
   assert_row_children_packed(fx.byName.panel_gmTabs, tabNodes, tag .. " tabBar")
 
-  -- range 页签批量预设行、步进行、快捷数量行、AI 水位行与双列动作行均不溢出且零重叠
-  local presetBtns = {}
-  for _, key in ipairs(Config.GM_BATCH_PRESET_ORDER) do
-    presetBtns[#presetBtns + 1] = fx.byName["btn_gmBatchPreset_" .. key]
+  -- 已移除的批量铺假人 3 行控件节点全部不再创建
+  for _, removedName in ipairs({
+    "row_gm_batchPresets", "row_gm_batchStep", "row_gm_batchShortcuts",
+    "btn_gmBatchPreset_zero_blade", "btn_gmBatchPreset_normal",
+    "btn_gmBatchPreset_maxed", "btn_gmBatchPreset_mixed",
+    "btn_gmBatchMinus", "label_gmBatchCount", "btn_gmBatchPlus", "btn_gmBatchSpawn",
+    "btn_gmBatchCount_10", "btn_gmBatchCount_30", "btn_gmBatchCount_50", "btn_gmBatchCount_100",
+  }) do
+    assert.is_nil(fx.byName[removedName], tag .. " removed batch node: " .. removedName)
   end
-  assert_row_children_packed(fx.byName.row_gm_batchPresets, presetBtns, tag .. " batchPresets")
-  assert_row_children_packed(fx.byName.row_gm_batchStep, {
-    fx.byName.btn_gmBatchMinus,
-    fx.byName.label_gmBatchCount,
-    fx.byName.btn_gmBatchPlus,
-    fx.byName.btn_gmBatchSpawn,
-  }, tag .. " batchStep")
-  assert_row_children_packed(fx.byName.row_gm_batchShortcuts, {
-    fx.byName.btn_gmBatchCount_10,
-    fx.byName.btn_gmBatchCount_30,
-    fx.byName.btn_gmBatchCount_50,
-    fx.byName.btn_gmBatchCount_100,
-  }, tag .. " batchShortcuts")
+
+  -- range 页签 AI 水位行与双列动作行均不溢出且零重叠
   assert_row_children_packed(fx.byName.row_gm_aiTargets, {
     fx.byName.btn_gmAiTarget_0,
     fx.byName.btn_gmAiTarget_15,
@@ -357,6 +351,8 @@ local function assert_gm_internal_geometry(fx, tag)
   }, tag .. " aiTargets")
   local firstRow = fx.byName.row_gm_self_1
   assert_row_children_packed(firstRow, firstRow.children, tag .. " actionRow1")
+  local rangeRow1 = fx.byName.row_gm_range_1
+  assert_row_children_packed(rangeRow1, rangeRow1.children, tag .. " rangeRow1")
 end
 
 describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重排 (#57)", function()
@@ -506,18 +502,16 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     end
   end)
 
-  it("D. 展开并切至 range 页签修改批量假人/AI 水位与状态后连续缩放：零新建/销毁/查找，全部调试态完整保留且几何同步更新", function()
+  it("D. 展开并切至 range 页签修改 AI 水位与状态后连续缩放：零新建/销毁/查找，全部调试态完整保留且几何同步更新", function()
     local fx = make_relayout_env({ sw = 1922, sh = 1080, isStudio = true })
     local rt = ClientInit.Init({ env = fx.env, isStudio = true })
     local gm = rt.views.gm
+    assert.is_nil(gm._batchPreset)
+    assert.is_nil(gm._batchCount)
 
-    -- 展开抽屉并切换至 range 页签，修改批量参数、AI 水位并注入状态与 Ack
+    -- 展开抽屉并切换至 range 页签，修改 AI 水位并注入状态与 Ack
     fx.byName.btn_gmToggle.OnClicked:Fire("p1")
     fx.byName.btn_gmTab_range.OnClicked:Fire("p1")
-    fx.byName.btn_gmBatchPreset_maxed.OnClicked:Fire("p1")
-    fx.byName.btn_gmBatchCount_50.OnClicked:Fire("p1")
-    fx.byName.btn_gmBatchPlus.OnClicked:Fire("p1")
-    local expectedBatchCount = 50 + Config.GM_BATCH_STEP
     fx.byName.btn_gmAiTarget_60.OnClicked:Fire("p1")
 
     gm:UpdateState({
@@ -533,7 +527,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     local origDrawerY = fx.byName.panel_gmDrawer.Position.y
     local origStatusTxt = fx.byName.label_gmStatus.Text
     assert.are.equal("AI目标水位: 60", origStatusTxt)
-    assert.are.equal(tostring(expectedBatchCount), fx.byName.label_gmBatchCount.Text)
 
     fx.reset_create_count()
     fx.reset_find_count()
@@ -565,7 +558,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.is_true(fx.byName.list_gmActions_range.Visible)
     assert.is_false(fx.byName.list_gmActions_self.Visible)
     assert.is_true(fx.byName.bar_gmTabAccent_range.Visible)
-    assert.are.equal(tostring(expectedBatchCount), fx.byName.label_gmBatchCount.Text)
     assert.are.equal(origStatusTxt, fx.byName.label_gmStatus.Text)
 
     -- 几何确实同步到最终画幅 1440x1080（区别于初始 1922x1080）
@@ -577,14 +569,13 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.is_near(finalLayout.gm.toggleCenter.y, fx.byName.btn_gmToggle.Position.y, 1e-2)
     assert_gm_internal_geometry(fx, "after resize 1440x1080")
 
-    -- 缩放后点击“批量铺”仍沿用保留的 preset="maxed" 与 count
+    -- 缩放后点击靶场单靶动作按钮仍正常派发并通过白名单校验
     local sentBefore = #fx.gmEventsSent
-    fx.byName.btn_gmBatchSpawn.OnClicked:Fire("p1")
+    fx.byName.btn_gmAct_dummy_patrol.OnClicked:Fire("p1")
     assert.are.equal(sentBefore + 1, #fx.gmEventsSent)
     local lastCmd = fx.gmEventsSent[#fx.gmEventsSent]
-    assert.are.equal("spawn_dummy_batch", lastCmd.action)
-    assert.are.equal("maxed", lastCmd.preset)
-    assert.are.equal(expectedBatchCount, lastCmd.count)
+    assert.are.equal("dummy_action", lastCmd.action)
+    assert.are.equal("toggle_patrol", lastCmd.op)
     assert.is_true(GmProtocol.validate_command(lastCmd))
 
     -- 收起后再次运行期缩放（并验证直接传 (sw, sh) 调用 ApplyLayout）：保持收起态且开关同步到新安全区
