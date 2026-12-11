@@ -774,4 +774,161 @@ describe("blade100 client visual tiers & HUD controller", function()
 
     assert.is_nil(SessionUiTips.format_disabled_action_tip("unknown_reason"))
   end)
+
+  it("深 Session UI 窄端口：唯一持有本局状态/实时倒计时/0.1s 脏检查/刀数掩码/互斥抑制与命令分发", function()
+    local stateEvents = {}
+    local fxEvents = {}
+    local commands = {}
+
+    local hud = HudController.new({
+      localUserId = nil,
+      on_state_change = function(snapshot, dirty)
+        stateEvents[#stateEvents + 1] = {
+          snapshot = snapshot,
+          dirty = dirty,
+        }
+      end,
+      on_fx = function(ev, localId, now)
+        fxEvents[#fxEvents + 1] = { ev = ev, localId = localId, now = now }
+      end,
+      on_command = function(cmd)
+        commands[#commands + 1] = cmd
+      end,
+    })
+
+    -- 1. 服务端 hud_stats 进入并携带实时 B_Mask 与时间戳
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 4,
+      bladeCount = 5,
+      aliveBladeCount = 5,
+      health = 100,
+      maxHealth = 120,
+      invulnerableRemain = 0.0,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+      heldItem = Config.HELD_ITEM.SNOWBALL,
+      canUseHeldItem = true,
+      caps = {},
+    }, { [Config.ATTRS.MASK] = 31 }, 100.0)
+
+    assert.are.equal(1, #stateEvents)
+    assert.is_true(stateEvents[1].dirty.hud)
+    assert.is_true(stateEvents[1].dirty.hudStatsChanged)
+    assert.are.equal(31, stateEvents[1].snapshot.bladeMask)
+    assert.are.equal(100.0, stateEvents[1].snapshot.now)
+    assert.is_false(stateEvents[1].snapshot.combatHudSuppressed)
+
+    -- 2. step_frame 传入实时 B_*End + 延迟解析 localUserId：按 0.1s 刻度同步且不重复扣时
+    local liveAttrs = {
+      [Config.ATTRS.MASK] = 31,
+      [Config.ATTRS.INVULNERABLE_END] = 104.5,
+      [Config.ATTRS.STUN_END] = 102.0,
+      [Config.ATTRS.SLOW_END] = 106.0,
+      [Config.ATTRS.REFORGE_END] = 0.0,
+    }
+    hud:step_frame(100.0, nil, liveAttrs, "p1")
+    assert.are.equal(2, #stateEvents)
+    assert.is_true(stateEvents[2].dirty.localUserId)
+    assert.is_true(stateEvents[2].dirty.hud)
+    assert.are.equal("p1", stateEvents[2].snapshot.localUserId)
+    assert.is_near(4.5, stateEvents[2].snapshot.hudStats.invulnerableRemain, 1e-6)
+    assert.is_near(2.0, stateEvents[2].snapshot.hudStats.stunRemain, 1e-6)
+    assert.is_true(stateEvents[2].snapshot.hudStats.isStunned)
+    assert.is_false(stateEvents[2].snapshot.hudStats.canUseHeldItem)
+
+    -- 同一 0.1s 刻度桶内推进（4.5 -> 4.48，刻度仍为 45）：零脏通知且不额外双重扣时
+    hud:step_frame(100.02, 0.02, liveAttrs, "p1")
+    assert.are.equal(2, #stateEvents)
+    assert.is_near(4.48, hud:get_hud_state().invulnerableRemain, 1e-6)
+    assert.is_near(1.98, hud:get_hud_state().stunRemain, 1e-6)
+
+    -- 跨 0.1s 刻度（100.12 -> 4.38，刻度 44）：触发 1 次 HUD 脏通知
+    hud:step_frame(100.12, 0.10, liveAttrs, "p1")
+    assert.are.equal(3, #stateEvents)
+    assert.is_true(stateEvents[3].dirty.hud)
+    assert.is_nil(stateEvents[3].dirty.hudStatsChanged)
+
+    -- 仅 B_Mask 变化（31 -> 21）：立刻触发 1 次 HUD 脏通知
+    liveAttrs[Config.ATTRS.MASK] = 21
+    hud:step_frame(100.13, 0.01, liveAttrs, "p1")
+    assert.are.equal(4, #stateEvents)
+    assert.are.equal(21, stateEvents[4].snapshot.bladeMask)
+
+    -- 眩晕状态下请求使用道具：经 on_command 下发禁用提示且不发意图
+    local okStun, reasonStun = hud:request_use_held_item()
+    assert.is_false(okStun)
+    assert.are.equal("stunned", reasonStun)
+    assert.are.equal(1, #commands)
+    assert.are.equal("show_action_tip", commands[1].kind)
+    assert.are.equal("眩晕中无法释放道具", commands[1].msg)
+
+    -- 眩晕结束（102.5）后可正常施放道具并经 on_command 发 send_intent
+    hud:step_frame(102.5, 2.37, liveAttrs, "p1")
+    assert.is_false(hud:get_hud_state().isStunned)
+    local okCast = hud:request_use_held_item({ x = 1, z = 0 })
+    assert.is_true(okCast)
+    assert.are.equal(2, #commands)
+    assert.are.equal("send_intent", commands[2].kind)
+    assert.are.equal(Config.INTENT_KIND.USE_HELD_ITEM, commands[2].payload.kind)
+
+    -- 3. 复活面板与排行榜互斥抑制唯一真源
+    assert.is_false(hud:is_combat_hud_suppressed())
+    hud:set_leaderboard_open(true)
+    assert.is_true(hud:is_combat_hud_suppressed())
+    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+
+    hud:set_leaderboard_open(false)
+    assert.is_false(hud:is_combat_hud_suppressed())
+    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+
+    hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 103.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 8.0,
+      displaySeconds = 8,
+    })
+    assert.is_true(hud:is_combat_hud_suppressed())
+    assert.is_true(stateEvents[#stateEvents].dirty.respawn)
+    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+
+    -- 复活界面打开期间开/关排行榜，战斗 HUD 仍保持抑制
+    local countBeforeBoard = #stateEvents
+    hud:set_leaderboard_open(true)
+    hud:set_leaderboard_open(false)
+    assert.are.equal(countBeforeBoard, #stateEvents)
+    assert.is_true(hud:is_combat_hud_suppressed())
+
+    -- 购买付费复活经 on_command 下发 PAUSE_RESPAWN_TIMER 与 prompt_goods，取消暂停发 CANCEL_RESPAWN_PAUSE
+    local okBuy = hud:request_paid_respawn(Config.RESPAWN_MODE.COIN)
+    assert.is_true(okBuy)
+    assert.are.equal("send_intent", commands[3].kind)
+    assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, commands[3].payload.kind)
+    assert.are.equal("prompt_goods", commands[4].kind)
+    assert.are.equal(Config.GOODS_ID.COIN_RESPAWN, commands[4].goodsId)
+
+    hud:cancel_paid_respawn()
+    assert.are.equal("send_intent", commands[5].kind)
+    assert.are.equal(Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE, commands[5].payload.kind)
+
+    -- 显式清空复活状态恢复战斗 HUD
+    hud:clear_respawn_state()
+    assert.is_nil(hud:get_respawn_state())
+    assert.is_false(hud:is_combat_hud_suppressed())
+    assert.is_true(stateEvents[#stateEvents].dirty.respawn)
+    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+
+    -- 4. FX 经窄 on_fx 输出且携带最新 localUserId 与 now
+    hud:on_fx_message({
+      events = { { type = "blade_break", ownerId = "p1", remainingBlades = 2 } },
+    }, 105.0)
+    assert.are.equal(1, #fxEvents)
+    assert.are.equal("p1", fxEvents[1].localId)
+    assert.are.equal(105.0, fxEvents[1].now)
+  end)
 end)

@@ -280,7 +280,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     ClientInit.Destroy()
   end)
 
-  it("spoke.batch 合并 update_hud + update_respawn_ui 无冗余 RespawnView:UpdateRespawn 重绘，且死亡/存活切换动态增删依赖", function()
+  it("spoke.batch 合并 hud_stats + respawn_state 无冗余 RespawnView:UpdateRespawn 重绘，且死亡/存活切换动态增删依赖", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })
 
@@ -351,13 +351,26 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       displaySeconds = 0,
     }
     spoke.batch(function()
-      renderer.hud.host.update_hud(aliveHud)
-      renderer.hud.host.update_respawn_ui(hiddenRs)
+      renderer.hud:on_state_message(aliveHud)
+      renderer.hud:on_state_message(hiddenRs)
     end)
-    assert.are.equal(1, #calls, "同批次 update_hud + update_respawn_ui 须合并为 1 次 UpdateRespawn")
-    assert.are.equal(hiddenRs, calls[1].rs)
+    assert.are.equal(1, #calls, "同批次 hud_stats + respawn_state 须合并为 1 次 UpdateRespawn")
+    assert.is_false(calls[1].rs.visible)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, calls[1].rs.state)
     assert.are.equal(aliveHud, calls[1].hs)
     assert.is_false(fx.byName.mask_respawn.Visible)
+
+    -- 再次进入复活可见状态，验证单条存活态 hud_stats 同包自动隐藏复活面板合并为 1 次 UpdateRespawn
+    fx.stateSignal:Fire({
+      kind = "respawn_state",
+      serverTime = 102.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 5.0,
+      respawnTotal = 8.0,
+      displaySeconds = 5,
+    })
+    assert.is_true(fx.byName.mask_respawn.Visible)
 
     calls = {}
     fx.stateSignal:Fire({
@@ -472,7 +485,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     spy_destroy("gm", renderer.views.gm)
 
     local onOpenBoards = renderer.views.hud.ctx.onOpenLeaderboards
-    local uiHost = renderer.hud.host
+    local hud = renderer.hud
 
     ClientInit.Destroy()
     ClientInit.Destroy()
@@ -490,13 +503,18 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     renderer.views.leaderboard.OpenTab = function() postDestroyHits[#postDestroyHits + 1] = "leaderboard.OpenTab" end
     renderer.views.gm.UpdateState = function() postDestroyHits[#postDestroyHits + 1] = "gm.UpdateState" end
 
-    uiHost.update_hud({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, health = 100, maxHealth = 100 })
-    uiHost.update_hud_timers({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, invulnerableRemain = 1.0 })
-    uiHost.update_respawn_ui({ visible = true, state = Config.PLAYER_STATE.DEAD })
-    uiHost.update_leader_state({ userId = "p2", name = "Ace", kills = 5 })
-    uiHost.update_leaderboards({ leader = { userId = "p2", name = "Ace", kills = 5 }, boards = {} })
-    uiHost.update_leader_arrow({ visible = true, screenAngleDeg = 0, normX = 0.5, normY = 0.5, alpha = 1.0 })
-    uiHost.on_fx_event({ type = "kill" })
+    hud:on_state_message({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, health = 100, maxHealth = 100, invulnerableRemain = 1.0 })
+    hud:step_frame(101.0, 0.2, { [Config.ATTRS.MASK] = 7 }, "p1")
+    hud:on_state_message({ kind = "respawn_state", serverTime = 101.0, visible = true, state = Config.PLAYER_STATE.DEAD, respawnRemain = 5.0, respawnTotal = 5.0, displaySeconds = 5 })
+    hud:on_state_message({ kind = "leader_state", leader = { userId = "p2", name = "Ace", kills = 5 } })
+    hud:on_state_message(Protocol.build_room_leaderboards_payload({
+      serverTime = 101.0,
+      leader = { userId = "p2", name = "Ace", kills = 5 },
+      killBoard = {},
+      respawnBoard = {},
+    }))
+    hud:set_leaderboard_open(true)
+    hud:on_fx_message({ events = { { type = "player_kill", killerId = "p1", victimId = "p2" } } }, 101.0)
     onOpenBoards()
 
     assert.are.same({}, postDestroyHits, "Destroy 后所有 UI 回调与状态更新不得操作已销毁视图")
@@ -574,7 +592,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_nil(fx.byName.btn_tab_contribution)
     assert.is_nil(fx.byName.btn_tab_coin)
     assert.is_nil(fx.byName.panel_platformBoardHint)
-    assert.is_nil(renderer.hud.host.open_platform_board)
+    assert.is_nil(renderer.hud.open_platform_board)
   end)
 
   it("PLAYER_KILL 真实事件驱动多杀专属英文文案与个人中文顶部播报", function()
