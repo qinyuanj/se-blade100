@@ -556,7 +556,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_true(sawOverflow)
   end)
 
-  it("稀有冰封道具 7 累加无敌时间并封顶 15s，同时净化眩晕与减速", function()
+  it("稀有冰封道具 7 累加无敌时间并封顶 15s，减速状态下拾取护盾立即净化减速", function()
     local host, rt, rareList = setup_arena_with_ice("rare")
     while #rareList < 2 do
       host:tick_frames(rt, 60, 1 / 30)
@@ -576,15 +576,13 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     for _ = 1, 3 do
       Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
-    p1.stunEnd = host.now() + 3.0
     p1.slowEnd = host.now() + 10.0
     p1.stats = Stats.compute(p1.permStats, p1.runStats, true)
     rt:_sync_player(p1, host.now())
-    assert.is_near(0.0, char1.controller.walkSpeed, 1e-9)
-    assert.is_false(char1.controller.states.Jumping)
+    assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
+    assert.is_true(char1.controller.states.Jumping)
 
     break_ice_with_roll(host, rt, "p1", rareList[1], 4.5 / 7.0)
-    assert.are.equal(0.0, char1.attrs.B_StunEnd)
     assert.are.equal(0.0, char1.attrs.B_SlowEnd)
     assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
     assert.is_true(char1.controller.states.Jumping)

@@ -282,8 +282,10 @@ describe("blade100 held items & 5x5 state matrix", function()
       }
     end
 
-    -- 1. 保护态：纯免战（禁对外进攻、免伤、免控、允许破冰/移动/跳跃/用道具），不与护盾累加
+    -- 1. 保护态：纯免战（禁对外进攻、免伤、免控、允许破冰/移动/跳跃/拾取掉落物/用道具），不与护盾累加
     local pProt = make_player("prot")
+    assert.is_false(StateMatrix.can_pickup_loot(nil, 10.0))
+    assert.is_true(StateMatrix.can_pickup_loot(pProt, 10.0))
     local protRes = StateMatrix.apply_protected(pProt, 5.0, 10.0)
     assert.is_true(protRes.applied)
     assert.is_near(15.0, protRes.protectedEnd, 1e-9)
@@ -296,6 +298,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(StateMatrix.can_move(pProt, 10.0))
     assert.is_true(StateMatrix.can_jump(pProt, 10.0))
     assert.is_true(StateMatrix.can_break_ice(pProt))
+    assert.is_true(StateMatrix.can_pickup_loot(pProt, 10.0))
     assert.is_true(StateMatrix.can_use_held_item(pProt, 10.0))
     assert.is_false(StateMatrix.apply_stun(pProt, 3.0, 11.0).applied)
     assert.is_false(StateMatrix.apply_slow(pProt, 10.0, 11.0).applied)
@@ -311,6 +314,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(StateMatrix.can_clash_or_hurt_others(pProt, 11.0))
     assert.is_true(StateMatrix.can_attack_others(pProt, 11.0))
     assert.is_true(StateMatrix.is_blade_durability_immune(pProt, 11.0))
+    assert.is_true(StateMatrix.can_pickup_loot(pProt, 11.0))
     assert.is_false(StateMatrix.can_take_damage(pProt, 11.0))
 
     -- 再叠加 10s 护盾封顶 15s（11 + 15 = 26）
@@ -366,6 +370,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(StateMatrix.is_stunned(pCtrl, 1.0))
     assert.are.equal(0.0, StateMatrix.effective_walk_speed(pCtrl, 1.0))
     assert.is_false(StateMatrix.can_jump(pCtrl, 1.0))
+    assert.is_false(StateMatrix.can_pickup_loot(pCtrl, 1.0))
     assert.is_true(StateMatrix.can_blade_spin(pCtrl))
     local okUse, whyUse = StateMatrix.can_use_held_item(pCtrl, 1.0)
     assert.is_false(okUse)
@@ -376,6 +381,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(StateMatrix.is_slowed(pCtrl, 3.0))
     assert.is_near(3.0, StateMatrix.effective_walk_speed(pCtrl, 3.0), 1e-9)
     assert.is_true(StateMatrix.can_jump(pCtrl, 3.0))
+    assert.is_true(StateMatrix.can_pickup_loot(pCtrl, 3.0))
 
     StateMatrix.apply_stun(pCtrl, 3.0, 3.5)
     local purifyOut = StateMatrix.apply_invulnerable(pCtrl, 10.0, 4.0)
@@ -402,12 +408,13 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(StateMatrix.apply_stun(pVictim, 3.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_slow(pVictim, 10.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_damage(pVictim, 50, 2.0).applied)
+    assert.is_false(StateMatrix.can_pickup_loot(pVictim, 2.0))
     local deadUse, deadReason = StateMatrix.can_use_held_item(pVictim, 2.0)
     assert.is_false(deadUse)
     assert.are.equal("dead", deadReason)
   end)
 
-  it("Runtime 端到端：眩晕期间自转刀阵仍可破冰，吃到道具7立即净化并恢复跳跃/移速/施法；死亡后服务端拒收意图 (R-030, R-031)", function()
+  it("Runtime 端到端：眩晕期间自转刀阵仍可破冰但禁止拾取脚下护盾，眩晕结束后拾取护盾净化减速并恢复行动；死亡后服务端拒收意图 (R-030, R-031)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
     local rt = Runtime.new(host)
 
@@ -450,6 +457,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.are.equal(0.0, hChar.controller.walkSpeed)
     assert.is_false(hChar.controller.states.Jumping)
+    assert.is_false(hChar.controller.states.EggyRoll)
 
     local rtIce = rt:get_ice_blocks()[rareIce.id]
     rtIce.rewardKind = "upgrade"
@@ -470,13 +478,33 @@ describe("blade100 held items & 5x5 state matrix", function()
     local _, shieldDrop = next(rt:get_world_drops())
     assert.is_not_nil(shieldDrop)
     assert.are.equal("shield", shieldDrop.rewardId)
+    -- 解除防瞬吸锁后，hero 仍处于 3s 眩晕内，站在护盾上不得拾取也不得解晕
     host:tick_frames(rt, 15, 1 / 30)
     host:set_player_position("hero", shieldDrop.x, shieldDrop.y, shieldDrop.z)
-    host:tick_frames(rt, 1, 1 / 30)
+    host:tick_frames(rt, 5, 1 / 30)
 
+    assert.is_not_nil(host:get_world_drops()[shieldDrop.id])
+    assert.are.equal(0.0, hChar.attrs.B_InvulnerableEnd)
+    assert.is_true(hChar.attrs.B_StunEnd > host.now())
+    assert.is_true(hChar.attrs.B_SlowEnd > host.now())
+    assert.are.equal(0.0, hChar.controller.walkSpeed)
+    assert.is_false(hChar.controller.states.Jumping)
+    assert.is_false(hChar.controller.states.EggyRoll)
+    local blockedUse = rt:on_intent("hero", { kind = "UseHeldItem" })
+    assert.is_false(blockedUse.used)
+    assert.are.equal("stunned", blockedUse.reason)
+
+    -- 等 3s 眩晕自然结束后（仍处于 10s 减速期间），下一帧即拾取脚下护盾并净化剩余减速
+    local remainStun = math.max(0.0, hChar.attrs.B_StunEnd - host.now())
+    local waitFrames = math.ceil(remainStun * 30) + 2
+    host:tick_frames(rt, waitFrames, 1 / 30)
+
+    assert.is_nil(host:get_world_drops()[shieldDrop.id])
+    assert.is_true(hChar.attrs.B_InvulnerableEnd > host.now())
     assert.are.equal(0.0, hChar.attrs.B_StunEnd)
     assert.are.equal(0.0, hChar.attrs.B_SlowEnd)
     assert.is_true(hChar.controller.states.Jumping)
+    assert.is_true(hChar.controller.states.EggyRoll)
     assert.is_near(6.0, hChar.controller.walkSpeed, 1e-9)
     assert.is_true(rt:on_intent("hero", { kind = "UseHeldItem" }).used)
 
@@ -894,5 +922,176 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(blocked5)
     assert.is_near(0.0, tx5, 1e-9)
     assert.is_near(-(SpatialTopology.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF), tz5, 1e-9)
+  end)
+
+  it("Runtime 端到端：眩晕期间自转刀阵可正常拼刀并伤害对手，同时维持禁移禁跳禁滚动禁施法", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 2027 })
+    local rt = Runtime.new(host)
+
+    rt:on_player_join("caster", "Caster")
+    rt:on_player_join("stunned", "Stunned")
+    rt:on_player_join("enemy", "Enemy")
+    host:set_player_position("caster", 160.0, 2.0, 160.0)
+    host:set_player_position("stunned", -160.0, 2.0, -160.0)
+    host:set_player_position("enemy", 160.0, 2.0, -160.0)
+    host:set_time(5.5)
+    rt:on_step(Config.FIXED_DT)
+
+    local pStunned = rt:get_player("stunned")
+    local pEnemy = rt:get_player("enemy")
+    assert.is_true(rt:on_gm_command("stunned", { action = "upgrade_stat", stat = "lv" }, true).ok)
+    assert.is_true(rt:on_gm_command("stunned", { action = "upgrade_stat", stat = "cnt" }, true).ok)
+    assert.is_true(rt:on_gm_command("stunned", { action = "upgrade_stat", stat = "cnt" }, true).ok)
+    assert.is_true(rt:on_gm_command("stunned", { action = "upgrade_stat", stat = "spd" }, true).ok)
+    assert.is_true(rt:on_gm_command("enemy", { action = "upgrade_stat", stat = "cnt" }, true).ok)
+    assert.is_true(rt:on_gm_command("enemy", { action = "upgrade_stat", stat = "cnt" }, true).ok)
+    assert.is_true(rt:on_gm_command("stunned", { action = "give_held_item", itemId = Config.HELD_ITEM.POTION }, true).ok)
+    assert.same({ 20, 20, 20, 20 }, pStunned.blades)
+    assert.same({ 10, 10, 10, 10 }, pEnemy.blades)
+
+    -- 对 stunned 施加震撼弹 3s 眩晕（选择无障碍开阔区 (20, 2, 20)，enemy 在 30m 之外）
+    local cx, cy, cz = 20.0, 2.0, 20.0
+    host:set_player_position("stunned", cx, cy, cz)
+    host:set_player_position("caster", cx, cy, cz + 8.0)
+    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+    assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
+    host:set_player_position("caster", 160.0, 2.0, 160.0)
+
+    local sChar = host:get_character("stunned")
+    assert.is_true(sChar.attrs.B_StunEnd > host.now())
+    assert.are.equal(0.0, sChar.controller.walkSpeed)
+    assert.is_false(sChar.controller.states.Jumping)
+    assert.is_false(sChar.controller.states.EggyRoll)
+    assert.is_false(rt:on_intent("stunned", { kind = "UseHeldItem" }).used)
+
+    -- 1. 拼刀：将 enemy 放到双方刀阵可重叠但不砍身的距离（3.4m > rOut 2.6m + bodyRadius 0.6m = 3.2m）
+    local stunStart = host.now()
+    host:set_player_position("enemy", cx + 3.4, cy, cz)
+    local clashed = false
+    for _ = 1, 60 do
+      host:tick_frames(rt, 1, 1 / 30)
+      local enemyTotalDur = 0
+      for i = 1, pEnemy.stats.bladeCount do
+        enemyTotalDur = enemyTotalDur + (pEnemy.blades[i] or 0)
+      end
+      local stunnedTotalDur = 0
+      for i = 1, pStunned.stats.bladeCount do
+        stunnedTotalDur = stunnedTotalDur + (pStunned.blades[i] or 0)
+      end
+      if enemyTotalDur < 40 and stunnedTotalDur < 80 then
+        clashed = true
+        break
+      end
+    end
+    assert.is_true(clashed)
+    assert.is_true(sChar.attrs.B_StunEnd > host.now())
+    assert.is_true(host.now() - stunStart < 2.5)
+
+    -- 2. 伤害对手：将 enemy 移入 stunned 的刀阵砍身半径内（2.0m），验证眩晕期间刀阵正常造成伤害
+    local hpBefore = pEnemy.health
+    host:set_player_position("enemy", cx + 2.0, cy, cz)
+    local damaged = false
+    for _ = 1, 30 do
+      host:tick_frames(rt, 1, 1 / 30)
+      if pEnemy.health < hpBefore then
+        damaged = true
+        break
+      end
+    end
+
+    assert.is_true(damaged)
+    assert.is_true(sChar.attrs.B_StunEnd > host.now())
+  end)
+
+  it("Runtime 端到端：减速期间仅移速降为 50%，不降转速、不禁用跳跃/滚动/道具释放与拾取掉落物，重复命中仅刷新时长不叠乘", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 2028 })
+    local rt = Runtime.new(host)
+
+    -- 先通过破冰生成一件已解锁属性强化掉落物
+    rt:on_player_join("seed", "Seed")
+    host:tick_frames(rt, 60, 1 / 30)
+    rt:on_player_leave("seed")
+
+    local ice = nil
+    for _, b in pairs(host:get_ice_blocks()) do
+      if b.kind == "normal" then
+        ice = b
+        break
+      end
+    end
+    assert.is_not_nil(ice)
+    local rtIce = rt:get_ice_blocks()[ice.id]
+    rtIce.rewardKind = "upgrade"
+    rtIce.rewardId = "blade_count"
+    rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_COUNT
+
+    rt:on_player_join("breaker", "Breaker")
+    host:set_player_position("breaker", ice.x - 2.0, ice.y, ice.z)
+    while host:get_ice_blocks()[ice.id] do
+      host:tick_frames(rt, 6, 1 / 30)
+    end
+    rt:on_player_leave("breaker")
+    local dropId, drop = next(host:get_world_drops())
+    assert.is_not_nil(drop)
+
+    rt:on_player_join("caster", "Caster")
+    rt:on_player_join("hero", "Hero")
+    host:set_player_position("caster", 160.0, 2.0, 160.0)
+    host:set_player_position("hero", -160.0, 2.0, -160.0)
+    host:set_time(host.now() + 5.5)
+    rt:on_step(Config.FIXED_DT)
+
+    local pHero = rt:get_player("hero")
+    local hChar = host:get_character("hero")
+    assert.is_true(rt:on_gm_command("hero", { action = "upgrade_stat", stat = "spd" }, true).ok)
+    pHero.health = 50
+    assert.is_true(rt:on_gm_command("hero", { action = "give_held_item", itemId = Config.HELD_ITEM.POTION }, true).ok)
+
+    local baseWalkSpeed = hChar.controller.walkSpeed
+    local baseOmega = hChar.attrs.B_Omega
+    assert.is_near(6.0, baseWalkSpeed, 1e-9)
+    assert.is_near(math.rad(90), baseOmega, 1e-9)
+
+    -- 命中冰雪球施加 10s 减速
+    host:set_player_position("hero", drop.x + 12.0, drop.y, drop.z)
+    host:set_player_position("caster", drop.x + 18.0, drop.y, drop.z)
+    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
+    local tFirstSlow = host.now()
+    assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
+
+    assert.is_near(tFirstSlow + Config.SNOWBALL_DURATION, hChar.attrs.B_SlowEnd, 1e-9)
+    assert.is_near(baseWalkSpeed * 0.5, hChar.controller.walkSpeed, 1e-9)
+    assert.is_near(baseOmega, hChar.attrs.B_Omega, 1e-9)
+    assert.is_true(hChar.controller.states.Jumping)
+    assert.is_true(hChar.controller.states.EggyRoll)
+
+    -- 减速期间可正常释放主动道具
+    local useRes = rt:on_intent("hero", { kind = "UseHeldItem" })
+    assert.is_true(useRes.used)
+    assert.are.equal("Potion", useRes.itemId)
+    assert.are.equal(100, hChar.controller.health)
+    assert.are.equal("", hChar.attrs.B_HeldItem)
+
+    -- 减速期间可正常拾取世界掉落物
+    host:set_player_position("hero", drop.x, drop.y, drop.z)
+    host:tick_frames(rt, 1, 1 / 30)
+    assert.is_nil(host:get_world_drops()[dropId])
+    assert.are.equal(3, pHero.stats.bladeCount)
+
+    -- 重复命中冰雪球：仅刷新时长，移速保持 50% 不叠乘，转速不变
+    host:tick_frames(rt, 60, 1 / 30)
+    local tSecondSlow = host.now()
+    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
+    assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
+    assert.is_near(tSecondSlow + Config.SNOWBALL_DURATION, hChar.attrs.B_SlowEnd, 1e-6)
+    assert.is_near(baseWalkSpeed * 0.5, hChar.controller.walkSpeed, 1e-9)
+    assert.is_near(baseOmega, hChar.attrs.B_Omega, 1e-9)
+    assert.is_true(hChar.controller.states.Jumping)
+    assert.is_true(hChar.controller.states.EggyRoll)
+
+    -- 减速到期后恢复原移速
+    host:tick_frames(rt, 305, 1 / 30)
+    assert.are.equal(0.0, hChar.attrs.B_SlowEnd)
+    assert.is_near(baseWalkSpeed, hChar.controller.walkSpeed, 1e-9)
   end)
 end)
