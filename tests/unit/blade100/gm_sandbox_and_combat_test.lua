@@ -35,7 +35,7 @@ local function last_fx_has_type(host, evType)
 end
 
 describe("blade100 GM 权威状态修改与不变量保持", function()
-  it("R-001~R-003 升级、生命上限等额加血、满上限溢出 20% MaxHP 补偿、一键满配与重设属性", function()
+  it("R-001~R-003 升级、生命上限等额加血、满上限溢出 20% MaxHP 补偿、一键满配与重置局内成长", function()
     local host = FakeHost.new({
       start_time = 10.0,
       seed = 601,
@@ -100,69 +100,75 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(110, p1.blades[3])
 
     rt:on_gm_command("p1", { action = "apply_shield" }, true)
-    local savedShieldEnd = p1.invulnerableEnd
-    assert.is_true(savedShieldEnd > host.now())
+    assert.is_true(p1.invulnerableEnd > host.now())
     host:tick_frames(rt, 13, 1 / 30)
     local nowBeforeReset = host.now()
+    p1.stunEnd = nowBeforeReset + 3.0
+    p1.slowEnd = nowBeforeReset + 5.0
+    p1.health = 50
+    p1.blades[1] = 0
     local thetaBeforeReset = Geometry.base_angle(p1.anchor, nowBeforeReset)
 
     local resetRes = rt:on_gm_command("p1", { action = "reset_stats" }, true)
     assert.is_true(resetRes.ok)
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, p1.runStats)
     assert.same({ lv = 2, cnt = 1, spd = 1, len = 1, move = 2, hp = 2 }, p1.permStats)
-    assert.is_near(savedShieldEnd, p1.invulnerableEnd, 1e-9)
+    assert.are.equal(0.0, p1.invulnerableEnd)
+    assert.are.equal(0.0, p1.stunEnd)
+    assert.are.equal(0.0, p1.slowEnd)
     assert.are.equal(3, p1.stats.bladeLevel)
     assert.are.equal(3, p1.stats.bladeCount)
     assert.are.equal(300, p1.stats.maxHealth)
     assert.are.equal(300, p1.health)
+    assert.same({ 30, 30, 30 }, p1.blades)
     assert.is_true(Geometry.angle_diff(thetaBeforeReset, Geometry.base_angle(p1.anchor, nowBeforeReset)) < 1e-6)
   end)
 
-  it("R-014 碎刀/全碎/回满刀掩码与 3s 重铸，R-030 无敌 15s 封顶净化，R-035 道具替换不回刀，死亡态门禁与 reset_sandbox 清理", function()
+  it("R-014 全碎掩码与 3s 重铸，R-030 无敌 15s 封顶净化，R-035 道具替换不回刀，已删自身指令拒绝，死亡态门禁与 reset_sandbox 清理", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 602 })
     local rt = Runtime.new(host)
     rt:on_player_join("p1", "Tester")
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
-    assert.is_true(rt:on_gm_command("p1", { action = "clear_shield" }, true).ok)
-    assert.are.equal(0.0, p1.invulnerableEnd)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "break_one_blade" }, true).ok)
-    assert.same({ 0, 10 }, p1.blades)
-    assert.are.equal(2, char1.attrs.B_Mask)
-    assert.is_true(last_fx_has_type(host, "blade_break"))
-
-    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Snowball" }, true).ok)
-    assert.are.equal("Snowball", char1.attrs.B_HeldItem)
-    assert.are.equal(2, char1.attrs.B_Mask)
-    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Potion" }, true).ok)
-    assert.are.equal("Potion", char1.attrs.B_HeldItem)
-    assert.are.equal(2, char1.attrs.B_Mask)
-    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "" }, true).ok)
-    assert.are.equal("", char1.attrs.B_HeldItem)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "break_one_blade" }, true).ok)
-    assert.same({ 0, 0 }, p1.blades)
-    assert.are.equal(0, char1.attrs.B_Mask)
-    assert.is_near(host.now() + 3.0, char1.attrs.B_ReforgeEnd, 1e-6)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "refill_blades" }, true).ok)
-    assert.same({ 10, 10 }, p1.blades)
-    assert.are.equal(3, char1.attrs.B_Mask)
-    assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
+    for _, removedAct in ipairs({
+      "clear_shield",
+      "apply_stun",
+      "apply_slow",
+      "clear_controls",
+      "break_one_blade",
+      "refill_blades",
+      "damage_self_half",
+    }) do
+      local rej = rt:on_gm_command("p1", { action = removedAct }, true)
+      assert.is_false(rej.ok, "已删自身指令应被服务端拒绝: " .. removedAct)
+      assert.are.equal("unknown_action", rej.reason)
+      local msgs = host:get_ui_messages()
+      local ack = msgs[#msgs] and msgs[#msgs].payload or nil
+      assert.is_not_nil(ack)
+      assert.are.equal("gm_ack", ack.kind)
+      assert.is_false(ack.ok)
+      assert.are.equal(removedAct, ack.action)
+      assert.are.equal("unknown_action", ack.reason)
+    end
 
     assert.is_true(rt:on_gm_command("p1", { action = "break_all_blades" }, true).ok)
     assert.same({ 0, 0 }, p1.blades)
     assert.are.equal(0, char1.attrs.B_Mask)
     assert.is_near(host.now() + 3.0, char1.attrs.B_ReforgeEnd, 1e-6)
 
-    assert.is_true(rt:on_gm_command("p1", { action = "apply_stun" }, true).ok)
-    assert.is_true(rt:on_gm_command("p1", { action = "apply_slow" }, true).ok)
-    assert.is_true(p1.stunEnd > host.now())
-    assert.is_true(p1.slowEnd > host.now())
-    assert.are.equal(0.0, char1.controller.walkSpeed)
-    assert.is_false(char1.controller.states.Jumping)
+    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Snowball" }, true).ok)
+    assert.are.equal("Snowball", char1.attrs.B_HeldItem)
+    assert.are.equal(0, char1.attrs.B_Mask)
+    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Potion" }, true).ok)
+    assert.are.equal("Potion", char1.attrs.B_HeldItem)
+    assert.are.equal(0, char1.attrs.B_Mask)
+    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "" }, true).ok)
+    assert.are.equal("", char1.attrs.B_HeldItem)
+
+    p1.invulnerableEnd = 0.0
+    p1.stunEnd = host.now() + Config.FLASHBANG_DURATION
+    p1.slowEnd = host.now() + Config.SNOWBALL_DURATION
 
     assert.is_true(rt:on_gm_command("p1", { action = "apply_shield" }, true).ok)
     assert.are.equal(0.0, p1.stunEnd)
@@ -173,24 +179,6 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
 
     assert.is_true(rt:on_gm_command("p1", { action = "apply_shield" }, true).ok)
     assert.is_near(host.now() + 15.0, p1.invulnerableEnd, 1e-6)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "damage_self_half" }, true).ok)
-    assert.are.equal(100, p1.health)
-    assert.is_true(rt:on_gm_command("p1", { action = "apply_stun" }, true).ok)
-    assert.are.equal(0.0, p1.stunEnd)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "clear_shield" }, true).ok)
-    assert.is_true(rt:on_gm_command("p1", { action = "damage_self_half" }, true).ok)
-    assert.are.equal(50, p1.health)
-    p1.health = 1
-    assert.is_true(rt:on_gm_command("p1", { action = "damage_self_half" }, true).ok)
-    assert.are.equal(1, p1.health)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "apply_slow" }, true).ok)
-    assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
-    assert.is_true(rt:on_gm_command("p1", { action = "clear_controls" }, true).ok)
-    assert.are.equal(0.0, p1.slowEnd)
-    assert.is_near(6.0, char1.controller.walkSpeed, 1e-9)
 
     assert.is_true(rt:on_gm_command("p1", { action = "add_kill" }, true).ok)
     assert.are.equal(1, p1.killCount)
@@ -312,7 +300,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     rt:on_player_join("op", "Operator")
     local op = rt:get_player("op")
     rt:on_gm_command("op", { action = "upgrade_stat", stat = "lv" }, true)
-    rt:on_gm_command("op", { action = "clear_shield" }, true)
+    op.invulnerableEnd = 0.0
 
     host:set_player_position("op", -90.0, 2.0, 0.0)
     host:tick_frames(rt, 240, 1 / 30)
@@ -341,7 +329,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
 
     assert.is_true(rt:on_gm_command("op", { action = "max_all_stats" }, true).ok)
-    assert.is_true(rt:on_gm_command("op", { action = "clear_shield" }, true).ok)
+    op.invulnerableEnd = 0.0
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "zero_blade" }, true).ok)
     local dZeroUid, dZero = find_first_dummy_uid(rt)
     dZero.stats.maxHealth = 150
@@ -507,7 +495,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
 
     host:set_player_position("real_vic", -170.0, 2.0, -170.0)
     rt:on_gm_command("op", { action = "max_all_stats" }, true)
-    rt:on_gm_command("op", { action = "clear_shield" }, true)
+    op.invulnerableEnd = 0.0
 
     rt:on_gm_command("op", { action = "spawn_dummy", preset = "zero_blade" }, true)
     local dUid = find_first_dummy_uid(rt)
@@ -537,7 +525,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(0, count_map(host:get_world_drops()))
 
     rt:on_gm_command("op", { action = "max_all_stats" }, true)
-    rt:on_gm_command("op", { action = "clear_shield" }, true)
+    op.invulnerableEnd = 0.0
     realVic.invulnerableEnd = 0.0
     realVic.runStats.lv = 1
     realVic.blades = { 0, 0, 0, 0, 0, 0, 0, 0 }
