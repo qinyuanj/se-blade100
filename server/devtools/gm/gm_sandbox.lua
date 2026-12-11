@@ -2,7 +2,6 @@ local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
 local GmProtocol = require("common.protocol.api").GmProtocol
-local Rng = require("server.core.api").Rng
 local StateMatrix = require("server.core.api").StateMatrix
 
 local GmSandbox = {}
@@ -24,7 +23,6 @@ local GM_ANY_STATE_ACTIONS = {
   clear_dummies = true,
   clear_spawned = true,
   spawn_dummy = true,
-  spawn_dummy_batch = true,
   dummy_action = true,
   spawn_ice = true,
   spawn_loot_drop = true,
@@ -34,134 +32,6 @@ local GM_ANY_STATE_ACTIONS = {
   ai_clear_bots = true,
   ai_toggle_dummy_brain = true,
 }
-
-function GmSandbox.build_presets(preset, count, rng)
-  local out = {}
-  if preset ~= "mixed" then
-    for i = 1, count do
-      out[i] = preset
-    end
-    return out
-  end
-
-  local mix = Config.GM_BATCH_MIX
-  local nZero = math.floor(count * (mix.zero_blade or 0.0))
-  local nMaxed = math.floor(count * (mix.maxed or 0.0))
-  local nNormal = math.max(0, count - nZero - nMaxed)
-  for _ = 1, nNormal do
-    out[#out + 1] = "normal"
-  end
-  for _ = 1, nZero do
-    out[#out + 1] = "zero_blade"
-  end
-  for _ = 1, nMaxed do
-    out[#out + 1] = "maxed"
-  end
-  return Rng.shuffle(out, rng)
-end
-
-function GmSandbox.build_grid(count)
-  local n = math.max(1, math.ceil(math.sqrt(count)))
-  local extent = Config.SAFE_HALF_EXTENT
-  local cellSize = (extent * 2.0) / n
-  local cells = {}
-  for ix = 0, n - 1 do
-    for iz = 0, n - 1 do
-      cells[#cells + 1] = {
-        x = -extent + cellSize * (ix + 0.5),
-        z = -extent + cellSize * (iz + 0.5),
-        size = cellSize,
-      }
-    end
-  end
-  return cells
-end
-
-local function is_far_enough(x, z, list, minDist)
-  local minSq = minDist * minDist
-  for _, pos in ipairs(list) do
-    if Geometry.xz_distance_sq(x, z, pos.x, pos.z) < minSq then
-      return false
-    end
-  end
-  return true
-end
-
-local function inside_exclusion_zone(x, z, zones, scale)
-  for _, zone in ipairs(zones) do
-    local r = zone.r * scale
-    if Geometry.xz_distance_sq(x, z, zone.x, zone.z) < r * r then
-      return true
-    end
-  end
-  return false
-end
-
-local function build_phases()
-  local tiers = Config.GM_BATCH_DUMMY_MIN_DIST_TIERS
-  return {
-    { dist = tiers[1], zoneScale = 1.0 },
-    { dist = tiers[2], zoneScale = 1.0 },
-    { dist = tiers[3], zoneScale = 0.5 },
-    { dist = tiers[3], zoneScale = 0.0 },
-    { dist = 0.0, zoneScale = 0.0 },
-  }
-end
-
----按棋盘格落点；onCreate(x, z, preset) 负责真正创建假人并返回
----{ zoneRadius = number|nil }（满配假人返回禁区半径），创建失败返回 nil
----@return integer spawned 实际落点数
-function GmSandbox.place(opts)
-  local count = opts.count
-  local rng = opts.rng
-  local presets = opts.presets
-  local playerPositions = opts.playerPositions or {}
-  local exclusionZones = opts.exclusionZones or {}
-  local playerMinDist = opts.playerMinDist or Config.GM_BATCH_PLAYER_MIN_DIST
-  local jitterBase = opts.jitter or Config.GM_BATCH_CELL_JITTER
-
-  local cells = opts.cells or GmSandbox.build_grid(count)
-  Rng.shuffle(cells, rng)
-
-  local placed = {}
-  local spawned = 0
-  local phases = build_phases()
-
-  for phaseIdx, phase in ipairs(phases) do
-    if spawned >= count then
-      break
-    end
-    for _, cell in ipairs(cells) do
-      if spawned >= count then
-        break
-      end
-      local jitter = cell.size * jitterBase * (1.0 + (phaseIdx - 1) * 0.5)
-      local cx = cell.x + (rng.nextFloat() - 0.5) * jitter
-      local cz = cell.z + (rng.nextFloat() - 0.5) * jitter
-      cx, cz = Geometry.clamp_to_safe_zone(cx, cz)
-      local okPlayer = is_far_enough(cx, cz, playerPositions, playerMinDist)
-      local okDummy = is_far_enough(cx, cz, placed, phase.dist)
-      local okZone = not inside_exclusion_zone(cx, cz, exclusionZones, phase.zoneScale)
-      if okPlayer and okDummy and okZone then
-        local dummyPreset = presets[spawned + 1] or "normal"
-        local created = opts.onCreate(cx, cz, dummyPreset)
-        if created ~= nil then
-          spawned = spawned + 1
-          placed[#placed + 1] = { x = cx, z = cz }
-          if created.zoneRadius then
-            exclusionZones[#exclusionZones + 1] = {
-              x = cx,
-              z = cz,
-              r = created.zoneRadius,
-            }
-          end
-        end
-      end
-    end
-  end
-
-  return spawned
-end
 
 function GmSandbox.new(ports)
   assert(type(ports) == "table", "GmSandbox.new 需要注入 ports 窄端口表")
@@ -461,97 +331,13 @@ function GmSandbox:_gm_spawn_dummy(userId, preset, now)
   return { ok = true, dummyId = dummy.userId }
 end
 
-local function collect_spawn_context(ports)
-  local positions = {}
-  local zones = {}
-  ports.for_each_player(function(uid, p)
-    if p.state == Config.PLAYER_STATE.ALIVE then
-      local px, _, pz = ports.get_player_position(uid)
-      if px ~= nil then
-        positions[#positions + 1] = { x = px, z = pz }
-        if p.stats and (p.stats.bladeLevel or 0) >= Config.GM_BATCH_EXCLUDE_LEVEL then
-          zones[#zones + 1] = {
-            x = px,
-            z = pz,
-            r = (p.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD,
-          }
-        end
-      end
-    end
-  end)
-  return positions, zones
-end
-
-function GmSandbox:_gm_spawn_dummy_batch(preset, count, now)
-  local requested = math.max(Config.GM_BATCH_MIN, math.min(Config.GM_BATCH_MAX, math.floor(count or 0)))
-  self:clear_all_dummies(now)
-
-  local tick = self.ports.get_tick() or 0
-  local seed = tick * 2654435761 + requested * 40503 + (now * 1000.0)
-  local rng = Rng.new(math.floor(seed))
-  local presets = GmSandbox.build_presets(preset, requested, rng)
-  local playerPositions, exclusionZones = collect_spawn_context(self.ports)
-  local y = Config.SPAWN_DEFAULT_Y
-
-  local spawned = GmSandbox.place({
-    count = requested,
-    rng = rng,
-    presets = presets,
-    playerPositions = playerPositions,
-    exclusionZones = exclusionZones,
-    onCreate = function(cx, cz, dummyPreset)
-      local dummy = self:create_dummy(dummyPreset, cx, y, cz, now)
-      if dummyPreset == "maxed" then
-        return { zoneRadius = (dummy.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD }
-      end
-      return {}
-    end,
-  })
-
-  return { ok = true, spawned = spawned, requested = requested }
-end
-
 function GmSandbox:_gm_dummy_action(userId, op, now)
   local dummy = self:_find_nearest_dummy(userId)
   if not dummy then
     return { ok = false, reason = "no_dummy" }
   end
 
-  if op == "shield" then
-    StateMatrix.apply_invulnerable(dummy, Config.ITEM_SHIELD_DURATION, now)
-    self.ports.sync_player(dummy, now)
-    return { ok = true, dummyId = dummy.userId }
-  elseif op == "stun" then
-    local out = StateMatrix.apply_stun(dummy, Config.FLASHBANG_DURATION, now)
-    self.ports.sync_player(dummy, now)
-    return { ok = true, applied = out.applied == true, dummyId = dummy.userId }
-  elseif op == "slow" then
-    local out = StateMatrix.apply_slow(dummy, Config.SNOWBALL_DURATION, now)
-    self.ports.sync_player(dummy, now)
-    return { ok = true, applied = out.applied == true, dummyId = dummy.userId }
-  elseif op == "break_all" then
-    dummy.blades = dummy.blades or {}
-    for i = 1, dummy.stats.bladeCount do
-      dummy.blades[i] = 0
-    end
-    if (not dummy.disableReforge) and (dummy.reforgeEnd or 0.0) <= 0.0 then
-      dummy.reforgeEnd = now + Config.REFORGE_DURATION
-    end
-    self.ports.sync_player(dummy, now)
-    return { ok = true, dummyId = dummy.userId }
-  elseif op == "refill" then
-    dummy.disableReforge = false
-    dummy.health = dummy.stats.maxHealth
-    Stats.refill_blades(dummy)
-    self.ports.sync_player(dummy, now)
-    return { ok = true, dummyId = dummy.userId }
-  elseif op == "pull" then
-    local tx, ty, tz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
-    self.ports.teleport_player(dummy.userId, tx, ty, tz)
-    dummy.patrolOrigin = { x = tx, y = ty, z = tz }
-    dummy.patrolPhase = 0.0
-    return { ok = true, dummyId = dummy.userId }
-  elseif op == "toggle_patrol" then
+  if op == "toggle_patrol" then
     dummy.patrolEnabled = not (dummy.patrolEnabled == true)
     if dummy.patrolEnabled then
       local dx, dy, dz = self.ports.get_player_position(dummy.userId)
@@ -671,8 +457,6 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     return { ok = true }
   elseif action == "spawn_dummy" then
     return self:_gm_spawn_dummy(userId, cmd.preset, now)
-  elseif action == "spawn_dummy_batch" then
-    return self:_gm_spawn_dummy_batch(cmd.preset, cmd.count, now)
   elseif action == "dummy_action" then
     return self:_gm_dummy_action(userId, cmd.op, now)
   elseif action == "clear_dummies" then
@@ -739,8 +523,6 @@ function GmSandbox:on_gm_command(userId, payload, isStudio)
   end
   if ports.send_ui then
     local ack = GmProtocol.build_ack(res.ok == true, cmd.action, res.reason, {
-      spawned = res.spawned,
-      requested = res.requested,
       target = res.targetPopulation,
     })
     ports.send_ui(userId, ack)
