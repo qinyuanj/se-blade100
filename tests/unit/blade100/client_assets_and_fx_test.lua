@@ -4,6 +4,7 @@ local VisualAssets = require("client.ui_kit.api").VisualAssets
 local SeHost = require("server.app.api").SeHost
 local ClientInit = require("client.app.api").Bootstrap
 local FxPlayer = require("client.world_fx.api").FxPlayer
+local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
 local UiStyle = require("client.ui_kit.api").UiStyle
 
 local function make_vec3(x, y, z)
@@ -545,24 +546,140 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(totalUnits, destroyed)
   end)
 
-  it("FxPlayer.create_se_host 遵守 SE 引擎 EffectUnit/SoundUnit 生命周期契约并挂载到 ClientInit", function()
+  it("SeWorldAdapter 统一承载 SE 引擎 EffectUnit/SoundUnit/震屏宿主契约并挂载到 ClientInit", function()
     local env, driver = make_mock_client_env()
+    local localSounds = {}
+    local shakes = {}
+    local soundService = {
+      PlayLocalSound = function(_, audioId, volume, speed)
+        localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
+      end,
+    }
+    local cameraService = {
+      ShakeCamera = function(_, lp, shakeType, amplitude, duration, curve)
+        shakes[#shakes + 1] = {
+          player = lp,
+          shakeType = shakeType,
+          amplitude = amplitude,
+          duration = duration,
+          curve = curve,
+        }
+      end,
+    }
+    local origGetService = env.game.GetService
+    env.game.GetService = function(g, name)
+      if name == "SoundService" then return soundService end
+      if name == "CameraService" then return cameraService end
+      return origGetService(g, name)
+    end
+    env.Enums = {
+      CameraShakeType = { UP_AND_DOWN = "ENUM_UP_DOWN", ROTATE = "ENUM_ROTATE" },
+      ShakeCurveType = { NOISE = "ENUM_NOISE", SINE = "ENUM_SINE" },
+    }
+
     local char = {
       GetPosition = function() return make_vec3(0, 2, 0) end,
       GetAttribute = function() return nil end,
     }
-    driver.set_players({ { UserId = "p1", Character = char } })
+    local otherChar = {
+      GetPosition = function() return make_vec3(9, 2, -4) end,
+      GetAttribute = function() return nil end,
+    }
+    driver.set_players({
+      { UserId = "p1", Character = char },
+      { UserId = "p2", Character = otherChar },
+    })
+    driver.set_time(12.5)
 
+    -- 直接校验统一 SE 世界适配器的 FX/音效/震屏端口能力
+    local adapter = SeWorldAdapter.new({ env = env, isStudio = false })
+    assert.are.equal("p1", adapter.get_local_user_id())
+    assert.are.equal(12.5, adapter.get_time())
+    local ox, oy, oz = adapter.get_player_position("p2")
+    assert.are.equal(9, ox)
+    assert.are.equal(2, oy)
+    assert.are.equal(-4, oz)
+
+    local effUnit = adapter.create_effect_unit("official://effect/320", 1, 2, 3, 0.8)
+    assert.is_not_nil(effUnit)
+    assert.is_true(adapter.is_effect_unit_alive(effUnit))
+    adapter.replay_effect_unit(effUnit, 4, 5, 6, 1.2)
+    assert.are.equal(1, #effUnit._raw.pivots)
+    assert.are.equal(1, effUnit._raw.restarts)
+    assert.are.equal(1.2, effUnit._raw.Duration)
+
+    local sfx3d = adapter.create_sound_unit("official://audio/4876", 1, 2, 3, 85, 0.9)
+    assert.is_not_nil(sfx3d)
+    assert.is_true(adapter.is_sound_unit_alive(sfx3d))
+    assert.are.equal(1, sfx3d._raw.plays)
+    assert.is_near(0.9, sfx3d._raw.Speed, 1e-6)
+    adapter.replay_sound_unit(sfx3d, 2, 3, 4, 70, 0.8)
+    assert.are.equal(1, sfx3d._raw.stops)
+    assert.are.equal(2, sfx3d._raw.plays)
+    assert.are.equal(70, sfx3d._raw.Volume)
+    assert.is_near(0.8, sfx3d._raw.Speed, 1e-6)
+
+    -- 校验不支持 Speed 时自动回退探测 PlaybackSpeed
+    local playbackOnlyRaw = { Parent = env.game:GetService("World"), plays = 0, stops = 0, positions = {} }
+    local playbackOnlyUnit = setmetatable({
+      Play = function() playbackOnlyRaw.plays = playbackOnlyRaw.plays + 1 end,
+      Stop = function() playbackOnlyRaw.stops = playbackOnlyRaw.stops + 1 end,
+      SetPosition = function(_, p) playbackOnlyRaw.positions[#playbackOnlyRaw.positions + 1] = p end,
+      SetVolume = function(_, v) playbackOnlyRaw.Volume = v end,
+    }, {
+      __index = playbackOnlyRaw,
+      __newindex = function(_, k, v)
+        if k == "Speed" then
+          error("unsupported Speed property")
+        end
+        playbackOnlyRaw[k] = v
+      end,
+    })
+    local freshAdapter = SeWorldAdapter.new({ env = env, isStudio = false })
+    freshAdapter.replay_sound_unit(playbackOnlyUnit, 1, 2, 3, 60, 0.75)
+    assert.is_near(0.75, playbackOnlyRaw.PlaybackSpeed, 1e-6)
+    freshAdapter.destroy()
+
+    local sfx2d = adapter.create_local_sound_unit("official://audio/7531", 100, 1.0)
+    assert.is_not_nil(sfx2d)
+    assert.are.equal("2D", sfx2d._raw.props.SoundType)
+    assert.are.equal(1, sfx2d._raw.plays)
+    adapter.stop_sound_unit(sfx2d)
+    assert.are.equal(1, sfx2d._raw.stops)
+
+    assert.is_true(adapter.play_local_sound("official://audio/5331", 80, 1.5))
+    assert.are.equal(1, #localSounds)
+    assert.are.equal("official://audio/5331", localSounds[1].audioId)
+    assert.are.equal(80, localSounds[1].volume)
+    assert.are.equal(1.0, localSounds[1].speed)
+
+    assert.is_true(adapter.shake_camera("ROTATE", 0.5, 0.14, "NOISE"))
+    assert.are.equal(1, #shakes)
+    assert.are.equal("p1", shakes[1].player.UserId)
+    assert.are.equal("ENUM_ROTATE", shakes[1].shakeType)
+    assert.are.equal("ENUM_NOISE", shakes[1].curve)
+
+    adapter.destroy_unit(effUnit)
+    adapter.destroy_unit(sfx3d)
+    adapter.destroy_unit(sfx2d)
+    assert.is_true(effUnit._raw.destroyed)
+    assert.is_true(sfx3d._raw.destroyed)
+    assert.is_true(sfx2d._raw.destroyed)
+    adapter.destroy()
+
+    -- 校验 ClientInit 通过统一 SeWorldAdapter 驱动 FxPlayer 与完整生命周期
+    local env2, driver2 = make_mock_client_env()
+    driver2.set_players({ { UserId = "p1", Character = char } })
     local onFxCb = nil
     ClientInit.start({
-      env = env,
+      env = env2,
       disableCoreGui = function() end,
       bindFrameUpdate = function() end,
       bindRemoteEvents = function(_, onFx) onFxCb = onFx end,
     })
 
     onFxCb({ events = { { type = "ice_break", x = 3.0, y = 2.0, z = 4.0 } } })
-    local units = driver.get_units()
+    local units = driver2.get_units()
     assert.are.equal(2, #units)
     local eff, sfx = units[1], units[2]
     assert.are.equal("EffectUnit", eff._raw.unitType)
@@ -589,6 +706,41 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_true(units[3]._raw.destroyed)
     assert.is_true(sfx._raw.destroyed)
     assert.is_true(units[4]._raw.destroyed)
+
+    -- 校验外部自定义离线测试替身 fxHost 注入兼容
+    local customFxCreated = {}
+    local customDestroyed = 0
+    local customOnFx = nil
+    ClientInit.start({
+      clientHost = {
+        localUserId = "p1",
+        get_server_time = function() return 20.0 end,
+        get_local_position = function() return 0.0, 2.0, 0.0 end,
+        get_player_render_inputs = function() return {} end,
+      },
+      uiHost = { localUserId = "p1" },
+      fxHost = {
+        get_local_user_id = function() return "p1" end,
+        get_time = function() return 20.0 end,
+        get_local_position = function() return 0.0, 2.0, 0.0 end,
+        create_effect_unit = function(effectId, x, y, z, duration)
+          local u = { effectId = effectId, x = x, y = y, z = z, duration = duration }
+          customFxCreated[#customFxCreated + 1] = u
+          return u
+        end,
+        replay_effect_unit = function() end,
+        destroy_unit = function() customDestroyed = customDestroyed + 1 end,
+      },
+      disableCoreGui = function() end,
+      bindFrameUpdate = function() end,
+      bindRemoteEvents = function(_, onFx) customOnFx = onFx end,
+      bindUseItem = function() end,
+    })
+    customOnFx({ events = { { type = "ice_break", x = 2.0, y = 2.0, z = 3.0 } } })
+    assert.are.equal(1, #customFxCreated)
+    assert.are.equal("official://effect/320", customFxCreated[1].effectId)
+    ClientInit.Destroy()
+    assert.are.equal(1, customDestroyed)
   end)
 
   it("事件分级与预算隔离：路人碰刀占满上限不挤占本地打击，NEARBY 满池拒绝 AMBIENT 抢占", function()

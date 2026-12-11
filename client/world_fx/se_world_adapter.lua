@@ -114,9 +114,37 @@ local function read_get_position_prop(unit)
   return unit.GetPosition
 end
 
+local function read_parent(unit)
+  return unit.Parent
+end
+
+local function write_pos_prop(unit, pos)
+  unit.Position = pos
+end
+
+local function write_effect_props(unit, duration)
+  unit.Duration = duration
+  unit.Visible = true
+end
+
+local function write_vol_prop(unit, volume)
+  unit.Volume = volume
+end
+
+local function write_speed_prop(unit, speed)
+  unit.Speed = speed
+end
+
+local function write_playback_speed_prop(unit, speed)
+  unit.PlaybackSpeed = speed
+end
+
 function SeWorldAdapter.safe_get(obj, key)
-  if not obj then
+  if obj == nil then
     return nil
+  end
+  if type(obj) == "table" and getmetatable(obj) == nil then
+    return obj[key]
   end
   local ok, val = pcall(raw_index, obj, key)
   if ok then
@@ -158,6 +186,31 @@ local safe_get = SeWorldAdapter.safe_get
 local safe_set = SeWorldAdapter.safe_set
 local safe_get_attr = SeWorldAdapter.safe_get_attr
 local get_service_safe = SeWorldAdapter.get_service_safe
+
+local function resolve_enum_member(enumTable, requested, fallbackA, fallbackB)
+  if not enumTable then
+    return nil
+  end
+  if requested ~= nil then
+    if type(requested) == "string" then
+      local val = safe_get(enumTable, requested)
+      if val ~= nil then
+        return val
+      end
+    else
+      return requested
+    end
+  end
+  local a = fallbackA and safe_get(enumTable, fallbackA) or nil
+  if a ~= nil then
+    return a
+  end
+  local b = fallbackB and safe_get(enumTable, fallbackB) or nil
+  if b ~= nil then
+    return b
+  end
+  return nil
+end
 
 function SeWorldAdapter.get_eui_manager(e)
   local Players = get_service_safe(e and e.game, "Players")
@@ -402,9 +455,14 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
+  local SoundService = get_service_safe(g, "SoundService")
   local CameraService = get_service_safe(g, "CameraService")
   local UserInputService = get_service_safe(g, "UserInputService")
   local SceneGui = get_service_safe(g, "SceneGui")
+  local enumsLib = e.Enums
+  local fxFadeDist = VisualAssets.FX_LIMITS.VIEW_DISTANCE
+  local userdataSpeedCache = { probed = false, prop = nil }
+  local metatableSpeedCache = { probed = false, prop = nil }
 
   local isStudioFlag = (isStudio == true)
   local cachedDummyContainer = nil
@@ -1182,10 +1240,19 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     cachedPlayerUserdataGetPos = nil
     cachedDummyUserdataGetPos = nil
     dummyPosProbed = false
+    userdataSpeedCache = { probed = false, prop = nil }
+    metatableSpeedCache = { probed = false, prop = nil }
   end
 
   function host.get_server_time()
-    return World:GetServerTime()
+    if World and World.GetServerTime then
+      return World:GetServerTime()
+    end
+    return 0.0
+  end
+
+  function host.get_time()
+    return host.get_server_time()
   end
 
   function host.prompt_goods(goodsId)
@@ -2017,6 +2084,242 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     leaderViewParamsBuf.viewportHeight = uiH
     leaderViewParamsBuf.screenPoint = screenPoint
     return leaderViewParamsBuf
+  end
+
+  local function apply_cached_speed(cache, unit, speed)
+    if not cache.probed then
+      cache.probed = true
+      if pcall(write_speed_prop, unit, speed) then
+        cache.prop = "Speed"
+      elseif pcall(write_playback_speed_prop, unit, speed) then
+        cache.prop = "PlaybackSpeed"
+      else
+        cache.prop = false
+      end
+      return
+    end
+    if cache.prop == "Speed" then
+      pcall(write_speed_prop, unit, speed)
+    elseif cache.prop == "PlaybackSpeed" then
+      pcall(write_playback_speed_prop, unit, speed)
+    end
+  end
+
+  local function apply_sound_speed(unit, speed)
+    if not unit or type(speed) ~= "number" then
+      return
+    end
+    if type(unit) == "table" then
+      if getmetatable(unit) == nil then
+        unit.Speed = speed
+      else
+        apply_cached_speed(metatableSpeedCache, unit, speed)
+      end
+      return
+    end
+    apply_cached_speed(userdataSpeedCache, unit, speed)
+  end
+
+  function host.get_player_position(userId)
+    if not userId then
+      return nil
+    end
+    local char = nil
+    if Players and Players.GetPlayerByUserId then
+      local okP, player = pcall(Players.GetPlayerByUserId, Players, userId)
+      char = okP and player and safe_get(player, "Character") or nil
+    end
+    if not char then
+      char = dummyById[userId]
+    end
+    if not char then
+      return nil
+    end
+    local getPosFn = safe_get(char, "GetPosition")
+    if type(getPosFn) ~= "function" then
+      return nil
+    end
+    local okPos, pos = pcall(getPosFn, char)
+    if okPos and pos then
+      return pos.x, pos.y, pos.z
+    end
+    return nil
+  end
+
+  function host.create_effect_unit(effectId, x, y, z, duration)
+    if not World or not World.CreateUnit or not vec3New then
+      return nil
+    end
+    local ok, unit = pcall(World.CreateUnit, World, "EffectUnit", {
+      EffectId = effectId,
+      Position = vec3New(x, y, z),
+      Duration = duration,
+      ForceLoop = false,
+      Visible = true,
+      IsMute = true,
+    })
+    return ok and unit or nil
+  end
+
+  function host.replay_effect_unit(unit, x, y, z, duration)
+    if not unit or not vec3New then
+      return
+    end
+    local pos = vec3New(x, y, z)
+    if unit.PivotTo and cframeNew then
+      pcall(unit.PivotTo, unit, cframeNew(pos))
+    else
+      pcall(write_pos_prop, unit, pos)
+    end
+    pcall(write_effect_props, unit, duration)
+    if unit.Restart then
+      pcall(unit.Restart, unit)
+    end
+  end
+
+  function host.create_sound_unit(audioId, x, y, z, volume, speed)
+    if not World or not World.CreateUnit or not vec3New then
+      return nil
+    end
+    local ok, unit = pcall(World.CreateUnit, World, "SoundUnit", {
+      SoundId = audioId,
+      SoundType = "3D",
+      Volume = volume,
+      Looped = false,
+      Duration = -1.0,
+      FadeDistance = fxFadeDist,
+      Playing = false,
+    })
+    if not ok or not unit then
+      return nil
+    end
+    if unit.SetPosition then
+      pcall(unit.SetPosition, unit, vec3New(x, y, z))
+    end
+    if type(speed) == "number" then
+      apply_sound_speed(unit, speed)
+    end
+    if unit.Play then
+      pcall(unit.Play, unit)
+    end
+    return unit
+  end
+
+  function host.replay_sound_unit(unit, x, y, z, volume, speed)
+    if not unit or not vec3New then
+      return
+    end
+    if unit.Stop then
+      pcall(unit.Stop, unit)
+    end
+    if unit.SetPosition then
+      pcall(unit.SetPosition, unit, vec3New(x, y, z))
+    end
+    if unit.SetVolume then
+      pcall(unit.SetVolume, unit, volume)
+    else
+      pcall(write_vol_prop, unit, volume)
+    end
+    if type(speed) == "number" then
+      apply_sound_speed(unit, speed)
+    end
+    if unit.Play then
+      pcall(unit.Play, unit)
+    end
+  end
+
+  host.play_sound_unit = host.replay_sound_unit
+
+  function host.create_local_sound_unit(audioId, volume, speed)
+    if not World or not World.CreateUnit or not audioId or audioId == "" then
+      return nil
+    end
+    local ok, unit = pcall(World.CreateUnit, World, "SoundUnit", {
+      SoundId = audioId,
+      SoundType = "2D",
+      Volume = volume,
+      Looped = false,
+      Duration = -1.0,
+      Playing = false,
+    })
+    if not ok or not unit then
+      return nil
+    end
+    if type(speed) == "number" then
+      apply_sound_speed(unit, speed)
+    end
+    if unit.Play then
+      pcall(unit.Play, unit)
+    end
+    return unit
+  end
+
+  function host.stop_sound_unit(unit)
+    if unit and unit.Stop then
+      pcall(unit.Stop, unit)
+    end
+  end
+
+  function host.play_local_sound(audioId, volume, speed)
+    if not SoundService or not SoundService.PlayLocalSound or not audioId or audioId == "" then
+      return false
+    end
+    local vol = volume ~= nil and volume or 100
+    local spd = type(speed) == "number" and speed or 1.0
+    if spd <= 0.0 then
+      spd = 0.05
+    elseif spd > 1.0 then
+      spd = 1.0
+    end
+    local ok = pcall(SoundService.PlayLocalSound, SoundService, audioId, vol, spd)
+    return ok == true
+  end
+
+  function host.shake_camera(shakeType, maxAmplitude, shakeTime, shakeCurve)
+    if not CameraService or not CameraService.ShakeCamera then
+      return false
+    end
+    local lp = resolve_local_player()
+    if not lp then
+      return false
+    end
+    local shakeEnumTbl = safe_get(enumsLib, "CameraShakeType")
+    local curveEnumTbl = safe_get(enumsLib, "ShakeCurveType")
+    local resolvedShakeType = resolve_enum_member(shakeEnumTbl, shakeType, "UP_AND_DOWN", "ROTATE")
+    if resolvedShakeType == nil then
+      resolvedShakeType = (type(shakeType) == "string" and shakeType) or "UP_AND_DOWN"
+    end
+    local resolvedCurve = resolve_enum_member(curveEnumTbl, shakeCurve, "NOISE", "SINE")
+    if resolvedCurve == nil then
+      resolvedCurve = (type(shakeCurve) == "string" and shakeCurve) or "NOISE"
+    end
+    local ok = pcall(
+      CameraService.ShakeCamera,
+      CameraService,
+      lp,
+      resolvedShakeType,
+      maxAmplitude,
+      shakeTime,
+      resolvedCurve
+    )
+    return ok == true
+  end
+
+  local function is_unit_alive(unit)
+    if not unit then
+      return false
+    end
+    local ok, parent = pcall(read_parent, unit)
+    return ok and parent ~= nil
+  end
+
+  host.is_effect_unit_alive = is_unit_alive
+  host.is_sound_unit_alive = is_unit_alive
+
+  function host.destroy_unit(unit)
+    if unit and unit.Destroy then
+      pcall(unit.Destroy, unit)
+    end
   end
 
   return host
