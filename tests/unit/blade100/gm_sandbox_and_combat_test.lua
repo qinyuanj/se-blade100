@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 local GmSandbox = require("server.devtools.gm.api").GmSandbox
@@ -292,6 +293,146 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(1000, dMax.health)
     assert.are.equal(11, #dMax.blades)
     assert.are.equal(110, dMax.blades[1])
+  end)
+
+  it("单刷假人按动态安全距离公式落点（普通与红名操作者），刷稀有冰块保持 5.0m 不受影响", function()
+    assert.is_near(2.5, Config.GM_DUMMY_SPAWN_SAFE_BUFFER, 1e-9)
+
+    local host = FakeHost.new({ start_time = 0.0, seed = 6961 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("op", "Operator")
+    local op = rt:get_player("op")
+
+    host:set_player_position("op", 0.0, 2.0, 0.0)
+    host:set_player_forward("op", 1.0, 0.0)
+
+    local normalCases = {
+      { preset = "zero_blade", expectedDist = 5.0 },
+      { preset = "normal", expectedDist = 5.7 },
+      { preset = "maxed", expectedDist = 14.7 },
+    }
+    for _, tc in ipairs(normalCases) do
+      local res = rt:on_gm_command("op", { action = "spawn_dummy", preset = tc.preset }, true)
+      assert.is_true(res.ok)
+      local dx, dy, dz = host.get_player_position(res.dummyId)
+      assert.is_near(tc.expectedDist, dx, 1e-6)
+      assert.is_near(2.0, dy, 1e-6)
+      assert.is_near(0.0, dz, 1e-6)
+      assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+    end
+
+    -- 模拟红名状态（受击半径由 0.6m 扩大至 0.9m）
+    op.isRedName = true
+    op.stats = Stats.compute(op.permStats, op.runStats, false, true)
+    assert.is_true(op.isRedName)
+    assert.is_near(0.9, op.stats.bodyRadius, 1e-9)
+
+    host:set_player_position("op", 0.0, 2.0, 0.0)
+    host:set_player_forward("op", 0.0, 1.0)
+    local redNameCases = {
+      { preset = "zero_blade", expectedDist = 5.0 },
+      { preset = "normal", expectedDist = 6.0 },
+      { preset = "maxed", expectedDist = 15.0 },
+    }
+    for _, tc in ipairs(redNameCases) do
+      local res = rt:on_gm_command("op", { action = "spawn_dummy", preset = tc.preset }, true)
+      assert.is_true(res.ok)
+      local dx, dy, dz = host.get_player_position(res.dummyId)
+      assert.is_near(0.0, dx, 1e-6)
+      assert.is_near(2.0, dy, 1e-6)
+      assert.is_near(tc.expectedDist, dz, 1e-6)
+      assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+    end
+
+    -- 刷稀有冰块保持固定前方 5.0m 不受假人安全距离影响
+    local iceRes = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
+    assert.is_true(iceRes.ok)
+    local iceBlock = host:get_ice_blocks()[iceRes.iceId]
+    assert.is_not_nil(iceBlock)
+    assert.is_near(0.0, iceBlock.x, 1e-6)
+    assert.is_near(5.0, iceBlock.z, 1e-6)
+  end)
+
+  it("贴墙与贴角面朝墙外刷满配假人自动多方向确定性回退，连续推进战斗帧零掉血零阵亡", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 6962 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("op", "Operator")
+    local op = rt:get_player("op")
+
+    -- 让出生 5s 无敌自然过期，确保后续战斗帧真实判定伤害
+    host:tick_frames(rt, 160, Config.FIXED_DT)
+    assert.is_true(op.invulnerableEnd <= host.now())
+
+    local edgeCases = {
+      { name = "空旷区域", px = 0.0, pz = 0.0, fx = 1.0, fz = 0.0, minDist = 14.7 },
+      { name = "贴右墙面朝墙外", px = 94.0, pz = 0.0, fx = 1.0, fz = 0.0, minDist = 14.7 },
+      { name = "近墙 3m 面朝墙外", px = 91.0, pz = 0.0, fx = 1.0, fz = 0.0, minDist = 14.7 },
+      { name = "贴东北角面朝角外", px = 94.0, pz = 94.0, fx = 1.0, fz = 1.0, minDist = 14.7 },
+    }
+
+    for _, tc in ipairs(edgeCases) do
+      host:set_player_position("op", tc.px, 2.0, tc.pz)
+      host:set_player_forward("op", tc.fx, tc.fz)
+
+      local res1 = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
+      assert.is_true(res1.ok, tc.name)
+      local dx1, dy1, dz1 = host.get_player_position(res1.dummyId)
+      assert.is_true(Geometry.is_in_safe_zone(dx1, dz1), tc.name)
+      assert.is_near(2.0, dy1, 1e-6, tc.name)
+      local dist1 = Geometry.xz_distance(tc.px, tc.pz, dx1, dz1)
+      assert.is_true(dist1 >= tc.minDist - 1e-6, tc.name .. " dist=" .. tostring(dist1))
+
+      -- 连续推进 30 帧（1s，足够满配 11 刀高速旋转多圈），玩家不受伤、不阵亡
+      host:tick_frames(rt, 30, Config.FIXED_DT)
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, op.state, tc.name)
+      assert.are.equal(op.stats.maxHealth, op.health, tc.name)
+
+      assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+
+      -- 同位置同朝向重复刷出，落点确定一致
+      local res2 = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
+      assert.is_true(res2.ok, tc.name)
+      local dx2, _, dz2 = host.get_player_position(res2.dummyId)
+      assert.is_near(dx1, dx2, 1e-6, tc.name)
+      assert.is_near(dz1, dz2, 1e-6, tc.name)
+      assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+    end
+
+    -- 红名玩家贴西南角面朝角外刷满配假人，同样安全回退且不掉血
+    op.isRedName = true
+    op.stats = Stats.compute(op.permStats, op.runStats, false, true)
+    host:set_player_position("op", -94.0, 2.0, -94.0)
+    host:set_player_forward("op", -1.0, -1.0)
+    local redRes = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
+    assert.is_true(redRes.ok)
+    local rdx, _, rdz = host.get_player_position(redRes.dummyId)
+    assert.is_true(Geometry.is_in_safe_zone(rdx, rdz))
+    assert.is_true(Geometry.xz_distance(-94.0, -94.0, rdx, rdz) >= 15.0 - 1e-6)
+    host:tick_frames(rt, 30, Config.FIXED_DT)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, op.state)
+    assert.are.equal(op.stats.maxHealth, op.health)
+    assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+
+    -- 极端窄安全区下全方向均无法完整满足 14.7m，仍选取候选中水平距离最大的安全区落点且不伤及玩家
+    op.isRedName = false
+    op.stats = Stats.compute(op.permStats, op.runStats, false, false)
+    local origSafeHalf = Config.SAFE_HALF_EXTENT
+    local okExt, errExt = pcall(function()
+      Config.SAFE_HALF_EXTENT = 10.0
+      host:set_player_position("op", 0.0, 2.0, 0.0)
+      host:set_player_forward("op", 1.0, 0.0)
+      local extRes = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
+      assert.is_true(extRes.ok)
+      local edx, _, edz = host.get_player_position(extRes.dummyId)
+      assert.is_true(Geometry.is_in_safe_zone(edx, edz))
+      -- 对角线落点 (10, 10) 距原点 ~14.142m，大于正前方 (10, 0) 且超过最小受击阈值 12.2m
+      assert.is_near(math.sqrt(200.0), Geometry.xz_distance(0.0, 0.0, edx, edz), 1e-6)
+      host:tick_frames(rt, 30, Config.FIXED_DT)
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, op.state)
+      assert.are.equal(op.stats.maxHealth, op.health)
+    end)
+    Config.SAFE_HALF_EXTENT = origSafeHalf
+    assert.is_true(okExt, errExt)
   end)
 
   it("真实 30Hz 刀碰刀耐久扣减/碎裂、刀碰人伤害/HitGuard、击杀假人掉灵魂球并立即清理实体", function()
