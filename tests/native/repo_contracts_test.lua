@@ -553,6 +553,41 @@ describe("repo mechanical contracts", function()
     assert.is_function(AiBotsApi.new)
     assert.is_nil(AiBotsApi.AiConfig, "server.ai_bots.api 不得暴露内部配置 AiConfig")
     assert.is_nil(AiBotsApi.ArenaBotBrain, "server.ai_bots.api 不得暴露内部决策实现 ArenaBotBrain")
+    assert.is_nil(AiBotsApi.AiPerception, "server.ai_bots.api 不得暴露内部感知模块 AiPerception")
+    assert.is_nil(AiBotsApi.AiIntentScorer, "server.ai_bots.api 不得暴露内部意图打分模块 AiIntentScorer")
+    assert.is_nil(AiBotsApi.AiSteering, "server.ai_bots.api 不得暴露内部转向模块 AiSteering")
+    assert.is_nil(AiBotsApi.AiItemPolicy, "server.ai_bots.api 不得暴露内部道具策略模块 AiItemPolicy")
+    local aiBotsExported = {}
+    for k in pairs(AiBotsApi) do
+      aiBotsExported[#aiBotsExported + 1] = k
+    end
+    table.sort(aiBotsExported)
+    assert.are.same({ "BotManager", "new" }, aiBotsExported)
+
+    -- AI 蛋仔四段内部管线单向无环约束：不得反向依赖协调入口或管理器，且四阶段之间彼此隔离
+    local aiStageFiles = {
+      "server/ai_bots/ai_perception.lua",
+      "server/ai_bots/ai_intent_scorer.lua",
+      "server/ai_bots/ai_steering.lua",
+      "server/ai_bots/ai_item_policy.lua",
+    }
+    local forbiddenStageDeps = {
+      ["server.ai_bots.arena_bot_brain"] = true,
+      ["server.ai_bots.bot_manager"] = true,
+      ["server.ai_bots.ai_perception"] = true,
+      ["server.ai_bots.ai_intent_scorer"] = true,
+      ["server.ai_bots.ai_steering"] = true,
+      ["server.ai_bots.ai_item_policy"] = true,
+    }
+    for _, path in ipairs(aiStageFiles) do
+      local stageCode = strip_comments_only(read_text(path))
+      for mod in stageCode:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+        assert.is_nil(
+          forbiddenStageDeps[mod],
+          path .. " 不得反向或横向依赖 " .. mod
+        )
+      end
+    end
 
     local CombatArenaApi = require("server.combat_arena.api")
     local Stats = require("common.kernel.api").Stats
