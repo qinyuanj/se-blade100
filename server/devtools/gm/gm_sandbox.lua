@@ -23,12 +23,10 @@ local GM_UPGRADE_BY_STAT = {
 local GM_ANY_STATE_ACTIONS = {
   reset_sandbox = true,
   clear_dummies = true,
-  clear_spawned = true,
   spawn_dummy = true,
   spawn_dummy_batch = true,
   dummy_action = true,
   spawn_ice = true,
-  spawn_loot_drop = true,
   add_kill = true,
   ai_set_enabled = true,
   ai_set_target = true,
@@ -171,7 +169,6 @@ function GmSandbox.new(ports)
   self.dummyCount = 0
   self.nextDummySeq = 0
   self.gmSpawnedIceCount = 0
-  self.gmSpawnedDropCount = 0
   return self
 end
 
@@ -181,14 +178,6 @@ end
 
 function GmSandbox:on_gm_ice_removed()
   self.gmSpawnedIceCount = math.max(0, (self.gmSpawnedIceCount or 0) - 1)
-end
-
-function GmSandbox:on_gm_drop_spawned()
-  self.gmSpawnedDropCount = (self.gmSpawnedDropCount or 0) + 1
-end
-
-function GmSandbox:on_gm_drop_removed()
-  self.gmSpawnedDropCount = math.max(0, (self.gmSpawnedDropCount or 0) - 1)
 end
 
 function GmSandbox:set_dummy_patrol(dummyUid, enabled)
@@ -310,7 +299,6 @@ function GmSandbox:clear_gm_spawned()
   self.ports.clear_gm_ice()
   self.gmSpawnedIceCount = 0
   self.ports.clear_gm_drops()
-  self.gmSpawnedDropCount = 0
 end
 
 function GmSandbox:create_dummy(preset, sx, sy, sz, now)
@@ -642,16 +630,6 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     local id = ports.spawn_gm_ice(cmd.kind, sx, sy, sz)
     self.gmSpawnedIceCount = (self.gmSpawnedIceCount or 0) + 1
     return { ok = true, iceId = id }
-  elseif action == "spawn_loot_drop" then
-    if (self.gmSpawnedDropCount or 0) >= Config.GM_MAX_SPAWNED_DROPS then
-      return { ok = false, reason = "quota_exceeded" }
-    end
-    local sx, sy, sz = self:_get_gm_spawn_pos(userId, Config.GM_SPAWN_FORWARD_DIST)
-    ports.spawn_gm_drop(sx, sy, sz, now, fxEvents)
-    return { ok = true }
-  elseif action == "clear_spawned" then
-    self:clear_gm_spawned()
-    return { ok = true }
   elseif action == "spawn_dummy" then
     return self:_gm_spawn_dummy(userId, cmd.preset, now)
   elseif action == "spawn_dummy_batch" then

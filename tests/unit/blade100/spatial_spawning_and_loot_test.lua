@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
 local SpatialTopology = require("common.kernel.api").SpatialTopology
 local Rng = require("server.core.api").Rng
 local Arena = require("server.combat_arena.api").Arena
@@ -101,13 +102,28 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     local host = FakeHost.new({ start_time = 0.0, seed = 6804 })
     local rt = Runtime.new(host)
 
-    -- 1. L2 掉落通过 GM 公开入口在 L2 生成，保持 L2 高度（离线无射线时回退到所在楼层标高）
+    -- 1. L2 击杀掉落经正常战斗链路在 L2 生成，保持 L2 高度（离线无射线时回退到所在楼层标高）
     rt:on_player_join("p_l0", "L0蛋仔")
     rt:on_player_join("p_l2", "L2蛋仔")
+    rt:on_player_join("v_l2", "L2目标")
+    local pL2 = rt:get_player("p_l2")
+    local vL2 = rt:get_player("v_l2")
+    pL2.invulnerableEnd = 0.0
+    vL2.invulnerableEnd = 0.0
+    vL2.runStats.lv = 1
+    for i = 1, vL2.stats.bladeCount do
+      vL2.blades[i] = 0
+    end
+    vL2.health = 1
+
+    host:set_player_position("p_l0", 60.0, SpatialTopology.L0_Y, 60.0)
+    local angL2 = Geometry.base_angle(pL2.anchor, host.now() + Config.FIXED_DT * 0.5)
     host:set_player_position("p_l2", 0.0, SpatialTopology.L2_Y, 0.0)
-    host:set_player_forward("p_l2", 1.0, 0.0)
-    local gmL2 = rt:on_gm_command("p_l2", { action = "spawn_loot_drop" }, true)
-    assert.is_true(gmL2 and gmL2.ok)
+    host:set_player_position("v_l2", 2.0 * math.cos(angL2), SpatialTopology.L2_Y, 2.0 * math.sin(angL2))
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, vL2.state)
+    rt:on_player_leave("v_l2")
+
     local iceDropId, iceDrop = next(host:get_world_drops())
     assert.is_not_nil(iceDrop)
     assert.is_near(SpatialTopology.L2_Y, iceDrop.y, 1e-6)

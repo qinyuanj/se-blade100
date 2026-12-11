@@ -220,17 +220,30 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
   it("动态生成的世界掉落向下射线贴地，未命中时回落到地面兜底高度", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 951 })
     local rt = Runtime.new(host)
-    rt:on_player_join("op", "Op")
-    host:set_player_position("op", 10.0, 2.0, 10.0)
-    host:set_player_forward("op", 0.0, 1.0)
+    rt:on_player_join("killer", "Killer")
+    rt:on_player_join("vic1", "Vic1")
+    local killer = rt:get_player("killer")
+    local vic1 = rt:get_player("vic1")
+    killer.invulnerableEnd = 0.0
+    vic1.invulnerableEnd = 0.0
+    vic1.runStats.lv = 1
+    for i = 1, vic1.stats.bladeCount do
+      vic1.blades[i] = 0
+    end
+    vic1.health = 1
+
     local rays = {}
     host:set_raycast_static(function(ox, oy, oz, dx, dy, dz)
       rays[#rays + 1] = { ox = ox, oy = oy, oz = oz, dx = dx, dy = dy, dz = dz }
       return { hit = true, x = ox, y = 0.4, z = oz }
     end)
 
-    local r1 = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
-    assert.is_true(r1 and r1.ok)
+    local ang1 = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
+    host:set_player_position("killer", 10.0, 2.0, 10.0)
+    host:set_player_position("vic1", 10.0 + 2.0 * math.cos(ang1), 2.0, 10.0 + 2.0 * math.sin(ang1))
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, vic1.state)
+
     local dropId1, drop1 = next(host:get_world_drops())
     assert.is_not_nil(drop1)
     assert.are.equal(1, #rays)
@@ -241,9 +254,21 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_near(0.4, drop1.y, 1e-9)
 
     host:set_raycast_static(nil)
-    host:set_player_position("op", -10.0, 2.0, -10.0)
-    local r2 = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
-    assert.is_true(r2 and r2.ok)
+    rt:on_player_join("vic2", "Vic2")
+    local vic2 = rt:get_player("vic2")
+    vic2.invulnerableEnd = 0.0
+    vic2.runStats.lv = 1
+    for i = 1, vic2.stats.bladeCount do
+      vic2.blades[i] = 0
+    end
+    vic2.health = 1
+
+    local ang2 = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
+    host:set_player_position("killer", -10.0, 2.0, -10.0)
+    host:set_player_position("vic2", -10.0 + 2.0 * math.cos(ang2), 2.0, -10.0 + 2.0 * math.sin(ang2))
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, vic2.state)
+
     local drop2 = nil
     for id, d in pairs(host:get_world_drops()) do
       if id ~= dropId1 then

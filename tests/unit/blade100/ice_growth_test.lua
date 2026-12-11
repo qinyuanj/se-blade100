@@ -656,8 +656,32 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(20, p1.blades[2])
     assert.are.equal(0, p1.blades[3])
 
-    -- 3. 全碎重铸倒计时状态下拾取任意强化（经世界掉落物端到端拾取）：立即恢复 1 把满耐久刀并取消重铸，后续不再二次触发重铸
+    -- 3. 全碎重铸倒计时状态下拾取任意强化（经真实击杀产生的世界掉落物端到端拾取）：立即恢复 1 把满耐久刀并取消重铸，后续不再二次触发重铸
     host:set_player_position("p1", 0.0, 2.0, 45.0)
+    rt:on_player_join("drop_killer", "DropKiller")
+    rt:on_player_join("drop_victim", "DropVictim")
+    local dropKiller = rt:get_player("drop_killer")
+    local dropVictim = rt:get_player("drop_victim")
+    dropKiller.invulnerableEnd = 0.0
+    dropVictim.invulnerableEnd = 0.0
+    dropVictim.runStats.lv = 1
+    for i = 1, dropVictim.stats.bladeCount do
+      dropVictim.blades[i] = 0
+    end
+    dropVictim.health = 1
+    local killAng = Geometry.base_angle(dropKiller.anchor, host.now() + Config.FIXED_DT * 0.5)
+    host:set_player_position("drop_killer", 0.0, 2.0, -45.0)
+    host:set_player_position("drop_victim", 2.0 * math.cos(killAng), 2.0, -45.0 + 2.0 * math.sin(killAng))
+    host:tick_frames(rt, 1, 1 / 30)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, dropVictim.state)
+    rt:on_player_leave("drop_killer")
+    rt:on_player_leave("drop_victim")
+
+    local _, spawnedDrop = next(host:get_world_drops())
+    assert.is_not_nil(spawnedDrop)
+    -- 等待击杀掉落防瞬吸解锁后再令 p1 进入全碎重铸态并拾取
+    host:tick_frames(rt, math.ceil(Config.KILL_PICKUP_LOCK_SEC * 30) + 1, 1 / 30)
+
     for i = 1, p1.stats.bladeCount do
       p1.blades[i] = 0
     end
@@ -665,10 +689,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(0, Stats.count_alive_blades(p1))
     assert.is_true(p1.reforgeEnd > host.now())
 
-    local gmRes = rt:on_gm_command("p1", { action = "spawn_loot_drop" }, true)
-    assert.is_true(gmRes and gmRes.ok)
-    local _, spawnedDrop = next(host:get_world_drops())
-    assert.is_not_nil(spawnedDrop)
     host:set_player_position("p1", spawnedDrop.x, spawnedDrop.y, spawnedDrop.z)
 
     host:tick_frames(rt, 1, 1 / 30)

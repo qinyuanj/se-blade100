@@ -177,24 +177,6 @@ function Arena:build_ice_drop_spec(iceId, ice, rand)
   }
 end
 
-function Arena:build_gm_drop_spec(sx, sy, sz, rand)
-  local upgradeType, rewardId = LootDrop.roll_random_upgrade(rand)
-  return {
-    source = "gm",
-    rewardKind = "upgrade",
-    rewardId = rewardId,
-    rewardType = upgradeType,
-    originX = sx,
-    originZ = sz,
-    x = sx,
-    y = sy or Config.SPAWN_DEFAULT_Y,
-    z = sz,
-    pickupLockSec = 0.0,
-    ttlSec = Config.DROP_TTL_SEC,
-    gmSpawned = true,
-  }
-end
-
 function Arena:target_ice_count(playerCount)
   return Spawner.target_ice_count(playerCount)
 end

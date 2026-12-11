@@ -139,8 +139,10 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Potion" }, true).ok)
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
     assert.are.equal(2, char1.attrs.B_Mask)
-    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "" }, true).ok)
-    assert.are.equal("", char1.attrs.B_HeldItem)
+    local rClearHeld = rt:on_gm_command("p1", { action = "give_held_item", itemId = "" }, true)
+    assert.is_false(rClearHeld.ok)
+    assert.are.equal("invalid_arg", rClearHeld.reason)
+    assert.are.equal("Potion", char1.attrs.B_HeldItem)
 
     assert.is_true(rt:on_gm_command("p1", { action = "break_one_blade" }, true).ok)
     assert.same({ 0, 0 }, p1.blades)
@@ -198,8 +200,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(0, p1.dirtyKillDelta)
 
     assert.is_true(rt:on_gm_command("p1", { action = "spawn_dummy", preset = "normal" }, true).ok)
-    assert.is_true(rt:on_gm_command("p1", { action = "spawn_ice", kind = "normal" }, true).ok)
-    assert.is_true(rt:on_gm_command("p1", { action = "spawn_loot_drop" }, true).ok)
+    assert.is_true(rt:on_gm_command("p1", { action = "spawn_ice", kind = "rare" }, true).ok)
 
     assert.is_true(rt:on_gm_command("p1", { action = "kill_self" }, true).ok)
     assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
@@ -378,7 +379,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(1, rt:get_player_count())
   end)
 
-  it("假人巡逻、pull/控制动作、无假人返回 no_dummy，以及 12 假人 / 24 冰封 / 16 灵魂球资源上限", function()
+  it("假人巡逻、pull/控制动作、无假人返回 no_dummy，以及假人与 GM 稀有冰块配额上限", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 605 })
     local rt = Runtime.new(host)
     rt:on_player_join("op", "Operator")
@@ -437,24 +438,30 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local naturalIceCount = rt:get_ice_block_count()
     assert.is_true(naturalIceCount > 0)
 
-    for i = 1, Config.GM_MAX_SPAWNED_ICE do
-      local kind = (i % 2 == 0) and "rare" or "normal"
-      local rIce = rt:on_gm_command("op", { action = "spawn_ice", kind = kind }, true)
+    assert.is_nil(Config.GM_MAX_SPAWNED_DROPS)
+
+    for _ = 1, Config.GM_MAX_SPAWNED_ICE do
+      local rIce = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
       assert.is_true(rIce.ok)
     end
-    local overIce = rt:on_gm_command("op", { action = "spawn_ice", kind = "normal" }, true)
+    local overIce = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
     assert.is_false(overIce.ok)
     assert.are.equal("quota_exceeded", overIce.reason)
 
-    host:set_player_position("op", 170.0, 2.0, 170.0)
-    for _ = 1, Config.GM_MAX_SPAWNED_DROPS do
-      assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
+    -- 已删道具页 Action 与已收紧枚举一律在运行时被拒绝
+    for _, removedAct in ipairs({ "spawn_loot_drop", "clear_spawned" }) do
+      local rRemoved = rt:on_gm_command("op", { action = removedAct }, true)
+      assert.is_false(rRemoved.ok)
+      assert.are.equal("unknown_action", rRemoved.reason)
     end
-    local overOrb = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
-    assert.is_false(overOrb.ok)
-    assert.are.equal("quota_exceeded", overOrb.reason)
+    local rEmptyItem = rt:on_gm_command("op", { action = "give_held_item", itemId = "" }, true)
+    assert.is_false(rEmptyItem.ok)
+    assert.are.equal("invalid_arg", rEmptyItem.reason)
+    local rNormalIce = rt:on_gm_command("op", { action = "spawn_ice", kind = "normal" }, true)
+    assert.is_false(rNormalIce.ok)
+    assert.are.equal("invalid_arg", rNormalIce.reason)
 
-    -- 通过真实战斗击杀产生 1 枚非 GM 击杀掉落（不占 GM 配额且不被 clear_spawned 清除）
+    -- 通过真实战斗击杀产生 1 枚非假人击杀掉落（reset_sandbox 仅清理 GM 稀有冰块与假人掉落物，保留自然冰块与真实玩家自然掉落物）
     rt:on_player_join("combat_vic", "CombatVic")
     local op = rt:get_player("op")
     local combatVic = rt:get_player("combat_vic")
@@ -487,16 +494,15 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:set_player_position("combat_vic", duelX + 2.0 * math.cos(ang), 2.0, duelZ + 2.0 * math.sin(ang))
     host:tick_frames(rt, 1, Config.FIXED_DT)
     assert.are.equal(Config.PLAYER_STATE.DEAD, combatVic.state)
-    assert.are.equal(Config.GM_MAX_SPAWNED_DROPS + 1, rt:get_world_drop_count())
+    assert.are.equal(1, rt:get_world_drop_count())
 
-    assert.is_true(rt:on_gm_command("op", { action = "clear_spawned" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "reset_sandbox" }, true).ok)
     assert.are.equal(naturalIceCount, rt:get_ice_block_count())
     assert.are.equal(1, rt:get_world_drop_count())
     assert.is_true(rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true).ok)
-    assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
   end)
 
-  it("假人死亡掉落灵魂球不占用 GM 配额且 reset_sandbox 彻底清除，真实玩家死亡自然灵魂球被 clear_spawned 保留", function()
+  it("假人死亡掉落物由 reset_sandbox 彻底清除，真实玩家死亡自然掉落物在 reset_sandbox 中保留", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 606 })
     local rt = Runtime.new(host)
 
@@ -523,18 +529,13 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(1, rt:get_world_drop_count())
     assert.are.equal(1, count_map(host:get_world_drops()))
 
-    host:set_player_position("op", 170.0, 2.0, 170.0)
-    for _ = 1, Config.GM_MAX_SPAWNED_DROPS do
-      assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
-    end
-    assert.are.equal(Config.GM_MAX_SPAWNED_DROPS + 1, rt:get_world_drop_count())
-    local overRes = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
-    assert.is_false(overRes.ok)
-    assert.are.equal("quota_exceeded", overRes.reason)
+    assert.is_true(rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true).ok)
+    assert.are.equal(1, rt:get_ice_block_count())
 
     assert.is_true(rt:on_gm_command("op", { action = "reset_sandbox" }, true).ok)
     assert.are.equal(0, rt:get_world_drop_count())
     assert.are.equal(0, count_map(host:get_world_drops()))
+    assert.are.equal(0, rt:get_ice_block_count())
 
     rt:on_gm_command("op", { action = "max_all_stats" }, true)
     rt:on_gm_command("op", { action = "clear_shield" }, true)
@@ -549,11 +550,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(Config.PLAYER_STATE.DEAD, realVic.state)
     assert.are.equal(1, rt:get_world_drop_count())
 
-    host:set_player_position("op", 170.0, 2.0, 170.0)
-    assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
-    assert.are.equal(2, rt:get_world_drop_count())
-
-    assert.is_true(rt:on_gm_command("op", { action = "clear_spawned" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "reset_sandbox" }, true).ok)
     assert.are.equal(1, rt:get_world_drop_count())
     assert.are.equal(1, count_map(host:get_world_drops()))
   end)
@@ -705,7 +702,7 @@ describe("blade100 GM 批量撒点（BatchSpawn）", function()
     -- 无静态射线且玩家在 L0 上方起跳（y = 2.0）时回退 L0 标高 0.0
     host:set_raycast_static(nil)
     host:set_player_position("op", 0.0, 2.0, 0.0)
-    local resL0 = rt:on_gm_command("op", { action = "spawn_ice", kind = "normal" }, true)
+    local resL0 = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
     assert.is_true(resL0.ok)
     local b0 = host:get_ice_blocks()[resL0.iceId]
     assert.is_not_nil(b0)
