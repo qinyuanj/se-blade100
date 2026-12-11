@@ -685,4 +685,30 @@ describe("blade100 GM 批量撒点（BatchSpawn）", function()
     assert.is_true(minZoneDist < math.huge)
     assert.is_true(min_pairwise_dist(positions) >= minZoneDist - 1e-6)
   end)
+
+  it("GM 刷冰通过静态射线吸附楼面并在无射线时回退 L0 标高，避免空中刷冰浮空", function()
+    local host = FakeHost.new({ start_time = 50.0, seed = 704 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("op", "Operator")
+
+    -- 模拟玩家在 L1 楼面起跳悬空（y = 5.1），前方静态射线命中 L1 台面 3.6
+    host:set_player_position("op", 20.0, 5.1, 20.0)
+    host:set_raycast_static(function(ox, oy, oz)
+      return { hit = true, x = ox, y = 3.6, z = oz, distance = oy - 3.6 }
+    end)
+    local resL1 = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
+    assert.is_true(resL1.ok)
+    local b1 = host:get_ice_blocks()[resL1.iceId]
+    assert.is_not_nil(b1)
+    assert.is_near(3.6, b1.y, 1e-6)
+
+    -- 无静态射线且玩家在 L0 上方起跳（y = 2.0）时回退 L0 标高 0.0
+    host:set_raycast_static(nil)
+    host:set_player_position("op", 0.0, 2.0, 0.0)
+    local resL0 = rt:on_gm_command("op", { action = "spawn_ice", kind = "normal" }, true)
+    assert.is_true(resL0.ok)
+    local b0 = host:get_ice_blocks()[resL0.iceId]
+    assert.is_not_nil(b0)
+    assert.is_near(0.0, b0.y, 1e-6)
+  end)
 end)

@@ -158,8 +158,8 @@ local function host_remove_drop(ctx, id)
   end
 end
 
--- 世界掉落贴地：在最终落点（与 LootDrop 相同的安全区钳制）上方向下射线取静态地面高度
-local function resolve_drop_ground_y(ctx, x, y, z)
+-- 静态地表贴地：在最终落点（安全区钳制）上方向下射线取静态楼面/地面高度（供世界掉落与 GM 刷冰共用）
+function CombatSettlement.resolve_ground_y(ctx, x, y, z)
   local tx, tz = Geometry.clamp_to_safe_zone(x or 0.0, z or 0.0)
   local raycast = ctx.host.raycast_static
   if raycast then
@@ -186,7 +186,7 @@ function CombatSettlement.apply_upgrade_and_sync(ctx, player, upgradeType, now, 
 end
 
 function CombatSettlement.spawn_world_drop(ctx, spec, now, fxEvents)
-  spec.y = resolve_drop_ground_y(ctx, spec.x, spec.y, spec.z)
+  spec.y = CombatSettlement.resolve_ground_y(ctx, spec.x, spec.y, spec.z)
   local drop, evicted = ctx.arena:spawn_drop(spec, now)
   if evicted then
     if evicted.gmSpawned then

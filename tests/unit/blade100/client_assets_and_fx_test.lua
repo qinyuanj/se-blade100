@@ -253,12 +253,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://mesh/250152", normalIce.meshId)
     assert.are.equal("official://skin/250152_0", normalIce.skinId)
     assert.are.equal(1.2, normalIce.scale)
-    assert.are.equal(-2.0, normalIce.offsetY)
+    assert.are.equal(0.0, normalIce.offsetY)
 
     local rareIce = Protocol.ice_visual_spec("rare", 80, 80)
     assert.are.equal("official://mesh/250152", rareIce.meshId)
     assert.are.equal(1.4, rareIce.scale)
-    assert.are.equal(-2.0, rareIce.offsetY)
+    assert.are.equal(0.0, rareIce.offsetY)
     assert.are.equal(1.4, rareIce.effectOffsetY)
 
     local fallbackDrop = Protocol.loot_drop_visual_spec("upgrade", "__unknown_reward__")
@@ -342,7 +342,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     }
     local host = SeHost.create(env)
 
-    host.upsert_ice_block("i1", "rare", 12.0, 2.0, -5.0, 80, 80)
+    host.upsert_ice_block("i1", "rare", 12.0, 0.0, -5.0, 80, 80)
     assert.are.equal(2, #created)
     local iceUnit, effUnit = created[1], created[2]
     assert.are.equal("WorldUnit", iceUnit.unitType)
@@ -360,8 +360,19 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(iceUnit, effUnit.props.Parent)
     assert.is_near(1.4, effUnit.props.Position.y, 1e-6)
 
+    -- L1 / L2 多楼层冰块与稀有特效精确贴地，不再下沉穿板
+    host.upsert_ice_block("i_l1", "normal", -54.0, 3.6, 54.0, 30, 30)
+    local iceL1 = created[3]
+    assert.is_near(3.6, iceL1.props.Position.y, 1e-6)
+    assert.is_near(1.2, iceL1.props.Scale.x, 1e-6)
+
+    host.upsert_ice_block("i_l2", "rare", 0.0, 7.2, 0.0, 80, 80)
+    local iceL2, effL2 = created[4], created[5]
+    assert.is_near(7.2, iceL2.props.Position.y, 1e-6)
+    assert.is_near(8.6, effL2.props.Position.y, 1e-6)
+
     host.upsert_world_drop({ id = "s1", rewardKind = "upgrade", rewardId = "__unknown__", x = 3.0, y = 2.0, z = 4.0 })
-    local dropUnit = created[3]
+    local dropUnit = created[6]
     assert.are.equal("official://mesh/59302", dropUnit.props.RenderMeshId)
     assert.are.equal("official://skin/59302_0", dropUnit.props.SkinId)
     assert.is_near(2.0, dropUnit.props.Position.y, 1e-6)

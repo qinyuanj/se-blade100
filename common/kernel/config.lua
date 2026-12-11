@@ -392,12 +392,15 @@ Config.BLADE_TIERS = {
   { minLevel = 1, tier = 1, r = 220, g = 235, b = 255, thicknessScale = 1.00, glowIntensity = 0 },
 }
 
+-- official://mesh/250152 实测 nativeSize=(2,2,2)、视觉与物理原点均在底面中心 (0,0,0)；
+-- v1.1 刷冰逻辑高度已是真实楼面标高（L0=0.0/L1=3.6/L2=7.2），故 offsetY 归零平贴地表；
+-- 稀有冰总高 2.8m（scale=1.4），effectOffsetY=1.4 落在几何体心。
 Config.ICE_VISUALS = {
   normal = {
     meshId = "official://mesh/250152",
     skinId = "official://skin/250152_0",
     scale = 1.2,
-    offsetY = -2.0,
+    offsetY = 0.0,
     effectOffsetY = 0.0,
     color = { r = 130, g = 215, b = 255 },
     accentColor = { r = 200, g = 240, b = 255 },
@@ -409,7 +412,7 @@ Config.ICE_VISUALS = {
     meshId = "official://mesh/250152",
     skinId = "official://skin/250152_0",
     scale = 1.4,
-    offsetY = -2.0,
+    offsetY = 0.0,
     effectOffsetY = 1.4,
     color = { r = 255, g = 205, b = 70 },
     accentColor = { r = 195, g = 90, b = 255 },
