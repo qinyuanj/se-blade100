@@ -178,7 +178,8 @@ function SubsystemPorts.build_gm_ports(ctx)
       return change
     end,
     spawn_gm_ice = function(kind, sx, sy, sz)
-      local block = ctx.arena:spawn_gm_ice(kind, sx, sy, sz, host.rand)
+      local groundY = CombatSettlement.resolve_ground_y(ctx, sx, sy, sz)
+      local block = ctx.arena:spawn_gm_ice(kind, sx, groundY, sz, host.rand)
       host.upsert_ice_block(
         block.id, block.kind, block.x, block.y, block.z,
         block.hp, block.maxHp, block.rewardKind, block.rewardId
