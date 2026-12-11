@@ -705,7 +705,11 @@ function UiStyle.CreateModalShell(world, opts, api)
     }, resolved)
   end
 
+  local initTitleFs = math.max(1, math.floor((opts.titleFontSize or STYLE.FONT_TITLE) + 0.5))
   local curSw, curSh, curW, curH, curPad = sw, sh, w, h, pad
+  local curPanelX, curPanelY = panelX, panelY
+  local curCloseSize, curCloseX, curCloseY = closeSize, closeX, closeY
+  local curTitleX, curTitleY, curTitleW, curTitleH, curTitleFs = w * 0.5, titleY, titleW, titleH, initTitleFs
   local function relayout(layout, relayoutOpts)
     relayoutOpts = relayoutOpts or {}
     local nSw = relayoutOpts.sw or (layout and layout.sw) or curSw
@@ -714,32 +718,60 @@ function UiStyle.CreateModalShell(world, opts, api)
     local nH = relayoutOpts.h or curH
     local nPad = relayoutOpts.pad ~= nil and relayoutOpts.pad or curPad
     local nScale = relayoutOpts.scale or (layout and layout.scale) or (nSh / 1080)
-    local panelX = relayoutOpts.panelX or (nSw * 0.5)
-    local panelY = relayoutOpts.panelY or (nSh * 0.5)
+    local nextPanelX = relayoutOpts.panelX or (nSw * 0.5)
+    local nextPanelY = relayoutOpts.panelY or (nSh * 0.5)
 
-    curSw, curSh, curW, curH, curPad = nSw, nSh, nW, nH, nPad
+    if math.abs(nSw - curSw) > 0.5 or math.abs(nSh - curSh) > 0.5 then
+      curSw, curSh = nSw, nSh
+      local halfVec = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
+      local fullVec = to_vec2(resolved, nSw, nSh)
+      mask.Position = halfVec
+      mask.Size = fullVec
+      scrim.Position = halfVec
+      scrim.Size = fullVec
+    end
+    curPad = nPad
 
-    mask.Position = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
-    mask.Size = to_vec2(resolved, nSw, nSh)
-    scrim.Position = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
-    scrim.Size = to_vec2(resolved, nSw, nSh)
-    panel.Position = to_vec2(resolved, panelX, panelY)
-    panel.Size = to_vec2(resolved, nW, nH)
+    if math.abs(nextPanelX - curPanelX) > 0.5 or math.abs(nextPanelY - curPanelY) > 0.5 then
+      curPanelX, curPanelY = nextPanelX, nextPanelY
+      panel.Position = to_vec2(resolved, nextPanelX, nextPanelY)
+    end
+    if math.abs(nW - curW) > 0.5 or math.abs(nH - curH) > 0.5 then
+      curW, curH = nW, nH
+      panel.Size = to_vec2(resolved, nW, nH)
+    end
 
     local nCloseSize, nClosePad, nCloseX, nCloseY = compute_modal_close_geom(
       nW, nH, nPad, nScale, relayoutOpts.closeBtnSize
     )
-    btnClose.Position = to_vec2(resolved, nCloseX, nCloseY)
-    btnClose.Size = to_vec2(resolved, nCloseSize, nCloseSize)
+    if math.abs(nCloseX - curCloseX) > 0.5 or math.abs(nCloseY - curCloseY) > 0.5 then
+      curCloseX, curCloseY = nCloseX, nCloseY
+      btnClose.Position = to_vec2(resolved, nCloseX, nCloseY)
+    end
+    if math.abs(nCloseSize - curCloseSize) > 0.5 then
+      curCloseSize = nCloseSize
+      btnClose.Size = to_vec2(resolved, nCloseSize, nCloseSize)
+    end
 
     if titleLabel then
+      local nTitleX = nW * 0.5
       local nTitleH = relayoutOpts.titleH or math.max(24, math.floor(40 * nScale))
       local nTitleW = math.max(1, nW - nCloseSize * 2 - nPad * 2)
       local nTitleY = relayoutOpts.titleY or (nH - nPad - math.max(12, math.floor(18 * nScale)))
-      titleLabel.Position = to_vec2(resolved, nW * 0.5, nTitleY)
-      titleLabel.Size = to_vec2(resolved, nTitleW, nTitleH)
+      if math.abs(nTitleX - curTitleX) > 0.5 or math.abs(nTitleY - curTitleY) > 0.5 then
+        curTitleX, curTitleY = nTitleX, nTitleY
+        titleLabel.Position = to_vec2(resolved, nTitleX, nTitleY)
+      end
+      if math.abs(nTitleW - curTitleW) > 0.5 or math.abs(nTitleH - curTitleH) > 0.5 then
+        curTitleW, curTitleH = nTitleW, nTitleH
+        titleLabel.Size = to_vec2(resolved, nTitleW, nTitleH)
+      end
       if relayoutOpts.titleFontSize ~= nil then
-        titleLabel.FontSize = math.max(1, math.floor(relayoutOpts.titleFontSize + 0.5))
+        local nTitleFs = math.max(1, math.floor(relayoutOpts.titleFontSize + 0.5))
+        if nTitleFs ~= curTitleFs then
+          curTitleFs = nTitleFs
+          titleLabel.FontSize = nTitleFs
+        end
       end
     end
 
@@ -751,8 +783,8 @@ function UiStyle.CreateModalShell(world, opts, api)
       pad       = nPad,
       closeSize = nCloseSize,
       closePad  = nClosePad,
-      panelX    = panelX,
-      panelY    = panelY,
+      panelX    = nextPanelX,
+      panelY    = nextPanelY,
     }
   end
 
@@ -825,87 +857,6 @@ function UiStyle.CreateWoodSlot(world, opts, api)
     icon   = icon,
     conns  = conns,
   }
-end
-
-local function is_finite_num(v)
-  return type(v) == "number" and v == v and v > -math.huge and v < math.huge
-end
-
-local function apply_node_rect_cached(node, x, y, w, h, cache, keyPrefix, resolved)
-  if is_finite_num(x) and is_finite_num(y) then
-    if cache and keyPrefix then
-      local pk = keyPrefix .. "_pos"
-      local prev = cache[pk]
-      if not prev or math.abs(x - prev.x) > 0.5 or math.abs(y - prev.y) > 0.5 then
-        if not prev then
-          prev = {}
-          cache[pk] = prev
-        end
-        prev.x = x
-        prev.y = y
-        node.Position = to_vec2(resolved, x, y)
-      end
-    else
-      node.Position = to_vec2(resolved, x, y)
-    end
-  end
-  if is_finite_num(w) and is_finite_num(h) and w > 0 and h > 0 then
-    if cache and keyPrefix then
-      local sk = keyPrefix .. "_sz"
-      local prev = cache[sk]
-      if not prev or math.abs(w - prev.x) > 0.5 or math.abs(h - prev.y) > 0.5 then
-        if not prev then
-          prev = {}
-          cache[sk] = prev
-        end
-        prev.x = w
-        prev.y = h
-        node.Size = to_vec2(resolved, w, h)
-      end
-    else
-      node.Size = to_vec2(resolved, w, h)
-    end
-  end
-end
-
-local function apply_font_size_cached(label, fontSize, cache, keyPrefix)
-  if not is_finite_num(fontSize) or fontSize <= 0 then
-    return
-  end
-  local rounded = math.max(1, math.floor(fontSize + 0.5))
-  if cache and keyPrefix then
-    local fk = keyPrefix .. "_fs"
-    if cache[fk] == rounded then
-      return
-    end
-    cache[fk] = rounded
-  end
-  label.FontSize = rounded
-end
-
-function UiStyle.RelayoutLabel(label, x, y, w, h, fontSize, cache, keyPrefix, api)
-  if not label then
-    return
-  end
-  local resolved = resolve_api(api)
-  apply_node_rect_cached(label, x, y, w, h, cache, keyPrefix, resolved)
-  apply_font_size_cached(label, fontSize, cache, keyPrefix)
-end
-
-function UiStyle.RelayoutColorBtn(btnHandle, x, y, w, h, fontSize, cache, keyPrefix, api)
-  if not btnHandle or not btnHandle.root then
-    return
-  end
-  local resolved = resolve_api(api)
-  local rootPrefix = keyPrefix and (keyPrefix .. "_root") or nil
-  apply_node_rect_cached(btnHandle.root, x, y, w, h, cache, rootPrefix, resolved)
-  if btnHandle.label then
-    local lblPrefix = keyPrefix and (keyPrefix .. "_lbl") or nil
-    local lx = is_finite_num(w) and (w * 0.5) or nil
-    local ly = is_finite_num(h) and (h * 0.5) or nil
-    apply_node_rect_cached(btnHandle.label, lx, ly, w, h, cache, lblPrefix, resolved)
-    apply_font_size_cached(btnHandle.label, fontSize, cache, lblPrefix)
-  end
 end
 
 return UiStyle

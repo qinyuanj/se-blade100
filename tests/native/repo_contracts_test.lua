@@ -849,10 +849,51 @@ describe("repo mechanical contracts", function()
       "FormatLootPickupTip",
       "FormatIceBreakTip",
       "ResolveRewardLabel",
+      "RelayoutLabel",
+      "RelayoutColorBtn",
+      "apply_node_rect_cached",
+      "apply_font_size_cached",
     }) do
       assert.is_nil(
         uiStyleSrc:match(forbiddenStyleFn),
-        "client/ui_kit/ui_style.lua 不得回流业务提示格式化函数: " .. forbiddenStyleFn
+        "client/ui_kit/ui_style.lua 不得回流业务提示格式化或重复原地重排脏写函数: " .. forbiddenStyleFn
+      )
+    end
+
+    -- 共享纯 Lua 原地重排原语与四面板防回流契约（#90）
+    local UiKitApi = require("client.ui_kit.api")
+    local EuiPrimitives = UiKitApi.EuiPrimitives
+    assert.is_function(EuiPrimitives.compact_font)
+    assert.is_function(EuiPrimitives.fit_font)
+    assert.is_function(EuiPrimitives.set_rect)
+    assert.is_function(EuiPrimitives.relayout_label)
+    assert.is_function(EuiPrimitives.relayout_color_btn)
+    assert.is_function(EuiPrimitives.relayout_wood_slot)
+    assert.is_nil(EuiPrimitives.set_scale, "ADR-0001：EuiPrimitives 不得暴露声明式或容器级 set_scale 快捷入口")
+    assert.is_nil(UiStyle.RelayoutLabel, "UiStyle 不得再暴露重复的 RelayoutLabel 入口")
+    assert.is_nil(UiStyle.RelayoutColorBtn, "UiStyle 不得再暴露重复的 RelayoutColorBtn 入口")
+
+    for _, panelPath in ipairs({
+      "client/hud/ui_hud_view.lua",
+      "client/menus/ui_respawn_shop_view.lua",
+      "client/menus/ui_leaderboard_view.lua",
+      "client/devtools/gm/ui_gm_panel.lua",
+    }) do
+      local panelSrc = strip_comments_only(read_text(panelPath))
+      for _, forbiddenLocal in ipairs({
+        "local%s+function%s+fit_font%s*%(",
+        "local%s+function%s+compact_font%s*%(",
+        "local%s+function%s+set_node_rect%s*%(",
+        "local%s+function%s+update_wood_slot_rect%s*%(",
+      }) do
+        assert.is_nil(
+          panelSrc:match(forbiddenLocal),
+          panelPath .. " 不得重新手写局部原地重排或字号适配样板: " .. forbiddenLocal
+        )
+      end
+      assert.is_nil(
+        panelSrc:match("AdaptMode"),
+        panelPath .. " 违反 ADR-0001：动态节点不得启用声明式 AdaptMode"
       )
     end
 
