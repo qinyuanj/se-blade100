@@ -12,7 +12,6 @@ function HudController.new(uiHost)
   self.hudStats = nil
   self.respawnState = nil
   self.leaderState = nil
-  self.leaderArrow = nil
   self.leaderboards = nil
   self._lastStepTime = nil
   self._lastRespawnStateRef = nil
@@ -179,17 +178,6 @@ end
 
 function HudController:get_leader_state()
   return self.leaderState
-end
-
-function HudController:set_leader_arrow(arrowSpec)
-  self.leaderArrow = arrowSpec
-  if self.host.update_leader_arrow then
-    self.host.update_leader_arrow(arrowSpec)
-  end
-end
-
-function HudController:get_leader_arrow()
-  return self.leaderArrow
 end
 
 function HudController:get_leaderboards()

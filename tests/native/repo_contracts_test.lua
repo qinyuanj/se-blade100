@@ -297,6 +297,7 @@ describe("repo mechanical contracts", function()
     local pureClientFiles = {
       "client/world_fx/fx_player.lua",
       "client/world_fx/blade_renderer.lua",
+      "client/world_fx/leader_tracker.lua",
     }
     for _, path in ipairs(pureClientFiles) do
       local code = strip_comments_and_strings(read_text(path))
@@ -544,6 +545,7 @@ describe("repo mechanical contracts", function()
   it("核心运行时公共 API 表面契约：防止测试或调用方误用不存在的周期方法名", function()
     local BladeRenderer = require("client.world_fx.api").BladeRenderer
     local FxPlayer = require("client.world_fx.api").FxPlayer
+    local LeaderTracker = require("client.world_fx.api").LeaderTracker
     local HudController = require("client.hud.api").HudController
     local Runtime = require("server.app.api").Runtime
 
@@ -551,8 +553,12 @@ describe("repo mechanical contracts", function()
     assert.is_nil(BladeRenderer.step)
     assert.is_function(FxPlayer.handle_event)
     assert.is_nil(FxPlayer.create_se_host, "FxPlayer 不得再暴露 create_se_host，SE 引擎宿主能力应归属统一 SeWorldAdapter")
+    assert.is_function(LeaderTracker.new)
+    assert.is_function(LeaderTracker.compute)
     assert.is_function(HudController.on_fx_message)
     assert.is_function(HudController.step)
+    assert.is_nil(HudController.set_leader_arrow, "HudController 不得再保留 set_leader_arrow 纯透传方法")
+    assert.is_nil(HudController.get_leader_arrow, "HudController 不得再保留 get_leader_arrow 纯透传方法")
     assert.is_function(Runtime.on_step)
     assert.is_nil(Runtime.step)
     assert.is_nil(Runtime._step_status_timers)
@@ -631,14 +637,14 @@ describe("repo mechanical contracts", function()
       "client/world_fx/fx_player.lua 源码不得回流 create_se_host"
     )
 
-    -- WorldFx 端口收窄与客户端通用 SE 平台辅助解耦契约（#85）
+    -- WorldFx 端口收窄与客户端通用 SE 平台辅助解耦契约（#85）及 LeaderTracker 独立归属（#86）
     local WorldFxApi = require("client.world_fx.api")
     local worldFxExported = {}
     for k in pairs(WorldFxApi) do
       worldFxExported[#worldFxExported + 1] = k
     end
     table.sort(worldFxExported)
-    assert.are.same({ "BladeRenderer", "FxPlayer", "SeWorldAdapter" }, worldFxExported)
+    assert.are.same({ "BladeRenderer", "FxPlayer", "LeaderTracker", "SeWorldAdapter" }, worldFxExported)
 
     local SeWorldAdapter = WorldFxApi.SeWorldAdapter
     local adapterStaticKeys = {}
@@ -724,6 +730,7 @@ describe("repo mechanical contracts", function()
     for _, pureWorldFxPath in ipairs({
       "client/world_fx/blade_renderer.lua",
       "client/world_fx/fx_player.lua",
+      "client/world_fx/leader_tracker.lua",
     }) do
       local src = strip_comments_only(read_text(pureWorldFxPath))
       for _, forbidden in ipairs({
@@ -738,6 +745,45 @@ describe("repo mechanical contracts", function()
           pureWorldFxPath .. " 不得耦合 UI/商城/平台宿主辅助: " .. forbidden
         )
       end
+    end
+
+    -- 榜首追踪链路解耦防回流契约（#86）
+    local bladeRendererSrc = strip_comments_only(read_text("client/world_fx/blade_renderer.lua"))
+    for _, forbiddenHook in ipairs({
+      "getLeaderState",
+      "onLeaderArrow",
+      "_resolve_leader_info",
+      "_update_leader_arrow",
+      "compute_leader_arrow",
+    }) do
+      assert.is_nil(
+        bladeRendererSrc:match(forbiddenHook),
+        "client/world_fx/blade_renderer.lua 不得回流榜首追踪钩子或箭头逻辑: " .. forbiddenHook
+      )
+    end
+
+    local hudControllerSrc = strip_comments_only(read_text("client/hud/hud_controller.lua"))
+    for _, forbiddenMember in ipairs({
+      "set_leader_arrow",
+      "get_leader_arrow",
+      "leaderArrow",
+    }) do
+      assert.is_nil(
+        hudControllerSrc:match(forbiddenMember),
+        "client/hud/hud_controller.lua 不得回流榜首箭头纯透传成员: " .. forbiddenMember
+      )
+    end
+
+    local leaderTrackerSrc = strip_comments_only(read_text("client/world_fx/leader_tracker.lua"))
+    for _, forbiddenDep in ipairs({
+      'require%s*%(?%s*["\']client%.world_fx%.blade_renderer["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.fx_player["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.se_world_adapter["\']',
+    }) do
+      assert.is_nil(
+        leaderTrackerSrc:match(forbiddenDep),
+        "client/world_fx/leader_tracker.lua 不得反向耦合同目录渲染器或 SE 适配器"
+      )
     end
 
     local runtimeCode = strip_comments_only(read_text("server/app/runtime.lua"))
