@@ -296,6 +296,23 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.is_string(env.byName.label_gmStatus.Text)
     assert.is_true(#env.byName.label_gmStatus.Text > 0)
 
+    for _, removedId in ipairs({ "clear_held_item", "spawn_ice_normal", "spawn_loot_drop", "clear_spawned" }) do
+      assert.is_nil(env.byName["btn_gmAct_" .. removedId], "已删道具页按钮不应创建: " .. removedId)
+    end
+    for _, item in ipairs({
+      { id = "give_snowball", label = "冰雪球" },
+      { id = "give_flashbang", label = "震撼弹" },
+      { id = "give_teleport", label = "传送符" },
+      { id = "give_potion", label = "恢复药" },
+      { id = "spawn_ice_rare", label = "刷稀有冰块" },
+    }) do
+      local lbl = env.byName["label_gmAct_" .. item.id]
+      assert.is_not_nil(lbl, "缺少道具页按钮文案节点: " .. item.id)
+      assert.are.equal(item.label, lbl.Text)
+    end
+
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "spawn_ice" })
+    assert.are.equal("已执行: 刷稀有冰块", env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = true, action = "max_all_stats" })
     assert.are.equal("已执行: 一键满配", env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = true, action = "reset_stats" })

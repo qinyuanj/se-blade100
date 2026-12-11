@@ -12,8 +12,6 @@ GmProtocol.ACTIONS = {
   ADD_KILL = "add_kill",
   GIVE_HELD_ITEM = "give_held_item",
   SPAWN_ICE = "spawn_ice",
-  SPAWN_LOOT_DROP = "spawn_loot_drop",
-  CLEAR_SPAWNED = "clear_spawned",
   SPAWN_DUMMY = "spawn_dummy",
   DUMMY_ACTION = "dummy_action",
   CLEAR_DUMMIES = "clear_dummies",
@@ -68,11 +66,7 @@ GmProtocol.PANEL_ITEMS = {
   { tab = "items", id = "give_flashbang", label = "震撼弹", action = "give_held_item", args = { itemId = "Flashbang" }, tone = "gold" },
   { tab = "items", id = "give_teleport", label = "传送符", action = "give_held_item", args = { itemId = "Teleport" }, tone = "primary" },
   { tab = "items", id = "give_potion", label = "恢复药", action = "give_held_item", args = { itemId = "Potion" }, tone = "primary" },
-  { tab = "items", id = "clear_held_item", label = "清空道具", action = "give_held_item", args = { itemId = "" }, tone = "neutral" },
-  { tab = "items", id = "spawn_ice_normal", label = "刷普通冰块", action = "spawn_ice", args = { kind = "normal" }, tone = "blue" },
   { tab = "items", id = "spawn_ice_rare", label = "刷稀有冰块", action = "spawn_ice", args = { kind = "rare" }, tone = "gold" },
-  { tab = "items", id = "spawn_loot_drop", label = "刷掉落物", action = "spawn_loot_drop", args = {}, tone = "gold" },
-  { tab = "items", id = "clear_spawned", label = "清生成物", action = "clear_spawned", args = {}, tone = "neutral" },
 
   { tab = "range", id = "spawn_dummy_zero", label = "全碎假人", action = "spawn_dummy", args = { preset = "zero_blade" }, tone = "neutral" },
   { tab = "range", id = "spawn_dummy_normal", label = "普通假人", action = "spawn_dummy", args = { preset = "normal" }, tone = "primary" },
@@ -100,11 +94,9 @@ local VALID_HELD_ITEMS = {
   [Config.HELD_ITEM.FLASHBANG] = true,
   [Config.HELD_ITEM.TELEPORT] = true,
   [Config.HELD_ITEM.POTION] = true,
-  [""] = true,
 }
 
 local VALID_ICE_KINDS = {
-  [Config.ICE_KIND.NORMAL] = true,
   [Config.ICE_KIND.RARE] = true,
 }
 
@@ -146,8 +138,6 @@ local ACTION_SCHEMA = {
   add_kill = {},
   give_held_item = { argKey = "itemId", enum = VALID_HELD_ITEMS },
   spawn_ice = { argKey = "kind", enum = VALID_ICE_KINDS },
-  spawn_loot_drop = {},
-  clear_spawned = {},
   spawn_dummy = { argKey = "preset", enum = VALID_DUMMY_PRESETS },
   dummy_action = { argKey = "op", enum = VALID_DUMMY_OPS },
   clear_dummies = {},

@@ -433,7 +433,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     end
 
     assert.are.equal(12, tabCounts.self)
-    assert.is_true(tabCounts.items >= 9)
+    assert.are.equal(5, tabCounts.items)
     assert.is_true(tabCounts.range >= 10)
 
     for _, removedId in ipairs({
@@ -473,6 +473,36 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     assert.are.equal("刀具等级+1", GmProtocol.ACTION_LABELS.upgrade_stat)
     assert.are.equal("重置局内成长", GmProtocol.ACTION_LABELS.reset_stats)
 
+    local expectedItemsTab = {
+      { id = "give_snowball", label = "冰雪球", action = "give_held_item", itemId = "Snowball" },
+      { id = "give_flashbang", label = "震撼弹", action = "give_held_item", itemId = "Flashbang" },
+      { id = "give_teleport", label = "传送符", action = "give_held_item", itemId = "Teleport" },
+      { id = "give_potion", label = "恢复药", action = "give_held_item", itemId = "Potion" },
+      { id = "spawn_ice_rare", label = "刷稀有冰块", action = "spawn_ice", kind = "rare" },
+    }
+    local actualItemsTab = {}
+    for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
+      if item.tab == "items" then
+        actualItemsTab[#actualItemsTab + 1] = item
+      end
+    end
+    assert.are.equal(#expectedItemsTab, #actualItemsTab)
+    for idx, exp in ipairs(expectedItemsTab) do
+      local got = actualItemsTab[idx]
+      assert.are.equal(exp.id, got.id)
+      assert.are.equal(exp.label, got.label)
+      assert.are.equal(exp.action, got.action)
+      if exp.itemId then
+        assert.are.equal(exp.itemId, got.args.itemId)
+      end
+      if exp.kind then
+        assert.are.equal(exp.kind, got.args.kind)
+      end
+    end
+    assert.are.equal("刷稀有冰块", GmProtocol.ACTION_LABELS.spawn_ice)
+    assert.is_nil(GmProtocol.ACTIONS.SPAWN_LOOT_DROP)
+    assert.is_nil(GmProtocol.ACTIONS.CLEAR_SPAWNED)
+
     local okReset, normReset = GmProtocol.validate_command({ action = "reset_sandbox" })
     assert.is_true(okReset)
     assert.are.equal("reset_sandbox", normReset.action)
@@ -481,7 +511,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     local expectedActions = {
       "upgrade_stat", "max_all_stats", "reset_stats",
       "apply_shield", "break_all_blades", "kill_self", "add_kill",
-      "give_held_item", "spawn_ice", "spawn_loot_drop", "clear_spawned",
+      "give_held_item", "spawn_ice",
       "spawn_dummy", "dummy_action", "clear_dummies", "reset_sandbox",
     }
     for _, act in ipairs(expectedActions) do
@@ -618,14 +648,22 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.is_false(ok)
     end
 
+    for _, removedAct in ipairs({ "spawn_loot_drop", "clear_spawned" }) do
+      local ok, reason = GmProtocol.validate_command({ action = removedAct })
+      assert.is_false(ok)
+      assert.are.equal("unknown_action", reason)
+    end
+
     local badEnumCases = {
       { action = "upgrade_stat" },
       { action = "upgrade_stat", stat = "atk" },
       { action = "upgrade_stat", stat = 1 },
       { action = "give_held_item" },
+      { action = "give_held_item", itemId = "" },
       { action = "give_held_item", itemId = "Bomb" },
       { action = "give_held_item", itemId = 1 },
       { action = "spawn_ice" },
+      { action = "spawn_ice", kind = "normal" },
       { action = "spawn_ice", kind = "epic" },
       { action = "spawn_dummy" },
       { action = "spawn_dummy", preset = "boss" },
@@ -651,10 +689,6 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.are.equal("dummy_action", norm.action)
       assert.are.equal(keptOp, norm.op)
     end
-
-    local okClearItem, normClearItem = GmProtocol.validate_command({ action = "give_held_item", itemId = "" })
-    assert.is_true(okClearItem)
-    assert.are.equal("", normClearItem.itemId)
 
     local tmpUd = assert(io.tmpfile())
     local okFn = GmProtocol.validate_command({ action = "max_all_stats", cb = function() end })

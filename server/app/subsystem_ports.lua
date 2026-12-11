@@ -191,12 +191,9 @@ function SubsystemPorts.build_gm_ports(ctx)
         host.remove_ice_block(id)
       end)
     end,
-    spawn_gm_drop = function(sx, sy, sz, now, fxEvents)
-      CombatSettlement.spawn_world_drop(ctx, ctx.arena:build_gm_drop_spec(sx, sy, sz, host.rand), now, fxEvents)
-    end,
     clear_gm_drops = function()
       local dropIds = ctx.arena:collect_drop_ids(function(drop)
-        return drop.gmSpawned or drop.fromDummy
+        return drop.fromDummy == true
       end)
       for _, id in ipairs(dropIds) do
         CombatSettlement.remove_world_drop(ctx, id)
