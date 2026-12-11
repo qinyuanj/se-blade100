@@ -85,14 +85,13 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     local host = FakeHost.new({ start_time = 0.0, seed = 601 })
     local rt = Runtime.new(host)
 
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
     local respawnUiEvents = {}
     local hudUpdates = {}
     local tips = {}
-    local createdBlades = {}
-    local createdHeld = {}
-    local fresnelCalls = {}
 
-    local cHost = {
+    local cHost = MemoryWorldFxAdapter.new({
+      local_user_id = "victim",
       get_server_time = function() return host.now() end,
       get_local_position = function()
         local char = host:get_character("victim")
@@ -117,24 +116,10 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
         end
         return list
       end,
-      create_blade_unit = function()
-        local u = { visible = false }
-        createdBlades[#createdBlades + 1] = u
-        return u
-      end,
-      update_blade_unit = function(u) u.visible = true end,
-      hide_blade_unit = function(u) u.visible = false end,
-      create_held_unit = function()
-        local u = { visible = false }
-        createdHeld[#createdHeld + 1] = u
-        return u
-      end,
-      update_held_unit = function(u) u.visible = true end,
-      hide_held_unit = function(u) u.visible = false end,
-      apply_fresnel = function(uid, mode)
-        fresnelCalls[#fresnelCalls + 1] = { userId = uid, mode = mode }
-      end,
-    }
+    })
+    local createdBlades = cHost:get_blade_units()
+    local createdHeld = cHost:get_held_units()
+    local fresnelCalls = cHost:get_fresnel_calls()
 
     local frameCb = nil
     local renderer = ClientInit.start({

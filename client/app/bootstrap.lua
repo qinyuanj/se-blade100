@@ -8,6 +8,7 @@ local UiHudView = require("client.hud.api").UiHudView
 local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
 local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
 local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
+local SePlatformHost = require("client.app.se_platform_host")
 local spoke = require("common.packages.spoke.api")
 
 local Init = {}
@@ -21,17 +22,18 @@ local ATTR_REFORGE_END = Config.ATTRS.REFORGE_END
 
 local EMPTY_ATTRS = {}
 
-local get_env = SeWorldAdapter.get_env
-local safe_get = SeWorldAdapter.safe_get
-local get_service_safe = SeWorldAdapter.get_service_safe
-local get_eui_manager = SeWorldAdapter.get_eui_manager
-local get_eui_root = SeWorldAdapter.get_eui_root
-local poll_viewport_size = SeWorldAdapter.poll_viewport_size
-local get_viewport_size = SeWorldAdapter.get_viewport_size
-local is_object_like = SeWorldAdapter.is_object_like
-local disconnect_handle = SeWorldAdapter.disconnect_handle
-local make_show_tips_fn = SeWorldAdapter.make_show_tips_fn
-local resolve_is_studio = SeWorldAdapter.resolve_is_studio
+local get_env = SePlatformHost.get_env
+local safe_get = SePlatformHost.safe_get
+local get_service_safe = SePlatformHost.get_service_safe
+local get_eui_manager = SePlatformHost.get_eui_manager
+local get_eui_root = SePlatformHost.get_eui_root
+local poll_viewport_size = SePlatformHost.poll_viewport_size
+local get_viewport_size = SePlatformHost.get_viewport_size
+local is_object_like = SePlatformHost.is_object_like
+local disconnect_handle = SePlatformHost.disconnect_handle
+local make_show_tips_fn = SePlatformHost.make_show_tips_fn
+local prompt_goods = SePlatformHost.prompt_goods
+local resolve_is_studio = SePlatformHost.resolve_is_studio
 
 local _activeSession = nil
 
@@ -79,9 +81,10 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
+  local worldPort = clientHost and clientHost.world or nil
   local localPlayer = safe_get(Players, "LocalPlayer")
   local localUserId = safe_get(localPlayer, "UserId")
-    or (clientHost and ((clientHost.get_local_user_id and clientHost.get_local_user_id()) or clientHost.localUserId))
+    or (worldPort and worldPort.get_local_user_id and worldPort.get_local_user_id())
   local euiManager = get_eui_manager(e)
   local intentEvent = e.RemoteEvent and e.RemoteEvent.New(Config.EVENTS.INTENT) or nil
   local rawShowTips = make_show_tips_fn(e)
@@ -151,11 +154,11 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
 
   local function read_local_attrs()
     local attrs = EMPTY_ATTRS
-    if clientHost and clientHost.get_local_char_attrs then
-      attrs = clientHost.get_local_char_attrs() or EMPTY_ATTRS
+    if worldPort and worldPort.get_local_char_attrs then
+      attrs = worldPort.get_local_char_attrs() or EMPTY_ATTRS
     end
-    if localUserId == nil and clientHost and clientHost.get_local_user_id then
-      local uid = clientHost.get_local_user_id()
+    if localUserId == nil and worldPort and worldPort.get_local_user_id then
+      local uid = worldPort.get_local_user_id()
       if uid ~= nil then
         localUserId = uid
         hudView:SetLocalUserId(uid)
@@ -169,8 +172,8 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
   end
 
   local function read_now()
-    if clientHost and clientHost.get_server_time then
-      local ok, t = pcall(clientHost.get_server_time)
+    if worldPort and worldPort.get_server_time then
+      local ok, t = pcall(worldPort.get_server_time)
       if ok and type(t) == "number" then
         stateBox.lastNow = t
         return t
@@ -444,7 +447,7 @@ local function make_modular_ui_bridge(e, rootNode, clientHost, opts, isStudio, u
       spoke.batch(commit_respawn_state, state)
     end,
     prompt_goods = function(goodsId)
-      SeWorldAdapter.prompt_goods(e, goodsId)
+      prompt_goods(e, goodsId)
     end,
     update_leader_arrow = function(spec)
       safe_view_call("HudView", hudView.UpdateLeaderArrow, hudView, spec)
@@ -593,13 +596,15 @@ local function track_remote_result(dock, res)
 end
 
 local function has_fx_port(host)
-  return type(host) == "table" and (
-    host.create_effect_unit ~= nil
-    or host.create_sound_unit ~= nil
-    or host.create_local_sound_unit ~= nil
-    or host.play_local_sound ~= nil
-    or host.shake_camera ~= nil
-  )
+  if type(host) ~= "table" or type(host.fx) ~= "table" then
+    return false
+  end
+  local fx = host.fx
+  return fx.play_effect ~= nil
+    or fx.play_sound_3d ~= nil
+    or fx.spawn_sound_2d ~= nil
+    or fx.play_local_sound ~= nil
+    or fx.shake_camera ~= nil
 end
 
 local function mount_session(opts)
@@ -654,6 +659,7 @@ local function mount_session(opts)
   if ownsClientHost then
     ownedClientHostRef = clientHost
   end
+  local worldPort = clientHost and clientHost.world or nil
   local rootNode = opts.rootNode or get_eui_root(e)
 
   local uiBridge = nil
@@ -689,7 +695,7 @@ local function mount_session(opts)
     if prevCombatFx then
       prevCombatFx(ev)
     end
-    local now = clientHost.get_server_time and clientHost.get_server_time() or nil
+    local now = worldPort and worldPort.get_server_time and worldPort.get_server_time() or nil
     if renderer then
       renderer:on_combat_fx(ev, now)
     end
@@ -831,7 +837,7 @@ local function mount_session(opts)
     end
   end
   local frameConn = bindFn(function()
-    local now = clientHost.get_server_time and clientHost.get_server_time() or nil
+    local now = worldPort and worldPort.get_server_time and worldPort.get_server_time() or nil
     if fxPlayer and type(now) == "number" then
       fxPlayer:begin_frame(now)
     end

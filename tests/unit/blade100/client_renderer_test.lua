@@ -2,77 +2,10 @@ local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local ClientInit = require("client.app.api").Bootstrap
+local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
 local function make_fake_client_host(opts)
-  opts = opts or {}
-  local now = opts.start_time or 0.0
-  local localPos = opts.local_pos or { x = 0.0, y = 2.0, z = 0.0 }
-  local snapshots = opts.snapshots or {}
-
-  local nextId = 0
-  local createdUnits = {}
-  local fresnelCalls = {}
-
-  local host = {}
-
-  function host.get_server_time()
-    return now
-  end
-
-  function host.get_local_position()
-    if not localPos then
-      return nil
-    end
-    return localPos.x, localPos.y, localPos.z
-  end
-
-  function host.get_player_render_inputs()
-    return snapshots
-  end
-
-  function host.create_blade_unit()
-    nextId = nextId + 1
-    local u = {
-      id = nextId,
-      visible = false,
-      lastSpec = nil,
-      pivotCount = 0,
-    }
-    createdUnits[#createdUnits + 1] = u
-    return u
-  end
-
-  function host.update_blade_unit(unit, spec)
-    unit.visible = true
-    unit.lastSpec = spec
-    unit.pivotCount = unit.pivotCount + 1
-  end
-
-  function host.hide_blade_unit(unit)
-    unit.visible = false
-  end
-
-  function host.apply_fresnel(userId, mode)
-    fresnelCalls[#fresnelCalls + 1] = { userId = userId, mode = mode, time = now }
-  end
-
-  function host:set_time(t)
-    now = t
-  end
-
-  function host:set_snapshots(list)
-    snapshots = list
-  end
-
-  function host:get_created_units()
-    return createdUnits
-  end
-
-  function host:get_fresnel_calls()
-    return fresnelCalls
-  end
-
-  return host
+  return MemoryWorldFxAdapter.new(opts)
 end
 
 local function make_alive_snapshot(userId, x, z, invulnerableEnd, omegaRad)
@@ -108,7 +41,7 @@ describe("blade100 client pooled renderer & init", function()
     local renderer = BladeRenderer.new(cHost)
 
     renderer:on_frame()
-    local units = cHost:get_created_units()
+    local units = cHost:get_blade_units()
     assert.are.equal(6, #units)
     for _, u in ipairs(units) do
       assert.is_true(u.visible)
@@ -143,46 +76,31 @@ describe("blade100 client pooled renderer & init", function()
     assert.are.equal(6, #units)
   end)
 
-  it("Client Bootstrap renders synchronized Red Name Blade Ring radius on fast and fallback paths", function()
-    for _, useFastPath in ipairs({ false, true }) do
-      local redSnap = make_alive_snapshot("red", 0.0, 0.0, 0.0, 0.0)
-      redSnap.attrs.B_BodyRadius = 0.9
-      local normalSnap = make_alive_snapshot("normal", 0.0, 0.0, 0.0, 0.0)
-      local cHost = make_fake_client_host({
-        start_time = 0.0,
-        snapshots = { redSnap, normalSnap },
-      })
-      if useFastPath then
-        cHost.update_blade_unit_fast = function(unit, x, y, z, dirX, dirZ, length)
-          unit.visible = true
-          unit.fastSpec = { x = x, y = y, z = z, dirX = dirX, dirZ = dirZ, length = length }
-        end
-      end
+  it("Client Bootstrap renders synchronized Red Name Blade Ring radius through unified WorldFx port", function()
+    local redSnap = make_alive_snapshot("red", 0.0, 0.0, 0.0, 0.0)
+    redSnap.attrs.B_BodyRadius = 0.9
+    local normalSnap = make_alive_snapshot("normal", 0.0, 0.0, 0.0, 0.0)
+    local cHost = make_fake_client_host({
+      start_time = 0.0,
+      snapshots = { redSnap, normalSnap },
+    })
 
-      local frame
-      ClientInit.start({
-        clientHost = cHost,
-        disableCoreGui = function() end,
-        bindFrameUpdate = function(fn) frame = fn end,
-        bindRemoteEvents = function() end,
-        bindUseItem = function() end,
-      })
-      frame()
-      local units = cHost:get_created_units()
-      assert.are.equal(6, #units)
-      if useFastPath then
-        assert.is_near(0.9, units[1].fastSpec.x, 1e-9)
-        assert.is_near(3.9, units[1].fastSpec.x + units[1].fastSpec.length, 1e-9)
-        assert.is_near(0.6, units[4].fastSpec.x, 1e-9)
-        assert.is_near(3.6, units[4].fastSpec.x + units[4].fastSpec.length, 1e-9)
-      else
-        assert.is_near(0.9, units[1].lastSpec.inX, 1e-9)
-        assert.is_near(3.9, units[1].lastSpec.outX, 1e-9)
-        assert.is_near(0.6, units[4].lastSpec.inX, 1e-9)
-        assert.is_near(3.6, units[4].lastSpec.outX, 1e-9)
-      end
-      ClientInit.Destroy()
-    end
+    local frame
+    ClientInit.start({
+      clientHost = cHost,
+      disableCoreGui = function() end,
+      bindFrameUpdate = function(fn) frame = fn end,
+      bindRemoteEvents = function() end,
+      bindUseItem = function() end,
+    })
+    frame()
+    local units = cHost:get_blade_units()
+    assert.are.equal(6, #units)
+    assert.is_near(0.9, units[1].rootX, 1e-9)
+    assert.is_near(3.9, units[1].outX, 1e-9)
+    assert.is_near(0.6, units[4].rootX, 1e-9)
+    assert.is_near(3.6, units[4].outX, 1e-9)
+    ClientInit.Destroy()
   end)
 
   it("按同步无敌时间戳展示和熄灭金光菲涅尔，且稳态不重复调用", function()
@@ -274,9 +192,9 @@ describe("blade100 client pooled renderer & init", function()
 
     renderer:on_frame()
     local beforePos = {}
-    for _, u in ipairs(cHost:get_created_units()) do
+    for _, u in ipairs(cHost:get_blade_units()) do
       if u.visible then
-        beforePos[u.lastSpec.slot] = { x = u.lastSpec.midX, z = u.lastSpec.midZ }
+        beforePos[u.slot] = { x = u.midX, z = u.midZ }
       end
     end
 
@@ -286,11 +204,11 @@ describe("blade100 client pooled renderer & init", function()
     snap.attrs.B_Omega = anchor.omegaRad
 
     renderer:on_frame()
-    for _, u in ipairs(cHost:get_created_units()) do
+    for _, u in ipairs(cHost:get_blade_units()) do
       if u.visible then
-        local b = beforePos[u.lastSpec.slot]
-        assert.is_near(b.x, u.lastSpec.midX, 1e-6)
-        assert.is_near(b.z, u.lastSpec.midZ, 1e-6)
+        local b = beforePos[u.slot]
+        assert.is_near(b.x, u.midX, 1e-6)
+        assert.is_near(b.z, u.midZ, 1e-6)
       end
     end
   end)
@@ -1065,10 +983,7 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
 
   it("ice_hit 驱动冰块压扁->过冲->还原纯视觉 Squash and Stretch 并驱动世界缩放回调，ice_break 即时清理", function()
     local cHost = make_fake_client_host({ start_time = 10.0, snapshots = {} })
-    local scaleCalls = {}
-    function cHost.apply_ice_visual_scale(iceId, sx, sy, sz, kind)
-      scaleCalls[#scaleCalls + 1] = { iceId = iceId, sx = sx, sy = sy, sz = sz, kind = kind }
-    end
+    local scaleCalls = cHost:get_ice_scale_calls()
 
     local renderer = BladeRenderer.new(cHost)
     renderer:on_combat_fx({ type = "ice_hit", iceId = "ice_n", iceKind = "normal" }, 10.0)
@@ -1117,15 +1032,15 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     local snap = make_alive_snapshot("p1", 0.0, 0.0, 0.0, omega)
     local cHost = make_fake_client_host({
       start_time = 1.0,
+      local_user_id = "p1",
       snapshots = { snap },
     })
-    cHost.get_local_user_id = function() return "p1" end
 
     local renderer = BladeRenderer.new(cHost)
     renderer:on_frame()
-    local unit0 = cHost:get_created_units()[1]
+    local unit0 = cHost:get_blade_units()[1]
     local expectedAtOne = (omega * 1.0) % (math.pi * 2.0)
-    assert.is_near(expectedAtOne, unit0.lastSpec.theta, 1e-6)
+    assert.is_near(expectedAtOne, unit0.theta, 1e-6)
 
     cHost:set_time(1.02)
     renderer:on_combat_fx({ type = "player_kill", killerId = "e1", victimId = "e2" }, 1.02)
@@ -1143,12 +1058,12 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     local freezeTheta = (omega * 1.10) % (math.pi * 2.0)
     cHost:set_time(1.125)
     renderer:on_frame()
-    assert.is_near(freezeTheta, unit0.lastSpec.theta, 1e-6)
+    assert.is_near(freezeTheta, unit0.theta, 1e-6)
 
     cHost:set_time(1.15)
     assert.is_false(renderer:is_hitstop_active(1.15))
     renderer:on_frame()
-    assert.is_near((omega * 1.15) % (math.pi * 2.0), unit0.lastSpec.theta, 1e-6)
+    assert.is_near((omega * 1.15) % (math.pi * 2.0), unit0.theta, 1e-6)
 
     cHost:set_time(1.20)
     renderer:on_combat_fx({ type = "player_kill", killerId = "p1", victimId = "e1" }, 1.20)
@@ -1164,13 +1079,13 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.is_true(renderer:is_hitstop_active(1.70))
   end)
 
-  it("构造注入 opts.getLeaderState 与 opts.onLeaderArrow 驱动榜首箭头，且仅从 clientHost 解析 localUserId", function()
+  it("构造注入 opts.getLeaderState 与 opts.onLeaderArrow 驱动榜首箭头，且仅从 WorldFx 端口解析 localUserId", function()
     local cHost = make_fake_client_host({
       start_time = 5.0,
+      local_user_id = "local_p1",
       local_pos = { x = 0.0, y = 2.0, z = 0.0 },
       snapshots = {},
     })
-    cHost.localUserId = "local_p1"
 
     local fallbackLeader = {
       userId = "leader_remote",
@@ -1232,22 +1147,7 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
       local_pos = { x = 10.0, y = 2.0, z = -4.0 },
       snapshots = { snap },
     })
-
-    local debugUnits = {}
-    cHost.create_debug_marker_unit = function()
-      local u = { id = #debugUnits + 1, visible = false }
-      debugUnits[#debugUnits + 1] = u
-      return u
-    end
-    cHost.update_debug_marker_unit = function(u, x, y, z, sx, sy, sz, r, g, b)
-      u.visible = true
-      u.x, u.y, u.z = x, y, z
-      u.sx, u.sy, u.sz = sx, sy, sz
-      u.r, u.g, u.b = r, g, b
-    end
-    cHost.hide_debug_marker_unit = function(u)
-      u.visible = false
-    end
+    local debugUnits = cHost:get_debug_markers()
 
     local renderer = BladeRenderer.new(cHost)
     assert.is_false(renderer:is_hitbox_debug_enabled())

@@ -73,7 +73,7 @@ local function components_near(
     and abs(ar20 - br20) <= eps and abs(ar21 - br21) <= eps and abs(ar22 - br22) <= eps
 end
 
-function SeWorldAdapter.get_env(rawEnv)
+local function get_env(rawEnv)
   if rawEnv then
     return rawEnv
   end
@@ -139,7 +139,7 @@ local function write_playback_speed_prop(unit, speed)
   unit.PlaybackSpeed = speed
 end
 
-function SeWorldAdapter.safe_get(obj, key)
+local function safe_get(obj, key)
   if obj == nil then
     return nil
   end
@@ -153,14 +153,14 @@ function SeWorldAdapter.safe_get(obj, key)
   return nil
 end
 
-function SeWorldAdapter.safe_set(obj, key, val)
+local function safe_set(obj, key, val)
   if not obj then
     return false
   end
   return pcall(raw_newindex, obj, key, val)
 end
 
-function SeWorldAdapter.safe_get_attr(char, key)
+local function safe_get_attr(char, key)
   if not char or not char.GetAttribute then
     return nil
   end
@@ -171,7 +171,7 @@ function SeWorldAdapter.safe_get_attr(char, key)
   return nil
 end
 
-function SeWorldAdapter.get_service_safe(g, name)
+local function get_service_safe(g, name)
   if not g or not g.GetService then
     return nil
   end
@@ -181,11 +181,6 @@ function SeWorldAdapter.get_service_safe(g, name)
   end
   return nil
 end
-
-local safe_get = SeWorldAdapter.safe_get
-local safe_set = SeWorldAdapter.safe_set
-local safe_get_attr = SeWorldAdapter.safe_get_attr
-local get_service_safe = SeWorldAdapter.get_service_safe
 
 local function resolve_enum_member(enumTable, requested, fallbackA, fallbackB)
   if not enumTable then
@@ -210,24 +205,6 @@ local function resolve_enum_member(enumTable, requested, fallbackA, fallbackB)
     return b
   end
   return nil
-end
-
-function SeWorldAdapter.get_eui_manager(e)
-  local Players = get_service_safe(e and e.game, "Players")
-  local lp = safe_get(Players, "LocalPlayer")
-  local pg = safe_get(lp, "PlayerGui")
-  return safe_get(pg, "EuiManager")
-end
-
-function SeWorldAdapter.get_eui_root(e)
-  local em = SeWorldAdapter.get_eui_manager(e)
-  if not em or not em.GetRootNode then
-    return nil
-  end
-  local ok, root = pcall(function()
-    return em:GetRootNode()
-  end)
-  return ok and root or nil
 end
 
 local function is_finite_number(v)
@@ -279,51 +256,12 @@ local function read_vec3_finite(v)
   return nil, nil, nil
 end
 
-function SeWorldAdapter.poll_viewport_size(e)
-  -- EggyUI 坐标系以 EuiManager:GetDeviceResolution()（即 EUI 逻辑画布尺寸）为准；
-  -- 仅在缺失或返回 nil 时回退 CameraService.ViewportSize 及 LiveCamera/MainCamera.ViewportSize。
-  -- 若全部不可用或为非正/NaN/Inf，返回 nil, nil（不静默伪造 1280x720）。
-  local em = SeWorldAdapter.get_eui_manager(e)
-  if em and em.GetDeviceResolution then
-    local okRes, res = pcall(call_get_device_resolution, em)
-    if okRes and res ~= nil then
-      return read_vec2_positive(res)
-    end
-  end
-
-  local g = e and e.game
-  local cs = get_service_safe(g, "CameraService")
-  if cs then
-    local w, h = read_vec2_positive(safe_get(cs, "ViewportSize"))
-    if w and h then
-      return w, h
-    end
-    local cam = safe_get(cs, "LiveCamera") or safe_get(cs, "MainCamera")
-    w, h = read_vec2_positive(safe_get(cam, "ViewportSize"))
-    if w and h then
-      return w, h
-    end
-  end
-
-  return nil, nil
-end
-
-function SeWorldAdapter.get_viewport_size(e)
-  local w, h = SeWorldAdapter.poll_viewport_size(e)
-  if w and h then
-    return w, h
-  end
-  return DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H
-end
-
-function SeWorldAdapter.is_object_like(v)
+local function is_object_like(v)
   local t = type(v)
   return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
 end
 
-local is_object_like = SeWorldAdapter.is_object_like
-
-function SeWorldAdapter.disconnect_handle(conn)
+local function disconnect_handle(conn)
   if conn == nil then
     return
   end
@@ -339,58 +277,29 @@ function SeWorldAdapter.disconnect_handle(conn)
   end
 end
 
-local disconnect_handle = SeWorldAdapter.disconnect_handle
-
-function SeWorldAdapter.make_show_tips_fn(e)
-  local g = e and e.game
-  local Players = get_service_safe(g, "Players")
-  local StarterGui = get_service_safe(g, "StarterGui")
-  return function(msg, duration)
-    if not msg or msg == "" then
-      return
-    end
-    local lp = safe_get(Players, "LocalPlayer")
-    local pg = safe_get(lp, "PlayerGui")
-    local sg = safe_get(pg, "ScreenGui")
-    if sg and sg.ShowTips then
-      pcall(sg.ShowTips, sg, msg, duration)
-      return
-    end
-    if StarterGui and StarterGui.ShowTips then
-      pcall(StarterGui.ShowTips, StarterGui, msg, duration)
-    end
+local function acquire_slot_map(slotMapPool)
+  local n = #slotMapPool
+  if n > 0 then
+    local sm = slotMapPool[n]
+    slotMapPool[n] = nil
+    sm.maxSlot = -1
+    sm.frame = 0
+    return sm
   end
+  return {
+    f = {},
+    maxSlot = -1,
+    frame = 0,
+  }
 end
 
-function SeWorldAdapter.prompt_goods(e, goodsId)
-  local g = e and e.game
-  local cs = get_service_safe(g, "CommodityService")
-  local Players = get_service_safe(g, "Players")
-  local lp = safe_get(Players, "LocalPlayer")
-  if not cs or not lp then
-    return
+local function get_kind_pool(pools, kind)
+  local pool = pools[kind]
+  if not pool then
+    pool = {}
+    pools[kind] = pool
   end
-  if cs.ShowGoodsDetailPanel then
-    local ok = pcall(cs.ShowGoodsDetailPanel, cs, lp, goodsId)
-    if ok then
-      return
-    end
-  end
-  if cs.ShowGoodsPurchasePanel then
-    pcall(cs.ShowGoodsPurchasePanel, cs, lp, goodsId, Config.RESPAWN_PAUSE_MAX_SECONDS or 15)
-  end
-end
-
-function SeWorldAdapter.resolve_is_studio(opts, e)
-  if opts and opts.isStudio ~= nil then
-    return opts.isStudio == true
-  end
-  local RunService = get_service_safe(e and e.game, "RunService")
-  if RunService and RunService.IsStudio then
-    local ok, res = pcall(RunService.IsStudio, RunService)
-    return ok and (res == true)
-  end
-  return false
+  return pool
 end
 
 local function is_dock_alive(dock)
@@ -443,12 +352,12 @@ end
 function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local e
   if type(eOrOpts) == "table" and (eOrOpts.env ~= nil or eOrOpts.spoke ~= nil or eOrOpts.treeServices ~= nil) and eOrOpts.game == nil then
-    e = SeWorldAdapter.get_env(eOrOpts.env)
+    e = get_env(eOrOpts.env)
     isStudio = eOrOpts.isStudio
     treeServices = eOrOpts.treeServices
     spokeApi = eOrOpts.spoke
   else
-    e = SeWorldAdapter.get_env(eOrOpts)
+    e = get_env(eOrOpts)
   end
 
   local lifecycle = spokeApi or Spoke
@@ -497,6 +406,19 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local heldStateCache = {}
   local debugMarkerStateCache = {}
   local activeRedNameBadges = {}
+  local activeRedNameFrame = {}
+  local visualFrameId = 0
+  local bladePool = {}
+  local activeBlades = {}
+  local slotMapPool = {}
+  local heldPools = {}
+  local activeHeld = {}
+  local activeHeldKind = {}
+  local activeHeldFrame = {}
+  local debugMarkerPool = {}
+  local debugMarkerActive = {}
+  local debugMarkerActiveCount = 0
+  local debugMarkerUsed = 0
 
   local hostDisposed = false
   local worldDock = nil
@@ -522,8 +444,16 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   local cachedLocalPlayer = safe_get(Players, "LocalPlayer")
-  local host = {
-    localUserId = safe_get(cachedLocalPlayer, "UserId"),
+  local cachedLocalUserId = safe_get(cachedLocalPlayer, "UserId")
+
+  local world = {}
+  local visuals = {}
+  local fx = {}
+  local adapter = {
+    world = world,
+    visuals = visuals,
+    fx = fx,
+    _tree = clientHostTree,
   }
 
   local function resolve_local_player()
@@ -539,21 +469,21 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
           cachedLocalPlayer = lp
         end
       end
-      if cachedLocalPlayer ~= nil and host.localUserId == nil then
-        host.localUserId = safe_get(cachedLocalPlayer, "UserId")
+      if cachedLocalPlayer ~= nil and cachedLocalUserId == nil then
+        cachedLocalUserId = safe_get(cachedLocalPlayer, "UserId")
       end
     end
     return cachedLocalPlayer
   end
 
-  function host.get_local_user_id()
+  function world.get_local_user_id()
     local lp = resolve_local_player()
     local uid = safe_get(lp, "UserId")
     if uid ~= nil then
-      host.localUserId = uid
+      cachedLocalUserId = uid
       return uid
     end
-    return host.localUserId
+    return cachedLocalUserId
   end
 
   local function read_attrs_fast(unit, attrs, getAttrFn)
@@ -1186,24 +1116,30 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     end))
   end
 
-  host._tree = clientHostTree
+  local remove_red_name_badge
 
-  function host.destroy()
+  local function dispose_render_unit_cache(cache)
+    for unit in pairs(cache) do
+      if unit ~= nil then
+        if unit.Destroy then
+          pcall(unit.Destroy, unit)
+        else
+          pcall(function() unit.ModelVisible = false end)
+        end
+      end
+    end
+  end
+
+  function adapter.destroy()
     if not hostDisposed then
       for userId in pairs(activeRedNameBadges) do
-        if host.remove_red_name_badge then
-          host.remove_red_name_badge(userId)
+        if remove_red_name_badge then
+          remove_red_name_badge(userId)
         end
       end
-      for unit in pairs(debugMarkerStateCache) do
-        if unit ~= nil then
-          if unit.Destroy then
-            pcall(unit.Destroy, unit)
-          else
-            pcall(function() unit.ModelVisible = false end)
-          end
-        end
-      end
+      dispose_render_unit_cache(debugMarkerStateCache)
+      dispose_render_unit_cache(bladeStateCache)
+      dispose_render_unit_cache(heldStateCache)
       hostDisposed = true
       clientHostTree:dispose()
       worldDock = nil
@@ -1225,6 +1161,18 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     heldStateCache = {}
     debugMarkerStateCache = {}
     activeRedNameBadges = {}
+    activeRedNameFrame = {}
+    bladePool = {}
+    activeBlades = {}
+    slotMapPool = {}
+    heldPools = {}
+    activeHeld = {}
+    activeHeldKind = {}
+    activeHeldFrame = {}
+    debugMarkerPool = {}
+    debugMarkerActive = {}
+    debugMarkerActiveCount = 0
+    debugMarkerUsed = 0
     cachedDummyContainer = nil
     cachedBotContainer = nil
     cachedLocalPlayer = nil
@@ -1244,22 +1192,14 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     metatableSpeedCache = { probed = false, prop = nil }
   end
 
-  function host.get_server_time()
+  function world.get_server_time()
     if World and World.GetServerTime then
       return World:GetServerTime()
     end
     return 0.0
   end
 
-  function host.get_time()
-    return host.get_server_time()
-  end
-
-  function host.prompt_goods(goodsId)
-    return SeWorldAdapter.prompt_goods(e, goodsId)
-  end
-
-  function host.get_local_char_attrs()
+  function world.get_local_char_attrs()
     if hostDisposed then
       return EMPTY_ATTRS
     end
@@ -1283,7 +1223,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return get_or_init_unit_attrs(char)
   end
 
-  function host.get_local_position()
+  function world.get_local_position()
     local lp = Players and Players.LocalPlayer
     local char = lp and lp.Character
     if not char then
@@ -1302,7 +1242,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return pos.x, pos.y, pos.z
   end
 
-  function host.get_player_render_inputs(lx, lz)
+  function world.get_player_render_inputs(lx, lz)
     local list = renderInputsBuf
     local n = 0
     local hasViewFilter = (lx ~= nil and lz ~= nil)
@@ -1533,10 +1473,11 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local bladeBaseRenderLen = VisualAssets.BLADE_BASE_RENDER_LENGTH
   local bladeRenderHeight = VisualAssets.BLADE_RENDER_HEIGHT
   local bladeRenderThickness = VisualAssets.BLADE_RENDER_THICKNESS
-  local bladeHeightOffset = Config.BLADE_HEIGHT_OFFSET
-  local baseBladeLen = Config.BASE_BLADE_LENGTH
 
-  function host.create_blade_unit()
+  local function create_blade_unit()
+    if hostDisposed or not World or not World.CreateUnit then
+      return nil
+    end
     local props = {
       ModelVisible = false,
       CastShadow = false,
@@ -1554,7 +1495,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return unit
   end
 
-  function host.update_blade_unit_fast(unit, rootX, rootY, rootZ, dirX, dirZ, len, thickScale, r, gVal, b)
+  local function update_blade_unit(unit, rootX, rootY, rootZ, dirX, dirZ, len, thickScale, r, gVal, b)
     local cache = bladeStateCache[unit]
     if not cache then
       cache = {}
@@ -1600,24 +1541,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     end
   end
 
-  function host.update_blade_unit(unit, spec)
-    local c = spec.color
-    host.update_blade_unit_fast(
-      unit,
-      spec.inX ~= nil and spec.inX or spec.midX,
-      spec.midY ~= nil and spec.midY or ((spec.inY or 0.0) + bladeHeightOffset),
-      spec.inZ ~= nil and spec.inZ or spec.midZ,
-      spec.dirX,
-      spec.dirZ,
-      spec.length or baseBladeLen,
-      spec.thicknessScale or 1.0,
-      c and c.r or nil,
-      c and c.g or nil,
-      c and c.b or nil
-    )
-  end
-
-  function host.hide_blade_unit(unit)
+  local function hide_blade_unit(unit)
     local cache = bladeStateCache[unit]
     if cache then
       cache.visible = false
@@ -1625,7 +1549,25 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     unit.ModelVisible = false
   end
 
-  function host.create_held_unit(itemId)
+  local function recycle_blade_slot_map(slots)
+    local maxSlot = slots.maxSlot
+    for s = 0, maxSlot do
+      local unit = slots[s]
+      if unit ~= nil then
+        hide_blade_unit(unit)
+        bladePool[#bladePool + 1] = unit
+        slots[s] = nil
+      end
+    end
+    slots.maxSlot = -1
+    slots.frame = 0
+    slotMapPool[#slotMapPool + 1] = slots
+  end
+
+  local function create_held_unit(itemId)
+    if hostDisposed or not World or not World.CreateUnit or not vec3New then
+      return nil
+    end
     local cfg = itemId and VisualAssets.HELD_ITEM_VISUALS and VisualAssets.HELD_ITEM_VISUALS[itemId] or nil
     local scale = (cfg and cfg.scale) or VisualAssets.HELD_ITEM_SCALE
     local props = {
@@ -1649,7 +1591,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return unit
   end
 
-  function host.update_held_unit_fast(unit, x, y, z)
+  local function update_held_unit(unit, x, y, z)
     local cache = heldStateCache[unit]
     if not cache then
       cache = {}
@@ -1666,11 +1608,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     end
   end
 
-  function host.update_held_unit(unit, spec)
-    host.update_held_unit_fast(unit, spec.x, spec.y, spec.z)
-  end
-
-  function host.hide_held_unit(unit)
+  local function hide_held_unit(unit)
     local cache = heldStateCache[unit]
     if cache then
       cache.visible = false
@@ -1678,7 +1616,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     unit.ModelVisible = false
   end
 
-  function host.create_debug_marker_unit()
+  local function create_debug_marker_unit()
     if hostDisposed or not World or not World.CreateUnit then
       return nil
     end
@@ -1693,7 +1631,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return unit
   end
 
-  function host.update_debug_marker_unit(unit, x, y, z, sx, sy, sz, r, gVal, b)
+  local function update_debug_marker_unit(unit, x, y, z, sx, sy, sz, r, gVal, b)
     if unit == nil then
       return
     end
@@ -1721,7 +1659,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     end
   end
 
-  function host.hide_debug_marker_unit(unit)
+  local function hide_debug_marker_unit(unit)
     if unit == nil then
       return
     end
@@ -1764,12 +1702,13 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return nil
   end
 
-  function host.remove_red_name_badge(userId)
+  remove_red_name_badge = function(userId)
     local rec = activeRedNameBadges[userId]
     if not rec then
       return
     end
     activeRedNameBadges[userId] = nil
+    activeRedNameFrame[userId] = nil
     local root = rec.root
     if root then
       if safe_get(root, "RemoveFromParent") then
@@ -1783,19 +1722,79 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     end
   end
 
-  function host.update_red_name_badge(userId, displayName, killStreak)
+  function visuals.begin_frame()
+    visualFrameId = visualFrameId + 1
+    debugMarkerUsed = 0
+  end
+
+  function visuals.sync_blade(userId, slot, rootX, rootY, rootZ, dirX, dirZ, len, thickScale, r, gVal, b)
+    local slots = activeBlades[userId]
+    if slots == nil then
+      slots = acquire_slot_map(slotMapPool)
+      activeBlades[userId] = slots
+    end
+    slots.frame = visualFrameId
+    local unit = slots[slot]
+    if unit == nil then
+      local pn = #bladePool
+      if pn > 0 then
+        unit = bladePool[pn]
+        bladePool[pn] = nil
+      else
+        unit = create_blade_unit()
+      end
+      if unit == nil then
+        return
+      end
+      slots[slot] = unit
+      if slot > slots.maxSlot then
+        slots.maxSlot = slot
+      end
+    end
+    slots.f[slot] = visualFrameId
+    update_blade_unit(unit, rootX, rootY, rootZ, dirX, dirZ, len, thickScale, r, gVal, b)
+  end
+
+  function visuals.sync_held_item(userId, itemId, x, y, z)
+    local heldUnit = activeHeld[userId]
+    if heldUnit ~= nil and activeHeldKind[userId] ~= itemId then
+      hide_held_unit(heldUnit)
+      local oldPool = get_kind_pool(heldPools, activeHeldKind[userId] or "_default")
+      oldPool[#oldPool + 1] = heldUnit
+      heldUnit = nil
+    end
+    if heldUnit == nil then
+      local kindPool = get_kind_pool(heldPools, itemId)
+      local pn = #kindPool
+      if pn > 0 then
+        heldUnit = kindPool[pn]
+        kindPool[pn] = nil
+      else
+        heldUnit = create_held_unit(itemId)
+      end
+      if heldUnit == nil then
+        return
+      end
+      activeHeld[userId] = heldUnit
+      activeHeldKind[userId] = itemId
+    end
+    activeHeldFrame[userId] = visualFrameId
+    update_held_unit(heldUnit, x, y, z)
+  end
+
+  function visuals.sync_red_name_badge(userId, displayName, killStreak)
     if hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New then
       return false
     end
     local char = resolve_red_name_character(userId)
     if not char then
-      host.remove_red_name_badge(userId)
+      remove_red_name_badge(userId)
       return false
     end
     local text = string.format("%s [%d]", tostring(displayName or userId), math.floor(tonumber(killStreak) or 0))
     local rec = activeRedNameBadges[userId]
     if rec and rec.unit ~= char then
-      host.remove_red_name_badge(userId)
+      remove_red_name_badge(userId)
       rec = nil
     end
     if not rec then
@@ -1841,10 +1840,44 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       safe_set(rec.label, "Text", text)
       rec.text = text
     end
+    activeRedNameFrame[userId] = visualFrameId
     return true
   end
 
-  function host.apply_fresnel(userId, mode)
+  function visuals.sync_debug_marker(x, y, z, sx, sy, sz, r, gVal, b)
+    debugMarkerUsed = debugMarkerUsed + 1
+    local unit = debugMarkerActive[debugMarkerUsed]
+    if unit == nil then
+      local pn = #debugMarkerPool
+      if pn > 0 then
+        unit = debugMarkerPool[pn]
+        debugMarkerPool[pn] = nil
+      else
+        unit = create_debug_marker_unit()
+      end
+      if unit == nil then
+        debugMarkerUsed = debugMarkerUsed - 1
+        return
+      end
+      debugMarkerActive[debugMarkerUsed] = unit
+    end
+    update_debug_marker_unit(unit, x, y, z, sx, sy, sz, r, gVal, b)
+  end
+
+  function visuals.clear_debug_markers()
+    for i = 1, debugMarkerActiveCount do
+      local unit = debugMarkerActive[i]
+      if unit ~= nil then
+        hide_debug_marker_unit(unit)
+        debugMarkerPool[#debugMarkerPool + 1] = unit
+        debugMarkerActive[i] = nil
+      end
+    end
+    debugMarkerActiveCount = 0
+    debugMarkerUsed = 0
+  end
+
+  function visuals.apply_fresnel(userId, mode)
     local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
     local char = player and player.Character
     if not char then
@@ -1872,7 +1905,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     pcall(char.EnableFresnelEffect, char, spec.scale, rgb, spec.intensity)
   end
 
-  function host.apply_ice_visual_scale(iceId, scaleX, scaleY, scaleZ)
+  function visuals.apply_ice_scale(iceId, scaleX, scaleY, scaleZ)
     if iceId == nil then
       return
     end
@@ -1951,7 +1984,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   -- 每帧驱动视距内世界掉落的本地悬浮与自转；位置只写客户端本地副本，不回写服务端
-  function host.step_loot_drop_hover(now, lx, lz)
+  function visuals.step_loot_drop_hover(now, lx, lz)
     if not cframeNew then
       return
     end
@@ -1971,6 +2004,64 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         end
       end
     end
+  end
+
+  function visuals.end_frame()
+    for uid, slots in pairs(activeBlades) do
+      if slots.frame ~= visualFrameId then
+        recycle_blade_slot_map(slots)
+        activeBlades[uid] = nil
+      else
+        local maxSlot = slots.maxSlot
+        local slotFrames = slots.f
+        local newMax = -1
+        for s = 0, maxSlot do
+          local unit = slots[s]
+          if unit ~= nil then
+            if slotFrames[s] ~= visualFrameId then
+              hide_blade_unit(unit)
+              bladePool[#bladePool + 1] = unit
+              slots[s] = nil
+            else
+              newMax = s
+            end
+          end
+        end
+        slots.maxSlot = newMax
+        if newMax < 0 then
+          slots.frame = 0
+          slotMapPool[#slotMapPool + 1] = slots
+          activeBlades[uid] = nil
+        end
+      end
+    end
+
+    for uid, unit in pairs(activeHeld) do
+      if activeHeldFrame[uid] ~= visualFrameId then
+        hide_held_unit(unit)
+        local kindPool = get_kind_pool(heldPools, activeHeldKind[uid] or "_default")
+        kindPool[#kindPool + 1] = unit
+        activeHeld[uid] = nil
+        activeHeldKind[uid] = nil
+        activeHeldFrame[uid] = nil
+      end
+    end
+
+    for uid in pairs(activeRedNameBadges) do
+      if activeRedNameFrame[uid] ~= visualFrameId then
+        remove_red_name_badge(uid)
+      end
+    end
+
+    for i = debugMarkerUsed + 1, debugMarkerActiveCount do
+      local unit = debugMarkerActive[i]
+      if unit ~= nil then
+        hide_debug_marker_unit(unit)
+        debugMarkerPool[#debugMarkerPool + 1] = unit
+        debugMarkerActive[i] = nil
+      end
+    end
+    debugMarkerActiveCount = debugMarkerUsed
   end
 
   local leaderScreenPointBuf = { x = 0.0, y = 0.0, z = 0.0 }
@@ -2007,7 +2098,9 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   local function read_ui_canvas_size(camW, camH)
-    local em = SeWorldAdapter.get_eui_manager(e)
+    local lp = safe_get(Players, "LocalPlayer")
+    local pg = safe_get(lp, "PlayerGui")
+    local em = safe_get(pg, "EuiManager")
     local getResFn = em and safe_get(em, "GetDeviceResolution") or nil
     if type(getResFn) == "function" then
       local okRes, res = pcall(call_get_device_resolution, em)
@@ -2054,7 +2147,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return sx, uiH - sy
   end
 
-  function host.get_leader_view_params(leaderInfo)
+  function world.get_leader_view_params(leaderInfo)
     if not leaderInfo then
       return nil
     end
@@ -2079,7 +2172,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         end
       end
     end
-    leaderViewParamsBuf.localUserId = (lp and lp.UserId) or host.localUserId
+    leaderViewParamsBuf.localUserId = (lp and lp.UserId) or cachedLocalUserId
     leaderViewParamsBuf.viewportWidth = uiW
     leaderViewParamsBuf.viewportHeight = uiH
     leaderViewParamsBuf.screenPoint = screenPoint
@@ -2120,7 +2213,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     apply_cached_speed(userdataSpeedCache, unit, speed)
   end
 
-  function host.get_player_position(userId)
+  function world.get_player_position(userId)
     if not userId then
       return nil
     end
@@ -2146,11 +2239,27 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return nil
   end
 
-  function host.create_effect_unit(effectId, x, y, z, duration)
-    if not World or not World.CreateUnit or not vec3New then
+  function fx.play_effect(unit, effectId, x, y, z, duration)
+    if not vec3New then
       return nil
     end
-    local ok, unit = pcall(World.CreateUnit, World, "EffectUnit", {
+    if unit ~= nil then
+      local pos = vec3New(x, y, z)
+      if unit.PivotTo and cframeNew then
+        pcall(unit.PivotTo, unit, cframeNew(pos))
+      else
+        pcall(write_pos_prop, unit, pos)
+      end
+      pcall(write_effect_props, unit, duration)
+      if unit.Restart then
+        pcall(unit.Restart, unit)
+      end
+      return unit
+    end
+    if not World or not World.CreateUnit then
+      return nil
+    end
+    local ok, created = pcall(World.CreateUnit, World, "EffectUnit", {
       EffectId = effectId,
       Position = vec3New(x, y, z),
       Duration = duration,
@@ -2158,30 +2267,37 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       Visible = true,
       IsMute = true,
     })
-    return ok and unit or nil
+    return ok and created or nil
   end
 
-  function host.replay_effect_unit(unit, x, y, z, duration)
-    if not unit or not vec3New then
-      return
-    end
-    local pos = vec3New(x, y, z)
-    if unit.PivotTo and cframeNew then
-      pcall(unit.PivotTo, unit, cframeNew(pos))
-    else
-      pcall(write_pos_prop, unit, pos)
-    end
-    pcall(write_effect_props, unit, duration)
-    if unit.Restart then
-      pcall(unit.Restart, unit)
-    end
-  end
-
-  function host.create_sound_unit(audioId, x, y, z, volume, speed)
-    if not World or not World.CreateUnit or not vec3New then
+  function fx.play_sound_3d(unit, audioId, x, y, z, volume, speed)
+    if not vec3New then
       return nil
     end
-    local ok, unit = pcall(World.CreateUnit, World, "SoundUnit", {
+    if unit ~= nil then
+      if unit.Stop then
+        pcall(unit.Stop, unit)
+      end
+      if unit.SetPosition then
+        pcall(unit.SetPosition, unit, vec3New(x, y, z))
+      end
+      if unit.SetVolume then
+        pcall(unit.SetVolume, unit, volume)
+      else
+        pcall(write_vol_prop, unit, volume)
+      end
+      if type(speed) == "number" then
+        apply_sound_speed(unit, speed)
+      end
+      if unit.Play then
+        pcall(unit.Play, unit)
+      end
+      return unit
+    end
+    if not World or not World.CreateUnit then
+      return nil
+    end
+    local ok, created = pcall(World.CreateUnit, World, "SoundUnit", {
       SoundId = audioId,
       SoundType = "3D",
       Volume = volume,
@@ -2190,47 +2306,22 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       FadeDistance = fxFadeDist,
       Playing = false,
     })
-    if not ok or not unit then
+    if not ok or not created then
       return nil
     end
-    if unit.SetPosition then
-      pcall(unit.SetPosition, unit, vec3New(x, y, z))
+    if created.SetPosition then
+      pcall(created.SetPosition, created, vec3New(x, y, z))
     end
     if type(speed) == "number" then
-      apply_sound_speed(unit, speed)
+      apply_sound_speed(created, speed)
     end
-    if unit.Play then
-      pcall(unit.Play, unit)
+    if created.Play then
+      pcall(created.Play, created)
     end
-    return unit
+    return created
   end
 
-  function host.replay_sound_unit(unit, x, y, z, volume, speed)
-    if not unit or not vec3New then
-      return
-    end
-    if unit.Stop then
-      pcall(unit.Stop, unit)
-    end
-    if unit.SetPosition then
-      pcall(unit.SetPosition, unit, vec3New(x, y, z))
-    end
-    if unit.SetVolume then
-      pcall(unit.SetVolume, unit, volume)
-    else
-      pcall(write_vol_prop, unit, volume)
-    end
-    if type(speed) == "number" then
-      apply_sound_speed(unit, speed)
-    end
-    if unit.Play then
-      pcall(unit.Play, unit)
-    end
-  end
-
-  host.play_sound_unit = host.replay_sound_unit
-
-  function host.create_local_sound_unit(audioId, volume, speed)
+  function fx.spawn_sound_2d(audioId, volume, speed)
     if not World or not World.CreateUnit or not audioId or audioId == "" then
       return nil
     end
@@ -2254,13 +2345,13 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return unit
   end
 
-  function host.stop_sound_unit(unit)
+  function fx.stop_sound(unit)
     if unit and unit.Stop then
       pcall(unit.Stop, unit)
     end
   end
 
-  function host.play_local_sound(audioId, volume, speed)
+  function fx.play_local_sound(audioId, volume, speed)
     if not SoundService or not SoundService.PlayLocalSound or not audioId or audioId == "" then
       return false
     end
@@ -2275,7 +2366,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return ok == true
   end
 
-  function host.shake_camera(shakeType, maxAmplitude, shakeTime, shakeCurve)
+  function fx.shake_camera(shakeType, maxAmplitude, shakeTime, shakeCurve)
     if not CameraService or not CameraService.ShakeCamera then
       return false
     end
@@ -2305,7 +2396,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return ok == true
   end
 
-  local function is_unit_alive(unit)
+  function fx.is_unit_alive(unit)
     if not unit then
       return false
     end
@@ -2313,16 +2404,13 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return ok and parent ~= nil
   end
 
-  host.is_effect_unit_alive = is_unit_alive
-  host.is_sound_unit_alive = is_unit_alive
-
-  function host.destroy_unit(unit)
+  function fx.destroy_unit(unit)
     if unit and unit.Destroy then
       pcall(unit.Destroy, unit)
     end
   end
 
-  return host
+  return adapter
 end
 
 return SeWorldAdapter

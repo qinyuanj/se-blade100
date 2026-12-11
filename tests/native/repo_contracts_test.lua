@@ -296,6 +296,7 @@ describe("repo mechanical contracts", function()
 
     local pureClientFiles = {
       "client/world_fx/fx_player.lua",
+      "client/world_fx/blade_renderer.lua",
     }
     for _, path in ipairs(pureClientFiles) do
       local code = strip_comments_and_strings(read_text(path))
@@ -629,6 +630,115 @@ describe("repo mechanical contracts", function()
       fxPlayerCode:match("create_se_host"),
       "client/world_fx/fx_player.lua 源码不得回流 create_se_host"
     )
+
+    -- WorldFx 端口收窄与客户端通用 SE 平台辅助解耦契约（#85）
+    local WorldFxApi = require("client.world_fx.api")
+    local worldFxExported = {}
+    for k in pairs(WorldFxApi) do
+      worldFxExported[#worldFxExported + 1] = k
+    end
+    table.sort(worldFxExported)
+    assert.are.same({ "BladeRenderer", "FxPlayer", "SeWorldAdapter" }, worldFxExported)
+
+    local SeWorldAdapter = WorldFxApi.SeWorldAdapter
+    local adapterStaticKeys = {}
+    for k in pairs(SeWorldAdapter) do
+      adapterStaticKeys[#adapterStaticKeys + 1] = k
+    end
+    table.sort(adapterStaticKeys)
+    assert.are.same(
+      { "ATTR_KEYS", "new" },
+      adapterStaticKeys,
+      "SeWorldAdapter 模块静态表面仅允许导出 ATTR_KEYS 与 new，UI/商城/Studio/环境辅助须归属 client/app/se_platform_host.lua"
+    )
+
+    local ClientAppApi = require("client.app.api")
+    local clientAppExported = {}
+    for k in pairs(ClientAppApi) do
+      clientAppExported[#clientAppExported + 1] = k
+    end
+    table.sort(clientAppExported)
+    assert.are.same({ "Bootstrap", "SePlatformHost", "start" }, clientAppExported)
+    assert.is_function(ClientAppApi.SePlatformHost.get_env)
+    assert.is_function(ClientAppApi.SePlatformHost.poll_viewport_size)
+    assert.is_function(ClientAppApi.SePlatformHost.get_viewport_size)
+    assert.is_function(ClientAppApi.SePlatformHost.get_eui_manager)
+    assert.is_function(ClientAppApi.SePlatformHost.get_eui_root)
+    assert.is_function(ClientAppApi.SePlatformHost.make_show_tips_fn)
+    assert.is_function(ClientAppApi.SePlatformHost.prompt_goods)
+    assert.is_function(ClientAppApi.SePlatformHost.resolve_is_studio)
+    assert.is_function(ClientAppApi.SePlatformHost.disconnect_handle)
+
+    local probeAdapter = SeWorldAdapter.new({ env = {}, isStudio = false })
+    local adapterInstanceKeys = {}
+    for k in pairs(probeAdapter) do
+      adapterInstanceKeys[#adapterInstanceKeys + 1] = k
+    end
+    table.sort(adapterInstanceKeys)
+    assert.are.same(
+      { "_tree", "destroy", "fx", "visuals", "world" },
+      adapterInstanceKeys,
+      "SeWorldAdapter 实例顶层仅允许暴露 world/visuals/fx/destroy/_tree 收窄端口，禁止平铺低阶原语或 prompt_goods"
+    )
+    assert.is_nil(probeAdapter.prompt_goods)
+    assert.is_nil(probeAdapter.create_blade_unit)
+    assert.is_nil(probeAdapter.update_blade_unit_fast)
+    assert.is_nil(probeAdapter.create_held_unit)
+    assert.is_nil(probeAdapter.create_debug_marker_unit)
+    assert.is_nil(probeAdapter.create_effect_unit)
+    assert.is_nil(probeAdapter.create_sound_unit)
+    assert.is_table(probeAdapter.world)
+    assert.is_table(probeAdapter.visuals)
+    assert.is_table(probeAdapter.fx)
+
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local memAdapter = MemoryWorldFxAdapter.new()
+    local function sorted_keys(tbl)
+      local keys = {}
+      for k in pairs(tbl) do
+        keys[#keys + 1] = k
+      end
+      table.sort(keys)
+      return keys
+    end
+    for _, subPort in ipairs({ "world", "visuals", "fx" }) do
+      assert.are.same(
+        sorted_keys(probeAdapter[subPort]),
+        sorted_keys(memAdapter[subPort]),
+        "SeWorldAdapter 与 MemoryWorldFxAdapter 的 " .. subPort .. " 端口方法集合须严格一致"
+      )
+    end
+    memAdapter.destroy()
+    probeAdapter.destroy()
+
+    local platformHostSrc = strip_comments_only(read_text("client/app/se_platform_host.lua"))
+    assert.is_nil(
+      platformHostSrc:match('require%s*%(?%s*["\']client%.app%.bootstrap["\']'),
+      "client/app/se_platform_host.lua 不得反向 require client.app.bootstrap"
+    )
+    assert.is_nil(
+      platformHostSrc:match('require%s*%(?%s*["\']client%.world_fx'),
+      "client/app/se_platform_host.lua 不得耦合 client.world_fx"
+    )
+
+    for _, pureWorldFxPath in ipairs({
+      "client/world_fx/blade_renderer.lua",
+      "client/world_fx/fx_player.lua",
+    }) do
+      local src = strip_comments_only(read_text(pureWorldFxPath))
+      for _, forbidden in ipairs({
+        "SePlatformHost",
+        "prompt_goods",
+        "make_show_tips_fn",
+        "get_eui_root",
+        "poll_viewport_size",
+      }) do
+        assert.is_nil(
+          src:match(forbidden),
+          pureWorldFxPath .. " 不得耦合 UI/商城/平台宿主辅助: " .. forbidden
+        )
+      end
+    end
 
     local runtimeCode = strip_comments_only(read_text("server/app/runtime.lua"))
     for _, leakedField in ipairs({

@@ -417,34 +417,10 @@ describe("blade100 held items & 5x5 state matrix", function()
   end)
 
   it("客户端渲染头顶持有道具挂件池化复用、眩晕/减速菲涅尔反馈与 HUD 主动释放拦截 (R-035)", function()
-    local now = 1.0
-    local snapshots = {}
-    local createdHeld = {}
-    local fresnelCalls = {}
-
-    local cHost = {
-      get_server_time = function() return now end,
-      get_local_position = function() return 0.0, 2.0, 0.0 end,
-      get_player_render_inputs = function() return snapshots end,
-      create_blade_unit = function() return { visible = false } end,
-      update_blade_unit = function(u) u.visible = true end,
-      hide_blade_unit = function(u) u.visible = false end,
-      create_held_unit = function(itemId)
-        local u = { id = #createdHeld + 1, itemId = itemId, visible = false, spec = nil }
-        createdHeld[#createdHeld + 1] = u
-        return u
-      end,
-      update_held_unit = function(u, spec)
-        u.visible = true
-        u.spec = spec
-      end,
-      hide_held_unit = function(u)
-        u.visible = false
-      end,
-      apply_fresnel = function(uid, mode)
-        fresnelCalls[#fresnelCalls + 1] = { userId = uid, mode = mode }
-      end,
-    }
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local cHost = MemoryWorldFxAdapter.new({ start_time = 1.0 })
+    local createdHeld = cHost:get_held_units()
+    local fresnelCalls = cHost:get_fresnel_calls()
 
     local renderer = BladeRenderer.new(cHost)
     local snap = {
@@ -468,33 +444,33 @@ describe("blade100 held items & 5x5 state matrix", function()
         B_IsLeader = false,
       },
     }
-    snapshots = { snap }
+    cHost:set_snapshots({ snap })
 
     renderer:on_frame()
     assert.are.equal(1, #createdHeld)
     assert.is_true(createdHeld[1].visible)
-    assert.are.equal("Snowball", createdHeld[1].spec.itemId)
-    assert.is_true(createdHeld[1].spec.y > snap.y)
+    assert.are.equal("Snowball", createdHeld[1].itemId)
+    assert.is_true(createdHeld[1].y > snap.y)
     assert.are.equal("stun", fresnelCalls[#fresnelCalls].mode)
 
-    now = 5.0
+    cHost:set_time(5.0)
     snap.attrs.B_HeldItem = "Potion"
     renderer:on_frame()
     assert.are.equal(2, #createdHeld)
     assert.is_false(createdHeld[1].visible)
     assert.is_true(createdHeld[2].visible)
-    assert.are.equal("Potion", createdHeld[2].spec.itemId)
+    assert.are.equal("Potion", createdHeld[2].itemId)
     assert.are.equal("slow", fresnelCalls[#fresnelCalls].mode)
 
-    now = 6.0
+    cHost:set_time(6.0)
     snap.attrs.B_HeldItem = "Snowball"
     renderer:on_frame()
     assert.are.equal(2, #createdHeld)
     assert.is_true(createdHeld[1].visible)
     assert.is_false(createdHeld[2].visible)
-    assert.are.equal("Snowball", createdHeld[1].spec.itemId)
+    assert.are.equal("Snowball", createdHeld[1].itemId)
 
-    now = 11.0
+    cHost:set_time(11.0)
     snap.attrs.B_HeldItem = ""
     renderer:on_frame()
     assert.is_false(createdHeld[1].visible)
