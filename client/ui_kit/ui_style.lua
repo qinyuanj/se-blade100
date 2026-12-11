@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local EuiPrimitives = require("client.ui_kit.eui_primitives")
 
 local UiStyle = {}
 
@@ -21,58 +22,10 @@ local function make_vec4(top, bottom, left, right)
   }
 end
 
-local function resolve_api(api)
-  return {
-    Vector2 = (api and api.Vector2) or _G.Vector2,
-    Vector4 = (api and api.Vector4) or _G.Vector4,
-    Color   = (api and api.Color)   or _G.Color,
-    Enums   = (api and api.Enums)   or _G.Enums,
-  }
-end
-
-local function to_vec2(resolved, x, y)
-  if resolved.Vector2 and resolved.Vector2.New then
-    return resolved.Vector2.New(x, y)
-  end
-  return { x = x, y = y }
-end
-
-local function to_vec4(resolved, v)
-  if v == nil then
-    return nil
-  end
-  if resolved.Vector4 and resolved.Vector4.New then
-    if type(v) == "table" and v._euiKind == "Vector4" then
-      return resolved.Vector4.New(v.top, v.bottom, v.left, v.right)
-    end
-  end
-  return v
-end
-
-local function to_color(resolved, c)
-  if c == nil then
-    return nil
-  end
-  if type(c) == "table" then
-    if c._euiKind == "Color" then
-      if resolved.Color and resolved.Color.New then
-        return resolved.Color.New(c.r, c.g, c.b, c.a)
-      end
-      return c
-    end
-    if c[1] ~= nil then
-      local r = c[1] or 255
-      local g = c[2] or 255
-      local b = c[3] or 255
-      local a = c[4] ~= nil and c[4] or 255
-      if resolved.Color and resolved.Color.New then
-        return resolved.Color.New(r, g, b, a)
-      end
-      return { r = r, g = g, b = b, a = a, _euiKind = "Color" }
-    end
-  end
-  return c
-end
+local resolve_api = EuiPrimitives.resolve_api
+local to_vec2     = EuiPrimitives.to_vec2
+local to_vec4     = EuiPrimitives.to_vec4
+local to_color    = EuiPrimitives.to_color
 
 UiStyle.ResolveApi = resolve_api
 UiStyle.ToVector2  = to_vec2
@@ -179,9 +132,9 @@ local STYLE = {
   FONT_TITLE            = 38,
   FONT_HUD_NUM          = 32,
   FONT_SUBTITLE         = 30,
-  FONT_BODY             = 26,
+  FONT_BODY             = EuiPrimitives.DEFAULT_FONT_BODY,
   FONT_BADGE            = 22,
-  FONT_MICRO            = 20,
+  FONT_MICRO            = EuiPrimitives.DEFAULT_FONT_MICRO,
 
   SPACE_XS              = 4,
   SPACE_SM              = 8,
@@ -323,96 +276,6 @@ local UPGRADE_ID_BY_TYPE = {
   [Config.UPGRADE_TYPE.HEAL_ALL] = "heal_all",
 }
 UiStyle.UPGRADE_ID_BY_TYPE = UPGRADE_ID_BY_TYPE
-
-local function to_int_heal(v)
-  local n = tonumber(v)
-  if not n or n ~= n or n == math.huge or n == -math.huge then
-    return 0
-  end
-  return math.floor(n)
-end
-
-function UiStyle.ResolveRewardLabel(ev, kindOverride)
-  if type(ev) ~= "table" then
-    return "道具"
-  end
-  local kind = kindOverride or ev.rewardKind
-  local rewardId = ev.rewardId
-  local typeId = ev.dropType ~= nil and UPGRADE_ID_BY_TYPE[ev.dropType] or nil
-
-  if kind == "held" then
-    local label = rewardId ~= nil and UiStyle.HELD_ITEM_LABELS[rewardId] or nil
-    if label then
-      return label
-    end
-    if type(rewardId) == "string" and rewardId ~= "" then
-      return rewardId
-    end
-    return "道具"
-  end
-
-  if kind == "upgrade" then
-    local label = (rewardId ~= nil and UiStyle.UPGRADE_LABELS[rewardId])
-      or (typeId ~= nil and UiStyle.UPGRADE_LABELS[typeId])
-    if label then
-      return label
-    end
-    if type(rewardId) == "string" and rewardId ~= "" then
-      return rewardId
-    end
-    return "强化"
-  end
-
-  return (rewardId ~= nil and (UiStyle.HELD_ITEM_LABELS[rewardId] or UiStyle.UPGRADE_LABELS[rewardId]))
-    or (typeId ~= nil and UiStyle.UPGRADE_LABELS[typeId])
-    or "道具"
-end
-
-function UiStyle.FormatIceBreakTip(ev)
-  if type(ev) ~= "table" then
-    return nil
-  end
-  if ev.overflow then
-    return string.format("属性已满：修复 1 把刀 + 回复 %d 生命", to_int_heal(ev.healAmount))
-  end
-  local kind = ev.rewardKind
-  if kind == "held" then
-    local label = UiStyle.ResolveRewardLabel(ev, "held")
-    if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
-      local prevLabel = UiStyle.HELD_ITEM_LABELS[ev.replacedHeldItem] or tostring(ev.replacedHeldItem)
-      return "获得道具：" .. label .. "（替换" .. prevLabel .. "）"
-    end
-    return "破冰掉落：" .. label
-  end
-  if kind == "upgrade" then
-    local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
-    return "破冰掉落：" .. label
-  end
-  return nil
-end
-
-function UiStyle.FormatLootPickupTip(ev)
-  if type(ev) ~= "table" then
-    return nil
-  end
-  if ev.overflow then
-    return string.format("属性已满：修复 1 把刀 + 回复 %d 生命", to_int_heal(ev.healAmount))
-  end
-  local kind = ev.rewardKind
-  if kind == "held" then
-    local label = UiStyle.ResolveRewardLabel(ev, "held")
-    if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
-      local prevLabel = UiStyle.HELD_ITEM_LABELS[ev.replacedHeldItem] or tostring(ev.replacedHeldItem)
-      return "拾取道具：" .. label .. "（替换" .. prevLabel .. "）"
-    end
-    return "拾取道具：" .. label
-  end
-  if kind == "upgrade" then
-    local label = UiStyle.ResolveRewardLabel(ev, "upgrade")
-    return "拾取强化：" .. label
-  end
-  return nil
-end
 
 UiStyle.STAT_META = {
   {
@@ -795,7 +658,24 @@ function UiStyle.CreateModalShell(world, opts, api)
     }, resolved)
   end
 
+  local initTitleFs = math.max(1, math.floor((opts.titleFontSize or STYLE.FONT_TITLE) + 0.5))
   local curSw, curSh, curW, curH, curPad = sw, sh, w, h, pad
+  local relayoutCache = {
+    mask_pos  = { x = sw * 0.5, y = sh * 0.5 },
+    mask_sz   = { w = sw, h = sh },
+    scrim_pos = { x = sw * 0.5, y = sh * 0.5 },
+    scrim_sz  = { w = sw, h = sh },
+    panel_pos = { x = panelX, y = panelY },
+    panel_sz  = { w = w, h = h },
+    close_pos = { x = closeX, y = closeY },
+    close_sz  = { w = closeSize, h = closeSize },
+  }
+  if titleLabel then
+    relayoutCache.title_pos = { x = w * 0.5, y = titleY }
+    relayoutCache.title_sz = { w = titleW, h = titleH }
+    relayoutCache.title_fs = initTitleFs
+  end
+
   local function relayout(layout, relayoutOpts)
     relayoutOpts = relayoutOpts or {}
     local nSw = relayoutOpts.sw or (layout and layout.sw) or curSw
@@ -804,33 +684,28 @@ function UiStyle.CreateModalShell(world, opts, api)
     local nH = relayoutOpts.h or curH
     local nPad = relayoutOpts.pad ~= nil and relayoutOpts.pad or curPad
     local nScale = relayoutOpts.scale or (layout and layout.scale) or (nSh / 1080)
-    local panelX = relayoutOpts.panelX or (nSw * 0.5)
-    local panelY = relayoutOpts.panelY or (nSh * 0.5)
+    local nextPanelX = relayoutOpts.panelX or (nSw * 0.5)
+    local nextPanelY = relayoutOpts.panelY or (nSh * 0.5)
 
     curSw, curSh, curW, curH, curPad = nSw, nSh, nW, nH, nPad
 
-    mask.Position = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
-    mask.Size = to_vec2(resolved, nSw, nSh)
-    scrim.Position = to_vec2(resolved, nSw * 0.5, nSh * 0.5)
-    scrim.Size = to_vec2(resolved, nSw, nSh)
-    panel.Position = to_vec2(resolved, panelX, panelY)
-    panel.Size = to_vec2(resolved, nW, nH)
+    EuiPrimitives.set_rect(relayoutCache, "mask", mask, nSw * 0.5, nSh * 0.5, nSw, nSh, resolved)
+    EuiPrimitives.set_rect(relayoutCache, "scrim", scrim, nSw * 0.5, nSh * 0.5, nSw, nSh, resolved)
+    EuiPrimitives.set_rect(relayoutCache, "panel", panel, nextPanelX, nextPanelY, nW, nH, resolved)
 
     local nCloseSize, nClosePad, nCloseX, nCloseY = compute_modal_close_geom(
       nW, nH, nPad, nScale, relayoutOpts.closeBtnSize
     )
-    btnClose.Position = to_vec2(resolved, nCloseX, nCloseY)
-    btnClose.Size = to_vec2(resolved, nCloseSize, nCloseSize)
+    EuiPrimitives.set_rect(relayoutCache, "close", btnClose, nCloseX, nCloseY, nCloseSize, nCloseSize, resolved)
 
     if titleLabel then
+      local nTitleX = nW * 0.5
       local nTitleH = relayoutOpts.titleH or math.max(24, math.floor(40 * nScale))
       local nTitleW = math.max(1, nW - nCloseSize * 2 - nPad * 2)
       local nTitleY = relayoutOpts.titleY or (nH - nPad - math.max(12, math.floor(18 * nScale)))
-      titleLabel.Position = to_vec2(resolved, nW * 0.5, nTitleY)
-      titleLabel.Size = to_vec2(resolved, nTitleW, nTitleH)
-      if relayoutOpts.titleFontSize ~= nil then
-        titleLabel.FontSize = math.max(1, math.floor(relayoutOpts.titleFontSize + 0.5))
-      end
+      EuiPrimitives.relayout_label(
+        relayoutCache, "title", titleLabel, nTitleX, nTitleY, nTitleW, nTitleH, relayoutOpts.titleFontSize, resolved
+      )
     end
 
     return {
@@ -841,8 +716,8 @@ function UiStyle.CreateModalShell(world, opts, api)
       pad       = nPad,
       closeSize = nCloseSize,
       closePad  = nClosePad,
-      panelX    = panelX,
-      panelY    = panelY,
+      panelX    = nextPanelX,
+      panelY    = nextPanelY,
     }
   end
 
@@ -917,85 +792,40 @@ function UiStyle.CreateWoodSlot(world, opts, api)
   }
 end
 
-local function is_finite_num(v)
-  return type(v) == "number" and v == v and v > -math.huge and v < math.huge
-end
-
-local function apply_node_rect_cached(node, x, y, w, h, cache, keyPrefix, resolved)
-  if is_finite_num(x) and is_finite_num(y) then
-    if cache and keyPrefix then
-      local pk = keyPrefix .. "_pos"
-      local prev = cache[pk]
-      if not prev or math.abs(x - prev.x) > 0.5 or math.abs(y - prev.y) > 0.5 then
-        if not prev then
-          prev = {}
-          cache[pk] = prev
-        end
-        prev.x = x
-        prev.y = y
-        node.Position = to_vec2(resolved, x, y)
-      end
-    else
-      node.Position = to_vec2(resolved, x, y)
-    end
-  end
-  if is_finite_num(w) and is_finite_num(h) and w > 0 and h > 0 then
-    if cache and keyPrefix then
-      local sk = keyPrefix .. "_sz"
-      local prev = cache[sk]
-      if not prev or math.abs(w - prev.x) > 0.5 or math.abs(h - prev.y) > 0.5 then
-        if not prev then
-          prev = {}
-          cache[sk] = prev
-        end
-        prev.x = w
-        prev.y = h
-        node.Size = to_vec2(resolved, w, h)
-      end
-    else
-      node.Size = to_vec2(resolved, w, h)
-    end
-  end
-end
-
-local function apply_font_size_cached(label, fontSize, cache, keyPrefix)
-  if not is_finite_num(fontSize) or fontSize <= 0 then
-    return
-  end
-  local rounded = math.max(1, math.floor(fontSize + 0.5))
-  if cache and keyPrefix then
-    local fk = keyPrefix .. "_fs"
-    if cache[fk] == rounded then
-      return
-    end
-    cache[fk] = rounded
-  end
-  label.FontSize = rounded
-end
-
-function UiStyle.RelayoutLabel(label, x, y, w, h, fontSize, cache, keyPrefix, api)
-  if not label then
-    return
-  end
+function UiStyle.CreateImage(world, opts, api)
+  opts = opts or {}
   local resolved = resolve_api(api)
-  apply_node_rect_cached(label, x, y, w, h, cache, keyPrefix, resolved)
-  apply_font_size_cached(label, fontSize, cache, keyPrefix)
-end
-
-function UiStyle.RelayoutColorBtn(btnHandle, x, y, w, h, fontSize, cache, keyPrefix, api)
-  if not btnHandle or not btnHandle.root then
-    return
+  local desc = {
+    Parent              = opts.parent,
+    Name                = opts.name or "img_node",
+    Image               = opts.image or STYLE.ASSET_SOLID,
+    Position            = to_vec2(resolved, opts.x or 0, opts.y or 0),
+    Size                = to_vec2(resolved, opts.w or 32, opts.h or 32),
+    TouchEnabled        = (opts.touchEnabled == true),
+    SwallowTouchEnabled = (opts.swallowTouch == true),
+  }
+  if opts.color ~= nil then
+    desc.Color = to_color(resolved, opts.color)
   end
-  local resolved = resolve_api(api)
-  local rootPrefix = keyPrefix and (keyPrefix .. "_root") or nil
-  apply_node_rect_cached(btnHandle.root, x, y, w, h, cache, rootPrefix, resolved)
-  if btnHandle.label then
-    local lblPrefix = keyPrefix and (keyPrefix .. "_lbl") or nil
-    local lx = is_finite_num(w) and (w * 0.5) or nil
-    local ly = is_finite_num(h) and (h * 0.5) or nil
-    apply_node_rect_cached(btnHandle.label, lx, ly, w, h, cache, lblPrefix, resolved)
-    apply_font_size_cached(btnHandle.label, fontSize, cache, lblPrefix)
+  if opts.stretchArea ~= nil then
+    desc.StretchArea = to_vec4(resolved, opts.stretchArea)
   end
+  if opts.anchor ~= nil then
+    desc.Anchor = to_vec2(resolved, opts.anchor.x or 0.5, opts.anchor.y or 0.5)
+  end
+  if opts.visible ~= nil then
+    desc.Visible = opts.visible
+  end
+  if opts.opacity ~= nil then
+    desc.Opacity = opts.opacity
+  end
+  if opts.rotation ~= nil then
+    desc.Rotation = opts.rotation
+  end
+  if opts.zOrder ~= nil then
+    desc.LocalZOrder = opts.zOrder
+  end
+  return world:CreateUnit("EUIImage", desc)
 end
 
 return UiStyle

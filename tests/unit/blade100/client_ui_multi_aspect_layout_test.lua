@@ -1,6 +1,10 @@
 local UiKit = require("client.ui_kit.api")
 local UiLayout = UiKit.UiLayout
 local EuiPrimitives = UiKit.EuiPrimitives
+local UiHudView = require("client.hud.api").UiHudView
+local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
+local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
+local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
 
 local function is_finite(v)
   return type(v) == "number" and v == v and v > -math.huge and v < math.huge
@@ -365,5 +369,285 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     assert.is_false(EuiPrimitives.set_font_size(cache, "fs", node, -5))
     assert.is_false(EuiPrimitives.set_font_size(cache, "fs", node, math.huge))
     assert.are.equal(2, writes.FontSize)
+  end)
+
+  it("EuiPrimitives 共享纯 Lua 字号适配与节点/文本/按钮/槽位原地重排原语行为与脏写去重", function()
+    assert.is_function(EuiPrimitives.compact_font)
+    assert.is_function(EuiPrimitives.fit_font)
+    assert.is_function(EuiPrimitives.set_rect)
+    assert.is_function(EuiPrimitives.relayout_label)
+    assert.is_function(EuiPrimitives.relayout_color_btn)
+    assert.is_function(EuiPrimitives.relayout_wood_slot)
+    assert.is_nil(EuiPrimitives.set_scale)
+
+    -- compact_font：按比例紧凑缩放，不被 FONT_MICRO 强制抬高，遵循 minPx 下限
+    assert.are.equal(16, EuiPrimitives.compact_font(16, 1.0, 11))
+    assert.are.equal(11, EuiPrimitives.compact_font(16, 0.5, 11))
+    assert.are.equal(10, EuiPrimitives.compact_font(13, 0.5, 10))
+    assert.are.equal(13, EuiPrimitives.compact_font(16, 0.8, 11))
+
+    -- fit_font：按盒高与比例约束截断字号边界
+    assert.are.equal(20, EuiPrimitives.fit_font(28, 24, 0.85, 11))
+    assert.are.equal(11, EuiPrimitives.fit_font(28, 10, 0.85, 11))
+    assert.are.equal(18, EuiPrimitives.fit_font(18, 40, 0.85, 11))
+    assert.are.equal(14, EuiPrimitives.fit_font(24, 16))
+    assert.are.equal(8, EuiPrimitives.fit_font(24, 6))
+    assert.are.equal(22, EuiPrimitives.fit_font(22, 0, 0.85, 11))
+
+    local api = {
+      Vector2 = {
+        New = function(x, y) return { x = x, y = y } end,
+      },
+    }
+    local writes = { Position = 0, Size = 0, FontSize = 0 }
+    local function mk_tracked()
+      local raw = {}
+      return setmetatable({}, {
+        __index = raw,
+        __newindex = function(_, k, v)
+          raw[k] = v
+          if writes[k] ~= nil then
+            writes[k] = writes[k] + 1
+          end
+        end,
+      })
+    end
+
+    local cache = {}
+    local box = mk_tracked()
+    assert.is_true(EuiPrimitives.set_rect(cache, "box", box, 120, 60, 240, 80, api))
+    assert.are.equal(120, box.Position.x)
+    assert.are.equal(60, box.Position.y)
+    assert.are.equal(240, box.Size.x)
+    assert.are.equal(80, box.Size.y)
+    assert.are.equal(1, writes.Position)
+    assert.are.equal(1, writes.Size)
+
+    -- 相同/亚像素值命中缓存不重复写
+    assert.is_false(EuiPrimitives.set_rect(cache, "box", box, 120.3, 59.7, 240.2, 79.8, api))
+    assert.are.equal(1, writes.Position)
+    assert.are.equal(1, writes.Size)
+
+    -- 超阈值变化触发更新
+    assert.is_true(EuiPrimitives.set_rect(cache, "box", box, 122, 60, 240, 80, api))
+    assert.are.equal(2, writes.Position)
+    assert.are.equal(1, writes.Size)
+
+    -- relayout_label：统一更新位置、尺寸、字号并支持缓存去重
+    local lbl = mk_tracked()
+    assert.is_true(EuiPrimitives.relayout_label(cache, "lbl1", lbl, 100, 50, 200, 40, 22.4, api))
+    assert.are.equal(100, lbl.Position.x)
+    assert.are.equal(50, lbl.Position.y)
+    assert.are.equal(200, lbl.Size.x)
+    assert.are.equal(40, lbl.Size.y)
+    assert.are.equal(22, lbl.FontSize)
+    local pBefore, sBefore, fBefore = writes.Position, writes.Size, writes.FontSize
+
+    assert.is_false(EuiPrimitives.relayout_label(cache, "lbl1", lbl, 100, 50, 200, 40, 22.1, api))
+    assert.are.equal(pBefore, writes.Position)
+    assert.are.equal(sBefore, writes.Size)
+    assert.are.equal(fBefore, writes.FontSize)
+
+    -- relayout_color_btn：同步更新 root 与居中 label，支持无缓存直写和带缓存去重
+    local btn = { root = mk_tracked(), label = mk_tracked() }
+    assert.is_true(EuiPrimitives.relayout_color_btn(nil, nil, btn, 300, 80, 160, 48, 19.6, api))
+    assert.are.equal(300, btn.root.Position.x)
+    assert.are.equal(80, btn.root.Position.y)
+    assert.are.equal(160, btn.root.Size.x)
+    assert.are.equal(48, btn.root.Size.y)
+    assert.are.equal(80, btn.label.Position.x)
+    assert.are.equal(24, btn.label.Position.y)
+    assert.are.equal(160, btn.label.Size.x)
+    assert.are.equal(48, btn.label.Size.y)
+    assert.are.equal(20, btn.label.FontSize)
+
+    assert.is_true(EuiPrimitives.relayout_color_btn(cache, "btn1", btn, 300, 80, 160, 48, 20, api))
+    pBefore, sBefore, fBefore = writes.Position, writes.Size, writes.FontSize
+    assert.is_false(EuiPrimitives.relayout_color_btn(cache, "btn1", btn, 300, 80, 160, 48, 20, api))
+    assert.are.equal(pBefore, writes.Position)
+    assert.are.equal(sBefore, writes.Size)
+    assert.are.equal(fBefore, writes.FontSize)
+
+    -- relayout_wood_slot：同步更新 root/border/icon 并支持缓存去重
+    local slot = { root = mk_tracked(), border = mk_tracked(), icon = mk_tracked() }
+    assert.is_true(EuiPrimitives.relayout_wood_slot(cache, "slot1", slot, 50, 60, 64, api))
+    assert.are.equal(50, slot.root.Position.x)
+    assert.are.equal(64, slot.border.Size.x)
+    assert.is_near(64 * 0.68, slot.icon.Size.x, 1e-6)
+    pBefore, sBefore = writes.Position, writes.Size
+    assert.is_false(EuiPrimitives.relayout_wood_slot(cache, "slot1", slot, 50, 60, 64, api))
+    assert.are.equal(pBefore, writes.Position)
+    assert.are.equal(sBefore, writes.Size)
+
+    -- nil 句柄安全无报错
+    assert.is_false(EuiPrimitives.set_rect(cache, "nilRect", nil, 1, 2, 3, 4, api))
+    assert.is_false(EuiPrimitives.relayout_label(cache, "nilLbl", nil, 1, 2, 3, 4, 14, api))
+    assert.is_false(EuiPrimitives.relayout_color_btn(cache, "nilBtn", nil, 1, 2, 3, 4, 14, api))
+    assert.is_false(EuiPrimitives.relayout_wood_slot(cache, "nilSlot", nil, 1, 2, 48, api))
+  end)
+
+  it("四大面板原地重排脏写缓存：相同画幅二次 Relayout 零重复写入，切换画幅与销毁重建后正确写入", function()
+    local function make_tracked_world(sw, sh)
+      local counts = { Position = 0, Size = 0, FontSize = 0, CreateUnit = 0, FindFirstChild = 0 }
+      local allNodes = {}
+      local function make_signal()
+        return {
+          Connect = function(_, fn)
+            return {
+              Disconnect = function() end,
+              _fn = fn,
+            }
+          end,
+        }
+      end
+      local function new_node(cls, desc)
+        local raw = {
+          ClassName = cls,
+          Name = (desc and desc.Name) or cls,
+          Children = {},
+          OnClicked = make_signal(),
+          OnTouchBegin = make_signal(),
+          OnTouchEnd = make_signal(),
+          OnTouchCancel = make_signal(),
+        }
+        local node = setmetatable({}, {
+          __index = function(_, k)
+            if k == "RemoveFromParent" then
+              return function(selfNode)
+                raw.Parent = nil
+                raw._removed = true
+                return selfNode
+              end
+            elseif k == "FindFirstChild" then
+              return function()
+                counts.FindFirstChild = counts.FindFirstChild + 1
+                return nil
+              end
+            end
+            return raw[k]
+          end,
+          __newindex = function(_, k, v)
+            raw[k] = v
+            if counts[k] ~= nil then
+              counts[k] = counts[k] + 1
+            end
+          end,
+        })
+        if type(desc) == "table" then
+          for k, v in pairs(desc) do
+            raw[k] = v
+          end
+        end
+        allNodes[#allNodes + 1] = raw
+        return node
+      end
+      local rootNode = new_node("EUILayout", { Name = "Root", Size = { x = sw, y = sh } })
+      local world = {
+        CreateUnit = function(_, cls, desc)
+          counts.CreateUnit = counts.CreateUnit + 1
+          return new_node(cls, desc)
+        end,
+      }
+      local api = {
+        Vector2 = { New = function(x, y) return { x = x, y = y } end },
+        Vector4 = { New = function(a, b, c, d) return { x = a, y = b, z = c, w = d } end },
+        Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a or 255 } end },
+        Enums = {
+          EUITextHorizontalAlignment = { Left = 0, Center = 1, Right = 2 },
+          EUITextVerticalAlignment = { Top = 0, Center = 1, Bottom = 2 },
+          EUIProgressDirection = { Normal = 0 },
+          EUILayoutDirection = { Vertical = 1 },
+        },
+      }
+      local function reset_counts()
+        counts.Position = 0
+        counts.Size = 0
+        counts.FontSize = 0
+        counts.CreateUnit = 0
+        counts.FindFirstChild = 0
+      end
+      return {
+        world = world,
+        rootNode = rootNode,
+        api = api,
+        counts = counts,
+        allNodes = allNodes,
+        reset = reset_counts,
+        ctx = {
+          world = world,
+          rootNode = rootNode,
+          sw = sw,
+          sh = sh,
+          api = api,
+          isStudio = true,
+          localUserId = "p1",
+        },
+      }
+    end
+
+    local function verify_panel(name, createPanelFn, afterInitFn)
+      local env = make_tracked_world(1922, 1080)
+      local panel = createPanelFn()
+      panel:Init(env.ctx)
+      if afterInitFn then
+        afterInitFn(panel)
+      end
+
+      -- 首轮 Relayout 建立当前画幅的脏写缓存稳态
+      assert.is_true(panel:ApplyLayout(1922, 1080))
+      env.reset()
+
+      -- 相同画幅二次 Relayout：Position / Size / FontSize / CreateUnit / FindFirstChild 全部为 0
+      assert.is_true(panel:ApplyLayout(1922, 1080))
+      assert.are.equal(0, env.counts.CreateUnit, name .. " 二次 Relayout 禁新建节点")
+      assert.are.equal(0, env.counts.FindFirstChild, name .. " 二次 Relayout 禁查找节点")
+      assert.are.equal(0, env.counts.Position, name .. " 相同画幅二次 Relayout 不应重复写 Position")
+      assert.are.equal(0, env.counts.Size, name .. " 相同画幅二次 Relayout 不应重复写 Size")
+      assert.are.equal(0, env.counts.FontSize, name .. " 相同画幅二次 Relayout 不应重复写 FontSize")
+
+      -- 切换至 4:3 画幅：必须正确触发写入
+      assert.is_true(panel:ApplyLayout(1920, 1441))
+      assert.are.equal(0, env.counts.CreateUnit, name .. " 切画幅禁新建节点")
+      assert.are.equal(0, env.counts.FindFirstChild, name .. " 切画幅禁查找节点")
+      assert.is_true(env.counts.Position > 0, name .. " 切换画幅后应写入 Position")
+      assert.is_true(env.counts.Size > 0, name .. " 切换画幅后应写入 Size")
+      assert.is_true(env.counts.FontSize > 0, name .. " 切换画幅后应写入 FontSize")
+
+      -- 4:3 同画幅再次 Relayout：再次零写入
+      env.reset()
+      assert.is_true(panel:ApplyLayout(1920, 1441))
+      assert.are.equal(0, env.counts.Position, name .. " 4:3 二次 Relayout 不应重复写 Position")
+      assert.are.equal(0, env.counts.Size, name .. " 4:3 二次 Relayout 不应重复写 Size")
+      assert.are.equal(0, env.counts.FontSize, name .. " 4:3 二次 Relayout 不应重复写 FontSize")
+
+      -- 销毁重建后，脏写缓存应随之重置（新节点对 1920x1441 首轮 Relayout 必须写入）
+      panel:Destroy()
+      local env2 = make_tracked_world(1922, 1080)
+      panel:Init(env2.ctx)
+      env2.reset()
+      assert.is_true(panel:ApplyLayout(1920, 1441))
+      assert.is_true(env2.counts.Position > 0, name .. " 销毁重建后首轮 Relayout 应重置缓存并写入 Position")
+      assert.is_true(env2.counts.Size > 0, name .. " 销毁重建后首轮 Relayout 应重置缓存并写入 Size")
+      assert.is_true(env2.counts.FontSize > 0, name .. " 销毁重建后首轮 Relayout 应重置缓存并写入 FontSize")
+
+      panel:Destroy()
+    end
+
+    verify_panel("UiHudView", function() return UiHudView.new() end, function(p)
+      p:UpdateLeaderArrow({
+        visible = true,
+        edgeX = 1600,
+        edgeY = 600,
+        distance = 32,
+        angleDeg = 45,
+        viewportWidth = 1922,
+        viewportHeight = 1080,
+      })
+    end)
+    verify_panel("UiRespawnShopView", function() return UiRespawnShopView.new() end)
+    verify_panel("UiLeaderboardView", function() return UiLeaderboardView.new() end, function(p)
+      p:Open("respawn")
+    end)
+    verify_panel("UiGmPanel", function() return UiGmPanel.new() end)
   end)
 end)

@@ -1,0 +1,595 @@
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local SpatialTopology = KernelApi.SpatialTopology
+local AiConfig = require("server.ai_bots.ai_config")
+
+local AiSteering = {}
+
+local STATIC_OBSTACLES = SpatialTopology.OBSTACLES
+local STATIC_OBSTACLE_COUNT = #STATIC_OBSTACLES
+local INTENT = AiConfig.INTENT
+
+local sqrt = math.sqrt
+local abs = math.abs
+local sin = math.sin
+local cos = math.cos
+local max = math.max
+local pi = math.pi
+
+local SLOT_COUNT = 12
+local DIR_X = {}
+local DIR_Z = {}
+for k = 1, SLOT_COUNT do
+  local angle = (k - 1) * (pi / 6.0)
+  DIR_X[k] = cos(angle)
+  DIR_Z[k] = sin(angle)
+end
+
+local function clamp(v, lo, hi)
+  if v < lo then
+    return lo
+  end
+  if v > hi then
+    return hi
+  end
+  return v
+end
+
+local function normalize_xz(x, z)
+  local lenSq = x * x + z * z
+  if lenSq <= 1e-8 then
+    return 0.0, 0.0, false
+  end
+  local inv = 1.0 / sqrt(lenSq)
+  return x * inv, z * inv, true
+end
+
+local function rotate_xz(x, z, rad)
+  local c = cos(rad)
+  local s = sin(rad)
+  return x * c - z * s, x * s + z * c
+end
+
+function AiSteering.new_buffer()
+  local interest = {}
+  local danger = {}
+  for k = 1, SLOT_COUNT do
+    interest[k] = 0.0
+    danger[k] = 0.0
+  end
+  return {
+    interest = interest,
+    danger = danger,
+  }
+end
+
+function AiSteering.new_move_out()
+  return {
+    moveX = 0.0,
+    moveZ = 0.0,
+    stop = false,
+    wantJump = false,
+  }
+end
+
+local function sample_channel_roam_point(rng)
+  local safe = SpatialTopology.SAFE_HALF_EXTENT
+  local roll = rng.nextFloat()
+  if roll < 0.45 then
+    -- 外环发育带：面积均匀 sqrt 分布，裁剪在安全区内
+    local rx, rz = SpatialTopology.sample_outer_ring_xz(rng.nextFloat(), rng.nextFloat())
+    return clamp(rx, -safe, safe), clamp(rz, -safe, safe)
+  elseif roll < 0.80 then
+    -- 18m 十字主干道（主 Quad 外 |coord| ∈ [26, 94]）
+    local cx, cz = SpatialTopology.sample_cross_corridor_xz(
+      rng.nextFloat(),
+      rng.nextFloat(),
+      rng.nextFloat(),
+      rng.nextFloat()
+    )
+    return clamp(cx, -safe, safe), clamp(cz, -safe, safe)
+  else
+    -- 宽坡入口锚点附近
+    local entries = AiConfig.RAMP_ENTRIES
+    local idx = rng.nextInt(1, #entries)
+    local anchor = entries[idx]
+    local jx = (rng.nextFloat() * 2.0 - 1.0) * 4.0
+    local jz = (rng.nextFloat() * 2.0 - 1.0) * 4.0
+    return clamp(anchor.x + jx, -safe, safe), clamp(anchor.z + jz, -safe, safe)
+  end
+end
+
+local function ensure_roam_waypoint(aiState, sx, sz, now, rng)
+  if not aiState then
+    return 0.0, -35.0
+  end
+  local dx = (aiState.roamX or 0.0) - sx
+  local dz = (aiState.roamZ or 0.0) - sz
+  local reachSq = AiConfig.ROAM_REACH_DIST * AiConfig.ROAM_REACH_DIST
+  local expired = (aiState.roamExpireAt or 0.0) <= now
+  if expired or (dx * dx + dz * dz) <= reachSq then
+    if rng then
+      local pickedX, pickedZ = 0.0, -35.0
+      for _ = 1, 6 do
+        local cx, cz = sample_channel_roam_point(rng)
+        if not SpatialTopology.is_point_blocked(cx, 0.0, cz, 1.5) then
+          pickedX, pickedZ = cx, cz
+          break
+        end
+      end
+      aiState.roamX = pickedX
+      aiState.roamZ = pickedZ
+    else
+      aiState.roamX = 0.0
+      aiState.roamZ = -35.0
+    end
+    aiState.roamExpireAt = now + AiConfig.ROAM_TIMEOUT_SEC
+  end
+  return aiState.roamX, aiState.roamZ
+end
+
+local function find_nearest_ramp_entry(sx, sz)
+  local entries = AiConfig.RAMP_ENTRIES
+  local first = entries[1]
+  local bestX, bestZ = first and first.x or 35.5, first and first.z or 0.0
+  local bestD2 = 1e18
+  for i = 1, #entries do
+    local e = entries[i]
+    local dx = e.x - sx
+    local dz = e.z - sz
+    local d2 = dx * dx + dz * dz
+    if d2 < bestD2 then
+      bestD2 = d2
+      bestX = e.x
+      bestZ = e.z
+    end
+  end
+  return bestX, bestZ
+end
+
+local function compute_desired_direction(bot, intent, perception, aiState, tier, lod, rng, now)
+  local sx = perception.selfX or 0.0
+  local sz = perception.selfZ or 0.0
+  local stats = bot and bot.stats
+  local rBody = (stats and stats.bodyRadius) or Config.BODY_RADIUS
+  local bladeLen = (stats and stats.bladeLength) or Config.BASE_BLADE_LENGTH
+  local rOut = (perception.selfROut and perception.selfROut > 0.0) and perception.selfROut or (rBody + bladeLen)
+  local orbitSign = (aiState and aiState.orbitSign) or 1
+
+  if intent == INTENT.FARM_ICE and perception.bestIce then
+    local sy = perception.selfY or 0.0
+    local iceY = perception.bestIceY or 0.0
+    local dx = perception.bestIceX - sx
+    local dz = perception.bestIceZ - sz
+    local d = sqrt(dx * dx + dz * dz)
+    if abs(iceY - sy) > AiConfig.ICE_HEIGHT_PENALTY_THRESHOLD and d < 14.0 then
+      local rampX, rampZ = find_nearest_ramp_entry(sx, sz)
+      return rampX - sx, rampZ - sz
+    end
+    local dOptMax = max(2.2, rOut - 0.35)
+    local dOpt = clamp(rBody + 0.65 * bladeLen, 2.2, dOptMax)
+    if d > 1e-4 then
+      local rx = dx / d
+      local rz = dz / d
+      local tx = -rz * orbitSign
+      local tz = rx * orbitSign
+      if d > dOpt + 0.8 then
+        return rx, rz
+      elseif d >= dOpt - 0.6 then
+        return 0.30 * rx + 0.70 * tx, 0.30 * rz + 0.70 * tz
+      else
+        return -0.45 * rx + 0.85 * tx, -0.45 * rz + 0.85 * tz
+      end
+    end
+    return orbitSign, 0.0
+  end
+
+  if intent == INTENT.ENGAGE and perception.bestTarget then
+    local target = perception.bestTarget
+    local txPos = target.x
+    local tzPos = target.z
+    if lod == 0 and tier and tier.canPredictVelocity then
+      local leadT = clamp((target.dist or 0.0) / 16.0, 0.0, 0.35)
+      txPos = txPos + (target.vx or 0.0) * leadT
+      tzPos = tzPos + (target.vz or 0.0) * leadT
+    end
+    local dx = txPos - sx
+    local dz = tzPos - sz
+    local d = sqrt(dx * dx + dz * dz)
+    if d > 1e-4 then
+      local rx = dx / d
+      local rz = dz / d
+      local tx = -rz * orbitSign
+      local tz = rx * orbitSign
+      local bladeMaxDur = (stats and stats.bladeMaxDur) or Config.BASE_BLADE_DUR
+      local targetMaxHp = target.maxHp or Config.BASE_MAX_HEALTH
+      local isFinisher = (target.aliveBlades == 0)
+        or ((target.hp or 0.0) <= max(bladeMaxDur * 1.2, targetMaxHp * 0.30))
+      if isFinisher then
+        return rx, rz
+      end
+      local dFight = max(rOut + (target.bodyRadius or Config.BODY_RADIUS) - 0.45, 1.6)
+      if d > dFight + 0.7 then
+        return 0.85 * rx + 0.25 * tx, 0.85 * rz + 0.25 * tz
+      elseif d >= dFight - 0.5 then
+        return 0.25 * rx + 0.75 * tx, 0.25 * rz + 0.75 * tz
+      else
+        return -0.40 * rx + 0.80 * tx, -0.40 * rz + 0.80 * tz
+      end
+    end
+    return orbitSign, 0.0
+  end
+
+  if intent == INTENT.FLEE then
+    local desX, desZ = 0.0, 0.0
+    local threats = perception.threats
+    local count = perception.threatCount or 0
+    for i = 1, count do
+      local t = threats[i]
+      if t and not t.invulnerable then
+        local dx = t.x - sx
+        local dz = t.z - sz
+        local d = t.dist or sqrt(dx * dx + dz * dz)
+        if d > 1e-4 then
+          local adv = t.advRatio or 1.0
+          local w = (1.0 / (d + 2.0)) * (adv < 1.0 and (1.4 - adv) or 0.5)
+          desX = desX - (dx / d) * w
+          desZ = desZ - (dz / d) * w
+        end
+      end
+    end
+    local distCenter = sqrt(sx * sx + sz * sz)
+    if distCenter > 20.0 then
+      local centerW = 0.18 + 0.45 * clamp((distCenter - 120.0) / 70.0, 0.0, 1.0)
+      desX = desX - (sx / distCenter) * centerW
+      desZ = desZ - (sz / distCenter) * centerW
+    end
+    return desX, desZ
+  end
+
+  if intent == INTENT.LOOT_DROP and perception.bestDrop then
+    return perception.bestDropX - sx, perception.bestDropZ - sz
+  end
+
+  if intent == INTENT.HUNT_LEADER and perception.leaderValid then
+    return perception.leaderX - sx, perception.leaderZ - sz
+  end
+
+  local rx, rz = ensure_roam_waypoint(aiState, sx, sz, now, rng)
+  return rx - sx, rz - sz
+end
+
+local function has_nearby_static_obstacle(sx, sy, sz, margin)
+  if sy >= (SpatialTopology.L1_Y - 1e-6) then
+    return false
+  end
+  for i = 1, STATIC_OBSTACLE_COUNT do
+    local ob = STATIC_OBSTACLES[i]
+    if sx >= (ob.minX - margin) and sx <= (ob.maxX + margin)
+      and sz >= (ob.minZ - margin) and sz <= (ob.maxZ + margin)
+    then
+      return true
+    end
+  end
+  return false
+end
+
+local function apply_danger_fields(danger, interest, step, intent, perception, aiState, sx, sy, sz, rBody, desX, desZ)
+  local threats = perception.threats
+  local tCount = perception.threatCount or 0
+  local isFlee = (intent == INTENT.FLEE)
+  for i = 1, tCount do
+    local t = threats[i]
+    if t and not t.invulnerable and (isFlee or (t.advRatio or 1.0) < 0.92) then
+      local dSafe = (t.rOut or ((t.bodyRadius or Config.BODY_RADIUS) + Config.BASE_BLADE_LENGTH)) + rBody + 1.8
+      local outer = dSafe + 6.0
+      local dist = t.dist or 0.0
+      if dist < outer and dist > 1e-4 then
+        local ux = (t.x - sx) / dist
+        local uz = (t.z - sz) / dist
+        local strength = clamp((outer - dist) / 6.0, 0.0, 1.0)
+        for k = 1, SLOT_COUNT, step do
+          local align = DIR_X[k] * ux + DIR_Z[k] * uz
+          if align > 0.0 then
+            local val = align * strength
+            if val > danger[k] then
+              danger[k] = val
+            end
+          end
+        end
+      end
+    end
+  end
+
+  local targetIceId = nil
+  if intent == INTENT.FARM_ICE and perception.bestIce then
+    targetIceId = perception.bestIce.id
+  end
+  local obsCount = perception.nearObstacleCount or 0
+  local obstacles = perception.nearObstacles
+  local avoidDist = AiConfig.OBSTACLE_AVOID_DIST
+  local breakSign = (aiState and aiState.orbitSign == -1) and -1.0 or 1.0
+  for i = 1, obsCount do
+    local ob = obstacles[i]
+    if ob and ob.id ~= targetIceId then
+      local od = sqrt(ob.distSq or 0.0)
+      if od < avoidDist and od > 1e-4 then
+        local ux = (ob.x - sx) / od
+        local uz = (ob.z - sz) / od
+        local span = max(0.5, avoidDist - (ob.radius or Config.ICE_BLOCK_RADIUS))
+        local strength = clamp((avoidDist - od) / span, 0.25, 1.0)
+        for k = 1, SLOT_COUNT, step do
+          local align = DIR_X[k] * ux + DIR_Z[k] * uz
+          if align >= 0.65 then
+            local side = ux * DIR_Z[k] - uz * DIR_X[k]
+            local asym = (side * breakSign < 0.0) and 0.08 or 0.0
+            local val = clamp(strength * ((align - 0.55) / 0.45) + asym, 0.0, 1.0)
+            if val > danger[k] then
+              danger[k] = val
+            end
+          end
+        end
+      end
+    end
+  end
+
+  -- 静态立体障碍（中央 12m 核心、SE 粗柱、四大卫星 Quad 墙基）射线斥力与切向滑墙引导
+  local lookahead = AiConfig.STATIC_OBSTACLE_LOOKAHEAD
+  local pad = rBody + AiConfig.STATIC_OBSTACLE_PAD
+  if has_nearby_static_obstacle(sx, sy, sz, lookahead + pad) then
+    local tangentBonus = AiConfig.STATIC_OBSTACLE_TANGENT_BONUS
+    local bestTx, bestTz = 0.0, 0.0
+    local hasTangent = false
+    for k = 1, SLOT_COUNT, step do
+      local ex = sx + DIR_X[k] * lookahead
+      local ez = sz + DIR_Z[k] * lookahead
+      local hit, t, nx, nz = SpatialTopology.raycast_obstacles_2d(sx, sz, ex, ez, sy, pad, false)
+      if hit and (nx ~= 0.0 or nz ~= 0.0) then
+        local val = clamp(1.0 - (t or 0.0) * 0.68, 0.40, 1.0)
+        if val > danger[k] then
+          danger[k] = val
+        end
+        if not hasTangent and (interest[k] or 0.0) >= 0.55 then
+          local tx1, tz1 = -nz, nx
+          local dot1 = tx1 * desX + tz1 * desZ
+          if abs(dot1) < 0.08 then
+            bestTx = tx1 * breakSign
+            bestTz = tz1 * breakSign
+          elseif dot1 > 0.0 then
+            bestTx, bestTz = tx1, tz1
+          else
+            bestTx, bestTz = -tx1, -tz1
+          end
+          hasTangent = true
+        end
+      end
+    end
+    if hasTangent then
+      for k = 1, SLOT_COUNT, step do
+        local tAlign = DIR_X[k] * bestTx + DIR_Z[k] * bestTz
+        if tAlign > 0.35 and danger[k] < 0.5 then
+          interest[k] = interest[k] + tAlign * tangentBonus
+        end
+      end
+    end
+  end
+
+  local wallStart = AiConfig.WALL_AVOID_START
+  local wallSpan = max(1.0, AiConfig.WALL_AVOID_HARD - wallStart)
+  if sx > wallStart then
+    local w = clamp((sx - wallStart) / wallSpan, 0.0, 1.0)
+    for k = 1, SLOT_COUNT, step do
+      if DIR_X[k] > 0.0 then
+        local val = DIR_X[k] * w
+        if val > danger[k] then
+          danger[k] = val
+        end
+      end
+    end
+  elseif sx < -wallStart then
+    local w = clamp((-sx - wallStart) / wallSpan, 0.0, 1.0)
+    for k = 1, SLOT_COUNT, step do
+      if DIR_X[k] < 0.0 then
+        local val = (-DIR_X[k]) * w
+        if val > danger[k] then
+          danger[k] = val
+        end
+      end
+    end
+  end
+
+  if sz > wallStart then
+    local w = clamp((sz - wallStart) / wallSpan, 0.0, 1.0)
+    for k = 1, SLOT_COUNT, step do
+      if DIR_Z[k] > 0.0 then
+        local val = DIR_Z[k] * w
+        if val > danger[k] then
+          danger[k] = val
+        end
+      end
+    end
+  elseif sz < -wallStart then
+    local w = clamp((-sz - wallStart) / wallSpan, 0.0, 1.0)
+    for k = 1, SLOT_COUNT, step do
+      if DIR_Z[k] < 0.0 then
+        local val = (-DIR_Z[k]) * w
+        if val > danger[k] then
+          danger[k] = val
+        end
+      end
+    end
+  end
+end
+
+local function apply_anti_stuck(aiState, sx, sy, sz, mx, mz, now, rng, outMove)
+  if not aiState then
+    return mx, mz
+  end
+  if (aiState.stuckEscapeUntil or 0.0) > now then
+    return aiState.stuckDirX or mx, aiState.stuckDirZ or mz
+  end
+
+  local lastT = aiState.stuckCheckTime or 0.0
+  if lastT <= 0.0 then
+    aiState.stuckCheckTime = now
+    aiState.stuckCheckX = sx
+    aiState.stuckCheckZ = sz
+    return mx, mz
+  end
+
+  if (now - lastT) >= AiConfig.STUCK_CHECK_INTERVAL then
+    local ddx = sx - (aiState.stuckCheckX or sx)
+    local ddz = sz - (aiState.stuckCheckZ or sz)
+    local movedSq = ddx * ddx + ddz * ddz
+    aiState.stuckCheckTime = now
+    aiState.stuckCheckX = sx
+    aiState.stuckCheckZ = sz
+
+    local minDistSq = AiConfig.STUCK_MIN_DIST * AiConfig.STUCK_MIN_DIST
+    if movedSq < minDistSq then
+      local count = (aiState.stuckCount or 0) + 1
+      aiState.stuckCount = count
+      local ex, ez
+      local checkDist = AiConfig.STUCK_OBSTACLE_CHECK_DIST
+      local hitObs, _, nx, nz = SpatialTopology.raycast_obstacles_2d(
+        sx, sz, sx + mx * checkDist, sz + mz * checkDist, sy or 0.0, 0.9, false
+      )
+      if hitObs and (nx ~= 0.0 or nz ~= 0.0) then
+        local sign = ((aiState.orbitSign or 1) * ((count % 2 == 1) and 1 or -1))
+        local tx = -nz * sign
+        local tz = nx * sign
+        ex = tx * 0.85 + nx * 0.52
+        ez = tz * 0.85 + nz * 0.52
+      else
+        local sign = (rng and rng.nextInt(0, 1) == 0) and 1.0 or -1.0
+        ex, ez = rotate_xz(mx, mz, sign * AiConfig.STUCK_ESCAPE_ANGLE_RAD)
+      end
+      local enx, enz, ok = normalize_xz(ex, ez)
+      if not ok then
+        enx, enz = 1.0, 0.0
+      end
+      aiState.stuckDirX = enx
+      aiState.stuckDirZ = enz
+      aiState.stuckEscapeUntil = now + AiConfig.STUCK_ESCAPE_DURATION
+      if count >= 2 then
+        outMove.wantJump = true
+      end
+      return enx, enz
+    else
+      aiState.stuckCount = 0
+    end
+  end
+
+  return mx, mz
+end
+
+function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rng, now, steerBuf, outMove)
+  local move = outMove
+  move.stop = false
+  move.wantJump = false
+
+  local lod = lodLevel or 0
+  local sx = perception.selfX or 0.0
+  local sy = perception.selfY or 0.0
+  local sz = perception.selfZ or 0.0
+  local rBody = (bot and bot.stats and bot.stats.bodyRadius) or Config.BODY_RADIUS
+
+  local rawX, rawZ = compute_desired_direction(bot, intent, perception, aiState, tier, lod, rng, now)
+  local desX, desZ, ok = normalize_xz(rawX, rawZ)
+  if not ok then
+    desX, desZ, ok = normalize_xz(-sx, -sz)
+    if not ok then
+      desX, desZ = 1.0, 0.0
+    end
+  end
+
+  if lod >= 2 then
+    local wallStart = AiConfig.WALL_AVOID_START
+    if sx > wallStart and desX > 0.0 then
+      desX = -abs(desX)
+    elseif sx < -wallStart and desX < 0.0 then
+      desX = abs(desX)
+    end
+    if sz > wallStart and desZ > 0.0 then
+      desZ = -abs(desZ)
+    elseif sz < -wallStart and desZ < 0.0 then
+      desZ = abs(desZ)
+    end
+    local lookahead = AiConfig.STATIC_OBSTACLE_LOOKAHEAD
+    local pad = rBody + AiConfig.STATIC_OBSTACLE_PAD
+    if has_nearby_static_obstacle(sx, sy, sz, lookahead + pad) then
+      local hit, _, nx, nz = SpatialTopology.raycast_obstacles_2d(
+        sx, sz, sx + desX * lookahead, sz + desZ * lookahead, sy, pad, false
+      )
+      if hit and (nx ~= 0.0 or nz ~= 0.0) then
+        local sign = (aiState and aiState.orbitSign == -1) and -1.0 or 1.0
+        desX = (-nz * sign) * 0.85 + nx * 0.35
+        desZ = (nx * sign) * 0.85 + nz * 0.35
+      end
+    end
+    local nx, nz, normOk = normalize_xz(desX, desZ)
+    if normOk then
+      move.moveX, move.moveZ = nx, nz
+    else
+      move.moveX, move.moveZ = 1.0, 0.0
+    end
+    return move
+  end
+
+  local step = (lod == 1) and 2 or 1
+  local interest = steerBuf.interest
+  local danger = steerBuf.danger
+  for k = 1, SLOT_COUNT, step do
+    local dot = DIR_X[k] * desX + DIR_Z[k] * desZ
+    interest[k] = dot > 0.0 and dot or 0.0
+    danger[k] = 0.0
+  end
+
+  apply_danger_fields(danger, interest, step, intent, perception, aiState, sx, sy, sz, rBody, desX, desZ)
+
+  local sumX, sumZ = 0.0, 0.0
+  local fallbackK = 1
+  local fallbackDanger = 1e9
+  local fallbackInterest = -1.0
+  for k = 1, SLOT_COUNT, step do
+    local dVal = danger[k]
+    local iVal = interest[k]
+    local net = iVal - dVal
+    if net > 0.0 then
+      sumX = sumX + net * DIR_X[k]
+      sumZ = sumZ + net * DIR_Z[k]
+    end
+    if dVal < fallbackDanger - 1e-6 or (abs(dVal - fallbackDanger) <= 1e-6 and iVal > fallbackInterest) then
+      fallbackDanger = dVal
+      fallbackInterest = iVal
+      fallbackK = k
+    end
+  end
+
+  local mx, mz, sumOk = normalize_xz(sumX, sumZ)
+  if not sumOk then
+    mx = DIR_X[fallbackK]
+    mz = DIR_Z[fallbackK]
+  end
+
+  if lod == 0 and tier and (tier.steerNoiseRad or 0.0) > 0.0 then
+    local seedMod = ((aiState and aiState.powerBiasSeed) or 1) % 997
+    local phase = (now or 0.0) * 1.7 + seedMod * 0.013
+    local noiseAngle = sin(phase) * tier.steerNoiseRad
+    mx, mz = rotate_xz(mx, mz, noiseAngle)
+    local rnx, rnz, rok = normalize_xz(mx, mz)
+    if rok then
+      mx, mz = rnx, rnz
+    end
+  end
+
+  if lod <= 1 and not perception.selfStunned then
+    mx, mz = apply_anti_stuck(aiState, sx, sy, sz, mx, mz, now or 0.0, rng, move)
+  end
+
+  move.moveX = mx
+  move.moveZ = mz
+  return move
+end
+
+return AiSteering

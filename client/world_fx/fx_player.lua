@@ -11,8 +11,6 @@ local min = math.min
 local max = math.max
 local type = type
 local tostring = tostring
-local pcall = pcall
-local getmetatable = getmetatable
 local pairs = pairs
 
 local LIMITS = VisualAssets.FX_LIMITS
@@ -70,82 +68,6 @@ local SHAKE_TYPE_BY_KIND = {
   blade_clash = "UP_AND_DOWN",
 }
 
-local function raw_index(obj, key)
-  return obj[key]
-end
-
-local function safe_get(obj, key)
-  if obj == nil then
-    return nil
-  end
-  if type(obj) == "table" and getmetatable(obj) == nil then
-    return obj[key]
-  end
-  local ok, val = pcall(raw_index, obj, key)
-  if ok then
-    return val
-  end
-  return nil
-end
-
-local function get_service_safe(g, name)
-  if not g or not g.GetService then
-    return nil
-  end
-  local ok, svc = pcall(g.GetService, g, name)
-  return ok and svc or nil
-end
-
-local function read_parent(unit)
-  return unit.Parent
-end
-
-local function write_pos_prop(unit, pos)
-  unit.Position = pos
-end
-
-local function write_effect_props(unit, duration)
-  unit.Duration = duration
-  unit.Visible = true
-end
-
-local function write_vol_prop(unit, volume)
-  unit.Volume = volume
-end
-
-local function write_speed_prop(unit, speed)
-  unit.Speed = speed
-end
-
-local function write_playback_speed_prop(unit, speed)
-  unit.PlaybackSpeed = speed
-end
-
-local function resolve_enum_member(enumTable, requested, fallbackA, fallbackB)
-  if not enumTable then
-    return nil
-  end
-  if requested ~= nil then
-    if type(requested) == "string" then
-      local val = safe_get(enumTable, requested)
-      if val ~= nil then
-        return val
-      end
-    else
-      return requested
-    end
-  end
-  local a = fallbackA and safe_get(enumTable, fallbackA) or nil
-  if a ~= nil then
-    return a
-  end
-  local b = fallbackB and safe_get(enumTable, fallbackB) or nil
-  if b ~= nil then
-    return b
-  end
-  return nil
-end
-
 local function map_shake_type(shakeKind)
   if shakeKind == nil then
     return "UP_AND_DOWN"
@@ -179,10 +101,15 @@ local function make_pair_key(ev, x, z)
   return "cell|" .. gx .. "," .. gz
 end
 
-function FxPlayer.new(fxHost)
-  assert(fxHost, "FxPlayer.new 需要注入 fxHost")
+function FxPlayer.new(worldFx)
+  assert(
+    type(worldFx) == "table" and type(worldFx.world) == "table" and type(worldFx.fx) == "table",
+    "FxPlayer.new 需要注入包含 world 与 fx 的 WorldFx 端口"
+  )
   local self = setmetatable({}, FxPlayer)
-  self.host = fxHost
+  self.worldFx = worldFx
+  self._world = worldFx.world
+  self._fx = worldFx.fx
 
   self.localEffectPool = {}
   self.localSoundPool = {}
@@ -225,314 +152,16 @@ function FxPlayer.new(fxHost)
   return self
 end
 
-function FxPlayer.create_se_host(env, clientHost)
-  local e = env or {}
-  local g = e.game
-  local World = get_service_safe(g, "World")
-  local Players = get_service_safe(g, "Players")
-  local SoundService = get_service_safe(g, "SoundService")
-  local CameraService = get_service_safe(g, "CameraService")
-  local Vector3 = e.Vector3 or _G.Vector3
-  local CFrame = e.CFrame or _G.CFrame
-  local Enums = e.Enums or _G.Enums
-  local fadeDist = VisualAssets.FX_LIMITS.VIEW_DISTANCE
-
-  local cachedLocalPlayer = nil
-  local userdataSpeedCache = { probed = false, prop = nil }
-  local metatableSpeedCache = { probed = false, prop = nil }
-
-  local function get_local_player()
-    if cachedLocalPlayer ~= nil then
-      return cachedLocalPlayer
-    end
-    if Players then
-      local lp = safe_get(Players, "LocalPlayer")
-      if lp ~= nil then
-        cachedLocalPlayer = lp
-        return lp
-      end
-    end
-    return nil
-  end
-
-  local function apply_cached_speed(cache, unit, speed)
-    if not cache.probed then
-      cache.probed = true
-      if pcall(write_speed_prop, unit, speed) then
-        cache.prop = "Speed"
-      elseif pcall(write_playback_speed_prop, unit, speed) then
-        cache.prop = "PlaybackSpeed"
-      else
-        cache.prop = false
-      end
-      return
-    end
-    if cache.prop == "Speed" then
-      pcall(write_speed_prop, unit, speed)
-    elseif cache.prop == "PlaybackSpeed" then
-      pcall(write_playback_speed_prop, unit, speed)
-    end
-  end
-
-  local function apply_sound_speed(unit, speed)
-    if not unit or type(speed) ~= "number" then
-      return
-    end
-    if type(unit) == "table" then
-      if getmetatable(unit) == nil then
-        unit.Speed = speed
-      else
-        apply_cached_speed(metatableSpeedCache, unit, speed)
-      end
-      return
-    end
-    apply_cached_speed(userdataSpeedCache, unit, speed)
-  end
-
-  local host = {}
-
-  function host.get_local_user_id()
-    local lp = get_local_player()
-    if lp ~= nil then
-      local uid = safe_get(lp, "UserId")
-      if uid ~= nil then
-        return uid
-      end
-    end
-    return clientHost and clientHost.localUserId or nil
-  end
-  host.localUserId = host.get_local_user_id()
-
-  function host.get_time()
-    if clientHost and clientHost.get_server_time then
-      return clientHost.get_server_time()
-    end
-    if World and World.GetServerTime then
-      return World:GetServerTime()
-    end
-    return 0.0
-  end
-
-  function host.get_local_position()
-    if clientHost and clientHost.get_local_position then
-      return clientHost.get_local_position()
-    end
-    return nil
-  end
-
-  function host.get_player_position(userId)
-    if not userId or not Players or not Players.GetPlayerByUserId then
-      return nil
-    end
-    local okP, player = pcall(Players.GetPlayerByUserId, Players, userId)
-    local char = okP and player and player.Character or nil
-    if not char or not char.GetPosition then
-      return nil
-    end
-    local okPos, pos = pcall(char.GetPosition, char)
-    if okPos and pos then
-      return pos.x, pos.y, pos.z
-    end
-    return nil
-  end
-
-  function host.create_effect_unit(effectId, x, y, z, duration)
-    if not World or not World.CreateUnit or not Vector3 then
-      return nil
-    end
-    local ok, unit = pcall(World.CreateUnit, World, "EffectUnit", {
-      EffectId = effectId,
-      Position = Vector3.New(x, y, z),
-      Duration = duration,
-      ForceLoop = false,
-      Visible = true,
-      IsMute = true,
-    })
-    return ok and unit or nil
-  end
-
-  function host.replay_effect_unit(unit, x, y, z, duration)
-    if not unit or not Vector3 then
-      return
-    end
-    local pos = Vector3.New(x, y, z)
-    if unit.PivotTo and CFrame and CFrame.New then
-      pcall(unit.PivotTo, unit, CFrame.New(pos))
-    else
-      pcall(write_pos_prop, unit, pos)
-    end
-    pcall(write_effect_props, unit, duration)
-    if unit.Restart then
-      pcall(unit.Restart, unit)
-    end
-  end
-
-  function host.create_sound_unit(audioId, x, y, z, volume, speed)
-    if not World or not World.CreateUnit or not Vector3 then
-      return nil
-    end
-    local ok, unit = pcall(World.CreateUnit, World, "SoundUnit", {
-      SoundId = audioId,
-      SoundType = "3D",
-      Volume = volume,
-      Looped = false,
-      Duration = -1.0,
-      FadeDistance = fadeDist,
-      Playing = false,
-    })
-    if not ok or not unit then
-      return nil
-    end
-    if unit.SetPosition then
-      pcall(unit.SetPosition, unit, Vector3.New(x, y, z))
-    end
-    if type(speed) == "number" then
-      apply_sound_speed(unit, speed)
-    end
-    if unit.Play then
-      pcall(unit.Play, unit)
-    end
-    return unit
-  end
-
-  function host.replay_sound_unit(unit, x, y, z, volume, speed)
-    if not unit or not Vector3 then
-      return
-    end
-    if unit.Stop then
-      pcall(unit.Stop, unit)
-    end
-    if unit.SetPosition then
-      pcall(unit.SetPosition, unit, Vector3.New(x, y, z))
-    end
-    if unit.SetVolume then
-      pcall(unit.SetVolume, unit, volume)
-    else
-      pcall(write_vol_prop, unit, volume)
-    end
-    if type(speed) == "number" then
-      apply_sound_speed(unit, speed)
-    end
-    if unit.Play then
-      pcall(unit.Play, unit)
-    end
-  end
-
-  host.play_sound_unit = host.replay_sound_unit
-
-  function host.create_local_sound_unit(audioId, volume, speed)
-    if not World or not World.CreateUnit or not audioId or audioId == "" then
-      return nil
-    end
-    local ok, unit = pcall(World.CreateUnit, World, "SoundUnit", {
-      SoundId = audioId,
-      SoundType = "2D",
-      Volume = volume,
-      Looped = false,
-      Duration = -1.0,
-      Playing = false,
-    })
-    if not ok or not unit then
-      return nil
-    end
-    if type(speed) == "number" then
-      apply_sound_speed(unit, speed)
-    end
-    if unit.Play then
-      pcall(unit.Play, unit)
-    end
-    return unit
-  end
-
-  function host.stop_sound_unit(unit)
-    if unit and unit.Stop then
-      pcall(unit.Stop, unit)
-    end
-  end
-
-  function host.play_local_sound(audioId, volume, speed)
-    if not SoundService or not SoundService.PlayLocalSound or not audioId or audioId == "" then
-      return false
-    end
-    local vol = volume ~= nil and volume or 100
-    local spd = type(speed) == "number" and speed or 1.0
-    if spd <= 0.0 then
-      spd = 0.05
-    elseif spd > 1.0 then
-      spd = 1.0
-    end
-    local ok = pcall(SoundService.PlayLocalSound, SoundService, audioId, vol, spd)
-    return ok == true
-  end
-
-  function host.shake_camera(shakeType, maxAmplitude, shakeTime, shakeCurve)
-    if not CameraService or not CameraService.ShakeCamera then
-      return false
-    end
-    local lp = get_local_player()
-    if not lp then
-      return false
-    end
-    local shakeEnumTbl = safe_get(Enums, "CameraShakeType")
-    local curveEnumTbl = safe_get(Enums, "ShakeCurveType")
-    local resolvedShakeType = resolve_enum_member(shakeEnumTbl, shakeType, "UP_AND_DOWN", "ROTATE")
-    if resolvedShakeType == nil then
-      resolvedShakeType = (type(shakeType) == "string" and shakeType) or "UP_AND_DOWN"
-    end
-    local resolvedCurve = resolve_enum_member(curveEnumTbl, shakeCurve, "NOISE", "SINE")
-    if resolvedCurve == nil then
-      resolvedCurve = (type(shakeCurve) == "string" and shakeCurve) or "NOISE"
-    end
-    local ok = pcall(
-      CameraService.ShakeCamera,
-      CameraService,
-      lp,
-      resolvedShakeType,
-      maxAmplitude,
-      shakeTime,
-      resolvedCurve
-    )
-    return ok == true
-  end
-
-  function host.is_effect_unit_alive(unit)
-    if not unit then
-      return false
-    end
-    local ok, parent = pcall(read_parent, unit)
-    return ok and parent ~= nil
-  end
-
-  function host.is_sound_unit_alive(unit)
-    if not unit then
-      return false
-    end
-    local ok, parent = pcall(read_parent, unit)
-    return ok and parent ~= nil
-  end
-
-  function host.destroy_unit(unit)
-    if unit and unit.Destroy then
-      pcall(unit.Destroy, unit)
-    end
-  end
-
-  return host
-end
-
 function FxPlayer:_get_local_id()
-  local host = self.host
-  if host.get_local_user_id then
-    local id = host.get_local_user_id()
-    if id ~= nil then
-      return id
-    end
+  local getUid = self._world.get_local_user_id
+  if getUid then
+    return getUid()
   end
-  return host.localUserId
+  return nil
 end
 
 function FxPlayer:_get_now()
-  local getTime = self.host.get_time
+  local getTime = self._world.get_server_time
   if getTime then
     return getTime() or 0.0
   end
@@ -561,8 +190,8 @@ function FxPlayer:classify_importance(ev, x, z)
   end
   local px = x ~= nil and x or (type(ev) == "table" and ev.x or nil)
   local pz = z ~= nil and z or (type(ev) == "table" and ev.z or nil)
-  if px ~= nil and pz ~= nil and self.host.get_local_position then
-    local lx, _, lz = self.host.get_local_position()
+  if px ~= nil and pz ~= nil and self._world.get_local_position then
+    local lx, _, lz = self._world.get_local_position()
     if lx ~= nil and lz ~= nil then
       local dx = px - lx
       local dz = pz - lz
@@ -626,7 +255,7 @@ function FxPlayer:_trigger_camera_shake(now, shakeKind)
     return false
   end
   self.lastShakeTriggerAt = now
-  local shakeFn = self.host.shake_camera
+  local shakeFn = self._fx.shake_camera
   if shakeFn then
     local resolvedType = map_shake_type(shakeKind or self.lastShakeKind)
     local amplitude = TRAUMA_MAX_AMPLITUDE * shake
@@ -653,7 +282,8 @@ function FxPlayer:add_trauma(amount, shakeKind, now)
 end
 
 function FxPlayer:step(now, dt)
-  local t = now ~= nil and now or (self.host.get_time and self.host.get_time() or nil)
+  local getTime = self._world.get_server_time
+  local t = now ~= nil and now or (getTime and getTime() or nil)
   if t ~= nil then
     self:_step_shutdown_audio(t)
   end
@@ -698,7 +328,7 @@ function FxPlayer:_in_view(x, z, lx, lz)
     return false
   end
   if lx == nil or lz == nil then
-    local getLocalPos = self.host.get_local_position
+    local getLocalPos = self._world.get_local_position
     if not getLocalPos then
       return true
     end
@@ -716,9 +346,9 @@ function FxPlayer:_resolve_pos(ev, fallbackUserId, fallbackY)
   local x = ev.x
   local y = ev.y
   local z = ev.z
-  local host = self.host
-  if (x == nil or z == nil) and fallbackUserId and host.get_player_position then
-    local px, py, pz = host.get_player_position(fallbackUserId)
+  local world = self._world
+  if (x == nil or z == nil) and fallbackUserId and world.get_player_position then
+    local px, py, pz = world.get_player_position(fallbackUserId)
     x = x ~= nil and x or px
     y = y ~= nil and y or py
     z = z ~= nil and z or pz
@@ -729,8 +359,8 @@ function FxPlayer:_resolve_pos(ev, fallbackUserId, fallbackY)
   if y == nil then
     if fallbackY ~= nil then
       y = fallbackY
-    elseif host.get_local_position then
-      local _, ly = host.get_local_position()
+    elseif world.get_local_position then
+      local _, ly = world.get_local_position()
       y = ly or SPAWN_DEFAULT_Y
     else
       y = SPAWN_DEFAULT_Y
@@ -741,8 +371,8 @@ end
 
 function FxPlayer:_resolve_self_pos(ev, fallbackUserId, fallbackY)
   local x, y, z = self:_resolve_pos(ev, fallbackUserId, fallbackY)
-  if x == nil and self.host.get_local_position then
-    local lx, ly, lz = self.host.get_local_position()
+  if x == nil and self._world.get_local_position then
+    local lx, ly, lz = self._world.get_local_position()
     if lx ~= nil and lz ~= nil then
       x = lx
       y = ev.y ~= nil and ev.y or (fallbackY ~= nil and fallbackY or (ly or SPAWN_DEFAULT_Y))
@@ -757,7 +387,7 @@ function FxPlayer:_resolve_pos_in_view(ev, fallbackUserId, fallbackY)
   if x == nil then
     return nil, nil, nil
   end
-  local getLocalPos = self.host.get_local_position
+  local getLocalPos = self._world.get_local_position
   if getLocalPos then
     local lx, _, lz = getLocalPos()
     if lx ~= nil and lz ~= nil then
@@ -828,9 +458,9 @@ local function select_pool_slot(pool, maxCap, assetId, now, imp, isAliveFn)
 end
 
 function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, importance, x, y, z)
-  local host = self.host
-  local createFn = host.create_effect_unit
-  if not pool or not effectId or effectId == "" or not createFn then
+  local fx = self._fx
+  local playEffectFn = fx.play_effect
+  if not pool or not effectId or effectId == "" or not playEffectFn then
     return nil
   end
   local cap = maxCap or GENERAL_EFFECT_POOL_MAX
@@ -844,13 +474,13 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   local py = y ~= nil and y or SPAWN_DEFAULT_Y
   local pz = z ~= nil and z or 0.0
 
-  local target, mode = select_pool_slot(pool, cap, effectId, t, imp, host.is_effect_unit_alive)
+  local target, mode = select_pool_slot(pool, cap, effectId, t, imp, fx.is_unit_alive)
   if mode == "reject" then
     return nil
   end
 
   if mode == "new" then
-    local unit = createFn(effectId, px, py, pz, dur)
+    local unit = playEffectFn(nil, effectId, px, py, pz, dur)
     if unit == nil then
       return nil
     end
@@ -868,10 +498,7 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   end
 
   if mode == "reuse" and target.assetId == effectId then
-    local replayFn = host.replay_effect_unit
-    if replayFn then
-      replayFn(target.unit, px, py, pz, dur)
-    end
+    playEffectFn(target.unit, effectId, px, py, pz, dur)
     local seq = self._slotSeq + 1
     self._slotSeq = seq
     target.expireAt = t + dur
@@ -880,12 +507,12 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
     return target
   end
 
-  local fresh = createFn(effectId, px, py, pz, dur)
+  local fresh = playEffectFn(nil, effectId, px, py, pz, dur)
   if fresh == nil then
     return nil
   end
-  if mode == "reuse" and target.unit ~= nil and host.destroy_unit then
-    host.destroy_unit(target.unit)
+  if mode == "reuse" and target.unit ~= nil and fx.destroy_unit then
+    fx.destroy_unit(target.unit)
   end
   local seq = self._slotSeq + 1
   self._slotSeq = seq
@@ -898,9 +525,9 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
 end
 
 function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, importance, x, y, z, volume, speed)
-  local host = self.host
-  local createFn = host.create_sound_unit
-  if not pool or not audioId or audioId == "" or not createFn then
+  local fx = self._fx
+  local playSound3dFn = fx.play_sound_3d
+  if not pool or not audioId or audioId == "" or not playSound3dFn then
     return nil
   end
   local cap = maxCap or GENERAL_SOUND_POOL_MAX
@@ -915,13 +542,13 @@ function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, impor
   local pz = z ~= nil and z or 0.0
   local vol = volume ~= nil and volume or 100
 
-  local target, mode = select_pool_slot(pool, cap, audioId, t, imp, host.is_sound_unit_alive)
+  local target, mode = select_pool_slot(pool, cap, audioId, t, imp, fx.is_unit_alive)
   if mode == "reject" then
     return nil
   end
 
   if mode == "new" then
-    local unit = createFn(audioId, px, py, pz, vol, speed)
+    local unit = playSound3dFn(nil, audioId, px, py, pz, vol, speed)
     if unit == nil then
       return nil
     end
@@ -944,10 +571,7 @@ function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, impor
     if effectiveSpeed == nil and target.lastSpeed ~= nil and target.lastSpeed ~= 1.0 then
       effectiveSpeed = 1.0
     end
-    local replayFn = host.replay_sound_unit or host.play_sound_unit
-    if replayFn then
-      replayFn(target.unit, px, py, pz, vol, effectiveSpeed)
-    end
+    playSound3dFn(target.unit, audioId, px, py, pz, vol, effectiveSpeed)
     local seq = self._slotSeq + 1
     self._slotSeq = seq
     target.expireAt = t + dur
@@ -959,12 +583,12 @@ function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, impor
     return target
   end
 
-  local fresh = createFn(audioId, px, py, pz, vol, speed)
+  local fresh = playSound3dFn(nil, audioId, px, py, pz, vol, speed)
   if fresh == nil then
     return nil
   end
-  if mode == "reuse" and target.unit ~= nil and host.destroy_unit then
-    host.destroy_unit(target.unit)
+  if mode == "reuse" and target.unit ~= nil and fx.destroy_unit then
+    fx.destroy_unit(target.unit)
   end
   local seq = self._slotSeq + 1
   self._slotSeq = seq
@@ -1005,17 +629,17 @@ function FxPlayer:_play_local_effect(effectId, x, y, z, duration, now)
 end
 
 function FxPlayer:_play_2d_with_fallback(audioId, x, y, z, duration, volume, speed, now)
-  local host = self.host
-  if host.play_local_sound then
-    local ok = host.play_local_sound(audioId, volume, speed or 1.0)
+  local fx = self._fx
+  if fx.play_local_sound then
+    local ok = fx.play_local_sound(audioId, volume, speed or 1.0)
     if ok ~= false then
       return true
     end
   end
   local sx, sy, sz = x, y, z
   if sx == nil or sz == nil then
-    if host.get_local_position then
-      local lx, ly, lz = host.get_local_position()
+    if self._world.get_local_position then
+      local lx, ly, lz = self._world.get_local_position()
       sx = lx or 0.0
       sy = ly or SPAWN_DEFAULT_Y
       sz = lz or 0.0
@@ -1037,8 +661,8 @@ function FxPlayer:_play_2d_with_fallback(audioId, x, y, z, duration, volume, spe
 end
 
 function FxPlayer:_play_local_or_2d_sound(audioId, x, y, z, duration, volume, speed, now)
-  local host = self.host
-  if x ~= nil and z ~= nil and host.create_sound_unit then
+  local fx = self._fx
+  if x ~= nil and z ~= nil and fx.play_sound_3d then
     return self:acquire_sound_slot(
       self.localSoundPool,
       LOCAL_SOUND_POOL_MAX,
@@ -1051,8 +675,8 @@ function FxPlayer:_play_local_or_2d_sound(audioId, x, y, z, duration, volume, sp
       speed
     ) ~= nil
   end
-  if host.play_local_sound then
-    return host.play_local_sound(audioId, volume, speed or 1.0) ~= false
+  if fx.play_local_sound then
+    return fx.play_local_sound(audioId, volume, speed or 1.0) ~= false
   end
   return false
 end
@@ -1355,8 +979,8 @@ function FxPlayer:_handle_held_item_used(ev, now)
     end
 
     local lx, lz = nil, nil
-    if self.host.get_local_position then
-      lx, _, lz = self.host.get_local_position()
+    if self._world.get_local_position then
+      lx, _, lz = self._world.get_local_position()
     end
     local departInView = fx ~= nil and fz ~= nil and self:_in_view(fx, fz, lx, lz)
     local arriveInView = tx ~= nil and tz ~= nil and self:_in_view(tx, tz, lx, lz)
@@ -1503,8 +1127,8 @@ end
 
 function FxPlayer:_stop_multi_kill_audio()
   local units = self.multiKillSoundUnits
-  local stopFn = self.host.stop_sound_unit
-  local destroyFn = self.host.destroy_unit
+  local stopFn = self._fx.stop_sound
+  local destroyFn = self._fx.destroy_unit
   for i = 1, #units do
     local unit = units[i]
     if stopFn then
@@ -1518,14 +1142,15 @@ function FxPlayer:_stop_multi_kill_audio()
 end
 
 function FxPlayer:_create_local_sound_unit(audioId, volume)
+  local fx = self._fx
   local unit = nil
-  if self.host.create_local_sound_unit then
-    unit = self.host.create_local_sound_unit(audioId, volume, 1.0)
+  if fx.spawn_sound_2d then
+    unit = fx.spawn_sound_2d(audioId, volume, 1.0)
   end
-  if unit == nil and self.host.create_sound_unit and self.host.get_local_position then
-    local x, y, z = self.host.get_local_position()
+  if unit == nil and fx.play_sound_3d and self._world.get_local_position then
+    local x, y, z = self._world.get_local_position()
     if x ~= nil and z ~= nil then
-      unit = self.host.create_sound_unit(audioId, x, y or SPAWN_DEFAULT_Y, z, volume, 1.0)
+      unit = fx.play_sound_3d(nil, audioId, x, y or SPAWN_DEFAULT_Y, z, volume, 1.0)
     end
   end
   return unit
@@ -1709,8 +1334,9 @@ end
 
 function FxPlayer:destroy()
   self:_stop_multi_kill_audio()
-  local destroyFn = self.host.destroy_unit
-  local stopFn = self.host.stop_sound_unit
+  local fx = self._fx
+  local destroyFn = fx.destroy_unit
+  local stopFn = fx.stop_sound
   for index = 1, #self.shutdownSoundUnits do
     local unit = self.shutdownSoundUnits[index]
     if stopFn then
@@ -1723,14 +1349,13 @@ function FxPlayer:destroy()
   self.shutdownSoundUnits = {}
   self.pendingShutdownAudio = {}
   self.lastMultiKillAudioAt = nil
-  local effAliveFn = self.host.is_effect_unit_alive
-  local sfxAliveFn = self.host.is_sound_unit_alive
-  destroy_pool(self.localEffectPool, destroyFn, effAliveFn)
-  destroy_pool(self.generalEffectPool, destroyFn, effAliveFn)
-  destroy_pool(self.clashEffectPool, destroyFn, effAliveFn)
-  destroy_pool(self.localSoundPool, destroyFn, sfxAliveFn)
-  destroy_pool(self.generalSoundPool, destroyFn, sfxAliveFn)
-  destroy_pool(self.clashSoundPool, destroyFn, sfxAliveFn)
+  local aliveFn = fx.is_unit_alive
+  destroy_pool(self.localEffectPool, destroyFn, aliveFn)
+  destroy_pool(self.generalEffectPool, destroyFn, aliveFn)
+  destroy_pool(self.clashEffectPool, destroyFn, aliveFn)
+  destroy_pool(self.localSoundPool, destroyFn, aliveFn)
+  destroy_pool(self.generalSoundPool, destroyFn, aliveFn)
+  destroy_pool(self.clashSoundPool, destroyFn, aliveFn)
 
   self.localEffectPool = {}
   self.localSoundPool = {}

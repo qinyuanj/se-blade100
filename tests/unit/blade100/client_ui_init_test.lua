@@ -503,7 +503,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     })
     assert.are.equal(2, #fxNoBattle.tips)
 
-    assert.is_nil(handles.hud.host.open_platform_board)
+    assert.is_nil(handles.hud.open_platform_board)
     assert.is_nil(fxNoBattle.byName.btn_tab_contribution)
     assert.is_nil(fxNoBattle.byName.btn_tab_coin)
     assert.is_nil(fxNoBattle.byName.panel_platformBoardHint)

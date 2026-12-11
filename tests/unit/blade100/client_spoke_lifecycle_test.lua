@@ -559,7 +559,8 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       return origArrow(selfView, spec)
     end
 
-    renderer.hud:set_leader_arrow({ visible = true, screenAngleDeg = 45, normX = 0.7, normY = 0.7, alpha = 1.0 })
+    fx.set_time(100.3)
+    fx.frameSignal:Fire()
     assert.are.equal(1, arrowCalls)
     assert.are.equal(0, hudCalls)
   end)
@@ -614,7 +615,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_false(miniRanAfterDestroy, "Destroy 后后续状态消息不得操作已销毁视图")
   end)
 
-  it("RespawnPanelTree 精确透传 update_respawn_ui(nil)，不会误回退旧 respawnState", function()
+  it("RespawnPanelTree 精确透传 clear_respawn_state 的 nil，不会误回退旧 respawnState 并恢复战斗 HUD", function()
     local fx = make_env({ isStudio = false, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = false })
 
@@ -635,9 +636,11 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       displaySeconds = 6,
     })
     assert.is_table(lastRs)
+    assert.is_true(renderer.hud:is_combat_hud_suppressed())
 
-    renderer.hud.host.update_respawn_ui(nil)
-    assert.is_nil(lastRs, "显式 update_respawn_ui(nil) 须透传 nil 而非旧缓存")
+    renderer.hud:clear_respawn_state()
+    assert.is_nil(lastRs, "显式 clear_respawn_state 须透传 nil 而非旧缓存")
+    assert.is_false(renderer.hud:is_combat_hud_suppressed())
   end)
 
   it("SeWorldAdapter 独立使用（默认直连真实 spoke）支持唯一本地属性监听与 destroy 完整归零", function()
@@ -646,16 +649,16 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(Spoke.SpokeTree, getmetatable(adapter._tree))
     assert.is_false(adapter._tree.is_detached)
 
-    local attrs1 = adapter.get_local_char_attrs()
+    local attrs1 = adapter.world.get_local_char_attrs()
     assert.are.equal(15, attrs1[Config.ATTRS.MASK])
     assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
-    local inputs = adapter.get_player_render_inputs(0.0, 0.0)
+    local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
     assert.is_true(#inputs >= 1)
     assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
     fx.localChar:SetAttribute(Config.ATTRS.MASK, 7)
-    assert.are.equal(7, adapter.get_local_char_attrs()[Config.ATTRS.MASK])
+    assert.are.equal(7, adapter.world.get_local_char_attrs()[Config.ATTRS.MASK])
 
     adapter.destroy()
     assert.is_true(adapter._tree.is_detached)
@@ -676,12 +679,12 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       Position = { x = 5.0, y = 0.0, z = 5.0 },
       PivotTo = function(_, cf) pivots[#pivots + 1] = cf end,
     }
-    adapter.step_loot_drop_hover(0.0, 0.0, 0.0)
+    adapter.visuals.step_loot_drop_hover(0.0, 0.0, 0.0)
     fx.worldChildAdded:Fire(drop)
 
     local H = VisualAssets.LOOT_DROP_HOVER
     for i = 1, 20 do
-      adapter.step_loot_drop_hover(i * 0.1, 0.0, 0.0)
+      adapter.visuals.step_loot_drop_hover(i * 0.1, 0.0, 0.0)
     end
     assert.are.equal(20, #pivots)
     local minY, maxY = math.huge, -math.huge
@@ -698,12 +701,12 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0.0, drop.Position.y, "不得回写服务端位置")
 
     -- 视距外不驱动
-    adapter.step_loot_drop_hover(3.0, 9999.0, 9999.0)
+    adapter.visuals.step_loot_drop_hover(3.0, 9999.0, 9999.0)
     assert.are.equal(20, #pivots)
 
     drop.Parent = nil
     fx.worldChildRemoved:Fire(drop)
-    adapter.step_loot_drop_hover(3.1, 0.0, 0.0)
+    adapter.visuals.step_loot_drop_hover(3.1, 0.0, 0.0)
     assert.are.equal(20, #pivots)
 
     adapter.destroy()
@@ -746,5 +749,67 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, botUnit2._totalAttrConnCount())
     assert.are.equal(0, newBotAdded:count())
     assert.are.equal(0, newBotRemoved:count())
+  end)
+
+  it("SeWorldAdapter 统一经 resolve_local_player 懒解析本地玩家（位置/画布/榜首参数一致且安全回退）", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0 })
+    local currentLp = nil
+    local rawPlayers = fx.env.game:GetService("Players")
+    local proxiedPlayers = setmetatable({}, {
+      __index = function(_, k)
+        if k == "LocalPlayer" then
+          return currentLp
+        end
+        return rawPlayers[k]
+      end,
+    })
+    local origGetService = fx.env.game.GetService
+    fx.env.game.GetService = function(selfGame, name)
+      if name == "Players" then
+        return proxiedPlayers
+      end
+      return origGetService(selfGame, name)
+    end
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = false })
+    -- 初始 LocalPlayer 为空：位置安全返回 nil，榜首视图安全回退到 CameraService 分辨率
+    assert.is_nil(adapter.world.get_local_user_id())
+    assert.is_nil(adapter.world.get_local_position())
+    local vpNil = adapter.world.get_leader_view_params({ x = 10, y = 2, z = 20 })
+    assert.is_nil(vpNil.localUserId)
+    assert.are.equal(1920, vpNil.viewportWidth)
+    assert.are.equal(1080, vpNil.viewportHeight)
+
+    -- 延迟就绪带 metatable 的 LocalPlayer（含自定义 EuiManager 分辨率 2280x1080）
+    local lateChar = {
+      GetPosition = function() return { x = 12, y = 1, z = -34 } end,
+    }
+    currentLp = setmetatable({}, {
+      __index = function(_, k)
+        if k == "UserId" then return "late_uid_42" end
+        if k == "Character" then return lateChar end
+        if k == "PlayerGui" then
+          return {
+            EuiManager = {
+              GetDeviceResolution = function() return { x = 2280, y = 1080 } end,
+            },
+          }
+        end
+        return nil
+      end,
+    })
+
+    local lx, ly, lz = adapter.world.get_local_position()
+    assert.are.equal(12, lx)
+    assert.are.equal(1, ly)
+    assert.are.equal(-34, lz)
+
+    local vpLate = adapter.world.get_leader_view_params({ x = 10, y = 2, z = 20 })
+    assert.are.equal("late_uid_42", vpLate.localUserId)
+    assert.are.equal(2280, vpLate.viewportWidth)
+    assert.are.equal(1080, vpLate.viewportHeight)
+    assert.are.equal("late_uid_42", adapter.world.get_local_user_id())
+
+    adapter.destroy()
   end)
 end)

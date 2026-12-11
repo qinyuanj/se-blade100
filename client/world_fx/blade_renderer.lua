@@ -45,8 +45,6 @@ local ICE_SQUASH_OVERSHOOT_Y = COMBAT_JUICE.ICE_SQUASH_OVERSHOOT_Y or 1.09
 local ICE_SQUASH_OVERSHOOT_XZ = COMBAT_JUICE.ICE_SQUASH_OVERSHOOT_XZ or 0.95
 local HITSTOP_DURATION = COMBAT_JUICE.HITSTOP_DURATION or 0.045
 local HITSTOP_COOLDOWN = COMBAT_JUICE.HITSTOP_COOLDOWN or 0.25
-local HEAVY_HIT_DAMAGE_THRESHOLD = COMBAT_JUICE.HEAVY_HIT_DAMAGE_THRESHOLD or 25
-local HEAVY_HIT_HP_RATIO = COMBAT_JUICE.HEAVY_HIT_HP_RATIO or 0.25
 local TWO_PI = math.pi * 2.0
 local cos = math.cos
 local sin = math.sin
@@ -69,8 +67,6 @@ local STEP_COS = Protocol.STEP_COS
 local STEP_SIN = Protocol.STEP_SIN
 local BLADE_VISUAL_BY_LEVEL = Protocol.BLADE_VISUAL_BY_LEVEL
 local blade_visual_readonly = Protocol.blade_visual_readonly
-local for_each_render_blade = Protocol.for_each_render_blade
-local held_item_visual_spec_into = VisualAssets.held_item_visual_spec_into
 local resolve_fresnel_mode = Protocol.resolve_fresnel_mode
 local compose_fresnel_mode = Protocol.compose_fresnel_mode
 
@@ -120,68 +116,17 @@ end
 
 local compute_ice_squash_multipliers = BladeRenderer.compute_ice_squash_multipliers
 
-local function acquire_unit(pool, createFn, ...)
-  local n = #pool
-  if n > 0 then
-    local unit = pool[n]
-    pool[n] = nil
-    return unit
-  end
-  return createFn(...)
-end
-
-local function get_kind_pool(pools, kind)
-  local pool = pools[kind]
-  if not pool then
-    pool = {}
-    pools[kind] = pool
-  end
-  return pool
-end
-
-local function acquire_slot_map(slotMapPool)
-  local n = #slotMapPool
-  if n > 0 then
-    local sm = slotMapPool[n]
-    slotMapPool[n] = nil
-    sm.maxSlot = -1
-    sm.frame = 0
-    return sm
-  end
-  return {
-    f = {},
-    maxSlot = -1,
-    frame = 0,
-  }
-end
-
-local function recycle_slot_map(slots, bladePool, hideFn, slotMapPool)
-  local maxSlot = slots.maxSlot
-  for s = 0, maxSlot do
-    local unit = slots[s]
-    if unit ~= nil then
-      hideFn(unit)
-      bladePool[#bladePool + 1] = unit
-      slots[s] = nil
-    end
-  end
-  slots.maxSlot = -1
-  slots.frame = 0
-  slotMapPool[#slotMapPool + 1] = slots
-end
-
-function BladeRenderer.new(clientHost, opts)
-  assert(clientHost, "BladeRenderer.new 需要注入 clientHost")
+function BladeRenderer.new(worldFx, opts)
+  assert(
+    type(worldFx) == "table" and type(worldFx.world) == "table" and type(worldFx.visuals) == "table",
+    "BladeRenderer.new 需要注入包含 world 与 visuals 的 WorldFx 端口"
+  )
   opts = opts or EMPTY_TABLE
   local self = setmetatable({}, BladeRenderer)
-  self.host = clientHost
-  self._getLeaderState = opts.getLeaderState
-  self._onLeaderArrow = opts.onLeaderArrow
-  self.pool = {}
-  self.active = {}
-  self.heldPools = {}
-  self.activeHeld = {}
-  self.activeHeldKind = {}
+  self.worldFx = worldFx
+  self._world = worldFx.world
+  self._visuals = worldFx.visuals
+
   self.fresnelModes = {}
   self.hitFlashes = {}
   self.iceSquashes = {}
@@ -190,101 +135,26 @@ function BladeRenderer.new(clientHost, opts)
   self.hitstopCooldownEnd = 0.0
 
   self._hitboxDebugEnabled = (opts.hitboxDebug == true)
-  self._debugMarkerPool = {}
-  self._debugMarkerActive = {}
-  self._debugMarkerActiveCount = 0
   self._debugClashMarkers = {}
   self._debugClashCursor = 0
 
   self._frameId = 0
-  self._slotMapPool = {}
   self._seenUserFrame = {}
-  self._activeHeldFrame = {}
-  self._activeRedNameFrame = {}
-  self._unitSpecs = setmetatable({}, { __mode = "k" })
-  self._heldSpecs = setmetatable({}, { __mode = "k" })
-  self._localPosBuf = { x = 0.0, y = 0.0, z = 0.0 }
-  self._leaderInfoBuf = { userId = nil, x = 0.0, y = 0.0, z = 0.0, state = nil }
-  self._defaultViewParams = {}
-
-  local pool = self.pool
-  local unitSpecs = self._unitSpecs
-  local createBladeFn = clientHost.create_blade_unit
-  local updateBladeFn = clientHost.update_blade_unit
-  self._curSlots = nil
-  self._curFrameId = 0
-
-  self._onBladeSlot = function(
-    slot, inX, inY, inZ, midX, midY, midZ, outX, outZ,
-    dirX, dirZ, theta, length, level, visual
-  )
-    local slots = self._curSlots
-    local unit = slots[slot]
-    if unit == nil then
-      local n = #pool
-      if n > 0 then
-        unit = pool[n]
-        pool[n] = nil
-      else
-        unit = createBladeFn()
-      end
-      slots[slot] = unit
-      if slot > slots.maxSlot then
-        slots.maxSlot = slot
-      end
-    end
-    slots.f[slot] = self._curFrameId
-
-    local spec = unitSpecs[unit]
-    if spec == nil then
-      spec = {}
-      unitSpecs[unit] = spec
-    end
-    spec.slot = slot
-    spec.inX = inX
-    spec.inY = inY
-    spec.inZ = inZ
-    spec.outX = outX
-    spec.outY = inY
-    spec.outZ = outZ
-    spec.midX = midX
-    spec.midY = midY
-    spec.midZ = midZ
-    spec.dirX = dirX
-    spec.dirZ = dirZ
-    spec.theta = theta
-    spec.length = length
-    spec.level = level
-    spec.tier = visual.tier
-    spec.color = visual.color
-    spec.thicknessScale = visual.thicknessScale
-    spec.glowIntensity = visual.glowIntensity
-
-    updateBladeFn(unit, spec)
-  end
 
   return self
 end
 
 function BladeRenderer:_get_local_user_id()
-  local host = self.host
-  if host then
-    if host.get_local_user_id then
-      local uid = host.get_local_user_id()
-      if uid ~= nil then
-        return uid
-      end
-    end
-    if host.localUserId ~= nil then
-      return host.localUserId
-    end
+  local getUid = self._world.get_local_user_id
+  if getUid then
+    return getUid()
   end
   return nil
 end
 
 function BladeRenderer:is_hitstop_active(now)
   if now == nil then
-    local getTime = self.host and self.host.get_server_time
+    local getTime = self._world.get_server_time
     now = getTime and getTime() or 0.0
   end
   return now < self.hitstopEnd
@@ -303,7 +173,7 @@ function BladeRenderer:on_combat_fx(ev, now)
     return
   end
   if now == nil then
-    local getTime = self.host and self.host.get_server_time
+    local getTime = self._world.get_server_time
     now = getTime and getTime() or 0.0
   end
 
@@ -390,24 +260,6 @@ function BladeRenderer:is_hitbox_debug_enabled()
   return self._hitboxDebugEnabled == true
 end
 
-function BladeRenderer:_release_all_debug_markers()
-  local hideFn = self.host and self.host.hide_debug_marker_unit
-  local active = self._debugMarkerActive
-  local pool = self._debugMarkerPool
-  local n = self._debugMarkerActiveCount or 0
-  for i = 1, n do
-    local unit = active[i]
-    if unit ~= nil then
-      if hideFn then
-        hideFn(unit)
-      end
-      pool[#pool + 1] = unit
-      active[i] = nil
-    end
-  end
-  self._debugMarkerActiveCount = 0
-end
-
 function BladeRenderer:set_hitbox_debug_enabled(enabled)
   local nextState = (enabled == true)
   if self._hitboxDebugEnabled == nextState then
@@ -415,7 +267,10 @@ function BladeRenderer:set_hitbox_debug_enabled(enabled)
   end
   self._hitboxDebugEnabled = nextState
   if not nextState then
-    self:_release_all_debug_markers()
+    local clearFn = self._visuals.clear_debug_markers
+    if clearFn then
+      clearFn()
+    end
     local clashes = self._debugClashMarkers
     for i = 1, #clashes do
       clashes[i].expireAt = -1.0
@@ -425,37 +280,9 @@ function BladeRenderer:set_hitbox_debug_enabled(enabled)
 end
 
 function BladeRenderer:_render_hitbox_debug(snapshots, now, lx, lz, renderNow)
-  local host = self.host
-  local createFn = host.create_debug_marker_unit
-  local updateFn = host.update_debug_marker_unit
-  local hideFn = host.hide_debug_marker_unit
-  if not createFn or not updateFn or not hideFn then
+  local emitMarker = self._visuals.sync_debug_marker
+  if not emitMarker then
     return
-  end
-
-  local active = self._debugMarkerActive
-  local pool = self._debugMarkerPool
-  local prevCount = self._debugMarkerActiveCount or 0
-  local used = 0
-
-  local function emit_marker(x, y, z, sx, sy, sz, r, g, b)
-    used = used + 1
-    local unit = active[used]
-    if unit == nil then
-      local pn = #pool
-      if pn > 0 then
-        unit = pool[pn]
-        pool[pn] = nil
-      else
-        unit = createFn()
-      end
-      if unit == nil then
-        used = used - 1
-        return
-      end
-      active[used] = unit
-    end
-    updateFn(unit, x, y, z, sx, sy, sz, r, g, b)
   end
 
   local hasLocalPos = (lx ~= nil and lz ~= nil)
@@ -479,10 +306,10 @@ function BladeRenderer:_render_hitbox_debug(snapshots, now, lx, lz, renderNow)
         local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
         local rOut = bodyRadius + length
 
-        emit_marker(px, rootY, pz, bodyRadius * 2.0, 0.06, bodyRadius * 2.0, 60, 170, 255)
+        emitMarker(px, rootY, pz, bodyRadius * 2.0, 0.06, bodyRadius * 2.0, 60, 170, 255)
 
         for seg = 1, DEBUG_RING_SEGMENTS do
-          emit_marker(
+          emitMarker(
             px + DEBUG_RING_COS[seg] * rOut,
             rootY,
             pz + DEBUG_RING_SIN[seg] * rOut,
@@ -498,6 +325,7 @@ function BladeRenderer:_render_hitbox_debug(snapshots, now, lx, lz, renderNow)
           local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
           local omega = attrs[ATTR_OMEGA] or 0.0
           local baseTheta = (anchorTheta + omega * (renderNow - anchorTime)) % TWO_PI
+
           local stepCos = STEP_COS[count]
           local stepSin = STEP_SIN[count]
           if not stepCos then
@@ -512,7 +340,7 @@ function BladeRenderer:_render_hitbox_debug(snapshots, now, lx, lz, renderNow)
             local bit = m % 2
             m = (m - bit) * 0.5
             if bit == 1 then
-              emit_marker(
+              emitMarker(
                 px + dirX * rOut,
                 rootY,
                 pz + dirZ * rOut,
@@ -535,23 +363,13 @@ function BladeRenderer:_render_hitbox_debug(snapshots, now, lx, lz, renderNow)
   for i = 1, #clashes do
     local rec = clashes[i]
     if rec and rec.expireAt and now < rec.expireAt then
-      emit_marker(rec.x, rec.y, rec.z, 0.26, 0.26, 0.26, 255, 60, 220)
+      emitMarker(rec.x, rec.y, rec.z, 0.26, 0.26, 0.26, 255, 60, 220)
     end
   end
-
-  for i = used + 1, prevCount do
-    local unit = active[i]
-    if unit ~= nil then
-      hideFn(unit)
-      pool[#pool + 1] = unit
-      active[i] = nil
-    end
-  end
-  self._debugMarkerActiveCount = used
 end
 
 function BladeRenderer:_sync_fresnel(userId, attrs, now)
-  local applyFresnel = self.host.apply_fresnel
+  local applyFresnel = self._visuals.apply_fresnel
   if not applyFresnel then
     return
   end
@@ -587,157 +405,75 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
   end
 end
 
-function BladeRenderer:_render_player_blades(snap, now, fid)
-  local uid = snap.userId
-  local updateFast = self.host.update_blade_unit_fast
-  if updateFast then
-    local attrs = snap.attrs
-    if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
-      return
-    end
-    local count = attrs[ATTR_COUNT] or 0
-    local mask = attrs[ATTR_MASK] or 0
-    if count <= 0 or mask <= 0 then
-      return
-    end
-
-    local slots = self.active[uid]
-    if slots == nil then
-      slots = acquire_slot_map(self._slotMapPool)
-      self.active[uid] = slots
-    end
-    slots.frame = fid
-
-    local anchorTime = attrs[ATTR_ANCHOR_TIME] or now
-    local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
-    local omega = attrs[ATTR_OMEGA] or 0.0
-    local baseTheta = (anchorTheta + omega * (now - anchorTime)) % TWO_PI
-
-    local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
-    local level = attrs[ATTR_LEVEL] or BASE_LEVEL
-    local visual = BLADE_VISUAL_BY_LEVEL[level] or blade_visual_readonly(level)
-    local color = visual.color
-    local r, g, b = color.r, color.g, color.b
-    local thickScale = visual.thicknessScale
-
-    local stepCos = STEP_COS[count]
-    local stepSin = STEP_SIN[count]
-    if not stepCos then
-      local stepAng = TWO_PI / count
-      stepCos = cos(stepAng)
-      stepSin = sin(stepAng)
-    end
-
-    local dirX = cos(baseTheta)
-    local dirZ = sin(baseTheta)
-    local px = snap.x
-    local rootY = (snap.y or 0.0) + BLADE_HEIGHT_OFFSET
-    local pz = snap.z
-    local bodyRadius = attrs[ATTR_BODY_RADIUS] or BODY_RADIUS
-    local bladePool = self.pool
-    local createBladeFn = self.host.create_blade_unit
-    local slotFrames = slots.f
-    local maxSlot = slots.maxSlot
-    local m = mask
-
-    for slot = 0, count - 1 do
-      local bit = m % 2
-      m = (m - bit) * 0.5
-      if bit == 1 then
-        local unit = slots[slot]
-        if unit == nil then
-          local pn = #bladePool
-          if pn > 0 then
-            unit = bladePool[pn]
-            bladePool[pn] = nil
-          else
-            unit = createBladeFn()
-          end
-          slots[slot] = unit
-          if slot > maxSlot then
-            maxSlot = slot
-          end
-        end
-        slotFrames[slot] = fid
-        updateFast(
-          unit,
-          px + dirX * bodyRadius, rootY, pz + dirZ * bodyRadius,
-          dirX, dirZ,
-          length, thickScale, r, g, b
-        )
-      end
-      if slot < count - 1 then
-        local nx = dirX * stepCos - dirZ * stepSin
-        local nz = dirX * stepSin + dirZ * stepCos
-        dirX, dirZ = nx, nz
-      end
-    end
-
-    if maxSlot >= 0 then
-      local hideFn = self.host.hide_blade_unit
-      local newMax = -1
-      for s = 0, maxSlot do
-        local unit = slots[s]
-        if unit ~= nil then
-          if slotFrames[s] ~= fid then
-            hideFn(unit)
-            bladePool[#bladePool + 1] = unit
-            slots[s] = nil
-          else
-            newMax = s
-          end
-        end
-      end
-      slots.maxSlot = newMax
-    end
+function BladeRenderer:_render_player_blades(snap, now)
+  local syncBlade = self._visuals.sync_blade
+  if not syncBlade then
+    return
+  end
+  local attrs = snap.attrs
+  if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
+    return
+  end
+  local count = attrs[ATTR_COUNT] or 0
+  local mask = attrs[ATTR_MASK] or 0
+  if count <= 0 or mask <= 0 then
     return
   end
 
-  local slots = self.active[uid]
-  if slots == nil then
-    slots = acquire_slot_map(self._slotMapPool)
-    self.active[uid] = slots
+  local anchorTime = attrs[ATTR_ANCHOR_TIME] or now
+  local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
+  local omega = attrs[ATTR_OMEGA] or 0.0
+  local baseTheta = (anchorTheta + omega * (now - anchorTime)) % TWO_PI
+
+  local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
+  local level = attrs[ATTR_LEVEL] or BASE_LEVEL
+  local visual = BLADE_VISUAL_BY_LEVEL[level] or blade_visual_readonly(level)
+  local color = visual.color
+  local r, g, b = color.r, color.g, color.b
+  local thickScale = visual.thicknessScale
+
+  local stepCos = STEP_COS[count]
+  local stepSin = STEP_SIN[count]
+  if not stepCos then
+    local stepAng = TWO_PI / count
+    stepCos = cos(stepAng)
+    stepSin = sin(stepAng)
   end
-  slots.frame = fid
-  self._curSlots = slots
-  self._curFrameId = fid
 
-  local rendered = for_each_render_blade(
-    snap.attrs, now, snap.x, snap.y, snap.z, self._onBladeSlot
-  )
+  local uid = snap.userId
+  local dirX = cos(baseTheta)
+  local dirZ = sin(baseTheta)
+  local px = snap.x
+  local rootY = (snap.y or 0.0) + BLADE_HEIGHT_OFFSET
+  local pz = snap.z
+  local bodyRadius = attrs[ATTR_BODY_RADIUS] or BODY_RADIUS
+  local m = mask
 
-  local maxSlot = slots.maxSlot
-  if maxSlot >= 0 then
-    local hideFn = self.host.hide_blade_unit
-    local bladePool = self.pool
-    local slotFrames = slots.f
-    local newMax = -1
-    for s = 0, maxSlot do
-      local unit = slots[s]
-      if unit ~= nil then
-        if slotFrames[s] ~= fid then
-          hideFn(unit)
-          bladePool[#bladePool + 1] = unit
-          slots[s] = nil
-        else
-          newMax = s
-        end
-      end
+  for slot = 0, count - 1 do
+    local bit = m % 2
+    m = (m - bit) * 0.5
+    if bit == 1 then
+      syncBlade(
+        uid,
+        slot,
+        px + dirX * bodyRadius, rootY, pz + dirZ * bodyRadius,
+        dirX, dirZ,
+        length, thickScale, r, g, b
+      )
     end
-    slots.maxSlot = newMax
-    if rendered == 0 and newMax < 0 then
-      self.active[uid] = nil
-      slots.frame = 0
-      self._slotMapPool[#self._slotMapPool + 1] = slots
+    if slot < count - 1 then
+      local nx = dirX * stepCos - dirZ * stepSin
+      local nz = dirX * stepSin + dirZ * stepCos
+      dirX, dirZ = nx, nz
     end
-  elseif rendered == 0 then
-    self.active[uid] = nil
-    slots.frame = 0
-    self._slotMapPool[#self._slotMapPool + 1] = slots
   end
 end
 
-function BladeRenderer:_render_player_held(snap, fid)
+function BladeRenderer:_render_player_held(snap)
+  local syncHeld = self._visuals.sync_held_item
+  if not syncHeld then
+    return
+  end
   local attrs = snap.attrs
   if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
     return
@@ -750,46 +486,13 @@ function BladeRenderer:_render_player_held(snap, fid)
   if not cfg then
     return
   end
-  local uid = snap.userId
-  local activeHeld = self.activeHeld
-  local activeHeldKind = self.activeHeldKind
-  local heldUnit = activeHeld[uid]
-  if heldUnit ~= nil and activeHeldKind[uid] ~= itemId then
-    self.host.hide_held_unit(heldUnit)
-    local oldPool = get_kind_pool(self.heldPools, activeHeldKind[uid] or "_default")
-    oldPool[#oldPool + 1] = heldUnit
-    heldUnit = nil
-  end
-  if heldUnit == nil then
-    local kindPool = get_kind_pool(self.heldPools, itemId)
-    heldUnit = acquire_unit(kindPool, self.host.create_held_unit, itemId)
-    activeHeld[uid] = heldUnit
-    activeHeldKind[uid] = itemId
-  end
-
-  local updateHeldFast = self.host.update_held_unit_fast
-  if updateHeldFast then
-    updateHeldFast(
-      heldUnit,
-      (snap.x or 0.0) + (cfg.offsetX or 0.0),
-      (snap.y or 0.0) + (cfg.offsetY or HELD_ITEM_OFFSET_Y),
-      (snap.z or 0.0) + (cfg.offsetZ or 0.0)
-    )
-    self._activeHeldFrame[uid] = fid
-    return
-  end
-
-  local heldSpec = self._heldSpecs[heldUnit]
-  if heldSpec == nil then
-    heldSpec = {}
-    self._heldSpecs[heldUnit] = heldSpec
-  end
-  if not held_item_visual_spec_into(heldSpec, itemId, snap.x, snap.y, snap.z) then
-    return
-  end
-  heldSpec.userId = uid
-  self.host.update_held_unit(heldUnit, heldSpec)
-  self._activeHeldFrame[uid] = fid
+  syncHeld(
+    snap.userId,
+    itemId,
+    (snap.x or 0.0) + (cfg.offsetX or 0.0),
+    (snap.y or 0.0) + (cfg.offsetY or HELD_ITEM_OFFSET_Y),
+    (snap.z or 0.0) + (cfg.offsetZ or 0.0)
+  )
 end
 
 function BladeRenderer:_render_players(now, lx, lz, renderNow)
@@ -799,12 +502,11 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
     renderNow = now
   end
 
-  local host = self.host
-  local snapshots = host.get_player_render_inputs(lx, lz) or EMPTY_TABLE
-  local hasHeldHooks = host.create_held_unit ~= nil
-    and host.update_held_unit ~= nil
-    and host.hide_held_unit ~= nil
-  local hasRedNameHooks = host.update_red_name_badge ~= nil and host.remove_red_name_badge ~= nil
+  local world = self._world
+  local visuals = self._visuals
+  local getInputs = world.get_player_render_inputs
+  local snapshots = (getInputs and getInputs(lx, lz)) or EMPTY_TABLE
+  local syncRedName = visuals.sync_red_name_badge
   local seenUserFrame = self._seenUserFrame
   local hasLocalPos = (lx ~= nil and lz ~= nil)
 
@@ -820,55 +522,13 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
     end
     if inView then
       self:_sync_fresnel(uid, snap.attrs, now)
-      self:_render_player_blades(snap, renderNow, fid)
-      if hasHeldHooks then
-        self:_render_player_held(snap, fid)
-      end
-      if hasRedNameHooks then
+      self:_render_player_blades(snap, renderNow)
+      self:_render_player_held(snap)
+      if syncRedName then
         local attrs = snap.attrs
         if attrs and attrs[ATTR_STATE] == STATE_ALIVE and attrs[ATTRS.IS_RED_NAME] == true then
-          host.update_red_name_badge(uid, attrs[ATTRS.DISPLAY_NAME] or tostring(uid), attrs[ATTRS.KILL_STREAK] or 0)
-          self._activeRedNameFrame[uid] = fid
+          syncRedName(uid, attrs[ATTRS.DISPLAY_NAME] or tostring(uid), attrs[ATTRS.KILL_STREAK] or 0)
         end
-      end
-    end
-  end
-
-  if hasRedNameHooks then
-    for uid in pairs(self._activeRedNameFrame) do
-      if self._activeRedNameFrame[uid] ~= fid then
-        host.remove_red_name_badge(uid)
-        self._activeRedNameFrame[uid] = nil
-      end
-    end
-  end
-
-  local active = self.active
-  local bladePool = self.pool
-  local hideBladeFn = host.hide_blade_unit
-  local slotMapPool = self._slotMapPool
-  for uid, slots in pairs(active) do
-    if slots.frame ~= fid then
-      recycle_slot_map(slots, bladePool, hideBladeFn, slotMapPool)
-      active[uid] = nil
-    end
-  end
-
-  if hasHeldHooks then
-    local activeHeld = self.activeHeld
-    local activeHeldKind = self.activeHeldKind
-    local activeHeldFrame = self._activeHeldFrame
-    local heldPools = self.heldPools
-    local hideHeldFn = host.hide_held_unit
-    for uid, unit in pairs(activeHeld) do
-      if activeHeldFrame[uid] ~= fid then
-        hideHeldFn(unit)
-        local kind = activeHeldKind[uid] or "_default"
-        local kindPool = get_kind_pool(heldPools, kind)
-        kindPool[#kindPool + 1] = unit
-        activeHeld[uid] = nil
-        activeHeldKind[uid] = nil
-        activeHeldFrame[uid] = nil
       end
     end
   end
@@ -882,11 +542,12 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
     end
   end
 
+  local applyFresnel = visuals.apply_fresnel
   local fresnelModes = self.fresnelModes
   for uid, mode in pairs(fresnelModes) do
     if seenUserFrame[uid] ~= fid then
-      if mode ~= "none" and host.apply_fresnel then
-        host.apply_fresnel(uid, "none")
+      if mode ~= "none" and applyFresnel then
+        applyFresnel(uid, "none")
       end
       fresnelModes[uid] = nil
       seenUserFrame[uid] = nil
@@ -895,64 +556,12 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
   return snapshots
 end
 
-function BladeRenderer:_resolve_leader_info(snapshots)
-  local hudLeader = self._getLeaderState and self._getLeaderState() or nil
-  for i = 1, #snapshots do
-    local snap = snapshots[i]
-    local attrs = snap.attrs
-    if attrs and attrs[ATTR_IS_LEADER] then
-      local buf = self._leaderInfoBuf
-      buf.userId = snap.userId
-      buf.x = snap.x
-      buf.y = snap.y
-      buf.z = snap.z
-      buf.state = attrs[ATTR_STATE]
-      return buf
-    end
-  end
-  return hudLeader
-end
-
-function BladeRenderer:_update_leader_arrow(lx, ly, lz, snapshots)
-  local onLeaderArrow = self._onLeaderArrow
-  local needArrow = self.host.update_leader_arrow or onLeaderArrow
-  if not needArrow then
-    return
-  end
-  local localPos = nil
-  if lx ~= nil then
-    localPos = self._localPosBuf
-    localPos.x = lx
-    localPos.y = ly or 0.0
-    localPos.z = lz
-  end
-  local leaderInfo = self:_resolve_leader_info(snapshots)
-  local viewParams = nil
-  if localPos and leaderInfo and self.host.get_leader_view_params then
-    viewParams = self.host.get_leader_view_params(leaderInfo)
-  end
-  if not viewParams then
-    viewParams = self._defaultViewParams
-    viewParams.localUserId = nil
-  end
-  if not viewParams.localUserId then
-    viewParams.localUserId = self:_get_local_user_id()
-  end
-  local spec = Protocol.compute_leader_arrow(localPos, leaderInfo, viewParams)
-  if self.host.update_leader_arrow then
-    self.host.update_leader_arrow(spec)
-  end
-  if onLeaderArrow then
-    onLeaderArrow(spec)
-  end
-end
-
 function BladeRenderer:_step_ice_squashes(now)
   local iceSquashes = self.iceSquashes
   if next(iceSquashes) == nil then
     return
   end
-  local applyFn = self.host.apply_ice_visual_scale
+  local applyFn = self._visuals.apply_ice_scale
   for iceId, rec in pairs(iceSquashes) do
     local mulY, mulXZ, done
     if rec.endTime ~= nil and now >= rec.endTime then
@@ -974,19 +583,32 @@ function BladeRenderer:_step_ice_squashes(now)
 end
 
 function BladeRenderer:on_frame()
-  local now = self.host.get_server_time() or 0.0
+  local world = self._world
+  local visuals = self._visuals
+  local getTime = world.get_server_time
+  local now = (getTime and getTime()) or 0.0
   local renderNow = (now < self.hitstopEnd) and self.hitstopFreezeTime or now
-  local lx, ly, lz = self.host.get_local_position()
+  local getLocalPos = world.get_local_position
+  local lx, ly, lz
+  if getLocalPos then
+    lx, ly, lz = getLocalPos()
+  end
+  if visuals.begin_frame then
+    visuals.begin_frame()
+  end
   local snapshots = self:_render_players(now, lx, lz, renderNow)
   if self._hitboxDebugEnabled then
     self:_render_hitbox_debug(snapshots, now, lx, lz, renderNow)
   end
+  if visuals.end_frame then
+    visuals.end_frame()
+  end
   self:_step_ice_squashes(now)
-  local stepDropHover = self.host.step_loot_drop_hover
+  local stepDropHover = visuals.step_loot_drop_hover
   if stepDropHover then
     stepDropHover(now, lx, lz)
   end
-  self:_update_leader_arrow(lx, ly, lz, snapshots)
+  return snapshots, lx, ly, lz
 end
 
 return BladeRenderer

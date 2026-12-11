@@ -78,12 +78,17 @@ local RUN_LOSS_FIELDS = {
 local clamp = EuiPrimitives.clamp
 local to_int = EuiPrimitives.to_round_int
 local scaled_font = EuiPrimitives.scaled_font
+local fit_font = EuiPrimitives.fit_font
 local bind_conn = EuiPrimitives.bind_conn
 local append_conns = EuiPrimitives.append_conns
 local disconnect_all = EuiPrimitives.disconnect_all
 local resolve_runtime = EuiPrimitives.resolve_runtime
 local set_dirty = EuiPrimitives.set_dirty
 local set_dirty_color = EuiPrimitives.set_dirty_color
+local set_rect = EuiPrimitives.set_rect
+local relayout_label = EuiPrimitives.relayout_label
+local relayout_color_btn = EuiPrimitives.relayout_color_btn
+local relayout_wood_slot = EuiPrimitives.relayout_wood_slot
 
 local function read_run_stats(hudStats)
   local src = (type(hudStats) == "table" and type(hudStats.runStats) == "table") and hudStats.runStats or nil
@@ -173,6 +178,7 @@ function UiRespawnShopView.new()
   self.ctx = nil
   self.nodes = nil
   self.cache = nil
+  self._layoutCache = nil
   self.conns = nil
   self._api = nil
   self._shell = nil
@@ -192,30 +198,6 @@ local function set_dirty_disabled(cache, key, disabled, btnHandle)
     btnHandle.setDisabled(flag)
   end
   return true
-end
-
-local function fit_font(baseFs, boxH)
-  local maxFs = math.max(8, math.floor((boxH or 16) * 0.92))
-  return math.min(baseFs, maxFs)
-end
-
-local function update_wood_slot_rect(slot, x, y, size, api)
-  if not slot then
-    return
-  end
-  local iconSz = size * 0.68
-  if slot.root then
-    slot.root.Position = UiStyle.ToVector2(api, x, y)
-    slot.root.Size = UiStyle.ToVector2(api, size, size)
-  end
-  if slot.border then
-    slot.border.Position = UiStyle.ToVector2(api, size * 0.5, size * 0.5)
-    slot.border.Size = UiStyle.ToVector2(api, size, size)
-  end
-  if slot.icon then
-    slot.icon.Position = UiStyle.ToVector2(api, size * 0.5, size * 0.5)
-    slot.icon.Size = UiStyle.ToVector2(api, iconSz, iconSz)
-  end
 end
 
 local function compute_cta_metrics(btnW, btnH, scale, baseTitleFs, baseSubFs)
@@ -481,44 +463,34 @@ local function compute_respawn_metrics(layout)
   }
 end
 
-local function apply_top_layout(nodes, m, api)
-  nodes.topSection.Position = UiStyle.ToVector2(api, m.w * 0.5, m.topSec.y)
-  nodes.topSection.Size = UiStyle.ToVector2(api, m.innerW, m.topSec.h)
+local function apply_top_layout(nodes, m, api, layoutCache)
+  set_rect(layoutCache, "topSection", nodes.topSection, m.w * 0.5, m.topSec.y, m.innerW, m.topSec.h, api)
 
-  UiStyle.RelayoutLabel(nodes.titleLabel, m.leftCenterX, m.row1Y, m.leftColW, m.sideRow1H, m.fsSub, nil, nil, api)
-  UiStyle.RelayoutLabel(nodes.summaryLabel, m.leftCenterX, m.row2Y, m.leftColW, m.sideRow2H, m.fsSideBody, nil, nil, api)
-  UiStyle.RelayoutLabel(nodes.countdownLabel, m.midCenterX, m.cdY, m.midColW, m.cdH, m.fsHero, nil, nil, api)
-  UiStyle.RelayoutLabel(nodes.countdownSubLabel, m.midCenterX, m.cdSubY, m.midColW, m.cdSubH, m.fsCdSub, nil, nil, api)
-  UiStyle.RelayoutLabel(nodes.respawnTimesLabel, m.rightCenterX, m.row1Y, m.rightColW, m.sideRow1H, m.fsSideBody, nil, nil, api)
-  UiStyle.RelayoutLabel(nodes.respawnCountLabel, m.rightCenterX, m.row2Y, m.rightColW, m.sideRow2H, m.fsSideBadge, nil, nil, api)
+  relayout_label(layoutCache, "titleLabel", nodes.titleLabel, m.leftCenterX, m.row1Y, m.leftColW, m.sideRow1H, m.fsSub, api)
+  relayout_label(layoutCache, "summaryLabel", nodes.summaryLabel, m.leftCenterX, m.row2Y, m.leftColW, m.sideRow2H, m.fsSideBody, api)
+  relayout_label(layoutCache, "countdownLabel", nodes.countdownLabel, m.midCenterX, m.cdY, m.midColW, m.cdH, m.fsHero, api)
+  relayout_label(layoutCache, "countdownSubLabel", nodes.countdownSubLabel, m.midCenterX, m.cdSubY, m.midColW, m.cdSubH, m.fsCdSub, api)
+  relayout_label(layoutCache, "respawnTimesLabel", nodes.respawnTimesLabel, m.rightCenterX, m.row1Y, m.rightColW, m.sideRow1H, m.fsSideBody, api)
+  relayout_label(layoutCache, "respawnCountLabel", nodes.respawnCountLabel, m.rightCenterX, m.row2Y, m.rightColW, m.sideRow2H, m.fsSideBadge, api)
 
-  nodes.progressBg.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.progY)
-  nodes.progressBg.Size = UiStyle.ToVector2(api, m.progW, m.progH)
-  nodes.progressBar.Position = UiStyle.ToVector2(api, 0, 0)
-  nodes.progressBar.Size = UiStyle.ToVector2(api, m.progW, m.progH)
+  set_rect(layoutCache, "progressBg", nodes.progressBg, m.innerW * 0.5, m.progY, m.progW, m.progH, api)
+  set_rect(layoutCache, "progressBar", nodes.progressBar, 0, 0, m.progW, m.progH, api)
 
-  nodes.pauseBanner.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.pauseY)
-  nodes.pauseBanner.Size = UiStyle.ToVector2(api, m.progW, m.pauseH)
-  nodes.pauseInner.Position = UiStyle.ToVector2(api, m.progW * 0.5, m.pauseH * 0.5)
-  nodes.pauseInner.Size = UiStyle.ToVector2(api, m.pInW, m.pInH)
-  nodes.pauseLockIcon.Position = UiStyle.ToVector2(api, m.lockX, m.pInH * 0.5)
-  nodes.pauseLockIcon.Size = UiStyle.ToVector2(api, m.lockSize, m.lockSize)
-  UiStyle.RelayoutLabel(nodes.pauseLockLabel, m.pauseTxtX, m.pInH * 0.5, m.pauseTxtW, math.max(4, m.pInH - 2), m.fsPause, nil, nil, api)
-  UiStyle.RelayoutColorBtn(nodes.cancelPauseHandle, m.cancelX, m.pInH * 0.5, m.cancelW, m.cancelH, m.fsPause, nil, nil, api)
+  set_rect(layoutCache, "pauseBanner", nodes.pauseBanner, m.innerW * 0.5, m.pauseY, m.progW, m.pauseH, api)
+  set_rect(layoutCache, "pauseInner", nodes.pauseInner, m.progW * 0.5, m.pauseH * 0.5, m.pInW, m.pInH, api)
+  set_rect(layoutCache, "pauseLockIcon", nodes.pauseLockIcon, m.lockX, m.pInH * 0.5, m.lockSize, m.lockSize, api)
+  relayout_label(layoutCache, "pauseLockLabel", nodes.pauseLockLabel, m.pauseTxtX, m.pInH * 0.5, m.pauseTxtW, math.max(4, m.pInH - 2), m.fsPause, api)
+  relayout_color_btn(layoutCache, "cancelPauseHandle", nodes.cancelPauseHandle, m.cancelX, m.pInH * 0.5, m.cancelW, m.cancelH, m.fsPause, api)
 end
 
-local function apply_cta_inner_layout(iconNode, titleNode, subNode, cm, api)
-  if iconNode then
-    iconNode.Position = UiStyle.ToVector2(api, cm.iconX, cm.iconY)
-    iconNode.Size = UiStyle.ToVector2(api, cm.iconSz, cm.iconSz)
-  end
-  UiStyle.RelayoutLabel(titleNode, cm.titleX, cm.titleY, cm.titleW, cm.titleH, cm.titleFs, nil, nil, api)
-  UiStyle.RelayoutLabel(subNode, cm.subX, cm.subY, cm.subW, cm.subH, cm.subFs, nil, nil, api)
+local function apply_cta_inner_layout(layoutCache, keyPrefix, iconNode, titleNode, subNode, cm, api)
+  set_rect(layoutCache, keyPrefix .. "_icon", iconNode, cm.iconX, cm.iconY, cm.iconSz, cm.iconSz, api)
+  relayout_label(layoutCache, keyPrefix .. "_title", titleNode, cm.titleX, cm.titleY, cm.titleW, cm.titleH, cm.titleFs, api)
+  relayout_label(layoutCache, keyPrefix .. "_sub", subNode, cm.subX, cm.subY, cm.subW, cm.subH, cm.subFs, api)
 end
 
-local function apply_mid_layout(nodes, m, api)
-  nodes.midSection.Position = UiStyle.ToVector2(api, m.w * 0.5, m.midSec.y)
-  nodes.midSection.Size = UiStyle.ToVector2(api, m.innerW, m.midSec.h)
+local function apply_mid_layout(nodes, m, api, layoutCache)
+  set_rect(layoutCache, "midSection", nodes.midSection, m.w * 0.5, m.midSec.y, m.innerW, m.midSec.h, api)
 
   for idx, goodsId in ipairs(SHOP_GOODS_ORDER) do
     local card = nodes.shopCards[goodsId]
@@ -527,48 +499,44 @@ local function apply_mid_layout(nodes, m, api)
       local rowIdx = math.floor((idx - 1) / m.cols)
       local cX = m.gridPad + colIdx * (m.cellW + m.gridGap) + m.cellW * 0.5
       local cY = m.midSec.h - m.gridPad - rowIdx * (m.cellH + m.gridGap) - m.cellH * 0.5
+      local kp = "card_" .. tostring(goodsId)
 
-      card.border.Position = UiStyle.ToVector2(api, cX, cY)
-      card.border.Size = UiStyle.ToVector2(api, m.cellW, m.cellH)
-      card.bg.Position = UiStyle.ToVector2(api, m.cellW * 0.5, m.cellH * 0.5)
-      card.bg.Size = UiStyle.ToVector2(api, m.cW, m.cH)
+      set_rect(layoutCache, kp .. "_border", card.border, cX, cY, m.cellW, m.cellH, api)
+      set_rect(layoutCache, kp .. "_bg", card.bg, m.cellW * 0.5, m.cellH * 0.5, m.cW, m.cH, api)
 
-      update_wood_slot_rect(card.woodSlot, m.slotCenterX, m.slotCenterY, m.slotSz, api)
-      UiStyle.RelayoutLabel(card.nameLabel, m.infoCenterX, m.nameY, m.infoW, m.nameH, m.fsCardName, nil, nil, api)
-      UiStyle.RelayoutLabel(card.tierLabel, m.infoCenterX, m.tierY, m.infoW, m.tierH, m.fsCardTier, nil, nil, api)
+      relayout_wood_slot(layoutCache, kp .. "_slot", card.woodSlot, m.slotCenterX, m.slotCenterY, m.slotSz, api)
+      relayout_label(layoutCache, kp .. "_name", card.nameLabel, m.infoCenterX, m.nameY, m.infoW, m.nameH, m.fsCardName, api)
+      relayout_label(layoutCache, kp .. "_tier", card.tierLabel, m.infoCenterX, m.tierY, m.infoW, m.tierH, m.fsCardTier, api)
 
-      card.totalStrip.Position = UiStyle.ToVector2(api, m.cW * 0.5, m.totalStripY)
-      card.totalStrip.Size = UiStyle.ToVector2(api, m.totalStripW, m.totalStripH)
-      UiStyle.RelayoutLabel(card.totalLabel, m.totalStripW * 0.5, m.totalStripH * 0.5, m.totalLabelW, m.totalStripH, m.fsCardTotal, nil, nil, api)
-      UiStyle.RelayoutColorBtn(card.buyHandle, m.cW * 0.5, m.buyBtnY, m.buyBtnW, m.buyBtnH, m.fsCardBuy, nil, nil, api)
+      set_rect(layoutCache, kp .. "_totalStrip", card.totalStrip, m.cW * 0.5, m.totalStripY, m.totalStripW, m.totalStripH, api)
+      relayout_label(layoutCache, kp .. "_totalLbl", card.totalLabel, m.totalStripW * 0.5, m.totalStripH * 0.5, m.totalLabelW, m.totalStripH, m.fsCardTotal, api)
+      relayout_color_btn(layoutCache, kp .. "_buy", card.buyHandle, m.cW * 0.5, m.buyBtnY, m.buyBtnW, m.buyBtnH, m.fsCardBuy, api)
     end
   end
 
   local lossX = m.gridPad + 3 * (m.cellW + m.gridGap) + m.cellW * 0.5
   local lossY = m.midSec.h - m.gridPad - 1 * (m.cellH + m.gridGap) - m.cellH * 0.5
-  nodes.lossBorder.Position = UiStyle.ToVector2(api, lossX, lossY)
-  nodes.lossBorder.Size = UiStyle.ToVector2(api, m.cellW, m.cellH)
-  nodes.lossCard.Position = UiStyle.ToVector2(api, m.cellW * 0.5, m.cellH * 0.5)
-  nodes.lossCard.Size = UiStyle.ToVector2(api, m.cW, m.cH)
-  UiStyle.RelayoutLabel(nodes.lossTitleLabel, m.cW * 0.5, m.lossTitleY, m.lossTextW, m.lossTitleH, m.fsLossTitle, nil, nil, api)
-  UiStyle.RelayoutLabel(nodes.keepLossLabel, m.cW * 0.5, m.lossBodyY, m.lossTextW, m.lossBodyH, m.fsLossBody, nil, nil, api)
+  set_rect(layoutCache, "lossBorder", nodes.lossBorder, lossX, lossY, m.cellW, m.cellH, api)
+  set_rect(layoutCache, "lossCard", nodes.lossCard, m.cellW * 0.5, m.cellH * 0.5, m.cW, m.cH, api)
+  relayout_label(layoutCache, "lossTitleLabel", nodes.lossTitleLabel, m.cW * 0.5, m.lossTitleY, m.lossTextW, m.lossTitleH, m.fsLossTitle, api)
+  relayout_label(layoutCache, "keepLossLabel", nodes.keepLossLabel, m.cW * 0.5, m.lossBodyY, m.lossTextW, m.lossBodyH, m.fsLossBody, api)
 end
 
-local function apply_bottom_layout(nodes, m, api)
-  nodes.bottomSection.Position = UiStyle.ToVector2(api, m.w * 0.5, m.botSec.y)
-  nodes.bottomSection.Size = UiStyle.ToVector2(api, m.innerW, m.botSec.h)
+local function apply_bottom_layout(nodes, m, api, layoutCache)
+  set_rect(layoutCache, "bottomSection", nodes.bottomSection, m.w * 0.5, m.botSec.y, m.innerW, m.botSec.h, api)
 
-  UiStyle.RelayoutColorBtn(nodes.coinHandle, m.leftCtaW * 0.5, m.ctaH * 0.5, m.leftCtaW, m.ctaH, nil, nil, nil, api)
-  apply_cta_inner_layout(nodes.coinIcon, nodes.coinTitleLabel, nodes.autoRespawnLabel, m.coinCta, api)
+  relayout_color_btn(layoutCache, "coinHandle", nodes.coinHandle, m.leftCtaW * 0.5, m.ctaH * 0.5, m.leftCtaW, m.ctaH, nil, api)
+  apply_cta_inner_layout(layoutCache, "coinCta", nodes.coinIcon, nodes.coinTitleLabel, nodes.autoRespawnLabel, m.coinCta, api)
 
   local keepX = m.leftCtaW + m.ctaGap + m.rightCtaW * 0.5
-  UiStyle.RelayoutColorBtn(nodes.keepHandle, keepX, m.ctaH * 0.5, m.rightCtaW, m.ctaH, nil, nil, nil, api)
-  apply_cta_inner_layout(nodes.keepIcon, nodes.keepTitleLabel, nodes.keepDescLabel, m.keepCta, api)
+  relayout_color_btn(layoutCache, "keepHandle", nodes.keepHandle, keepX, m.ctaH * 0.5, m.rightCtaW, m.ctaH, nil, api)
+  apply_cta_inner_layout(layoutCache, "keepCta", nodes.keepIcon, nodes.keepTitleLabel, nodes.keepDescLabel, m.keepCta, api)
 end
 
 local function apply_layout_to_nodes(self, layout)
   local nodes = self.nodes
   local api = self._api
+  local layoutCache = self._layoutCache
   local m = compute_respawn_metrics(layout)
 
   if self._shell and self._shell.relayout then
@@ -582,13 +550,13 @@ local function apply_layout_to_nodes(self, layout)
     })
   end
   if nodes.btnClose then
-    nodes.btnClose.Visible = false
-    nodes.btnClose.TouchEnabled = false
+    set_dirty(layoutCache, "btnCloseVisible", false, nodes.btnClose, "Visible")
+    set_dirty(layoutCache, "btnCloseTouch", false, nodes.btnClose, "TouchEnabled")
   end
 
-  apply_top_layout(nodes, m, api)
-  apply_mid_layout(nodes, m, api)
-  apply_bottom_layout(nodes, m, api)
+  apply_top_layout(nodes, m, api, layoutCache)
+  apply_mid_layout(nodes, m, api, layoutCache)
+  apply_bottom_layout(nodes, m, api, layoutCache)
   self._layout = layout
 end
 
@@ -597,6 +565,7 @@ local function build_view(self, ctx)
   self.ctx = ctx
   self.nodes = { shopCards = {} }
   self.cache = { shop = {} }
+  self._layoutCache = {}
   self.conns = {}
 
   local world, rootNode, _, sw, sh, api = resolve_runtime(ctx)
@@ -1203,6 +1172,7 @@ function UiRespawnShopView:Destroy()
   end
   self.nodes = nil
   self.cache = nil
+  self._layoutCache = nil
   self.conns = nil
   self.ctx = nil
   self._api = nil

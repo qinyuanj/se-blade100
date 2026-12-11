@@ -43,10 +43,15 @@ local TONE_COLORS = {
 local build_api = EuiPrimitives.build_api
 local resolve_resolution = EuiPrimitives.resolve_resolution
 local scaled_font = EuiPrimitives.scaled_font
+local compact_font = EuiPrimitives.compact_font
 local append_conns = EuiPrimitives.append_conns
 local disconnect_all = EuiPrimitives.disconnect_all
 local set_dirty = EuiPrimitives.set_dirty
 local set_dirty_color = EuiPrimitives.set_dirty_color
+local set_size = EuiPrimitives.set_size
+local set_rect = EuiPrimitives.set_rect
+local relayout_label = EuiPrimitives.relayout_label
+local relayout_color_btn = EuiPrimitives.relayout_color_btn
 
 local function build_command_payload(item)
   local payload = { action = item.action }
@@ -151,10 +156,6 @@ local function compute_step_row_metrics(rowW, preferredGap)
     xPlus  = xPlus,
     xSpawn = xSpawn,
   }
-end
-
-local function compact_font(basePx, scale, minPx)
-  return math.max(minPx or 10, math.floor(basePx * (scale or 1.0) + 0.5))
 end
 
 local function compute_gm_metrics(layout, tabCount)
@@ -587,6 +588,7 @@ function UiGmPanel.new()
   self.layout = nil
   self.nodes = nil
   self.cache = nil
+  self._layoutCache = nil
   self.conns = nil
   self._expanded = false
   self._activeTab = "self"
@@ -639,6 +641,7 @@ function UiGmPanel:Init(ctx)
   self.cache = {
     tabs = {},
   }
+  self._layoutCache = {}
   self.conns = {}
 
   local hLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left or nil
@@ -949,54 +952,54 @@ function UiGmPanel:Init(ctx)
   return true
 end
 
-local function relayout_range_rows(nodes, m, api)
+local function relayout_range_rows(nodes, m, api, layoutCache)
   local rowW, rowH, btnH = m.rowW, m.rowH, m.btnH
   local prefGap = math.max(3, m.colGap)
 
   if nodes.batchPresetRow then
-    nodes.batchPresetRow.Size = UiStyle.ToVector2(api, rowW, rowH)
+    set_size(layoutCache, "batchPresetRow_sz", nodes.batchPresetRow, rowW, rowH, api)
     local presetCount = math.max(1, #BATCH_PRESET_ORDER)
     local presetW, presetGap, presetStartX = compute_uniform_row_metrics(rowW, presetCount, prefGap)
     local btns = nodes.batchPresetBtns
     if btns then
       for idx, key in ipairs(BATCH_PRESET_ORDER) do
         local px = presetStartX + presetW * (idx - 0.5) + presetGap * (idx - 1)
-        UiStyle.RelayoutColorBtn(btns[key], px, rowH * 0.5, presetW, btnH, m.fsMicro, nil, nil, api)
+        relayout_color_btn(layoutCache, "batchPreset_" .. tostring(key), btns[key], px, rowH * 0.5, presetW, btnH, m.fsMicro, api)
       end
     end
   end
 
   if nodes.batchStepRow then
-    nodes.batchStepRow.Size = UiStyle.ToVector2(api, rowW, rowH)
+    set_size(layoutCache, "batchStepRow_sz", nodes.batchStepRow, rowW, rowH, api)
     local sm = compute_step_row_metrics(rowW, m.colGap)
-    UiStyle.RelayoutColorBtn(nodes.batchMinusHandle, sm.xMinus, rowH * 0.5, sm.minusW, btnH, m.fsMicro, nil, nil, api)
-    UiStyle.RelayoutLabel(nodes.label_gmBatchCount, sm.xCount, rowH * 0.5, sm.countW, btnH, m.fsMicro, nil, nil, api)
-    UiStyle.RelayoutColorBtn(nodes.batchPlusHandle, sm.xPlus, rowH * 0.5, sm.plusW, btnH, m.fsMicro, nil, nil, api)
-    UiStyle.RelayoutColorBtn(nodes.batchSpawnHandle, sm.xSpawn, rowH * 0.5, sm.spawnW, btnH, m.fsMicro, nil, nil, api)
+    relayout_color_btn(layoutCache, "batchMinus", nodes.batchMinusHandle, sm.xMinus, rowH * 0.5, sm.minusW, btnH, m.fsMicro, api)
+    relayout_label(layoutCache, "batchCountLbl", nodes.label_gmBatchCount, sm.xCount, rowH * 0.5, sm.countW, btnH, m.fsMicro, api)
+    relayout_color_btn(layoutCache, "batchPlus", nodes.batchPlusHandle, sm.xPlus, rowH * 0.5, sm.plusW, btnH, m.fsMicro, api)
+    relayout_color_btn(layoutCache, "batchSpawn", nodes.batchSpawnHandle, sm.xSpawn, rowH * 0.5, sm.spawnW, btnH, m.fsMicro, api)
   end
 
   if nodes.batchShortcutRow then
-    nodes.batchShortcutRow.Size = UiStyle.ToVector2(api, rowW, rowH)
+    set_size(layoutCache, "batchShortcutRow_sz", nodes.batchShortcutRow, rowW, rowH, api)
     local sCount = #BATCH_COUNT_SHORTCUTS
     local sW, sGap, sStartX = compute_uniform_row_metrics(rowW, sCount, prefGap)
     local sBtns = nodes.batchShortcutBtns
     if sBtns then
       for idx = 1, sCount do
         local sx = sStartX + sW * (idx - 0.5) + sGap * (idx - 1)
-        UiStyle.RelayoutColorBtn(sBtns[idx], sx, rowH * 0.5, sW, btnH, m.fsMicro, nil, nil, api)
+        relayout_color_btn(layoutCache, "batchShortcut_" .. idx, sBtns[idx], sx, rowH * 0.5, sW, btnH, m.fsMicro, api)
       end
     end
   end
 
   if nodes.aiTargetRow then
-    nodes.aiTargetRow.Size = UiStyle.ToVector2(api, rowW, rowH)
+    set_size(layoutCache, "aiTargetRow_sz", nodes.aiTargetRow, rowW, rowH, api)
     local aCount = #AI_TARGET_SHORTCUTS
     local aW, aGap, aStartX = compute_uniform_row_metrics(rowW, aCount, prefGap)
     local aBtns = nodes.aiTargetBtns
     if aBtns then
       for idx, value in ipairs(AI_TARGET_SHORTCUTS) do
         local tx = aStartX + aW * (idx - 0.5) + aGap * (idx - 1)
-        UiStyle.RelayoutColorBtn(aBtns[value], tx, rowH * 0.5, aW, btnH, m.fsMicro, nil, nil, api)
+        relayout_color_btn(layoutCache, "aiTarget_" .. tostring(value), aBtns[value], tx, rowH * 0.5, aW, btnH, m.fsMicro, api)
       end
     end
   end
@@ -1005,81 +1008,60 @@ end
 local function apply_layout_to_nodes(self, layout)
   local nodes = self.nodes
   local api = self.api
+  local layoutCache = self._layoutCache
   local tabOrder = self._tabOrder or GmProtocol.TAB_ORDER
   local m = compute_gm_metrics(layout, #tabOrder)
   local gm = m.gm
 
-  UiStyle.RelayoutColorBtn(
+  relayout_color_btn(
+    layoutCache,
+    "toggleBtn",
     nodes.toggleBtnHandle,
     gm.toggleCenter.x,
     gm.toggleCenter.y,
     gm.toggleSize.w,
     gm.toggleSize.h,
     m.fsBadge,
-    nil,
-    nil,
     api
   )
 
-  if nodes.panel_gmDrawer then
-    nodes.panel_gmDrawer.Position = UiStyle.ToVector2(api, gm.drawerCenter.x, gm.drawerCenter.y)
-    nodes.panel_gmDrawer.Size = UiStyle.ToVector2(api, m.drawerW, m.drawerH)
-  end
-  if nodes.panel_gmDrawerInner then
-    nodes.panel_gmDrawerInner.Position = UiStyle.ToVector2(api, m.drawerW * 0.5, m.drawerH * 0.5)
-    nodes.panel_gmDrawerInner.Size = UiStyle.ToVector2(api, m.innerW, m.innerH)
-  end
+  set_rect(layoutCache, "panel_gmDrawer", nodes.panel_gmDrawer, gm.drawerCenter.x, gm.drawerCenter.y, m.drawerW, m.drawerH, api)
+  set_rect(layoutCache, "panel_gmDrawerInner", nodes.panel_gmDrawerInner, m.drawerW * 0.5, m.drawerH * 0.5, m.innerW, m.innerH, api)
 
-  UiStyle.RelayoutColorBtn(nodes.closeBtnHandle, m.closeX, m.headerCenterY, m.closeSize, m.closeSize, m.fsBody, nil, nil, api)
-  UiStyle.RelayoutLabel(nodes.label_gmTitle, m.titleX, m.headerCenterY, m.titleW, m.headerH, m.fsHeaderTitle, nil, nil, api)
-  UiStyle.RelayoutLabel(nodes.label_gmStatus, m.statusX, m.headerCenterY, m.statusW, m.headerH, m.fsHeaderStatus, nil, nil, api)
+  relayout_color_btn(layoutCache, "closeBtn", nodes.closeBtnHandle, m.closeX, m.headerCenterY, m.closeSize, m.closeSize, m.fsBody, api)
+  relayout_label(layoutCache, "label_gmTitle", nodes.label_gmTitle, m.titleX, m.headerCenterY, m.titleW, m.headerH, m.fsHeaderTitle, api)
+  relayout_label(layoutCache, "label_gmStatus", nodes.label_gmStatus, m.statusX, m.headerCenterY, m.statusW, m.headerH, m.fsHeaderStatus, api)
 
-  if nodes.panel_gmTabs then
-    nodes.panel_gmTabs.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.tabBarCenterY)
-    nodes.panel_gmTabs.Size = UiStyle.ToVector2(api, m.tabsW, m.tabBarH)
-  end
+  set_rect(layoutCache, "panel_gmTabs", nodes.panel_gmTabs, m.innerW * 0.5, m.tabBarCenterY, m.tabsW, m.tabBarH, api)
   for idx, tabKey in ipairs(tabOrder) do
     local tNode = nodes.tabs and nodes.tabs[tabKey]
     if tNode then
       local tabX = m.tabStartX + m.tabW * (idx - 0.5) + m.tabGap * (idx - 1)
-      UiStyle.RelayoutColorBtn(tNode.btn, tabX, m.tabBarH * 0.5, m.tabW, m.tabH, m.fsMicro, nil, nil, api)
-      if tNode.accentBar then
-        tNode.accentBar.Position = UiStyle.ToVector2(api, m.tabW * 0.5, m.tabH - m.accentH * 0.5)
-        tNode.accentBar.Size = UiStyle.ToVector2(api, m.tabW, m.accentH)
-      end
+      relayout_color_btn(layoutCache, "gmTab_" .. tostring(tabKey), tNode.btn, tabX, m.tabBarH * 0.5, m.tabW, m.tabH, m.fsMicro, api)
+      set_rect(layoutCache, "gmTabAccent_" .. tostring(tabKey), tNode.accentBar, m.tabW * 0.5, m.tabH - m.accentH * 0.5, m.tabW, m.accentH, api)
     end
   end
 
-  if nodes.panel_gmFooter then
-    nodes.panel_gmFooter.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.footerCenterY)
-    nodes.panel_gmFooter.Size = UiStyle.ToVector2(api, m.tabsW, m.footerH)
-  end
-  UiStyle.RelayoutColorBtn(nodes.resetBtnHandle, m.tabsW * 0.5, m.footerH * 0.5, m.resetW, m.resetH, m.fsBadge, nil, nil, api)
+  set_rect(layoutCache, "panel_gmFooter", nodes.panel_gmFooter, m.innerW * 0.5, m.footerCenterY, m.tabsW, m.footerH, api)
+  relayout_color_btn(layoutCache, "resetBtn", nodes.resetBtnHandle, m.tabsW * 0.5, m.footerH * 0.5, m.resetW, m.resetH, m.fsBadge, api)
 
   for _, tabKey in ipairs(tabOrder) do
     local listView = nodes.lists and nodes.lists[tabKey]
     if listView then
-      listView.Position = UiStyle.ToVector2(api, m.innerW * 0.5, m.listCenterY)
-      listView.Size = UiStyle.ToVector2(api, m.listW, m.listH)
-      listView.ItemsMargin = m.itemsMargin
+      set_rect(layoutCache, "list_" .. tostring(tabKey), listView, m.innerW * 0.5, m.listCenterY, m.listW, m.listH, api)
+      set_dirty(layoutCache, "listMargin_" .. tostring(tabKey), m.itemsMargin, listView, "ItemsMargin")
     end
   end
 
-  relayout_range_rows(nodes, m, api)
+  relayout_range_rows(nodes, m, api, layoutCache)
 
   local btnW, actGap, actStartX = compute_uniform_row_metrics(m.rowW, 2, m.colGap)
   local xLeft = actStartX + btnW * 0.5
   local xRight = actStartX + btnW * 1.5 + actGap
-  for _, entry in ipairs(nodes.actionRows or {}) do
-    if entry.row then
-      entry.row.Size = UiStyle.ToVector2(api, m.rowW, m.rowH)
-    end
-    if entry.left then
-      UiStyle.RelayoutColorBtn(entry.left, xLeft, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, nil, nil, api)
-    end
-    if entry.right then
-      UiStyle.RelayoutColorBtn(entry.right, xRight, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, nil, nil, api)
-    end
+  for idx, entry in ipairs(nodes.actionRows or {}) do
+    set_size(layoutCache, "actionRow_" .. idx .. "_sz", entry.row, m.rowW, m.rowH, api)
+    relayout_color_btn(layoutCache, "actionRow_" .. idx .. "_L", entry.left, xLeft, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, api)
+    relayout_color_btn(layoutCache, "actionRow_" .. idx .. "_R", entry.right, xRight, m.rowH * 0.5, btnW, m.btnH, m.fsMicro, api)
   end
 
   self.layout = layout
@@ -1115,6 +1097,7 @@ function UiGmPanel:Destroy()
   self._expanded = false
   self.nodes = nil
   self.cache = nil
+  self._layoutCache = nil
   self.conns = nil
   self.ctx = nil
   self.api = nil

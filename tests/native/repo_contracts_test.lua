@@ -294,6 +294,24 @@ describe("repo mechanical contracts", function()
       end
     end
 
+    local pureClientFiles = {
+      "client/world_fx/fx_player.lua",
+      "client/world_fx/blade_renderer.lua",
+      "client/world_fx/leader_tracker.lua",
+    }
+    for _, path in ipairs(list_lua_files("client/hud")) do
+      if path ~= "client/hud/ui_hud_view.lua" then
+        pureClientFiles[#pureClientFiles + 1] = path
+      end
+    end
+    for _, path in ipairs(pureClientFiles) do
+      local code = strip_comments_and_strings(read_text(path))
+      check_no_engine_globals(path, code)
+      if code:match("[^%w_%.]_G[^%w_]") or code:match("^_G[^%w_]") then
+        violations[#violations + 1] = path .. ": forbidden global _G"
+      end
+    end
+
     for _, dir in ipairs({ "client/ui_kit", "client/world_fx", "client/hud", "client/menus", "client/devtools/gm", "client/app" }) do
       for _, path in ipairs(list_lua_files(dir)) do
         local noComments = strip_comments_only(read_text(path))
@@ -392,6 +410,45 @@ describe("repo mechanical contracts", function()
       local code = strip_comments_and_strings(read_text(path))
       assert.is_nil(code:find("SetPosition"), path .. " must use PivotTo for RenderUnit, not SetPosition")
     end
+
+    local adapterRaw = read_text("client/world_fx/se_world_adapter.lua")
+    local adapterStripped = strip_comments_only(adapterRaw)
+    assert.is_not_nil(
+      adapterStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
+      "se_world_adapter.lua must own RenderUnit creation for contract guard"
+    )
+    local adapterCode = strip_comments_and_strings(adapterRaw)
+    -- SoundUnit 3D 音频定位（fx.play_sound_3d）合法使用 SetPosition；其余区域（含全部 RenderUnit 路径）严禁 SetPosition
+    local sound3dStart = adapterCode:find("function%s+fx%.play_sound_3d%s*%(")
+    local sound2dStart = adapterCode:find("function%s+fx%.spawn_sound_2d%s*%(")
+    assert.is_not_nil(sound3dStart, "se_world_adapter.lua must define fx.play_sound_3d")
+    assert.is_not_nil(sound2dStart, "se_world_adapter.lua must define fx.spawn_sound_2d")
+    assert.is_true(sound3dStart < sound2dStart)
+    local adapterNonSound3d = adapterCode:sub(1, sound3dStart - 1) .. "\n" .. adapterCode:sub(sound2dStart)
+    assert.is_nil(
+      adapterNonSound3d:find("SetPosition"),
+      "client/world_fx/se_world_adapter.lua must use PivotTo for RenderUnit, not SetPosition"
+    )
+    for _, fnName in ipairs({ "update_blade_unit", "update_held_unit", "update_debug_marker_unit" }) do
+      local sIdx = adapterCode:find("local%s+function%s+" .. fnName .. "%s*%(")
+      local eIdx = adapterCode:find("local%s+function%s+hide_" .. fnName:sub(8) .. "%s*%(")
+      assert.is_not_nil(sIdx, "missing " .. fnName)
+      assert.is_not_nil(eIdx, "missing hide companion for " .. fnName)
+      local body = adapterCode:sub(sIdx, eIdx - 1)
+      assert.is_not_nil(body:find(":PivotTo%s*%("), fnName .. " must position RenderUnit via PivotTo")
+      assert.is_nil(body:find("SetPosition"), fnName .. " must not call SetPosition on RenderUnit")
+    end
+    -- 本地玩家查找须统一收敛至 resolve_local_player，禁止外部路径散落直读 Players.LocalPlayer
+    local localPlayerHits = 0
+    for _ in adapterCode:gmatch("%.LocalPlayer") do
+      localPlayerHits = localPlayerHits + 1
+    end
+    assert.are.equal(2, localPlayerHits, "se_world_adapter.lua 仅允许 read_local_player_prop 与 resolve_local_player 读取 .LocalPlayer")
+    assert.is_nil(
+      adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', 1, false)
+        and adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', (adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']') or 0) + 1),
+      "se_world_adapter.lua 不得在初始化缓存之外再调用 safe_get(Players, 'LocalPlayer')"
+    )
 
     for itemId, meta in pairs(UiStyle.HELD_ITEM_META) do
       assert.is_not_nil(meta.icon:match("^official://image/%d+$"), "UiStyle.HELD_ITEM_META." .. itemId)
@@ -521,7 +578,15 @@ describe("repo mechanical contracts", function()
     assert.is_function(GmProtocol.is_ack)
     assert.is_function(GmProtocol.format_ack_error)
 
-    for _, path in ipairs({ "client/hud/hud_controller.lua", "client/hud/ui_hud_view.lua" }) do
+    for _, path in ipairs({
+      "client/hud/hud_controller.lua",
+      "client/hud/session_ui_tips.lua",
+      "client/hud/ui_hud_view.lua",
+      "client/hud/hud_survival_section.lua",
+      "client/hud/hud_stats_section.lua",
+      "client/hud/hud_item_miniboard_section.lua",
+      "client/hud/hud_feedback_arrow_section.lua",
+    }) do
       local code = strip_comments_only(read_text(path))
       for _, tbl in ipairs({ "UPGRADE_LABELS", "HELD_ITEM_LABELS", "HELD_CAST_TIPS", "CONTROL_TIPS" }) do
         assert.is_nil(code:match("local%s+" .. tbl .. "%s*=%s*{"), path .. " must import " .. tbl .. " from UiStyle")
@@ -532,14 +597,42 @@ describe("repo mechanical contracts", function()
   it("核心运行时公共 API 表面契约：防止测试或调用方误用不存在的周期方法名", function()
     local BladeRenderer = require("client.world_fx.api").BladeRenderer
     local FxPlayer = require("client.world_fx.api").FxPlayer
-    local HudController = require("client.hud.api").HudController
+    local LeaderTracker = require("client.world_fx.api").LeaderTracker
+    local HudApi = require("client.hud.api")
+    local HudController = HudApi.HudController
+    local SessionUiTips = HudApi.SessionUiTips
+    local UiHudView = HudApi.UiHudView
     local Runtime = require("server.app.api").Runtime
 
     assert.is_function(BladeRenderer.on_frame)
     assert.is_nil(BladeRenderer.step)
     assert.is_function(FxPlayer.handle_event)
+    assert.is_nil(FxPlayer.create_se_host, "FxPlayer 不得再暴露 create_se_host，SE 引擎宿主能力应归属统一 SeWorldAdapter")
+    assert.is_function(LeaderTracker.new)
+    assert.is_function(LeaderTracker.compute)
     assert.is_function(HudController.on_fx_message)
     assert.is_function(HudController.step)
+    assert.is_function(HudController.step_frame)
+    assert.is_function(HudController.step_time)
+    assert.is_function(HudController.get_snapshot)
+    assert.is_function(HudController.set_leaderboard_open)
+    assert.is_function(HudController.set_local_user_id)
+    assert.is_function(HudController.clear_respawn_state)
+    assert.is_function(HudController.is_combat_hud_suppressed)
+    assert.is_nil(HudController.sync_live_timers, "sync_live_timers 须收拢进 HudController:step_frame，不再暴露拆分原语")
+    assert.is_nil(HudController.open_platform_board, "HudController 不得暴露平台原生榜单入口")
+    assert.is_nil(HudController.set_leader_arrow, "HudController 不得再保留 set_leader_arrow 纯透传方法")
+    assert.is_nil(HudController.get_leader_arrow, "HudController 不得再保留 get_leader_arrow 纯透传方法")
+    assert.is_table(SessionUiTips)
+    assert.is_function(SessionUiTips.format_fx_tip)
+    assert.is_function(SessionUiTips.format_loot_pickup_tip)
+    assert.is_function(SessionUiTips.format_ice_break_tip)
+    assert.is_function(SessionUiTips.format_disabled_action_tip)
+    assert.is_function(SessionUiTips.resolve_reward_label)
+    assert.is_nil(UiHudView.FormatFxTip, "UiHudView 不得再暴露 FormatFxTip，提示格式化须归属 SessionUiTips 单一真源")
+    assert.is_nil(UiStyle.FormatLootPickupTip, "UiStyle 不得再暴露 FormatLootPickupTip 业务提示格式化函数")
+    assert.is_nil(UiStyle.FormatIceBreakTip, "UiStyle 不得再暴露 FormatIceBreakTip 业务提示格式化函数")
+    assert.is_nil(UiStyle.ResolveRewardLabel, "UiStyle 不得再暴露 ResolveRewardLabel 业务提示格式化函数")
     assert.is_function(Runtime.on_step)
     assert.is_nil(Runtime.step)
     assert.is_nil(Runtime._step_status_timers)
@@ -553,6 +646,41 @@ describe("repo mechanical contracts", function()
     assert.is_function(AiBotsApi.new)
     assert.is_nil(AiBotsApi.AiConfig, "server.ai_bots.api 不得暴露内部配置 AiConfig")
     assert.is_nil(AiBotsApi.ArenaBotBrain, "server.ai_bots.api 不得暴露内部决策实现 ArenaBotBrain")
+    assert.is_nil(AiBotsApi.AiPerception, "server.ai_bots.api 不得暴露内部感知模块 AiPerception")
+    assert.is_nil(AiBotsApi.AiIntentScorer, "server.ai_bots.api 不得暴露内部意图打分模块 AiIntentScorer")
+    assert.is_nil(AiBotsApi.AiSteering, "server.ai_bots.api 不得暴露内部转向模块 AiSteering")
+    assert.is_nil(AiBotsApi.AiItemPolicy, "server.ai_bots.api 不得暴露内部道具策略模块 AiItemPolicy")
+    local aiBotsExported = {}
+    for k in pairs(AiBotsApi) do
+      aiBotsExported[#aiBotsExported + 1] = k
+    end
+    table.sort(aiBotsExported)
+    assert.are.same({ "BotManager", "new" }, aiBotsExported)
+
+    -- AI 蛋仔四段内部管线单向无环约束：不得反向依赖协调入口或管理器，且四阶段之间彼此隔离
+    local aiStageFiles = {
+      "server/ai_bots/ai_perception.lua",
+      "server/ai_bots/ai_intent_scorer.lua",
+      "server/ai_bots/ai_steering.lua",
+      "server/ai_bots/ai_item_policy.lua",
+    }
+    local forbiddenStageDeps = {
+      ["server.ai_bots.arena_bot_brain"] = true,
+      ["server.ai_bots.bot_manager"] = true,
+      ["server.ai_bots.ai_perception"] = true,
+      ["server.ai_bots.ai_intent_scorer"] = true,
+      ["server.ai_bots.ai_steering"] = true,
+      ["server.ai_bots.ai_item_policy"] = true,
+    }
+    for _, path in ipairs(aiStageFiles) do
+      local stageCode = strip_comments_only(read_text(path))
+      for mod in stageCode:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+        assert.is_nil(
+          forbiddenStageDeps[mod],
+          path .. " 不得反向或横向依赖 " .. mod
+        )
+      end
+    end
 
     local CombatArenaApi = require("server.combat_arena.api")
     local Stats = require("common.kernel.api").Stats
@@ -576,6 +704,346 @@ describe("repo mechanical contracts", function()
     assert.is_nil(ServerAppApi.SessionLifecycle, "server.app.api 不得透传内部协作者 SessionLifecycle")
     assert.is_nil(ServerAppApi.CombatSettlement, "server.app.api 不得透传内部协作者 CombatSettlement")
     assert.is_nil(ServerAppApi.SubsystemPorts, "server.app.api 不得透传内部协作者 SubsystemPorts")
+
+    local fxPlayerCode = strip_comments_only(read_text("client/world_fx/fx_player.lua"))
+    assert.is_nil(
+      fxPlayerCode:match("create_se_host"),
+      "client/world_fx/fx_player.lua 源码不得回流 create_se_host"
+    )
+
+    -- WorldFx 端口收窄与客户端通用 SE 平台辅助解耦契约（#85）及 LeaderTracker 独立归属（#86）
+    local WorldFxApi = require("client.world_fx.api")
+    local worldFxExported = {}
+    for k in pairs(WorldFxApi) do
+      worldFxExported[#worldFxExported + 1] = k
+    end
+    table.sort(worldFxExported)
+    assert.are.same({ "BladeRenderer", "FxPlayer", "LeaderTracker", "SeWorldAdapter" }, worldFxExported)
+
+    local SeWorldAdapter = WorldFxApi.SeWorldAdapter
+    local adapterStaticKeys = {}
+    for k in pairs(SeWorldAdapter) do
+      adapterStaticKeys[#adapterStaticKeys + 1] = k
+    end
+    table.sort(adapterStaticKeys)
+    assert.are.same(
+      { "ATTR_KEYS", "new" },
+      adapterStaticKeys,
+      "SeWorldAdapter 模块静态表面仅允许导出 ATTR_KEYS 与 new，UI/商城/Studio/环境辅助须归属 client/app/se_platform_host.lua"
+    )
+
+    local ClientAppApi = require("client.app.api")
+    local clientAppExported = {}
+    for k in pairs(ClientAppApi) do
+      clientAppExported[#clientAppExported + 1] = k
+    end
+    table.sort(clientAppExported)
+    assert.are.same({ "Bootstrap", "SePlatformHost", "start" }, clientAppExported)
+    assert.is_function(ClientAppApi.SePlatformHost.get_env)
+    assert.is_function(ClientAppApi.SePlatformHost.poll_viewport_size)
+    assert.is_function(ClientAppApi.SePlatformHost.get_viewport_size)
+    assert.is_function(ClientAppApi.SePlatformHost.get_eui_manager)
+    assert.is_function(ClientAppApi.SePlatformHost.get_eui_root)
+    assert.is_function(ClientAppApi.SePlatformHost.make_show_tips_fn)
+    assert.is_function(ClientAppApi.SePlatformHost.prompt_goods)
+    assert.is_function(ClientAppApi.SePlatformHost.resolve_is_studio)
+    assert.is_function(ClientAppApi.SePlatformHost.disconnect_handle)
+
+    local probeAdapter = SeWorldAdapter.new({ env = {}, isStudio = false })
+    local adapterInstanceKeys = {}
+    for k in pairs(probeAdapter) do
+      adapterInstanceKeys[#adapterInstanceKeys + 1] = k
+    end
+    table.sort(adapterInstanceKeys)
+    assert.are.same(
+      { "_tree", "destroy", "fx", "visuals", "world" },
+      adapterInstanceKeys,
+      "SeWorldAdapter 实例顶层仅允许暴露 world/visuals/fx/destroy/_tree 收窄端口，禁止平铺低阶原语或 prompt_goods"
+    )
+    assert.is_nil(probeAdapter.prompt_goods)
+    assert.is_nil(probeAdapter.create_blade_unit)
+    assert.is_nil(probeAdapter.update_blade_unit_fast)
+    assert.is_nil(probeAdapter.create_held_unit)
+    assert.is_nil(probeAdapter.create_debug_marker_unit)
+    assert.is_nil(probeAdapter.create_effect_unit)
+    assert.is_nil(probeAdapter.create_sound_unit)
+    assert.is_table(probeAdapter.world)
+    assert.is_table(probeAdapter.visuals)
+    assert.is_table(probeAdapter.fx)
+
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local memAdapter = MemoryWorldFxAdapter.new()
+    local function sorted_keys(tbl)
+      local keys = {}
+      for k in pairs(tbl) do
+        keys[#keys + 1] = k
+      end
+      table.sort(keys)
+      return keys
+    end
+    for _, subPort in ipairs({ "world", "visuals", "fx" }) do
+      assert.are.same(
+        sorted_keys(probeAdapter[subPort]),
+        sorted_keys(memAdapter[subPort]),
+        "SeWorldAdapter 与 MemoryWorldFxAdapter 的 " .. subPort .. " 端口方法集合须严格一致"
+      )
+    end
+    memAdapter.destroy()
+    probeAdapter.destroy()
+
+    local platformHostSrc = strip_comments_only(read_text("client/app/se_platform_host.lua"))
+    assert.is_nil(
+      platformHostSrc:match('require%s*%(?%s*["\']client%.app%.bootstrap["\']'),
+      "client/app/se_platform_host.lua 不得反向 require client.app.bootstrap"
+    )
+    assert.is_nil(
+      platformHostSrc:match('require%s*%(?%s*["\']client%.world_fx'),
+      "client/app/se_platform_host.lua 不得耦合 client.world_fx"
+    )
+
+    for _, pureWorldFxPath in ipairs({
+      "client/world_fx/blade_renderer.lua",
+      "client/world_fx/fx_player.lua",
+      "client/world_fx/leader_tracker.lua",
+    }) do
+      local src = strip_comments_only(read_text(pureWorldFxPath))
+      for _, forbidden in ipairs({
+        "SePlatformHost",
+        "prompt_goods",
+        "make_show_tips_fn",
+        "get_eui_root",
+        "poll_viewport_size",
+      }) do
+        assert.is_nil(
+          src:match(forbidden),
+          pureWorldFxPath .. " 不得耦合 UI/商城/平台宿主辅助: " .. forbidden
+        )
+      end
+    end
+
+    -- 榜首追踪链路解耦防回流契约（#86）
+    local bladeRendererSrc = strip_comments_only(read_text("client/world_fx/blade_renderer.lua"))
+    for _, forbiddenHook in ipairs({
+      "getLeaderState",
+      "onLeaderArrow",
+      "_resolve_leader_info",
+      "_update_leader_arrow",
+      "compute_leader_arrow",
+    }) do
+      assert.is_nil(
+        bladeRendererSrc:match(forbiddenHook),
+        "client/world_fx/blade_renderer.lua 不得回流榜首追踪钩子或箭头逻辑: " .. forbiddenHook
+      )
+    end
+
+    local hudControllerSrc = strip_comments_only(read_text("client/hud/hud_controller.lua"))
+    for _, forbiddenMember in ipairs({
+      "set_leader_arrow",
+      "get_leader_arrow",
+      "leaderArrow",
+    }) do
+      assert.is_nil(
+        hudControllerSrc:match(forbiddenMember),
+        "client/hud/hud_controller.lua 不得回流榜首箭头纯透传成员: " .. forbiddenMember
+      )
+    end
+
+    -- Session UI 提示单一真源与防回流契约（#88）及 HUD 四功能区块信息隐藏守卫（#91）
+    local HudApi = require("client.hud.api")
+    local hudExported = {}
+    for k in pairs(HudApi) do
+      hudExported[#hudExported + 1] = k
+    end
+    table.sort(hudExported)
+    assert.are.same({ "HudController", "SessionUiTips", "UiHudView" }, hudExported)
+    assert.is_nil(HudApi.HudSurvivalSection, "client.hud.api 不得泄露内部区块 HudSurvivalSection")
+    assert.is_nil(HudApi.HudStatsSection, "client.hud.api 不得泄露内部区块 HudStatsSection")
+    assert.is_nil(HudApi.HudItemMiniboardSection, "client.hud.api 不得泄露内部区块 HudItemMiniboardSection")
+    assert.is_nil(HudApi.HudFeedbackArrowSection, "client.hud.api 不得泄露内部区块 HudFeedbackArrowSection")
+
+    local hudApiSrc = strip_comments_only(read_text("client/hud/api.lua"))
+    assert.is_nil(
+      hudApiSrc:match('require%s*%(?%s*["\']client%.hud%.hud_[%w_]+_section["\']'),
+      "client/hud/api.lua 不得直接引用任何内部区块子模块"
+    )
+
+    local hudSectionFiles = {
+      "client/hud/hud_survival_section.lua",
+      "client/hud/hud_stats_section.lua",
+      "client/hud/hud_item_miniboard_section.lua",
+      "client/hud/hud_feedback_arrow_section.lua",
+    }
+    local forbiddenHudSectionDeps = {
+      ["client.hud.ui_hud_view"] = true,
+      ["client.hud.hud_controller"] = true,
+      ["client.hud.hud_survival_section"] = true,
+      ["client.hud.hud_stats_section"] = true,
+      ["client.hud.hud_item_miniboard_section"] = true,
+      ["client.hud.hud_feedback_arrow_section"] = true,
+    }
+    for _, sectionPath in ipairs(hudSectionFiles) do
+      local sectionSrc = strip_comments_only(read_text(sectionPath))
+      for mod in sectionSrc:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+        assert.is_nil(
+          forbiddenHudSectionDeps[mod],
+          sectionPath .. " 不得反向或横向依赖 " .. mod
+        )
+      end
+    end
+
+    assert.is_nil(
+      hudControllerSrc:match('require%s*%(?%s*["\']client%.hud%.ui_hud_view["\']'),
+      "client/hud/hud_controller.lua 不得反向依赖 client.hud.ui_hud_view"
+    )
+    assert.is_nil(
+      hudControllerSrc:match("FormatFxTip"),
+      "client/hud/hud_controller.lua 不得调用 FormatFxTip"
+    )
+
+    local uiHudViewSrc = strip_comments_only(read_text("client/hud/ui_hud_view.lua"))
+    assert.is_nil(
+      uiHudViewSrc:match("FormatFxTip"),
+      "client/hud/ui_hud_view.lua 不得保留 FormatFxTip 独立实现"
+    )
+    assert.is_nil(
+      uiHudViewSrc:match("FX_FORMATTERS"),
+      "client/hud/ui_hud_view.lua 不得保留 FX_FORMATTERS 独立实现"
+    )
+
+    local sessionUiTipsSrc = strip_comments_only(read_text("client/hud/session_ui_tips.lua"))
+    for _, forbiddenTipDep in ipairs({
+      'require%s*%(?%s*["\']client%.hud%.hud_controller["\']',
+      'require%s*%(?%s*["\']client%.hud%.ui_hud_view["\']',
+      'require%s*%(?%s*["\']client%.hud%.hud_[%w_]+_section["\']',
+    }) do
+      assert.is_nil(
+        sessionUiTipsSrc:match(forbiddenTipDep),
+        "client/hud/session_ui_tips.lua 不得反向依赖同目录控制器、视图或内部区块"
+      )
+    end
+
+    local uiStyleSrc = strip_comments_only(read_text("client/ui_kit/ui_style.lua"))
+    for _, forbiddenStyleFn in ipairs({
+      "FormatLootPickupTip",
+      "FormatIceBreakTip",
+      "ResolveRewardLabel",
+      "RelayoutLabel",
+      "RelayoutColorBtn",
+      "apply_node_rect_cached",
+      "apply_font_size_cached",
+    }) do
+      assert.is_nil(
+        uiStyleSrc:match(forbiddenStyleFn),
+        "client/ui_kit/ui_style.lua 不得回流业务提示格式化或重复原地重排脏写函数: " .. forbiddenStyleFn
+      )
+    end
+
+    -- 共享纯 Lua 原地重排原语与四面板防回流契约（#90）
+    local UiKitApi = require("client.ui_kit.api")
+    local EuiPrimitives = UiKitApi.EuiPrimitives
+    assert.is_function(EuiPrimitives.compact_font)
+    assert.is_function(EuiPrimitives.fit_font)
+    assert.is_function(EuiPrimitives.set_rect)
+    assert.is_function(EuiPrimitives.relayout_label)
+    assert.is_function(EuiPrimitives.relayout_color_btn)
+    assert.is_function(EuiPrimitives.relayout_wood_slot)
+    assert.is_nil(EuiPrimitives.set_scale, "ADR-0001：EuiPrimitives 不得暴露声明式或容器级 set_scale 快捷入口")
+    assert.is_nil(UiStyle.RelayoutLabel, "UiStyle 不得再暴露重复的 RelayoutLabel 入口")
+    assert.is_nil(UiStyle.RelayoutColorBtn, "UiStyle 不得再暴露重复的 RelayoutColorBtn 入口")
+
+    for _, panelPath in ipairs({
+      "client/hud/ui_hud_view.lua",
+      "client/hud/hud_survival_section.lua",
+      "client/hud/hud_stats_section.lua",
+      "client/hud/hud_item_miniboard_section.lua",
+      "client/hud/hud_feedback_arrow_section.lua",
+      "client/menus/ui_respawn_shop_view.lua",
+      "client/menus/ui_leaderboard_view.lua",
+      "client/devtools/gm/ui_gm_panel.lua",
+    }) do
+      local panelSrc = strip_comments_only(read_text(panelPath))
+      for _, forbiddenLocal in ipairs({
+        "local%s+function%s+fit_font%s*%(",
+        "local%s+function%s+compact_font%s*%(",
+        "local%s+function%s+set_node_rect%s*%(",
+        "local%s+function%s+update_wood_slot_rect%s*%(",
+      }) do
+        assert.is_nil(
+          panelSrc:match(forbiddenLocal),
+          panelPath .. " 不得重新手写局部原地重排或字号适配样板: " .. forbiddenLocal
+        )
+      end
+      assert.is_nil(
+        panelSrc:match("AdaptMode"),
+        panelPath .. " 违反 ADR-0001：动态节点不得启用声明式 AdaptMode"
+      )
+    end
+
+    local bootstrapSrc = strip_comments_only(read_text("client/app/bootstrap.lua"))
+    local disabledTipTexts = {
+      "阵亡状态无法使用道具",
+      "眩晕中无法释放道具",
+      "已达购买上限，无法重复购买",
+      "当前状态不可购买",
+    }
+    for _, tipText in ipairs(disabledTipTexts) do
+      assert.is_nil(
+        bootstrapSrc:find(tipText, 1, true),
+        "client/app/bootstrap.lua 不得回流重复禁用提示文案: " .. tipText
+      )
+      assert.is_nil(
+        hudControllerSrc:find(tipText, 1, true),
+        "client/hud/hud_controller.lua 不得重复硬编码禁用提示文案（须走 SessionUiTips）: " .. tipText
+      )
+    end
+
+    -- 深 Session UI 状态真源与启动装配层瘦身防回流契约（#89）
+    for _, forbiddenBootstrapSym in ipairs({
+      "stateBox",
+      "timer_tenths",
+      "externalHudTimers",
+      "has_live_hud_timers",
+      "sync_live_timers",
+      "sync_hud_display_if_dirty",
+      "record_hud_snapshot",
+      "sync_combat_hud_suppressed",
+      "_bind_controller",
+    }) do
+      assert.is_nil(
+        bootstrapSrc:match("%f[%w_]" .. forbiddenBootstrapSym .. "%f[^%w_]"),
+        "client/app/bootstrap.lua 不得回流镜像状态盒或松散桥接胶水: " .. forbiddenBootstrapSym
+      )
+    end
+    assert.is_nil(
+      bootstrapSrc:match("UiHudView%.ComputeLayout"),
+      "client/app/bootstrap.lua 不得借道 UiHudView.ComputeLayout，全屏重排须直连 UiLayout.Compute"
+    )
+    assert.is_not_nil(
+      bootstrapSrc:match("UiLayout%.Compute"),
+      "client/app/bootstrap.lua 须经 client.ui_kit.api 的 UiLayout.Compute 执行全屏布局计算"
+    )
+
+    for _, forbiddenHudSym in ipairs({
+      "externalHudTimers",
+      "has_live_hud_timers",
+    }) do
+      assert.is_nil(
+        hudControllerSrc:match("%f[%w_]" .. forbiddenHudSym .. "%f[^%w_]"),
+        "client/hud/hud_controller.lua 不得回流外部计时器松散桥接标志: " .. forbiddenHudSym
+      )
+    end
+
+    local leaderTrackerSrc = strip_comments_only(read_text("client/world_fx/leader_tracker.lua"))
+    for _, forbiddenDep in ipairs({
+      'require%s*%(?%s*["\']client%.world_fx%.blade_renderer["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.fx_player["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.se_world_adapter["\']',
+    }) do
+      assert.is_nil(
+        leaderTrackerSrc:match(forbiddenDep),
+        "client/world_fx/leader_tracker.lua 不得反向耦合同目录渲染器或 SE 适配器"
+      )
+    end
 
     local runtimeCode = strip_comments_only(read_text("server/app/runtime.lua"))
     for _, leakedField in ipairs({
@@ -832,6 +1300,7 @@ describe("repo mechanical contracts", function()
     ["client.devtools.gm"] = { ["common.kernel"] = true, ["common.protocol"] = true, ["client.ui_kit"] = true },
     ["client.app"]         = {
       ["common.kernel"] = true, ["common.protocol"] = true,
+      ["client.ui_kit"] = true,
       ["client.world_fx"] = true, ["client.hud"] = true,
       ["client.menus"] = true, ["client.devtools.gm"] = true,
     },

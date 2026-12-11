@@ -29,6 +29,8 @@ local set_ghost_percent = EuiPrimitives.set_ghost_percent
 local set_position      = EuiPrimitives.set_position
 local set_size          = EuiPrimitives.set_size
 local set_font_size     = EuiPrimitives.set_font_size
+local set_rect          = EuiPrimitives.set_rect
+local relayout_label    = EuiPrimitives.relayout_label
 
 local HP_FLASH_DURATION = 0.35
 local HP_DELTA_DURATION = 0.85
@@ -391,8 +393,8 @@ function CombatJuice2D:spawn_multi_kill(count, spawnNow)
   local cache = self._cache
   set_text(cache, "multiKillText", node, presentation.englishText)
   set_color(cache, "multiKillColor", node, presentation.color, self.api, "TextColor")
-  set_position(cache, "multiKillPos", node, layout.sw * 0.5, layout.sh * 0.30, self.api)
-  set_dirty(cache, "multiKillFontSize", scale_font(presentation.fontSize * MULTI_KILL_POP_IN_START_SCALE, scale), node, "FontSize")
+  set_position(cache, "multiKill_pos", node, layout.sw * 0.5, layout.sh * 0.30, self.api, 0.5)
+  set_font_size(cache, "multiKill_fs", node, scale_font(presentation.fontSize * MULTI_KILL_POP_IN_START_SCALE, scale))
   set_opacity(cache, "multiKillOpacity", node, 1.0)
   set_visible(cache, "multiKillVisible", node, true)
 end
@@ -574,7 +576,7 @@ function CombatJuice2D:step(now, dt)
       local popInv = 1.0 - popProgress
       local popScale = 1.0 - (1.0 - MULTI_KILL_POP_IN_START_SCALE) * popInv * popInv
       local scale = (self.layout and self.layout.scale) or 1.0
-      set_dirty(cache, "multiKillFontSize", scale_font(multiKill.fontSize * popScale, scale), node, "FontSize")
+      set_font_size(cache, "multiKill_fs", node, scale_font(multiKill.fontSize * popScale, scale))
       local opacity = progress > 0.75 and (1.0 - (progress - 0.75) / 0.25) or 1.0
       set_opacity(cache, "multiKillOpacity", node, max(0.0, opacity))
     end
@@ -640,21 +642,10 @@ function CombatJuice2D:Relayout(newLayout)
   if vThick > maxThick then
     vThick = maxThick
   end
-  local function apply_rect(node, keyPrefix, x, y, w, h)
-    if not node then
-      return
-    end
-    node.Position = UiStyle.ToVector2(api, x, y)
-    if cache then
-      cache[keyPrefix .. "Pos"] = { x = x, y = y }
-    end
-    set_size(cache, keyPrefix .. "Size", node, w, h, api)
-  end
-
-  apply_rect(nodes.img_hitVignetteTop,    "vignetteTop",    newSw * 0.5,          newSh - vThick * 0.5, newSw,  vThick)
-  apply_rect(nodes.img_hitVignetteBottom, "vignetteBottom", newSw * 0.5,          vThick * 0.5,         newSw,  vThick)
-  apply_rect(nodes.img_hitVignetteLeft,   "vignetteLeft",   vThick * 0.5,         newSh * 0.5,          vThick, newSh)
-  apply_rect(nodes.img_hitVignetteRight,  "vignetteRight",  newSw - vThick * 0.5, newSh * 0.5,          vThick, newSh)
+  set_rect(cache, "vignetteTop",    nodes.img_hitVignetteTop,    newSw * 0.5,          newSh - vThick * 0.5, newSw,  vThick, api)
+  set_rect(cache, "vignetteBottom", nodes.img_hitVignetteBottom, newSw * 0.5,          vThick * 0.5,         newSw,  vThick, api)
+  set_rect(cache, "vignetteLeft",   nodes.img_hitVignetteLeft,   vThick * 0.5,         newSh * 0.5,          vThick, newSh,  api)
+  set_rect(cache, "vignetteRight",  nodes.img_hitVignetteRight,  newSw - vThick * 0.5, newSh * 0.5,          vThick, newSh,  api)
 
   local hud = newLayout.hud
   if hud and hud.topPanelSize and hud.hpBarSize and nodes.bar_hpGhost then
@@ -672,9 +663,6 @@ function CombatJuice2D:Relayout(newLayout)
     local mkW = min(newSw, max(min(480, newSw), floor(900 * newScale + 0.5)))
     local mkH = max(48, floor(120 * newScale + 0.5))
     local mkX, mkY = newSw * 0.5, newSh * 0.30
-    mkNode.Position = UiStyle.ToVector2(api, mkX, mkY)
-    cache.multiKillPos = { x = mkX, y = mkY }
-    set_size(cache, "multiKillSize", mkNode, mkW, mkH, api)
     local multiKill = self._multiKill
     local mkFs
     if multiKill and multiKill.active then
@@ -687,7 +675,7 @@ function CombatJuice2D:Relayout(newLayout)
     else
       mkFs = scale_font(44, newScale)
     end
-    set_font_size(cache, "multiKillFontSize", mkNode, mkFs)
+    relayout_label(cache, "multiKill", mkNode, mkX, mkY, mkW, mkH, mkFs, api)
   end
 
   local slots = self._fctSlots
@@ -719,8 +707,7 @@ function CombatJuice2D:Relayout(newLayout)
           local easeOut = 1.0 - inv * inv
           local curX = slot.baseX + slot.driftX * progress
           local curY = slot.baseY + slot.riseY * easeOut
-          node.Position = UiStyle.ToVector2(api, curX, curY)
-          cache[slot.posKey] = { x = curX, y = curY }
+          set_position(cache, slot.posKey, node, curX, curY, api, 0.5)
           set_font_size(cache, slot.fontSizeKey, node, scale_font(slot.baseFontSize or 26, newScale))
         end
       else
@@ -729,8 +716,7 @@ function CombatJuice2D:Relayout(newLayout)
         slot.driftX = 0.0
         slot.riseY = FCT_RISE_PIXELS * newScale
         if node then
-          node.Position = UiStyle.ToVector2(api, slot.baseX, slot.baseY)
-          cache[slot.posKey] = { x = slot.baseX, y = slot.baseY }
+          set_position(cache, slot.posKey, node, slot.baseX, slot.baseY, api, 0.5)
           set_font_size(cache, slot.fontSizeKey, node, scale_font(26, newScale))
         end
       end

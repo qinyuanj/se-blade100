@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
+local SessionUiTips = require("client.hud.api").SessionUiTips
 
 local function read_text_file(path)
   local fh, err = io.open(path, "rb")
@@ -199,8 +200,8 @@ describe("blade100 client UiStyle", function()
     assert.are.equal(255, S.BORDER_WARM_COLOR.a)
     assert.are.equal("被震撼弹眩晕", UiStyle.CONTROL_TIPS.stun)
     assert.are.equal("被冰雪球减速", UiStyle.CONTROL_TIPS.slow)
-    assert.are.equal("属性已满：修复 1 把刀 + 回复 26 生命", UiStyle.FormatIceBreakTip({ overflow = true, healAmount = 26 }))
-    assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", UiStyle.FormatLootPickupTip({ overflow = true, healAmount = 30 }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 26 生命", SessionUiTips.format_ice_break_tip({ overflow = true, healAmount = 26 }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", SessionUiTips.format_loot_pickup_tip({ overflow = true, healAmount = 30 }))
 
     local expectedFonts = {
       FONT_HERO     = 52,
@@ -680,60 +681,8 @@ describe("blade100 client UiLayout", function()
     end
   end)
 
-  it("UiStyle.RelayoutColorBtn 与 UiStyle.RelayoutLabel 统一更新几何与字号并支持可选缓存脏检查", function()
-    assert.is_function(UiStyle.RelayoutColorBtn)
-    assert.is_function(UiStyle.RelayoutLabel)
-    local api = {
-      Vector2 = {
-        New = function(x, y) return { x = x, y = y } end,
-      },
-    }
-    local writes = { Position = 0, Size = 0, FontSize = 0 }
-    local function mk_tracked()
-      local raw = {}
-      return setmetatable({}, {
-        __index = raw,
-        __newindex = function(_, k, v)
-          raw[k] = v
-          if writes[k] ~= nil then
-            writes[k] = writes[k] + 1
-          end
-        end,
-      })
-    end
-    local lbl = mk_tracked()
-    local cache = {}
-    UiStyle.RelayoutLabel(lbl, 100, 50, 200, 40, 22.4, cache, "lbl1", api)
-    assert.are.equal(100, lbl.Position.x)
-    assert.are.equal(50, lbl.Position.y)
-    assert.are.equal(200, lbl.Size.x)
-    assert.are.equal(40, lbl.Size.y)
-    assert.are.equal(22, lbl.FontSize)
-    assert.are.equal(1, writes.Position)
-    assert.are.equal(1, writes.Size)
-    assert.are.equal(1, writes.FontSize)
-
-    -- 相同值命中缓存不重复写
-    UiStyle.RelayoutLabel(lbl, 100, 50, 200, 40, 22.1, cache, "lbl1", api)
-    assert.are.equal(1, writes.Position)
-    assert.are.equal(1, writes.Size)
-    assert.are.equal(1, writes.FontSize)
-
-    -- ColorBtn 同步更新 root 与 label
-    local btn = { root = mk_tracked(), label = mk_tracked() }
-    UiStyle.RelayoutColorBtn(btn, 300, 80, 160, 48, 19.6, nil, nil, api)
-    assert.are.equal(300, btn.root.Position.x)
-    assert.are.equal(80, btn.root.Position.y)
-    assert.are.equal(160, btn.root.Size.x)
-    assert.are.equal(48, btn.root.Size.y)
-    assert.are.equal(80, btn.label.Position.x)
-    assert.are.equal(24, btn.label.Position.y)
-    assert.are.equal(160, btn.label.Size.x)
-    assert.are.equal(48, btn.label.Size.y)
-    assert.are.equal(20, btn.label.FontSize)
-
-    -- nil 句柄安全无报错
-    UiStyle.RelayoutLabel(nil, 1, 2, 3, 4, 14, cache, "nilLbl", api)
-    UiStyle.RelayoutColorBtn(nil, 1, 2, 3, 4, 14, cache, "nilBtn", api)
+  it("UiStyle 不再重复暴露原地重排助手 RelayoutLabel / RelayoutColorBtn（已统一归口至 EuiPrimitives）", function()
+    assert.is_nil(UiStyle.RelayoutLabel)
+    assert.is_nil(UiStyle.RelayoutColorBtn)
   end)
 end)

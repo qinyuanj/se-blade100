@@ -2,42 +2,9 @@ local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local HudController = require("client.hud.api").HudController
+local SessionUiTips = require("client.hud.api").SessionUiTips
 local ClientInit = require("client.app.api").Bootstrap
-
-local function make_fake_client_host(opts)
-  opts = opts or {}
-  local now = opts.start_time or 0.0
-  local localPos = opts.local_pos or { x = 0.0, y = 2.0, z = 0.0 }
-  local snapshots = opts.snapshots or {}
-
-  local nextBladeId = 0
-  local createdBlades = {}
-
-  local host = {}
-  function host.get_server_time() return now end
-  function host.get_local_position() return localPos.x, localPos.y, localPos.z end
-  function host.get_player_render_inputs() return snapshots end
-
-  function host.create_blade_unit()
-    nextBladeId = nextBladeId + 1
-    local u = { id = nextBladeId, visible = false, lastSpec = nil }
-    createdBlades[#createdBlades + 1] = u
-    return u
-  end
-
-  function host.update_blade_unit(unit, spec)
-    unit.visible = true
-    unit.lastSpec = spec
-  end
-
-  function host.hide_blade_unit(unit)
-    unit.visible = false
-  end
-
-  function host:set_snapshots(s) snapshots = s end
-  function host:get_created_blades() return createdBlades end
-  return host
-end
+local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
 describe("blade100 client visual tiers & HUD controller", function()
   it("按刀等级渲染不同外观分级（tier、颜色与刀身宽度缩放）", function()
@@ -62,28 +29,37 @@ describe("blade100 client visual tiers & HUD controller", function()
       }
     end
 
-    local cHost = make_fake_client_host({ snapshots = { snap_with_level(1) } })
+    local cHost = MemoryWorldFxAdapter.new({ snapshots = { snap_with_level(1) } })
     local renderer = BladeRenderer.new(cHost)
 
     renderer:on_frame()
-    local u = cHost:get_created_blades()[1]
-    assert.are.equal(1, u.lastSpec.tier)
-    local tier1Color = u.lastSpec.color
+    local u = cHost:get_blade_units()[1]
+    local tier1Spec = Protocol.blade_visual_readonly(1)
+    assert.are.equal(1, tier1Spec.tier)
+    assert.are.same(tier1Spec.color, u.color)
+    local tier1Color = { r = u.color.r, g = u.color.g, b = u.color.b }
 
     cHost:set_snapshots({ snap_with_level(4) })
     renderer:on_frame()
-    assert.are.equal(2, u.lastSpec.tier)
-    assert.are_not.same(tier1Color, u.lastSpec.color)
+    local tier2Spec = Protocol.blade_visual_readonly(4)
+    assert.are.equal(2, tier2Spec.tier)
+    assert.are.same(tier2Spec.color, u.color)
+    assert.are_not.same(tier1Color, u.color)
 
     cHost:set_snapshots({ snap_with_level(6) })
     renderer:on_frame()
-    assert.are.equal(3, u.lastSpec.tier)
+    local tier3Spec = Protocol.blade_visual_readonly(6)
+    assert.are.equal(3, tier3Spec.tier)
+    assert.are.same(tier3Spec.color, u.color)
 
     cHost:set_snapshots({ snap_with_level(10) })
     renderer:on_frame()
-    assert.are.equal(4, u.lastSpec.tier)
-    assert.is_true(u.lastSpec.thicknessScale > 1.0)
-    assert.is_true(u.lastSpec.glowIntensity > 0)
+    local tier4Spec = Protocol.blade_visual_readonly(10)
+    assert.are.equal(4, tier4Spec.tier)
+    assert.are.same(tier4Spec.color, u.color)
+    assert.is_true(u.thicknessScale > 1.0)
+    assert.are.equal(tier4Spec.thicknessScale, u.thicknessScale)
+    assert.is_true(tier4Spec.glowIntensity > 0)
   end)
 
   it("按普通/稀有冰封区分外观规格差异（金紫发光与尺度）", function()
@@ -146,7 +122,7 @@ describe("blade100 client visual tiers & HUD controller", function()
   end)
 
   it("ClientInit.start 绑定 RemoteEvent 状态/FX 通道并驱动 HUD 与渲染", function()
-    local cHost = make_fake_client_host()
+    local cHost = MemoryWorldFxAdapter.new()
     local stateCb, fxCb
     local hudUpdates = {}
 
@@ -427,6 +403,27 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(useItemBtn.Disabled)
     useItemBtn.OnClicked:Fire(localPlayer)
     assert.are.equal(1, #sentIntents)
+    assert.are.equal(1, #tips)
+    assert.are.equal("眩晕中无法释放道具", tips[1].msg)
+    assert.are.equal(1.2, tips[1].dur)
+
+    stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.DEAD,
+      bladeLevel = 4,
+      bladeCount = 5,
+      aliveBladeCount = 0,
+      health = 0,
+      maxHealth = 130,
+      heldItem = Config.HELD_ITEM.SNOWBALL,
+      canUseHeldItem = false,
+      caps = {},
+    })
+    services.UserInputService.InputBegan:Fire({ KeyCode = env.Enums.KeyCode.E }, false)
+    assert.are.equal(1, #sentIntents)
+    assert.are.equal(2, #tips)
+    assert.are.equal("阵亡状态无法使用道具", tips[2].msg)
+    assert.are.equal(1.2, tips[2].dur)
 
     stateSignal:Fire({
       kind = "respawn_state",
@@ -455,6 +452,12 @@ describe("blade100 client visual tiers & HUD controller", function()
     btnCharm.OnClicked:Fire(localPlayer)
     assert.are.equal(0, #purchasePanels)
 
+    renderer.views.respawn.ctx.onBuyShopItem(Config.GOODS_ID.PERM_LV)
+    assert.are.equal(0, #purchasePanels)
+    assert.are.equal(3, #tips)
+    assert.are.equal("已达购买上限，无法重复购买", tips[3].msg)
+    assert.are.equal(1.2, tips[3].dur)
+
     btnPermCnt.OnClicked:Fire(localPlayer)
     assert.are.equal(1, #purchasePanels)
     assert.are.equal(Config.GOODS_ID.PERM_CNT, purchasePanels[1].goodsId)
@@ -480,6 +483,11 @@ describe("blade100 client visual tiers & HUD controller", function()
     })
     assert.is_false(byName.mask_respawn.Visible)
     assert.is_true(byName.panel_combatHud.Visible)
+
+    renderer.views.respawn.ctx.onBuyShopItem(Config.GOODS_ID.COIN_RESPAWN)
+    assert.are.equal(4, #tips)
+    assert.are.equal("当前状态不可购买", tips[4].msg)
+    assert.are.equal(1.2, tips[4].dur)
 
     frameSignal:Fire()
     assert.is_true(leaderArrow.Visible)
@@ -601,5 +609,395 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(2, #tipsCaster)
     assert.matches("被冰雪球减速", tipsCaster[2].msg)
     viewCaster:Destroy()
+  end)
+
+  it("SessionUiTips 单一提示真源统一承接战斗特效、掉落物拾取、破冰与四条禁用拦截文案", function()
+    -- 1. 战斗特效播报：文案、持续时长、高优标记、标签与横幅优先级
+    local msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({ type = "blade_reforge", userId = "p1" }, "p1")
+    assert.are.equal("重铸完成：获得 1 把满耐久刀", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("重铸", tag)
+    assert.are.equal(10, prio)
+
+    msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({ type = "leader_bounty", killerId = "p1", rewardId = "blade_speed" }, "p1")
+    assert.are.equal("击杀榜首悬赏！满血满刀 + 转速+30°/s", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("悬赏", tag)
+    assert.are.equal(10, prio)
+
+    msg = SessionUiTips.format_fx_tip({ type = "leader_bounty", killerId = "p1", overflow = true }, "p1")
+    assert.are.equal("击杀榜首悬赏！已满血满刀（属性已满回复）", msg)
+
+    msg, dur, high, tag = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "p1", victimId = "e1" }, "p1")
+    assert.are.equal("击杀对手！", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("击杀", tag)
+
+    msg, _, high, tag = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "p1", victimId = "e1", isMutualKill = true }, "p1")
+    assert.are.equal("同归于尽！击杀对手", msg)
+    assert.is_true(high)
+    assert.are.equal("击杀", tag)
+
+    msg, _, high, tag = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "p1", victimId = "e1", multiKillCount = 3 }, "p1")
+    assert.are.equal("三杀！", msg)
+    assert.is_true(high)
+    assert.are.equal("多杀", tag)
+
+    msg = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "p1", victimId = "e1", suppressMultiKillPresentation = true }, "p1")
+    assert.is_nil(msg)
+
+    msg, _, high, tag = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "e1", victimId = "p1" }, "p1")
+    assert.are.equal("已阵亡！", msg)
+    assert.is_true(high)
+    assert.are.equal("阵亡", tag)
+
+    msg = SessionUiTips.format_fx_tip({ type = "player_kill", killerId = "e1", victimId = "p1", isMutualKill = true }, "p1")
+    assert.are.equal("同归于尽！已阵亡", msg)
+
+    msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({ type = "red_name_enter", nickname = "Ace" }, "p1")
+    assert.are.equal("红名降临：Ace 达成5连杀！", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("红名", tag)
+    assert.are.equal(100, prio)
+
+    msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({
+      type = "red_name_shutdown",
+      killerName = "Hunter",
+      victimName = "Ace",
+    }, "p1")
+    assert.are.equal("Hunter终结了红名玩家：Ace，特此嘉奖", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("终结", tag)
+    assert.are.equal(110, prio)
+
+    msg, dur, high, tag = SessionUiTips.format_fx_tip({ type = "keep_respawn_restored", userId = "p1" }, "p1")
+    assert.are.equal("保级复活成功：已恢复局内成长与满血满刀", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("保级", tag)
+
+    msg, dur, high, tag = SessionUiTips.format_fx_tip({ type = "control_applied", targetId = "p1", controlKind = "stun" }, "p1")
+    assert.are.equal("被震撼弹眩晕", msg)
+    assert.are.equal(1.8, dur)
+    assert.is_true(high)
+    assert.are.equal("眩晕", tag)
+
+    msg, dur, high, tag = SessionUiTips.format_fx_tip({ type = "control_applied", targetId = "p1", controlKind = "slow" }, "p1")
+    assert.are.equal("被冰雪球减速", msg)
+    assert.are.equal(1.5, dur)
+    assert.is_false(high)
+    assert.is_nil(tag)
+
+    msg, dur, high = SessionUiTips.format_fx_tip({ type = "blade_break", ownerId = "p1", remainingBlades = 0 }, "p1")
+    assert.are.equal("刀阵全部碎裂，3秒后重铸", msg)
+    assert.are.equal(1.5, dur)
+    assert.is_false(high)
+
+    msg, dur = SessionUiTips.format_fx_tip({ type = "blade_break", ownerId = "p1", remainingBlades = 3 }, "p1")
+    assert.are.equal("碎刀，剩余 3 把", msg)
+    assert.are.equal(1.0, dur)
+
+    msg, dur = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.KEEP }, "p1")
+    assert.are.equal("保级复活：已保留局内成长并恢复满血满刀！", msg)
+    assert.are.equal(1.8, dur)
+
+    msg = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.COIN }, "p1")
+    assert.are.equal("乐园币复活：已重返战场（5秒无敌）！", msg)
+
+    msg = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.FREE }, "p1")
+    assert.are.equal("免费复活：已重返战场（5秒无敌）！", msg)
+
+    msg, dur = SessionUiTips.format_fx_tip({
+      type = "perm_item_purchased",
+      userId = "p1",
+      category = "respawn_charm",
+      newValue = 3,
+    }, "p1")
+    assert.are.equal("购买减时卡成功（3/12），倒计时缩短 5s", msg)
+    assert.are.equal(1.5, dur)
+
+    msg, dur = SessionUiTips.format_fx_tip({
+      type = "perm_item_purchased",
+      userId = "p1",
+      label = "永久刀攻",
+      newValue = 2,
+    }, "p1")
+    assert.are.equal("购买成功：永久刀攻（2/2）", msg)
+    assert.are.equal(1.5, dur)
+
+    msg = SessionUiTips.format_fx_tip({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.FLASHBANG, affected = { "e1" } }, "p1")
+    assert.are.equal("释放震撼弹：命中 1 名敌人（眩晕 3s）", msg)
+
+    msg = SessionUiTips.format_fx_tip({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.TELEPORT }, "p1")
+    assert.are.equal("使用传送符：向前方瞬移", msg)
+
+    -- player_hit 默认不弹纯文本，仅在 includeLocalHitFallback=true 时兜底
+    msg = SessionUiTips.format_fx_tip({ type = "player_hit", victimId = "p1", damage = 14 }, "p1")
+    assert.is_nil(msg)
+    msg, dur = SessionUiTips.format_fx_tip({ type = "player_hit", victimId = "p1", damage = 14 }, "p1", { includeLocalHitFallback = true })
+    assert.are.equal("受到攻击 -14 生命", msg)
+    assert.are.equal(1.0, dur)
+
+    -- 2. 掉落物拾取与满级补偿提示
+    assert.are.equal("拾取强化：刀数+1", SessionUiTips.format_loot_pickup_tip({ rewardKind = "upgrade", rewardId = "blade_count" }))
+    assert.are.equal("拾取道具：冰雪球", SessionUiTips.format_loot_pickup_tip({ rewardKind = "held", rewardId = "Snowball" }))
+    assert.are.equal("拾取道具：震撼弹（替换冰雪球）", SessionUiTips.format_loot_pickup_tip({ rewardKind = "held", rewardId = "Flashbang", replacedHeldItem = "Snowball" }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", SessionUiTips.format_loot_pickup_tip({ overflow = true, healAmount = 30 }))
+
+    -- 3. 破冰掉落与满级补偿提示
+    assert.are.equal("破冰掉落：刀攻耐久+10", SessionUiTips.format_ice_break_tip({ rewardKind = "upgrade", dropType = Config.UPGRADE_TYPE.BLADE_LEVEL }))
+    assert.are.equal("破冰掉落：传送符", SessionUiTips.format_ice_break_tip({ rewardKind = "held", rewardId = "Teleport" }))
+    assert.are.equal("获得道具：恢复药（替换传送符）", SessionUiTips.format_ice_break_tip({ rewardKind = "held", rewardId = "Potion", replacedHeldItem = "Teleport" }))
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 26 生命", SessionUiTips.format_ice_break_tip({ overflow = true, healAmount = 26 }))
+
+    -- 4. 四条道具与商城交互禁用提示
+    local deadMsg, deadDur = SessionUiTips.format_disabled_action_tip("dead")
+    assert.are.equal("阵亡状态无法使用道具", deadMsg)
+    assert.are.equal(1.2, deadDur)
+
+    local stunMsg, stunDur = SessionUiTips.format_disabled_action_tip("stunned")
+    assert.are.equal("眩晕中无法释放道具", stunMsg)
+    assert.are.equal(1.2, stunDur)
+
+    local capMsg, capDur = SessionUiTips.format_disabled_action_tip("capped")
+    assert.are.equal("已达购买上限，无法重复购买", capMsg)
+    assert.are.equal(1.2, capDur)
+
+    local disMsg, disDur = SessionUiTips.format_disabled_action_tip("disabled")
+    assert.are.equal("当前状态不可购买", disMsg)
+    assert.are.equal(1.2, disDur)
+
+    assert.is_nil(SessionUiTips.format_disabled_action_tip("unknown_reason"))
+  end)
+
+  it("深 Session UI 窄端口：唯一持有本局状态/实时倒计时/0.1s 脏检查/刀数掩码/互斥抑制与命令分发", function()
+    local stateEvents = {}
+    local fxEvents = {}
+    local commands = {}
+
+    local hud = HudController.new({
+      localUserId = nil,
+      on_state_change = function(snapshot, dirty)
+        stateEvents[#stateEvents + 1] = {
+          snapshot = snapshot,
+          dirty = dirty,
+        }
+      end,
+      on_fx = function(ev, localId, now)
+        fxEvents[#fxEvents + 1] = { ev = ev, localId = localId, now = now }
+      end,
+      on_command = function(cmd)
+        commands[#commands + 1] = cmd
+      end,
+    })
+
+    -- 1. 服务端 hud_stats 进入并携带实时 B_Mask 与时间戳
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 4,
+      bladeCount = 5,
+      aliveBladeCount = 5,
+      health = 100,
+      maxHealth = 120,
+      invulnerableRemain = 0.0,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+      heldItem = Config.HELD_ITEM.SNOWBALL,
+      canUseHeldItem = true,
+      caps = {},
+    }, { [Config.ATTRS.MASK] = 31 }, 100.0)
+
+    assert.are.equal(1, #stateEvents)
+    assert.is_true(stateEvents[1].dirty.hud)
+    assert.is_true(stateEvents[1].dirty.hudStatsChanged)
+    assert.are.equal(31, stateEvents[1].snapshot.bladeMask)
+    assert.are.equal(100.0, stateEvents[1].snapshot.now)
+    assert.is_false(stateEvents[1].snapshot.combatHudSuppressed)
+
+    -- 2. step_frame 传入实时 B_*End + 延迟解析 localUserId：按 0.1s 刻度同步且不重复扣时
+    local liveAttrs = {
+      [Config.ATTRS.MASK] = 31,
+      [Config.ATTRS.INVULNERABLE_END] = 104.5,
+      [Config.ATTRS.STUN_END] = 102.0,
+      [Config.ATTRS.SLOW_END] = 106.0,
+      [Config.ATTRS.REFORGE_END] = 0.0,
+    }
+    hud:step_frame(100.0, nil, liveAttrs, "p1")
+    assert.are.equal(2, #stateEvents)
+    assert.is_true(stateEvents[2].dirty.localUserId)
+    assert.is_true(stateEvents[2].dirty.hud)
+    assert.are.equal("p1", stateEvents[2].snapshot.localUserId)
+    assert.is_near(4.5, stateEvents[2].snapshot.hudStats.invulnerableRemain, 1e-6)
+    assert.is_near(2.0, stateEvents[2].snapshot.hudStats.stunRemain, 1e-6)
+    assert.is_true(stateEvents[2].snapshot.hudStats.isStunned)
+    assert.is_false(stateEvents[2].snapshot.hudStats.canUseHeldItem)
+
+    -- 同一 0.1s 刻度桶内推进（4.5 -> 4.48，刻度仍为 45）：零脏通知且不额外双重扣时
+    hud:step_frame(100.02, 0.02, liveAttrs, "p1")
+    assert.are.equal(2, #stateEvents)
+    assert.is_near(4.48, hud:get_hud_state().invulnerableRemain, 1e-6)
+    assert.is_near(1.98, hud:get_hud_state().stunRemain, 1e-6)
+
+    -- 跨 0.1s 刻度（100.12 -> 4.38，刻度 44）：触发 1 次 HUD 脏通知
+    hud:step_frame(100.12, 0.10, liveAttrs, "p1")
+    assert.are.equal(3, #stateEvents)
+    assert.is_true(stateEvents[3].dirty.hud)
+    assert.is_nil(stateEvents[3].dirty.hudStatsChanged)
+
+    -- 仅 B_Mask 变化（31 -> 21）：立刻触发 1 次 HUD 脏通知
+    liveAttrs[Config.ATTRS.MASK] = 21
+    hud:step_frame(100.13, 0.01, liveAttrs, "p1")
+    assert.are.equal(4, #stateEvents)
+    assert.are.equal(21, stateEvents[4].snapshot.bladeMask)
+
+    -- 眩晕状态下请求使用道具：经 on_command 下发禁用提示且不发意图
+    local okStun, reasonStun = hud:request_use_held_item()
+    assert.is_false(okStun)
+    assert.are.equal("stunned", reasonStun)
+    assert.are.equal(1, #commands)
+    assert.are.equal("show_action_tip", commands[1].kind)
+    assert.are.equal("眩晕中无法释放道具", commands[1].msg)
+
+    -- 眩晕结束（102.5）后可正常施放道具并经 on_command 发 send_intent
+    hud:step_frame(102.5, 2.37, liveAttrs, "p1")
+    assert.is_false(hud:get_hud_state().isStunned)
+    local okCast = hud:request_use_held_item({ x = 1, z = 0 })
+    assert.is_true(okCast)
+    assert.are.equal(2, #commands)
+    assert.are.equal("send_intent", commands[2].kind)
+    assert.are.equal(Config.INTENT_KIND.USE_HELD_ITEM, commands[2].payload.kind)
+
+    -- 3. 复活面板与排行榜互斥抑制唯一真源
+    assert.is_false(hud:is_combat_hud_suppressed())
+    hud:set_leaderboard_open(true)
+    assert.is_true(hud:is_combat_hud_suppressed())
+    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+
+    hud:set_leaderboard_open(false)
+    assert.is_false(hud:is_combat_hud_suppressed())
+    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+
+    hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 103.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 8.0,
+      displaySeconds = 8,
+    })
+    assert.is_true(hud:is_combat_hud_suppressed())
+    assert.is_true(stateEvents[#stateEvents].dirty.respawn)
+    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+
+    -- 复活界面打开期间开/关排行榜，战斗 HUD 仍保持抑制
+    local countBeforeBoard = #stateEvents
+    hud:set_leaderboard_open(true)
+    hud:set_leaderboard_open(false)
+    assert.are.equal(countBeforeBoard, #stateEvents)
+    assert.is_true(hud:is_combat_hud_suppressed())
+
+    -- 购买付费复活经 on_command 下发 PAUSE_RESPAWN_TIMER 与 prompt_goods，取消暂停发 CANCEL_RESPAWN_PAUSE
+    local okBuy = hud:request_paid_respawn(Config.RESPAWN_MODE.COIN)
+    assert.is_true(okBuy)
+    assert.are.equal("send_intent", commands[3].kind)
+    assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, commands[3].payload.kind)
+    assert.are.equal("prompt_goods", commands[4].kind)
+    assert.are.equal(Config.GOODS_ID.COIN_RESPAWN, commands[4].goodsId)
+
+    hud:cancel_paid_respawn()
+    assert.are.equal("send_intent", commands[5].kind)
+    assert.are.equal(Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE, commands[5].payload.kind)
+
+    -- 显式清空复活状态恢复战斗 HUD
+    hud:clear_respawn_state()
+    assert.is_nil(hud:get_respawn_state())
+    assert.is_false(hud:is_combat_hud_suppressed())
+    assert.is_true(stateEvents[#stateEvents].dirty.respawn)
+    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+
+    -- 4. FX 经窄 on_fx 输出且携带最新 localUserId 与 now
+    hud:on_fx_message({
+      events = { { type = "blade_break", ownerId = "p1", remainingBlades = 2 } },
+    }, 105.0)
+    assert.are.equal(1, #fxEvents)
+    assert.are.equal("p1", fxEvents[1].localId)
+    assert.are.equal(105.0, fxEvents[1].now)
+  end)
+
+  it("step_frame 实时倒计时跨 0.1s 刻度时同步标记 dirty.hudTimersChanged 并触发旧端口 update_hud_timers", function()
+    local stateDirties = {}
+    local timerCalls = {}
+    local hudCalls = {}
+
+    local hud = HudController.new({
+      localUserId = "p1",
+      on_state_change = function(_, dirty)
+        stateDirties[#stateDirties + 1] = dirty
+      end,
+      update_hud = function(stats)
+        hudCalls[#hudCalls + 1] = stats
+      end,
+      update_hud_timers = function(stats)
+        timerCalls[#timerCalls + 1] = {
+          invulnerableRemain = stats.invulnerableRemain,
+          stunRemain = stats.stunRemain,
+          reforgeRemain = stats.reforgeRemain,
+        }
+      end,
+    })
+
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 2,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      invulnerableRemain = 3.0,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+      heldItem = "",
+      canUseHeldItem = false,
+      caps = {},
+    }, { [Config.ATTRS.MASK] = 15 }, 100.0)
+
+    assert.are.equal(1, #hudCalls)
+    assert.are.equal(0, #timerCalls)
+
+    local liveAttrs = {
+      [Config.ATTRS.MASK] = 15,
+      [Config.ATTRS.INVULNERABLE_END] = 103.0,
+      [Config.ATTRS.STUN_END] = 0.0,
+      [Config.ATTRS.SLOW_END] = 0.0,
+      [Config.ATTRS.REFORGE_END] = 0.0,
+    }
+
+    -- 同刻度桶内推进（3.0 -> 2.98，仍为 30）：不触发
+    hud:step_frame(100.02, 0.02, liveAttrs, "p1")
+    assert.are.equal(0, #timerCalls)
+
+    -- 跨 0.1s 刻度（100.12 -> 2.88，刻度 29）：同步标 dirty.hudTimersChanged 并回调 update_hud_timers
+    hud:step_frame(100.12, 0.10, liveAttrs, "p1")
+    assert.are.equal(1, #timerCalls)
+    assert.is_near(2.88, timerCalls[1].invulnerableRemain, 1e-6)
+    assert.is_true(stateDirties[#stateDirties].hud)
+    assert.is_true(stateDirties[#stateDirties].hudTimersChanged)
+
+    -- 仅 B_Mask 变化而倒计时刻度未变：只标 dirty.hud，不误触发 update_hud_timers
+    liveAttrs[Config.ATTRS.MASK] = 7
+    hud:step_frame(100.13, 0.01, liveAttrs, "p1")
+    assert.are.equal(1, #timerCalls)
+    assert.is_true(stateDirties[#stateDirties].hud)
+    assert.is_nil(stateDirties[#stateDirties].hudTimersChanged)
   end)
 end)

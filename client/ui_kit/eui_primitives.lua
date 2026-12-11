@@ -1,13 +1,74 @@
-local UiStyle = require("client.ui_kit.ui_style")
-
-local STYLE = UiStyle.STYLE
 local floor = math.floor
 local ceil = math.ceil
 local abs = math.abs
 local max = math.max
 local min = math.min
 
+local DEFAULT_FONT_MICRO = 20
+local DEFAULT_FONT_BODY = 26
+
 local EuiPrimitives = {}
+
+EuiPrimitives.DEFAULT_FONT_MICRO = DEFAULT_FONT_MICRO
+EuiPrimitives.DEFAULT_FONT_BODY = DEFAULT_FONT_BODY
+
+local function resolve_api(api)
+  return {
+    Vector2 = (api and api.Vector2) or _G.Vector2,
+    Vector4 = (api and api.Vector4) or _G.Vector4,
+    Color   = (api and api.Color)   or _G.Color,
+    Enums   = (api and api.Enums)   or _G.Enums,
+  }
+end
+
+local function to_vec2(resolved, x, y)
+  if resolved.Vector2 and resolved.Vector2.New then
+    return resolved.Vector2.New(x, y)
+  end
+  return { x = x, y = y }
+end
+
+local function to_vec4(resolved, v)
+  if v == nil then
+    return nil
+  end
+  if resolved.Vector4 and resolved.Vector4.New then
+    if type(v) == "table" and v._euiKind == "Vector4" then
+      return resolved.Vector4.New(v.top, v.bottom, v.left, v.right)
+    end
+  end
+  return v
+end
+
+local function to_color(resolved, c)
+  if c == nil then
+    return nil
+  end
+  if type(c) == "table" then
+    if c._euiKind == "Color" then
+      if resolved.Color and resolved.Color.New then
+        return resolved.Color.New(c.r, c.g, c.b, c.a)
+      end
+      return c
+    end
+    if c[1] ~= nil then
+      local r = c[1] or 255
+      local g = c[2] or 255
+      local b = c[3] or 255
+      local a = c[4] ~= nil and c[4] or 255
+      if resolved.Color and resolved.Color.New then
+        return resolved.Color.New(r, g, b, a)
+      end
+      return { r = r, g = g, b = b, a = a, _euiKind = "Color" }
+    end
+  end
+  return c
+end
+
+EuiPrimitives.resolve_api = resolve_api
+EuiPrimitives.to_vec2     = to_vec2
+EuiPrimitives.to_vec4     = to_vec4
+EuiPrimitives.to_color    = to_color
 
 function EuiPrimitives.is_object_like(v)
   local t = type(v)
@@ -80,7 +141,7 @@ function EuiPrimitives.build_api(ctx)
     Color   = (ctx and ctx.api and ctx.api.Color)   or (ctx and ctx.Color)   or _G.Color,
     Enums   = (ctx and ctx.api and ctx.api.Enums)   or (ctx and ctx.Enums)   or _G.Enums,
   }
-  return UiStyle.ResolveApi(raw)
+  return resolve_api(raw)
 end
 
 function EuiPrimitives.resolve_resolution(ctx, euiManager)
@@ -158,13 +219,31 @@ end
 
 function EuiPrimitives.scaled_font(basePx, scale, minPx)
   local s = scale or 1.0
-  local effBase = max(STYLE.FONT_MICRO or 20, basePx or STYLE.FONT_BODY or 26)
+  local effBase = max(DEFAULT_FONT_MICRO, basePx or DEFAULT_FONT_BODY)
   local v = floor(effBase * s + 0.5)
-  local floorPx = max(minPx or 12, floor((STYLE.FONT_MICRO or 20) * s + 0.5))
+  local floorPx = max(minPx or 12, floor(DEFAULT_FONT_MICRO * s + 0.5))
   if v < floorPx then
     return floorPx
   end
   return v
+end
+
+function EuiPrimitives.compact_font(basePx, scale, minPx)
+  local s = scale or 1.0
+  local base = EuiPrimitives.is_finite_number(basePx) and basePx or DEFAULT_FONT_MICRO
+  local floorPx = EuiPrimitives.is_finite_number(minPx) and minPx or 10
+  return max(floorPx, floor(base * s + 0.5))
+end
+
+function EuiPrimitives.fit_font(baseFs, boxH, ratio, minPx)
+  local target = EuiPrimitives.is_finite_number(baseFs) and baseFs or DEFAULT_FONT_BODY
+  if not EuiPrimitives.is_finite_number(boxH) or boxH <= 0 then
+    return max(1, floor(target + 0.5))
+  end
+  local r = (EuiPrimitives.is_finite_number(ratio) and ratio > 0) and ratio or 0.92
+  local floorPx = (EuiPrimitives.is_finite_number(minPx) and minPx > 0) and minPx or 8
+  local maxFs = max(floorPx, floor(boxH * r))
+  return min(target, maxFs)
 end
 
 function EuiPrimitives.bind_conn(conns, signal, fn)
@@ -243,7 +322,7 @@ function EuiPrimitives.set_dirty_color(cache, key, colorVal, tag, node, prop, ap
   end
   cache[key] = tag
   if node then
-    node[prop] = UiStyle.ToColor(api, colorVal)
+    node[prop] = to_color(api or resolve_api(nil), colorVal)
   end
   return true
 end
@@ -287,7 +366,7 @@ function EuiPrimitives.set_color(cache, key, node, c, api, propName)
   local tag = EuiPrimitives.color_key(c)
   if cache[key] ~= tag then
     cache[key] = tag
-    node[propName or "Color"] = UiStyle.ToColor(api, c)
+    node[propName or "Color"] = to_color(api or resolve_api(nil), c)
   end
 end
 
@@ -333,19 +412,25 @@ function EuiPrimitives.set_ghost_percent(cache, key, node, pct, forceExact)
   end
 end
 
-function EuiPrimitives.set_position(cache, key, node, x, y, api)
+function EuiPrimitives.set_position(cache, key, node, x, y, api, threshold)
   if not node or not EuiPrimitives.is_finite_number(x) or not EuiPrimitives.is_finite_number(y) then
-    return
+    return false
   end
-  local prev = cache[key]
+  local eps = threshold or 1
+  local prev = (cache and key) and cache[key] or nil
   if not prev then
-    cache[key] = { x = x, y = y }
-    node.Position = UiStyle.ToVector2(api, x, y)
-  elseif abs(x - prev.x) > 1 or abs(y - prev.y) > 1 then
+    if cache and key then
+      cache[key] = { x = x, y = y }
+    end
+    node.Position = to_vec2(api or resolve_api(nil), x, y)
+    return true
+  elseif abs(x - prev.x) > eps or abs(y - prev.y) > eps then
     prev.x = x
     prev.y = y
-    node.Position = UiStyle.ToVector2(api, x, y)
+    node.Position = to_vec2(api or resolve_api(nil), x, y)
+    return true
   end
+  return false
 end
 
 function EuiPrimitives.set_rotation(cache, key, node, deg)
@@ -366,17 +451,17 @@ function EuiPrimitives.set_size(cache, key, node, w, h, api)
   if w < 0 or h < 0 then
     return false
   end
-  local prev = cache and cache[key] or nil
+  local prev = (cache and key) and cache[key] or nil
   if not prev then
-    if cache then
+    if cache and key then
       cache[key] = { w = w, h = h }
     end
-    node.Size = UiStyle.ToVector2(api, w, h)
+    node.Size = to_vec2(api or resolve_api(nil), w, h)
     return true
   elseif abs(w - prev.w) > 0.5 or abs(h - prev.h) > 0.5 then
     prev.w = w
     prev.h = h
-    node.Size = UiStyle.ToVector2(api, w, h)
+    node.Size = to_vec2(api or resolve_api(nil), w, h)
     return true
   end
   return false
@@ -387,14 +472,68 @@ function EuiPrimitives.set_font_size(cache, key, node, size)
     return false
   end
   local rounded = max(1, floor(size + 0.5))
-  if not cache or cache[key] ~= rounded then
-    if cache then
+  if not (cache and key) or cache[key] ~= rounded then
+    if cache and key then
       cache[key] = rounded
     end
     node.FontSize = rounded
     return true
   end
   return false
+end
+
+function EuiPrimitives.set_rect(cache, keyPrefix, node, x, y, w, h, api)
+  if not node then
+    return false
+  end
+  local resolved = api or resolve_api(nil)
+  local posKey = (cache and keyPrefix) and (keyPrefix .. "_pos") or nil
+  local szKey = (cache and keyPrefix) and (keyPrefix .. "_sz") or nil
+  local posChanged = EuiPrimitives.set_position(cache, posKey, node, x, y, resolved, 0.5)
+  local szChanged = EuiPrimitives.set_size(cache, szKey, node, w, h, resolved)
+  return posChanged or szChanged
+end
+
+function EuiPrimitives.relayout_label(cache, keyPrefix, label, x, y, w, h, fontSize, api)
+  if not label then
+    return false
+  end
+  local resolved = api or resolve_api(nil)
+  local rectChanged = EuiPrimitives.set_rect(cache, keyPrefix, label, x, y, w, h, resolved)
+  local fsKey = (cache and keyPrefix) and (keyPrefix .. "_fs") or nil
+  local fontChanged = EuiPrimitives.set_font_size(cache, fsKey, label, fontSize)
+  return rectChanged or fontChanged
+end
+
+function EuiPrimitives.relayout_color_btn(cache, keyPrefix, btnHandle, x, y, w, h, fontSize, api)
+  if not btnHandle or not btnHandle.root then
+    return false
+  end
+  local resolved = api or resolve_api(nil)
+  local rootPrefix = keyPrefix and (keyPrefix .. "_root") or nil
+  local changed = EuiPrimitives.set_rect(cache, rootPrefix, btnHandle.root, x, y, w, h, resolved)
+  if btnHandle.label then
+    local lblPrefix = keyPrefix and (keyPrefix .. "_lbl") or nil
+    local lx = EuiPrimitives.is_finite_number(w) and (w * 0.5) or nil
+    local ly = EuiPrimitives.is_finite_number(h) and (h * 0.5) or nil
+    if EuiPrimitives.relayout_label(cache, lblPrefix, btnHandle.label, lx, ly, w, h, fontSize, resolved) then
+      changed = true
+    end
+  end
+  return changed
+end
+
+function EuiPrimitives.relayout_wood_slot(cache, keyPrefix, slot, x, y, size, api, iconScale)
+  if not slot or not EuiPrimitives.is_finite_number(size) or size < 0 then
+    return false
+  end
+  local resolved = api or resolve_api(nil)
+  local half = size * 0.5
+  local iconSz = size * (iconScale or 0.68)
+  local c1 = EuiPrimitives.set_rect(cache, keyPrefix and (keyPrefix .. "_root") or nil, slot.root, x, y, size, size, resolved)
+  local c2 = EuiPrimitives.set_rect(cache, keyPrefix and (keyPrefix .. "_border") or nil, slot.border, half, half, size, size, resolved)
+  local c3 = EuiPrimitives.set_rect(cache, keyPrefix and (keyPrefix .. "_icon") or nil, slot.icon, half, half, iconSz, iconSz, resolved)
+  return c1 or c2 or c3
 end
 
 return EuiPrimitives
