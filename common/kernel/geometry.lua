@@ -4,7 +4,7 @@ local Geometry = {}
 
 local TWO_PI = math.pi * 2.0
 local PI = math.pi
-local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 }
+local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048 }
 local atan2 = math.atan2 or math.atan
 local abs = math.abs
 local sqrt = math.sqrt

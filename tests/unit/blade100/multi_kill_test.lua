@@ -36,7 +36,7 @@ local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
   killer.invulnerableEnd = 0.0
   killer.blades = { 10, 0, 0 }
   killer.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
-  host:set_player_position(killerId, 0.0, 2.0, 0.0)
+  host:set_player_position(killerId, 0.0, 2.0, 30.0)
 
   for _, victimId in ipairs(victimIds) do
     local victim = runtime:get_player(victimId)
@@ -44,7 +44,7 @@ local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
     victim.invulnerableEnd = 0.0
     victim.health = 10
     victim.blades = { 0, 0, 0 }
-    host:set_player_position(victimId, 2.0, 2.0, 0.0)
+    host:set_player_position(victimId, 2.0, 2.0, 30.0)
   end
 
   host:tick_frames(runtime, 1, Config.FIXED_DT)
@@ -380,7 +380,7 @@ describe("Multi-Kill server runtime", function()
       assert.are.equal("red", spawnEvents[dropId].victimId)
       assert.are.equal(expectedRewards[index], drop.rewardId)
       assert.is_near(2.0, drop.originX, 1e-9)
-      assert.is_near(0.0, drop.originZ, 1e-9)
+      assert.is_near(30.0, drop.originZ, 1e-9)
       assert.is_near(deathAt + Config.KILL_PICKUP_LOCK_SEC, drop.unlockAt, 1e-9)
       assert.is_near(deathAt + Config.DROP_TTL_SEC, drop.expireAt, 1e-9)
       local distanceScale = ({ 0.0, 0.5, 1.0 })[index]
@@ -388,7 +388,7 @@ describe("Multi-Kill server runtime", function()
         + distanceScale * (Config.KILL_DROP_SCATTER_MAX - Config.KILL_DROP_SCATTER_MIN)
       local angle = baseAngle + (index - 1) * math.pi * 2.0 / 3.0
       assert.is_near(2.0 + math.cos(angle) * distance, drop.x, 1e-9)
-      assert.is_near(math.sin(angle) * distance, drop.z, 1e-9)
+      assert.is_near(30.0 + math.sin(angle) * distance, drop.z, 1e-9)
     end
     assert.is_nil(host:get_world_drops().drop_4)
   end)
@@ -419,7 +419,7 @@ describe("Multi-Kill server runtime", function()
       assert.are.equal(expectedRewards[index], drop.rewardId)
       local angle = (index - 1) * math.pi * 2.0 / 6.0
       assert.is_near(2.0 + math.cos(angle) * Config.KILL_DROP_SCATTER_MIN, drop.x, 1e-9)
-      assert.is_near(math.sin(angle) * Config.KILL_DROP_SCATTER_MIN, drop.z, 1e-9)
+      assert.is_near(30.0 + math.sin(angle) * Config.KILL_DROP_SCATTER_MIN, drop.z, 1e-9)
     end
     assert.is_nil(host:get_world_drops().drop_7)
   end)
@@ -540,13 +540,15 @@ describe("Multi-Kill server runtime", function()
     p1.multiKillExpireAt = host.now() + 8.0
     p1.health = 10
     p2.health = 10
-    p1.blades = { 10, 0, 0 }
-    p2.blades = { 10, 0, 0 }
+    p1.blades = { 10, 0 }
+    p2.blades = { 10, 0 }
     p2.killStreak = 6
     p2.isRedName = true
+    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.now(), math.pi, p2.stats.bladeSpeedRad)
     host:set_rand_seq({ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 })
-    host:set_player_position("p1", 0.0, 2.0, 0.25)
-    host:set_player_position("p2", 2.5, 2.0, -0.25)
+    host:set_player_position("p1", 0.0, 2.0, 30.25)
+    host:set_player_position("p2", 2.0, 2.0, 29.75)
     host:tick_frames(runtime, 1, Config.FIXED_DT)
 
     assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
@@ -584,8 +586,8 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(3, count_kill_drops(host))
     for _, drop in pairs(host:get_world_drops()) do
       if drop.source == "kill" then
-        assert.is_near(2.5, drop.originX, 1e-9)
-        assert.is_near(-0.25, drop.originZ, 1e-9)
+        assert.is_near(2.0, drop.originX, 1e-9)
+        assert.is_near(29.75, drop.originZ, 1e-9)
       end
     end
 

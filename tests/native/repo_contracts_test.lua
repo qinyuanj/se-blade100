@@ -223,6 +223,7 @@ describe("repo mechanical contracts", function()
       "common/kernel/api.lua",
       "common/kernel/config.lua",
       "common/kernel/geometry.lua",
+      "common/kernel/spatial_topology.lua",
       "common/kernel/stats.lua",
     }
     local expectedProtocolFiles = {
@@ -429,7 +430,7 @@ describe("repo mechanical contracts", function()
       disabled[st] = true
     end
     assert.is_true(disabled.EggyLiftStart)
-    assert.is_true(disabled.Climbing)
+    assert.is_nil(disabled.Climbing)
     assert.is_true(disabled.EggyRush)
     assert.is_nil(disabled.EggyRoll)
     assert.is_nil(disabled.Jumping)
@@ -438,12 +439,12 @@ describe("repo mechanical contracts", function()
     assert.are.equal(2, Config.MAX_PERM_STEPS)
     assert.are.equal(12, Config.MAX_RESPAWN_CHARMS)
     assert.are.equal(15.0, Config.MAX_INVULNERABLE_DURATION)
-    assert.are.equal(10, Config.SKILL_MAX_LEVEL)
-    assert.are.equal(10, Config.MAX_LEVEL)
-    assert.are.equal(10, Config.MAX_BLADE_COUNT)
-    assert.is_true(2.0 * (Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH) < Config.GRID_CELL_SIZE)
+    assert.are.equal(11, Config.SKILL_MAX_LEVEL)
+    assert.are.equal(11, Config.MAX_LEVEL)
+    assert.are.equal(11, Config.MAX_BLADE_COUNT)
+    assert.is_true(2.0 * (Config.BODY_RADIUS * Config.RED_NAME_SCALE + Config.MAX_BLADE_LENGTH) < Config.GRID_CELL_SIZE)
     assert.are.equal(160, Config.MAX_WORLD_DROPS)
-    assert.are.equal(330, Config.ICE_TARGET_MAX)
+    assert.are.equal(180, Config.ICE_TARGET_MAX)
   end)
 
   it("工程配置契约：eggy.json / policy.edn / uml-quality.json / .busted / .gitignore 保持自洽", function()

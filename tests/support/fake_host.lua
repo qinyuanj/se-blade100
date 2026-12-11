@@ -73,11 +73,11 @@ function FakeHost.new(opts)
       }
       characters[userId] = char
     end
-    char.controller.climbEnabled = false
+    char.controller.climbEnabled = true
     char.controller.liftedEnabled = false
     char.controller.states = {
       EggyLiftStart = false,
-      Climbing = false,
+      Climbing = true,
       EggyRush = false,
       EggyRoll = true,
       Jumping = true,

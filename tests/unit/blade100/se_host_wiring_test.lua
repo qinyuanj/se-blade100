@@ -253,10 +253,10 @@ describe("se_host SE 引擎适配连线", function()
     assert.are.equal(1, driver.get_close_count())
 
     local p1, char1 = driver.add_player("u1", "P1")
-    assert.is_false(char1.Controller.ClimbEnabled)
+    assert.is_true(char1.Controller.ClimbEnabled)
     assert.is_false(char1.Controller.LiftedEnabled)
     assert.is_false(char1.Controller.stateEnabled.EggyLiftStart)
-    assert.is_false(char1.Controller.stateEnabled.Climbing)
+    assert.is_true(char1.Controller.stateEnabled.Climbing)
     assert.is_false(char1.Controller.stateEnabled.EggyRush)
     assert.is_true(char1.Controller.stateEnabled.EggyRoll)
     assert.is_true(char1.Controller.stateEnabled.Jumping)
@@ -274,8 +274,8 @@ describe("se_host SE 引擎适配连线", function()
     p1State.invulnerableEnd = started.host.now() + 5.0
     started.runtime:_sync_player(p1State, started.host.now())
     assert.are.equal(100, char1.Controller.Health)
-    assert.are.equal(3, char1.attrs.B_Count)
-    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.are.equal(2, char1.attrs.B_Count)
+    assert.are.equal(3, char1.attrs.B_Mask)
     assert.is_true(char1.pos.x >= -185 and char1.pos.x <= 185)
     assert.is_true(char1.fresnelHistory[#char1.fresnelHistory].intensity > 0)
 
@@ -336,7 +336,7 @@ describe("se_host SE 引擎适配连线", function()
         error("unexpected unitType: " .. tostring(u.unitType))
       end
     end
-    assert.are.equal(39, #renderUnits)
+    assert.are.equal(23, #renderUnits)
     assert.is_true(sawNormal and rareCount > 0)
     if Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
       assert.are.equal(rareCount, #effectUnits)

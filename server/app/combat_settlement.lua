@@ -1,6 +1,7 @@
 local Kernel = require("common.kernel.api")
 local Config = Kernel.Config
 local Geometry = Kernel.Geometry
+local SpatialTopology = Kernel.SpatialTopology
 local Stats = Kernel.Stats
 local Protocol = require("common.protocol.api").Protocol
 local StateMatrix = require("server.core.api").StateMatrix
@@ -168,6 +169,9 @@ local function resolve_drop_ground_y(ctx, x, y, z)
       return hit.y
     end
   end
+  if y ~= nil and y >= (SpatialTopology.L1_Y - 0.5) then
+    return SpatialTopology.get_floor_y(y)
+  end
   return Config.DROP_GROUND_FALLBACK_Y
 end
 
@@ -328,7 +332,7 @@ end
 function CombatSettlement.grant_leader_bounty(ctx, killer, victim, now, fxEvents)
   killer.health = killer.stats.maxHealth
   local upgradeType = ctx.leaderboardStore:roll_bounty_upgrade(ctx.host.rand)
-  local outcome = CombatSettlement.apply_upgrade_and_sync(ctx, killer, upgradeType, now)
+  local outcome = CombatSettlement.apply_upgrade_and_sync(ctx, killer, upgradeType, now, { refillAllBlades = true })
 
   if fxEvents then
     local rewardId = Protocol.UPGRADE_ID_BY_TYPE[upgradeType] or "blade_level"

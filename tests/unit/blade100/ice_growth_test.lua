@@ -6,14 +6,14 @@ local Spawner = require("server.combat_arena.spawner")
 local Runtime = require("server.app.api").Runtime
 
 describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
-  it("在线人数为 10/20/50/100 时动态冰封目标数精确为 114/138/210/330 且受 [110, 330] 钳制", function()
-    assert.are.equal(110, Spawner.target_ice_count(0))
-    assert.are.equal(110, Spawner.target_ice_count(5))
-    assert.are.equal(114, Spawner.target_ice_count(10))
-    assert.are.equal(138, Spawner.target_ice_count(20))
-    assert.are.equal(210, Spawner.target_ice_count(50))
-    assert.are.equal(330, Spawner.target_ice_count(100))
-    assert.are.equal(330, Spawner.target_ice_count(110))
+  it("200m 缩图后在线人数为 10/20/50/100 时动态冰封目标数精确为 68/82/124/180 且受 [64, 180] 钳制", function()
+    assert.are.equal(64, Spawner.target_ice_count(0))
+    assert.are.equal(64, Spawner.target_ice_count(5))
+    assert.are.equal(68, Spawner.target_ice_count(10))
+    assert.are.equal(82, Spawner.target_ice_count(20))
+    assert.are.equal(124, Spawner.target_ice_count(50))
+    assert.are.equal(180, Spawner.target_ice_count(100))
+    assert.are.equal(180, Spawner.target_ice_count(110))
   end)
 
   it("补刷节流单次最多补充缺口的 35%（向上取整）且至少 2 个", function()
@@ -53,10 +53,10 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
     assert.is_true((rareCounts.Flashbang or 0) > 0)
   end)
 
-  it("Runtime 目标数随 10/20/50/100 在线人数精确切换为 114/138/210/330", function()
+  it("Runtime 目标数随 10/20/50/100 在线人数精确切换为 68/82/124/180", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 77 })
     local rt = Runtime.new(host)
-    local checkpoints = { [10] = 114, [20] = 138, [50] = 210, [100] = 330 }
+    local checkpoints = { [10] = 68, [20] = 82, [50] = 124, [100] = 180 }
     for i = 1, 100 do
       rt:on_player_join("u" .. i, "U" .. i)
       if checkpoints[i] then
@@ -82,14 +82,14 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     for i = 1, 10 do
       rt:on_player_join("p" .. i, "P" .. i)
     end
-    assert.are.equal(114, rt:get_ice_target_count())
+    assert.are.equal(68, rt:get_ice_target_count())
 
     host:tick_frames(rt, 59, 1 / 30)
     assert.are.equal(0, count_map(host:get_ice_blocks()))
 
     host:tick_frames(rt, 1, 1 / 30)
     local blocks = host:get_ice_blocks()
-    assert.are.equal(40, count_map(blocks))
+    assert.are.equal(24, count_map(blocks))
 
     local list = {}
     for _, b in pairs(blocks) do
@@ -106,24 +106,28 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
         assert.are.equal(80, b.maxHp)
       end
       for i = 1, 10 do
-        local px, _, pz = host.get_player_position("p" .. i)
-        assert.is_true(Geometry.xz_distance(b.x, b.z, px, pz) >= 8.0 - 1e-9)
+        local px, py, pz = host.get_player_position("p" .. i)
+        if Geometry.height_diff_ok(b.y, py) then
+          assert.is_true(Geometry.xz_distance(b.x, b.z, px, pz) >= 8.0 - 1e-9)
+        end
       end
     end
     for i = 1, #list do
       for j = i + 1, #list do
-        assert.is_true(Geometry.xz_distance(list[i].x, list[i].z, list[j].x, list[j].z) >= 4.5 - 1e-9)
+        if Geometry.height_diff_ok(list[i].y, list[j].y) then
+          assert.is_true(Geometry.xz_distance(list[i].x, list[i].z, list[j].x, list[j].z) >= 4.5 - 1e-9)
+        end
       end
     end
 
     for i = 11, 50 do
       rt:on_player_join("p" .. i, "P" .. i)
     end
-    assert.are.equal(210, rt:get_ice_target_count())
+    assert.are.equal(124, rt:get_ice_target_count())
     for _ = 1, 20 do
       host:tick_frames(rt, 60, 1 / 30)
     end
-    assert.are.equal(210, count_map(host:get_ice_blocks()))
+    assert.are.equal(124, count_map(host:get_ice_blocks()))
 
     local normalCnt, rareCnt = 0, 0
     for _, b in pairs(host:get_ice_blocks()) do
@@ -138,23 +142,14 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
   end)
 
   it("所有候选刷新点被贴脸占据时跳过本次刷新而不会重叠或死循环", function()
-    local host = FakeHost.new({
-      start_time = 0.0,
-      rand_seq = {},
-      seed = 1,
-    })
-    local rt = Runtime.new(host)
-    rt:on_player_join("p1", "Alice")
-    host:set_player_position("p1", 0.0, 2.0, 0.0)
-
-    local seq = {}
-    for _ = 1, 5000 do
-      seq[#seq + 1] = 0.5
+    local alive = {
+      { x = -85.0, y = 0.0, z = 0.0 },
+    }
+    local function constant_rand()
+      return 0.5
     end
-    host:set_rand_seq(seq)
-    host:tick_frames(rt, 60, 1 / 30)
-
-    assert.are.equal(0, count_map(host:get_ice_blocks()))
+    local ix = Spawner.pick_ice_position({}, alive, constant_rand)
+    assert.is_nil(ix)
   end)
 end)
 
@@ -210,16 +205,16 @@ describe("blade100 swept blade vs ice block & cooldown (R-020)", function()
     host:set_player_position("p1", normalIce.x - 2.0, normalIce.y, normalIce.z)
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(20, host:get_ice_blocks()[normalIce.id].hp)
-    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.are.equal(3, char1.attrs.B_Mask)
     local p1 = rt:get_player("p1")
-    assert.same({ 10, 10, 10 }, p1.blades)
+    assert.same({ 10, 10 }, p1.blades)
 
     host:tick_frames(rt, 5, 1 / 30)
     assert.are.equal(20, host:get_ice_blocks()[normalIce.id].hp)
 
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(10, host:get_ice_blocks()[normalIce.id].hp)
-    assert.same({ 10, 10, 10 }, p1.blades)
+    assert.same({ 10, 10 }, p1.blades)
   end)
 end)
 
@@ -399,20 +394,20 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
       stats = Stats.compute({ lv = 2 }, nil, false),
       health = 70,
-      blades = { 5, 0, 12 },
+      blades = { 5, 0 },
       invulnerableEnd = 0.0,
       stunEnd = 0.0,
       slowEnd = 10.0,
       heldItem = "",
       reforgeEnd = 5.0,
     }
-    for _ = 1, 7 do
+    for _ = 1, 8 do
       local out = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.BLADE_LEVEL, 1.0)
       assert.is_false(out.overflow)
     end
-    assert.are.equal(10, player.stats.bladeLevel)
-    assert.are.equal(100, player.stats.bladeMaxDur)
-    assert.same({ 100, 100, 100 }, player.blades)
+    assert.are.equal(11, player.stats.bladeLevel)
+    assert.are.equal(110, player.stats.bladeMaxDur)
+    assert.same({ 110, 110 }, player.blades)
     assert.are.equal(0.0, player.reforgeEnd)
 
     player.blades[2] = 0
@@ -421,42 +416,42 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_true(overLv.atMax)
     assert.are.equal(20, overLv.healAmount)
     assert.are.equal(90, player.health)
-    assert.same({ 100, 100, 100 }, player.blades)
+    assert.same({ 110, 110 }, player.blades)
 
     local hpOut = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.MAX_HEALTH, 1.0)
     assert.is_false(hpOut.overflow)
-    assert.are.equal(130, player.stats.maxHealth)
-    assert.are.equal(120, player.health)
+    assert.are.equal(200, player.stats.maxHealth)
+    assert.are.equal(190, player.health)
 
     for _ = 1, 9 do
       local mvOut = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.WALK_SPEED, 1.0)
       assert.is_false(mvOut.overflow)
     end
-    assert.is_near(5.7, player.stats.walkSpeed, 1e-9)
+    assert.is_near(8.4, player.stats.walkSpeed, 1e-9)
     player.health = 50
     local overMv = Stats.apply_upgrade(player, Config.UPGRADE_TYPE.WALK_SPEED, 1.0)
     assert.is_true(overMv.overflow)
     assert.is_true(overMv.atMax)
-    assert.are.equal(26, overMv.healAmount)
-    assert.are.equal(76, player.health)
+    assert.are.equal(40, overMv.healAmount)
+    assert.are.equal(90, player.health)
 
     local maxed = {
       permStats = { lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 },
-      runStats = { lv = 7, cnt = 5, spd = 7, len = 7, move = 7, hp = 7 },
-      stats = Stats.compute({ lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 }, { lv = 7, cnt = 5, spd = 7, len = 7, move = 7, hp = 7 }, false),
+      runStats = { lv = 8, cnt = 7, spd = 7, len = 7, move = 7, hp = 7 },
+      stats = Stats.compute({ lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 }, { lv = 8, cnt = 7, spd = 7, len = 7, move = 7, hp = 7 }, false),
       health = 100,
-      blades = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+      blades = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
       invulnerableEnd = 0.0,
       stunEnd = 0.0,
       slowEnd = 0.0,
       heldItem = "",
       reforgeEnd = 0.0,
     }
-    assert.are.equal(400, maxed.stats.maxHealth)
-    assert.are.equal(10, maxed.stats.bladeCount)
-    assert.are.equal(270, maxed.stats.bladeSpeedDeg)
-    assert.is_near(7.5, maxed.stats.bladeLength, 1e-9)
-    assert.is_near(11.4, maxed.stats.walkSpeed, 1e-9)
+    assert.are.equal(1000, maxed.stats.maxHealth)
+    assert.are.equal(11, maxed.stats.bladeCount)
+    assert.are.equal(330, maxed.stats.bladeSpeedDeg)
+    assert.is_near(11.0, maxed.stats.bladeLength, 1e-9)
+    assert.is_near(16.8, maxed.stats.walkSpeed, 1e-9)
 
     for uType = 1, 6 do
       maxed.health = 100
@@ -464,13 +459,13 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       local ov = Stats.apply_upgrade(maxed, uType, 1.0)
       assert.is_true(ov.overflow)
       assert.is_true(ov.atMax)
-      assert.are.equal(80, ov.healAmount)
-      assert.are.equal(180, maxed.health)
-      assert.are.equal(100, maxed.blades[1])
+      assert.are.equal(200, ov.healAmount)
+      assert.are.equal(300, maxed.health)
+      assert.are.equal(110, maxed.blades[1])
     end
   end)
 
-  it("端到端破冰升满属性、变转速零跳变、满血吃回血道具修满全刀、溢出回血与无敌净化", function()
+  it("端到端破冰升满属性、变转速零跳变、满血吃回血强化单把回刀、溢出回血与无敌净化", function()
     local host, rt, normalList = setup_arena_with_ice("normal")
     assert.is_true(#normalList >= 12)
 
@@ -488,7 +483,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_not_nil(spdDrop)
     host:set_player_position("p1", spdDrop.x, spdDrop.y or normalList[1].y, spdDrop.z)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(90, p1.stats.bladeSpeedDeg)
+    assert.are.equal(60, p1.stats.bladeSpeedDeg)
     host:tick_frames(rt, 13, 1 / 30)
     local oldAnchor = {
       anchorTime = p1.anchor.anchorTime,
@@ -498,53 +493,55 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     host:tick_frames(rt, 1, 1 / 30)
     local expectedTheta = Geometry.base_angle(oldAnchor, host.now())
     local afterTheta = Geometry.base_angle(p1.anchor, host.now())
-    assert.are.equal(110, p1.stats.bladeSpeedDeg)
+    assert.are.equal(90, p1.stats.bladeSpeedDeg)
     assert.is_true(Geometry.angle_diff(expectedTheta, afterTheta) < 1e-6)
-    assert.is_near(math.rad(110), char1.attrs.B_Omega, 1e-9)
+    assert.is_near(math.rad(90), char1.attrs.B_Omega, 1e-9)
 
     p1.blades[2] = 0
     break_ice_with_roll(host, rt, "p1", normalList[2], 1.5 / 9.0)
-    assert.are.equal(4, char1.attrs.B_Count)
-    assert.are.equal(15, char1.attrs.B_Mask)
-    assert.same({ 10, 10, 10, 10 }, p1.blades)
+    assert.are.equal(3, char1.attrs.B_Count)
+    assert.are.equal(5, char1.attrs.B_Mask)
+    assert.same({ 10, 0, 10 }, p1.blades)
 
     p1.health = 60
     break_ice_with_roll(host, rt, "p1", normalList[3], 3.5 / 9.0)
-    assert.is_near(3.5, char1.attrs.B_Len, 1e-9)
+    assert.is_near(3.0, char1.attrs.B_Len, 1e-9)
+    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.same({ 10, 10, 10 }, p1.blades)
     break_ice_with_roll(host, rt, "p1", normalList[4], 5.5 / 9.0)
-    assert.are.equal(130, char1.controller.maxHealth)
-    assert.are.equal(90, char1.controller.health)
+    assert.are.equal(200, char1.controller.maxHealth)
+    assert.are.equal(160, char1.controller.health)
 
-    p1.health = 130
+    p1.health = 200
     p1.blades[1] = 3
     p1.blades[3] = 0
     rt:_sync_player(p1, host.now())
-    assert.are.equal(11, char1.attrs.B_Mask)
+    assert.are.equal(3, char1.attrs.B_Mask)
     break_ice_with_roll(host, rt, "p1", normalList[5], 6.5 / 9.0)
     assert.is_nil(host:get_ice_blocks()[normalList[5].id])
-    assert.are.equal(15, char1.attrs.B_Mask)
-    assert.same({ 10, 10, 10, 10 }, p1.blades)
+    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.same({ 3, 10, 10 }, p1.blades)
 
-    p1.blades[4] = 0
+    p1.blades[3] = 0
     rt:_sync_player(p1, host.now())
     break_ice_with_roll(host, rt, "p1", normalList[6], 7.5 / 9.0)
     assert.are.equal("Teleport", char1.attrs.B_HeldItem)
-    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.are.equal(3, char1.attrs.B_Mask)
 
     break_ice_with_roll(host, rt, "p1", normalList[7], 8.5 / 9.0)
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
-    assert.are.equal(7, char1.attrs.B_Mask)
+    assert.are.equal(3, char1.attrs.B_Mask)
 
-    for _ = 1, 9 do
+    for _ = 1, 10 do
       Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
-    assert.are.equal(10, p1.stats.bladeLevel)
+    assert.are.equal(11, p1.stats.bladeLevel)
     p1.health = 80
-    p1.blades[4] = 0
+    p1.blades[3] = 0
     rt:_sync_player(p1, host.now())
     break_ice_with_roll(host, rt, "p1", normalList[8], 0.05)
-    assert.are.equal(10, char1.attrs.B_Level)
-    assert.are.equal(15, char1.attrs.B_Mask)
+    assert.are.equal(11, char1.attrs.B_Level)
+    assert.are.equal(7, char1.attrs.B_Mask)
     assert.are.equal(110, char1.controller.health)
 
     local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
@@ -575,6 +572,9 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     local char1 = host:get_character("p1")
 
     host:tick_frames(rt, 30, 1 / 30)
+    for _ = 1, 3 do
+      Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    end
     p1.stunEnd = host.now() + 3.0
     p1.slowEnd = host.now() + 10.0
     p1.stats = Stats.compute(p1.permStats, p1.runStats, true)
@@ -594,6 +594,100 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     local remain2 = char1.attrs.B_InvulnerableEnd - host.now()
     assert.is_near(15.0, remain2, 0.25)
     assert.is_true(remain2 <= 15.0 + 1e-9)
+  end)
+
+  it("v1.1 单把回刀规则：多把碎刀拾取强化/护盾仅修 1 把、受损刀修最残 1 把、刀数上限不修满旧碎刀、全碎拾取取消重铸", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 6501 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("p1", "Alice")
+    local p1 = rt:get_player("p1")
+    local char1 = host:get_character("p1")
+
+    -- 1. 多把碎刀状态下拾取普通属性强化与护盾：每次仅恢复 1 把刀至满耐久，其余碎刀保持碎裂
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    assert.are.equal(4, p1.stats.bladeCount)
+    p1.blades = { 10, 0, 0, 0 }
+    rt:_sync_player(p1, host.now())
+
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
+    assert.same({ 10, 10, 0, 0 }, p1.blades)
+
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.SHIELD, host.now())
+    assert.same({ 10, 10, 10, 0 }, p1.blades)
+
+    -- 刀具等级强化：未碎的刀同步加攻防上限增量，且仅额外修复 1 把碎刀，不会借机修满多把碎刀
+    p1.blades = { 10, 0, 0, 0 }
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    assert.are.equal(20, p1.stats.bladeMaxDur)
+    assert.same({ 20, 20, 0, 0 }, p1.blades)
+
+    -- 无碎刀、存在多把受损刀时，仅修复耐久最低的 1 把受损刀至满耐久
+    p1.blades = { 20, 6, 14, 20 }
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
+    assert.same({ 20, 20, 14, 20 }, p1.blades)
+
+    -- 2. 存在碎刀时拾取刀数上限强化（未封顶）：新增刀位以满耐久加入，其余碎刀保持碎裂
+    p1.blades = { 20, 0, 0, 0 }
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    assert.are.equal(5, p1.stats.bladeCount)
+    assert.same({ 20, 0, 0, 0, 20 }, p1.blades)
+
+    -- 全碎重铸中拾取未封顶刀数上限强化：新增刀位满耐久加入、恢复 1 把刀并取消重铸
+    p1.blades = { 0, 0, 0, 0, 0 }
+    p1.reforgeEnd = host.now() + Config.REFORGE_DURATION
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    assert.are.equal(6, p1.stats.bladeCount)
+    assert.same({ 0, 0, 0, 0, 0, 20 }, p1.blades)
+    assert.are.equal(0.0, p1.reforgeEnd)
+
+    -- 刀数上限已封顶（溢出）：触发单把回刀而非全修
+    for _ = 1, Config.MAX_BLADE_COUNT do
+      Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    end
+    assert.are.equal(Config.MAX_BLADE_COUNT, p1.stats.bladeCount)
+    for i = 1, Config.MAX_BLADE_COUNT do
+      p1.blades[i] = (i == 1) and 20 or 0
+    end
+    local countOverflow = Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    assert.is_true(countOverflow.overflow)
+    assert.are.equal(2, Stats.count_alive_blades(p1))
+    assert.are.equal(20, p1.blades[1])
+    assert.are.equal(20, p1.blades[2])
+    assert.are.equal(0, p1.blades[3])
+
+    -- 3. 全碎重铸倒计时状态下拾取任意强化（经世界掉落物端到端拾取）：立即恢复 1 把满耐久刀并取消重铸，后续不再二次触发重铸
+    host:set_player_position("p1", 0.0, 2.0, 45.0)
+    for i = 1, p1.stats.bladeCount do
+      p1.blades[i] = 0
+    end
+    p1.reforgeEnd = host.now() + Config.REFORGE_DURATION
+    assert.are.equal(0, Stats.count_alive_blades(p1))
+    assert.is_true(p1.reforgeEnd > host.now())
+
+    local gmRes = rt:on_gm_command("p1", { action = "spawn_loot_drop" }, true)
+    assert.is_true(gmRes and gmRes.ok)
+    local _, spawnedDrop = next(host:get_world_drops())
+    assert.is_not_nil(spawnedDrop)
+    host:set_player_position("p1", spawnedDrop.x, spawnedDrop.y, spawnedDrop.z)
+
+    host:tick_frames(rt, 1, 1 / 30)
+    assert.are.equal(1, Stats.count_alive_blades(p1))
+    assert.are.equal(1, char1.attrs.B_Mask)
+    assert.are.equal(0.0, p1.reforgeEnd)
+    assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
+
+    -- 推进超过 3.0s，确认不会二次触发重铸
+    local fxBefore = #host:get_fx_batches()
+    host:tick_frames(rt, 105, 1 / 30)
+    assert.are.equal(1, Stats.count_alive_blades(p1))
+    assert.are.equal(0.0, p1.reforgeEnd)
+    local batches = host:get_fx_batches()
+    for b = fxBefore + 1, #batches do
+      for _, ev in ipairs(batches[b]) do
+        assert.are_not.equal("blade_reforge", ev.type)
+      end
+    end
   end)
 end)
 

@@ -34,25 +34,25 @@ local SHOP_ITEM_META = {
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_CNT],
   },
   [GOODS_ID.PERM_SPD] = {
-    title   = "永久转速+20°",
+    title   = "永久转速+30°/s",
     permKey = "spd",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_SPD],
   },
   [GOODS_ID.PERM_LEN] = {
-    title   = "永久刀长+0.5m",
+    title   = "永久刀长+1.0m",
     permKey = "len",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LEN],
   },
   [GOODS_ID.PERM_MOVE] = {
-    title   = "永久移速+10%",
+    title   = "永久移速+20%",
     permKey = "move",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_MOVE],
   },
   [GOODS_ID.PERM_HP] = {
-    title   = "永久血量+30",
+    title   = "永久生命+100%",
     permKey = "hp",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_HP],
@@ -124,8 +124,8 @@ local function format_combined_vs_cap(permKey, itemCurrent, runSteps, hudStats)
     return string.format("总计 %.1fm / 上限 %.1fm", eff, Config.MAX_BLADE_LENGTH)
   end
   if permKey == "move" then
-    local maxPct = to_int((Config.MAX_WALK_SPEED_BONUS or 1.2) * 100)
-    local stepPct = to_int((Config.STEP_WALK_SPEED_PCT or 0.15) * 100)
+    local maxPct = to_int((Config.MAX_WALK_SPEED_BONUS or 1.80) * 100)
+    local stepPct = to_int((Config.STEP_WALK_SPEED_PCT or 0.20) * 100)
     local pct = math.min(maxPct, (curInt + runInt) * stepPct)
     local isSlowed = (hud.isSlowed == true) or ((tonumber(hud.slowRemain) or 0) > 0)
     if hud.walkSpeed and hud.walkSpeed > 0 and not isSlowed then
@@ -134,8 +134,8 @@ local function format_combined_vs_cap(permKey, itemCurrent, runSteps, hudStats)
     return string.format("总计 +%d%% / 上限 +%d%%", to_int(pct), maxPct)
   end
   if permKey == "hp" then
-    local maxPct = to_int((Config.MAX_HEALTH_BONUS or 3.0) * 100)
-    local stepPct = to_int((Config.STEP_MAX_HEALTH_PCT or 0.30) * 100)
+    local maxPct = to_int((Config.MAX_HEALTH_BONUS or 9.00) * 100)
+    local stepPct = to_int((Config.STEP_MAX_HEALTH_PCT or 1.00) * 100)
     local pct = math.min(maxPct, (curInt + runInt) * stepPct)
     if hud.maxHealth and hud.maxHealth > 0 then
       pct = math.min(maxPct, math.max(0, math.floor(((hud.maxHealth / Config.BASE_MAX_HEALTH) - 1.0) * 100 + 0.5)))

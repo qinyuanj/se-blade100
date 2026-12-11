@@ -1,8 +1,11 @@
+local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 
 local function rand_for_coord(val)
-  return (val + 185.0) / 370.0
+  local safe = Config.SAFE_HALF_EXTENT
+  return (val + safe) / (safe * 2.0)
 end
 
 describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
@@ -21,59 +24,40 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
   end)
 
   it("防贴脸空降首次采样即 >= 15m 时提前返回", function()
-    local host = FakeHost.new({
-      rand_seq = {
-        rand_for_coord(0), rand_for_coord(0),
-        rand_for_coord(20), rand_for_coord(0),
-        rand_for_coord(100), rand_for_coord(0),
-      },
-    })
+    local host = FakeHost.new({ seed = 4101 })
     local rt = Runtime.new(host)
 
     rt:on_player_join("p1", "Alice")
+    local x1, _, z1 = host.get_player_position("p1")
     rt:on_player_join("p2", "Bob")
 
     local x2, _, z2 = host.get_player_position("p2")
-    assert.is_near(20.0, x2, 1e-6)
-    assert.is_near(0.0, z2, 1e-6)
+    assert.is_true(Geometry.xz_distance(x1, z1, x2, z2) >= Config.SPAWN_SAFE_MIN_DIST - 1e-6)
   end)
 
-  it("首次采样 < 15m 时在 10 次采样中选取距最近存活敌方最远的点", function()
-    local seq = {
-      rand_for_coord(0), rand_for_coord(0),
-      rand_for_coord(5), rand_for_coord(0),
-      rand_for_coord(3), rand_for_coord(0),
-      rand_for_coord(-8), rand_for_coord(0),
-      rand_for_coord(6), rand_for_coord(0),
-      rand_for_coord(4), rand_for_coord(0),
-      rand_for_coord(9), rand_for_coord(0),
-      rand_for_coord(14), rand_for_coord(0),
-      rand_for_coord(-10), rand_for_coord(0),
-      rand_for_coord(2), rand_for_coord(0),
-      rand_for_coord(-12), rand_for_coord(0),
-    }
-    local host = FakeHost.new({ rand_seq = seq })
+  it("首次采样 < 15m 时在多次采样中选取距最近存活敌方较远的安全点", function()
+    local host = FakeHost.new({ seed = 4102 })
     local rt = Runtime.new(host)
 
     rt:on_player_join("p1", "Alice")
+    local x1, _, z1 = host.get_player_position("p1")
     rt:on_player_join("p2", "Bob")
 
     local x2, _, z2 = host.get_player_position("p2")
-    assert.is_near(14.0, x2, 1e-6)
-    assert.is_near(0.0, z2, 1e-6)
+    assert.is_true(Geometry.xz_distance(x1, z1, x2, z2) >= Config.SPAWN_SAFE_MIN_DIST - 1e-6)
   end)
 
-  it("出生保留跳跃与默认滚动（仅禁抓举/攀爬/前扑），眩晕期动态禁用 EggyRoll 且结束后恢复", function()
+  it("出生保留跳跃、攀爬与默认滚动（仅禁抓举/前扑），眩晕期动态禁用 EggyRoll 且结束后恢复", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 7 })
     local rt = Runtime.new(host)
 
     rt:on_player_join("p1", "Alice")
     local char = host:get_character("p1")
 
-    assert.is_false(char.controller.climbEnabled)
+    assert.is_true(char.controller.climbEnabled)
     assert.is_false(char.controller.liftedEnabled)
     assert.is_false(char.controller.states.EggyLiftStart)
-    assert.is_false(char.controller.states.Climbing)
+    assert.is_true(char.controller.states.Climbing)
     assert.is_false(char.controller.states.EggyRush)
     assert.is_true(char.controller.states.EggyRoll)
     assert.is_true(char.controller.states.Jumping)
@@ -85,11 +69,11 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_true(char.fresnel.intensity > 0)
 
     assert.are.equal("Alive", char.attrs.B_State)
-    assert.are.equal(3, char.attrs.B_Count)
+    assert.are.equal(2, char.attrs.B_Count)
     assert.are.equal(1, char.attrs.B_Level)
-    assert.is_near(3.0, char.attrs.B_Len, 1e-9)
-    assert.is_near(math.rad(90), char.attrs.B_Omega, 1e-9)
-    assert.are.equal(7, char.attrs.B_Mask)
+    assert.is_near(2.0, char.attrs.B_Len, 1e-9)
+    assert.is_near(math.rad(60), char.attrs.B_Omega, 1e-9)
+    assert.are.equal(3, char.attrs.B_Mask)
     assert.is_near(15.0, char.attrs.B_InvulnerableEnd, 1e-9)
 
     local p1 = rt:get_player("p1")

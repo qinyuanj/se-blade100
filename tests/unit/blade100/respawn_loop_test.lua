@@ -8,7 +8,8 @@ local HudController = require("client.hud.api").HudController
 local ClientInit = require("client.app.api").Bootstrap
 
 local function rand_for_coord(val)
-  return (val + 185.0) / 370.0
+  local safe = Config.SAFE_HALF_EXTENT
+  return (val + safe) / (safe * 2.0)
 end
 
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
@@ -292,8 +293,8 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
 
     assert.are.equal(2, hero.stats.bladeLevel)
     assert.are.equal(20, hero.stats.bladeMaxDur)
-    assert.are.equal(130, hero.stats.maxHealth)
-    assert.are.equal(130, hero.health)
+    assert.are.equal(200, hero.stats.maxHealth)
+    assert.are.equal(200, hero.health)
 
     for _ = 1, 9 do
       Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
@@ -306,7 +307,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.POTION)
     assert.are.equal(4, hero.stats.bladeLevel)
-    assert.are.equal(4, hero.stats.bladeCount)
+    assert.are.equal(3, hero.stats.bladeCount)
 
     kill_by_pvp(host, rt, "killer", "hero")
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
@@ -342,17 +343,17 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.same({ lv = 1, cnt = 0, spd = 0, len = 0, move = 0, hp = 1 }, hero.permStats)
     assert.are.equal(2, hero.stats.bladeLevel)
     assert.are.equal(20, hero.stats.bladeMaxDur)
-    assert.are.equal(3, hero.stats.bladeCount)
-    assert.are.equal(130, hero.stats.maxHealth)
-    assert.are.equal(130, hero.health)
-    assert.same({ 20, 20, 20 }, hero.blades)
+    assert.are.equal(2, hero.stats.bladeCount)
+    assert.are.equal(200, hero.stats.maxHealth)
+    assert.are.equal(200, hero.health)
+    assert.same({ 20, 20 }, hero.blades)
     assert.are.equal(0.0, hero.reforgeEnd)
 
     local hx, _, hz = host.get_player_position("hero")
-    assert.is_near(50.0, hx, 1e-6)
-    assert.is_near(0.0, hz, 1e-6)
+    local kx, _, kz = host.get_player_position("killer")
+    assert.is_true(Geometry.xz_distance(hx, hz, kx, kz) >= Config.SPAWN_SAFE_MIN_DIST - 1e-6)
     assert.are.equal("Alive", charH.attrs.B_State)
-    assert.are.equal(7, charH.attrs.B_Mask)
+    assert.are.equal(3, charH.attrs.B_Mask)
     assert.are.equal("", charH.attrs.B_HeldItem)
     assert.is_near(respawnNow + 5.0, charH.attrs.B_InvulnerableEnd, 1e-6)
     assert.is_true(charH.visible)
@@ -362,7 +363,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
 
     assert.is_false(hud:get_respawn_state().visible)
     assert.are.equal("Alive", hud:get_hud_state().state)
-    assert.are.equal(130, hud:get_hud_state().health)
+    assert.are.equal(200, hud:get_hud_state().health)
     assert.are.equal(1, hud:get_hud_state().respawnCount)
     local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
     local sawRespawnFx = false
@@ -529,10 +530,10 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal(Config.RESPAWN_MODE.KEEP, keepRes.mode)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
     assert.are.equal(3, hero.stats.bladeLevel)
-    assert.are.equal(4, hero.stats.bladeCount)
-    assert.are.equal(130, hero.stats.maxHealth)
-    assert.are.equal(130, hero.health)
-    assert.same({ 30, 30, 30, 30 }, hero.blades)
+    assert.are.equal(3, hero.stats.bladeCount)
+    assert.are.equal(200, hero.stats.maxHealth)
+    assert.are.equal(200, hero.health)
+    assert.same({ 30, 30, 30 }, hero.blades)
     assert.are.equal("Flashbang", hero.heldItem)
     assert.is_near(host.now() + 5.0, hero.invulnerableEnd, 1e-6)
   end)
@@ -655,8 +656,8 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
       heartbeat:Fire(1 / 30)
     end
     local ang = Geometry.base_angle(pK.anchor, serverTime + 1 / 60)
-    charK.pos = { x = 0, y = 2, z = 0 }
-    charV.pos = { x = 2.0 * math.cos(ang), y = 2, z = 2.0 * math.sin(ang) }
+    charK.pos = { x = 0, y = 2, z = 30 }
+    charV.pos = { x = 2.0 * math.cos(ang), y = 2, z = 30 + 2.0 * math.sin(ang) }
     serverTime = serverTime + 1 / 30
     heartbeat:Fire(1 / 30)
 
@@ -673,7 +674,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
 
     assert.are.equal(Config.PLAYER_STATE.ALIVE, pV.state)
     assert.are.equal("Alive", charV.attrs.B_State)
-    assert.are.equal(7, charV.attrs.B_Mask)
+    assert.are.equal(3, charV.attrs.B_Mask)
     assert.is_true(charV.Visible)
     assert.are.equal(100, charV.Controller.Health)
     assert.is_true(charV.fresnelIntensity > 0)

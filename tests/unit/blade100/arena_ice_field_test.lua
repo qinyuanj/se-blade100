@@ -85,8 +85,10 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
     for _, b in pairs(blocks) do
       list[#list + 1] = b
       for _, p in ipairs(alivePlayers) do
-        local d2 = Geometry.xz_distance_sq(b.x, b.z, p.x, p.z)
-        assert.is_true(d2 >= Config.ICE_MIN_PLAYER_DIST * Config.ICE_MIN_PLAYER_DIST - 1e-6)
+        if Geometry.height_diff_ok(b.y, p.y) then
+          local d2 = Geometry.xz_distance_sq(b.x, b.z, p.x, p.z)
+          assert.is_true(d2 >= Config.ICE_MIN_PLAYER_DIST * Config.ICE_MIN_PLAYER_DIST - 1e-6)
+        end
       end
       local n = SpatialGrid.query_box_raw(iceGrid, b.x, b.z, 1.0, buf)
       local foundInGrid = false
@@ -101,8 +103,10 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
 
     for i = 1, #list do
       for j = i + 1, #list do
-        local d2 = Geometry.xz_distance_sq(list[i].x, list[i].z, list[j].x, list[j].z)
-        assert.is_true(d2 >= Config.ICE_MIN_BLOCK_DIST * Config.ICE_MIN_BLOCK_DIST - 1e-6)
+        if Geometry.height_diff_ok(list[i].y, list[j].y) then
+          local d2 = Geometry.xz_distance_sq(list[i].x, list[i].z, list[j].x, list[j].z)
+          assert.is_true(d2 >= Config.ICE_MIN_BLOCK_DIST * Config.ICE_MIN_BLOCK_DIST - 1e-6)
+        end
       end
     end
   end)

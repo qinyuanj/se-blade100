@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
+local SpatialTopology = require("common.kernel.api").SpatialTopology
 local Stats = require("common.kernel.api").Stats
 
 local StateMatrix = {}
@@ -103,23 +104,106 @@ function StateMatrix.resolve_horizontal_direction(dir, fallbackFx, fallbackFz)
   return 1.0, 0.0
 end
 
+local function raycast_arena_boundary_dist(px, pz, fx, fz, maxDist, halfExtent)
+  local bestDist = nil
+  if fx > 1e-9 then
+    local d = (halfExtent - px) / fx
+    if d >= 0.0 and d <= maxDist and (bestDist == nil or d < bestDist) then
+      bestDist = d
+    end
+  elseif fx < -1e-9 then
+    local d = (-halfExtent - px) / fx
+    if d >= 0.0 and d <= maxDist and (bestDist == nil or d < bestDist) then
+      bestDist = d
+    end
+  end
+  if fz > 1e-9 then
+    local d = (halfExtent - pz) / fz
+    if d >= 0.0 and d <= maxDist and (bestDist == nil or d < bestDist) then
+      bestDist = d
+    end
+  elseif fz < -1e-9 then
+    local d = (-halfExtent - pz) / fz
+    if d >= 0.0 and d <= maxDist and (bestDist == nil or d < bestDist) then
+      bestDist = d
+    end
+  end
+  return bestDist
+end
+
 function StateMatrix.compute_teleport_target(px, py, pz, fx, fz, raycastFn)
   local dist = Config.TELEPORT_DISTANCE
   local backoff = Config.TELEPORT_WALL_BACKOFF
-  local hit = raycastFn and raycastFn(px, py, pz, fx * dist, 0.0, fz * dist) or nil
+  local curY = py or 0.0
+  local bestHitDist = nil
 
-  local travel = dist
-  local blocked = false
+  -- 1. 引擎射线检测（实机路径）
+  local hit = raycastFn and raycastFn(px, curY, pz, fx * dist, 0.0, fz * dist) or nil
   if hit and hit.hit ~= false and (hit.x ~= nil or hit.distance ~= nil) then
     local hitDist = hit.distance
     if type(hitDist) ~= "number" then
       hitDist = ((hit.x or px) - px) * fx + ((hit.z or pz) - pz) * fz
     end
-    travel = math.max(0.0, math.min(dist, hitDist - backoff))
+    if hitDist >= 0.0 and hitDist <= dist then
+      bestHitDist = hitDist
+    end
+  end
+
+  -- 2. 静态障碍 AABB 确定性 2D 线段求交（离线模拟与实机兜底）
+  local obHit, obT = SpatialTopology.raycast_obstacles_2d(
+    px, pz, px + fx * dist, pz + fz * dist, curY, 0.0, false
+  )
+  if obHit and obT ~= nil then
+    local obDist = obT * dist
+    if bestHitDist == nil or obDist < bestHitDist then
+      bestHitDist = obDist
+    end
+  end
+
+  -- 3. 200m 战场边界求交（±ARENA_HALF_EXTENT 退让 backoff）
+  local arenaHalf = SpatialTopology.ARENA_HALF_EXTENT or Config.ARENA_HALF_EXTENT
+  local boundDist = raycast_arena_boundary_dist(px, pz, fx, fz, dist, arenaHalf)
+  if boundDist ~= nil and (bestHitDist == nil or boundDist < bestHitDist) then
+    bestHitDist = boundDist
+  end
+
+  local travel = dist
+  local blocked = false
+  if bestHitDist ~= nil then
+    travel = math.max(0.0, math.min(dist, bestHitDist - backoff))
     blocked = true
   end
 
-  local tx, tz = Geometry.clamp_to_arena(px + fx * travel, pz + fz * travel)
+  local safeLimit = math.max(0.0, arenaHalf - backoff)
+  local rawTx = px + fx * travel
+  local rawTz = pz + fz * travel
+  local tx = math.max(-safeLimit, math.min(safeLimit, rawTx))
+  local tz = math.max(-safeLimit, math.min(safeLimit, rawTz))
+  if math.abs(tx - rawTx) > 1e-9 or math.abs(tz - rawTz) > 1e-9 then
+    blocked = true
+    travel = math.sqrt((tx - px) * (tx - px) + (tz - pz) * (tz - pz))
+  end
+
+  -- 4. 落点兜底：若仍落入静态障碍 AABB 内，沿路径安全回退至未阻塞点
+  if SpatialTopology.is_point_blocked(tx, curY, tz, 0.0) then
+    blocked = true
+    local fallbackTravel = 0.0
+    local fallbackX = math.max(-safeLimit, math.min(safeLimit, px))
+    local fallbackZ = math.max(-safeLimit, math.min(safeLimit, pz))
+    local step = 0.25
+    local d = travel - step
+    while d > 0.0 do
+      local cx = math.max(-safeLimit, math.min(safeLimit, px + fx * d))
+      local cz = math.max(-safeLimit, math.min(safeLimit, pz + fz * d))
+      if not SpatialTopology.is_point_blocked(cx, curY, cz, 0.0) then
+        fallbackX, fallbackZ, fallbackTravel = cx, cz, d
+        break
+      end
+      d = d - step
+    end
+    tx, tz, travel = fallbackX, fallbackZ, fallbackTravel
+  end
+
   return tx, py, tz, blocked, travel
 end
 
@@ -254,7 +338,7 @@ function StateMatrix.step_timers(player, now)
 end
 
 local function apply_aoe_control(caster, context, now, radius, duration, applyFn)
-  local cx, _, cz = context.getPosition(caster.userId)
+  local cx, cy, cz = context.getPosition(caster.userId)
   if cx == nil then
     return {}, {}
   end
@@ -268,13 +352,18 @@ local function apply_aoe_control(caster, context, now, radius, duration, applyFn
   table.sort(ids)
 
   local maxDistSq = radius * radius + 1e-9
+  local maxHeightDiff = (Config.ITEM_AOE_MAX_HEIGHT_DIFF or 3.0) + 1e-9
+  local casterY = cy or 0.0
   local affected = {}
   local immune = {}
   for _, uid in ipairs(ids) do
     local target = context.players[uid]
     if StateMatrix.is_alive(target) then
-      local tx, _, tz = context.getPosition(uid)
-      if tx ~= nil and Geometry.xz_distance_sq(cx, cz, tx, tz) <= maxDistSq then
+      local tx, ty, tz = context.getPosition(uid)
+      if tx ~= nil
+        and math.abs((ty or 0.0) - casterY) <= maxHeightDiff
+        and Geometry.xz_distance_sq(cx, cz, tx, tz) <= maxDistSq
+      then
         local out = applyFn(target, duration, now)
         if out.applied then
           affected[#affected + 1] = uid

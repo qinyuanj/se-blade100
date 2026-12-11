@@ -1,16 +1,18 @@
+local SpatialTopology = require("common.kernel.spatial_topology")
+
 local Config = {}
 
 Config.TICK_RATE = 30
 Config.FIXED_DT = 1 / 30
 Config.MAX_STEPS_PER_FRAME = 2
 
-Config.ARENA_HALF_EXTENT = 200.0
-Config.SAFE_HALF_EXTENT = 185.0
+Config.ARENA_HALF_EXTENT = SpatialTopology.ARENA_HALF_EXTENT
+Config.SAFE_HALF_EXTENT = SpatialTopology.SAFE_HALF_EXTENT
 Config.SPAWN_DEFAULT_Y = 2.0
 Config.SPAWN_SAMPLE_COUNT = 10
 Config.SPAWN_SAFE_MIN_DIST = 15.0
 
-Config.SKILL_MAX_LEVEL = 10
+Config.SKILL_MAX_LEVEL = 11
 Config.BASE_LEVEL = 1
 Config.MAX_LEVEL = Config.SKILL_MAX_LEVEL
 Config.BLADE_BASE_ATTACK = 10
@@ -18,32 +20,32 @@ Config.BLADE_ATTACK_PER_LEVEL = 10
 Config.BASE_BLADE_DUR = Config.BLADE_BASE_ATTACK
 Config.STEP_BLADE_DUR = Config.BLADE_ATTACK_PER_LEVEL
 
-Config.BASE_BLADE_COUNT = 3
+Config.BASE_BLADE_COUNT = 2
 Config.MAX_BLADE_COUNT = Config.SKILL_MAX_LEVEL
 
-Config.BASE_BLADE_SPEED_DEG = 90
-Config.STEP_BLADE_SPEED_DEG = 20
-Config.MAX_BLADE_SPEED_DEG = 270
+Config.BASE_BLADE_SPEED_DEG = 60
+Config.STEP_BLADE_SPEED_DEG = 30
+Config.MAX_BLADE_SPEED_DEG = 330
 
-Config.BASE_BLADE_LENGTH = 3.0
-Config.STEP_BLADE_LENGTH = 0.5
-Config.MAX_BLADE_LENGTH = 7.5
+Config.BASE_BLADE_LENGTH = 2.0
+Config.STEP_BLADE_LENGTH = 1.0
+Config.MAX_BLADE_LENGTH = 11.0
 
 Config.BASE_WALK_SPEED = 6.0
-Config.STEP_WALK_SPEED_PCT = 0.10
-Config.MAX_WALK_SPEED_BONUS = 0.90
+Config.STEP_WALK_SPEED_PCT = 0.20
+Config.MAX_WALK_SPEED_BONUS = 1.80
 Config.SLOW_SPEED_MULTIPLIER = 0.5
 
 Config.BASE_MAX_HEALTH = 100
-Config.STEP_MAX_HEALTH_PCT = 0.30
-Config.MAX_HEALTH_BONUS = 3.00
-Config.MAX_HEALTH_CAP = 400
+Config.STEP_MAX_HEALTH_PCT = 1.00
+Config.MAX_HEALTH_BONUS = 9.00
+Config.MAX_HEALTH_CAP = 1000
 
 Config.BODY_RADIUS = 0.6
 Config.MAX_HEIGHT_DIFF = 2.5
 
-Config.GRID_SIZE = 20
-Config.GRID_CELL_SIZE = 20.0
+Config.GRID_SIZE = 8
+Config.GRID_CELL_SIZE = 25.0
 Config.CLASH_SUBSTEPS = 2
 Config.CLASH_SUBSTEPS_MIN = 2
 Config.CLASH_SUBSTEPS_MAX = 6
@@ -76,8 +78,8 @@ Config.OVERFLOW_FLAT_HEAL = 30
 Config.SPAWN_INVULNERABLE_DURATION = 5.0
 Config.ITEM_SHIELD_DURATION = 10.0
 Config.MAX_INVULNERABLE_DURATION = 15.0
-Config.MAX_MOVE_STEPS = Config.SKILL_MAX_LEVEL - 1
-Config.MAX_HP_STEPS = Config.SKILL_MAX_LEVEL - 1
+Config.MAX_MOVE_STEPS = math.floor(Config.MAX_WALK_SPEED_BONUS / Config.STEP_WALK_SPEED_PCT + 0.5)
+Config.MAX_HP_STEPS = math.floor(Config.MAX_HEALTH_BONUS / Config.STEP_MAX_HEALTH_PCT + 0.5)
 Config.OVERFLOW_HEAL_PCT = 0.20
 
 Config.ICE_KIND = {
@@ -89,10 +91,10 @@ Config.ICE_NORMAL_HP = 30
 Config.ICE_RARE_HP = 80
 Config.ICE_NORMAL_PROB = 0.80
 Config.ICE_HIT_COOLDOWN = 0.20
-Config.ICE_TARGET_BASE = 90
-Config.ICE_TARGET_PER_PLAYER = 2.4
-Config.ICE_TARGET_MIN = 110
-Config.ICE_TARGET_MAX = 330
+Config.ICE_TARGET_BASE = 54
+Config.ICE_TARGET_PER_PLAYER = 1.4
+Config.ICE_TARGET_MIN = 64
+Config.ICE_TARGET_MAX = 180
 Config.ICE_REFILL_INTERVAL = 2.0
 Config.ICE_REFILL_TICKS = 60
 Config.ICE_REFILL_RATIO = 0.35
@@ -101,6 +103,11 @@ Config.ICE_MIN_BLOCK_DIST = 4.5
 Config.ICE_MIN_SPACING = 4.5
 Config.ICE_MIN_PLAYER_DIST = 8.0
 Config.ICE_SPAWN_MAX_ATTEMPTS = 32
+Config.SPAWN_OBSTACLE_PAD = 1.8
+Config.ICE_OBSTACLE_PAD = 2.0
+Config.DROP_OBSTACLE_PAD = 1.0
+Config.ICE_POI_L1_RARE_PROB = 0.55
+Config.ICE_POI_L2_RARE_PROB = 0.85
 
 Config.UPGRADE_TYPE = {
   BLADE_LEVEL = 1,
@@ -136,6 +143,15 @@ Config.ICE_DROP_POOLS = {
     { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
     { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
     { kind = "upgrade", id = "shield", type = 7, weight = 1 },
+    { kind = "held", id = "Snowball", weight = 1 },
+    { kind = "held", id = "Flashbang", weight = 1 },
+  },
+  rare_high = {
+    { kind = "upgrade", id = "shield", type = 7, weight = 3 },
+    { kind = "upgrade", id = "heal_all", type = 8, weight = 2 },
+    { kind = "held", id = "Potion", weight = 2 },
+    { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
+    { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
     { kind = "held", id = "Snowball", weight = 1 },
     { kind = "held", id = "Flashbang", weight = 1 },
   },
@@ -202,7 +218,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 3,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久转速+20°/s",
+    label = "永久转速+30°/s",
   },
   {
     goodsId = Config.GOODS_ID.PERM_LEN,
@@ -211,7 +227,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 4,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久刀长+0.5m",
+    label = "永久刀长+1.0m",
   },
   {
     goodsId = Config.GOODS_ID.PERM_MOVE,
@@ -220,7 +236,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 5,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久移速+10%",
+    label = "永久移速+20%",
   },
   {
     goodsId = Config.GOODS_ID.PERM_HP,
@@ -229,7 +245,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 6,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久生命+30%",
+    label = "永久生命+100%",
   },
   {
     goodsId = Config.GOODS_ID.RESPAWN_CHARM,
@@ -294,7 +310,6 @@ Config.ATTRS = {
 
 Config.DISABLED_CONTROLLER_STATES = {
   "EggyLiftStart",
-  "Climbing",
   "EggyRush",
 }
 
@@ -302,6 +317,7 @@ Config.SNOWBALL_RADIUS = 30.0
 Config.SNOWBALL_DURATION = 10.0
 Config.FLASHBANG_RADIUS = 30.0
 Config.FLASHBANG_DURATION = 3.0
+Config.ITEM_AOE_MAX_HEIGHT_DIFF = 3.0
 Config.TELEPORT_DISTANCE = 10.0
 Config.TELEPORT_WALL_BACKOFF = 0.8
 Config.TELEPORT_INVULNERABLE_DURATION = 0.2

@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local SpatialTopology = require("common.kernel.api").SpatialTopology
 local AiConfig = require("server.ai_bots.ai_config")
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
@@ -38,6 +39,9 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
     end
 
     local tStart = os.clock()
+    local prevPos = {}
+    local stuckNearObstacleCount = 0
+    local sampleCount = 0
     for tick = 1, totalTicks do
       host:advance(dt)
       if host.step_physics then
@@ -61,6 +65,19 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
             assert.is_true(is_finite_number(z))
             assert.is_true(math.abs(x) <= arenaLimit)
             assert.is_true(math.abs(z) <= arenaLimit)
+            if p.state == Config.PLAYER_STATE.ALIVE then
+              local last = prevPos[uid]
+              if last then
+                sampleCount = sampleCount + 1
+                local ddx = x - last.x
+                local ddz = z - last.z
+                local movedSq = ddx * ddx + ddz * ddz
+                if movedSq < 0.25 and SpatialTopology.is_point_blocked(x, y, z, 2.0) then
+                  stuckNearObstacleCount = stuckNearObstacleCount + 1
+                end
+              end
+              prevPos[uid] = { x = x, z = z }
+            end
           end
         end
       end
@@ -68,21 +85,24 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
     local elapsedSec = os.clock() - tStart
     local avgMsPerTick = (elapsedSec * 1000.0) / totalTicks
     local aiAvgMsPerTick = (aiElapsedSec * 1000.0) / totalTicks
+    local stuckRatio = sampleCount > 0 and (stuckNearObstacleCount / sampleCount) or 0.0
 
     print(string.format(
-      "[ai_perf_bench] 100-player x %d ticks: fullAvg=%.4fms/tick, aiOnlyAvg=%.4fms/tick, totalThinks=%d, maxThinks/tick=%d (cap=%d)",
+      "[ai_perf_bench] 100-player x %d ticks: fullAvg=%.4fms/tick, aiOnlyAvg=%.4fms/tick, totalThinks=%d, maxThinks/tick=%d (cap=%d), wallStuckRatio=%.4f",
       totalTicks,
       avgMsPerTick,
       aiAvgMsPerTick,
       totalThinkCount,
       maxThinkPerTick,
-      AiConfig.MAX_THINKS_PER_TICK
+      AiConfig.MAX_THINKS_PER_TICK,
+      stuckRatio
     ))
 
     assert.is_true(totalThinkCount > 0)
     assert.is_true(maxThinkPerTick <= AiConfig.MAX_THINKS_PER_TICK)
     assert.is_true(avgMsPerTick < 15.0)
     assert.is_true(aiAvgMsPerTick < 5.0)
+    assert.is_true(stuckRatio <= 0.08, "wallStuckRatio=" .. tostring(stuckRatio))
 
     for uid, p in pairs(rt.players or {}) do
       if p and (p.isBot == true or Config.is_bot_user_id(uid)) then

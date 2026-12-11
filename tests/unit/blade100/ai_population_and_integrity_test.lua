@@ -63,8 +63,8 @@ local function force_kill(rt, host, killer, victim)
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 30 do
     guard = guard + 1
     local ang = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
-    host:set_player_position(killer.userId, 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
-    host:set_player_position(victim.userId, 2.0 * math.cos(ang), Config.SPAWN_DEFAULT_Y, 2.0 * math.sin(ang))
+    host:set_player_position(killer.userId, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    host:set_player_position(victim.userId, 2.0 * math.cos(ang), Config.SPAWN_DEFAULT_Y, 45.0 + 2.0 * math.sin(ang))
     host:advance(Config.FIXED_DT)
     rt:on_step(Config.FIXED_DT)
   end
@@ -285,14 +285,14 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
     for i = 1, bot.stats.bladeCount do
       bot.blades[i] = 0
     end
-    host:set_player_position("real_1", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
-    host:set_player_position(originalUid, 2.0, Config.SPAWN_DEFAULT_Y, 0.0)
+    host:set_player_position("real_1", 0.0, Config.SPAWN_DEFAULT_Y, 30.0)
+    host:set_player_position(originalUid, 2.0, Config.SPAWN_DEFAULT_Y, 30.0)
     for _ = 1, 45 do
       step_ticks(host, rt, 1)
       if bot.state == Config.PLAYER_STATE.DEAD then
         break
       end
-      host:set_player_position(originalUid, 2.0, Config.SPAWN_DEFAULT_Y, 0.0)
+      host:set_player_position(originalUid, 2.0, Config.SPAWN_DEFAULT_Y, 30.0)
     end
     assert.are.equal(Config.PLAYER_STATE.DEAD, bot.state)
     assert.is_not_nil(next(host:get_world_drops()))

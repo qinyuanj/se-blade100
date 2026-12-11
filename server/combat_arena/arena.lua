@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local SpatialTopology = require("common.kernel.api").SpatialTopology
 local Combat = require("server.combat_arena.combat")
 local IceField = require("server.combat_arena.ice_field")
 local LootDrop = require("server.combat_arena.loot_drop")
@@ -123,8 +124,8 @@ function Arena:build_kill_drop_specs(victim, x, y, z, rand, opts)
   if n == 0 then
     return nil
   end
-  local spots = LootDrop.compute_kill_scatter(x, z, n, rand)
-  local oy = y or Config.SPAWN_DEFAULT_Y
+  local oy = (y ~= nil) and y or SpatialTopology.L0_Y
+  local spots = LootDrop.compute_kill_scatter(x, z, n, rand, oy)
   local specs = {}
   for i = 1, n do
     local item = rolled[i]
@@ -158,7 +159,8 @@ function Arena:build_ice_drop_spec(iceId, ice, rand)
     rewardId = fallback.id
     rewardType = fallback.type
   end
-  local dx, dz = LootDrop.compute_ice_scatter(ice.x, ice.z, rand)
+  local oy = (ice.y ~= nil) and ice.y or SpatialTopology.L0_Y
+  local dx, dz = LootDrop.compute_ice_scatter(ice.x, ice.z, rand, oy)
   return {
     source = "ice",
     rewardKind = rewardKind,
@@ -167,7 +169,7 @@ function Arena:build_ice_drop_spec(iceId, ice, rand)
     originX = ice.x,
     originZ = ice.z,
     x = dx,
-    y = ice.y,
+    y = oy,
     z = dz,
     pickupLockSec = Config.ICE_PICKUP_LOCK_SEC,
     ttlSec = Config.DROP_TTL_SEC,

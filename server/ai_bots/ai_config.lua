@@ -1,4 +1,6 @@
-local Config = require("common.kernel.api").Config
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local SpatialTopology = KernelApi.SpatialTopology
 
 local AiConfig = {}
 
@@ -125,14 +127,22 @@ AiConfig.MOVE_DIR_DOT_THRESHOLD = 0.990
 AiConfig.HYSTERESIS_BONUS = 0.18
 AiConfig.INTENT_MIN_HOLD_SEC = 0.75
 AiConfig.INVULNERABLE_PRE_ENGAGE_SEC = 0.80
-AiConfig.ROAM_HALF_EXTENT = 160.0
+AiConfig.ROAM_HALF_EXTENT = SpatialTopology.SAFE_HALF_EXTENT
 AiConfig.ROAM_REACH_DIST = 6.0
 AiConfig.ROAM_TIMEOUT_SEC = 8.0
 
-AiConfig.WALL_AVOID_START = 175.0
-AiConfig.WALL_AVOID_HARD = 192.0
+AiConfig.WALL_AVOID_START = 84.0
+AiConfig.WALL_AVOID_HARD = SpatialTopology.SAFE_HALF_EXTENT
 AiConfig.OBSTACLE_AVOID_DIST = 3.5
 AiConfig.OBSTACLE_AVOID_MAX = 6
+AiConfig.STATIC_OBSTACLE_LOOKAHEAD = 6.5
+AiConfig.STATIC_OBSTACLE_PAD = 0.55
+AiConfig.STATIC_OBSTACLE_TANGENT_BONUS = 0.38
+AiConfig.ICE_HEIGHT_PENALTY_THRESHOLD = 2.5
+AiConfig.ICE_HEIGHT_PENALTY_FACTOR = 0.22
+AiConfig.ICE_CHANNEL_PREF_BONUS = 1.18
+AiConfig.STUCK_OBSTACLE_CHECK_DIST = 2.6
+AiConfig.RAMP_ENTRIES = SpatialTopology.RAMP_ENTRIES
 AiConfig.THREAT_TOP_K = 4
 AiConfig.STUCK_CHECK_INTERVAL = 1.0
 AiConfig.STUCK_MIN_DIST = 0.45

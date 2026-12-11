@@ -103,11 +103,25 @@ function IceField.refill(field, target, alivePositions, rand, onSpawn)
     return 0
   end
   local spawned = 0
+  local poiBudget = math.max(1, math.ceil(quota * 0.45))
+  local poiSpawned = 0
   for _ = 1, quota do
-    local ix, iy, iz = Spawner.pick_ice_position(field.blocks, alivePositions, rand)
+    local ix, iy, iz, anchor = nil, nil, nil, nil
+    if poiSpawned < poiBudget then
+      ix, iy, iz, anchor = Spawner.pick_poi_ice_anchor(field.blocks, alivePositions, rand)
+      if ix ~= nil then
+        poiSpawned = poiSpawned + 1
+      end
+    end
+    if ix == nil then
+      ix, iy, iz = Spawner.pick_ice_position(field.blocks, alivePositions, rand)
+    end
+    if ix == nil then
+      ix, iy, iz, anchor = Spawner.pick_poi_ice_anchor(field.blocks, alivePositions, rand)
+    end
     if ix ~= nil then
-      local kind = Spawner.roll_ice_kind(rand)
-      local reward = Spawner.roll_ice_drop(kind, rand)
+      local kind = Spawner.roll_ice_kind(rand, anchor)
+      local reward = Spawner.roll_ice_drop(kind, rand, anchor)
       local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
       field.nextId = field.nextId + 1
       local id = "ice_" .. tostring(field.nextId)
