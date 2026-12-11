@@ -388,16 +388,15 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
   end)
 
   it("on_open_leaderboards 复用响应式同步的最新榜单状态，无冗余 pull-then-update，且延迟解析 localUserId 自动重同步", function()
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
     local resolvedUid = nil
     local fx = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
-    local customClientHost = {
+    local customClientHost = MemoryWorldFxAdapter.new({
+      start_time = 100.0,
       get_local_user_id = function() return resolvedUid end,
-      get_local_char_attrs = function() return { B_Mask = 15 } end,
-      get_local_position = function() return 0.0, 2.0, 0.0 end,
-      get_server_time = function() return 100.0 end,
-      get_player_render_inputs = function() return {} end,
-      get_camera_state = function() return nil end,
-    }
+      local_char_attrs = { B_Mask = 15 },
+      snapshots = {},
+    })
     local renderer = ClientInit.start({
       env = fx.env,
       isStudio = false,

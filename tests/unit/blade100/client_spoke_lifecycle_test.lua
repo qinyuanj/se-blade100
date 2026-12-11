@@ -646,16 +646,16 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(Spoke.SpokeTree, getmetatable(adapter._tree))
     assert.is_false(adapter._tree.is_detached)
 
-    local attrs1 = adapter.get_local_char_attrs()
+    local attrs1 = adapter.world.get_local_char_attrs()
     assert.are.equal(15, attrs1[Config.ATTRS.MASK])
     assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
-    local inputs = adapter.get_player_render_inputs(0.0, 0.0)
+    local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
     assert.is_true(#inputs >= 1)
     assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
     fx.localChar:SetAttribute(Config.ATTRS.MASK, 7)
-    assert.are.equal(7, adapter.get_local_char_attrs()[Config.ATTRS.MASK])
+    assert.are.equal(7, adapter.world.get_local_char_attrs()[Config.ATTRS.MASK])
 
     adapter.destroy()
     assert.is_true(adapter._tree.is_detached)
@@ -676,12 +676,12 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       Position = { x = 5.0, y = 0.0, z = 5.0 },
       PivotTo = function(_, cf) pivots[#pivots + 1] = cf end,
     }
-    adapter.step_loot_drop_hover(0.0, 0.0, 0.0)
+    adapter.visuals.step_loot_drop_hover(0.0, 0.0, 0.0)
     fx.worldChildAdded:Fire(drop)
 
     local H = VisualAssets.LOOT_DROP_HOVER
     for i = 1, 20 do
-      adapter.step_loot_drop_hover(i * 0.1, 0.0, 0.0)
+      adapter.visuals.step_loot_drop_hover(i * 0.1, 0.0, 0.0)
     end
     assert.are.equal(20, #pivots)
     local minY, maxY = math.huge, -math.huge
@@ -698,12 +698,12 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0.0, drop.Position.y, "不得回写服务端位置")
 
     -- 视距外不驱动
-    adapter.step_loot_drop_hover(3.0, 9999.0, 9999.0)
+    adapter.visuals.step_loot_drop_hover(3.0, 9999.0, 9999.0)
     assert.are.equal(20, #pivots)
 
     drop.Parent = nil
     fx.worldChildRemoved:Fire(drop)
-    adapter.step_loot_drop_hover(3.1, 0.0, 0.0)
+    adapter.visuals.step_loot_drop_hover(3.1, 0.0, 0.0)
     assert.are.equal(20, #pivots)
 
     adapter.destroy()

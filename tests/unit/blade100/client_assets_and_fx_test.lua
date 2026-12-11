@@ -6,6 +6,7 @@ local ClientInit = require("client.app.api").Bootstrap
 local FxPlayer = require("client.world_fx.api").FxPlayer
 local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
 local UiStyle = require("client.ui_kit.api").UiStyle
+local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
 local function make_vec3(x, y, z)
   return { x = x, y = y, z = z }
@@ -440,33 +441,17 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   end)
 
   it("FxPlayer 完成 P0 全部 5A 资产路由、60m 视距剔除、碰刀限流与对象池上限", function()
-    local now = 1.0
-    local localPos = { x = 0.0, y = 2.0, z = 0.0 }
-    local createdFx, replayedFx = {}, {}
-    local createdSfx, replayedSfx = {}, {}
-    local destroyed = 0
-
-    local fxPlayer = FxPlayer.new({
-      get_time = function() return now end,
-      get_local_position = function() return localPos.x, localPos.y, localPos.z end,
-      create_effect_unit = function(effectId, x, y, z, duration)
-        local u = { id = #createdFx + 1, effectId = effectId, x = x, y = y, z = z, duration = duration }
-        createdFx[#createdFx + 1] = u
-        return u
-      end,
-      replay_effect_unit = function(u, x, y, z, duration)
-        replayedFx[#replayedFx + 1] = { unit = u, x = x, y = y, z = z, duration = duration }
-      end,
-      create_sound_unit = function(audioId, x, y, z, volume)
-        local u = { id = #createdSfx + 1, audioId = audioId, x = x, y = y, z = z, volume = volume }
-        createdSfx[#createdSfx + 1] = u
-        return u
-      end,
-      replay_sound_unit = function(u, x, y, z, volume)
-        replayedSfx[#replayedSfx + 1] = { unit = u, x = x, y = y, z = z, volume = volume }
-      end,
-      destroy_unit = function() destroyed = destroyed + 1 end,
+    local worldFx = MemoryWorldFxAdapter.new({
+      start_time = 1.0,
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
     })
+    local createdFx = worldFx:get_created_effects()
+    local replayedFx = worldFx:get_replayed_effects()
+    local createdSfx = worldFx:get_created_sounds_3d()
+    local replayedSfx = worldFx:get_replayed_sounds_3d()
+    local destroyedUnits = worldFx:get_destroyed_units()
+
+    local fxPlayer = FxPlayer.new(worldFx)
 
     fxPlayer:handle_event({ type = "ice_break", x = 80.0, y = 2.0, z = 0.0 })
     assert.are.equal(0, #createdFx)
@@ -510,23 +495,24 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
 
     local fxBefore = #createdFx
     local sfxBefore = #createdSfx
-    now = 2.0
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(2.0)
+    fxPlayer:begin_frame(2.0)
     for i = 1, 5 do
       fxPlayer:handle_event({ type = "blade_clash", playerA = "p" .. i, playerB = "q" .. i, x = i, z = 0 })
     end
     assert.are.equal(fxBefore + 2, #createdFx)
     assert.are.equal(sfxBefore + 1, #createdSfx)
 
-    now = 2.05
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(2.05)
+    fxPlayer:begin_frame(2.05)
     fxPlayer:handle_event({ type = "blade_clash", playerA = "p1", playerB = "q1", x = 1, z = 0 })
     assert.are.equal(fxBefore + 2, #createdFx)
     assert.are.equal(sfxBefore + 1, #createdSfx)
 
     for step = 1, 20 do
-      now = 3.0 + step * 0.12
-      fxPlayer:begin_frame(now)
+      local t = 3.0 + step * 0.12
+      worldFx:set_time(t)
+      fxPlayer:begin_frame(t)
       fxPlayer:handle_event({ type = "blade_clash", playerA = "a" .. step, playerB = "b" .. step, x = 2, z = 0 })
     end
     local clashFxCreated, clashSfxCreated = 0, 0
@@ -543,7 +529,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
 
     local totalUnits = #createdFx + #createdSfx
     fxPlayer:destroy()
-    assert.are.equal(totalUnits, destroyed)
+    assert.are.equal(totalUnits, #destroyedUnits)
   end)
 
   it("SeWorldAdapter 统一承载 SE 引擎 EffectUnit/SoundUnit/震屏宿主契约并挂载到 ClientInit", function()
@@ -591,29 +577,29 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     })
     driver.set_time(12.5)
 
-    -- 直接校验统一 SE 世界适配器的 FX/音效/震屏端口能力
+    -- 直接校验统一 SE 世界适配器的收窄 world / fx 端口能力
     local adapter = SeWorldAdapter.new({ env = env, isStudio = false })
-    assert.are.equal("p1", adapter.get_local_user_id())
-    assert.are.equal(12.5, adapter.get_time())
-    local ox, oy, oz = adapter.get_player_position("p2")
+    assert.are.equal("p1", adapter.world.get_local_user_id())
+    assert.are.equal(12.5, adapter.world.get_server_time())
+    local ox, oy, oz = adapter.world.get_player_position("p2")
     assert.are.equal(9, ox)
     assert.are.equal(2, oy)
     assert.are.equal(-4, oz)
 
-    local effUnit = adapter.create_effect_unit("official://effect/320", 1, 2, 3, 0.8)
+    local effUnit = adapter.fx.play_effect(nil, "official://effect/320", 1, 2, 3, 0.8)
     assert.is_not_nil(effUnit)
-    assert.is_true(adapter.is_effect_unit_alive(effUnit))
-    adapter.replay_effect_unit(effUnit, 4, 5, 6, 1.2)
+    assert.is_true(adapter.fx.is_unit_alive(effUnit))
+    adapter.fx.play_effect(effUnit, "official://effect/320", 4, 5, 6, 1.2)
     assert.are.equal(1, #effUnit._raw.pivots)
     assert.are.equal(1, effUnit._raw.restarts)
     assert.are.equal(1.2, effUnit._raw.Duration)
 
-    local sfx3d = adapter.create_sound_unit("official://audio/4876", 1, 2, 3, 85, 0.9)
+    local sfx3d = adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 85, 0.9)
     assert.is_not_nil(sfx3d)
-    assert.is_true(adapter.is_sound_unit_alive(sfx3d))
+    assert.is_true(adapter.fx.is_unit_alive(sfx3d))
     assert.are.equal(1, sfx3d._raw.plays)
     assert.is_near(0.9, sfx3d._raw.Speed, 1e-6)
-    adapter.replay_sound_unit(sfx3d, 2, 3, 4, 70, 0.8)
+    adapter.fx.play_sound_3d(sfx3d, "official://audio/4876", 2, 3, 4, 70, 0.8)
     assert.are.equal(1, sfx3d._raw.stops)
     assert.are.equal(2, sfx3d._raw.plays)
     assert.are.equal(70, sfx3d._raw.Volume)
@@ -636,32 +622,32 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       end,
     })
     local freshAdapter = SeWorldAdapter.new({ env = env, isStudio = false })
-    freshAdapter.replay_sound_unit(playbackOnlyUnit, 1, 2, 3, 60, 0.75)
+    freshAdapter.fx.play_sound_3d(playbackOnlyUnit, "official://audio/4876", 1, 2, 3, 60, 0.75)
     assert.is_near(0.75, playbackOnlyRaw.PlaybackSpeed, 1e-6)
     freshAdapter.destroy()
 
-    local sfx2d = adapter.create_local_sound_unit("official://audio/7531", 100, 1.0)
+    local sfx2d = adapter.fx.spawn_sound_2d("official://audio/7531", 100, 1.0)
     assert.is_not_nil(sfx2d)
     assert.are.equal("2D", sfx2d._raw.props.SoundType)
     assert.are.equal(1, sfx2d._raw.plays)
-    adapter.stop_sound_unit(sfx2d)
+    adapter.fx.stop_sound(sfx2d)
     assert.are.equal(1, sfx2d._raw.stops)
 
-    assert.is_true(adapter.play_local_sound("official://audio/5331", 80, 1.5))
+    assert.is_true(adapter.fx.play_local_sound("official://audio/5331", 80, 1.5))
     assert.are.equal(1, #localSounds)
     assert.are.equal("official://audio/5331", localSounds[1].audioId)
     assert.are.equal(80, localSounds[1].volume)
     assert.are.equal(1.0, localSounds[1].speed)
 
-    assert.is_true(adapter.shake_camera("ROTATE", 0.5, 0.14, "NOISE"))
+    assert.is_true(adapter.fx.shake_camera("ROTATE", 0.5, 0.14, "NOISE"))
     assert.are.equal(1, #shakes)
     assert.are.equal("p1", shakes[1].player.UserId)
     assert.are.equal("ENUM_ROTATE", shakes[1].shakeType)
     assert.are.equal("ENUM_NOISE", shakes[1].curve)
 
-    adapter.destroy_unit(effUnit)
-    adapter.destroy_unit(sfx3d)
-    adapter.destroy_unit(sfx2d)
+    adapter.fx.destroy_unit(effUnit)
+    adapter.fx.destroy_unit(sfx3d)
+    adapter.fx.destroy_unit(sfx2d)
     assert.is_true(effUnit._raw.destroyed)
     assert.is_true(sfx3d._raw.destroyed)
     assert.is_true(sfx2d._raw.destroyed)
@@ -707,73 +693,45 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_true(sfx._raw.destroyed)
     assert.is_true(units[4]._raw.destroyed)
 
-    -- 校验外部自定义离线测试替身 fxHost 注入兼容
-    local customFxCreated = {}
-    local customDestroyed = 0
+    -- 校验外部离线 MemoryWorldFxAdapter 注入 ClientInit 兼容
+    local memAdapter = MemoryWorldFxAdapter.new({
+      start_time = 20.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = {},
+    })
     local customOnFx = nil
     ClientInit.start({
-      clientHost = {
-        localUserId = "p1",
-        get_server_time = function() return 20.0 end,
-        get_local_position = function() return 0.0, 2.0, 0.0 end,
-        get_player_render_inputs = function() return {} end,
-      },
+      clientHost = memAdapter,
       uiHost = { localUserId = "p1" },
-      fxHost = {
-        get_local_user_id = function() return "p1" end,
-        get_time = function() return 20.0 end,
-        get_local_position = function() return 0.0, 2.0, 0.0 end,
-        create_effect_unit = function(effectId, x, y, z, duration)
-          local u = { effectId = effectId, x = x, y = y, z = z, duration = duration }
-          customFxCreated[#customFxCreated + 1] = u
-          return u
-        end,
-        replay_effect_unit = function() end,
-        destroy_unit = function() customDestroyed = customDestroyed + 1 end,
-      },
       disableCoreGui = function() end,
       bindFrameUpdate = function() end,
       bindRemoteEvents = function(_, onFx) customOnFx = onFx end,
       bindUseItem = function() end,
     })
     customOnFx({ events = { { type = "ice_break", x = 2.0, y = 2.0, z = 3.0 } } })
-    assert.are.equal(1, #customFxCreated)
-    assert.are.equal("official://effect/320", customFxCreated[1].effectId)
+    assert.are.equal(1, #memAdapter:get_created_effects())
+    assert.are.equal("official://effect/320", memAdapter:get_created_effects()[1].effectId)
+    assert.are.equal(1, #memAdapter:get_created_sounds_3d())
     ClientInit.Destroy()
-    assert.are.equal(1, customDestroyed)
+    assert.are.equal(2, #memAdapter:get_destroyed_units())
   end)
 
   it("事件分级与预算隔离：路人碰刀占满上限不挤占本地打击，NEARBY 满池拒绝 AMBIENT 抢占", function()
-    local now = 1.0
-    local createdFx, replayedFx, destroyed = {}, {}, 0
-    local localSounds = {}
-
-    local fxPlayer = FxPlayer.new({
-      get_local_user_id = function() return "local" end,
-      get_time = function() return now end,
-      get_local_position = function() return 0.0, 2.0, 0.0 end,
-      create_effect_unit = function(effectId, x, y, z, duration)
-        local u = { id = #createdFx + 1, effectId = effectId, x = x, y = y, z = z, duration = duration }
-        createdFx[#createdFx + 1] = u
-        return u
-      end,
-      replay_effect_unit = function(u, x, y, z, duration)
-        replayedFx[#replayedFx + 1] = { unit = u, x = x, y = y, z = z, duration = duration }
-      end,
-      create_sound_unit = function(audioId, x, y, z, volume, speed)
-        return { audioId = audioId, x = x, y = y, z = z, volume = volume, speed = speed }
-      end,
-      replay_sound_unit = function() end,
-      play_local_sound = function(audioId, volume, speed)
-        localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
-        return true
-      end,
-      destroy_unit = function() destroyed = destroyed + 1 end,
+    local worldFx = MemoryWorldFxAdapter.new({
+      start_time = 1.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
     })
+    local createdFx = worldFx:get_created_effects()
+    local localSounds = worldFx:get_local_sounds()
+
+    local fxPlayer = FxPlayer.new(worldFx)
 
     for step = 1, 16 do
-      now = 1.0 + step * 0.12
-      fxPlayer:begin_frame(now)
+      local t = 1.0 + step * 0.12
+      worldFx:set_time(t)
+      fxPlayer:begin_frame(t)
       fxPlayer:handle_event({ type = "blade_clash", playerA = "b" .. step, playerB = "c" .. step, x = 4.0, z = 0.0 })
       fxPlayer:handle_event({ type = "blade_clash", playerA = "d" .. step, playerB = "e" .. step, x = 5.0, z = 0.0 })
       fxPlayer:handle_event({ type = "blade_clash", playerA = "f" .. step, playerB = "g" .. step, x = 6.0, z = 0.0 })
@@ -790,67 +748,58 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(3, #fxPlayer.localEffectPool)
     assert.are.equal(sfxBeforeLocal + 2, #localSounds)
 
-    local vFxCount, vDestroyed = 0, 0
-    local vNow = 10.0
-    local vPlayer = FxPlayer.new({
-      get_local_user_id = function() return "local" end,
-      get_time = function() return vNow end,
-      get_local_position = function() return 0.0, 2.0, 0.0 end,
-      create_effect_unit = function(effectId, x, y, z)
-        vFxCount = vFxCount + 1
-        return { id = vFxCount, effectId = effectId, x = x, y = y, z = z }
-      end,
-      replay_effect_unit = function() end,
-      destroy_unit = function() vDestroyed = vDestroyed + 1 end,
+    local vAdapter = MemoryWorldFxAdapter.new({
+      start_time = 10.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
     })
+    local vPlayer = FxPlayer.new(vAdapter)
+
+    local function count_destroyed_effects(adapter)
+      local n = 0
+      for _, u in ipairs(adapter:get_destroyed_units()) do
+        if u.kind == "effect" then
+          n = n + 1
+        end
+      end
+      return n
+    end
 
     for i = 1, VisualAssets.FX_LIMITS.GENERAL_EFFECT_POOL_MAX do
-      vNow = 10.0 + i * 0.01
+      vAdapter:set_time(10.0 + i * 0.01)
       vPlayer:handle_event({ type = "ice_break", iceId = "ib" .. i, killerId = "other" .. i, x = 10.0, z = 0.0 })
     end
     assert.are.equal(VisualAssets.FX_LIMITS.GENERAL_EFFECT_POOL_MAX, #vPlayer.generalEffectPool)
-    local fxAfterFill = vFxCount
+    local fxAfterFill = #vAdapter:get_created_effects()
+    local destroyedEffectsAfterFill = count_destroyed_effects(vAdapter)
 
-    vNow = 10.30
+    vAdapter:set_time(10.30)
     vPlayer:handle_event({ type = "player_hit", attackerId = "r1", victimId = "r2", x = 30.0, z = 0.0 })
-    assert.are.equal(fxAfterFill, vFxCount)
-    assert.are.equal(0, vDestroyed)
+    assert.are.equal(fxAfterFill, #vAdapter:get_created_effects())
+    assert.are.equal(destroyedEffectsAfterFill, count_destroyed_effects(vAdapter))
 
-    vNow = 10.40
+    vAdapter:set_time(10.40)
     vPlayer:handle_event({ type = "player_hit", attackerId = "r3", victimId = "r4", x = 8.0, z = 0.0 })
-    assert.are.equal(fxAfterFill + 1, vFxCount)
-    assert.are.equal(1, vDestroyed)
+    assert.are.equal(fxAfterFill + 1, #vAdapter:get_created_effects())
+    assert.are.equal(destroyedEffectsAfterFill + 1, count_destroyed_effects(vAdapter))
   end)
 
   it("攻守分离、来向偏移、ice_hit 接通与确定性防机关枪轮换", function()
-    local now = 1.0
-    local createdFx, createdSfx, localSounds = {}, {}, {}
-
-    local fxPlayer = FxPlayer.new({
-      get_local_user_id = function() return "local" end,
-      get_time = function() return now end,
-      get_local_position = function() return 10.0, 2.0, 10.0 end,
-      create_effect_unit = function(effectId, x, y, z, duration)
-        local u = { effectId = effectId, x = x, y = y, z = z, duration = duration }
-        createdFx[#createdFx + 1] = u
-        return u
-      end,
-      replay_effect_unit = function() end,
-      create_sound_unit = function(audioId, x, y, z, volume, speed)
-        local u = { audioId = audioId, x = x, y = y, z = z, volume = volume, speed = speed }
-        createdSfx[#createdSfx + 1] = u
-        return u
-      end,
-      replay_sound_unit = function() end,
-      play_local_sound = function(audioId, volume, speed)
-        localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
-        return true
-      end,
+    local worldFx = MemoryWorldFxAdapter.new({
+      start_time = 1.0,
+      local_user_id = "local",
+      local_pos = { x = 10.0, y = 2.0, z = 10.0 },
     })
+    local createdFx = worldFx:get_created_effects()
+    local createdSfx = worldFx:get_created_sounds_3d()
+    local localSounds = worldFx:get_local_sounds()
+
+    local fxPlayer = FxPlayer.new(worldFx)
 
     for i = 1, 8 do
-      now = 1.0 + i * 0.05
-      fxPlayer:begin_frame(now)
+      local t = 1.0 + i * 0.05
+      worldFx:set_time(t)
+      fxPlayer:begin_frame(t)
       fxPlayer:handle_event({
         type = "player_hit",
         attackerId = "local",
@@ -879,8 +828,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     for _ in pairs(seenSignatures) do uniqueSigCount = uniqueSigCount + 1 end
     assert.is_true(uniqueSigCount >= 4)
 
-    now = 3.0
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(3.0)
+    fxPlayer:begin_frame(3.0)
     local fxBeforeVic = #createdFx
     fxPlayer:handle_event({
       type = "player_hit",
@@ -903,15 +852,15 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(10.0 - 0.6 * 0.45, vicFx.x, 1e-6)
     assert.is_near(10.0 - 0.8 * 0.45, vicFx.z, 1e-6)
 
-    now = 4.0
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(4.0)
+    fxPlayer:begin_frame(4.0)
     fxPlayer:handle_event({ type = "ice_hit", iceId = "ice1", attackerId = "local", x = 12.0, y = 2.0, z = 10.0 })
     assert.is_true(#createdSfx >= 1)
     assert.are.equal(VisualAssets.FX_ASSETS.ice_hit.volume, createdSfx[#createdSfx].volume)
     assert.are.equal(VisualAssets.FX_ASSETS.ice_hit.effectId, createdFx[#createdFx].effectId)
 
-    now = 4.2
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(4.2)
+    fxPlayer:begin_frame(4.2)
     fxPlayer:handle_event({ type = "ice_hit", iceId = "ice2", attackerId = "bystander", x = 16.0, y = 2.0, z = 10.0 })
     assert.are.equal(VisualAssets.FX_ASSETS.ice_hit.ambientVolume, createdSfx[#createdSfx].volume)
     assert.are.equal(1, #fxPlayer.generalEffectPool)
@@ -1133,22 +1082,13 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   end)
 
   it("Trauma 相机震屏：仅本地增伤累加并钳制 [0, 1]，振幅服从 trauma^2 且随时间衰减归零", function()
-    local now = 1.0
-    local shakes = {}
-
-    local fxPlayer = FxPlayer.new({
-      get_local_user_id = function() return "local" end,
-      get_time = function() return now end,
-      get_local_position = function() return 0.0, 2.0, 0.0 end,
-      shake_camera = function(shakeType, amplitude, duration, curve)
-        shakes[#shakes + 1] = {
-          shakeType = shakeType,
-          amplitude = amplitude,
-          duration = duration,
-          curve = curve,
-        }
-      end,
+    local worldFx = MemoryWorldFxAdapter.new({
+      start_time = 1.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
     })
+    local shakes = worldFx:get_camera_shakes()
+    local fxPlayer = FxPlayer.new(worldFx)
 
     fxPlayer:handle_event({ type = "player_hit", attackerId = "a", victimId = "b", damage = 50, maxHealth = 100, x = 4.0, z = 0.0 })
     fxPlayer:handle_event({ type = "player_kill", killerId = "a", victimId = "b", x = 4.0, z = 0.0 })
@@ -1159,8 +1099,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(VisualAssets.COMBAT_JUICE.TRAUMA_GAIN.player_hit_attacker, fxPlayer:get_trauma(), 1e-6)
     assert.are.equal(0, #shakes)
 
-    now = 1.08
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(1.08)
+    fxPlayer:begin_frame(1.08)
     fxPlayer:handle_event({ type = "player_hit", attackerId = "e1", victimId = "local", damage = 30, maxHealth = 100, x = 0.0, z = 0.0 })
     local decayedAt108 = math.max(0, VisualAssets.COMBAT_JUICE.TRAUMA_GAIN.player_hit_attacker - VisualAssets.COMBAT_JUICE.TRAUMA_DECAY_PER_SEC * 0.08)
     local expectedTrauma = decayedAt108 + VisualAssets.COMBAT_JUICE.TRAUMA_GAIN.player_hit_victim_heavy
@@ -1169,58 +1109,40 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("ROTATE", shakes[1].shakeType)
     assert.is_near(VisualAssets.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * expectedTrauma * expectedTrauma, shakes[1].amplitude, 1e-6)
 
-    now = 1.20
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(1.20)
+    fxPlayer:begin_frame(1.20)
     fxPlayer:handle_event({ type = "player_kill", killerId = "local", victimId = "e1", x = 3.0, z = 0.0 })
     fxPlayer:handle_event({ type = "player_kill", killerId = "local", victimId = "e2", x = 4.0, z = 0.0 })
     assert.is_near(1.0, fxPlayer:get_trauma(), 1e-6)
 
-    now = 1.35
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(1.35)
+    fxPlayer:begin_frame(1.35)
     local decayed = 1.0 - VisualAssets.COMBAT_JUICE.TRAUMA_DECAY_PER_SEC * 0.15
     assert.is_near(decayed, fxPlayer:get_trauma(), 1e-6)
     assert.is_near(VisualAssets.COMBAT_JUICE.TRAUMA_MAX_AMPLITUDE * decayed * decayed, shakes[#shakes].amplitude, 1e-6)
 
-    now = 2.00
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(2.00)
+    fxPlayer:begin_frame(2.00)
     assert.is_near(0.0, fxPlayer:get_trauma(), 1e-6)
     local shakesAtZero = #shakes
-    now = 2.10
-    fxPlayer:begin_frame(now)
+    worldFx:set_time(2.10)
+    fxPlayer:begin_frame(2.10)
     assert.are.equal(shakesAtZero, #shakes)
   end)
 
   it("冰雪球特效归属：施法者脚下不播受击冰爆，control_applied(slow/stun) 在目标坐标播特效（支持 Bot/Dummy）", function()
-    local now = 5.0
-    local createdFx, createdSfx, localSounds = {}, {}, {}
-
-    local fxPlayer = FxPlayer.new({
-      get_local_user_id = function() return "caster" end,
-      get_time = function() return now end,
-      get_local_position = function() return 0.0, 2.0, 0.0 end,
-      get_player_position = function(uid)
-        if uid == "caster" then
-          return 0.0, 2.0, 0.0
-        end
-        return nil
-      end,
-      create_effect_unit = function(effectId, x, y, z, duration)
-        local u = { effectId = effectId, x = x, y = y, z = z, duration = duration }
-        createdFx[#createdFx + 1] = u
-        return u
-      end,
-      replay_effect_unit = function() end,
-      create_sound_unit = function(audioId, x, y, z, volume)
-        local u = { audioId = audioId, x = x, y = y, z = z, volume = volume }
-        createdSfx[#createdSfx + 1] = u
-        return u
-      end,
-      replay_sound_unit = function() end,
-      play_local_sound = function(audioId, volume, speed)
-        localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
-        return true
-      end,
+    local worldFx = MemoryWorldFxAdapter.new({
+      start_time = 5.0,
+      local_user_id = "caster",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      player_positions = {
+        caster = { x = 0.0, y = 2.0, z = 0.0 },
+      },
     })
+    local createdFx = worldFx:get_created_effects()
+    local createdSfx = worldFx:get_created_sounds_3d()
+
+    local fxPlayer = FxPlayer.new(worldFx)
 
     fxPlayer:handle_event({
       type = "held_item_used",

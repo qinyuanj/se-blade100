@@ -172,9 +172,11 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
     local arrowsP2 = {}
     local fresnelP2Calls = {}
 
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+
     local function make_client_for(uid, arrowSink, fresnelSink)
-      local cHost = {
-        localUserId = uid,
+      local cHost = MemoryWorldFxAdapter.new({
+        local_user_id = uid,
         get_server_time = function() return host.now() end,
         get_local_position = function()
           local ch = host:get_character(uid)
@@ -196,15 +198,14 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
           end
           return list
         end,
-        create_blade_unit = function() return { visible = false } end,
-        update_blade_unit = function(u) u.visible = true end,
-        hide_blade_unit = function(u) u.visible = false end,
-        apply_fresnel = function(targetUid, mode)
-          if fresnelSink then
-            fresnelSink[#fresnelSink + 1] = { userId = targetUid, mode = mode }
-          end
-        end,
-      }
+      })
+      if fresnelSink then
+        local origApply = cHost.visuals.apply_fresnel
+        cHost.visuals.apply_fresnel = function(targetUid, mode)
+          origApply(targetUid, mode)
+          fresnelSink[#fresnelSink + 1] = { userId = targetUid, mode = mode }
+        end
+      end
       local frameCb
       local renderer = ClientInit.start({
         clientHost = cHost,

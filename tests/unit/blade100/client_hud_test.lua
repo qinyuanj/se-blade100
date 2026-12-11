@@ -3,41 +3,7 @@ local Protocol = require("common.protocol.api").Protocol
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local HudController = require("client.hud.api").HudController
 local ClientInit = require("client.app.api").Bootstrap
-
-local function make_fake_client_host(opts)
-  opts = opts or {}
-  local now = opts.start_time or 0.0
-  local localPos = opts.local_pos or { x = 0.0, y = 2.0, z = 0.0 }
-  local snapshots = opts.snapshots or {}
-
-  local nextBladeId = 0
-  local createdBlades = {}
-
-  local host = {}
-  function host.get_server_time() return now end
-  function host.get_local_position() return localPos.x, localPos.y, localPos.z end
-  function host.get_player_render_inputs() return snapshots end
-
-  function host.create_blade_unit()
-    nextBladeId = nextBladeId + 1
-    local u = { id = nextBladeId, visible = false, lastSpec = nil }
-    createdBlades[#createdBlades + 1] = u
-    return u
-  end
-
-  function host.update_blade_unit(unit, spec)
-    unit.visible = true
-    unit.lastSpec = spec
-  end
-
-  function host.hide_blade_unit(unit)
-    unit.visible = false
-  end
-
-  function host:set_snapshots(s) snapshots = s end
-  function host:get_created_blades() return createdBlades end
-  return host
-end
+local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
 describe("blade100 client visual tiers & HUD controller", function()
   it("按刀等级渲染不同外观分级（tier、颜色与刀身宽度缩放）", function()
@@ -62,28 +28,37 @@ describe("blade100 client visual tiers & HUD controller", function()
       }
     end
 
-    local cHost = make_fake_client_host({ snapshots = { snap_with_level(1) } })
+    local cHost = MemoryWorldFxAdapter.new({ snapshots = { snap_with_level(1) } })
     local renderer = BladeRenderer.new(cHost)
 
     renderer:on_frame()
-    local u = cHost:get_created_blades()[1]
-    assert.are.equal(1, u.lastSpec.tier)
-    local tier1Color = u.lastSpec.color
+    local u = cHost:get_blade_units()[1]
+    local tier1Spec = Protocol.blade_visual_readonly(1)
+    assert.are.equal(1, tier1Spec.tier)
+    assert.are.same(tier1Spec.color, u.color)
+    local tier1Color = { r = u.color.r, g = u.color.g, b = u.color.b }
 
     cHost:set_snapshots({ snap_with_level(4) })
     renderer:on_frame()
-    assert.are.equal(2, u.lastSpec.tier)
-    assert.are_not.same(tier1Color, u.lastSpec.color)
+    local tier2Spec = Protocol.blade_visual_readonly(4)
+    assert.are.equal(2, tier2Spec.tier)
+    assert.are.same(tier2Spec.color, u.color)
+    assert.are_not.same(tier1Color, u.color)
 
     cHost:set_snapshots({ snap_with_level(6) })
     renderer:on_frame()
-    assert.are.equal(3, u.lastSpec.tier)
+    local tier3Spec = Protocol.blade_visual_readonly(6)
+    assert.are.equal(3, tier3Spec.tier)
+    assert.are.same(tier3Spec.color, u.color)
 
     cHost:set_snapshots({ snap_with_level(10) })
     renderer:on_frame()
-    assert.are.equal(4, u.lastSpec.tier)
-    assert.is_true(u.lastSpec.thicknessScale > 1.0)
-    assert.is_true(u.lastSpec.glowIntensity > 0)
+    local tier4Spec = Protocol.blade_visual_readonly(10)
+    assert.are.equal(4, tier4Spec.tier)
+    assert.are.same(tier4Spec.color, u.color)
+    assert.is_true(u.thicknessScale > 1.0)
+    assert.are.equal(tier4Spec.thicknessScale, u.thicknessScale)
+    assert.is_true(tier4Spec.glowIntensity > 0)
   end)
 
   it("按普通/稀有冰封区分外观规格差异（金紫发光与尺度）", function()
@@ -146,7 +121,7 @@ describe("blade100 client visual tiers & HUD controller", function()
   end)
 
   it("ClientInit.start 绑定 RemoteEvent 状态/FX 通道并驱动 HUD 与渲染", function()
-    local cHost = make_fake_client_host()
+    local cHost = MemoryWorldFxAdapter.new()
     local stateCb, fxCb
     local hudUpdates = {}
 

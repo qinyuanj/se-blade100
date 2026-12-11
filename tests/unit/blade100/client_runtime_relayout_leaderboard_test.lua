@@ -1,7 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
-local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+local SePlatformHost = require("client.app.api").SePlatformHost
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
 local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
@@ -424,8 +424,8 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     assert.is_near(1080, scrimRect.h, 1e-3)
   end)
 
-  it("A3. SeWorldAdapter.poll_viewport_size 优先设备分辨率、回退 CameraService 并在全非法时返回 nil；缺失 EuiManager 时运行期缩放正常触发重排", function()
-    assert.is_function(SeWorldAdapter.poll_viewport_size)
+  it("A3. SePlatformHost.poll_viewport_size 优先设备分辨率、回退 CameraService 并在全非法时返回 nil；缺失 EuiManager 时运行期缩放正常触发重排", function()
+    assert.is_function(SePlatformHost.poll_viewport_size)
 
     -- 1) 无 EuiManager 时回退 CameraService.ViewportSize
     local csOnlyEnv = {
@@ -438,7 +438,7 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
         end,
       },
     }
-    local pw, ph = SeWorldAdapter.poll_viewport_size(csOnlyEnv)
+    local pw, ph = SePlatformHost.poll_viewport_size(csOnlyEnv)
     assert.are.equal(2280, pw)
     assert.are.equal(1080, ph)
 
@@ -453,7 +453,7 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
         end,
       },
     }
-    pw, ph = SeWorldAdapter.poll_viewport_size(camOnlyEnv)
+    pw, ph = SePlatformHost.poll_viewport_size(camOnlyEnv)
     assert.are.equal(1920, pw)
     assert.are.equal(1441, ph)
 
@@ -475,10 +475,10 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
           end,
         },
       }
-      local bw, bh = SeWorldAdapter.poll_viewport_size(badEnv)
+      local bw, bh = SePlatformHost.poll_viewport_size(badEnv)
       assert.is_nil(bw)
       assert.is_nil(bh)
-      local gw, gh = SeWorldAdapter.get_viewport_size(badEnv)
+      local gw, gh = SePlatformHost.get_viewport_size(badEnv)
       assert.are.equal(1280, gw)
       assert.are.equal(720, gh)
     end

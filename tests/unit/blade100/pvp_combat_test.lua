@@ -898,9 +898,8 @@ describe("blade100 client gap sync, combat FX feedback, loot drop rendering & Se
     sHost:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(5, sHost:get_character("p2").attrs.B_Mask)
 
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
     local now = sHost.now()
-    local nextBladeId = 0
-    local createdBlades = {}
     local snapshots = {
       {
         userId = "p2",
@@ -911,29 +910,16 @@ describe("blade100 client gap sync, combat FX feedback, loot drop rendering & Se
       },
     }
 
-    local cHost = {
-      get_server_time = function() return now end,
-      get_local_position = function() return 0.0, 4.0, 0.0 end,
-      get_player_render_inputs = function() return snapshots end,
-      create_blade_unit = function()
-        nextBladeId = nextBladeId + 1
-        local u = { id = nextBladeId, visible = false, lastSpec = nil }
-        createdBlades[#createdBlades + 1] = u
-        return u
-      end,
-      update_blade_unit = function(u, spec) u.visible = true; u.lastSpec = spec end,
-      hide_blade_unit = function(u) u.visible = false end,
-    }
+    local cHost = MemoryWorldFxAdapter.new({
+      start_time = now,
+      local_pos = { x = 0.0, y = 4.0, z = 0.0 },
+      snapshots = snapshots,
+    })
 
     local renderer = BladeRenderer.new(cHost)
     renderer:on_frame()
 
-    local visibleBlades = {}
-    for _, u in ipairs(createdBlades) do
-      if u.visible then
-        visibleBlades[#visibleBlades + 1] = u.lastSpec
-      end
-    end
+    local visibleBlades = cHost:get_visible_blades()
     assert.are.equal(2, #visibleBlades)
     local bySlot = {}
     for _, spec in ipairs(visibleBlades) do
