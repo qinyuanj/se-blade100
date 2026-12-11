@@ -250,6 +250,10 @@ function StateMatrix.can_break_ice(player)
   return StateMatrix.is_alive(player)
 end
 
+function StateMatrix.can_pickup_loot(player, now)
+  return StateMatrix.is_alive(player) and not StateMatrix.is_stunned(player, now)
+end
+
 function StateMatrix.can_clash_or_hurt_others(player, now)
   return StateMatrix.is_alive(player) and not StateMatrix.is_invulnerable(player, now)
 end
