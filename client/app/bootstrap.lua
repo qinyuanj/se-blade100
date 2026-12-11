@@ -592,6 +592,16 @@ local function track_remote_result(dock, res)
   end
 end
 
+local function has_fx_port(host)
+  return type(host) == "table" and (
+    host.create_effect_unit ~= nil
+    or host.create_sound_unit ~= nil
+    or host.create_local_sound_unit ~= nil
+    or host.play_local_sound ~= nil
+    or host.shake_camera ~= nil
+  )
+end
+
 local function mount_session(opts)
   opts = opts or {}
   local e = get_env(opts.env)
@@ -602,6 +612,7 @@ local function mount_session(opts)
   local sessionConnDock = nil
   local uiPanelsDock = nil
   local ownedClientHostRef = nil
+  local ownedFxHostRef = nil
   local fxPlayerRef = nil
 
   local function is_session_disposed()
@@ -613,6 +624,9 @@ local function mount_session(opts)
       sessionDisposed = true
       if fxPlayerRef and fxPlayerRef.destroy then
         pcall(fxPlayerRef.destroy, fxPlayerRef)
+      end
+      if ownedFxHostRef and ownedFxHostRef.destroy then
+        pcall(ownedFxHostRef.destroy)
       end
       if ownedClientHostRef and ownedClientHostRef.destroy then
         pcall(ownedClientHostRef.destroy)
@@ -652,9 +666,21 @@ local function mount_session(opts)
     uiHost.send_intent = opts.sendIntent
   end
 
+  local fxHost = opts.fxHost
+  if fxHost == nil then
+    if ownsClientHost and e and e.game then
+      fxHost = clientHost
+    elseif has_fx_port(clientHost) then
+      fxHost = clientHost
+    elseif e and e.game then
+      local seFxAdapter = SeWorldAdapter.new(e, isStudio, treeServices, spoke)
+      fxHost = seFxAdapter
+      ownedFxHostRef = seFxAdapter
+    end
+  end
   local fxPlayer = nil
-  if opts.fxHost or (e and e.game) then
-    fxPlayer = FxPlayer.new(opts.fxHost or FxPlayer.create_se_host(e, clientHost))
+  if fxHost then
+    fxPlayer = FxPlayer.new(fxHost)
     fxPlayerRef = fxPlayer
   end
   local renderer = nil

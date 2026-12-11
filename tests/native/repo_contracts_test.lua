@@ -294,6 +294,17 @@ describe("repo mechanical contracts", function()
       end
     end
 
+    local pureClientFiles = {
+      "client/world_fx/fx_player.lua",
+    }
+    for _, path in ipairs(pureClientFiles) do
+      local code = strip_comments_and_strings(read_text(path))
+      check_no_engine_globals(path, code)
+      if code:match("[^%w_%.]_G[^%w_]") or code:match("^_G[^%w_]") then
+        violations[#violations + 1] = path .. ": forbidden global _G"
+      end
+    end
+
     for _, dir in ipairs({ "client/ui_kit", "client/world_fx", "client/hud", "client/menus", "client/devtools/gm", "client/app" }) do
       for _, path in ipairs(list_lua_files(dir)) do
         local noComments = strip_comments_only(read_text(path))
@@ -538,6 +549,7 @@ describe("repo mechanical contracts", function()
     assert.is_function(BladeRenderer.on_frame)
     assert.is_nil(BladeRenderer.step)
     assert.is_function(FxPlayer.handle_event)
+    assert.is_nil(FxPlayer.create_se_host, "FxPlayer 不得再暴露 create_se_host，SE 引擎宿主能力应归属统一 SeWorldAdapter")
     assert.is_function(HudController.on_fx_message)
     assert.is_function(HudController.step)
     assert.is_function(Runtime.on_step)
@@ -576,6 +588,12 @@ describe("repo mechanical contracts", function()
     assert.is_nil(ServerAppApi.SessionLifecycle, "server.app.api 不得透传内部协作者 SessionLifecycle")
     assert.is_nil(ServerAppApi.CombatSettlement, "server.app.api 不得透传内部协作者 CombatSettlement")
     assert.is_nil(ServerAppApi.SubsystemPorts, "server.app.api 不得透传内部协作者 SubsystemPorts")
+
+    local fxPlayerCode = strip_comments_only(read_text("client/world_fx/fx_player.lua"))
+    assert.is_nil(
+      fxPlayerCode:match("create_se_host"),
+      "client/world_fx/fx_player.lua 源码不得回流 create_se_host"
+    )
 
     local runtimeCode = strip_comments_only(read_text("server/app/runtime.lua"))
     for _, leakedField in ipairs({
