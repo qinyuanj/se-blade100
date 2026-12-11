@@ -29,7 +29,6 @@ local TONE_COLORS = {
   primary = { normal = STYLE.PARCHMENT_INSET_COLOR, press = STYLE.WOOD_BEVEL_COLOR,   text = STYLE.TXT_INK_COLOR },
   gold    = { normal = STYLE.BTN_CTA_GOLD_COLOR,    press = STYLE.BTN_CTA_GOLD_PRESS, text = STYLE.TXT_INK_COLOR },
   blue    = { normal = STYLE.BTN_CTA_BLUE_COLOR,    press = STYLE.BTN_CTA_BLUE_PRESS, text = STYLE.TXT_ON_ACCENT_COLOR },
-  warn    = { normal = STYLE.STUN_AMBER_COLOR,      press = STYLE.BTN_CTA_GOLD_PRESS, text = STYLE.TXT_INK_COLOR },
   danger  = { normal = STYLE.REFORGE_CRIMSON_COLOR, press = STYLE.LEADER_RED_COLOR,  text = STYLE.TXT_ON_ACCENT_COLOR },
   neutral = { normal = STYLE.TAB_BG_DEEP_COLOR,     press = STYLE.WOOD_OUTER_COLOR,   text = STYLE.TXT_INK_COLOR },
 }
@@ -186,28 +185,6 @@ local function compute_gm_metrics(layout, tabCount)
   }
 end
 
-local function create_compact_btn(self, world, parent, api, spec)
-  local handle = UiStyle.CreateColorBtn(world, {
-    parent       = parent,
-    name         = spec.name,
-    labelName    = spec.labelName,
-    x            = spec.x,
-    y            = spec.y,
-    w            = spec.w,
-    h            = spec.h,
-    color        = spec.color,
-    pressColor   = spec.pressColor,
-    text         = spec.text,
-    textColor    = STYLE.TXT_INK_COLOR,
-    fontSize     = spec.fontSize,
-    touchEnabled = true,
-    swallowTouch = true,
-    onClick      = spec.onClick,
-  }, api)
-  append_conns(self.conns, handle.conns)
-  return handle
-end
-
 local function refresh_ai_target_buttons(self)
   if not self.nodes then
     return
@@ -251,18 +228,22 @@ local function build_ai_rows(self, world, parent, rowW, btnH, rowH, colGap, api,
   local itemW, gap, aiStartX = compute_uniform_row_metrics(rowW, count, math.max(3, colGap))
   for idx, value in ipairs(AI_TARGET_SHORTCUTS) do
     local tx = aiStartX + itemW * (idx - 0.5) + gap * (idx - 1)
-    local handle = create_compact_btn(self, world, aiRow, api, {
-      name       = "btn_gmAiTarget_" .. tostring(value),
-      labelName  = "label_gmAiTarget_" .. tostring(value),
-      x          = tx,
-      y          = rowH * 0.5,
-      w          = itemW,
-      h          = btnH,
-      color      = STYLE.PARCHMENT_INSET_COLOR,
-      pressColor = STYLE.WOOD_BEVEL_COLOR,
-      text       = "AI:" .. tostring(value),
-      fontSize   = fsMicro,
-      onClick    = function()
+    local handle = UiStyle.CreateColorBtn(world, {
+      parent       = aiRow,
+      name         = "btn_gmAiTarget_" .. tostring(value),
+      labelName    = "label_gmAiTarget_" .. tostring(value),
+      x            = tx,
+      y            = rowH * 0.5,
+      w            = itemW,
+      h            = btnH,
+      color        = STYLE.PARCHMENT_INSET_COLOR,
+      pressColor   = STYLE.WOOD_BEVEL_COLOR,
+      text         = "AI:" .. tostring(value),
+      textColor    = STYLE.TXT_INK_COLOR,
+      fontSize     = fsMicro,
+      touchEnabled = true,
+      swallowTouch = true,
+      onClick      = function()
         self._aiTarget = value
         refresh_ai_target_buttons(self)
         dispatch_command(self, {
@@ -270,7 +251,8 @@ local function build_ai_rows(self, world, parent, rowW, btnH, rowH, colGap, api,
           count  = value,
         })
       end,
-    })
+    }, api)
+    append_conns(self.conns, handle.conns)
     nodes.aiTargetBtns[value] = handle
     nodes["btn_gmAiTarget_" .. tostring(value)] = handle.root
   end

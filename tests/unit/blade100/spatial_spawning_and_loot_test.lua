@@ -1,10 +1,10 @@
 local Config = require("common.kernel.api").Config
-local Geometry = require("common.kernel.api").Geometry
 local SpatialTopology = require("common.kernel.api").SpatialTopology
 local Rng = require("server.core.api").Rng
 local Arena = require("server.combat_arena.api").Arena
 local Runtime = require("server.app.api").Runtime
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 
 describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物散布", function()
   it("连续 300 次安全出生采点全部在 200m 安全区内、零嵌入静态障碍且位于外环发育带或十字主干道", function()
@@ -104,27 +104,17 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
 
     -- 1. L2 击杀掉落经正常战斗链路在 L2 生成，保持 L2 高度（离线无射线时回退到所在楼层标高）
     rt:on_player_join("p_l0", "L0蛋仔")
-    rt:on_player_join("p_l2", "L2蛋仔")
-    rt:on_player_join("v_l2", "L2目标")
-    local pL2 = rt:get_player("p_l2")
-    local vL2 = rt:get_player("v_l2")
-    pL2.invulnerableEnd = 0.0
-    vL2.invulnerableEnd = 0.0
-    vL2.runStats.lv = 1
-    for i = 1, vL2.stats.bladeCount do
-      vL2.blades[i] = 0
-    end
-    vL2.health = 1
-
     host:set_player_position("p_l0", 60.0, SpatialTopology.L0_Y, 60.0)
-    local angL2 = Geometry.base_angle(pL2.anchor, host.now() + Config.FIXED_DT * 0.5)
-    host:set_player_position("p_l2", 0.0, SpatialTopology.L2_Y, 0.0)
-    host:set_player_position("v_l2", 2.0 * math.cos(angL2), SpatialTopology.L2_Y, 2.0 * math.sin(angL2))
-    host:tick_frames(rt, 1, Config.FIXED_DT)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, vL2.state)
-    rt:on_player_leave("v_l2")
-
-    local iceDropId, iceDrop = next(host:get_world_drops())
+    local iceDropId, iceDrop = CombatTestHelpers.spawn_kill_drop(host, rt, {
+      killerId = "p_l2",
+      killerName = "L2蛋仔",
+      victimId = "v_l2",
+      victimName = "L2目标",
+      x = 0.0,
+      y = SpatialTopology.L2_Y,
+      z = 0.0,
+      leaveVictim = true,
+    })
     assert.is_not_nil(iceDrop)
     assert.is_near(SpatialTopology.L2_Y, iceDrop.y, 1e-6)
 

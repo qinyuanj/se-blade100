@@ -1065,7 +1065,6 @@
   .gm-act-btn.tone-primary { background: var(--parchment-inset); color: var(--txt-ink); }
   .gm-act-btn.tone-gold    { background: var(--btn-cta-gold); color: var(--txt-ink); }
   .gm-act-btn.tone-blue    { background: var(--btn-cta-blue); color: var(--parchment-bg); }
-  .gm-act-btn.tone-warn    { background: var(--stun-amber); color: var(--txt-ink); }
   .gm-act-btn.tone-danger  { background: var(--reforge-crimson); color: var(--parchment-bg); }
   .gm-act-btn.tone-neutral { background: var(--tab-bg-deep); color: var(--txt-ink); }
   .gm-ai-target-row {
@@ -3240,7 +3239,7 @@
     if (action === "gm-reset") {
       appState.gmStatusText = "已执行: 一键重置战场";
       renderGmLayer();
-      setStageToast("🛠️ [Studio GM] 发送 reset_sandbox：清理全部假人/生成物并重置角色状态");
+      setStageToast("🛠️ [Studio GM] 发送 reset_sandbox：清理全部假人/生成物并重置玩家状态");
     }
   }
 

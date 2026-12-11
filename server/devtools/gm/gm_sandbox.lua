@@ -219,23 +219,48 @@ end
 function GmSandbox:clear_gm_spawned()
   self.ports.clear_gm_ice()
   self.gmSpawnedIceCount = 0
-  self.ports.clear_gm_drops()
+  self.ports.clear_dummy_drops()
 end
 
-function GmSandbox:create_dummy(preset, sx, sy, sz, now)
+local DUMMY_PRESET_CONFIG = {
+  zero_blade = {
+    runStats = nil,
+    disableReforge = true,
+  },
+  normal = {
+    runStats = nil,
+    disableReforge = false,
+  },
+  maxed = {
+    runStats = GmProtocol.MAX_TOTAL_STEPS,
+    disableReforge = false,
+  },
+}
+
+local function build_dummy_preset_spec(preset)
+  local cfg = DUMMY_PRESET_CONFIG[preset] or DUMMY_PRESET_CONFIG.normal
+  local runStats = copy_stats(cfg.runStats)
+  local computedStats = Stats.compute(nil, runStats, false)
+  local disableReforge = (cfg.disableReforge == true)
+  local outerRadius = computedStats.bodyRadius + (disableReforge and 0.0 or computedStats.bladeLength)
+  return {
+    runStats = runStats,
+    stats = computedStats,
+    disableReforge = disableReforge,
+    outerRadius = outerRadius,
+  }
+end
+
+function GmSandbox:create_dummy(preset, sx, sy, sz, now, prebuiltSpec)
   self.nextDummySeq = (self.nextDummySeq or 0) + 1
   local seq = self.nextDummySeq
   local dummyUid = Config.GM_DUMMY_PREFIX .. tostring(seq)
   local dummyName = "Dummy#" .. tostring(seq)
 
-  local runStats
-  if preset == "maxed" then
-    runStats = copy_stats(GmProtocol.MAX_TOTAL_STEPS)
-  else
-    runStats = copy_stats(nil)
-  end
-  local computedStats = Stats.compute(nil, runStats, false)
-  local disableReforge = (preset == "zero_blade")
+  local spec = prebuiltSpec or build_dummy_preset_spec(preset)
+  local runStats = spec.runStats
+  local computedStats = spec.stats
+  local disableReforge = spec.disableReforge
 
   local dummy = {
     userId = dummyUid,
@@ -281,19 +306,9 @@ function GmSandbox:create_dummy(preset, sx, sy, sz, now)
   return dummy
 end
 
-local function compute_dummy_outer_radius(preset)
-  if preset == "zero_blade" then
-    return Config.BODY_RADIUS
-  elseif preset == "maxed" then
-    return Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH
-  end
-  return Config.BODY_RADIUS + Config.BASE_BLADE_LENGTH
-end
-
-local function compute_dummy_spawn_distance(preset, playerBodyRadius)
-  local dummyROut = compute_dummy_outer_radius(preset)
+local function compute_dummy_spawn_distance(dummyOuterRadius, playerBodyRadius)
   local bodyRadius = playerBodyRadius or Config.BODY_RADIUS
-  local safeDist = dummyROut + bodyRadius + Config.GM_DUMMY_SPAWN_SAFE_BUFFER
+  local safeDist = dummyOuterRadius + bodyRadius + Config.GM_DUMMY_SPAWN_SAFE_BUFFER
   return math.max(Config.GM_SPAWN_FORWARD_DIST, safeDist)
 end
 
@@ -304,9 +319,10 @@ function GmSandbox:_gm_spawn_dummy(userId, preset, now)
 
   local player = self.ports.get_player(userId)
   local playerBodyRadius = (player and player.stats and player.stats.bodyRadius) or Config.BODY_RADIUS
-  local targetDist = compute_dummy_spawn_distance(preset, playerBodyRadius)
+  local spec = build_dummy_preset_spec(preset)
+  local targetDist = compute_dummy_spawn_distance(spec.outerRadius, playerBodyRadius)
   local sx, sy, sz = self:_get_dummy_spawn_pos(userId, targetDist)
-  local dummy = self:create_dummy(preset, sx, sy, sz, now)
+  local dummy = self:create_dummy(preset, sx, sy, sz, now, spec)
   return { ok = true, dummyId = dummy.userId }
 end
 

@@ -3,6 +3,7 @@ local Geometry = require("common.kernel.api").Geometry
 local LootDrop = require("server.combat_arena.loot_drop")
 local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 
 local function count_map(tbl)
@@ -220,17 +221,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
   it("动态生成的世界掉落向下射线贴地，未命中时回落到地面兜底高度", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 951 })
     local rt = Runtime.new(host)
-    rt:on_player_join("killer", "Killer")
-    rt:on_player_join("vic1", "Vic1")
-    local killer = rt:get_player("killer")
-    local vic1 = rt:get_player("vic1")
-    killer.invulnerableEnd = 0.0
-    vic1.invulnerableEnd = 0.0
-    vic1.runStats.lv = 1
-    for i = 1, vic1.stats.bladeCount do
-      vic1.blades[i] = 0
-    end
-    vic1.health = 1
 
     local rays = {}
     host:set_raycast_static(function(ox, oy, oz, dx, dy, dz)
@@ -238,13 +228,15 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       return { hit = true, x = ox, y = 0.4, z = oz }
     end)
 
-    local ang1 = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
-    host:set_player_position("killer", 10.0, 2.0, 10.0)
-    host:set_player_position("vic1", 10.0 + 2.0 * math.cos(ang1), 2.0, 10.0 + 2.0 * math.sin(ang1))
-    host:tick_frames(rt, 1, Config.FIXED_DT)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, vic1.state)
-
-    local dropId1, drop1 = next(host:get_world_drops())
+    local _, drop1 = CombatTestHelpers.spawn_kill_drop(host, rt, {
+      killerId = "killer",
+      killerName = "Killer",
+      victimId = "vic1",
+      victimName = "Vic1",
+      x = 10.0,
+      y = 2.0,
+      z = 10.0,
+    })
     assert.is_not_nil(drop1)
     assert.are.equal(1, #rays)
     assert.is_true(rays[1].dy < 0)
@@ -254,28 +246,14 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_near(0.4, drop1.y, 1e-9)
 
     host:set_raycast_static(nil)
-    rt:on_player_join("vic2", "Vic2")
-    local vic2 = rt:get_player("vic2")
-    vic2.invulnerableEnd = 0.0
-    vic2.runStats.lv = 1
-    for i = 1, vic2.stats.bladeCount do
-      vic2.blades[i] = 0
-    end
-    vic2.health = 1
-
-    local ang2 = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
-    host:set_player_position("killer", -10.0, 2.0, -10.0)
-    host:set_player_position("vic2", -10.0 + 2.0 * math.cos(ang2), 2.0, -10.0 + 2.0 * math.sin(ang2))
-    host:tick_frames(rt, 1, Config.FIXED_DT)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, vic2.state)
-
-    local drop2 = nil
-    for id, d in pairs(host:get_world_drops()) do
-      if id ~= dropId1 then
-        drop2 = d
-        break
-      end
-    end
+    local _, drop2 = CombatTestHelpers.spawn_kill_drop(host, rt, {
+      killerId = "killer",
+      victimId = "vic2",
+      victimName = "Vic2",
+      x = -10.0,
+      y = 2.0,
+      z = -10.0,
+    })
     assert.is_not_nil(drop2)
     assert.is_near(Config.DROP_GROUND_FALLBACK_Y, drop2.y, 1e-9)
   end)

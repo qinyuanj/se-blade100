@@ -13,6 +13,7 @@ end
 local Bootstrap = require("client.app.bootstrap")
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
+local GmProtocol = require("common.protocol.api").GmProtocol
 local UiLayout = require("client.ui_kit.api").UiLayout
 local Players = game:GetService("Players")
 local CameraService = game:GetService("CameraService")
@@ -170,7 +171,7 @@ function M.scene(name)
     if gm then
       gm:SetExpanded(true)
       gm:SelectTab("range")
-      gm._aiTarget = 60
+      gm:OnAck(GmProtocol.build_ack(true, "ai_set_target", nil, { target = 60 }))
     end
     print(string.format("[E2E_SCENE] ok=true scene=dynamic_setup dr=%dx%d vp=%dx%d", r.drW, r.drH, r.vpW, r.vpH))
     return

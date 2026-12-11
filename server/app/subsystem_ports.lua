@@ -79,10 +79,6 @@ function SubsystemPorts.build_gm_ports(ctx)
   local host = ctx.host
   return {
     now = host.now,
-    rand = host.rand,
-    get_tick = function()
-      return ctx.tick
-    end,
     get_player = function(uid)
       return ctx.players[uid]
     end,
@@ -172,7 +168,7 @@ function SubsystemPorts.build_gm_ports(ctx)
         host.remove_ice_block(id)
       end)
     end,
-    clear_gm_drops = function()
+    clear_dummy_drops = function()
       local dropIds = ctx.arena:collect_drop_ids(function(drop)
         return drop.fromDummy == true
       end)
