@@ -1068,6 +1068,27 @@
   .gm-act-btn.tone-warn    { background: var(--stun-amber); color: var(--txt-ink); }
   .gm-act-btn.tone-danger  { background: var(--reforge-crimson); color: var(--parchment-bg); }
   .gm-act-btn.tone-neutral { background: var(--tab-bg-deep); color: var(--txt-ink); }
+  .gm-ai-target-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+  }
+  .gm-ai-target-btn {
+    height: 32px;
+    background: var(--parchment-inset);
+    border: 2px solid var(--border-dark);
+    color: var(--txt-ink);
+    font-size: var(--fs-micro);
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    padding: 0 2px;
+  }
+  .gm-ai-target-btn.active {
+    background: var(--btn-cta-blue);
+    color: var(--parchment-bg);
+  }
   .gm-footer-bar {
     height: 44px;
     background: var(--parchment-inset);
@@ -2199,6 +2220,7 @@
     gmExpanded: false,
     gmTab: "self",
     gmStatusText: "Studio 就绪",
+    gmAiTarget: 30,
     exp: { exp1: "1A", exp2: "2B", exp3: "3A", exp4: "4B", exp5: "5B" },
     statsExpanded: false,
     respawnTab: "choice",
@@ -2233,7 +2255,8 @@
     { tab: "range", id: "spawn_dummy_maxed",label: "满配假人",   tone: "danger"  },
     { tab: "range", id: "clear_dummies",    label: "清除假人",   tone: "danger"  },
     { tab: "range", id: "dummy_patrol",     label: "巡逻/静止",  tone: "blue"    },
-    { tab: "range", id: "dummy_leader",     label: "设为榜首",   tone: "danger"  }
+    { tab: "range", id: "dummy_leader",     label: "设为榜首",   tone: "danger"  },
+    { tab: "range", id: "ai_clear_bots",    label: "清空AI蛋仔", tone: "danger"  }
   ];
 
   function svgIcon(kind, size) {
@@ -2898,7 +2921,16 @@
         + (active ? '<span class="gm-tab-accent"></span>' : '') + t.label + '</button>';
     }).join("");
 
-    var actsHtml = GM_PANEL_ITEMS.filter(function (it) { return it.tab === appState.gmTab; }).map(function (it) {
+    var aiTargetRowHtml = "";
+    if (appState.gmTab === "range") {
+      var aiTargets = [0, 15, 30, 60, 100];
+      aiTargetRowHtml = '<div class="gm-ai-target-row">' + aiTargets.map(function (n) {
+        var active = appState.gmAiTarget === n;
+        return '<button type="button" class="gm-ai-target-btn' + (active ? " active" : "") + '" data-action="gm-ai-target" data-count="' + n + '">AI:' + n + '</button>';
+      }).join("") + '</div>';
+    }
+
+    var actsHtml = aiTargetRowHtml + GM_PANEL_ITEMS.filter(function (it) { return it.tab === appState.gmTab; }).map(function (it) {
       return '<button type="button" class="gm-act-btn tone-' + it.tone + '" data-action="gm-act" data-id="' + it.id + '" data-label="' + it.label + '">'
         + it.label + '</button>';
     }).join("");
@@ -3182,11 +3214,26 @@
       return;
     }
 
+    if (action === "gm-ai-target") {
+      var targetCount = parseInt(el.getAttribute("data-count"), 10);
+      if (!isNaN(targetCount)) {
+        appState.gmAiTarget = targetCount;
+        appState.gmStatusText = "AI 目标人数: " + targetCount;
+        renderGmLayer();
+        setStageToast("🛠️ [Studio GM] 发送指令: AI 目标人数 -> " + targetCount + " (ai_set_target)");
+      }
+      return;
+    }
+
     if (action === "gm-act") {
-      var actLabel = el.getAttribute("data-label") || el.getAttribute("data-id");
+      var actId = el.getAttribute("data-id");
+      var actLabel = el.getAttribute("data-label") || actId;
+      if (actId === "ai_clear_bots") {
+        appState.gmAiTarget = 0;
+      }
       appState.gmStatusText = "已执行: " + actLabel;
       renderGmLayer();
-      setStageToast("🛠️ [Studio GM] 发送指令: " + actLabel + " (" + el.getAttribute("data-id") + ")");
+      setStageToast("🛠️ [Studio GM] 发送指令: " + actLabel + " (" + actId + ")");
       return;
     }
 

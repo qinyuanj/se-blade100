@@ -434,7 +434,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
 
     assert.are.equal(12, tabCounts.self)
     assert.are.equal(5, tabCounts.items)
-    assert.is_true(tabCounts.range >= 10)
+    assert.are.equal(7, tabCounts.range)
 
     for _, removedId in ipairs({
       "dummy_shield", "dummy_stun", "dummy_slow",
@@ -575,17 +575,25 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     assert.is_nil(ack.requested)
     assert.are.equal(60, ack.target)
 
-    assert.are.equal("ai_set_enabled", GmProtocol.ACTIONS.AI_SET_ENABLED)
+    assert.is_nil(GmProtocol.ACTIONS.AI_SET_ENABLED)
     assert.are.equal("ai_set_target", GmProtocol.ACTIONS.AI_SET_TARGET)
     assert.are.equal("ai_clear_bots", GmProtocol.ACTIONS.AI_CLEAR_BOTS)
-    assert.are.equal("ai_toggle_dummy_brain", GmProtocol.ACTIONS.AI_TOGGLE_DUMMY_BRAIN)
+    assert.is_nil(GmProtocol.ACTIONS.AI_TOGGLE_DUMMY_BRAIN)
+    assert.is_nil(GmProtocol.ACK_REASON_LABELS.ai_unavailable)
 
-    local okAiOn, normAiOn = GmProtocol.validate_command({ action = "ai_set_enabled", enabled = "on" })
-    assert.is_true(okAiOn)
-    assert.are.equal("on", normAiOn.enabled)
-    local okAiBool, normAiBool = GmProtocol.validate_command({ action = "ai_set_enabled", enabled = false })
-    assert.is_true(okAiBool)
-    assert.are.equal("off", normAiBool.enabled)
+    assert.is_nil(seenIds.ai_enable)
+    assert.is_nil(seenIds.ai_disable)
+    assert.is_nil(seenIds.ai_dummy_brain)
+    assert.is_true(seenIds.ai_clear_bots == true)
+    assert.are.equal("AI 目标人数", GmProtocol.ACTION_LABELS.ai_set_target)
+    assert.are.equal("清空AI蛋仔", GmProtocol.ACTION_LABELS.ai_clear_bots)
+    assert.is_nil(GmProtocol.ACTION_LABELS.ai_set_enabled)
+    assert.is_nil(GmProtocol.ACTION_LABELS.ai_toggle_dummy_brain)
+    for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
+      if item.id == "ai_clear_bots" then
+        assert.are.equal("清空AI蛋仔", item.label)
+      end
+    end
 
     local okAiTarget0, normAiTarget0 = GmProtocol.validate_command({ action = "ai_set_target", count = 0 })
     assert.is_true(okAiTarget0)
@@ -598,33 +606,25 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     assert.is_true(okAiClear)
     assert.are.equal("ai_clear_bots", normAiClear.action)
 
-    local okAiToggleEmpty, normAiToggleEmpty = GmProtocol.validate_command({ action = "ai_toggle_dummy_brain" })
-    assert.is_true(okAiToggleEmpty)
-    assert.is_nil(normAiToggleEmpty.enabled)
-    assert.is_nil(normAiToggleEmpty.tier)
-    local okAiToggleFull, normAiToggleFull = GmProtocol.validate_command({
-      action = "ai_toggle_dummy_brain",
-      enabled = "toggle",
-      tier = "elite",
-    })
-    assert.is_true(okAiToggleFull)
-    assert.are.equal("toggle", normAiToggleFull.enabled)
-    assert.are.equal("elite", normAiToggleFull.tier)
+    for _, removedAiCmd in ipairs({
+      { action = "ai_set_enabled" },
+      { action = "ai_set_enabled", enabled = "on" },
+      { action = "ai_set_enabled", enabled = false },
+      { action = "ai_toggle_dummy_brain" },
+      { action = "ai_toggle_dummy_brain", enabled = "toggle", tier = "elite" },
+    }) do
+      local ok, reason = GmProtocol.validate_command(removedAiCmd)
+      assert.is_false(ok)
+      assert.are.equal("unknown_action", reason)
+    end
 
     for _, badAi in ipairs({
-      { action = "ai_set_enabled" },
-      { action = "ai_set_enabled", enabled = "toggle" },
-      { action = "ai_set_enabled", enabled = 1 },
-      { action = "ai_set_enabled", enabled = "on", extra = "x" },
       { action = "ai_set_target" },
       { action = "ai_set_target", count = -1 },
       { action = "ai_set_target", count = 101 },
       { action = "ai_set_target", count = 15.5 },
       { action = "ai_set_target", count = "30" },
       { action = "ai_clear_bots", count = 0 },
-      { action = "ai_toggle_dummy_brain", enabled = "invalid" },
-      { action = "ai_toggle_dummy_brain", tier = "god" },
-      { action = "ai_toggle_dummy_brain", tier = "novice", extra = 1 },
     }) do
       local ok, reason = GmProtocol.validate_command(badAi)
       assert.is_false(ok)
