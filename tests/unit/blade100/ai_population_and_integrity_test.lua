@@ -380,12 +380,23 @@ describe("blade100 AI full-pipeline determinism (R-068)", function()
   end)
 end)
 
-describe("blade100 BotManager direct behavior: round-robin cursor & multi-dummy brain toggle", function()
-  it("动态移除 Bot 后轮询游标不越界且覆盖剩余全部 Bot，多假人 AI 脑开关与移除清理保持一致", function()
+describe("blade100 BotManager direct behavior: round-robin cursor", function()
+  it("动态移除 Bot 后轮询游标不越界且覆盖剩余全部 Bot，同时不再挂接假人 AI 大脑路径", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 202609 })
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:on_player_join("op", "Operator")
     host:set_player_position("op", 0.0, 2.0, 0.0)
+
+    assert.is_nil(rt.botManager.dummyBrains)
+    assert.is_nil(rt.botManager.has_dummy_brains)
+    assert.is_nil(rt.botManager.toggle_dummy_brain)
+    assert.is_nil(rt.botManager.on_dummy_removed)
+    assert.is_nil(rt.botManager.ports.set_dummy_patrol)
+    assert.is_nil(rt.botManager.ports.get_dummy)
+    assert.is_nil(rt.botManager.ports.list_dummy_ids)
+    assert.is_nil(rt.gmSandbox.set_dummy_patrol)
+    assert.is_nil(rt.gmSandbox.ports.set_ai_enabled)
+    assert.is_nil(rt.gmSandbox.ports.toggle_dummy_brain)
 
     local spawned = {}
     for i = 1, 20 do
@@ -404,28 +415,112 @@ describe("blade100 BotManager direct behavior: round-robin cursor & multi-dummy 
     assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= 10)
     step_ticks(host, rt, 6)
     assert.is_true(rt.botManager.lastTickThinkCount <= AiConfig.MAX_THINKS_PER_TICK)
+  end)
+end)
 
-    rt:set_ai_enabled(false)
-    rt:clear_all_bots()
+describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", function()
+  local function find_latest_gm_ack(host, userId)
+    local msgs = host:get_ui_messages()
+    for i = #msgs, 1, -1 do
+      local m = msgs[i]
+      if m.target == userId and type(m.payload) == "table" and m.payload.kind == "gm_ack" then
+        return m.payload
+      end
+    end
+    return nil
+  end
+
+  it("ai_clear_bots 立即清空全部 AI 蛋仔并归零目标人数、ACK 附带 target=0、后续多帧不再填房，重设非零水位后恢复填房；旧 AI 指令一律 unknown_action", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 202610 })
+    local rt = Runtime.new(host, { aiEnabled = true, targetPopulation = 15 })
+    rt:on_player_join("op", "Operator")
+    host:set_player_position("op", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
+
+    step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 3)
+    local beforeBots = rt:get_bot_count()
+    assert.is_true(beforeBots > 0)
+
+    local clearRes = rt:on_gm_command("op", { action = "ai_clear_bots" }, true)
+    assert.is_true(clearRes.ok)
+    assert.are.equal(beforeBots, clearRes.removed)
+    assert.are.equal(0, clearRes.targetPopulation)
+    assert.are.equal(0, rt:get_bot_count())
+    assert.are.equal(0, rt.botManager:get_target_population())
+
+    local clearAck = find_latest_gm_ack(host, "op")
+    assert.is_not_nil(clearAck)
+    assert.is_true(clearAck.ok)
+    assert.are.equal("ai_clear_bots", clearAck.action)
+    assert.are.equal(0, clearAck.target)
+
+    -- 持续推进多帧覆盖多个填房步进周期，确认不再自动填房
+    step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 4)
+    assert.are.equal(0, rt:get_bot_count())
+    assert.are.equal(0, rt.botManager:get_target_population())
+
+    -- 重新设置非零水位后恢复填房
+    local targetRes = rt:on_gm_command("op", { action = "ai_set_target", count = 15 }, true)
+    assert.is_true(targetRes.ok)
+    assert.are.equal(15, targetRes.targetPopulation)
+    local targetAck = find_latest_gm_ack(host, "op")
+    assert.is_not_nil(targetAck)
+    assert.is_true(targetAck.ok)
+    assert.are.equal("ai_set_target", targetAck.action)
+    assert.are.equal(15, targetAck.target)
+
+    step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 2)
+    assert.is_true(rt:get_bot_count() > 0)
+
+    -- 已移除旧 AI Action 在运行时一律返回 unknown_action
+    for _, legacyPayload in ipairs({
+      { action = "ai_set_enabled", enabled = "on" },
+      { action = "ai_set_enabled", enabled = "off" },
+      { action = "ai_toggle_dummy_brain", enabled = "toggle" },
+    }) do
+      local res = rt:on_gm_command("op", legacyPayload, true)
+      assert.is_false(res.ok)
+      assert.are.equal("unknown_action", res.reason)
+      local errAck = find_latest_gm_ack(host, "op")
+      assert.is_not_nil(errAck)
+      assert.is_false(errAck.ok)
+      assert.are.equal("unknown_action", errAck.reason)
+    end
+  end)
+
+  it("reset_sandbox 仅清理假人、GM 生成物并重置玩家自身，不移除 AI 蛋仔也不改变目标人数水位", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 202611 })
+    local rt = Runtime.new(host, { aiEnabled = true, targetPopulation = 15 })
+    rt:on_player_join("op", "Operator")
+    host:set_player_position("op", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
+
+    step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 2)
+    local botsBefore = list_bots(rt)
+    local botCountBefore = #botsBefore
+    assert.is_true(botCountBefore > 0)
+
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
-    assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
+    local iceRes = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
+    assert.is_true(iceRes.ok)
+    assert.is_not_nil(host:get_ice_blocks()[iceRes.iceId])
+    assert.is_true(rt:on_gm_command("op", { action = "upgrade_stat", stat = "lv" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "give_held_item", itemId = Config.HELD_ITEM.SNOWBALL }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "add_kill" }, true).ok)
 
-    local enableRes = rt.botManager:toggle_dummy_brain(nil, true, "elite")
-    assert.is_true(enableRes.ok)
-    assert.are.equal(2, enableRes.toggled)
-    assert.is_true(enableRes.enabled)
+    local resetRes = rt:on_gm_command("op", { action = "reset_sandbox" }, true)
+    assert.is_true(resetRes.ok)
 
-    step_ticks(host, rt, 3)
-    assert.is_true(rt.botManager.lastTickThinkCount <= AiConfig.MAX_THINKS_PER_TICK)
+    local op = rt:get_player("op")
+    assert.are.equal(0, rt:get_dummy_count())
+    assert.is_nil(host:get_ice_blocks()[iceRes.iceId])
+    assert.are.equal(0, op.runStats.lv)
+    assert.are.equal("", op.heldItem)
+    assert.are.equal(0, op.killCount)
 
-    local disableRes = rt.botManager:toggle_dummy_brain(nil, false)
-    assert.is_true(disableRes.ok)
-    assert.are.equal(2, disableRes.toggled)
-    assert.is_false(disableRes.enabled)
-    assert.is_nil(next(rt.botManager.dummyBrains))
-
-    assert.is_true(rt.botManager:toggle_dummy_brain(nil, true, "standard").ok)
-    assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
-    assert.is_nil(next(rt.botManager.dummyBrains))
+    -- AI 蛋仔数量、在场实体与目标水位保持不变
+    assert.are.equal(botCountBefore, rt:get_bot_count())
+    assert.are.equal(15, rt.botManager:get_target_population())
+    for _, bot in ipairs(botsBefore) do
+      assert.is_not_nil(rt:get_player(bot.userId))
+    end
   end)
 end)

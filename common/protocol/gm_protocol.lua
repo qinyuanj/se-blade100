@@ -7,29 +7,17 @@ GmProtocol.ACTIONS = {
   MAX_ALL_STATS = "max_all_stats",
   RESET_STATS = "reset_stats",
   APPLY_SHIELD = "apply_shield",
-  CLEAR_SHIELD = "clear_shield",
-  APPLY_STUN = "apply_stun",
-  APPLY_SLOW = "apply_slow",
-  CLEAR_CONTROLS = "clear_controls",
-  BREAK_ONE_BLADE = "break_one_blade",
   BREAK_ALL_BLADES = "break_all_blades",
-  REFILL_BLADES = "refill_blades",
-  DAMAGE_SELF_HALF = "damage_self_half",
   KILL_SELF = "kill_self",
   ADD_KILL = "add_kill",
   GIVE_HELD_ITEM = "give_held_item",
   SPAWN_ICE = "spawn_ice",
-  SPAWN_LOOT_DROP = "spawn_loot_drop",
-  CLEAR_SPAWNED = "clear_spawned",
   SPAWN_DUMMY = "spawn_dummy",
-  SPAWN_DUMMY_BATCH = "spawn_dummy_batch",
   DUMMY_ACTION = "dummy_action",
   CLEAR_DUMMIES = "clear_dummies",
   RESET_SANDBOX = "reset_sandbox",
-  AI_SET_ENABLED = "ai_set_enabled",
   AI_SET_TARGET = "ai_set_target",
   AI_CLEAR_BOTS = "ai_clear_bots",
-  AI_TOGGLE_DUMMY_BRAIN = "ai_toggle_dummy_brain",
 }
 
 GmProtocol.MAX_TOTAL_STEPS = {
@@ -55,27 +43,19 @@ GmProtocol.ACK_REASON_LABELS = {
   dummy_limit_reached = "靶场假人已满(" .. tostring(Config.GM_MAX_DUMMIES) .. ")",
   quota_exceeded = "生成物已达上限",
   no_dummy = "场上无在场假人",
-  ai_unavailable = "AI 管理器未就绪",
 }
 
 GmProtocol.PANEL_ITEMS = {
-  { tab = "self", id = "upgrade_lv", label = "刀具Lv+1", action = "upgrade_stat", args = { stat = "lv" }, tone = "primary" },
-  { tab = "self", id = "upgrade_cnt", label = "刀数+1", action = "upgrade_stat", args = { stat = "cnt" }, tone = "primary" },
+  { tab = "self", id = "upgrade_lv", label = "刀具等级+1", action = "upgrade_stat", args = { stat = "lv" }, tone = "primary" },
+  { tab = "self", id = "upgrade_cnt", label = "刀数上限+1", action = "upgrade_stat", args = { stat = "cnt" }, tone = "primary" },
   { tab = "self", id = "upgrade_spd", label = "转速+30°", action = "upgrade_stat", args = { stat = "spd" }, tone = "primary" },
   { tab = "self", id = "upgrade_len", label = "刀长+1.0m", action = "upgrade_stat", args = { stat = "len" }, tone = "primary" },
   { tab = "self", id = "upgrade_move", label = "移速+20%", action = "upgrade_stat", args = { stat = "move" }, tone = "primary" },
   { tab = "self", id = "upgrade_hp", label = "生命+100%", action = "upgrade_stat", args = { stat = "hp" }, tone = "primary" },
   { tab = "self", id = "max_all_stats", label = "一键满配", action = "max_all_stats", args = {}, tone = "gold" },
-  { tab = "self", id = "reset_stats", label = "重设属性", action = "reset_stats", args = {}, tone = "neutral" },
+  { tab = "self", id = "reset_stats", label = "重置局内成长", action = "reset_stats", args = {}, tone = "neutral" },
   { tab = "self", id = "apply_shield", label = "无敌+10s", action = "apply_shield", args = {}, tone = "gold" },
-  { tab = "self", id = "clear_shield", label = "解除无敌", action = "clear_shield", args = {}, tone = "neutral" },
-  { tab = "self", id = "apply_stun", label = "眩晕3s", action = "apply_stun", args = {}, tone = "warn" },
-  { tab = "self", id = "apply_slow", label = "减速10s", action = "apply_slow", args = {}, tone = "blue" },
-  { tab = "self", id = "clear_controls", label = "清除控制", action = "clear_controls", args = {}, tone = "neutral" },
-  { tab = "self", id = "break_one_blade", label = "碎1把刀", action = "break_one_blade", args = {}, tone = "warn" },
   { tab = "self", id = "break_all_blades", label = "全碎(重铸)", action = "break_all_blades", args = {}, tone = "danger" },
-  { tab = "self", id = "refill_blades", label = "回满刀耐久", action = "refill_blades", args = {}, tone = "primary" },
-  { tab = "self", id = "damage_self_half", label = "扣血50%", action = "damage_self_half", args = {}, tone = "warn" },
   { tab = "self", id = "kill_self", label = "自杀(测复活)", action = "kill_self", args = {}, tone = "danger" },
   { tab = "self", id = "add_kill", label = "击杀+1", action = "add_kill", args = {}, tone = "gold" },
 
@@ -83,28 +63,15 @@ GmProtocol.PANEL_ITEMS = {
   { tab = "items", id = "give_flashbang", label = "震撼弹", action = "give_held_item", args = { itemId = "Flashbang" }, tone = "gold" },
   { tab = "items", id = "give_teleport", label = "传送符", action = "give_held_item", args = { itemId = "Teleport" }, tone = "primary" },
   { tab = "items", id = "give_potion", label = "恢复药", action = "give_held_item", args = { itemId = "Potion" }, tone = "primary" },
-  { tab = "items", id = "clear_held_item", label = "清空道具", action = "give_held_item", args = { itemId = "" }, tone = "neutral" },
-  { tab = "items", id = "spawn_ice_normal", label = "刷普通冰块", action = "spawn_ice", args = { kind = "normal" }, tone = "blue" },
   { tab = "items", id = "spawn_ice_rare", label = "刷稀有冰块", action = "spawn_ice", args = { kind = "rare" }, tone = "gold" },
-  { tab = "items", id = "spawn_loot_drop", label = "刷掉落物", action = "spawn_loot_drop", args = {}, tone = "gold" },
-  { tab = "items", id = "clear_spawned", label = "清生成物", action = "clear_spawned", args = {}, tone = "neutral" },
 
   { tab = "range", id = "spawn_dummy_zero", label = "全碎假人", action = "spawn_dummy", args = { preset = "zero_blade" }, tone = "neutral" },
   { tab = "range", id = "spawn_dummy_normal", label = "普通假人", action = "spawn_dummy", args = { preset = "normal" }, tone = "primary" },
   { tab = "range", id = "spawn_dummy_maxed", label = "满配假人", action = "spawn_dummy", args = { preset = "maxed" }, tone = "danger" },
   { tab = "range", id = "clear_dummies", label = "清除假人", action = "clear_dummies", args = {}, tone = "danger" },
-  { tab = "range", id = "dummy_shield", label = "假人无敌", action = "dummy_action", args = { op = "shield" }, tone = "gold" },
-  { tab = "range", id = "dummy_stun", label = "假人眩晕", action = "dummy_action", args = { op = "stun" }, tone = "warn" },
-  { tab = "range", id = "dummy_slow", label = "假人减速", action = "dummy_action", args = { op = "slow" }, tone = "blue" },
-  { tab = "range", id = "dummy_break_all", label = "假人全碎", action = "dummy_action", args = { op = "break_all" }, tone = "warn" },
-  { tab = "range", id = "dummy_refill", label = "假人回满", action = "dummy_action", args = { op = "refill" }, tone = "primary" },
-  { tab = "range", id = "dummy_pull", label = "拉至面前", action = "dummy_action", args = { op = "pull" }, tone = "neutral" },
   { tab = "range", id = "dummy_patrol", label = "巡逻/静止", action = "dummy_action", args = { op = "toggle_patrol" }, tone = "blue" },
   { tab = "range", id = "dummy_leader", label = "设为榜首", action = "dummy_action", args = { op = "make_leader" }, tone = "danger" },
-  { tab = "range", id = "ai_enable", label = "开启AI填房", action = "ai_set_enabled", args = { enabled = "on" }, tone = "primary" },
-  { tab = "range", id = "ai_disable", label = "暂停AI填房", action = "ai_set_enabled", args = { enabled = "off" }, tone = "neutral" },
-  { tab = "range", id = "ai_clear_bots", label = "清空AI Bot", action = "ai_clear_bots", args = {}, tone = "danger" },
-  { tab = "range", id = "ai_dummy_brain", label = "假人AI切换", action = "ai_toggle_dummy_brain", args = { enabled = "toggle" }, tone = "blue" },
+  { tab = "range", id = "ai_clear_bots", label = "清空AI蛋仔", action = "ai_clear_bots", args = {}, tone = "danger" },
 }
 
 local VALID_STATS = {
@@ -121,11 +88,9 @@ local VALID_HELD_ITEMS = {
   [Config.HELD_ITEM.FLASHBANG] = true,
   [Config.HELD_ITEM.TELEPORT] = true,
   [Config.HELD_ITEM.POTION] = true,
-  [""] = true,
 }
 
 local VALID_ICE_KINDS = {
-  [Config.ICE_KIND.NORMAL] = true,
   [Config.ICE_KIND.RARE] = true,
 }
 
@@ -135,39 +100,9 @@ local VALID_DUMMY_PRESETS = {
   maxed = true,
 }
 
-local VALID_BATCH_PRESETS = {
-  zero_blade = true,
-  normal = true,
-  maxed = true,
-  mixed = true,
-}
-
 local VALID_DUMMY_OPS = {
-  shield = true,
-  stun = true,
-  slow = true,
-  break_all = true,
-  refill = true,
-  pull = true,
   toggle_patrol = true,
   make_leader = true,
-}
-
-local VALID_AI_ENABLED = {
-  on = true,
-  off = true,
-}
-
-local VALID_AI_TOGGLE_ENABLED = {
-  on = true,
-  off = true,
-  toggle = true,
-}
-
-local VALID_AI_TIERS = {
-  novice = true,
-  standard = true,
-  elite = true,
 }
 
 local ACTION_SCHEMA = {
@@ -175,53 +110,24 @@ local ACTION_SCHEMA = {
   max_all_stats = {},
   reset_stats = {},
   apply_shield = {},
-  clear_shield = {},
-  apply_stun = {},
-  apply_slow = {},
-  clear_controls = {},
-  break_one_blade = {},
   break_all_blades = {},
-  refill_blades = {},
-  damage_self_half = {},
   kill_self = {},
   add_kill = {},
   give_held_item = { argKey = "itemId", enum = VALID_HELD_ITEMS },
   spawn_ice = { argKey = "kind", enum = VALID_ICE_KINDS },
-  spawn_loot_drop = {},
-  clear_spawned = {},
   spawn_dummy = { argKey = "preset", enum = VALID_DUMMY_PRESETS },
-  spawn_dummy_batch = {
-    argKey = "preset",
-    enum = VALID_BATCH_PRESETS,
-    intArgKey = "count",
-    intMin = Config.GM_BATCH_MIN,
-    intMax = Config.GM_BATCH_MAX,
-  },
   dummy_action = { argKey = "op", enum = VALID_DUMMY_OPS },
   clear_dummies = {},
   reset_sandbox = {},
-  ai_set_enabled = { argKey = "enabled", enum = VALID_AI_ENABLED, boolToOnOff = true },
   ai_set_target = {
     intArgKey = "count",
     intMin = 0,
     intMax = Config.AI_MAX_POPULATION or 100,
   },
   ai_clear_bots = {},
-  ai_toggle_dummy_brain = {
-    optionalEnums = {
-      enabled = VALID_AI_TOGGLE_ENABLED,
-      tier = VALID_AI_TIERS,
-    },
-    boolToOnOffKeys = {
-      enabled = true,
-    },
-  },
 }
 
-local function normalize_enum_arg(val, enumSet, allowBool)
-  if allowBool and type(val) == "boolean" then
-    val = val and "on" or "off"
-  end
+local function normalize_enum_arg(val, enumSet)
   if type(val) ~= "string" or not enumSet[val] then
     return nil
   end
@@ -245,11 +151,8 @@ function GmProtocol.validate_command(payload)
 
   local allowedArgKey = schema.argKey
   local intArgKey = schema.intArgKey
-  local optionalEnums = schema.optionalEnums
-  local boolToOnOffKeys = schema.boolToOnOffKeys
   for k, v in pairs(payload) do
-    local optEnum = optionalEnums and optionalEnums[k] or nil
-    if k ~= "action" and k ~= allowedArgKey and k ~= intArgKey and optEnum == nil then
+    if k ~= "action" and k ~= allowedArgKey and k ~= intArgKey then
       return false, "invalid_arg"
     end
     if k == intArgKey then
@@ -260,12 +163,7 @@ function GmProtocol.validate_command(payload)
         return false, "invalid_arg"
       end
     elseif k == allowedArgKey then
-      if normalize_enum_arg(v, schema.enum, schema.boolToOnOff == true) == nil then
-        return false, "invalid_arg"
-      end
-    elseif optEnum ~= nil then
-      local allowBool = (boolToOnOffKeys ~= nil and boolToOnOffKeys[k] == true)
-      if normalize_enum_arg(v, optEnum, allowBool) == nil then
+      if normalize_enum_arg(v, schema.enum) == nil then
         return false, "invalid_arg"
       end
     else
@@ -278,7 +176,7 @@ function GmProtocol.validate_command(payload)
 
   local out = { action = action }
   if allowedArgKey then
-    local normVal = normalize_enum_arg(payload[allowedArgKey], schema.enum, schema.boolToOnOff == true)
+    local normVal = normalize_enum_arg(payload[allowedArgKey], schema.enum)
     if normVal == nil then
       return false, "invalid_arg"
     end
@@ -291,19 +189,6 @@ function GmProtocol.validate_command(payload)
     end
     out[intArgKey] = intVal
   end
-  if optionalEnums then
-    for optKey, optEnum in pairs(optionalEnums) do
-      local rawVal = payload[optKey]
-      if rawVal ~= nil then
-        local allowBool = (boolToOnOffKeys ~= nil and boolToOnOffKeys[optKey] == true)
-        local normVal = normalize_enum_arg(rawVal, optEnum, allowBool)
-        if normVal == nil then
-          return false, "invalid_arg"
-        end
-        out[optKey] = normVal
-      end
-    end
-  end
 
   return true, out
 end
@@ -315,11 +200,7 @@ for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
   end
 end
 GmProtocol.ACTION_LABELS.reset_sandbox = "一键重置战场"
-GmProtocol.ACTION_LABELS.spawn_dummy_batch = "批量铺假人"
-GmProtocol.ACTION_LABELS.ai_set_enabled = "AI填房开关"
-GmProtocol.ACTION_LABELS.ai_set_target = "AI目标水位"
-GmProtocol.ACTION_LABELS.ai_clear_bots = "清空AI Bot"
-GmProtocol.ACTION_LABELS.ai_toggle_dummy_brain = "假人AI切换"
+GmProtocol.ACTION_LABELS.ai_set_target = "AI 目标人数"
 
 function GmProtocol.build_ack(ok, action, reason, extra)
   local ack = {
@@ -329,12 +210,6 @@ function GmProtocol.build_ack(ok, action, reason, extra)
     reason = type(reason) == "string" and reason or nil,
   }
   if type(extra) == "table" then
-    if type(extra.spawned) == "number" then
-      ack.spawned = extra.spawned
-    end
-    if type(extra.requested) == "number" then
-      ack.requested = extra.requested
-    end
     if type(extra.target) == "number" then
       ack.target = extra.target
     end

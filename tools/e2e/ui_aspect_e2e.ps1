@@ -346,7 +346,7 @@ try {
     foreach ($ratio in @("4:3", "16:10", "16:9", "19:9", "20:9", "free")) {
       Set-ViewRatio -Ratio $ratio | Out-Null
       $stLine = Invoke-ClientProbe "_G.__UI_E2E.check_state('dyn_$ratio')"
-      $preserved = ($stLine -match "statsExp=true") -and ($stLine -match "gmExp=true") -and ($stLine -match "gmTab=range") -and ($stLine -match "gmBatch=30")
+      $preserved = ($stLine -match "statsExp=true") -and ($stLine -match "gmExp=true") -and ($stLine -match "gmTab=range") -and ($stLine -match "gmAiTarget=60")
       if (-not $preserved) { $report.all_passed = $false }
       $report.dynamic_steps += [pscustomobject]@{ step = "ratio:$ratio"; preserved = $preserved; probe = $stLine; file = $null; valid = $true }
       Write-Host ("  [dynamic   ] {0,-6} preserved={1}" -f $ratio, $preserved)
@@ -365,7 +365,7 @@ try {
         Start-Sleep -Milliseconds ($SettleMs + 250)
         $stLine = Invoke-ClientProbe "_G.__UI_E2E.check_state('$($dc.name)')"
         $shot = Capture-ValidShot -FileName "$($dc.name).png"
-        $preserved = ($stLine -match "statsExp=true") -and ($stLine -match "gmExp=true") -and ($stLine -match "gmTab=range") -and ($stLine -match "gmBatch=30")
+        $preserved = ($stLine -match "statsExp=true") -and ($stLine -match "gmExp=true") -and ($stLine -match "gmTab=range") -and ($stLine -match "gmAiTarget=60")
         if (-not $preserved -or -not $shot.valid) { $report.all_passed = $false }
         $report.dynamic_steps += [pscustomobject]@{
           step = $dc.name; preserved = $preserved; probe = $stLine; file = $shot.file; path = $shot.path; valid = $shot.valid

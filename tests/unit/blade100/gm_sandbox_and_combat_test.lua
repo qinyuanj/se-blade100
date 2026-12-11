@@ -1,7 +1,9 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
+local GmSandbox = require("server.devtools.gm.api").GmSandbox
 
 local function count_map(tbl)
   local n = 0
@@ -35,7 +37,7 @@ local function last_fx_has_type(host, evType)
 end
 
 describe("blade100 GM 权威状态修改与不变量保持", function()
-  it("R-001~R-003 升级、生命上限等额加血、满上限溢出 20% MaxHP 补偿、一键满配与重设属性", function()
+  it("R-001~R-003 升级、生命上限等额加血、满上限溢出 20% MaxHP 补偿、一键满配与重置局内成长", function()
     local host = FakeHost.new({
       start_time = 10.0,
       seed = 601,
@@ -100,69 +102,77 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(110, p1.blades[3])
 
     rt:on_gm_command("p1", { action = "apply_shield" }, true)
-    local savedShieldEnd = p1.invulnerableEnd
-    assert.is_true(savedShieldEnd > host.now())
+    assert.is_true(p1.invulnerableEnd > host.now())
     host:tick_frames(rt, 13, 1 / 30)
     local nowBeforeReset = host.now()
+    p1.stunEnd = nowBeforeReset + 3.0
+    p1.slowEnd = nowBeforeReset + 5.0
+    p1.health = 50
+    p1.blades[1] = 0
     local thetaBeforeReset = Geometry.base_angle(p1.anchor, nowBeforeReset)
 
     local resetRes = rt:on_gm_command("p1", { action = "reset_stats" }, true)
     assert.is_true(resetRes.ok)
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, p1.runStats)
     assert.same({ lv = 2, cnt = 1, spd = 1, len = 1, move = 2, hp = 2 }, p1.permStats)
-    assert.is_near(savedShieldEnd, p1.invulnerableEnd, 1e-9)
+    assert.are.equal(0.0, p1.invulnerableEnd)
+    assert.are.equal(0.0, p1.stunEnd)
+    assert.are.equal(0.0, p1.slowEnd)
     assert.are.equal(3, p1.stats.bladeLevel)
     assert.are.equal(3, p1.stats.bladeCount)
     assert.are.equal(300, p1.stats.maxHealth)
     assert.are.equal(300, p1.health)
+    assert.same({ 30, 30, 30 }, p1.blades)
     assert.is_true(Geometry.angle_diff(thetaBeforeReset, Geometry.base_angle(p1.anchor, nowBeforeReset)) < 1e-6)
   end)
 
-  it("R-014 碎刀/全碎/回满刀掩码与 3s 重铸，R-030 无敌 15s 封顶净化，R-035 道具替换不回刀，死亡态门禁与 reset_sandbox 清理", function()
+  it("R-014 全碎掩码与 3s 重铸，R-030 无敌 15s 封顶净化，R-035 道具替换不回刀，已删自身指令拒绝，死亡态门禁与 reset_sandbox 清理", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 602 })
     local rt = Runtime.new(host)
     rt:on_player_join("p1", "Tester")
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
-    assert.is_true(rt:on_gm_command("p1", { action = "clear_shield" }, true).ok)
-    assert.are.equal(0.0, p1.invulnerableEnd)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "break_one_blade" }, true).ok)
-    assert.same({ 0, 10 }, p1.blades)
-    assert.are.equal(2, char1.attrs.B_Mask)
-    assert.is_true(last_fx_has_type(host, "blade_break"))
-
-    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Snowball" }, true).ok)
-    assert.are.equal("Snowball", char1.attrs.B_HeldItem)
-    assert.are.equal(2, char1.attrs.B_Mask)
-    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Potion" }, true).ok)
-    assert.are.equal("Potion", char1.attrs.B_HeldItem)
-    assert.are.equal(2, char1.attrs.B_Mask)
-    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "" }, true).ok)
-    assert.are.equal("", char1.attrs.B_HeldItem)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "break_one_blade" }, true).ok)
-    assert.same({ 0, 0 }, p1.blades)
-    assert.are.equal(0, char1.attrs.B_Mask)
-    assert.is_near(host.now() + 3.0, char1.attrs.B_ReforgeEnd, 1e-6)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "refill_blades" }, true).ok)
-    assert.same({ 10, 10 }, p1.blades)
-    assert.are.equal(3, char1.attrs.B_Mask)
-    assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
+    for _, removedAct in ipairs({
+      "clear_shield",
+      "apply_stun",
+      "apply_slow",
+      "clear_controls",
+      "break_one_blade",
+      "refill_blades",
+      "damage_self_half",
+    }) do
+      local rej = rt:on_gm_command("p1", { action = removedAct }, true)
+      assert.is_false(rej.ok, "已删自身指令应被服务端拒绝: " .. removedAct)
+      assert.are.equal("unknown_action", rej.reason)
+      local msgs = host:get_ui_messages()
+      local ack = msgs[#msgs] and msgs[#msgs].payload or nil
+      assert.is_not_nil(ack)
+      assert.are.equal("gm_ack", ack.kind)
+      assert.is_false(ack.ok)
+      assert.are.equal(removedAct, ack.action)
+      assert.are.equal("unknown_action", ack.reason)
+    end
 
     assert.is_true(rt:on_gm_command("p1", { action = "break_all_blades" }, true).ok)
     assert.same({ 0, 0 }, p1.blades)
     assert.are.equal(0, char1.attrs.B_Mask)
     assert.is_near(host.now() + 3.0, char1.attrs.B_ReforgeEnd, 1e-6)
 
-    assert.is_true(rt:on_gm_command("p1", { action = "apply_stun" }, true).ok)
-    assert.is_true(rt:on_gm_command("p1", { action = "apply_slow" }, true).ok)
-    assert.is_true(p1.stunEnd > host.now())
-    assert.is_true(p1.slowEnd > host.now())
-    assert.are.equal(0.0, char1.controller.walkSpeed)
-    assert.is_false(char1.controller.states.Jumping)
+    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Snowball" }, true).ok)
+    assert.are.equal("Snowball", char1.attrs.B_HeldItem)
+    assert.are.equal(0, char1.attrs.B_Mask)
+    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Potion" }, true).ok)
+    assert.are.equal("Potion", char1.attrs.B_HeldItem)
+    assert.are.equal(0, char1.attrs.B_Mask)
+    local rClearHeld = rt:on_gm_command("p1", { action = "give_held_item", itemId = "" }, true)
+    assert.is_false(rClearHeld.ok)
+    assert.are.equal("invalid_arg", rClearHeld.reason)
+    assert.are.equal("Potion", char1.attrs.B_HeldItem)
+
+    p1.invulnerableEnd = 0.0
+    p1.stunEnd = host.now() + Config.FLASHBANG_DURATION
+    p1.slowEnd = host.now() + Config.SNOWBALL_DURATION
 
     assert.is_true(rt:on_gm_command("p1", { action = "apply_shield" }, true).ok)
     assert.are.equal(0.0, p1.stunEnd)
@@ -174,32 +184,13 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(rt:on_gm_command("p1", { action = "apply_shield" }, true).ok)
     assert.is_near(host.now() + 15.0, p1.invulnerableEnd, 1e-6)
 
-    assert.is_true(rt:on_gm_command("p1", { action = "damage_self_half" }, true).ok)
-    assert.are.equal(100, p1.health)
-    assert.is_true(rt:on_gm_command("p1", { action = "apply_stun" }, true).ok)
-    assert.are.equal(0.0, p1.stunEnd)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "clear_shield" }, true).ok)
-    assert.is_true(rt:on_gm_command("p1", { action = "damage_self_half" }, true).ok)
-    assert.are.equal(50, p1.health)
-    p1.health = 1
-    assert.is_true(rt:on_gm_command("p1", { action = "damage_self_half" }, true).ok)
-    assert.are.equal(1, p1.health)
-
-    assert.is_true(rt:on_gm_command("p1", { action = "apply_slow" }, true).ok)
-    assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
-    assert.is_true(rt:on_gm_command("p1", { action = "clear_controls" }, true).ok)
-    assert.are.equal(0.0, p1.slowEnd)
-    assert.is_near(6.0, char1.controller.walkSpeed, 1e-9)
-
     assert.is_true(rt:on_gm_command("p1", { action = "add_kill" }, true).ok)
     assert.are.equal(1, p1.killCount)
     assert.are.equal("p1", rt:get_leader_user_id())
     assert.are.equal(0, p1.dirtyKillDelta)
 
     assert.is_true(rt:on_gm_command("p1", { action = "spawn_dummy", preset = "normal" }, true).ok)
-    assert.is_true(rt:on_gm_command("p1", { action = "spawn_ice", kind = "normal" }, true).ok)
-    assert.is_true(rt:on_gm_command("p1", { action = "spawn_loot_drop" }, true).ok)
+    assert.is_true(rt:on_gm_command("p1", { action = "spawn_ice", kind = "rare" }, true).ok)
 
     assert.is_true(rt:on_gm_command("p1", { action = "kill_self" }, true).ok)
     assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
@@ -305,6 +296,146 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(110, dMax.blades[1])
   end)
 
+  it("单刷假人按动态安全距离公式落点（普通与红名操作者），刷稀有冰块保持 5.0m 不受影响", function()
+    assert.is_near(2.5, Config.GM_DUMMY_SPAWN_SAFE_BUFFER, 1e-9)
+
+    local host = FakeHost.new({ start_time = 0.0, seed = 6961 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("op", "Operator")
+    local op = rt:get_player("op")
+
+    host:set_player_position("op", 0.0, 2.0, 0.0)
+    host:set_player_forward("op", 1.0, 0.0)
+
+    local normalCases = {
+      { preset = "zero_blade", expectedDist = 5.0 },
+      { preset = "normal", expectedDist = 5.7 },
+      { preset = "maxed", expectedDist = 14.7 },
+    }
+    for _, tc in ipairs(normalCases) do
+      local res = rt:on_gm_command("op", { action = "spawn_dummy", preset = tc.preset }, true)
+      assert.is_true(res.ok)
+      local dx, dy, dz = host.get_player_position(res.dummyId)
+      assert.is_near(tc.expectedDist, dx, 1e-6)
+      assert.is_near(2.0, dy, 1e-6)
+      assert.is_near(0.0, dz, 1e-6)
+      assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+    end
+
+    -- 模拟红名状态（受击半径由 0.6m 扩大至 0.9m）
+    op.isRedName = true
+    op.stats = Stats.compute(op.permStats, op.runStats, false, true)
+    assert.is_true(op.isRedName)
+    assert.is_near(0.9, op.stats.bodyRadius, 1e-9)
+
+    host:set_player_position("op", 0.0, 2.0, 0.0)
+    host:set_player_forward("op", 0.0, 1.0)
+    local redNameCases = {
+      { preset = "zero_blade", expectedDist = 5.0 },
+      { preset = "normal", expectedDist = 6.0 },
+      { preset = "maxed", expectedDist = 15.0 },
+    }
+    for _, tc in ipairs(redNameCases) do
+      local res = rt:on_gm_command("op", { action = "spawn_dummy", preset = tc.preset }, true)
+      assert.is_true(res.ok)
+      local dx, dy, dz = host.get_player_position(res.dummyId)
+      assert.is_near(0.0, dx, 1e-6)
+      assert.is_near(2.0, dy, 1e-6)
+      assert.is_near(tc.expectedDist, dz, 1e-6)
+      assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+    end
+
+    -- 刷稀有冰块保持固定前方 5.0m 不受假人安全距离影响
+    local iceRes = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
+    assert.is_true(iceRes.ok)
+    local iceBlock = host:get_ice_blocks()[iceRes.iceId]
+    assert.is_not_nil(iceBlock)
+    assert.is_near(0.0, iceBlock.x, 1e-6)
+    assert.is_near(5.0, iceBlock.z, 1e-6)
+  end)
+
+  it("贴墙与贴角面朝墙外刷满配假人自动多方向确定性回退，连续推进战斗帧零掉血零阵亡", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 6962 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("op", "Operator")
+    local op = rt:get_player("op")
+
+    -- 让出生 5s 无敌自然过期，确保后续战斗帧真实判定伤害
+    host:tick_frames(rt, 160, Config.FIXED_DT)
+    assert.is_true(op.invulnerableEnd <= host.now())
+
+    local edgeCases = {
+      { name = "空旷区域", px = 0.0, pz = 0.0, fx = 1.0, fz = 0.0, minDist = 14.7 },
+      { name = "贴右墙面朝墙外", px = 94.0, pz = 0.0, fx = 1.0, fz = 0.0, minDist = 14.7 },
+      { name = "近墙 3m 面朝墙外", px = 91.0, pz = 0.0, fx = 1.0, fz = 0.0, minDist = 14.7 },
+      { name = "贴东北角面朝角外", px = 94.0, pz = 94.0, fx = 1.0, fz = 1.0, minDist = 14.7 },
+    }
+
+    for _, tc in ipairs(edgeCases) do
+      host:set_player_position("op", tc.px, 2.0, tc.pz)
+      host:set_player_forward("op", tc.fx, tc.fz)
+
+      local res1 = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
+      assert.is_true(res1.ok, tc.name)
+      local dx1, dy1, dz1 = host.get_player_position(res1.dummyId)
+      assert.is_true(Geometry.is_in_safe_zone(dx1, dz1), tc.name)
+      assert.is_near(2.0, dy1, 1e-6, tc.name)
+      local dist1 = Geometry.xz_distance(tc.px, tc.pz, dx1, dz1)
+      assert.is_true(dist1 >= tc.minDist - 1e-6, tc.name .. " dist=" .. tostring(dist1))
+
+      -- 连续推进 30 帧（1s，足够满配 11 刀高速旋转多圈），玩家不受伤、不阵亡
+      host:tick_frames(rt, 30, Config.FIXED_DT)
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, op.state, tc.name)
+      assert.are.equal(op.stats.maxHealth, op.health, tc.name)
+
+      assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+
+      -- 同位置同朝向重复刷出，落点确定一致
+      local res2 = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
+      assert.is_true(res2.ok, tc.name)
+      local dx2, _, dz2 = host.get_player_position(res2.dummyId)
+      assert.is_near(dx1, dx2, 1e-6, tc.name)
+      assert.is_near(dz1, dz2, 1e-6, tc.name)
+      assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+    end
+
+    -- 红名玩家贴西南角面朝角外刷满配假人，同样安全回退且不掉血
+    op.isRedName = true
+    op.stats = Stats.compute(op.permStats, op.runStats, false, true)
+    host:set_player_position("op", -94.0, 2.0, -94.0)
+    host:set_player_forward("op", -1.0, -1.0)
+    local redRes = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
+    assert.is_true(redRes.ok)
+    local rdx, _, rdz = host.get_player_position(redRes.dummyId)
+    assert.is_true(Geometry.is_in_safe_zone(rdx, rdz))
+    assert.is_true(Geometry.xz_distance(-94.0, -94.0, rdx, rdz) >= 15.0 - 1e-6)
+    host:tick_frames(rt, 30, Config.FIXED_DT)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, op.state)
+    assert.are.equal(op.stats.maxHealth, op.health)
+    assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+
+    -- 极端窄安全区下全方向均无法完整满足 14.7m，仍选取候选中水平距离最大的安全区落点且不伤及玩家
+    op.isRedName = false
+    op.stats = Stats.compute(op.permStats, op.runStats, false, false)
+    local origSafeHalf = Config.SAFE_HALF_EXTENT
+    local okExt, errExt = pcall(function()
+      Config.SAFE_HALF_EXTENT = 10.0
+      host:set_player_position("op", 0.0, 2.0, 0.0)
+      host:set_player_forward("op", 1.0, 0.0)
+      local extRes = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
+      assert.is_true(extRes.ok)
+      local edx, _, edz = host.get_player_position(extRes.dummyId)
+      assert.is_true(Geometry.is_in_safe_zone(edx, edz))
+      -- 对角线落点 (10, 10) 距原点 ~14.142m，大于正前方 (10, 0) 且超过最小受击阈值 12.2m
+      assert.is_near(math.sqrt(200.0), Geometry.xz_distance(0.0, 0.0, edx, edz), 1e-6)
+      host:tick_frames(rt, 30, Config.FIXED_DT)
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, op.state)
+      assert.are.equal(op.stats.maxHealth, op.health)
+    end)
+    Config.SAFE_HALF_EXTENT = origSafeHalf
+    assert.is_true(okExt, errExt)
+  end)
+
   it("真实 30Hz 刀碰刀耐久扣减/碎裂、刀碰人伤害/HitGuard、击杀假人掉灵魂球并立即清理实体", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 604 })
     local rt = Runtime.new(host)
@@ -312,7 +443,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     rt:on_player_join("op", "Operator")
     local op = rt:get_player("op")
     rt:on_gm_command("op", { action = "upgrade_stat", stat = "lv" }, true)
-    rt:on_gm_command("op", { action = "clear_shield" }, true)
+    op.invulnerableEnd = 0.0
 
     host:set_player_position("op", -90.0, 2.0, 0.0)
     host:tick_frames(rt, 240, 1 / 30)
@@ -331,17 +462,10 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.same({ 10, 0 }, dNorm.blades)
     assert.are.equal(1, dNormChar.attrs.B_Mask)
 
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "break_all" }, true).ok)
-    assert.same({ 0, 0 }, dNorm.blades)
-    assert.is_near(host.now() + 3.0, dNorm.reforgeEnd, 1e-6)
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "refill" }, true).ok)
-    assert.same({ 10, 10 }, dNorm.blades)
-    assert.are.equal(0.0, dNorm.reforgeEnd)
-
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
 
     assert.is_true(rt:on_gm_command("op", { action = "max_all_stats" }, true).ok)
-    assert.is_true(rt:on_gm_command("op", { action = "clear_shield" }, true).ok)
+    op.invulnerableEnd = 0.0
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "zero_blade" }, true).ok)
     local dZeroUid, dZero = find_first_dummy_uid(rt)
     dZero.stats.maxHealth = 150
@@ -378,12 +502,12 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(1, rt:get_player_count())
   end)
 
-  it("假人巡逻、pull/控制动作、无假人返回 no_dummy，以及 12 假人 / 24 冰封 / 16 灵魂球资源上限", function()
+  it("假人巡逻、设榜首、无假人返回 no_dummy，以及假人与 GM 稀有冰块配额上限", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 605 })
     local rt = Runtime.new(host)
     rt:on_player_join("op", "Operator")
 
-    local noDummyRes = rt:on_gm_command("op", { action = "dummy_action", op = "pull" }, true)
+    local noDummyRes = rt:on_gm_command("op", { action = "dummy_action", op = "toggle_patrol" }, true)
     assert.is_false(noDummyRes.ok)
     assert.are.equal("no_dummy", noDummyRes.reason)
 
@@ -401,26 +525,16 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(math.abs(px1 - dPlayer.patrolOrigin.x) <= Config.GM_DUMMY_PATROL_RADIUS + 1e-4)
     assert.is_near(3.5, py1, 1e-6)
 
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "stun" }, true).ok)
-    local pxStun, _, pzStun = host.get_player_position(dUid)
+    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "toggle_patrol" }, true).ok)
+    assert.is_false(dPlayer.patrolEnabled)
+    local stopX, _, stopZ = host.get_player_position(dUid)
     host:tick_frames(rt, 10, 1 / 30)
-    local pxAfterStun, _, pzAfterStun = host.get_player_position(dUid)
-    assert.is_near(pxStun, pxAfterStun, 1e-6)
-    assert.is_near(pzStun, pzAfterStun, 1e-6)
+    local afterStopX, _, afterStopZ = host.get_player_position(dUid)
+    assert.is_near(stopX, afterStopX, 1e-6)
+    assert.is_near(stopZ, afterStopZ, 1e-6)
 
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "slow" }, true).ok)
-    assert.is_true(dPlayer.slowEnd > host.now())
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "shield" }, true).ok)
-    assert.is_true(dPlayer.invulnerableEnd > host.now())
-    assert.are.equal(0.0, dPlayer.stunEnd)
-    assert.are.equal(0.0, dPlayer.slowEnd)
-
-    host:set_player_position("op", -30.0, 2.0, 20.0)
-    host:set_player_forward("op", 0.0, 1.0)
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "pull" }, true).ok)
-    local pullX, _, pullZ = host.get_player_position(dUid)
-    assert.is_near(-30.0, pullX, 1e-6)
-    assert.is_near(25.0, pullZ, 1e-6)
+    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "make_leader" }, true).ok)
+    assert.is_true((dPlayer.killCount or 0) >= Config.LEADER_MIN_KILLS)
 
     for _ = 2, Config.GM_MAX_DUMMIES do
       assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "zero_blade" }, true).ok)
@@ -437,24 +551,30 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local naturalIceCount = rt:get_ice_block_count()
     assert.is_true(naturalIceCount > 0)
 
-    for i = 1, Config.GM_MAX_SPAWNED_ICE do
-      local kind = (i % 2 == 0) and "rare" or "normal"
-      local rIce = rt:on_gm_command("op", { action = "spawn_ice", kind = kind }, true)
+    assert.is_nil(Config.GM_MAX_SPAWNED_DROPS)
+
+    for _ = 1, Config.GM_MAX_SPAWNED_ICE do
+      local rIce = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
       assert.is_true(rIce.ok)
     end
-    local overIce = rt:on_gm_command("op", { action = "spawn_ice", kind = "normal" }, true)
+    local overIce = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
     assert.is_false(overIce.ok)
     assert.are.equal("quota_exceeded", overIce.reason)
 
-    host:set_player_position("op", 170.0, 2.0, 170.0)
-    for _ = 1, Config.GM_MAX_SPAWNED_DROPS do
-      assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
+    -- 已删道具页 Action 与已收紧枚举一律在运行时被拒绝
+    for _, removedAct in ipairs({ "spawn_loot_drop", "clear_spawned" }) do
+      local rRemoved = rt:on_gm_command("op", { action = removedAct }, true)
+      assert.is_false(rRemoved.ok)
+      assert.are.equal("unknown_action", rRemoved.reason)
     end
-    local overOrb = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
-    assert.is_false(overOrb.ok)
-    assert.are.equal("quota_exceeded", overOrb.reason)
+    local rEmptyItem = rt:on_gm_command("op", { action = "give_held_item", itemId = "" }, true)
+    assert.is_false(rEmptyItem.ok)
+    assert.are.equal("invalid_arg", rEmptyItem.reason)
+    local rNormalIce = rt:on_gm_command("op", { action = "spawn_ice", kind = "normal" }, true)
+    assert.is_false(rNormalIce.ok)
+    assert.are.equal("invalid_arg", rNormalIce.reason)
 
-    -- 通过真实战斗击杀产生 1 枚非 GM 击杀掉落（不占 GM 配额且不被 clear_spawned 清除）
+    -- 通过真实战斗击杀产生 1 枚非假人击杀掉落（reset_sandbox 仅清理 GM 稀有冰块与假人掉落物，保留自然冰块与真实玩家自然掉落物）
     rt:on_player_join("combat_vic", "CombatVic")
     local op = rt:get_player("op")
     local combatVic = rt:get_player("combat_vic")
@@ -487,16 +607,15 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:set_player_position("combat_vic", duelX + 2.0 * math.cos(ang), 2.0, duelZ + 2.0 * math.sin(ang))
     host:tick_frames(rt, 1, Config.FIXED_DT)
     assert.are.equal(Config.PLAYER_STATE.DEAD, combatVic.state)
-    assert.are.equal(Config.GM_MAX_SPAWNED_DROPS + 1, rt:get_world_drop_count())
+    assert.are.equal(1, rt:get_world_drop_count())
 
-    assert.is_true(rt:on_gm_command("op", { action = "clear_spawned" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "reset_sandbox" }, true).ok)
     assert.are.equal(naturalIceCount, rt:get_ice_block_count())
     assert.are.equal(1, rt:get_world_drop_count())
     assert.is_true(rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true).ok)
-    assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
   end)
 
-  it("假人死亡掉落灵魂球不占用 GM 配额且 reset_sandbox 彻底清除，真实玩家死亡自然灵魂球被 clear_spawned 保留", function()
+  it("假人死亡掉落物由 reset_sandbox 彻底清除，真实玩家死亡自然掉落物在 reset_sandbox 中保留", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 606 })
     local rt = Runtime.new(host)
 
@@ -507,7 +626,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
 
     host:set_player_position("real_vic", -170.0, 2.0, -170.0)
     rt:on_gm_command("op", { action = "max_all_stats" }, true)
-    rt:on_gm_command("op", { action = "clear_shield" }, true)
+    op.invulnerableEnd = 0.0
 
     rt:on_gm_command("op", { action = "spawn_dummy", preset = "zero_blade" }, true)
     local dUid = find_first_dummy_uid(rt)
@@ -523,21 +642,16 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(1, rt:get_world_drop_count())
     assert.are.equal(1, count_map(host:get_world_drops()))
 
-    host:set_player_position("op", 170.0, 2.0, 170.0)
-    for _ = 1, Config.GM_MAX_SPAWNED_DROPS do
-      assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
-    end
-    assert.are.equal(Config.GM_MAX_SPAWNED_DROPS + 1, rt:get_world_drop_count())
-    local overRes = rt:on_gm_command("op", { action = "spawn_loot_drop" }, true)
-    assert.is_false(overRes.ok)
-    assert.are.equal("quota_exceeded", overRes.reason)
+    assert.is_true(rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true).ok)
+    assert.are.equal(1, rt:get_ice_block_count())
 
     assert.is_true(rt:on_gm_command("op", { action = "reset_sandbox" }, true).ok)
     assert.are.equal(0, rt:get_world_drop_count())
     assert.are.equal(0, count_map(host:get_world_drops()))
+    assert.are.equal(0, rt:get_ice_block_count())
 
     rt:on_gm_command("op", { action = "max_all_stats" }, true)
-    rt:on_gm_command("op", { action = "clear_shield" }, true)
+    op.invulnerableEnd = 0.0
     realVic.invulnerableEnd = 0.0
     realVic.runStats.lv = 1
     realVic.blades = { 0, 0, 0, 0, 0, 0, 0, 0 }
@@ -549,141 +663,52 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(Config.PLAYER_STATE.DEAD, realVic.state)
     assert.are.equal(1, rt:get_world_drop_count())
 
-    host:set_player_position("op", 170.0, 2.0, 170.0)
-    assert.is_true(rt:on_gm_command("op", { action = "spawn_loot_drop" }, true).ok)
-    assert.are.equal(2, rt:get_world_drop_count())
-
-    assert.is_true(rt:on_gm_command("op", { action = "clear_spawned" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "reset_sandbox" }, true).ok)
     assert.are.equal(1, rt:get_world_drop_count())
     assert.are.equal(1, count_map(host:get_world_drops()))
   end)
 end)
 
-describe("blade100 GM 批量撒点（BatchSpawn）", function()
-  local function collect_dummy_positions(rt)
-    local list = {}
-    for uid, p in pairs(rt.players) do
-      if p.isDummy then
-        local x, _, z = rt.host.get_player_position(uid)
-        list[#list + 1] = { x = x, z = z, player = p }
-      end
-    end
-    table.sort(list, function(a, b)
-      if a.x == b.x then
-        return a.z < b.z
-      end
-      return a.x < b.x
-    end)
-    return list
-  end
+describe("blade100 GM 靶场假人收敛与刷冰贴地", function()
+  it("彻底移除批量铺假人接口与 6 个冗余假人微操，旧载荷分别返回 unknown_action / invalid_arg", function()
+    assert.is_nil(GmSandbox.build_presets)
+    assert.is_nil(GmSandbox.build_grid)
+    assert.is_nil(GmSandbox.place)
 
-  local function min_pairwise_dist(list)
-    local minD = math.huge
-    for i = 1, #list do
-      for j = i + 1, #list do
-        local d = math.sqrt(Geometry.xz_distance_sq(list[i].x, list[i].z, list[j].x, list[j].z))
-        if d < minD then
-          minD = d
-        end
-      end
-    end
-    return minD
-  end
-
-  it("数量/安全区/间距/幂等/上限与同 tick 确定性", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 701 })
     local rt = Runtime.new(host)
-    rt:on_player_join("p1", "Tester")
-    host:set_player_position("p1", 0.0, 2.0, 0.0)
+    rt:on_player_join("op", "Operator")
+    host:set_player_position("op", 0.0, 2.0, 0.0)
 
-    local res = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "normal", count = 10 }, true)
-    assert.is_true(res.ok)
-    assert.are.equal(10, res.spawned)
-    assert.are.equal(10, res.requested)
-    assert.are.equal(10, rt:get_dummy_count())
+    local batchRes = rt:on_gm_command("op", { action = "spawn_dummy_batch", preset = "normal", count = 10 }, true)
+    assert.is_false(batchRes.ok)
+    assert.are.equal("unknown_action", batchRes.reason)
+    assert.are.equal(0, rt:get_dummy_count())
 
-    local positions = collect_dummy_positions(rt)
-    assert.are.equal(10, #positions)
-    for _, pos in ipairs(positions) do
-      assert.is_true(math.abs(pos.x) <= Config.SAFE_HALF_EXTENT + 1e-6)
-      assert.is_true(math.abs(pos.z) <= Config.SAFE_HALF_EXTENT + 1e-6)
-      local d = math.sqrt(Geometry.xz_distance_sq(pos.x, pos.z, 0.0, 0.0))
-      assert.is_true(d >= Config.GM_BATCH_PLAYER_MIN_DIST - 1e-6)
+    local uiMessages = host:get_ui_messages()
+    local lastMsg = uiMessages[#uiMessages]
+    assert.is_not_nil(lastMsg)
+    assert.are.equal("op", lastMsg.target)
+    local lastAck = lastMsg.payload
+    assert.is_not_nil(lastAck)
+    assert.is_false(lastAck.ok)
+    assert.are.equal("unknown_action", lastAck.reason)
+    assert.is_nil(lastAck.spawned)
+    assert.is_nil(lastAck.requested)
+
+    assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
+    assert.are.equal(1, rt:get_dummy_count())
+
+    for _, removedOp in ipairs({ "shield", "stun", "slow", "break_all", "refill", "pull" }) do
+      local opRes = rt:on_gm_command("op", { action = "dummy_action", op = removedOp }, true)
+      assert.is_false(opRes.ok, "已移除微操必须被拒绝: " .. removedOp)
+      assert.are.equal("invalid_arg", opRes.reason)
     end
-    assert.is_true(min_pairwise_dist(positions) >= Config.GM_BATCH_DUMMY_MIN_DIST_TIERS[1] - 1e-6)
 
-    local again = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "normal", count = 10 }, true)
-    assert.is_true(again.ok)
-    local positionsAgain = collect_dummy_positions(rt)
-    assert.are.equal(#positions, #positionsAgain)
-    for i = 1, #positions do
-      assert.is_near(positions[i].x, positionsAgain[i].x, 1e-9)
-      assert.is_near(positions[i].z, positionsAgain[i].z, 1e-9)
-    end
-
-    local res2 = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "normal", count = 5 }, true)
-    assert.is_true(res2.ok)
-    assert.are.equal(5, res2.spawned)
-    assert.are.equal(5, rt:get_dummy_count())
-
-    local resMax = rt:on_gm_command("p1", {
-      action = "spawn_dummy_batch",
-      preset = "zero_blade",
-      count = Config.GM_BATCH_MAX,
-    }, true)
-    assert.is_true(resMax.ok)
-    assert.are.equal(Config.GM_BATCH_MAX, resMax.spawned)
-    assert.are.equal(Config.GM_MAX_DUMMIES, rt:get_dummy_count())
-
-    local over = rt:on_gm_command("p1", { action = "spawn_dummy", preset = "normal" }, true)
-    assert.is_false(over.ok)
-    assert.are.equal("dummy_limit_reached", over.reason)
-  end)
-
-  it("混合档构成：普通 60% / 木桩 20% / 满配 20%", function()
-    local host = FakeHost.new({ start_time = 30.0, seed = 702 })
-    local rt = Runtime.new(host)
-    rt:on_player_join("p1", "Tester")
-
-    local res = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "mixed", count = 10 }, true)
-    assert.is_true(res.ok)
-    assert.are.equal(10, res.spawned)
-
-    local counts = { zero_blade = 0, normal = 0, maxed = 0 }
-    for _, p in pairs(rt.players) do
-      if p.isDummy then
-        if p.disableReforge then
-          counts.zero_blade = counts.zero_blade + 1
-        elseif p.stats.bladeLevel == Config.MAX_LEVEL then
-          counts.maxed = counts.maxed + 1
-        else
-          counts.normal = counts.normal + 1
-        end
-      end
-    end
-    assert.are.equal(6, counts.normal)
-    assert.are.equal(2, counts.zero_blade)
-    assert.are.equal(2, counts.maxed)
-  end)
-
-  it("满配批量：后铺假人必须避开已铺满配刀阵覆盖圈（刀长 + 1m）", function()
-    local host = FakeHost.new({ start_time = 40.0, seed = 703 })
-    local rt = Runtime.new(host)
-    rt:on_player_join("p1", "Tester")
-
-    local res = rt:on_gm_command("p1", { action = "spawn_dummy_batch", preset = "maxed", count = 10 }, true)
-    assert.is_true(res.ok)
-    assert.are.equal(10, res.spawned)
-
-    local positions = collect_dummy_positions(rt)
-    local minZoneDist = math.huge
-    for _, p in pairs(rt.players) do
-      if p.isDummy then
-        minZoneDist = math.min(minZoneDist, (p.stats.bladeLength or 0.0) + Config.GM_BATCH_EXCLUDE_PAD)
-      end
-    end
-    assert.is_true(minZoneDist < math.huge)
-    assert.is_true(min_pairwise_dist(positions) >= minZoneDist - 1e-6)
+    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "toggle_patrol" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "make_leader" }, true).ok)
+    assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
+    assert.are.equal(0, rt:get_dummy_count())
   end)
 
   it("GM 刷冰通过静态射线吸附楼面并在无射线时回退 L0 标高，避免空中刷冰浮空", function()
@@ -705,7 +730,7 @@ describe("blade100 GM 批量撒点（BatchSpawn）", function()
     -- 无静态射线且玩家在 L0 上方起跳（y = 2.0）时回退 L0 标高 0.0
     host:set_raycast_static(nil)
     host:set_player_position("op", 0.0, 2.0, 0.0)
-    local resL0 = rt:on_gm_command("op", { action = "spawn_ice", kind = "normal" }, true)
+    local resL0 = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
     assert.is_true(resL0.ok)
     local b0 = host:get_ice_blocks()[resL0.iceId]
     assert.is_not_nil(b0)

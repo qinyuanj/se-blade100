@@ -41,9 +41,6 @@ function SubsystemPorts.build_bot_ports(ctx)
       end
       return outcome
     end,
-    set_dummy_patrol = function(uid, enabled)
-      ctx.gmSandbox:set_dummy_patrol(uid, enabled)
-    end,
     get_player_position = getPos,
     get_real_player_count = function()
       return ctx.playerCount
@@ -54,19 +51,6 @@ function SubsystemPorts.build_bot_ports(ctx)
     is_player_dead = function(uid)
       local p = ctx.players[uid]
       return p ~= nil and p.state == Config.PLAYER_STATE.DEAD
-    end,
-    get_dummy = function(uid)
-      local p = ctx.players[uid]
-      return (p and p.isDummy) and p or nil
-    end,
-    list_dummy_ids = function()
-      local ids = {}
-      for uid, p in pairs(ctx.players) do
-        if p.isDummy then
-          ids[#ids + 1] = uid
-        end
-      end
-      return ids
     end,
     collect_alive_real_positions = function(snapByUid, outX, outZ)
       local count = 0
@@ -95,10 +79,6 @@ function SubsystemPorts.build_gm_ports(ctx)
   local host = ctx.host
   return {
     now = host.now,
-    rand = host.rand,
-    get_tick = function()
-      return ctx.tick
-    end,
     get_player = function(uid)
       return ctx.players[uid]
     end,
@@ -154,9 +134,6 @@ function SubsystemPorts.build_gm_ports(ctx)
       end
       ctx.players[dummyUid] = nil
       ctx.dummyCount = math.max(0, (ctx.dummyCount or 0) - 1)
-      if ctx.botManager then
-        ctx.botManager:on_dummy_removed(dummyUid)
-      end
       ctx.arena:clear_player(dummyUid)
       host.destroy_character(dummyUid)
     end,
@@ -191,23 +168,13 @@ function SubsystemPorts.build_gm_ports(ctx)
         host.remove_ice_block(id)
       end)
     end,
-    spawn_gm_drop = function(sx, sy, sz, now, fxEvents)
-      CombatSettlement.spawn_world_drop(ctx, ctx.arena:build_gm_drop_spec(sx, sy, sz, host.rand), now, fxEvents)
-    end,
-    clear_gm_drops = function()
+    clear_dummy_drops = function()
       local dropIds = ctx.arena:collect_drop_ids(function(drop)
-        return drop.gmSpawned or drop.fromDummy
+        return drop.fromDummy == true
       end)
       for _, id in ipairs(dropIds) do
         CombatSettlement.remove_world_drop(ctx, id)
       end
-    end,
-    set_ai_enabled = function(enabled)
-      if ctx.botManager then
-        ctx.botManager:set_enabled(enabled)
-        return ctx.botManager:is_enabled()
-      end
-      return false
     end,
     set_ai_target_population = function(count)
       if ctx.botManager then
@@ -220,9 +187,6 @@ function SubsystemPorts.build_gm_ports(ctx)
         return ctx.botManager:clear_all_bots()
       end
       return 0
-    end,
-    toggle_dummy_brain = function(dummyUid, enabled, tier)
-      return ctx.botManager:toggle_dummy_brain(dummyUid, enabled, tier)
     end,
     reset_player_for_sandbox = function(player, now)
       player.runStats = copy_stats(nil)

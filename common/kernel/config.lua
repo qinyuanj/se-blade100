@@ -333,27 +333,10 @@ Config.GM_DUMMY_PREFIX = "__gm_dummy_"
 Config.GM_DUMMY_CONTAINER_NAME = "Blade100_SandboxDummies"
 Config.GM_MAX_DUMMIES = 100
 Config.GM_MAX_SPAWNED_ICE = 24
-Config.GM_MAX_SPAWNED_DROPS = 16
 Config.GM_SPAWN_FORWARD_DIST = 5.0
+Config.GM_DUMMY_SPAWN_SAFE_BUFFER = 2.5
 Config.GM_DUMMY_PATROL_RADIUS = 4.0
 Config.GM_DUMMY_PATROL_SPEED = 4.0
-
-Config.GM_BATCH_MIN = 1
-Config.GM_BATCH_MAX = 100
-Config.GM_BATCH_STEP = 5
-Config.GM_BATCH_PRESET_ORDER = { "zero_blade", "normal", "maxed", "mixed" }
-Config.GM_BATCH_PRESET_LABELS = {
-  zero_blade = "全碎",
-  normal = "普通",
-  maxed = "满配",
-  mixed = "混合",
-}
-Config.GM_BATCH_MIX = { normal = 0.6, zero_blade = 0.2, maxed = 0.2 }
-Config.GM_BATCH_CELL_JITTER = 0.35
-Config.GM_BATCH_PLAYER_MIN_DIST = 10.0
-Config.GM_BATCH_DUMMY_MIN_DIST_TIERS = { 6.0, 4.0, 2.0 }
-Config.GM_BATCH_EXCLUDE_LEVEL = 8
-Config.GM_BATCH_EXCLUDE_PAD = 1.0
 
 Config.BOT_USER_PREFIX = "__bot_"
 Config.BOT_CONTAINER_NAME = "Blade100_Bots"

@@ -1,5 +1,6 @@
 local GmProtocol = require("common.protocol.api").GmProtocol
 local UiLayout = require("client.ui_kit.api").UiLayout
+local UiStyle = require("client.ui_kit.api").UiStyle
 local Config = require("common.kernel.api").Config
 
 local function make_signal()
@@ -296,8 +297,109 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.is_string(env.byName.label_gmStatus.Text)
     assert.is_true(#env.byName.label_gmStatus.Text > 0)
 
+    for _, removedId in ipairs({ "clear_held_item", "spawn_ice_normal", "spawn_loot_drop", "clear_spawned" }) do
+      assert.is_nil(env.byName["btn_gmAct_" .. removedId], "已删道具页按钮不应创建: " .. removedId)
+    end
+    for _, item in ipairs({
+      { id = "give_snowball", label = "冰雪球" },
+      { id = "give_flashbang", label = "震撼弹" },
+      { id = "give_teleport", label = "传送符" },
+      { id = "give_potion", label = "恢复药" },
+      { id = "spawn_ice_rare", label = "刷稀有冰块" },
+    }) do
+      local lbl = env.byName["label_gmAct_" .. item.id]
+      assert.is_not_nil(lbl, "缺少道具页按钮文案节点: " .. item.id)
+      assert.are.equal(item.label, lbl.Text)
+    end
+
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "spawn_ice" })
+    assert.are.equal("已执行: 刷稀有冰块", env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = true, action = "max_all_stats" })
+    assert.are.equal("已执行: 一键满配", env.byName.label_gmStatus.Text)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "reset_stats" })
+    assert.are.equal("已执行: 重置局内成长", env.byName.label_gmStatus.Text)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "upgrade_stat" })
+    assert.are.equal("已执行: 刀具等级+1", env.byName.label_gmStatus.Text)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "spawn_dummy_batch", spawned = 10, requested = 10 })
+    assert.are.equal("已执行: spawn_dummy_batch", env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = false, action = "dummy_action", reason = "no_dummy" })
+
+    -- 已移除的旧 AI 动作按钮不存在；清场按钮文案与 ACK 水位高亮同步对齐 GLOSSARY
+    assert.is_nil(env.byName.btn_gmAct_ai_enable)
+    assert.is_nil(env.byName.btn_gmAct_ai_disable)
+    assert.is_nil(env.byName.btn_gmAct_ai_dummy_brain)
+    assert.is_not_nil(env.byName.btn_gmAct_ai_clear_bots)
+    assert.are.equal("清空AI蛋仔", env.byName.label_gmAct_ai_clear_bots.Text)
+
+    local style = UiStyle.STYLE
+    env.byName.btn_gmAiTarget_60.OnClicked:Fire("p1")
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.r, env.byName.btn_gmAiTarget_60.Color.r)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.g, env.byName.btn_gmAiTarget_60.Color.g)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.b, env.byName.btn_gmAiTarget_60.Color.b)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "ai_set_target", target = 60 })
+    assert.are.equal("AI 目标人数: 60", env.byName.label_gmStatus.Text)
+
+    local beforeClear = #dispatched
+    env.byName.btn_gmAct_ai_clear_bots.OnClicked:Fire("p1")
+    assert.are.equal(beforeClear + 1, #dispatched)
+    assert.are.equal("ai_clear_bots", dispatched[#dispatched].action)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "ai_clear_bots", target = 0 })
+    assert.are.equal("已执行: 清空AI蛋仔", env.byName.label_gmStatus.Text)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.r, env.byName.btn_gmAiTarget_0.Color.r)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.g, env.byName.btn_gmAiTarget_0.Color.g)
+    assert.are.equal(style.BTN_CTA_BLUE_COLOR.b, env.byName.btn_gmAiTarget_0.Color.b)
+    assert.are.equal(style.TXT_ON_ACCENT_COLOR.r, env.byName.label_gmAiTarget_0.TextColor.r)
+    assert.are.equal(style.PARCHMENT_INSET_COLOR.r, env.byName.btn_gmAiTarget_60.Color.r)
+    assert.are.equal(style.TXT_INK_COLOR.r, env.byName.label_gmAiTarget_60.TextColor.r)
+
+    assert.is_not_nil(env.byName.row_gm_self_6)
+    assert.is_nil(env.byName.row_gm_self_7)
+    for _, removedId in ipairs({
+      "clear_shield",
+      "apply_stun",
+      "apply_slow",
+      "clear_controls",
+      "break_one_blade",
+      "refill_blades",
+      "damage_self_half",
+    }) do
+      assert.is_nil(env.byName["btn_gmAct_" .. removedId], "已删自身按钮不应被创建: " .. removedId)
+    end
+    for _, expectedSelf in ipairs({
+      { id = "upgrade_lv", label = "刀具等级+1" },
+      { id = "upgrade_cnt", label = "刀数上限+1" },
+      { id = "upgrade_spd", label = "转速+30°" },
+      { id = "upgrade_len", label = "刀长+1.0m" },
+      { id = "upgrade_move", label = "移速+20%" },
+      { id = "upgrade_hp", label = "生命+100%" },
+      { id = "max_all_stats", label = "一键满配" },
+      { id = "reset_stats", label = "重置局内成长" },
+      { id = "apply_shield", label = "无敌+10s" },
+      { id = "break_all_blades", label = "全碎(重铸)" },
+      { id = "kill_self", label = "自杀(测复活)" },
+      { id = "add_kill", label = "击杀+1" },
+    }) do
+      local lblNode = env.byName["label_gmAct_" .. expectedSelf.id]
+      assert.is_not_nil(lblNode, "缺少自身按钮文案节点: " .. expectedSelf.id)
+      assert.are.equal(expectedSelf.label, lblNode.Text)
+    end
+
+    assert.is_nil(panel._batchPreset)
+    assert.is_nil(panel._batchCount)
+    for _, removedNode in ipairs({
+      "row_gm_batchPresets", "row_gm_batchStep", "row_gm_batchShortcuts",
+      "btn_gmBatchMinus", "label_gmBatchCount", "btn_gmBatchPlus", "btn_gmBatchSpawn",
+      "btn_gmAct_dummy_shield", "btn_gmAct_dummy_stun", "btn_gmAct_dummy_slow",
+      "btn_gmAct_dummy_break_all", "btn_gmAct_dummy_refill", "btn_gmAct_dummy_pull",
+    }) do
+      assert.is_nil(env.byName[removedNode], "已移除控件不应再创建: " .. removedNode)
+    end
+    for _, keptNode in ipairs({
+      "btn_gmAct_spawn_dummy_zero", "btn_gmAct_spawn_dummy_normal", "btn_gmAct_spawn_dummy_maxed",
+      "btn_gmAct_clear_dummies", "btn_gmAct_dummy_patrol", "btn_gmAct_dummy_leader",
+    }) do
+      assert.is_not_nil(env.byName[keptNode], "保留靶场按钮缺失: " .. keptNode)
+    end
     assert.are.equal(0, env.get_find_count())
 
     local oldToggle = btnToggle
