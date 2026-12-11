@@ -207,7 +207,8 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(10.0, x1, 1e-9)
     assert.is_near(2.0, y1, 1e-9)
     assert.is_near(10.0, z1, 1e-9)
-    assert.is_near(5.2, char1.attrs.B_InvulnerableEnd, 1e-9)
+    assert.is_near(5.2, char1.attrs.B_ProtectedEnd, 1e-9)
+    assert.are.equal(0.0, char1.attrs.B_InvulnerableEnd)
 
     host:set_time(5.1)
     host:set_player_position("caster", 12.0, 2.0, 10.0)
@@ -216,7 +217,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, char1.attrs.B_StunEnd)
 
     host:tick_frames(rt, 4, 1 / 30)
-    assert.are.equal(0.0, char1.attrs.B_InvulnerableEnd)
+    assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
 
     local tNow = host.now()
     Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
@@ -233,21 +234,27 @@ describe("blade100 held items & 5x5 state matrix", function()
     local x2, _, z2 = host.get_player_position("p1")
     assert.is_near(14.2, x2, 1e-9)
     assert.is_near(10.0, z2, 1e-9)
+    assert.is_near(tNow + Config.TELEPORT_PROTECTED_DURATION, char1.attrs.B_ProtectedEnd, 1e-6)
     assert.is_near(tNow + 10.0, char1.attrs.B_SlowEnd, 1e-6)
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
 
     host:set_player_position("p1", 96.0, 2.0, 0.0)
     p1.invulnerableEnd = host.now() + 8.0
+    p1.protectedEnd = 0.0
     p1.slowEnd = 0.0
     p1.stats = Stats.compute(p1.permStats, p1.runStats, false)
     rayHits.handler = function(ox, oy, oz)
       return { hit = true, x = ox + 0.3, y = oy, z = oz, distance = 0.3 }
     end
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
-    rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
+    local tpInv = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
+    assert.is_true(tpInv.used)
     local x3 = host.get_player_position("p1")
     assert.is_near(96.0, x3, 1e-9)
     assert.is_near(host.now() + 8.0, char1.attrs.B_InvulnerableEnd, 1e-9)
+    assert.is_near(host.now() + Config.TELEPORT_PROTECTED_DURATION, char1.attrs.B_ProtectedEnd, 1e-9)
+    assert.is_true(StateMatrix.can_clash_or_hurt_others(p1, host.now()))
+    assert.are.equal("shield", char1.fresnel.mode)
 
     rayHits.handler = nil
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
@@ -256,7 +263,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(Config.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF, x4, 1e-9)
   end)
 
-  it("完整覆盖 5x5 状态交互矩阵：无敌免疫/净化/15s封顶、眩晕与减速并存独立计时、死亡清态禁道具 (R-030, R-031)", function()
+  it("完整覆盖状态交互矩阵：无敌(进攻型)/保护(免战型)独立计时、护盾清保护不吞并时长、眩晕与减速独立计时、死亡清态 (R-030, R-031)", function()
     local function make_player(uid, state)
       return {
         userId = uid,
@@ -267,6 +274,7 @@ describe("blade100 held items & 5x5 state matrix", function()
         health = 100,
         blades = { 10, 10, 10 },
         invulnerableEnd = 0.0,
+        protectedEnd = 0.0,
         stunEnd = 0.0,
         slowEnd = 0.0,
         heldItem = Config.HELD_ITEM.TELEPORT,
@@ -274,21 +282,82 @@ describe("blade100 held items & 5x5 state matrix", function()
       }
     end
 
-    local pS = make_player("s")
-    StateMatrix.apply_invulnerable(pS, 5.0, 10.0)
-    assert.is_true(StateMatrix.is_invulnerable(pS, 10.0))
-    assert.is_false(StateMatrix.can_clash_or_hurt_others(pS, 10.0))
-    assert.is_true(StateMatrix.can_break_ice(pS))
-    assert.is_true(StateMatrix.can_use_held_item(pS, 10.0))
-    local s2 = StateMatrix.apply_invulnerable(pS, 10.0, 10.0)
-    assert.is_near(25.0, s2.invulnerableEnd, 1e-9)
-    local s3 = StateMatrix.apply_invulnerable(pS, 10.0, 10.0)
-    assert.is_near(25.0, s3.invulnerableEnd, 1e-9)
-    assert.is_false(StateMatrix.apply_stun(pS, 3.0, 11.0).applied)
-    assert.is_false(StateMatrix.apply_slow(pS, 10.0, 11.0).applied)
-    local dmgShield = StateMatrix.apply_damage(pS, 999, 11.0)
+    -- 1. 保护态：纯免战（禁对外进攻、免伤、免控、允许破冰/移动/跳跃/用道具），不与护盾累加
+    local pProt = make_player("prot")
+    local protRes = StateMatrix.apply_protected(pProt, 5.0, 10.0)
+    assert.is_true(protRes.applied)
+    assert.is_near(15.0, protRes.protectedEnd, 1e-9)
+    assert.is_true(StateMatrix.is_protected(pProt, 10.0))
+    assert.is_false(StateMatrix.is_invulnerable(pProt, 10.0))
+    assert.is_false(StateMatrix.can_clash_or_hurt_others(pProt, 10.0))
+    assert.is_false(StateMatrix.can_attack_others(pProt, 10.0))
+    assert.is_false(StateMatrix.can_take_damage(pProt, 10.0))
+    assert.is_false(StateMatrix.is_blade_durability_immune(pProt, 10.0))
+    assert.is_true(StateMatrix.can_move(pProt, 10.0))
+    assert.is_true(StateMatrix.can_jump(pProt, 10.0))
+    assert.is_true(StateMatrix.can_break_ice(pProt))
+    assert.is_true(StateMatrix.can_use_held_item(pProt, 10.0))
+    assert.is_false(StateMatrix.apply_stun(pProt, 3.0, 11.0).applied)
+    assert.is_false(StateMatrix.apply_slow(pProt, 10.0, 11.0).applied)
+    assert.is_false(StateMatrix.apply_damage(pProt, 999, 11.0).applied)
+
+    -- 在保护剩余 4s 时施加护盾：清除保护、绝不把 4s 保护吞并进无敌（精准为 +10s）
+    local shieldFromProt = StateMatrix.apply_invulnerable(pProt, 10.0, 11.0)
+    assert.is_true(shieldFromProt.applied)
+    assert.is_near(21.0, shieldFromProt.invulnerableEnd, 1e-9)
+    assert.are.equal(0.0, pProt.protectedEnd)
+    assert.is_false(StateMatrix.is_protected(pProt, 11.0))
+    assert.is_true(StateMatrix.is_invulnerable(pProt, 11.0))
+    assert.is_true(StateMatrix.can_clash_or_hurt_others(pProt, 11.0))
+    assert.is_true(StateMatrix.can_attack_others(pProt, 11.0))
+    assert.is_true(StateMatrix.is_blade_durability_immune(pProt, 11.0))
+    assert.is_false(StateMatrix.can_take_damage(pProt, 11.0))
+
+    -- 再叠加 10s 护盾封顶 15s（11 + 15 = 26）
+    local sCap = StateMatrix.apply_invulnerable(pProt, 10.0, 11.0)
+    assert.is_near(26.0, sCap.invulnerableEnd, 1e-9)
+    assert.is_false(StateMatrix.apply_stun(pProt, 3.0, 12.0).applied)
+    assert.is_false(StateMatrix.apply_slow(pProt, 10.0, 12.0).applied)
+    local dmgShield = StateMatrix.apply_damage(pProt, 999, 12.0)
     assert.is_false(dmgShield.applied)
-    assert.are.equal(100, pS.health)
+    assert.are.equal(100, pProt.health)
+
+    -- 无敌叠加 0.2s 传送保护：无敌优先，仍可进攻且拼刀免损
+    StateMatrix.apply_protected(pProt, 0.2, 12.0)
+    assert.is_true(StateMatrix.is_protected(pProt, 12.0))
+    assert.is_true(StateMatrix.is_invulnerable(pProt, 12.0))
+    assert.is_true(StateMatrix.can_attack_others(pProt, 12.0))
+    assert.is_true(StateMatrix.can_clash_or_hurt_others(pProt, 12.0))
+    assert.is_true(StateMatrix.is_blade_durability_immune(pProt, 12.0))
+
+    -- Stats.apply_upgrade(SHIELD) 在保护剩余 3s 时拾取护盾：同样清保护且精准 10s
+    local pUpShield = make_player("up_shield")
+    pUpShield.protectedEnd = 13.0
+    pUpShield.slowEnd = 20.0
+    Stats.apply_upgrade(pUpShield, Config.UPGRADE_TYPE.SHIELD, 10.0)
+    assert.is_near(20.0, pUpShield.invulnerableEnd, 1e-9)
+    assert.are.equal(0.0, pUpShield.protectedEnd)
+    assert.are.equal(0.0, pUpShield.slowEnd)
+
+    -- PvP 交互资格矩阵：普通-普通/无敌-普通 可交火；无敌-无敌/无敌-保护/保护-普通 互不生效
+    local pNormal = make_player("norm")
+    local pInvA = make_player("invA")
+    local pInvB = make_player("invB")
+    local pOnlyProt = make_player("onlyProt")
+    pInvA.invulnerableEnd = 20.0
+    pInvA.protectedEnd = 10.2 -- 无敌叠加 0.2s 传送保护仍按无敌优先
+    pInvB.invulnerableEnd = 20.0
+    pOnlyProt.protectedEnd = 15.0
+    assert.is_true(StateMatrix.can_interact_in_pvp(pNormal, pNormal, 10.0))
+    assert.is_true(StateMatrix.can_interact_in_pvp(pInvA, pNormal, 10.0))
+    assert.is_false(StateMatrix.can_interact_in_pvp(pInvA, pInvB, 10.0))
+    assert.is_false(StateMatrix.can_interact_in_pvp(pInvA, pOnlyProt, 10.0))
+    assert.is_false(StateMatrix.can_interact_in_pvp(pOnlyProt, pNormal, 10.0))
+
+    -- 保护定时过期清理
+    assert.is_true(StateMatrix.step_timers(pOnlyProt, 15.0))
+    assert.are.equal(0.0, pOnlyProt.protectedEnd)
+    assert.is_false(StateMatrix.is_protected(pOnlyProt, 15.0))
 
     local pCtrl = make_player("ctrl")
     StateMatrix.apply_slow(pCtrl, 10.0, 0.0)
@@ -317,6 +386,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(6.0, StateMatrix.effective_walk_speed(pCtrl, 4.0), 1e-9)
 
     local pVictim = make_player("v")
+    pVictim.protectedEnd = 0.0
     StateMatrix.apply_slow(pVictim, 10.0, 0.0)
     StateMatrix.apply_stun(pVictim, 3.0, 0.0)
     local lethal = StateMatrix.apply_damage(pVictim, 100, 1.0)
@@ -326,7 +396,9 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, pVictim.stunEnd)
     assert.are.equal(0.0, pVictim.slowEnd)
     assert.are.equal(0.0, pVictim.invulnerableEnd)
+    assert.are.equal(0.0, pVictim.protectedEnd)
     assert.is_false(StateMatrix.apply_invulnerable(pVictim, 10.0, 2.0).applied)
+    assert.is_false(StateMatrix.apply_protected(pVictim, 5.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_stun(pVictim, 3.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_slow(pVictim, 10.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_damage(pVictim, 50, 2.0).applied)
@@ -745,7 +817,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, host:get_character("below_l0").attrs.B_StunEnd)
   end)
 
-  it("传送符面向 7.5m-8.5m 悬空断隙完整前进 10.0m 越过断隙并获得 0.2s 落地无敌 (#69)", function()
+  it("传送符面向 7.5m-8.5m 悬空断隙完整前进 10.0m 越过断隙并获得 0.2s 落地保护 (#69)", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 6902 })
     local rt = Runtime.new(host)
 
@@ -770,7 +842,8 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(-16.0, x1, 1e-9)
     assert.is_near(SpatialTopology.L2_Y, y1, 1e-9)
     assert.is_near(0.0, z1, 1e-9)
-    assert.is_near(16.0 + Config.TELEPORT_INVULNERABLE_DURATION, char1.attrs.B_InvulnerableEnd, 1e-9)
+    assert.is_near(16.0 + Config.TELEPORT_PROTECTED_DURATION, char1.attrs.B_ProtectedEnd, 1e-9)
+    assert.are.equal(0.0, char1.attrs.B_InvulnerableEnd)
   end)
 
   it("传送符静态障碍安全校验：撞向中央核心、SE 粗柱或 200m 边界均提前 0.8m 停在障碍外侧，零穿墙零卡核零出界 (#69)", function()

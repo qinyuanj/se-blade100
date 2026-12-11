@@ -41,7 +41,8 @@ function SessionLifecycle.spawn_into_arena(ctx, player, now)
   player.health = player.stats.maxHealth
   Stats.refill_blades(player)
   player.anchor = Geometry.create_anchor(now, 0.0, player.stats.bladeSpeedRad)
-  player.invulnerableEnd = now + Config.SPAWN_INVULNERABLE_DURATION
+  player.invulnerableEnd = 0.0
+  player.protectedEnd = now + Config.SPAWN_PROTECTED_DURATION
 
   local aliveOthers = SyncBroadcast.collect_other_alive_positions(ctx, player.userId)
   local sx, sy, sz = ctx.arena:pick_spawn_position(aliveOthers, ctx.host.rand)
@@ -77,6 +78,7 @@ function SessionLifecycle.on_player_join(ctx, userId, name)
     blades = {},
     anchor = nil,
     invulnerableEnd = 0.0,
+    protectedEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -125,6 +127,7 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
     blades = {},
     anchor = nil,
     invulnerableEnd = 0.0,
+    protectedEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -149,7 +152,8 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
   bot.health = bot.stats.maxHealth
   Stats.refill_blades(bot)
   bot.anchor = Geometry.create_anchor(now, 0.0, bot.stats.bladeSpeedRad)
-  bot.invulnerableEnd = now + Config.SPAWN_INVULNERABLE_DURATION
+  bot.invulnerableEnd = 0.0
+  bot.protectedEnd = now + Config.SPAWN_PROTECTED_DURATION
 
   local sx, sy, sz
   if opts and opts.x ~= nil and opts.z ~= nil then
@@ -532,6 +536,7 @@ function SessionLifecycle.step_status_timers(ctx, now, fxEvents)
     local needStep = false
     if player.state == Config.PLAYER_STATE.ALIVE then
       if (player.invulnerableEnd or 0.0) > 0.0
+        or (player.protectedEnd or 0.0) > 0.0
         or (player.stunEnd or 0.0) > 0.0
         or (player.slowEnd or 0.0) > 0.0
         or (player.reforgeEnd or 0.0) > 0.0

@@ -48,8 +48,11 @@ local function force_kill(rt, host, killer, victim)
 
   local kx, ky, kz = host.get_player_position(killer.userId)
   local prevKillerInvul = killer.invulnerableEnd
+  local prevKillerProt = killer.protectedEnd
   killer.invulnerableEnd = 0.0
+  killer.protectedEnd = 0.0
   victim.invulnerableEnd = 0.0
+  victim.protectedEnd = 0.0
   if Stats.count_alive_blades(killer) == 0 then
     Stats.refill_blades(killer)
   end
@@ -71,6 +74,7 @@ local function force_kill(rt, host, killer, victim)
   assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
 
   killer.invulnerableEnd = prevKillerInvul
+  killer.protectedEnd = prevKillerProt
   if kx ~= nil then
     host:set_player_position(killer.userId, kx, ky or Config.SPAWN_DEFAULT_Y, kz)
   end
@@ -279,7 +283,9 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
 
     local realPlayer = rt:get_player("real_1")
     realPlayer.invulnerableEnd = 0.0
+    realPlayer.protectedEnd = 0.0
     bot.invulnerableEnd = 0.0
+    bot.protectedEnd = 0.0
     Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     bot.health = 1
     for i = 1, bot.stats.bladeCount do

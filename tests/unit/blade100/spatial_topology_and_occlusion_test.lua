@@ -13,6 +13,7 @@ local function make_full_red_player(userId, x, y, z, theta, opts)
     z = z,
     theta = theta or 0.0,
     alive = true,
+    state = Config.PLAYER_STATE.ALIVE,
     health = opts.health or 1000,
     killStreak = opts.killStreak or Config.RED_NAME_KILL_STREAK_THRESHOLD,
     invulnUntil = 0,

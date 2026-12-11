@@ -20,7 +20,12 @@ local function kill_by_pvp_clean(host, rt, killerId, victimId, fightX, fightZ)
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
     local now = host.now()
-    if math.max(killer.invulnerableEnd or 0.0, victim.invulnerableEnd or 0.0) > now then
+    if math.max(
+      killer.invulnerableEnd or 0.0,
+      killer.protectedEnd or 0.0,
+      victim.invulnerableEnd or 0.0,
+      victim.protectedEnd or 0.0
+    ) > now then
       host:set_player_position(killerId, -165.0, 2.0, 165.0)
       host:set_player_position(victimId, 165.0, 2.0, -165.0)
       host:tick_frames(rt, 1, 1 / 30)

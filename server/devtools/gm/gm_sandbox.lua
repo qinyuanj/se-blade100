@@ -343,6 +343,7 @@ function GmSandbox:create_dummy(preset, sx, sy, sz, now)
     blades = {},
     anchor = Geometry.create_anchor(now, 0.0, computedStats.bladeSpeedRad),
     invulnerableEnd = 0.0,
+    protectedEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -548,6 +549,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     return { ok = true }
   elseif action == "clear_shield" then
     player.invulnerableEnd = 0.0
+    player.protectedEnd = 0.0
     ports.sync_player(player, now)
     ports.send_hud(player, now)
     return { ok = true }
@@ -622,6 +624,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     return { ok = true, applied = out.applied == true }
   elseif action == "kill_self" then
     player.invulnerableEnd = 0.0
+    player.protectedEnd = 0.0
     ports.kill_player(player, now, fxEvents)
     return { ok = true }
   elseif action == "add_kill" then

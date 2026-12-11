@@ -125,8 +125,11 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
+    assert.is_true(p1.protectedEnd > host.now())
+    assert.are.equal(0.0, p1.invulnerableEnd)
     assert.is_true(rt:on_gm_command("p1", { action = "clear_shield" }, true).ok)
     assert.are.equal(0.0, p1.invulnerableEnd)
+    assert.are.equal(0.0, p1.protectedEnd)
 
     assert.is_true(rt:on_gm_command("p1", { action = "break_one_blade" }, true).ok)
     assert.same({ 0, 10 }, p1.blades)
@@ -167,6 +170,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(rt:on_gm_command("p1", { action = "apply_shield" }, true).ok)
     assert.are.equal(0.0, p1.stunEnd)
     assert.are.equal(0.0, p1.slowEnd)
+    assert.are.equal(0.0, p1.protectedEnd)
     assert.is_near(host.now() + 10.0, p1.invulnerableEnd, 1e-6)
     assert.is_near(6.0, char1.controller.walkSpeed, 1e-9)
     assert.is_true(char1.controller.states.Jumping)
@@ -227,7 +231,15 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal("", p1.heldItem)
     assert.are.equal(100, p1.health)
     assert.same({ 10, 10 }, p1.blades)
-    assert.is_near(host.now() + Config.SPAWN_INVULNERABLE_DURATION, p1.invulnerableEnd, 1e-6)
+    assert.is_near(host.now() + Config.SPAWN_PROTECTED_DURATION, p1.protectedEnd, 1e-6)
+    assert.are.equal(0.0, p1.invulnerableEnd)
+    assert.is_true(rt:on_gm_command("p1", { action = "kill_self" }, true).ok)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
+    assert.are.equal(0.0, p1.protectedEnd)
+    assert.are.equal(0.0, p1.invulnerableEnd)
+    assert.is_true(rt:on_gm_command("p1", { action = "reset_sandbox" }, true).ok)
+    assert.is_near(host.now() + Config.SPAWN_PROTECTED_DURATION, p1.protectedEnd, 1e-6)
+    assert.are.equal(0.0, p1.invulnerableEnd)
     assert.is_nil(find_first_dummy_uid(rt))
     assert.are.equal(0, count_map(host:get_world_drops()))
     assert.are.equal(0, count_map(host:get_ice_blocks()))
@@ -263,6 +275,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_not_nil(dZeroUid)
     assert.is_true(Config.is_dummy_user_id(dZeroUid))
     assert.are.equal(0.0, dZero.invulnerableEnd)
+    assert.are.equal(0.0, dZero.protectedEnd)
     assert.are.same({ 0, 0 }, dZero.blades)
     assert.are.equal(0.0, dZero.reforgeEnd)
     assert.is_true(dZero.disableReforge)
@@ -412,8 +425,10 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(dPlayer.slowEnd > host.now())
     assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "shield" }, true).ok)
     assert.is_true(dPlayer.invulnerableEnd > host.now())
+    assert.are.equal(0.0, dPlayer.protectedEnd)
     assert.are.equal(0.0, dPlayer.stunEnd)
     assert.are.equal(0.0, dPlayer.slowEnd)
+    assert.are.equal("shield", host:get_character(dUid).fresnel.mode)
 
     host:set_player_position("op", -30.0, 2.0, 20.0)
     host:set_player_forward("op", 0.0, 1.0)
@@ -459,7 +474,9 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local op = rt:get_player("op")
     local combatVic = rt:get_player("combat_vic")
     op.invulnerableEnd = 0.0
+    op.protectedEnd = 0.0
     combatVic.invulnerableEnd = 0.0
+    combatVic.protectedEnd = 0.0
     combatVic.runStats.lv = 1
     combatVic.blades = {}
     for b = 1, combatVic.stats.bladeCount do
@@ -539,6 +556,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     rt:on_gm_command("op", { action = "max_all_stats" }, true)
     rt:on_gm_command("op", { action = "clear_shield" }, true)
     realVic.invulnerableEnd = 0.0
+    realVic.protectedEnd = 0.0
     realVic.runStats.lv = 1
     realVic.blades = { 0, 0, 0, 0, 0, 0, 0, 0 }
     local ang2 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)

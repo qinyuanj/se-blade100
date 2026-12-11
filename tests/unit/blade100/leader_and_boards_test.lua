@@ -29,8 +29,13 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
     local now = host.now()
-    local invulnerableEnd = math.max(killer.invulnerableEnd or 0.0, victim.invulnerableEnd or 0.0)
-    if invulnerableEnd > now then
+    local immuneEnd = math.max(
+      killer.invulnerableEnd or 0.0,
+      killer.protectedEnd or 0.0,
+      victim.invulnerableEnd or 0.0,
+      victim.protectedEnd or 0.0
+    )
+    if immuneEnd > now then
       host:set_player_position(killerId, -160.0, 2.0, 160.0)
       host:set_player_position(victimId, 160.0, 2.0, -160.0)
       host:tick_frames(rt, 1, 1 / 30)
@@ -698,7 +703,9 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
       local killer = rt:get_player(uid)
       local vic = rt:get_player(vicId)
       killer.invulnerableEnd = 0.0
+      killer.protectedEnd = 0.0
       vic.invulnerableEnd = 0.0
+      vic.protectedEnd = 0.0
       vic.blades = {}
       for b = 1, vic.stats.bladeCount do
         vic.blades[b] = 0
@@ -871,7 +878,9 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     local pv = started.runtime:get_player("se_v")
 
     pk.invulnerableEnd = 0.0
+    pk.protectedEnd = 0.0
     pv.invulnerableEnd = 0.0
+    pv.protectedEnd = 0.0
     pv.blades = {}
     for b = 1, pv.stats.bladeCount do
       pv.blades[b] = 0

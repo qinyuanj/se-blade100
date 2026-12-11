@@ -3,6 +3,7 @@ local Config = KernelApi.Config
 local SpatialTopology = KernelApi.SpatialTopology
 local Stats = KernelApi.Stats
 local Protocol = require("common.protocol.api").Protocol
+local StateMatrix = require("server.core.api").StateMatrix
 local ClashSolver = require("server.combat_arena.clash_solver")
 
 local BladeClash = {}
@@ -17,6 +18,8 @@ local FX_TYPE_BLADE_BREAK = Protocol.FX_EVENT_TYPE.BLADE_BREAK
 local FX_TYPE_BLADE_CLASH = Protocol.FX_EVENT_TYPE.BLADE_CLASH
 local build_fx_event = Protocol.build_fx_event
 local segment_occluded_2d = SpatialTopology.segment_occluded_2d
+local is_invulnerable = StateMatrix.is_invulnerable
+local can_attack_others = StateMatrix.can_attack_others
 
 -- 复用单帧上下文表，避免在热路径上每 tick 为回调函数构造闭包或临时表
 local stepCtx = {
@@ -114,15 +117,22 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
       segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yPlane)
       or segment_occluded_2d(h.sB.x, h.sB.z, contactX, contactZ, yPlane)
     )
-    if durA > 0 and durB > 0 and not occluded then
+    local invA = now ~= nil and is_invulnerable(pA, now)
+    local invB = now ~= nil and is_invulnerable(pB, now)
+    local canClashPair = now == nil or ((not (invA and invB)) and can_attack_others(pA, now) and can_attack_others(pB, now))
+    if canClashPair and durA > 0 and durB > 0 and not occluded then
       mark_clash_cooldown(cooldowns, h.id1, h.slot1, h.id2, h.slot2, now)
       local loss = durA < durB and durA or durB
-      local remA = durA - loss
-      local remB = durB - loss
-      pA.blades[h.slotA + 1] = remA
-      pB.blades[h.slotB + 1] = remB
-      changed[pA.userId] = true
-      changed[pB.userId] = true
+      local remA = invA and durA or (durA - loss)
+      local remB = invB and durB or (durB - loss)
+      if not invA then
+        pA.blades[h.slotA + 1] = remA
+        changed[pA.userId] = true
+      end
+      if not invB then
+        pB.blades[h.slotB + 1] = remB
+        changed[pB.userId] = true
+      end
 
       if fxEvents then
         local contactY = ((h.sA.y or SPAWN_DEFAULT_Y) + (h.sB.y or SPAWN_DEFAULT_Y)) * 0.5 + BLADE_HEIGHT_OFFSET
@@ -143,11 +153,11 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
           z = contactZ,
         })
       end
-      if remA <= 0 then
+      if (not invA) and remA <= 0 then
         markBroken(h.sA)
         emit_blade_break_fx(fxEvents, h.sA, pB.userId, h.slotA)
       end
-      if remB <= 0 then
+      if (not invB) and remB <= 0 then
         markBroken(h.sB)
         emit_blade_break_fx(fxEvents, h.sB, pA.userId, h.slotB)
       end

@@ -341,7 +341,7 @@ local function recover_keep_from_snapshot(player, snap, now, goodsId)
   if player.anchor then
     Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
   end
-  player.invulnerableEnd = math.max(player.invulnerableEnd or 0.0, now + Config.SPAWN_INVULNERABLE_DURATION)
+  player.protectedEnd = math.max(player.protectedEnd or 0.0, now + Config.SPAWN_PROTECTED_DURATION)
   Economy.clear_respawn_pause(player)
 
   snap.keepRestored = true

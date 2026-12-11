@@ -65,7 +65,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.are.equal(100, char.controller.health)
     assert.are.equal(100, char.controller.maxHealth)
     assert.is_near(6.0, char.controller.walkSpeed, 1e-9)
-    assert.are.equal("shield", char.fresnel.mode)
+    assert.are.equal("protected", char.fresnel.mode)
     assert.is_true(char.fresnel.intensity > 0)
 
     assert.are.equal("Alive", char.attrs.B_State)
@@ -74,9 +74,11 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_near(2.0, char.attrs.B_Len, 1e-9)
     assert.is_near(math.rad(60), char.attrs.B_Omega, 1e-9)
     assert.are.equal(3, char.attrs.B_Mask)
-    assert.is_near(15.0, char.attrs.B_InvulnerableEnd, 1e-9)
+    assert.is_near(15.0, char.attrs.B_ProtectedEnd, 1e-9)
+    assert.are.equal(0.0, char.attrs.B_InvulnerableEnd)
 
     local p1 = rt:get_player("p1")
+    p1.protectedEnd = 0
     p1.invulnerableEnd = 0
     p1.stunEnd = 13.0
     rt:_sync_player(p1, host.now())
@@ -88,20 +90,21 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_true(char.controller.states.EggyRoll)
   end)
 
-  it("30Hz 步进 5s 后无敌保护罩自动过期并关闭金光菲涅尔", function()
+  it("30Hz 步进 5s 后出生保护自动过期并关闭保护菲涅尔", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 9 })
     local rt = Runtime.new(host)
 
     rt:on_player_join("p1", "Alice")
     host:tick_frames(rt, 149, 1 / 30)
     local char = host:get_character("p1")
-    assert.are.equal("shield", char.fresnel.mode)
+    assert.are.equal("protected", char.fresnel.mode)
     assert.is_true(char.fresnel.intensity > 0)
 
     host:advance(1 / 30)
     rt:on_step(1 / 30)
     assert.are.equal("none", char.fresnel.mode)
     assert.are.equal(0, char.fresnel.intensity)
+    assert.are.equal(0.0, char.attrs.B_ProtectedEnd)
     assert.are.equal(0.0, char.attrs.B_InvulnerableEnd)
   end)
 
