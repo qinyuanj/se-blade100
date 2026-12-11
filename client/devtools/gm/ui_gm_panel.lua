@@ -6,12 +6,6 @@ local GmProtocol    = require("common.protocol.api").GmProtocol
 
 local STYLE = UiStyle.STYLE
 
-local BATCH_MIN = Config.GM_BATCH_MIN
-local BATCH_MAX = Config.GM_BATCH_MAX
-local BATCH_STEP = Config.GM_BATCH_STEP
-local BATCH_PRESET_ORDER = Config.GM_BATCH_PRESET_ORDER
-local BATCH_PRESET_LABELS = Config.GM_BATCH_PRESET_LABELS
-local BATCH_COUNT_SHORTCUTS = { 10, 30, 50, 100 }
 local AI_TARGET_SHORTCUTS = { 0, 15, 30, 60, 100 }
 
 local UiGmPanel = {}
@@ -71,58 +65,6 @@ local function dispatch_command(self, payload)
   return ok and res ~= false
 end
 
-local function clamp_batch_count(value)
-  local v = math.floor(tonumber(value) or 10)
-  if v < BATCH_MIN then
-    return BATCH_MIN
-  end
-  if v > BATCH_MAX then
-    return BATCH_MAX
-  end
-  return v
-end
-
-local function refresh_batch_count_label(self)
-  if not self.nodes then
-    return
-  end
-  local txt = tostring(self._batchCount)
-  if self.cache.batchCount == txt then
-    return
-  end
-  self.cache.batchCount = txt
-  local node = self.nodes.label_gmBatchCount
-  if node then
-    node.Text = txt
-  end
-end
-
-local function refresh_batch_preset_buttons(self)
-  if not self.nodes then
-    return
-  end
-  local btns = self.nodes.batchPresetBtns
-  if not btns then
-    return
-  end
-  for _, key in ipairs(BATCH_PRESET_ORDER) do
-    local handle = btns[key]
-    if handle then
-      local active = (key == self._batchPreset)
-      handle.setColor(
-        active and STYLE.BTN_CTA_GOLD_COLOR or STYLE.PARCHMENT_INSET_COLOR,
-        active and STYLE.BTN_CTA_GOLD_PRESS or STYLE.WOOD_BEVEL_COLOR
-      )
-      if handle.label then
-        handle.label.TextColor = UiStyle.ToColor(
-          self.api,
-          active and STYLE.TXT_INK_COLOR or STYLE.TXT_MUTED_COLOR
-        )
-      end
-    end
-  end
-end
-
 local function compute_uniform_row_metrics(rowW, count, preferredGap)
   local n = math.max(1, count or 1)
   local gap = (n > 1) and math.min(math.max(1, preferredGap or 2), math.floor(rowW / (n * 4))) or 0
@@ -131,31 +73,6 @@ local function compute_uniform_row_metrics(rowW, count, preferredGap)
   local usedW = itemW * n + gap * (n - 1)
   local startX = math.max(0, (rowW - usedW) * 0.5)
   return itemW, gap, startX
-end
-
-local function compute_step_row_metrics(rowW, preferredGap)
-  local gap = math.min(math.max(1, preferredGap or 3), math.floor(rowW * 0.03))
-  local avail = math.max(4, rowW - gap * 3)
-  local minusW = math.max(1, math.floor(avail * 0.17))
-  local countW = math.max(1, math.floor(avail * 0.22))
-  local plusW = minusW
-  local spawnW = math.max(1, avail - minusW - countW - plusW)
-  local usedW = minusW + countW + plusW + spawnW + gap * 3
-  local startX = math.max(0, (rowW - usedW) * 0.5)
-  local xMinus = startX + minusW * 0.5
-  local xCount = startX + minusW + gap + countW * 0.5
-  local xPlus = startX + minusW + gap + countW + gap + plusW * 0.5
-  local xSpawn = startX + minusW + gap + countW + gap + plusW + gap + spawnW * 0.5
-  return {
-    minusW = minusW,
-    countW = countW,
-    plusW  = plusW,
-    spawnW = spawnW,
-    xMinus = xMinus,
-    xCount = xCount,
-    xPlus  = xPlus,
-    xSpawn = xSpawn,
-  }
 end
 
 local function compute_gm_metrics(layout, tabCount)
@@ -269,7 +186,7 @@ local function compute_gm_metrics(layout, tabCount)
   }
 end
 
-local function create_batch_btn(self, world, parent, api, spec)
+local function create_compact_btn(self, world, parent, api, spec)
   local handle = UiStyle.CreateColorBtn(world, {
     parent       = parent,
     name         = spec.name,
@@ -289,168 +206,6 @@ local function create_batch_btn(self, world, parent, api, spec)
   }, api)
   append_conns(self.conns, handle.conns)
   return handle
-end
-
-local function build_batch_rows(self, world, parent, rowW, btnH, rowH, colGap, api, fsMicro)
-  local nodes = self.nodes
-
-  local presetRow = world:CreateUnit("EUILayout", {
-    Parent       = parent,
-    Name         = "row_gm_batchPresets",
-    Position     = UiStyle.ToVector2(api, 0, 0),
-    Size         = UiStyle.ToVector2(api, rowW, rowH),
-    TouchEnabled = false,
-  })
-  nodes.rows[#nodes.rows + 1] = presetRow
-  nodes.batchPresetRow = presetRow
-  nodes.batchPresetBtns = {}
-
-  local presetCount = math.max(1, #BATCH_PRESET_ORDER)
-  local presetW, presetGap, presetStartX = compute_uniform_row_metrics(rowW, presetCount, math.max(3, colGap))
-  for idx, key in ipairs(BATCH_PRESET_ORDER) do
-    local px = presetStartX + presetW * (idx - 0.5) + presetGap * (idx - 1)
-    local handle = create_batch_btn(self, world, presetRow, api, {
-      name      = "btn_gmBatchPreset_" .. tostring(key),
-      labelName = "label_gmBatchPreset_" .. tostring(key),
-      x         = px,
-      y         = rowH * 0.5,
-      w         = presetW,
-      h         = btnH,
-      color     = STYLE.PARCHMENT_INSET_COLOR,
-      pressColor = STYLE.WOOD_BEVEL_COLOR,
-      text      = BATCH_PRESET_LABELS[key] or tostring(key),
-      fontSize  = fsMicro,
-      onClick   = function()
-        self._batchPreset = key
-        refresh_batch_preset_buttons(self)
-      end,
-    })
-    nodes.batchPresetBtns[key] = handle
-    nodes["btn_gmBatchPreset_" .. tostring(key)] = handle.root
-  end
-
-  local stepRow = world:CreateUnit("EUILayout", {
-    Parent       = parent,
-    Name         = "row_gm_batchStep",
-    Position     = UiStyle.ToVector2(api, 0, 0),
-    Size         = UiStyle.ToVector2(api, rowW, rowH),
-    TouchEnabled = false,
-  })
-  nodes.rows[#nodes.rows + 1] = stepRow
-  nodes.batchStepRow = stepRow
-
-  local sm = compute_step_row_metrics(rowW, colGap)
-  local minusBtn = create_batch_btn(self, world, stepRow, api, {
-    name      = "btn_gmBatchMinus",
-    labelName = "label_gmBatchMinus",
-    x         = sm.xMinus,
-    y         = rowH * 0.5,
-    w         = sm.minusW,
-    h         = btnH,
-    color     = STYLE.TAB_BG_DEEP_COLOR,
-    pressColor = STYLE.WOOD_OUTER_COLOR,
-    text      = "-" .. tostring(BATCH_STEP),
-    fontSize  = fsMicro,
-    onClick   = function()
-      self._batchCount = clamp_batch_count(self._batchCount - BATCH_STEP)
-      refresh_batch_count_label(self)
-    end,
-  })
-  nodes.btn_gmBatchMinus = minusBtn.root
-  nodes.batchMinusHandle = minusBtn
-
-  local countLabel = UiStyle.CreateLabel(world, {
-    parent       = stepRow,
-    name         = "label_gmBatchCount",
-    text         = tostring(self._batchCount),
-    x            = sm.xCount,
-    y            = rowH * 0.5,
-    w            = sm.countW,
-    h            = btnH,
-    fontSize     = fsMicro,
-    textColor    = STYLE.TXT_INK_COLOR,
-    touchEnabled = false,
-  }, api)
-  nodes.label_gmBatchCount = countLabel
-
-  local plusBtn = create_batch_btn(self, world, stepRow, api, {
-    name      = "btn_gmBatchPlus",
-    labelName = "label_gmBatchPlus",
-    x         = sm.xPlus,
-    y         = rowH * 0.5,
-    w         = sm.plusW,
-    h         = btnH,
-    color     = STYLE.TAB_BG_DEEP_COLOR,
-    pressColor = STYLE.WOOD_OUTER_COLOR,
-    text      = "+" .. tostring(BATCH_STEP),
-    fontSize  = fsMicro,
-    onClick   = function()
-      self._batchCount = clamp_batch_count(self._batchCount + BATCH_STEP)
-      refresh_batch_count_label(self)
-    end,
-  })
-  nodes.btn_gmBatchPlus = plusBtn.root
-  nodes.batchPlusHandle = plusBtn
-
-  local spawnBtn = create_batch_btn(self, world, stepRow, api, {
-    name      = "btn_gmBatchSpawn",
-    labelName = "label_gmBatchSpawn",
-    x         = sm.xSpawn,
-    y         = rowH * 0.5,
-    w         = sm.spawnW,
-    h         = btnH,
-    color     = STYLE.BTN_CTA_GOLD_COLOR,
-    pressColor = STYLE.BTN_CTA_GOLD_PRESS,
-    text      = "批量铺",
-    fontSize  = fsMicro,
-    onClick   = function()
-      dispatch_command(self, {
-        action = "spawn_dummy_batch",
-        preset = self._batchPreset,
-        count  = self._batchCount,
-      })
-    end,
-  })
-  nodes.btn_gmBatchSpawn = spawnBtn.root
-  nodes.batchSpawnHandle = spawnBtn
-
-  local shortcutRow = world:CreateUnit("EUILayout", {
-    Parent       = parent,
-    Name         = "row_gm_batchShortcuts",
-    Position     = UiStyle.ToVector2(api, 0, 0),
-    Size         = UiStyle.ToVector2(api, rowW, rowH),
-    TouchEnabled = false,
-  })
-  nodes.rows[#nodes.rows + 1] = shortcutRow
-  nodes.batchShortcutRow = shortcutRow
-  nodes.batchShortcutBtns = {}
-
-  local shortcutCount = #BATCH_COUNT_SHORTCUTS
-  local shortcutW, shortcutGap, shortcutStartX = compute_uniform_row_metrics(rowW, shortcutCount, math.max(3, colGap))
-  for idx, value in ipairs(BATCH_COUNT_SHORTCUTS) do
-    local sx = shortcutStartX + shortcutW * (idx - 0.5) + shortcutGap * (idx - 1)
-    local handle = create_batch_btn(self, world, shortcutRow, api, {
-      name      = "btn_gmBatchCount_" .. tostring(value),
-      labelName = "label_gmBatchCount_" .. tostring(value),
-      x         = sx,
-      y         = rowH * 0.5,
-      w         = shortcutW,
-      h         = btnH,
-      color     = STYLE.PARCHMENT_INSET_COLOR,
-      pressColor = STYLE.WOOD_BEVEL_COLOR,
-      text      = tostring(value),
-      fontSize  = fsMicro,
-      onClick   = function()
-        self._batchCount = clamp_batch_count(value)
-        refresh_batch_count_label(self)
-      end,
-    })
-    nodes.batchShortcutBtns[idx] = handle
-    nodes["btn_gmBatchCount_" .. tostring(value)] = handle.root
-  end
-
-  refresh_batch_preset_buttons(self)
-  refresh_batch_count_label(self)
 end
 
 local function refresh_ai_target_buttons(self)
@@ -496,7 +251,7 @@ local function build_ai_rows(self, world, parent, rowW, btnH, rowH, colGap, api,
   local itemW, gap, aiStartX = compute_uniform_row_metrics(rowW, count, math.max(3, colGap))
   for idx, value in ipairs(AI_TARGET_SHORTCUTS) do
     local tx = aiStartX + itemW * (idx - 0.5) + gap * (idx - 1)
-    local handle = create_batch_btn(self, world, aiRow, api, {
+    local handle = create_compact_btn(self, world, aiRow, api, {
       name       = "btn_gmAiTarget_" .. tostring(value),
       labelName  = "label_gmAiTarget_" .. tostring(value),
       x          = tx,
@@ -596,8 +351,6 @@ function UiGmPanel.new()
   self._actionLabelByAction = GmProtocol.ACTION_LABELS
   self._lastHudStats = nil
   self._lastAck = nil
-  self._batchPreset = "normal"
-  self._batchCount = 10
   self._aiTarget = Config.AI_DEFAULT_TARGET_POPULATION or 30
   return self
 end
@@ -888,7 +641,6 @@ function UiGmPanel:Init(ctx)
     self.cache["listVis_" .. tabKey] = isVis
 
     if tabKey == "range" then
-      build_batch_rows(self, world, listView, m.rowW, m.btnH, m.rowH, m.colGap, api, m.fsMicro)
       build_ai_rows(self, world, listView, m.rowW, m.btnH, m.rowH, m.colGap, api, m.fsMicro)
     end
 
@@ -955,41 +707,6 @@ end
 local function relayout_range_rows(nodes, m, api, layoutCache)
   local rowW, rowH, btnH = m.rowW, m.rowH, m.btnH
   local prefGap = math.max(3, m.colGap)
-
-  if nodes.batchPresetRow then
-    set_size(layoutCache, "batchPresetRow_sz", nodes.batchPresetRow, rowW, rowH, api)
-    local presetCount = math.max(1, #BATCH_PRESET_ORDER)
-    local presetW, presetGap, presetStartX = compute_uniform_row_metrics(rowW, presetCount, prefGap)
-    local btns = nodes.batchPresetBtns
-    if btns then
-      for idx, key in ipairs(BATCH_PRESET_ORDER) do
-        local px = presetStartX + presetW * (idx - 0.5) + presetGap * (idx - 1)
-        relayout_color_btn(layoutCache, "batchPreset_" .. tostring(key), btns[key], px, rowH * 0.5, presetW, btnH, m.fsMicro, api)
-      end
-    end
-  end
-
-  if nodes.batchStepRow then
-    set_size(layoutCache, "batchStepRow_sz", nodes.batchStepRow, rowW, rowH, api)
-    local sm = compute_step_row_metrics(rowW, m.colGap)
-    relayout_color_btn(layoutCache, "batchMinus", nodes.batchMinusHandle, sm.xMinus, rowH * 0.5, sm.minusW, btnH, m.fsMicro, api)
-    relayout_label(layoutCache, "batchCountLbl", nodes.label_gmBatchCount, sm.xCount, rowH * 0.5, sm.countW, btnH, m.fsMicro, api)
-    relayout_color_btn(layoutCache, "batchPlus", nodes.batchPlusHandle, sm.xPlus, rowH * 0.5, sm.plusW, btnH, m.fsMicro, api)
-    relayout_color_btn(layoutCache, "batchSpawn", nodes.batchSpawnHandle, sm.xSpawn, rowH * 0.5, sm.spawnW, btnH, m.fsMicro, api)
-  end
-
-  if nodes.batchShortcutRow then
-    set_size(layoutCache, "batchShortcutRow_sz", nodes.batchShortcutRow, rowW, rowH, api)
-    local sCount = #BATCH_COUNT_SHORTCUTS
-    local sW, sGap, sStartX = compute_uniform_row_metrics(rowW, sCount, prefGap)
-    local sBtns = nodes.batchShortcutBtns
-    if sBtns then
-      for idx = 1, sCount do
-        local sx = sStartX + sW * (idx - 0.5) + sGap * (idx - 1)
-        relayout_color_btn(layoutCache, "batchShortcut_" .. idx, sBtns[idx], sx, rowH * 0.5, sW, btnH, m.fsMicro, api)
-      end
-    end
-  end
 
   if nodes.aiTargetRow then
     set_size(layoutCache, "aiTargetRow_sz", nodes.aiTargetRow, rowW, rowH, api)
@@ -1183,9 +900,7 @@ function UiGmPanel:OnAck(ackPayload)
     colorTag = "err"
   else
     local actLabel = self._actionLabelByAction[ackPayload.action] or tostring(ackPayload.action or "完成")
-    if ackPayload.action == "spawn_dummy_batch" and ackPayload.spawned ~= nil then
-      txt = string.format("已铺 %d / 目标 %d", ackPayload.spawned, ackPayload.requested or ackPayload.spawned)
-    elseif ackPayload.action == "ai_set_target" and ackPayload.target ~= nil then
+    if ackPayload.action == "ai_set_target" and ackPayload.target ~= nil then
       txt = string.format("AI 目标人数: %d", ackPayload.target)
     else
       txt = "已执行: " .. actLabel

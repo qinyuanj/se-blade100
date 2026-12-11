@@ -15,7 +15,6 @@ GmProtocol.ACTIONS = {
   SPAWN_LOOT_DROP = "spawn_loot_drop",
   CLEAR_SPAWNED = "clear_spawned",
   SPAWN_DUMMY = "spawn_dummy",
-  SPAWN_DUMMY_BATCH = "spawn_dummy_batch",
   DUMMY_ACTION = "dummy_action",
   CLEAR_DUMMIES = "clear_dummies",
   RESET_SANDBOX = "reset_sandbox",
@@ -76,12 +75,6 @@ GmProtocol.PANEL_ITEMS = {
   { tab = "range", id = "spawn_dummy_normal", label = "普通假人", action = "spawn_dummy", args = { preset = "normal" }, tone = "primary" },
   { tab = "range", id = "spawn_dummy_maxed", label = "满配假人", action = "spawn_dummy", args = { preset = "maxed" }, tone = "danger" },
   { tab = "range", id = "clear_dummies", label = "清除假人", action = "clear_dummies", args = {}, tone = "danger" },
-  { tab = "range", id = "dummy_shield", label = "假人无敌", action = "dummy_action", args = { op = "shield" }, tone = "gold" },
-  { tab = "range", id = "dummy_stun", label = "假人眩晕", action = "dummy_action", args = { op = "stun" }, tone = "warn" },
-  { tab = "range", id = "dummy_slow", label = "假人减速", action = "dummy_action", args = { op = "slow" }, tone = "blue" },
-  { tab = "range", id = "dummy_break_all", label = "假人全碎", action = "dummy_action", args = { op = "break_all" }, tone = "warn" },
-  { tab = "range", id = "dummy_refill", label = "假人回满", action = "dummy_action", args = { op = "refill" }, tone = "primary" },
-  { tab = "range", id = "dummy_pull", label = "拉至面前", action = "dummy_action", args = { op = "pull" }, tone = "neutral" },
   { tab = "range", id = "dummy_patrol", label = "巡逻/静止", action = "dummy_action", args = { op = "toggle_patrol" }, tone = "blue" },
   { tab = "range", id = "dummy_leader", label = "设为榜首", action = "dummy_action", args = { op = "make_leader" }, tone = "danger" },
   { tab = "range", id = "ai_clear_bots", label = "清空AI蛋仔", action = "ai_clear_bots", args = {}, tone = "danger" },
@@ -115,20 +108,7 @@ local VALID_DUMMY_PRESETS = {
   maxed = true,
 }
 
-local VALID_BATCH_PRESETS = {
-  zero_blade = true,
-  normal = true,
-  maxed = true,
-  mixed = true,
-}
-
 local VALID_DUMMY_OPS = {
-  shield = true,
-  stun = true,
-  slow = true,
-  break_all = true,
-  refill = true,
-  pull = true,
   toggle_patrol = true,
   make_leader = true,
 }
@@ -146,13 +126,6 @@ local ACTION_SCHEMA = {
   spawn_loot_drop = {},
   clear_spawned = {},
   spawn_dummy = { argKey = "preset", enum = VALID_DUMMY_PRESETS },
-  spawn_dummy_batch = {
-    argKey = "preset",
-    enum = VALID_BATCH_PRESETS,
-    intArgKey = "count",
-    intMin = Config.GM_BATCH_MIN,
-    intMax = Config.GM_BATCH_MAX,
-  },
   dummy_action = { argKey = "op", enum = VALID_DUMMY_OPS },
   clear_dummies = {},
   reset_sandbox = {},
@@ -237,7 +210,6 @@ for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
   end
 end
 GmProtocol.ACTION_LABELS.reset_sandbox = "一键重置战场"
-GmProtocol.ACTION_LABELS.spawn_dummy_batch = "批量铺假人"
 GmProtocol.ACTION_LABELS.ai_set_target = "AI 目标人数"
 
 function GmProtocol.build_ack(ok, action, reason, extra)
@@ -248,12 +220,6 @@ function GmProtocol.build_ack(ok, action, reason, extra)
     reason = type(reason) == "string" and reason or nil,
   }
   if type(extra) == "table" then
-    if type(extra.spawned) == "number" then
-      ack.spawned = extra.spawned
-    end
-    if type(extra.requested) == "number" then
-      ack.requested = extra.requested
-    end
     if type(extra.target) == "number" then
       ack.target = extra.target
     end

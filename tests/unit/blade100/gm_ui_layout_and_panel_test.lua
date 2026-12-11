@@ -303,6 +303,8 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.are.equal("已执行: 重置局内成长", env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = true, action = "upgrade_stat" })
     assert.are.equal("已执行: 刀具等级+1", env.byName.label_gmStatus.Text)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "spawn_dummy_batch", spawned = 10, requested = 10 })
+    assert.are.equal("已执行: spawn_dummy_batch", env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = false, action = "dummy_action", reason = "no_dummy" })
 
     -- 已移除的旧 AI 动作按钮不存在；清场按钮文案与 ACK 水位高亮同步对齐 GLOSSARY
@@ -363,6 +365,23 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
       local lblNode = env.byName["label_gmAct_" .. expectedSelf.id]
       assert.is_not_nil(lblNode, "缺少自身按钮文案节点: " .. expectedSelf.id)
       assert.are.equal(expectedSelf.label, lblNode.Text)
+    end
+
+    assert.is_nil(panel._batchPreset)
+    assert.is_nil(panel._batchCount)
+    for _, removedNode in ipairs({
+      "row_gm_batchPresets", "row_gm_batchStep", "row_gm_batchShortcuts",
+      "btn_gmBatchMinus", "label_gmBatchCount", "btn_gmBatchPlus", "btn_gmBatchSpawn",
+      "btn_gmAct_dummy_shield", "btn_gmAct_dummy_stun", "btn_gmAct_dummy_slow",
+      "btn_gmAct_dummy_break_all", "btn_gmAct_dummy_refill", "btn_gmAct_dummy_pull",
+    }) do
+      assert.is_nil(env.byName[removedNode], "已移除控件不应再创建: " .. removedNode)
+    end
+    for _, keptNode in ipairs({
+      "btn_gmAct_spawn_dummy_zero", "btn_gmAct_spawn_dummy_normal", "btn_gmAct_spawn_dummy_maxed",
+      "btn_gmAct_clear_dummies", "btn_gmAct_dummy_patrol", "btn_gmAct_dummy_leader",
+    }) do
+      assert.is_not_nil(env.byName[keptNode], "保留靶场按钮缺失: " .. keptNode)
     end
     assert.are.equal(0, env.get_find_count())
 

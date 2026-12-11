@@ -170,10 +170,7 @@ function M.scene(name)
     if gm then
       gm:SetExpanded(true)
       gm:SelectTab("range")
-      gm._batchCount = 30
-      if gm.nodes and gm.nodes.label_gmBatchCount then
-        gm.nodes.label_gmBatchCount.Text = "30"
-      end
+      gm._aiTarget = 60
     end
     print(string.format("[E2E_SCENE] ok=true scene=dynamic_setup dr=%dx%d vp=%dx%d", r.drW, r.drH, r.vpW, r.vpH))
     return
@@ -202,15 +199,15 @@ function M.check_state(tag)
   local statsExp = hud and hud._statsExpanded == true
   local gmExp = gm and gm:GetExpanded() == true
   local gmTab = gm and gm:GetActiveTab() or ""
-  local gmBatch = gm and gm._batchCount or 0
+  local gmAiTarget = gm and gm._aiTarget or 0
   local lbOpen = lb and lb:IsOpen() == true
   local lbTab = lb and lb._activeTab or ""
   local lbScope = lb and lb._activeScope or ""
   local aspect = (r.drH > 0) and (r.drW / r.drH) or 0
   print(string.format(
-    "[E2E_STATE] ok=true tag=%s dr=%dx%d vp=%dx%d aspect=%.3f statsExp=%s gmExp=%s gmTab=%s gmBatch=%d lbOpen=%s lbTab=%s lbScope=%s",
+    "[E2E_STATE] ok=true tag=%s dr=%dx%d vp=%dx%d aspect=%.3f statsExp=%s gmExp=%s gmTab=%s gmAiTarget=%d lbOpen=%s lbTab=%s lbScope=%s",
     tostring(tag or ""), r.drW, r.drH, r.vpW, r.vpH, aspect,
-    tostring(statsExp), tostring(gmExp), tostring(gmTab), tonumber(gmBatch) or 0,
+    tostring(statsExp), tostring(gmExp), tostring(gmTab), tonumber(gmAiTarget) or 0,
     tostring(lbOpen), tostring(lbTab), tostring(lbScope)
   ))
 end
