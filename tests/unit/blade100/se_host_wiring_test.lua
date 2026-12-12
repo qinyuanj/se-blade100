@@ -264,6 +264,7 @@ describe("se_host SE 引擎适配连线", function()
     local p1State = started.runtime:get_player("u1")
     local t0 = started.host.now()
     p1State.invulnerableEnd = 0
+    p1State.protectedEnd = 0
     p1State.stunEnd = t0 + 1.0
     started.runtime:_sync_player(p1State, t0)
     assert.is_false(char1.Controller.stateEnabled.EggyRoll)

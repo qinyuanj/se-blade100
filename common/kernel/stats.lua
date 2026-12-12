@@ -223,6 +223,7 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
     local remain = math.max(0.0, (player.invulnerableEnd or 0.0) - (now or 0.0))
     local nextRemain = math.min(Config.MAX_INVULNERABLE_DURATION, remain + Config.ITEM_SHIELD_DURATION)
     player.invulnerableEnd = (now or 0.0) + nextRemain
+    player.protectedEnd = 0.0
     player.stunEnd = 0.0
     player.slowEnd = 0.0
     isSlowed = false

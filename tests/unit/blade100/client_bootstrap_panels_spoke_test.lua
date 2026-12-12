@@ -259,6 +259,7 @@ end
 local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
   local killer = runtime:get_player(killerId)
   killer.invulnerableEnd = 0.0
+  killer.protectedEnd = 0.0
   killer.blades = { 10, 0, 0 }
   killer.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
   host:set_player_position(killerId, 0.0, 2.0, 30.0)
@@ -266,6 +267,7 @@ local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
   for _, victimId in ipairs(victimIds) do
     local victim = runtime:get_player(victimId)
     victim.invulnerableEnd = 0.0
+    victim.protectedEnd = 0.0
     victim.health = 10
     victim.blades = { 0, 0, 0 }
     host:set_player_position(victimId, 2.0, 2.0, 30.0)

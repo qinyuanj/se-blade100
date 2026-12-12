@@ -3,6 +3,7 @@ local Config = KernelApi.Config
 local Geometry = KernelApi.Geometry
 local SpatialTopology = KernelApi.SpatialTopology
 local Protocol = require("common.protocol.api").Protocol
+local StateMatrix = require("server.core.api").StateMatrix
 
 local BodyCombat = {}
 
@@ -19,6 +20,8 @@ local FX_TYPE_PLAYER_HIT = Protocol.FX_EVENT_TYPE.PLAYER_HIT
 local build_fx_event = Protocol.build_fx_event
 local swept_blades_circle_earliest_hit = Geometry.swept_blades_circle_earliest_hit
 local segment_occluded_2d = SpatialTopology.segment_occluded_2d
+local can_attack_others = StateMatrix.can_attack_others
+local can_take_damage = StateMatrix.can_take_damage
 
 function BodyCombat.new_state()
   return {
@@ -91,12 +94,14 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     local reachB = sB.rOut + bodyRadiusA + GEO_EPS
     local inReachA = distSq <= reachA * reachA
     local inReachB = distSq <= reachB * reachB
+    local canHitB = inReachA and (now == nil or (can_attack_others(pA, now) and can_take_damage(pB, now)))
+    local canHitA = inReachB and (now == nil or (can_attack_others(pB, now) and can_take_damage(pA, now)))
 
-    if (inReachA or inReachB) and not segment_occluded_2d(ax, az, bx, bz, yPlane) then
+    if (canHitB or canHitA) and not segment_occluded_2d(ax, az, bx, bz, yPlane) then
       local idA = sA.userId
       local idB = sB.userId
 
-      if inReachA then
+      if canHitB then
         local byDef = hitGuards[idB]
         local lastHit = byDef and byDef[idA]
         if lastHit == nil or nowPlusEps >= (lastHit + guardDuration) then
@@ -122,7 +127,7 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
         end
       end
 
-      if inReachB then
+      if canHitA then
         local byDef = hitGuards[idA]
         local lastHit = byDef and byDef[idB]
         if lastHit == nil or nowPlusEps >= (lastHit + guardDuration) then
