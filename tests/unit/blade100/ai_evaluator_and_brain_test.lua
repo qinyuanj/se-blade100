@@ -700,4 +700,93 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     assert.is_near(0.0, out.moveX, 1e-9)
     assert.is_near(0.0, out.moveZ, 1e-9)
   end)
+
+  it("LOD1 个体支持跨层高台与跨断隙浮岛上的冰块及残血猎物感知 (#108)", function()
+    local now = 90.0
+    -- 1) LOD1 跨断隙浮岛冰块感知：位于西南中心岛 (-54, 3.6, 54) 的持传送符 elite，感知南侧孤岛 (-54, 3.6, 67.5) 稀有冰块
+    local eliteBot = make_player({
+      userId = "__bot_lod1_ice",
+      heldItem = Config.HELD_ITEM.TELEPORT,
+    })
+    local eliteSnap = make_snap(eliteBot, -54.0, 54.0, 3.6)
+    local worldIce = make_world({
+      snaps = { eliteSnap },
+      iceBlocks = {
+        { id = 91, kind = Config.ICE_KIND.RARE, x = -54.0, y = 3.6, z = 67.5, hp = 90, maxHp = 90 },
+      },
+    })
+    local stIce = ArenaBotBrain.create_state("__bot_lod1_ice", "elite", "farmer", Rng.new(401))
+    local outIce = ArenaBotBrain.decide(eliteSnap, stIce, worldIce, now, 1, Rng.new(401))
+    assert.are.equal(INTENT.FARM_ICE, outIce.intent)
+    assert.are.equal("gap_wide", stIce.perceptionBuf.bestIceHopKind)
+
+    -- 2) LOD1 跨层高台残血猎物感知：位于 L0 (0, 0, -32) 的优势 brawler，感知 L1 北甲板 (0, 3.6, -23) 0 刀残血猎物
+    local hunterBot = make_player({
+      userId = "__bot_lod1_hunt",
+      runStats = { lv = 6, cnt = 3 },
+      health = 100,
+    })
+    local prey = make_player({
+      userId = "p_lod1_prey",
+      health = 18,
+      blades = { 0, 0, 0 },
+    })
+    local hunterSnap = make_snap(hunterBot, 0.0, -32.0, 0.0)
+    local preySnap = make_snap(prey, 0.0, -23.0, 3.6)
+    local worldHunt = make_world({
+      snaps = { hunterSnap, preySnap },
+    })
+    local stHunt = ArenaBotBrain.create_state("__bot_lod1_hunt", "elite", "brawler", Rng.new(402))
+    local outHunt = ArenaBotBrain.decide(hunterSnap, stHunt, worldHunt, now, 1, Rng.new(402))
+    assert.are.equal(INTENT.ENGAGE, outHunt.intent)
+    assert.is_not_nil(stHunt.perceptionBuf.bestTarget)
+    assert.are.equal("climb", stHunt.perceptionBuf.bestTarget.hopKind)
+  end)
+
+  it("ADR-0002：同层跨 platformId 接缝近敌在保护期威胁降权 0.12，在无敌期威胁升权并封顶 advRatio (#108)", function()
+    local now = 100.0
+    -- 自身位于 plat_main_l1 东坡口内侧 (25.2, 3.6, 0.0)，近敌位于东宽坡顶端 (26.4, 3.45, 0.0) 属不同 platformId 但同层刀阵可触及
+    local selfBot = make_player({
+      userId = "__bot_seam",
+      runStats = { lv = 3, cnt = 1 },
+      health = 85,
+    })
+    local selfSnap = make_snap(selfBot, 25.5, 0.0, 3.6)
+    local seamEnemy = make_player({
+      userId = "p_seam_enemy",
+      runStats = { lv = 4, cnt = 2 },
+      health = 100,
+      protectedEnd = now + 4.0,
+    })
+    local seamSnap = make_snap(seamEnemy, 27.5, 0.0, 2.6)
+    local world = make_world({
+      snaps = { selfSnap, seamSnap },
+      iceBlocks = {
+        { id = 92, kind = Config.ICE_KIND.NORMAL, x = 22.0, y = 3.6, z = 0.0, hp = 30, maxHp = 30 },
+      },
+    })
+
+    -- 1) 接缝近敌处于保护期：threatScore 乘 0.12 降权，AI 不误触发 Flee，安心破冰
+    local stProt = ArenaBotBrain.create_state("__bot_seam", "standard", "farmer", Rng.new(403))
+    local outProt = ArenaBotBrain.decide(selfSnap, stProt, world, now, 0, Rng.new(403))
+    local protScore = stProt.perceptionBuf.primaryThreat and stProt.perceptionBuf.primaryThreat.threatScore or 0.0
+    assert.are.equal(INTENT.FARM_ICE, outProt.intent)
+
+    -- 2) 同一接缝近敌切换为常态（非保护、非无敌）：校验保护期 threatScore 精确为常态的 0.12 倍
+    seamEnemy.protectedEnd = 0.0
+    seamEnemy.invulnerableEnd = 0.0
+    local stNorm = ArenaBotBrain.create_state("__bot_seam", "standard", "farmer", Rng.new(403))
+    ArenaBotBrain.decide(selfSnap, stNorm, make_world({ snaps = { selfSnap, seamSnap } }), now, 0, Rng.new(403))
+    local normScore = stNorm.perceptionBuf.primaryThreat.threatScore
+    assert.is_near(normScore * 0.12, protScore, 1e-4)
+
+    -- 3) 同一接缝近敌切换为无敌（有刀）：threatScore 乘 2.0 升权，advRatio 封顶 <= 0.25，立即触发 Flee
+    seamEnemy.invulnerableEnd = now + 5.0
+    local stInv = ArenaBotBrain.create_state("__bot_seam", "standard", "farmer", Rng.new(403))
+    local outInv = ArenaBotBrain.decide(selfSnap, stInv, make_world({ snaps = { selfSnap, seamSnap } }), now, 0, Rng.new(403))
+    local invThreat = stInv.perceptionBuf.primaryThreat
+    assert.is_near(normScore * 2.0, invThreat.threatScore, 1e-4)
+    assert.is_true(invThreat.advRatio <= 0.25 + 1e-6)
+    assert.are.equal(INTENT.FLEE, outInv.intent)
+  end)
 end)

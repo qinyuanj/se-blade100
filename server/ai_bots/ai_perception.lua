@@ -28,9 +28,6 @@ local BASE_BLADE_DUR = Config.BASE_BLADE_DUR
 local BASE_BLADE_SPEED_DEG = Config.BASE_BLADE_SPEED_DEG
 local MAX_LEVEL = Config.MAX_LEVEL
 local MAX_BLADE_COUNT = Config.MAX_BLADE_COUNT
-local FLASH_RANGE_SQ = Config.FLASHBANG_RADIUS * Config.FLASHBANG_RADIUS
-local SNOW_RANGE_SQ = Config.SNOWBALL_RADIUS * Config.SNOWBALL_RADIUS
-local MAX_ITEM_RANGE_SQ = math.max(FLASH_RANGE_SQ, SNOW_RANGE_SQ)
 local SPEED_SPAN_INV = 1.0 / math.max(1.0, Config.MAX_BLADE_SPEED_DEG - BASE_BLADE_SPEED_DEG)
 local LENGTH_SPAN_INV = 1.0 / math.max(0.1, Config.MAX_BLADE_LENGTH - BASE_BLADE_LENGTH)
 local TIERS = AiConfig.TIERS
@@ -64,10 +61,7 @@ local HALF_EXTENT = Config.ARENA_HALF_EXTENT
 local CELL_SIZE = Config.GRID_CELL_SIZE
 local nextPlayerMetaId = 0
 
-local gridQueryBuf = {}
 local crossIceBuf = {}
-local crossEnemySnapBuf = {}
-local crossEnemyPlatBuf = {}
 
 local pwrCacheGen = 0
 local pwrCacheNow = -99999.0
@@ -478,98 +472,6 @@ local function update_enemy_velocity(aiState, enemyUid, ex, ez, now, canPredict)
     cache[enemyUid] = slot
   end
   return vx, vz
-end
-
-local function insert_threat_sorted(
-  outBuf, maxK, threatScore, enemySnap, enemyPlayer,
-  ex, ey, ez, vx, vz, dist, distSq, ePower, advRatio,
-  aliveBlades, invulnerable, protected, stunned, slowed
-)
-  local count = outBuf.threatCount
-  local threats = outBuf.threats
-  local insertPos = nil
-
-  if count < maxK then
-    count = count + 1
-    outBuf.threatCount = count
-    insertPos = count
-  elseif threatScore > threats[maxK].threatScore then
-    insertPos = maxK
-  else
-    return nil
-  end
-
-  while insertPos > 1 and threatScore > threats[insertPos - 1].threatScore do
-    local tmp = threats[insertPos]
-    threats[insertPos] = threats[insertPos - 1]
-    threats[insertPos - 1] = tmp
-    insertPos = insertPos - 1
-  end
-
-  local slot = threats[insertPos]
-  local eStats = enemyPlayer.stats
-  local bRad = enemySnap.bodyRadius or (eStats and eStats.bodyRadius) or BASE_BODY_RADIUS
-  slot.userId = enemySnap.userId
-  slot.player = enemyPlayer
-  slot.x = ex
-  slot.y = ey
-  slot.z = ez
-  slot.vx = vx
-  slot.vz = vz
-  slot.dist = dist
-  slot.horizDist = dist
-  slot.distSq = distSq
-  slot.bodyRadius = bRad
-  slot.rOut = enemySnap.rOut or (bRad + ((eStats and eStats.bladeLength) or BASE_BLADE_LENGTH))
-  slot.power = ePower
-  slot.advRatio = advRatio
-  slot.aliveBlades = aliveBlades
-  slot.hp = enemyPlayer.health or 0.0
-  slot.maxHp = (eStats and eStats.maxHealth) or BASE_MAX_HEALTH
-  slot.walkSpeed = (eStats and eStats.walkSpeed) or BASE_WALK_SPEED
-  slot.invulnerable = invulnerable
-  slot.protected = protected
-  slot.stunned = stunned
-  slot.slowed = slowed
-  slot.threatScore = threatScore
-  return slot
-end
-
-local function eval_reward_priority(bot, rewardKind, rewardId, selfHpRatio)
-  if not rewardId or rewardId == "" then
-    return 1.0
-  end
-  local stats = bot and bot.stats
-  if rewardKind == "held" then
-    local hasHeld = bot and bot.heldItem ~= nil and bot.heldItem ~= ""
-    if not hasHeld then
-      if rewardId == HELD_ITEM.FLASHBANG or rewardId == HELD_ITEM.SNOWBALL then
-        return 1.40
-      end
-      return 1.30
-    end
-    return 0.92
-  end
-  if rewardId == "blade_level" then
-    if stats and (stats.bladeLevel or 1) >= Config.MAX_LEVEL then
-      return (selfHpRatio < 0.75) and 0.90 or 0.65
-    end
-    return 1.35
-  elseif rewardId == "blade_count" then
-    if stats and (stats.bladeCount or 3) >= Config.MAX_BLADE_COUNT then
-      return (selfHpRatio < 0.75) and 0.90 or 0.65
-    end
-    return 1.30
-  elseif rewardId == "shield" then
-    return (selfHpRatio < 0.65) and 1.45 or 1.25
-  elseif rewardId == "heal_all" then
-    return (selfHpRatio < 0.60) and 1.50 or 0.85
-  elseif rewardId == "blade_speed" or rewardId == "blade_length" then
-    return 1.15
-  elseif rewardId == "walk_speed" or rewardId == "max_health" then
-    return 1.08
-  end
-  return 1.0
 end
 
 local percSSReady = false
@@ -1313,7 +1215,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     local maxErrMul = 1.0 + errRange
     local hasErr = (errRange > 0.0)
     local crossEnemyCount = 0
-    local canHuntCross = (lod == 0) and (selfAliveBlades > 0)
+    local canHuntCross = (lod <= 1) and (selfAliveBlades > 0)
     local tCount = 0
     local minTopScore = 0.0
     local flashCnt = 0
@@ -1448,7 +1350,13 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                         end
                         ePower = ePower * em
                       end
-                      local tScore = (ePower + 15.0) * (num32InvSelf / (sqrt(d2) + 4.0))
+                      local statusMul = 1.0
+                      if stCode == 1 then
+                        statusMul = 0.12
+                      elseif stCode == 2 then
+                        statusMul = selfInvulnerable and 0.12 or ((sAlive[idx] > 0) and 2.0 or 1.25)
+                      end
+                      local tScore = statusMul * (ePower + 15.0) * (num32InvSelf / (sqrt(d2) + 4.0))
                       if tCount < maxK or tScore > minTopScore then
                         local pos = (tCount < maxK) and (tCount + 1) or maxK
                         if tCount < maxK then tCount = pos end
@@ -1495,7 +1403,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
       local stCode = sSt[idx]
       local eInv, eProt = (stCode == 2), (stCode == 1)
       local advRatio = selfPower / (ePower + 10.0)
-      if isSame and eInv and (not selfInvulnerable) then
+      if eInv and (not selfInvulnerable) then
         local capAdv = (eAliveB > 0) and 0.25 or 0.55
         if advRatio > capAdv then advRatio = capAdv end
       end
@@ -1693,6 +1601,13 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
           tier, arch, walkSpeed, activeCounts, blacklist, now, climbExtra
         )
       end
+    elseif lod == 1 then
+      scan_ice_ring(
+        outBuf, iceGrid, cx, cz, 1,
+        sx, sy, sz, selfPlat,
+        false, true, selfPower, bot, selfHpRatio,
+        tier, arch, walkSpeed, activeCounts, blacklist, now, climbExtra
+      )
     else
       local found = scan_ice_ring(
         outBuf, iceGrid, cx, cz, 0,

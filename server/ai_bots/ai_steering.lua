@@ -154,6 +154,8 @@ local function ensure_roam_waypoint(aiState, sx, sy, sz, tier, now, rng)
   return aiState.roamX, aiState.roamY or 0.0, aiState.roamZ
 end
 
+AiSteering.ensure_roam_waypoint = ensure_roam_waypoint
+
 local function find_nearest_ramp_entry(sx, sz)
   local entries = AiConfig.RAMP_ENTRIES
   local first = entries[1]
@@ -648,6 +650,26 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
     end
     local nx, nz, normOk = normalize_xz(desX, desZ)
     if normOk then
+      if (not dropExempt) and sy >= (SpatialTopology.L1_Y - 0.5) then
+        local probeDist = 6.2
+        local px = sx + nx * probeDist
+        local pz = sz + nz * probeDist
+        if not SpatialTopology.is_point_supported(px, sy, pz, rBody + 0.45)
+          and SpatialTopology.sample_ramp_y(px, sy, pz, 0.45) == nil
+        then
+          local cx, cz = SpatialTopology.clamp_to_floor_support(sx, sy, sz, rBody + 1.1)
+          local cdx, cdz = cx - sx, cz - sz
+          if (cdx * cdx + cdz * cdz) > 0.25 then
+            local cnx, cnz, cok = normalize_xz(cdx, cdz)
+            if cok then
+              move.moveX, move.moveZ = cnx, cnz
+              return move
+            end
+          end
+          move.moveX, move.moveZ, move.stop = 0.0, 0.0, true
+          return move
+        end
+      end
       move.moveX, move.moveZ = nx, nz
     else
       move.moveX, move.moveZ = 1.0, 0.0

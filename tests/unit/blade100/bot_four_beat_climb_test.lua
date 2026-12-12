@@ -783,4 +783,71 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_true(finishedInFlightTopOut, "in-flight LOD2 climber must smoothly finish topOut and reset climb gate without stalling")
     assert.is_false(inFlightChar.controller.climbEnabled)
   end)
+
+  it("攀爬门控开启前须校验当前朝向对准墙面内法线；远距赴墙走 AiSteering 避障且不触发未上墙误熔断 (#108)", function()
+    local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
+    local AiConfig = require("server.ai_bots.ai_config")
+    local Rng = require("server.core.api").Rng
+
+    -- 1) 距起爬线 <= 1.4m 但朝向横向/背向（未对准内法线 +Z）时，首帧先转向内法线且 climbEnabled == false，对准帧才开启门控
+    local rng = Rng.new(11091)
+    local st = ArenaBotBrain.create_state("__bot_align_climb", "elite", "farmer", rng)
+    local portal = SpatialTopology.CLIMB_PORTALS[1] -- climb_main_n, normalZ = +1.0, outerCoord = -29.0
+    st.climbPhase = AiConfig.CLIMB_PHASE.APPROACH
+    st.climbSlot = portal.slotIndex
+    st.climbPortal = portal
+    st.climbGateOpen = false
+    st.laneBias = 0.0
+
+    local dummyBot = {
+      userId = "__bot_align_climb",
+      state = Config.PLAYER_STATE.ALIVE,
+      stats = Stats.compute(Stats.copy_stats(nil), Stats.copy_stats(nil), false),
+      health = 100,
+      blades = { 10, 10 },
+      lastMoveX = 1.0,
+      lastMoveZ = 0.0,
+    }
+    local snap = { userId = dummyBot.userId, player = dummyBot, x = 0.0, y = 0.0, z = -29.8, bodyRadius = 0.6 }
+
+    local dMisaligned = ArenaBotBrain.decide(snap, st, nil, 10.0)
+    assert.is_false(dMisaligned.climbEnabled, "must keep climb gate closed while facing perpendicular to wall normal")
+    assert.is_true(dMisaligned.moveZ > 0.85, "must steer toward wall inward normal (+Z) to align facing")
+
+    local dAligned = ArenaBotBrain.decide(snap, st, nil, 10.0 + Config.FIXED_DT)
+    assert.is_true(dAligned.climbEnabled, "must open climb gate once facing aligns with wall inward normal")
+
+    -- 2) 远距（15m 外）赴墙途中：走 AiSteering 避开正前方冰块障碍（不提前进入裸直线 APPROACH），且 > 2.0s 赶路绝不触发攀爬拉黑熔断
+    local host = FakeHost.new({ start_time = 0.0, seed = 11092 })
+    local rt = Runtime.new(host, { aiEnabled = true })
+    rt:set_ai_target_population(0)
+    rt:on_player_join("obs", "Observer")
+    host:set_player_position("obs", 20.0, 0.0, -35.0)
+    rt:get_player("obs").protectedEnd = 999.0
+
+    spawn_high_value_drop(rt, host, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
+    local farClimber = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -45.5 })
+    farClimber.protectedEnd = 0.0
+    -- 在直线路径 (0, -38.5) 放置不可破坏冰块障碍，迫使远距赴墙绕行
+    local roadIce = rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 0.0, 0.0, -38.5, host.rand)
+    roadIce.hp = 999999
+    roadIce.maxHp = 999999
+
+    local fcState = rt.botManager.bots[farClimber.userId].aiState
+    local maxAbsXDuringFarApproach = 0.0
+    step_sim_ticks(host, rt, 220, function()
+      local fx, fy, fz = host.get_player_position(farClimber.userId)
+      local distToOuter = -29.0 - fz
+      if distToOuter > 3.5 and fy < 0.1 then
+        assert.are.equal(AiConfig.CLIMB_PHASE.IDLE, fcState.climbPhase, "far approach (> 3.5m) must use AiSteering instead of raw APPROACH takeover")
+        if math.abs(fx) > maxAbsXDuringFarApproach then
+          maxAbsXDuringFarApproach = math.abs(fx)
+        end
+      end
+      assert.are.equal(0.0, fcState.climbBlacklistUntil[1] or 0.0, "far flat-ground travel must never trigger climb meltdown blacklist")
+    end)
+    local _, endY = host.get_player_position(farClimber.userId)
+    assert.is_true(maxAbsXDuringFarApproach >= 1.2, "expected AiSteering to steer around ice obstacle during far approach")
+    assert.is_near(SpatialTopology.L1_Y, endY, 2e-2)
+  end)
 end)

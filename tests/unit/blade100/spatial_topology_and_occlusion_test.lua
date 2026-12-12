@@ -708,13 +708,23 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
       -43.5, 3.6, 54.0, -54.0, 3.6, 54.0,
       zeroActive, zeroBlack, 10.0, 6.0, 2, 18.0, 0.0, false, false
     )))
-    -- 二层西跳板无传送符时前往二层王座：走保底下撤跳落口而非 8m 宽断隙
-    local kPadNoTp, pPadNoTp = SpatialTopology.query_cross_layer_next_hop(
+    -- 二层西跳板为 8m 宽断隙孤立跳板（全图严格 16 处跳落口，无私增第 17 处跳落口），无传送符时跨隙不可达
+    assert.are.equal(16, SpatialTopology.DROP_PORTAL_COUNT)
+    assert.is_false(SpatialTopology.is_platform_reachable("plat_l2_west_pad", "plat_l2_throne", true, false))
+    assert.is_false(SpatialTopology.is_platform_reachable("plat_l2_west_pad", "plat_main_l1", true, false))
+    assert.is_nil((SpatialTopology.query_cross_layer_next_hop(
       -18.5, 7.2, 0.0, 0.0, 7.2, 0.0,
       zeroActive, zeroBlack, 10.0, 6.0, 2, 18.0, 0.0, true, false
+    )))
+
+    -- plat_main_l1 濒死跨层脱战门户检索：支持择近翻上二层攀爬墙（climb_l2_n / climb_l2_s / climb_l2_west）
+    local escKindL1, escPortalL1 = SpatialTopology.find_nearest_escape_portal(
+      0.0, 3.6, -11.5,
+      0.0, -20.0,
+      32.0, zeroActive, zeroBlack, 10.0, 2
     )
-    assert.are.equal("drop", kPadNoTp)
-    assert.are.equal("drop_l2_west_to_l1", pPadNoTp.id)
+    assert.are.equal("climb", escKindL1)
+    assert.are.equal("climb_l2_n", escPortalL1.id)
 
     -- 2) standard（allowNarrowGap=true, allowWideGap=false）：可达中心岛，不可达西北孤岛与南侧孤岛
     assert.is_true(SpatialTopology.is_platform_reachable("plat_l0", "plat_sw_center", true, false))

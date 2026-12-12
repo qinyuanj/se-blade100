@@ -482,4 +482,40 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     end)
     assert.is_true(droppedCleanly, "active drop portal window must exempt edge repulsion so bot drops cleanly")
   end)
+
+  it("plat_main_l1 一层高台濒死残血个体面对外缘强敌追击时择近翻上二层攀爬墙跨层脱战", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 11119 })
+    local rt = Runtime.new(host, { aiEnabled = true })
+    rt:set_ai_target_population(0)
+    setup_observer(rt, host, 15.0, 0.0, -35.0)
+
+    local runner = rt:spawn_bot({
+      tier = "elite",
+      archetype = "farmer",
+      x = 0.0,
+      y = SpatialTopology.L1_Y,
+      z = -11.4,
+    })
+    runner.protectedEnd = 0.0
+    runner.health = math.max(1, math.floor(runner.stats.maxHealth * 0.22))
+    for i = 1, #runner.blades do
+      runner.blades[i] = 0
+    end
+
+    -- 强敌位于一层北甲板外侧 (0, 3.6, -21)，阻断北跳落口，距二层北攀爬墙 climb_l2_n 仅约 1.6m
+    rt:on_player_join("l1_chaser", "Chaser")
+    host:set_player_position("l1_chaser", 0.0, SpatialTopology.L1_Y, -21.0)
+    local chaser = rt:get_player("l1_chaser")
+    make_red_juggernaut(chaser, host.now())
+
+    local escapedToL2 = false
+    step_sim_ticks(host, rt, 180, function()
+      local _, ry, _ = host.get_player_position(runner.userId)
+      if ry and ry >= SpatialTopology.L2_Y - 0.12 then
+        escapedToL2 = true
+        return true
+      end
+    end)
+    assert.is_true(escapedToL2, "expected low-HP runner on plat_main_l1 to escape upward onto L2 via climb_l2_n")
+  end)
 end)

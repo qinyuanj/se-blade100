@@ -2,7 +2,9 @@ local KernelApi = require("common.kernel.api")
 local Config = KernelApi.Config
 local SpatialTopology = KernelApi.SpatialTopology
 local AiConfig = require("server.ai_bots.ai_config")
-local StateMatrix = require("server.core.api").StateMatrix
+local CoreApi = require("server.core.api")
+local StateMatrix = CoreApi.StateMatrix
+local SpatialGrid = CoreApi.SpatialGrid
 local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
 
 local BotManager = {}
@@ -17,6 +19,11 @@ local TIME_EPS = 1e-9
 local ALIVE_STATE = Config.PLAYER_STATE.ALIVE
 local CLIMB_IDLE = AiConfig.CLIMB_PHASE.IDLE
 local GAP_IDLE = AiConfig.GAP_PHASE.IDLE
+local GAP_APPROACH = AiConfig.GAP_PHASE.APPROACH
+local INTENT_FLEE = AiConfig.INTENT.FLEE
+local GRID_SIZE = Config.GRID_SIZE
+local MAX_GRID_IDX = GRID_SIZE - 1
+local MAX_HEIGHT_DIFF = Config.MAX_HEIGHT_DIFF
 local LOD1_STRIDE = AiConfig.LOD.LOD1_STRIDE
 local LOD2_STRIDE = AiConfig.LOD.LOD2_STRIDE
 local globalAiTickToken = 0
@@ -285,19 +292,100 @@ function BotManager:_refresh_lod(snapByUid)
 end
 
 local function is_continuation_managed(aiState, now)
-  return (aiState.climbPhase or 0) ~= AiConfig.CLIMB_PHASE.IDLE
+  return (aiState.climbPhase or 0) ~= CLIMB_IDLE
     or (aiState.climbBackoffUntil or 0.0) > now
-    or (aiState.gapPhase or 0) ~= AiConfig.GAP_PHASE.IDLE
+    or (aiState.gapPhase or 0) ~= GAP_IDLE
+end
+
+local function should_emergency_abort_continuation(uid, player, botSnap, aiState, playerGrid, nowEps)
+  local cPhase = aiState.climbPhase or CLIMB_IDLE
+  local gPhase = aiState.gapPhase or GAP_IDLE
+  if cPhase == CLIMB_IDLE and gPhase ~= GAP_APPROACH then
+    return false
+  end
+  if (player.invulnerableEnd or 0.0) > nowEps or (player.protectedEnd or 0.0) > nowEps then
+    return false
+  end
+  local stats = player.stats
+  local maxHp = (stats and stats.maxHealth) or Config.BASE_MAX_HEALTH
+  local hpRatio = (maxHp > 0.0) and ((player.health or 0.0) / maxHp) or 1.0
+  local bCount = (stats and stats.bladeCount) or Config.BASE_BLADE_COUNT
+  local blades = player.blades
+  local hasBlade = false
+  if blades then
+    for k = 1, bCount do
+      if (blades[k] or 0.0) > 0.0 then
+        hasBlade = true
+        break
+      end
+    end
+  end
+  if hpRatio > 0.38 and hasBlade then
+    return false
+  end
+  if not playerGrid or not playerGrid.cells or not playerGrid.lens then
+    return false
+  end
+
+  local sx, sy, sz = botSnap.x, botSnap.y or 0.0, botSnap.z
+  local cx, cz = SpatialGrid.cell_coords(sx, sz)
+  local pCells, pLens = playerGrid.cells, playerGrid.lens
+  local bestD2 = 324.0
+  local tx, tz = nil, nil
+  for dxCell = -1, 1 do
+    local gx = cx + dxCell
+    if gx >= 0 and gx <= MAX_GRID_IDX then
+      local rowBase = gx * GRID_SIZE
+      for dzCell = -1, 1 do
+        local gz = cz + dzCell
+        if gz >= 0 and gz <= MAX_GRID_IDX then
+          local key = rowBase + gz
+          local bLen = pLens[key] or 0
+          if bLen > 0 then
+            local bucket = pCells[key]
+            for j = 1, bLen do
+              local es = bucket[j]
+              if es and es.userId ~= uid then
+                local ep = es.player
+                if ep and ep.state == ALIVE_STATE and (ep.protectedEnd or 0.0) <= nowEps then
+                  local dy = (es.y or 0.0) - sy
+                  if dy <= MAX_HEIGHT_DIFF and dy >= -MAX_HEIGHT_DIFF then
+                    local edx = es.x - sx
+                    local edz = es.z - sz
+                    local d2 = edx * edx + edz * edz
+                    if d2 < bestD2 then
+                      bestD2 = d2
+                      tx, tz = es.x, es.z
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if tx == nil then
+    return false
+  end
+  if gPhase == GAP_APPROACH then
+    return true
+  end
+  local p = aiState.climbPortal
+  if not p then
+    return false
+  end
+  local threatInClimbDir = (tx - sx) * p.normalX + (tz - sz) * p.normalZ
+  if aiState.currentIntent == INTENT_FLEE then
+    return threatInClimbDir > 0.35
+  end
+  return (threatInClimbDir > -1.0) or (hpRatio <= 0.30) or (not hasBlade)
 end
 
 local function stop_entry_movement(ports, uid, entry)
   local st = entry.aiState
-  if st and (
-    (st.climbPhase or 0) ~= AiConfig.CLIMB_PHASE.IDLE
-    or (st.climbBackoffUntil or 0.0) > 0.0
-    or (st.gapPhase or 0) ~= AiConfig.GAP_PHASE.IDLE
-    or st.committedRampPortal ~= nil
-  ) then
+  if st and (is_continuation_managed(st, 0.0) or st.committedRampPortal ~= nil) then
     ArenaBotBrain.decide(nil, st, nil, 0.0)
   end
   if entry.lastMoving then
@@ -368,15 +456,6 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
   end
 end
 
-local function get_think_stride(tierId, lodLevel)
-  if lodLevel == 0 then
-    return AiConfig.get_tier(tierId).lod0Stride
-  elseif lodLevel == 1 then
-    return AiConfig.LOD.LOD1_STRIDE
-  end
-  return AiConfig.LOD.LOD2_STRIDE
-end
-
 function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, iceGrid, worldDrops, leaderInfo, dropGrid)
   self.lastTickThinkCount = 0
   local botCount = #self.botList
@@ -395,28 +474,27 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     activeClimbers[i] = 0
   end
 
-  -- 阶段 A：不占 16/tick 思考配额的每帧轻量攀爬/跨断隙续推与活跃槽位统计（含 LOD2 在途收口及眩晕/阵亡即时复位）
+  -- 阶段 A：不占 16/tick 思考配额的每帧轻量攀爬/跨断隙续推与活跃槽位统计（含 LOD2 在途收口、濒死遇同层威胁紧急中止及眩晕/阵亡即时复位）
   local botEntries = self.botEntries
   local ports = self.ports
   local nowEps = now + TIME_EPS
   for i = 1, botCount do
     local entry = botEntries[i]
     local aiState = entry.aiState
-    if (aiState.climbPhase or 0) ~= CLIMB_IDLE
-      or (aiState.gapPhase or 0) ~= GAP_IDLE
-      or (aiState.climbBackoffUntil or 0.0) > now
-    then
+    if is_continuation_managed(aiState, now) then
       local uid = entry.userId
       local botSnap = snapByUid and snapByUid[uid]
       local player = botSnap and botSnap.player
       if player and player.state == ALIVE_STATE then
         if (player.stunEnd or 0.0) > nowEps then
           stop_entry_movement(ports, uid, entry)
+        elseif should_emergency_abort_continuation(uid, player, botSnap, aiState, playerGrid, nowEps) then
+          ArenaBotBrain.decide(nil, aiState, nil, now)
+          sync_entry_climb_gate(ports, uid, entry, false)
         else
           local cont = ArenaBotBrain.decide(botSnap, aiState, nil, now)
           if cont then
             self:_apply_decision(uid, player, botSnap, entry, cont, now, playerGrid)
-            entry._climbContinuedTick = tickCount
           end
           local slot = aiState.climbSlot or 0
           if (aiState.climbPhase or 0) ~= CLIMB_IDLE and slot >= 1 and slot <= slotCount then
@@ -456,17 +534,15 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     if player and player.state == ALIVE_STATE then
       if (player.stunEnd or 0.0) > nowEps then
         stop_entry_movement(ports, uid, entry)
-      else
+      elseif not is_continuation_managed(entry.aiState, now) then
         local lod = entry.lodLevel
-        if not (lod >= 2 and entry._climbContinuedTick == tickCount) then
-          local stride = (lod == 0 and entry.lod0Stride) or (lod == 1 and LOD1_STRIDE or LOD2_STRIDE)
-          local lastTick = entry.lastThinkTick
-          if lastTick == nil or (tickCount - lastTick) >= stride then
-            entry.lastThinkTick = tickCount
-            thinksDone = thinksDone + 1
-            local decision = ArenaBotBrain.decide(botSnap, entry.aiState, worldView, now, lod, rng)
-            self:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
-          end
+        local stride = (lod == 0 and entry.lod0Stride) or (lod == 1 and LOD1_STRIDE or LOD2_STRIDE)
+        local lastTick = entry.lastThinkTick
+        if lastTick == nil or (tickCount - lastTick) >= stride then
+          entry.lastThinkTick = tickCount
+          thinksDone = thinksDone + 1
+          local decision = ArenaBotBrain.decide(botSnap, entry.aiState, worldView, now, lod, rng)
+          self:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
         end
       end
     else
