@@ -244,9 +244,9 @@ local FX_FORMATTERS = {
       if ev.mode == Config.RESPAWN_MODE.KEEP then
         return "保级复活：已保留局内成长并恢复满血满刀！", 1.8, false, nil
       elseif ev.mode == Config.RESPAWN_MODE.COIN then
-        return "乐园币复活：已重返战场（5秒无敌）！", 1.8, false, nil
+        return "乐园币复活：已重返战场（5秒保护）！", 1.8, false, nil
       end
-      return "免费复活：已重返战场（5秒无敌）！", 1.8, false, nil
+      return "免费复活：已重返战场（5秒保护）！", 1.8, false, nil
     end
   end,
   perm_item_purchased = function(ev, localId)

@@ -1020,8 +1020,10 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     rt:on_player_join("real_1", "Hero")
     local pReal = rt:get_player("real_1")
     pReal.invulnerableEnd = 0.0
+    pReal.protectedEnd = 0.0
     rt:on_gm_command("real_1", { action = "max_all_stats" }, true)
     pReal.invulnerableEnd = 0.0
+    pReal.protectedEnd = 0.0
 
     local store = LeaderboardStore.new(host)
     local dummyPlayer = { userId = "__gm_dummy_99", name = "Dummy99", isDummy = true, killCount = 5, respawnCount = 0 }

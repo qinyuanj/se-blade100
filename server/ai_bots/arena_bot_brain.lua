@@ -87,8 +87,8 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
   local fleeScore = scores[INTENT.FLEE] or 0.0
   local emergencyFlee = (fleeScore >= 0.75)
     or ((perception.selfAliveBlades or 0) == 0 and fleeScore > 0.0)
-  local invulnerableLocked = perception.invulnerableLocked == true
-  local invulnerableForceBreak = invulnerableLocked
+  local protectedLocked = perception.protectedLocked == true
+  local protectedForceBreak = protectedLocked
     and (curIntent == INTENT.ENGAGE or curIntent == INTENT.HUNT_LEADER)
   local holdExpired = (tNow - (aiState.intentStartTime or 0.0)) >= AiConfig.INTENT_MIN_HOLD_SEC
 
@@ -97,7 +97,7 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
   for i = 1, #INTENT_ORDER do
     local intent = INTENT_ORDER[i]
     local s = scores[intent] or 0.0
-    if intent == curIntent and s > 0.0 and not emergencyFlee and not invulnerableForceBreak then
+    if intent == curIntent and s > 0.0 and not emergencyFlee and not protectedForceBreak then
       s = s + AiConfig.HYSTERESIS_BONUS
     end
     if s > bestScore then
@@ -108,7 +108,7 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
 
   local curRawScore = scores[curIntent] or 0.0
   if bestIntent ~= curIntent then
-    if emergencyFlee or invulnerableForceBreak or curRawScore <= 0.0 or holdExpired then
+    if emergencyFlee or protectedForceBreak or curRawScore <= 0.0 or holdExpired then
       aiState.currentIntent = bestIntent
       aiState.intentStartTime = tNow
       aiState.pendingIntent = nil

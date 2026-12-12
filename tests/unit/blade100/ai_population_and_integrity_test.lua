@@ -48,8 +48,11 @@ local function force_kill(rt, host, killer, victim)
 
   local kx, ky, kz = host.get_player_position(killer.userId)
   local prevKillerInvul = killer.invulnerableEnd
+  local prevKillerProt = killer.protectedEnd
   killer.invulnerableEnd = 0.0
+  killer.protectedEnd = 0.0
   victim.invulnerableEnd = 0.0
+  victim.protectedEnd = 0.0
   if Stats.count_alive_blades(killer) == 0 then
     Stats.refill_blades(killer)
   end
@@ -71,6 +74,7 @@ local function force_kill(rt, host, killer, victim)
   assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
 
   killer.invulnerableEnd = prevKillerInvul
+  killer.protectedEnd = prevKillerProt
   if kx ~= nil then
     host:set_player_position(killer.userId, kx, ky or Config.SPAWN_DEFAULT_Y, kz)
   end
@@ -279,7 +283,9 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
 
     local realPlayer = rt:get_player("real_1")
     realPlayer.invulnerableEnd = 0.0
+    realPlayer.protectedEnd = 0.0
     bot.invulnerableEnd = 0.0
+    bot.protectedEnd = 0.0
     Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     bot.health = 1
     for i = 1, bot.stats.bladeCount do
@@ -522,5 +528,97 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
     for _, bot in ipairs(botsBefore) do
       assert.is_not_nil(rt:get_player(bot.userId))
     end
+  end)
+end)
+
+describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", function()
+  it("保护期 Bot 禁战转向发育；获得护盾无敌后对更强对手发动进攻传送并在落地 0.2s 保护期继续无敌进攻", function()
+    local host = FakeHost.new({ start_time = 10.0, seed = 6104 })
+    local rt = Runtime.new(host, { aiEnabled = true })
+    rt:set_ai_target_population(2)
+
+    rt:on_player_join("real_titan", "Titan")
+    local titan = rt:get_player("real_titan")
+    titan.protectedEnd = 0.0
+    titan.invulnerableEnd = 0.0
+    for _ = 1, 5 do
+      Stats.apply_upgrade(titan, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    end
+    for _ = 1, 3 do
+      Stats.apply_upgrade(titan, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    end
+    Stats.refill_blades(titan)
+
+    -- 刚出生的 Bot 自带 5s 保护
+    local bot = rt:spawn_bot({ tier = "elite", archetype = "brawler" })
+    assert.is_true((bot.protectedEnd or 0.0) > host.now() + 1.0)
+    assert.are.equal(0.0, bot.invulnerableEnd or 0.0)
+
+    -- 放在开阔走廊区域，令 Bot 与强敌相距 10.5m
+    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position("real_titan", 10.5, Config.SPAWN_DEFAULT_Y, -35.0)
+    step_ticks(host, rt, 6)
+
+    local botRec = rt.botManager.bots[bot.userId]
+    assert.is_not_nil(botRec)
+    assert.are_not.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
+
+    -- Bot 拾取护盾获得 10s 无敌（同步清保护）并装备传送符，重新摆好 10.5m 间距
+    Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.SHIELD, host.now())
+    assert.is_true((bot.invulnerableEnd or 0.0) > host.now() + 8.0)
+    assert.are.equal(0.0, bot.protectedEnd or 0.0)
+    bot.heldItem = Config.HELD_ITEM.TELEPORT
+    botRec.aiState.intentStartTime = 0.0
+    botRec.aiState.lastItemCastTime = -999.0
+    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position("real_titan", 10.5, Config.SPAWN_DEFAULT_Y, -35.0)
+
+    step_ticks(host, rt, 6)
+    -- Bot 应已切入 Engage 并消耗传送符向 +X 强敌拉近距离（且即使落地带有 0.2s 保护也保持 Engage）
+    assert.are.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
+    assert.are.equal("", bot.heldItem)
+    local bxAfterTp, _, _ = host.get_player_position(bot.userId)
+    assert.is_true(bxAfterTp > 5.0, "expected offensive teleport toward +X titan, got x=" .. tostring(bxAfterTp))
+    assert.is_true((bot.protectedEnd or 0.0) > host.now())
+
+    -- 在落地 0.2s 保护尚未结束时继续步进：仍保持无敌进攻，不被保护态打断
+    step_ticks(host, rt, 3)
+    assert.are.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
+  end)
+
+  it("Runtime 端到端：普通 Bot 遇开盾无敌玩家避让逃跑且不空放震撼弹，遇保护玩家不逃跑亦不空放震撼弹", function()
+    local host = FakeHost.new({ start_time = 20.0, seed = 6105 })
+    local rt = Runtime.new(host, { aiEnabled = true })
+    rt:set_ai_target_population(2)
+
+    rt:on_player_join("real_shield", "ShieldHero")
+    local hero = rt:get_player("real_shield")
+    local bot = rt:spawn_bot({ tier = "standard", archetype = "brawler" })
+    bot.protectedEnd = 0.0
+    bot.invulnerableEnd = 0.0
+    bot.heldItem = Config.HELD_ITEM.FLASHBANG
+
+    -- 1. 真人开盾无敌位于 +X 8m 处：Bot 触发 Flee、向 -X 远离且不浪费震撼弹
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.SHIELD, host.now())
+    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position("real_shield", 8.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    step_ticks(host, rt, 10)
+
+    local botRec = rt.botManager.bots[bot.userId]
+    assert.are.equal(AiConfig.INTENT.FLEE, botRec.aiState.currentIntent)
+    assert.are.equal(Config.HELD_ITEM.FLASHBANG, bot.heldItem)
+    local bxFlee, _, _ = host.get_player_position(bot.userId)
+    assert.is_true(bxFlee < -0.5, "expected bot to move away from +X invulnerable hero, got x=" .. tostring(bxFlee))
+
+    -- 2. 真人切换为纯保护态（无敌清零、保护 4s）：Bot 解除 Flee 且仍不对保护目标空放震撼弹
+    hero.invulnerableEnd = 0.0
+    hero.protectedEnd = host.now() + 4.0
+    botRec.aiState.intentStartTime = 0.0
+    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position("real_shield", 8.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    step_ticks(host, rt, 10)
+
+    assert.are_not.equal(AiConfig.INTENT.FLEE, botRec.aiState.currentIntent)
+    assert.are.equal(Config.HELD_ITEM.FLASHBANG, bot.heldItem)
   end)
 end)

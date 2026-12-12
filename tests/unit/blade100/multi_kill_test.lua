@@ -9,7 +9,9 @@ local function new_runtime(userIds)
   local runtime = Runtime.new(host)
   for _, userId in ipairs(userIds) do
     runtime:on_player_join(userId, userId)
-    runtime:get_player(userId).invulnerableEnd = 0.0
+    local joined = runtime:get_player(userId)
+    joined.invulnerableEnd = 0.0
+    joined.protectedEnd = 0.0
   end
   return host, runtime
 end
@@ -34,6 +36,7 @@ local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
 
   local killer = runtime:get_player(killerId)
   killer.invulnerableEnd = 0.0
+  killer.protectedEnd = 0.0
   killer.blades = { 10, 0, 0 }
   killer.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
   host:set_player_position(killerId, 0.0, 2.0, 30.0)
@@ -42,6 +45,7 @@ local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
     local victim = runtime:get_player(victimId)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, victim.state)
     victim.invulnerableEnd = 0.0
+    victim.protectedEnd = 0.0
     victim.health = 10
     victim.blades = { 0, 0, 0 }
     host:set_player_position(victimId, 2.0, 2.0, 30.0)
@@ -464,6 +468,7 @@ describe("Multi-Kill server runtime", function()
     local host, runtime = new_runtime({ "victim1", "victim2", "victim3", "victim4", "victim5" })
     local bot = runtime:spawn_bot_entity("__bot_red", "Bot Red", "standard", "farmer", { x = -100.0, z = -100.0 })
     bot.invulnerableEnd = 0.0
+    bot.protectedEnd = 0.0
 
     kill_with_stationary_blade(host, runtime, bot.userId, { "victim1", "victim2", "victim3", "victim4", "victim5" })
     assert.are.equal(5, bot.killStreak)
@@ -503,6 +508,7 @@ describe("Multi-Kill server runtime", function()
     assert.is_true(spawned.ok)
     local dummy = runtime:get_player(spawned.dummyId)
     dummy.invulnerableEnd = 0.0
+    dummy.protectedEnd = 0.0
 
     kill_with_stationary_blade(host, runtime, dummy.userId, { "victim1", "victim2", "victim3", "victim4", "victim5" })
     assert.are.equal(5, dummy.killStreak)

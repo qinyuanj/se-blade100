@@ -34,14 +34,11 @@ function SessionLifecycle.spawn_into_arena(ctx, player, now)
   SessionLifecycle.reset_multi_kill(player)
   SessionLifecycle.reset_kill_streak(player)
   player.state = Config.PLAYER_STATE.SPAWNING
-  player.stunEnd = 0.0
-  player.slowEnd = 0.0
   player.reforgeEnd = 0.0
-  player.stats = Stats.compute(player.permStats, player.runStats, false)
+  Stats.apply_spawn_protected_state(player, now)
   player.health = player.stats.maxHealth
   Stats.refill_blades(player)
   player.anchor = Geometry.create_anchor(now, 0.0, player.stats.bladeSpeedRad)
-  player.invulnerableEnd = now + Config.SPAWN_INVULNERABLE_DURATION
 
   local aliveOthers = SyncBroadcast.collect_other_alive_positions(ctx, player.userId)
   local sx, sy, sz = ctx.arena:pick_spawn_position(aliveOthers, ctx.host.rand)
@@ -77,6 +74,7 @@ function SessionLifecycle.on_player_join(ctx, userId, name)
     blades = {},
     anchor = nil,
     invulnerableEnd = 0.0,
+    protectedEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -125,6 +123,7 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
     blades = {},
     anchor = nil,
     invulnerableEnd = 0.0,
+    protectedEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -145,11 +144,10 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
   }
   Economy.clear_respawn_pause(bot)
 
-  bot.stats = Stats.compute(bot.permStats, bot.runStats, false)
+  Stats.apply_spawn_protected_state(bot, now)
   bot.health = bot.stats.maxHealth
   Stats.refill_blades(bot)
   bot.anchor = Geometry.create_anchor(now, 0.0, bot.stats.bladeSpeedRad)
-  bot.invulnerableEnd = now + Config.SPAWN_INVULNERABLE_DURATION
 
   local sx, sy, sz
   if opts and opts.x ~= nil and opts.z ~= nil then
@@ -532,6 +530,7 @@ function SessionLifecycle.step_status_timers(ctx, now, fxEvents)
     local needStep = false
     if player.state == Config.PLAYER_STATE.ALIVE then
       if (player.invulnerableEnd or 0.0) > 0.0
+        or (player.protectedEnd or 0.0) > 0.0
         or (player.stunEnd or 0.0) > 0.0
         or (player.slowEnd or 0.0) > 0.0
         or (player.reforgeEnd or 0.0) > 0.0

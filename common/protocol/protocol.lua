@@ -75,6 +75,7 @@ function Protocol.pack_player_attrs(playerState)
     [ATTRS.LEVEL] = computed.bladeLevel,
     [ATTRS.MASK] = mask,
     [ATTRS.INVULNERABLE_END] = playerState.invulnerableEnd or 0.0,
+    [ATTRS.PROTECTED_END] = playerState.protectedEnd or 0.0,
     [ATTRS.STUN_END] = playerState.stunEnd or 0.0,
     [ATTRS.SLOW_END] = playerState.slowEnd or 0.0,
     [ATTRS.HELD_ITEM] = playerState.heldItem or "",
@@ -100,6 +101,10 @@ function Protocol.is_invulnerable_active(attrs, now)
   return is_attr_time_active(attrs, ATTRS.INVULNERABLE_END, now)
 end
 
+function Protocol.is_protected_active(attrs, now)
+  return is_attr_time_active(attrs, ATTRS.PROTECTED_END, now)
+end
+
 function Protocol.is_stun_active(attrs, now)
   return is_attr_time_active(attrs, ATTRS.STUN_END, now)
 end
@@ -110,6 +115,7 @@ end
 
 local FRESNEL_MODE_MAP = {
   shield = Config.FRESNEL_SHIELD,
+  protected = Config.FRESNEL_PROTECTED,
   leader = Config.FRESNEL_LEADER,
   red_name = Config.FRESNEL_RED_NAME,
   stun = Config.FRESNEL_STUN,
@@ -120,9 +126,12 @@ local FRESNEL_MODE_MAP = {
 local SLOW_FRESNEL_MIN_SCALE = 0.72
 local SLOW_FRESNEL_MIN_INTENSITY = 40
 
-function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSlowed, isRedName)
+function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSlowed, isRedName, isProtected)
   if isInvulnerable then
     return "shield"
+  end
+  if isProtected then
+    return "protected"
   end
   if isStunned then
     return "stun"
@@ -518,6 +527,7 @@ function Protocol.build_hud_payload(playerState, now)
   end
 
   local invulnerableRemain = math.max(0.0, (playerState.invulnerableEnd or 0.0) - tNow)
+  local protectedRemain = math.max(0.0, (playerState.protectedEnd or 0.0) - tNow)
   local stunRemain = math.max(0.0, (playerState.stunEnd or 0.0) - tNow)
   local slowRemain = math.max(0.0, (playerState.slowEnd or 0.0) - tNow)
   local state = playerState.state or Config.PLAYER_STATE.ALIVE
@@ -536,10 +546,12 @@ function Protocol.build_hud_payload(playerState, now)
     health = playerState.health,
     maxHealth = s.maxHealth,
     invulnerableRemain = invulnerableRemain,
+    protectedRemain = protectedRemain,
     stunRemain = stunRemain,
     slowRemain = slowRemain,
     reforgeRemain = math.max(0.0, (playerState.reforgeEnd or 0.0) - tNow),
     isInvulnerable = invulnerableRemain > 0.0,
+    isProtected = protectedRemain > 0.0,
     isStunned = stunRemain > 0.0,
     isSlowed = slowRemain > 0.0,
     heldItem = heldItem,

@@ -194,6 +194,7 @@ function SubsystemPorts.build_gm_ports(ctx)
       player.stunEnd = 0.0
       player.slowEnd = 0.0
       player.invulnerableEnd = 0.0
+      player.protectedEnd = 0.0
       player.reforgeEnd = 0.0
       ctx.leaderboardStore:set_sandbox_kills(player, 0, now)
 

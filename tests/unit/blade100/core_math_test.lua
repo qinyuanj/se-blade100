@@ -177,16 +177,29 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_near(3.0, dbz, 1e-9)
   end)
 
-  it("Protocol.resolve_fresnel_mode 按 shield > stun > slow > red_name > leader > none 裁决，且减速菲涅尔具备高辨识度", function()
+  it("Protocol.resolve_fresnel_mode 按 shield > protected > stun > slow > red_name > leader > none 裁决，且保护与减速菲涅尔具备独立配色", function()
     local Config = require("common.kernel.api").Config
     local VisualAssets = require("client.ui_kit.api").VisualAssets
-    assert.are.equal("shield", protocol.resolve_fresnel_mode(true, true, true, true, true))
+    assert.are.equal(5.0, Config.SPAWN_PROTECTED_DURATION)
+    assert.are.equal(0.2, Config.TELEPORT_PROTECTED_DURATION)
+    assert.are.equal("B_ProtectedEnd", Config.ATTRS.PROTECTED_END)
+
+    assert.are.equal("shield", protocol.resolve_fresnel_mode(true, true, true, true, true, true))
+    assert.are.equal("protected", protocol.resolve_fresnel_mode(true, false, true, true, true, true))
+    assert.are.equal("stun", protocol.resolve_fresnel_mode(true, false, true, true, true, false))
     assert.are.equal("stun", protocol.resolve_fresnel_mode(true, false, true, true, true))
-    assert.are.equal("slow", protocol.resolve_fresnel_mode(true, false, false, true, true))
-    assert.are.equal("red_name", protocol.resolve_fresnel_mode(true, false, false, false, true))
-    assert.are.equal("leader", protocol.resolve_fresnel_mode(true, false, false, false, false))
+    assert.are.equal("slow", protocol.resolve_fresnel_mode(true, false, false, true, true, false))
+    assert.are.equal("red_name", protocol.resolve_fresnel_mode(true, false, false, false, true, false))
+    assert.are.equal("leader", protocol.resolve_fresnel_mode(true, false, false, false, false, false))
     assert.are.equal("red_name", protocol.resolve_fresnel_mode(false, false, false, false, true))
-    assert.are.equal("none", protocol.resolve_fresnel_mode(false, false, false, false, false))
+    assert.are.equal("none", protocol.resolve_fresnel_mode(false, false, false, false, false, false))
+
+    local shieldSpec = protocol.fresnel_spec("shield")
+    local protectedSpec = protocol.fresnel_spec("protected")
+    assert.are.equal("protected", protectedSpec.mode)
+    assert.is_true(protectedSpec.intensity > 0)
+    assert.is_true(protectedSpec.color.b >= 220 and protectedSpec.color.g >= 220)
+    assert.are_not.same(shieldSpec.color, protectedSpec.color)
 
     local slowSpec = protocol.fresnel_spec("slow")
     assert.are.equal("slow", slowSpec.mode)
@@ -197,23 +210,44 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_not_nil(Config.ICE_RARE_EFFECT_ID)
   end)
 
-  it("跨端协议 Seam：build_hud_payload 下发 runStats，FX/排行榜/gm_ack 统一构造与校验", function()
+  it("跨端协议 Seam：pack_player_attrs/is_protected_active 与 build_hud_payload 独立承载保护计时，FX/排行榜/gm_ack 统一构造与校验", function()
+    local Config = require("common.kernel.api").Config
     local GmProtocol = require("common.protocol.api").GmProtocol
     local Stats = require("common.kernel.api").Stats
 
     local perm = { lv = 2, cnt = 1, spd = 0, len = 0, move = 1, hp = 0 }
     local run = { lv = 5, cnt = 3, spd = 4, len = 2, move = 3, hp = 4 }
     local computed = Stats.compute(perm, run, false)
-    local hudPayload = protocol.build_hud_payload({
+    local pState = {
+      userId = "u1",
+      name = "Hero",
       state = "Alive",
       stats = computed,
       blades = { 80, 80, 80, 80, 80, 80, 80 },
+      anchor = geometry.create_anchor(10.0, 0.0, computed.bladeSpeedRad),
       health = 220,
+      invulnerableEnd = 0.0,
+      protectedEnd = 13.5,
       permStats = perm,
       runStats = run,
-    }, 10.0)
+    }
+    local attrs = protocol.pack_player_attrs(pState)
+    assert.is_near(13.5, attrs[Config.ATTRS.PROTECTED_END], 1e-6)
+    assert.is_true(protocol.is_protected_active(attrs, 10.0))
+    assert.is_false(protocol.is_protected_active(attrs, 13.5))
+    assert.is_false(protocol.is_invulnerable_active(attrs, 10.0))
+
+    local hudPayload = protocol.build_hud_payload(pState, 10.0)
     assert.are.same(run, hudPayload.runStats)
     assert.are_not.equal(run, hudPayload.runStats)
+    assert.is_near(3.5, hudPayload.protectedRemain, 1e-6)
+    assert.is_true(hudPayload.isProtected)
+    assert.is_near(0.0, hudPayload.invulnerableRemain, 1e-6)
+    assert.is_false(hudPayload.isInvulnerable)
+
+    local expiredHud = protocol.build_hud_payload(pState, 14.0)
+    assert.is_near(0.0, expiredHud.protectedRemain, 1e-6)
+    assert.is_false(expiredHud.isProtected)
 
     local ev = protocol.build_fx_event(protocol.FX_EVENT_TYPE.LEADER_BOUNTY, {
       killerId = "u1",

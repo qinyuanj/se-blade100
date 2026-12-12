@@ -17,7 +17,8 @@ local function build_fresnel_prop(player, now)
     StateMatrix.is_invulnerable(player, now),
     StateMatrix.is_stunned(player, now),
     StateMatrix.is_slowed(player, now),
-    player.isRedName == true
+    player.isRedName == true,
+    StateMatrix.is_protected(player, now)
   )
   return Protocol.fresnel_spec(mode)
 end

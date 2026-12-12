@@ -58,6 +58,7 @@ local STYLE = {
   HP_FILL_COLOR         = make_color(70, 179, 74, 255),
   HP_BG_COLOR           = make_color(207, 217, 232, 255),
   SHIELD_GOLD_COLOR     = make_color(246, 196, 49, 255),
+  PROTECTED_CYAN_COLOR  = make_color(198, 236, 248, 255),
   STUN_AMBER_COLOR      = make_color(240, 138, 36, 255),
   SLOW_ICE_COLOR        = make_color(76, 183, 232, 255),
   REFORGE_CRIMSON_COLOR = make_color(217, 65, 54, 255),
@@ -352,6 +353,12 @@ UiStyle.CONTROL_META = {
     label = "无敌",
     icon  = "official://image/14076",
     color = STYLE.SHIELD_GOLD_COLOR,
+  },
+  protected = {
+    key   = "protected",
+    label = "保护",
+    icon  = "official://image/14076",
+    color = STYLE.PROTECTED_CYAN_COLOR,
   },
   stun = {
     key   = "stun",

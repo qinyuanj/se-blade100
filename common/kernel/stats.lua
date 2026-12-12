@@ -2,6 +2,8 @@ local Config = require("common.kernel.config")
 
 local Stats = {}
 
+local TIME_EPS = 1e-9
+
 Stats.PERM_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
 
 function Stats.copy_stats(src, maxVal)
@@ -197,6 +199,63 @@ local UPGRADE_RUN_KEY = {
   [6] = "hp",
 }
 
+---统一施加无敌状态（默认护盾语义：+10s 封顶 15s、清保护与控制并重算移速）。
+function Stats.apply_invulnerable_state(player, duration, now, opts)
+  local tNow = now or 0.0
+  local dur = duration or Config.ITEM_SHIELD_DURATION
+  local cfg = opts or {}
+
+  if cfg.purify == false then
+    player.invulnerableEnd = math.max(player.invulnerableEnd or 0.0, tNow + dur)
+    return {
+      invulnerableEnd = player.invulnerableEnd,
+      purifiedStun = false,
+      purifiedSlow = false,
+    }
+  end
+
+  local maxDur = cfg.maxDuration or Config.MAX_INVULNERABLE_DURATION
+  if cfg.accumulate == false then
+    player.invulnerableEnd = math.max(player.invulnerableEnd or 0.0, tNow + math.min(maxDur, dur))
+  else
+    local remain = math.max(0.0, (player.invulnerableEnd or 0.0) - tNow)
+    local nextRemain = math.min(maxDur, remain + dur)
+    player.invulnerableEnd = tNow + nextRemain
+  end
+
+  local purifiedStun = ((player.stunEnd or 0.0) - TIME_EPS) > tNow
+  local purifiedSlow = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
+  player.protectedEnd = 0.0
+  player.stunEnd = 0.0
+  player.slowEnd = 0.0
+  if cfg.recomputeStats ~= false then
+    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
+  end
+  return {
+    invulnerableEnd = player.invulnerableEnd,
+    purifiedStun = purifiedStun,
+    purifiedSlow = purifiedSlow,
+  }
+end
+
+---统一施加出生/复活保护状态（清零无敌与控制、授予至少 5s 保护并按非减速重算属性）。
+function Stats.apply_spawn_protected_state(player, now, duration, opts)
+  local tNow = now or 0.0
+  local dur = duration or Config.SPAWN_PROTECTED_DURATION
+  local cfg = opts or {}
+
+  player.invulnerableEnd = 0.0
+  player.stunEnd = 0.0
+  player.slowEnd = 0.0
+  player.protectedEnd = math.max(player.protectedEnd or 0.0, tNow + dur)
+  if cfg.recomputeStats ~= false then
+    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
+  end
+  return {
+    protectedEnd = player.protectedEnd,
+  }
+end
+
 function Stats.apply_upgrade(player, upgradeType, now, opts)
   local ut = Config.UPGRADE_TYPE
   local isSlowed = (player.slowEnd or 0.0) > (now or 0.0)
@@ -220,11 +279,7 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
       player.runStats[runKey] = (player.runStats[runKey] or 0) + 1
     end
   elseif upgradeType == ut.SHIELD then
-    local remain = math.max(0.0, (player.invulnerableEnd or 0.0) - (now or 0.0))
-    local nextRemain = math.min(Config.MAX_INVULNERABLE_DURATION, remain + Config.ITEM_SHIELD_DURATION)
-    player.invulnerableEnd = (now or 0.0) + nextRemain
-    player.stunEnd = 0.0
-    player.slowEnd = 0.0
+    Stats.apply_invulnerable_state(player, Config.ITEM_SHIELD_DURATION, now, { recomputeStats = false })
     isSlowed = false
   end
 

@@ -4,6 +4,7 @@ local SpatialTopology = require("common.kernel.api").SpatialTopology
 local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
 local SpatialGrid = require("server.core.api").SpatialGrid
+local StateMatrix = require("server.core.api").StateMatrix
 
 local LootDrop = {}
 
@@ -289,14 +290,13 @@ function LootDrop.find_body_picker(playerGrid, drop, now)
     return nil
   end
 
-  local aliveState = Config.PLAYER_STATE.ALIVE
   local bestSnap = nil
   local bestDistSq = nil
 
   for i = 1, candCount do
     local snap = pickerQueryBuf[i]
     local p = snap and snap.player
-    if p and p.state == aliveState and Geometry.height_diff_ok(snap.y, drop.y) then
+    if p and StateMatrix.can_pickup_loot(p, now) and Geometry.height_diff_ok(snap.y, drop.y) then
       local dx = snap.x - drop.x
       local dz = snap.z - drop.z
       local d2 = dx * dx + dz * dz

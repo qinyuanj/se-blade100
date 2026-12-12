@@ -75,7 +75,7 @@ Config.KILL_DROP_SCATTER_MAX = 4.2
 Config.KILL_DROP_MAX_COUNT = 3
 Config.OVERFLOW_FLAT_HEAL = 30
 
-Config.SPAWN_INVULNERABLE_DURATION = 5.0
+Config.SPAWN_PROTECTED_DURATION = 5.0
 Config.ITEM_SHIELD_DURATION = 10.0
 Config.MAX_INVULNERABLE_DURATION = 15.0
 Config.MAX_MOVE_STEPS = math.floor(Config.MAX_WALK_SPEED_BONUS / Config.STEP_WALK_SPEED_PCT + 0.5)
@@ -279,6 +279,7 @@ Config.ATTRS = {
   LEVEL = "B_Level",
   MASK = "B_Mask",
   INVULNERABLE_END = "B_InvulnerableEnd",
+  PROTECTED_END = "B_ProtectedEnd",
   STUN_END = "B_StunEnd",
   SLOW_END = "B_SlowEnd",
   HELD_ITEM = "B_HeldItem",
@@ -320,7 +321,7 @@ Config.FLASHBANG_DURATION = 3.0
 Config.ITEM_AOE_MAX_HEIGHT_DIFF = 3.0
 Config.TELEPORT_DISTANCE = 10.0
 Config.TELEPORT_WALL_BACKOFF = 0.8
-Config.TELEPORT_INVULNERABLE_DURATION = 0.2
+Config.TELEPORT_PROTECTED_DURATION = 0.2
 
 Config.EVENTS = {
   INTENT = "Blade100_Intent",
@@ -554,6 +555,15 @@ Config.FRESNEL_SHIELD = {
   b = 0,
   a = 255,
   intensity = 35,
+}
+
+Config.FRESNEL_PROTECTED = {
+  scale = 0.55,
+  r = 210,
+  g = 245,
+  b = 255,
+  a = 255,
+  intensity = 28,
 }
 
 Config.FRESNEL_LEADER = {

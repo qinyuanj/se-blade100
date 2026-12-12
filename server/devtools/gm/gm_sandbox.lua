@@ -277,6 +277,7 @@ function GmSandbox:create_dummy(preset, sx, sy, sz, now, prebuiltSpec)
     blades = {},
     anchor = Geometry.create_anchor(now, 0.0, computedStats.bladeSpeedRad),
     invulnerableEnd = 0.0,
+    protectedEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
     heldItem = "",
@@ -392,6 +393,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.stunEnd = 0.0
     player.slowEnd = 0.0
     player.invulnerableEnd = 0.0
+    player.protectedEnd = 0.0
     local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
     player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
     if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
@@ -420,6 +422,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     return { ok = true }
   elseif action == "kill_self" then
     player.invulnerableEnd = 0.0
+    player.protectedEnd = 0.0
     ports.kill_player(player, now, fxEvents)
     return { ok = true }
   elseif action == "add_kill" then

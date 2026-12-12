@@ -35,6 +35,7 @@ local function make_player(opts)
     health = opts.health ~= nil and opts.health or st.maxHealth,
     heldItem = opts.heldItem or "",
     invulnerableEnd = opts.invulnerableEnd or 0.0,
+    protectedEnd = opts.protectedEnd or 0.0,
     stunEnd = opts.stunEnd or 0.0,
     slowEnd = opts.slowEnd or 0.0,
     reforgeEnd = opts.reforgeEnd or 0.0,
@@ -220,15 +221,15 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     assert.are.equal(INTENT.FLEE, out3.intent)
   end)
 
-  it("R-066：自身无敌罩剩余 > 0.8s 时禁战并转向发育；<= 0.8s 时恢复评估战斗意图", function()
+  it("R-066：自身保护剩余 > 0.8s 时禁战并强制打断接战转向发育；<= 0.8s 时恢复评估战斗意图", function()
     local now = 30.0
     local rng = Rng.new(202)
 
     local bot = make_player({
-      userId = "__bot_shield",
+      userId = "__bot_protected",
       runStats = { lv = 6, cnt = 3, len = 2 },
       health = 100,
-      invulnerableEnd = now + 3.0,
+      protectedEnd = 0.0,
     })
     local weakEnemy = make_player({
       userId = "p_leader",
@@ -244,17 +245,157 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
       leaderInfo = { userId = "p_leader", player = weakEnemy, x = 9.0, z = 0.0 },
     })
 
-    local aiState = ArenaBotBrain.create_state("__bot_shield", "elite", "hunter", rng)
-    local outShielded = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now, 0, rng)
-    assert.is_true(outShielded.intent == INTENT.FARM_ICE or outShielded.intent == INTENT.LOOT_DROP)
+    local aiState = ArenaBotBrain.create_state("__bot_protected", "elite", "hunter", rng)
+    -- 先在非保护期进入 Engage，再施加 > 0.8s 保护验证立即强制打断接战转向发育
+    local outBeforeProt = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now - 0.1, 0, rng)
+    assert.are.equal(INTENT.ENGAGE, outBeforeProt.intent)
 
-    bot.invulnerableEnd = now + 0.5
+    bot.protectedEnd = now + 3.0
+    local outProtected = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now, 0, rng)
+    assert.is_true(outProtected.intent == INTENT.FARM_ICE or outProtected.intent == INTENT.LOOT_DROP)
+
+    -- 剩余 <= 0.8s 时解除禁战锁恢复接战
+    bot.protectedEnd = now + 1.5
     local worldFightOnly = make_world({
       snaps = { botSnap, enemySnap },
       leaderInfo = { userId = "p_leader", player = weakEnemy, x = 9.0, z = 0.0 },
     })
     local outPreEnd = ArenaBotBrain.decide(botSnap, aiState, worldFightOnly, now + 1.0, 0, rng)
     assert.are.equal(INTENT.ENGAGE, outPreEnd.intent)
+  end)
+
+  it("自身无敌期：解除禁战且压低逃跑分，面对更强普通对手立即积极接战（叠加传送符 0.2s 保护亦不打断）", function()
+    local now = 35.0
+    local rng = Rng.new(203)
+
+    local weakBot = make_player({
+      userId = "__bot_invul_aggro",
+      health = 45,
+      invulnerableEnd = 0.0,
+    })
+    local strongEnemy = make_player({
+      userId = "p_titan",
+      runStats = { lv = 6, cnt = 4, len = 2 },
+      health = 150,
+    })
+    local botSnap = make_snap(weakBot, 0.0, 0.0)
+    local enemySnap = make_snap(strongEnemy, 10.0, 0.0)
+    local world = make_world({
+      snaps = { botSnap, enemySnap },
+      iceBlocks = { { id = 1, kind = Config.ICE_KIND.NORMAL, x = -10.0, z = 0.0, hp = 30, maxHp = 30 } },
+    })
+
+    local aiState = ArenaBotBrain.create_state("__bot_invul_aggro", "standard", "farmer", rng)
+    local outNormal = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
+    assert.are.equal(INTENT.FLEE, outNormal.intent)
+
+    -- 获得护盾无敌后立即从 Flee 转为 Engage，不退缩也不转向刷冰
+    weakBot.invulnerableEnd = now + 10.0
+    local outInvul = ArenaBotBrain.decide(botSnap, aiState, world, now + 0.1, 0, rng)
+    assert.are.equal(INTENT.ENGAGE, outInvul.intent)
+
+    -- 即使无敌期刚用传送符叠加 0.2s 保护，仍保持无敌进攻
+    weakBot.protectedEnd = now + 0.3
+    local outInvulWithTpProt = ArenaBotBrain.decide(botSnap, aiState, world, now + 0.2, 0, rng)
+    assert.are.equal(INTENT.ENGAGE, outInvulWithTpProt.intent)
+  end)
+
+  it("自身无敌期允许猎杀普通榜首，但排除处于无敌或保护状态的榜首", function()
+    local now = 38.0
+    local rng = Rng.new(204)
+
+    local bot = make_player({
+      userId = "__bot_hunt_invul",
+      health = 100,
+      invulnerableEnd = now + 8.0,
+    })
+    local leader = make_player({
+      userId = "p_boss_leader",
+      runStats = { lv = 5, cnt = 3 },
+      health = 140,
+    })
+    local botSnap = make_snap(bot, 0.0, 0.0)
+    local worldNormalLeader = make_world({
+      snaps = { botSnap },
+      leaderInfo = { userId = "p_boss_leader", player = leader, x = 45.0, z = 0.0 },
+    })
+
+    local st1 = ArenaBotBrain.create_state("__bot_hunt_invul", "standard", "brawler", rng)
+    local outHunt = ArenaBotBrain.decide(botSnap, st1, worldNormalLeader, now, 0, rng)
+    assert.are.equal(INTENT.HUNT_LEADER, outHunt.intent)
+
+    leader.protectedEnd = now + 4.0
+    local st2 = ArenaBotBrain.create_state("__bot_hunt_invul", "standard", "brawler", Rng.new(204))
+    local outProtLeader = ArenaBotBrain.decide(botSnap, st2, worldNormalLeader, now, 0, Rng.new(204))
+    assert.are_not.equal(INTENT.HUNT_LEADER, outProtLeader.intent)
+
+    leader.protectedEnd = 0.0
+    leader.invulnerableEnd = now + 6.0
+    local st3 = ArenaBotBrain.create_state("__bot_hunt_invul", "standard", "brawler", Rng.new(204))
+    local outInvulLeader = ArenaBotBrain.decide(botSnap, st3, worldNormalLeader, now, 0, Rng.new(204))
+    assert.are_not.equal(INTENT.HUNT_LEADER, outInvulLeader.intent)
+  end)
+
+  it("面对敌方无敌高威胁主动避让逃跑，面对敌方保护忽略，双方均无敌互不交战亦不逃跑", function()
+    local now = 39.0
+    -- 满配强力 Bot 面对低级但开盾无敌的敌人：不能打且会白损刀耐久，必须果断 Flee 并远离
+    local strongBot = make_player({
+      userId = "__bot_vs_invul",
+      runStats = { lv = 6, cnt = 4, len = 2 },
+      health = 150,
+    })
+    local invulEnemy = make_player({
+      userId = "p_invul_low",
+      health = 100,
+      invulnerableEnd = now + 8.0,
+    })
+    local botSnap = make_snap(strongBot, 0.0, 0.0)
+    local enemySnap = make_snap(invulEnemy, 8.0, 0.0)
+    local worldInvul = make_world({
+      snaps = { botSnap, enemySnap },
+      iceBlocks = { { id = 1, kind = Config.ICE_KIND.NORMAL, x = -12.0, z = 0.0, hp = 30, maxHp = 30 } },
+    })
+
+    local st1 = ArenaBotBrain.create_state("__bot_vs_invul", "elite", "brawler", Rng.new(205))
+    local outVsInvul = ArenaBotBrain.decide(botSnap, st1, worldInvul, now, 0, Rng.new(205))
+    assert.are.equal(INTENT.FLEE, outVsInvul.intent)
+    assert.is_true(outVsInvul.moveX < -0.5, "expected flee away from +X invul enemy, got moveX=" .. tostring(outVsInvul.moveX))
+
+    -- 敌方无敌同时叠加 0.2s 传送符保护时，依然按高危无敌敌逃跑
+    invulEnemy.protectedEnd = now + 0.2
+    local st1b = ArenaBotBrain.create_state("__bot_vs_invul", "elite", "brawler", Rng.new(205))
+    local outVsInvulTp = ArenaBotBrain.decide(botSnap, st1b, worldInvul, now, 0, Rng.new(205))
+    assert.are.equal(INTENT.FLEE, outVsInvulTp.intent)
+
+    -- 双方均无敌时互不生效：既不 Engage 也不 Flee，转向刷冰发育
+    strongBot.invulnerableEnd = now + 8.0
+    local stDualInvul = ArenaBotBrain.create_state("__bot_vs_invul", "elite", "brawler", Rng.new(206))
+    local outDualInvul = ArenaBotBrain.decide(botSnap, stDualInvul, worldInvul, now, 0, Rng.new(206))
+    assert.are_not.equal(INTENT.ENGAGE, outDualInvul.intent)
+    assert.are_not.equal(INTENT.FLEE, outDualInvul.intent)
+
+    -- 弱势 Bot 面对强力但处于保护状态的敌人：忽略威胁不 Flee、不 Engage，安心发育
+    local weakBot = make_player({
+      userId = "__bot_vs_prot",
+      health = 40,
+      blades = { 0, 0, 0 },
+    })
+    local protStrongEnemy = make_player({
+      userId = "p_prot_strong",
+      runStats = { lv = 6, cnt = 4 },
+      health = 150,
+      protectedEnd = now + 4.0,
+    })
+    local weakSnap = make_snap(weakBot, 0.0, 0.0)
+    local worldProt = make_world({
+      snaps = { weakSnap, make_snap(protStrongEnemy, 7.0, 0.0) },
+      iceBlocks = { { id = 1, kind = Config.ICE_KIND.NORMAL, x = -10.0, z = 0.0, hp = 30, maxHp = 30 } },
+    })
+    local stProt = ArenaBotBrain.create_state("__bot_vs_prot", "standard", "farmer", Rng.new(207))
+    local outVsProt = ArenaBotBrain.decide(weakSnap, stProt, worldProt, now, 0, Rng.new(207))
+    assert.are_not.equal(INTENT.FLEE, outVsProt.intent)
+    assert.are_not.equal(INTENT.ENGAGE, outVsProt.intent)
+    assert.are.equal(INTENT.FARM_ICE, outVsProt.intent)
   end)
 
   it("R-067：Potion 在残血/残刀遇敌触发，满血满刀不空喝", function()
@@ -287,7 +428,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     assert.is_true(outLowBlade.castItem)
   end)
 
-  it("R-067：Flashbang 不对无敌敌空放，范围内有非无敌敌时正常触发", function()
+  it("R-067：Flashbang 不对无敌或保护敌空放，范围内有非免疫敌时正常触发", function()
     local now = 50.0
     local rng = Rng.new(302)
 
@@ -296,26 +437,31 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
       health = 100,
       heldItem = Config.HELD_ITEM.FLASHBANG,
     })
-    local shieldedEnemy = make_player({
+    local enemy = make_player({
       userId = "p_sh",
       health = 100,
       invulnerableEnd = now + 5.0,
     })
     local botSnap = make_snap(bot, 0.0, 0.0)
-    local enemySnap = make_snap(shieldedEnemy, 10.0, 0.0)
+    local enemySnap = make_snap(enemy, 10.0, 0.0)
     local world = make_world({ snaps = { botSnap, enemySnap } })
 
     local aiState = ArenaBotBrain.create_state("__bot_fb", "standard", "brawler", rng)
 
-    local outShielded = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
-    assert.is_false(outShielded.castItem)
+    local outInvul = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
+    assert.is_false(outInvul.castItem)
 
-    shieldedEnemy.invulnerableEnd = 0.0
+    enemy.invulnerableEnd = 0.0
+    enemy.protectedEnd = now + 5.0
+    local outProtected = ArenaBotBrain.decide(botSnap, aiState, world, now + 0.5, 0, rng)
+    assert.is_false(outProtected.castItem)
+
+    enemy.protectedEnd = 0.0
     local outVuln = ArenaBotBrain.decide(botSnap, aiState, world, now + 1.0, 0, rng)
     assert.is_true(outVuln.castItem)
   end)
 
-  it("R-067：Snowball 用于留人/风筝非无敌未减速敌人，且不对无敌敌空放", function()
+  it("R-067：Snowball 用于留人/风筝非免疫未减速敌人，且不对无敌或保护敌空放", function()
     local now = 60.0
     local rng = Rng.new(303)
 
@@ -335,12 +481,168 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
 
     local aiState = ArenaBotBrain.create_state("__bot_sb", "standard", "brawler", rng)
 
-    local outShielded = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
-    assert.is_false(outShielded.castItem)
+    local outInvul = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
+    assert.is_false(outInvul.castItem)
 
     enemy.invulnerableEnd = 0.0
+    enemy.protectedEnd = now + 5.0
+    local outProtected = ArenaBotBrain.decide(botSnap, aiState, world, now + 0.5, 0, rng)
+    assert.is_false(outProtected.castItem)
+
+    enemy.protectedEnd = 0.0
     local outSnow = ArenaBotBrain.decide(botSnap, aiState, world, now + 1.0, 0, rng)
     assert.is_true(outSnow.castItem)
+  end)
+
+  it("R-067：Potion 近身测距将敌方无敌视为真实威胁触发喝药，敌方保护继续忽略", function()
+    local now = 65.0
+    local bot = make_player({
+      userId = "__bot_pot_dual",
+      health = 25,
+      heldItem = Config.HELD_ITEM.POTION,
+    })
+    local enemy = make_player({
+      userId = "p_near_status",
+      health = 100,
+      protectedEnd = now + 4.0,
+    })
+    local botSnap = make_snap(bot, 0.0, 0.0)
+    local enemySnap = make_snap(enemy, 10.0, 0.0)
+    local world = make_world({ snaps = { botSnap, enemySnap } })
+
+    local stProt = ArenaBotBrain.create_state("__bot_pot_dual", "standard", "brawler", Rng.new(306))
+    local outVsProt = ArenaBotBrain.decide(botSnap, stProt, world, now, 0, Rng.new(306))
+    assert.is_false(outVsProt.castItem)
+
+    enemy.protectedEnd = 0.0
+    enemy.invulnerableEnd = now + 8.0
+    local stInvul = ArenaBotBrain.create_state("__bot_pot_dual", "standard", "brawler", Rng.new(307))
+    local outVsInvul = ArenaBotBrain.decide(botSnap, stInvul, world, now + 1.0, 0, Rng.new(307))
+    assert.is_true(outVsInvul.castItem)
+
+    -- 自身无敌期仍沿用既有恢复药近身威胁测距判定（面对保护敌不误触发，面对无敌敌按常规触发）
+    bot.invulnerableEnd = now + 9.0
+    enemy.invulnerableEnd = 0.0
+    enemy.protectedEnd = now + 4.0
+    local stSelfInvulVsProt = ArenaBotBrain.create_state("__bot_pot_dual", "standard", "brawler", Rng.new(314))
+    local outSelfInvulVsProt = ArenaBotBrain.decide(botSnap, stSelfInvulVsProt, world, now + 2.0, 0, Rng.new(314))
+    assert.is_false(outSelfInvulVsProt.castItem)
+
+    enemy.protectedEnd = 0.0
+    enemy.invulnerableEnd = now + 8.0
+    local stSelfInvulVsInvul = ArenaBotBrain.create_state("__bot_pot_dual", "standard", "brawler", Rng.new(315))
+    local outSelfInvulVsInvul = ArenaBotBrain.decide(botSnap, stSelfInvulVsInvul, world, now + 3.0, 0, Rng.new(315))
+    assert.is_true(outSelfInvulVsInvul.castItem)
+  end)
+
+  it("R-067：Teleport 面对近身无敌敌触发逃生传送，面对保护敌不触发逃生传送", function()
+    local now = 72.0
+    local bot = make_player({
+      userId = "__bot_tp_threat",
+      health = 55,
+      heldItem = Config.HELD_ITEM.TELEPORT,
+    })
+    local enemy = make_player({
+      userId = "p_chaser",
+      runStats = { lv = 4, cnt = 2 },
+      health = 100,
+      protectedEnd = now + 4.0,
+    })
+    local botSnap = make_snap(bot, 0.0, 0.0)
+    local enemySnap = make_snap(enemy, 5.0, 0.0)
+    local world = make_world({ snaps = { botSnap, enemySnap } })
+
+    local stProt = ArenaBotBrain.create_state("__bot_tp_threat", "standard", "farmer", Rng.new(308))
+    local outProt = ArenaBotBrain.decide(botSnap, stProt, world, now, 0, Rng.new(308))
+    assert.is_false(outProt.castItem)
+
+    enemy.protectedEnd = 0.0
+    enemy.invulnerableEnd = now + 8.0
+    local stInvul = ArenaBotBrain.create_state("__bot_tp_threat", "standard", "farmer", Rng.new(309))
+    local outInvul = ArenaBotBrain.decide(botSnap, stInvul, world, now + 1.0, 0, Rng.new(309))
+    assert.are.equal(INTENT.FLEE, outInvul.intent)
+    assert.is_true(outInvul.castItem)
+    assert.is_true(outInvul.castDirX < -0.5, "escape teleport should move away from +X invul enemy, got castDirX=" .. tostring(outInvul.castDirX))
+  end)
+
+  it("R-067：自身无敌期允许发动进攻性 Teleport 追击非免疫目标，对无敌/保护目标或自身保护期不发动", function()
+    local now = 75.0
+    local bot = make_player({
+      userId = "__bot_tp_offense",
+      health = 100,
+      heldItem = Config.HELD_ITEM.TELEPORT,
+      invulnerableEnd = now + 9.0,
+    })
+    local target = make_player({
+      userId = "p_prey",
+      runStats = { lv = 3, cnt = 2 },
+      health = 100,
+    })
+    local botSnap = make_snap(bot, 0.0, 0.0)
+    local targetSnap = make_snap(target, 10.5, 0.0)
+    local world = make_world({ snaps = { botSnap, targetSnap } })
+
+    -- 自身无敌追击 10.5m 外普通目标：允许进攻性传送符（方向朝向 +X 目标）
+    local stInvul = ArenaBotBrain.create_state("__bot_tp_offense", "elite", "brawler", Rng.new(310))
+    local outOffense = ArenaBotBrain.decide(botSnap, stInvul, world, now, 0, Rng.new(310))
+    assert.are.equal(INTENT.ENGAGE, outOffense.intent)
+    assert.is_true(outOffense.castItem)
+    assert.is_true(outOffense.castDirX > 0.85, "offensive teleport should aim toward +X target, got castDirX=" .. tostring(outOffense.castDirX))
+
+    -- 目标为保护态时不发动进攻传送
+    target.protectedEnd = now + 4.0
+    local stTargetProt = ArenaBotBrain.create_state("__bot_tp_offense", "elite", "brawler", Rng.new(311))
+    local outTargetProt = ArenaBotBrain.decide(botSnap, stTargetProt, world, now, 0, Rng.new(311))
+    assert.is_false(outTargetProt.castItem)
+
+    -- 目标为无敌态时不发动进攻传送
+    target.protectedEnd = 0.0
+    target.invulnerableEnd = now + 6.0
+    local stTargetInvul = ArenaBotBrain.create_state("__bot_tp_offense", "elite", "brawler", Rng.new(312))
+    local outTargetInvul = ArenaBotBrain.decide(botSnap, stTargetInvul, world, now, 0, Rng.new(312))
+    assert.is_false(outTargetInvul.castItem)
+
+    -- 自身处于保护期（> 0.8s）面对残血普通目标也不发动进攻传送
+    target.invulnerableEnd = 0.0
+    target.health = 10
+    target.blades = { 0, 0, 0 }
+    bot.invulnerableEnd = 0.0
+    bot.protectedEnd = now + 3.0
+    local stSelfProt = ArenaBotBrain.create_state("__bot_tp_offense", "elite", "brawler", Rng.new(313))
+    local outSelfProt = ArenaBotBrain.decide(botSnap, stSelfProt, world, now, 0, Rng.new(313))
+    assert.is_false(outSelfProt.castItem)
+  end)
+
+  it("R-067：novice 档 AI 在自身无敌期也允许发动进攻性 Teleport 追击非免疫合法目标，非无敌期保持不发动", function()
+    local now = 78.0
+    local bot = make_player({
+      userId = "__bot_tp_novice",
+      health = 100,
+      heldItem = Config.HELD_ITEM.TELEPORT,
+      invulnerableEnd = now + 9.0,
+    })
+    local target = make_player({
+      userId = "p_novice_prey",
+      runStats = { lv = 2, cnt = 1 },
+      health = 100,
+    })
+    local botSnap = make_snap(bot, 0.0, 0.0)
+    local targetSnap = make_snap(target, 10.5, 0.0)
+    local world = make_world({ snaps = { botSnap, targetSnap } })
+
+    local stNoviceInvul = ArenaBotBrain.create_state("__bot_tp_novice", "novice", "brawler", Rng.new(316))
+    local outInvul = ArenaBotBrain.decide(botSnap, stNoviceInvul, world, now, 0, Rng.new(316))
+    assert.are.equal(INTENT.ENGAGE, outInvul.intent)
+    assert.is_true(outInvul.castItem)
+    assert.is_true(outInvul.castDirX > 0.85, "novice invul offensive teleport should aim toward +X target")
+
+    -- 非无敌期即使目标残血，novice 档仍不触发进攻传送
+    bot.invulnerableEnd = 0.0
+    target.health = 10
+    target.blades = { 0, 0, 0 }
+    local stNoviceNormal = ArenaBotBrain.create_state("__bot_tp_novice", "novice", "brawler", Rng.new(317))
+    local outNormal = ArenaBotBrain.decide(botSnap, stNoviceNormal, world, now + 1.0, 0, Rng.new(317))
+    assert.is_false(outNormal.castItem)
   end)
 
   it("R-067：Teleport 在 Flee 危急时触发，且逃生方向远离边界不撞墙", function()

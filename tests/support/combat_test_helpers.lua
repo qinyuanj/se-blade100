@@ -30,7 +30,9 @@ function CombatTestHelpers.spawn_kill_drop(host, rt, opts)
   end
 
   killer.invulnerableEnd = 0.0
+  killer.protectedEnd = 0.0
   victim.invulnerableEnd = 0.0
+  victim.protectedEnd = 0.0
   victim.runStats.lv = math.max(1, victim.runStats.lv or 0)
   for i = 1, victim.stats.bladeCount do
     victim.blades[i] = 0

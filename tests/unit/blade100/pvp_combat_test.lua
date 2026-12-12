@@ -199,7 +199,7 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     assert.is_true((pB.blades[1] == 79 and pC.blades[1] == 80) or (pB.blades[1] == 80 and pC.blades[1] == 79))
   end)
 
-  it("任一方有无敌保护罩时不撞刀；无敌失效后撞刀按 D2 互扣、遵守 0.10s 冷却且碎刀保留物理缺口", function()
+  it("任一方处于出生保护时不拼刀；保护失效后拼刀按 D2 互扣、遵守 0.10s 冷却且碎刀保留物理缺口", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host)
 
@@ -221,8 +221,10 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:set_player_position("p2", 100.0, 4.0, 0.0)
     host:tick_frames(rt, 120, 1 / 30)
-    assert.is_true(char1.attrs.B_InvulnerableEnd > host.now())
-    assert.is_true(char2.attrs.B_InvulnerableEnd > host.now())
+    assert.is_true(char1.attrs.B_ProtectedEnd > host.now())
+    assert.is_true(char2.attrs.B_ProtectedEnd > host.now())
+    assert.are.equal(0.0, char1.attrs.B_InvulnerableEnd)
+    assert.are.equal(0.0, char2.attrs.B_InvulnerableEnd)
 
     host:set_player_position("p1", 0.0, 4.0, 0.0)
     host:set_player_position("p2", 3.5, 4.0, 0.0)
@@ -233,8 +235,8 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:set_player_position("p2", 100.0, 4.0, 0.0)
     host:tick_frames(rt, 31, 1 / 30)
-    assert.are.equal(0.0, char1.attrs.B_InvulnerableEnd)
-    assert.are.equal(0.0, char2.attrs.B_InvulnerableEnd)
+    assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
+    assert.are.equal(0.0, char2.attrs.B_ProtectedEnd)
 
     p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
     p2.anchor = Geometry.create_anchor(host.now(), 0.0, p2.stats.bladeSpeedRad)
@@ -337,7 +339,9 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
       local atk = rt:get_player("atk")
       local def = rt:get_player("def")
       atk.invulnerableEnd = 0.0
+      atk.protectedEnd = 0.0
       def.invulnerableEnd = 0.0
+      def.protectedEnd = 0.0
       atk.blades = { 10, 0 }
       def.blades = { 0, 0 }
       atk.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
@@ -385,6 +389,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
         Stats.apply_upgrade(p, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
       end
       p.invulnerableEnd = 0.0
+      p.protectedEnd = 0.0
       rt:_sync_player(p, host.now())
     end
 
@@ -425,7 +430,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     end
   end)
 
-  it("0.25s 同攻击者受击保护与多攻击者独立伤害结算；无敌保护罩不伤人也不受伤", function()
+  it("0.25s 同攻击者受击保护与多攻击者独立伤害结算；无敌单向伤人且自身免伤", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host)
 
@@ -469,20 +474,25 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(70, vic.health)
 
+    -- atk1 拾取护盾进入进攻型无敌，可以正常砍伤无保护的 vic
     Stats.apply_upgrade(rt:get_player("atk1"), Config.UPGRADE_TYPE.SHIELD, host.now())
     rt:_sync_player(rt:get_player("atk1"), host.now())
     host:tick_frames(rt, 8, 1 / 30)
     local angShield = Geometry.base_angle(rt:get_player("atk1").anchor, host.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(angShield), 4.0, -2.0 * math.sin(angShield))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(70, vic.health)
+    assert.are.equal(60, vic.health)
 
+    -- vic 拾取护盾进入无敌后，无论是无敌 atk1 还是普通 atk2 均无法伤害 vic
     Stats.apply_upgrade(vic, Config.UPGRADE_TYPE.SHIELD, host.now())
     rt:_sync_player(vic, host.now())
+    host:tick_frames(rt, 8, 1 / 30)
+    local angInvVsInv = Geometry.base_angle(rt:get_player("atk1").anchor, host.now() + 1 / 60)
+    host:set_player_position("atk1", -2.0 * math.cos(angInvVsInv), 4.0, -2.0 * math.sin(angInvVsInv))
     local angVicShield = Geometry.base_angle(rt:get_player("atk2").anchor, host.now() + 1 / 60)
     host:set_player_position("atk2", -2.0 * math.cos(angVicShield), 4.0, -2.0 * math.sin(angVicShield))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(70, vic.health)
+    assert.are.equal(60, vic.health)
   end)
 
   it("延迟扣血在双方同帧生命归零时判定为双杀，各自 killCount + 1 并进入 Dead 状态清理增益控制", function()
@@ -767,6 +777,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     rt:on_player_join("vic2", "V2")
     local v2 = rt:get_player("vic2")
     v2.invulnerableEnd = 0.0
+    v2.protectedEnd = 0.0
     v2.runStats.lv = 1
     v2.health = 10
     v2.blades = { 0, 0 }
@@ -1106,7 +1117,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、宽相
     assert.are.equal(0, pD.blades[1])
   end)
 
-  it("Arena:step_pvp 宽相严格执行高度差过滤、无敌过滤、SpatialGrid 复用与 snapCount 失配回退", function()
+  it("Arena:step_pvp 宽相严格执行高度差过滤、保护过滤、SpatialGrid 复用与 snapCount 失配回退", function()
     local now = 10.0
 
     local function run_filter_case(gridMode)
@@ -1114,7 +1125,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、宽相
       local p1 = make_clash_player("u1", { 20 }, 20)
       local p2 = make_clash_player("u2", { 20 }, 20)
       local p3 = make_clash_player("u3", { 20 }, 20)
-      p3.invulnerableEnd = now + 2.0
+      p3.protectedEnd = now + 2.0
       local p4 = make_clash_player("u4", { 20 }, 20)
 
       local s1 = make_snap(p1, -0.1, 0.0, 0.0, 0.05, 7.6)
@@ -1179,7 +1190,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、宽相
       local p1 = make_clash_player("p1", { 20, 20, 20 }, 20)
       local p2 = make_clash_player("p2", { 10, 10, 10 }, 10)
       local p3 = make_clash_player("p3", { 10, 10, 10 }, 10)
-      p3.invulnerableEnd = now + 3.0
+      p3.protectedEnd = now + 3.0
 
       local s1 = make_snap(p1, 0.0, 0.0, 0.0, math.rad(3.0), 3.6)
       local s2 = make_snap(p2, 2.8, 0.55, math.rad(0.0), math.rad(3.0), 3.6)
@@ -1483,6 +1494,191 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(10, p1.blades[1])
     assert.are.equal(10, p2.blades[1])
+  end)
+end)
+
+describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
+  local Config = require("common.kernel.api").Config
+  local Geometry = require("common.kernel.api").Geometry
+  local Stats = require("common.kernel.api").Stats
+  local Runtime = require("server.app.api").Runtime
+  local FakeHost = require("tests.support.fake_host")
+
+  local function collect_fx_since(host, startBatchIdx, eventType)
+    local out = {}
+    local batches = host:get_fx_batches()
+    for i = startBatchIdx + 1, #batches do
+      for _, ev in ipairs(batches[i]) do
+        if ev.type == eventType then
+          out[#out + 1] = ev
+        end
+      end
+    end
+    return out
+  end
+
+  it("进攻型无敌 vs 普通：弱刀开盾单向免损拼碎强敌全刀触发重铸、单向砍伤击杀且保留拼刀事件 (#102)", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 1021 })
+    local rt = Runtime.new(host)
+
+    rt:on_player_join("weak", "WeakShield")
+    rt:on_player_join("strong", "StrongNormal")
+
+    local pWeak = rt:get_player("weak")
+    local pStrong = rt:get_player("strong")
+    pWeak.invulnerableEnd = 0.0
+    pWeak.protectedEnd = 0.0
+    pStrong.invulnerableEnd = 0.0
+    pStrong.protectedEnd = 0.0
+
+    -- 强敌升至 Lv3（每把刀 30 耐久），仅保留 1 把刀以便连续 3 次拼刀验证全碎 + 重铸
+    Stats.apply_upgrade(pStrong, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    Stats.apply_upgrade(pStrong, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    pStrong.blades = { 30, 0 }
+    -- 弱方 Lv1（10 耐久），仅留 1 把刀并拾取护盾进入进攻型无敌
+    pWeak.blades = { 10, 0 }
+    Stats.apply_upgrade(pWeak, Config.UPGRADE_TYPE.SHIELD, host.now())
+    rt:_sync_player(pWeak, host.now())
+    rt:_sync_player(pStrong, host.now())
+
+    local function clash_once()
+      local batchMark = #host:get_fx_batches()
+      local t0 = host.now()
+      pWeak.anchor = Geometry.create_anchor(t0, 0.0, pWeak.stats.bladeSpeedRad)
+      pStrong.anchor = Geometry.create_anchor(t0, math.pi, pStrong.stats.bladeSpeedRad)
+      rt:_sync_player(pWeak, t0)
+      rt:_sync_player(pStrong, t0)
+      host:set_player_position("weak", 0.0, 4.0, 0.0)
+      host:set_player_position("strong", 4.6, 4.0, 0.0)
+      host:tick_frames(rt, 1, 1 / 30)
+      local clashEvs = collect_fx_since(host, batchMark, "blade_clash")
+      local breakEvs = collect_fx_since(host, batchMark, "blade_break")
+      return clashEvs, breakEvs
+    end
+
+    -- 第 1 次拼刀：强敌扣 min(10, 30) = 10 剩余 20，无敌弱方仍为 10
+    local clash1, break1 = clash_once()
+    assert.are.equal(1, #clash1)
+    assert.are.equal(10, clash1[1].loss)
+    assert.are.equal(0, #break1)
+    assert.are.equal(10, pWeak.blades[1])
+    assert.are.equal(20, pStrong.blades[1])
+
+    -- 隔开冷却（0.10s = 4 帧）后再撞 2 次，直至强敌全碎并启动重铸倒计时
+    host:set_player_position("strong", 80.0, 4.0, 0.0)
+    host:tick_frames(rt, 4, 1 / 30)
+    local clash2 = clash_once()
+    assert.are.equal(1, #clash2)
+    assert.are.equal(10, pWeak.blades[1])
+    assert.are.equal(10, pStrong.blades[1])
+
+    host:set_player_position("strong", 80.0, 4.0, 0.0)
+    host:tick_frames(rt, 4, 1 / 30)
+    local clash3, break3 = clash_once()
+    assert.are.equal(1, #clash3)
+    assert.are.equal(1, #break3)
+    assert.are.equal("strong", break3[1].ownerId)
+    assert.are.equal(10, pWeak.blades[1])
+    assert.are.equal(0, pStrong.blades[1])
+    assert.is_true((pStrong.reforgeEnd or 0.0) > host.now())
+
+    -- 砍身击杀：恢复强敌满刀（反砍无敌方零伤害），把强敌压低血量后由无敌弱方一刀单向击杀
+    Stats.refill_blades(pStrong)
+    pStrong.health = 10
+    pWeak.health = 100
+    local angW = Geometry.base_angle(pWeak.anchor, host.now() + 1 / 60)
+    host:set_player_position("weak", 0.0, 4.0, 0.0)
+    host:set_player_position("strong", 2.0 * math.cos(angW), 4.0, 2.0 * math.sin(angW))
+    host:tick_frames(rt, 1, 1 / 30)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, pStrong.state)
+    assert.are.equal(100, pWeak.health)
+    assert.are.equal(1, pWeak.killCount)
+  end)
+
+  it("无敌 vs 无敌、无敌 vs 保护、保护 vs 普通全部互不生效；无敌期间使用传送符叠加 0.2s 保护不打断伤人与拼刀 (#102)", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 1022 })
+    local rt = Runtime.new(host)
+
+    rt:on_player_join("a", "Alpha")
+    rt:on_player_join("b", "Beta")
+    local pA = rt:get_player("a")
+    local pB = rt:get_player("b")
+
+    local function run_contact(invA, protA, invB, protB)
+      local now = host.now()
+      pA.invulnerableEnd = invA
+      pA.protectedEnd = protA
+      pB.invulnerableEnd = invB
+      pB.protectedEnd = protB
+      pA.health = 100
+      pB.health = 100
+      pA.blades = { 20, 20 }
+      pB.blades = { 20, 20 }
+      pA.anchor = Geometry.create_anchor(now, 0.0, pA.stats.bladeSpeedRad)
+      pB.anchor = Geometry.create_anchor(now, math.pi, pB.stats.bladeSpeedRad)
+      rt:_sync_player(pA, now)
+      rt:_sync_player(pB, now)
+      -- 既覆盖拼刀又覆盖砍身范围
+      host:set_player_position("a", 0.0, 4.0, 0.0)
+      host:set_player_position("b", 2.0, 4.0, 0.0)
+      host:tick_frames(rt, 1, 1 / 30)
+      host:set_player_position("b", 80.0, 4.0, 0.0)
+      host:tick_frames(rt, 8, 1 / 30)
+    end
+
+    local t = host.now()
+    -- 1. 无敌 vs 无敌：完全互不生效
+    run_contact(t + 10.0, 0.0, t + 10.0, 0.0)
+    assert.are.equal(100, pA.health)
+    assert.are.equal(100, pB.health)
+    assert.same({ 20, 20 }, pA.blades)
+    assert.same({ 20, 20 }, pB.blades)
+
+    -- 2. 无敌 vs 保护：完全互不生效
+    t = host.now()
+    run_contact(t + 10.0, 0.0, 0.0, t + 5.0)
+    assert.are.equal(100, pA.health)
+    assert.are.equal(100, pB.health)
+    assert.same({ 20, 20 }, pA.blades)
+    assert.same({ 20, 20 }, pB.blades)
+
+    -- 3. 保护 vs 普通：完全互不生效
+    t = host.now()
+    run_contact(0.0, t + 5.0, 0.0, 0.0)
+    assert.are.equal(100, pA.health)
+    assert.are.equal(100, pB.health)
+    assert.same({ 20, 20 }, pA.blades)
+    assert.same({ 20, 20 }, pB.blades)
+
+    -- 4. 无敌期间释放传送符（同时挂上 0.2s 保护），仍可立刻单向砍伤与免损拼刀普通对手
+    t = host.now()
+    pA.invulnerableEnd = t + 10.0
+    pA.protectedEnd = 0.0
+    pB.invulnerableEnd = 0.0
+    pB.protectedEnd = 0.0
+    pA.health = 100
+    pB.health = 100
+    pA.blades = { 10, 10 }
+    pB.blades = { 10, 10 }
+    Stats.apply_held_item(pA, Config.HELD_ITEM.TELEPORT)
+    host:set_player_position("a", -10.0, 4.0, 0.0)
+    host:set_player_position("b", 2.0, 4.0, 0.0)
+    local tpRes = rt:on_intent("a", { kind = "UseHeldItem", dir = { x = 1.0, z = 0.0 } })
+    assert.is_true(tpRes.used)
+    assert.is_true(pA.protectedEnd > host.now())
+    assert.is_true(pA.invulnerableEnd > host.now())
+
+    local tAfterTp = host.now()
+    pA.anchor = Geometry.create_anchor(tAfterTp, 0.0, pA.stats.bladeSpeedRad)
+    pB.anchor = Geometry.create_anchor(tAfterTp, math.pi, pB.stats.bladeSpeedRad)
+    rt:_sync_player(pA, tAfterTp)
+    rt:_sync_player(pB, tAfterTp)
+    host:tick_frames(rt, 1, 1 / 30)
+
+    assert.are.equal(100, pA.health)
+    assert.are.equal(90, pB.health)
+    assert.same({ 10, 10 }, pA.blades)
+    assert.is_true(pB.blades[1] < 10 or pB.blades[2] < 10)
   end)
 end)
 

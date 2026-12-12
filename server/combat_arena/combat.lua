@@ -11,7 +11,8 @@ local ceil = math.ceil
 
 local GRID_CELL_SIZE = Config.GRID_CELL_SIZE or 20.0
 local snap_broad_extent = ClashSolver.snap_broad_extent
-local is_invulnerable = StateMatrix.is_invulnerable
+local can_attack_others = StateMatrix.can_attack_others
+local can_interact_in_pvp = StateMatrix.can_interact_in_pvp
 
 local fallbackGrid = SpatialGrid.new()
 local neighborCandBuf = {}
@@ -72,7 +73,8 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
   for i = 1, count do
     local sA = snapshots[i]
     local pA = sA.player
-    if now == nil or not is_invulnerable(pA, now) then
+    local skipA = now ~= nil and not can_attack_others(pA, now)
+    if not skipA then
       local ax = sA.x
       local ay = sA.y or 0
       local az = sA.z
@@ -85,7 +87,7 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
         local j = sB._snapIdx
         if j > i then
           local pB = sB.player
-          if now == nil or not is_invulnerable(pB, now) then
+          if now == nil or can_interact_in_pvp(pA, pB, now) then
             local dy = ay - (sB.y or 0)
             if dy < 0 then dy = -dy end
             if dy <= maxHeightDiff then
