@@ -150,6 +150,9 @@ end
 local function compute_desired_direction(bot, intent, perception, aiState, tier, lod, rng, now)
   local sx = perception.selfX or 0.0
   local sz = perception.selfZ or 0.0
+  if aiState and aiState.navOverrideActive == true then
+    return (aiState.navTargetX or sx) - sx, (aiState.navTargetZ or sz) - sz
+  end
   local stats = bot and bot.stats
   local rBody = (stats and stats.bodyRadius) or Config.BODY_RADIUS
   local bladeLen = (stats and stats.bladeLength) or Config.BASE_BLADE_LENGTH
@@ -577,7 +580,8 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
     mz = DIR_Z[fallbackK]
   end
 
-  if lod == 0 and tier and (tier.steerNoiseRad or 0.0) > 0.0 then
+  local suppressNavNoise = aiState and aiState.navSuppressNoise == true
+  if not suppressNavNoise and lod == 0 and tier and (tier.steerNoiseRad or 0.0) > 0.0 then
     local seedMod = ((aiState and aiState.powerBiasSeed) or 1) % 997
     local phase = (now or 0.0) * 1.7 + seedMod * 0.013
     local noiseAngle = sin(phase) * tier.steerNoiseRad
@@ -588,7 +592,7 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
     end
   end
 
-  if lod <= 1 and not perception.selfStunned then
+  if not suppressNavNoise and lod <= 1 and not perception.selfStunned then
     mx, mz = apply_anti_stuck(aiState, sx, sy, sz, mx, mz, now or 0.0, rng, move)
   end
 

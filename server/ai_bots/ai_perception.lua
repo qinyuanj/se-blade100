@@ -119,6 +119,7 @@ function AiPerception.new_buffer()
     bestIceHpRatio = 1.0,
     bestDrop = nil,
     bestDropX = 0.0,
+    bestDropY = 0.0,
     bestDropZ = 0.0,
     bestDropDist = 0.0,
     bestDropValue = 1.0,
@@ -127,10 +128,12 @@ function AiPerception.new_buffer()
     nearObstacles = nearObstacles,
     leaderUid = nil,
     leaderX = 0.0,
+    leaderY = 0.0,
     leaderZ = 0.0,
     leaderDist = 0.0,
     leaderAdvRatio = 1.0,
     leaderValid = false,
+    isWallClimbing = false,
   }
 end
 
@@ -435,11 +438,15 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.bestIceY = 0.0
   outBuf.bestIceDist = 0.0
   outBuf.bestDrop = nil
+  outBuf.bestDropY = 0.0
   outBuf.bestDropDist = 0.0
   outBuf.bestDropValue = 1.0
   outBuf.bestDropThreatNear = false
   outBuf.nearObstacleCount = 0
+  outBuf.leaderY = 0.0
   outBuf.leaderValid = false
+  local climbPhase = aiState and aiState.climbPhase or 0
+  outBuf.isWallClimbing = (climbPhase == AiConfig.CLIMB_PHASE.CLIMB_SEG1 or climbPhase == AiConfig.CLIMB_PHASE.CLIMB_SEG2)
 
   local cx, cz = SpatialGrid.cell_coords(sx, sz)
   local lod = lodLevel or 0
@@ -473,7 +480,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                 local ePureProtected = (not eInvulnerable) and StateMatrix.is_protected(ePlayer, now)
                 local eStunned = StateMatrix.is_stunned(ePlayer, now)
                 local eSlowed = StateMatrix.is_slowed(ePlayer, now)
-                if not eInvulnerable and not ePureProtected then
+                if not eInvulnerable and not ePureProtected and abs(sy - ey) <= maxH then
                   if d2 <= flashRangeSq then
                     outBuf.enemiesInFlashRange = outBuf.enemiesInFlashRange + 1
                   end
@@ -605,6 +612,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     if bestDrop then
       outBuf.bestDrop = bestDrop
       outBuf.bestDropX = bestDrop.x
+      outBuf.bestDropY = bestDrop.y or 0.0
       outBuf.bestDropZ = bestDrop.z
       outBuf.bestDropDist = bestDropDist
       outBuf.bestDropValue = bestDropVal
@@ -632,6 +640,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     local lDist = sqrt(ldx * ldx + ldz * ldz)
     outBuf.leaderUid = leaderInfo.userId
     outBuf.leaderX = leaderInfo.x
+    outBuf.leaderY = leaderInfo.y or 0.0
     outBuf.leaderZ = leaderInfo.z
     outBuf.leaderDist = lDist
     if leaderInfo.player

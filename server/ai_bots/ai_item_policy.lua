@@ -242,6 +242,10 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
   end
 
   if itemId == HELD_ITEM.TELEPORT then
+    -- 挂墙爬升期（ClimbSeg1 / ClimbSeg2）禁止主动施放传送符，避免半空传出悬崖或卡入墙体
+    if perception.isWallClimbing == true then
+      return false, 0.0, 0.0
+    end
     local hpRatio = perception.selfHpRatio or 1.0
     local curIntent = activeIntent or INTENT.ROAM
     local selfInvulnerable = perception.selfInvulnerable == true
@@ -278,7 +282,9 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
     local allowOffense = cfgTier.canOffensiveTeleport or selfInvulnerable
     if allowOffense and not protectedLocked and (perception.selfAliveBlades or 0) > 0 then
       local target = perception.bestTarget
-      if is_control_vulnerable(target) then
+      local sy = perception.selfY or 0.0
+      local ty = target and (target.y or 0.0) or sy
+      if is_control_vulnerable(target) and abs(ty - sy) <= Config.MAX_HEIGHT_DIFF then
         local d = target.dist or 0.0
         local targetMaxHp = target.maxHp or Config.BASE_MAX_HEALTH
         local vulnerable = (target.aliveBlades == 0) or ((target.hp or 0.0) <= targetMaxHp * 0.35)

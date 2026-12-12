@@ -388,4 +388,119 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.are.equal(0, Stats.count_alive_blades(pA))
     assert.are.equal(0, Stats.count_alive_blades(pB))
   end)
+
+  it("10 组攀爬墙固定槽位、横向分道（含 climb_l2_west 红名实心承重钳制）、同台天井绕行与跨层零分配下一跳查询（拥堵分流/拉黑改道）自洽 (#110)", function()
+    local SpatialTopology = KernelApi.SpatialTopology
+
+    -- 1. 10 组攀爬墙均具备 1..10 唯一 slotIndex 与起爬底线中心
+    local seenSlots = {}
+    local climbById = {}
+    for idx, climb in ipairs(SpatialTopology.CLIMB_PORTALS) do
+      assert.are.equal(idx, climb.slotIndex)
+      seenSlots[climb.slotIndex] = true
+      climbById[climb.id] = climb
+      assert.is_number(climb.baseCenterX)
+      assert.is_number(climb.baseCenterZ)
+    end
+    assert.are.equal(10, #seenSlots)
+
+    -- 2. 横向分道：6m 标准墙覆盖 ±1.8m 分道；climb_l2_west 严格落在 main_l1_w [-26, -18] 实心承重区（含 0.9m 红名半径）
+    local axLeft, azLeft, txLeft, tzLeft = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, -1.0, 0.9)
+    local axRight, azRight, txRight, tzRight = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, 1.0, 0.9)
+    assert.is_near(-1.8, axLeft, 1e-5)
+    assert.is_near(1.8, axRight, 1e-5)
+    assert.is_true(azLeft < climbById.climb_main_n.outerCoord)
+    assert.is_true(tzLeft >= climbById.climb_main_n.wall2Coord + 1.0)
+    assert.is_true(SpatialTopology.is_point_supported(txRight, 3.6, tzRight, 0.9))
+
+    for _, bias in ipairs({ -1.0, -0.5, 0.0, 0.5, 1.0 }) do
+      local wx, wz, wTopX, wTopZ = SpatialTopology.compute_climb_waypoints(climbById.climb_l2_west, bias, 0.9)
+      assert.is_true(
+        SpatialTopology.is_point_supported(wx, 3.6, wz, 0.9),
+        string.format("climb_l2_west approach (%.2f, %.2f) must support 0.9m red-name body", wx, wz)
+      )
+      assert.is_true(
+        SpatialTopology.is_point_supported(wTopX, 7.2, wTopZ, 0.9),
+        string.format("climb_l2_west topOut (%.2f, %.2f) must support 0.9m red-name body", wTopX, wTopZ)
+      )
+    end
+
+    -- 3. 平台识别：地面、一层环廊/连廊/卫星台/五浮岛、二层王座与西跳板
+    assert.are.equal("plat_l0", SpatialTopology.resolve_platform_id(0.0, 0.0, -32.0))
+    assert.are.equal("plat_main_l1", SpatialTopology.resolve_platform_id(0.0, 3.6, -22.0))
+    assert.are.equal("plat_main_l1", SpatialTopology.resolve_platform_id(0.0, 3.6, -12.0))
+    assert.are.equal("plat_ne_l1", SpatialTopology.resolve_platform_id(54.0, 3.6, -54.0))
+    assert.are.equal("plat_sw_north", SpatialTopology.resolve_platform_id(-50.0, 3.6, 43.5))
+    assert.are.equal("plat_l2_throne", SpatialTopology.resolve_platform_id(0.0, 7.2, 0.0))
+    assert.are.equal("plat_l2_west_pad", SpatialTopology.resolve_platform_id(-19.0, 7.2, 0.0))
+
+    -- 4. L1 中央环廊绕天井过渡：从北环偏东 (16, -22) 前往 climb_l2_n (0, -10.9) 先对准北连廊口，不横穿天井悬空区
+    local wx, wz, detour = SpatialTopology.resolve_same_platform_waypoint("plat_main_l1", 16.0, -22.0, 0.0, -10.9)
+    assert.is_true(detour)
+    assert.is_true(SpatialTopology.is_point_supported(wx, 3.6, wz, 0.9))
+    local midX = 0.5 * (16.0 + wx)
+    local midZ = 0.5 * (-22.0 + wz)
+    assert.is_true(SpatialTopology.is_point_supported(midX, 3.6, midZ, 0.9))
+
+    -- 5. 跨层下一跳查询：1 跳 (L0 -> L1)、2 跳 (L0 -> L2)，以及同墙 >= 2 人拥堵分流与局部黑名单改道
+    local activeCounts = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+    local blacklist = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+
+    -- L0 北侧近 climb_main_n 前往 L1 北环：默认选 climb_main_n
+    local kind1, portal1 = SpatialTopology.query_cross_layer_next_hop(
+      0.0, 0.0, -34.0,
+      0.0, 3.6, -22.0,
+      activeCounts, blacklist, 10.0
+    )
+    assert.are.equal("climb", kind1)
+    assert.are.equal("climb_main_n", portal1.id)
+
+    -- 当 climb_main_n 活跃在爬人数 >= 2 时，自动分流改走东/西宽坡
+    activeCounts[climbById.climb_main_n.slotIndex] = 2
+    local kindCongested, portalCongested = SpatialTopology.query_cross_layer_next_hop(
+      2.0, 0.0, -34.0,
+      2.0, 3.6, -22.0,
+      activeCounts, blacklist, 10.0
+    )
+    assert.are.equal("ramp", kindCongested)
+    assert.are.equal("ramp_main_east", portalCongested.id)
+
+    -- 恢复计数但将 climb_main_n 拉黑至 t=15.0（当前 now=10.0），必须跳过拉黑口改走备选宽坡
+    activeCounts[climbById.climb_main_n.slotIndex] = 0
+    blacklist[climbById.climb_main_n.slotIndex] = 15.0
+    local kindBlacklisted, portalBlacklisted = SpatialTopology.query_cross_layer_next_hop(
+      -2.0, 0.0, -34.0,
+      -2.0, 3.6, -22.0,
+      activeCounts, blacklist, 10.0
+    )
+    assert.are.equal("ramp", kindBlacklisted)
+    assert.are.equal("ramp_main_west", portalBlacklisted.id)
+
+    -- 黑名单过期后（now=16.0 > 15.0）恢复选用最近攀爬墙；且 L0 -> L2 王座 2 跳能给出第 1 跳 L0->L1 门户
+    local kindL2Hop1, portalL2Hop1 = SpatialTopology.query_cross_layer_next_hop(
+      0.0, 0.0, -34.0,
+      0.0, 7.2, 0.0,
+      activeCounts, blacklist, 16.0
+    )
+    assert.are.equal("climb", kindL2Hop1)
+    assert.are.equal("climb_main_n", portalL2Hop1.id)
+
+    -- 登上 L1 北环后继续前往 L2 王座：第 2 跳命中 climb_l2_n；若 climb_l2_n 拥堵 >= 2 则分流至 ramp_l2_east
+    local kindL2Hop2, portalL2Hop2 = SpatialTopology.query_cross_layer_next_hop(
+      2.0, 3.6, -22.0,
+      0.0, 7.2, 0.0,
+      activeCounts, blacklist, 16.0
+    )
+    assert.are.equal("climb", kindL2Hop2)
+    assert.are.equal("climb_l2_n", portalL2Hop2.id)
+
+    activeCounts[climbById.climb_l2_n.slotIndex] = 2
+    local kindL2Alt, portalL2Alt = SpatialTopology.query_cross_layer_next_hop(
+      8.0, 3.6, -22.0,
+      0.0, 7.2, 0.0,
+      activeCounts, blacklist, 16.0
+    )
+    assert.are.equal("ramp", kindL2Alt)
+    assert.are.equal("ramp_l2_east", portalL2Alt.id)
+  end)
 end)
