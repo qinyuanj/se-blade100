@@ -105,8 +105,14 @@ local function make_mock_se_env()
           LiftedEnabled = true,
           InertiaEnabled = true,
           stateEnabled = {},
+          stateWriteCounts = {},
+          flingCount = 0,
           SetStateEnabled = function(ctrl, st, enabled)
             ctrl.stateEnabled[st] = enabled
+            ctrl.stateWriteCounts[st] = (ctrl.stateWriteCounts[st] or 0) + 1
+          end,
+          Fling = function(ctrl)
+            ctrl.flingCount = ctrl.flingCount + 1
           end,
         }
       end
@@ -279,12 +285,14 @@ describe("se_host SE 引擎适配连线", function()
     started.host.configure_character("__bot_1")
     assert.is_false(botUnit.Controller.ClimbEnabled)
     assert.is_false(botUnit.Controller.stateEnabled.Climbing)
+    assert.are.equal(Config.CLIMB_SPEED, botUnit.Controller.ClimbSpeed)
     assert.is_false(botUnit.Controller.InertiaEnabled)
 
     local dummyUnit = started.host.create_dummy_unit("__gm_dummy_1", "Dummy1", 0, 2, 0)
     started.host.configure_character("__gm_dummy_1")
     assert.is_false(dummyUnit.Controller.ClimbEnabled)
     assert.is_false(dummyUnit.Controller.stateEnabled.Climbing)
+    assert.are.equal(Config.CLIMB_SPEED, dummyUnit.Controller.ClimbSpeed)
 
     local p1State = started.runtime:get_player("u1")
     local t0 = started.host.now()
@@ -479,5 +487,71 @@ describe("se_host SE 引擎适配连线", function()
     mt.__newindex = origNewIndex
     tmpFile:close()
     assert.is_true(okTest, tostring(testErr))
+  end)
+
+  it("按需动态攀爬门控缓存幂等、假人永禁/玩家常开不变式、滚动触发与眩晕/阵亡强制复位 (#109)", function()
+    local env, driver = make_mock_se_env()
+    local started = SeHost.start(env)
+    local host = started.host
+
+    local _, playerChar = driver.add_player("u_real", "RealP")
+    local botUnit = host.create_bot_unit("__bot_climb", "ClimbBot", 0, 0, 0)
+    host.configure_character("__bot_climb")
+    local dummyUnit = host.create_dummy_unit("__gm_dummy_climb", "ClimbDummy", 0, 0, 0)
+    host.configure_character("__gm_dummy_climb")
+
+    -- 1. 初始化后 AI 蛋仔攀爬关闭（写 1 次 Climbing=false），重复置 false 零底层写入
+    assert.are.equal(1, botUnit.Controller.stateWriteCounts.Climbing)
+    assert.is_false(host.set_climb_enabled("__bot_climb", false))
+    assert.are.equal(1, botUnit.Controller.stateWriteCounts.Climbing)
+
+    -- 2. AI 蛋仔开启攀爬门控：翻转写入 1 次；连续重复置 true 幂等短路零写入
+    assert.is_true(host.set_climb_enabled("__bot_climb", true))
+    assert.is_true(botUnit.Controller.ClimbEnabled)
+    assert.is_true(botUnit.Controller.stateEnabled.Climbing)
+    assert.are.equal(2, botUnit.Controller.stateWriteCounts.Climbing)
+    assert.is_true(host.set_climb_enabled("__bot_climb", true))
+    assert.are.equal(2, botUnit.Controller.stateWriteCounts.Climbing)
+
+    -- 3. 假人永久拒绝开启攀爬；玩家常开攀爬不被门控接口误关
+    local dummyWritesBefore = dummyUnit.Controller.stateWriteCounts.Climbing
+    assert.is_false(host.set_climb_enabled("__gm_dummy_climb", true))
+    assert.is_false(dummyUnit.Controller.ClimbEnabled)
+    assert.is_false(dummyUnit.Controller.stateEnabled.Climbing)
+    assert.are.equal(dummyWritesBefore, dummyUnit.Controller.stateWriteCounts.Climbing)
+
+    assert.is_true(host.set_climb_enabled("u_real", false))
+    assert.is_true(playerChar.Controller.ClimbEnabled)
+    assert.is_true(playerChar.Controller.stateEnabled.Climbing)
+
+    -- 4. 存活且未眩晕的 AI 蛋仔可触发滚动 Fling()
+    assert.is_true(host.roll_player("__bot_climb"))
+    assert.are.equal(1, botUnit.Controller.flingCount)
+
+    -- 5. 眩晕同步（jumpingEnabled = false）立即强制复位已开启的攀爬门控，且眩晕期禁滚动与禁重新开启攀爬
+    host.sync_player("__bot_climb", nil, { jumpingEnabled = false, visible = true })
+    assert.is_false(botUnit.Controller.ClimbEnabled)
+    assert.is_false(botUnit.Controller.stateEnabled.Climbing)
+    assert.is_false(host.roll_player("__bot_climb"))
+    assert.are.equal(1, botUnit.Controller.flingCount)
+    assert.is_false(host.set_climb_enabled("__bot_climb", true))
+    assert.is_false(botUnit.Controller.ClimbEnabled)
+
+    -- 6. 解除眩晕后可重新开启攀爬并滚动；阵亡同步（visible = false）与复活 configure_character 均强制复位为 false
+    host.sync_player("__bot_climb", nil, { jumpingEnabled = true, visible = true })
+    assert.is_true(host.set_climb_enabled("__bot_climb", true))
+    assert.is_true(botUnit.Controller.ClimbEnabled)
+    assert.is_true(host.roll_player("__bot_climb"))
+    assert.are.equal(2, botUnit.Controller.flingCount)
+
+    host.sync_player("__bot_climb", nil, { jumpingEnabled = false, visible = false })
+    assert.is_false(botUnit.Controller.ClimbEnabled)
+    assert.is_false(botUnit.Controller.stateEnabled.Climbing)
+
+    host.sync_player("__bot_climb", nil, { jumpingEnabled = true, visible = true })
+    assert.is_true(host.set_climb_enabled("__bot_climb", true))
+    host.configure_character("__bot_climb")
+    assert.is_false(botUnit.Controller.ClimbEnabled)
+    assert.is_false(botUnit.Controller.stateEnabled.Climbing)
   end)
 end)

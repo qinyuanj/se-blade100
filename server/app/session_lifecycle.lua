@@ -197,6 +197,9 @@ function SessionLifecycle.despawn_bot_entity(ctx, botUid)
   ctx.players[botUid] = nil
   ctx.botCount = math.max(0, (ctx.botCount or 0) - 1)
   ctx.arena:clear_player(botUid)
+  if ctx.host.set_climb_enabled then
+    ctx.host.set_climb_enabled(botUid, false)
+  end
   ctx.host.destroy_character(botUid)
 
   local change = ctx.leaderboardStore:recompute_leader(ctx.players)

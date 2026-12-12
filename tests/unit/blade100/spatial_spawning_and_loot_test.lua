@@ -213,5 +213,45 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
         assert.is_true(SpatialTopology.is_point_supported(sp.x, sp.y, sp.z, 0.4))
       end
     end
+
+    -- 3. 西南 5 座独立悬空浮岛边缘破冰与击杀掉落散落点均严格落在浮岛承重面内，不落入断隙悬空 (#109)
+    local swIslandEdges = {
+      { id = "east", x = -46.2, z = 54.0 },   -- 东岛紧邻西侧 4.5m 窄断隙边缘
+      { id = "center", x = -54.0, z = 56.8 }, -- 中心岛紧邻南侧 8.0m 宽断隙边缘
+      { id = "north", x = -52.8, z = 43.5 },  -- 北岛紧邻西侧 8.0m 宽断隙边缘
+      { id = "nw", x = -61.2, z = 44.0 },     -- 西北孤岛紧邻东侧断隙边缘
+      { id = "south", x = -54.0, z = 69.8 },  -- 南侧孤岛南端边缘（Z=70.0m）
+    }
+    for _, pt in ipairs(swIslandEdges) do
+      for _ = 1, 16 do
+        local iceSw = {
+          id = "ice_sw_" .. pt.id,
+          kind = Config.ICE_KIND.RARE,
+          x = pt.x,
+          y = SpatialTopology.L1_Y,
+          z = pt.z,
+          rewardKind = "held",
+          rewardId = Config.HELD_ITEM.TELEPORT,
+        }
+        local iceSpecSw = rt.arena:build_ice_drop_spec(iceSw.id, iceSw, host.rand)
+        assert.is_near(SpatialTopology.L1_Y, iceSpecSw.y, 1e-6)
+        assert.is_true(
+          SpatialTopology.is_point_supported(iceSpecSw.x, iceSpecSw.y, iceSpecSw.z, 0.4),
+          string.format("SW %s ice drop (%f, %f) fell into chasm", pt.id, iceSpecSw.x, iceSpecSw.z)
+        )
+
+        local killSpecsSw = rt.arena:build_kill_drop_specs(
+          victimL1Edge, pt.x, SpatialTopology.L1_Y, pt.z, host.rand, { shutdown = true }
+        )
+        for i = 1, #killSpecsSw do
+          local sp = killSpecsSw[i]
+          assert.is_near(SpatialTopology.L1_Y, sp.y, 1e-6)
+          assert.is_true(
+            SpatialTopology.is_point_supported(sp.x, sp.y, sp.z, 0.4),
+            string.format("SW %s kill drop (%f, %f) fell into chasm", pt.id, sp.x, sp.z)
+          )
+        end
+      end
+    end
   end)
 end)

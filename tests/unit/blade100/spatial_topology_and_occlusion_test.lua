@@ -151,6 +151,85 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_false(SpatialTopology.segment_occluded_2d(8.0, -5.0, 8.0, 5.0, 0.0))
   end)
 
+  it("西南象限一层精确建模为 5 座独立悬空浮岛，岛间窄/宽断隙无假支撑且 29 处刷冰锚点均在实心台面内 (#109)", function()
+    local SpatialTopology = KernelApi.SpatialTopology
+    local swRects = {}
+    for _, rect in ipairs(SpatialTopology.FLOOR_SUPPORTS.L1) do
+      if rect.id:match("^sw_") then
+        swRects[rect.id] = rect
+      end
+    end
+    -- 原粗粒度整块 sw_l1 已拆解为 5 座独立浮岛
+    assert.is_nil(swRects.sw_l1)
+    assert.is_not_nil(swRects.sw_island_east)
+    assert.is_not_nil(swRects.sw_island_center)
+    assert.is_not_nil(swRects.sw_island_north)
+    assert.is_not_nil(swRects.sw_island_nw)
+    assert.is_not_nil(swRects.sw_island_south)
+
+    -- 5 座浮岛中心点均受一层承重支撑
+    assert.is_true(SpatialTopology.is_point_supported(-43.5, 3.6, 54.0, 0.4)) -- 东岛
+    assert.is_true(SpatialTopology.is_point_supported(-54.0, 3.6, 54.0, 0.4)) -- 中心岛
+    assert.is_true(SpatialTopology.is_point_supported(-50.0, 3.6, 43.5, 0.4)) -- 北岛
+    assert.is_true(SpatialTopology.is_point_supported(-64.0, 3.6, 44.0, 0.4)) -- 西北孤岛
+    assert.is_true(SpatialTopology.is_point_supported(-54.0, 3.6, 67.5, 0.4)) -- 南侧孤岛（Z 延伸至 70.0m）
+
+    -- 浮岛间 4.5m 窄断隙与 8.0m 宽断隙悬空区严禁被误判为有支撑
+    assert.is_false(SpatialTopology.is_point_supported(-48.75, 3.6, 54.0, 0.0)) -- 东岛与中心岛之间 4.5m 窄断隙
+    assert.is_false(SpatialTopology.is_point_supported(-52.0, 3.6, 48.75, 0.0)) -- 北岛与中心岛之间 4.5m 窄断隙
+    assert.is_false(SpatialTopology.is_point_supported(-57.0, 3.6, 44.0, 0.0))  -- 北岛与西北孤岛之间 8.0m 宽断隙
+    assert.is_false(SpatialTopology.is_point_supported(-54.0, 3.6, 61.0, 0.0))  -- 中心岛与南侧孤岛之间 8.0m 宽断隙
+    assert.is_false(SpatialTopology.is_point_supported(-64.0, 3.6, 60.0, 0.0))  -- 西南四角空白悬空区
+
+    -- 全部三层 29 处刷冰锚点均严格落在有效承重台面内（含 0.5m 内缩安全裕度）
+    for _, layerName in ipairs({ "L0", "L1", "L2" }) do
+      for _, pt in ipairs(SpatialTopology.POI_ANCHORS[layerName]) do
+        assert.is_true(
+          SpatialTopology.is_point_supported(pt.x, pt.y, pt.z, 0.5),
+          string.format("POI anchor (%s: %.1f, %.1f, %.1f) must be supported", layerName, pt.x, pt.y, pt.z)
+        )
+      end
+    end
+  end)
+
+  it("编码 7 处宽坡双向门户（含二层东侧斜桥）与 10 组两段式攀爬墙，起终点承重与坡面高度插值自洽 (#109)", function()
+    local SpatialTopology = KernelApi.SpatialTopology
+    assert.is_table(SpatialTopology.RAMP_PORTALS)
+    assert.are.equal(7, #SpatialTopology.RAMP_PORTALS)
+
+    local rampById = {}
+    for _, ramp in ipairs(SpatialTopology.RAMP_PORTALS) do
+      rampById[ramp.id] = ramp
+      assert.is_true(SpatialTopology.is_point_supported(ramp.lowAnchorX, ramp.lowY, ramp.lowAnchorZ, 0.4))
+      assert.is_true(SpatialTopology.is_point_supported(ramp.highAnchorX, ramp.highY, ramp.highAnchorZ, 0.4))
+    end
+    -- 包含 6 处 L0<->L1 宽坡与 1 处 L1<->L2 二层东侧斜桥
+    assert.is_not_nil(rampById.ramp_sw_east)
+    assert.is_not_nil(rampById.ramp_l2_east)
+    assert.is_near(3.6, rampById.ramp_l2_east.lowY, 1e-6)
+    assert.is_near(7.2, rampById.ramp_l2_east.highY, 1e-6)
+
+    -- 二层东侧斜桥（X: 18.0 -> 7.0, Z in [-2, 2]）与西南东岛宽坡（X: -31.0 -> -40.5, Z in [51, 57]）坡面线性插值连续
+    assert.is_near(3.6, SpatialTopology.sample_ramp_y(18.0, 3.6, 0.0), 1e-5)
+    assert.is_near(5.4, SpatialTopology.sample_ramp_y(12.5, 5.4, 0.0), 1e-5)
+    assert.is_near(7.2, SpatialTopology.sample_ramp_y(7.0, 7.2, 0.0), 1e-5)
+    assert.is_near(1.8, SpatialTopology.sample_ramp_y(-35.75, 1.8, 54.0), 1e-5)
+
+    -- 10 组两段式攀爬墙起爬点与登顶安全锚点均落在实心承重台面内（含二层南北连廊与西跳板）
+    assert.is_table(SpatialTopology.CLIMB_PORTALS)
+    assert.are.equal(10, #SpatialTopology.CLIMB_PORTALS)
+    for _, climb in ipairs(SpatialTopology.CLIMB_PORTALS) do
+      assert.is_true(
+        SpatialTopology.is_point_supported(climb.entryX, climb.baseY, climb.entryZ, 0.5),
+        "climb entry unsupported: " .. tostring(climb.id)
+      )
+      assert.is_true(
+        SpatialTopology.is_point_supported(climb.topAnchorX, climb.topY, climb.topAnchorZ, 0.5),
+        "climb topAnchor unsupported: " .. tostring(climb.id)
+      )
+    end
+  end)
+
   it("双满配红名在 25m 跨格边界、近 23.8m 中心距与 330°/s 转速下拼刀与砍身稳定命中", function()
     -- 拼刀测试：跨 x=0 格边界（cell 3 与 cell 4），y=0，z=30 避开 central_core
     local combatState = Combat.new_state()

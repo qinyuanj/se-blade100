@@ -73,15 +73,22 @@ function BotManager:set_enabled(enabled)
   if not nextEnabled then
     self.excessSince = nil
     local moveFn = self.ports.move_player
+    local climbFn = self.ports.set_climb_enabled
     for i = 1, #self.botList do
       local uid = self.botList[i]
       local entry = self.bots[uid]
-      if entry and entry.lastMoving then
-        entry.lastMoving = false
-        entry.lastDirX = 0.0
-        entry.lastDirZ = 0.0
-        if moveFn then
-          moveFn(uid, 0.0, 0.0)
+      if entry then
+        if entry.lastMoving then
+          entry.lastMoving = false
+          entry.lastDirX = 0.0
+          entry.lastDirZ = 0.0
+          if moveFn then
+            moveFn(uid, 0.0, 0.0)
+          end
+        end
+        entry.lastClimbEnabled = false
+        if climbFn then
+          climbFn(uid, false)
         end
       end
     end
@@ -139,6 +146,7 @@ function BotManager:spawn_bot(opts)
     lastDirX = 0.0,
     lastDirZ = 0.0,
     lastMoving = false,
+    lastClimbEnabled = false,
     pendingRetire = false,
     liquidityMaxRespawns = liquidityMax,
   }
@@ -155,6 +163,10 @@ function BotManager:remove_bot(botUid, reason)
 
   if self.ports.move_player then
     self.ports.move_player(botUid, 0.0, 0.0)
+  end
+  entry.lastClimbEnabled = false
+  if self.ports.set_climb_enabled then
+    self.ports.set_climb_enabled(botUid, false)
   end
   if entry.displayName then
     self.usedNames[entry.displayName] = nil
@@ -250,6 +262,10 @@ local function stop_entry_movement(ports, uid, entry)
     if ports.move_player then
       ports.move_player(uid, 0.0, 0.0)
     end
+  end
+  entry.lastClimbEnabled = false
+  if ports.set_climb_enabled then
+    ports.set_climb_enabled(uid, false)
   end
 end
 

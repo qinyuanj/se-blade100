@@ -175,6 +175,24 @@ function SeHost.create(rawEnv)
     return hostRng.nextFloat()
   end
 
+  local function ensure_char_cache(char)
+    local cache = charSyncCache[char]
+    if not cache then
+      cache = { attrs = {} }
+      charSyncCache[char] = cache
+    end
+    return cache
+  end
+
+  local function apply_climb_gate(cache, ctrl, enabled)
+    cache.climbEnabled = enabled
+    ctrl.ClimbEnabled = enabled
+    local stateType = e.Enums and e.Enums.ControllerStateType
+    if stateType and stateType.Climbing ~= nil and ctrl.SetStateEnabled then
+      ctrl:SetStateEnabled(stateType.Climbing, enabled)
+    end
+  end
+
   function host.configure_character(userId)
     local _, char = find_character(Players, trackedPlayers, userId)
     if not char then
@@ -184,13 +202,13 @@ function SeHost.create(rawEnv)
     if not ctrl then
       return
     end
+    local cache = ensure_char_cache(char)
     local tp = trackedPlayers[userId]
     local isBot = Config.is_bot_user_id(userId) or (type(tp) == "table" and tp.isBot == true)
     local isVirtual = Config.is_virtual_user_id(userId)
       or (type(tp) == "table" and (tp.isBot == true or tp.isDummy == true))
     local climbEnabled = not isVirtual
-    ctrl.ClimbEnabled = climbEnabled
-    if climbEnabled and Config.CLIMB_SPEED ~= nil then
+    if Config.CLIMB_SPEED ~= nil then
       pcall(function()
         ctrl.ClimbSpeed = Config.CLIMB_SPEED
       end)
@@ -209,16 +227,16 @@ function SeHost.create(rawEnv)
           ctrl:SetStateEnabled(st, false)
         end
       end
-      if stateType.Climbing ~= nil then
-        ctrl:SetStateEnabled(stateType.Climbing, climbEnabled)
-      end
       if stateType.Jumping ~= nil then
+        cache.jumpingEnabled = true
         ctrl:SetStateEnabled(stateType.Jumping, true)
       end
       if stateType.EggyRoll ~= nil then
+        cache.rollEnabled = true
         ctrl:SetStateEnabled(stateType.EggyRoll, true)
       end
     end
+    apply_climb_gate(cache, ctrl, climbEnabled)
   end
 
   local cachedUserdataGetPos = nil
@@ -342,6 +360,69 @@ function SeHost.create(rawEnv)
     end
   end
 
+  function host.set_climb_enabled(userId, enabled)
+    local char = resolve_char_fast(userId)
+    if not char then
+      return false
+    end
+    local ctrl = char.Controller
+    if not ctrl then
+      return false
+    end
+    local cache = ensure_char_cache(char)
+    local tp = trackedPlayers[userId]
+    local isDummy = Config.is_dummy_user_id(userId) or (type(tp) == "table" and tp.isDummy == true)
+    if isDummy then
+      if cache.climbEnabled ~= false then
+        apply_climb_gate(cache, ctrl, false)
+      end
+      return false
+    end
+    local isBot = Config.is_bot_user_id(userId) or (type(tp) == "table" and tp.isBot == true)
+    if not isBot then
+      return cache.climbEnabled ~= false
+    end
+    local wantEnabled = (enabled == true)
+    if wantEnabled and (
+      cache.jumpingEnabled == false
+      or cache.rollEnabled == false
+      or cache.visible == false
+      or char.Visible == false
+    ) then
+      wantEnabled = false
+    end
+    if cache.climbEnabled == wantEnabled then
+      return wantEnabled
+    end
+    apply_climb_gate(cache, ctrl, wantEnabled)
+    return wantEnabled
+  end
+
+  function host.roll_player(userId)
+    local char = resolve_char_fast(userId)
+    if not char then
+      return false
+    end
+    local tp = trackedPlayers[userId]
+    if Config.is_dummy_user_id(userId) or (type(tp) == "table" and tp.isDummy == true) then
+      return false
+    end
+    local cache = charSyncCache[char]
+    if char.Visible == false or (cache and (
+      cache.visible == false
+      or cache.rollEnabled == false
+      or cache.jumpingEnabled == false
+    )) then
+      return false
+    end
+    local ctrl = char.Controller
+    if ctrl and ctrl.Fling then
+      ctrl:Fling()
+      return true
+    end
+    return false
+  end
+
   function host.raycast_static(ox, oy, oz, dx, dy, dz)
     if not PhysicsService or not e.RaycastParams then
       return nil
@@ -393,11 +474,7 @@ function SeHost.create(rawEnv)
     if not char then
       return
     end
-    local cache = charSyncCache[char]
-    if not cache then
-      cache = { attrs = {} }
-      charSyncCache[char] = cache
-    end
+    local cache = ensure_char_cache(char)
     if attrs and char.SetAttribute then
       local cachedAttrs = cache.attrs
       for k, v in pairs(attrs) do
@@ -409,6 +486,9 @@ function SeHost.create(rawEnv)
     end
     if controllerProps then
       local ctrl = char.Controller
+      local tp = trackedPlayers[userId]
+      local isVirtual = Config.is_virtual_user_id(userId)
+        or (type(tp) == "table" and (tp.isBot == true or tp.isDummy == true))
       if ctrl then
         if controllerProps.maxHealth ~= nil and cache.maxHealth ~= controllerProps.maxHealth then
           cache.maxHealth = controllerProps.maxHealth
@@ -439,6 +519,13 @@ function SeHost.create(rawEnv)
             cache.rollEnabled = rollEnabled
             ctrl:SetStateEnabled(eggyRoll, rollEnabled)
           end
+        end
+        if isVirtual and cache.climbEnabled == true and (
+          controllerProps.jumpingEnabled == false
+          or rollEnabled == false
+          or controllerProps.visible == false
+        ) then
+          apply_climb_gate(cache, ctrl, false)
         end
       end
       if controllerProps.visible ~= nil and cache.visible ~= controllerProps.visible then
@@ -598,6 +685,18 @@ function SeHost.create(rawEnv)
   function host.destroy_character(userId)
     local player, char = find_character(Players, trackedPlayers, userId)
     local targetChar = char or trackedChars[userId]
+    if targetChar then
+      local cache = charSyncCache[targetChar]
+      if cache and cache.climbEnabled == true and targetChar.Controller then
+        local tp = trackedPlayers[userId]
+        local isVirtual = Config.is_virtual_user_id(userId)
+          or (type(tp) == "table" and (tp.isBot == true or tp.isDummy == true))
+        if isVirtual then
+          apply_climb_gate(cache, targetChar.Controller, false)
+        end
+      end
+      charSyncCache[targetChar] = nil
+    end
     trackedChars[userId] = nil
     trackedPlayers[userId] = nil
     if targetChar and targetChar.Destroy then

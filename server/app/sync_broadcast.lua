@@ -163,6 +163,9 @@ function SyncBroadcast.sync_player(ctx, player, now)
     attrs[Config.ATTRS.DUMMY_ID] = player.userId
   end
   local canMove = StateMatrix.can_move(player, now)
+  if (player.isBot or player.isDummy) and not canMove and ctx.host.set_climb_enabled then
+    ctx.host.set_climb_enabled(player.userId, false)
+  end
   local walkSpeed = canMove and player.stats.walkSpeed or 0.0
   local controllerProps = {
     maxHealth = player.stats.maxHealth,

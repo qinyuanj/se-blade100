@@ -71,36 +71,234 @@ local CORRIDOR_HALF_WIDTH = SpatialTopology.CROSS_CORRIDORS.halfWidth
 local CORRIDOR_INNER = SpatialTopology.CROSS_CORRIDORS.innerClear
 local CORRIDOR_OUTER = SpatialTopology.CROSS_CORRIDORS.outerExtent
 
--- 有效宽坡入口单一真源（仅包含真实宽坡入口，不含主 Quad 南北攀爬墙）
+-- 有效一层宽坡坡脚入口单一真源（仅包含 6 处 L0 -> L1 真实宽坡入口，不含主 Quad 南北攀爬墙）
 SpatialTopology.RAMP_ENTRIES = {
   { id = "main_east_ramp", x = 35.5, z = 0.0, zone = "main_quad" },
   { id = "main_west_ramp", x = -35.5, z = 0.0, zone = "main_quad" },
-  { id = "ne_south_ramp", x = 54.0, z = -39.0, zone = "ne_quad" },
-  { id = "nw_east_ramp", x = -39.0, z = -54.0, zone = "nw_quad" },
-  { id = "se_west_ramp", x = 39.0, z = 54.0, zone = "se_quad" },
-  { id = "sw_east_ramp", x = -39.0, z = 54.0, zone = "sw_quad" },
+  { id = "ne_south_ramp", x = 54.0, z = -33.5, zone = "ne_quad" },
+  { id = "nw_east_ramp", x = -30.5, z = -54.0, zone = "nw_quad" },
+  { id = "se_west_ramp", x = 33.0, z = 61.5, zone = "se_quad" },
+  { id = "sw_east_ramp", x = -31.0, z = 54.0, zone = "sw_quad" },
 }
 
--- 高层楼面有效承重支撑矩形（与 Batch 1/2 物理灰盒一致，供 L1/L2 掉落物防悬空约束使用）
+-- 高台有效承重支撑矩形（精确对齐场景 Arena_Physics 物理构件，含西南 5 座独立悬空浮岛与二层南北连廊）
 SpatialTopology.FLOOR_SUPPORTS = {
   L1 = {
-    -- 中央主 Quad L1 环廊四边
-    { id = "main_l1_n", minX = -26.0, maxX = 26.0, minZ = -26.0, maxZ = -18.0 },
-    { id = "main_l1_s", minX = -26.0, maxX = 26.0, minZ = 18.0, maxZ = 26.0 },
-    { id = "main_l1_w", minX = -26.0, maxX = -18.0, minZ = -18.0, maxZ = 18.0 },
-    { id = "main_l1_e", minX = 18.0, maxX = 26.0, minZ = -18.0, maxZ = 18.0 },
-    -- 四个卫星区 L1 台面
-    { id = "ne_l1", minX = 39.0, maxX = 69.0, minZ = -69.0, maxZ = -39.0 },
-    { id = "nw_l1", minX = -69.0, maxX = -39.0, minZ = -69.0, maxZ = -39.0 },
-    { id = "se_l1", minX = 39.0, maxX = 69.0, minZ = 39.0, maxZ = 69.0 },
-    { id = "sw_l1", minX = -69.0, maxX = -39.0, minZ = 39.0, maxZ = 69.0 },
+    -- 中央主区一层环廊四边与二层南北攀爬连廊
+    { id = "main_l1_n", minX = -26.0, maxX = 26.0, minZ = -26.0, maxZ = -18.0, platformId = "plat_main_l1" },
+    { id = "main_l1_s", minX = -26.0, maxX = 26.0, minZ = 18.0, maxZ = 26.0, platformId = "plat_main_l1" },
+    { id = "main_l1_w", minX = -26.0, maxX = -18.0, minZ = -18.0, maxZ = 18.0, platformId = "plat_main_l1" },
+    { id = "main_l1_e", minX = 18.0, maxX = 26.0, minZ = -18.0, maxZ = 18.0, platformId = "plat_main_l1" },
+    { id = "main_l1_link_n", minX = -3.0, maxX = 3.0, minZ = -18.0, maxZ = -10.0, platformId = "plat_main_l1" },
+    { id = "main_l1_link_s", minX = -3.0, maxX = 3.0, minZ = 10.0, maxZ = 18.0, platformId = "plat_main_l1" },
+    -- 东北实心高台
+    { id = "ne_l1", minX = 41.0, maxX = 67.0, minZ = -65.0, maxZ = -43.0, platformId = "plat_ne_l1" },
+    -- 西北十字立交高台
+    { id = "nw_l1_ew", minX = -68.0, maxX = -40.0, minZ = -58.0, maxZ = -50.0, platformId = "plat_nw_l1" },
+    { id = "nw_l1_ns_n", minX = -58.0, maxX = -50.0, minZ = -68.0, maxZ = -58.0, platformId = "plat_nw_l1" },
+    { id = "nw_l1_ns_s", minX = -58.0, maxX = -50.0, minZ = -50.0, maxZ = -40.0, platformId = "plat_nw_l1" },
+    -- 东南 L 形高台
+    { id = "se_l1_east", minX = 57.5, maxX = 65.5, minZ = 42.5, maxZ = 65.5, platformId = "plat_se_l1" },
+    { id = "se_l1_south", minX = 42.5, maxX = 57.5, minZ = 57.5, maxZ = 65.5, platformId = "plat_se_l1" },
+    -- 西南 5 座独立悬空浮岛（东岛、中心岛、北岛、西北孤岛、南侧孤岛）
+    { id = "sw_island_east", minX = -46.5, maxX = -40.5, minZ = 51.0, maxZ = 57.0, platformId = "plat_sw_east" },
+    { id = "sw_island_center", minX = -57.0, maxX = -51.0, minZ = 51.0, maxZ = 57.0, platformId = "plat_sw_center" },
+    { id = "sw_island_north", minX = -53.0, maxX = -47.0, minZ = 40.5, maxZ = 46.5, platformId = "plat_sw_north" },
+    { id = "sw_island_nw", minX = -67.0, maxX = -61.0, minZ = 41.0, maxZ = 47.0, platformId = "plat_sw_nw" },
+    { id = "sw_island_south", minX = -57.0, maxX = -51.0, minZ = 65.0, maxZ = 70.0, platformId = "plat_sw_south" },
   },
   L2 = {
-    -- 中央王座与西侧起跳台
-    { id = "main_l2_throne", minX = -7.0, maxX = 7.0, minZ = -7.0, maxZ = 7.0 },
-    { id = "main_l2_west_pad", minX = -22.0, maxX = -15.0, minZ = -5.0, maxZ = 5.0 },
+    -- 二层中央王座与西跳板
+    { id = "main_l2_throne", minX = -7.0, maxX = 7.0, minZ = -7.0, maxZ = 7.0, platformId = "plat_l2_throne" },
+    { id = "main_l2_west_pad", minX = -22.0, maxX = -15.0, minZ = -5.0, maxZ = 5.0, platformId = "plat_l2_west_pad" },
   },
 }
+
+-- 7 处宽坡双向门户（6 处 L0 <-> L1 宽坡 + 1 处 L1 <-> L2 二层东侧斜桥）
+SpatialTopology.RAMP_PORTALS = {
+  {
+    id = "ramp_main_east",
+    lowPlatformId = "plat_l0", highPlatformId = "plat_main_l1",
+    minX = 26.0, maxX = 35.5, minZ = -4.0, maxZ = 4.0,
+    axis = "x", lowCoord = 35.5, highCoord = 26.0,
+    lowY = 0.0, highY = 3.6,
+    lowAnchorX = 36.5, lowAnchorZ = 0.0,
+    highAnchorX = 24.8, highAnchorZ = 0.0,
+  },
+  {
+    id = "ramp_main_west",
+    lowPlatformId = "plat_l0", highPlatformId = "plat_main_l1",
+    minX = -35.5, maxX = -26.0, minZ = -4.0, maxZ = 4.0,
+    axis = "x", lowCoord = -35.5, highCoord = -26.0,
+    lowY = 0.0, highY = 3.6,
+    lowAnchorX = -36.5, lowAnchorZ = 0.0,
+    highAnchorX = -24.8, highAnchorZ = 0.0,
+  },
+  {
+    id = "ramp_ne_south",
+    lowPlatformId = "plat_l0", highPlatformId = "plat_ne_l1",
+    minX = 51.0, maxX = 57.0, minZ = -43.0, maxZ = -33.5,
+    axis = "z", lowCoord = -33.5, highCoord = -43.0,
+    lowY = 0.0, highY = 3.6,
+    lowAnchorX = 54.0, lowAnchorZ = -32.5,
+    highAnchorX = 54.0, highAnchorZ = -44.2,
+  },
+  {
+    id = "ramp_nw_east",
+    lowPlatformId = "plat_l0", highPlatformId = "plat_nw_l1",
+    minX = -40.0, maxX = -30.5, minZ = -58.0, maxZ = -50.0,
+    axis = "x", lowCoord = -30.5, highCoord = -40.0,
+    lowY = 0.0, highY = 3.6,
+    lowAnchorX = -29.5, lowAnchorZ = -54.0,
+    highAnchorX = -41.2, highAnchorZ = -54.0,
+  },
+  {
+    id = "ramp_se_west",
+    lowPlatformId = "plat_l0", highPlatformId = "plat_se_l1",
+    minX = 33.0, maxX = 42.5, minZ = 58.5, maxZ = 64.5,
+    axis = "x", lowCoord = 33.0, highCoord = 42.5,
+    lowY = 0.0, highY = 3.6,
+    lowAnchorX = 32.0, lowAnchorZ = 61.5,
+    highAnchorX = 43.7, highAnchorZ = 61.5,
+  },
+  {
+    id = "ramp_sw_east",
+    lowPlatformId = "plat_l0", highPlatformId = "plat_sw_east",
+    minX = -40.5, maxX = -31.0, minZ = 51.0, maxZ = 57.0,
+    axis = "x", lowCoord = -31.0, highCoord = -40.5,
+    lowY = 0.0, highY = 3.6,
+    lowAnchorX = -30.0, lowAnchorZ = 54.0,
+    highAnchorX = -41.7, highAnchorZ = 54.0,
+  },
+  {
+    id = "ramp_l2_east",
+    lowPlatformId = "plat_main_l1", highPlatformId = "plat_l2_throne",
+    minX = 7.0, maxX = 18.0, minZ = -2.0, maxZ = 2.0,
+    axis = "x", lowCoord = 18.0, highCoord = 7.0,
+    lowY = 3.6, highY = 7.2,
+    lowAnchorX = 19.2, lowAnchorZ = 0.0,
+    highAnchorX = 5.8, highAnchorZ = 0.0,
+  },
+}
+
+-- 10 组两段式攀爬墙门户（1.8m 踏台进深 3.0m + 1.8m 上壁厚 0.4m）
+SpatialTopology.CLIMB_PORTALS = {
+  {
+    id = "climb_main_n",
+    fromPlatformId = "plat_l0", toPlatformId = "plat_main_l1",
+    baseY = 0.0, stepY = 1.8, topY = 3.6, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", minLateral = -3.0, maxLateral = 3.0,
+    usableMinLateral = -3.0, usableMaxLateral = 3.0, width = 6.0,
+    outerCoord = -29.0, wall2Coord = -26.0,
+    entryX = 0.0, entryZ = -29.9,
+    topAnchorX = 0.0, topAnchorZ = -24.5,
+  },
+  {
+    id = "climb_main_s",
+    fromPlatformId = "plat_l0", toPlatformId = "plat_main_l1",
+    baseY = 0.0, stepY = 1.8, topY = 3.6, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = 0.0, normalZ = -1.0,
+    widthAxis = "x", minLateral = -3.0, maxLateral = 3.0,
+    usableMinLateral = -3.0, usableMaxLateral = 3.0, width = 6.0,
+    outerCoord = 29.0, wall2Coord = 26.0,
+    entryX = 0.0, entryZ = 29.9,
+    topAnchorX = 0.0, topAnchorZ = 24.5,
+  },
+  {
+    id = "climb_l2_n",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l2_throne",
+    baseY = 3.6, stepY = 5.4, topY = 7.2, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", minLateral = -3.0, maxLateral = 3.0,
+    usableMinLateral = -3.0, usableMaxLateral = 3.0, width = 6.0,
+    outerCoord = -10.0, wall2Coord = -7.0,
+    entryX = 0.0, entryZ = -10.9,
+    topAnchorX = 0.0, topAnchorZ = -5.5,
+  },
+  {
+    id = "climb_l2_s",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l2_throne",
+    baseY = 3.6, stepY = 5.4, topY = 7.2, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = 0.0, normalZ = -1.0,
+    widthAxis = "x", minLateral = -3.0, maxLateral = 3.0,
+    usableMinLateral = -3.0, usableMaxLateral = 3.0, width = 6.0,
+    outerCoord = 10.0, wall2Coord = 7.0,
+    entryX = 0.0, entryZ = 10.9,
+    topAnchorX = 0.0, topAnchorZ = 5.5,
+  },
+  {
+    id = "climb_l2_west",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l2_west_pad",
+    baseY = 3.6, stepY = 5.4, topY = 7.2, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", minLateral = -21.0, maxLateral = -16.0,
+    usableMinLateral = -21.0, usableMaxLateral = -18.0, width = 5.0,
+    outerCoord = -8.0, wall2Coord = -5.0,
+    entryX = -19.5, entryZ = -8.9,
+    topAnchorX = -19.0, topAnchorZ = -3.2,
+  },
+  {
+    id = "climb_ne_west",
+    fromPlatformId = "plat_l0", toPlatformId = "plat_ne_l1",
+    baseY = 0.0, stepY = 1.8, topY = 3.6, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = 1.0, normalZ = 0.0,
+    widthAxis = "z", minLateral = -57.0, maxLateral = -51.0,
+    usableMinLateral = -57.0, usableMaxLateral = -51.0, width = 6.0,
+    outerCoord = 38.0, wall2Coord = 41.0,
+    entryX = 37.1, entryZ = -54.0,
+    topAnchorX = 42.5, topAnchorZ = -54.0,
+  },
+  {
+    id = "climb_ne_east",
+    fromPlatformId = "plat_l0", toPlatformId = "plat_ne_l1",
+    baseY = 0.0, stepY = 1.8, topY = 3.6, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = -1.0, normalZ = 0.0,
+    widthAxis = "z", minLateral = -57.0, maxLateral = -51.0,
+    usableMinLateral = -57.0, usableMaxLateral = -51.0, width = 6.0,
+    outerCoord = 70.0, wall2Coord = 67.0,
+    entryX = 70.9, entryZ = -54.0,
+    topAnchorX = 65.5, topAnchorZ = -54.0,
+  },
+  {
+    id = "climb_nw_north",
+    fromPlatformId = "plat_l0", toPlatformId = "plat_nw_l1",
+    baseY = 0.0, stepY = 1.8, topY = 3.6, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", minLateral = -57.0, maxLateral = -51.0,
+    usableMinLateral = -57.0, usableMaxLateral = -51.0, width = 6.0,
+    outerCoord = -71.0, wall2Coord = -68.0,
+    entryX = -54.0, entryZ = -71.9,
+    topAnchorX = -54.0, topAnchorZ = -66.5,
+  },
+  {
+    id = "climb_se_north",
+    fromPlatformId = "plat_l0", toPlatformId = "plat_se_l1",
+    baseY = 0.0, stepY = 1.8, topY = 3.6, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", minLateral = 58.5, maxLateral = 64.5,
+    usableMinLateral = 58.5, usableMaxLateral = 64.5, width = 6.0,
+    outerCoord = 39.5, wall2Coord = 42.5,
+    entryX = 61.5, entryZ = 38.6,
+    topAnchorX = 61.5, topAnchorZ = 44.0,
+  },
+  {
+    id = "climb_sw_north",
+    fromPlatformId = "plat_l0", toPlatformId = "plat_sw_north",
+    baseY = 0.0, stepY = 1.8, topY = 3.6, stepDepth = 3.0, wall2Thickness = 0.4,
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", minLateral = -53.0, maxLateral = -47.0,
+    usableMinLateral = -53.0, usableMaxLateral = -47.0, width = 6.0,
+    outerCoord = 37.5, wall2Coord = 40.5,
+    entryX = -50.0, entryZ = 36.6,
+    topAnchorX = -50.0, topAnchorZ = 42.0,
+  },
+}
+
+local RAMP_PORTALS = SpatialTopology.RAMP_PORTALS
+local RAMP_PORTAL_COUNT = #RAMP_PORTALS
+local CLIMB_PORTALS = SpatialTopology.CLIMB_PORTALS
+local CLIMB_PORTAL_COUNT = #CLIMB_PORTALS
 
 -- ============================================================
 -- 3. 静态实体障碍 3D AABB 列表（11 座：1 主核心 + 4 卫星区实体墙基/粗柱）
@@ -533,6 +731,103 @@ function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, comba
     return true, bestT, bestNx, bestNz, bestOb
   end
   return false, nil, nil, nil, nil
+end
+
+---采样点 (x, z) 在 7 处宽坡顶面上的线性插值标高（零分配）。
+---若传入 yHint，仅匹配与 yHint 高差不超过 maxDiff（默认 2.2m）的斜坡，以区分桥底与桥面。
+function SpatialTopology.sample_ramp_y(x, yHint, z, maxDiff)
+  local tol = maxDiff or 2.2
+  for i = 1, RAMP_PORTAL_COUNT do
+    local ramp = RAMP_PORTALS[i]
+    if x >= (ramp.minX - EPS) and x <= (ramp.maxX + EPS)
+      and z >= (ramp.minZ - EPS) and z <= (ramp.maxZ + EPS)
+    then
+      local coord = (ramp.axis == "x") and x or z
+      local span = ramp.highCoord - ramp.lowCoord
+      local t = 0.0
+      if abs(span) > EPS then
+        t = (coord - ramp.lowCoord) / span
+      end
+      if t < 0.0 then
+        t = 0.0
+      elseif t > 1.0 then
+        t = 1.0
+      end
+      local ry = ramp.lowY + (ramp.highY - ramp.lowY) * t
+      if yHint == nil or abs(yHint - ry) <= tol then
+        return ry, ramp
+      end
+    end
+  end
+  return nil, nil
+end
+
+---查询坐标 (x, y, z) 下方最高有效静态承重标高（含二层台面、一层高台/五浮岛、7 处宽坡、攀爬墙一段踏台及地面）。
+function SpatialTopology.resolve_support_y(x, y, z, margin)
+  local m = margin or 0.0
+  if m < 0.0 then
+    m = 0.0
+  end
+  local yy = y or 0.0
+  local bestY = SpatialTopology.L0_Y
+  local maxAcceptY = yy + 0.55
+
+  -- 1. 二层台面 (7.2m)
+  if maxAcceptY >= SpatialTopology.L2_Y then
+    local l2 = SpatialTopology.FLOOR_SUPPORTS.L2
+    for i = 1, #l2 do
+      local rect = l2[i]
+      if x >= (rect.minX + m) and x <= (rect.maxX - m)
+        and z >= (rect.minZ + m) and z <= (rect.maxZ - m)
+      then
+        if SpatialTopology.L2_Y > bestY then
+          bestY = SpatialTopology.L2_Y
+        end
+        break
+      end
+    end
+  end
+
+  -- 2. 一层高台与西南五浮岛 (3.6m)
+  if maxAcceptY >= SpatialTopology.L1_Y and bestY < SpatialTopology.L1_Y then
+    local l1 = SpatialTopology.FLOOR_SUPPORTS.L1
+    for i = 1, #l1 do
+      local rect = l1[i]
+      if x >= (rect.minX + m) and x <= (rect.maxX - m)
+        and z >= (rect.minZ + m) and z <= (rect.maxZ - m)
+      then
+        bestY = SpatialTopology.L1_Y
+        break
+      end
+    end
+  end
+
+  -- 3. 7 处宽坡线性插值面
+  local rampY = SpatialTopology.sample_ramp_y(x, nil, z)
+  if rampY ~= nil and rampY <= maxAcceptY and rampY > bestY then
+    bestY = rampY
+  end
+
+  -- 4. 10 组两段式攀爬墙的一段中间踏台顶面 (stepY = baseY + 1.8m)
+  for i = 1, CLIMB_PORTAL_COUNT do
+    local climb = CLIMB_PORTALS[i]
+    if climb.stepY <= maxAcceptY and climb.stepY > bestY then
+      local lat = (climb.widthAxis == "x") and x or z
+      if lat >= (climb.minLateral + m) and lat <= (climb.maxLateral - m) then
+        local along = (climb.widthAxis == "x") and z or x
+        local minA = climb.outerCoord
+        local maxA = climb.wall2Coord
+        if minA > maxA then
+          minA, maxA = maxA, minA
+        end
+        if along >= (minA - EPS) and along <= (maxA + EPS) then
+          bestY = climb.stepY
+        end
+      end
+    end
+  end
+
+  return bestY
 end
 
 ---检测同层战斗平面上 2D 线段是否被 occludesCombat=true 的静态实体墙核/粗柱阻断。
