@@ -726,6 +726,89 @@ describe("blade100 client UiHudView", function()
     end
     view:Destroy()
   end)
+
+  it("生存区状态胶囊区分金色无敌与独立配色保护，并存时无敌优先且无敌独享金色血条覆层", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local view = UiHudView.new()
+    view:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      Vector2 = env.api.Vector2,
+      Vector4 = env.api.Vector4,
+      Color = env.api.Color,
+      Enums = env.api.Enums,
+    })
+
+    local baseStats = {
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 2,
+      bladeMaxDur = 20,
+      bladeCount = 3,
+      aliveBladeCount = 3,
+      health = 100,
+      maxHealth = 100,
+      invulnerableRemain = 0.0,
+      protectedRemain = 4.5,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+      heldItem = "",
+      canUseHeldItem = false,
+      caps = {},
+    }
+
+    -- 1. 仅保护激活：展示独立配色保护胶囊并水平居中，隐藏无敌胶囊与金色血条覆层
+    view:UpdateHud(baseStats, 7, 10.0)
+    assert.is_not_nil(env.byName.panel_ctrlProtected)
+    assert.is_true(env.byName.panel_ctrlProtected.Visible)
+    assert.are.equal("保护 4.5s", env.byName.panel_ctrlProtected_label.Text)
+    assert.is_false(env.byName.panel_ctrlShield.Visible)
+    assert.is_false(env.byName.bar_shieldOverlay.Visible)
+    assert.is_near(view.layout.hud.statusRowCenter.x, env.byName.panel_ctrlProtected.Position.x, 1.0)
+    assert.is_false(
+      env.byName.panel_ctrlProtected.Color.r == env.byName.panel_ctrlShield.Color.r
+        and env.byName.panel_ctrlProtected.Color.g == env.byName.panel_ctrlShield.Color.g
+        and env.byName.panel_ctrlProtected.Color.b == env.byName.panel_ctrlShield.Color.b,
+      "保护胶囊颜色必须区别于无敌金色"
+    )
+
+    -- 同帧重复刷新命中脏缓存：零冗余写操作
+    env.reset_writes()
+    view:UpdateHud(baseStats, 7, 10.0)
+    assert.are.equal(0, env.get_write_count("panel_ctrlProtected", "Visible"))
+    assert.are.equal(0, env.get_write_count("panel_ctrlProtected_label", "Text"))
+
+    -- 2. 保护 + 减速共存（例如减速中传送落地 0.2s 保护）：保护在左、减速在右
+    baseStats.protectedRemain = 0.2
+    baseStats.slowRemain = 5.4
+    view:UpdateHud(baseStats, 7, 10.1)
+    assert.is_true(env.byName.panel_ctrlProtected.Visible)
+    assert.are.equal("保护 0.2s", env.byName.panel_ctrlProtected_label.Text)
+    assert.is_true(env.byName.panel_ctrlSlow.Visible)
+    assert.is_true(env.byName.panel_ctrlProtected.Position.x < env.byName.panel_ctrlSlow.Position.x)
+
+    -- 3. 无敌与保护短时并存（例如无敌中用传送符）：按无敌优先展示，隐藏保护胶囊并点亮金色血条覆层
+    baseStats.invulnerableRemain = 9.0
+    baseStats.protectedRemain = 0.2
+    baseStats.slowRemain = 0.0
+    view:UpdateHud(baseStats, 7, 10.2)
+    assert.is_true(env.byName.panel_ctrlShield.Visible)
+    assert.are.equal("无敌 9.0s", env.byName.panel_ctrlShield_label.Text)
+    assert.is_false(env.byName.panel_ctrlProtected.Visible)
+    assert.is_true(env.byName.bar_shieldOverlay.Visible)
+    assert.is_near(60.0, env.byName.bar_shieldOverlay.Percent, 1e-6)
+
+    -- 4. 无敌与保护均归零：两者与血条覆层均隐藏
+    baseStats.invulnerableRemain = 0.0
+    baseStats.protectedRemain = 0.0
+    view:UpdateHud(baseStats, 7, 20.0)
+    assert.is_false(env.byName.panel_ctrlShield.Visible)
+    assert.is_false(env.byName.panel_ctrlProtected.Visible)
+    assert.is_false(env.byName.bar_shieldOverlay.Visible)
+
+    view:Destroy()
+  end)
 end)
 
 describe("blade100 client UiRespawnShopView", function()

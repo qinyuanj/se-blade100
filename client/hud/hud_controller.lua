@@ -5,6 +5,7 @@ local SessionUiTips = require("client.hud.session_ui_tips")
 
 local ATTR_MASK = Config.ATTRS.MASK
 local ATTR_INVULNERABLE_END = Config.ATTRS.INVULNERABLE_END
+local ATTR_PROTECTED_END = Config.ATTRS.PROTECTED_END
 local ATTR_STUN_END = Config.ATTRS.STUN_END
 local ATTR_SLOW_END = Config.ATTRS.SLOW_END
 local ATTR_REFORGE_END = Config.ATTRS.REFORGE_END
@@ -42,11 +43,13 @@ local function record_display_snapshot(self, hudStats, bMask)
   self._lastDisplayMask = bMask
   if hudStats then
     self._lastDisplayInvulnerableT = timer_bucket_tenths(hudStats.invulnerableRemain)
+    self._lastDisplayProtectedT = timer_bucket_tenths(hudStats.protectedRemain)
     self._lastDisplayStunT = timer_bucket_tenths(hudStats.stunRemain)
     self._lastDisplaySlowT = timer_bucket_tenths(hudStats.slowRemain)
     self._lastDisplayReforgeT = timer_bucket_tenths(hudStats.reforgeRemain)
   else
     self._lastDisplayInvulnerableT = nil
+    self._lastDisplayProtectedT = nil
     self._lastDisplayStunT = nil
     self._lastDisplaySlowT = nil
     self._lastDisplayReforgeT = nil
@@ -60,6 +63,7 @@ local function is_display_dirty(self, hudStats, bMask)
   end
   return bMask ~= self._lastDisplayMask
     or timer_bucket_tenths(hudStats.invulnerableRemain) ~= self._lastDisplayInvulnerableT
+    or timer_bucket_tenths(hudStats.protectedRemain) ~= self._lastDisplayProtectedT
     or timer_bucket_tenths(hudStats.stunRemain) ~= self._lastDisplayStunT
     or timer_bucket_tenths(hudStats.slowRemain) ~= self._lastDisplaySlowT
     or timer_bucket_tenths(hudStats.reforgeRemain) ~= self._lastDisplayReforgeT
@@ -174,11 +178,13 @@ end
 
 local function sync_live_end_attrs(self, now, dt, charAttrs)
   local invEnd = charAttrs[ATTR_INVULNERABLE_END]
+  local protEnd = charAttrs[ATTR_PROTECTED_END]
   local stunEnd = charAttrs[ATTR_STUN_END]
   local slowEnd = charAttrs[ATTR_SLOW_END]
   local reforgeEnd = charAttrs[ATTR_REFORGE_END]
 
   local hasLiveEndAttrs = (type(invEnd) == "number")
+    or (type(protEnd) == "number")
     or (type(stunEnd) == "number")
     or (type(slowEnd) == "number")
     or (type(reforgeEnd) == "number")
@@ -196,6 +202,13 @@ local function sync_live_end_attrs(self, now, dt, charAttrs)
     s.invulnerableRemain = math.max(0.0, s.invulnerableRemain - dt)
   end
   s.isInvulnerable = (s.invulnerableRemain or 0.0) > 0.0
+
+  if type(protEnd) == "number" then
+    s.protectedRemain = math.max(0.0, protEnd - now)
+  elseif hasDt and type(s.protectedRemain) == "number" and s.protectedRemain > 0.0 then
+    s.protectedRemain = math.max(0.0, s.protectedRemain - dt)
+  end
+  s.isProtected = (s.protectedRemain or 0.0) > 0.0
 
   if type(stunEnd) == "number" then
     s.stunRemain = math.max(0.0, stunEnd - now)
@@ -236,6 +249,13 @@ local function step_timers_internal(self, dt)
     local active, changed = advance_hud_timer(s, "invulnerableRemain", dt)
     if active then
       s.isInvulnerable = s.invulnerableRemain > 0.0
+      if changed then
+        hudTimerChanged = true
+      end
+    end
+    active, changed = advance_hud_timer(s, "protectedRemain", dt)
+    if active then
+      s.isProtected = s.protectedRemain > 0.0
       if changed then
         hudTimerChanged = true
       end
@@ -318,6 +338,7 @@ function HudController.new(port)
   self._lastNow = nil
   self._lastDisplayMask = nil
   self._lastDisplayInvulnerableT = nil
+  self._lastDisplayProtectedT = nil
   self._lastDisplayStunT = nil
   self._lastDisplaySlowT = nil
   self._lastDisplayReforgeT = nil
@@ -536,9 +557,11 @@ function HudController:get_control_status()
   local isStunned = s.isStunned == true or (s.stunRemain or 0.0) > 0.0
   local isSlowed = s.isSlowed == true or (s.slowRemain or 0.0) > 0.0
   local isInvulnerable = s.isInvulnerable == true or (s.invulnerableRemain or 0.0) > 0.0
+  local isProtected = s.isProtected == true or (s.protectedRemain or 0.0) > 0.0
   local heldItem = s.heldItem or ""
   return {
     isInvulnerable = isInvulnerable,
+    isProtected = isProtected,
     isStunned = isStunned,
     isSlowed = isSlowed,
     heldItem = heldItem,
@@ -725,6 +748,7 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
   local liveTimerBucketChanged = false
   if self.hudStats then
     liveTimerBucketChanged = timer_bucket_tenths(self.hudStats.invulnerableRemain) ~= self._lastDisplayInvulnerableT
+      or timer_bucket_tenths(self.hudStats.protectedRemain) ~= self._lastDisplayProtectedT
       or timer_bucket_tenths(self.hudStats.stunRemain) ~= self._lastDisplayStunT
       or timer_bucket_tenths(self.hudStats.slowRemain) ~= self._lastDisplaySlowT
       or timer_bucket_tenths(self.hudStats.reforgeRemain) ~= self._lastDisplayReforgeT

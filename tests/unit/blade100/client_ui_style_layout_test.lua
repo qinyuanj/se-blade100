@@ -331,7 +331,7 @@ describe("blade100 client UiStyle", function()
       assert.matches("^official://image/%d+$", iconUri)
     end
 
-    for _, ctrlKey in ipairs({ "shield", "stun", "slow", "reforge" }) do
+    for _, ctrlKey in ipairs({ "shield", "protected", "stun", "slow", "reforge" }) do
       local meta = UiStyle.CONTROL_META[ctrlKey]
       assert.is_table(meta, "缺少 CONTROL_META[" .. ctrlKey .. "]")
       assert.are.equal(ctrlKey, meta.key)
@@ -339,6 +339,14 @@ describe("blade100 client UiStyle", function()
       assert.matches("^official://image/%d+$", meta.icon)
       assert.is_table(meta.color)
     end
+    local shieldColor = UiStyle.CONTROL_META.shield.color
+    local protColor = UiStyle.CONTROL_META.protected.color
+    assert.are.equal("保护", UiStyle.CONTROL_META.protected.label)
+    assert.is_true(protColor.b > protColor.r, "保护态状态胶囊应为银白/浅青色")
+    assert.is_false(
+      shieldColor.r == protColor.r and shieldColor.g == protColor.g and shieldColor.b == protColor.b,
+      "保护态状态胶囊配色必须明显区别于无敌金色"
+    )
   end)
 
   it("CreateLabel / CreateColorBtn / CreateModalShell / CreateWoodSlot 遵守 EUITextLabel 规范并支持交互与回退", function()

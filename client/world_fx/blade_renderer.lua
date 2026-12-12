@@ -11,6 +11,7 @@ local ATTRS = Config.ATTRS
 local ATTR_STATE = ATTRS.STATE
 local ATTR_IS_LEADER = ATTRS.IS_LEADER
 local ATTR_INVULNERABLE_END = ATTRS.INVULNERABLE_END
+local ATTR_PROTECTED_END = ATTRS.PROTECTED_END
 local ATTR_STUN_END = ATTRS.STUN_END
 local ATTR_SLOW_END = ATTRS.SLOW_END
 local ATTR_HELD_ITEM = ATTRS.HELD_ITEM
@@ -377,6 +378,7 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
   local isAlive = (attrs ~= nil and attrs[ATTR_STATE] == STATE_ALIVE)
   if isAlive then
     local invulnerableEnd = attrs[ATTR_INVULNERABLE_END]
+    local protectedEnd = attrs[ATTR_PROTECTED_END]
     local stunEnd = attrs[ATTR_STUN_END]
     local slowEnd = attrs[ATTR_SLOW_END]
     baseMode = resolve_fresnel_mode(
@@ -384,7 +386,8 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
       invulnerableEnd ~= nil and invulnerableEnd > now,
       stunEnd ~= nil and stunEnd > now,
       slowEnd ~= nil and slowEnd > now,
-      attrs[ATTRS.IS_RED_NAME] == true
+      attrs[ATTRS.IS_RED_NAME] == true,
+      protectedEnd ~= nil and protectedEnd > now
     )
   end
 

@@ -447,6 +447,30 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.is_true(fx.byName.panel_reforge.Visible)
     assert.matches("2%.4s", fx.byName.label_reforge.Text)
     assert.is_near(80.0, fx.byName.ring_reforge.Percent, 0.5)
+
+    -- 实时 B_ProtectedEnd 驱动独立保护胶囊倒计时，无敌清零时不误显无敌，开盾后切换为无敌胶囊
+    fx.localAttrs.B_InvulnerableEnd = 0.0
+    fx.localAttrs.B_ProtectedEnd = 107.5
+    fx.localAttrs.B_SlowEnd = 0.0
+    fx.set_time(103.0)
+    fx.frameSignal:Fire()
+    assert.is_true(fx.byName.panel_ctrlProtected.Visible)
+    assert.are.equal("保护 4.5s", fx.byName.panel_ctrlProtected_label.Text)
+    assert.is_false(fx.byName.panel_ctrlShield.Visible)
+    assert.is_false(fx.byName.bar_shieldOverlay.Visible)
+
+    fx.set_time(105.0)
+    fx.frameSignal:Fire()
+    assert.are.equal("保护 2.5s", fx.byName.panel_ctrlProtected_label.Text)
+
+    fx.localAttrs.B_InvulnerableEnd = 115.0
+    fx.localAttrs.B_ProtectedEnd = 0.0
+    fx.frameSignal:Fire()
+    assert.is_false(fx.byName.panel_ctrlProtected.Visible)
+    assert.is_true(fx.byName.panel_ctrlShield.Visible)
+    assert.are.equal("无敌 10.0s", fx.byName.panel_ctrlShield_label.Text)
+    assert.is_true(fx.byName.bar_shieldOverlay.Visible)
+
     assert.are.equal(0, fx.get_find_count(), "模块化模式运行期不得调用 FindFirstChild")
   end)
 

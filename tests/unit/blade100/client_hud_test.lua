@@ -707,10 +707,10 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(1.8, dur)
 
     msg = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.COIN }, "p1")
-    assert.are.equal("乐园币复活：已重返战场（5秒无敌）！", msg)
+    assert.are.equal("乐园币复活：已重返战场（5秒保护）！", msg)
 
     msg = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.FREE }, "p1")
-    assert.are.equal("免费复活：已重返战场（5秒无敌）！", msg)
+    assert.are.equal("免费复活：已重返战场（5秒保护）！", msg)
 
     msg, dur = SessionUiTips.format_fx_tip({
       type = "perm_item_purchased",
@@ -999,5 +999,106 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(1, #timerCalls)
     assert.is_true(stateDirties[#stateDirties].hud)
     assert.is_nil(stateDirties[#stateDirties].hudTimersChanged)
+  end)
+
+  it("HudController 独立同步与平滑推进保护倒计时（实时 B_ProtectedEnd 与离线 step），不与无敌混淆", function()
+    local timerCalls = {}
+    local stateDirties = {}
+    local hud = HudController.new({
+      localUserId = "p1",
+      on_state_change = function(_, dirty)
+        stateDirties[#stateDirties + 1] = dirty
+      end,
+      update_hud_timers = function(stats)
+        timerCalls[#timerCalls + 1] = {
+          invulnerableRemain = stats.invulnerableRemain,
+          protectedRemain = stats.protectedRemain,
+          isInvulnerable = stats.isInvulnerable,
+          isProtected = stats.isProtected,
+        }
+      end,
+    })
+
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 1,
+      bladeCount = 2,
+      aliveBladeCount = 2,
+      health = 100,
+      maxHealth = 100,
+      invulnerableRemain = 0.0,
+      protectedRemain = 5.0,
+      isInvulnerable = false,
+      isProtected = true,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+      heldItem = "",
+      canUseHeldItem = false,
+      caps = {},
+    }, { [Config.ATTRS.MASK] = 3 }, 100.0)
+
+    local ctrlStatus = hud:get_control_status()
+    assert.is_false(ctrlStatus.isInvulnerable)
+    assert.is_true(ctrlStatus.isProtected)
+
+    local liveAttrs = {
+      [Config.ATTRS.MASK] = 3,
+      [Config.ATTRS.INVULNERABLE_END] = 0.0,
+      [Config.ATTRS.PROTECTED_END] = 105.0,
+      [Config.ATTRS.STUN_END] = 0.0,
+      [Config.ATTRS.SLOW_END] = 0.0,
+      [Config.ATTRS.REFORGE_END] = 0.0,
+    }
+
+    -- 同 0.1s 刻度桶内不冗余回调
+    hud:step_frame(100.02, 0.02, liveAttrs, "p1")
+    assert.are.equal(0, #timerCalls)
+
+    -- 跨 0.1s 刻度触发保护计时刷新，且不误标无敌
+    hud:step_frame(100.12, 0.10, liveAttrs, "p1")
+    assert.are.equal(1, #timerCalls)
+    assert.is_near(4.88, timerCalls[1].protectedRemain, 1e-6)
+    assert.is_true(timerCalls[1].isProtected)
+    assert.is_near(0.0, timerCalls[1].invulnerableRemain, 1e-6)
+    assert.is_false(timerCalls[1].isInvulnerable)
+    assert.is_true(stateDirties[#stateDirties].hudTimersChanged)
+
+    -- 保护到期归零
+    hud:step_frame(105.0, 4.88, liveAttrs, "p1")
+    assert.is_near(0.0, hud:get_hud_state().protectedRemain, 1e-6)
+    assert.is_false(hud:get_hud_state().isProtected)
+    assert.is_false(hud:get_control_status().isProtected)
+
+    -- 离线模式（无 liveAttrs）下 step(dt) 同样独立推进 protectedRemain
+    local offlineTimers = 0
+    local offlineHud = HudController.new({
+      localUserId = "p2",
+      update_hud_timers = function()
+        offlineTimers = offlineTimers + 1
+      end,
+    })
+    offlineHud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      invulnerableRemain = 0.0,
+      protectedRemain = 0.5,
+      isInvulnerable = false,
+      isProtected = true,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+    })
+    offlineHud:step(0.15)
+    assert.are.equal(1, offlineTimers)
+    assert.is_near(0.35, offlineHud:get_hud_state().protectedRemain, 1e-6)
+    assert.is_true(offlineHud:get_hud_state().isProtected)
+    assert.is_false(offlineHud:get_hud_state().isInvulnerable)
+
+    offlineHud:step(0.40)
+    assert.are.equal(2, offlineTimers)
+    assert.is_near(0.0, offlineHud:get_hud_state().protectedRemain, 1e-6)
+    assert.is_false(offlineHud:get_hud_state().isProtected)
   end)
 end)
