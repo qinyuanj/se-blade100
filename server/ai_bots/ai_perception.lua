@@ -69,6 +69,7 @@ function AiPerception.new_buffer()
       maxHp = 100.0,
       walkSpeed = 6.0,
       invulnerable = false,
+      protected = false,
       stunned = false,
       slowed = false,
       threatScore = 0.0,
@@ -97,7 +98,9 @@ function AiPerception.new_buffer()
     selfHpRatio = 1.0,
     selfInvulnerable = false,
     selfInvulnerableRemain = 0.0,
-    invulnerableLocked = false,
+    selfProtected = false,
+    selfProtectedRemain = 0.0,
+    protectedLocked = false,
     selfStunned = false,
     selfSlowed = false,
     threatCount = 0,
@@ -240,7 +243,7 @@ end
 local function insert_threat_sorted(
   outBuf, maxK, threatScore, enemySnap, enemyPlayer,
   ex, ey, ez, vx, vz, dist, distSq, ePower, advRatio,
-  aliveBlades, invulnerable, stunned, slowed
+  aliveBlades, invulnerable, protected, stunned, slowed
 )
   local count = outBuf.threatCount
   local threats = outBuf.threats
@@ -284,6 +287,7 @@ local function insert_threat_sorted(
   slot.maxHp = (enemyPlayer.stats and enemyPlayer.stats.maxHealth) or Config.BASE_MAX_HEALTH
   slot.walkSpeed = (enemyPlayer.stats and enemyPlayer.stats.walkSpeed) or Config.BASE_WALK_SPEED
   slot.invulnerable = invulnerable
+  slot.protected = protected
   slot.stunned = stunned
   slot.slowed = slowed
   slot.threatScore = threatScore
@@ -400,6 +404,8 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   local maxHp = (bot.stats and bot.stats.maxHealth) or Config.BASE_MAX_HEALTH
   local selfInvulnerable = StateMatrix.is_invulnerable(bot, now)
   local selfInvulnerableRemain = selfInvulnerable and max(0.0, (bot.invulnerableEnd or 0.0) - now) or 0.0
+  local selfProtected = (not selfInvulnerable) and StateMatrix.is_protected(bot, now)
+  local selfProtectedRemain = selfProtected and max(0.0, (bot.protectedEnd or 0.0) - now) or 0.0
 
   outBuf.selfX = sx
   outBuf.selfY = sy
@@ -412,7 +418,9 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.selfHpRatio = maxHp > 0 and max(0.0, min(1.0, (bot.health or 0.0) / maxHp)) or 0.0
   outBuf.selfInvulnerable = selfInvulnerable
   outBuf.selfInvulnerableRemain = selfInvulnerableRemain
-  outBuf.invulnerableLocked = selfInvulnerable and (selfInvulnerableRemain > AiConfig.INVULNERABLE_PRE_ENGAGE_SEC)
+  outBuf.selfProtected = selfProtected
+  outBuf.selfProtectedRemain = selfProtectedRemain
+  outBuf.protectedLocked = selfProtected and (selfProtectedRemain > AiConfig.PROTECTED_PRE_ENGAGE_SEC)
   outBuf.selfStunned = StateMatrix.is_stunned(bot, now)
   outBuf.selfSlowed = StateMatrix.is_slowed(bot, now)
 
@@ -460,9 +468,10 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
               if d2 <= 1600.0 then
                 local dist = sqrt(d2)
                 local eInvulnerable = StateMatrix.is_invulnerable(ePlayer, now)
+                local eProtected = (not eInvulnerable) and StateMatrix.is_protected(ePlayer, now)
                 local eStunned = StateMatrix.is_stunned(ePlayer, now)
                 local eSlowed = StateMatrix.is_slowed(ePlayer, now)
-                if not eInvulnerable then
+                if not eInvulnerable and not eProtected then
                   if d2 <= flashRangeSq then
                     outBuf.enemiesInFlashRange = outBuf.enemiesInFlashRange + 1
                   end
@@ -475,17 +484,34 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                 local advRatio = selfPower / (ePower + 10.0)
                 local vx, vz = update_enemy_velocity(aiState, eSnap.userId, ex, ez, now, canPredict)
 
-                local invulnerableMul = eInvulnerable and 0.12 or 1.0
+                local statusMul = 1.0
+                if eProtected then
+                  statusMul = 0.12
+                elseif eInvulnerable then
+                  if selfInvulnerable then
+                    statusMul = 0.12
+                  elseif eAliveBlades > 0 then
+                    statusMul = 2.0
+                    if advRatio > 0.25 then
+                      advRatio = 0.25
+                    end
+                  else
+                    statusMul = 1.25
+                    if advRatio > 0.55 then
+                      advRatio = 0.55
+                    end
+                  end
+                end
                 local dangerFactor = (ePower + 15.0) / (selfPower + 15.0)
-                local threatScore = invulnerableMul * dangerFactor * (32.0 / (dist + 4.0))
+                local threatScore = statusMul * dangerFactor * (32.0 / (dist + 4.0))
 
                 local slot = insert_threat_sorted(
                   outBuf, AiConfig.THREAT_TOP_K, threatScore,
                   eSnap, ePlayer, ex, ey, ez, vx, vz, dist, d2,
-                  ePower, advRatio, eAliveBlades, eInvulnerable, eStunned, eSlowed
+                  ePower, advRatio, eAliveBlades, eInvulnerable, eProtected, eStunned, eSlowed
                 )
 
-                if slot and not eInvulnerable and dist <= 32.0 then
+                if slot and not eInvulnerable and not eProtected and dist <= 32.0 then
                   local vulnBonus = (eAliveBlades == 0 or (ePlayer.health or 0) <= ((ePlayer.stats and ePlayer.stats.maxHealth or 100) * 0.35)) and 1.35 or 1.0
                   local ccBonus = (eStunned or eSlowed) and 1.25 or 1.0
                   local targetScore = advRatio * vulnBonus * ccBonus * (26.0 / (dist + 5.0))
@@ -580,15 +606,17 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
       outBuf.bestDropZ = bestDrop.z
       outBuf.bestDropDist = bestDropDist
       outBuf.bestDropValue = bestDropVal
-      local threats = outBuf.threats
-      for i = 1, outBuf.threatCount do
-        local t = threats[i]
-        if not t.invulnerable and t.advRatio < 0.90 then
-          local odx = t.x - bestDrop.x
-          local odz = t.z - bestDrop.z
-          if odx * odx + odz * odz <= 64.0 then
-            outBuf.bestDropThreatNear = true
-            break
+      if not selfInvulnerable then
+        local threats = outBuf.threats
+        for i = 1, outBuf.threatCount do
+          local t = threats[i]
+          if not t.protected and (t.invulnerable or t.advRatio < 0.90) then
+            local odx = t.x - bestDrop.x
+            local odz = t.z - bestDrop.z
+            if odx * odx + odz * odz <= 64.0 then
+              outBuf.bestDropThreatNear = true
+              break
+            end
           end
         end
       end
@@ -604,7 +632,11 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     outBuf.leaderX = leaderInfo.x
     outBuf.leaderZ = leaderInfo.z
     outBuf.leaderDist = lDist
-    if leaderInfo.player and StateMatrix.is_alive(leaderInfo.player) and not StateMatrix.is_invulnerable(leaderInfo.player, now) then
+    if leaderInfo.player
+      and StateMatrix.is_alive(leaderInfo.player)
+      and not StateMatrix.is_invulnerable(leaderInfo.player, now)
+      and not StateMatrix.is_protected(leaderInfo.player, now)
+    then
       local lPower = evaluate_power(leaderInfo.player, false, tier, aiState and aiState.powerBiasSeed)
       outBuf.leaderAdvRatio = selfPower / (lPower + 10.0)
       outBuf.leaderValid = true

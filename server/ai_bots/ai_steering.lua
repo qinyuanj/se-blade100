@@ -226,13 +226,16 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
     local count = perception.threatCount or 0
     for i = 1, count do
       local t = threats[i]
-      if t and not t.invulnerable then
+      if t and not t.protected then
         local dx = t.x - sx
         local dz = t.z - sz
         local d = t.dist or sqrt(dx * dx + dz * dz)
         if d > 1e-4 then
           local adv = t.advRatio or 1.0
           local w = (1.0 / (d + 2.0)) * (adv < 1.0 and (1.4 - adv) or 0.5)
+          if t.invulnerable then
+            w = w * 1.5
+          end
           desX = desX - (dx / d) * w
           desZ = desZ - (dz / d) * w
         end
@@ -278,22 +281,24 @@ local function apply_danger_fields(danger, interest, step, intent, perception, a
   local threats = perception.threats
   local tCount = perception.threatCount or 0
   local isFlee = (intent == INTENT.FLEE)
-  for i = 1, tCount do
-    local t = threats[i]
-    if t and not t.invulnerable and (isFlee or (t.advRatio or 1.0) < 0.92) then
-      local dSafe = (t.rOut or ((t.bodyRadius or Config.BODY_RADIUS) + Config.BASE_BLADE_LENGTH)) + rBody + 1.8
-      local outer = dSafe + 6.0
-      local dist = t.dist or 0.0
-      if dist < outer and dist > 1e-4 then
-        local ux = (t.x - sx) / dist
-        local uz = (t.z - sz) / dist
-        local strength = clamp((outer - dist) / 6.0, 0.0, 1.0)
-        for k = 1, SLOT_COUNT, step do
-          local align = DIR_X[k] * ux + DIR_Z[k] * uz
-          if align > 0.0 then
-            local val = align * strength
-            if val > danger[k] then
-              danger[k] = val
+  if perception.selfInvulnerable ~= true then
+    for i = 1, tCount do
+      local t = threats[i]
+      if t and not t.protected and (t.invulnerable or isFlee or (t.advRatio or 1.0) < 0.92) then
+        local dSafe = (t.rOut or ((t.bodyRadius or Config.BODY_RADIUS) + Config.BASE_BLADE_LENGTH)) + rBody + 1.8
+        local outer = dSafe + (t.invulnerable and 7.5 or 6.0)
+        local dist = t.dist or 0.0
+        if dist < outer and dist > 1e-4 then
+          local ux = (t.x - sx) / dist
+          local uz = (t.z - sz) / dist
+          local strength = clamp((outer - dist) / 6.0, 0.0, 1.0)
+          for k = 1, SLOT_COUNT, step do
+            local align = DIR_X[k] * ux + DIR_Z[k] * uz
+            if align > 0.0 then
+              local val = align * strength
+              if val > danger[k] then
+                danger[k] = val
+              end
             end
           end
         end
