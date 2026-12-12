@@ -1,4 +1,5 @@
 local SeHost = require("server.app.api").SeHost
+local Config = require("common.kernel.api").Config
 
 local function make_signal()
   local handlers = {}
@@ -97,6 +98,18 @@ local function make_mock_se_env()
           self.destroyed = true
         end,
       }
+      if unitType == "EggyUnit" then
+        u.Controller = {
+          ClimbEnabled = true,
+          ClimbSpeed = 3.0,
+          LiftedEnabled = true,
+          InertiaEnabled = true,
+          stateEnabled = {},
+          SetStateEnabled = function(ctrl, st, enabled)
+            ctrl.stateEnabled[st] = enabled
+          end,
+        }
+      end
       createdUnits[#createdUnits + 1] = u
       return u
     end,
@@ -254,12 +267,24 @@ describe("se_host SE 引擎适配连线", function()
 
     local p1, char1 = driver.add_player("u1", "P1")
     assert.is_true(char1.Controller.ClimbEnabled)
+    assert.are.equal(Config.CLIMB_SPEED, char1.Controller.ClimbSpeed)
     assert.is_false(char1.Controller.LiftedEnabled)
     assert.is_false(char1.Controller.stateEnabled.EggyLiftStart)
     assert.is_true(char1.Controller.stateEnabled.Climbing)
     assert.is_false(char1.Controller.stateEnabled.EggyRush)
     assert.is_true(char1.Controller.stateEnabled.EggyRoll)
     assert.is_true(char1.Controller.stateEnabled.Jumping)
+
+    local botUnit = started.host.create_bot_unit("__bot_1", "Bot1", 0, 2, 0)
+    started.host.configure_character("__bot_1")
+    assert.is_false(botUnit.Controller.ClimbEnabled)
+    assert.is_false(botUnit.Controller.stateEnabled.Climbing)
+    assert.is_false(botUnit.Controller.InertiaEnabled)
+
+    local dummyUnit = started.host.create_dummy_unit("__gm_dummy_1", "Dummy1", 0, 2, 0)
+    started.host.configure_character("__gm_dummy_1")
+    assert.is_false(dummyUnit.Controller.ClimbEnabled)
+    assert.is_false(dummyUnit.Controller.stateEnabled.Climbing)
 
     local p1State = started.runtime:get_player("u1")
     local t0 = started.host.now()
