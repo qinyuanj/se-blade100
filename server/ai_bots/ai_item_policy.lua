@@ -60,13 +60,13 @@ local function resolve_safe_teleport_dir(sx, sz, rawDx, rawDz)
   return dx, dz
 end
 
-local function find_nearest_non_invulnerable_dist(perception)
+local function find_nearest_non_protected_dist(perception)
   local threats = perception.threats
   local count = perception.threatCount or 0
   local bestDist = 1e9
   for i = 1, count do
     local t = threats[i]
-    if t and not t.invulnerable and (t.dist or 1e9) < bestDist then
+    if t and not t.protected and (t.dist or 1e9) < bestDist then
       bestDist = t.dist
     end
   end
@@ -105,7 +105,14 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
   if itemId == HELD_ITEM.POTION then
     local hpRatio = perception.selfHpRatio or 1.0
     local aliveBlades = perception.selfAliveBlades or 0
-    local nearestEnemy = find_nearest_non_invulnerable_dist(perception)
+    if perception.selfInvulnerable == true then
+      local target = perception.bestTarget
+      if aliveBlades == 0 and target and not target.invulnerable and not target.protected and (target.dist or 1e9) <= 18.0 then
+        return true, 0.0, 0.0
+      end
+      return false, 0.0, 0.0
+    end
+    local nearestEnemy = find_nearest_non_protected_dist(perception)
 
     if tierId == "novice" then
       if hpRatio <= (cfgTier.potionHpRatio or 0.25) then
@@ -146,7 +153,7 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
 
     for i = 1, tCount do
       local t = threats[i]
-      if t and not t.invulnerable and not t.stunned and (t.dist or 1e9) <= maxRange then
+      if t and not t.invulnerable and not t.protected and not t.stunned and (t.dist or 1e9) <= maxRange then
         validCount = validCount + 1
         if t.dist <= 10.0 then
           hasNoviceTarget = true
@@ -176,6 +183,7 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
       local target = perception.bestTarget
       local canStunTarget = target ~= nil
         and not target.invulnerable
+        and not target.protected
         and not target.stunned
         and (target.dist or 1e9) <= maxRange
       if canStunTarget or hasCloseThreat then
@@ -200,7 +208,7 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
     if tierId == "novice" then
       for i = 1, tCount do
         local t = threats[i]
-        if t and not t.invulnerable and not t.slowed and (t.dist or 1e9) <= maxRange then
+        if t and not t.invulnerable and not t.protected and not t.slowed and (t.dist or 1e9) <= maxRange then
           if not rng or rng.nextFloat() < 0.45 then
             return true, 0.0, 0.0
           end
@@ -212,14 +220,14 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
 
     if tierId == "standard" then
       local target = perception.bestTarget
-      if target and not target.invulnerable and not target.slowed
+      if target and not target.invulnerable and not target.protected and not target.slowed
         and (target.dist or 0.0) >= 10.0 and (target.dist or 1e9) <= maxRange
       then
         return true, 0.0, 0.0
       end
       for i = 1, tCount do
         local t = threats[i]
-        if t and not t.invulnerable and not t.slowed and (t.dist or 1e9) <= 18.0 and (t.advRatio or 1.0) < 1.0 then
+        if t and not t.invulnerable and not t.protected and not t.slowed and (t.dist or 1e9) <= 18.0 and (t.advRatio or 1.0) < 1.0 then
           return true, 0.0, 0.0
         end
       end
@@ -228,7 +236,7 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
 
     for i = 1, tCount do
       local t = threats[i]
-      if t and not t.invulnerable and not t.slowed and (t.dist or 1e9) <= maxRange then
+      if t and not t.invulnerable and not t.protected and not t.slowed and (t.dist or 1e9) <= maxRange then
         local eSpeed = t.walkSpeed or Config.BASE_WALK_SPEED
         if eSpeed >= selfSpeed * 0.90 then
           return true, 0.0, 0.0
@@ -241,12 +249,13 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
   if itemId == HELD_ITEM.TELEPORT then
     local hpRatio = perception.selfHpRatio or 1.0
     local curIntent = activeIntent or INTENT.ROAM
+    local selfInvulnerable = perception.selfInvulnerable == true
 
-    if cfgTier.canEscapeTeleport then
+    if cfgTier.canEscapeTeleport and not selfInvulnerable then
       local dangerThreat = nil
       for i = 1, tCount do
         local t = threats[i]
-        if t and not t.invulnerable and (t.advRatio or 1.0) < 1.0 then
+        if t and not t.protected and (t.invulnerable or (t.advRatio or 1.0) < 1.0) then
           dangerThreat = t
           break
         end
@@ -270,14 +279,16 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
       end
     end
 
-    local invulnerableLocked = perception.invulnerableLocked == true
-    if cfgTier.canOffensiveTeleport and not invulnerableLocked and (perception.selfAliveBlades or 0) > 0 then
+    local protectedLocked = perception.protectedLocked == true
+    local allowOffense = cfgTier.canOffensiveTeleport or (selfInvulnerable and tierId ~= "novice")
+    if allowOffense and not protectedLocked and (perception.selfAliveBlades or 0) > 0 then
       local target = perception.bestTarget
-      if target and not target.invulnerable then
+      if target and not target.invulnerable and not target.protected then
         local d = target.dist or 0.0
         local targetMaxHp = target.maxHp or Config.BASE_MAX_HEALTH
         local vulnerable = (target.aliveBlades == 0) or ((target.hp or 0.0) <= targetMaxHp * 0.35)
-        if vulnerable and d >= 8.0 and d <= 13.0 then
+        local canChaseInvul = selfInvulnerable and curIntent == INTENT.ENGAGE
+        if (vulnerable or canChaseInvul) and d >= 8.0 and d <= 13.0 then
           local dirX, dirZ = resolve_safe_teleport_dir(sx, sz, target.x - sx, target.z - sz)
           return true, dirX, dirZ
         end
