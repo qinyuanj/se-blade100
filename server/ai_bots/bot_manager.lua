@@ -14,6 +14,12 @@ local min = math.min
 local max = math.max
 local tostring = tostring
 local TIME_EPS = 1e-9
+local ALIVE_STATE = Config.PLAYER_STATE.ALIVE
+local CLIMB_IDLE = AiConfig.CLIMB_PHASE.IDLE
+local GAP_IDLE = AiConfig.GAP_PHASE.IDLE
+local LOD1_STRIDE = AiConfig.LOD.LOD1_STRIDE
+local LOD2_STRIDE = AiConfig.LOD.LOD2_STRIDE
+local globalAiTickToken = 0
 
 local function clamp_population(count)
   local n = floor(tonumber(count) or AiConfig.DEFAULT_TARGET_POPULATION)
@@ -47,6 +53,7 @@ function BotManager.new(ports, rng, opts)
   self.maxBots = opts.maxBots or AiConfig.MAX_BOTS
   self.bots = {}
   self.botList = {}
+  self.botEntries = {}
   self.botSeq = 0
   self.usedNames = {}
   self.roundRobinCursor = 1
@@ -154,6 +161,7 @@ function BotManager:spawn_bot(opts)
     tier = tierId,
     archetype = archetypeId,
     aiState = aiState,
+    lod0Stride = AiConfig.get_tier(tierId).lod0Stride,
     lodLevel = 1,
     nearestRealDist = 9999.0,
     lastThinkTick = nil,
@@ -165,7 +173,9 @@ function BotManager:spawn_bot(opts)
     liquidityMaxRespawns = liquidityMax,
   }
   self.bots[botUid] = entry
-  self.botList[#self.botList + 1] = botUid
+  local nextIdx = #self.botList + 1
+  self.botList[nextIdx] = botUid
+  self.botEntries[nextIdx] = entry
   self._lodDirty = true
   return player, entry
 end
@@ -192,9 +202,11 @@ function BotManager:remove_bot(botUid, reason)
   self.bots[botUid] = nil
 
   local list = self.botList
+  local entries = self.botEntries
   for i = 1, #list do
     if list[i] == botUid then
       table.remove(list, i)
+      table.remove(entries, i)
       if self.roundRobinCursor > #list then
         self.roundRobinCursor = 1
       elseif i < self.roundRobinCursor and self.roundRobinCursor > 1 then
@@ -218,6 +230,7 @@ function BotManager:clear_all_bots()
       removed = removed + 1
     else
       table.remove(self.botList)
+      table.remove(self.botEntries)
     end
   end
   self.excessSince = nil
@@ -234,12 +247,11 @@ function BotManager:_refresh_lod(snapByUid)
   end
 
   local getPos = self.ports.get_player_position
-  local list = self.botList
-  local bots = self.bots
-  for i = 1, #list do
-    local uid = list[i]
-    local entry = bots[uid]
+  local entries = self.botEntries
+  for i = 1, #entries do
+    local entry = entries[i]
     if entry then
+      local uid = entry.userId
       local bx, bz
       local snap = snapByUid and snapByUid[uid]
       if snap then
@@ -272,14 +284,20 @@ function BotManager:_refresh_lod(snapByUid)
   end
 end
 
-local function is_climb_managed(aiState, now)
+local function is_continuation_managed(aiState, now)
   return (aiState.climbPhase or 0) ~= AiConfig.CLIMB_PHASE.IDLE
     or (aiState.climbBackoffUntil or 0.0) > now
+    or (aiState.gapPhase or 0) ~= AiConfig.GAP_PHASE.IDLE
 end
 
 local function stop_entry_movement(ports, uid, entry)
   local st = entry.aiState
-  if st and ((st.climbPhase or 0) ~= AiConfig.CLIMB_PHASE.IDLE or (st.climbBackoffUntil or 0.0) > 0.0 or st.committedRampPortal ~= nil) then
+  if st and (
+    (st.climbPhase or 0) ~= AiConfig.CLIMB_PHASE.IDLE
+    or (st.climbBackoffUntil or 0.0) > 0.0
+    or (st.gapPhase or 0) ~= AiConfig.GAP_PHASE.IDLE
+    or st.committedRampPortal ~= nil
+  ) then
     ArenaBotBrain.decide(nil, st, nil, 0.0)
   end
   if entry.lastMoving then
@@ -345,6 +363,9 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
   if decision.wantJump and StateMatrix.can_jump(player, now) and ports.jump_player then
     ports.jump_player(uid)
   end
+  if decision.wantRoll and ports.roll_player then
+    ports.roll_player(uid)
+  end
 end
 
 local function get_think_stride(tierId, lodLevel)
@@ -374,19 +395,23 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     activeClimbers[i] = 0
   end
 
-  -- 阶段 A：不占 16/tick 思考配额的每帧轻量攀爬续推与活跃槽位统计（含 LOD2 在途收口及眩晕/阵亡即时复位）
-  local botList = self.botList
-  local bots = self.bots
+  -- 阶段 A：不占 16/tick 思考配额的每帧轻量攀爬/跨断隙续推与活跃槽位统计（含 LOD2 在途收口及眩晕/阵亡即时复位）
+  local botEntries = self.botEntries
+  local ports = self.ports
+  local nowEps = now + TIME_EPS
   for i = 1, botCount do
-    local uid = botList[i]
-    local entry = bots[uid]
-    local aiState = entry and entry.aiState
-    if aiState and is_climb_managed(aiState, now) then
+    local entry = botEntries[i]
+    local aiState = entry.aiState
+    if (aiState.climbPhase or 0) ~= CLIMB_IDLE
+      or (aiState.gapPhase or 0) ~= GAP_IDLE
+      or (aiState.climbBackoffUntil or 0.0) > now
+    then
+      local uid = entry.userId
       local botSnap = snapByUid and snapByUid[uid]
-      if botSnap and botSnap.player and StateMatrix.is_alive(botSnap.player) then
-        local player = botSnap.player
-        if StateMatrix.is_stunned(player, now) then
-          stop_entry_movement(self.ports, uid, entry)
+      local player = botSnap and botSnap.player
+      if player and player.state == ALIVE_STATE then
+        if (player.stunEnd or 0.0) > nowEps then
+          stop_entry_movement(ports, uid, entry)
         else
           local cont = ArenaBotBrain.decide(botSnap, aiState, nil, now)
           if cont then
@@ -394,17 +419,19 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
             entry._climbContinuedTick = tickCount
           end
           local slot = aiState.climbSlot or 0
-          if (aiState.climbPhase or 0) ~= AiConfig.CLIMB_PHASE.IDLE and slot >= 1 and slot <= slotCount then
+          if (aiState.climbPhase or 0) ~= CLIMB_IDLE and slot >= 1 and slot <= slotCount then
             activeClimbers[slot] = activeClimbers[slot] + 1
           end
         end
       else
-        stop_entry_movement(self.ports, uid, entry)
+        stop_entry_movement(ports, uid, entry)
       end
     end
   end
 
   local worldView = self._worldView
+  globalAiTickToken = globalAiTickToken + 1
+  worldView.tickToken = globalAiTickToken
   worldView.playerGrid = playerGrid
   worldView.iceGrid = iceGrid
   worldView.worldDrops = worldDrops
@@ -420,25 +447,30 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     cursor = 1
   end
   local scanned = 0
+  local rng = self.rng
   while scanned < botCount and thinksDone < maxThinks do
-    local uid = self.botList[cursor]
-    local entry = self.bots[uid]
+    local entry = botEntries[cursor]
+    local uid = entry.userId
     local botSnap = snapByUid and snapByUid[uid]
-    if entry and botSnap and botSnap.player and StateMatrix.is_alive(botSnap.player) then
-      local player = botSnap.player
-      if StateMatrix.is_stunned(player, now) then
-        stop_entry_movement(self.ports, uid, entry)
-      elseif not (entry.lodLevel >= 2 and entry._climbContinuedTick == tickCount) then
-        local stride = get_think_stride(entry.tier, entry.lodLevel)
-        if entry.lastThinkTick == nil or (tickCount - entry.lastThinkTick) >= stride then
-          entry.lastThinkTick = tickCount
-          thinksDone = thinksDone + 1
-          local decision = ArenaBotBrain.decide(botSnap, entry.aiState, worldView, now, entry.lodLevel, self.rng)
-          self:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
+    local player = botSnap and botSnap.player
+    if player and player.state == ALIVE_STATE then
+      if (player.stunEnd or 0.0) > nowEps then
+        stop_entry_movement(ports, uid, entry)
+      else
+        local lod = entry.lodLevel
+        if not (lod >= 2 and entry._climbContinuedTick == tickCount) then
+          local stride = (lod == 0 and entry.lod0Stride) or (lod == 1 and LOD1_STRIDE or LOD2_STRIDE)
+          local lastTick = entry.lastThinkTick
+          if lastTick == nil or (tickCount - lastTick) >= stride then
+            entry.lastThinkTick = tickCount
+            thinksDone = thinksDone + 1
+            local decision = ArenaBotBrain.decide(botSnap, entry.aiState, worldView, now, lod, rng)
+            self:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
+          end
         end
       end
-    elseif entry then
-      stop_entry_movement(self.ports, uid, entry)
+    else
+      stop_entry_movement(ports, uid, entry)
     end
 
     scanned = scanned + 1

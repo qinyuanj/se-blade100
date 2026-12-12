@@ -69,6 +69,7 @@ function AiSteering.new_move_out()
     moveZ = 0.0,
     stop = false,
     wantJump = false,
+    wantRoll = false,
   }
 end
 
@@ -290,19 +291,43 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
   return rx - sx, rz - sz
 end
 
-local function has_nearby_static_obstacle(sx, sy, sz, margin)
+local OBS_OUTER_LIMIT = 0.0
+for i = 1, STATIC_OBSTACLE_COUNT do
+  local ob = STATIC_OBSTACLES[i]
+  local ax = max(abs(ob.minX), abs(ob.maxX))
+  local az = max(abs(ob.minZ), abs(ob.maxZ))
+  if ax > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = ax end
+  if az > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = az end
+end
+
+local function find_nearby_static_obstacle_count(sx, sy, sz, margin)
   if sy >= (SpatialTopology.L1_Y - 1e-6) then
-    return false
+    return 0, nil
   end
+  local lim = OBS_OUTER_LIMIT + margin
+  if abs(sx) > lim or abs(sz) > lim then
+    return 0, nil
+  end
+  local cnt = 0
+  local singleOb = nil
   for i = 1, STATIC_OBSTACLE_COUNT do
     local ob = STATIC_OBSTACLES[i]
     if sx >= (ob.minX - margin) and sx <= (ob.maxX + margin)
       and sz >= (ob.minZ - margin) and sz <= (ob.maxZ + margin)
     then
-      return true
+      cnt = cnt + 1
+      singleOb = ob
+      if cnt > 1 then
+        return cnt, nil
+      end
     end
   end
-  return false
+  return cnt, singleOb
+end
+
+local function has_nearby_static_obstacle(sx, sy, sz, margin)
+  local cnt = find_nearby_static_obstacle_count(sx, sy, sz, margin)
+  return cnt > 0
 end
 
 local function apply_danger_fields(
@@ -547,6 +572,7 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
   local move = outMove
   move.stop = false
   move.wantJump = false
+  move.wantRoll = false
 
   local lod = lodLevel or 0
   local sx = perception.selfX or 0.0
@@ -554,7 +580,7 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
   local sz = perception.selfZ or 0.0
   local rBody = (bot and bot.stats and bot.stats.bodyRadius) or Config.BODY_RADIUS
 
-  local dropExempt = (aiState ~= nil and aiState.dropWindowActive == true)
+  local dropExempt = (aiState ~= nil and (aiState.dropWindowActive == true or aiState.gapWindowActive == true))
   local edgeMargin = rBody + (AiConfig.EDGE_SAFETY_MARGIN or 1.95)
   local edgeDist, inNx, inNz = nil, nil, nil
   if (not dropExempt) and sy >= (SpatialTopology.L1_Y - 0.5) then

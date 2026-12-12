@@ -6,36 +6,31 @@ local Stats = require("common.kernel.api").Stats
 local StateMatrix = {}
 
 local TIME_EPS = 1e-9
+local ALIVE_STATE = Config.PLAYER_STATE.ALIVE
+local DEAD_STATE = Config.PLAYER_STATE.DEAD
 
 function StateMatrix.is_alive(player)
-  return player ~= nil and player.state == Config.PLAYER_STATE.ALIVE
+  return player ~= nil and player.state == ALIVE_STATE
 end
 
 function StateMatrix.is_dead(player)
-  return player ~= nil and player.state == Config.PLAYER_STATE.DEAD
-end
-
-local function is_timer_active(player, field, now)
-  if not StateMatrix.is_alive(player) then
-    return false
-  end
-  return ((player[field] or 0.0) - TIME_EPS) > (now or 0.0)
+  return player ~= nil and player.state == DEAD_STATE
 end
 
 function StateMatrix.is_invulnerable(player, now)
-  return is_timer_active(player, "invulnerableEnd", now)
+  return player ~= nil and player.state == ALIVE_STATE and ((player.invulnerableEnd or 0.0) - TIME_EPS) > (now or 0.0)
 end
 
 function StateMatrix.is_protected(player, now)
-  return is_timer_active(player, "protectedEnd", now)
+  return player ~= nil and player.state == ALIVE_STATE and ((player.protectedEnd or 0.0) - TIME_EPS) > (now or 0.0)
 end
 
 function StateMatrix.is_stunned(player, now)
-  return is_timer_active(player, "stunEnd", now)
+  return player ~= nil and player.state == ALIVE_STATE and ((player.stunEnd or 0.0) - TIME_EPS) > (now or 0.0)
 end
 
 function StateMatrix.is_slowed(player, now)
-  return is_timer_active(player, "slowEnd", now)
+  return player ~= nil and player.state == ALIVE_STATE and ((player.slowEnd or 0.0) - TIME_EPS) > (now or 0.0)
 end
 
 function StateMatrix.apply_protected(player, duration, now)

@@ -13,12 +13,19 @@ local ArenaBotBrain = {}
 local INTENT = AiConfig.INTENT
 local INTENT_ORDER = AiConfig.INTENT_ORDER
 local CLIMB_PHASE = AiConfig.CLIMB_PHASE
+local GAP_PHASE = AiConfig.GAP_PHASE
 local LANE_BIASES = AiConfig.CLIMB_LANE_BIASES
 local LANE_COUNT = #LANE_BIASES
 local CLIMB_PORTAL_COUNT = SpatialTopology.CLIMB_PORTAL_COUNT or 10
+local HELD_ITEM = Config.HELD_ITEM
+local TIERS = AiConfig.TIERS
+local ARCHETYPES = AiConfig.ARCHETYPES
+local INTENT_ORDER_LEN = #INTENT_ORDER
 
 local abs = math.abs
 local sqrt = math.sqrt
+local max = math.max
+local min = math.min
 local byte = string.byte
 local tostring = tostring
 
@@ -63,7 +70,7 @@ local function compute_lane_bias(uidSeq, slotIndex)
   return LANE_BIASES[idx] or 0.0
 end
 
-local function write_climb_move(out, dirX, dirZ, wantJump, climbEnabled)
+local function write_climb_move(out, dirX, dirZ, wantJump, climbEnabled, wantRoll)
   local lenSq = dirX * dirX + dirZ * dirZ
   if lenSq > 1e-8 then
     local inv = 1.0 / sqrt(lenSq)
@@ -76,6 +83,7 @@ local function write_climb_move(out, dirX, dirZ, wantJump, climbEnabled)
     out.stop = true
   end
   out.wantJump = (wantJump == true)
+  out.wantRoll = (wantRoll == true)
   out.climbEnabled = (climbEnabled == true)
   return out
 end
@@ -127,6 +135,11 @@ function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
     dropWindowActive = false,
     dropTargetPortal = nil,
     dropWindowUntil = 0.0,
+    gapWindowActive = false,
+    gapPhase = GAP_PHASE.IDLE,
+    gapPortal = nil,
+    gapEnterTime = 0.0,
+    _lastGapStepNow = -1.0,
     climbPhase = CLIMB_PHASE.IDLE,
     climbSlot = 0,
     climbPortal = nil,
@@ -154,6 +167,7 @@ function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
       moveZ = 0.0,
       stop = false,
       wantJump = false,
+      wantRoll = false,
       climbEnabled = false,
       castItem = false,
       castDirX = 0.0,
@@ -165,6 +179,7 @@ function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
       moveZ = 0.0,
       stop = false,
       wantJump = false,
+      wantRoll = false,
       climbEnabled = false,
       castItem = false,
       castDirX = 0.0,
@@ -173,11 +188,33 @@ function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
   }
 end
 
+local function abort_gap(aiState)
+  if not aiState then
+    return
+  end
+  aiState.gapPhase = GAP_PHASE.IDLE
+  aiState.gapPortal = nil
+  aiState.gapEnterTime = 0.0
+  aiState.gapWindowActive = false
+  aiState._lastGapStepNow = -1.0
+  if aiState.decisionOut then
+    aiState.decisionOut.wantRoll = false
+  end
+  if aiState.climbContOut then
+    aiState.climbContOut.wantRoll = false
+  end
+end
+
+local function is_gap_managed(aiState)
+  return aiState ~= nil and (aiState.gapPhase or 0) ~= GAP_PHASE.IDLE
+end
+
 ---强制中止攀爬执行态与退开态，立即复位门控期望（用于眩晕、阵亡、退场或濒死反向逃生）。
 local function abort_climb(aiState)
   if not aiState then
     return
   end
+  abort_gap(aiState)
   aiState.climbPhase = CLIMB_PHASE.IDLE
   aiState.climbSlot = 0
   aiState.climbPortal = nil
@@ -226,6 +263,14 @@ local function trigger_climb_meltdown(aiState, portal, now)
   aiState.climbGateOpen = false
   aiState.climbEngageStartTime = 0.0
   aiState.climbSeg2Jumped = false
+end
+
+local function compute_wall_dir(portal, widthIsX, targetLateral, lateral, latGain, maxLat)
+  local latAdjust = clamp((targetLateral - lateral) * latGain, -maxLat, maxLat)
+  if widthIsX then
+    return latAdjust, portal.normalZ
+  end
+  return portal.normalX, latAdjust
 end
 
 ---不占 16/tick 思考配额的每帧轻量攀爬四拍续推与熔断退开步进（零表分配，LOD2 在途个体亦靠此平滑收口）。
@@ -289,14 +334,6 @@ local function step_climb_continuation(botSnap, aiState, now)
     return write_climb_move(out, aiState.climbBackoffDirX, aiState.climbBackoffDirZ, false, false)
   end
 
-  local function build_wall_dir(latGain, maxLat)
-    local latAdjust = clamp((targetLateral - lateral) * latGain, -maxLat, maxLat)
-    if widthIsX then
-      return latAdjust, portal.normalZ
-    end
-    return portal.normalX, latAdjust
-  end
-
   -- 第 1 拍：Approach（远端门控关闭分道接近，<= 1.4m 且对准内法线时开启门控触壁）
   if phase == CLIMB_PHASE.APPROACH then
     if sy >= (portal.baseY + AiConfig.CLIMB_SEG1_DONE_GAIN) and distToOuter <= 0.85 then
@@ -339,7 +376,7 @@ local function step_climb_continuation(botSnap, aiState, now)
             trigger_climb_meltdown(aiState, portal, tNow)
             return write_climb_move(out, aiState.climbBackoffDirX, aiState.climbBackoffDirZ, false, false)
           end
-          local dx, dz = build_wall_dir(0.85, 0.42)
+          local dx, dz = compute_wall_dir(portal, widthIsX, targetLateral, lateral, 0.85, 0.42)
           return write_climb_move(out, dx, dz, false, true)
         end
       else
@@ -409,7 +446,7 @@ local function step_climb_continuation(botSnap, aiState, now)
         aiState.climbProgressCheckTime = tNow
         aiState.climbProgressRefY = sy
       end
-      local dx, dz = build_wall_dir(0.35, 0.25)
+      local dx, dz = compute_wall_dir(portal, widthIsX, targetLateral, lateral, 0.35, 0.25)
       return write_climb_move(out, dx, dz, false, true)
     end
   end
@@ -421,7 +458,7 @@ local function step_climb_continuation(botSnap, aiState, now)
       aiState.climbGateOpen = (distToOuter <= AiConfig.CLIMB_GATE_OPEN_DIST) and (distToOuter >= -0.06)
       aiState.climbSegEnterTime = tNow
       aiState.climbSegBaseY = sy
-      local dx, dz = build_wall_dir(0.65, 0.35)
+      local dx, dz = compute_wall_dir(portal, widthIsX, targetLateral, lateral, 0.65, 0.35)
       return write_climb_move(out, dx, dz, false, aiState.climbGateOpen)
     end
 
@@ -449,7 +486,7 @@ local function step_climb_continuation(botSnap, aiState, now)
         return write_climb_move(out, aiState.climbBackoffDirX, aiState.climbBackoffDirZ, false, false)
       end
 
-      local dx, dz = build_wall_dir(0.50, 0.35)
+      local dx, dz = compute_wall_dir(portal, widthIsX, targetLateral, lateral, 0.50, 0.35)
       return write_climb_move(out, dx, dz, wantJump, true)
     end
   end
@@ -476,7 +513,7 @@ local function step_climb_continuation(botSnap, aiState, now)
       aiState.climbGateOpen = true
       aiState.climbSegEnterTime = tNow
       aiState.climbSegBaseY = sy
-      local dx, dz = build_wall_dir(0.50, 0.35)
+      local dx, dz = compute_wall_dir(portal, widthIsX, targetLateral, lateral, 0.50, 0.35)
       return write_climb_move(out, dx, dz, false, true)
     end
 
@@ -486,11 +523,145 @@ local function step_climb_continuation(botSnap, aiState, now)
     end
 
     aiState.climbGateOpen = true
-    local dx, dz = build_wall_dir(0.40, 0.30)
+    local dx, dz = compute_wall_dir(portal, widthIsX, targetLateral, lateral, 0.40, 0.30)
     return write_climb_move(out, dx, dz, false, true)
   end
 
   abort_climb(aiState)
+  return nil
+end
+
+---不占 16/tick 思考配额的每帧轻量跨断隙对准与跳滚飞跃续推（零表分配，含 LOD2 在途个体平滑着陆收口）。
+local function step_gap_continuation(botSnap, aiState, now)
+  if not botSnap or not aiState then
+    return nil
+  end
+  local tNow = now or 0.0
+  aiState._lastGapStepNow = tNow
+  local bot = botSnap.player
+  local out = aiState.climbContOut
+  out.castItem = false
+  out.castDirX = 0.0
+  out.castDirZ = 0.0
+
+  if not bot or not StateMatrix.is_alive(bot) or StateMatrix.is_stunned(bot, tNow) then
+    abort_gap(aiState)
+    return write_climb_move(out, 0.0, 0.0, false, false, false)
+  end
+
+  local phase = aiState.gapPhase or GAP_PHASE.IDLE
+  local portal = aiState.gapPortal
+  if phase == GAP_PHASE.IDLE or not portal then
+    abort_gap(aiState)
+    return nil
+  end
+
+  local sx, sy, sz = botSnap.x, botSnap.y or 0.0, botSnap.z
+  local distToEdge, latOffset, pastTarget, halfUsable =
+    SpatialTopology.evaluate_gap_portal_progress(portal, sx, sy, sz)
+  local usableCenter = (portal.usableMinLateral + portal.usableMaxLateral) * 0.5
+  local latTol = max(0.30, min(1.45, halfUsable))
+
+  if portal.gapKind == "gap_narrow" then
+    if phase == GAP_PHASE.APPROACH then
+      if sy < (portal.y - 0.55) or (tNow - (aiState.gapEnterTime or tNow)) > 4.2 then
+        abort_gap(aiState)
+        return nil
+      end
+      if abs(latOffset) > latTol then
+        aiState.gapWindowActive = false
+        local safeInward = 1.15
+        local goalX, goalZ
+        if portal.widthAxis == "x" then
+          goalX = usableCenter
+          goalZ = portal.edgeCoord - portal.normalZ * safeInward
+        else
+          goalX = portal.edgeCoord - portal.normalX * safeInward
+          goalZ = usableCenter
+        end
+        return write_climb_move(out, goalX - sx, goalZ - sz, false, false, false)
+      end
+
+      aiState.gapWindowActive = (distToEdge <= 2.2)
+      local dirX, dirZ
+      if portal.widthAxis == "x" then
+        dirX = clamp(-latOffset * 0.45, -0.25, 0.25)
+        dirZ = portal.normalZ
+      else
+        dirX = portal.normalX
+        dirZ = clamp(-latOffset * 0.45, -0.25, 0.25)
+      end
+
+      if distToEdge <= SpatialTopology.NARROW_GAP_TAKEOFF_MAX_DIST
+        and distToEdge >= -0.05
+        and sy >= (portal.y - 0.15)
+      then
+        aiState.gapPhase = GAP_PHASE.LEAPING
+        aiState.gapEnterTime = tNow
+        return write_climb_move(out, dirX, dirZ, true, false, true)
+      end
+      return write_climb_move(out, dirX, dirZ, false, false, false)
+    elseif phase == GAP_PHASE.LEAPING then
+      aiState.gapWindowActive = true
+      if pastTarget >= 0.90
+        and sy >= (portal.y - 0.10)
+        and SpatialTopology.is_point_supported(sx, portal.y, sz, 0.40)
+      then
+        abort_gap(aiState)
+        return write_climb_move(out, portal.landingX - sx, portal.landingZ - sz, false, false, false)
+      end
+      if sy < (portal.y - 1.25) or (tNow - (aiState.gapEnterTime or tNow)) > AiConfig.NARROW_GAP_TIMEOUT_SEC then
+        abort_gap(aiState)
+        return nil
+      end
+      return write_climb_move(out, portal.landingX - sx, portal.landingZ - sz, false, false, false)
+    end
+  elseif portal.gapKind == "gap_wide" then
+    -- 先检查是否已通过传送符成功跃达对岸台面
+    if pastTarget >= 0.35
+      and sy >= (portal.y - 0.15)
+      and SpatialTopology.is_point_supported(sx, portal.y, sz, 0.35)
+    then
+      abort_gap(aiState)
+      return write_climb_move(out, portal.landingX - sx, portal.landingZ - sz, false, false, false)
+    end
+    -- 若抵达对岸前失去传送符（被消耗或失效）、高度异常或超时，立即安全中止并向台内撤退一步防惯性坠崖
+    if bot.heldItem ~= HELD_ITEM.TELEPORT
+      or sy < (portal.y - 0.55)
+      or (tNow - (aiState.gapEnterTime or tNow)) > AiConfig.WIDE_GAP_TIMEOUT_SEC
+    then
+      abort_gap(aiState)
+      return write_climb_move(out, -portal.normalX, -portal.normalZ, false, false, false)
+    end
+    if abs(latOffset) > latTol then
+      aiState.gapWindowActive = false
+      local safeInward = 1.05
+      local goalX, goalZ
+      if portal.widthAxis == "x" then
+        goalX = usableCenter
+        goalZ = portal.edgeCoord - portal.normalZ * safeInward
+      else
+        goalX = portal.edgeCoord - portal.normalX * safeInward
+        goalZ = usableCenter
+      end
+      return write_climb_move(out, goalX - sx, goalZ - sz, false, false, false)
+    end
+
+    aiState.gapWindowActive = (distToEdge <= 2.2)
+    -- 锚定黄金起跳窗口 [0.4m, 1.5m] 中心带 (0.65m ~ 0.95m)，等待紧邻思考帧触发定向 10.0m 传送符，绝不越过台缘
+    local forwardSign = (distToEdge < 0.65) and -1.0 or 1.0
+    local dirX, dirZ
+    if portal.widthAxis == "x" then
+      dirX = clamp(-latOffset * 0.45, -0.25, 0.25)
+      dirZ = portal.normalZ * forwardSign
+    else
+      dirX = portal.normalX * forwardSign
+      dirZ = clamp(-latOffset * 0.45, -0.25, 0.25)
+    end
+    return write_climb_move(out, dirX, dirZ, false, false, false)
+  end
+
+  abort_gap(aiState)
   return nil
 end
 
@@ -670,21 +841,22 @@ local function update_cross_layer_routing(bot, botSnap, aiState, perception, act
     return
   end
 
-  local fromPlat = SpatialTopology.resolve_platform_id(sx, sy, sz)
-  local goalPlat = (kind ~= nil) and "__escape_cross_layer__" or SpatialTopology.resolve_platform_id(gx, gy, gz)
+  local fromPlat = perception.selfPlatformId or SpatialTopology.resolve_platform_id(sx, sy, sz)
 
   -- 若当前正踩在任意宽坡斜面上（尚未踏上坡顶或坡脚实心台面），必须先沿宽坡中轴走完斜坡，严禁半坡拐弯坠落
-  local curRampY, curRamp = SpatialTopology.sample_ramp_y(sx, sy, sz, 0.42)
-  if curRamp ~= nil and curRampY ~= nil and sy > (curRamp.lowY + 0.08) and sy < (curRamp.highY - 0.08) then
-    local ascend = (gy >= (curRamp.lowY + curRamp.highY) * 0.5)
-    if aiState.committedRampPortal == curRamp and aiState.committedRampToPlat ~= nil then
-      ascend = (aiState.committedRampToPlat == curRamp.highPlatformId)
+  if sy > 0.08 then
+    local curRampY, curRamp = SpatialTopology.sample_ramp_y(sx, sy, sz, 0.42)
+    if curRamp ~= nil and curRampY ~= nil and sy > (curRamp.lowY + 0.08) and sy < (curRamp.highY - 0.08) then
+      local ascend = (gy >= (curRamp.lowY + curRamp.highY) * 0.5)
+      if aiState.committedRampPortal == curRamp and aiState.committedRampToPlat ~= nil then
+        ascend = (aiState.committedRampToPlat == curRamp.highPlatformId)
+      end
+      aiState.navOverrideActive = true
+      aiState.navSuppressNoise = true
+      aiState.navTargetX = ascend and curRamp.highAnchorX or curRamp.lowAnchorX
+      aiState.navTargetZ = ascend and curRamp.highAnchorZ or curRamp.lowAnchorZ
+      return
     end
-    aiState.navOverrideActive = true
-    aiState.navSuppressNoise = true
-    aiState.navTargetX = ascend and curRamp.highAnchorX or curRamp.lowAnchorX
-    aiState.navTargetZ = ascend and curRamp.highAnchorZ or curRamp.lowAnchorZ
-    return
   end
 
   if aiState.committedRampToPlat ~= nil and fromPlat == aiState.committedRampToPlat then
@@ -695,21 +867,60 @@ local function update_cross_layer_routing(bot, botSnap, aiState, perception, act
 
   -- 已因拥堵分流或拉黑选定宽坡路线时，在承诺窗口内保持沿该宽坡推进，避免半途折返横跳
   local committedRamp = aiState.committedRampPortal
-  if kind == nil and committedRamp ~= nil and (aiState.committedRampUntil or 0.0) > tNow and fromPlat ~= goalPlat then
-    if committedRamp.lowPlatformId == fromPlat and committedRamp.highPlatformId == aiState.committedRampToPlat then
-      kind = "ramp"
-      portal = committedRamp
-      enX, enZ = committedRamp.lowAnchorX, committedRamp.lowAnchorZ
-      exX, exZ = committedRamp.highAnchorX, committedRamp.highAnchorZ
-    elseif committedRamp.highPlatformId == fromPlat and committedRamp.lowPlatformId == aiState.committedRampToPlat then
-      kind = "ramp"
-      portal = committedRamp
-      enX, enZ = committedRamp.highAnchorX, committedRamp.highAnchorZ
-      exX, exZ = committedRamp.lowAnchorX, committedRamp.lowAnchorZ
-    else
-      aiState.committedRampPortal = nil
-      aiState.committedRampToPlat = nil
-      aiState.committedRampUntil = 0.0
+  if kind == nil and committedRamp ~= nil and (aiState.committedRampUntil or 0.0) > tNow then
+    local goalPlat = (gy < 3.0) and "plat_l0" or SpatialTopology.resolve_platform_id(gx, gy, gz)
+    if fromPlat ~= goalPlat then
+      if committedRamp.lowPlatformId == fromPlat and committedRamp.highPlatformId == aiState.committedRampToPlat then
+        kind = "ramp"
+        portal = committedRamp
+        enX, enZ = committedRamp.lowAnchorX, committedRamp.lowAnchorZ
+        exX, exZ = committedRamp.highAnchorX, committedRamp.highAnchorZ
+      elseif committedRamp.highPlatformId == fromPlat and committedRamp.lowPlatformId == aiState.committedRampToPlat then
+        kind = "ramp"
+        portal = committedRamp
+        enX, enZ = committedRamp.highAnchorX, committedRamp.highAnchorZ
+        exX, exZ = committedRamp.lowAnchorX, committedRamp.lowAnchorZ
+      else
+        aiState.committedRampPortal = nil
+        aiState.committedRampToPlat = nil
+        aiState.committedRampUntil = 0.0
+      end
+    end
+  end
+
+  -- 优先直接复用感知阶段已求出的最优首跳门户，免去二次跨层拓扑查询
+  if kind == nil then
+    local preKind, prePortal
+    if activeIntent == INTENT.FARM_ICE then
+      preKind, prePortal = perception.bestIceHopKind, perception.bestIceHopPortal
+    elseif activeIntent == INTENT.LOOT_DROP then
+      preKind, prePortal = perception.bestDropHopKind, perception.bestDropHopPortal
+    elseif activeIntent == INTENT.ENGAGE and perception.bestTarget ~= nil then
+      preKind, prePortal = perception.bestTarget.hopKind, perception.bestTarget.hopPortal
+    elseif activeIntent == INTENT.HUNT_LEADER and perception.leaderValid == true then
+      preKind, prePortal = perception.leaderHopKind, perception.leaderHopPortal
+    end
+    if preKind == "same" then
+      kind = "same"
+      enX, enZ, exX, exZ = gx, gz, gx, gz
+    elseif preKind ~= nil and prePortal ~= nil then
+      kind = preKind
+      portal = prePortal
+      if preKind == "ramp" then
+        if prePortal.lowPlatformId == fromPlat then
+          enX, enZ = prePortal.lowAnchorX, prePortal.lowAnchorZ
+          exX, exZ = prePortal.highAnchorX, prePortal.highAnchorZ
+        else
+          enX, enZ = prePortal.highAnchorX, prePortal.highAnchorZ
+          exX, exZ = prePortal.lowAnchorX, prePortal.lowAnchorZ
+        end
+      elseif preKind == "climb" then
+        enX, enZ = prePortal.entryX, prePortal.entryZ
+        exX, exZ = prePortal.topAnchorX, prePortal.topAnchorZ
+      else
+        enX, enZ = prePortal.entryX, prePortal.entryZ
+        exX, exZ = prePortal.landingX, prePortal.landingZ
+      end
     end
   end
 
@@ -723,7 +934,9 @@ local function update_cross_layer_routing(bot, botSnap, aiState, perception, act
       walkSpeed,
       AiConfig.CLIMB_CONGESTION_THRESHOLD,
       AiConfig.CLIMB_CONGESTION_PENALTY_SEC,
-      tier and tier.climbExtraCostSec or 0.0
+      tier and tier.climbExtraCostSec or 0.0,
+      perception.allowNarrowGap,
+      perception.allowWideGap
     )
   end
   if kind == nil then
@@ -837,6 +1050,65 @@ local function update_cross_layer_routing(bot, botSnap, aiState, perception, act
       aiState.navTargetX = appX
       aiState.navTargetZ = appZ
     end
+    return
+  end
+
+  if kind == "gap_narrow" and portal ~= nil then
+    -- LOD2 (> 130m) 远距个体或不支持窄断隙跳滚的难度禁止发起新跨隙承诺
+    if lod >= 2 or not (tier and tier.canNarrowGap) then
+      return
+    end
+    local wx, wz, isDetour = SpatialTopology.resolve_same_platform_waypoint(fromPlat, sx, sz, enX, enZ)
+    if isDetour then
+      aiState.navOverrideActive = true
+      aiState.navSuppressNoise = true
+      aiState.navTargetX = wx
+      aiState.navTargetZ = wz
+      return
+    end
+    local edx = enX - sx
+    local edz = enZ - sz
+    local distToEntry = sqrt(edx * edx + edz * edz)
+    if distToEntry <= AiConfig.GAP_COMMIT_DIST then
+      aiState.gapPhase = GAP_PHASE.APPROACH
+      aiState.gapPortal = portal
+      aiState.gapEnterTime = tNow
+      aiState.gapWindowActive = false
+    else
+      aiState.navOverrideActive = true
+      aiState.navSuppressNoise = true
+      aiState.navTargetX = enX
+      aiState.navTargetZ = enZ
+    end
+    return
+  end
+
+  if kind == "gap_wide" and portal ~= nil then
+    if lod >= 2 or not (tier and tier.canWideGapTeleport) or bot.heldItem ~= HELD_ITEM.TELEPORT then
+      return
+    end
+    local wx, wz, isDetour = SpatialTopology.resolve_same_platform_waypoint(fromPlat, sx, sz, enX, enZ)
+    if isDetour then
+      aiState.navOverrideActive = true
+      aiState.navSuppressNoise = true
+      aiState.navTargetX = wx
+      aiState.navTargetZ = wz
+      return
+    end
+    local edx = enX - sx
+    local edz = enZ - sz
+    local distToEntry = sqrt(edx * edx + edz * edz)
+    if distToEntry <= AiConfig.GAP_COMMIT_DIST then
+      aiState.gapPhase = GAP_PHASE.APPROACH
+      aiState.gapPortal = portal
+      aiState.gapEnterTime = tNow
+      aiState.gapWindowActive = false
+    else
+      aiState.navOverrideActive = true
+      aiState.navSuppressNoise = true
+      aiState.navTargetX = enX
+      aiState.navTargetZ = enZ
+    end
   end
 end
 
@@ -847,12 +1119,18 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
     return nil
   end
   if worldView == nil then
-    return step_climb_continuation(botSnap, aiState, tNow)
+    if is_climb_managed(aiState, tNow) then
+      return step_climb_continuation(botSnap, aiState, tNow)
+    end
+    if is_gap_managed(aiState) then
+      return step_gap_continuation(botSnap, aiState, tNow)
+    end
+    return nil
   end
   local lod = lodLevel or 0
   local bot = botSnap.player
-  local tier = AiConfig.get_tier(aiState.tier)
-  local arch = AiConfig.get_archetype(aiState.archetype)
+  local tier = TIERS[aiState.tier] or TIERS.standard
+  local arch = ARCHETYPES[aiState.archetype] or ARCHETYPES.farmer
   local out = aiState.decisionOut
 
   -- 阶段 1：感知，向预分配缓冲写入只读感知快照（含 isWallClimbing 标记）
@@ -865,6 +1143,7 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
     out.moveZ = 0.0
     out.stop = true
     out.wantJump = false
+    out.wantRoll = false
     out.climbEnabled = false
     out.castItem = false
     out.castDirX = 0.0
@@ -904,7 +1183,7 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
 
   local bestIntent = INTENT.ROAM
   local bestScore = -1.0
-  for i = 1, #INTENT_ORDER do
+  for i = 1, INTENT_ORDER_LEN do
     local intent = INTENT_ORDER[i]
     local s = scores[intent] or 0.0
     if intent == curIntent and s > 0.0 and not emergencyFlee and not protectedForceBreak then
@@ -938,8 +1217,17 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
       end
     end
   end
-  -- 攀爬执行态期间锁定跨层意图承诺，避免半壁被普通意图切换打断
+  -- 尚未跃出悬崖的跨隙 APPROACH 阶段，若原意图已失效、触发紧急逃生，或宽断隙途中失去传送符，立即释放跨隙承诺并当帧重选路
+  if (aiState.gapPhase or 0) == GAP_PHASE.APPROACH then
+    local gp = aiState.gapPortal
+    local lostWideTeleport = (gp ~= nil and gp.gapKind == "gap_wide" and bot.heldItem ~= HELD_ITEM.TELEPORT)
+    if emergencyFlee or curRawScore <= 0.0 or lostWideTeleport then
+      abort_gap(aiState)
+    end
+  end
+  -- 攀爬执行态或跨隙飞跃态期间锁定跨层意图承诺，避免半壁/半空被普通意图切换打断
   local climbLocked = (aiState.climbPhase or 0) ~= CLIMB_PHASE.IDLE
+    or (aiState.gapPhase or 0) ~= GAP_PHASE.IDLE
   if (not climbLocked) and bestIntent ~= curIntent then
     if emergencyFlee or protectedForceBreak or curRawScore <= 0.0 or holdExpired then
       aiState.currentIntent = bestIntent
@@ -959,8 +1247,8 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
 
   local activeIntent = aiState.currentIntent
 
-  -- 阶段 2.5：若尚未处于攀爬/退开锁定态，解析跨层下一跳（攀爬墙/宽坡/跳落口/同台绕天井）
-  if not is_climb_managed(aiState, tNow) then
+  -- 阶段 2.5：若尚未处于攀爬/跨隙锁定态，解析跨层下一跳（攀爬墙/宽坡/跳落口/窄宽断隙/同台绕天井）
+  if not is_climb_managed(aiState, tNow) and not is_gap_managed(aiState) then
     update_cross_layer_routing(bot, botSnap, aiState, perception, activeIntent, tier, worldView, lod, tNow, rng)
   end
 
@@ -968,8 +1256,8 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
   local curPhase = aiState.climbPhase or CLIMB_PHASE.IDLE
   perception.isWallClimbing = (curPhase == CLIMB_PHASE.CLIMB_SEG1 or curPhase == CLIMB_PHASE.CLIMB_SEG2)
 
-  -- 阶段 3：四拍攀爬执行态接管或常规 12 槽转向
-  local moveX, moveZ, stopMove, wantJump, climbEnabled
+  -- 阶段 3：四拍攀爬 / 跨断隙微操执行态接管或常规 12 槽转向
+  local moveX, moveZ, stopMove, wantJump, wantRoll, climbEnabled
   if is_climb_managed(aiState, tNow) then
     local cont = (aiState._lastClimbStepNow == tNow)
       and aiState.climbContOut
@@ -979,9 +1267,22 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
       moveZ = cont.moveZ
       stopMove = cont.stop
       wantJump = cont.wantJump
+      wantRoll = cont.wantRoll == true
       climbEnabled = cont.climbEnabled
       curPhase = aiState.climbPhase or CLIMB_PHASE.IDLE
       perception.isWallClimbing = (curPhase == CLIMB_PHASE.CLIMB_SEG1 or curPhase == CLIMB_PHASE.CLIMB_SEG2)
+    end
+  elseif is_gap_managed(aiState) then
+    local cont = (aiState._lastGapStepNow == tNow)
+      and aiState.climbContOut
+      or step_gap_continuation(botSnap, aiState, tNow)
+    if cont then
+      moveX = cont.moveX
+      moveZ = cont.moveZ
+      stopMove = cont.stop
+      wantJump = cont.wantJump
+      wantRoll = cont.wantRoll == true
+      climbEnabled = false
     end
   end
 
@@ -993,15 +1294,43 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
     moveZ = move.moveZ
     stopMove = move.stop
     wantJump = move.wantJump
+    wantRoll = move.wantRoll == true
     climbEnabled = false
   end
 
-  -- 阶段 4：道具施法策略（挂墙期间 AiItemPolicy 基于 perception.isWallClimbing 禁放 Teleport）
+  -- 阶段 4：道具施法策略（挂墙期间禁放 Teleport；8.0m 宽断隙起跳窗口优先定向施放 Teleport）
+  perception.wideGapTeleportReady = false
+  perception.wideGapDirX = 0.0
+  perception.wideGapDirZ = 0.0
+  perception.suppressNonGapTeleport = false
+  if is_gap_managed(aiState) and aiState.gapPortal ~= nil and aiState.gapPortal.gapKind == "gap_wide" then
+    local gp = aiState.gapPortal
+    perception.suppressNonGapTeleport = true
+    local distToEdge, latOffset, _, halfUsable =
+      SpatialTopology.evaluate_gap_portal_progress(gp, botSnap.x, botSnap.y or 0.0, botSnap.z)
+    local latTol = max(0.30, min(1.45, halfUsable))
+    if bot.heldItem == HELD_ITEM.TELEPORT
+      and distToEdge >= SpatialTopology.WIDE_GAP_TAKEOFF_MIN_DIST
+      and distToEdge <= SpatialTopology.WIDE_GAP_TAKEOFF_MAX_DIST
+      and abs(latOffset) <= latTol
+      and (botSnap.y or 0.0) >= (gp.y - 0.15)
+    then
+      perception.wideGapTeleportReady = true
+      perception.wideGapDirX = gp.normalX
+      perception.wideGapDirZ = gp.normalZ
+    end
+  end
+
   local castItem, castDirX, castDirZ = AiItemPolicy.decide(
     bot, perception, activeIntent, aiState.lastItemCastTime, tier, lod, tNow, rng
   )
   if castItem then
     aiState.lastItemCastTime = tNow
+    if perception.wideGapTeleportReady then
+      moveX = castDirX
+      moveZ = castDirZ
+      stopMove = false
+    end
   end
 
   out.intent = activeIntent
@@ -1009,6 +1338,7 @@ function ArenaBotBrain.decide(botSnap, aiState, worldView, now, lodLevel, rng)
   out.moveZ = moveZ
   out.stop = stopMove
   out.wantJump = wantJump
+  out.wantRoll = (wantRoll == true)
   out.climbEnabled = (climbEnabled == true)
   out.castItem = castItem
   out.castDirX = castDirX

@@ -38,6 +38,10 @@ SpatialTopology.JUMP_ROLL_GAP = 4.5
 SpatialTopology.TELEPORT_GAP = 8.0
 SpatialTopology.TELEPORT_GAP_MIN = 7.5
 SpatialTopology.TELEPORT_GAP_MAX = 8.5
+SpatialTopology.NARROW_GAP_TAKEOFF_MIN_DIST = 0.12
+SpatialTopology.NARROW_GAP_TAKEOFF_MAX_DIST = 0.85
+SpatialTopology.WIDE_GAP_TAKEOFF_MIN_DIST = 0.40
+SpatialTopology.WIDE_GAP_TAKEOFF_MAX_DIST = 1.50
 
 SpatialTopology.FLOOR_LEVELS = {
   SpatialTopology.L0_Y,
@@ -469,6 +473,132 @@ local L2_WEST_PAD_EXIT_DROP = {
   landingX = -23.5, landingY = 3.6, landingZ = 0.0,
 }
 
+-- 10 处窄/宽断隙有向飞跃门户（2 组双向 4.5m 跳滚窄断隙 + 3 组双向 8.0m 定向传送符宽断隙）
+SpatialTopology.GAP_PORTALS = {
+  -- 1) 西南东岛 <-> 西南中心岛（4.5m 窄断隙，重叠走廊 Z ∈ [51.0, 57.0]，中轴 Z = 54.0）
+  {
+    id = "gap_sw_e_to_c",
+    gapKind = "gap_narrow", gapSpan = 4.5,
+    fromPlatformId = "plat_sw_east", toPlatformId = "plat_sw_center", y = 3.6,
+    normalX = -1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -46.5, targetEdgeCoord = -51.0,
+    minLateral = 51.0, maxLateral = 57.0,
+    usableMinLateral = 52.0, usableMaxLateral = 56.0,
+    entryX = -45.6, entryY = 3.6, entryZ = 54.0,
+    landingX = -52.5, landingY = 3.6, landingZ = 54.0,
+  },
+  {
+    id = "gap_sw_c_to_e",
+    gapKind = "gap_narrow", gapSpan = 4.5,
+    fromPlatformId = "plat_sw_center", toPlatformId = "plat_sw_east", y = 3.6,
+    normalX = 1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -51.0, targetEdgeCoord = -46.5,
+    minLateral = 51.0, maxLateral = 57.0,
+    usableMinLateral = 52.0, usableMaxLateral = 56.0,
+    entryX = -51.9, entryY = 3.6, entryZ = 54.0,
+    landingX = -45.0, landingY = 3.6, landingZ = 54.0,
+  },
+  -- 2) 西南北岛 <-> 西南中心岛（4.5m 窄断隙，重叠对齐走廊 X ∈ [-53.0, -51.0]，中轴 X = -52.0）
+  {
+    id = "gap_sw_n_to_c",
+    gapKind = "gap_narrow", gapSpan = 4.5,
+    fromPlatformId = "plat_sw_north", toPlatformId = "plat_sw_center", y = 3.6,
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", edgeCoord = 46.5, targetEdgeCoord = 51.0,
+    minLateral = -53.0, maxLateral = -51.0,
+    usableMinLateral = -52.1, usableMaxLateral = -51.9,
+    entryX = -52.0, entryY = 3.6, entryZ = 45.6,
+    landingX = -52.0, landingY = 3.6, landingZ = 52.5,
+  },
+  {
+    id = "gap_sw_c_to_n",
+    gapKind = "gap_narrow", gapSpan = 4.5,
+    fromPlatformId = "plat_sw_center", toPlatformId = "plat_sw_north", y = 3.6,
+    normalX = 0.0, normalZ = -1.0,
+    widthAxis = "x", edgeCoord = 51.0, targetEdgeCoord = 46.5,
+    minLateral = -53.0, maxLateral = -51.0,
+    usableMinLateral = -52.1, usableMaxLateral = -51.9,
+    entryX = -52.0, entryY = 3.6, entryZ = 51.9,
+    landingX = -52.0, landingY = 3.6, landingZ = 45.0,
+  },
+  -- 3) 二层西跳板 <-> 二层中央王座（8.0m 宽断隙，重叠走廊 Z ∈ [-5.0, 5.0]，中轴 Z = 0.0）
+  {
+    id = "gap_l2_pad_to_throne",
+    gapKind = "gap_wide", gapSpan = 8.0,
+    fromPlatformId = "plat_l2_west_pad", toPlatformId = "plat_l2_throne", y = 7.2,
+    normalX = 1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -15.0, targetEdgeCoord = -7.0,
+    minLateral = -5.0, maxLateral = 5.0,
+    usableMinLateral = -4.0, usableMaxLateral = 4.0,
+    entryX = -15.9, entryY = 7.2, entryZ = 0.0,
+    landingX = -5.5, landingY = 7.2, landingZ = 0.0,
+  },
+  {
+    id = "gap_l2_throne_to_pad",
+    gapKind = "gap_wide", gapSpan = 8.0,
+    fromPlatformId = "plat_l2_throne", toPlatformId = "plat_l2_west_pad", y = 7.2,
+    normalX = -1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -7.0, targetEdgeCoord = -15.0,
+    minLateral = -5.0, maxLateral = 5.0,
+    usableMinLateral = -4.0, usableMaxLateral = 4.0,
+    entryX = -6.1, entryY = 7.2, entryZ = 0.0,
+    landingX = -16.5, landingY = 7.2, landingZ = 0.0,
+  },
+  -- 4) 西南北岛 <-> 西南西北孤岛（8.0m 宽断隙，重叠走廊 Z ∈ [41.0, 46.5]，安全中轴 Z = 43.75）
+  {
+    id = "gap_sw_n_to_nw",
+    gapKind = "gap_wide", gapSpan = 8.0,
+    fromPlatformId = "plat_sw_north", toPlatformId = "plat_sw_nw", y = 3.6,
+    normalX = -1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -53.0, targetEdgeCoord = -61.0,
+    minLateral = 41.0, maxLateral = 46.5,
+    usableMinLateral = 41.9, usableMaxLateral = 45.6,
+    entryX = -52.1, entryY = 3.6, entryZ = 43.75,
+    landingX = -62.5, landingY = 3.6, landingZ = 43.75,
+  },
+  {
+    id = "gap_sw_nw_to_n",
+    gapKind = "gap_wide", gapSpan = 8.0,
+    fromPlatformId = "plat_sw_nw", toPlatformId = "plat_sw_north", y = 3.6,
+    normalX = 1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -61.0, targetEdgeCoord = -53.0,
+    minLateral = 41.0, maxLateral = 46.5,
+    usableMinLateral = 41.9, usableMaxLateral = 45.6,
+    entryX = -61.9, entryY = 3.6, entryZ = 43.75,
+    landingX = -51.5, landingY = 3.6, landingZ = 43.75,
+  },
+  -- 5) 西南中心岛 <-> 西南南侧孤岛（8.0m 宽断隙，重叠走廊 X ∈ [-57.0, -51.0]，安全中轴 X = -54.0）
+  {
+    id = "gap_sw_c_to_s",
+    gapKind = "gap_wide", gapSpan = 8.0,
+    fromPlatformId = "plat_sw_center", toPlatformId = "plat_sw_south", y = 3.6,
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", edgeCoord = 57.0, targetEdgeCoord = 65.0,
+    minLateral = -57.0, maxLateral = -51.0,
+    usableMinLateral = -56.0, usableMaxLateral = -52.0,
+    entryX = -54.0, entryY = 3.6, entryZ = 56.1,
+    landingX = -54.0, landingY = 3.6, landingZ = 66.5,
+  },
+  {
+    id = "gap_sw_s_to_c",
+    gapKind = "gap_wide", gapSpan = 8.0,
+    fromPlatformId = "plat_sw_south", toPlatformId = "plat_sw_center", y = 3.6,
+    normalX = 0.0, normalZ = -1.0,
+    widthAxis = "x", edgeCoord = 65.0, targetEdgeCoord = 57.0,
+    minLateral = -57.0, maxLateral = -51.0,
+    usableMinLateral = -56.0, usableMaxLateral = -52.0,
+    entryX = -54.0, entryY = 3.6, entryZ = 65.9,
+    landingX = -54.0, landingY = 3.6, landingZ = 55.5,
+  },
+}
+
+local GAP_PORTALS = SpatialTopology.GAP_PORTALS
+local GAP_PORTAL_COUNT = #GAP_PORTALS
+SpatialTopology.GAP_PORTAL_COUNT = GAP_PORTAL_COUNT
+for i = 1, GAP_PORTAL_COUNT do
+  GAP_PORTALS[i].slotIndex = i
+end
+
 -- 全图 19 段 0.8m 物理护栏（中央主区外缘 16 段 + NE 北缘 2 段 + SE 东缘 1 段）
 SpatialTopology.GUARDRAIL_SEGMENTS = {
   -- 中央主区北缘 Z = -26.0
@@ -748,6 +878,17 @@ SpatialTopology.OBSTACLES = {
 
 local OBSTACLES = SpatialTopology.OBSTACLES
 local OBSTACLE_COUNT = #OBSTACLES
+local OBS_GLOBAL_MIN_Y = 1e9
+local OBS_GLOBAL_MAX_Y = -1e9
+for i = 1, OBSTACLE_COUNT do
+  local ob = OBSTACLES[i]
+  if ob.minY < OBS_GLOBAL_MIN_Y then
+    OBS_GLOBAL_MIN_Y = ob.minY
+  end
+  if ob.maxY > OBS_GLOBAL_MAX_Y then
+    OBS_GLOBAL_MAX_Y = ob.maxY
+  end
+end
 
 -- ============================================================
 -- 4. 三层 POI 锚点坐标池（均位于实心承重台面上）
@@ -970,12 +1111,24 @@ end
 ---combatOnly 为 true 时仅检测 occludesCombat == true 的障碍。
 function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, combatOnly)
   local yy = yPlane or 0.0
+  if yy < (OBS_GLOBAL_MIN_Y - EPS) or yy >= (OBS_GLOBAL_MAX_Y - EPS) then
+    return false, nil, nil, nil, nil
+  end
   local p = pad or 0.0
   if p < 0.0 then
     p = 0.0
   end
+  local segMinX = (x1 < x2 and x1 or x2) - p
+  local segMaxX = (x1 > x2 and x1 or x2) + p
+  local segMinZ = (z1 < z2 and z1 or z2) - p
+  local segMaxZ = (z1 > z2 and z1 or z2) + p
+
   local dx = x2 - x1
   local dz = z2 - z1
+  local xParallel = abs(dx) < RAY_EPS
+  local zParallel = abs(dz) < RAY_EPS
+  local invDx = xParallel and 0.0 or (1.0 / dx)
+  local invDz = zParallel and 0.0 or (1.0 / dz)
 
   local hit = false
   local bestT = 2.0
@@ -985,7 +1138,9 @@ function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, comba
 
   for i = 1, OBSTACLE_COUNT do
     local ob = OBSTACLES[i]
-    if (not combatOnly or ob.occludesCombat)
+    if segMaxX >= ob.minX and segMinX <= ob.maxX
+      and segMaxZ >= ob.minZ and segMinZ <= ob.maxZ
+      and (not combatOnly or ob.occludesCombat)
       and yy >= (ob.minY - EPS) and yy < (ob.maxY - EPS)
     then
       local minX = ob.minX - p
@@ -1005,12 +1160,11 @@ function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, comba
       local possible = true
 
       -- X 轴 slab
-      if abs(dx) < RAY_EPS then
+      if xParallel then
         if x1 < minX or x1 > maxX then
           possible = false
         end
       else
-        local invDx = 1.0 / dx
         local t1 = (minX - x1) * invDx
         local t2 = (maxX - x1) * invDx
         local enterNx = -1.0
@@ -1033,12 +1187,11 @@ function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, comba
 
       -- Z 轴 slab
       if possible then
-        if abs(dz) < RAY_EPS then
+        if zParallel then
           if z1 < minZ or z1 > maxZ then
             possible = false
           end
         else
-          local invDz = 1.0 / dz
           local t1 = (minZ - z1) * invDz
           local t2 = (maxZ - z1) * invDz
           local enterNz = -1.0
@@ -1190,9 +1343,21 @@ end
 
 local PLATFORM_EDGE_TOL = 0.45
 
+-- 按空间象限预分组 L1 承重矩形索引，加速 30Hz 感知期平台归属识别
+local L1_RECTS_MAIN = { 1, 2, 3, 4, 5, 6 }
+local L1_RECTS_NE = { 7 }
+local L1_RECTS_NW = { 8, 9, 10 }
+local L1_RECTS_SE = { 11, 12 }
+local L1_RECTS_SW = { 13, 14, 15, 16, 17 }
+
 ---识别坐标 (x, y, z) 当前所属拓扑平台 ID（零分配）。
 function SpatialTopology.resolve_platform_id(x, y, z)
   local yy = y or 0.0
+  -- 快速路径：yy < 3.0 时在所有宽坡低端、一段踏台及地面上均严格归属 plat_l0
+  if yy < 3.0 then
+    return "plat_l0"
+  end
+
   if yy >= L2_SUPPORT_MIN_Y then
     local l2 = SpatialTopology.FLOOR_SUPPORTS.L2
     for i = 1, #l2 do
@@ -1203,16 +1368,24 @@ function SpatialTopology.resolve_platform_id(x, y, z)
         return rect.platformId
       end
     end
-  end
-
-  if yy >= L1_SUPPORT_MIN_Y and yy < L2_SUPPORT_MIN_Y then
+  elseif yy >= L1_SUPPORT_MIN_Y then
     local l1 = SpatialTopology.FLOOR_SUPPORTS.L1
-    for i = 1, #l1 do
-      local rect = l1[i]
-      if x >= (rect.minX - PLATFORM_EDGE_TOL) and x <= (rect.maxX + PLATFORM_EDGE_TOL)
-        and z >= (rect.minZ - PLATFORM_EDGE_TOL) and z <= (rect.maxZ + PLATFORM_EDGE_TOL)
-      then
-        return rect.platformId
+    local bucket
+    if abs(x) <= 26.6 and abs(z) <= 26.6 then
+      bucket = L1_RECTS_MAIN
+    elseif x > 35.0 then
+      bucket = (z < 0.0) and L1_RECTS_NE or L1_RECTS_SE
+    elseif x < -35.0 then
+      bucket = (z < 0.0) and L1_RECTS_NW or L1_RECTS_SW
+    end
+    if bucket ~= nil then
+      for bi = 1, #bucket do
+        local rect = l1[bucket[bi]]
+        if x >= (rect.minX - PLATFORM_EDGE_TOL) and x <= (rect.maxX + PLATFORM_EDGE_TOL)
+          and z >= (rect.minZ - PLATFORM_EDGE_TOL) and z <= (rect.maxZ + PLATFORM_EDGE_TOL)
+        then
+          return rect.platformId
+        end
       end
     end
   end
@@ -1282,6 +1455,21 @@ function SpatialTopology.resolve_platform_id(x, y, z)
   end
 
   return "plat_l0"
+end
+
+---零分配评估个体在断隙门户上的起跳距离与对岸入台进度：
+---返回 distToEdge (>0 为距起跳台缘台内距离，<0 为已跃过起跳台缘距离), lateralOffset, pastTargetEdgeDepth (>=0 为已跨入对岸台面深度), halfUsable。
+function SpatialTopology.evaluate_gap_portal_progress(portal, x, _, z)
+  local usableCenter = (portal.usableMinLateral + portal.usableMaxLateral) * 0.5
+  local halfUsable = (portal.usableMaxLateral - portal.usableMinLateral) * 0.5
+  if portal.widthAxis == "x" then
+    local distToEdge = (portal.edgeCoord - z) * portal.normalZ
+    local pastTarget = (z - portal.targetEdgeCoord) * portal.normalZ
+    return distToEdge, (x - usableCenter), pastTarget, halfUsable
+  end
+  local distToEdge = (portal.edgeCoord - x) * portal.normalX
+  local pastTarget = (x - portal.targetEdgeCoord) * portal.normalX
+  return distToEdge, (z - usableCenter), pastTarget, halfUsable
 end
 
 ---计算两段式攀爬墙在横向分道偏置 laneBias ∈ [-1, 1] 与体型半径 bodyRadius 下的起爬对准点与登顶入台锚点（零分配）。
@@ -1645,30 +1833,32 @@ function SpatialTopology.find_nearest_escape_portal(
       end
     end
 
-    if bestKind == nil and fromPlat == "plat_l2_throne" then
-      for i = 1, RAMP_PORTAL_COUNT do
-        local ramp = RAMP_PORTALS[i]
-        if ramp.highPlatformId == "plat_l2_throne" then
-          local dist = estimate_platform_dist(fromPlat, sx, sz, ramp.highAnchorX, ramp.highAnchorZ)
-          if dist <= maxD then
-            bestKind = "ramp"
-            bestPortal = ramp
-            bestEnX, bestEnZ = ramp.highAnchorX, ramp.highAnchorZ
-            bestExX, bestExZ = ramp.lowAnchorX, ramp.lowAnchorZ
-            bestRealDist = dist
-            break
+    if bestKind == nil then
+      if fromPlat == "plat_l2_west_pad" then
+        local dp = L2_WEST_PAD_EXIT_DROP
+        local dist = estimate_platform_dist(fromPlat, sx, sz, dp.entryX, dp.entryZ)
+        if dist <= maxD then
+          bestKind = "drop"
+          bestPortal = dp
+          bestEnX, bestEnZ = dp.entryX, dp.entryZ
+          bestExX, bestExZ = dp.landingX, dp.landingZ
+          bestRealDist = dist
+        end
+      else
+        for i = 1, RAMP_PORTAL_COUNT do
+          local ramp = RAMP_PORTALS[i]
+          if ramp.highPlatformId == fromPlat then
+            local dist = estimate_platform_dist(fromPlat, sx, sz, ramp.highAnchorX, ramp.highAnchorZ)
+            if dist <= maxD then
+              bestKind = "ramp"
+              bestPortal = ramp
+              bestEnX, bestEnZ = ramp.highAnchorX, ramp.highAnchorZ
+              bestExX, bestExZ = ramp.lowAnchorX, ramp.lowAnchorZ
+              bestRealDist = dist
+              break
+            end
           end
         end
-      end
-    elseif bestKind == nil and fromPlat == "plat_l2_west_pad" then
-      local dp = L2_WEST_PAD_EXIT_DROP
-      local dist = estimate_platform_dist(fromPlat, sx, sz, dp.entryX, dp.entryZ)
-      if dist <= maxD then
-        bestKind = "drop"
-        bestPortal = dp
-        bestEnX, bestEnZ = dp.entryX, dp.entryZ
-        bestExX, bestExZ = dp.landingX, dp.landingZ
-        bestRealDist = dist
       end
     end
   end
@@ -1688,136 +1878,585 @@ local function compute_climb_portal_cost(climb, invSpeed, activeClimbersBySlot, 
   local slot = climb.slotIndex
   local activeCount = activeClimbersBySlot and (activeClimbersBySlot[slot] or 0) or 0
   if activeCount >= congThresh then
-    pCost = pCost + congPenalty * (activeCount - congThresh + 1)
+    local over = activeCount - congThresh + 1
+    if over > 2 then over = 2 end
+    pCost = pCost + congPenalty * over
   end
   return pCost
 end
 
-local function find_best_single_hop(
-  fromPlat,
-  toPlat,
-  sx,
-  sz,
-  tx,
-  tz,
-  includeTailDist,
-  activeClimbersBySlot,
-  blacklistUntilBySlot,
-  nowTime,
-  invSpeed,
-  congThresh,
-  congPenalty,
-  climbExtraSec
-)
-  local bestKind = nil
-  local bestPortal = nil
-  local bestEntryX, bestEntryZ = 0.0, 0.0
-  local bestExitX, bestExitZ = 0.0, 0.0
-  local bestCost = 1e18
+local NARROW_GAP_APPROACH_M = 0.9
+local NARROW_GAP_FIXED_SEC = 0.56
+local WIDE_GAP_APPROACH_M = 0.9
+local WIDE_GAP_FIXED_SEC = 0.18
+local ROUTE_INF = 1e18
 
-  -- 1. 双向宽坡：纯行进路程 / 当前实时移速
-  for i = 1, RAMP_PORTAL_COUNT do
-    local ramp = RAMP_PORTALS[i]
-    local matched = false
-    local enX, enZ, exX, exZ
-    if ramp.lowPlatformId == fromPlat and ramp.highPlatformId == toPlat then
-      matched = true
-      enX, enZ = ramp.lowAnchorX, ramp.lowAnchorZ
-      exX, exZ = ramp.highAnchorX, ramp.highAnchorZ
-    elseif ramp.highPlatformId == fromPlat and ramp.lowPlatformId == toPlat then
-      matched = true
-      enX, enZ = ramp.highAnchorX, ramp.highAnchorZ
-      exX, exZ = ramp.lowAnchorX, ramp.lowAnchorZ
-    end
-    if matched then
-      local pCost = ramp.spanDist * invSpeed
-      local c = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + pCost
-      if includeTailDist then
-        c = c + estimate_platform_dist(toPlat, exX, exZ, tx, tz) * invSpeed
-      end
-      if c < bestCost then
-        bestCost = c
-        bestKind = "ramp"
-        bestPortal = ramp
-        bestEntryX, bestEntryZ = enX, enZ
-        bestExitX, bestExitZ = exX, exZ
-      end
-    end
-  end
-
-  -- 2. 单向上行攀爬墙（严禁反向倒爬）：赴墙距离 / 移速 + 爬升高度 / 4.5 + 踏台过渡 + 拥堵惩罚
-  for i = 1, CLIMB_PORTAL_COUNT do
-    local climb = CLIMB_PORTALS[i]
-    if climb.fromPlatformId == fromPlat and climb.toPlatformId == toPlat then
-      local slot = climb.slotIndex
-      local blockedUntil = blacklistUntilBySlot and blacklistUntilBySlot[slot] or 0.0
-      if blockedUntil <= nowTime then
-        local pCost = compute_climb_portal_cost(
-          climb, invSpeed, activeClimbersBySlot, congThresh, congPenalty, climbExtraSec
-        )
-        local enX, enZ = climb.entryX, climb.entryZ
-        local exX, exZ = climb.topAnchorX, climb.topAnchorZ
-        local c = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + pCost
-        if includeTailDist then
-          c = c + estimate_platform_dist(toPlat, exX, exZ, tx, tz) * invSpeed
-        end
-        if c < bestCost then
-          bestCost = c
-          bestKind = "climb"
-          bestPortal = climb
-          bestEntryX, bestEntryZ = enX, enZ
-          bestExitX, bestExitZ = exX, exZ
-        end
-      end
-    end
-  end
-
-  -- 3. 单向下行跳落口（16 处 L1 -> L0 标准跳落口 + 二层西跳板保底下撤口）
-  local dropFixedCost = DROP_COMMIT_SPAN_M * invSpeed + DROP_GRAVITY_FIXED_SEC
-  for i = 1, DROP_PORTAL_COUNT do
-    local dp = DROP_PORTALS[i]
-    if dp.fromPlatformId == fromPlat and dp.toPlatformId == toPlat then
-      local enX, enZ = dp.entryX, dp.entryZ
-      local exX, exZ = dp.landingX, dp.landingZ
-      local c = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + dropFixedCost
-      if includeTailDist then
-        c = c + estimate_platform_dist(toPlat, exX, exZ, tx, tz) * invSpeed
-      end
-      if c < bestCost then
-        bestCost = c
-        bestKind = "drop"
-        bestPortal = dp
-        bestEntryX, bestEntryZ = enX, enZ
-        bestExitX, bestExitZ = exX, exZ
-      end
-    end
-  end
-
-  if L2_WEST_PAD_EXIT_DROP.fromPlatformId == fromPlat and L2_WEST_PAD_EXIT_DROP.toPlatformId == toPlat then
-    local dp = L2_WEST_PAD_EXIT_DROP
-    local enX, enZ = dp.entryX, dp.entryZ
-    local exX, exZ = dp.landingX, dp.landingZ
-    local c = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + dropFixedCost
-    if includeTailDist then
-      c = c + estimate_platform_dist(toPlat, exX, exZ, tx, tz) * invSpeed
-    end
-    if c < bestCost then
-      bestCost = c
-      bestKind = "drop"
-      bestPortal = dp
-      bestEntryX, bestEntryZ = enX, enZ
-      bestExitX, bestExitZ = exX, exZ
-    end
-  end
-
-  return bestKind, bestPortal, bestEntryX, bestEntryZ, bestExitX, bestExitZ, bestCost
+local PLATFORM_IDS = {
+  "plat_l0",
+  "plat_main_l1",
+  "plat_ne_l1",
+  "plat_nw_l1",
+  "plat_se_l1",
+  "plat_sw_east",
+  "plat_sw_north",
+  "plat_sw_center",
+  "plat_sw_nw",
+  "plat_sw_south",
+  "plat_l2_throne",
+  "plat_l2_west_pad",
+}
+local PLATFORM_COUNT = #PLATFORM_IDS
+local PLATFORM_INDEX = {}
+local OUT_EDGES = {}
+local IN_EDGES = {}
+for i = 1, PLATFORM_COUNT do
+  PLATFORM_INDEX[PLATFORM_IDS[i]] = i
+  OUT_EDGES[i] = {}
+  IN_EDGES[i] = {}
 end
 
-local HUB_PLATFORMS = { "plat_main_l1", "plat_l0" }
+local EDGE_COUNT = 0
+local EDGE_KIND = {}
+local EDGE_PORTAL = {}
+local EDGE_FROM_IDX = {}
+local EDGE_TO_IDX = {}
+local EDGE_ENTRY_X = {}
+local EDGE_ENTRY_Z = {}
+local EDGE_EXIT_X = {}
+local EDGE_EXIT_Z = {}
+local EDGE_SPAN_DIST = {}
+local EDGE_CLIMB_SLOT = {}
+local EDGE_IS_NARROW = {}
+local EDGE_IS_WIDE = {}
+local NEXT_START = {}
+local NEXT_END = {}
+local NEXT_EDGE = {}
+local NEXT_WALK_DIST = {}
 
----零分配跨层下一跳查询：结合 10 组两段式攀爬墙（仅上行）、7 处双向宽坡与 16 处单向跳落口（仅下行），
----综合实时有效移速、垂直爬升速度 (4.5 m/s)、同墙活跃在爬拥堵惩罚、个体局部黑名单与难度攀爬倾向修正，
----返回最优下一跳：portalKind ("same" | "climb" | "ramp" | "drop" | nil), portal, entryX, entryZ, exitX, exitZ, totalCostSec。
+local function register_portal_edge(kind, portal, fromPlat, toPlat, enX, enZ, exX, exZ, spanDist, climbSlot)
+  EDGE_COUNT = EDGE_COUNT + 1
+  local e = EDGE_COUNT
+  local fIdx = PLATFORM_INDEX[fromPlat]
+  local tIdx = PLATFORM_INDEX[toPlat]
+  EDGE_KIND[e] = kind
+  EDGE_PORTAL[e] = portal
+  EDGE_FROM_IDX[e] = fIdx
+  EDGE_TO_IDX[e] = tIdx
+  EDGE_ENTRY_X[e] = enX
+  EDGE_ENTRY_Z[e] = enZ
+  EDGE_EXIT_X[e] = exX
+  EDGE_EXIT_Z[e] = exZ
+  EDGE_SPAN_DIST[e] = spanDist or 0.0
+  EDGE_CLIMB_SLOT[e] = climbSlot or 0
+  EDGE_IS_NARROW[e] = (kind == "gap_narrow")
+  EDGE_IS_WIDE[e] = (kind == "gap_wide")
+  OUT_EDGES[fIdx][#OUT_EDGES[fIdx] + 1] = e
+  IN_EDGES[tIdx][#IN_EDGES[tIdx] + 1] = e
+end
+
+do
+  for i = 1, RAMP_PORTAL_COUNT do
+    local r = RAMP_PORTALS[i]
+    register_portal_edge("ramp", r, r.lowPlatformId, r.highPlatformId, r.lowAnchorX, r.lowAnchorZ, r.highAnchorX, r.highAnchorZ, r.spanDist, 0)
+    register_portal_edge("ramp", r, r.highPlatformId, r.lowPlatformId, r.highAnchorX, r.highAnchorZ, r.lowAnchorX, r.lowAnchorZ, r.spanDist, 0)
+  end
+  for i = 1, CLIMB_PORTAL_COUNT do
+    local c = CLIMB_PORTALS[i]
+    register_portal_edge("climb", c, c.fromPlatformId, c.toPlatformId, c.entryX, c.entryZ, c.topAnchorX, c.topAnchorZ, 0.0, c.slotIndex)
+  end
+  for i = 1, DROP_PORTAL_COUNT do
+    local d = DROP_PORTALS[i]
+    register_portal_edge("drop", d, d.fromPlatformId, d.toPlatformId, d.entryX, d.entryZ, d.landingX, d.landingZ, 0.0, 0)
+  end
+  do
+    local d = L2_WEST_PAD_EXIT_DROP
+    register_portal_edge("drop", d, d.fromPlatformId, d.toPlatformId, d.entryX, d.entryZ, d.landingX, d.landingZ, 0.0, 0)
+  end
+  for i = 1, GAP_PORTAL_COUNT do
+    local g = GAP_PORTALS[i]
+    register_portal_edge(g.gapKind, g, g.fromPlatformId, g.toPlatformId, g.entryX, g.entryZ, g.landingX, g.landingZ, g.gapSpan, 0)
+  end
+
+  local cursor = 0
+  for e1 = 1, EDGE_COUNT do
+    local midIdx = EDGE_TO_IDX[e1]
+    local midPlat = PLATFORM_IDS[midIdx]
+    local outs = OUT_EDGES[midIdx]
+    NEXT_START[e1] = cursor + 1
+    for j = 1, #outs do
+      local e2 = outs[j]
+      if not (EDGE_TO_IDX[e2] == EDGE_FROM_IDX[e1] and EDGE_PORTAL[e2] == EDGE_PORTAL[e1]) then
+        cursor = cursor + 1
+        NEXT_EDGE[cursor] = e2
+        NEXT_WALK_DIST[cursor] = estimate_platform_dist(
+          midPlat, EDGE_EXIT_X[e1], EDGE_EXIT_Z[e1], EDGE_ENTRY_X[e2], EDGE_ENTRY_Z[e2]
+        )
+      end
+    end
+    NEXT_END[e1] = cursor
+  end
+end
+
+local function resolve_gap_mode(allowNarrowGap, allowWideGap)
+  if allowNarrowGap then
+    return allowWideGap and 4 or 2
+  end
+  return allowWideGap and 3 or 1
+end
+
+-- 离线预编译 4 种跨隙能力模式下的 12x12 平台可达性真值表（严格遵守单路径至多 1 次 8m 宽断隙约束）
+local REACHABLE_MATRIX = {}
+do
+  local modeNarrow = { false, true, false, true }
+  local modeWide = { false, false, true, true }
+  for m = 1, 4 do
+    local allowN = modeNarrow[m]
+    local allowW = modeWide[m]
+    local mat = {}
+    REACHABLE_MATRIX[m] = mat
+    for src = 1, PLATFORM_COUNT do
+      local row = {}
+      mat[src] = row
+      for dst = 1, PLATFORM_COUNT do
+        row[dst] = (src == dst)
+      end
+      local reach0 = {}
+      local reach1 = {}
+      for p = 1, PLATFORM_COUNT do
+        reach0[p] = (p == src)
+        reach1[p] = false
+      end
+      for _ = 1, PLATFORM_COUNT do
+        local changed = false
+        for e = 1, EDGE_COUNT do
+          local u = EDGE_FROM_IDX[e]
+          local v = EDGE_TO_IDX[e]
+          if EDGE_IS_WIDE[e] then
+            if allowW and reach0[u] and not reach1[v] then
+              reach1[v] = true
+              changed = true
+            end
+          elseif (not EDGE_IS_NARROW[e]) or allowN then
+            if reach0[u] and not reach0[v] then
+              reach0[v] = true
+              changed = true
+            end
+            if allowW and reach1[u] and not reach1[v] then
+              reach1[v] = true
+              changed = true
+            end
+          end
+        end
+        if not changed then
+          break
+        end
+      end
+      for dst = 1, PLATFORM_COUNT do
+        if reach0[dst] or reach1[dst] then
+          row[dst] = true
+        end
+      end
+    end
+  end
+end
+
+---O(1) 零分配判定从 fromPlatId 到 toPlatId 在给定窄/宽断隙能力下是否静态拓扑可达。
+function SpatialTopology.is_platform_reachable(fromPlatId, toPlatId, allowNarrowGap, allowWideGap)
+  if fromPlatId == toPlatId then
+    return true
+  end
+  local fIdx = PLATFORM_INDEX[fromPlatId]
+  local tIdx = PLATFORM_INDEX[toPlatId]
+  if not fIdx or not tIdx then
+    return false
+  end
+  return REACHABLE_MATRIX[resolve_gap_mode(allowNarrowGap, allowWideGap)][fIdx][tIdx] == true
+end
+
+-- 模块级零分配单源链式最短路惰性缓存与松弛缓冲（供单次查询与 AiPerception 同帧批量评估共享）
+local ssEdgeAllowed, ssEdgeCost = {}, {}
+local ssCost0, ssCost1 = {}, {}
+local ssActiveCurr, ssActiveNext, ssInNext = {}, {}, {}
+local ssBestExitCost, ssBestFirstEdge = {}, {}
+local ssTouched, ssTouchedFlag = {}, {}
+local tmpEmCount, tmpEmK, tmpEmC = {}, {}, {}
+for e = 1, EDGE_COUNT do
+  ssEdgeAllowed[e], ssEdgeCost[e] = false, 0.0
+  ssCost0[e], ssCost1[e] = ROUTE_INF, ROUTE_INF
+  ssInNext[e], ssTouchedFlag[e], tmpEmCount[e] = false, false, 0
+  ssBestExitCost[e], ssBestFirstEdge[e] = ROUTE_INF, 0
+end
+
+local MAX_CHAIN_CACHE_SIZE = 2048
+local chainCache, chainCacheCount = {}, 0
+local slowChainCache, slowChainCount = {}, 0
+local fastKeyMap, nextCacheEvict = {}, 1
+
+local function alloc_chain_slot()
+  if chainCacheCount < MAX_CHAIN_CACHE_SIZE then
+    chainCacheCount = chainCacheCount + 1
+    local fromReady = {}
+    for p = 1, PLATFORM_COUNT do fromReady[p] = false end
+    local sl = {
+      valid = false, baseKey = nil, mode = 0, invSpeed = 0.0, fastKey = false,
+      congThresh = 2, congPenalty = 18.0, congSig = 0,
+      slotSig = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+      fromReady = fromReady, fromData = {},
+    }
+    chainCache[chainCacheCount] = sl
+    return sl
+  end
+  local sl = chainCache[nextCacheEvict]
+  nextCacheEvict = (nextCacheEvict < MAX_CHAIN_CACHE_SIZE) and (nextCacheEvict + 1) or 1
+  if sl.baseKey ~= nil then
+    local sub = fastKeyMap[sl.baseKey]
+    if sub and sub[sl.congSig] == sl then sub[sl.congSig] = nil end
+  end
+  return sl
+end
+
+local function build_chain_for_source(slot, fromIdx)
+  local invSpeed, mode = slot.invSpeed, slot.mode
+  local allowN, allowW = (mode == 2 or mode == 4), (mode == 3 or mode == 4)
+  local sig = slot.slotSig
+  local dropFixedCost = DROP_COMMIT_SPAN_M * invSpeed + DROP_GRAVITY_FIXED_SEC
+  local narrowGapCost = NARROW_GAP_APPROACH_M * invSpeed + NARROW_GAP_FIXED_SEC
+  local wideGapCost = WIDE_GAP_APPROACH_M * invSpeed + WIDE_GAP_FIXED_SEC
+  for e = 1, EDGE_COUNT do
+    tmpEmCount[e] = 0
+    local kind = EDGE_KIND[e]
+    if kind == "ramp" then
+      ssEdgeAllowed[e], ssEdgeCost[e] = true, EDGE_SPAN_DIST[e] * invSpeed
+    elseif kind == "drop" then
+      ssEdgeAllowed[e], ssEdgeCost[e] = true, dropFixedCost
+    elseif kind == "climb" then
+      local sc = sig[EDGE_CLIMB_SLOT[e]]
+      ssEdgeAllowed[e], ssEdgeCost[e] = (sc >= 0.0), (sc >= 0.0 and sc or 0.0)
+    elseif kind == "gap_narrow" then
+      ssEdgeAllowed[e], ssEdgeCost[e] = allowN, narrowGapCost
+    else
+      ssEdgeAllowed[e], ssEdgeCost[e] = allowW, wideGapCost
+    end
+  end
+
+  local firstOuts = OUT_EDGES[fromIdx]
+  for k = 1, #firstOuts do
+    local eFirst = firstOuts[k]
+    if ssEdgeAllowed[eFirst] then
+      if EDGE_IS_WIDE[eFirst] then ssCost1[eFirst] = ssEdgeCost[eFirst] else ssCost0[eFirst] = ssEdgeCost[eFirst] end
+      ssTouched[1], ssTouchedFlag[eFirst], ssActiveCurr[1] = eFirst, true, eFirst
+      local touchedCount, currCount = 1, 1
+      for _ = 1, 5 do
+        if currCount == 0 then break end
+        local nextCount = 0
+        for i = 1, currCount do
+          local e1 = ssActiveCurr[i]
+          local c0, c1 = ssCost0[e1], ssCost1[e1]
+          for adj = NEXT_START[e1], NEXT_END[e1] do
+            local e2 = NEXT_EDGE[adj]
+            if ssEdgeAllowed[e2] then
+              local toNotSrc = (EDGE_TO_IDX[e2] ~= fromIdx)
+              if toNotSrc or (allowW and c1 < ROUTE_INF) then
+                local stepCost = NEXT_WALK_DIST[adj] * invSpeed + ssEdgeCost[e2]
+                local improved = false
+                if EDGE_IS_WIDE[e2] then
+                  if toNotSrc and c0 < ROUTE_INF and (c0 + stepCost) < ssCost1[e2] then
+                    ssCost1[e2], improved = c0 + stepCost, true
+                  end
+                else
+                  if toNotSrc and c0 < ROUTE_INF and (c0 + stepCost) < ssCost0[e2] then
+                    ssCost0[e2], improved = c0 + stepCost, true
+                  end
+                  if allowW and c1 < ROUTE_INF and (c1 + stepCost) < ssCost1[e2] then
+                    ssCost1[e2], improved = c1 + stepCost, true
+                  end
+                end
+                if improved then
+                  if not ssTouchedFlag[e2] then
+                    ssTouchedFlag[e2], touchedCount = true, touchedCount + 1
+                    ssTouched[touchedCount] = e2
+                  end
+                  if not ssInNext[e2] then
+                    ssInNext[e2], nextCount = true, nextCount + 1
+                    ssActiveNext[nextCount] = e2
+                  end
+                end
+              end
+            end
+          end
+        end
+        for i = 1, nextCount do
+          local e2 = ssActiveNext[i]
+          ssActiveCurr[i], ssInNext[e2] = e2, false
+        end
+        currCount = nextCount
+      end
+      for t = 1, touchedCount do
+        local em = ssTouched[t]
+        local c = ssCost0[em]
+        if allowW and ssCost1[em] < c then c = ssCost1[em] end
+        ssCost0[em], ssCost1[em], ssTouchedFlag[em] = ROUTE_INF, ROUTE_INF, false
+        if c < ROUTE_INF then
+          local cnt = tmpEmCount[em] + 1
+          tmpEmCount[em] = cnt
+          local sIdx = (em - 1) * 16 + cnt
+          tmpEmK[sIdx], tmpEmC[sIdx] = k, c
+        end
+      end
+    end
+  end
+
+  local fd = slot.fromData[fromIdx]
+  if not fd then
+    fd = { spStart = {}, spEnd = {}, spK = {}, spEdge = {}, spC = {}, minChain = {} }
+    slot.fromData[fromIdx] = fd
+  end
+  local spStart, spEnd, spK, spEdge, spC, minChain = fd.spStart, fd.spEnd, fd.spK, fd.spEdge, fd.spC, fd.minChain
+  for p = 1, PLATFORM_COUNT do minChain[p] = ROUTE_INF end
+  local cur = 0
+  for em = 1, EDGE_COUNT do
+    spStart[em] = cur + 1
+    local cnt = tmpEmCount[em]
+    if cnt > 0 then
+      local base, toP = (em - 1) * 16, EDGE_TO_IDX[em]
+      for j = 1, cnt do
+        local k, c = tmpEmK[base + j], tmpEmC[base + j]
+        cur = cur + 1
+        spK[cur], spEdge[cur], spC[cur] = k, firstOuts[k], c
+        if c < minChain[toP] then minChain[toP] = c end
+      end
+    end
+    spEnd[em] = cur
+  end
+  slot.fromReady[fromIdx] = true
+end
+
+local ssFromPlat, ssFromIdx = "plat_l0", 1
+local ssSx, ssSz = -99999.0, -99999.0
+local ssInvSpeed, ssMode, ssValid = 1.0 / 6.0, 1, false
+local ssFastKey, ssClimbExtra, ssCongThresh, ssCongPenalty, ssCongSig = false, 0.0, 2, 18.0, 0
+local ssCurSlot, ssCurFromData = nil, nil
+local ssFirstWalk, ssWalkReady, ssMinFirstWalk = {}, false, 0.0
+local ssToReadyGen, ssQueryGen = {}, 0
+local ssMinExitCost = {}
+local ssSlotSig = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+local tmpSlotCost = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+
+---初始化零分配单源跨层/跨隙拓扑松弛上下文（单路径至多消耗 1 次 8.0m 宽断隙传送符）。
+function SpatialTopology.begin_single_source_query(
+  sx, sy, sz, activeClimbersBySlot, blacklistUntilBySlot, now, walkSpeed,
+  congestionThreshold, congestionPenaltySec, climbExtraCostSec, allowNarrowGap, allowWideGap, fromPlatHint
+)
+  local rawSpeed = (walkSpeed and walkSpeed > 0.5) and walkSpeed or 6.0
+  local speedBins = math.floor(rawSpeed * 10.0 + 0.5)
+  local speed = speedBins * 0.1
+  local invSpeed = 1.0 / speed
+  local nowTime = now or 0.0
+  local congThresh = congestionThreshold or 2
+  local congPenalty = congestionPenaltySec or 18.0
+  local rawExtra = climbExtraCostSec or 0.0
+  local extraBins = math.floor(rawExtra * 20.0 + 0.5)
+  local climbExtra = extraBins * 0.05
+  local mode = resolve_gap_mode(allowNarrowGap == true, allowWideGap == true)
+  local fromPlat = fromPlatHint or SpatialTopology.resolve_platform_id(sx, sy, sz)
+  local fromIdx = PLATFORM_INDEX[fromPlat] or 1
+
+  local useFast = true
+  local congSig = 0
+  if blacklistUntilBySlot or activeClimbersBySlot then
+    for s = 1, CLIMB_PORTAL_COUNT do
+      if blacklistUntilBySlot and (blacklistUntilBySlot[s] or 0.0) > nowTime then
+        congSig = congSig * 4 + 3
+      elseif activeClimbersBySlot then
+        local ac = activeClimbersBySlot[s] or 0
+        if ac >= congThresh then
+          local over = ac - congThresh + 1
+          if over > 2 then over = 2 end
+          congSig = congSig * 4 + over
+        else
+          congSig = congSig * 4
+        end
+      else
+        congSig = congSig * 4
+      end
+    end
+  end
+
+  local hitSlot, baseKey = nil, nil
+  if useFast then
+    if ssValid and ssFastKey and fromIdx == ssFromIdx and sx == ssSx and sz == ssSz
+      and invSpeed == ssInvSpeed and mode == ssMode and climbExtra == ssClimbExtra
+      and congThresh == ssCongThresh and congPenalty == ssCongPenalty and congSig == ssCongSig
+    then
+      return fromPlat
+    end
+    baseKey = (mode * 16384 + speedBins) * 64 + extraBins
+    local sub = fastKeyMap[baseKey]
+    local cand = sub and sub[congSig]
+    if cand and cand.valid and cand.fastKey and cand.congThresh == congThresh and cand.congPenalty == congPenalty then
+      hitSlot = cand
+    end
+  else
+    local sameSlots = (not ssFastKey)
+    for s = 1, CLIMB_PORTAL_COUNT do
+      local blockedUntil = blacklistUntilBySlot and blacklistUntilBySlot[s] or 0.0
+      local c = (blockedUntil <= nowTime)
+        and compute_climb_portal_cost(CLIMB_PORTALS[s], invSpeed, activeClimbersBySlot, congThresh, congPenalty, climbExtra)
+        or -1.0
+      tmpSlotCost[s] = c
+      if c ~= ssSlotSig[s] then sameSlots = false end
+    end
+    if ssValid and sameSlots and fromIdx == ssFromIdx and sx == ssSx and sz == ssSz and invSpeed == ssInvSpeed and mode == ssMode then
+      return fromPlat
+    end
+    for s = 1, CLIMB_PORTAL_COUNT do ssSlotSig[s] = tmpSlotCost[s] end
+    for pos = 1, slowChainCount do
+      local sl = slowChainCache[pos]
+      if sl.valid and (not sl.fastKey) and sl.mode == mode and sl.invSpeed == invSpeed then
+        local sig, ok = sl.slotSig, true
+        for s = 1, CLIMB_PORTAL_COUNT do
+          if sig[s] ~= tmpSlotCost[s] then ok = false; break end
+        end
+        if ok then hitSlot = sl; break end
+      end
+    end
+  end
+
+  if not hitSlot then
+    hitSlot = alloc_chain_slot()
+    hitSlot.valid, hitSlot.mode, hitSlot.invSpeed, hitSlot.fastKey = true, mode, invSpeed, useFast
+    hitSlot.baseKey, hitSlot.congThresh, hitSlot.congPenalty, hitSlot.congSig = baseKey, congThresh, congPenalty, congSig
+    if useFast then
+      local sub = fastKeyMap[baseKey]
+      if not sub then sub = {}; fastKeyMap[baseKey] = sub end
+      sub[congSig] = hitSlot
+      for s = 1, CLIMB_PORTAL_COUNT do
+        local blockedUntil = blacklistUntilBySlot and blacklistUntilBySlot[s] or 0.0
+        hitSlot.slotSig[s] = (blockedUntil <= nowTime)
+          and compute_climb_portal_cost(CLIMB_PORTALS[s], invSpeed, activeClimbersBySlot, congThresh, congPenalty, climbExtra)
+          or -1.0
+      end
+    else
+      if slowChainCount < 32 then slowChainCount = slowChainCount + 1; slowChainCache[slowChainCount] = hitSlot
+      else slowChainCache[(nextCacheEvict % 32) + 1] = hitSlot end
+      for s = 1, CLIMB_PORTAL_COUNT do hitSlot.slotSig[s] = tmpSlotCost[s] end
+    end
+    for p = 1, PLATFORM_COUNT do hitSlot.fromReady[p] = false end
+  end
+
+  if not hitSlot.fromReady[fromIdx] then
+    build_chain_for_source(hitSlot, fromIdx)
+  end
+  ssValid, ssFastKey, ssFromPlat, ssFromIdx, ssSx, ssSz, ssInvSpeed, ssMode = true, useFast, fromPlat, fromIdx, sx, sz, invSpeed, mode
+  ssClimbExtra, ssCongThresh, ssCongPenalty, ssCongSig = climbExtra, congThresh, congPenalty, congSig
+  ssCurSlot, ssCurFromData = hitSlot, hitSlot.fromData[fromIdx]
+  ssWalkReady = false
+  ssQueryGen = ssQueryGen + 1
+  return fromPlat
+end
+
+---在已初始化的单源松弛上下文上零分配查询目标点 (tx, ty, tz) 的最优首跳门户与总耗时。
+function SpatialTopology.query_single_source_target(tx, ty, tz, toPlatHint, maxCostSec)
+  local toPlat = toPlatHint or SpatialTopology.resolve_platform_id(tx, ty, tz)
+  if toPlat == ssFromPlat then
+    local tot = estimate_platform_dist(ssFromPlat, ssSx, ssSz, tx, tz) * ssInvSpeed
+    if maxCostSec and tot >= maxCostSec then return nil, nil, nil, nil, nil, nil, nil end
+    return "same", nil, tx, tz, tx, tz, tot
+  end
+  local toIdx = PLATFORM_INDEX[toPlat]
+  if not toIdx or not REACHABLE_MATRIX[ssMode][ssFromIdx][toIdx] then
+    return nil, nil, nil, nil, nil, nil, nil
+  end
+  local bestTotal = (maxCostSec and maxCostSec < ROUTE_INF) and maxCostSec or ROUTE_INF
+  local fd = ssCurFromData
+  if fd.minChain[toIdx] >= bestTotal then
+    return nil, nil, nil, nil, nil, nil, nil
+  end
+  if not ssWalkReady then
+    local firstOuts = OUT_EDGES[ssFromIdx]
+    local fromIsL0, invS = (ssFromIdx == 1), ssInvSpeed
+    local minW = ROUTE_INF
+    for k = 1, #firstOuts do
+      local e = firstOuts[k]
+      local w
+      if fromIsL0 then
+        local dx, dz = EDGE_ENTRY_X[e] - ssSx, EDGE_ENTRY_Z[e] - ssSz
+        w = sqrt(dx * dx + dz * dz) * invS
+      else
+        w = estimate_platform_dist(ssFromPlat, ssSx, ssSz, EDGE_ENTRY_X[e], EDGE_ENTRY_Z[e]) * invS
+      end
+      ssFirstWalk[k] = w
+      if w < minW then minW = w end
+    end
+    ssMinFirstWalk, ssWalkReady = minW, true
+  end
+  if (ssMinFirstWalk + fd.minChain[toIdx]) >= bestTotal then
+    return nil, nil, nil, nil, nil, nil, nil
+  end
+  local ins = IN_EDGES[toIdx]
+  if ssToReadyGen[toIdx] ~= ssQueryGen then
+    local spStart, spEnd, spK, spEdge, spC = fd.spStart, fd.spEnd, fd.spK, fd.spEdge, fd.spC
+    local minExit = ROUTE_INF
+    for i = 1, #ins do
+      local em = ins[i]
+      local bestE, bestC = 0, ROUTE_INF
+      for idx = spStart[em], spEnd[em] do
+        local tot = ssFirstWalk[spK[idx]] + spC[idx]
+        if tot < bestC then bestC, bestE = tot, spEdge[idx] end
+      end
+      ssBestExitCost[em], ssBestFirstEdge[em] = bestC, bestE
+      if bestC < minExit then minExit = bestC end
+    end
+    ssMinExitCost[toIdx], ssToReadyGen[toIdx] = minExit, ssQueryGen
+  end
+  if ssMinExitCost[toIdx] >= bestTotal then
+    return nil, nil, nil, nil, nil, nil, nil
+  end
+
+  local bestFirst = 0
+  local invSpd = ssInvSpeed
+  if toIdx == 1 then
+    for i = 1, #ins do
+      local em = ins[i]
+      local exitCost = ssBestExitCost[em]
+      if exitCost < bestTotal then
+        local dx, dz = tx - EDGE_EXIT_X[em], tz - EDGE_EXIT_Z[em]
+        local total = exitCost + sqrt(dx * dx + dz * dz) * invSpd
+        if total < bestTotal then
+          bestTotal = total
+          bestFirst = ssBestFirstEdge[em]
+        end
+      end
+    end
+  else
+    for i = 1, #ins do
+      local em = ins[i]
+      local exitCost = ssBestExitCost[em]
+      if exitCost < bestTotal then
+        local total = exitCost
+          + estimate_platform_dist(toPlat, EDGE_EXIT_X[em], EDGE_EXIT_Z[em], tx, tz) * invSpd
+        if total < bestTotal then
+          bestTotal = total
+          bestFirst = ssBestFirstEdge[em]
+        end
+      end
+    end
+  end
+
+  if bestFirst == 0 then
+    return nil, nil, nil, nil, nil, nil, nil
+  end
+  return EDGE_KIND[bestFirst],
+    EDGE_PORTAL[bestFirst],
+    EDGE_ENTRY_X[bestFirst],
+    EDGE_ENTRY_Z[bestFirst],
+    EDGE_EXIT_X[bestFirst],
+    EDGE_EXIT_Z[bestFirst],
+    bestTotal
+end
+
+---零分配跨层/跨隙下一跳查询：结合 10 组攀爬墙、7 处宽坡、16+1 处跳落口与 10 处窄/宽断隙门户，
+---返回最优下一跳：portalKind ("same" | "climb" | "ramp" | "drop" | "gap_narrow" | "gap_wide" | nil), portal, entryX, entryZ, exitX, exitZ, totalCostSec。
 function SpatialTopology.query_cross_layer_next_hop(
   sx,
   sy,
@@ -1831,177 +2470,36 @@ function SpatialTopology.query_cross_layer_next_hop(
   walkSpeed,
   congestionThreshold,
   congestionPenaltySec,
-  climbExtraCostSec
+  climbExtraCostSec,
+  allowNarrowGap,
+  allowWideGap
 )
-  local speed = (walkSpeed and walkSpeed > 0.5) and walkSpeed or 6.0
-  local invSpeed = 1.0 / speed
-  local nowTime = now or 0.0
-  local congThresh = congestionThreshold or 2
-  local congPenalty = congestionPenaltySec or 18.0
-  local climbExtra = climbExtraCostSec or 0.0
-
   local fromPlat = SpatialTopology.resolve_platform_id(sx, sy, sz)
   local toPlat = SpatialTopology.resolve_platform_id(tx, ty, tz)
   if fromPlat == toPlat then
+    local speed = (walkSpeed and walkSpeed > 0.5) and walkSpeed or 6.0
     local d = estimate_platform_dist(fromPlat, sx, sz, tx, tz)
-    return "same", nil, tx, tz, tx, tz, d * invSpeed
+    return "same", nil, tx, tz, tx, tz, d / speed
   end
-
-  -- 1. 尝试 1 跳直达
-  local bestKind, bestPortal, bestEnX, bestEnZ, bestExX, bestExZ, bestCost = find_best_single_hop(
-    fromPlat,
-    toPlat,
-    sx,
-    sz,
-    tx,
-    tz,
-    true,
-    activeClimbersBySlot,
-    blacklistUntilBySlot,
-    nowTime,
-    invSpeed,
-    congThresh,
-    congPenalty,
-    climbExtra
-  )
-
-  -- 2. 尝试经枢纽平台（plat_main_l1 / plat_l0）的 2 跳组合路径（含 L2 -> L1 -> L0 下行及卫星区跨区换乘）
-  local dropFixedCost = DROP_COMMIT_SPAN_M * invSpeed + DROP_GRAVITY_FIXED_SEC
-  for h = 1, #HUB_PLATFORMS do
-    local midPlat = HUB_PLATFORMS[h]
-    if midPlat ~= fromPlat and midPlat ~= toPlat then
-      for i = 1, RAMP_PORTAL_COUNT do
-        local ramp = RAMP_PORTALS[i]
-        local matched = false
-        local enX, enZ, exX, exZ
-        if ramp.lowPlatformId == fromPlat and ramp.highPlatformId == midPlat then
-          matched = true
-          enX, enZ = ramp.lowAnchorX, ramp.lowAnchorZ
-          exX, exZ = ramp.highAnchorX, ramp.highAnchorZ
-        elseif ramp.highPlatformId == fromPlat and ramp.lowPlatformId == midPlat then
-          matched = true
-          enX, enZ = ramp.highAnchorX, ramp.highAnchorZ
-          exX, exZ = ramp.lowAnchorX, ramp.lowAnchorZ
-        end
-        if matched then
-          local pCost = ramp.spanDist * invSpeed
-          local k2, _, _, _, _, _, remCost = find_best_single_hop(
-            midPlat, toPlat, exX, exZ, tx, tz, true,
-            activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
-          )
-          if k2 ~= nil then
-            local total = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + pCost + remCost
-            if total < bestCost then
-              bestCost = total
-              bestKind = "ramp"
-              bestPortal = ramp
-              bestEnX, bestEnZ = enX, enZ
-              bestExX, bestExZ = exX, exZ
-            end
-          end
-        end
-      end
-
-      for i = 1, CLIMB_PORTAL_COUNT do
-        local climb = CLIMB_PORTALS[i]
-        if climb.fromPlatformId == fromPlat and climb.toPlatformId == midPlat then
-          local slot = climb.slotIndex
-          local blockedUntil = blacklistUntilBySlot and blacklistUntilBySlot[slot] or 0.0
-          if blockedUntil <= nowTime then
-            local pCost = compute_climb_portal_cost(
-              climb, invSpeed, activeClimbersBySlot, congThresh, congPenalty, climbExtra
-            )
-            local enX, enZ = climb.entryX, climb.entryZ
-            local exX, exZ = climb.topAnchorX, climb.topAnchorZ
-            local k2, _, _, _, _, _, remCost = find_best_single_hop(
-              midPlat, toPlat, exX, exZ, tx, tz, true,
-              activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
-            )
-            if k2 ~= nil then
-              local total = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + pCost + remCost
-              if total < bestCost then
-                bestCost = total
-                bestKind = "climb"
-                bestPortal = climb
-                bestEnX, bestEnZ = enX, enZ
-                bestExX, bestExZ = exX, exZ
-              end
-            end
-          end
-        end
-      end
-
-      for i = 1, DROP_PORTAL_COUNT do
-        local dp = DROP_PORTALS[i]
-        if dp.fromPlatformId == fromPlat and dp.toPlatformId == midPlat then
-          local enX, enZ = dp.entryX, dp.entryZ
-          local exX, exZ = dp.landingX, dp.landingZ
-          local k2, _, _, _, _, _, remCost = find_best_single_hop(
-            midPlat, toPlat, exX, exZ, tx, tz, true,
-            activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
-          )
-          if k2 ~= nil then
-            local total = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + dropFixedCost + remCost
-            if total < bestCost then
-              bestCost = total
-              bestKind = "drop"
-              bestPortal = dp
-              bestEnX, bestEnZ = enX, enZ
-              bestExX, bestExZ = exX, exZ
-            end
-          end
-        end
-      end
-
-      if L2_WEST_PAD_EXIT_DROP.fromPlatformId == fromPlat and L2_WEST_PAD_EXIT_DROP.toPlatformId == midPlat then
-        local dp = L2_WEST_PAD_EXIT_DROP
-        local enX, enZ = dp.entryX, dp.entryZ
-        local exX, exZ = dp.landingX, dp.landingZ
-        local k2, _, _, _, _, _, remCost = find_best_single_hop(
-          midPlat, toPlat, exX, exZ, tx, tz, true,
-          activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
-        )
-        if k2 ~= nil then
-          local total = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + dropFixedCost + remCost
-          if total < bestCost then
-            bestCost = total
-            bestKind = "drop"
-            bestPortal = dp
-            bestEnX, bestEnZ = enX, enZ
-            bestExX, bestExZ = exX, exZ
-          end
-        end
-      end
-    end
-  end
-
-  -- 3. 卫星高台跨区前往二层（3 跳：卫星 L1 -> plat_l0 -> plat_main_l1 -> L2）：先回地面枢纽 plat_l0 并估算余下两跳总耗时
-  if bestKind == nil and fromPlat ~= "plat_l0" and fromPlat ~= "plat_main_l1" then
-    local kDown, pDown, enX, enZ, exX, exZ, cDown = find_best_single_hop(
-      fromPlat, "plat_l0", sx, sz, tx, tz, false,
-      activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
-    )
-    if kDown ~= nil then
-      local kMid, _, _, _, midExX, midExZ, cMid = find_best_single_hop(
-        "plat_l0", "plat_main_l1", exX, exZ, tx, tz, false,
-        activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
-      )
-      if kMid ~= nil then
-        local kTop, _, _, _, _, _, cTop = find_best_single_hop(
-          "plat_main_l1", toPlat, midExX, midExZ, tx, tz, true,
-          activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
-        )
-        if kTop ~= nil then
-          return kDown, pDown, enX, enZ, exX, exZ, (cDown + cMid + cTop)
-        end
-      end
-    end
-  end
-
-  if bestKind == nil then
+  if not SpatialTopology.is_platform_reachable(fromPlat, toPlat, allowNarrowGap, allowWideGap) then
     return nil, nil, nil, nil, nil, nil, nil
   end
-  return bestKind, bestPortal, bestEnX, bestEnZ, bestExX, bestExZ, bestCost
+  SpatialTopology.begin_single_source_query(
+    sx,
+    sy,
+    sz,
+    activeClimbersBySlot,
+    blacklistUntilBySlot,
+    now,
+    walkSpeed,
+    congestionThreshold,
+    congestionPenaltySec,
+    climbExtraCostSec,
+    allowNarrowGap,
+    allowWideGap,
+    fromPlat
+  )
+  return SpatialTopology.query_single_source_target(tx, ty, tz, toPlat)
 end
 
 return SpatialTopology
