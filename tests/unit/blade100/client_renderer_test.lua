@@ -1,6 +1,8 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
+local Protocol = require("common.protocol.api").Protocol
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
+local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
 local ClientInit = require("client.app.api").Bootstrap
 local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
@@ -179,6 +181,80 @@ describe("blade100 client pooled renderer & init", function()
     frame()
     assert.are.equal("none", last_mode())
     ClientInit.Destroy()
+  end)
+
+  it("按 6 档优先级切换无敌/保护/控制/红名/榜首菲涅尔，保护到期熄灭且受击白闪后恢复保护", function()
+    local shieldSpec = Protocol.fresnel_spec("shield")
+    local protectedSpec = Protocol.fresnel_spec("protected")
+    assert.are.equal("shield", shieldSpec.mode)
+    assert.are.equal("protected", protectedSpec.mode)
+    -- 无敌为金色、保护为银白/浅青色，RGB 明显区分
+    assert.are.equal(255, shieldSpec.color.r)
+    assert.are.equal(215, shieldSpec.color.g)
+    assert.are.equal(0, shieldSpec.color.b)
+    assert.is_true(protectedSpec.color.b > protectedSpec.color.r)
+    assert.is_true(protectedSpec.color.g >= 230 and protectedSpec.color.b >= 245)
+
+    local snap = make_alive_snapshot("p1", 0.0, 0.0, 0.0, 0.0)
+    snap.attrs[Config.ATTRS.IS_LEADER] = true
+    local cHost = make_fake_client_host({ start_time = 10.0, snapshots = { snap } })
+    local renderer = BladeRenderer.new(cHost)
+    local function last_mode()
+      local calls = cHost:get_fresnel_calls()
+      return calls[#calls] and calls[#calls].mode or nil
+    end
+
+    renderer:on_frame()
+    assert.are.equal("leader", last_mode())
+
+    snap.attrs[Config.ATTRS.IS_RED_NAME] = true
+    renderer:on_frame()
+    assert.are.equal("red_name", last_mode())
+
+    snap.attrs[Config.ATTRS.SLOW_END] = 20.0
+    renderer:on_frame()
+    assert.are.equal("slow", last_mode())
+
+    snap.attrs[Config.ATTRS.STUN_END] = 20.0
+    renderer:on_frame()
+    assert.are.equal("stun", last_mode())
+
+    snap.attrs[Config.ATTRS.PROTECTED_END] = 15.0
+    renderer:on_frame()
+    local callsAfterProtected = #cHost:get_fresnel_calls()
+    assert.are.equal("protected", last_mode())
+    -- 稳态不重复调用
+    renderer:on_frame()
+    assert.are.equal(callsAfterProtected, #cHost:get_fresnel_calls())
+
+    -- 受击白闪叠在保护之上，结束后恢复保护
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 10, maxHealth = 100 }, 10.0)
+    renderer:on_frame()
+    assert.are.equal("hit_flash", last_mode())
+    cHost:set_time(10.10)
+    renderer:on_frame()
+    assert.are.equal("protected", last_mode())
+
+    -- 无敌优先级高于保护
+    snap.attrs[Config.ATTRS.INVULNERABLE_END] = 18.0
+    renderer:on_frame()
+    assert.are.equal("shield", last_mode())
+
+    -- 无敌清零后回落到保护，保护到期后回落到眩晕，再清空所有控制回落到 none
+    snap.attrs[Config.ATTRS.INVULNERABLE_END] = 0.0
+    renderer:on_frame()
+    assert.are.equal("protected", last_mode())
+
+    cHost:set_time(15.0)
+    renderer:on_frame()
+    assert.are.equal("stun", last_mode())
+
+    snap.attrs[Config.ATTRS.STUN_END] = 0.0
+    snap.attrs[Config.ATTRS.SLOW_END] = 0.0
+    snap.attrs[Config.ATTRS.IS_RED_NAME] = false
+    snap.attrs[Config.ATTRS.IS_LEADER] = false
+    renderer:on_frame()
+    assert.are.equal("none", last_mode())
   end)
 
   it("转速无缝变更时客户端刀阵渲染位置连续无跳变", function()
@@ -803,6 +879,78 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
     assert.is_near(1.0, fx.createdUiByName.img_bladeSlot_2.Opacity, 1e-6)
     ClientInit.Destroy()
     assert.are.equal(0, char2.conn_count("B_Mask"))
+  end)
+
+  it("SeWorldAdapter 监听 B_ProtectedEnd 并按银白浅青与金色区分驱动菲涅尔及自动解绑", function()
+    local hasProtectedKey = false
+    for _, key in ipairs(SeWorldAdapter.ATTR_KEYS) do
+      if key == Config.ATTRS.PROTECTED_END then
+        hasProtectedKey = true
+        break
+      end
+    end
+    assert.is_true(hasProtectedKey, "SeWorldAdapter.ATTR_KEYS 必须包含 B_ProtectedEnd")
+
+    local attrs = make_base_attrs({
+      B_Count = 3,
+      B_Mask = 7,
+      B_InvulnerableEnd = 0.0,
+      B_ProtectedEnd = 105.0,
+    })
+    local sigObjects = {}
+    local fresnelCalls = {}
+    local char = {
+      GetPosition = function() return { x = 0.0, y = 2.0, z = 0.0 } end,
+      GetAttribute = function(_, k) return attrs[k] end,
+      GetAttributeChangedSignal = function(_, k)
+        if not sigObjects[k] then
+          sigObjects[k] = make_signal()
+        end
+        local rawSig = sigObjects[k]
+        return {
+          Connect = function(_, fn)
+            return rawSig:Connect(fn)
+          end,
+        }
+      end,
+      EnableFresnelEffect = function(_, scale, rgb, intensity)
+        fresnelCalls[#fresnelCalls + 1] = { scale = scale, rgb = rgb, intensity = intensity }
+      end,
+      fire = function(k, newVal)
+        attrs[k] = newVal
+        if sigObjects[k] then
+          sigObjects[k]:Fire(newVal)
+        end
+      end,
+      conn_count = function(k)
+        return sigObjects[k] and sigObjects[k].count() or 0
+      end,
+    }
+
+    local lp = { UserId = "p1", Character = char }
+    local fx = make_se_test_env({ localPlayer = lp, startTime = 100.0 })
+    fx.playersList[1] = lp
+    ClientInit.start({ env = fx.env })
+
+    fx.frameSignal:Fire()
+    assert.are.equal(1, char.conn_count(Config.ATTRS.PROTECTED_END))
+    local protSpec = Protocol.fresnel_spec("protected")
+    local expectedProtRgb = math.floor(protSpec.color.r) * 65536 + math.floor(protSpec.color.g) * 256 + math.floor(protSpec.color.b)
+    assert.are.equal(1, #fresnelCalls)
+    assert.are.equal(expectedProtRgb, fresnelCalls[1].rgb)
+
+    -- 拾取护盾进入无敌：切换为金色菲涅尔
+    char.fire(Config.ATTRS.INVULNERABLE_END, 110.0)
+    char.fire(Config.ATTRS.PROTECTED_END, 0.0)
+    fx.frameSignal:Fire()
+    local shieldSpec = Protocol.fresnel_spec("shield")
+    local expectedShieldRgb = math.floor(shieldSpec.color.r) * 65536 + math.floor(shieldSpec.color.g) * 256 + math.floor(shieldSpec.color.b)
+    assert.are.equal(2, #fresnelCalls)
+    assert.are.equal(expectedShieldRgb, fresnelCalls[2].rgb)
+    assert.are_not.equal(expectedProtRgb, expectedShieldRgb)
+
+    ClientInit.Destroy()
+    assert.are.equal(0, char.conn_count(Config.ATTRS.PROTECTED_END))
   end)
 
   it("事件驱动假人 ChildRemoved 下一帧立即回收，非巡检帧不读 userdata.Parent 且 30 帧兜底回收；缺 ChildRemoved 时每帧即时回收", function()

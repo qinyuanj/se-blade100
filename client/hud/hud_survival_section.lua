@@ -594,22 +594,27 @@ function HudSurvivalSection:init(opts)
   local ctrlW = 196 * scale
   local ctrlH = 40 * scale
   local ctrlY = hud.statusRowCenter.y
-  local ctrlShield = build_control_pill(world, api, parent, "panel_ctrlShield", UiStyle.CONTROL_META.shield, hud.statusRowCenter.x - ctrlW - 10 * scale, ctrlY, ctrlW, ctrlH, scale)
-  local ctrlStun   = build_control_pill(world, api, parent, "panel_ctrlStun",   UiStyle.CONTROL_META.stun,   hud.statusRowCenter.x,                     ctrlY, ctrlW, ctrlH, scale)
-  local ctrlSlow   = build_control_pill(world, api, parent, "panel_ctrlSlow",   UiStyle.CONTROL_META.slow,   hud.statusRowCenter.x + ctrlW + 10 * scale, ctrlY, ctrlW, ctrlH, scale)
+  local ctrlShield    = build_control_pill(world, api, parent, "panel_ctrlShield",    UiStyle.CONTROL_META.shield,    hud.statusRowCenter.x - ctrlW - 10 * scale, ctrlY, ctrlW, ctrlH, scale)
+  local ctrlProtected = build_control_pill(world, api, parent, "panel_ctrlProtected", UiStyle.CONTROL_META.protected, hud.statusRowCenter.x - ctrlW - 10 * scale, ctrlY, ctrlW, ctrlH, scale)
+  local ctrlStun      = build_control_pill(world, api, parent, "panel_ctrlStun",      UiStyle.CONTROL_META.stun,      hud.statusRowCenter.x,                      ctrlY, ctrlW, ctrlH, scale)
+  local ctrlSlow      = build_control_pill(world, api, parent, "panel_ctrlSlow",      UiStyle.CONTROL_META.slow,      hud.statusRowCenter.x + ctrlW + 10 * scale, ctrlY, ctrlW, ctrlH, scale)
 
-  self.nodes.ctrlShield       = ctrlShield
-  self.nodes.ctrlStun         = ctrlStun
-  self.nodes.ctrlSlow         = ctrlSlow
-  self.nodes.panel_ctrlShield = ctrlShield.root
-  self.nodes.label_ctrlShield = ctrlShield.label
-  self.nodes.panel_ctrlStun   = ctrlStun.root
-  self.nodes.label_ctrlStun   = ctrlStun.label
-  self.nodes.panel_ctrlSlow   = ctrlSlow.root
-  self.nodes.label_ctrlSlow   = ctrlSlow.label
-  self.cache.ctrlShieldVisible = false
-  self.cache.ctrlStunVisible = false
-  self.cache.ctrlSlowVisible = false
+  self.nodes.ctrlShield          = ctrlShield
+  self.nodes.ctrlProtected       = ctrlProtected
+  self.nodes.ctrlStun            = ctrlStun
+  self.nodes.ctrlSlow            = ctrlSlow
+  self.nodes.panel_ctrlShield    = ctrlShield.root
+  self.nodes.label_ctrlShield    = ctrlShield.label
+  self.nodes.panel_ctrlProtected = ctrlProtected.root
+  self.nodes.label_ctrlProtected = ctrlProtected.label
+  self.nodes.panel_ctrlStun      = ctrlStun.root
+  self.nodes.label_ctrlStun      = ctrlStun.label
+  self.nodes.panel_ctrlSlow      = ctrlSlow.root
+  self.nodes.label_ctrlSlow      = ctrlSlow.label
+  self.cache.ctrlShieldVisible    = false
+  self.cache.ctrlProtectedVisible = false
+  self.cache.ctrlStunVisible      = false
+  self.cache.ctrlSlowVisible      = false
 
   return self.nodes
 end
@@ -674,18 +679,20 @@ function HudSurvivalSection:apply_layout(layout, api)
   set_rect(layoutCache, "fx_reforgeWarn", nodes.fx_reforgeWarn, ringCx, m.reforgeH * 0.5, m.ringSize * 1.25, m.ringSize * 1.25, api)
 
   apply_ctrl_pill_inner(layoutCache, "ctrlShield", nodes.ctrlShield, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
+  apply_ctrl_pill_inner(layoutCache, "ctrlProtected", nodes.ctrlProtected, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
   apply_ctrl_pill_inner(layoutCache, "ctrlStun", nodes.ctrlStun, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
   apply_ctrl_pill_inner(layoutCache, "ctrlSlow", nodes.ctrlSlow, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
 
   local baseX = hud.statusRowCenter.x
   local ctrlY = hud.statusRowCenter.y
   local defaults = {
-    { vis = cache.ctrlShieldVisible == true, key = "ctrlShieldPos", node = nodes.panel_ctrlShield, dx = -m.ctrlStepX },
-    { vis = cache.ctrlStunVisible == true,   key = "ctrlStunPos",   node = nodes.panel_ctrlStun,   dx = 0 },
-    { vis = cache.ctrlSlowVisible == true,   key = "ctrlSlowPos",   node = nodes.panel_ctrlSlow,   dx = m.ctrlStepX },
+    { vis = cache.ctrlShieldVisible == true,    key = "ctrlShieldPos",    node = nodes.panel_ctrlShield,    dx = -m.ctrlStepX },
+    { vis = cache.ctrlProtectedVisible == true, key = "ctrlProtectedPos", node = nodes.panel_ctrlProtected, dx = -m.ctrlStepX },
+    { vis = cache.ctrlStunVisible == true,      key = "ctrlStunPos",      node = nodes.panel_ctrlStun,      dx = 0 },
+    { vis = cache.ctrlSlowVisible == true,      key = "ctrlSlowPos",      node = nodes.panel_ctrlSlow,      dx = m.ctrlStepX },
   }
   local activeList = {}
-  for i = 1, 3 do
+  for i = 1, #defaults do
     local item = defaults[i]
     if item.vis then
       activeList[#activeList + 1] = item
@@ -841,6 +848,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     end
   end
 
+  local protectedRemain = max(0, to_finite(hudStats.protectedRemain, 0))
   local stunRemain = max(0, to_finite(hudStats.stunRemain, 0))
   local slowRemain = max(0, to_finite(hudStats.slowRemain, 0))
   local ctrlCount = 0
@@ -848,6 +856,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
 
   if invulnerableRemain > 0 then
     set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, true)
+    set_visible(cache, "ctrlProtectedVisible", nodes.panel_ctrlProtected, false)
     local st = floor(invulnerableRemain * 10 + 0.5)
     if cache._shieldTenths ~= st then
       cache._shieldTenths = st
@@ -855,8 +864,19 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     end
     ctrlCount = 1
     c1k, c1n = "ctrlShieldPos", nodes.panel_ctrlShield
+  elseif protectedRemain > 0 then
+    set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, false)
+    set_visible(cache, "ctrlProtectedVisible", nodes.panel_ctrlProtected, true)
+    local pt = floor(protectedRemain * 10 + 0.5)
+    if cache._protectedTenths ~= pt then
+      cache._protectedTenths = pt
+      set_text(cache, "ctrlProtectedText", nodes.label_ctrlProtected, str_format("保护 %.1fs", protectedRemain))
+    end
+    ctrlCount = 1
+    c1k, c1n = "ctrlProtectedPos", nodes.panel_ctrlProtected
   else
     set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, false)
+    set_visible(cache, "ctrlProtectedVisible", nodes.panel_ctrlProtected, false)
   end
 
   if stunRemain > 0 then

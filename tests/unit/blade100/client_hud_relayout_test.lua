@@ -753,4 +753,55 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     assert.is_false(nodes.fctLabels[1].Visible)
     assert.is_false(nodes.label_multiKill.Visible)
   end)
+
+  it("C2. 保护态状态胶囊在多宽高比与运行期重排中界内、居中、零重叠且零节点重建", function()
+    local resolutions = {
+      { "16:9", 1920, 1080 },
+      { "21:9", 2402, 1080 },
+      { "4:3",  1920, 1441 },
+      { "720p", 1280, 720  },
+    }
+    local fx = make_hud_env({ sw = 1920, sh = 1080 })
+    local rt = ClientInit.Init({ env = fx.env })
+    local hudView = rt.views.hud
+
+    local stats = make_full_combat_stats()
+    stats.invulnerableRemain = 0.0
+    stats.protectedRemain = 4.6
+    hudView:UpdateHud(stats, 0, 10.0)
+    fx.reset_create_count()
+    fx.reset_find_count()
+
+    local t = 10.1
+    for _, res in ipairs(resolutions) do
+      local tag, sw, sh = res[1], res[2], res[3]
+      fx.set_device_resolution(sw, sh)
+      t = t + 0.05
+      fx.set_time(t)
+      fx.frameSignal:Fire(0.05)
+
+      assert.are.equal(0, fx.get_create_count(), tag .. " 重排不得重建节点")
+      assert.are.equal(0, fx.get_find_count(), tag .. " 重排不得调用 FindFirstChild")
+      assert_no_adapt_mode(fx.created)
+
+      assert.is_not_nil(fx.byName.panel_ctrlProtected, tag .. " missing panel_ctrlProtected")
+      local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
+      local rProt = compute_screen_rect(fx.byName.panel_ctrlProtected, fx.rootNode)
+      local rStun = compute_screen_rect(fx.byName.panel_ctrlStun, fx.rootNode)
+      local rSlow = compute_screen_rect(fx.byName.panel_ctrlSlow, fx.rootNode)
+      local rTop  = compute_screen_rect(fx.byName.panel_topBarOuter, fx.rootNode)
+
+      assert.is_true(fx.byName.panel_ctrlProtected.Visible, tag .. " protected visible")
+      assert.is_false(fx.byName.panel_ctrlShield.Visible, tag .. " shield hidden")
+      assert_inside(rProt, screenRect, tag .. " ctrlProtected inside")
+      assert.are.equal(0, overlap_area(rProt, rStun), tag .. " prot vs stun")
+      assert.are.equal(0, overlap_area(rProt, rSlow), tag .. " prot vs slow")
+      assert.are.equal(0, overlap_area(rProt, rTop), tag .. " prot vs topBar")
+      assert.is_true(rProt.x2 <= rStun.x1 + 1e-2, tag .. " prot left of stun")
+      assert.is_true(rStun.x2 <= rSlow.x1 + 1e-2, tag .. " stun left of slow")
+      assert.is_near(sw * 0.5, rStun.cx, 1.0, tag .. " 3-pill row centered")
+    end
+
+    ClientInit.Destroy()
+  end)
 end)
