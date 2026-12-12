@@ -253,7 +253,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(96.0, x3, 1e-9)
     assert.is_near(host.now() + 8.0, char1.attrs.B_InvulnerableEnd, 1e-9)
     assert.is_near(host.now() + Config.TELEPORT_PROTECTED_DURATION, char1.attrs.B_ProtectedEnd, 1e-9)
-    assert.is_true(StateMatrix.can_clash_or_hurt_others(p1, host.now()))
+    assert.is_true(StateMatrix.can_attack_others(p1, host.now()))
     assert.are.equal("shield", char1.fresnel.mode)
 
     rayHits.handler = nil
@@ -263,7 +263,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(Config.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF, x4, 1e-9)
   end)
 
-  it("完整覆盖状态交互矩阵：无敌(进攻型)/保护(免战型)独立计时、护盾清保护不吞并时长、眩晕与减速独立计时、死亡清态 (R-030, R-031)", function()
+  it("完整覆盖状态交互矩阵：无敌(进攻型)/保护独立计时、护盾清保护不吞并时长、眩晕与减速独立计时、死亡清态 (R-030, R-031)", function()
     local function make_player(uid, state)
       return {
         userId = uid,
@@ -282,7 +282,7 @@ describe("blade100 held items & 5x5 state matrix", function()
       }
     end
 
-    -- 1. 保护态：纯免战（禁对外进攻、免伤、免控、允许破冰/移动/跳跃/拾取掉落物/用道具），不与护盾累加
+    -- 1. 保护态：禁止对战（禁对外进攻、免伤、免控、允许破冰/移动/跳跃/拾取掉落物/用道具），不与护盾累加
     local pProt = make_player("prot")
     assert.is_false(StateMatrix.can_pickup_loot(nil, 10.0))
     assert.is_true(StateMatrix.can_pickup_loot(pProt, 10.0))
@@ -291,7 +291,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(15.0, protRes.protectedEnd, 1e-9)
     assert.is_true(StateMatrix.is_protected(pProt, 10.0))
     assert.is_false(StateMatrix.is_invulnerable(pProt, 10.0))
-    assert.is_false(StateMatrix.can_clash_or_hurt_others(pProt, 10.0))
     assert.is_false(StateMatrix.can_attack_others(pProt, 10.0))
     assert.is_false(StateMatrix.can_take_damage(pProt, 10.0))
     assert.is_false(StateMatrix.is_blade_durability_immune(pProt, 10.0))
@@ -311,7 +310,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, pProt.protectedEnd)
     assert.is_false(StateMatrix.is_protected(pProt, 11.0))
     assert.is_true(StateMatrix.is_invulnerable(pProt, 11.0))
-    assert.is_true(StateMatrix.can_clash_or_hurt_others(pProt, 11.0))
     assert.is_true(StateMatrix.can_attack_others(pProt, 11.0))
     assert.is_true(StateMatrix.is_blade_durability_immune(pProt, 11.0))
     assert.is_true(StateMatrix.can_pickup_loot(pProt, 11.0))
@@ -331,8 +329,21 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(StateMatrix.is_protected(pProt, 12.0))
     assert.is_true(StateMatrix.is_invulnerable(pProt, 12.0))
     assert.is_true(StateMatrix.can_attack_others(pProt, 12.0))
-    assert.is_true(StateMatrix.can_clash_or_hurt_others(pProt, 12.0))
     assert.is_true(StateMatrix.is_blade_durability_immune(pProt, 12.0))
+
+    -- 统一出生/复活保护入口：清零无敌与控制、授予 5s 保护并恢复移速
+    local pSpawnProt = make_player("spawn_prot")
+    pSpawnProt.invulnerableEnd = 22.0
+    pSpawnProt.stunEnd = 15.0
+    pSpawnProt.slowEnd = 20.0
+    pSpawnProt.stats = Stats.compute(pSpawnProt.permStats, pSpawnProt.runStats, true)
+    local spawnProtRes = StateMatrix.apply_spawn_protected(pSpawnProt, 12.0)
+    assert.is_true(spawnProtRes.applied)
+    assert.are.equal(0.0, pSpawnProt.invulnerableEnd)
+    assert.are.equal(0.0, pSpawnProt.stunEnd)
+    assert.are.equal(0.0, pSpawnProt.slowEnd)
+    assert.is_near(17.0, pSpawnProt.protectedEnd, 1e-9)
+    assert.is_near(Config.BASE_WALK_SPEED, pSpawnProt.stats.walkSpeed, 1e-9)
 
     -- Stats.apply_upgrade(SHIELD) 在保护剩余 3s 时拾取护盾：同样清保护且精准 10s
     local pUpShield = make_player("up_shield")
@@ -1065,7 +1076,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(hChar.controller.states.Jumping)
     assert.is_true(hChar.controller.states.EggyRoll)
 
-    -- 减速期间可正常释放主动道具
+    -- 减速期间可正常释放道具
     local useRes = rt:on_intent("hero", { kind = "UseHeldItem" })
     assert.is_true(useRes.used)
     assert.are.equal("Potion", useRes.itemId)

@@ -199,7 +199,7 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     assert.is_true((pB.blades[1] == 79 and pC.blades[1] == 80) or (pB.blades[1] == 80 and pC.blades[1] == 79))
   end)
 
-  it("任一方处于出生保护时不撞刀；保护失效后撞刀按 D2 互扣、遵守 0.10s 冷却且碎刀保留物理缺口", function()
+  it("任一方处于出生保护时不拼刀；保护失效后拼刀按 D2 互扣、遵守 0.10s 冷却且碎刀保留物理缺口", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host)
 
@@ -1497,7 +1497,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
   end)
 end)
 
-describe("blade100 进攻型无敌与保护免战 PvP 管线 (#102)", function()
+describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
   local Config = require("common.kernel.api").Config
   local Geometry = require("common.kernel.api").Geometry
   local Stats = require("common.kernel.api").Stats

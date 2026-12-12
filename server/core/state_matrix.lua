@@ -51,44 +51,27 @@ function StateMatrix.apply_protected(player, duration, now)
   }
 end
 
+function StateMatrix.apply_spawn_protected(player, now, duration)
+  if not StateMatrix.is_alive(player) then
+    return { applied = false, reason = "dead" }
+  end
+  local res = Stats.apply_spawn_protected_state(player, now, duration)
+  return {
+    applied = true,
+    protectedEnd = res.protectedEnd,
+  }
+end
+
 function StateMatrix.apply_invulnerable(player, duration, now, opts)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead" }
   end
-  local tNow = now or 0.0
-  local dur = duration or Config.ITEM_SHIELD_DURATION
-  local cfg = opts or {}
-
-  if cfg.purify == false then
-    player.invulnerableEnd = math.max(player.invulnerableEnd or 0.0, tNow + dur)
-    return {
-      applied = true,
-      invulnerableEnd = player.invulnerableEnd,
-      purifiedStun = false,
-      purifiedSlow = false,
-    }
-  end
-
-  local maxDur = cfg.maxDuration or Config.MAX_INVULNERABLE_DURATION
-  if cfg.accumulate == false then
-    player.invulnerableEnd = math.max(player.invulnerableEnd or 0.0, tNow + math.min(maxDur, dur))
-  else
-    local remain = math.max(0.0, (player.invulnerableEnd or 0.0) - tNow)
-    local nextRemain = math.min(maxDur, remain + dur)
-    player.invulnerableEnd = tNow + nextRemain
-  end
-
-  local purifiedStun = ((player.stunEnd or 0.0) - TIME_EPS) > tNow
-  local purifiedSlow = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
-  player.protectedEnd = 0.0
-  player.stunEnd = 0.0
-  player.slowEnd = 0.0
-  player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
+  local res = Stats.apply_invulnerable_state(player, duration, now, opts)
   return {
     applied = true,
-    invulnerableEnd = player.invulnerableEnd,
-    purifiedStun = purifiedStun,
-    purifiedSlow = purifiedSlow,
+    invulnerableEnd = res.invulnerableEnd,
+    purifiedStun = res.purifiedStun,
+    purifiedSlow = res.purifiedSlow,
   }
 end
 
@@ -229,11 +212,11 @@ function StateMatrix.apply_stun(player, duration, now)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead" }
   end
-  if StateMatrix.is_invulnerable(player, now) then
-    return { applied = false, reason = "invulnerable" }
-  end
-  if StateMatrix.is_protected(player, now) then
-    return { applied = false, reason = "protected" }
+  if StateMatrix.is_control_immune(player, now) then
+    return {
+      applied = false,
+      reason = StateMatrix.is_invulnerable(player, now) and "invulnerable" or "protected",
+    }
   end
   local tNow = now or 0.0
   local dur = duration or Config.FLASHBANG_DURATION
@@ -245,11 +228,11 @@ function StateMatrix.apply_slow(player, duration, now)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead" }
   end
-  if StateMatrix.is_invulnerable(player, now) then
-    return { applied = false, reason = "invulnerable" }
-  end
-  if StateMatrix.is_protected(player, now) then
-    return { applied = false, reason = "protected" }
+  if StateMatrix.is_control_immune(player, now) then
+    return {
+      applied = false,
+      reason = StateMatrix.is_invulnerable(player, now) and "invulnerable" or "protected",
+    }
   end
   local tNow = now or 0.0
   local dur = duration or Config.SNOWBALL_DURATION
@@ -291,10 +274,6 @@ function StateMatrix.can_attack_others(player, now)
     return true
   end
   return not StateMatrix.is_protected(player, now)
-end
-
-function StateMatrix.can_clash_or_hurt_others(player, now)
-  return StateMatrix.can_attack_others(player, now)
 end
 
 function StateMatrix.is_blade_durability_immune(player, now)

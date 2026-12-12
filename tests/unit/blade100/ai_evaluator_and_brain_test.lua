@@ -519,6 +519,20 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local stInvul = ArenaBotBrain.create_state("__bot_pot_dual", "standard", "brawler", Rng.new(307))
     local outVsInvul = ArenaBotBrain.decide(botSnap, stInvul, world, now + 1.0, 0, Rng.new(307))
     assert.is_true(outVsInvul.castItem)
+
+    -- 自身无敌期仍沿用既有恢复药近身威胁测距判定（面对保护敌不误触发，面对无敌敌按常规触发）
+    bot.invulnerableEnd = now + 9.0
+    enemy.invulnerableEnd = 0.0
+    enemy.protectedEnd = now + 4.0
+    local stSelfInvulVsProt = ArenaBotBrain.create_state("__bot_pot_dual", "standard", "brawler", Rng.new(314))
+    local outSelfInvulVsProt = ArenaBotBrain.decide(botSnap, stSelfInvulVsProt, world, now + 2.0, 0, Rng.new(314))
+    assert.is_false(outSelfInvulVsProt.castItem)
+
+    enemy.protectedEnd = 0.0
+    enemy.invulnerableEnd = now + 8.0
+    local stSelfInvulVsInvul = ArenaBotBrain.create_state("__bot_pot_dual", "standard", "brawler", Rng.new(315))
+    local outSelfInvulVsInvul = ArenaBotBrain.decide(botSnap, stSelfInvulVsInvul, world, now + 3.0, 0, Rng.new(315))
+    assert.is_true(outSelfInvulVsInvul.castItem)
   end)
 
   it("R-067：Teleport 面对近身无敌敌触发逃生传送，面对保护敌不触发逃生传送", function()
@@ -597,6 +611,38 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local stSelfProt = ArenaBotBrain.create_state("__bot_tp_offense", "elite", "brawler", Rng.new(313))
     local outSelfProt = ArenaBotBrain.decide(botSnap, stSelfProt, world, now, 0, Rng.new(313))
     assert.is_false(outSelfProt.castItem)
+  end)
+
+  it("R-067：novice 档 AI 在自身无敌期也允许发动进攻性 Teleport 追击非免疫合法目标，非无敌期保持不发动", function()
+    local now = 78.0
+    local bot = make_player({
+      userId = "__bot_tp_novice",
+      health = 100,
+      heldItem = Config.HELD_ITEM.TELEPORT,
+      invulnerableEnd = now + 9.0,
+    })
+    local target = make_player({
+      userId = "p_novice_prey",
+      runStats = { lv = 2, cnt = 1 },
+      health = 100,
+    })
+    local botSnap = make_snap(bot, 0.0, 0.0)
+    local targetSnap = make_snap(target, 10.5, 0.0)
+    local world = make_world({ snaps = { botSnap, targetSnap } })
+
+    local stNoviceInvul = ArenaBotBrain.create_state("__bot_tp_novice", "novice", "brawler", Rng.new(316))
+    local outInvul = ArenaBotBrain.decide(botSnap, stNoviceInvul, world, now, 0, Rng.new(316))
+    assert.are.equal(INTENT.ENGAGE, outInvul.intent)
+    assert.is_true(outInvul.castItem)
+    assert.is_true(outInvul.castDirX > 0.85, "novice invul offensive teleport should aim toward +X target")
+
+    -- 非无敌期即使目标残血，novice 档仍不触发进攻传送
+    bot.invulnerableEnd = 0.0
+    target.health = 10
+    target.blades = { 0, 0, 0 }
+    local stNoviceNormal = ArenaBotBrain.create_state("__bot_tp_novice", "novice", "brawler", Rng.new(317))
+    local outNormal = ArenaBotBrain.decide(botSnap, stNoviceNormal, world, now + 1.0, 0, Rng.new(317))
+    assert.is_false(outNormal.castItem)
   end)
 
   it("R-067：Teleport 在 Flee 危急时触发，且逃生方向远离边界不撞墙", function()

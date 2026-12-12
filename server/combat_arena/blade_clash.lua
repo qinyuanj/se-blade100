@@ -18,8 +18,8 @@ local FX_TYPE_BLADE_BREAK = Protocol.FX_EVENT_TYPE.BLADE_BREAK
 local FX_TYPE_BLADE_CLASH = Protocol.FX_EVENT_TYPE.BLADE_CLASH
 local build_fx_event = Protocol.build_fx_event
 local segment_occluded_2d = SpatialTopology.segment_occluded_2d
-local is_invulnerable = StateMatrix.is_invulnerable
-local can_attack_others = StateMatrix.can_attack_others
+local can_interact_in_pvp = StateMatrix.can_interact_in_pvp
+local is_blade_durability_immune = StateMatrix.is_blade_durability_immune
 
 -- 复用单帧上下文表，避免在热路径上每 tick 为回调函数构造闭包或临时表
 local stepCtx = {
@@ -117,19 +117,19 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
       segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yPlane)
       or segment_occluded_2d(h.sB.x, h.sB.z, contactX, contactZ, yPlane)
     )
-    local invA = now ~= nil and is_invulnerable(pA, now)
-    local invB = now ~= nil and is_invulnerable(pB, now)
-    local canClashPair = now == nil or ((not (invA and invB)) and can_attack_others(pA, now) and can_attack_others(pB, now))
+    local canClashPair = now == nil or can_interact_in_pvp(pA, pB, now)
     if canClashPair and durA > 0 and durB > 0 and not occluded then
+      local immuneA = now ~= nil and is_blade_durability_immune(pA, now)
+      local immuneB = now ~= nil and is_blade_durability_immune(pB, now)
       mark_clash_cooldown(cooldowns, h.id1, h.slot1, h.id2, h.slot2, now)
       local loss = durA < durB and durA or durB
-      local remA = invA and durA or (durA - loss)
-      local remB = invB and durB or (durB - loss)
-      if not invA then
+      local remA = immuneA and durA or (durA - loss)
+      local remB = immuneB and durB or (durB - loss)
+      if not immuneA then
         pA.blades[h.slotA + 1] = remA
         changed[pA.userId] = true
       end
-      if not invB then
+      if not immuneB then
         pB.blades[h.slotB + 1] = remB
         changed[pB.userId] = true
       end
@@ -153,11 +153,11 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
           z = contactZ,
         })
       end
-      if (not invA) and remA <= 0 then
+      if (not immuneA) and remA <= 0 then
         markBroken(h.sA)
         emit_blade_break_fx(fxEvents, h.sA, pB.userId, h.slotA)
       end
-      if (not invB) and remB <= 0 then
+      if (not immuneB) and remB <= 0 then
         markBroken(h.sB)
         emit_blade_break_fx(fxEvents, h.sB, pA.userId, h.slotB)
       end

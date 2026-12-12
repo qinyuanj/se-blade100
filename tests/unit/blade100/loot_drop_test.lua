@@ -50,6 +50,38 @@ local function kill_by_pvp_clean(host, rt, killerId, victimId, fightX, fightZ)
   assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
 end
 
+local function spawn_ice_reward_drop(seed, rewardKind, rewardId, rewardType)
+  local host = FakeHost.new({ start_time = 0.0, seed = seed })
+  local rt = Runtime.new(host)
+  rt:on_player_join("seed_bot", "Seed")
+  host:tick_frames(rt, 60, 1 / 30)
+  rt:on_player_leave("seed_bot")
+
+  local ice = nil
+  for _, b in pairs(host:get_ice_blocks()) do
+    if b.kind == "normal" then
+      ice = b
+      break
+    end
+  end
+  assert.is_not_nil(ice)
+  local rtIce = rt:get_ice_blocks()[ice.id]
+  rtIce.rewardKind = rewardKind or "upgrade"
+  rtIce.rewardId = rewardId or "blade_count"
+  rtIce.rewardType = (rewardKind == "held") and nil or (rewardType or Config.UPGRADE_TYPE.BLADE_COUNT)
+
+  rt:on_player_join("breaker", "Breaker")
+  host:set_player_position("breaker", ice.x - 2.0, ice.y, ice.z)
+  while host:get_ice_blocks()[ice.id] do
+    host:tick_frames(rt, 6, 1 / 30)
+  end
+  rt:on_player_leave("breaker")
+
+  local dropId, drop = next(host:get_world_drops())
+  assert.is_not_nil(drop)
+  return host, rt, dropId, drop
+end
+
 describe("blade100 unified LootDrop & dropGrid (M1)", function()
   it("支持 20m dropGrid 增量检索、硬上限 160 FIFO 优先淘汰普通升级球并保留主动道具、25s TTL 过期清理", function()
     local world = LootDrop.new_world()
@@ -260,7 +292,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_near(Config.DROP_GROUND_FALLBACK_Y, drop2.y, 1e-9)
   end)
 
-  it("眩晕期间停留在可拾取的护盾、属性强化与主动道具掉落物上均不触发拾取，眩晕结束后恢复拾取", function()
+  it("眩晕期间停留在可拾取的护盾、属性强化与道具掉落物上均不触发拾取，眩晕结束后恢复拾取", function()
     local Protocol = require("common.protocol.api").Protocol
     local cases = {
       {
@@ -302,34 +334,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     }
 
     for idx, tc in ipairs(cases) do
-      local host = FakeHost.new({ start_time = 0.0, seed = 960 + idx })
-      local rt = Runtime.new(host)
-      rt:on_player_join("seed_bot", "Seed")
-      host:tick_frames(rt, 60, 1 / 30)
-      rt:on_player_leave("seed_bot")
-
-      local ice = nil
-      for _, b in pairs(host:get_ice_blocks()) do
-        if b.kind == "normal" then
-          ice = b
-          break
-        end
-      end
-      assert.is_not_nil(ice)
-      local rtIce = rt:get_ice_blocks()[ice.id]
-      rtIce.rewardKind = tc.rewardKind
-      rtIce.rewardId = tc.rewardId
-      rtIce.rewardType = tc.rewardType
-
-      rt:on_player_join("breaker", "Breaker")
-      host:set_player_position("breaker", ice.x - 2.0, ice.y, ice.z)
-      while host:get_ice_blocks()[ice.id] do
-        host:tick_frames(rt, 6, 1 / 30)
-      end
-      rt:on_player_leave("breaker")
-
-      local dropId, drop = next(host:get_world_drops())
-      assert.is_not_nil(drop)
+      local host, rt, dropId, drop = spawn_ice_reward_drop(960 + idx, tc.rewardKind, tc.rewardId, tc.rewardType)
       assert.are.equal(tc.rewardId, drop.rewardId)
 
       -- 推进过防瞬吸锁并等待双方出生期结束
@@ -386,41 +391,9 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
   it("多名蛋仔同处拾取半径内且眩晕蛋仔更近时，跳过眩晕者并按最近距离与字典序由合法未眩晕候选者拾取", function()
     local Protocol = require("common.protocol.api").Protocol
 
-    local function spawn_unlocked_upgrade_drop(seed)
-      local host = FakeHost.new({ start_time = 0.0, seed = seed })
-      local rt = Runtime.new(host)
-      rt:on_player_join("seed_bot", "Seed")
-      host:tick_frames(rt, 60, 1 / 30)
-      rt:on_player_leave("seed_bot")
-
-      local ice = nil
-      for _, b in pairs(host:get_ice_blocks()) do
-        if b.kind == "normal" then
-          ice = b
-          break
-        end
-      end
-      assert.is_not_nil(ice)
-      local rtIce = rt:get_ice_blocks()[ice.id]
-      rtIce.rewardKind = "upgrade"
-      rtIce.rewardId = "blade_count"
-      rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_COUNT
-
-      rt:on_player_join("breaker", "Breaker")
-      host:set_player_position("breaker", ice.x - 2.0, ice.y, ice.z)
-      while host:get_ice_blocks()[ice.id] do
-        host:tick_frames(rt, 6, 1 / 30)
-      end
-      rt:on_player_leave("breaker")
-
-      local dropId, drop = next(host:get_world_drops())
-      assert.is_not_nil(drop)
-      return host, rt, dropId, drop
-    end
-
     -- 场景 1：a_stunned 距离 0m 且字典序更小但处于眩晕，b_ready 与 c_ready 同距 1.2m 且未眩晕 -> b_ready 胜出
     do
-      local host, rt, dropId, drop = spawn_unlocked_upgrade_drop(971)
+      local host, rt, dropId, drop = spawn_ice_reward_drop(971)
       rt:on_player_join("caster", "Caster")
       rt:on_player_join("a_stunned", "AStunned")
       rt:on_player_join("b_ready", "BReady")
@@ -468,7 +441,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
 
     -- 场景 2：a_stunned 距离 0m 眩晕，b_far 距 1.5m 未眩晕，c_near 距 0.8m 未眩晕 -> 跳过 a_stunned，由最近的 c_near 胜出
     do
-      local host, rt, dropId, drop = spawn_unlocked_upgrade_drop(972)
+      local host, rt, dropId, drop = spawn_ice_reward_drop(972)
       rt:on_player_join("caster", "Caster")
       rt:on_player_join("a_stunned", "AStunned")
       rt:on_player_join("b_far", "BFar")

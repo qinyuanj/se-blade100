@@ -404,8 +404,9 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   local maxHp = (bot.stats and bot.stats.maxHealth) or Config.BASE_MAX_HEALTH
   local selfInvulnerable = StateMatrix.is_invulnerable(bot, now)
   local selfInvulnerableRemain = selfInvulnerable and max(0.0, (bot.invulnerableEnd or 0.0) - now) or 0.0
-  local selfProtected = (not selfInvulnerable) and StateMatrix.is_protected(bot, now)
-  local selfProtectedRemain = selfProtected and max(0.0, (bot.protectedEnd or 0.0) - now) or 0.0
+  -- AI 视角下无敌优先于保护：仅排除无敌后记为纯保护态
+  local selfPureProtected = (not selfInvulnerable) and StateMatrix.is_protected(bot, now)
+  local selfProtectedRemain = selfPureProtected and max(0.0, (bot.protectedEnd or 0.0) - now) or 0.0
 
   outBuf.selfX = sx
   outBuf.selfY = sy
@@ -418,9 +419,9 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.selfHpRatio = maxHp > 0 and max(0.0, min(1.0, (bot.health or 0.0) / maxHp)) or 0.0
   outBuf.selfInvulnerable = selfInvulnerable
   outBuf.selfInvulnerableRemain = selfInvulnerableRemain
-  outBuf.selfProtected = selfProtected
+  outBuf.selfProtected = selfPureProtected
   outBuf.selfProtectedRemain = selfProtectedRemain
-  outBuf.protectedLocked = selfProtected and (selfProtectedRemain > AiConfig.PROTECTED_PRE_ENGAGE_SEC)
+  outBuf.protectedLocked = selfPureProtected and (selfProtectedRemain > AiConfig.PROTECTED_PRE_ENGAGE_SEC)
   outBuf.selfStunned = StateMatrix.is_stunned(bot, now)
   outBuf.selfSlowed = StateMatrix.is_slowed(bot, now)
 
@@ -468,10 +469,11 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
               if d2 <= 1600.0 then
                 local dist = sqrt(d2)
                 local eInvulnerable = StateMatrix.is_invulnerable(ePlayer, now)
-                local eProtected = (not eInvulnerable) and StateMatrix.is_protected(ePlayer, now)
+                -- AI 视角下无敌优先于保护：slot.protected 仅表示排除无敌后的纯保护态
+                local ePureProtected = (not eInvulnerable) and StateMatrix.is_protected(ePlayer, now)
                 local eStunned = StateMatrix.is_stunned(ePlayer, now)
                 local eSlowed = StateMatrix.is_slowed(ePlayer, now)
-                if not eInvulnerable and not eProtected then
+                if not eInvulnerable and not ePureProtected then
                   if d2 <= flashRangeSq then
                     outBuf.enemiesInFlashRange = outBuf.enemiesInFlashRange + 1
                   end
@@ -485,7 +487,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                 local vx, vz = update_enemy_velocity(aiState, eSnap.userId, ex, ez, now, canPredict)
 
                 local statusMul = 1.0
-                if eProtected then
+                if ePureProtected then
                   statusMul = 0.12
                 elseif eInvulnerable then
                   if selfInvulnerable then
@@ -508,10 +510,10 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                 local slot = insert_threat_sorted(
                   outBuf, AiConfig.THREAT_TOP_K, threatScore,
                   eSnap, ePlayer, ex, ey, ez, vx, vz, dist, d2,
-                  ePower, advRatio, eAliveBlades, eInvulnerable, eProtected, eStunned, eSlowed
+                  ePower, advRatio, eAliveBlades, eInvulnerable, ePureProtected, eStunned, eSlowed
                 )
 
-                if slot and not eInvulnerable and not eProtected and dist <= 32.0 then
+                if slot and not eInvulnerable and not ePureProtected and dist <= 32.0 then
                   local vulnBonus = (eAliveBlades == 0 or (ePlayer.health or 0) <= ((ePlayer.stats and ePlayer.stats.maxHealth or 100) * 0.35)) and 1.35 or 1.0
                   local ccBonus = (eStunned or eSlowed) and 1.25 or 1.0
                   local targetScore = advRatio * vulnBonus * ccBonus * (26.0 / (dist + 5.0))

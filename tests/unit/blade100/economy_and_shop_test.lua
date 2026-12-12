@@ -461,6 +461,56 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal("", late.heldItem)
   end)
 
+  it("宽限期内拾取护盾或身中控制后再触发金豆保级快照恢复时，必须清零无敌与控制、授予 5s 保护且移速恢复正常", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 706 })
+    local rt = Runtime.new(host)
+
+    rt:on_player_join("killer", "K")
+    rt:on_player_join("hero", "Hero")
+    local killer = rt:get_player("killer")
+    local hero = rt:get_player("hero")
+    for _ = 1, 9 do
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    end
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
+
+    kill_by_pvp(host, rt, "killer", "hero")
+    host:set_player_position("killer", -160.0, 2.0, 160.0)
+    host:tick_frames(rt, 240, 1 / 30)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
+
+    -- 在免费复活后的宽限期内（约 1s）模拟拾取护盾叠加残留控制状态，验证恢复时一并清零
+    host:tick_frames(rt, 30, 1 / 30)
+    local tBefore = host.now()
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.SHIELD, tBefore)
+    hero.stunEnd = tBefore + 2.5
+    hero.slowEnd = tBefore + 8.0
+    hero.stats = Stats.compute(hero.permStats, hero.runStats, true, hero.isRedName)
+    assert.is_true(hero.invulnerableEnd > tBefore)
+    assert.is_true(hero.stats.walkSpeed < Config.BASE_WALK_SPEED)
+
+    local recRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_clear_status")
+    assert.is_true(recRes.ok)
+    assert.is_true(recRes.recovered)
+
+    local recoverTime = host.now()
+    assert.are.equal(0.0, hero.invulnerableEnd)
+    assert.are.equal(0.0, hero.stunEnd)
+    assert.are.equal(0.0, hero.slowEnd)
+    assert.is_true(hero.protectedEnd >= recoverTime + Config.SPAWN_PROTECTED_DURATION - 1e-6)
+
+    local expectedWalkSpeed = Stats.compute(hero.permStats, hero.runStats, false, hero.isRedName).walkSpeed
+    assert.is_near(expectedWalkSpeed, hero.stats.walkSpeed, 1e-9)
+
+    local charH = host:get_character("hero")
+    assert.are.equal(0.0, charH.attrs.B_InvulnerableEnd)
+    assert.are.equal(0.0, charH.attrs.B_StunEnd)
+    assert.are.equal(0.0, charH.attrs.B_SlowEnd)
+    assert.is_true(charH.attrs.B_ProtectedEnd >= recoverTime + Config.SPAWN_PROTECTED_DURATION - 1e-6)
+    assert.is_near(expectedWalkSpeed, charH.controller.walkSpeed, 1e-9)
+  end)
+
   it("同一次死亡周期内重复发送 PauseRespawnTimer 不得延长既有 pauseEnd，且超时或取消耗尽预算后不可无限重锁 (R-052)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 709 })
     local rt = Runtime.new(host)

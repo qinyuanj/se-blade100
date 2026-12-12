@@ -334,14 +334,12 @@ end
 local function recover_keep_from_snapshot(player, snap, now, goodsId)
   player.runStats = Stats.copy_stats(snap.runStats)
   player.heldItem = snap.heldItem or ""
-  local isSlowed = (player.slowEnd or 0.0) > now
-  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName)
+  Stats.apply_spawn_protected_state(player, now)
   player.health = player.stats.maxHealth
   Stats.refill_blades(player)
   if player.anchor then
     Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
   end
-  player.protectedEnd = math.max(player.protectedEnd or 0.0, now + Config.SPAWN_PROTECTED_DURATION)
   Economy.clear_respawn_pause(player)
 
   snap.keepRestored = true
