@@ -41,7 +41,7 @@
 | 出生默认高度 | `Y = 2.0m` | `SPAWN_DEFAULT_Y` | 出生采样默认落点高度 |
 | 出生安全采样 | 最多 `10` 次，安全距 `15.0m` | `SPAWN_SAMPLE_COUNT`、`SPAWN_SAFE_MIN_DIST` | 首点距所有存活者 `>= 15m` 直接采用，否则在 10 次候选中取最近距离最大者 |
 | 出生无敌时长 | `5.0s` | `SPAWN_INVULNERABLE_DURATION` | 出生及任意方式复活后生效 |
-| 动作控制器限制 | 禁用举起、攀爬、扑 | `se_host.lua` | 保留跳跃与滚动，AI 蛋仔关闭移动惯性 |
+| 动作控制器限制 | 禁用举起、扑；真人保留跳跃、滚动与攀爬（`ClimbSpeed = 4.5 m/s`） | `se_host.lua`、`config.lua` | AI 蛋仔与假人关闭攀爬，AI 蛋仔同时关闭移动惯性 |
 
 ## 3. 六项成长属性与数值曲线
 
