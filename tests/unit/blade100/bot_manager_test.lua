@@ -44,7 +44,6 @@ local function make_mock_world()
     moveCalls = {},
     jumpCalls = {},
     castCalls = {},
-    patrolCalls = {},
     spawnCalls = {},
     despawnCalls = {},
   }
@@ -58,13 +57,6 @@ local function make_mock_world()
     world.set_pos(uid, x or 0.0, z or 0.0)
     world.realCount = world.realCount + 1
     return world.entities[uid]
-  end
-
-  function world.add_dummy(uid, x, z, patrolEnabled)
-    local d = make_unit(uid, { isDummy = true, patrolEnabled = patrolEnabled })
-    world.entities[uid] = d
-    world.set_pos(uid, x or 10.0, z or 0.0)
-    return d
   end
 
   function world.build_snapshots(now)
@@ -130,13 +122,6 @@ local function make_mock_world()
       }
       return { used = true }
     end,
-    set_dummy_patrol = function(uid, enabled)
-      world.patrolCalls[#world.patrolCalls + 1] = { userId = uid, enabled = enabled }
-      local d = world.entities[uid]
-      if d then
-        d.patrolEnabled = enabled == true
-      end
-    end,
     get_player_position = function(uid)
       local pos = world.positions[uid]
       if not pos then
@@ -153,19 +138,6 @@ local function make_mock_world()
     is_player_dead = function(uid)
       local p = world.entities[uid]
       return p ~= nil and p.state == Config.PLAYER_STATE.DEAD
-    end,
-    get_dummy = function(uid)
-      local p = world.entities[uid]
-      return (p and p.isDummy) and p or nil
-    end,
-    list_dummy_ids = function()
-      local ids = {}
-      for uid, p in pairs(world.entities) do
-        if p.isDummy then
-          ids[#ids + 1] = uid
-        end
-      end
-      return ids
     end,
     collect_alive_real_positions = function(snapByUid, outX, outZ)
       local count = 0
@@ -187,7 +159,7 @@ local function make_mock_world()
   return world
 end
 
-describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / 多假人脑 / 人口）", function()
+describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / 人口）", function()
   it("不持有 runtime 引用，仅经窄端口下发移动/道具指令且禁用时主动停移", function()
     local world = make_mock_world()
     world.add_real("r1", 0.0, 0.0)
@@ -279,37 +251,25 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.are.equal(9999.0, mgr.bots[bFar.userId].nearestRealDist)
   end)
 
-  it("多假人脑切换经端口关闭巡逻、纳入思考配额，假人移除后同步清理", function()
+  it("不保留假人 AI 大脑路径，禁用 AI 时 step_tick 早退且正式 AI 开关保持可用", function()
     local world = make_mock_world()
+    world.add_real("r1", 0.0, 0.0)
     local mgr = BotManager.new(world.ports, Rng.new(404), { aiEnabled = false })
 
-    local emptyRes = mgr:toggle_dummy_brain(nil, true, "elite")
-    assert.is_false(emptyRes.ok)
-    assert.are.equal("no_dummy", emptyRes.reason)
+    assert.is_nil(mgr.dummyBrains)
+    assert.is_nil(mgr.has_dummy_brains)
+    assert.is_nil(mgr.toggle_dummy_brain)
+    assert.is_nil(mgr.on_dummy_removed)
 
-    local d1 = world.add_dummy("dummy_1", 10.0, 0.0, true)
-    local d2 = world.add_dummy("dummy_2", -10.0, 0.0, true)
-
-    local onRes = mgr:toggle_dummy_brain(nil, true, "elite")
-    assert.is_true(onRes.ok)
-    assert.are.equal(2, onRes.toggled)
-    assert.is_true(mgr:has_dummy_brains())
-    assert.are.equal(2, #world.patrolCalls)
-    assert.is_false(d1.patrolEnabled)
-    assert.is_false(d2.patrolEnabled)
-
+    local bot = mgr:spawn_bot({ tier = "elite", x = 12.0, z = 0.0 })
+    assert.is_not_nil(bot)
     local snaps, byUid, grid = world.build_snapshots(1.0)
-    local thinks = mgr:step_tick(1.0, 1, snaps, byUid, grid, SpatialGrid.new(), {}, nil, SpatialGrid.new())
-    assert.are.equal(2, thinks)
+    assert.are.equal(0, mgr:step_tick(1.0, 1, snaps, byUid, grid, SpatialGrid.new(), {}, nil, SpatialGrid.new()))
 
-    local offOne = mgr:toggle_dummy_brain("dummy_1", false)
-    assert.is_true(offOne.ok)
-    assert.are.equal(1, offOne.toggled)
-    assert.is_nil(mgr.dummyBrains["dummy_1"])
-    assert.is_not_nil(mgr.dummyBrains["dummy_2"])
-
-    mgr:on_dummy_removed("dummy_2")
-    assert.is_false(mgr:has_dummy_brains())
+    mgr:set_enabled(true)
+    assert.is_true(mgr:is_enabled())
+    local thinks = mgr:step_tick(1.0 + Config.FIXED_DT, 2, snaps, byUid, grid, SpatialGrid.new(), {}, nil, SpatialGrid.new())
+    assert.are.equal(1, thinks)
   end)
 
   it("人口水位补位节流与超额优雅退场：先清 Dead 非榜首，宽限期后再淘汰 AOI 外非榜首", function()

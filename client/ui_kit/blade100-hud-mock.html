@@ -1065,9 +1065,29 @@
   .gm-act-btn.tone-primary { background: var(--parchment-inset); color: var(--txt-ink); }
   .gm-act-btn.tone-gold    { background: var(--btn-cta-gold); color: var(--txt-ink); }
   .gm-act-btn.tone-blue    { background: var(--btn-cta-blue); color: var(--parchment-bg); }
-  .gm-act-btn.tone-warn    { background: var(--stun-amber); color: var(--txt-ink); }
   .gm-act-btn.tone-danger  { background: var(--reforge-crimson); color: var(--parchment-bg); }
   .gm-act-btn.tone-neutral { background: var(--tab-bg-deep); color: var(--txt-ink); }
+  .gm-ai-target-row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+  }
+  .gm-ai-target-btn {
+    height: 32px;
+    background: var(--parchment-inset);
+    border: 2px solid var(--border-dark);
+    color: var(--txt-ink);
+    font-size: var(--fs-micro);
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    padding: 0 2px;
+  }
+  .gm-ai-target-btn.active {
+    background: var(--btn-cta-blue);
+    color: var(--parchment-bg);
+  }
   .gm-footer-bar {
     height: 44px;
     background: var(--parchment-inset);
@@ -2199,6 +2219,7 @@
     gmExpanded: false,
     gmTab: "self",
     gmStatusText: "Studio 就绪",
+    gmAiTarget: 30,
     exp: { exp1: "1A", exp2: "2B", exp3: "3A", exp4: "4B", exp5: "5B" },
     statsExpanded: false,
     respawnTab: "choice",
@@ -2211,46 +2232,30 @@
   };
 
   var GM_PANEL_ITEMS = [
-    { tab: "self",  id: "upgrade_lv",       label: "刀具Lv+1",   tone: "primary" },
-    { tab: "self",  id: "upgrade_cnt",      label: "刀数+1",     tone: "primary" },
-    { tab: "self",  id: "upgrade_spd",      label: "转速+30°",   tone: "primary" },
-    { tab: "self",  id: "upgrade_len",      label: "刀长+1m",    tone: "primary" },
-    { tab: "self",  id: "upgrade_move",     label: "移速+15%",   tone: "primary" },
-    { tab: "self",  id: "upgrade_hp",       label: "生命+30%",   tone: "primary" },
-    { tab: "self",  id: "max_all_stats",    label: "一键满配",   tone: "gold"    },
-    { tab: "self",  id: "reset_stats",      label: "重设属性",   tone: "neutral" },
-    { tab: "self",  id: "apply_shield",     label: "无敌+10s",   tone: "gold"    },
-    { tab: "self",  id: "clear_shield",     label: "解除无敌",   tone: "neutral" },
-    { tab: "self",  id: "apply_stun",       label: "眩晕3s",     tone: "warn"    },
-    { tab: "self",  id: "apply_slow",       label: "减速10s",    tone: "blue"    },
-    { tab: "self",  id: "clear_controls",   label: "清除控制",   tone: "neutral" },
-    { tab: "self",  id: "break_one_blade",  label: "碎1把刀",    tone: "warn"    },
-    { tab: "self",  id: "break_all_blades", label: "全碎(重铸)", tone: "danger"  },
-    { tab: "self",  id: "refill_blades",    label: "回满刀耐久", tone: "primary" },
-    { tab: "self",  id: "damage_self_half", label: "扣血50%",    tone: "warn"    },
-    { tab: "self",  id: "kill_self",        label: "自杀(测复活)", tone: "danger"},
-    { tab: "self",  id: "add_kill",         label: "击杀+1",     tone: "gold"    },
+    { tab: "self",  id: "upgrade_lv",       label: "刀具等级+1",   tone: "primary" },
+    { tab: "self",  id: "upgrade_cnt",      label: "刀数上限+1",   tone: "primary" },
+    { tab: "self",  id: "upgrade_spd",      label: "转速+30°",     tone: "primary" },
+    { tab: "self",  id: "upgrade_len",      label: "刀长+1.0m",    tone: "primary" },
+    { tab: "self",  id: "upgrade_move",     label: "移速+20%",     tone: "primary" },
+    { tab: "self",  id: "upgrade_hp",       label: "生命+100%",    tone: "primary" },
+    { tab: "self",  id: "max_all_stats",    label: "一键满配",     tone: "gold"    },
+    { tab: "self",  id: "reset_stats",      label: "重置局内成长", tone: "neutral" },
+    { tab: "self",  id: "apply_shield",     label: "无敌+10s",     tone: "gold"    },
+    { tab: "self",  id: "break_all_blades", label: "全碎(重铸)",   tone: "danger"  },
+    { tab: "self",  id: "kill_self",        label: "自杀(测复活)", tone: "danger"  },
+    { tab: "self",  id: "add_kill",         label: "击杀+1",       tone: "gold"    },
     { tab: "items", id: "give_snowball",    label: "冰雪球",     tone: "blue"    },
     { tab: "items", id: "give_flashbang",   label: "震撼弹",     tone: "gold"    },
     { tab: "items", id: "give_teleport",    label: "传送符",     tone: "primary" },
     { tab: "items", id: "give_potion",      label: "恢复药",     tone: "primary" },
-    { tab: "items", id: "clear_held_item",  label: "清空道具",   tone: "neutral" },
-    { tab: "items", id: "spawn_ice_normal", label: "刷普通冰",   tone: "blue"    },
-    { tab: "items", id: "spawn_ice_rare",   label: "刷稀有冰",   tone: "gold"    },
-    { tab: "items", id: "spawn_loot_drop",  label: "刷掉落物",   tone: "gold"    },
-    { tab: "items", id: "clear_spawned",    label: "清生成物",   tone: "neutral" },
-    { tab: "range", id: "spawn_dummy_zero", label: "木桩(0刀)",  tone: "neutral" },
+    { tab: "items", id: "spawn_ice_rare",   label: "刷稀有冰块", tone: "gold"    },
+    { tab: "range", id: "spawn_dummy_zero", label: "全碎假人",   tone: "neutral" },
     { tab: "range", id: "spawn_dummy_normal", label: "普通假人", tone: "primary" },
     { tab: "range", id: "spawn_dummy_maxed",label: "满配假人",   tone: "danger"  },
     { tab: "range", id: "clear_dummies",    label: "清除假人",   tone: "danger"  },
-    { tab: "range", id: "dummy_shield",     label: "假人无敌",   tone: "gold"    },
-    { tab: "range", id: "dummy_stun",       label: "假人眩晕",   tone: "warn"    },
-    { tab: "range", id: "dummy_slow",       label: "假人减速",   tone: "blue"    },
-    { tab: "range", id: "dummy_break_all",  label: "假人全碎",   tone: "warn"    },
-    { tab: "range", id: "dummy_refill",     label: "假人回满",   tone: "primary" },
-    { tab: "range", id: "dummy_pull",       label: "拉至面前",   tone: "neutral" },
-    { tab: "range", id: "dummy_patrol",     label: "巡逻/定身",  tone: "blue"    },
-    { tab: "range", id: "dummy_leader",     label: "设为榜首",   tone: "danger"  }
+    { tab: "range", id: "dummy_patrol",     label: "巡逻/静止",  tone: "blue"    },
+    { tab: "range", id: "dummy_leader",     label: "设为榜首",   tone: "danger"  },
+    { tab: "range", id: "ai_clear_bots",    label: "清空AI蛋仔", tone: "danger"  }
   ];
 
   function svgIcon(kind, size) {
@@ -2915,7 +2920,16 @@
         + (active ? '<span class="gm-tab-accent"></span>' : '') + t.label + '</button>';
     }).join("");
 
-    var actsHtml = GM_PANEL_ITEMS.filter(function (it) { return it.tab === appState.gmTab; }).map(function (it) {
+    var aiTargetRowHtml = "";
+    if (appState.gmTab === "range") {
+      var aiTargets = [0, 15, 30, 60, 100];
+      aiTargetRowHtml = '<div class="gm-ai-target-row">' + aiTargets.map(function (n) {
+        var active = appState.gmAiTarget === n;
+        return '<button type="button" class="gm-ai-target-btn' + (active ? " active" : "") + '" data-action="gm-ai-target" data-count="' + n + '">AI:' + n + '</button>';
+      }).join("") + '</div>';
+    }
+
+    var actsHtml = aiTargetRowHtml + GM_PANEL_ITEMS.filter(function (it) { return it.tab === appState.gmTab; }).map(function (it) {
       return '<button type="button" class="gm-act-btn tone-' + it.tone + '" data-action="gm-act" data-id="' + it.id + '" data-label="' + it.label + '">'
         + it.label + '</button>';
     }).join("");
@@ -3199,18 +3213,33 @@
       return;
     }
 
+    if (action === "gm-ai-target") {
+      var targetCount = parseInt(el.getAttribute("data-count"), 10);
+      if (!isNaN(targetCount)) {
+        appState.gmAiTarget = targetCount;
+        appState.gmStatusText = "AI 目标人数: " + targetCount;
+        renderGmLayer();
+        setStageToast("🛠️ [Studio GM] 发送指令: AI 目标人数 -> " + targetCount + " (ai_set_target)");
+      }
+      return;
+    }
+
     if (action === "gm-act") {
-      var actLabel = el.getAttribute("data-label") || el.getAttribute("data-id");
+      var actId = el.getAttribute("data-id");
+      var actLabel = el.getAttribute("data-label") || actId;
+      if (actId === "ai_clear_bots") {
+        appState.gmAiTarget = 0;
+      }
       appState.gmStatusText = "已执行: " + actLabel;
       renderGmLayer();
-      setStageToast("🛠️ [Studio GM] 发送指令: " + actLabel + " (" + el.getAttribute("data-id") + ")");
+      setStageToast("🛠️ [Studio GM] 发送指令: " + actLabel + " (" + actId + ")");
       return;
     }
 
     if (action === "gm-reset") {
       appState.gmStatusText = "已执行: 一键重置战场";
       renderGmLayer();
-      setStageToast("🛠️ [Studio GM] 发送 reset_sandbox：清理全部假人/生成物并重置角色状态");
+      setStageToast("🛠️ [Studio GM] 发送 reset_sandbox：清理全部假人/生成物并重置玩家状态");
     }
   }
 

@@ -269,7 +269,6 @@ function LootDrop.spawn(world, spec, now)
     expireAt = expireAt,
     blinkAt = expireAt - Config.DROP_BLINK_SEC,
     isBlinking = false,
-    gmSpawned = spec.gmSpawned == true,
     fromDummy = spec.fromDummy == true,
     victimId = spec.victimId,
     iceId = spec.iceId,

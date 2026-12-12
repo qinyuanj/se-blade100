@@ -189,13 +189,7 @@ function CombatSettlement.spawn_world_drop(ctx, spec, now, fxEvents)
   spec.y = CombatSettlement.resolve_ground_y(ctx, spec.x, spec.y, spec.z)
   local drop, evicted = ctx.arena:spawn_drop(spec, now)
   if evicted then
-    if evicted.gmSpawned then
-      ctx.gmSandbox:on_gm_drop_removed()
-    end
     host_remove_drop(ctx, evicted.id)
-  end
-  if drop.gmSpawned then
-    ctx.gmSandbox:on_gm_drop_spawned()
   end
   host_upsert_drop(ctx, drop)
 
@@ -224,9 +218,6 @@ function CombatSettlement.remove_world_drop(ctx, id)
   local removed = ctx.arena:remove_drop(id)
   if not removed then
     return nil
-  end
-  if removed.gmSpawned then
-    ctx.gmSandbox:on_gm_drop_removed()
   end
   host_remove_drop(ctx, id)
   return removed
@@ -580,9 +571,6 @@ function CombatSettlement.expire_world_drops(ctx, now)
     return
   end
   ctx.arena:expire_drops(now, function(removed)
-    if removed.gmSpawned then
-      ctx.gmSandbox:on_gm_drop_removed()
-    end
     host_remove_drop(ctx, removed.id)
   end)
 end

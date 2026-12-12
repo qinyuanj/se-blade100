@@ -49,7 +49,6 @@ function BotManager.new(ports, rng, opts)
   self.usedNames = {}
   self.roundRobinCursor = 1
   self.excessSince = nil
-  self.dummyBrains = {}
   self.lastTickThinkCount = 0
   self._populationStepTicks = 0
   self._worldView = {
@@ -66,10 +65,6 @@ end
 
 function BotManager:is_enabled()
   return self.enabled == true
-end
-
-function BotManager:has_dummy_brains()
-  return next(self.dummyBrains) ~= nil
 end
 
 function BotManager:set_enabled(enabled)
@@ -200,84 +195,6 @@ function BotManager:clear_all_bots()
   return removed
 end
 
-function BotManager:on_dummy_removed(dummyUid)
-  if dummyUid and self.dummyBrains[dummyUid] then
-    self.dummyBrains[dummyUid] = nil
-  end
-end
-
-function BotManager:toggle_dummy_brain(dummyUid, enabled, tierId)
-  local targetIds = {}
-  if dummyUid and dummyUid ~= "" then
-    if self.ports.get_dummy and self.ports.get_dummy(dummyUid) then
-      targetIds[1] = dummyUid
-    end
-  elseif self.ports.list_dummy_ids then
-    local ids = self.ports.list_dummy_ids()
-    if ids then
-      for i = 1, #ids do
-        targetIds[i] = ids[i]
-      end
-    end
-    if #targetIds > 1 then
-      table.sort(targetIds)
-    end
-  end
-
-  if #targetIds == 0 then
-    return { ok = false, reason = "no_dummy", toggled = 0 }
-  end
-
-  local resolvedMode = nil
-  if enabled == true or enabled == "on" then
-    resolvedMode = true
-  elseif enabled == false or enabled == "off" then
-    resolvedMode = false
-  end
-
-  local toggled = 0
-  local lastState = false
-  local setPatrolFn = self.ports.set_dummy_patrol
-  local moveFn = self.ports.move_player
-  for i = 1, #targetIds do
-    local uid = targetIds[i]
-    local wantEnable = resolvedMode
-    if wantEnable == nil then
-      wantEnable = (self.dummyBrains[uid] == nil)
-    end
-    if wantEnable then
-      local tier = tierId or "standard"
-      local archetype = AiConfig.pick_archetype(self.rng)
-      self.dummyBrains[uid] = {
-        userId = uid,
-        tier = tier,
-        archetype = archetype,
-        aiState = ArenaBotBrain.create_state(uid, tier, archetype, self.rng),
-        lodLevel = 0,
-        lastThinkTick = nil,
-        lastDirX = 0.0,
-        lastDirZ = 0.0,
-        lastMoving = false,
-      }
-      if setPatrolFn then
-        setPatrolFn(uid, false)
-      end
-      lastState = true
-    else
-      if self.dummyBrains[uid] then
-        self.dummyBrains[uid] = nil
-      end
-      if moveFn then
-        moveFn(uid, 0.0, 0.0)
-      end
-      lastState = false
-    end
-    toggled = toggled + 1
-  end
-
-  return { ok = true, toggled = toggled, enabled = lastState }
-end
-
 function BotManager:_refresh_lod(snapByUid)
   local realPosX = self._realPosX
   local realPosZ = self._realPosZ
@@ -386,16 +303,13 @@ end
 
 function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, iceGrid, worldDrops, leaderInfo, dropGrid)
   self.lastTickThinkCount = 0
-  local hasDummyBrains = next(self.dummyBrains) ~= nil
   local botCount = #self.botList
-  if (not self.enabled or botCount == 0) and not hasDummyBrains then
+  if not self.enabled or botCount == 0 then
     return 0
   end
 
-  if self.enabled and botCount > 0 then
-    if tickCount == 1 or (tickCount % AiConfig.LOD.REFRESH_TICKS) == 0 then
-      self:_refresh_lod(snapByUid)
-    end
+  if tickCount == 1 or (tickCount % AiConfig.LOD.REFRESH_TICKS) == 0 then
+    self:_refresh_lod(snapByUid)
   end
 
   local worldView = self._worldView
@@ -408,77 +322,39 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
   local maxThinks = AiConfig.MAX_THINKS_PER_TICK
   local thinksDone = 0
 
-  if self.enabled and botCount > 0 then
-    local cursor = self.roundRobinCursor
-    if cursor < 1 or cursor > botCount then
+  local cursor = self.roundRobinCursor
+  if cursor < 1 or cursor > botCount then
+    cursor = 1
+  end
+  local scanned = 0
+  while scanned < botCount and thinksDone < maxThinks do
+    local uid = self.botList[cursor]
+    local entry = self.bots[uid]
+    local botSnap = snapByUid and snapByUid[uid]
+    if entry and botSnap and botSnap.player and StateMatrix.is_alive(botSnap.player) then
+      local player = botSnap.player
+      if StateMatrix.is_stunned(player, now) then
+        stop_entry_movement(self.ports, uid, entry)
+      else
+        local stride = get_think_stride(entry.tier, entry.lodLevel)
+        if entry.lastThinkTick == nil or (tickCount - entry.lastThinkTick) >= stride then
+          entry.lastThinkTick = tickCount
+          thinksDone = thinksDone + 1
+          local decision = ArenaBotBrain.decide(botSnap, entry.aiState, worldView, now, entry.lodLevel, self.rng)
+          self:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
+        end
+      end
+    elseif entry then
+      stop_entry_movement(self.ports, uid, entry)
+    end
+
+    scanned = scanned + 1
+    cursor = cursor + 1
+    if cursor > botCount then
       cursor = 1
     end
-    local scanned = 0
-    while scanned < botCount and thinksDone < maxThinks do
-      local uid = self.botList[cursor]
-      local entry = self.bots[uid]
-      local botSnap = snapByUid and snapByUid[uid]
-      if entry and botSnap and botSnap.player and StateMatrix.is_alive(botSnap.player) then
-        local player = botSnap.player
-        if StateMatrix.is_stunned(player, now) then
-          stop_entry_movement(self.ports, uid, entry)
-        else
-          local stride = get_think_stride(entry.tier, entry.lodLevel)
-          if entry.lastThinkTick == nil or (tickCount - entry.lastThinkTick) >= stride then
-            entry.lastThinkTick = tickCount
-            thinksDone = thinksDone + 1
-            local decision = ArenaBotBrain.decide(botSnap, entry.aiState, worldView, now, entry.lodLevel, self.rng)
-            self:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
-          end
-        end
-      elseif entry then
-        stop_entry_movement(self.ports, uid, entry)
-      end
-
-      scanned = scanned + 1
-      cursor = cursor + 1
-      if cursor > botCount then
-        cursor = 1
-      end
-    end
-    self.roundRobinCursor = cursor
   end
-
-  if hasDummyBrains and thinksDone < maxThinks then
-    local dummyIds = {}
-    for uid in pairs(self.dummyBrains) do
-      dummyIds[#dummyIds + 1] = uid
-    end
-    if #dummyIds > 1 then
-      table.sort(dummyIds)
-    end
-    local getDummy = self.ports.get_dummy
-    for i = 1, #dummyIds do
-      local uid = dummyIds[i]
-      local entry = self.dummyBrains[uid]
-      local player = getDummy and getDummy(uid) or nil
-      if not player or not player.isDummy then
-        self.dummyBrains[uid] = nil
-      elseif thinksDone < maxThinks then
-        local botSnap = snapByUid and snapByUid[uid]
-        if botSnap and StateMatrix.is_alive(player) then
-          if StateMatrix.is_stunned(player, now) then
-            stop_entry_movement(self.ports, uid, entry)
-          else
-            local stride = get_think_stride(entry.tier, 0)
-            if entry.lastThinkTick == nil or (tickCount - entry.lastThinkTick) >= stride then
-              entry.lastThinkTick = tickCount
-              thinksDone = thinksDone + 1
-              local decision = ArenaBotBrain.decide(botSnap, entry.aiState, worldView, now, 0, self.rng)
-              self:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
-            end
-          end
-        else
-          stop_entry_movement(self.ports, uid, entry)
-        end
-      end
-    end
-  end
+  self.roundRobinCursor = cursor
 
   self.lastTickThinkCount = thinksDone
   return thinksDone
