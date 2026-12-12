@@ -227,7 +227,7 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
       local rx, rz = roamState.roamX, roamState.roamZ
       assert.is_true(math.abs(rx) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
       assert.is_true(math.abs(rz) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
-      local blocked = SpatialTopology.is_point_blocked(rx, 0.0, rz, 0.5)
+      local blocked = SpatialTopology.is_point_blocked(rx, roamState.roamY or 0.0, rz, 0.5)
       assert.is_false(blocked, "roam waypoint fell inside static obstacle")
       if SpatialTopology.is_in_outer_ring(rx, rz) then
         outerCount = outerCount + 1

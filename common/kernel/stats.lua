@@ -50,6 +50,15 @@ function Stats.blade_max_dur(level)
   return Config.BASE_BLADE_DUR + Config.STEP_BLADE_DUR * (clampedLv - Config.BASE_LEVEL)
 end
 
+---零表分配计算当前有效移速（供 AI 跨层选路与移动热路径高频调用）。
+function Stats.compute_walk_speed(permStats, runStats, isSlowed)
+  local moveBonus = ((permStats and permStats.move) or 0) + ((runStats and runStats.move) or 0)
+  local moveSteps = Stats.clamp(moveBonus, 0, Config.MAX_MOVE_STEPS)
+  local walkPct = Stats.clamp(moveSteps * Config.STEP_WALK_SPEED_PCT, 0, Config.MAX_WALK_SPEED_BONUS)
+  local slowMul = isSlowed and Config.SLOW_SPEED_MULTIPLIER or 1.0
+  return Config.BASE_WALK_SPEED * (1.0 + walkPct) * slowMul
+end
+
 function Stats.compute(permStats, runStats, isSlowed, isRedName)
   local perm = permStats or {}
   local run = runStats or {}

@@ -2,7 +2,9 @@ local Kernel = require("common.kernel.api")
 local Config = Kernel.Config
 local Stats = Kernel.Stats
 local Protocol = require("common.protocol.api").Protocol
-local SpatialGrid = require("server.core.api").SpatialGrid
+local ServerCore = require("server.core.api")
+local SpatialGrid = ServerCore.SpatialGrid
+local StateMatrix = ServerCore.StateMatrix
 local SyncBroadcast = require("server.app.sync_broadcast")
 local SessionLifecycle = require("server.app.session_lifecycle")
 local CombatSettlement = require("server.app.combat_settlement")
@@ -24,6 +26,36 @@ function SubsystemPorts.build_bot_ports(ctx)
     end,
     move_player = host.move_player,
     jump_player = host.jump_player,
+    set_climb_enabled = function(uid, enabled)
+      if not host.set_climb_enabled then
+        return false
+      end
+      local p = ctx.players[uid]
+      if not p or p.isDummy or not p.isBot then
+        return host.set_climb_enabled(uid, false)
+      end
+      local wantEnabled = (enabled == true)
+      if wantEnabled then
+        local now = host.now()
+        if p.state ~= aliveState or StateMatrix.is_stunned(p, now) then
+          wantEnabled = false
+        end
+      end
+      return host.set_climb_enabled(uid, wantEnabled)
+    end,
+    roll_player = function(uid)
+      if not host.roll_player then
+        return false
+      end
+      local p = ctx.players[uid]
+      if not p or p.isDummy or not p.isBot or p.state ~= aliveState then
+        return false
+      end
+      if StateMatrix.is_stunned(p, host.now()) then
+        return false
+      end
+      return host.roll_player(uid)
+    end,
     cast_held_item = function(uid, dirX, dirZ, botSnap, playerGrid)
       local outcome = SessionLifecycle.on_intent(ctx, uid, {
         kind = Config.INTENT_KIND.USE_HELD_ITEM,

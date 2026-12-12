@@ -1,4 +1,6 @@
-local Config = require("common.kernel.api").Config
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local SpatialTopology = KernelApi.SpatialTopology
 local AiConfig = require("server.ai_bots.ai_config")
 local StateMatrix = require("server.core.api").StateMatrix
 local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
@@ -51,12 +53,21 @@ function BotManager.new(ports, rng, opts)
   self.excessSince = nil
   self.lastTickThinkCount = 0
   self._populationStepTicks = 0
+  self._lodDirty = true
+  local activeClimbersBySlot = {}
+  local climbSlotCount = SpatialTopology.CLIMB_PORTAL_COUNT or 10
+  for i = 1, climbSlotCount do
+    activeClimbersBySlot[i] = 0
+  end
+  self._activeClimbersBySlot = activeClimbersBySlot
+  self._climbSlotCount = climbSlotCount
   self._worldView = {
     playerGrid = nil,
     iceGrid = nil,
     worldDrops = nil,
     dropGrid = nil,
     leaderInfo = nil,
+    activeClimbersBySlot = activeClimbersBySlot,
   }
   self._realPosX = {}
   self._realPosZ = {}
@@ -73,15 +84,25 @@ function BotManager:set_enabled(enabled)
   if not nextEnabled then
     self.excessSince = nil
     local moveFn = self.ports.move_player
+    local climbFn = self.ports.set_climb_enabled
     for i = 1, #self.botList do
       local uid = self.botList[i]
       local entry = self.bots[uid]
-      if entry and entry.lastMoving then
-        entry.lastMoving = false
-        entry.lastDirX = 0.0
-        entry.lastDirZ = 0.0
-        if moveFn then
-          moveFn(uid, 0.0, 0.0)
+      if entry then
+        if entry.aiState then
+          ArenaBotBrain.decide(nil, entry.aiState, nil, 0.0)
+        end
+        if entry.lastMoving then
+          entry.lastMoving = false
+          entry.lastDirX = 0.0
+          entry.lastDirZ = 0.0
+          if moveFn then
+            moveFn(uid, 0.0, 0.0)
+          end
+        end
+        entry.lastClimbEnabled = false
+        if climbFn then
+          climbFn(uid, false)
         end
       end
     end
@@ -139,11 +160,13 @@ function BotManager:spawn_bot(opts)
     lastDirX = 0.0,
     lastDirZ = 0.0,
     lastMoving = false,
+    lastClimbEnabled = false,
     pendingRetire = false,
     liquidityMaxRespawns = liquidityMax,
   }
   self.bots[botUid] = entry
   self.botList[#self.botList + 1] = botUid
+  self._lodDirty = true
   return player, entry
 end
 
@@ -153,8 +176,15 @@ function BotManager:remove_bot(botUid, reason)
     return false
   end
 
+  if entry.aiState then
+    ArenaBotBrain.decide(nil, entry.aiState, nil, 0.0)
+  end
   if self.ports.move_player then
     self.ports.move_player(botUid, 0.0, 0.0)
+  end
+  entry.lastClimbEnabled = false
+  if self.ports.set_climb_enabled then
+    self.ports.set_climb_enabled(botUid, false)
   end
   if entry.displayName then
     self.usedNames[entry.displayName] = nil
@@ -242,13 +272,36 @@ function BotManager:_refresh_lod(snapByUid)
   end
 end
 
+local function is_climb_managed(aiState, now)
+  return (aiState.climbPhase or 0) ~= AiConfig.CLIMB_PHASE.IDLE
+    or (aiState.climbBackoffUntil or 0.0) > now
+end
+
 local function stop_entry_movement(ports, uid, entry)
+  local st = entry.aiState
+  if st and ((st.climbPhase or 0) ~= AiConfig.CLIMB_PHASE.IDLE or (st.climbBackoffUntil or 0.0) > 0.0 or st.committedRampPortal ~= nil) then
+    ArenaBotBrain.decide(nil, st, nil, 0.0)
+  end
   if entry.lastMoving then
     entry.lastMoving = false
     entry.lastDirX = 0.0
     entry.lastDirZ = 0.0
     if ports.move_player then
       ports.move_player(uid, 0.0, 0.0)
+    end
+  end
+  entry.lastClimbEnabled = false
+  if ports.set_climb_enabled then
+    ports.set_climb_enabled(uid, false)
+  end
+end
+
+local function sync_entry_climb_gate(ports, uid, entry, wantClimb)
+  local nextClimb = (wantClimb == true)
+  if entry.lastClimbEnabled ~= nextClimb then
+    entry.lastClimbEnabled = nextClimb
+    if ports.set_climb_enabled then
+      ports.set_climb_enabled(uid, nextClimb)
     end
   end
 end
@@ -263,9 +316,11 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
     ports.cast_held_item(uid, decision.castDirX, decision.castDirZ, botSnap, playerGrid)
   end
 
-  if decision.stop or not StateMatrix.can_move(player, now) then
+  local canMoveNow = (not decision.stop) and StateMatrix.can_move(player, now)
+  if not canMoveNow then
     stop_entry_movement(ports, uid, entry)
   else
+    sync_entry_climb_gate(ports, uid, entry, decision.climbEnabled == true)
     local mx = decision.moveX or 0.0
     local mz = decision.moveZ or 0.0
     local lenSq = mx * mx + mz * mz
@@ -308,8 +363,45 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     return 0
   end
 
-  if tickCount == 1 or (tickCount % AiConfig.LOD.REFRESH_TICKS) == 0 then
+  if self._lodDirty or tickCount == 1 or (tickCount % AiConfig.LOD.REFRESH_TICKS) == 0 then
     self:_refresh_lod(snapByUid)
+    self._lodDirty = false
+  end
+
+  local activeClimbers = self._activeClimbersBySlot
+  local slotCount = self._climbSlotCount
+  for i = 1, slotCount do
+    activeClimbers[i] = 0
+  end
+
+  -- 阶段 A：不占 16/tick 思考配额的每帧轻量攀爬续推与活跃槽位统计（含 LOD2 在途收口及眩晕/阵亡即时复位）
+  local botList = self.botList
+  local bots = self.bots
+  for i = 1, botCount do
+    local uid = botList[i]
+    local entry = bots[uid]
+    local aiState = entry and entry.aiState
+    if aiState and is_climb_managed(aiState, now) then
+      local botSnap = snapByUid and snapByUid[uid]
+      if botSnap and botSnap.player and StateMatrix.is_alive(botSnap.player) then
+        local player = botSnap.player
+        if StateMatrix.is_stunned(player, now) then
+          stop_entry_movement(self.ports, uid, entry)
+        else
+          local cont = ArenaBotBrain.decide(botSnap, aiState, nil, now)
+          if cont then
+            self:_apply_decision(uid, player, botSnap, entry, cont, now, playerGrid)
+            entry._climbContinuedTick = tickCount
+          end
+          local slot = aiState.climbSlot or 0
+          if (aiState.climbPhase or 0) ~= AiConfig.CLIMB_PHASE.IDLE and slot >= 1 and slot <= slotCount then
+            activeClimbers[slot] = activeClimbers[slot] + 1
+          end
+        end
+      else
+        stop_entry_movement(self.ports, uid, entry)
+      end
+    end
   end
 
   local worldView = self._worldView
@@ -318,6 +410,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
   worldView.worldDrops = worldDrops
   worldView.dropGrid = dropGrid
   worldView.leaderInfo = leaderInfo
+  worldView.activeClimbersBySlot = activeClimbers
 
   local maxThinks = AiConfig.MAX_THINKS_PER_TICK
   local thinksDone = 0
@@ -335,7 +428,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
       local player = botSnap.player
       if StateMatrix.is_stunned(player, now) then
         stop_entry_movement(self.ports, uid, entry)
-      else
+      elseif not (entry.lodLevel >= 2 and entry._climbContinuedTick == tickCount) then
         local stride = get_think_stride(entry.tier, entry.lodLevel)
         if entry.lastThinkTick == nil or (tickCount - entry.lastThinkTick) >= stride then
           entry.lastThinkTick = tickCount

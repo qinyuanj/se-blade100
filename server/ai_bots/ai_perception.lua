@@ -47,33 +47,43 @@ local function deterministic_bias_unit(biasSeed, userId)
   return ((h % 20001) / 10000.0) - 1.0
 end
 
+local function new_enemy_slot()
+  return {
+    userId = nil,
+    player = nil,
+    x = 0.0,
+    y = 0.0,
+    z = 0.0,
+    vx = 0.0,
+    vz = 0.0,
+    dist = 0.0,
+    horizDist = 0.0,
+    distSq = 0.0,
+    bodyRadius = Config.BODY_RADIUS,
+    rOut = 0.0,
+    power = 0.0,
+    advRatio = 1.0,
+    aliveBlades = 0,
+    hp = 0.0,
+    maxHp = 100.0,
+    walkSpeed = 6.0,
+    invulnerable = false,
+    protected = false,
+    stunned = false,
+    slowed = false,
+    threatScore = 0.0,
+    crossLayer = false,
+    hopKind = "same",
+    hopPortalId = nil,
+    isDropAmbush = false,
+    tacticMul = 1.0,
+  }
+end
+
 function AiPerception.new_buffer()
   local threats = {}
   for i = 1, AiConfig.THREAT_TOP_K do
-    threats[i] = {
-      userId = nil,
-      player = nil,
-      x = 0.0,
-      y = 0.0,
-      z = 0.0,
-      vx = 0.0,
-      vz = 0.0,
-      dist = 0.0,
-      distSq = 0.0,
-      bodyRadius = Config.BODY_RADIUS,
-      rOut = 0.0,
-      power = 0.0,
-      advRatio = 1.0,
-      aliveBlades = 0,
-      hp = 0.0,
-      maxHp = 100.0,
-      walkSpeed = 6.0,
-      invulnerable = false,
-      protected = false,
-      stunned = false,
-      slowed = false,
-      threatScore = 0.0,
-    }
+    threats[i] = new_enemy_slot()
   end
 
   local nearObstacles = {}
@@ -103,34 +113,57 @@ function AiPerception.new_buffer()
     protectedLocked = false,
     selfStunned = false,
     selfSlowed = false,
+    selfWalkSpeed = Config.BASE_WALK_SPEED,
+    selfPlatformId = "plat_l0",
     threatCount = 0,
     threats = threats,
     primaryThreat = nil,
+    crossTargetSlot = new_enemy_slot(),
     bestTarget = nil,
     bestTargetScore = -1.0,
     enemiesInFlashRange = 0,
     enemiesInSnowRange = 0,
     bestIce = nil,
+    bestIceScore = -1.0,
     bestIceX = 0.0,
     bestIceY = 0.0,
     bestIceZ = 0.0,
     bestIceDist = 0.0,
     bestIceRare = false,
     bestIceHpRatio = 1.0,
+    bestIceLayerMul = 1.0,
+    bestIceHopKind = nil,
+    bestIceHopPortalId = nil,
     bestDrop = nil,
     bestDropX = 0.0,
+    bestDropY = 0.0,
     bestDropZ = 0.0,
     bestDropDist = 0.0,
     bestDropValue = 1.0,
     bestDropThreatNear = false,
+    bestDropHopKind = nil,
+    bestDropHopPortalId = nil,
     nearObstacleCount = 0,
     nearObstacles = nearObstacles,
     leaderUid = nil,
     leaderX = 0.0,
+    leaderY = 0.0,
     leaderZ = 0.0,
     leaderDist = 0.0,
     leaderAdvRatio = 1.0,
+    leaderCrossLayer = false,
+    leaderLayerMul = 1.0,
+    leaderHopKind = nil,
+    leaderHopPortalId = nil,
     leaderValid = false,
+    escapeHopKind = nil,
+    escapePortal = nil,
+    escapeEntryX = 0.0,
+    escapeEntryZ = 0.0,
+    escapeExitX = 0.0,
+    escapeExitZ = 0.0,
+    escapeEntryDist = 0.0,
+    isWallClimbing = false,
   }
 end
 
@@ -275,6 +308,7 @@ local function insert_threat_sorted(
   slot.vx = vx
   slot.vz = vz
   slot.dist = dist
+  slot.horizDist = dist
   slot.distSq = distSq
   slot.bodyRadius = enemySnap.bodyRadius
     or (enemyPlayer.stats and enemyPlayer.stats.bodyRadius)
@@ -291,6 +325,11 @@ local function insert_threat_sorted(
   slot.stunned = stunned
   slot.slowed = slowed
   slot.threatScore = threatScore
+  slot.crossLayer = false
+  slot.hopKind = "same"
+  slot.hopPortalId = nil
+  slot.isDropAmbush = false
+  slot.tacticMul = 1.0
   return slot
 end
 
@@ -331,7 +370,65 @@ local function eval_reward_priority(bot, rewardKind, rewardId, selfHpRatio)
   return 1.0
 end
 
-local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfY, selfZ, needObstacles, selfPower, bot, selfHpRatio)
+local function resolve_effective_path(
+  sx, sy, sz, selfPlat,
+  tx, ty, tz, horizDist,
+  walkSpeed, activeCounts, blacklist, now, climbExtra
+)
+  local gY = ty or 0.0
+  -- 地面 L0 -> L0 与二层王座 L2 -> L2 同层快路径短路，免除平台与门户遍历
+  if selfPlat == "plat_l0" and gY < 3.1 then
+    return horizDist, "same", nil
+  end
+  if selfPlat == "plat_l2_throne" and gY >= 6.8 then
+    return horizDist, "same", nil
+  end
+  local kind, portal, _, _, _, _, costSec = SpatialTopology.query_cross_layer_next_hop(
+    sx, sy, sz,
+    tx, gY, tz,
+    activeCounts,
+    blacklist,
+    now,
+    walkSpeed,
+    AiConfig.CLIMB_CONGESTION_THRESHOLD,
+    AiConfig.CLIMB_CONGESTION_PENALTY_SEC,
+    climbExtra
+  )
+  if kind == nil then
+    return nil, nil, nil
+  end
+  local effDist = (costSec or 0.0) * walkSpeed
+  if effDist < horizDist then
+    effDist = horizDist
+  end
+  return effDist, kind, portal
+end
+
+local function eval_high_layer_mul(targetY, selfY, isHighValue, tier, roleMul)
+  local ty = targetY or 0.0
+  local sy = selfY or 0.0
+  if abs(ty - sy) <= Config.MAX_HEIGHT_DIFF then
+    if ty >= 6.0 then
+      return max(1.0, (tier.throneValueMul or 1.0) * 0.88)
+    end
+    return 1.0
+  end
+  if ty > sy + Config.MAX_HEIGHT_DIFF then
+    local baseMul = (ty >= 6.0) and (tier.throneValueMul or 1.0) or (tier.highLayerValueMul or 1.0)
+    if not isHighValue then
+      return min(1.0, baseMul) * 0.92
+    end
+    return clamp(baseMul * (roleMul or 1.0) * 1.15, 0.40, 2.15)
+  end
+  return 1.0
+end
+
+local function scan_ice_ring(
+  outBuf, iceGrid, cx, cz, ring,
+  selfX, selfY, selfZ, selfPlat,
+  needObstacles, selfPower, bot, selfHpRatio,
+  tier, arch, walkSpeed, activeCounts, blacklist, now, climbExtra
+)
   local candCount = SpatialGrid.query_ring_raw(iceGrid, cx, cz, ring, gridQueryBuf, ring > 1)
   if candCount == 0 then
     return outBuf.bestIce ~= nil
@@ -339,12 +436,12 @@ local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfY, selfZ,
 
   local obsDistSqMax = AiConfig.OBSTACLE_AVOID_DIST * AiConfig.OBSTACLE_AVOID_DIST
   local obsMax = AiConfig.OBSTACLE_AVOID_MAX
-  local heightThresh = AiConfig.ICE_HEIGHT_PENALTY_THRESHOLD
-  local heightFactor = AiConfig.ICE_HEIGHT_PENALTY_FACTOR
+  local heightThresh = Config.MAX_HEIGHT_DIFF
   local channelBonus = AiConfig.ICE_CHANNEL_PREF_BONUS
   local sy = selfY or 0.0
   local bestIce = outBuf.bestIce
-  local bestIceScore = -1.0
+  local bestIceScore = outBuf.bestIceScore or -1.0
+  local highIceRoleMul = arch.highLayerIceMul or 1.0
 
   for i = 1, candCount do
     local block = gridQueryBuf[i]
@@ -365,29 +462,51 @@ local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfY, selfZ,
         ob.distSq = d2
       end
 
-      local dist = sqrt(d2)
+      local horizDist = sqrt(d2)
       local isRare = block.kind == Config.ICE_KIND.RARE
       local maxHp = block.maxHp or (isRare and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP)
       local hpRatio = maxHp > 0 and (block.hp / maxHp) or 1.0
-      local rarityBonus = isRare and 1.35 or 1.0
+      local rarityBonus = isRare and 1.48 or 1.0
       local previewBonus = eval_reward_priority(bot, block.rewardKind, block.rewardId, selfHpRatio)
-      local earlyRarePenalty = (isRare and selfPower < 95.0) and 0.85 or 1.0
-      local verticalFactor = (dy > heightThresh) and heightFactor or 1.0
+      local earlyRarePenalty = (isRare and selfPower < 95.0 and dy <= heightThresh) and 0.88 or 1.0
+      local layerMul = eval_high_layer_mul(by, sy, isRare or previewBonus >= 1.30, tier, highIceRoleMul)
       local prefBonus = 1.0
       if dy <= heightThresh and (SpatialTopology.is_in_outer_ring(block.x, block.z) or SpatialTopology.is_in_cross_corridor(block.x, block.z)) then
         prefBonus = channelBonus
       end
-      local score = rarityBonus * previewBonus * earlyRarePenalty * verticalFactor * prefBonus * (1.0 + 0.35 * (1.0 - hpRatio)) / (dist + 6.0)
-      if score > bestIceScore then
-        bestIceScore = score
-        bestIce = block
-        outBuf.bestIce = block
-        outBuf.bestIceX = block.x
-        outBuf.bestIceY = by
-        outBuf.bestIceZ = block.z
-        outBuf.bestIceDist = dist
-        outBuf.bestIceRare = isRare
-        outBuf.bestIceHpRatio = hpRatio
+      local numerator = rarityBonus * previewBonus * earlyRarePenalty * layerMul * prefBonus * (1.0 + 0.35 * (1.0 - hpRatio))
+      -- Branch-and-Bound：先以物理可达距离下界剪枝，避免对无望超越当前最优的异层冰块做拓扑寻路
+      local minEffDist = horizDist
+      if by > sy + heightThresh then
+        local climbMinDist = (by - sy) * (walkSpeed / 4.6)
+        if climbMinDist > minEffDist then
+          minEffDist = climbMinDist
+        end
+      end
+      if (numerator / (minEffDist + 6.0)) > bestIceScore then
+        local effDist, hopKind, hopPortal = resolve_effective_path(
+          selfX, sy, selfZ, selfPlat,
+          block.x, by, block.z, horizDist,
+          walkSpeed, activeCounts, blacklist, now, climbExtra
+        )
+        if effDist ~= nil then
+          local score = numerator / (effDist + 6.0)
+          if score > bestIceScore then
+            bestIceScore = score
+            bestIce = block
+            outBuf.bestIce = block
+            outBuf.bestIceScore = score
+            outBuf.bestIceX = block.x
+            outBuf.bestIceY = by
+            outBuf.bestIceZ = block.z
+            outBuf.bestIceDist = effDist
+            outBuf.bestIceRare = isRare
+            outBuf.bestIceHpRatio = hpRatio
+            outBuf.bestIceLayerMul = layerMul
+            outBuf.bestIceHopKind = hopKind
+            outBuf.bestIceHopPortalId = hopPortal and hopPortal.id or nil
+          end
+        end
       end
     end
   end
@@ -395,10 +514,51 @@ local function scan_ice_ring(outBuf, iceGrid, cx, cz, ring, selfX, selfY, selfZ,
   return bestIce ~= nil
 end
 
+local function evaluate_drop_candidate(
+  drop, sx, sy, sz, selfPlat, bot, selfHpRatio,
+  tier, crossLootMul, walkSpeed, activeCounts, blacklist, now, climbExtra,
+  bestDropScore
+)
+  local dy = drop.y or 0.0
+  local dx = drop.x - sx
+  local dz = drop.z - sz
+  local d2 = dx * dx + dz * dz
+  if d2 >= 2304.0 then
+    return nil
+  end
+  local horizDist = sqrt(d2)
+  local rawVal = eval_reward_priority(bot, drop.rewardKind, drop.rewardId, selfHpRatio)
+  local layerMul = eval_high_layer_mul(dy, sy, true, tier, crossLootMul)
+  local val = rawVal * layerMul
+  if (val / (horizDist + 4.0)) <= bestDropScore then
+    return nil
+  end
+  local effDist, hopKind, hopPortal = resolve_effective_path(
+    sx, sy, sz, selfPlat,
+    drop.x, dy, drop.z, horizDist,
+    walkSpeed, activeCounts, blacklist, now, climbExtra
+  )
+  if effDist == nil then
+    return nil
+  end
+  local score = val / (effDist + 4.0)
+  if score <= bestDropScore then
+    return nil
+  end
+  return score, effDist, val, hopKind, hopPortal
+end
+
 function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBuf)
   local bot = botSnap.player
   local tier = AiConfig.get_tier(aiState and aiState.tier)
+  local arch = AiConfig.get_archetype(aiState and aiState.archetype)
   local sx, sy, sz = botSnap.x, botSnap.y or 0.0, botSnap.z
+  local rawWalkSpeed = StateMatrix.effective_walk_speed(bot, now)
+  local walkSpeed = (rawWalkSpeed and rawWalkSpeed > 0.5) and rawWalkSpeed or Config.BASE_WALK_SPEED
+  local selfPlat = (sy < 0.10) and "plat_l0" or SpatialTopology.resolve_platform_id(sx, sy, sz)
+  local activeCounts = worldView and worldView.activeClimbersBySlot or nil
+  local blacklist = aiState and aiState.climbBlacklistUntil or nil
+  local climbExtra = tier.climbExtraCostSec or 0.0
 
   local selfPower, selfAliveBlades, selfBladeDamageRatio = evaluate_power(bot, true, tier, nil)
   local maxHp = (bot.stats and bot.stats.maxHealth) or Config.BASE_MAX_HEALTH
@@ -424,6 +584,8 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.protectedLocked = selfPureProtected and (selfProtectedRemain > AiConfig.PROTECTED_PRE_ENGAGE_SEC)
   outBuf.selfStunned = StateMatrix.is_stunned(bot, now)
   outBuf.selfSlowed = StateMatrix.is_slowed(bot, now)
+  outBuf.selfWalkSpeed = walkSpeed
+  outBuf.selfPlatformId = selfPlat
 
   outBuf.threatCount = 0
   outBuf.primaryThreat = nil
@@ -432,14 +594,35 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.enemiesInFlashRange = 0
   outBuf.enemiesInSnowRange = 0
   outBuf.bestIce = nil
+  outBuf.bestIceScore = -1.0
   outBuf.bestIceY = 0.0
   outBuf.bestIceDist = 0.0
+  outBuf.bestIceLayerMul = 1.0
+  outBuf.bestIceHopKind = nil
+  outBuf.bestIceHopPortalId = nil
   outBuf.bestDrop = nil
+  outBuf.bestDropY = 0.0
   outBuf.bestDropDist = 0.0
   outBuf.bestDropValue = 1.0
   outBuf.bestDropThreatNear = false
+  outBuf.bestDropHopKind = nil
+  outBuf.bestDropHopPortalId = nil
   outBuf.nearObstacleCount = 0
+  outBuf.leaderY = 0.0
+  outBuf.leaderCrossLayer = false
+  outBuf.leaderLayerMul = 1.0
+  outBuf.leaderHopKind = nil
+  outBuf.leaderHopPortalId = nil
   outBuf.leaderValid = false
+  outBuf.escapeHopKind = nil
+  outBuf.escapePortal = nil
+  outBuf.escapeEntryX = 0.0
+  outBuf.escapeEntryZ = 0.0
+  outBuf.escapeExitX = 0.0
+  outBuf.escapeExitZ = 0.0
+  outBuf.escapeEntryDist = 0.0
+  local climbPhase = aiState and aiState.climbPhase or 0
+  outBuf.isWallClimbing = (climbPhase == AiConfig.CLIMB_PHASE.CLIMB_SEG1 or climbPhase == AiConfig.CLIMB_PHASE.CLIMB_SEG2)
 
   local cx, cz = SpatialGrid.cell_coords(sx, sz)
   local lod = lodLevel or 0
@@ -461,18 +644,20 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
           local ePlayer = eSnap.player
           if ePlayer and StateMatrix.is_alive(ePlayer) then
             local ey = eSnap.y or 0.0
-            if abs(sy - ey) <= maxH + 2.0 then
-              local ex, ez = eSnap.x, eSnap.z
-              local dx = ex - sx
-              local dz = ez - sz
-              local d2 = dx * dx + dz * dz
-              if d2 <= 1600.0 then
-                local dist = sqrt(d2)
-                local eInvulnerable = StateMatrix.is_invulnerable(ePlayer, now)
-                -- AI 视角下无敌优先于保护：slot.protected 仅表示排除无敌后的纯保护态
-                local ePureProtected = (not eInvulnerable) and StateMatrix.is_protected(ePlayer, now)
-                local eStunned = StateMatrix.is_stunned(ePlayer, now)
-                local eSlowed = StateMatrix.is_slowed(ePlayer, now)
+            local dy = abs(sy - ey)
+            local ex, ez = eSnap.x, eSnap.z
+            local dx = ex - sx
+            local dz = ez - sz
+            local d2 = dx * dx + dz * dz
+            if d2 <= 1600.0 then
+              local horizDist = sqrt(d2)
+              local eInvulnerable = StateMatrix.is_invulnerable(ePlayer, now)
+              local ePureProtected = (not eInvulnerable) and StateMatrix.is_protected(ePlayer, now)
+              local eStunned = StateMatrix.is_stunned(ePlayer, now)
+              local eSlowed = StateMatrix.is_slowed(ePlayer, now)
+
+              if dy <= maxH then
+                -- 同层对手 (|ΔY| <= 2.5m)：计入威胁避让、近身道具范围与同层进攻目标
                 if not eInvulnerable and not ePureProtected then
                   if d2 <= flashRangeSq then
                     outBuf.enemiesInFlashRange = outBuf.enemiesInFlashRange + 1
@@ -505,21 +690,92 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                   end
                 end
                 local dangerFactor = (ePower + 15.0) / (selfPower + 15.0)
-                local threatScore = statusMul * dangerFactor * (32.0 / (dist + 4.0))
+                local threatScore = statusMul * dangerFactor * (32.0 / (horizDist + 4.0))
 
                 local slot = insert_threat_sorted(
                   outBuf, AiConfig.THREAT_TOP_K, threatScore,
-                  eSnap, ePlayer, ex, ey, ez, vx, vz, dist, d2,
+                  eSnap, ePlayer, ex, ey, ez, vx, vz, horizDist, d2,
                   ePower, advRatio, eAliveBlades, eInvulnerable, ePureProtected, eStunned, eSlowed
                 )
 
-                if slot and not eInvulnerable and not ePureProtected and dist <= 32.0 then
-                  local vulnBonus = (eAliveBlades == 0 or (ePlayer.health or 0) <= ((ePlayer.stats and ePlayer.stats.maxHealth or 100) * 0.35)) and 1.35 or 1.0
+                if slot and not eInvulnerable and not ePureProtected and horizDist <= 32.0 then
+                  local eMaxHp = (ePlayer.stats and ePlayer.stats.maxHealth) or Config.BASE_MAX_HEALTH
+                  local vulnBonus = (eAliveBlades == 0 or (ePlayer.health or 0) <= (eMaxHp * 0.35)) and 1.35 or 1.0
                   local ccBonus = (eStunned or eSlowed) and 1.25 or 1.0
-                  local targetScore = advRatio * vulnBonus * ccBonus * (26.0 / (dist + 5.0))
+                  local targetScore = advRatio * vulnBonus * ccBonus * (26.0 / (horizDist + 5.0))
                   if targetScore > outBuf.bestTargetScore then
                     outBuf.bestTargetScore = targetScore
                     outBuf.bestTarget = slot
+                  end
+                end
+              elseif lod == 0 and selfAliveBlades > 0 and not eInvulnerable and not ePureProtected then
+                -- 异层对手 (|ΔY| > 2.5m)：绝不写入 threats（严格威胁隔离），仅按门户等效路径评估登台追猎或居高跳落收割
+                local ePower, eAliveBlades = evaluate_power(ePlayer, false, tier, biasSeed)
+                local advRatio = selfPower / (ePower + 10.0)
+                local eMaxHp = (ePlayer.stats and ePlayer.stats.maxHealth) or Config.BASE_MAX_HEALTH
+                local eHp = ePlayer.health or 0.0
+                local isVulnerable = (eAliveBlades == 0) or (eHp <= eMaxHp * 0.42)
+                if selfInvulnerable or isVulnerable or advRatio >= 1.08 then
+                  local vulnBonus = isVulnerable and 1.42 or 1.0
+                  local ccBonus = (eStunned or eSlowed) and 1.25 or 1.0
+                  local goingUp = (ey > sy + maxH)
+                  local maxRoleMul = goingUp
+                    and ((arch.crossEngageMul or 1.0) * (ey >= 6.0 and (tier.throneValueMul or 1.0) or (tier.highLayerValueMul or 1.0)))
+                    or (arch.dropAmbushMul or 1.0)
+                  local upperScore = advRatio * vulnBonus * ccBonus * maxRoleMul * (26.0 / (horizDist + 5.0))
+                  if upperScore > outBuf.bestTargetScore then
+                    local effDist, hopKind, hopPortal = resolve_effective_path(
+                      sx, sy, sz, selfPlat,
+                      ex, ey, ez, horizDist,
+                      walkSpeed, activeCounts, blacklist, now, climbExtra
+                    )
+                    if effDist ~= nil and effDist <= 96.0 then
+                      local isDropAmbush = (not goingUp) and (hopKind == "drop") and isVulnerable and (horizDist <= 22.0)
+                      local tacticMul = 1.0
+                      if isDropAmbush then
+                        tacticMul = arch.dropAmbushMul or 1.25
+                      elseif goingUp then
+                        tacticMul = (arch.crossEngageMul or 1.0)
+                          * (ey >= 6.0 and (tier.throneValueMul or 1.0) or (tier.highLayerValueMul or 1.0))
+                      end
+                      local targetScore = advRatio * vulnBonus * ccBonus * tacticMul * (26.0 / (effDist + 5.0))
+                      if targetScore > outBuf.bestTargetScore then
+                        local vx, vz = update_enemy_velocity(aiState, eSnap.userId, ex, ez, now, canPredict)
+                        local cSlot = outBuf.crossTargetSlot
+                        cSlot.userId = eSnap.userId
+                        cSlot.player = ePlayer
+                        cSlot.x = ex
+                        cSlot.y = ey
+                        cSlot.z = ez
+                        cSlot.vx = vx
+                        cSlot.vz = vz
+                        cSlot.dist = effDist
+                        cSlot.horizDist = horizDist
+                        cSlot.distSq = d2
+                        cSlot.bodyRadius = eSnap.bodyRadius
+                          or (ePlayer.stats and ePlayer.stats.bodyRadius)
+                          or Config.BODY_RADIUS
+                        cSlot.rOut = eSnap.rOut or (cSlot.bodyRadius + (ePlayer.stats and ePlayer.stats.bladeLength or Config.BASE_BLADE_LENGTH))
+                        cSlot.power = ePower
+                        cSlot.advRatio = advRatio
+                        cSlot.aliveBlades = eAliveBlades
+                        cSlot.hp = eHp
+                        cSlot.maxHp = eMaxHp
+                        cSlot.walkSpeed = (ePlayer.stats and ePlayer.stats.walkSpeed) or Config.BASE_WALK_SPEED
+                        cSlot.invulnerable = false
+                        cSlot.protected = false
+                        cSlot.stunned = eStunned
+                        cSlot.slowed = eSlowed
+                        cSlot.threatScore = 0.0
+                        cSlot.crossLayer = true
+                        cSlot.hopKind = hopKind
+                        cSlot.hopPortalId = hopPortal and hopPortal.id or nil
+                        cSlot.isDropAmbush = isDropAmbush
+                        cSlot.tacticMul = tacticMul
+                        outBuf.bestTargetScore = targetScore
+                        outBuf.bestTarget = cSlot
+                      end
+                    end
                   end
                 end
               end
@@ -534,21 +790,56 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     end
   end
 
+  -- 若面临同层活跃威胁且处于全碎、残血劣势或遭遇无敌强敌，评估近处攀爬墙或跳落口跨层脱战门户
+  local pThreat = outBuf.primaryThreat
+  if pThreat and not pThreat.protected and not selfInvulnerable and not outBuf.protectedLocked then
+    if selfAliveBlades == 0 or outBuf.selfHpRatio <= 0.38 or pThreat.invulnerable then
+      local escKind, escPortal, enX, enZ, exX, exZ, enDist = SpatialTopology.find_nearest_escape_portal(
+        sx, sy, sz,
+        pThreat.x, pThreat.z,
+        tier.crossEscapeMaxDist or 16.0,
+        activeCounts, blacklist, now,
+        AiConfig.CLIMB_CONGESTION_THRESHOLD
+      )
+      if escKind ~= nil then
+        outBuf.escapeHopKind = escKind
+        outBuf.escapePortal = escPortal
+        outBuf.escapeEntryX = enX
+        outBuf.escapeEntryZ = enZ
+        outBuf.escapeExitX = exX
+        outBuf.escapeExitZ = exZ
+        outBuf.escapeEntryDist = enDist
+      end
+    end
+  end
+
   local iceGrid = worldView.iceGrid
   local selfHpRatio = outBuf.selfHpRatio
   if iceGrid then
-    local found = scan_ice_ring(outBuf, iceGrid, cx, cz, 1, sx, sy, sz, lod <= 1, selfPower, bot, selfHpRatio)
-    if not found and lod <= 1 then
-      scan_ice_ring(outBuf, iceGrid, cx, cz, 2, sx, sy, sz, false, selfPower, bot, selfHpRatio)
+    local found = scan_ice_ring(
+      outBuf, iceGrid, cx, cz, 1,
+      sx, sy, sz, selfPlat,
+      lod <= 1, selfPower, bot, selfHpRatio,
+      tier, arch, walkSpeed, activeCounts, blacklist, now, climbExtra
+    )
+    if (not found and lod <= 1) or (lod == 0 and (outBuf.bestIceScore or -1.0) < 0.045) then
+      scan_ice_ring(
+        outBuf, iceGrid, cx, cz, 2,
+        sx, sy, sz, selfPlat,
+        false, selfPower, bot, selfHpRatio,
+        tier, arch, walkSpeed, activeCounts, blacklist, now, climbExtra
+      )
     end
   end
 
   if lod <= 1 then
     local bestDrop = nil
-    local bestDropDist = 36.0
+    local bestDropDist = 54.0
     local bestDropScore = -1.0
     local bestDropVal = 1.0
-    local maxDropDistSq = 36.0 * 36.0
+    local bestDropHopKind = nil
+    local bestDropHopPortalId = nil
+    local crossLootMul = arch.crossLootMul or 1.0
 
     local dropGrid = worldView.dropGrid
     if dropGrid then
@@ -559,18 +850,41 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
           and (drop.expireAt == nil or (drop.expireAt - TIME_EPS) > now)
           and (drop.unlockAt == nil or (drop.unlockAt - now) <= 0.50)
         then
-          local dx = drop.x - sx
-          local dz = drop.z - sz
-          local d2 = dx * dx + dz * dz
-          if d2 < maxDropDistSq then
-            local dist = sqrt(d2)
-            local val = eval_reward_priority(bot, drop.rewardKind, drop.rewardId, selfHpRatio)
-            local score = val / (dist + 4.0)
-            if score > bestDropScore then
+          local score, effDist, val, hopKind, hopPortal = evaluate_drop_candidate(
+            drop, sx, sy, sz, selfPlat, bot, selfHpRatio,
+            tier, crossLootMul, walkSpeed, activeCounts, blacklist, now, climbExtra,
+            bestDropScore
+          )
+          if score then
+            bestDropScore = score
+            bestDropDist = effDist
+            bestDropVal = val
+            bestDrop = drop
+            bestDropHopKind = hopKind
+            bestDropHopPortalId = hopPortal and hopPortal.id or nil
+          end
+        end
+      end
+      if lod == 0 and bestDropScore < 0.12 then
+        local dropCount2 = SpatialGrid.query_ring_raw(dropGrid, cx, cz, 2, gridQueryBuf, true)
+        for i = 1, dropCount2 do
+          local drop = gridQueryBuf[i]
+          if drop
+            and (drop.expireAt == nil or (drop.expireAt - TIME_EPS) > now)
+            and (drop.unlockAt == nil or (drop.unlockAt - now) <= 0.50)
+          then
+            local score, effDist, val, hopKind, hopPortal = evaluate_drop_candidate(
+              drop, sx, sy, sz, selfPlat, bot, selfHpRatio,
+              tier, crossLootMul, walkSpeed, activeCounts, blacklist, now, climbExtra,
+              bestDropScore
+            )
+            if score then
               bestDropScore = score
-              bestDropDist = dist
+              bestDropDist = effDist
               bestDropVal = val
               bestDrop = drop
+              bestDropHopKind = hopKind
+              bestDropHopPortalId = hopPortal and hopPortal.id or nil
             end
           end
         end
@@ -583,19 +897,18 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
             and (drop.expireAt == nil or (drop.expireAt - TIME_EPS) > now)
             and (drop.unlockAt == nil or (drop.unlockAt - now) <= 0.50)
           then
-            local dx = drop.x - sx
-            local dz = drop.z - sz
-            local d2 = dx * dx + dz * dz
-            if d2 < maxDropDistSq then
-              local dist = sqrt(d2)
-              local val = eval_reward_priority(bot, drop.rewardKind, drop.rewardId, selfHpRatio)
-              local score = val / (dist + 4.0)
-              if score > bestDropScore then
-                bestDropScore = score
-                bestDropDist = dist
-                bestDropVal = val
-                bestDrop = drop
-              end
+            local score, effDist, val, hopKind, hopPortal = evaluate_drop_candidate(
+              drop, sx, sy, sz, selfPlat, bot, selfHpRatio,
+              tier, crossLootMul, walkSpeed, activeCounts, blacklist, now, climbExtra,
+              bestDropScore
+            )
+            if score then
+              bestDropScore = score
+              bestDropDist = effDist
+              bestDropVal = val
+              bestDrop = drop
+              bestDropHopKind = hopKind
+              bestDropHopPortalId = hopPortal and hopPortal.id or nil
             end
           end
         end
@@ -603,16 +916,21 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     end
 
     if bestDrop then
+      local bdy = bestDrop.y or 0.0
       outBuf.bestDrop = bestDrop
       outBuf.bestDropX = bestDrop.x
+      outBuf.bestDropY = bdy
       outBuf.bestDropZ = bestDrop.z
       outBuf.bestDropDist = bestDropDist
       outBuf.bestDropValue = bestDropVal
+      outBuf.bestDropHopKind = bestDropHopKind
+      outBuf.bestDropHopPortalId = bestDropHopPortalId
       if not selfInvulnerable then
         local threats = outBuf.threats
+        local maxH = Config.MAX_HEIGHT_DIFF
         for i = 1, outBuf.threatCount do
           local t = threats[i]
-          if not t.protected and (t.invulnerable or t.advRatio < 0.90) then
+          if not t.protected and (t.invulnerable or t.advRatio < 0.90) and abs((t.y or 0.0) - bdy) <= maxH then
             local odx = t.x - bestDrop.x
             local odz = t.z - bestDrop.z
             if odx * odx + odz * odz <= 64.0 then
@@ -627,21 +945,38 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
 
   local leaderInfo = worldView.leaderInfo
   if leaderInfo and leaderInfo.userId and leaderInfo.userId ~= botSnap.userId and leaderInfo.x ~= nil then
-    local ldx = leaderInfo.x - sx
-    local ldz = leaderInfo.z - sz
-    local lDist = sqrt(ldx * ldx + ldz * ldz)
+    local lx = leaderInfo.x
+    local ly = leaderInfo.y or 0.0
+    local lz = leaderInfo.z
+    local ldx = lx - sx
+    local ldz = lz - sz
+    local lHorizDist = sqrt(ldx * ldx + ldz * ldz)
     outBuf.leaderUid = leaderInfo.userId
-    outBuf.leaderX = leaderInfo.x
-    outBuf.leaderZ = leaderInfo.z
-    outBuf.leaderDist = lDist
+    outBuf.leaderX = lx
+    outBuf.leaderY = ly
+    outBuf.leaderZ = lz
+    outBuf.leaderDist = lHorizDist
+    outBuf.leaderCrossLayer = abs(ly - sy) > Config.MAX_HEIGHT_DIFF
     if leaderInfo.player
       and StateMatrix.is_alive(leaderInfo.player)
       and not StateMatrix.is_invulnerable(leaderInfo.player, now)
       and not StateMatrix.is_protected(leaderInfo.player, now)
     then
-      local lPower = evaluate_power(leaderInfo.player, false, tier, aiState and aiState.powerBiasSeed)
-      outBuf.leaderAdvRatio = selfPower / (lPower + 10.0)
-      outBuf.leaderValid = true
+      local effDist, hopKind, hopPortal = resolve_effective_path(
+        sx, sy, sz, selfPlat,
+        lx, ly, lz, lHorizDist,
+        walkSpeed, activeCounts, blacklist, now, climbExtra
+      )
+      if effDist ~= nil then
+        local lPower = evaluate_power(leaderInfo.player, false, tier, aiState and aiState.powerBiasSeed)
+        outBuf.leaderDist = effDist
+        outBuf.leaderAdvRatio = selfPower / (lPower + 10.0)
+        outBuf.leaderLayerMul = (ly >= 6.0) and (tier.throneValueMul or 1.0)
+          or ((ly >= 3.1) and (tier.highLayerValueMul or 1.0) or 1.0)
+        outBuf.leaderHopKind = hopKind
+        outBuf.leaderHopPortalId = hopPortal and hopPortal.id or nil
+        outBuf.leaderValid = true
+      end
     end
   end
 
