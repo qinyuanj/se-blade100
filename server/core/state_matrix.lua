@@ -308,7 +308,7 @@ function StateMatrix.effective_walk_speed(player, now)
     return 0.0
   end
   local isSlowed = StateMatrix.is_slowed(player, now)
-  return Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName).walkSpeed
+  return Stats.compute_walk_speed(player.permStats, player.runStats, isSlowed)
 end
 
 function StateMatrix.can_use_held_item(player, now)

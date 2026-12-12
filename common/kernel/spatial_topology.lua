@@ -320,6 +320,329 @@ for i = 1, CLIMB_PORTAL_COUNT do
   end
 end
 
+-- 16 处无护栏单向跳落口门户（中央主区四边 8 处 + 四卫星区各 2 处，L1 -> L0 单向，经 L0 碰撞盒与 0.9m 红名净空校验）
+SpatialTopology.DROP_PORTALS = {
+  {
+    id = "drop_c_n1",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l0",
+    normalX = 0.0, normalZ = -1.0,
+    widthAxis = "x", edgeCoord = -26.0, minLateral = -18.0, maxLateral = -10.0,
+    entryX = -14.0, entryY = 3.6, entryZ = -24.8,
+    landingX = -14.0, landingY = 0.0, landingZ = -28.0,
+  },
+  {
+    id = "drop_c_n2",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l0",
+    normalX = 0.0, normalZ = -1.0,
+    widthAxis = "x", edgeCoord = -26.0, minLateral = 10.0, maxLateral = 18.0,
+    entryX = 14.0, entryY = 3.6, entryZ = -24.8,
+    landingX = 14.0, landingY = 0.0, landingZ = -28.0,
+  },
+  {
+    id = "drop_c_s1",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l0",
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", edgeCoord = 26.0, minLateral = -18.0, maxLateral = -10.0,
+    entryX = -14.0, entryY = 3.6, entryZ = 24.8,
+    landingX = -14.0, landingY = 0.0, landingZ = 28.0,
+  },
+  {
+    id = "drop_c_s2",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l0",
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", edgeCoord = 26.0, minLateral = 10.0, maxLateral = 18.0,
+    entryX = 14.0, entryY = 3.6, entryZ = 24.8,
+    landingX = 14.0, landingY = 0.0, landingZ = 28.0,
+  },
+  {
+    id = "drop_c_w1",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l0",
+    normalX = -1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -26.0, minLateral = -18.0, maxLateral = -10.0,
+    entryX = -24.8, entryY = 3.6, entryZ = -14.0,
+    landingX = -28.0, landingY = 0.0, landingZ = -14.0,
+  },
+  {
+    id = "drop_c_w2",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l0",
+    normalX = -1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -26.0, minLateral = 10.0, maxLateral = 18.0,
+    entryX = -24.8, entryY = 3.6, entryZ = 14.0,
+    landingX = -28.0, landingY = 0.0, landingZ = 14.0,
+  },
+  {
+    id = "drop_c_e1",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l0",
+    normalX = 1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = 26.0, minLateral = -18.0, maxLateral = -10.0,
+    entryX = 24.8, entryY = 3.6, entryZ = -14.0,
+    landingX = 28.0, landingY = 0.0, landingZ = -14.0,
+  },
+  {
+    id = "drop_c_e2",
+    fromPlatformId = "plat_main_l1", toPlatformId = "plat_l0",
+    normalX = 1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = 26.0, minLateral = 10.0, maxLateral = 18.0,
+    entryX = 24.8, entryY = 3.6, entryZ = 14.0,
+    landingX = 28.0, landingY = 0.0, landingZ = 14.0,
+  },
+  {
+    id = "drop_ne_n",
+    fromPlatformId = "plat_ne_l1", toPlatformId = "plat_l0",
+    normalX = 0.0, normalZ = -1.0,
+    widthAxis = "x", edgeCoord = -65.0, minLateral = 50.0, maxLateral = 58.0,
+    entryX = 54.0, entryY = 3.6, entryZ = -63.8,
+    landingX = 54.0, landingY = 0.0, landingZ = -67.0,
+  },
+  {
+    id = "drop_ne_s",
+    fromPlatformId = "plat_ne_l1", toPlatformId = "plat_l0",
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", edgeCoord = -43.0, minLateral = 43.5, maxLateral = 51.0,
+    entryX = 46.0, entryY = 3.6, entryZ = -44.2,
+    landingX = 46.0, landingY = 0.0, landingZ = -41.0,
+  },
+  {
+    id = "drop_nw_s",
+    fromPlatformId = "plat_nw_l1", toPlatformId = "plat_l0",
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", edgeCoord = -40.0, minLateral = -58.0, maxLateral = -50.0,
+    entryX = -54.0, entryY = 3.6, entryZ = -41.2,
+    landingX = -54.0, landingY = 0.0, landingZ = -38.0,
+  },
+  {
+    id = "drop_nw_w",
+    fromPlatformId = "plat_nw_l1", toPlatformId = "plat_l0",
+    normalX = -1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -68.0, minLateral = -58.0, maxLateral = -50.0,
+    entryX = -66.8, entryY = 3.6, entryZ = -54.0,
+    landingX = -70.0, landingY = 0.0, landingZ = -54.0,
+  },
+  {
+    id = "drop_se_s",
+    fromPlatformId = "plat_se_l1", toPlatformId = "plat_l0",
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", edgeCoord = 65.5, minLateral = 47.0, maxLateral = 53.0,
+    entryX = 50.0, entryY = 3.6, entryZ = 64.3,
+    landingX = 50.0, landingY = 0.0, landingZ = 67.5,
+  },
+  {
+    id = "drop_se_w",
+    fromPlatformId = "plat_se_l1", toPlatformId = "plat_l0",
+    normalX = -1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = 57.5, minLateral = 49.5, maxLateral = 57.5,
+    entryX = 58.7, entryY = 3.6, entryZ = 53.5,
+    landingX = 55.0, landingY = 0.0, landingZ = 53.5,
+  },
+  {
+    id = "drop_sw_s",
+    fromPlatformId = "plat_sw_south", toPlatformId = "plat_l0",
+    normalX = 0.0, normalZ = 1.0,
+    widthAxis = "x", edgeCoord = 70.0, minLateral = -57.0, maxLateral = -51.0,
+    entryX = -54.0, entryY = 3.6, entryZ = 68.8,
+    landingX = -54.0, landingY = 0.0, landingZ = 72.0,
+  },
+  {
+    id = "drop_sw_w",
+    fromPlatformId = "plat_sw_nw", toPlatformId = "plat_l0",
+    normalX = -1.0, normalZ = 0.0,
+    widthAxis = "z", edgeCoord = -67.0, minLateral = 41.0, maxLateral = 47.0,
+    entryX = -65.8, entryY = 3.6, entryZ = 44.0,
+    landingX = -69.0, landingY = 0.0, landingZ = 44.0,
+  },
+}
+
+local DROP_PORTALS = SpatialTopology.DROP_PORTALS
+local DROP_PORTAL_COUNT = #DROP_PORTALS
+SpatialTopology.DROP_PORTAL_COUNT = DROP_PORTAL_COUNT
+for i = 1, DROP_PORTAL_COUNT do
+  DROP_PORTALS[i].slotIndex = i
+end
+
+-- 二层西跳板无传送符保底下撤口（西缘 X=-22.0 正下方为 L1_Deck_West [-26,-18]x[-18,18]，不计入 16 处 L1->L0 标准跳落口）
+local L2_WEST_PAD_EXIT_DROP = {
+  id = "drop_l2_west_to_l1",
+  fromPlatformId = "plat_l2_west_pad", toPlatformId = "plat_main_l1",
+  normalX = -1.0, normalZ = 0.0,
+  widthAxis = "z", edgeCoord = -22.0, minLateral = -3.0, maxLateral = 3.0,
+  entryX = -21.0, entryY = 7.2, entryZ = 0.0,
+  landingX = -23.5, landingY = 3.6, landingZ = 0.0,
+}
+
+-- 全图 19 段 0.8m 物理护栏（中央主区外缘 16 段 + NE 北缘 2 段 + SE 东缘 1 段）
+SpatialTopology.GUARDRAIL_SEGMENTS = {
+  -- 中央主区北缘 Z = -26.0
+  { layer = 1, axis = "x", coord = -26.0, min = -26.0, max = -18.0, inNx = 0.0, inNz = 1.0 },
+  { layer = 1, axis = "x", coord = -26.0, min = -10.0, max = -3.0, inNx = 0.0, inNz = 1.0 },
+  { layer = 1, axis = "x", coord = -26.0, min = 3.0, max = 10.0, inNx = 0.0, inNz = 1.0 },
+  { layer = 1, axis = "x", coord = -26.0, min = 18.0, max = 26.0, inNx = 0.0, inNz = 1.0 },
+  -- 中央主区南缘 Z = 26.0
+  { layer = 1, axis = "x", coord = 26.0, min = -26.0, max = -18.0, inNx = 0.0, inNz = -1.0 },
+  { layer = 1, axis = "x", coord = 26.0, min = -10.0, max = -3.0, inNx = 0.0, inNz = -1.0 },
+  { layer = 1, axis = "x", coord = 26.0, min = 3.0, max = 10.0, inNx = 0.0, inNz = -1.0 },
+  { layer = 1, axis = "x", coord = 26.0, min = 18.0, max = 26.0, inNx = 0.0, inNz = -1.0 },
+  -- 中央主区西缘 X = -26.0
+  { layer = 1, axis = "z", coord = -26.0, min = -26.0, max = -18.0, inNx = 1.0, inNz = 0.0 },
+  { layer = 1, axis = "z", coord = -26.0, min = -10.0, max = -4.0, inNx = 1.0, inNz = 0.0 },
+  { layer = 1, axis = "z", coord = -26.0, min = 4.0, max = 10.0, inNx = 1.0, inNz = 0.0 },
+  { layer = 1, axis = "z", coord = -26.0, min = 18.0, max = 26.0, inNx = 1.0, inNz = 0.0 },
+  -- 中央主区东缘 X = 26.0
+  { layer = 1, axis = "z", coord = 26.0, min = -26.0, max = -18.0, inNx = -1.0, inNz = 0.0 },
+  { layer = 1, axis = "z", coord = 26.0, min = -10.0, max = -4.0, inNx = -1.0, inNz = 0.0 },
+  { layer = 1, axis = "z", coord = 26.0, min = 4.0, max = 10.0, inNx = -1.0, inNz = 0.0 },
+  { layer = 1, axis = "z", coord = 26.0, min = 18.0, max = 26.0, inNx = -1.0, inNz = 0.0 },
+  -- NE 北缘 Z = -65.0
+  { layer = 1, axis = "x", coord = -65.0, min = 41.0, max = 50.0, inNx = 0.0, inNz = 1.0 },
+  { layer = 1, axis = "x", coord = -65.0, min = 58.0, max = 67.0, inNx = 0.0, inNz = 1.0 },
+  -- SE 东缘 X = 65.5
+  { layer = 1, axis = "z", coord = 65.5, min = 45.0, max = 57.0, inNx = -1.0, inNz = 0.0 },
+}
+
+local function subtract_interval(intervals, cutMin, cutMax)
+  local cMin = cutMin - 1e-4
+  local cMax = cutMax + 1e-4
+  if cMax <= cMin then
+    return intervals
+  end
+  local nextList = {}
+  for i = 1, #intervals do
+    local seg = intervals[i]
+    local a, b = seg[1], seg[2]
+    if cMax <= a or cMin >= b then
+      nextList[#nextList + 1] = seg
+    else
+      if cMin > a + 1e-3 then
+        nextList[#nextList + 1] = { a, cMin }
+      end
+      if cMax < b - 1e-3 then
+        nextList[#nextList + 1] = { cMax, b }
+      end
+    end
+  end
+  return nextList
+end
+
+-- 离线预编译按 platformId 分组的高台无护栏外缘轴对齐线段表（供热路径零分配查询）
+local UNGUARDED_EDGES_BY_PLATFORM = {}
+do
+  local rails = SpatialTopology.GUARDRAIL_SEGMENTS
+  local function build_layer_unguarded_edges(rects, layerIdx, floorY)
+    for i = 1, #rects do
+      local r = rects[i]
+      local rawEdges = {
+        { axis = "x", coord = r.minZ, min = r.minX, max = r.maxX, inNx = 0.0, inNz = 1.0 },
+        { axis = "x", coord = r.maxZ, min = r.minX, max = r.maxX, inNx = 0.0, inNz = -1.0 },
+        { axis = "z", coord = r.minX, min = r.minZ, max = r.maxZ, inNx = 1.0, inNz = 0.0 },
+        { axis = "z", coord = r.maxX, min = r.minZ, max = r.maxZ, inNx = -1.0, inNz = 0.0 },
+      }
+      for e = 1, 4 do
+        local ed = rawEdges[e]
+        local spans = { { ed.min, ed.max } }
+
+        -- 1. 扣除同层紧邻承重矩形的内部无缝拼接边
+        for j = 1, #rects do
+          if j ~= i then
+            local r2 = rects[j]
+            if ed.axis == "x" then
+              local probeZ = ed.coord - ed.inNz * 0.05
+              if probeZ >= (r2.minZ - 1e-4) and probeZ <= (r2.maxZ + 1e-4) then
+                spans = subtract_interval(spans, r2.minX, r2.maxX)
+              end
+            else
+              local probeX = ed.coord - ed.inNx * 0.05
+              if probeX >= (r2.minX - 1e-4) and probeX <= (r2.maxX + 1e-4) then
+                spans = subtract_interval(spans, r2.minZ, r2.maxZ)
+              end
+            end
+          end
+        end
+
+        -- 2. 扣除 19 段 0.8m 物理护栏保护段
+        for g = 1, #rails do
+          local rl = rails[g]
+          if rl.layer == layerIdx and rl.axis == ed.axis
+            and abs(rl.coord - ed.coord) < 0.05
+            and rl.inNx == ed.inNx and rl.inNz == ed.inNz
+          then
+            spans = subtract_interval(spans, rl.min, rl.max)
+          end
+        end
+
+        -- 3. 扣除 7 处宽坡平齐交接口（含 L2 斜桥高端与 L1 天井斜桥低端）
+        for rp = 1, RAMP_PORTAL_COUNT do
+          local ramp = RAMP_PORTALS[rp]
+          local rampAxis = (ramp.axis == "x") and "z" or "x"
+          if rampAxis == ed.axis then
+            local rMin = (ed.axis == "x") and ramp.minX or ramp.minZ
+            local rMax = (ed.axis == "x") and ramp.maxX or ramp.maxZ
+            if abs(ramp.highY - floorY) < 0.1 and abs(ramp.highCoord - ed.coord) < 0.05 then
+              spans = subtract_interval(spans, rMin, rMax)
+            elseif abs(ramp.lowY - floorY) < 0.1 and abs(ramp.lowCoord - ed.coord) < 0.05 then
+              spans = subtract_interval(spans, rMin, rMax)
+            end
+          end
+        end
+
+        if #spans > 0 then
+          local list = UNGUARDED_EDGES_BY_PLATFORM[r.platformId]
+          if not list then
+            list = {}
+            UNGUARDED_EDGES_BY_PLATFORM[r.platformId] = list
+          end
+          for s = 1, #spans do
+            local sp = spans[s]
+            local sMin, sMax = sp[1], sp[2]
+            -- 判断线段两端点之外侧延伸处是否仍为悬空虚空（如十字桥内凹角、天井凹角），抑或紧邻宽坡交接口
+            local function is_void_corner_endpoint(latProbe)
+              local pxOut, pzOut
+              if ed.axis == "x" then
+                pxOut = latProbe
+                pzOut = ed.coord - ed.inNz * 0.15
+              else
+                pxOut = ed.coord - ed.inNx * 0.15
+                pzOut = latProbe
+              end
+              for rp = 1, RAMP_PORTAL_COUNT do
+                local ramp = RAMP_PORTALS[rp]
+                if pxOut >= (ramp.minX - 0.1) and pxOut <= (ramp.maxX + 0.1)
+                  and pzOut >= (ramp.minZ - 0.1) and pzOut <= (ramp.maxZ + 0.1)
+                  and (abs(ramp.highY - floorY) < 0.2 or abs(ramp.lowY - floorY) < 0.2)
+                then
+                  return false
+                end
+              end
+              for g = 1, #rails do
+                local rl = rails[g]
+                if rl.layer == layerIdx and rl.axis == ed.axis
+                  and abs(rl.coord - ed.coord) < 0.08
+                  and latProbe >= (rl.min - 0.05) and latProbe <= (rl.max + 0.05)
+                then
+                  return false
+                end
+              end
+              return true
+            end
+
+            list[#list + 1] = {
+              axis = ed.axis,
+              coord = ed.coord,
+              min = sMin,
+              max = sMax,
+              inNx = ed.inNx,
+              inNz = ed.inNz,
+              openMin = is_void_corner_endpoint(sMin - 0.12),
+              openMax = is_void_corner_endpoint(sMax + 0.12),
+            }
+          end
+        end
+      end
+    end
+  end
+
+  build_layer_unguarded_edges(SpatialTopology.FLOOR_SUPPORTS.L1, 1, SpatialTopology.L1_Y)
+  build_layer_unguarded_edges(SpatialTopology.FLOOR_SUPPORTS.L2, 2, SpatialTopology.L2_Y)
+end
+
 -- ============================================================
 -- 3. 静态实体障碍 3D AABB 列表（11 座：1 主核心 + 4 卫星区实体墙基/粗柱）
 -- ============================================================
@@ -1132,6 +1455,244 @@ local function estimate_platform_dist(platId, x1, z1, x2, z2)
   return sqrt(dx * dx + dz * dz)
 end
 
+local INV_CLIMB_SPEED = 1.0 / 4.5
+local CLIMB_TRANSITION_FIXED_SEC = 1.15
+local DROP_GRAVITY_FIXED_SEC = 0.55
+local DROP_COMMIT_SPAN_M = 1.6
+
+---零分配查询高台点 (x, y, z) 距最近无护栏外缘（含跳落口缺口、天井内缘、无护栏高台悬崖，已扣除 19 段护栏与 7 处宽坡交接口）的距离与合成向台内法线。
+---位于 L0 地面、宽坡斜面或超出 maxDist 时返回 nil。
+function SpatialTopology.query_unguarded_edge(x, y, z, maxDist, platformIdHint)
+  local yy = y or 0.0
+  if yy < L1_SUPPORT_MIN_Y then
+    return nil, nil, nil
+  end
+  -- 踩在宽坡斜面上（非高台水平顶面）时由宽坡中轴导向接管，不触发高台台缘悬崖回推
+  local ry, ramp = SpatialTopology.sample_ramp_y(x, yy, z, 0.42)
+  if ry ~= nil and ramp ~= nil and yy < (ramp.highY - 0.08) then
+    return nil, nil, nil
+  end
+
+  local limit = (maxDist and maxDist > 0.0) and maxDist or 2.2
+  local platId = platformIdHint or SpatialTopology.resolve_platform_id(x, yy, z)
+  if platId == "plat_l0" then
+    return nil, nil, nil
+  end
+  local edges = UNGUARDED_EDGES_BY_PLATFORM[platId]
+  if not edges then
+    return nil, nil, nil
+  end
+
+  local minDist = limit + 1.0
+  local sumNx = 0.0
+  local sumNz = 0.0
+  local hitCount = 0
+
+  for i = 1, #edges do
+    local ed = edges[i]
+    local lat, perp
+    if ed.axis == "x" then
+      lat = x
+      perp = (z - ed.coord) * ed.inNz
+    else
+      lat = z
+      perp = (x - ed.coord) * ed.inNx
+    end
+
+    if perp >= -0.30 and perp <= limit then
+      if lat >= ed.min and lat <= ed.max then
+        local d = (perp > 0.0) and perp or 0.0
+        if d < minDist then
+          minDist = d
+        end
+        local w = (limit - d + 0.05)
+        sumNx = sumNx + ed.inNx * w
+        sumNz = sumNz + ed.inNz * w
+        hitCount = hitCount + 1
+      else
+        local isMinSide = (lat < ed.min)
+        local dl = isMinSide and (ed.min - lat) or (lat - ed.max)
+        local isOpenCorner = isMinSide and ed.openMin or ed.openMax
+        if isOpenCorner and dl <= limit then
+          local effPerp = (perp > 0.0) and perp or 0.0
+          local d = sqrt(effPerp * effPerp + dl * dl)
+          if d <= limit and d > 1e-5 then
+            if d < minDist then
+              minDist = d
+            end
+            local endCoord = isMinSide and ed.min or ed.max
+            local rdx, rdz
+            if ed.axis == "x" then
+              rdx = (x - endCoord) / d
+              rdz = (z - ed.coord) / d
+            else
+              rdx = (x - ed.coord) / d
+              rdz = (z - endCoord) / d
+            end
+            local w = (limit - d + 0.05)
+            sumNx = sumNx + rdx * w
+            sumNz = sumNz + rdz * w
+            hitCount = hitCount + 1
+          end
+        end
+      end
+    end
+  end
+
+  if hitCount == 0 then
+    return nil, nil, nil
+  end
+  local lenSq = sumNx * sumNx + sumNz * sumNz
+  if lenSq <= 1e-10 then
+    return nil, nil, nil
+  end
+  local invLen = 1.0 / sqrt(lenSq)
+  return minDist, sumNx * invLen, sumNz * invLen
+end
+
+---零分配查询全碎/残血逃生可用的近处跨层脱战门户（地面择近攀爬墙上台，高台择近跳落口或二层下撤坡快速脱战）。
+---自动惩罚位于同层威胁追击正前方的门户，避免迎头撞向强敌。
+function SpatialTopology.find_nearest_escape_portal(
+  sx,
+  sy,
+  sz,
+  threatX,
+  threatZ,
+  maxEntryDist,
+  activeClimbersBySlot,
+  blacklistUntilBySlot,
+  now,
+  congestionThreshold
+)
+  local maxD = maxEntryDist or 16.0
+  local nowTime = now or 0.0
+  local congThresh = congestionThreshold or 2
+  local fromPlat = SpatialTopology.resolve_platform_id(sx, sy, sz)
+
+  local tdx = (threatX or sx) - sx
+  local tdz = (threatZ or sz) - sz
+  local tLen = sqrt(tdx * tdx + tdz * tdz)
+  local tnx, tnz = 0.0, 0.0
+  if tLen > 1e-4 then
+    tnx = tdx / tLen
+    tnz = tdz / tLen
+  end
+
+  local bestKind = nil
+  local bestPortal = nil
+  local bestEnX, bestEnZ = 0.0, 0.0
+  local bestExX, bestExZ = 0.0, 0.0
+  local bestRealDist = 0.0
+  local bestScoreDist = 1e18
+
+  if fromPlat == "plat_l0" then
+    for i = 1, CLIMB_PORTAL_COUNT do
+      local climb = CLIMB_PORTALS[i]
+      if climb.fromPlatformId == "plat_l0" then
+        local slot = climb.slotIndex
+        local blockedUntil = blacklistUntilBySlot and blacklistUntilBySlot[slot] or 0.0
+        local activeCount = activeClimbersBySlot and (activeClimbersBySlot[slot] or 0) or 0
+        if blockedUntil <= nowTime and activeCount < congThresh then
+          local dx = climb.entryX - sx
+          local dz = climb.entryZ - sz
+          local dist = sqrt(dx * dx + dz * dz)
+          if dist <= maxD then
+            local towardThreat = 0.0
+            if dist > 0.25 and tLen > 1e-4 then
+              towardThreat = (dx / dist) * tnx + (dz / dist) * tnz
+            end
+            -- 若攀爬墙入口正处在强敌身前阻截扇区（dot > 0.55 且强敌比墙更近或相当），跳过该墙
+            if not (towardThreat > 0.55 and tLen <= dist + 2.5) then
+              local scoreDist = dist + (towardThreat > 0.0 and towardThreat * 6.0 or 0.0)
+              if scoreDist < bestScoreDist then
+                bestScoreDist = scoreDist
+                bestRealDist = dist
+                bestKind = "climb"
+                bestPortal = climb
+                bestEnX, bestEnZ = climb.entryX, climb.entryZ
+                bestExX, bestExZ = climb.topAnchorX, climb.topAnchorZ
+              end
+            end
+          end
+        end
+      end
+    end
+  else
+    for i = 1, DROP_PORTAL_COUNT do
+      local dp = DROP_PORTALS[i]
+      if dp.fromPlatformId == fromPlat then
+        local dist = estimate_platform_dist(fromPlat, sx, sz, dp.entryX, dp.entryZ)
+        if dist <= maxD then
+          local dx = dp.entryX - sx
+          local dz = dp.entryZ - sz
+          local rawD = sqrt(dx * dx + dz * dz)
+          local towardThreat = 0.0
+          if rawD > 0.25 and tLen > 1e-4 then
+            towardThreat = (dx / rawD) * tnx + (dz / rawD) * tnz
+          end
+          if not (towardThreat > 0.60 and tLen <= rawD + 2.0) then
+            local scoreDist = dist + (towardThreat > 0.0 and towardThreat * 5.0 or 0.0)
+            if scoreDist < bestScoreDist then
+              bestScoreDist = scoreDist
+              bestRealDist = dist
+              bestKind = "drop"
+              bestPortal = dp
+              bestEnX, bestEnZ = dp.entryX, dp.entryZ
+              bestExX, bestExZ = dp.landingX, dp.landingZ
+            end
+          end
+        end
+      end
+    end
+
+    if bestKind == nil and fromPlat == "plat_l2_throne" then
+      for i = 1, RAMP_PORTAL_COUNT do
+        local ramp = RAMP_PORTALS[i]
+        if ramp.highPlatformId == "plat_l2_throne" then
+          local dist = estimate_platform_dist(fromPlat, sx, sz, ramp.highAnchorX, ramp.highAnchorZ)
+          if dist <= maxD then
+            bestKind = "ramp"
+            bestPortal = ramp
+            bestEnX, bestEnZ = ramp.highAnchorX, ramp.highAnchorZ
+            bestExX, bestExZ = ramp.lowAnchorX, ramp.lowAnchorZ
+            bestRealDist = dist
+            break
+          end
+        end
+      end
+    elseif bestKind == nil and fromPlat == "plat_l2_west_pad" then
+      local dp = L2_WEST_PAD_EXIT_DROP
+      local dist = estimate_platform_dist(fromPlat, sx, sz, dp.entryX, dp.entryZ)
+      if dist <= maxD then
+        bestKind = "drop"
+        bestPortal = dp
+        bestEnX, bestEnZ = dp.entryX, dp.entryZ
+        bestExX, bestExZ = dp.landingX, dp.landingZ
+        bestRealDist = dist
+      end
+    end
+  end
+
+  if bestKind == nil then
+    return nil, nil, nil, nil, nil, nil, nil
+  end
+  return bestKind, bestPortal, bestEnX, bestEnZ, bestExX, bestExZ, bestRealDist
+end
+
+local function compute_climb_portal_cost(climb, invSpeed, activeClimbersBySlot, congThresh, congPenalty, climbExtraSec)
+  local climbHeight = (climb.topY or 3.6) - (climb.baseY or 0.0)
+  local pCost = climbHeight * INV_CLIMB_SPEED
+    + (climb.stepDepth or 3.0) * invSpeed
+    + CLIMB_TRANSITION_FIXED_SEC
+    + (climbExtraSec or 0.0)
+  local slot = climb.slotIndex
+  local activeCount = activeClimbersBySlot and (activeClimbersBySlot[slot] or 0) or 0
+  if activeCount >= congThresh then
+    pCost = pCost + congPenalty * (activeCount - congThresh + 1)
+  end
+  return pCost
+end
+
 local function find_best_single_hop(
   fromPlat,
   toPlat,
@@ -1145,7 +1706,8 @@ local function find_best_single_hop(
   nowTime,
   invSpeed,
   congThresh,
-  congPenalty
+  congPenalty,
+  climbExtraSec
 )
   local bestKind = nil
   local bestPortal = nil
@@ -1153,22 +1715,22 @@ local function find_best_single_hop(
   local bestExitX, bestExitZ = 0.0, 0.0
   local bestCost = 1e18
 
+  -- 1. 双向宽坡：纯行进路程 / 当前实时移速
   for i = 1, RAMP_PORTAL_COUNT do
     local ramp = RAMP_PORTALS[i]
     local matched = false
-    local enX, enZ, exX, exZ, pCost
+    local enX, enZ, exX, exZ
     if ramp.lowPlatformId == fromPlat and ramp.highPlatformId == toPlat then
       matched = true
       enX, enZ = ramp.lowAnchorX, ramp.lowAnchorZ
       exX, exZ = ramp.highAnchorX, ramp.highAnchorZ
-      pCost = ramp.spanDist * invSpeed + 0.3
     elseif ramp.highPlatformId == fromPlat and ramp.lowPlatformId == toPlat then
       matched = true
       enX, enZ = ramp.highAnchorX, ramp.highAnchorZ
       exX, exZ = ramp.lowAnchorX, ramp.lowAnchorZ
-      pCost = ramp.spanDist * invSpeed + 0.2
     end
     if matched then
+      local pCost = ramp.spanDist * invSpeed
       local c = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + pCost
       if includeTailDist then
         c = c + estimate_platform_dist(toPlat, exX, exZ, tx, tz) * invSpeed
@@ -1183,17 +1745,16 @@ local function find_best_single_hop(
     end
   end
 
+  -- 2. 单向上行攀爬墙（严禁反向倒爬）：赴墙距离 / 移速 + 爬升高度 / 4.5 + 踏台过渡 + 拥堵惩罚
   for i = 1, CLIMB_PORTAL_COUNT do
     local climb = CLIMB_PORTALS[i]
     if climb.fromPlatformId == fromPlat and climb.toPlatformId == toPlat then
       local slot = climb.slotIndex
       local blockedUntil = blacklistUntilBySlot and blacklistUntilBySlot[slot] or 0.0
       if blockedUntil <= nowTime then
-        local pCost = 2.4
-        local activeCount = activeClimbersBySlot and (activeClimbersBySlot[slot] or 0) or 0
-        if activeCount >= congThresh then
-          pCost = pCost + congPenalty * (activeCount - congThresh + 1)
-        end
+        local pCost = compute_climb_portal_cost(
+          climb, invSpeed, activeClimbersBySlot, congThresh, congPenalty, climbExtraSec
+        )
         local enX, enZ = climb.entryX, climb.entryZ
         local exX, exZ = climb.topAnchorX, climb.topAnchorZ
         local c = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + pCost
@@ -1211,13 +1772,52 @@ local function find_best_single_hop(
     end
   end
 
+  -- 3. 单向下行跳落口（16 处 L1 -> L0 标准跳落口 + 二层西跳板保底下撤口）
+  local dropFixedCost = DROP_COMMIT_SPAN_M * invSpeed + DROP_GRAVITY_FIXED_SEC
+  for i = 1, DROP_PORTAL_COUNT do
+    local dp = DROP_PORTALS[i]
+    if dp.fromPlatformId == fromPlat and dp.toPlatformId == toPlat then
+      local enX, enZ = dp.entryX, dp.entryZ
+      local exX, exZ = dp.landingX, dp.landingZ
+      local c = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + dropFixedCost
+      if includeTailDist then
+        c = c + estimate_platform_dist(toPlat, exX, exZ, tx, tz) * invSpeed
+      end
+      if c < bestCost then
+        bestCost = c
+        bestKind = "drop"
+        bestPortal = dp
+        bestEntryX, bestEntryZ = enX, enZ
+        bestExitX, bestExitZ = exX, exZ
+      end
+    end
+  end
+
+  if L2_WEST_PAD_EXIT_DROP.fromPlatformId == fromPlat and L2_WEST_PAD_EXIT_DROP.toPlatformId == toPlat then
+    local dp = L2_WEST_PAD_EXIT_DROP
+    local enX, enZ = dp.entryX, dp.entryZ
+    local exX, exZ = dp.landingX, dp.landingZ
+    local c = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + dropFixedCost
+    if includeTailDist then
+      c = c + estimate_platform_dist(toPlat, exX, exZ, tx, tz) * invSpeed
+    end
+    if c < bestCost then
+      bestCost = c
+      bestKind = "drop"
+      bestPortal = dp
+      bestEntryX, bestEntryZ = enX, enZ
+      bestExitX, bestExitZ = exX, exZ
+    end
+  end
+
   return bestKind, bestPortal, bestEntryX, bestEntryZ, bestExitX, bestExitZ, bestCost
 end
 
 local HUB_PLATFORMS = { "plat_main_l1", "plat_l0" }
 
----零分配跨层下一跳查询：结合 10 组两段式攀爬墙与 7 处宽坡门户，综合行进路程、同墙活跃在爬拥堵惩罚与个体局部黑名单，
----返回最优下一跳：portalKind ("same" | "climb" | "ramp" | nil), portal, entryX, entryZ, exitX, exitZ, totalCostSec。
+---零分配跨层下一跳查询：结合 10 组两段式攀爬墙（仅上行）、7 处双向宽坡与 16 处单向跳落口（仅下行），
+---综合实时有效移速、垂直爬升速度 (4.5 m/s)、同墙活跃在爬拥堵惩罚、个体局部黑名单与难度攀爬倾向修正，
+---返回最优下一跳：portalKind ("same" | "climb" | "ramp" | "drop" | nil), portal, entryX, entryZ, exitX, exitZ, totalCostSec。
 function SpatialTopology.query_cross_layer_next_hop(
   sx,
   sy,
@@ -1230,13 +1830,15 @@ function SpatialTopology.query_cross_layer_next_hop(
   now,
   walkSpeed,
   congestionThreshold,
-  congestionPenaltySec
+  congestionPenaltySec,
+  climbExtraCostSec
 )
   local speed = (walkSpeed and walkSpeed > 0.5) and walkSpeed or 6.0
   local invSpeed = 1.0 / speed
   local nowTime = now or 0.0
   local congThresh = congestionThreshold or 2
   local congPenalty = congestionPenaltySec or 18.0
+  local climbExtra = climbExtraCostSec or 0.0
 
   local fromPlat = SpatialTopology.resolve_platform_id(sx, sy, sz)
   local toPlat = SpatialTopology.resolve_platform_id(tx, ty, tz)
@@ -1259,33 +1861,33 @@ function SpatialTopology.query_cross_layer_next_hop(
     nowTime,
     invSpeed,
     congThresh,
-    congPenalty
+    congPenalty,
+    climbExtra
   )
 
-  -- 2. 尝试经枢纽平台（plat_main_l1 / plat_l0）的 2 跳组合路径
+  -- 2. 尝试经枢纽平台（plat_main_l1 / plat_l0）的 2 跳组合路径（含 L2 -> L1 -> L0 下行及卫星区跨区换乘）
+  local dropFixedCost = DROP_COMMIT_SPAN_M * invSpeed + DROP_GRAVITY_FIXED_SEC
   for h = 1, #HUB_PLATFORMS do
     local midPlat = HUB_PLATFORMS[h]
     if midPlat ~= fromPlat and midPlat ~= toPlat then
-      -- 枚举所有合法第 1 跳 fromPlat -> midPlat，拼接最优第 2 跳 midPlat -> toPlat
       for i = 1, RAMP_PORTAL_COUNT do
         local ramp = RAMP_PORTALS[i]
         local matched = false
-        local enX, enZ, exX, exZ, pCost
+        local enX, enZ, exX, exZ
         if ramp.lowPlatformId == fromPlat and ramp.highPlatformId == midPlat then
           matched = true
           enX, enZ = ramp.lowAnchorX, ramp.lowAnchorZ
           exX, exZ = ramp.highAnchorX, ramp.highAnchorZ
-          pCost = ramp.spanDist * invSpeed + 0.3
         elseif ramp.highPlatformId == fromPlat and ramp.lowPlatformId == midPlat then
           matched = true
           enX, enZ = ramp.highAnchorX, ramp.highAnchorZ
           exX, exZ = ramp.lowAnchorX, ramp.lowAnchorZ
-          pCost = ramp.spanDist * invSpeed + 0.2
         end
         if matched then
+          local pCost = ramp.spanDist * invSpeed
           local k2, _, _, _, _, _, remCost = find_best_single_hop(
             midPlat, toPlat, exX, exZ, tx, tz, true,
-            activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty
+            activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
           )
           if k2 ~= nil then
             local total = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + pCost + remCost
@@ -1306,16 +1908,14 @@ function SpatialTopology.query_cross_layer_next_hop(
           local slot = climb.slotIndex
           local blockedUntil = blacklistUntilBySlot and blacklistUntilBySlot[slot] or 0.0
           if blockedUntil <= nowTime then
-            local pCost = 2.4
-            local activeCount = activeClimbersBySlot and (activeClimbersBySlot[slot] or 0) or 0
-            if activeCount >= congThresh then
-              pCost = pCost + congPenalty * (activeCount - congThresh + 1)
-            end
+            local pCost = compute_climb_portal_cost(
+              climb, invSpeed, activeClimbersBySlot, congThresh, congPenalty, climbExtra
+            )
             local enX, enZ = climb.entryX, climb.entryZ
             local exX, exZ = climb.topAnchorX, climb.topAnchorZ
             local k2, _, _, _, _, _, remCost = find_best_single_hop(
               midPlat, toPlat, exX, exZ, tx, tz, true,
-              activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty
+              activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
             )
             if k2 ~= nil then
               local total = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + pCost + remCost
@@ -1330,17 +1930,71 @@ function SpatialTopology.query_cross_layer_next_hop(
           end
         end
       end
+
+      for i = 1, DROP_PORTAL_COUNT do
+        local dp = DROP_PORTALS[i]
+        if dp.fromPlatformId == fromPlat and dp.toPlatformId == midPlat then
+          local enX, enZ = dp.entryX, dp.entryZ
+          local exX, exZ = dp.landingX, dp.landingZ
+          local k2, _, _, _, _, _, remCost = find_best_single_hop(
+            midPlat, toPlat, exX, exZ, tx, tz, true,
+            activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
+          )
+          if k2 ~= nil then
+            local total = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + dropFixedCost + remCost
+            if total < bestCost then
+              bestCost = total
+              bestKind = "drop"
+              bestPortal = dp
+              bestEnX, bestEnZ = enX, enZ
+              bestExX, bestExZ = exX, exZ
+            end
+          end
+        end
+      end
+
+      if L2_WEST_PAD_EXIT_DROP.fromPlatformId == fromPlat and L2_WEST_PAD_EXIT_DROP.toPlatformId == midPlat then
+        local dp = L2_WEST_PAD_EXIT_DROP
+        local enX, enZ = dp.entryX, dp.entryZ
+        local exX, exZ = dp.landingX, dp.landingZ
+        local k2, _, _, _, _, _, remCost = find_best_single_hop(
+          midPlat, toPlat, exX, exZ, tx, tz, true,
+          activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
+        )
+        if k2 ~= nil then
+          local total = estimate_platform_dist(fromPlat, sx, sz, enX, enZ) * invSpeed + dropFixedCost + remCost
+          if total < bestCost then
+            bestCost = total
+            bestKind = "drop"
+            bestPortal = dp
+            bestEnX, bestEnZ = enX, enZ
+            bestExX, bestExZ = exX, exZ
+          end
+        end
+      end
     end
   end
 
-  -- 3. 卫星高台跨区前往二层（3 跳：卫星 L1 -> plat_l0 -> plat_main_l1 -> L2）：先回地面枢纽 plat_l0
+  -- 3. 卫星高台跨区前往二层（3 跳：卫星 L1 -> plat_l0 -> plat_main_l1 -> L2）：先回地面枢纽 plat_l0 并估算余下两跳总耗时
   if bestKind == nil and fromPlat ~= "plat_l0" and fromPlat ~= "plat_main_l1" then
     local kDown, pDown, enX, enZ, exX, exZ, cDown = find_best_single_hop(
       fromPlat, "plat_l0", sx, sz, tx, tz, false,
-      activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty
+      activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
     )
     if kDown ~= nil then
-      return kDown, pDown, enX, enZ, exX, exZ, cDown
+      local kMid, _, _, _, midExX, midExZ, cMid = find_best_single_hop(
+        "plat_l0", "plat_main_l1", exX, exZ, tx, tz, false,
+        activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
+      )
+      if kMid ~= nil then
+        local kTop, _, _, _, _, _, cTop = find_best_single_hop(
+          "plat_main_l1", toPlat, midExX, midExZ, tx, tz, true,
+          activeClimbersBySlot, blacklistUntilBySlot, nowTime, invSpeed, congThresh, congPenalty, climbExtra
+        )
+        if kTop ~= nil then
+          return kDown, pDown, enX, enZ, exX, exZ, (cDown + cMid + cTop)
+        end
+      end
     end
   end
 

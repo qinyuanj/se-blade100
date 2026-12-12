@@ -503,4 +503,109 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.are.equal("ramp", kindL2Alt)
     assert.are.equal("ramp_l2_east", portalL2Alt.id)
   end)
+
+  it("16 处无护栏跳落口几何净空、高台无护栏外缘距离+向内法线查询及实时移速/下行择优自洽 (#111)", function()
+    local SpatialTopology = KernelApi.SpatialTopology
+
+    -- 1. 16 处单向跳落口（中央主区 8 处 + 四卫星区各 2 处）：切入点支持 0.9m 红名承重，落点在地面且零障碍重叠
+    assert.is_table(SpatialTopology.DROP_PORTALS)
+    assert.are.equal(16, #SpatialTopology.DROP_PORTALS)
+    local dropById = {}
+    local mainCount = 0
+    local satCount = 0
+    for _, dp in ipairs(SpatialTopology.DROP_PORTALS) do
+      assert.is_nil(dropById[dp.id], "duplicate drop portal: " .. tostring(dp.id))
+      dropById[dp.id] = dp
+      if dp.fromPlatformId == "plat_main_l1" then
+        mainCount = mainCount + 1
+      else
+        satCount = satCount + 1
+      end
+      assert.are.equal("plat_l0", dp.toPlatformId)
+      assert.is_true(
+        SpatialTopology.is_point_supported(dp.entryX, SpatialTopology.L1_Y, dp.entryZ, 0.9),
+        "drop entry unsupported for 0.9m red-name: " .. dp.id
+      )
+      assert.is_true(
+        SpatialTopology.is_point_supported(dp.landingX, SpatialTopology.L0_Y, dp.landingZ, 0.9),
+        "drop landing unsupported: " .. dp.id
+      )
+      assert.is_false(
+        SpatialTopology.is_point_blocked(dp.landingX, SpatialTopology.L0_Y, dp.landingZ, 0.9),
+        "drop landing blocked by L0 obstacle: " .. dp.id
+      )
+    end
+    assert.are.equal(8, mainCount)
+    assert.are.equal(8, satCount)
+    -- SE 西向跳落口须位于东翼 L 形内折西缘 X=57.5，而非与 SE 宽坡顶重合
+    assert.is_not_nil(dropById.drop_se_w)
+    assert.is_true(dropById.drop_se_w.entryX > 57.5 and dropById.drop_se_w.landingX < 57.5)
+
+    -- 2. 零分配高台无护栏外缘距离与向内法线查询：有护栏边与宽坡口不误报，无护栏悬崖与天井边精准返回向台内法线
+    assert.is_function(SpatialTopology.query_unguarded_edge)
+    -- L0 地面直接返回 nil
+    local d0 = SpatialTopology.query_unguarded_edge(0.0, 0.0, -25.2, 3.0)
+    assert.is_nil(d0)
+    -- 主区北缘有 0.8m 物理护栏段 X=-22, Z=-25.2（N1 [-26, -18] 有护栏）：不应触发无护栏悬崖报警
+    local dGuarded = SpatialTopology.query_unguarded_edge(-22.0, 3.6, -25.2, 2.5)
+    assert.is_nil(dGuarded)
+    -- 主区东缘宽坡交接口 X=25.3, Z=0.0（ramp_main_east [-4, 4]）：不应误报悬崖
+    local dRampMouth = SpatialTopology.query_unguarded_edge(25.3, 3.6, 0.0, 2.5)
+    assert.is_nil(dRampMouth)
+    -- 主区北缘跳落口缺口 X=-14.0, Z=-25.2（距 Z=-26 无护栏台缘 0.8m）：向台内法线指向 +Z (0, 1)
+    local dDropGap, inNx1, inNz1 = SpatialTopology.query_unguarded_edge(-14.0, 3.6, -25.2, 2.5)
+    assert.is_near(0.8, dDropGap, 1e-4)
+    assert.is_near(0.0, inNx1, 1e-4)
+    assert.is_near(1.0, inNz1, 1e-4)
+    -- 主区天井北内缘 X=10.0, Z=-18.7（距 Z=-18 天井悬崖 0.7m）：向台内法线指向 -Z (0, -1)
+    local dCourtyard, inNx2, inNz2 = SpatialTopology.query_unguarded_edge(10.0, 3.6, -18.7, 2.5)
+    assert.is_near(0.7, dCourtyard, 1e-4)
+    assert.is_near(0.0, inNx2, 1e-4)
+    assert.is_near(-1.0, inNz2, 1e-4)
+    -- 二层王座西无护栏边 X=-6.4, Y=7.2, Z=0.0（距 X=-7.0 台缘 0.6m）：向台内法线指向 +X (1, 0)
+    local dThrone, inNx3, inNz3 = SpatialTopology.query_unguarded_edge(-6.4, 7.2, 0.0, 2.5)
+    assert.is_near(0.6, dThrone, 1e-4)
+    assert.is_near(1.0, inNx3, 1e-4)
+    assert.is_near(0.0, inNz3, 1e-4)
+
+    -- 3. 上行实时移速动态择优：同一位置高移速时优选顺路宽坡，被冰雪球减速 50% 后自动切换近处攀爬墙
+    local zeroActive = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+    local zeroBlack = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+    -- 起点位于主区东北象限 L0 (25.0, 0.0, -24.0)，目标在主区北环偏东 (14.0, 3.6, -22.0)：
+    -- 经东宽坡总步行路程比经北攀爬墙约多 ~8m，高移速 (12.0 m/s) 时宽坡省去爬升固定耗时占优；减速至 3.0 m/s 后北攀爬墙反超占优
+    local kFast, pFast = SpatialTopology.query_cross_layer_next_hop(
+      25.0, 0.0, -24.0,
+      14.0, 3.6, -22.0,
+      zeroActive, zeroBlack, 10.0, 12.0
+    )
+    assert.are.equal("ramp", kFast)
+    assert.are.equal("ramp_main_east", pFast.id)
+
+    local kSlowed, pSlowed = SpatialTopology.query_cross_layer_next_hop(
+      25.0, 0.0, -24.0,
+      14.0, 3.6, -22.0,
+      zeroActive, zeroBlack, 10.0, 3.0
+    )
+    assert.are.equal("climb", kSlowed)
+    assert.are.equal("climb_main_n", pSlowed.id)
+
+    -- 4. 下行路线择优：优先走最近跳落口或顺路宽坡，绝不反向走向攀爬墙顶口倒爬
+    -- 站在 climb_main_n 顶口正后方 (0.0, 3.6, -24.5) 前往台下正北方 (0.0, 0.0, -35.0)：绝不返回 "climb"，应选最近北跳落口
+    local kDownNorth, pDownNorth = SpatialTopology.query_cross_layer_next_hop(
+      0.0, 3.6, -24.5,
+      0.0, 0.0, -35.0,
+      zeroActive, zeroBlack, 10.0, 6.0
+    )
+    assert.are.equal("drop", kDownNorth)
+    assert.is_true(pDownNorth.id == "drop_c_n1" or pDownNorth.id == "drop_c_n2")
+
+    -- 站在东宽坡坡顶旁 (24.5, 3.6, 0.0) 前往坡脚东侧 (38.0, 0.0, 0.0)：顺路走东宽坡比绕跳落口更快
+    local kDownRamp, pDownRamp = SpatialTopology.query_cross_layer_next_hop(
+      24.5, 3.6, 0.0,
+      38.0, 0.0, 0.0,
+      zeroActive, zeroBlack, 10.0, 6.0
+    )
+    assert.are.equal("ramp", kDownRamp)
+    assert.are.equal("ramp_main_east", pDownRamp.id)
+  end)
 end)

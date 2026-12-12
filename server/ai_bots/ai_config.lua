@@ -38,6 +38,12 @@ AiConfig.TIERS = {
     canOffensiveTeleport = false,
     canEscapeTeleport = true,
     escapeTeleportHpRatio = 0.22,
+    climbExtraCostSec = 8.5,
+    highLayerValueMul = 0.72,
+    throneValueMul = 0.55,
+    roamL1Prob = 0.10,
+    roamL2Prob = 0.00,
+    crossEscapeMaxDist = 8.0,
   },
   standard = {
     id = "standard",
@@ -54,6 +60,12 @@ AiConfig.TIERS = {
     canOffensiveTeleport = false,
     canEscapeTeleport = true,
     escapeTeleportHpRatio = 0.65,
+    climbExtraCostSec = 0.0,
+    highLayerValueMul = 1.05,
+    throneValueMul = 1.12,
+    roamL1Prob = 0.22,
+    roamL2Prob = 0.08,
+    crossEscapeMaxDist = 16.5,
   },
   elite = {
     id = "elite",
@@ -71,6 +83,12 @@ AiConfig.TIERS = {
     canOffensiveTeleport = true,
     canEscapeTeleport = true,
     escapeTeleportHpRatio = 0.75,
+    climbExtraCostSec = -0.35,
+    highLayerValueMul = 1.25,
+    throneValueMul = 1.48,
+    roamL1Prob = 0.30,
+    roamL2Prob = 0.25,
+    crossEscapeMaxDist = 18.5,
   },
 }
 
@@ -84,6 +102,12 @@ AiConfig.ARCHETYPES = {
     brawl = 0.75,
     scav = 1.00,
     hunt = 0.70,
+    highLayerIceMul = 1.32,
+    crossLootMul = 1.05,
+    crossEngageMul = 0.85,
+    crossHuntMul = 0.85,
+    dropAmbushMul = 0.90,
+    crossEscapeBonus = 0.18,
   },
   brawler = {
     id = "brawler",
@@ -92,6 +116,12 @@ AiConfig.ARCHETYPES = {
     brawl = 1.35,
     scav = 1.00,
     hunt = 1.05,
+    highLayerIceMul = 0.95,
+    crossLootMul = 1.00,
+    crossEngageMul = 1.18,
+    crossHuntMul = 1.10,
+    dropAmbushMul = 1.45,
+    crossEscapeBonus = 0.12,
   },
   scavenger = {
     id = "scavenger",
@@ -100,6 +130,12 @@ AiConfig.ARCHETYPES = {
     brawl = 0.90,
     scav = 1.45,
     hunt = 0.95,
+    highLayerIceMul = 1.08,
+    crossLootMul = 1.38,
+    crossEngageMul = 0.95,
+    crossHuntMul = 0.95,
+    dropAmbushMul = 1.10,
+    crossEscapeBonus = 0.32,
   },
   hunter = {
     id = "hunter",
@@ -108,6 +144,12 @@ AiConfig.ARCHETYPES = {
     brawl = 1.10,
     scav = 1.05,
     hunt = 1.50,
+    highLayerIceMul = 1.00,
+    crossLootMul = 1.05,
+    crossEngageMul = 1.38,
+    crossHuntMul = 1.38,
+    dropAmbushMul = 1.28,
+    crossEscapeBonus = 0.16,
   },
 }
 
@@ -165,6 +207,26 @@ AiConfig.CLIMB_BLACKLIST_SEC = 5.0
 AiConfig.CLIMB_CONGESTION_THRESHOLD = 2
 AiConfig.CLIMB_CONGESTION_PENALTY_SEC = 18.0
 AiConfig.CLIMB_LANE_BIASES = { -0.92, 0.92, -0.42, 0.42, -0.68, 0.68 }
+AiConfig.DROP_ENTRY_COMMIT_DIST = 2.4
+AiConfig.DROP_WINDOW_HOLD_SEC = 0.85
+AiConfig.EDGE_SAFETY_MARGIN = 1.95
+AiConfig.ROAM_HIGH_ANCHORS = {
+  L1 = {
+    { x = 0.0, y = 3.6, z = -22.0, jitter = 2.0 },
+    { x = 0.0, y = 3.6, z = 22.0, jitter = 2.0 },
+    { x = -22.0, y = 3.6, z = 0.0, jitter = 2.0 },
+    { x = 22.0, y = 3.6, z = 0.0, jitter = 2.0 },
+    { x = 54.0, y = 3.6, z = -54.0, jitter = 3.0 },
+    { x = -54.0, y = 3.6, z = -54.0, jitter = 2.0 },
+    { x = 61.5, y = 3.6, z = 58.0, jitter = 2.0 },
+    { x = -43.5, y = 3.6, z = 54.0, jitter = 1.5 },
+  },
+  L2 = {
+    { x = 0.0, y = 7.2, z = 0.0, jitter = 2.2 },
+    { x = -3.0, y = 7.2, z = -3.0, jitter = 1.5 },
+    { x = 3.0, y = 7.2, z = 3.0, jitter = 1.5 },
+  },
+}
 AiConfig.THREAT_TOP_K = 4
 AiConfig.STUCK_CHECK_INTERVAL = 1.0
 AiConfig.STUCK_MIN_DIST = 0.45
