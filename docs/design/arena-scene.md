@@ -58,6 +58,7 @@ World
 2. **高空地标柱为纯装饰。** `Arena_Visual/05_Landmarks/Spire_Landmarks` 与 `Halo_Details`（`y = 7.32` 至 `17.2`）共 20 个悬空柱、王冠与光环节点均无碰撞且无代码引用，可独立调整或删除。落地有碰撞的柱体仅存在于 `Arena_Physics` 的 `y = 0` 层。
 3. **静态节点解耦命名。** 运行时代码不按名称查找静态场景节点，只按名查找动态容器与冰块节点（`BOT_CONTAINER_NAME`、`GM_DUMMY_CONTAINER_NAME`、`IceBlock_*`）。重构静态目录时，保持物理实体的世界坐标、尺寸、碰撞与可攀爬属性不变即可保证玩法等价。
 4. **改地形必同步拓扑。** 修改 `Arena_Physics` 中任何高台承重面、宽坡、攀爬墙或柱体几何后，必须同步更新 [spatial_topology.lua](../../common/kernel/spatial_topology.lua) 并运行测试。
+5. **攀爬墙禁止静态优化。** `Arena_Physics` 中所有 `Climbable = true` 的攀爬墙节点必须保持 `IsStaticOptimization = false`，否则运行时攀爬交互失效。详细配置与排查命令见 [climbing-system.md](climbing-system.md)。
 
 ## 5. 校验命令
 
