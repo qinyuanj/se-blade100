@@ -1,7 +1,13 @@
-local Config = require("common.kernel.api").Config
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local SpatialTopology = KernelApi.SpatialTopology
 
 local FakeHost = {}
 local atan2 = math.atan2 or math.atan
+local PHYS_GRAVITY = 28.0
+local PHYS_JUMP_VY = 7.6
+local PHYS_ROLL_DURATION = 0.48
+local PHYS_ROLL_SPEED = 11.5
 
 local function make_lcg(seed)
   local state = seed or 123456789
@@ -20,8 +26,11 @@ function FakeHost.new(opts)
 
   local characters = {}
   local botUnits = {}
+  local dummyUnits = {}
   local moveCalls = {}
   local jumpCalls = {}
+  local rollCalls = {}
+  local setClimbCalls = {}
   local moveIntents = {}
   local destroyedHistory = {}
   local permStorage = opts.perm_storage or {}
@@ -57,6 +66,14 @@ function FakeHost.new(opts)
     return lcg()
   end
 
+  local function apply_fake_climb_gate(char, enabled)
+    char._cachedClimbEnabled = enabled
+    char.controller.climbEnabled = enabled
+    char.controller.states = char.controller.states or {}
+    char.controller.states.Climbing = enabled
+    char.controller.climbWriteCount = (char.controller.climbWriteCount or 0) + 1
+  end
+
   function host.configure_character(userId)
     local char = characters[userId]
     if not char then
@@ -73,19 +90,55 @@ function FakeHost.new(opts)
       }
       characters[userId] = char
     end
-    char.controller.climbEnabled = true
+    local isBot = (char.isBot == true) or Config.is_bot_user_id(userId)
+    local isDummy = (char.isDummy == true) or Config.is_dummy_user_id(userId)
+    local climbEnabled = not (isBot or isDummy)
+    char.controller.climbSpeed = Config.CLIMB_SPEED
     char.controller.liftedEnabled = false
     char.controller.states = {
       EggyLiftStart = false,
-      Climbing = true,
+      Climbing = climbEnabled,
       EggyRush = false,
       EggyRoll = true,
       Jumping = true,
     }
-    if char.isBot or Config.is_bot_user_id(userId) then
+    apply_fake_climb_gate(char, climbEnabled)
+    if isBot then
       char.controller.inertiaEnabled = false
     end
+    char.vy = 0.0
+    char._rollBoostUntil = 0.0
     char.configured = true
+  end
+
+  function host.create_dummy_unit(dummyUid, displayName, x, y, z)
+    local char = characters[dummyUid]
+    if not char then
+      char = {
+        userId = dummyUid,
+        name = displayName or tostring(dummyUid),
+        isDummy = true,
+        x = x or 0.0,
+        y = y or Config.SPAWN_DEFAULT_Y,
+        z = z or 0.0,
+        yaw = 0.0,
+        attrs = {},
+        controller = {},
+        visible = true,
+        fresnel = { scale = 0, color = nil, intensity = 0 },
+      }
+      characters[dummyUid] = char
+    else
+      char.name = displayName or char.name
+      char.isDummy = true
+      char.x = x or char.x or 0.0
+      char.y = y or char.y or Config.SPAWN_DEFAULT_Y
+      char.z = z or char.z or 0.0
+    end
+    char.attrs[Config.ATTRS.IS_DUMMY] = true
+    char.attrs[Config.ATTRS.DUMMY_ID] = dummyUid
+    dummyUnits[dummyUid] = char
+    return char
   end
 
   function host.create_bot_unit(botUid, displayName, x, y, z, appearanceSpec)
@@ -141,6 +194,7 @@ function FakeHost.new(opts)
         char.forwardX = nx
         char.forwardZ = nz
         char.yaw = atan2(nz, nx)
+        char._physicsActive = true
       end
     else
       moveIntents[userId] = { x = 0.0, z = 0.0 }
@@ -152,6 +206,73 @@ function FakeHost.new(opts)
       userId = userId,
       time = clockNow,
     }
+    local char = characters[userId]
+    if char and char.visible ~= false then
+      local states = char.controller and char.controller.states
+      if not states or states.Jumping ~= false then
+        char._wantJump = true
+        char._lastJumpAt = clockNow
+        char._physicsActive = true
+      end
+    end
+  end
+
+  function host.set_climb_enabled(userId, enabled)
+    local char = characters[userId]
+    if not char or not char.controller then
+      return false
+    end
+    local isDummy = (char.isDummy == true) or Config.is_dummy_user_id(userId)
+    if isDummy then
+      if char._cachedClimbEnabled ~= false then
+        apply_fake_climb_gate(char, false)
+      end
+      return false
+    end
+    local isBot = (char.isBot == true) or Config.is_bot_user_id(userId)
+    if not isBot then
+      return char._cachedClimbEnabled ~= false
+    end
+    local wantEnabled = (enabled == true)
+    local states = char.controller.states
+    if wantEnabled and (
+      char.visible == false
+      or (states and (states.Jumping == false or states.EggyRoll == false))
+    ) then
+      wantEnabled = false
+    end
+    if char._cachedClimbEnabled == wantEnabled then
+      return wantEnabled
+    end
+    apply_fake_climb_gate(char, wantEnabled)
+    setClimbCalls[#setClimbCalls + 1] = {
+      userId = userId,
+      enabled = wantEnabled,
+      time = clockNow,
+    }
+    return wantEnabled
+  end
+
+  function host.roll_player(userId)
+    local char = characters[userId]
+    if not char or char.visible == false then
+      return false
+    end
+    if (char.isDummy == true) or Config.is_dummy_user_id(userId) then
+      return false
+    end
+    local states = char.controller and char.controller.states
+    if states and (states.EggyRoll == false or states.Jumping == false) then
+      return false
+    end
+    rollCalls[#rollCalls + 1] = {
+      userId = userId,
+      time = clockNow,
+    }
+    char._wantRoll = true
+    char._lastRollAt = clockNow
+    char._physicsActive = true
+    return true
   end
 
   function host.get_player_position(userId)
@@ -189,6 +310,10 @@ function FakeHost.new(opts)
     char.x = x
     char.y = y
     char.z = z
+    char.vy = 0.0
+    char._rollRemain = 0.0
+    char._wantJump = false
+    char._wantRoll = false
   end
 
   function host.raycast_static(ox, oy, oz, dx, dy, dz)
@@ -233,6 +358,13 @@ function FakeHost.new(opts)
       if controllerProps.visible ~= nil then
         char.visible = controllerProps.visible
       end
+      local isVirtual = (char.isBot == true) or (char.isDummy == true) or Config.is_virtual_user_id(userId)
+      if isVirtual and char._cachedClimbEnabled == true then
+        local st = char.controller.states
+        if char.visible == false or (st and (st.Jumping == false or st.EggyRoll == false)) then
+          apply_fake_climb_gate(char, false)
+        end
+      end
       if controllerProps.scale ~= nil and char.scale ~= controllerProps.scale then
         char.scale = controllerProps.scale
         char.scaleWriteCount = (char.scaleWriteCount or 0) + 1
@@ -249,14 +381,18 @@ function FakeHost.new(opts)
   end
 
   function host.destroy_character(userId)
-    if characters[userId] then
+    local char = characters[userId]
+    local climbBefore = char and char.controller and char.controller.climbEnabled or false
+    if char then
       characters[userId] = nil
     end
     botUnits[userId] = nil
+    dummyUnits[userId] = nil
     moveIntents[userId] = nil
     destroyedHistory[#destroyedHistory + 1] = {
       userId = userId,
       time = clockNow,
+      climbEnabledBeforeDestroy = climbBefore,
     }
   end
 
@@ -389,10 +525,29 @@ function FakeHost.new(opts)
       end
     end
 
+    local uidSet = {}
     local uids = {}
     for uid, intent in pairs(moveIntents) do
       if intent and (intent.x ~= 0.0 or intent.z ~= 0.0) then
+        uidSet[uid] = true
         uids[#uids + 1] = uid
+      end
+    end
+    for uid, char in pairs(characters) do
+      if not uidSet[uid] and char and char.visible ~= false then
+        local vy = char.vy or 0.0
+        local rollRem = char._rollRemain or 0.0
+        if char._wantJump or char._wantRoll or vy ~= 0.0 or rollRem > 0.0 then
+          uidSet[uid] = true
+          uids[#uids + 1] = uid
+        elseif char._physicsActive then
+          local curY = char.y or 0.0
+          local supY = SpatialTopology.resolve_support_y(char.x or 0.0, curY, char.z or 0.0)
+          if math.abs(curY - supY) > 1e-4 then
+            uidSet[uid] = true
+            uids[#uids + 1] = uid
+          end
+        end
       end
     end
     if #uids == 0 then
@@ -407,23 +562,162 @@ function FakeHost.new(opts)
     local minIceDist = Config.BODY_RADIUS + Config.ICE_BLOCK_RADIUS
     local minIceDistSq = minIceDist * minIceDist
     local half = Config.ARENA_HALF_EXTENT
+    local climbPortals = SpatialTopology.CLIMB_PORTALS
 
     for i = 1, #uids do
       local uid = uids[i]
       local char = characters[uid]
-      local intent = moveIntents[uid]
-      if char and char.visible ~= false and intent then
+      if char and char.visible ~= false then
+        local intent = moveIntents[uid]
+        local dirX = intent and intent.x or 0.0
+        local dirZ = intent and intent.z or 0.0
+        local oldX = char.x or 0.0
+        local curY = char.y or 0.0
+        local oldZ = char.z or 0.0
+        local vy = char.vy or 0.0
+        local rollRem = char._rollRemain or 0.0
+
+        local states = char.controller and char.controller.states
+        local canMove = not (states and states.Jumping == false)
+        if not canMove then
+          dirX = 0.0
+          dirZ = 0.0
+          char._wantJump = false
+          char._wantRoll = false
+          rollRem = 0.0
+        end
+
+        local curSupportY = SpatialTopology.resolve_support_y(oldX, curY, oldZ)
+        local onGround = (curY <= curSupportY + 0.08) and (vy <= 0.0)
+
+        if char._wantJump then
+          char._wantJump = false
+          if onGround then
+            vy = PHYS_JUMP_VY
+            onGround = false
+          end
+        end
+
+        if char._wantRoll then
+          char._wantRoll = false
+          if canMove then
+            rollRem = PHYS_ROLL_DURATION
+          end
+        end
+
         local walkSpeed = (char.controller and char.controller.walkSpeed)
         if walkSpeed == nil then
           walkSpeed = Config.BASE_WALK_SPEED
         end
-        if walkSpeed > 0 then
-          local nx = (char.x or 0.0) + intent.x * walkSpeed * stepDt
-          local nz = (char.z or 0.0) + intent.z * walkSpeed * stepDt
+        local moveSpeed = walkSpeed
+        local moveDirX = dirX
+        local moveDirZ = dirZ
+        if rollRem > 0.0 and canMove then
+          if moveSpeed < PHYS_ROLL_SPEED then
+            moveSpeed = PHYS_ROLL_SPEED
+          end
+          if moveDirX == 0.0 and moveDirZ == 0.0 then
+            moveDirX = char.forwardX or math.cos(char.yaw or 0.0)
+            moveDirZ = char.forwardZ or math.sin(char.yaw or 0.0)
+          end
+          rollRem = rollRem - stepDt
+          if rollRem < 0.0 then
+            rollRem = 0.0
+          end
+        end
 
-          if blocks then
-            for _, ice in pairs(blocks) do
-              if ice and (ice.hp == nil or ice.hp > 0) and ice.x ~= nil and ice.z ~= nil then
+        local nx = oldX
+        local nz = oldZ
+        if moveSpeed > 0.0 and (moveDirX ~= 0.0 or moveDirZ ~= 0.0) then
+          nx = oldX + moveDirX * moveSpeed * stepDt
+          nz = oldZ + moveDirZ * moveSpeed * stepDt
+        end
+
+        -- 攀爬墙两段式贴壁抬升与未开门控刚体阻挡
+        local isClimbingWall = false
+        local climbEnabled = (char.controller and char.controller.climbEnabled == true) and canMove
+        local climbSpeed = (char.controller and char.controller.climbSpeed) or Config.CLIMB_SPEED
+        for cIdx = 1, #climbPortals do
+          local cp = climbPortals[cIdx]
+          local lat = (cp.widthAxis == "x") and nx or nz
+          if lat >= cp.minLateral and lat <= cp.maxLateral then
+            local usableMin = cp.usableMinLateral or cp.minLateral
+            local usableMax = cp.usableMaxLateral or cp.maxLateral
+            local inUsableWidth = (lat >= usableMin and lat <= usableMax)
+            local inward = (cp.widthAxis == "x") and cp.normalZ or cp.normalX
+            local oldAlong = (cp.widthAxis == "x") and oldZ or oldX
+            local newAlong = (cp.widthAxis == "x") and nz or nx
+            local oldDepth = (oldAlong - cp.outerCoord) * inward
+            local newDepth = (newAlong - cp.outerCoord) * inward
+            local pushDot = moveDirX * cp.normalX + moveDirZ * cp.normalZ
+
+            -- 一段立壁 (baseY -> stepY)
+            if curY >= (cp.baseY - 0.25) and curY < (cp.stepY - 1e-4)
+              and oldDepth <= 0.08 and newDepth >= -0.05
+            then
+              if climbEnabled and inUsableWidth and pushDot > 0.2 then
+                isClimbingWall = true
+                vy = 0.0
+                curY = math.min(cp.stepY, curY + climbSpeed * stepDt)
+                local clampedAlong = cp.outerCoord - 0.01 * inward
+                if curY >= cp.stepY - 1e-4 then
+                  curY = cp.stepY
+                  clampedAlong = cp.outerCoord + 0.08 * inward
+                end
+                if cp.widthAxis == "x" then
+                  nz = clampedAlong
+                else
+                  nx = clampedAlong
+                end
+              elseif newDepth > -0.01 then
+                local clampedAlong = cp.outerCoord - 0.01 * inward
+                if cp.widthAxis == "x" then
+                  nz = clampedAlong
+                else
+                  nx = clampedAlong
+                end
+              end
+              break
+            end
+
+            -- 二段立壁 (stepY -> topY)
+            if curY >= (cp.stepY - 0.25) and curY < (cp.topY - 1e-4)
+              and oldDepth >= -0.05 and oldDepth <= (cp.stepDepth + 0.08)
+              and newDepth >= (cp.stepDepth - 0.05)
+            then
+              if climbEnabled and pushDot > 0.2 then
+                isClimbingWall = true
+                vy = 0.0
+                curY = math.min(cp.topY, curY + climbSpeed * stepDt)
+                local clampedAlong = cp.wall2Coord - 0.01 * inward
+                if curY >= cp.topY - 1e-4 then
+                  curY = cp.topY
+                  clampedAlong = cp.wall2Coord + 0.12 * inward
+                end
+                if cp.widthAxis == "x" then
+                  nz = clampedAlong
+                else
+                  nx = clampedAlong
+                end
+              elseif newDepth > (cp.stepDepth - 0.01) then
+                local clampedAlong = cp.wall2Coord - 0.01 * inward
+                if cp.widthAxis == "x" then
+                  nz = clampedAlong
+                else
+                  nx = clampedAlong
+                end
+              end
+              break
+            end
+          end
+        end
+
+        -- 同层冰块圆柱挤出
+        if blocks and (nx ~= oldX or nz ~= oldZ) then
+          for _, ice in pairs(blocks) do
+            if ice and (ice.hp == nil or ice.hp > 0) and ice.x ~= nil and ice.z ~= nil then
+              local iceY = ice.y or 0.0
+              if math.abs(curY - iceY) <= Config.MAX_HEIGHT_DIFF then
                 local dx = nx - ice.x
                 local dz = nz - ice.z
                 local d2 = dx * dx + dz * dz
@@ -439,20 +733,53 @@ function FakeHost.new(opts)
               end
             end
           end
-
-          if nx < -half then
-            nx = -half
-          elseif nx > half then
-            nx = half
-          end
-          if nz < -half then
-            nz = -half
-          elseif nz > half then
-            nz = half
-          end
-          char.x = nx
-          char.z = nz
         end
+
+        if nx < -half then
+          nx = -half
+        elseif nx > half then
+          nx = half
+        end
+        if nz < -half then
+          nz = -half
+        elseif nz > half then
+          nz = half
+        end
+
+        -- 宽坡连续升降与重力/承重台面结算
+        if not isClimbingWall then
+          local snappedRamp = false
+          if vy <= 0.0 then
+            local rampY = SpatialTopology.sample_ramp_y(nx, curY, nz, 1.2)
+            if rampY ~= nil and math.abs(curY - rampY) <= 0.95 then
+              curY = rampY
+              vy = 0.0
+              snappedRamp = true
+            end
+          end
+
+          if not snappedRamp then
+            local supportY = SpatialTopology.resolve_support_y(nx, curY, nz)
+            if vy > 0.0 or curY > supportY + 1e-4 then
+              vy = vy - PHYS_GRAVITY * stepDt
+              curY = curY + vy * stepDt
+              local postSupportY = SpatialTopology.resolve_support_y(nx, curY, nz)
+              if vy <= 0.0 and curY <= postSupportY then
+                curY = postSupportY
+                vy = 0.0
+              end
+            elseif supportY > curY then
+              curY = supportY
+              vy = 0.0
+            end
+          end
+        end
+
+        char.x = nx
+        char.y = curY
+        char.z = nz
+        char.vy = vy
+        char._rollRemain = rollRem
       end
     end
   end
@@ -591,6 +918,14 @@ function FakeHost.new(opts)
 
   function host:get_jump_calls()
     return jumpCalls
+  end
+
+  function host:get_roll_calls()
+    return rollCalls
+  end
+
+  function host:get_set_climb_calls()
+    return setClimbCalls
   end
 
   function host:get_move_intent(userId)

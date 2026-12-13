@@ -69,17 +69,39 @@ function AiSteering.new_move_out()
     moveZ = 0.0,
     stop = false,
     wantJump = false,
+    wantRoll = false,
   }
 end
 
-local function sample_channel_roam_point(rng)
+local function sample_roam_point_3d(rng, tier)
   local safe = SpatialTopology.SAFE_HALF_EXTENT
+  local l2Prob = (tier and tier.roamL2Prob) or 0.0
+  local l1Prob = (tier and tier.roamL1Prob) or 0.0
+  local layerRoll = rng.nextFloat()
+  if l2Prob > 0.0 and layerRoll < l2Prob then
+    local pool = AiConfig.ROAM_HIGH_ANCHORS.L2
+    local a = pool[rng.nextInt(1, #pool)]
+    local jit = a.jitter or 1.5
+    local rx = a.x + (rng.nextFloat() * 2.0 - 1.0) * jit
+    local rz = a.z + (rng.nextFloat() * 2.0 - 1.0) * jit
+    local cx, cz = SpatialTopology.clamp_to_floor_support(rx, SpatialTopology.L2_Y, rz, 1.4)
+    return cx, SpatialTopology.L2_Y, cz
+  elseif (l2Prob + l1Prob) > 0.0 and layerRoll < (l2Prob + l1Prob) then
+    local pool = AiConfig.ROAM_HIGH_ANCHORS.L1
+    local a = pool[rng.nextInt(1, #pool)]
+    local jit = a.jitter or 2.0
+    local rx = a.x + (rng.nextFloat() * 2.0 - 1.0) * jit
+    local rz = a.z + (rng.nextFloat() * 2.0 - 1.0) * jit
+    local cx, cz = SpatialTopology.clamp_to_floor_support(rx, SpatialTopology.L1_Y, rz, 1.6)
+    return cx, SpatialTopology.L1_Y, cz
+  end
+
   local roll = rng.nextFloat()
-  if roll < 0.45 then
+  if roll < 0.52 then
     -- 外环发育带：面积均匀 sqrt 分布，裁剪在安全区内
     local rx, rz = SpatialTopology.sample_outer_ring_xz(rng.nextFloat(), rng.nextFloat())
-    return clamp(rx, -safe, safe), clamp(rz, -safe, safe)
-  elseif roll < 0.80 then
+    return clamp(rx, -safe, safe), SpatialTopology.L0_Y, clamp(rz, -safe, safe)
+  elseif roll < 0.90 then
     -- 18m 十字主干道（主 Quad 外 |coord| ∈ [26, 94]）
     local cx, cz = SpatialTopology.sample_cross_corridor_xz(
       rng.nextFloat(),
@@ -87,7 +109,7 @@ local function sample_channel_roam_point(rng)
       rng.nextFloat(),
       rng.nextFloat()
     )
-    return clamp(cx, -safe, safe), clamp(cz, -safe, safe)
+    return clamp(cx, -safe, safe), SpatialTopology.L0_Y, clamp(cz, -safe, safe)
   else
     -- 宽坡入口锚点附近
     local entries = AiConfig.RAMP_ENTRIES
@@ -95,38 +117,44 @@ local function sample_channel_roam_point(rng)
     local anchor = entries[idx]
     local jx = (rng.nextFloat() * 2.0 - 1.0) * 4.0
     local jz = (rng.nextFloat() * 2.0 - 1.0) * 4.0
-    return clamp(anchor.x + jx, -safe, safe), clamp(anchor.z + jz, -safe, safe)
+    return clamp(anchor.x + jx, -safe, safe), SpatialTopology.L0_Y, clamp(anchor.z + jz, -safe, safe)
   end
 end
 
-local function ensure_roam_waypoint(aiState, sx, sz, now, rng)
+local function ensure_roam_waypoint(aiState, sx, sy, sz, tier, now, rng)
   if not aiState then
-    return 0.0, -35.0
+    return 0.0, 0.0, -35.0
   end
   local dx = (aiState.roamX or 0.0) - sx
   local dz = (aiState.roamZ or 0.0) - sz
+  local dy = abs((aiState.roamY or 0.0) - (sy or 0.0))
   local reachSq = AiConfig.ROAM_REACH_DIST * AiConfig.ROAM_REACH_DIST
   local expired = (aiState.roamExpireAt or 0.0) <= now
-  if expired or (dx * dx + dz * dz) <= reachSq then
+  local reached = (dy <= Config.MAX_HEIGHT_DIFF) and ((dx * dx + dz * dz) <= reachSq)
+  if expired or reached then
     if rng then
-      local pickedX, pickedZ = 0.0, -35.0
+      local pickedX, pickedY, pickedZ = 0.0, 0.0, -35.0
       for _ = 1, 6 do
-        local cx, cz = sample_channel_roam_point(rng)
-        if not SpatialTopology.is_point_blocked(cx, 0.0, cz, 1.5) then
-          pickedX, pickedZ = cx, cz
+        local cx, cy, cz = sample_roam_point_3d(rng, tier)
+        if not SpatialTopology.is_point_blocked(cx, cy, cz, 1.5) then
+          pickedX, pickedY, pickedZ = cx, cy, cz
           break
         end
       end
       aiState.roamX = pickedX
+      aiState.roamY = pickedY
       aiState.roamZ = pickedZ
     else
       aiState.roamX = 0.0
+      aiState.roamY = 0.0
       aiState.roamZ = -35.0
     end
     aiState.roamExpireAt = now + AiConfig.ROAM_TIMEOUT_SEC
   end
-  return aiState.roamX, aiState.roamZ
+  return aiState.roamX, aiState.roamY or 0.0, aiState.roamZ
 end
+
+AiSteering.ensure_roam_waypoint = ensure_roam_waypoint
 
 local function find_nearest_ramp_entry(sx, sz)
   local entries = AiConfig.RAMP_ENTRIES
@@ -150,6 +178,9 @@ end
 local function compute_desired_direction(bot, intent, perception, aiState, tier, lod, rng, now)
   local sx = perception.selfX or 0.0
   local sz = perception.selfZ or 0.0
+  if aiState and aiState.navOverrideActive == true then
+    return (aiState.navTargetX or sx) - sx, (aiState.navTargetZ or sz) - sz
+  end
   local stats = bot and bot.stats
   local rBody = (stats and stats.bodyRadius) or Config.BODY_RADIUS
   local bladeLen = (stats and stats.bladeLength) or Config.BASE_BLADE_LENGTH
@@ -258,26 +289,54 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
     return perception.leaderX - sx, perception.leaderZ - sz
   end
 
-  local rx, rz = ensure_roam_waypoint(aiState, sx, sz, now, rng)
+  local rx, _, rz = ensure_roam_waypoint(aiState, sx, perception.selfY or 0.0, sz, tier, now, rng)
   return rx - sx, rz - sz
 end
 
-local function has_nearby_static_obstacle(sx, sy, sz, margin)
+local OBS_OUTER_LIMIT = 0.0
+for i = 1, STATIC_OBSTACLE_COUNT do
+  local ob = STATIC_OBSTACLES[i]
+  local ax = max(abs(ob.minX), abs(ob.maxX))
+  local az = max(abs(ob.minZ), abs(ob.maxZ))
+  if ax > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = ax end
+  if az > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = az end
+end
+
+local function find_nearby_static_obstacle_count(sx, sy, sz, margin)
   if sy >= (SpatialTopology.L1_Y - 1e-6) then
-    return false
+    return 0, nil
   end
+  local lim = OBS_OUTER_LIMIT + margin
+  if abs(sx) > lim or abs(sz) > lim then
+    return 0, nil
+  end
+  local cnt = 0
+  local singleOb = nil
   for i = 1, STATIC_OBSTACLE_COUNT do
     local ob = STATIC_OBSTACLES[i]
     if sx >= (ob.minX - margin) and sx <= (ob.maxX + margin)
       and sz >= (ob.minZ - margin) and sz <= (ob.maxZ + margin)
     then
-      return true
+      cnt = cnt + 1
+      singleOb = ob
+      if cnt > 1 then
+        return cnt, nil
+      end
     end
   end
-  return false
+  return cnt, singleOb
 end
 
-local function apply_danger_fields(danger, interest, step, intent, perception, aiState, sx, sy, sz, rBody, desX, desZ)
+local function has_nearby_static_obstacle(sx, sy, sz, margin)
+  local cnt = find_nearby_static_obstacle_count(sx, sy, sz, margin)
+  return cnt > 0
+end
+
+local function apply_danger_fields(
+  danger, interest, step, intent, perception, aiState,
+  sx, sy, sz, rBody, desX, desZ,
+  edgeDist, inNx, inNz, edgeMargin
+)
   local threats = perception.threats
   local tCount = perception.threatCount or 0
   local isFlee = (intent == INTENT.FLEE)
@@ -424,6 +483,29 @@ local function apply_danger_fields(danger, interest, step, intent, perception, a
       end
     end
   end
+
+  -- 高台无护栏外缘防失足排斥场（主动经跳落口跳落窗口 dropWindowActive 时豁免）
+  if edgeDist ~= nil and inNx ~= nil and inNz ~= nil then
+    local hardBand = rBody + 0.75
+    local span = max(0.45, edgeMargin - hardBand)
+    local strength = clamp((edgeMargin - edgeDist) / span, 0.0, 1.0)
+    local outNx, outNz = -inNx, -inNz
+    for k = 1, SLOT_COUNT, step do
+      local outAlign = DIR_X[k] * outNx + DIR_Z[k] * outNz
+      if outAlign > -0.05 then
+        local effAlign = (edgeDist <= hardBand) and max(0.45, outAlign + 0.35) or max(0.0, outAlign)
+        local val = clamp(effAlign * strength * 1.15, 0.0, 1.0)
+        if val > danger[k] then
+          danger[k] = val
+        end
+      else
+        local inAlign = -outAlign
+        if edgeDist <= hardBand + 0.35 then
+          interest[k] = interest[k] + inAlign * strength * 0.55
+        end
+      end
+    end
+  end
 end
 
 local function apply_anti_stuck(aiState, sx, sy, sz, mx, mz, now, rng, outMove)
@@ -492,12 +574,39 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
   local move = outMove
   move.stop = false
   move.wantJump = false
+  move.wantRoll = false
 
   local lod = lodLevel or 0
   local sx = perception.selfX or 0.0
   local sy = perception.selfY or 0.0
   local sz = perception.selfZ or 0.0
   local rBody = (bot and bot.stats and bot.stats.bodyRadius) or Config.BODY_RADIUS
+
+  local dropExempt = (aiState ~= nil and (aiState.dropWindowActive == true or aiState.gapWindowActive == true))
+  local edgeMargin = rBody + (AiConfig.EDGE_SAFETY_MARGIN or 1.95)
+  local edgeDist, inNx, inNz = nil, nil, nil
+  if (not dropExempt) and sy >= (SpatialTopology.L1_Y - 0.5) then
+    edgeDist, inNx, inNz = SpatialTopology.query_unguarded_edge(
+      sx, sy, sz, edgeMargin, perception.selfPlatformId
+    )
+    -- 绕圈破冰或贴边拼刀逼近无护栏台缘时自动切换钟摆绕圈方向，沿台内安全半圆持续输出而不钻向悬崖侧
+    if edgeDist ~= nil and edgeDist <= (rBody + 1.15) and aiState ~= nil then
+      if (intent == INTENT.FARM_ICE and perception.bestIce ~= nil)
+        or (intent == INTENT.ENGAGE and perception.bestTarget ~= nil)
+      then
+        local refX = (intent == INTENT.FARM_ICE) and perception.bestIceX or perception.bestTarget.x
+        local refZ = (intent == INTENT.FARM_ICE) and perception.bestIceZ or perception.bestTarget.z
+        local rdx = refX - sx
+        local rdz = refZ - sz
+        local curSign = aiState.orbitSign or 1
+        local tangX = -rdz * curSign
+        local tangZ = rdx * curSign
+        if (tangX * inNx + tangZ * inNz) < -0.05 then
+          aiState.orbitSign = -curSign
+        end
+      end
+    end
+  end
 
   local rawX, rawZ = compute_desired_direction(bot, intent, perception, aiState, tier, lod, rng, now)
   local desX, desZ, ok = normalize_xz(rawX, rawZ)
@@ -532,8 +641,35 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
         desZ = (nx * sign) * 0.85 + nz * 0.35
       end
     end
+    if edgeDist ~= nil and inNx ~= nil and inNz ~= nil and edgeDist <= (rBody + 1.35) then
+      local inDot = desX * inNx + desZ * inNz
+      if inDot < 0.25 then
+        desX = desX + (0.35 - inDot) * inNx
+        desZ = desZ + (0.35 - inDot) * inNz
+      end
+    end
     local nx, nz, normOk = normalize_xz(desX, desZ)
     if normOk then
+      if (not dropExempt) and sy >= (SpatialTopology.L1_Y - 0.5) then
+        local probeDist = 6.2
+        local px = sx + nx * probeDist
+        local pz = sz + nz * probeDist
+        if not SpatialTopology.is_point_supported(px, sy, pz, rBody + 0.45)
+          and SpatialTopology.sample_ramp_y(px, sy, pz, 0.45) == nil
+        then
+          local cx, cz = SpatialTopology.clamp_to_floor_support(sx, sy, sz, rBody + 1.1)
+          local cdx, cdz = cx - sx, cz - sz
+          if (cdx * cdx + cdz * cdz) > 0.25 then
+            local cnx, cnz, cok = normalize_xz(cdx, cdz)
+            if cok then
+              move.moveX, move.moveZ = cnx, cnz
+              return move
+            end
+          end
+          move.moveX, move.moveZ, move.stop = 0.0, 0.0, true
+          return move
+        end
+      end
       move.moveX, move.moveZ = nx, nz
     else
       move.moveX, move.moveZ = 1.0, 0.0
@@ -550,7 +686,11 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
     danger[k] = 0.0
   end
 
-  apply_danger_fields(danger, interest, step, intent, perception, aiState, sx, sy, sz, rBody, desX, desZ)
+  apply_danger_fields(
+    danger, interest, step, intent, perception, aiState,
+    sx, sy, sz, rBody, desX, desZ,
+    edgeDist, inNx, inNz, edgeMargin
+  )
 
   local sumX, sumZ = 0.0, 0.0
   local fallbackK = 1
@@ -577,7 +717,8 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
     mz = DIR_Z[fallbackK]
   end
 
-  if lod == 0 and tier and (tier.steerNoiseRad or 0.0) > 0.0 then
+  local suppressNavNoise = aiState and aiState.navSuppressNoise == true
+  if not suppressNavNoise and lod == 0 and tier and (tier.steerNoiseRad or 0.0) > 0.0 then
     local seedMod = ((aiState and aiState.powerBiasSeed) or 1) % 997
     local phase = (now or 0.0) * 1.7 + seedMod * 0.013
     local noiseAngle = sin(phase) * tier.steerNoiseRad
@@ -588,8 +729,33 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
     end
   end
 
-  if lod <= 1 and not perception.selfStunned then
+  if not suppressNavNoise and lod <= 1 and not perception.selfStunned then
     mx, mz = apply_anti_stuck(aiState, sx, sy, sz, mx, mz, now or 0.0, rng, move)
+  end
+
+  -- 末级高台无护栏边缘防失足钳制：防止偏航噪声或 anti-stuck 随机旋转将贴边个体推落悬崖
+  if edgeDist ~= nil and inNx ~= nil and inNz ~= nil then
+    local inDot = mx * inNx + mz * inNz
+    if edgeDist <= (rBody + 0.85) then
+      if inDot < 0.38 then
+        local adjX = mx + (0.45 - inDot) * inNx
+        local adjZ = mz + (0.45 - inDot) * inNz
+        local cnx, cnz, cok = normalize_xz(adjX, adjZ)
+        if cok then
+          mx, mz = cnx, cnz
+        else
+          mx, mz = inNx, inNz
+        end
+      end
+      move.wantJump = false
+    elseif edgeDist <= (rBody + 1.45) and inDot < 0.05 then
+      local adjX = mx + (0.14 - inDot) * inNx
+      local adjZ = mz + (0.14 - inDot) * inNz
+      local cnx, cnz, cok = normalize_xz(adjX, adjZ)
+      if cok then
+        mx, mz = cnx, cnz
+      end
+    end
   end
 
   move.moveX = mx

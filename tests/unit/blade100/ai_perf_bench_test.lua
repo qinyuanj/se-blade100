@@ -9,7 +9,7 @@ local function is_finite_number(v)
 end
 
 describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", function()
-  it("1 真人 + 99 Bot 连续步进 600 ticks：每帧 think 数 <= 16、平均耗时可控、全部 Bot 无 NaN 且无越界", function()
+  it("1 真人 + 99 Bot 连续步进 600 ticks：每帧 think 数 <= 16、aiOnlyAvg < 1.0ms/tick、LOD2 零半空卡滞、全员无 NaN 无越界", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 9001 })
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(100)
@@ -42,7 +42,18 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
     local prevPos = {}
     local stuckNearObstacleCount = 0
     local sampleCount = 0
+    local lod2AirTicks = {}
+    local lod2SampleTicks = 0
+    local lod2MidAirStuckCount = 0
     for tick = 1, totalTicks do
+      -- 后半程将真人移至东北角，使西南五浮岛与远端高台在途个体动态切入 LOD2 (>130m)，覆盖 LOD2 半空收口验证
+      if tick == 301 then
+        host:set_player_position("real_host", 85.0, Config.SPAWN_DEFAULT_Y, -85.0)
+        if rt.botManager then
+          rt.botManager._lodDirty = true
+        end
+      end
+
       host:advance(dt)
       if host.step_physics then
         host.step_physics(dt, rt)
@@ -55,6 +66,33 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
         maxThinkPerTick = thinkCount
       end
       totalThinkCount = totalThinkCount + thinkCount
+
+      local botEntries = rt.botManager and rt.botManager.botEntries or {}
+      for i = 1, #botEntries do
+        local entry = botEntries[i]
+        if entry and (entry.lodLevel or 0) >= 2 then
+          local uid = entry.userId
+          local p = rt.players and rt.players[uid]
+          if p and p.state == Config.PLAYER_STATE.ALIVE then
+            lod2SampleTicks = lod2SampleTicks + 1
+            local x, y, z = host.get_player_position(uid)
+            local unsupportedMidAir = (y > 0.15)
+              and (not SpatialTopology.is_point_supported(x, y, z, 0.50))
+              and (SpatialTopology.sample_ramp_y(x, y, z, 0.50) == nil)
+            if unsupportedMidAir then
+              local curAir = (lod2AirTicks[uid] or 0) + 1
+              lod2AirTicks[uid] = curAir
+              if curAir == 75 then
+                lod2MidAirStuckCount = lod2MidAirStuckCount + 1
+              end
+            else
+              lod2AirTicks[uid] = 0
+            end
+          else
+            lod2AirTicks[uid] = 0
+          end
+        end
+      end
 
       if tick % 60 == 0 then
         for uid, p in pairs(rt.players or {}) do
@@ -88,20 +126,27 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
     local stuckRatio = sampleCount > 0 and (stuckNearObstacleCount / sampleCount) or 0.0
 
     print(string.format(
-      "[ai_perf_bench] 100-player x %d ticks: fullAvg=%.4fms/tick, aiOnlyAvg=%.4fms/tick, totalThinks=%d, maxThinks/tick=%d (cap=%d), wallStuckRatio=%.4f",
+      "[ai_perf_bench] 100-player x %d ticks: fullAvg=%.4fms/tick, aiOnlyAvg=%.4fms/tick, totalThinks=%d, maxThinks/tick=%d (cap=%d), lod2Samples=%d, lod2MidAirStuck=%d, wallStuckRatio=%.4f",
       totalTicks,
       avgMsPerTick,
       aiAvgMsPerTick,
       totalThinkCount,
       maxThinkPerTick,
       AiConfig.MAX_THINKS_PER_TICK,
+      lod2SampleTicks,
+      lod2MidAirStuckCount,
       stuckRatio
     ))
 
     assert.is_true(totalThinkCount > 0)
     assert.is_true(maxThinkPerTick <= AiConfig.MAX_THINKS_PER_TICK)
     assert.is_true(avgMsPerTick < 15.0)
-    assert.is_true(aiAvgMsPerTick < 5.0)
+    assert.is_true(
+      aiAvgMsPerTick < 1.0,
+      string.format("expected aiOnlyAvg < 1.0ms/tick, got %.4fms/tick", aiAvgMsPerTick)
+    )
+    assert.is_true(lod2SampleTicks > 0, "expected active LOD2 samples in benchmark")
+    assert.are.equal(0, lod2MidAirStuckCount, "expected zero LOD2 mid-air stuck bots")
     assert.is_true(stuckRatio <= 0.08, "wallStuckRatio=" .. tostring(stuckRatio))
 
     for uid, p in pairs(rt.players or {}) do

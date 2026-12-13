@@ -305,4 +305,65 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.is_not_nil(mgr.bots[b2])
     assert.are.equal(3, mgr:get_bot_count())
   end)
+
+  it("在爬与跨断隙执行态个体不占 16/tick 常规思考配额，且濒死同层受威胁时在阶段 A 紧急中止逃生 (#108)", function()
+    local SpatialTopology = require("common.kernel.api").SpatialTopology
+    local world = make_mock_world()
+    world.add_real("r1", 0.0, -30.0)
+    local mgr = BotManager.new(world.ports, Rng.new(606), { aiEnabled = true })
+
+    local climbPortal = SpatialTopology.CLIMB_PORTALS[1] -- climb_main_n
+    local gapPortal = SpatialTopology.GAP_PORTALS[1] -- gap_sw_e_to_c
+
+    local climber = mgr:spawn_bot({ tier = "elite", archetype = "farmer", x = 0.0, z = -29.2 })
+    world.set_pos(climber.userId, 0.0, -29.2, 0.8)
+    local climberSt = mgr.bots[climber.userId].aiState
+    climberSt.climbPhase = AiConfig.CLIMB_PHASE.CLIMB_SEG1
+    climberSt.climbSlot = climbPortal.slotIndex
+    climberSt.climbPortal = climbPortal
+    climberSt.climbGateOpen = true
+    climberSt.currentIntent = AiConfig.INTENT.FARM_ICE
+
+    local jumper = mgr:spawn_bot({ tier = "elite", archetype = "farmer", x = -46.2, z = 54.0 })
+    world.set_pos(jumper.userId, -46.2, 54.0, 3.6)
+    local jumperSt = mgr.bots[jumper.userId].aiState
+    jumperSt.gapPhase = AiConfig.GAP_PHASE.APPROACH
+    jumperSt.gapPortal = gapPortal
+    jumperSt.gapEnterTime = 1.0
+
+    -- 1) 两只 LOD0 个体均处于活跃攀爬/跨隙执行态：step_tick 仅走阶段 A 轻量续推，thinksDone 必须为 0
+    local snaps1, byUid1, grid1 = world.build_snapshots(1.0)
+    local thinks1 = mgr:step_tick(1.0, 1, snaps1, byUid1, grid1, SpatialGrid.new(), {}, nil, SpatialGrid.new())
+    assert.are.equal(0, thinks1, "active climb/gap continuation bots must not consume regular think budget")
+
+    -- 2) 新增 16 只空闲 LOD0 个体：在爬与跨隙个体不挤占配额，16 只空闲个体单帧全部获得常规思考
+    local idleBots = {}
+    for i = 1, 16 do
+      local b = mgr:spawn_bot({ tier = "elite", archetype = "farmer", x = 4.0 + i, z = -34.0 })
+      idleBots[i] = b
+    end
+    local snaps2, byUid2, grid2 = world.build_snapshots(1.1)
+    local thinks2 = mgr:step_tick(1.1, 10, snaps2, byUid2, grid2, SpatialGrid.new(), {}, nil, SpatialGrid.new())
+    assert.are.equal(16, thinks2)
+    for i = 1, 16 do
+      assert.are.equal(10, mgr.bots[idleBots[i].userId].lastThinkTick, "idle bot #" .. i .. " should receive full think")
+    end
+    assert.is_nil(mgr.bots[climber.userId].lastThinkTick, "climbing bot must skip regular stage-B decide")
+
+    -- 3) 在爬（非逃生意图）个体突遭打击濒死全碎且同层紧邻非保护强敌 (0, 0.8, -29.8)：阶段 A 紧急中止攀爬并当帧切入 Flee 反向逃生
+    for i = 1, 16 do
+      mgr:remove_bot(idleBots[i].userId)
+    end
+    climber.health = 15
+    climber.blades = { 0, 0 }
+    local killer = world.add_real("killer", 0.0, -29.8)
+    world.set_pos("killer", 0.0, -29.8, 0.6)
+    killer.protectedEnd = 0.0
+
+    local snaps3, byUid3, grid3 = world.build_snapshots(1.5)
+    local thinks3 = mgr:step_tick(1.5, 20, snaps3, byUid3, grid3, SpatialGrid.new(), {}, nil, SpatialGrid.new())
+    assert.are.equal(AiConfig.CLIMB_PHASE.IDLE, climberSt.climbPhase, "critically wounded climber under same-layer threat must abort climb")
+    assert.are.equal(AiConfig.INTENT.FLEE, climberSt.currentIntent, "aborted climber must immediately enter Flee in same tick")
+    assert.are.equal(1, thinks3)
+  end)
 end)

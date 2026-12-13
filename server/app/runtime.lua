@@ -34,7 +34,7 @@ function Runtime.new(host, opts)
   self._snapList = {}
   self._snapByUid = {}
   self._snapLastCount = 0
-  self._leaderInfo = { userId = nil, x = 0.0, z = 0.0, player = nil }
+  self._leaderInfo = { userId = nil, x = 0.0, y = 0.0, z = 0.0, player = nil }
   self.gmSandbox = GmSandbox.new(SubsystemPorts.build_gm_ports(self))
   local botRng = Rng.new(opts.aiSeed or 20260401)
   self.botManager = BotManager.new(SubsystemPorts.build_bot_ports(self), botRng, {
@@ -108,6 +108,7 @@ function Runtime:_step_tick(now)
         leaderInfo = self._leaderInfo
         leaderInfo.userId = leaderId
         leaderInfo.x = leaderSnap.x
+        leaderInfo.y = leaderSnap.y or 0.0
         leaderInfo.z = leaderSnap.z
         leaderInfo.player = leaderPlayer
       end
