@@ -605,7 +605,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_false(miniRanAfterDestroy, "Destroy 后后续状态消息不得操作已销毁视图")
   end)
 
-  it("死亡复活后收到 ALIVE hud_stats 同步隐藏复活面板并恢复战斗 HUD", function()
+  it("阵亡复活后收到 ALIVE hud_stats 同步隐藏复活面板并恢复战斗 HUD", function()
     local fx = make_env({ isStudio = false, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = false })
 
