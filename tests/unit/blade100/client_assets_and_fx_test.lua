@@ -638,7 +638,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     local customOnFx = nil
     ClientInit.start({
       clientHost = memAdapter,
-      uiHost = { localUserId = "p1" },
       disableCoreGui = function() end,
       bindFrameUpdate = function() end,
       bindRemoteEvents = function(_, onFx) customOnFx = onFx end,

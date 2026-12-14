@@ -211,21 +211,22 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
           fresnelSink[#fresnelSink + 1] = { userId = targetUid, mode = mode }
         end
       end
+      local LeaderTracker = require("client.world_fx.api").LeaderTracker
+      local tracker = LeaderTracker.new(cHost)
       local frameCb
       local renderer = ClientInit.start({
         clientHost = cHost,
-        uiHost = {
-          localUserId = uid,
-          update_leader_arrow = function(spec)
-            arrowSink[#arrowSink + 1] = spec
-          end,
-        },
         disableCoreGui = function() end,
         bindFrameUpdate = function(fn) frameCb = fn end,
         bindRemoteEvents = function() end,
         bindUseItem = function() end,
       })
-      return renderer, frameCb
+      local function step_client()
+        frameCb()
+        local snapshots, lx, ly, lz = renderer:on_frame()
+        arrowSink[#arrowSink + 1] = tracker:compute(renderer.hud:get_leader_state(), snapshots, nil, lx, ly, lz)
+      end
+      return renderer, step_client
     end
 
     local renderer1, frame1 = make_client_for("p1", arrowsP1)
@@ -286,11 +287,15 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 803 })
     local rt = Runtime.new(host)
 
+    local SessionUiTips = require("client.hud.api").SessionUiTips
     local tips = {}
     local hud = HudController.new({
       localUserId = "p2",
-      show_tips = function(msg, dur)
-        tips[#tips + 1] = { msg = msg, dur = dur }
+      on_fx = function(ev, localId)
+        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
+        if msg then
+          tips[#tips + 1] = { msg = msg, dur = dur }
+        end
       end,
     })
     local origBroadcastFx = host.broadcast_fx
@@ -497,8 +502,10 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
     local boardUpdates = {}
     local hud = HudController.new({
       localUserId = "u1",
-      update_leaderboards = function(state)
-        boardUpdates[#boardUpdates + 1] = state
+      on_state_change = function(snapshot, dirty)
+        if dirty and dirty.leaderboards then
+          boardUpdates[#boardUpdates + 1] = snapshot.leaderboards
+        end
       end,
     })
 

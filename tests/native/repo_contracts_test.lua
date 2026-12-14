@@ -683,9 +683,9 @@ describe("repo mechanical contracts", function()
     end
     table.sort(adapterInstanceKeys)
     assert.are.same(
-      { "_tree", "destroy", "fx", "visuals", "world" },
+      { "destroy", "fx", "visuals", "world" },
       adapterInstanceKeys,
-      "SeWorldAdapter 实例顶层仅允许暴露 world/visuals/fx/destroy/_tree 收窄端口，禁止平铺低阶原语或 prompt_goods"
+      "SeWorldAdapter 实例顶层仅允许暴露 world/visuals/fx/destroy 收窄端口，禁止平铺低阶原语、_tree 或 prompt_goods"
     )
     assert.is_nil(probeAdapter.prompt_goods)
     assert.is_nil(probeAdapter.create_blade_unit)

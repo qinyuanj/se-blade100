@@ -869,12 +869,18 @@ describe("blade100 client gap sync, combat FX feedback, loot drop rendering & Se
   end)
 
   it("HudController 展示碎刀/重铸/受击/击杀与灵魂球拾取反馈，并透传战斗 FX 事件", function()
+    local SessionUiTips = require("client.hud.api").SessionUiTips
     local tips = {}
+    local onFxLog = {}
     local fxLog = {}
     local hud = HudController.new({
       localUserId = "p1",
-      show_tips = function(msg, dur)
-        tips[#tips + 1] = { msg = msg, dur = dur }
+      on_fx = function(ev, localId)
+        onFxLog[#onFxLog + 1] = ev
+        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
+        if msg then
+          tips[#tips + 1] = { msg = msg, dur = dur }
+        end
       end,
       on_combat_fx = function(ev)
         fxLog[#fxLog + 1] = ev
@@ -892,13 +898,13 @@ describe("blade100 client gap sync, combat FX feedback, loot drop rendering & Se
       },
     })
 
+    assert.are.equal(6, #onFxLog)
     assert.are.equal(6, #fxLog)
-    assert.are.equal(5, #tips)
+    assert.are.equal(4, #tips)
     assert.matches("重铸", tips[1].msg)
     assert.matches("重铸完成", tips[2].msg)
-    assert.matches("14", tips[3].msg)
-    assert.matches("同归于尽", tips[4].msg)
-    assert.matches("转速", tips[5].msg)
+    assert.matches("同归于尽", tips[3].msg)
+    assert.matches("转速", tips[4].msg)
   end)
 
   it("SeHost 正确创建、更新与销毁掉落物 RenderUnit", function()

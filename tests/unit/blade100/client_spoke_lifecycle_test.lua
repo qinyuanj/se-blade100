@@ -1,5 +1,4 @@
 local Config = require("common.kernel.api").Config
-local Spoke = require("common.packages.spoke.api")
 local ClientInit = require("client.app.api").Bootstrap
 local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
 
@@ -294,13 +293,12 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     ClientInit.Destroy()
   end)
 
-  it("15 轮反复 Init.start/Init.Destroy 后全部引擎连接、唯一属性监听与 SpokeTree 严格归零", function()
+  it("15 轮反复 Init.start/Init.Destroy 后全部引擎连接与唯一属性监听严格归零", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
-    local lastTrees = nil
 
     for round = 1, 15 do
       local renderer = ClientInit.start({ env = fx.env, isStudio = true })
-      assert.are.equal("modular", renderer.uiMode)
+      assert.is_not_nil(renderer.views)
       assert.is_nil(renderer._uiStates, "已拆除 never_equal Spoke UI State 胶水，不应再暴露 _uiStates")
       fx.set_time(100.0 + round * 0.1)
       fx.frameSignal:Fire()
@@ -319,7 +317,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       assert.is_true(fx.dummyUnit._totalAttrConnCount() > 0)
       assert.is_true(fx.botUnit._totalAttrConnCount() > 0)
 
-      lastTrees = renderer._trees
       ClientInit.Destroy()
       ClientInit.Destroy()
 
@@ -337,8 +334,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       assert.are.equal(0, fx.localChar._totalAttrConnCount(), "round " .. round .. " localChar 属性监听未归零")
       assert.are.equal(0, fx.dummyUnit._totalAttrConnCount(), "round " .. round .. " dummyUnit 属性监听未归零")
       assert.are.equal(0, fx.botUnit._totalAttrConnCount(), "round " .. round .. " botUnit 属性监听未归零")
-      assert.is_true(lastTrees.session.is_detached)
-      assert.is_true(lastTrees.clientHost.is_detached)
     end
   end)
 
@@ -401,7 +396,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
   it("回调重入安全：UpdateHud 内重入 Destroy 与 state 回调内重入 Init.start 均安全归零无崩溃", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })
-    local trees1 = renderer._trees
 
     local origUpdateHud = renderer.views.hud.UpdateHud
     local destroyedOnce = false
@@ -425,11 +419,9 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     })
 
     assert.is_true(destroyedOnce)
-    assert.is_nil(trees1.session.fault)
-    assert.is_true(trees1.session.is_detached)
-    assert.is_true(trees1.clientHost.is_detached)
     assert.are.equal(0, fx.frameSignal:count())
     assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
     assert.are.equal(0, fx.localChar._totalAttrConnCount())
 
     local fx2 = make_env({ isStudio = true, startTime = 200.0 })
@@ -500,8 +492,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     })
 
     assert.is_true(#loggedErrors >= 1, "RespawnView 抛错应被捕获并上报 logger")
-    assert.is_nil(renderer._trees.session.fault)
-    assert.is_nil(renderer._trees.clientHost.fault)
 
     fx.stateSignal:Fire({
       kind = "hud_stats",
@@ -615,7 +605,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_false(miniRanAfterDestroy, "Destroy 后后续状态消息不得操作已销毁视图")
   end)
 
-  it("RespawnPanelTree 精确透传 clear_respawn_state 的 nil，不会误回退旧 respawnState 并恢复战斗 HUD", function()
+  it("死亡复活后收到 ALIVE hud_stats 同步隐藏复活面板并恢复战斗 HUD", function()
     local fx = make_env({ isStudio = false, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = false })
 
@@ -636,18 +626,27 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       displaySeconds = 6,
     })
     assert.is_table(lastRs)
+    assert.is_true(lastRs.visible)
     assert.is_true(renderer.hud:is_combat_hud_suppressed())
 
-    renderer.hud:clear_respawn_state()
-    assert.is_nil(lastRs, "显式 clear_respawn_state 须透传 nil 而非旧缓存")
+    fx.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      caps = {},
+    })
+    assert.is_table(lastRs)
+    assert.is_false(lastRs.visible)
     assert.is_false(renderer.hud:is_combat_hud_suppressed())
   end)
 
   it("SeWorldAdapter 独立使用（默认直连真实 spoke）支持唯一本地属性监听与 destroy 完整归零", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
-    assert.are.equal(Spoke.SpokeTree, getmetatable(adapter._tree))
-    assert.is_false(adapter._tree.is_detached)
 
     local attrs1 = adapter.world.get_local_char_attrs()
     assert.are.equal(15, attrs1[Config.ATTRS.MASK])
@@ -661,7 +660,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(7, adapter.world.get_local_char_attrs()[Config.ATTRS.MASK])
 
     adapter.destroy()
-    assert.is_true(adapter._tree.is_detached)
     assert.are.equal(0, fx.localChar._totalAttrConnCount())
     assert.are.equal(0, fx.botUnit._totalAttrConnCount())
     assert.are.equal(0, fx.worldChildAdded:count())
@@ -714,7 +712,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
   it("BotContainer 整体移除与重建（无逐子 ChildRemoved）时旧单位属性监听严格归零且新容器可正常接管", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })
-    assert.are.equal("modular", renderer.uiMode)
+    assert.is_not_nil(renderer.views)
 
     fx.frameSignal:Fire()
     assert.is_true(fx.botUnit._totalAttrConnCount() > 0)

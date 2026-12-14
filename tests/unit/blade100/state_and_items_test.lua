@@ -578,24 +578,29 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(createdHeld[2].visible)
     assert.are.equal("none", fresnelCalls[#fresnelCalls].mode)
 
+    local SessionUiTips = require("client.hud.api").SessionUiTips
     local sentIntents = {}
     local tips = {}
-    local useTrigger = nil
-    local handles = ClientInit.start({
-      clientHost = cHost,
-      uiHost = {
-        localUserId = "p1",
-        send_intent = function(p) sentIntents[#sentIntents + 1] = p end,
-        show_tips = function(msg) tips[#tips + 1] = msg end,
-      },
-      disableCoreGui = function() end,
-      bindFrameUpdate = function() end,
-      bindRemoteEvents = function() end,
-      bindUseItem = function(fn) useTrigger = fn end,
+    local hud = HudController.new({
+      localUserId = "p1",
+      on_command = function(cmd)
+        if cmd.kind == "send_intent" then
+          sentIntents[#sentIntents + 1] = cmd.payload
+          return true
+        elseif cmd.kind == "show_action_tip" and cmd.msg then
+          tips[#tips + 1] = cmd.msg
+        end
+      end,
+      on_fx = function(ev, localId)
+        local msg = SessionUiTips.format_fx_tip(ev, localId)
+        if msg then
+          tips[#tips + 1] = msg
+        end
+      end,
     })
-
-    local hud = handles.hud
-    assert.is_not_nil(useTrigger)
+    local function useTrigger(dir)
+      return hud:request_use_held_item(dir)
+    end
 
     hud:on_state_message(Protocol.build_hud_payload({
       state = Config.PLAYER_STATE.ALIVE,

@@ -354,7 +354,6 @@ describe("blade100 client pooled renderer & init", function()
     local renderer = ClientInit.start({
       env = mockEnv,
       isStudio = false,
-      uiHost = {},
       disableCoreGui = function() end,
       bindUseItem = function() return nil end,
       bindRemoteEvents = function() return nil end,
@@ -701,7 +700,6 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes銆佹湰鍦拌鑹查噸鐢
       ClientInit.start({
         env = fx.env,
         isStudio = false,
-        uiHost = {},
         disableCoreGui = function() end,
         bindUseItem = function() return nil end,
         bindRemoteEvents = function() return nil end,
@@ -720,7 +718,6 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes銆佹湰鍦拌鑹查噸鐢
       ClientInit.start({
         env = fx2.env,
         isStudio = false,
-        uiHost = {},
         disableCoreGui = function() end,
         bindUseItem = function() return nil end,
         bindRemoteEvents = function() return nil end,
@@ -929,7 +926,6 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes銆佹湰鍦拌鑹查噸鐢
       ClientInit.start({
         env = fx.env,
         isStudio = true,
-        uiHost = {},
         disableCoreGui = function() end,
         bindUseItem = function() return nil end,
         bindRemoteEvents = function() return nil end,
@@ -996,7 +992,6 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes銆佹湰鍦拌鑹查噸鐢
       ClientInit.start({
         env = fx.env,
         isStudio = true,
-        uiHost = {},
         disableCoreGui = function() end,
         bindUseItem = function() return nil end,
         bindRemoteEvents = function() return nil end,

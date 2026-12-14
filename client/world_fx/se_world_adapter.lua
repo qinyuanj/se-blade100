@@ -454,7 +454,6 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     world = world,
     visuals = visuals,
     fx = fx,
-    _tree = clientHostTree,
   }
 
   local function resolve_local_player()

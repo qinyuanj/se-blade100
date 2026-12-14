@@ -129,13 +129,6 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     local frameCb = nil
     local renderer = ClientInit.start({
       clientHost = cHost,
-      uiHost = {
-        localUserId = "victim",
-        update_hud = function(s) hudUpdates[#hudUpdates + 1] = s end,
-        update_respawn_ui = function(s) respawnUiEvents[#respawnUiEvents + 1] = s end,
-        show_tips = function(msg, dur) tips[#tips + 1] = { msg = msg, dur = dur } end,
-        send_intent = function(p) return rt:on_intent("victim", p) end,
-      },
       disableCoreGui = function() end,
       bindFrameUpdate = function(fn) frameCb = fn end,
       bindRemoteEvents = function() end,
@@ -231,7 +224,6 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     assert.is_near(8.0, rs.respawnRemain, 1e-6)
     assert.is_near(8.0, rs.respawnTotal, 1e-6)
     assert.are.equal(8, rs.displaySeconds)
-    assert.is_true(#respawnUiEvents >= 1)
 
     host:tick_frames(rt, 90, 1 / 30)
     frameCb()
@@ -257,10 +249,16 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     })
     local rt = Runtime.new(host)
 
+    local SessionUiTips = require("client.hud.api").SessionUiTips
     local tips = {}
     local hud = HudController.new({
       localUserId = "hero",
-      show_tips = function(msg, dur) tips[#tips + 1] = { msg = msg, dur = dur } end,
+      on_fx = function(ev, localId)
+        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
+        if msg then
+          tips[#tips + 1] = { msg = msg, dur = dur }
+        end
+      end,
     })
     local origSendUi = host.send_ui
     host.send_ui = function(uid, payload)

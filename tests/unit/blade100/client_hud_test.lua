@@ -96,8 +96,17 @@ describe("blade100 client visual tiers & HUD controller", function()
     local tips = {}
     local hud = HudController.new({
       localUserId = "p1",
-      update_hud = function(state) hudUpdates[#hudUpdates + 1] = state end,
-      show_tips = function(msg, dur) tips[#tips + 1] = { msg = msg, dur = dur } end,
+      on_state_change = function(snapshot, dirty)
+        if dirty and dirty.hudStatsChanged then
+          hudUpdates[#hudUpdates + 1] = snapshot.hudStats
+        end
+      end,
+      on_fx = function(ev, localId)
+        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
+        if msg then
+          tips[#tips + 1] = { msg = msg, dur = dur }
+        end
+      end,
     })
 
     hud:on_state_message({
@@ -142,15 +151,9 @@ describe("blade100 client visual tiers & HUD controller", function()
   it("ClientInit.start 绑定 RemoteEvent 状态/FX 通道并驱动 HUD 与渲染", function()
     local cHost = MemoryWorldFxAdapter.new()
     local stateCb, fxCb
-    local hudUpdates = {}
 
     local handles = ClientInit.start({
       clientHost = cHost,
-      uiHost = {
-        localUserId = "p1",
-        update_hud = function(s) hudUpdates[#hudUpdates + 1] = s end,
-        show_tips = function() end,
-      },
       disableCoreGui = function() end,
       bindFrameUpdate = function() end,
       bindRemoteEvents = function(onState, onFx)
@@ -163,8 +166,8 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_not_nil(stateCb)
     assert.is_not_nil(fxCb)
     stateCb({ kind = "hud_stats", bladeLevel = 5, bladeMaxDur = 38 })
-    assert.are.equal(1, #hudUpdates)
     assert.are.equal(5, handles.hud:get_hud_state().bladeLevel)
+    assert.are.equal(38, handles.hud:get_hud_state().bladeMaxDur)
   end)
 
   it("SE EUI 接线：使用 EUIButton.Disabled 置灰、动态视口更新榜首箭 Position/Opacity/Rotation/Visible、更新 HUD 并绑定商城与移动端道具按钮", function()
@@ -373,7 +376,8 @@ describe("blade100 client visual tiers & HUD controller", function()
     }
 
     local renderer = ClientInit.start({ env = env })
-    assert.are.equal("modular", renderer.uiMode)
+    assert.is_not_nil(renderer.hud)
+    assert.is_not_nil(byName.btn_useHeldItem)
 
     local useItemBtn = byName.btn_useHeldItem
     local leaderArrow = byName.img_leaderArrow
@@ -542,7 +546,12 @@ describe("blade100 client visual tiers & HUD controller", function()
     local nilTips = {}
     local hudNil = HudController.new({
       localUserId = nil,
-      show_tips = function(msg, dur) nilTips[#nilTips + 1] = { msg = msg, dur = dur } end,
+      on_fx = function(ev, localId)
+        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
+        if msg then
+          nilTips[#nilTips + 1] = { msg = msg, dur = dur }
+        end
+      end,
     })
     hudNil:on_fx_message({
       events = {
@@ -555,7 +564,12 @@ describe("blade100 client visual tiers & HUD controller", function()
     local casterTips = {}
     local hudCaster = HudController.new({
       localUserId = 1001,
-      show_tips = function(msg, dur) casterTips[#casterTips + 1] = { msg = msg, dur = dur } end,
+      on_fx = function(ev, localId)
+        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
+        if msg then
+          casterTips[#casterTips + 1] = { msg = msg, dur = dur }
+        end
+      end,
     })
     hudCaster:on_fx_message({
       events = {
@@ -755,9 +769,6 @@ describe("blade100 client visual tiers & HUD controller", function()
 
     msg = SessionUiTips.format_fx_tip({ type = "player_hit", victimId = "p1", damage = 14 }, "p1")
     assert.is_nil(msg)
-    msg, dur = SessionUiTips.format_fx_tip({ type = "player_hit", victimId = "p1", damage = 14 }, "p1", { includeLocalHitFallback = true })
-    assert.are.equal("受到攻击 -14 生命", msg)
-    assert.are.equal(1.0, dur)
 
     assert.are.equal("拾取强化：刀数+1", SessionUiTips.format_loot_pickup_tip({ rewardKind = "upgrade", rewardId = "blade_count" }))
     assert.are.equal("拾取道具：冰雪球", SessionUiTips.format_loot_pickup_tip({ rewardKind = "held", rewardId = "Snowball" }))
@@ -914,12 +925,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("send_intent", commands[5].kind)
     assert.are.equal(Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE, commands[5].payload.kind)
 
-    hud:clear_respawn_state()
-    assert.is_nil(hud:get_respawn_state())
-    assert.is_false(hud:is_combat_hud_suppressed())
-    assert.is_true(stateEvents[#stateEvents].dirty.respawn)
-    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
-
     hud:on_fx_message({
       events = { { type = "blade_break", ownerId = "p1", remainingBlades = 2 } },
     }, 105.0)
@@ -928,25 +933,25 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(105.0, fxEvents[1].now)
   end)
 
-  it("step_frame 实时倒计时跨 0.1s 刻度时同步标记 dirty.hudTimersChanged 并触发旧端口 update_hud_timers", function()
+  it("step_frame 实时倒计时跨 0.1s 刻度时同步标记 dirty.hudTimersChanged 并通过窄端口 on_state_change 通知", function()
     local stateDirties = {}
     local timerCalls = {}
     local hudCalls = {}
 
     local hud = HudController.new({
       localUserId = "p1",
-      on_state_change = function(_, dirty)
+      on_state_change = function(snapshot, dirty)
         stateDirties[#stateDirties + 1] = dirty
-      end,
-      update_hud = function(stats)
-        hudCalls[#hudCalls + 1] = stats
-      end,
-      update_hud_timers = function(stats)
-        timerCalls[#timerCalls + 1] = {
-          invulnerableRemain = stats.invulnerableRemain,
-          stunRemain = stats.stunRemain,
-          reforgeRemain = stats.reforgeRemain,
-        }
+        if dirty and dirty.hudStatsChanged then
+          hudCalls[#hudCalls + 1] = snapshot.hudStats
+        elseif dirty and dirty.hudTimersChanged then
+          local stats = snapshot.hudStats
+          timerCalls[#timerCalls + 1] = {
+            invulnerableRemain = stats.invulnerableRemain,
+            stunRemain = stats.stunRemain,
+            reforgeRemain = stats.reforgeRemain,
+          }
+        end
       end,
     })
 
@@ -999,16 +1004,17 @@ describe("blade100 client visual tiers & HUD controller", function()
     local stateDirties = {}
     local hud = HudController.new({
       localUserId = "p1",
-      on_state_change = function(_, dirty)
+      on_state_change = function(snapshot, dirty)
         stateDirties[#stateDirties + 1] = dirty
-      end,
-      update_hud_timers = function(stats)
-        timerCalls[#timerCalls + 1] = {
-          invulnerableRemain = stats.invulnerableRemain,
-          protectedRemain = stats.protectedRemain,
-          isInvulnerable = stats.isInvulnerable,
-          isProtected = stats.isProtected,
-        }
+        if dirty and dirty.hudTimersChanged then
+          local stats = snapshot.hudStats
+          timerCalls[#timerCalls + 1] = {
+            invulnerableRemain = stats.invulnerableRemain,
+            protectedRemain = stats.protectedRemain,
+            isInvulnerable = stats.isInvulnerable,
+            isProtected = stats.isProtected,
+          }
+        end
       end,
     })
 
@@ -1064,8 +1070,10 @@ describe("blade100 client visual tiers & HUD controller", function()
     local offlineTimers = 0
     local offlineHud = HudController.new({
       localUserId = "p2",
-      update_hud_timers = function()
-        offlineTimers = offlineTimers + 1
+      on_state_change = function(_, dirty)
+        if dirty and dirty.hudTimersChanged then
+          offlineTimers = offlineTimers + 1
+        end
       end,
     })
     offlineHud:on_state_message({
