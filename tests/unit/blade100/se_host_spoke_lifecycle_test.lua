@@ -1,170 +1,18 @@
-local SeHost = require("server.app.api").SeHost
 local spoke = require("common.packages.spoke.api")
-
-local function make_countable_signal()
-  local listeners = {}
-  local sig = {}
-  function sig:Connect(fn)
-    local entry = { fn = fn, active = true }
-    listeners[#listeners + 1] = entry
-    return {
-      Disconnect = function()
-        entry.active = false
-      end,
-    }
-  end
-  function sig:Fire(...)
-    local snap = {}
-    for i = 1, #listeners do
-      snap[i] = listeners[i]
-    end
-    for i = 1, #snap do
-      if snap[i].active then
-        snap[i].fn(...)
-      end
-    end
-  end
-  function sig:count()
-    local c = 0
-    for i = 1, #listeners do
-      if listeners[i].active then
-        c = c + 1
-      end
-    end
-    return c
-  end
-  return sig
-end
-
-local function make_vec3(x, y, z)
-  return { x = x or 0, y = y or 0, z = z or 0 }
-end
+local SeHostTestEnv = require("tests.support.se_host_test_env")
 
 local function make_char(label)
-  return {
-    _label = label,
-    pos = make_vec3(0, 2, 0),
-    yaw = 0,
-    Visible = true,
-    Controller = {
-      Health = 0,
-      MaxHealth = 0,
-      WalkSpeed = 0,
-      SetStateEnabled = function() end,
-    },
-    GetPosition = function(self) return self.pos end,
-    GetYaw = function(self) return self.yaw end,
-    SetPosition = function(self, v) self.pos = v end,
-    SetAttribute = function() end,
-    EnableFresnelEffect = function() end,
-    Destroy = function(self) self.destroyed = true end,
-  }
+  return SeHostTestEnv.make_char({ label = label })
 end
 
 local function make_se_env()
-  local serverTime = 100.0
-  local playerAdded = make_countable_signal()
-  local playerRemoving = make_countable_signal()
-  local heartbeat = make_countable_signal()
-  local purchaseCompleted = make_countable_signal()
-  local remoteEvents = {}
-  local playerMap = {}
-  local playerList = {}
-
-  local Players = {
-    PlayerAdded = playerAdded,
-    PlayerRemoving = playerRemoving,
-    GetPlayers = function() return playerList end,
-    GetPlayerByUserId = function(_, uid) return playerMap[uid] end,
-  }
-  local RunService = {
-    Heartbeat = heartbeat,
-    IsStudio = function() return true end,
-  }
-  local World = {
-    GetServerTime = function() return serverTime end,
-    CreateUnit = function(_, unitType, props)
-      return {
-        unitType = unitType,
-        props = props or {},
-        attrs = {},
-        SetAttribute = function(self, k, v) self.attrs[k] = v end,
-        Destroy = function(self) self.destroyed = true end,
-      }
-    end,
-    FindFirstChild = function() return nil end,
-  }
-  local CommodityService = {
-    GoodsPurchaseCompleted = purchaseCompleted,
-  }
-  local services = {
-    Players = Players,
-    RunService = RunService,
-    World = World,
-    CommodityService = CommodityService,
-  }
-
-  local RemoteEvent = {
-    New = function(name)
-      if not remoteEvents[name] then
-        remoteEvents[name] = {
-          Name = name,
-          OnServerEvent = make_countable_signal(),
-          FireClient = function() end,
-          FireAllClients = function() end,
-        }
-      end
-      return remoteEvents[name]
-    end,
-  }
-
-  local env = {
-    game = {
-      GetService = function(_, name) return services[name] end,
-      BindToClose = function() end,
-    },
-    Vector3 = { New = make_vec3 },
-    CFrame = { New = function(...) return { ... } end },
-    Color = { New = function(...) return { ... } end },
-    Color3 = { New = function(...) return { ... } end },
-    Enums = { UnitType = { WorldUnit = "WorldUnit", EffectUnit = "EffectUnit" } },
-    RemoteEvent = RemoteEvent,
-  }
-
-  local function make_player(uid, name, charImmediate)
-    local p = {
-      UserId = uid,
-      Character = charImmediate,
-      CharacterAdded = make_countable_signal(),
-      LoseClient = make_countable_signal(),
-      GetName = function() return name or tostring(uid) end,
-    }
-    return p
-  end
-
-  local function set_online(p)
-    playerMap[p.UserId] = p
-  end
-
-  return env, {
-    playerAdded = playerAdded,
-    playerRemoving = playerRemoving,
-    heartbeat = heartbeat,
-    purchaseCompleted = purchaseCompleted,
-    remoteEvents = remoteEvents,
-    make_player = make_player,
-    set_online = set_online,
-    tick = function(dt)
-      serverTime = serverTime + (dt or (1 / 30))
-      heartbeat:Fire(dt or (1 / 30))
-    end,
-  }
+  return SeHostTestEnv.create({ startTime = 100.0, isStudio = true })
 end
 
 describe("se_host spoke lifecycle & isolation", function()
   it("玩家反复进出、同账号快速重进、角色重建与 LoseClient/PlayerRemoving 乱序竞态均安全且连接归零", function()
-    local env, d = make_se_env()
-    local started = SeHost.start(env)
+    local _, d = make_se_env()
+    local started = d.start_host()
     assert.is_nil(started.tree.fault)
 
     local leaveCount = 0
@@ -222,7 +70,7 @@ describe("se_host spoke lifecycle & isolation", function()
     assert.are.equal(0, p2.LoseClient:count())
 
     local hbBase = d.heartbeat:count()
-    local p3 = d.make_player("u3", "P3", nil)
+    local p3 = d.make_player("u3", "P3", false)
     d.set_online(p3)
     d.playerAdded:Fire(p3)
     assert.is_nil(started.runtime:get_player("u3"))
@@ -256,8 +104,8 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("回调重入安全：on_player_join 内重入触发 LoseClient 时安全清理且不崩溃", function()
-    local env, d = make_se_env()
-    local started = SeHost.start(env)
+    local _, d = make_se_env()
+    local started = d.start_host()
 
     local origJoin = started.runtime.on_player_join
     local pReenter = d.make_player("u_reenter", "Reenter", make_char("r1"))
@@ -289,7 +137,7 @@ describe("se_host spoke lifecycle & isolation", function()
       return { p1 }
     end
 
-    local started = SeHost.start(env)
+    local started = d.start_host()
     Players.GetPlayers = origGetPlayers
     assert.is_not_nil(started.runtime:get_player("u_dup"))
     assert.is_false(p1.Character.destroyed == true)
@@ -313,8 +161,8 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("on_player_join 内重入触发 LoseClient 并同帧接管新 player 会话时，旧会话清理不得误踢新会话", function()
-    local env, d = make_se_env()
-    local started = SeHost.start(env)
+    local _, d = make_se_env()
+    local started = d.start_host()
 
     local pOld = d.make_player("u_swap", "Old", make_char("old_c"))
     local pNew = d.make_player("u_swap", "New", make_char("new_c"))
@@ -345,9 +193,9 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("tree.fault 故障隔离：独立 SpokeTree 故障不会中断 SeHostTree 主树运行", function()
-    local env, d = make_se_env()
+    local _, d = make_se_env()
     local silentLogger = { log = function() end, error = function() end }
-    local started = SeHost.start(env, { logger = silentLogger })
+    local started = d.start_host({ logger = silentLogger })
 
     local triggerState = spoke.State.new("faultProbe", 0)
     local faultTree = spoke.SpokeTree.spawn("FaultyProbeTree", spoke.Effect.new("FaultProbe", function(s)

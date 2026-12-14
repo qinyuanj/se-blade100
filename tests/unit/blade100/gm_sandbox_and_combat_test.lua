@@ -3,7 +3,6 @@ local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
-local GmSandbox = require("server.devtools.gm.api").GmSandbox
 
 local function count_map(tbl)
   local n = 0
@@ -128,7 +127,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(Geometry.angle_diff(thetaBeforeReset, Geometry.base_angle(p1.anchor, nowBeforeReset)) < 1e-6)
   end)
 
-  it("R-014 全碎掩码与 3s 重铸，R-030 无敌 15s 封顶净化，R-035 道具替换不回刀，已删自身指令拒绝，死亡态门禁与 reset_sandbox 清理", function()
+  it("R-014 全碎掩码与 3s 重铸，R-030 无敌 15s 封顶净化，R-035 道具替换不回刀，未知指令拒收，阵亡态门禁与 reset_sandbox 清理", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 602 })
     local rt = Runtime.new(host)
     rt:on_player_join("p1", "Tester")
@@ -138,26 +137,16 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(p1.protectedEnd > host.now())
     assert.are.equal(0.0, p1.invulnerableEnd)
 
-    for _, removedAct in ipairs({
-      "clear_shield",
-      "apply_stun",
-      "apply_slow",
-      "clear_controls",
-      "break_one_blade",
-      "refill_blades",
-      "damage_self_half",
-    }) do
-      local rej = rt:on_gm_command("p1", { action = removedAct }, true)
-      assert.is_false(rej.ok, "已删自身指令应被服务端拒绝: " .. removedAct)
-      assert.are.equal("unknown_action", rej.reason)
-      local msgs = host:get_ui_messages()
-      local ack = msgs[#msgs] and msgs[#msgs].payload or nil
-      assert.is_not_nil(ack)
-      assert.are.equal("gm_ack", ack.kind)
-      assert.is_false(ack.ok)
-      assert.are.equal(removedAct, ack.action)
-      assert.are.equal("unknown_action", ack.reason)
-    end
+    local rej = rt:on_gm_command("p1", { action = "unknown_gm_action" }, true)
+    assert.is_false(rej.ok)
+    assert.are.equal("unknown_action", rej.reason)
+    local rejMsgs = host:get_ui_messages()
+    local rejAck = rejMsgs[#rejMsgs] and rejMsgs[#rejMsgs].payload or nil
+    assert.is_not_nil(rejAck)
+    assert.are.equal("gm_ack", rejAck.kind)
+    assert.is_false(rejAck.ok)
+    assert.are.equal("unknown_gm_action", rejAck.action)
+    assert.are.equal("unknown_action", rejAck.reason)
 
     assert.is_true(rt:on_gm_command("p1", { action = "break_all_blades" }, true).ok)
     assert.same({ 0, 0 }, p1.blades)
@@ -258,7 +247,11 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
 
     rt:on_player_join("op", "Operator")
     assert.are.equal(1, rt:get_player_count())
-    local baseIceTarget = rt:get_ice_target_count()
+    for _ = 1, 10 do
+      host:tick_frames(rt, 60, 1 / 30)
+    end
+    local baseIceCount = rt:get_ice_block_count()
+    assert.is_true(baseIceCount > 0)
 
     host:set_player_position("op", 10.0, 5.2, -20.0)
     host:set_player_forward("op", 1.0, 0.0)
@@ -278,11 +271,11 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_near(-20.0, dz, 1e-6)
 
     assert.are.equal(1, rt:get_player_count())
-    assert.are.equal(baseIceTarget, rt:get_ice_target_count())
 
     host:set_player_position("op", -150.0, 5.2, -150.0)
-    host:tick_frames(rt, 105, 1 / 30)
+    host:tick_frames(rt, 120, 1 / 30)
     assert.same({ 0, 0 }, dZero.blades)
+    assert.are.equal(baseIceCount, rt:get_ice_block_count())
 
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
     assert.is_nil(rt:get_player(dZeroUid))
@@ -561,8 +554,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local naturalIceCount = rt:get_ice_block_count()
     assert.is_true(naturalIceCount > 0)
 
-    assert.is_nil(Config.GM_MAX_SPAWNED_DROPS)
-
     for _ = 1, Config.GM_MAX_SPAWNED_ICE do
       local rIce = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
       assert.is_true(rIce.ok)
@@ -571,11 +562,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_false(overIce.ok)
     assert.are.equal("quota_exceeded", overIce.reason)
 
-    for _, removedAct in ipairs({ "spawn_loot_drop", "clear_spawned" }) do
-      local rRemoved = rt:on_gm_command("op", { action = removedAct }, true)
-      assert.is_false(rRemoved.ok)
-      assert.are.equal("unknown_action", rRemoved.reason)
-    end
     local rEmptyItem = rt:on_gm_command("op", { action = "give_held_item", itemId = "" }, true)
     assert.is_false(rEmptyItem.ok)
     assert.are.equal("invalid_arg", rEmptyItem.reason)

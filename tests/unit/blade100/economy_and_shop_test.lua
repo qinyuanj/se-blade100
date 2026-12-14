@@ -738,7 +738,7 @@ end)
 
 describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wiring", function()
   local HudController = require("client.hud.api").HudController
-  local SeHost = require("server.app.api").SeHost
+  local SeHostTestEnv = require("tests.support.se_host_test_env")
 
   it("HudController 满档商城按钮置灰并拦截重复购买，拉起付费复活自动发 PauseRespawnTimer / CancelRespawnPause", function()
     local host = FakeHost.new({
@@ -820,170 +820,63 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
   end)
 
   it("SeHost 接入 CommodityService.GoodsPurchaseCompleted、Blade100_Perm_v1 读写与 LoseClient/BindToClose 刷盘", function()
-    local function make_signal()
-      local handlers = {}
-      return {
-        Connect = function(_, fn) handlers[#handlers + 1] = fn end,
-        Fire = function(_, ...)
-          for _, fn in ipairs(handlers) do fn(...) end
-        end,
-      }
-    end
+    local _, driver = SeHostTestEnv.create({
+      permTable = {
+        u1 = {
+          version = 1,
+          permStats = { lv = 1, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+          permRespawnCharmCount = 1,
+        },
+      },
+    })
 
-    local serverTime = 0.0
-    local playerAdded = make_signal()
-    local playerRemoving = make_signal()
-    local heartbeat = make_signal()
-    local goodsPurchaseCompleted = make_signal()
-    local closeCallbacks = {}
-    local playerById = {}
-    local permTable = {
-      u1 = {
-        version = 1,
-        permStats = { lv = 1, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
-        permRespawnCharmCount = 1,
-      },
-    }
-    local storeSets = {}
-    local remoteEvents = {}
-
-    local env = {
-      Enums = {
-        ControllerStateType = { EggyLiftStart = 1, Climbing = 2, EggyRush = 3, EggyRoll = 4, Jumping = 5 },
-        RaycastFilterType = { Exclude = 0 },
-      },
-      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
-      Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
-      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
-      RemoteEvent = {
-        New = function(name)
-          if not remoteEvents[name] then
-            remoteEvents[name] = {
-              OnServerEvent = make_signal(),
-              FireAllClients = function() end,
-              FireClient = function() end,
-            }
-          end
-          return remoteEvents[name]
-        end,
-      },
-    }
-    local permDataStore = {
-      GetAsync = function(_, key) return permTable[key] end,
-      SetAsync = function(_, key, val)
-        permTable[key] = val
-        storeSets[#storeSets + 1] = { key = key, val = val }
-      end,
-    }
-    local services = {
-      World = {
-        GetServerTime = function() return serverTime end,
-        CreateUnit = function() return { SetAttribute = function() end, Destroy = function() end } end,
-      },
-      Players = {
-        PlayerAdded = playerAdded,
-        PlayerRemoving = playerRemoving,
-        GetPlayers = function()
-          local list = {}
-          for _, p in pairs(playerById) do list[#list + 1] = p end
-          return list
-        end,
-        GetPlayerByUserId = function(_, uid) return playerById[uid] end,
-      },
-      RunService = { Heartbeat = heartbeat },
-      PhysicsService = { Raycast = function() return nil end },
-      DataStoreService = {
-        GetDataStore = function(_, name)
-          assert.are.equal("Blade100_Perm_v1", name)
-          return permDataStore
-        end,
-      },
-      CommodityService = {
-        GoodsPurchaseCompleted = goodsPurchaseCompleted,
-        ShowGoodsPurchasePanel = function() end,
-      },
-    }
-    env.game = {
-      GetService = function(_, name) return services[name] end,
-      BindToClose = function(_, fn) closeCallbacks[#closeCallbacks + 1] = fn end,
-    }
-
-    local function add_se_player(uid)
-      local char = {
-        pos = { x = 0, y = 2, z = 0 },
-        yaw = 0,
-        Visible = true,
-        Controller = { Health = 0, MaxHealth = 0, WalkSpeed = 0, SetStateEnabled = function() end },
-        GetPosition = function(self) return self.pos end,
-        GetYaw = function(self) return self.yaw end,
-        SetPosition = function(self, v) self.pos = v end,
-        SetAttribute = function() end,
-        EnableFresnelEffect = function() end,
-        Destroy = function() end,
-      }
-      local p = {
-        UserId = uid,
-        Character = char,
-        CharacterAdded = make_signal(),
-        LoseClient = make_signal(),
-        GetName = function() return uid end,
-      }
-      playerById[uid] = p
-      playerAdded:Fire(p)
-      p.CharacterAdded:Fire(char)
-      return p
-    end
-
-    local started = SeHost.start(env)
-    local p1 = add_se_player("u1")
-    local p2 = add_se_player("u2")
+    local started = driver.start_host()
+    local p1 = driver.add_player("u1", "u1")
+    assert.are.same({ "Blade100_Perm_v1" }, driver.dataStoreNames)
+    local p2 = driver.add_player("u2", "u2")
     local r1 = started.runtime:get_player("u1")
     assert.are.equal(2, r1.stats.bladeLevel)
     assert.are.equal(1, r1.permRespawnCharmCount)
 
-    goodsPurchaseCompleted:Fire(Config.GOODS_ID.PERM_HP, 1, p1)
-    goodsPurchaseCompleted:Fire(Config.GOODS_ID.PERM_SPD, 2, p2)
+    driver.fire_goods_purchase(Config.GOODS_ID.PERM_HP, 1, p1)
+    driver.fire_goods_purchase(Config.GOODS_ID.PERM_SPD, 2, p2)
     assert.are.equal(1, r1.permStats.hp)
     assert.are.equal(2, started.runtime:get_player("u2").permStats.spd)
 
     p1.LoseClient:Fire()
-    assert.are.equal(1, #storeSets)
-    assert.are.equal("u1", storeSets[1].key)
-    assert.are.equal(1, permTable.u1.permStats.lv)
-    assert.are.equal(1, permTable.u1.permStats.hp)
+    assert.are.equal(1, #driver.storeSets)
+    assert.are.equal("u1", driver.storeSets[1].key)
+    assert.are.equal(1, driver.permTable.u1.permStats.lv)
+    assert.are.equal(1, driver.permTable.u1.permStats.hp)
 
-    for _, fn in ipairs(closeCallbacks) do
-      fn()
-    end
-    assert.are.equal(2, #storeSets)
-    assert.are.equal("u2", storeSets[2].key)
-    assert.are.equal(2, permTable.u2.permStats.spd)
+    driver.run_close_callbacks()
+    assert.are.equal(2, #driver.storeSets)
+    assert.are.equal("u2", driver.storeSets[2].key)
+    assert.are.equal(2, driver.permTable.u2.permStats.spd)
 
-    local origGetAsync = permDataStore.GetAsync
-    permTable.uErr = {
+    local origGetAsync = driver.permDataStore.GetAsync
+    driver.permTable.uErr = {
       version = 1,
       permStats = { lv = 2, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
       permRespawnCharmCount = 2,
     }
-    permDataStore.GetAsync = function(ds, key)
+    driver.permDataStore.GetAsync = function(ds, key)
       if key == "uErr" then
         error("DataStore GetAsync timeout")
       end
       return origGetAsync(ds, key)
     end
-    local pErr = add_se_player("uErr")
+    local pErr = driver.add_player("uErr", "uErr")
     local rErr = started.runtime:get_player("uErr")
     assert.is_true(rErr.permLoadFailed)
-    goodsPurchaseCompleted:Fire(Config.GOODS_ID.PERM_LEN, 1, pErr)
+    driver.fire_goods_purchase(Config.GOODS_ID.PERM_LEN, 1, pErr)
     assert.are.equal(0, rErr.permStats.len)
-    local setsBeforeErrLeave = #storeSets
+    local setsBeforeErrLeave = #driver.storeSets
     pErr.LoseClient:Fire()
-    for _, fn in ipairs(closeCallbacks) do
-      fn()
-    end
-    assert.are.equal(setsBeforeErrLeave, #storeSets)
-    assert.are.equal(2, permTable.uErr.permStats.lv)
-    assert.are.equal(2, permTable.uErr.permRespawnCharmCount)
+    driver.run_close_callbacks()
+    assert.are.equal(setsBeforeErrLeave, #driver.storeSets)
+    assert.are.equal(2, driver.permTable.uErr.permStats.lv)
+    assert.are.equal(2, driver.permTable.uErr.permRespawnCharmCount)
   end)
 end)
 

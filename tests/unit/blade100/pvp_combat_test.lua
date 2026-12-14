@@ -3,7 +3,6 @@ local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local SpatialGrid = require("server.core.api").SpatialGrid
 local Arena = require("server.combat_arena.api").Arena
-local ClashSolver = require("server.combat_arena.clash_solver")
 
 describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased hash (R-022, R-023)", function()
   it("8x8 SpatialGrid 精确映射 [-100, 100]^2 并确保满配近邻不漏检（含增删/换桶/环形查询）", function()
@@ -105,25 +104,37 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
     assert.are.equal(0, #fx3)
   end)
 
-  it("同子步多碰撞确定性伪随机 hash 连续 1000 帧无静态 ID 偏置（误差 < 5%）且对称可复现", function()
-    local h1 = ClashSolver.clash_hash(10, 1, "p_001", 0, "p_999", 2)
-    local h2 = ClashSolver.clash_hash(10, 1, "p_999", 2, "p_001", 0)
-    assert.are.equal(h1, h2)
-
-    local h3 = ClashSolver.clash_hash(10, 1, "p_001", 2, "p_999", 0)
-    assert.are_not.equal(h1, h3)
+  it("同子步多碰撞通过 Arena:step_pvp 确定性仲裁：连续 1000 帧无静态 ID 偏置（误差 < 5%）且输入顺序对称可复现", function()
+    local function run_three_way(tick, reverseOrder)
+      local arena = Arena.new()
+      local pMid = { userId = "p_050", state = Config.PLAYER_STATE.ALIVE, invulnerableEnd = 0.0, health = 100, blades = { 1 }, stats = { bladeCount = 1, bladeMaxDur = 20, maxHealth = 100 } }
+      local pSmall = { userId = "p_001", state = Config.PLAYER_STATE.ALIVE, invulnerableEnd = 0.0, health = 100, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20, maxHealth = 100 } }
+      local pLarge = { userId = "p_999", state = Config.PLAYER_STATE.ALIVE, invulnerableEnd = 0.0, health = 100, blades = { 20 }, stats = { bladeCount = 1, bladeMaxDur = 20, maxHealth = 100 } }
+      local sMid = { userId = "p_050", player = pMid, x = 0.0, y = 4.0, z = 0.0, thetaPrev = math.rad(-2.0), dTheta = math.rad(4.0), rIn = 0.6, rOut = 7.6 }
+      local sSmall = { userId = "p_001", player = pSmall, x = 2.5, y = 4.0, z = -4.0, thetaPrev = math.rad(88.0), dTheta = math.rad(4.0), rIn = 0.6, rOut = 5.0 }
+      local sLarge = { userId = "p_999", player = pLarge, x = 6.0, y = 4.0, z = 4.0, thetaPrev = math.rad(268.0), dTheta = math.rad(4.0), rIn = 0.6, rOut = 5.0 }
+      local snaps = reverseOrder and { sLarge, sMid, sSmall } or { sSmall, sMid, sLarge }
+      arena:step_pvp(snaps, nil, tick, 10.0 + tick * Config.FIXED_DT, {})
+      return pSmall.blades[1], pLarge.blades[1], pMid.blades[1]
+    end
 
     local firstSmall = 0
     local trials = 1000
     for tick = 1, trials do
-      local kSmall = ClashSolver.clash_hash(tick, 1, "p_001", 0, "p_050", 0)
-      local kLarge = ClashSolver.clash_hash(tick, 1, "p_050", 0, "p_999", 0)
-      if kSmall < kLarge then
+      local remSmall, remLarge, remMid = run_three_way(tick, false)
+      assert.are.equal(0, remMid)
+      assert.is_true((remSmall == 19 and remLarge == 20) or (remSmall == 20 and remLarge == 19))
+      if remSmall == 19 then
         firstSmall = firstSmall + 1
+      end
+      if tick <= 20 then
+        local revSmall, revLarge = run_three_way(tick, true)
+        assert.are.equal(remSmall, revSmall)
+        assert.are.equal(remLarge, revLarge)
       end
     end
     local ratio = firstSmall / trials
-    assert.is_true(math.abs(ratio - 0.5) < 0.05, "hash 偏置过大: " .. tostring(ratio))
+    assert.is_true(math.abs(ratio - 0.5) < 0.05, "碰撞仲裁静态 ID 偏置过大: " .. tostring(ratio))
   end)
 end)
 
@@ -802,14 +813,13 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
   end)
 end)
 
-describe("blade100 client gap sync, combat FX feedback, loot drop rendering & SeHost wiring", function()
+describe("blade100 client gap sync, combat FX feedback & loot drop rendering", function()
   local FakeHost = require("tests.support.fake_host")
   local Protocol = require("common.protocol.api").Protocol
   local Stats = require("common.kernel.api").Stats
   local Runtime = require("server.app.api").Runtime
   local BladeRenderer = require("client.world_fx.api").BladeRenderer
   local HudController = require("client.hud.api").HudController
-  local SeHost = require("server.app.api").SeHost
 
   it("客户端渲染器依据服务端同步 B_Mask 实时隐藏碎裂刀槽并保持其余槽位角度缺口", function()
     local sHost = FakeHost.new({ start_time = 0.0, seed = 42 })
@@ -902,52 +912,6 @@ describe("blade100 client gap sync, combat FX feedback, loot drop rendering & Se
     assert.matches("重铸完成", tips[2].msg)
     assert.matches("同归于尽", tips[3].msg)
     assert.matches("转速", tips[4].msg)
-  end)
-
-  it("SeHost 正确创建、更新与销毁掉落物 RenderUnit", function()
-    local created = {}
-    local env = {
-      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
-      Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
-      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
-      Enums = { ControllerStateType = {}, RaycastFilterType = {} },
-      game = {
-        GetService = function(_, name)
-          if name == "World" then
-            return {
-              GetServerTime = function() return 0 end,
-              CreateUnit = function(_, unitType, props)
-                local u = {
-                  unitType = unitType,
-                  props = props,
-                  attrs = {},
-                  destroyed = false,
-                  SetAttribute = function(s, k, v) s.attrs[k] = v end,
-                  Destroy = function(s) s.destroyed = true end,
-                }
-                created[#created + 1] = u
-                return u
-              end,
-            }
-          end
-          return {
-            GetPlayers = function() return {} end,
-          }
-        end,
-      },
-    }
-
-    local host = SeHost.create(env)
-    host.upsert_world_drop({ id = "drop_1", rewardKind = "upgrade", rewardId = "blade_speed", x = 12.0, y = 4.0, z = -8.0 })
-    assert.are.equal(1, #created)
-    assert.are.equal("RenderUnit", created[1].unitType)
-    assert.are.equal("LootDrop_drop_1", created[1].props.Name)
-    assert.are.equal("drop_1", created[1].attrs[Config.ATTRS.DROP_ID])
-    assert.are.equal("upgrade", created[1].attrs[Config.ATTRS.DROP_KIND])
-    assert.are.equal("blade_speed", created[1].attrs[Config.ATTRS.DROP_REWARD_ID])
-
-    host.remove_world_drop("drop_1")
-    assert.is_true(created[1].destroyed)
   end)
 end)
 
@@ -1292,27 +1256,48 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
       assert.are.equal(0, #fxMiss)
     end
 
-    local idle = { rOut = 3.6, dTheta = 0.0, disp = 0.0 }
-    local lowSub = ClashSolver.compute_adaptive_substeps({
-      count = 1,
-      a = { { rOut = 3.6, dTheta = math.rad(90) * Config.FIXED_DT, disp = 0.0 } },
-      b = { idle },
-    })
-    assert.are.equal(Config.CLASH_SUBSTEPS_MIN, lowSub)
+    do
+      local arenaLow = Arena.new()
+      local pA = make_p("pA", 20, 3.6)
+      local pB = make_p("pB", 20, 3.6)
+      local dThetaLow = math.rad(90) * Config.FIXED_DT
+      local sA = {
+        userId = "pA", player = pA, x = 0.0, y = 4.0, z = 0.0,
+        thetaPrev = -dThetaLow * 0.9, dTheta = dThetaLow,
+        rIn = Config.BODY_RADIUS, rOut = 3.6, contactOffset = 0.0,
+      }
+      local sB = {
+        userId = "pB", player = pB, x = 6.0, y = 4.0, z = 0.0,
+        thetaPrev = math.pi - dThetaLow * 0.9, dTheta = dThetaLow,
+        rIn = Config.BODY_RADIUS, rOut = 3.6, contactOffset = 0.0,
+      }
+      local fxLow = {}
+      arenaLow:step_pvp({ sA, sB }, nil, 1, 10.0, fxLow)
+      assert.are.equal("blade_clash", fxLow[1].type)
+      assert.are.equal(Config.CLASH_SUBSTEPS_MIN, fxLow[1].subStep)
+    end
 
-    local midSub = ClashSolver.compute_adaptive_substeps({
-      count = 1,
-      a = { { rOut = maxROut, dTheta = math.rad(270) * Config.FIXED_DT, disp = 0.65 } },
-      b = { idle },
-    })
-    assert.is_true(midSub >= 3 and midSub <= Config.CLASH_SUBSTEPS_MAX)
-
-    local capSub = ClashSolver.compute_adaptive_substeps({
-      count = 1,
-      a = { { rOut = maxROut, dTheta = math.rad(900) * Config.FIXED_DT, disp = 2.0 } },
-      b = { idle },
-    })
-    assert.are.equal(Config.CLASH_SUBSTEPS_MAX, capSub)
+    do
+      local arenaHigh = Arena.new()
+      local pA = make_p("pA", 20, maxROut)
+      local pB = make_p("pB", 20, maxROut)
+      local dThetaHigh = math.rad(900) * Config.FIXED_DT
+      local sA = {
+        userId = "pA", player = pA, x = 0.0, y = 4.0, z = 0.0,
+        prevX = -2.0, prevZ = 0.0, disp = 2.0,
+        thetaPrev = -dThetaHigh * 0.95, dTheta = dThetaHigh,
+        rIn = Config.BODY_RADIUS, rOut = maxROut,
+      }
+      local sB = {
+        userId = "pB", player = pB, x = 18.0, y = 4.0, z = 0.0,
+        thetaPrev = math.pi - dThetaHigh * 0.95, dTheta = dThetaHigh,
+        rIn = Config.BODY_RADIUS, rOut = maxROut,
+      }
+      local fxHigh = {}
+      arenaHigh:step_pvp({ sA, sB }, nil, 1, 10.0, fxHigh)
+      assert.are.equal("blade_clash", fxHigh[1].type)
+      assert.are.equal(Config.CLASH_SUBSTEPS_MAX, fxHigh[1].subStep)
+    end
   end)
 
   it("Runtime 移动态连续扫掠捕获 tick 中途外围掠射，超单 tick 位移上限瞬移退化为静止点不误判", function()

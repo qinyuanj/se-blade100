@@ -17,7 +17,7 @@ local function empty_list(value)
   return type(value) == "table" and #value == 0
 end
 
-function M.validate_verdict(out)
+local function validate_verdict(out)
   local body = out and out:match("%b{}")
   if not body then return nil, "输出里没有 JSON 对象" end
   local parsed, _, json_err = dkjson.decode(body, 1, nil)
@@ -41,7 +41,7 @@ function M.validate_verdict(out)
   return true
 end
 
-function M.parse_changelist(out)
+local function parse_changelist(out)
   local line = out:match("changelist:[^\r\n]*")
   if not line then return nil end
   local cl = {}
@@ -49,7 +49,7 @@ function M.parse_changelist(out)
   return cl
 end
 
-function M.map_only(out, cl)
+local function map_only(out, cl)
   local paths = {}
   for line in out:gmatch("[^\r\n]+") do
     local path = line:match("^%s*only%-on%-map%s+(.-)%s*$")
@@ -63,7 +63,7 @@ function M.map_only(out, cl)
   return paths
 end
 
-function M.split_map_only(paths)
+local function split_map_only(paths)
   local owned, foreign = {}, {}
   for _, path in ipairs(paths) do
     local realm = path:match("^([^/]+)/")
@@ -76,16 +76,16 @@ function M.split_map_only(paths)
   return owned, foreign
 end
 
-function M.behind_count(cl, owned_map_only)
+local function behind_count(cl, owned_map_only)
   return (cl["only-local"] or 0) + (cl["differs"] or 0) + (owned_map_only or 0)
 end
 
 local function read_diff(out)
-  local cl = M.parse_changelist(out)
+  local cl = parse_changelist(out)
   if not cl then return nil, "读不到 changelist" end
-  local paths, err = M.map_only(out, cl)
+  local paths, err = map_only(out, cl)
   if not paths then return nil, err end
-  local owned, foreign = M.split_map_only(paths)
+  local owned, foreign = split_map_only(paths)
   return { cl = cl, owned = owned, foreign = foreign }
 end
 
@@ -111,7 +111,7 @@ function M.preflight(ws, opts)
   if not seam.exists(ws .. "/eggy.json") then return true, "missing-eggy-json" end
 
   local _, out = editor_cli(exe, ws, { "code", "diff" })
-  if not M.parse_changelist(out) then return true, "map-not-open" end
+  if not parse_changelist(out) then return true, "map-not-open" end
   if out:find("channel=offline", 1, true) then return true, "map-offline" end
   local diff, err = read_diff(out)
   if not diff then return nil, err end
@@ -139,7 +139,7 @@ function M.run(ws, opts)
   end
 
   local code, out = editor_cli(exe, ws, { "code", "validate", "--strict", "--json" })
-  local verdict, why = M.validate_verdict(out)
+  local verdict, why = validate_verdict(out)
   if not verdict then
     return nil, "code validate --strict 未通过（退出码 " .. tostring(code) .. "）："
       .. tostring(why) .. "\n" .. out
@@ -147,7 +147,7 @@ function M.run(ws, opts)
   print("validate: OK")
 
   code, out = editor_cli(exe, ws, { "code", "diff" })
-  if not M.parse_changelist(out) then
+  if not parse_changelist(out) then
     return skipped("map-not-open", "编辑器未打开该地图（diff 给不出 changelist），未校验编辑器内代码"
       .. "（磁盘已是最新）")
   end
@@ -160,14 +160,14 @@ function M.run(ws, opts)
   local deletion_ok, deletion_err = deletion_verdict(d, opts.allow_delete == true)
   if not deletion_ok then return nil, deletion_err end
 
-  local dirty = M.behind_count(d.cl, #d.owned)
+  local dirty = behind_count(d.cl, #d.owned)
   if dirty > 0 then
     local push = #d.owned > 0 and { "code", "push", "--delete", "--yes" } or { "code", "push" }
     local pcode, pout = editor_cli(exe, ws, push)
     if pcode ~= 0 then
       return nil, "code push 失败（退出码 " .. tostring(pcode) .. "）:\n" .. pout
     end
-    print("push: 已推送 " .. M.behind_count(d.cl) .. " 个本地新增或不同文件，删除地图上 "
+    print("push: 已推送 " .. behind_count(d.cl) .. " 个本地新增或不同文件，删除地图上 "
       .. #d.owned .. " 个本地已删的三端文件")
 
     local dcode, dout = editor_cli(exe, ws, { "code", "diff" })
@@ -182,7 +182,7 @@ function M.run(ws, opts)
       return nil, "code push 后" .. aerr .. "，无法确认编辑器内代码（退出码 "
         .. tostring(dcode) .. "）:\n" .. dout
     end
-    local left = M.behind_count(after.cl, #after.owned)
+    local left = behind_count(after.cl, #after.owned)
     if left > 0 then
       return nil, "code push 后编辑器内仍有 " .. left .. " 个未同步文件"
         .. (#after.owned > 0 and ("（地图仍有本地已删的: " .. table.concat(after.owned, ", ") .. "）") or "")

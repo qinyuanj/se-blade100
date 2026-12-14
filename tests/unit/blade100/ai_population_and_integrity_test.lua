@@ -221,13 +221,19 @@ describe("blade100 AI ice target scaling (R-063)", function()
     assert.are.equal(29, rt:get_bot_count())
 
     local expected = Spawner.target_ice_count(30)
-    assert.are.equal(expected, rt:get_ice_target_count())
+    for _ = 1, 10 do
+      host:tick_frames(rt, 60, 1 / 30)
+    end
+    assert.are.equal(expected, rt:get_ice_block_count())
 
     for _ = 1, 5 do
       local res = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "zero_blade" }, true)
       assert.is_true(res and res.ok)
     end
-    assert.are.equal(expected, rt:get_ice_target_count())
+    for _ = 1, 3 do
+      host:tick_frames(rt, 60, 1 / 30)
+    end
+    assert.are.equal(expected, rt:get_ice_block_count())
   end)
 end)
 
@@ -404,6 +410,14 @@ describe("blade100 BotManager direct behavior: round-robin cursor", function()
     assert.is_nil(rt.gmSandbox.ports.set_ai_enabled)
     assert.is_nil(rt.gmSandbox.ports.toggle_dummy_brain)
 
+    local origStepTick = rt.botManager.step_tick
+    local lastThinks = 0
+    rt.botManager.step_tick = function(mgr, ...)
+      lastThinks = origStepTick(mgr, ...)
+      assert.is_true(lastThinks <= AiConfig.MAX_THINKS_PER_TICK)
+      return lastThinks
+    end
+
     local spawned = {}
     for i = 1, 20 do
       local p = rt:spawn_bot({ tier = "elite" })
@@ -411,7 +425,7 @@ describe("blade100 BotManager direct behavior: round-robin cursor", function()
       spawned[i] = p.userId
     end
     step_ticks(host, rt, 1)
-    assert.is_true(rt.botManager.lastTickThinkCount <= AiConfig.MAX_THINKS_PER_TICK)
+    assert.is_true(lastThinks > 0 and lastThinks <= AiConfig.MAX_THINKS_PER_TICK)
     assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= rt:get_bot_count())
 
     for i = 1, 10 do
@@ -420,7 +434,7 @@ describe("blade100 BotManager direct behavior: round-robin cursor", function()
     assert.are.equal(10, rt:get_bot_count())
     assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= 10)
     step_ticks(host, rt, 6)
-    assert.is_true(rt.botManager.lastTickThinkCount <= AiConfig.MAX_THINKS_PER_TICK)
+    assert.is_true(lastThinks <= AiConfig.MAX_THINKS_PER_TICK)
   end)
 end)
 

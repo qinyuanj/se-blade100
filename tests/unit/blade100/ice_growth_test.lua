@@ -71,7 +71,6 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     for i = 1, 10 do
       rt:on_player_join("p" .. i, "P" .. i)
     end
-    assert.are.equal(68, rt:get_ice_target_count())
 
     host:tick_frames(rt, 59, 1 / 30)
     assert.are.equal(0, count_map(host:get_ice_blocks()))
@@ -109,10 +108,14 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
       end
     end
 
+    for _ = 1, 10 do
+      host:tick_frames(rt, 60, 1 / 30)
+    end
+    assert.are.equal(68, count_map(host:get_ice_blocks()))
+
     for i = 11, 50 do
       rt:on_player_join("p" .. i, "P" .. i)
     end
-    assert.are.equal(124, rt:get_ice_target_count())
     for _ = 1, 20 do
       host:tick_frames(rt, 60, 1 / 30)
     end
