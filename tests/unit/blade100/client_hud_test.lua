@@ -376,7 +376,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     }
 
     local renderer = ClientInit.start({ env = env })
-    assert.is_not_nil(renderer.hud)
     assert.is_not_nil(byName.btn_useHeldItem)
 
     local useItemBtn = byName.btn_useHeldItem

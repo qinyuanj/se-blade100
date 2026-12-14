@@ -244,7 +244,6 @@ function M.make_relayout_env(opts)
     stateSignal = stateSignal,
     fxSignal = fxSignal,
     frameSignal = frameSignal,
-    inputSignal = inputSignal,
     promptedGoods = promptedGoods,
     sentIntents = sentIntents,
     gmEventsSent = gmEventsSent,
@@ -309,6 +308,9 @@ end
 
 function M.assert_inside(inner, outer, label, tol)
   tol = tol or 1e-2
+  if inner.w ~= nil and inner.h ~= nil then
+    assert(inner.w >= 0 and inner.h >= 0, label .. " negative size")
+  end
   assert(inner.x1 >= outer.x1 - tol, label .. " left out: " .. tostring(inner.x1) .. " < " .. tostring(outer.x1))
   assert(inner.x2 <= outer.x2 + tol, label .. " right out: " .. tostring(inner.x2) .. " > " .. tostring(outer.x2))
   assert(inner.y1 >= outer.y1 - tol, label .. " bottom out: " .. tostring(inner.y1) .. " < " .. tostring(outer.y1))

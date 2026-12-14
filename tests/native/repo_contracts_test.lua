@@ -931,6 +931,9 @@ describe("repo mechanical contracts", function()
       "record_hud_snapshot",
       "sync_combat_hud_suppressed",
       "_bind_controller",
+      "uiHost",
+      "uiMode",
+      "_trees",
     }) do
       assert.is_nil(
         bootstrapSrc:match("%f[%w_]" .. forbiddenBootstrapSym .. "%f[^%w_]"),
@@ -949,12 +952,27 @@ describe("repo mechanical contracts", function()
     for _, forbiddenHudSym in ipairs({
       "externalHudTimers",
       "has_live_hud_timers",
+      "update_hud",
+      "update_hud_timers",
+      "update_respawn_ui",
+      "update_leaderboards",
+      "update_leader_state",
+      "show_tips",
+      "on_fx_event",
+      "step_hud_fx",
+      "clear_respawn_state",
+      "includeLocalHitFallback",
     }) do
       assert.is_nil(
         hudControllerSrc:match("%f[%w_]" .. forbiddenHudSym .. "%f[^%w_]"),
-        "client/hud/hud_controller.lua 不得回流外部计时器松散桥接标志: " .. forbiddenHudSym
+        "client/hud/hud_controller.lua 不得回流旧宿主回调或外部计时器松散桥接标志: " .. forbiddenHudSym
       )
     end
+    local sessionUiTipsSrc = strip_comments_only(read_text("client/hud/session_ui_tips.lua"))
+    assert.is_nil(
+      sessionUiTipsSrc:match("%f[%w_]includeLocalHitFallback%f[^%w_]"),
+      "client/hud/session_ui_tips.lua 不得回流 includeLocalHitFallback 兼容选项"
+    )
 
     local leaderTrackerSrc = strip_comments_only(read_text("client/world_fx/leader_tracker.lua"))
     for _, forbiddenDep in ipairs({

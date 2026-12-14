@@ -487,7 +487,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.is_false(hv.nodes.panel_reforge.Visible)
   end)
 
-  it("3a. 15s 支付暂停锁竞态与连续 600+ 帧 dt=1/60 step 数值稳定性", function()
+  it("3a. 15s 支付暂停竞态与连续 600+ 帧 dt=1/60 step 数值稳定性", function()
     local respawnUpdates = 0
     local hud = HudController.new({
       localUserId = "p1",

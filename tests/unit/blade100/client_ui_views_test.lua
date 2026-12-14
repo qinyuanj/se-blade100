@@ -1164,7 +1164,7 @@ describe("blade100 client HudController step 增强", function()
     assert.is_near(0.5, liveHud:get_hud_state().stunRemain, 1e-9)
   end)
 
-  it("死亡态 0.05s 防空刷通知并在 isPaused 时冻结 respawnRemain 同时推进 pauseRemain", function()
+  it("阵亡态 0.05s 防空刷通知并在 isPaused 时冻结 respawnRemain 同时推进 pauseRemain", function()
     local respawnUiCalls = 0
     local hud = HudController.new({
       on_state_change = function(_, dirty)

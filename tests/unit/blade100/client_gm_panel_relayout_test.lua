@@ -8,6 +8,10 @@ local RelayoutEnv = require("tests.support.relayout_test_env")
 
 local make_relayout_env = RelayoutEnv.make_relayout_env
 local compute_screen_rect = RelayoutEnv.compute_screen_rect
+local assert_inside = RelayoutEnv.assert_inside
+local function overlap_area(a, b, eps)
+  return RelayoutEnv.overlap_area(a, b, eps or 1e-3)
+end
 
 local function local_rect(node)
   local x1 = (node.Position and node.Position.x or 0) - (node.Size and node.Size.x or 0) * 0.5
@@ -15,25 +19,6 @@ local function local_rect(node)
   local w = node.Size and node.Size.x or 0
   local h = node.Size and node.Size.y or 0
   return { x1 = x1, y1 = y1, x2 = x1 + w, y2 = y1 + h, w = w, h = h }
-end
-
-local function overlap_area(a, b, eps)
-  eps = eps or 1e-3
-  local ox = math.min(a.x2, b.x2) - math.max(a.x1, b.x1)
-  local oy = math.min(a.y2, b.y2) - math.max(a.y1, b.y1)
-  if ox <= eps or oy <= eps then
-    return 0
-  end
-  return ox * oy
-end
-
-local function assert_inside(inner, outer, label, tol)
-  tol = tol or 1e-2
-  assert.is_true(inner.w >= 0 and inner.h >= 0, label .. " negative size")
-  assert.is_true(inner.x1 >= outer.x1 - tol, label .. " left out: " .. tostring(inner.x1) .. " < " .. tostring(outer.x1))
-  assert.is_true(inner.x2 <= outer.x2 + tol, label .. " right out: " .. tostring(inner.x2) .. " > " .. tostring(outer.x2))
-  assert.is_true(inner.y1 >= outer.y1 - tol, label .. " bottom out: " .. tostring(inner.y1) .. " < " .. tostring(outer.y1))
-  assert.is_true(inner.y2 <= outer.y2 + tol, label .. " top out: " .. tostring(inner.y2) .. " > " .. tostring(outer.y2))
 end
 
 local function assert_row_children_packed(rowNode, childNodes, tag)

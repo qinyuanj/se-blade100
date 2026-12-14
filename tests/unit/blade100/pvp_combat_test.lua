@@ -900,6 +900,9 @@ describe("blade100 client gap sync, combat FX feedback, loot drop rendering & Se
 
     assert.are.equal(6, #onFxLog)
     assert.are.equal(6, #fxLog)
+    assert.are.equal("player_hit", onFxLog[4].type)
+    assert.are.equal(14, onFxLog[4].damage)
+    assert.are.equal("player_hit", fxLog[4].type)
     assert.are.equal(4, #tips)
     assert.matches("重铸", tips[1].msg)
     assert.matches("重铸完成", tips[2].msg)
