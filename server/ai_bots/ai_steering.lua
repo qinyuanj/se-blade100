@@ -98,11 +98,9 @@ local function sample_roam_point_3d(rng, tier)
 
   local roll = rng.nextFloat()
   if roll < 0.52 then
-    -- 外环发育带：面积均匀 sqrt 分布，裁剪在安全区内
     local rx, rz = SpatialTopology.sample_outer_ring_xz(rng.nextFloat(), rng.nextFloat())
     return clamp(rx, -safe, safe), SpatialTopology.L0_Y, clamp(rz, -safe, safe)
   elseif roll < 0.90 then
-    -- 18m 十字主干道（主 Quad 外 |coord| ∈ [26, 94]）
     local cx, cz = SpatialTopology.sample_cross_corridor_xz(
       rng.nextFloat(),
       rng.nextFloat(),
@@ -111,7 +109,6 @@ local function sample_roam_point_3d(rng, tier)
     )
     return clamp(cx, -safe, safe), SpatialTopology.L0_Y, clamp(cz, -safe, safe)
   else
-    -- 宽坡入口锚点附近
     local entries = AiConfig.RAMP_ENTRIES
     local idx = rng.nextInt(1, #entries)
     local anchor = entries[idx]
@@ -397,7 +394,6 @@ local function apply_danger_fields(
     end
   end
 
-  -- 静态立体障碍（中央 12m 核心、SE 粗柱、四大卫星 Quad 墙基）射线斥力与切向滑墙引导
   local lookahead = AiConfig.STATIC_OBSTACLE_LOOKAHEAD
   local pad = rBody + AiConfig.STATIC_OBSTACLE_PAD
   if has_nearby_static_obstacle(sx, sy, sz, lookahead + pad) then
@@ -484,7 +480,6 @@ local function apply_danger_fields(
     end
   end
 
-  -- 高台无护栏外缘防失足排斥场（主动经跳落口跳落窗口 dropWindowActive 时豁免）
   if edgeDist ~= nil and inNx ~= nil and inNz ~= nil then
     local hardBand = rBody + 0.75
     local span = max(0.45, edgeMargin - hardBand)
@@ -589,7 +584,6 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
     edgeDist, inNx, inNz = SpatialTopology.query_unguarded_edge(
       sx, sy, sz, edgeMargin, perception.selfPlatformId
     )
-    -- 绕圈破冰或贴边拼刀逼近无护栏台缘时自动切换钟摆绕圈方向，沿台内安全半圆持续输出而不钻向悬崖侧
     if edgeDist ~= nil and edgeDist <= (rBody + 1.15) and aiState ~= nil then
       if (intent == INTENT.FARM_ICE and perception.bestIce ~= nil)
         or (intent == INTENT.ENGAGE and perception.bestTarget ~= nil)
@@ -733,7 +727,6 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
     mx, mz = apply_anti_stuck(aiState, sx, sy, sz, mx, mz, now or 0.0, rng, move)
   end
 
-  -- 末级高台无护栏边缘防失足钳制：防止偏航噪声或 anti-stuck 随机旋转将贴边个体推落悬崖
   if edgeDist ~= nil and inNx ~= nil and inNz ~= nil then
     local inDot = mx * inNx + mz * inNz
     if edgeDist <= (rBody + 0.85) then

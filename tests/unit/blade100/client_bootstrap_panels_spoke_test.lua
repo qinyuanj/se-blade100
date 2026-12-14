@@ -362,7 +362,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(aliveHud, calls[1].hs)
     assert.is_false(fx.byName.mask_respawn.Visible)
 
-    -- 再次进入复活可见状态，验证单条存活态 hud_stats 同包自动隐藏复活面板合并为 1 次 UpdateRespawn
     fx.stateSignal:Fire({
       kind = "respawn_state",
       serverTime = 102.0,
@@ -853,7 +852,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
   end)
 
   it("首帧前初始 localUserId 为空时，状态与特效消息分发前即时回填 localUserId", function()
-    -- 场景 1：状态消息到达前 localUserId 才就绪，首帧未触发前即完成回填并正确高亮本人排行
     local fx1 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r1 = ClientInit.start({ env = fx1.env, isStudio = false })
     assert.is_nil(r1.hud:get_local_user_id())
@@ -874,7 +872,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal("我", fx1.byName.label_rowTag_2.Text)
     ClientInit.Destroy()
 
-    -- 场景 2：特效消息到达前 localUserId 才就绪，首帧未触发前即完成回填并触发本人多杀展示
     local fx2 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r2 = ClientInit.start({ env = fx2.env, isStudio = false })
     assert.is_nil(r2.hud:get_local_user_id())

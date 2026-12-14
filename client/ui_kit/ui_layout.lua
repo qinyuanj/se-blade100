@@ -17,9 +17,6 @@ local function is_valid_dim(v)
   return type(v) == "number" and v > 0 and v == v and v < math.huge
 end
 
----计算指定屏幕分辨率下的全部 HUD / 弹窗布局坐标与原生 CoreGui 安全区包络
----@param sw number|nil 屏幕宽度（无效/非正数回退 1280）
----@param sh number|nil 屏幕高度（无效/非正数回退 720）
 function UiLayout.Compute(sw, sh)
   if not is_valid_dim(sw) or not is_valid_dim(sh) then
     sw = DEFAULT_W
@@ -235,7 +232,6 @@ function UiLayout.Compute(sw, sh)
   local respawnSafeSide = isWide and (sw * 0.055) or (sw * 0.025)
   local availRespawnW = math.max(1, sw - 2 * respawnSafeSide)
   local respawnModalW = math.min(availRespawnW, 1760 * scale)
-  -- 主内容区严格水平垂直居中（modalCenter.y = sh * 0.5），对称半高受左上/顶部原生 CoreGui 与底安全区约束，暗幕 scrim 仍铺满全屏
   local respawnCenterY = sh * 0.5
   local safeHalfH = math.min(topLeftSafeY - respawnCenterY, respawnCenterY - safeBottom)
   local maxHalfH = (safeHalfH >= 120) and safeHalfH or math.max(1, safeHalfH)
@@ -279,7 +275,6 @@ function UiLayout.Compute(sw, sh)
   local cardGap = math.min(14 * scale, innerW * 0.02, midSectionH * 0.05)
 
   local respawn = {
-    isFullscreen  = true,
     safeSide      = respawnSafeSide,
     modalW        = respawnModalW,
     modalH        = respawnModalH,
@@ -452,12 +447,6 @@ local function push_out_corner_rect(px, py, cx, cy, edgeX, edgeY, boundX, boundY
   return px, boundY
 end
 
----将榜首追踪箭边缘坐标裁剪出顶部系统栏、左右刘海、左下摇杆及右下跳跃键热区
----@param edgeX number 原始边缘 X（左下角原点）
----@param edgeY number 原始边缘 Y（左下角原点）
----@param layout table|nil UiLayout.Compute 返回值
----@param pad number|nil 箭徽标半宽/边距（默认 36 * scale）
----@return number clampedX, number clampedY
 function UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
   layout = layout or UiLayout.Compute()
   local sw = layout.sw
@@ -529,10 +518,6 @@ local function is_finite_num(v)
   return type(v) == "number" and v == v and v > -math.huge and v < math.huge
 end
 
----计算榜首追踪箭距离标签 Y 坐标（保证不低于底部安全区）
----@param cy number 已裁剪的箭头中心 Y
----@param layout table|nil UiLayout.Compute 返回值
----@return number distY
 function UiLayout.ResolveLeaderArrowDistY(cy, layout)
   layout = layout or UiLayout.Compute()
   local scale = layout.scale or 1.0
@@ -540,13 +525,6 @@ function UiLayout.ResolveLeaderArrowDistY(cy, layout)
   return math.max(minDistY, cy - LEADER_ARROW_DIST_OFFSET_Y_BASE * scale)
 end
 
----统一计算榜首追踪箭的原始回退坐标、热区裁剪坐标与距离标签 Y 坐标
----@param edgeX number|nil 原始边缘 X（缺失或非有限数时按 normX 回退）
----@param edgeY number|nil 原始边缘 Y（缺失或非有限数时按 normY 回退）
----@param normX number|nil 归一化方向 X（回退用）
----@param normY number|nil 归一化方向 Y（回退用）
----@param layout table|nil UiLayout.Compute 返回值
----@return number cx, number cy, number distY, number rawEdgeX, number rawEdgeY
 function UiLayout.ResolveLeaderArrowLayout(edgeX, edgeY, normX, normY, layout)
   layout = layout or UiLayout.Compute()
   local scale = layout.scale or 1.0

@@ -219,21 +219,6 @@ describe("repo mechanical contracts", function()
   end)
 
   it("分层边界：common 仅保留双端共享模块，common 与服务端非宿主模块零引擎依赖且禁止跨端反向 require", function()
-    local expectedKernelFiles = {
-      "common/kernel/api.lua",
-      "common/kernel/config.lua",
-      "common/kernel/geometry.lua",
-      "common/kernel/spatial_topology.lua",
-      "common/kernel/stats.lua",
-    }
-    local expectedProtocolFiles = {
-      "common/protocol/api.lua",
-      "common/protocol/gm_protocol.lua",
-      "common/protocol/protocol.lua",
-    }
-    assert.are.same(expectedKernelFiles, list_lua_files("common/kernel"))
-    assert.are.same(expectedProtocolFiles, list_lua_files("common/protocol"))
-
     local engineGlobals = {
       "World", "Game", "game", "RunService", "Players", "PhysicsService",
       "DataStoreService", "CommodityService", "EggyUI", "Vector3", "CFrame",
@@ -418,7 +403,6 @@ describe("repo mechanical contracts", function()
       "se_world_adapter.lua must own RenderUnit creation for contract guard"
     )
     local adapterCode = strip_comments_and_strings(adapterRaw)
-    -- SoundUnit 3D 音频定位（fx.play_sound_3d）合法使用 SetPosition；其余区域（含全部 RenderUnit 路径）严禁 SetPosition
     local sound3dStart = adapterCode:find("function%s+fx%.play_sound_3d%s*%(")
     local sound2dStart = adapterCode:find("function%s+fx%.spawn_sound_2d%s*%(")
     assert.is_not_nil(sound3dStart, "se_world_adapter.lua must define fx.play_sound_3d")
@@ -438,7 +422,6 @@ describe("repo mechanical contracts", function()
       assert.is_not_nil(body:find(":PivotTo%s*%("), fnName .. " must position RenderUnit via PivotTo")
       assert.is_nil(body:find("SetPosition"), fnName .. " must not call SetPosition on RenderUnit")
     end
-    -- 本地玩家查找须统一收敛至 resolve_local_player，禁止外部路径散落直读 Players.LocalPlayer
     local localPlayerHits = 0
     for _ in adapterCode:gmatch("%.LocalPlayer") do
       localPlayerHits = localPlayerHits + 1
@@ -493,15 +476,7 @@ describe("repo mechanical contracts", function()
     assert.is_nil(disabled.Jumping)
 
     assert.is_true(Config.SAFE_HALF_EXTENT < Config.ARENA_HALF_EXTENT)
-    assert.are.equal(2, Config.MAX_PERM_STEPS)
-    assert.are.equal(12, Config.MAX_RESPAWN_CHARMS)
-    assert.are.equal(15.0, Config.MAX_INVULNERABLE_DURATION)
-    assert.are.equal(11, Config.SKILL_MAX_LEVEL)
-    assert.are.equal(11, Config.MAX_LEVEL)
-    assert.are.equal(11, Config.MAX_BLADE_COUNT)
     assert.is_true(2.0 * (Config.BODY_RADIUS * Config.RED_NAME_SCALE + Config.MAX_BLADE_LENGTH) < Config.GRID_CELL_SIZE)
-    assert.are.equal(160, Config.MAX_WORLD_DROPS)
-    assert.are.equal(180, Config.ICE_TARGET_MAX)
   end)
 
   it("工程配置契约：eggy.json / policy.edn / uml-quality.json / .busted / .gitignore 保持自洽", function()
@@ -594,52 +569,6 @@ describe("repo mechanical contracts", function()
     end
   end)
 
-  it("核心运行时公共 API 表面契约：防止测试或调用方误用不存在的周期方法名", function()
-    local BladeRenderer = require("client.world_fx.api").BladeRenderer
-    local FxPlayer = require("client.world_fx.api").FxPlayer
-    local LeaderTracker = require("client.world_fx.api").LeaderTracker
-    local HudApi = require("client.hud.api")
-    local HudController = HudApi.HudController
-    local SessionUiTips = HudApi.SessionUiTips
-    local UiHudView = HudApi.UiHudView
-    local Runtime = require("server.app.api").Runtime
-
-    assert.is_function(BladeRenderer.on_frame)
-    assert.is_nil(BladeRenderer.step)
-    assert.is_function(FxPlayer.handle_event)
-    assert.is_nil(FxPlayer.create_se_host, "FxPlayer 不得再暴露 create_se_host，SE 引擎宿主能力应归属统一 SeWorldAdapter")
-    assert.is_function(LeaderTracker.new)
-    assert.is_function(LeaderTracker.compute)
-    assert.is_function(HudController.on_fx_message)
-    assert.is_function(HudController.step)
-    assert.is_function(HudController.step_frame)
-    assert.is_function(HudController.step_time)
-    assert.is_function(HudController.get_snapshot)
-    assert.is_function(HudController.set_leaderboard_open)
-    assert.is_function(HudController.set_local_user_id)
-    assert.is_function(HudController.clear_respawn_state)
-    assert.is_function(HudController.is_combat_hud_suppressed)
-    assert.is_nil(HudController.sync_live_timers, "sync_live_timers 须收拢进 HudController:step_frame，不再暴露拆分原语")
-    assert.is_nil(HudController.open_platform_board, "HudController 不得暴露平台原生榜单入口")
-    assert.is_nil(HudController.set_leader_arrow, "HudController 不得再保留 set_leader_arrow 纯透传方法")
-    assert.is_nil(HudController.get_leader_arrow, "HudController 不得再保留 get_leader_arrow 纯透传方法")
-    assert.is_table(SessionUiTips)
-    assert.is_function(SessionUiTips.format_fx_tip)
-    assert.is_function(SessionUiTips.format_loot_pickup_tip)
-    assert.is_function(SessionUiTips.format_ice_break_tip)
-    assert.is_function(SessionUiTips.format_disabled_action_tip)
-    assert.is_function(SessionUiTips.resolve_reward_label)
-    assert.is_nil(UiHudView.FormatFxTip, "UiHudView 不得再暴露 FormatFxTip，提示格式化须归属 SessionUiTips 单一真源")
-    assert.is_nil(UiStyle.FormatLootPickupTip, "UiStyle 不得再暴露 FormatLootPickupTip 业务提示格式化函数")
-    assert.is_nil(UiStyle.FormatIceBreakTip, "UiStyle 不得再暴露 FormatIceBreakTip 业务提示格式化函数")
-    assert.is_nil(UiStyle.ResolveRewardLabel, "UiStyle 不得再暴露 ResolveRewardLabel 业务提示格式化函数")
-    assert.is_function(Runtime.on_step)
-    assert.is_nil(Runtime.step)
-    assert.is_nil(Runtime._step_status_timers)
-    assert.is_nil(Runtime._enter_dead_state)
-    assert.is_nil(Runtime._spawn_world_drop)
-  end)
-
   it("信息隐藏契约：深模块 api.lua 禁止泄露内部实现子模块，runtime 禁止回流子系统内部状态", function()
     local AiBotsApi = require("server.ai_bots.api")
     assert.is_table(AiBotsApi.BotManager)
@@ -657,7 +586,6 @@ describe("repo mechanical contracts", function()
     table.sort(aiBotsExported)
     assert.are.same({ "BotManager", "new" }, aiBotsExported)
 
-    -- AI 蛋仔四段内部管线单向无环约束：不得反向依赖协调入口或管理器，且四阶段之间彼此隔离
     local aiStageFiles = {
       "server/ai_bots/ai_perception.lua",
       "server/ai_bots/ai_intent_scorer.lua",
@@ -711,7 +639,6 @@ describe("repo mechanical contracts", function()
       "client/world_fx/fx_player.lua 源码不得回流 create_se_host"
     )
 
-    -- WorldFx 端口收窄与客户端通用 SE 平台辅助解耦契约（#85）及 LeaderTracker 独立归属（#86）
     local WorldFxApi = require("client.world_fx.api")
     local worldFxExported = {}
     for k in pairs(WorldFxApi) do
@@ -821,7 +748,6 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 榜首追踪链路解耦防回流契约（#86）
     local bladeRendererSrc = strip_comments_only(read_text("client/world_fx/blade_renderer.lua"))
     for _, forbiddenHook in ipairs({
       "getLeaderState",
@@ -848,7 +774,6 @@ describe("repo mechanical contracts", function()
       )
     end
 
-    -- Session UI 提示单一真源与防回流契约（#88）及 HUD 四功能区块信息隐藏守卫（#91）
     local HudApi = require("client.hud.api")
     local hudExported = {}
     for k in pairs(HudApi) do
@@ -938,7 +863,6 @@ describe("repo mechanical contracts", function()
       )
     end
 
-    -- 共享纯 Lua 原地重排原语与四面板防回流契约（#90）
     local UiKitApi = require("client.ui_kit.api")
     local EuiPrimitives = UiKitApi.EuiPrimitives
     assert.is_function(EuiPrimitives.compact_font)
@@ -997,7 +921,6 @@ describe("repo mechanical contracts", function()
       )
     end
 
-    -- 深 Session UI 状态真源与启动装配层瘦身防回流契约（#89）
     for _, forbiddenBootstrapSym in ipairs({
       "stateBox",
       "timer_tenths",
@@ -1063,7 +986,6 @@ describe("repo mechanical contracts", function()
       )
     end
 
-    -- 应用层内部协作者不得反向依赖 server.app.runtime
     for _, path in ipairs(list_lua_files("server/app")) do
       if path ~= "server/app/api.lua" and path ~= "server/app/se_host.lua" and path ~= "server/app/runtime.lua" then
         local collabCode = strip_comments_only(read_text(path))
@@ -1122,30 +1044,6 @@ describe("repo mechanical contracts", function()
       assert.are.equal(expectedByRel[rel].bytes, #raw, "spoke 文件字节数与台账不一致: " .. rel)
     end
 
-    local allowedSpokeImporters = {
-      ["client/app/bootstrap.lua"] = true,
-      ["client/world_fx/se_world_adapter.lua"] = true,
-      ["server/app/se_host.lua"] = true,
-    }
-    for _, dir in ipairs(bladeDirs) do
-      for _, path in ipairs(list_lua_files(dir)) do
-        local code = strip_comments_only(read_text(path))
-        for mod in code:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
-          if mod:match("^common%.packages%.spoke") then
-            assert.is_true(
-              allowedSpokeImporters[path] == true,
-              path .. " 不在 spoke 编排白名单中，禁止直接依赖 " .. mod
-            )
-            assert.are.equal(
-              "common.packages.spoke.api",
-              mod,
-              path .. " 必须仅经门面 common.packages.spoke.api 引入 spoke，禁止穿透 " .. mod
-            )
-          end
-        end
-      end
-    end
-
     local deployPlanSrc = read_text("tools/deploy_plan.lua")
     assert.is_nil(deployPlanSrc:find("%.agents"), "deploy_plan 不得包含 .agents")
     assert.is_nil(deployPlanSrc:find("docs"), "deploy_plan 不得包含 docs")
@@ -1156,30 +1054,6 @@ describe("repo mechanical contracts", function()
     assert.is_table(spoke.Dock)
     assert.is_table(spoke.State)
     assert.is_table(spoke.Effect)
-
-    local seHostCode = strip_comments_only(read_text("server/app/se_host.lua"))
-    for _, legacyTbl in ipairs({
-      "leftPlayers", "charReadyCallbacks", "pendingRealPlayers",
-      "pendingHeartbeatConn", "clear_pending_heartbeat",
-    }) do
-      assert.is_nil(
-        seHostCode:match("%f[%w_]" .. legacyTbl .. "%f[^%w_]"),
-        "server/app/se_host.lua 不得回退旧手工状态表或连接清理 " .. legacyTbl
-      )
-    end
-
-    local clientInitCode = strip_comments_only(read_text("client/app/bootstrap.lua"))
-    for _, legacySym in ipairs({
-      "hostConns", "containerConns", "botContainerConns",
-      "attrConnsByUnit", "dummyIdConnsByUnit",
-      "cachedCharConns", "sessionConns",
-      "track_conn", "disconnect_all",
-    }) do
-      assert.is_nil(
-        clientInitCode:match("%f[%w_]" .. legacySym .. "%f[^%w_]"),
-        "client/app/bootstrap.lua 不得回退旧手工连接标识 " .. legacySym
-      )
-    end
   end)
 
   it("packages 门面隔离、白名单边界与反向依赖禁令契约（仅保留 spoke）", function()

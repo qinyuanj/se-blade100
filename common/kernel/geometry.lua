@@ -110,8 +110,6 @@ function Geometry.xz_distance(ax, az, bx, bz)
   return math.sqrt(Geometry.xz_distance_sq(ax, az, bx, bz))
 end
 
--- 二维线段最近点求解（零分配），返回最小距离平方及两线段最近点 (cxA, czA, cxB, czB)。
--- 供 2D 胶囊 Minkowski Sum 拼刀窄相与 Contact Manifold 交点计算使用。
 function Geometry.seg_seg_closest_2d(ax1, az1, ax2, az2, bx1, bz1, bx2, bz2)
   local d1x = ax2 - ax1
   local d1z = az2 - az1
@@ -154,7 +152,6 @@ function Geometry.seg_seg_closest_2d(ax1, az1, ax2, az2, bx1, bz1, bx2, bz2)
           if s < 0.0 then s = 0.0 elseif s > 1.0 then s = 1.0 end
         end
       else
-        -- 平行或共线：将 B 的两端点投影到 A 上，取重叠区间中点以给出居中接触点
         local s0 = -c / a
         if s0 < 0.0 then s0 = 0.0 elseif s0 > 1.0 then s0 = 1.0 end
         local s1 = (b - c) / a

@@ -324,7 +324,6 @@ local function assert_respawn_geometry(fx, sw, sh, tag, checkStrictNoOverlap)
   local layout = UiLayout.Compute(sw, sh)
   local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
 
-  -- 1) 暗幕与遮罩 100% 铺满屏幕无漏边
   local maskRect = compute_screen_rect(fx.byName.mask_respawn, fx.rootNode)
   local scrimRect = compute_screen_rect(fx.byName.scrim_respawn, fx.rootNode)
   assert.is_near(0, maskRect.x1, 1e-2, tag .. " mask.x1")
@@ -336,7 +335,6 @@ local function assert_respawn_geometry(fx, sw, sh, tag, checkStrictNoOverlap)
   assert.is_near(sw, scrimRect.x2, 1e-2, tag .. " scrim.x2")
   assert.is_near(sh, scrimRect.y2, 1e-2, tag .. " scrim.y2")
 
-  -- 2) 主面板水平垂直居中、纵向避让左上/顶部原生栏与底安全区、受 1760*scale 上限与左右安全边约束
   local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
   assert.is_near(layout.respawn.modalCenter.x, panelRect.cx, 1e-2, tag .. " panel.cx")
   assert.is_near(sh * 0.5, panelRect.cy, 1e-2, tag .. " panel.cy centered")
@@ -367,7 +365,6 @@ local function assert_respawn_sections_clean(fx, sw, sh, tag)
   assert.is_true(topRect.y1 >= midRect.y2 - 1e-2, tag .. " top above mid")
   assert.is_true(midRect.y1 >= botRect.y2 - 1e-2, tag .. " mid above bot")
 
-  -- 顶段：三列、进度条、暂停横幅零重叠且均在 topSection 内
   local leftTitle = compute_screen_rect(fx.byName.label_respawn_title, fx.rootNode)
   local leftSummary = compute_screen_rect(fx.byName.label_respawnSummary, fx.rootNode)
   local midCd = compute_screen_rect(fx.byName.label_respawnCountdown, fx.rootNode)
@@ -402,7 +399,6 @@ local function assert_respawn_sections_clean(fx, sw, sh, tag)
   assert.are.equal(0, overlap_area(lockIconRect, pauseTxtRect), tag .. " lock vs txt")
   assert.are.equal(0, overlap_area(pauseTxtRect, cancelRect), tag .. " txt vs cancel")
 
-  -- 中段：4x2 共 8 张卡彼此零重叠且都在 midSection 内，卡内子元素零重叠
   local cardRects = {}
   for _, goodsId in ipairs(SHOP_GOODS_ORDER) do
     local bRect = compute_screen_rect(fx.byName["panel_shopCardBorder_" .. goodsId], fx.rootNode)
@@ -449,7 +445,6 @@ local function assert_respawn_sections_clean(fx, sw, sh, tag)
     end
   end
 
-  -- 底段：左蓝右金双 CTA 及其内嵌图标、标题、副标题零重叠且不越界
   local coinRect = compute_screen_rect(fx.byName["btn_shop_" .. GOODS_ID.COIN_RESPAWN], fx.rootNode)
   local keepRect = compute_screen_rect(fx.byName["btn_shop_" .. GOODS_ID.KEEP_RESPAWN], fx.rootNode)
   assert_inside(coinRect, botRect, tag .. " coinBtn")
@@ -519,13 +514,11 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
         local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
         assert.is_near(1760 * layout.scale, panelRect.w, 1e-2, tag .. " wide width cap")
       end
-      -- 字号可读且不高于文本框高度（防垂直裁切）
       assert.is_true(fx.byName.label_respawnCountdown.FontSize >= 20, tag .. " cd font readable")
       assert.is_true(fx.byName.label_coinCardTitle.FontSize <= fx.byName.label_coinCardTitle.Size.y, tag .. " coin title fit")
       assert.is_true(fx.byName.label_keepCardTitle.FontSize <= fx.byName.label_keepCardTitle.Size.y, tag .. " keep title fit")
     end
 
-    -- 纯 Lua 原地更新（禁用引擎声明式 AdaptMode）
     for _, node in ipairs(fx.created) do
       assert.is_nil(node.LeftAdaptMode)
       assert.is_nil(node.RightAdaptMode)
@@ -630,14 +623,12 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       fx.frameSignal:Fire()
     end
 
-    -- 零新建、零销毁、零 FindFirstChild
     assert.are.equal(0, fx.get_create_count())
     assert.are.equal(0, fx.get_find_count())
     for _, n in ipairs(fx.created) do
       assert.is_false(n.removed)
     end
 
-    -- 几何确已原地刷新至 1280x720（含原漏存句柄 pauseInner / woodSlot / CTA 内部）
     assert_respawn_geometry(fx, 1280, 720, "after-resize-720p", true)
     assert_respawn_sections_clean(fx, 1280, 720, "after-resize-720p")
     assert.is_true(math.abs(fx.byName.panel_respawnShop.Size.x - origPanelW) > 100)
@@ -646,7 +637,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.is_true(math.abs(fx.byName.panel_pauseLockInner.Size.x - origPauseInnerW) > 100)
     assert.is_true(math.abs(fx.byName["slot_shop_" .. GOODS_ID.PERM_CNT].Size.x - origSlotW) > 5)
 
-    -- 商城显隐、倒计时冻结、进度条、支付暂停横幅（随 0.2s 帧推进 11.4s -> 11.2s）及各商品卡已购/封顶/可购态完整保留
     assert.is_true(fx.byName.mask_respawn.Visible)
     assert.is_true(fx.byName.panel_pauseLockBanner.Visible)
     assert.are.equal("12s", fx.byName.label_respawnCountdown.Text)
@@ -660,7 +650,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].Color.r)
     assert.matches("冰雪球", fx.byName.label_keepLossSummary.Text)
 
-    -- 缩放后交互回调完整保留（封顶不可买、可购卡触发购买、取消支付恢复可用）
     fx.byName["btn_shop_" .. GOODS_ID.PERM_LV].OnClicked:Fire("p1")
     assert.are.equal(0, #fx.promptedGoods)
     fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].OnClicked:Fire("p1")
@@ -669,7 +658,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     fx.byName.btn_cancelPause.OnClicked:Fire("p1")
     assert.is_true(#fx.sentIntents >= 1)
 
-    -- 关闭复活商城后再缩放：保持隐藏，不意外弹回可见
     fx.stateSignal:Fire({
       kind = "respawn_state",
       serverTime = 12.0,

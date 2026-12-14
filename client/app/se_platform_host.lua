@@ -112,8 +112,6 @@ end
 
 function SePlatformHost.poll_viewport_size(e)
   -- EggyUI 坐标系以 EuiManager:GetDeviceResolution()（即 EUI 逻辑画布尺寸）为准；
-  -- 仅在缺失或返回 nil 时回退 CameraService.ViewportSize 及 LiveCamera/MainCamera.ViewportSize。
-  -- 若全部不可用或为非正/NaN/Inf，返回 nil, nil（不静默伪造 1280x720）。
   local em = SePlatformHost.get_eui_manager(e)
   if em and em.GetDeviceResolution then
     local okRes, res = pcall(call_get_device_resolution, em)

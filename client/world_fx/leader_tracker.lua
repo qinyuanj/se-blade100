@@ -111,14 +111,6 @@ function LeaderTracker:_resolve_layout(specW, specH, hintLayout)
   return cached
 end
 
----单步完成榜首实时坐标与存活态解析、3D 到 UI 投影与多画幅凹角安全区裁剪，直接产出最终箭头规格
----@param fallbackLeader table|nil 来自本局状态的回退榜首信息
----@param snapshots table|nil 可选：当帧已采集的世界渲染输入快照（传 nil 时自动查询 world.get_player_render_inputs）
----@param layout table|nil 可选：当前 UiLayout.Compute 结果（与视口一致时直接复用）
----@param lx number|nil 可选：本地玩家 X（与 lz 均未传时自动查询 world.get_local_position）
----@param ly number|nil 可选：本地玩家 Y
----@param lz number|nil 可选：本地玩家 Z
----@return table spec 最终箭头规格
 function LeaderTracker:compute(fallbackLeader, snapshots, layout, lx, ly, lz)
   local world = self._world
   if lx == nil and lz == nil then

@@ -311,10 +311,6 @@ function FxPlayer:step(now, dt)
   end
 end
 
-function FxPlayer:get_trauma()
-  return self.trauma
-end
-
 function FxPlayer:begin_frame(now)
   self.clashFrameTime = now
   self.clashFrameCount = 0

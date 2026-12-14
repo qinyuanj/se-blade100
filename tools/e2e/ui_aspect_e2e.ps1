@@ -1,15 +1,4 @@
-﻿<#
-.SYNOPSIS
-  SE 编辑器多画幅 UI 批量实机 E2E 驱动工具（五档预设 + 自由比例拖拽 + 多视图截屏 + 日志校验）。
-.EXAMPLE
-  pwsh -File tools/e2e/ui_aspect_e2e.ps1 -EditorInstance 19859 -OutDir scratch/verify-59
-.EXAMPLE
-  pwsh -File tools/e2e/ui_aspect_e2e.ps1 -EditorInstance 19859 -OutDir scratch/verify-59 `
-    -SyncFrom D:\dev\github\se-blade100-wt-59 `
-    -SyncTarget C:\Users\Lzx_8\Desktop\dev\eggy\LuaSource_百人转刀大比拼 `
-    -SyncFiles @("client/app/bootstrap.lua","client/ui_kit/ui_layout.lua")
-#>
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [string]$EditorInstance,
 
@@ -300,7 +289,6 @@ try {
   $report.play_session = [string]$stNow.play_session
   Write-Host "[E2E] Playing session=$($report.play_session)"
 
-  # 一次性注入客户端探针
   $probeOut = Invoke-EditorCli -CliArgs @("exec", "--platform", "client", "--file", $probePath) -Json
   Start-Sleep -Milliseconds 300
   $liveOut = Invoke-ClientProbe "_G.__UI_E2E.check_live()"
@@ -308,7 +296,6 @@ try {
   Write-Host "  $liveOut"
   if ($liveOut -notmatch "ok=true") { $report.all_passed = $false }
 
-  # 按场景批量遍历五档固定比例
   $matrixScenes = @("hud_full", "lb_kill", "lb_respawn", "shop", "shop_paused")
   foreach ($scene in $matrixScenes) {
     if ($SceneList -notcontains $scene) { continue }
@@ -386,7 +373,6 @@ try {
 
   Invoke-ClientProbe "_G.__UI_E2E.scene('cleanup')" | Out-Null
 
-  # 日志核查（基于 editor-cli log trace --play-session 与本会话日志区分客户端与服务端错误）
   $traceRes = Invoke-EditorCli -CliArgs @("log", "trace", "--play-session", $report.play_session, "--text") -AllowFail
   $sessionLogRes = Invoke-EditorCli -CliArgs @("log", "latest", "--play-session", $report.play_session, "--level", "error") -AllowFail
   $errLines = @()

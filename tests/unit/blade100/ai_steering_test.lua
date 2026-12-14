@@ -186,7 +186,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
       local out = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
       assert.are.equal(INTENT.LOOT_DROP, out.intent, c.name)
       assert.is_false(out.stop, c.name)
-      -- 迎面墙体被压制且产生显著切向滑墙分量
       assert.is_true(math.abs(out.moveZ) >= 0.35, c.name .. " moveZ=" .. tostring(out.moveZ))
       assert.is_true(out.moveX < 0.85, c.name .. " moveX=" .. tostring(out.moveX))
     end
@@ -198,7 +197,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     local bot = make_player({ userId = "__bot_vert_ice", health = 100 })
     local botSnap = make_snap(bot, 0.0, -35.0, 0.0)
 
-    -- 高差 > 2.5m 的 L1 冰块更近，但同层 L0 冰块应被优先选择
     local highIce = { id = 901, kind = Config.ICE_KIND.NORMAL, x = 0.0, y = 3.6, z = -29.0, hp = 30, maxHp = 30, radius = Config.ICE_BLOCK_RADIUS }
     local sameLayerIce = { id = 902, kind = Config.ICE_KIND.NORMAL, x = 0.0, y = 0.0, z = -43.0, hp = 30, maxHp = 30, radius = Config.ICE_BLOCK_RADIUS }
     local world = make_world({
@@ -209,10 +207,8 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     local aiState = ArenaBotBrain.create_state("__bot_vert_ice", "elite", "farmer", rng)
     local out = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
     assert.are.equal(INTENT.FARM_ICE, out.intent)
-    -- 朝向同层冰块 (-Z 方向) 而非死怼 L1 高台 (+Z 方向)
     assert.is_true(out.moveZ < -0.2, "expected moveZ < -0.2, got " .. tostring(out.moveZ))
 
-    -- 漫游航点采样：覆盖外环发育带与 18m 十字主干道，且无航点落入静态障碍内部
     local roamRng = Rng.new(7011)
     local roamState = ArenaBotBrain.create_state("__bot_roam_pref", "standard", "farmer", roamRng)
     local roamBot = make_player({ userId = "__bot_roam_pref", health = 100 })
@@ -264,7 +260,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
   it("危险场差异化：敌方无敌纳入斥力危险场主动绕避，敌方保护排除在危险场外不偏转，自身无敌迎面压进不被排斥", function()
     local now = 26.0
 
-    -- 1. 前往 +X 近距离高价值掉落物途中，右前方 (5.0, 2.5) 存在开盾无敌弱敌：斥力危险场将向量明显推向 -Z 绕避或直接 Flee 远离
     local botScav = make_player({
       userId = "__bot_steer_invul",
       runStats = { lv = 5, cnt = 3 },
@@ -282,17 +277,14 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
         drop1 = { id = "drop1", rewardKind = "upgrade", rewardId = "shield", x = 14.0, z = 0.0, expireAt = now + 20.0 },
       },
     })
-    -- 在 LootDrop 意图保持期内观察危险场对前往 +X 掉落物方向的偏转
     local stInvulBlk = ArenaBotBrain.create_state("__bot_steer_invul", "elite", "scavenger", Rng.new(406))
     stInvulBlk.currentIntent = INTENT.LOOT_DROP
     stInvulBlk.intentStartTime = now
     local outInvulBlk = ArenaBotBrain.decide(botScavSnap, stInvulBlk, worldInvulBlocker, now, 0, Rng.new(406))
     assert.is_false(outInvulBlk.stop)
-    -- 无论是否触发紧急 Flee，绝不朝向 (5, 2.5) 撞上去，必须明显偏向 -Z 或远离 -X
     assert.is_true(outInvulBlk.moveZ < -0.25 or outInvulBlk.moveX < -0.25,
       "expected deflect/flee away from invul blocker, got move=(" .. tostring(outInvulBlk.moveX) .. "," .. tostring(outInvulBlk.moveZ) .. ")")
 
-    -- 2. 同位置换为处于保护期的强敌：保护敌排除在危险场之外，直线朝 +X 掉落物前进
     local protBlocker = make_player({
       userId = "p_prot_blk",
       runStats = { lv = 6, cnt = 4, len = 2 },
@@ -310,7 +302,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     assert.are.equal(INTENT.LOOT_DROP, outProtBlk.intent)
     assert.is_true(outProtBlk.moveX > 0.85, "protected enemy should not deflect path, got moveX=" .. tostring(outProtBlk.moveX))
 
-    -- 3. 自身开盾无敌追击 +X 强敌：跳过敌方危险场，正向逼近（moveX > 0.5）
     local invulSelfBot = make_player({
       userId = "__bot_self_invul_chase",
       health = 60,

@@ -3,11 +3,6 @@ local Geometry = require("common.kernel.api").Geometry
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 
-local function rand_for_coord(val)
-  local safe = Config.SAFE_HALF_EXTENT
-  return (val + safe) / (safe * 2.0)
-end
-
 describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
   it("玩家入房空降落点始终位于 [-185, 185]^2 安全区内", function()
     local host = FakeHost.new({
@@ -23,20 +18,8 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_true(y >= 0)
   end)
 
-  it("防贴脸空降首次采样即 >= 15m 时提前返回", function()
+  it("防贴脸空降在已有存活玩家时始终与最近敌方保持 >= SPAWN_SAFE_MIN_DIST", function()
     local host = FakeHost.new({ seed = 4101 })
-    local rt = Runtime.new(host)
-
-    rt:on_player_join("p1", "Alice")
-    local x1, _, z1 = host.get_player_position("p1")
-    rt:on_player_join("p2", "Bob")
-
-    local x2, _, z2 = host.get_player_position("p2")
-    assert.is_true(Geometry.xz_distance(x1, z1, x2, z2) >= Config.SPAWN_SAFE_MIN_DIST - 1e-6)
-  end)
-
-  it("首次采样 < 15m 时在多次采样中选取距最近存活敌方较远的安全点", function()
-    local host = FakeHost.new({ seed = 4102 })
     local rt = Runtime.new(host)
 
     rt:on_player_join("p1", "Alice")
@@ -81,7 +64,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     p1.protectedEnd = 0
     p1.invulnerableEnd = 0
     p1.stunEnd = 13.0
-    rt:_sync_player(p1, host.now())
+    rt:sync_player(p1, host.now())
     assert.is_false(char.controller.states.Jumping)
     assert.is_false(char.controller.states.EggyRoll)
 

@@ -459,12 +459,10 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
     assert.are.equal("ai_clear_bots", clearAck.action)
     assert.are.equal(0, clearAck.target)
 
-    -- 持续推进多帧覆盖多个填房步进周期，确认不再自动填房
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 4)
     assert.are.equal(0, rt:get_bot_count())
     assert.are.equal(0, rt.botManager:get_target_population())
 
-    -- 重新设置非零水位后恢复填房
     local targetRes = rt:on_gm_command("op", { action = "ai_set_target", count = 15 }, true)
     assert.is_true(targetRes.ok)
     assert.are.equal(15, targetRes.targetPopulation)
@@ -477,7 +475,6 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 2)
     assert.is_true(rt:get_bot_count() > 0)
 
-    -- 已移除旧 AI Action 在运行时一律返回 unknown_action
     for _, legacyPayload in ipairs({
       { action = "ai_set_enabled", enabled = "on" },
       { action = "ai_set_enabled", enabled = "off" },
@@ -522,7 +519,6 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
     assert.are.equal("", op.heldItem)
     assert.are.equal(0, op.killCount)
 
-    -- AI 蛋仔数量、在场实体与目标水位保持不变
     assert.are.equal(botCountBefore, rt:get_bot_count())
     assert.are.equal(15, rt.botManager:get_target_population())
     for _, bot in ipairs(botsBefore) do
@@ -549,12 +545,10 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     end
     Stats.refill_blades(titan)
 
-    -- 刚出生的 Bot 自带 5s 保护
     local bot = rt:spawn_bot({ tier = "elite", archetype = "brawler" })
     assert.is_true((bot.protectedEnd or 0.0) > host.now() + 1.0)
     assert.are.equal(0.0, bot.invulnerableEnd or 0.0)
 
-    -- 放在开阔走廊区域，令 Bot 与强敌相距 10.5m
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_titan", 10.5, Config.SPAWN_DEFAULT_Y, -35.0)
     step_ticks(host, rt, 6)
@@ -563,7 +557,6 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     assert.is_not_nil(botRec)
     assert.are_not.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
 
-    -- Bot 拾取护盾获得 10s 无敌（同步清保护）并装备传送符，重新摆好 10.5m 间距
     Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.SHIELD, host.now())
     assert.is_true((bot.invulnerableEnd or 0.0) > host.now() + 8.0)
     assert.are.equal(0.0, bot.protectedEnd or 0.0)
@@ -574,14 +567,12 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     host:set_player_position("real_titan", 10.5, Config.SPAWN_DEFAULT_Y, -35.0)
 
     step_ticks(host, rt, 6)
-    -- Bot 应已切入 Engage 并消耗传送符向 +X 强敌拉近距离（且即使落地带有 0.2s 保护也保持 Engage）
     assert.are.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
     assert.are.equal("", bot.heldItem)
     local bxAfterTp, _, _ = host.get_player_position(bot.userId)
     assert.is_true(bxAfterTp > 5.0, "expected offensive teleport toward +X titan, got x=" .. tostring(bxAfterTp))
     assert.is_true((bot.protectedEnd or 0.0) > host.now())
 
-    -- 在落地 0.2s 保护尚未结束时继续步进：仍保持无敌进攻，不被保护态打断
     step_ticks(host, rt, 3)
     assert.are.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
   end)
@@ -598,7 +589,6 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     bot.invulnerableEnd = 0.0
     bot.heldItem = Config.HELD_ITEM.FLASHBANG
 
-    -- 1. 真人开盾无敌位于 +X 8m 处：Bot 触发 Flee、向 -X 远离且不浪费震撼弹
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.SHIELD, host.now())
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_shield", 8.0, Config.SPAWN_DEFAULT_Y, -35.0)
@@ -610,7 +600,6 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     local bxFlee, _, _ = host.get_player_position(bot.userId)
     assert.is_true(bxFlee < -0.5, "expected bot to move away from +X invulnerable hero, got x=" .. tostring(bxFlee))
 
-    -- 2. 真人切换为纯保护态（无敌清零、保护 4s）：Bot 解除 Flee 且仍不对保护目标空放震撼弹
     hero.invulnerableEnd = 0.0
     hero.protectedEnd = host.now() + 4.0
     botRec.aiState.intentStartTime = 0.0

@@ -331,7 +331,6 @@ local function assert_gm_internal_geometry(fx, tag)
   }
   assert_row_children_packed(fx.byName.panel_gmTabs, tabNodes, tag .. " tabBar")
 
-  -- 已移除的批量铺假人 3 行控件节点全部不再创建
   for _, removedName in ipairs({
     "row_gm_batchPresets", "row_gm_batchStep", "row_gm_batchShortcuts",
     "btn_gmBatchPreset_zero_blade", "btn_gmBatchPreset_normal",
@@ -342,7 +341,6 @@ local function assert_gm_internal_geometry(fx, tag)
     assert.is_nil(fx.byName[removedName], tag .. " removed batch node: " .. removedName)
   end
 
-  -- range 页签 AI 水位行与双列动作行均不溢出且零重叠
   assert_row_children_packed(fx.byName.row_gm_aiTargets, {
     fx.byName.btn_gmAiTarget_0,
     fx.byName.btn_gmAiTarget_15,
@@ -368,7 +366,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.is_nil(fx.byName.btn_gmToggle)
     assert.is_nil(fx.byName.panel_gmDrawer)
 
-    -- 运行期多次缩放不会报错
     local dims = { { 1920, 1441 }, { 2402, 1080 }, { 500, 480 } }
     for idx, dim in ipairs(dims) do
       fx.set_device_resolution(dim[1], dim[2])
@@ -378,7 +375,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.is_nil(fx.byName.btn_gmToggle)
     assert.is_nil(fx.byName.panel_gmDrawer)
 
-    -- 直接实例化并尝试非 Studio Init + ApplyLayout：安全无操作返回 false
     local standalone = UiGmPanel.new()
     assert.is_false(standalone:Init({
       world = fx.env.game:GetService("World"),
@@ -422,7 +418,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       local toggleRect = compute_screen_rect(fx.byName.btn_gmToggle, fx.rootNode)
       local drawerRect = compute_screen_rect(fx.byName.panel_gmDrawer, fx.rootNode)
 
-      -- 1) 开关与抽屉均在左上安全区：safeX 内、topLeftSafeY 下、joystick 上
       assert.is_true(toggleRect.x1 >= layout.safeX - 1e-2, tag .. " toggle left safeX")
       assert.is_true(toggleRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " toggle topLeftSafeY")
       assert.is_true(toggleRect.y1 >= layout.zones.joystick.y2 - 1e-2, tag .. " toggle above joystick")
@@ -432,17 +427,14 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       assert.is_true(drawerRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " drawer topLeftSafeY")
       assert.is_true(drawerRect.y1 >= layout.zones.joystick.y2 - 1e-2, tag .. " drawer above joystick")
 
-      -- 2) 常规 5 档与横屏连续比例不侵入 centerClear 且不与摇杆/左上系统栏重叠
       assert.are.equal(0, overlap_area(toggleRect, layout.zones.centerClear), tag .. " toggle vs centerClear")
       assert.are.equal(0, overlap_area(drawerRect, layout.zones.centerClear), tag .. " drawer vs centerClear")
       assert.are.equal(0, overlap_area(drawerRect, layout.zones.joystick), tag .. " drawer vs joystick")
       assert.are.equal(0, overlap_area(drawerRect, layout.zones.topLeftSys), tag .. " drawer vs topLeftSys")
 
-      -- 3) 抽屉内部节点全部在边界内且零重叠
       assert_gm_internal_geometry(fx, tag)
     end
 
-    -- 4) 纯 Lua 原地更新（禁止声明式 AdaptMode）
     for _, node in ipairs(fx.created) do
       assert.is_nil(node.LeftAdaptMode)
       assert.is_nil(node.RightAdaptMode)
@@ -480,11 +472,9 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       local toggleRect = compute_screen_rect(fx.byName.btn_gmToggle, fx.rootNode)
       local drawerRect = compute_screen_rect(fx.byName.panel_gmDrawer, fx.rootNode)
 
-      -- 不越屏
       assert_inside(toggleRect, screenRect, tag .. " toggle screen")
       assert_inside(drawerRect, screenRect, tag .. " drawer screen")
 
-      -- 展开态抽屉维持最小可用宽度保底，且不超过安全区
       if c.sw == 500 and c.sh == 480 then
         assert.is_true(layout.gm.isCompactFallback, tag .. " expected compact fallback")
       end
@@ -492,13 +482,11 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       assert.is_true(drawerRect.x1 >= layout.safeX - 1e-2, tag .. " drawer left safeX")
       assert.is_true(drawerRect.x2 <= c.sw - layout.safeX + 1e-2, tag .. " drawer right safeX")
 
-      -- 收起态开关始终处于左上安全区内清晰可点击
       assert.is_true(toggleRect.x1 >= layout.safeX - 1e-2, tag .. " toggle left safeX")
       assert.is_true(toggleRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " toggle topLeftSafeY")
       assert.is_true(toggleRect.w >= math.min(120, safeInnerW) - 1e-2, tag .. " toggle clickable w")
       assert.is_true(toggleRect.h >= math.min(44, layout.topLeftSafeY) - 1e-2, tag .. " toggle clickable h")
 
-      -- 抽屉内部所有控件零溢出零负宽零重叠
       assert_gm_internal_geometry(fx, tag)
     end
   end)
@@ -510,7 +498,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.is_nil(gm._batchPreset)
     assert.is_nil(gm._batchCount)
 
-    -- 展开抽屉并切换至 range 页签，修改 AI 水位并注入状态与 Ack
     fx.byName.btn_gmToggle.OnClicked:Fire("p1")
     fx.byName.btn_gmTab_range.OnClicked:Fire("p1")
     fx.byName.btn_gmAiTarget_60.OnClicked:Fire("p1")
@@ -544,14 +531,12 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       fx.frameSignal:Fire()
     end
 
-    -- 零新建、零查找、零销毁
     assert.are.equal(0, fx.get_create_count())
     assert.are.equal(0, fx.get_find_count())
     for _, n in ipairs(fx.created) do
       assert.is_false(n.removed)
     end
 
-    -- 全部运行态保留
     assert.is_true(gm:GetExpanded())
     assert.is_false(fx.byName.btn_gmToggle.Visible)
     assert.is_true(fx.byName.panel_gmDrawer.Visible)
@@ -564,7 +549,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.are.equal(style.BTN_CTA_BLUE_COLOR.r, fx.byName.btn_gmAiTarget_60.Color.r)
     assert.are.equal(style.PARCHMENT_INSET_COLOR.r, fx.byName.btn_gmAiTarget_0.Color.r)
 
-    -- 几何确实同步到最终画幅 1440x1080（区别于初始 1922x1080）
     local finalLayout = UiLayout.Compute(1440, 1080)
     assert.is_true(math.abs(fx.byName.panel_gmDrawer.Size.x - origDrawerW) > 5 or math.abs(fx.byName.panel_gmDrawer.Position.y - origDrawerY) > 5)
     assert.is_near(finalLayout.gm.drawerSize.w, fx.byName.panel_gmDrawer.Size.x, 1e-2)
@@ -573,7 +557,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.is_near(finalLayout.gm.toggleCenter.y, fx.byName.btn_gmToggle.Position.y, 1e-2)
     assert_gm_internal_geometry(fx, "after resize 1440x1080")
 
-    -- 点击「清空AI蛋仔」并收到 target=0 ACK 后高亮切回 AI:0，且再次缩放仍保留 AI:0 高亮且零新建/零查找
     local clearBefore = #fx.gmEventsSent
     fx.byName.btn_gmAct_ai_clear_bots.OnClicked:Fire("p1")
     assert.are.equal(clearBefore + 1, #fx.gmEventsSent)
@@ -588,7 +571,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.are.equal(0, fx.get_create_count())
     assert.are.equal(0, fx.get_find_count())
 
-    -- 缩放后点击靶场单靶动作按钮仍正常派发并通过白名单校验
     local sentBefore = #fx.gmEventsSent
     fx.byName.btn_gmAct_dummy_patrol.OnClicked:Fire("p1")
     assert.are.equal(sentBefore + 1, #fx.gmEventsSent)
@@ -597,7 +579,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.are.equal("toggle_patrol", lastCmd.op)
     assert.is_true(GmProtocol.validate_command(lastCmd))
 
-    -- 收起后再次运行期缩放（并验证直接传 (sw, sh) 调用 ApplyLayout）：保持收起态且开关同步到新安全区
     fx.byName.btn_gmClose.OnClicked:Fire("p1")
     assert.is_false(gm:GetExpanded())
     assert.is_true(gm:ApplyLayout(2280, 1080))
@@ -621,11 +602,11 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       bladeLevel = 3,
       aliveBladeCount = 5,
       bladeCount = 5,
-      kills = 0,
+      killCount = 5,
       invulnerableRemain = 3.5,
     })
 
-    assert.are.equal("Lv.3 刀5/5 杀0 [无敌]", fx.byName.label_gmStatus.Text)
+    assert.are.equal("Lv.3 刀5/5 杀5 [无敌]", fx.byName.label_gmStatus.Text)
     local presets = {
       { name = "4:3", sw = 1920, sh = 1440 },
       { name = "16:10", sw = 1920, sh = 1200 },

@@ -61,47 +61,6 @@ VisualAssets.HELD_ITEM_VISUALS = {
   },
 }
 
-function VisualAssets.held_item_visual_spec_into(out, itemId, x, y, z)
-  local cfg = itemId and itemId ~= "" and VisualAssets.HELD_ITEM_VISUALS[itemId]
-  if not cfg then
-    return nil
-  end
-  out.itemId = itemId
-  out.meshId = cfg.meshId
-  out.skinId = cfg.skinId
-  out.x = (x or 0.0) + (cfg.offsetX or 0.0)
-  out.y = (y or 0.0) + (cfg.offsetY or VisualAssets.HELD_ITEM_OFFSET_Y)
-  out.z = (z or 0.0) + (cfg.offsetZ or 0.0)
-  out.scale = cfg.scale or VisualAssets.HELD_ITEM_SCALE
-  local c = out.color
-  if not c then
-    c = { r = cfg.r, g = cfg.g, b = cfg.b }
-    out.color = c
-  else
-    c.r, c.g, c.b = cfg.r, cfg.g, cfg.b
-  end
-  out.glow = cfg.glow == true
-  return out
-end
-
-function VisualAssets.held_item_visual_spec(itemId, x, y, z)
-  local cfg = itemId and itemId ~= "" and VisualAssets.HELD_ITEM_VISUALS[itemId]
-  if not cfg then
-    return nil
-  end
-  return {
-    itemId = itemId,
-    meshId = cfg.meshId,
-    skinId = cfg.skinId,
-    x = (x or 0.0) + (cfg.offsetX or 0.0),
-    y = (y or 0.0) + (cfg.offsetY or VisualAssets.HELD_ITEM_OFFSET_Y),
-    z = (z or 0.0) + (cfg.offsetZ or 0.0),
-    scale = cfg.scale or VisualAssets.HELD_ITEM_SCALE,
-    color = { r = cfg.r, g = cfg.g, b = cfg.b },
-    glow = cfg.glow == true,
-  }
-end
-
 VisualAssets.FX_ASSETS = {
   ice_break = {
     effectId = "official://effect/320",
@@ -282,7 +241,6 @@ VisualAssets.COMBAT_JUICE = {
   FCT_RISE_PIXELS = 76.0,
 }
 
--- 世界掉落悬浮（参考 DOOM 拾取物）：最低点贴地、向上起伏并绕 Y 轴匀速自转；仅客户端本地表现
 VisualAssets.LOOT_DROP_HOVER = {
   BOB_AMPLITUDE = 0.35,
   BOB_SPEED = 3.0,
@@ -291,18 +249,15 @@ VisualAssets.LOOT_DROP_HOVER = {
 
 local TWO_PI = math.pi * 2.0
 
--- 按掉落 key 生成稳定相位，避免满地掉落同步起伏
 function VisualAssets.loot_drop_hover_phase(key)
   local s = tostring(key or "")
   local h = 0
   for i = 1, #s do
     h = (h * 31 + string.byte(s, i)) % 1000003
   end
-  -- 黄金比例散列：相邻 id（drop_443/444）也能得到明显错开的相位
   return ((h * 0.6180339887) % 1.0) * TWO_PI
 end
 
--- 返回渲染 y 与偏航角（弧度）；groundY 为模型底部（枢轴）应贴住的地面高度
 function VisualAssets.loot_drop_hover_pose(groundY, t, phase)
   local cfg = VisualAssets.LOOT_DROP_HOVER
   local p = phase or 0.0

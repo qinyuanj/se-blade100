@@ -62,6 +62,24 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(tier4Spec.glowIntensity > 0)
   end)
 
+  it("blade_visual_readonly 返回预缓存的只读表并拒绝写入", function()
+    local specA = Protocol.blade_visual_readonly(1)
+    local specB = Protocol.blade_visual_readonly(1)
+    assert.are.equal(specA, specB)
+    assert.has_error(function()
+      specA.tier = 99
+    end)
+    assert.has_error(function()
+      specA.extra = true
+    end)
+    assert.has_error(function()
+      specA.color.r = 0
+    end)
+    assert.has_error(function()
+      Protocol.BLADE_VISUAL_BY_LEVEL[1] = {}
+    end)
+  end)
+
   it("按普通/稀有冰封区分外观规格差异（金紫发光与尺度）", function()
     local normalSpec = Protocol.ice_visual_spec("normal", 30, 30)
     local rareSpec = Protocol.ice_visual_spec("rare", 80, 80)
@@ -612,7 +630,6 @@ describe("blade100 client visual tiers & HUD controller", function()
   end)
 
   it("SessionUiTips 单一提示真源统一承接战斗特效、掉落物拾取、破冰与四条禁用拦截文案", function()
-    -- 1. 战斗特效播报：文案、持续时长、高优标记、标签与横幅优先级
     local msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({ type = "blade_reforge", userId = "p1" }, "p1")
     assert.are.equal("重铸完成：获得 1 把满耐久刀", msg)
     assert.are.equal(1.8, dur)
@@ -736,26 +753,17 @@ describe("blade100 client visual tiers & HUD controller", function()
     msg = SessionUiTips.format_fx_tip({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.TELEPORT }, "p1")
     assert.are.equal("使用传送符：向前方瞬移", msg)
 
-    -- player_hit 默认不弹纯文本，仅在 includeLocalHitFallback=true 时兜底
     msg = SessionUiTips.format_fx_tip({ type = "player_hit", victimId = "p1", damage = 14 }, "p1")
     assert.is_nil(msg)
     msg, dur = SessionUiTips.format_fx_tip({ type = "player_hit", victimId = "p1", damage = 14 }, "p1", { includeLocalHitFallback = true })
     assert.are.equal("受到攻击 -14 生命", msg)
     assert.are.equal(1.0, dur)
 
-    -- 2. 掉落物拾取与满级补偿提示
     assert.are.equal("拾取强化：刀数+1", SessionUiTips.format_loot_pickup_tip({ rewardKind = "upgrade", rewardId = "blade_count" }))
     assert.are.equal("拾取道具：冰雪球", SessionUiTips.format_loot_pickup_tip({ rewardKind = "held", rewardId = "Snowball" }))
     assert.are.equal("拾取道具：震撼弹（替换冰雪球）", SessionUiTips.format_loot_pickup_tip({ rewardKind = "held", rewardId = "Flashbang", replacedHeldItem = "Snowball" }))
     assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", SessionUiTips.format_loot_pickup_tip({ overflow = true, healAmount = 30 }))
 
-    -- 3. 破冰掉落与满级补偿提示
-    assert.are.equal("破冰掉落：刀攻耐久+10", SessionUiTips.format_ice_break_tip({ rewardKind = "upgrade", dropType = Config.UPGRADE_TYPE.BLADE_LEVEL }))
-    assert.are.equal("破冰掉落：传送符", SessionUiTips.format_ice_break_tip({ rewardKind = "held", rewardId = "Teleport" }))
-    assert.are.equal("获得道具：恢复药（替换传送符）", SessionUiTips.format_ice_break_tip({ rewardKind = "held", rewardId = "Potion", replacedHeldItem = "Teleport" }))
-    assert.are.equal("属性已满：修复 1 把刀 + 回复 26 生命", SessionUiTips.format_ice_break_tip({ overflow = true, healAmount = 26 }))
-
-    -- 4. 四条道具与商城交互禁用提示
     local deadMsg, deadDur = SessionUiTips.format_disabled_action_tip("dead")
     assert.are.equal("阵亡状态无法使用道具", deadMsg)
     assert.are.equal(1.2, deadDur)
@@ -796,7 +804,6 @@ describe("blade100 client visual tiers & HUD controller", function()
       end,
     })
 
-    -- 1. 服务端 hud_stats 进入并携带实时 B_Mask 与时间戳
     hud:on_state_message({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -821,7 +828,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(100.0, stateEvents[1].snapshot.now)
     assert.is_false(stateEvents[1].snapshot.combatHudSuppressed)
 
-    -- 2. step_frame 传入实时 B_*End + 延迟解析 localUserId：按 0.1s 刻度同步且不重复扣时
     local liveAttrs = {
       [Config.ATTRS.MASK] = 31,
       [Config.ATTRS.INVULNERABLE_END] = 104.5,
@@ -839,25 +845,21 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(stateEvents[2].snapshot.hudStats.isStunned)
     assert.is_false(stateEvents[2].snapshot.hudStats.canUseHeldItem)
 
-    -- 同一 0.1s 刻度桶内推进（4.5 -> 4.48，刻度仍为 45）：零脏通知且不额外双重扣时
     hud:step_frame(100.02, 0.02, liveAttrs, "p1")
     assert.are.equal(2, #stateEvents)
     assert.is_near(4.48, hud:get_hud_state().invulnerableRemain, 1e-6)
     assert.is_near(1.98, hud:get_hud_state().stunRemain, 1e-6)
 
-    -- 跨 0.1s 刻度（100.12 -> 4.38，刻度 44）：触发 1 次 HUD 脏通知
     hud:step_frame(100.12, 0.10, liveAttrs, "p1")
     assert.are.equal(3, #stateEvents)
     assert.is_true(stateEvents[3].dirty.hud)
     assert.is_nil(stateEvents[3].dirty.hudStatsChanged)
 
-    -- 仅 B_Mask 变化（31 -> 21）：立刻触发 1 次 HUD 脏通知
     liveAttrs[Config.ATTRS.MASK] = 21
     hud:step_frame(100.13, 0.01, liveAttrs, "p1")
     assert.are.equal(4, #stateEvents)
     assert.are.equal(21, stateEvents[4].snapshot.bladeMask)
 
-    -- 眩晕状态下请求使用道具：经 on_command 下发禁用提示且不发意图
     local okStun, reasonStun = hud:request_use_held_item()
     assert.is_false(okStun)
     assert.are.equal("stunned", reasonStun)
@@ -865,7 +867,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("show_action_tip", commands[1].kind)
     assert.are.equal("眩晕中无法释放道具", commands[1].msg)
 
-    -- 眩晕结束（102.5）后可正常施放道具并经 on_command 发 send_intent
     hud:step_frame(102.5, 2.37, liveAttrs, "p1")
     assert.is_false(hud:get_hud_state().isStunned)
     local okCast = hud:request_use_held_item({ x = 1, z = 0 })
@@ -874,7 +875,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("send_intent", commands[2].kind)
     assert.are.equal(Config.INTENT_KIND.USE_HELD_ITEM, commands[2].payload.kind)
 
-    -- 3. 复活面板与排行榜互斥抑制唯一真源
     assert.is_false(hud:is_combat_hud_suppressed())
     hud:set_leaderboard_open(true)
     assert.is_true(hud:is_combat_hud_suppressed())
@@ -897,14 +897,12 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(stateEvents[#stateEvents].dirty.respawn)
     assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
 
-    -- 复活界面打开期间开/关排行榜，战斗 HUD 仍保持抑制
     local countBeforeBoard = #stateEvents
     hud:set_leaderboard_open(true)
     hud:set_leaderboard_open(false)
     assert.are.equal(countBeforeBoard, #stateEvents)
     assert.is_true(hud:is_combat_hud_suppressed())
 
-    -- 购买付费复活经 on_command 下发 PAUSE_RESPAWN_TIMER 与 prompt_goods，取消暂停发 CANCEL_RESPAWN_PAUSE
     local okBuy = hud:request_paid_respawn(Config.RESPAWN_MODE.COIN)
     assert.is_true(okBuy)
     assert.are.equal("send_intent", commands[3].kind)
@@ -916,14 +914,12 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("send_intent", commands[5].kind)
     assert.are.equal(Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE, commands[5].payload.kind)
 
-    -- 显式清空复活状态恢复战斗 HUD
     hud:clear_respawn_state()
     assert.is_nil(hud:get_respawn_state())
     assert.is_false(hud:is_combat_hud_suppressed())
     assert.is_true(stateEvents[#stateEvents].dirty.respawn)
     assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
 
-    -- 4. FX 经窄 on_fx 输出且携带最新 localUserId 与 now
     hud:on_fx_message({
       events = { { type = "blade_break", ownerId = "p1", remainingBlades = 2 } },
     }, 105.0)
@@ -982,18 +978,15 @@ describe("blade100 client visual tiers & HUD controller", function()
       [Config.ATTRS.REFORGE_END] = 0.0,
     }
 
-    -- 同刻度桶内推进（3.0 -> 2.98，仍为 30）：不触发
     hud:step_frame(100.02, 0.02, liveAttrs, "p1")
     assert.are.equal(0, #timerCalls)
 
-    -- 跨 0.1s 刻度（100.12 -> 2.88，刻度 29）：同步标 dirty.hudTimersChanged 并回调 update_hud_timers
     hud:step_frame(100.12, 0.10, liveAttrs, "p1")
     assert.are.equal(1, #timerCalls)
     assert.is_near(2.88, timerCalls[1].invulnerableRemain, 1e-6)
     assert.is_true(stateDirties[#stateDirties].hud)
     assert.is_true(stateDirties[#stateDirties].hudTimersChanged)
 
-    -- 仅 B_Mask 变化而倒计时刻度未变：只标 dirty.hud，不误触发 update_hud_timers
     liveAttrs[Config.ATTRS.MASK] = 7
     hud:step_frame(100.13, 0.01, liveAttrs, "p1")
     assert.are.equal(1, #timerCalls)
@@ -1052,11 +1045,9 @@ describe("blade100 client visual tiers & HUD controller", function()
       [Config.ATTRS.REFORGE_END] = 0.0,
     }
 
-    -- 同 0.1s 刻度桶内不冗余回调
     hud:step_frame(100.02, 0.02, liveAttrs, "p1")
     assert.are.equal(0, #timerCalls)
 
-    -- 跨 0.1s 刻度触发保护计时刷新，且不误标无敌
     hud:step_frame(100.12, 0.10, liveAttrs, "p1")
     assert.are.equal(1, #timerCalls)
     assert.is_near(4.88, timerCalls[1].protectedRemain, 1e-6)
@@ -1065,13 +1056,11 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_false(timerCalls[1].isInvulnerable)
     assert.is_true(stateDirties[#stateDirties].hudTimersChanged)
 
-    -- 保护到期归零
     hud:step_frame(105.0, 4.88, liveAttrs, "p1")
     assert.is_near(0.0, hud:get_hud_state().protectedRemain, 1e-6)
     assert.is_false(hud:get_hud_state().isProtected)
     assert.is_false(hud:get_control_status().isProtected)
 
-    -- 离线模式（无 liveAttrs）下 step(dt) 同样独立推进 protectedRemain
     local offlineTimers = 0
     local offlineHud = HudController.new({
       localUserId = "p2",

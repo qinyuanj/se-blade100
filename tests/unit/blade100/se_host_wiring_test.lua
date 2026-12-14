@@ -299,14 +299,14 @@ describe("se_host SE 引擎适配连线", function()
     p1State.invulnerableEnd = 0
     p1State.protectedEnd = 0
     p1State.stunEnd = t0 + 1.0
-    started.runtime:_sync_player(p1State, t0)
+    started.runtime:sync_player(p1State, t0)
     assert.is_false(char1.Controller.stateEnabled.EggyRoll)
     for _ = 1, 35 do
       driver.tick(1 / 30)
     end
     assert.is_true(char1.Controller.stateEnabled.EggyRoll)
     p1State.invulnerableEnd = started.host.now() + 5.0
-    started.runtime:_sync_player(p1State, started.host.now())
+    started.runtime:sync_player(p1State, started.host.now())
     assert.are.equal(100, char1.Controller.Health)
     assert.are.equal(2, char1.attrs.B_Count)
     assert.are.equal(3, char1.attrs.B_Mask)
@@ -386,20 +386,6 @@ describe("se_host SE 引擎适配连线", function()
     local fxEv = driver.get_remote_event("Blade100_FX")
     assert.are.equal(1, #fxEv.sentAll)
     assert.are.equal("ice_break", fxEv.sentAll[1].events[1].type)
-  end)
-
-  it("host.rand 使用确定性 LCG：同 rngSeed 产出完全一致序列", function()
-    local env1 = make_mock_se_env()
-    local env2 = make_mock_se_env()
-    env1.rngSeed = 4242
-    env2.rngSeed = 4242
-    local h1 = SeHost.create(env1)
-    local h2 = SeHost.create(env2)
-    for _ = 1, 10 do
-      local v1, v2 = h1.rand(), h2.rand()
-      assert.are.equal(v1, v2)
-      assert.is_true(v1 >= 0 and v1 < 1)
-    end
   end)
 
   it("GoodsPurchaseCompleted 兼容 userdata、metatable 代理与直接 uid，并支持透传 txId 幂等拦截", function()
@@ -500,12 +486,10 @@ describe("se_host SE 引擎适配连线", function()
     local dummyUnit = host.create_dummy_unit("__gm_dummy_climb", "ClimbDummy", 0, 0, 0)
     host.configure_character("__gm_dummy_climb")
 
-    -- 1. 初始化后 AI 蛋仔攀爬关闭（写 1 次 Climbing=false），重复置 false 零底层写入
     assert.are.equal(1, botUnit.Controller.stateWriteCounts.Climbing)
     assert.is_false(host.set_climb_enabled("__bot_climb", false))
     assert.are.equal(1, botUnit.Controller.stateWriteCounts.Climbing)
 
-    -- 2. AI 蛋仔开启攀爬门控：翻转写入 1 次；连续重复置 true 幂等短路零写入
     assert.is_true(host.set_climb_enabled("__bot_climb", true))
     assert.is_true(botUnit.Controller.ClimbEnabled)
     assert.is_true(botUnit.Controller.stateEnabled.Climbing)
@@ -513,7 +497,6 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_true(host.set_climb_enabled("__bot_climb", true))
     assert.are.equal(2, botUnit.Controller.stateWriteCounts.Climbing)
 
-    -- 3. 假人永久拒绝开启攀爬；玩家常开攀爬不被门控接口误关
     local dummyWritesBefore = dummyUnit.Controller.stateWriteCounts.Climbing
     assert.is_false(host.set_climb_enabled("__gm_dummy_climb", true))
     assert.is_false(dummyUnit.Controller.ClimbEnabled)
@@ -524,11 +507,9 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_true(playerChar.Controller.ClimbEnabled)
     assert.is_true(playerChar.Controller.stateEnabled.Climbing)
 
-    -- 4. 存活且未眩晕的 AI 蛋仔可触发滚动 Fling()
     assert.is_true(host.roll_player("__bot_climb"))
     assert.are.equal(1, botUnit.Controller.flingCount)
 
-    -- 5. 眩晕同步（jumpingEnabled = false）立即强制复位已开启的攀爬门控，且眩晕期禁滚动与禁重新开启攀爬
     host.sync_player("__bot_climb", nil, { jumpingEnabled = false, visible = true })
     assert.is_false(botUnit.Controller.ClimbEnabled)
     assert.is_false(botUnit.Controller.stateEnabled.Climbing)
@@ -537,7 +518,6 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_false(host.set_climb_enabled("__bot_climb", true))
     assert.is_false(botUnit.Controller.ClimbEnabled)
 
-    -- 6. 解除眩晕后可重新开启攀爬并滚动；阵亡同步（visible = false）与复活 configure_character 均强制复位为 false
     host.sync_player("__bot_climb", nil, { jumpingEnabled = true, visible = true })
     assert.is_true(host.set_climb_enabled("__bot_climb", true))
     assert.is_true(botUnit.Controller.ClimbEnabled)

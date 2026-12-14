@@ -312,8 +312,8 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     world.add_real("r1", 0.0, -30.0)
     local mgr = BotManager.new(world.ports, Rng.new(606), { aiEnabled = true })
 
-    local climbPortal = SpatialTopology.CLIMB_PORTALS[1] -- climb_main_n
-    local gapPortal = SpatialTopology.GAP_PORTALS[1] -- gap_sw_e_to_c
+    local climbPortal = SpatialTopology.CLIMB_PORTALS[1]
+    local gapPortal = SpatialTopology.GAP_PORTALS[1]
 
     local climber = mgr:spawn_bot({ tier = "elite", archetype = "farmer", x = 0.0, z = -29.2 })
     world.set_pos(climber.userId, 0.0, -29.2, 0.8)
@@ -331,12 +331,10 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     jumperSt.gapPortal = gapPortal
     jumperSt.gapEnterTime = 1.0
 
-    -- 1) 两只 LOD0 个体均处于活跃攀爬/跨隙执行态：step_tick 仅走阶段 A 轻量续推，thinksDone 必须为 0
     local snaps1, byUid1, grid1 = world.build_snapshots(1.0)
     local thinks1 = mgr:step_tick(1.0, 1, snaps1, byUid1, grid1, SpatialGrid.new(), {}, nil, SpatialGrid.new())
     assert.are.equal(0, thinks1, "active climb/gap continuation bots must not consume regular think budget")
 
-    -- 2) 新增 16 只空闲 LOD0 个体：在爬与跨隙个体不挤占配额，16 只空闲个体单帧全部获得常规思考
     local idleBots = {}
     for i = 1, 16 do
       local b = mgr:spawn_bot({ tier = "elite", archetype = "farmer", x = 4.0 + i, z = -34.0 })
@@ -350,7 +348,6 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     end
     assert.is_nil(mgr.bots[climber.userId].lastThinkTick, "climbing bot must skip regular stage-B decide")
 
-    -- 3) 在爬（非逃生意图）个体突遭打击濒死全碎且同层紧邻非保护强敌 (0, 0.8, -29.8)：阶段 A 紧急中止攀爬并当帧切入 Flee 反向逃生
     for i = 1, 16 do
       mgr:remove_bot(idleBots[i].userId)
     end

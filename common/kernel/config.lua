@@ -377,9 +377,7 @@ Config.BLADE_TIERS = {
   { minLevel = 1, tier = 1, r = 220, g = 235, b = 255, thicknessScale = 1.00, glowIntensity = 0 },
 }
 
--- official://mesh/250152 实测 nativeSize=(2,2,2)、视觉与物理原点均在底面中心 (0,0,0)；
--- v1.1 刷冰逻辑高度已是真实楼面标高（L0=0.0/L1=3.6/L2=7.2），故 offsetY 归零平贴地表；
--- 稀有冰总高 2.8m（scale=1.4），effectOffsetY=1.4 落在几何体心。
+-- official://mesh/250152 实测 nativeSize=(2,2,2)、视觉与物理原点均在底面中心 (0,0,0)
 Config.ICE_VISUALS = {
   normal = {
     meshId = "official://mesh/250152",
@@ -419,9 +417,7 @@ Config.LOOT_DROP_VISUAL = {
   alpha = 0.95,
 }
 
--- 场上动态生成的世界掉落（破冰 / 击杀 / GM）统一放大倍率，叠乘在各道具 scale 之上
 Config.LOOT_DROP_WORLD_SCALE_MUL = 2.0
--- 世界掉落贴地：生成时自掉落点上方向下射线取地面高度；未命中时回退到场地地面高度
 Config.DROP_GROUND_PROBE_UP = 3.0
 Config.DROP_GROUND_PROBE_DEPTH = 30.0
 Config.DROP_GROUND_FALLBACK_Y = 0.0

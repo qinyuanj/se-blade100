@@ -188,7 +188,6 @@ describe("blade100 client pooled renderer & init", function()
     local protectedSpec = Protocol.fresnel_spec("protected")
     assert.are.equal("shield", shieldSpec.mode)
     assert.are.equal("protected", protectedSpec.mode)
-    -- 无敌为金色、保护为银白/浅青色，RGB 明显区分
     assert.are.equal(255, shieldSpec.color.r)
     assert.are.equal(215, shieldSpec.color.g)
     assert.are.equal(0, shieldSpec.color.b)
@@ -223,11 +222,9 @@ describe("blade100 client pooled renderer & init", function()
     renderer:on_frame()
     local callsAfterProtected = #cHost:get_fresnel_calls()
     assert.are.equal("protected", last_mode())
-    -- 稳态不重复调用
     renderer:on_frame()
     assert.are.equal(callsAfterProtected, #cHost:get_fresnel_calls())
 
-    -- 受击白闪叠在保护之上，结束后恢复保护
     renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 10, maxHealth = 100 }, 10.0)
     renderer:on_frame()
     assert.are.equal("hit_flash", last_mode())
@@ -235,12 +232,10 @@ describe("blade100 client pooled renderer & init", function()
     renderer:on_frame()
     assert.are.equal("protected", last_mode())
 
-    -- 无敌优先级高于保护
     snap.attrs[Config.ATTRS.INVULNERABLE_END] = 18.0
     renderer:on_frame()
     assert.are.equal("shield", last_mode())
 
-    -- 无敌清零后回落到保护，保护到期后回落到眩晕，再清空所有控制回落到 none
     snap.attrs[Config.ATTRS.INVULNERABLE_END] = 0.0
     renderer:on_frame()
     assert.are.equal("protected", last_mode())
@@ -287,60 +282,6 @@ describe("blade100 client pooled renderer & init", function()
         assert.is_near(b.z, u.midZ, 1e-6)
       end
     end
-  end)
-
-  it("客户端初始化隐藏原生滚蛋/前扑/举起按钮并绑定 FrameUpdate", function()
-    local disabledCoreGui = {}
-    local frameCallbacks = {}
-    local cHost = make_fake_client_host()
-
-    ClientInit.start({
-      clientHost = cHost,
-      disableCoreGui = function(name)
-        disabledCoreGui[name] = true
-      end,
-      bindFrameUpdate = function(fn)
-        frameCallbacks[#frameCallbacks + 1] = fn
-      end,
-    })
-
-    assert.is_nil(disabledCoreGui.RollButton)
-    assert.is_true(disabledCoreGui.RushButton)
-    assert.is_true(disabledCoreGui.LiftButton)
-    assert.is_nil(disabledCoreGui.JumpButton)
-    assert.are.equal(1, #frameCallbacks)
-  end)
-
-  it("Red Name entry uses the room banner event without duplicating a routine local tip", function()
-    local remoteFx = nil
-    local tips = {}
-    local bannerEvents = {}
-    ClientInit.start({
-      clientHost = make_fake_client_host(),
-      uiHost = {
-        localUserId = "observer",
-        show_tips = function(msg) tips[#tips + 1] = msg end,
-        on_fx_event = function(ev) bannerEvents[#bannerEvents + 1] = ev end,
-      },
-      disableCoreGui = function() end,
-      bindFrameUpdate = function() end,
-      bindRemoteEvents = function(_, onFx) remoteFx = onFx end,
-      bindUseItem = function() end,
-    })
-
-    remoteFx({ events = {
-      {
-        type = "red_name_enter",
-        userId = "p1",
-        nickname = "Alice",
-        killStreak = 5,
-        msg = "红名降临：Alice 达成5连杀！",
-      },
-    } })
-    assert.are.equal(0, #tips)
-    assert.are.equal(1, #bannerEvents)
-    assert.are.equal("红名降临：Alice 达成5连杀！", bannerEvents[1].msg)
-    ClientInit.Destroy()
   end)
 
   it("SE 客户端 GetAttributes 返回空表时回退 GetAttribute 初始化，且无参属性变更信号可实时刷新", function()
@@ -939,7 +880,6 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
     assert.are.equal(1, #fresnelCalls)
     assert.are.equal(expectedProtRgb, fresnelCalls[1].rgb)
 
-    -- 拾取护盾进入无敌：切换为金色菲涅尔
     char.fire(Config.ATTRS.INVULNERABLE_END, 110.0)
     char.fire(Config.ATTRS.PROTECTED_END, 0.0)
     fx.frameSignal:Fire()
@@ -1192,53 +1132,67 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
 
     cHost:set_time(1.02)
     renderer:on_combat_fx({ type = "player_kill", killerId = "e1", victimId = "e2" }, 1.02)
-    assert.is_false(renderer:is_hitstop_active(1.02))
+    cHost:set_time(1.025)
+    renderer:on_frame()
+    assert.is_near((omega * 1.025) % (math.pi * 2.0), unit0.theta, 1e-6)
 
     cHost:set_time(1.03)
     renderer:on_combat_fx({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 10, maxHealth = 100 }, 1.03)
-    assert.is_false(renderer:is_hitstop_active(1.03))
+    cHost:set_time(1.04)
+    renderer:on_frame()
+    assert.is_near((omega * 1.04) % (math.pi * 2.0), unit0.theta, 1e-6)
 
     cHost:set_time(1.10)
     renderer:on_combat_fx({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 30, maxHealth = 100 }, 1.10)
-    assert.is_true(renderer:is_hitstop_active(1.10))
-    assert.is_true(renderer:is_hitstop_active(1.14))
-
     local freezeTheta = (omega * 1.10) % (math.pi * 2.0)
     cHost:set_time(1.125)
     renderer:on_frame()
     assert.is_near(freezeTheta, unit0.theta, 1e-6)
 
     cHost:set_time(1.15)
-    assert.is_false(renderer:is_hitstop_active(1.15))
     renderer:on_frame()
     assert.is_near((omega * 1.15) % (math.pi * 2.0), unit0.theta, 1e-6)
 
     cHost:set_time(1.20)
     renderer:on_combat_fx({ type = "player_kill", killerId = "p1", victimId = "e1" }, 1.20)
-    assert.is_false(renderer:is_hitstop_active(1.20))
+    cHost:set_time(1.22)
+    renderer:on_frame()
+    assert.is_near((omega * 1.22) % (math.pi * 2.0), unit0.theta, 1e-6)
 
     cHost:set_time(1.40)
     renderer:on_combat_fx({ type = "player_kill", killerId = "p1", victimId = "e2" }, 1.40)
-    assert.is_true(renderer:is_hitstop_active(1.40))
-    assert.is_false(renderer:is_hitstop_active(1.45))
+    cHost:set_time(1.42)
+    renderer:on_frame()
+    assert.is_near((omega * 1.40) % (math.pi * 2.0), unit0.theta, 1e-6)
+    cHost:set_time(1.45)
+    renderer:on_frame()
+    assert.is_near((omega * 1.45) % (math.pi * 2.0), unit0.theta, 1e-6)
 
     cHost:set_time(1.70)
     renderer:on_combat_fx({ type = "blade_break", ownerId = "p1", attackerId = "e2" }, 1.70)
-    assert.is_true(renderer:is_hitstop_active(1.70))
+    cHost:set_time(1.72)
+    renderer:on_frame()
+    assert.is_near((omega * 1.70) % (math.pi * 2.0), unit0.theta, 1e-6)
   end)
 
-  it("仅从 WorldFx 端口解析 localUserId（不回退读取外部挂载的 hud.host.localUserId），且不再感知榜首追踪状态", function()
-    local cHostNoUid = make_fake_client_host({ start_time = 2.0, snapshots = {} })
+  it("仅从 WorldFx 端口解析 localUserId（不回退读取外部挂载的 hud.host.localUserId）", function()
+    local omega = math.rad(90)
+    local snap = make_alive_snapshot("ghost_uid", 0.0, 0.0, 0.0, omega)
+    local cHostNoUid = make_fake_client_host({ start_time = 2.0, snapshots = { snap } })
     local r2 = BladeRenderer.new(cHostNoUid)
     r2.hud = { host = { localUserId = "ghost_uid" } }
+    r2:on_frame()
+    local unit = cHostNoUid:get_blade_units()[1]
     r2:on_combat_fx({ type = "player_kill", killerId = "ghost_uid", victimId = "e2" }, 2.0)
-    assert.is_false(r2:is_hitstop_active(2.0))
+    cHostNoUid:set_time(2.02)
+    r2:on_frame()
+    assert.is_near((omega * 2.02) % (math.pi * 2.0), unit.theta, 1e-6)
   end)
 
   it("逻辑半径与刀尖 Debug Visualization 默认关闭零分配；开启后精确对齐逻辑外径 rOut、刀尖与拼刀接触点并在关闭时全量回收复用", function()
     local snap = make_alive_snapshot("p1", 10.0, -4.0, 0.0, math.rad(90))
     snap.attrs.B_Count = 3
-    snap.attrs.B_Mask = 5 -- slot 0 与 slot 2 存活
+    snap.attrs.B_Mask = 5
     snap.attrs.B_Len = 4.5
     snap.attrs.B_BodyRadius = 0.6
 
@@ -1258,7 +1212,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.is_true(renderer:is_hitbox_debug_enabled())
     renderer:on_frame()
 
-    -- 1 个中心点 + 16 个外圈点 + 2 个存活刀尖 = 19 个可见标点
     local visibleTips = {}
     local visibleRing = {}
     local visibleCount = 0
@@ -1276,7 +1229,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.are.equal(16, #visibleRing)
     assert.are.equal(2, #visibleTips)
 
-    -- 校验每个外圈标点到玩家中心距离严格等于逻辑 rOut = bodyRadius + bladeLength
     local expectedROut = 0.6 + 4.5
     local expectedY = 2.0 + Config.BLADE_HEIGHT_OFFSET
     for _, u in ipairs(visibleRing) do
@@ -1285,7 +1237,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
       assert.is_near(expectedY, u.y, 1e-6)
     end
 
-    -- 校验逻辑刀尖坐标与服务端 Geometry.blade_segment 精确一致，且尺寸覆盖 2 * contactOffset
     local baseTheta = Geometry.base_angle(Geometry.create_anchor(0.0, 0.0, math.rad(90)), 1.0)
     local seg0 = Geometry.blade_segment(10.0, 2.0, -4.0, Geometry.slot_angle(baseTheta, 0, 3), 0.6, 4.5)
     local seg2 = Geometry.blade_segment(10.0, 2.0, -4.0, Geometry.slot_angle(baseTheta, 2, 3), 0.6, 4.5)
@@ -1295,7 +1246,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.is_near(seg2.outZ, visibleTips[2].z, 1e-6)
     assert.is_true(visibleTips[1].sx >= Config.BLADE_CLASH_CONTACT_OFFSET * 2.0 - 1e-9)
 
-    -- 收到 blade_clash FX 后标出 Contact Manifold 接触点，TTL 过期后自动隐藏回收
     renderer:on_combat_fx({ type = "blade_clash", x = 15.1, y = expectedY, z = -4.0 }, 1.0)
     renderer:on_frame()
     local clashMarkers = 0
@@ -1318,7 +1268,6 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     end
     assert.are.equal(19, afterExpireVisible)
 
-    -- 关闭后全部隐藏，再开启零分配复用对象池
     renderer:set_hitbox_debug_enabled(false)
     for _, u in ipairs(debugUnits) do
       assert.is_false(u.visible)

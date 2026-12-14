@@ -39,17 +39,14 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
-    -- 真人观察者位于近距（LOD0），远离战斗干扰
     rt:on_player_join("obs1", "Observer")
     host:set_player_position("obs1", 28.0, 0.0, -35.0)
     local obs = rt:get_player("obs1")
     obs.protectedEnd = 999.0
 
-    -- 在 L1 主区北环高台放置高价值掉落物与稀有冰块
     spawn_high_value_drop(rt, host, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
     local l1Ice = rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -21.0, host.rand)
 
-    -- AI 蛋仔出生在 climb_main_n 起爬线 (-29.0) 外 6.5m 处
     local bot = rt:spawn_bot({
       tier = "elite",
       archetype = "scavenger",
@@ -76,7 +73,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
         if not gate then
           sawFarGateClosed = true
         end
-        -- 远端接近期（距起爬线 > 1.8m）严禁提前开启攀爬门控
         assert.is_false(gate)
       end
       if gate and distToOuter <= 1.5 then
@@ -125,7 +121,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     host:set_player_position("obs2", 28.0, 0.0, -30.0)
     rt:get_player("obs2").protectedEnd = 999.0
 
-    -- 1. L0 北侧 -> climb_main_n -> 北连廊 -> climb_l2_n -> L2 中央王座 (7.2m)
     local throneDrop = spawn_high_value_drop(rt, host, 0.0, SpatialTopology.L2_Y, -2.5, "upgrade", "blade_level")
     assert.is_not_nil(throneDrop)
     local botThrone = rt:spawn_bot({
@@ -145,7 +140,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_true(SpatialTopology.is_point_supported(tx, ty, tz, 0.5))
     assert.is_false(throneChar.controller.climbEnabled)
 
-    -- 2. L1 西环 -> climb_l2_west（严格走 [-21, -18] 实心甲板不坠天井）-> L2 西跳板 (7.2m)
     rt:remove_bot(botThrone.userId, "test_next")
     for _, id in ipairs(rt.arena:collect_drop_ids()) do
       rt.arena:remove_drop(id)
@@ -259,13 +253,11 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     host:set_player_position("obs", 0.0, 0.0, -30.0)
     rt:get_player("obs").protectedEnd = 999.0
 
-    -- 在 L1 北环放置充足目标吸引 3 只 AI 蛋仔登台
     spawn_high_value_drop(rt, host, -1.5, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_level")
     spawn_high_value_drop(rt, host, 1.5, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_count")
     spawn_high_value_drop(rt, host, 20.0, SpatialTopology.L1_Y, -21.0, "upgrade", "shield")
     rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 3.0, SpatialTopology.L1_Y, -21.5, host.rand)
 
-    -- 前两只紧挨 X=0 中线出生，第三只在同侧稍偏东（空闲时仍以 climb_main_n 为最优，拥堵 >= 2 时自动改走东宽坡）
     local bot1 = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = -0.2, y = 0.0, z = -35.0 })
     local bot2 = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.2, y = 0.0, z = -35.2 })
     local bot3 = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 8.0, y = 0.0, z = -34.0 })
@@ -313,7 +305,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
   end)
 
   it("单段 > 1.8s 抬升不足 0.35m 及总耗时 > 4.2s 时立即熔断：关门控、外法线退开 0.6s、拉黑 5.0s 并改道宽坡登台", function()
-    -- 1. 单段 1.8s 超时熔断（二段上壁前被不可破坏障碍阻挡在 1.8m 踏台上）
     local host = FakeHost.new({ start_time = 0.0, seed = 11040 })
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(0)
@@ -322,7 +313,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     host:set_player_position("obs", 0.0, 0.0, -35.0)
     rt:get_player("obs").protectedEnd = 999.0
 
-    -- 用超高耐久冰块封死 climb_main_n 的 1.8m 踏台二段上壁入口
     for _, bx in ipairs({ -2.0, 0.0, 2.0 }) do
       local blocker = rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, bx, 1.8, -26.2, host.rand)
       blocker.hp = 999999
@@ -370,7 +360,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_false(reopenedClimbDuringBlacklist)
     assert.is_near(SpatialTopology.L1_Y, finalY, 2e-2)
 
-    -- 2. 单次攀爬总耗时 4.2s 超时熔断（反复在踏台滑落重爬，单段均 < 1.8s 但累计超过 4.2s）
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11041 })
     local rt2 = Runtime.new(host2, { aiEnabled = true })
     rt2:set_ai_target_population(0)
@@ -396,7 +385,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       if engageStart == nil and gate then
         engageStart = now
       end
-      -- 在 4.2s 到达前每隔 ~1.1s（< 1.8s 单段阈值）将其挤落回一段墙外地面，模拟滑落反复重爬
       if engageStart ~= nil and totalMeltTime == nil and y >= 2.2 and (now - lastSlipPush) >= 1.1 and (now - engageStart) < 3.9 then
         lastSlipPush = now
         host2:set_player_position(botTotal.userId, x, 0.0, -29.3)
@@ -435,7 +423,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       prey.blades[i] = 0
     end
 
-    -- 精英好战 AI 持有传送符，追击 L1 高台距墙 9m 的无刀残血猎物（平地本会立即触发进攻 Teleport）
     local bot = rt:spawn_bot({ tier = "elite", archetype = "brawler", x = 0.0, y = 0.0, z = -30.2 })
     bot.protectedEnd = 0.0
     Stats.apply_held_item(bot, Config.HELD_ITEM.TELEPORT)
@@ -463,13 +450,11 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
   end)
 
   it("攀爬升降途中同权战斗：|ΔY| > 2.5m 严格隔离，进入 |ΔY| <= 2.5m 实时结算拼刀与砍身，遭震撼弹眩晕立即关门控滑落", function()
-    -- 1. 升降途中 |ΔY| > 2.5m 零误伤，爬升进入 |ΔY| <= 2.5m 窗口后在半壁/踏台即真实触发拼刀与砍身
     local host = FakeHost.new({ start_time = 10.0, seed = 11060 })
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     rt:on_player_join("topDefender", "TopDefender")
-    -- 站在 L1 北环台边分道线正上方 (-1.65, 3.6, -25.6)，与踏台/二段壁水平近距交叠
     host:set_player_position("topDefender", -1.65, SpatialTopology.L1_Y, -25.6)
     local defender = rt:get_player("topDefender")
     defender.protectedEnd = 0.0
@@ -498,7 +483,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       local _, cy = host.get_player_position(climber.userId)
       local dy = math.abs(SpatialTopology.L1_Y - cy)
       if dy > Config.MAX_HEIGHT_DIFF + 0.05 then
-        -- 高度差 > 2.5m 时严禁跨层拼刀或扣血
         assert.are.equal(5, defender.blades[1])
         assert.are.equal(initDefHp, defender.health)
       elseif cy < SpatialTopology.L1_Y - 0.15 then
@@ -514,7 +498,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_true(midClimbClashObserved, "expected blade clash while ascending within |ΔY| <= 2.5m")
     assert.is_true(midClimbBodyHitObserved, "expected body damage while ascending within |ΔY| <= 2.5m")
 
-    -- 2. 一段爬升半空遭震撼弹命中眩晕：立即关闭门控并受重力滑落回 L0 地面
     local host2 = FakeHost.new({ start_time = 10.0, seed = 11061 })
     local rt2 = Runtime.new(host2, { aiEnabled = true })
     rt2:set_ai_target_population(0)
@@ -546,7 +529,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     end
     assert.is_true(stunnedMidWall)
 
-    -- 眩晕滑落：推进 20 帧后应受重力落回 L0 地面且门控保持关闭
     step_sim_ticks(host2, rt2, 20, function()
       assert.is_false(stunChar.controller.climbEnabled)
     end)
@@ -555,7 +537,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
   end)
 
   it("冰雪球减速（50% 移速）、护盾无敌、保护态及红名 1.5x 体型（半径 0.9m，含 climb_l2_west）均可正常完成攀爬并入台 >= 1.0m", function()
-    -- 1. 冰雪球 50% 减速态下不误熔断，完整爬上 L1 且入台 >= 1.0m
     local hostSlow = FakeHost.new({ start_time = 10.0, seed = 11070 })
     local rtSlow = Runtime.new(hostSlow, { aiEnabled = true })
     rtSlow:set_ai_target_population(2)
@@ -595,7 +576,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_true(slowTopInward >= 1.0)
     assert.is_false(slowChar.controller.climbEnabled)
 
-    -- 2. 护盾无敌态与出生/传送保护态均可正常发起并完成四拍攀爬
     for _, mode in ipairs({ "invulnerable", "protected" }) do
       local h = FakeHost.new({ start_time = 10.0, seed = mode == "invulnerable" and 11071 or 11072 })
       local r = Runtime.new(h, { aiEnabled = true })
@@ -613,7 +593,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
         b.invulnerableEnd = 0.0
         b.protectedEnd = h.now() + 15.0
       end
-      r:_sync_player(b, h.now())
+      r:sync_player(b, h.now())
       local c = h:get_character(b.userId)
       local maxDepth = -999.0
       for _ = 1, 140 do
@@ -631,7 +611,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       assert.is_false(c.controller.climbEnabled)
     end
 
-    -- 3. 红名 1.5x 体型（bodyRadius = 0.9m）经窄有效支撑区 climb_l2_west 安全登顶二层西跳板且入台 >= 1.0m
     local hostRed = FakeHost.new({ start_time = 10.0, seed = 11073 })
     local rtRed = Runtime.new(hostRed, { aiEnabled = true })
     rtRed:set_ai_target_population(2)
@@ -653,7 +632,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     botRed.killStreak = Config.RED_NAME_KILL_STREAK_THRESHOLD
     botRed.isRedName = true
     botRed.stats = Stats.compute(botRed.permStats, botRed.runStats, false, true)
-    rtRed:_sync_player(botRed, hostRed.now())
+    rtRed:sync_player(botRed, hostRed.now())
     assert.is_near(Config.BODY_RADIUS * Config.RED_NAME_SCALE, botRed.stats.bodyRadius, 1e-6)
 
     local redChar = hostRed:get_character(botRed.userId)
@@ -678,13 +657,11 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
   end)
 
   it("LOD2 (> 130m) 远距个体不发起新攀爬；在途攀爬进入 LOD2 且 16/tick 思考配额满载时仍每帧轻量续推完成登顶收口", function()
-    -- 1. LOD2 (> 130m) 禁止发起新攀爬，玩家靠近进入 LOD0 后立即正常发起攀爬登台
     local host = FakeHost.new({ start_time = 10.0, seed = 11080 })
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(2)
 
     rt:on_player_join("farPlayer", "FarPlayer")
-    -- 玩家在东北角 (85, 0, -85)，距西南北岛 (-50, 0, 34) 约 180m > 130m (LOD2)
     host:set_player_position("farPlayer", 85.0, 0.0, -85.0)
     rt:get_player("farPlayer").protectedEnd = 999.0
 
@@ -708,7 +685,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local _, yWhileLod2 = host.get_player_position(farBot.userId)
     assert.is_near(SpatialTopology.L0_Y, yWhileLod2, 1e-2)
 
-    -- 玩家靠近至近距（切回 LOD0），同一只 AI 立即发起四拍攀爬登上西南北岛 (3.6m)
     host:set_player_position("farPlayer", -36.0, 0.0, 35.0)
     local reachedSwIsland = false
     for _ = 1, 180 do
@@ -721,7 +697,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     end
     assert.is_true(reachedSwIsland, "once player enters LOD0 range, bot should initiate and complete climb")
 
-    -- 2. 近距已挂墙在途个体：玩家瞬移至 > 130m 外变为 LOD2，同时 22 只近距精英 AI 占满 16/tick 思考配额，仍平滑续推登顶收口
     local host2 = FakeHost.new({ start_time = 10.0, seed = 11081 })
     local rt2 = Runtime.new(host2, { aiEnabled = true })
     rt2:set_ai_target_population(25)
@@ -754,7 +729,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     end
     assert.is_true(enteredMidWall)
 
-    -- 玩家瞬移至东南远角 (88, 0, 88)（距 inFlightBot > 145m -> LOD2），并在玩家周围刷 22 只近距精英 AI 饱和占用 16/tick 配额
     host2:set_player_position("teleObserver", 88.0, 0.0, 88.0)
     for i = 1, 22 do
       local crowdBot = rt2:spawn_bot({
@@ -789,10 +763,9 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local AiConfig = require("server.ai_bots.ai_config")
     local Rng = require("server.core.api").Rng
 
-    -- 1) 距起爬线 <= 1.4m 但朝向横向/背向（未对准内法线 +Z）时，首帧先转向内法线且 climbEnabled == false，对准帧才开启门控
     local rng = Rng.new(11091)
     local st = ArenaBotBrain.create_state("__bot_align_climb", "elite", "farmer", rng)
-    local portal = SpatialTopology.CLIMB_PORTALS[1] -- climb_main_n, normalZ = +1.0, outerCoord = -29.0
+    local portal = SpatialTopology.CLIMB_PORTALS[1]
     st.climbPhase = AiConfig.CLIMB_PHASE.APPROACH
     st.climbSlot = portal.slotIndex
     st.climbPortal = portal
@@ -817,7 +790,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local dAligned = ArenaBotBrain.decide(snap, st, nil, 10.0 + Config.FIXED_DT)
     assert.is_true(dAligned.climbEnabled, "must open climb gate once facing aligns with wall inward normal")
 
-    -- 2) 远距（15m 外）赴墙途中：走 AiSteering 避开正前方冰块障碍（不提前进入裸直线 APPROACH），且 > 2.0s 赶路绝不触发攀爬拉黑熔断
     local host = FakeHost.new({ start_time = 0.0, seed = 11092 })
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(0)
@@ -828,7 +800,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     spawn_high_value_drop(rt, host, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
     local farClimber = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -45.5 })
     farClimber.protectedEnd = 0.0
-    -- 在直线路径 (0, -38.5) 放置不可破坏冰块障碍，迫使远距赴墙绕行
     local roadIce = rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 0.0, 0.0, -38.5, host.rand)
     roadIce.hp = 999999
     roadIce.maxHp = 999999

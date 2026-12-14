@@ -50,7 +50,6 @@ function Stats.blade_max_dur(level)
   return Config.BASE_BLADE_DUR + Config.STEP_BLADE_DUR * (clampedLv - Config.BASE_LEVEL)
 end
 
----零表分配计算当前有效移速（供 AI 跨层选路与移动热路径高频调用）。
 function Stats.compute_walk_speed(permStats, runStats, isSlowed)
   local moveBonus = ((permStats and permStats.move) or 0) + ((runStats and runStats.move) or 0)
   local moveSteps = Stats.clamp(moveBonus, 0, Config.MAX_MOVE_STEPS)
@@ -208,7 +207,6 @@ local UPGRADE_RUN_KEY = {
   [6] = "hp",
 }
 
----统一施加无敌状态（默认护盾语义：+10s 封顶 15s、清保护与控制并重算移速）。
 function Stats.apply_invulnerable_state(player, duration, now, opts)
   local tNow = now or 0.0
   local dur = duration or Config.ITEM_SHIELD_DURATION
@@ -247,7 +245,6 @@ function Stats.apply_invulnerable_state(player, duration, now, opts)
   }
 end
 
----统一施加出生/复活保护状态（清零无敌与控制、授予至少 5s 保护并按非减速重算属性）。
 function Stats.apply_spawn_protected_state(player, now, duration, opts)
   local tNow = now or 0.0
   local dur = duration or Config.SPAWN_PROTECTED_DURATION

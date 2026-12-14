@@ -45,12 +45,10 @@ function Runtime.new(host, opts)
   return self
 end
 
--- 兼容既有状态构造测试的薄委托
-function Runtime:_sync_player(player, now)
+function Runtime:sync_player(player, now)
   SyncBroadcast.sync_player(self, player, now)
 end
 
--- 生命周期与会话入口
 function Runtime:on_player_join(userId, name)
   return SessionLifecycle.on_player_join(self, userId, name)
 end
@@ -83,12 +81,10 @@ function Runtime:respawn_player(userIdOrPlayer, mode, now, opts)
   return SessionLifecycle.respawn_player(self, userIdOrPlayer, mode, now, opts)
 end
 
--- 固定步长主帧管线
 function Runtime:_step_tick(now)
   self.tick = self.tick + 1
   local fxEvents = {}
 
-  -- 1. 假人巡逻与活跃刀阵快照采集 / 玩家空间网格重建
   self.gmSandbox:step_dummy_patrol(now)
   local snapshots, snapByUid, snapCount = SyncBroadcast.collect_alive_blade_snapshots(self, now, true)
   local playerGrid = nil
@@ -97,7 +93,6 @@ function Runtime:_step_tick(now)
     playerGrid = SyncBroadcast.rebuild_player_grid(self, snapshots, snapCount)
   end
 
-  -- 2. AI 蛋仔分片决策推进
   if self.botManager and hasAiUnits then
     local leaderInfo = nil
     local leaderId = self.leaderboardStore:get_leader_user_id()
@@ -118,7 +113,6 @@ function Runtime:_step_tick(now)
     self.botManager:step_tick(now, self.tick, snapshots, snapByUid, playerGrid, iceGrid, worldDrops, leaderInfo, dropGrid)
   end
 
-  -- 3. 破冰、PvP 战斗与掉落物拾取/击杀掉落结算
   CombatSettlement.step_ice_combat(self, now, fxEvents, snapshots, snapByUid, playerGrid)
   local deaths = CombatSettlement.step_pvp_combat(self, now, fxEvents, snapshots, snapByUid, playerGrid)
   if self.arena:has_drops() then
@@ -133,12 +127,10 @@ function Runtime:_step_tick(now)
   end
   CombatSettlement.spawn_deaths_kill_drops(self, deaths, now, fxEvents)
 
-  -- 4. 状态计时、复活循环、掉落过期与冰块补刷
   SessionLifecycle.step_status_timers(self, now, fxEvents)
   CombatSettlement.expire_world_drops(self, now)
   CombatSettlement.step_ice_refill(self)
 
-  -- 5. AI 填房人口管理、排行榜与榜首同步、特效批次广播
   if self.botManager then
     self.botManager:tick_population(now)
   end
@@ -170,7 +162,6 @@ function Runtime:on_step(dt)
   end
 end
 
--- GM 与房间查询 / 控制公开代理
 function Runtime:on_gm_command(userId, payload, isStudio)
   return self.gmSandbox:on_gm_command(userId, payload, isStudio)
 end

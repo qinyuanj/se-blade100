@@ -518,7 +518,6 @@ describe("blade100 client UiHudView", function()
     view:PushFxEvent({ type = "ice_break", killerId = "p1", dropId = "drop_18", dropKind = "upgrade", rewardKind = "upgrade", rewardId = "blade_level", dropType = 1 }, "p1", 30.0)
     view:PushFxEvent({ type = "ice_break", killerId = "p1", dropId = "drop_19", dropKind = "held", rewardKind = "held", rewardId = "Snowball" }, "p1", 30.0)
     view:PushFxEvent({ type = "ice_break", killerId = "p1", dropId = "drop_20", dropKind = "upgrade", rewardKind = "upgrade", rewardId = "blade_count", dropType = 2 }, "p1", 30.2)
-    -- 破冰只生成场上掉落，不再弹 tips；拾取时才提示
     assert.are.equal(3, #tips)
 
     view:PushFxEvent({ type = "loot_drop_pickup", userId = "p1", dropId = "drop_18", rewardKind = "upgrade", rewardId = "blade_level", dropType = 1 }, "p1", 30.1)
@@ -758,7 +757,6 @@ describe("blade100 client UiHudView", function()
       caps = {},
     }
 
-    -- 1. 仅保护激活：展示独立配色保护胶囊并水平居中，隐藏无敌胶囊与金色血条覆层
     view:UpdateHud(baseStats, 7, 10.0)
     assert.is_not_nil(env.byName.panel_ctrlProtected)
     assert.is_true(env.byName.panel_ctrlProtected.Visible)
@@ -773,13 +771,11 @@ describe("blade100 client UiHudView", function()
       "保护胶囊颜色必须区别于无敌金色"
     )
 
-    -- 同帧重复刷新命中脏缓存：零冗余写操作
     env.reset_writes()
     view:UpdateHud(baseStats, 7, 10.0)
     assert.are.equal(0, env.get_write_count("panel_ctrlProtected", "Visible"))
     assert.are.equal(0, env.get_write_count("panel_ctrlProtected_label", "Text"))
 
-    -- 2. 保护 + 减速共存（例如减速中传送落地 0.2s 保护）：保护在左、减速在右
     baseStats.protectedRemain = 0.2
     baseStats.slowRemain = 5.4
     view:UpdateHud(baseStats, 7, 10.1)
@@ -788,7 +784,6 @@ describe("blade100 client UiHudView", function()
     assert.is_true(env.byName.panel_ctrlSlow.Visible)
     assert.is_true(env.byName.panel_ctrlProtected.Position.x < env.byName.panel_ctrlSlow.Position.x)
 
-    -- 3. 无敌与保护短时并存（例如无敌中用传送符）：按无敌优先展示，隐藏保护胶囊并点亮金色血条覆层
     baseStats.invulnerableRemain = 9.0
     baseStats.protectedRemain = 0.2
     baseStats.slowRemain = 0.0
@@ -799,7 +794,6 @@ describe("blade100 client UiHudView", function()
     assert.is_true(env.byName.bar_shieldOverlay.Visible)
     assert.is_near(60.0, env.byName.bar_shieldOverlay.Percent, 1e-6)
 
-    -- 4. 无敌与保护均归零：两者与血条覆层均隐藏
     baseStats.invulnerableRemain = 0.0
     baseStats.protectedRemain = 0.0
     view:UpdateHud(baseStats, 7, 20.0)
@@ -1158,7 +1152,6 @@ describe("blade100 client HudController step 增强", function()
       [Config.ATTRS.INVULNERABLE_END] = 102.0,
       [Config.ATTRS.STUN_END] = 101.0,
     }
-    -- 首帧对齐结束时间戳，随后推进 0.5s：应精准等于 end - now，不得额外本地扣减第二次
     liveHud:step_frame(100.0, nil, liveAttrs)
     assert.are.equal(0, liveChanges)
     liveHud:step_frame(100.02, 0.02, liveAttrs)
@@ -1331,7 +1324,6 @@ describe("blade100 client HudController step 增强", function()
       localUserId = 1001,
     })
 
-    -- 0 击杀场景：房间人屠榜第 1 名 isLeader=false 且无 leader，不得标榜首
     view:UpdateLeaderboards({
       leader = nil,
       leaderUserId = nil,
@@ -1350,7 +1342,6 @@ describe("blade100 client HudController step 增强", function()
     assert.are.equal("我", env.byName.label_rowTag_1.Text)
     assert.are.equal("", env.byName.label_rowTag_2.Text)
 
-    -- 0 击杀且第 1 名不是本地玩家时，标签应为空
     view:UpdateLeaderboards({
       leader = nil,
       leaderUserId = nil,
@@ -1368,7 +1359,6 @@ describe("blade100 client HudController step 增强", function()
     assert.are.equal("", env.byName.label_rowTag_1.Text)
     assert.are.equal("我", env.byName.label_rowTag_2.Text)
 
-    -- 服务端判定榜首（>= 1 击杀，isLeader=true）时，显示术语表统一的“榜首”
     view:UpdateLeaderboards({
       leader = { userId = "1002", name = "KingEggy", killCount = 1 },
       leaderUserId = "1002",

@@ -50,7 +50,6 @@ end
 
 describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安全中止 (#112)", function()
   it("novice 彻底屏蔽 4.5m/8.0m 断隙孤岛目标，standard（含持传送符）与无传送符 elite 彻底屏蔽 8.0m 宽断隙孤岛目标", function()
-    -- 1) novice 站在西南东岛 (Y=3.6)，隔 4.5m 窄断隙的中心岛上存在稀有冰块、掉落物与残血无刀榜首敌人
     local host1 = FakeHost.new({ start_time = 0.0, seed = 11201 })
     local rt1 = Runtime.new(host1, { aiEnabled = true })
     rt1:set_ai_target_population(0)
@@ -80,7 +79,6 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
 
     step_sim_ticks(host1, rt1, 90, function()
       local bx, by, bz = host1.get_player_position(noviceBot.userId)
-      -- 绝不掉进 [-51.0, -46.5] 4.5m 窄断隙，亦不锁死在东岛西悬崖边
       local inChasm = (bx < -46.55 and bx > -50.95 and by < 3.45)
       assert.is_false(inChasm, string.format("novice fell into 4.5m narrow chasm: (%.2f, %.2f, %.2f)", bx, by, bz))
       local entry = rt1.botManager.bots[noviceBot.userId]
@@ -92,13 +90,11 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     end)
     assert.are.equal(centerIce.maxHp, centerIce.hp)
 
-    -- 2) 持有传送符的 standard 站在中心岛，无传送符的 elite 站在北岛，面对 8.0m 宽断隙对岸的南孤岛与西北孤岛目标必须完全屏蔽
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11202 })
     local rt2 = Runtime.new(host2, { aiEnabled = true })
     rt2:set_ai_target_population(0)
     setup_observer(rt2, host2, -45.0, 0.0, 50.0)
 
-    -- 仅在南孤岛与西北孤岛放置高价值稀有冰块、掉落物与残血无刀敌人
     local southIce = rt2.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -55.8, SpatialTopology.L1_Y, 68.8, host2.rand)
     spawn_drop_3d(rt2, host2, -54.0, SpatialTopology.L1_Y, 66.8, "upgrade", "blade_level")
     rt2:on_player_join("prey_south", "PreySouth")
@@ -145,10 +141,8 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     step_sim_ticks(host2, rt2, 90, function()
       local sx, sy, sz = host2.get_player_position(stdWithTp.userId)
       local ex, ey, ez = host2.get_player_position(eliteNoTp.userId)
-      -- standard 绝不误用传送符跨宽断隙或坠入 [57.0, 65.0] 宽断隙
       assert.are.equal(HELD_ITEM.TELEPORT, stdWithTp.heldItem)
       assert.is_false(sz > 57.05 and sz < 64.95 and sy < 3.45, string.format("stdWithTp fell into south chasm: (%.2f, %.2f, %.2f)", sx, sy, sz))
-      -- 无传送符 elite 绝不坠入 [-61.0, -53.0] 西北宽断隙
       assert.is_false(ex < -53.05 and ex > -60.95 and ey < 3.45, string.format("eliteNoTp fell into nw chasm: (%.2f, %.2f, %.2f)", ex, ey, ez))
 
       local stdState = rt2.botManager.bots[stdWithTp.userId].aiState
@@ -169,7 +163,6 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
   end)
 
   it("standard 与 elite 通过跳跃+滚动飞跃两处 4.5m 窄断隙（含 X=-52 对齐往返），且 LOD2 不新发起、在途 LOD2 平稳续推落地", function()
-    -- 1) standard 从地面经东宽坡上东岛，再以 Jump+Fling 跃过 4.5m 窄断隙登上中心岛破冰
     local hostA = FakeHost.new({ start_time = 0.0, seed = 11203 })
     local rtA = Runtime.new(hostA, { aiEnabled = true })
     rtA:set_ai_target_population(0)
@@ -196,14 +189,12 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
         landedCenterL1 = true
       end
       if reachedEastL1 and (not landedCenterL1 or bx < -40.6) then
-        -- 登上东岛后在飞跃断隙与岛面活动期间（不含破冰完成后沿东宽坡 x > -40.5 正常下坡）绝不坠落
         assert.is_true(by >= 3.35, string.format("stdFarmer fell off during 4.5m leap: x=%.2f, y=%.2f", bx, by))
       end
     end)
     assert.is_true(reachedEastL1, "expected stdFarmer to reach sw_island_east first")
     assert.is_true(landedCenterL1, "expected stdFarmer to jump+roll onto sw_island_center and hit rare ice")
 
-    -- 2) elite 在北岛 <-> 中心岛之间沿 X = -52.0 重叠走廊双向往返跳滚拾取掉落物，全程零坠落
     local hostB = FakeHost.new({ start_time = 0.0, seed = 11204 })
     local rtB = Runtime.new(hostB, { aiEnabled = true })
     rtB:set_ai_target_population(0)
@@ -242,11 +233,9 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     end)
     assert.is_true(pickedNorth, "expected eliteScav to leap back center->north via X=-52 corridor")
 
-    -- 3) LOD2 (> 130m) 不发起新跨隙承诺；但已在途跃入断隙的个体切入 LOD2 后由每帧续推平稳落地收口
     local hostC = FakeHost.new({ start_time = 0.0, seed = 11205 })
     local rtC = Runtime.new(hostC, { aiEnabled = true })
     rtC:set_ai_target_population(0)
-    -- 观察者先放在 > 180m 远端，使东岛 bot 处于 LOD2
     setup_observer(rtC, hostC, 85.0, 0.0, -85.0)
 
     rtC.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 54.0, hostC.rand)
@@ -261,12 +250,10 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
 
     step_sim_ticks(hostC, rtC, 60, function()
       local bx, by, _ = hostC.get_player_position(lodBot.userId)
-      -- LOD2 期间绝不发起跨隙跳滚，留在东岛 X >= -46.5 或走东宽坡，绝不跃入 [-51.0, -46.5] 断隙
       assert.is_false(bx < -46.55 and bx > -50.95, "LOD2 bot must not initiate new gap leap")
       assert.is_true(by >= 0.0)
     end)
 
-    -- 新建场景测试真实过渡：LOD0 发起跨隙起跳，一旦跃出东岛台缘飞在断隙半空，观察者远离使其切入 LOD2，验证续推平稳落地收口
     local hostD = FakeHost.new({ start_time = 0.0, seed = 11206 })
     local rtD = Runtime.new(hostD, { aiEnabled = true })
     rtD:set_ai_target_population(0)

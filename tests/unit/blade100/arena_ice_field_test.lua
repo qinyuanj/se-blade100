@@ -116,7 +116,6 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
     local rng = Rng.new(7602)
     local rand = rng.nextFloat
 
-    -- 1. 更早 uHit 胜出（尽管 userId 字典序更靠后）
     local ice1 = arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 10.0, Config.SPAWN_DEFAULT_Y, 10.0, rand)
     ice1.hp = 10
     local snapLate = make_snap_hitting_at_u("u_a_late", ice1, 3.0, 0.75, 1)
@@ -141,7 +140,6 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
     local buf = {}
     assert.are.equal(0, SpatialGrid.query_box_raw(iceGrid, ice1.x, ice1.z, 2.0, buf))
 
-    -- 2. 同帧 uHit 相等时按 userId 字典序唯一归属
     local ice2 = arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, -10.0, Config.SPAWN_DEFAULT_Y, -10.0, rand)
     ice2.hp = 10
     local snapBeta = make_snap_hitting_at_u("u_beta", ice2, 3.0, 0.50, 1)
@@ -176,23 +174,19 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
       hitCount = hitCount + 1
     end
 
-    -- 首次命中 t = 1.0
     arena:step_ice_combat(snaps, playerGrid, 1.0, onHit)
     assert.are.equal(1, hitCount)
     assert.are.equal(Config.ICE_RARE_HP - 10, ice.hp)
 
-    -- 冷却内 t = 1.0 + ICE_HIT_COOLDOWN * 0.5 不得重复扣血
     arena:step_ice_combat(snaps, playerGrid, 1.0 + Config.ICE_HIT_COOLDOWN * 0.5, onHit)
     assert.are.equal(1, hitCount)
     assert.are.equal(Config.ICE_RARE_HP - 10, ice.hp)
 
-    -- 冷却到期 t = 1.0 + ICE_HIT_COOLDOWN 再次扣血
     local tSecond = 1.0 + Config.ICE_HIT_COOLDOWN
     arena:step_ice_combat(snaps, playerGrid, tSecond, onHit)
     assert.are.equal(2, hitCount)
     assert.are.equal(Config.ICE_RARE_HP - 20, ice.hp)
 
-    -- 玩家离场清理冷却后，即便仍在冷却窗口内也可立即再次命中
     arena:clear_player("p1")
     arena:step_ice_combat(snaps, playerGrid, tSecond + 0.01, onHit)
     assert.are.equal(3, hitCount)

@@ -13,10 +13,6 @@ function StateMatrix.is_alive(player)
   return player ~= nil and player.state == ALIVE_STATE
 end
 
-function StateMatrix.is_dead(player)
-  return player ~= nil and player.state == DEAD_STATE
-end
-
 function StateMatrix.is_invulnerable(player, now)
   return player ~= nil and player.state == ALIVE_STATE and ((player.invulnerableEnd or 0.0) - TIME_EPS) > (now or 0.0)
 end
@@ -133,7 +129,6 @@ function StateMatrix.compute_teleport_target(px, py, pz, fx, fz, raycastFn)
   local curY = py or 0.0
   local bestHitDist = nil
 
-  -- 1. 引擎射线检测（实机路径）
   local hit = raycastFn and raycastFn(px, curY, pz, fx * dist, 0.0, fz * dist) or nil
   if hit and hit.hit ~= false and (hit.x ~= nil or hit.distance ~= nil) then
     local hitDist = hit.distance
@@ -145,7 +140,6 @@ function StateMatrix.compute_teleport_target(px, py, pz, fx, fz, raycastFn)
     end
   end
 
-  -- 2. 静态障碍 AABB 确定性 2D 线段求交（离线模拟与实机兜底）
   local obHit, obT = SpatialTopology.raycast_obstacles_2d(
     px, pz, px + fx * dist, pz + fz * dist, curY, 0.0, false
   )
@@ -156,7 +150,6 @@ function StateMatrix.compute_teleport_target(px, py, pz, fx, fz, raycastFn)
     end
   end
 
-  -- 3. 200m 战场边界求交（±ARENA_HALF_EXTENT 退让 backoff）
   local arenaHalf = SpatialTopology.ARENA_HALF_EXTENT or Config.ARENA_HALF_EXTENT
   local boundDist = raycast_arena_boundary_dist(px, pz, fx, fz, dist, arenaHalf)
   if boundDist ~= nil and (bestHitDist == nil or boundDist < bestHitDist) then
@@ -180,7 +173,6 @@ function StateMatrix.compute_teleport_target(px, py, pz, fx, fz, raycastFn)
     travel = math.sqrt((tx - px) * (tx - px) + (tz - pz) * (tz - pz))
   end
 
-  -- 4. 落点兜底：若仍落入静态障碍 AABB 内，沿路径安全回退至未阻塞点
   if SpatialTopology.is_point_blocked(tx, curY, tz, 0.0) then
     blocked = true
     local fallbackTravel = 0.0
