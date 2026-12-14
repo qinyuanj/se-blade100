@@ -158,7 +158,6 @@ local function host_remove_drop(ctx, id)
   end
 end
 
--- 静态地表贴地：在最终落点（安全区钳制）上方向下射线取静态楼面/地面高度（供世界掉落与 GM 刷冰共用）
 function CombatSettlement.resolve_ground_y(ctx, x, y, z)
   local tx, tz = Geometry.clamp_to_safe_zone(x or 0.0, z or 0.0)
   local raycast = ctx.host.raycast_static

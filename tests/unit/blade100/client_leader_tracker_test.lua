@@ -40,7 +40,6 @@ describe("blade100 LeaderTracker 单步榜首追踪与凹角安全区裁剪", fu
 
     local tracker = LeaderTracker.new(cHost)
 
-    -- 1. 快照为空时回退本局 fallbackLeader
     local fallbackLeader = {
       userId = "leader_remote",
       x = 40.0,
@@ -57,7 +56,6 @@ describe("blade100 LeaderTracker 单步榜首追踪与凹角安全区裁剪", fu
     assert.are.equal("leader_remote", spec1.leaderUserId)
     assert.is_true(spec1.clamped)
 
-    -- 2. 自身即为榜首（仅经 WorldFx 端口解析 localUserId）时隐藏
     local selfLeader = {
       userId = "local_p1",
       x = 50.0,
@@ -69,7 +67,6 @@ describe("blade100 LeaderTracker 单步榜首追踪与凹角安全区裁剪", fu
     assert.is_false(specSelf.visible)
     assert.is_near(0.0, specSelf.alpha, 1e-6)
 
-    -- 3. 世界快照中存在带 B_IsLeader 的实时单位时优先使用快照，且外部传入 snapshots 时零重复查询
     local snapLeader = make_alive_snapshot("leader_live", 0.0, 25.0, 2.0, true)
     local prevCalls = renderInputCalls
     local specLive = tracker:compute(selfLeader, { snapLeader })
@@ -78,7 +75,6 @@ describe("blade100 LeaderTracker 单步榜首追踪与凹角安全区裁剪", fu
     assert.is_near(25.0, specLive.distance, 1e-6)
     assert.are.equal("leader_live", specLive.leaderUserId)
 
-    -- 4. 榜首在快照中处于阵亡态时隐藏（不误用过期的本局存活态）
     local deadSnapLeader = {
       userId = "leader_live",
       x = 60.0,
@@ -93,7 +89,6 @@ describe("blade100 LeaderTracker 单步榜首追踪与凹角安全区裁剪", fu
     assert.is_false(specDead.visible)
     assert.is_near(0.0, specDead.alpha, 1e-6)
 
-    -- 5. 距离小于淡出阈值或同位置时隐藏
     local nearLeader = {
       userId = "leader_near",
       x = Config.LEADER_ARROW_FADE_DIST - 0.5,
@@ -105,7 +100,6 @@ describe("blade100 LeaderTracker 单步榜首追踪与凹角安全区裁剪", fu
     assert.is_false(specNear.visible)
     assert.is_near(0.0, specNear.alpha, 1e-6)
 
-    -- 6. 无榜首或无本地位置时安全隐藏
     local specNone = tracker:compute(nil, {})
     assert.is_false(specNone.visible)
 
@@ -157,7 +151,6 @@ describe("blade100 LeaderTracker 单步榜首追踪与凹角安全区裁剪", fu
         state = Config.PLAYER_STATE.ALIVE,
       }
 
-      -- 360° 全方向（含左下摇杆凹角与右下跳跃键凹角）扫描校验
       for deg = 0, 355, 10 do
         local rad = math.rad(deg)
         currentScreenPoint.x = cfg.sw * (0.5 + 0.9 * math.cos(rad))
@@ -170,12 +163,10 @@ describe("blade100 LeaderTracker 单步榜首追踪与凹角安全区裁剪", fu
         assert.is_near(spec.edgeX, spec.clampedX, 1e-6)
         assert.is_near(spec.edgeY, spec.clampedY, 1e-6)
 
-        -- 与 UiLayout.ClampLeaderArrow(rawEdgeX, rawEdgeY, layout, 46*scale) 像素级一致
         local expectX, expectY = UiLayout.ClampLeaderArrow(spec.rawEdgeX, spec.rawEdgeY, layout, 46 * scale)
         assert.is_near(expectX, spec.clampedX, 1e-6, cfg.name .. "@" .. deg)
         assert.is_near(expectY, spec.clampedY, 1e-6, cfg.name .. "@" .. deg)
 
-        -- 箭头整体不侵入左下摇杆与右下跳跃键凹角
         local ax, ay = spec.clampedX, spec.clampedY
         assert.is_true(ax - arrowHalf >= layout.safeX - 0.5, cfg.name .. "@" .. deg .. " left")
         assert.is_true(ax + arrowHalf <= cfg.sw - layout.safeX + 0.5, cfg.name .. "@" .. deg .. " right")
@@ -187,13 +178,11 @@ describe("blade100 LeaderTracker 单步榜首追踪与凹角安全区裁剪", fu
         local overlapJump = (ax + arrowHalf > jump.x1 + 0.5) and (ay - arrowHalf < jump.y2 - 0.5)
         assert.is_false(overlapJump, cfg.name .. "@" .. deg .. " 箭头侵入右下跳跃键凹角")
 
-        -- 距离胶囊不超出安全底边与左右安全边
         assert.is_true(spec.distY - distHalfH >= (layout.safeBottom or 0) - 0.5, cfg.name .. "@" .. deg .. " distY")
         assert.is_true(ax - distHalfW >= layout.safeX - 0.5, cfg.name .. "@" .. deg .. " distLeft")
         assert.is_true(ax + distHalfW <= cfg.sw - layout.safeX + 0.5, cfg.name .. "@" .. deg .. " distRight")
       end
 
-      -- 相机背后（z < 0）：投影点在 EUI 右上象限，翻转后应落到左下安全区且朝向第三象限
       currentScreenPoint.x = cfg.sw * 0.85
       currentScreenPoint.y = cfg.sh * 0.80
       currentScreenPoint.z = -12.0

@@ -408,22 +408,18 @@ local function assert_hud_geometry_compliant(byName, rootNode, sw, sh, tag)
   assert.is_true(math.sqrt(jdx * jdx + jdy * jdy) >= 160 * layout.scale,
     tag .. " useItem vs jumpCore center distance >= 160*scale")
 
-  -- 三枚控制胶囊居中、有序、零重叠
   assert.is_true(rects.ctrlShield.x2 <= rects.ctrlStun.x1 + 1e-2, tag .. " ctrl shield/stun gap")
   assert.is_true(rects.ctrlStun.x2 <= rects.ctrlSlow.x1 + 1e-2, tag .. " ctrl stun/slow gap")
   assert.is_near(sw * 0.5, rects.ctrlStun.cx, 1.0, tag .. " ctrl center")
 
-  -- 顶部横幅居中且不撞迷你榜
   assert.is_near(sw * 0.5, rects.fxBanner.cx, 1.0, tag .. " banner center")
   assert.is_true(rects.fxBanner.x2 <= rects.miniBoard.x1 + 1e-2, tag .. " banner vs miniBoard")
 
-  -- 4:3 与 720p 下道具按钮 >= 80x80
   if sw >= 1024 and sh >= 720 then
     assert.is_true(rects.useItem.w >= 80 - 1e-3 and rects.useItem.h >= 80 - 1e-3,
       tag .. " useItem touch >= 80x80, got " .. tostring(rects.useItem.w) .. "x" .. tostring(rects.useItem.h))
   end
 
-  -- 内部子组件无溢出且无垂直重叠：迷你榜 3 行与底条、属性格上下行、道具锁印
   local miniBtnRect = compute_screen_rect(byName.btn_openBoards, rootNode)
   local miniRow3Rect = compute_screen_rect(byName.label_miniRow_3, rootNode)
   local miniSelfRect = compute_screen_rect(byName.bg_miniSelf, rootNode)
@@ -549,7 +545,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     }), "p1")
     hudView:UpdateLeaderArrow({ visible = true, edgeX = 1880, edgeY = 900, alpha = 1.0, distance = 42, screenAngleDeg = 45 })
 
-    -- 触发高优横幅、受击红晕、FCT 飘字与多杀大字
     hudView:PushFxEvent({ type = "red_name_enter", userId = "p2", nickname = "刀王" }, "p1", 10.0)
     hudView:PushFxEvent({
       type = "player_hit", attackerId = "p2", victimId = "p1",
@@ -567,7 +562,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     fx.reset_create_count()
     fx.reset_find_count()
 
-    -- 推进一帧并连续缩放画幅（1922x1080 -> 1920x1441 -> 1280x720 -> 2402x1080）
     local resizeSeq = {
       { 1920, 1441 },
       { 1280, 720  },
@@ -586,7 +580,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
         assert.is_false(n.removed, "运行期重排不得销毁节点: " .. tostring(n.Name))
       end
 
-      -- 运行态完整保留
       assert.is_true(hudView:IsStatsExpanded())
       assert.is_true(fx.byName.panel_statsGrid.Visible)
       assert.are.equal("属性面板 ▲", fx.byName.btn_statsToggle_label.Text)
@@ -602,7 +595,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       assert.is_true(fx.byName.panel_fxBanner.Visible)
       assert.matches("刀王", fx.byName.label_fxBanner.Text)
 
-      -- 在播 2D 动效未被中断且已映射到新画幅
       assert.is_true(fctNode.Visible)
       assert.is_true(mkNode.Visible)
       assert.is_near(dim[1] * 0.5, mkNode.Position.x, 1.5)
@@ -612,7 +604,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       assert_vignette_full_screen(fx.byName, fx.rootNode, dim[1], dim[2], dim[1] .. "x" .. dim[2])
     end
 
-    -- 压制态在运行期缩放时完整保留
     hudView:SetCombatHudSuppressed(true)
     assert.is_false(fx.byName.panel_combatHud.Visible)
     fx.set_device_resolution(1920, 1199)
@@ -623,7 +614,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     assert.is_near(1920, fx.byName.panel_combatHud.Size.x, 0.5)
     assert.is_near(1199, fx.byName.panel_combatHud.Size.y, 0.5)
 
-    -- 支持直接 ApplyLayout(sw, sh) 双参数签名，且重排后横幅队列正常续播
     hudView:SetCombatHudSuppressed(false)
     hudView:ApplyLayout(1440, 1080)
     assert.is_near(1440, fx.byName.panel_combatHud.Size.x, 0.5)
@@ -641,7 +631,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     local rt = ClientInit.Init({ env = fx.env })
     local hudView = rt.views.hud
 
-    -- 1) 在 1922x1080 下显示榜首箭头（靠近右缘）
     hudView:UpdateLeaderArrow({
       visible = true,
       edgeX = 1880,
@@ -653,13 +642,11 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     })
     assert.is_true(fx.byName.img_leaderArrow.Visible)
 
-    -- 2) 打开弹窗压制战斗 HUD -> 运行期切换到 1280x720
     hudView:SetCombatHudSuppressed(true)
     assert.is_false(fx.byName.img_leaderArrow.Visible)
 
     assert.is_true(hudView:ApplyLayout(1280, 720))
 
-    -- 3) 关闭弹窗解除压制 -> 当帧立即断言箭头位置与尺寸已处于 1280x720 新画布安全区，绝不回弹到旧坐标
     hudView:SetCombatHudSuppressed(false)
     assert.is_true(fx.byName.img_leaderArrow.Visible)
     local newLayout = UiLayout.Compute(1280, 720)

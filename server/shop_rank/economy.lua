@@ -407,8 +407,6 @@ local function apply_paid_respawn_purchase(player, item, txId, now)
   return { ok = false, reason = "not_dead", goodsId = item.goodsId, mode = mode }, nil
 end
 
----推进死亡倒计时暂停锁状态机（超时结算单一所有权；R-052）
----@return table status { paused = boolean, expired = boolean, sendRespawnState = boolean }
 function Economy:step_respawn_pause(player, now)
   if not player or not player.respawnPaused then
     return { paused = false, expired = false, sendRespawnState = false }

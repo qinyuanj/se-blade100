@@ -700,7 +700,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_true(maxY - minY > 0.05, "掉落应上下起伏")
     assert.are.equal(0.0, drop.Position.y, "不得回写服务端位置")
 
-    -- 视距外不驱动
     adapter.visuals.step_loot_drop_hover(3.0, 9999.0, 9999.0)
     assert.are.equal(20, #pivots)
 
@@ -772,7 +771,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     end
 
     local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = false })
-    -- 初始 LocalPlayer 为空：位置安全返回 nil，榜首视图安全回退到 CameraService 分辨率
     assert.is_nil(adapter.world.get_local_user_id())
     assert.is_nil(adapter.world.get_local_position())
     local vpNil = adapter.world.get_leader_view_params({ x = 10, y = 2, z = 20 })
@@ -780,7 +778,6 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(1920, vpNil.viewportWidth)
     assert.are.equal(1080, vpNil.viewportHeight)
 
-    -- 延迟就绪带 metatable 的 LocalPlayer（含自定义 EuiManager 分辨率 2280x1080）
     local lateChar = {
       GetPosition = function() return { x = 12, y = 1, z = -34 } end,
     }

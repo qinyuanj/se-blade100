@@ -92,7 +92,6 @@ local function snap_tick_disp(snap)
   return sqrt(d2)
 end
 
----计算快照在宽相配对中所需的扩展触达半径（刀尖外径 + 胶囊接触外扩 + 单 tick 位移）。
 function ClashSolver.snap_broad_extent(snap)
   return (snap.rOut or 0.0) + snap_contact_offset(snap) + snap_tick_disp(snap)
 end
@@ -123,7 +122,6 @@ local function clash_hash_ordered(tick, subStep, sa, slA, sb, slB)
   return h
 end
 
----同子步多拼刀命中的确定性对称无偏 hash，用于打破同 TOI 静态 ID 偏置。
 function ClashSolver.clash_hash(tick, subStep, idA, slotA, idB, slotB)
   local sa = uid_str(idA)
   local sb = uid_str(idB)
@@ -136,7 +134,6 @@ function ClashSolver.clash_hash(tick, subStep, idA, slotA, idB, slotB)
   return clash_hash_ordered(tick, subStep, sa, slA, sb, slB)
 end
 
----按宽相近邻对中最大刀尖位移上界（旋转弧长 + 线性位移）计算自适应子步数。
 function ClashSolver.compute_adaptive_substeps(pairsBuf)
   local minSub = Config.CLASH_SUBSTEPS_MIN or Config.CLASH_SUBSTEPS or 2
   local maxSub = Config.CLASH_SUBSTEPS_MAX or 6
@@ -178,9 +175,6 @@ function ClashSolver.compute_adaptive_substeps(pairsBuf)
   return substeps
 end
 
--- 2D 胶囊 Minkowski Sum 窄相求解器（Lipschitz 分支定界 + 叶子二次极小值补查）。
--- 归约为子步 u ∈ [0, 1] 内最小线段距 d(u) <= R (= rCapA + rCapB)，返回：
---   hit (bool), uHit (子步局部 TOI ∈ [0, 1]), cx, cz (Contact Manifold 接触点)
 local function detect_substep_capsule(
   ax0, az0, ax02, az02, ax1, az1, ax12, az12,
   bx0, bz0, bx02, bz02, bx1, bz1, bx12, bz12,
@@ -197,7 +191,6 @@ local function detect_substep_capsule(
     return true, 0.0, axA0 + (bxB0 - axA0) * wA, azA0 + (bzB0 - azA0) * wA
   end
 
-  -- 严格单端点 Lipschitz 拒绝：若 d(0) > R + L，则 [0, 1] 内必然无接触
   local singleThr = R + lipSub + CAPSULE_EPS
   local singleThrSq = singleThr * singleThr
   if d2_0 > singleThrSq then
@@ -265,7 +258,6 @@ local function detect_substep_capsule(
         end
       elseif dep < maxDepth and span * lipSub > stopArc then
         local dm = sqrt(d2m)
-        -- 先压右半再压左半，优先搜索更早的 TOI
         local halfSpan = span * 0.5
         if dm + db - lipSub * halfSpan <= twoR then
           top = top + 1
@@ -284,7 +276,6 @@ local function detect_substep_capsule(
           capStDep[top] = dep + 1
         end
       else
-        -- 叶子区间三点抛物线极小值补查：保证 R == 0 或极窄掠射不漏判
         local y0 = da * da
         local y1 = db * db
         local quadDen = y0 - 2.0 * d2m + y1
@@ -860,9 +851,6 @@ local function run_substeps(pairsBuf, tick, isOnCooldown, onSubstepHits, ctx)
   end
 end
 
----执行整帧自适应子步拼刀几何求解：
----内部自管零分配 scratch 池与异常清理；通过只读 isOnCooldown 在 2D 胶囊窄相前剪枝，
----并按子步将有序命中流回调给规则层结算（通过 markBroken 通知下一子步剔除已碎刀槽位）。
 function ClashSolver.solve_tick(pairsBuf, tick, isOnCooldown, onSubstepHits, ctx)
   clear_clash_scratch()
   if not pairsBuf or (pairsBuf.count or 0) == 0 then

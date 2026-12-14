@@ -480,7 +480,6 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     host:tick_frames(rt, 240, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
 
-    -- 在免费复活后的宽限期内（约 1s）模拟拾取护盾叠加残留控制状态，验证恢复时一并清零
     host:tick_frames(rt, 30, 1 / 30)
     local tBefore = host.now()
     Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.SHIELD, tBefore)

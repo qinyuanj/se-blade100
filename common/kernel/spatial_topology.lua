@@ -1,6 +1,3 @@
--- 200m x 200m 三层立体 WCT 竞技场共享空间拓扑与静态障碍单一真源（Batch 0 实机锁定版）
--- 纯 Lua 零引擎依赖，供战斗遮挡、安全出生、POI 冰块刷新、技能垂直截断与 AI 立体避障共用。
-
 local SpatialTopology = {}
 
 local abs = math.abs
@@ -22,9 +19,6 @@ local function clamp01(r)
   return r
 end
 
--- ============================================================
--- 1. 全局边界与 Batch 0 锁定标高
--- ============================================================
 SpatialTopology.ARENA_HALF_EXTENT = 100.0
 SpatialTopology.SAFE_HALF_EXTENT = 94.0
 
@@ -48,13 +42,9 @@ SpatialTopology.FLOOR_LEVELS = {
   SpatialTopology.L2_Y,
 }
 
--- 层间分界中点（用于将任意 Y 归类到 L0/L1/L2）
 local L0_L1_MID = (SpatialTopology.L0_Y + SpatialTopology.L1_Y) * 0.5
 local L1_L2_MID = (SpatialTopology.L1_Y + SpatialTopology.L2_Y) * 0.5
 
--- ============================================================
--- 2. 外环发育带与 18m 十字主干道安全区定义
--- ============================================================
 SpatialTopology.OUTER_RING = {
   minRadius = 76.0,
   maxRadius = 94.0,
@@ -74,7 +64,6 @@ local CORRIDOR_HALF_WIDTH = SpatialTopology.CROSS_CORRIDORS.halfWidth
 local CORRIDOR_INNER = SpatialTopology.CROSS_CORRIDORS.innerClear
 local CORRIDOR_OUTER = SpatialTopology.CROSS_CORRIDORS.outerExtent
 
--- 有效一层宽坡坡脚入口单一真源（仅包含 6 处 L0 -> L1 真实宽坡入口，不含主 Quad 南北攀爬墙）
 SpatialTopology.RAMP_ENTRIES = {
   { id = "main_east_ramp", x = 35.5, z = 0.0, zone = "main_quad" },
   { id = "main_west_ramp", x = -35.5, z = 0.0, zone = "main_quad" },
@@ -84,26 +73,20 @@ SpatialTopology.RAMP_ENTRIES = {
   { id = "sw_east_ramp", x = -31.0, z = 54.0, zone = "sw_quad" },
 }
 
--- 高台有效承重支撑矩形（精确对齐场景 Arena_Physics 物理构件，含西南 5 座独立悬空浮岛与二层南北连廊）
 SpatialTopology.FLOOR_SUPPORTS = {
   L1 = {
-    -- 中央主区一层环廊四边与二层南北攀爬连廊
     { id = "main_l1_n", minX = -26.0, maxX = 26.0, minZ = -26.0, maxZ = -18.0, platformId = "plat_main_l1" },
     { id = "main_l1_s", minX = -26.0, maxX = 26.0, minZ = 18.0, maxZ = 26.0, platformId = "plat_main_l1" },
     { id = "main_l1_w", minX = -26.0, maxX = -18.0, minZ = -18.0, maxZ = 18.0, platformId = "plat_main_l1" },
     { id = "main_l1_e", minX = 18.0, maxX = 26.0, minZ = -18.0, maxZ = 18.0, platformId = "plat_main_l1" },
     { id = "main_l1_link_n", minX = -3.0, maxX = 3.0, minZ = -18.0, maxZ = -10.0, platformId = "plat_main_l1" },
     { id = "main_l1_link_s", minX = -3.0, maxX = 3.0, minZ = 10.0, maxZ = 18.0, platformId = "plat_main_l1" },
-    -- 东北实心高台
     { id = "ne_l1", minX = 41.0, maxX = 67.0, minZ = -65.0, maxZ = -43.0, platformId = "plat_ne_l1" },
-    -- 西北十字立交高台
     { id = "nw_l1_ew", minX = -68.0, maxX = -40.0, minZ = -58.0, maxZ = -50.0, platformId = "plat_nw_l1" },
     { id = "nw_l1_ns_n", minX = -58.0, maxX = -50.0, minZ = -68.0, maxZ = -58.0, platformId = "plat_nw_l1" },
     { id = "nw_l1_ns_s", minX = -58.0, maxX = -50.0, minZ = -50.0, maxZ = -40.0, platformId = "plat_nw_l1" },
-    -- 东南 L 形高台
     { id = "se_l1_east", minX = 57.5, maxX = 65.5, minZ = 42.5, maxZ = 65.5, platformId = "plat_se_l1" },
     { id = "se_l1_south", minX = 42.5, maxX = 57.5, minZ = 57.5, maxZ = 65.5, platformId = "plat_se_l1" },
-    -- 西南 5 座独立悬空浮岛（东岛、中心岛、北岛、西北孤岛、南侧孤岛）
     { id = "sw_island_east", minX = -46.5, maxX = -40.5, minZ = 51.0, maxZ = 57.0, platformId = "plat_sw_east" },
     { id = "sw_island_center", minX = -57.0, maxX = -51.0, minZ = 51.0, maxZ = 57.0, platformId = "plat_sw_center" },
     { id = "sw_island_north", minX = -53.0, maxX = -47.0, minZ = 40.5, maxZ = 46.5, platformId = "plat_sw_north" },
@@ -111,13 +94,11 @@ SpatialTopology.FLOOR_SUPPORTS = {
     { id = "sw_island_south", minX = -57.0, maxX = -51.0, minZ = 65.0, maxZ = 70.0, platformId = "plat_sw_south" },
   },
   L2 = {
-    -- 二层中央王座与西跳板
     { id = "main_l2_throne", minX = -7.0, maxX = 7.0, minZ = -7.0, maxZ = 7.0, platformId = "plat_l2_throne" },
     { id = "main_l2_west_pad", minX = -22.0, maxX = -15.0, minZ = -5.0, maxZ = 5.0, platformId = "plat_l2_west_pad" },
   },
 }
 
--- 7 处宽坡双向门户（6 处 L0 <-> L1 宽坡 + 1 处 L1 <-> L2 二层东侧斜桥）
 SpatialTopology.RAMP_PORTALS = {
   {
     id = "ramp_main_east",
@@ -184,7 +165,6 @@ SpatialTopology.RAMP_PORTALS = {
   },
 }
 
--- 10 组两段式攀爬墙门户（1.8m 踏台进深 3.0m + 1.8m 上壁厚 0.4m）
 SpatialTopology.CLIMB_PORTALS = {
   {
     id = "climb_main_n",
@@ -323,7 +303,6 @@ for i = 1, CLIMB_PORTAL_COUNT do
   end
 end
 
--- 16 处无护栏单向跳落口门户（中央主区四边 8 处 + 四卫星区各 2 处，L1 -> L0 单向，经 L0 碰撞盒与 0.9m 红名净空校验）
 SpatialTopology.DROP_PORTALS = {
   {
     id = "drop_c_n1",
@@ -457,14 +436,11 @@ SpatialTopology.DROP_PORTALS = {
 
 local DROP_PORTALS = SpatialTopology.DROP_PORTALS
 local DROP_PORTAL_COUNT = #DROP_PORTALS
-SpatialTopology.DROP_PORTAL_COUNT = DROP_PORTAL_COUNT
 for i = 1, DROP_PORTAL_COUNT do
   DROP_PORTALS[i].slotIndex = i
 end
 
--- 10 处窄/宽断隙有向飞跃门户（2 组双向 4.5m 跳滚窄断隙 + 3 组双向 8.0m 定向传送符宽断隙）
 SpatialTopology.GAP_PORTALS = {
-  -- 1) 西南东岛 <-> 西南中心岛（4.5m 窄断隙，重叠走廊 Z ∈ [51.0, 57.0]，中轴 Z = 54.0）
   {
     id = "gap_sw_e_to_c",
     gapKind = "gap_narrow", gapSpan = 4.5,
@@ -487,7 +463,6 @@ SpatialTopology.GAP_PORTALS = {
     entryX = -51.9, entryY = 3.6, entryZ = 54.0,
     landingX = -45.0, landingY = 3.6, landingZ = 54.0,
   },
-  -- 2) 西南北岛 <-> 西南中心岛（4.5m 窄断隙，重叠对齐走廊 X ∈ [-53.0, -51.0]，中轴 X = -52.0）
   {
     id = "gap_sw_n_to_c",
     gapKind = "gap_narrow", gapSpan = 4.5,
@@ -510,7 +485,6 @@ SpatialTopology.GAP_PORTALS = {
     entryX = -52.0, entryY = 3.6, entryZ = 51.9,
     landingX = -52.0, landingY = 3.6, landingZ = 45.0,
   },
-  -- 3) 二层西跳板 <-> 二层中央王座（8.0m 宽断隙，重叠走廊 Z ∈ [-5.0, 5.0]，中轴 Z = 0.0）
   {
     id = "gap_l2_pad_to_throne",
     gapKind = "gap_wide", gapSpan = 8.0,
@@ -533,7 +507,6 @@ SpatialTopology.GAP_PORTALS = {
     entryX = -6.1, entryY = 7.2, entryZ = 0.0,
     landingX = -16.5, landingY = 7.2, landingZ = 0.0,
   },
-  -- 4) 西南北岛 <-> 西南西北孤岛（8.0m 宽断隙，重叠走廊 Z ∈ [41.0, 46.5]，安全中轴 Z = 43.75）
   {
     id = "gap_sw_n_to_nw",
     gapKind = "gap_wide", gapSpan = 8.0,
@@ -556,7 +529,6 @@ SpatialTopology.GAP_PORTALS = {
     entryX = -61.9, entryY = 3.6, entryZ = 43.75,
     landingX = -51.5, landingY = 3.6, landingZ = 43.75,
   },
-  -- 5) 西南中心岛 <-> 西南南侧孤岛（8.0m 宽断隙，重叠走廊 X ∈ [-57.0, -51.0]，安全中轴 X = -54.0）
   {
     id = "gap_sw_c_to_s",
     gapKind = "gap_wide", gapSpan = 8.0,
@@ -588,32 +560,25 @@ for i = 1, GAP_PORTAL_COUNT do
   GAP_PORTALS[i].slotIndex = i
 end
 
--- 全图 19 段 0.8m 物理护栏（中央主区外缘 16 段 + NE 北缘 2 段 + SE 东缘 1 段）
 SpatialTopology.GUARDRAIL_SEGMENTS = {
-  -- 中央主区北缘 Z = -26.0
   { layer = 1, axis = "x", coord = -26.0, min = -26.0, max = -18.0, inNx = 0.0, inNz = 1.0 },
   { layer = 1, axis = "x", coord = -26.0, min = -10.0, max = -3.0, inNx = 0.0, inNz = 1.0 },
   { layer = 1, axis = "x", coord = -26.0, min = 3.0, max = 10.0, inNx = 0.0, inNz = 1.0 },
   { layer = 1, axis = "x", coord = -26.0, min = 18.0, max = 26.0, inNx = 0.0, inNz = 1.0 },
-  -- 中央主区南缘 Z = 26.0
   { layer = 1, axis = "x", coord = 26.0, min = -26.0, max = -18.0, inNx = 0.0, inNz = -1.0 },
   { layer = 1, axis = "x", coord = 26.0, min = -10.0, max = -3.0, inNx = 0.0, inNz = -1.0 },
   { layer = 1, axis = "x", coord = 26.0, min = 3.0, max = 10.0, inNx = 0.0, inNz = -1.0 },
   { layer = 1, axis = "x", coord = 26.0, min = 18.0, max = 26.0, inNx = 0.0, inNz = -1.0 },
-  -- 中央主区西缘 X = -26.0
   { layer = 1, axis = "z", coord = -26.0, min = -26.0, max = -18.0, inNx = 1.0, inNz = 0.0 },
   { layer = 1, axis = "z", coord = -26.0, min = -10.0, max = -4.0, inNx = 1.0, inNz = 0.0 },
   { layer = 1, axis = "z", coord = -26.0, min = 4.0, max = 10.0, inNx = 1.0, inNz = 0.0 },
   { layer = 1, axis = "z", coord = -26.0, min = 18.0, max = 26.0, inNx = 1.0, inNz = 0.0 },
-  -- 中央主区东缘 X = 26.0
   { layer = 1, axis = "z", coord = 26.0, min = -26.0, max = -18.0, inNx = -1.0, inNz = 0.0 },
   { layer = 1, axis = "z", coord = 26.0, min = -10.0, max = -4.0, inNx = -1.0, inNz = 0.0 },
   { layer = 1, axis = "z", coord = 26.0, min = 4.0, max = 10.0, inNx = -1.0, inNz = 0.0 },
   { layer = 1, axis = "z", coord = 26.0, min = 18.0, max = 26.0, inNx = -1.0, inNz = 0.0 },
-  -- NE 北缘 Z = -65.0
   { layer = 1, axis = "x", coord = -65.0, min = 41.0, max = 50.0, inNx = 0.0, inNz = 1.0 },
   { layer = 1, axis = "x", coord = -65.0, min = 58.0, max = 67.0, inNx = 0.0, inNz = 1.0 },
-  -- SE 东缘 X = 65.5
   { layer = 1, axis = "z", coord = 65.5, min = 45.0, max = 57.0, inNx = -1.0, inNz = 0.0 },
 }
 
@@ -641,7 +606,6 @@ local function subtract_interval(intervals, cutMin, cutMax)
   return nextList
 end
 
--- 离线预编译按 platformId 分组的高台无护栏外缘轴对齐线段表（供热路径零分配查询）
 local UNGUARDED_EDGES_BY_PLATFORM = {}
 do
   local rails = SpatialTopology.GUARDRAIL_SEGMENTS
@@ -658,7 +622,6 @@ do
         local ed = rawEdges[e]
         local spans = { { ed.min, ed.max } }
 
-        -- 1. 扣除同层紧邻承重矩形的内部无缝拼接边
         for j = 1, #rects do
           if j ~= i then
             local r2 = rects[j]
@@ -676,7 +639,6 @@ do
           end
         end
 
-        -- 2. 扣除 19 段 0.8m 物理护栏保护段
         for g = 1, #rails do
           local rl = rails[g]
           if rl.layer == layerIdx and rl.axis == ed.axis
@@ -687,7 +649,6 @@ do
           end
         end
 
-        -- 3. 扣除 7 处宽坡平齐交接口（含 L2 斜桥高端与 L1 天井斜桥低端）
         for rp = 1, RAMP_PORTAL_COUNT do
           local ramp = RAMP_PORTALS[rp]
           local rampAxis = (ramp.axis == "x") and "z" or "x"
@@ -702,7 +663,6 @@ do
           end
         end
 
-        -- 4. 扣除同层向上升起的实心攀爬墙底边（如二层南北连廊尽头 Z=±10 贴合的上行阶壁，非坠落悬崖）
         for cp = 1, CLIMB_PORTAL_COUNT do
           local climb = CLIMB_PORTALS[cp]
           if abs(climb.baseY - floorY) < 0.1
@@ -724,7 +684,6 @@ do
           for s = 1, #spans do
             local sp = spans[s]
             local sMin, sMax = sp[1], sp[2]
-            -- 判断线段两端点之外侧延伸处是否仍为悬空虚空（如十字桥内凹角、天井凹角），抑或紧邻宽坡交接口
             local function is_void_corner_endpoint(latProbe)
               local pxOut, pzOut
               if ed.axis == "x" then
@@ -775,11 +734,7 @@ do
   build_layer_unguarded_edges(SpatialTopology.FLOOR_SUPPORTS.L2, 2, SpatialTopology.L2_Y)
 end
 
--- ============================================================
--- 3. 静态实体障碍 3D AABB 列表（11 座：1 主核心 + 4 卫星区实体墙基/粗柱）
--- ============================================================
 SpatialTopology.OBSTACLES = {
-  -- 中央主 Quad (52m x 52m) L0 实体核心 (12m x 12m x 3.6m)
   {
     id = "central_core",
     zone = "main_quad",
@@ -789,7 +744,6 @@ SpatialTopology.OBSTACLES = {
     occludesCombat = true,
   },
 
-  -- NE 攀爬阶壁区 实体核心墙基 (10m x 10m x 3.6m)
   {
     id = "ne_core",
     zone = "ne_quad",
@@ -799,7 +753,6 @@ SpatialTopology.OBSTACLES = {
     occludesCombat = true,
   },
 
-  -- NW 双层立交区 四角桥墩 (4m x 4m x 3.6m)
   {
     id = "nw_pier_1",
     zone = "nw_quad",
@@ -833,7 +786,6 @@ SpatialTopology.OBSTACLES = {
     occludesCombat = true,
   },
 
-  -- SE 多柱迷阵区 四根 5.5m x 5.5m 实体粗柱
   {
     id = "se_pillar_nw",
     zone = "se_quad",
@@ -867,7 +819,6 @@ SpatialTopology.OBSTACLES = {
     occludesCombat = true,
   },
 
-  -- SW 悬空断台区 中央支墩 (3m x 3m x 3.6m)
   {
     id = "sw_pier_c",
     zone = "sw_quad",
@@ -892,9 +843,6 @@ for i = 1, OBSTACLE_COUNT do
   end
 end
 
--- ============================================================
--- 4. 三层 POI 锚点坐标池（均位于实心承重台面上）
--- ============================================================
 SpatialTopology.POI_ANCHORS = {
   L2 = {
     { x = 0.0, y = 7.2, z = 0.0, layer = 2, zone = "main_quad", weight = 3.0, scarce = true },
@@ -902,28 +850,22 @@ SpatialTopology.POI_ANCHORS = {
     { x = 3.5, y = 7.2, z = 3.5, layer = 2, zone = "main_quad", weight = 3.0, scarce = true },
   },
   L1 = {
-    -- 中央主 Quad L1 环廊四角与中段
     { x = -22.0, y = 3.6, z = -22.0, layer = 1, zone = "main_quad", weight = 2.0, scarce = false },
     { x = 22.0, y = 3.6, z = -22.0, layer = 1, zone = "main_quad", weight = 2.0, scarce = false },
     { x = -22.0, y = 3.6, z = 22.0, layer = 1, zone = "main_quad", weight = 2.0, scarce = false },
     { x = 22.0, y = 3.6, z = 22.0, layer = 1, zone = "main_quad", weight = 2.0, scarce = false },
     { x = 0.0, y = 3.6, z = -22.0, layer = 1, zone = "main_quad", weight = 2.0, scarce = false },
     { x = 0.0, y = 3.6, z = 22.0, layer = 1, zone = "main_quad", weight = 2.0, scarce = false },
-    -- NE 高台
     { x = 54.0, y = 3.6, z = -54.0, layer = 1, zone = "ne_quad", weight = 2.0, scarce = false },
     { x = 44.0, y = 3.6, z = -54.0, layer = 1, zone = "ne_quad", weight = 2.0, scarce = false },
-    -- NW 立交桥面
     { x = -54.0, y = 3.6, z = -54.0, layer = 1, zone = "nw_quad", weight = 2.0, scarce = false },
     { x = -44.0, y = 3.6, z = -54.0, layer = 1, zone = "nw_quad", weight = 2.0, scarce = false },
-    -- SE L 形瞭望台
     { x = 61.5, y = 3.6, z = 61.5, layer = 1, zone = "se_quad", weight = 2.0, scarce = false },
     { x = 61.5, y = 3.6, z = 46.5, layer = 1, zone = "se_quad", weight = 2.0, scarce = false },
-    -- SW 悬空断台
     { x = -54.0, y = 3.6, z = 54.0, layer = 1, zone = "sw_quad", weight = 2.0, scarce = false },
     { x = -64.0, y = 3.6, z = 44.0, layer = 1, zone = "sw_quad", weight = 2.0, scarce = false },
   },
   L0 = {
-    -- 主 Quad 周边回廊与十字干道
     { x = -13.0, y = 0.0, z = 0.0, layer = 0, zone = "main_quad", weight = 1.0, scarce = false },
     { x = 13.0, y = 0.0, z = 0.0, layer = 0, zone = "main_quad", weight = 1.0, scarce = false },
     { x = 0.0, y = 0.0, z = -13.0, layer = 0, zone = "main_quad", weight = 1.0, scarce = false },
@@ -932,7 +874,6 @@ SpatialTopology.POI_ANCHORS = {
     { x = 0.0, y = 0.0, z = 45.0, layer = 0, zone = "corridor", weight = 1.0, scarce = false },
     { x = -45.0, y = 0.0, z = 0.0, layer = 0, zone = "corridor", weight = 1.0, scarce = false },
     { x = 45.0, y = 0.0, z = 0.0, layer = 0, zone = "corridor", weight = 1.0, scarce = false },
-    -- 卫星区逃生沿途
     { x = 54.0, y = 0.0, z = -34.0, layer = 0, zone = "ne_quad", weight = 1.0, scarce = false },
     { x = -54.0, y = 0.0, z = -34.0, layer = 0, zone = "nw_quad", weight = 1.0, scarce = false },
     { x = 54.0, y = 0.0, z = 34.0, layer = 0, zone = "se_quad", weight = 1.0, scarce = false },
@@ -940,11 +881,6 @@ SpatialTopology.POI_ANCHORS = {
   },
 }
 
--- ============================================================
--- 5. 纯几何查询 Helper（零分配）
--- ============================================================
-
----返回高度 y 所属楼层索引：0 (L0)、1 (L1)、2 (L2)
 function SpatialTopology.get_layer_index(y)
   local yy = y or 0.0
   if yy < L0_L1_MID then
@@ -956,7 +892,6 @@ function SpatialTopology.get_layer_index(y)
   return 2
 end
 
----返回高度 y 对应楼层的基准顶面标高（0.0 / 3.6 / 7.2）
 function SpatialTopology.get_floor_y(y)
   local yy = y or 0.0
   if yy < L0_L1_MID then
@@ -968,7 +903,6 @@ function SpatialTopology.get_floor_y(y)
   return SpatialTopology.L2_Y
 end
 
----判断 (x, z) 是否位于外环发育带（r ∈ [76, 94] 且在安全区内）
 function SpatialTopology.is_in_outer_ring(x, z)
   local safe = SpatialTopology.SAFE_HALF_EXTENT
   if abs(x) > safe or abs(z) > safe then
@@ -980,7 +914,6 @@ function SpatialTopology.is_in_outer_ring(x, z)
   return rSq >= minR * minR and rSq <= maxR * maxR
 end
 
----判断 (x, z) 是否位于 18m 十字主干道安全区（主 Quad 外 |coord| ∈ [26, 94]）
 function SpatialTopology.is_in_cross_corridor(x, z)
   local ax = abs(x)
   local az = abs(z)
@@ -996,7 +929,6 @@ function SpatialTopology.is_in_cross_corridor(x, z)
   return false
 end
 
----外环发育带面积均匀采样（输入两个 [0, 1) 随机数，零 math.random 依赖）
 function SpatialTopology.sample_outer_ring_xz(u1, u2)
   local u = clamp01(u1)
   local ang = clamp01(u2) * TWO_PI
@@ -1004,7 +936,6 @@ function SpatialTopology.sample_outer_ring_xz(u1, u2)
   return cos(ang) * r, sin(ang) * r
 end
 
----18m 十字主干道均匀采样（输入四个 [0, 1) 随机数，零 math.random 依赖）
 function SpatialTopology.sample_cross_corridor_xz(uAxis, uSign, uLong, uLat)
   local along = CORRIDOR_INNER + clamp01(uLong) * (CORRIDOR_OUTER - CORRIDOR_INNER)
   local sign = (clamp01(uSign) < 0.5) and -1.0 or 1.0
@@ -1015,12 +946,9 @@ function SpatialTopology.sample_cross_corridor_xz(uAxis, uSign, uLong, uLat)
   return sign * along, lateral
 end
 
--- 高台支撑判定高度阈值（兼容 SPAWN_DEFAULT_Y = 2.0 的 L0 地面高度，避免误判为 L1）
 local L1_SUPPORT_MIN_Y = SpatialTopology.L1_Y - 0.5
 local L2_SUPPORT_MIN_Y = SpatialTopology.L2_Y - 0.5
 
----判断点 (x, y, z) 是否落在对应楼层的有效承重支撑范围内（向内缩进 margin）。
----L0 只要在 SAFE_HALF_EXTENT 内即受支撑；L1/L2 需落在 FLOOR_SUPPORTS 任一矩形内缩 margin 范围内。
 function SpatialTopology.is_point_supported(x, y, z, margin)
   local m = margin or 0.0
   if m < 0.0 then
@@ -1043,7 +971,6 @@ function SpatialTopology.is_point_supported(x, y, z, margin)
   return false, nil
 end
 
----将 (x, z) 钳制到对应楼层最近的 FLOOR_SUPPORTS 矩形内（内缩 margin），用于高台边缘掉落物安全回退。
 function SpatialTopology.clamp_to_floor_support(x, y, z, margin)
   local m = margin or 0.0
   if m < 0.0 then
@@ -1087,8 +1014,6 @@ function SpatialTopology.clamp_to_floor_support(x, y, z, margin)
   return bestX, bestZ
 end
 
----判断点 (x, y, z)（带水平安全外扩 pad）是否落入任意垂直重叠的静态障碍 AABB。
----注意：站在障碍顶面（y >= ob.maxY - EPS）视为不阻挡。
 function SpatialTopology.is_point_blocked(x, y, z, pad)
   local yy = y or 0.0
   local p = pad or 0.0
@@ -1108,9 +1033,6 @@ function SpatialTopology.is_point_blocked(x, y, z, pad)
   return false, nil
 end
 
----2D slab 线段-AABB 射线求交：检测 (x1, z1) -> (x2, z2) 在高度 yPlane 上与静态障碍的最早命中。
----返回 hit, bestT, nx, nz, hitOb（未命中返回 false, nil, nil, nil, nil）。
----combatOnly 为 true 时仅检测 occludesCombat == true 的障碍。
 function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, combatOnly)
   local yy = yPlane or 0.0
   if yy < (OBS_GLOBAL_MIN_Y - EPS) or yy >= (OBS_GLOBAL_MAX_Y - EPS) then
@@ -1150,7 +1072,6 @@ function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, comba
       local minZ = ob.minZ - p
       local maxZ = ob.maxZ + p
 
-      -- 起点已在障碍内部
       if x1 >= minX and x1 <= maxX and z1 >= minZ and z1 <= maxZ then
         return true, 0.0, 0.0, 0.0, ob
       end
@@ -1161,7 +1082,6 @@ function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, comba
       local nz = 0.0
       local possible = true
 
-      -- X 轴 slab
       if xParallel then
         if x1 < minX or x1 > maxX then
           possible = false
@@ -1187,7 +1107,6 @@ function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, comba
         end
       end
 
-      -- Z 轴 slab
       if possible then
         if zParallel then
           if z1 < minZ or z1 > maxZ then
@@ -1231,8 +1150,6 @@ function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, comba
   return false, nil, nil, nil, nil
 end
 
----采样点 (x, z) 在 7 处宽坡顶面上的线性插值标高（零分配）。
----若传入 yHint，仅匹配与 yHint 高差不超过 maxDiff（默认 2.2m）的斜坡，以区分桥底与桥面。
 function SpatialTopology.sample_ramp_y(x, yHint, z, maxDiff)
   local tol = maxDiff or 2.2
   for i = 1, RAMP_PORTAL_COUNT do
@@ -1260,7 +1177,6 @@ function SpatialTopology.sample_ramp_y(x, yHint, z, maxDiff)
   return nil, nil
 end
 
----查询坐标 (x, y, z) 下方最高有效静态承重标高（含二层台面、一层高台/五浮岛、7 处宽坡、攀爬墙一段踏台及地面）。
 function SpatialTopology.resolve_support_y(x, y, z, margin)
   local m = margin or 0.0
   if m < 0.0 then
@@ -1270,7 +1186,6 @@ function SpatialTopology.resolve_support_y(x, y, z, margin)
   local bestY = SpatialTopology.L0_Y
   local maxAcceptY = yy + 0.55
 
-  -- 1. 二层台面 (7.2m)
   if maxAcceptY >= SpatialTopology.L2_Y then
     local l2 = SpatialTopology.FLOOR_SUPPORTS.L2
     for i = 1, #l2 do
@@ -1286,7 +1201,6 @@ function SpatialTopology.resolve_support_y(x, y, z, margin)
     end
   end
 
-  -- 2. 一层高台与西南五浮岛 (3.6m)
   if maxAcceptY >= SpatialTopology.L1_Y and bestY < SpatialTopology.L1_Y then
     local l1 = SpatialTopology.FLOOR_SUPPORTS.L1
     for i = 1, #l1 do
@@ -1300,13 +1214,11 @@ function SpatialTopology.resolve_support_y(x, y, z, margin)
     end
   end
 
-  -- 3. 7 处宽坡线性插值面
   local rampY = SpatialTopology.sample_ramp_y(x, nil, z)
   if rampY ~= nil and rampY <= maxAcceptY and rampY > bestY then
     bestY = rampY
   end
 
-  -- 4. 10 组两段式攀爬墙的一段中间踏台顶面 (stepY = baseY + 1.8m)
   for i = 1, CLIMB_PORTAL_COUNT do
     local climb = CLIMB_PORTALS[i]
     if climb.stepY <= maxAcceptY and climb.stepY > bestY then
@@ -1328,8 +1240,6 @@ function SpatialTopology.resolve_support_y(x, y, z, margin)
   return bestY
 end
 
----检测同层战斗平面上 2D 线段是否被 occludesCombat=true 的静态实体墙核/粗柱阻断。
----支持单高度参数 yPlane 或双高度参数 y1, y2（取中点作为战斗平面高度）。
 function SpatialTopology.segment_occluded_2d(x1, z1, x2, z2, yPlane, y2)
   local yy = yPlane or 0.0
   if y2 ~= nil then
@@ -1339,23 +1249,16 @@ function SpatialTopology.segment_occluded_2d(x1, z1, x2, z2, yPlane, y2)
   return hit, ob
 end
 
--- ============================================================
--- 6. 平台归属识别、横向分道与零分配跨层下一跳拓扑路由 (#110)
--- ============================================================
-
 local PLATFORM_EDGE_TOL = 0.45
 
--- 按空间象限预分组 L1 承重矩形索引，加速 30Hz 感知期平台归属识别
 local L1_RECTS_MAIN = { 1, 2, 3, 4, 5, 6 }
 local L1_RECTS_NE = { 7 }
 local L1_RECTS_NW = { 8, 9, 10 }
 local L1_RECTS_SE = { 11, 12 }
 local L1_RECTS_SW = { 13, 14, 15, 16, 17 }
 
----识别坐标 (x, y, z) 当前所属拓扑平台 ID（零分配）。
 function SpatialTopology.resolve_platform_id(x, y, z)
   local yy = y or 0.0
-  -- 快速路径：yy < 3.0 时在所有宽坡低端、一段踏台及地面上均严格归属 plat_l0
   if yy < 3.0 then
     return "plat_l0"
   end
@@ -1459,8 +1362,6 @@ function SpatialTopology.resolve_platform_id(x, y, z)
   return "plat_l0"
 end
 
----零分配评估个体在断隙门户上的起跳距离与对岸入台进度：
----返回 distToEdge (>0 为距起跳台缘台内距离，<0 为已跃过起跳台缘距离), lateralOffset, pastTargetEdgeDepth (>=0 为已跨入对岸台面深度), halfUsable。
 function SpatialTopology.evaluate_gap_portal_progress(portal, x, _, z)
   local usableCenter = (portal.usableMinLateral + portal.usableMaxLateral) * 0.5
   local halfUsable = (portal.usableMaxLateral - portal.usableMinLateral) * 0.5
@@ -1474,8 +1375,6 @@ function SpatialTopology.evaluate_gap_portal_progress(portal, x, _, z)
   return distToEdge, (z - usableCenter), pastTarget, halfUsable
 end
 
----计算两段式攀爬墙在横向分道偏置 laneBias ∈ [-1, 1] 与体型半径 bodyRadius 下的起爬对准点与登顶入台锚点（零分配）。
----保证起爬点与登顶锚点均严格落在上下层实心承重区内（含 climb_l2_west 窄承重区与红名 0.9m 体型），且入台深度 >= 1.45m。
 function SpatialTopology.compute_climb_waypoints(portal, laneBias, bodyRadius)
   local bias = laneBias or 0.0
   if bias < -1.0 then
@@ -1521,8 +1420,6 @@ function SpatialTopology.compute_climb_waypoints(portal, laneBias, bodyRadius)
   return approachX, lateral, topOutX, lateral
 end
 
----同平台非凸高台（plat_main_l1 中央天井 / plat_nw_l1 十字桥 / plat_se_l1 L 台）安全绕行中间路点（零分配）。
----返回 waypointX, waypointZ, isDetour。
 function SpatialTopology.resolve_same_platform_waypoint(platformId, sx, sz, tx, tz)
   if platformId == "plat_main_l1" then
     local sInLinkN = (sz > -18.0 and sz <= -9.0 and abs(sx) <= 3.5)
@@ -1654,14 +1551,11 @@ local CLIMB_TRANSITION_FIXED_SEC = 1.15
 local DROP_GRAVITY_FIXED_SEC = 0.55
 local DROP_COMMIT_SPAN_M = 1.6
 
----零分配查询高台点 (x, y, z) 距最近无护栏外缘（含跳落口缺口、天井内缘、无护栏高台悬崖，已扣除 19 段护栏与 7 处宽坡交接口）的距离与合成向台内法线。
----位于 L0 地面、宽坡斜面或超出 maxDist 时返回 nil。
 function SpatialTopology.query_unguarded_edge(x, y, z, maxDist, platformIdHint)
   local yy = y or 0.0
   if yy < L1_SUPPORT_MIN_Y then
     return nil, nil, nil
   end
-  -- 踩在宽坡斜面上（非高台水平顶面）时由宽坡中轴导向接管，不触发高台台缘悬崖回推
   local ry, ramp = SpatialTopology.sample_ramp_y(x, yy, z, 0.42)
   if ry ~= nil and ramp ~= nil and yy < (ramp.highY - 0.08) then
     return nil, nil, nil
@@ -1744,8 +1638,6 @@ function SpatialTopology.query_unguarded_edge(x, y, z, maxDist, platformIdHint)
   return minDist, sumNx * invLen, sumNz * invLen
 end
 
----零分配查询全碎/残血逃生可用的近处跨层脱战门户（地面择近攀爬墙上台，高台择近跳落口或二层下撤坡快速脱战）。
----自动惩罚位于同层威胁追击正前方的门户，避免迎头撞向强敌。
 function SpatialTopology.find_nearest_escape_portal(
   sx,
   sy,
@@ -1795,7 +1687,6 @@ function SpatialTopology.find_nearest_escape_portal(
           if rawD > 0.25 and tLen > 1e-4 then
             towardThreat = (dx / rawD) * tnx + (dz / rawD) * tnz
           end
-          -- 若攀爬墙入口正处在强敌身前阻截扇区（dot > 0.55 且强敌比墙更近或相当），跳过该墙
           if not (towardThreat > 0.55 and tLen <= rawD + 2.5) then
             local scoreDist = dist + (towardThreat > 0.0 and towardThreat * 6.0 or 0.0)
             if scoreDist < bestScoreDist then
@@ -1995,7 +1886,6 @@ local function resolve_gap_mode(allowNarrowGap, allowWideGap)
   return allowWideGap and 3 or 1
 end
 
--- 离线预编译 4 种跨隙能力模式下的 12x12 平台可达性真值表（严格遵守单路径至多 1 次 8m 宽断隙约束）
 local REACHABLE_MATRIX = {}
 do
   local modeNarrow = { false, true, false, true }
@@ -2051,7 +1941,6 @@ do
   end
 end
 
----O(1) 零分配判定从 fromPlatId 到 toPlatId 在给定窄/宽断隙能力下是否静态拓扑可达。
 function SpatialTopology.is_platform_reachable(fromPlatId, toPlatId, allowNarrowGap, allowWideGap)
   if fromPlatId == toPlatId then
     return true
@@ -2064,7 +1953,6 @@ function SpatialTopology.is_platform_reachable(fromPlatId, toPlatId, allowNarrow
   return REACHABLE_MATRIX[resolve_gap_mode(allowNarrowGap, allowWideGap)][fIdx][tIdx] == true
 end
 
--- 模块级零分配单源链式最短路惰性缓存与松弛缓冲（供单次查询与 AiPerception 同帧批量评估共享）
 local ssEdgeAllowed, ssEdgeCost = {}, {}
 local ssCost0, ssCost1 = {}, {}
 local ssActiveCurr, ssActiveNext, ssInNext = {}, {}, {}
@@ -2230,7 +2118,6 @@ local ssFirstWalk, ssWalkReady, ssMinFirstWalk = {}, false, 0.0
 local ssToReadyGen, ssQueryGen = {}, 0
 local ssMinExitCost = {}
 
----初始化零分配单源跨层/跨隙拓扑松弛上下文（单路径至多消耗 1 次 8.0m 宽断隙传送符）。
 function SpatialTopology.begin_single_source_query(
   sx, sy, sz, activeClimbersBySlot, blacklistUntilBySlot, now, walkSpeed,
   congestionThreshold, congestionPenaltySec, climbExtraCostSec, allowNarrowGap, allowWideGap, fromPlatHint
@@ -2310,7 +2197,6 @@ function SpatialTopology.begin_single_source_query(
   return fromPlat
 end
 
----在已初始化的单源松弛上下文上零分配查询目标点 (tx, ty, tz) 的最优首跳门户与总耗时。
 function SpatialTopology.query_single_source_target(tx, ty, tz, toPlatHint, maxCostSec)
   local toPlat = toPlatHint or SpatialTopology.resolve_platform_id(tx, ty, tz)
   if toPlat == ssFromPlat then
@@ -2410,8 +2296,6 @@ function SpatialTopology.query_single_source_target(tx, ty, tz, toPlatHint, maxC
     bestTotal
 end
 
----零分配跨层/跨隙下一跳查询：结合 10 组攀爬墙、7 处宽坡、16 处跳落口与 10 处窄/宽断隙门户，
----返回最优下一跳：portalKind ("same" | "climb" | "ramp" | "drop" | "gap_narrow" | "gap_wide" | nil), portal, entryX, entryZ, exitX, exitZ, totalCostSec。
 function SpatialTopology.query_cross_layer_next_hop(
   sx,
   sy,

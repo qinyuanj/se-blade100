@@ -112,7 +112,6 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
   return flatPairsBuf
 end
 
----执行单帧 PvP 判定：宽相近邻筛选 → 拼刀结算 → 本体受击与同归于尽判定。
 function Combat.step_pvp(combatState, snapshots, playerGrid, tick, now, fxEvents)
   local neighborPairs = collect_neighbor_pairs(snapshots, playerGrid, now)
   if neighborPairs.count == 0 then

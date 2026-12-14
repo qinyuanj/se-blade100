@@ -1,8 +1,5 @@
 local Rng = {}
 
----以稳定种子创建随机源；同种子必得同一序列
----@param seed integer 稳定种子
----@return table rng 含 nextFloat() / nextInt(min, max)
 function Rng.new(seed)
   local state = math.floor(seed or 1) % 2147483647
   if state <= 0 then

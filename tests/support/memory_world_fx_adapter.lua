@@ -43,7 +43,6 @@ local function get_kind_pool(pools, kind)
   return pool
 end
 
----创建离线内存版统一 WorldFx 适配器，与 SeWorldAdapter 实现完全一致的单一端口契约
 function MemoryWorldFxAdapter.new(opts)
   opts = opts or {}
   local now = opts.start_time or 0.0
@@ -64,7 +63,6 @@ function MemoryWorldFxAdapter.new(opts)
   local getPlayerRenderInputsFn = opts.get_player_render_inputs
   local getLeaderViewParamsFn = opts.get_leader_view_params
 
-  -- 实体呈现内存后端状态
   local visualFrameId = 0
   local bladeUnits = {}
   local bladePool = {}
@@ -91,7 +89,6 @@ function MemoryWorldFxAdapter.new(opts)
   local iceScaleCalls = {}
   local lootHoverCalls = {}
 
-  -- 音频/特效/镜头内存后端状态
   local createdEffects = {}
   local replayedEffects = {}
   local createdSounds3d = {}
@@ -558,7 +555,6 @@ function MemoryWorldFxAdapter.new(opts)
     redNameFrame = {}
   end
 
-  -- 以下为离线测试控制与断言观测辅助方法
   function adapter:is_disposed() return disposed end
   function adapter:set_time(t) now = t end
   function adapter:set_local_user_id(uid) localUserId = uid end

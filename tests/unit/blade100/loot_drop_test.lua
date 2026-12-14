@@ -127,7 +127,8 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_not_nil(world.drops[heldDrop.id])
     assert.are.equal(160, world.count)
 
-    local nearby = LootDrop.query_nearby(world.grid, 10.5, 10.2, 2.0)
+    local SpatialGrid = require("server.core.api").SpatialGrid
+    local nearby = SpatialGrid.query_radius(world.grid, 10.5, 10.2, 2.0)
     local sawHeld, sawExtra = false, false
     for _, d in ipairs(nearby) do
       if d.id == heldDrop.id then sawHeld = true end
@@ -340,7 +341,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       local host, rt, dropId, drop = spawn_ice_reward_drop(960 + idx, tc.rewardKind, tc.rewardId, tc.rewardType)
       assert.are.equal(tc.rewardId, drop.rewardId)
 
-      -- 推进过防瞬吸锁并等待双方出生期结束
       rt:on_player_join("caster", "Caster")
       rt:on_player_join("victim", "Victim")
       host:set_player_position("caster", 160.0, 2.0, 160.0)
@@ -348,7 +348,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       host:set_time(host.now() + 5.5)
       rt:on_step(Config.FIXED_DT)
 
-      -- 眩晕 victim 后放到已解锁掉落物正上方
       host:set_player_position("caster", drop.x + 8.0, drop.y, drop.z)
       host:set_player_position("victim", drop.x, drop.y, drop.z)
       Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
@@ -372,7 +371,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       end
       assert.are.equal(0, pickupFxDuringStun)
 
-      -- 眩晕结束后立即拾取成功
       local fxCountBeforeRecover = #host:get_fx_batches()
       local remainStun = math.max(0.0, host:get_character("victim").attrs.B_StunEnd - host.now())
       host:tick_frames(rt, math.ceil(remainStun * 30) + 2, 1 / 30)
@@ -394,7 +392,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
   it("多名蛋仔同处拾取半径内且眩晕蛋仔更近时，跳过眩晕者并按最近距离与字典序由合法未眩晕候选者拾取", function()
     local Protocol = require("common.protocol.api").Protocol
 
-    -- 场景 1：a_stunned 距离 0m 且字典序更小但处于眩晕，b_ready 与 c_ready 同距 1.2m 且未眩晕 -> b_ready 胜出
     do
       local host, rt, dropId, drop = spawn_ice_reward_drop(971)
       rt:on_player_join("caster", "Caster")
@@ -408,7 +405,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       host:set_time(host.now() + 5.5)
       rt:on_step(Config.FIXED_DT)
 
-      -- 仅眩晕 a_stunned（b_ready / c_ready 在 30m 之外）
       host:set_player_position("caster", drop.x + 5.0, drop.y, drop.z)
       host:set_player_position("a_stunned", drop.x, drop.y, drop.z)
       Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
@@ -417,7 +413,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       assert.are.equal(0.0, host:get_character("b_ready").attrs.B_StunEnd)
       assert.are.equal(0.0, host:get_character("c_ready").attrs.B_StunEnd)
 
-      -- 移走 caster，让 b_ready 与 c_ready 以同距 1.2m 进入拾取半径
       host:set_player_position("caster", 160.0, 2.0, 160.0)
       host:set_player_position("b_ready", drop.x + 1.2, drop.y, drop.z)
       host:set_player_position("c_ready", drop.x - 1.2, drop.y, drop.z)
@@ -442,7 +437,6 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       assert.are.equal("b_ready", pickupOwner)
     end
 
-    -- 场景 2：a_stunned 距离 0m 眩晕，b_far 距 1.5m 未眩晕，c_near 距 0.8m 未眩晕 -> 跳过 a_stunned，由最近的 c_near 胜出
     do
       local host, rt, dropId, drop = spawn_ice_reward_drop(972)
       rt:on_player_join("caster", "Caster")

@@ -243,11 +243,9 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
   end
 
   if itemId == HELD_ITEM.TELEPORT then
-    -- 挂墙爬升期（ClimbSeg1 / ClimbSeg2）禁止主动施放传送符，避免半空传出悬崖或卡入墙体
     if perception.isWallClimbing == true then
       return false, 0.0, 0.0
     end
-    -- 8.0m 宽断隙起跳边缘窗口 [0.4m, 1.5m] 且已对准对岸中心方向时，elite 最高优先定向施放传送符精准跃迁
     if perception.wideGapTeleportReady == true and cfgTier.canWideGapTeleport then
       local gx, gz, gok = normalize_xz(perception.wideGapDirX or 0.0, perception.wideGapDirZ or 0.0)
       if gok then

@@ -26,6 +26,19 @@ local ATTR_OMEGA = ATTRS.OMEGA
 local ATTR_LEVEL = ATTRS.LEVEL
 local ATTR_BODY_RADIUS = ATTRS.BODY_RADIUS
 
+local function make_readonly_table(target)
+  return setmetatable({}, {
+    __index = target,
+    __newindex = function()
+      error("Protocol.blade_visual_readonly table is read-only", 2)
+    end,
+    __pairs = function()
+      return pairs(target)
+    end,
+    __metatable = false,
+  })
+end
+
 local BLADE_VISUAL_BY_LEVEL = {}
 do
   local tiers = Config.BLADE_TIERS
@@ -38,13 +51,14 @@ do
         break
       end
     end
-    BLADE_VISUAL_BY_LEVEL[lv] = {
+    BLADE_VISUAL_BY_LEVEL[lv] = make_readonly_table({
       tier = chosen.tier,
-      color = { r = chosen.r, g = chosen.g, b = chosen.b },
+      color = make_readonly_table({ r = chosen.r, g = chosen.g, b = chosen.b }),
       thicknessScale = chosen.thicknessScale,
       glowIntensity = chosen.glowIntensity,
-    }
+    })
   end
+  BLADE_VISUAL_BY_LEVEL = make_readonly_table(BLADE_VISUAL_BY_LEVEL)
 end
 
 local STEP_COS = {}
@@ -176,7 +190,6 @@ function Protocol.fresnel_spec(mode)
   }
 end
 
----获取刀具等级对应的预缓存只读视觉分级规格（零分配，调用方不得修改返回表）
 function Protocol.blade_visual_readonly(level)
   local lv = level or BASE_LEVEL
   local cached = BLADE_VISUAL_BY_LEVEL[lv]

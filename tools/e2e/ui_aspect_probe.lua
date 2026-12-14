@@ -1,5 +1,3 @@
--- tools/e2e/ui_aspect_probe.lua
--- 编辑器实机多画幅 UI E2E 探针（由 tools/e2e/ui_aspect_e2e.ps1 通过 exec --platform client 注入）
 local okRunService, RunService = pcall(function()
   return game and game:GetService("RunService")
 end)

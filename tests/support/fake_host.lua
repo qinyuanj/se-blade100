@@ -633,7 +633,6 @@ function FakeHost.new(opts)
           nz = oldZ + moveDirZ * moveSpeed * stepDt
         end
 
-        -- 攀爬墙两段式贴壁抬升与未开门控刚体阻挡
         local isClimbingWall = false
         local climbEnabled = (char.controller and char.controller.climbEnabled == true) and canMove
         local climbSpeed = (char.controller and char.controller.climbSpeed) or Config.CLIMB_SPEED
@@ -651,7 +650,6 @@ function FakeHost.new(opts)
             local newDepth = (newAlong - cp.outerCoord) * inward
             local pushDot = moveDirX * cp.normalX + moveDirZ * cp.normalZ
 
-            -- 一段立壁 (baseY -> stepY)
             if curY >= (cp.baseY - 0.25) and curY < (cp.stepY - 1e-4)
               and oldDepth <= 0.08 and newDepth >= -0.05
             then
@@ -680,7 +678,6 @@ function FakeHost.new(opts)
               break
             end
 
-            -- 二段立壁 (stepY -> topY)
             if curY >= (cp.stepY - 0.25) and curY < (cp.topY - 1e-4)
               and oldDepth >= -0.05 and oldDepth <= (cp.stepDepth + 0.08)
               and newDepth >= (cp.stepDepth - 0.05)
@@ -712,7 +709,6 @@ function FakeHost.new(opts)
           end
         end
 
-        -- 同层冰块圆柱挤出
         if blocks and (nx ~= oldX or nz ~= oldZ) then
           for _, ice in pairs(blocks) do
             if ice and (ice.hp == nil or ice.hp > 0) and ice.x ~= nil and ice.z ~= nil then
@@ -746,7 +742,6 @@ function FakeHost.new(opts)
           nz = half
         end
 
-        -- 宽坡连续升降与重力/承重台面结算
         if not isClimbingWall then
           local snappedRamp = false
           if vy <= 0.0 then

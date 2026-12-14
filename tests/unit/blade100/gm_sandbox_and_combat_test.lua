@@ -337,7 +337,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
       assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
     end
 
-    -- 模拟红名状态（受击半径由 0.6m 扩大至 0.9m）
     op.isRedName = true
     op.stats = Stats.compute(op.permStats, op.runStats, false, true)
     assert.is_true(op.isRedName)
@@ -360,7 +359,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
       assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
     end
 
-    -- 刷稀有冰块保持固定前方 5.0m 不受假人安全距离影响
     local iceRes = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)
     assert.is_true(iceRes.ok)
     local iceBlock = host:get_ice_blocks()[iceRes.iceId]
@@ -375,7 +373,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     rt:on_player_join("op", "Operator")
     local op = rt:get_player("op")
 
-    -- 让出生 5s 保护自然过期，确保后续战斗帧真实判定伤害
     host:tick_frames(rt, 160, Config.FIXED_DT)
     assert.is_true(op.invulnerableEnd <= host.now())
     assert.is_true(op.protectedEnd <= host.now())
@@ -399,14 +396,12 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
       local dist1 = Geometry.xz_distance(tc.px, tc.pz, dx1, dz1)
       assert.is_true(dist1 >= tc.minDist - 1e-6, tc.name .. " dist=" .. tostring(dist1))
 
-      -- 连续推进 30 帧（1s，足够满配 11 刀高速旋转多圈），玩家不受伤、不阵亡
       host:tick_frames(rt, 30, Config.FIXED_DT)
       assert.are.equal(Config.PLAYER_STATE.ALIVE, op.state, tc.name)
       assert.are.equal(op.stats.maxHealth, op.health, tc.name)
 
       assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
 
-      -- 同位置同朝向重复刷出，落点确定一致
       local res2 = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
       assert.is_true(res2.ok, tc.name)
       local dx2, _, dz2 = host.get_player_position(res2.dummyId)
@@ -415,7 +410,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
       assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
     end
 
-    -- 红名玩家贴西南角面朝角外刷满配假人，同样安全回退且不掉血
     op.isRedName = true
     op.stats = Stats.compute(op.permStats, op.runStats, false, true)
     host:set_player_position("op", -94.0, 2.0, -94.0)
@@ -430,7 +424,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(op.stats.maxHealth, op.health)
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
 
-    -- 极端窄安全区下全方向均无法完整满足 14.7m，仍选取候选中水平距离最大的安全区落点且不伤及玩家
     op.isRedName = false
     op.stats = Stats.compute(op.permStats, op.runStats, false, false)
     local origSafeHalf = Config.SAFE_HALF_EXTENT
@@ -442,7 +435,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
       assert.is_true(extRes.ok)
       local edx, _, edz = host.get_player_position(extRes.dummyId)
       assert.is_true(Geometry.is_in_safe_zone(edx, edz))
-      -- 对角线落点 (10, 10) 距原点 ~14.142m，大于正前方 (10, 0) 且超过最小受击阈值 12.2m
       assert.is_near(math.sqrt(200.0), Geometry.xz_distance(0.0, 0.0, edx, edz), 1e-6)
       host:tick_frames(rt, 30, Config.FIXED_DT)
       assert.are.equal(Config.PLAYER_STATE.ALIVE, op.state)
@@ -579,7 +571,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_false(overIce.ok)
     assert.are.equal("quota_exceeded", overIce.reason)
 
-    -- 已删道具页 Action 与已收紧枚举一律在运行时被拒绝
     for _, removedAct in ipairs({ "spawn_loot_drop", "clear_spawned" }) do
       local rRemoved = rt:on_gm_command("op", { action = removedAct }, true)
       assert.is_false(rRemoved.ok)
@@ -592,7 +583,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_false(rNormalIce.ok)
     assert.are.equal("invalid_arg", rNormalIce.reason)
 
-    -- 通过真实战斗击杀产生 1 枚非假人击杀掉落（reset_sandbox 仅清理 GM 稀有冰块与假人掉落物，保留自然冰块与真实玩家自然掉落物）
     rt:on_player_join("combat_vic", "CombatVic")
     local op = rt:get_player("op")
     local combatVic = rt:get_player("combat_vic")
@@ -692,54 +682,12 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
   end)
 end)
 
-describe("blade100 GM 靶场假人收敛与刷冰贴地", function()
-  it("彻底移除批量铺假人接口与 6 个冗余假人微操，旧载荷分别返回 unknown_action / invalid_arg", function()
-    assert.is_nil(GmSandbox.build_presets)
-    assert.is_nil(GmSandbox.build_grid)
-    assert.is_nil(GmSandbox.place)
-
-    local host = FakeHost.new({ start_time = 20.0, seed = 701 })
-    local rt = Runtime.new(host)
-    rt:on_player_join("op", "Operator")
-    host:set_player_position("op", 0.0, 2.0, 0.0)
-
-    local batchRes = rt:on_gm_command("op", { action = "spawn_dummy_batch", preset = "normal", count = 10 }, true)
-    assert.is_false(batchRes.ok)
-    assert.are.equal("unknown_action", batchRes.reason)
-    assert.are.equal(0, rt:get_dummy_count())
-
-    local uiMessages = host:get_ui_messages()
-    local lastMsg = uiMessages[#uiMessages]
-    assert.is_not_nil(lastMsg)
-    assert.are.equal("op", lastMsg.target)
-    local lastAck = lastMsg.payload
-    assert.is_not_nil(lastAck)
-    assert.is_false(lastAck.ok)
-    assert.are.equal("unknown_action", lastAck.reason)
-    assert.is_nil(lastAck.spawned)
-    assert.is_nil(lastAck.requested)
-
-    assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
-    assert.are.equal(1, rt:get_dummy_count())
-
-    for _, removedOp in ipairs({ "shield", "stun", "slow", "break_all", "refill", "pull" }) do
-      local opRes = rt:on_gm_command("op", { action = "dummy_action", op = removedOp }, true)
-      assert.is_false(opRes.ok, "已移除微操必须被拒绝: " .. removedOp)
-      assert.are.equal("invalid_arg", opRes.reason)
-    end
-
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "toggle_patrol" }, true).ok)
-    assert.is_true(rt:on_gm_command("op", { action = "dummy_action", op = "make_leader" }, true).ok)
-    assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
-    assert.are.equal(0, rt:get_dummy_count())
-  end)
-
+describe("blade100 GM 靶场刷冰贴地", function()
   it("GM 刷冰通过静态射线吸附楼面并在无射线时回退 L0 标高，避免空中刷冰浮空", function()
     local host = FakeHost.new({ start_time = 50.0, seed = 704 })
     local rt = Runtime.new(host)
     rt:on_player_join("op", "Operator")
 
-    -- 模拟玩家在 L1 楼面起跳悬空（y = 5.1），前方静态射线命中 L1 台面 3.6
     host:set_player_position("op", 20.0, 5.1, 20.0)
     host:set_raycast_static(function(ox, oy, oz)
       return { hit = true, x = ox, y = 3.6, z = oz, distance = oy - 3.6 }
@@ -750,7 +698,6 @@ describe("blade100 GM 靶场假人收敛与刷冰贴地", function()
     assert.is_not_nil(b1)
     assert.is_near(3.6, b1.y, 1e-6)
 
-    -- 无静态射线且玩家在 L0 上方起跳（y = 2.0）时回退 L0 标高 0.0
     host:set_raycast_static(nil)
     host:set_player_position("op", 0.0, 2.0, 0.0)
     local resL0 = rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true)

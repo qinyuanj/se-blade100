@@ -67,7 +67,6 @@ function SpatialGrid.new()
   }
 end
 
----向增量空间网格 O(1) 插入实体（要求实体含 .x / .z，在实体上记录 _gridKey / _gridIdx）
 function SpatialGrid.add(grid, item)
   if not grid or not item then
     return
@@ -131,7 +130,6 @@ function SpatialGrid.relocate(grid, item)
   return true
 end
 
----每帧零分配重建快照空间网格（复用上帧桶表，写入 snap._snapIdx / coordX / coordZ / maxROut / snapCount）
 function SpatialGrid.rebuild_snapshots(grid, snapshots, snapCount)
   local usedKeys = grid.usedKeys
   local lens = grid.lens
@@ -251,7 +249,6 @@ function SpatialGrid.has_any_in_radius(grid, x, z, radius)
   return false
 end
 
----热路径零分配：收集半径包围盒所覆盖桶内的全部候选元素写入 outList[1..count]（不清尾，由返回值 count 界定）
 function SpatialGrid.query_box_raw(grid, x, z, radius, outList)
   if not grid or not grid.cells or not grid.lens then
     return 0
@@ -280,7 +277,6 @@ function SpatialGrid.query_box_raw(grid, x, z, radius, outList)
   return n
 end
 
----热路径零分配：收集 (cx, cz) 周围 ring 圈桶内的全部元素写入 outList[1..count]；outerOnly 为 true 时仅扫外环（ring > 1）
 function SpatialGrid.query_ring_raw(grid, cx, cz, ring, outList, outerOnly)
   if not grid or not grid.cells or not grid.lens then
     return 0

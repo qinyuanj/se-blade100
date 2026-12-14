@@ -278,9 +278,13 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
       { math.huge, 720, "inf-w" },
       { "bad", "worse", "str" },
     }
-    for _, e in ipairs(extremes) do
+    for i, e in ipairs(extremes) do
       local l = UiLayout.Compute(e[1], e[2])
       assert.is_true(is_finite(l.sw) and l.sw > 0 and is_finite(l.sh) and l.sh > 0, e[3] .. " sw/sh")
+      if i >= 7 then
+        assert.are.equal(1280, l.sw, e[3] .. " fallback sw")
+        assert.are.equal(720, l.sh, e[3] .. " fallback sh")
+      end
       assert.is_true(is_finite(l.scale) and l.scale >= 0.55 and l.scale <= 1.35, e[3] .. " scale")
 
       local h = l.hud
@@ -335,7 +339,6 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     assert.is_function(EuiPrimitives.set_font_size)
     assert.is_nil(EuiPrimitives.set_scale)
 
-    -- set_size: 首次写入 -> 重复/亚像素跳过 -> 超阈值更新 -> 非法值拦截
     assert.is_true(EuiPrimitives.set_size(cache, "sz", node, 320, 120, api))
     assert.are.equal(1, writes.Size)
     assert.are.equal(320, node.Size.x)
@@ -353,7 +356,6 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     assert.is_false(EuiPrimitives.set_size(cache, "sz", nil, 400, 200, api))
     assert.are.equal(2, writes.Size)
 
-    -- set_font_size: 四舍五入取整 + 去重 + 非法值拦截
     assert.is_true(EuiPrimitives.set_font_size(cache, "fs", node, 24.4))
     assert.are.equal(1, writes.FontSize)
     assert.are.equal(24, node.FontSize)
@@ -380,13 +382,11 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     assert.is_function(EuiPrimitives.relayout_wood_slot)
     assert.is_nil(EuiPrimitives.set_scale)
 
-    -- compact_font：按比例紧凑缩放，不被 FONT_MICRO 强制抬高，遵循 minPx 下限
     assert.are.equal(16, EuiPrimitives.compact_font(16, 1.0, 11))
     assert.are.equal(11, EuiPrimitives.compact_font(16, 0.5, 11))
     assert.are.equal(10, EuiPrimitives.compact_font(13, 0.5, 10))
     assert.are.equal(13, EuiPrimitives.compact_font(16, 0.8, 11))
 
-    -- fit_font：按盒高与比例约束截断字号边界
     assert.are.equal(20, EuiPrimitives.fit_font(28, 24, 0.85, 11))
     assert.are.equal(11, EuiPrimitives.fit_font(28, 10, 0.85, 11))
     assert.are.equal(18, EuiPrimitives.fit_font(18, 40, 0.85, 11))
@@ -423,17 +423,14 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     assert.are.equal(1, writes.Position)
     assert.are.equal(1, writes.Size)
 
-    -- 相同/亚像素值命中缓存不重复写
     assert.is_false(EuiPrimitives.set_rect(cache, "box", box, 120.3, 59.7, 240.2, 79.8, api))
     assert.are.equal(1, writes.Position)
     assert.are.equal(1, writes.Size)
 
-    -- 超阈值变化触发更新
     assert.is_true(EuiPrimitives.set_rect(cache, "box", box, 122, 60, 240, 80, api))
     assert.are.equal(2, writes.Position)
     assert.are.equal(1, writes.Size)
 
-    -- relayout_label：统一更新位置、尺寸、字号并支持缓存去重
     local lbl = mk_tracked()
     assert.is_true(EuiPrimitives.relayout_label(cache, "lbl1", lbl, 100, 50, 200, 40, 22.4, api))
     assert.are.equal(100, lbl.Position.x)
@@ -448,7 +445,6 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     assert.are.equal(sBefore, writes.Size)
     assert.are.equal(fBefore, writes.FontSize)
 
-    -- relayout_color_btn：同步更新 root 与居中 label，支持无缓存直写和带缓存去重
     local btn = { root = mk_tracked(), label = mk_tracked() }
     assert.is_true(EuiPrimitives.relayout_color_btn(nil, nil, btn, 300, 80, 160, 48, 19.6, api))
     assert.are.equal(300, btn.root.Position.x)
@@ -468,7 +464,6 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     assert.are.equal(sBefore, writes.Size)
     assert.are.equal(fBefore, writes.FontSize)
 
-    -- relayout_wood_slot：同步更新 root/border/icon 并支持缓存去重
     local slot = { root = mk_tracked(), border = mk_tracked(), icon = mk_tracked() }
     assert.is_true(EuiPrimitives.relayout_wood_slot(cache, "slot1", slot, 50, 60, 64, api))
     assert.are.equal(50, slot.root.Position.x)
@@ -479,7 +474,6 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     assert.are.equal(pBefore, writes.Position)
     assert.are.equal(sBefore, writes.Size)
 
-    -- nil 句柄安全无报错
     assert.is_false(EuiPrimitives.set_rect(cache, "nilRect", nil, 1, 2, 3, 4, api))
     assert.is_false(EuiPrimitives.relayout_label(cache, "nilLbl", nil, 1, 2, 3, 4, 14, api))
     assert.is_false(EuiPrimitives.relayout_color_btn(cache, "nilBtn", nil, 1, 2, 3, 4, 14, api))
@@ -593,11 +587,9 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
         afterInitFn(panel)
       end
 
-      -- 首轮 Relayout 建立当前画幅的脏写缓存稳态
       assert.is_true(panel:ApplyLayout(1922, 1080))
       env.reset()
 
-      -- 相同画幅二次 Relayout：Position / Size / FontSize / CreateUnit / FindFirstChild 全部为 0
       assert.is_true(panel:ApplyLayout(1922, 1080))
       assert.are.equal(0, env.counts.CreateUnit, name .. " 二次 Relayout 禁新建节点")
       assert.are.equal(0, env.counts.FindFirstChild, name .. " 二次 Relayout 禁查找节点")
@@ -605,7 +597,6 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
       assert.are.equal(0, env.counts.Size, name .. " 相同画幅二次 Relayout 不应重复写 Size")
       assert.are.equal(0, env.counts.FontSize, name .. " 相同画幅二次 Relayout 不应重复写 FontSize")
 
-      -- 切换至 4:3 画幅：必须正确触发写入
       assert.is_true(panel:ApplyLayout(1920, 1441))
       assert.are.equal(0, env.counts.CreateUnit, name .. " 切画幅禁新建节点")
       assert.are.equal(0, env.counts.FindFirstChild, name .. " 切画幅禁查找节点")
@@ -613,14 +604,12 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
       assert.is_true(env.counts.Size > 0, name .. " 切换画幅后应写入 Size")
       assert.is_true(env.counts.FontSize > 0, name .. " 切换画幅后应写入 FontSize")
 
-      -- 4:3 同画幅再次 Relayout：再次零写入
       env.reset()
       assert.is_true(panel:ApplyLayout(1920, 1441))
       assert.are.equal(0, env.counts.Position, name .. " 4:3 二次 Relayout 不应重复写 Position")
       assert.are.equal(0, env.counts.Size, name .. " 4:3 二次 Relayout 不应重复写 Size")
       assert.are.equal(0, env.counts.FontSize, name .. " 4:3 二次 Relayout 不应重复写 FontSize")
 
-      -- 销毁重建后，脏写缓存应随之重置（新节点对 1920x1441 首轮 Relayout 必须写入）
       panel:Destroy()
       local env2 = make_tracked_world(1922, 1080)
       panel:Init(env2.ctx)

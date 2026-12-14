@@ -32,7 +32,6 @@ local ICE_MIN_BLOCK_DIST_SQ = Config.ICE_MIN_BLOCK_DIST * Config.ICE_MIN_BLOCK_D
 local ICE_MIN_PLAYER_DIST_SQ = Config.ICE_MIN_PLAYER_DIST * Config.ICE_MIN_PLAYER_DIST
 local ICE_SPAWN_MAX_ATTEMPTS = Config.ICE_SPAWN_MAX_ATTEMPTS
 
--- 展平的三层策展 POI 锚点池（L2 -> L1 -> L0）
 local ALL_POI_ANCHORS = {}
 do
   local layers = { "L2", "L1", "L0" }
@@ -78,7 +77,6 @@ local function sample_safe_l0_xz(randFn, pad)
       return cx, cz
     end
   end
-  -- 兜底：全图 L0 无障碍点
   for _ = 1, 16 do
     local cx = -SAFE_HALF_EXTENT + clamp01(randFn()) * SAFE_SPAN
     local cz = -SAFE_HALF_EXTENT + clamp01(randFn()) * SAFE_SPAN

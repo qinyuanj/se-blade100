@@ -153,14 +153,6 @@ function BladeRenderer:_get_local_user_id()
   return nil
 end
 
-function BladeRenderer:is_hitstop_active(now)
-  if now == nil then
-    local getTime = self._world.get_server_time
-    now = getTime and getTime() or 0.0
-  end
-  return now < self.hitstopEnd
-end
-
 function BladeRenderer:_trigger_hitstop(now)
   if now >= self.hitstopCooldownEnd then
     self.hitstopFreezeTime = now

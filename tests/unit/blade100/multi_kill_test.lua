@@ -225,7 +225,7 @@ describe("Multi-Kill server runtime", function()
     assert.is_near(0.9, host:get_character("attacker").attrs[Config.ATTRS.BODY_RADIUS], 1e-9)
 
     Stats.apply_upgrade(attacker, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-    runtime:_sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.now())
     assert.are.equal(originalBladeLength + Config.STEP_BLADE_LENGTH, attacker.stats.bladeLength)
     assert.is_near(0.9, attacker.stats.bodyRadius, 1e-9)
     assert.is_near(0.9, host:get_character("attacker").attrs[Config.ATTRS.BODY_RADIUS], 1e-9)
@@ -243,29 +243,29 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(2, char.scaleWriteCount)
     assert.are.equal("red_name", char.fresnel.mode)
 
-    runtime:_sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.now())
     kill_with_stationary_blade(host, runtime, "attacker", { "victim6" })
     assert.are.equal(2, char.scaleWriteCount)
 
     attacker.isLeader = false
-    runtime:_sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.now())
     assert.are.equal("red_name", char.fresnel.mode)
     attacker.invulnerableEnd = host.now() + 5.0
     attacker.stunEnd = host.now() + 5.0
     attacker.slowEnd = host.now() + 5.0
-    runtime:_sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.now())
     assert.are.equal("shield", char.fresnel.mode)
     attacker.invulnerableEnd = 0.0
-    runtime:_sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.now())
     assert.are.equal("stun", char.fresnel.mode)
     attacker.stunEnd = 0.0
-    runtime:_sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.now())
     assert.are.equal("slow", char.fresnel.mode)
     attacker.slowEnd = 0.0
-    runtime:_sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.now())
     assert.are.equal("red_name", char.fresnel.mode)
     attacker.isLeader = true
-    runtime:_sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.now())
     assert.are.equal("red_name", char.fresnel.mode)
 
     kill_with_stationary_blade(host, runtime, "killer", { "attacker" })
@@ -283,7 +283,7 @@ describe("Multi-Kill server runtime", function()
 
     attacker.isRedName = true
     attacker.stats = Stats.compute(attacker.permStats, attacker.runStats, false, true)
-    runtime:_sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.now())
     assert.are.equal(1.5, char.scale)
     assert.are.equal(4, char.scaleWriteCount)
     runtime:on_player_leave("attacker")

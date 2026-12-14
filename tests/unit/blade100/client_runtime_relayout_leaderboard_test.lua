@@ -337,12 +337,10 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     spy_view("gm", rt.views.gm)
 
     local ok, err = pcall(function()
-      -- 同分辨率帧更新：零重算
       fx.set_time(10.1)
       fx.frameSignal:Fire()
       assert.are.equal(0, computeCalls)
 
-      -- < 2px 抖动（+1.5px / +1px,+1px / -1.9px）：零重算零分发
       fx.set_device_resolution(1923.5, 1080)
       fx.set_time(10.2)
       fx.frameSignal:Fire()
@@ -356,7 +354,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       assert.are.equal(0, #received.hud)
       assert.are.equal(0, #received.leaderboard)
 
-      -- 非法/非正分辨率（0 / 负数 / NaN / Inf）：零重算零分发
       fx.set_raw_device_resolution({ x = 0, y = 1080 })
       fx.set_time(10.5)
       fx.frameSignal:Fire()
@@ -372,7 +369,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       assert.are.equal(0, computeCalls)
       assert.are.equal(0, #received.leaderboard)
 
-      -- 连续切换 >= 2px（含由 1922 经 1923.5 再至 1925 累计跨过 2px）：每次仅算 1 次并向全部 4 个视图广播同一 layout 引用
       local seq = {
         { 1925, 1080 },
         { 1920, 1441 },
@@ -427,7 +423,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
   it("A3. SePlatformHost.poll_viewport_size 优先设备分辨率、回退 CameraService 并在全非法时返回 nil；缺失 EuiManager 时运行期缩放正常触发重排", function()
     assert.is_function(SePlatformHost.poll_viewport_size)
 
-    -- 1) 无 EuiManager 时回退 CameraService.ViewportSize
     local csOnlyEnv = {
       game = {
         GetService = function(_, name)
@@ -442,7 +437,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     assert.are.equal(2280, pw)
     assert.are.equal(1080, ph)
 
-    -- 2) 回退 LiveCamera / MainCamera.ViewportSize
     local camOnlyEnv = {
       game = {
         GetService = function(_, name)
@@ -457,7 +451,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     assert.are.equal(1920, pw)
     assert.are.equal(1441, ph)
 
-    -- 3) 全部不可用或非法（0/负数/NaN/Inf）时 poll 返回 nil, nil（不伪造 1280x720），get 回退 1280x720
     local badSamples = {
       { x = 0, y = 1080 },
       { x = -10, y = 720 },
@@ -483,7 +476,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       assert.are.equal(720, gh)
     end
 
-    -- 4) 运行期完全缺失 EuiManager（显式传 rootNode）时，CameraService.ViewportSize 变化 >= 2px 触发原地重排
     local fx = make_relayout_env({ sw = 1920, sh = 1080, camW = 1920, camH = 1080, omitEuiManager = true })
     ClientInit.Init({ env = fx.env, rootNode = fx.rootNode })
     fx.reset_create_count()
@@ -578,7 +570,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       local layout = UiLayout.Compute(c.sw, c.sh)
       local tag = c.name .. "(" .. c.sw .. "x" .. c.sh .. ")"
 
-      -- 1) 暗幕 100% 满屏无漏边
       local maskRect = compute_screen_rect(fx.byName.mask_leaderboards, fx.rootNode)
       local scrimRect = compute_screen_rect(fx.byName.scrim_leaderboards, fx.rootNode)
       assert.is_near(0, maskRect.x1, 1e-3, tag)
@@ -590,7 +581,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       assert.is_near(c.sw, scrimRect.x2, 1e-3, tag)
       assert.is_near(c.sh, scrimRect.y2, 1e-3, tag)
 
-      -- 2) 主面板居中且位于左右安全边距、safeBottom 与 topSafeY 内
       local panelRect = compute_screen_rect(fx.byName.panel_leaderboards, fx.rootNode)
       assert.is_near(c.sw * 0.5, panelRect.cx, 1e-2, tag)
       assert.is_near(c.sh * 0.5, panelRect.cy, 1e-2, tag)
@@ -599,7 +589,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       assert.is_true(panelRect.y1 >= layout.safeBottom - 1e-2, tag .. " safeBottom")
       assert.is_true(panelRect.y2 <= layout.topSafeY + 1e-2, tag .. " topSafeY")
 
-      -- 3) 关闭按钮、标题、Tab、Scope、列表容器均在面板内且零重叠
       local closeRect = compute_screen_rect(fx.byName.btn_closeBoards, fx.rootNode)
       local titleRect = compute_screen_rect(fx.byName.label_leaderboards_title, fx.rootNode)
       local tabBarRect = compute_screen_rect(fx.byName.panel_boardTabsBar, fx.rootNode)
@@ -627,7 +616,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       assert.are.equal(0, overlap_area(scopeRoomRect, scopeGlobalRect), tag .. " scope btns")
       assert.are.equal(0, overlap_area(scopeGlobalRect, scopeHintRect), tag .. " scopeGlobal vs hint")
 
-      -- 4) 榜行第 1 行 5 列横向严格分离无重叠且在行容器内
       local rowBg = fx.byName.row_boardBg_1
       local rowRect = { x1 = 0, y1 = 0, x2 = rowBg.Size.x, y2 = rowBg.Size.y }
       local function local_rect(n)
@@ -650,7 +638,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       end
     end
 
-    -- 5) 纯 Lua 原地更新（禁用引擎声明式 AdaptMode）
     for _, node in ipairs(fx.created) do
       assert.is_nil(node.LeftAdaptMode)
       assert.is_nil(node.RightAdaptMode)
@@ -698,7 +685,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       assert.is_false(n.removed)
     end
 
-    -- 弹窗状态、页签、范围与数据完整保留
     assert.is_true(rt.views.leaderboard:IsOpen())
     assert.is_true(fx.byName.mask_leaderboards.Visible)
     assert.are.equal("全服历史排行", fx.byName.label_scopeHint.Text)
@@ -711,7 +697,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     local newRespawnY = fx.byName.btn_tab_respawn.Position.y
     assert.is_true(math.abs(newRespawnX - origTabX) > 5 or math.abs(newRespawnY - origTabY) > 5)
 
-    -- 缩放后再切 Tab（respawn -> kill -> respawn），验证 baseX/baseY 已同步，不会跳回旧 1922x1080 坐标
     fx.byName.btn_tab_kill.OnClicked:Fire("p1")
     assert.are.equal("全服人屠", fx.byName.label_rowName_1.Text)
     assert.is_near(newRespawnX, fx.byName.btn_tab_respawn.Position.x, 1e-3)
@@ -768,7 +753,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     local rt = ClientInit.start({ env = fx.env, isStudio = false })
     assert.is_true(fx.byName.panel_combatHud.Visible)
 
-    -- 打开排行榜：战斗 HUD 应立即被压制，避免遮挡排行榜右上关闭按钮，且列表实色底板对齐 listView
     rt.views.leaderboard:Open("kill")
     assert.is_true(fx.byName.mask_leaderboards.Visible)
     assert.is_false(fx.byName.panel_combatHud.Visible)
@@ -777,12 +761,10 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     assert.is_near(fx.byName.list_boardRows.Size.y, fx.byName.panel_boardListBg.Size.y, 1e-2)
     assert.is_near(fx.byName.list_boardRows.Position.y, fx.byName.panel_boardListBg.Position.y, 1e-2)
 
-    -- 关闭排行榜（复活商城未打开）：战斗 HUD 立即恢复
     rt.views.leaderboard:Close()
     assert.is_false(fx.byName.mask_leaderboards.Visible)
     assert.is_true(fx.byName.panel_combatHud.Visible)
 
-    -- 复活商城打开期间开/关排行榜：关闭排行榜后战斗 HUD 仍保持压制
     fx.stateSignal:Fire({
       kind = "respawn_state",
       serverTime = 10.0,

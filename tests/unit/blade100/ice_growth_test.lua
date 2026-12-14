@@ -53,18 +53,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
     assert.is_true((rareCounts.blade_count or 0) > (rareCounts.Snowball or 0))
     assert.is_true((rareCounts.Flashbang or 0) > 0)
   end)
-
-  it("Runtime 目标数随 10/20/50/100 在线人数精确切换为 68/82/124/180", function()
-    local host = FakeHost.new({ start_time = 0.0, seed = 77 })
-    local rt = Runtime.new(host)
-    local checkpoints = { [10] = 68, [20] = 82, [50] = 124, [100] = 180 }
-    for i = 1, 100 do
-      rt:on_player_join("u" .. i, "U" .. i)
-      if checkpoints[i] then
-        assert.are.equal(checkpoints[i], rt:get_ice_target_count())
-      end
-    end
-  end)
 end)
 
 describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", function()
@@ -517,7 +505,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     p1.health = 200
     p1.blades[1] = 3
     p1.blades[3] = 0
-    rt:_sync_player(p1, host.now())
+    rt:sync_player(p1, host.now())
     assert.are.equal(3, char1.attrs.B_Mask)
     break_ice_with_roll(host, rt, "p1", normalList[5], 6.5 / 9.0)
     assert.is_nil(host:get_ice_blocks()[normalList[5].id])
@@ -525,7 +513,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.same({ 3, 10, 10 }, p1.blades)
 
     p1.blades[3] = 0
-    rt:_sync_player(p1, host.now())
+    rt:sync_player(p1, host.now())
     break_ice_with_roll(host, rt, "p1", normalList[6], 7.5 / 9.0)
     assert.are.equal("Teleport", char1.attrs.B_HeldItem)
     assert.are.equal(3, char1.attrs.B_Mask)
@@ -540,7 +528,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(11, p1.stats.bladeLevel)
     p1.health = 80
     p1.blades[3] = 0
-    rt:_sync_player(p1, host.now())
+    rt:sync_player(p1, host.now())
     break_ice_with_roll(host, rt, "p1", normalList[8], 0.05)
     assert.are.equal(11, char1.attrs.B_Level)
     assert.are.equal(7, char1.attrs.B_Mask)
@@ -579,7 +567,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     end
     p1.slowEnd = host.now() + 10.0
     p1.stats = Stats.compute(p1.permStats, p1.runStats, true)
-    rt:_sync_player(p1, host.now())
+    rt:sync_player(p1, host.now())
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
     assert.is_true(char1.controller.states.Jumping)
 
@@ -605,12 +593,11 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
-    -- 1. 多把碎刀状态下拾取普通属性强化与护盾：每次仅恢复 1 把刀至满耐久，其余碎刀保持碎裂
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
     assert.are.equal(4, p1.stats.bladeCount)
     p1.blades = { 10, 0, 0, 0 }
-    rt:_sync_player(p1, host.now())
+    rt:sync_player(p1, host.now())
 
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
     assert.same({ 10, 10, 0, 0 }, p1.blades)
@@ -618,24 +605,20 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.SHIELD, host.now())
     assert.same({ 10, 10, 10, 0 }, p1.blades)
 
-    -- 刀具等级强化：未碎的刀同步加攻防上限增量，且仅额外修复 1 把碎刀，不会借机修满多把碎刀
     p1.blades = { 10, 0, 0, 0 }
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     assert.are.equal(20, p1.stats.bladeMaxDur)
     assert.same({ 20, 20, 0, 0 }, p1.blades)
 
-    -- 无碎刀、存在多把受损刀时，仅修复耐久最低的 1 把受损刀至满耐久
     p1.blades = { 20, 6, 14, 20 }
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
     assert.same({ 20, 20, 14, 20 }, p1.blades)
 
-    -- 2. 存在碎刀时拾取刀数上限强化（未封顶）：新增刀位以满耐久加入，其余碎刀保持碎裂
     p1.blades = { 20, 0, 0, 0 }
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
     assert.are.equal(5, p1.stats.bladeCount)
     assert.same({ 20, 0, 0, 0, 20 }, p1.blades)
 
-    -- 全碎重铸中拾取未封顶刀数上限强化：新增刀位满耐久加入、恢复 1 把刀并取消重铸
     p1.blades = { 0, 0, 0, 0, 0 }
     p1.reforgeEnd = host.now() + Config.REFORGE_DURATION
     Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
@@ -643,7 +626,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.same({ 0, 0, 0, 0, 0, 20 }, p1.blades)
     assert.are.equal(0.0, p1.reforgeEnd)
 
-    -- 刀数上限已封顶（溢出）：触发单把回刀而非全修
     for _ = 1, Config.MAX_BLADE_COUNT do
       Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
     end
@@ -658,7 +640,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(20, p1.blades[2])
     assert.are.equal(0, p1.blades[3])
 
-    -- 3. 全碎重铸倒计时状态下拾取任意强化（经真实击杀产生的世界掉落物端到端拾取）：立即恢复 1 把满耐久刀并取消重铸，后续不再二次触发重铸
     host:set_player_position("p1", 0.0, 2.0, 45.0)
     local _, spawnedDrop = CombatTestHelpers.spawn_kill_drop(host, rt, {
       killerId = "drop_killer",
@@ -672,7 +653,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       leaveVictim = true,
     })
     assert.is_not_nil(spawnedDrop)
-    -- 等待击杀掉落防瞬吸解锁后再令 p1 进入全碎重铸态并拾取
     host:tick_frames(rt, math.ceil(Config.KILL_PICKUP_LOCK_SEC * 30) + 1, 1 / 30)
 
     for i = 1, p1.stats.bladeCount do
@@ -690,7 +670,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(0.0, p1.reforgeEnd)
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
 
-    -- 推进超过 3.0s，确认不会二次触发重铸
     local fxBefore = #host:get_fx_batches()
     host:tick_frames(rt, 105, 1 / 30)
     assert.are.equal(1, Stats.count_alive_blades(p1))

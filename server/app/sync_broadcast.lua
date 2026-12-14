@@ -110,7 +110,6 @@ function SyncBroadcast.collect_alive_blade_snapshots(ctx, now, reuseBuffers)
           local dz = pz - prevZ
           local d2 = dx * dx + dz * dz
           if d2 > maxTickDispSq then
-            -- 超过单 tick 物理位移上限（如瞬移/拉回）时退化为静止点，避免横扫误判
             prevX = px
             prevZ = pz
           elseif d2 > 0.0 then

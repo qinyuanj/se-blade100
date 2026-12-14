@@ -246,7 +246,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     })
 
     local aiState = ArenaBotBrain.create_state("__bot_protected", "elite", "hunter", rng)
-    -- 先在非保护期进入 Engage，再施加 > 0.8s 保护验证立即强制打断接战转向发育
     local outBeforeProt = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now - 0.1, 0, rng)
     assert.are.equal(INTENT.ENGAGE, outBeforeProt.intent)
 
@@ -254,7 +253,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outProtected = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now, 0, rng)
     assert.is_true(outProtected.intent == INTENT.FARM_ICE or outProtected.intent == INTENT.LOOT_DROP)
 
-    -- 剩余 <= 0.8s 时解除禁战锁恢复接战
     bot.protectedEnd = now + 1.5
     local worldFightOnly = make_world({
       snaps = { botSnap, enemySnap },
@@ -289,12 +287,10 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outNormal = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
     assert.are.equal(INTENT.FLEE, outNormal.intent)
 
-    -- 获得护盾无敌后立即从 Flee 转为 Engage，不退缩也不转向刷冰
     weakBot.invulnerableEnd = now + 10.0
     local outInvul = ArenaBotBrain.decide(botSnap, aiState, world, now + 0.1, 0, rng)
     assert.are.equal(INTENT.ENGAGE, outInvul.intent)
 
-    -- 即使无敌期刚用传送符叠加 0.2s 保护，仍保持无敌进攻
     weakBot.protectedEnd = now + 0.3
     local outInvulWithTpProt = ArenaBotBrain.decide(botSnap, aiState, world, now + 0.2, 0, rng)
     assert.are.equal(INTENT.ENGAGE, outInvulWithTpProt.intent)
@@ -338,7 +334,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
 
   it("面对敌方无敌高威胁主动避让逃跑，面对敌方保护忽略，双方均无敌互不交战亦不逃跑", function()
     local now = 39.0
-    -- 满配强力 Bot 面对低级但开盾无敌的敌人：不能打且会白损刀耐久，必须果断 Flee 并远离
     local strongBot = make_player({
       userId = "__bot_vs_invul",
       runStats = { lv = 6, cnt = 4, len = 2 },
@@ -361,20 +356,17 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     assert.are.equal(INTENT.FLEE, outVsInvul.intent)
     assert.is_true(outVsInvul.moveX < -0.5, "expected flee away from +X invul enemy, got moveX=" .. tostring(outVsInvul.moveX))
 
-    -- 敌方无敌同时叠加 0.2s 传送符保护时，依然按高危无敌敌逃跑
     invulEnemy.protectedEnd = now + 0.2
     local st1b = ArenaBotBrain.create_state("__bot_vs_invul", "elite", "brawler", Rng.new(205))
     local outVsInvulTp = ArenaBotBrain.decide(botSnap, st1b, worldInvul, now, 0, Rng.new(205))
     assert.are.equal(INTENT.FLEE, outVsInvulTp.intent)
 
-    -- 双方均无敌时互不生效：既不 Engage 也不 Flee，转向刷冰发育
     strongBot.invulnerableEnd = now + 8.0
     local stDualInvul = ArenaBotBrain.create_state("__bot_vs_invul", "elite", "brawler", Rng.new(206))
     local outDualInvul = ArenaBotBrain.decide(botSnap, stDualInvul, worldInvul, now, 0, Rng.new(206))
     assert.are_not.equal(INTENT.ENGAGE, outDualInvul.intent)
     assert.are_not.equal(INTENT.FLEE, outDualInvul.intent)
 
-    -- 弱势 Bot 面对强力但处于保护状态的敌人：忽略威胁不 Flee、不 Engage，安心发育
     local weakBot = make_player({
       userId = "__bot_vs_prot",
       health = 40,
@@ -520,7 +512,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outVsInvul = ArenaBotBrain.decide(botSnap, stInvul, world, now + 1.0, 0, Rng.new(307))
     assert.is_true(outVsInvul.castItem)
 
-    -- 自身无敌期仍沿用既有恢复药近身威胁测距判定（面对保护敌不误触发，面对无敌敌按常规触发）
     bot.invulnerableEnd = now + 9.0
     enemy.invulnerableEnd = 0.0
     enemy.protectedEnd = now + 4.0
@@ -582,27 +573,23 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local targetSnap = make_snap(target, 10.5, 0.0)
     local world = make_world({ snaps = { botSnap, targetSnap } })
 
-    -- 自身无敌追击 10.5m 外普通目标：允许进攻性传送符（方向朝向 +X 目标）
     local stInvul = ArenaBotBrain.create_state("__bot_tp_offense", "elite", "brawler", Rng.new(310))
     local outOffense = ArenaBotBrain.decide(botSnap, stInvul, world, now, 0, Rng.new(310))
     assert.are.equal(INTENT.ENGAGE, outOffense.intent)
     assert.is_true(outOffense.castItem)
     assert.is_true(outOffense.castDirX > 0.85, "offensive teleport should aim toward +X target, got castDirX=" .. tostring(outOffense.castDirX))
 
-    -- 目标为保护态时不发动进攻传送
     target.protectedEnd = now + 4.0
     local stTargetProt = ArenaBotBrain.create_state("__bot_tp_offense", "elite", "brawler", Rng.new(311))
     local outTargetProt = ArenaBotBrain.decide(botSnap, stTargetProt, world, now, 0, Rng.new(311))
     assert.is_false(outTargetProt.castItem)
 
-    -- 目标为无敌态时不发动进攻传送
     target.protectedEnd = 0.0
     target.invulnerableEnd = now + 6.0
     local stTargetInvul = ArenaBotBrain.create_state("__bot_tp_offense", "elite", "brawler", Rng.new(312))
     local outTargetInvul = ArenaBotBrain.decide(botSnap, stTargetInvul, world, now, 0, Rng.new(312))
     assert.is_false(outTargetInvul.castItem)
 
-    -- 自身处于保护期（> 0.8s）面对残血普通目标也不发动进攻传送
     target.invulnerableEnd = 0.0
     target.health = 10
     target.blades = { 0, 0, 0 }
@@ -636,7 +623,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     assert.is_true(outInvul.castItem)
     assert.is_true(outInvul.castDirX > 0.85, "novice invul offensive teleport should aim toward +X target")
 
-    -- 非无敌期即使目标残血，novice 档仍不触发进攻传送
     bot.invulnerableEnd = 0.0
     target.health = 10
     target.blades = { 0, 0, 0 }
@@ -703,7 +689,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
 
   it("LOD1 个体支持跨层高台与跨断隙浮岛上的冰块及残血猎物感知 (#108)", function()
     local now = 90.0
-    -- 1) LOD1 跨断隙浮岛冰块感知：位于西南中心岛 (-54, 3.6, 54) 的持传送符 elite，感知南侧孤岛 (-54, 3.6, 67.5) 稀有冰块
     local eliteBot = make_player({
       userId = "__bot_lod1_ice",
       heldItem = Config.HELD_ITEM.TELEPORT,
@@ -720,7 +705,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     assert.are.equal(INTENT.FARM_ICE, outIce.intent)
     assert.are.equal("gap_wide", stIce.perceptionBuf.bestIceHopKind)
 
-    -- 2) LOD1 跨层高台残血猎物感知：位于 L0 (0, 0, -32) 的优势 brawler，感知 L1 北甲板 (0, 3.6, -23) 0 刀残血猎物
     local hunterBot = make_player({
       userId = "__bot_lod1_hunt",
       runStats = { lv = 6, cnt = 3 },
@@ -745,7 +729,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
 
   it("ADR-0002：同层跨 platformId 接缝近敌在保护期威胁降权 0.12，在无敌期威胁升权并封顶 advRatio (#108)", function()
     local now = 100.0
-    -- 自身位于 plat_main_l1 东坡口内侧 (25.2, 3.6, 0.0)，近敌位于东宽坡顶端 (26.4, 3.45, 0.0) 属不同 platformId 但同层刀阵可触及
     local selfBot = make_player({
       userId = "__bot_seam",
       runStats = { lv = 3, cnt = 1 },
@@ -766,13 +749,11 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
       },
     })
 
-    -- 1) 接缝近敌处于保护期：threatScore 乘 0.12 降权，AI 不误触发 Flee，安心破冰
     local stProt = ArenaBotBrain.create_state("__bot_seam", "standard", "farmer", Rng.new(403))
     local outProt = ArenaBotBrain.decide(selfSnap, stProt, world, now, 0, Rng.new(403))
     local protScore = stProt.perceptionBuf.primaryThreat and stProt.perceptionBuf.primaryThreat.threatScore or 0.0
     assert.are.equal(INTENT.FARM_ICE, outProt.intent)
 
-    -- 2) 同一接缝近敌切换为常态（非保护、非无敌）：校验保护期 threatScore 精确为常态的 0.12 倍
     seamEnemy.protectedEnd = 0.0
     seamEnemy.invulnerableEnd = 0.0
     local stNorm = ArenaBotBrain.create_state("__bot_seam", "standard", "farmer", Rng.new(403))
@@ -780,7 +761,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local normScore = stNorm.perceptionBuf.primaryThreat.threatScore
     assert.is_near(normScore * 0.12, protScore, 1e-4)
 
-    -- 3) 同一接缝近敌切换为无敌（有刀）：threatScore 乘 2.0 升权，advRatio 封顶 <= 0.25，立即触发 Flee
     seamEnemy.invulnerableEnd = now + 5.0
     local stInv = ArenaBotBrain.create_state("__bot_seam", "standard", "farmer", Rng.new(403))
     local outInv = ArenaBotBrain.decide(selfSnap, stInv, make_world({ snaps = { selfSnap, seamSnap } }), now, 0, Rng.new(403))

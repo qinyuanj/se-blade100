@@ -699,15 +699,13 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     assert.is_false(okNestedFn)
     assert.is_false(okUd)
 
-    local okExtraScalar, normExtraScalar = GmProtocol.validate_command({
+    local okExtraScalar, errExtraScalar = GmProtocol.validate_command({
       action = "max_all_stats",
       health = 99999,
       killCount = 500,
     })
-    if okExtraScalar then
-      assert.is_nil(normExtraScalar.health)
-      assert.is_nil(normExtraScalar.killCount)
-    end
+    assert.is_false(okExtraScalar)
+    assert.are.equal("invalid_arg", errExtraScalar)
   end)
 end)
 

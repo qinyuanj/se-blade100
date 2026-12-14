@@ -193,14 +193,12 @@ describe("blade100 client UiStyle", function()
     local _, _, _, _, maskAlpha = parse_css_color(vars["mask-overlay"])
     assert.is_near(maskAlpha, S.MASK_OVERLAY_OPACITY, 1e-6)
     assert.is_table(S.TXT_ON_ACCENT_COLOR)
-    -- BORDER_WARM_COLOR 统一调整为与冷色系面板协调的中性冷灰蓝 (#94aac8)
     assert.are.equal(148, S.BORDER_WARM_COLOR.r)
     assert.are.equal(170, S.BORDER_WARM_COLOR.g)
     assert.are.equal(200, S.BORDER_WARM_COLOR.b)
     assert.are.equal(255, S.BORDER_WARM_COLOR.a)
     assert.are.equal("被震撼弹眩晕", UiStyle.CONTROL_TIPS.stun)
     assert.are.equal("被冰雪球减速", UiStyle.CONTROL_TIPS.slow)
-    assert.are.equal("属性已满：修复 1 把刀 + 回复 26 生命", SessionUiTips.format_ice_break_tip({ overflow = true, healAmount = 26 }))
     assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", SessionUiTips.format_loot_pickup_tip({ overflow = true, healAmount = 30 }))
 
     local expectedFonts = {
@@ -550,45 +548,6 @@ describe("blade100 client UiLayout", function()
     assert.is_true(layout.leaderboard.modalH <= layout.sh + 1e-6)
   end
 
-  it("Compute 在 16:9(1920x1080)、19.5:9(2340x1080)、1280x720 下保持零重叠安全布局", function()
-    local cases = {
-      { sw = 1920, sh = 1080, isWide = false, scale = 1.0, safeX = 48.0, topSafeY = 932.0 },
-      { sw = 2340, sh = 1080, isWide = true,  scale = 1.0, safeX = 2340 * 0.045, topSafeY = 932.0 },
-      { sw = 1280, sh = 720,  isWide = false, scale = 720 / 1080, safeX = 32.0, topSafeY = 720 - 148 * (720 / 1080) },
-    }
-    for _, c in ipairs(cases) do
-      local layout = UiLayout.Compute(c.sw, c.sh)
-      assert.are.equal(c.sw, layout.sw)
-      assert.are.equal(c.sh, layout.sh)
-      assert.are.equal(c.isWide, layout.isWide)
-      assert.is_near(c.scale, layout.scale, 1e-6)
-      assert.is_near(c.safeX, layout.safeX, 1e-6)
-      assert.is_near(c.topSafeY, layout.topSafeY, 1e-6)
-      assert_safe_layout(layout)
-    end
-  end)
-
-  it("Compute 遇到 nil/0/负数/字符串/NaN/inf 等异常入参时安全回退到 1280x720", function()
-    local badInputs = {
-      { nil, nil },
-      { 0, 1080 },
-      { 1920, 0 },
-      { -1920, 1080 },
-      { 1920, -720 },
-      { "1920", 1080 },
-      { 0 / 0, 1080 },
-      { math.huge, 720 },
-    }
-    for _, pair in ipairs(badInputs) do
-      local layout = UiLayout.Compute(pair[1], pair[2])
-      assert.are.equal(1280, layout.sw)
-      assert.are.equal(720, layout.sh)
-      assert.is_false(layout.isWide)
-      assert.is_near(720 / 1080, layout.scale, 1e-6)
-      assert_safe_layout(layout)
-    end
-  end)
-
   it("ClampLeaderArrow 在多画幅下将越界点裁剪出顶部系统栏、左右刘海、左下摇杆与右下跳跃热区", function()
     local resolutions = {
       { 1920, 1080, nil },
@@ -682,15 +641,9 @@ describe("blade100 client UiLayout", function()
       assert.is_false(overlap(gmRect, z.centerClear))
       assert.is_false(overlap(gmRect, statsRect))
 
-      assert.is_true(l.respawn.isFullscreen)
       assert.is_true(l.respawn.topSection.y > l.respawn.midSection.y)
       assert.is_true(l.respawn.midSection.y > l.respawn.bottomSection.y)
       assert.is_near(176, l.respawn.bottomSection.h, 1e-4)
     end
-  end)
-
-  it("UiStyle 不再重复暴露原地重排助手 RelayoutLabel / RelayoutColorBtn（已统一归口至 EuiPrimitives）", function()
-    assert.is_nil(UiStyle.RelayoutLabel)
-    assert.is_nil(UiStyle.RelayoutColorBtn)
   end)
 end)

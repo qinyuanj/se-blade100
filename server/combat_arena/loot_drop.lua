@@ -52,12 +52,6 @@ local function clamp01(r)
   return r
 end
 
-LootDrop.grid_coords = SpatialGrid.cell_coords
-LootDrop.new_grid = SpatialGrid.new
-LootDrop.grid_add = SpatialGrid.add
-LootDrop.grid_remove = SpatialGrid.remove
-LootDrop.query_nearby = SpatialGrid.query_radius
-
 function LootDrop.roll_random_upgrade(randFn)
   local minT = Config.LOOT_DROP_UPGRADE_MIN
   local maxT = Config.LOOT_DROP_UPGRADE_MAX

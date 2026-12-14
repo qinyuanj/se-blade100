@@ -1995,7 +1995,6 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     unit:PivotTo(cf)
   end
 
-  -- 每帧驱动视距内世界掉落的本地悬浮与自转；位置只写客户端本地副本，不回写服务端
   function visuals.step_loot_drop_hover(now, lx, lz)
     if not cframeNew then
       return

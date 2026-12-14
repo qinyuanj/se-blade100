@@ -102,7 +102,6 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     local host = FakeHost.new({ start_time = 0.0, seed = 6804 })
     local rt = Runtime.new(host)
 
-    -- 1. L2 击杀掉落经正常战斗链路在 L2 生成，保持 L2 高度（离线无射线时回退到所在楼层标高）
     rt:on_player_join("p_l0", "L0蛋仔")
     host:set_player_position("p_l0", 60.0, SpatialTopology.L0_Y, 60.0)
     local iceDropId, iceDrop = CombatTestHelpers.spawn_kill_drop(host, rt, {
@@ -118,7 +117,6 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     assert.is_not_nil(iceDrop)
     assert.is_near(SpatialTopology.L2_Y, iceDrop.y, 1e-6)
 
-    -- 2. L1 击杀 + 红名终结额外掉落规格保持 L1 高度
     local victimL1 = {
       userId = "victim_l1",
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
@@ -132,7 +130,6 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       assert.is_near(SpatialTopology.L1_Y, killSpecsL1[i].y, 1e-6)
     end
 
-    -- 3. 紧贴 L0 实体粗柱边缘触发红名终结击杀，所有散布落点均不嵌入静态障碍 AABB
     local victimPillar = {
       userId = "victim_pillar",
       runStats = { lv = 2, cnt = 2, spd = 1, len = 0, move = 0, hp = 0 },
@@ -150,15 +147,12 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       end
     end
 
-    -- 4. L0 蛋仔无法跨层拾取 L2 掉落物，同层蛋仔可正常拾取
     host:set_player_position("p_l0", iceDrop.x, SpatialTopology.L0_Y, iceDrop.z)
     host:set_player_position("p_l2", iceDrop.x + 10.0, SpatialTopology.L2_Y, iceDrop.z)
 
     host:tick_frames(rt, 18, Config.FIXED_DT)
-    -- L0 蛋仔站在正下方但未能拾取 L2 掉落物
     assert.is_not_nil(host:get_world_drops()[iceDropId])
 
-    -- L2 蛋仔走到掉落物处即可拾取
     host:set_player_position("p_l2", iceDrop.x, SpatialTopology.L2_Y, iceDrop.z)
     host:tick_frames(rt, 1, Config.FIXED_DT)
     assert.is_nil(host:get_world_drops()[iceDropId])
@@ -168,7 +162,6 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     local host = FakeHost.new({ start_time = 0.0, seed = 6805 })
     local rt = Runtime.new(host)
 
-    -- 1. L2 王座边缘 (6.6, 7.2, 6.6) 连续破冰与击杀散布
     local victimL2Edge = {
       userId = "victim_l2_edge",
       runStats = { lv = 2, cnt = 2, spd = 2, len = 1, move = 0, hp = 0 },
@@ -198,7 +191,6 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       end
     end
 
-    -- 2. L1 主 Quad 环廊内沿 (25.6, 3.6, -18.4) 与略微出边源点回退钳制
     local victimL1Edge = {
       userId = "victim_l1_edge",
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
@@ -214,13 +206,12 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       end
     end
 
-    -- 3. 西南 5 座独立悬空浮岛边缘破冰与击杀掉落散落点均严格落在浮岛承重面内，不落入断隙悬空 (#109)
     local swIslandEdges = {
-      { id = "east", x = -46.2, z = 54.0 },   -- 东岛紧邻西侧 4.5m 窄断隙边缘
-      { id = "center", x = -54.0, z = 56.8 }, -- 中心岛紧邻南侧 8.0m 宽断隙边缘
-      { id = "north", x = -52.8, z = 43.5 },  -- 北岛紧邻西侧 8.0m 宽断隙边缘
-      { id = "nw", x = -61.2, z = 44.0 },     -- 西北孤岛紧邻东侧断隙边缘
-      { id = "south", x = -54.0, z = 69.8 },  -- 南侧孤岛南端边缘（Z=70.0m）
+      { id = "east", x = -46.2, z = 54.0 },
+      { id = "center", x = -54.0, z = 56.8 },
+      { id = "north", x = -52.8, z = 43.5 },
+      { id = "nw", x = -61.2, z = 44.0 },
+      { id = "south", x = -54.0, z = 69.8 },
     }
     for _, pt in ipairs(swIslandEdges) do
       for _ = 1, 16 do

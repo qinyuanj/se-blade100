@@ -46,7 +46,6 @@ end
 
 describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)", function()
   it("持有传送符的 elite 精准跃过全部 3 组 8.0m 宽断隙（含 L0->北岛->4.5m跳滚->中心岛->8.0m传送南孤岛串联）", function()
-    -- 1) 二层西跳板 -> 中央主王座 (8.0m 宽断隙, Y = 7.2)
     local host1 = FakeHost.new({ start_time = 0.0, seed = 11211 })
     local rt1 = Runtime.new(host1, { aiEnabled = true })
     rt1:set_ai_target_population(0)
@@ -76,7 +75,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_true(reachedThrone, "expected elite with TELEPORT to leap L2 West Pad -> Throne and pick drop")
     assert.are.equal("", eliteThrone.heldItem)
 
-    -- 2) 西南北岛 -> 西北孤岛 (8.0m 宽断隙, 西北孤岛宽仅 6.0m: X in [-67, -61])
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11212 })
     local rt2 = Runtime.new(host2, { aiEnabled = true })
     rt2:set_ai_target_population(0)
@@ -106,7 +104,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_true(reachedNw, "expected elite with TELEPORT to land inside 6.0m-wide sw_island_nw and loot drop")
     assert.are.equal("", eliteNw.heldItem)
 
-    -- 3) 多跳串联：L0 -> 北宽坡 -> 北岛 -> 4.5m 跳滚至中心岛 -> 8.0m 定向传送符至深仅 5.0m 的南侧孤岛 (Z in [65, 70])
     local host3 = FakeHost.new({ start_time = 0.0, seed = 11213 })
     local rt3 = Runtime.new(host3, { aiEnabled = true })
     rt3:set_ai_target_population(0)
@@ -149,7 +146,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
   end)
 
   it("抵达 8.0m 起跳边缘前失去传送符时立即中止跨隙承诺并留在安全区或重新选路，绝不坠崖", function()
-    -- 场景 A：二层西跳板朝主王座推进途中失去传送符 -> 立即中止宽断隙承诺，停留在西跳板实心安全区 [-22, -15] x [-5, 5] 内绝不掉入断隙
     local hostA = FakeHost.new({ start_time = 0.0, seed = 11214 })
     local rtA = Runtime.new(hostA, { aiEnabled = true })
     rtA:set_ai_target_population(0)
@@ -182,7 +178,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       if strippedTeleport and st.gapPortal == nil and (st.gapPhase or 0) == 0 then
         abortedCleanly = true
       end
-      -- 失去传送符后绝不坠落二层西跳板（无第 17 处跳落口，始终保持在西跳板承重区内）
       assert.is_true(by >= 7.05, string.format("eliteAbortL2 fell off L2 west pad: (%.2f, %.2f, %.2f)", bx, by, bz))
       assert.is_true(
         bx >= -22.05 and bx <= -14.95 and math.abs(bz) <= 5.05,
@@ -193,7 +188,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_true(strippedTeleport, "expected eliteAbortL2 to advance toward takeoff edge before losing TELEPORT")
     assert.is_true(abortedCleanly, "expected eliteAbortL2 to clear wide gap commitment immediately after losing TELEPORT")
 
-    -- 场景 B：西南中心岛朝南孤岛推进途中失去传送符 -> 立即中止不掉入 [57, 65] 南断隙，改道 4.5m 跳滚去东岛破冰
     local hostB = FakeHost.new({ start_time = 0.0, seed = 11215 })
     local rtB = Runtime.new(hostB, { aiEnabled = true })
     rtB:set_ai_target_population(0)
@@ -236,7 +230,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     local Rng = require("server.core.api").Rng
     local Stats = require("common.kernel.api").Stats
 
-    -- 1) 处于 [0.4m, 1.5m] 起跳边缘窗口内但朝向与对岸法线 (+X) 余弦 < WIDE_GAP_ALIGN_COS 时，首帧先对准不施放，下一帧对准后施放
     local gp = nil
     for _, g in ipairs(SpatialTopology.GAP_PORTALS) do
       if g.id == "gap_l2_pad_to_throne" then gp = g; break end
@@ -255,7 +248,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       blades = { 10, 10 },
       heldItem = HELD_ITEM.TELEPORT,
       lastMoveX = 0.5,
-      lastMoveZ = 0.866, -- cos 与 (+1, 0) 为 0.5 < 0.960
+      lastMoveZ = 0.866,
     }
     local snap = { userId = bot.userId, player = bot, x = -15.8, y = SpatialTopology.L2_Y, z = 0.0, bodyRadius = 0.6 }
 
@@ -268,7 +261,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_near(1.0, d2.castDirX, 1e-4)
     assert.is_near(0.0, d2.castDirZ, 1e-4)
 
-    -- 2) 近距已发起宽断隙承诺的在途 elite 进入 LOD2 (> 130m) 后：有符者轻量续推直接传送上岸收口，失符者立即中止清空状态绝不崖边抖动
     local host = FakeHost.new({ start_time = 0.0, seed = 11222 })
     local rt = Runtime.new(host, { aiEnabled = true })
     rt:set_ai_target_population(0)
@@ -295,7 +287,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     end
     assert.is_true(bothCommitted, "expected both elite bots to commit to gap_l2_pad_to_throne in LOD0")
 
-    -- 将真人观察者瞬移到东南极远角 (90, 0, 90)，使两只二层在途个体均切入 LOD2 (> 130m)，同时剥夺 lod2Loser 的传送符
     host:set_player_position(obs.userId, 90.0, 0.0, 90.0)
     rt.botManager._lodDirty = true
     lod2Loser.heldItem = ""

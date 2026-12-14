@@ -148,22 +148,18 @@ function SeHost.create(rawEnv)
   local host = {
     _trackedPlayers = trackedPlayers,
     _trackedChars = trackedChars,
-    _trackedIceUnits = trackedIceUnits,
-    _trackedWorldDrops = trackedWorldDrops,
   }
 
-  local initSeed = tonumber(e.rngSeed)
-  if not initSeed then
-    local okTime, serverNow = pcall(function()
-      return World and World.GetServerTime and World:GetServerTime() or nil
-    end)
-    if okTime and type(serverNow) == "number" then
-      initSeed = math.floor(serverNow * 1000) + 1
-    elseif os and os.time then
-      initSeed = os.time()
-    else
-      initSeed = 1
-    end
+  local initSeed
+  local okTime, serverNow = pcall(function()
+    return World and World.GetServerTime and World:GetServerTime() or nil
+  end)
+  if okTime and type(serverNow) == "number" then
+    initSeed = math.floor(serverNow * 1000) + 1
+  elseif os and os.time then
+    initSeed = os.time()
+  else
+    initSeed = 1
   end
   local hostRng = Rng.new(initSeed)
 

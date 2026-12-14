@@ -324,7 +324,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.are.equal("已执行: spawn_dummy_batch", env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = false, action = "dummy_action", reason = "no_dummy" })
 
-    -- 已移除的旧 AI 动作按钮不存在；清场按钮文案与 ACK 水位高亮同步对齐 GLOSSARY
     assert.is_nil(env.byName.btn_gmAct_ai_enable)
     assert.is_nil(env.byName.btn_gmAct_ai_disable)
     assert.is_nil(env.byName.btn_gmAct_ai_dummy_brain)

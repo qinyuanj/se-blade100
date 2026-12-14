@@ -631,7 +631,6 @@ local function resolve_effective_path(
   toPlatHint, maxAllowDist
 )
   local gY = ty or 0.0
-  -- 地面 L0 -> L0 同台快路径短路，免除平台与门户遍历
   if selfPlat == "plat_l0" and gY < 3.0 then
     return horizDist, "same", nil
   end
@@ -947,7 +946,6 @@ local function scan_ice_ring(
     end
   end
 
-  -- 第二趟：用同台冰块收紧后的 bestIceScore 对少量异台冰块做无开方上界 + Branch-and-Bound 剪枝
   local climbSpeedRatio = walkSpeed * (1.0 / 4.6)
   for i = 1, crossCount do
     local idx = crossIceBuf[i]
@@ -1109,7 +1107,6 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   local maxHp = (stats and stats.maxHealth) or BASE_MAX_HEALTH
   local selfInvulnerable = (bot.invulnerableEnd or 0.0) > nowEps
   local selfInvulnerableRemain = selfInvulnerable and max(0.0, (bot.invulnerableEnd or 0.0) - now) or 0.0
-  -- AI 视角下无敌优先于保护：仅排除无敌后记为纯保护态
   local selfPureProtected = (not selfInvulnerable) and ((bot.protectedEnd or 0.0) > nowEps)
   local selfProtectedRemain = selfPureProtected and max(0.0, (bot.protectedEnd or 0.0) - now) or 0.0
 
@@ -1436,7 +1433,6 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
       bestTgt.vx, bestTgt.vz = update_enemy_velocity(aiState, bestTgt.userId, bestTgt.x, bestTgt.z, now, true)
     end
 
-    -- 第二趟：在同台对手已收紧 bestTgtScore 后评估可达异台对手，最大化剪枝
     if crossEnemyCount > 0 then
       local winCIdx = nil
       local winCEff, winCHoriz, winCD2, winCPwr, winCAdv = 0.0, 0.0, 0.0, 0.0, 1.0
@@ -1543,7 +1539,6 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     end
   end
 
-  -- 若面临同层活跃威胁且处于全碎、残血劣势或遭遇无敌强敌，评估近处攀爬墙或跳落口跨层脱战门户
   local pThreat = outBuf.primaryThreat
   if pThreat and not pThreat.protected and not selfInvulnerable and not outBuf.protectedLocked then
     if selfAliveBlades == 0 or outBuf.selfHpRatio <= 0.38 or pThreat.invulnerable then

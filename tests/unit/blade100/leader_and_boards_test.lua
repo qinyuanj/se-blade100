@@ -314,16 +314,26 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local p2 = rt:get_player("p2")
     p2.health = 45
     p2.blades = { 10, 0 }
-    rt:_sync_player(p2, host.now())
+    rt:sync_player(p2, host.now())
 
     host:set_rand_seq({ 0.4 })
-    local preTheta = Geometry.base_angle(p2.anchor, host.now() + 1 / 30)
+    local preAnchor = {
+      anchorTime = p2.anchor.anchorTime,
+      anchorTheta = p2.anchor.anchorTheta,
+      omegaRad = p2.anchor.omegaRad,
+    }
     kill_by_pvp(host, rt, "p2", "p1", { "p3" })
 
     assert.are.equal(Config.PLAYER_STATE.ALIVE, p2.state)
     assert.are.equal(p2.stats.maxHealth, p2.health)
     assert.same({ 10, 10 }, p2.blades)
     assert.are.equal(90, p2.stats.bladeSpeedDeg)
+    local expectedThetaAtSwitch = Geometry.base_angle(preAnchor, p2.anchor.anchorTime)
+    local actualThetaAtSwitch = Geometry.base_angle(p2.anchor, p2.anchor.anchorTime)
+    assert.is_true(
+      Geometry.angle_diff(actualThetaAtSwitch, expectedThetaAtSwitch) < 1e-6,
+      "speed upgrade must preserve phase continuity"
+    )
     assert.are.equal(2, p2.killCount)
     assert.are.equal("p2", rt:get_leader_user_id())
     assert.is_true(host:get_character("p2").attrs.B_IsLeader)
@@ -365,7 +375,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     end
     p2.health = 50
     p2.blades = { 110, 0 }
-    rt:_sync_player(p2, host.now())
+    rt:sync_player(p2, host.now())
     host:set_rand_seq({ 0.0 })
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
 
@@ -382,7 +392,6 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     end
     assert.is_not_nil(lastBounty)
     assert.is_true(lastBounty.overflow)
-    assert.is_true(preTheta >= 0)
   end)
 
   it("Leader Bounty and Shutdown execute independently when the victim holds both statuses", function()
@@ -463,8 +472,8 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     p2.health = 10
     p1.blades = { 10, 0, 0 }
     p2.blades = { 10, 0, 0 }
-    rt:_sync_player(p1, host.now())
-    rt:_sync_player(p2, host.now())
+    rt:sync_player(p1, host.now())
+    rt:sync_player(p2, host.now())
 
     host:set_player_position("p1", 0.25 * nx, 2.0, 30.0 + 0.25 * nz)
     host:set_player_position("p2", 2.5 * dx - 0.25 * nx, 2.0, 30.0 + 2.5 * dz - 0.25 * nz)
@@ -593,15 +602,12 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
 
     assert.is_nil(boards.boards.contribution)
     assert.is_nil(boards.boards.coin)
-    assert.is_nil(hud:open_leaderboard_tab("contribution"))
-    assert.is_nil(hud:open_leaderboard_tab("coin"))
-    assert.are.equal(boards.boards.kill, hud:open_leaderboard_tab("kill"))
-    assert.are.equal(boards.boards.respawn, hud:open_leaderboard_tab("respawn"))
+    assert.is_table(boards.boards.kill)
+    assert.is_table(boards.boards.respawn)
 
     rt:on_player_leave("u02")
     rt:on_player_join("u02", "Player2")
     assert.are.equal(0, rt:get_player("u02").respawnCount)
-    assert.is_true(baseMsgCount >= 1)
   end)
 end)
 

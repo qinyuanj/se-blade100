@@ -261,7 +261,6 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     local distLabel = fx.byName.label_leaderArrowDist
     local layout = UiLayout.Compute(drW, drH)
 
-    -- 1. 目标在屏幕正上方（物理屏幕左上原点 sy=20 < vpH/2），应落在 EUI 上半屏且 Rotation=-90°（逆时针指上）
     fx.setLeaderPos(0.0, 2.0, -60.0)
     fx.setScreenPoint(vpW * 0.5, 20.0, 15.0)
     fx.frameSignal:Fire()
@@ -273,7 +272,6 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     assert.are.equal("60m", distLabel.Text)
     assert_arrow_and_dist_safe(arrow, distBg, layout, "20:9_top")
 
-    -- 2. 目标在屏幕正下方（物理屏幕 sy=vpH-20 > vpH/2），应落在 EUI 下半屏且 Rotation=+90°（顺时针指下）
     fx.setScreenPoint(vpW * 0.5, vpH - 20.0, 15.0)
     fx.frameSignal:Fire()
     assert.is_near(drW * 0.5, arrow.Position.x, 1.5)
@@ -281,7 +279,6 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     assert.is_near(90.0, arrow.Rotation, 1.0)
     assert_arrow_and_dist_safe(arrow, distBg, layout, "20:9_bottom")
 
-    -- 3. 目标在屏幕右上外推区（sx=1500 > vpW, sy=-80 < 0），应指向右上，Rotation ∈ (-90, 0)
     fx.setScreenPoint(1500.0, -80.0, 20.0)
     fx.frameSignal:Fire()
     assert.is_true(arrow.Position.x > drW * 0.5)
@@ -289,7 +286,6 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     assert.is_true(arrow.Rotation < 0 and arrow.Rotation > -90)
     assert_arrow_and_dist_safe(arrow, distBg, layout, "20:9_topRight_offscreen")
 
-    -- 4. 目标在相机背后（z < 0）：投影点在屏幕右上 (vpW*0.85, vpH*0.2)，翻转后应指向屏幕左下
     fx.setScreenPoint(vpW * 0.85, vpH * 0.2, -12.0)
     fx.frameSignal:Fire()
     assert.is_true(arrow.Position.x < drW * 0.5)
@@ -388,7 +384,6 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
 
       for deg = 0, 355, 5 do
         local rad = math.rad(deg)
-        -- 物理屏幕空间：左上原点，+Y 向下，外推至视口外圆以覆盖四边与凹角
         local sx = cfg.vpW * (0.5 + 0.95 * math.cos(rad))
         local sy = cfg.vpH * (0.5 - 0.95 * math.sin(rad))
         fx.setScreenPoint(sx, sy, 15.0)
@@ -411,14 +406,12 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     local arrow = fx.byName.img_leaderArrow
     local distBg = fx.byName.bg_leaderArrowDist
 
-    -- 初始 1280x720，目标在正右方
     fx.setScreenPoint(1240, 360, 10.0)
     fx.frameSignal:Fire()
     assert.is_true(arrow.Position.x > 1100 and arrow.Position.x < 1280)
     assert.is_near(0.0, arrow.Rotation, 1.0)
     assert_arrow_and_dist_safe(arrow, distBg, UiLayout.Compute(1280, 720), "dyn_init_720p")
 
-    -- 运行期切换至 20:9 实机（dr=2402x1080, vp=1254x564），下一帧立即投影至新右安全边
     fx.setResolutions(2402, 1080, 1254, 564)
     fx.setScreenPoint(1200, 282, 10.0)
     fx.frameSignal:Fire()
@@ -428,7 +421,6 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     assert.is_near(68 * layout20.scale, distBg.Size.x, 1.0)
     assert_arrow_and_dist_safe(arrow, distBg, layout20, "dyn_20x9_right")
 
-    -- 运行期切换至 4:3 实机（dr=1920x1441, vp=1185x889），目标在正上方（sy=10）
     fx.setResolutions(1920, 1441, 1185, 889)
     fx.setScreenPoint(592.5, 10.0, 10.0)
     fx.frameSignal:Fire()
@@ -438,13 +430,11 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     assert.is_near(42 * layout43.scale, arrow.Size.x, 1.0)
     assert_arrow_and_dist_safe(arrow, distBg, layout43, "dyn_4x3_top")
 
-    -- 运行期自由比例缩放（dr=1920x1413, vp=855x629），目标指向右下操作凹角，应平滑避让跳跃与滚动键
     fx.setResolutions(1920, 1413, 855, 629)
     fx.setScreenPoint(820.0, 580.0, 10.0)
     fx.frameSignal:Fire()
     assert_arrow_and_dist_safe(arrow, distBg, UiLayout.Compute(1920, 1413), "dyn_free_br_corner")
 
-    -- 运行期缩回 1280x720，下一帧立即收缩回 1280 宽以内
     fx.setResolutions(1280, 720, 1280, 720)
     fx.setScreenPoint(1240, 360, 10.0)
     fx.frameSignal:Fire()

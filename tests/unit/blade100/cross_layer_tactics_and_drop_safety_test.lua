@@ -64,7 +64,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     rt:set_ai_target_population(0)
     setup_observer(rt, host, 35.0, 0.0, -35.0)
 
-    -- 1. 高台 L1 破冰：正下方 L0 与上方 L2 均站着无敌红名强敌 -> 高台 AI 不触发 Flee、不弃冰
     local l1Ice = rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -22.0, host.rand)
     local highBot = rt:spawn_bot({
       tier = "standard",
@@ -86,13 +85,11 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     step_sim_ticks(host, rt, 45, function()
       local x, y, z = host.get_player_position(highBot.userId)
       assert.is_true(y >= 3.4, "highBot unexpectedly left L1: y=" .. tostring(y))
-      -- 始终留在高台稀有冰块 (0, -22) 周围绕圈破冰，绝不被台下/头顶异层强敌吓跑
       local distToIce = math.sqrt(x * x + (z + 22.0) * (z + 22.0))
       assert.is_true(distToIce <= 6.5, "highBot fled away from L1 ice due to cross-layer enemy: dist=" .. tostring(distToIce))
     end)
     assert.is_true((l1Ice.hp or l1Ice.maxHp) < l1Ice.maxHp, "expected highBot to keep farming L1 ice")
 
-    -- 2. 同层强敌登上 L1 逼近且 AI 全碎残血 -> 立即触发 Flee 并择近经北跳落口跃下 L0 脱战
     host:set_player_position("red_below", -3.0, SpatialTopology.L1_Y, -22.0)
     highBot.health = 22
     highBot.blades = { 0, 0 }
@@ -108,7 +105,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     end)
     assert.is_true(droppedToL0, "expected shattered L1 bot to escape via north drop portal to L0")
 
-    -- 3. 地面 L0 残血全碎 AI 靠近攀爬墙遇身后同层强敌 -> 翻越 climb_main_n 上台脱战且不被低血量误中断
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11102 })
     local rt2 = Runtime.new(host2, { aiEnabled = true })
     rt2:set_ai_target_population(0)
@@ -141,7 +137,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
   end)
 
   it("跨层争抢二层王座稀有冰块、登台追猎头顶榜首、居高跳落收割台下残血猎物并剔除无传送符 8m 孤岛目标", function()
-    -- 1. 无传送符时不盲追西南西北 8.0m 宽断隙孤岛上的稀有冰块与掉落物
     local hostIso = FakeHost.new({ start_time = 0.0, seed = 11103 })
     local rtIso = Runtime.new(hostIso, { aiEnabled = true })
     rtIso:set_ai_target_population(0)
@@ -164,7 +159,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true(isoY < 0.2, "bot without teleport should not climb toward unreachable 8m island")
     assert.is_true((reachableIce.hp or reachableIce.maxHp) < reachableIce.maxHp, "expected bot to farm reachable L0 ice instead")
 
-    -- 2. L0 -> L1 -> L2 跨两层登顶中央王座争抢稀有冰块
     local hostThrone = FakeHost.new({ start_time = 0.0, seed = 11104 })
     local rtThrone = Runtime.new(hostThrone, { aiEnabled = true })
     rtThrone:set_ai_target_population(0)
@@ -188,7 +182,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     end)
     assert.is_true(reachedL2Ice, "expected elite farmer to climb L0 -> L1 -> L2 and damage throne rare ice")
 
-    -- 3. 消除头顶榜首索敌盲区：L0 猎手登台追猎盘踞在正上方 L2 王座的榜首（水平距离 < 25m）
     local hostHunt = FakeHost.new({ start_time = 0.0, seed = 11105 })
     local rtHunt = Runtime.new(hostHunt, { aiEnabled = true })
     rtHunt:set_ai_target_population(0)
@@ -222,7 +215,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     end)
     assert.is_true(hunterReachedThrone, "expected hunter to ascend onto L2 throne to hunt overhead leader")
 
-    -- 4. 居高临下跳落收割：L1 狂战士发现台下近处全碎残血猎物，经最近北跳落口 drop_c_n1 跃下收割
     local hostDropKill = FakeHost.new({ start_time = 0.0, seed = 11106 })
     local rtDropKill = Runtime.new(hostDropKill, { aiEnabled = true })
     rtDropKill:set_ai_target_population(0)
@@ -259,7 +251,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
   end)
 
   it("实时移速（含减速 50%）动态切换宽坡/攀爬墙、下行绝不反向倒爬，以及 3 档难度×4 原型立体分化与三层漫游", function()
-    -- 1. 同一上行起点与目标：高移速选东宽坡，被减速 50% 后自动切换北攀爬墙
     local hostSpeed = FakeHost.new({ start_time = 0.0, seed = 11107 })
     local rtSpeed = Runtime.new(hostSpeed, { aiEnabled = true })
     rtSpeed:set_ai_target_population(0)
@@ -278,12 +269,10 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     fastBot.stats = Stats.compute(fastBot.permStats, fastBot.runStats, false, false)
 
     step_sim_ticks(hostSpeed, rtSpeed, 12)
-    -- 高移速 12.0 m/s 时优选东宽坡 ramp_main_east（朝东侧坡脚 36.5, 0.0 行进：moveX > 0.3, moveZ > 0.5）
     local fastMove = hostSpeed:get_move_intent(fastBot.userId)
     assert.is_not_nil(fastMove)
     assert.is_true(fastMove.x > 0.25 and fastMove.z > 0.5, "expected fast bot to head toward east ramp (+X,+Z), got x=" .. tostring(fastMove.x) .. " z=" .. tostring(fastMove.z))
 
-    -- 同一起点与目标，被冰雪球减速 50% 的个体（3.0 m/s）动态切换为近处北攀爬墙 climb_main_n（朝 0.0, -29.9 行进：moveX < -0.5）
     local hostSlow = FakeHost.new({ start_time = 0.0, seed = 11107 })
     local rtSlow = Runtime.new(hostSlow, { aiEnabled = true })
     rtSlow:set_ai_target_population(0)
@@ -306,7 +295,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_not_nil(slowMove)
     assert.is_true(slowMove.x < -0.5, "expected slowed bot to head toward climb_main_n (-X), got " .. tostring(slowMove.x))
 
-    -- 2. 下行站在攀爬墙顶口正后方前往台下北侧目标：走跳落口跃下，绝不开启攀爬门控反向倒爬
     local hostDown = FakeHost.new({ start_time = 0.0, seed = 11108 })
     local rtDown = Runtime.new(hostDown, { aiEnabled = true })
     rtDown:set_ai_target_population(0)
@@ -332,7 +320,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     end)
     assert.is_true(reachedGround, "expected descending bot to reach L0 via drop portal")
 
-    -- 3. 难度×原型分化与三层漫游抽样：elite 对王座稀有冰块倾向显著高于 novice，且漫游覆盖 L0 / L1 / L2 三层
     local sampleRng = Rng.new(11109)
     local eliteRoamer = ArenaBotBrain.create_state("__bot_elite_roam", "elite", "hunter", sampleRng)
     local noviceRoamer = ArenaBotBrain.create_state("__bot_novice_roam", "novice", "farmer", sampleRng)
@@ -367,7 +354,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
   end)
 
   it("高台无护栏外缘防失足危险场：贴边绕圈破冰与窄桥近身拼刀不意外坠台，且主动经跳落口下台豁免顺畅跳落", function()
-    -- 1. 二层王座无护栏拐角与一层北跳落口缺口旁：长刀 AI 绕圈破冰 180 ticks 全程不坠台
     local hostEdgeIce = FakeHost.new({ start_time = 0.0, seed = 11110 })
     local rtEdgeIce = Runtime.new(hostEdgeIce, { aiEnabled = true })
     rtEdgeIce:set_ai_target_population(0)
@@ -411,7 +397,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true(cornerIce.hp < 900, "throneFarmer should damage corner ice while staying on L2")
     assert.is_true(gapIce.hp < 900, "gapFarmer should damage gap-side ice while staying on L1")
 
-    -- 2. NW 8m 宽无护栏十字窄桥近身绕圈拼刀 150 ticks：双方均不失足坠桥；战后在台下刷出掉落物可顺畅经 drop_nw_s 跳落
     local hostBridge = FakeHost.new({ start_time = 0.0, seed = 11111 })
     local rtBridge = Runtime.new(hostBridge, { aiEnabled = true })
     rtBridge:set_ai_target_population(0)
@@ -457,7 +442,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     local afterTotalDur = (duelistA.blades[1] or 0) + (duelistB.blades[1] or 0)
     assert.is_true(afterTotalDur < initialTotalDur or duelistB.health < duelistB.stats.maxHealth, "expected real blade clash on bridge")
 
-    -- 3. 主动经跳落口下台豁免防失足回推：NW 窄桥 AI 面对台下 L0 高价值掉落物经 drop_nw_s 顺畅跃下 L0
     local hostDrop = FakeHost.new({ start_time = 0.0, seed = 11112 })
     local rtDrop = Runtime.new(hostDrop, { aiEnabled = true })
     rtDrop:set_ai_target_population(0)
@@ -502,7 +486,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       runner.blades[i] = 0
     end
 
-    -- 强敌位于一层北甲板外侧 (0, 3.6, -21)，阻断北跳落口，距二层北攀爬墙 climb_l2_n 仅约 1.6m
     rt:on_player_join("l1_chaser", "Chaser")
     host:set_player_position("l1_chaser", 0.0, SpatialTopology.L1_Y, -21.0)
     local chaser = rt:get_player("l1_chaser")

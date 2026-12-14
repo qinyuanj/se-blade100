@@ -474,7 +474,6 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     activeClimbers[i] = 0
   end
 
-  -- 阶段 A：不占 16/tick 思考配额的每帧轻量攀爬/跨断隙续推与活跃槽位统计（含 LOD2 在途收口、濒死遇同层威胁紧急中止及眩晕/阵亡即时复位）
   local botEntries = self.botEntries
   local ports = self.ports
   local nowEps = now + TIME_EPS

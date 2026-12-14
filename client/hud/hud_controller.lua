@@ -546,13 +546,6 @@ function HudController:get_leaderboards()
   return self.leaderboards
 end
 
-function HudController:open_leaderboard_tab(boardKey)
-  if not self.leaderboards then
-    return nil
-  end
-  return self.leaderboards.boards[boardKey]
-end
-
 function HudController:get_shop_items()
   if self.respawnState and self.respawnState.shopItems then
     return self.respawnState.shopItems

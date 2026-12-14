@@ -3,7 +3,6 @@ local Geometry = require("common.kernel.api").Geometry
 
 local CombatTestHelpers = {}
 
--- 通过真实单帧刀阵击杀在指定坐标生成击杀掉落物；返回新生成的掉落物 ID 与掉落物表。
 function CombatTestHelpers.spawn_kill_drop(host, rt, opts)
   opts = opts or {}
   local killerId = opts.killerId or "drop_killer"

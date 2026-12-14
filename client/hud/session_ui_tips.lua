@@ -75,29 +75,6 @@ function SessionUiTips.resolve_reward_label(ev, kindOverride)
     or "道具"
 end
 
-function SessionUiTips.format_ice_break_tip(ev)
-  if type(ev) ~= "table" then
-    return nil
-  end
-  if ev.overflow then
-    return str_format("属性已满：修复 1 把刀 + 回复 %d 生命", to_int(ev.healAmount, 0))
-  end
-  local kind = ev.rewardKind
-  if kind == "held" then
-    local label = SessionUiTips.resolve_reward_label(ev, "held")
-    if ev.replacedHeldItem and ev.replacedHeldItem ~= "" then
-      local prevLabel = UiStyle.HELD_ITEM_LABELS[ev.replacedHeldItem] or tostring(ev.replacedHeldItem)
-      return "获得道具：" .. label .. "（替换" .. prevLabel .. "）"
-    end
-    return "破冰掉落：" .. label
-  end
-  if kind == "upgrade" then
-    local label = SessionUiTips.resolve_reward_label(ev, "upgrade")
-    return "破冰掉落：" .. label
-  end
-  return nil
-end
-
 function SessionUiTips.format_loot_pickup_tip(ev)
   if type(ev) ~= "table" then
     return nil
