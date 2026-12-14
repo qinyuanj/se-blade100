@@ -9,10 +9,6 @@ local Stats = require("common.kernel.api").Stats
 
 local make_signal = SeHostTestEnv.make_signal
 
-local function make_mock_se_server_env(isStudioValue)
-  return SeHostTestEnv.create({ isStudio = isStudioValue })
-end
-
 local function make_mock_client_env(isStudioReturn)
   local created = {}
   local byName = {}
@@ -415,15 +411,15 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
   end)
 
   it("SeHost 非 Studio 跳过创建 Blade100_GM；Studio 下绑定通道并在 send_ui/prompt_goods 跳过假人", function()
-    local _, drvNonStudio = make_mock_se_server_env(false)
+    local _, drvNonStudio = SeHostTestEnv.create({ isStudio = false })
     drvNonStudio.start_host()
     assert.is_nil(drvNonStudio.get_remote_event(Config.EVENTS.GM))
 
-    local _, drvNoMethod = make_mock_se_server_env(nil)
+    local _, drvNoMethod = SeHostTestEnv.create({ isStudio = nil })
     drvNoMethod.start_host()
     assert.is_nil(drvNoMethod.get_remote_event(Config.EVENTS.GM))
 
-    local envStudio, drvStudio = make_mock_se_server_env(true)
+    local envStudio, drvStudio = SeHostTestEnv.create({ isStudio = true })
     local started = drvStudio.start_host()
     drvStudio.add_player("u1", "Operator")
 
@@ -539,7 +535,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
       }
     end
 
-    local serverEnv, serverDrv = make_mock_se_server_env(true)
+    local serverEnv, serverDrv = SeHostTestEnv.create({ isStudio = true })
     local srvPlayer = {
       UserId = "se_uid_1",
       Character = {

@@ -281,6 +281,22 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_true(startedDefault.runtime.botManager.enabled)
     startedDefault.stop()
 
+    local envGlobal, _ = SeHostTestEnv.create()
+    local savedGlobals = {}
+    for k, v in pairs(envGlobal) do
+      savedGlobals[k] = rawget(_G, k)
+      rawset(_G, k, v)
+    end
+    local okNoArg, errNoArg = pcall(function()
+      local startedNoArg = SeHost.start()
+      assert.is_true(startedNoArg.runtime.botManager.enabled)
+      startedNoArg.stop()
+    end)
+    for k, _ in pairs(envGlobal) do
+      rawset(_G, k, savedGlobals[k])
+    end
+    assert.is_true(okNoArg, tostring(errNoArg))
+
     local envDisabled, _ = SeHostTestEnv.create()
     local startedDisabled = SeHost.start(envDisabled, { aiEnabled = false })
     assert.is_false(startedDisabled.runtime.botManager.enabled)

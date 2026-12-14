@@ -521,7 +521,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal(0.0, hero.invulnerableEnd)
   end)
 
-  it("SeHost 全链路驱动阵亡、复活倒计时下发、8s 后自动复活与角色显隐/属性恢复", function()
+  it("SeHost 全链路驱动阵亡、复活倒计时下发、8s 后免费复活与角色显隐/属性恢复", function()
     local _, driver = SeHostTestEnv.create()
     local started = driver.start_host()
     local _, charK = driver.add_player("uK", "uK")

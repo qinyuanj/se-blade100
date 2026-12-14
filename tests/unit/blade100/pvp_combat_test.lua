@@ -1278,6 +1278,27 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     end
 
     do
+      local arenaMid = Arena.new()
+      local pA = make_p("pA", 20, maxROut)
+      local pB = make_p("pB", 20, maxROut)
+      local dThetaMid = math.rad(330) * Config.FIXED_DT
+      local sA = {
+        userId = "pA", player = pA, x = 0.0, y = 4.0, z = 0.0,
+        thetaPrev = -dThetaMid * 0.92, dTheta = dThetaMid,
+        rIn = Config.BODY_RADIUS, rOut = maxROut, contactOffset = 0.0,
+      }
+      local sB = {
+        userId = "pB", player = pB, x = 18.0, y = 4.0, z = 0.0,
+        thetaPrev = math.pi - dThetaMid * 0.92, dTheta = dThetaMid,
+        rIn = Config.BODY_RADIUS, rOut = maxROut, contactOffset = 0.0,
+      }
+      local fxMid = {}
+      arenaMid:step_pvp({ sA, sB }, nil, 1, 10.0, fxMid)
+      assert.are.equal("blade_clash", fxMid[1].type)
+      assert.is_true(fxMid[1].subStep > Config.CLASH_SUBSTEPS_MIN and fxMid[1].subStep < Config.CLASH_SUBSTEPS_MAX)
+    end
+
+    do
       local arenaHigh = Arena.new()
       local pA = make_p("pA", 20, maxROut)
       local pB = make_p("pB", 20, maxROut)

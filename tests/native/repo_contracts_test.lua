@@ -417,6 +417,28 @@ describe("repo mechanical contracts", function()
       assert.is_nil(code:find("SetPosition"), path .. " must use PivotTo for RenderUnit, not SetPosition")
     end
 
+    local adapterRaw = read_text("client/world_fx/se_world_adapter.lua")
+    local adapterStripped = strip_comments_only(adapterRaw)
+    local adapterCode = strip_comments_and_strings(adapterRaw)
+    assert.is_not_nil(
+      adapterStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
+      "se_world_adapter.lua must own RenderUnit creation for contract guard"
+    )
+    assert.is_not_nil(
+      adapterCode:find(":PivotTo%s*%("),
+      "se_world_adapter.lua must position RenderUnit via PivotTo"
+    )
+    local localPlayerHits = 0
+    for _ in adapterCode:gmatch("%.LocalPlayer") do
+      localPlayerHits = localPlayerHits + 1
+    end
+    assert.are.equal(2, localPlayerHits, "se_world_adapter.lua 仅允许 read_local_player_prop 与 resolve_local_player 读取 .LocalPlayer")
+    assert.is_nil(
+      adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', 1, false)
+        and adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', (adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']') or 0) + 1),
+      "se_world_adapter.lua 不得在初始化缓存之外再调用 safe_get(Players, 'LocalPlayer')"
+    )
+
     for itemId, meta in pairs(UiStyle.HELD_ITEM_META) do
       assert.is_not_nil(meta.icon:match("^official://image/%d+$"), "UiStyle.HELD_ITEM_META." .. itemId)
     end

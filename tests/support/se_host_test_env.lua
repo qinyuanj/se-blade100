@@ -6,6 +6,28 @@ local function make_vec3(x, y, z)
   return { x = x or 0, y = y or 0, z = z or 0 }
 end
 
+local function make_controller()
+  return {
+    ClimbEnabled = true,
+    ClimbSpeed = 3.0,
+    LiftedEnabled = true,
+    InertiaEnabled = true,
+    MaxHealth = 0,
+    Health = 0,
+    WalkSpeed = 0,
+    stateEnabled = {},
+    stateWriteCounts = {},
+    flingCount = 0,
+    SetStateEnabled = function(ctrl, st, enabled)
+      ctrl.stateEnabled[st] = enabled
+      ctrl.stateWriteCounts[st] = (ctrl.stateWriteCounts[st] or 0) + 1
+    end,
+    Fling = function(ctrl)
+      ctrl.flingCount = ctrl.flingCount + 1
+    end,
+  }
+end
+
 function SeHostTestEnv.make_signal()
   local listeners = {}
   local sig = {}
@@ -54,25 +76,7 @@ function SeHostTestEnv.make_char(opts)
     destroyed = false,
     fresnelIntensity = 0,
     fresnelHistory = {},
-    Controller = {
-      ClimbEnabled = true,
-      ClimbSpeed = 3.0,
-      LiftedEnabled = true,
-      InertiaEnabled = true,
-      MaxHealth = 0,
-      Health = 0,
-      WalkSpeed = 0,
-      stateEnabled = {},
-      stateWriteCounts = {},
-      flingCount = 0,
-      SetStateEnabled = function(ctrl, st, enabled)
-        ctrl.stateEnabled[st] = enabled
-        ctrl.stateWriteCounts[st] = (ctrl.stateWriteCounts[st] or 0) + 1
-      end,
-      Fling = function(ctrl)
-        ctrl.flingCount = ctrl.flingCount + 1
-      end,
-    },
+    Controller = make_controller(),
     GetPosition = function(self)
       return self.pos
     end,
@@ -147,22 +151,7 @@ function SeHostTestEnv.create(opts)
       if unitType == "Folder" then
         self.children[#self.children + 1] = u
       elseif unitType == "EggyUnit" then
-        u.Controller = {
-          ClimbEnabled = true,
-          ClimbSpeed = 3.0,
-          LiftedEnabled = true,
-          InertiaEnabled = true,
-          stateEnabled = {},
-          stateWriteCounts = {},
-          flingCount = 0,
-          SetStateEnabled = function(ctrl, st, enabled)
-            ctrl.stateEnabled[st] = enabled
-            ctrl.stateWriteCounts[st] = (ctrl.stateWriteCounts[st] or 0) + 1
-          end,
-          Fling = function(ctrl)
-            ctrl.flingCount = ctrl.flingCount + 1
-          end,
-        }
+        u.Controller = make_controller()
       end
       createdUnits[#createdUnits + 1] = u
       return u
@@ -223,7 +212,7 @@ function SeHostTestEnv.create(opts)
   local permDataStore = nil
   local dataStoreNames = {}
 
-  if opts.enableDataStore or opts.permTable ~= nil or opts.enableOrderedDataStore then
+  if opts.permTable ~= nil or opts.enableOrderedDataStore then
     permDataStore = {
       GetAsync = function(_, key)
         return permTable[key]
@@ -371,13 +360,9 @@ function SeHostTestEnv.create(opts)
     storeSets = storeSets,
     orderedStores = orderedStores,
     dataStoreNames = dataStoreNames,
-    make_char = SeHostTestEnv.make_char,
     make_player = make_player,
     now = function()
       return serverTime
-    end,
-    advance = function(dt)
-      serverTime = serverTime + dt
     end,
     tick = function(dt)
       local step = dt or (1 / 30)
@@ -387,27 +372,14 @@ function SeHostTestEnv.create(opts)
     set_online = function(player)
       playerById[player.UserId] = player
     end,
-    get_player = function(uid)
-      return playerById[uid]
-    end,
     add_player = function(userId, name, addOpts)
       addOpts = addOpts or {}
-      local char = addOpts.char or SeHostTestEnv.make_char(addOpts.charOpts)
-      local player = {
-        UserId = userId,
-        Character = addOpts.immediateChar and char or nil,
-        CharacterAdded = SeHostTestEnv.make_signal(),
-        LoseClient = SeHostTestEnv.make_signal(),
-        GetName = function()
-          return name or tostring(userId)
-        end,
-      }
+      local char = addOpts.char or SeHostTestEnv.make_char()
+      local player = make_player(userId, name, false)
       playerById[userId] = player
       playerAdded:Fire(player)
-      if addOpts.fireCharacterAdded ~= false then
-        player.Character = char
-        player.CharacterAdded:Fire(char)
-      end
+      player.Character = char
+      player.CharacterAdded:Fire(char)
       return player, char
     end,
     remove_player = function(player)
