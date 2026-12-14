@@ -112,7 +112,7 @@ local function make_minimal_adapter_env(cframeLib)
 end
 
 describe("loot drop pose & matrix composition", function()
-  it("loot_drop_visual_spec 零分配透传不可变姿态配置引用", function()
+  it("loot_drop_visual_spec 零分配透传姿态配置引用", function()
     local spec = Protocol.loot_drop_visual_spec("upgrade", "max_health")
     local cfg = Config.LOOT_DROP_VISUALS.max_health
     assert.are.equal(cfg.rotationOffset, spec.rotationOffset)
@@ -218,7 +218,82 @@ describe("loot drop pose & matrix composition", function()
     end
   end)
 
-  it("缺少 B_DropRewardId 时负缓存生效，避免每帧重复跨边界调用 GetAttribute", function()
+  it("B_DropRewardId 迟到同步时通过属性变更信号确定性解析并精确还原初始锚点，且不产生每帧轮询", function()
+    local lib = make_matrix_cframe_lib(true, 1.0)
+    local fx = make_minimal_adapter_env(lib)
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local mhSpec = Protocol.loot_drop_visual_spec("upgrade", "max_health")
+    local px, py, pz = mhSpec.pivotOffset.x, mhSpec.pivotOffset.y, mhSpec.pivotOffset.z
+    local phase = VisualAssets.loot_drop_hover_phase("late_1")
+    local initCf = lib.New(8.0, mhSpec.offsetY, -4.0)
+      * lib.FromEulerAnglesXYZ(mhSpec.rotationOffset.x, mhSpec.rotationOffset.y, mhSpec.rotationOffset.z)
+      * lib.New(-px, -py, -pz)
+    local curCf = initCf
+    local currentRewardId = nil
+    local attrCalls = 0
+    local disconnected = false
+    local attrSignalCb = nil
+    local lastPivot = nil
+    local drop = {
+      Name = "LootDrop_late_1",
+      Parent = true,
+      Position = { x = initCf.x, y = initCf.y, z = initCf.z },
+      GetPivot = function() return curCf end,
+      GetAttribute = function(_, k)
+        if k == Config.ATTRS.DROP_REWARD_ID then
+          attrCalls = attrCalls + 1
+          return currentRewardId
+        end
+        return nil
+      end,
+      GetAttributeChangedSignal = function(_, k)
+        if k ~= Config.ATTRS.DROP_REWARD_ID then
+          return nil
+        end
+        return {
+          Connect = function(_, cb)
+            attrSignalCb = cb
+            return {
+              Disconnect = function()
+                disconnected = true
+                attrSignalCb = nil
+              end,
+            }
+          end,
+        }
+      end,
+      PivotTo = function(_, cf)
+        curCf = cf
+        lastPivot = cf
+      end,
+    }
+    adapter.visuals.step_loot_drop_hover(0.0, 0.0, 0.0)
+    fx.worldChildAdded:Fire(drop)
+    assert.is_function(attrSignalCb)
+    -- 前 10 帧属性尚未同步：不重复轮询 GetAttribute，即便每帧已覆盖 curCf
+    for i = 1, 10 do
+      adapter.visuals.step_loot_drop_hover(i * 0.1, 0.0, 0.0)
+    end
+    assert.are.equal(1, attrCalls)
+    assert.is_false(disconnected)
+
+    -- 第 11 帧后属性迟到同步：信号触发解析并立即断连，且使用入队快照精确还原服务端锚点
+    currentRewardId = "max_health"
+    attrSignalCb("max_health")
+    assert.is_true(disconnected)
+    local tLate = 2.5
+    adapter.visuals.step_loot_drop_hover(tLate, 0.0, 0.0)
+    local expectedY = VisualAssets.loot_drop_hover_pose(mhSpec.offsetY, tLate, phase)
+    local wx = lastPivot.x + lastPivot.r00 * px + lastPivot.r01 * py + lastPivot.r02 * pz
+    local wy = lastPivot.y + lastPivot.r10 * px + lastPivot.r11 * py + lastPivot.r12 * pz
+    local wz = lastPivot.z + lastPivot.r20 * px + lastPivot.r21 * py + lastPivot.r22 * pz
+    assert.is_true(math.abs(wx - 8.0) < 1e-5)
+    assert.is_true(math.abs(wy - expectedY) < 1e-5)
+    assert.is_true(math.abs(wz - (-4.0)) < 1e-5)
+    adapter.destroy()
+  end)
+
+  it("无 GetAttributeChangedSignal 的回退环境在缺少 B_DropRewardId 时精确探测有界次数后负缓存", function()
     local lib = make_matrix_cframe_lib(true, 1.0)
     local fx = make_minimal_adapter_env(lib)
     local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
@@ -239,7 +314,7 @@ describe("loot drop pose & matrix composition", function()
       adapter.visuals.step_loot_drop_hover(i * 0.1, 0.0, 0.0)
     end
     adapter.destroy()
-    -- 1 次来自 track_drop_unit，最多 2 次来自 step 重试，之后永久负缓存
-    assert.is_true(attrCalls <= 3, "expected bounded GetAttribute probes, got " .. tostring(attrCalls))
+    -- 1 次来自 track_drop_unit，2 次来自 step 重试，之后永久负缓存
+    assert.are.equal(3, attrCalls)
   end)
 end)

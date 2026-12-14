@@ -804,7 +804,8 @@ function SeHost.create(rawEnv)
     local visual = Protocol.loot_drop_visual_spec(drop.rewardKind, drop.rewardId)
     local renderY = (drop.y or 0.0) + (visual.offsetY or 0.0)
     local unit = trackedWorldDrops[id]
-    local hasPoseOffset = (visual.rotationOffset ~= nil) or (visual.pivotOffset ~= nil)
+    local hasPoseOffset = Protocol.is_nonzero_vec3(visual.rotationOffset)
+      or Protocol.is_nonzero_vec3(visual.pivotOffset)
     if not unit then
       local props = {
         Name = "LootDrop_" .. tostring(id),

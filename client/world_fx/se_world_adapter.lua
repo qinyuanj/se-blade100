@@ -954,6 +954,13 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return string.match(name, "^LootDrop_(.+)$")
   end
 
+  local function disconnect_drop_attr_conn(rec)
+    if rec and rec.rewardAttrConn ~= nil then
+      disconnect_handle(rec.rewardAttrConn)
+      rec.rewardAttrConn = nil
+    end
+  end
+
   -- 世界掉落由服务端创建在贴地落点；客户端以名字为键记录服务端落点，
   -- 之后只在本地做悬浮起伏与自转（SE 客户端每次取到的单位代理不稳定，不能以单位对象为键）
   local function track_drop_unit(unit)
@@ -964,17 +971,48 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     local pos = safe_get(unit, "Position")
     if pos ~= nil and trackedDropByKey[dropKey] == nil then
       local rewardId = safe_get_attr(unit, ATTR_DROP_REWARD_ID)
-      trackedDropByKey[dropKey] = {
+      local initPivotCf = nil
+      if unit.GetPivot then
+        local okPiv, curCf = pcall(unit.GetPivot, unit)
+        if okPiv and curCf then
+          initPivotCf = curCf
+        end
+      end
+      local rec = {
         unit = unit,
         x = pos.x,
         y = pos.y,
         z = pos.z,
         phase = VisualAssets.loot_drop_hover_phase(dropKey),
         rewardId = rewardId,
+        initPivotCf = initPivotCf,
         poseResolved = false,
         poseProbeCount = 0,
+        rewardAttrConn = nil,
         restPose = nil,
       }
+      -- 若服务端属性尚未同步到位，优先订阅一次性变更信号，避免每帧轮询或有限帧数后永久错位
+      if (rewardId == nil or rewardId == "") and type(unit.GetAttributeChangedSignal) == "function" then
+        local okSig, sig = pcall(unit.GetAttributeChangedSignal, unit, ATTR_DROP_REWARD_ID)
+        if okSig and sig and sig.Connect then
+          local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+            local resolved = newVal
+            if resolved == nil or resolved == "" then
+              resolved = safe_get_attr(unit, ATTR_DROP_REWARD_ID)
+            end
+            if resolved ~= nil and resolved ~= "" then
+              rec.rewardId = resolved
+              rec.poseResolved = false
+              disconnect_drop_attr_conn(rec)
+            end
+          end)
+          if okConn and conn ~= nil then
+            rec.rewardAttrConn = conn
+            rec.poseResolved = true
+          end
+        end
+      end
+      trackedDropByKey[dropKey] = rec
     end
     return true
   end
@@ -984,6 +1022,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     if dropKey == nil then
       return false
     end
+    disconnect_drop_attr_conn(trackedDropByKey[dropKey])
     trackedDropByKey[dropKey] = nil
     return true
   end
@@ -1163,6 +1202,9 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     trackedDummyId = {}
     dummyById = {}
     trackedIceById = {}
+    for _, rec in pairs(trackedDropByKey) do
+      disconnect_drop_attr_conn(rec)
+    end
     trackedDropByKey = {}
     bladeStateCache = {}
     heldStateCache = {}
@@ -2084,23 +2126,29 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       end
     end
     rec.poseResolved = true
+    disconnect_drop_attr_conn(rec)
     local pose = resolve_drop_rest_pose(rewardId)
     rec.restPose = pose
     -- 若服务端已在创建时施加初始姿态与枢轴归心，则 unit.Position 为 (dropPos - R_cur * pivotOffset)，
-    -- 此处按当前枢轴矩阵精确还原逻辑锚点，避免客户端二次偏移
-    if pose and pose.hasPiv and rec.unit and rec.unit.GetPivot then
-      local okPiv, curCf = pcall(rec.unit.GetPivot, rec.unit)
-      if okPiv and curCf then
-        local cx, cy, cz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = extract_cframe_components(curCf)
-        if cx ~= nil then
-          local isIdentity = math.abs(r00 - 1.0) <= 1e-3 and math.abs(r11 - 1.0) <= 1e-3 and math.abs(r22 - 1.0) <= 1e-3
-            and math.abs(r01) <= 1e-3 and math.abs(r02) <= 1e-3 and math.abs(r10) <= 1e-3
-            and math.abs(r12) <= 1e-3 and math.abs(r20) <= 1e-3 and math.abs(r21) <= 1e-3
-          if not isIdentity or not pose.hasRot then
-            rec.x = cx + (r00 * pose.px + r01 * pose.py + r02 * pose.pz)
-            rec.y = cy + (r10 * pose.px + r11 * pose.py + r12 * pose.pz)
-            rec.z = cz + (r20 * pose.px + r21 * pose.py + r22 * pose.pz)
-          end
+    -- 此处优先使用入队瞬间捕获的 initPivotCf 精确还原逻辑锚点，避免迟到属性被客户端悬停 PivotTo 覆盖
+    local curCf = rec.initPivotCf
+    rec.initPivotCf = nil
+    if curCf == nil and pose and pose.hasPiv and rec.unit and rec.unit.GetPivot then
+      local okPiv, fetched = pcall(rec.unit.GetPivot, rec.unit)
+      if okPiv and fetched then
+        curCf = fetched
+      end
+    end
+    if pose and pose.hasPiv and curCf then
+      local cx, cy, cz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = extract_cframe_components(curCf)
+      if cx ~= nil then
+        local isIdentity = math.abs(r00 - 1.0) <= 1e-3 and math.abs(r11 - 1.0) <= 1e-3 and math.abs(r22 - 1.0) <= 1e-3
+          and math.abs(r01) <= 1e-3 and math.abs(r02) <= 1e-3 and math.abs(r10) <= 1e-3
+          and math.abs(r12) <= 1e-3 and math.abs(r20) <= 1e-3 and math.abs(r21) <= 1e-3
+        if not isIdentity or not pose.hasRot then
+          rec.x = cx + (r00 * pose.px + r01 * pose.py + r02 * pose.pz)
+          rec.y = cy + (r10 * pose.px + r11 * pose.py + r12 * pose.pz)
+          rec.z = cz + (r20 * pose.px + r21 * pose.py + r22 * pose.pz)
         end
       end
     end
@@ -2166,6 +2214,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         local y, yaw = hoverPose(rec.y, t, rec.phase)
         local ok = pcall(pivot_unit, rec.unit, build_yaw_cframe(rec.x, y, rec.z, yaw, rec.restPose))
         if not ok then
+          disconnect_drop_attr_conn(rec)
           trackedDropByKey[dropKey] = nil
         end
       end
