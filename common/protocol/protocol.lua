@@ -460,8 +460,6 @@ function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
 
   local c = cfg.color or Config.LOOT_DROP_VISUAL.color
   local ac = cfg.accentColor or Config.LOOT_DROP_VISUAL.accentColor
-  local rotOff = cfg.rotationOffset
-  local pivOff = cfg.pivotOffset
   return {
     rewardKind = rewardKind or "upgrade",
     rewardId = rewardId or "blade_level",
@@ -470,8 +468,8 @@ function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
     skinId = cfg.skinId,
     offsetY = (cfg.offsetY or 0.0) + bounceOffsetY,
     bounceOffsetY = bounceOffsetY,
-    rotationOffset = rotOff and { x = rotOff.x or 0.0, y = rotOff.y or 0.0, z = rotOff.z or 0.0 } or nil,
-    pivotOffset = pivOff and { x = pivOff.x or 0.0, y = pivOff.y or 0.0, z = pivOff.z or 0.0 } or nil,
+    rotationOffset = cfg.rotationOffset,
+    pivotOffset = cfg.pivotOffset,
     renderX = renderX,
     renderZ = renderZ,
     scale = (cfg.scale or 0.78) * scaleMul * (Config.LOOT_DROP_WORLD_SCALE_MUL or 1.0),
@@ -486,6 +484,10 @@ function Protocol.loot_drop_visual_spec(rewardKind, rewardId, now, drop)
   }
 end
 
+function Protocol.is_nonzero_vec3(v)
+  return v ~= nil and ((v.x or 0.0) ~= 0.0 or (v.y or 0.0) ~= 0.0 or (v.z or 0.0) ~= 0.0)
+end
+
 -- 合成 Translate(x,y,z) * RotY(yaw) * RotRest * Translate(-px,-py,-pz) 的 12 分量矩阵（零表分配）
 function Protocol.compose_yaw_rest_components(
   x, y, z, yaw, yawSign,
@@ -493,16 +495,16 @@ function Protocol.compose_yaw_rest_components(
   px, py, pz
 )
   local c = cos(yaw)
-  local ss = (yawSign or 1.0) * sin(yaw)
-  local m00 = c * a00 + ss * a20
-  local m01 = c * a01 + ss * a21
-  local m02 = c * a02 + ss * a22
+  local signedSin = (yawSign or 1.0) * sin(yaw)
+  local m00 = c * a00 + signedSin * a20
+  local m01 = c * a01 + signedSin * a21
+  local m02 = c * a02 + signedSin * a22
   local m10 = a10
   local m11 = a11
   local m12 = a12
-  local m20 = -ss * a00 + c * a20
-  local m21 = -ss * a01 + c * a21
-  local m22 = -ss * a02 + c * a22
+  local m20 = -signedSin * a00 + c * a20
+  local m21 = -signedSin * a01 + c * a21
+  local m22 = -signedSin * a02 + c * a22
 
   local tx, ty, tz = x, y, z
   if px ~= nil or py ~= nil or pz ~= nil then

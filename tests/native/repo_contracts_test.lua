@@ -1,7 +1,9 @@
 local lfs = require("lfs")
 local json = require("dkjson")
 local Config = require("common.kernel.api").Config
+local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
+local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 local UiStyle = require("client.ui_kit.api").UiStyle
 
 local function read_text(path)
@@ -336,9 +338,7 @@ describe("repo mechanical contracts", function()
       assert_mesh_skin(spec.meshId, spec.skinId, "IceBlock." .. kind)
     end
     assert_mesh_skin(Config.LOOT_DROP_VISUAL.meshId, Config.LOOT_DROP_VISUAL.skinId, "LootDrop.fallback")
-    local function is_finite_num(v)
-      return type(v) == "number" and v == v and v > -math.huge and v < math.huge
-    end
+    local is_finite_num = EuiPrimitives.is_finite_number
     for rewardId, spec in pairs(Config.LOOT_DROP_VISUALS) do
       assert_mesh_skin(spec.meshId, spec.skinId, "LootDrop." .. rewardId)
       if spec.offsetY ~= nil then
@@ -356,9 +356,7 @@ describe("repo mechanical contracts", function()
       end
     end
     local mhCfg = Config.LOOT_DROP_VISUALS.max_health
-    assert.is_table(mhCfg.rotationOffset, "max_health must define rotationOffset to stand upright")
-    assert.is_true(math.abs(mhCfg.rotationOffset.x) + math.abs(mhCfg.rotationOffset.y) + math.abs(mhCfg.rotationOffset.z) > 0.1,
-      "max_health rotationOffset must be non-zero")
+    assert.is_true(Protocol.is_nonzero_vec3(mhCfg.rotationOffset), "max_health must define non-zero rotationOffset to stand upright")
     assert.is_true(type(mhCfg.offsetY) == "number" and mhCfg.offsetY > 0.0, "max_health must define positive offsetY")
     assert.is_true(type(Config.LOOT_DROP_VISUALS.Snowball.offsetY) == "number" and Config.LOOT_DROP_VISUALS.Snowball.offsetY > 0.0,
       "Snowball must define positive offsetY to avoid ground penetration")

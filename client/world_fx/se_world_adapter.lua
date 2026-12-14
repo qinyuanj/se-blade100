@@ -452,10 +452,10 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local visuals = {}
   local fx = {}
   local adapter = {
-    _tree = clientHostTree,
     world = world,
     visuals = visuals,
     fx = fx,
+    _tree = clientHostTree,
   }
 
   local function resolve_local_player()
@@ -972,6 +972,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         phase = VisualAssets.loot_drop_hover_phase(dropKey),
         rewardId = rewardId,
         poseResolved = false,
+        poseProbeCount = 0,
         restPose = nil,
       }
     end
@@ -2019,8 +2020,8 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     local cfg = Config.LOOT_DROP_VISUALS and Config.LOOT_DROP_VISUALS[rewardId] or nil
     local rot = cfg and cfg.rotationOffset or nil
     local piv = cfg and cfg.pivotOffset or nil
-    local hasRot = rot ~= nil and ((rot.x or 0.0) ~= 0.0 or (rot.y or 0.0) ~= 0.0 or (rot.z or 0.0) ~= 0.0)
-    local hasPiv = piv ~= nil and ((piv.x or 0.0) ~= 0.0 or (piv.y or 0.0) ~= 0.0 or (piv.z or 0.0) ~= 0.0)
+    local hasRot = Protocol.is_nonzero_vec3(rot)
+    local hasPiv = Protocol.is_nonzero_vec3(piv)
     if not hasRot and not hasPiv then
       dropRestPoseCache[rewardId] = false
       return nil
@@ -2032,15 +2033,15 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     local py = hasPiv and (piv.y or 0.0) or 0.0
     local pz = hasPiv and (piv.z or 0.0) or 0.0
     local restCf = (hasRot and fromEulerXYZ) and fromEulerXYZ(rx, ry, rz) or nil
-    local negPivotCf = (hasPiv and cframeNew) and (useFastHeldCFrame and cframeNew(-px, -py, -pz) or cframeNew(vec3New(-px, -py, -pz))) or nil
+    local pivotShiftCf = (hasPiv and cframeNew) and (useFastHeldCFrame and cframeNew(-px, -py, -pz) or cframeNew(vec3New(-px, -py, -pz))) or nil
     local a00, a01, a02, a10, a11, a12, a20, a21, a22 = 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0
-    local hasFastMat = true
+    local hasRestMatrix = true
     if restCf ~= nil then
       local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = extract_cframe_components(restCf)
       if r00 ~= nil then
         a00, a01, a02, a10, a11, a12, a20, a21, a22 = r00, r01, r02, r10, r11, r12, r20, r21, r22
       else
-        hasFastMat = false
+        hasRestMatrix = false
       end
     end
     local pose = {
@@ -2050,8 +2051,8 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       py = py,
       pz = pz,
       restCf = restCf,
-      negPivotCf = negPivotCf,
-      hasFastMat = hasFastMat,
+      pivotShiftCf = pivotShiftCf,
+      hasRestMatrix = hasRestMatrix,
       a00 = a00, a01 = a01, a02 = a02,
       a10 = a10, a11 = a11, a12 = a12,
       a20 = a20, a21 = a21, a22 = a22,
@@ -2060,17 +2061,27 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return pose
   end
 
+  local MAX_DROP_REWARD_PROBES = 2
+
   local function reconcile_drop_anchor_if_needed(rec)
     if rec.poseResolved then
       return
     end
     local rewardId = rec.rewardId
     if rewardId == nil or rewardId == "" then
+      if not rec.unit or not rec.unit.GetAttribute then
+        rec.poseResolved = true
+        return
+      end
+      rec.poseProbeCount = (rec.poseProbeCount or 0) + 1
       rewardId = safe_get_attr(rec.unit, ATTR_DROP_REWARD_ID)
       rec.rewardId = rewardId
-    end
-    if rewardId == nil or rewardId == "" then
-      return
+      if rewardId == nil or rewardId == "" then
+        if rec.poseProbeCount >= MAX_DROP_REWARD_PROBES then
+          rec.poseResolved = true
+        end
+        return
+      end
     end
     rec.poseResolved = true
     local pose = resolve_drop_rest_pose(rewardId)
@@ -2108,7 +2119,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       return base
     end
 
-    if fastRestSupported and fastYawSign ~= nil and restPose.hasFastMat and composeYawRest then
+    if fastRestSupported and fastYawSign ~= nil and restPose.hasRestMatrix and composeYawRest then
       local tx, ty, tz, m00, m01, m02, m10, m11, m12, m20, m21, m22 = composeYawRest(
         x, y, z, yaw, fastYawSign,
         restPose.a00, restPose.a01, restPose.a02,
@@ -2126,8 +2137,8 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     if restPose.restCf ~= nil then
       cf = cf * restPose.restCf
     end
-    if restPose.negPivotCf ~= nil then
-      cf = cf * restPose.negPivotCf
+    if restPose.pivotShiftCf ~= nil then
+      cf = cf * restPose.pivotShiftCf
     end
     return cf
   end

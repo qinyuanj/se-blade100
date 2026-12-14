@@ -786,11 +786,11 @@ function SeHost.create(rawEnv)
     end
     local cf = e.CFrame.New(x, y, z)
     local rot = visual and visual.rotationOffset or nil
-    if rot and e.CFrame.FromEulerAnglesXYZ and ((rot.x or 0.0) ~= 0.0 or (rot.y or 0.0) ~= 0.0 or (rot.z or 0.0) ~= 0.0) then
+    if Protocol.is_nonzero_vec3(rot) and e.CFrame.FromEulerAnglesXYZ then
       cf = cf * e.CFrame.FromEulerAnglesXYZ(rot.x or 0.0, rot.y or 0.0, rot.z or 0.0)
     end
     local piv = visual and visual.pivotOffset or nil
-    if piv and ((piv.x or 0.0) ~= 0.0 or (piv.y or 0.0) ~= 0.0 or (piv.z or 0.0) ~= 0.0) then
+    if Protocol.is_nonzero_vec3(piv) then
       cf = cf * e.CFrame.New(-(piv.x or 0.0), -(piv.y or 0.0), -(piv.z or 0.0))
     end
     return cf
