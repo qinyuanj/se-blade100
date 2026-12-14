@@ -806,7 +806,9 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
     local fcState = rt.botManager.bots[farClimber.userId].aiState
     local maxAbsXDuringFarApproach = 0.0
-    step_sim_ticks(host, rt, 220, function()
+    local reachedL1 = false
+    for _ = 1, 220 do
+      step_sim_ticks(host, rt, 1)
       local fx, fy, fz = host.get_player_position(farClimber.userId)
       local distToOuter = -29.0 - fz
       if distToOuter > 3.5 and fy < 0.1 then
@@ -816,9 +818,112 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
         end
       end
       assert.are.equal(0.0, fcState.climbBlacklistUntil[1] or 0.0, "far flat-ground travel must never trigger climb meltdown blacklist")
-    end)
+      if math.abs(fy - SpatialTopology.L1_Y) <= 2e-2 and fz >= -25.0 and not host:get_character(farClimber.userId).controller.climbEnabled then
+        reachedL1 = true
+        break
+      end
+    end
     local _, endY = host.get_player_position(farClimber.userId)
     assert.is_true(maxAbsXDuringFarApproach >= 1.2, "expected AiSteering to steer around ice obstacle during far approach")
+    assert.is_true(reachedL1, "expected farClimber to complete L1 topOut")
     assert.is_near(SpatialTopology.L1_Y, endY, 2e-2)
+  end)
+
+  it("FakeHost 复现服务端虚拟单位不跳零抬升约束，且 AI 两段攀爬分别触发原生起跳并刷新移动指令", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 11095 })
+    local rt = Runtime.new(host, { aiEnabled = true })
+    rt:set_ai_target_population(0)
+
+    -- 1. 真人玩家仅开启 ClimbEnabled + 贴墙 Move（不跳）可直接爬上段 1
+    rt:on_player_join("human_climber", "Human")
+    host:set_player_position("human_climber", 0.0, 0.0, -29.3)
+    host.move_player("human_climber", 0.0, 1.0)
+    for _ = 1, 25 do
+      host:advance(Config.FIXED_DT)
+      host.step_physics(Config.FIXED_DT, rt)
+    end
+    local _, humanY = host.get_player_position("human_climber")
+    assert.is_true(humanY >= 1.75, "human player should climb seg1 via wall push alone, got y=" .. tostring(humanY))
+
+    -- 2. 服务端虚拟单位仅开启 ClimbEnabled + 贴墙 Move（不跳）在段 1 与段 2 均零抬升（复现真机 Sim-to-Real 缺陷）
+    host.create_bot_unit("__bot_nojump_probe", "Probe", 0.0, 0.0, -29.3)
+    host.configure_character("__bot_nojump_probe")
+    assert.is_true(host.set_climb_enabled("__bot_nojump_probe", true))
+    host.move_player("__bot_nojump_probe", 0.0, 1.0)
+    for _ = 1, 30 do
+      host:advance(Config.FIXED_DT)
+      host.step_physics(Config.FIXED_DT, rt)
+    end
+    local _, probeSeg1Y = host.get_player_position("__bot_nojump_probe")
+    assert.is_near(0.0, probeSeg1Y, 1e-2, "virtual bot must NOT gain height on seg1 without Jump()")
+
+    host:set_player_position("__bot_nojump_probe", 0.0, 1.8, -26.3)
+    host.move_player("__bot_nojump_probe", 0.0, 1.0)
+    for _ = 1, 30 do
+      host:advance(Config.FIXED_DT)
+      host.step_physics(Config.FIXED_DT, rt)
+    end
+    local _, probeSeg2Y = host.get_player_position("__bot_nojump_probe")
+    assert.is_near(1.8, probeSeg2Y, 1e-2, "virtual bot must NOT gain height on seg2 without Jump()")
+
+    -- 3. 修复后的 AI 蛋仔在段 1 与段 2 均主动发出原生 Jump()，并周期性刷新 move_player 顺利登顶
+    host:set_player_position("human_climber", 28.0, 0.0, -35.0)
+    rt:get_player("human_climber").protectedEnd = 999.0
+    spawn_high_value_drop(rt, host, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
+
+    local bot = rt:spawn_bot({
+      tier = "elite",
+      archetype = "scavenger",
+      x = 0.0,
+      y = 0.0,
+      z = -33.0,
+    })
+    bot.protectedEnd = 0.0
+
+    local seg1Jumps = 0
+    local seg2Jumps = 0
+    local lastJumpCount = #host:get_jump_calls()
+    local climbMoveRefreshes = 0
+    local lastMoveCount = #host:get_move_calls()
+    local bChar = host:get_character(bot.userId)
+    local bState = rt.botManager.bots[bot.userId].aiState
+    local toppedOut = false
+
+    for _ = 1, 140 do
+      step_sim_ticks(host, rt, 1)
+      local _, by, bz = host.get_player_position(bot.userId)
+      local jumps = host:get_jump_calls()
+      for j = lastJumpCount + 1, #jumps do
+        if jumps[j].userId == bot.userId then
+          if by < 1.2 then
+            seg1Jumps = seg1Jumps + 1
+          elseif by >= 1.5 and by < 3.4 then
+            seg2Jumps = seg2Jumps + 1
+          end
+        end
+      end
+      lastJumpCount = #jumps
+
+      local moves = host:get_move_calls()
+      if bState.climbPhase ~= 0 then
+        for m = lastMoveCount + 1, #moves do
+          if moves[m].userId == bot.userId then
+            climbMoveRefreshes = climbMoveRefreshes + 1
+          end
+        end
+      end
+      lastMoveCount = #moves
+
+      if math.abs(by - SpatialTopology.L1_Y) <= 2e-2 and bz >= -25.0 and not bChar.controller.climbEnabled then
+        toppedOut = true
+        break
+      end
+    end
+
+    assert.is_true(toppedOut, "AI bot must complete two-segment climb under real virtual-unit jump constraint")
+    assert.is_true(seg1Jumps >= 1, "AI bot must trigger native Jump() on seg1, got " .. tostring(seg1Jumps))
+    assert.is_true(seg2Jumps >= 1, "AI bot must trigger native Jump() on seg2, got " .. tostring(seg2Jumps))
+    assert.is_true(climbMoveRefreshes >= 3, "BotManager must periodically refresh move_player during climb, got " .. tostring(climbMoveRefreshes))
+    assert.are.equal(0.0, bState.climbBlacklistUntil[1] or 0.0, "clean two-segment climb must incur zero meltdown")
   end)
 end)

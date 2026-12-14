@@ -409,7 +409,9 @@ local function sync_entry_climb_gate(ports, uid, entry, wantClimb)
     if ports.set_climb_enabled then
       ports.set_climb_enabled(uid, nextClimb)
     end
+    return true
   end
+  return false
 end
 
 function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
@@ -426,7 +428,7 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
   if not canMoveNow then
     stop_entry_movement(ports, uid, entry)
   else
-    sync_entry_climb_gate(ports, uid, entry, decision.climbEnabled == true)
+    local gateChanged = sync_entry_climb_gate(ports, uid, entry, decision.climbEnabled == true)
     local mx = decision.moveX or 0.0
     local mz = decision.moveZ or 0.0
     local lenSq = mx * mx + mz * mz
@@ -437,7 +439,19 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
       mx = mx * invLen
       mz = mz * invLen
       local dot = mx * (entry.lastDirX or 0.0) + mz * (entry.lastDirZ or 0.0)
-      if (not entry.lastMoving) or dot < AiConfig.MOVE_DIR_DOT_THRESHOLD then
+      local forceMoveRefresh = gateChanged or (decision.wantJump == true)
+      if not forceMoveRefresh and is_continuation_managed(entry.aiState, now) then
+        local ticksSince = (entry._climbMoveRefreshCount or 0) + 1
+        if ticksSince >= 4 then
+          entry._climbMoveRefreshCount = 0
+          forceMoveRefresh = true
+        else
+          entry._climbMoveRefreshCount = ticksSince
+        end
+      else
+        entry._climbMoveRefreshCount = 0
+      end
+      if (not entry.lastMoving) or forceMoveRefresh or dot < AiConfig.MOVE_DIR_DOT_THRESHOLD then
         entry.lastMoving = true
         entry.lastDirX = mx
         entry.lastDirZ = mz
