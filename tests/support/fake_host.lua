@@ -16,6 +16,7 @@ local function can_bot_lift_wall(isBotUnit, char, curY, segBaseY, clockNow)
   if not isBotUnit then
     return true
   end
+  -- 已由本段 Jump() 离地进入空中翻越接管（落上 stepY 后 curY==segBaseY，对段 2 自动失效，仍须重新起跳）
   if curY > segBaseY + 0.05 then
     return true
   end

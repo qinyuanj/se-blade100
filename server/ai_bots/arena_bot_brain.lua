@@ -533,8 +533,7 @@ local function step_climb_continuation(botSnap, aiState, now)
       local wantJump = (sy >= (portal.stepY - AiConfig.CLIMB_SEG2_ENTER_TOL))
         and try_climb_jump(aiState, distToWall2, sy, portal.topY, tNow)
 
-      -- 段 2 在距 Wall2 <= CLIMB_JUMP_TRIGGER_DIST 处起跳，空中起跳区内的高度增量计入有效进展
-      local effectiveGain = (inwardPastWall2 >= -AiConfig.CLIMB_JUMP_TRIGGER_DIST)
+      local effectiveGain = (inwardPastWall2 >= AiConfig.CLIMB_SEG2_GAIN_INWARD_MIN)
         and (sy - (aiState.climbSegBaseY or sy))
         or 0.0
       if (tNow - (aiState.climbSegEnterTime or tNow)) > AiConfig.CLIMB_SEG_TIMEOUT_SEC

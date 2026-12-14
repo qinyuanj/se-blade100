@@ -176,6 +176,7 @@ function BotManager:spawn_bot(opts)
     lastDirZ = 0.0,
     lastMoving = false,
     lastClimbEnabled = false,
+    climbMoveRefreshCount = 0,
     pendingRetire = false,
     liquidityMaxRespawns = liquidityMax,
   }

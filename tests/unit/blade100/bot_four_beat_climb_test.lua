@@ -880,6 +880,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     })
     bot.protectedEnd = 0.0
 
+    local portal = SpatialTopology.CLIMB_PORTALS[1]
     local seg1Jumps = 0
     local seg2Jumps = 0
     local lastJumpCount = #host:get_jump_calls()
@@ -893,9 +894,9 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       local jumps = host:get_jump_calls()
       for j = lastJumpCount + 1, #jumps do
         if jumps[j].userId == bot.userId then
-          if math.abs(by - 0.0) <= 0.35 then
+          if by >= (portal.baseY - 0.10) and by < (portal.stepY - 0.35) then
             seg1Jumps = seg1Jumps + 1
-          elseif math.abs(by - 1.8) <= 0.35 then
+          elseif by >= (portal.stepY - 0.35) and by < (portal.topY - 0.35) then
             seg2Jumps = seg2Jumps + 1
           end
         end
@@ -941,11 +942,11 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       lastMoveX = 0.0,
       lastMoveZ = 1.0,
     }
-    -- 距外墙 1.10m (> 0.95m)：不触发起跳
-    local dFar = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -30.10, bodyRadius = 0.6 }, st, nil, 10.0)
+    -- 距外墙 1.00m (> 0.95m)：不触发起跳（同时锁住上界变异 0.95 -> 1.05）
+    local dFar = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -30.00, bodyRadius = 0.6 }, st, nil, 10.0)
     assert.is_false(dFar.wantJump, "must not trigger climb jump beyond CLIMB_JUMP_TRIGGER_DIST")
 
-    -- 距外墙 0.90m (<= 0.95m)：立即触发起跳
+    -- 距外墙 0.90m (<= 0.95m)：立即触发起跳（锁住下界变异 0.95 -> 0.50）
     local dNear = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.90, bodyRadius = 0.6 }, st, nil, 10.10)
     assert.is_true(dNear.wantJump, "must trigger climb jump within CLIMB_JUMP_TRIGGER_DIST")
 
@@ -973,11 +974,15 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
     local movesBefore = #host:get_move_calls()
     local sameDirDecision = { moveX = 0.0, moveZ = 1.0, climbEnabled = true, wantJump = false, wantRoll = false }
-    local totalTicks = AiConfig.CLIMB_MOVE_REFRESH_TICKS * 3
-    for i = 1, totalTicks do
+    local refreshTicks = {}
+    for i = 1, 12 do
+      local prev = #host:get_move_calls()
       rt.botManager:_apply_decision(bot.userId, bot, { x = 0.0, y = 0.0, z = -30.0 }, entry, sameDirDecision, i * Config.FIXED_DT, nil)
+      if #host:get_move_calls() > prev then
+        refreshTicks[#refreshTicks + 1] = i
+      end
     end
-    local pureRefreshMoves = #host:get_move_calls() - movesBefore
-    assert.are.equal(3, pureRefreshMoves, "must refresh move_player exactly every CLIMB_MOVE_REFRESH_TICKS during same-dir climb continuation")
+    assert.are.same({ 4, 8, 12 }, refreshTicks, "must refresh move_player on ticks 4, 8, 12 during same-dir climb continuation")
+    assert.are.equal(3, #host:get_move_calls() - movesBefore)
   end)
 end)

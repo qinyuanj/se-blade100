@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: amended
 ---
 
 # 0003：AI 蛋仔按需动态门控攀爬与静态门户图跨层导航架构
