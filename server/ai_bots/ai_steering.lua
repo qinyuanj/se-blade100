@@ -9,6 +9,7 @@ local STATIC_OBSTACLES = SpatialTopology.OBSTACLES
 local STATIC_OBSTACLE_COUNT = #STATIC_OBSTACLES
 local INTENT = AiConfig.INTENT
 
+local floor = math.floor
 local sqrt = math.sqrt
 local abs = math.abs
 local sin = math.sin
@@ -19,10 +20,14 @@ local pi = math.pi
 local SLOT_COUNT = 12
 local DIR_X = {}
 local DIR_Z = {}
-for k = 1, SLOT_COUNT do
+for k = 1, 6 do
   local angle = (k - 1) * (pi / 6.0)
-  DIR_X[k] = cos(angle)
-  DIR_Z[k] = sin(angle)
+  local cx = cos(angle)
+  local cz = sin(angle)
+  DIR_X[k] = cx
+  DIR_Z[k] = cz
+  DIR_X[k + 6] = -cx
+  DIR_Z[k + 6] = -cz
 end
 
 local function clamp(v, lo, hi)
@@ -291,12 +296,49 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
 end
 
 local OBS_OUTER_LIMIT = 0.0
+local OBS_MIN_X = {}
+local OBS_MAX_X = {}
+local OBS_MIN_Z = {}
+local OBS_MAX_Z = {}
 for i = 1, STATIC_OBSTACLE_COUNT do
   local ob = STATIC_OBSTACLES[i]
+  OBS_MIN_X[i] = ob.minX
+  OBS_MAX_X[i] = ob.maxX
+  OBS_MIN_Z[i] = ob.minZ
+  OBS_MAX_Z[i] = ob.maxZ
   local ax = max(abs(ob.minX), abs(ob.maxX))
   local az = max(abs(ob.minZ), abs(ob.maxZ))
   if ax > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = ax end
   if az > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = az end
+end
+
+local OBS_GRID_N = 16
+local OBS_GRID_MAX_MARGIN = 10.0
+local OBS_GRID_HALF = OBS_OUTER_LIMIT + OBS_GRID_MAX_MARGIN
+local OBS_GRID_INV_CELL = OBS_GRID_N / (2.0 * OBS_GRID_HALF)
+local OBS_GRID_CELL_SIZE = (2.0 * OBS_GRID_HALF) / OBS_GRID_N
+local OBS_GRID_CELLS = {}
+do
+  for gx = 0, OBS_GRID_N - 1 do
+    local cMinX = -OBS_GRID_HALF + gx * OBS_GRID_CELL_SIZE
+    local cMaxX = cMinX + OBS_GRID_CELL_SIZE
+    for gz = 0, OBS_GRID_N - 1 do
+      local cMinZ = -OBS_GRID_HALF + gz * OBS_GRID_CELL_SIZE
+      local cMaxZ = cMinZ + OBS_GRID_CELL_SIZE
+      local list = nil
+      for i = 1, STATIC_OBSTACLE_COUNT do
+        if cMaxX >= (OBS_MIN_X[i] - OBS_GRID_MAX_MARGIN)
+          and cMinX <= (OBS_MAX_X[i] + OBS_GRID_MAX_MARGIN)
+          and cMaxZ >= (OBS_MIN_Z[i] - OBS_GRID_MAX_MARGIN)
+          and cMinZ <= (OBS_MAX_Z[i] + OBS_GRID_MAX_MARGIN)
+        then
+          if not list then list = {} end
+          list[#list + 1] = i
+        end
+      end
+      OBS_GRID_CELLS[gx * OBS_GRID_N + gz + 1] = list or false
+    end
+  end
 end
 
 local function find_nearby_static_obstacle_count(sx, sy, sz, margin)
@@ -307,15 +349,39 @@ local function find_nearby_static_obstacle_count(sx, sy, sz, margin)
   if abs(sx) > lim or abs(sz) > lim then
     return 0, nil
   end
+  if margin <= OBS_GRID_MAX_MARGIN then
+    local gx = floor((sx + OBS_GRID_HALF) * OBS_GRID_INV_CELL)
+    local gz = floor((sz + OBS_GRID_HALF) * OBS_GRID_INV_CELL)
+    if gx >= 0 and gx < OBS_GRID_N and gz >= 0 and gz < OBS_GRID_N then
+      local list = OBS_GRID_CELLS[gx * OBS_GRID_N + gz + 1]
+      if not list then
+        return 0, nil
+      end
+      local cnt = 0
+      local singleOb = nil
+      for j = 1, #list do
+        local i = list[j]
+        if sx >= (OBS_MIN_X[i] - margin) and sx <= (OBS_MAX_X[i] + margin)
+          and sz >= (OBS_MIN_Z[i] - margin) and sz <= (OBS_MAX_Z[i] + margin)
+        then
+          cnt = cnt + 1
+          singleOb = STATIC_OBSTACLES[i]
+          if cnt > 1 then
+            return cnt, nil
+          end
+        end
+      end
+      return cnt, singleOb
+    end
+  end
   local cnt = 0
   local singleOb = nil
   for i = 1, STATIC_OBSTACLE_COUNT do
-    local ob = STATIC_OBSTACLES[i]
-    if sx >= (ob.minX - margin) and sx <= (ob.maxX + margin)
-      and sz >= (ob.minZ - margin) and sz <= (ob.maxZ + margin)
+    if sx >= (OBS_MIN_X[i] - margin) and sx <= (OBS_MAX_X[i] + margin)
+      and sz >= (OBS_MIN_Z[i] - margin) and sz <= (OBS_MAX_Z[i] + margin)
     then
       cnt = cnt + 1
-      singleOb = ob
+      singleOb = STATIC_OBSTACLES[i]
       if cnt > 1 then
         return cnt, nil
       end
@@ -348,12 +414,19 @@ local function apply_danger_fields(
           local ux = (t.x - sx) / dist
           local uz = (t.z - sz) / dist
           local strength = clamp((outer - dist) / 6.0, 0.0, 1.0)
-          for k = 1, SLOT_COUNT, step do
+          local halfEnd = (step == 1) and 6 or 5
+          for k = 1, halfEnd, step do
             local align = DIR_X[k] * ux + DIR_Z[k] * uz
             if align > 0.0 then
               local val = align * strength
               if val > danger[k] then
                 danger[k] = val
+              end
+            elseif align < 0.0 then
+              local val = (-align) * strength
+              local ko = k + 6
+              if val > danger[ko] then
+                danger[ko] = val
               end
             end
           end
@@ -674,10 +747,19 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
   local step = (lod == 1) and 2 or 1
   local interest = steerBuf.interest
   local danger = steerBuf.danger
-  for k = 1, SLOT_COUNT, step do
+  local halfEnd = (step == 1) and 6 or 5
+  for k = 1, halfEnd, step do
     local dot = DIR_X[k] * desX + DIR_Z[k] * desZ
-    interest[k] = dot > 0.0 and dot or 0.0
+    local ko = k + 6
+    if dot > 0.0 then
+      interest[k] = dot
+      interest[ko] = 0.0
+    else
+      interest[k] = 0.0
+      interest[ko] = -dot
+    end
     danger[k] = 0.0
+    danger[ko] = 0.0
   end
 
   apply_danger_fields(
@@ -687,26 +769,28 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
   )
 
   local sumX, sumZ = 0.0, 0.0
-  local fallbackK = 1
-  local fallbackDanger = 1e9
-  local fallbackInterest = -1.0
   for k = 1, SLOT_COUNT, step do
-    local dVal = danger[k]
-    local iVal = interest[k]
-    local net = iVal - dVal
+    local net = interest[k] - danger[k]
     if net > 0.0 then
       sumX = sumX + net * DIR_X[k]
       sumZ = sumZ + net * DIR_Z[k]
-    end
-    if dVal < fallbackDanger - 1e-6 or (abs(dVal - fallbackDanger) <= 1e-6 and iVal > fallbackInterest) then
-      fallbackDanger = dVal
-      fallbackInterest = iVal
-      fallbackK = k
     end
   end
 
   local mx, mz, sumOk = normalize_xz(sumX, sumZ)
   if not sumOk then
+    local fallbackK = 1
+    local fallbackDanger = 1e9
+    local fallbackInterest = -1.0
+    for k = 1, SLOT_COUNT, step do
+      local dVal = danger[k]
+      local iVal = interest[k]
+      if dVal < fallbackDanger - 1e-6 or (abs(dVal - fallbackDanger) <= 1e-6 and iVal > fallbackInterest) then
+        fallbackDanger = dVal
+        fallbackInterest = iVal
+        fallbackK = k
+      end
+    end
     mx = DIR_X[fallbackK]
     mz = DIR_Z[fallbackK]
   end

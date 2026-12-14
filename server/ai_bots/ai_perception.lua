@@ -272,6 +272,8 @@ local function get_or_init_player_meta(player)
       py = -99999.0,
       pz = -99999.0,
       plat = "plat_l0",
+      scanTok = -99999999,
+      stCode = 0,
     }
     player._aiMeta = meta
   end
@@ -432,44 +434,45 @@ local function update_enemy_velocity(aiState, enemyUid, ex, ez, now, canPredict)
   if not cache then
     return 0.0, 0.0
   end
-  local rec = cache[enemyUid]
+  local epcX = aiState._epcX
+  local idx = cache[enemyUid]
   local vx, vz = 0.0, 0.0
-  if rec then
-    local dt = now - rec.t
+  if idx ~= nil and epcX ~= nil then
+    local epcZ, epcT = aiState._epcZ, aiState._epcT
+    local dt = now - epcT[idx]
     if dt >= 0.03 and dt <= 1.2 then
-      vx = (ex - rec.x) / dt
-      vz = (ez - rec.z) / dt
-      local spdSq = vx * vx + vz * vz
-      if spdSq > 400.0 then
+      vx = (ex - epcX[idx]) / dt
+      vz = (ez - epcZ[idx]) / dt
+      if (vx * vx + vz * vz) > 400.0 then
         vx, vz = 0.0, 0.0
       end
     end
-    rec.x = ex
-    rec.z = ez
-    rec.t = now
+    epcX[idx] = ex
+    epcZ[idx] = ez
+    epcT[idx] = now
   else
-    local ring = aiState._epcRing
-    if not ring then
-      ring = {}
-      aiState._epcRing = ring
+    local epcUid, epcZ, epcT
+    if epcX == nil then
+      epcUid, epcX, epcZ, epcT = {}, {}, {}, {}
+      aiState._epcUid = epcUid
+      aiState._epcX = epcX
+      aiState._epcZ = epcZ
+      aiState._epcT = epcT
       aiState._epcCursor = 0
-    end
-    local idx = (aiState._epcCursor % EPC_CAPACITY) + 1
-    aiState._epcCursor = idx
-    local slot = ring[idx]
-    if slot then
-      if slot.uid ~= nil and cache[slot.uid] == slot then
-        cache[slot.uid] = nil
-      end
-      slot.uid = enemyUid
-      slot.x = ex
-      slot.z = ez
-      slot.t = now
     else
-      slot = { uid = enemyUid, x = ex, z = ez, t = now }
-      ring[idx] = slot
+      epcUid, epcZ, epcT = aiState._epcUid, aiState._epcZ, aiState._epcT
     end
-    cache[enemyUid] = slot
+    local slotIdx = (aiState._epcCursor % EPC_CAPACITY) + 1
+    aiState._epcCursor = slotIdx
+    local oldUid = epcUid[slotIdx]
+    if oldUid ~= nil and cache[oldUid] == slotIdx then
+      cache[oldUid] = nil
+    end
+    epcUid[slotIdx] = enemyUid
+    epcX[slotIdx] = ex
+    epcZ[slotIdx] = ez
+    epcT[slotIdx] = now
+    cache[enemyUid] = slotIdx
   end
   return vx, vz
 end
@@ -530,99 +533,68 @@ local function refresh_reward_prio_map(bot, stats, selfHpRatio)
   rewardPrioMap.heal_all = (hp60 ~= 0) and 1.50 or 0.85
 end
 
-local soaTickToken = -1
-local soaManualTok = -10
-local soaCurTok = -10
-local soaGridRef = nil
-local soaCursor = 0
-local soaCoarseTok = {}
-local soaStart, soaEnd = {}, {}
-for k = 1, TOTAL_GRID_CELLS do
-  soaCoarseTok[k] = -99999999
-  soaStart[k] = 1
-  soaEnd[k] = 0
-end
-local soaSnap, soaPlayer, soaUid = {}, {}, {}
-local soaX, soaY, soaZ, soaPlat = {}, {}, {}, {}
-local soaRawPwr, soaStCode, soaAlive = {}, {}, {}
-local soaMetaId, soaMul, soaAdd = {}, {}, {}
-local soaBodyRad, soaROut = {}, {}
-local soaHp, soaMaxHp, soaWs = {}, {}, {}
-local soaStun, soaSlow = {}, {}
-local topScore, topPack, topD2, topPwr = {}, {}, {}, {}
-local crossIdxBuf, crossD2Buf = {}, {}
-local quadDx = { 0, 1, 0, 1 }
-local quadDz = { 0, 0, 1, 1 }
-
-local function refresh_frame_player_soa_token(playerGrid, tickToken)
-  if tickToken ~= nil then
-    if tickToken ~= soaTickToken or playerGrid ~= soaGridRef then
-      soaTickToken = tickToken
-      soaGridRef = playerGrid
-      soaCursor = 0
-    end
-    soaCurTok = tickToken
-  else
-    soaManualTok = soaManualTok - 1
-    soaCurTok = soaManualTok
-    soaGridRef = playerGrid
-    soaCursor = 0
-  end
-end
-
-local function expand_player_coarse_cell(cKey1, pCells, pLens, nowEps, tickToken)
-  soaCoarseTok[cKey1] = soaCurTok
-  local cKey = cKey1 - 1
-  local bLen = pLens[cKey]
-  if not bLen or bLen <= 0 then
-    soaEnd[cKey1] = 0
-    return
-  end
-  local bucket = pCells[cKey]
-  local cur = soaCursor
-  local startIdx = cur + 1
-  for i = 1, bLen do
-    local eSnap = bucket[i]
-    local ePlayer = eSnap and eSnap.player
-    if ePlayer and ePlayer.state == ALIVE_STATE then
-      cur = cur + 1
-      local ex, ey, ez = eSnap.x, eSnap.y or 0.0, eSnap.z
-      local meta = ePlayer._aiMeta or get_or_init_player_meta(ePlayer)
-      local rawPwr, alive = update_player_meta_power(meta, ePlayer, tickToken)
-      local ePlat
-      if ey < 0.10 then
-        ePlat = "plat_l0"
-      elseif meta.px == ex and meta.py == ey and meta.pz == ez then
-        ePlat = meta.plat
-      else
-        ePlat = resolve_platform_id(ex, ey, ez)
-        meta.px, meta.py, meta.pz, meta.plat = ex, ey, ez, ePlat
+local RING0_KEYS1 = {}
+local RING1_KEYS1 = {}
+local RING2_KEYS1 = {}
+local RING1_KEYS0 = {}
+local RING2_KEYS0 = {}
+local QUAD_KEYS0 = {}
+do
+  for gx0 = 0, MAX_GRID_IDX do
+    for gz0 = 0, MAX_GRID_IDX do
+      local k1 = gx0 * GRID_SIZE + gz0 + 1
+      RING0_KEYS1[k1] = { k1 }
+      local r1_1, r1_0 = {}, {}
+      for ri = 1, 9 do
+        local gx = gx0 + RING1_DX[ri]
+        local gz = gz0 + RING1_DZ[ri]
+        if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
+          local k0 = gx * GRID_SIZE + gz
+          r1_0[#r1_0 + 1] = k0
+          r1_1[#r1_1 + 1] = k0 + 1
+        end
       end
-      local stCode = ((ePlayer.invulnerableEnd or 0.0) > nowEps) and 2
-        or (((ePlayer.protectedEnd or 0.0) > nowEps) and 1 or 0)
-      local eStats = ePlayer.stats
-      local bRad = eSnap.bodyRadius or (eStats and eStats.bodyRadius) or BASE_BODY_RADIUS
-      local rOut = eSnap.rOut or (bRad + ((eStats and eStats.bladeLength) or BASE_BLADE_LENGTH))
-      soaSnap[cur], soaPlayer[cur], soaUid[cur] = eSnap, ePlayer, eSnap.userId
-      soaX[cur], soaY[cur], soaZ[cur], soaPlat[cur] = ex, ey, ez, ePlat
-      soaRawPwr[cur], soaStCode[cur], soaAlive[cur] = rawPwr, stCode, alive
-      soaMetaId[cur], soaMul[cur], soaAdd[cur] = meta.id, meta.mul, meta.add
-      soaBodyRad[cur], soaROut[cur] = bRad, rOut
-      soaHp[cur] = ePlayer.health or 0.0
-      soaMaxHp[cur] = (eStats and eStats.maxHealth) or BASE_MAX_HEALTH
-      soaWs[cur] = (eStats and eStats.walkSpeed) or BASE_WALK_SPEED
-      soaStun[cur] = (ePlayer.stunEnd or 0.0) > nowEps
-      soaSlow[cur] = (ePlayer.slowEnd or 0.0) > nowEps
+      RING1_KEYS1[k1] = r1_1
+      RING1_KEYS0[k1] = r1_0
+
+      local r2_1, r2_0 = {}, {}
+      for ri = 1, 16 do
+        local gx = gx0 + RING2_DX[ri]
+        local gz = gz0 + RING2_DZ[ri]
+        if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
+          local k0 = gx * GRID_SIZE + gz
+          r2_0[#r2_0 + 1] = k0
+          r2_1[#r2_1 + 1] = k0 + 1
+        end
+      end
+      RING2_KEYS1[k1] = r2_1
+      RING2_KEYS0[k1] = r2_0
+
+      for qi = 0, 3 do
+        local sx = (qi == 1 or qi == 3) and 1 or -1
+        local sz = (qi >= 2) and 1 or -1
+        local q = {}
+        local dxs = { 0, sx, 0, sx }
+        local dzs = { 0, 0, sz, sz }
+        for ri = 1, 4 do
+          local gx = gx0 + dxs[ri]
+          local gz = gz0 + dzs[ri]
+          if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
+            q[#q + 1] = gx * GRID_SIZE + gz
+          end
+        end
+        QUAD_KEYS0[(k1 - 1) * 4 + qi + 1] = q
+      end
     end
   end
-  soaCursor = cur
-  if cur >= startIdx then
-    soaStart[cKey1] = startIdx
-    soaEnd[cKey1] = cur
-  else
-    soaEnd[cKey1] = 0
-  end
 end
+
+local topScore, topSnap, topSame, topD2, topPwr = {}, {}, {}, {}, {}
+local crossSnapBuf, crossD2Buf, crossPlatBuf = {}, {}, {}
+
+local dropEmptyTok = -1
+local dropEmptyRef = nil
+local dropIsEmpty = false
 
 local function resolve_effective_path(
   sx, sy, sz, selfPlat,
@@ -697,12 +669,13 @@ local iceSoaGridRef = nil
 local iceSoaCursor = ICE_OVERFLOW_BASE
 local iceCoarseTok, iceRawLen = {}, {}
 local iceRawBlk, iceRawHp = {}, {}
-local iceStart, iceEnd = {}, {}
+local iceStart, iceEnd, iceAllL0 = {}, {}, {}
 for k = 1, TOTAL_GRID_CELLS do
   iceCoarseTok[k] = -99999999
   iceRawLen[k] = -1
   iceStart[k] = 1
   iceEnd[k] = 0
+  iceAllL0[k] = false
 end
 local iceBlockArr, iceXArr, iceYArr, iceZArr, icePlatArr = {}, {}, {}, {}, {}
 local iceRareArr, iceHpRatioArr, iceStaticArr, iceRIdArr, iceHeldArr = {}, {}, {}, {}, {}
@@ -730,9 +703,12 @@ local function expand_ice_coarse_cell(cKey1, iCells, iLens, channelBonus)
   local base = useFixed and ((cKey1 - 1) * ICE_CELL_STRIDE) or iceSoaCursor
   if useFixed and iceCurTok > 0 and iceRawLen[cKey1] == bLen then
     local unchanged = true
+    local rawBlk, rawHp = iceRawBlk, iceRawHp
+    local pos = base
     for i = 1, bLen do
+      pos = pos + 1
       local blk = bucket[i]
-      if blk ~= iceRawBlk[base + i] or (blk and blk.hp or 0) ~= iceRawHp[base + i] then
+      if blk ~= rawBlk[pos] or (blk and blk.hp or 0) ~= rawHp[pos] then
         unchanged = false
         break
       end
@@ -743,6 +719,7 @@ local function expand_ice_coarse_cell(cKey1, iCells, iLens, channelBonus)
   end
   local cur = base
   local startIdx = cur + 1
+  local allL0 = true
   for i = 1, bLen do
     local block = bucket[i]
     local bhp = block and block.hp or 0
@@ -764,6 +741,9 @@ local function expand_ice_coarse_cell(cKey1, iCells, iLens, channelBonus)
         local rId = block.rewardId
         block._aiRId = (rId and rId ~= "") and rId or false
         block._aiHeld = (block.rewardKind == "held")
+      end
+      if bp ~= "plat_l0" or by > 0.10 then
+        allL0 = false
       end
       if block._aiHp ~= bhp then
         block._aiHp = bhp
@@ -801,8 +781,10 @@ local function expand_ice_coarse_cell(cKey1, iCells, iLens, channelBonus)
   if cur >= startIdx then
     iceStart[cKey1] = startIdx
     iceEnd[cKey1] = cur
+    iceAllL0[cKey1] = allL0
   else
     iceEnd[cKey1] = 0
+    iceAllL0[cKey1] = false
   end
 end
 
@@ -853,42 +835,50 @@ local function scan_ice_ring(
 
   local iBlk, iX, iY, iZ, iPlat = iceBlockArr, iceXArr, iceYArr, iceZArr, icePlatArr
   local iRare, iHpRat, iStat, iRId, iHeld = iceRareArr, iceHpRatioArr, iceStaticArr, iceRIdArr, iceHeldArr
-  local iStart, iEnd, cTokArr = iceStart, iceEnd, iceCoarseTok
+  local iStart, iEnd, cTokArr, iAllL0 = iceStart, iceEnd, iceCoarseTok, iceAllL0
   local rMap, heldDefPrio = rewardPrioMap, percHeldDefaultPrio
   local earlySameMul = 0.88 * sameLayerMul
   local invBestIce = (bestIceScore > 0.0) and (1.0 / bestIceScore) or 0.0
   local curIceTok = iceCurTok
-  local offDx = (r <= 1) and RING1_DX or RING2_DX
-  local offDz = (r <= 1) and RING1_DZ or RING2_DZ
-  local offCount = (r == 0) and 1 or ((r == 1) and 9 or 16)
+  local selfKey1 = cx * GRID_SIZE + cz + 1
+  local keyList = (r == 0) and RING0_KEYS1[selfKey1] or ((r == 1) and RING1_KEYS1[selfKey1] or RING2_KEYS1[selfKey1])
+  local offCount = #keyList
+  local obsCnt = outBuf.nearObstacleCount
+  local obsArr = outBuf.nearObstacles
+  local needObs = needObstacles and (obsCnt < obsMax)
+  local maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
+  if needObs and obsDistSqMax > maxCheckD2 then
+    maxCheckD2 = obsDistSqMax
+  end
+  local negHeightThresh = -heightThresh
+  local selfIsL0 = (selfPlat == "plat_l0" and sy <= heightThresh and sy >= -heightThresh)
 
   for ri = 1, offCount do
-    local gx = cx + offDx[ri]
-    local gz = cz + offDz[ri]
-    if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
-      local cKey1 = gx * GRID_SIZE + gz + 1
-      if cTokArr[cKey1] ~= curIceTok then
-        expand_ice_coarse_cell(cKey1, iCells, iLens, channelBonus)
-      end
-      local bEnd = iEnd[cKey1]
-      if bEnd > 0 then
-        local negHeightThresh = -heightThresh
+    local cKey1 = keyList[ri]
+    if cTokArr[cKey1] ~= curIceTok then
+      expand_ice_coarse_cell(cKey1, iCells, iLens, channelBonus)
+    end
+    local bEnd = iEnd[cKey1]
+    if bEnd > 0 then
+      if selfIsL0 and iAllL0[cKey1] then
+        local limL0D2 = (needObs and obsDistSqMax > cutoffD2) and obsDistSqMax or cutoffD2
         for idx = iStart[cKey1], bEnd do
           local bx, bz = iX[idx], iZ[idx]
           local dx, dz = bx - selfX, bz - selfZ
           local d2 = dx * dx + dz * dz
-          local dyRaw = iY[idx] - sy
-          local sameIceH = (dyRaw <= heightThresh and dyRaw >= negHeightThresh)
-          if needObstacles and sameIceH and d2 <= obsDistSqMax and outBuf.nearObstacleCount < obsMax then
-            local block = iBlk[idx]
-            local oi = outBuf.nearObstacleCount + 1
-            outBuf.nearObstacleCount = oi
-            local ob = outBuf.nearObstacles[oi]
-            ob.id, ob.x, ob.z = block.id, bx, bz
-            ob.radius, ob.distSq = block.radius or ICE_BLOCK_RADIUS, d2
-          end
-          local bPlat = iPlat[idx]
-          if sameIceH and bPlat == selfPlat then
+          if d2 <= limL0D2 then
+            if needObs and d2 <= obsDistSqMax then
+              local block = iBlk[idx]
+              obsCnt = obsCnt + 1
+              local ob = obsArr[obsCnt]
+              ob.id, ob.x, ob.z = block.id, bx, bz
+              ob.radius, ob.distSq = block.radius or ICE_BLOCK_RADIUS, d2
+              if obsCnt >= obsMax then
+                needObs = false
+                limL0D2 = cutoffD2
+                maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
+              end
+            end
             if d2 < cutoffD2 then
               local rId = iRId[idx]
               local previewBonus = rId and (rMap[rId] or (iHeld[idx] and heldDefPrio or 1.0)) or 1.0
@@ -915,36 +905,99 @@ local function scan_ice_ring(
                     local maxCD = maxCrossNum * invBestIce - 6.0
                     crossCutoffD2 = (maxCD > 0.0) and (maxCD * maxCD) or -1.0
                   end
+                  limL0D2 = (needObs and obsDistSqMax > cutoffD2) and obsDistSqMax or cutoffD2
+                  maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
+                  if needObs and obsDistSqMax > maxCheckD2 then
+                    maxCheckD2 = obsDistSqMax
+                  end
                 end
               end
             end
-          elseif allowCross and d2 < crossCutoffD2 and is_platform_reachable(selfPlat, bPlat, percAllowNarrowGap, percAllowWideGap) then
-            crossCount = crossCount + 1
-            crossIceBuf[crossCount] = idx
           end
         end
-      end
-      if ri == 1 and r == 1 and bestIceScore >= 0.145 then
-        local xLo = -HALF_EXTENT + cx * CELL_SIZE
-        local zLo = -HALF_EXTENT + cz * CELL_SIZE
-        local minEdge = selfX - xLo
-        local e2 = (xLo + CELL_SIZE) - selfX
-        local e3 = selfZ - zLo
-        local e4 = (zLo + CELL_SIZE) - selfZ
-        if e2 < minEdge then minEdge = e2 end
-        if e3 < minEdge then minEdge = e3 end
-        if e4 < minEdge then minEdge = e4 end
-        local safeEdge = (not needObstacles or outBuf.nearObstacleCount >= obsMax) and 0.0 or 3.6
-        if minEdge > safeEdge then
-          local remMaxNum = allowCross and maxCrossNum or maxSameNum
-          local remLim = remMaxNum * invBestIce - 6.0
-          if minEdge >= remLim then
-            break
+      else
+        for idx = iStart[cKey1], bEnd do
+          local bx, bz = iX[idx], iZ[idx]
+          local dx, dz = bx - selfX, bz - selfZ
+          local d2 = dx * dx + dz * dz
+          if d2 <= maxCheckD2 then
+            local dyRaw = iY[idx] - sy
+            local sameIceH = (dyRaw <= heightThresh and dyRaw >= negHeightThresh)
+            if needObs and sameIceH and d2 <= obsDistSqMax then
+              local block = iBlk[idx]
+              obsCnt = obsCnt + 1
+              local ob = obsArr[obsCnt]
+              ob.id, ob.x, ob.z = block.id, bx, bz
+              ob.radius, ob.distSq = block.radius or ICE_BLOCK_RADIUS, d2
+              if obsCnt >= obsMax then
+                needObs = false
+                maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
+              end
+            end
+            local bPlat = iPlat[idx]
+            if sameIceH and bPlat == selfPlat then
+              if d2 < cutoffD2 then
+                local rId = iRId[idx]
+                local previewBonus = rId and (rMap[rId] or (iHeld[idx] and heldDefPrio or 1.0)) or 1.0
+                local isRare = iRare[idx]
+                local earlyMul = (isRare and lowSelfPower) and earlySameMul or sameLayerMul
+                local numerator = iStat[idx] * previewBonus * earlyMul
+                local beat = (bestIceScore <= 0.0)
+                if not beat then
+                  local limD = numerator * invBestIce - 6.0
+                  beat = (limD > 0.0) and (d2 < limD * limD)
+                end
+                if beat then
+                  local horizDist = sqrt(d2)
+                  local score = numerator / (horizDist + 6.0)
+                  if score > bestIceScore then
+                    local block = iBlk[idx]
+                    bestIceScore, bestIce, winBlock = score, block, block
+                    invBestIce = 1.0 / score
+                    winDist, winRare, winHpRatio, winLayerMul = horizDist, isRare, iHpRat[idx], sameLayerMul
+                    winHopKind, winHopPortalId, winHopPortal = "same", nil, nil
+                    local maxD = maxSameNum * invBestIce - 6.0
+                    cutoffD2 = (maxD > 0.0) and (maxD * maxD) or -1.0
+                    if allowCross then
+                      local maxCD = maxCrossNum * invBestIce - 6.0
+                      crossCutoffD2 = (maxCD > 0.0) and (maxCD * maxCD) or -1.0
+                    end
+                    maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
+                    if needObs and obsDistSqMax > maxCheckD2 then
+                      maxCheckD2 = obsDistSqMax
+                    end
+                  end
+                end
+              end
+            elseif allowCross and d2 < crossCutoffD2 and is_platform_reachable(selfPlat, bPlat, percAllowNarrowGap, percAllowWideGap) then
+              crossCount = crossCount + 1
+              crossIceBuf[crossCount] = idx
+            end
           end
         end
       end
     end
+    if ri == 1 and r == 1 and bestIceScore >= 0.145 then
+      local xLo = -HALF_EXTENT + cx * CELL_SIZE
+      local zLo = -HALF_EXTENT + cz * CELL_SIZE
+      local minEdge = selfX - xLo
+      local e2 = (xLo + CELL_SIZE) - selfX
+      local e3 = selfZ - zLo
+      local e4 = (zLo + CELL_SIZE) - selfZ
+      if e2 < minEdge then minEdge = e2 end
+      if e3 < minEdge then minEdge = e3 end
+      if e4 < minEdge then minEdge = e4 end
+      local safeEdge = (not needObs) and 0.0 or 3.6
+      if minEdge > safeEdge then
+        local remMaxNum = allowCross and maxCrossNum or maxSameNum
+        local remLim = remMaxNum * invBestIce - 6.0
+        if minEdge >= remLim then
+          break
+        end
+      end
+    end
   end
+  outBuf.nearObstacleCount = obsCnt
 
   local climbSpeedRatio = walkSpeed * (1.0 / 4.6)
   for i = 1, crossCount do
@@ -1137,37 +1190,19 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.enemiesInSnowRange = 0
   outBuf.bestIce = nil
   outBuf.bestIceScore = -1.0
-  outBuf.bestIceY = 0.0
-  outBuf.bestIceDist = 0.0
-  outBuf.bestIceLayerMul = 1.0
   outBuf.bestIceHopKind = nil
-  outBuf.bestIceHopPortalId = nil
   outBuf.bestIceHopPortal = nil
   outBuf.bestDrop = nil
-  outBuf.bestDropY = 0.0
-  outBuf.bestDropDist = 0.0
-  outBuf.bestDropValue = 1.0
   outBuf.bestDropThreatNear = false
   outBuf.bestDropHopKind = nil
-  outBuf.bestDropHopPortalId = nil
   outBuf.bestDropHopPortal = nil
   outBuf.nearObstacleCount = 0
-  outBuf.leaderY = 0.0
   outBuf.leaderCrossLayer = false
-  outBuf.leaderLayerMul = 1.0
-  outBuf.leaderHopKind = nil
-  outBuf.leaderHopPortalId = nil
-  outBuf.leaderHopPortal = nil
   outBuf.leaderValid = false
   outBuf.escapeHopKind = nil
   outBuf.escapePortal = nil
-  outBuf.escapeEntryX = 0.0
-  outBuf.escapeEntryZ = 0.0
-  outBuf.escapeExitX = 0.0
-  outBuf.escapeExitZ = 0.0
-  outBuf.escapeEntryDist = 0.0
   local climbPhase = aiState and aiState.climbPhase or 0
-  outBuf.isWallClimbing = (climbPhase == AiConfig.CLIMB_PHASE.CLIMB_SEG1 or climbPhase == AiConfig.CLIMB_PHASE.CLIMB_SEG2)
+  outBuf.isWallClimbing = (climbPhase == CLIMB_SEG1 or climbPhase == CLIMB_SEG2)
 
   local cx, cz = SpatialGrid.cell_coords(sx, sz)
   local lod = lodLevel or 0
@@ -1218,19 +1253,8 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     local flashCnt = 0
     local snowCnt = 0
 
-    refresh_frame_player_soa_token(playerGrid, tickToken)
-
     local pCells, pLens = playerGrid.cells, playerGrid.lens
-    local curPTok = soaCurTok
-    local cTokArr, sStart, sEnd = soaCoarseTok, soaStart, soaEnd
-    local sUid, sX, sY, sZ = soaUid, soaX, soaY, soaZ
-    local sPlat, sRaw, sSt, sAlive = soaPlat, soaRawPwr, soaStCode, soaAlive
-    local sMetaId, sMul, sAdd = soaMetaId, soaMul, soaAdd
-    local sBodyRad, sROut = soaBodyRad, soaROut
-    local sHp, sMaxHp, sWs = soaHp, soaMaxHp, soaWs
-    local sStun, sSlow = soaStun, soaSlow
-    local sPlayer, sSnap = soaPlayer, soaSnap
-    local tScoreArr, tPackArr, tD2Arr, tPwrArr = topScore, topPack, topD2, topPwr
+    local tScoreArr, tSnapArr, tSameArr, tD2Arr, tPwrArr = topScore, topSnap, topSame, topD2, topPwr
     local maxThrowSq = (flashRangeSq > snowRangeSq) and flashRangeSq or snowRangeSq
     local heldItem = bot.heldItem
     local needThrowCnt = (tickToken == nil) or (heldItem == HELD_FLASHBANG) or (heldItem == HELD_SNOWBALL)
@@ -1247,44 +1271,66 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     end
     local num32InvSelf = 32.0 * invSelfP15
     local cutFactor = 0.0
-    local offDx, offDz, cellCount
+    local selfKey1 = cx * GRID_SIZE + cz + 1
+    local pKeys
     if lod == 0 then
-      offDx, offDz, cellCount = RING1_DX, RING1_DZ, 9
+      pKeys = RING1_KEYS0[selfKey1]
     else
       maxScanD2 = 676.0
-      local stepX = (sx >= -HALF_EXTENT + (cx + 0.5) * CELL_SIZE) and 1 or -1
-      local stepZ = (sz >= -HALF_EXTENT + (cz + 0.5) * CELL_SIZE) and 1 or -1
-      quadDx[2], quadDx[4] = stepX, stepX
-      quadDz[3], quadDz[4] = stepZ, stepZ
-      offDx, offDz, cellCount = quadDx, quadDz, 4
+      local qi = ((sx >= -HALF_EXTENT + (cx + 0.5) * CELL_SIZE) and 1 or 0)
+        + ((sz >= -HALF_EXTENT + (cz + 0.5) * CELL_SIZE) and 2 or 0)
+      pKeys = QUAD_KEYS0[(selfKey1 - 1) * 4 + qi + 1]
     end
+    local pKeyCount = #pKeys
 
-    for ri = 1, cellCount do
-      local gx = cx + offDx[ri]
-      local gz = cz + offDz[ri]
-      if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
-        local cKey1 = gx * GRID_SIZE + gz + 1
-        if cTokArr[cKey1] ~= curPTok then
-          expand_player_coarse_cell(cKey1, pCells, pLens, nowEps, tickToken)
-        end
-        local bEnd = sEnd[cKey1]
-        if bEnd > 0 then
-          for idx = sStart[cKey1], bEnd do
-            if sUid[idx] ~= selfUid then
-              local dx = sX[idx] - sx
-              local dz = sZ[idx] - sz
-              local d2 = dx * dx + dz * dz
-              if d2 <= maxScanD2 then
-                local dyP = sy - sY[idx]
+    for ri = 1, pKeyCount do
+      local cKey = pKeys[ri]
+      local bLen = pLens[cKey]
+      if bLen and bLen > 0 then
+        local bucket = pCells[cKey]
+        for bi = 1, bLen do
+          local eSnap = bucket[bi]
+          if eSnap then
+            local dx = eSnap.x - sx
+            local dz = eSnap.z - sz
+            local d2 = dx * dx + dz * dz
+            if d2 <= maxScanD2 and eSnap.userId ~= selfUid then
+              local ePlayer = eSnap.player
+              if ePlayer and ePlayer.state == ALIVE_STATE then
+                local ey = eSnap.y or 0.0
+                local dyP = sy - ey
                 local sameLayer = (dyP <= maxH and dyP >= -maxH)
-                local ePlat = sPlat[idx]
-                local stCode = sSt[idx]
+                local meta = ePlayer._aiMeta or get_or_init_player_meta(ePlayer)
+                local rawPwr, eAlive, stCode, ePlat
+                if tickToken ~= nil and meta.scanTok == tickToken then
+                  rawPwr, eAlive, stCode, ePlat = meta.raw, meta.alive, meta.stCode, meta.plat
+                else
+                  if tickToken ~= nil and meta.tickToken == tickToken then
+                    rawPwr, eAlive = meta.raw, meta.alive
+                  else
+                    rawPwr, eAlive = update_player_meta_power(meta, ePlayer, tickToken)
+                  end
+                  if ey < 0.10 then
+                    ePlat = "plat_l0"
+                  elseif meta.px == eSnap.x and meta.py == ey and meta.pz == eSnap.z then
+                    ePlat = meta.plat
+                  else
+                    ePlat = resolve_platform_id(eSnap.x, ey, eSnap.z)
+                    meta.px, meta.py, meta.pz, meta.plat = eSnap.x, ey, eSnap.z, ePlat
+                  end
+                  stCode = ((ePlayer.invulnerableEnd or 0.0) > nowEps) and 2
+                    or (((ePlayer.protectedEnd or 0.0) > nowEps) and 1 or 0)
+                  if tickToken ~= nil then
+                    meta.stCode = stCode
+                    meta.plat = ePlat
+                    meta.scanTok = tickToken
+                  end
+                end
                 if sameLayer and ePlat == selfPlat then
                   if needThrowCnt and d2 <= maxThrowSq and stCode == 0 then
                     if d2 <= flashRangeSq then flashCnt = flashCnt + 1 end
                     if d2 <= snowRangeSq then snowCnt = snowCnt + 1 end
                   end
-                  local rawPwr = sRaw[idx]
                   local passPre = (tCount < maxK)
                   if not passPre then
                     local maxSt = (stCode == 0) and 1.0 or ((stCode == 1 or selfInvulnerable) and 0.12 or 2.0)
@@ -1294,10 +1340,10 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                   if passPre then
                     local ePower = rawPwr
                     if hasErr then
-                      local mId = sMetaId[idx]
+                      local mId = meta.id
                       local em = errMulArr and errMulArr[mId]
                       if not em then
-                        local h = (((seedH * sMul[idx] + sAdd[idx]) % 2147483647) * 48271) % 2147483647
+                        local h = (((seedH * meta.mul + meta.add) % 2147483647) * 48271) % 2147483647
                         em = 1.0 + (((h % 20001) * 0.0001) - 1.0) * errRange
                         if em < 0.0 then em = 0.0 end
                         if errMulArr then errMulArr[mId] = em end
@@ -1308,7 +1354,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                     if stCode == 1 then
                       statusMul = 0.12
                     elseif stCode == 2 then
-                      statusMul = selfInvulnerable and 0.12 or ((sAlive[idx] > 0) and 2.0 or 1.25)
+                      statusMul = selfInvulnerable and 0.12 or ((eAlive > 0) and 2.0 or 1.25)
                     end
                     local passCut = (tCount < maxK)
                     if not passCut then
@@ -1321,11 +1367,11 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                         local pos = (tCount < maxK) and (tCount + 1) or maxK
                         if tCount < maxK then tCount = pos end
                         while pos > 1 and tScore > tScoreArr[pos - 1] do
-                          tScoreArr[pos], tPackArr[pos] = tScoreArr[pos - 1], tPackArr[pos - 1]
+                          tScoreArr[pos], tSnapArr[pos], tSameArr[pos] = tScoreArr[pos - 1], tSnapArr[pos - 1], tSameArr[pos - 1]
                           tD2Arr[pos], tPwrArr[pos] = tD2Arr[pos - 1], tPwrArr[pos - 1]
                           pos = pos - 1
                         end
-                        tScoreArr[pos], tPackArr[pos], tD2Arr[pos], tPwrArr[pos] = tScore, idx, d2, ePower
+                        tScoreArr[pos], tSnapArr[pos], tSameArr[pos], tD2Arr[pos], tPwrArr[pos] = tScore, eSnap, true, d2, ePower
                         minTopScore = tScoreArr[tCount]
                         cutFactor = num32InvSelf / minTopScore
                       end
@@ -1333,14 +1379,17 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                   end
                 else
                   if sameLayer then
-                    local reachLim = sROut[idx] + selfBodyRadius + 1.5
+                    local eStats = ePlayer.stats
+                    local bRad = eSnap.bodyRadius or (eStats and eStats.bodyRadius) or BASE_BODY_RADIUS
+                    local eROut = eSnap.rOut or (bRad + ((eStats and eStats.bladeLength) or BASE_BLADE_LENGTH))
+                    local reachLim = eROut + selfBodyRadius + 1.5
                     if d2 <= reachLim * reachLim then
-                      local ePower = sRaw[idx]
+                      local ePower = rawPwr
                       if hasErr then
-                        local mId = sMetaId[idx]
+                        local mId = meta.id
                         local em = errMulArr and errMulArr[mId]
                         if not em then
-                          local h = (((seedH * sMul[idx] + sAdd[idx]) % 2147483647) * 48271) % 2147483647
+                          local h = (((seedH * meta.mul + meta.add) % 2147483647) * 48271) % 2147483647
                           em = 1.0 + (((h % 20001) * 0.0001) - 1.0) * errRange
                           if em < 0.0 then em = 0.0 end
                           if errMulArr then errMulArr[mId] = em end
@@ -1351,18 +1400,18 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                       if stCode == 1 then
                         statusMul = 0.12
                       elseif stCode == 2 then
-                        statusMul = selfInvulnerable and 0.12 or ((sAlive[idx] > 0) and 2.0 or 1.25)
+                        statusMul = selfInvulnerable and 0.12 or ((eAlive > 0) and 2.0 or 1.25)
                       end
                       local tScore = statusMul * (ePower + 15.0) * (num32InvSelf / (sqrt(d2) + 4.0))
                       if tCount < maxK or tScore > minTopScore then
                         local pos = (tCount < maxK) and (tCount + 1) or maxK
                         if tCount < maxK then tCount = pos end
                         while pos > 1 and tScore > tScoreArr[pos - 1] do
-                          tScoreArr[pos], tPackArr[pos] = tScoreArr[pos - 1], tPackArr[pos - 1]
+                          tScoreArr[pos], tSnapArr[pos], tSameArr[pos] = tScoreArr[pos - 1], tSnapArr[pos - 1], tSameArr[pos - 1]
                           tD2Arr[pos], tPwrArr[pos] = tD2Arr[pos - 1], tPwrArr[pos - 1]
                           pos = pos - 1
                         end
-                        tScoreArr[pos], tPackArr[pos], tD2Arr[pos], tPwrArr[pos] = tScore, -idx, d2, ePower
+                        tScoreArr[pos], tSnapArr[pos], tSameArr[pos], tD2Arr[pos], tPwrArr[pos] = tScore, eSnap, false, d2, ePower
                         minTopScore = tScoreArr[tCount]
                         cutFactor = num32InvSelf / minTopScore
                       end
@@ -1370,8 +1419,9 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                   end
                   if canHuntCross and stCode == 0 and is_platform_reachable(selfPlat, ePlat, allowNarrowGap, allowWideGap) then
                     crossEnemyCount = crossEnemyCount + 1
-                    crossIdxBuf[crossEnemyCount] = idx
+                    crossSnapBuf[crossEnemyCount] = eSnap
                     crossD2Buf[crossEnemyCount] = d2
+                    crossPlatBuf[crossEnemyCount] = ePlat
                   end
                 end
               end
@@ -1388,35 +1438,39 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     local bestTgt = nil
     local bestTgtScore = -1.0
     for k = 1, tCount do
-      local pack = tPackArr[k]
-      local isSame = (pack > 0)
-      local idx = isSame and pack or (-pack)
-      local ePlayer = sPlayer[idx]
-      local ex, ey, ez = sX[idx], sY[idx], sZ[idx]
+      local eSnap = tSnapArr[k]
+      local isSame = tSameArr[k]
+      local ePlayer = eSnap.player
+      local meta = ePlayer._aiMeta
+      local ex, ey, ez = eSnap.x, eSnap.y or 0.0, eSnap.z
       local d2 = tD2Arr[k]
       local horizDist = sqrt(d2)
       local ePower = tPwrArr[k]
-      local eAliveB = sAlive[idx]
-      local stCode = sSt[idx]
+      local eAliveB = meta.alive
+      local stCode = (tickToken ~= nil and meta.scanTok == tickToken)
+        and meta.stCode
+        or (((ePlayer.invulnerableEnd or 0.0) > nowEps) and 2 or (((ePlayer.protectedEnd or 0.0) > nowEps) and 1 or 0))
       local eInv, eProt = (stCode == 2), (stCode == 1)
       local advRatio = selfPower / (ePower + 10.0)
       if eInv and (not selfInvulnerable) then
         local capAdv = (eAliveB > 0) and 0.25 or 0.55
         if advRatio > capAdv then advRatio = capAdv end
       end
-      local eStun = sStun[idx]
-      local eSlow = sSlow[idx]
-      local eMaxHp = sMaxHp[idx]
-      local eHp = sHp[idx]
+      local eStats = ePlayer.stats
+      local eStun = (ePlayer.stunEnd or 0.0) > nowEps
+      local eSlow = (ePlayer.slowEnd or 0.0) > nowEps
+      local eMaxHp = (eStats and eStats.maxHealth) or BASE_MAX_HEALTH
+      local eHp = ePlayer.health or 0.0
+      local bRad = eSnap.bodyRadius or (eStats and eStats.bodyRadius) or BASE_BODY_RADIUS
       local slot = threatsArr[k]
-      slot.userId, slot.player = sUid[idx], ePlayer
+      slot.userId, slot.player = eSnap.userId, ePlayer
       slot.x, slot.y, slot.z, slot.vx, slot.vz = ex, ey, ez, 0.0, 0.0
       slot.dist, slot.horizDist, slot.distSq = horizDist, horizDist, d2
-      slot.bodyRadius = sBodyRad[idx]
-      slot.rOut = sROut[idx]
+      slot.bodyRadius = bRad
+      slot.rOut = eSnap.rOut or (bRad + ((eStats and eStats.bladeLength) or BASE_BLADE_LENGTH))
       slot.power, slot.advRatio, slot.aliveBlades = ePower, advRatio, eAliveB
       slot.hp, slot.maxHp = eHp, eMaxHp
-      slot.walkSpeed = sWs[idx]
+      slot.walkSpeed = (eStats and eStats.walkSpeed) or BASE_WALK_SPEED
       slot.invulnerable, slot.protected, slot.stunned, slot.slowed = eInv, eProt, eStun, eSlow
       slot.threatScore = topScore[k]
       if isSame and stCode == 0 and horizDist <= 32.0 then
@@ -1434,7 +1488,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     end
 
     if crossEnemyCount > 0 then
-      local winCIdx = nil
+      local winCSnap = nil
       local winCEff, winCHoriz, winCD2, winCPwr, winCAdv = 0.0, 0.0, 0.0, 0.0, 1.0
       local winCKind, winCPortal, winCDrop, winCTac = nil, nil, false, 1.0
       local crossEngMul = arch.crossEngageMul or 1.0
@@ -1443,14 +1497,15 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
       local highMul = tier.highLayerValueMul or 1.0
       local throneMul = tier.throneValueMul or 1.0
       for i = 1, crossEnemyCount do
-        local idx = crossIdxBuf[i]
-        local ePlayer = sPlayer[idx]
-        local ePower = sRaw[idx]
+        local eSnap = crossSnapBuf[i]
+        local ePlayer = eSnap.player
+        local meta = ePlayer._aiMeta
+        local ePower = meta.raw
         if hasErr then
-          local mId = sMetaId[idx]
+          local mId = meta.id
           local em = errMulArr and errMulArr[mId]
           if not em then
-            local h = (((seedH * sMul[idx] + sAdd[idx]) % 2147483647) * 48271) % 2147483647
+            local h = (((seedH * meta.mul + meta.add) % 2147483647) * 48271) % 2147483647
             em = 1.0 + (((h % 20001) * 0.0001) - 1.0) * errRange
             if em < 0.0 then em = 0.0 end
             if errMulArr then errMulArr[mId] = em end
@@ -1460,11 +1515,11 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
         local advRatio = selfPower / (ePower + 10.0)
         local eStats = ePlayer.stats
         local eMaxHp = (eStats and eStats.maxHealth) or BASE_MAX_HEALTH
-        local isVuln = (sAlive[idx] == 0) or ((ePlayer.health or 0.0) <= eMaxHp * 0.42)
+        local isVuln = (meta.alive == 0) or ((ePlayer.health or 0.0) <= eMaxHp * 0.42)
         if selfInvulnerable or isVuln or advRatio >= 1.08 then
           local d2 = crossD2Buf[i]
           local horizDist = sqrt(d2)
-          local ey = soaY[idx]
+          local ey = eSnap.y or 0.0
           local sameLayer = (abs(sy - ey) <= maxH)
           local goingUp = (ey > sy + maxH)
           local vulnB = isVuln and 1.42 or 1.0
@@ -1483,9 +1538,9 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
             if allowD > 0.0 then
               local effDist, hopKind, hopPortal = resolve_effective_path(
                 sx, sy, sz, selfPlat,
-                soaX[idx], ey, soaZ[idx], horizDist,
+                eSnap.x, ey, eSnap.z, horizDist,
                 walkSpeed, activeCounts, blacklist, now, climbExtra,
-                soaPlat[idx], allowD
+                crossPlatBuf[i], allowD
               )
               if effDist ~= nil and effDist <= 96.0 then
                 local isDropAmbush = (not sameLayer) and (not goingUp) and (hopKind == "drop") and isVuln and (horizDist <= 22.0)
@@ -1495,7 +1550,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
                 local tgtScore = numBase * tacticMul * (26.0 / (effDist + 5.0))
                 if tgtScore > bestTgtScore then
                   bestTgtScore = tgtScore
-                  winCIdx, winCEff, winCHoriz, winCD2 = idx, effDist, horizDist, d2
+                  winCSnap, winCEff, winCHoriz, winCD2 = eSnap, effDist, horizDist, d2
                   winCPwr, winCAdv, winCKind, winCPortal = ePower, advRatio, hopKind, hopPortal
                   winCDrop, winCTac = isDropAmbush, tacticMul
                 end
@@ -1504,18 +1559,18 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
           end
         end
       end
-      if winCIdx ~= nil then
-        local eSnap, ePlayer = soaSnap[winCIdx], soaPlayer[winCIdx]
+      if winCSnap ~= nil then
+        local ePlayer = winCSnap.player
         local meta, eStats = ePlayer._aiMeta, ePlayer.stats
-        local ex, ey, ez = soaX[winCIdx], soaY[winCIdx], soaZ[winCIdx]
-        local vx, vz = update_enemy_velocity(aiState, sUid[winCIdx], ex, ez, now, canPredict)
-        local bRad = eSnap.bodyRadius or (eStats and eStats.bodyRadius) or BASE_BODY_RADIUS
+        local ex, ey, ez = winCSnap.x, winCSnap.y or 0.0, winCSnap.z
+        local vx, vz = update_enemy_velocity(aiState, winCSnap.userId, ex, ez, now, canPredict)
+        local bRad = winCSnap.bodyRadius or (eStats and eStats.bodyRadius) or BASE_BODY_RADIUS
         local cSlot = outBuf.crossTargetSlot
-        cSlot.userId, cSlot.player = soaUid[winCIdx], ePlayer
+        cSlot.userId, cSlot.player = winCSnap.userId, ePlayer
         cSlot.x, cSlot.y, cSlot.z, cSlot.vx, cSlot.vz = ex, ey, ez, vx, vz
         cSlot.dist, cSlot.horizDist, cSlot.distSq = winCEff, winCHoriz, winCD2
         cSlot.bodyRadius = bRad
-        cSlot.rOut = eSnap.rOut or (bRad + ((eStats and eStats.bladeLength) or BASE_BLADE_LENGTH))
+        cSlot.rOut = winCSnap.rOut or (bRad + ((eStats and eStats.bladeLength) or BASE_BLADE_LENGTH))
         cSlot.power, cSlot.advRatio, cSlot.aliveBlades = winCPwr, winCAdv, meta.alive
         cSlot.hp = ePlayer.health or 0.0
         cSlot.maxHp = (eStats and eStats.maxHealth) or BASE_MAX_HEALTH
@@ -1622,7 +1677,16 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   end
 
   local worldDrops = worldView.worldDrops
-  if lod <= 1 and (worldDrops == nil or next(worldDrops) ~= nil) then
+  local skipDrops = false
+  if lod <= 1 and tickToken ~= nil and worldDrops ~= nil then
+    if tickToken ~= dropEmptyTok or worldDrops ~= dropEmptyRef then
+      dropEmptyTok = tickToken
+      dropEmptyRef = worldDrops
+      dropIsEmpty = (next(worldDrops) == nil)
+    end
+    skipDrops = dropIsEmpty
+  end
+  if lod <= 1 and not skipDrops and (worldDrops == nil or next(worldDrops) ~= nil) then
     local bestDrop = nil
     local bestDropDist = 54.0
     local bestDropScore = -1.0
@@ -1675,35 +1739,31 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
         end
       end
       if lod == 0 and bestDropScore < 0.12 then
-        local r2Dx, r2Dz = RING2_DX, RING2_DZ
-        for ri = 1, 16 do
-          local gx = cx + r2Dx[ri]
-          local gz = cz + r2Dz[ri]
-          if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
-            local key = gx * GRID_SIZE + gz
-            local bLen = dLens[key]
-            if bLen and bLen > 0 then
-              local bucket = dCells[key]
-              for i = 1, bLen do
-                local drop = bucket[i]
-                if drop
-                  and (drop.expireAt == nil or drop.expireAt > nowExpLim)
-                  and (drop.unlockAt == nil or drop.unlockAt <= nowLockLim)
-                then
-                  local score, effDist, val, hopKind, hopPortal = evaluate_drop_candidate(
-                    drop, sx, sy, sz, selfPlat, bot, selfHpRatio,
-                    tier, crossLootMul, walkSpeed, activeCounts, blacklist, now, climbExtra,
-                    bestDropScore
-                  )
-                  if score then
-                    bestDropScore = score
-                    bestDropDist = effDist
-                    bestDropVal = val
-                    bestDrop = drop
-                    bestDropHopKind = hopKind
-                    bestDropHopPortalId = hopPortal and hopPortal.id or nil
-                    bestDropHopPortal = hopPortal
-                  end
+        local r2Keys = RING2_KEYS0[cx * GRID_SIZE + cz + 1]
+        for ri = 1, #r2Keys do
+          local key = r2Keys[ri]
+          local bLen = dLens[key]
+          if bLen and bLen > 0 then
+            local bucket = dCells[key]
+            for i = 1, bLen do
+              local drop = bucket[i]
+              if drop
+                and (drop.expireAt == nil or drop.expireAt > nowExpLim)
+                and (drop.unlockAt == nil or drop.unlockAt <= nowLockLim)
+              then
+                local score, effDist, val, hopKind, hopPortal = evaluate_drop_candidate(
+                  drop, sx, sy, sz, selfPlat, bot, selfHpRatio,
+                  tier, crossLootMul, walkSpeed, activeCounts, blacklist, now, climbExtra,
+                  bestDropScore
+                )
+                if score then
+                  bestDropScore = score
+                  bestDropDist = effDist
+                  bestDropVal = val
+                  bestDrop = drop
+                  bestDropHopKind = hopKind
+                  bestDropHopPortalId = hopPortal and hopPortal.id or nil
+                  bestDropHopPortal = hopPortal
                 end
               end
             end
