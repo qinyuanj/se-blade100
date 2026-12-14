@@ -883,8 +883,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local seg1Jumps = 0
     local seg2Jumps = 0
     local lastJumpCount = #host:get_jump_calls()
-    local climbMoveRefreshes = 0
-    local lastMoveCount = #host:get_move_calls()
     local bChar = host:get_character(bot.userId)
     local bState = rt.botManager.bots[bot.userId].aiState
     local toppedOut = false
@@ -895,24 +893,14 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       local jumps = host:get_jump_calls()
       for j = lastJumpCount + 1, #jumps do
         if jumps[j].userId == bot.userId then
-          if by < 1.2 then
+          if math.abs(by - 0.0) <= 0.35 then
             seg1Jumps = seg1Jumps + 1
-          elseif by >= 1.5 and by < 3.4 then
+          elseif math.abs(by - 1.8) <= 0.35 then
             seg2Jumps = seg2Jumps + 1
           end
         end
       end
       lastJumpCount = #jumps
-
-      local moves = host:get_move_calls()
-      if bState.climbPhase ~= 0 then
-        for m = lastMoveCount + 1, #moves do
-          if moves[m].userId == bot.userId then
-            climbMoveRefreshes = climbMoveRefreshes + 1
-          end
-        end
-      end
-      lastMoveCount = #moves
 
       if math.abs(by - SpatialTopology.L1_Y) <= 2e-2 and bz >= -25.0 and not bChar.controller.climbEnabled then
         toppedOut = true
@@ -921,9 +909,75 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     end
 
     assert.is_true(toppedOut, "AI bot must complete two-segment climb under real virtual-unit jump constraint")
-    assert.is_true(seg1Jumps >= 1, "AI bot must trigger native Jump() on seg1, got " .. tostring(seg1Jumps))
-    assert.is_true(seg2Jumps >= 1, "AI bot must trigger native Jump() on seg2, got " .. tostring(seg2Jumps))
-    assert.is_true(climbMoveRefreshes >= 3, "BotManager must periodically refresh move_player during climb, got " .. tostring(climbMoveRefreshes))
+    assert.is_true(seg1Jumps >= 1, "AI bot must trigger native Jump() on seg1 base, got " .. tostring(seg1Jumps))
+    assert.is_true(seg2Jumps >= 1, "AI bot must trigger native Jump() on seg2 step, got " .. tostring(seg2Jumps))
     assert.are.equal(0.0, bState.climbBlacklistUntil[1] or 0.0, "clean two-segment climb must incur zero meltdown")
+  end)
+
+  it("锁定攀爬起跳距离/冷却阈值与攀爬续推期按 CLIMB_MOVE_REFRESH_TICKS 绕过点积节流刷新 move_player", function()
+    local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
+    local AiConfig = require("server.ai_bots.ai_config")
+    local Rng = require("server.core.api").Rng
+
+    -- 1. 锁定 CLIMB_JUMP_TRIGGER_DIST (0.95m) 与 CLIMB_JUMP_COOLDOWN_SEC (0.55s)
+    local rng = Rng.new(11099)
+    local st = ArenaBotBrain.create_state("__bot_jump_contract", "elite", "farmer", rng)
+    local portal = SpatialTopology.CLIMB_PORTALS[1] -- outerCoord=-29.0, normalZ=+1
+    st.climbPhase = AiConfig.CLIMB_PHASE.APPROACH
+    st.climbSlot = portal.slotIndex
+    st.climbPortal = portal
+    st.climbGateOpen = true
+    st.climbEngageStartTime = 10.0
+    st.climbSegEnterTime = 10.0
+    st.climbSegBaseY = 0.0
+    st.laneBias = 0.0
+
+    local botStub = {
+      userId = "__bot_jump_contract",
+      state = Config.PLAYER_STATE.ALIVE,
+      stats = Stats.compute(Stats.copy_stats(nil), Stats.copy_stats(nil), false),
+      health = 100,
+      blades = { 10, 10 },
+      lastMoveX = 0.0,
+      lastMoveZ = 1.0,
+    }
+    -- 距外墙 1.10m (> 0.95m)：不触发起跳
+    local dFar = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -30.10, bodyRadius = 0.6 }, st, nil, 10.0)
+    assert.is_false(dFar.wantJump, "must not trigger climb jump beyond CLIMB_JUMP_TRIGGER_DIST")
+
+    -- 距外墙 0.90m (<= 0.95m)：立即触发起跳
+    local dNear = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.90, bodyRadius = 0.6 }, st, nil, 10.10)
+    assert.is_true(dNear.wantJump, "must trigger climb jump within CLIMB_JUMP_TRIGGER_DIST")
+
+    -- +0.20s (< 0.55s) 冷却期内禁止连跳
+    local dCooldown = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.85, bodyRadius = 0.6 }, st, nil, 10.30)
+    assert.is_false(dCooldown.wantJump, "must respect CLIMB_JUMP_COOLDOWN_SEC")
+
+    -- +0.60s (>= 0.55s) 冷却就绪后允许再次起跳
+    local dReady = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.85, bodyRadius = 0.6 }, st, nil, 10.70)
+    assert.is_true(dReady.wantJump, "must allow climb jump once CLIMB_JUMP_COOLDOWN_SEC elapsed")
+
+    -- 2. 锁定攀爬续推期在完全同向 (dot=1.0)、无门控变化、无跳跃时每 CLIMB_MOVE_REFRESH_TICKS 刷新 move_player
+    local host = FakeHost.new({ start_time = 0.0, seed = 11100 })
+    local rt = Runtime.new(host, { aiEnabled = true })
+    rt:set_ai_target_population(0)
+    local bot = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -30.0 })
+    local entry = rt.botManager.bots[bot.userId]
+    entry.aiState.climbPhase = AiConfig.CLIMB_PHASE.CLIMB_SEG1
+    entry.aiState.climbPortal = portal
+    entry.lastClimbEnabled = true
+    entry.lastMoving = true
+    entry.lastDirX = 0.0
+    entry.lastDirZ = 1.0
+    entry.climbMoveRefreshCount = 0
+
+    local movesBefore = #host:get_move_calls()
+    local sameDirDecision = { moveX = 0.0, moveZ = 1.0, climbEnabled = true, wantJump = false, wantRoll = false }
+    local totalTicks = AiConfig.CLIMB_MOVE_REFRESH_TICKS * 3
+    for i = 1, totalTicks do
+      rt.botManager:_apply_decision(bot.userId, bot, { x = 0.0, y = 0.0, z = -30.0 }, entry, sameDirDecision, i * Config.FIXED_DT, nil)
+    end
+    local pureRefreshMoves = #host:get_move_calls() - movesBefore
+    assert.are.equal(3, pureRefreshMoves, "must refresh move_player exactly every CLIMB_MOVE_REFRESH_TICKS during same-dir climb continuation")
   end)
 end)

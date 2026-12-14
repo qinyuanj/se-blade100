@@ -8,6 +8,22 @@ local PHYS_GRAVITY = 28.0
 local PHYS_JUMP_VY = 7.6
 local PHYS_ROLL_DURATION = 0.48
 local PHYS_ROLL_SPEED = 11.5
+-- 虚拟单位起跳触发翻越衔接的时间窗（覆盖距墙 0.95m 起跳飞抵墙面约 0.16s 加接管余量）与贴地高度容差
+local BOT_CLIMB_JUMP_WINDOW_SEC = 0.50
+local BOT_CLIMB_JUMP_BASE_TOL = 0.35
+
+local function can_bot_lift_wall(isBotUnit, char, curY, segBaseY, clockNow)
+  if not isBotUnit then
+    return true
+  end
+  if curY > segBaseY + 0.05 then
+    return true
+  end
+  return char._lastJumpAt ~= nil
+    and (clockNow - char._lastJumpAt) <= BOT_CLIMB_JUMP_WINDOW_SEC
+    and char._lastJumpY ~= nil
+    and math.abs(char._lastJumpY - segBaseY) <= BOT_CLIMB_JUMP_BASE_TOL
+end
 
 local function make_lcg(seed)
   local state = seed or 123456789
@@ -108,6 +124,8 @@ function FakeHost.new(opts)
     end
     char.vy = 0.0
     char._rollBoostUntil = 0.0
+    char._lastJumpAt = nil
+    char._lastJumpY = nil
     char.configured = true
   end
 
@@ -314,6 +332,8 @@ function FakeHost.new(opts)
     char._rollRemain = 0.0
     char._wantJump = false
     char._wantRoll = false
+    char._lastJumpAt = nil
+    char._lastJumpY = nil
   end
 
   function host.raycast_static(ox, oy, oz, dx, dy, dz)
@@ -596,7 +616,7 @@ function FakeHost.new(opts)
             vy = PHYS_JUMP_VY
             onGround = false
             char._lastJumpY = curY
-            char._lastJumpTime = clockNow
+            char._lastJumpAt = clockNow
           end
         end
 
@@ -661,16 +681,8 @@ function FakeHost.new(opts)
                 vy = 0.0
                 -- 真实 SE 引擎约束：服务端虚拟 EggyUnit 仅贴墙 Move 进入 Climbing 但零垂直抬升，
                 -- 必须由本段 Jump() 触发起跳翻越才能越上 1.8m 墙体；真人玩家保持原生连续攀爬。
-                local canLiftSeg1 = (not isBotUnit)
-                  or (curY > cp.baseY + 0.05)
-                  or (
-                    char._lastJumpTime ~= nil
-                    and (clockNow - char._lastJumpTime) <= 0.50
-                    and char._lastJumpY ~= nil
-                    and math.abs(char._lastJumpY - cp.baseY) <= 0.35
-                  )
                 local clampedAlong = cp.outerCoord - 0.01 * inward
-                if canLiftSeg1 then
+                if can_bot_lift_wall(isBotUnit, char, curY, cp.baseY, clockNow) then
                   curY = math.min(cp.stepY, curY + climbSpeed * stepDt)
                   if curY >= cp.stepY - 1e-4 then
                     curY = cp.stepY
@@ -700,16 +712,8 @@ function FakeHost.new(opts)
               if climbEnabled and pushDot > 0.2 then
                 isClimbingWall = true
                 vy = 0.0
-                local canLiftSeg2 = (not isBotUnit)
-                  or (curY > cp.stepY + 0.05)
-                  or (
-                    char._lastJumpTime ~= nil
-                    and (clockNow - char._lastJumpTime) <= 0.50
-                    and char._lastJumpY ~= nil
-                    and math.abs(char._lastJumpY - cp.stepY) <= 0.35
-                  )
                 local clampedAlong = cp.wall2Coord - 0.01 * inward
-                if canLiftSeg2 then
+                if can_bot_lift_wall(isBotUnit, char, curY, cp.stepY, clockNow) then
                   curY = math.min(cp.topY, curY + climbSpeed * stepDt)
                   if curY >= cp.topY - 1e-4 then
                     curY = cp.topY
