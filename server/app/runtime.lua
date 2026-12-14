@@ -129,7 +129,7 @@ function Runtime:_step_tick(now)
 
   SessionLifecycle.step_status_timers(self, now, fxEvents)
   CombatSettlement.expire_world_drops(self, now)
-  CombatSettlement.step_ice_refill(self)
+  CombatSettlement.step_ice_refill(self, now)
 
   if self.botManager then
     self.botManager:tick_population(now)

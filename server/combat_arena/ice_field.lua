@@ -1,6 +1,7 @@
 local Kernel = require("common.kernel.api")
 local Config = Kernel.Config
 local Geometry = Kernel.Geometry
+local SpatialTopology = Kernel.SpatialTopology
 local SpatialGrid = require("server.core.api").SpatialGrid
 local Spawner = require("server.combat_arena.spawner")
 
@@ -41,6 +42,7 @@ function IceField.new()
     nextId = 0,
     refillTicks = 0,
     hitCooldowns = {},
+    dropBag = Spawner.new_drop_bag(),
   }
 end
 
@@ -53,7 +55,7 @@ function IceField.clear_player(field, userId)
   end
 end
 
-function IceField.spawn_gm_ice(field, kind, sx, sy, sz, rand)
+function IceField.spawn_gm_ice(field, kind, sx, sy, sz, rand, now)
   local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
   local reward = Spawner.roll_ice_drop(kind, rand)
   field.nextId = field.nextId + 1
@@ -70,6 +72,7 @@ function IceField.spawn_gm_ice(field, kind, sx, sy, sz, rand)
     rewardId = reward.id,
     rewardType = reward.type,
     gmSpawned = true,
+    spawnTime = now or 0.0,
   }
   field.blocks[id] = block
   field.count = field.count + 1
@@ -97,11 +100,122 @@ function IceField.clear_gm_ice(field, onRemoved)
   return #iceIds
 end
 
-function IceField.refill(field, target, alivePositions, rand, onSpawn)
+local function compare_idle_candidates(a, b)
+  if a.spawnTime ~= b.spawnTime then
+    return a.spawnTime < b.spawnTime
+  end
+  return tostring(a.id) < tostring(b.id)
+end
+
+function IceField.recycle_idle(field, now, alivePositions, onRemoved, opts)
+  local tNow = now or 0.0
+  local l0Ttl = (opts and opts.l0Ttl) or Config.ICE_IDLE_TTL_SEC or 45.0
+  local poiTtl = (opts and opts.poiTtl) or Config.ICE_POI_IDLE_TTL_SEC or 35.0
+  local safeDist = (opts and opts.safeDist) or Config.ICE_IDLE_RECYCLE_SAFE_DIST or 14.0
+  local safeDistSq = safeDist * safeDist
+  local maxRecycle = (opts and opts.maxRecycle) or Config.ICE_IDLE_RECYCLE_MAX_PER_CYCLE or 6
+  if maxRecycle <= 0 or (field.count or 0) <= 0 then
+    return 0
+  end
+
+  local nAlive = alivePositions and #alivePositions or 0
+  local candidates = nil
+  for _, block in pairs(field.blocks) do
+    if block and not block.gmSpawned and block.hp == block.maxHp and block.spawnTime ~= nil then
+      local ttl = (SpatialTopology.get_layer_index(block.y) >= 1) and poiTtl or l0Ttl
+      if (tNow + TIME_EPS - block.spawnTime) >= ttl then
+        local safe = true
+        for i = 1, nAlive do
+          local pos = alivePositions[i]
+          if math.abs((pos.y or 0.0) - (block.y or 0.0)) <= Config.MAX_HEIGHT_DIFF then
+            local dx = pos.x - block.x
+            local dz = pos.z - block.z
+            if dx * dx + dz * dz <= safeDistSq then
+              safe = false
+              break
+            end
+          end
+        end
+        if safe then
+          if not candidates then
+            candidates = { block }
+          else
+            candidates[#candidates + 1] = block
+          end
+        end
+      end
+    end
+  end
+
+  if not candidates then
+    return 0
+  end
+  if #candidates > 1 then
+    table.sort(candidates, compare_idle_candidates)
+  end
+
+  local nRecycle = math.min(#candidates, maxRecycle)
+  for i = 1, nRecycle do
+    local block = candidates[i]
+    local id = block.id
+    field.blocks[id] = nil
+    field.count = math.max(0, field.count - 1)
+    SpatialGrid.remove(field.grid, block)
+    field.hitCooldowns[id] = nil
+    if onRemoved then
+      onRemoved(id, block)
+    end
+  end
+  return nRecycle
+end
+
+local function collect_held_stock_counts(blocks, worldDrops)
+  local counts = {}
+  local order = Config.HELD_ITEM_ORDER
+  for i = 1, #order do
+    counts[order[i]] = 0
+  end
+  if blocks then
+    for _, b in pairs(blocks) do
+      if b and (b.hp or 0) > 0 and b.rewardKind == "held" and counts[b.rewardId] ~= nil then
+        counts[b.rewardId] = counts[b.rewardId] + 1
+      end
+    end
+  end
+  if worldDrops then
+    for _, d in pairs(worldDrops) do
+      if d and d.rewardKind == "held" and counts[d.rewardId] ~= nil then
+        counts[d.rewardId] = counts[d.rewardId] + 1
+      end
+    end
+  end
+  return counts
+end
+
+function IceField.refill(field, target, alivePositions, rand, onSpawn, opts)
   local quota = Spawner.refill_quota(field.count, target)
   if quota <= 0 then
     return 0
   end
+
+  local tNow = 0.0
+  local worldDrops = nil
+  if type(opts) == "number" then
+    tNow = opts
+  elseif type(opts) == "table" then
+    tNow = opts.now or 0.0
+    worldDrops = opts.worldDrops
+  end
+
+  field.dropBag = field.dropBag or Spawner.new_drop_bag()
+  local stockCounts = collect_held_stock_counts(field.blocks, worldDrops)
+  local minQuota, nominalQuota = Spawner.compute_held_quotas(target)
+  local stockCtx = {
+    counts = stockCounts,
+    minQuota = minQuota,
+    nominalQuota = nominalQuota,
+  }
+
   local spawned = 0
   local poiBudget = math.max(1, math.ceil(quota * 0.45))
   local poiSpawned = 0
@@ -121,7 +235,7 @@ function IceField.refill(field, target, alivePositions, rand, onSpawn)
     end
     if ix ~= nil then
       local kind = Spawner.roll_ice_kind(rand, anchor)
-      local reward = Spawner.roll_ice_drop(kind, rand, anchor)
+      local reward = Spawner.roll_ice_drop_stateful(field.dropBag, kind, rand, anchor, stockCtx)
       local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
       field.nextId = field.nextId + 1
       local id = "ice_" .. tostring(field.nextId)
@@ -136,10 +250,14 @@ function IceField.refill(field, target, alivePositions, rand, onSpawn)
         rewardKind = reward.kind,
         rewardId = reward.id,
         rewardType = reward.type,
+        spawnTime = tNow,
       }
       field.blocks[id] = block
       field.count = field.count + 1
       SpatialGrid.add(field.grid, block)
+      if reward.kind == "held" and stockCounts[reward.id] ~= nil then
+        stockCounts[reward.id] = stockCounts[reward.id] + 1
+      end
       if onSpawn then
         onSpawn(block)
       end
@@ -158,12 +276,12 @@ function IceField.tick_refill(field)
   return true
 end
 
-function IceField.step_refill(field, target, alivePositionsOrFn, rand, onSpawn)
+function IceField.step_refill(field, target, alivePositionsOrFn, rand, onSpawn, opts)
   if not IceField.tick_refill(field) then
     return 0, false
   end
   local alivePositions = type(alivePositionsOrFn) == "function" and alivePositionsOrFn() or alivePositionsOrFn
-  return IceField.refill(field, target, alivePositions, rand, onSpawn), true
+  return IceField.refill(field, target, alivePositions, rand, onSpawn, opts), true
 end
 
 function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)

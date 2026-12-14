@@ -1,11 +1,16 @@
 local Kernel = require("common.kernel.api")
 local Config = Kernel.Config
 local Geometry = Kernel.Geometry
+local SpatialTopology = Kernel.SpatialTopology
 local Stats = Kernel.Stats
 local ServerCore = require("server.core.api")
 local Rng = ServerCore.Rng
 local SpatialGrid = ServerCore.SpatialGrid
 local CombatArena = require("server.combat_arena.api")
+local Spawner = require("server.combat_arena.spawner")
+local IceField = require("server.combat_arena.ice_field")
+local Runtime = require("server.app.api").Runtime
+local FakeHost = require("tests.support.fake_host")
 
 local function make_attacker_snap(userId, x, y, z, thetaPrev, dTheta, bladeLevel)
   local perm = Stats.copy_stats({})
@@ -216,6 +221,507 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
     local n = SpatialGrid.query_box_raw(iceGrid, gmIce.x, gmIce.z, 0.5, buf)
     for i = 1, n do
       assert.are_not.equal(gmIce.id, buf[i].id)
+    end
+  end)
+end)
+
+describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存配额与距离门控回收", function()
+  local function make_forced_held_pool(poolKey, fn)
+    local pool = Config.ICE_DROP_POOLS[poolKey]
+    local origUp = pool.categoryWeights.upgrade
+    local origHeld = pool.categoryWeights.held
+    pool.categoryWeights.upgrade = 0
+    pool.categoryWeights.held = 1
+    local ok, err = pcall(fn)
+    pool.categoryWeights.upgrade = origUp
+    pool.categoryWeights.held = origHeld
+    assert.is_true(ok, err)
+  end
+
+  it("两层掉落池与类别解耦：无状态 roll_ice_drop 与 bagState==nil 回退保持兼容且不受升级权重漂移影响", function()
+    local function seq_rand(seq)
+      local i = 0
+      return function()
+        i = i + 1
+        return seq[i] or 0.0
+      end
+    end
+
+    local pool = Config.ICE_DROP_POOLS.normal
+    local origW = pool.upgrades[1].weight
+    local ok, err = pcall(function()
+      pool.upgrades[1].weight = 5000
+      local heldCount = 0
+      for step = 0, 99 do
+        local rCat = (step + 0.5) / 100
+        local d1 = Spawner.roll_ice_drop(Config.ICE_KIND.NORMAL, seq_rand({ rCat, 0.1 }))
+        local d2 = Spawner.roll_ice_drop_stateful(nil, Config.ICE_KIND.NORMAL, seq_rand({ rCat, 0.1 }))
+        assert.are.equal(d1.kind, d2.kind)
+        assert.are.equal(d1.id, d2.id)
+        if d1.kind == "held" then
+          heldCount = heldCount + 1
+        end
+      end
+      assert.are.equal(24, heldCount)
+    end)
+    pool.upgrades[1].weight = origW
+    assert.is_true(ok, err)
+  end)
+
+  it("加权洗牌袋：单周期内类别与持有道具严格无放回精确配比，跨袋边界防连重且连重率极低", function()
+    -- 1. 类别洗牌袋精确配比（normal: 19/6, rare: 18/7, rare_high: 7/3）
+    local bagCat = Spawner.new_drop_bag()
+    local rngCat = Rng.new(9101)
+    local catExpect = {
+      { kind = Config.ICE_KIND.NORMAL, anchor = nil, len = 25, up = 19, held = 6 },
+      { kind = Config.ICE_KIND.RARE, anchor = nil, len = 25, up = 18, held = 7 },
+      { kind = Config.ICE_KIND.RARE, anchor = { layer = 1 }, len = 10, up = 7, held = 3 },
+    }
+    for _, spec in ipairs(catExpect) do
+      local up, held = 0, 0
+      for _ = 1, spec.len do
+        local d = Spawner.roll_ice_drop_stateful(bagCat, spec.kind, rngCat.nextFloat, spec.anchor, nil)
+        if d.kind == "upgrade" then
+          up = up + 1
+        else
+          held = held + 1
+        end
+      end
+      assert.are.equal(spec.up, up)
+      assert.are.equal(spec.held, held)
+    end
+
+    -- 2. 持有道具洗牌袋在单周期内严格无放回精确分布
+    local heldCycleSpecs = {
+      {
+        poolKey = "normal", kind = Config.ICE_KIND.NORMAL, anchor = nil, len = 25,
+        expected = { Teleport = 8, Potion = 7, Snowball = 6, Flashbang = 4 },
+      },
+      {
+        poolKey = "rare", kind = Config.ICE_KIND.RARE, anchor = nil, len = 25,
+        expected = { Snowball = 8, Flashbang = 8, Teleport = 5, Potion = 4 },
+      },
+      {
+        poolKey = "rare_high", kind = Config.ICE_KIND.RARE, anchor = { layer = 2 }, len = 50,
+        expected = { Flashbang = 15, Snowball = 14, Teleport = 12, Potion = 9 },
+      },
+    }
+    for _, spec in ipairs(heldCycleSpecs) do
+      make_forced_held_pool(spec.poolKey, function()
+        local bag = Spawner.new_drop_bag()
+        local rng = Rng.new(9102)
+        local counts = {}
+        for _ = 1, spec.len do
+          local d = Spawner.roll_ice_drop_stateful(bag, spec.kind, rng.nextFloat, spec.anchor, nil)
+          assert.are.equal("held", d.kind)
+          counts[d.id] = (counts[d.id] or 0) + 1
+        end
+        assert.are.same(spec.expected, counts)
+      end)
+    end
+
+    -- 3. 跨袋边界防连重 + 1000 次连续抽取极低连重率（远低于纯独立随机约 31.3%）
+    make_forced_held_pool("normal", function()
+      local bag = Spawner.new_drop_bag()
+      local rng = Rng.new(9103)
+      local prev = nil
+      local repeats = 0
+      local crossBoundaryRepeats = 0
+      local totalDraws = 1000
+      for i = 1, totalDraws do
+        local d = Spawner.roll_ice_drop_stateful(bag, Config.ICE_KIND.NORMAL, rng.nextFloat, nil, nil)
+        if prev ~= nil and d.id == prev then
+          repeats = repeats + 1
+          if (i - 1) % 25 == 0 then
+            crossBoundaryRepeats = crossBoundaryRepeats + 1
+          end
+        end
+        prev = d.id
+      end
+      assert.are.equal(0, crossBoundaryRepeats)
+      assert.is_true((repeats / (totalDraws - 1)) < 0.05)
+    end)
+  end)
+
+  it("类别洗牌袋干旱期上限：单袋内连续 upgrade 不超过 5 次且保持精确计数", function()
+    local specs = {
+      { kind = Config.ICE_KIND.NORMAL, anchor = nil, len = 25, up = 19, held = 6 },
+      { kind = Config.ICE_KIND.RARE, anchor = nil, len = 25, up = 18, held = 7 },
+      { kind = Config.ICE_KIND.RARE, anchor = { layer = 1 }, len = 10, up = 7, held = 3 },
+    }
+    local extremeRands = {
+      function() return 0.999999 end,
+      function() return 0.0 end,
+    }
+    for _, spec in ipairs(specs) do
+      for _, extremeRand in ipairs(extremeRands) do
+        local bagWorst = Spawner.new_drop_bag()
+        local up, held, upRun, maxRun = 0, 0, 0, 0
+        for _ = 1, spec.len do
+          local d = Spawner.roll_ice_drop_stateful(bagWorst, spec.kind, extremeRand, spec.anchor, nil)
+          if d.kind == "upgrade" then
+            up = up + 1
+            upRun = upRun + 1
+            if upRun > maxRun then
+              maxRun = upRun
+            end
+          else
+            held = held + 1
+            upRun = 0
+          end
+        end
+        assert.are.equal(spec.up, up)
+        assert.are.equal(spec.held, held)
+        assert.is_true(maxRun <= 5, "worst-case max upgrade streak=" .. tostring(maxRun))
+      end
+
+      for seedOffset = 0, 19 do
+        local bag = Spawner.new_drop_bag()
+        local rng = Rng.new(9500 + seedOffset)
+        local bagUp, bagHeld, run, bagMaxRun = 0, 0, 0, 0
+        for _ = 1, spec.len do
+          local d = Spawner.roll_ice_drop_stateful(bag, spec.kind, rng.nextFloat, spec.anchor, nil)
+          if d.kind == "upgrade" then
+            bagUp = bagUp + 1
+            run = run + 1
+            if run > bagMaxRun then
+              bagMaxRun = run
+            end
+          else
+            bagHeld = bagHeld + 1
+            run = 0
+          end
+        end
+        assert.are.equal(spec.up, bagUp)
+        assert.are.equal(spec.held, bagHeld)
+        assert.is_true(bagMaxRun <= 5, "seeded max upgrade streak=" .. tostring(bagMaxRun))
+      end
+    end
+  end)
+
+  it("动态库存配额门控：随 4/32/100 人伸缩，同时统计场上冰块与地面掉落，缺额优先与封顶延后", function()
+    local min4, nom4 = Spawner.compute_held_quotas(Spawner.target_ice_count(4))
+    local min32, nom32 = Spawner.compute_held_quotas(Spawner.target_ice_count(32))
+    local min100, nom100 = Spawner.compute_held_quotas(Spawner.target_ice_count(100))
+
+    assert.are.same({ Teleport = 4, Snowball = 4, Potion = 3, Flashbang = 3 }, min4)
+    assert.are.same({ Teleport = 5, Snowball = 5, Potion = 4, Flashbang = 4 }, nom4)
+    assert.are.same({ Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5 }, min32)
+    assert.are.same({ Teleport = 8, Snowball = 7, Potion = 7, Flashbang = 6 }, nom32)
+    assert.are.same({ Teleport = 11, Snowball = 10, Potion = 10, Flashbang = 9 }, min100)
+    assert.are.same({ Teleport = 14, Snowball = 13, Potion = 12, Flashbang = 11 }, nom100)
+
+    for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
+      assert.is_true(min4[itemId] >= 1 and min4[itemId] < nom4[itemId])
+      assert.is_true(min32[itemId] > min4[itemId] and nom32[itemId] > nom4[itemId])
+      assert.is_true(min100[itemId] > min32[itemId] and nom100[itemId] > nom32[itemId])
+    end
+    assert.is_true(nom100.Teleport >= nom100.Snowball and nom100.Snowball >= nom100.Potion and nom100.Potion >= nom100.Flashbang)
+
+    -- 直接测试 stockCtx 优先级：缺额最大优先，避开上一件后再按 HELD_ITEM_ORDER
+    make_forced_held_pool("normal", function()
+      local bag = Spawner.new_drop_bag()
+      local rng = Rng.new(9201)
+      -- 预先消耗部分袋后构造 Teleport 缺额最大但等于 lastHeldId、Snowball 同样满缺额的情况
+      bag.lastHeldId = Config.HELD_ITEM.TELEPORT
+      local stockCtx = {
+        counts = { Teleport = 0, Snowball = 0, Potion = 2, Flashbang = 2 },
+        minQuota = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2 },
+        nominalQuota = { Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5 },
+      }
+      local picked = Spawner.roll_ice_drop_stateful(bag, Config.ICE_KIND.NORMAL, rng.nextFloat, nil, stockCtx)
+      assert.are.equal(Config.HELD_ITEM.SNOWBALL, picked.id)
+
+      -- 所有在场库存接近/超过 nominal，仅 Flashbang 低于 nominal，验证不会盲目刷出超标 Teleport
+      local bag2 = Spawner.new_drop_bag()
+      local stockCtxNom = {
+        counts = { Teleport = 8, Snowball = 8, Potion = 7, Flashbang = 2 },
+        minQuota = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2 },
+        nominalQuota = { Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5 },
+      }
+      local pickedNom = Spawner.roll_ice_drop_stateful(bag2, Config.ICE_KIND.NORMAL, rng.nextFloat, nil, stockCtxNom)
+      assert.are.equal(Config.HELD_ITEM.FLASHBANG, pickedNom.id)
+    end)
+
+    -- 结合 Arena:refill_ice 与地面 worldDrops 的联动：地上已有超额 Teleport/Snowball 时，新刷冰块优先补足 Potion/Flashbang
+    make_forced_held_pool("normal", function()
+      make_forced_held_pool("rare", function()
+        make_forced_held_pool("rare_high", function()
+          local arena = CombatArena.new()
+          local rng = Rng.new(9202)
+          local target = Spawner.target_ice_count(4) -- 64
+          local _, nom = Spawner.compute_held_quotas(target)
+          for i = 1, nom.Teleport + 2 do
+            arena:spawn_drop({
+              source = "ice", rewardKind = "held", rewardId = Config.HELD_ITEM.TELEPORT,
+              x = 40.0 + i * 0.5, y = 0.0, z = 40.0,
+            }, 0.0)
+          end
+          for i = 1, nom.Snowball + 2 do
+            arena:spawn_drop({
+              source = "ice", rewardKind = "held", rewardId = Config.HELD_ITEM.SNOWBALL,
+              x = -40.0 - i * 0.5, y = 0.0, z = -40.0,
+            }, 0.0)
+          end
+
+          local spawnedCounts = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0 }
+          local firstHeadroom = nom.Potion + nom.Flashbang
+          local headroomCounts = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0 }
+          local idx = 0
+          arena:refill_ice(target, {}, rng.nextFloat, function(b)
+            idx = idx + 1
+            spawnedCounts[b.rewardId] = (spawnedCounts[b.rewardId] or 0) + 1
+            if idx <= firstHeadroom then
+              headroomCounts[b.rewardId] = (headroomCounts[b.rewardId] or 0) + 1
+            end
+          end, 1.0)
+          assert.is_true((spawnedCounts.Potion + spawnedCounts.Flashbang) > (spawnedCounts.Teleport + spawnedCounts.Snowball))
+          assert.are.equal(0, headroomCounts.Teleport)
+          assert.are.equal(0, headroomCounts.Snowball)
+          assert.are.equal(nom.Potion, headroomCounts.Potion)
+          assert.are.equal(nom.Flashbang, headroomCounts.Flashbang)
+        end)
+      end)
+    end)
+  end)
+
+  it("距离门控空闲轮转：L0 45s / POI 35s 分层 TTL、残血与 GM 豁免、<=14m 冻结、单次上限 6 及静默清理", function()
+    local field = IceField.new()
+    local function add_test_block(id, kind, x, y, z, hp, maxHp, spawnTime, gmSpawned)
+      local b = {
+        id = id,
+        kind = kind,
+        x = x,
+        y = y,
+        z = z,
+        hp = hp,
+        maxHp = maxHp,
+        rewardKind = "upgrade",
+        rewardId = "blade_level",
+        rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL,
+        spawnTime = spawnTime,
+        gmSpawned = gmSpawned,
+      }
+      field.blocks[id] = b
+      field.count = field.count + 1
+      SpatialGrid.add(field.grid, b)
+      return b
+    end
+
+    local bL0 = add_test_block("ice_l0", Config.ICE_KIND.NORMAL, -60.0, SpatialTopology.L0_Y, 0.0, 30, 30, 0.0, false)
+    local bL1 = add_test_block("ice_l1", Config.ICE_KIND.RARE, -22.0, SpatialTopology.L1_Y, -22.0, 80, 80, 0.0, false)
+    local bL2 = add_test_block("ice_l2", Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, 80, 80, 0.0, false)
+    local bDamaged = add_test_block("ice_dmg", Config.ICE_KIND.NORMAL, 60.0, SpatialTopology.L0_Y, 0.0, 20, 30, 0.0, false)
+    local bGm = add_test_block("gm_ice_1", Config.ICE_KIND.RARE, 70.0, SpatialTopology.L1_Y, 0.0, 80, 80, 0.0, true)
+
+    -- 34.9s 时全部未超时
+    assert.are.equal(0, IceField.recycle_idle(field, 34.9, {}))
+    assert.are.equal(5, field.count)
+
+    -- 35.0s：有玩家恰好距 L1 冰块 14.0m 时（<=14m），L1 被保护不回收，仅 L2 被回收
+    local removed35 = {}
+    local n35 = IceField.recycle_idle(field, 35.0, {
+      { x = bL1.x + 14.0, y = SpatialTopology.L1_Y, z = bL1.z },
+    }, function(id)
+      removed35[#removed35 + 1] = id
+    end)
+    assert.are.equal(1, n35)
+    assert.are.same({ "ice_l2" }, removed35)
+    assert.is_nil(field.blocks["ice_l2"])
+    local buf = {}
+    local nGrid = SpatialGrid.query_box_raw(field.grid, bL2.x, bL2.z, 1.0, buf)
+    for i = 1, nGrid do
+      assert.are_not.equal("ice_l2", buf[i].id)
+    end
+    assert.is_nil(bL2._gridKey)
+
+    -- 玩家退至 14.1m（>14m），L1 立即允许回收；此时 44.9s 下 L0 仍未满 45s
+    local n44 = IceField.recycle_idle(field, 44.9, {
+      { x = bL1.x + 14.1, y = SpatialTopology.L1_Y, z = bL1.z },
+    })
+    assert.are.equal(1, n44)
+    assert.is_nil(field.blocks["ice_l1"])
+    assert.is_not_nil(field.blocks["ice_l0"])
+
+    -- 45.0s：L0 到期回收；残血冰块与 GM 冰块直到 100s 仍豁免
+    assert.are.equal(1, IceField.recycle_idle(field, 45.0, {}))
+    assert.is_nil(field.blocks["ice_l0"])
+    assert.are.equal(0, IceField.recycle_idle(field, 100.0, {}))
+    assert.is_not_nil(field.blocks["ice_dmg"])
+    assert.is_not_nil(field.blocks["gm_ice_1"])
+    assert.are.equal(2, field.count)
+
+    -- 单周期上限 6 个与最老优先排序（spawnTime 升序，同时间按 id 字典序升序），并清理 hitCooldowns
+    local capField = IceField.new()
+    for i = 1, 10 do
+      local id = "ice_c_" .. string.format("%02d", i)
+      local st = (i <= 3) and 1.0 or (1.0 + i * 0.5)
+      local b = {
+        id = id, kind = Config.ICE_KIND.NORMAL,
+        x = i * 6.0, y = SpatialTopology.L0_Y, z = 0.0,
+        hp = 30, maxHp = 30, rewardKind = "upgrade", rewardId = "blade_level", rewardType = 1,
+        spawnTime = st,
+      }
+      capField.blocks[id] = b
+      capField.count = capField.count + 1
+      SpatialGrid.add(capField.grid, b)
+      capField.hitCooldowns[id] = { p1 = 0.5 }
+    end
+    local capRemoved = {}
+    local recycled = IceField.recycle_idle(capField, 100.0, {}, function(id)
+      capRemoved[#capRemoved + 1] = id
+    end)
+    assert.are.equal(Config.ICE_IDLE_RECYCLE_MAX_PER_CYCLE, recycled)
+    assert.are.same({ "ice_c_01", "ice_c_02", "ice_c_03", "ice_c_04", "ice_c_05", "ice_c_06" }, capRemoved)
+    assert.are.equal(4, capField.count)
+    assert.is_nil(capField.hitCooldowns["ice_c_01"])
+  end)
+
+  it("层感知空闲轮转：L0 正下方玩家不阻挡 L1 POI 回收，同层 L1 14m 内玩家正常阻挡", function()
+    local field = IceField.new()
+    local function add_poi(id)
+      local b = {
+        id = id,
+        kind = Config.ICE_KIND.RARE,
+        x = -22.0,
+        y = SpatialTopology.L1_Y,
+        z = -22.0,
+        hp = 80,
+        maxHp = 80,
+        rewardKind = "upgrade",
+        rewardId = "blade_level",
+        rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL,
+        spawnTime = 0.0,
+        gmSpawned = false,
+      }
+      field.blocks[id] = b
+      field.count = field.count + 1
+      SpatialGrid.add(field.grid, b)
+      return b
+    end
+
+    -- 1. L0 玩家正处于 L1 POI 冰块正下方（XZ 距离 0m，高度差 3.6 > MAX_HEIGHT_DIFF），不阻挡回收
+    add_poi("poi_l1_a")
+    local nBelow = IceField.recycle_idle(field, 35.0, {
+      { x = -22.0, y = SpatialTopology.L0_Y, z = -22.0 },
+    })
+    assert.are.equal(1, nBelow)
+    assert.is_nil(field.blocks["poi_l1_a"])
+
+    -- 2. 同层 L1 玩家距冰块 13.5m（<= 14m 且同层），正常阻挡回收；退至 14.5m 后允许回收
+    add_poi("poi_l1_b")
+    local nSameLayerNear = IceField.recycle_idle(field, 35.0, {
+      { x = -22.0 + 13.5, y = SpatialTopology.L1_Y, z = -22.0 },
+    })
+    assert.are.equal(0, nSameLayerNear)
+    assert.is_not_nil(field.blocks["poi_l1_b"])
+
+    local nSameLayerFar = IceField.recycle_idle(field, 35.0, {
+      { x = -22.0 + 14.5, y = SpatialTopology.L1_Y, z = -22.0 },
+    })
+    assert.are.equal(1, nSameLayerFar)
+    assert.is_nil(field.blocks["poi_l1_b"])
+  end)
+
+  it("Runtime 端到端空闲轮转：静默回收过期 POI/L0 冰块并立即补刷，全程零破冰与掉落 FX", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 9301 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("p1", "Observer")
+    -- 将观察者放在东南外环角落，远离中心 L1/L2 POI（>14m）
+    host:set_player_position("p1", 86.0, 0.0, 86.0)
+
+    -- t=2.0s 首次补刷生成 POI 冰块
+    host:tick_frames(rt, 60, 1 / 30)
+    local initialPoiIds = {}
+    for id, b in pairs(host:get_ice_blocks()) do
+      if SpatialTopology.get_layer_index(b.y) >= 1 then
+        initialPoiIds[#initialPoiIds + 1] = id
+      end
+    end
+    assert.is_true(#initialPoiIds > 0)
+
+    -- 先补满若干周期使 L1/L2 与 L0 冰块稳定在场
+    for _ = 1, 5 do
+      host:tick_frames(rt, 60, 1 / 30)
+    end
+    local fxBefore = #host:get_fx_batches()
+
+    -- 推进 36s（超过 POI 35s TTL），观察至少有首批 POI 冰块被静默替换，且零破冰/掉落 FX
+    host:tick_frames(rt, 36 * 30, 1 / 30)
+    local curBlocks = host:get_ice_blocks()
+    local survivedCount = 0
+    for _, id in ipairs(initialPoiIds) do
+      if curBlocks[id] then
+        survivedCount = survivedCount + 1
+      end
+    end
+    assert.is_true(survivedCount < #initialPoiIds)
+
+    local batches = host:get_fx_batches()
+    for bi = fxBefore + 1, #batches do
+      for _, ev in ipairs(batches[bi]) do
+        assert.are_not.equal("ice_break", ev.type)
+        assert.are_not.equal("loot_drop_spawn", ev.type)
+      end
+    end
+  end)
+
+  it("全图多轮稳态补给与同种子确定性复现：4 种持有道具全图占比贴近 28/26/24/22 且同种子完全一致", function()
+    local function run_sim(seed)
+      local arena = CombatArena.new()
+      local rng = Rng.new(seed)
+      local target = arena:target_ice_count(32)
+      local heldCounts = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0 }
+      local totalHeld = 0
+      local now = 0.0
+      for step = 1, 30 do
+        now = step * Config.ICE_REFILL_INTERVAL
+        arena:recycle_idle_ice(now, {})
+        arena:refill_ice(target, {}, rng.nextFloat, function(b)
+          if b.rewardKind == "held" and heldCounts[b.rewardId] ~= nil then
+            heldCounts[b.rewardId] = heldCounts[b.rewardId] + 1
+            totalHeld = totalHeld + 1
+          end
+        end, now)
+        -- 模拟玩家定期消耗部分全场冰块以持续触发多轮补给
+        if step % 3 == 0 then
+          local blocks = arena:get_ice_view()
+          local ids = {}
+          for id in pairs(blocks) do
+            ids[#ids + 1] = id
+          end
+          table.sort(ids)
+          for k = 1, math.min(18, #ids) do
+            local blk = blocks[ids[k]]
+            blocks[ids[k]] = nil
+            arena._iceField.count = math.max(0, arena._iceField.count - 1)
+            SpatialGrid.remove(arena._iceField.grid, blk)
+          end
+        end
+      end
+
+      local snapshot = {}
+      local blocks = arena:get_ice_view()
+      for id, b in pairs(blocks) do
+        snapshot[#snapshot + 1] = {
+          id = id, kind = b.kind, x = b.x, y = b.y, z = b.z,
+          rewardKind = b.rewardKind, rewardId = b.rewardId, spawnTime = b.spawnTime,
+        }
+      end
+      table.sort(snapshot, function(a, b) return a.id < b.id end)
+      return heldCounts, totalHeld, snapshot
+    end
+
+    local countsA, totalA, snapA = run_sim(20261214)
+    local countsB, totalB, snapB = run_sim(20261214)
+    assert.are.same(countsA, countsB)
+    assert.are.equal(totalA, totalB)
+    assert.are.same(snapA, snapB)
+    assert.is_true(totalA >= 40)
+
+    for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
+      local share = countsA[itemId] / totalA
+      assert.is_true(share >= 0.14 and share <= 0.40, itemId .. " 占比失衡: " .. tostring(share))
     end
   end)
 end)

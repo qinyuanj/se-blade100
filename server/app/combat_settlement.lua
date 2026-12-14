@@ -222,18 +222,22 @@ function CombatSettlement.remove_world_drop(ctx, id)
   return removed
 end
 
-function CombatSettlement.step_ice_refill(ctx)
+function CombatSettlement.step_ice_refill(ctx, now)
   if not ctx.arena:tick_ice_refill() then
     return
   end
+  local tNow = now or (ctx.host and ctx.host.now and ctx.host.now()) or 0.0
   local target = ctx.arena:target_ice_count(ctx.playerCount + (ctx.botCount or 0))
   local alivePositions = SyncBroadcast.collect_other_alive_positions(ctx, nil)
+  ctx.arena:recycle_idle_ice(tNow, alivePositions, function(iceId)
+    ctx.host.remove_ice_block(iceId)
+  end)
   ctx.arena:refill_ice(target, alivePositions, ctx.host.rand, function(block)
     ctx.host.upsert_ice_block(
       block.id, block.kind, block.x, block.y, block.z,
       block.hp, block.maxHp, block.rewardKind, block.rewardId
     )
-  end)
+  end, tNow)
 end
 
 local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)

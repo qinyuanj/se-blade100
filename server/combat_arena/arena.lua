@@ -185,28 +185,38 @@ function Arena:pick_spawn_position(aliveOthers, rand)
   return Spawner.pick_spawn_position(aliveOthers, rand)
 end
 
-function Arena:roll_ice_drop(kind, rand)
-  return Spawner.roll_ice_drop(kind, rand)
+function Arena:roll_ice_drop(kind, rand, anchor)
+  return Spawner.roll_ice_drop(kind, rand, anchor)
 end
 
-function Arena:refill_ice(target, alivePositions, rand, onSpawn)
-  return IceField.refill(self._iceField, target, alivePositions, rand, onSpawn)
+function Arena:recycle_idle_ice(now, alivePositions, onRemoved, opts)
+  return IceField.recycle_idle(self._iceField, now, alivePositions, onRemoved, opts)
+end
+
+function Arena:refill_ice(target, alivePositions, rand, onSpawn, now)
+  return IceField.refill(self._iceField, target, alivePositions, rand, onSpawn, {
+    now = now or 0.0,
+    worldDrops = self._lootWorld.drops,
+  })
 end
 
 function Arena:tick_ice_refill()
   return IceField.tick_refill(self._iceField)
 end
 
-function Arena:step_ice_refill(target, alivePositionsOrFn, rand, onSpawn)
-  return IceField.step_refill(self._iceField, target, alivePositionsOrFn, rand, onSpawn)
+function Arena:step_ice_refill(target, alivePositionsOrFn, rand, onSpawn, now)
+  return IceField.step_refill(self._iceField, target, alivePositionsOrFn, rand, onSpawn, {
+    now = now or 0.0,
+    worldDrops = self._lootWorld.drops,
+  })
 end
 
 function Arena:step_ice_combat(snapshots, playerGrid, now, onHit, userCtx)
   return IceField.step_combat(self._iceField, snapshots, playerGrid, now, onHit, userCtx)
 end
 
-function Arena:spawn_gm_ice(kind, sx, sy, sz, rand)
-  return IceField.spawn_gm_ice(self._iceField, kind, sx, sy, sz, rand)
+function Arena:spawn_gm_ice(kind, sx, sy, sz, rand, now)
+  return IceField.spawn_gm_ice(self._iceField, kind, sx, sy, sz, rand, now)
 end
 
 function Arena:clear_gm_ice(onRemoved)

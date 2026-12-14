@@ -485,10 +485,10 @@ local RING1_DZ = { 0, -1, 0, 0, 1, -1, -1, 1, 1 }
 local RING2_DX = { -2, -2, -2, -2, -2, -1, -1, 0, 0, 1, 1, 2, 2, 2, 2, 2 }
 local RING2_DZ = { -2, -1, 0, 1, 2, -2, 2, -2, 2, -2, 2, -2, -1, 0, 1, 2 }
 local rewardPrioMap = {
-  [HELD_FLASHBANG] = 1.40,
-  [HELD_SNOWBALL] = 1.40,
-  [HELD_TELEPORT] = 1.30,
-  [HELD_POTION] = 1.30,
+  [HELD_FLASHBANG] = 1.24,
+  [HELD_SNOWBALL] = 1.24,
+  [HELD_TELEPORT] = 1.26,
+  [HELD_POTION] = 1.26,
   blade_level = 1.35,
   blade_count = 1.30,
   shield = 1.25,
@@ -498,7 +498,7 @@ local rewardPrioMap = {
   walk_speed = 1.08,
   max_health = 1.08,
 }
-local percHeldDefaultPrio = 1.30
+local percHeldDefaultPrio = 1.25
 local lastPrioMask = -1
 
 local function refresh_reward_prio_map(bot, stats, selfHpRatio)
@@ -520,11 +520,11 @@ local function refresh_reward_prio_map(bot, stats, selfHpRatio)
     rewardPrioMap[HELD_POTION] = 0.92
     percHeldDefaultPrio = 0.92
   else
-    rewardPrioMap[HELD_FLASHBANG] = 1.40
-    rewardPrioMap[HELD_SNOWBALL] = 1.40
-    rewardPrioMap[HELD_TELEPORT] = 1.30
-    rewardPrioMap[HELD_POTION] = 1.30
-    percHeldDefaultPrio = 1.30
+    rewardPrioMap[HELD_FLASHBANG] = 1.24
+    rewardPrioMap[HELD_SNOWBALL] = 1.24
+    rewardPrioMap[HELD_TELEPORT] = 1.26
+    rewardPrioMap[HELD_POTION] = 1.26
+    percHeldDefaultPrio = 1.25
   end
   local maxedPrio = (hp75 ~= 0) and 0.90 or 0.65
   rewardPrioMap.blade_level = (maxLvl ~= 0) and maxedPrio or 1.35
