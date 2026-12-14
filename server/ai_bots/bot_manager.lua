@@ -177,6 +177,7 @@ function BotManager:spawn_bot(opts)
     lastMoving = false,
     lastClimbEnabled = false,
     climbMoveRefreshCount = 0,
+    contActiveTick = -1,
     pendingRetire = false,
     liquidityMaxRespawns = liquidityMax,
   }
@@ -498,7 +499,10 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
   for i = 1, botCount do
     local entry = botEntries[i]
     local aiState = entry.aiState
-    if is_continuation_managed(aiState, now) then
+    if (aiState.climbPhase or 0) ~= CLIMB_IDLE
+      or (aiState.gapPhase or 0) ~= GAP_IDLE
+      or (aiState.climbBackoffUntil or 0.0) > now
+    then
       local uid = entry.userId
       local botSnap = snapByUid and snapByUid[uid]
       local player = botSnap and botSnap.player
@@ -513,9 +517,16 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
           if cont then
             self:_apply_decision(uid, player, botSnap, entry, cont, now, playerGrid)
           end
+          local cPhase = aiState.climbPhase or 0
           local slot = aiState.climbSlot or 0
-          if (aiState.climbPhase or 0) ~= CLIMB_IDLE and slot >= 1 and slot <= slotCount then
+          if cPhase ~= CLIMB_IDLE and slot >= 1 and slot <= slotCount then
             activeClimbers[slot] = activeClimbers[slot] + 1
+          end
+          if cPhase ~= CLIMB_IDLE
+            or (aiState.gapPhase or 0) ~= GAP_IDLE
+            or (aiState.climbBackoffUntil or 0.0) > now
+          then
+            entry.contActiveTick = tickCount
           end
         end
       else
@@ -551,7 +562,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     if player and player.state == ALIVE_STATE then
       if (player.stunEnd or 0.0) > nowEps then
         stop_entry_movement(ports, uid, entry)
-      elseif not is_continuation_managed(entry.aiState, now) then
+      elseif entry.contActiveTick ~= tickCount then
         local lod = entry.lodLevel
         local stride = (lod == 0 and entry.lod0Stride) or (lod == 1 and LOD1_STRIDE or LOD2_STRIDE)
         local lastTick = entry.lastThinkTick
