@@ -14,6 +14,7 @@ local ATTR_UNIT_ID = (Config.ATTRS and Config.ATTRS.UNIT_ID) or "B_UnitId"
 local ATTR_IS_DUMMY = (Config.ATTRS and Config.ATTRS.IS_DUMMY) or "B_IsDummy"
 local ATTR_IS_BOT = (Config.ATTRS and Config.ATTRS.IS_BOT) or "B_IsBot"
 local ATTR_IS_LEADER = Config.ATTRS.IS_LEADER
+local ATTR_DROP_REWARD_ID = (Config.ATTRS and Config.ATTRS.DROP_REWARD_ID) or "B_DropRewardId"
 
 local ATTR_KEYS = {
   Config.ATTRS.ANCHOR_TIME,
@@ -953,6 +954,13 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return string.match(name, "^LootDrop_(.+)$")
   end
 
+  local function disconnect_drop_attr_conn(rec)
+    if rec and rec.rewardAttrConn ~= nil then
+      disconnect_handle(rec.rewardAttrConn)
+      rec.rewardAttrConn = nil
+    end
+  end
+
   -- 世界掉落由服务端创建在贴地落点；客户端以名字为键记录服务端落点，
   -- 之后只在本地做悬浮起伏与自转（SE 客户端每次取到的单位代理不稳定，不能以单位对象为键）
   local function track_drop_unit(unit)
@@ -962,13 +970,49 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     end
     local pos = safe_get(unit, "Position")
     if pos ~= nil and trackedDropByKey[dropKey] == nil then
-      trackedDropByKey[dropKey] = {
+      local rewardId = safe_get_attr(unit, ATTR_DROP_REWARD_ID)
+      local initPivotCf = nil
+      if unit.GetPivot then
+        local okPiv, curCf = pcall(unit.GetPivot, unit)
+        if okPiv and curCf then
+          initPivotCf = curCf
+        end
+      end
+      local rec = {
         unit = unit,
         x = pos.x,
         y = pos.y,
         z = pos.z,
         phase = VisualAssets.loot_drop_hover_phase(dropKey),
+        rewardId = rewardId,
+        initPivotCf = initPivotCf,
+        poseResolved = false,
+        poseProbeCount = 0,
+        rewardAttrConn = nil,
+        restPose = nil,
       }
+      -- 若服务端属性尚未同步到位，优先订阅一次性变更信号，避免每帧轮询或有限帧数后永久错位
+      if (rewardId == nil or rewardId == "") and type(unit.GetAttributeChangedSignal) == "function" then
+        local okSig, sig = pcall(unit.GetAttributeChangedSignal, unit, ATTR_DROP_REWARD_ID)
+        if okSig and sig and sig.Connect then
+          local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+            local resolved = newVal
+            if resolved == nil or resolved == "" then
+              resolved = safe_get_attr(unit, ATTR_DROP_REWARD_ID)
+            end
+            if resolved ~= nil and resolved ~= "" then
+              rec.rewardId = resolved
+              rec.poseResolved = false
+              disconnect_drop_attr_conn(rec)
+            end
+          end)
+          if okConn and conn ~= nil then
+            rec.rewardAttrConn = conn
+            rec.poseResolved = true
+          end
+        end
+      end
+      trackedDropByKey[dropKey] = rec
     end
     return true
   end
@@ -978,6 +1022,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     if dropKey == nil then
       return false
     end
+    disconnect_drop_attr_conn(trackedDropByKey[dropKey])
     trackedDropByKey[dropKey] = nil
     return true
   end
@@ -1157,6 +1202,9 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     trackedDummyId = {}
     dummyById = {}
     trackedIceById = {}
+    for _, rec in pairs(trackedDropByKey) do
+      disconnect_drop_attr_conn(rec)
+    end
     trackedDropByKey = {}
     bladeStateCache = {}
     heldStateCache = {}
@@ -1948,9 +1996,12 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     end
   end
 
-  -- 绕 Y 轴旋转的 12 分量快速 CFrame：探测引擎行主序与旋转方向，失败时回退为 位置 * 欧拉角
+  -- 绕 Y 轴旋转的 12 分量快速 CFrame：同时探测纯 RotY 与 Translate*RotY*RotRest*Translate(-pivot) 的行主序与符号约定，
+  -- 仅当两条路径全部 12 分量严格一致时启用快速路径，否则回退为欧拉角 CFrame 乘法路径
   local fromEulerXYZ = cframeLib and cframeLib.FromEulerAnglesXYZ or nil
+  local composeYawRest = Protocol.compose_yaw_rest_components
   local fastYawSign = nil
+  local fastRestSupported = false
   if cframeNew and fromEulerXYZ then
     local okYaw = pcall(function()
       local probeYaw = 0.7
@@ -1968,25 +2019,176 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
           fx, fy, fz, fr00, fr01, fr02, fr10, fr11, fr12, fr20, fr21, fr22
         ) then
           fastYawSign = sign
-          return
+          break
+        end
+      end
+      if fastYawSign ~= nil and composeYawRest then
+        local probeRest = fromEulerXYZ(0.3, 0.5, -0.7)
+        local _, _, _, a00, a01, a02, a10, a11, a12, a20, a21, a22 = extract_cframe_components(probeRest)
+        if a00 ~= nil then
+          local refRestCf = cframeNew(1.0, 2.0, 3.0) * fromEulerXYZ(0.0, probeYaw, 0.0) * probeRest * cframeNew(-0.2, -0.4, -0.6)
+          local rrx, rry, rrz, rm00, rm01, rm02, rm10, rm11, rm12, rm20, rm21, rm22 = extract_cframe_components(refRestCf)
+          local tx, ty, tz, fm00, fm01, fm02, fm10, fm11, fm12, fm20, fm21, fm22 = composeYawRest(
+            1.0, 2.0, 3.0, probeYaw, fastYawSign,
+            a00, a01, a02, a10, a11, a12, a20, a21, a22,
+            0.2, 0.4, 0.6
+          )
+          local fastRestCf = cframeNew(tx, ty, tz, fm00, fm01, fm02, fm10, fm11, fm12, fm20, fm21, fm22)
+          local ffx, ffy, ffz, f00, f01, f02, f10, f11, f12, f20, f21, f22 = extract_cframe_components(fastRestCf)
+          if rrx ~= nil and ffx ~= nil and components_near(
+            rrx, rry, rrz, rm00, rm01, rm02, rm10, rm11, rm12, rm20, rm21, rm22,
+            ffx, ffy, ffz, f00, f01, f02, f10, f11, f12, f20, f21, f22
+          ) then
+            fastRestSupported = true
+          end
         end
       end
     end)
     if not okYaw then
       fastYawSign = nil
+      fastRestSupported = false
     end
   end
 
-  local function build_yaw_cframe(x, y, z, yaw)
-    if fastYawSign ~= nil then
-      local c, s = math.cos(yaw), math.sin(yaw)
-      return cframeNew(x, y, z, c, 0.0, fastYawSign * s, 0.0, 1.0, 0.0, -fastYawSign * s, 0.0, c)
+  local dropRestPoseCache = {}
+  local function resolve_drop_rest_pose(rewardId)
+    if not rewardId or rewardId == "" then
+      return nil
     end
-    local base = useFastHeldCFrame and cframeNew(x, y, z) or cframeNew(vec3New(x, y, z))
+    local cached = dropRestPoseCache[rewardId]
+    if cached ~= nil then
+      return cached ~= false and cached or nil
+    end
+    local cfg = Config.LOOT_DROP_VISUALS and Config.LOOT_DROP_VISUALS[rewardId] or nil
+    local rot = cfg and cfg.rotationOffset or nil
+    local piv = cfg and cfg.pivotOffset or nil
+    local hasRot = Protocol.is_nonzero_vec3(rot)
+    local hasPiv = Protocol.is_nonzero_vec3(piv)
+    if not hasRot and not hasPiv then
+      dropRestPoseCache[rewardId] = false
+      return nil
+    end
+    local rx = hasRot and (rot.x or 0.0) or 0.0
+    local ry = hasRot and (rot.y or 0.0) or 0.0
+    local rz = hasRot and (rot.z or 0.0) or 0.0
+    local px = hasPiv and (piv.x or 0.0) or 0.0
+    local py = hasPiv and (piv.y or 0.0) or 0.0
+    local pz = hasPiv and (piv.z or 0.0) or 0.0
+    local restCf = (hasRot and fromEulerXYZ) and fromEulerXYZ(rx, ry, rz) or nil
+    local pivotShiftCf = (hasPiv and cframeNew) and (useFastHeldCFrame and cframeNew(-px, -py, -pz) or cframeNew(vec3New(-px, -py, -pz))) or nil
+    local a00, a01, a02, a10, a11, a12, a20, a21, a22 = 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0
+    local hasRestMatrix = true
+    if restCf ~= nil then
+      local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = extract_cframe_components(restCf)
+      if r00 ~= nil then
+        a00, a01, a02, a10, a11, a12, a20, a21, a22 = r00, r01, r02, r10, r11, r12, r20, r21, r22
+      else
+        hasRestMatrix = false
+      end
+    end
+    local pose = {
+      hasRot = hasRot,
+      hasPiv = hasPiv,
+      px = px,
+      py = py,
+      pz = pz,
+      restCf = restCf,
+      pivotShiftCf = pivotShiftCf,
+      hasRestMatrix = hasRestMatrix,
+      a00 = a00, a01 = a01, a02 = a02,
+      a10 = a10, a11 = a11, a12 = a12,
+      a20 = a20, a21 = a21, a22 = a22,
+    }
+    dropRestPoseCache[rewardId] = pose
+    return pose
+  end
+
+  local MAX_DROP_REWARD_PROBES = 2
+
+  local function reconcile_drop_anchor_if_needed(rec)
+    if rec.poseResolved then
+      return
+    end
+    local rewardId = rec.rewardId
+    if rewardId == nil or rewardId == "" then
+      if not rec.unit or not rec.unit.GetAttribute then
+        rec.poseResolved = true
+        return
+      end
+      rec.poseProbeCount = (rec.poseProbeCount or 0) + 1
+      rewardId = safe_get_attr(rec.unit, ATTR_DROP_REWARD_ID)
+      rec.rewardId = rewardId
+      if rewardId == nil or rewardId == "" then
+        if rec.poseProbeCount >= MAX_DROP_REWARD_PROBES then
+          rec.poseResolved = true
+        end
+        return
+      end
+    end
+    rec.poseResolved = true
+    disconnect_drop_attr_conn(rec)
+    local pose = resolve_drop_rest_pose(rewardId)
+    rec.restPose = pose
+    -- 若服务端已在创建时施加初始姿态与枢轴归心，则 unit.Position 为 (dropPos - R_cur * pivotOffset)，
+    -- 此处优先使用入队瞬间捕获的 initPivotCf 精确还原逻辑锚点，避免迟到属性被客户端悬停 PivotTo 覆盖
+    local curCf = rec.initPivotCf
+    rec.initPivotCf = nil
+    if curCf == nil and pose and pose.hasPiv and rec.unit and rec.unit.GetPivot then
+      local okPiv, fetched = pcall(rec.unit.GetPivot, rec.unit)
+      if okPiv and fetched then
+        curCf = fetched
+      end
+    end
+    if pose and pose.hasPiv and curCf then
+      local cx, cy, cz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = extract_cframe_components(curCf)
+      if cx ~= nil then
+        local isIdentity = math.abs(r00 - 1.0) <= 1e-3 and math.abs(r11 - 1.0) <= 1e-3 and math.abs(r22 - 1.0) <= 1e-3
+          and math.abs(r01) <= 1e-3 and math.abs(r02) <= 1e-3 and math.abs(r10) <= 1e-3
+          and math.abs(r12) <= 1e-3 and math.abs(r20) <= 1e-3 and math.abs(r21) <= 1e-3
+        if not isIdentity or not pose.hasRot then
+          rec.x = cx + (r00 * pose.px + r01 * pose.py + r02 * pose.pz)
+          rec.y = cy + (r10 * pose.px + r11 * pose.py + r12 * pose.pz)
+          rec.z = cz + (r20 * pose.px + r21 * pose.py + r22 * pose.pz)
+        end
+      end
+    end
+  end
+
+  local function build_yaw_cframe(x, y, z, yaw, restPose)
+    if restPose == nil then
+      if fastYawSign ~= nil then
+        local c, s = math.cos(yaw), math.sin(yaw)
+        return cframeNew(x, y, z, c, 0.0, fastYawSign * s, 0.0, 1.0, 0.0, -fastYawSign * s, 0.0, c)
+      end
+      local base = useFastHeldCFrame and cframeNew(x, y, z) or cframeNew(vec3New(x, y, z))
+      if fromEulerXYZ then
+        return base * fromEulerXYZ(0.0, yaw, 0.0)
+      end
+      return base
+    end
+
+    if fastRestSupported and fastYawSign ~= nil and restPose.hasRestMatrix and composeYawRest then
+      local tx, ty, tz, m00, m01, m02, m10, m11, m12, m20, m21, m22 = composeYawRest(
+        x, y, z, yaw, fastYawSign,
+        restPose.a00, restPose.a01, restPose.a02,
+        restPose.a10, restPose.a11, restPose.a12,
+        restPose.a20, restPose.a21, restPose.a22,
+        restPose.px, restPose.py, restPose.pz
+      )
+      return cframeNew(tx, ty, tz, m00, m01, m02, m10, m11, m12, m20, m21, m22)
+    end
+
+    local cf = useFastHeldCFrame and cframeNew(x, y, z) or cframeNew(vec3New(x, y, z))
     if fromEulerXYZ then
-      return base * fromEulerXYZ(0.0, yaw, 0.0)
+      cf = cf * fromEulerXYZ(0.0, yaw, 0.0)
     end
-    return base
+    if restPose.restCf ~= nil then
+      cf = cf * restPose.restCf
+    end
+    if restPose.pivotShiftCf ~= nil then
+      cf = cf * restPose.pivotShiftCf
+    end
+    return cf
   end
 
   local hoverPose = VisualAssets.loot_drop_hover_pose
@@ -2002,6 +2204,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     ensure_world_dummy_tracking()
     local t = now or 0.0
     for dropKey, rec in pairs(trackedDropByKey) do
+      reconcile_drop_anchor_if_needed(rec)
       local inView = true
       if lx ~= nil and lz ~= nil then
         local dx, dz = rec.x - lx, rec.z - lz
@@ -2009,8 +2212,9 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       end
       if inView then
         local y, yaw = hoverPose(rec.y, t, rec.phase)
-        local ok = pcall(pivot_unit, rec.unit, build_yaw_cframe(rec.x, y, rec.z, yaw))
+        local ok = pcall(pivot_unit, rec.unit, build_yaw_cframe(rec.x, y, rec.z, yaw, rec.restPose))
         if not ok then
+          disconnect_drop_attr_conn(rec)
           trackedDropByKey[dropKey] = nil
         end
       end
