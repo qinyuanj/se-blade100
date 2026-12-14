@@ -754,14 +754,15 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     local rt = Runtime.new(host)
 
     local prompted = {}
-    local tips = {}
-    local respawnUis = {}
     local hud = HudController.new({
       localUserId = "hero",
-      show_tips = function(msg, dur) tips[#tips + 1] = { msg = msg, dur = dur } end,
-      update_respawn_ui = function(s) respawnUis[#respawnUis + 1] = s end,
-      prompt_goods = function(goodsId) prompted[#prompted + 1] = goodsId end,
-      send_intent = function(payload) return rt:on_intent("hero", payload) end,
+      on_command = function(cmd)
+        if cmd.kind == "prompt_goods" then
+          prompted[#prompted + 1] = cmd.goodsId
+        elseif cmd.kind == "send_intent" then
+          return rt:on_intent("hero", cmd.payload)
+        end
+      end,
     })
 
     local origSendUi = host.send_ui

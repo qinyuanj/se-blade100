@@ -95,19 +95,6 @@ local function emit_state_change(self, dirty)
   if host.on_state_change then
     host.on_state_change(build_snapshot(self), dirty)
   end
-  if dirty.hudStatsChanged and host.update_hud then
-    host.update_hud(self.hudStats)
-  elseif dirty.hudTimersChanged and host.update_hud_timers then
-    host.update_hud_timers(self.hudStats)
-  end
-  if dirty.respawn and host.update_respawn_ui then
-    host.update_respawn_ui(self.respawnState)
-  end
-  if dirty.leaderboards and host.update_leaderboards then
-    host.update_leaderboards(self.leaderboards)
-  elseif dirty.leader and host.update_leader_state then
-    host.update_leader_state(self.leaderState)
-  end
 end
 
 local function emit_send_intent(host, payload)
@@ -127,42 +114,29 @@ local function emit_send_intent(host, payload)
 end
 
 local function emit_prompt_goods(host, goodsId)
-  if not host then
+  if not host or not host.on_command then
     return
   end
-  if host.on_command then
-    host.on_command({
-      kind = "prompt_goods",
-      goodsId = goodsId,
-    })
-    return
-  end
-  if host.prompt_goods then
-    host.prompt_goods(goodsId)
-  end
+  host.on_command({
+    kind = "prompt_goods",
+    goodsId = goodsId,
+  })
 end
 
 local function emit_disabled_action_tip(host, reason)
-  if not host then
+  if not host or not host.on_command then
     return
   end
   local msg, dur = SessionUiTips.format_disabled_action_tip(reason)
   if not msg then
     return
   end
-  if host.on_command then
-    host.on_command({
-      kind = "show_action_tip",
-      reason = reason,
-      msg = msg,
-      duration = dur,
-    })
-    return
-  end
-  local tipFn = host.show_action_tip or host.show_tips
-  if tipFn then
-    tipFn(msg, dur)
-  end
+  host.on_command({
+    kind = "show_action_tip",
+    reason = reason,
+    msg = msg,
+    duration = dur,
+  })
 end
 
 local function advance_hud_timer(s, field, dt)
@@ -345,17 +319,6 @@ function HudController:set_leaderboard_open(isOpen)
   return true
 end
 
-function HudController:clear_respawn_state()
-  self.respawnState = nil
-  self._lastRespawnStateRef = nil
-  self._lastRespawnNotifyRemain = nil
-  local suppressedChanged = refresh_suppressed(self)
-  emit_state_change(self, {
-    respawn = true,
-    suppressed = suppressedChanged or nil,
-  })
-end
-
 function HudController:on_state_message(payload, charAttrs, now)
   if type(payload) ~= "table" then
     return
@@ -456,9 +419,7 @@ function HudController:on_fx_message(payload, now)
     localId = host.localUserId
   end
   local onFx = host and host.on_fx
-  local showTips = host and host.show_tips
   local onCombatFx = host and host.on_combat_fx
-  local onFxEvent = host and host.on_fx_event
   local currentNow = self._lastNow
 
   for i = 1, #events do
@@ -466,20 +427,8 @@ function HudController:on_fx_message(payload, now)
     if onFx then
       onFx(ev, localId, currentNow)
     end
-    if showTips
-      and ev.type ~= Protocol.FX_EVENT_TYPE.RED_NAME_ENTER
-      and ev.type ~= Protocol.FX_EVENT_TYPE.RED_NAME_SHUTDOWN
-    then
-      local msg, dur = SessionUiTips.format_fx_tip(ev, localId, { includeLocalHitFallback = true })
-      if msg then
-        showTips(msg, dur)
-      end
-    end
     if onCombatFx then
       onCombatFx(ev)
-    end
-    if onFxEvent then
-      onFxEvent(ev)
     end
   end
 end
@@ -630,10 +579,6 @@ function HudController:step(dt)
     end
     emit_state_change(self, dirty)
   end
-
-  if self.host.step_hud_fx then
-    self.host.step_hud_fx(dt, self._lastStepTime)
-  end
 end
 
 function HudController:step_time(now)
@@ -715,10 +660,6 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
 
   if dirty then
     emit_state_change(self, dirty)
-  end
-
-  if stepDt ~= nil and self.host.step_hud_fx then
-    self.host.step_hud_fx(stepDt, self._lastStepTime)
   end
 
   return dirty ~= nil

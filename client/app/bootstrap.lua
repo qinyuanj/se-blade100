@@ -532,57 +532,39 @@ local function mount_session(opts)
   end
 
   local panels = nil
-  local customUiHost = opts.uiHost
-  local uiMode = "custom"
   local sessionPort = nil
 
-  if not customUiHost then
-    if e and e.game then
-      panels = mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPanelsDock, is_session_disposed, {
-        sendIntent = opts.sendIntent,
-        onUseHeldItem = function()
-          useItemFn()
-        end,
-        onBuyShopItem = function(goodsId)
-          if hud then
-            hud:request_buy_shop_item(goodsId)
-          end
-        end,
-        onCancelPause = function()
-          if hud then
-            hud:cancel_paid_respawn()
-          end
-        end,
-        onLeaderboardVisibilityChange = function(isOpen)
-          if hud then
-            hud:set_leaderboard_open(isOpen == true)
-          end
-        end,
-        onCombatFx = dispatch_combat_fx,
-      })
-    end
-    if panels then
-      uiMode = "modular"
-      sessionPort = panels.sessionPort
-    else
-      uiMode = "noop"
-      sessionPort = {
-        send_intent = opts.sendIntent,
-        on_combat_fx = dispatch_combat_fx,
-      }
-    end
+  if e and e.game then
+    panels = mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPanelsDock, is_session_disposed, {
+      sendIntent = opts.sendIntent,
+      onUseHeldItem = function()
+        useItemFn()
+      end,
+      onBuyShopItem = function(goodsId)
+        if hud then
+          hud:request_buy_shop_item(goodsId)
+        end
+      end,
+      onCancelPause = function()
+        if hud then
+          hud:cancel_paid_respawn()
+        end
+      end,
+      onLeaderboardVisibilityChange = function(isOpen)
+        if hud then
+          hud:set_leaderboard_open(isOpen == true)
+        end
+      end,
+      onCombatFx = dispatch_combat_fx,
+    })
+  end
+  if panels then
+    sessionPort = panels.sessionPort
   else
-    if opts.sendIntent then
-      customUiHost.send_intent = opts.sendIntent
-    end
-    local prevCombatFx = customUiHost.on_combat_fx
-    customUiHost.on_combat_fx = function(ev)
-      if prevCombatFx then
-        prevCombatFx(ev)
-      end
-      dispatch_combat_fx(ev)
-    end
-    sessionPort = customUiHost
+    sessionPort = {
+      send_intent = opts.sendIntent,
+      on_combat_fx = dispatch_combat_fx,
+    }
   end
 
   hud = HudController.new(sessionPort)
@@ -728,14 +710,8 @@ local function mount_session(opts)
       panels.step_hud_view(now, dt)
       local arrowSpec = leaderTracker:compute(hud:get_leader_state(), snapshots, panels.views.hud.layout, lx, ly, lz)
       panels.update_leader_arrow(arrowSpec)
-    else
-      if type(now) == "number" then
-        hud:step_time(now)
-      end
-      if customUiHost and customUiHost.update_leader_arrow then
-        local arrowSpec = leaderTracker:compute(hud:get_leader_state(), snapshots, nil, lx, ly, lz)
-        customUiHost.update_leader_arrow(arrowSpec)
-      end
+    elseif type(now) == "number" then
+      hud:step_time(now)
     end
   end)
   own_session_handle(sessionConnDock, "frame_update", frameConn)
@@ -748,11 +724,6 @@ local function mount_session(opts)
   if panels and panels.views then
     renderer.views = panels.views
   end
-  renderer.uiMode = uiMode
-  renderer._trees = {
-    session = sessionTree,
-    clientHost = clientHost._tree,
-  }
 
   _activeSession = {
     rootNode = rootNode,
@@ -760,7 +731,6 @@ local function mount_session(opts)
     clientHost = opts.clientHost,
     ownedClientHost = ownsClientHost and clientHost or nil,
     usesDefaultClientHost = (opts.clientHost == nil),
-    uiHostArg = opts.uiHost,
     isStudio = isStudio,
     sessionTree = sessionTree,
     markDisposed = function()
@@ -799,9 +769,8 @@ function Init.Init(opts)
       and (rootNode ~= nil or _activeSession.envGame == (e and e.game or nil))
     local sameClient = (opts.clientHost == nil and _activeSession.usesDefaultClientHost and _activeSession.envGame == (e and e.game or nil))
       or (opts.clientHost ~= nil and _activeSession.clientHost == opts.clientHost)
-    local sameUiHost = (_activeSession.uiHostArg == opts.uiHost)
     local sameStudio = (_activeSession.isStudio == isStudio)
-    if sameRoot and sameClient and sameUiHost and sameStudio then
+    if sameRoot and sameClient and sameStudio then
       return _activeSession.renderer
     end
   end

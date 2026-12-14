@@ -268,7 +268,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     local fx1 = make_env_fixture({ localUserId = "p1", startTime = 10.0 })
 
     local handles1 = ClientInit.start({ env = fx1.env })
-    assert.are.equal("modular", handles1.uiMode)
+    assert.is_not_nil(handles1.views)
 
     fx1.reset_find_count()
     fx1.stateSignal:Fire({
@@ -308,7 +308,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     local fx2 = make_env_fixture({ localUserId = "p2", startTime = 20.0 })
     local handles2 = ClientInit.start({ env = fx2.env })
     assert.are_not.equal(handles1, handles2)
-    assert.are.equal("modular", handles2.uiMode)
+    assert.is_not_nil(handles2.views)
     assert.are.equal(0, fx1.frameSignal.count(), "新 start 须清理旧会话 FrameUpdate 连接")
     assert.are.equal(0, fx1.stateSignal.count(), "新 start 须清理旧会话 State 连接")
     assert.are.equal(0, fx1.fxSignal.count(), "新 start 须清理旧会话 FX 连接")
@@ -335,7 +335,6 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     local fx = make_env_fixture({ localUserId = "p1", startTime = 10.0 })
 
     local h1 = ClientInit.Init({ env = fx.env })
-    assert.are.equal("modular", h1.uiMode)
     assert.is_not_nil(h1.views)
     assert.is_not_nil(fx.byName.panel_combatHud)
     assert.is_not_nil(fx.byName.mask_respawn)
@@ -473,7 +472,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.equal(0, fx.get_find_count(), "模块化模式运行期不得调用 FindFirstChild")
   end)
 
-  it("新模块化运行时模式：CoreGui 安全守卫、on_fx_event 分层防刷屏路由与排行榜两榜入口", function()
+  it("新模块化运行时模式：CoreGui 安全守卫、on_fx 分层防刷屏路由与排行榜两榜入口", function()
     local fxNoBattle = make_env_fixture({ localUserId = "p1", withBattleButton = false, startTime = 50.0 })
     local customDisabled = {}
     ClientInit.start({

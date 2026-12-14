@@ -521,10 +521,9 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.same({}, postDestroyHits, "Destroy 后所有 UI 回调与状态更新不得操作已销毁视图")
   end)
 
-  it("RespawnPanelSync 回调内重入 Destroy 时安全卸载全部视图且不产生 Spoke fault", function()
+  it("RespawnPanelSync 回调内重入 Destroy 时安全卸载全部视图且连接归零", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })
-    local sessionTree = renderer._trees.session
 
     local destroyCount = 0
     for _, v in pairs(renderer.views) do
@@ -556,8 +555,9 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     })
 
     assert.is_true(reentered)
-    assert.is_nil(sessionTree.fault)
-    assert.is_true(sessionTree.is_detached)
+    assert.are.equal(0, fx.frameSignal:count())
+    assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
     assert.are.equal(4, destroyCount)
   end)
 
