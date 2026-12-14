@@ -8,6 +8,8 @@ local abs = math.abs
 local max = math.max
 local min = math.min
 local ceil = math.ceil
+local floor = math.floor
+local huge = math.huge
 
 local SAFE_HALF_EXTENT = Config.SAFE_HALF_EXTENT
 local SAFE_SPAN = SAFE_HALF_EXTENT * 2.0
@@ -31,6 +33,11 @@ local ICE_KIND_RARE = Config.ICE_KIND.RARE
 local ICE_MIN_BLOCK_DIST_SQ = Config.ICE_MIN_BLOCK_DIST * Config.ICE_MIN_BLOCK_DIST
 local ICE_MIN_PLAYER_DIST_SQ = Config.ICE_MIN_PLAYER_DIST * Config.ICE_MIN_PLAYER_DIST
 local ICE_SPAWN_MAX_ATTEMPTS = Config.ICE_SPAWN_MAX_ATTEMPTS
+
+local HARD_CC_SET = {
+  [Config.HELD_ITEM.SNOWBALL] = true,
+  [Config.HELD_ITEM.FLASHBANG] = true,
+}
 
 local ALL_POI_ANCHORS = {}
 do
@@ -256,14 +263,434 @@ function Spawner.pick_ice_position(existingBlocks, alivePositions, randFn)
   return nil
 end
 
-function Spawner.roll_ice_drop(iceKind, randFn, anchor)
-  local pool
+local function resolve_pool_key(iceKind, anchor)
   if iceKind == ICE_KIND_RARE and anchor and (anchor.layer or 0) >= 1 and Config.ICE_DROP_POOLS.rare_high then
-    pool = Config.ICE_DROP_POOLS.rare_high
-  else
-    pool = Config.ICE_DROP_POOLS[iceKind] or Config.ICE_DROP_POOLS.normal
+    return "rare_high"
   end
-  return pick_weighted(pool, randFn)
+  return (Config.ICE_DROP_POOLS[iceKind] and iceKind) or "normal"
+end
+
+local function roll_category_stateless(pool, randFn)
+  local cw = pool.categoryWeights
+  local upW = (cw and cw.upgrade) or 0
+  local heldW = (cw and cw.held) or 0
+  local totalW = upW + heldW
+  if totalW <= 0 then
+    return (#pool.upgrades > 0) and "upgrade" or "held"
+  end
+  local r = clamp01(randFn())
+  if r * totalW < upW and #pool.upgrades > 0 then
+    return "upgrade"
+  end
+  if #pool.held > 0 then
+    return "held"
+  end
+  return "upgrade"
+end
+
+function Spawner.roll_ice_drop(iceKind, randFn, anchor)
+  local poolKey = resolve_pool_key(iceKind, anchor)
+  local pool = Config.ICE_DROP_POOLS[poolKey] or Config.ICE_DROP_POOLS.normal
+  local category = roll_category_stateless(pool, randFn)
+  local entries = (category == "upgrade") and pool.upgrades or pool.held
+  return pick_weighted(entries, randFn)
+end
+
+function Spawner.compute_held_quotas(targetIceCount)
+  local target = max(1, targetIceCount or ICE_TARGET_MIN)
+  local expectedTotal = target * (Config.ICE_HELD_STOCK_RATIO or 0.25)
+  local shares = Config.ICE_HELD_TARGET_SHARE
+  local minFactor = Config.ICE_HELD_MIN_FACTOR or 0.88
+  local nomFactor = Config.ICE_HELD_NOMINAL_FACTOR or 1.10
+  local minQuota = {}
+  local nominalQuota = {}
+  local order = Config.HELD_ITEM_ORDER
+  for i = 1, #order do
+    local itemId = order[i]
+    local expected = expectedTotal * ((shares and shares[itemId]) or 0.25)
+    local lo = max(1, min(max(1, floor(expected)), floor(expected * minFactor + 0.5)))
+    local hi = max(lo + 1, floor(expected * nomFactor + 0.5))
+    minQuota[itemId] = lo
+    nominalQuota[itemId] = hi
+  end
+  return minQuota, nominalQuota
+end
+
+function Spawner.new_drop_bag()
+  return {
+    pools = {},
+    lastHeldId = nil,
+    upgradeStreak = 0,
+    nonCcHeldStreak = 0,
+  }
+end
+
+local function gcd(a, b)
+  a = abs(floor(a or 0))
+  b = abs(floor(b or 0))
+  while b ~= 0 do
+    a, b = b, a % b
+  end
+  return (a > 0) and a or 1
+end
+
+local function shuffle_array(arr, randFn)
+  local n = #arr
+  for i = n, 2, -1 do
+    local j = 1 + floor(clamp01(randFn()) * i)
+    if j > i then
+      j = i
+    end
+    arr[i], arr[j] = arr[j], arr[i]
+  end
+end
+
+local function can_replace_held_with_upgrade(bag, idx)
+  local leftUp = 0
+  for k = idx - 1, 1, -1 do
+    if bag[k] ~= "upgrade" then
+      break
+    end
+    leftUp = leftUp + 1
+  end
+  local rightUp = 0
+  for k = idx + 1, #bag do
+    if bag[k] ~= "upgrade" then
+      break
+    end
+    rightUp = rightUp + 1
+  end
+  return (leftUp + 1 + rightUp) <= 5
+end
+
+local function build_category_bag(pool, randFn, forceHeldFirst)
+  local cw = pool.categoryWeights
+  local upW = max(0, floor((cw and cw.upgrade) or 0))
+  local heldW = max(0, floor((cw and cw.held) or 0))
+  local g = gcd(upW, heldW)
+  local upN = floor(upW / g)
+  local heldN = floor(heldW / g)
+  local bag = {}
+  for _ = 1, upN do
+    bag[#bag + 1] = "upgrade"
+  end
+  for _ = 1, heldN do
+    bag[#bag + 1] = "held"
+  end
+  if #bag == 0 then
+    bag[1] = (#pool.upgrades > 0) and "upgrade" or "held"
+  elseif #bag > 1 then
+    shuffle_array(bag, randFn)
+    if forceHeldFirst and bag[1] ~= "held" then
+      for j = 2, #bag do
+        if bag[j] == "held" then
+          bag[1], bag[j] = bag[j], bag[1]
+          break
+        end
+      end
+    end
+    -- 限制单袋内连续 upgrade 的最长干旱期（<=5），在不改变袋内精确计数的前提下用 held 置换打断
+    local upRun = 0
+    local fallbackStart = forceHeldFirst and 2 or 1
+    for i = 1, #bag do
+      if bag[i] == "upgrade" then
+        upRun = upRun + 1
+        if upRun > 5 then
+          local swapIdx = nil
+          for j = i + 1, #bag do
+            if bag[j] == "held" then
+              swapIdx = j
+              break
+            end
+          end
+          if not swapIdx then
+            for j = fallbackStart, i - 1 do
+              if bag[j] == "held" and can_replace_held_with_upgrade(bag, j) then
+                swapIdx = j
+                break
+              end
+            end
+          end
+          if swapIdx then
+            bag[i], bag[swapIdx] = bag[swapIdx], bag[i]
+            upRun = 0
+          end
+        end
+      else
+        upRun = 0
+      end
+    end
+  end
+  return bag
+end
+
+local function build_held_bag(heldEntries, lastHeldId, randFn)
+  local n = #heldEntries
+  local g = 0
+  for i = 1, n do
+    local w = max(0, floor(heldEntries[i].weight or 1))
+    if w > 0 then
+      g = (g == 0) and w or gcd(g, w)
+    end
+  end
+  if g <= 0 then
+    g = 1
+  end
+  local bag = {}
+  for i = 1, n do
+    local entry = heldEntries[i]
+    local cnt = max(0, floor(floor(entry.weight or 1) / g))
+    for _ = 1, cnt do
+      bag[#bag + 1] = { kind = entry.kind or "held", id = entry.id, type = entry.type }
+    end
+  end
+  if #bag == 0 and n > 0 then
+    for i = 1, n do
+      local entry = heldEntries[i]
+      bag[#bag + 1] = { kind = entry.kind or "held", id = entry.id, type = entry.type }
+    end
+  end
+  if #bag > 1 then
+    shuffle_array(bag, randFn)
+    if lastHeldId ~= nil and bag[1].id == lastHeldId then
+      local diffIndices = {}
+      for j = 2, #bag do
+        if bag[j].id ~= lastHeldId then
+          diffIndices[#diffIndices + 1] = j
+        end
+      end
+      if #diffIndices > 0 then
+        local pickPos = 1 + floor(clamp01(randFn()) * #diffIndices)
+        if pickPos > #diffIndices then
+          pickPos = #diffIndices
+        end
+        local j = diffIndices[pickPos]
+        bag[1], bag[j] = bag[j], bag[1]
+      end
+    end
+  end
+  return bag
+end
+
+local function is_in_held_pool(heldEntries, id)
+  for i = 1, #heldEntries do
+    if heldEntries[i].id == id then
+      return true
+    end
+  end
+  return false
+end
+
+local function record_held_pick(bagState, id)
+  bagState.lastHeldId = id
+  bagState.nonCcHeldStreak = HARD_CC_SET[id] and 0 or ((bagState.nonCcHeldStreak or 0) + 1)
+end
+
+local function consume_held_at(bagState, pState, pickIdx)
+  local heldBag = pState.heldBag
+  local cursor = pState.heldCursor
+  if pickIdx ~= cursor then
+    heldBag[cursor], heldBag[pickIdx] = heldBag[pickIdx], heldBag[cursor]
+  end
+  local chosen = heldBag[cursor]
+  pState.heldCursor = cursor + 1
+  record_held_pick(bagState, chosen.id)
+  return { kind = chosen.kind or "held", id = chosen.id, type = chosen.type }
+end
+
+local function find_held_in_remaining(heldBag, cursor, wantedId)
+  for idx = cursor, #heldBag do
+    if heldBag[idx].id == wantedId then
+      return idx
+    end
+  end
+  return nil
+end
+
+local function pick_held_from_stock(bagState, pState, pool, stockCtx)
+  local counts = stockCtx.counts or {}
+  local minQuota = stockCtx.minQuota or {}
+  local nominalQuota = stockCtx.nominalQuota or {}
+  local lastHeldId = bagState.lastHeldId
+  local preferCc = (bagState.nonCcHeldStreak or 0) >= 2
+  local heldEntries = pool.held
+  local heldBag = pState.heldBag
+  local cursor = pState.heldCursor
+  local order = Config.HELD_ITEM_ORDER
+
+  -- 1. 缺额优先：低于 minQuota 且存在当前池中，按相对缺额降序，避开上一件后按强控防干旱与 HELD_ITEM_ORDER 决胜
+  local bestDeficitId = nil
+  local bestDeficitRatio = -1
+  for i = 1, #order do
+    local id = order[i]
+    local minQ = minQuota[id] or 0
+    local cnt = counts[id] or 0
+    if minQ > 0 and cnt < minQ and is_in_held_pool(heldEntries, id) then
+      local ratio = (minQ - cnt) / minQ
+      if ratio > bestDeficitRatio + 1e-12 then
+        bestDeficitRatio = ratio
+        bestDeficitId = id
+      elseif abs(ratio - bestDeficitRatio) <= 1e-12 then
+        local bestNotLast = (bestDeficitId ~= lastHeldId)
+        local candNotLast = (id ~= lastHeldId)
+        if candNotLast and not bestNotLast then
+          bestDeficitId = id
+        elseif preferCc and candNotLast and bestNotLast and HARD_CC_SET[id] and not HARD_CC_SET[bestDeficitId] then
+          bestDeficitId = id
+        end
+      end
+    end
+  end
+  if bestDeficitId ~= nil then
+    local foundIdx = find_held_in_remaining(heldBag, cursor, bestDeficitId)
+    if foundIdx ~= nil then
+      return consume_held_at(bagState, pState, foundIdx)
+    end
+    record_held_pick(bagState, bestDeficitId)
+    return { kind = "held", id = bestDeficitId }
+  end
+
+  -- 2. Nominal 准入检查 + 强控防干旱 + 跨步避重复
+  if preferCc then
+    for idx = cursor, #heldBag do
+      local id = heldBag[idx].id
+      if HARD_CC_SET[id] and (counts[id] or 0) < (nominalQuota[id] or huge) and id ~= lastHeldId then
+        return consume_held_at(bagState, pState, idx)
+      end
+    end
+    for idx = cursor, #heldBag do
+      local id = heldBag[idx].id
+      if HARD_CC_SET[id] and (counts[id] or 0) < (nominalQuota[id] or huge) then
+        return consume_held_at(bagState, pState, idx)
+      end
+    end
+  end
+  for idx = cursor, #heldBag do
+    local id = heldBag[idx].id
+    if (counts[id] or 0) < (nominalQuota[id] or huge) and id ~= lastHeldId then
+      return consume_held_at(bagState, pState, idx)
+    end
+  end
+  for idx = cursor, #heldBag do
+    local id = heldBag[idx].id
+    if (counts[id] or 0) < (nominalQuota[id] or huge) then
+      return consume_held_at(bagState, pState, idx)
+    end
+  end
+
+  -- Pass 3: 余袋全达 nominal 时，从序列表挑仍低于 nominal 且填充率最低者（不消耗余袋）
+  local bestNomId = nil
+  local bestFillRatio = huge
+  for i = 1, #order do
+    local id = order[i]
+    local nomQ = nominalQuota[id] or huge
+    local cnt = counts[id] or 0
+    if cnt < nomQ and is_in_held_pool(heldEntries, id) then
+      local fillRatio = (nomQ < huge) and (cnt / nomQ) or 0.0
+      if fillRatio < bestFillRatio - 1e-12 then
+        bestFillRatio = fillRatio
+        bestNomId = id
+      elseif abs(fillRatio - bestFillRatio) <= 1e-12 and bestNomId == lastHeldId and id ~= lastHeldId then
+        bestNomId = id
+      end
+    end
+  end
+  if bestNomId ~= nil then
+    record_held_pick(bagState, bestNomId)
+    return { kind = "held", id = bestNomId }
+  end
+
+  -- Pass 4: 全员已达 nominal，仍优先取余袋中与上次不同的条目
+  for idx = cursor, #heldBag do
+    if heldBag[idx].id ~= lastHeldId then
+      return consume_held_at(bagState, pState, idx)
+    end
+  end
+  return consume_held_at(bagState, pState, cursor)
+end
+
+function Spawner.roll_ice_drop_stateful(bagState, iceKind, randFn, anchor, stockCtx)
+  if bagState == nil then
+    return Spawner.roll_ice_drop(iceKind, randFn, anchor)
+  end
+
+  local poolKey = resolve_pool_key(iceKind, anchor)
+  local pool = Config.ICE_DROP_POOLS[poolKey] or Config.ICE_DROP_POOLS.normal
+  local pState = bagState.pools[poolKey]
+  if not pState then
+    pState = {
+      categoryBag = {},
+      categoryCursor = 1,
+      heldBag = {},
+      heldCursor = 1,
+    }
+    bagState.pools[poolKey] = pState
+  end
+
+  local upStreak = bagState.upgradeStreak or 0
+  if pState.categoryCursor > #pState.categoryBag then
+    pState.categoryBag = build_category_bag(pool, randFn, upStreak >= 4)
+    pState.categoryCursor = 1
+  end
+  local catBag = pState.categoryBag
+  local catCursor = pState.categoryCursor
+  if upStreak >= 4 and catBag[catCursor] ~= "held" then
+    local swapIdx = nil
+    local hasMoreHeldAfter = false
+    for j = catCursor + 1, #catBag do
+      if catBag[j] == "held" then
+        if not swapIdx then
+          swapIdx = j
+        else
+          hasMoreHeldAfter = true
+          break
+        end
+      end
+    end
+    if swapIdx and (upStreak >= 5 or hasMoreHeldAfter or (#catBag - catCursor) <= 5) then
+      catBag[catCursor], catBag[swapIdx] = catBag[swapIdx], catBag[catCursor]
+    end
+  end
+  local category = catBag[catCursor]
+  pState.categoryCursor = catCursor + 1
+  bagState.upgradeStreak = (category == "upgrade") and (upStreak + 1) or 0
+
+  if category == "upgrade" then
+    return pick_weighted(pool.upgrades, randFn)
+  end
+
+  if pState.heldCursor > #pState.heldBag then
+    pState.heldBag = build_held_bag(pool.held, bagState.lastHeldId, randFn)
+    pState.heldCursor = 1
+  end
+
+  if stockCtx ~= nil then
+    return pick_held_from_stock(bagState, pState, pool, stockCtx)
+  end
+
+  local heldBag = pState.heldBag
+  local cursor = pState.heldCursor
+  local lastHeldId = bagState.lastHeldId
+  local preferCc = (bagState.nonCcHeldStreak or 0) >= 2
+  if preferCc then
+    for idx = cursor, #heldBag do
+      local id = heldBag[idx].id
+      if HARD_CC_SET[id] and id ~= lastHeldId then
+        return consume_held_at(bagState, pState, idx)
+      end
+    end
+    for idx = cursor, #heldBag do
+      if HARD_CC_SET[heldBag[idx].id] then
+        return consume_held_at(bagState, pState, idx)
+      end
+    end
+  end
+  for idx = cursor, #heldBag do
+    if heldBag[idx].id ~= lastHeldId then
+      return consume_held_at(bagState, pState, idx)
+    end
+  end
+  return consume_held_at(bagState, pState, cursor)
 end
 
 return Spawner

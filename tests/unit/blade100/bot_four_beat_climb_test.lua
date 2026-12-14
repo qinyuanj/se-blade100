@@ -256,6 +256,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     spawn_high_value_drop(rt, host, -1.5, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_level")
     spawn_high_value_drop(rt, host, 1.5, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_count")
     spawn_high_value_drop(rt, host, 20.0, SpatialTopology.L1_Y, -21.0, "upgrade", "shield")
+    spawn_high_value_drop(rt, host, 22.0, SpatialTopology.L1_Y, 0.0, "upgrade", "blade_level")
     rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 3.0, SpatialTopology.L1_Y, -21.5, host.rand)
 
     local bot1 = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = -0.2, y = 0.0, z = -35.0 })

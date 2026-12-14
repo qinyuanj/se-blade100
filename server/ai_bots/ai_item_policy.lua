@@ -143,7 +143,7 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
     if (perception.enemiesInFlashRange or 0) <= 0 then
       return false, 0.0, 0.0
     end
-    local maxRange = cfgTier.useFlashbangRange or 25.0
+    local maxRange = cfgTier.useFlashbangRange or 18.0
     local validCount = 0
     local hasCloseThreat = false
     local hasEliteSnapThreat = false
@@ -171,7 +171,7 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
     end
 
     if tierId == "novice" then
-      if hasNoviceTarget and (not rng or rng.nextFloat() < 0.45) then
+      if hasNoviceTarget and (not rng or rng.nextFloat() < 0.35) then
         return true, 0.0, 0.0
       end
       return false, 0.0, 0.0
@@ -198,14 +198,14 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
     if (perception.enemiesInSnowRange or 0) <= 0 then
       return false, 0.0, 0.0
     end
-    local maxRange = cfgTier.useSnowballRange or 26.0
+    local maxRange = cfgTier.useSnowballRange or 18.0
     local selfSpeed = (bot.stats and bot.stats.walkSpeed) or Config.BASE_WALK_SPEED
 
     if tierId == "novice" then
       for i = 1, tCount do
         local t = threats[i]
         if is_control_vulnerable(t) and not t.slowed and (t.dist or 1e9) <= maxRange then
-          if not rng or rng.nextFloat() < 0.45 then
+          if not rng or rng.nextFloat() < 0.35 then
             return true, 0.0, 0.0
           end
           return false, 0.0, 0.0
@@ -223,7 +223,7 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
       end
       for i = 1, tCount do
         local t = threats[i]
-        if is_control_vulnerable(t) and not t.slowed and (t.dist or 1e9) <= 18.0 and (t.advRatio or 1.0) < 1.0 then
+        if is_control_vulnerable(t) and not t.slowed and (t.dist or 1e9) <= 15.0 and (t.advRatio or 1.0) < 1.0 then
           return true, 0.0, 0.0
         end
       end
@@ -234,7 +234,7 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
       local t = threats[i]
       if is_control_vulnerable(t) and not t.slowed and (t.dist or 1e9) <= maxRange then
         local eSpeed = t.walkSpeed or Config.BASE_WALK_SPEED
-        if eSpeed >= selfSpeed * 0.90 then
+        if eSpeed >= selfSpeed * 0.95 then
           return true, 0.0, 0.0
         end
       end

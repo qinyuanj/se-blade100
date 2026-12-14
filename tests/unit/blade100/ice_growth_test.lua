@@ -4,6 +4,7 @@ local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
 local Spawner = require("server.combat_arena.spawner")
+local Rng = require("server.core.api").Rng
 local Runtime = require("server.app.api").Runtime
 
 describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
@@ -27,31 +28,313 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
     assert.are.equal(116, Spawner.refill_quota(0, 330))
   end)
 
-  it("普通冰封占 80%、稀有冰封占 20% 且掉落严格遵循分层池", function()
+  it("普通冰封占 80%、稀有冰封占 20% 且掉落严格遵循两层分层池与类别解耦", function()
     assert.are.equal("normal", Spawner.roll_ice_kind(function() return 0.0 end))
     assert.are.equal("normal", Spawner.roll_ice_kind(function() return 0.799 end))
     assert.are.equal("rare", Spawner.roll_ice_kind(function() return 0.80 end))
     assert.are.equal("rare", Spawner.roll_ice_kind(function() return 0.99 end))
 
-    local normalAllowed = {
+    local expectedPoolMeta = {
+      normal = { upW = 76, heldW = 24 },
+      rare = { upW = 72, heldW = 28 },
+      rare_high = { upW = 70, heldW = 30 },
+    }
+    for poolKey, meta in pairs(expectedPoolMeta) do
+      local pool = Config.ICE_DROP_POOLS[poolKey]
+      assert.is_table(pool)
+      assert.are.equal(meta.upW, pool.categoryWeights.upgrade)
+      assert.are.equal(meta.heldW, pool.categoryWeights.held)
+      local heldFound = {}
+      for _, entry in ipairs(pool.held) do
+        heldFound[entry.id] = entry.weight
+      end
+      for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
+        assert.is_true((heldFound[itemId] or 0) > 0, poolKey .. " 缺少持有道具 " .. itemId)
+      end
+    end
+
+    local rareHighHealWeight = nil
+    for _, entry in ipairs(Config.ICE_DROP_POOLS.rare_high.upgrades) do
+      if entry.id == "heal_all" then
+        rareHighHealWeight = entry.weight
+      end
+    end
+    assert.are.equal(1, rareHighHealWeight)
+
+    local normalAllowedUpgrades = {
       blade_level = true, blade_count = true, blade_speed = true,
       blade_length = true, walk_speed = true, max_health = true,
-      heal_all = true, Teleport = true, Potion = true,
+      heal_all = true,
     }
-    local rareCounts = {}
+    local rareUpgradeCounts = {}
+    local rareHighUpgradeCounts = {}
+    local normalHeldSeen = {}
+    local rareHeldSeen = {}
+    local rareHighHeldSeen = {}
+
+    local function seq_rand(seq)
+      local idx = 0
+      return function()
+        idx = idx + 1
+        return seq[idx] or 0.0
+      end
+    end
+
     for step = 0, 99 do
       local r = (step + 0.5) / 100
-      local dn = Spawner.roll_ice_drop("normal", function() return r end)
-      assert.is_true(normalAllowed[dn.id] == true)
-      local dr = Spawner.roll_ice_drop("rare", function() return r end)
-      rareCounts[dr.id] = (rareCounts[dr.id] or 0) + 1
+      local dnUp = Spawner.roll_ice_drop("normal", seq_rand({ 0.0, r }))
+      assert.are.equal("upgrade", dnUp.kind)
+      assert.is_true(normalAllowedUpgrades[dnUp.id] == true)
+
+      local dnHeld = Spawner.roll_ice_drop("normal", seq_rand({ 0.99, r }))
+      assert.are.equal("held", dnHeld.kind)
+      normalHeldSeen[dnHeld.id] = true
+
+      local drUp = Spawner.roll_ice_drop("rare", seq_rand({ 0.0, r }))
+      assert.are.equal("upgrade", drUp.kind)
+      rareUpgradeCounts[drUp.id] = (rareUpgradeCounts[drUp.id] or 0) + 1
+
+      local drHeld = Spawner.roll_ice_drop("rare", seq_rand({ 0.99, r }))
+      assert.are.equal("held", drHeld.kind)
+      rareHeldSeen[drHeld.id] = true
+
+      local drhUp = Spawner.roll_ice_drop("rare", seq_rand({ 0.0, r }), { layer = 1 })
+      assert.are.equal("upgrade", drhUp.kind)
+      rareHighUpgradeCounts[drhUp.id] = (rareHighUpgradeCounts[drhUp.id] or 0) + 1
+
+      local drhHeld = Spawner.roll_ice_drop("rare", seq_rand({ 0.99, r }), { layer = 2 })
+      assert.are.equal("held", drhHeld.kind)
+      rareHighHeldSeen[drhHeld.id] = true
     end
-    assert.is_nil(rareCounts.heal_all)
-    assert.is_nil(rareCounts.Teleport)
-    assert.is_nil(rareCounts.Potion)
-    assert.is_true((rareCounts.blade_level or 0) > (rareCounts.shield or 0))
-    assert.is_true((rareCounts.blade_count or 0) > (rareCounts.Snowball or 0))
-    assert.is_true((rareCounts.Flashbang or 0) > 0)
+
+    assert.is_nil(rareUpgradeCounts.heal_all)
+    assert.is_true((rareUpgradeCounts.blade_level or 0) > (rareUpgradeCounts.shield or 0))
+    assert.is_true((rareUpgradeCounts.blade_count or 0) > (rareUpgradeCounts.shield or 0))
+    assert.is_true((rareHighUpgradeCounts.shield or 0) > (rareHighUpgradeCounts.heal_all or 0))
+
+    for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
+      assert.is_true(normalHeldSeen[itemId] == true)
+      assert.is_true(rareHeldSeen[itemId] == true)
+      assert.is_true(rareHighHeldSeen[itemId] == true)
+    end
+
+    -- 类别解耦：修改升级条目权重不影响持有道具类别的触发概率（仅由 categoryWeights 决定）
+    local normalUpgrades = Config.ICE_DROP_POOLS.normal.upgrades
+    local origWeight = normalUpgrades[1].weight
+    local ok, err = pcall(function()
+      normalUpgrades[1].weight = 9999
+      local heldCount = 0
+      for step = 0, 99 do
+        local rCat = (step + 0.5) / 100
+        local drop = Spawner.roll_ice_drop("normal", seq_rand({ rCat, 0.25 }))
+        if drop.kind == "held" then
+          heldCount = heldCount + 1
+        end
+      end
+      assert.are.equal(24, heldCount)
+    end)
+    normalUpgrades[1].weight = origWeight
+    assert.is_true(ok, err)
+  end)
+
+  it("跨袋/跨池干旱期控制与强控防干旱：压低连续 upgrade 与强控 P95 间隔且 10000 次抽样精确收敛（<=1.5pp）", function()
+    -- 1. compute_held_quotas 0.88/1.10 精确配额校验
+    local min32, nom32 = Spawner.compute_held_quotas(99)
+    assert.are.same({ Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5 }, min32)
+    assert.are.same({ Teleport = 8, Snowball = 7, Potion = 7, Flashbang = 6 }, nom32)
+
+    local min150, nom150 = Spawner.compute_held_quotas(150)
+    assert.are.same({ Teleport = 9, Snowball = 9, Potion = 8, Flashbang = 7 }, min150)
+    assert.are.same({ Teleport = 12, Snowball = 11, Potion = 10, Flashbang = 9 }, nom150)
+
+    local min25, nom25 = Spawner.compute_held_quotas(25)
+    assert.are.same({ Teleport = 1, Snowball = 1, Potion = 1, Flashbang = 1 }, min25)
+    for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
+      assert.is_true(nom25[itemId] >= 2)
+    end
+
+    -- 2. 跨袋/跨池 10000 次交错抽样（80% normal / 15% rare / 5% rare_high）对比无状态基准
+    local function percentile(sorted, p)
+      if #sorted == 0 then
+        return 0
+      end
+      local idx = math.ceil(#sorted * p)
+      if idx < 1 then
+        idx = 1
+      elseif idx > #sorted then
+        idx = #sorted
+      end
+      return sorted[idx]
+    end
+
+    local hardCcSet = {
+      [Config.HELD_ITEM.SNOWBALL] = true,
+      [Config.HELD_ITEM.FLASHBANG] = true,
+    }
+    local poolMix = {
+      { key = "normal", kind = Config.ICE_KIND.NORMAL, anchor = nil, prob = 0.80 },
+      { key = "rare", kind = Config.ICE_KIND.RARE, anchor = nil, prob = 0.15 },
+      { key = "rare_high", kind = Config.ICE_KIND.RARE, anchor = { layer = 2 }, prob = 0.05 },
+    }
+    local function pick_pool_spec(u)
+      if u < 0.80 then
+        return poolMix[1]
+      elseif u < 0.95 then
+        return poolMix[2]
+      end
+      return poolMix[3]
+    end
+
+    local totalDraws = 10000
+    local seqRng = Rng.new(20260417)
+    local drawSpecs = {}
+    local poolDrawCounts = { normal = 0, rare = 0, rare_high = 0 }
+    for i = 1, totalDraws do
+      local spec = pick_pool_spec(seqRng.nextFloat())
+      drawSpecs[i] = spec
+      poolDrawCounts[spec.key] = poolDrawCounts[spec.key] + 1
+    end
+
+    local function run_sample(useStateful)
+      local rng = Rng.new(20260418)
+      local bag = useStateful and Spawner.new_drop_bag() or nil
+      local heldCount = 0
+      local heldById = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0 }
+      local upStreak, maxUpStreak = 0, 0
+      local upRuns = {}
+      local lastCcIdx = 0
+      local ccGaps = {}
+      local nonCcRun, maxNonCcRun = 0, 0
+
+      for i = 1, totalDraws do
+        local spec = drawSpecs[i]
+        local drop = useStateful
+          and Spawner.roll_ice_drop_stateful(bag, spec.kind, rng.nextFloat, spec.anchor, nil)
+          or Spawner.roll_ice_drop(spec.kind, rng.nextFloat, spec.anchor)
+        if drop.kind == "upgrade" then
+          upStreak = upStreak + 1
+          if upStreak > maxUpStreak then
+            maxUpStreak = upStreak
+          end
+        else
+          if upStreak > 0 then
+            upRuns[#upRuns + 1] = upStreak
+          end
+          upStreak = 0
+          heldCount = heldCount + 1
+          heldById[drop.id] = (heldById[drop.id] or 0) + 1
+          if hardCcSet[drop.id] then
+            if lastCcIdx > 0 then
+              ccGaps[#ccGaps + 1] = i - lastCcIdx
+            end
+            lastCcIdx = i
+            nonCcRun = 0
+          else
+            nonCcRun = nonCcRun + 1
+            if nonCcRun > maxNonCcRun then
+              maxNonCcRun = nonCcRun
+            end
+          end
+        end
+      end
+      if upStreak > 0 then
+        upRuns[#upRuns + 1] = upStreak
+      end
+
+      table.sort(upRuns)
+      table.sort(ccGaps)
+      return {
+        heldCount = heldCount,
+        heldById = heldById,
+        maxUpStreak = maxUpStreak,
+        upRunP95 = percentile(upRuns, 0.95),
+        upRunP99 = percentile(upRuns, 0.99),
+        maxNonCcRun = maxNonCcRun,
+        ccGapP95 = percentile(ccGaps, 0.95),
+      }
+    end
+
+    local stateful = run_sample(true)
+    local stateless = run_sample(false)
+
+    -- 跨袋/跨池连续 upgrade 干旱期受控，且强控 P95 破冰间隔显著压低
+    assert.is_true(stateful.upRunP95 <= 5, "stateful upRunP95=" .. tostring(stateful.upRunP95))
+    assert.is_true(stateful.upRunP99 <= 7, "stateful upRunP99=" .. tostring(stateful.upRunP99))
+    assert.is_true(stateful.upRunP95 <= stateless.upRunP95 - 4,
+      "expected stateful upRunP95 << stateless (" .. stateful.upRunP95 .. " vs " .. stateless.upRunP95 .. ")")
+    assert.is_true(stateful.maxUpStreak < stateless.maxUpStreak,
+      "expected stateful maxUpStreak < stateless (" .. stateful.maxUpStreak .. " vs " .. stateless.maxUpStreak .. ")")
+    assert.is_true(stateful.ccGapP95 <= 16, "stateful ccGapP95=" .. tostring(stateful.ccGapP95))
+    assert.is_true(stateful.ccGapP95 <= stateless.ccGapP95 - 5,
+      "expected stateful ccGapP95 significantly lower than stateless (" .. stateful.ccGapP95 .. " vs " .. stateless.ccGapP95 .. ")")
+    assert.is_true(stateful.maxNonCcRun < stateless.maxNonCcRun,
+      "expected stateful maxNonCcRun < stateless (" .. stateful.maxNonCcRun .. " vs " .. stateless.maxNonCcRun .. ")")
+
+    -- 计算按实际抽中池分布加权的理论目标比例，验证 10000 次抽样误差 <= 1.5 pp
+    local expectedHeldTotal = 0
+    local expectedById = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0 }
+    for _, spec in ipairs(poolMix) do
+      local pool = Config.ICE_DROP_POOLS[spec.key]
+      local nPool = poolDrawCounts[spec.key]
+      local heldRate = pool.categoryWeights.held / (pool.categoryWeights.upgrade + pool.categoryWeights.held)
+      local expPoolHeld = nPool * heldRate
+      expectedHeldTotal = expectedHeldTotal + expPoolHeld
+      local wSum = 0
+      for _, e in ipairs(pool.held) do
+        wSum = wSum + e.weight
+      end
+      for _, e in ipairs(pool.held) do
+        expectedById[e.id] = expectedById[e.id] + expPoolHeld * (e.weight / wSum)
+      end
+    end
+
+    local actualHeldRate = stateful.heldCount / totalDraws
+    local targetHeldRate = expectedHeldTotal / totalDraws
+    assert.is_true(math.abs(actualHeldRate - targetHeldRate) <= 0.015,
+      string.format("held rate drift: actual=%.4f target=%.4f", actualHeldRate, targetHeldRate))
+
+    for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
+      local actualShare = stateful.heldById[itemId] / stateful.heldCount
+      local targetShare = expectedById[itemId] / expectedHeldTotal
+      assert.is_true(math.abs(actualShare - targetShare) <= 0.015,
+        string.format("%s share drift: actual=%.4f target=%.4f", itemId, actualShare, targetShare))
+    end
+
+    -- 3. stockCtx 强控防干旱：Pass 1 平局且 preferCc 时优先选强控；Pass 2 优先选未达 nominal 的强控
+    local normalPool = Config.ICE_DROP_POOLS.normal
+    local origUpW = normalPool.categoryWeights.upgrade
+    local origHeldW = normalPool.categoryWeights.held
+    local okStock, errStock = pcall(function()
+      normalPool.categoryWeights.upgrade = 0
+      normalPool.categoryWeights.held = 100
+
+      local bagStock = Spawner.new_drop_bag()
+      bagStock.lastHeldId = Config.HELD_ITEM.POTION
+      bagStock.nonCcHeldStreak = 2
+      local rngStock = Rng.new(20260419)
+      -- Pass 1: Teleport 与 Snowball 同为 100% 缺额且均 ~= lastHeldId(Potion)，preferCc=true 应选 Snowball
+      local d1 = Spawner.roll_ice_drop_stateful(bagStock, Config.ICE_KIND.NORMAL, rngStock.nextFloat, nil, {
+        counts = { Teleport = 0, Snowball = 0, Potion = 2, Flashbang = 2 },
+        minQuota = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2 },
+        nominalQuota = { Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5 },
+      })
+      assert.are.equal(Config.HELD_ITEM.SNOWBALL, d1.id)
+      assert.are.equal(0, bagStock.nonCcHeldStreak)
+
+      -- Pass 2: 全员满足 minQuota，但 preferCc=true 时优先从余袋挑出未达 nominal 的强控
+      bagStock.lastHeldId = Config.HELD_ITEM.TELEPORT
+      bagStock.nonCcHeldStreak = 2
+      local d2 = Spawner.roll_ice_drop_stateful(bagStock, Config.ICE_KIND.NORMAL, rngStock.nextFloat, nil, {
+        counts = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2 },
+        minQuota = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2 },
+        nominalQuota = { Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5 },
+      })
+      assert.is_true(hardCcSet[d2.id] == true, "expected hard CC in Pass 2 when preferCc=true, got " .. tostring(d2.id))
+      assert.are.equal(0, bagStock.nonCcHeldStreak)
+    end)
+    normalPool.categoryWeights.upgrade = origUpW
+    normalPool.categoryWeights.held = origHeldW
+    assert.is_true(okStock, errStock)
   end)
 end)
 
@@ -347,13 +630,11 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     return host, rt, found
   end
 
-  local function set_ice_preroll(rt, ice, kind, randVal)
-    local rolled = Spawner.roll_ice_drop(kind, function() return randVal end)
+  local function set_ice_reward(rt, ice, rewardKind, rewardId, rewardType)
     local rtIce = rt:get_ice_blocks()[ice.id]
-    rtIce.rewardKind = rolled.kind
-    rtIce.rewardId = rolled.id
-    rtIce.rewardType = rolled.type
-    return rolled
+    rtIce.rewardKind = rewardKind
+    rtIce.rewardId = rewardId
+    rtIce.rewardType = rewardType
   end
 
   local function find_drop_for_ice(host, iceId)
@@ -368,8 +649,8 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     return nil, nil
   end
 
-  local function break_ice_with_roll(host, rt, userId, ice, randVal)
-    set_ice_preroll(rt, ice, ice.kind, randVal)
+  local function break_ice_with_reward(host, rt, userId, ice, rewardKind, rewardId, rewardType)
+    set_ice_reward(rt, ice, rewardKind, rewardId, rewardType)
     host:set_player_position(userId, ice.x - 2.0, ice.y, ice.z)
     while host:get_ice_blocks()[ice.id] do
       host:tick_frames(rt, 6, 1 / 30)
@@ -466,7 +747,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
-    set_ice_preroll(rt, normalList[1], "normal", 2.5 / 9.0)
+    set_ice_reward(rt, normalList[1], "upgrade", "blade_speed", Config.UPGRADE_TYPE.BLADE_SPEED)
     host:set_player_position("p1", normalList[1].x - 2.0, normalList[1].y, normalList[1].z)
     host:tick_frames(rt, 1, 1 / 30)
     host:tick_frames(rt, 6, 1 / 30)
@@ -491,17 +772,17 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_near(math.rad(90), char1.attrs.B_Omega, 1e-9)
 
     p1.blades[2] = 0
-    break_ice_with_roll(host, rt, "p1", normalList[2], 1.5 / 9.0)
+    break_ice_with_reward(host, rt, "p1", normalList[2], "upgrade", "blade_count", Config.UPGRADE_TYPE.BLADE_COUNT)
     assert.are.equal(3, char1.attrs.B_Count)
     assert.are.equal(5, char1.attrs.B_Mask)
     assert.same({ 10, 0, 10 }, p1.blades)
 
     p1.health = 60
-    break_ice_with_roll(host, rt, "p1", normalList[3], 3.5 / 9.0)
+    break_ice_with_reward(host, rt, "p1", normalList[3], "upgrade", "blade_length", Config.UPGRADE_TYPE.BLADE_LENGTH)
     assert.is_near(3.0, char1.attrs.B_Len, 1e-9)
     assert.are.equal(7, char1.attrs.B_Mask)
     assert.same({ 10, 10, 10 }, p1.blades)
-    break_ice_with_roll(host, rt, "p1", normalList[4], 5.5 / 9.0)
+    break_ice_with_reward(host, rt, "p1", normalList[4], "upgrade", "max_health", Config.UPGRADE_TYPE.MAX_HEALTH)
     assert.are.equal(200, char1.controller.maxHealth)
     assert.are.equal(160, char1.controller.health)
 
@@ -510,18 +791,18 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     p1.blades[3] = 0
     rt:sync_player(p1, host.now())
     assert.are.equal(3, char1.attrs.B_Mask)
-    break_ice_with_roll(host, rt, "p1", normalList[5], 6.5 / 9.0)
+    break_ice_with_reward(host, rt, "p1", normalList[5], "upgrade", "heal_all", Config.UPGRADE_TYPE.HEAL_ALL)
     assert.is_nil(host:get_ice_blocks()[normalList[5].id])
     assert.are.equal(7, char1.attrs.B_Mask)
     assert.same({ 3, 10, 10 }, p1.blades)
 
     p1.blades[3] = 0
     rt:sync_player(p1, host.now())
-    break_ice_with_roll(host, rt, "p1", normalList[6], 7.5 / 9.0)
+    break_ice_with_reward(host, rt, "p1", normalList[6], "held", Config.HELD_ITEM.TELEPORT, nil)
     assert.are.equal("Teleport", char1.attrs.B_HeldItem)
     assert.are.equal(3, char1.attrs.B_Mask)
 
-    break_ice_with_roll(host, rt, "p1", normalList[7], 8.5 / 9.0)
+    break_ice_with_reward(host, rt, "p1", normalList[7], "held", Config.HELD_ITEM.POTION, nil)
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
     assert.are.equal(3, char1.attrs.B_Mask)
 
@@ -532,7 +813,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     p1.health = 80
     p1.blades[3] = 0
     rt:sync_player(p1, host.now())
-    break_ice_with_roll(host, rt, "p1", normalList[8], 0.05)
+    break_ice_with_reward(host, rt, "p1", normalList[8], "upgrade", "blade_level", Config.UPGRADE_TYPE.BLADE_LEVEL)
     assert.are.equal(11, char1.attrs.B_Level)
     assert.are.equal(7, char1.attrs.B_Mask)
     assert.are.equal(110, char1.controller.health)
@@ -574,7 +855,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
     assert.is_true(char1.controller.states.Jumping)
 
-    break_ice_with_roll(host, rt, "p1", rareList[1], 4.5 / 7.0)
+    break_ice_with_reward(host, rt, "p1", rareList[1], "upgrade", "shield", Config.UPGRADE_TYPE.SHIELD)
     assert.are.equal(0.0, char1.attrs.B_SlowEnd)
     assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
     assert.is_true(char1.controller.states.Jumping)
@@ -583,7 +864,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_near(10.0, remain1, 0.25)
     assert.is_true(remain1 <= 10.0 + 1e-9)
 
-    break_ice_with_roll(host, rt, "p1", rareList[2], 4.5 / 7.0)
+    break_ice_with_reward(host, rt, "p1", rareList[2], "upgrade", "shield", Config.UPGRADE_TYPE.SHIELD)
     local remain2 = char1.attrs.B_InvulnerableEnd - host.now()
     assert.is_near(15.0, remain2, 0.25)
     assert.is_true(remain2 <= 15.0 + 1e-9)

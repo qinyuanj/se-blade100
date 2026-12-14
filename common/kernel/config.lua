@@ -128,33 +128,74 @@ Config.HELD_ITEM = {
   POTION = "Potion",
 }
 
+Config.HELD_ITEM_ORDER = {
+  Config.HELD_ITEM.TELEPORT,
+  Config.HELD_ITEM.SNOWBALL,
+  Config.HELD_ITEM.POTION,
+  Config.HELD_ITEM.FLASHBANG,
+}
+
+Config.ICE_HELD_TARGET_SHARE = {
+  Teleport = 0.28,
+  Snowball = 0.26,
+  Potion = 0.24,
+  Flashbang = 0.22,
+}
+Config.ICE_HELD_STOCK_RATIO = 0.25
+Config.ICE_HELD_MIN_FACTOR = 0.88
+Config.ICE_HELD_NOMINAL_FACTOR = 1.10
+Config.ICE_IDLE_TTL_SEC = 45.0
+Config.ICE_POI_IDLE_TTL_SEC = 35.0
+Config.ICE_IDLE_RECYCLE_SAFE_DIST = 14.0
+Config.ICE_IDLE_RECYCLE_MAX_PER_CYCLE = 6
+
 Config.ICE_DROP_POOLS = {
   normal = {
-    { kind = "upgrade", id = "blade_level", type = 1, weight = 1 },
-    { kind = "upgrade", id = "blade_count", type = 2, weight = 1 },
-    { kind = "upgrade", id = "blade_speed", type = 3, weight = 1 },
-    { kind = "upgrade", id = "blade_length", type = 4, weight = 1 },
-    { kind = "upgrade", id = "walk_speed", type = 5, weight = 1 },
-    { kind = "upgrade", id = "max_health", type = 6, weight = 1 },
-    { kind = "upgrade", id = "heal_all", type = 8, weight = 1 },
-    { kind = "held", id = "Teleport", weight = 1 },
-    { kind = "held", id = "Potion", weight = 1 },
+    categoryWeights = { upgrade = 76, held = 24 },
+    upgrades = {
+      { kind = "upgrade", id = "blade_level", type = 1, weight = 1 },
+      { kind = "upgrade", id = "blade_count", type = 2, weight = 1 },
+      { kind = "upgrade", id = "blade_speed", type = 3, weight = 1 },
+      { kind = "upgrade", id = "blade_length", type = 4, weight = 1 },
+      { kind = "upgrade", id = "walk_speed", type = 5, weight = 1 },
+      { kind = "upgrade", id = "max_health", type = 6, weight = 1 },
+      { kind = "upgrade", id = "heal_all", type = 8, weight = 1 },
+    },
+    held = {
+      { kind = "held", id = Config.HELD_ITEM.TELEPORT, weight = 32 },
+      { kind = "held", id = Config.HELD_ITEM.POTION, weight = 28 },
+      { kind = "held", id = Config.HELD_ITEM.SNOWBALL, weight = 24 },
+      { kind = "held", id = Config.HELD_ITEM.FLASHBANG, weight = 16 },
+    },
   },
   rare = {
-    { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
-    { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
-    { kind = "upgrade", id = "shield", type = 7, weight = 1 },
-    { kind = "held", id = "Snowball", weight = 1 },
-    { kind = "held", id = "Flashbang", weight = 1 },
+    categoryWeights = { upgrade = 72, held = 28 },
+    upgrades = {
+      { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
+      { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
+      { kind = "upgrade", id = "shield", type = 7, weight = 1 },
+    },
+    held = {
+      { kind = "held", id = Config.HELD_ITEM.SNOWBALL, weight = 32 },
+      { kind = "held", id = Config.HELD_ITEM.FLASHBANG, weight = 32 },
+      { kind = "held", id = Config.HELD_ITEM.TELEPORT, weight = 20 },
+      { kind = "held", id = Config.HELD_ITEM.POTION, weight = 16 },
+    },
   },
   rare_high = {
-    { kind = "upgrade", id = "shield", type = 7, weight = 3 },
-    { kind = "upgrade", id = "heal_all", type = 8, weight = 2 },
-    { kind = "held", id = "Potion", weight = 2 },
-    { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
-    { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
-    { kind = "held", id = "Snowball", weight = 1 },
-    { kind = "held", id = "Flashbang", weight = 1 },
+    categoryWeights = { upgrade = 70, held = 30 },
+    upgrades = {
+      { kind = "upgrade", id = "shield", type = 7, weight = 3 },
+      { kind = "upgrade", id = "heal_all", type = 8, weight = 1 },
+      { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
+      { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
+    },
+    held = {
+      { kind = "held", id = Config.HELD_ITEM.FLASHBANG, weight = 30 },
+      { kind = "held", id = Config.HELD_ITEM.SNOWBALL, weight = 28 },
+      { kind = "held", id = Config.HELD_ITEM.TELEPORT, weight = 24 },
+      { kind = "held", id = Config.HELD_ITEM.POTION, weight = 18 },
+    },
   },
 }
 
