@@ -176,6 +176,7 @@ function BotManager:spawn_bot(opts)
     lastDirZ = 0.0,
     lastMoving = false,
     lastClimbEnabled = false,
+    climbMoveRefreshCount = 0,
     contActiveTick = -1,
     pendingRetire = false,
     liquidityMaxRespawns = liquidityMax,
@@ -398,6 +399,7 @@ local function stop_entry_movement(ports, uid, entry)
     end
   end
   entry.lastClimbEnabled = false
+  entry.climbMoveRefreshCount = 0
   if ports.set_climb_enabled then
     ports.set_climb_enabled(uid, false)
   end
@@ -410,7 +412,9 @@ local function sync_entry_climb_gate(ports, uid, entry, wantClimb)
     if ports.set_climb_enabled then
       ports.set_climb_enabled(uid, nextClimb)
     end
+    return true
   end
+  return false
 end
 
 function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, playerGrid)
@@ -427,7 +431,7 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
   if not canMoveNow then
     stop_entry_movement(ports, uid, entry)
   else
-    sync_entry_climb_gate(ports, uid, entry, decision.climbEnabled == true)
+    local gateChanged = sync_entry_climb_gate(ports, uid, entry, decision.climbEnabled == true)
     local mx = decision.moveX or 0.0
     local mz = decision.moveZ or 0.0
     local lenSq = mx * mx + mz * mz
@@ -438,7 +442,21 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
       mx = mx * invLen
       mz = mz * invLen
       local dot = mx * (entry.lastDirX or 0.0) + mz * (entry.lastDirZ or 0.0)
-      if (not entry.lastMoving) or dot < AiConfig.MOVE_DIR_DOT_THRESHOLD then
+      -- 真实 SE 引擎中控制器退出 Climbing 退回 Idle 后同向移动会被点积节流吞掉，
+      -- 门控切换、触发起跳及攀爬续推期按固定周期绕过 MOVE_DIR_DOT_THRESHOLD 刷新 move_player。
+      local forceMoveRefresh = gateChanged or (decision.wantJump == true)
+      if not forceMoveRefresh and is_continuation_managed(entry.aiState, now) then
+        local ticksSince = (entry.climbMoveRefreshCount or 0) + 1
+        if ticksSince >= AiConfig.CLIMB_MOVE_REFRESH_TICKS then
+          entry.climbMoveRefreshCount = 0
+          forceMoveRefresh = true
+        else
+          entry.climbMoveRefreshCount = ticksSince
+        end
+      else
+        entry.climbMoveRefreshCount = 0
+      end
+      if (not entry.lastMoving) or forceMoveRefresh or dot < AiConfig.MOVE_DIR_DOT_THRESHOLD then
         entry.lastMoving = true
         entry.lastDirX = mx
         entry.lastDirZ = mz

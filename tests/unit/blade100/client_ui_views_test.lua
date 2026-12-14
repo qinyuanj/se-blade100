@@ -806,7 +806,7 @@ describe("blade100 client UiHudView", function()
 end)
 
 describe("blade100 client UiRespawnShopView", function()
-  it("左右分栏、倒计时与 15s 支付暂停锁、强引导保级摘要、满档置灰锁印及 Destroy 清理", function()
+  it("左右分栏、倒计时与 15s 支付暂停、强引导保级摘要、满档置灰锁印及 Destroy 清理", function()
     local env = make_mock_eui_env(1920, 1080)
     local boughtGoods = {}
     local cancelCount = 0
@@ -1099,8 +1099,10 @@ describe("blade100 client HudController step 增强", function()
   it("战斗态 4 项倒计时按 0.1s 刻度节流递减，实时 B_*End 属性下由结束时间戳驱动且不重复扣时", function()
     local timerCalls = 0
     local hud = HudController.new({
-      update_hud_timers = function()
-        timerCalls = timerCalls + 1
+      on_state_change = function(_, dirty)
+        if dirty and dirty.hudTimersChanged then
+          timerCalls = timerCalls + 1
+        end
       end,
     })
 
@@ -1162,11 +1164,13 @@ describe("blade100 client HudController step 增强", function()
     assert.is_near(0.5, liveHud:get_hud_state().stunRemain, 1e-9)
   end)
 
-  it("死亡态 0.05s 防空刷通知并在 isPaused 时冻结 respawnRemain 同时推进 pauseRemain", function()
+  it("阵亡态 0.05s 防空刷通知并在 isPaused 时冻结 respawnRemain 同时推进 pauseRemain", function()
     local respawnUiCalls = 0
     local hud = HudController.new({
-      update_respawn_ui = function()
-        respawnUiCalls = respawnUiCalls + 1
+      on_state_change = function(_, dirty)
+        if dirty and dirty.respawn then
+          respawnUiCalls = respawnUiCalls + 1
+        end
       end,
     })
 

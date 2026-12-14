@@ -128,6 +128,19 @@ local function write_climb_move(out, dirX, dirZ, wantJump, climbEnabled, wantRol
   return out
 end
 
+local NO_JUMP_TIME = -999.0
+
+local function try_climb_jump(aiState, distToWall, sy, ceilingY, now)
+  if distToWall <= AiConfig.CLIMB_JUMP_TRIGGER_DIST
+    and sy < (ceilingY - AiConfig.CLIMB_JUMP_CEIL_MARGIN)
+    and (now - (aiState.climbLastJumpTime or NO_JUMP_TIME)) >= AiConfig.CLIMB_JUMP_COOLDOWN_SEC
+  then
+    aiState.climbLastJumpTime = now
+    return true
+  end
+  return false
+end
+
 function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
   local resolvedTier = tierId or (rng and AiConfig.pick_tier(rng) or "standard")
   local resolvedArch = archetypeId or (rng and AiConfig.pick_archetype(rng) or "farmer")
@@ -192,7 +205,7 @@ function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
     climbProgressCheckTime = 0.0,
     climbProgressRefY = 0.0,
     climbProgressRefDist = 0.0,
-    climbSeg2Jumped = false,
+    climbLastJumpTime = NO_JUMP_TIME,
     climbBackoffUntil = 0.0,
     climbBackoffDirX = 0.0,
     climbBackoffDirZ = 0.0,
@@ -260,7 +273,7 @@ local function abort_climb(aiState)
   aiState.climbPortal = nil
   aiState.climbGateOpen = false
   aiState.climbEngageStartTime = 0.0
-  aiState.climbSeg2Jumped = false
+  aiState.climbLastJumpTime = NO_JUMP_TIME
   aiState.climbBackoffUntil = 0.0
   aiState._lastClimbStepNow = -1.0
   aiState.navOverrideActive = false
@@ -302,7 +315,7 @@ local function trigger_climb_meltdown(aiState, portal, now)
   aiState.climbPortal = nil
   aiState.climbGateOpen = false
   aiState.climbEngageStartTime = 0.0
-  aiState.climbSeg2Jumped = false
+  aiState.climbLastJumpTime = NO_JUMP_TIME
 end
 
 local function compute_wall_dir(portal, widthIsX, targetLateral, lateral, latGain, maxLat)
@@ -352,7 +365,6 @@ local function step_climb_continuation(botSnap, aiState, now)
   local lateral = widthIsX and sx or sz
   local targetLateral = widthIsX and appX or appZ
   local distToOuter = (portal.outerCoord - along) * inward
-  local depthOnStep = -distToOuter
   local inwardPastWall2 = (along - portal.wall2Coord) * inward
 
   if aiState.climbGateOpen and (aiState.climbEngageStartTime or 0.0) <= 0.0 then
@@ -362,7 +374,10 @@ local function step_climb_continuation(botSnap, aiState, now)
   if (aiState.climbEngageStartTime or 0.0) > 0.0
     and (tNow - aiState.climbEngageStartTime) > AiConfig.CLIMB_TOTAL_TIMEOUT_SEC
   then
-    if phase == CLIMB_PHASE.TOP_OUT and sy >= (portal.topY - 0.05) and inwardPastWall2 >= 0.10 then
+    if phase == CLIMB_PHASE.TOP_OUT
+      and sy >= (portal.topY - AiConfig.CLIMB_TOP_OUT_HEIGHT_TOL)
+      and inwardPastWall2 >= 0.10
+    then
       abort_climb(aiState)
       return write_climb_move(out, topX - sx, topZ - sz, false, false, false, bot, aiState)
     end
@@ -382,9 +397,10 @@ local function step_climb_continuation(botSnap, aiState, now)
       aiState.climbSegBaseY = sy
       aiState.climbProgressCheckTime = tNow
       aiState.climbProgressRefY = sy
-      aiState.climbSeg2Jumped = false
+      aiState.climbLastJumpTime = NO_JUMP_TIME
     else
-      local inUsable = (lateral >= portal.usableMinLateral + 0.25) and (lateral <= portal.usableMaxLateral - 0.25)
+      local inUsable = (lateral >= portal.usableMinLateral + AiConfig.CLIMB_USABLE_MARGIN)
+        and (lateral <= portal.usableMaxLateral - AiConfig.CLIMB_USABLE_MARGIN)
       local laneAligned = (abs(lateral - targetLateral) <= 1.85) or (distToOuter <= 0.45)
       local nearWall = (distToOuter <= AiConfig.CLIMB_GATE_OPEN_DIST) and (distToOuter >= -0.06)
 
@@ -420,8 +436,9 @@ local function step_climb_continuation(botSnap, aiState, now)
             trigger_climb_meltdown(aiState, portal, tNow)
             return write_climb_move(out, aiState.climbBackoffDirX, aiState.climbBackoffDirZ, false, false, false, bot, aiState)
           end
+          local wantJump = try_climb_jump(aiState, distToOuter, sy, portal.stepY, tNow)
           local dx, dz = compute_wall_dir(portal, widthIsX, targetLateral, lateral, 0.85, 0.42)
-          return write_climb_move(out, dx, dz, false, true, false, bot, aiState)
+          return write_climb_move(out, dx, dz, wantJump, true, false, bot, aiState)
         end
       else
         aiState.climbGateOpen = false
@@ -473,7 +490,7 @@ local function step_climb_continuation(botSnap, aiState, now)
       aiState.climbSegBaseY = sy
       aiState.climbProgressCheckTime = tNow
       aiState.climbProgressRefY = sy
-      aiState.climbSeg2Jumped = false
+      aiState.climbLastJumpTime = NO_JUMP_TIME
     else
       if (tNow - (aiState.climbSegEnterTime or tNow)) > AiConfig.CLIMB_SEG_TIMEOUT_SEC
         and (sy - (aiState.climbSegBaseY or sy)) < AiConfig.CLIMB_SEG_MIN_RISE
@@ -489,8 +506,9 @@ local function step_climb_continuation(botSnap, aiState, now)
         aiState.climbProgressCheckTime = tNow
         aiState.climbProgressRefY = sy
       end
+      local wantJump = try_climb_jump(aiState, distToOuter, sy, portal.stepY, tNow)
       local dx, dz = compute_wall_dir(portal, widthIsX, targetLateral, lateral, 0.35, 0.25)
-      return write_climb_move(out, dx, dz, false, true)
+      return write_climb_move(out, dx, dz, wantJump, true)
     end
   end
 
@@ -511,16 +529,13 @@ local function step_climb_continuation(botSnap, aiState, now)
       aiState.climbSegBaseY = sy
     else
       aiState.climbGateOpen = true
-      local wantJump = false
-      if (not aiState.climbSeg2Jumped)
-        and depthOnStep >= AiConfig.CLIMB_SEG2_JUMP_DEPTH
-        and sy <= (portal.stepY + 0.15)
-      then
-        wantJump = true
-        aiState.climbSeg2Jumped = true
-      end
+      local distToWall2 = -inwardPastWall2
+      local wantJump = (sy >= (portal.stepY - AiConfig.CLIMB_SEG2_ENTER_TOL))
+        and try_climb_jump(aiState, distToWall2, sy, portal.topY, tNow)
 
-      local effectiveGain = (inwardPastWall2 >= -0.15) and (sy - (aiState.climbSegBaseY or sy)) or 0.0
+      local effectiveGain = (inwardPastWall2 >= AiConfig.CLIMB_SEG2_GAIN_INWARD_MIN)
+        and (sy - (aiState.climbSegBaseY or sy))
+        or 0.0
       if (tNow - (aiState.climbSegEnterTime or tNow)) > AiConfig.CLIMB_SEG_TIMEOUT_SEC
         and effectiveGain < AiConfig.CLIMB_SEG_MIN_RISE
       then
@@ -534,7 +549,7 @@ local function step_climb_continuation(botSnap, aiState, now)
   end
 
   if phase == CLIMB_PHASE.TOP_OUT then
-    local overLip = (sy >= (portal.topY - 0.05)) and (inwardPastWall2 >= 0.05)
+    local overLip = (sy >= (portal.topY - AiConfig.CLIMB_TOP_OUT_HEIGHT_TOL)) and (inwardPastWall2 >= 0.05)
     if overLip then
       aiState.climbGateOpen = false
       if inwardPastWall2 >= AiConfig.CLIMB_TOP_OUT_INWARD_MIN
@@ -544,7 +559,7 @@ local function step_climb_continuation(botSnap, aiState, now)
         aiState.climbSlot = 0
         aiState.climbPortal = nil
         aiState.climbEngageStartTime = 0.0
-        aiState.climbSeg2Jumped = false
+        aiState.climbLastJumpTime = NO_JUMP_TIME
       end
       return write_climb_move(out, topX - sx, topZ - sz, false, false)
     end
@@ -1047,7 +1062,7 @@ local function update_cross_layer_routing(bot, botSnap, aiState, perception, act
       aiState.climbProgressCheckTime = tNow
       aiState.climbProgressRefY = sy
       aiState.climbProgressRefDist = distToApp
-      aiState.climbSeg2Jumped = false
+      aiState.climbLastJumpTime = NO_JUMP_TIME
       if activeCounts and slot >= 1 and slot <= CLIMB_PORTAL_COUNT then
         activeCounts[slot] = (activeCounts[slot] or 0) + 1
       end

@@ -9,7 +9,7 @@
 | 角色类型 | 判定规则 | 初始 `ClimbEnabled` | 初始 `ControllerStateType.Climbing` | 运行期变化 | 攀爬速度 |
 | --- | --- | --- | --- | --- | --- |
 | 真人玩家 | `not Config.is_virtual_user_id(userId)` | `true` | `true` | 保持开启 | `Config.CLIMB_SPEED`（`4.5` m/s） |
-| AI 蛋仔 | `Config.is_bot_user_id(userId)` 或 `tp.isBot == true` | `false` | `false` | 由 `BotManager` 经 `host.set_climb_enabled` 按需开关；眩晕、死亡或隐藏时强制关回 `false` | `Config.CLIMB_SPEED`（`4.5` m/s） |
+| AI 蛋仔 | `Config.is_bot_user_id(userId)` 或 `tp.isBot == true` | `false` | `false` | 由 `BotManager` 经 `host.set_climb_enabled` 按需开关；眩晕、死亡或隐藏时强制关回 `false`。服务端虚拟 `EggyUnit` 贴墙仅进 `Climbing` 但零垂直抬升，须在门控开启后于段 1/段 2 分别触发原生 `Jump()` 借翻越衔接登顶 | `Config.CLIMB_SPEED`（`4.5` m/s） |
 | GM 假人 | `Config.is_dummy_user_id(userId)` 或 `tp.isDummy == true` | `false` | `false` | 永久关闭 | `Config.CLIMB_SPEED`（`4.5` m/s） |
 
 关键代码位置如下。
@@ -63,7 +63,7 @@
 2. 检查目标墙体的 `Climbable`、`CanCollide` 与 `CanQuery` 是否均为 `true`。
 3. 检查编辑器地图是否已同步仓库最新 Lua 脚本。若运行时 `require("common.kernel.config").CLIMB_SPEED` 为 `nil` 或玩家 `ClimbSpeed` 为默认 `3.0`，执行部署同步。
 4. 在试玩的服务端与客户端检查玩家控制器的 `ClimbEnabled` 是否为 `true`，以及 `ctrl:GetStateEnabled(Enums.ControllerStateType.Climbing)` 是否启用。
-5. 若仅 AI 蛋仔无法攀爬，检查 [bot_manager.lua](../../server/ai_bots/bot_manager.lua) 与 [arena_bot_brain.lua](../../server/ai_bots/arena_bot_brain.lua) 是否在门户对准阶段调用了 `set_climb_enabled(uid, true)`。
+5. 若仅 AI 蛋仔无法攀爬，检查 [bot_manager.lua](../../server/ai_bots/bot_manager.lua) 与 [arena_bot_brain.lua](../../server/ai_bots/arena_bot_brain.lua) 是否在门户对准阶段调用了 `set_climb_enabled(uid, true)`、在段 1/段 2 近墙（`<= AiConfig.CLIMB_JUMP_TRIGGER_DIST`）触发原生 `Jump()`，以及续推期是否按 `AiConfig.CLIMB_MOVE_REFRESH_TICKS` 绕过方向点积节流刷新 `move_player`。
 
 ## 5. 校验与维护命令
 

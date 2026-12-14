@@ -780,6 +780,22 @@ function SeHost.create(rawEnv)
     end
   end
 
+  local function build_drop_initial_cframe(x, y, z, visual)
+    if not e.CFrame or not e.CFrame.New then
+      return nil
+    end
+    local cf = e.CFrame.New(x, y, z)
+    local rot = visual and visual.rotationOffset or nil
+    if Protocol.is_nonzero_vec3(rot) and e.CFrame.FromEulerAnglesXYZ then
+      cf = cf * e.CFrame.FromEulerAnglesXYZ(rot.x or 0.0, rot.y or 0.0, rot.z or 0.0)
+    end
+    local piv = visual and visual.pivotOffset or nil
+    if Protocol.is_nonzero_vec3(piv) then
+      cf = cf * e.CFrame.New(-(piv.x or 0.0), -(piv.y or 0.0), -(piv.z or 0.0))
+    end
+    return cf
+  end
+
   function host.upsert_world_drop(drop)
     if not World or not World.CreateUnit or not drop then
       return
@@ -788,6 +804,8 @@ function SeHost.create(rawEnv)
     local visual = Protocol.loot_drop_visual_spec(drop.rewardKind, drop.rewardId)
     local renderY = (drop.y or 0.0) + (visual.offsetY or 0.0)
     local unit = trackedWorldDrops[id]
+    local hasPoseOffset = Protocol.is_nonzero_vec3(visual.rotationOffset)
+      or Protocol.is_nonzero_vec3(visual.pivotOffset)
     if not unit then
       local props = {
         Name = "LootDrop_" .. tostring(id),
@@ -803,8 +821,16 @@ function SeHost.create(rawEnv)
       end
       unit = World:CreateUnit("RenderUnit", props)
       trackedWorldDrops[id] = unit
+      if unit and hasPoseOffset and unit.PivotTo then
+        local initCf = build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
+        if initCf then
+          unit:PivotTo(initCf)
+        end
+      end
     elseif unit.PivotTo and e.CFrame then
-      unit:PivotTo(e.CFrame.New(drop.x, renderY, drop.z))
+      local nextCf = hasPoseOffset and build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
+        or e.CFrame.New(drop.x, renderY, drop.z)
+      unit:PivotTo(nextCf)
     end
     if unit then
       apply_unit_colors(unit, visual)

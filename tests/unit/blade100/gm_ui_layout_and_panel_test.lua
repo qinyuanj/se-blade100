@@ -614,10 +614,6 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       Character = localChar,
       PlayerGui = {
         ScreenGui = { ShowTips = function() end },
-        EuiManager = {
-          GetRootNode = function() return rootNode end,
-          GetDeviceResolution = function() return { x = 1280, y = 720 } end,
-        },
       },
     }
 
@@ -740,20 +736,7 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
     local ok, err = pcall(function()
       ClientInit.Init({
         env = env,
-        rootNode = rootNode,
         isStudio = true,
-        uiHost = {
-          init = function() end,
-          set_local_user_id = function() end,
-          set_hud_controller = function() end,
-          update_hud = function() end,
-          step_time = function() end,
-          update_boards = function() end,
-          open_respawn = function() end,
-          close_respawn = function() end,
-          show_toast = function() end,
-          update_leader_banner = function() end,
-        },
       })
 
       frameSignal:Fire(1 / 60)
@@ -871,10 +854,6 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       Character = localChar,
       PlayerGui = {
         ScreenGui = { ShowTips = function() end },
-        EuiManager = {
-          GetRootNode = function() return rootNode end,
-          GetDeviceResolution = function() return { x = 1280, y = 720 } end,
-        },
       },
     }
 
@@ -1031,20 +1010,7 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
     local ok, err = pcall(function()
       ClientInit.Init({
         env = env,
-        rootNode = rootNode,
         isStudio = false,
-        uiHost = {
-          init = function() end,
-          set_local_user_id = function() end,
-          set_hud_controller = function() end,
-          update_hud = function() end,
-          step_time = function() end,
-          update_boards = function() end,
-          open_respawn = function() end,
-          close_respawn = function() end,
-          show_toast = function() end,
-          update_leader_banner = function() end,
-        },
       })
 
       frameSignal:Fire(1 / 60)

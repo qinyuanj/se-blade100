@@ -300,7 +300,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
       local e = make_challenger_env({ sw = layout.sw, sh = layout.sh })
       local r = ClientInit.start({ env = e.env })
-      assert.are.equal("modular", r.uiMode)
+      assert.is_not_nil(r.views)
 
       local hv = r.views.hud
       hv:UpdateHud({
@@ -487,12 +487,14 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.is_false(hv.nodes.panel_reforge.Visible)
   end)
 
-  it("3a. 15s 支付暂停锁竞态与连续 600+ 帧 dt=1/60 step 数值稳定性", function()
+  it("3a. 15s 支付暂停竞态与连续 600+ 帧 dt=1/60 step 数值稳定性", function()
     local respawnUpdates = 0
     local hud = HudController.new({
       localUserId = "p1",
-      update_respawn_ui = function()
-        respawnUpdates = respawnUpdates + 1
+      on_state_change = function(_, dirty)
+        if dirty and dirty.respawn then
+          respawnUpdates = respawnUpdates + 1
+        end
       end,
     })
 
@@ -559,7 +561,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.is_false(hv.nodes.panel_fxBanner.Visible)
   end)
 
-  it("3b. [Bug 复现] HudController:step 收到 NaN dt 时不得将复活与暂停锁倒计时清零", function()
+  it("3b. [Bug 复现] HudController:step 收到 NaN dt 时不得将复活与支付暂停倒计时清零", function()
     local hud = HudController.new({ localUserId = "p1" })
     hud:on_state_message({
       kind = "respawn_state",
@@ -688,7 +690,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
   it("5. 无 Destroy 连续多次 Init.start（多分辨率模块化宿主热切换）互不污染、缺失 BattleButton 兼容且每帧 0 次 FindFirstChild", function()
     local eFirst = make_challenger_env({ omitBattleButton = true, sw = 1920, sh = 1080 })
     local rFirst = ClientInit.start({ env = eFirst.env })
-    assert.are.equal("modular", rFirst.uiMode)
+    assert.is_not_nil(rFirst.views)
     assert.are.equal(2, #eFirst.coreGuiCalls)
 
     eFirst.startRuntimeTracking()
@@ -709,7 +711,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
     local eMod = make_challenger_env({ omitBattleButton = true, sw = 2340, sh = 1080 })
     local rMod = ClientInit.start({ env = eMod.env })
-    assert.are.equal("modular", rMod.uiMode)
+    assert.is_not_nil(rMod.views)
     assert.are.equal(0, #eFirst.rootNode.children)
     assert.are.equal(0, eFirst.stateSignal.activeCount())
     assert.are.equal(0, eFirst.fxSignal.activeCount())
@@ -739,7 +741,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
     local eThird = make_challenger_env({ sw = 1280, sh = 720 })
     local rThird = ClientInit.start({ env = eThird.env })
-    assert.are.equal("modular", rThird.uiMode)
+    assert.is_not_nil(rThird.views)
     assert.are.equal(0, #eMod.rootNode.children)
     assert.are.equal(0, eMod.stateSignal.activeCount())
     assert.are.equal(0, eMod.frameSignal.activeCount())

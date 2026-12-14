@@ -248,7 +248,7 @@ local FX_FORMATTERS = {
   end,
 }
 
-function SessionUiTips.format_fx_tip(ev, localId, opts)
+function SessionUiTips.format_fx_tip(ev, localId)
   if type(ev) ~= "table" then
     return nil, 1.2, false, nil, 0
   end
@@ -263,9 +263,6 @@ function SessionUiTips.format_fx_tip(ev, localId, opts)
   if ev.msg then
     local isHighPrio = HIGH_PRIO_FX_TYPES[evType] == true
     return ev.msg, 1.2, isHighPrio, nil, resolve_banner_priority(evType, isHighPrio)
-  end
-  if opts and opts.includeLocalHitFallback and evType == "player_hit" and ids_match(ev.victimId, localId) then
-    return str_format("受到攻击 -%d 生命", ev.damage or 0), 1.0, false, nil, 0
   end
   return nil, 1.2, false, nil, 0
 end
