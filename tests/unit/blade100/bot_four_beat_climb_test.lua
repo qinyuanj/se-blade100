@@ -806,7 +806,9 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
     local fcState = rt.botManager.bots[farClimber.userId].aiState
     local maxAbsXDuringFarApproach = 0.0
-    step_sim_ticks(host, rt, 220, function()
+    local reachedL1 = false
+    for _ = 1, 220 do
+      step_sim_ticks(host, rt, 1)
       local fx, fy, fz = host.get_player_position(farClimber.userId)
       local distToOuter = -29.0 - fz
       if distToOuter > 3.5 and fy < 0.1 then
@@ -816,9 +818,171 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
         end
       end
       assert.are.equal(0.0, fcState.climbBlacklistUntil[1] or 0.0, "far flat-ground travel must never trigger climb meltdown blacklist")
-    end)
+      if math.abs(fy - SpatialTopology.L1_Y) <= 2e-2 and fz >= -25.0 and not host:get_character(farClimber.userId).controller.climbEnabled then
+        reachedL1 = true
+        break
+      end
+    end
     local _, endY = host.get_player_position(farClimber.userId)
     assert.is_true(maxAbsXDuringFarApproach >= 1.2, "expected AiSteering to steer around ice obstacle during far approach")
+    assert.is_true(reachedL1, "expected farClimber to complete L1 topOut")
     assert.is_near(SpatialTopology.L1_Y, endY, 2e-2)
+  end)
+
+  it("FakeHost 复现服务端虚拟单位不跳零抬升约束，且 AI 两段攀爬分别触发原生起跳并刷新移动指令", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 11095 })
+    local rt = Runtime.new(host, { aiEnabled = true })
+    rt:set_ai_target_population(0)
+
+    -- 1. 真人玩家仅开启 ClimbEnabled + 贴墙 Move（不跳）可直接爬上段 1
+    rt:on_player_join("human_climber", "Human")
+    host:set_player_position("human_climber", 0.0, 0.0, -29.3)
+    host.move_player("human_climber", 0.0, 1.0)
+    for _ = 1, 25 do
+      host:advance(Config.FIXED_DT)
+      host.step_physics(Config.FIXED_DT, rt)
+    end
+    local _, humanY = host.get_player_position("human_climber")
+    assert.is_true(humanY >= 1.75, "human player should climb seg1 via wall push alone, got y=" .. tostring(humanY))
+
+    -- 2. 服务端虚拟单位仅开启 ClimbEnabled + 贴墙 Move（不跳）在段 1 与段 2 均零抬升（复现真机 Sim-to-Real 缺陷）
+    host.create_bot_unit("__bot_nojump_probe", "Probe", 0.0, 0.0, -29.3)
+    host.configure_character("__bot_nojump_probe")
+    assert.is_true(host.set_climb_enabled("__bot_nojump_probe", true))
+    host.move_player("__bot_nojump_probe", 0.0, 1.0)
+    for _ = 1, 30 do
+      host:advance(Config.FIXED_DT)
+      host.step_physics(Config.FIXED_DT, rt)
+    end
+    local _, probeSeg1Y = host.get_player_position("__bot_nojump_probe")
+    assert.is_near(0.0, probeSeg1Y, 1e-2, "virtual bot must NOT gain height on seg1 without Jump()")
+
+    host:set_player_position("__bot_nojump_probe", 0.0, 1.8, -26.3)
+    host.move_player("__bot_nojump_probe", 0.0, 1.0)
+    for _ = 1, 30 do
+      host:advance(Config.FIXED_DT)
+      host.step_physics(Config.FIXED_DT, rt)
+    end
+    local _, probeSeg2Y = host.get_player_position("__bot_nojump_probe")
+    assert.is_near(1.8, probeSeg2Y, 1e-2, "virtual bot must NOT gain height on seg2 without Jump()")
+
+    -- 3. 修复后的 AI 蛋仔在段 1 与段 2 均主动发出原生 Jump()，并周期性刷新 move_player 顺利登顶
+    host:set_player_position("human_climber", 28.0, 0.0, -35.0)
+    rt:get_player("human_climber").protectedEnd = 999.0
+    spawn_high_value_drop(rt, host, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
+
+    local bot = rt:spawn_bot({
+      tier = "elite",
+      archetype = "scavenger",
+      x = 0.0,
+      y = 0.0,
+      z = -33.0,
+    })
+    bot.protectedEnd = 0.0
+
+    local portal = SpatialTopology.CLIMB_PORTALS[1]
+    local seg1Jumps = 0
+    local seg2Jumps = 0
+    local lastJumpCount = #host:get_jump_calls()
+    local bChar = host:get_character(bot.userId)
+    local bState = rt.botManager.bots[bot.userId].aiState
+    local toppedOut = false
+
+    for _ = 1, 140 do
+      step_sim_ticks(host, rt, 1)
+      local _, by, bz = host.get_player_position(bot.userId)
+      local jumps = host:get_jump_calls()
+      for j = lastJumpCount + 1, #jumps do
+        if jumps[j].userId == bot.userId then
+          if by >= (portal.baseY - 0.10) and by < (portal.stepY - 0.35) then
+            seg1Jumps = seg1Jumps + 1
+          elseif by >= (portal.stepY - 0.35) and by < (portal.topY - 0.35) then
+            seg2Jumps = seg2Jumps + 1
+          end
+        end
+      end
+      lastJumpCount = #jumps
+
+      if math.abs(by - SpatialTopology.L1_Y) <= 2e-2 and bz >= -25.0 and not bChar.controller.climbEnabled then
+        toppedOut = true
+        break
+      end
+    end
+
+    assert.is_true(toppedOut, "AI bot must complete two-segment climb under real virtual-unit jump constraint")
+    assert.is_true(seg1Jumps >= 1, "AI bot must trigger native Jump() on seg1 base, got " .. tostring(seg1Jumps))
+    assert.is_true(seg2Jumps >= 1, "AI bot must trigger native Jump() on seg2 step, got " .. tostring(seg2Jumps))
+    assert.are.equal(0.0, bState.climbBlacklistUntil[1] or 0.0, "clean two-segment climb must incur zero meltdown")
+  end)
+
+  it("锁定攀爬起跳距离/冷却阈值与攀爬续推期按 CLIMB_MOVE_REFRESH_TICKS 绕过点积节流刷新 move_player", function()
+    local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
+    local AiConfig = require("server.ai_bots.ai_config")
+    local Rng = require("server.core.api").Rng
+
+    -- 1. 锁定 CLIMB_JUMP_TRIGGER_DIST (0.95m) 与 CLIMB_JUMP_COOLDOWN_SEC (0.55s)
+    local rng = Rng.new(11099)
+    local st = ArenaBotBrain.create_state("__bot_jump_contract", "elite", "farmer", rng)
+    local portal = SpatialTopology.CLIMB_PORTALS[1] -- outerCoord=-29.0, normalZ=+1
+    st.climbPhase = AiConfig.CLIMB_PHASE.APPROACH
+    st.climbSlot = portal.slotIndex
+    st.climbPortal = portal
+    st.climbGateOpen = true
+    st.climbEngageStartTime = 10.0
+    st.climbSegEnterTime = 10.0
+    st.climbSegBaseY = 0.0
+    st.laneBias = 0.0
+
+    local botStub = {
+      userId = "__bot_jump_contract",
+      state = Config.PLAYER_STATE.ALIVE,
+      stats = Stats.compute(Stats.copy_stats(nil), Stats.copy_stats(nil), false),
+      health = 100,
+      blades = { 10, 10 },
+      lastMoveX = 0.0,
+      lastMoveZ = 1.0,
+    }
+    -- 距外墙 1.00m (> 0.95m)：不触发起跳（同时锁住上界变异 0.95 -> 1.05）
+    local dFar = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -30.00, bodyRadius = 0.6 }, st, nil, 10.0)
+    assert.is_false(dFar.wantJump, "must not trigger climb jump beyond CLIMB_JUMP_TRIGGER_DIST")
+
+    -- 距外墙 0.90m (<= 0.95m)：立即触发起跳（锁住下界变异 0.95 -> 0.50）
+    local dNear = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.90, bodyRadius = 0.6 }, st, nil, 10.10)
+    assert.is_true(dNear.wantJump, "must trigger climb jump within CLIMB_JUMP_TRIGGER_DIST")
+
+    -- +0.20s (< 0.55s) 冷却期内禁止连跳
+    local dCooldown = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.85, bodyRadius = 0.6 }, st, nil, 10.30)
+    assert.is_false(dCooldown.wantJump, "must respect CLIMB_JUMP_COOLDOWN_SEC")
+
+    -- +0.60s (>= 0.55s) 冷却就绪后允许再次起跳
+    local dReady = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.85, bodyRadius = 0.6 }, st, nil, 10.70)
+    assert.is_true(dReady.wantJump, "must allow climb jump once CLIMB_JUMP_COOLDOWN_SEC elapsed")
+
+    -- 2. 锁定攀爬续推期在完全同向 (dot=1.0)、无门控变化、无跳跃时每 CLIMB_MOVE_REFRESH_TICKS 刷新 move_player
+    local host = FakeHost.new({ start_time = 0.0, seed = 11100 })
+    local rt = Runtime.new(host, { aiEnabled = true })
+    rt:set_ai_target_population(0)
+    local bot = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -30.0 })
+    local entry = rt.botManager.bots[bot.userId]
+    entry.aiState.climbPhase = AiConfig.CLIMB_PHASE.CLIMB_SEG1
+    entry.aiState.climbPortal = portal
+    entry.lastClimbEnabled = true
+    entry.lastMoving = true
+    entry.lastDirX = 0.0
+    entry.lastDirZ = 1.0
+    entry.climbMoveRefreshCount = 0
+
+    local movesBefore = #host:get_move_calls()
+    local sameDirDecision = { moveX = 0.0, moveZ = 1.0, climbEnabled = true, wantJump = false, wantRoll = false }
+    local refreshTicks = {}
+    for i = 1, 12 do
+      local prev = #host:get_move_calls()
+      rt.botManager:_apply_decision(bot.userId, bot, { x = 0.0, y = 0.0, z = -30.0 }, entry, sameDirDecision, i * Config.FIXED_DT, nil)
+      if #host:get_move_calls() > prev then
+        refreshTicks[#refreshTicks + 1] = i
+      end
+    end
+    assert.are.same({ 4, 8, 12 }, refreshTicks, "must refresh move_player on ticks 4, 8, 12 during same-dir climb continuation")
+    assert.are.equal(3, #host:get_move_calls() - movesBefore)
   end)
 end)
