@@ -273,7 +273,8 @@ function M.make_relayout_env(opts)
   }
 end
 
--- 纯 Lua EUI 屏幕空间包围盒求值器（遵循 SE 引擎 EUI 左下角原点、子节点相对父节点左下角定位与 Scale 级联）
+-- 离线屏幕空间包围盒投影器（合并自 4 套既有重排测试的相同实现，遵循 SE EUI 左下角原点与 Scale 级联）。
+-- 说明：按 ADR-0001 生产侧由纯 Lua 写入最终 Position/Size，此函数仅用于离线验证多画幅零重叠与不越界，不参与生产渲染。
 function M.compute_screen_rect(node, rootNode)
   if node == nil or node == rootNode then
     return { x1 = 0, y1 = 0, x2 = 0, y2 = 0, w = 0, h = 0, cx = 0, cy = 0, sx = 1, sy = 1 }
@@ -297,7 +298,7 @@ function M.compute_screen_rect(node, rootNode)
 end
 
 function M.overlap_area(a, b, eps)
-  eps = eps or 1e-2
+  eps = eps or 1e-3
   local ox = math.min(a.x2, b.x2) - math.max(a.x1, b.x1)
   local oy = math.min(a.y2, b.y2) - math.max(a.y1, b.y1)
   if ox <= eps or oy <= eps then
@@ -308,9 +309,7 @@ end
 
 function M.assert_inside(inner, outer, label, tol)
   tol = tol or 1e-2
-  if inner.w ~= nil and inner.h ~= nil then
-    assert(inner.w >= 0 and inner.h >= 0, label .. " negative size")
-  end
+  assert(inner.x2 >= inner.x1 - tol and inner.y2 >= inner.y1 - tol, label .. " negative size")
   assert(inner.x1 >= outer.x1 - tol, label .. " left out: " .. tostring(inner.x1) .. " < " .. tostring(outer.x1))
   assert(inner.x2 <= outer.x2 + tol, label .. " right out: " .. tostring(inner.x2) .. " > " .. tostring(outer.x2))
   assert(inner.y1 >= outer.y1 - tol, label .. " bottom out: " .. tostring(inner.y1) .. " < " .. tostring(outer.y1))

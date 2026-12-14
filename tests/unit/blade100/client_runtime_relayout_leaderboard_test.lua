@@ -9,9 +9,7 @@ local RelayoutEnv = require("tests.support.relayout_test_env")
 
 local make_relayout_env = RelayoutEnv.make_relayout_env
 local compute_screen_rect = RelayoutEnv.compute_screen_rect
-local function overlap_area(a, b, eps)
-  return RelayoutEnv.overlap_area(a, b, eps or 1e-3)
-end
+local overlap_area = RelayoutEnv.overlap_area
 local function assert_inside(inner, outer, label, tol)
   return RelayoutEnv.assert_inside(inner, outer, label, tol or 1e-3)
 end

@@ -8,10 +8,8 @@ local RelayoutEnv = require("tests.support.relayout_test_env")
 
 local make_relayout_env = RelayoutEnv.make_relayout_env
 local compute_screen_rect = RelayoutEnv.compute_screen_rect
+local overlap_area = RelayoutEnv.overlap_area
 local assert_inside = RelayoutEnv.assert_inside
-local function overlap_area(a, b, eps)
-  return RelayoutEnv.overlap_area(a, b, eps or 1e-3)
-end
 
 local function local_rect(node)
   local x1 = (node.Position and node.Position.x or 0) - (node.Size and node.Size.x or 0) * 0.5

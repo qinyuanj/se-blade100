@@ -91,9 +91,6 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     local rt = Runtime.new(host)
 
     local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
-    local respawnUiEvents = {}
-    local hudUpdates = {}
-    local tips = {}
 
     local cHost = MemoryWorldFxAdapter.new({
       local_user_id = "victim",
@@ -249,16 +246,11 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     })
     local rt = Runtime.new(host)
 
-    local SessionUiTips = require("client.hud.api").SessionUiTips
+    local HudTestHelpers = require("tests.support.hud_test_helpers")
     local tips = {}
     local hud = HudController.new({
       localUserId = "hero",
-      on_fx = function(ev, localId)
-        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
-        if msg then
-          tips[#tips + 1] = { msg = msg, dur = dur }
-        end
-      end,
+      on_fx = HudTestHelpers.make_fx_tip_collector(tips),
     })
     local origSendUi = host.send_ui
     host.send_ui = function(uid, payload)

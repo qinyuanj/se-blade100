@@ -6,10 +6,8 @@ local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
 local RelayoutEnv = require("tests.support.relayout_test_env")
 
 local compute_screen_rect = RelayoutEnv.compute_screen_rect
+local overlap_area = RelayoutEnv.overlap_area
 local assert_inside = RelayoutEnv.assert_inside
-local function overlap_area(a, b, eps)
-  return RelayoutEnv.overlap_area(a, b, eps or 1e-3)
-end
 
 local GOODS_ID = Config.GOODS_ID
 local SHOP_GOODS_ORDER = {

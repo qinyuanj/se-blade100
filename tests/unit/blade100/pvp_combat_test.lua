@@ -869,19 +869,13 @@ describe("blade100 client gap sync, combat FX feedback, loot drop rendering & Se
   end)
 
   it("HudController 展示碎刀/重铸/受击/击杀与灵魂球拾取反馈，并透传战斗 FX 事件", function()
-    local SessionUiTips = require("client.hud.api").SessionUiTips
+    local HudTestHelpers = require("tests.support.hud_test_helpers")
     local tips = {}
     local onFxLog = {}
     local fxLog = {}
     local hud = HudController.new({
       localUserId = "p1",
-      on_fx = function(ev, localId)
-        onFxLog[#onFxLog + 1] = ev
-        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
-        if msg then
-          tips[#tips + 1] = { msg = msg, dur = dur }
-        end
-      end,
+      on_fx = HudTestHelpers.make_fx_tip_collector(tips, { fxSink = onFxLog }),
       on_combat_fx = function(ev)
         fxLog[#fxLog + 1] = ev
       end,

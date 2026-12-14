@@ -561,7 +561,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.is_false(hv.nodes.panel_fxBanner.Visible)
   end)
 
-  it("3b. [Bug 复现] HudController:step 收到 NaN dt 时不得将复活与暂停锁倒计时清零", function()
+  it("3b. [Bug 复现] HudController:step 收到 NaN dt 时不得将复活与支付暂停倒计时清零", function()
     local hud = HudController.new({ localUserId = "p1" })
     hud:on_state_message({
       kind = "respawn_state",

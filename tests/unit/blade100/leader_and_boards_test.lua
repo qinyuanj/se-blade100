@@ -287,16 +287,11 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 803 })
     local rt = Runtime.new(host)
 
-    local SessionUiTips = require("client.hud.api").SessionUiTips
+    local HudTestHelpers = require("tests.support.hud_test_helpers")
     local tips = {}
     local hud = HudController.new({
       localUserId = "p2",
-      on_fx = function(ev, localId)
-        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
-        if msg then
-          tips[#tips + 1] = { msg = msg, dur = dur }
-        end
-      end,
+      on_fx = HudTestHelpers.make_fx_tip_collector(tips),
     })
     local origBroadcastFx = host.broadcast_fx
     host.broadcast_fx = function(events)

@@ -578,7 +578,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(createdHeld[2].visible)
     assert.are.equal("none", fresnelCalls[#fresnelCalls].mode)
 
-    local SessionUiTips = require("client.hud.api").SessionUiTips
+    local HudTestHelpers = require("tests.support.hud_test_helpers")
     local sentIntents = {}
     local tips = {}
     local hud = HudController.new({
@@ -591,16 +591,8 @@ describe("blade100 held items & 5x5 state matrix", function()
           tips[#tips + 1] = cmd.msg
         end
       end,
-      on_fx = function(ev, localId)
-        local msg = SessionUiTips.format_fx_tip(ev, localId)
-        if msg then
-          tips[#tips + 1] = msg
-        end
-      end,
+      on_fx = HudTestHelpers.make_fx_tip_collector(tips, { asString = true }),
     })
-    local function request_use_item(dir)
-      return hud:request_use_held_item(dir)
-    end
 
     hud:on_state_message(Protocol.build_hud_payload({
       state = Config.PLAYER_STATE.ALIVE,
@@ -618,7 +610,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(stunStatus.isSlowed)
     assert.is_false(stunStatus.canUseHeldItem)
 
-    local okStun, errStun = request_use_item()
+    local okStun, errStun = hud:request_use_held_item()
     assert.is_false(okStun)
     assert.are.equal("stunned", errStun)
     assert.are.equal(0, #sentIntents)
@@ -635,7 +627,7 @@ describe("blade100 held items & 5x5 state matrix", function()
       heldItem = "Teleport",
       killCount = 0,
     }, 15.0))
-    local okCast = request_use_item({ x = 0, z = -1 })
+    local okCast = hud:request_use_held_item({ x = 0, z = -1 })
     assert.is_true(okCast)
     assert.are.equal(1, #sentIntents)
     assert.are.equal("UseHeldItem", sentIntents[1].kind)

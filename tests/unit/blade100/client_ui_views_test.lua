@@ -806,7 +806,7 @@ describe("blade100 client UiHudView", function()
 end)
 
 describe("blade100 client UiRespawnShopView", function()
-  it("左右分栏、倒计时与 15s 支付暂停锁、强引导保级摘要、满档置灰锁印及 Destroy 清理", function()
+  it("左右分栏、倒计时与 15s 支付暂停、强引导保级摘要、满档置灰锁印及 Destroy 清理", function()
     local env = make_mock_eui_env(1920, 1080)
     local boughtGoods = {}
     local cancelCount = 0

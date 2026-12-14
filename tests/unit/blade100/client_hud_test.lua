@@ -92,6 +92,7 @@ describe("blade100 client visual tiers & HUD controller", function()
   end)
 
   it("HudController 响应服务器属性同步更新战斗 HUD 并展示破冰/溢出/持有道具飘字", function()
+    local HudTestHelpers = require("tests.support.hud_test_helpers")
     local hudUpdates = {}
     local tips = {}
     local hud = HudController.new({
@@ -101,12 +102,7 @@ describe("blade100 client visual tiers & HUD controller", function()
           hudUpdates[#hudUpdates + 1] = snapshot.hudStats
         end
       end,
-      on_fx = function(ev, localId)
-        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
-        if msg then
-          tips[#tips + 1] = { msg = msg, dur = dur }
-        end
-      end,
+      on_fx = HudTestHelpers.make_fx_tip_collector(tips),
     })
 
     hud:on_state_message({
@@ -542,15 +538,11 @@ describe("blade100 client visual tiers & HUD controller", function()
   it("localUserId==nil 或 PushFxEvent(ev, nil, t) 收到敌方 control_applied(slow) 绝不误弹减速提示，且按 affected 区分命中人数", function()
     local UiHudView = require("client.hud.api").UiHudView
 
+    local HudTestHelpers = require("tests.support.hud_test_helpers")
     local nilTips = {}
     local hudNil = HudController.new({
       localUserId = nil,
-      on_fx = function(ev, localId)
-        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
-        if msg then
-          nilTips[#nilTips + 1] = { msg = msg, dur = dur }
-        end
-      end,
+      on_fx = HudTestHelpers.make_fx_tip_collector(nilTips),
     })
     hudNil:on_fx_message({
       events = {
@@ -563,12 +555,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     local casterTips = {}
     local hudCaster = HudController.new({
       localUserId = 1001,
-      on_fx = function(ev, localId)
-        local msg, dur = SessionUiTips.format_fx_tip(ev, localId)
-        if msg then
-          casterTips[#casterTips + 1] = { msg = msg, dur = dur }
-        end
-      end,
+      on_fx = HudTestHelpers.make_fx_tip_collector(casterTips),
     })
     hudCaster:on_fx_message({
       events = {
