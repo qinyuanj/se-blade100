@@ -19,6 +19,59 @@ local function local_rect(node)
   return { x1 = x1, y1 = y1, x2 = x1 + w, y2 = y1 + h, w = w, h = h }
 end
 
+local function rect_from_center(cx, cy, w, h)
+  return {
+    x1 = cx - w * 0.5,
+    y1 = cy - h * 0.5,
+    x2 = cx + w * 0.5,
+    y2 = cy + h * 0.5,
+    w = w,
+    h = h,
+  }
+end
+
+local function assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, sw, tag, minDrawerW)
+  local gm = layout.gm
+  assert.is_table(gm, tag .. " UiLayout.Compute 缺少 gm 字段")
+  assert.is_true(toggleRect.h >= 44 - 1e-2, tag .. " toggle 高度须 >= 44px")
+  assert.is_true(drawerRect.w >= minDrawerW - 1e-2, tag .. " drawer 宽度须 >= " .. tostring(minDrawerW) .. "px")
+  assert.is_true(drawerRect.h > 0, tag .. " drawer 高度须 > 0")
+
+  for name, r in pairs({ toggle = toggleRect, drawer = drawerRect }) do
+    assert.is_true(r.x1 >= layout.safeX - 1e-2, tag .. " " .. name .. " 越过左安全边")
+    assert.is_true(r.x2 <= sw - layout.safeX + 1e-2, tag .. " " .. name .. " 越过右安全边")
+    assert.is_true(r.y1 >= -1e-2, tag .. " " .. name .. " 越过底边")
+    assert.is_true(r.y2 <= layout.topSafeY + 1e-2, tag .. " " .. name .. " 越过 topSafeY")
+  end
+
+  local z = layout.zones
+  local h = layout.hud
+  local statsTotalH = 5 * h.statsItemStepY + h.statsItemSize.h
+
+  local blockers = {
+    joystick    = z.joystick,
+    jump        = z.jump,
+    jumpCore    = rect_from_center(z.jumpCore.cx, z.jumpCore.cy, z.jumpCore.w, z.jumpCore.h),
+    topLeftSys  = z.topLeftSys,
+    topRightSys = z.topRightSys,
+    centerClear = z.centerClear,
+    topBar      = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h),
+    bladeSlots  = rect_from_center(h.bladeSlotsCenter.x, h.bladeSlotsCenter.y, h.bladeSlotsSize.w, h.bladeSlotsSize.h),
+    reforgeRing = rect_from_center(h.reforgeRingCenter.x, h.reforgeRingCenter.y, h.reforgeRingSize, h.reforgeRingSize),
+    fxBanner    = rect_from_center(h.fxBannerCenter.x, h.fxBannerCenter.y, h.fxBannerSize.w, h.fxBannerSize.h),
+    miniBoard   = rect_from_center(h.miniBoardCenter.x, h.miniBoardCenter.y, h.miniBoardSize.w, h.miniBoardSize.h),
+    useItem     = rect_from_center(h.useItemCenter.x, h.useItemCenter.y, h.useItemSize.w, h.useItemSize.h),
+    statsCol    = rect_from_center(h.statsColCenter.x, h.statsColCenter.y, h.statsItemSize.w, statsTotalH),
+  }
+
+  for blockerName, blockerRect in pairs(blockers) do
+    local toggleArea = overlap_area(toggleRect, blockerRect)
+    local drawerArea = overlap_area(drawerRect, blockerRect)
+    assert.are.equal(0.0, toggleArea, string.format("%s btn_gmToggle 与 %s 重叠 %.4f px²", tag, blockerName, toggleArea))
+    assert.are.equal(0.0, drawerArea, string.format("%s panel_gmDrawer 与 %s 重叠 %.4f px²", tag, blockerName, drawerArea))
+  end
+end
+
 local function assert_row_children_packed(rowNode, childNodes, tag)
   local rowRect = { x1 = 0, y1 = 0, x2 = rowNode.Size.x, y2 = rowNode.Size.y, w = rowNode.Size.x, h = rowNode.Size.y }
   assert.is_true(rowRect.w > 0 and rowRect.h > 0, tag .. " row size must be > 0")
@@ -71,16 +124,6 @@ local function assert_gm_internal_geometry(fx, tag)
   }
   assert_row_children_packed(fx.byName.panel_gmTabs, tabNodes, tag .. " tabBar")
 
-  for _, removedName in ipairs({
-    "row_gm_batchPresets", "row_gm_batchStep", "row_gm_batchShortcuts",
-    "btn_gmBatchPreset_zero_blade", "btn_gmBatchPreset_normal",
-    "btn_gmBatchPreset_maxed", "btn_gmBatchPreset_mixed",
-    "btn_gmBatchMinus", "label_gmBatchCount", "btn_gmBatchPlus", "btn_gmBatchSpawn",
-    "btn_gmBatchCount_10", "btn_gmBatchCount_30", "btn_gmBatchCount_50", "btn_gmBatchCount_100",
-  }) do
-    assert.is_nil(fx.byName[removedName], tag .. " removed batch node: " .. removedName)
-  end
-
   assert_row_children_packed(fx.byName.row_gm_aiTargets, {
     fx.byName.btn_gmAiTarget_0,
     fx.byName.btn_gmAiTarget_15,
@@ -125,7 +168,7 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     assert.is_false(standalone:ApplyLayout(UiLayout.Compute(500, 480)))
   end)
 
-  it("B. Studio 模式下全 5 档固定预设（实机+参考）与 4:3~21:9 连续横屏：位于左上安全区、不侵入 centerClear、内部零溢出零重叠且无声明式 AdaptMode", function()
+  it("B. Studio 模式下全 5 档固定预设（实机+参考）与 4:3~21:9 连续横屏：位于左上安全区、与全量 CoreGui 热区及 7 个既有 HUD 严格 0.0 重叠、内部零溢出且无声明式 AdaptMode", function()
     local cases = {
       { name = "4:3 real",       sw = 1920, sh = 1441 },
       { name = "4:3 ref",        sw = 1440, sh = 1080 },
@@ -133,7 +176,10 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       { name = "16:10 ref",      sw = 1728, sh = 1080 },
       { name = "16:9 real",      sw = 1922, sh = 1080 },
       { name = "16:9 720p",      sw = 1280, sh = 720 },
+      { name = "16:9 1080p",     sw = 1920, sh = 1080 },
       { name = "19:9 real",      sw = 2280, sh = 1080 },
+      { name = "19.5:9 2340",    sw = 2340, sh = 1080 },
+      { name = "19.5:9 2532",    sw = 2532, sh = 1170 },
       { name = "20:9 real",      sw = 2402, sh = 1080 },
       { name = "free 1920x1254", sw = 1920, sh = 1254 },
       { name = "free 1920x1413", sw = 1920, sh = 1413 },
@@ -158,20 +204,21 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       local toggleRect = compute_screen_rect(fx.byName.btn_gmToggle, fx.rootNode)
       local drawerRect = compute_screen_rect(fx.byName.panel_gmDrawer, fx.rootNode)
 
-      assert.is_true(toggleRect.x1 >= layout.safeX - 1e-2, tag .. " toggle left safeX")
+      assert.is_near(layout.gm.toggleCenter.x, fx.byName.btn_gmToggle.Position.x, 1e-2)
+      assert.is_near(layout.gm.toggleCenter.y, fx.byName.btn_gmToggle.Position.y, 1e-2)
+      assert.is_near(layout.gm.toggleSize.w, fx.byName.btn_gmToggle.Size.x, 1e-2)
+      assert.is_near(layout.gm.toggleSize.h, fx.byName.btn_gmToggle.Size.y, 1e-2)
+      assert.is_near(layout.gm.drawerCenter.x, fx.byName.panel_gmDrawer.Position.x, 1e-2)
+      assert.is_near(layout.gm.drawerCenter.y, fx.byName.panel_gmDrawer.Position.y, 1e-2)
+      assert.is_near(layout.gm.drawerSize.w, fx.byName.panel_gmDrawer.Size.x, 1e-2)
+      assert.is_near(layout.gm.drawerSize.h, fx.byName.panel_gmDrawer.Size.y, 1e-2)
+
       assert.is_true(toggleRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " toggle topLeftSafeY")
       assert.is_true(toggleRect.y1 >= layout.zones.joystick.y2 - 1e-2, tag .. " toggle above joystick")
-      assert.is_true(toggleRect.h >= 44 - 1e-2, tag .. " toggle clickable h")
-
-      assert.is_true(drawerRect.x1 >= layout.safeX - 1e-2, tag .. " drawer left safeX")
       assert.is_true(drawerRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " drawer topLeftSafeY")
       assert.is_true(drawerRect.y1 >= layout.zones.joystick.y2 - 1e-2, tag .. " drawer above joystick")
 
-      assert.are.equal(0, overlap_area(toggleRect, layout.zones.centerClear), tag .. " toggle vs centerClear")
-      assert.are.equal(0, overlap_area(drawerRect, layout.zones.centerClear), tag .. " drawer vs centerClear")
-      assert.are.equal(0, overlap_area(drawerRect, layout.zones.joystick), tag .. " drawer vs joystick")
-      assert.are.equal(0, overlap_area(drawerRect, layout.zones.topLeftSys), tag .. " drawer vs topLeftSys")
-
+      assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, 180)
       assert_gm_internal_geometry(fx, tag)
     end
 
@@ -218,6 +265,9 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       if c.sw == 500 and c.sh == 480 then
         assert.is_true(layout.gm.isCompactFallback, tag .. " expected compact fallback")
       end
+      if c.sw == 800 and c.sh == 480 then
+        assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, 132)
+      end
       assert.is_true(drawerRect.w >= minExpectedW - 1e-2, tag .. " min usable width")
       assert.is_true(drawerRect.x1 >= layout.safeX - 1e-2, tag .. " drawer left safeX")
       assert.is_true(drawerRect.x2 <= c.sw - layout.safeX + 1e-2, tag .. " drawer right safeX")
@@ -235,8 +285,6 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
     local fx = make_relayout_env({ sw = 1922, sh = 1080, isStudio = true })
     local rt = ClientInit.Init({ env = fx.env, isStudio = true })
     local gm = rt.views.gm
-    assert.is_nil(gm._batchPreset)
-    assert.is_nil(gm._batchCount)
 
     fx.byName.btn_gmToggle.OnClicked:Fire("p1")
     fx.byName.btn_gmTab_range.OnClicked:Fire("p1")

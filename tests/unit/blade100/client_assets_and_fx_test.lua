@@ -1,7 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
-local SeHost = require("server.app.api").SeHost
 local ClientInit = require("client.app.api").Bootstrap
 local FxPlayer = require("client.world_fx.api").FxPlayer
 local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
@@ -242,71 +241,6 @@ end
 describe("blade100 dynamic assets & P0 FxPlayer", function()
   after_each(function()
     ClientInit.Destroy()
-  end)
-
-  it("服务端 SeHost 为冰块与掉落物传入默认皮肤与接地/特效中心高度校准", function()
-    local created = {}
-    local World
-  World = {
-      CreateUnit = function(_, unitType, props)
-        local u = {
-          unitType = unitType,
-          props = props,
-          attrs = {},
-          SetAttribute = function(self, k, v) self.attrs[k] = v end,
-          Destroy = function(self) self.destroyed = true end,
-        }
-        created[#created + 1] = u
-        return u
-      end,
-    }
-    local env = {
-      game = {
-        GetService = function(_, name)
-          if name == "World" then return World end
-          return nil
-        end,
-      },
-      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
-      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
-      Enums = { BodyType = { Static = 1 } },
-    }
-    local host = SeHost.create(env)
-
-    host.upsert_ice_block("i1", "rare", 12.0, 0.0, -5.0, 80, 80)
-    assert.are.equal(2, #created)
-    local iceUnit, effUnit = created[1], created[2]
-    assert.are.equal("WorldUnit", iceUnit.unitType)
-    assert.are.equal(1, iceUnit.props.BodyType)
-    assert.is_true(iceUnit.props.CanCollide)
-    assert.is_true(iceUnit.props.CanQuery)
-    assert.is_true(iceUnit.props.PhysicsActive)
-    assert.is_false(iceUnit.props.Climbable)
-    assert.are.equal("official://mesh/250152", iceUnit.props.RenderMeshId)
-    assert.are.equal("official://skin/250152_0", iceUnit.props.SkinId)
-    assert.is_near(0.0, iceUnit.props.Position.y, 1e-6)
-    assert.is_near(1.4, iceUnit.props.Scale.x, 1e-6)
-    assert.are.equal("EffectUnit", effUnit.unitType)
-    assert.are.equal("official://effect/432", effUnit.props.EffectId)
-    assert.are.equal(iceUnit, effUnit.props.Parent)
-    assert.is_near(1.4, effUnit.props.Position.y, 1e-6)
-
-    host.upsert_ice_block("i_l1", "normal", -54.0, 3.6, 54.0, 30, 30)
-    local iceL1 = created[3]
-    assert.is_near(3.6, iceL1.props.Position.y, 1e-6)
-    assert.is_near(1.2, iceL1.props.Scale.x, 1e-6)
-
-    host.upsert_ice_block("i_l2", "rare", 0.0, 7.2, 0.0, 80, 80)
-    local iceL2, effL2 = created[4], created[5]
-    assert.is_near(7.2, iceL2.props.Position.y, 1e-6)
-    assert.is_near(8.6, effL2.props.Position.y, 1e-6)
-
-    host.upsert_world_drop({ id = "s1", rewardKind = "upgrade", rewardId = "__unknown__", x = 3.0, y = 2.0, z = 4.0 })
-    local dropUnit = created[6]
-    assert.are.equal("official://mesh/59302", dropUnit.props.RenderMeshId)
-    assert.are.equal("official://skin/59302_0", dropUnit.props.SkinId)
-    assert.is_near(2.0, dropUnit.props.Position.y, 1e-6)
-    assert.is_near(0.28 * Config.LOOT_DROP_WORLD_SCALE_MUL, dropUnit.props.Scale.x, 1e-6)
   end)
 
   it("客户端刀阵使用根部锚点与欧拉偏置且稳态帧零重复写入 Scale/ModelColor1", function()

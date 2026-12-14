@@ -614,7 +614,7 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
 end)
 
 describe("blade100 global OrderedDataStore throttling, 100-player flush & BindToClose (R-054)", function()
-  local SeHost = require("server.app.api").SeHost
+  local SeHostTestEnv = require("tests.support.se_host_test_env")
 
   it("严格节流：击杀不直写库，仅死亡结算(有脏数据时)/离房/60s批量刷盘触发写入", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 806 })
@@ -752,136 +752,11 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
   end)
 
   it("SeHost 接入真实 OrderedDataStore 实现增量写入与全服 Top10 查询及 BindToClose 兜底", function()
-    local function make_signal()
-      local handlers = {}
-      return {
-        Connect = function(_, fn) handlers[#handlers + 1] = fn end,
-        Fire = function(_, ...)
-          for _, fn in ipairs(handlers) do fn(...) end
-        end,
-      }
-    end
+    local _, driver = SeHostTestEnv.create({ enableOrderedDataStore = true })
 
-    local serverTime = 0.0
-    local playerAdded = make_signal()
-    local playerRemoving = make_signal()
-    local heartbeat = make_signal()
-    local closeCallbacks = {}
-    local playerById = {}
-    local orderedStores = {}
-
-    local function get_mock_ordered(name)
-      if not orderedStores[name] then
-        local data = {}
-        orderedStores[name] = {
-          data = data,
-          IncrementAsync = function(_, key, delta)
-            data[key] = (data[key] or 0) + delta
-            return data[key]
-          end,
-          GetSortedAsync = function(_, ascending, pageSize)
-            local list = {}
-            for k, v in pairs(data) do
-              list[#list + 1] = { Key = k, Value = v }
-            end
-            table.sort(list, function(a, b)
-              if ascending then return a.Value < b.Value end
-              return a.Value > b.Value
-            end)
-            local page = {}
-            for i = 1, math.min(#list, pageSize or 10) do
-              page[i] = list[i]
-            end
-            return {
-              GetCurrentPage = function() return page end,
-            }
-          end,
-        }
-      end
-      return orderedStores[name]
-    end
-
-    local services = {
-      World = {
-        GetServerTime = function() return serverTime end,
-        CreateUnit = function() return { SetAttribute = function() end, Destroy = function() end } end,
-      },
-      Players = {
-        PlayerAdded = playerAdded,
-        PlayerRemoving = playerRemoving,
-        GetPlayers = function()
-          local list = {}
-          for _, p in pairs(playerById) do list[#list + 1] = p end
-          return list
-        end,
-        GetPlayerByUserId = function(_, uid) return playerById[uid] end,
-      },
-      RunService = { Heartbeat = heartbeat },
-      PhysicsService = { Raycast = function() return nil end },
-      DataStoreService = {
-        GetDataStore = function()
-          return {
-            GetAsync = function() return nil end,
-            SetAsync = function() end,
-          }
-        end,
-        GetOrderedDataStore = function(_, name)
-          return get_mock_ordered(name)
-        end,
-      },
-    }
-
-    local env = {
-      Enums = {
-        ControllerStateType = { EggyLiftStart = 1, Climbing = 2, EggyRush = 3, EggyRoll = 4, Jumping = 5 },
-        RaycastFilterType = { Exclude = 0 },
-      },
-      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
-      Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
-      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
-      RemoteEvent = {
-        New = function()
-          return {
-            OnServerEvent = make_signal(),
-            FireAllClients = function() end,
-            FireClient = function() end,
-          }
-        end,
-      },
-      game = {
-        GetService = function(_, name) return services[name] end,
-        BindToClose = function(_, fn) closeCallbacks[#closeCallbacks + 1] = fn end,
-      },
-    }
-
-    local function add_se_player(uid)
-      local char = {
-        pos = { x = 0, y = 2, z = 0 },
-        yaw = 0,
-        Controller = { Health = 0, MaxHealth = 0, WalkSpeed = 0, SetStateEnabled = function() end },
-        GetPosition = function(self) return self.pos end,
-        GetYaw = function(self) return self.yaw end,
-        SetPosition = function(self, v) self.pos = v end,
-        SetAttribute = function() end,
-        EnableFresnelEffect = function() end,
-        Destroy = function() end,
-      }
-      local p = {
-        UserId = uid,
-        Character = char,
-        CharacterAdded = make_signal(),
-        LoseClient = make_signal(),
-        GetName = function() return uid end,
-      }
-      playerById[uid] = p
-      playerAdded:Fire(p)
-      p.CharacterAdded:Fire(char)
-      return p
-    end
-
-    local started = SeHost.start(env)
-    add_se_player("se_k")
-    add_se_player("se_v")
+    local started = driver.start_host()
+    local _, charK = driver.add_player("se_k", "se_k")
+    local _, charV = driver.add_player("se_v", "se_v")
     local pk = started.runtime:get_player("se_k")
     local pv = started.runtime:get_player("se_v")
 
@@ -894,20 +769,18 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
       pv.blades[b] = 0
     end
     pv.health = 1
-    serverTime = serverTime + Config.FIXED_DT
-    local ang = Geometry.base_angle(pk.anchor, serverTime - Config.FIXED_DT * 0.5)
-    playerById["se_k"].Character.pos = { x = 0.0, y = 2.0, z = 45.0 }
-    playerById["se_v"].Character.pos = { x = 2.0 * math.cos(ang), y = 2.0, z = 45.0 + 2.0 * math.sin(ang) }
-    heartbeat:Fire(Config.FIXED_DT)
+    local nextTime = driver.now() + Config.FIXED_DT
+    local ang = Geometry.base_angle(pk.anchor, nextTime - Config.FIXED_DT * 0.5)
+    charK.pos = { x = 0.0, y = 2.0, z = 45.0 }
+    charV.pos = { x = 2.0 * math.cos(ang), y = 2.0, z = 45.0 + 2.0 * math.sin(ang) }
+    driver.tick(Config.FIXED_DT)
     assert.are.equal(Config.PLAYER_STATE.DEAD, pv.state)
-    started.runtime:respawn_player("se_v", Config.RESPAWN_MODE.AUTO, serverTime)
+    started.runtime:respawn_player("se_v", Config.RESPAWN_MODE.AUTO, driver.now())
 
-    for _, fn in ipairs(closeCallbacks) do
-      fn()
-    end
+    driver.run_close_callbacks()
 
-    assert.are.equal(1, orderedStores[Config.BOARD_STORE_NAMES.KILL].data.se_k)
-    assert.are.equal(1, orderedStores[Config.BOARD_STORE_NAMES.RESPAWN].data.se_v)
+    assert.are.equal(1, driver.orderedStores[Config.BOARD_STORE_NAMES.KILL].data.se_k)
+    assert.are.equal(1, driver.orderedStores[Config.BOARD_STORE_NAMES.RESPAWN].data.se_v)
 
     local topKills = started.host.load_board_top("kill", 10)
     assert.are.equal(1, #topKills)

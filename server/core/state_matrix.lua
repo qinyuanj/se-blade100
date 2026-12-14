@@ -42,17 +42,6 @@ function StateMatrix.apply_protected(player, duration, now)
   }
 end
 
-function StateMatrix.apply_spawn_protected(player, now, duration)
-  if not StateMatrix.is_alive(player) then
-    return { applied = false, reason = "dead" }
-  end
-  local res = Stats.apply_spawn_protected_state(player, now, duration)
-  return {
-    applied = true,
-    protectedEnd = res.protectedEnd,
-  }
-end
-
 function StateMatrix.apply_invulnerable(player, duration, now, opts)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead" }
@@ -236,14 +225,6 @@ function StateMatrix.can_jump(player, now)
   return StateMatrix.can_move(player, now)
 end
 
-function StateMatrix.can_blade_spin(player)
-  return StateMatrix.is_alive(player)
-end
-
-function StateMatrix.can_break_ice(player)
-  return StateMatrix.is_alive(player)
-end
-
 function StateMatrix.can_pickup_loot(player, now)
   return StateMatrix.is_alive(player) and not StateMatrix.is_stunned(player, now)
 end
@@ -327,25 +308,6 @@ function StateMatrix.enter_dead_state(player)
   player.reforgeEnd = 0.0
   player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
   return true
-end
-
-function StateMatrix.apply_damage(player, amount, now)
-  if not StateMatrix.is_alive(player) then
-    return { applied = false, reason = "dead", damage = 0, died = false }
-  end
-  if StateMatrix.is_invulnerable(player, now) then
-    return { applied = false, reason = "invulnerable", damage = 0, died = false }
-  end
-  if StateMatrix.is_protected(player, now) then
-    return { applied = false, reason = "protected", damage = 0, died = false }
-  end
-  local dmg = math.max(0, amount or 0)
-  player.health = math.max(0, (player.health or 0) - dmg)
-  local died = player.health <= 0
-  if died then
-    StateMatrix.enter_dead_state(player)
-  end
-  return { applied = true, damage = dmg, health = player.health, died = died }
 end
 
 function StateMatrix.step_timers(player, now)

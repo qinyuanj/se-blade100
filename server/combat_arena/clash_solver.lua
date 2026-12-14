@@ -122,19 +122,7 @@ local function clash_hash_ordered(tick, subStep, sa, slA, sb, slB)
   return h
 end
 
-function ClashSolver.clash_hash(tick, subStep, idA, slotA, idB, slotB)
-  local sa = uid_str(idA)
-  local sb = uid_str(idB)
-  local slA = slotA or 0
-  local slB = slotB or 0
-  if sa > sb or (sa == sb and slA > slB) then
-    sa, sb = sb, sa
-    slA, slB = slB, slA
-  end
-  return clash_hash_ordered(tick, subStep, sa, slA, sb, slB)
-end
-
-function ClashSolver.compute_adaptive_substeps(pairsBuf)
+local function compute_adaptive_substeps(pairsBuf)
   local minSub = Config.CLASH_SUBSTEPS_MIN or Config.CLASH_SUBSTEPS or 2
   local maxSub = Config.CLASH_SUBSTEPS_MAX or 6
   if maxSub < minSub then
@@ -838,7 +826,7 @@ local function collect_substep_clash_hits(pairsBuf, tick, subStep, uStart, stepF
 end
 
 local function run_substeps(pairsBuf, tick, isOnCooldown, onSubstepHits, ctx)
-  local substeps = ClashSolver.compute_adaptive_substeps(pairsBuf)
+  local substeps = compute_adaptive_substeps(pairsBuf)
   local stepFraction = 1.0 / substeps
   for subStep = 1, substeps do
     local uStart = (subStep - 1) * stepFraction

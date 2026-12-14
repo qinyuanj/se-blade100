@@ -1,273 +1,13 @@
 local SeHost = require("server.app.api").SeHost
 local Config = require("common.kernel.api").Config
+local SeHostTestEnv = require("tests.support.se_host_test_env")
 
-local function make_signal()
-  local handlers = {}
-  return {
-    Connect = function(_, fn)
-      handlers[#handlers + 1] = fn
-      return {
-        Disconnect = function() end,
-      }
-    end,
-    Fire = function(_, ...)
-      for _, fn in ipairs(handlers) do
-        fn(...)
-      end
-    end,
-  }
-end
-
-local function make_mock_se_env()
-  local serverTime = 0.0
-  local closeCallbacks = {}
-  local playerAdded = make_signal()
-  local playerRemoving = make_signal()
-  local heartbeat = make_signal()
-  local playerById = {}
-
-  local env = {}
-  env.Enums = {
-    ControllerStateType = {
-      EggyLiftStart = "EggyLiftStart",
-      Climbing = "Climbing",
-      EggyRush = "EggyRush",
-      EggyRoll = "EggyRoll",
-      Jumping = "Jumping",
-    },
-    RaycastFilterType = {
-      Exclude = 0,
-    },
-    BodyType = {
-      Static = 1,
-    },
-  }
-  env.Vector3 = {
-    New = function(x, y, z)
-      return { x = x, y = y, z = z }
-    end,
-  }
-  env.Color = {
-    New = function(r, g, b, a)
-      return { r = r, g = g, b = b, a = a }
-    end,
-  }
-  env.Color3 = {
-    FromRGB = function(r, g, b)
-      return { r = r, g = g, b = b }
-    end,
-  }
-
-  local createdUnits = {}
-  local remoteEvents = {}
-  env.RemoteEvent = {
-    New = function(name)
-      if not remoteEvents[name] then
-        local sentAll = {}
-        local sentClient = {}
-        remoteEvents[name] = {
-          name = name,
-          sentAll = sentAll,
-          sentClient = sentClient,
-          FireAllClients = function(_, args)
-            sentAll[#sentAll + 1] = args
-          end,
-          FireClient = function(_, player, args)
-            sentClient[#sentClient + 1] = { userId = player.UserId, args = args }
-          end,
-        }
-      end
-      return remoteEvents[name]
-    end,
-  }
-
-  local world = {
-    GetServerTime = function()
-      return serverTime
-    end,
-    CreateUnit = function(_, unitType, values)
-      local u = {
-        unitType = unitType,
-        props = values,
-        attrs = {},
-        destroyed = false,
-        SetAttribute = function(self, k, v)
-          self.attrs[k] = v
-        end,
-        Destroy = function(self)
-          self.destroyed = true
-        end,
-      }
-      if unitType == "EggyUnit" then
-        u.Controller = {
-          ClimbEnabled = true,
-          ClimbSpeed = 3.0,
-          LiftedEnabled = true,
-          InertiaEnabled = true,
-          stateEnabled = {},
-          stateWriteCounts = {},
-          flingCount = 0,
-          SetStateEnabled = function(ctrl, st, enabled)
-            ctrl.stateEnabled[st] = enabled
-            ctrl.stateWriteCounts[st] = (ctrl.stateWriteCounts[st] or 0) + 1
-          end,
-          Fling = function(ctrl)
-            ctrl.flingCount = ctrl.flingCount + 1
-          end,
-        }
-      end
-      createdUnits[#createdUnits + 1] = u
-      return u
-    end,
-  }
-  local playersService = {
-    PlayerAdded = playerAdded,
-    PlayerRemoving = playerRemoving,
-    GetPlayers = function()
-      local list = {}
-      for _, p in pairs(playerById) do
-        list[#list + 1] = p
-      end
-      return list
-    end,
-    GetPlayerByUserId = function(_, uid)
-      return playerById[uid]
-    end,
-  }
-  local runService = {
-    Heartbeat = heartbeat,
-  }
-  local physicsService = {
-    Raycast = function()
-      return nil
-    end,
-  }
-  local goodsPurchaseCompleted = make_signal()
-  local commodityService = {
-    GoodsPurchaseCompleted = goodsPurchaseCompleted,
-    ShowGoodsPurchasePanel = function() end,
-  }
-
-  local services = {
-    World = world,
-    Players = playersService,
-    RunService = runService,
-    PhysicsService = physicsService,
-    CommodityService = commodityService,
-  }
-
-  env.game = {
-    GetService = function(_, name)
-      return services[name]
-    end,
-    BindToClose = function(_, fn)
-      closeCallbacks[#closeCallbacks + 1] = fn
-    end,
-  }
-
-  local function make_player(userId, name)
-    local charAdded = make_signal()
-    local loseClient = make_signal()
-    local char = {
-      pos = { x = 0, y = 0, z = 0 },
-      yaw = 0,
-      attrs = {},
-      Visible = true,
-      destroyed = false,
-      fresnelHistory = {},
-      Controller = {
-        ClimbEnabled = true,
-        LiftedEnabled = true,
-        MaxHealth = 0,
-        Health = 0,
-        WalkSpeed = 0,
-        stateEnabled = {},
-        SetStateEnabled = function(ctrl, st, enabled)
-          ctrl.stateEnabled[st] = enabled
-        end,
-      },
-      GetPosition = function(self)
-        return self.pos
-      end,
-      GetYaw = function(self)
-        return self.yaw
-      end,
-      SetPosition = function(self, v)
-        self.pos = v
-      end,
-      SetAttribute = function(self, k, v)
-        self.attrs[k] = v
-      end,
-      EnableFresnelEffect = function(self, scale, color, intensity)
-        self.fresnelHistory[#self.fresnelHistory + 1] = {
-          scale = scale,
-          color = color,
-          intensity = intensity,
-        }
-      end,
-      Destroy = function(self)
-        self.destroyed = true
-      end,
-    }
-    local player = {
-      UserId = userId,
-      Character = nil,
-      CharacterAdded = charAdded,
-      LoseClient = loseClient,
-      GetName = function()
-        return name
-      end,
-    }
-    playerById[userId] = player
-    return player, char
-  end
-
-  return env, {
-    advance = function(dt)
-      serverTime = serverTime + dt
-    end,
-    add_player = function(userId, name)
-      local player, char = make_player(userId, name)
-      playerAdded:Fire(player)
-      player.Character = char
-      player.CharacterAdded:Fire(char)
-      return player, char
-    end,
-    remove_player = function(player)
-      playerRemoving:Fire(player)
-      playerById[player.UserId] = nil
-    end,
-    tick = function(dt)
-      serverTime = serverTime + dt
-      heartbeat:Fire(dt)
-    end,
-    get_close_count = function()
-      return #closeCallbacks
-    end,
-    get_created_units = function()
-      return createdUnits
-    end,
-    get_remote_event = function(name)
-      return remoteEvents[name]
-    end,
-    fire_goods_purchase = function(...)
-      goodsPurchaseCompleted:Fire(...)
-    end,
-    register_external_player = function(uid, playerObj, charObj)
-      playerById[uid] = playerObj
-      playerAdded:Fire(playerObj)
-      if charObj then
-        playerObj.Character = charObj
-        playerObj.CharacterAdded:Fire(charObj)
-      end
-    end,
-  }
-end
+local make_signal = SeHostTestEnv.make_signal
 
 describe("se_host SE 引擎适配连线", function()
   it("连接 PlayerAdded/CharacterAdded/Heartbeat/PlayerRemoving/BindToClose 并同步控制器与属性", function()
-    local env, driver = make_mock_se_env()
-    local started = SeHost.start(env)
+    local _, driver = SeHostTestEnv.create()
+    local started = driver.start_host()
     assert.is_not_nil(started.runtime)
     assert.are.equal(1, driver.get_close_count())
 
@@ -330,8 +70,8 @@ describe("se_host SE 引擎适配连线", function()
   end)
 
   it("在 SE 环境中创建/区分普通与稀有冰封 WorldUnit 并下发 HUD 与 FX RemoteEvent", function()
-    local env, driver = make_mock_se_env()
-    local started = SeHost.start(env)
+    local _, driver = SeHostTestEnv.create()
+    local started = driver.start_host()
     driver.add_player("u1", "P1")
 
     local stateEv = driver.get_remote_event("Blade100_State")
@@ -389,9 +129,8 @@ describe("se_host SE 引擎适配连线", function()
   end)
 
   it("GoodsPurchaseCompleted 兼容 userdata、metatable 代理与直接 uid，并支持透传 txId 幂等拦截", function()
-    local Config = require("common.kernel.api").Config
-    local env, driver = make_mock_se_env()
-    local started = SeHost.start(env)
+    local _, driver = SeHostTestEnv.create()
+    local started = driver.start_host()
 
     local tmpFile = assert(io.tmpfile())
     assert.are.equal("userdata", type(tmpFile))
@@ -476,8 +215,8 @@ describe("se_host SE 引擎适配连线", function()
   end)
 
   it("按需动态攀爬门控缓存幂等、假人永禁/玩家常开不变式、滚动触发与眩晕/阵亡强制复位 (#109)", function()
-    local env, driver = make_mock_se_env()
-    local started = SeHost.start(env)
+    local _, driver = SeHostTestEnv.create()
+    local started = driver.start_host()
     local host = started.host
 
     local _, playerChar = driver.add_player("u_real", "RealP")
@@ -533,5 +272,86 @@ describe("se_host SE 引擎适配连线", function()
     host.configure_character("__bot_climb")
     assert.is_false(botUnit.Controller.ClimbEnabled)
     assert.is_false(botUnit.Controller.stateEnabled.Climbing)
+  end)
+
+  it("SeHost.start 默认开启 AI 填房，仅显式 opts.aiEnabled=false 关闭且忽略 rawEnv.aiEnabled", function()
+    local envDefault, _ = SeHostTestEnv.create()
+    envDefault.aiEnabled = false
+    local startedDefault = SeHost.start(envDefault)
+    assert.is_true(startedDefault.runtime.botManager.enabled)
+    startedDefault.stop()
+
+    local envGlobal, _ = SeHostTestEnv.create()
+    local savedGlobals = {}
+    for k, v in pairs(envGlobal) do
+      savedGlobals[k] = rawget(_G, k)
+      rawset(_G, k, v)
+    end
+    local okNoArg, errNoArg = pcall(function()
+      local startedNoArg = SeHost.start()
+      assert.is_true(startedNoArg.runtime.botManager.enabled)
+      startedNoArg.stop()
+    end)
+    for k, _ in pairs(envGlobal) do
+      rawset(_G, k, savedGlobals[k])
+    end
+    assert.is_true(okNoArg, tostring(errNoArg))
+
+    local envDisabled, _ = SeHostTestEnv.create()
+    local startedDisabled = SeHost.start(envDisabled, { aiEnabled = false })
+    assert.is_false(startedDisabled.runtime.botManager.enabled)
+    startedDisabled.stop()
+  end)
+
+  it("服务端 SeHost 为冰块与掉落物传入默认皮肤、接地/特效中心高度校准并支持更新与销毁", function()
+    local env, driver = SeHostTestEnv.create()
+    local host = SeHost.create(env)
+    local created = driver.get_created_units()
+
+    host.upsert_ice_block("i1", "rare", 12.0, 0.0, -5.0, 80, 80)
+    assert.are.equal(2, #created)
+    local iceUnit, effUnit = created[1], created[2]
+    assert.are.equal("WorldUnit", iceUnit.unitType)
+    assert.are.equal(1, iceUnit.props.BodyType)
+    assert.is_true(iceUnit.props.CanCollide)
+    assert.is_true(iceUnit.props.CanQuery)
+    assert.is_true(iceUnit.props.PhysicsActive)
+    assert.is_false(iceUnit.props.Climbable)
+    assert.are.equal("official://mesh/250152", iceUnit.props.RenderMeshId)
+    assert.are.equal("official://skin/250152_0", iceUnit.props.SkinId)
+    assert.is_near(0.0, iceUnit.props.Position.y, 1e-6)
+    assert.is_near(1.4, iceUnit.props.Scale.x, 1e-6)
+    assert.are.equal("EffectUnit", effUnit.unitType)
+    assert.are.equal("official://effect/432", effUnit.props.EffectId)
+    assert.are.equal(iceUnit, effUnit.props.Parent)
+    assert.is_near(1.4, effUnit.props.Position.y, 1e-6)
+
+    host.upsert_ice_block("i_l1", "normal", -54.0, 3.6, 54.0, 30, 30)
+    local iceL1 = created[3]
+    assert.is_near(3.6, iceL1.props.Position.y, 1e-6)
+    assert.is_near(1.2, iceL1.props.Scale.x, 1e-6)
+
+    host.upsert_ice_block("i_l2", "rare", 0.0, 7.2, 0.0, 80, 80)
+    local iceL2, effL2 = created[4], created[5]
+    assert.is_near(7.2, iceL2.props.Position.y, 1e-6)
+    assert.is_near(8.6, effL2.props.Position.y, 1e-6)
+
+    host.upsert_world_drop({ id = "s1", rewardKind = "upgrade", rewardId = "__unknown__", x = 3.0, y = 2.0, z = 4.0 })
+    local dropUnit = created[6]
+    assert.are.equal("official://mesh/59302", dropUnit.props.RenderMeshId)
+    assert.are.equal("official://skin/59302_0", dropUnit.props.SkinId)
+    assert.is_near(2.0, dropUnit.props.Position.y, 1e-6)
+    assert.is_near(0.28 * Config.LOOT_DROP_WORLD_SCALE_MUL, dropUnit.props.Scale.x, 1e-6)
+
+    host.upsert_world_drop({ id = "drop_1", rewardKind = "upgrade", rewardId = "blade_speed", x = 12.0, y = 4.0, z = -8.0 })
+    local drop1 = created[7]
+    assert.are.equal("RenderUnit", drop1.unitType)
+    assert.are.equal("LootDrop_drop_1", drop1.props.Name)
+    assert.are.equal("drop_1", drop1.attrs[Config.ATTRS.DROP_ID])
+    assert.are.equal("upgrade", drop1.attrs[Config.ATTRS.DROP_KIND])
+    assert.are.equal("blade_speed", drop1.attrs[Config.ATTRS.DROP_REWARD_ID])
+
+    host.remove_world_drop("drop_1")
+    assert.is_true(drop1.destroyed)
   end)
 end)

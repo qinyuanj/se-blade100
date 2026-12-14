@@ -743,10 +743,17 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     step_sim_ticks(host2, rt2, 1)
     assert.are.equal(2, rt2.botManager.bots[inFlightBot.userId].lodLevel)
 
+    local origStepTick = rt2.botManager.step_tick
+    local lastTickThinks = 0
+    rt2.botManager.step_tick = function(mgr, ...)
+      lastTickThinks = origStepTick(mgr, ...)
+      return lastTickThinks
+    end
+
     local finishedInFlightTopOut = false
     for _ = 1, 110 do
       step_sim_ticks(host2, rt2, 1)
-      assert.is_true(rt2.botManager.lastTickThinkCount <= 16, "continuation must not exceed 16/tick think budget")
+      assert.is_true(lastTickThinks <= 16, "continuation must not exceed 16/tick think budget")
       local _, y, z = host2.get_player_position(inFlightBot.userId)
       if math.abs(y - SpatialTopology.L1_Y) <= 0.05 and (z - (-26.0)) >= 1.0 and not inFlightChar.controller.climbEnabled then
         finishedInFlightTopOut = true

@@ -6,7 +6,7 @@ local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
 local StateMatrix = require("server.core.api").StateMatrix
 local Runtime = require("server.app.api").Runtime
-local SeHost = require("server.app.api").SeHost
+local SeHostTestEnv = require("tests.support.se_host_test_env")
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local HudController = require("client.hud.api").HudController
 local ClientInit = require("client.app.api").Bootstrap
@@ -295,12 +295,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(StateMatrix.is_blade_durability_immune(pProt, 10.0))
     assert.is_true(StateMatrix.can_move(pProt, 10.0))
     assert.is_true(StateMatrix.can_jump(pProt, 10.0))
-    assert.is_true(StateMatrix.can_break_ice(pProt))
     assert.is_true(StateMatrix.can_pickup_loot(pProt, 10.0))
     assert.is_true(StateMatrix.can_use_held_item(pProt, 10.0))
     assert.is_false(StateMatrix.apply_stun(pProt, 3.0, 11.0).applied)
     assert.is_false(StateMatrix.apply_slow(pProt, 10.0, 11.0).applied)
-    assert.is_false(StateMatrix.apply_damage(pProt, 999, 11.0).applied)
+    assert.is_false(StateMatrix.can_take_damage(pProt, 11.0))
 
     local shieldFromProt = StateMatrix.apply_invulnerable(pProt, 10.0, 11.0)
     assert.is_true(shieldFromProt.applied)
@@ -317,8 +316,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(26.0, sCap.invulnerableEnd, 1e-9)
     assert.is_false(StateMatrix.apply_stun(pProt, 3.0, 12.0).applied)
     assert.is_false(StateMatrix.apply_slow(pProt, 10.0, 12.0).applied)
-    local dmgShield = StateMatrix.apply_damage(pProt, 999, 12.0)
-    assert.is_false(dmgShield.applied)
+    assert.is_false(StateMatrix.can_take_damage(pProt, 12.0))
     assert.are.equal(100, pProt.health)
 
     StateMatrix.apply_protected(pProt, 0.2, 12.0)
@@ -332,8 +330,8 @@ describe("blade100 held items & 5x5 state matrix", function()
     pSpawnProt.stunEnd = 15.0
     pSpawnProt.slowEnd = 20.0
     pSpawnProt.stats = Stats.compute(pSpawnProt.permStats, pSpawnProt.runStats, true)
-    local spawnProtRes = StateMatrix.apply_spawn_protected(pSpawnProt, 12.0)
-    assert.is_true(spawnProtRes.applied)
+    local spawnProtRes = Stats.apply_spawn_protected_state(pSpawnProt, 12.0)
+    assert.is_near(17.0, spawnProtRes.protectedEnd, 1e-9)
     assert.are.equal(0.0, pSpawnProt.invulnerableEnd)
     assert.are.equal(0.0, pSpawnProt.stunEnd)
     assert.are.equal(0.0, pSpawnProt.slowEnd)
@@ -374,7 +372,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, StateMatrix.effective_walk_speed(pCtrl, 1.0))
     assert.is_false(StateMatrix.can_jump(pCtrl, 1.0))
     assert.is_false(StateMatrix.can_pickup_loot(pCtrl, 1.0))
-    assert.is_true(StateMatrix.can_blade_spin(pCtrl))
     local okUse, whyUse = StateMatrix.can_use_held_item(pCtrl, 1.0)
     assert.is_false(okUse)
     assert.are.equal("stunned", whyUse)
@@ -398,10 +395,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     pVictim.protectedEnd = 0.0
     StateMatrix.apply_slow(pVictim, 10.0, 0.0)
     StateMatrix.apply_stun(pVictim, 3.0, 0.0)
-    local lethal = StateMatrix.apply_damage(pVictim, 100, 1.0)
-    assert.is_true(lethal.applied)
-    assert.is_true(lethal.died)
+    assert.is_true(StateMatrix.can_take_damage(pVictim, 1.0))
+    assert.is_true(StateMatrix.enter_dead_state(pVictim))
+    assert.is_false(StateMatrix.enter_dead_state(pVictim))
     assert.are.equal(Config.PLAYER_STATE.DEAD, pVictim.state)
+    assert.are.equal(0, pVictim.health)
     assert.are.equal(0.0, pVictim.stunEnd)
     assert.are.equal(0.0, pVictim.slowEnd)
     assert.are.equal(0.0, pVictim.invulnerableEnd)
@@ -410,7 +408,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(StateMatrix.apply_protected(pVictim, 5.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_stun(pVictim, 3.0, 2.0).applied)
     assert.is_false(StateMatrix.apply_slow(pVictim, 10.0, 2.0).applied)
-    assert.is_false(StateMatrix.apply_damage(pVictim, 50, 2.0).applied)
+    assert.is_false(StateMatrix.can_take_damage(pVictim, 2.0))
     assert.is_false(StateMatrix.can_pickup_loot(pVictim, 2.0))
     local deadUse, deadReason = StateMatrix.can_use_held_item(pVictim, 2.0)
     assert.is_false(deadUse)
@@ -647,95 +645,26 @@ describe("blade100 held items & 5x5 state matrix", function()
   end)
 
   it("SeHost 绑定 Blade100_Intent.OnServerEvent 并使用 GetPivot.LookVector 与过滤冰封的射线传送", function()
-    local function make_signal()
-      local cbs = {}
-      return {
-        Connect = function(_, fn) cbs[#cbs + 1] = fn end,
-        Fire = function(_, ...)
-          for _, fn in ipairs(cbs) do fn(...) end
-        end,
-      }
-    end
-
-    local serverTime = 10.0
-    local intentSignal = make_signal()
-    local playerAdded = make_signal()
     local lastRaycastParams = nil
-    local char = {
-      pos = { x = 0, y = 2, z = 0 },
-      attrs = {},
-      Visible = true,
-      Controller = { SetStateEnabled = function() end },
-      GetPosition = function(self) return self.pos end,
-      SetPosition = function(self, v) self.pos = v end,
-      GetPivot = function() return { LookVector = { x = 0, y = 0, z = -1 } } end,
-      GetYaw = function() return 0 end,
-      SetAttribute = function(self, k, v) self.attrs[k] = v end,
-      EnableFresnelEffect = function() end,
-      Destroy = function() end,
-    }
-    local player = {
-      UserId = "u1",
-      Character = char,
-      CharacterAdded = make_signal(),
-      LoseClient = make_signal(),
-      GetName = function() return "P1" end,
-    }
-    local services = {
-      World = {
-        GetServerTime = function() return serverTime end,
-        CreateUnit = function(_, t, p) return { unitType = t, props = p, SetAttribute = function() end, Destroy = function() end } end,
-      },
-      Players = {
-        PlayerAdded = playerAdded,
-        PlayerRemoving = make_signal(),
-        GetPlayers = function() return { player } end,
-        GetPlayerByUserId = function(_, id) return id == "u1" and player or nil end,
-      },
-      RunService = { Heartbeat = make_signal() },
-      PhysicsService = {
-        Raycast = function(_, origin, dir, params)
-          lastRaycastParams = params
-          return {
-            Position = { x = origin.x, y = origin.y, z = origin.z - 6.0 },
-            Distance = 6.0,
-          }
-        end,
-      },
-    }
-    local env = {
-      game = {
-        GetService = function(_, name) return services[name] end,
-        BindToClose = function() end,
-      },
-      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
-      Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
-      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
-      Enums = {
-        ControllerStateType = { EggyLiftStart = 1, Climbing = 2, EggyRush = 3, EggyRoll = 4, Jumping = 5 },
-        RaycastFilterType = { Exclude = 0 },
-        BodyType = { Static = 1 },
-      },
-      RaycastParams = { New = function() return { FilterDescendantsInstances = {} } end },
-      RemoteEvent = {
-        New = function(name)
-          return {
-            name = name,
-            OnServerEvent = (name == Config.EVENTS.INTENT) and intentSignal or make_signal(),
-            FireAllClients = function() end,
-            FireClient = function() end,
-          }
-        end,
-      },
-    }
+    local _, driver = SeHostTestEnv.create({
+      startTime = 10.0,
+      raycast = function(origin, _, params)
+        lastRaycastParams = params
+        return {
+          Position = { x = origin.x, y = origin.y, z = origin.z - 6.0 },
+          Distance = 6.0,
+        }
+      end,
+    })
 
-    local started = SeHost.start(env)
+    local started = driver.start_host()
+    local player, char = driver.add_player("u1", "P1")
     started.host.upsert_ice_block("ice_1", "normal", 3, 2, -20, 30, 30)
     local p1 = started.runtime:get_player("u1")
     char.pos = { x = 0, y = 2, z = -20 }
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
 
-    intentSignal:Fire(player, { kind = "UseHeldItem" })
+    driver.get_remote_event(Config.EVENTS.INTENT).OnServerEvent:Fire(player, { kind = "UseHeldItem" })
 
     assert.is_near(0.0, char.pos.x, 1e-9)
     assert.is_near(-25.2, char.pos.z, 1e-9)

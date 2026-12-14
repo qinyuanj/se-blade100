@@ -1055,19 +1055,12 @@ end
 
 function SeHost.start(rawEnv, opts)
   local host, e = SeHost.create(rawEnv)
-  local aiEnabled
-  if opts and opts.aiEnabled ~= nil then
-    aiEnabled = opts.aiEnabled == true
-  elseif rawEnv and rawEnv.aiEnabled ~= nil then
-    aiEnabled = rawEnv.aiEnabled == true
-  else
-    aiEnabled = (rawEnv == nil)
-  end
+  local aiEnabled = (opts == nil or opts.aiEnabled ~= false)
   local runtime = Runtime.new(host, {
     aiEnabled = aiEnabled,
-    targetPopulation = (opts and opts.targetPopulation) or (rawEnv and rawEnv.targetPopulation),
-    maxBots = (opts and opts.maxBots) or (rawEnv and rawEnv.maxBots),
-    aiSeed = (opts and opts.aiSeed) or (rawEnv and rawEnv.aiSeed),
+    targetPopulation = opts and opts.targetPopulation,
+    maxBots = opts and opts.maxBots,
+    aiSeed = opts and opts.aiSeed,
   })
   local g = e.game
   local Players = g:GetService("Players")

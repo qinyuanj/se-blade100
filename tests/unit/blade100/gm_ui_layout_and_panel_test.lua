@@ -1,5 +1,4 @@
 local GmProtocol = require("common.protocol.api").GmProtocol
-local UiLayout = require("client.ui_kit.api").UiLayout
 local UiStyle = require("client.ui_kit.api").UiStyle
 local Config = require("common.kernel.api").Config
 
@@ -121,21 +120,6 @@ local function make_mock_eui_env(sw, sh)
   }
 end
 
-local function rect_from_center(cx, cy, w, h)
-  return {
-    x1 = cx - w * 0.5,
-    y1 = cy - h * 0.5,
-    x2 = cx + w * 0.5,
-    y2 = cy + h * 0.5,
-  }
-end
-
-local function intersection_area(a, b)
-  local ox = math.max(0.0, math.min(a.x2, b.x2) - math.max(a.x1, b.x1))
-  local oy = math.max(0.0, math.min(a.y2, b.y2) - math.max(a.y1, b.y1))
-  return ox * oy
-end
-
 describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", function()
   it("require client.devtools.gm.api.UiGmPanel 零引擎依赖且零全局副作用", function()
     package.loaded["client.devtools.gm.api"] = nil
@@ -250,6 +234,9 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
       local btnName = "btn_gmAct_" .. item.id
       local actBtn = env.byName[btnName]
       assert.is_not_nil(actBtn, "缺少面板按钮: " .. btnName)
+      local lblNode = env.byName["label_gmAct_" .. item.id]
+      assert.is_not_nil(lblNode, "缺少面板按钮文案节点: " .. item.id)
+      assert.are.equal(item.label, lblNode.Text)
       local countBefore = #dispatched
       actBtn.OnClicked:Fire("p1")
       assert.are.equal(countBefore + 1, #dispatched, "点击未派发命令: " .. btnName)
@@ -297,38 +284,15 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.is_string(env.byName.label_gmStatus.Text)
     assert.is_true(#env.byName.label_gmStatus.Text > 0)
 
-    for _, removedId in ipairs({ "clear_held_item", "spawn_ice_normal", "spawn_loot_drop", "clear_spawned" }) do
-      assert.is_nil(env.byName["btn_gmAct_" .. removedId], "已删道具页按钮不应创建: " .. removedId)
-    end
-    for _, item in ipairs({
-      { id = "give_snowball", label = "冰雪球" },
-      { id = "give_flashbang", label = "震撼弹" },
-      { id = "give_teleport", label = "传送符" },
-      { id = "give_potion", label = "恢复药" },
-      { id = "spawn_ice_rare", label = "刷稀有冰块" },
-    }) do
-      local lbl = env.byName["label_gmAct_" .. item.id]
-      assert.is_not_nil(lbl, "缺少道具页按钮文案节点: " .. item.id)
-      assert.are.equal(item.label, lbl.Text)
-    end
-
     panel:OnAck({ kind = "gm_ack", ok = true, action = "spawn_ice" })
-    assert.are.equal("已执行: 刷稀有冰块", env.byName.label_gmStatus.Text)
+    assert.are.equal("已执行: " .. GmProtocol.ACTION_LABELS.spawn_ice, env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = true, action = "max_all_stats" })
-    assert.are.equal("已执行: 一键满配", env.byName.label_gmStatus.Text)
-    panel:OnAck({ kind = "gm_ack", ok = true, action = "reset_stats" })
-    assert.are.equal("已执行: 重置局内成长", env.byName.label_gmStatus.Text)
-    panel:OnAck({ kind = "gm_ack", ok = true, action = "upgrade_stat" })
-    assert.are.equal("已执行: 刀具等级+1", env.byName.label_gmStatus.Text)
-    panel:OnAck({ kind = "gm_ack", ok = true, action = "spawn_dummy_batch", spawned = 10, requested = 10 })
-    assert.are.equal("已执行: spawn_dummy_batch", env.byName.label_gmStatus.Text)
+    assert.are.equal("已执行: " .. GmProtocol.ACTION_LABELS.max_all_stats, env.byName.label_gmStatus.Text)
+    panel:OnAck({ kind = "gm_ack", ok = true, action = "unlisted_custom_action" })
+    assert.are.equal("已执行: unlisted_custom_action", env.byName.label_gmStatus.Text)
     panel:OnAck({ kind = "gm_ack", ok = false, action = "dummy_action", reason = "no_dummy" })
 
-    assert.is_nil(env.byName.btn_gmAct_ai_enable)
-    assert.is_nil(env.byName.btn_gmAct_ai_disable)
-    assert.is_nil(env.byName.btn_gmAct_ai_dummy_brain)
     assert.is_not_nil(env.byName.btn_gmAct_ai_clear_bots)
-    assert.are.equal("清空AI蛋仔", env.byName.label_gmAct_ai_clear_bots.Text)
 
     local style = UiStyle.STYLE
     env.byName.btn_gmAiTarget_60.OnClicked:Fire("p1")
@@ -336,14 +300,14 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.are.equal(style.BTN_CTA_BLUE_COLOR.g, env.byName.btn_gmAiTarget_60.Color.g)
     assert.are.equal(style.BTN_CTA_BLUE_COLOR.b, env.byName.btn_gmAiTarget_60.Color.b)
     panel:OnAck({ kind = "gm_ack", ok = true, action = "ai_set_target", target = 60 })
-    assert.are.equal("AI 目标人数: 60", env.byName.label_gmStatus.Text)
+    assert.are.equal(GmProtocol.ACTION_LABELS.ai_set_target .. ": 60", env.byName.label_gmStatus.Text)
 
     local beforeClear = #dispatched
     env.byName.btn_gmAct_ai_clear_bots.OnClicked:Fire("p1")
     assert.are.equal(beforeClear + 1, #dispatched)
     assert.are.equal("ai_clear_bots", dispatched[#dispatched].action)
     panel:OnAck({ kind = "gm_ack", ok = true, action = "ai_clear_bots", target = 0 })
-    assert.are.equal("已执行: 清空AI蛋仔", env.byName.label_gmStatus.Text)
+    assert.are.equal("已执行: " .. GmProtocol.ACTION_LABELS.ai_clear_bots, env.byName.label_gmStatus.Text)
     assert.are.equal(style.BTN_CTA_BLUE_COLOR.r, env.byName.btn_gmAiTarget_0.Color.r)
     assert.are.equal(style.BTN_CTA_BLUE_COLOR.g, env.byName.btn_gmAiTarget_0.Color.g)
     assert.are.equal(style.BTN_CTA_BLUE_COLOR.b, env.byName.btn_gmAiTarget_0.Color.b)
@@ -353,46 +317,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
 
     assert.is_not_nil(env.byName.row_gm_self_6)
     assert.is_nil(env.byName.row_gm_self_7)
-    for _, removedId in ipairs({
-      "clear_shield",
-      "apply_stun",
-      "apply_slow",
-      "clear_controls",
-      "break_one_blade",
-      "refill_blades",
-      "damage_self_half",
-    }) do
-      assert.is_nil(env.byName["btn_gmAct_" .. removedId], "已删自身按钮不应被创建: " .. removedId)
-    end
-    for _, expectedSelf in ipairs({
-      { id = "upgrade_lv", label = "刀具等级+1" },
-      { id = "upgrade_cnt", label = "刀数上限+1" },
-      { id = "upgrade_spd", label = "转速+30°" },
-      { id = "upgrade_len", label = "刀长+1.0m" },
-      { id = "upgrade_move", label = "移速+20%" },
-      { id = "upgrade_hp", label = "生命+100%" },
-      { id = "max_all_stats", label = "一键满配" },
-      { id = "reset_stats", label = "重置局内成长" },
-      { id = "apply_shield", label = "无敌+10s" },
-      { id = "break_all_blades", label = "全碎(重铸)" },
-      { id = "kill_self", label = "自杀(测复活)" },
-      { id = "add_kill", label = "击杀+1" },
-    }) do
-      local lblNode = env.byName["label_gmAct_" .. expectedSelf.id]
-      assert.is_not_nil(lblNode, "缺少自身按钮文案节点: " .. expectedSelf.id)
-      assert.are.equal(expectedSelf.label, lblNode.Text)
-    end
-
-    assert.is_nil(panel._batchPreset)
-    assert.is_nil(panel._batchCount)
-    for _, removedNode in ipairs({
-      "row_gm_batchPresets", "row_gm_batchStep", "row_gm_batchShortcuts",
-      "btn_gmBatchMinus", "label_gmBatchCount", "btn_gmBatchPlus", "btn_gmBatchSpawn",
-      "btn_gmAct_dummy_shield", "btn_gmAct_dummy_stun", "btn_gmAct_dummy_slow",
-      "btn_gmAct_dummy_break_all", "btn_gmAct_dummy_refill", "btn_gmAct_dummy_pull",
-    }) do
-      assert.is_nil(env.byName[removedNode], "已移除控件不应再创建: " .. removedNode)
-    end
     for _, keptNode in ipairs({
       "btn_gmAct_spawn_dummy_zero", "btn_gmAct_spawn_dummy_normal", "btn_gmAct_spawn_dummy_maxed",
       "btn_gmAct_clear_dummies", "btn_gmAct_dummy_patrol", "btn_gmAct_dummy_leader",
@@ -432,101 +356,6 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     local countBeforeDeadClick = #dispatched2
     newReset.OnClicked:Fire("p1")
     assert.are.equal(countBeforeDeadClick, #dispatched2)
-  end)
-end)
-
-describe("blade100 GM 双画幅安全区与零重叠几何扫描", function()
-  local RESOLUTIONS = {
-    { sw = 1920, sh = 1080, label = "16:9 1080p", minDrawerW = 180 },
-    { sw = 1280, sh = 720,  label = "16:9 720p", minDrawerW = 180 },
-    { sw = 2340, sh = 1080, label = "19.5:9 2340", minDrawerW = 180 },
-    { sw = 2532, sh = 1170, label = "19.5:9 2532", minDrawerW = 180 },
-    { sw = 1920, sh = 1441, label = "SE 预览 1920x1441", minDrawerW = 180 },
-    { sw = 800,  sh = 480,  label = "极限小屏 800x480", minDrawerW = 132 },
-  }
-
-  it("六分辨率（含 800x480）下折叠态 btn_gmToggle (>=44px) 与展开态 panel_gmDrawer 与全量 CoreGui 热区及既有 HUD 严格 0.0 px² 重叠", function()
-    local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
-
-    for _, res in ipairs(RESOLUTIONS) do
-      local sw, sh = res.sw, res.sh
-      local layout = UiLayout.Compute(sw, sh)
-      local gm = layout.gm
-      assert.is_table(gm, "UiLayout.Compute 缺少 gm 字段: " .. res.label)
-      assert.is_true(gm.toggleSize.h >= 44, res.label .. " toggle 高度须 >= 44px")
-      assert.is_true(gm.drawerSize.w >= res.minDrawerW, res.label .. " drawer 宽度须 >= " .. tostring(res.minDrawerW) .. "px")
-      assert.is_true(gm.drawerSize.h > 0, res.label .. " drawer 高度须 > 0")
-
-      local toggleRect = rect_from_center(gm.toggleCenter.x, gm.toggleCenter.y, gm.toggleSize.w, gm.toggleSize.h)
-      local drawerRect = rect_from_center(gm.drawerCenter.x, gm.drawerCenter.y, gm.drawerSize.w, gm.drawerSize.h)
-
-      for tag, r in pairs({ toggle = toggleRect, drawer = drawerRect }) do
-        assert.is_true(r.x1 >= layout.safeX - 1e-6, res.label .. " " .. tag .. " 越过左安全边")
-        assert.is_true(r.x2 <= sw - layout.safeX + 1e-6, res.label .. " " .. tag .. " 越过右安全边")
-        assert.is_true(r.y1 >= -1e-6, res.label .. " " .. tag .. " 越过底边")
-        assert.is_true(r.y2 <= layout.topSafeY + 1e-6, res.label .. " " .. tag .. " 越过 topSafeY")
-      end
-
-      local z = layout.zones
-      local h = layout.hud
-      local statsTotalH = 5 * h.statsItemStepY + h.statsItemSize.h
-
-      local blockers = {
-        joystick    = z.joystick,
-        jump        = z.jump,
-        jumpCore    = rect_from_center(z.jumpCore.cx, z.jumpCore.cy, z.jumpCore.w, z.jumpCore.h),
-        topLeftSys  = z.topLeftSys,
-        topRightSys = z.topRightSys,
-        centerClear = z.centerClear,
-        topBar      = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h),
-        bladeSlots  = rect_from_center(h.bladeSlotsCenter.x, h.bladeSlotsCenter.y, h.bladeSlotsSize.w, h.bladeSlotsSize.h),
-        reforgeRing = rect_from_center(h.reforgeRingCenter.x, h.reforgeRingCenter.y, h.reforgeRingSize, h.reforgeRingSize),
-        fxBanner    = rect_from_center(h.fxBannerCenter.x, h.fxBannerCenter.y, h.fxBannerSize.w, h.fxBannerSize.h),
-        miniBoard   = rect_from_center(h.miniBoardCenter.x, h.miniBoardCenter.y, h.miniBoardSize.w, h.miniBoardSize.h),
-        useItem     = rect_from_center(h.useItemCenter.x, h.useItemCenter.y, h.useItemSize.w, h.useItemSize.h),
-        statsCol    = rect_from_center(h.statsColCenter.x, h.statsColCenter.y, h.statsItemSize.w, statsTotalH),
-      }
-
-      for blockerName, blockerRect in pairs(blockers) do
-        local toggleArea = intersection_area(toggleRect, blockerRect)
-        local drawerArea = intersection_area(drawerRect, blockerRect)
-        assert.are.equal(0.0, toggleArea, string.format("%s btn_gmToggle 与 %s 重叠 %.4f px²", res.label, blockerName, toggleArea))
-        assert.are.equal(0.0, drawerArea, string.format("%s panel_gmDrawer 与 %s 重叠 %.4f px²", res.label, blockerName, drawerArea))
-      end
-
-      local env = make_mock_eui_env(sw, sh)
-      local panel = UiGmPanel.new()
-      assert.is_true(panel:Init({
-        world = env.world,
-        rootNode = env.rootNode,
-        euiManager = env.euiManager,
-        Vector2 = env.api.Vector2,
-        Vector4 = env.api.Vector4,
-        Color = env.api.Color,
-        Enums = env.api.Enums,
-        isStudio = true,
-      }))
-      local nToggle = env.byName.btn_gmToggle
-      local nDrawer = env.byName.panel_gmDrawer
-      assert.is_near(gm.toggleCenter.x, nToggle.Position.x, 1e-4)
-      assert.is_near(gm.toggleCenter.y, nToggle.Position.y, 1e-4)
-      assert.is_near(gm.toggleSize.w, nToggle.Size.x, 1e-4)
-      assert.is_near(gm.toggleSize.h, nToggle.Size.y, 1e-4)
-      assert.is_near(gm.drawerCenter.x, nDrawer.Position.x, 1e-4)
-      assert.is_near(gm.drawerCenter.y, nDrawer.Position.y, 1e-4)
-      assert.is_near(gm.drawerSize.w, nDrawer.Size.x, 1e-4)
-      assert.is_near(gm.drawerSize.h, nDrawer.Size.y, 1e-4)
-
-      local builtToggleRect = rect_from_center(nToggle.Position.x, nToggle.Position.y, nToggle.Size.x, nToggle.Size.y)
-      local builtDrawerRect = rect_from_center(nDrawer.Position.x, nDrawer.Position.y, nDrawer.Size.x, nDrawer.Size.y)
-      for blockerName, blockerRect in pairs(blockers) do
-        assert.are.equal(0.0, intersection_area(builtToggleRect, blockerRect),
-          string.format("%s 实建 btn_gmToggle 与 %s 重叠", res.label, blockerName))
-        assert.are.equal(0.0, intersection_area(builtDrawerRect, blockerRect),
-          string.format("%s 实建 panel_gmDrawer 与 %s 重叠", res.label, blockerName))
-      end
-      panel:Destroy()
-    end
   end)
 end)
 

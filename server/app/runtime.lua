@@ -228,10 +228,6 @@ function Runtime:get_server_time()
   return self.host.now()
 end
 
-function Runtime:get_ice_target_count()
-  return self.arena:target_ice_count(self.playerCount + (self.botCount or 0))
-end
-
 function Runtime:get_ice_blocks()
   local blocks = self.arena:get_ice_view()
   return blocks

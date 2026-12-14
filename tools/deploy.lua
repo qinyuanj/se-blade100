@@ -53,7 +53,7 @@ function M.usage()
   }, "\n") .. "\n"
 end
 
-function M.file_set_diff(src, dst)
+local function file_set_diff(src, dst)
   local in_src, in_dst = {}, {}
   for _, path in ipairs(src or {}) do in_src[path] = true end
   for _, path in ipairs(dst or {}) do in_dst[path] = true end
@@ -98,7 +98,7 @@ local function compare_target(target, changes)
     end
     local dst_files = seam.list_files(target.dst)
     if not dst_files then fail("宿主目录读不出来: " .. target.dst) end
-    local missing, extra = M.file_set_diff(src_files, dst_files)
+    local missing, extra = file_set_diff(src_files, dst_files)
     for _, file in ipairs(missing) do add(changes, "add", target.rel .. "/" .. file) end
     for _, file in ipairs(extra) do add(changes, "delete", target.rel .. "/" .. file) end
     local source_set = {}
@@ -203,7 +203,7 @@ local function mirror_and_verify(target)
     if not dst then
       return nil, failure_text(target, seam.mirror_cmd(target), result, { "清理非 .lua 文件后无法读取目标目录" })
     end
-    local missing, extra = M.file_set_diff(src, dst)
+    local missing, extra = file_set_diff(src, dst)
     if #missing > 0 or #extra > 0 then
       local notes = { "镜像结果与源不一致" }
       if #missing > 0 then notes[#notes + 1] = "目标侧缺 " .. #missing .. " 个文件: " .. brief(missing) end

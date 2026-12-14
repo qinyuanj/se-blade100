@@ -441,7 +441,7 @@ describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", func
 end)
 
 describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", function()
-  local SeHost = require("server.app.api").SeHost
+  local SeHostTestEnv = require("tests.support.se_host_test_env")
 
   it("连续 26 次复活达 60s 等待上限并完整步进复活；AutoRespawn 后保留 deathSnapshot 供 #7 补恢复，KeepRespawn 路径保留 runStats 与 heldItem", function()
     local host = FakeHost.new({
@@ -521,128 +521,26 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal(0.0, hero.invulnerableEnd)
   end)
 
-  it("SeHost 全链路驱动死亡、复活倒计时下发、8s 后自动复活与角色显隐/属性恢复", function()
-    local function make_signal()
-      local handlers = {}
-      return {
-        Connect = function(_, fn) handlers[#handlers + 1] = fn end,
-        Fire = function(_, ...)
-          for _, fn in ipairs(handlers) do fn(...) end
-        end,
-      }
-    end
-
-    local serverTime = 0.0
-    local playerAdded = make_signal()
-    local playerRemoving = make_signal()
-    local heartbeat = make_signal()
-    local playerById = {}
-    local remoteEvents = {}
-
-    local env = {
-      Enums = {
-        ControllerStateType = { EggyLiftStart = 1, Climbing = 2, EggyRush = 3, EggyRoll = 4, Jumping = 5 },
-        RaycastFilterType = { Exclude = 0 },
-        BodyType = { Static = 1 },
-      },
-      Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
-      Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
-      Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
-      RemoteEvent = {
-        New = function(name)
-          if not remoteEvents[name] then
-            local sentClient = {}
-            remoteEvents[name] = {
-              sentClient = sentClient,
-              OnServerEvent = make_signal(),
-              FireAllClients = function() end,
-              FireClient = function(_, player, args)
-                sentClient[#sentClient + 1] = { userId = player.UserId, args = args }
-              end,
-            }
-          end
-          return remoteEvents[name]
-        end,
-      },
-    }
-    local services = {
-      World = {
-        GetServerTime = function() return serverTime end,
-        CreateUnit = function(_, unitType, values)
-          return { unitType = unitType, props = values, SetAttribute = function() end, Destroy = function() end }
-        end,
-      },
-      Players = {
-        PlayerAdded = playerAdded,
-        PlayerRemoving = playerRemoving,
-        GetPlayers = function()
-          local list = {}
-          for _, p in pairs(playerById) do list[#list + 1] = p end
-          return list
-        end,
-        GetPlayerByUserId = function(_, uid) return playerById[uid] end,
-      },
-      RunService = { Heartbeat = heartbeat },
-      PhysicsService = { Raycast = function() return nil end },
-    }
-    env.game = {
-      GetService = function(_, name) return services[name] end,
-      BindToClose = function() end,
-    }
-
-    local function add_se_player(uid)
-      local char = {
-        pos = { x = 0, y = 2, z = 0 },
-        yaw = 0,
-        attrs = {},
-        Visible = true,
-        fresnelIntensity = 0,
-        Controller = {
-          Health = 0,
-          MaxHealth = 0,
-          WalkSpeed = 0,
-          SetStateEnabled = function() end,
-        },
-        GetPosition = function(self) return self.pos end,
-        GetYaw = function(self) return self.yaw end,
-        SetPosition = function(self, v) self.pos = v end,
-        SetAttribute = function(self, k, v) self.attrs[k] = v end,
-        EnableFresnelEffect = function(self, _, _, intensity) self.fresnelIntensity = intensity end,
-        Destroy = function() end,
-      }
-      local p = {
-        UserId = uid,
-        Character = char,
-        CharacterAdded = make_signal(),
-        LoseClient = make_signal(),
-        GetName = function() return uid end,
-      }
-      playerById[uid] = p
-      playerAdded:Fire(p)
-      p.CharacterAdded:Fire(char)
-      return p, char
-    end
-
-    local started = SeHost.start(env)
-    local _, charK = add_se_player("uK")
-    local _, charV = add_se_player("uV")
+  it("SeHost 全链路驱动阵亡、复活倒计时下发、8s 后免费复活与角色显隐/属性恢复", function()
+    local _, driver = SeHostTestEnv.create()
+    local started = driver.start_host()
+    local _, charK = driver.add_player("uK", "uK")
+    local _, charV = driver.add_player("uV", "uV")
     local pK = started.runtime:get_player("uK")
     local pV = started.runtime:get_player("uV")
     for _ = 1, 9 do
-      Stats.apply_upgrade(pK, Config.UPGRADE_TYPE.BLADE_LEVEL, serverTime)
+      Stats.apply_upgrade(pK, Config.UPGRADE_TYPE.BLADE_LEVEL, driver.now())
     end
 
     for _ = 1, 155 do
       charK.pos = { x = -120, y = 2, z = 0 }
       charV.pos = { x = 120, y = 2, z = 0 }
-      serverTime = serverTime + 1 / 30
-      heartbeat:Fire(1 / 30)
+      driver.tick(1 / 30)
     end
-    local ang = Geometry.base_angle(pK.anchor, serverTime + 1 / 60)
+    local ang = Geometry.base_angle(pK.anchor, driver.now() + 1 / 60)
     charK.pos = { x = 0, y = 2, z = 30 }
     charV.pos = { x = 2.0 * math.cos(ang), y = 2, z = 30 + 2.0 * math.sin(ang) }
-    serverTime = serverTime + 1 / 30
-    heartbeat:Fire(1 / 30)
+    driver.tick(1 / 30)
 
     assert.are.equal("Dead", charV.attrs.B_State)
     assert.are.equal(0, charV.attrs.B_Mask)
@@ -651,8 +549,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
 
     charK.pos = { x = -120, y = 2, z = 0 }
     for _ = 1, 240 do
-      serverTime = serverTime + 1 / 30
-      heartbeat:Fire(1 / 30)
+      driver.tick(1 / 30)
     end
 
     assert.are.equal(Config.PLAYER_STATE.ALIVE, pV.state)
@@ -661,10 +558,10 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.is_true(charV.Visible)
     assert.are.equal(100, charV.Controller.Health)
     assert.is_true(charV.fresnelIntensity > 0)
-    assert.is_near(serverTime + 5.0, charV.attrs.B_ProtectedEnd, 1e-6)
+    assert.is_near(driver.now() + 5.0, charV.attrs.B_ProtectedEnd, 1e-6)
     assert.are.equal(0.0, charV.attrs.B_InvulnerableEnd)
 
-    local stateMsgs = remoteEvents[Config.EVENTS.STATE].sentClient
+    local stateMsgs = driver.get_remote_event(Config.EVENTS.STATE).sentClient
     local sawOpen, sawClose = false, false
     for _, msg in ipairs(stateMsgs) do
       if msg.userId == "uV" and msg.args.kind == "respawn_state" then

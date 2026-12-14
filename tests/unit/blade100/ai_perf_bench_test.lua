@@ -30,11 +30,13 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
     local arenaLimit = Config.ARENA_HALF_EXTENT + 1e-6
 
     local aiElapsedSec = 0.0
+    local lastThinkCount = 0
     local origStepTick = rt.botManager.step_tick
     rt.botManager.step_tick = function(mgr, ...)
       local t0 = os.clock()
       local ret = origStepTick(mgr, ...)
       aiElapsedSec = aiElapsedSec + (os.clock() - t0)
+      lastThinkCount = ret or 0
       return ret
     end
 
@@ -56,7 +58,7 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
       end
       rt:on_step(dt)
 
-      local thinkCount = rt.botManager and rt.botManager.lastTickThinkCount or 0
+      local thinkCount = lastThinkCount
       assert.is_true(thinkCount <= AiConfig.MAX_THINKS_PER_TICK)
       if thinkCount > maxThinkPerTick then
         maxThinkPerTick = thinkCount

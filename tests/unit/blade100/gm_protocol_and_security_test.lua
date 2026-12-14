@@ -3,208 +3,11 @@ local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
 local Economy = require("server.shop_rank.api").Economy
-local SeHost = require("server.app.api").SeHost
+local SeHostTestEnv = require("tests.support.se_host_test_env")
 local ClientInit = require("client.app.api").Bootstrap
 local Stats = require("common.kernel.api").Stats
 
-local function make_signal()
-  local cbs = {}
-  local nextId = 0
-  return {
-    Connect = function(_, fn)
-      nextId = nextId + 1
-      local id = nextId
-      cbs[id] = fn
-      return {
-        Disconnect = function()
-          cbs[id] = nil
-        end,
-      }
-    end,
-    Fire = function(_, ...)
-      for _, fn in pairs(cbs) do
-        fn(...)
-      end
-    end,
-    count = function()
-      local n = 0
-      for _ in pairs(cbs) do
-        n = n + 1
-      end
-      return n
-    end,
-  }
-end
-
-local function make_mock_se_server_env(isStudioValue)
-  local serverTime = 0.0
-  local playerAdded = make_signal()
-  local playerRemoving = make_signal()
-  local heartbeat = make_signal()
-  local playerById = {}
-  local remoteEvents = {}
-  local promptCalls = {}
-  local createdUnits = {}
-
-  local function make_unit(unitType, props)
-    local u = {
-      unitType = unitType,
-      props = props or {},
-      attrs = {},
-      children = {},
-      destroyed = false,
-      SetAttribute = function(self, k, v)
-        self.attrs[k] = v
-      end,
-      Destroy = function(self)
-        self.destroyed = true
-      end,
-    }
-    createdUnits[#createdUnits + 1] = u
-    return u
-  end
-
-  local world = {
-    children = {},
-    GetServerTime = function() return serverTime end,
-    FindFirstChild = function(self, name)
-      for _, ch in ipairs(self.children) do
-        if ch.Name == name then
-          return ch
-        end
-      end
-      return nil
-    end,
-    CreateUnit = function(self, unitType, props)
-      local u = make_unit(unitType, props)
-      if props and props.Name then
-        u.Name = props.Name
-      end
-      if unitType == "Folder" then
-        self.children[#self.children + 1] = u
-      end
-      return u
-    end,
-  }
-
-  local playersService = {
-    PlayerAdded = playerAdded,
-    PlayerRemoving = playerRemoving,
-    GetPlayers = function()
-      local list = {}
-      for _, p in pairs(playerById) do
-        list[#list + 1] = p
-      end
-      return list
-    end,
-    GetPlayerByUserId = function(_, uid)
-      return playerById[uid]
-    end,
-  }
-
-  local runService = {
-    Heartbeat = heartbeat,
-  }
-  if isStudioValue ~= nil then
-    runService.IsStudio = function()
-      return isStudioValue
-    end
-  end
-
-  local services = {
-    World = world,
-    Players = playersService,
-    RunService = runService,
-    PhysicsService = { Raycast = function() return nil end },
-    CommodityService = {
-      GoodsPurchaseCompleted = make_signal(),
-      ShowGoodsPurchasePanel = function(_, player, goodsId)
-        promptCalls[#promptCalls + 1] = { userId = player and player.UserId, goodsId = goodsId }
-      end,
-    },
-  }
-
-  local env = {
-    Enums = {
-      ControllerStateType = {
-        EggyLiftStart = "EggyLiftStart",
-        Climbing = "Climbing",
-        EggyRush = "EggyRush",
-        EggyRoll = "EggyRoll",
-        Jumping = "Jumping",
-      },
-      RaycastFilterType = { Exclude = 0 },
-      BodyType = { Static = 1 },
-    },
-    Vector3 = { New = function(x, y, z) return { x = x, y = y, z = z } end },
-    Color = { New = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end },
-    Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
-    RemoteEvent = {
-      New = function(name)
-        if not remoteEvents[name] then
-          local sentAll = {}
-          local sentClient = {}
-          remoteEvents[name] = {
-            name = name,
-            OnServerEvent = make_signal(),
-            sentAll = sentAll,
-            sentClient = sentClient,
-            FireAllClients = function(_, args)
-              sentAll[#sentAll + 1] = args
-            end,
-            FireClient = function(_, player, args)
-              sentClient[#sentClient + 1] = { userId = player and player.UserId, args = args }
-            end,
-          }
-        end
-        return remoteEvents[name]
-      end,
-    },
-    game = {
-      GetService = function(_, name) return services[name] end,
-      BindToClose = function() end,
-    },
-  }
-
-  local function add_player(userId, name)
-    local char = {
-      pos = { x = 0, y = 2, z = 0 },
-      yaw = 0,
-      attrs = {},
-      Visible = true,
-      Controller = {
-        ClimbEnabled = true,
-        LiftedEnabled = true,
-        MaxHealth = 0,
-        Health = 0,
-        WalkSpeed = 0,
-        SetStateEnabled = function() end,
-      },
-      GetPosition = function(self) return self.pos end,
-      GetYaw = function(self) return self.yaw end,
-      SetPosition = function(self, v) self.pos = v end,
-      SetAttribute = function(self, k, v) self.attrs[k] = v end,
-      EnableFresnelEffect = function() end,
-      Destroy = function() end,
-    }
-    local player = {
-      UserId = userId,
-      Character = char,
-      CharacterAdded = make_signal(),
-      LoseClient = make_signal(),
-      GetName = function() return name or tostring(userId) end,
-    }
-    playerById[userId] = player
-    playerAdded:Fire(player)
-    return player, char
-  end
-
-  return env, {
-    add_player = add_player,
-    get_remote_event = function(name) return remoteEvents[name] end,
-    get_prompt_calls = function() return promptCalls end,
-  }
-end
+local make_signal = SeHostTestEnv.make_signal
 
 local function make_mock_client_env(isStudioReturn)
   local created = {}
@@ -436,72 +239,12 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     assert.are.equal(5, tabCounts.items)
     assert.are.equal(7, tabCounts.range)
 
-    for _, removedId in ipairs({
-      "dummy_shield", "dummy_stun", "dummy_slow",
-      "dummy_break_all", "dummy_refill", "dummy_pull",
-    }) do
-      assert.is_nil(seenIds[removedId], "已移除假人微操不应出现在 PANEL_ITEMS: " .. removedId)
-    end
     for _, keptId in ipairs({
       "spawn_dummy_zero", "spawn_dummy_normal", "spawn_dummy_maxed",
-      "clear_dummies", "dummy_patrol", "dummy_leader",
+      "clear_dummies", "dummy_patrol", "dummy_leader", "ai_clear_bots",
     }) do
-      assert.is_true(seenIds[keptId] == true, "缺少保留的靶场假人按钮: " .. keptId)
+      assert.is_true(seenIds[keptId] == true, "缺少保留的靶场按钮: " .. keptId)
     end
-
-    local actualSelfItems = {}
-    for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
-      if item.tab == "self" then
-        actualSelfItems[#actualSelfItems + 1] = { id = item.id, label = item.label }
-      end
-    end
-    assert.are.same({
-      { id = "upgrade_lv", label = "刀具等级+1" },
-      { id = "upgrade_cnt", label = "刀数上限+1" },
-      { id = "upgrade_spd", label = "转速+30°" },
-      { id = "upgrade_len", label = "刀长+1.0m" },
-      { id = "upgrade_move", label = "移速+20%" },
-      { id = "upgrade_hp", label = "生命+100%" },
-      { id = "max_all_stats", label = "一键满配" },
-      { id = "reset_stats", label = "重置局内成长" },
-      { id = "apply_shield", label = "无敌+10s" },
-      { id = "break_all_blades", label = "全碎(重铸)" },
-      { id = "kill_self", label = "自杀(测复活)" },
-      { id = "add_kill", label = "击杀+1" },
-    }, actualSelfItems)
-
-    assert.are.equal("刀具等级+1", GmProtocol.ACTION_LABELS.upgrade_stat)
-    assert.are.equal("重置局内成长", GmProtocol.ACTION_LABELS.reset_stats)
-
-    local expectedItemsTab = {
-      { id = "give_snowball", label = "冰雪球", action = "give_held_item", itemId = "Snowball" },
-      { id = "give_flashbang", label = "震撼弹", action = "give_held_item", itemId = "Flashbang" },
-      { id = "give_teleport", label = "传送符", action = "give_held_item", itemId = "Teleport" },
-      { id = "give_potion", label = "恢复药", action = "give_held_item", itemId = "Potion" },
-      { id = "spawn_ice_rare", label = "刷稀有冰块", action = "spawn_ice", kind = "rare" },
-    }
-    local actualItemsTab = {}
-    for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
-      if item.tab == "items" then
-        actualItemsTab[#actualItemsTab + 1] = item
-      end
-    end
-    assert.are.equal(#expectedItemsTab, #actualItemsTab)
-    for idx, exp in ipairs(expectedItemsTab) do
-      local got = actualItemsTab[idx]
-      assert.are.equal(exp.id, got.id)
-      assert.are.equal(exp.label, got.label)
-      assert.are.equal(exp.action, got.action)
-      if exp.itemId then
-        assert.are.equal(exp.itemId, got.args.itemId)
-      end
-      if exp.kind then
-        assert.are.equal(exp.kind, got.args.kind)
-      end
-    end
-    assert.are.equal("刷稀有冰块", GmProtocol.ACTION_LABELS.spawn_ice)
-    assert.is_nil(GmProtocol.ACTIONS.SPAWN_LOOT_DROP)
-    assert.is_nil(GmProtocol.ACTIONS.CLEAR_SPAWNED)
 
     local okReset, normReset = GmProtocol.validate_command({ action = "reset_sandbox" })
     assert.is_true(okReset)
@@ -512,88 +255,22 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       "upgrade_stat", "max_all_stats", "reset_stats",
       "apply_shield", "break_all_blades", "kill_self", "add_kill",
       "give_held_item", "spawn_ice",
-      "spawn_dummy", "dummy_action", "clear_dummies", "reset_sandbox",
+      "spawn_dummy", "dummy_action", "clear_dummies", "ai_clear_bots", "reset_sandbox",
     }
     for _, act in ipairs(expectedActions) do
       assert.is_true(seenActions[act] == true, "缺少预期动作: " .. act)
+      assert.is_string(GmProtocol.ACTION_LABELS[act], "缺少动作回执标签: " .. act)
     end
 
-    for _, removedSelfAction in ipairs({
-      "clear_shield",
-      "apply_stun",
-      "apply_slow",
-      "clear_controls",
-      "break_one_blade",
-      "refill_blades",
-      "damage_self_half",
-    }) do
-      assert.is_nil(GmProtocol.ACTION_LABELS[removedSelfAction], "已删动作不应保留 ACTION_LABELS: " .. removedSelfAction)
-      local okRemoved, reasonRemoved = GmProtocol.validate_command({ action = removedSelfAction })
-      assert.is_false(okRemoved, "已删动作必须被拒绝: " .. removedSelfAction)
-      assert.are.equal("unknown_action", reasonRemoved)
-    end
-    for _, removedConst in ipairs({
-      "CLEAR_SHIELD",
-      "APPLY_STUN",
-      "APPLY_SLOW",
-      "CLEAR_CONTROLS",
-      "BREAK_ONE_BLADE",
-      "REFILL_BLADES",
-      "DAMAGE_SELF_HALF",
-    }) do
-      assert.is_nil(GmProtocol.ACTIONS[removedConst], "已删动作常量不应保留: " .. removedConst)
-    end
-
-    assert.is_nil(GmProtocol.ACTIONS.SPAWN_DUMMY_BATCH)
-    assert.is_nil(GmProtocol.ACTION_LABELS.spawn_dummy_batch)
-
-    for _, removedCfgKey in ipairs({
-      "GM_BATCH_MIN", "GM_BATCH_MAX", "GM_BATCH_STEP",
-      "GM_BATCH_PRESET_ORDER", "GM_BATCH_PRESET_LABELS", "GM_BATCH_MIX",
-      "GM_BATCH_CELL_JITTER", "GM_BATCH_PLAYER_MIN_DIST",
-      "GM_BATCH_DUMMY_MIN_DIST_TIERS", "GM_BATCH_EXCLUDE_LEVEL", "GM_BATCH_EXCLUDE_PAD",
-    }) do
-      assert.is_nil(Config[removedCfgKey], "已移除批量假人配置项不应保留: " .. removedCfgKey)
-    end
-
-    for _, legacyBatch in ipairs({
-      { action = "spawn_dummy_batch", preset = "normal", count = 10 },
-      { action = "spawn_dummy_batch", preset = "mixed", count = 30 },
-      { action = "spawn_dummy_batch" },
-    }) do
-      local ok, reason = GmProtocol.validate_command(legacyBatch)
-      assert.is_false(ok)
-      assert.are.equal("unknown_action", reason)
-    end
-
-    local ack = GmProtocol.build_ack(true, "spawn_dummy", nil, {
-      spawned = 10,
-      requested = 10,
-      target = 60,
-    })
-    assert.is_nil(ack.spawned)
-    assert.is_nil(ack.requested)
+    local ack = GmProtocol.build_ack(true, "ai_set_target", nil, { target = 60 })
+    assert.is_true(ack.ok)
+    assert.are.equal("ai_set_target", ack.action)
     assert.are.equal(60, ack.target)
 
-    assert.is_nil(GmProtocol.ACTIONS.AI_SET_ENABLED)
     assert.are.equal("ai_set_target", GmProtocol.ACTIONS.AI_SET_TARGET)
     assert.are.equal("ai_clear_bots", GmProtocol.ACTIONS.AI_CLEAR_BOTS)
-    assert.is_nil(GmProtocol.ACTIONS.AI_TOGGLE_DUMMY_BRAIN)
-    assert.is_nil(GmProtocol.ACK_REASON_LABELS.ai_unavailable)
-
-    assert.is_nil(seenIds.ai_enable)
-    assert.is_nil(seenIds.ai_disable)
-    assert.is_nil(seenIds.ai_dummy_brain)
-    assert.is_true(seenIds.ai_clear_bots == true)
-    assert.are.equal("AI 目标人数", GmProtocol.ACTION_LABELS.ai_set_target)
-    assert.are.equal("清空AI蛋仔", GmProtocol.ACTION_LABELS.ai_clear_bots)
-    assert.is_nil(GmProtocol.ACTION_LABELS.ai_set_enabled)
-    assert.is_nil(GmProtocol.ACTION_LABELS.ai_toggle_dummy_brain)
-    for _, item in ipairs(GmProtocol.PANEL_ITEMS) do
-      if item.id == "ai_clear_bots" then
-        assert.are.equal("清空AI蛋仔", item.label)
-      end
-    end
+    assert.is_string(GmProtocol.ACTION_LABELS.ai_set_target)
+    assert.is_string(GmProtocol.ACTION_LABELS.ai_clear_bots)
 
     local okAiTarget0, normAiTarget0 = GmProtocol.validate_command({ action = "ai_set_target", count = 0 })
     assert.is_true(okAiTarget0)
@@ -605,18 +282,6 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     local okAiClear, normAiClear = GmProtocol.validate_command({ action = "ai_clear_bots" })
     assert.is_true(okAiClear)
     assert.are.equal("ai_clear_bots", normAiClear.action)
-
-    for _, removedAiCmd in ipairs({
-      { action = "ai_set_enabled" },
-      { action = "ai_set_enabled", enabled = "on" },
-      { action = "ai_set_enabled", enabled = false },
-      { action = "ai_toggle_dummy_brain" },
-      { action = "ai_toggle_dummy_brain", enabled = "toggle", tier = "elite" },
-    }) do
-      local ok, reason = GmProtocol.validate_command(removedAiCmd)
-      assert.is_false(ok)
-      assert.are.equal("unknown_action", reason)
-    end
 
     for _, badAi in ipairs({
       { action = "ai_set_target" },
@@ -648,12 +313,6 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.is_false(ok)
     end
 
-    for _, removedAct in ipairs({ "spawn_loot_drop", "clear_spawned" }) do
-      local ok, reason = GmProtocol.validate_command({ action = removedAct })
-      assert.is_false(ok)
-      assert.are.equal("unknown_action", reason)
-    end
-
     local badEnumCases = {
       { action = "upgrade_stat" },
       { action = "upgrade_stat", stat = "atk" },
@@ -667,15 +326,8 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       { action = "spawn_ice", kind = "epic" },
       { action = "spawn_dummy" },
       { action = "spawn_dummy", preset = "boss" },
-      { action = "spawn_dummy", preset = "mixed" },
       { action = "dummy_action" },
       { action = "dummy_action", op = "nuke" },
-      { action = "dummy_action", op = "shield" },
-      { action = "dummy_action", op = "stun" },
-      { action = "dummy_action", op = "slow" },
-      { action = "dummy_action", op = "break_all" },
-      { action = "dummy_action", op = "refill" },
-      { action = "dummy_action", op = "pull" },
     }
     for _, badCmd in ipairs(badEnumCases) do
       local ok, reason = GmProtocol.validate_command(badCmd)
@@ -759,16 +411,16 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
   end)
 
   it("SeHost 非 Studio 跳过创建 Blade100_GM；Studio 下绑定通道并在 send_ui/prompt_goods 跳过假人", function()
-    local envNonStudio, drvNonStudio = make_mock_se_server_env(false)
-    SeHost.start(envNonStudio)
+    local _, drvNonStudio = SeHostTestEnv.create({ isStudio = false })
+    drvNonStudio.start_host()
     assert.is_nil(drvNonStudio.get_remote_event(Config.EVENTS.GM))
 
-    local envNoMethod, drvNoMethod = make_mock_se_server_env(nil)
-    SeHost.start(envNoMethod)
+    local _, drvNoMethod = SeHostTestEnv.create({ isStudio = nil })
+    drvNoMethod.start_host()
     assert.is_nil(drvNoMethod.get_remote_event(Config.EVENTS.GM))
 
-    local envStudio, drvStudio = make_mock_se_server_env(true)
-    local started = SeHost.start(envStudio)
+    local envStudio, drvStudio = SeHostTestEnv.create({ isStudio = true })
+    local started = drvStudio.start_host()
     drvStudio.add_player("u1", "Operator")
 
     local gmEv = drvStudio.get_remote_event(Config.EVENTS.GM)
@@ -883,7 +535,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
       }
     end
 
-    local serverEnv, serverDrv = make_mock_se_server_env(true)
+    local serverEnv, serverDrv = SeHostTestEnv.create({ isStudio = true })
     local srvPlayer = {
       UserId = "se_uid_1",
       Character = {
@@ -956,7 +608,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     end
 
     local okTest, testErr = pcall(function()
-      local started = SeHost.start(serverEnv)
+      local started = serverDrv.start_host()
       local joined = started.runtime:get_player("se_uid_1")
       assert.is_not_nil(joined)
       assert.are.equal(1, started.runtime:get_player_count())

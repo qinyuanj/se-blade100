@@ -65,7 +65,6 @@ function BotManager.new(ports, rng, opts)
   self.usedNames = {}
   self.roundRobinCursor = 1
   self.excessSince = nil
-  self.lastTickThinkCount = 0
   self._populationStepTicks = 0
   self._lodDirty = true
   local activeClimbersBySlot = {}
@@ -476,7 +475,6 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
 end
 
 function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, iceGrid, worldDrops, leaderInfo, dropGrid)
-  self.lastTickThinkCount = 0
   local botCount = #self.botList
   if not self.enabled or botCount == 0 then
     return 0
@@ -585,7 +583,6 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
   end
   self.roundRobinCursor = cursor
 
-  self.lastTickThinkCount = thinksDone
   return thinksDone
 end
 
