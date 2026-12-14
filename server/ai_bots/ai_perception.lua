@@ -533,6 +533,8 @@ local function refresh_reward_prio_map(bot, stats, selfHpRatio)
   rewardPrioMap.heal_all = (hp60 ~= 0) and 1.50 or 0.85
 end
 
+-- 预计算每格邻居索引表：*_KEYS1 为 1-based（供冰块 SoA 数组直接索引），
+-- *_KEYS0 / QUAD_KEYS0 为 0-based（供 SpatialGrid.cells / lens 直接索引）。
 local RING0_KEYS1 = {}
 local RING1_KEYS1 = {}
 local RING2_KEYS1 = {}
@@ -860,25 +862,34 @@ local function scan_ice_ring(
     end
     local bEnd = iEnd[cKey1]
     if bEnd > 0 then
-      if selfIsL0 and iAllL0[cKey1] then
-        local limL0D2 = (needObs and obsDistSqMax > cutoffD2) and obsDistSqMax or cutoffD2
-        for idx = iStart[cKey1], bEnd do
-          local bx, bz = iX[idx], iZ[idx]
-          local dx, dz = bx - selfX, bz - selfZ
-          local d2 = dx * dx + dz * dz
-          if d2 <= limL0D2 then
-            if needObs and d2 <= obsDistSqMax then
-              local block = iBlk[idx]
-              obsCnt = obsCnt + 1
-              local ob = obsArr[obsCnt]
-              ob.id, ob.x, ob.z = block.id, bx, bz
-              ob.radius, ob.distSq = block.radius or ICE_BLOCK_RADIUS, d2
-              if obsCnt >= obsMax then
-                needObs = false
-                limL0D2 = cutoffD2
-                maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
-              end
+      local isCellL0 = selfIsL0 and iAllL0[cKey1]
+      local limD2 = isCellL0 and ((needObs and obsDistSqMax > cutoffD2) and obsDistSqMax or cutoffD2) or maxCheckD2
+      for idx = iStart[cKey1], bEnd do
+        local bx, bz = iX[idx], iZ[idx]
+        local dx, dz = bx - selfX, bz - selfZ
+        local d2 = dx * dx + dz * dz
+        if d2 <= limD2 then
+          local sameIceH
+          if isCellL0 then
+            sameIceH = true
+          else
+            local dyRaw = iY[idx] - sy
+            sameIceH = (dyRaw <= heightThresh and dyRaw >= negHeightThresh)
+          end
+          if needObs and sameIceH and d2 <= obsDistSqMax then
+            local block = iBlk[idx]
+            obsCnt = obsCnt + 1
+            local ob = obsArr[obsCnt]
+            ob.id, ob.x, ob.z = block.id, bx, bz
+            ob.radius, ob.distSq = block.radius or ICE_BLOCK_RADIUS, d2
+            if obsCnt >= obsMax then
+              needObs = false
+              maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
+              limD2 = isCellL0 and cutoffD2 or maxCheckD2
             end
+          end
+          local bPlat = isCellL0 and selfPlat or iPlat[idx]
+          if sameIceH and bPlat == selfPlat then
             if d2 < cutoffD2 then
               local rId = iRId[idx]
               local previewBonus = rId and (rMap[rId] or (iHeld[idx] and heldDefPrio or 1.0)) or 1.0
@@ -905,74 +916,17 @@ local function scan_ice_ring(
                     local maxCD = maxCrossNum * invBestIce - 6.0
                     crossCutoffD2 = (maxCD > 0.0) and (maxCD * maxCD) or -1.0
                   end
-                  limL0D2 = (needObs and obsDistSqMax > cutoffD2) and obsDistSqMax or cutoffD2
                   maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
                   if needObs and obsDistSqMax > maxCheckD2 then
                     maxCheckD2 = obsDistSqMax
                   end
+                  limD2 = isCellL0 and ((needObs and obsDistSqMax > cutoffD2) and obsDistSqMax or cutoffD2) or maxCheckD2
                 end
               end
             end
-          end
-        end
-      else
-        for idx = iStart[cKey1], bEnd do
-          local bx, bz = iX[idx], iZ[idx]
-          local dx, dz = bx - selfX, bz - selfZ
-          local d2 = dx * dx + dz * dz
-          if d2 <= maxCheckD2 then
-            local dyRaw = iY[idx] - sy
-            local sameIceH = (dyRaw <= heightThresh and dyRaw >= negHeightThresh)
-            if needObs and sameIceH and d2 <= obsDistSqMax then
-              local block = iBlk[idx]
-              obsCnt = obsCnt + 1
-              local ob = obsArr[obsCnt]
-              ob.id, ob.x, ob.z = block.id, bx, bz
-              ob.radius, ob.distSq = block.radius or ICE_BLOCK_RADIUS, d2
-              if obsCnt >= obsMax then
-                needObs = false
-                maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
-              end
-            end
-            local bPlat = iPlat[idx]
-            if sameIceH and bPlat == selfPlat then
-              if d2 < cutoffD2 then
-                local rId = iRId[idx]
-                local previewBonus = rId and (rMap[rId] or (iHeld[idx] and heldDefPrio or 1.0)) or 1.0
-                local isRare = iRare[idx]
-                local earlyMul = (isRare and lowSelfPower) and earlySameMul or sameLayerMul
-                local numerator = iStat[idx] * previewBonus * earlyMul
-                local beat = (bestIceScore <= 0.0)
-                if not beat then
-                  local limD = numerator * invBestIce - 6.0
-                  beat = (limD > 0.0) and (d2 < limD * limD)
-                end
-                if beat then
-                  local horizDist = sqrt(d2)
-                  local score = numerator / (horizDist + 6.0)
-                  if score > bestIceScore then
-                    local block = iBlk[idx]
-                    bestIceScore, bestIce, winBlock = score, block, block
-                    invBestIce = 1.0 / score
-                    winDist, winRare, winHpRatio, winLayerMul = horizDist, isRare, iHpRat[idx], sameLayerMul
-                    winHopKind, winHopPortalId, winHopPortal = "same", nil, nil
-                    local maxD = maxSameNum * invBestIce - 6.0
-                    cutoffD2 = (maxD > 0.0) and (maxD * maxD) or -1.0
-                    if allowCross then
-                      local maxCD = maxCrossNum * invBestIce - 6.0
-                      crossCutoffD2 = (maxCD > 0.0) and (maxCD * maxCD) or -1.0
-                    end
-                    maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
-                    if needObs and obsDistSqMax > maxCheckD2 then
-                      maxCheckD2 = obsDistSqMax
-                    end
-                  end
-                end
-              end
-            elseif allowCross and d2 < crossCutoffD2 and is_platform_reachable(selfPlat, bPlat, percAllowNarrowGap, percAllowWideGap) then
-              crossCount = crossCount + 1
-              crossIceBuf[crossCount] = idx
-            end
+          elseif allowCross and d2 < crossCutoffD2 and is_platform_reachable(selfPlat, bPlat, percAllowNarrowGap, percAllowWideGap) then
+            crossCount = crossCount + 1
+            crossIceBuf[crossCount] = idx
           end
         end
       end
@@ -1190,17 +1144,35 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.enemiesInSnowRange = 0
   outBuf.bestIce = nil
   outBuf.bestIceScore = -1.0
+  outBuf.bestIceY = 0.0
+  outBuf.bestIceDist = 0.0
+  outBuf.bestIceLayerMul = 1.0
   outBuf.bestIceHopKind = nil
+  outBuf.bestIceHopPortalId = nil
   outBuf.bestIceHopPortal = nil
   outBuf.bestDrop = nil
+  outBuf.bestDropY = 0.0
+  outBuf.bestDropDist = 0.0
+  outBuf.bestDropValue = 1.0
   outBuf.bestDropThreatNear = false
   outBuf.bestDropHopKind = nil
+  outBuf.bestDropHopPortalId = nil
   outBuf.bestDropHopPortal = nil
   outBuf.nearObstacleCount = 0
+  outBuf.leaderY = 0.0
   outBuf.leaderCrossLayer = false
+  outBuf.leaderLayerMul = 1.0
+  outBuf.leaderHopKind = nil
+  outBuf.leaderHopPortalId = nil
+  outBuf.leaderHopPortal = nil
   outBuf.leaderValid = false
   outBuf.escapeHopKind = nil
   outBuf.escapePortal = nil
+  outBuf.escapeEntryX = 0.0
+  outBuf.escapeEntryZ = 0.0
+  outBuf.escapeExitX = 0.0
+  outBuf.escapeExitZ = 0.0
+  outBuf.escapeEntryDist = 0.0
   local climbPhase = aiState and aiState.climbPhase or 0
   outBuf.isWallClimbing = (climbPhase == CLIMB_SEG1 or climbPhase == CLIMB_SEG2)
 

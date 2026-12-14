@@ -18,16 +18,17 @@ local max = math.max
 local pi = math.pi
 
 local SLOT_COUNT = 12
+local SLOT_HALF = floor(SLOT_COUNT / 2)
 local DIR_X = {}
 local DIR_Z = {}
-for k = 1, 6 do
-  local angle = (k - 1) * (pi / 6.0)
+for k = 1, SLOT_HALF do
+  local angle = (k - 1) * (pi / SLOT_HALF)
   local cx = cos(angle)
   local cz = sin(angle)
   DIR_X[k] = cx
   DIR_Z[k] = cz
-  DIR_X[k + 6] = -cx
-  DIR_Z[k + 6] = -cz
+  DIR_X[k + SLOT_HALF] = -cx
+  DIR_Z[k + SLOT_HALF] = -cz
 end
 
 local function clamp(v, lo, hi)
@@ -414,7 +415,7 @@ local function apply_danger_fields(
           local ux = (t.x - sx) / dist
           local uz = (t.z - sz) / dist
           local strength = clamp((outer - dist) / 6.0, 0.0, 1.0)
-          local halfEnd = (step == 1) and 6 or 5
+          local halfEnd = (step == 1) and SLOT_HALF or (SLOT_HALF - 1)
           for k = 1, halfEnd, step do
             local align = DIR_X[k] * ux + DIR_Z[k] * uz
             if align > 0.0 then
@@ -424,7 +425,7 @@ local function apply_danger_fields(
               end
             elseif align < 0.0 then
               local val = (-align) * strength
-              local ko = k + 6
+              local ko = k + SLOT_HALF
               if val > danger[ko] then
                 danger[ko] = val
               end
@@ -747,10 +748,10 @@ function AiSteering.compute(bot, intent, perception, aiState, tier, lodLevel, rn
   local step = (lod == 1) and 2 or 1
   local interest = steerBuf.interest
   local danger = steerBuf.danger
-  local halfEnd = (step == 1) and 6 or 5
+  local halfEnd = (step == 1) and SLOT_HALF or (SLOT_HALF - 1)
   for k = 1, halfEnd, step do
     local dot = DIR_X[k] * desX + DIR_Z[k] * desZ
-    local ko = k + 6
+    local ko = k + SLOT_HALF
     if dot > 0.0 then
       interest[k] = dot
       interest[ko] = 0.0

@@ -61,7 +61,6 @@ function BotManager.new(ports, rng, opts)
   self.bots = {}
   self.botList = {}
   self.botEntries = {}
-  self.botAiStates = {}
   self.botSeq = 0
   self.usedNames = {}
   self.roundRobinCursor = 1
@@ -177,7 +176,7 @@ function BotManager:spawn_bot(opts)
     lastDirZ = 0.0,
     lastMoving = false,
     lastClimbEnabled = false,
-    _contTick = -1,
+    contActiveTick = -1,
     pendingRetire = false,
     liquidityMaxRespawns = liquidityMax,
   }
@@ -185,7 +184,6 @@ function BotManager:spawn_bot(opts)
   local nextIdx = #self.botList + 1
   self.botList[nextIdx] = botUid
   self.botEntries[nextIdx] = entry
-  self.botAiStates[nextIdx] = aiState
   self._lodDirty = true
   return player, entry
 end
@@ -213,12 +211,10 @@ function BotManager:remove_bot(botUid, reason)
 
   local list = self.botList
   local entries = self.botEntries
-  local aiStates = self.botAiStates
   for i = 1, #list do
     if list[i] == botUid then
       table.remove(list, i)
       table.remove(entries, i)
-      table.remove(aiStates, i)
       if self.roundRobinCursor > #list then
         self.roundRobinCursor = 1
       elseif i < self.roundRobinCursor and self.roundRobinCursor > 1 then
@@ -243,7 +239,6 @@ function BotManager:clear_all_bots()
     else
       table.remove(self.botList)
       table.remove(self.botEntries)
-      table.remove(self.botAiStates)
     end
   end
   self.excessSince = nil
@@ -481,13 +476,15 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
   end
 
   local botEntries = self.botEntries
-  local botAiStates = self.botAiStates
   local ports = self.ports
   local nowEps = now + TIME_EPS
   for i = 1, botCount do
-    local aiState = botAiStates[i]
-    if aiState.climbPhase ~= CLIMB_IDLE or aiState.gapPhase ~= GAP_IDLE or aiState.climbBackoffUntil > now then
-      local entry = botEntries[i]
+    local entry = botEntries[i]
+    local aiState = entry.aiState
+    if (aiState.climbPhase or 0) ~= CLIMB_IDLE
+      or (aiState.gapPhase or 0) ~= GAP_IDLE
+      or (aiState.climbBackoffUntil or 0.0) > now
+    then
       local uid = entry.userId
       local botSnap = snapByUid and snapByUid[uid]
       local player = botSnap and botSnap.player
@@ -502,13 +499,16 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
           if cont then
             self:_apply_decision(uid, player, botSnap, entry, cont, now, playerGrid)
           end
-          local cPhase = aiState.climbPhase
+          local cPhase = aiState.climbPhase or 0
           local slot = aiState.climbSlot or 0
           if cPhase ~= CLIMB_IDLE and slot >= 1 and slot <= slotCount then
             activeClimbers[slot] = activeClimbers[slot] + 1
           end
-          if cPhase ~= CLIMB_IDLE or aiState.gapPhase ~= GAP_IDLE or aiState.climbBackoffUntil > now then
-            entry._contTick = tickCount
+          if cPhase ~= CLIMB_IDLE
+            or (aiState.gapPhase or 0) ~= GAP_IDLE
+            or (aiState.climbBackoffUntil or 0.0) > now
+          then
+            entry.contActiveTick = tickCount
           end
         end
       else
@@ -544,7 +544,7 @@ function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, 
     if player and player.state == ALIVE_STATE then
       if (player.stunEnd or 0.0) > nowEps then
         stop_entry_movement(ports, uid, entry)
-      elseif entry._contTick ~= tickCount then
+      elseif entry.contActiveTick ~= tickCount then
         local lod = entry.lodLevel
         local stride = (lod == 0 and entry.lod0Stride) or (lod == 1 and LOD1_STRIDE or LOD2_STRIDE)
         local lastTick = entry.lastThinkTick

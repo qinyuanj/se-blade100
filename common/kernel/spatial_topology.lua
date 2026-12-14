@@ -1950,8 +1950,7 @@ function SpatialTopology.is_platform_reachable(fromPlatId, toPlatId, allowNarrow
   if not fIdx or not tIdx then
     return false
   end
-  local mode = allowNarrowGap and (allowWideGap and 4 or 2) or (allowWideGap and 3 or 1)
-  return REACHABLE_MATRIX[mode][fIdx][tIdx] == true
+  return REACHABLE_MATRIX[resolve_gap_mode(allowNarrowGap, allowWideGap)][fIdx][tIdx] == true
 end
 
 local ssEdgeAllowed, ssEdgeCost = {}, {}
