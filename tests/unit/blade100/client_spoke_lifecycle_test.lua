@@ -711,6 +711,143 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     adapter.destroy()
   end)
 
+  it("掉落物姿态纠偏与枢轴归心：快速 12 分量矩阵路径与欧拉回退路径严格一致，且还原服务端首帧偏移不二次漂移", function()
+    local Protocol = require("common.protocol.api").Protocol
+    local VisualAssets = require("client.ui_kit.api").VisualAssets
+
+    local function make_matrix_cframe_lib(exposeGetComponents)
+      local mt = {}
+      local function wrap(x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22)
+        local cf = {
+          x = x, y = y, z = z,
+          r00 = r00, r01 = r01, r02 = r02,
+          r10 = r10, r11 = r11, r12 = r12,
+          r20 = r20, r21 = r21, r22 = r22,
+        }
+        if exposeGetComponents then
+          function cf:GetComponents()
+            return self.x, self.y, self.z,
+              self.r00, self.r01, self.r02,
+              self.r10, self.r11, self.r12,
+              self.r20, self.r21, self.r22
+          end
+        end
+        return setmetatable(cf, mt)
+      end
+      mt.__mul = function(a, b)
+        local tx = a.x + a.r00 * b.x + a.r01 * b.y + a.r02 * b.z
+        local ty = a.y + a.r10 * b.x + a.r11 * b.y + a.r12 * b.z
+        local tz = a.z + a.r20 * b.x + a.r21 * b.y + a.r22 * b.z
+        local m00 = a.r00 * b.r00 + a.r01 * b.r10 + a.r02 * b.r20
+        local m01 = a.r00 * b.r01 + a.r01 * b.r11 + a.r02 * b.r21
+        local m02 = a.r00 * b.r02 + a.r01 * b.r12 + a.r02 * b.r22
+        local m10 = a.r10 * b.r00 + a.r11 * b.r10 + a.r12 * b.r20
+        local m11 = a.r10 * b.r01 + a.r11 * b.r11 + a.r12 * b.r21
+        local m12 = a.r10 * b.r02 + a.r11 * b.r12 + a.r12 * b.r22
+        local m20 = a.r20 * b.r00 + a.r21 * b.r10 + a.r22 * b.r20
+        local m21 = a.r20 * b.r01 + a.r21 * b.r11 + a.r22 * b.r21
+        local m22 = a.r20 * b.r02 + a.r21 * b.r12 + a.r22 * b.r22
+        return wrap(tx, ty, tz, m00, m01, m02, m10, m11, m12, m20, m21, m22)
+      end
+      local lib = {}
+      function lib.New(x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22)
+        if type(x) == "table" then
+          return wrap(x.x, x.y, x.z, 1, 0, 0, 0, 1, 0, 0, 0, 1)
+        end
+        if r00 ~= nil then
+          return wrap(x, y, z, r00, r01, r02, r10, r11, r12, r20, r21, r22)
+        end
+        return wrap(x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1)
+      end
+      function lib.FromEulerAnglesXYZ(rx, ry, rz)
+        local cx, sx = math.cos(rx), math.sin(rx)
+        local cy, sy = math.cos(ry), math.sin(ry)
+        local cz, sz = math.cos(rz), math.sin(rz)
+        local mx = wrap(0, 0, 0, 1, 0, 0, 0, cx, -sx, 0, sx, cx)
+        local my = wrap(0, 0, 0, cy, 0, sy, 0, 1, 0, -sy, 0, cy)
+        local mz = wrap(0, 0, 0, cz, -sz, 0, sz, cz, 0, 0, 0, 1)
+        return mx * my * mz
+      end
+      return lib
+    end
+
+    local mhSpec = Protocol.loot_drop_visual_spec("upgrade", "max_health")
+    assert.is_not_nil(mhSpec.rotationOffset)
+    assert.is_not_nil(mhSpec.pivotOffset)
+    local cfLib = make_matrix_cframe_lib(true)
+    local restCf = cfLib.FromEulerAnglesXYZ(mhSpec.rotationOffset.x, mhSpec.rotationOffset.y, mhSpec.rotationOffset.z)
+    local _, _, _, a00, a01, a02, a10, a11, a12, a20, a21, a22 = restCf:GetComponents()
+    local px, py, pz = mhSpec.pivotOffset.x, mhSpec.pivotOffset.y, mhSpec.pivotOffset.z
+    for _, deg in ipairs({ 0, 45, 90, 180, 270, 315 }) do
+      local rad = math.rad(deg)
+      local tx, ty, tz, m00, m01, m02, m10, m11, m12, m20, m21, m22 = Protocol.compose_yaw_rest_components(
+        10.0, 2.0, -5.0, rad, 1.0,
+        a00, a01, a02, a10, a11, a12, a20, a21, a22,
+        px, py, pz
+      )
+      local wx = tx + m00 * px + m01 * py + m02 * pz
+      local wy = ty + m10 * px + m11 * py + m12 * pz
+      local wz = tz + m20 * px + m21 * py + m22 * pz
+      assert.is_true(math.abs(wx - 10.0) < 1e-6)
+      assert.is_true(math.abs(wy - 2.0) < 1e-6)
+      assert.is_true(math.abs(wz - (-5.0)) < 1e-6)
+      local det = m00 * (m11 * m22 - m12 * m21)
+        - m01 * (m10 * m22 - m12 * m20)
+        + m02 * (m10 * m21 - m11 * m20)
+      assert.is_true(math.abs(det - 1.0) < 1e-6)
+    end
+
+    local function run_adapter_path(exposeGetComponents)
+      local fx = make_env({ isStudio = true, startTime = 100.0 })
+      local lib = make_matrix_cframe_lib(exposeGetComponents)
+      fx.env.CFrame = lib
+      local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+      local initCf = lib.New(8.0, mhSpec.offsetY, -4.0)
+        * lib.FromEulerAnglesXYZ(mhSpec.rotationOffset.x, mhSpec.rotationOffset.y, mhSpec.rotationOffset.z)
+        * lib.New(-px, -py, -pz)
+      local pivots = {}
+      local drop = {
+        Name = "LootDrop_mh_1",
+        Parent = true,
+        Position = { x = initCf.x, y = initCf.y, z = initCf.z },
+        GetPivot = function() return initCf end,
+        GetAttribute = function(_, k)
+          if k == Config.ATTRS.DROP_REWARD_ID then
+            return "max_health"
+          end
+          return nil
+        end,
+        PivotTo = function(_, cf) pivots[#pivots + 1] = cf end,
+      }
+      adapter.visuals.step_loot_drop_hover(0.0, 0.0, 0.0)
+      fx.worldChildAdded:Fire(drop)
+      for i = 0, 7 do
+        adapter.visuals.step_loot_drop_hover(i * 0.5, 0.0, 0.0)
+      end
+      adapter.destroy()
+      return pivots
+    end
+
+    local fastPivots = run_adapter_path(true)
+    local fallbackPivots = run_adapter_path(false)
+    assert.are.equal(8, #fastPivots)
+    assert.are.equal(#fastPivots, #fallbackPivots)
+    local phase = VisualAssets.loot_drop_hover_phase("mh_1")
+    for i = 1, #fastPivots do
+      local a, b = fastPivots[i], fallbackPivots[i]
+      for _, field in ipairs({ "x", "y", "z", "r00", "r01", "r02", "r10", "r11", "r12", "r20", "r21", "r22" }) do
+        assert.is_true(math.abs(a[field] - b[field]) < 1e-5, "fast vs fallback mismatch on " .. field)
+      end
+      local expectedY = VisualAssets.loot_drop_hover_pose(mhSpec.offsetY, (i - 1) * 0.5, phase)
+      local wx = a.x + a.r00 * px + a.r01 * py + a.r02 * pz
+      local wy = a.y + a.r10 * px + a.r11 * py + a.r12 * pz
+      local wz = a.z + a.r20 * px + a.r21 * py + a.r22 * pz
+      assert.is_true(math.abs(wx - 8.0) < 1e-5)
+      assert.is_true(math.abs(wy - expectedY) < 1e-5)
+      assert.is_true(math.abs(wz - (-4.0)) < 1e-5)
+    end
+  end)
+
   it("BotContainer 整体移除与重建（无逐子 ChildRemoved）时旧单位属性监听严格归零且新容器可正常接管", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })

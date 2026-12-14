@@ -336,9 +336,32 @@ describe("repo mechanical contracts", function()
       assert_mesh_skin(spec.meshId, spec.skinId, "IceBlock." .. kind)
     end
     assert_mesh_skin(Config.LOOT_DROP_VISUAL.meshId, Config.LOOT_DROP_VISUAL.skinId, "LootDrop.fallback")
+    local function is_finite_num(v)
+      return type(v) == "number" and v == v and v > -math.huge and v < math.huge
+    end
     for rewardId, spec in pairs(Config.LOOT_DROP_VISUALS) do
       assert_mesh_skin(spec.meshId, spec.skinId, "LootDrop." .. rewardId)
+      if spec.offsetY ~= nil then
+        assert.is_true(is_finite_num(spec.offsetY) and spec.offsetY >= 0.0, "LootDrop." .. rewardId .. " invalid offsetY")
+      end
+      if spec.rotationOffset ~= nil then
+        assert.is_table(spec.rotationOffset, "LootDrop." .. rewardId .. " rotationOffset must be table")
+        assert.is_true(is_finite_num(spec.rotationOffset.x) and is_finite_num(spec.rotationOffset.y) and is_finite_num(spec.rotationOffset.z),
+          "LootDrop." .. rewardId .. " rotationOffset must have finite x/y/z")
+      end
+      if spec.pivotOffset ~= nil then
+        assert.is_table(spec.pivotOffset, "LootDrop." .. rewardId .. " pivotOffset must be table")
+        assert.is_true(is_finite_num(spec.pivotOffset.x) and is_finite_num(spec.pivotOffset.y) and is_finite_num(spec.pivotOffset.z),
+          "LootDrop." .. rewardId .. " pivotOffset must have finite x/y/z")
+      end
     end
+    local mhCfg = Config.LOOT_DROP_VISUALS.max_health
+    assert.is_table(mhCfg.rotationOffset, "max_health must define rotationOffset to stand upright")
+    assert.is_true(math.abs(mhCfg.rotationOffset.x) + math.abs(mhCfg.rotationOffset.y) + math.abs(mhCfg.rotationOffset.z) > 0.1,
+      "max_health rotationOffset must be non-zero")
+    assert.is_true(type(mhCfg.offsetY) == "number" and mhCfg.offsetY > 0.0, "max_health must define positive offsetY")
+    assert.is_true(type(Config.LOOT_DROP_VISUALS.Snowball.offsetY) == "number" and Config.LOOT_DROP_VISUALS.Snowball.offsetY > 0.0,
+      "Snowball must define positive offsetY to avoid ground penetration")
     for itemId, spec in pairs(VisualAssets.HELD_ITEM_VISUALS) do
       assert_mesh_skin(spec.meshId, spec.skinId, "HeldItem." .. itemId)
     end
