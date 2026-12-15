@@ -56,7 +56,7 @@ end
 
 local function repo_root(env)
   local root = env and env.repo_root
-  if root and (root:match("^%a:/") or root:sub(1, 2) == "//") then return root end
+  if root and seam.is_absolute(root) then return root end
   return assert(seam.absolute("."))
 end
 

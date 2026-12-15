@@ -835,9 +835,9 @@ describe("repo mechanical contracts", function()
       assert.are.equal(expectedByRel[rel].bytes, #raw, "spoke 文件字节数与台账不一致: " .. rel)
     end
 
-    local deployPlanSrc = read_text("tools/deploy_plan.lua")
-    assert.is_nil(deployPlanSrc:find("%.agents"), "deploy_plan 不得包含 .agents")
-    assert.is_nil(deployPlanSrc:find("docs"), "deploy_plan 不得包含 docs")
+    local deployCoreSrc = read_text("tools/deploy_core.lua")
+    assert.is_nil(deployCoreSrc:find("%.agents"), "deploy_core 不得包含 .agents")
+    assert.is_nil(deployCoreSrc:find("docs"), "deploy_core 不得包含 docs")
 
     local spoke = require("common.packages.spoke.api")
     assert.is_function(spoke.batch)

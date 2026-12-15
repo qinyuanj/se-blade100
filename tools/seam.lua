@@ -1,3 +1,4 @@
+-- 共享 OS / 文件系统 / 进程 adapter：只放与业务无关、多个工具复用的原语。
 local lfs = require("lfs")
 
 local M = {}
@@ -5,24 +6,20 @@ local M = {}
 local BACKSLASH = string.char(92)
 local DQUOTE = string.char(34)
 
-local EDITOR_CLI_REL = ".eggitor/cli/editor-cli.exe"
-local EDITOR_CLI_ENV = "EGGITOR_CLI"
-
-M.EDITOR_CLI_REL = EDITOR_CLI_REL
-M.EDITOR_CLI_ENV = EDITOR_CLI_ENV
-M.EDITOR_CLI_HINT = "启动一次蛋仔 PC 编辑器以准备 CLI，或设置环境变量 " .. EDITOR_CLI_ENV .. " 指向 editor-cli.exe"
-M.LOG_FILE = "tmp/robocopy.log"
-
 local CMD_LINE_LIMIT = 8191
-M.CMD_LINE_LIMIT = CMD_LINE_LIMIT
+-- Windows 上编辑器或杀软会短暂持有文件句柄，写入与删除遇锁时按此退避重试。
+local RETRY_TIMES = 5
+local RETRY_MS = 50
 
 function M.normalize(path)
   if path == nil then return nil end
   return (tostring(path):gsub(BACKSLASH, "/"))
 end
 
-local function is_absolute(path)
-  return path:match("^%a:/") ~= nil or path:sub(1, 2) == "//"
+function M.is_absolute(path)
+  if path == nil then return false end
+  local p = M.normalize(path)
+  return p:match("^%a:/") ~= nil or p:sub(1, 2) == "//"
 end
 
 local function collapse(path)
@@ -52,7 +49,7 @@ function M.absolute(path)
   if path == nil then return nil, "路径为空" end
   local p = M.normalize(tostring(path))
   if p == "" then return nil, "路径为空" end
-  if not is_absolute(p) then
+  if not M.is_absolute(p) then
     local cwd = lfs.currentdir()
     if not cwd then return nil, "无法读取当前工作目录" end
     p = M.normalize(cwd) .. "/" .. p
@@ -65,20 +62,13 @@ function M.exists(path)
   return lfs.attributes(tostring(path)) ~= nil
 end
 
--- Windows 上 lfs.symlinkattributes 对目录会直接抛错（attempt to index a nil value），
--- 所以先试 symlinkattributes 并用 pcall 兜住。这里的 pcall 是刻意的语义：查不出类型时
--- 不能断言「不占名」，失败结果不丢——回退到 exists，两种口径都判不出才算不占名。
-function M.lexists(path)
-  if path == nil then return false end
-  local name = tostring(path)
-  local ok, mode = pcall(lfs.symlinkattributes, name, "mode")
-  if ok and mode ~= nil then return true end
-  return M.exists(name)
-end
-
 function M.is_dir(path)
   if path == nil then return false end
   return lfs.attributes(tostring(path), "mode") == "directory"
+end
+
+local function is_file(path)
+  return lfs.attributes(tostring(path), "mode") == "file"
 end
 
 function M.size(path)
@@ -148,8 +138,58 @@ function M.ensure_dir(path)
   lfs.mkdir(path)
 end
 
+function M.read_file(path)
+  if path == nil then return nil, "路径为空" end
+  local file, err = io.open(tostring(path), "rb")
+  if not file then return nil, err end
+  local body = file:read("a") or ""
+  file:close()
+  return body
+end
+
+local function try_write(path, body)
+  local file, err = io.open(path, "wb")
+  if not file then return nil, err end
+  local ok, write_err = file:write(body)
+  local closed, close_err = file:close()
+  if not ok then return nil, write_err end
+  if not closed then return nil, close_err end
+  return true
+end
+
+-- opts.retries 覆盖缺省重试次数；遇 Windows 短文件锁时退避再试。
+function M.write_file(path, body, opts)
+  if path == nil or path == "" then return nil, "路径为空" end
+  path = M.normalize(path)
+  local dir = path:match("^(.*)/[^/]*$")
+  if dir and dir ~= "" then M.ensure_dir(dir) end
+  local tries = (opts and opts.retries) or RETRY_TIMES
+  local err
+  for i = 1, tries do
+    local ok
+    ok, err = try_write(path, body)
+    if ok then return true end
+    if i < tries then M.sleep(RETRY_MS) end
+  end
+  return nil, string.format("写入 %s 失败（已试 %d 次）：%s", path, tries, tostring(err))
+end
+
+local function remove_file(path)
+  for i = 1, RETRY_TIMES do
+    if os.remove(path) or not M.exists(path) then return end
+    if i < RETRY_TIMES then M.sleep(RETRY_MS) end
+  end
+end
+
+-- 符号链接只删链接本身不进目录；symlinkattributes 在部分 Windows lfs 构建上对目录会抛错，回退到 attributes。
+local function path_mode(path)
+  local ok, mode = pcall(lfs.symlinkattributes, path, "mode")
+  if ok and mode ~= nil then return mode end
+  return lfs.attributes(path, "mode")
+end
+
 local function rmrf(path)
-  local mode = lfs.symlinkattributes(path, "mode")
+  local mode = path_mode(path)
   if mode == nil then return end
   if mode == "directory" then
     local names = {}
@@ -162,14 +202,43 @@ local function rmrf(path)
     for _, name in ipairs(names) do rmrf(path .. "/" .. name) end
     lfs.rmdir(path)
   else
-    os.remove(path)
+    remove_file(path)
   end
 end
 
-function M.remove(target)
-  if type(target) ~= "table" or target.dst == nil then return true end
-  rmrf(M.normalize(target.dst))
+-- 递归删除文件或目录；路径为空视为无事可做。删完仍存在则返回 nil, err。
+function M.remove(path)
+  if type(path) ~= "string" or path == "" then return true end
+  path = M.normalize(path)
+  rmrf(path)
+  if M.exists(path) then return nil, "删不掉: " .. path end
   return true
+end
+
+function M.rmdir(path)
+  if path == nil or path == "" then return nil, "路径为空" end
+  return lfs.rmdir(M.normalize(path))
+end
+
+-- 扫描 PATH，按「目录顺序 × names 顺序」返回所有命中的完整路径（可能为空表）。
+-- env_fn 缺省 os.getenv，exists_fn 缺省「是普通文件」；两者可注入以便测试。
+function M.find_on_path(names, env_fn, exists_fn)
+  if type(names) == "string" then names = { names } end
+  local env = env_fn or os.getenv
+  local exists = exists_fn or is_file
+  local result = {}
+  local raw = env("PATH") or ""
+  for entry in (raw .. ";"):gmatch("([^;]*);") do
+    entry = entry:gsub("^" .. DQUOTE, ""):gsub(DQUOTE .. "$", "")
+    if entry ~= "" then
+      local dir = M.normalize(entry):gsub("/+$", "")
+      for _, name in ipairs(names) do
+        local full = dir .. "/" .. name
+        if exists(full) then result[#result + 1] = full end
+      end
+    end
+  end
+  return result
 end
 
 -- 对尾随反斜杠加倍：CRT 会把引号前的反斜杠当转义，尾随反斜杠跟着闭合引号会被吃掉。
@@ -184,19 +253,11 @@ end
 
 -- cmd 语法引用：整段双引号包裹，内部引号双写成 ""（cmd + CRT 两层都能还原）。
 -- 始终加引号还能让 & | < > ( ) 等 cmd 元字符在引号内保持字面。
-function M.quote(value)
+local function quote(value)
   local s = tostring(value)
   s = s:gsub(DQUOTE, DQUOTE .. DQUOTE)
   s = double_trailing_backslashes(s)
   return DQUOTE .. s .. DQUOTE
-end
-
-local function read_file(path)
-  local f = io.open(path, "rb")
-  if not f then return "" end
-  local body = f:read("a") or ""
-  f:close()
-  return body
 end
 
 local dir_counter = 0
@@ -210,51 +271,33 @@ local function unique_dir(base, prefix, label)
   error(string.format("%s: 无法在 %s 下创建临时目录", label, base), 0)
 end
 
-function M.capture(spec)
-  assert(type(spec) == "table", "capture 需要一个 table 参数")
-  local base = M.normalize(spec.tmp_dir or "tmp")
+-- 临时目录必须绝对化：spawn 会先 cd 到 spec.cwd，相对路径的重定向文件会落到那边去。
+local function capture_dir(spec, label)
+  assert(type(spec) == "table", label .. " 需要一个 table 参数")
+  local base, base_err = M.absolute(spec.tmp_dir or "tmp")
+  assert(base, label .. ".tmp_dir 无效: " .. tostring(base_err))
   M.ensure_dir(base)
-  local dir = unique_dir(base, "seam-capture", "seam.capture")
+  return unique_dir(base, "seam-capture", label)
+end
+
+-- stdout 与 stderr 合并捕获，返回 exit_code, output。
+function M.capture(spec)
+  local dir = capture_dir(spec, "seam.capture")
   local out = dir .. "/out.log"
   local code = M.spawn({ argv = spec.argv, cwd = spec.cwd, env = spec.env, stdout = out, stderr = out })
-  local body = read_file(out)
-  os.remove(out)
-  lfs.rmdir(dir)
+  local body = M.read_file(out) or ""
+  M.remove(dir)
   return code, body
 end
 
-function M.preflight()
-  local raw = os.getenv("PATH") or ""
-  for entry in (raw .. ";"):gmatch("([^;]*);") do
-    entry = entry:gsub("^" .. DQUOTE, ""):gsub(DQUOTE .. "$", "")
-    if entry ~= "" then
-      local exe = M.normalize(entry) .. "/robocopy.exe"
-      if M.exists(exe) then return true end
-    end
-  end
-  return nil, "PATH 上找不到 robocopy.exe"
-end
-
-local function path_candidates(name)
-  local names
-  if name:match("%.[%a]+$") then
-    names = { name }
-  else
-    names = { name .. ".exe", name .. ".bat" }
-  end
-  local raw = os.getenv("PATH") or ""
-  local result = {}
-  for entry in (raw .. ";"):gmatch("([^;]*);") do
-    entry = entry:gsub("^" .. DQUOTE, ""):gsub(DQUOTE .. "$", "")
-    if entry ~= "" then
-      local dir = M.normalize(entry)
-      for _, n in ipairs(names) do
-        local full = dir .. "/" .. n
-        if M.exists(full) then result[#result + 1] = full end
-      end
-    end
-  end
-  return result
+-- stdout 与 stderr 分开捕获，返回 exit_code, stdout, stderr（缺省为 ""）。
+function M.capture_split(spec)
+  local dir = capture_dir(spec, "seam.capture_split")
+  local out, err = dir .. "/out.log", dir .. "/err.log"
+  local code = M.spawn({ argv = spec.argv, cwd = spec.cwd, env = spec.env, stdout = out, stderr = err })
+  local stdout, stderr = M.read_file(out) or "", M.read_file(err) or ""
+  M.remove(dir)
+  return code, stdout, stderr
 end
 
 local function has_output(text)
@@ -271,7 +314,13 @@ local function version_ok(exe)
 end
 
 function M.which(name)
-  for _, exe in ipairs(path_candidates(name)) do
+  local names
+  if name:match("%.[%a]+$") then
+    names = { name }
+  else
+    names = { name .. ".exe", name .. ".bat" }
+  end
+  for _, exe in ipairs(M.find_on_path(names, nil, M.exists)) do
     if version_ok(exe) then return exe end
   end
   return nil
@@ -284,14 +333,14 @@ local function env_assignments(env)
   for k in pairs(env) do keys[#keys + 1] = k end
   table.sort(keys)
   for _, k in ipairs(keys) do
-    parts[#parts + 1] = "set " .. M.quote(tostring(k) .. "=" .. tostring(env[k]))
+    parts[#parts + 1] = "set " .. quote(tostring(k) .. "=" .. tostring(env[k]))
   end
   return parts
 end
 
 local function render_argv(argv)
   local rendered = {}
-  for i = 1, #argv do rendered[i] = M.quote(argv[i]) end
+  for i = 1, #argv do rendered[i] = quote(argv[i]) end
   return table.concat(rendered, " ")
 end
 
@@ -310,17 +359,17 @@ function M.spawn(spec)
 
   local parts = {}
   if spec.cwd then
-    parts[#parts + 1] = "cd /d " .. M.quote(spec.cwd) .. " &&"
+    parts[#parts + 1] = "cd /d " .. quote(spec.cwd) .. " &&"
   end
   for _, assign in ipairs(env_assignments(spec.env)) do parts[#parts + 1] = assign .. " &&" end
 
   local command = render_argv(argv)
 
   if spec.stdout and spec.stderr and spec.stdout == spec.stderr then
-    command = command .. " > " .. M.quote(spec.stdout) .. " 2>&1"
+    command = command .. " > " .. quote(spec.stdout) .. " 2>&1"
   else
-    if spec.stdout then command = command .. " > " .. M.quote(spec.stdout) end
-    if spec.stderr then command = command .. " 2> " .. M.quote(spec.stderr) end
+    if spec.stdout then command = command .. " > " .. quote(spec.stdout) end
+    if spec.stderr then command = command .. " 2> " .. quote(spec.stderr) end
   end
   parts[#parts + 1] = command
 
@@ -363,10 +412,10 @@ function M.spawn_bg(spec)
   for _, assign in ipairs(env_assignments(spec.env)) do lines[#lines + 1] = assign end
   local lead = needs_call(argv[1]) and "call " or ""
   local prefix = ""
-  if spec.cwd then prefix = "cd /d " .. M.quote(spec.cwd) .. " && " end
-  lines[#lines + 1] = prefix .. lead .. command .. " > " .. M.quote(handle.out) .. " 2>&1"
-  lines[#lines + 1] = ">" .. M.quote(handle.code) .. " echo %ERRORLEVEL%"
-  lines[#lines + 1] = ">" .. M.quote(handle.done) .. " echo ok"
+  if spec.cwd then prefix = "cd /d " .. quote(spec.cwd) .. " && " end
+  lines[#lines + 1] = prefix .. lead .. command .. " > " .. quote(handle.out) .. " 2>&1"
+  lines[#lines + 1] = ">" .. quote(handle.code) .. " echo %ERRORLEVEL%"
+  lines[#lines + 1] = ">" .. quote(handle.done) .. " echo ok"
 
   local longest = ""
   for _, text in ipairs(lines) do
@@ -382,9 +431,9 @@ function M.spawn_bg(spec)
   file:close()
 
   -- start 的第一个引号参数被当成窗口标题，必须显式给空串，否则带空格的路径会被当标题吞掉。
-  local _, _, code = os.execute("@start /B " .. M.quote("") .. " " .. M.quote(handle.cmd) .. " > nul 2>&1")
+  local _, _, code = os.execute("@start /B " .. quote("") .. " " .. quote(handle.cmd) .. " > nul 2>&1")
   if code ~= 0 then
-    local output = read_file(handle.out)
+    local output = M.read_file(handle.out) or ""
     error(string.format("seam.spawn_bg: start 起不来（退出码 %s）：%s\n%s",
       tostring(code), handle.cmd, output), 0)
   end
@@ -402,12 +451,12 @@ end
 function M.bg_done(handle)
   assert(type(handle) == "table" and handle.done, "bg_done 需要一个 spawn_bg 返回的句柄")
   if not M.exists(handle.done) then return nil end
-  return tonumber((read_file(handle.code):gsub("%s", ""))) or 1
+  return tonumber(((M.read_file(handle.code) or ""):gsub("%s", ""))) or 1
 end
 
 function M.bg_output(handle)
   assert(type(handle) == "table" and handle.out, "bg_output 需要一个 spawn_bg 返回的句柄")
-  return read_file(handle.out)
+  return M.read_file(handle.out) or ""
 end
 
 -- 不能只删一次：完成标记由子进程最后一行写，我们读到时它往往还没退出，句柄没关，
@@ -423,8 +472,8 @@ function M.bg_close(handle)
   return false
 end
 
--- 亚秒等待。Windows 没有内置的亚秒 sleep（timeout 最小 1 秒，ping 的包间隔固定 1 秒），
--- 起一个进程去睡比本进程空转更贵，所以这里就空转：只在轮询并发子进程时用。
+-- 亚秒等待，单位毫秒。Windows 没有内置的亚秒 sleep（timeout 最小 1 秒，ping 的包间隔固定 1 秒），
+-- 起一个进程去睡比本进程空转更贵，所以这里就空转：只在轮询并发子进程与短锁退避时用。
 -- 空转是占满一个核的，调用方要自己把间隔放大（分片是秒级的，50~100 ms 一轮不影响墙钟）。
 function M.sleep(ms)
   local deadline = os.clock() + (tonumber(ms) or 0) / 1000
@@ -435,100 +484,6 @@ function M.windows_env(name)
   local value = os.getenv(name)
   if value == nil then return nil end
   return M.normalize(value)
-end
-
-local function is_file(path)
-  return lfs.attributes(tostring(path), "mode") == "file"
-end
-
-local function editor_cli_on_path(env, exists)
-  local raw = env("PATH") or ""
-  for entry in (raw .. ";"):gmatch("([^;]*);") do
-    entry = entry:gsub("^" .. DQUOTE, ""):gsub(DQUOTE .. "$", "")
-    if entry ~= "" then
-      local dir = M.normalize(entry)
-      for _, name in ipairs({ "editor-cli.exe", "editor-cli" }) do
-        local full = dir .. "/" .. name
-        if exists(full) then return full end
-      end
-    end
-  end
-  return nil
-end
-
-function M.editor_cli(deps)
-  deps = deps or {}
-  local env = deps.env or os.getenv
-  local exists = deps.exists or is_file
-
-  local explicit = env(EDITOR_CLI_ENV)
-  if explicit and explicit ~= "" then
-    explicit = M.normalize(explicit)
-    if exists(explicit) then return explicit end
-  end
-
-  local home = env("USERPROFILE") or env("HOME")
-  local default
-  if home and home ~= "" then
-    default = M.normalize(home) .. "/" .. EDITOR_CLI_REL
-    if exists(default) then return default end
-  end
-
-  local found = editor_cli_on_path(env, exists)
-  if found then return found end
-
-  return nil, string.format(
-    "找不到 editor-cli（已查 EGGITOR_CLI、默认路径 %s、PATH）：%s",
-    default or "（USERPROFILE 未设置）", M.EDITOR_CLI_HINT)
-end
-
-function M.windows_temp()
-  return M.windows_env("TEMP")
-end
-
-local ROBOCOPY_ARGS = { "/NFL", "/NDL", "/NJS", "/NP", "/R:2", "/W:1" }
-
-local function robocopy_exe()
-  local candidates = path_candidates("robocopy")
-  return candidates[1]
-end
-
-local function mirror_argv(target)
-  local args = { robocopy_exe() or "robocopy" }
-  if target.dir then
-    args[#args + 1] = M.normalize(target.src)
-    args[#args + 1] = M.normalize(target.dst)
-    args[#args + 1] = "*.lua"
-    args[#args + 1] = "/MIR"
-  else
-    local src_dir, name = M.normalize(target.src):match("^(.*)/([^/]+)$")
-    local dst_dir = M.normalize(target.dst):match("^(.*)/[^/]+$")
-    args[#args + 1] = src_dir
-    args[#args + 1] = dst_dir
-    args[#args + 1] = name
-  end
-  for _, a in ipairs(ROBOCOPY_ARGS) do args[#args + 1] = a end
-  return args
-end
-
-function M.mirror_cmd(target)
-  local rendered = {}
-  for i, a in ipairs(mirror_argv(target)) do rendered[i] = M.quote(a) end
-  return table.concat(rendered, " ")
-end
-
--- robocopy 退出码 0-7 成功，>=8 失败；但退回码 1 也意味着"命令没起来"，
--- 所以还要求有命令确实跑过的证据：日志里的 ROBOCOPY 横幅（故意不带 /NJH）。
-function M.mirror(target)
-  local argv = mirror_argv(target)
-  local command = M.mirror_cmd(target)
-  M.ensure_dir("tmp")
-  os.remove(M.LOG_FILE)
-  local code = M.spawn({ argv = argv, stdout = M.LOG_FILE, stderr = M.LOG_FILE })
-  local output = read_file(M.LOG_FILE)
-  local executed = output:find("ROBOCOPY", 1, true) ~= nil
-  if executed and code ~= nil and code < 8 then return true, code end
-  return nil, { cmd = command, code = code, output = output, executed = executed }
 end
 
 return M

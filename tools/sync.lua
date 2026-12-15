@@ -25,27 +25,11 @@ function M.usage()
   }, "\n") .. "\n"
 end
 
-local function read_file(path)
-  local file = io.open(path, "rb")
-  if not file then return nil end
-  local body = file:read("a")
-  file:close()
-  return body
-end
-
-local function write_file(path, body)
-  local dir = path:match("^(.-)/[^/]*$")
-  if dir then seam.ensure_dir(dir) end
-  local file = assert(io.open(path, "wb"), path .. " 写不进去")
-  file:write(body)
-  file:close()
-end
-
 local function read_sources(ws)
   local missing = {}
   local write_order, contents = {}, {}
   local function take(rel, path)
-    local body = read_file(path)
+    local body = seam.read_file(path)
     if body == nil then
       missing[#missing + 1] = rel
     else
@@ -86,7 +70,7 @@ local function run_sync(opts)
 
   local writes, deletes, unchanged = {}, {}, 0
   for _, rel in ipairs(write_order) do
-    if read_file(rel) == contents[rel] then
+    if seam.read_file(rel) == contents[rel] then
       unchanged = unchanged + 1
     else
       writes[#writes + 1] = rel
@@ -111,12 +95,12 @@ local function run_sync(opts)
   end
 
   for _, rel in ipairs(writes) do
-    write_file(rel, contents[rel])
+    local ok, err = seam.write_file(rel, contents[rel])
+    if not ok then fail(err) end
     print("write " .. rel)
   end
   for _, dst in ipairs(deletes) do
-    seam.remove({ dir = false, dst = dst })
-    if seam.exists(dst) then fail("stale 文件删不掉: " .. dst) end
+    if not seam.remove(dst) then fail("stale 文件删不掉: " .. dst) end
     print("delete " .. dst)
   end
   print(string.format("sync ok ← %s: %d 写入, %d 删除, %d 未变", ws, #writes, #deletes, unchanged))
