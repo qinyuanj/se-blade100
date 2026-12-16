@@ -1868,6 +1868,10 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       rec = nil
     end
 
+    local function make_color(r, g, b, a)
+      return (e.Color and e.Color.New) and e.Color.New(r, g, b, a) or { r = r, g = g, b = b, a = a }
+    end
+
     if not rec then
       local okRoot, root = pcall(
         SceneGui.CreateSceneNodeAttachUnit,
@@ -1882,10 +1886,8 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         return false
       end
 
-      local textColor = (e.Color and e.Color.New) and e.Color.New(tr, tg, tb, ta)
-        or { r = tr, g = tg, b = tb, a = ta }
-      local outlineColor = (e.Color and e.Color.New) and e.Color.New(or_, og, ob, oa)
-        or { r = or_, g = og, b = ob, a = oa }
+      local textColor = make_color(tr, tg, tb, ta)
+      local outlineColor = make_color(or_, og, ob, oa)
       local size = vec2New and vec2New(width, height) or { x = width, y = height }
 
       local labelProps = {
@@ -1953,15 +1955,11 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         rec.height = height
       end
       if rec.tr ~= tr or rec.tg ~= tg or rec.tb ~= tb or rec.ta ~= ta then
-        local textColor = (e.Color and e.Color.New) and e.Color.New(tr, tg, tb, ta)
-          or { r = tr, g = tg, b = tb, a = ta }
-        safe_set(rec.label, "TextColor", textColor)
+        safe_set(rec.label, "TextColor", make_color(tr, tg, tb, ta))
         rec.tr, rec.tg, rec.tb, rec.ta = tr, tg, tb, ta
       end
       if rec.or_ ~= or_ or rec.og ~= og or rec.ob ~= ob or rec.oa ~= oa then
-        local outlineColor = (e.Color and e.Color.New) and e.Color.New(or_, og, ob, oa)
-          or { r = or_, g = og, b = ob, a = oa }
-        safe_set(rec.label, "OutlineColor", outlineColor)
+        safe_set(rec.label, "OutlineColor", make_color(or_, og, ob, oa))
         rec.or_, rec.og, rec.ob, rec.oa = or_, og, ob, oa
       end
       if rec.outlineWidth ~= outlineWidth then

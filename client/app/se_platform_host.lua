@@ -208,15 +208,13 @@ function SePlatformHost.prompt_goods(e, goodsId)
   end
 end
 
-local PREFERRED_PRICE_KEYS = {
-  "GoldBean", "goldBean", "gold_bean",
-  "Gold", "gold",
-  "ParkCoin", "parkCoin", "GalleryCoin", "galleryCoin",
-  "Coin", "coin",
-  "Price", "price",
-  "Amount", "amount",
-  "Value", "value",
-  1,
+local PRICE_KEYS_BY_CURRENCY = {
+  gold = { "GoldBean", "goldBean", "Gold", "gold" },
+  gallery = { "GalleryCoin", "galleryCoin", "ParkCoin", "parkCoin", "Coin", "coin" },
+}
+
+local DEFAULT_PRICE_KEYS = {
+  "GoldBean", "goldBean", "GalleryCoin", "galleryCoin", "Price", "price", 1,
 }
 
 local GOODS_ID_FIELDS = {
@@ -243,7 +241,7 @@ local function compare_deterministic_keys(a, b)
   return tostring(a) < tostring(b)
 end
 
-local function extract_goods_price(info)
+local function extract_goods_price(info, currency)
   if not is_object_like(info) then
     return nil
   end
@@ -251,8 +249,9 @@ local function extract_goods_price(info)
   if is_finite_number(price) and price > 0 then
     return math.floor(price + 0.5)
   elseif type(price) == "table" then
-    for i = 1, #PREFERRED_PRICE_KEYS do
-      local v = price[PREFERRED_PRICE_KEYS[i]]
+    local preferred = (currency and PRICE_KEYS_BY_CURRENCY[currency]) or DEFAULT_PRICE_KEYS
+    for i = 1, #preferred do
+      local v = price[preferred[i]]
       if is_finite_number(v) and v > 0 then
         return math.floor(v + 0.5)
       end
@@ -302,30 +301,31 @@ local PRICE_MISS_BACKOFF_CALLS = 10
 function SePlatformHost.make_goods_price_fn(e)
   local cache = {}
   local missBackoff = {}
-  return function(goodsId)
+  return function(goodsId, currency)
     if goodsId == nil or goodsId == "" then
       return nil
     end
-    local cached = cache[goodsId]
+    local cacheKey = currency and (tostring(goodsId) .. "|" .. tostring(currency)) or goodsId
+    local cached = cache[cacheKey]
     if cached ~= nil then
       return cached
     end
-    local remain = missBackoff[goodsId]
+    local remain = missBackoff[cacheKey]
     if remain ~= nil and remain > 0 then
-      missBackoff[goodsId] = remain - 1
+      missBackoff[cacheKey] = remain - 1
       return nil
     end
     local g = e and e.game
     local cs = get_service_safe(g, "CommodityService")
     if not cs then
-      missBackoff[goodsId] = PRICE_MISS_BACKOFF_CALLS
+      missBackoff[cacheKey] = PRICE_MISS_BACKOFF_CALLS
       return nil
     end
     local price = nil
     if cs.GetGoodsInfo then
       local ok, res = pcall(cs.GetGoodsInfo, cs, goodsId)
       if ok and is_object_like(res) then
-        price = extract_goods_price(res)
+        price = extract_goods_price(res, currency)
       end
     end
     if price == nil and cs.GetGoods then
@@ -333,15 +333,15 @@ function SePlatformHost.make_goods_price_fn(e)
       if ok and type(all) == "table" then
         local entry = find_goods_in_collection(all, goodsId)
         if entry ~= nil then
-          price = extract_goods_price(entry)
+          price = extract_goods_price(entry, currency)
         end
       end
     end
     if price ~= nil then
-      cache[goodsId] = price
-      missBackoff[goodsId] = nil
+      cache[cacheKey] = price
+      missBackoff[cacheKey] = nil
     else
-      missBackoff[goodsId] = PRICE_MISS_BACKOFF_CALLS
+      missBackoff[cacheKey] = PRICE_MISS_BACKOFF_CALLS
     end
     return price
   end

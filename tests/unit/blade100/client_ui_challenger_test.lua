@@ -941,4 +941,27 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal(5, getPrice("g_missing"))
     assert.are.equal(2, infoCalls)
   end)
+
+  it("SePlatformHost.make_goods_price_fn 多币种 Price 表按商品 currency 精准匹配（gallery 不误读 GoldBean）", function()
+    local SePlatformHost = require("client.app.se_platform_host")
+    local cs = {
+      GetGoodsInfo = function(_, id)
+        if id == Config.GOODS_ID.COIN_RESPAWN or id == Config.GOODS_ID.KEEP_RESPAWN then
+          return { Price = { GoldBean = 5, GalleryCoin = 100 } }
+        end
+        return nil
+      end,
+    }
+    local getPrice = SePlatformHost.make_goods_price_fn({
+      game = {
+        GetService = function(_, name)
+          if name == "CommodityService" then return cs end
+          return nil
+        end,
+      },
+    })
+
+    assert.are.equal(100, getPrice(Config.GOODS_ID.COIN_RESPAWN, "gallery"))
+    assert.are.equal(5, getPrice(Config.GOODS_ID.KEEP_RESPAWN, "gold"))
+  end)
 end)

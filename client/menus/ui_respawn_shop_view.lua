@@ -36,6 +36,13 @@ local relayout_label = EuiPrimitives.relayout_label
 local relayout_color_btn = EuiPrimitives.relayout_color_btn
 local relayout_wood_slot = EuiPrimitives.relayout_wood_slot
 
+local MAX_ATK_DISPLAY = to_int(Stats.blade_max_dur(Config.MAX_LEVEL))
+local MAX_CNT_DISPLAY = to_int(Config.MAX_BLADE_COUNT)
+local MAX_SPD_DISPLAY = to_int(Config.MAX_BLADE_SPEED_DEG)
+local MAX_MOVE_PCT_DISPLAY = to_int((Config.MAX_WALK_SPEED_BONUS or 1.80) * 100)
+local STEP_MOVE_PCT_DISPLAY = to_int((Config.STEP_WALK_SPEED_PCT or 0.20) * 100)
+local MAX_HP_DISPLAY = to_int(Config.BASE_MAX_HEALTH * (1.0 + (Config.MAX_HEALTH_BONUS or 9.00)))
+
 local SHOP_ITEM_META = {
   [GOODS_ID.PERM_LV] = {
     title   = "刀攻",
@@ -43,13 +50,10 @@ local SHOP_ITEM_META = {
     permKey = "lv",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LV],
-    formatLines = function(curInt, runInt, pre)
-      local initLv = clamp(Config.BASE_LEVEL + curInt, Config.BASE_LEVEL, Config.MAX_LEVEL)
-      local preLv = pre.bladeLevel or clamp(Config.BASE_LEVEL + curInt + runInt, Config.BASE_LEVEL, Config.MAX_LEVEL)
-      local maxAtk = to_int(Stats.blade_max_dur(Config.MAX_LEVEL))
+    formatLines = function(_, initStats, pre)
       return
-        string.format("初始刀攻：%d/%d", to_int(Stats.blade_max_dur(initLv)), maxAtk),
-        string.format("阵亡前刀攻：%d/%d", to_int(Stats.blade_max_dur(preLv)), maxAtk)
+        string.format("初始刀攻：%d/%d", to_int(initStats.bladeMaxDur), MAX_ATK_DISPLAY),
+        string.format("阵亡前刀攻：%d/%d", to_int(pre.bladeMaxDur), MAX_ATK_DISPLAY)
     end,
   },
   [GOODS_ID.PERM_CNT] = {
@@ -58,13 +62,10 @@ local SHOP_ITEM_META = {
     permKey = "cnt",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_CNT],
-    formatLines = function(curInt, runInt, pre)
-      local initCnt = clamp(Config.BASE_BLADE_COUNT + curInt, Config.BASE_BLADE_COUNT, Config.MAX_BLADE_COUNT)
-      local preCnt = pre.bladeCount or clamp(Config.BASE_BLADE_COUNT + curInt + runInt, Config.BASE_BLADE_COUNT, Config.MAX_BLADE_COUNT)
-      local maxCnt = to_int(Config.MAX_BLADE_COUNT)
+    formatLines = function(_, initStats, pre)
       return
-        string.format("初始刀数：%d/%d", to_int(initCnt), maxCnt),
-        string.format("阵亡前刀数：%d/%d", to_int(preCnt), maxCnt)
+        string.format("初始刀数：%d/%d", to_int(initStats.bladeCount), MAX_CNT_DISPLAY),
+        string.format("阵亡前刀数：%d/%d", to_int(pre.bladeCount), MAX_CNT_DISPLAY)
     end,
   },
   [GOODS_ID.PERM_SPD] = {
@@ -73,13 +74,10 @@ local SHOP_ITEM_META = {
     permKey = "spd",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_SPD],
-    formatLines = function(curInt, runInt, pre)
-      local initSpd = clamp(Config.BASE_BLADE_SPEED_DEG + curInt * Config.STEP_BLADE_SPEED_DEG, Config.BASE_BLADE_SPEED_DEG, Config.MAX_BLADE_SPEED_DEG)
-      local preSpd = pre.bladeSpeedDeg or clamp(Config.BASE_BLADE_SPEED_DEG + (curInt + runInt) * Config.STEP_BLADE_SPEED_DEG, Config.BASE_BLADE_SPEED_DEG, Config.MAX_BLADE_SPEED_DEG)
-      local maxSpd = to_int(Config.MAX_BLADE_SPEED_DEG)
+    formatLines = function(_, initStats, pre)
       return
-        string.format("初始转速：%d/%d°/s", to_int(initSpd), maxSpd),
-        string.format("阵亡前转速：%d/%d°/s", to_int(preSpd), maxSpd)
+        string.format("初始转速：%d/%d°/s", to_int(initStats.bladeSpeedDeg), MAX_SPD_DISPLAY),
+        string.format("阵亡前转速：%d/%d°/s", to_int(pre.bladeSpeedDeg), MAX_SPD_DISPLAY)
     end,
   },
   [GOODS_ID.PERM_LEN] = {
@@ -88,12 +86,10 @@ local SHOP_ITEM_META = {
     permKey = "len",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LEN],
-    formatLines = function(curInt, runInt, pre)
-      local initLen = clamp(Config.BASE_BLADE_LENGTH + curInt * Config.STEP_BLADE_LENGTH, Config.BASE_BLADE_LENGTH, Config.MAX_BLADE_LENGTH)
-      local preLen = pre.bladeLength or clamp(Config.BASE_BLADE_LENGTH + (curInt + runInt) * Config.STEP_BLADE_LENGTH, Config.BASE_BLADE_LENGTH, Config.MAX_BLADE_LENGTH)
+    formatLines = function(_, initStats, pre)
       return
-        string.format("初始刀长：%.1f/%.1fm", initLen, Config.MAX_BLADE_LENGTH),
-        string.format("阵亡前刀长：%.1f/%.1fm", preLen, Config.MAX_BLADE_LENGTH)
+        string.format("初始刀长：%.1f/%.1fm", initStats.bladeLength, Config.MAX_BLADE_LENGTH),
+        string.format("阵亡前刀长：%.1f/%.1fm", pre.bladeLength, Config.MAX_BLADE_LENGTH)
     end,
   },
   [GOODS_ID.PERM_MOVE] = {
@@ -102,24 +98,10 @@ local SHOP_ITEM_META = {
     permKey = "move",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_MOVE],
-    formatLines = function(curInt, runInt, pre)
-      local maxPct = to_int((Config.MAX_WALK_SPEED_BONUS or 1.80) * 100)
-      local stepPct = to_int((Config.STEP_WALK_SPEED_PCT or 0.20) * 100)
-      local initPct = math.min(maxPct, curInt * stepPct)
-      local prePct
-      if type(pre.moveSteps) == "number" then
-        prePct = math.min(maxPct, math.max(0, to_int(pre.moveSteps) * stepPct))
-      else
-        local isSlowed = (pre.isSlowed == true) or ((tonumber(pre.slowRemain) or 0) > 0)
-        if pre.walkSpeed and pre.walkSpeed > 0 and not isSlowed then
-          prePct = math.min(maxPct, math.max(0, math.floor(((pre.walkSpeed / Config.BASE_WALK_SPEED) - 1.0) * 100 + 0.5)))
-        else
-          prePct = math.min(maxPct, (curInt + runInt) * stepPct)
-        end
-      end
+    formatLines = function(_, initStats, pre)
       return
-        string.format("初始移速：+%d%%/+%d%%", to_int(initPct), maxPct),
-        string.format("阵亡前移速：+%d%%/+%d%%", to_int(prePct), maxPct)
+        string.format("初始移速：+%d%%/+%d%%", to_int(initStats.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY),
+        string.format("阵亡前移速：+%d%%/+%d%%", to_int(pre.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY)
     end,
   },
   [GOODS_ID.PERM_HP] = {
@@ -128,21 +110,10 @@ local SHOP_ITEM_META = {
     permKey = "hp",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_HP],
-    formatLines = function(curInt, runInt, pre)
-      local maxHp = to_int(Config.BASE_MAX_HEALTH * (1.0 + (Config.MAX_HEALTH_BONUS or 9.00)))
-      local stepPct = Config.STEP_MAX_HEALTH_PCT or 1.00
-      local initHp = to_int(math.min(maxHp, Config.BASE_MAX_HEALTH * (1.0 + curInt * stepPct)))
-      local preHp
-      if pre.maxHealth and pre.maxHealth > 0 then
-        preHp = to_int(math.min(maxHp, pre.maxHealth))
-      elseif type(pre.hpSteps) == "number" then
-        preHp = to_int(math.min(maxHp, Config.BASE_MAX_HEALTH * (1.0 + math.max(0, to_int(pre.hpSteps)) * stepPct)))
-      else
-        preHp = to_int(math.min(maxHp, Config.BASE_MAX_HEALTH * (1.0 + (curInt + runInt) * stepPct)))
-      end
+    formatLines = function(_, initStats, pre)
       return
-        string.format("初始生命：%d/%d", initHp, maxHp),
-        string.format("阵亡前生命：%d/%d", preHp, maxHp)
+        string.format("初始生命：%d/%d", to_int(initStats.maxHealth), MAX_HP_DISPLAY),
+        string.format("阵亡前生命：%d/%d", to_int(pre.maxHealth), MAX_HP_DISPLAY)
     end,
   },
   [GOODS_ID.RESPAWN_CHARM] = {
@@ -192,14 +163,14 @@ local function freeze_pre_death_stats(hudStats, permStats, runStats)
   return Protocol.normalize_pre_death_stats(hudStats, permStats, runStats)
 end
 
-local function format_initial_and_predeath(meta, itemCurrent, runSteps, preDeathStats)
+local function format_initial_and_predeath(meta, itemCurrent, initStats, preDeathStats)
   if type(meta) ~= "table" or type(meta.formatLines) ~= "function" then
     return "", ""
   end
   return meta.formatLines(
     math.max(0, to_int(itemCurrent)),
-    math.max(0, to_int(runSteps)),
-    type(preDeathStats) == "table" and preDeathStats or {}
+    initStats,
+    preDeathStats
   )
 end
 
@@ -522,7 +493,7 @@ local function compute_respawn_metrics(layout)
     fsPause       = fit_font(fsBadge, math.min(pInH - 2, cancelH)),
     fsCardName    = fit_font(scaled_font(36, scale, 22), nameH),
     fsCardTier    = math.min(fit_font(scaled_font(26, scale, 18), tierH), math.max(12, math.floor(infoW / 9.2))),
-    fsCardTotal   = fit_font(scaled_font(27, scale, 18), stripRowH),
+    fsCardTotal   = math.min(fit_font(scaled_font(27, scale, 18), stripRowH), math.max(12, math.floor(totalLabelW / 10.2))),
     fsCardBuy     = fit_font(scaled_font(30, scale, 20), buyBtnH),
     fsLossTitle   = fit_font(scaled_font(32, scale, 19), lossTitleH),
     fsLossBody    = fit_font(scaled_font(26, scale, 17), lossBodyH),
@@ -1309,11 +1280,11 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   if not isDead then
     self._frozenPreDeathStats = nil
     self._frozenPreDeathKey = nil
-    preDeathStats = hud
+    preDeathStats = freeze_pre_death_stats(hud, perm, run)
   elseif type(rs.preDeathStats) == "table" then
     self._frozenPreDeathKey = respawnCount
-    self._frozenPreDeathStats = rs.preDeathStats
-    preDeathStats = rs.preDeathStats
+    self._frozenPreDeathStats = freeze_pre_death_stats(rs.preDeathStats, perm, run)
+    preDeathStats = self._frozenPreDeathStats
   else
     if self._frozenPreDeathStats == nil or self._frozenPreDeathKey ~= respawnCount then
       self._frozenPreDeathKey = respawnCount
@@ -1434,12 +1405,13 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   end
 
   local getPrice = self.ctx and self.ctx.getGoodsPrice or nil
-  local function resolve_price(goodsId, itemObj)
+  local function resolve_price(goodsId, itemObj, defaultCurrency)
     if type(itemObj) == "table" and type(itemObj.price) == "number" and itemObj.price > 0 then
       return to_int(itemObj.price)
     end
     if type(getPrice) == "function" then
-      local ok, p = pcall(getPrice, goodsId)
+      local currency = (type(itemObj) == "table" and itemObj.currency) or defaultCurrency
+      local ok, p = pcall(getPrice, goodsId, currency)
       if ok and type(p) == "number" and p > 0 then
         return to_int(p)
       end
@@ -1450,16 +1422,26 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local keepItem = byId[GOODS_ID.KEEP_RESPAWN]
   local keepDisabled = (keepItem and keepItem.disabled == true) or (not isDead)
   set_dirty_disabled(cache, "keepDisabled", keepDisabled, nodes.keepHandle)
-  local keepPrice = resolve_price(GOODS_ID.KEEP_RESPAWN, keepItem)
+  local keepPrice = resolve_price(GOODS_ID.KEEP_RESPAWN, keepItem, "gold")
   local keepTitle = keepPrice and string.format("金豆保级复活（%d金豆）", keepPrice) or "金豆保级复活"
   set_dirty(cache, "keepTitle", keepTitle, nodes.keepTitleLabel, "Text")
 
   local coinItem = byId[GOODS_ID.COIN_RESPAWN]
   local coinDisabled = (coinItem and coinItem.disabled == true) or (not isDead)
   set_dirty_disabled(cache, "coinDisabled", coinDisabled, nodes.coinHandle)
-  local coinPrice = resolve_price(GOODS_ID.COIN_RESPAWN, coinItem)
+  local coinPrice = resolve_price(GOODS_ID.COIN_RESPAWN, coinItem, "gallery")
   local coinTitle = coinPrice and string.format("乐园币复活（%d乐园币）", coinPrice) or "乐园币复活"
   set_dirty(cache, "coinTitle", coinTitle, nodes.coinTitleLabel, "Text")
+
+  local effectivePerm = {
+    lv   = to_int((byId[GOODS_ID.PERM_LV] and byId[GOODS_ID.PERM_LV].current) or perm.lv),
+    cnt  = to_int((byId[GOODS_ID.PERM_CNT] and byId[GOODS_ID.PERM_CNT].current) or perm.cnt),
+    spd  = to_int((byId[GOODS_ID.PERM_SPD] and byId[GOODS_ID.PERM_SPD].current) or perm.spd),
+    len  = to_int((byId[GOODS_ID.PERM_LEN] and byId[GOODS_ID.PERM_LEN].current) or perm.len),
+    move = to_int((byId[GOODS_ID.PERM_MOVE] and byId[GOODS_ID.PERM_MOVE].current) or perm.move),
+    hp   = to_int((byId[GOODS_ID.PERM_HP] and byId[GOODS_ID.PERM_HP].current) or perm.hp),
+  }
+  local initStats = Protocol.normalize_pre_death_stats(nil, effectivePerm, nil)
 
   for _, goodsId in ipairs(SHOP_GOODS_ORDER) do
     local card = nodes.shopCards[goodsId]
@@ -1475,13 +1457,13 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
       set_dirty(cCache, "tierText", meta.effect or "", card.tierLabel, "Text")
 
-      local initText, preDeathText = format_initial_and_predeath(meta, cur, run[meta.permKey] or 0, preDeathStats)
+      local initText, preDeathText = format_initial_and_predeath(meta, cur, initStats, preDeathStats)
       set_dirty(cCache, "totalText", initText, card.totalLabel, "Text")
       set_dirty(cCache, "preDeathText", preDeathText, card.preDeathLabel, "Text")
 
       local capStateKey
       local buyText
-      local price = resolve_price(goodsId, item)
+      local price = resolve_price(goodsId, item, "gold")
       if isCapped then
         capStateKey = "capped"
         buyText = "已购满"
