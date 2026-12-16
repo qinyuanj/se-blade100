@@ -47,7 +47,7 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_true(char1.Controller.stateEnabled.EggyRoll)
     p1State.invulnerableEnd = started.host.now() + 5.0
     started.runtime:sync_player(p1State, started.host.now())
-    assert.are.equal(100, char1.Controller.Health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, char1.Controller.Health)
     assert.are.equal(2, char1.attrs.B_Count)
     assert.are.equal(3, char1.attrs.B_Mask)
     assert.is_true(char1.pos.x >= -185 and char1.pos.x <= 185)

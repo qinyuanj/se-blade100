@@ -19,7 +19,8 @@ local TIME_EPS = 1e-9
 local FX_TYPE_PLAYER_HIT = Protocol.FX_EVENT_TYPE.PLAYER_HIT
 local build_fx_event = Protocol.build_fx_event
 local swept_blades_circle_earliest_hit = Geometry.swept_blades_circle_earliest_hit
-local segment_occluded_2d = SpatialTopology.segment_occluded_2d
+local is_combat_interaction_clear = SpatialTopology.is_combat_interaction_clear
+local MAX_HEIGHT_DIFF = Config.MAX_HEIGHT_DIFF
 local can_attack_others = StateMatrix.can_attack_others
 local can_take_damage = StateMatrix.can_take_damage
 
@@ -89,7 +90,8 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     local ax, az = sA.x, sA.z
     local bx, bz = sB.x, sB.z
     local distSq = pairsDistSq[pi]
-    local yPlane = ((sA.y or 0.0) + (sB.y or 0.0)) * 0.5
+    local ay = sA.y or 0.0
+    local by = sB.y or 0.0
     local reachA = sA.rOut + bodyRadiusB + GEO_EPS
     local reachB = sB.rOut + bodyRadiusA + GEO_EPS
     local inReachA = distSq <= reachA * reachA
@@ -97,7 +99,7 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     local canHitB = inReachA and (now == nil or (can_attack_others(pA, now) and can_take_damage(pB, now)))
     local canHitA = inReachB and (now == nil or (can_attack_others(pB, now) and can_take_damage(pA, now)))
 
-    if (canHitB or canHitA) and not segment_occluded_2d(ax, az, bx, bz, yPlane) then
+    if (canHitB or canHitA) and is_combat_interaction_clear(ax, ay, az, bx, by, bz, MAX_HEIGHT_DIFF) then
       local idA = sA.userId
       local idB = sB.userId
 

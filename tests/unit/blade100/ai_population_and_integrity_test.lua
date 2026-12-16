@@ -210,7 +210,30 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
 end)
 
 describe("blade100 AI ice target scaling (R-063)", function()
-  it("混编房 1 真人 + 29 Bot 的冰封目标数等于 Spawner.target_ice_count(30)，且添加 GM 假人不抬高目标数", function()
+  it("混编房 Bot 计入冰封人口使冰块数显著高于单真人基线，且添加 GM 假人绝不抬高目标数", function()
+    local dummyHost = FakeHost.new({ start_time = 0.0, seed = 6003 })
+    local dummyRt = Runtime.new(dummyHost, { aiEnabled = false })
+    for i = 1, 8 do
+      local id = "real_" .. i
+      dummyRt:on_player_join(id, "Player" .. i)
+      dummyHost:set_player_position(id, -70.0 + (i - 1) * 18.0, 0.0, -70.0)
+    end
+    local eightTarget = Spawner.target_ice_count(8)
+    assert.is_true(Spawner.target_ice_count(13) > eightTarget)
+    for _ = 1, 10 do
+      dummyHost:tick_frames(dummyRt, 60, 1 / 30)
+    end
+    assert.are.equal(eightTarget, dummyRt:get_ice_block_count())
+
+    for _ = 1, 5 do
+      local res = dummyRt:on_gm_command("real_1", { action = "spawn_dummy", preset = "zero_blade" }, true)
+      assert.is_true(res and res.ok)
+    end
+    for _ = 1, 5 do
+      dummyHost:tick_frames(dummyRt, 60, 1 / 30)
+    end
+    assert.are.equal(eightTarget, dummyRt:get_ice_block_count())
+
     local host = FakeHost.new({ start_time = 0.0, seed = 6004 })
     local rt = Runtime.new(host, { aiEnabled = false })
 
@@ -220,20 +243,13 @@ describe("blade100 AI ice target scaling (R-063)", function()
     end
     assert.are.equal(29, rt:get_bot_count())
 
+    local singleTarget = Spawner.target_ice_count(1)
     local expected = Spawner.target_ice_count(30)
     for _ = 1, 10 do
       host:tick_frames(rt, 60, 1 / 30)
     end
-    assert.are.equal(expected, rt:get_ice_block_count())
-
-    for _ = 1, 5 do
-      local res = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "zero_blade" }, true)
-      assert.is_true(res and res.ok)
-    end
-    for _ = 1, 3 do
-      host:tick_frames(rt, 60, 1 / 30)
-    end
-    assert.are.equal(expected, rt:get_ice_block_count())
+    local mixedCount = rt:get_ice_block_count()
+    assert.is_true(mixedCount > singleTarget + 20 and mixedCount <= expected)
   end)
 end)
 
@@ -571,7 +587,7 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     assert.is_not_nil(botRec)
     assert.are_not.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
 
-    Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.SHIELD, host.now())
+    Stats.apply_invulnerable_state(bot, Config.INVULNERABLE_SHIELD_DURATION, host.now())
     assert.is_true((bot.invulnerableEnd or 0.0) > host.now() + 8.0)
     assert.are.equal(0.0, bot.protectedEnd or 0.0)
     bot.heldItem = Config.HELD_ITEM.TELEPORT
@@ -603,7 +619,7 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     bot.invulnerableEnd = 0.0
     bot.heldItem = Config.HELD_ITEM.FLASHBANG
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.SHIELD, host.now())
+    Stats.apply_invulnerable_state(hero, Config.INVULNERABLE_SHIELD_DURATION, host.now())
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_shield", 8.0, Config.SPAWN_DEFAULT_Y, -35.0)
     step_ticks(host, rt, 10)

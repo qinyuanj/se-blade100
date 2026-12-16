@@ -8,9 +8,12 @@ local STYLE = UiStyle.STYLE
 local COLOR = UiStyle.COLOR
 local FCT_OUTLINE_COLOR = CombatJuice2D.FCT_OUTLINE_COLOR
 
-local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 11, 11)
-local REFORGE_DURATION = Config.REFORGE_DURATION or 3.0
+local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 21, 21)
+local REFORGE_DURATION = Config.REFORGE_DURATION or 2.0
 local MAX_INVULNERABLE_DURATION = Config.MAX_INVULNERABLE_DURATION or 15.0
+local BASE_MAX_HEALTH = Config.BASE_MAX_HEALTH or 500
+local INIT_HP_TEXT = string.format("HP %d/%d", BASE_MAX_HEALTH, BASE_MAX_HEALTH)
+local INIT_REFORGE_TEXT = string.format("%.1fs", REFORGE_DURATION)
 
 local floor = math.floor
 local ceil = math.ceil
@@ -34,6 +37,7 @@ local set_rect = EuiPrimitives.set_rect
 local relayout_label = EuiPrimitives.relayout_label
 
 local SLOT_VIS_KEYS = {}
+local SLOT_LBL_VIS_KEYS = {}
 local SLOT_COLOR_KEYS = {}
 local SLOT_OP_KEYS = {}
 local SLOT_TXT_KEYS = {}
@@ -41,6 +45,7 @@ local SLOT_TXTCOLOR_KEYS = {}
 local SLOT_NUM_STRS = {}
 for i = 1, MAX_BLADE_SLOTS do
   SLOT_VIS_KEYS[i] = "slotVis_" .. i
+  SLOT_LBL_VIS_KEYS[i] = "slotLblVis_" .. i
   SLOT_COLOR_KEYS[i] = "slotColor_" .. i
   SLOT_OP_KEYS[i] = "slotOp_" .. i
   SLOT_TXT_KEYS[i] = "slotTxt_" .. i
@@ -50,6 +55,14 @@ end
 
 local HudSurvivalSection = {}
 HudSurvivalSection.__index = HudSurvivalSection
+
+local function compute_ctrl_pill_inner_metrics(w, h, scale)
+  local iconSize = max(8, floor(h * 0.62))
+  local padL = min(5 * scale, max(2, w * 0.03))
+  local lblLeft = padL + iconSize + max(2, 3 * scale)
+  local lblW = max(1, w - lblLeft - padL)
+  return iconSize, padL, lblLeft, lblW
+end
 
 local function compute_metrics(layout)
   local scale = layout.scale
@@ -80,10 +93,13 @@ local function compute_metrics(layout)
   local bInnerH = max(1, bh - bBorder)
   local aliveLblW = min(156 * scale, max(40, bInnerW * 0.28))
   local alivePadR = min(8 * scale, bInnerW * 0.02)
+  local fsMicro = scale_font(STYLE.FONT_MICRO, scale)
   local availSlotsW = max(20, bInnerW - aliveLblW - alivePadR - 12 * scale)
-  local slotStep = min(floor(42 * scale), max(6, floor(availSlotsW / MAX_BLADE_SLOTS)))
+  local slotStep = min(floor(42 * scale), max(2, floor(availSlotsW / MAX_BLADE_SLOTS)))
   local slotH = max(8, min(floor(38 * scale), max(8, floor(bInnerH - 4))))
-  local slotW = max(6, min(floor(38 * scale), max(6, slotStep - 2)))
+  local slotGap = (slotStep >= 6) and 2 or 1
+  local slotW = max(2, min(floor(38 * scale), max(2, slotStep - slotGap)))
+  local showSlotLabel = (slotW >= fsMicro * 1.3)
   local slotStartX
   if slotStep >= floor(42 * scale) and (28 * scale + (MAX_BLADE_SLOTS - 1) * slotStep + slotW * 0.5) <= (bInnerW - aliveLblW - alivePadR) then
     slotStartX = 28 * scale
@@ -96,11 +112,28 @@ local function compute_metrics(layout)
   local reforgeH = max(bh + 6 * scale, ringSize + 8 * scale)
   local reforgeLblW = max(16, reforgeW - ringSize - 12 * scale)
 
-  local ctrlGap = min(10 * scale, max(2, topW * 0.02))
-  local maxCtrlW = max(1, (topW - 2 * ctrlGap) / 3)
-  local ctrlW = max(1, min(196 * scale, maxCtrlW))
+  local ctrlAvailW = topW
+  if layout.zones and layout.zones.joystick and layout.zones.jump then
+    local leftLim = layout.zones.joystick.x2 or 0
+    local rightLim = layout.zones.jump.x1 or sw
+    if layout.zones.rollCore then
+      rightLim = min(rightLim, (layout.zones.rollCore.cx or rightLim) - (layout.zones.rollCore.radius or 0))
+    end
+    local availHalf = min(sw * 0.5 - leftLim, rightLim - sw * 0.5) - 12 * scale
+    if availHalf > 0 then
+      ctrlAvailW = max(topW, min(700 * scale, 2 * availHalf))
+    end
+  end
+  local ctrlGap = min(8 * scale, max(2, ctrlAvailW * 0.015))
+  local maxCtrlW = max(1, (ctrlAvailW - 3 * ctrlGap) / 4)
+  local ctrlW = max(1, min(168 * scale, maxCtrlW))
   local ctrlH = max(12, min(40 * scale, sh * 0.08))
   local ctrlStepX = ctrlW + ctrlGap
+  local ctrlLblW = select(4, compute_ctrl_pill_inner_metrics(ctrlW, ctrlH, scale))
+  local ctrlFs = min(
+    EuiPrimitives.fit_font(fsMicro, ctrlH, 0.85, 9),
+    max(9, floor(ctrlLblW / 6.2))
+  )
 
   return {
     scale = scale,
@@ -109,7 +142,7 @@ local function compute_metrics(layout)
     fsHudNum = scale_font(STYLE.FONT_HUD_NUM, scale),
     fsBody   = scale_font(STYLE.FONT_BODY, scale),
     fsBadge  = scale_font(STYLE.FONT_BADGE, scale),
-    fsMicro  = scale_font(STYLE.FONT_MICRO, scale),
+    fsMicro  = fsMicro,
     topW = topW, topH = topH, topInnerW = topInnerW, topInnerH = topInnerH,
     hpW = hpW, hpH = hpH, hpCenterY = hpCenterY,
     subCenterY = subCenterY, subRowH = subRowH,
@@ -117,12 +150,13 @@ local function compute_metrics(layout)
     bw = bw, bh = bh, bInnerW = bInnerW, bInnerH = bInnerH,
     aliveLblW = aliveLblW, alivePadR = alivePadR,
     slotW = slotW, slotH = slotH, slotStep = slotStep, slotStartX = slotStartX,
+    showSlotLabel = showSlotLabel,
     ringSize = ringSize, reforgeW = reforgeW, reforgeH = reforgeH, reforgeLblW = reforgeLblW,
-    ctrlW = ctrlW, ctrlH = ctrlH, ctrlStepX = ctrlStepX,
+    ctrlW = ctrlW, ctrlH = ctrlH, ctrlStepX = ctrlStepX, ctrlFs = ctrlFs,
   }
 end
 
-local function build_control_pill(world, api, parent, name, meta, x, y, w, h, scale)
+local function build_control_pill(world, api, parent, name, meta, x, y, w, h, scale, fontSize)
   local pill = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = name,
@@ -137,12 +171,12 @@ local function build_control_pill(world, api, parent, name, meta, x, y, w, h, sc
     touchEnabled = false,
     zOrder       = 12,
   }, api)
-  local iconSize = floor(h * 0.72)
+  local iconSize, padL, lblLeft, lblW = compute_ctrl_pill_inner_metrics(w, h, scale)
   local icon = UiStyle.CreateImage(world, {
     parent       = pill,
     name         = name .. "_icon",
     image        = meta.icon,
-    x            = iconSize * 0.5 + 6 * scale,
+    x            = iconSize * 0.5 + padL,
     y            = h * 0.5,
     w            = iconSize,
     h            = iconSize,
@@ -153,11 +187,11 @@ local function build_control_pill(world, api, parent, name, meta, x, y, w, h, sc
     parent       = pill,
     name         = name .. "_label",
     text         = meta.label,
-    x            = w * 0.5 + iconSize * 0.4,
+    x            = lblLeft + lblW * 0.5,
     y            = h * 0.5,
-    w            = w - iconSize - 10 * scale,
+    w            = lblW,
     h            = h,
-    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    fontSize     = fontSize or scale_font(STYLE.FONT_MICRO, scale),
     textColor    = STYLE.TXT_INK_COLOR,
     hAlign       = hAlignLeft,
     touchEnabled = false,
@@ -165,17 +199,14 @@ local function build_control_pill(world, api, parent, name, meta, x, y, w, h, sc
   return { root = pill, icon = icon, label = label }
 end
 
-local function apply_ctrl_pill_inner(layoutCache, keyPrefix, pill, ctrlW, ctrlH, scale, fsMicro, api)
+local function apply_ctrl_pill_inner(layoutCache, keyPrefix, pill, ctrlW, ctrlH, scale, ctrlFs, api)
   if not pill then
     return
   end
   set_size(layoutCache, keyPrefix .. "_root_sz", pill.root, ctrlW, ctrlH, api)
-  local iconSize = max(8, floor(ctrlH * 0.72))
-  local padL = min(6 * scale, max(2, ctrlW * 0.04))
+  local iconSize, padL, lblLeft, lblW = compute_ctrl_pill_inner_metrics(ctrlW, ctrlH, scale)
   set_rect(layoutCache, keyPrefix .. "_icon", pill.icon, iconSize * 0.5 + padL, ctrlH * 0.5, iconSize, iconSize, api)
-  local lblLeft = padL + iconSize + max(2, 4 * scale)
-  local lblW = max(1, ctrlW - lblLeft - padL)
-  relayout_label(layoutCache, keyPrefix .. "_lbl", pill.label, lblLeft + lblW * 0.5, ctrlH * 0.5, lblW, ctrlH, fsMicro, api)
+  relayout_label(layoutCache, keyPrefix .. "_lbl", pill.label, lblLeft + lblW * 0.5, ctrlH * 0.5, lblW, ctrlH, ctrlFs, api)
 end
 
 function HudSurvivalSection.new()
@@ -302,7 +333,7 @@ function HudSurvivalSection:init(opts)
   local labelHp = UiStyle.CreateLabel(world, {
     parent         = imgHpBg,
     name           = "label_hp",
-    text           = "HP 100/100",
+    text           = INIT_HP_TEXT,
     x              = hpW * 0.5,
     y              = hpH * 0.5,
     w              = hpW,
@@ -401,7 +432,7 @@ function HudSurvivalSection:init(opts)
   self.nodes.label_leaderTag = labelLeaderTag
 
   self.cache.hpPercent = 100
-  self.cache.hpText = "HP 100/100"
+  self.cache.hpText = INIT_HP_TEXT
   self.cache.shieldBarVisible = false
   self.cache.shieldBarPercent = 0
   self.cache.topSummaryText = "Lv.1 (10攻/耐) · 击杀 0"
@@ -473,14 +504,16 @@ function HudSurvivalSection:init(opts)
       y            = slotH * 0.5,
       w            = slotW,
       h            = slotH,
-      fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+      fontSize     = bm.fsMicro,
       textColor    = STYLE.TXT_INK_COLOR,
+      visible      = bm.showSlotLabel,
       touchEnabled = false,
     }, api)
     self.nodes[slotName] = slotImg
     self.nodes.bladeSlots[i] = slotImg
     self.nodes.bladeSlotLabels[i] = slotLabel
     self.cache[SLOT_VIS_KEYS[i]] = isInitVisible
+    self.cache[SLOT_LBL_VIS_KEYS[i]] = bm.showSlotLabel
     self.cache[SLOT_COLOR_KEYS[i]] = color_key(STYLE.SHIELD_GOLD_COLOR)
     self.cache[SLOT_OP_KEYS[i]] = 1.0
     self.cache[SLOT_TXT_KEYS[i]] = tostring(i)
@@ -562,7 +595,7 @@ function HudSurvivalSection:init(opts)
   local labelReforge = UiStyle.CreateLabel(world, {
     parent       = panelReforge,
     name         = "label_reforge",
-    text         = "3.0s",
+    text         = INIT_REFORGE_TEXT,
     x            = ringSize + 40 * scale,
     y            = reforgeH * 0.5,
     w            = reforgeW - ringSize - 12 * scale,
@@ -589,32 +622,39 @@ function HudSurvivalSection:init(opts)
   self.nodes.fx_reforgeWarn = fxReforge
   self.cache.reforgeVisible = false
   self.cache.reforgePercent = 0
-  self.cache.reforgeText = "3.0s"
+  self.cache.reforgeText = INIT_REFORGE_TEXT
 
-  local ctrlW = 196 * scale
-  local ctrlH = 40 * scale
+  local ctrlW = bm.ctrlW
+  local ctrlH = bm.ctrlH
+  local ctrlStepX = bm.ctrlStepX
+  local ctrlFs = bm.ctrlFs
   local ctrlY = hud.statusRowCenter.y
-  local ctrlShield    = build_control_pill(world, api, parent, "panel_ctrlShield",    UiStyle.CONTROL_META.shield,    hud.statusRowCenter.x - ctrlW - 10 * scale, ctrlY, ctrlW, ctrlH, scale)
-  local ctrlProtected = build_control_pill(world, api, parent, "panel_ctrlProtected", UiStyle.CONTROL_META.protected, hud.statusRowCenter.x - ctrlW - 10 * scale, ctrlY, ctrlW, ctrlH, scale)
-  local ctrlStun      = build_control_pill(world, api, parent, "panel_ctrlStun",      UiStyle.CONTROL_META.stun,      hud.statusRowCenter.x,                      ctrlY, ctrlW, ctrlH, scale)
-  local ctrlSlow      = build_control_pill(world, api, parent, "panel_ctrlSlow",      UiStyle.CONTROL_META.slow,      hud.statusRowCenter.x + ctrlW + 10 * scale, ctrlY, ctrlW, ctrlH, scale)
+  local ctrlShield     = build_control_pill(world, api, parent, "panel_ctrlShield",     UiStyle.CONTROL_META.shield,     hud.statusRowCenter.x - 1.5 * ctrlStepX, ctrlY, ctrlW, ctrlH, scale, ctrlFs)
+  local ctrlProtected  = build_control_pill(world, api, parent, "panel_ctrlProtected",  UiStyle.CONTROL_META.protected,  hud.statusRowCenter.x - 1.5 * ctrlStepX, ctrlY, ctrlW, ctrlH, scale, ctrlFs)
+  local ctrlStun       = build_control_pill(world, api, parent, "panel_ctrlStun",       UiStyle.CONTROL_META.stun,       hud.statusRowCenter.x - 0.5 * ctrlStepX, ctrlY, ctrlW, ctrlH, scale, ctrlFs)
+  local ctrlSlow       = build_control_pill(world, api, parent, "panel_ctrlSlow",       UiStyle.CONTROL_META.slow,       hud.statusRowCenter.x + 0.5 * ctrlStepX, ctrlY, ctrlW, ctrlH, scale, ctrlFs)
+  local ctrlSpeedBoost = build_control_pill(world, api, parent, "panel_ctrlSpeedBoost", UiStyle.CONTROL_META.speedBoost, hud.statusRowCenter.x + 1.5 * ctrlStepX, ctrlY, ctrlW, ctrlH, scale, ctrlFs)
 
-  self.nodes.ctrlShield          = ctrlShield
-  self.nodes.ctrlProtected       = ctrlProtected
-  self.nodes.ctrlStun            = ctrlStun
-  self.nodes.ctrlSlow            = ctrlSlow
-  self.nodes.panel_ctrlShield    = ctrlShield.root
-  self.nodes.label_ctrlShield    = ctrlShield.label
-  self.nodes.panel_ctrlProtected = ctrlProtected.root
-  self.nodes.label_ctrlProtected = ctrlProtected.label
-  self.nodes.panel_ctrlStun      = ctrlStun.root
-  self.nodes.label_ctrlStun      = ctrlStun.label
-  self.nodes.panel_ctrlSlow      = ctrlSlow.root
-  self.nodes.label_ctrlSlow      = ctrlSlow.label
-  self.cache.ctrlShieldVisible    = false
-  self.cache.ctrlProtectedVisible = false
-  self.cache.ctrlStunVisible      = false
-  self.cache.ctrlSlowVisible      = false
+  self.nodes.ctrlShield           = ctrlShield
+  self.nodes.ctrlProtected        = ctrlProtected
+  self.nodes.ctrlStun             = ctrlStun
+  self.nodes.ctrlSlow             = ctrlSlow
+  self.nodes.ctrlSpeedBoost       = ctrlSpeedBoost
+  self.nodes.panel_ctrlShield     = ctrlShield.root
+  self.nodes.label_ctrlShield     = ctrlShield.label
+  self.nodes.panel_ctrlProtected  = ctrlProtected.root
+  self.nodes.label_ctrlProtected  = ctrlProtected.label
+  self.nodes.panel_ctrlStun       = ctrlStun.root
+  self.nodes.label_ctrlStun       = ctrlStun.label
+  self.nodes.panel_ctrlSlow       = ctrlSlow.root
+  self.nodes.label_ctrlSlow       = ctrlSlow.label
+  self.nodes.panel_ctrlSpeedBoost = ctrlSpeedBoost.root
+  self.nodes.label_ctrlSpeedBoost = ctrlSpeedBoost.label
+  self.cache.ctrlShieldVisible     = false
+  self.cache.ctrlProtectedVisible  = false
+  self.cache.ctrlStunVisible       = false
+  self.cache.ctrlSlowVisible       = false
+  self.cache.ctrlSpeedBoostVisible = false
 
   return self.nodes
 end
@@ -664,6 +704,7 @@ function HudSurvivalSection:apply_layout(layout, api)
     local sx = m.slotStartX + (i - 1) * m.slotStep
     set_rect(layoutCache, "bladeSlot_" .. i, nodes.bladeSlots[i], sx, m.bInnerH * 0.5, m.slotW, m.slotH, api)
     relayout_label(layoutCache, "bladeSlotLbl_" .. i, nodes.bladeSlotLabels[i], m.slotW * 0.5, m.slotH * 0.5, m.slotW, m.slotH, m.fsMicro, api)
+    set_visible(cache, SLOT_LBL_VIS_KEYS[i], nodes.bladeSlotLabels[i], m.showSlotLabel)
   end
   relayout_label(layoutCache, "label_bladeAlive", nodes.label_bladeAlive, m.bInnerW - m.alivePadR - m.aliveLblW * 0.5, m.bInnerH * 0.5, m.aliveLblW, m.bInnerH, m.fsBadge, api)
 
@@ -678,18 +719,20 @@ function HudSurvivalSection:apply_layout(layout, api)
   relayout_label(layoutCache, "label_reforge", nodes.label_reforge, refLblLeft + refLblW * 0.5, m.reforgeH * 0.5, refLblW, m.reforgeH, m.fsBadge, api)
   set_rect(layoutCache, "fx_reforgeWarn", nodes.fx_reforgeWarn, ringCx, m.reforgeH * 0.5, m.ringSize * 1.25, m.ringSize * 1.25, api)
 
-  apply_ctrl_pill_inner(layoutCache, "ctrlShield", nodes.ctrlShield, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
-  apply_ctrl_pill_inner(layoutCache, "ctrlProtected", nodes.ctrlProtected, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
-  apply_ctrl_pill_inner(layoutCache, "ctrlStun", nodes.ctrlStun, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
-  apply_ctrl_pill_inner(layoutCache, "ctrlSlow", nodes.ctrlSlow, m.ctrlW, m.ctrlH, scale, m.fsMicro, api)
+  apply_ctrl_pill_inner(layoutCache, "ctrlShield", nodes.ctrlShield, m.ctrlW, m.ctrlH, scale, m.ctrlFs, api)
+  apply_ctrl_pill_inner(layoutCache, "ctrlProtected", nodes.ctrlProtected, m.ctrlW, m.ctrlH, scale, m.ctrlFs, api)
+  apply_ctrl_pill_inner(layoutCache, "ctrlStun", nodes.ctrlStun, m.ctrlW, m.ctrlH, scale, m.ctrlFs, api)
+  apply_ctrl_pill_inner(layoutCache, "ctrlSlow", nodes.ctrlSlow, m.ctrlW, m.ctrlH, scale, m.ctrlFs, api)
+  apply_ctrl_pill_inner(layoutCache, "ctrlSpeedBoost", nodes.ctrlSpeedBoost, m.ctrlW, m.ctrlH, scale, m.ctrlFs, api)
 
   local baseX = hud.statusRowCenter.x
   local ctrlY = hud.statusRowCenter.y
   local defaults = {
-    { vis = cache.ctrlShieldVisible == true,    key = "ctrlShieldPos",    node = nodes.panel_ctrlShield,    dx = -m.ctrlStepX },
-    { vis = cache.ctrlProtectedVisible == true, key = "ctrlProtectedPos", node = nodes.panel_ctrlProtected, dx = -m.ctrlStepX },
-    { vis = cache.ctrlStunVisible == true,      key = "ctrlStunPos",      node = nodes.panel_ctrlStun,      dx = 0 },
-    { vis = cache.ctrlSlowVisible == true,      key = "ctrlSlowPos",      node = nodes.panel_ctrlSlow,      dx = m.ctrlStepX },
+    { vis = cache.ctrlShieldVisible == true,     key = "ctrlShieldPos",     node = nodes.panel_ctrlShield,     dx = -1.5 * m.ctrlStepX },
+    { vis = cache.ctrlProtectedVisible == true,  key = "ctrlProtectedPos",  node = nodes.panel_ctrlProtected,  dx = -1.5 * m.ctrlStepX },
+    { vis = cache.ctrlStunVisible == true,       key = "ctrlStunPos",       node = nodes.panel_ctrlStun,       dx = -0.5 * m.ctrlStepX },
+    { vis = cache.ctrlSlowVisible == true,       key = "ctrlSlowPos",       node = nodes.panel_ctrlSlow,       dx =  0.5 * m.ctrlStepX },
+    { vis = cache.ctrlSpeedBoostVisible == true, key = "ctrlSpeedBoostPos", node = nodes.panel_ctrlSpeedBoost, dx =  1.5 * m.ctrlStepX },
   }
   local activeList = {}
   for i = 1, #defaults do
@@ -719,10 +762,10 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
 
   if hpPct == nil or hpCurInt == nil or hpMaxInt == nil then
     local health = max(0, to_finite(hudStats.health, 0))
-    local maxHealth = max(1, to_finite(hudStats.maxHealth, 100))
+    local maxHealth = max(1, to_finite(hudStats.maxHealth, BASE_MAX_HEALTH))
     hpPct = max(0, min(100, (health / maxHealth) * 100))
     hpCurInt = to_int(ceil(health), 0)
-    hpMaxInt = to_int(ceil(maxHealth), 100)
+    hpMaxInt = to_int(ceil(maxHealth), BASE_MAX_HEALTH)
   end
   set_percent(cache, "hpPercent", nodes.bar_hp, hpPct)
 
@@ -851,8 +894,9 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
   local protectedRemain = max(0, to_finite(hudStats.protectedRemain, 0))
   local stunRemain = max(0, to_finite(hudStats.stunRemain, 0))
   local slowRemain = max(0, to_finite(hudStats.slowRemain, 0))
+  local speedBoostRemain = max(0, to_finite(hudStats.speedBoostRemain, 0))
   local ctrlCount = 0
-  local c1k, c1n, c2k, c2n, c3k, c3n
+  local c1k, c1n, c2k, c2n, c3k, c3n, c4k, c4n
 
   if invulnerableRemain > 0 then
     set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, true)
@@ -884,7 +928,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     local st = floor(stunRemain * 10 + 0.5)
     if cache._stunTenths ~= st then
       cache._stunTenths = st
-      set_text(cache, "ctrlStunText", nodes.label_ctrlStun, str_format("眩晕禁动 %.1fs", stunRemain))
+      set_text(cache, "ctrlStunText", nodes.label_ctrlStun, str_format("眩晕 %.1fs", stunRemain))
     end
     ctrlCount = ctrlCount + 1
     if ctrlCount == 1 then
@@ -901,7 +945,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     local st = floor(slowRemain * 10 + 0.5)
     if cache._slowTenths ~= st then
       cache._slowTenths = st
-      set_text(cache, "ctrlSlowText", nodes.label_ctrlSlow, str_format("减速-50%% %.1fs", slowRemain))
+      set_text(cache, "ctrlSlowText", nodes.label_ctrlSlow, str_format("减速 %.1fs", slowRemain))
     end
     ctrlCount = ctrlCount + 1
     if ctrlCount == 1 then
@@ -915,8 +959,29 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     set_visible(cache, "ctrlSlowVisible", nodes.panel_ctrlSlow, false)
   end
 
+  if speedBoostRemain > 0 then
+    set_visible(cache, "ctrlSpeedBoostVisible", nodes.panel_ctrlSpeedBoost, true)
+    local st = floor(speedBoostRemain * 10 + 0.5)
+    if cache._speedBoostTenths ~= st then
+      cache._speedBoostTenths = st
+      set_text(cache, "ctrlSpeedBoostText", nodes.label_ctrlSpeedBoost, str_format("加速 %.1fs", speedBoostRemain))
+    end
+    ctrlCount = ctrlCount + 1
+    if ctrlCount == 1 then
+      c1k, c1n = "ctrlSpeedBoostPos", nodes.panel_ctrlSpeedBoost
+    elseif ctrlCount == 2 then
+      c2k, c2n = "ctrlSpeedBoostPos", nodes.panel_ctrlSpeedBoost
+    elseif ctrlCount == 3 then
+      c3k, c3n = "ctrlSpeedBoostPos", nodes.panel_ctrlSpeedBoost
+    else
+      c4k, c4n = "ctrlSpeedBoostPos", nodes.panel_ctrlSpeedBoost
+    end
+  else
+    set_visible(cache, "ctrlSpeedBoostVisible", nodes.panel_ctrlSpeedBoost, false)
+  end
+
   if ctrlCount > 0 then
-    local stepX = (self._metrics and self._metrics.ctrlStepX) or (206 * scale)
+    local stepX = (self._metrics and self._metrics.ctrlStepX) or (176 * scale)
     local baseCenterX = layout.hud.statusRowCenter.x
     local ctrlY = layout.hud.statusRowCenter.y
     local halfSpan = (ctrlCount + 1) * 0.5
@@ -924,8 +989,11 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     if ctrlCount >= 2 then
       set_position(cache, c2k, c2n, baseCenterX + (2 - halfSpan) * stepX, ctrlY, api)
     end
-    if ctrlCount == 3 then
+    if ctrlCount >= 3 then
       set_position(cache, c3k, c3n, baseCenterX + (3 - halfSpan) * stepX, ctrlY, api)
+    end
+    if ctrlCount == 4 then
+      set_position(cache, c4k, c4n, baseCenterX + (4 - halfSpan) * stepX, ctrlY, api)
     end
   end
 

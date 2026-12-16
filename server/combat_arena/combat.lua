@@ -1,4 +1,6 @@
-local Config = require("common.kernel.api").Config
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local SpatialTopology = KernelApi.SpatialTopology
 local SpatialGrid = require("server.core.api").SpatialGrid
 local StateMatrix = require("server.core.api").StateMatrix
 local BladeClash = require("server.combat_arena.blade_clash")
@@ -10,6 +12,8 @@ local Combat = {}
 local ceil = math.ceil
 
 local GRID_CELL_SIZE = Config.GRID_CELL_SIZE or 20.0
+local crosses_combat_slab = SpatialTopology.crosses_combat_slab
+local is_combat_interaction_clear = SpatialTopology.is_combat_interaction_clear
 local snap_broad_extent = ClashSolver.snap_broad_extent
 local can_attack_others = StateMatrix.can_attack_others
 local can_interact_in_pvp = StateMatrix.can_interact_in_pvp
@@ -88,7 +92,8 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
         if j > i then
           local pB = sB.player
           if now == nil or can_interact_in_pvp(pA, pB, now) then
-            local dy = ay - (sB.y or 0)
+            local by = sB.y or 0
+            local dy = ay - by
             if dy < 0 then dy = -dy end
             if dy <= maxHeightDiff then
               local reach = extAEps + pairExtBuf[j]
@@ -96,10 +101,13 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
               local dz = az - sB.z
               local d2 = dx * dx + dz * dz
               if d2 <= reach * reach then
-                pairCount = pairCount + 1
-                outA[pairCount] = sA
-                outB[pairCount] = sB
-                outDistSq[pairCount] = d2
+                local crossesSlab = crosses_combat_slab(ay, by)
+                if (not crossesSlab) or is_combat_interaction_clear(ax, ay, az, sB.x, by, sB.z, maxHeightDiff) then
+                  pairCount = pairCount + 1
+                  outA[pairCount] = sA
+                  outB[pairCount] = sB
+                  outDistSq[pairCount] = d2
+                end
               end
             end
           end

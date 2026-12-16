@@ -22,7 +22,6 @@ local function spawn_high_value_drop(rt, host, x, y, z, rewardKind, rewardId)
     source = "gm",
     rewardKind = rewardKind or "upgrade",
     rewardId = rewardId or "blade_level",
-    rewardType = rewardId or "blade_level",
     originX = x,
     originZ = z,
     x = x,

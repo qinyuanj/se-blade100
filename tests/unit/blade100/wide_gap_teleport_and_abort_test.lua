@@ -107,6 +107,8 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     local host3 = FakeHost.new({ start_time = 0.0, seed = 11213 })
     local rt3 = Runtime.new(host3, { aiEnabled = true })
     rt3:set_ai_target_population(0)
+    -- 隔离随机自然补冰，避免 sw_island_nw 恰好刷出稀有冰吸引 bot 偏离本用例要测的多跳串联链路
+    rt3.arena.refill_ice = function() return 0 end
     setup_observer(rt3, host3, -45.0, 0.0, 48.0)
 
     local southIce = rt3.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 67.5, host3.rand)

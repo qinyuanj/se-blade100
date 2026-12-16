@@ -39,22 +39,22 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.same(tier1Spec.color, u.color)
     local tier1Color = { r = u.color.r, g = u.color.g, b = u.color.b }
 
-    cHost:set_snapshots({ snap_with_level(4) })
+    cHost:set_snapshots({ snap_with_level(6) })
     renderer:on_frame()
-    local tier2Spec = Protocol.blade_visual_readonly(4)
+    local tier2Spec = Protocol.blade_visual_readonly(6)
     assert.are.equal(2, tier2Spec.tier)
     assert.are.same(tier2Spec.color, u.color)
     assert.are_not.same(tier1Color, u.color)
 
-    cHost:set_snapshots({ snap_with_level(6) })
+    cHost:set_snapshots({ snap_with_level(11) })
     renderer:on_frame()
-    local tier3Spec = Protocol.blade_visual_readonly(6)
+    local tier3Spec = Protocol.blade_visual_readonly(11)
     assert.are.equal(3, tier3Spec.tier)
     assert.are.same(tier3Spec.color, u.color)
 
-    cHost:set_snapshots({ snap_with_level(10) })
+    cHost:set_snapshots({ snap_with_level(16) })
     renderer:on_frame()
-    local tier4Spec = Protocol.blade_visual_readonly(10)
+    local tier4Spec = Protocol.blade_visual_readonly(16)
     assert.are.equal(4, tier4Spec.tier)
     assert.are.same(tier4Spec.color, u.color)
     assert.is_true(u.thicknessScale > 1.0)
@@ -455,7 +455,7 @@ describe("blade100 client visual tiers & HUD controller", function()
       respawnRemain = 8.0,
       respawnTotal = 8.0,
       displaySeconds = 8,
-      permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+      permStats = { lv = Config.MAX_PERM_STEPS, cnt = Config.MAX_PERM_STEPS - 1, spd = 0, len = 0, move = 0, hp = 0 },
       permRespawnCharmCount = 12,
     })
     assert.is_true(byName.mask_respawn.Visible)
@@ -652,7 +652,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(10, prio)
 
     msg, dur, high, tag, prio = SessionUiTips.format_fx_tip({ type = "leader_bounty", killerId = "p1", rewardId = "blade_speed" }, "p1")
-    assert.are.equal("击杀榜首悬赏！满血满刀 + 转速+30°/s", msg)
+    assert.are.equal("击杀榜首悬赏！满血满刀 + 转速+15°/s", msg)
     assert.are.equal(SessionUiTips.DURATION_BANNER, dur)
     assert.is_true(dur > 3.0)
     assert.is_true(high)
@@ -728,7 +728,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_nil(tag)
 
     msg, dur, high = SessionUiTips.format_fx_tip({ type = "blade_break", ownerId = "p1", remainingBlades = 0 }, "p1")
-    assert.are.equal("刀阵全部碎裂，3秒后重铸", msg)
+    assert.are.equal("刀阵全部碎裂，2秒后自动恢复1把刀（拾取强化/道具立即补1把）", msg)
     assert.are.equal(SessionUiTips.DURATION_NORMAL, dur)
     assert.is_true(dur > 3.0)
     assert.is_false(high)
@@ -765,7 +765,7 @@ describe("blade100 client visual tiers & HUD controller", function()
       label = "永久刀攻",
       newValue = 2,
     }, "p1")
-    assert.are.equal("购买成功：永久刀攻（2/2）", msg)
+    assert.are.equal("购买成功：永久刀攻（2/19）", msg)
     assert.are.equal(SessionUiTips.DURATION_NORMAL, dur)
     assert.is_true(dur > 3.0)
 
@@ -776,6 +776,23 @@ describe("blade100 client visual tiers & HUD controller", function()
     msg, dur = SessionUiTips.format_fx_tip({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.TELEPORT }, "p1")
     assert.are.equal("使用传送符：向前方瞬移", msg)
     assert.is_true(dur > 3.0)
+
+    msg, dur = SessionUiTips.format_fx_tip({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.SPEED_BOOST }, "p1")
+    assert.are.equal("使用加速符：移速 ×2 持续 10s", msg)
+    assert.is_true(dur > 3.0)
+
+    msg, dur = SessionUiTips.format_fx_tip({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD }, "p1")
+    assert.are.equal("使用无敌盾：自身无敌 10s", msg)
+    assert.is_true(dur > 3.0)
+
+    msg = SessionUiTips.format_fx_tip({
+      type = "loot_drop_pickup",
+      userId = "p1",
+      rewardKind = "held",
+      rewardId = Config.HELD_ITEM.SPEED_BOOST,
+      replacedHeldItem = Config.HELD_ITEM.INVULNERABLE_SHIELD,
+    }, "p1")
+    assert.are.equal("拾取道具：加速符（替换无敌盾）", msg)
 
     local fallbackMsg, fallbackDur = SessionUiTips.format_fx_tip(nil, "p1")
     assert.is_nil(fallbackMsg)
@@ -1138,5 +1155,27 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("p1#3", rs.preDeathStats.deathId)
     assert.are.equal(7, rs.preDeathStats.bladeCount)
     assert.are.equal(5, rs.preDeathStats.bladeLevel)
+  end)
+
+  it("HudController 实时同步 SPEED_BOOST_END 并维护 speedBoostRemain 与 isSpeedBoosted", function()
+    local hud = HudController.new({ localUserId = "p1" })
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      speedBoostRemain = 0.0,
+      isSpeedBoosted = false,
+    })
+
+    hud:step_frame(10.0, 0.05, {
+      [Config.ATTRS.SPEED_BOOST_END] = 14.5,
+    })
+    assert.is_near(4.5, hud:get_hud_state().speedBoostRemain, 1e-6)
+    assert.is_true(hud:get_control_status().isSpeedBoosted)
+
+    hud:step_frame(15.0, 0.05, {
+      [Config.ATTRS.SPEED_BOOST_END] = 14.5,
+    })
+    assert.is_near(0.0, hud:get_hud_state().speedBoostRemain, 1e-6)
+    assert.is_false(hud:get_control_status().isSpeedBoosted)
   end)
 end)

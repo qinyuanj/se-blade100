@@ -9,7 +9,9 @@ local max = math.max
 local min = math.min
 local ceil = math.ceil
 local floor = math.floor
+local sqrt = math.sqrt
 local huge = math.huge
+local TIME_EPS = 1e-9
 
 local SAFE_HALF_EXTENT = Config.SAFE_HALF_EXTENT
 local SAFE_SPAN = SAFE_HALF_EXTENT * 2.0
@@ -32,6 +34,10 @@ local ICE_KIND_NORMAL = Config.ICE_KIND.NORMAL
 local ICE_KIND_RARE = Config.ICE_KIND.RARE
 local ICE_MIN_BLOCK_DIST_SQ = Config.ICE_MIN_BLOCK_DIST * Config.ICE_MIN_BLOCK_DIST
 local ICE_MIN_PLAYER_DIST_SQ = Config.ICE_MIN_PLAYER_DIST * Config.ICE_MIN_PLAYER_DIST
+local ICE_POI_MIN_PLAYER_DIST = Config.ICE_POI_MIN_PLAYER_DIST or 14.2
+local ICE_POI_MIN_PLAYER_DIST_SQ = ICE_POI_MIN_PLAYER_DIST * ICE_POI_MIN_PLAYER_DIST
+local ICE_POI_ZONE_RECENT_SEC = Config.ICE_POI_ZONE_RECENT_SEC or 15.0
+local ICE_POI_ZONE_RECENT_WEIGHT = Config.ICE_POI_ZONE_RECENT_WEIGHT or 0.25
 local ICE_SPAWN_MAX_ATTEMPTS = Config.ICE_SPAWN_MAX_ATTEMPTS
 
 local HARD_CC_SET = {
@@ -46,10 +52,32 @@ do
     local list = SpatialTopology.POI_ANCHORS[layers[li]]
     if list then
       for i = 1, #list do
-        ALL_POI_ANCHORS[#ALL_POI_ANCHORS + 1] = list[i]
+        local src = list[i]
+        local idx = #ALL_POI_ANCHORS + 1
+        ALL_POI_ANCHORS[idx] = {
+          anchorIdx = idx,
+          x = src.x,
+          y = src.y,
+          z = src.z,
+          layer = src.layer,
+          zone = src.zone,
+          weight = src.weight,
+          scarce = src.scarce,
+        }
       end
     end
   end
+end
+
+function Spawner.find_poi_anchor(x, y, z)
+  local yy = y or L0_Y
+  for i = 1, #ALL_POI_ANCHORS do
+    local a = ALL_POI_ANCHORS[i]
+    if abs(a.x - x) <= 0.25 and abs(a.z - z) <= 0.25 and abs(a.y - yy) <= 0.5 then
+      return a
+    end
+  end
+  return nil
 end
 
 local function clamp01(r)
@@ -71,7 +99,7 @@ local function sample_cross_corridor_xz(randFn)
 end
 
 local function sample_safe_l0_xz(randFn, pad)
-  for _ = 1, 16 do
+  for _ = 1, 24 do
     local cx, cz
     if clamp01(randFn()) < 0.70 then
       cx, cz = sample_outer_ring_xz(randFn)
@@ -79,15 +107,15 @@ local function sample_safe_l0_xz(randFn, pad)
       cx, cz = sample_cross_corridor_xz(randFn)
     end
     if abs(cx) <= SAFE_HALF_EXTENT and abs(cz) <= SAFE_HALF_EXTENT
-      and not SpatialTopology.is_point_blocked(cx, L0_Y, cz, pad)
+      and not SpatialTopology.is_spawn_point_blocked(cx, cz, pad)
     then
       return cx, cz
     end
   end
-  for _ = 1, 16 do
+  for _ = 1, 32 do
     local cx = -SAFE_HALF_EXTENT + clamp01(randFn()) * SAFE_SPAN
     local cz = -SAFE_HALF_EXTENT + clamp01(randFn()) * SAFE_SPAN
-    if not SpatialTopology.is_point_blocked(cx, L0_Y, cz, pad) then
+    if not SpatialTopology.is_spawn_point_blocked(cx, cz, pad) then
       return cx, cz
     end
   end
@@ -188,17 +216,18 @@ local function pick_weighted(entries, randFn)
   return { kind = last.kind, id = last.id, type = last.type }
 end
 
-local function is_valid_ice_spot(x, y, z, existingBlocks, alivePositions, nPlayers)
+local function is_valid_ice_spot(x, y, z, existingBlocks, alivePositions, nPlayers, minPlayerDistSq)
   if SpatialTopology.is_point_blocked(x, y, z, ICE_OBSTACLE_PAD) then
     return false
   end
 
+  local playerDistSq = minPlayerDistSq or ICE_MIN_PLAYER_DIST_SQ
   for i = 1, nPlayers do
     local pos = alivePositions[i]
     if abs((pos.y or L0_Y) - y) <= MAX_HEIGHT_DIFF then
       local dx = pos.x - x
       local dz = pos.z - z
-      if dx * dx + dz * dz < ICE_MIN_PLAYER_DIST_SQ then
+      if dx * dx + dz * dz < playerDistSq then
         return false
       end
     end
@@ -218,20 +247,56 @@ local function is_valid_ice_spot(x, y, z, existingBlocks, alivePositions, nPlaye
   return true
 end
 
-function Spawner.pick_poi_ice_anchor(existingBlocks, alivePositions, randFn)
+function Spawner.pick_poi_ice_anchor(existingBlocks, alivePositions, randFn, poiState)
   local nPlayers = alivePositions and #alivePositions or 0
   local available = nil
+  local weights = nil
   local totalWeight = 0.0
+
+  local now = poiState and poiState.now or nil
+  local cooldownUntilMap = poiState and poiState.poiCooldownUntil or nil
+  local zoneRecentMap = poiState and poiState.zoneRecentBrokenAt or nil
+  local lastBrokenPos = poiState and poiState.lastBrokenPos or nil
 
   for i = 1, #ALL_POI_ANCHORS do
     local anchor = ALL_POI_ANCHORS[i]
-    if is_valid_ice_spot(anchor.x, anchor.y, anchor.z, existingBlocks, alivePositions, nPlayers) then
+    local onCooldown = false
+    if now ~= nil and cooldownUntilMap ~= nil then
+      local cdUntil = cooldownUntilMap[anchor.anchorIdx]
+      if cdUntil ~= nil and cdUntil > (now + TIME_EPS) then
+        onCooldown = true
+      end
+    end
+    if not onCooldown
+      and is_valid_ice_spot(anchor.x, anchor.y, anchor.z, existingBlocks, alivePositions, nPlayers, ICE_POI_MIN_PLAYER_DIST_SQ)
+    then
+      local w = anchor.weight or 1.0
+      if now ~= nil and zoneRecentMap ~= nil and anchor.zone ~= nil then
+        local recentAt = zoneRecentMap[anchor.zone]
+        if recentAt ~= nil and (now - recentAt) >= -TIME_EPS and (now - recentAt) < ICE_POI_ZONE_RECENT_SEC then
+          w = w * ICE_POI_ZONE_RECENT_WEIGHT
+        end
+      end
+      if lastBrokenPos ~= nil then
+        local dx = anchor.x - lastBrokenPos.x
+        local dz = anchor.z - lastBrokenPos.z
+        local dist = sqrt(dx * dx + dz * dz)
+        local distFactor = dist / 40.0
+        if distFactor < 0.35 then
+          distFactor = 0.35
+        elseif distFactor > 1.80 then
+          distFactor = 1.80
+        end
+        w = w * distFactor
+      end
       if not available then
         available = { anchor }
+        weights = { w }
       else
         available[#available + 1] = anchor
+        weights[#weights + 1] = w
       end
-      totalWeight = totalWeight + (anchor.weight or 1.0)
+      totalWeight = totalWeight + w
     end
   end
 
@@ -243,7 +308,7 @@ function Spawner.pick_poi_ice_anchor(existingBlocks, alivePositions, randFn)
   local acc = 0.0
   for i = 1, #available do
     local anchor = available[i]
-    acc = acc + (anchor.weight or 1.0)
+    acc = acc + weights[i]
     if r < acc then
       return anchor.x, anchor.y, anchor.z, anchor
     end
@@ -634,20 +699,22 @@ function Spawner.roll_ice_drop_stateful(bagState, iceKind, randFn, anchor, stock
   end
   local catBag = pState.categoryBag
   local catCursor = pState.categoryCursor
-  if upStreak >= 4 and catBag[catCursor] ~= "held" then
+  if upStreak >= 5 and catBag[catCursor] ~= "held" then
     local swapIdx = nil
-    local hasMoreHeldAfter = false
+    local fallbackIdx = nil
     for j = catCursor + 1, #catBag do
       if catBag[j] == "held" then
-        if not swapIdx then
+        if not fallbackIdx then
+          fallbackIdx = j
+        end
+        if can_replace_held_with_upgrade(catBag, j) then
           swapIdx = j
-        else
-          hasMoreHeldAfter = true
           break
         end
       end
     end
-    if swapIdx and (upStreak >= 5 or hasMoreHeldAfter or (#catBag - catCursor) <= 5) then
+    swapIdx = swapIdx or fallbackIdx
+    if swapIdx then
       catBag[catCursor], catBag[swapIdx] = catBag[swapIdx], catBag[catCursor]
     end
   end

@@ -44,13 +44,22 @@ local function make_sample_respawn(isPaused)
   local hud = {
     state = Config.PLAYER_STATE.DEAD,
     health = 0,
-    maxHealth = 180,
-    bladeLevel = 5,
-    bladeCount = 6,
+    maxHealth = 2400,
+    bladeLevel = 20,
+    bladeCount = 21,
     aliveBladeCount = 0,
     kills = 7,
     respawnCount = 2,
-    permStats = { lv = 2, cnt = 1, spd = 2, len = 1, move = 2, hp = 1 },
+    -- 覆盖 1.2 满级极长文案（Lv.20 360/360°/s, 2400/2400, 12.0/12.0m）与未满级状态（未到 19 次不报已购满）
+    permStats = { lv = 19, cnt = 5, spd = 19, len = 8, move = 0, hp = 19 },
+    preDeathStats = {
+      lv = 20,
+      cnt = 21,
+      spd = 360,
+      len = 12.0,
+      movePct = 290,
+      maxHealth = 2400,
+    },
   }
   local rs = {
     visible = true,
@@ -60,6 +69,7 @@ local function make_sample_respawn(isPaused)
     reduceSec = 10,
     permRespawnCharmCount = 2,
     permStats = hud.permStats,
+    preDeathStats = hud.preDeathStats,
     isPaused = (isPaused == true),
     pauseRemain = isPaused and 28.5 or 0,
   }
@@ -106,7 +116,7 @@ function M.scene(name)
     end
     if gm then gm:SetExpanded(true) end
     local combatVis = hud and hud.nodes and hud.nodes.panel_combatHud and hud.nodes.panel_combatHud.Visible
-    local statsExp = hud and hud._statsExpanded == true
+    local statsExp = hud and hud.IsStatsExpanded and hud:IsStatsExpanded() == true
     local gmExp = gm and gm:GetExpanded() == true
     print(string.format(
       "[E2E_SCENE] ok=true scene=hud_full dr=%dx%d vp=%dx%d combatVis=%s statsExp=%s gmExp=%s gmStatus=%s",
@@ -151,10 +161,10 @@ function M.scene(name)
     local panel = rs and rs.nodes and rs.nodes.panel
     local topY = panel and (panel.Position.y + panel.Size.y * 0.5) or -1
     local botY = panel and (panel.Position.y - panel.Size.y * 0.5) or -1
-    local topClear = (topY >= 0) and (topY <= layout.topSafeY + 1.0)
+    local topClear = (topY > 0) and (topY <= r.drH + 1.0) and (botY >= -1.0)
     print(string.format(
-      "[E2E_SCENE] ok=%s scene=%s dr=%dx%d vp=%dx%d topY=%.1f topSafeY=%.1f botY=%.1f clear=%s",
-      tostring(topClear), name, r.drW, r.drH, r.vpW, r.vpH, topY, layout.topSafeY, botY, tostring(topClear)
+      "[E2E_SCENE] ok=%s scene=%s dr=%dx%d vp=%dx%d topY=%.1f drH=%d botY=%.1f clear=%s",
+      tostring(topClear), name, r.drW, r.drH, r.vpW, r.vpH, topY, r.drH, botY, tostring(topClear)
     ))
     return
   end
@@ -195,7 +205,7 @@ function M.check_state(tag)
   end
   local r = read_res()
   local hud, gm, lb = views.hud, views.gm, views.leaderboard
-  local statsExp = hud and hud._statsExpanded == true
+  local statsExp = hud and hud.IsStatsExpanded and hud:IsStatsExpanded() == true
   local gmExp = gm and gm:GetExpanded() == true
   local gmTab = gm and gm:GetActiveTab() or ""
   local gmAiTarget = gm and gm._aiTarget or 0

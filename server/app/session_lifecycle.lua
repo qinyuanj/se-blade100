@@ -77,6 +77,7 @@ function SessionLifecycle.on_player_join(ctx, userId, name)
     protectedEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
+    speedBoostEnd = 0.0,
     heldItem = "",
     isLeader = false,
     reforgeEnd = 0.0,
@@ -126,6 +127,7 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
     protectedEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
+    speedBoostEnd = 0.0,
     heldItem = "",
     isLeader = false,
     reforgeEnd = 0.0,
@@ -188,7 +190,13 @@ function SessionLifecycle.despawn_bot_entity(ctx, botUid)
   local wasRedName = bot.isRedName == true
   SessionLifecycle.reset_kill_streak(bot)
   if wasRedName then
-    bot.stats = Stats.compute(bot.permStats, bot.runStats, StateMatrix.is_slowed(bot, now), false)
+    bot.stats = Stats.compute(
+      bot.permStats,
+      bot.runStats,
+      StateMatrix.is_slowed(bot, now),
+      false,
+      StateMatrix.is_speed_boosted(bot, now)
+    )
     SyncBroadcast.sync_player(ctx, bot, now)
   end
   bot.deathSnapshot = nil
@@ -218,7 +226,13 @@ function SessionLifecycle.on_player_leave(ctx, userId)
   local wasRedName = player.isRedName == true
   SessionLifecycle.reset_kill_streak(player)
   if wasRedName then
-    player.stats = Stats.compute(player.permStats, player.runStats, StateMatrix.is_slowed(player, now), false)
+    player.stats = Stats.compute(
+      player.permStats,
+      player.runStats,
+      StateMatrix.is_slowed(player, now),
+      false,
+      StateMatrix.is_speed_boosted(player, now)
+    )
     SyncBroadcast.sync_player(ctx, player, now)
   end
   if player.isDummy then
@@ -420,6 +434,7 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
       x = outcome.x,
       z = outcome.z,
       radius = outcome.radius,
+      duration = outcome.duration,
       affected = outcome.affected,
     }),
   }
@@ -536,6 +551,7 @@ function SessionLifecycle.step_status_timers(ctx, now, fxEvents)
         or (player.protectedEnd or 0.0) > 0.0
         or (player.stunEnd or 0.0) > 0.0
         or (player.slowEnd or 0.0) > 0.0
+        or (player.speedBoostEnd or 0.0) > 0.0
         or (player.reforgeEnd or 0.0) > 0.0
         or (player.multiKillExpireAt or 0.0) > 0.0 then
         needStep = true

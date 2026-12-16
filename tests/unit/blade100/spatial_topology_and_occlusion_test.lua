@@ -55,7 +55,7 @@ local function make_snap(player, dTheta, prevX, prevZ)
 end
 
 describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体遮挡战斗 (#67)", function()
-  it("common.kernel.api 暴露 SpatialTopology 且与 Config 200m/25m/8x8 保持单一真源", function()
+  it("common.kernel.api 暴露 SpatialTopology 且与 Config 200m/30m/7x7 保持单一真源", function()
     local SpatialTopology = KernelApi.SpatialTopology
     assert.is_table(SpatialTopology)
 
@@ -63,9 +63,9 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.are.equal(94.0, SpatialTopology.SAFE_HALF_EXTENT)
     assert.are.equal(SpatialTopology.ARENA_HALF_EXTENT, Config.ARENA_HALF_EXTENT)
     assert.are.equal(SpatialTopology.SAFE_HALF_EXTENT, Config.SAFE_HALF_EXTENT)
-    assert.are.equal(25.0, Config.GRID_CELL_SIZE)
-    assert.are.equal(8, Config.GRID_SIZE)
-    assert.are.equal(8, SpatialGrid.GRID_SIZE)
+    assert.are.equal(30.0, Config.GRID_CELL_SIZE)
+    assert.are.equal(7, Config.GRID_SIZE)
+    assert.are.equal(7, SpatialGrid.GRID_SIZE)
 
     assert.are.equal(0.0, SpatialTopology.L0_Y)
     assert.are.equal(3.6, SpatialTopology.L1_Y)
@@ -74,10 +74,10 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.are.equal(3.2, SpatialTopology.STANDARD_CLEARANCE)
   end)
 
-  it("完整编码 11 个静态实体障碍 AABB、外环/干道安全区与三层 POI 锚点", function()
+  it("完整编码 23 个静态实体障碍 AABB（含 8 根 L0 支撑柱、3 根 L1 支撑柱、1 根 L2 中心柱）、外环/干道安全区与三层 POI 锚点", function()
     local SpatialTopology = KernelApi.SpatialTopology
     assert.is_table(SpatialTopology.OBSTACLES)
-    assert.are.equal(11, #SpatialTopology.OBSTACLES)
+    assert.are.equal(23, #SpatialTopology.OBSTACLES)
 
     local byId = {}
     for _, ob in ipairs(SpatialTopology.OBSTACLES) do
@@ -104,6 +104,20 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_not_nil(byId.se_pillar_se)
     assert.is_not_nil(byId.sw_pier_c)
 
+    -- #4 新增 8 根 L0 支撑柱与 3 根 L1 支撑柱 + #1 L2 中心柱
+    for _, id in ipairs({
+      "l1_pillar_nw", "l1_pillar_ne", "l1_pillar_sw", "l1_pillar_se",
+      "ne_pillar_nw", "ne_pillar_ne", "ne_pillar_sw", "ne_pillar_se",
+      "l2_center_support", "l2_west_support_n", "l2_west_support_s",
+      "l2_throne_shaft",
+    }) do
+      assert.is_not_nil(byId[id], "missing obstacle " .. id)
+    end
+    assert.are.equal(-1.38, byId.l2_throne_shaft.minX)
+    assert.are.equal(1.38, byId.l2_throne_shaft.maxX)
+    assert.are.equal(7.2, byId.l2_throne_shaft.minY)
+    assert.are.equal(11.76, byId.l2_throne_shaft.maxY)
+
     assert.is_true(SpatialTopology.is_in_outer_ring(85.0, 0.0))
     assert.is_false(SpatialTopology.is_in_outer_ring(50.0, 0.0))
     assert.is_true(SpatialTopology.is_in_cross_corridor(0.0, 50.0))
@@ -116,6 +130,8 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(#SpatialTopology.POI_ANCHORS.L0 >= 12)
     assert.is_true(#SpatialTopology.POI_ANCHORS.L1 >= 14)
     assert.is_true(#SpatialTopology.POI_ANCHORS.L2 >= 3)
+    assert.is_near(3.5, SpatialTopology.POI_ANCHORS.L2[1].x, 1e-6)
+    assert.is_near(-3.5, SpatialTopology.POI_ANCHORS.L2[1].z, 1e-6)
 
     for _, list in pairs(SpatialTopology.POI_ANCHORS) do
       for _, pt in ipairs(list) do
@@ -124,7 +140,7 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     end
   end)
 
-  it("纯几何查询 helper（is_point_blocked / raycast_obstacles_2d / segment_occluded_2d / get_floor_y）准确", function()
+  it("纯几何查询 helper（is_point_blocked / is_spawn_point_blocked / raycast_obstacles_2d / segment_occluded_2d / get_floor_y）准确", function()
     local SpatialTopology = KernelApi.SpatialTopology
 
     assert.are.equal(0, SpatialTopology.get_layer_index(0.0))
@@ -137,7 +153,9 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(SpatialTopology.is_point_blocked(0.0, 0.0, 0.0, 0.0))
     assert.is_true(SpatialTopology.is_point_blocked(6.5, 1.0, 0.0, 0.8))
     assert.is_false(SpatialTopology.is_point_blocked(6.5, 1.0, 0.0, 0.2))
-    assert.is_false(SpatialTopology.is_point_blocked(0.0, 3.6, 0.0, 0.0))
+    assert.is_true(SpatialTopology.is_point_blocked(0.0, 3.6, 0.0, 0.0))
+    assert.is_true(SpatialTopology.is_point_blocked(0.0, 7.2, 0.0, 0.0))
+    assert.is_false(SpatialTopology.is_point_blocked(3.5, 7.2, -3.5, 1.0))
 
     local hit, t, nx, nz, ob = SpatialTopology.raycast_obstacles_2d(-10.0, 0.0, 10.0, 0.0, 1.0, 0.0)
     assert.is_true(hit)
@@ -147,8 +165,52 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_near(0.0, nz, 1e-6)
 
     assert.is_true(SpatialTopology.segment_occluded_2d(-10.0, 0.0, 10.0, 0.0, 0.0))
-    assert.is_false(SpatialTopology.segment_occluded_2d(-10.0, 0.0, 10.0, 0.0, 3.6))
+    assert.is_true(SpatialTopology.segment_occluded_2d(-10.0, 0.0, 10.0, 0.0, 3.6))
+    assert.is_false(SpatialTopology.segment_occluded_2d(-10.0, -22.0, 10.0, -22.0, 3.6))
+    assert.is_true(SpatialTopology.segment_occluded_2d(-3.5, 0.0, 3.5, 0.0, 7.2))
     assert.is_false(SpatialTopology.segment_occluded_2d(8.0, -5.0, 8.0, 5.0, 0.0))
+
+    -- #4 SPAWN_FORBIDDEN_BOXES（7 台阶 + 6 斜坡 + 17 L1 楼板投影 = 30 项）与 is_spawn_point_blocked
+    assert.are.equal(30, #SpatialTopology.SPAWN_FORBIDDEN_BOXES)
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(0.0, -27.5, 0.0))   -- L1_Climb_North_Step1
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(30.6, 0.0, 0.0))    -- L1_Ramp_East
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(-30.6, 0.0, 0.0))   -- L1_Ramp_West
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(24.5, 24.5, 0.0))   -- L1_Pillar_SE
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(0.0, -22.0, 0.0))   -- L1 楼板空心底座投影
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(54.0, -38.0, 0.0))  -- NE_Ramp_South
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(-54.0, -69.5, 0.0)) -- NW_Climb_North_Step1
+    assert.is_false(SpatialTopology.is_spawn_point_blocked(0.0, -45.0, 1.8))  -- 兜底安全点
+    assert.is_false(SpatialTopology.is_spawn_point_blocked(85.0, 0.0, 1.8))   -- 外环开阔点
+  end)
+
+  it("Plan C_opt 隔板拦截（is_combat_interaction_clear）精确拦截穿板/台阶扫深/悬崖偷袭，同时放行同层与斜坡/爬墙顶口合法交互 (#3A)", function()
+    local SpatialTopology = KernelApi.SpatialTopology
+
+    -- 1. 同层无障碍放行，同层隔柱（L0/L1/L2）拦截
+    assert.is_true(SpatialTopology.is_combat_interaction_clear(8.0, 0.0, -4.0, 8.0, 1.2, 4.0))
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(-8.0, 0.0, 0.0, 8.0, 0.0, 0.0))
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(-5.0, 3.6, 0.0, 5.0, 3.6, 0.0))
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(-3.5, 7.2, 0.0, 3.5, 7.2, 0.0))
+    assert.is_true(SpatialTopology.is_combat_interaction_clear(-3.5, 7.2, -3.5, 3.5, 7.2, -3.5))
+
+    -- 2. 楼板正下方起跳攻击楼板上方（L0->L1、L1->L2）必须拦截
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(0.0, 1.5, -22.0, 0.0, 3.6, -22.0))
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(10.0, 1.8, -22.0, 12.0, 3.6, -22.0))
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(3.5, 5.0, 3.5, 3.5, 7.2, 3.5))
+
+    -- 3. 站在 Step1 (y=1.8) 用长刀隔墙扫 L1 纵深（距顶口 > 2.5m）必须拦截
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(0.0, 1.8, -27.5, 6.0, 3.6, -19.5))
+
+    -- 4. 板外悬崖边起跳偷袭 L1（|dy| > 1.6 且非斜坡/爬墙顶口）必须拦截
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(15.0, 1.4, -29.0, 15.0, 3.6, -23.0))
+
+    -- 5. 合法斜坡上下交互 & 爬墙顶口近身交互必须放行
+    assert.is_true(SpatialTopology.is_combat_interaction_clear(28.0, 2.84, 0.0, 24.8, 3.6, 0.0))
+    assert.is_true(SpatialTopology.is_combat_interaction_clear(33.5, 0.76, 0.0, 36.5, 0.0, 0.0))
+    assert.is_true(SpatialTopology.is_combat_interaction_clear(0.0, 1.8, -27.5, 0.0, 3.6, -24.5))
+
+    -- 6. 超过最大高度差 2.5m 直接拦截
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(85.0, 0.0, 0.0, 85.0, 3.0, 0.0))
   end)
 
   it("西南象限一层精确建模为 5 座独立悬空浮岛，岛间窄/宽断隙无假支撑且 29 处刷冰锚点均在实心台面内 (#109)", function()
@@ -223,10 +285,11 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     end
   end)
 
-  it("双满配红名在 25m 跨格边界、近 23.8m 中心距与 330°/s 转速下拼刀与砍身稳定命中", function()
+  it("双满配红名在 30m 跨格边界、近 25.8m 中心距与 360°/s 转速下拼刀与砍身稳定命中", function()
     local combatState = Combat.new_state()
-    local pA = make_full_red_player("redA", -11.8, 0.0, 30.0, 0.0)
-    local pB = make_full_red_player("redB", 11.8, 0.0, 30.0, math.pi)
+    -- 30m 格界在 x = -10.0（-100 + 3*30），两人中心距 25.0 < 25.8
+    local pA = make_full_red_player("redA", -22.5, 0.0, 35.0, 0.0)
+    local pB = make_full_red_player("redB", 2.5, 0.0, 35.0, math.pi)
     local cxA = SpatialGrid.cell_coords(pA.x, pA.z)
     local cxB = SpatialGrid.cell_coords(pB.x, pB.z)
     assert.are_not.equal(cxA, cxB)
@@ -244,8 +307,8 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(clashChanged.redA == true and clashChanged.redB == true)
 
     local combatState2 = Combat.new_state()
-    local atk = make_full_red_player("atk", -6.1, 0.0, 30.0, 0.0)
-    local def = make_full_red_player("def", 6.1, 0.0, 30.0, 0.0, { bladeCount = 1, bladeLength = 1.0 })
+    local atk = make_full_red_player("atk", -16.5, 0.0, 35.0, 0.0)
+    local def = make_full_red_player("def", -3.5, 0.0, 35.0, 0.0, { bladeCount = 1, bladeLength = 1.0 })
     def.blades[1] = 0
     local _, damaged = Combat.step_pvp(
       combatState2,
@@ -330,8 +393,8 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(damaged.cornerDef == true)
 
     local combatState4 = Combat.new_state()
-    local l1A = make_full_red_player("l1A", -8.0, 3.6, 0.0, 0.0)
-    local l1B = make_full_red_player("l1B", 8.0, 3.6, 0.0, math.pi)
+    local l1A = make_full_red_player("l1A", -8.0, 3.6, -22.0, 0.0)
+    local l1B = make_full_red_player("l1B", 8.0, 3.6, -22.0, math.pi)
     local l1Clash = Combat.step_pvp(combatState4, { make_snap(l1A), make_snap(l1B) }, nil, 1, 1.0, {})
     assert.is_true(l1Clash.l1A == true and l1Clash.l1B == true)
   end)

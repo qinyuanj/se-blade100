@@ -281,16 +281,38 @@ try {
   }
 
   $stNow = Get-EditorStatus
+  $justStarted = $false
   if ($stNow.in_game_runtime -ne $true) {
     Write-Host "[E2E] Starting play session..."
     Invoke-EditorCli -CliArgs @("play", "start") -Json | Out-Null
     $stNow = Wait-EditorState -Target "playing" -TimeoutSec $PlayTimeoutSec
+    $justStarted = $true
   }
   $report.play_session = [string]$stNow.play_session
   Write-Host "[E2E] Playing session=$($report.play_session)"
 
-  $probeOut = Invoke-EditorCli -CliArgs @("exec", "--platform", "client", "--file", $probePath) -Json
-  Start-Sleep -Milliseconds 300
+  if ($justStarted) {
+    Start-Sleep -Milliseconds 3500
+  }
+  $probeLoaded = $false
+  for ($attempt = 1; $attempt -le 8; $attempt++) {
+    $probeOffset = Get-LogLength $script:LogFilePath
+    Invoke-EditorCli -CliArgs @("exec", "--platform", "client", "--file", $probePath) -Json -AllowFail | Out-Null
+    $probeDeadline = (Get-Date).AddMilliseconds(2500)
+    while ((Get-Date) -lt $probeDeadline) {
+      $chunk = Read-LogSince -Path $script:LogFilePath -Offset $probeOffset
+      if ($chunk -match '\[E2E_PROBE\]\s+ready=true') {
+        $probeLoaded = $true
+        break
+      }
+      Start-Sleep -Milliseconds 120
+    }
+    if ($probeLoaded) { break }
+    Start-Sleep -Milliseconds 800
+  }
+  if (-not $probeLoaded) {
+    throw "Failed to load client E2E probe ($probePath) after retries"
+  }
   $liveOut = Invoke-ClientProbe "_G.__UI_E2E.check_live()"
   $report.live_check = $liveOut
   Write-Host "  $liveOut"

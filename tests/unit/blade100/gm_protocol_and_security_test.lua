@@ -203,7 +203,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     local GmProtocol = require("common.protocol.api").GmProtocol
 
     assert.are.same({ "self", "items", "range" }, GmProtocol.TAB_ORDER)
-    assert.are.same({ lv = 10, cnt = 9, spd = 9, len = 9, move = 9, hp = 9 }, GmProtocol.MAX_TOTAL_STEPS)
+    assert.are.same({ lv = 19, cnt = 19, spd = 19, len = 19, move = 19, hp = 19 }, GmProtocol.MAX_TOTAL_STEPS)
 
     local seenIds = {}
     local seenActions = {}
@@ -236,7 +236,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     end
 
     assert.are.equal(12, tabCounts.self)
-    assert.are.equal(5, tabCounts.items)
+    assert.are.equal(7, tabCounts.items)
     assert.are.equal(7, tabCounts.range)
 
     for _, keptId in ipairs({
@@ -428,7 +428,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
 
     local p1Obj = envStudio.game:GetService("Players"):GetPlayerByUserId("u1")
     gmEv.OnServerEvent:Fire(p1Obj, { action = "max_all_stats" })
-    assert.are.equal(11, started.runtime:get_player("u1").stats.bladeLevel)
+    assert.are.equal(Config.MAX_LEVEL, started.runtime:get_player("u1").stats.bladeLevel)
 
     local stateEv = drvStudio.get_remote_event(Config.EVENTS.STATE)
     local sawAck = false
@@ -616,7 +616,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
       local gmEv = serverDrv.get_remote_event(Config.EVENTS.GM)
       assert.is_not_nil(gmEv)
       gmEv.OnServerEvent:Fire(srvPlayer, { action = "max_all_stats" })
-      assert.are.equal(11, joined.stats.bladeLevel)
+      assert.are.equal(Config.MAX_LEVEL, joined.stats.bladeLevel)
 
       local panel = UiGmPanel.new()
       assert.is_true(panel:Init({
@@ -710,6 +710,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.are.equal(dummyUid, rt:get_leader_user_id())
 
     pReal.health = 100
+    rt:get_player(dummyUid).health = 150
     host:set_player_position("real_1", 0.0, 2.0, 30.0)
     host:set_player_position(dummyUid, 2.0, 2.0, 30.0)
     host:tick_frames(rt, 10, 1 / 30)

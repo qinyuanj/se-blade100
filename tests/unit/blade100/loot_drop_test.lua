@@ -300,15 +300,15 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     local Protocol = require("common.protocol.api").Protocol
     local cases = {
       {
-        label = "shield",
-        rewardKind = "upgrade",
-        rewardId = "shield",
-        rewardType = Config.UPGRADE_TYPE.SHIELD,
+        label = "invulnerable_shield_item",
+        rewardKind = "held",
+        rewardId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
+        rewardType = nil,
         assertNotPicked = function(rt, host)
-          assert.are.equal(0.0, host:get_character("victim").attrs.B_InvulnerableEnd)
+          assert.are.equal("", host:get_character("victim").attrs.B_HeldItem)
         end,
         assertPicked = function(rt, host)
-          assert.is_true(host:get_character("victim").attrs.B_InvulnerableEnd > host.now())
+          assert.are.equal(Config.HELD_ITEM.INVULNERABLE_SHIELD, host:get_character("victim").attrs.B_HeldItem)
         end,
       },
       {

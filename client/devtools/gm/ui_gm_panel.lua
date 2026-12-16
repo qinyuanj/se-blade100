@@ -313,6 +313,8 @@ local function format_hud_summary(hudStats)
     tag = " [减速]"
   elseif hudStats.isInvulnerable or (hudStats.invulnerableRemain or 0) > 0 then
     tag = " [无敌]"
+  elseif hudStats.isSpeedBoosted or (hudStats.speedBoostRemain or 0) > 0 then
+    tag = " [加速]"
   end
   return string.format("Lv.%d 刀%d/%d 杀%d%s", lv, alive, cnt, kills, tag)
 end

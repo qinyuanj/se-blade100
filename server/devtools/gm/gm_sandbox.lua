@@ -78,7 +78,8 @@ function GmSandbox:step_dummy_patrol(now)
   for _, uid in ipairs(dummyIds) do
     local dummy = self.ports.get_player(uid)
     if dummy and not StateMatrix.is_stunned(dummy, now) then
-      local mul = StateMatrix.is_slowed(dummy, now) and Config.SLOW_SPEED_MULTIPLIER or 1.0
+      local mul = (StateMatrix.is_slowed(dummy, now) and Config.SLOW_SPEED_MULTIPLIER or 1.0)
+        * (StateMatrix.is_speed_boosted(dummy, now) and Config.SPEED_BOOST_MULTIPLIER or 1.0)
       local phase = (dummy.patrolPhase or 0.0) + angSpeed * mul * Config.FIXED_DT
       dummy.patrolPhase = phase
       local origin = dummy.patrolOrigin or { x = 0.0, y = Config.SPAWN_DEFAULT_Y, z = 0.0 }
@@ -280,6 +281,7 @@ function GmSandbox:create_dummy(preset, sx, sy, sz, now, prebuiltSpec)
     protectedEnd = 0.0,
     stunEnd = 0.0,
     slowEnd = 0.0,
+    speedBoostEnd = 0.0,
     heldItem = "",
     isLeader = false,
     reforgeEnd = 0.0,
@@ -378,8 +380,9 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
       player.runStats[k] = math.max(0, maxTotal - (perm[k] or 0))
     end
     local isSlowed = StateMatrix.is_slowed(player, now)
+    local isSpeedBoosted = StateMatrix.is_speed_boosted(player, now)
     local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName)
+    player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
     if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
       Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
     end
@@ -392,10 +395,11 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.runStats = copy_stats(nil)
     player.stunEnd = 0.0
     player.slowEnd = 0.0
+    player.speedBoostEnd = 0.0
     player.invulnerableEnd = 0.0
     player.protectedEnd = 0.0
     local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
+    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName, false)
     if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
       Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
     end

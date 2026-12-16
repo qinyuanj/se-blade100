@@ -470,13 +470,13 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
     hv:UpdateHud({
       state = Config.PLAYER_STATE.ALIVE,
-      bladeCount = 12,
+      bladeCount = 22,
       aliveBladeCount = 0,
       reforgeRemain = 0.0,
     }, 0, 101.0)
     assert.is_false(hv.nodes.panel_reforge.Visible)
     assert.is_true(hv.nodes.label_bladeAlive.Visible)
-    assert.are.equal("刀数 0/11", hv.nodes.label_bladeAlive.Text)
+    assert.are.equal("刀数 0/21", hv.nodes.label_bladeAlive.Text)
 
     hv:UpdateHud({
       state = Config.PLAYER_STATE.DEAD,
@@ -830,7 +830,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     end
   end)
 
-  it("7. 商城永久强化条目、步进文案与上限状态准确反映 v1.1 数值", function()
+  it("7. 商城永久强化条目、步进文案与上限状态准确反映 v1.2 数值", function()
     local e = make_challenger_env({ sw = 1920, sh = 1080 })
     local r = ClientInit.start({ env = e.env })
     local shop = r.views.respawn
@@ -847,10 +847,10 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     }, {
       bladeLevel = 4,
       bladeCount = 5,
-      bladeSpeedDeg = 150,
-      bladeLength = 5.0,
-      walkSpeed = 9.6,
-      maxHealth = 400,
+      bladeSpeedDeg = 120,
+      bladeLength = 4.0,
+      walkSpeed = 7.8,
+      maxHealth = 800,
     })
 
     local cards = shop.nodes.shopCards
@@ -863,18 +863,23 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal("减时卡", cards[Config.GOODS_ID.RESPAWN_CHARM].nameLabel.Text)
 
     assert.are.equal("初始刀数永久+1", cards[Config.GOODS_ID.PERM_CNT].tierLabel.Text)
-    assert.are.equal("初始刀攻：20/110", cards[Config.GOODS_ID.PERM_LV].totalLabel.Text)
-    assert.are.equal("阵亡前刀攻：40/110", cards[Config.GOODS_ID.PERM_LV].preDeathLabel.Text)
-    assert.are.equal("初始刀数：3/11", cards[Config.GOODS_ID.PERM_CNT].totalLabel.Text)
-    assert.are.equal("阵亡前刀数：5/11", cards[Config.GOODS_ID.PERM_CNT].preDeathLabel.Text)
-    assert.are.equal("初始转速：90/330°/s", cards[Config.GOODS_ID.PERM_SPD].totalLabel.Text)
-    assert.are.equal("阵亡前转速：150/330°/s", cards[Config.GOODS_ID.PERM_SPD].preDeathLabel.Text)
-    assert.are.equal("初始刀长：3.0/11.0m", cards[Config.GOODS_ID.PERM_LEN].totalLabel.Text)
-    assert.are.equal("阵亡前刀长：5.0/11.0m", cards[Config.GOODS_ID.PERM_LEN].preDeathLabel.Text)
-    assert.are.equal("初始移速：+20%/180%", cards[Config.GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前移速：+60%/180%", cards[Config.GOODS_ID.PERM_MOVE].preDeathLabel.Text)
-    assert.are.equal("初始生命：200/1000", cards[Config.GOODS_ID.PERM_HP].totalLabel.Text)
-    assert.are.equal("阵亡前生命：400/1000", cards[Config.GOODS_ID.PERM_HP].preDeathLabel.Text)
+    assert.are.equal("初始转速永久+15°", cards[Config.GOODS_ID.PERM_SPD].tierLabel.Text)
+    assert.are.equal("初始刀长永久+0.5m", cards[Config.GOODS_ID.PERM_LEN].tierLabel.Text)
+    assert.are.equal("初始移速永久+10%", cards[Config.GOODS_ID.PERM_MOVE].tierLabel.Text)
+    assert.are.equal("初始生命永久+100", cards[Config.GOODS_ID.PERM_HP].tierLabel.Text)
+
+    assert.are.equal("初始：Lv.2 20/200", cards[Config.GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 40/200", cards[Config.GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.2 3/21", cards[Config.GOODS_ID.PERM_CNT].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 5/21", cards[Config.GOODS_ID.PERM_CNT].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.2 90/360°/s", cards[Config.GOODS_ID.PERM_SPD].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 120/360°/s", cards[Config.GOODS_ID.PERM_SPD].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.2 3.0/12.0m", cards[Config.GOODS_ID.PERM_LEN].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 4.0/12.0m", cards[Config.GOODS_ID.PERM_LEN].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.2 110%/290%", cards[Config.GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 130%/290%", cards[Config.GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.2 600/2400", cards[Config.GOODS_ID.PERM_HP].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 800/2400", cards[Config.GOODS_ID.PERM_HP].preDeathLabel.Text)
 
     shop.ctx.getGoodsPrice = function(goodsId)
       if goodsId == Config.GOODS_ID.PERM_CNT then return 60 end
@@ -886,13 +891,14 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       visible = true,
       state = Config.PLAYER_STATE.DEAD,
       respawnRemain = 7.0,
-      permStats = { lv = 2, cnt = 1, spd = 1, len = 1, move = 1, hp = 1 },
+      permStats = { lv = Config.MAX_PERM_STEPS, cnt = Config.MAX_PERM_STEPS - 1, spd = 1, len = 1, move = 1, hp = 1 },
       runStats = { lv = 2, cnt = 2, spd = 2, len = 2, move = 2, hp = 2 },
       shopItems = {},
     })
-    assert.are.equal("初始刀攻：30/110", cards[Config.GOODS_ID.PERM_LV].totalLabel.Text)
-    assert.are.equal("阵亡前刀攻：40/110", cards[Config.GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.20 200/200", cards[Config.GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 40/200", cards[Config.GOODS_ID.PERM_LV].preDeathLabel.Text)
     assert.are.equal("已购满", cards[Config.GOODS_ID.PERM_LV].buyLabel.Text)
+    assert.are.equal("60 金豆购买", cards[Config.GOODS_ID.PERM_CNT].buyLabel.Text)
     assert.are.equal("60 金豆购买", cards[Config.GOODS_ID.PERM_CNT].buyLabel.Text)
     assert.are.equal("金豆保级复活（100金豆）", shop.nodes.keepTitleLabel.Text)
     assert.are.equal("乐园币复活（20乐园币）", shop.nodes.coinTitleLabel.Text)

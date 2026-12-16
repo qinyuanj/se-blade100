@@ -12,7 +12,7 @@ Config.SPAWN_DEFAULT_Y = 2.0
 Config.SPAWN_SAMPLE_COUNT = 10
 Config.SPAWN_SAFE_MIN_DIST = 15.0
 
-Config.SKILL_MAX_LEVEL = 11
+Config.SKILL_MAX_LEVEL = 20
 Config.BASE_LEVEL = 1
 Config.MAX_LEVEL = Config.SKILL_MAX_LEVEL
 Config.BLADE_BASE_ATTACK = 10
@@ -21,32 +21,35 @@ Config.BASE_BLADE_DUR = Config.BLADE_BASE_ATTACK
 Config.STEP_BLADE_DUR = Config.BLADE_ATTACK_PER_LEVEL
 
 Config.BASE_BLADE_COUNT = 2
-Config.MAX_BLADE_COUNT = Config.SKILL_MAX_LEVEL
+Config.MAX_BLADE_COUNT = Config.BASE_BLADE_COUNT + (Config.SKILL_MAX_LEVEL - Config.BASE_LEVEL)
 
-Config.BASE_BLADE_SPEED_DEG = 60
-Config.STEP_BLADE_SPEED_DEG = 30
-Config.MAX_BLADE_SPEED_DEG = 330
+Config.BASE_BLADE_SPEED_DEG = 75
+Config.STEP_BLADE_SPEED_DEG = 15
+Config.MAX_BLADE_SPEED_DEG = 360
 
-Config.BASE_BLADE_LENGTH = 2.0
-Config.STEP_BLADE_LENGTH = 1.0
-Config.MAX_BLADE_LENGTH = 11.0
+Config.BASE_BLADE_LENGTH = 2.5
+Config.STEP_BLADE_LENGTH = 0.5
+Config.MAX_BLADE_LENGTH = 12.0
 
 Config.BASE_WALK_SPEED = 6.0
 Config.CLIMB_SPEED = 4.5
-Config.STEP_WALK_SPEED_PCT = 0.20
-Config.MAX_WALK_SPEED_BONUS = 1.80
+Config.STEP_WALK_SPEED_PCT = 0.10
+Config.MAX_WALK_SPEED_BONUS = 1.90
 Config.SLOW_SPEED_MULTIPLIER = 0.5
+Config.SPEED_BOOST_DURATION = 10.0
+Config.SPEED_BOOST_MULTIPLIER = 2.0
+Config.MAX_EFFECTIVE_WALK_SPEED = 24.0
 
-Config.BASE_MAX_HEALTH = 100
-Config.STEP_MAX_HEALTH_PCT = 1.00
-Config.MAX_HEALTH_BONUS = 9.00
-Config.MAX_HEALTH_CAP = 1000
+Config.BASE_MAX_HEALTH = 500
+Config.STEP_MAX_HEALTH = 100
+Config.MAX_HP_STEPS = Config.SKILL_MAX_LEVEL - Config.BASE_LEVEL
+Config.MAX_HEALTH_CAP = Config.BASE_MAX_HEALTH + Config.MAX_HP_STEPS * Config.STEP_MAX_HEALTH
 
 Config.BODY_RADIUS = 0.6
 Config.MAX_HEIGHT_DIFF = 2.5
 
-Config.GRID_SIZE = 8
-Config.GRID_CELL_SIZE = 25.0
+Config.GRID_SIZE = 7
+Config.GRID_CELL_SIZE = 30.0
 Config.CLASH_SUBSTEPS = 2
 Config.CLASH_SUBSTEPS_MIN = 2
 Config.CLASH_SUBSTEPS_MAX = 6
@@ -59,7 +62,7 @@ Config.MULTI_KILL_WINDOW_SECONDS = 8.0
 Config.RED_NAME_KILL_STREAK_THRESHOLD = 5
 Config.RED_NAME_SCALE = 1.5
 Config.SHUTDOWN_EXTRA_DROP_COUNT = 3
-Config.REFORGE_DURATION = 3.0
+Config.REFORGE_DURATION = 2.0
 Config.LOOT_DROP_UPGRADE_MIN = 1
 Config.LOOT_DROP_UPGRADE_MAX = 6
 
@@ -74,13 +77,13 @@ Config.ICE_DROP_SCATTER_MAX = 3.2
 Config.KILL_DROP_SCATTER_MIN = 2.5
 Config.KILL_DROP_SCATTER_MAX = 4.2
 Config.KILL_DROP_MAX_COUNT = 3
-Config.OVERFLOW_FLAT_HEAL = 30
+Config.OVERFLOW_FLAT_HEAL = 100
 
 Config.SPAWN_PROTECTED_DURATION = 5.0
-Config.ITEM_SHIELD_DURATION = 10.0
+Config.INVULNERABLE_SHIELD_DURATION = 10.0
+Config.ITEM_SHIELD_DURATION = Config.INVULNERABLE_SHIELD_DURATION
 Config.MAX_INVULNERABLE_DURATION = 15.0
 Config.MAX_MOVE_STEPS = math.floor(Config.MAX_WALK_SPEED_BONUS / Config.STEP_WALK_SPEED_PCT + 0.5)
-Config.MAX_HP_STEPS = math.floor(Config.MAX_HEALTH_BONUS / Config.STEP_MAX_HEALTH_PCT + 0.5)
 Config.OVERFLOW_HEAL_PCT = 0.20
 
 Config.ICE_KIND = {
@@ -102,7 +105,11 @@ Config.ICE_REFILL_RATIO = 0.35
 Config.ICE_REFILL_MIN = 2
 Config.ICE_MIN_BLOCK_DIST = 4.5
 Config.ICE_MIN_SPACING = 4.5
-Config.ICE_MIN_PLAYER_DIST = 8.0
+Config.ICE_MIN_PLAYER_DIST = 14.2
+Config.ICE_POI_MIN_PLAYER_DIST = 14.2
+Config.ICE_POI_ANCHOR_COOLDOWN_SEC = 20.0
+Config.ICE_POI_ZONE_RECENT_SEC = 15.0
+Config.ICE_POI_ZONE_RECENT_WEIGHT = 0.25
 Config.ICE_SPAWN_MAX_ATTEMPTS = 32
 Config.SPAWN_OBSTACLE_PAD = 1.8
 Config.ICE_OBSTACLE_PAD = 2.0
@@ -117,8 +124,6 @@ Config.UPGRADE_TYPE = {
   BLADE_LENGTH = 4,
   WALK_SPEED = 5,
   MAX_HEALTH = 6,
-  SHIELD = 7,
-  HEAL_ALL = 8,
 }
 
 Config.HELD_ITEM = {
@@ -126,6 +131,8 @@ Config.HELD_ITEM = {
   FLASHBANG = "Flashbang",
   TELEPORT = "Teleport",
   POTION = "Potion",
+  SPEED_BOOST = "SpeedBoost",
+  INVULNERABLE_SHIELD = "InvulnerableShield",
 }
 
 Config.HELD_ITEM_ORDER = {
@@ -133,15 +140,19 @@ Config.HELD_ITEM_ORDER = {
   Config.HELD_ITEM.SNOWBALL,
   Config.HELD_ITEM.POTION,
   Config.HELD_ITEM.FLASHBANG,
+  Config.HELD_ITEM.SPEED_BOOST,
+  Config.HELD_ITEM.INVULNERABLE_SHIELD,
 }
 
 Config.ICE_HELD_TARGET_SHARE = {
-  Teleport = 0.28,
-  Snowball = 0.26,
-  Potion = 0.24,
-  Flashbang = 0.22,
+  Teleport = 0.19,
+  Potion = 0.18,
+  SpeedBoost = 0.18,
+  Snowball = 0.16,
+  InvulnerableShield = 0.15,
+  Flashbang = 0.14,
 }
-Config.ICE_HELD_STOCK_RATIO = 0.25
+Config.ICE_HELD_STOCK_RATIO = 0.28
 Config.ICE_HELD_MIN_FACTOR = 0.88
 Config.ICE_HELD_NOMINAL_FACTOR = 1.10
 Config.ICE_IDLE_TTL_SEC = 45.0
@@ -151,7 +162,7 @@ Config.ICE_IDLE_RECYCLE_MAX_PER_CYCLE = 6
 
 Config.ICE_DROP_POOLS = {
   normal = {
-    categoryWeights = { upgrade = 76, held = 24 },
+    categoryWeights = { upgrade = 74, held = 26 },
     upgrades = {
       { kind = "upgrade", id = "blade_level", type = 1, weight = 1 },
       { kind = "upgrade", id = "blade_count", type = 2, weight = 1 },
@@ -159,42 +170,47 @@ Config.ICE_DROP_POOLS = {
       { kind = "upgrade", id = "blade_length", type = 4, weight = 1 },
       { kind = "upgrade", id = "walk_speed", type = 5, weight = 1 },
       { kind = "upgrade", id = "max_health", type = 6, weight = 1 },
-      { kind = "upgrade", id = "heal_all", type = 8, weight = 1 },
     },
     held = {
-      { kind = "held", id = Config.HELD_ITEM.TELEPORT, weight = 32 },
-      { kind = "held", id = Config.HELD_ITEM.POTION, weight = 28 },
-      { kind = "held", id = Config.HELD_ITEM.SNOWBALL, weight = 24 },
-      { kind = "held", id = Config.HELD_ITEM.FLASHBANG, weight = 16 },
+      { kind = "held", id = Config.HELD_ITEM.TELEPORT, weight = 6 },
+      { kind = "held", id = Config.HELD_ITEM.POTION, weight = 6 },
+      { kind = "held", id = Config.HELD_ITEM.SPEED_BOOST, weight = 5 },
+      { kind = "held", id = Config.HELD_ITEM.SNOWBALL, weight = 4 },
+      { kind = "held", id = Config.HELD_ITEM.FLASHBANG, weight = 2 },
+      { kind = "held", id = Config.HELD_ITEM.INVULNERABLE_SHIELD, weight = 2 },
     },
   },
   rare = {
-    categoryWeights = { upgrade = 72, held = 28 },
+    categoryWeights = { upgrade = 68, held = 32 },
     upgrades = {
-      { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
-      { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
-      { kind = "upgrade", id = "shield", type = 7, weight = 1 },
+      { kind = "upgrade", id = "blade_level", type = 1, weight = 3 },
+      { kind = "upgrade", id = "blade_count", type = 2, weight = 3 },
+      { kind = "upgrade", id = "blade_length", type = 4, weight = 2 },
+      { kind = "upgrade", id = "blade_speed", type = 3, weight = 2 },
     },
     held = {
-      { kind = "held", id = Config.HELD_ITEM.SNOWBALL, weight = 32 },
-      { kind = "held", id = Config.HELD_ITEM.FLASHBANG, weight = 32 },
-      { kind = "held", id = Config.HELD_ITEM.TELEPORT, weight = 20 },
-      { kind = "held", id = Config.HELD_ITEM.POTION, weight = 16 },
+      { kind = "held", id = Config.HELD_ITEM.INVULNERABLE_SHIELD, weight = 5 },
+      { kind = "held", id = Config.HELD_ITEM.FLASHBANG, weight = 5 },
+      { kind = "held", id = Config.HELD_ITEM.SNOWBALL, weight = 5 },
+      { kind = "held", id = Config.HELD_ITEM.SPEED_BOOST, weight = 4 },
+      { kind = "held", id = Config.HELD_ITEM.TELEPORT, weight = 3 },
+      { kind = "held", id = Config.HELD_ITEM.POTION, weight = 3 },
     },
   },
   rare_high = {
-    categoryWeights = { upgrade = 70, held = 30 },
+    categoryWeights = { upgrade = 64, held = 36 },
     upgrades = {
-      { kind = "upgrade", id = "shield", type = 7, weight = 3 },
-      { kind = "upgrade", id = "heal_all", type = 8, weight = 1 },
-      { kind = "upgrade", id = "blade_level", type = 1, weight = 2 },
-      { kind = "upgrade", id = "blade_count", type = 2, weight = 2 },
+      { kind = "upgrade", id = "blade_level", type = 1, weight = 4 },
+      { kind = "upgrade", id = "blade_count", type = 2, weight = 4 },
+      { kind = "upgrade", id = "blade_length", type = 4, weight = 2 },
     },
     held = {
-      { kind = "held", id = Config.HELD_ITEM.FLASHBANG, weight = 30 },
-      { kind = "held", id = Config.HELD_ITEM.SNOWBALL, weight = 28 },
-      { kind = "held", id = Config.HELD_ITEM.TELEPORT, weight = 24 },
-      { kind = "held", id = Config.HELD_ITEM.POTION, weight = 18 },
+      { kind = "held", id = Config.HELD_ITEM.INVULNERABLE_SHIELD, weight = 7 },
+      { kind = "held", id = Config.HELD_ITEM.FLASHBANG, weight = 5 },
+      { kind = "held", id = Config.HELD_ITEM.SNOWBALL, weight = 4 },
+      { kind = "held", id = Config.HELD_ITEM.SPEED_BOOST, weight = 4 },
+      { kind = "held", id = Config.HELD_ITEM.TELEPORT, weight = 3 },
+      { kind = "held", id = Config.HELD_ITEM.POTION, weight = 2 },
     },
   },
 }
@@ -220,7 +236,7 @@ Config.MAX_RESPAWN_CHARMS = 12
 Config.RESPAWN_CHARM_INSTANT_MIN = 0.5
 Config.RESPAWN_PAUSE_MAX_SECONDS = 15.0
 Config.DEATH_SNAPSHOT_GRACE_SECONDS = 3.0
-Config.MAX_PERM_STEPS = 2
+Config.MAX_PERM_STEPS = Config.SKILL_MAX_LEVEL - Config.BASE_LEVEL
 
 Config.GOODS_ID = {
   PERM_LV = "axZUj1BQdlxA3I4+",
@@ -260,7 +276,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 3,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久转速+30°/s",
+    label = "永久转速+15°/s",
   },
   {
     goodsId = Config.GOODS_ID.PERM_LEN,
@@ -269,7 +285,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 4,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久刀长+1.0m",
+    label = "永久刀长+0.5m",
   },
   {
     goodsId = Config.GOODS_ID.PERM_MOVE,
@@ -278,7 +294,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 5,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久移速+20%",
+    label = "永久移速+10%",
   },
   {
     goodsId = Config.GOODS_ID.PERM_HP,
@@ -287,7 +303,7 @@ Config.SHOP_CATALOG = {
     upgradeType = 6,
     currency = "gold",
     cap = Config.MAX_PERM_STEPS,
-    label = "永久生命+100%",
+    label = "永久生命+100",
   },
   {
     goodsId = Config.GOODS_ID.RESPAWN_CHARM,
@@ -324,6 +340,7 @@ Config.ATTRS = {
   PROTECTED_END = "B_ProtectedEnd",
   STUN_END = "B_StunEnd",
   SLOW_END = "B_SlowEnd",
+  SPEED_BOOST_END = "B_SpeedBoostEnd",
   HELD_ITEM = "B_HeldItem",
   IS_LEADER = "B_IsLeader",
   STATE = "B_State",
@@ -412,9 +429,9 @@ Config.BLADE_HEIGHT_OFFSET = 1.0
 Config.ICE_RARE_EFFECT_ID = "official://effect/432"
 
 Config.BLADE_TIERS = {
-  { minLevel = 8, tier = 4, r = 255, g = 80, b = 80, thicknessScale = 1.50, glowIntensity = 35 },
-  { minLevel = 5, tier = 3, r = 190, g = 90, b = 255, thicknessScale = 1.30, glowIntensity = 20 },
-  { minLevel = 3, tier = 2, r = 70, g = 180, b = 255, thicknessScale = 1.15, glowIntensity = 10 },
+  { minLevel = 16, tier = 4, r = 255, g = 80, b = 80, thicknessScale = 1.50, glowIntensity = 35 },
+  { minLevel = 11, tier = 3, r = 190, g = 90, b = 255, thicknessScale = 1.30, glowIntensity = 20 },
+  { minLevel = 6, tier = 2, r = 70, g = 180, b = 255, thicknessScale = 1.15, glowIntensity = 10 },
   { minLevel = 1, tier = 1, r = 220, g = 235, b = 255, thicknessScale = 1.00, glowIntensity = 0 },
 }
 
@@ -529,26 +546,6 @@ Config.LOOT_DROP_VISUALS = {
     glow = false,
     glowIntensity = 18,
   },
-  shield = {
-    label = "护盾",
-    meshId = "official://mesh/57362",
-    skinId = "official://skin/57362_0",
-    scale = 0.42,
-    color = { r = 255, g = 215, b = 65 },
-    accentColor = { r = 255, g = 245, b = 170 },
-    glow = true,
-    glowIntensity = 42,
-  },
-  heal_all = {
-    label = "满血",
-    meshId = "official://mesh/400620",
-    skinId = "official://skin/400620_0",
-    scale = 0.65,
-    color = { r = 70, g = 240, b = 140 },
-    accentColor = { r = 180, g = 255, b = 210 },
-    glow = false,
-    glowIntensity = 20,
-  },
   Snowball = {
     label = "冰雪球",
     meshId = "official://mesh/40246",
@@ -590,6 +587,32 @@ Config.LOOT_DROP_VISUALS = {
     accentColor = { r = 180, g = 255, b = 200 },
     glow = false,
     glowIntensity = 22,
+  },
+  SpeedBoost = {
+    label = "加速符",
+    -- 实测 official://mesh/59482 nativeSize=(7,2,8) 默认平躺，绕 X 转 -90° 竖立（worldScale=0.19 实高 1.52m 贴地零穿地）
+    meshId = "official://mesh/59482",
+    skinId = "official://skin/59482_0",
+    scale = 0.095,
+    offsetY = 0.78,
+    rotationOffset = { x = -math.pi / 2, y = 0.0, z = 0.0 },
+    pivotOffset = { x = 0.0, y = 0.19, z = 0.0 },
+    color = { r = 64, g = 255, b = 176 },
+    accentColor = { r = 180, g = 255, b = 225 },
+    glow = true,
+    glowIntensity = 38,
+  },
+  InvulnerableShield = {
+    label = "无敌盾",
+    -- 实测 official://mesh/57362 nativeSize=(0.5,2.5,2.0) 枢轴在底面正中心，worldScale=0.60 实高 1.50m
+    meshId = "official://mesh/57362",
+    skinId = "official://skin/57362_0",
+    scale = 0.30,
+    offsetY = 0.0,
+    color = { r = 255, g = 215, b = 65 },
+    accentColor = { r = 255, g = 245, b = 170 },
+    glow = true,
+    glowIntensity = 42,
   },
 }
 
@@ -645,6 +668,15 @@ Config.FRESNEL_SLOW = {
   b = 255,
   a = 255,
   intensity = 25,
+}
+
+Config.FRESNEL_SPEED_BOOST = {
+  scale = 0.55,
+  r = 64,
+  g = 255,
+  b = 176,
+  a = 255,
+  intensity = 30,
 }
 
 Config.FRESNEL_NONE = {

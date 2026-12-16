@@ -52,17 +52,23 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
     assert.is_false(host.set_climb_enabled(dummyUid, true))
     assert.is_false(dChar.controller.climbEnabled)
 
-    local bot1 = rt:spawn_bot({ x = 0.0, y = 0.0, z = -31.5 })
-    local bot2 = rt:spawn_bot({ x = 2.5, y = 0.0, z = -31.5 })
+    local bot1 = rt:spawn_bot({ x = 0.0, y = 0.0, z = -34.5 })
+    local bot2 = rt:spawn_bot({ x = 2.5, y = 0.0, z = -34.5 })
     assert.is_not_nil(bot1)
     assert.is_not_nil(bot2)
+    bot1.runStats = { lv = 2, cnt = 2 }
+    bot1.stats = Stats.compute(bot1.permStats, bot1.runStats, false, false, false)
+    Stats.refill_blades(bot1)
+    bot2.runStats = { lv = 2, cnt = 2 }
+    bot2.stats = Stats.compute(bot2.permStats, bot2.runStats, false, false, false)
+    Stats.refill_blades(bot2)
     local b1Char = host:get_character(bot1.userId)
     local b2Char = host:get_character(bot2.userId)
     assert.is_false(b1Char.controller.climbEnabled)
     assert.is_false(b1Char.controller.states.Climbing)
     assert.are.equal(Config.CLIMB_SPEED, b1Char.controller.climbSpeed)
 
-    rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 1.2, 0.0, -30.5, host.rand)
+    rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 1.2, 0.0, -33.5, host.rand)
     bot1.protectedEnd = 0.0
     bot2.protectedEnd = 0.0
     for _ = 1, 60 do

@@ -50,15 +50,24 @@ function Stats.blade_max_dur(level)
   return Config.BASE_BLADE_DUR + Config.STEP_BLADE_DUR * (clampedLv - Config.BASE_LEVEL)
 end
 
-function Stats.compute_walk_speed(permStats, runStats, isSlowed)
+function Stats.compute_walk_speed(permStats, runStats, isSlowed, isSpeedBoosted)
   local moveBonus = ((permStats and permStats.move) or 0) + ((runStats and runStats.move) or 0)
   local moveSteps = Stats.clamp(moveBonus, 0, Config.MAX_MOVE_STEPS)
   local walkPct = Stats.clamp(moveSteps * Config.STEP_WALK_SPEED_PCT, 0, Config.MAX_WALK_SPEED_BONUS)
-  local slowMul = isSlowed and Config.SLOW_SPEED_MULTIPLIER or 1.0
-  return Config.BASE_WALK_SPEED * (1.0 + walkPct) * slowMul
+  local speed = Config.BASE_WALK_SPEED * (1.0 + walkPct)
+  if isSpeedBoosted == true then
+    speed = speed * Config.SPEED_BOOST_MULTIPLIER
+  end
+  if isSlowed == true then
+    speed = speed * Config.SLOW_SPEED_MULTIPLIER
+  end
+  if Config.MAX_EFFECTIVE_WALK_SPEED and speed > Config.MAX_EFFECTIVE_WALK_SPEED then
+    speed = Config.MAX_EFFECTIVE_WALK_SPEED
+  end
+  return speed
 end
 
-function Stats.compute(permStats, runStats, isSlowed, isRedName)
+function Stats.compute(permStats, runStats, isSlowed, isRedName, isSpeedBoosted)
   local perm = permStats or {}
   local run = runStats or {}
 
@@ -66,7 +75,6 @@ function Stats.compute(permStats, runStats, isSlowed, isRedName)
   local cntBonus = (perm.cnt or 0) + (run.cnt or 0)
   local spdBonus = (perm.spd or 0) + (run.spd or 0)
   local lenBonus = (perm.len or 0) + (run.len or 0)
-  local moveBonus = (perm.move or 0) + (run.move or 0)
   local hpBonus = (perm.hp or 0) + (run.hp or 0)
 
   local bladeLevel = Stats.clamp(Config.BASE_LEVEL + lvBonus, Config.BASE_LEVEL, Config.MAX_LEVEL)
@@ -83,19 +91,14 @@ function Stats.compute(permStats, runStats, isSlowed, isRedName)
     Config.MAX_BLADE_LENGTH
   )
 
-  local moveSteps = Stats.clamp(moveBonus, 0, Config.MAX_MOVE_STEPS)
-  local walkPct = Stats.clamp(moveSteps * Config.STEP_WALK_SPEED_PCT, 0, Config.MAX_WALK_SPEED_BONUS)
-  local slowMul = isSlowed and Config.SLOW_SPEED_MULTIPLIER or 1.0
-  local walkSpeed = Config.BASE_WALK_SPEED * (1.0 + walkPct) * slowMul
+  local walkSpeed = Stats.compute_walk_speed(perm, run, isSlowed, isSpeedBoosted)
 
   local hpSteps = Stats.clamp(hpBonus, 0, Config.MAX_HP_STEPS)
-  local hpPct
-  if hpSteps >= Config.MAX_HP_STEPS then
-    hpPct = Config.MAX_HEALTH_BONUS
-  else
-    hpPct = Stats.clamp(hpSteps * Config.STEP_MAX_HEALTH_PCT, 0, Config.MAX_HEALTH_BONUS)
-  end
-  local maxHealth = Stats.round(Config.BASE_MAX_HEALTH * (1.0 + hpPct))
+  local maxHealth = Stats.clamp(
+    Config.BASE_MAX_HEALTH + hpSteps * Config.STEP_MAX_HEALTH,
+    Config.BASE_MAX_HEALTH,
+    Config.MAX_HEALTH_CAP
+  )
 
   return {
     bladeLevel = bladeLevel,
@@ -209,11 +212,12 @@ local UPGRADE_RUN_KEY = {
 
 function Stats.apply_invulnerable_state(player, duration, now, opts)
   local tNow = now or 0.0
-  local dur = duration or Config.ITEM_SHIELD_DURATION
+  local dur = duration or Config.INVULNERABLE_SHIELD_DURATION
   local cfg = opts or {}
+  local curEnd = player.invulnerableEnd or 0.0
 
   if cfg.purify == false then
-    player.invulnerableEnd = math.max(player.invulnerableEnd or 0.0, tNow + dur)
+    player.invulnerableEnd = math.max(curEnd, tNow + dur)
     return {
       invulnerableEnd = player.invulnerableEnd,
       purifiedStun = false,
@@ -223,11 +227,10 @@ function Stats.apply_invulnerable_state(player, duration, now, opts)
 
   local maxDur = cfg.maxDuration or Config.MAX_INVULNERABLE_DURATION
   if cfg.accumulate == false then
-    player.invulnerableEnd = math.max(player.invulnerableEnd or 0.0, tNow + math.min(maxDur, dur))
+    player.invulnerableEnd = math.max(curEnd, tNow + math.min(maxDur, dur))
   else
-    local remain = math.max(0.0, (player.invulnerableEnd or 0.0) - tNow)
-    local nextRemain = math.min(maxDur, remain + dur)
-    player.invulnerableEnd = tNow + nextRemain
+    local nextEnd = math.min(tNow + maxDur, math.max(curEnd, tNow) + dur)
+    player.invulnerableEnd = math.max(curEnd, nextEnd)
   end
 
   local purifiedStun = ((player.stunEnd or 0.0) - TIME_EPS) > tNow
@@ -236,12 +239,27 @@ function Stats.apply_invulnerable_state(player, duration, now, opts)
   player.stunEnd = 0.0
   player.slowEnd = 0.0
   if cfg.recomputeStats ~= false then
-    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
+    local isSpeedBoosted = ((player.speedBoostEnd or 0.0) - TIME_EPS) > tNow
+    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName, isSpeedBoosted)
   end
   return {
     invulnerableEnd = player.invulnerableEnd,
     purifiedStun = purifiedStun,
     purifiedSlow = purifiedSlow,
+  }
+end
+
+function Stats.apply_speed_boost_state(player, now, duration)
+  local tNow = now or 0.0
+  local dur = duration or Config.SPEED_BOOST_DURATION
+
+  player.speedBoostEnd = math.max(player.speedBoostEnd or 0.0, tNow + dur)
+  local isSlowed = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
+  local isSpeedBoosted = ((player.speedBoostEnd or 0.0) - TIME_EPS) > tNow
+  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
+  return {
+    speedBoostEnd = player.speedBoostEnd,
+    duration = dur,
   }
 end
 
@@ -253,9 +271,10 @@ function Stats.apply_spawn_protected_state(player, now, duration, opts)
   player.invulnerableEnd = 0.0
   player.stunEnd = 0.0
   player.slowEnd = 0.0
+  player.speedBoostEnd = 0.0
   player.protectedEnd = math.max(player.protectedEnd or 0.0, tNow + dur)
   if cfg.recomputeStats ~= false then
-    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
+    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName, false)
   end
   return {
     protectedEnd = player.protectedEnd,
@@ -264,7 +283,9 @@ end
 
 function Stats.apply_upgrade(player, upgradeType, now, opts)
   local ut = Config.UPGRADE_TYPE
-  local isSlowed = (player.slowEnd or 0.0) > (now or 0.0)
+  local tNow = now or 0.0
+  local isSlowed = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
+  local isSpeedBoosted = ((player.speedBoostEnd or 0.0) - TIME_EPS) > tNow
   local overflow = false
   local speedChanged = false
   local healAmount = 0
@@ -273,23 +294,31 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
   local oldMaxDur = player.stats and player.stats.bladeMaxDur or 0
 
   local runKey = UPGRADE_RUN_KEY[upgradeType]
-  if runKey then
-    if is_upgrade_capped(player, upgradeType) then
-      overflow = true
-    else
-      if upgradeType == ut.MAX_HEALTH then
-        oldMaxHealth = player.stats.maxHealth
-      elseif upgradeType == ut.BLADE_SPEED then
-        speedChanged = true
-      end
-      player.runStats[runKey] = (player.runStats[runKey] or 0) + 1
-    end
-  elseif upgradeType == ut.SHIELD then
-    Stats.apply_invulnerable_state(player, Config.ITEM_SHIELD_DURATION, now, { recomputeStats = false })
-    isSlowed = false
+  if not runKey then
+    return {
+      upgradeType = upgradeType,
+      applied = false,
+      overflow = false,
+      atMax = false,
+      healAmount = 0,
+      speedChanged = false,
+      newOmegaRad = player.stats and player.stats.bladeSpeedRad or 0.0,
+      repairedBladeSlot = nil,
+    }
   end
 
-  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName)
+  if is_upgrade_capped(player, upgradeType) then
+    overflow = true
+  else
+    if upgradeType == ut.MAX_HEALTH then
+      oldMaxHealth = player.stats.maxHealth
+    elseif upgradeType == ut.BLADE_SPEED then
+      speedChanged = true
+    end
+    player.runStats[runKey] = (player.runStats[runKey] or 0) + 1
+  end
+
+  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
 
   if oldMaxHealth then
     local delta = player.stats.maxHealth - oldMaxHealth
@@ -297,10 +326,6 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
       player.health = math.min(player.stats.maxHealth, player.health + delta)
       healAmount = delta
     end
-  elseif upgradeType == ut.HEAL_ALL then
-    local beforeHp = player.health
-    player.health = player.stats.maxHealth
-    healAmount = player.health - beforeHp
   elseif overflow then
     local bonus = (opts and opts.flatOverflowHeal ~= nil)
       and opts.flatOverflowHeal
@@ -310,6 +335,7 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
     healAmount = player.health - beforeHp
   end
 
+  local repairedBladeSlot = nil
   if opts and opts.refillAllBlades then
     Stats.refill_blades(player)
   else
@@ -343,30 +369,35 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
       for i = newCount + 1, #blades do
         blades[i] = nil
       end
-      if Stats.count_alive_blades(player) > 0 then
-        player.reforgeEnd = 0.0
-      end
-    else
-      Stats.repair_one_blade(player)
     end
+
+    -- 拾取任意 6 项强化（含刀数+1），若仍有碎刀/受损槽均立即恢复 1 把刀并清重铸计时
+    repairedBladeSlot = Stats.repair_one_blade(player)
   end
 
   return {
     upgradeType = upgradeType,
+    applied = true,
     overflow = overflow,
-    atMax = runKey ~= nil and is_upgrade_capped(player, upgradeType) or false,
+    atMax = is_upgrade_capped(player, upgradeType),
     healAmount = healAmount,
     speedChanged = speedChanged,
     newOmegaRad = player.stats.bladeSpeedRad,
+    repairedBladeSlot = repairedBladeSlot,
   }
 end
 
-function Stats.apply_held_item(player, itemId)
+function Stats.apply_held_item(player, itemId, opts)
   local prev = player.heldItem or ""
   player.heldItem = itemId or ""
+  local repairedBladeSlot = nil
+  if opts and opts.repairOneBlade == true then
+    repairedBladeSlot = Stats.repair_one_blade(player)
+  end
   return {
     itemId = player.heldItem,
     replaced = (prev ~= "") and prev or nil,
+    repairedBladeSlot = repairedBladeSlot,
   }
 end
 

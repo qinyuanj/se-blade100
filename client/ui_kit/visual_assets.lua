@@ -87,6 +87,25 @@ VisualAssets.HELD_ITEM_VISUALS = {
     offsetZ = 0.0,
     r = 90, g = 235, b = 130, glow = false,
   },
+  SpeedBoost = {
+    meshId = "official://mesh/59482",
+    skinId = "official://skin/59482_0",
+    scale = 0.12,
+    offsetX = 0.0,
+    offsetY = 2.85,
+    offsetZ = 0.0,
+    rotationOffset = { x = -math.pi / 2, y = 0.0, z = 0.0 },
+    r = 64, g = 255, b = 176, glow = true,
+  },
+  InvulnerableShield = {
+    meshId = "official://mesh/57362",
+    skinId = "official://skin/57362_0",
+    scale = 0.38,
+    offsetX = 0.0,
+    offsetY = 2.35,
+    offsetZ = 0.0,
+    r = 255, g = 215, b = 65, glow = true,
+  },
 }
 
 VisualAssets.FX_ASSETS = {
@@ -175,6 +194,20 @@ VisualAssets.FX_ASSETS = {
       duration = 1.0,
       volume = 90,
     },
+    SpeedBoost = {
+      effectId = "official://effect/2423",
+      trailEffectId = "official://effect/1986",
+      audioId = "official://audio/10757",
+      duration = 1.0,
+      trailDuration = 10.0,
+      volume = 92,
+    },
+    InvulnerableShield = {
+      effectId = "official://effect/3290",
+      audioId = "official://audio/14847",
+      duration = 1.2,
+      volume = 95,
+    },
   },
 }
 
@@ -242,7 +275,7 @@ VisualAssets.COMBAT_JUICE = {
   ICE_SQUASH_OVERSHOOT_XZ = 0.95,
   HITSTOP_DURATION = 0.045,
   HITSTOP_COOLDOWN = 0.25,
-  HEAVY_HIT_DAMAGE_THRESHOLD = 25,
+  HEAVY_HIT_DAMAGE_THRESHOLD = 60,
   HEAVY_HIT_HP_RATIO = 0.25,
   TRAUMA_DECAY_PER_SEC = 1.6,
   TRAUMA_MIN_SHAKE = 0.04,

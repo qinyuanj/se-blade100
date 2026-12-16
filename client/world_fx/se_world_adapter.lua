@@ -28,6 +28,7 @@ local ATTR_KEYS = {
   Config.ATTRS.PROTECTED_END,
   Config.ATTRS.STUN_END,
   Config.ATTRS.SLOW_END,
+  Config.ATTRS.SPEED_BOOST_END,
   Config.ATTRS.HELD_ITEM,
   Config.ATTRS.IS_LEADER,
   Config.ATTRS.STATE,
@@ -419,6 +420,9 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local activeHeld = {}
   local activeHeldKind = {}
   local activeHeldFrame = {}
+  local speedTrailPool = {}
+  local activeSpeedTrails = {}
+  local activeSpeedTrailFrame = {}
   local debugMarkerPool = {}
   local debugMarkerActive = {}
   local debugMarkerActiveCount = 0
@@ -1227,6 +1231,9 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     activeHeld = {}
     activeHeldKind = {}
     activeHeldFrame = {}
+    speedTrailPool = {}
+    activeSpeedTrails = {}
+    activeSpeedTrailFrame = {}
     debugMarkerPool = {}
     debugMarkerActive = {}
     debugMarkerActiveCount = 0
@@ -1633,6 +1640,26 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     slotMapPool[#slotMapPool + 1] = slots
   end
 
+  local heldRotOffsetByItem = {}
+  local canMulHeldCFrame = false
+  if cframeNew and vec3New and cframeLib and cframeLib.FromEulerAnglesXYZ then
+    local okMul = pcall(function()
+      local base = useFastHeldCFrame and cframeNew(1.0, 2.0, 3.0) or cframeNew(vec3New(1.0, 2.0, 3.0))
+      local rot = cframeLib.FromEulerAnglesXYZ(-math.pi / 2, 0.0, 0.0)
+      local combined = base * rot
+      return combined ~= nil
+    end)
+    if okMul then
+      canMulHeldCFrame = true
+      for itemKey, cfg in pairs(VisualAssets.HELD_ITEM_VISUALS or {}) do
+        if cfg and Protocol.is_nonzero_vec3(cfg.rotationOffset) then
+          local rot = cfg.rotationOffset
+          heldRotOffsetByItem[itemKey] = cframeLib.FromEulerAnglesXYZ(rot.x or 0.0, rot.y or 0.0, rot.z or 0.0)
+        end
+      end
+    end
+  end
+
   local function create_held_unit(itemId)
     if hostDisposed or not World or not World.CreateUnit or not vec3New then
       return nil
@@ -1660,7 +1687,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return unit
   end
 
-  local function update_held_unit(unit, x, y, z)
+  local function update_held_unit(unit, x, y, z, itemId)
     local cache = heldStateCache[unit]
     if not cache then
       cache = {}
@@ -1670,11 +1697,14 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       unit.ModelVisible = true
       cache.visible = true
     end
-    if useFastHeldCFrame then
-      unit:PivotTo(cframeNew(x, y, z))
-    else
-      unit:PivotTo(cframeNew(vec3New(x, y, z)))
+    local cf = useFastHeldCFrame and cframeNew(x, y, z) or cframeNew(vec3New(x, y, z))
+    if canMulHeldCFrame and itemId ~= nil then
+      local rotCf = heldRotOffsetByItem[itemId]
+      if rotCf ~= nil then
+        cf = cf * rotCf
+      end
     end
+    unit:PivotTo(cf)
   end
 
   local function hide_held_unit(unit)
@@ -1683,6 +1713,47 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       cache.visible = false
     end
     unit.ModelVisible = false
+  end
+
+  local speedBoostFxCfg = VisualAssets.FX_ASSETS
+    and VisualAssets.FX_ASSETS.held_item_used
+    and VisualAssets.FX_ASSETS.held_item_used.SpeedBoost
+  local speedTrailEffectId = (speedBoostFxCfg and speedBoostFxCfg.trailEffectId) or "official://effect/1986"
+  local speedTrailDuration = (speedBoostFxCfg and speedBoostFxCfg.trailDuration) or Config.SPEED_BOOST_DURATION or 10.0
+
+  local function create_speed_trail_unit(x, y, z)
+    if hostDisposed or not World or not World.CreateUnit or not vec3New or not speedTrailEffectId or speedTrailEffectId == "" then
+      return nil
+    end
+    local ok, created = pcall(World.CreateUnit, World, "EffectUnit", {
+      EffectId = speedTrailEffectId,
+      Position = vec3New(x, y, z),
+      Duration = speedTrailDuration,
+      ForceLoop = true,
+      Visible = true,
+      IsMute = true,
+    })
+    return ok and created or nil
+  end
+
+  local function update_speed_trail_unit(unit, x, y, z)
+    if unit == nil or not vec3New then
+      return
+    end
+    local pos = vec3New(x, y, z)
+    if unit.PivotTo and cframeNew then
+      pcall(unit.PivotTo, unit, useFastHeldCFrame and cframeNew(x, y, z) or cframeNew(pos))
+    else
+      pcall(write_pos_prop, unit, pos)
+    end
+    safe_set(unit, "Visible", true)
+  end
+
+  local function hide_speed_trail_unit(unit)
+    if unit == nil then
+      return
+    end
+    safe_set(unit, "Visible", false)
   end
 
   local function create_debug_marker_unit()
@@ -2029,7 +2100,29 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       activeHeldKind[userId] = itemId
     end
     activeHeldFrame[userId] = visualFrameId
-    update_held_unit(heldUnit, x, y, z)
+    update_held_unit(heldUnit, x, y, z, itemId)
+  end
+
+  function visuals.sync_speed_boost_trail(userId, x, y, z)
+    local unit = activeSpeedTrails[userId]
+    if unit == nil then
+      local pn = #speedTrailPool
+      if pn > 0 then
+        unit = speedTrailPool[pn]
+        speedTrailPool[pn] = nil
+        if unit.Restart then
+          pcall(unit.Restart, unit)
+        end
+      else
+        unit = create_speed_trail_unit(x, y, z)
+      end
+      if unit == nil then
+        return
+      end
+      activeSpeedTrails[userId] = unit
+    end
+    activeSpeedTrailFrame[userId] = visualFrameId
+    update_speed_trail_unit(unit, x, y, z)
   end
 
   function visuals.sync_red_name_badge(userId, displayName, killStreak, isRedName)
@@ -2415,6 +2508,15 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         activeHeld[uid] = nil
         activeHeldKind[uid] = nil
         activeHeldFrame[uid] = nil
+      end
+    end
+
+    for uid, unit in pairs(activeSpeedTrails) do
+      if activeSpeedTrailFrame[uid] ~= visualFrameId then
+        hide_speed_trail_unit(unit)
+        speedTrailPool[#speedTrailPool + 1] = unit
+        activeSpeedTrails[uid] = nil
+        activeSpeedTrailFrame[uid] = nil
       end
     end
 

@@ -74,7 +74,7 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     assert.is_true(char1.attrs.B_IsLeader)
     assert.are.equal("leader", char1.fresnel.mode)
     assert.are.equal(6.0, p1.stats.walkSpeed)
-    assert.are.equal(100, p1.stats.maxHealth)
+    assert.are.equal(Config.BASE_MAX_HEALTH, p1.stats.maxHealth)
     assert.are.equal(10, p1.stats.bladeMaxDur)
     assert.are.equal(2, p1.stats.bladeCount)
 
@@ -370,18 +370,18 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     end
     assert.are.equal("p3", rt:get_leader_user_id())
 
-    for _ = 1, 10 do
+    for _ = 1, 19 do
       Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     end
     p2.health = 50
-    p2.blades = { 110, 0 }
+    p2.blades = { 200, 0 }
     rt:sync_player(p2, host.now())
     host:set_rand_seq({ 0.0 })
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
 
-    assert.are.equal(11, p2.stats.bladeLevel)
+    assert.are.equal(Config.MAX_LEVEL, p2.stats.bladeLevel)
     assert.are.equal(p2.stats.maxHealth, p2.health)
-    assert.same({ 110, 110 }, p2.blades)
+    assert.same({ 200, 200 }, p2.blades)
     local lastBounty
     for _, batch in ipairs(host:get_fx_batches()) do
       for _, ev in ipairs(batch) do

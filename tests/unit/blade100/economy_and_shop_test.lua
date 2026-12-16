@@ -56,7 +56,7 @@ local function kill_by_pvp(host, rt, killerId, victimId)
 end
 
 describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)", function()
-  it("永久属性 1~6 单项硬上限 +2 档、满档服务端拒收、等待期购买于本次复活生效且受总硬上限约束", function()
+  it("永久属性 1~6 单项硬上限 19 档、满档服务端拒收、等待期购买于本次复活生效且受总硬上限约束", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 701 })
     local rt = Runtime.new(host)
 
@@ -81,33 +81,31 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     }
 
     for idx, entry in ipairs(permGoods) do
-      local r1 = rt:on_purchase_completed("buyer", entry.goodsId, 1, "tx_1_" .. tostring(idx))
-      assert.is_true(r1.ok)
-      assert.are.equal(1, buyer.permStats[entry.key])
+      for step = 1, Config.MAX_PERM_STEPS do
+        local r = rt:on_purchase_completed("buyer", entry.goodsId, 1, "tx_" .. tostring(step) .. "_" .. tostring(idx))
+        assert.is_true(r.ok)
+        assert.are.equal(step, buyer.permStats[entry.key])
+      end
 
-      local r2 = rt:on_purchase_completed("buyer", entry.goodsId, 1, "tx_2_" .. tostring(idx))
-      assert.is_true(r2.ok)
-      assert.are.equal(2, buyer.permStats[entry.key])
-
-      local r3 = rt:on_purchase_completed("buyer", entry.goodsId, 1, "tx_3_" .. tostring(idx))
-      assert.is_false(r3.ok)
-      assert.are.equal("perm_stat_capped", r3.reason)
-      assert.are.equal(2, buyer.permStats[entry.key])
+      local rOver = rt:on_purchase_completed("buyer", entry.goodsId, 1, "tx_over_" .. tostring(idx))
+      assert.is_false(rOver.ok)
+      assert.are.equal("perm_stat_capped", rOver.reason)
+      assert.are.equal(Config.MAX_PERM_STEPS, buyer.permStats[entry.key])
     end
 
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 240, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, buyer.state)
-    assert.are.equal(3, buyer.stats.bladeLevel)
-    assert.are.equal(30, buyer.stats.bladeMaxDur)
-    assert.are.equal(4, buyer.stats.bladeCount)
-    assert.are.equal(120, buyer.stats.bladeSpeedDeg)
-    assert.is_near(4.0, buyer.stats.bladeLength, 1e-9)
-    assert.is_near(8.4, buyer.stats.walkSpeed, 1e-9)
-    assert.are.equal(300, buyer.stats.maxHealth)
-    assert.are.equal(300, buyer.health)
+    assert.are.equal(Config.MAX_LEVEL, buyer.stats.bladeLevel)
+    assert.are.equal(200, buyer.stats.bladeMaxDur)
+    assert.are.equal(Config.MAX_BLADE_COUNT, buyer.stats.bladeCount)
+    assert.are.equal(Config.MAX_BLADE_SPEED_DEG, buyer.stats.bladeSpeedDeg)
+    assert.is_near(Config.MAX_BLADE_LENGTH, buyer.stats.bladeLength, 1e-9)
+    assert.is_near(17.4, buyer.stats.walkSpeed, 1e-9)
+    assert.are.equal(Config.MAX_HEALTH_CAP, buyer.stats.maxHealth)
+    assert.are.equal(Config.MAX_HEALTH_CAP, buyer.health)
 
-    for _ = 1, 10 do
+    for _ = 1, 5 do
       Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
       Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
       Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
@@ -115,12 +113,12 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
       Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
       Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
     end
-    assert.are.equal(11, buyer.stats.bladeLevel)
-    assert.are.equal(11, buyer.stats.bladeCount)
-    assert.are.equal(330, buyer.stats.bladeSpeedDeg)
-    assert.is_near(11.0, buyer.stats.bladeLength, 1e-9)
-    assert.is_near(16.8, buyer.stats.walkSpeed, 1e-9)
-    assert.are.equal(1000, buyer.stats.maxHealth)
+    assert.are.equal(Config.MAX_LEVEL, buyer.stats.bladeLevel)
+    assert.are.equal(Config.MAX_BLADE_COUNT, buyer.stats.bladeCount)
+    assert.are.equal(Config.MAX_BLADE_SPEED_DEG, buyer.stats.bladeSpeedDeg)
+    assert.is_near(Config.MAX_BLADE_LENGTH, buyer.stats.bladeLength, 1e-9)
+    assert.is_near(17.4, buyer.stats.walkSpeed, 1e-9)
+    assert.are.equal(Config.MAX_HEALTH_CAP, buyer.stats.maxHealth)
   end)
 
   it("减复活道具上限 12 个、超限服务端拒收，等待期间购买立减当前倒计时 5s 并最低钳制 0.5s", function()
@@ -242,7 +240,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.same({ lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }, hero.permStats)
     assert.are.equal(2, hero.stats.bladeLevel)
     assert.are.equal(3, hero.stats.bladeCount)
-    assert.are.equal(100, hero.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, hero.health)
     assert.same({ 20, 20, 20 }, hero.blades)
     assert.is_near(coinTime + 5.0, hero.protectedEnd, 1e-6)
     assert.are.equal(0.0, hero.invulnerableEnd)
@@ -275,9 +273,9 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.are.equal(4, hero.stats.bladeCount)
     assert.are.equal(90, hero.stats.bladeSpeedDeg)
     assert.is_near(3.0, hero.stats.bladeLength, 1e-9)
-    assert.is_near(7.2, hero.stats.walkSpeed, 1e-9)
-    assert.are.equal(200, hero.stats.maxHealth)
-    assert.are.equal(200, hero.health)
+    assert.is_near(6.6, hero.stats.walkSpeed, 1e-9)
+    assert.are.equal(600, hero.stats.maxHealth)
+    assert.are.equal(600, hero.health)
     assert.same({ 50, 50, 50, 50 }, hero.blades)
     assert.are.equal(Config.HELD_ITEM.FLASHBANG, hero.heldItem)
     assert.is_near(keepTime + 5.0, hero.protectedEnd, 1e-6)
@@ -427,8 +425,8 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal(3, hero.stats.bladeCount)
     assert.are.equal(90, hero.stats.bladeSpeedDeg)
     assert.is_near(3.0, hero.stats.bladeLength, 1e-9)
-    assert.are.equal(200, hero.stats.maxHealth)
-    assert.are.equal(200, hero.health)
+    assert.are.equal(600, hero.stats.maxHealth)
+    assert.are.equal(600, hero.health)
     assert.same({ 50, 50, 50 }, hero.blades)
     assert.are.equal(Config.HELD_ITEM.FLASHBANG, hero.heldItem)
     assert.is_near(thetaBefore, Geometry.base_angle(hero.anchor, recoverTime), 1e-6)
@@ -439,7 +437,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal(5, charH.attrs.B_Level)
     assert.are.equal(7, charH.attrs.B_Mask)
     assert.are.equal(Config.HELD_ITEM.FLASHBANG, charH.attrs.B_HeldItem)
-    assert.are.equal(200, charH.controller.health)
+    assert.are.equal(600, charH.controller.health)
 
     local replayNoTx = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1)
     assert.is_false(replayNoTx.ok)
@@ -482,10 +480,11 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
 
     host:tick_frames(rt, 30, 1 / 30)
     local tBefore = host.now()
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.SHIELD, tBefore)
+    Stats.apply_invulnerable_state(hero, Config.INVULNERABLE_SHIELD_DURATION, tBefore)
     hero.stunEnd = tBefore + 2.5
     hero.slowEnd = tBefore + 8.0
-    hero.stats = Stats.compute(hero.permStats, hero.runStats, true, hero.isRedName)
+    hero.speedBoostEnd = tBefore + 8.0
+    hero.stats = Stats.compute(hero.permStats, hero.runStats, true, hero.isRedName, false)
     assert.is_true(hero.invulnerableEnd > tBefore)
     assert.is_true(hero.stats.walkSpeed < Config.BASE_WALK_SPEED)
 
@@ -497,6 +496,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal(0.0, hero.invulnerableEnd)
     assert.are.equal(0.0, hero.stunEnd)
     assert.are.equal(0.0, hero.slowEnd)
+    assert.are.equal(0.0, hero.speedBoostEnd)
     assert.is_true(hero.protectedEnd >= recoverTime + Config.SPAWN_PROTECTED_DURATION - 1e-6)
 
     local expectedWalkSpeed = Stats.compute(hero.permStats, hero.runStats, false, hero.isRedName).walkSpeed
@@ -518,8 +518,11 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     rt:on_player_join("hero", "Hero")
     local killer = rt:get_player("killer")
     local hero = rt:get_player("hero")
-    for _ = 1, 9 do
+    for _ = 1, 19 do
       Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    end
+    for i = 1, hero.stats.bladeCount do
+      hero.blades[i] = 0
     end
 
     kill_by_pvp(host, rt, "killer", "hero")
@@ -746,7 +749,7 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
       seed = 707,
       perm_storage = {
         hero = {
-          permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+          permStats = { lv = Config.MAX_PERM_STEPS, cnt = Config.MAX_PERM_STEPS - 1, spd = 0, len = 0, move = 0, hp = 0 },
           permRespawnCharmCount = 12,
         },
       },
@@ -782,8 +785,11 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     rt:on_player_join("hero", "Hero")
     local killer = rt:get_player("killer")
     local hero = rt:get_player("hero")
-    for _ = 1, 9 do
+    for _ = 1, 19 do
       Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    end
+    for i = 1, hero.stats.bladeCount do
+      hero.blades[i] = 0
     end
 
     kill_by_pvp(host, rt, "killer", "hero")

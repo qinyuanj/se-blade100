@@ -9,6 +9,7 @@ local HUD_TIMER_SPECS = {
   { remain = "protectedRemain", flag = "isProtected", attr = Config.ATTRS.PROTECTED_END },
   { remain = "stunRemain", flag = "isStunned", attr = Config.ATTRS.STUN_END, updatesHeld = true },
   { remain = "slowRemain", flag = "isSlowed", attr = Config.ATTRS.SLOW_END },
+  { remain = "speedBoostRemain", flag = "isSpeedBoosted", attr = Config.ATTRS.SPEED_BOOST_END },
   { remain = "reforgeRemain", flag = nil, attr = Config.ATTRS.REFORGE_END },
 }
 
@@ -463,6 +464,7 @@ function HudController:get_control_status()
   local s = self.hudStats or {}
   local isStunned = s.isStunned == true or (s.stunRemain or 0.0) > 0.0
   local isSlowed = s.isSlowed == true or (s.slowRemain or 0.0) > 0.0
+  local isSpeedBoosted = s.isSpeedBoosted == true or (s.speedBoostRemain or 0.0) > 0.0
   local isInvulnerable = s.isInvulnerable == true or (s.invulnerableRemain or 0.0) > 0.0
   local isProtected = s.isProtected == true or (s.protectedRemain or 0.0) > 0.0
   local heldItem = s.heldItem or ""
@@ -471,6 +473,7 @@ function HudController:get_control_status()
     isProtected = isProtected,
     isStunned = isStunned,
     isSlowed = isSlowed,
+    isSpeedBoosted = isSpeedBoosted,
     heldItem = heldItem,
     canUseHeldItem = (s.state ~= Config.PLAYER_STATE.DEAD) and (heldItem ~= "") and not isStunned,
   }

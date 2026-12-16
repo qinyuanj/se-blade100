@@ -75,6 +75,11 @@ function MemoryWorldFxAdapter.new(opts)
   local activeHeldKind = {}
   local activeHeldFrame = {}
 
+  local speedTrailUnits = {}
+  local speedTrailPool = {}
+  local activeSpeedTrails = {}
+  local activeSpeedTrailFrame = {}
+
   local debugMarkers = {}
   local debugMarkerPool = {}
   local debugMarkerActive = {}
@@ -260,6 +265,30 @@ function MemoryWorldFxAdapter.new(opts)
     unit.z = z
   end
 
+  function visuals.sync_speed_boost_trail(userId, x, y, z)
+    local unit = activeSpeedTrails[userId]
+    if unit == nil then
+      local pn = #speedTrailPool
+      if pn > 0 then
+        unit = speedTrailPool[pn]
+        speedTrailPool[pn] = nil
+      else
+        unit = {
+          id = #speedTrailUnits + 1,
+          visible = false,
+        }
+        speedTrailUnits[#speedTrailUnits + 1] = unit
+      end
+      activeSpeedTrails[userId] = unit
+    end
+    activeSpeedTrailFrame[userId] = visualFrameId
+    unit.visible = true
+    unit.userId = userId
+    unit.x = x
+    unit.y = y
+    unit.z = z
+  end
+
   function visuals.sync_red_name_badge(userId, displayName, killStreak, isRedName)
     redNameFrame[userId] = visualFrameId
     local rec = redNameBadges[userId]
@@ -397,6 +426,15 @@ function MemoryWorldFxAdapter.new(opts)
         activeHeld[uid] = nil
         activeHeldKind[uid] = nil
         activeHeldFrame[uid] = nil
+      end
+    end
+
+    for uid, unit in pairs(activeSpeedTrails) do
+      if activeSpeedTrailFrame[uid] ~= visualFrameId then
+        unit.visible = false
+        speedTrailPool[#speedTrailPool + 1] = unit
+        activeSpeedTrails[uid] = nil
+        activeSpeedTrailFrame[uid] = nil
       end
     end
 
@@ -577,6 +615,11 @@ function MemoryWorldFxAdapter.new(opts)
       activeHeldKind[uid] = nil
       activeHeldFrame[uid] = nil
     end
+    for uid, unit in pairs(activeSpeedTrails) do
+      unit.visible = false
+      activeSpeedTrails[uid] = nil
+      activeSpeedTrailFrame[uid] = nil
+    end
     redNameBadges = {}
     redNameFrame = {}
     killCallouts = {}
@@ -615,6 +658,7 @@ function MemoryWorldFxAdapter.new(opts)
     return list
   end
   function adapter:get_held_units() return heldUnits end
+  function adapter:get_speed_trail_units() return speedTrailUnits end
   function adapter:get_debug_markers() return debugMarkers end
   function adapter:get_visible_debug_markers()
     local list = {}

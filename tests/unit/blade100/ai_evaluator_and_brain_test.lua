@@ -397,10 +397,10 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local bot = make_player({
       userId = "__bot_pot",
       runStats = { cnt = 2 },
-      health = 100,
+      health = Config.BASE_MAX_HEALTH,
       heldItem = Config.HELD_ITEM.POTION,
     })
-    local enemy = make_player({ userId = "p_e1", health = 100 })
+    local enemy = make_player({ userId = "p_e1", health = Config.BASE_MAX_HEALTH })
     local botSnap = make_snap(bot, 0.0, 0.0)
     local enemySnap = make_snap(enemy, 10.0, 0.0)
     local world = make_world({ snaps = { botSnap, enemySnap } })
@@ -410,12 +410,12 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outFull = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
     assert.is_false(outFull.castItem)
 
-    bot.health = 20
+    bot.health = Config.BASE_MAX_HEALTH * 0.2
     local outLowHp = ArenaBotBrain.decide(botSnap, aiState, world, now + 1.0, 0, rng)
     assert.is_true(outLowHp.castItem)
 
-    bot.health = 100
-    bot.blades = { 10, 0, 0, 0, 0 }
+    bot.health = Config.BASE_MAX_HEALTH
+    bot.blades = { 10, 0, 0, 0 }
     local outLowBlade = ArenaBotBrain.decide(botSnap, aiState, world, now + 2.0, 0, rng)
     assert.is_true(outLowBlade.castItem)
   end)
