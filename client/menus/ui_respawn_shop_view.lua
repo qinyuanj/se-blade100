@@ -36,12 +36,36 @@ local relayout_label = EuiPrimitives.relayout_label
 local relayout_color_btn = EuiPrimitives.relayout_color_btn
 local relayout_wood_slot = EuiPrimitives.relayout_wood_slot
 
-local MAX_ATK_DISPLAY = to_int(Stats.blade_max_dur(Config.MAX_LEVEL))
+local BASE_LEVEL = Config.BASE_LEVEL or 1
+local MAX_LEVEL = Config.MAX_LEVEL or 20
+local MAX_ATK_DISPLAY = to_int(Stats.blade_max_dur(MAX_LEVEL))
 local MAX_CNT_DISPLAY = to_int(Config.MAX_BLADE_COUNT)
 local MAX_SPD_DISPLAY = to_int(Config.MAX_BLADE_SPEED_DEG)
-local MAX_MOVE_PCT_DISPLAY = to_int((Config.MAX_WALK_SPEED_BONUS or 1.80) * 100)
-local STEP_MOVE_PCT_DISPLAY = to_int((Config.STEP_WALK_SPEED_PCT or 0.20) * 100)
-local MAX_HP_DISPLAY = to_int(Config.BASE_MAX_HEALTH * (1.0 + (Config.MAX_HEALTH_BONUS or 9.00)))
+local STEP_MOVE_PCT_DISPLAY = to_int((Config.STEP_WALK_SPEED_PCT or 0.10) * 100)
+local BASE_MOVE_PCT_DISPLAY = 100
+local MAX_MOVE_PCT_DISPLAY = BASE_MOVE_PCT_DISPLAY + to_int(Config.MAX_MOVE_STEPS or 19) * STEP_MOVE_PCT_DISPLAY
+local STEP_HP_DISPLAY = to_int(Config.STEP_MAX_HEALTH or 100)
+local MAX_HP_DISPLAY = to_int(
+  Config.MAX_HEALTH_CAP or (Config.BASE_MAX_HEALTH + (Config.MAX_HP_STEPS or 19) * STEP_HP_DISPLAY)
+)
+
+local function resolve_stat_level_from_step(step)
+  return to_int(clamp(BASE_LEVEL + to_int(step), BASE_LEVEL, MAX_LEVEL))
+end
+
+local function resolve_cnt_level(bladeCount)
+  return resolve_stat_level_from_step(to_int(bladeCount) - to_int(Config.BASE_BLADE_COUNT))
+end
+
+local function resolve_spd_level(bladeSpeedDeg)
+  local step = (tonumber(bladeSpeedDeg) - Config.BASE_BLADE_SPEED_DEG) / Config.STEP_BLADE_SPEED_DEG
+  return resolve_stat_level_from_step(step)
+end
+
+local function resolve_len_level(bladeLength)
+  local step = (tonumber(bladeLength) - Config.BASE_BLADE_LENGTH) / Config.STEP_BLADE_LENGTH
+  return resolve_stat_level_from_step(step)
+end
 
 local SHOP_ITEM_META = {
   [GOODS_ID.PERM_LV] = {
@@ -51,9 +75,11 @@ local SHOP_ITEM_META = {
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LV],
     formatLines = function(_, initStats, pre)
+      local initLv = to_int(clamp(initStats.bladeLevel or BASE_LEVEL, BASE_LEVEL, MAX_LEVEL))
+      local preLv = to_int(clamp(pre.bladeLevel or BASE_LEVEL, BASE_LEVEL, MAX_LEVEL))
       return
-        string.format("初始刀攻：%d/%d", to_int(initStats.bladeMaxDur), MAX_ATK_DISPLAY),
-        string.format("阵亡前刀攻：%d/%d", to_int(pre.bladeMaxDur), MAX_ATK_DISPLAY)
+        string.format("初始：Lv.%d %d/%d", initLv, to_int(initStats.bladeMaxDur), MAX_ATK_DISPLAY),
+        string.format("阵亡前：Lv.%d %d/%d", preLv, to_int(pre.bladeMaxDur), MAX_ATK_DISPLAY)
     end,
   },
   [GOODS_ID.PERM_CNT] = {
@@ -63,45 +89,55 @@ local SHOP_ITEM_META = {
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_CNT],
     formatLines = function(_, initStats, pre)
+      local initLv = resolve_cnt_level(initStats.bladeCount)
+      local preLv = resolve_cnt_level(pre.bladeCount)
       return
-        string.format("初始刀数：%d/%d", to_int(initStats.bladeCount), MAX_CNT_DISPLAY),
-        string.format("阵亡前刀数：%d/%d", to_int(pre.bladeCount), MAX_CNT_DISPLAY)
+        string.format("初始：Lv.%d %d/%d", initLv, to_int(initStats.bladeCount), MAX_CNT_DISPLAY),
+        string.format("阵亡前：Lv.%d %d/%d", preLv, to_int(pre.bladeCount), MAX_CNT_DISPLAY)
     end,
   },
   [GOODS_ID.PERM_SPD] = {
     title   = "转速",
-    effect  = "初始转速永久+30°",
+    effect  = "初始转速永久+15°",
     permKey = "spd",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_SPD],
     formatLines = function(_, initStats, pre)
+      local initLv = resolve_spd_level(initStats.bladeSpeedDeg)
+      local preLv = resolve_spd_level(pre.bladeSpeedDeg)
       return
-        string.format("初始转速：%d/%d°/s", to_int(initStats.bladeSpeedDeg), MAX_SPD_DISPLAY),
-        string.format("阵亡前转速：%d/%d°/s", to_int(pre.bladeSpeedDeg), MAX_SPD_DISPLAY)
+        string.format("初始：Lv.%d %d/%d°/s", initLv, to_int(initStats.bladeSpeedDeg), MAX_SPD_DISPLAY),
+        string.format("阵亡前：Lv.%d %d/%d°/s", preLv, to_int(pre.bladeSpeedDeg), MAX_SPD_DISPLAY)
     end,
   },
   [GOODS_ID.PERM_LEN] = {
     title   = "刀长",
-    effect  = "初始刀长永久+1.0m",
+    effect  = "初始刀长永久+0.5m",
     permKey = "len",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LEN],
     formatLines = function(_, initStats, pre)
+      local initLv = resolve_len_level(initStats.bladeLength)
+      local preLv = resolve_len_level(pre.bladeLength)
       return
-        string.format("初始刀长：%.1f/%.1fm", initStats.bladeLength, Config.MAX_BLADE_LENGTH),
-        string.format("阵亡前刀长：%.1f/%.1fm", pre.bladeLength, Config.MAX_BLADE_LENGTH)
+        string.format("初始：Lv.%d %.1f/%.1fm", initLv, initStats.bladeLength, Config.MAX_BLADE_LENGTH),
+        string.format("阵亡前：Lv.%d %.1f/%.1fm", preLv, pre.bladeLength, Config.MAX_BLADE_LENGTH)
     end,
   },
   [GOODS_ID.PERM_MOVE] = {
     title   = "移速",
-    effect  = "初始移速永久+20%",
+    effect  = "初始移速永久+10%",
     permKey = "move",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_MOVE],
     formatLines = function(_, initStats, pre)
+      local initSteps = to_int(initStats.moveSteps)
+      local preSteps = to_int(pre.moveSteps)
+      local initLv = resolve_stat_level_from_step(initSteps)
+      local preLv = resolve_stat_level_from_step(preSteps)
       return
-        string.format("初始移速：+%d%%/%d%%", to_int(initStats.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY),
-        string.format("阵亡前移速：+%d%%/%d%%", to_int(pre.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY)
+        string.format("初始：Lv.%d %d%%/%d%%", initLv, BASE_MOVE_PCT_DISPLAY + initSteps * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY),
+        string.format("阵亡前：Lv.%d %d%%/%d%%", preLv, BASE_MOVE_PCT_DISPLAY + preSteps * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY)
     end,
   },
   [GOODS_ID.PERM_HP] = {
@@ -111,9 +147,11 @@ local SHOP_ITEM_META = {
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_HP],
     formatLines = function(_, initStats, pre)
+      local initLv = resolve_stat_level_from_step(initStats.hpSteps)
+      local preLv = resolve_stat_level_from_step(pre.hpSteps)
       return
-        string.format("初始生命：%d/%d", to_int(initStats.maxHealth), MAX_HP_DISPLAY),
-        string.format("阵亡前生命：%d/%d", to_int(pre.maxHealth), MAX_HP_DISPLAY)
+        string.format("初始：Lv.%d %d/%d", initLv, to_int(initStats.maxHealth), MAX_HP_DISPLAY),
+        string.format("阵亡前：Lv.%d %d/%d", preLv, to_int(pre.maxHealth), MAX_HP_DISPLAY)
     end,
   },
   [GOODS_ID.RESPAWN_CHARM] = {
@@ -343,7 +381,7 @@ local function compute_respawn_metrics(layout)
   local cW = math.max(10, cellW - 2 * cardInset)
   local cH = math.max(10, cellH - 2 * cardInset)
 
-  local cardPadX = math.min(14 * scale, math.max(2, cW * 0.05))
+  local cardPadX = math.min(10 * scale, math.max(2, cW * 0.035))
   local cardPadY = math.min(12 * scale, math.max(1, cH * 0.045))
   local cardRowGap = math.min(8 * scale, math.max(1, cH * 0.03))
   local availCardH = math.max(6, cH - 2 * cardPadY - 2 * cardRowGap)
@@ -386,7 +424,7 @@ local function compute_respawn_metrics(layout)
   local nameY = headerTopY - nameH * 0.5
   local tierY = headerBottomY + tierH * 0.5
   local totalStripW = math.max(8, cW - 2 * cardPadX)
-  local totalLabelW = math.max(6, totalStripW - math.min(8 * scale, totalStripW * 0.05))
+  local totalLabelW = math.max(6, totalStripW - math.min(6 * scale, totalStripW * 0.03))
   local stripPadY = math.min(math.floor(6 * scale), math.max(1, math.floor(totalStripH * 0.08)))
   local stripRowGap = (totalStripH >= 8) and math.min(math.floor(4 * scale), math.max(1, math.floor(totalStripH * 0.05))) or 0
   local stripInnerH = math.max(2, totalStripH - 2 * stripPadY - stripRowGap)
@@ -493,7 +531,7 @@ local function compute_respawn_metrics(layout)
     fsPause       = fit_font(fsBadge, math.min(pInH - 2, cancelH)),
     fsCardName    = fit_font(scaled_font(36, scale, 22), nameH),
     fsCardTier    = math.min(fit_font(scaled_font(26, scale, 18), tierH), math.max(12, math.floor(infoW / 9.2))),
-    fsCardTotal   = math.min(fit_font(scaled_font(27, scale, 18), stripRowH), math.max(12, math.floor(totalLabelW / 12.0))),
+    fsCardTotal   = math.min(fit_font(scaled_font(27, scale, 16), stripRowH), math.max(10, math.floor(totalLabelW / 14.8))),
     fsCardBuy     = fit_font(scaled_font(30, scale, 20), buyBtnH),
     fsLossTitle   = fit_font(scaled_font(32, scale, 19), lossTitleH),
     fsLossBody    = fit_font(scaled_font(26, scale, 17), lossBodyH),
@@ -690,7 +728,7 @@ local function build_view(self, ctx)
   self.nodes.summaryLabel = UiStyle.CreateLabel(world, {
     parent       = topPanel,
     name         = "label_respawnSummary",
-    text         = "本局战绩：0 击杀 · Lv.1 · 3 把刀",
+    text         = string.format("本局战绩：0 击杀 · Lv.%d · %d 把刀", BASE_LEVEL, to_int(Config.BASE_BLADE_COUNT)),
     x            = m.leftCenterX,
     y            = m.row2Y,
     w            = m.leftColW,

@@ -431,7 +431,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.matches("3%.5s", fx.byName.panel_ctrlSlow_label.Text)
 
     fx.localAttrs.B_Mask = 0
-    fx.localAttrs.B_ReforgeEnd = 104.9
+    fx.localAttrs.B_ReforgeEnd = 104.1
     fx.stateSignal:Fire({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -445,7 +445,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     fx.frameSignal:Fire()
 
     assert.is_true(fx.byName.panel_reforge.Visible)
-    assert.matches("2%.4s", fx.byName.label_reforge.Text)
+    assert.matches("1%.6s", fx.byName.label_reforge.Text)
     assert.is_near(80.0, fx.byName.ring_reforge.Percent, 0.5)
 
     fx.localAttrs.B_InvulnerableEnd = 0.0

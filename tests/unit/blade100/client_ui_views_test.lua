@@ -387,7 +387,7 @@ describe("blade100 client UiHudView", function()
     assert.is_true(env.byName.panel_reforge.Visible)
     assert.is_true(env.byName.fx_reforgeWarn.Visible)
     assert.is_true(env.byName.fx_reforgeWarn.playCount >= 1)
-    assert.is_near(50.0, env.byName.ring_reforge.Percent, 1e-6)
+    assert.is_near(75.0, env.byName.ring_reforge.Percent, 1e-6)
     assert.are.equal("1.5s", env.byName.label_reforge.Text)
     assert.is_false(env.byName.label_bladeAlive.Visible)
     assert.are.equal("传送符", env.byName.label_heldItem.Text)
@@ -843,7 +843,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.is_false(env.byName.mask_respawn.Visible)
     assert.is_false(env.byName.panel_pauseLockBanner.Visible)
 
-    local permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 2, hp = 0 }
+    local permStats = { lv = Config.MAX_PERM_STEPS, cnt = 1, spd = 0, len = 0, move = Config.MAX_PERM_STEPS, hp = 0 }
     local runStats = { lv = 2, cnt = 2, spd = 3, len = 2, move = 3, hp = 2 }
     local hudStats = {
       state = Config.PLAYER_STATE.DEAD,

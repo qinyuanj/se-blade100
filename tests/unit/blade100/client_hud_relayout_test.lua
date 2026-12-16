@@ -563,4 +563,124 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
 
     ClientInit.Destroy()
   end)
+
+  it("1.2 21 刀槽窄槽隐藏编号防裁剪，且 4 状态胶囊（含加速）全分辨率零折行零重叠", function()
+    local fx = make_hud_env({ sw = 1920, sh = 1080 })
+    local rt = ClientInit.Init({ env = fx.env })
+
+    local stats = {
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 20,
+      bladeMaxDur = 200,
+      bladeCount = 21,
+      aliveBladeCount = 21,
+      bladeSpeedDeg = 360,
+      bladeLength = 12.0,
+      walkSpeed = 24.0,
+      health = 2400,
+      maxHealth = 2400,
+      invulnerableRemain = 10.0,
+      stunRemain = 3.0,
+      slowRemain = 10.0,
+      speedBoostRemain = 10.0,
+      isInvulnerable = true,
+      isStunned = true,
+      isSlowed = true,
+      isSpeedBoosted = true,
+      heldItem = Config.HELD_ITEM.SPEED_BOOST,
+      canUseHeldItem = false,
+      caps = {},
+    }
+    rt.views.hud:UpdateHud(stats, (2 ^ 21) - 1, 20.0)
+    fx.set_time(20.0)
+
+    assert.are.equal("加速符", fx.byName.label_heldItem.Text)
+    assert.are.equal("刀数 21/21", fx.byName.label_bladeAlive.Text)
+    assert.are.equal("400%", fx.byName.label_stat_move.Text)
+    assert.are.equal("无敌 10.0s", fx.byName.panel_ctrlShield_label.Text)
+    assert.are.equal("眩晕 3.0s", fx.byName.panel_ctrlStun_label.Text)
+    assert.are.equal("减速 10.0s", fx.byName.panel_ctrlSlow_label.Text)
+    assert.are.equal("加速 10.0s", fx.byName.panel_ctrlSpeedBoost_label.Text)
+
+    local function estimate_line_px(text, fontSize)
+      local units = 0
+      local i = 1
+      local n = #text
+      while i <= n do
+        local b = string.byte(text, i)
+        if b >= 240 then
+          units = units + 1.0
+          i = i + 4
+        elseif b >= 224 then
+          units = units + 1.0
+          i = i + 3
+        elseif b >= 192 then
+          units = units + 0.85
+          i = i + 2
+        else
+          units = units + 0.60
+          i = i + 1
+        end
+      end
+      return units * fontSize
+    end
+
+    local resolutions = {
+      { "4:3 1024x768",  1024, 768 },
+      { "16:9 1280x720", 1280, 720 },
+      { "16:9 1920x1080", 1920, 1080 },
+      { "20:9 2402x1080", 2402, 1080 },
+      { "21:9 2520x1080", 2520, 1080 },
+    }
+
+    for idx, res in ipairs(resolutions) do
+      local tag, sw, sh = res[1], res[2], res[3]
+      fx.set_device_resolution(sw, sh)
+      fx.set_time(21.0 + idx * 0.1)
+      fx.frameSignal:Fire(0.05)
+
+      local slot1 = fx.byName.img_bladeSlot_1
+      local slot21 = fx.byName.img_bladeSlot_21
+      local slotLbl21 = fx.byName.label_bladeSlot_21
+      assert.is_true(slot1.Visible and slot21.Visible, tag .. " 21 slots visible")
+      if slot21.Size.x < slotLbl21.FontSize * 1.3 then
+        assert.is_false(slotLbl21.Visible, tag .. " narrow slot must hide digits")
+      end
+
+      local rSlot21 = compute_screen_rect(slot21, fx.rootNode)
+      local rAlive = compute_screen_rect(fx.byName.label_bladeAlive, fx.rootNode)
+      assert.are.equal(0, overlap_area(rSlot21, rAlive), tag .. " slot 21 vs bladeAlive")
+
+      local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
+      local pills = {
+        { name = "ctrlShield",     root = fx.byName.panel_ctrlShield,     lbl = fx.byName.panel_ctrlShield_label },
+        { name = "ctrlStun",       root = fx.byName.panel_ctrlStun,       lbl = fx.byName.panel_ctrlStun_label },
+        { name = "ctrlSlow",       root = fx.byName.panel_ctrlSlow,       lbl = fx.byName.panel_ctrlSlow_label },
+        { name = "ctrlSpeedBoost", root = fx.byName.panel_ctrlSpeedBoost, lbl = fx.byName.panel_ctrlSpeedBoost_label },
+      }
+      local rects = {}
+      for i, p in ipairs(pills) do
+        assert.is_true(p.root.Visible, tag .. " " .. p.name .. " visible")
+        local r = compute_screen_rect(p.root, fx.rootNode)
+        rects[i] = r
+        assert_inside(r, screenRect, tag .. " " .. p.name .. " inside screen")
+        local estW = estimate_line_px(p.lbl.Text or "", p.lbl.FontSize or 0)
+        assert.is_true(
+          estW <= p.lbl.Size.x + 0.5,
+          string.format("%s %s label wrap: text=%q fs=%d est=%.1f boxW=%.1f", tag, p.name, p.lbl.Text, p.lbl.FontSize, estW, p.lbl.Size.x)
+        )
+        if sw == 1920 and sh == 1080 then
+          assert.is_true(p.lbl.FontSize >= 20, tag .. " 1080p pill font >= 20")
+        end
+      end
+      for i = 1, #rects - 1 do
+        assert.is_true(rects[i].x2 <= rects[i + 1].x1 + 1e-2, tag .. " pill ordering " .. i)
+        assert.are.equal(0, overlap_area(rects[i], rects[i + 1]), tag .. " pill overlap " .. i)
+      end
+      assert.is_near(sw * 0.5, (rects[1].x1 + rects[4].x2) * 0.5, 1.0, tag .. " 4-pill row centered")
+    end
+
+    ClientInit.Destroy()
+  end)
 end)

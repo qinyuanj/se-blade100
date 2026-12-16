@@ -14,6 +14,7 @@ local ATTR_INVULNERABLE_END = ATTRS.INVULNERABLE_END
 local ATTR_PROTECTED_END = ATTRS.PROTECTED_END
 local ATTR_STUN_END = ATTRS.STUN_END
 local ATTR_SLOW_END = ATTRS.SLOW_END
+local ATTR_SPEED_BOOST_END = ATTRS.SPEED_BOOST_END
 local ATTR_HELD_ITEM = ATTRS.HELD_ITEM
 local ATTR_COUNT = ATTRS.COUNT
 local ATTR_MASK = ATTRS.MASK
@@ -390,13 +391,15 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
     local protectedEnd = attrs[ATTR_PROTECTED_END]
     local stunEnd = attrs[ATTR_STUN_END]
     local slowEnd = attrs[ATTR_SLOW_END]
+    local speedBoostEnd = attrs[ATTR_SPEED_BOOST_END]
     baseMode = resolve_fresnel_mode(
       attrs[ATTR_IS_LEADER] == true,
       invulnerableEnd ~= nil and invulnerableEnd > now,
       stunEnd ~= nil and stunEnd > now,
       slowEnd ~= nil and slowEnd > now,
       attrs[ATTRS.IS_RED_NAME] == true,
-      protectedEnd ~= nil and protectedEnd > now
+      protectedEnd ~= nil and protectedEnd > now,
+      speedBoostEnd ~= nil and speedBoostEnd > now
     )
   end
 
@@ -520,6 +523,7 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
   local snapshots = (getInputs and getInputs(lx, lz)) or EMPTY_TABLE
   local syncRedName = visuals.sync_red_name_badge
   local syncKillCallout = visuals.sync_kill_callout
+  local syncSpeedTrail = visuals.sync_speed_boost_trail
   local killCallouts = self.killCallouts
   local seenUserFrame = self._seenUserFrame
   local hasLocalPos = (lx ~= nil and lz ~= nil)
@@ -544,6 +548,12 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
       self:_render_player_blades(snap, renderNow)
       self:_render_player_held(snap)
       local isAlive = (state == STATE_ALIVE)
+      if syncSpeedTrail and isAlive and attrs ~= nil then
+        local speedBoostEnd = attrs[ATTR_SPEED_BOOST_END]
+        if speedBoostEnd ~= nil and speedBoostEnd > now then
+          syncSpeedTrail(uid, snap.x, (snap.y or 0.0) + 0.5, snap.z)
+        end
+      end
       local isRedName = (attrs ~= nil and attrs[ATTR_IS_RED_NAME] == true)
       if syncRedName and isAlive then
         local killStreak = tonumber(attrs[ATTR_KILL_STREAK]) or 0

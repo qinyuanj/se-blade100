@@ -1,4 +1,6 @@
-local Config = require("common.kernel.api").Config
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local SpatialTopology = KernelApi.SpatialTopology
 local SpatialGrid = require("server.core.api").SpatialGrid
 local StateMatrix = require("server.core.api").StateMatrix
 local BladeClash = require("server.combat_arena.blade_clash")
@@ -10,6 +12,11 @@ local Combat = {}
 local ceil = math.ceil
 
 local GRID_CELL_SIZE = Config.GRID_CELL_SIZE or 20.0
+local L1_SLAB_LOW = SpatialTopology.L1_Y - SpatialTopology.SLAB_THICKNESS - 0.05
+local L1_SLAB_HIGH = SpatialTopology.L1_Y - 0.25
+local L2_SLAB_LOW = SpatialTopology.L2_Y - SpatialTopology.SLAB_THICKNESS - 0.05
+local L2_SLAB_HIGH = SpatialTopology.L2_Y - 0.25
+local is_combat_interaction_clear = SpatialTopology.is_combat_interaction_clear
 local snap_broad_extent = ClashSolver.snap_broad_extent
 local can_attack_others = StateMatrix.can_attack_others
 local can_interact_in_pvp = StateMatrix.can_interact_in_pvp
@@ -88,7 +95,8 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
         if j > i then
           local pB = sB.player
           if now == nil or can_interact_in_pvp(pA, pB, now) then
-            local dy = ay - (sB.y or 0)
+            local by = sB.y or 0
+            local dy = ay - by
             if dy < 0 then dy = -dy end
             if dy <= maxHeightDiff then
               local reach = extAEps + pairExtBuf[j]
@@ -96,10 +104,16 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
               local dz = az - sB.z
               local d2 = dx * dx + dz * dz
               if d2 <= reach * reach then
-                pairCount = pairCount + 1
-                outA[pairCount] = sA
-                outB[pairCount] = sB
-                outDistSq[pairCount] = d2
+                local loY = ay < by and ay or by
+                local hiY = ay > by and ay or by
+                local crossesSlab = (loY < L1_SLAB_LOW and hiY >= L1_SLAB_HIGH)
+                  or (loY < L2_SLAB_LOW and hiY >= L2_SLAB_HIGH)
+                if (not crossesSlab) or is_combat_interaction_clear(ax, ay, az, sB.x, by, sB.z, maxHeightDiff) then
+                  pairCount = pairCount + 1
+                  outA[pairCount] = sA
+                  outB[pairCount] = sB
+                  outDistSq[pairCount] = d2
+                end
               end
             end
           end

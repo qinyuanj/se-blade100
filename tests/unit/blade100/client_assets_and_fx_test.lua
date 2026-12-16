@@ -303,7 +303,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1, blade._raw.writes.ModelColor1)
     assert.are.equal(6, #blade._raw.pivots)
 
-    attrs.B_Level = 8
+    attrs.B_Level = 16
     attrs.B_Len = 7.0
     driver.set_time(0.5)
     frameCb()
@@ -1054,5 +1054,109 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(-12.0, createdFx[2].x, 1e-6)
     assert.is_near(2.0, createdFx[2].y, 1e-6)
     assert.is_near(8.0, createdFx[2].z, 1e-6)
+  end)
+
+  it("1.2 SpeedBoost 与 InvulnerableShield 视觉资产、头顶旋转挂载、Fresnel 模式、持续拖尾与释放 FX/SFX", function()
+    local sbVis = VisualAssets.HELD_ITEM_VISUALS.SpeedBoost
+    local shVis = VisualAssets.HELD_ITEM_VISUALS.InvulnerableShield
+    assert.are.equal("official://mesh/59482", sbVis.meshId)
+    assert.are.equal("official://skin/59482_0", sbVis.skinId)
+    assert.is_near(0.12, sbVis.scale, 1e-6)
+    assert.is_near(2.85, sbVis.offsetY, 1e-6)
+    assert.is_near(-math.pi / 2, sbVis.rotationOffset.x, 1e-6)
+    assert.are.equal("official://mesh/57362", shVis.meshId)
+    assert.are.equal("official://skin/57362_0", shVis.skinId)
+    assert.is_near(0.38, shVis.scale, 1e-6)
+    assert.is_near(2.35, shVis.offsetY, 1e-6)
+
+    local env, driver = make_mock_client_env()
+    local fresnelHistory = {}
+    local attrs = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_AnchorTime = 0.0,
+      B_AnchorTheta = 0.0,
+      B_Omega = math.rad(75),
+      B_Count = 1,
+      B_Len = 2.5,
+      B_Level = 1,
+      B_Mask = 1,
+      B_HeldItem = Config.HELD_ITEM.SPEED_BOOST,
+      B_SpeedBoostEnd = 15.0,
+    }
+    local char = {
+      GetPosition = function() return make_vec3(2, 2, 3) end,
+      GetAttribute = function(_, k) return attrs[k] end,
+      EnableFresnelEffect = function(_, scale, rgb, intensity)
+        fresnelHistory[#fresnelHistory + 1] = { scale = scale, rgb = rgb, intensity = intensity }
+      end,
+    }
+    driver.set_players({ { UserId = "p1", Character = char } })
+
+    local frameCb = nil
+    ClientInit.start({
+      env = env,
+      disableCoreGui = function() end,
+      bindRemoteEvents = function() end,
+      bindFrameUpdate = function(fn) frameCb = fn end,
+    })
+
+    driver.set_time(5.0)
+    frameCb()
+
+    local units = driver.get_units()
+    local heldUnit, trailUnit
+    for _, u in ipairs(units) do
+      if u._raw.props.RenderMeshId == "official://mesh/59482" then
+        heldUnit = u
+      elseif u._raw.props.EffectId == "official://effect/1986" then
+        trailUnit = u
+      end
+    end
+    assert.is_not_nil(heldUnit)
+    assert.is_not_nil(trailUnit)
+    assert.is_true(trailUnit._raw.Visible)
+    local heldPivot = heldUnit._raw.pivots[#heldUnit._raw.pivots]
+    assert.is_near(-math.pi / 2, heldPivot.rot.x, 1e-6)
+    assert.is_near(4.85, heldPivot.pos.y, 1e-6)
+
+    local sbSpec = Protocol.fresnel_spec("speed_boost")
+    local expectedSbRgb = math.floor(sbSpec.color.r) * 65536 + math.floor(sbSpec.color.g) * 256 + math.floor(sbSpec.color.b)
+    assert.are.equal(expectedSbRgb, fresnelHistory[#fresnelHistory].rgb)
+
+    attrs.B_HeldItem = Config.HELD_ITEM.INVULNERABLE_SHIELD
+    attrs.B_SpeedBoostEnd = 0.0
+    attrs.B_InvulnerableEnd = 20.0
+    driver.set_time(6.0)
+    frameCb()
+
+    assert.is_false(trailUnit._raw.Visible)
+    local shieldHeld = nil
+    for _, u in ipairs(driver.get_units()) do
+      if u._raw.props.RenderMeshId == "official://mesh/57362" then
+        shieldHeld = u
+      end
+    end
+    assert.is_not_nil(shieldHeld)
+    local shSpec = Protocol.fresnel_spec("shield")
+    local expectedShRgb = math.floor(shSpec.color.r) * 65536 + math.floor(shSpec.color.g) * 256 + math.floor(shSpec.color.b)
+    assert.are.equal(expectedShRgb, fresnelHistory[#fresnelHistory].rgb)
+
+    local worldFx = MemoryWorldFxAdapter.new({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+    })
+    local fxPlayer = FxPlayer.new(worldFx)
+    fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.SPEED_BOOST, x = 1, y = 2, z = 3 })
+    fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD, x = 1, y = 2, z = 3 })
+
+    local createdFx = worldFx:get_created_effects()
+    local createdSfx = worldFx:get_created_sounds_3d()
+    assert.are.equal(2, #createdFx)
+    assert.are.equal("official://effect/2423", createdFx[1].effectId)
+    assert.are.equal("official://effect/3290", createdFx[2].effectId)
+    assert.are.equal(2, #createdSfx)
+    assert.are.equal("official://audio/10757", createdSfx[1].audioId)
+    assert.are.equal("official://audio/14847", createdSfx[2].audioId)
   end)
 end)

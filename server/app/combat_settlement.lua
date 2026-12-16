@@ -386,7 +386,13 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     end
     if killer ~= victim and not (opts and opts.killStreakEvents) then
       killStreakEvent = record_kill_streak(killer)
-      killer.stats = Stats.compute(killer.permStats, killer.runStats, StateMatrix.is_slowed(killer, now), killer.isRedName)
+      killer.stats = Stats.compute(
+        killer.permStats,
+        killer.runStats,
+        StateMatrix.is_slowed(killer, now),
+        killer.isRedName,
+        StateMatrix.is_speed_boosted(killer, now)
+      )
       SyncBroadcast.sync_player(ctx, killer, now)
     end
   end
@@ -460,6 +466,8 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     permStats = copy_stats(victim.permStats),
     runStats = copy_stats(victim.runStats),
     heldItem = victim.heldItem or "",
+    isSlowed = StateMatrix.is_slowed(victim, now),
+    isSpeedBoosted = StateMatrix.is_speed_boosted(victim, now),
     respawnMode = nil,
     autoRespawnAt = nil,
     keepRestored = false,
@@ -539,7 +547,7 @@ function CombatSettlement.step_world_drop_pickups(ctx, now, fxEvents, snapshots,
     local picker = pickerSnap.player
     local outcome = nil
     if drop.rewardKind == "held" then
-      outcome = Stats.apply_held_item(picker, drop.rewardId)
+      outcome = Stats.apply_held_item(picker, drop.rewardId, { repairOneBlade = true })
       SyncBroadcast.sync_player(ctx, picker, now)
       SyncBroadcast.send_hud(ctx, picker, now)
     else
@@ -656,7 +664,8 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
         state.player.permStats,
         state.player.runStats,
         StateMatrix.is_slowed(state.player, now),
-        state.player.isRedName
+        state.player.isRedName,
+        StateMatrix.is_speed_boosted(state.player, now)
       )
       SyncBroadcast.sync_player(ctx, state.player, now)
     end

@@ -206,7 +206,8 @@ local FX_FORMATTERS = {
         return ev.msg, DURATION_NORMAL, false, nil
       end
       if ev.remainingBlades == 0 then
-        return "刀阵全部碎裂，3秒后重铸", DURATION_NORMAL, false, nil
+        local sec = to_int(Config.REFORGE_DURATION, 2)
+        return str_format("刀阵全部碎裂，%d秒后自动恢复1把刀（拾取强化/道具立即补1把）", sec), DURATION_NORMAL, false, nil
       end
       return str_format("碎刀，剩余 %d 把", to_int(ev.remainingBlades, 0)), DURATION_NORMAL, false, nil
     end
@@ -240,7 +241,7 @@ local FX_FORMATTERS = {
         "购买成功：%s（%d/%d）",
         ev.label or tostring(ev.goodsId),
         to_int(ev.newValue, 0),
-        to_int(Config.MAX_PERM_STEPS, 2)
+        to_int(Config.MAX_PERM_STEPS, 19)
       ), DURATION_NORMAL, false, nil
     end
   end,

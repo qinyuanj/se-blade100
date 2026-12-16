@@ -29,6 +29,23 @@ function StateMatrix.is_slowed(player, now)
   return player ~= nil and player.state == ALIVE_STATE and ((player.slowEnd or 0.0) - TIME_EPS) > (now or 0.0)
 end
 
+function StateMatrix.is_speed_boosted(player, now)
+  return player ~= nil and player.state == ALIVE_STATE and ((player.speedBoostEnd or 0.0) - TIME_EPS) > (now or 0.0)
+end
+
+function StateMatrix.apply_speed_boost(player, duration, now, opts)
+  if not StateMatrix.is_alive(player) then
+    return { applied = false, reason = "dead" }
+  end
+  local res = Stats.apply_speed_boost_state(player, now, duration, opts)
+  return {
+    applied = true,
+    speedBoostEnd = res.speedBoostEnd,
+    duration = res.duration,
+    walkSpeed = player.stats and player.stats.walkSpeed or 0.0,
+  }
+end
+
 function StateMatrix.apply_protected(player, duration, now)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead" }
@@ -213,7 +230,8 @@ function StateMatrix.apply_slow(player, duration, now)
   local tNow = now or 0.0
   local dur = duration or Config.SNOWBALL_DURATION
   player.slowEnd = math.max(player.slowEnd or 0.0, tNow + dur)
-  player.stats = Stats.compute(player.permStats, player.runStats, true, player.isRedName)
+  local isSpeedBoosted = StateMatrix.is_speed_boosted(player, tNow)
+  player.stats = Stats.compute(player.permStats, player.runStats, true, player.isRedName, isSpeedBoosted)
   return { applied = true, slowEnd = player.slowEnd, walkSpeed = player.stats.walkSpeed }
 end
 
@@ -276,7 +294,8 @@ function StateMatrix.effective_walk_speed(player, now)
     return 0.0
   end
   local isSlowed = StateMatrix.is_slowed(player, now)
-  return Stats.compute_walk_speed(player.permStats, player.runStats, isSlowed)
+  local isSpeedBoosted = StateMatrix.is_speed_boosted(player, now)
+  return Stats.compute_walk_speed(player.permStats, player.runStats, isSlowed, isSpeedBoosted)
 end
 
 function StateMatrix.can_use_held_item(player, now)
@@ -305,8 +324,9 @@ function StateMatrix.enter_dead_state(player)
   player.protectedEnd = 0.0
   player.stunEnd = 0.0
   player.slowEnd = 0.0
+  player.speedBoostEnd = 0.0
   player.reforgeEnd = 0.0
-  player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
+  player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName, false)
   return true
 end
 
@@ -315,7 +335,7 @@ function StateMatrix.step_timers(player, now)
     return false
   end
   local changed = false
-  local slowExpired = false
+  local speedModExpired = false
   if (player.invulnerableEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.invulnerableEnd then
     player.invulnerableEnd = 0.0
     changed = true
@@ -330,11 +350,18 @@ function StateMatrix.step_timers(player, now)
   end
   if (player.slowEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.slowEnd then
     player.slowEnd = 0.0
-    slowExpired = true
+    speedModExpired = true
     changed = true
   end
-  if slowExpired then
-    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName)
+  if (player.speedBoostEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.speedBoostEnd then
+    player.speedBoostEnd = 0.0
+    speedModExpired = true
+    changed = true
+  end
+  if speedModExpired then
+    local isSlowed = StateMatrix.is_slowed(player, now)
+    local isSpeedBoosted = StateMatrix.is_speed_boosted(player, now)
+    player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
   end
   return changed
 end
@@ -449,6 +476,33 @@ local function cast_aoe_item(caster, context, now, itemId)
   }
 end
 
+local function cast_speed_boost(caster, now)
+  caster.heldItem = ""
+  local res = StateMatrix.apply_speed_boost(caster, Config.SPEED_BOOST_DURATION, now)
+  return {
+    used = true,
+    itemId = Config.HELD_ITEM.SPEED_BOOST,
+    duration = res.duration or Config.SPEED_BOOST_DURATION,
+    speedBoostEnd = res.speedBoostEnd,
+    walkSpeed = res.walkSpeed,
+    affected = { caster.userId },
+  }
+end
+
+local function cast_invulnerable_shield(caster, now)
+  caster.heldItem = ""
+  local res = StateMatrix.apply_invulnerable(caster, Config.INVULNERABLE_SHIELD_DURATION, now)
+  return {
+    used = true,
+    itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
+    duration = Config.INVULNERABLE_SHIELD_DURATION,
+    invulnerableEnd = res.invulnerableEnd,
+    purifiedStun = res.purifiedStun,
+    purifiedSlow = res.purifiedSlow,
+    affected = { caster.userId },
+  }
+end
+
 function StateMatrix.cast_held_item(caster, context, now, payload)
   local ok, reason = StateMatrix.can_use_held_item(caster, now)
   if not ok then
@@ -462,6 +516,10 @@ function StateMatrix.cast_held_item(caster, context, now, payload)
     return cast_teleport(caster, context, now, payload)
   elseif itemId == Config.HELD_ITEM.SNOWBALL or itemId == Config.HELD_ITEM.FLASHBANG then
     return cast_aoe_item(caster, context, now, itemId)
+  elseif itemId == Config.HELD_ITEM.SPEED_BOOST then
+    return cast_speed_boost(caster, now)
+  elseif itemId == Config.HELD_ITEM.INVULNERABLE_SHIELD then
+    return cast_invulnerable_shield(caster, now)
   end
 
   return { used = false, reason = "unknown_item" }

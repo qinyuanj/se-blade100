@@ -84,7 +84,12 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
         if block.kind == Config.ICE_KIND.RARE then
           rareByLayer[layer] = rareByLayer[layer] + 1
         end
-        if layer >= 1 and (block.rewardId == "shield" or block.rewardId == "heal_all" or block.rewardId == "Potion") then
+        if layer >= 1 and (
+          block.rewardId == Config.HELD_ITEM.INVULNERABLE_SHIELD
+          or block.rewardId == Config.HELD_ITEM.SPEED_BOOST
+          or block.rewardId == Config.HELD_ITEM.POTION
+          or block.rewardId == Config.HELD_ITEM.FLASHBANG
+        ) then
           highValueOnUpper = highValueOnUpper + 1
         end
       end)
@@ -109,9 +114,9 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       killerName = "L2蛋仔",
       victimId = "v_l2",
       victimName = "L2目标",
-      x = 0.0,
+      x = 3.5,
       y = SpatialTopology.L2_Y,
-      z = 0.0,
+      z = -3.5,
       leaveVictim = true,
     })
     assert.is_not_nil(iceDrop)
@@ -173,9 +178,8 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
         x = 6.6,
         y = SpatialTopology.L2_Y,
         z = 6.6,
-        rewardKind = "upgrade",
-        rewardId = "shield",
-        rewardType = Config.UPGRADE_TYPE.SHIELD,
+        rewardKind = "held",
+        rewardId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
       }
       local iceSpec = rt.arena:build_ice_drop_spec(iceEdgeL2.id, iceEdgeL2, host.rand)
       assert.is_near(SpatialTopology.L2_Y, iceSpec.y, 1e-6)

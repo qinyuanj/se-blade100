@@ -864,4 +864,50 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
     assert.are.equal(0, botChildAdded.count())
     assert.are.equal(0, botChildRemoved.count())
   end)
+
+  it("1.2 GM 面板顶栏支持 [加速] 标签且道具页签可发放加速符与无敌盾", function()
+    local UiGmPanel = require("client.devtools.gm.ui_gm_panel")
+    local env = make_mock_eui_env(1280, 720)
+    local sent = {}
+    local panel = UiGmPanel.new()
+    assert.is_true(panel:Init({
+      isStudio = true,
+      world = env.world,
+      rootNode = env.rootNode,
+      sw = 1280,
+      sh = 720,
+      onCommand = function(payload)
+        sent[#sent + 1] = payload
+        return true
+      end,
+    }))
+
+    panel:UpdateState({
+      state = "Alive",
+      bladeLevel = 5,
+      aliveBladeCount = 8,
+      bladeCount = 10,
+      killCount = 3,
+      isSpeedBoosted = true,
+      speedBoostRemain = 6.5,
+    })
+    assert.are.equal("Lv.5 刀8/10 杀3 [加速]", env.byName.label_gmStatus.Text)
+
+    assert.is_not_nil(env.byName.btn_gmAct_give_speed_boost)
+    assert.is_not_nil(env.byName.btn_gmAct_give_invulnerable_shield)
+    assert.are.equal("加速符", env.byName.label_gmAct_give_speed_boost.Text)
+    assert.are.equal("无敌盾", env.byName.label_gmAct_give_invulnerable_shield.Text)
+    assert.are.equal("转速+15°", env.byName.label_gmAct_upgrade_spd.Text)
+    assert.are.equal("刀长+0.5m", env.byName.label_gmAct_upgrade_len.Text)
+    assert.are.equal("移速+10%", env.byName.label_gmAct_upgrade_move.Text)
+    assert.are.equal("生命+100", env.byName.label_gmAct_upgrade_hp.Text)
+
+    env.byName.btn_gmAct_give_speed_boost.OnClicked:Fire("gm")
+    env.byName.btn_gmAct_give_invulnerable_shield.OnClicked:Fire("gm")
+    assert.are.equal(2, #sent)
+    assert.are.same({ action = "give_held_item", itemId = "SpeedBoost" }, sent[1])
+    assert.are.same({ action = "give_held_item", itemId = "InvulnerableShield" }, sent[2])
+
+    panel:Destroy()
+  end)
 end)

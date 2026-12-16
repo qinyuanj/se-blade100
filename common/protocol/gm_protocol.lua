@@ -48,10 +48,10 @@ GmProtocol.ACK_REASON_LABELS = {
 GmProtocol.PANEL_ITEMS = {
   { tab = "self", id = "upgrade_lv", label = "刀具等级+1", action = "upgrade_stat", args = { stat = "lv" }, tone = "primary" },
   { tab = "self", id = "upgrade_cnt", label = "刀数上限+1", action = "upgrade_stat", args = { stat = "cnt" }, tone = "primary" },
-  { tab = "self", id = "upgrade_spd", label = "转速+30°", action = "upgrade_stat", args = { stat = "spd" }, tone = "primary" },
-  { tab = "self", id = "upgrade_len", label = "刀长+1.0m", action = "upgrade_stat", args = { stat = "len" }, tone = "primary" },
-  { tab = "self", id = "upgrade_move", label = "移速+20%", action = "upgrade_stat", args = { stat = "move" }, tone = "primary" },
-  { tab = "self", id = "upgrade_hp", label = "生命+100%", action = "upgrade_stat", args = { stat = "hp" }, tone = "primary" },
+  { tab = "self", id = "upgrade_spd", label = "转速+15°", action = "upgrade_stat", args = { stat = "spd" }, tone = "primary" },
+  { tab = "self", id = "upgrade_len", label = "刀长+0.5m", action = "upgrade_stat", args = { stat = "len" }, tone = "primary" },
+  { tab = "self", id = "upgrade_move", label = "移速+10%", action = "upgrade_stat", args = { stat = "move" }, tone = "primary" },
+  { tab = "self", id = "upgrade_hp", label = "生命+100", action = "upgrade_stat", args = { stat = "hp" }, tone = "primary" },
   { tab = "self", id = "max_all_stats", label = "一键满配", action = "max_all_stats", args = {}, tone = "gold" },
   { tab = "self", id = "reset_stats", label = "重置局内成长", action = "reset_stats", args = {}, tone = "neutral" },
   { tab = "self", id = "apply_shield", label = "无敌+10s", action = "apply_shield", args = {}, tone = "gold" },
@@ -63,6 +63,8 @@ GmProtocol.PANEL_ITEMS = {
   { tab = "items", id = "give_flashbang", label = "震撼弹", action = "give_held_item", args = { itemId = "Flashbang" }, tone = "gold" },
   { tab = "items", id = "give_teleport", label = "传送符", action = "give_held_item", args = { itemId = "Teleport" }, tone = "primary" },
   { tab = "items", id = "give_potion", label = "恢复药", action = "give_held_item", args = { itemId = "Potion" }, tone = "primary" },
+  { tab = "items", id = "give_speed_boost", label = "加速符", action = "give_held_item", args = { itemId = "SpeedBoost" }, tone = "primary" },
+  { tab = "items", id = "give_invulnerable_shield", label = "无敌盾", action = "give_held_item", args = { itemId = "InvulnerableShield" }, tone = "gold" },
   { tab = "items", id = "spawn_ice_rare", label = "刷稀有冰块", action = "spawn_ice", args = { kind = "rare" }, tone = "gold" },
 
   { tab = "range", id = "spawn_dummy_zero", label = "全碎假人", action = "spawn_dummy", args = { preset = "zero_blade" }, tone = "neutral" },
@@ -88,6 +90,8 @@ local VALID_HELD_ITEMS = {
   [Config.HELD_ITEM.FLASHBANG] = true,
   [Config.HELD_ITEM.TELEPORT] = true,
   [Config.HELD_ITEM.POTION] = true,
+  [Config.HELD_ITEM.SPEED_BOOST] = true,
+  [Config.HELD_ITEM.INVULNERABLE_SHIELD] = true,
 }
 
 local VALID_ICE_KINDS = {

@@ -167,7 +167,7 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
     local rng = Rng.new(7603)
     local rand = rng.nextFloat
 
-    local ice = arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, Config.SPAWN_DEFAULT_Y, 0.0, rand)
+    local ice = arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, Config.SPAWN_DEFAULT_Y, -45.0, rand)
     assert.are.equal(Config.ICE_RARE_HP, ice.hp)
 
     local snap = make_snap_hitting_at_u("p1", ice, 3.0, 0.30, 1)
@@ -262,20 +262,20 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
           heldCount = heldCount + 1
         end
       end
-      assert.are.equal(24, heldCount)
+      assert.are.equal(26, heldCount)
     end)
     pool.upgrades[1].weight = origW
     assert.is_true(ok, err)
   end)
 
   it("加权洗牌袋：单周期内类别与持有道具严格无放回精确配比，跨袋边界防连重且连重率极低", function()
-    -- 1. 类别洗牌袋精确配比（normal: 19/6, rare: 18/7, rare_high: 7/3）
+    -- 1. 类别洗牌袋精确配比（normal: 37/13, rare: 17/8, rare_high: 16/9）
     local bagCat = Spawner.new_drop_bag()
     local rngCat = Rng.new(9101)
     local catExpect = {
-      { kind = Config.ICE_KIND.NORMAL, anchor = nil, len = 25, up = 19, held = 6 },
-      { kind = Config.ICE_KIND.RARE, anchor = nil, len = 25, up = 18, held = 7 },
-      { kind = Config.ICE_KIND.RARE, anchor = { layer = 1 }, len = 10, up = 7, held = 3 },
+      { kind = Config.ICE_KIND.NORMAL, anchor = nil, len = 50, up = 37, held = 13 },
+      { kind = Config.ICE_KIND.RARE, anchor = nil, len = 25, up = 17, held = 8 },
+      { kind = Config.ICE_KIND.RARE, anchor = { layer = 1 }, len = 25, up = 16, held = 9 },
     }
     for _, spec in ipairs(catExpect) do
       local up, held = 0, 0
@@ -291,19 +291,19 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       assert.are.equal(spec.held, held)
     end
 
-    -- 2. 持有道具洗牌袋在单周期内严格无放回精确分布
+    -- 2. 持有道具洗牌袋在单周期内严格无放回精确分布（1.2 六主动道具，每袋总权 25）
     local heldCycleSpecs = {
       {
         poolKey = "normal", kind = Config.ICE_KIND.NORMAL, anchor = nil, len = 25,
-        expected = { Teleport = 8, Potion = 7, Snowball = 6, Flashbang = 4 },
+        expected = { Teleport = 6, Potion = 6, SpeedBoost = 5, Snowball = 4, Flashbang = 2, InvulnerableShield = 2 },
       },
       {
         poolKey = "rare", kind = Config.ICE_KIND.RARE, anchor = nil, len = 25,
-        expected = { Snowball = 8, Flashbang = 8, Teleport = 5, Potion = 4 },
+        expected = { InvulnerableShield = 5, Flashbang = 5, Snowball = 5, SpeedBoost = 4, Teleport = 3, Potion = 3 },
       },
       {
-        poolKey = "rare_high", kind = Config.ICE_KIND.RARE, anchor = { layer = 2 }, len = 50,
-        expected = { Flashbang = 15, Snowball = 14, Teleport = 12, Potion = 9 },
+        poolKey = "rare_high", kind = Config.ICE_KIND.RARE, anchor = { layer = 2 }, len = 25,
+        expected = { InvulnerableShield = 7, Flashbang = 5, Snowball = 4, SpeedBoost = 4, Teleport = 3, Potion = 2 },
       },
     }
     for _, spec in ipairs(heldCycleSpecs) do
@@ -345,9 +345,9 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
 
   it("类别洗牌袋干旱期上限：单袋内连续 upgrade 不超过 5 次且保持精确计数", function()
     local specs = {
-      { kind = Config.ICE_KIND.NORMAL, anchor = nil, len = 25, up = 19, held = 6 },
-      { kind = Config.ICE_KIND.RARE, anchor = nil, len = 25, up = 18, held = 7 },
-      { kind = Config.ICE_KIND.RARE, anchor = { layer = 1 }, len = 10, up = 7, held = 3 },
+      { kind = Config.ICE_KIND.NORMAL, anchor = nil, len = 50, up = 37, held = 13 },
+      { kind = Config.ICE_KIND.RARE, anchor = nil, len = 25, up = 17, held = 8 },
+      { kind = Config.ICE_KIND.RARE, anchor = { layer = 1 }, len = 25, up = 16, held = 9 },
     }
     local extremeRands = {
       function() return 0.999999 end,
@@ -404,19 +404,25 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     local min32, nom32 = Spawner.compute_held_quotas(Spawner.target_ice_count(32))
     local min100, nom100 = Spawner.compute_held_quotas(Spawner.target_ice_count(100))
 
-    assert.are.same({ Teleport = 4, Snowball = 4, Potion = 3, Flashbang = 3 }, min4)
-    assert.are.same({ Teleport = 5, Snowball = 5, Potion = 4, Flashbang = 4 }, nom4)
-    assert.are.same({ Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5 }, min32)
-    assert.are.same({ Teleport = 8, Snowball = 7, Potion = 7, Flashbang = 6 }, nom32)
-    assert.are.same({ Teleport = 11, Snowball = 10, Potion = 10, Flashbang = 9 }, min100)
-    assert.are.same({ Teleport = 14, Snowball = 13, Potion = 12, Flashbang = 11 }, nom100)
+    assert.are.same({ Teleport = 3, Potion = 3, SpeedBoost = 3, Snowball = 2, InvulnerableShield = 2, Flashbang = 2 }, min4)
+    assert.are.same({ Teleport = 4, Potion = 4, SpeedBoost = 4, Snowball = 3, InvulnerableShield = 3, Flashbang = 3 }, nom4)
+    assert.are.same({ Teleport = 5, Potion = 4, SpeedBoost = 4, Snowball = 4, InvulnerableShield = 4, Flashbang = 3 }, min32)
+    assert.are.same({ Teleport = 6, Potion = 5, SpeedBoost = 5, Snowball = 5, InvulnerableShield = 5, Flashbang = 4 }, nom32)
+    assert.are.same({ Teleport = 8, Potion = 8, SpeedBoost = 8, Snowball = 7, InvulnerableShield = 7, Flashbang = 6 }, min100)
+    assert.are.same({ Teleport = 11, Potion = 10, SpeedBoost = 10, Snowball = 9, InvulnerableShield = 8, Flashbang = 8 }, nom100)
 
     for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
       assert.is_true(min4[itemId] >= 1 and min4[itemId] < nom4[itemId])
       assert.is_true(min32[itemId] > min4[itemId] and nom32[itemId] > nom4[itemId])
       assert.is_true(min100[itemId] > min32[itemId] and nom100[itemId] > nom32[itemId])
     end
-    assert.is_true(nom100.Teleport >= nom100.Snowball and nom100.Snowball >= nom100.Potion and nom100.Potion >= nom100.Flashbang)
+    assert.is_true(
+      nom100.Teleport >= nom100.Potion
+        and nom100.Potion >= nom100.SpeedBoost
+        and nom100.SpeedBoost >= nom100.Snowball
+        and nom100.Snowball >= nom100.InvulnerableShield
+        and nom100.InvulnerableShield >= nom100.Flashbang
+    )
 
     -- 直接测试 stockCtx 优先级：缺额最大优先，避开上一件后再按 HELD_ITEM_ORDER
     make_forced_held_pool("normal", function()
@@ -425,9 +431,9 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       -- 预先消耗部分袋后构造 Teleport 缺额最大但等于 lastHeldId、Snowball 同样满缺额的情况
       bag.lastHeldId = Config.HELD_ITEM.TELEPORT
       local stockCtx = {
-        counts = { Teleport = 0, Snowball = 0, Potion = 2, Flashbang = 2 },
-        minQuota = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2 },
-        nominalQuota = { Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5 },
+        counts = { Teleport = 0, Snowball = 0, Potion = 2, Flashbang = 2, SpeedBoost = 2, InvulnerableShield = 2 },
+        minQuota = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2, SpeedBoost = 2, InvulnerableShield = 2 },
+        nominalQuota = { Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5, SpeedBoost = 5, InvulnerableShield = 5 },
       }
       local picked = Spawner.roll_ice_drop_stateful(bag, Config.ICE_KIND.NORMAL, rng.nextFloat, nil, stockCtx)
       assert.are.equal(Config.HELD_ITEM.SNOWBALL, picked.id)
@@ -435,9 +441,9 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       -- 所有在场库存接近/超过 nominal，仅 Flashbang 低于 nominal，验证不会盲目刷出超标 Teleport
       local bag2 = Spawner.new_drop_bag()
       local stockCtxNom = {
-        counts = { Teleport = 8, Snowball = 8, Potion = 7, Flashbang = 2 },
-        minQuota = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2 },
-        nominalQuota = { Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5 },
+        counts = { Teleport = 8, Snowball = 8, Potion = 7, Flashbang = 2, SpeedBoost = 7, InvulnerableShield = 7 },
+        minQuota = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2, SpeedBoost = 2, InvulnerableShield = 2 },
+        nominalQuota = { Teleport = 6, Snowball = 6, Potion = 5, Flashbang = 5, SpeedBoost = 5, InvulnerableShield = 5 },
       }
       local pickedNom = Spawner.roll_ice_drop_stateful(bag2, Config.ICE_KIND.NORMAL, rng.nextFloat, nil, stockCtxNom)
       assert.are.equal(Config.HELD_ITEM.FLASHBANG, pickedNom.id)
@@ -464,9 +470,9 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
             }, 0.0)
           end
 
-          local spawnedCounts = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0 }
-          local firstHeadroom = nom.Potion + nom.Flashbang
-          local headroomCounts = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0 }
+          local spawnedCounts = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0, SpeedBoost = 0, InvulnerableShield = 0 }
+          local firstHeadroom = nom.Potion + nom.Flashbang + nom.SpeedBoost + nom.InvulnerableShield
+          local headroomCounts = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0, SpeedBoost = 0, InvulnerableShield = 0 }
           local idx = 0
           arena:refill_ice(target, {}, rng.nextFloat, function(b)
             idx = idx + 1
@@ -475,11 +481,13 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
               headroomCounts[b.rewardId] = (headroomCounts[b.rewardId] or 0) + 1
             end
           end, 1.0)
-          assert.is_true((spawnedCounts.Potion + spawnedCounts.Flashbang) > (spawnedCounts.Teleport + spawnedCounts.Snowball))
+          assert.is_true((spawnedCounts.Potion + spawnedCounts.Flashbang + spawnedCounts.SpeedBoost + spawnedCounts.InvulnerableShield) > (spawnedCounts.Teleport + spawnedCounts.Snowball))
           assert.are.equal(0, headroomCounts.Teleport)
           assert.are.equal(0, headroomCounts.Snowball)
           assert.are.equal(nom.Potion, headroomCounts.Potion)
           assert.are.equal(nom.Flashbang, headroomCounts.Flashbang)
+          assert.are.equal(nom.SpeedBoost, headroomCounts.SpeedBoost)
+          assert.are.equal(nom.InvulnerableShield, headroomCounts.InvulnerableShield)
         end)
       end)
     end)
@@ -666,12 +674,15 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     end
   end)
 
-  it("全图多轮稳态补给与同种子确定性复现：4 种持有道具全图占比贴近 28/26/24/22 且同种子完全一致", function()
+  it("全图多轮稳态补给与同种子确定性复现：6 种持有道具全图占比贴近目标配比且同种子完全一致", function()
     local function run_sim(seed)
       local arena = CombatArena.new()
       local rng = Rng.new(seed)
       local target = arena:target_ice_count(32)
-      local heldCounts = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0 }
+      local heldCounts = {}
+      for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
+        heldCounts[itemId] = 0
+      end
       local totalHeld = 0
       local now = 0.0
       for step = 1, 30 do
@@ -721,7 +732,7 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
 
     for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
       local share = countsA[itemId] / totalA
-      assert.is_true(share >= 0.14 and share <= 0.40, itemId .. " 占比失衡: " .. tostring(share))
+      assert.is_true(share >= 0.08 and share <= 0.30, itemId .. " 占比失衡: " .. tostring(share))
     end
   end)
 end)

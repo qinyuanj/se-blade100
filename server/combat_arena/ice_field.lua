@@ -18,6 +18,13 @@ local function find_earliest_ice_hit(snap, ice)
   if math.abs(snap.x - ice.x) > reach or math.abs(snap.z - ice.z) > reach then
     return nil
   end
+  if not SpatialTopology.is_combat_interaction_clear(
+    snap.x, snap.y or 0.0, snap.z,
+    ice.x, ice.y or 0.0, ice.z,
+    Config.MAX_HEIGHT_DIFF
+  ) then
+    return nil
+  end
   local player = snap.player
   return Geometry.swept_blades_circle_earliest_hit(
     snap.x, snap.z, snap.rIn, snap.rOut,
@@ -43,7 +50,35 @@ function IceField.new()
     refillTicks = 0,
     hitCooldowns = {},
     dropBag = Spawner.new_drop_bag(),
+    poiCooldownUntil = {},
+    zoneRecentBrokenAt = {},
+    lastBrokenPos = nil,
   }
+end
+
+local function record_ice_break(field, ice, now)
+  if not field or not ice then
+    return
+  end
+  local tNow = now or 0.0
+  local anchorIdx = ice.poiAnchorIdx
+  local zone = ice.poiZone
+  if anchorIdx == nil and not ice.gmSpawned then
+    local matched = Spawner.find_poi_anchor(ice.x, ice.y, ice.z)
+    if matched then
+      anchorIdx = matched.anchorIdx
+      zone = zone or matched.zone
+    end
+  end
+  if anchorIdx ~= nil then
+    field.poiCooldownUntil = field.poiCooldownUntil or {}
+    field.poiCooldownUntil[anchorIdx] = tNow + (Config.ICE_POI_ANCHOR_COOLDOWN_SEC or 20.0)
+  end
+  if zone ~= nil then
+    field.zoneRecentBrokenAt = field.zoneRecentBrokenAt or {}
+    field.zoneRecentBrokenAt[zone] = tNow
+  end
+  field.lastBrokenPos = { x = ice.x, y = ice.y or 0.0, z = ice.z }
 end
 
 function IceField.clear_player(field, userId)
@@ -216,22 +251,26 @@ function IceField.refill(field, target, alivePositions, rand, onSpawn, opts)
     nominalQuota = nominalQuota,
   }
 
+  local poiState = {
+    now = tNow,
+    poiCooldownUntil = field.poiCooldownUntil,
+    zoneRecentBrokenAt = field.zoneRecentBrokenAt,
+    lastBrokenPos = field.lastBrokenPos,
+  }
+
   local spawned = 0
   local poiBudget = math.max(1, math.ceil(quota * 0.45))
   local poiSpawned = 0
   for _ = 1, quota do
     local ix, iy, iz, anchor = nil, nil, nil, nil
     if poiSpawned < poiBudget then
-      ix, iy, iz, anchor = Spawner.pick_poi_ice_anchor(field.blocks, alivePositions, rand)
+      ix, iy, iz, anchor = Spawner.pick_poi_ice_anchor(field.blocks, alivePositions, rand, poiState)
       if ix ~= nil then
         poiSpawned = poiSpawned + 1
       end
     end
     if ix == nil then
       ix, iy, iz = Spawner.pick_ice_position(field.blocks, alivePositions, rand)
-    end
-    if ix == nil then
-      ix, iy, iz, anchor = Spawner.pick_poi_ice_anchor(field.blocks, alivePositions, rand)
     end
     if ix ~= nil then
       local kind = Spawner.roll_ice_kind(rand, anchor)
@@ -251,6 +290,8 @@ function IceField.refill(field, target, alivePositions, rand, onSpawn, opts)
         rewardId = reward.id,
         rewardType = reward.type,
         spawnTime = tNow,
+        poiAnchorIdx = anchor and anchor.anchorIdx or nil,
+        poiZone = anchor and anchor.zone or nil,
       }
       field.blocks[id] = block
       field.count = field.count + 1
@@ -367,6 +408,7 @@ function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)
             field.count = math.max(0, field.count - 1)
             SpatialGrid.remove(field.grid, ice)
             cooldowns[iceId] = nil
+            record_ice_break(field, ice, now)
           end
 
           if onHit then

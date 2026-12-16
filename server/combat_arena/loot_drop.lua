@@ -36,8 +36,6 @@ local UPGRADE_ID_TO_TYPE = {
   blade_length = Config.UPGRADE_TYPE.BLADE_LENGTH,
   walk_speed = Config.UPGRADE_TYPE.WALK_SPEED,
   max_health = Config.UPGRADE_TYPE.MAX_HEALTH,
-  shield = Config.UPGRADE_TYPE.SHIELD,
-  heal_all = Config.UPGRADE_TYPE.HEAL_ALL,
 }
 
 local pickerQueryBuf = {}
@@ -294,7 +292,13 @@ function LootDrop.find_body_picker(playerGrid, drop, now)
       local dx = snap.x - drop.x
       local dz = snap.z - drop.z
       local d2 = dx * dx + dz * dz
-      if d2 <= rSq then
+      if d2 <= rSq
+        and SpatialTopology.is_combat_interaction_clear(
+          snap.x, snap.y or 0.0, snap.z,
+          drop.x, drop.y or 0.0, drop.z,
+          Config.MAX_HEIGHT_DIFF
+        )
+      then
         if not bestSnap then
           bestSnap = snap
           bestDistSq = d2

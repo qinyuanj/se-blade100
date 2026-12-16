@@ -61,6 +61,7 @@ local STYLE = {
   PROTECTED_CYAN_COLOR  = make_color(198, 236, 248, 255),
   STUN_AMBER_COLOR      = make_color(240, 138, 36, 255),
   SLOW_ICE_COLOR        = make_color(76, 183, 232, 255),
+  SPEED_BOOST_MINT_COLOR = make_color(72, 224, 152, 255),
   REFORGE_CRIMSON_COLOR = make_color(217, 65, 54, 255),
   LEADER_RED_COLOR      = make_color(214, 54, 44, 255),
   CAP_BADGE_COLOR       = make_color(214, 137, 16, 255),
@@ -234,31 +235,47 @@ UiStyle.HELD_ITEM_META = {
     desc  = "生命与刀阵回满",
     color = STYLE.HP_FILL_COLOR,
   },
+  SpeedBoost = {
+    key   = "SpeedBoost",
+    label = "加速符",
+    icon  = "official://image/14100",
+    desc  = "移速 ×2 持续 10s",
+    color = STYLE.SPEED_BOOST_MINT_COLOR,
+  },
+  InvulnerableShield = {
+    key   = "InvulnerableShield",
+    label = "无敌盾",
+    icon  = "official://image/14076",
+    desc  = "自身无敌 10s",
+    color = STYLE.SHIELD_GOLD_COLOR,
+  },
 }
 
 UiStyle.UPGRADE_LABELS = {
   blade_level  = "刀攻耐久+10",
   blade_count  = "刀数+1",
-  blade_speed  = "转速+30°/s",
-  blade_length = "刀长+1.0m",
-  walk_speed   = "移速+20%",
-  max_health   = "生命上限+100%",
-  shield       = "护盾+10s",
-  heal_all     = "恢复所有生命",
+  blade_speed  = "转速+15°/s",
+  blade_length = "刀长+0.5m",
+  walk_speed   = "移速+10%",
+  max_health   = "生命上限+100",
 }
 
 UiStyle.HELD_ITEM_LABELS = {
-  Snowball  = "冰雪球",
-  Flashbang = "震撼弹",
-  Teleport  = "传送符",
-  Potion    = "恢复药",
+  Snowball           = "冰雪球",
+  Flashbang          = "震撼弹",
+  Teleport           = "传送符",
+  Potion             = "恢复药",
+  SpeedBoost         = "加速符",
+  InvulnerableShield = "无敌盾",
 }
 
 UiStyle.HELD_CAST_TIPS = {
-  Snowball  = "释放冰雪球：30m 内敌人减速",
-  Flashbang = "释放震撼弹：30m 内敌人眩晕",
-  Teleport  = "使用传送符：向前方瞬移",
-  Potion    = "使用恢复药：生命与刀阵已回满",
+  Snowball           = "释放冰雪球：30m 内敌人减速",
+  Flashbang          = "释放震撼弹：30m 内敌人眩晕",
+  Teleport           = "使用传送符：向前方瞬移",
+  Potion             = "使用恢复药：生命与刀阵已回满",
+  SpeedBoost         = "使用加速符：移速 ×2 持续 10s",
+  InvulnerableShield = "使用无敌盾：自身无敌 10s",
 }
 
 UiStyle.CONTROL_TIPS = {
@@ -273,8 +290,6 @@ local UPGRADE_ID_BY_TYPE = {
   [Config.UPGRADE_TYPE.BLADE_LENGTH] = "blade_length",
   [Config.UPGRADE_TYPE.WALK_SPEED] = "walk_speed",
   [Config.UPGRADE_TYPE.MAX_HEALTH] = "max_health",
-  [Config.UPGRADE_TYPE.SHIELD] = "shield",
-  [Config.UPGRADE_TYPE.HEAL_ALL] = "heal_all",
 }
 UiStyle.UPGRADE_ID_BY_TYPE = UPGRADE_ID_BY_TYPE
 
@@ -362,15 +377,21 @@ UiStyle.CONTROL_META = {
   },
   stun = {
     key   = "stun",
-    label = "眩晕禁动",
+    label = "眩晕",
     icon  = "official://image/14769",
     color = STYLE.STUN_AMBER_COLOR,
   },
   slow = {
     key   = "slow",
-    label = "减速-50%",
+    label = "减速",
     icon  = "official://image/14018",
     color = STYLE.SLOW_ICE_COLOR,
+  },
+  speedBoost = {
+    key   = "speedBoost",
+    label = "加速",
+    icon  = "official://image/14100",
+    color = STYLE.SPEED_BOOST_MINT_COLOR,
   },
   reforge = {
     key   = "reforge",

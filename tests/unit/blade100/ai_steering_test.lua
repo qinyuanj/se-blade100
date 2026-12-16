@@ -328,15 +328,15 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
       local bot = make_player({
         userId = targetIsRedName and "__bot_red_target" or "__bot_normal_target",
         runStats = { lv = 5, cnt = 3 },
-        health = 100,
+        health = Config.BASE_MAX_HEALTH,
       })
       local target = make_player({
         userId = targetIsRedName and "red_target" or "normal_target",
-        health = 100,
+        health = Config.BASE_MAX_HEALTH,
         isRedName = targetIsRedName,
       })
       local botSnap = make_snap(bot, 0.0, 0.0)
-      local targetSnap = make_snap(target, 2.4, 0.0)
+      local targetSnap = make_snap(target, 2.9, 0.0)
       targetSnap.rOut = nil
       assert.is_near(targetIsRedName and 0.9 or 0.6, targetSnap.bodyRadius, 1e-9)
       local world = make_world({ snaps = { botSnap, targetSnap } })

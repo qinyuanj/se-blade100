@@ -1995,13 +1995,13 @@
   ];
 
   var SHOP_META_BY_ID = {
-    blade100_perm_lv:       { title: "永久刀具等级+1",   assetId: "14003", permKey: "lv",   max: 2, currency: "gold",    unitDesc: "金豆" },
-    blade100_perm_cnt:      { title: "永久刀子数量+1",   assetId: "15156", permKey: "cnt",  max: 2, currency: "gold",    unitDesc: "金豆" },
-    blade100_perm_spd:      { title: "永久刀子转速+30°", assetId: "14225", permKey: "spd",  max: 2, currency: "gold",    unitDesc: "金豆" },
-    blade100_perm_len:      { title: "永久刀子长度+1m",  assetId: "14048", permKey: "len",  max: 2, currency: "gold",    unitDesc: "金豆" },
-    blade100_perm_move:     { title: "永久移动速度+15%", assetId: "14050", permKey: "move", max: 2, currency: "gold",    unitDesc: "金豆" },
-    blade100_perm_hp:       { title: "永久生命+30%",     assetId: "14141", permKey: "hp",   max: 2, currency: "gold",    unitDesc: "金豆" },
-    blade100_respawn_charm: { title: "减复活道具(-5s)",  assetId: "16307", permKey: "charm",max: 12,currency: "gold",    unitDesc: "金豆" }
+    blade100_perm_lv:       { title: "永久刀具等级+1",   assetId: "14003", permKey: "lv",   max: 19, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_cnt:      { title: "永久刀子数量+1",   assetId: "15156", permKey: "cnt",  max: 19, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_spd:      { title: "永久刀子转速+15°", assetId: "14225", permKey: "spd",  max: 19, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_len:      { title: "永久刀子长度+0.5m",assetId: "14048", permKey: "len",  max: 19, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_move:     { title: "永久移动速度+10%", assetId: "14050", permKey: "move", max: 19, currency: "gold",    unitDesc: "金豆" },
+    blade100_perm_hp:       { title: "永久生命+100",     assetId: "14141", permKey: "hp",   max: 19, currency: "gold",    unitDesc: "金豆" },
+    blade100_respawn_charm: { title: "减复活道具(-5s)",  assetId: "16307", permKey: "charm",max: 12, currency: "gold",    unitDesc: "金豆" }
   };
 
   var RECOMMENDED_EXP = { exp1: "1A", exp2: "2B", exp3: "3A", exp4: "4B", exp5: "5B" };
@@ -2104,7 +2104,7 @@
         },
         fxBanner: {
           priority: "normal",
-          text: "破冰升级：刀子转速+30°/s（当前 150°/s）",
+          text: "破冰升级：刀子转速+15°/s（当前 150°/s）",
           badge: "破冰成长"
         },
         respawn: { visible: false }
@@ -2175,13 +2175,13 @@
           canAutoRespawn: true,
           permStats: permStats,
           shopItems: [
-            { goodsId: "blade100_perm_lv",       current: 2, max: 2,  capped: true,  disabled: true },
-            { goodsId: "blade100_perm_cnt",      current: 2, max: 2,  capped: true,  disabled: true },
-            { goodsId: "blade100_perm_spd",      current: 1, max: 2,  capped: false, disabled: false },
-            { goodsId: "blade100_perm_len",      current: 0, max: 2,  capped: false, disabled: false },
-            { goodsId: "blade100_perm_move",     current: 2, max: 2,  capped: true,  disabled: true },
-            { goodsId: "blade100_perm_hp",       current: 0, max: 2,  capped: false, disabled: false },
-            { goodsId: "blade100_respawn_charm", current: 12,max: 12, capped: true,  disabled: true }
+            { goodsId: "blade100_perm_lv",       current: 19, max: 19, capped: true,  disabled: true },
+            { goodsId: "blade100_perm_cnt",      current: 19, max: 19, capped: true,  disabled: true },
+            { goodsId: "blade100_perm_spd",      current: 1,  max: 19, capped: false, disabled: false },
+            { goodsId: "blade100_perm_len",      current: 0,  max: 19, capped: false, disabled: false },
+            { goodsId: "blade100_perm_move",     current: 19, max: 19, capped: true,  disabled: true },
+            { goodsId: "blade100_perm_hp",       current: 0,  max: 19, capped: false, disabled: false },
+            { goodsId: "blade100_respawn_charm", current: 12, max: 12, capped: true,  disabled: true }
           ]
         }
       };
@@ -2234,9 +2234,9 @@
   var GM_PANEL_ITEMS = [
     { tab: "self",  id: "upgrade_lv",       label: "刀具等级+1",   tone: "primary" },
     { tab: "self",  id: "upgrade_cnt",      label: "刀数上限+1",   tone: "primary" },
-    { tab: "self",  id: "upgrade_spd",      label: "转速+30°",     tone: "primary" },
-    { tab: "self",  id: "upgrade_len",      label: "刀长+1.0m",    tone: "primary" },
-    { tab: "self",  id: "upgrade_move",     label: "移速+20%",     tone: "primary" },
+    { tab: "self",  id: "upgrade_spd",      label: "转速+15°",     tone: "primary" },
+    { tab: "self",  id: "upgrade_len",      label: "刀长+0.5m",    tone: "primary" },
+    { tab: "self",  id: "upgrade_move",     label: "移速+10%",     tone: "primary" },
     { tab: "self",  id: "upgrade_hp",       label: "生命+100%",    tone: "primary" },
     { tab: "self",  id: "max_all_stats",    label: "一键满配",     tone: "gold"    },
     { tab: "self",  id: "reset_stats",      label: "重置局内成长", tone: "neutral" },
@@ -2536,7 +2536,7 @@
           + (isAlive ? (i + 1) : "✕") + '</div>';
       }
       var reforgeBadge = hud.reforgeRemain > 0
-        ? '<div class="reforge-ring-box" title="30013 扇形重铸环">' + svgIcon("reforge", 18) + ' 重铸 ' + hud.reforgeRemain.toFixed(1) + 's/3.0s</div>'
+        ? '<div class="reforge-ring-box" title="30013 扇形重铸环">' + svgIcon("reforge", 18) + ' 重铸 ' + hud.reforgeRemain.toFixed(1) + 's/2.0s</div>'
         : '<span style="font-size:var(--fs-micro);font-weight:800;">存活 ' + hud.aliveBladeCount + '/' + hud.bladeCount + '</span>';
       bladeBody = '<div class="blade-2b-wrap"><div class="blade-slots-row">' + slotsHtml + '</div>' + reforgeBadge + '</div>';
     }

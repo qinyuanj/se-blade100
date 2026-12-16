@@ -42,7 +42,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(res.used)
     assert.are.equal("Potion", res.itemId)
     assert.are.equal("", char1.attrs.B_HeldItem)
-    assert.are.equal(100, char1.controller.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, char1.controller.health)
     assert.are.equal(3, char1.attrs.B_Mask)
     assert.same({ 10, 10 }, p1.blades)
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
@@ -58,7 +58,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("no_held_item", emptyRes.reason)
   end)
 
-  it("冰雪球对 <=30m 内其他非无敌存活玩家施加 10s 独立 0.5x 减速（满速降至 8.4 m/s），不伤己、不叠乘、重复仅刷新 (R-036)", function()
+  it("冰雪球对 <=30m 内其他非无敌存活玩家施加 10s 独立 0.5x 减速（满速降至 8.7 m/s），不伤己、不叠乘、重复仅刷新 (R-036)", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 202 })
     local rt = Runtime.new(host)
 
@@ -75,11 +75,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:sync_player(pShielded, 15.0)
 
     local pNear = rt:get_player("near")
-    for _ = 1, 9 do
+    for _ = 1, 19 do
       Stats.apply_upgrade(pNear, Config.UPGRADE_TYPE.WALK_SPEED, 15.0)
     end
     rt:sync_player(pNear, 15.0)
-    assert.is_near(16.8, host:get_character("near").controller.walkSpeed, 1e-9)
+    assert.is_near(17.4, host:get_character("near").controller.walkSpeed, 1e-9)
 
     host:set_player_position("caster", 0.0, 2.0, 0.0)
     host:set_player_position("near", 10.0, 2.0, 0.0)
@@ -97,7 +97,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, host:get_character("caster").attrs.B_SlowEnd)
     assert.is_near(6.0, host:get_character("caster").controller.walkSpeed, 1e-9)
     assert.is_near(25.0, host:get_character("near").attrs.B_SlowEnd, 1e-9)
-    assert.is_near(8.4, host:get_character("near").controller.walkSpeed, 1e-9)
+    assert.is_near(8.7, host:get_character("near").controller.walkSpeed, 1e-9)
     assert.is_near(25.0, host:get_character("edge").attrs.B_SlowEnd, 1e-9)
     assert.is_near(3.0, host:get_character("edge").controller.walkSpeed, 1e-9)
     assert.are.equal(0.0, host:get_character("far").attrs.B_SlowEnd)
@@ -108,11 +108,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     Stats.apply_held_item(pCaster, Config.HELD_ITEM.SNOWBALL)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_near(27.0, host:get_character("near").attrs.B_SlowEnd, 1e-6)
-    assert.is_near(8.4, host:get_character("near").controller.walkSpeed, 1e-9)
+    assert.is_near(8.7, host:get_character("near").controller.walkSpeed, 1e-9)
 
     host:tick_frames(rt, 300, 1 / 30)
     assert.are.equal(0.0, host:get_character("near").attrs.B_SlowEnd)
-    assert.is_near(16.8, host:get_character("near").controller.walkSpeed, 1e-9)
+    assert.is_near(17.4, host:get_character("near").controller.walkSpeed, 1e-9)
   end)
 
   it("震撼弹对 <=30m 内其他非无敌存活玩家施加 3s 眩晕：禁移禁跳禁放道具但刀阵保持自转 (R-031, R-037)", function()
@@ -271,12 +271,13 @@ describe("blade100 held items & 5x5 state matrix", function()
         permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
         runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
         stats = Stats.compute(nil, nil, false),
-        health = 100,
-        blades = { 10, 10, 10 },
+        health = Config.BASE_MAX_HEALTH,
+        blades = { 10, 10 },
         invulnerableEnd = 0.0,
         protectedEnd = 0.0,
         stunEnd = 0.0,
         slowEnd = 0.0,
+        speedBoostEnd = 0.0,
         heldItem = Config.HELD_ITEM.TELEPORT,
         reforgeEnd = 0.0,
       }
@@ -317,7 +318,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(StateMatrix.apply_stun(pProt, 3.0, 12.0).applied)
     assert.is_false(StateMatrix.apply_slow(pProt, 10.0, 12.0).applied)
     assert.is_false(StateMatrix.can_take_damage(pProt, 12.0))
-    assert.are.equal(100, pProt.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, pProt.health)
 
     StateMatrix.apply_protected(pProt, 0.2, 12.0)
     assert.is_true(StateMatrix.is_protected(pProt, 12.0))
@@ -329,22 +330,63 @@ describe("blade100 held items & 5x5 state matrix", function()
     pSpawnProt.invulnerableEnd = 22.0
     pSpawnProt.stunEnd = 15.0
     pSpawnProt.slowEnd = 20.0
-    pSpawnProt.stats = Stats.compute(pSpawnProt.permStats, pSpawnProt.runStats, true)
+    pSpawnProt.speedBoostEnd = 25.0
+    pSpawnProt.stats = Stats.compute(pSpawnProt.permStats, pSpawnProt.runStats, true, false, true)
     local spawnProtRes = Stats.apply_spawn_protected_state(pSpawnProt, 12.0)
     assert.is_near(17.0, spawnProtRes.protectedEnd, 1e-9)
     assert.are.equal(0.0, pSpawnProt.invulnerableEnd)
     assert.are.equal(0.0, pSpawnProt.stunEnd)
     assert.are.equal(0.0, pSpawnProt.slowEnd)
+    assert.are.equal(0.0, pSpawnProt.speedBoostEnd)
     assert.is_near(17.0, pSpawnProt.protectedEnd, 1e-9)
     assert.is_near(Config.BASE_WALK_SPEED, pSpawnProt.stats.walkSpeed, 1e-9)
 
-    local pUpShield = make_player("up_shield")
-    pUpShield.protectedEnd = 13.0
-    pUpShield.slowEnd = 20.0
-    Stats.apply_upgrade(pUpShield, Config.UPGRADE_TYPE.SHIELD, 10.0)
-    assert.is_near(20.0, pUpShield.invulnerableEnd, 1e-9)
-    assert.are.equal(0.0, pUpShield.protectedEnd)
-    assert.are.equal(0.0, pUpShield.slowEnd)
+    -- 无敌盾保留加速符并净化控制、续期不超 15s 上限且不缩短已有更长无敌
+    local pBoostShield = make_player("boost_shield")
+    pBoostShield.protectedEnd = 13.0
+    pBoostShield.slowEnd = 20.0
+    pBoostShield.stunEnd = 12.0
+    Stats.apply_speed_boost_state(pBoostShield, 10.0, 10.0)
+    assert.is_near(20.0, pBoostShield.speedBoostEnd, 1e-9)
+    assert.is_near(6.0, pBoostShield.stats.walkSpeed, 1e-9) -- 加速 x2 与减速 x0.5 抵消
+    Stats.apply_invulnerable_state(pBoostShield, 10.0, 10.0)
+    assert.is_near(20.0, pBoostShield.invulnerableEnd, 1e-9)
+    assert.are.equal(0.0, pBoostShield.protectedEnd)
+    assert.are.equal(0.0, pBoostShield.slowEnd)
+    assert.are.equal(0.0, pBoostShield.stunEnd)
+    assert.is_near(20.0, pBoostShield.speedBoostEnd, 1e-9)
+    assert.is_near(12.0, pBoostShield.stats.walkSpeed, 1e-9) -- 净化减速后立刻恢复 2x 移速
+    -- 再次续期 10s 封顶 now + 15s = 25s
+    Stats.apply_invulnerable_state(pBoostShield, 10.0, 10.0)
+    assert.is_near(25.0, pBoostShield.invulnerableEnd, 1e-9)
+    -- 已有更长无敌（如 30s）不被短续期缩短
+    pBoostShield.invulnerableEnd = 30.0
+    Stats.apply_invulnerable_state(pBoostShield, 10.0, 10.0)
+    assert.is_near(30.0, pBoostShield.invulnerableEnd, 1e-9)
+
+    -- 1.2 恢复刀契约：6 项强化（含 BLADE_COUNT）和拾取主动道具（repairOneBlade=true）均立即恢复 1 把碎刀并清重铸计时
+    local pRepairCnt = make_player("repair_cnt")
+    pRepairCnt.blades = { 0, 0 }
+    pRepairCnt.reforgeEnd = 12.0
+    local cntRes = Stats.apply_upgrade(pRepairCnt, Config.UPGRADE_TYPE.BLADE_COUNT, 10.0)
+    assert.is_true(cntRes.applied)
+    assert.are.equal(3, pRepairCnt.stats.bladeCount)
+    assert.are.equal(1, cntRes.repairedBladeSlot)
+    assert.are.same({ 10, 0, 10 }, pRepairCnt.blades)
+    assert.are.equal(0.0, pRepairCnt.reforgeEnd)
+
+    local pRepairHeld = make_player("repair_held")
+    pRepairHeld.blades = { 0, 0 }
+    pRepairHeld.reforgeEnd = 12.0
+    local heldRes = Stats.apply_held_item(pRepairHeld, Config.HELD_ITEM.SPEED_BOOST, { repairOneBlade = true })
+    assert.are.equal("SpeedBoost", heldRes.itemId)
+    assert.are.equal(1, heldRes.repairedBladeSlot)
+    assert.are.same({ 10, 0 }, pRepairHeld.blades)
+    assert.are.equal(0.0, pRepairHeld.reforgeEnd)
+
+    -- 废弃强化类型 7/8 不再被 apply_upgrade 接受
+    local obsoleteRes = Stats.apply_upgrade(pRepairHeld, 7, 10.0)
+    assert.is_false(obsoleteRes.applied)
 
     local pNormal = make_player("norm")
     local pInvA = make_player("invA")
@@ -415,7 +457,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("dead", deadReason)
   end)
 
-  it("Runtime 端到端：眩晕期间自转刀阵仍可破冰但禁止拾取脚下护盾，眩晕结束后拾取护盾净化减速并恢复行动；死亡后服务端拒收意图 (R-030, R-031)", function()
+  it("Runtime 端到端：眩晕期间自转刀阵仍可破冰但禁止拾取脚下掉落，眩晕结束后自动拾取且可恢复施法；死亡后服务端拒收意图 (R-030, R-031)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
     local rt = Runtime.new(host)
 
@@ -462,8 +504,8 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     local rtIce = rt:get_ice_blocks()[rareIce.id]
     rtIce.rewardKind = "upgrade"
-    rtIce.rewardId = "shield"
-    rtIce.rewardType = Config.UPGRADE_TYPE.SHIELD
+    rtIce.rewardId = "blade_level"
+    rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL
 
     local thetaBefore = Geometry.base_angle(pHero.anchor, host.now())
     local steps = 0
@@ -476,15 +518,15 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(Geometry.angle_diff(thetaBefore, thetaAfter) > 0.04)
     assert.is_nil(host:get_ice_blocks()[rareIce.id])
 
-    local _, shieldDrop = next(rt:get_world_drops())
-    assert.is_not_nil(shieldDrop)
-    assert.are.equal("shield", shieldDrop.rewardId)
+    local _, lvDrop = next(rt:get_world_drops())
+    assert.is_not_nil(lvDrop)
+    assert.are.equal("blade_level", lvDrop.rewardId)
     host:tick_frames(rt, 15, 1 / 30)
-    host:set_player_position("hero", shieldDrop.x, shieldDrop.y, shieldDrop.z)
+    host:set_player_position("hero", lvDrop.x, lvDrop.y, lvDrop.z)
     host:tick_frames(rt, 5, 1 / 30)
 
-    assert.is_not_nil(host:get_world_drops()[shieldDrop.id])
-    assert.are.equal(0.0, hChar.attrs.B_InvulnerableEnd)
+    assert.is_not_nil(host:get_world_drops()[lvDrop.id])
+    assert.are.equal(1, pHero.stats.bladeLevel)
     assert.is_true(hChar.attrs.B_StunEnd > host.now())
     assert.is_true(hChar.attrs.B_SlowEnd > host.now())
     assert.are.equal(0.0, hChar.controller.walkSpeed)
@@ -498,13 +540,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     local waitFrames = math.ceil(remainStun * 30) + 2
     host:tick_frames(rt, waitFrames, 1 / 30)
 
-    assert.is_nil(host:get_world_drops()[shieldDrop.id])
-    assert.is_true(hChar.attrs.B_InvulnerableEnd > host.now())
+    assert.is_nil(host:get_world_drops()[lvDrop.id])
+    assert.are.equal(2, pHero.stats.bladeLevel)
     assert.are.equal(0.0, hChar.attrs.B_StunEnd)
-    assert.are.equal(0.0, hChar.attrs.B_SlowEnd)
     assert.is_true(hChar.controller.states.Jumping)
     assert.is_true(hChar.controller.states.EggyRoll)
-    assert.is_near(6.0, hChar.controller.walkSpeed, 1e-9)
     assert.is_true(rt:on_intent("hero", { kind = "UseHeldItem" }).used)
 
     Stats.apply_held_item(pHero, Config.HELD_ITEM.TELEPORT)
@@ -983,7 +1023,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     local useRes = rt:on_intent("hero", { kind = "UseHeldItem" })
     assert.is_true(useRes.used)
     assert.are.equal("Potion", useRes.itemId)
-    assert.are.equal(100, hChar.controller.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, hChar.controller.health)
     assert.are.equal("", hChar.attrs.B_HeldItem)
 
     host:set_player_position("hero", drop.x, drop.y, drop.z)

@@ -3,7 +3,8 @@ local UiStyle       = require("client.ui_kit.api").UiStyle
 local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 
 local STYLE = UiStyle.STYLE
-local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 11, 11)
+local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 21, 21)
+local BASE_WALK_SPEED = Config.BASE_WALK_SPEED or 6.0
 local EMPTY_CAPS = {}
 
 local floor = math.floor
@@ -324,11 +325,11 @@ function HudStatsSection:update(hudStats, bladeLevel, bladeCount, hpMaxInt, api)
     cache._statLen = lenTenths
     set_text(cache, STAT_TEXT_KEYS.len, statLabels.len, str_format("%.1fm", lenVal))
   end
-  local moveVal = to_finite(hudStats.walkSpeed, 6.0)
-  local moveTenths = floor(moveVal * 10 + 0.5)
-  if cache._statMove ~= moveTenths then
-    cache._statMove = moveTenths
-    set_text(cache, STAT_TEXT_KEYS.move, statLabels.move, str_format("%.1fm/s", moveVal))
+  local moveVal = to_finite(hudStats.walkSpeed, BASE_WALK_SPEED)
+  local movePct = floor((moveVal / BASE_WALK_SPEED) * 100 + 0.5)
+  if cache._statMove ~= movePct then
+    cache._statMove = movePct
+    set_text(cache, STAT_TEXT_KEYS.move, statLabels.move, str_format("%d%%", movePct))
   end
   if cache._statHp ~= hpMaxInt then
     cache._statHp = hpMaxInt

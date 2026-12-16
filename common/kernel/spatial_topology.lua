@@ -1,6 +1,8 @@
 local SpatialTopology = {}
 
 local abs = math.abs
+local min = math.min
+local max = math.max
 local sqrt = math.sqrt
 local cos = math.cos
 local sin = math.sin
@@ -827,7 +829,185 @@ SpatialTopology.OBSTACLES = {
     minZ = 52.5, maxZ = 55.5,
     occludesCombat = true,
   },
+
+  -- 8 根 L0 支撑柱（y ∈ [0.0, 3.2]）
+  {
+    id = "l1_pillar_nw",
+    zone = "main_quad",
+    minX = -25.5, maxX = -23.5,
+    minY = 0.0, maxY = 3.2,
+    minZ = -25.5, maxZ = -23.5,
+    occludesCombat = true,
+  },
+  {
+    id = "l1_pillar_ne",
+    zone = "main_quad",
+    minX = 23.5, maxX = 25.5,
+    minY = 0.0, maxY = 3.2,
+    minZ = -25.5, maxZ = -23.5,
+    occludesCombat = true,
+  },
+  {
+    id = "l1_pillar_sw",
+    zone = "main_quad",
+    minX = -25.5, maxX = -23.5,
+    minY = 0.0, maxY = 3.2,
+    minZ = 23.5, maxZ = 25.5,
+    occludesCombat = true,
+  },
+  {
+    id = "l1_pillar_se",
+    zone = "main_quad",
+    minX = 23.5, maxX = 25.5,
+    minY = 0.0, maxY = 3.2,
+    minZ = 23.5, maxZ = 25.5,
+    occludesCombat = true,
+  },
+  {
+    id = "ne_pillar_nw",
+    zone = "ne_quad",
+    minX = 41.5, maxX = 43.5,
+    minY = 0.0, maxY = 3.2,
+    minZ = -64.5, maxZ = -62.5,
+    occludesCombat = true,
+  },
+  {
+    id = "ne_pillar_ne",
+    zone = "ne_quad",
+    minX = 64.5, maxX = 66.5,
+    minY = 0.0, maxY = 3.2,
+    minZ = -64.5, maxZ = -62.5,
+    occludesCombat = true,
+  },
+  {
+    id = "ne_pillar_sw",
+    zone = "ne_quad",
+    minX = 41.5, maxX = 43.5,
+    minY = 0.0, maxY = 3.2,
+    minZ = -45.5, maxZ = -43.5,
+    occludesCombat = true,
+  },
+  {
+    id = "ne_pillar_se",
+    zone = "ne_quad",
+    minX = 64.5, maxX = 66.5,
+    minY = 0.0, maxY = 3.2,
+    minZ = -45.5, maxZ = -43.5,
+    occludesCombat = true,
+  },
+
+  -- 3 根 L1 支撑柱（y ∈ [3.6, 6.8]）
+  {
+    id = "l2_center_support",
+    zone = "main_quad",
+    minX = -2.0, maxX = 2.0,
+    minY = 3.6, maxY = 6.8,
+    minZ = -2.0, maxZ = 2.0,
+    occludesCombat = true,
+  },
+  {
+    id = "l2_west_support_n",
+    zone = "main_quad",
+    minX = -21.75, maxX = -20.25,
+    minY = 3.6, maxY = 6.8,
+    minZ = -4.75, maxZ = -3.25,
+    occludesCombat = true,
+  },
+  {
+    id = "l2_west_support_s",
+    zone = "main_quad",
+    minX = -21.75, maxX = -20.25,
+    minY = 3.6, maxY = 6.8,
+    minZ = 3.25, maxZ = 4.75,
+    occludesCombat = true,
+  },
+
+  -- L2 王座中心立柱（实测碰撞外接 Extent=(2.76,4.44,2.494)，y ∈ [7.2, 11.76]）
+  {
+    id = "l2_throne_shaft",
+    zone = "main_quad",
+    minX = -1.38, maxX = 1.38,
+    minY = 7.2, maxY = 11.76,
+    minZ = -1.25, maxZ = 1.25,
+    occludesCombat = true,
+  },
 }
+
+-- 复活落点专属禁刷投影盒（含 7 个 L0 攀爬台阶 Step1、6 条 L0->L1 实心斜坡、17 块 L1 楼板底座投影）
+-- 不加入 OBSTACLES.occludesCombat，避免误拦斜坡与台阶上的正常战斗
+SpatialTopology.SPAWN_FORBIDDEN_BOXES = {
+  -- 7 个 L0 攀爬台阶 Step1
+  { id = "l1_climb_north_step1", kind = "climb_step", minX = -3.0, maxX = 3.0, minZ = -29.0, maxZ = -26.0 },
+  { id = "l1_climb_south_step1", kind = "climb_step", minX = -3.0, maxX = 3.0, minZ = 26.0, maxZ = 29.0 },
+  { id = "ne_climb_west_step1", kind = "climb_step", minX = 38.0, maxX = 41.0, minZ = -57.0, maxZ = -51.0 },
+  { id = "ne_climb_east_step1", kind = "climb_step", minX = 67.0, maxX = 70.0, minZ = -57.0, maxZ = -51.0 },
+  { id = "nw_climb_north_step1", kind = "climb_step", minX = -57.0, maxX = -51.0, minZ = -71.0, maxZ = -68.0 },
+  { id = "se_climb_north_step1", kind = "climb_step", minX = 58.5, maxX = 64.5, minZ = 39.5, maxZ = 42.5 },
+  { id = "sw_climb_north_step1", kind = "climb_step", minX = -53.0, maxX = -47.0, minZ = 37.5, maxZ = 40.5 },
+
+  -- 6 条 L0->L1 实心斜坡（取实测旋转投影与拓扑边界的并集）
+  { id = "l1_ramp_east", kind = "ramp", minX = 25.79, maxX = 35.5, minZ = -4.0, maxZ = 4.0 },
+  { id = "l1_ramp_west", kind = "ramp", minX = -35.5, maxX = -25.79, minZ = -4.0, maxZ = 4.0 },
+  { id = "ne_ramp_south", kind = "ramp", minX = 51.0, maxX = 57.0, minZ = -43.21, maxZ = -33.5 },
+  { id = "nw_ramp_east", kind = "ramp", minX = -40.21, maxX = -30.5, minZ = -58.0, maxZ = -50.0 },
+  { id = "se_ramp_west", kind = "ramp", minX = 33.0, maxX = 42.71, minZ = 58.5, maxZ = 64.5 },
+  { id = "sw_ramp_east", kind = "ramp", minX = -40.71, maxX = -31.0, minZ = 51.0, maxZ = 57.0 },
+}
+do
+  local boxes = SpatialTopology.SPAWN_FORBIDDEN_BOXES
+  local l1Supports = SpatialTopology.FLOOR_SUPPORTS.L1
+  for i = 1, #l1Supports do
+    local rect = l1Supports[i]
+    boxes[#boxes + 1] = {
+      id = "l1_footprint_" .. rect.id,
+      kind = "l1_deck_footprint",
+      minX = rect.minX,
+      maxX = rect.maxX,
+      minZ = rect.minZ,
+      maxZ = rect.maxZ,
+    }
+  end
+end
+
+local SPAWN_FORBIDDEN_BOXES = SpatialTopology.SPAWN_FORBIDDEN_BOXES
+local SPAWN_FORBIDDEN_COUNT = #SPAWN_FORBIDDEN_BOXES
+
+local FLOOR_SLABS = {}
+do
+  local thick = SpatialTopology.SLAB_THICKNESS
+  local l1Supports = SpatialTopology.FLOOR_SUPPORTS.L1
+  for i = 1, #l1Supports do
+    local r = l1Supports[i]
+    FLOOR_SLABS[#FLOOR_SLABS + 1] = {
+      id = r.id,
+      layer = 1,
+      platformId = r.platformId,
+      minX = r.minX,
+      maxX = r.maxX,
+      minY = SpatialTopology.L1_Y - thick,
+      maxY = SpatialTopology.L1_Y,
+      minZ = r.minZ,
+      maxZ = r.maxZ,
+    }
+  end
+  local l2Supports = SpatialTopology.FLOOR_SUPPORTS.L2
+  for i = 1, #l2Supports do
+    local r = l2Supports[i]
+    FLOOR_SLABS[#FLOOR_SLABS + 1] = {
+      id = r.id,
+      layer = 2,
+      platformId = r.platformId,
+      minX = r.minX,
+      maxX = r.maxX,
+      minY = SpatialTopology.L2_Y - thick,
+      maxY = SpatialTopology.L2_Y,
+      minZ = r.minZ,
+      maxZ = r.maxZ,
+    }
+  end
+end
+local FLOOR_SLAB_COUNT = #FLOOR_SLABS
+SpatialTopology.FLOOR_SLABS = FLOOR_SLABS
 
 local OBSTACLES = SpatialTopology.OBSTACLES
 local OBSTACLE_COUNT = #OBSTACLES
@@ -845,7 +1025,7 @@ end
 
 SpatialTopology.POI_ANCHORS = {
   L2 = {
-    { x = 0.0, y = 7.2, z = 0.0, layer = 2, zone = "main_quad", weight = 3.0, scarce = true },
+    { x = 3.5, y = 7.2, z = -3.5, layer = 2, zone = "main_quad", weight = 3.0, scarce = true },
     { x = -3.5, y = 7.2, z = -3.5, layer = 2, zone = "main_quad", weight = 3.0, scarce = true },
     { x = 3.5, y = 7.2, z = 3.5, layer = 2, zone = "main_quad", weight = 3.0, scarce = true },
   },
@@ -1028,6 +1208,26 @@ function SpatialTopology.is_point_blocked(x, y, z, pad)
       then
         return true, ob
       end
+    end
+  end
+  return false, nil
+end
+
+function SpatialTopology.is_spawn_point_blocked(x, z, pad)
+  local p = pad or 0.0
+  if p < 0.0 then
+    p = 0.0
+  end
+  local blocked, ob = SpatialTopology.is_point_blocked(x, SpatialTopology.L0_Y, z, p)
+  if blocked then
+    return true, ob
+  end
+  for i = 1, SPAWN_FORBIDDEN_COUNT do
+    local box = SPAWN_FORBIDDEN_BOXES[i]
+    if x >= (box.minX - p) and x <= (box.maxX + p)
+      and z >= (box.minZ - p) and z <= (box.maxZ + p)
+    then
+      return true, box
     end
   end
   return false, nil
@@ -1247,6 +1447,197 @@ function SpatialTopology.segment_occluded_2d(x1, z1, x2, z2, yPlane, y2)
   end
   local hit, _, _, _, ob = SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yy, 0.0, true)
   return hit, ob
+end
+
+local COMBAT_INTERACT_Y_OFFSET = 0.65
+local COMBAT_DEFAULT_MAX_HEIGHT_DIFF = 2.5
+local COMBAT_CROSS_PLATFORM_MAX_DY = 1.6
+local L1_SLAB_CROSS_LOW = SpatialTopology.L1_Y - SpatialTopology.SLAB_THICKNESS - 0.05
+local L1_SLAB_CROSS_HIGH = SpatialTopology.L1_Y - 0.25
+local L2_SLAB_CROSS_LOW = SpatialTopology.L2_Y - SpatialTopology.SLAB_THICKNESS - 0.05
+local L2_SLAB_CROSS_HIGH = SpatialTopology.L2_Y - 0.25
+
+local function segment_hits_aabb_3d(x1, y1, z1, x2, y2, z2, minX, maxX, minY, maxY, minZ, maxZ)
+  local tMin = 0.0
+  local tMax = 1.0
+
+  local dx = x2 - x1
+  if abs(dx) < RAY_EPS then
+    if x1 < minX or x1 > maxX then
+      return false
+    end
+  else
+    local inv = 1.0 / dx
+    local t1 = (minX - x1) * inv
+    local t2 = (maxX - x1) * inv
+    if t1 > t2 then
+      t1, t2 = t2, t1
+    end
+    if t1 > tMin then
+      tMin = t1
+    end
+    if t2 < tMax then
+      tMax = t2
+    end
+    if tMin > tMax then
+      return false
+    end
+  end
+
+  local dy = y2 - y1
+  if abs(dy) < RAY_EPS then
+    if y1 < minY or y1 > maxY then
+      return false
+    end
+  else
+    local inv = 1.0 / dy
+    local t1 = (minY - y1) * inv
+    local t2 = (maxY - y1) * inv
+    if t1 > t2 then
+      t1, t2 = t2, t1
+    end
+    if t1 > tMin then
+      tMin = t1
+    end
+    if t2 < tMax then
+      tMax = t2
+    end
+    if tMin > tMax then
+      return false
+    end
+  end
+
+  local dz = z2 - z1
+  if abs(dz) < RAY_EPS then
+    if z1 < minZ or z1 > maxZ then
+      return false
+    end
+  else
+    local inv = 1.0 / dz
+    local t1 = (minZ - z1) * inv
+    local t2 = (maxZ - z1) * inv
+    if t1 > t2 then
+      t1, t2 = t2, t1
+    end
+    if t1 > tMin then
+      tMin = t1
+    end
+    if t2 < tMax then
+      tMax = t2
+    end
+    if tMin > tMax then
+      return false
+    end
+  end
+
+  return tMax >= 0.0 and tMin <= 1.0
+end
+
+local function is_climb_top_mouth_pair(ax, ay, az, bx, by, bz)
+  local loX, loY, loZ, hiX, hiY, hiZ
+  if ay <= by then
+    loX, loY, loZ = ax, ay, az
+    hiX, hiY, hiZ = bx, by, bz
+  else
+    loX, loY, loZ = bx, by, bz
+    hiX, hiY, hiZ = ax, ay, az
+  end
+
+  for i = 1, CLIMB_PORTAL_COUNT do
+    local c = CLIMB_PORTALS[i]
+    if loY >= (c.baseY + 0.5) and loY <= (c.topY - 0.1) and abs(hiY - c.topY) <= 0.6 then
+      local lat = (c.widthAxis == "x") and loX or loZ
+      if lat >= c.minLateral and lat <= c.maxLateral then
+        local along = (c.widthAxis == "x") and loZ or loX
+        local minA = c.outerCoord
+        local maxA = c.wall2Coord
+        if minA > maxA then
+          minA, maxA = maxA, minA
+        end
+        if along >= minA and along <= maxA then
+          local dx = hiX - c.topAnchorX
+          local dz = hiZ - c.topAnchorZ
+          if (dx * dx + dz * dz) <= 6.25 then
+            return true
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+
+local function is_one_on_valid_ramp_pair(px, py, pz, ox, oy, oz, platA, platB)
+  local ry, ramp = SpatialTopology.sample_ramp_y(px, py, pz, 0.65)
+  if ry == nil or ramp == nil then
+    return false
+  end
+  if not ((ramp.lowPlatformId == platA and ramp.highPlatformId == platB)
+    or (ramp.lowPlatformId == platB and ramp.highPlatformId == platA))
+  then
+    return false
+  end
+  if SpatialTopology.sample_ramp_y(ox, oy, oz, 0.65) ~= nil then
+    return true
+  end
+  local dxH = ox - ramp.highAnchorX
+  local dzH = oz - ramp.highAnchorZ
+  if (dxH * dxH + dzH * dzH) <= 16.0 then
+    return true
+  end
+  local dxL = ox - ramp.lowAnchorX
+  local dzL = oz - ramp.lowAnchorZ
+  return (dxL * dxL + dzL * dzL) <= 16.0
+end
+
+-- 单一权威战斗/拆冰/拾取隔板遮挡判定（Plan C_opt）
+-- 1. |dy| > maxHeightDiff -> false
+-- 2. 同层快路径（未跨越 L1/L2 楼板带）-> 仅做 2D 障碍遮挡
+-- 3. 跨楼板带 -> 仅放行严格位于斜坡/爬墙顶口的合法交互；否则做 3D 楼板 AABB 穿板拦截 + 跨平台悬崖 |dy| > 1.6 拦截
+function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, maxHeightDiff)
+  local yA = ay or 0.0
+  local yB = by or 0.0
+  local maxDy = maxHeightDiff or COMBAT_DEFAULT_MAX_HEIGHT_DIFF
+  local dy = abs(yA - yB)
+  if dy > maxDy then
+    return false
+  end
+
+  local loFoot = yA < yB and yA or yB
+  local hiFoot = yA > yB and yA or yB
+  local crossesL1 = (loFoot < L1_SLAB_CROSS_LOW) and (hiFoot >= L1_SLAB_CROSS_HIGH)
+  local crossesL2 = (loFoot < L2_SLAB_CROSS_LOW) and (hiFoot >= L2_SLAB_CROSS_HIGH)
+
+  if not crossesL1 and not crossesL2 then
+    return not SpatialTopology.segment_occluded_2d(ax, az, bx, bz, yA, yB)
+  end
+
+  local platA = SpatialTopology.resolve_platform_id(ax, yA, az)
+  local platB = SpatialTopology.resolve_platform_id(bx, yB, bz)
+
+  if is_climb_top_mouth_pair(ax, yA, az, bx, yB, bz)
+    or is_one_on_valid_ramp_pair(ax, yA, az, bx, yB, bz, platA, platB)
+    or is_one_on_valid_ramp_pair(bx, yB, bz, ax, yA, az, platA, platB)
+  then
+    return not SpatialTopology.segment_occluded_2d(ax, az, bx, bz, yA, yB)
+  end
+
+  local y1 = yA + COMBAT_INTERACT_Y_OFFSET
+  local y2 = yB + COMBAT_INTERACT_Y_OFFSET
+  for i = 1, FLOOR_SLAB_COUNT do
+    local s = FLOOR_SLABS[i]
+    if loFoot < (s.minY - 0.05) and hiFoot >= (s.maxY - 0.25) then
+      if segment_hits_aabb_3d(ax, y1, az, bx, y2, bz, s.minX, s.maxX, s.minY, s.maxY, s.minZ, s.maxZ) then
+        return false
+      end
+    end
+  end
+
+  if platA ~= platB and dy > COMBAT_CROSS_PLATFORM_MAX_DY then
+    return false
+  end
+
+  return not SpatialTopology.segment_occluded_2d(ax, az, bx, bz, yA, yB)
 end
 
 local PLATFORM_EDGE_TOL = 0.45

@@ -53,14 +53,14 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     local p1 = rt:get_player("p1")
 
     assert.are.equal(3, p1.stats.bladeLevel)
-    assert.are.equal(300, p1.stats.maxHealth)
+    assert.are.equal(700, p1.stats.maxHealth)
 
     p1.health = 50
     p1.blades[2] = 0
     p1.reforgeEnd = 15.0
     local upHp = rt:on_gm_command("p1", { action = "upgrade_stat", stat = "hp" }, true)
     assert.is_true(upHp.ok)
-    assert.are.equal(400, p1.stats.maxHealth)
+    assert.are.equal(800, p1.stats.maxHealth)
     assert.are.equal(150, p1.health)
     assert.same({ 30, 30, 30 }, p1.blades)
     assert.are.equal(0.0, p1.reforgeEnd)
@@ -70,7 +70,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     local thetaBeforeSpd = Geometry.base_angle(p1.anchor, nowBeforeSpd)
     local upSpd = rt:on_gm_command("p1", { action = "upgrade_stat", stat = "spd" }, true)
     assert.is_true(upSpd.ok)
-    assert.are.equal(120, p1.stats.bladeSpeedDeg)
+    assert.are.equal(105, p1.stats.bladeSpeedDeg)
     assert.is_true(Geometry.angle_diff(thetaBeforeSpd, Geometry.base_angle(p1.anchor, nowBeforeSpd)) < 1e-6)
 
     host:tick_frames(rt, 19, 1 / 30)
@@ -80,25 +80,25 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     p1.blades[1] = 0
     local maxRes = rt:on_gm_command("p1", { action = "max_all_stats" }, true)
     assert.is_true(maxRes.ok)
-    assert.are.same({ lv = 8, cnt = 8, spd = 8, len = 8, move = 7, hp = 7 }, p1.runStats)
-    assert.are.equal(11, p1.stats.bladeLevel)
-    assert.are.equal(11, p1.stats.bladeCount)
-    assert.are.equal(330, p1.stats.bladeSpeedDeg)
-    assert.is_near(11.0, p1.stats.bladeLength, 1e-9)
-    assert.is_near(16.8, p1.stats.walkSpeed, 1e-9)
-    assert.are.equal(1000, p1.stats.maxHealth)
-    assert.are.equal(1000, p1.health)
-    assert.are.equal(11, #p1.blades)
-    assert.are.equal(110, p1.blades[1])
+    assert.are.same({ lv = 17, cnt = 18, spd = 18, len = 18, move = 17, hp = 17 }, p1.runStats)
+    assert.are.equal(Config.MAX_LEVEL, p1.stats.bladeLevel)
+    assert.are.equal(Config.MAX_BLADE_COUNT, p1.stats.bladeCount)
+    assert.are.equal(Config.MAX_BLADE_SPEED_DEG, p1.stats.bladeSpeedDeg)
+    assert.is_near(Config.MAX_BLADE_LENGTH, p1.stats.bladeLength, 1e-9)
+    assert.is_near(17.4, p1.stats.walkSpeed, 1e-9)
+    assert.are.equal(Config.MAX_HEALTH_CAP, p1.stats.maxHealth)
+    assert.are.equal(Config.MAX_HEALTH_CAP, p1.health)
+    assert.are.equal(Config.MAX_BLADE_COUNT, #p1.blades)
+    assert.are.equal(200, p1.blades[1])
     assert.is_true(Geometry.angle_diff(thetaBeforeMax, Geometry.base_angle(p1.anchor, nowBeforeMax)) < 1e-6)
 
     p1.health = 100
     p1.blades[3] = 0
     local ovRes = rt:on_gm_command("p1", { action = "upgrade_stat", stat = "lv" }, true)
     assert.is_true(ovRes.ok)
-    assert.are.equal(11, p1.stats.bladeLevel)
-    assert.are.equal(300, p1.health)
-    assert.are.equal(110, p1.blades[3])
+    assert.are.equal(Config.MAX_LEVEL, p1.stats.bladeLevel)
+    assert.are.equal(580, p1.health)
+    assert.are.equal(200, p1.blades[3])
 
     rt:on_gm_command("p1", { action = "apply_shield" }, true)
     assert.is_true(p1.invulnerableEnd > host.now())
@@ -107,6 +107,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     p1.protectedEnd = nowBeforeReset + 5.0
     p1.stunEnd = nowBeforeReset + 3.0
     p1.slowEnd = nowBeforeReset + 5.0
+    p1.speedBoostEnd = nowBeforeReset + 5.0
     p1.health = 50
     p1.blades[1] = 0
     local thetaBeforeReset = Geometry.base_angle(p1.anchor, nowBeforeReset)
@@ -119,10 +120,11 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(0.0, p1.protectedEnd)
     assert.are.equal(0.0, p1.stunEnd)
     assert.are.equal(0.0, p1.slowEnd)
+    assert.are.equal(0.0, p1.speedBoostEnd)
     assert.are.equal(3, p1.stats.bladeLevel)
     assert.are.equal(3, p1.stats.bladeCount)
-    assert.are.equal(300, p1.stats.maxHealth)
-    assert.are.equal(300, p1.health)
+    assert.are.equal(700, p1.stats.maxHealth)
+    assert.are.equal(700, p1.health)
     assert.same({ 30, 30, 30 }, p1.blades)
     assert.is_true(Geometry.angle_diff(thetaBeforeReset, Geometry.base_angle(p1.anchor, nowBeforeReset)) < 1e-6)
   end)
@@ -151,7 +153,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_true(rt:on_gm_command("p1", { action = "break_all_blades" }, true).ok)
     assert.same({ 0, 0 }, p1.blades)
     assert.are.equal(0, char1.attrs.B_Mask)
-    assert.is_near(host.now() + 3.0, char1.attrs.B_ReforgeEnd, 1e-6)
+    assert.is_near(host.now() + Config.REFORGE_DURATION, char1.attrs.B_ReforgeEnd, 1e-6)
 
     assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = "Snowball" }, true).ok)
     assert.are.equal("Snowball", char1.attrs.B_HeldItem)
@@ -211,7 +213,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(0.0, p1.respawnRemain)
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, p1.runStats)
     assert.are.equal("", p1.heldItem)
-    assert.are.equal(100, p1.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, p1.health)
     assert.same({ 10, 10 }, p1.blades)
     assert.is_near(host.now() + Config.SPAWN_PROTECTED_DURATION, p1.protectedEnd, 1e-6)
     assert.are.equal(0.0, p1.invulnerableEnd)
@@ -288,20 +290,20 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local dNormUid, dNorm = find_first_dummy_uid(rt)
     assert.are.equal(1, dNorm.stats.bladeLevel)
     assert.are.equal(2, dNorm.stats.bladeCount)
-    assert.are.equal(100, dNorm.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, dNorm.health)
     assert.same({ 10, 10 }, dNorm.blades)
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
 
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true).ok)
     local dMaxUid, dMax = find_first_dummy_uid(rt)
-    assert.are.equal(11, dMax.stats.bladeLevel)
-    assert.are.equal(11, dMax.stats.bladeCount)
-    assert.are.equal(330, dMax.stats.bladeSpeedDeg)
-    assert.is_near(11.0, dMax.stats.bladeLength, 1e-9)
-    assert.are.equal(1000, dMax.stats.maxHealth)
-    assert.are.equal(1000, dMax.health)
-    assert.are.equal(11, #dMax.blades)
-    assert.are.equal(110, dMax.blades[1])
+    assert.are.equal(Config.MAX_LEVEL, dMax.stats.bladeLevel)
+    assert.are.equal(Config.MAX_BLADE_COUNT, dMax.stats.bladeCount)
+    assert.are.equal(Config.MAX_BLADE_SPEED_DEG, dMax.stats.bladeSpeedDeg)
+    assert.is_near(Config.MAX_BLADE_LENGTH, dMax.stats.bladeLength, 1e-9)
+    assert.are.equal(Config.MAX_HEALTH_CAP, dMax.stats.maxHealth)
+    assert.are.equal(Config.MAX_HEALTH_CAP, dMax.health)
+    assert.are.equal(Config.MAX_BLADE_COUNT, #dMax.blades)
+    assert.are.equal(200, dMax.blades[1])
   end)
 
   it("单刷假人按动态安全距离公式落点（普通与红名操作者），刷稀有冰块保持 5.0m 不受影响", function()
@@ -317,8 +319,8 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
 
     local normalCases = {
       { preset = "zero_blade", expectedDist = 5.0 },
-      { preset = "normal", expectedDist = 5.7 },
-      { preset = "maxed", expectedDist = 14.7 },
+      { preset = "normal", expectedDist = 6.2 },
+      { preset = "maxed", expectedDist = 15.7 },
     }
     for _, tc in ipairs(normalCases) do
       local res = rt:on_gm_command("op", { action = "spawn_dummy", preset = tc.preset }, true)
@@ -339,8 +341,8 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:set_player_forward("op", 0.0, 1.0)
     local redNameCases = {
       { preset = "zero_blade", expectedDist = 5.0 },
-      { preset = "normal", expectedDist = 6.0 },
-      { preset = "maxed", expectedDist = 15.0 },
+      { preset = "normal", expectedDist = 6.5 },
+      { preset = "maxed", expectedDist = 16.0 },
     }
     for _, tc in ipairs(redNameCases) do
       local res = rt:on_gm_command("op", { action = "spawn_dummy", preset = tc.preset }, true)
@@ -471,25 +473,25 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     op.protectedEnd = 0.0
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "zero_blade" }, true).ok)
     local dZeroUid, dZero = find_first_dummy_uid(rt)
-    dZero.stats.maxHealth = 150
-    dZero.health = 150
+    dZero.stats.maxHealth = 250
+    dZero.health = 250
     dZero.runStats.lv = 1
 
     local ang1 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
-    host:set_player_position("op", 0.0, 7.2, 0.0)
-    host:set_player_position(dZeroUid, 2.0 * math.cos(ang1), 7.2, 2.0 * math.sin(ang1))
+    host:set_player_position("op", 3.5, 7.2, -3.5)
+    host:set_player_position(dZeroUid, 3.5 + 2.0 * math.cos(ang1), 7.2, -3.5 + 2.0 * math.sin(ang1))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(40, dZero.health)
+    assert.are.equal(50, dZero.health)
 
     local ang2 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
-    host:set_player_position(dZeroUid, 2.0 * math.cos(ang2), 7.2, 2.0 * math.sin(ang2))
+    host:set_player_position(dZeroUid, 3.5 + 2.0 * math.cos(ang2), 7.2, -3.5 + 2.0 * math.sin(ang2))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(40, dZero.health)
+    assert.are.equal(50, dZero.health)
 
     host:set_player_position(dZeroUid, -90.0, 7.2, -90.0)
     host:tick_frames(rt, 7, 1 / 30)
     local angKill = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
-    host:set_player_position(dZeroUid, 2.0 * math.cos(angKill), 7.2, 2.0 * math.sin(angKill))
+    host:set_player_position(dZeroUid, 3.5 + 2.0 * math.cos(angKill), 7.2, -3.5 + 2.0 * math.sin(angKill))
     host:tick_frames(rt, 1, 1 / 30)
 
     assert.are.equal(1, op.killCount)
@@ -629,6 +631,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local dUid = find_first_dummy_uid(rt)
     assert.is_not_nil(dUid)
     rt:get_player(dUid).runStats.lv = 1
+    rt:get_player(dUid).health = 150
 
     local ang1 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
     host:set_player_position("op", 0.0, 2.0, 30.0)
@@ -653,6 +656,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     realVic.invulnerableEnd = 0.0
     realVic.protectedEnd = 0.0
     realVic.runStats.lv = 1
+    realVic.health = 150
     realVic.blades = { 0, 0, 0, 0, 0, 0, 0, 0 }
     local ang2 = Geometry.base_angle(op.anchor, host.now() + 1 / 60)
     host:set_player_position("op", 0.0, 2.0, 30.0)

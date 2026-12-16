@@ -164,7 +164,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     rtThrone:set_ai_target_population(0)
     setup_observer(rtThrone, hostThrone, 30.0, 0.0, -30.0)
 
-    local throneIce = rtThrone.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, hostThrone.rand)
+    local throneIce = rtThrone.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 3.5, SpatialTopology.L2_Y, -3.5, hostThrone.rand)
     local climber = rtThrone:spawn_bot({
       tier = "elite",
       archetype = "farmer",
@@ -260,9 +260,9 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     local fastBot = rtSpeed:spawn_bot({
       tier = "standard",
       archetype = "scavenger",
-      x = 25.0,
+      x = 29.0,
       y = 0.0,
-      z = -24.0,
+      z = -26.0,
     })
     fastBot.protectedEnd = 0.0
     fastBot.runStats = { move = 5 }
@@ -282,9 +282,9 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     local slowBot = rtSlow:spawn_bot({
       tier = "standard",
       archetype = "scavenger",
-      x = 25.0,
+      x = 29.0,
       y = 0.0,
-      z = -24.0,
+      z = -26.0,
     })
     slowBot.protectedEnd = 0.0
     slowBot.slowEnd = hostSlow.now() + 12.0

@@ -13,11 +13,17 @@ local pairs = pairs
 local TIME_EPS = 1e-9
 local BLADE_HEIGHT_OFFSET = Config.BLADE_HEIGHT_OFFSET or 0.0
 local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y or 2.0
+local MAX_HEIGHT_DIFF = Config.MAX_HEIGHT_DIFF
+local L1_SLAB_LOW = SpatialTopology.L1_Y - SpatialTopology.SLAB_THICKNESS - 0.05
+local L1_SLAB_HIGH = SpatialTopology.L1_Y - 0.25
+local L2_SLAB_LOW = SpatialTopology.L2_Y - SpatialTopology.SLAB_THICKNESS - 0.05
+local L2_SLAB_HIGH = SpatialTopology.L2_Y - 0.25
 
 local FX_TYPE_BLADE_BREAK = Protocol.FX_EVENT_TYPE.BLADE_BREAK
 local FX_TYPE_BLADE_CLASH = Protocol.FX_EVENT_TYPE.BLADE_CLASH
 local build_fx_event = Protocol.build_fx_event
 local segment_occluded_2d = SpatialTopology.segment_occluded_2d
+local is_combat_interaction_clear = SpatialTopology.is_combat_interaction_clear
 local can_interact_in_pvp = StateMatrix.can_interact_in_pvp
 local is_blade_durability_immune = StateMatrix.is_blade_durability_immune
 
@@ -107,13 +113,24 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
     local pB = h.sB.player
     local durA = pA.blades[h.slotA + 1] or 0
     local durB = pB.blades[h.slotB + 1] or 0
-    local yPlane = ((h.sA.y or 0.0) + (h.sB.y or 0.0)) * 0.5
+    local yA = h.sA.y or 0.0
+    local yB = h.sB.y or 0.0
+    local yPlane = (yA + yB) * 0.5
     local contactX = h.cx ~= nil and h.cx or ((h.sA.x + h.sB.x) * 0.5)
     local contactZ = h.cz ~= nil and h.cz or ((h.sA.z + h.sB.z) * 0.5)
-    local occluded = durA > 0 and durB > 0 and (
-      segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yPlane)
-      or segment_occluded_2d(h.sB.x, h.sB.z, contactX, contactZ, yPlane)
-    )
+    local occluded = false
+    if durA > 0 and durB > 0 then
+      local loY = yA < yB and yA or yB
+      local hiY = yA > yB and yA or yB
+      local crossesSlab = (loY < L1_SLAB_LOW and hiY >= L1_SLAB_HIGH)
+        or (loY < L2_SLAB_LOW and hiY >= L2_SLAB_HIGH)
+      if crossesSlab and not is_combat_interaction_clear(h.sA.x, yA, h.sA.z, h.sB.x, yB, h.sB.z, MAX_HEIGHT_DIFF) then
+        occluded = true
+      else
+        occluded = segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yPlane)
+          or segment_occluded_2d(h.sB.x, h.sB.z, contactX, contactZ, yPlane)
+      end
+    end
     local canClashPair = now == nil or can_interact_in_pvp(pA, pB, now)
     if canClashPair and durA > 0 and durB > 0 and not occluded then
       local immuneA = now ~= nil and is_blade_durability_immune(pA, now)

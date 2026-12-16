@@ -280,8 +280,8 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
         local buyLbl = fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT]
         assert.is_true(nameLbl.FontSize >= 22 and nameLbl.FontSize <= nameLbl.Size.y, "720p card name readable")
         assert.is_true(tierLbl.FontSize >= 18 and tierLbl.FontSize <= tierLbl.Size.y, "720p card tier readable")
-        assert.is_true(totalLbl.FontSize >= 18 and totalLbl.FontSize <= totalLbl.Size.y, "720p card total readable")
-        assert.is_true(preLbl.FontSize >= 18 and preLbl.FontSize <= preLbl.Size.y, "720p card preDeath readable")
+        assert.is_true(totalLbl.FontSize >= 15 and totalLbl.FontSize <= totalLbl.Size.y, "720p card total readable")
+        assert.is_true(preLbl.FontSize >= 15 and preLbl.FontSize <= preLbl.Size.y, "720p card preDeath readable")
         assert.is_true(buyLbl.FontSize >= 20 and buyLbl.FontSize <= buyLbl.Size.y, "720p card buy readable")
       end
       if c.sw >= 1166 and c.sh >= 720 then
@@ -591,10 +591,10 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("已购满", cards[GOODS_ID.PERM_LV].buyLabel.Text)
     assert.are.equal("不可购买", cards[GOODS_ID.PERM_SPD].buyLabel.Text)
     assert.are.equal("60 金豆购买", cards[GOODS_ID.PERM_CNT].buyLabel.Text)
-    assert.are.equal("初始刀数：3/11", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
-    assert.are.equal("阵亡前刀数：5/11", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
-    assert.are.equal("初始移速：+20%/180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前移速：+60%/180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.2 3/21", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 5/21", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.2 110%/290%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 130%/290%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
 
     serverPlayer.permStats.cnt = 2
     serverPlayer.permStats.move = 2
@@ -603,10 +603,10 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal(3, rs2.preDeathStats.moveSteps)
     view:UpdateRespawn(rs2, hudPayload)
 
-    assert.are.equal("初始刀数：4/11", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
-    assert.are.equal("阵亡前刀数：5/11", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
-    assert.are.equal("初始移速：+40%/180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前移速：+60%/180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.3 4/21", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 5/21", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.3 120%/290%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.4 130%/290%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
 
     view:UpdateRespawn({ visible = false, state = Config.PLAYER_STATE.ALIVE })
     view:UpdateRespawn({
@@ -621,12 +621,13 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       bladeCount = 4,
       bladeSpeedDeg = 90,
       bladeLength = 3.0,
-      walkSpeed = 7.2,
-      maxHealth = 200,
+      walkSpeed = 6.6,
+      maxHealth = 600,
       runStats = { lv = 1, cnt = 2, spd = 1, len = 1, move = 1, hp = 1 },
     })
-    assert.are.equal("初始刀攻：10/110", cards[GOODS_ID.PERM_LV].totalLabel.Text)
-    assert.are.equal("阵亡前刀攻：20/110", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.1 10/200", cards[GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.2 20/200", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.1 100%/290%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
 
     view:UpdateRespawn({
       visible = true,
@@ -640,14 +641,14 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       bladeCount = 6,
       bladeSpeedDeg = 120,
       bladeLength = 4.0,
-      walkSpeed = 9.6,
-      maxHealth = 300,
+      walkSpeed = 7.8,
+      maxHealth = 700,
       runStats = { lv = 1, cnt = 2, spd = 1, len = 1, move = 1, hp = 1 },
     })
-    assert.are.equal("初始刀攻：30/110", cards[GOODS_ID.PERM_LV].totalLabel.Text)
-    assert.are.equal("阵亡前刀攻：20/110", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
-    assert.are.equal("初始移速：+40%/180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前移速：+20%/180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.3 30/200", cards[GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.2 20/200", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("初始：Lv.3 120%/290%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前：Lv.2 110%/290%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
 
     view:UpdateRespawn({
       visible = true,
@@ -659,12 +660,12 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     }, {
       bladeLevel = 5,
       bladeCount = 7,
-      bladeSpeedDeg = 150,
-      bladeLength = 5.0,
-      walkSpeed = 10.8,
-      maxHealth = 400,
+      bladeSpeedDeg = 135,
+      bladeLength = 4.5,
+      walkSpeed = 8.4,
+      maxHealth = 800,
     })
-    assert.are.equal("阵亡前刀攻：50/110", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("阵亡前：Lv.5 50/200", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
 
     view:Destroy()
   end)
@@ -739,5 +740,138 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal(75, getPriceArr(GOODS_ID.PERM_SPD))
     assert.are.equal(85, getPriceArr(GOODS_ID.PERM_LEN))
     assert.is_nil(getPriceArr("nonexistent_goods"))
+  end)
+
+  it("D3. 1.2 商城 19 次上限判定（1~18 可购、19/Lv.20 已购满）与满级 Lv.20 极长文案全分辨率零溢宽零重叠", function()
+    local fx = make_relayout_env({ sw = 1922, sh = 1080 })
+    ClientInit.Init({ env = fx.env })
+
+    local permGoods = {
+      { gid = GOODS_ID.PERM_LV,   key = "lv" },
+      { gid = GOODS_ID.PERM_CNT,  key = "cnt" },
+      { gid = GOODS_ID.PERM_SPD,  key = "spd" },
+      { gid = GOODS_ID.PERM_LEN,  key = "len" },
+      { gid = GOODS_ID.PERM_MOVE, key = "move" },
+      { gid = GOODS_ID.PERM_HP,   key = "hp" },
+    }
+
+    for step = 0, Config.MAX_PERM_STEPS - 1 do
+      local perm = { lv = step, cnt = step, spd = step, len = step, move = step, hp = step }
+      fx.stateSignal:Fire({
+        kind = "respawn_state",
+        serverTime = 50.0 + step * 0.1,
+        visible = true,
+        state = Config.PLAYER_STATE.DEAD,
+        respawnRemain = 10.0,
+        respawnTotal = 10.0,
+        displaySeconds = 10,
+        respawnCount = 1,
+        permRespawnCharmCount = 0,
+        permStats = perm,
+        preDeathStats = Protocol.normalize_pre_death_stats(nil, perm, nil),
+      })
+      for _, entry in ipairs(permGoods) do
+        assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. entry.gid].Text, "step=" .. step .. " " .. entry.key .. " should stay buyable")
+      end
+    end
+
+    assert.are.equal("初始：Lv.19 280%/290%", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_MOVE].Text)
+
+    local maxPerm = { lv = 19, cnt = 19, spd = 19, len = 19, move = 19, hp = 19 }
+    local maxPre = Protocol.normalize_pre_death_stats(nil, maxPerm, nil)
+    fx.stateSignal:Fire({
+      kind = "respawn_state",
+      serverTime = 60.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 10.0,
+      respawnTotal = 10.0,
+      displaySeconds = 10,
+      respawnCount = 2,
+      permRespawnCharmCount = 12,
+      permStats = maxPerm,
+      preDeathStats = maxPre,
+    })
+
+    for _, entry in ipairs(permGoods) do
+      assert.are.equal("已购满", fx.byName["label_shopBtn_" .. entry.gid].Text, entry.key .. " capped at 19")
+    end
+    assert.are.equal("初始：Lv.20 200/200", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("阵亡前：Lv.20 200/200", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("初始：Lv.20 21/21", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("阵亡前：Lv.20 21/21", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("初始：Lv.20 360/360°/s", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_SPD].Text)
+    assert.are.equal("阵亡前：Lv.20 360/360°/s", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_SPD].Text)
+    assert.are.equal("初始：Lv.20 12.0/12.0m", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_LEN].Text)
+    assert.are.equal("阵亡前：Lv.20 12.0/12.0m", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_LEN].Text)
+    assert.are.equal("初始：Lv.20 290%/290%", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_MOVE].Text)
+    assert.are.equal("阵亡前：Lv.20 290%/290%", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_MOVE].Text)
+    assert.are.equal("初始：Lv.20 2400/2400", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_HP].Text)
+    assert.are.equal("阵亡前：Lv.20 2400/2400", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_HP].Text)
+
+    local function estimate_line_px(text, fontSize)
+      local units = 0
+      local i = 1
+      local n = #text
+      while i <= n do
+        local b = string.byte(text, i)
+        if b >= 240 then
+          units = units + 1.0
+          i = i + 4
+        elseif b >= 224 then
+          units = units + 1.0
+          i = i + 3
+        elseif b >= 192 then
+          units = units + 0.85
+          i = i + 2
+        elseif b == 37 then
+          units = units + 0.95
+          i = i + 1
+        else
+          units = units + 0.60
+          i = i + 1
+        end
+      end
+      return units * fontSize
+    end
+
+    local resolutions = {
+      { "4:3 1024x768",  1024, 768 },
+      { "4:3 1440x1080", 1440, 1080 },
+      { "4:3 1920x1441", 1920, 1441 },
+      { "16:10 1280x800", 1280, 800 },
+      { "16:10 1728x1080", 1728, 1080 },
+      { "16:10 1920x1199", 1920, 1199 },
+      { "16:9 1280x720", 1280, 720 },
+      { "16:9 1366x768", 1366, 768 },
+      { "16:9 1922x1080", 1922, 1080 },
+      { "19:9 2280x1080", 2280, 1080 },
+      { "19.5:9 2340x1080", 2340, 1080 },
+      { "20:9 2402x1080", 2402, 1080 },
+      { "21:9 2520x1080", 2520, 1080 },
+      { "ultra 3440x1080", 3440, 1080 },
+      { "narrow 960x540", 960, 540 },
+    }
+
+    for idx, r in ipairs(resolutions) do
+      local tag, sw, sh = r[1], r[2], r[3]
+      fx.set_device_resolution(sw, sh)
+      fx.set_time(65.0 + idx * 0.1)
+      fx.frameSignal:Fire()
+      assert_respawn_sections_clean(fx, sw, sh, tag)
+      for _, entry in ipairs(permGoods) do
+        for _, prefix in ipairs({ "label_shopTotal_", "label_shopPreDeath_" }) do
+          local lbl = fx.byName[prefix .. entry.gid]
+          local estW = estimate_line_px(lbl.Text or "", lbl.FontSize or 0)
+          assert.is_true(
+            estW <= lbl.Size.x + 1.0,
+            string.format("%s %s overflow: text=%q fs=%d est=%.1f boxW=%.1f", tag, prefix .. entry.key, lbl.Text, lbl.FontSize, estW, lbl.Size.x)
+          )
+          assert.is_true(lbl.FontSize <= lbl.Size.y + 0.5, tag .. " vertical clip " .. prefix .. entry.key)
+        end
+      end
+    end
+
+    ClientInit.Destroy()
   end)
 end)

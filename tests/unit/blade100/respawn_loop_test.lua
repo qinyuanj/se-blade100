@@ -274,8 +274,8 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
 
     assert.are.equal(2, hero.stats.bladeLevel)
     assert.are.equal(20, hero.stats.bladeMaxDur)
-    assert.are.equal(200, hero.stats.maxHealth)
-    assert.are.equal(200, hero.health)
+    assert.are.equal(600, hero.stats.maxHealth)
+    assert.are.equal(600, hero.health)
 
     for _ = 1, 9 do
       Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
@@ -325,8 +325,8 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.are.equal(2, hero.stats.bladeLevel)
     assert.are.equal(20, hero.stats.bladeMaxDur)
     assert.are.equal(2, hero.stats.bladeCount)
-    assert.are.equal(200, hero.stats.maxHealth)
-    assert.are.equal(200, hero.health)
+    assert.are.equal(600, hero.stats.maxHealth)
+    assert.are.equal(600, hero.health)
     assert.same({ 20, 20 }, hero.blades)
     assert.are.equal(0.0, hero.reforgeEnd)
 
@@ -345,7 +345,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
 
     assert.is_false(hud:get_respawn_state().visible)
     assert.are.equal("Alive", hud:get_hud_state().state)
-    assert.are.equal(200, hud:get_hud_state().health)
+    assert.are.equal(600, hud:get_hud_state().health)
     assert.are.equal(1, hud:get_hud_state().respawnCount)
     local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
     local sawRespawnFx = false
@@ -513,8 +513,8 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
     assert.are.equal(3, hero.stats.bladeLevel)
     assert.are.equal(3, hero.stats.bladeCount)
-    assert.are.equal(200, hero.stats.maxHealth)
-    assert.are.equal(200, hero.health)
+    assert.are.equal(600, hero.stats.maxHealth)
+    assert.are.equal(600, hero.health)
     assert.same({ 30, 30, 30 }, hero.blades)
     assert.are.equal("Flashbang", hero.heldItem)
     assert.is_near(host.now() + 5.0, hero.protectedEnd, 1e-6)
@@ -538,6 +538,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
       driver.tick(1 / 30)
     end
     local ang = Geometry.base_angle(pK.anchor, driver.now() + 1 / 60)
+    pV.health = 50
     charK.pos = { x = 0, y = 2, z = 30 }
     charV.pos = { x = 2.0 * math.cos(ang), y = 2, z = 30 + 2.0 * math.sin(ang) }
     driver.tick(1 / 30)
@@ -556,7 +557,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal("Alive", charV.attrs.B_State)
     assert.are.equal(3, charV.attrs.B_Mask)
     assert.is_true(charV.Visible)
-    assert.are.equal(100, charV.Controller.Health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, charV.Controller.Health)
     assert.is_true(charV.fresnelIntensity > 0)
     assert.is_near(driver.now() + 5.0, charV.attrs.B_ProtectedEnd, 1e-6)
     assert.are.equal(0.0, charV.attrs.B_InvulnerableEnd)

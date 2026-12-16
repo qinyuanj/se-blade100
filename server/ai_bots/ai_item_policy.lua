@@ -89,7 +89,11 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
 
   local itemId = bot.heldItem
   local isWideGapCast = (itemId == HELD_ITEM.TELEPORT and perception.wideGapTeleportReady == true)
-  if lod == 1 and itemId ~= HELD_ITEM.POTION and not isWideGapCast then
+  if lod == 1
+    and itemId ~= HELD_ITEM.POTION
+    and itemId ~= HELD_ITEM.INVULNERABLE_SHIELD
+    and not isWideGapCast
+  then
     return false, 0.0, 0.0
   end
 
@@ -305,6 +309,100 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
         end
       end
     end
+  end
+
+  if itemId == HELD_ITEM.INVULNERABLE_SHIELD then
+    if (perception.selfInvulnerableRemain or 0.0) > 2.5 then
+      return false, 0.0, 0.0
+    end
+    local hpRatio = perception.selfHpRatio or 1.0
+    local aliveBlades = perception.selfAliveBlades or 0
+    local bladeCount = (bot.stats and bot.stats.bladeCount) or Config.BASE_BLADE_COUNT
+    local bladeRatio = bladeCount > 0 and (aliveBlades / bladeCount) or 0.0
+    local nearestEnemy = find_nearest_non_protected_dist(perception)
+    local dangerDist = max(selfROut + 4.0, 14.0)
+    local curIntent = activeIntent or INTENT.ROAM
+
+    if tierId == "novice" then
+      if nearestEnemy <= dangerDist and (hpRatio <= 0.35 or aliveBlades == 0) then
+        return true, 0.0, 0.0
+      end
+      return false, 0.0, 0.0
+    end
+
+    if tierId == "standard" then
+      local primary = perception.primaryThreat
+      local strongThreatNear = primary ~= nil
+        and not primary.protected
+        and (primary.dist or 1e9) <= 13.0
+        and (primary.advRatio or 1.0) < 0.85
+      if (nearestEnemy <= dangerDist and (hpRatio <= 0.45 or aliveBlades == 0))
+        or strongThreatNear
+      then
+        return true, 0.0, 0.0
+      end
+      return false, 0.0, 0.0
+    end
+
+    local target = perception.bestTarget
+    local canChargeTarget = curIntent == INTENT.ENGAGE
+      and target ~= nil
+      and not target.protected
+      and not target.invulnerable
+      and (target.dist or 1e9) <= 14.0
+      and ((target.advRatio or 1.0) < 1.05 or perception.selfSlowed == true)
+    if (nearestEnemy <= dangerDist and (hpRatio <= 0.50 or aliveBlades == 0))
+      or (bladeRatio <= 0.35 and nearestEnemy <= 16.0)
+      or (perception.selfSlowed == true and nearestEnemy <= 16.0)
+      or canChargeTarget
+    then
+      return true, 0.0, 0.0
+    end
+    return false, 0.0, 0.0
+  end
+
+  if itemId == HELD_ITEM.SPEED_BOOST then
+    if (perception.selfSpeedBoostRemain or 0.0) > 2.0 then
+      return false, 0.0, 0.0
+    end
+    local hpRatio = perception.selfHpRatio or 1.0
+    local aliveBlades = perception.selfAliveBlades or 0
+    local nearestEnemy = find_nearest_non_protected_dist(perception)
+    local curIntent = activeIntent or INTENT.ROAM
+
+    -- 1. 被冰雪球减速且附近有敌人时立刻开加速符抵消减速
+    if perception.selfSlowed == true and nearestEnemy <= 24.0 then
+      return true, 0.0, 0.0
+    end
+
+    -- 2. 逃生场景：低血/无刀/FLEE 且有追兵
+    if (curIntent == INTENT.FLEE and nearestEnemy <= 20.0)
+      or ((hpRatio <= 0.45 or aliveBlades == 0) and nearestEnemy <= 18.0)
+    then
+      return true, 0.0, 0.0
+    end
+
+    -- 3. 追击残血 / 无刀 / 开盾冲锋（standard & elite）
+    if tierId ~= "novice"
+      and not perception.protectedLocked
+      and aliveBlades > 0
+      and (curIntent == INTENT.ENGAGE or curIntent == INTENT.HUNT_LEADER)
+    then
+      local target = perception.bestTarget
+      if is_control_vulnerable(target) and not target.crossLayer then
+        local d = target.dist or 0.0
+        local targetMaxHp = target.maxHp or Config.BASE_MAX_HEALTH
+        local selfSpeed = perception.selfWalkSpeed or ((bot.stats and bot.stats.walkSpeed) or Config.BASE_WALK_SPEED)
+        local targetSpeed = target.walkSpeed or Config.BASE_WALK_SPEED
+        local vulnerable = (target.aliveBlades == 0) or ((target.hp or 0.0) <= targetMaxHp * 0.45)
+        if d >= 7.0 and d <= 22.0
+          and (vulnerable or perception.selfInvulnerable == true or targetSpeed >= selfSpeed * 0.90)
+        then
+          return true, 0.0, 0.0
+        end
+      end
+    end
+    return false, 0.0, 0.0
   end
 
   return false, 0.0, 0.0

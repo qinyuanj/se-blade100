@@ -10,7 +10,10 @@ local cos = math.cos
 local sin = math.sin
 local floor = math.floor
 local TWO_PI = math.pi * 2.0
-local POW2 = { [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048 }
+local POW2 = {
+  [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048,
+  4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152,
+}
 local BODY_RADIUS = Config.BODY_RADIUS
 local BASE_BLADE_LENGTH = Config.BASE_BLADE_LENGTH
 local BLADE_HEIGHT_OFFSET = Config.BLADE_HEIGHT_OFFSET
@@ -92,6 +95,7 @@ function Protocol.pack_player_attrs(playerState)
     [ATTRS.PROTECTED_END] = playerState.protectedEnd or 0.0,
     [ATTRS.STUN_END] = playerState.stunEnd or 0.0,
     [ATTRS.SLOW_END] = playerState.slowEnd or 0.0,
+    [ATTRS.SPEED_BOOST_END] = playerState.speedBoostEnd or 0.0,
     [ATTRS.HELD_ITEM] = playerState.heldItem or "",
     [ATTRS.IS_LEADER] = playerState.isLeader == true,
     [ATTRS.STATE] = playerState.state or Config.PLAYER_STATE.ALIVE,
@@ -127,6 +131,10 @@ function Protocol.is_slow_active(attrs, now)
   return is_attr_time_active(attrs, ATTRS.SLOW_END, now)
 end
 
+function Protocol.is_speed_boost_active(attrs, now)
+  return is_attr_time_active(attrs, ATTRS.SPEED_BOOST_END, now)
+end
+
 local FRESNEL_MODE_MAP = {
   shield = Config.FRESNEL_SHIELD,
   protected = Config.FRESNEL_PROTECTED,
@@ -134,13 +142,14 @@ local FRESNEL_MODE_MAP = {
   red_name = Config.FRESNEL_RED_NAME,
   stun = Config.FRESNEL_STUN,
   slow = Config.FRESNEL_SLOW,
+  speed_boost = Config.FRESNEL_SPEED_BOOST,
   hit_flash = Config.FRESNEL_HIT_FLASH,
 }
 
 local SLOW_FRESNEL_MIN_SCALE = 0.72
 local SLOW_FRESNEL_MIN_INTENSITY = 40
 
-function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSlowed, isRedName, isProtected)
+function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSlowed, isRedName, isProtected, isSpeedBoosted)
   if isInvulnerable then
     return "shield"
   end
@@ -152,6 +161,9 @@ function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSl
   end
   if isSlowed then
     return "slow"
+  end
+  if isSpeedBoosted then
+    return "speed_boost"
   end
   if isRedName then
     return "red_name"
@@ -581,6 +593,7 @@ function Protocol.build_hud_payload(playerState, now)
   local protectedRemain = math.max(0.0, (playerState.protectedEnd or 0.0) - tNow)
   local stunRemain = math.max(0.0, (playerState.stunEnd or 0.0) - tNow)
   local slowRemain = math.max(0.0, (playerState.slowEnd or 0.0) - tNow)
+  local speedBoostRemain = math.max(0.0, (playerState.speedBoostEnd or 0.0) - tNow)
   local state = playerState.state or Config.PLAYER_STATE.ALIVE
   local heldItem = playerState.heldItem or ""
 
@@ -600,11 +613,13 @@ function Protocol.build_hud_payload(playerState, now)
     protectedRemain = protectedRemain,
     stunRemain = stunRemain,
     slowRemain = slowRemain,
+    speedBoostRemain = speedBoostRemain,
     reforgeRemain = math.max(0.0, (playerState.reforgeEnd or 0.0) - tNow),
     isInvulnerable = invulnerableRemain > 0.0,
     isProtected = protectedRemain > 0.0,
     isStunned = stunRemain > 0.0,
     isSlowed = slowRemain > 0.0,
+    isSpeedBoosted = speedBoostRemain > 0.0,
     heldItem = heldItem,
     canUseHeldItem = (state == Config.PLAYER_STATE.ALIVE) and (heldItem ~= "") and (stunRemain <= 0.0),
     killCount = playerState.killCount or 0,
@@ -631,43 +646,54 @@ function Protocol.normalize_pre_death_stats(rawStats, permStats, runStats, extra
   local perm = type(permStats) == "table" and permStats or {}
   local run = type(runStats) == "table" and runStats or {}
   local opts = type(extra) == "table" and extra or {}
-  local isSlowed = (src.isSlowed == true) or ((tonumber(src.slowRemain) or 0) > 0)
-  local computed = Stats.compute(perm, run, false, opts.isRedName == true)
+  local isSlowed = (src.isSlowed == true) or ((tonumber(src.slowRemain) or 0) > 0) or (opts.isSlowed == true)
+  local isSpeedBoosted = (src.isSpeedBoosted == true)
+    or ((tonumber(src.speedBoostRemain) or 0) > 0)
+    or (opts.isSpeedBoosted == true)
+  local hasTempSpeedMod = isSlowed or isSpeedBoosted
+  local computed = Stats.compute(perm, run, false, opts.isRedName == true, false)
 
   local bladeLevel = Stats.clamp(src.bladeLevel or computed.bladeLevel, Config.BASE_LEVEL, Config.MAX_LEVEL)
   local bladeCount = Stats.clamp(src.bladeCount or computed.bladeCount, Config.BASE_BLADE_COUNT, Config.MAX_BLADE_COUNT)
   local bladeSpeedDeg = Stats.clamp(src.bladeSpeedDeg or computed.bladeSpeedDeg, Config.BASE_BLADE_SPEED_DEG, Config.MAX_BLADE_SPEED_DEG)
   local bladeLength = Stats.clamp(src.bladeLength or computed.bladeLength, Config.BASE_BLADE_LENGTH, Config.MAX_BLADE_LENGTH)
 
+  local maxNormalWalkSpeed = Config.BASE_WALK_SPEED * (1.0 + Config.MAX_WALK_SPEED_BONUS)
+  local rawWalkSpeed = (type(src.walkSpeed) == "number" and src.walkSpeed > 0) and src.walkSpeed or nil
+  local canUseRawWalkSpeed = (rawWalkSpeed ~= nil)
+    and (not hasTempSpeedMod)
+    and (rawWalkSpeed <= maxNormalWalkSpeed + 1e-6)
+
   local moveSteps
   if type(src.moveSteps) == "number" then
     moveSteps = Stats.clamp(Stats.round(src.moveSteps), 0, Config.MAX_MOVE_STEPS)
-  elseif type(src.walkSpeed) == "number" and src.walkSpeed > 0 and not isSlowed then
+  elseif canUseRawWalkSpeed then
     moveSteps = Stats.clamp(
-      Stats.round(((src.walkSpeed / Config.BASE_WALK_SPEED) - 1.0) / Config.STEP_WALK_SPEED_PCT),
+      Stats.round(((rawWalkSpeed / Config.BASE_WALK_SPEED) - 1.0) / Config.STEP_WALK_SPEED_PCT),
       0,
       Config.MAX_MOVE_STEPS
     )
   else
     moveSteps = Stats.clamp((perm.move or 0) + (run.move or 0), 0, Config.MAX_MOVE_STEPS)
   end
-  local walkSpeed = (type(src.walkSpeed) == "number" and src.walkSpeed > 0 and not isSlowed)
-    and src.walkSpeed
+  local walkSpeed = canUseRawWalkSpeed
+    and rawWalkSpeed
     or (Config.BASE_WALK_SPEED * (1.0 + moveSteps * Config.STEP_WALK_SPEED_PCT))
 
-  local maxHpCap = Config.BASE_MAX_HEALTH * (1.0 + (Config.MAX_HEALTH_BONUS or 9.00))
+  local maxHpCap = Config.MAX_HEALTH_CAP
   local maxHealth
   if type(src.maxHealth) == "number" and src.maxHealth > 0 then
-    maxHealth = math.min(maxHpCap, src.maxHealth)
+    maxHealth = Stats.clamp(Stats.round(src.maxHealth), Config.BASE_MAX_HEALTH, maxHpCap)
   elseif type(src.hpSteps) == "number" then
-    maxHealth = math.min(maxHpCap, Config.BASE_MAX_HEALTH * (1.0 + math.max(0, Stats.round(src.hpSteps)) * Config.STEP_MAX_HEALTH_PCT))
+    local steps = Stats.clamp(Stats.round(src.hpSteps), 0, Config.MAX_HP_STEPS)
+    maxHealth = Stats.clamp(Config.BASE_MAX_HEALTH + steps * Config.STEP_MAX_HEALTH, Config.BASE_MAX_HEALTH, maxHpCap)
   else
-    maxHealth = math.min(maxHpCap, computed.maxHealth)
+    maxHealth = Stats.clamp(computed.maxHealth, Config.BASE_MAX_HEALTH, maxHpCap)
   end
   local hpSteps = type(src.hpSteps) == "number"
     and Stats.clamp(Stats.round(src.hpSteps), 0, Config.MAX_HP_STEPS)
     or Stats.clamp(
-      Stats.round(((maxHealth / Config.BASE_MAX_HEALTH) - 1.0) / Config.STEP_MAX_HEALTH_PCT),
+      Stats.round((maxHealth - Config.BASE_MAX_HEALTH) / Config.STEP_MAX_HEALTH),
       0,
       Config.MAX_HP_STEPS
     )
@@ -700,7 +726,7 @@ local function build_pre_death_stats(playerState)
   elseif type(snap.stats) == "table" then
     base = snap.stats
   elseif type(snap.permStats) == "table" then
-    base = Stats.compute(snap.permStats, snap.runStats, false, snap.isRedName)
+    base = Stats.compute(snap.permStats, snap.runStats, false, snap.isRedName, false)
   elseif type(playerState.stats) == "table" then
     base = playerState.stats
   end
@@ -708,6 +734,8 @@ local function build_pre_death_stats(playerState)
     deathId = snap.deathId,
     heldItem = snap.heldItem or "",
     isRedName = snap.isRedName or playerState.isRedName,
+    isSlowed = snap.isSlowed == true,
+    isSpeedBoosted = snap.isSpeedBoosted == true,
   })
 end
 
@@ -895,8 +923,6 @@ local UPGRADE_ID_BY_TYPE = {
   [Config.UPGRADE_TYPE.BLADE_LENGTH] = "blade_length",
   [Config.UPGRADE_TYPE.WALK_SPEED] = "walk_speed",
   [Config.UPGRADE_TYPE.MAX_HEALTH] = "max_health",
-  [Config.UPGRADE_TYPE.SHIELD] = "shield",
-  [Config.UPGRADE_TYPE.HEAL_ALL] = "heal_all",
 }
 Protocol.UPGRADE_ID_BY_TYPE = UPGRADE_ID_BY_TYPE
 

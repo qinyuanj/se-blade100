@@ -571,7 +571,7 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     assert.is_not_nil(botRec)
     assert.are_not.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
 
-    Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.SHIELD, host.now())
+    Stats.apply_invulnerable_state(bot, Config.INVULNERABLE_SHIELD_DURATION, host.now())
     assert.is_true((bot.invulnerableEnd or 0.0) > host.now() + 8.0)
     assert.are.equal(0.0, bot.protectedEnd or 0.0)
     bot.heldItem = Config.HELD_ITEM.TELEPORT
@@ -603,7 +603,7 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     bot.invulnerableEnd = 0.0
     bot.heldItem = Config.HELD_ITEM.FLASHBANG
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.SHIELD, host.now())
+    Stats.apply_invulnerable_state(hero, Config.INVULNERABLE_SHIELD_DURATION, host.now())
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_shield", 8.0, Config.SPAWN_DEFAULT_Y, -35.0)
     step_ticks(host, rt, 10)

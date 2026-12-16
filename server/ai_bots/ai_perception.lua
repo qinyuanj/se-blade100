@@ -14,6 +14,8 @@ local HELD_FLASHBANG = HELD_ITEM.FLASHBANG
 local HELD_SNOWBALL = HELD_ITEM.SNOWBALL
 local HELD_TELEPORT = HELD_ITEM.TELEPORT
 local HELD_POTION = HELD_ITEM.POTION
+local HELD_SPEED_BOOST = HELD_ITEM.SPEED_BOOST
+local HELD_INVULNERABLE_SHIELD = HELD_ITEM.INVULNERABLE_SHIELD
 local ICE_KIND_RARE = Config.ICE_KIND.RARE
 local ICE_RARE_HP = Config.ICE_RARE_HP
 local ICE_NORMAL_HP = Config.ICE_NORMAL_HP
@@ -146,6 +148,8 @@ function AiPerception.new_buffer()
     protectedLocked = false,
     selfStunned = false,
     selfSlowed = false,
+    selfSpeedBoosted = false,
+    selfSpeedBoostRemain = 0.0,
     selfWalkSpeed = Config.BASE_WALK_SPEED,
     selfPlatformId = "plat_l0",
     threatCount = 0,
@@ -489,10 +493,10 @@ local rewardPrioMap = {
   [HELD_SNOWBALL] = 1.24,
   [HELD_TELEPORT] = 1.26,
   [HELD_POTION] = 1.26,
+  [HELD_SPEED_BOOST] = 1.24,
+  [HELD_INVULNERABLE_SHIELD] = 1.32,
   blade_level = 1.35,
   blade_count = 1.30,
-  shield = 1.25,
-  heal_all = 0.85,
   blade_speed = 1.15,
   blade_length = 1.15,
   walk_speed = 1.08,
@@ -504,11 +508,10 @@ local lastPrioMask = -1
 local function refresh_reward_prio_map(bot, stats, selfHpRatio)
   local hasHeld = (bot and bot.heldItem ~= nil and bot.heldItem ~= "") and 1 or 0
   local maxLvl = (stats and (stats.bladeLevel or 1) >= MAX_LEVEL) and 2 or 0
-  local maxCnt = (stats and (stats.bladeCount or 3) >= MAX_BLADE_COUNT) and 4 or 0
+  local maxCnt = (stats and (stats.bladeCount or BASE_BLADE_COUNT) >= MAX_BLADE_COUNT) and 4 or 0
   local hp75 = (selfHpRatio < 0.75) and 8 or 0
   local hp65 = (selfHpRatio < 0.65) and 16 or 0
-  local hp60 = (selfHpRatio < 0.60) and 32 or 0
-  local mask = hasHeld + maxLvl + maxCnt + hp75 + hp65 + hp60
+  local mask = hasHeld + maxLvl + maxCnt + hp75 + hp65
   if mask == lastPrioMask then
     return
   end
@@ -518,19 +521,21 @@ local function refresh_reward_prio_map(bot, stats, selfHpRatio)
     rewardPrioMap[HELD_SNOWBALL] = 0.92
     rewardPrioMap[HELD_TELEPORT] = 0.92
     rewardPrioMap[HELD_POTION] = 0.92
+    rewardPrioMap[HELD_SPEED_BOOST] = 0.92
+    rewardPrioMap[HELD_INVULNERABLE_SHIELD] = (hp65 ~= 0) and 1.15 or 0.96
     percHeldDefaultPrio = 0.92
   else
     rewardPrioMap[HELD_FLASHBANG] = 1.24
     rewardPrioMap[HELD_SNOWBALL] = 1.24
     rewardPrioMap[HELD_TELEPORT] = 1.26
     rewardPrioMap[HELD_POTION] = 1.26
+    rewardPrioMap[HELD_SPEED_BOOST] = 1.24
+    rewardPrioMap[HELD_INVULNERABLE_SHIELD] = (hp65 ~= 0) and 1.45 or 1.32
     percHeldDefaultPrio = 1.25
   end
   local maxedPrio = (hp75 ~= 0) and 0.90 or 0.65
   rewardPrioMap.blade_level = (maxLvl ~= 0) and maxedPrio or 1.35
   rewardPrioMap.blade_count = (maxCnt ~= 0) and maxedPrio or 1.30
-  rewardPrioMap.shield = (hp65 ~= 0) and 1.45 or 1.25
-  rewardPrioMap.heal_all = (hp60 ~= 0) and 1.50 or 0.85
 end
 
 -- 预计算每格邻居索引表：*_KEYS1 为 1-based（供冰块 SoA 数组直接索引），
@@ -1087,8 +1092,10 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   local sx, sy, sz = botSnap.x, botSnap.y or 0.0, botSnap.z
   local selfStunned = (bot.stunEnd or 0.0) > nowEps
   local selfSlowed = (bot.slowEnd or 0.0) > nowEps
+  local selfSpeedBoosted = (bot.speedBoostEnd or 0.0) > nowEps
+  local selfSpeedBoostRemain = selfSpeedBoosted and max(0.0, (bot.speedBoostEnd or 0.0) - now) or 0.0
   local walkSpeed
-  if not selfStunned and not selfSlowed then
+  if not selfStunned and not selfSlowed and not selfSpeedBoosted then
     local baseWs = (stats and stats.walkSpeed) or BASE_WALK_SPEED
     walkSpeed = baseWs > 0.5 and baseWs or BASE_WALK_SPEED
   else
@@ -1133,6 +1140,8 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.protectedLocked = selfPureProtected and (selfProtectedRemain > AiConfig.PROTECTED_PRE_ENGAGE_SEC)
   outBuf.selfStunned = selfStunned
   outBuf.selfSlowed = selfSlowed
+  outBuf.selfSpeedBoosted = selfSpeedBoosted
+  outBuf.selfSpeedBoostRemain = selfSpeedBoostRemain
   outBuf.selfWalkSpeed = walkSpeed
   outBuf.selfPlatformId = selfPlat
 

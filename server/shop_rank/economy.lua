@@ -227,9 +227,10 @@ local function recompute_live_perm_stat(player, permKey, deltaSteps, now)
     return false
   end
   local isSlowed = (player.slowEnd or 0.0) > now
+  local isSpeedBoosted = (player.speedBoostEnd or 0.0) > now
   local oldMaxHp = player.stats and player.stats.maxHealth or Config.BASE_MAX_HEALTH
   local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
-  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName)
+  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
 
   if permKey == "hp" then
     local dHp = player.stats.maxHealth - oldMaxHp
