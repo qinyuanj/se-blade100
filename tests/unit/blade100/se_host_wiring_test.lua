@@ -354,4 +354,26 @@ describe("se_host SE 引擎适配连线", function()
     host.remove_world_drop("drop_1")
     assert.is_true(drop1.destroyed)
   end)
+
+  it("红名缩放以 Vector3 调用 EggyUnit:SetScale，并在阵亡清除红名后恢复 (1,1,1)", function()
+    local _, driver = SeHostTestEnv.create()
+    local started = driver.start_host()
+    local _, char = driver.add_player("uRed", "RedHero")
+    local p = started.runtime:get_player("uRed")
+
+    assert.is_near(1.0, char.scale.x, 1e-6)
+    p.killStreak = Config.RED_NAME_KILL_STREAK_THRESHOLD
+    p.isRedName = true
+    started.runtime:sync_player(p, driver.now())
+    assert.is_near(Config.RED_NAME_SCALE, char.scale.x, 1e-6)
+    assert.is_near(Config.RED_NAME_SCALE, char.scale.y, 1e-6)
+    assert.is_near(Config.RED_NAME_SCALE, char.scale.z, 1e-6)
+
+    p.killStreak = 0
+    p.isRedName = false
+    started.runtime:sync_player(p, driver.now())
+    assert.is_near(1.0, char.scale.x, 1e-6)
+    assert.is_near(1.0, char.scale.y, 1e-6)
+    assert.is_near(1.0, char.scale.z, 1e-6)
+  end)
 end)

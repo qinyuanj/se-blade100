@@ -356,6 +356,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.is_true(fx.byName.mask_respawn.removed)
     assert.is_true(fx.byName.mask_leaderboards.removed)
     assert.is_true(fx.byName.img_leaderArrow.removed)
+    assert.is_true(fx.byName.panel_whiteTip.removed)
     assert.are.equal(0, fx.frameSignal.count())
     assert.are.equal(0, fx.stateSignal.count())
     assert.are.equal(0, fx.fxSignal.count())
@@ -502,10 +503,11 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     handles = ClientInit.start({ env = fxNoBattle.env })
     fxNoBattle.fxSignal:Fire({
       events = {
-        { type = "player_kill", killerId = "p1", isMutualKill = false },
+        { type = "red_name_enter", userId = "p1", nickname = "Hero" },
       },
     })
     assert.is_true(fxNoBattle.byName.panel_fxBanner.Visible)
+    assert.is_true(fxNoBattle.byName.badge_fxBannerTag.Visible)
     assert.are.equal(0, #fxNoBattle.tips, "高优事件不应直通 ShowTips")
 
     fxNoBattle.fxSignal:Fire({
@@ -514,8 +516,10 @@ describe("blade100 client init 模块化运行时与集成契约", function()
         { type = "blade_break", ownerId = "p1", remainingBlades = 3 },
       },
     })
-    assert.are.equal(1, #fxNoBattle.tips)
-    assert.matches("剩余 4 把", fxNoBattle.tips[1].msg)
+    assert.are.equal(0, #fxNoBattle.tips, "HUD 白字提示激活时不得双层触发原生 ScreenGui:ShowTips")
+    assert.is_true(fxNoBattle.byName.panel_whiteTip.Visible)
+    assert.matches("剩余 4 把", fxNoBattle.byName.label_whiteTip.Text)
+    assert.is_true(fxNoBattle.byName.label_whiteTip.FontSize >= 30)
 
     fxNoBattle.set_time(51.0)
     fxNoBattle.fxSignal:Fire({
@@ -523,13 +527,40 @@ describe("blade100 client init 模块化运行时与集成契约", function()
         { type = "blade_break", ownerId = "p1", remainingBlades = 2 },
       },
     })
-    assert.are.equal(2, #fxNoBattle.tips)
+    assert.matches("剩余 2 把", fxNoBattle.byName.label_whiteTip.Text)
+
+    fxNoBattle.set_time(54.1)
+    fxNoBattle.frameSignal:Fire()
+    assert.is_true(fxNoBattle.byName.panel_whiteTip.Visible, "白字提示停留时间须超过 3 秒")
+    fxNoBattle.set_time(54.25)
+    fxNoBattle.frameSignal:Fire()
+    assert.is_false(fxNoBattle.byName.panel_whiteTip.Visible, "白字提示到期后自动隐藏")
 
     assert.is_nil(handles.hud.open_platform_board)
     assert.is_nil(fxNoBattle.byName.btn_tab_contribution)
     assert.is_nil(fxNoBattle.byName.btn_tab_coin)
     assert.is_nil(fxNoBattle.byName.panel_platformBoardHint)
     assert.are.equal("榜单 ▶", fxNoBattle.byName.label_miniOpenHint.Text)
+
+    ClientInit.Destroy()
+    local hookedTips = {}
+    local fxHook = make_env_fixture({ localUserId = "p1", withBattleButton = false, startTime = 70.0 })
+    ClientInit.start({
+      env = fxHook.env,
+      showTips = function(msg, dur)
+        hookedTips[#hookedTips + 1] = { msg = msg, dur = dur }
+      end,
+    })
+    fxHook.fxSignal:Fire({
+      events = {
+        { type = "blade_break", ownerId = "p1", remainingBlades = 3 },
+      },
+    })
+    assert.are.equal(0, #fxHook.tips, "注入 opts.showTips 时不调用原生 ScreenGui:ShowTips")
+    assert.are.equal(1, #hookedTips)
+    assert.matches("剩余 3 把", hookedTips[1].msg)
+    assert.is_true(hookedTips[1].dur > 3.0)
+    assert.is_true(fxHook.byName.panel_whiteTip.Visible)
   end)
 
   it("Shutdown banner uses exact room-wide wording and outranks routine combat and pickup feedback", function()
@@ -549,6 +580,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
       },
     })
     assert.is_true(fx.byName.panel_fxBanner.Visible)
+    assert.is_true(fx.byName.badge_fxBannerTag.Visible)
     assert.are.equal("Hunter终结了红名玩家：Red Nick，特此嘉奖", fx.byName.label_fxBanner.Text)
     assert.are.equal("终结", fx.byName.label_fxBannerTag.Text)
     assert.are.equal(0, #fx.tips, "Shutdown 不应重复直通 ShowTips")

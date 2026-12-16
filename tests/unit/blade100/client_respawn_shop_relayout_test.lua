@@ -1,5 +1,8 @@
 local Config = require("common.kernel.api").Config
+local Stats = require("common.kernel.api").Stats
+local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
+local SePlatformHost = require("client.app.api").SePlatformHost
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
 local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
@@ -86,13 +89,13 @@ local function assert_respawn_geometry(fx, sw, sh, tag, checkStrictNoOverlap)
 
   local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
   assert.is_near(layout.respawn.modalCenter.x, panelRect.cx, 1e-2, tag .. " panel.cx")
-  assert.is_near(sh * 0.5, panelRect.cy, 1e-2, tag .. " panel.cy centered")
   assert.is_near(layout.respawn.modalCenter.y, panelRect.cy, 1e-2, tag .. " panel.cy")
   assert.is_near(layout.respawn.modalW, panelRect.w, 1e-2, tag .. " panel.w")
   assert.is_near(layout.respawn.modalH, panelRect.h, 1e-2, tag .. " panel.h")
-  assert.is_true(panelRect.w <= 1760 * layout.scale + 1e-2, tag .. " max width cap")
-  assert.is_true(panelRect.y2 <= layout.topSafeY + 1e-2, tag .. " panel top must clear topSafeY")
-  assert.is_true(panelRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " panel top must clear topLeftSafeY")
+  assert.is_true(panelRect.w <= 2280 * layout.scale + 1e-2, tag .. " max width cap")
+  assert.is_true(panelRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " panel clears topLeftSafeY")
+  assert.is_true(panelRect.y2 <= layout.topSafeY + 1e-2, tag .. " panel clears topSafeY")
+  assert.is_true(panelRect.h >= sh * 0.72 - 1e-2, tag .. " panel fills safe height")
   assert_inside(panelRect, screenRect, tag .. " panel in screen")
   if checkStrictNoOverlap then
     assert.is_true(panelRect.x1 >= layout.respawn.safeSide - 1e-2, tag .. " left safeSide")
@@ -160,7 +163,13 @@ local function assert_respawn_sections_clean(fx, sw, sh, tag)
     local nameRect = compute_screen_rect(fx.byName["label_shopName_" .. goodsId], fx.rootNode)
     local tierRect = compute_screen_rect(fx.byName["label_shopTier_" .. goodsId], fx.rootNode)
     local stripRect = compute_screen_rect(fx.byName["panel_shopTotal_" .. goodsId], fx.rootNode)
+    local totalLblRect = compute_screen_rect(fx.byName["label_shopTotal_" .. goodsId], fx.rootNode)
+    local preDeathLblRect = compute_screen_rect(fx.byName["label_shopPreDeath_" .. goodsId], fx.rootNode)
     local buyRect = compute_screen_rect(fx.byName["btn_shop_" .. goodsId], fx.rootNode)
+
+    assert_inside(totalLblRect, stripRect, tag .. " " .. goodsId .. ".totalLbl")
+    assert_inside(preDeathLblRect, stripRect, tag .. " " .. goodsId .. ".preDeathLbl")
+    assert.are.equal(0, overlap_area(totalLblRect, preDeathLblRect), tag .. " " .. goodsId .. " total vs preDeath")
 
     for _, sub in ipairs({
       { slotRect, "slot" }, { nameRect, "name" }, { tierRect, "tier" },
@@ -261,7 +270,61 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       if c.expectCap then
         local layout = UiLayout.Compute(c.sw, c.sh)
         local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
-        assert.is_near(1760 * layout.scale, panelRect.w, 1e-2, tag .. " wide width cap")
+        local expectedW = math.min(c.sw - 2 * layout.respawn.safeSide, 2280 * layout.scale)
+        assert.is_near(expectedW, panelRect.w, 1e-2, tag .. " wide width cap")
+      end
+      if c.sw == 1280 and c.sh == 720 then
+        local nameLbl = fx.byName["label_shopName_" .. GOODS_ID.PERM_CNT]
+        local tierLbl = fx.byName["label_shopTier_" .. GOODS_ID.PERM_CNT]
+        local totalLbl = fx.byName["label_shopTotal_" .. GOODS_ID.PERM_CNT]
+        local preLbl = fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_CNT]
+        local buyLbl = fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT]
+        assert.is_true(nameLbl.FontSize >= 22 and nameLbl.FontSize <= nameLbl.Size.y, "720p card name readable")
+        assert.is_true(tierLbl.FontSize >= 18 and tierLbl.FontSize <= tierLbl.Size.y, "720p card tier readable")
+        assert.is_true(totalLbl.FontSize >= 18 and totalLbl.FontSize <= totalLbl.Size.y, "720p card total readable")
+        assert.is_true(preLbl.FontSize >= 18 and preLbl.FontSize <= preLbl.Size.y, "720p card preDeath readable")
+        assert.is_true(buyLbl.FontSize >= 20 and buyLbl.FontSize <= buyLbl.Size.y, "720p card buy readable")
+      end
+      if c.sw >= 1166 and c.sh >= 720 then
+        local function estimate_line_px(text, fontSize)
+          local units = 0
+          local i = 1
+          local n = #text
+          while i <= n do
+            local b = string.byte(text, i)
+            if b >= 240 then
+              units = units + 1.0
+              i = i + 4
+            elseif b >= 224 then
+              units = units + 1.0
+              i = i + 3
+            elseif b >= 192 then
+              units = units + 0.85
+              i = i + 2
+            elseif b == 37 then
+              units = units + 0.95
+              i = i + 1
+            else
+              units = units + 0.60
+              i = i + 1
+            end
+          end
+          return units * fontSize
+        end
+        for _, gid in ipairs({
+          GOODS_ID.PERM_LV, GOODS_ID.PERM_CNT, GOODS_ID.PERM_SPD,
+          GOODS_ID.PERM_LEN, GOODS_ID.PERM_MOVE, GOODS_ID.PERM_HP, GOODS_ID.RESPAWN_CHARM,
+        }) do
+          for _, prefix in ipairs({ "label_shopTier_", "label_shopTotal_", "label_shopPreDeath_", "label_shopBtn_" }) do
+            local lbl = fx.byName[prefix .. gid]
+            assert.is_not_nil(lbl)
+            local estW = estimate_line_px(lbl.Text or "", lbl.FontSize or 0)
+            assert.is_true(
+              estW <= lbl.Size.x,
+              string.format("%s %s%s 水平单行超宽: est=%.1f > box=%.1f (%s)", tag, prefix, gid, estW, lbl.Size.x, tostring(lbl.Text))
+            )
+          end
+        end
       end
       assert.is_true(fx.byName.label_respawnCountdown.FontSize >= 20, tag .. " cd font readable")
       assert.is_true(fx.byName.label_coinCardTitle.FontSize <= fx.byName.label_coinCardTitle.Size.y, tag .. " coin title fit")
@@ -345,9 +408,9 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("12s", fx.byName.label_respawnCountdown.Text)
     assert.is_near(60.0, fx.byName.bar_respawnProgress.Percent, 0.5)
     assert.matches("11%.4s", fx.byName.label_pauseLockText.Text)
-    assert.are.equal("已满档", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("已满档", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
-    assert.are.equal("+1 永久强化", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
+    assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_LV].Color.r)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].Color.r)
 
@@ -392,9 +455,9 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("倒计时已冻结", fx.byName.label_respawnCountdownSub.Text)
     assert.is_near(60.0, fx.byName.bar_respawnProgress.Percent, 0.5)
     assert.matches("11%.2s", fx.byName.label_pauseLockText.Text)
-    assert.are.equal("已满档", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("已满档", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
-    assert.are.equal("+1 永久强化", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
+    assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_LV].Color.r)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].Color.r)
     assert.matches("冰雪球", fx.byName.label_keepLossSummary.Text)
@@ -461,5 +524,221 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     ClientInit.Destroy()
     assert.is_nil(respawnView._lastRespawnState)
     assert.is_false(respawnView:ApplyLayout(1280, 720))
+  end)
+
+  it("D1. 按钮状态文案严格区分已购满 / 不可购买 / 价格，且阵亡期间购买永久强化不会篡改阵亡前数值（含协议 preDeathStats 与前端冻结兜底）", function()
+    local fx = make_relayout_env({ sw = 1280, sh = 720, startTime = 30.0 })
+    local view = UiRespawnShopView.new()
+    view:Init({
+      world = fx.env.game:GetService("World"),
+      rootNode = fx.rootNode,
+      euiManager = fx.env.game:GetService("Players").LocalPlayer.PlayerGui.EuiManager,
+      sw = 1280,
+      sh = 720,
+      Vector2 = fx.env.Vector2,
+      Vector4 = fx.env.Vector4,
+      Color = fx.env.Color,
+      Enums = fx.env.Enums,
+      getGoodsPrice = function(goodsId)
+        if goodsId == GOODS_ID.PERM_CNT then return 60 end
+        return nil
+      end,
+    })
+
+    local permAtDeath = { lv = 0, cnt = 1, spd = 0, len = 0, move = 1, hp = 0 }
+    local runAtDeath = { lv = 2, cnt = 2, spd = 1, len = 1, move = 2, hp = 1 }
+    local statsAtDeath = Stats.compute(permAtDeath, runAtDeath, false, false)
+    local serverPlayer = {
+      userId = "p1",
+      state = Config.PLAYER_STATE.DEAD,
+      killCount = 9,
+      killStreak = 4,
+      respawnCount = 1,
+      respawnRemain = 10.0,
+      respawnTotal = 10.0,
+      permRespawnCharmCount = 2,
+      permStats = { lv = 0, cnt = 1, spd = 0, len = 0, move = 1, hp = 0 },
+      runStats = runAtDeath,
+      stats = statsAtDeath,
+      health = 0,
+      blades = {},
+      heldItem = "Snowball",
+      deathSnapshot = {
+        deathId = "p1#1",
+        deathSeq = 1,
+        runStats = runAtDeath,
+        heldItem = "Snowball",
+      },
+    }
+
+    local hudPayload = Protocol.build_hud_payload(serverPlayer, 30.0)
+    assert.are.equal(9, hudPayload.killCount)
+
+    local rs1 = Protocol.build_respawn_payload(serverPlayer, 30.0)
+    assert.is_table(rs1.preDeathStats)
+    assert.are.equal(3, rs1.preDeathStats.bladeLevel)
+    assert.are.equal(5, rs1.preDeathStats.bladeCount)
+    assert.are.equal(3, rs1.preDeathStats.moveSteps)
+    assert.are.equal(1, rs1.preDeathStats.hpSteps)
+
+    rs1.shopItems = {
+      { goodsId = GOODS_ID.PERM_LV, current = Config.MAX_PERM_STEPS, max = Config.MAX_PERM_STEPS, capped = true, disabled = true },
+      { goodsId = GOODS_ID.PERM_SPD, current = 0, max = Config.MAX_PERM_STEPS, capped = false, disabled = true },
+      { goodsId = GOODS_ID.PERM_CNT, current = 1, max = Config.MAX_PERM_STEPS, capped = false, disabled = false },
+    }
+    view:UpdateRespawn(rs1, hudPayload)
+
+    local cards = view.nodes.shopCards
+    assert.are.equal("已购满", cards[GOODS_ID.PERM_LV].buyLabel.Text)
+    assert.are.equal("不可购买", cards[GOODS_ID.PERM_SPD].buyLabel.Text)
+    assert.are.equal("60 金豆购买", cards[GOODS_ID.PERM_CNT].buyLabel.Text)
+    assert.are.equal("初始刀数：3/11", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
+    assert.are.equal("阵亡前刀数：5/11", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
+    assert.are.equal("初始移速：+20%/180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前移速：+60%/180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+
+    serverPlayer.permStats.cnt = 2
+    serverPlayer.permStats.move = 2
+    local rs2 = Protocol.build_respawn_payload(serverPlayer, 31.0)
+    assert.are.equal(5, rs2.preDeathStats.bladeCount)
+    assert.are.equal(3, rs2.preDeathStats.moveSteps)
+    view:UpdateRespawn(rs2, hudPayload)
+
+    assert.are.equal("初始刀数：4/11", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
+    assert.are.equal("阵亡前刀数：5/11", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
+    assert.are.equal("初始移速：+40%/180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前移速：+60%/180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+
+    view:UpdateRespawn({ visible = false, state = Config.PLAYER_STATE.ALIVE })
+    view:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnCount = 2,
+      respawnRemain = 12.0,
+      respawnTotal = 12.0,
+      permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+    }, {
+      bladeLevel = 2,
+      bladeCount = 4,
+      bladeSpeedDeg = 90,
+      bladeLength = 3.0,
+      walkSpeed = 7.2,
+      maxHealth = 200,
+      runStats = { lv = 1, cnt = 2, spd = 1, len = 1, move = 1, hp = 1 },
+    })
+    assert.are.equal("初始刀攻：10/110", cards[GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.are.equal("阵亡前刀攻：20/110", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+
+    view:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnCount = 2,
+      respawnRemain = 11.0,
+      respawnTotal = 12.0,
+      permStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 2, hp = 1 },
+    }, {
+      bladeLevel = 4,
+      bladeCount = 6,
+      bladeSpeedDeg = 120,
+      bladeLength = 4.0,
+      walkSpeed = 9.6,
+      maxHealth = 300,
+      runStats = { lv = 1, cnt = 2, spd = 1, len = 1, move = 1, hp = 1 },
+    })
+    assert.are.equal("初始刀攻：30/110", cards[GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.are.equal("阵亡前刀攻：20/110", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+    assert.are.equal("初始移速：+40%/180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前移速：+20%/180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+
+    view:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnCount = 3,
+      respawnRemain = 14.0,
+      respawnTotal = 14.0,
+      permStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 2, hp = 1 },
+    }, {
+      bladeLevel = 5,
+      bladeCount = 7,
+      bladeSpeedDeg = 150,
+      bladeLength = 5.0,
+      walkSpeed = 10.8,
+      maxHealth = 400,
+    })
+    assert.are.equal("阵亡前刀攻：50/110", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
+
+    view:Destroy()
+  end)
+
+  it("D2. SePlatformHost.make_goods_price_fn 支持确定性多货币表提取，以及 CommodityService:GetGoods() 的 map 与 array 双格式回退", function()
+    local envPreferred = {
+      game = {
+        GetService = function(_, name)
+          if name == "CommodityService" then
+            return {
+              GetGoodsInfo = function(_, id)
+                if id == "g_pref" then
+                  return { Price = { Other = 999, Coin = 30, GoldBean = 60 } }
+                elseif id == "g_sorted" then
+                  return { Price = { z_cur = 90, a_cur = 45, [1002] = 70, [1001] = 25 } }
+                elseif id == "g_buycoin" then
+                  return { BuyCoinNum = 88.4 }
+                end
+                return nil
+              end,
+            }
+          end
+        end,
+      },
+    }
+    local getPrice1 = SePlatformHost.make_goods_price_fn(envPreferred)
+    assert.are.equal(60, getPrice1("g_pref"))
+    assert.are.equal(25, getPrice1("g_sorted"))
+    assert.are.equal(88, getPrice1("g_buycoin"))
+
+    local envMap = {
+      game = {
+        GetService = function(_, name)
+          if name == "CommodityService" then
+            return {
+              GetGoods = function()
+                return {
+                  [GOODS_ID.PERM_LV] = { Price = 120 },
+                  [GOODS_ID.PERM_CNT] = { Price = { GalleryCoin = 40 } },
+                }
+              end,
+            }
+          end
+        end,
+      },
+    }
+    local getPriceMap = SePlatformHost.make_goods_price_fn(envMap)
+    assert.are.equal(120, getPriceMap(GOODS_ID.PERM_LV))
+    assert.are.equal(40, getPriceMap(GOODS_ID.PERM_CNT))
+
+    local envArray = {
+      game = {
+        GetService = function(_, name)
+          if name == "CommodityService" then
+            return {
+              GetGoods = function()
+                return {
+                  { ProductId = GOODS_ID.PERM_LV, Price = 55 },
+                  { RawId = GOODS_ID.PERM_CNT, Price = { Gold = 65 } },
+                  { GoodsId = GOODS_ID.PERM_SPD, BuyCoinNum = 75 },
+                  { Id = GOODS_ID.PERM_LEN, Price = { b = 95, a = 85 } },
+                }
+              end,
+            }
+          end
+        end,
+      },
+    }
+    local getPriceArr = SePlatformHost.make_goods_price_fn(envArray)
+    assert.are.equal(55, getPriceArr(GOODS_ID.PERM_LV))
+    assert.are.equal(65, getPriceArr(GOODS_ID.PERM_CNT))
+    assert.are.equal(75, getPriceArr(GOODS_ID.PERM_SPD))
+    assert.are.equal(85, getPriceArr(GOODS_ID.PERM_LEN))
+    assert.is_nil(getPriceArr("nonexistent_goods"))
   end)
 end)

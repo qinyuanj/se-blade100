@@ -1,4 +1,3 @@
-local VisualAssets  = require("client.ui_kit.api").VisualAssets
 local UiStyle       = require("client.ui_kit.api").UiStyle
 local UiLayout      = require("client.ui_kit.api").UiLayout
 local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
@@ -8,7 +7,13 @@ local SessionUiTips = require("client.hud.session_ui_tips")
 local STYLE = UiStyle.STYLE
 local COLOR = UiStyle.COLOR
 
-local BANNER_DURATION = 1.8
+local BANNER_DURATION = SessionUiTips.DURATION_BANNER
+local WHITE_TIP_MIN_DURATION = SessionUiTips.DURATION_NORMAL
+local WHITE_TIP_FONT_BASE = 32
+local WHITE_TIP_FONT_MIN = 22
+local WHITE_TIP_TEXT_COLOR = { r = 255, g = 255, b = 255, a = 255, _euiKind = "Color" }
+local WHITE_TIP_BG_COLOR = { r = 16, g = 22, b = 34, a = 255, _euiKind = "Color" }
+local WHITE_TIP_BG_OPACITY = 0.72
 local TIP_THROTTLE_SECONDS = 0.8
 local FCT_POOL_SIZE = CombatJuice2D.FCT_POOL_SIZE
 local FCT_OUTLINE_COLOR = CombatJuice2D.FCT_OUTLINE_COLOR
@@ -38,6 +43,63 @@ local relayout_label = EuiPrimitives.relayout_label
 local HudFeedbackArrowSection = {}
 HudFeedbackArrowSection.__index = HudFeedbackArrowSection
 
+local function compute_fx_banner_metrics(layout)
+  local scale = layout.scale or 1.0
+  local hud = layout.hud
+  local fxW, fxH = hud.fxBannerSize.w, hud.fxBannerSize.h
+  local fxBorder = min(6 * scale, max(0, min(fxW, fxH) * 0.15))
+  local fxInnerW = max(1, fxW - fxBorder)
+  local fxInnerH = max(1, fxH - fxBorder)
+  local fxTagW = max(1, min(72 * scale, fxInnerW * 0.22))
+  local fxTagH = max(1, min(34 * scale, fxInnerH * 0.76))
+  local fxTagPad = min(10 * scale, fxInnerW * 0.04)
+  local fxTagCx = fxTagPad + fxTagW * 0.5
+  local fxLabelLeft = fxTagPad + fxTagW + fxTagPad
+  local fxLabelW = max(1, fxInnerW - fxLabelLeft - fxTagPad)
+  local fxLabelCx = fxLabelLeft + fxLabelW * 0.5
+  local fxLabelH = max(1, fxInnerH - min(8 * scale, fxInnerH * 0.18))
+  return {
+    fxW = fxW,
+    fxH = fxH,
+    fxInnerW = fxInnerW,
+    fxInnerH = fxInnerH,
+    fxTagW = fxTagW,
+    fxTagH = fxTagH,
+    fxTagCx = fxTagCx,
+    fxLabelCx = fxLabelCx,
+    fxLabelW = fxLabelW,
+    fxLabelH = fxLabelH,
+  }
+end
+
+local function compute_white_tip_metrics(layout)
+  local scale = layout.scale or 1.0
+  local sw, sh = layout.sw, layout.sh
+  local hud = layout.hud
+  local safeX = layout.safeX or 0
+  local tipH = max(36, floor(54 * scale + 0.5))
+  local maxW = max(1, sw - 2 * safeX)
+  local tipW = max(1, min(maxW, max(hud.fxBannerSize.w, floor(760 * scale + 0.5))))
+  local gap = max(6, floor(10 * scale + 0.5))
+  local fxBottom = hud.fxBannerCenter.y - hud.fxBannerSize.h * 0.5
+  local desiredY = fxBottom - gap - tipH * 0.5
+  local minY = tipH * 0.5 + 8
+  local maxY = sh - tipH * 0.5 - 8
+  local tipY = (minY <= maxY) and max(minY, min(maxY, desiredY)) or (sh * 0.5)
+  local tipFs = scale_font(WHITE_TIP_FONT_BASE, scale, WHITE_TIP_FONT_MIN)
+  local tipLblW = max(1, tipW - min(28 * scale, tipW * 0.1))
+  local tipLblH = max(1, tipH - min(8 * scale, tipH * 0.16))
+  return {
+    x = sw * 0.5,
+    y = tipY,
+    w = tipW,
+    h = tipH,
+    fontSize = tipFs,
+    lblW = tipLblW,
+    lblH = tipLblH,
+  }
+end
+
 function HudFeedbackArrowSection.new()
   local self = setmetatable({}, HudFeedbackArrowSection)
   self.nodes = {}
@@ -49,7 +111,8 @@ function HudFeedbackArrowSection.new()
   self._bannerExpireAt = nil
   self._bannerRemain = 0
   self._bannerPriority = 0
-  self._pendingMultiKillBanner = nil
+  self._whiteTipExpireAt = nil
+  self._whiteTipRemain = 0
   self._arrowLayout = nil
   self._lastArrowSpec = nil
   self._lastArrowScale = nil
@@ -77,14 +140,15 @@ function HudFeedbackArrowSection:init(opts)
   self._bannerExpireAt = nil
   self._bannerRemain = 0
   self._bannerPriority = 0
-  self._pendingMultiKillBanner = nil
+  self._whiteTipExpireAt = nil
+  self._whiteTipRemain = 0
   self._arrowLayout = nil
   self._lastArrowSpec = nil
   self._lastArrowScale = nil
   self._suppressed = false
   self._showTipsFn = opts.showTipsFn
 
-  local fxW, fxH = hud.fxBannerSize.w, hud.fxBannerSize.h
+  local bm = compute_fx_banner_metrics(layout)
   local panelFxBanner = UiStyle.CreateImage(world, {
     parent       = parent,
     name         = "panel_fxBanner",
@@ -93,8 +157,8 @@ function HudFeedbackArrowSection:init(opts)
     stretchArea  = STYLE.SA_PANEL,
     x            = hud.fxBannerCenter.x,
     y            = hud.fxBannerCenter.y,
-    w            = fxW,
-    h            = fxH,
+    w            = bm.fxW,
+    h            = bm.fxH,
     visible      = false,
     touchEnabled = false,
     zOrder       = 30,
@@ -105,23 +169,22 @@ function HudFeedbackArrowSection:init(opts)
     image        = STYLE.ASSET_SOLID,
     color        = STYLE.PARCHMENT_BG_COLOR,
     stretchArea  = STYLE.SA_PANEL,
-    x            = fxW * 0.5,
-    y            = fxH * 0.5,
-    w            = fxW - 6 * scale,
-    h            = fxH - 6 * scale,
+    x            = bm.fxW * 0.5,
+    y            = bm.fxH * 0.5,
+    w            = bm.fxInnerW,
+    h            = bm.fxInnerH,
     touchEnabled = false,
   }, api)
-  local fxTagW = 54 * scale
   local badgeFxTag = UiStyle.CreateImage(world, {
     parent       = fxInner,
     name         = "badge_fxBannerTag",
     image        = STYLE.ASSET_SOLID,
     color        = STYLE.CAP_BADGE_COLOR,
     stretchArea  = STYLE.SA_PANEL,
-    x            = fxTagW * 0.5 + 8 * scale,
-    y            = (fxH - 6 * scale) * 0.5,
-    w            = fxTagW,
-    h            = 24 * scale,
+    x            = bm.fxTagCx,
+    y            = bm.fxInnerH * 0.5,
+    w            = bm.fxTagW,
+    h            = bm.fxTagH,
     visible      = false,
     touchEnabled = false,
   }, api)
@@ -129,11 +192,11 @@ function HudFeedbackArrowSection:init(opts)
     parent       = badgeFxTag,
     name         = "label_fxBannerTag",
     text         = "播报",
-    x            = fxTagW * 0.5,
-    y            = 12 * scale,
-    w            = fxTagW,
-    h            = 22 * scale,
-    fontSize     = scale_font(STYLE.FONT_MICRO, scale),
+    x            = bm.fxTagW * 0.5,
+    y            = bm.fxTagH * 0.5,
+    w            = bm.fxTagW,
+    h            = bm.fxTagH,
+    fontSize     = scale_font(STYLE.FONT_BADGE, scale),
     textColor    = STYLE.PARCHMENT_BG_COLOR,
     touchEnabled = false,
   }, api)
@@ -141,11 +204,11 @@ function HudFeedbackArrowSection:init(opts)
     parent       = fxInner,
     name         = "label_fxBanner",
     text         = "",
-    x            = (fxW - 6 * scale) * 0.5,
-    y            = (fxH - 6 * scale) * 0.5,
-    w            = fxW - 24 * scale,
-    h            = fxH - 8 * scale,
-    fontSize     = scale_font(STYLE.FONT_BADGE, scale),
+    x            = bm.fxLabelCx,
+    y            = bm.fxInnerH * 0.5,
+    w            = bm.fxLabelW,
+    h            = bm.fxLabelH,
+    fontSize     = scale_font(STYLE.FONT_SUBTITLE, scale),
     textColor    = STYLE.TXT_INK_COLOR,
     touchEnabled = false,
   }, api)
@@ -155,9 +218,46 @@ function HudFeedbackArrowSection:init(opts)
   self.nodes.label_fxBannerTag = labelFxTag
   self.nodes.label_fxBanner = labelFxBanner
   self.cache.fxBannerVisible = false
+  self.cache.fxBannerTagVisible = false
   self.cache.fxBannerText = ""
   self.cache.fxBannerTag = "播报"
   self.cache.fxBannerTagColor = color_key(STYLE.CAP_BADGE_COLOR)
+
+  local wt = compute_white_tip_metrics(layout)
+  local panelWhiteTip = UiStyle.CreateImage(world, {
+    parent       = rootNode,
+    name         = "panel_whiteTip",
+    image        = STYLE.ASSET_SOLID,
+    color        = WHITE_TIP_BG_COLOR,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = wt.x,
+    y            = wt.y,
+    w            = wt.w,
+    h            = wt.h,
+    visible      = false,
+    opacity      = WHITE_TIP_BG_OPACITY,
+    touchEnabled = false,
+    zOrder       = 80,
+  }, api)
+  local labelWhiteTip = UiStyle.CreateLabel(world, {
+    parent         = panelWhiteTip,
+    name           = "label_whiteTip",
+    text           = "",
+    x              = wt.w * 0.5,
+    y              = wt.h * 0.5,
+    w              = wt.lblW,
+    h              = wt.lblH,
+    fontSize       = wt.fontSize,
+    textColor      = WHITE_TIP_TEXT_COLOR,
+    outlineEnabled = true,
+    outlineColor   = FCT_OUTLINE_COLOR,
+    outlineWidth   = 3,
+    touchEnabled   = false,
+  }, api)
+  self.nodes.panel_whiteTip = panelWhiteTip
+  self.nodes.label_whiteTip = labelWhiteTip
+  self.cache.whiteTipVisible = false
+  self.cache.whiteTipText = ""
 
   local arrowSz = 42 * scale
   local imgLeaderArrow = UiStyle.CreateImage(world, {
@@ -277,25 +377,6 @@ function HudFeedbackArrowSection:init(opts)
     touchEnabled = false,
     zOrder       = 40,
   }, api)
-  self.nodes.label_multiKill = UiStyle.CreateLabel(world, {
-    parent         = parent,
-    name           = "label_multiKill",
-    text           = "",
-    x              = fullW * 0.5,
-    y              = fullH * 0.30,
-    w              = max(480, floor(900 * scale + 0.5)),
-    h              = max(72, floor(120 * scale + 0.5)),
-    anchor         = { x = 0.5, y = 0.5 },
-    fontSize       = scale_font(44, scale),
-    textColor      = COLOR.FCT_KILL,
-    outlineEnabled = true,
-    outlineColor   = FCT_OUTLINE_COLOR,
-    outlineWidth   = 3,
-    visible        = false,
-    opacity        = 0.0,
-    touchEnabled   = false,
-    zOrder         = 50,
-  }, api)
 
   self.nodes.fctLabels = {}
   local fctW = max(120, floor(240 * scale + 0.5))
@@ -332,7 +413,6 @@ function HudFeedbackArrowSection:init(opts)
     img_hitVignetteBottom = self.nodes.img_hitVignetteBottom,
     img_hitVignetteLeft   = self.nodes.img_hitVignetteLeft,
     img_hitVignetteRight  = self.nodes.img_hitVignetteRight,
-    label_multiKill       = self.nodes.label_multiKill,
     fctLabels             = self.nodes.fctLabels,
   }
   if type(opts.juiceHostNodes) == "table" then
@@ -374,21 +454,20 @@ function HudFeedbackArrowSection:apply_layout(layout, oldSw, oldSh, api)
   local layoutCache = self._layoutCache
   local hud = layout.hud
   local scale = layout.scale
+  local fsSub = scale_font(STYLE.FONT_SUBTITLE, scale)
   local fsBadge = scale_font(STYLE.FONT_BADGE, scale)
   local fsMicro = scale_font(STYLE.FONT_MICRO, scale)
 
-  local fxW, fxH = hud.fxBannerSize.w, hud.fxBannerSize.h
-  local fxBorder = min(6 * scale, max(0, min(fxW, fxH) * 0.15))
-  local fxInnerW = max(1, fxW - fxBorder)
-  local fxInnerH = max(1, fxH - fxBorder)
-  set_rect(layoutCache, "panel_fxBanner", nodes.panel_fxBanner, hud.fxBannerCenter.x, hud.fxBannerCenter.y, fxW, fxH, api)
-  set_rect(layoutCache, "panel_fxBannerInner", nodes.panel_fxBannerInner, fxW * 0.5, fxH * 0.5, fxInnerW, fxInnerH, api)
-  local fxTagW = max(1, min(54 * scale, fxInnerW * 0.25))
-  local fxTagH = max(1, min(24 * scale, fxInnerH * 0.72))
-  local fxTagPad = min(8 * scale, fxInnerW * 0.04)
-  set_rect(layoutCache, "badge_fxBannerTag", nodes.badge_fxBannerTag, fxTagW * 0.5 + fxTagPad, fxInnerH * 0.5, fxTagW, fxTagH, api)
-  relayout_label(layoutCache, "label_fxBannerTag", nodes.label_fxBannerTag, fxTagW * 0.5, fxTagH * 0.5, fxTagW, fxTagH, fsMicro, api)
-  relayout_label(layoutCache, "label_fxBanner", nodes.label_fxBanner, fxInnerW * 0.5, fxInnerH * 0.5, max(1, fxW - min(24 * scale, fxW * 0.12)), max(1, fxH - min(8 * scale, fxH * 0.18)), fsBadge, api)
+  local bm = compute_fx_banner_metrics(layout)
+  set_rect(layoutCache, "panel_fxBanner", nodes.panel_fxBanner, hud.fxBannerCenter.x, hud.fxBannerCenter.y, bm.fxW, bm.fxH, api)
+  set_rect(layoutCache, "panel_fxBannerInner", nodes.panel_fxBannerInner, bm.fxW * 0.5, bm.fxH * 0.5, bm.fxInnerW, bm.fxInnerH, api)
+  set_rect(layoutCache, "badge_fxBannerTag", nodes.badge_fxBannerTag, bm.fxTagCx, bm.fxInnerH * 0.5, bm.fxTagW, bm.fxTagH, api)
+  relayout_label(layoutCache, "label_fxBannerTag", nodes.label_fxBannerTag, bm.fxTagW * 0.5, bm.fxTagH * 0.5, bm.fxTagW, bm.fxTagH, fsBadge, api)
+  relayout_label(layoutCache, "label_fxBanner", nodes.label_fxBanner, bm.fxLabelCx, bm.fxInnerH * 0.5, bm.fxLabelW, bm.fxLabelH, fsSub, api)
+
+  local wt = compute_white_tip_metrics(layout)
+  set_rect(layoutCache, "panel_whiteTip", nodes.panel_whiteTip, wt.x, wt.y, wt.w, wt.h, api)
+  relayout_label(layoutCache, "label_whiteTip", nodes.label_whiteTip, wt.w * 0.5, wt.h * 0.5, wt.lblW, wt.lblH, wt.fontSize, api)
 
   self._arrowLayout = nil
   self._lastArrowScale = scale
@@ -545,7 +624,7 @@ function HudFeedbackArrowSection:set_suppressed(flag, baseLayout, api)
   end
 end
 
-local function present_fx_banner(self, ev, msg, tagLabel, bannerPriority, tNow, api)
+local function present_fx_banner(self, ev, msg, tagLabel, bannerPriority, dur, tNow, api)
   local tagColor = STYLE.CAP_BADGE_COLOR
   if ev.type == "blade_reforge" then
     tagColor = STYLE.REFORGE_CRIMSON_COLOR
@@ -556,26 +635,45 @@ local function present_fx_banner(self, ev, msg, tagLabel, bannerPriority, tNow, 
   end
 
   set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, true)
+  set_visible(self.cache, "fxBannerTagVisible", self.nodes.badge_fxBannerTag, true)
   set_text(self.cache, "fxBannerTag", self.nodes.label_fxBannerTag, tagLabel or "播报")
   set_color(self.cache, "fxBannerTagColor", self.nodes.badge_fxBannerTag, tagColor, api)
   set_text(self.cache, "fxBannerText", self.nodes.label_fxBanner, msg)
 
-  self._bannerRemain = BANNER_DURATION
-  self._bannerExpireAt = tNow + BANNER_DURATION
+  local parsedDur = tonumber(dur)
+  local duration = (is_finite_number(parsedDur) and parsedDur >= BANNER_DURATION) and parsedDur or BANNER_DURATION
+  self._bannerRemain = duration
+  self._bannerExpireAt = tNow + duration
   self._bannerPriority = bannerPriority
 end
 
-local function expire_fx_banner(self, tNow, api)
+local function expire_fx_banner(self)
   set_visible(self.cache, "fxBannerVisible", self.nodes.panel_fxBanner, false)
+  set_visible(self.cache, "fxBannerTagVisible", self.nodes.badge_fxBannerTag, false)
   self._bannerExpireAt = nil
   self._bannerRemain = 0
   self._bannerPriority = 0
+end
 
-  local pending = self._pendingMultiKillBanner
-  self._pendingMultiKillBanner = nil
-  if pending then
-    present_fx_banner(self, pending.event, pending.msg, pending.tagLabel, pending.priority, tNow, api)
+local function present_white_tip(self, msg, dur, tNow)
+  if type(msg) ~= "string" or msg == "" then
+    return
   end
+  local parsedDur = tonumber(dur)
+  local effDur = (is_finite_number(parsedDur) and parsedDur >= WHITE_TIP_MIN_DURATION) and parsedDur or WHITE_TIP_MIN_DURATION
+  set_text(self.cache, "whiteTipText", self.nodes.label_whiteTip, msg)
+  set_visible(self.cache, "whiteTipVisible", self.nodes.panel_whiteTip, true)
+  self._whiteTipRemain = effDur
+  self._whiteTipExpireAt = tNow + effDur
+  if self._showTipsFn then
+    pcall(self._showTipsFn, msg, effDur)
+  end
+end
+
+local function expire_white_tip(self)
+  set_visible(self.cache, "whiteTipVisible", self.nodes.panel_whiteTip, false)
+  self._whiteTipExpireAt = nil
+  self._whiteTipRemain = 0
 end
 
 function HudFeedbackArrowSection:push_fx_event(ev, localUserId, now, api)
@@ -585,6 +683,11 @@ function HudFeedbackArrowSection:push_fx_event(ev, localUserId, now, api)
   local tNow = is_finite_number(now) and now or (self._lastNow or 0)
   if is_finite_number(now) then
     self._lastNow = now
+  end
+
+  if ev.type == "white_tip" then
+    present_white_tip(self, ev.msg, ev.duration, tNow)
+    return
   end
 
   local effLocalId = localUserId
@@ -606,17 +709,9 @@ function HudFeedbackArrowSection:push_fx_event(ev, localUserId, now, api)
   if isHighPrio then
     local prio = bannerPriority or 10
     if self.cache.fxBannerVisible and (self._bannerPriority or 0) > prio then
-      if ev.type == "player_kill" and VisualAssets.resolve_multi_kill_presentation(ev.multiKillCount) then
-        self._pendingMultiKillBanner = {
-          event = ev,
-          msg = msg,
-          tagLabel = tagLabel,
-          priority = prio,
-        }
-      end
       return
     end
-    present_fx_banner(self, ev, msg, tagLabel, prio, tNow, api)
+    present_fx_banner(self, ev, msg, tagLabel, prio, dur, tNow, api)
     return
   end
 
@@ -632,13 +727,11 @@ function HudFeedbackArrowSection:push_fx_event(ev, localUserId, now, api)
   local lastSent = self._tipLastAt[throttleKey]
   if lastSent == nil or (tNow - lastSent) >= (TIP_THROTTLE_SECONDS - 1e-9) then
     self._tipLastAt[throttleKey] = tNow
-    if self._showTipsFn then
-      pcall(self._showTipsFn, msg, dur or 1.5)
-    end
+    present_white_tip(self, msg, dur, tNow)
   end
 end
 
-function HudFeedbackArrowSection:step(now, dt, api)
+function HudFeedbackArrowSection:step(now, dt)
   local hasNow = is_finite_number(now)
   local hasDt = is_finite_number(dt) and dt > 0
   local prevNow = self._lastNow
@@ -649,24 +742,28 @@ function HudFeedbackArrowSection:step(now, dt, api)
     effDt = max(0, now - prevNow)
   end
 
-  local tNow
   if hasNow then
-    tNow = now
     self._lastNow = now
     if self.cache.fxBannerVisible and self._bannerExpireAt ~= nil and now >= self._bannerExpireAt then
-      expire_fx_banner(self, now, api)
+      expire_fx_banner(self)
+    end
+    if self.cache.whiteTipVisible and self._whiteTipExpireAt ~= nil and now >= self._whiteTipExpireAt then
+      expire_white_tip(self)
     end
   elseif effDt > 0 then
-    tNow = (prevNow or 0) + effDt
-    self._lastNow = tNow
+    self._lastNow = (prevNow or 0) + effDt
     if self.cache.fxBannerVisible then
       self._bannerRemain = max(0, (self._bannerRemain or 0) - effDt)
       if self._bannerRemain <= 0 then
-        expire_fx_banner(self, tNow, api)
+        expire_fx_banner(self)
       end
     end
-  else
-    tNow = prevNow or 0
+    if self.cache.whiteTipVisible then
+      self._whiteTipRemain = max(0, (self._whiteTipRemain or 0) - effDt)
+      if self._whiteTipRemain <= 0 then
+        expire_white_tip(self)
+      end
+    end
   end
 
   if self._juice then
@@ -677,7 +774,7 @@ end
 function HudFeedbackArrowSection:destroy()
   local nodes = self.nodes
   if nodes then
-    for _, n in ipairs({ nodes.img_leaderArrow, nodes.bg_leaderArrowDist }) do
+    for _, n in ipairs({ nodes.img_leaderArrow, nodes.bg_leaderArrowDist, nodes.panel_whiteTip }) do
       if n and n.RemoveFromParent then
         pcall(function()
           n:RemoveFromParent()
@@ -695,7 +792,8 @@ function HudFeedbackArrowSection:destroy()
   self._bannerExpireAt = nil
   self._bannerRemain = 0
   self._bannerPriority = 0
-  self._pendingMultiKillBanner = nil
+  self._whiteTipExpireAt = nil
+  self._whiteTipRemain = 0
   self._arrowLayout = nil
   self._lastArrowSpec = nil
   self._lastArrowScale = nil

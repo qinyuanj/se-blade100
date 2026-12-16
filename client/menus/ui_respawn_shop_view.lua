@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local Stats = require("common.kernel.api").Stats
 local Protocol = require("common.protocol.api").Protocol
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
@@ -20,61 +21,6 @@ local SHOP_GOODS_ORDER = {
   GOODS_ID.RESPAWN_CHARM,
 }
 
-local SHOP_ITEM_META = {
-  [GOODS_ID.PERM_LV] = {
-    title   = "永久刀攻+10",
-    permKey = "lv",
-    cap     = Config.MAX_PERM_STEPS,
-    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LV],
-  },
-  [GOODS_ID.PERM_CNT] = {
-    title   = "永久刀数+1",
-    permKey = "cnt",
-    cap     = Config.MAX_PERM_STEPS,
-    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_CNT],
-  },
-  [GOODS_ID.PERM_SPD] = {
-    title   = "永久转速+30°/s",
-    permKey = "spd",
-    cap     = Config.MAX_PERM_STEPS,
-    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_SPD],
-  },
-  [GOODS_ID.PERM_LEN] = {
-    title   = "永久刀长+1.0m",
-    permKey = "len",
-    cap     = Config.MAX_PERM_STEPS,
-    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LEN],
-  },
-  [GOODS_ID.PERM_MOVE] = {
-    title   = "永久移速+20%",
-    permKey = "move",
-    cap     = Config.MAX_PERM_STEPS,
-    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_MOVE],
-  },
-  [GOODS_ID.PERM_HP] = {
-    title   = "永久生命+100%",
-    permKey = "hp",
-    cap     = Config.MAX_PERM_STEPS,
-    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_HP],
-  },
-  [GOODS_ID.RESPAWN_CHARM] = {
-    title   = "减时卡(-5s)",
-    permKey = "charm",
-    cap     = Config.MAX_RESPAWN_CHARMS,
-    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.RESPAWN_CHARM],
-    isCharm = true,
-  },
-}
-
-local RUN_LOSS_FIELDS = {
-  { key = "lv",   label = "等级" },
-  { key = "cnt",  label = "刀数" },
-  { key = "spd",  label = "转速" },
-  { key = "len",  label = "刀长" },
-  { key = "move", label = "移速" },
-  { key = "hp",   label = "血量" },
-}
-
 local clamp = EuiPrimitives.clamp
 local to_int = EuiPrimitives.to_round_int
 local scaled_font = EuiPrimitives.scaled_font
@@ -90,8 +36,116 @@ local relayout_label = EuiPrimitives.relayout_label
 local relayout_color_btn = EuiPrimitives.relayout_color_btn
 local relayout_wood_slot = EuiPrimitives.relayout_wood_slot
 
-local function read_run_stats(hudStats)
-  local src = (type(hudStats) == "table" and type(hudStats.runStats) == "table") and hudStats.runStats or nil
+local MAX_ATK_DISPLAY = to_int(Stats.blade_max_dur(Config.MAX_LEVEL))
+local MAX_CNT_DISPLAY = to_int(Config.MAX_BLADE_COUNT)
+local MAX_SPD_DISPLAY = to_int(Config.MAX_BLADE_SPEED_DEG)
+local MAX_MOVE_PCT_DISPLAY = to_int((Config.MAX_WALK_SPEED_BONUS or 1.80) * 100)
+local STEP_MOVE_PCT_DISPLAY = to_int((Config.STEP_WALK_SPEED_PCT or 0.20) * 100)
+local MAX_HP_DISPLAY = to_int(Config.BASE_MAX_HEALTH * (1.0 + (Config.MAX_HEALTH_BONUS or 9.00)))
+
+local SHOP_ITEM_META = {
+  [GOODS_ID.PERM_LV] = {
+    title   = "刀攻",
+    effect  = "初始刀攻永久+10",
+    permKey = "lv",
+    cap     = Config.MAX_PERM_STEPS,
+    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LV],
+    formatLines = function(_, initStats, pre)
+      return
+        string.format("初始刀攻：%d/%d", to_int(initStats.bladeMaxDur), MAX_ATK_DISPLAY),
+        string.format("阵亡前刀攻：%d/%d", to_int(pre.bladeMaxDur), MAX_ATK_DISPLAY)
+    end,
+  },
+  [GOODS_ID.PERM_CNT] = {
+    title   = "刀数",
+    effect  = "初始刀数永久+1",
+    permKey = "cnt",
+    cap     = Config.MAX_PERM_STEPS,
+    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_CNT],
+    formatLines = function(_, initStats, pre)
+      return
+        string.format("初始刀数：%d/%d", to_int(initStats.bladeCount), MAX_CNT_DISPLAY),
+        string.format("阵亡前刀数：%d/%d", to_int(pre.bladeCount), MAX_CNT_DISPLAY)
+    end,
+  },
+  [GOODS_ID.PERM_SPD] = {
+    title   = "转速",
+    effect  = "初始转速永久+30°",
+    permKey = "spd",
+    cap     = Config.MAX_PERM_STEPS,
+    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_SPD],
+    formatLines = function(_, initStats, pre)
+      return
+        string.format("初始转速：%d/%d°/s", to_int(initStats.bladeSpeedDeg), MAX_SPD_DISPLAY),
+        string.format("阵亡前转速：%d/%d°/s", to_int(pre.bladeSpeedDeg), MAX_SPD_DISPLAY)
+    end,
+  },
+  [GOODS_ID.PERM_LEN] = {
+    title   = "刀长",
+    effect  = "初始刀长永久+1.0m",
+    permKey = "len",
+    cap     = Config.MAX_PERM_STEPS,
+    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LEN],
+    formatLines = function(_, initStats, pre)
+      return
+        string.format("初始刀长：%.1f/%.1fm", initStats.bladeLength, Config.MAX_BLADE_LENGTH),
+        string.format("阵亡前刀长：%.1f/%.1fm", pre.bladeLength, Config.MAX_BLADE_LENGTH)
+    end,
+  },
+  [GOODS_ID.PERM_MOVE] = {
+    title   = "移速",
+    effect  = "初始移速永久+20%",
+    permKey = "move",
+    cap     = Config.MAX_PERM_STEPS,
+    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_MOVE],
+    formatLines = function(_, initStats, pre)
+      return
+        string.format("初始移速：+%d%%/%d%%", to_int(initStats.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY),
+        string.format("阵亡前移速：+%d%%/%d%%", to_int(pre.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY)
+    end,
+  },
+  [GOODS_ID.PERM_HP] = {
+    title   = "生命上限",
+    effect  = "初始生命永久+100",
+    permKey = "hp",
+    cap     = Config.MAX_PERM_STEPS,
+    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_HP],
+    formatLines = function(_, initStats, pre)
+      return
+        string.format("初始生命：%d/%d", to_int(initStats.maxHealth), MAX_HP_DISPLAY),
+        string.format("阵亡前生命：%d/%d", to_int(pre.maxHealth), MAX_HP_DISPLAY)
+    end,
+  },
+  [GOODS_ID.RESPAWN_CHARM] = {
+    title   = "减时卡",
+    effect  = "复活等待永久-5秒",
+    permKey = "charm",
+    cap     = Config.MAX_RESPAWN_CHARMS,
+    icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.RESPAWN_CHARM],
+    isCharm = true,
+    formatLines = function(curInt)
+      local maxCharms = to_int(Config.MAX_RESPAWN_CHARMS)
+      local stepSec = to_int(Config.RESPAWN_CHARM_REDUCTION or 5)
+      return
+        string.format("已减等待：%d/%d秒", curInt * stepSec, maxCharms * stepSec),
+        string.format("已购数量：%d/%d张", curInt, maxCharms)
+    end,
+  },
+}
+
+local RUN_LOSS_FIELDS = {
+  { key = "lv",   label = "等级" },
+  { key = "cnt",  label = "刀数" },
+  { key = "spd",  label = "转速" },
+  { key = "len",  label = "刀长" },
+  { key = "move", label = "移速" },
+  { key = "hp",   label = "血量" },
+}
+
+local function read_run_stats(hudStats, respawnState)
+  local src = (type(hudStats) == "table" and type(hudStats.runStats) == "table") and hudStats.runStats
+    or ((type(respawnState) == "table" and type(respawnState.runStats) == "table") and respawnState.runStats or nil)
+    or ((type(respawnState) == "table" and type(respawnState.preDeathStats) == "table" and type(respawnState.preDeathStats.runStats) == "table") and respawnState.preDeathStats.runStats or nil)
   if not src then
     return { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
   end
@@ -105,49 +159,19 @@ local function read_run_stats(hudStats)
   }
 end
 
-local function format_combined_vs_cap(permKey, itemCurrent, runSteps, hudStats)
-  local hud = hudStats or {}
-  local curInt = to_int(itemCurrent)
-  local runInt = to_int(runSteps)
-  if permKey == "charm" then
-    return string.format("累计 -%ds / 上限 %d个", curInt * 5, to_int(Config.MAX_RESPAWN_CHARMS))
+local function freeze_pre_death_stats(hudStats, permStats, runStats)
+  return Protocol.normalize_pre_death_stats(hudStats, permStats, runStats)
+end
+
+local function format_initial_and_predeath(meta, itemCurrent, initStats, preDeathStats)
+  if type(meta) ~= "table" or type(meta.formatLines) ~= "function" then
+    return "", ""
   end
-  if permKey == "lv" then
-    local eff = hud.bladeLevel or clamp(Config.BASE_LEVEL + curInt + runInt, Config.BASE_LEVEL, Config.MAX_LEVEL)
-    return string.format("总计 Lv.%d / 上限 Lv.%d", to_int(eff), to_int(Config.MAX_LEVEL))
-  end
-  if permKey == "cnt" then
-    local eff = hud.bladeCount or clamp(Config.BASE_BLADE_COUNT + curInt + runInt, Config.BASE_BLADE_COUNT, Config.MAX_BLADE_COUNT)
-    return string.format("总计 %d把 / 上限 %d把", to_int(eff), to_int(Config.MAX_BLADE_COUNT))
-  end
-  if permKey == "spd" then
-    local eff = math.floor((hud.bladeSpeedDeg or clamp(Config.BASE_BLADE_SPEED_DEG + (curInt + runInt) * Config.STEP_BLADE_SPEED_DEG, Config.BASE_BLADE_SPEED_DEG, Config.MAX_BLADE_SPEED_DEG)) + 0.5)
-    return string.format("总计 %d°/s / 上限 %d°/s", to_int(eff), to_int(Config.MAX_BLADE_SPEED_DEG))
-  end
-  if permKey == "len" then
-    local eff = hud.bladeLength or clamp(Config.BASE_BLADE_LENGTH + (curInt + runInt) * Config.STEP_BLADE_LENGTH, Config.BASE_BLADE_LENGTH, Config.MAX_BLADE_LENGTH)
-    return string.format("总计 %.1fm / 上限 %.1fm", eff, Config.MAX_BLADE_LENGTH)
-  end
-  if permKey == "move" then
-    local maxPct = to_int((Config.MAX_WALK_SPEED_BONUS or 1.80) * 100)
-    local stepPct = to_int((Config.STEP_WALK_SPEED_PCT or 0.20) * 100)
-    local pct = math.min(maxPct, (curInt + runInt) * stepPct)
-    local isSlowed = (hud.isSlowed == true) or ((tonumber(hud.slowRemain) or 0) > 0)
-    if hud.walkSpeed and hud.walkSpeed > 0 and not isSlowed then
-      pct = math.min(maxPct, math.max(0, math.floor(((hud.walkSpeed / Config.BASE_WALK_SPEED) - 1.0) * 100 + 0.5)))
-    end
-    return string.format("总计 +%d%% / 上限 +%d%%", to_int(pct), maxPct)
-  end
-  if permKey == "hp" then
-    local maxPct = to_int((Config.MAX_HEALTH_BONUS or 9.00) * 100)
-    local stepPct = to_int((Config.STEP_MAX_HEALTH_PCT or 1.00) * 100)
-    local pct = math.min(maxPct, (curInt + runInt) * stepPct)
-    if hud.maxHealth and hud.maxHealth > 0 then
-      pct = math.min(maxPct, math.max(0, math.floor(((hud.maxHealth / Config.BASE_MAX_HEALTH) - 1.0) * 100 + 0.5)))
-    end
-    return string.format("总计 +%d%% / 上限 +%d%%", to_int(pct), maxPct)
-  end
-  return ""
+  return meta.formatLines(
+    math.max(0, to_int(itemCurrent)),
+    initStats,
+    preDeathStats
+  )
 end
 
 local function build_loss_summary(run, heldMeta)
@@ -185,6 +209,8 @@ function UiRespawnShopView.new()
   self._layout = nil
   self._lastHudStats = nil
   self._lastRespawnState = nil
+  self._frozenPreDeathStats = nil
+  self._frozenPreDeathKey = nil
   return self
 end
 
@@ -254,8 +280,9 @@ local function compute_respawn_metrics(layout)
 
   local topSec = resp.topSection
   local topH = topSec.h
-  local topScale = math.min(scale, topH / 184)
-  local topPadX = math.min(18 * scale, math.max(4, innerW * 0.025))
+  local topScale = math.min(scale, topH / 148)
+  local railInset = math.max(0, (layout.leftSysRailX or 0) - (resp.safeSide or 0) - pad)
+  local topPadX = math.min(math.max(18 * scale, railInset), math.max(4, innerW * 0.10))
   local colGap = math.min(16 * scale, math.max(4, innerW * 0.018))
   local usableTopW = math.max(12, innerW - 2 * topPadX)
   local leftColW = math.max(4, math.floor((usableTopW - 2 * colGap) * 0.36))
@@ -316,18 +343,19 @@ local function compute_respawn_metrics(layout)
   local cW = math.max(10, cellW - 2 * cardInset)
   local cH = math.max(10, cellH - 2 * cardInset)
 
-  local cardPadX = math.min(11 * scale, math.max(2, cW * 0.06))
-  local cardPadY = math.min(10 * scale, math.max(1, cH * 0.05))
-  local cardRowGap = math.min(6 * scale, math.max(1, cH * 0.035))
+  local cardPadX = math.min(14 * scale, math.max(2, cW * 0.05))
+  local cardPadY = math.min(12 * scale, math.max(1, cH * 0.045))
+  local cardRowGap = math.min(8 * scale, math.max(1, cH * 0.03))
   local availCardH = math.max(6, cH - 2 * cardPadY - 2 * cardRowGap)
-  local targetBuyH = math.max(42, math.floor(52 * scale))
-  local targetStripH = math.max(18, math.floor(32 * scale))
-  local targetHeaderH = math.max(44, math.floor(66 * scale))
+  local targetBuyH = math.max(46, math.floor(64 * scale))
+  local targetHeaderH = math.max(54, math.floor(86 * scale))
+  local targetStripH = math.max(44, math.floor(96 * scale))
   local buyBtnH, totalStripH, headerH, stripGap
   if targetBuyH + targetStripH + targetHeaderH <= availCardH then
     buyBtnH = targetBuyH
-    totalStripH = targetStripH
     headerH = targetHeaderH
+    local extraH = availCardH - buyBtnH - headerH - targetStripH
+    totalStripH = targetStripH + math.floor(extraH * 0.65)
     stripGap = math.min(math.floor(14 * scale), math.max(cardRowGap, availCardH - buyBtnH - totalStripH - headerH))
   else
     local sumH = targetBuyH + targetStripH + targetHeaderH
@@ -335,7 +363,7 @@ local function compute_respawn_metrics(layout)
     buyBtnH = math.max(minBuyH, math.floor(availCardH * (targetBuyH / sumH)))
     local remH = math.max(2, availCardH - buyBtnH)
     local nonBuySum = targetStripH + targetHeaderH
-    totalStripH = math.max(1, math.min(remH - 1, math.floor(remH * (targetStripH / nonBuySum))))
+    totalStripH = math.max(2, math.min(remH - 1, math.floor(remH * (targetStripH / nonBuySum))))
     headerH = math.max(1, remH - totalStripH)
     stripGap = cardRowGap
   end
@@ -344,26 +372,32 @@ local function compute_respawn_metrics(layout)
   local totalStripY = cardPadY + buyBtnH + stripGap + totalStripH * 0.5
   local headerTopY = cH - cardPadY
   local headerBottomY = headerTopY - headerH
-  local slotSz = math.max(6, math.min(math.floor(62 * scale), math.floor(headerH), math.floor(cW * 0.28)))
+  local slotSz = math.max(6, math.min(math.floor(68 * scale), math.floor(headerH), math.floor(cW * 0.24)))
   local slotCenterX = cardPadX + slotSz * 0.5
   local slotCenterY = headerBottomY + headerH * 0.5
-  local infoColGap = math.min(8 * scale, math.max(2, cW * 0.03))
+  local infoColGap = math.min(10 * scale, math.max(2, cW * 0.03))
   local infoX = cardPadX + slotSz + infoColGap
   local infoW = math.max(8, cW - infoX - cardPadX)
   local infoCenterX = infoX + infoW * 0.5
   local tierGap = (headerH >= 5) and math.max(1, math.min(math.floor(4 * scale), headerH - 4)) or 0
   local availHeaderH = math.max(2, headerH - tierGap)
-  local nameH = math.max(1, math.min(availHeaderH - 1, math.floor(availHeaderH * 0.54)))
+  local nameH = math.max(1, math.min(availHeaderH - 1, math.floor(availHeaderH * 0.56)))
   local tierH = math.max(1, availHeaderH - nameH)
   local nameY = headerTopY - nameH * 0.5
   local tierY = headerBottomY + tierH * 0.5
   local totalStripW = math.max(8, cW - 2 * cardPadX)
-  local totalLabelW = math.max(6, totalStripW - math.min(14 * scale, totalStripW * 0.15))
+  local totalLabelW = math.max(6, totalStripW - math.min(8 * scale, totalStripW * 0.05))
+  local stripPadY = math.min(math.floor(6 * scale), math.max(1, math.floor(totalStripH * 0.08)))
+  local stripRowGap = (totalStripH >= 8) and math.min(math.floor(4 * scale), math.max(1, math.floor(totalStripH * 0.05))) or 0
+  local stripInnerH = math.max(2, totalStripH - 2 * stripPadY - stripRowGap)
+  local stripRowH = math.max(1, math.floor(stripInnerH * 0.5))
+  local stripTopRowY = totalStripH - stripPadY - stripRowH * 0.5
+  local stripBotRowY = stripPadY + stripRowH * 0.5
 
-  local lossPadX = math.min(12 * scale, math.max(2, cW * 0.06))
-  local lossPadY = math.min(10 * scale, math.max(2, cH * 0.06))
-  local lossGap = math.min(6 * scale, math.max(1, cH * 0.04))
-  local lossTitleH = math.min(math.floor(34 * scale), math.max(6, math.floor((cH - 2 * lossPadY - lossGap) * 0.34)))
+  local lossPadX = math.min(14 * scale, math.max(2, cW * 0.05))
+  local lossPadY = math.min(12 * scale, math.max(2, cH * 0.05))
+  local lossGap = math.min(8 * scale, math.max(1, cH * 0.04))
+  local lossTitleH = math.min(math.floor(44 * scale), math.max(6, math.floor((cH - 2 * lossPadY - lossGap) * 0.30)))
   local lossTitleY = cH - lossPadY - lossTitleH * 0.5
   local lossBodyH = math.max(6, cH - 2 * lossPadY - lossTitleH - lossGap)
   local lossBodyY = lossPadY + lossBodyH * 0.5
@@ -432,6 +466,9 @@ local function compute_respawn_metrics(layout)
     totalStripH   = totalStripH,
     totalStripY   = totalStripY,
     totalLabelW   = totalLabelW,
+    stripRowH     = stripRowH,
+    stripTopRowY  = stripTopRowY,
+    stripBotRowY  = stripBotRowY,
     buyBtnW       = totalStripW,
     buyBtnH       = buyBtnH,
     buyBtnY       = buyBtnY,
@@ -454,12 +491,12 @@ local function compute_respawn_metrics(layout)
     fsSideBadge   = fit_font(fsBadge, sideRow2H),
     fsCdSub       = fit_font(fsBadge, cdSubH),
     fsPause       = fit_font(fsBadge, math.min(pInH - 2, cancelH)),
-    fsCardName    = fit_font(fsBody, nameH),
-    fsCardTier    = fit_font(fsBadge, tierH),
-    fsCardTotal   = fit_font(fsBadge, totalStripH),
-    fsCardBuy     = fit_font(fsBody, buyBtnH),
-    fsLossTitle   = fit_font(fsBody, lossTitleH),
-    fsLossBody    = fit_font(fsBadge, lossBodyH),
+    fsCardName    = fit_font(scaled_font(36, scale, 22), nameH),
+    fsCardTier    = math.min(fit_font(scaled_font(26, scale, 18), tierH), math.max(12, math.floor(infoW / 9.2))),
+    fsCardTotal   = math.min(fit_font(scaled_font(27, scale, 18), stripRowH), math.max(12, math.floor(totalLabelW / 12.0))),
+    fsCardBuy     = fit_font(scaled_font(30, scale, 20), buyBtnH),
+    fsLossTitle   = fit_font(scaled_font(32, scale, 19), lossTitleH),
+    fsLossBody    = fit_font(scaled_font(26, scale, 17), lossBodyH),
   }
 end
 
@@ -509,7 +546,8 @@ local function apply_mid_layout(nodes, m, api, layoutCache)
       relayout_label(layoutCache, kp .. "_tier", card.tierLabel, m.infoCenterX, m.tierY, m.infoW, m.tierH, m.fsCardTier, api)
 
       set_rect(layoutCache, kp .. "_totalStrip", card.totalStrip, m.cW * 0.5, m.totalStripY, m.totalStripW, m.totalStripH, api)
-      relayout_label(layoutCache, kp .. "_totalLbl", card.totalLabel, m.totalStripW * 0.5, m.totalStripH * 0.5, m.totalLabelW, m.totalStripH, m.fsCardTotal, api)
+      relayout_label(layoutCache, kp .. "_totalLbl", card.totalLabel, m.totalStripW * 0.5, m.stripTopRowY, m.totalLabelW, m.stripRowH, m.fsCardTotal, api)
+      relayout_label(layoutCache, kp .. "_preDeathLbl", card.preDeathLabel, m.totalStripW * 0.5, m.stripBotRowY, m.totalLabelW, m.stripRowH, m.fsCardTotal, api)
       relayout_color_btn(layoutCache, kp .. "_buy", card.buyHandle, m.cW * 0.5, m.buyBtnY, m.buyBtnW, m.buyBtnH, m.fsCardBuy, api)
     end
   end
@@ -887,7 +925,7 @@ local function build_view(self, ctx)
     local tierLabel = UiStyle.CreateLabel(world, {
       parent       = cardBg,
       name         = "label_shopTier_" .. goodsId,
-      text         = string.format("永久 0/%d", to_int(meta.cap)),
+      text         = meta.effect or "",
       x            = m.infoCenterX,
       y            = m.tierY,
       w            = m.infoW,
@@ -913,9 +951,22 @@ local function build_view(self, ctx)
       name         = "label_shopTotal_" .. goodsId,
       text         = "",
       x            = m.totalStripW * 0.5,
-      y            = m.totalStripH * 0.5,
+      y            = m.stripTopRowY,
       w            = m.totalLabelW,
-      h            = m.totalStripH,
+      h            = m.stripRowH,
+      fontSize     = m.fsCardTotal,
+      textColor    = STYLE.RESPAWN_TXT_PRIMARY_COLOR,
+      hAlign       = hLeft,
+      touchEnabled = false,
+    }, api)
+    local preDeathLabel = UiStyle.CreateLabel(world, {
+      parent       = totalStrip,
+      name         = "label_shopPreDeath_" .. goodsId,
+      text         = "",
+      x            = m.totalStripW * 0.5,
+      y            = m.stripBotRowY,
+      w            = m.totalLabelW,
+      h            = m.stripRowH,
       fontSize     = m.fsCardTotal,
       textColor    = STYLE.RESPAWN_TOTAL_TXT_COLOR,
       hAlign       = hLeft,
@@ -933,7 +984,7 @@ local function build_view(self, ctx)
       color         = STYLE.RESPAWN_BUY_OPEN_BG_COLOR,
       pressColor    = STYLE.RESPAWN_BUY_OPEN_PRESS_COLOR,
       disabledColor = STYLE.RESPAWN_BUY_CAPPED_BG_COLOR,
-      text          = "+1 永久强化",
+      text          = "金豆购买",
       textColor     = STYLE.RESPAWN_BUY_OPEN_TXT_COLOR,
       fontSize      = m.fsCardBuy,
       onClick       = function()
@@ -952,6 +1003,7 @@ local function build_view(self, ctx)
       tierLabel      = tierLabel,
       totalStrip     = totalStrip,
       totalLabel     = totalLabel,
+      preDeathLabel  = preDeathLabel,
       buyBtn         = buyHandle.root,
       buyLabel       = buyHandle.label,
       buyHandle      = buyHandle,
@@ -1180,6 +1232,8 @@ function UiRespawnShopView:Destroy()
   self._layout = nil
   self._lastHudStats = nil
   self._lastRespawnState = nil
+  self._frozenPreDeathStats = nil
+  self._frozenPreDeathKey = nil
 end
 
 function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
@@ -1196,6 +1250,8 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local api = self._api
 
   if not rs then
+    self._frozenPreDeathStats = nil
+    self._frozenPreDeathKey = nil
     set_dirty(cache, "visible", false, nodes.mask, "Visible")
     return
   end
@@ -1203,6 +1259,8 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local isVisible = (rs.visible == true)
   set_dirty(cache, "visible", isVisible, nodes.mask, "Visible")
   if not isVisible then
+    self._frozenPreDeathStats = nil
+    self._frozenPreDeathKey = nil
     return
   end
 
@@ -1215,6 +1273,25 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local isPaused = (rs.isPaused == true)
   local pauseRemain = math.max(0.0, tonumber(rs.pauseRemain) or 0.0)
   local isDead = (rs.state == nil) or (rs.state == Config.PLAYER_STATE.DEAD)
+  local perm = rs.permStats or hud.permStats or {}
+  local run = read_run_stats(hud, rs)
+
+  local preDeathStats
+  if not isDead then
+    self._frozenPreDeathStats = nil
+    self._frozenPreDeathKey = nil
+    preDeathStats = freeze_pre_death_stats(hud, perm, run)
+  elseif type(rs.preDeathStats) == "table" then
+    self._frozenPreDeathKey = respawnCount
+    self._frozenPreDeathStats = freeze_pre_death_stats(rs.preDeathStats, perm, run)
+    preDeathStats = self._frozenPreDeathStats
+  else
+    if self._frozenPreDeathStats == nil or self._frozenPreDeathKey ~= respawnCount then
+      self._frozenPreDeathKey = respawnCount
+      self._frozenPreDeathStats = freeze_pre_death_stats(hud, perm, run)
+    end
+    preDeathStats = self._frozenPreDeathStats
+  end
 
   local cdText = string.format("%ds", displaySec)
   set_dirty(cache, "cdText", cdText, nodes.countdownLabel, "Text")
@@ -1252,15 +1329,16 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   )
 
   local killCnt = to_int(hud.killCount)
-  local bladeLv = math.max(1, to_int(hud.bladeLevel or Config.BASE_LEVEL))
-  local bladeCnt = math.max(0, to_int(hud.bladeCount or Config.BASE_BLADE_COUNT))
+  local bladeLv = math.max(1, to_int(preDeathStats.bladeLevel or hud.bladeLevel or Config.BASE_LEVEL))
+  local bladeCnt = math.max(0, to_int(preDeathStats.bladeCount or hud.bladeCount or Config.BASE_BLADE_COUNT))
   local summaryText = string.format("本局战绩：%d 击杀 · Lv.%d · %d 把刀", killCnt, bladeLv, bladeCnt)
   set_dirty(cache, "summaryText", summaryText, nodes.summaryLabel, "Text")
 
   local timesText = string.format("本局已复活 %d 次", respawnCount)
   set_dirty(cache, "timesText", timesText, nodes.respawnTimesLabel, "Text")
 
-  local countText = string.format("减时卡 %d/%d（已减少 %ds）", charms, to_int(Config.MAX_RESPAWN_CHARMS), charms * 5)
+  local charmStepSec = to_int(Config.RESPAWN_CHARM_REDUCTION or 5)
+  local countText = string.format("减时卡 %d/%d（已减少 %ds）", charms, to_int(Config.MAX_RESPAWN_CHARMS), charms * charmStepSec)
   set_dirty(cache, "countText", countText, nodes.respawnCountLabel, "Text")
 
   set_dirty(cache, "isPaused", isPaused, nodes.pauseBanner, "Visible")
@@ -1270,9 +1348,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     set_dirty_disabled(cache, "cancelDisabled", false, nodes.cancelPauseHandle)
   end
 
-  local perm = rs.permStats or hud.permStats or {}
-  local run = read_run_stats(hud)
-  local heldKey = hud.heldItem or ""
+  local heldKey = hud.heldItem or (type(rs.preDeathStats) == "table" and rs.preDeathStats.heldItem) or ""
   local heldMeta = (heldKey ~= "") and UiStyle.HELD_ITEM_META[heldKey] or nil
   local hasLoss, growthCount, lossSummary = build_loss_summary(run, heldMeta)
 
@@ -1328,13 +1404,44 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     end
   end
 
+  local getPrice = self.ctx and self.ctx.getGoodsPrice or nil
+  local function resolve_price(goodsId, itemObj, defaultCurrency)
+    if type(itemObj) == "table" and type(itemObj.price) == "number" and itemObj.price > 0 then
+      return to_int(itemObj.price)
+    end
+    if type(getPrice) == "function" then
+      local currency = (type(itemObj) == "table" and itemObj.currency) or defaultCurrency
+      local ok, p = pcall(getPrice, goodsId, currency)
+      if ok and type(p) == "number" and p > 0 then
+        return to_int(p)
+      end
+    end
+    return nil
+  end
+
   local keepItem = byId[GOODS_ID.KEEP_RESPAWN]
   local keepDisabled = (keepItem and keepItem.disabled == true) or (not isDead)
   set_dirty_disabled(cache, "keepDisabled", keepDisabled, nodes.keepHandle)
+  local keepPrice = resolve_price(GOODS_ID.KEEP_RESPAWN, keepItem, "gold")
+  local keepTitle = keepPrice and string.format("金豆保级复活（%d金豆）", keepPrice) or "金豆保级复活"
+  set_dirty(cache, "keepTitle", keepTitle, nodes.keepTitleLabel, "Text")
 
   local coinItem = byId[GOODS_ID.COIN_RESPAWN]
   local coinDisabled = (coinItem and coinItem.disabled == true) or (not isDead)
   set_dirty_disabled(cache, "coinDisabled", coinDisabled, nodes.coinHandle)
+  local coinPrice = resolve_price(GOODS_ID.COIN_RESPAWN, coinItem, "gallery")
+  local coinTitle = coinPrice and string.format("乐园币复活（%d乐园币）", coinPrice) or "乐园币复活"
+  set_dirty(cache, "coinTitle", coinTitle, nodes.coinTitleLabel, "Text")
+
+  local effectivePerm = {
+    lv   = to_int((byId[GOODS_ID.PERM_LV] and byId[GOODS_ID.PERM_LV].current) or perm.lv),
+    cnt  = to_int((byId[GOODS_ID.PERM_CNT] and byId[GOODS_ID.PERM_CNT].current) or perm.cnt),
+    spd  = to_int((byId[GOODS_ID.PERM_SPD] and byId[GOODS_ID.PERM_SPD].current) or perm.spd),
+    len  = to_int((byId[GOODS_ID.PERM_LEN] and byId[GOODS_ID.PERM_LEN].current) or perm.len),
+    move = to_int((byId[GOODS_ID.PERM_MOVE] and byId[GOODS_ID.PERM_MOVE].current) or perm.move),
+    hp   = to_int((byId[GOODS_ID.PERM_HP] and byId[GOODS_ID.PERM_HP].current) or perm.hp),
+  }
+  local initStats = Protocol.normalize_pre_death_stats(nil, effectivePerm, nil)
 
   for _, goodsId in ipairs(SHOP_GOODS_ORDER) do
     local card = nodes.shopCards[goodsId]
@@ -1348,31 +1455,49 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
       local isCapped = (item and item.capped == true) or (cur >= maxCap)
       local isDisabled = (item and item.disabled == true) or isCapped
 
-      local tierText = (meta.permKey == "charm")
-        and string.format("已购 %d/%d（-%ds）", cur, maxCap, cur * 5)
-        or string.format("永久 %d/%d · 局内+%d", cur, maxCap, to_int(run[meta.permKey]))
-      set_dirty(cCache, "tierText", tierText, card.tierLabel, "Text")
+      set_dirty(cCache, "tierText", meta.effect or "", card.tierLabel, "Text")
 
-      local totalText = format_combined_vs_cap(meta.permKey, cur, run[meta.permKey] or 0, hud)
-      set_dirty(cCache, "totalText", totalText, card.totalLabel, "Text")
+      local initText, preDeathText = format_initial_and_predeath(meta, cur, initStats, preDeathStats)
+      set_dirty(cCache, "totalText", initText, card.totalLabel, "Text")
+      set_dirty(cCache, "preDeathText", preDeathText, card.preDeathLabel, "Text")
 
-      local capStateKey = (isCapped or isDisabled) and "capped" or "open"
+      local capStateKey
+      local buyText
+      local price = resolve_price(goodsId, item, "gold")
+      if isCapped then
+        capStateKey = "capped"
+        buyText = "已购满"
+      elseif isDisabled then
+        capStateKey = "disabled"
+        buyText = "不可购买"
+      elseif price then
+        capStateKey = "open"
+        buyText = string.format("%d 金豆购买", price)
+      else
+        capStateKey = "open"
+        buyText = "金豆购买"
+      end
       set_dirty_disabled(cCache, "disabled", isDisabled, card.buyHandle)
-      set_dirty(cCache, "btnText", (isCapped or isDisabled) and "已满档" or "+1 永久强化", card.buyLabel, "Text")
+      set_dirty(cCache, "btnText", buyText, card.buyLabel, "Text")
+
+      local borderColor = isCapped and STYLE.RESPAWN_CAPPED_BORDER_COLOR or card.defaultBorder
+      local bgColor = isCapped and STYLE.RESPAWN_CAPPED_BG_COLOR or card.defaultBg
+      local btnTxtColor = isCapped and STYLE.RESPAWN_BUY_CAPPED_TXT_COLOR
+        or (isDisabled and STYLE.RESPAWN_TXT_MUTED_COLOR or STYLE.RESPAWN_BUY_OPEN_TXT_COLOR)
 
       set_dirty_color(
         cCache, "cardBorder",
-        (isCapped or isDisabled) and STYLE.RESPAWN_CAPPED_BORDER_COLOR or card.defaultBorder,
+        borderColor,
         capStateKey, card.border, "Color", api
       )
       set_dirty_color(
         cCache, "cardBg",
-        (isCapped or isDisabled) and STYLE.RESPAWN_CAPPED_BG_COLOR or card.defaultBg,
+        bgColor,
         capStateKey, card.bg, "Color", api
       )
       set_dirty_color(
         cCache, "btnTxtColor",
-        (isCapped or isDisabled) and STYLE.RESPAWN_BUY_CAPPED_TXT_COLOR or STYLE.RESPAWN_BUY_OPEN_TXT_COLOR,
+        btnTxtColor,
         capStateKey, card.buyLabel, "TextColor", api
       )
     end

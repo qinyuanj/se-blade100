@@ -23,7 +23,11 @@ local ATTR_ANCHOR_THETA = ATTRS.ANCHOR_THETA
 local ATTR_OMEGA = ATTRS.OMEGA
 local ATTR_LEVEL = ATTRS.LEVEL
 local ATTR_BODY_RADIUS = ATTRS.BODY_RADIUS
+local ATTR_KILL_STREAK = ATTRS.KILL_STREAK
+local ATTR_IS_RED_NAME = ATTRS.IS_RED_NAME
+local ATTR_DISPLAY_NAME = ATTRS.DISPLAY_NAME
 local STATE_ALIVE = Config.PLAYER_STATE.ALIVE
+local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local BODY_RADIUS = Config.BODY_RADIUS
 local BASE_BLADE_LENGTH = Config.BASE_BLADE_LENGTH
 local BLADE_HEIGHT_OFFSET = Config.BLADE_HEIGHT_OFFSET
@@ -131,6 +135,7 @@ function BladeRenderer.new(worldFx, opts)
   self.fresnelModes = {}
   self.hitFlashes = {}
   self.iceSquashes = {}
+  self.killCallouts = {}
   self.hitstopEnd = 0.0
   self.hitstopFreezeTime = 0.0
   self.hitstopCooldownEnd = 0.0
@@ -223,6 +228,18 @@ function BladeRenderer:on_combat_fx(ev, now)
       self.iceSquashes[ev.iceId] = nil
     end
   elseif kind == "player_kill" then
+    if ev.victimId ~= nil then
+      self.killCallouts[ev.victimId] = nil
+    end
+    if ev.killerId ~= nil and not ev.isMutualKill and not ev.suppressMultiKillPresentation then
+      local callout = VisualAssets.resolve_kill_callout(ev.multiKillCount)
+      self.killCallouts[ev.killerId] = {
+        text = callout.text,
+        fontSize = callout.fontSize,
+        startTime = now,
+        expireAt = now + (callout.duration or 3.0),
+      }
+    end
     local localId = self:_get_local_user_id()
     if localId ~= nil and (ev.killerId == localId or ev.victimId == localId) then
       self:_trigger_hitstop(now)
@@ -502,6 +519,8 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
   local getInputs = world.get_player_render_inputs
   local snapshots = (getInputs and getInputs(lx, lz)) or EMPTY_TABLE
   local syncRedName = visuals.sync_red_name_badge
+  local syncKillCallout = visuals.sync_kill_callout
+  local killCallouts = self.killCallouts
   local seenUserFrame = self._seenUserFrame
   local hasLocalPos = (lx ~= nil and lz ~= nil)
 
@@ -515,15 +534,56 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
       local dz = lz - snap.z
       inView = (dx * dx + dz * dz) <= VIEW_DIST_SQ
     end
+    local attrs = snap.attrs
+    local state = attrs and attrs[ATTR_STATE] or nil
+    if state == STATE_DEAD and killCallouts[uid] ~= nil then
+      killCallouts[uid] = nil
+    end
     if inView then
-      self:_sync_fresnel(uid, snap.attrs, now)
+      self:_sync_fresnel(uid, attrs, now)
       self:_render_player_blades(snap, renderNow)
       self:_render_player_held(snap)
-      if syncRedName then
-        local attrs = snap.attrs
-        if attrs and attrs[ATTR_STATE] == STATE_ALIVE and attrs[ATTRS.IS_RED_NAME] == true then
-          syncRedName(uid, attrs[ATTRS.DISPLAY_NAME] or tostring(uid), attrs[ATTRS.KILL_STREAK] or 0)
+      local isAlive = (state == STATE_ALIVE)
+      local isRedName = (attrs ~= nil and attrs[ATTR_IS_RED_NAME] == true)
+      if syncRedName and isAlive then
+        local killStreak = tonumber(attrs[ATTR_KILL_STREAK]) or 0
+        if killStreak >= 1 then
+          syncRedName(uid, attrs[ATTR_DISPLAY_NAME] or tostring(uid), killStreak, isRedName)
         end
+      end
+      local calloutRec = killCallouts[uid]
+      if calloutRec ~= nil then
+        if now >= calloutRec.expireAt then
+          killCallouts[uid] = nil
+        elseif isAlive and syncKillCallout then
+          local cfg = VisualAssets.KILL_CALLOUT
+          local popDur = (cfg and cfg.popInDuration) or 0.0
+          local displayFontSize = calloutRec.fontSize
+          if popDur > 0.0 and calloutRec.startTime ~= nil then
+            local elapsed = now - calloutRec.startTime
+            if elapsed >= 0.0 and elapsed < popDur then
+              local t = elapsed / popDur
+              local startS = (cfg and cfg.popInStartScale) or 0.72
+              local peakS = (cfg and cfg.popInPeakScale) or 1.18
+              local scale
+              if t < 0.5 then
+                scale = startS + (peakS - startS) * (t * 2.0)
+              else
+                scale = peakS + (1.0 - peakS) * ((t - 0.5) * 2.0)
+              end
+              displayFontSize = math.max(12, math.floor(calloutRec.fontSize * scale + 0.5))
+            end
+          end
+          syncKillCallout(uid, calloutRec.text, displayFontSize, isRedName)
+        end
+      end
+    end
+  end
+
+  if next(killCallouts) ~= nil then
+    for uid, rec in pairs(killCallouts) do
+      if now >= rec.expireAt then
+        killCallouts[uid] = nil
       end
     end
   end

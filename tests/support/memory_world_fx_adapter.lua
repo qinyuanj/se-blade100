@@ -84,6 +84,8 @@ function MemoryWorldFxAdapter.new(opts)
   local redNameBadges = {}
   local redNameFrame = {}
   local redNameHistory = {}
+  local killCallouts = {}
+  local killCalloutFrame = {}
 
   local fresnelCalls = {}
   local iceScaleCalls = {}
@@ -258,23 +260,40 @@ function MemoryWorldFxAdapter.new(opts)
     unit.z = z
   end
 
-  function visuals.sync_red_name_badge(userId, displayName, killStreak)
+  function visuals.sync_red_name_badge(userId, displayName, killStreak, isRedName)
     redNameFrame[userId] = visualFrameId
     local rec = redNameBadges[userId]
     if rec == nil then
       rec = { userId = userId }
       redNameBadges[userId] = rec
     end
+    local redMode = (isRedName ~= false)
     rec.displayName = displayName
     rec.killStreak = killStreak
+    rec.isRedName = redMode
     rec.visible = true
     redNameHistory[#redNameHistory + 1] = {
       action = "sync",
       userId = userId,
       displayName = displayName,
       killStreak = killStreak,
+      isRedName = redMode,
       time = world.get_server_time(),
     }
+    return true
+  end
+
+  function visuals.sync_kill_callout(userId, text, fontSize, isRedName)
+    killCalloutFrame[userId] = visualFrameId
+    local rec = killCallouts[userId]
+    if rec == nil then
+      rec = { userId = userId }
+      killCallouts[userId] = rec
+    end
+    rec.text = text
+    rec.fontSize = fontSize
+    rec.isRedName = (isRedName == true)
+    rec.visible = true
     return true
   end
 
@@ -390,6 +409,13 @@ function MemoryWorldFxAdapter.new(opts)
           userId = uid,
           time = world.get_server_time(),
         }
+      end
+    end
+
+    for uid in pairs(killCallouts) do
+      if killCalloutFrame[uid] ~= visualFrameId then
+        killCallouts[uid] = nil
+        killCalloutFrame[uid] = nil
       end
     end
 
@@ -553,6 +579,8 @@ function MemoryWorldFxAdapter.new(opts)
     end
     redNameBadges = {}
     redNameFrame = {}
+    killCallouts = {}
+    killCalloutFrame = {}
   end
 
   function adapter:is_disposed() return disposed end
@@ -599,6 +627,7 @@ function MemoryWorldFxAdapter.new(opts)
   end
   function adapter:get_red_name_badges() return redNameBadges end
   function adapter:get_red_name_history() return redNameHistory end
+  function adapter:get_kill_callouts() return killCallouts end
   function adapter:get_fresnel_calls() return fresnelCalls end
   function adapter:get_ice_scale_calls() return iceScaleCalls end
   function adapter:get_loot_hover_calls() return lootHoverCalls end

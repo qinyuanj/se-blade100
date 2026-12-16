@@ -528,9 +528,21 @@ function SeHost.create(rawEnv)
         cache.visible = controllerProps.visible
         char.Visible = controllerProps.visible
       end
-      if controllerProps.scale ~= nil and cache.scale ~= controllerProps.scale and char.SetScale then
-        cache.scale = controllerProps.scale
-        pcall(char.SetScale, char, controllerProps.scale, controllerProps.scale, controllerProps.scale)
+      if controllerProps.scale ~= nil and cache.scale ~= controllerProps.scale then
+        local s = controllerProps.scale
+        local scaleVec = (e.Vector3 and e.Vector3.New) and e.Vector3.New(s, s, s) or nil
+        local applied = false
+        if scaleVec ~= nil and char.SetScale then
+          applied = pcall(char.SetScale, char, scaleVec)
+        end
+        if not applied and scaleVec ~= nil then
+          applied = pcall(function()
+            char.Scale = scaleVec
+          end)
+        end
+        if applied then
+          cache.scale = s
+        end
       end
       if controllerProps.fresnel and char.EnableFresnelEffect then
         local f = controllerProps.fresnel

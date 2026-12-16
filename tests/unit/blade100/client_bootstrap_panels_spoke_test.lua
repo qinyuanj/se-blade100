@@ -63,6 +63,8 @@ local function make_env(opts)
       TouchEnabled = false,
       children = {},
       removed = false,
+      released = false,
+      destroyed = false,
       OnClicked = make_countable_signal(),
       OnTouchBegan = make_countable_signal(),
       OnTouchEnded = make_countable_signal(),
@@ -87,6 +89,8 @@ local function make_env(opts)
       return child
     end
     function node:RemoveFromParent() raw.removed = true end
+    function node:Release() raw.released = true end
+    function node:Destroy() raw.destroyed = true end
     function node:PlayAnimation() end
     function node:StopAnimation() end
     return setmetatable(node, {
@@ -596,31 +600,53 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_nil(renderer.hud.open_platform_board)
   end)
 
-  it("PLAYER_KILL 真实事件驱动多杀专属英文文案与个人中文顶部播报", function()
+  it("PLAYER_KILL 真实事件在击杀者头顶冒大红字感叹号停留 3 秒，且不占用顶部全服广播横幅", function()
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
     ClientInit.start({ env = fx.env, isStudio = false })
     local expected = {
-      [2] = { "DOUBLE KILL!", "双杀！" },
-      [3] = { "TRIPLE KILL!", "三杀！" },
-      [4] = { "QUADRA KILL!", "四杀！" },
-      [5] = { "PENTA KILL!", "五杀！" },
-      [6] = { "6 KILL!", "6连杀！" },
+      [1] = "击杀！",
+      [2] = "双杀！",
+      [3] = "三杀！",
+      [4] = "四杀！",
+      [5] = "五杀！",
+      [6] = "6连杀！",
     }
 
-    for count = 2, 6 do
-      fx.set_time(100.0 + count)
+    for count = 1, 6 do
+      local t0 = 100.0 + count
+      fx.set_time(t0)
       fx.fxSignal:Fire({ events = {
         { type = "player_kill", killerId = "p1", victimId = "victim" .. count, multiKillCount = count },
       } })
-      assert.is_true(fx.byName.label_multiKill.Visible)
-      assert.are.equal(expected[count][1], fx.byName.label_multiKill.Text)
-      assert.are.equal(expected[count][2], fx.byName.label_fxBanner.Text)
+      fx.frameSignal:Fire()
+      assert.is_false(fx.byName.panel_fxBanner.Visible)
+      assert.is_true(fx.byName.label_multiKill == nil or fx.byName.label_multiKill.Visible == false)
+      local calloutLabel = fx.byName.KillCalloutText
+      assert.is_not_nil(calloutLabel)
+      assert.are.equal(expected[count], calloutLabel.Text)
+      local startFs = calloutLabel.FontSize
+
+      fx.set_time(t0 + 0.08)
+      fx.frameSignal:Fire()
+      local peakFs = calloutLabel.FontSize
+      assert.is_true(peakFs > startFs)
+
+      fx.set_time(t0 + 0.20)
+      fx.frameSignal:Fire()
+      assert.is_true(calloutLabel.FontSize >= 56)
+      assert.is_true(peakFs > calloutLabel.FontSize)
+      assert.is_true(calloutLabel.TextColor.r > calloutLabel.TextColor.g)
     end
 
-    fx.fxSignal:Fire({ events = {
-      { type = "player_kill", killerId = "p1", victimId = "ordinary", multiKillCount = 1 },
-    } })
-    assert.are.equal("击杀对手！", fx.byName.label_fxBanner.Text)
+    fx.set_time(108.9)
+    fx.frameSignal:Fire()
+    assert.is_false(fx.sceneNodes[1].node.destroyed)
+
+    fx.set_time(109.1)
+    fx.frameSignal:Fire()
+    assert.is_true(fx.sceneNodes[1].node.removed)
+    assert.is_true(fx.sceneNodes[1].node.destroyed)
+    assert.is_false(fx.sceneNodes[1].node.Visible)
 
     fx.fxSignal:Fire({ events = {
       {
@@ -633,11 +659,10 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
     } })
     assert.are.equal("同归于尽！击杀对手", fx.byName.label_fxBanner.Text)
-    assert.are_not.equal("7 KILL!", fx.byName.label_multiKill.Text)
-    assert.is_false(fx.byName.label_multiKill.Visible)
+    assert.is_true(fx.byName.label_multiKill == nil or fx.byName.label_multiKill.Visible == false)
   end)
 
-  it("真实第五杀红名公告后排队展示五杀，后续 N 连杀个人播报不被丢弃", function()
+  it("真实第五杀红名全服广播停留 3.5 秒且字号放大，同时头顶独立展示五杀与后续 N 连杀", function()
     local host = FakeHost.new({ start_time = 100.0, seed = 4401 })
     local runtime = Runtime.new(host)
     local victimIds = { "victim1", "victim2", "victim3", "victim4", "victim5" }
@@ -664,28 +689,38 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     local fx = make_env({ isStudio = false, startTime = host.now(), localUserId = "attacker" })
     ClientInit.start({ env = fx.env, isStudio = false })
     fx.fxSignal:Fire({ events = fifthBatch })
-    assert.are.equal("红名降临：attacker 达成5连杀！", fx.byName.label_fxBanner.Text)
-    assert.are.equal("PENTA KILL!", fx.byName.label_multiKill.Text)
-
-    fx.set_time(101.84)
     fx.frameSignal:Fire()
-    assert.are.equal("五杀！", fx.byName.label_fxBanner.Text)
-    assert.are.equal("多杀", fx.byName.label_fxBannerTag.Text)
+    assert.is_true(fx.byName.panel_fxBanner.Visible)
+    assert.are.equal("红名降临：attacker 达成5连杀！", fx.byName.label_fxBanner.Text)
+    assert.is_true(fx.byName.label_fxBanner.FontSize >= 30)
+    assert.are.equal("五杀！", fx.byName.KillCalloutText.Text)
+
+    fx.set_time(host.now() + 3.1)
+    fx.frameSignal:Fire()
+    assert.is_true(fx.byName.panel_fxBanner.Visible)
+    assert.are.equal("红名降临：attacker 达成5连杀！", fx.byName.label_fxBanner.Text)
+
+    fx.set_time(host.now() + 3.6)
+    fx.frameSignal:Fire()
+    assert.is_false(fx.byName.panel_fxBanner.Visible)
 
     runtime:on_player_join("victim6", "victim6")
     local sixthBatch = kill_with_stationary_blade(host, runtime, "attacker", { "victim6" })
+    fx.set_time(host.now())
     fx.fxSignal:Fire({ events = sixthBatch })
-    assert.are.equal("6连杀！", fx.byName.label_fxBanner.Text)
-    assert.are.equal("6 KILL!", fx.byName.label_multiKill.Text)
+    fx.frameSignal:Fire()
+    assert.is_false(fx.byName.panel_fxBanner.Visible)
+    assert.are.equal("6连杀！", fx.byName.KillCalloutText.Text)
 
     runtime:on_player_join("victim7", "victim7")
     local seventhBatch = kill_with_stationary_blade(host, runtime, "attacker", { "victim7" })
+    fx.set_time(host.now())
     fx.fxSignal:Fire({ events = seventhBatch })
-    assert.are.equal("7连杀！", fx.byName.label_fxBanner.Text)
-    assert.are.equal("7 KILL!", fx.byName.label_multiKill.Text)
+    fx.frameSignal:Fire()
+    assert.are.equal("7连杀！", fx.byName.KillCalloutText.Text)
   end)
 
-  it("红名公告期间的后续多杀排队展示并保留最新 N 连杀", function()
+  it("红名公告期间的后续多杀仅刷新头顶大红字，不打断顶部全服红名广播", function()
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "attacker" })
     ClientInit.start({ env = fx.env, isStudio = false })
     fx.fxSignal:Fire({ events = {
@@ -702,14 +737,17 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       fx.fxSignal:Fire({ events = {
         { type = "player_kill", killerId = "attacker", victimId = "victim" .. count, multiKillCount = count },
       } })
+      fx.frameSignal:Fire()
       assert.are.equal("红名降临：attacker 达成5连杀！", fx.byName.label_fxBanner.Text)
-      assert.are.equal(count .. " KILL!", fx.byName.label_multiKill.Text)
+      assert.are.equal(count .. "连杀！", fx.byName.KillCalloutText.Text)
     end
 
-    fx.set_time(101.81)
+    fx.set_time(103.2)
     fx.frameSignal:Fire()
-    assert.are.equal("7连杀！", fx.byName.label_fxBanner.Text)
-    assert.are.equal("多杀", fx.byName.label_fxBannerTag.Text)
+    assert.is_true(fx.byName.panel_fxBanner.Visible)
+    fx.set_time(103.6)
+    fx.frameSignal:Fire()
+    assert.is_false(fx.byName.panel_fxBanner.Visible)
   end)
 
   it("RED_NAME_ENTER broadcasts exact high-priority wording and its distinct cue without routine tip replacement", function()
@@ -794,40 +832,42 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     fx.players[2] = nil
     fx.frameSignal:Fire()
     assert.is_true(fx.sceneNodes[2].node.removed)
+    assert.is_true(fx.sceneNodes[2].node.destroyed)
+    assert.is_false(fx.sceneNodes[2].node.Visible)
     fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
     fx.set_attr(Config.ATTRS.IS_RED_NAME, false)
     fx.set_attr(Config.ATTRS.KILL_STREAK, 0)
     fx.frameSignal:Fire()
     assert.is_true(fx.sceneNodes[1].node.removed)
+    assert.is_true(fx.sceneNodes[1].node.destroyed)
+    assert.is_false(fx.sceneNodes[1].node.Visible)
   end)
 
-  it("多杀独立槽位不受伤害飘字挤占，升级立即重播弹出动画并在 1.4 秒后消失", function()
+  it("头顶击杀/多杀提示不受伤害飘字挤占，升级逐级放大并在 3.0 秒后自动销毁", function()
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
     ClientInit.start({ env = fx.env, isStudio = false })
 
     fx.fxSignal:Fire({ events = {
       { type = "player_kill", killerId = "p1", victimId = "v2", multiKillCount = 2 },
     } })
-    local doubleColor = fx.byName.label_multiKill.TextColor
-    fx.set_time(100.16)
     fx.frameSignal:Fire()
-    local doubleFontSize = fx.byName.label_multiKill.FontSize
+    local doubleFontSize = fx.byName.KillCalloutText.FontSize
 
     for i = 1, 14 do
       fx.fxSignal:Fire({ events = {
         { type = "player_hit", attackerId = "p1", victimId = "target", damage = i, maxHealth = 100 },
       } })
     end
-    assert.is_true(fx.byName.label_multiKill.Visible)
-    assert.are.equal("DOUBLE KILL!", fx.byName.label_multiKill.Text)
+    fx.frameSignal:Fire()
+    assert.are.equal("双杀！", fx.byName.KillCalloutText.Text)
 
     fx.set_time(100.20)
     fx.fxSignal:Fire({ events = {
       { type = "player_kill", killerId = "p1", victimId = "v3", multiKillCount = 3 },
     } })
-    assert.are.equal("TRIPLE KILL!", fx.byName.label_multiKill.Text)
-    assert.is_true(fx.byName.label_multiKill.FontSize < doubleFontSize, "更高档位须立即重播弹出动画")
-    assert.are_not.equal(doubleColor, fx.byName.label_multiKill.TextColor)
+    fx.frameSignal:Fire()
+    assert.are.equal("三杀！", fx.byName.KillCalloutText.Text)
+    assert.is_true(fx.byName.KillCalloutText.FontSize > doubleFontSize, "档位字体须逐级放大")
 
     fx.fxSignal:Fire({ events = {
       {
@@ -838,17 +878,17 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
         suppressMultiKillPresentation = true,
       },
     } })
-    assert.are.equal("TRIPLE KILL!", fx.byName.label_multiKill.Text)
+    fx.frameSignal:Fire()
+    assert.are.equal("三杀！", fx.byName.KillCalloutText.Text)
 
-    fx.set_time(100.36)
+    fx.set_time(103.10)
     fx.frameSignal:Fire()
-    assert.is_true(fx.byName.label_multiKill.FontSize > doubleFontSize, "档位字体须逐级放大")
-    fx.set_time(101.59)
+    assert.is_false(fx.sceneNodes[1].node.destroyed)
+    fx.set_time(103.25)
     fx.frameSignal:Fire()
-    assert.is_true(fx.byName.label_multiKill.Visible)
-    fx.set_time(101.61)
-    fx.frameSignal:Fire()
-    assert.is_false(fx.byName.label_multiKill.Visible)
+    assert.is_true(fx.sceneNodes[1].node.removed)
+    assert.is_true(fx.sceneNodes[1].node.destroyed)
+    assert.is_false(fx.sceneNodes[1].node.Visible)
   end)
 
   it("首帧前初始 localUserId 为空时，状态与特效消息分发前即时回填 localUserId", function()
@@ -882,8 +922,124 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
         { type = "player_kill", killerId = "p_late_fx", victimId = "v2", multiKillCount = 2 },
       },
     })
+    fx2.frameSignal:Fire()
     assert.are.equal("p_late_fx", r2.hud:get_local_user_id())
-    assert.is_true(fx2.byName.label_multiKill.Visible)
-    assert.are.equal("DOUBLE KILL!", fx2.byName.label_multiKill.Text)
+    assert.are.equal("双杀！", fx2.byName.KillCalloutText.Text)
+  end)
+
+  it("1..4 杀展示白字深描边居中标、升红名切换红字大号更高标、击杀提示居中且红名时额外抬高不重合，阵亡即清零", function()
+    local VisualAssets = require("client.ui_kit.api").VisualAssets
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    fx.set_attr(Config.ATTRS.DISPLAY_NAME, "Alice")
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 1)
+    fx.set_attr(Config.ATTRS.IS_RED_NAME, false)
+    ClientInit.start({ env = fx.env, isStudio = false })
+
+    fx.frameSignal:Fire()
+    assert.are.equal(1, #fx.sceneNodes)
+    local normalBadgeNode = fx.sceneNodes[1]
+    local normalBadgeLabel = normalBadgeNode.node.children[1]
+    assert.is_not_nil(normalBadgeLabel)
+    assert.are.equal("Alice [1]", normalBadgeLabel.Text)
+    assert.are.equal(255, normalBadgeLabel.TextColor.r)
+    assert.are.equal(255, normalBadgeLabel.TextColor.g)
+    assert.are.equal(255, normalBadgeLabel.TextColor.b)
+    assert.is_true(normalBadgeLabel.OutlineEnabled)
+    assert.is_not_nil(normalBadgeLabel.OutlineColor)
+    assert.is_true(normalBadgeLabel.OutlineColor.r <= 40 and normalBadgeLabel.OutlineColor.g <= 40 and normalBadgeLabel.OutlineColor.b <= 40)
+    assert.is_near(0.5, normalBadgeLabel.Anchor.x, 1e-6)
+    assert.is_near(0.5, normalBadgeLabel.Anchor.y, 1e-6)
+    assert.are.equal("Center", normalBadgeLabel.TextHorizontalAlignment)
+    assert.are.equal("Center", normalBadgeLabel.TextVerticalAlignment)
+    assert.are.equal(VisualAssets.KILL_STREAK_BADGE.fontSize, normalBadgeLabel.FontSize)
+    assert.is_near(VisualAssets.KILL_STREAK_BADGE.offsetY, normalBadgeNode.offset.y, 1e-6)
+
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", killerId = "p1", victimId = "v1", multiKillCount = 1 },
+    } })
+    fx.frameSignal:Fire()
+    assert.are.equal(2, #fx.sceneNodes)
+    local normalCalloutNode = fx.sceneNodes[2]
+    local normalCalloutLabel = normalCalloutNode.node.children[1]
+    assert.is_not_nil(normalCalloutLabel)
+    assert.are.equal("击杀！", normalCalloutLabel.Text)
+    assert.is_near(0.5, normalCalloutLabel.Anchor.x, 1e-6)
+    assert.is_near(0.5, normalCalloutLabel.Anchor.y, 1e-6)
+    assert.are.equal("Center", normalCalloutLabel.TextHorizontalAlignment)
+    assert.are.equal("Center", normalCalloutLabel.TextVerticalAlignment)
+    assert.is_not_nil(normalCalloutLabel.OutlineColor)
+    assert.is_true(normalCalloutLabel.OutlineColor.r <= 40 and normalCalloutLabel.OutlineColor.g <= 40 and normalCalloutLabel.OutlineColor.b <= 40)
+    assert.is_near(VisualAssets.KILL_CALLOUT.offsetY, normalCalloutNode.offset.y, 1e-6)
+    assert.is_true(normalCalloutNode.offset.y > normalBadgeNode.offset.y)
+
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 5)
+    fx.set_attr(Config.ATTRS.IS_RED_NAME, true)
+    fx.set_time(101.0)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", killerId = "p1", victimId = "v5", multiKillCount = 5 },
+    } })
+    fx.frameSignal:Fire()
+
+    assert.is_true(normalBadgeNode.node.destroyed, "普通连杀标升级为红名标时应重建更高节点并销毁旧节点")
+    assert.is_true(normalCalloutNode.node.destroyed, "普通击杀提示在角色升红名时应重建更高节点并销毁旧节点")
+    assert.are.equal(4, #fx.sceneNodes)
+
+    local redBadgeNode = fx.sceneNodes[3]
+    local redBadgeLabel = redBadgeNode.node.children[1]
+    local redCalloutNode = fx.sceneNodes[4]
+    local redCalloutLabel = redCalloutNode.node.children[1]
+
+    assert.are.equal("Alice [5]", redBadgeLabel.Text)
+    assert.is_true(redBadgeLabel.TextColor.r > redBadgeLabel.TextColor.g)
+    assert.are.equal(VisualAssets.RED_NAME_BADGE.fontSize, redBadgeLabel.FontSize)
+    assert.is_true(redBadgeLabel.FontSize > normalBadgeLabel.FontSize)
+    assert.is_near(VisualAssets.RED_NAME_BADGE.offsetY, redBadgeNode.offset.y, 1e-6)
+
+    assert.are.equal("五杀！", redCalloutLabel.Text)
+    assert.is_near(
+      VisualAssets.KILL_CALLOUT.redNameOffsetY,
+      redCalloutNode.offset.y,
+      1e-6
+    )
+    assert.is_true(redCalloutNode.offset.y > redBadgeNode.offset.y)
+    assert.is_true(redCalloutNode.offset.y - redBadgeNode.offset.y >= 0.5)
+
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 0)
+    fx.set_attr(Config.ATTRS.IS_RED_NAME, false)
+    fx.frameSignal:Fire()
+    assert.is_true(redBadgeNode.node.removed)
+    assert.is_true(redBadgeNode.node.destroyed)
+    assert.is_false(redBadgeNode.node.Visible)
+    assert.is_true(redCalloutNode.node.removed)
+    assert.is_true(redCalloutNode.node.destroyed)
+    assert.is_false(redCalloutNode.node.Visible)
+  end)
+
+  it("EUITextLabel 创建失败时 sync_red_name_badge 与 sync_kill_callout 均完整销毁孤儿 SceneNode", function()
+    local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    local worldSvc = fx.env.game:GetService("World")
+    local origCreateUnit = worldSvc.CreateUnit
+    worldSvc.CreateUnit = function(selfSvc, className, desc)
+      if className == "EUITextLabel" then
+        error("mock label create failure")
+      end
+      return origCreateUnit(selfSvc, className, desc)
+    end
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = false })
+    adapter.visuals.begin_frame()
+    assert.is_false(adapter.visuals.sync_red_name_badge("p1", "Alice", 2, false))
+    assert.is_false(adapter.visuals.sync_kill_callout("p1", "击杀！", 56, false))
+    adapter.visuals.end_frame()
+
+    assert.are.equal(2, #fx.sceneNodes)
+    for i = 1, 2 do
+      assert.is_false(fx.sceneNodes[i].node.Visible)
+      assert.is_true(fx.sceneNodes[i].node.removed)
+      assert.is_true(fx.sceneNodes[i].node.destroyed)
+    end
+    adapter.destroy()
   end)
 end)

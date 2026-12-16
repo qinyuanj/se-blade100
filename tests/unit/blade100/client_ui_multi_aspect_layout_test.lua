@@ -107,9 +107,12 @@ local function assert_hud_invariants(layout, label, requireMinItem80)
       string.format("%s %s 与 %s 重叠", label, p[1], p[3]))
   end
 
-  assert.is_true(miniRect.x2 <= sw - layout.safeX + 1e-5, label .. " miniBoard 越出右安全区")
-  assert.is_true(statsRect.x2 <= sw - layout.safeX + 1e-5, label .. " statsPanel 越出右安全区")
-  assert.is_true(useRect.x2 <= sw - layout.safeX + 1e-5, label .. " useItem 越出右安全区")
+  assert.is_true(miniRect.x1 >= layout.leftSysRailX - 1e-5, label .. " miniBoard 与左系统栏重叠")
+  assert.is_true(statsRect.x2 <= layout.rightSysRailX + 1e-5, label .. " statsPanel 与右系统栏重叠")
+  assert.is_true(toggleRect.x2 <= layout.rightSysRailX + 1e-5, label .. " statsToggle 与右系统栏重叠")
+  assert.is_true(useRect.x2 <= layout.rightSysRailX + 1e-5, label .. " useItem 与右系统栏重叠")
+  assert.is_true(miniRect.x2 <= bannerRect.x1 + 1e-5, label .. " miniBoard 须在 banner 左侧")
+  assert.is_true(bannerRect.x2 <= statsRect.x1 + 1e-5, label .. " statsPanel 须在 banner 右侧")
   assert.is_true(useRect.y1 >= z.jumpCore.cy + z.jumpCore.radius - 1e-4, label .. " useItem 未避让跳跃键顶缘")
   if requireMinItem80 then
     assert.is_true(h.useItemSize.w >= 80 - 1e-4 and h.useItemSize.h >= 80 - 1e-4,
@@ -164,7 +167,7 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     end
   end)
 
-  it("复活商城在超宽屏受 1760*scale 上限约束居中，全画幅 4 列卡片与双 CTA 无负尺寸/重叠/越屏", function()
+  it("复活商城按满屏布置且水平避开左右系统栏、超宽屏受 2280*scale 上限约束居中，全画幅 4 列卡片与双 CTA 无负尺寸/重叠/越屏", function()
     local shopCases = {}
     for _, item in ipairs(ALL_STANDARD) do shopCases[#shopCases + 1] = item end
     shopCases[#shopCases + 1] = { sw = 3440, sh = 1080, label = "超宽 3440x1080", wide = true }
@@ -173,12 +176,22 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     for _, item in ipairs(shopCases) do
       local l = UiLayout.Compute(item.sw, item.sh)
       local r = l.respawn
-      assert.is_true(r.modalW <= 1760 * l.scale + 1e-5, item.label .. " modalW 超过 1760*scale 上限")
+      local panelRect = rect_from_center(r.modalCenter.x, r.modalCenter.y, r.modalW, r.modalH)
+      assert.is_true(r.safeSide >= l.leftSysRailX - 1e-5, item.label .. " safeSide 未避开左系统栏")
+      assert.is_true(r.safeSide >= item.sw - l.rightSysRailX - 1e-5, item.label .. " safeSide 未避开右系统栏")
+      assert.is_true(r.modalW <= 2280 * l.scale + 1e-5, item.label .. " modalW 超过 2280*scale 上限")
       assert.is_true(r.modalW <= item.sw - 2 * l.safeX + 1e-5, item.label .. " modalW 越出左右安全区")
+      assert.is_true(r.modalW <= l.rightSysRailX - l.leftSysRailX + 1e-5, item.label .. " modalW 越出左右系统栏间距")
+      assert.is_true(panelRect.x1 >= l.leftSysRailX - 1e-5, item.label .. " 复活面板侵入左系统栏")
+      assert.is_true(panelRect.x2 <= l.rightSysRailX + 1e-5, item.label .. " 复活面板侵入右系统栏")
+      assert.is_true(intersection_area(panelRect, l.zones.leftSysRail) <= 1e-6, item.label .. " 复活面板与 leftSysRail 重叠")
+      assert.is_true(intersection_area(panelRect, l.zones.rightSysRail) <= 1e-6, item.label .. " 复活面板与 rightSysRail 重叠")
+      assert.is_true(panelRect.y2 <= l.topLeftSafeY + 1e-5, item.label .. " 复活面板顶缘侵入 topLeftSafeY")
+      assert.is_true(panelRect.y2 <= l.topSafeY + 1e-5, item.label .. " 复活面板顶缘侵入 topSafeY")
+      assert.is_true(intersection_area(panelRect, l.zones.topLeftSys) <= 1e-6, item.label .. " 复活面板与 topLeftSys 重叠")
+      assert.is_true(intersection_area(panelRect, l.zones.topRightSys) <= 1e-6, item.label .. " 复活面板与 topRightSys 重叠")
       assert.is_true(r.modalH <= item.sh + 1e-5, item.label .. " modalH 越出屏高")
-      assert.is_near(item.sh * 0.5, r.modalCenter.y, 1e-5, item.label .. " 复活商城须严格垂直居中")
-      local modalTop = r.modalCenter.y + r.modalH * 0.5
-      assert.is_true(modalTop <= l.topLeftSafeY + 1e-5, item.label .. " 复活商城顶缘须避开左上原生 CoreGui")
+      assert.is_true(r.modalH >= item.sh * 0.72, item.label .. " 复活商城纵向占屏不足")
       assert.is_near(r.modalW, r.leftColW + r.rightColW + 2 * r.pad + r.colGap, 1e-6, item.label .. " modalW 恒等式")
       assert.is_true(r.leftColW > 0 and r.rightColW > 0, item.label .. " CTA 宽度须为正")
       assert.is_true(r.topSection.h > 0 and r.midSection.h > 0 and r.bottomSection.h > 0, item.label .. " 三段高度须为正")
@@ -195,9 +208,14 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     end
 
     local lWide = UiLayout.Compute(3440, 1080)
-    assert.is_near(1760, lWide.respawn.modalW, 1e-4, "3440x1080 复活商城受 1760*scale 上限约束")
+    assert.is_near(2280, lWide.respawn.modalW, 1e-4, "3440x1080 复活商城受 2280*scale 上限约束")
+    local l1080 = UiLayout.Compute(1920, 1080)
+    assert.is_near(1920 - 2 * l1080.leftSysRailX, l1080.respawn.modalW, 1e-4, "1920x1080 复活商城铺满左右系统栏之间宽度")
+    local l720 = UiLayout.Compute(1280, 720)
+    assert.is_near(1280 - 2 * l720.leftSysRailX, l720.respawn.modalW, 1e-4, "1280x720 复活商城铺满左右系统栏之间宽度")
     local l209 = UiLayout.Compute(2402, 1080)
-    assert.is_near(1760, l209.respawn.modalW, 1e-4, "2402x1080 复活商城受 1760*scale 上限约束")
+    assert.is_near(2402 - 2 * l209.leftSysRailX, l209.respawn.modalW, 1e-4, "2402x1080 复活商城铺满左右系统栏之间宽度")
+    assert.is_true(l209.respawn.modalW >= 2090, "2402x1080 复活商城保持宽敞满屏观感")
   end)
 
   it("GM 抽屉常规五档贴左上安全区不侵 centerClear，极端窄屏保持最小可用宽保底且开关不越界", function()
@@ -227,8 +245,8 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
     for _, item in ipairs(narrowCases) do
       local l = UiLayout.Compute(item.sw, item.sh)
       local gm = l.gm
-      local availSafeW = item.sw - 2 * l.safeX
-      local expectedMinW = math.min(240 * l.scale, availSafeW)
+      local availSafeW = math.max(1, l.rightSysRailX - l.leftSysRailX)
+      local expectedMinW = math.min(180 * l.scale, availSafeW)
       assert.is_true(gm.drawerSize.w >= expectedMinW - 1e-4,
         string.format("%s GM 抽屉宽 %.2f 小于保底 %.2f", item.label, gm.drawerSize.w, expectedMinW))
       assert.is_true(gm.drawerSize.w <= availSafeW + 1e-4, item.label .. " GM 抽屉越出安全宽")
@@ -255,11 +273,18 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
       local l = UiLayout.Compute(sw, sh)
       assert_hud_invariants(l, tag, true)
 
-      local cx, cy = UiLayout.ClampLeaderArrow(sw - 10, 10, l)
-      assert.is_true(is_finite(cx) and is_finite(cy), tag .. " ClampLeaderArrow 须有限")
       local margin = 36 * l.scale
-      assert.is_true(cx >= l.safeX + margin - 1e-4 and cx <= sw - l.safeX - margin + 1e-4, tag .. " arrow x 越界")
-      assert.is_true(cy >= l.safeBottom + margin - 1e-4 and cy <= l.topSafeY - margin + 1e-4, tag .. " arrow y 越界")
+      local arrowProbes = {
+        { sw - 10, 10 },
+        { 0, sh * 0.65 },
+        { sw, sh * 0.65 },
+      }
+      for _, pt in ipairs(arrowProbes) do
+        local cx, cy = UiLayout.ClampLeaderArrow(pt[1], pt[2], l)
+        assert.is_true(is_finite(cx) and is_finite(cy), tag .. " ClampLeaderArrow 须有限")
+        assert.is_true(cx >= l.leftSysRailX + margin - 1e-4 and cx <= l.rightSysRailX - margin + 1e-4, tag .. " arrow x 侵入左右系统栏")
+        assert.is_true(cy >= l.safeBottom + margin - 1e-4 and cy <= l.topSafeY - margin + 1e-4, tag .. " arrow y 越界")
+      end
     end
   end)
 

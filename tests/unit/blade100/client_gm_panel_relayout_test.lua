@@ -218,7 +218,9 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       assert.is_true(drawerRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " drawer topLeftSafeY")
       assert.is_true(drawerRect.y1 >= layout.zones.joystick.y2 - 1e-2, tag .. " drawer above joystick")
 
-      assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, 180)
+      assert.is_true(toggleRect.x1 >= layout.leftSysRailX - 1e-2, tag .. " toggle clears leftSysRail")
+      assert.is_true(drawerRect.x1 >= layout.leftSysRailX - 1e-2, tag .. " drawer clears leftSysRail")
+      assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, c.sw <= 1024 and 150 or 180)
       assert_gm_internal_geometry(fx, tag)
     end
 
@@ -251,8 +253,8 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
       fx.frameSignal:Fire()
 
       local layout = UiLayout.Compute(c.sw, c.sh)
-      local safeInnerW = math.max(1, c.sw - 2 * layout.safeX)
-      local minExpectedW = math.min(240 * layout.scale, safeInnerW)
+      local railInnerW = math.max(1, layout.rightSysRailX - layout.leftSysRailX)
+      local minExpectedW = math.min(180 * layout.scale, railInnerW)
       local screenRect = { x1 = 0, y1 = 0, x2 = c.sw, y2 = c.sh, w = c.sw, h = c.sh }
       local tag = c.name .. "(" .. c.sw .. "x" .. c.sh .. ")"
 
@@ -266,15 +268,15 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
         assert.is_true(layout.gm.isCompactFallback, tag .. " expected compact fallback")
       end
       if c.sw == 800 and c.sh == 480 then
-        assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, 132)
+        assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, 120)
       end
       assert.is_true(drawerRect.w >= minExpectedW - 1e-2, tag .. " min usable width")
-      assert.is_true(drawerRect.x1 >= layout.safeX - 1e-2, tag .. " drawer left safeX")
-      assert.is_true(drawerRect.x2 <= c.sw - layout.safeX + 1e-2, tag .. " drawer right safeX")
+      assert.is_true(drawerRect.x1 >= layout.leftSysRailX - 1e-2, tag .. " drawer leftSysRail")
+      assert.is_true(drawerRect.x2 <= layout.rightSysRailX + 1e-2, tag .. " drawer rightSysRail")
 
-      assert.is_true(toggleRect.x1 >= layout.safeX - 1e-2, tag .. " toggle left safeX")
+      assert.is_true(toggleRect.x1 >= layout.leftSysRailX - 1e-2, tag .. " toggle leftSysRail")
       assert.is_true(toggleRect.y2 <= layout.topLeftSafeY + 1e-2, tag .. " toggle topLeftSafeY")
-      assert.is_true(toggleRect.w >= math.min(120, safeInnerW) - 1e-2, tag .. " toggle clickable w")
+      assert.is_true(toggleRect.w >= math.min(120, railInnerW) - 1e-2, tag .. " toggle clickable w")
       assert.is_true(toggleRect.h >= math.min(44, layout.topLeftSafeY) - 1e-2, tag .. " toggle clickable h")
 
       assert_gm_internal_geometry(fx, tag)

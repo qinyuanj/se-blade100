@@ -5,7 +5,7 @@
 ## 1. 适配范围与非目标
 
 - **纳入范围**：
-  - 战斗 HUD（底部血条与刀阵刀数栏、全碎重铸环、控制状态胶囊、顶部事件横幅、右上迷你榜、右侧属性折叠开关与属性板、右下道具栏、2D 飘字与多杀庆祝、四边受击暗角）；
+  - 战斗 HUD（底部血条与刀阵刀数栏、全碎重铸环、控制状态胶囊、顶部事件横幅、左上迷你榜、右上属性折叠开关与属性板、右下道具栏、2D 飘字与受击反馈、四边受击暗角）；
   - 榜首追踪箭头及其 3D→2D 投影坐标转换；
   - 阵亡后的复活商城界面；
   - 人屠榜 / 复活榜弹窗；
@@ -68,16 +68,20 @@ scale = clamp(min(sh / 1080, sw / 1728), 0.55, 1.35)
 - **左右安全边距 `safeX`**：
   - 全面屏（`aspect >= 1.95`）：`sw * 0.045`（避让横屏刘海/灵动岛）；
   - 常规/平板屏（`aspect < 1.95`）：`sw * 0.025`。
-- **底部安全边距**：全面屏下底部血条与底部内容区适度上提，避让 iOS Home Indicator 横条。
+- **左右系统栏通栏避让区（`leftSysRail` / `rightSysRail`）**：
+  - `sysRailW = max(safeX, min(sw * 0.16, 152 * coreScale))`；
+  - `leftSysRailX = sysRailW`，`zones.leftSysRail = [0..leftSysRailX] × [0..sh]`（避让左缘原生商城/购物车按钮与左安全边）；
+  - `rightSysRailX = sw - sysRailW`，`zones.rightSysRail = [rightSysRailX..sw] × [0..sh]`（对称避让右侧系统按钮栏与右安全边）。
+- **底部安全边距**：全面屏下 `safeBottom = 18 * scale`（非全面屏为 `0`），底部血条与底部内容区适度上提，避让 iOS Home Indicator 横条。
 - **顶部安全线**：
   - 右栏/中栏 `topSafeY = min(sh - 148 * coreScale, sh * 0.865)`（避开右上 `trAlert` 底缘 `sh - 131` 并留 `>= 17px` 呼吸间距）；
-  - 左栏（GM 开关）`topLeftSafeY = min(sh - 196 * coreScale, sh * 0.82)`（避开左上返回键 `sh - 162` 与 Studio 日志标签 `sh - 183`）。
+  - 左栏（左上迷你榜与下方 GM 抽屉）`topLeftSafeY = min(sh - 196 * coreScale, sh * 0.82)`（避开左上返回键 `sh - 162` 与 Studio 日志标签 `sh - 183`）。
 - **原生操作区校准包络（含触控安全余量）**：
   - `zones.jumpCore`：`cx = sw - 246 * coreScale`, `cy = 296 * coreScale`, `radius = 140 * coreScale`（视觉半径 `133` + 余量 `7`，顶缘达 `436 * coreScale`）；
   - `zones.rollCore`：`cx = sw - 393 * coreScale`, `cy = 94 * coreScale`, `radius = 78 * coreScale`（视觉半径 `70.5` + 余量 `7.5`）；
-  - `zones.joystick`：`x1 = 0, y1 = 0, x2 = max(430 * coreScale, sw * 0.18), y2 = max(400 * coreScale, sh * 0.35)`；
-  - `zones.jump`（右下整区凹角）：`x1 = sw - max(480 * coreScale, sw * 0.21), y1 = 0, x2 = sw, y2 = max(448 * coreScale, sh * 0.415)`；
-  - **右下道具栏避让校正**：因实测跳跃键顶缘高达 `y = 429px`，道具按钮不得再落于旧位置 `y = 274..438`，须移至跳跃键正上方安全区（底缘 `>= 452 * coreScale`）或跳跃键左侧安全夹角，确保全 5 档与 `jumpCore`/`rollCore` 零重叠。
+  - `zones.joystick`：`x1 = 0, y1 = 0, x2 = min(sw * 0.45, max(430 * coreScale, sw * 0.18)), y2 = min(sh * 0.45, max(400 * coreScale, sh * 0.35))`；
+  - `zones.jump`（右下整区凹角）：`x1 = sw - min(sw * 0.45, max(480 * coreScale, sw * 0.21)), y1 = 0, x2 = sw, y2 = min(sh * 0.46, max(448 * coreScale, sh * 0.415))`；
+  - **右下道具栏避让校正**：因实测跳跃键顶缘高达 `y = 429px`，道具按钮底缘置于跳跃键正上方安全区（`>= jumpCore.cy + jumpCore.radius + 16 * coreScale = 452 * coreScale`），且水平中心相对跳跃键左移 `60 * coreScale`（`desiredUseCX = jumpCore.cx - 60 * coreScale`，并裁剪在 `[centerClear.x2 + 8 * scale + w/2, rightSysRailX - w/2]` 内），确保全 5 档与 `jumpCore`/`rollCore`、右系统栏及中心净空区零重叠。
 
 ## 4. 纯 Lua 原地更新架构与区域组织（已按 #52 实机门禁降级）
 
@@ -87,12 +91,13 @@ scale = clamp(min(sh / 1080, sw / 1728), 0.55, 1.35)
 | --- | --- | --- | --- |
 | 全屏遮罩与四边受击暗角 | 铺满 `[0..sw] × [0..sh]` | `Relayout` 原地同步 `Position`/`Size`，仅业务层控显隐与透明度 | 任意比例满屏无漏边 |
 | 战斗 HUD · 底部血条与刀数/控制区 | 水平居中 + 贴底（全面屏微上提） | 双轴 `scale`、受限底栏宽 | 与校准后的左下摇杆、右下滚动键零重叠 |
-| 战斗 HUD · 右上迷你榜与属性组 | 贴右（`safeX`）+ 贴顶（`topSafeY` 下） | 双轴 `scale`、紧凑宽度 | 常规 5 档不侵入中心净空区且不碰 `trAlert` |
-| 战斗 HUD · 右下道具栏 | 避开跳跃键顶缘（`>= 452 * coreScale`）或左侧安全夹角 | 双轴 `scale`、相对校准 `jumpCore`/`rollCore` 避让 | 全 5 档与原生跳跃/滚动键零重叠 |
-| 战斗 HUD · 顶部事件横幅 | 水平居中 + 贴顶（`topSafeY` 下） | `min(640 * scale, sw * 0.44)` | 不与左上/右上系统栏及迷你榜重叠 |
-| 复活商城 | 遮罩铺满 `[sw, sh]`；主面板双轴居中 | 双轴 `scale`、内容宽上限 `min(sw - 2*safeSide, 1760*scale)` | `4:3` 4 列卡片不挤爆；`19:9/20:9` 居中不拉散 |
-| 人屠榜 / 复活榜弹窗 | 遮罩铺满 `[sw, sh]`；主面板双轴居中 | 双轴 `scale`、`min(1120*scale, sw - 2*safeX - pad)` | `4:3` 与 `20:9` 均居中且留足安全边 |
-| GM 面板（仅 Studio） | 贴左（`safeX`）+ 贴顶（`topLeftSafeY` 下） | 双轴 `scale`、抽屉可用宽 | 避开左上返回键与日志图标；极端窄自由比例展开态保底最小可用宽（如 `>= 240*scale`），收起开关始终贴左上安全区 |
+| 战斗 HUD · 左上迷你榜 | 贴左系统栏右缘（`leftSysRailX`）+ 贴顶（`topLeftSafeY` 下） | 双轴 `scale`、左栏宽 `leftPanelW <= 340 * scale`，高 `<= min(164 * scale, leftUpperBudget * 0.48)` | 常规 5 档不侵入中心净空区，避开左上系统栏与左系统栏 |
+| 战斗 HUD · 右上属性组 | 贴右系统栏左缘（`rightSysRailX`）+ 贴顶（`topSafeY` 下） | 双轴 `scale`、右栏宽 `rightPanelW <= 340 * scale`，按上方预算自适应折叠开关与属性网格高度 | 常规 5 档不侵入中心净空区、不碰 `trAlert` 与右系统栏，且与下方道具栏零重叠 |
+| 战斗 HUD · 右下道具栏 | 避开跳跃键顶缘（`>= 452 * coreScale`），水平相对 `jumpCore` 左移 `60 * coreScale` 并限位于 `rightSysRailX` 内 | 双轴 `scale`、`120 * scale`（`>= 1024×720` 保底 `>= 80×80`），相对校准 `jumpCore`/`rollCore` 避让 | 全 5 档与原生跳跃/滚动键、右系统栏及中心净空区零重叠 |
+| 战斗 HUD · 顶部事件横幅 | 水平居中 + 贴顶（`topSafeY` 下） | `min(820 * scale, sw * 0.48, maxBannerW, railInnerW)` | 不与左上系统栏、左上迷你榜及右上属性组重叠 |
+| 复活商城 | 遮罩铺满 `[sw, sh]`；主面板水平居中、纵向铺满 `[respawnBottom, topLeftSafeY]` 避开顶部原生控件 | 双轴 `scale`、水平安全边 `respawnSafeSide = max(safeX, leftSysRailX, sw - rightSysRailX)`，面板宽 `min(sw - 2 * respawnSafeSide, 2280 * scale)`，顶缘不超过 `topLeftSafeY` | 全画幅水平避开左右系统栏且顶部避开左上日志与右上菜单区（4×2 卡片与底部双 CTA 不压系统按钮），超宽屏受 `2280 * scale` 上限居中不拉散 |
+| 人屠榜 / 复活榜弹窗 | 遮罩铺满 `[sw, sh]`；主面板双轴居中 | 双轴 `scale`、`min(1120 * scale, sw - 2 * safeX - pad)` | `4:3` 与 `20:9` 均居中且留足安全边 |
+| GM 面板（仅 Studio） | 贴左系统栏右缘（`leftSysRailX`）+ 紧接左上迷你榜下方（`miniBoardBottom - gmGap` 至 `joystick.y2 + gmGap`） | 双轴 `scale`、抽屉宽 `<= 340 * scale`，窄屏回退保底最小可用宽 `min(180 * scale, railInnerW)` | 避开左上迷你榜、左系统栏、左下摇杆与中心净空区；极端窄自由比例展开态保底 `180 * scale`（受 `railInnerW` 约束），收起开关始终贴左栏安全区可点击 |
 
 ## 5. 运行时动态重排与坐标系契约
 
@@ -109,14 +114,14 @@ scale = clamp(min(sh / 1080, sw / 1728), 0.55, 1.35)
 ### 5.2 榜首追踪箭头坐标系统一（#52 实机实证公式）
 
 - 实机验证确认：`CameraService:WorldToScreenPoint` 返回 `(sx, sy, depth)` 为**设备屏幕空间物理像素（左上角原点、`+Y` 向下，范围 `[0, vpW] × [0, vpH]`）**；`UserInputService:ConvertScreenToUIPosition` 精确将其映射至 **EUI 逻辑画布空间（左下角原点、`+Y` 向上，范围 `[0, drW] × [0, drH]`）**，且对屏幕外坐标（`onScreen = false`）线性外推无截断。
-- 榜首 3D 世界坐标投影后，必须统一转换至 EUI 逻辑画布坐标系（同时将 `viewportWidth/Height` 统一为 `drW/drH`，保留 `depth = sp.z` 供相机背面翻转判断），再送入 `Protocol.compute_leader_arrow` 与 `UiLayout.ClampLeaderArrow` 做边缘与左下摇杆 / 右下跳跃键凹角裁剪：
+- 榜首 3D 世界坐标投影后，必须统一转换至 EUI 逻辑画布坐标系（同时将 `viewportWidth/Height` 统一为 `drW/drH`，保留 `depth = sp.z` 供相机背面翻转判断），再送入 `Protocol.compute_leader_arrow` 与 `UiLayout.ClampLeaderArrow` 做边缘与凹角裁剪：水平边界遵守左右系统栏 `leftBound = max(safeX, leftSysRailX)`、`rightBound = min(sw - safeX, rightSysRailX)`（加外边距 `margin`），垂直边界遵守 `[safeBottom + margin, topSafeY - margin]`，并对左下摇杆、右下跳跃键与左上系统栏凹角执行射线推出裁剪：
   1. 优先调用 `UserInputService:ConvertScreenToUIPosition(Vector2.New(sx, sy))`；
   2. 当该接口不可用或处于离线单测环境时，使用经实机验证精确等价的仿射兜底公式：
      ```lua
      uiX = sx * (drW / vpW)
      uiY = (vpH - sy) * (drH / vpH)
      ```
-- 保证在任意窗口缩放比例或渲染视口与 EUI 画布分辨率不一致时，榜首追踪箭头始终准确指向屏幕边缘且不侵入原生操作区。
+- 保证在任意窗口缩放比例或渲染视口与 EUI 画布分辨率不一致时，榜首追踪箭头始终准确指向屏幕边缘且不侵入左右系统栏与原生操作区。
 
 ## 6. 双层验收标准
 
@@ -124,7 +129,7 @@ scale = clamp(min(sh / 1080, sw / 1728), 0.55, 1.35)
    - 5 个固定预设（`4:3`、`16:10`、`16:9`、`19:9`、`20:9`）与横屏连续抽样全部满足零重叠、安全区边界、中心净空区与触控最小面积不变量；
    - 极端自由比例（近方形、超宽、异常输入）不崩溃、不越界、核心按钮尺寸合法；
    - 运行期切换分辨率时各视图原地更新，交互状态与数据零丢失；
-   - 榜首追踪箭头在视口与 EUI 分辨率不等时准确落入逻辑安全边并避开摇杆与跳跃区。
+   - 榜首追踪箭头在视口与 EUI 分辨率不等时准确落入左右系统栏内侧安全边并避开摇杆、跳跃与左上系统区；复活商城全画幅水平避开左右系统栏。
 2. **编辑器实机核验**：
-   - 先执行动态节点 `AdaptMode` + `Scale` 联动与点击热区探针；
-   - 试玩状态下依次切齐 5 个固定预设比例并截屏，目视核验原生 CoreGui 避让、中心视野净空、弹窗居中与文字可读性，以及运行中实时切下拉框与拖拽「自由比例」窗口不闪屏、不丢状态。
+   - 分辨率预设**只能在编辑模式切换**（启动试玩后无法修改）；多分辨率验收须按「编辑模式切目标分辨率 → `play start` → 截屏验收 → `play stop` 回编辑模式再切下一档」循环执行；
+   - 依次核验 `4:3`、`16:9`、`20:9` 等预设比例并截屏（确保编辑器窗口在前台可见，避免 `FRAME_NEAR_BLACK`），目视确认原生 CoreGui 避让、中心视野净空、弹窗安全区与单行文字零裁切。
