@@ -95,7 +95,7 @@ scale = clamp(min(sh / 1080, sw / 1728), 0.55, 1.35)
 | 战斗 HUD · 右上属性组 | 贴右系统栏左缘（`rightSysRailX`）+ 贴顶（`topSafeY` 下） | 双轴 `scale`、右栏宽 `rightPanelW <= 340 * scale`，按上方预算自适应折叠开关与属性网格高度 | 常规 5 档不侵入中心净空区、不碰 `trAlert` 与右系统栏，且与下方道具栏零重叠 |
 | 战斗 HUD · 右下道具栏 | 避开跳跃键顶缘（`>= 452 * coreScale`），水平相对 `jumpCore` 左移 `60 * coreScale` 并限位于 `rightSysRailX` 内 | 双轴 `scale`、`120 * scale`（`>= 1024×720` 保底 `>= 80×80`），相对校准 `jumpCore`/`rollCore` 避让 | 全 5 档与原生跳跃/滚动键、右系统栏及中心净空区零重叠 |
 | 战斗 HUD · 顶部事件横幅 | 水平居中 + 贴顶（`topSafeY` 下） | `min(820 * scale, sw * 0.48, maxBannerW, railInnerW)` | 不与左上系统栏、左上迷你榜及右上属性组重叠 |
-| 复活商城 | 遮罩铺满 `[sw, sh]`；主面板水平居中、纵向铺满 `[respawnBottom, topLeftSafeY]` 避开顶部原生控件 | 双轴 `scale`、水平安全边 `respawnSafeSide = max(safeX, leftSysRailX, sw - rightSysRailX)`，面板宽 `min(sw - 2 * respawnSafeSide, 2280 * scale)`，顶缘不超过 `topLeftSafeY` | 全画幅水平避开左右系统栏且顶部避开左上日志与右上菜单区（4×2 卡片与底部双 CTA 不压系统按钮），超宽屏受 `2280 * scale` 上限居中不拉散 |
+| 复活商城 | 遮罩铺满 `[sw, sh]`；主面板双轴居中、纵向近满屏（`sh - 2 * respawnPadV`，顶部填满不避让仅 Studio 试玩才出现的左上「日志」按钮） | 双轴 `scale`、水平安全边 `respawnSafeSide = max(safeX, leftSysRailX, sw - rightSysRailX)`，面板宽 `min(sw - 2 * respawnSafeSide, 2280 * scale)`，面板高 `sh - 2 * respawnPadV` | 全画幅水平避开左右系统栏（含左侧购物车与返回键、右侧警报键），纵向最大化铺满让中间 4×2 卡片保持大字号可读；超宽屏受 `2280 * scale` 上限居中不拉散 |
 | 人屠榜 / 复活榜弹窗 | 遮罩铺满 `[sw, sh]`；主面板双轴居中 | 双轴 `scale`、`min(1120 * scale, sw - 2 * safeX - pad)` | `4:3` 与 `20:9` 均居中且留足安全边 |
 | GM 面板（仅 Studio） | 贴左系统栏右缘（`leftSysRailX`）+ 紧接左上迷你榜下方（`miniBoardBottom - gmGap` 至 `joystick.y2 + gmGap`） | 双轴 `scale`、抽屉宽 `<= 340 * scale`，窄屏回退保底最小可用宽 `min(180 * scale, railInnerW)` | 避开左上迷你榜、左系统栏、左下摇杆与中心净空区；极端窄自由比例展开态保底 `180 * scale`（受 `railInnerW` 约束），收起开关始终贴左栏安全区可点击 |
 

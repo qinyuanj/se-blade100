@@ -264,10 +264,9 @@ function UiLayout.Compute(sw, sh)
   local respawnSafeSide = math.max(safeX, leftSysRailX, sw - rightSysRailX)
   local availRespawnW = math.max(1, sw - 2 * respawnSafeSide)
   local respawnModalW = math.min(availRespawnW, 2280 * scale)
-  local respawnBottom = math.max(safeBottom + math.min(8 * scale, sh * 0.02), math.min(24 * coreScale, sh * 0.025))
-  local respawnTop = math.max(respawnBottom + 1, math.min(topLeftSafeY, topSafeY))
-  local respawnModalH = math.max(1, respawnTop - respawnBottom)
-  local respawnCenterY = (respawnBottom + respawnTop) * 0.5
+  local respawnPadV = math.max(safeBottom + math.min(8 * scale, sh * 0.02), math.min(28 * coreScale, sh * 0.03))
+  local respawnModalH = math.max(1, sh - 2 * respawnPadV)
+  local respawnCenterY = sh * 0.5
   local respawnPad = math.min(14 * scale, respawnModalW * 0.02, respawnModalH * 0.02)
   local respawnGap = math.min(10 * scale, respawnModalH * 0.015)
   local innerRespawnH = math.max(3, respawnModalH - 2 * respawnPad - 2 * respawnGap)
