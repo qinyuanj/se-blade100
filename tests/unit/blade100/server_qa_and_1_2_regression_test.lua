@@ -200,7 +200,7 @@ describe("QA #3A 跨楼板隔板拦截回归（拆冰/拾取/PvP）", function()
 end)
 
 describe("QA #3B 防同点速刷冰块回归（Plan B_opt）", function()
-  it("L0 随机补刷不会落在满配刀阵原地可及范围内", function()
+  it("L0 随机与 POI 补刷均不会落在常态或红名满配刀阵原地可及范围内", function()
     local rng = Rng.new(12345)
     local camper = make_combat_player("l0_camper", 0.0, 0.0, -45.0, 0.0)
     local camperPos = { { x = camper.x, y = camper.y, z = camper.z } }
@@ -218,6 +218,46 @@ describe("QA #3B 防同点速刷冰块回归（Plan B_opt）", function()
 
     assert.are.equal(0, hitsWithoutMoving, "L0 随机补刷不得被站桩满配刀阵立即命中")
     assert.is_not_nil(field.blocks[ice.id])
+
+    local redRng = Rng.new(12345)
+    local redCamper = make_combat_player("l0_red_camper", 0.0, 0.0, -45.0, 0.0, { isRedName = true })
+    local redReach = redCamper.stats.bodyRadius + redCamper.stats.bladeLength + Config.ICE_BLOCK_RADIUS
+    local nearestX, nearestY, nearestZ = nil, nil, nil
+    local nearestDist = math.huge
+    for _ = 1, 1500 do
+      local rx, ry, rz = Spawner.pick_ice_position({}, camperPos, redRng.nextFloat)
+      local d = Geometry.xz_distance(rx, rz, redCamper.x, redCamper.z)
+      if d < nearestDist then
+        nearestDist = d
+        nearestX, nearestY, nearestZ = rx, ry, rz
+      end
+    end
+    assert.is_true(nearestDist > redReach, "L0 随机补刷距人下界必须大于红名满配触及半径 14.1m")
+
+    local redField = IceField.new()
+    local redIce = IceField.spawn_gm_ice(
+      redField, Config.ICE_KIND.NORMAL, nearestX, nearestY, nearestZ, function() return 0.1 end, 0.0
+    )
+    local redHits = 0
+    IceField.step_combat(redField, { make_snap(redCamper, 0.5) }, nil, 1.0, function()
+      redHits = redHits + 1
+    end)
+    assert.are.equal(0, redHits, "红名满配站桩不得原地命中最近一次 L0 随机补刷冰块")
+    assert.is_not_nil(redField.blocks[redIce.id])
+
+    local l1Anchor = SpatialTopology.POI_ANCHORS.L1[1]
+    assert.is_not_nil(l1Anchor)
+    local poiRedPos = { { x = l1Anchor.x + 14.05, y = l1Anchor.y, z = l1Anchor.z } }
+    local poiRng = Rng.new(24680)
+    for _ = 1, 80 do
+      local px, py, pz, picked = Spawner.pick_poi_ice_anchor({}, poiRedPos, poiRng.nextFloat)
+      if picked ~= nil then
+        local d = Geometry.xz_distance(px, pz, poiRedPos[1].x, poiRedPos[1].z)
+        if math.abs((py or 0.0) - poiRedPos[1].y) <= Config.MAX_HEIGHT_DIFF then
+          assert.is_true(d > redReach, "POI 补刷距人下界必须大于红名满配触及半径 14.1m")
+        end
+      end
+    end
   end)
 
   it("8.5m 站桩连拆 60s 原地复刷严格为 0，20s 冷却内远退不复刷且到期后恢复", function()

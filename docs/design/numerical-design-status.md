@@ -129,9 +129,9 @@
 | 逐把补刀与全修 | 任意强化 / 主动道具 / 恢复药 | 拾取修 1 把；恢复药/悬赏修全刀 | 拾取任意 6 项强化或 6 项主动道具立即恢复 1 把碎刀并清除重铸计时；全刀恢复仅由恢复药与榜首悬赏提供 |
 | 多杀窗口 | `MULTI_KILL_WINDOW_SECONDS` | `8.0s` | 连续击杀重置窗口，阵亡或超时归零；触发阶梯播报、音效与镜头表现，无数值加成 |
 | 连杀与红名门槛 | `RED_NAME_KILL_STREAK_THRESHOLD` | `5` 连杀 | 单命累计击杀达 `5` 进入红名（假人不触发）；阵亡清零 |
-| 红名体型与受击放大 | `RED_NAME_SCALE` | `1.5x` | 身体受击半径由 `0.6m` 升至 `0.9m`，刀阵内外圈同步外移 `0.3m`（满配外圈 `8.1m -> 8.4m`） |
+| 红名体型与受击放大 | `RED_NAME_SCALE` | `1.5x` | 身体受击半径由 `0.6m` 升至 `0.9m`，刀阵内外圈同步外移 `0.3m`（满配外圈 `12.6m -> 12.9m`） |
 | 终结红名奖励 | `SHUTDOWN_EXTRA_DROP_COUNT` | 额外 `3` 件随机强化 | 击杀红名在常规击杀掉落外额外生成 `3` 件 1~6 号随机强化，单次最多共掉 `6` 件 |
-| 重击表现阈值 | `COMBAT_JUICE.HEAVY_HIT_DAMAGE_THRESHOLD` | `>= 25` 伤害或 `>= 25%` 最大生命 | 客户端触发 `0.045s` 顿帧（冷却 `0.25s`）与 `0.09s` 白闪（冷却 `0.18s`） |
+| 重击表现阈值 | `COMBAT_JUICE.HEAVY_HIT_DAMAGE_THRESHOLD` | `>= 60` 伤害或 `>= 25%` 最大生命 | 客户端触发 `0.045s` 顿帧（冷却 `0.25s`）与 `0.09s` 白闪（冷却 `0.18s`） |
 
 ### 4.3 典型对抗 TTK 参考
 
@@ -149,7 +149,7 @@
 
 ### 5.1 冰块动态数量、刷新与防同点速刷规则
 
-冰块目标数由房间内真人玩家与 AI 蛋仔总人口动态决定。计算公式为 `target = clamp(round(54 + 1.4 * population), 64, 180)`（`Spawner.target_ice_count`）。目标数是补刷上限而非贴脸凑数指标；高密度下若没有满足 14.0m 距人与冰块间距的合法点，允许低于目标数。
+冰块目标数由房间内真人玩家与 AI 蛋仔总人口动态决定。计算公式为 `target = clamp(round(54 + 1.4 * population), 64, 180)`（`Spawner.target_ice_count`）。目标数是补刷上限而非贴脸凑数指标；高密度下若没有满足 14.2m 距人与冰块间距的合法点，允许低于目标数。
 
 | 房间总人口（真人 + AI） | `1` | `10` | `20` | `30`（默认填房） | `50` | `75` | `100` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -159,7 +159,7 @@
 | --- | --- | --- | --- |
 | 补刷周期 | `2.0s`（`60` ticks） | `ICE_REFILL_INTERVAL`、`ICE_REFILL_TICKS` | 定时检测缺口并补刷（先清理空闲超时冰块再补刷） |
 | 单批补刷量 | `min(缺口, max(2, ceil(缺口 * 0.35)))` | `ICE_REFILL_MIN`、`ICE_REFILL_RATIO` | 大缺口时分批回填，小缺口至少补 `2` 块 |
-| 位置间距与防速刷（Plan B_opt） | L0 随机距人 `>= 14.0m`；POI 距人 `>= 14.0m` + 单锚点 `20.0s` 冷却 + 同区 `15.0s` 内权重 `×0.25` + 远点轮换 | `ICE_MIN_PLAYER_DIST`、`ICE_POI_MIN_PLAYER_DIST`、`ICE_POI_ANCHOR_COOLDOWN_SEC`、`ICE_POI_ZONE_RECENT_SEC`、`ICE_POI_ZONE_RECENT_WEIGHT` | 覆盖 1.2 满级长刀触及半径 `13.8m`，杜绝站桩原地复刷；且移除冷却中 POI 强行回退逻辑 |
+| 位置间距与防速刷（Plan B_opt） | L0 随机距人 `>= 14.2m`；POI 距人 `>= 14.2m` + 单锚点 `20.0s` 冷却 + 同区 `15.0s` 内权重 `×0.25` + 远点轮换 | `ICE_MIN_PLAYER_DIST`、`ICE_POI_MIN_PLAYER_DIST`、`ICE_POI_ANCHOR_COOLDOWN_SEC`、`ICE_POI_ZONE_RECENT_SEC`、`ICE_POI_ZONE_RECENT_WEIGHT` | 覆盖 1.2 常态/红名满配触及半径 `13.8m/14.1m`，杜绝站桩原地复刷；且移除冷却中 POI 强行回退逻辑 |
 | 冰块碰撞半径 | `1.2m` | `ICE_BLOCK_RADIUS` | 刀阵扫掠命中且通过 `is_combat_interaction_clear` 校验即造成 `bladeMaxDur` 伤害 |
 | 破冰命中冷却 | `0.20s` | `ICE_HIT_COOLDOWN` | 按 `(玩家, 冰块)` 独立冷却；破冰不消耗刀耐久，无敌/保护时均可破冰 |
 
@@ -242,9 +242,9 @@
 
 | 机制 / 方式 | 货币与商品 ID | 核心数值与行为 |
 | --- | --- | --- |
-| 免费复活（`AutoRespawn`） | 免费 | 倒计时归零自动复活，清零局内成长与道具，保留永久强化，获得 `5.0s` 无敌 |
-| 乐园币复活（`CoinRespawn`） | 乐园币（`axZT51BQdlxA3I47`） | 跳过等待，清零局内成长与道具，保留永久强化，获得 `5.0s` 无敌 |
-| 保级复活（`KeepRespawn`） | 金豆（`axZTlVBQdlxA3I45`） | 跳过等待，按阵亡快照恢复全部局内成长与道具、满血满刀，获得 `5.0s` 无敌 |
+| 免费复活（`AutoRespawn`） | 免费 | 倒计时归零自动复活，清零局内成长与道具，保留永久强化，获得 `5.0s` 保护 |
+| 乐园币复活（`CoinRespawn`） | 乐园币（`axZT51BQdlxA3I47`） | 跳过等待，清零局内成长与道具，保留永久强化，获得 `5.0s` 保护 |
+| 保级复活（`KeepRespawn`） | 金豆（`axZTlVBQdlxA3I45`） | 跳过等待，按阵亡快照恢复全部局内成长与道具、满血满刀，获得 `5.0s` 保护 |
 | 阵亡快照宽限期 | `DEATH_SNAPSHOT_GRACE_SECONDS = 3.0s` | 即使刚自动免费复活，在 `3.0s` 内补购保级复活仍可恢复阵亡快照 |
 | 支付暂停预算 | `RESPAWN_PAUSE_MAX_SECONDS = 15.0s` | 每次阵亡最多暂停复活倒计时 `15.0s`；取消支付扣减已消耗预算，耗尽后不可再暂停 |
 | 阵亡期购减时卡保底 | `RESPAWN_CHARM_INSTANT_MIN = 0.5s` | 等待期间购买减时卡立即减 `5s`，但剩余倒计时最少保留 `0.5s` 防止打断选购 |
@@ -313,5 +313,5 @@ AI 蛋仔与真人玩家共享同一套属性上限与战斗公式，且 `permSt
 
 - **策划 1.2 已与代码完全对齐**：初始 500 血、2 把刀、2.5m 刀长、75°/s 转速、6 项属性 20 级统一上限、2.0s 全碎单刀重铸、拾取强化与主动道具均逐把修复 1 把碎刀、6 种主动道具（含加速符与无敌盾）、永久强化 19 次上限均已收口。
 - **物理安全移速保底上限**：`Config.MAX_EFFECTIVE_WALK_SPEED = 24.0 m/s`（详见 3.1 节观测依据），在保证 1.2 满配+加速符爆发手感的同时彻底消除薄墙穿墙与拼刀扫掠丢弃风险。
-- **空间与防刷机制**：复活采样切换至 `SpatialTopology.is_spawn_point_blocked` 实现零底座落点；战斗/拆冰/拾取统一走 `SpatialTopology.is_combat_interaction_clear`（Plan C_opt）；冰块补刷按 Plan B_opt 施加 POI 20s 冷却、14m 距人、15s 同区降权与远点轮换。
+- **空间与防刷机制**：复活采样切换至 `SpatialTopology.is_spawn_point_blocked` 实现零底座落点；战斗/拆冰/拾取统一走 `SpatialTopology.is_combat_interaction_clear`（Plan C_opt）；冰块补刷按 Plan B_opt 施加 POI 20s 冷却、14.2m 距人、15s 同区降权与远点轮换。
 - **平台外部依赖**：`SHOP_CATALOG` 与复活商品在仓库中只存 `goodsId`、货币类型与限购上限，具体标价及平台后台限购次数需与 SE 编辑器 `CommodityService` 同步核对。

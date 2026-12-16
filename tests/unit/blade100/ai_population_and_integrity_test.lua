@@ -210,7 +210,30 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
 end)
 
 describe("blade100 AI ice target scaling (R-063)", function()
-  it("混编房 1 真人 + 29 Bot 的冰封不超过 Spawner.target_ice_count(30)，且添加 GM 假人不抬高目标数", function()
+  it("混编房 Bot 计入冰封人口使冰块数显著高于单真人基线，且添加 GM 假人绝不抬高目标数", function()
+    local dummyHost = FakeHost.new({ start_time = 0.0, seed = 6003 })
+    local dummyRt = Runtime.new(dummyHost, { aiEnabled = false })
+    for i = 1, 8 do
+      local id = "real_" .. i
+      dummyRt:on_player_join(id, "Player" .. i)
+      dummyHost:set_player_position(id, -70.0 + (i - 1) * 18.0, 0.0, -70.0)
+    end
+    local eightTarget = Spawner.target_ice_count(8)
+    assert.is_true(Spawner.target_ice_count(13) > eightTarget)
+    for _ = 1, 10 do
+      dummyHost:tick_frames(dummyRt, 60, 1 / 30)
+    end
+    assert.are.equal(eightTarget, dummyRt:get_ice_block_count())
+
+    for _ = 1, 5 do
+      local res = dummyRt:on_gm_command("real_1", { action = "spawn_dummy", preset = "zero_blade" }, true)
+      assert.is_true(res and res.ok)
+    end
+    for _ = 1, 5 do
+      dummyHost:tick_frames(dummyRt, 60, 1 / 30)
+    end
+    assert.are.equal(eightTarget, dummyRt:get_ice_block_count())
+
     local host = FakeHost.new({ start_time = 0.0, seed = 6004 })
     local rt = Runtime.new(host, { aiEnabled = false })
 
@@ -220,22 +243,13 @@ describe("blade100 AI ice target scaling (R-063)", function()
     end
     assert.are.equal(29, rt:get_bot_count())
 
+    local singleTarget = Spawner.target_ice_count(1)
     local expected = Spawner.target_ice_count(30)
     for _ = 1, 10 do
       host:tick_frames(rt, 60, 1 / 30)
     end
     local mixedCount = rt:get_ice_block_count()
-    assert.is_true(mixedCount > 0 and mixedCount <= expected)
-
-    for _ = 1, 5 do
-      local res = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "zero_blade" }, true)
-      assert.is_true(res and res.ok)
-    end
-    for _ = 1, 3 do
-      host:tick_frames(rt, 60, 1 / 30)
-    end
-    local withDummyCount = rt:get_ice_block_count()
-    assert.is_true(withDummyCount > 0 and withDummyCount <= expected)
+    assert.is_true(mixedCount > singleTarget + 20 and mixedCount <= expected)
   end)
 end)
 
