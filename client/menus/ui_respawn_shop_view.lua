@@ -189,58 +189,7 @@ local function read_run_stats(hudStats, respawnState)
 end
 
 local function freeze_pre_death_stats(hudStats, permStats, runStats)
-  local hud = type(hudStats) == "table" and hudStats or {}
-  local perm = type(permStats) == "table" and permStats or {}
-  local run = type(runStats) == "table" and runStats or {}
-  local isSlowed = (hud.isSlowed == true) or ((tonumber(hud.slowRemain) or 0) > 0)
-
-  local moveSteps
-  if type(hud.moveSteps) == "number" then
-    moveSteps = clamp(to_int(hud.moveSteps), 0, Config.MAX_MOVE_STEPS)
-  elseif hud.walkSpeed and hud.walkSpeed > 0 and not isSlowed then
-    moveSteps = clamp(
-      to_int(((hud.walkSpeed / Config.BASE_WALK_SPEED) - 1.0) / Config.STEP_WALK_SPEED_PCT),
-      0,
-      Config.MAX_MOVE_STEPS
-    )
-  else
-    moveSteps = clamp(to_int(perm.move) + to_int(run.move), 0, Config.MAX_MOVE_STEPS)
-  end
-
-  local maxHpCap = to_int(Config.BASE_MAX_HEALTH * (1.0 + (Config.MAX_HEALTH_BONUS or 9.00)))
-  local stepHpPct = Config.STEP_MAX_HEALTH_PCT or 1.00
-  local maxHealth
-  if hud.maxHealth and hud.maxHealth > 0 then
-    maxHealth = to_int(math.min(maxHpCap, hud.maxHealth))
-  elseif type(hud.hpSteps) == "number" then
-    maxHealth = to_int(math.min(maxHpCap, Config.BASE_MAX_HEALTH * (1.0 + math.max(0, to_int(hud.hpSteps)) * stepHpPct)))
-  else
-    maxHealth = to_int(math.min(maxHpCap, Config.BASE_MAX_HEALTH * (1.0 + math.max(0, to_int(perm.hp) + to_int(run.hp)) * stepHpPct)))
-  end
-  local hpSteps = type(hud.hpSteps) == "number"
-    and clamp(to_int(hud.hpSteps), 0, Config.MAX_HP_STEPS)
-    or clamp(to_int(((maxHealth / Config.BASE_MAX_HEALTH) - 1.0) / stepHpPct), 0, Config.MAX_HP_STEPS)
-
-  return {
-    bladeLevel = hud.bladeLevel or clamp(Config.BASE_LEVEL + to_int(perm.lv) + to_int(run.lv), Config.BASE_LEVEL, Config.MAX_LEVEL),
-    bladeCount = hud.bladeCount or clamp(Config.BASE_BLADE_COUNT + to_int(perm.cnt) + to_int(run.cnt), Config.BASE_BLADE_COUNT, Config.MAX_BLADE_COUNT),
-    bladeSpeedDeg = hud.bladeSpeedDeg or clamp(
-      Config.BASE_BLADE_SPEED_DEG + (to_int(perm.spd) + to_int(run.spd)) * Config.STEP_BLADE_SPEED_DEG,
-      Config.BASE_BLADE_SPEED_DEG,
-      Config.MAX_BLADE_SPEED_DEG
-    ),
-    bladeLength = hud.bladeLength or clamp(
-      Config.BASE_BLADE_LENGTH + (to_int(perm.len) + to_int(run.len)) * Config.STEP_BLADE_LENGTH,
-      Config.BASE_BLADE_LENGTH,
-      Config.MAX_BLADE_LENGTH
-    ),
-    walkSpeed = (hud.walkSpeed and hud.walkSpeed > 0 and not isSlowed)
-      and hud.walkSpeed
-      or (Config.BASE_WALK_SPEED * (1.0 + moveSteps * Config.STEP_WALK_SPEED_PCT)),
-    maxHealth = maxHealth,
-    moveSteps = moveSteps,
-    hpSteps = hpSteps,
-  }
+  return Protocol.normalize_pre_death_stats(hudStats, permStats, runStats)
 end
 
 local function format_initial_and_predeath(meta, itemCurrent, runSteps, preDeathStats)

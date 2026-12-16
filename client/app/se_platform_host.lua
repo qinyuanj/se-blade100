@@ -297,8 +297,11 @@ local function find_goods_in_collection(all, goodsId)
   return nil
 end
 
+local PRICE_MISS_BACKOFF_CALLS = 10
+
 function SePlatformHost.make_goods_price_fn(e)
   local cache = {}
+  local missBackoff = {}
   return function(goodsId)
     if goodsId == nil or goodsId == "" then
       return nil
@@ -307,9 +310,15 @@ function SePlatformHost.make_goods_price_fn(e)
     if cached ~= nil then
       return cached
     end
+    local remain = missBackoff[goodsId]
+    if remain ~= nil and remain > 0 then
+      missBackoff[goodsId] = remain - 1
+      return nil
+    end
     local g = e and e.game
     local cs = get_service_safe(g, "CommodityService")
     if not cs then
+      missBackoff[goodsId] = PRICE_MISS_BACKOFF_CALLS
       return nil
     end
     local price = nil
@@ -330,6 +339,9 @@ function SePlatformHost.make_goods_price_fn(e)
     end
     if price ~= nil then
       cache[goodsId] = price
+      missBackoff[goodsId] = nil
+    else
+      missBackoff[goodsId] = PRICE_MISS_BACKOFF_CALLS
     end
     return price
   end

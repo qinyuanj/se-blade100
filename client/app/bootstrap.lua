@@ -18,7 +18,6 @@ local Init = {}
 local GM_EVENT_NAME = (Config.EVENTS and Config.EVENTS.GM) or "Blade100_GM"
 local EMPTY_ATTRS = {}
 local RELAYOUT_MIN_DELTA_PX = 2.0
-local DEBUG_TIP_DURATION = 3.2
 
 local get_env = SePlatformHost.get_env
 local safe_get = SePlatformHost.safe_get
@@ -595,13 +594,13 @@ local function mount_session(opts)
   })
   local leaderTracker = LeaderTracker.new(clientHost)
 
-  local showTips = (panels and panels.show_white_tip) or (opts.showTips or make_show_tips_fn(e))
+  local rawShowTips = (panels and panels.rawShowTips) or (opts.showTips or make_show_tips_fn(e))
   local gmView = (isStudio and panels and panels.views and panels.views.gm) or nil
 
   local function toggle_hitbox_debug()
     local nextEnabled = not renderer:is_hitbox_debug_enabled()
     renderer:set_hitbox_debug_enabled(nextEnabled)
-    showTips(nextEnabled and "逻辑半径/刀尖调试: 开启" or "逻辑半径/刀尖调试: 关闭", DEBUG_TIP_DURATION)
+    rawShowTips(nextEnabled and "逻辑半径/刀尖调试: 开启" or "逻辑半径/刀尖调试: 关闭", 1.2)
   end
 
   if opts.bindUseItem then
@@ -688,7 +687,7 @@ local function mount_session(opts)
           end
           if payload.ok == false then
             local tipMsg = GmProtocol.format_ack_error(payload.reason)
-            showTips(tipMsg, DEBUG_TIP_DURATION)
+            rawShowTips(tipMsg, 1.5)
           end
           return
         end

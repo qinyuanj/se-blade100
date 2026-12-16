@@ -1817,29 +1817,41 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     remove_scene_badge(activeKillCallouts, activeKillCalloutFrame, userId)
   end
 
-  local function sync_scene_text_badge(
-    activeMap,
-    frameMap,
-    removeFn,
-    userId,
-    labelName,
-    text,
-    fontSize,
-    offsetY,
-    width,
-    height,
-    textColorSpec,
-    outlineColorSpec,
-    outlineWidth
-  )
+  local redNameBadgeChannel = {
+    active = activeRedNameBadges,
+    frame = activeRedNameFrame,
+    remove = remove_red_name_badge,
+    labelName = "RedNameBadgeText",
+  }
+
+  local killCalloutChannel = {
+    active = activeKillCallouts,
+    frame = activeKillCalloutFrame,
+    remove = remove_kill_callout,
+    labelName = "KillCalloutText",
+  }
+
+  local function sync_scene_text_badge(channel, userId, spec)
     if hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New then
       return false
     end
     local char = resolve_player_character(userId)
     if not char then
-      removeFn(userId)
+      channel.remove(userId)
       return false
     end
+
+    local text = spec.text
+    local fontSize = spec.fontSize
+    local offsetY = spec.offsetY
+    local width = spec.width
+    local height = spec.height
+    local textColorSpec = spec.textColor
+    local outlineColorSpec = spec.outlineColor
+    local outlineWidth = spec.outlineWidth or 2
+    local activeMap = channel.active
+    local frameMap = channel.frame
+    local labelName = channel.labelName
 
     local tr = (textColorSpec and textColorSpec.r) or 255
     local tg = (textColorSpec and textColorSpec.g) or 255
@@ -1852,7 +1864,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
 
     local rec = activeMap[userId]
     if rec and (rec.unit ~= char or rec.offsetY ~= offsetY) then
-      removeFn(userId)
+      channel.remove(userId)
       rec = nil
     end
 
@@ -2023,58 +2035,31 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   function visuals.sync_red_name_badge(userId, displayName, killStreak, isRedName)
-    local redMode = (isRedName ~= false)
-    local cfg = redMode and (VisualAssets.RED_NAME_BADGE or {}) or (VisualAssets.KILL_STREAK_BADGE or {})
-    local text = string.format("%s [%d]", tostring(displayName or userId), math.floor(tonumber(killStreak) or 0))
-    local defaultOffsetY = redMode and 3.0 or 3.15
-    local defaultWidth = redMode and 320 or 300
-    local defaultHeight = redMode and 64 or 56
-    local defaultFontSize = redMode and 36 or 28
-    local defaultColor = redMode
-      and { r = 230, g = 32, b = 32, a = 255 }
-      or { r = 255, g = 255, b = 255, a = 255 }
-    local defaultOutlineColor = redMode
-      and { r = 20, g = 10, b = 12, a = 255 }
-      or { r = 16, g = 18, b = 24, a = 255 }
-    return sync_scene_text_badge(
-      activeRedNameBadges,
-      activeRedNameFrame,
-      remove_red_name_badge,
-      userId,
-      "RedNameBadgeText",
-      text,
-      cfg.fontSize or defaultFontSize,
-      cfg.offsetY or defaultOffsetY,
-      cfg.width or defaultWidth,
-      cfg.height or defaultHeight,
-      cfg.textColor or defaultColor,
-      cfg.outlineColor or defaultOutlineColor,
-      cfg.outlineWidth or 2
-    )
+    local cfg = (isRedName ~= false) and VisualAssets.RED_NAME_BADGE or VisualAssets.KILL_STREAK_BADGE
+    return sync_scene_text_badge(redNameBadgeChannel, userId, {
+      text = string.format("%s [%d]", tostring(displayName or userId), math.floor(tonumber(killStreak) or 0)),
+      fontSize = cfg.fontSize,
+      offsetY = cfg.offsetY,
+      width = cfg.width,
+      height = cfg.height,
+      textColor = cfg.textColor,
+      outlineColor = cfg.outlineColor,
+      outlineWidth = cfg.outlineWidth,
+    })
   end
 
   function visuals.sync_kill_callout(userId, text, fontSize, isRedName)
-    local cfg = VisualAssets.KILL_CALLOUT or {}
-    local labelText = tostring(text or cfg.singleKillText or "击杀！")
-    local labelFontSize = math.floor(tonumber(fontSize) or cfg.singleKillFontSize or 56)
-    local offsetY = (isRedName == true)
-      and (cfg.redNameOffsetY or 3.55)
-      or (cfg.offsetY or 3.90)
-    return sync_scene_text_badge(
-      activeKillCallouts,
-      activeKillCalloutFrame,
-      remove_kill_callout,
-      userId,
-      "KillCalloutText",
-      labelText,
-      labelFontSize,
-      offsetY,
-      cfg.width or 480,
-      cfg.height or 112,
-      cfg.textColor or { r = 255, g = 42, b = 42, a = 255 },
-      cfg.outlineColor or { r = 24, g = 8, b = 10, a = 255 },
-      cfg.outlineWidth or 3
-    )
+    local cfg = VisualAssets.KILL_CALLOUT
+    return sync_scene_text_badge(killCalloutChannel, userId, {
+      text = tostring(text or cfg.singleKillText),
+      fontSize = math.floor(tonumber(fontSize) or cfg.singleKillFontSize),
+      offsetY = (isRedName == true) and cfg.redNameOffsetY or cfg.offsetY,
+      width = cfg.width,
+      height = cfg.height,
+      textColor = cfg.textColor,
+      outlineColor = cfg.outlineColor,
+      outlineWidth = cfg.outlineWidth,
+    })
   end
 
   function visuals.sync_debug_marker(x, y, z, sx, sy, sz, r, gVal, b)

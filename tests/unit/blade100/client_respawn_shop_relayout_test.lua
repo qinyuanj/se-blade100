@@ -530,7 +530,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     }
 
     local hudPayload = Protocol.build_hud_payload(serverPlayer, 30.0)
-    assert.are.equal(4, hudPayload.killStreak)
+    assert.are.equal(9, hudPayload.killCount)
 
     local rs1 = Protocol.build_respawn_payload(serverPlayer, 30.0)
     assert.is_table(rs1.preDeathStats)

@@ -613,7 +613,8 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     }
 
     for count = 1, 6 do
-      fx.set_time(100.0 + count)
+      local t0 = 100.0 + count
+      fx.set_time(t0)
       fx.fxSignal:Fire({ events = {
         { type = "player_kill", killerId = "p1", victimId = "victim" .. count, multiKillCount = count },
       } })
@@ -623,7 +624,17 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       local calloutLabel = fx.byName.KillCalloutText
       assert.is_not_nil(calloutLabel)
       assert.are.equal(expected[count], calloutLabel.Text)
+      local startFs = calloutLabel.FontSize
+
+      fx.set_time(t0 + 0.08)
+      fx.frameSignal:Fire()
+      local peakFs = calloutLabel.FontSize
+      assert.is_true(peakFs > startFs)
+
+      fx.set_time(t0 + 0.20)
+      fx.frameSignal:Fire()
       assert.is_true(calloutLabel.FontSize >= 56)
+      assert.is_true(peakFs > calloutLabel.FontSize)
       assert.is_true(calloutLabel.TextColor.r > calloutLabel.TextColor.g)
     end
 

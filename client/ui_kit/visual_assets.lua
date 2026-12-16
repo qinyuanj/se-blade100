@@ -38,6 +38,9 @@ VisualAssets.KILL_CALLOUT = {
   width = 480,
   height = 112,
   duration = 3.0,
+  popInDuration = 0.16,
+  popInStartScale = 0.72,
+  popInPeakScale = 1.18,
   singleKillText = "击杀！",
   singleKillFontSize = 56,
   textColor = { r = 255, g = 42, b = 42, a = 255 },
@@ -201,46 +204,28 @@ VisualAssets.FX_IMPORTANCE = {
 }
 
 VisualAssets.MULTI_KILL = {
-  DISPLAY_DURATION = 3.0,
-  POP_IN_DURATION = 0.16,
-  POP_IN_START_SCALE = 0.65,
   TIERS = {
-    { englishText = "DOUBLE KILL!", bannerText = "双" .. "杀！", fontSize = 60, color = { r = 255, g = 42, b = 42, a = 255 }, audio = { primaryAudioId = "official://audio/7531" }, cameraShakeMultiplier = 1.05 },
-    { englishText = "TRIPLE KILL!", bannerText = "三杀！", fontSize = 64, color = { r = 255, g = 42, b = 42, a = 255 }, audio = { primaryAudioId = "official://audio/7532" }, cameraShakeMultiplier = 1.10 },
-    { englishText = "QUADRA KILL!", bannerText = "四杀！", fontSize = 68, color = { r = 255, g = 42, b = 42, a = 255 }, audio = { primaryAudioId = "official://audio/7533" }, cameraShakeMultiplier = 1.15 },
-    { englishText = "PENTA KILL!", bannerText = "五杀！", fontSize = 74, color = { r = 255, g = 42, b = 42, a = 255 }, audio = { primaryAudioId = "official://audio/7533", secondaryAudioId = "official://audio/5793" }, cameraShakeMultiplier = 1.15 },
+    { bannerText = "双" .. "杀！", fontSize = 60, audio = { primaryAudioId = "official://audio/7531" }, cameraShakeMultiplier = 1.05 },
+    { bannerText = "三杀！", fontSize = 64, audio = { primaryAudioId = "official://audio/7532" }, cameraShakeMultiplier = 1.10 },
+    { bannerText = "四杀！", fontSize = 68, audio = { primaryAudioId = "official://audio/7533" }, cameraShakeMultiplier = 1.15 },
+    { bannerText = "五杀！", fontSize = 74, audio = { primaryAudioId = "official://audio/7533", secondaryAudioId = "official://audio/5793" }, cameraShakeMultiplier = 1.15 },
   },
 }
 
-function VisualAssets.resolve_multi_kill_presentation(count)
-  local numericCount = math.floor(tonumber(count) or 0)
-  if numericCount < 2 then
-    return nil
-  end
-  local tier = VisualAssets.MULTI_KILL.TIERS[math.min(4, numericCount - 1)]
-  return {
-    englishText = numericCount > 5 and (tostring(numericCount) .. " KILL!") or tier.englishText,
-    bannerText = numericCount > 5 and (tostring(numericCount) .. "连杀！") or tier.bannerText,
-    fontSize = tier.fontSize,
-    color = tier.color,
-  }
-end
-
 function VisualAssets.resolve_kill_callout(multiKillCount)
   local cfg = VisualAssets.KILL_CALLOUT
-  local multi = VisualAssets.resolve_multi_kill_presentation(multiKillCount)
-  if multi then
+  local numericCount = math.floor(tonumber(multiKillCount) or 0)
+  if numericCount >= 2 then
+    local tier = VisualAssets.MULTI_KILL.TIERS[math.min(4, numericCount - 1)]
     return {
-      text = multi.bannerText,
-      fontSize = multi.fontSize,
-      color = cfg.textColor,
+      text = numericCount > 5 and (tostring(numericCount) .. "连杀！") or tier.bannerText,
+      fontSize = tier.fontSize,
       duration = cfg.duration,
     }
   end
   return {
     text = cfg.singleKillText,
     fontSize = cfg.singleKillFontSize,
-    color = cfg.textColor,
     duration = cfg.duration,
   }
 end

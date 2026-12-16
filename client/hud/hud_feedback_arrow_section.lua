@@ -7,8 +7,8 @@ local SessionUiTips = require("client.hud.session_ui_tips")
 local STYLE = UiStyle.STYLE
 local COLOR = UiStyle.COLOR
 
-local BANNER_DURATION = SessionUiTips.DURATION_BANNER or 3.5
-local WHITE_TIP_MIN_DURATION = SessionUiTips.DURATION_NORMAL or 3.2
+local BANNER_DURATION = SessionUiTips.DURATION_BANNER
+local WHITE_TIP_MIN_DURATION = SessionUiTips.DURATION_NORMAL
 local WHITE_TIP_FONT_BASE = 32
 local WHITE_TIP_FONT_MIN = 22
 local WHITE_TIP_TEXT_COLOR = { r = 255, g = 255, b = 255, a = 255, _euiKind = "Color" }
@@ -674,17 +674,6 @@ local function expire_white_tip(self)
   set_visible(self.cache, "whiteTipVisible", self.nodes.panel_whiteTip, false)
   self._whiteTipExpireAt = nil
   self._whiteTipRemain = 0
-end
-
-function HudFeedbackArrowSection:show_tip(msg, dur, now)
-  if type(msg) ~= "string" or msg == "" then
-    return
-  end
-  local tNow = is_finite_number(now) and now or (self._lastNow or 0)
-  if is_finite_number(now) then
-    self._lastNow = now
-  end
-  present_white_tip(self, msg, dur, tNow)
 end
 
 function HudFeedbackArrowSection:push_fx_event(ev, localUserId, now, api)

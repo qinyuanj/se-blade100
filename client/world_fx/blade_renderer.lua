@@ -236,6 +236,7 @@ function BladeRenderer:on_combat_fx(ev, now)
       self.killCallouts[ev.killerId] = {
         text = callout.text,
         fontSize = callout.fontSize,
+        startTime = now,
         expireAt = now + (callout.duration or 3.0),
       }
     end
@@ -555,7 +556,25 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
         if now >= calloutRec.expireAt then
           killCallouts[uid] = nil
         elseif isAlive and syncKillCallout then
-          syncKillCallout(uid, calloutRec.text, calloutRec.fontSize, isRedName)
+          local cfg = VisualAssets.KILL_CALLOUT
+          local popDur = (cfg and cfg.popInDuration) or 0.0
+          local displayFontSize = calloutRec.fontSize
+          if popDur > 0.0 and calloutRec.startTime ~= nil then
+            local elapsed = now - calloutRec.startTime
+            if elapsed >= 0.0 and elapsed < popDur then
+              local t = elapsed / popDur
+              local startS = (cfg and cfg.popInStartScale) or 0.72
+              local peakS = (cfg and cfg.popInPeakScale) or 1.18
+              local scale
+              if t < 0.5 then
+                scale = startS + (peakS - startS) * (t * 2.0)
+              else
+                scale = peakS + (1.0 - peakS) * ((t - 0.5) * 2.0)
+              end
+              displayFontSize = math.max(12, math.floor(calloutRec.fontSize * scale + 0.5))
+            end
+          end
+          syncKillCallout(uid, calloutRec.text, displayFontSize, isRedName)
         end
       end
     end

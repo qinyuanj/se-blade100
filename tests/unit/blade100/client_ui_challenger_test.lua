@@ -897,4 +897,48 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal("金豆保级复活（100金豆）", shop.nodes.keepTitleLabel.Text)
     assert.are.equal("乐园币复活（20乐园币）", shop.nodes.coinTitleLabel.Text)
   end)
+
+  it("SePlatformHost.make_goods_price_fn 查询失败后进入退避期避免每帧重复 pcall，冷却结束后可恢复读取", function()
+    local SePlatformHost = require("client.app.se_platform_host")
+    local infoCalls = 0
+    local goodsCalls = 0
+    local ready = false
+    local cs = {
+      GetGoodsInfo = function(_, id)
+        infoCalls = infoCalls + 1
+        if ready and id == "g_missing" then
+          return { Price = { GoldBean = 5 } }
+        end
+        return nil
+      end,
+      GetGoods = function(_)
+        goodsCalls = goodsCalls + 1
+        return {}
+      end,
+    }
+    local getPrice = SePlatformHost.make_goods_price_fn({
+      game = {
+        GetService = function(_, name)
+          if name == "CommodityService" then return cs end
+          return nil
+        end,
+      },
+    })
+
+    assert.is_nil(getPrice("g_missing"))
+    assert.are.equal(1, infoCalls)
+    assert.are.equal(1, goodsCalls)
+
+    for _ = 1, 10 do
+      assert.is_nil(getPrice("g_missing"))
+    end
+    assert.are.equal(1, infoCalls)
+    assert.are.equal(1, goodsCalls)
+
+    ready = true
+    assert.are.equal(5, getPrice("g_missing"))
+    assert.are.equal(2, infoCalls)
+    assert.are.equal(5, getPrice("g_missing"))
+    assert.are.equal(2, infoCalls)
+  end)
 end)
