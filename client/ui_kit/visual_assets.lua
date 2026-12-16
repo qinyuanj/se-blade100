@@ -12,12 +12,37 @@ VisualAssets.BLADE_ROTATION_OFFSET = {
 VisualAssets.BLADE_RENDER_MESH_ID = "official://mesh/57363"
 VisualAssets.BLADE_RENDER_SKIN_ID = "official://skin/57363_0"
 
+VisualAssets.KILL_STREAK_BADGE = {
+  offsetY = 3.15,
+  width = 300,
+  height = 56,
+  fontSize = 28,
+  textColor = { r = 255, g = 255, b = 255, a = 255 },
+  outlineColor = { r = 16, g = 18, b = 24, a = 255 },
+  outlineWidth = 2,
+}
+
 VisualAssets.RED_NAME_BADGE = {
   offsetY = 3.0,
   width = 320,
   height = 64,
   fontSize = 36,
   textColor = { r = 230, g = 32, b = 32, a = 255 },
+  outlineColor = { r = 20, g = 10, b = 12, a = 255 },
+  outlineWidth = 2,
+}
+
+VisualAssets.KILL_CALLOUT = {
+  offsetY = 3.90,
+  redNameOffsetY = 3.55,
+  width = 480,
+  height = 112,
+  duration = 3.0,
+  singleKillText = "击杀！",
+  singleKillFontSize = 56,
+  textColor = { r = 255, g = 42, b = 42, a = 255 },
+  outlineColor = { r = 24, g = 8, b = 10, a = 255 },
+  outlineWidth = 3,
 }
 
 VisualAssets.HELD_ITEM_OFFSET_Y = 2.55
@@ -176,14 +201,14 @@ VisualAssets.FX_IMPORTANCE = {
 }
 
 VisualAssets.MULTI_KILL = {
-  DISPLAY_DURATION = 1.4,
+  DISPLAY_DURATION = 3.0,
   POP_IN_DURATION = 0.16,
   POP_IN_START_SCALE = 0.65,
   TIERS = {
-    { englishText = "DOUBLE KILL!", bannerText = "双" .. "杀！", fontSize = 44, color = { r = 110, g = 220, b = 255, a = 255 }, audio = { primaryAudioId = "official://audio/7531" }, cameraShakeMultiplier = 1.05 },
-    { englishText = "TRIPLE KILL!", bannerText = "三杀！", fontSize = 52, color = { r = 255, g = 215, b = 72, a = 255 }, audio = { primaryAudioId = "official://audio/7532" }, cameraShakeMultiplier = 1.10 },
-    { englishText = "QUADRA KILL!", bannerText = "四杀！", fontSize = 60, color = { r = 255, g = 145, b = 55, a = 255 }, audio = { primaryAudioId = "official://audio/7533" }, cameraShakeMultiplier = 1.15 },
-    { englishText = "PENTA KILL!", bannerText = "五杀！", fontSize = 70, color = { r = 255, g = 72, b = 92, a = 255 }, audio = { primaryAudioId = "official://audio/7533", secondaryAudioId = "official://audio/5793" }, cameraShakeMultiplier = 1.15 },
+    { englishText = "DOUBLE KILL!", bannerText = "双" .. "杀！", fontSize = 60, color = { r = 255, g = 42, b = 42, a = 255 }, audio = { primaryAudioId = "official://audio/7531" }, cameraShakeMultiplier = 1.05 },
+    { englishText = "TRIPLE KILL!", bannerText = "三杀！", fontSize = 64, color = { r = 255, g = 42, b = 42, a = 255 }, audio = { primaryAudioId = "official://audio/7532" }, cameraShakeMultiplier = 1.10 },
+    { englishText = "QUADRA KILL!", bannerText = "四杀！", fontSize = 68, color = { r = 255, g = 42, b = 42, a = 255 }, audio = { primaryAudioId = "official://audio/7533" }, cameraShakeMultiplier = 1.15 },
+    { englishText = "PENTA KILL!", bannerText = "五杀！", fontSize = 74, color = { r = 255, g = 42, b = 42, a = 255 }, audio = { primaryAudioId = "official://audio/7533", secondaryAudioId = "official://audio/5793" }, cameraShakeMultiplier = 1.15 },
   },
 }
 
@@ -198,6 +223,25 @@ function VisualAssets.resolve_multi_kill_presentation(count)
     bannerText = numericCount > 5 and (tostring(numericCount) .. "连杀！") or tier.bannerText,
     fontSize = tier.fontSize,
     color = tier.color,
+  }
+end
+
+function VisualAssets.resolve_kill_callout(multiKillCount)
+  local cfg = VisualAssets.KILL_CALLOUT
+  local multi = VisualAssets.resolve_multi_kill_presentation(multiKillCount)
+  if multi then
+    return {
+      text = multi.bannerText,
+      fontSize = multi.fontSize,
+      color = cfg.textColor,
+      duration = cfg.duration,
+    }
+  end
+  return {
+    text = cfg.singleKillText,
+    fontSize = cfg.singleKillFontSize,
+    color = cfg.textColor,
+    duration = cfg.duration,
   }
 end
 

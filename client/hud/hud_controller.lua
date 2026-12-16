@@ -369,6 +369,7 @@ function HudController:on_state_message(payload, charAttrs, now)
       respawnCount = payload.respawnCount or 0,
       permRespawnCharmCount = charms,
       permStats = permStats,
+      preDeathStats = payload.preDeathStats,
       permCaps = payload.permCaps or Protocol.build_perm_caps(permStats, charms),
       shopItems = shopItems,
       isPaused = payload.isPaused == true,

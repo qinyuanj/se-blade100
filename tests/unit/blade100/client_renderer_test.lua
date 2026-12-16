@@ -1271,4 +1271,115 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     renderer:on_frame()
     assert.are.equal(peakCreated, #debugUnits)
   end)
+
+  it("任意本命击杀（1..4 杀）均同步非红名头顶标、5 杀切换红名标、阵亡或清零即时移除", function()
+    local snap = make_alive_snapshot("p1", 0.0, 0.0, 0.0, 0.0)
+    snap.attrs[Config.ATTRS.DISPLAY_NAME] = "Hero"
+    snap.attrs[Config.ATTRS.KILL_STREAK] = 0
+    snap.attrs[Config.ATTRS.IS_RED_NAME] = false
+
+    local cHost = make_fake_client_host({
+      start_time = 10.0,
+      snapshots = { snap },
+    })
+    local renderer = BladeRenderer.new(cHost)
+
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["p1"])
+
+    snap.attrs[Config.ATTRS.KILL_STREAK] = 1
+    renderer:on_frame()
+    local badge1 = cHost:get_red_name_badges()["p1"]
+    assert.is_not_nil(badge1)
+    assert.are.equal("Hero", badge1.displayName)
+    assert.are.equal(1, badge1.killStreak)
+    assert.is_false(badge1.isRedName)
+
+    snap.attrs[Config.ATTRS.KILL_STREAK] = 4
+    renderer:on_frame()
+    local badge4 = cHost:get_red_name_badges()["p1"]
+    assert.is_not_nil(badge4)
+    assert.are.equal(4, badge4.killStreak)
+    assert.is_false(badge4.isRedName)
+
+    snap.attrs[Config.ATTRS.KILL_STREAK] = 5
+    snap.attrs[Config.ATTRS.IS_RED_NAME] = true
+    renderer:on_frame()
+    local badge5 = cHost:get_red_name_badges()["p1"]
+    assert.is_not_nil(badge5)
+    assert.are.equal(5, badge5.killStreak)
+    assert.is_true(badge5.isRedName)
+
+    snap.attrs[Config.ATTRS.STATE] = Config.PLAYER_STATE.DEAD
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["p1"])
+
+    snap.attrs[Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE
+    snap.attrs[Config.ATTRS.KILL_STREAK] = 0
+    snap.attrs[Config.ATTRS.IS_RED_NAME] = false
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["p1"])
+  end)
+
+  it("视距外或未入帧玩家的击杀提示在 expireAt 到期前持续保留，进入视距后正常显示，阵亡立即清除", function()
+    local p1Snap = make_alive_snapshot("p1", 0.0, 0.0, 0.0, 0.0)
+    local p2Snap = make_alive_snapshot("p2", 75.0, 0.0, 0.0, 0.0)
+    p2Snap.attrs[Config.ATTRS.IS_RED_NAME] = false
+
+    local cHost = make_fake_client_host({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { p1Snap },
+    })
+    local renderer = BladeRenderer.new(cHost)
+
+    renderer:on_combat_fx({ type = "player_kill", killerId = "p2", victimId = "v1", multiKillCount = 2 }, 10.0)
+
+    cHost:set_time(10.5)
+    renderer:on_frame()
+    assert.is_nil(cHost:get_kill_callouts()["p2"])
+
+    cHost:set_snapshots({ p1Snap, p2Snap })
+    cHost:set_time(11.0)
+    renderer:on_frame()
+    assert.is_nil(cHost:get_kill_callouts()["p2"])
+
+    p2Snap.x = 20.0
+    cHost:set_time(11.5)
+    renderer:on_frame()
+    local calloutInView = cHost:get_kill_callouts()["p2"]
+    assert.is_not_nil(calloutInView)
+    assert.are.equal("双杀！", calloutInView.text)
+    assert.is_false(calloutInView.isRedName)
+
+    cHost:set_snapshots({ p1Snap })
+    cHost:set_time(12.0)
+    renderer:on_frame()
+    assert.is_nil(cHost:get_kill_callouts()["p2"])
+
+    cHost:set_snapshots({ p1Snap, p2Snap })
+    cHost:set_time(12.5)
+    renderer:on_frame()
+    assert.is_not_nil(cHost:get_kill_callouts()["p2"])
+    assert.are.equal("双杀！", cHost:get_kill_callouts()["p2"].text)
+
+    cHost:set_time(13.05)
+    renderer:on_frame()
+    assert.is_nil(cHost:get_kill_callouts()["p2"])
+
+    local p3Snap = make_alive_snapshot("p3", 80.0, 0.0, 0.0, 0.0)
+    renderer:on_combat_fx({ type = "player_kill", killerId = "p3", victimId = "v2", multiKillCount = 3 }, 20.0)
+    p3Snap.attrs[Config.ATTRS.STATE] = Config.PLAYER_STATE.DEAD
+    cHost:set_snapshots({ p1Snap, p3Snap })
+    cHost:set_time(20.5)
+    renderer:on_frame()
+    assert.is_nil(cHost:get_kill_callouts()["p3"])
+
+    p3Snap.x = 10.0
+    p3Snap.attrs[Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE
+    cHost:set_time(21.0)
+    renderer:on_frame()
+    assert.is_nil(cHost:get_kill_callouts()["p3"])
+  end)
 end)

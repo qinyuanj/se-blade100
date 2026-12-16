@@ -1,5 +1,4 @@
 local Config = require("common.kernel.api").Config
-local VisualAssets = require("client.ui_kit.api").VisualAssets
 local UiStyle = require("client.ui_kit.api").UiStyle
 local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 
@@ -8,6 +7,12 @@ local ids_match = EuiPrimitives.ids_match
 local to_int = EuiPrimitives.to_int
 
 local SessionUiTips = {}
+
+local DURATION_BANNER = 3.5
+local DURATION_NORMAL = 3.2
+
+SessionUiTips.DURATION_BANNER = DURATION_BANNER
+SessionUiTips.DURATION_NORMAL = DURATION_NORMAL
 
 local HIGH_PRIO_FX_TYPES = {
   blade_reforge         = true,
@@ -26,10 +31,10 @@ local BANNER_PRIORITY_BY_TYPE = {
 local DEFAULT_HIGH_PRIO_BANNER_PRIORITY = 10
 
 local DISABLED_ACTION_TIPS = {
-  dead     = { msg = "阵亡状态无法使用道具", duration = 1.2 },
-  stunned  = { msg = "眩晕中无法释放道具", duration = 1.2 },
-  capped   = { msg = "已达购买上限，无法重复购买", duration = 1.2 },
-  disabled = { msg = "当前状态不可购买", duration = 1.2 },
+  dead     = { msg = "阵亡状态无法使用道具", duration = DURATION_NORMAL },
+  stunned  = { msg = "眩晕中无法释放道具", duration = DURATION_NORMAL },
+  capped   = { msg = "已达购买上限，无法重复购买", duration = DURATION_NORMAL },
+  disabled = { msg = "当前状态不可购买", duration = DURATION_NORMAL },
 }
 
 local function resolve_banner_priority(evType, isHighPrio)
@@ -109,50 +114,43 @@ end
 local FX_FORMATTERS = {
   blade_reforge = function(ev, localId)
     if ids_match(ev.userId, localId) then
-      return ev.msg or "重铸完成：获得 1 把满耐久刀", 1.8, true, "重铸"
+      return ev.msg or "重铸完成：获得 1 把满耐久刀", DURATION_BANNER, true, "重铸"
     end
   end,
   leader_bounty = function(ev, localId)
     if ids_match(ev.killerId, localId) then
       if ev.msg then
-        return ev.msg, 1.8, true, "悬赏"
+        return ev.msg, DURATION_BANNER, true, "悬赏"
       end
       if ev.overflow then
-        return "击杀榜首悬赏！已满血满刀（属性已满回复）", 1.8, true, "悬赏"
+        return "击杀榜首悬赏！已满血满刀（属性已满回复）", DURATION_BANNER, true, "悬赏"
       end
       local label = SessionUiTips.resolve_reward_label(ev, "upgrade")
-      return "击杀榜首悬赏！满血满刀 + " .. label, 1.8, true, "悬赏"
+      return "击杀榜首悬赏！满血满刀 + " .. label, DURATION_BANNER, true, "悬赏"
     end
   end,
   player_kill = function(ev, localId)
     if ids_match(ev.killerId, localId) then
       if ev.isMutualKill then
-        return ev.msg or "同归于尽！击杀对手", 1.8, true, "击杀"
+        return ev.msg or "同归于尽！击杀对手", DURATION_BANNER, true, "击杀"
       end
-      if ev.suppressMultiKillPresentation then
-        return nil
-      end
-      local multiKill = VisualAssets.resolve_multi_kill_presentation(ev.multiKillCount)
-      if multiKill then
-        return ev.msg or multiKill.bannerText, 1.8, true, "多杀"
-      end
-      return ev.msg or "击杀对手！", 1.8, true, "击杀"
+      return nil
     elseif ids_match(ev.victimId, localId) then
-      return ev.msg or (ev.isMutualKill and "同归于尽！已阵亡" or "已阵亡！"), 1.8, true, "阵亡"
+      return ev.msg or (ev.isMutualKill and "同归于尽！已阵亡" or "已阵亡！"), DURATION_BANNER, true, "阵亡"
     end
   end,
   red_name_enter = function(ev)
     local nickname = ev.nickname or ev.killerName or tostring(ev.userId or "")
-    return ev.msg or str_format("红名降临：%s 达成5连杀！", nickname), 1.8, true, "红名"
+    return ev.msg or str_format("红名降临：%s 达成5连杀！", nickname), DURATION_BANNER, true, "红名"
   end,
   red_name_shutdown = function(ev)
     local killerName = ev.killerName or tostring(ev.killerId or "")
     local victimName = ev.victimName or tostring(ev.victimId or "")
-    return ev.msg or str_format("%s终结了红名玩家：%s，特此嘉奖", killerName, victimName), 1.8, true, "终结"
+    return ev.msg or str_format("%s终结了红名玩家：%s，特此嘉奖", killerName, victimName), DURATION_BANNER, true, "终结"
   end,
   keep_respawn_restored = function(ev, localId)
     if ids_match(ev.userId, localId) then
-      return ev.msg or "保级复活成功：已恢复局内成长与满血满刀", 1.8, true, "保级"
+      return ev.msg or "保级复活成功：已恢复局内成长与满血满刀", DURATION_BANNER, true, "保级"
     end
   end,
   control_applied = function(ev, localId)
@@ -160,18 +158,18 @@ local FX_FORMATTERS = {
       local isStun = ev.controlKind == "stun"
       local msg = ev.msg or UiStyle.CONTROL_TIPS[ev.controlKind]
       if msg then
-        return msg, isStun and 1.8 or 1.5, isStun, isStun and "眩晕" or nil
+        return msg, isStun and DURATION_BANNER or DURATION_NORMAL, isStun, isStun and "眩晕" or nil
       end
     end
   end,
   loot_drop_pickup = function(ev, localId)
     if ids_match(ev.userId, localId) then
       if ev.msg then
-        return ev.msg, 1.5, false, nil
+        return ev.msg, DURATION_NORMAL, false, nil
       end
       local msg = SessionUiTips.format_loot_pickup_tip(ev)
       if msg then
-        return msg, 1.5, false, nil
+        return msg, DURATION_NORMAL, false, nil
       end
     end
   end,
@@ -198,59 +196,59 @@ local FX_FORMATTERS = {
         end
       end
       if msg then
-        return msg, 1.5, false, nil
+        return msg, DURATION_NORMAL, false, nil
       end
     end
   end,
   blade_break = function(ev, localId)
     if ids_match(ev.ownerId, localId) then
       if ev.msg then
-        return ev.msg, 1.2, false, nil
+        return ev.msg, DURATION_NORMAL, false, nil
       end
       if ev.remainingBlades == 0 then
-        return "刀阵全部碎裂，3秒后重铸", 1.5, false, nil
+        return "刀阵全部碎裂，3秒后重铸", DURATION_NORMAL, false, nil
       end
-      return str_format("碎刀，剩余 %d 把", to_int(ev.remainingBlades, 0)), 1.0, false, nil
+      return str_format("碎刀，剩余 %d 把", to_int(ev.remainingBlades, 0)), DURATION_NORMAL, false, nil
     end
   end,
   player_respawn = function(ev, localId)
     if ids_match(ev.userId, localId) then
       if ev.msg then
-        return ev.msg, 1.8, false, nil
+        return ev.msg, DURATION_NORMAL, false, nil
       end
       if ev.mode == Config.RESPAWN_MODE.KEEP then
-        return "保级复活：已保留局内成长并恢复满血满刀！", 1.8, false, nil
+        return "保级复活：已保留局内成长并恢复满血满刀！", DURATION_NORMAL, false, nil
       elseif ev.mode == Config.RESPAWN_MODE.COIN then
-        return "乐园币复活：已重返战场（5秒保护）！", 1.8, false, nil
+        return "乐园币复活：已重返战场（5秒保护）！", DURATION_NORMAL, false, nil
       end
-      return "免费复活：已重返战场（5秒保护）！", 1.8, false, nil
+      return "免费复活：已重返战场（5秒保护）！", DURATION_NORMAL, false, nil
     end
   end,
   perm_item_purchased = function(ev, localId)
     if ids_match(ev.userId, localId) then
       if ev.msg then
-        return ev.msg, 1.5, false, nil
+        return ev.msg, DURATION_NORMAL, false, nil
       end
       if ev.category == "respawn_charm" then
         return str_format(
           "购买减时卡成功（%d/%d），倒计时缩短 5s",
           to_int(ev.newValue, 0),
           to_int(Config.MAX_RESPAWN_CHARMS, 12)
-        ), 1.5, false, nil
+        ), DURATION_NORMAL, false, nil
       end
       return str_format(
         "购买成功：%s（%d/%d）",
         ev.label or tostring(ev.goodsId),
         to_int(ev.newValue, 0),
         to_int(Config.MAX_PERM_STEPS, 2)
-      ), 1.5, false, nil
+      ), DURATION_NORMAL, false, nil
     end
   end,
 }
 
 function SessionUiTips.format_fx_tip(ev, localId)
   if type(ev) ~= "table" then
-    return nil, 1.2, false, nil, 0
+    return nil, DURATION_NORMAL, false, nil, 0
   end
   local evType = ev.type
   local formatter = FX_FORMATTERS[evType]
@@ -262,9 +260,9 @@ function SessionUiTips.format_fx_tip(ev, localId)
   end
   if ev.msg then
     local isHighPrio = HIGH_PRIO_FX_TYPES[evType] == true
-    return ev.msg, 1.2, isHighPrio, nil, resolve_banner_priority(evType, isHighPrio)
+    return ev.msg, isHighPrio and DURATION_BANNER or DURATION_NORMAL, isHighPrio, nil, resolve_banner_priority(evType, isHighPrio)
   end
-  return nil, 1.2, false, nil, 0
+  return nil, DURATION_NORMAL, false, nil, 0
 end
 
 return SessionUiTips

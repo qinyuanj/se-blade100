@@ -169,7 +169,11 @@ local function assert_hud_geometry_compliant(byName, rootNode, sw, sh, tag)
   assert.is_near(sw * 0.5, rects.ctrlStun.cx, 1.0, tag .. " ctrl center")
 
   assert.is_near(sw * 0.5, rects.fxBanner.cx, 1.0, tag .. " banner center")
-  assert.is_true(rects.fxBanner.x2 <= rects.miniBoard.x1 + 1e-2, tag .. " banner vs miniBoard")
+  assert.is_true(rects.miniBoard.x2 <= rects.fxBanner.x1 + 1e-2, tag .. " miniBoard left of banner")
+  assert.is_true(rects.fxBanner.x2 <= rects.statsGrid.x1 + 1e-2, tag .. " statsGrid right of banner")
+  assert.is_true(rects.miniBoard.x1 >= layout.leftSysRailX - 0.5, tag .. " miniBoard clears leftSysRail")
+  assert.is_true(rects.statsGrid.x2 <= layout.rightSysRailX + 0.5, tag .. " statsGrid clears rightSysRail")
+  assert.is_true(rects.useItem.x2 <= layout.rightSysRailX + 0.5, tag .. " useItem clears rightSysRail")
 
   if sw >= 1024 and sh >= 720 then
     assert.is_true(rects.useItem.w >= 80 - 1e-3 and rects.useItem.h >= 80 - 1e-3,
@@ -302,16 +306,20 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     hudView:UpdateLeaderArrow({ visible = true, edgeX = 1880, edgeY = 900, alpha = 1.0, distance = 42, screenAngleDeg = 45 })
 
     hudView:PushFxEvent({ type = "red_name_enter", userId = "p2", nickname = "刀王" }, "p1", 10.0)
+    hudView:PushFxEvent({ type = "loot_drop_pickup", userId = "p1", rewardKind = "upgrade", rewardId = "blade_count" }, "p1", 10.0)
     hudView:PushFxEvent({
       type = "player_hit", attackerId = "p2", victimId = "p1",
       damage = 36, maxHealth = 200, hitDirX = -1, hitDirZ = 0,
     }, "p1", 10.0)
-    hudView:PushFxEvent({ type = "player_kill", killerId = "p1", victimId = "p3", multiKillCount = 3 }, "p1", 10.0)
 
     local fctNode = fx.byName.label_fct_1
-    local mkNode = fx.byName.label_multiKill
+    local tipPanel = fx.byName.panel_whiteTip
+    local tipLabel = fx.byName.label_whiteTip
+    assert.is_nil(fx.byName.label_multiKill, "已删除死代码 label_multiKill 节点")
     assert.is_true(fctNode.Visible)
-    assert.is_true(mkNode.Visible)
+    assert.is_true(tipPanel.Visible)
+    assert.are.equal("拾取强化：刀数+1", tipLabel.Text)
+    assert.is_true(fx.byName.badge_fxBannerTag.Visible)
     assert.is_true(fx.byName.img_hitVignetteRight.Visible)
     local vignetteOpBefore = fx.byName.img_hitVignetteRight.Opacity
 
@@ -349,12 +357,16 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       assert.is_true(fx.byName.panel_ctrlStun.Visible)
       assert.is_true(fx.byName.panel_ctrlSlow.Visible)
       assert.is_true(fx.byName.panel_fxBanner.Visible)
+      assert.is_true(fx.byName.badge_fxBannerTag.Visible)
       assert.matches("刀王", fx.byName.label_fxBanner.Text)
 
       assert.is_true(fctNode.Visible)
-      assert.is_true(mkNode.Visible)
-      assert.is_near(dim[1] * 0.5, mkNode.Position.x, 1.5)
-      assert.is_near(dim[2] * 0.30, mkNode.Position.y, 1.5)
+      assert.is_true(tipPanel.Visible)
+      assert.is_near(dim[1] * 0.5, tipPanel.Position.x, 1.5)
+      local bannerRect = compute_screen_rect(fx.byName.panel_fxBanner, fx.rootNode)
+      local tipRect = compute_screen_rect(tipPanel, fx.rootNode)
+      assert_inside(tipRect, { x1 = 0, y1 = 0, x2 = dim[1], y2 = dim[2] }, dim[1] .. "x" .. dim[2] .. " whiteTip")
+      assert.are.equal(0, overlap_area(bannerRect, tipRect), dim[1] .. "x" .. dim[2] .. " whiteTip vs fxBanner")
       assert.is_true(fx.byName.img_hitVignetteRight.Visible)
       assert.is_true(fx.byName.img_hitVignetteRight.Opacity > 0 and fx.byName.img_hitVignetteRight.Opacity <= vignetteOpBefore)
       assert_vignette_full_screen(fx.byName, fx.rootNode, dim[1], dim[2], dim[1] .. "x" .. dim[2])
@@ -376,10 +388,19 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     assert.is_near(1080, fx.byName.panel_combatHud.Size.y, 0.5)
     assert.are.equal(0, fx.get_create_count())
     assert.are.equal(0, fx.get_find_count())
+    fx.set_time(13.1)
+    fx.frameSignal:Fire(0.1)
+    assert.is_true(tipPanel.Visible, "白字提示在 3.1s 时仍须保持显示")
+    assert.is_true(fx.byName.panel_fxBanner.Visible)
+    assert.matches("刀王", fx.byName.label_fxBanner.Text)
+    fx.set_time(13.25)
+    fx.frameSignal:Fire(0.15)
+    assert.is_false(tipPanel.Visible, "白字提示在 3.25s 时自动隐藏")
+    assert.is_true(fx.byName.panel_fxBanner.Visible)
     fx.set_time(14.0)
     fx.frameSignal:Fire(0.1)
-    assert.is_true(fx.byName.panel_fxBanner.Visible)
-    assert.matches("三杀", fx.byName.label_fxBanner.Text)
+    assert.is_false(fx.byName.panel_fxBanner.Visible)
+    assert.is_false(fx.byName.badge_fxBannerTag.Visible)
   end)
 
   it("B2. 弹窗压制期间缩放后解除压制，榜首箭头立即以新画布安全区落位且无单帧回弹", function()
@@ -457,7 +478,8 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     end
   end)
 
-  it("C1. CombatJuice2D:Relayout 独立验证：在播 FCT 与多杀按比例平滑重映射且自然结束", function()
+  it("C1. CombatJuice2D:Relayout 独立验证：在播 FCT 按比例平滑重映射且自然结束，死代码 spawn_multi_kill 已移除", function()
+    assert.is_nil(CombatJuice2D.spawn_multi_kill)
     local function mk_node()
       return { Visible = false, Opacity = 0, Text = "", Percent = 100, FontSize = 24, Position = { x = 0, y = 0 }, Size = { x = 10, y = 10 } }
     end
@@ -469,7 +491,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       img_hitVignetteBottom = mk_node(),
       img_hitVignetteLeft = mk_node(),
       img_hitVignetteRight = mk_node(),
-      label_multiKill = mk_node(),
       fctLabels = { mk_node(), mk_node() },
     }
     local l1 = UiLayout.Compute(1920, 1080)
@@ -478,23 +499,18 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     assert.is_function(juice.Relayout)
 
     juice:push_fx_event({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 28, maxHealth = 100 }, "p1", 1.0)
-    juice:push_fx_event({ type = "player_kill", killerId = "p1", victimId = "e1", multiKillCount = 3 }, "p1", 1.0)
     juice:step(1.2, 0.2)
     local oldX, oldY = nodes.fctLabels[1].Position.x, nodes.fctLabels[1].Position.y
     local oldFs = nodes.fctLabels[1].FontSize
 
     juice:Relayout(l2)
     assert.is_true(nodes.fctLabels[1].Visible)
-    assert.is_true(nodes.label_multiKill.Visible)
     assert.is_near(oldX * (1280 / 1920), nodes.fctLabels[1].Position.x, 1.5)
     assert.is_near(oldY * (720 / 1080), nodes.fctLabels[1].Position.y, 1.5)
     assert.is_true(nodes.fctLabels[1].FontSize < oldFs)
-    assert.is_near(640, nodes.label_multiKill.Position.x, 1.0)
-    assert.is_near(720 * 0.30, nodes.label_multiKill.Position.y, 1.0)
 
-    juice:step(3.0, 1.8)
+    juice:step(4.2, 3.0)
     assert.is_false(nodes.fctLabels[1].Visible)
-    assert.is_false(nodes.label_multiKill.Visible)
   end)
 
   it("C2. 保护态状态胶囊在多宽高比与运行期重排中界内、居中、零重叠且零节点重建", function()

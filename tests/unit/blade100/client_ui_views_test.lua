@@ -495,25 +495,33 @@ describe("blade100 client UiHudView", function()
     assert.matches("同归于尽", env.byName.label_fxBanner.Text)
     assert.are.equal(0, #tips)
 
-    view:Step(11.0)
+    view:Step(13.1)
     assert.is_true(env.byName.panel_fxBanner.Visible)
-    view:Step(11.85)
+    view:Step(13.55)
     assert.is_false(env.byName.panel_fxBanner.Visible)
 
-    view:PushFxEvent({ type = "control_applied", targetId = "p1", controlKind = "stun" }, "p1", 12.0)
+    view:PushFxEvent({ type = "control_applied", targetId = "p1", controlKind = "stun" }, "p1", 14.0)
     assert.is_true(env.byName.panel_fxBanner.Visible)
+    assert.is_true(env.byName.badge_fxBannerTag.Visible)
     assert.are.equal("眩晕", env.byName.label_fxBannerTag.Text)
-    view:Step(14.0)
+    view:Step(17.6)
     assert.is_false(env.byName.panel_fxBanner.Visible)
+    assert.is_false(env.byName.badge_fxBannerTag.Visible)
 
-    view:PushFxEvent({ type = "control_applied", targetId = "p1", controlKind = "slow" }, "p1", 14.0)
+    view:PushFxEvent({ type = "control_applied", targetId = "p1", controlKind = "slow" }, "p1", 18.0)
     assert.are.equal(1, #tips)
     assert.matches("减速", tips[1].msg)
+    assert.is_true(tips[1].dur > 3.0)
+    assert.is_true(env.byName.panel_whiteTip.Visible)
+    assert.are.equal("被冰雪球减速", env.byName.label_whiteTip.Text)
+    assert.is_true(env.byName.label_whiteTip.FontSize >= 30)
 
     view:PushFxEvent({ type = "blade_break", ownerId = "p1", remainingBlades = 4 }, "p1", 20.0)
     view:PushFxEvent({ type = "blade_break", ownerId = "p1", remainingBlades = 3 }, "p1", 20.4)
     view:PushFxEvent({ type = "blade_break", ownerId = "p1", remainingBlades = 2 }, "p1", 20.85)
     assert.are.equal(3, #tips)
+    assert.is_true(tips[2].dur > 3.0)
+    assert.is_true(tips[3].dur > 3.0)
 
     view:PushFxEvent({ type = "ice_break", killerId = "p1", dropId = "drop_18", dropKind = "upgrade", rewardKind = "upgrade", rewardId = "blade_level", dropType = 1 }, "p1", 30.0)
     view:PushFxEvent({ type = "ice_break", killerId = "p1", dropId = "drop_19", dropKind = "held", rewardKind = "held", rewardId = "Snowball" }, "p1", 30.0)
@@ -525,6 +533,12 @@ describe("blade100 client UiHudView", function()
     assert.are.equal(5, #tips)
     assert.are.equal("拾取强化：刀攻耐久+10", tips[4].msg)
     assert.are.equal("拾取道具：传送符", tips[5].msg)
+    assert.is_true(env.byName.panel_whiteTip.Visible)
+    assert.are.equal("拾取道具：传送符", env.byName.label_whiteTip.Text)
+    view:Step(33.2)
+    assert.is_true(env.byName.panel_whiteTip.Visible, "白字提示在 3.1s 时仍保持显示")
+    view:Step(33.35)
+    assert.is_false(env.byName.panel_whiteTip.Visible, "白字提示在 3.25s 后自动隐藏")
 
     assert.are.equal(0, env.get_find_count())
     view:Destroy()
@@ -687,12 +701,12 @@ describe("blade100 client UiHudView", function()
     view:PushFxEvent({ type = "player_hit", attackerId = "p1", victimId = "e1", damage = 30, maxHealth = 100 }, nil, 14.0)
     view:PushFxEvent({ type = "ice_hit", iceId = "ice_1", attackerId = "p1", damage = 15 }, nil, 14.0)
     view:PushFxEvent({ type = "blade_break", ownerId = "p1", remainingBlades = 3 }, nil, 14.0)
-    view:PushFxEvent({ type = "player_kill", killerId = "p1", victimId = "e1" }, nil, 14.0)
+    view:PushFxEvent({ type = "player_kill", killerId = "p1", victimId = "e1", isMutualKill = true }, nil, 14.0)
     assert.is_not_nil(find_visible_fct_by_text("-12"))
     assert.is_not_nil(find_visible_fct_by_text("-30!"))
     assert.is_not_nil(find_visible_fct_by_text("-15"))
     assert.is_not_nil(find_visible_fct_by_text("碎刀!"))
-    assert.is_not_nil(find_visible_fct_by_text("击杀!"))
+    assert.is_not_nil(find_visible_fct_by_text("同归于尽!"))
 
     view:Step(15.0, 1.0)
     for i = 1, 10 do
@@ -803,6 +817,74 @@ describe("blade100 client UiHudView", function()
 
     view:Destroy()
   end)
+
+  it("底部摘要在 killStreak 下发时展示连杀并在清零时刷新，且相同状态零冗余写入", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local view = UiHudView.new()
+    view:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      Vector2 = env.api.Vector2,
+      Vector4 = env.api.Vector4,
+      Color = env.api.Color,
+      Enums = env.api.Enums,
+    })
+
+    view:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeMaxDur = 20,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      killCount = 5,
+    }, 15, 1.0)
+    assert.are.equal("Lv.3 (20攻/耐) · 击杀 5", env.byName.label_topSummary.Text)
+
+    view:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeMaxDur = 20,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      killCount = 5,
+      killStreak = 3,
+    }, 15, 2.0)
+    assert.are.equal("Lv.3 (20攻/耐) · 击杀 5 · 连杀 3", env.byName.label_topSummary.Text)
+
+    env.reset_writes()
+    view:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeMaxDur = 20,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      killCount = 5,
+      killStreak = 3,
+    }, 15, 2.5)
+    assert.are.equal(0, env.get_write_count("label_topSummary", "Text"))
+
+    view:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeMaxDur = 20,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      killCount = 5,
+      killStreak = 0,
+    }, 15, 3.0)
+    assert.are.equal("Lv.3 (20攻/耐) · 击杀 5 · 连杀 0", env.byName.label_topSummary.Text)
+
+    view:Destroy()
+  end)
 end)
 
 describe("blade100 client UiRespawnShopView", function()
@@ -881,19 +963,19 @@ describe("blade100 client UiRespawnShopView", function()
     local permLvBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV]
     local permLvLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV]
     assert.are.equal("EUIImage", permLvBtn.ClassName)
-    assert.are.equal("已满档", permLvLbl.Text)
+    assert.are.equal("已购满", permLvLbl.Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, permLvBtn.Color.r)
     assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_LV])
 
     local charmBtn = env.byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM]
     local charmLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM]
-    assert.are.equal("已满档", charmLbl.Text)
+    assert.are.equal("已购满", charmLbl.Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, charmBtn.Color.r)
     assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.RESPAWN_CHARM])
 
     local permCntBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
     local permCntLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.PERM_CNT]
-    assert.are.equal("+1 永久强化", permCntLbl.Text)
+    assert.are.equal("金豆购买", permCntLbl.Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, permCntBtn.Color.r)
 
     permLvBtn.OnClicked:Fire("p1")

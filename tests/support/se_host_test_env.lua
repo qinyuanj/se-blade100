@@ -71,6 +71,8 @@ function SeHostTestEnv.make_char(opts)
     _label = opts.label,
     pos = { x = pos.x or 0, y = pos.y or 0, z = pos.z or 0 },
     yaw = opts.yaw or 0,
+    scale = make_vec3(1, 1, 1),
+    scaleHistory = {},
     attrs = {},
     Visible = true,
     destroyed = false,
@@ -85,6 +87,16 @@ function SeHostTestEnv.make_char(opts)
     end,
     SetPosition = function(self, v)
       self.pos = v
+    end,
+    GetScale = function(self)
+      return self.scale
+    end,
+    SetScale = function(self, v)
+      if type(v) ~= "table" or v.x == nil or v.y == nil or v.z == nil then
+        error("attempt to index a " .. type(v) .. " value (local 'scale')")
+      end
+      self.scale = make_vec3(v.x, v.y, v.z)
+      self.scaleHistory[#self.scaleHistory + 1] = self.scale
     end,
     GetPivot = function()
       return { LookVector = lookVector }

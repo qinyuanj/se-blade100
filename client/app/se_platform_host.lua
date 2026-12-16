@@ -208,6 +208,133 @@ function SePlatformHost.prompt_goods(e, goodsId)
   end
 end
 
+local PREFERRED_PRICE_KEYS = {
+  "GoldBean", "goldBean", "gold_bean",
+  "Gold", "gold",
+  "ParkCoin", "parkCoin", "GalleryCoin", "galleryCoin",
+  "Coin", "coin",
+  "Price", "price",
+  "Amount", "amount",
+  "Value", "value",
+  1,
+}
+
+local GOODS_ID_FIELDS = {
+  "ProductId",
+  "RawId",
+  "GoodsId",
+  "Id",
+}
+
+local function compare_deterministic_keys(a, b)
+  local ta, tb = type(a), type(b)
+  if ta ~= tb then
+    if ta == "number" then
+      return true
+    end
+    if tb == "number" then
+      return false
+    end
+    return ta < tb
+  end
+  if ta == "number" or ta == "string" then
+    return a < b
+  end
+  return tostring(a) < tostring(b)
+end
+
+local function extract_goods_price(info)
+  if not is_object_like(info) then
+    return nil
+  end
+  local price = safe_get(info, "Price")
+  if is_finite_number(price) and price > 0 then
+    return math.floor(price + 0.5)
+  elseif type(price) == "table" then
+    for i = 1, #PREFERRED_PRICE_KEYS do
+      local v = price[PREFERRED_PRICE_KEYS[i]]
+      if is_finite_number(v) and v > 0 then
+        return math.floor(v + 0.5)
+      end
+    end
+    local keys = {}
+    for k, v in pairs(price) do
+      if is_finite_number(v) and v > 0 then
+        keys[#keys + 1] = k
+      end
+    end
+    if #keys > 0 then
+      table.sort(keys, compare_deterministic_keys)
+      return math.floor(price[keys[1]] + 0.5)
+    end
+  end
+  local buyCoinNum = safe_get(info, "BuyCoinNum")
+  if is_finite_number(buyCoinNum) and buyCoinNum > 0 then
+    return math.floor(buyCoinNum + 0.5)
+  end
+  return nil
+end
+
+local function find_goods_in_collection(all, goodsId)
+  if type(all) ~= "table" then
+    return nil
+  end
+  local direct = all[goodsId]
+  if is_object_like(direct) then
+    return direct
+  end
+  local targetStr = tostring(goodsId)
+  for _, entry in ipairs(all) do
+    if is_object_like(entry) then
+      for i = 1, #GOODS_ID_FIELDS do
+        local idVal = safe_get(entry, GOODS_ID_FIELDS[i])
+        if idVal ~= nil and (idVal == goodsId or tostring(idVal) == targetStr) then
+          return entry
+        end
+      end
+    end
+  end
+  return nil
+end
+
+function SePlatformHost.make_goods_price_fn(e)
+  local cache = {}
+  return function(goodsId)
+    if goodsId == nil or goodsId == "" then
+      return nil
+    end
+    local cached = cache[goodsId]
+    if cached ~= nil then
+      return cached
+    end
+    local g = e and e.game
+    local cs = get_service_safe(g, "CommodityService")
+    if not cs then
+      return nil
+    end
+    local price = nil
+    if cs.GetGoodsInfo then
+      local ok, res = pcall(cs.GetGoodsInfo, cs, goodsId)
+      if ok and is_object_like(res) then
+        price = extract_goods_price(res)
+      end
+    end
+    if price == nil and cs.GetGoods then
+      local ok, all = pcall(cs.GetGoods, cs)
+      if ok and type(all) == "table" then
+        local entry = find_goods_in_collection(all, goodsId)
+        if entry ~= nil then
+          price = extract_goods_price(entry)
+        end
+      end
+    end
+    if price ~= nil then
+      cache[goodsId] = price
+    end
+    return price
+  end
+end
+
 function SePlatformHost.resolve_is_studio(opts, e)
   if opts and opts.isStudio ~= nil then
     return opts.isStudio == true

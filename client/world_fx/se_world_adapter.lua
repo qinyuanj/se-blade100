@@ -409,6 +409,8 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local debugMarkerStateCache = {}
   local activeRedNameBadges = {}
   local activeRedNameFrame = {}
+  local activeKillCallouts = {}
+  local activeKillCalloutFrame = {}
   local visualFrameId = 0
   local bladePool = {}
   local activeBlades = {}
@@ -1162,6 +1164,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   local remove_red_name_badge
+  local remove_kill_callout
 
   local function dispose_render_unit_cache(cache)
     for unit in pairs(cache) do
@@ -1180,6 +1183,11 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       for userId in pairs(activeRedNameBadges) do
         if remove_red_name_badge then
           remove_red_name_badge(userId)
+        end
+      end
+      for userId in pairs(activeKillCallouts) do
+        if remove_kill_callout then
+          remove_kill_callout(userId)
         end
       end
       dispose_render_unit_cache(debugMarkerStateCache)
@@ -1210,6 +1218,8 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     debugMarkerStateCache = {}
     activeRedNameBadges = {}
     activeRedNameFrame = {}
+    activeKillCallouts = {}
+    activeKillCalloutFrame = {}
     bladePool = {}
     activeBlades = {}
     slotMapPool = {}
@@ -1729,7 +1739,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     unit.ModelVisible = false
   end
 
-  local function resolve_red_name_character(userId)
+  local function resolve_player_character(userId)
     local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
     if not player and Players and Players.GetPlayers then
       local okPlayers, players = pcall(Players.GetPlayers, Players)
@@ -1761,24 +1771,195 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     return nil
   end
 
-  remove_red_name_badge = function(userId)
-    local rec = activeRedNameBadges[userId]
+  local function destroy_scene_badge_record(rec)
     if not rec then
       return
     end
-    activeRedNameBadges[userId] = nil
-    activeRedNameFrame[userId] = nil
+    local label = rec.label
+    if label then
+      safe_set(label, "Visible", false)
+      if safe_get(label, "RemoveFromParent") then
+        pcall(label.RemoveFromParent, label)
+      end
+      if safe_get(label, "Destroy") then
+        pcall(label.Destroy, label)
+      end
+    end
     local root = rec.root
     if root then
+      safe_set(root, "Visible", false)
       if safe_get(root, "RemoveFromParent") then
         pcall(root.RemoveFromParent, root)
       end
-      if safe_get(root, "Release") then
-        pcall(root.Release, root)
-      elseif safe_get(root, "Destroy") then
+      if safe_get(root, "Destroy") then
         pcall(root.Destroy, root)
+      elseif safe_get(root, "Release") then
+        pcall(root.Release, root)
       end
     end
+  end
+
+  local function remove_scene_badge(activeMap, frameMap, userId)
+    local rec = activeMap[userId]
+    if not rec then
+      return
+    end
+    activeMap[userId] = nil
+    frameMap[userId] = nil
+    destroy_scene_badge_record(rec)
+  end
+
+  remove_red_name_badge = function(userId)
+    remove_scene_badge(activeRedNameBadges, activeRedNameFrame, userId)
+  end
+
+  remove_kill_callout = function(userId)
+    remove_scene_badge(activeKillCallouts, activeKillCalloutFrame, userId)
+  end
+
+  local function sync_scene_text_badge(
+    activeMap,
+    frameMap,
+    removeFn,
+    userId,
+    labelName,
+    text,
+    fontSize,
+    offsetY,
+    width,
+    height,
+    textColorSpec,
+    outlineColorSpec,
+    outlineWidth
+  )
+    if hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New then
+      return false
+    end
+    local char = resolve_player_character(userId)
+    if not char then
+      removeFn(userId)
+      return false
+    end
+
+    local tr = (textColorSpec and textColorSpec.r) or 255
+    local tg = (textColorSpec and textColorSpec.g) or 255
+    local tb = (textColorSpec and textColorSpec.b) or 255
+    local ta = (textColorSpec and textColorSpec.a) or 255
+    local or_ = (outlineColorSpec and outlineColorSpec.r) or 16
+    local og = (outlineColorSpec and outlineColorSpec.g) or 18
+    local ob = (outlineColorSpec and outlineColorSpec.b) or 24
+    local oa = (outlineColorSpec and outlineColorSpec.a) or 255
+
+    local rec = activeMap[userId]
+    if rec and (rec.unit ~= char or rec.offsetY ~= offsetY) then
+      removeFn(userId)
+      rec = nil
+    end
+
+    if not rec then
+      local okRoot, root = pcall(
+        SceneGui.CreateSceneNodeAttachUnit,
+        SceneGui,
+        char,
+        "",
+        vec3New(0.0, offsetY, 0.0),
+        true,
+        { MaxVisibleDistance = VisualAssets.CLIENT_VIEW_DISTANCE }
+      )
+      if not okRoot or not root then
+        return false
+      end
+
+      local textColor = (e.Color and e.Color.New) and e.Color.New(tr, tg, tb, ta)
+        or { r = tr, g = tg, b = tb, a = ta }
+      local outlineColor = (e.Color and e.Color.New) and e.Color.New(or_, og, ob, oa)
+        or { r = or_, g = og, b = ob, a = oa }
+      local size = vec2New and vec2New(width, height) or { x = width, y = height }
+
+      local labelProps = {
+        Parent = root,
+        Name = labelName,
+        Text = text,
+        TextColor = textColor,
+        FontSize = fontSize,
+        Size = size,
+        OutlineEnabled = true,
+        OutlineWidth = outlineWidth,
+        OutlineColor = outlineColor,
+      }
+      if vec2New then
+        labelProps.Anchor = vec2New(0.5, 0.5)
+      end
+      local hCenter = resolve_enum_member(safe_get(enumsLib, "EUITextHorizontalAlignment"), "Center")
+      if hCenter ~= nil then
+        labelProps.TextHorizontalAlignment = hCenter
+      end
+      local vCenter = resolve_enum_member(safe_get(enumsLib, "EUITextVerticalAlignment"), "Center")
+      if vCenter ~= nil then
+        labelProps.TextVerticalAlignment = vCenter
+      end
+
+      local okLabel, label = pcall(World.CreateUnit, World, "EUITextLabel", labelProps)
+      if not okLabel or not label then
+        destroy_scene_badge_record({ root = root })
+        return false
+      end
+
+      rec = {
+        root = root,
+        label = label,
+        unit = char,
+        offsetY = offsetY,
+        text = text,
+        fontSize = fontSize,
+        width = width,
+        height = height,
+        tr = tr,
+        tg = tg,
+        tb = tb,
+        ta = ta,
+        or_ = or_,
+        og = og,
+        ob = ob,
+        oa = oa,
+        outlineWidth = outlineWidth,
+      }
+      activeMap[userId] = rec
+    else
+      if rec.text ~= text then
+        safe_set(rec.label, "Text", text)
+        rec.text = text
+      end
+      if rec.fontSize ~= fontSize then
+        safe_set(rec.label, "FontSize", fontSize)
+        rec.fontSize = fontSize
+      end
+      if rec.width ~= width or rec.height ~= height then
+        local size = vec2New and vec2New(width, height) or { x = width, y = height }
+        safe_set(rec.label, "Size", size)
+        rec.width = width
+        rec.height = height
+      end
+      if rec.tr ~= tr or rec.tg ~= tg or rec.tb ~= tb or rec.ta ~= ta then
+        local textColor = (e.Color and e.Color.New) and e.Color.New(tr, tg, tb, ta)
+          or { r = tr, g = tg, b = tb, a = ta }
+        safe_set(rec.label, "TextColor", textColor)
+        rec.tr, rec.tg, rec.tb, rec.ta = tr, tg, tb, ta
+      end
+      if rec.or_ ~= or_ or rec.og ~= og or rec.ob ~= ob or rec.oa ~= oa then
+        local outlineColor = (e.Color and e.Color.New) and e.Color.New(or_, og, ob, oa)
+          or { r = or_, g = og, b = ob, a = oa }
+        safe_set(rec.label, "OutlineColor", outlineColor)
+        rec.or_, rec.og, rec.ob, rec.oa = or_, og, ob, oa
+      end
+      if rec.outlineWidth ~= outlineWidth then
+        safe_set(rec.label, "OutlineWidth", outlineWidth)
+        rec.outlineWidth = outlineWidth
+      end
+    end
+
+    frameMap[userId] = visualFrameId
+    return true
   end
 
   function visuals.begin_frame()
@@ -1841,66 +2022,59 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     update_held_unit(heldUnit, x, y, z)
   end
 
-  function visuals.sync_red_name_badge(userId, displayName, killStreak)
-    if hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New then
-      return false
-    end
-    local char = resolve_red_name_character(userId)
-    if not char then
-      remove_red_name_badge(userId)
-      return false
-    end
+  function visuals.sync_red_name_badge(userId, displayName, killStreak, isRedName)
+    local redMode = (isRedName ~= false)
+    local cfg = redMode and (VisualAssets.RED_NAME_BADGE or {}) or (VisualAssets.KILL_STREAK_BADGE or {})
     local text = string.format("%s [%d]", tostring(displayName or userId), math.floor(tonumber(killStreak) or 0))
-    local rec = activeRedNameBadges[userId]
-    if rec and rec.unit ~= char then
-      remove_red_name_badge(userId)
-      rec = nil
-    end
-    if not rec then
-      local cfg = VisualAssets.RED_NAME_BADGE
-      local okRoot, root = pcall(
-        SceneGui.CreateSceneNodeAttachUnit,
-        SceneGui,
-        char,
-        "",
-        vec3New(0.0, cfg.offsetY or 3.0, 0.0),
-        true,
-        { MaxVisibleDistance = VisualAssets.CLIENT_VIEW_DISTANCE }
-      )
-      if not okRoot or not root then
-        return false
-      end
-      local color = cfg.textColor or { r = 230, g = 32, b = 32, a = 255 }
-      local textColor = e.Color and e.Color.New
-        and e.Color.New(color.r or 230, color.g or 32, color.b or 32, color.a or 255)
-        or color
-      local size = e.Vector2 and e.Vector2.New
-        and e.Vector2.New(cfg.width or 320, cfg.height or 64)
-        or { x = cfg.width or 320, y = cfg.height or 64 }
-      local okLabel, label = pcall(World.CreateUnit, World, "EUITextLabel", {
-        Parent = root,
-        Name = "RedNameBadgeText",
-        Text = text,
-        TextColor = textColor,
-        FontSize = cfg.fontSize or 36,
-        Size = size,
-        OutlineEnabled = true,
-        OutlineWidth = 2,
-      })
-      if not okLabel or not label then
-        if safe_get(root, "RemoveFromParent") then
-          pcall(root.RemoveFromParent, root)
-        end
-        return false
-      end
-      rec = { root = root, label = label, unit = char, text = text }
-      activeRedNameBadges[userId] = rec
-    elseif rec.text ~= text then
-      safe_set(rec.label, "Text", text)
-      rec.text = text
-    end
-    activeRedNameFrame[userId] = visualFrameId
-    return true
+    local defaultOffsetY = redMode and 3.0 or 3.15
+    local defaultWidth = redMode and 320 or 300
+    local defaultHeight = redMode and 64 or 56
+    local defaultFontSize = redMode and 36 or 28
+    local defaultColor = redMode
+      and { r = 230, g = 32, b = 32, a = 255 }
+      or { r = 255, g = 255, b = 255, a = 255 }
+    local defaultOutlineColor = redMode
+      and { r = 20, g = 10, b = 12, a = 255 }
+      or { r = 16, g = 18, b = 24, a = 255 }
+    return sync_scene_text_badge(
+      activeRedNameBadges,
+      activeRedNameFrame,
+      remove_red_name_badge,
+      userId,
+      "RedNameBadgeText",
+      text,
+      cfg.fontSize or defaultFontSize,
+      cfg.offsetY or defaultOffsetY,
+      cfg.width or defaultWidth,
+      cfg.height or defaultHeight,
+      cfg.textColor or defaultColor,
+      cfg.outlineColor or defaultOutlineColor,
+      cfg.outlineWidth or 2
+    )
+  end
+
+  function visuals.sync_kill_callout(userId, text, fontSize, isRedName)
+    local cfg = VisualAssets.KILL_CALLOUT or {}
+    local labelText = tostring(text or cfg.singleKillText or "击杀！")
+    local labelFontSize = math.floor(tonumber(fontSize) or cfg.singleKillFontSize or 56)
+    local offsetY = (isRedName == true)
+      and (cfg.redNameOffsetY or 3.55)
+      or (cfg.offsetY or 3.90)
+    return sync_scene_text_badge(
+      activeKillCallouts,
+      activeKillCalloutFrame,
+      remove_kill_callout,
+      userId,
+      "KillCalloutText",
+      labelText,
+      labelFontSize,
+      offsetY,
+      cfg.width or 480,
+      cfg.height or 112,
+      cfg.textColor or { r = 255, g = 42, b = 42, a = 255 },
+      cfg.outlineColor or { r = 24, g = 8, b = 10, a = 255 },
+      cfg.outlineWidth or 3
+    )
   end
 
   function visuals.sync_debug_marker(x, y, z, sx, sy, sz, r, gVal, b)
@@ -2264,6 +2438,12 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     for uid in pairs(activeRedNameBadges) do
       if activeRedNameFrame[uid] ~= visualFrameId then
         remove_red_name_badge(uid)
+      end
+    end
+
+    for uid in pairs(activeKillCallouts) do
+      if activeKillCalloutFrame[uid] ~= visualFrameId then
+        remove_kill_callout(uid)
       end
     end
 

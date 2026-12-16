@@ -538,6 +538,7 @@ describe("blade100 client UiLayout", function()
     assert.is_false(rects_overlap(miniRect, useRect), "迷你榜与主动道具格不得重叠")
     assert.is_false(rects_overlap(miniRect, z.jump), "迷你榜不得落入右下跳跃区")
 
+    assert.is_true(layout.respawn.modalW <= layout.rightSysRailX - layout.leftSysRailX + 1e-6)
     assert.is_true(layout.respawn.modalW <= layout.sw - 2 * layout.safeX + 1e-6)
     assert.is_true(layout.respawn.modalH <= layout.sh + 1e-6)
     assert.are.equal(
@@ -548,10 +549,11 @@ describe("blade100 client UiLayout", function()
     assert.is_true(layout.leaderboard.modalH <= layout.sh + 1e-6)
   end
 
-  it("ClampLeaderArrow 在多画幅下将越界点裁剪出顶部系统栏、左右刘海、左下摇杆与右下跳跃热区", function()
+  it("ClampLeaderArrow 在多画幅下将越界点裁剪出顶部系统栏、左右系统栏/刘海、左下摇杆与右下跳跃热区", function()
     local resolutions = {
       { 1920, 1080, nil },
       { 2340, 1080, 40 },
+      { 2400, 1080, nil },
       { 1280, 720, nil },
     }
 
@@ -568,6 +570,8 @@ describe("blade100 client UiLayout", function()
         { sw * 0.5, sh - 5 },
         { -50, sh * 0.6 },
         { sw + 50, sh * 0.6 },
+        { 90, sh - 364 },
+        { sw - 80, sh * 0.55 },
         { 0, 0 },
         { 10, 10 },
         { joy.x2 - 5, joy.y2 - 5 },
@@ -584,8 +588,8 @@ describe("blade100 client UiLayout", function()
         assert.is_true(type(cx) == "number" and cx == cx and cx < math.huge)
         assert.is_true(type(cy) == "number" and cy == cy and cy < math.huge)
 
-        assert.is_true(cx >= layout.safeX + margin - 1e-5)
-        assert.is_true(cx <= sw - layout.safeX - margin + 1e-5)
+        assert.is_true(cx >= layout.leftSysRailX + margin - 1e-5)
+        assert.is_true(cx <= layout.rightSysRailX - margin + 1e-5)
         assert.is_true(cy >= margin - 1e-5)
         assert.is_true(cy <= layout.topSafeY - margin + 1e-5)
 
@@ -641,9 +645,13 @@ describe("blade100 client UiLayout", function()
       assert.is_false(overlap(gmRect, z.centerClear))
       assert.is_false(overlap(gmRect, statsRect))
 
+      local respawnRect = rect_from_center(l.respawn.modalCenter.x, l.respawn.modalCenter.y, l.respawn.modalW, l.respawn.modalH)
+      assert.is_true(respawnRect.x1 >= l.leftSysRailX - 1e-4)
+      assert.is_true(respawnRect.x2 <= l.rightSysRailX + 1e-4)
+      assert.is_true(l.respawn.modalH >= sh * 0.85 - 1e-4)
       assert.is_true(l.respawn.topSection.y > l.respawn.midSection.y)
       assert.is_true(l.respawn.midSection.y > l.respawn.bottomSection.y)
-      assert.is_near(176, l.respawn.bottomSection.h, 1e-4)
+      assert.is_near(138, l.respawn.bottomSection.h, 1e-4)
     end
   end)
 end)

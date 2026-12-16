@@ -608,6 +608,7 @@ function Protocol.build_hud_payload(playerState, now)
     heldItem = heldItem,
     canUseHeldItem = (state == Config.PLAYER_STATE.ALIVE) and (heldItem ~= "") and (stunRemain <= 0.0),
     killCount = playerState.killCount or 0,
+    killStreak = playerState.killStreak or 0,
     isLeader = playerState.isLeader == true,
     respawnCount = playerState.respawnCount or 0,
     respawnRemain = math.max(0.0, playerState.respawnRemain or 0.0),
@@ -626,6 +627,63 @@ function Protocol.build_hud_payload(playerState, now)
   }
 end
 
+local function build_pre_death_stats(playerState)
+  local snap = playerState and playerState.deathSnapshot
+  if type(snap) ~= "table" then
+    return nil
+  end
+  local base = nil
+  if type(snap.preDeathStats) == "table" then
+    base = snap.preDeathStats
+  elseif type(snap.stats) == "table" then
+    base = snap.stats
+  elseif type(snap.permStats) == "table" then
+    base = Stats.compute(snap.permStats, snap.runStats, false, snap.isRedName)
+  elseif type(playerState.stats) == "table" then
+    base = playerState.stats
+  else
+    base = Stats.compute(playerState.permStats, snap.runStats, false, playerState.isRedName)
+  end
+
+  local bladeLevel = Stats.clamp(base.bladeLevel or Config.BASE_LEVEL, Config.BASE_LEVEL, Config.MAX_LEVEL)
+  local bladeCount = Stats.clamp(base.bladeCount or Config.BASE_BLADE_COUNT, Config.BASE_BLADE_COUNT, Config.MAX_BLADE_COUNT)
+  local bladeSpeedDeg = Stats.clamp(base.bladeSpeedDeg or Config.BASE_BLADE_SPEED_DEG, Config.BASE_BLADE_SPEED_DEG, Config.MAX_BLADE_SPEED_DEG)
+  local bladeLength = Stats.clamp(base.bladeLength or Config.BASE_BLADE_LENGTH, Config.BASE_BLADE_LENGTH, Config.MAX_BLADE_LENGTH)
+  local walkSpeed = base.walkSpeed or Config.BASE_WALK_SPEED
+  local maxHealth = base.maxHealth or Config.BASE_MAX_HEALTH
+  local moveSteps = base.moveSteps
+  if type(moveSteps) ~= "number" then
+    moveSteps = Stats.clamp(
+      Stats.round(((walkSpeed / Config.BASE_WALK_SPEED) - 1.0) / Config.STEP_WALK_SPEED_PCT),
+      0,
+      Config.MAX_MOVE_STEPS
+    )
+  end
+  local hpSteps = base.hpSteps
+  if type(hpSteps) ~= "number" then
+    hpSteps = Stats.clamp(
+      Stats.round(((maxHealth / Config.BASE_MAX_HEALTH) - 1.0) / Config.STEP_MAX_HEALTH_PCT),
+      0,
+      Config.MAX_HP_STEPS
+    )
+  end
+
+  return {
+    deathId = snap.deathId,
+    bladeLevel = bladeLevel,
+    bladeMaxDur = base.bladeMaxDur or Stats.blade_max_dur(bladeLevel),
+    bladeCount = bladeCount,
+    bladeSpeedDeg = bladeSpeedDeg,
+    bladeLength = bladeLength,
+    walkSpeed = walkSpeed,
+    maxHealth = maxHealth,
+    moveSteps = moveSteps,
+    hpSteps = hpSteps,
+    runStats = Stats.copy_stats(snap.runStats),
+    heldItem = snap.heldItem or "",
+  }
+end
+
 function Protocol.build_respawn_payload(playerState, now, extra)
   local tNow = now or 0.0
   local opts = extra or {}
@@ -641,6 +699,7 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   local displaySeconds = (remain > 1e-9) and math.ceil(remain - 1e-9) or 0
   local perm = Stats.copy_stats(playerState.permStats, Config.MAX_PERM_STEPS)
   local charms = Stats.clamp(playerState.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
+  local preDeathStats = isDead and build_pre_death_stats(playerState) or nil
 
   return {
     kind = "respawn_state",
@@ -653,6 +712,7 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     respawnCount = playerState.respawnCount or 0,
     permRespawnCharmCount = charms,
     permStats = perm,
+    preDeathStats = preDeathStats,
     permCaps = Protocol.build_perm_caps(perm, charms),
     shopItems = Protocol.build_shop_items(perm, charms, isDead),
     isPaused = isPaused,

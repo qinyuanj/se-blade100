@@ -743,15 +743,24 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
   local bladeLevel = to_int(hudStats.bladeLevel, 1)
   local bladeMaxDur = to_int(hudStats.bladeMaxDur, 10)
   local killCount = to_int(hudStats.killCount, 0)
-  if cache._sumLv ~= bladeLevel or cache._sumDur ~= bladeMaxDur or cache._sumKill ~= killCount then
+  local killStreak = hudStats.killStreak ~= nil and max(0, to_int(hudStats.killStreak, 0)) or nil
+  if cache._sumLv ~= bladeLevel or cache._sumDur ~= bladeMaxDur
+    or cache._sumKill ~= killCount or cache._sumStreak ~= killStreak then
     cache._sumLv = bladeLevel
     cache._sumDur = bladeMaxDur
     cache._sumKill = killCount
+    cache._sumStreak = killStreak
+    local summaryText
+    if killStreak ~= nil then
+      summaryText = str_format("Lv.%d (%d攻/耐) · 击杀 %d · 连杀 %d", bladeLevel, bladeMaxDur, killCount, killStreak)
+    else
+      summaryText = str_format("Lv.%d (%d攻/耐) · 击杀 %d", bladeLevel, bladeMaxDur, killCount)
+    end
     set_text(
       cache,
       "topSummaryText",
       nodes.label_topSummary,
-      str_format("Lv.%d (%d攻/耐) · 击杀 %d", bladeLevel, bladeMaxDur, killCount)
+      summaryText
     )
   end
   set_visible(cache, "leaderBadgeVisible", nodes.badge_leaderTop, hudStats.isLeader == true)

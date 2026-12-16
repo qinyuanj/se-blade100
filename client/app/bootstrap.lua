@@ -18,6 +18,7 @@ local Init = {}
 local GM_EVENT_NAME = (Config.EVENTS and Config.EVENTS.GM) or "Blade100_GM"
 local EMPTY_ATTRS = {}
 local RELAYOUT_MIN_DELTA_PX = 2.0
+local DEBUG_TIP_DURATION = 3.2
 
 local get_env = SePlatformHost.get_env
 local safe_get = SePlatformHost.safe_get
@@ -29,6 +30,7 @@ local get_viewport_size = SePlatformHost.get_viewport_size
 local is_object_like = SePlatformHost.is_object_like
 local disconnect_handle = SePlatformHost.disconnect_handle
 local make_show_tips_fn = SePlatformHost.make_show_tips_fn
+local make_goods_price_fn = SePlatformHost.make_goods_price_fn
 local prompt_goods = SePlatformHost.prompt_goods
 local resolve_is_studio = SePlatformHost.resolve_is_studio
 
@@ -77,7 +79,8 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
   local localUserId = safe_get(localPlayer, "UserId")
     or (worldPort and worldPort.get_local_user_id and worldPort.get_local_user_id())
   local euiManager = get_eui_manager(e)
-  local rawShowTips = make_show_tips_fn(e)
+  local injectedShowTips = opts and opts.showTips or nil
+  local rawShowTips = injectedShowTips or make_show_tips_fn(e)
   local logger = opts and opts.logger or nil
 
   local sendIntentFn = actions.sendIntent
@@ -170,7 +173,7 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
     onOpenLeaderboards = function()
       safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
     end,
-    showTipsFn = rawShowTips,
+    showTipsFn = injectedShowTips,
   })
   if localUserId ~= nil then
     hudView:SetLocalUserId(localUserId)
@@ -186,6 +189,7 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
     Vector4 = e.Vector4,
     Color = e.Color,
     Enums = e.Enums,
+    getGoodsPrice = make_goods_price_fn(e),
     onBuyShopItem = actions.onBuyShopItem,
     onCancelPause = actions.onCancelPause,
   })
@@ -280,6 +284,22 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
     end)
   end))
 
+  local function present_white_tip(msg, duration)
+    if type(msg) ~= "string" or msg == "" then
+      return
+    end
+    if is_panel_alive() and hudView.initialized then
+      local now = actions.readServerTime and actions.readServerTime() or nil
+      safe_view_call("HudView", hudView.PushFxEvent, hudView, {
+        type = "white_tip",
+        msg = msg,
+        duration = duration,
+      }, localUserIdState:now(), now)
+      return
+    end
+    rawShowTips(msg, duration)
+  end
+
   local sessionPort = {
     localUserId = localUserId,
     on_state_change = function(snapshot, dirty)
@@ -337,7 +357,7 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
       elseif cmd.kind == "prompt_goods" then
         prompt_goods(e, cmd.goodsId)
       elseif cmd.kind == "show_action_tip" then
-        rawShowTips(cmd.msg, cmd.duration)
+        present_white_tip(cmd.msg, cmd.duration)
       end
       return nil
     end,
@@ -352,6 +372,7 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
     },
     sessionPort = sessionPort,
     rawShowTips = rawShowTips,
+    show_white_tip = present_white_tip,
     sync_viewport_relayout = sync_viewport_relayout,
     step_hud_view = function(now, dt)
       safe_view_call("HudView", hudView.Step, hudView, now, dt)
@@ -556,6 +577,7 @@ local function mount_session(opts)
         end
       end,
       onCombatFx = dispatch_combat_fx,
+      readServerTime = read_server_time,
     })
   end
   if panels then
@@ -573,13 +595,13 @@ local function mount_session(opts)
   })
   local leaderTracker = LeaderTracker.new(clientHost)
 
-  local rawShowTips = (panels and panels.rawShowTips) or make_show_tips_fn(e)
+  local showTips = (panels and panels.show_white_tip) or (opts.showTips or make_show_tips_fn(e))
   local gmView = (isStudio and panels and panels.views and panels.views.gm) or nil
 
   local function toggle_hitbox_debug()
     local nextEnabled = not renderer:is_hitbox_debug_enabled()
     renderer:set_hitbox_debug_enabled(nextEnabled)
-    rawShowTips(nextEnabled and "逻辑半径/刀尖调试: 开启" or "逻辑半径/刀尖调试: 关闭", 1.2)
+    showTips(nextEnabled and "逻辑半径/刀尖调试: 开启" or "逻辑半径/刀尖调试: 关闭", DEBUG_TIP_DURATION)
   end
 
   if opts.bindUseItem then
@@ -666,7 +688,7 @@ local function mount_session(opts)
           end
           if payload.ok == false then
             local tipMsg = GmProtocol.format_ack_error(payload.reason)
-            rawShowTips(tipMsg, 1.5)
+            showTips(tipMsg, DEBUG_TIP_DURATION)
           end
           return
         end
