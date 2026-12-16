@@ -50,10 +50,7 @@ function Stats.blade_max_dur(level)
   return Config.BASE_BLADE_DUR + Config.STEP_BLADE_DUR * (clampedLv - Config.BASE_LEVEL)
 end
 
-function Stats.compute_walk_speed(permStats, runStats, isSlowed, isSpeedBoosted, isStunned)
-  if isStunned == true then
-    return 0.0
-  end
+function Stats.compute_walk_speed(permStats, runStats, isSlowed, isSpeedBoosted)
   local moveBonus = ((permStats and permStats.move) or 0) + ((runStats and runStats.move) or 0)
   local moveSteps = Stats.clamp(moveBonus, 0, Config.MAX_MOVE_STEPS)
   local walkPct = Stats.clamp(moveSteps * Config.STEP_WALK_SPEED_PCT, 0, Config.MAX_WALK_SPEED_BONUS)
@@ -252,17 +249,14 @@ function Stats.apply_invulnerable_state(player, duration, now, opts)
   }
 end
 
-function Stats.apply_speed_boost_state(player, now, duration, opts)
+function Stats.apply_speed_boost_state(player, now, duration)
   local tNow = now or 0.0
   local dur = duration or Config.SPEED_BOOST_DURATION
-  local cfg = opts or {}
 
   player.speedBoostEnd = math.max(player.speedBoostEnd or 0.0, tNow + dur)
-  if cfg.recomputeStats ~= false then
-    local isSlowed = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
-    local isSpeedBoosted = ((player.speedBoostEnd or 0.0) - TIME_EPS) > tNow
-    player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
-  end
+  local isSlowed = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
+  local isSpeedBoosted = ((player.speedBoostEnd or 0.0) - TIME_EPS) > tNow
+  player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
   return {
     speedBoostEnd = player.speedBoostEnd,
     duration = dur,

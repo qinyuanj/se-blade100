@@ -56,6 +56,14 @@ end
 local HudSurvivalSection = {}
 HudSurvivalSection.__index = HudSurvivalSection
 
+local function compute_ctrl_pill_inner_metrics(w, h, scale)
+  local iconSize = max(8, floor(h * 0.62))
+  local padL = min(5 * scale, max(2, w * 0.03))
+  local lblLeft = padL + iconSize + max(2, 3 * scale)
+  local lblW = max(1, w - lblLeft - padL)
+  return iconSize, padL, lblLeft, lblW
+end
+
 local function compute_metrics(layout)
   local scale = layout.scale
   local hud = layout.hud
@@ -121,10 +129,7 @@ local function compute_metrics(layout)
   local ctrlW = max(1, min(168 * scale, maxCtrlW))
   local ctrlH = max(12, min(40 * scale, sh * 0.08))
   local ctrlStepX = ctrlW + ctrlGap
-  local ctrlIconSize = max(8, floor(ctrlH * 0.62))
-  local ctrlPadL = min(5 * scale, max(2, ctrlW * 0.03))
-  local ctrlLblLeft = ctrlPadL + ctrlIconSize + max(2, 3 * scale)
-  local ctrlLblW = max(1, ctrlW - ctrlLblLeft - ctrlPadL)
+  local ctrlLblW = select(4, compute_ctrl_pill_inner_metrics(ctrlW, ctrlH, scale))
   local ctrlFs = min(
     EuiPrimitives.fit_font(fsMicro, ctrlH, 0.85, 9),
     max(9, floor(ctrlLblW / 6.2))
@@ -166,8 +171,7 @@ local function build_control_pill(world, api, parent, name, meta, x, y, w, h, sc
     touchEnabled = false,
     zOrder       = 12,
   }, api)
-  local iconSize = max(8, floor(h * 0.62))
-  local padL = min(5 * scale, max(2, w * 0.03))
+  local iconSize, padL, lblLeft, lblW = compute_ctrl_pill_inner_metrics(w, h, scale)
   local icon = UiStyle.CreateImage(world, {
     parent       = pill,
     name         = name .. "_icon",
@@ -178,8 +182,6 @@ local function build_control_pill(world, api, parent, name, meta, x, y, w, h, sc
     h            = iconSize,
     touchEnabled = false,
   }, api)
-  local lblLeft = padL + iconSize + max(2, 3 * scale)
-  local lblW = max(1, w - lblLeft - padL)
   local hAlignLeft = api.Enums and api.Enums.EUITextHorizontalAlignment and api.Enums.EUITextHorizontalAlignment.Left
   local label = UiStyle.CreateLabel(world, {
     parent       = pill,
@@ -202,11 +204,8 @@ local function apply_ctrl_pill_inner(layoutCache, keyPrefix, pill, ctrlW, ctrlH,
     return
   end
   set_size(layoutCache, keyPrefix .. "_root_sz", pill.root, ctrlW, ctrlH, api)
-  local iconSize = max(8, floor(ctrlH * 0.62))
-  local padL = min(5 * scale, max(2, ctrlW * 0.03))
+  local iconSize, padL, lblLeft, lblW = compute_ctrl_pill_inner_metrics(ctrlW, ctrlH, scale)
   set_rect(layoutCache, keyPrefix .. "_icon", pill.icon, iconSize * 0.5 + padL, ctrlH * 0.5, iconSize, iconSize, api)
-  local lblLeft = padL + iconSize + max(2, 3 * scale)
-  local lblW = max(1, ctrlW - lblLeft - padL)
   relayout_label(layoutCache, keyPrefix .. "_lbl", pill.label, lblLeft + lblW * 0.5, ctrlH * 0.5, lblW, ctrlH, ctrlFs, api)
 end
 

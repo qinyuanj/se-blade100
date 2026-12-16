@@ -1457,80 +1457,51 @@ local L1_SLAB_CROSS_HIGH = SpatialTopology.L1_Y - 0.25
 local L2_SLAB_CROSS_LOW = SpatialTopology.L2_Y - SpatialTopology.SLAB_THICKNESS - 0.05
 local L2_SLAB_CROSS_HIGH = SpatialTopology.L2_Y - 0.25
 
+function SpatialTopology.crosses_combat_slab(ay, by)
+  local yA = ay or 0.0
+  local yB = by or 0.0
+  local loFoot = yA < yB and yA or yB
+  local hiFoot = yA > yB and yA or yB
+  return (loFoot < L1_SLAB_CROSS_LOW and hiFoot >= L1_SLAB_CROSS_HIGH)
+    or (loFoot < L2_SLAB_CROSS_LOW and hiFoot >= L2_SLAB_CROSS_HIGH)
+end
+
+local function clip_segment_axis(origin, delta, minBound, maxBound, tMin, tMax)
+  if abs(delta) < RAY_EPS then
+    if origin < minBound or origin > maxBound then
+      return nil
+    end
+    return tMin, tMax
+  end
+
+  local inv = 1.0 / delta
+  local t1 = (minBound - origin) * inv
+  local t2 = (maxBound - origin) * inv
+  if t1 > t2 then
+    t1, t2 = t2, t1
+  end
+  if t1 > tMin then
+    tMin = t1
+  end
+  if t2 < tMax then
+    tMax = t2
+  end
+  if tMin > tMax then
+    return nil
+  end
+  return tMin, tMax
+end
+
 local function segment_hits_aabb_3d(x1, y1, z1, x2, y2, z2, minX, maxX, minY, maxY, minZ, maxZ)
   local tMin = 0.0
   local tMax = 1.0
 
-  local dx = x2 - x1
-  if abs(dx) < RAY_EPS then
-    if x1 < minX or x1 > maxX then
-      return false
-    end
-  else
-    local inv = 1.0 / dx
-    local t1 = (minX - x1) * inv
-    local t2 = (maxX - x1) * inv
-    if t1 > t2 then
-      t1, t2 = t2, t1
-    end
-    if t1 > tMin then
-      tMin = t1
-    end
-    if t2 < tMax then
-      tMax = t2
-    end
-    if tMin > tMax then
-      return false
-    end
-  end
-
-  local dy = y2 - y1
-  if abs(dy) < RAY_EPS then
-    if y1 < minY or y1 > maxY then
-      return false
-    end
-  else
-    local inv = 1.0 / dy
-    local t1 = (minY - y1) * inv
-    local t2 = (maxY - y1) * inv
-    if t1 > t2 then
-      t1, t2 = t2, t1
-    end
-    if t1 > tMin then
-      tMin = t1
-    end
-    if t2 < tMax then
-      tMax = t2
-    end
-    if tMin > tMax then
-      return false
-    end
-  end
-
-  local dz = z2 - z1
-  if abs(dz) < RAY_EPS then
-    if z1 < minZ or z1 > maxZ then
-      return false
-    end
-  else
-    local inv = 1.0 / dz
-    local t1 = (minZ - z1) * inv
-    local t2 = (maxZ - z1) * inv
-    if t1 > t2 then
-      t1, t2 = t2, t1
-    end
-    if t1 > tMin then
-      tMin = t1
-    end
-    if t2 < tMax then
-      tMax = t2
-    end
-    if tMin > tMax then
-      return false
-    end
-  end
-
-  return tMax >= 0.0 and tMin <= 1.0
+  tMin, tMax = clip_segment_axis(x1, x2 - x1, minX, maxX, tMin, tMax)
+  if tMin == nil then return false end
+  tMin, tMax = clip_segment_axis(y1, y2 - y1, minY, maxY, tMin, tMax)
+  if tMin == nil then return false end
+  tMin, tMax = clip_segment_axis(z1, z2 - z1, minZ, maxZ, tMin, tMax)
+  return tMin ~= nil
 end
 
 local function is_climb_top_mouth_pair(ax, ay, az, bx, by, bz)
@@ -1605,10 +1576,7 @@ function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, max
 
   local loFoot = yA < yB and yA or yB
   local hiFoot = yA > yB and yA or yB
-  local crossesL1 = (loFoot < L1_SLAB_CROSS_LOW) and (hiFoot >= L1_SLAB_CROSS_HIGH)
-  local crossesL2 = (loFoot < L2_SLAB_CROSS_LOW) and (hiFoot >= L2_SLAB_CROSS_HIGH)
-
-  if not crossesL1 and not crossesL2 then
+  if not SpatialTopology.crosses_combat_slab(yA, yB) then
     return not SpatialTopology.segment_occluded_2d(ax, az, bx, bz, yA, yB)
   end
 

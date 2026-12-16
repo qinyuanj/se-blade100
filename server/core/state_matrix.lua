@@ -33,11 +33,11 @@ function StateMatrix.is_speed_boosted(player, now)
   return player ~= nil and player.state == ALIVE_STATE and ((player.speedBoostEnd or 0.0) - TIME_EPS) > (now or 0.0)
 end
 
-function StateMatrix.apply_speed_boost(player, duration, now, opts)
+function StateMatrix.apply_speed_boost(player, duration, now)
   if not StateMatrix.is_alive(player) then
     return { applied = false, reason = "dead" }
   end
-  local res = Stats.apply_speed_boost_state(player, now, duration, opts)
+  local res = Stats.apply_speed_boost_state(player, now, duration)
   return {
     applied = true,
     speedBoostEnd = res.speedBoostEnd,

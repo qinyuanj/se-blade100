@@ -8,6 +8,7 @@ local RelayoutEnv = require("tests.support.relayout_test_env")
 local compute_screen_rect = RelayoutEnv.compute_screen_rect
 local overlap_area = RelayoutEnv.overlap_area
 local assert_inside = RelayoutEnv.assert_inside
+local estimate_line_px = RelayoutEnv.estimate_line_px
 
 local function make_hud_env(opts)
   local merged = {}
@@ -602,29 +603,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     assert.are.equal("眩晕 3.0s", fx.byName.panel_ctrlStun_label.Text)
     assert.are.equal("减速 10.0s", fx.byName.panel_ctrlSlow_label.Text)
     assert.are.equal("加速 10.0s", fx.byName.panel_ctrlSpeedBoost_label.Text)
-
-    local function estimate_line_px(text, fontSize)
-      local units = 0
-      local i = 1
-      local n = #text
-      while i <= n do
-        local b = string.byte(text, i)
-        if b >= 240 then
-          units = units + 1.0
-          i = i + 4
-        elseif b >= 224 then
-          units = units + 1.0
-          i = i + 3
-        elseif b >= 192 then
-          units = units + 0.85
-          i = i + 2
-        else
-          units = units + 0.60
-          i = i + 1
-        end
-      end
-      return units * fontSize
-    end
 
     local resolutions = {
       { "4:3 1024x768",  1024, 768 },

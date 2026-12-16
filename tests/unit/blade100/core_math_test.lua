@@ -60,13 +60,12 @@ describe("blade100 stats (R-001)", function()
     assert.are.equal(2400, stats.compute(nil, { hp = 19 }, false).maxHealth)
     assert.are.equal(2400, stats.compute(nil, { hp = 25 }, false).maxHealth)
 
-    -- 加速符 x2 + 减速 x0.5 + 24.0m/s 物理安全上限 + 眩晕 0
+    -- 加速符 x2 + 减速 x0.5 + 24.0m/s 物理安全上限
     assert.is_near(12.0, stats.compute_walk_speed(nil, nil, false, true), 1e-9)
     assert.is_near(6.0, stats.compute_walk_speed(nil, nil, true, true), 1e-9)
     assert.is_near(24.0, stats.compute_walk_speed(nil, { move = 10 }, false, true), 1e-9)
     assert.is_near(24.0, stats.compute_walk_speed(nil, { move = 19 }, false, true), 1e-9)
     assert.is_near(17.4, stats.compute_walk_speed(nil, { move = 19 }, true, true), 1e-9)
-    assert.are.equal(0.0, stats.compute_walk_speed(nil, { move = 19 }, false, true, true))
 
     local sRed = stats.compute(
       { lv = 19, cnt = 19, spd = 19, len = 19, move = 19, hp = 19 },

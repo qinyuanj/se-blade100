@@ -379,7 +379,7 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
       for i = 1, 10 do
         local px, py, pz = host.get_player_position("p" .. i)
         if Geometry.height_diff_ok(b.y, py) then
-          assert.is_true(Geometry.xz_distance(b.x, b.z, px, pz) >= 8.0 - 1e-9)
+          assert.is_true(Geometry.xz_distance(b.x, b.z, px, pz) >= Config.ICE_MIN_PLAYER_DIST - 1e-9)
         end
       end
     end
@@ -396,16 +396,32 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     end
     assert.are.equal(68, count_map(host:get_ice_blocks()))
 
+    local existingIceIds = {}
+    for id in pairs(host:get_ice_blocks()) do
+      existingIceIds[id] = true
+    end
     for i = 11, 50 do
       rt:on_player_join("p" .. i, "P" .. i)
     end
     for _ = 1, 20 do
       host:tick_frames(rt, 60, 1 / 30)
     end
-    assert.are.equal(124, count_map(host:get_ice_blocks()))
+    local crowdedBlocks = host:get_ice_blocks()
+    local crowdedCount = count_map(crowdedBlocks)
+    assert.is_true(crowdedCount > 68 and crowdedCount <= 124, "高密度下安全间距优先于补满目标数")
+    for id, b in pairs(crowdedBlocks) do
+      if not existingIceIds[id] then
+        for i = 1, 50 do
+          local px, py, pz = host.get_player_position("p" .. i)
+          if Geometry.height_diff_ok(b.y, py) then
+            assert.is_true(Geometry.xz_distance(b.x, b.z, px, pz) >= Config.ICE_MIN_PLAYER_DIST - 1e-9)
+          end
+        end
+      end
+    end
 
     local normalCnt, rareCnt = 0, 0
-    for _, b in pairs(host:get_ice_blocks()) do
+    for _, b in pairs(crowdedBlocks) do
       if b.kind == "normal" then
         normalCnt = normalCnt + 1
       elseif b.kind == "rare" then
@@ -981,4 +997,3 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     end
   end)
 end)
-

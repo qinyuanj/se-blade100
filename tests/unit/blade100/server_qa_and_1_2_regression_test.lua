@@ -200,6 +200,26 @@ describe("QA #3A 跨楼板隔板拦截回归（拆冰/拾取/PvP）", function()
 end)
 
 describe("QA #3B 防同点速刷冰块回归（Plan B_opt）", function()
+  it("L0 随机补刷不会落在满配刀阵原地可及范围内", function()
+    local rng = Rng.new(12345)
+    local camper = make_combat_player("l0_camper", 0.0, 0.0, -45.0, 0.0)
+    local camperPos = { { x = camper.x, y = camper.y, z = camper.z } }
+    local x, y, z
+    for _ = 1, 10 do
+      x, y, z = Spawner.pick_ice_position({}, camperPos, rng.nextFloat)
+    end
+
+    local field = IceField.new()
+    local ice = IceField.spawn_gm_ice(field, Config.ICE_KIND.NORMAL, x, y, z, function() return 0.1 end, 0.0)
+    local hitsWithoutMoving = 0
+    IceField.step_combat(field, { make_snap(camper, 0.5) }, nil, 1.0, function()
+      hitsWithoutMoving = hitsWithoutMoving + 1
+    end)
+
+    assert.are.equal(0, hitsWithoutMoving, "L0 随机补刷不得被站桩满配刀阵立即命中")
+    assert.is_not_nil(field.blocks[ice.id])
+  end)
+
   it("8.5m 站桩连拆 60s 原地复刷严格为 0，20s 冷却内远退不复刷且到期后恢复", function()
     local field = IceField.new()
     local rng = Rng.new(3001)

@@ -12,10 +12,7 @@ local Combat = {}
 local ceil = math.ceil
 
 local GRID_CELL_SIZE = Config.GRID_CELL_SIZE or 20.0
-local L1_SLAB_LOW = SpatialTopology.L1_Y - SpatialTopology.SLAB_THICKNESS - 0.05
-local L1_SLAB_HIGH = SpatialTopology.L1_Y - 0.25
-local L2_SLAB_LOW = SpatialTopology.L2_Y - SpatialTopology.SLAB_THICKNESS - 0.05
-local L2_SLAB_HIGH = SpatialTopology.L2_Y - 0.25
+local crosses_combat_slab = SpatialTopology.crosses_combat_slab
 local is_combat_interaction_clear = SpatialTopology.is_combat_interaction_clear
 local snap_broad_extent = ClashSolver.snap_broad_extent
 local can_attack_others = StateMatrix.can_attack_others
@@ -104,10 +101,7 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
               local dz = az - sB.z
               local d2 = dx * dx + dz * dz
               if d2 <= reach * reach then
-                local loY = ay < by and ay or by
-                local hiY = ay > by and ay or by
-                local crossesSlab = (loY < L1_SLAB_LOW and hiY >= L1_SLAB_HIGH)
-                  or (loY < L2_SLAB_LOW and hiY >= L2_SLAB_HIGH)
+                local crossesSlab = crosses_combat_slab(ay, by)
                 if (not crossesSlab) or is_combat_interaction_clear(ax, ay, az, sB.x, by, sB.z, maxHeightDiff) then
                   pairCount = pairCount + 1
                   outA[pairCount] = sA

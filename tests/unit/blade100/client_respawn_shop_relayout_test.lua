@@ -11,6 +11,7 @@ local RelayoutEnv = require("tests.support.relayout_test_env")
 local compute_screen_rect = RelayoutEnv.compute_screen_rect
 local overlap_area = RelayoutEnv.overlap_area
 local assert_inside = RelayoutEnv.assert_inside
+local estimate_line_px = RelayoutEnv.estimate_line_px
 
 local GOODS_ID = Config.GOODS_ID
 local SHOP_GOODS_ORDER = {
@@ -285,31 +286,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
         assert.is_true(buyLbl.FontSize >= 20 and buyLbl.FontSize <= buyLbl.Size.y, "720p card buy readable")
       end
       if c.sw >= 1166 and c.sh >= 720 then
-        local function estimate_line_px(text, fontSize)
-          local units = 0
-          local i = 1
-          local n = #text
-          while i <= n do
-            local b = string.byte(text, i)
-            if b >= 240 then
-              units = units + 1.0
-              i = i + 4
-            elseif b >= 224 then
-              units = units + 1.0
-              i = i + 3
-            elseif b >= 192 then
-              units = units + 0.85
-              i = i + 2
-            elseif b == 37 then
-              units = units + 0.95
-              i = i + 1
-            else
-              units = units + 0.60
-              i = i + 1
-            end
-          end
-          return units * fontSize
-        end
         for _, gid in ipairs({
           GOODS_ID.PERM_LV, GOODS_ID.PERM_CNT, GOODS_ID.PERM_SPD,
           GOODS_ID.PERM_LEN, GOODS_ID.PERM_MOVE, GOODS_ID.PERM_HP, GOODS_ID.RESPAWN_CHARM,
@@ -808,32 +784,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("阵亡前：Lv.20 290%/290%", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_MOVE].Text)
     assert.are.equal("初始：Lv.20 2400/2400", fx.byName["label_shopTotal_" .. GOODS_ID.PERM_HP].Text)
     assert.are.equal("阵亡前：Lv.20 2400/2400", fx.byName["label_shopPreDeath_" .. GOODS_ID.PERM_HP].Text)
-
-    local function estimate_line_px(text, fontSize)
-      local units = 0
-      local i = 1
-      local n = #text
-      while i <= n do
-        local b = string.byte(text, i)
-        if b >= 240 then
-          units = units + 1.0
-          i = i + 4
-        elseif b >= 224 then
-          units = units + 1.0
-          i = i + 3
-        elseif b >= 192 then
-          units = units + 0.85
-          i = i + 2
-        elseif b == 37 then
-          units = units + 0.95
-          i = i + 1
-        else
-          units = units + 0.60
-          i = i + 1
-        end
-      end
-      return units * fontSize
-    end
 
     local resolutions = {
       { "4:3 1024x768",  1024, 768 },

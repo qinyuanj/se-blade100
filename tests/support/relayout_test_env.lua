@@ -307,6 +307,32 @@ function M.overlap_area(a, b, eps)
   return ox * oy
 end
 
+function M.estimate_line_px(text, fontSize)
+  local units = 0
+  local i = 1
+  local n = #text
+  while i <= n do
+    local b = string.byte(text, i)
+    if b >= 240 then
+      units = units + 1.0
+      i = i + 4
+    elseif b >= 224 then
+      units = units + 1.0
+      i = i + 3
+    elseif b >= 192 then
+      units = units + 0.85
+      i = i + 2
+    elseif b == 37 then
+      units = units + 0.95
+      i = i + 1
+    else
+      units = units + 0.60
+      i = i + 1
+    end
+  end
+  return units * fontSize
+end
+
 function M.assert_inside(inner, outer, label, tol)
   tol = tol or 1e-2
   assert(inner.x2 >= inner.x1 - tol and inner.y2 >= inner.y1 - tol, label .. " negative size")

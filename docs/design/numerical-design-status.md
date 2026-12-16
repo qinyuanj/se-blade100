@@ -149,7 +149,7 @@
 
 ### 5.1 冰块动态数量、刷新与防同点速刷规则
 
-冰块目标数由房间内真人玩家与 AI 蛋仔总人口动态决定。计算公式为 `target = clamp(round(54 + 1.4 * population), 64, 180)`（`Spawner.target_ice_count`）。
+冰块目标数由房间内真人玩家与 AI 蛋仔总人口动态决定。计算公式为 `target = clamp(round(54 + 1.4 * population), 64, 180)`（`Spawner.target_ice_count`）。目标数是补刷上限而非贴脸凑数指标；高密度下若没有满足 14.0m 距人与冰块间距的合法点，允许低于目标数。
 
 | 房间总人口（真人 + AI） | `1` | `10` | `20` | `30`（默认填房） | `50` | `75` | `100` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -159,7 +159,7 @@
 | --- | --- | --- | --- |
 | 补刷周期 | `2.0s`（`60` ticks） | `ICE_REFILL_INTERVAL`、`ICE_REFILL_TICKS` | 定时检测缺口并补刷（先清理空闲超时冰块再补刷） |
 | 单批补刷量 | `min(缺口, max(2, ceil(缺口 * 0.35)))` | `ICE_REFILL_MIN`、`ICE_REFILL_RATIO` | 大缺口时分批回填，小缺口至少补 `2` 块 |
-| 位置间距与防速刷（Plan B_opt） | L0 随机距人 `>= 10.0m`；POI 距人 `>= 14.0m` + 单锚点 `20.0s` 冷却 + 同区 `15.0s` 内权重 `×0.25` + 远点轮换 | `ICE_MIN_PLAYER_DIST`、`ICE_POI_MIN_PLAYER_DIST`、`ICE_POI_ANCHOR_COOLDOWN_SEC`、`ICE_POI_ZONE_RECENT_SEC`、`ICE_POI_ZONE_RECENT_WEIGHT` | 覆盖 1.2 满级长刀触及半径 `13.8m`，杜绝站桩原地复刷；且移除冷却中 POI 强行回退逻辑 |
+| 位置间距与防速刷（Plan B_opt） | L0 随机距人 `>= 14.0m`；POI 距人 `>= 14.0m` + 单锚点 `20.0s` 冷却 + 同区 `15.0s` 内权重 `×0.25` + 远点轮换 | `ICE_MIN_PLAYER_DIST`、`ICE_POI_MIN_PLAYER_DIST`、`ICE_POI_ANCHOR_COOLDOWN_SEC`、`ICE_POI_ZONE_RECENT_SEC`、`ICE_POI_ZONE_RECENT_WEIGHT` | 覆盖 1.2 满级长刀触及半径 `13.8m`，杜绝站桩原地复刷；且移除冷却中 POI 强行回退逻辑 |
 | 冰块碰撞半径 | `1.2m` | `ICE_BLOCK_RADIUS` | 刀阵扫掠命中且通过 `is_combat_interaction_clear` 校验即造成 `bladeMaxDur` 伤害 |
 | 破冰命中冷却 | `0.20s` | `ICE_HIT_COOLDOWN` | 按 `(玩家, 冰块)` 独立冷却；破冰不消耗刀耐久，无敌/保护时均可破冰 |
 
