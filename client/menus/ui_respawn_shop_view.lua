@@ -100,8 +100,8 @@ local SHOP_ITEM_META = {
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_MOVE],
     formatLines = function(_, initStats, pre)
       return
-        string.format("初始移速：+%d%%/+%d%%", to_int(initStats.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY),
-        string.format("阵亡前移速：+%d%%/+%d%%", to_int(pre.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY)
+        string.format("初始移速：+%d%%/%d%%", to_int(initStats.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY),
+        string.format("阵亡前移速：+%d%%/%d%%", to_int(pre.moveSteps) * STEP_MOVE_PCT_DISPLAY, MAX_MOVE_PCT_DISPLAY)
     end,
   },
   [GOODS_ID.PERM_HP] = {
@@ -386,7 +386,7 @@ local function compute_respawn_metrics(layout)
   local nameY = headerTopY - nameH * 0.5
   local tierY = headerBottomY + tierH * 0.5
   local totalStripW = math.max(8, cW - 2 * cardPadX)
-  local totalLabelW = math.max(6, totalStripW - math.min(16 * scale, totalStripW * 0.10))
+  local totalLabelW = math.max(6, totalStripW - math.min(8 * scale, totalStripW * 0.05))
   local stripPadY = math.min(math.floor(6 * scale), math.max(1, math.floor(totalStripH * 0.08)))
   local stripRowGap = (totalStripH >= 8) and math.min(math.floor(4 * scale), math.max(1, math.floor(totalStripH * 0.05))) or 0
   local stripInnerH = math.max(2, totalStripH - 2 * stripPadY - stripRowGap)
@@ -493,7 +493,7 @@ local function compute_respawn_metrics(layout)
     fsPause       = fit_font(fsBadge, math.min(pInH - 2, cancelH)),
     fsCardName    = fit_font(scaled_font(36, scale, 22), nameH),
     fsCardTier    = math.min(fit_font(scaled_font(26, scale, 18), tierH), math.max(12, math.floor(infoW / 9.2))),
-    fsCardTotal   = math.min(fit_font(scaled_font(27, scale, 18), stripRowH), math.max(12, math.floor(totalLabelW / 10.2))),
+    fsCardTotal   = math.min(fit_font(scaled_font(27, scale, 18), stripRowH), math.max(12, math.floor(totalLabelW / 12.0))),
     fsCardBuy     = fit_font(scaled_font(30, scale, 20), buyBtnH),
     fsLossTitle   = fit_font(scaled_font(32, scale, 19), lossTitleH),
     fsLossBody    = fit_font(scaled_font(26, scale, 17), lossBodyH),

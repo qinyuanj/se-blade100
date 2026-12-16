@@ -1182,4 +1182,44 @@ describe("repo mechanical contracts", function()
     end
     assert.are.same({}, violations)
   end)
+
+  it("协议到 HudController 字段保真契约：build_respawn_payload 全部核心字段经 on_state_message 不被静默丢弃", function()
+    local HudController = require("client.hud.api").HudController
+    local Stats = require("common.kernel.api").Stats
+    local perm = { lv = 1, cnt = 1, spd = 1, len = 1, move = 1, hp = 1 }
+    local run = { lv = 2, cnt = 3, spd = 1, len = 1, move = 2, hp = 1 }
+    local payload = Protocol.build_respawn_payload({
+      userId = "p1",
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 12.0,
+      respawnTotal = 20.0,
+      respawnCount = 3,
+      permRespawnCharmCount = 2,
+      permStats = perm,
+      runStats = run,
+      stats = Stats.compute(perm, run, false, false),
+      isPaused = true,
+      respawnPaused = true,
+      respawnPauseEnd = 50.0,
+      deathSnapshot = {
+        deathId = "p1#3",
+        permStats = perm,
+        runStats = run,
+        heldItem = "Teleport",
+      },
+    }, 35.0, { lastMode = Config.RESPAWN_MODE.AUTO })
+
+    local hud = HudController.new({ localUserId = "p1" })
+    hud:on_state_message(payload)
+    local stored = hud:get_respawn_state()
+
+    local missing = {}
+    for k, v in pairs(payload) do
+      if v ~= nil and stored[k] == nil then
+        missing[#missing + 1] = k
+      end
+    end
+    table.sort(missing)
+    assert.are.same({}, missing, "HudController:on_state_message 静默丢弃了 respawn_state 字段")
+  end)
 end)

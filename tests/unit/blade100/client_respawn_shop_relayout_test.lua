@@ -285,6 +285,47 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
         assert.is_true(preLbl.FontSize >= 18 and preLbl.FontSize <= preLbl.Size.y, "720p card preDeath readable")
         assert.is_true(buyLbl.FontSize >= 20 and buyLbl.FontSize <= buyLbl.Size.y, "720p card buy readable")
       end
+      if c.sw >= 1166 and c.sh >= 720 then
+        local function estimate_line_px(text, fontSize)
+          local units = 0
+          local i = 1
+          local n = #text
+          while i <= n do
+            local b = string.byte(text, i)
+            if b >= 240 then
+              units = units + 1.0
+              i = i + 4
+            elseif b >= 224 then
+              units = units + 1.0
+              i = i + 3
+            elseif b >= 192 then
+              units = units + 0.85
+              i = i + 2
+            elseif b == 37 then
+              units = units + 0.95
+              i = i + 1
+            else
+              units = units + 0.60
+              i = i + 1
+            end
+          end
+          return units * fontSize
+        end
+        for _, gid in ipairs({
+          GOODS_ID.PERM_LV, GOODS_ID.PERM_CNT, GOODS_ID.PERM_SPD,
+          GOODS_ID.PERM_LEN, GOODS_ID.PERM_MOVE, GOODS_ID.PERM_HP, GOODS_ID.RESPAWN_CHARM,
+        }) do
+          for _, prefix in ipairs({ "label_shopTier_", "label_shopTotal_", "label_shopPreDeath_", "label_shopBtn_" }) do
+            local lbl = fx.byName[prefix .. gid]
+            assert.is_not_nil(lbl)
+            local estW = estimate_line_px(lbl.Text or "", lbl.FontSize or 0)
+            assert.is_true(
+              estW <= lbl.Size.x,
+              string.format("%s %s%s 水平单行超宽: est=%.1f > box=%.1f (%s)", tag, prefix, gid, estW, lbl.Size.x, tostring(lbl.Text))
+            )
+          end
+        end
+      end
       assert.is_true(fx.byName.label_respawnCountdown.FontSize >= 20, tag .. " cd font readable")
       assert.is_true(fx.byName.label_coinCardTitle.FontSize <= fx.byName.label_coinCardTitle.Size.y, tag .. " coin title fit")
       assert.is_true(fx.byName.label_keepCardTitle.FontSize <= fx.byName.label_keepCardTitle.Size.y, tag .. " keep title fit")
@@ -553,8 +594,8 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("60 金豆购买", cards[GOODS_ID.PERM_CNT].buyLabel.Text)
     assert.are.equal("初始刀数：3/11", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
     assert.are.equal("阵亡前刀数：5/11", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
-    assert.are.equal("初始移速：+20%/+180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前移速：+60%/+180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("初始移速：+20%/180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前移速：+60%/180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
 
     serverPlayer.permStats.cnt = 2
     serverPlayer.permStats.move = 2
@@ -565,8 +606,8 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
 
     assert.are.equal("初始刀数：4/11", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
     assert.are.equal("阵亡前刀数：5/11", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
-    assert.are.equal("初始移速：+40%/+180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前移速：+60%/+180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("初始移速：+40%/180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前移速：+60%/180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
 
     view:UpdateRespawn({ visible = false, state = Config.PLAYER_STATE.ALIVE })
     view:UpdateRespawn({
@@ -606,8 +647,8 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     })
     assert.are.equal("初始刀攻：30/110", cards[GOODS_ID.PERM_LV].totalLabel.Text)
     assert.are.equal("阵亡前刀攻：20/110", cards[GOODS_ID.PERM_LV].preDeathLabel.Text)
-    assert.are.equal("初始移速：+40%/+180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
-    assert.are.equal("阵亡前移速：+20%/+180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
+    assert.are.equal("初始移速：+40%/180%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("阵亡前移速：+20%/180%", cards[GOODS_ID.PERM_MOVE].preDeathLabel.Text)
 
     view:UpdateRespawn({
       visible = true,
