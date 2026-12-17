@@ -1,7 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
-local SePlatformHost = require("client.app.api").SePlatformHost
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
 local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
@@ -154,62 +153,61 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     assert.is_near(1080, scrimRect.h, 1e-3)
   end)
 
-  it("A3. SePlatformHost.poll_viewport_size 优先设备分辨率、回退 CameraService 并在全非法时返回 nil；缺失 EuiManager 时运行期缩放正常触发重排", function()
-    assert.is_function(SePlatformHost.poll_viewport_size)
+  it("A3. 缺失 EuiManager 时 Bootstrap 经 CameraService 与 LiveCamera 回退探测视口、非法值保底 1280x720 且运行期缩放触发原地重排", function()
+    -- 1) 缺失 EuiManager 时优先回退 CameraService.ViewportSize
+    local fxCs = make_relayout_env({
+      omitEuiManager = true,
+      cameraViewport = { x = 2280, y = 1080 },
+    })
+    ClientInit.Init({ env = fxCs.env, rootNode = fxCs.rootNode })
+    local csScrim = compute_screen_rect(fxCs.byName.scrim_leaderboards, fxCs.rootNode)
+    assert.is_near(2280, csScrim.w, 1e-3)
+    assert.is_near(1080, csScrim.h, 1e-3)
+    ClientInit.Destroy()
 
-    local csOnlyEnv = {
-      game = {
-        GetService = function(_, name)
-          if name == "CameraService" then
-            return { ViewportSize = { x = 2280, y = 1080 } }
-          end
-          return nil
-        end,
-      },
-    }
-    local pw, ph = SePlatformHost.poll_viewport_size(csOnlyEnv)
-    assert.are.equal(2280, pw)
-    assert.are.equal(1080, ph)
+    -- 2) CameraService.ViewportSize 缺失时回退 LiveCamera.ViewportSize
+    local fxLiveCam = make_relayout_env({
+      omitEuiManager = true,
+      cameraViewport = false,
+      liveCameraViewport = { x = 1920, y = 1441 },
+    })
+    ClientInit.Init({ env = fxLiveCam.env, rootNode = fxLiveCam.rootNode })
+    local liveCamScrim = compute_screen_rect(fxLiveCam.byName.scrim_leaderboards, fxLiveCam.rootNode)
+    assert.is_near(1920, liveCamScrim.w, 1e-3)
+    assert.is_near(1441, liveCamScrim.h, 1e-3)
+    ClientInit.Destroy()
 
-    local camOnlyEnv = {
-      game = {
-        GetService = function(_, name)
-          if name == "CameraService" then
-            return { LiveCamera = { ViewportSize = { x = 1920, y = 1441 } } }
-          end
-          return nil
-        end,
-      },
-    }
-    pw, ph = SePlatformHost.poll_viewport_size(camOnlyEnv)
-    assert.are.equal(1920, pw)
-    assert.are.equal(1441, ph)
-
+    -- 3) 全部候选分辨率非法时（0 / 负数 / NaN / inf）保底 1280x720，且运行期忽略非法样本
     local badSamples = {
       { x = 0, y = 1080 },
       { x = -10, y = 720 },
       { x = 0 / 0, y = 1080 },
       { x = math.huge, y = 1080 },
     }
-    for _, sample in ipairs(badSamples) do
-      local badEnv = {
-        game = {
-          GetService = function(_, name)
-            if name == "CameraService" then
-              return { ViewportSize = sample }
-            end
-            return nil
-          end,
-        },
-      }
-      local bw, bh = SePlatformHost.poll_viewport_size(badEnv)
-      assert.is_nil(bw)
-      assert.is_nil(bh)
-      local gw, gh = SePlatformHost.get_viewport_size(badEnv)
-      assert.are.equal(1280, gw)
-      assert.are.equal(720, gh)
+    for idx, sample in ipairs(badSamples) do
+      local fxBad = make_relayout_env({
+        omitEuiManager = true,
+        cameraViewport = sample,
+      })
+      ClientInit.Init({ env = fxBad.env, rootNode = fxBad.rootNode })
+      fxBad.reset_create_count()
+      fxBad.reset_find_count()
+
+      local initScrim = compute_screen_rect(fxBad.byName.scrim_leaderboards, fxBad.rootNode)
+      assert.is_near(1280, initScrim.w, 1e-3, "bad sample #" .. idx .. " fallback width")
+      assert.is_near(720, initScrim.h, 1e-3, "bad sample #" .. idx .. " fallback height")
+
+      fxBad.set_time(10.1 + idx * 0.1)
+      fxBad.frameSignal:Fire()
+      local afterScrim = compute_screen_rect(fxBad.byName.scrim_leaderboards, fxBad.rootNode)
+      assert.is_near(1280, afterScrim.w, 1e-3)
+      assert.is_near(720, afterScrim.h, 1e-3)
+      assert.are.equal(0, fxBad.get_create_count())
+      assert.are.equal(0, fxBad.get_find_count())
+      ClientInit.Destroy()
     end
 
+    -- 4) 缺失 EuiManager 时运行期 CameraService 尺寸变更触发全屏原地重排（零新建、零查找）
     local fx = make_relayout_env({ sw = 1920, sh = 1080, camW = 1920, camH = 1080, omitEuiManager = true })
     ClientInit.Init({ env = fx.env, rootNode = fx.rootNode })
     fx.reset_create_count()

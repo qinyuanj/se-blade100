@@ -7,6 +7,7 @@ local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
 local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
 local HudController = require("client.hud.api").HudController
 local ClientInit = require("client.app.api").Bootstrap
+local RelayoutEnv = require("tests.support.relayout_test_env")
 
 local function make_signal()
   local cbs = {}
@@ -904,52 +905,88 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal("乐园币复活（20乐园币）", shop.nodes.coinTitleLabel.Text)
   end)
 
-  it("SePlatformHost.make_goods_price_fn 查询失败后进入退避期避免每帧重复 pcall，冷却结束后可恢复读取", function()
-    local SePlatformHost = require("client.app.se_platform_host")
-    local infoCalls = 0
+  it("Bootstrap 复活商城价格查询失败后进入 10 次退避冷却避免每帧重复 pcall，冷却结束后恢复读取并命中缓存", function()
+    local targetGoodsId = Config.GOODS_ID.PERM_LV
+    local targetInfoCalls = 0
     local goodsCalls = 0
     local ready = false
     local cs = {
       GetGoodsInfo = function(_, id)
-        infoCalls = infoCalls + 1
-        if ready and id == "g_missing" then
-          return { Price = { GoldBean = 5 } }
+        if id == targetGoodsId then
+          targetInfoCalls = targetInfoCalls + 1
+          if ready then
+            return { Price = { GoldBean = 5 } }
+          end
+          return nil
         end
-        return nil
+        return { Price = { GoldBean = 10, GalleryCoin = 20 } }
       end,
       GetGoods = function(_)
         goodsCalls = goodsCalls + 1
         return {}
       end,
     }
-    local getPrice = SePlatformHost.make_goods_price_fn({
-      game = {
-        GetService = function(_, name)
-          if name == "CommodityService" then return cs end
-          return nil
-        end,
-      },
+
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1922,
+      sh = 1080,
+      playerState = Config.PLAYER_STATE.DEAD,
+      commodityService = cs,
     })
+    ClientInit.Init({ env = fx.env })
 
-    assert.is_nil(getPrice("g_missing"))
-    assert.are.equal(1, infoCalls)
-    assert.are.equal(1, goodsCalls)
-
-    for _ = 1, 10 do
-      assert.is_nil(getPrice("g_missing"))
+    local zeroPerm = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
+    local preDeath = Protocol.normalize_pre_death_stats(nil, zeroPerm, nil)
+    local stepIdx = 0
+    local function push_respawn_update()
+      stepIdx = stepIdx + 1
+      fx.stateSignal:Fire({
+        kind = "respawn_state",
+        serverTime = 100.0 + stepIdx * 0.1,
+        visible = true,
+        state = Config.PLAYER_STATE.DEAD,
+        respawnRemain = 20.0 - stepIdx * 0.5,
+        respawnTotal = 20.0,
+        displaySeconds = math.max(1, 20 - stepIdx),
+        respawnCount = 1,
+        permRespawnCharmCount = 0,
+        permStats = zeroPerm,
+        preDeathStats = preDeath,
+      })
     end
-    assert.are.equal(1, infoCalls)
-    assert.are.equal(1, goodsCalls)
 
-    ready = true
-    assert.are.equal(5, getPrice("g_missing"))
-    assert.are.equal(2, infoCalls)
-    assert.are.equal(5, getPrice("g_missing"))
-    assert.are.equal(2, infoCalls)
+    local ok, err = pcall(function()
+      -- 第 1 次查询失败：触发 1 次 GetGoodsInfo + 1 次 GetGoods 回退，并进入 10 次退避冷却
+      push_respawn_update()
+      assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
+      assert.are.equal(1, targetInfoCalls)
+      assert.are.equal(1, goodsCalls)
+
+      -- 退避期内的 10 次状态更新均不再重复 pcall 平台服务
+      for _ = 1, 10 do
+        push_respawn_update()
+        assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
+      end
+      assert.are.equal(1, targetInfoCalls)
+      assert.are.equal(1, goodsCalls)
+
+      -- 冷却结束且平台恢复后，重新查询成功并刷新按钮文案
+      ready = true
+      push_respawn_update()
+      assert.are.equal("5 金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
+      assert.are.equal(2, targetInfoCalls)
+
+      -- 命中缓存后不再重复查询平台服务
+      push_respawn_update()
+      assert.are.equal("5 金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
+      assert.are.equal(2, targetInfoCalls)
+    end)
+
+    ClientInit.Destroy()
+    assert.is_true(ok, tostring(err))
   end)
 
-  it("SePlatformHost.make_goods_price_fn 多币种 Price 表按商品 currency 精准匹配（gallery 不误读 GoldBean）", function()
-    local SePlatformHost = require("client.app.se_platform_host")
+  it("Bootstrap 复活商城多币种 Price 表按商品 currency 精准匹配（gallery 不误读 GoldBean）", function()
     local cs = {
       GetGoodsInfo = function(_, id)
         if id == Config.GOODS_ID.COIN_RESPAWN or id == Config.GOODS_ID.KEEP_RESPAWN then
@@ -958,16 +995,35 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         return nil
       end,
     }
-    local getPrice = SePlatformHost.make_goods_price_fn({
-      game = {
-        GetService = function(_, name)
-          if name == "CommodityService" then return cs end
-          return nil
-        end,
-      },
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1922,
+      sh = 1080,
+      playerState = Config.PLAYER_STATE.DEAD,
+      commodityService = cs,
     })
+    ClientInit.Init({ env = fx.env })
 
-    assert.are.equal(100, getPrice(Config.GOODS_ID.COIN_RESPAWN, "gallery"))
-    assert.are.equal(5, getPrice(Config.GOODS_ID.KEEP_RESPAWN, "gold"))
+    local zeroPerm = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
+    local ok, err = pcall(function()
+      fx.stateSignal:Fire({
+        kind = "respawn_state",
+        serverTime = 120.0,
+        visible = true,
+        state = Config.PLAYER_STATE.DEAD,
+        respawnRemain = 12.0,
+        respawnTotal = 12.0,
+        displaySeconds = 12,
+        respawnCount = 1,
+        permRespawnCharmCount = 0,
+        permStats = zeroPerm,
+        preDeathStats = Protocol.normalize_pre_death_stats(nil, zeroPerm, nil),
+      })
+
+      assert.are.equal("乐园币复活（100乐园币）", fx.byName.label_coinCardTitle.Text)
+      assert.are.equal("金豆保级复活（5金豆）", fx.byName.label_keepCardTitle.Text)
+    end)
+
+    ClientInit.Destroy()
+    assert.is_true(ok, tostring(err))
   end)
 end)
