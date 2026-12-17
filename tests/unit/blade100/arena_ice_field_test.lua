@@ -11,6 +11,7 @@ local Spawner = require("server.combat_arena.spawner")
 local IceField = require("server.combat_arena.ice_field")
 local Runtime = require("server.app.api").Runtime
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 
 local function make_attacker_snap(userId, x, y, z, thetaPrev, dTheta, bladeLevel)
   local perm = Stats.copy_stats({})
@@ -738,20 +739,7 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
 end)
 
 describe("稀有冰块受击半径对齐（1.50m）与权威破冰行为", function()
-  local function count_fx_events(host, eventType, iceId)
-    local total = 0
-    local batches = host:get_fx_batches()
-    for i = 1, #batches do
-      local batch = batches[i]
-      for j = 1, #batch do
-        local ev = batch[j]
-        if ev.type == eventType and (iceId == nil or ev.iceId == iceId) then
-          total = total + 1
-        end
-      end
-    end
-    return total
-  end
+  local count_fx_events = CombatTestHelpers.count_fx_events
 
   it("共享配置提供普通 1.20m、稀有 1.50m 受击半径、最大上界 1.50m 及按类别解析真源", function()
     assert.is_near(1.20, Config.ICE_BLOCK_RADIUS, 1e-9)

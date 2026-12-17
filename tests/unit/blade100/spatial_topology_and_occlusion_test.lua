@@ -806,6 +806,29 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(hitL2Pillar)
     assert.are.equal("l2_throne_shaft", obL2.id)
 
+    -- 2b. 2D 快路径边界（|y2 - y1| <= SAME_PLANE_Y_TOL = 0.15）：
+    -- 高台真实接地 3.59m 与坡顶/接触点 3.44m（或 yA=3.59 vs yB=3.30 半高差 3.445m）交互时，
+    -- 探测基准高度应取 max(y1, y2) 以避免跌至 < 3.60m 重新触发底层承重墩自锁，同时继续拦截本层立柱。
+    assert.is_false(
+      SpatialTopology.segment_occluded_2d(56.4, -54.0, 46.4, -54.0, 3.59, 3.44),
+      "2D 快路径边界 y1=3.59, y2=3.44 不得误命中底层 ne_core"
+    )
+    assert.is_false(
+      SpatialTopology.segment_occluded_2d(54.0, -50.0, 54.0, -46.1, 3.59, 3.445),
+      "yA=3.59, yB=3.30 半高差接触点 3.445 不得误命中底层 ne_core"
+    )
+    local hitSamePlanePillar, obSamePlane = SpatialTopology.segment_occluded_2d(-3.5, 0.0, 3.5, 0.0, 3.59, 3.44)
+    assert.is_true(hitSamePlanePillar, "2D 快路径边界 y1=3.59, y2=3.44 下本层 l2_center_support 必须继续拦截")
+    assert.are.equal("l2_center_support", obSamePlane.id)
+
+    -- 拼刀边界回归：yA=3.59（ne_core 上方）vs yB=3.30（东北宽坡近顶），半高差接触点恰好落入 2D 快路径窗口
+    local clashEdgeState = Combat.new_state()
+    local pEdgeA = make_full_red_player("edgeA", 54.0, 3.59, -50.0, math.pi * 0.5, { bladeCount = 1, bladeLength = 5.0 })
+    local pEdgeB = make_full_red_player("edgeB", 54.0, 3.30, -42.2, -math.pi * 0.5, { bladeCount = 1, bladeLength = 5.0 })
+    local edgeChanged = Combat.step_pvp(clashEdgeState, { make_snap(pEdgeA), make_snap(pEdgeB) }, nil, 1, 1.0, {})
+    assert.is_not_nil(edgeChanged)
+    assert.is_true(edgeChanged.edgeA == true and edgeChanged.edgeB == true, "yA=3.59 vs yB=3.30 宽坡近顶拼刀不得被底层 ne_core 误遮挡")
+
     -- 3. 宽坡正对坡口纵深开阔区、同坡交界带与斜坡攻承重墩上方台面放行；侧翼穿板与大高差悬崖偷袭保持拦截
     assert.is_true(SpatialTopology.is_combat_interaction_clear(29.8, 2.159, 0.0, 20.5, 3.59, 0.0, Config.MAX_HEIGHT_DIFF))
     assert.is_true(SpatialTopology.is_combat_interaction_clear(28.0, 2.84, 0.0, 26.5, 3.41, 0.0, Config.MAX_HEIGHT_DIFF))
@@ -815,25 +838,67 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_false(SpatialTopology.is_combat_interaction_clear(-3.5, 3.59, 0.0, 3.5, 3.59, 0.0, Config.MAX_HEIGHT_DIFF))
     assert.is_false(SpatialTopology.is_combat_interaction_clear(-3.5, 7.19, 0.0, 3.5, 7.19, 0.0, Config.MAX_HEIGHT_DIFF))
 
-    -- 4. 地面东北象限刷冰锚点已外移至宽坡坡脚前方开阔平地 z=-30.0，且全图固定刷冰锚点均不侵入柱体/宽坡/攀爬墙禁区
+    -- 4. 地面东北象限刷冰锚点已外移至宽坡坡脚前方开阔平地 z=-30.0，且全图 L0/L1/L2 全部 29 处固定刷冰锚点均不侵入同层柱体/宽坡/攀爬墙禁区
     local foundNeCorridorAnchor = false
-    for idx, pt in ipairs(SpatialTopology.POI_ANCHORS.L0) do
-      if pt.zone == "ne_quad" and math.abs(pt.x - 54.0) < 1e-6 then
-        foundNeCorridorAnchor = true
-        assert.is_near(-30.0, pt.z, 1e-6)
-      end
-      assert.is_false(SpatialTopology.is_point_blocked(pt.x, pt.y, pt.z, 1.2))
-      for _, box in ipairs(SpatialTopology.SPAWN_FORBIDDEN_BOXES) do
-        if box.kind == "ramp" or box.kind == "climb_step" then
-          local inside = pt.x >= (box.minX - 1.2) and pt.x <= (box.maxX + 1.2)
-            and pt.z >= (box.minZ - 1.2) and pt.z <= (box.maxZ + 1.2)
-          assert.is_false(
-            inside,
-            string.format("L0 POI #%d (%.1f, %.1f) 不得侵入斜坡/台阶 %s", idx, pt.x, pt.z, tostring(box.id))
-          )
+    local totalAnchors = 0
+    for _, layerName in ipairs({ "L0", "L1", "L2" }) do
+      for idx, pt in ipairs(SpatialTopology.POI_ANCHORS[layerName]) do
+        totalAnchors = totalAnchors + 1
+        if layerName == "L0" and pt.zone == "ne_quad" and math.abs(pt.x - 54.0) < 1e-6 then
+          foundNeCorridorAnchor = true
+          assert.is_near(-30.0, pt.z, 1e-6)
+        end
+        -- 稀有/高台锚点按稀有冰块受击半径 1.50m 验证净距，普通地面锚点按普通冰块半径 1.20m 验证净距
+        local pad = (pt.scarce or pt.layer >= 1) and Config.ICE_RARE_BLOCK_RADIUS or Config.ICE_BLOCK_RADIUS
+        assert.is_false(
+          SpatialTopology.is_point_blocked(pt.x, pt.y, pt.z, pad),
+          string.format("%s POI #%d (%.1f, %.1f, %.1f) 不得侵入同层静态柱体（pad=%.2f）", layerName, idx, pt.x, pt.y, pt.z, pad)
+        )
+        for _, ramp in ipairs(SpatialTopology.RAMP_PORTALS) do
+          if pt.y >= (ramp.lowY - 0.1) and pt.y <= (ramp.highY + 0.1) then
+            local insideRamp = pt.x >= (ramp.minX - pad) and pt.x <= (ramp.maxX + pad)
+              and pt.z >= (ramp.minZ - pad) and pt.z <= (ramp.maxZ + pad)
+            assert.is_false(
+              insideRamp,
+              string.format("%s POI #%d (%.1f, %.1f) 不得侵入同层宽坡 %s（pad=%.2f）", layerName, idx, pt.x, pt.z, tostring(ramp.id), pad)
+            )
+          end
+        end
+        for _, climb in ipairs(SpatialTopology.CLIMB_PORTALS) do
+          if pt.y >= (climb.baseY - 0.1) and pt.y <= (climb.topY + 0.1) then
+            local minA = math.min(climb.outerCoord, climb.wall2Coord)
+            local maxA = math.max(climb.outerCoord, climb.wall2Coord)
+            local cMinX, cMaxX, cMinZ, cMaxZ
+            if climb.widthAxis == "x" then
+              cMinX, cMaxX = climb.minLateral, climb.maxLateral
+              cMinZ, cMaxZ = minA, maxA
+            else
+              cMinX, cMaxX = minA, maxA
+              cMinZ, cMaxZ = climb.minLateral, climb.maxLateral
+            end
+            local insideClimb = pt.x >= (cMinX - pad) and pt.x <= (cMaxX + pad)
+              and pt.z >= (cMinZ - pad) and pt.z <= (cMaxZ + pad)
+            assert.is_false(
+              insideClimb,
+              string.format("%s POI #%d (%.1f, %.1f) 不得侵入同层攀爬墙 %s（pad=%.2f）", layerName, idx, pt.x, pt.z, tostring(climb.id), pad)
+            )
+          end
+        end
+        if layerName == "L0" then
+          for _, box in ipairs(SpatialTopology.SPAWN_FORBIDDEN_BOXES) do
+            if box.kind == "ramp" or box.kind == "climb_step" then
+              local inside = pt.x >= (box.minX - pad) and pt.x <= (box.maxX + pad)
+                and pt.z >= (box.minZ - pad) and pt.z <= (box.maxZ + pad)
+              assert.is_false(
+                inside,
+                string.format("L0 POI #%d (%.1f, %.1f) 不得侵入斜坡/台阶禁区 %s", idx, pt.x, pt.z, tostring(box.id))
+              )
+            end
+          end
         end
       end
     end
+    assert.are.equal(29, totalAnchors)
     assert.is_true(foundNeCorridorAnchor)
   end)
 end)

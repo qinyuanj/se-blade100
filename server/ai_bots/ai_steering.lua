@@ -306,7 +306,8 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
 end
 
 local FLOOR_SURFACE_TOL = SpatialTopology.FLOOR_SURFACE_TOL
-local L1_Y_THRESHOLD = SpatialTopology.L1_Y - 1e-6
+local OBS_Y_EPS = 1e-6
+local L1_Y_THRESHOLD = SpatialTopology.L1_Y - OBS_Y_EPS
 local OBS_OUTER_LIMIT = 0.0
 local OBS_MIN_X = {}
 local OBS_MAX_X = {}
@@ -314,11 +315,13 @@ local OBS_MIN_Y = {}
 local OBS_MAX_Y = {}
 local OBS_MIN_Z = {}
 local OBS_MAX_Z = {}
+local ALL_OBS_INDICES = {}
 local UPPER_OBS_INDICES = {}
 local UPPER_OBS_COUNT = 0
 local UPPER_OBS_OUTER_LIMIT = 0.0
 for i = 1, STATIC_OBSTACLE_COUNT do
   local ob = STATIC_OBSTACLES[i]
+  ALL_OBS_INDICES[i] = i
   OBS_MIN_X[i] = ob.minX
   OBS_MAX_X[i] = ob.maxX
   OBS_MIN_Y[i] = ob.minY
@@ -329,7 +332,7 @@ for i = 1, STATIC_OBSTACLE_COUNT do
   local az = max(abs(ob.minZ), abs(ob.maxZ))
   if ax > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = ax end
   if az > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = az end
-  if ob.maxY > (SpatialTopology.L1_Y + 1e-6) then
+  if ob.maxY > (SpatialTopology.L1_Y + OBS_Y_EPS) then
     UPPER_OBS_COUNT = UPPER_OBS_COUNT + 1
     UPPER_OBS_INDICES[UPPER_OBS_COUNT] = i
     if ax > UPPER_OBS_OUTER_LIMIT then UPPER_OBS_OUTER_LIMIT = ax end
@@ -366,6 +369,26 @@ do
   end
 end
 
+-- 零分配索引表静态障碍粗筛：按脚踝探测高度 yProbe 与水平 margin 统计命中障碍数（超过 1 个即短路返回）
+local function count_obs_in_index_list(indices, count, sx, yProbe, sz, margin)
+  local cnt = 0
+  local singleOb = nil
+  for j = 1, count do
+    local i = indices[j]
+    if yProbe >= (OBS_MIN_Y[i] - OBS_Y_EPS) and yProbe < (OBS_MAX_Y[i] - OBS_Y_EPS)
+      and sx >= (OBS_MIN_X[i] - margin) and sx <= (OBS_MAX_X[i] + margin)
+      and sz >= (OBS_MIN_Z[i] - margin) and sz <= (OBS_MAX_Z[i] + margin)
+    then
+      cnt = cnt + 1
+      singleOb = STATIC_OBSTACLES[i]
+      if cnt > 1 then
+        return cnt, nil
+      end
+    end
+  end
+  return cnt, singleOb
+end
+
 local function find_nearby_static_obstacle_count(sx, sy, sz, margin)
   local yProbe = (sy or 0.0) + FLOOR_SURFACE_TOL
   if yProbe >= L1_Y_THRESHOLD then
@@ -373,22 +396,7 @@ local function find_nearby_static_obstacle_count(sx, sy, sz, margin)
     if UPPER_OBS_COUNT == 0 or abs(sx) > uLim or abs(sz) > uLim then
       return 0, nil
     end
-    local cnt = 0
-    local singleOb = nil
-    for j = 1, UPPER_OBS_COUNT do
-      local i = UPPER_OBS_INDICES[j]
-      if yProbe >= (OBS_MIN_Y[i] - 1e-6) and yProbe < (OBS_MAX_Y[i] - 1e-6)
-        and sx >= (OBS_MIN_X[i] - margin) and sx <= (OBS_MAX_X[i] + margin)
-        and sz >= (OBS_MIN_Z[i] - margin) and sz <= (OBS_MAX_Z[i] + margin)
-      then
-        cnt = cnt + 1
-        singleOb = STATIC_OBSTACLES[i]
-        if cnt > 1 then
-          return cnt, nil
-        end
-      end
-    end
-    return cnt, singleOb
+    return count_obs_in_index_list(UPPER_OBS_INDICES, UPPER_OBS_COUNT, sx, yProbe, sz, margin)
   end
   local lim = OBS_OUTER_LIMIT + margin
   if abs(sx) > lim or abs(sz) > lim then
@@ -402,39 +410,10 @@ local function find_nearby_static_obstacle_count(sx, sy, sz, margin)
       if not list then
         return 0, nil
       end
-      local cnt = 0
-      local singleOb = nil
-      for j = 1, #list do
-        local i = list[j]
-        if yProbe >= (OBS_MIN_Y[i] - 1e-6) and yProbe < (OBS_MAX_Y[i] - 1e-6)
-          and sx >= (OBS_MIN_X[i] - margin) and sx <= (OBS_MAX_X[i] + margin)
-          and sz >= (OBS_MIN_Z[i] - margin) and sz <= (OBS_MAX_Z[i] + margin)
-        then
-          cnt = cnt + 1
-          singleOb = STATIC_OBSTACLES[i]
-          if cnt > 1 then
-            return cnt, nil
-          end
-        end
-      end
-      return cnt, singleOb
+      return count_obs_in_index_list(list, #list, sx, yProbe, sz, margin)
     end
   end
-  local cnt = 0
-  local singleOb = nil
-  for i = 1, STATIC_OBSTACLE_COUNT do
-    if yProbe >= (OBS_MIN_Y[i] - 1e-6) and yProbe < (OBS_MAX_Y[i] - 1e-6)
-      and sx >= (OBS_MIN_X[i] - margin) and sx <= (OBS_MAX_X[i] + margin)
-      and sz >= (OBS_MIN_Z[i] - margin) and sz <= (OBS_MAX_Z[i] + margin)
-    then
-      cnt = cnt + 1
-      singleOb = STATIC_OBSTACLES[i]
-      if cnt > 1 then
-        return cnt, nil
-      end
-    end
-  end
-  return cnt, singleOb
+  return count_obs_in_index_list(ALL_OBS_INDICES, STATIC_OBSTACLE_COUNT, sx, yProbe, sz, margin)
 end
 
 local function has_nearby_static_obstacle(sx, sy, sz, margin)

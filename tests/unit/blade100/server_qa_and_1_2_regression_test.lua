@@ -19,6 +19,7 @@ local Spawner = require("server.combat_arena.spawner")
 local Economy = require("server.shop_rank.economy")
 local Runtime = require("server.app.api").Runtime
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 
 local AiConfig = require("server.ai_bots.ai_config")
 local AiItemPolicy = require("server.ai_bots.ai_item_policy")
@@ -521,17 +522,7 @@ describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
 end)
 
 describe("高台物理接地标高、宽坡跨高差 3D 遮挡与刷冰锚点校准顶层接缝回归 (#130)", function()
-  local function count_fx_events(host, eventType)
-    local count = 0
-    for _, batch in ipairs(host:get_fx_batches()) do
-      for _, ev in ipairs(batch) do
-        if ev.type == eventType then
-          count = count + 1
-        end
-      end
-    end
-    return count
-  end
+  local count_fx_events = CombatTestHelpers.count_fx_events
 
   local function apply_run_upgrades(player, counts, now)
     for upgradeType, n in pairs(counts) do
@@ -736,6 +727,71 @@ describe("高台物理接地标高、宽坡跨高差 3D 遮挡与刷冰锚点校
     clashHost:tick_frames(clashRt, 90, Config.FIXED_DT)
     assert.is_true(count_fx_events(clashHost, "blade_clash") > 0, "宽坡向承重墩上方高台跨高差对决必须正常拼刀")
     assert.is_true(count_fx_events(clashHost, "player_hit") > 0, "宽坡向承重墩上方高台跨高差对决必须正常造成本体伤害")
+
+    -- 1b. 不等长刀跨高差拼刀：东北宽坡满级长刀蛋仔 (54, 2.16, -39.2) vs ne_core 正上方初始短刀蛋仔 (54, 3.59, -52.5)
+    -- 短刀蛋仔 rOut=3.1m，其整个刀阵（z ∈ [-55.6, -49.4]）完全位于 ne_core 水平投影（z ∈ [-59, -49]）内，
+    -- 拼刀接触点必落入 ne_core 投影内；按水平投影比例线性插值接触点高度后，不得被底层 ne_core 误判遮挡。
+    local asymHost = FakeHost.new({ start_time = 30.0, seed = 6205 })
+    local asymRt = Runtime.new(asymHost)
+    asymRt:on_player_join("u_ramp_long", "坡上长刀蛋")
+    asymRt:on_player_join("u_pier_short", "墩上短刀蛋")
+    local pRampLong = asymRt:get_player("u_ramp_long")
+    local pPierShort = asymRt:get_player("u_pier_short")
+    pRampLong.protectedEnd = 0.0
+    pPierShort.protectedEnd = 0.0
+    apply_run_upgrades(pRampLong, {
+      [Config.UPGRADE_TYPE.BLADE_LENGTH] = 19,
+      [Config.UPGRADE_TYPE.BLADE_COUNT] = 4,
+    }, asymHost.now())
+    apply_run_upgrades(pPierShort, {
+      [Config.UPGRADE_TYPE.BLADE_COUNT] = 4,
+    }, asymHost.now())
+    asymRt:sync_player(pRampLong, asymHost.now())
+    asymRt:sync_player(pPierShort, asymHost.now())
+    asymHost:set_player_position("u_ramp_long", 54.0, 2.16, -39.2)
+    asymHost:set_player_position("u_pier_short", 54.0, 3.59, -52.5)
+
+    asymHost:tick_frames(asymRt, 120, Config.FIXED_DT)
+    assert.is_true(
+      count_fx_events(asymHost, "blade_clash") > 0,
+      "东北宽坡长刀蛋仔 vs ne_core 上方短刀蛋仔跨高差拼刀（接触点在 ne_core 投影内）不得被底层承重墩误遮挡"
+    )
+
+    -- 1c. 双端同处一条宽坡坡顶交界带（ramp_main_east：28.0,y=2.84 vs 26.5,y=3.41，横跨 L1 楼板带）实战拼刀与本体伤害
+    local sameRampHost = FakeHost.new({ start_time = 30.0, seed = 6206 })
+    local sameRampRt = Runtime.new(sameRampHost)
+    sameRampRt:on_player_join("u_ramp_lo", "坡中蛋")
+    sameRampRt:on_player_join("u_ramp_hi", "坡顶蛋")
+    local pRampLo = sameRampRt:get_player("u_ramp_lo")
+    local pRampHi = sameRampRt:get_player("u_ramp_hi")
+    pRampLo.protectedEnd = 0.0
+    pRampHi.protectedEnd = 0.0
+    apply_run_upgrades(pRampLo, {
+      [Config.UPGRADE_TYPE.BLADE_LEVEL] = 3,
+      [Config.UPGRADE_TYPE.BLADE_COUNT] = 2,
+    }, sameRampHost.now())
+    apply_run_upgrades(pRampHi, {
+      [Config.UPGRADE_TYPE.BLADE_LEVEL] = 1,
+      [Config.UPGRADE_TYPE.BLADE_COUNT] = 2,
+    }, sameRampHost.now())
+    sameRampRt:sync_player(pRampLo, sameRampHost.now())
+    sameRampRt:sync_player(pRampHi, sameRampHost.now())
+    sameRampHost:set_player_position("u_ramp_lo", 28.0, 2.84, 0.0)
+    sameRampHost:set_player_position("u_ramp_hi", 26.5, 3.41, 0.0)
+
+    sameRampHost:tick_frames(sameRampRt, 120, Config.FIXED_DT)
+    assert.is_true(
+      count_fx_events(sameRampHost, "blade_clash") > 0,
+      "双端同处一条宽坡坡顶交界带必须正常触发拼刀"
+    )
+    assert.is_true(
+      count_fx_events(sameRampHost, "player_hit") > 0,
+      "双端同处一条宽坡坡顶交界带必须正常造成本体伤害"
+    )
+    assert.is_true(
+      pRampHi.health < pRampHi.stats.maxHealth or pRampLo.health < pRampLo.stats.maxHealth,
+      "双端同处一条宽坡坡顶交界带实战对决后至少一方应产生真实扣血"
+    )
 
     -- 2. 东宽坡 (29.8, 2.159, 0.0) 正对坡口扫向高台纵深开阔区冰块 (20.5, 3.6, 0.0)（距离 9.3m，超出 4m 锚点圆）
     local rampIceHost = FakeHost.new({ start_time = 30.0, seed = 6204 })

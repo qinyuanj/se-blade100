@@ -1602,7 +1602,7 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
     assert_target_blades(70, 180, 255, 1.15)
     assert.are.equal("none", last_fresnel_for("p_target"))
 
-    -- 6. Hitstop 冻结 renderNow 期间，刀阵保护态切换依然跟随实时 now，与角色菲涅尔同帧同步
+    -- 6. Hitstop 冻结 renderNow 期间，刀阵保护态切换依然跟随实时 now，与蛋仔菲涅尔同帧同步
     targetSnap.attrs[Config.ATTRS.PROTECTED_END] = 25.02
     cHost:set_time(25.00)
     renderer:on_combat_fx({ type = "player_kill", killerId = "p_local", victimId = "v1", multiKillCount = 1 }, 25.00)

@@ -1451,6 +1451,12 @@ end
 local COMBAT_INTERACT_Y_OFFSET = 0.65
 local COMBAT_DEFAULT_MAX_HEIGHT_DIFF = 2.5
 local COMBAT_CROSS_PLATFORM_MAX_DY = 1.6
+-- 同层 2D 脚踝快路径与跨高差 3D 刀面线段的垂直切换阈值：
+-- |y2 - y1| <= SAME_PLANE_Y_TOL 走 2D 脚踝平面快路径（以 max(y1, y2) + FLOOR_SURFACE_TOL 为探测高度，
+-- 既保证 L1 真实接地 3.59m 与坡顶/接触点 3.44m 交互越过 3.60m 底层承重墩顶面，又继续命中本层立柱底面）；
+-- |y2 - y1| > SAME_PLANE_Y_TOL 走 3D 刀面斜线段（脚底 + COMBAT_INTERACT_Y_OFFSET）与静态障碍 AABB 精确求交。
+local SAME_PLANE_Y_TOL = 0.15
+SpatialTopology.SAME_PLANE_Y_TOL = SAME_PLANE_Y_TOL
 local L1_SLAB_CROSS_LOW = SpatialTopology.L1_Y - SpatialTopology.SLAB_THICKNESS - 0.05
 local L1_SLAB_CROSS_HIGH = SpatialTopology.L1_Y - 0.25
 local L2_SLAB_CROSS_LOW = SpatialTopology.L2_Y - SpatialTopology.SLAB_THICKNESS - 0.05
@@ -1494,10 +1500,14 @@ local function segment_hits_aabb_3d(x1, y1, z1, x2, y2, z2, minX, maxX, minY, ma
   return tMin ~= nil
 end
 
+-- 双模战斗线段遮挡判定：
+-- 1. 同层/小高差（y2 为空或 |y2 - y1| <= SAME_PLANE_Y_TOL）：走 2D 脚踝平面快路径，
+--    取两端较高脚底 max(y1, y2) 叠加 FLOOR_SURFACE_TOL，防止高台接地容差边界跌回下层承重墩顶面下方；
+-- 2. 跨高差（|y2 - y1| > SAME_PLANE_Y_TOL）：沿 3D 刀面线段（两端脚底 + COMBAT_INTERACT_Y_OFFSET）与实体障碍 AABB 求交。
 function SpatialTopology.segment_occluded_2d(x1, z1, x2, z2, yPlane, y2)
   local y1 = yPlane or 0.0
-  if y2 == nil or abs(y2 - y1) <= 0.15 then
-    local yy = (y2 ~= nil) and ((y1 + y2) * 0.5) or y1
+  if y2 == nil or abs(y2 - y1) <= SAME_PLANE_Y_TOL then
+    local yy = (y2 ~= nil and y2 > y1) and y2 or y1
     local hit, _, _, _, ob = SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yy, 0.0, true)
     return hit, ob
   end

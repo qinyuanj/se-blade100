@@ -16,7 +16,7 @@ local function find_earliest_ice_hit(snap, ice, iceRadius)
   if not Geometry.height_diff_ok(snap.y, ice.y) then
     return nil
   end
-  local radius = iceRadius or ice_block_radius(ice.kind)
+  local radius = iceRadius or ice.radius or ice_block_radius(ice.kind)
   local reach = snap.rOut + radius + 1e-6
   if math.abs(snap.x - ice.x) > reach or math.abs(snap.z - ice.z) > reach then
     return nil
@@ -370,7 +370,7 @@ function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)
     local iceId = candidateIds[ci]
     local ice = field.blocks[iceId]
     if ice and ice.hp > 0 then
-      local iceRadius = ice_block_radius(ice.kind)
+      local iceRadius = ice.radius or ice_block_radius(ice.kind)
       local curReachMax = grid.maxROut + iceRadius + 1e-6
       local candCount = SpatialGrid.query_box_raw(grid, ice.x, ice.z, curReachMax, iceCombatCandBuf)
       local cdMap = cooldowns[iceId]

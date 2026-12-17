@@ -101,10 +101,7 @@ Config.ICE_BLOCK_MAX_RADIUS = math.max(Config.ICE_BLOCK_RADIUS, Config.ICE_RARE_
 
 -- 按冰块类别解析受击圆半径（统一真源：普通 1.20m，稀有 1.50m）
 function Config.ice_block_radius(kind)
-  if kind == Config.ICE_KIND.RARE then
-    return Config.ICE_RARE_BLOCK_RADIUS
-  end
-  return Config.ICE_BLOCK_RADIUS
+  return Config.ICE_BLOCK_RADIUS_BY_KIND[kind] or Config.ICE_BLOCK_RADIUS
 end
 Config.ICE_NORMAL_HP = 30
 Config.ICE_RARE_HP = 80
