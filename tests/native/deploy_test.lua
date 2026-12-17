@@ -437,6 +437,66 @@ describe("deploy CLI 薄壳", function()
     assert.same({}, ctx.finalize.calls)
   end)
 
+  it("adapter 改名迁移：旧宿主 adapter 文件列入删除、新模块列入新增，授权后一次清理并收敛", function()
+    local fs = new_fs()
+    local oldPaths = {
+      "client/app/se_platform_host.lua",
+      "client/world_fx/se_adapter_common.lua",
+      "client/world_fx/se_fx_port.lua",
+      "client/world_fx/se_visuals_port.lua",
+      "client/world_fx/se_world_adapter.lua",
+      "client/world_fx/se_world_port.lua",
+      "server/app/se" .. "_host.lua",
+    }
+    local newPaths = {
+      "client/app/platform_host.lua",
+      "client/world_fx/adapter_common.lua",
+      "client/world_fx/fx_port.lua",
+      "client/world_fx/visuals_port.lua",
+      "client/world_fx/world_adapter.lua",
+      "client/world_fx/world_port.lua",
+      "server/app/host.lua",
+    }
+    for _, rel in ipairs(newPaths) do fs.file(ROOT .. "/" .. rel, "new:" .. rel) end
+    fs.file(ROOT .. "/common/keep.lua", "keep")
+    fs.file(WS .. "/common/keep.lua", "keep")
+    for _, rel in ipairs(oldPaths) do fs.file(WS .. "/" .. rel, "old:" .. rel) end
+    local ctx = new_ctx(fs)
+
+    local code, out = run_cli(ctx, {})
+    assert.are.equal(0, code, out.err)
+    assert.are.equal(0, fs.mutations())
+    assert.matches("新增 7 项: " .. table.concat(newPaths, ", "), out.text, 1, true)
+    assert.matches("删除 7 项: " .. table.concat(oldPaths, ", "), out.text, 1, true)
+    assert.matches("deploy → /host: 7 新增, 0 修改, 7 删除, 1 未变", out.text, 1, true)
+    assert.matches("删除项需要 --apply --allow-delete 才会执行", out.text, 1, true)
+
+    code, out = run_cli(ctx, { apply = true })
+    assert.are.equal(2, code)
+    assert.matches("计划包含 7 项删除", out.err, 1, true)
+    assert.matches("--allow-delete", out.err, 1, true)
+    assert.matches("未写入任何文件", out.err, 1, true)
+    assert.are.equal(0, fs.mutations())
+    assert.same({}, ctx.finalize.calls)
+    for _, rel in ipairs(oldPaths) do assert.is_true(fs.exists(WS .. "/" .. rel)) end
+    for _, rel in ipairs(newPaths) do assert.is_false(fs.exists(WS .. "/" .. rel)) end
+
+    code, out = run_cli(ctx, { apply = true, allow_delete = true })
+    assert.are.equal(0, code, out.err)
+    assert.matches("deploy ok → /host", out.text, 1, true)
+    for _, rel in ipairs(oldPaths) do assert.is_false(fs.exists(WS .. "/" .. rel)) end
+    for _, rel in ipairs(newPaths) do assert.are.equal("new:" .. rel, fs.read_file(WS .. "/" .. rel)) end
+    assert.are.equal("keep", fs.read_file(WS .. "/common/keep.lua"))
+    assert_converged(ctx)
+
+    local before = fs.mutations()
+    code, out = run_cli(ctx, {})
+    assert.are.equal(0, code, out.err)
+    assert.matches("deploy → /host: 0 新增, 0 修改, 0 删除, 8 未变", out.text, 1, true)
+    assert.is_nil(out.text:find("删除项需要", 1, true))
+    assert.are.equal(before, fs.mutations())
+  end)
+
   it("编辑器预检拒绝退出 2、预检失败退出 1，均零写入", function()
     local fs, ctx = seeded({ preflight = {
       status = "refused", reason = "needs-allow-delete",
