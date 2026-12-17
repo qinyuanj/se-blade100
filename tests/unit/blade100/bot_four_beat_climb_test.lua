@@ -9,7 +9,7 @@ local function step_sim_ticks(host, rt, count, onTick)
   local dt = Config.FIXED_DT
   for i = 1, count do
     host:advance(dt)
-    host.step_physics(dt, rt)
+    host:step_physics(dt, rt)
     rt:on_step(dt)
     if onTick then
       onTick(i)
@@ -29,13 +29,13 @@ local function spawn_high_value_drop(rt, host, x, y, z, rewardKind, rewardId)
     z = z,
     pickupLockSec = 0.0,
     ttlSec = 90.0,
-  }, host.now())
+  }, host.ports.clock.now())
 end
 
 describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗贯通 (#110)", function()
   it("完成 L0 -> L1 两段式四拍攀爬（一段爬升、3.0m 踏台补跳续爬、登顶入台 >= 1.0m）且门控严格按需开闭", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11001 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     rt:on_player_join("obs1", "Observer")
@@ -44,7 +44,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     obs.protectedEnd = 999.0
 
     spawn_high_value_drop(rt, host, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
-    local l1Ice = rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -21.0, host.rand)
+    local l1Ice = rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -21.0, host.ports.clock.rand)
 
     local bot = rt:spawn_bot({
       tier = "elite",
@@ -65,7 +65,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local maxInwardOnTop = -999.0
 
     step_sim_ticks(host, rt, 150, function()
-      local _, y, z = host.get_player_position(bot.userId)
+      local _, y, z = host.ports.world.get_player_position(bot.userId)
       local gate = bChar.controller.climbEnabled == true
       local distToOuter = -29.0 - z
       if distToOuter > 2.0 and y < 0.1 then
@@ -97,7 +97,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       end
     end)
 
-    local bx, by, bz = host.get_player_position(bot.userId)
+    local bx, by, bz = host.ports.world.get_player_position(bot.userId)
     assert.is_true(sawFarGateClosed)
     assert.is_true(sawNearGateOpened)
     assert.is_true(sawSeg1Rise)
@@ -113,7 +113,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
   it("支持连续两跳登上 L2 中央王座 (7.2m) 及经 climb_l2_west 实心承重区登上二层西跳板 (7.2m)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11002 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     rt:on_player_join("obs2", "Observer")
@@ -133,7 +133,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local throneChar = host:get_character(botThrone.userId)
 
     step_sim_ticks(host, rt, 240)
-    local tx, ty, tz = host.get_player_position(botThrone.userId)
+    local tx, ty, tz = host.ports.world.get_player_position(botThrone.userId)
     assert.is_near(SpatialTopology.L2_Y, ty, 1e-2)
     assert.is_true(tz - (-7.0) >= 1.0, "expected L2 throne inward >= 1.0m, got z=" .. tostring(tz))
     assert.is_true(SpatialTopology.is_point_supported(tx, ty, tz, 0.5))
@@ -144,7 +144,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       rt.arena:remove_drop(id)
     end
     spawn_high_value_drop(rt, host, -19.0, SpatialTopology.L2_Y, -1.5, "upgrade", "blade_count")
-    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -19.0, SpatialTopology.L2_Y, -0.5, host.rand)
+    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -19.0, SpatialTopology.L2_Y, -0.5, host.ports.clock.rand)
 
     local botWest = rt:spawn_bot({
       tier = "standard",
@@ -158,13 +158,13 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local minWestY = 999.0
 
     step_sim_ticks(host, rt, 150, function()
-      local _, wy = host.get_player_position(botWest.userId)
+      local _, wy = host.ports.world.get_player_position(botWest.userId)
       if wy < minWestY then
         minWestY = wy
       end
     end)
 
-    local wx, wy, wz = host.get_player_position(botWest.userId)
+    local wx, wy, wz = host.ports.world.get_player_position(botWest.userId)
     assert.is_true(minWestY >= SpatialTopology.L1_Y - 0.05, "must never fall off L1_Deck_West void, minY=" .. tostring(minWestY))
     assert.is_near(SpatialTopology.L2_Y, wy, 1e-2)
     assert.is_true(wz - (-5.0) >= 1.0, "expected L2 west pad inward >= 1.0m, got z=" .. tostring(wz))
@@ -175,7 +175,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
   it("全图 10 组两段式攀爬墙逐一完成四拍登顶、入台推进 >= 1.0m 且门控在登顶后立即恢复关闭", function()
     for idx, cp in ipairs(SpatialTopology.CLIMB_PORTALS) do
       local host = FakeHost.new({ start_time = 0.0, seed = 11010 + idx })
-      local rt = Runtime.new(host, { aiEnabled = true })
+      local rt = Runtime.new(host.ports, { aiEnabled = true })
       rt:set_ai_target_population(0)
 
       local centerLat = (cp.usableMinLateral + cp.usableMaxLateral) * 0.5
@@ -197,7 +197,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       rt:get_player("obs").protectedEnd = 999.0
 
       spawn_high_value_drop(rt, host, goalX, cp.topY, goalZ, "upgrade", "blade_level")
-      rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, goalX, cp.topY, goalZ, host.rand)
+      rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, goalX, cp.topY, goalZ, host.ports.clock.rand)
 
       local bot = rt:spawn_bot({
         tier = "elite",
@@ -216,7 +216,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
       for _ = 1, 140 do
         step_sim_ticks(host, rt, 1)
-        local x, y, z = host.get_player_position(bot.userId)
+        local x, y, z = host.ports.world.get_player_position(bot.userId)
         if bChar.controller.climbEnabled then
           sawGateOpen = true
         end
@@ -245,7 +245,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
   it("多只 AI 蛋仔同赴攀爬墙时横向分道不挤中线，同墙在爬 >= 2 人时后续个体自动分流改走备选宽坡", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11030 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     rt:on_player_join("obs", "Observer")
@@ -256,7 +256,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     spawn_high_value_drop(rt, host, 1.5, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_count")
     spawn_high_value_drop(rt, host, 20.0, SpatialTopology.L1_Y, -21.0, "upgrade", "shield")
     spawn_high_value_drop(rt, host, 22.0, SpatialTopology.L1_Y, 0.0, "upgrade", "blade_level")
-    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 3.0, SpatialTopology.L1_Y, -21.5, host.rand)
+    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 3.0, SpatialTopology.L1_Y, -21.5, host.ports.clock.rand)
 
     local bot1 = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = -0.2, y = 0.0, z = -35.0 })
     local bot2 = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.2, y = 0.0, z = -35.2 })
@@ -273,9 +273,9 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
     for _ = 1, 420 do
       step_sim_ticks(host, rt, 1)
-      local x1, y1, z1 = host.get_player_position(bot1.userId)
-      local x2, y2, z2 = host.get_player_position(bot2.userId)
-      local x3, y3 = host.get_player_position(bot3.userId)
+      local x1, y1, z1 = host.ports.world.get_player_position(bot1.userId)
+      local x2, y2, z2 = host.ports.world.get_player_position(bot2.userId)
+      local x3, y3 = host.ports.world.get_player_position(bot3.userId)
       if z1 > -30.5 and z1 < -26.2 and z2 > -30.5 and z2 < -26.2 then
         local sep = math.abs(x1 - x2)
         if sep > maxLateralSepOnWall then
@@ -306,7 +306,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
   it("单段 > 1.8s 抬升不足 0.35m 及总耗时 > 4.2s 时立即熔断：关门控、外法线退开 0.6s、拉黑 5.0s 并改道宽坡登台", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11040 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     rt:on_player_join("obs", "Observer")
@@ -314,12 +314,12 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     rt:get_player("obs").protectedEnd = 999.0
 
     for _, bx in ipairs({ -2.0, 0.0, 2.0 }) do
-      local blocker = rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, bx, 1.8, -26.2, host.rand)
+      local blocker = rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, bx, 1.8, -26.2, host.ports.clock.rand)
       blocker.hp = 999999
       blocker.maxHp = 999999
     end
     spawn_high_value_drop(rt, host, 18.0, SpatialTopology.L1_Y, -21.0, "upgrade", "blade_level")
-    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 20.0, SpatialTopology.L1_Y, -21.0, host.rand)
+    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 20.0, SpatialTopology.L1_Y, -21.0, host.ports.clock.rand)
 
     local bot = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -31.0 })
     bot.protectedEnd = 0.0
@@ -331,8 +331,8 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local reopenedClimbDuringBlacklist = false
 
     step_sim_ticks(host, rt, 430, function()
-      local now = host.now()
-      local _, y, z = host.get_player_position(bot.userId)
+      local now = host.ports.clock.now()
+      local _, y, z = host.ports.world.get_player_position(bot.userId)
       local gate = bChar.controller.climbEnabled == true
       if reachedStepTime == nil and y >= 1.75 then
         reachedStepTime = now
@@ -345,13 +345,13 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
         if z < minZAfterMeltdown then
           minZAfterMeltdown = z
         end
-        if (now - meltdownTime) < 4.8 and z < -28.0 and math.abs(host.get_player_position(bot.userId)) < 4.0 and gate then
+        if (now - meltdownTime) < 4.8 and z < -28.0 and math.abs(host.ports.world.get_player_position(bot.userId)) < 4.0 and gate then
           reopenedClimbDuringBlacklist = true
         end
       end
     end)
 
-    local _, finalY = host.get_player_position(bot.userId)
+    local _, finalY = host.ports.world.get_player_position(bot.userId)
     assert.is_not_nil(reachedStepTime)
     assert.is_not_nil(meltdownTime)
     local segStallDuration = meltdownTime - reachedStepTime
@@ -361,14 +361,14 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_near(SpatialTopology.L1_Y, finalY, 2e-2)
 
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11041 })
-    local rt2 = Runtime.new(host2, { aiEnabled = true })
+    local rt2 = Runtime.new(host2.ports, { aiEnabled = true })
     rt2:set_ai_target_population(0)
     rt2:on_player_join("obs", "Observer")
     host2:set_player_position("obs", 0.0, 0.0, -35.0)
     rt2:get_player("obs").protectedEnd = 999.0
 
     spawn_high_value_drop(rt2, host2, 18.0, SpatialTopology.L1_Y, -21.0, "upgrade", "blade_level")
-    rt2.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 20.0, SpatialTopology.L1_Y, -21.0, host2.rand)
+    rt2.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 20.0, SpatialTopology.L1_Y, -21.0, host2.ports.clock.rand)
 
     local botTotal = rt2:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -30.2 })
     botTotal.protectedEnd = 0.0
@@ -379,8 +379,8 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local lastSlipPush = 0.0
 
     step_sim_ticks(host2, rt2, 490, function()
-      local now = host2.now()
-      local x, y, z = host2.get_player_position(botTotal.userId)
+      local now = host2.ports.clock.now()
+      local x, y, z = host2.ports.world.get_player_position(botTotal.userId)
       local gate = totalChar.controller.climbEnabled == true
       if engageStart == nil and gate then
         engageStart = now
@@ -398,7 +398,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       end
     end)
 
-    local _, finalY2 = host2.get_player_position(botTotal.userId)
+    local _, finalY2 = host2.ports.world.get_player_position(botTotal.userId)
     assert.is_not_nil(engageStart)
     assert.is_not_nil(totalMeltTime)
     local totalElapsed = totalMeltTime - engageStart
@@ -410,7 +410,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
   it("挂墙爬升期（ClimbSeg1 / ClimbSeg2）严格禁止主动施放传送符（Teleport）", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11050 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     rt:on_player_join("prey", "VulnerablePrey")
@@ -433,7 +433,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
     for _ = 1, 90 do
       step_sim_ticks(host, rt, 1)
-      local _, y, z = host.get_player_position(bot.userId)
+      local _, y, z = host.ports.world.get_player_position(bot.userId)
       if y > 0.3 and y < 1.6 then
         sawSeg1WithTeleport = true
         assert.are.equal(Config.HELD_ITEM.TELEPORT, bot.heldItem, "must not cast Teleport during ClimbSeg1")
@@ -451,7 +451,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
   it("攀爬升降途中同权战斗：|ΔY| > 2.5m 严格隔离，进入 |ΔY| <= 2.5m 实时结算拼刀与砍身，遭震撼弹眩晕立即关门控滑落", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 11060 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     rt:on_player_join("topDefender", "TopDefender")
@@ -480,7 +480,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     for _ = 1, 95 do
       host:set_player_position("topDefender", -1.65, SpatialTopology.L1_Y, -25.6)
       step_sim_ticks(host, rt, 1)
-      local _, cy = host.get_player_position(climber.userId)
+      local _, cy = host.ports.world.get_player_position(climber.userId)
       local dy = math.abs(SpatialTopology.L1_Y - cy)
       if dy > Config.MAX_HEIGHT_DIFF + 0.05 then
         assert.are.equal(5, defender.blades[1])
@@ -499,7 +499,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_true(midClimbBodyHitObserved, "expected body damage while ascending within |ΔY| <= 2.5m")
 
     local host2 = FakeHost.new({ start_time = 10.0, seed = 11061 })
-    local rt2 = Runtime.new(host2, { aiEnabled = true })
+    local rt2 = Runtime.new(host2.ports, { aiEnabled = true })
     rt2:set_ai_target_population(0)
 
     rt2:on_player_join("stunner", "Stunner")
@@ -517,7 +517,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local stunnedMidWall = false
     for _ = 1, 45 do
       step_sim_ticks(host2, rt2, 1)
-      local _, y = host2.get_player_position(botStun.userId)
+      local _, y = host2.ports.world.get_player_position(botStun.userId)
       if y >= 0.75 and y <= 1.45 and stunChar.controller.climbEnabled then
         stunner.protectedEnd = 0.0
         local castRes = rt2:on_intent("stunner", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
@@ -532,13 +532,13 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     step_sim_ticks(host2, rt2, 20, function()
       assert.is_false(stunChar.controller.climbEnabled)
     end)
-    local _, yAfterSlide = host2.get_player_position(botStun.userId)
+    local _, yAfterSlide = host2.ports.world.get_player_position(botStun.userId)
     assert.is_near(SpatialTopology.L0_Y, yAfterSlide, 1e-2)
   end)
 
   it("冰雪球减速（50% 移速）、护盾无敌、保护态及红名 1.5x 体型（半径 0.9m，含 climb_l2_west）均可正常完成攀爬并入台 >= 1.0m", function()
     local hostSlow = FakeHost.new({ start_time = 10.0, seed = 11070 })
-    local rtSlow = Runtime.new(hostSlow, { aiEnabled = true })
+    local rtSlow = Runtime.new(hostSlow.ports, { aiEnabled = true })
     rtSlow:set_ai_target_population(2)
 
     rtSlow:on_player_join("slower", "Slower")
@@ -548,7 +548,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     Stats.apply_held_item(slower, Config.HELD_ITEM.SNOWBALL)
 
     spawn_high_value_drop(rtSlow, hostSlow, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
-    rtSlow.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -21.0, hostSlow.rand)
+    rtSlow.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -21.0, hostSlow.ports.clock.rand)
     local botSlow = rtSlow:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -31.0 })
     botSlow.protectedEnd = 0.0
     botSlow.invulnerableEnd = 0.0
@@ -562,7 +562,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local slowTopInward = -999.0
     for _ = 1, 160 do
       step_sim_ticks(hostSlow, rtSlow, 1)
-      local _, y, z = hostSlow.get_player_position(botSlow.userId)
+      local _, y, z = hostSlow.ports.world.get_player_position(botSlow.userId)
       if math.abs(y - SpatialTopology.L1_Y) <= 0.05 then
         local depth = z - (-26.0)
         if depth > slowTopInward then slowTopInward = depth end
@@ -571,55 +571,55 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
         end
       end
     end
-    local _, syEnd = hostSlow.get_player_position(botSlow.userId)
+    local _, syEnd = hostSlow.ports.world.get_player_position(botSlow.userId)
     assert.is_near(SpatialTopology.L1_Y, syEnd, 2e-2)
     assert.is_true(slowTopInward >= 1.0)
     assert.is_false(slowChar.controller.climbEnabled)
 
     for _, mode in ipairs({ "invulnerable", "protected" }) do
       local h = FakeHost.new({ start_time = 10.0, seed = mode == "invulnerable" and 11071 or 11072 })
-      local r = Runtime.new(h, { aiEnabled = true })
+      local r = Runtime.new(h.ports, { aiEnabled = true })
       r:set_ai_target_population(2)
       r:on_player_join("obs", "Observer")
       h:set_player_position("obs", 20.0, 0.0, -32.0)
       r:get_player("obs").protectedEnd = 999.0
 
-      r.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -21.5, h.rand)
+      r.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -21.5, h.ports.clock.rand)
       local b = r:spawn_bot({ tier = "elite", archetype = "farmer", x = 0.0, y = 0.0, z = -31.5 })
       if mode == "invulnerable" then
         b.protectedEnd = 0.0
-        b.invulnerableEnd = h.now() + 15.0
+        b.invulnerableEnd = h.ports.clock.now() + 15.0
       else
         b.invulnerableEnd = 0.0
-        b.protectedEnd = h.now() + 15.0
+        b.protectedEnd = h.ports.clock.now() + 15.0
       end
-      r:sync_player(b, h.now())
+      r:sync_player(b, h.ports.clock.now())
       local c = h:get_character(b.userId)
       local maxDepth = -999.0
       for _ = 1, 140 do
         step_sim_ticks(h, r, 1)
-        local _, y, z = h.get_player_position(b.userId)
+        local _, y, z = h.ports.world.get_player_position(b.userId)
         if math.abs(y - SpatialTopology.L1_Y) <= 0.05 then
           local d = z - (-26.0)
           if d > maxDepth then maxDepth = d end
           if d >= 1.0 and not c.controller.climbEnabled then break end
         end
       end
-      local _, fy = h.get_player_position(b.userId)
+      local _, fy = h.ports.world.get_player_position(b.userId)
       assert.is_near(SpatialTopology.L1_Y, fy, 2e-2, "failed climb in mode: " .. mode)
       assert.is_true(maxDepth >= 1.0, "failed inward >= 1.0m in mode: " .. mode)
       assert.is_false(c.controller.climbEnabled)
     end
 
     local hostRed = FakeHost.new({ start_time = 10.0, seed = 11073 })
-    local rtRed = Runtime.new(hostRed, { aiEnabled = true })
+    local rtRed = Runtime.new(hostRed.ports, { aiEnabled = true })
     rtRed:set_ai_target_population(2)
     rtRed:on_player_join("obs", "Observer")
     hostRed:set_player_position("obs", -30.0, 0.0, -10.0)
     rtRed:get_player("obs").protectedEnd = 999.0
 
     spawn_high_value_drop(rtRed, hostRed, -19.0, SpatialTopology.L2_Y, -1.5, "upgrade", "blade_level")
-    rtRed.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -19.0, SpatialTopology.L2_Y, -0.5, hostRed.rand)
+    rtRed.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -19.0, SpatialTopology.L2_Y, -0.5, hostRed.ports.clock.rand)
 
     local botRed = rtRed:spawn_bot({
       tier = "elite",
@@ -632,7 +632,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     botRed.killStreak = Config.RED_NAME_KILL_STREAK_THRESHOLD
     botRed.isRedName = true
     botRed.stats = Stats.compute(botRed.permStats, botRed.runStats, false, true)
-    rtRed:sync_player(botRed, hostRed.now())
+    rtRed:sync_player(botRed, hostRed.ports.clock.now())
     assert.is_near(Config.BODY_RADIUS * Config.RED_NAME_SCALE, botRed.stats.bodyRadius, 1e-6)
 
     local redChar = hostRed:get_character(botRed.userId)
@@ -640,7 +640,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local redInward = -999.0
     for _ = 1, 140 do
       step_sim_ticks(hostRed, rtRed, 1)
-      local _, ry, rz = hostRed.get_player_position(botRed.userId)
+      local _, ry, rz = hostRed.ports.world.get_player_position(botRed.userId)
       if ry < minRedY then minRedY = ry end
       if math.abs(ry - SpatialTopology.L2_Y) <= 0.05 then
         local d = rz - (-5.0)
@@ -648,7 +648,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
         if d >= 1.0 and not redChar.controller.climbEnabled then break end
       end
     end
-    local rxEnd, ryEnd, rzEnd = hostRed.get_player_position(botRed.userId)
+    local rxEnd, ryEnd, rzEnd = hostRed.ports.world.get_player_position(botRed.userId)
     assert.is_true(minRedY >= SpatialTopology.L1_Y - 0.05, "red-name bot must stay on solid L1_Deck_West")
     assert.is_near(SpatialTopology.L2_Y, ryEnd, 2e-2)
     assert.is_true(redInward >= 1.0)
@@ -658,7 +658,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
   it("LOD2 (> 130m) 远距个体不发起新攀爬；在途攀爬进入 LOD2 且 16/tick 思考配额满载时仍每帧轻量续推完成登顶收口", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 11080 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(2)
 
     rt:on_player_join("farPlayer", "FarPlayer")
@@ -666,7 +666,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     rt:get_player("farPlayer").protectedEnd = 999.0
 
     spawn_high_value_drop(rt, host, -50.0, SpatialTopology.L1_Y, 43.5, "upgrade", "blade_level")
-    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -50.0, SpatialTopology.L1_Y, 43.0, host.rand)
+    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -50.0, SpatialTopology.L1_Y, 43.0, host.ports.clock.rand)
     local farBot = rt:spawn_bot({
       tier = "elite",
       archetype = "scavenger",
@@ -682,14 +682,14 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       assert.are.equal(2, farEntry.lodLevel)
       assert.is_false(farChar.controller.climbEnabled, "LOD2 bot must never initiate new climb")
     end)
-    local _, yWhileLod2 = host.get_player_position(farBot.userId)
+    local _, yWhileLod2 = host.ports.world.get_player_position(farBot.userId)
     assert.is_near(SpatialTopology.L0_Y, yWhileLod2, 1e-2)
 
     host:set_player_position("farPlayer", -36.0, 0.0, 35.0)
     local reachedSwIsland = false
     for _ = 1, 180 do
       step_sim_ticks(host, rt, 1)
-      local _, y, z = host.get_player_position(farBot.userId)
+      local _, y, z = host.ports.world.get_player_position(farBot.userId)
       if math.abs(y - SpatialTopology.L1_Y) <= 0.05 and (z - 40.5) >= 1.0 and not farChar.controller.climbEnabled then
         reachedSwIsland = true
         break
@@ -698,7 +698,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_true(reachedSwIsland, "once player enters LOD0 range, bot should initiate and complete climb")
 
     local host2 = FakeHost.new({ start_time = 10.0, seed = 11081 })
-    local rt2 = Runtime.new(host2, { aiEnabled = true })
+    local rt2 = Runtime.new(host2.ports, { aiEnabled = true })
     rt2:set_ai_target_population(25)
 
     rt2:on_player_join("teleObserver", "TeleObserver")
@@ -706,7 +706,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     rt2:get_player("teleObserver").protectedEnd = 999.0
 
     spawn_high_value_drop(rt2, host2, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
-    rt2.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -21.0, host2.rand)
+    rt2.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -21.0, host2.ports.clock.rand)
 
     local inFlightBot = rt2:spawn_bot({
       tier = "elite",
@@ -721,7 +721,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local enteredMidWall = false
     for _ = 1, 30 do
       step_sim_ticks(host2, rt2, 1)
-      local _, y = host2.get_player_position(inFlightBot.userId)
+      local _, y = host2.ports.world.get_player_position(inFlightBot.userId)
       if y >= 0.65 and y <= 1.50 and inFlightChar.controller.climbEnabled then
         enteredMidWall = true
         break
@@ -754,7 +754,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     for _ = 1, 110 do
       step_sim_ticks(host2, rt2, 1)
       assert.is_true(lastTickThinks <= 16, "continuation must not exceed 16/tick think budget")
-      local _, y, z = host2.get_player_position(inFlightBot.userId)
+      local _, y, z = host2.ports.world.get_player_position(inFlightBot.userId)
       if math.abs(y - SpatialTopology.L1_Y) <= 0.05 and (z - (-26.0)) >= 1.0 and not inFlightChar.controller.climbEnabled then
         finishedInFlightTopOut = true
         break
@@ -798,7 +798,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_true(dAligned.climbEnabled, "must open climb gate once facing aligns with wall inward normal")
 
     local host = FakeHost.new({ start_time = 0.0, seed = 11092 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
     rt:on_player_join("obs", "Observer")
     host:set_player_position("obs", 20.0, 0.0, -35.0)
@@ -807,7 +807,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     spawn_high_value_drop(rt, host, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
     local farClimber = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -45.5 })
     farClimber.protectedEnd = 0.0
-    local roadIce = rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 0.0, 0.0, -38.5, host.rand)
+    local roadIce = rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 0.0, 0.0, -38.5, host.ports.clock.rand)
     roadIce.hp = 999999
     roadIce.maxHp = 999999
 
@@ -816,7 +816,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local reachedL1 = false
     for _ = 1, 220 do
       step_sim_ticks(host, rt, 1)
-      local fx, fy, fz = host.get_player_position(farClimber.userId)
+      local fx, fy, fz = host.ports.world.get_player_position(farClimber.userId)
       local distToOuter = -29.0 - fz
       if distToOuter > 3.5 and fy < 0.1 then
         assert.are.equal(AiConfig.CLIMB_PHASE.IDLE, fcState.climbPhase, "far approach (> 3.5m) must use AiSteering instead of raw APPROACH takeover")
@@ -830,7 +830,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
         break
       end
     end
-    local _, endY = host.get_player_position(farClimber.userId)
+    local _, endY = host.ports.world.get_player_position(farClimber.userId)
     assert.is_true(maxAbsXDuringFarApproach >= 1.2, "expected AiSteering to steer around ice obstacle during far approach")
     assert.is_true(reachedL1, "expected farClimber to complete L1 topOut")
     assert.is_near(SpatialTopology.L1_Y, endY, 2e-2)
@@ -838,39 +838,39 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
   it("FakeHost 复现服务端虚拟单位不跳零抬升约束，且 AI 两段攀爬分别触发原生起跳并刷新移动指令", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11095 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     -- 1. 真人玩家仅开启 ClimbEnabled + 贴墙 Move（不跳）可直接爬上段 1
     rt:on_player_join("human_climber", "Human")
     host:set_player_position("human_climber", 0.0, 0.0, -29.3)
-    host.move_player("human_climber", 0.0, 1.0)
+    host.ports.world.move_player("human_climber", 0.0, 1.0)
     for _ = 1, 25 do
       host:advance(Config.FIXED_DT)
-      host.step_physics(Config.FIXED_DT, rt)
+      host:step_physics(Config.FIXED_DT, rt)
     end
-    local _, humanY = host.get_player_position("human_climber")
+    local _, humanY = host.ports.world.get_player_position("human_climber")
     assert.is_true(humanY >= 1.75, "human player should climb seg1 via wall push alone, got y=" .. tostring(humanY))
 
     -- 2. 服务端虚拟单位仅开启 ClimbEnabled + 贴墙 Move（不跳）在段 1 与段 2 均零抬升（复现真机 Sim-to-Real 缺陷）
-    host.create_bot_unit("__bot_nojump_probe", "Probe", 0.0, 0.0, -29.3)
-    host.configure_character("__bot_nojump_probe")
-    assert.is_true(host.set_climb_enabled("__bot_nojump_probe", true))
-    host.move_player("__bot_nojump_probe", 0.0, 1.0)
+    host.ports.world.create_bot_unit("__bot_nojump_probe", "Probe", 0.0, 0.0, -29.3)
+    host.ports.world.configure_character("__bot_nojump_probe")
+    assert.is_true(host.ports.world.set_climb_enabled("__bot_nojump_probe", true))
+    host.ports.world.move_player("__bot_nojump_probe", 0.0, 1.0)
     for _ = 1, 30 do
       host:advance(Config.FIXED_DT)
-      host.step_physics(Config.FIXED_DT, rt)
+      host:step_physics(Config.FIXED_DT, rt)
     end
-    local _, probeSeg1Y = host.get_player_position("__bot_nojump_probe")
+    local _, probeSeg1Y = host.ports.world.get_player_position("__bot_nojump_probe")
     assert.is_near(0.0, probeSeg1Y, 1e-2, "virtual bot must NOT gain height on seg1 without Jump()")
 
     host:set_player_position("__bot_nojump_probe", 0.0, 1.8, -26.3)
-    host.move_player("__bot_nojump_probe", 0.0, 1.0)
+    host.ports.world.move_player("__bot_nojump_probe", 0.0, 1.0)
     for _ = 1, 30 do
       host:advance(Config.FIXED_DT)
-      host.step_physics(Config.FIXED_DT, rt)
+      host:step_physics(Config.FIXED_DT, rt)
     end
-    local _, probeSeg2Y = host.get_player_position("__bot_nojump_probe")
+    local _, probeSeg2Y = host.ports.world.get_player_position("__bot_nojump_probe")
     assert.is_near(1.8, probeSeg2Y, 1e-2, "virtual bot must NOT gain height on seg2 without Jump()")
 
     -- 3. 修复后的 AI 蛋仔在段 1 与段 2 均主动发出原生 Jump()，并周期性刷新 move_player 顺利登顶
@@ -897,7 +897,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
     for _ = 1, 140 do
       step_sim_ticks(host, rt, 1)
-      local _, by, bz = host.get_player_position(bot.userId)
+      local _, by, bz = host.ports.world.get_player_position(bot.userId)
       local jumps = host:get_jump_calls()
       for j = lastJumpCount + 1, #jumps do
         if jumps[j].userId == bot.userId then
@@ -967,7 +967,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
     -- 2. 锁定攀爬续推期在完全同向 (dot=1.0)、无门控变化、无跳跃时每 CLIMB_MOVE_REFRESH_TICKS 刷新 move_player
     local host = FakeHost.new({ start_time = 0.0, seed = 11100 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
     local bot = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -30.0 })
     local entry = rt.botManager.bots[bot.userId]

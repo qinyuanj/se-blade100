@@ -73,12 +73,16 @@ function FakeHost.new(opts)
   local storage = {}
   local platform = {}
 
-  local host = {
+  local ports = {
     clock = clock,
     world = world,
     net = net,
     storage = storage,
     platform = platform,
+  }
+
+  local ctrl = {
+    ports = ports,
   }
 
   function clock.now()
@@ -546,13 +550,7 @@ function FakeHost.new(opts)
     promptGoodsCalls[#promptGoodsCalls + 1] = { userId = userId, goodsId = goodsId, time = clockNow }
   end
 
-  function host.step_physics(arg1, arg2, arg3)
-    local stepDt = arg1
-    local runtimeOrIce = arg2
-    if arg1 == host then
-      stepDt = arg2
-      runtimeOrIce = arg3
-    end
+  function ctrl:step_physics(stepDt, runtimeOrIce)
     if not stepDt or stepDt <= 0 then
       return
     end
@@ -677,7 +675,7 @@ function FakeHost.new(opts)
         end
 
         local isClimbingWall = false
-        local isBotUnit = (char.isBot == true) or Config.is_bot_user_id(userId)
+        local isBotUnit = (char.isBot == true) or Config.is_bot_user_id(uid)
         local climbEnabled = (char.controller and char.controller.climbEnabled == true) and canMove
         local climbSpeed = (char.controller and char.controller.climbSpeed) or Config.CLIMB_SPEED
         for cIdx = 1, #climbPortals do
@@ -829,21 +827,21 @@ function FakeHost.new(opts)
     end
   end
 
-  function host:advance(dt)
+  function ctrl:advance(dt)
     clockNow = clockNow + dt
     return clockNow
   end
 
-  function host:set_time(t)
+  function ctrl:set_time(t)
     clockNow = t
   end
 
-  function host:step(runtime, dt)
+  function ctrl:step(runtime, dt)
     clockNow = clockNow + dt
     runtime:on_step(dt)
   end
 
-  function host:tick_frames(runtime, count, dt)
+  function ctrl:tick_frames(runtime, count, dt)
     local stepDt = dt or (1 / 30)
     local startT = clockNow
     for i = 1, count do
@@ -852,41 +850,41 @@ function FakeHost.new(opts)
     end
   end
 
-  function host:trigger_close()
+  function ctrl:trigger_close()
     for _, fn in ipairs(closeCallbacks) do
       fn()
     end
   end
 
-  function host:get_character(userId)
+  function ctrl:get_character(userId)
     return characters[userId]
   end
 
-  function host:get_destroyed_history()
+  function ctrl:get_destroyed_history()
     return destroyedHistory
   end
 
-  function host:get_ice_blocks()
+  function ctrl:get_ice_blocks()
     return iceBlocks
   end
 
-  function host:get_world_drops()
+  function ctrl:get_world_drops()
     return worldDrops
   end
 
-  function host:get_fx_batches()
+  function ctrl:get_fx_batches()
     return fxBatches
   end
 
-  function host:get_ui_messages()
+  function ctrl:get_ui_messages()
     return uiMessages
   end
 
-  function host:set_player_position(userId, x, y, z)
+  function ctrl:set_player_position(userId, x, y, z)
     world.teleport_player(userId, x, y, z)
   end
 
-  function host:set_player_forward(userId, fx, fz)
+  function ctrl:set_player_forward(userId, fx, fz)
     local char = characters[userId]
     if not char then
       return
@@ -899,7 +897,7 @@ function FakeHost.new(opts)
     end
   end
 
-  function host:set_player_yaw(userId, yaw)
+  function ctrl:set_player_yaw(userId, yaw)
     local char = characters[userId]
     if char then
       char.yaw = yaw
@@ -908,106 +906,80 @@ function FakeHost.new(opts)
     end
   end
 
-  function host:set_raycast_static(fn)
+  function ctrl:set_raycast_static(fn)
     staticRaycast = fn
   end
 
-  function host:set_rand_seq(newSeq)
+  function ctrl:set_rand_seq(newSeq)
     seq = newSeq
     seqIdx = 0
   end
 
-  function host:get_board_writes()
+  function ctrl:get_board_writes()
     return boardWrites
   end
 
-  function host:set_board_tops(tops)
+  function ctrl:set_board_tops(tops)
     boardTops = tops or { kill = {}, respawn = {} }
   end
 
-  function host:get_board_top_reads()
+  function ctrl:get_board_top_reads()
     return boardTopReads
   end
 
-  function host:set_save_board_scores(fn)
+  function ctrl:set_save_board_scores(fn)
     customSaveBoardScores = fn
   end
 
-  function host:set_load_perm_handler(fn)
+  function ctrl:set_load_perm_handler(fn)
     loadPermHandler = fn
   end
 
-  function host:set_save_perm_handler(fn)
+  function ctrl:set_save_perm_handler(fn)
     savePermHandler = fn
   end
 
-  function host:get_perm_load_calls()
+  function ctrl:get_perm_load_calls()
     return permLoadCalls
   end
 
-  function host:get_perm_save_calls()
+  function ctrl:get_perm_save_calls()
     return permSaveCalls
   end
 
-  function host:get_prompt_goods_calls()
+  function ctrl:get_prompt_goods_calls()
     return promptGoodsCalls
   end
 
-  function host:get_bot_units()
+  function ctrl:get_bot_units()
     return botUnits
   end
 
-  function host:get_move_calls()
+  function ctrl:get_move_calls()
     return moveCalls
   end
 
-  function host:get_jump_calls()
+  function ctrl:get_jump_calls()
     return jumpCalls
   end
 
-  function host:get_roll_calls()
+  function ctrl:get_roll_calls()
     return rollCalls
   end
 
-  function host:get_set_climb_calls()
+  function ctrl:get_set_climb_calls()
     return setClimbCalls
   end
 
-  function host:get_move_intent(userId)
+  function ctrl:get_move_intent(userId)
     return moveIntents[userId]
   end
 
-  function host:clear_move_calls()
+  function ctrl:clear_move_calls()
     moveCalls = {}
   end
 
-  -- 过渡期兼容别名（#140 expand 阶段，留待 #142 分离探针句柄并移除）：
-  -- 将旧扁平宿主方法读写透明转发至五领域子端口，保障既有服务端测试持续绿灯
-  local flatPortByKey = {}
-  for _, subPort in ipairs({ clock, world, net, storage, platform }) do
-    for k in pairs(subPort) do
-      flatPortByKey[k] = subPort
-    end
-  end
-  setmetatable(host, {
-    __index = function(_, key)
-      local sub = flatPortByKey[key]
-      if sub then
-        return sub[key]
-      end
-      return nil
-    end,
-    __newindex = function(tbl, key, val)
-      local sub = flatPortByKey[key]
-      if sub then
-        sub[key] = val
-        return
-      end
-      rawset(tbl, key, val)
-    end,
-  })
-
-  return host
+  return ctrl
 end
 
 return FakeHost

@@ -6,7 +6,7 @@ local Runtime = require("server.app.api").Runtime
 
 local function new_runtime(userIds)
   local host = FakeHost.new({ start_time = 10.0, seed = 4401 })
-  local runtime = Runtime.new(host)
+  local runtime = Runtime.new(host.ports)
   for _, userId in ipairs(userIds) do
     runtime:on_player_join(userId, userId)
     local joined = runtime:get_player(userId)
@@ -38,7 +38,7 @@ local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
   killer.invulnerableEnd = 0.0
   killer.protectedEnd = 0.0
   killer.blades = { 10, 0, 0 }
-  killer.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
+  killer.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, 0.0)
   host:set_player_position(killerId, 0.0, 2.0, 30.0)
 
   for _, victimId in ipairs(victimIds) do
@@ -60,7 +60,7 @@ local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
       assert.is_true(Config.is_dummy_user_id(victimId))
     end
   end
-  return host.now()
+  return host.ports.clock.now()
 end
 
 local function kill_events(batch, killerId)
@@ -127,7 +127,7 @@ describe("Multi-Kill server runtime", function()
     local host, runtime = new_runtime({ "attacker", "red", "other" })
     local attacker = runtime:get_player("attacker")
     attacker.multiKillCount = 1
-    attacker.multiKillExpireAt = host.now() + 8.0
+    attacker.multiKillExpireAt = host.ports.clock.now() + 8.0
     local red = runtime:get_player("other")
     red.killStreak = 5
     red.isRedName = true
@@ -170,7 +170,7 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(1, firstKills[1].multiKillCount)
     assert.are.equal(2, firstKills[2].multiKillCount)
 
-    host:set_time(host.now() + 9.0)
+    host:set_time(host.ports.clock.now() + 9.0)
     kill_with_stationary_blade(host, runtime, "attacker", { "victim3" })
     assert.are.equal(3, attacker.killStreak)
     assert.are.equal(1, attacker.multiKillCount)
@@ -224,8 +224,8 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(originalMaxHealth, attacker.stats.maxHealth)
     assert.is_near(0.9, host:get_character("attacker").attrs[Config.ATTRS.BODY_RADIUS], 1e-9)
 
-    Stats.apply_upgrade(attacker, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-    runtime:sync_player(attacker, host.now())
+    Stats.apply_upgrade(attacker, Config.UPGRADE_TYPE.BLADE_LENGTH, host.ports.clock.now())
+    runtime:sync_player(attacker, host.ports.clock.now())
     assert.are.equal(originalBladeLength + Config.STEP_BLADE_LENGTH, attacker.stats.bladeLength)
     assert.is_near(0.9, attacker.stats.bodyRadius, 1e-9)
     assert.is_near(0.9, host:get_character("attacker").attrs[Config.ATTRS.BODY_RADIUS], 1e-9)
@@ -243,29 +243,29 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(2, char.scaleWriteCount)
     assert.are.equal("red_name", char.fresnel.mode)
 
-    runtime:sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.ports.clock.now())
     kill_with_stationary_blade(host, runtime, "attacker", { "victim6" })
     assert.are.equal(2, char.scaleWriteCount)
 
     attacker.isLeader = false
-    runtime:sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.ports.clock.now())
     assert.are.equal("red_name", char.fresnel.mode)
-    attacker.invulnerableEnd = host.now() + 5.0
-    attacker.stunEnd = host.now() + 5.0
-    attacker.slowEnd = host.now() + 5.0
-    runtime:sync_player(attacker, host.now())
+    attacker.invulnerableEnd = host.ports.clock.now() + 5.0
+    attacker.stunEnd = host.ports.clock.now() + 5.0
+    attacker.slowEnd = host.ports.clock.now() + 5.0
+    runtime:sync_player(attacker, host.ports.clock.now())
     assert.are.equal("shield", char.fresnel.mode)
     attacker.invulnerableEnd = 0.0
-    runtime:sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.ports.clock.now())
     assert.are.equal("stun", char.fresnel.mode)
     attacker.stunEnd = 0.0
-    runtime:sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.ports.clock.now())
     assert.are.equal("slow", char.fresnel.mode)
     attacker.slowEnd = 0.0
-    runtime:sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.ports.clock.now())
     assert.are.equal("red_name", char.fresnel.mode)
     attacker.isLeader = true
-    runtime:sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.ports.clock.now())
     assert.are.equal("red_name", char.fresnel.mode)
 
     kill_with_stationary_blade(host, runtime, "killer", { "attacker" })
@@ -275,7 +275,7 @@ describe("Multi-Kill server runtime", function()
     assert.is_near(0.6, char.attrs[Config.ATTRS.BODY_RADIUS], 1e-9)
     assert.are.equal("none", char.fresnel.mode)
 
-    local respawned = runtime:respawn_player("attacker", Config.RESPAWN_MODE.KEEP, host.now(), { restoreSnapshot = true })
+    local respawned = runtime:respawn_player("attacker", Config.RESPAWN_MODE.KEEP, host.ports.clock.now(), { restoreSnapshot = true })
     assert.is_true(respawned.respawned)
     assert.are.equal(1.0, char.scale)
     assert.are.equal(3, char.scaleWriteCount)
@@ -283,7 +283,7 @@ describe("Multi-Kill server runtime", function()
 
     attacker.isRedName = true
     attacker.stats = Stats.compute(attacker.permStats, attacker.runStats, false, true)
-    runtime:sync_player(attacker, host.now())
+    runtime:sync_player(attacker, host.ports.clock.now())
     assert.are.equal(1.5, char.scale)
     assert.are.equal(4, char.scaleWriteCount)
     runtime:on_player_leave("attacker")
@@ -316,7 +316,7 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal("killer", deathEvent.killerName)
     assert.are.equal("HeroName", deathEvent.victimName)
 
-    local kept = runtime:respawn_player("hero", Config.RESPAWN_MODE.KEEP, host.now(), { restoreSnapshot = true })
+    local kept = runtime:respawn_player("hero", Config.RESPAWN_MODE.KEEP, host.ports.clock.now(), { restoreSnapshot = true })
     assert.is_true(kept.respawned)
     assert.are.equal(2, hero.runStats.lv)
     assert.are.equal(Config.HELD_ITEM.POTION, hero.heldItem)
@@ -327,7 +327,7 @@ describe("Multi-Kill server runtime", function()
       hero.killStreak = 6
       hero.isRedName = true
       kill_with_stationary_blade(host, runtime, "killer", { "hero" })
-      local result = runtime:respawn_player("hero", mode, host.now(), { restoreSnapshot = true })
+      local result = runtime:respawn_player("hero", mode, host.ports.clock.now(), { restoreSnapshot = true })
       assert.is_true(result.respawned)
       assert.are.equal(0, hero.runStats.lv)
       assert.are.equal("", hero.heldItem)
@@ -532,7 +532,7 @@ describe("Multi-Kill server runtime", function()
 
   it("keeps same-tick Mutual Kill accounting but clears and suppresses the dead killer's celebration", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 4402 })
-    local runtime = Runtime.new(host)
+    local runtime = Runtime.new(host.ports)
     runtime:on_player_join("p1", "Alice")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
     host:tick_frames(runtime, 60, Config.FIXED_DT)
@@ -543,15 +543,15 @@ describe("Multi-Kill server runtime", function()
     local p1 = runtime:get_player("p1")
     local p2 = runtime:get_player("p2")
     p1.multiKillCount = 1
-    p1.multiKillExpireAt = host.now() + 8.0
+    p1.multiKillExpireAt = host.ports.clock.now() + 8.0
     p1.health = 10
     p2.health = 10
     p1.blades = { 10, 0 }
     p2.blades = { 10, 0 }
     p2.killStreak = 6
     p2.isRedName = true
-    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.now(), math.pi, p2.stats.bladeSpeedRad)
+    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), math.pi, p2.stats.bladeSpeedRad)
     host:set_rand_seq({ 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 })
     host:set_player_position("p1", 0.0, 2.0, 30.25)
     host:set_player_position("p2", 2.0, 2.0, 29.75)
@@ -598,8 +598,8 @@ describe("Multi-Kill server runtime", function()
     end
 
     p1.multiKillCount = 4
-    p1.multiKillExpireAt = host.now() + 8.0
-    local respawned = runtime:respawn_player("p1", Config.RESPAWN_MODE.KEEP, host.now(), { restoreSnapshot = true })
+    p1.multiKillExpireAt = host.ports.clock.now() + 8.0
+    local respawned = runtime:respawn_player("p1", Config.RESPAWN_MODE.KEEP, host.ports.clock.now(), { restoreSnapshot = true })
     assert.is_true(respawned.respawned)
     assert.are.equal(0, p1.multiKillCount)
     assert.are.equal(0.0, p1.multiKillExpireAt)

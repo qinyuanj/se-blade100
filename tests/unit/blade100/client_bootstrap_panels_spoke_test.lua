@@ -265,7 +265,7 @@ local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
   killer.invulnerableEnd = 0.0
   killer.protectedEnd = 0.0
   killer.blades = { 10, 0, 0 }
-  killer.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
+  killer.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, 0.0)
   host:set_player_position(killerId, 0.0, 2.0, 30.0)
 
   for _, victimId in ipairs(victimIds) do
@@ -664,7 +664,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
   it("真实第五杀红名全服广播停留 3.5 秒且字号放大，同时头顶独立展示五杀与后续 N 连杀", function()
     local host = FakeHost.new({ start_time = 100.0, seed = 4401 })
-    local runtime = Runtime.new(host)
+    local runtime = Runtime.new(host.ports)
     local victimIds = { "victim1", "victim2", "victim3", "victim4", "victim5" }
     runtime:on_player_join("attacker", "attacker")
     for _, victimId in ipairs(victimIds) do
@@ -686,7 +686,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_not_nil(fifthKillIndex)
     assert.is_true(redNameEnterIndex < fifthKillIndex)
 
-    local fx = make_env({ isStudio = false, startTime = host.now(), localUserId = "attacker" })
+    local fx = make_env({ isStudio = false, startTime = host.ports.clock.now(), localUserId = "attacker" })
     ClientInit.start({ env = fx.env, isStudio = false })
     fx.fxSignal:Fire({ events = fifthBatch })
     fx.frameSignal:Fire()
@@ -695,18 +695,18 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_true(fx.byName.label_fxBanner.FontSize >= 30)
     assert.are.equal("五杀！", fx.byName.KillCalloutText.Text)
 
-    fx.set_time(host.now() + 3.1)
+    fx.set_time(host.ports.clock.now() + 3.1)
     fx.frameSignal:Fire()
     assert.is_true(fx.byName.panel_fxBanner.Visible)
     assert.are.equal("红名降临：attacker 达成5连杀！", fx.byName.label_fxBanner.Text)
 
-    fx.set_time(host.now() + 3.6)
+    fx.set_time(host.ports.clock.now() + 3.6)
     fx.frameSignal:Fire()
     assert.is_false(fx.byName.panel_fxBanner.Visible)
 
     runtime:on_player_join("victim6", "victim6")
     local sixthBatch = kill_with_stationary_blade(host, runtime, "attacker", { "victim6" })
-    fx.set_time(host.now())
+    fx.set_time(host.ports.clock.now())
     fx.fxSignal:Fire({ events = sixthBatch })
     fx.frameSignal:Fire()
     assert.is_false(fx.byName.panel_fxBanner.Visible)
@@ -714,7 +714,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
     runtime:on_player_join("victim7", "victim7")
     local seventhBatch = kill_with_stationary_blade(host, runtime, "attacker", { "victim7" })
-    fx.set_time(host.now())
+    fx.set_time(host.ports.clock.now())
     fx.fxSignal:Fire({ events = seventhBatch })
     fx.frameSignal:Fire()
     assert.are.equal("7连杀！", fx.byName.KillCalloutText.Text)

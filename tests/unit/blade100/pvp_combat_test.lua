@@ -212,7 +212,7 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
 
   it("任一方处于出生保护时不拼刀；保护失效后拼刀按 D2 互扣、遵守 0.10s 冷却且碎刀保留物理缺口", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
@@ -222,18 +222,18 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     local char1 = host:get_character("p1")
     local char2 = host:get_character("p2")
 
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
     assert.are.equal(20, p1.stats.bladeMaxDur)
 
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:set_player_position("p2", 100.0, 4.0, 0.0)
     host:tick_frames(rt, 120, 1 / 30)
-    assert.is_true(char1.attrs.B_ProtectedEnd > host.now())
-    assert.is_true(char2.attrs.B_ProtectedEnd > host.now())
+    assert.is_true(char1.attrs.B_ProtectedEnd > host.ports.clock.now())
+    assert.is_true(char2.attrs.B_ProtectedEnd > host.ports.clock.now())
     assert.are.equal(0.0, char1.attrs.B_InvulnerableEnd)
     assert.are.equal(0.0, char2.attrs.B_InvulnerableEnd)
 
@@ -249,10 +249,10 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
     assert.are.equal(0.0, char2.attrs.B_ProtectedEnd)
 
-    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_player_position("p1", 0.0, 4.0, 40.0)
     host:set_player_position("p2", 2.5, 4.0, 38.4)
@@ -263,12 +263,12 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     assert.are.equal(5, char2.attrs.B_Mask)
     assert.are.equal(3, char2.attrs.B_Count)
 
-    local angle0 = Geometry.slot_angle(Geometry.base_angle(p2.anchor, host.now()), 0, 3)
-    local angle2 = Geometry.slot_angle(Geometry.base_angle(p2.anchor, host.now()), 2, 3)
+    local angle0 = Geometry.slot_angle(Geometry.base_angle(p2.anchor, host.ports.clock.now()), 0, 3)
+    local angle2 = Geometry.slot_angle(Geometry.base_angle(p2.anchor, host.ports.clock.now()), 2, 3)
     assert.is_near(2 * math.pi / 3, Geometry.angle_diff(angle0, angle2), 1e-6)
 
     Stats.repair_one_blade(p2)
-    rt:sync_player(p2, host.now())
+    rt:sync_player(p2, host.ports.clock.now())
     assert.same({ 10, 10, 10 }, p2.blades)
 
     host:tick_frames(rt, 2, 1 / 30)
@@ -289,24 +289,24 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
   it("同帧阶段 2 碎裂的刀不再于阶段 3 伤害本体；存活刀伤人扣 bladeMaxDur 且不耗刀耐", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
     local p1 = rt:get_player("p1")
     local p2 = rt:get_player("p2")
 
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    rt:sync_player(p2, host.now())
+    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:set_player_position("p2", 100.0, 4.0, 0.0)
     host:tick_frames(rt, 180, 1 / 30)
 
-    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_player_position("p1", 0.0, 4.0, 40.0)
     host:set_player_position("p2", 3.0, 4.0, 40.15)
@@ -317,20 +317,20 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     assert.are.equal(Config.BASE_MAX_HEALTH, p2.health)
     assert.are.equal(Config.BASE_MAX_HEALTH, host:get_character("p2").controller.health)
 
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    rt:sync_player(p1, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    rt:sync_player(p1, host.ports.clock.now())
     assert.are.equal(30, p1.stats.bladeMaxDur)
     Stats.refill_blades(p2)
-    rt:sync_player(p2, host.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_player_position("p1", -100.0, 4.0, 40.0)
     host:set_player_position("p2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 119, 1 / 30)
-    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
     host:set_player_position("p1", 0.0, 4.0, 40.0)
     host:set_player_position("p2", 3.0, 4.0, 40.15)
     host:tick_frames(rt, 1, 1 / 30)
@@ -344,7 +344,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
   it("Red Name real PvP uses the victim radius and shifts the attacker Blade Ring outward", function()
     local function run_body_hit(redAttacker, redVictim)
       local host = FakeHost.new({ start_time = 0.0, seed = 47 })
-      local rt = Runtime.new(host)
+      local rt = Runtime.new(host.ports)
       rt:on_player_join("atk", "Attacker")
       rt:on_player_join("def", "Defender")
       local atk = rt:get_player("atk")
@@ -355,12 +355,12 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
       def.protectedEnd = 0.0
       atk.blades = { 10, 0 }
       def.blades = { 0, 0 }
-      atk.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
+      atk.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, 0.0)
 
       for player, isRedName in pairs({ [atk] = redAttacker, [def] = redVictim }) do
         player.isRedName = isRedName
         player.stats = Stats.compute(player.permStats, player.runStats, false, isRedName)
-        rt:sync_player(player, host.now())
+        rt:sync_player(player, host.ports.clock.now())
       end
       host:set_player_position("atk", 0.0, 4.0, 40.0)
       host:set_player_position("def", 3.85, 4.0, 40.0)
@@ -384,7 +384,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
   it("满配内战（Lv20=200攻 / 21刀 / 2400 HP）21 刀位碰撞无越界且 2400 HP 需 12 刀击杀", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 43 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("atk", "MaxAtk")
     rt:on_player_join("def", "MaxDef")
@@ -393,15 +393,15 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
     for _, p in ipairs({ atk, def }) do
       for _ = 1, 19 do
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now())
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_LENGTH, host.ports.clock.now())
+        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.MAX_HEALTH, host.ports.clock.now())
       end
       p.invulnerableEnd = 0.0
       p.protectedEnd = 0.0
-      rt:sync_player(p, host.now())
+      rt:sync_player(p, host.ports.clock.now())
     end
 
     local fullMask = (2 ^ Config.MAX_BLADE_COUNT) - 1
@@ -423,11 +423,11 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
       def.blades[i] = 0
     end
     def.health = Config.MAX_HEALTH_CAP
-    rt:sync_player(atk, host.now())
-    rt:sync_player(def, host.now())
+    rt:sync_player(atk, host.ports.clock.now())
+    rt:sync_player(def, host.ports.clock.now())
 
     for hitIdx = 1, 12 do
-      local ang = Geometry.base_angle(atk.anchor, host.now() + 1 / 60)
+      local ang = Geometry.base_angle(atk.anchor, host.ports.clock.now() + 1 / 60)
       host:set_player_position("atk", 0.0, 4.0, 40.0)
       host:set_player_position("def", 3.0 * math.cos(ang), 4.0, 40.0 + 3.0 * math.sin(ang))
       host:tick_frames(rt, 1, 1 / 30)
@@ -445,7 +445,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
   it("0.25s 同攻击者受击保护与多攻击者独立伤害结算；无敌单向伤人且自身免伤", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("atk1", "A1")
     rt:on_player_join("atk2", "A2")
@@ -461,7 +461,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     vic.blades = { 0, 0 }
     local hp0 = Config.BASE_MAX_HEALTH
 
-    local angA1 = Geometry.base_angle(rt:get_player("atk1").anchor, host.now() + 1 / 60)
+    local angA1 = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(angA1), 4.0, 40.0 - 2.0 * math.sin(angA1))
     host:set_player_position("vic", 0.0, 4.0, 40.0)
     host:set_player_position("atk2", 100.0, 4.0, 40.0)
@@ -470,13 +470,13 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     assert.are.equal(hp0 - 10, charVic.controller.health)
     assert.same({ 10, 10 }, rt:get_player("atk1").blades)
 
-    local angA1Next = Geometry.base_angle(rt:get_player("atk1").anchor, host.now() + 1 / 60)
+    local angA1Next = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(angA1Next), 4.0, 40.0 - 2.0 * math.sin(angA1Next))
     host:tick_frames(rt, 2, 1 / 30)
     assert.are.equal(hp0 - 10, vic.health)
 
     host:set_player_position("atk1", -100.0, 4.0, 40.0)
-    local ang = Geometry.base_angle(rt:get_player("atk2").anchor, host.now() + 1 / 60)
+    local ang = Geometry.base_angle(rt:get_player("atk2").anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk2", -2.0 * math.cos(ang), 4.0, 40.0 - 2.0 * math.sin(ang))
     host:set_player_position("vic", 0.0, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
@@ -484,26 +484,26 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
     host:set_player_position("atk2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 4, 1 / 30)
-    local ang8 = Geometry.base_angle(rt:get_player("atk1").anchor, host.now() + 1 / 60)
+    local ang8 = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(ang8), 4.0, 40.0 - 2.0 * math.sin(ang8))
     host:set_player_position("vic", 0.0, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(hp0 - 30, vic.health)
 
-    Stats.apply_invulnerable_state(rt:get_player("atk1"), Config.INVULNERABLE_SHIELD_DURATION, host.now())
-    rt:sync_player(rt:get_player("atk1"), host.now())
+    Stats.apply_invulnerable_state(rt:get_player("atk1"), Config.INVULNERABLE_SHIELD_DURATION, host.ports.clock.now())
+    rt:sync_player(rt:get_player("atk1"), host.ports.clock.now())
     host:tick_frames(rt, 8, 1 / 30)
-    local angShield = Geometry.base_angle(rt:get_player("atk1").anchor, host.now() + 1 / 60)
+    local angShield = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(angShield), 4.0, 40.0 - 2.0 * math.sin(angShield))
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(hp0 - 40, vic.health)
 
-    Stats.apply_invulnerable_state(vic, Config.INVULNERABLE_SHIELD_DURATION, host.now())
-    rt:sync_player(vic, host.now())
+    Stats.apply_invulnerable_state(vic, Config.INVULNERABLE_SHIELD_DURATION, host.ports.clock.now())
+    rt:sync_player(vic, host.ports.clock.now())
     host:tick_frames(rt, 8, 1 / 30)
-    local angInvVsInv = Geometry.base_angle(rt:get_player("atk1").anchor, host.now() + 1 / 60)
+    local angInvVsInv = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(angInvVsInv), 4.0, 40.0 - 2.0 * math.sin(angInvVsInv))
-    local angVicShield = Geometry.base_angle(rt:get_player("atk2").anchor, host.now() + 1 / 60)
+    local angVicShield = Geometry.base_angle(rt:get_player("atk2").anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk2", -2.0 * math.cos(angVicShield), 4.0, 40.0 - 2.0 * math.sin(angVicShield))
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(hp0 - 40, vic.health)
@@ -511,7 +511,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
   it("延迟扣血在双方同帧生命归零时判定为双杀，各自 killCount + 1 并进入 Dead 状态清理增益控制", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     host:set_player_position("p1", -100.0, 4.0, 0.0)
@@ -527,12 +527,12 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     p2.health = 10
     p1.blades = { 10, 0 }
     p2.blades = { 10, 0 }
-    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.now(), math.pi, p2.stats.bladeSpeedRad)
-    p1.slowEnd = host.now() + 5.0
-    p2.stunEnd = host.now() + 3.0
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), math.pi, p2.stats.bladeSpeedRad)
+    p1.slowEnd = host.ports.clock.now() + 5.0
+    p2.stunEnd = host.ports.clock.now() + 3.0
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_player_position("p1", 0.0, 4.0, 40.25)
     host:set_player_position("p2", 2.0, 4.0, 39.75)
@@ -575,7 +575,7 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
 
   it("0 刀存活自动开启 2.0s 保底重铸，到期在 0 号槽再生 1 把当前等级满耐久刀", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
@@ -583,26 +583,26 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
     local p2 = rt:get_player("p2")
     local char1 = host:get_character("p1")
 
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     p1.blades = { 10, 0 }
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_player_position("p1", -100.0, 4.0, 40.0)
     host:set_player_position("p2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 180, 1 / 30)
 
-    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_player_position("p1", 0.0, 4.0, 40.0)
     host:set_player_position("p2", 3.2, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
-    local reforgeStart = host.now()
+    local reforgeStart = host.ports.clock.now()
 
     assert.are.equal(0, char1.attrs.B_Mask)
     assert.same({ 0, 0 }, p1.blades)
@@ -632,7 +632,7 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
 
   it("保底重铸期间若通过回刀升级取消，或玩家死亡则立即取消且死后不再再生", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
@@ -645,20 +645,20 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
     host:tick_frames(rt, 180, 1 / 30)
 
     p1.blades = { 10, 0 }
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
     host:set_player_position("p1", 0.0, 4.0, 40.0)
     host:set_player_position("p2", 3.2, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.is_true(char1.attrs.B_ReforgeEnd > host.now())
+    assert.is_true(char1.attrs.B_ReforgeEnd > host.ports.clock.now())
 
     host:set_player_position("p1", -100.0, 4.0, 40.0)
     host:tick_frames(rt, 30, 1 / 30)
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
-    rt:sync_player(p1, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now())
+    rt:sync_player(p1, host.ports.clock.now())
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
     assert.are.equal(1, char1.attrs.B_Mask)
     assert.same({ 10, 0 }, p1.blades)
@@ -667,17 +667,17 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
     p1.blades = { 10, 0 }
     p1.health = 10
     Stats.refill_blades(p2)
-    p1.anchor = Geometry.create_anchor(host.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_player_position("p1", 0.0, 4.0, 40.0)
     host:set_player_position("p2", 4.2, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.is_true(char1.attrs.B_ReforgeEnd > host.now())
+    assert.is_true(char1.attrs.B_ReforgeEnd > host.ports.clock.now())
 
-    local angP2 = Geometry.base_angle(p2.anchor, host.now() + 1 / 60)
+    local angP2 = Geometry.base_angle(p2.anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("p1", 4.2 + 2.0 * math.cos(angP2), 4.0, 40.0 + 2.0 * math.sin(angP2))
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
@@ -704,7 +704,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
 
   it("安全区外死亡掉落灵魂强化球被钳制在 [-185, 185]^2 内，且无人拾取 25.0s 后自动消失", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     host:set_player_position("killer", -100.0, 4.0, 0.0)
@@ -719,8 +719,8 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     vic.runStats.lv = 1
     vic.health = 10
     vic.blades = { 0, 0 }
-    killer.anchor = Geometry.create_anchor(host.now(), 0.0, killer.stats.bladeSpeedRad)
-    rt:sync_player(killer, host.now())
+    killer.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, killer.stats.bladeSpeedRad)
+    rt:sync_player(killer, host.ports.clock.now())
     host:set_player_position("killer", 193.0, 4.0, -192.0)
     host:set_player_position("vic", 195.0, 4.0, -192.0)
     host:tick_frames(rt, 1, 1 / 30)
@@ -742,7 +742,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
 
   it("0 刀玩家度过防瞬吸后本体圆触碰拾取掉落物取消重铸并恢复 1 把满耐久刀，刀锋不吸取且满上限转化 +100 HP", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("vic", "V")
@@ -757,8 +757,8 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     vic.runStats.lv = 1
     vic.health = 10
     vic.blades = { 0, 0 }
-    killer.anchor = Geometry.create_anchor(host.now(), 0.0, killer.stats.bladeSpeedRad)
-    rt:sync_player(killer, host.now())
+    killer.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, killer.stats.bladeSpeedRad)
+    rt:sync_player(killer, host.ports.clock.now())
     host:set_player_position("killer", 48.0, 4.0, 0.0)
     host:set_player_position("vic", 50.0, 4.0, 0.0)
     host:tick_frames(rt, 1, 1 / 30)
@@ -767,8 +767,8 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
 
     local picker = rt:get_player("picker")
     picker.blades = { 0, 0 }
-    picker.reforgeEnd = host.now() + 2.5
-    rt:sync_player(picker, host.now())
+    picker.reforgeEnd = host.ports.clock.now() + 2.5
+    rt:sync_player(picker, host.ports.clock.now())
 
     host:set_player_position("killer", -100.0, 4.0, 0.0)
     host:tick_frames(rt, 12, 1 / 30)
@@ -782,11 +782,11 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     assert.are.equal(1, host:get_character("picker").attrs.B_Mask)
 
     for _ = 1, 18 do
-      Stats.apply_upgrade(picker, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(picker, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
     picker.health = 60
     picker.blades[2] = 0
-    rt:sync_player(picker, host.now())
+    rt:sync_player(picker, host.ports.clock.now())
 
     rt:on_player_join("vic2", "V2")
     local v2 = rt:get_player("vic2")
@@ -795,7 +795,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     v2.runStats.lv = 1
     v2.health = 10
     v2.blades = { 0, 0 }
-    local angK = Geometry.base_angle(rt:get_player("killer").anchor, host.now() + 1 / 60)
+    local angK = Geometry.base_angle(rt:get_player("killer").anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("killer", -2.0 * math.cos(angK), 4.0, 40.0 - 2.0 * math.sin(angK))
     host:set_player_position("vic2", 0.0, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
@@ -804,7 +804,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
 
     host:set_player_position("killer", -100.0, 4.0, 0.0)
     host:tick_frames(rt, 12, 1 / 30)
-    local angP = Geometry.base_angle(picker.anchor, host.now() + 1 / 60)
+    local angP = Geometry.base_angle(picker.anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("picker", drop2.x - 2.3 * math.cos(angP), 4.0, drop2.z - 2.3 * math.sin(angP))
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(1, count_map(host:get_world_drops()))
@@ -828,30 +828,30 @@ describe("blade100 client gap sync, combat FX feedback & loot drop rendering", f
 
   it("客户端渲染器依据服务端同步 B_Mask 实时隐藏碎裂刀槽并保持其余槽位角度缺口", function()
     local sHost = FakeHost.new({ start_time = 0.0, seed = 42 })
-    local rt = Runtime.new(sHost)
+    local rt = Runtime.new(sHost.ports)
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
     local p1 = rt:get_player("p1")
     local p2 = rt:get_player("p2")
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, sHost.now())
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, sHost.now())
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_COUNT, sHost.now())
-    rt:sync_player(p1, sHost.now())
-    rt:sync_player(p2, sHost.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, sHost.ports.clock.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, sHost.ports.clock.now())
+    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_COUNT, sHost.ports.clock.now())
+    rt:sync_player(p1, sHost.ports.clock.now())
+    rt:sync_player(p2, sHost.ports.clock.now())
     sHost:set_player_position("p1", -100.0, 4.0, 0.0)
     sHost:set_player_position("p2", 100.0, 4.0, 0.0)
     sHost:tick_frames(rt, 180, 1 / 30)
-    p1.anchor = Geometry.create_anchor(sHost.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(sHost.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, sHost.now())
-    rt:sync_player(p2, sHost.now())
+    p1.anchor = Geometry.create_anchor(sHost.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(sHost.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
+    rt:sync_player(p1, sHost.ports.clock.now())
+    rt:sync_player(p2, sHost.ports.clock.now())
     sHost:set_player_position("p1", 0.0, 4.0, 40.0)
     sHost:set_player_position("p2", 2.5, 4.0, 38.4)
     sHost:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(5, sHost:get_character("p2").attrs.B_Mask)
 
     local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
-    local now = sHost.now()
+    local now = sHost.ports.clock.now()
     local snapshots = {
       {
         userId = "p2",
@@ -1328,7 +1328,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
 
   it("Runtime 移动态连续扫掠捕获 tick 中途外围掠射，超单 tick 位移上限瞬移退化为静止点不误判", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 901 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "RunnerA")
     rt:on_player_join("p2", "RunnerB")
 
@@ -1343,7 +1343,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     p2.blades = { 10, 0, 0 }
     local rOut = p1.stats.bodyRadius + p1.stats.bladeLength
     local xDist = 2 * rOut + 0.08
-    local now0 = host.now()
+    local now0 = host.ports.clock.now()
     local dTheta = p1.stats.bladeSpeedRad * Config.FIXED_DT
     p1.anchor = Geometry.create_anchor(now0, -dTheta * 0.5, p1.stats.bladeSpeedRad)
     p2.anchor = Geometry.create_anchor(now0, math.pi - dTheta * 0.5, p2.stats.bladeSpeedRad)
@@ -1356,7 +1356,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     assert.are.equal(10, p1.blades[1])
     assert.are.equal(10, p2.blades[1])
 
-    local now1 = host.now()
+    local now1 = host.ports.clock.now()
     p1.anchor = Geometry.create_anchor(now1, -dTheta * 0.5, p1.stats.bladeSpeedRad)
     p2.anchor = Geometry.create_anchor(now1, math.pi - dTheta * 0.5, p2.stats.bladeSpeedRad)
     rt:sync_player(p1, now1)
@@ -1405,7 +1405,7 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
 
   it("进攻型无敌 vs 普通：弱刀开盾单向免损拼碎强敌全刀触发重铸、单向砍伤击杀且保留拼刀事件 (#102)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 1021 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("weak", "WeakShield")
     rt:on_player_join("strong", "StrongNormal")
@@ -1417,17 +1417,17 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     pStrong.invulnerableEnd = 0.0
     pStrong.protectedEnd = 0.0
 
-    Stats.apply_upgrade(pStrong, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(pStrong, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    Stats.apply_upgrade(pStrong, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(pStrong, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     pStrong.blades = { 30, 0 }
     pWeak.blades = { 10, 0 }
-    Stats.apply_invulnerable_state(pWeak, Config.INVULNERABLE_SHIELD_DURATION, host.now())
-    rt:sync_player(pWeak, host.now())
-    rt:sync_player(pStrong, host.now())
+    Stats.apply_invulnerable_state(pWeak, Config.INVULNERABLE_SHIELD_DURATION, host.ports.clock.now())
+    rt:sync_player(pWeak, host.ports.clock.now())
+    rt:sync_player(pStrong, host.ports.clock.now())
 
     local function clash_once()
       local batchMark = #host:get_fx_batches()
-      local t0 = host.now()
+      local t0 = host.ports.clock.now()
       pWeak.anchor = Geometry.create_anchor(t0, 0.0, pWeak.stats.bladeSpeedRad)
       pStrong.anchor = Geometry.create_anchor(t0, math.pi, pStrong.stats.bladeSpeedRad)
       rt:sync_player(pWeak, t0)
@@ -1462,12 +1462,12 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     assert.are.equal("strong", break3[1].ownerId)
     assert.are.equal(10, pWeak.blades[1])
     assert.are.equal(0, pStrong.blades[1])
-    assert.is_true((pStrong.reforgeEnd or 0.0) > host.now())
+    assert.is_true((pStrong.reforgeEnd or 0.0) > host.ports.clock.now())
 
     Stats.refill_blades(pStrong)
     pStrong.health = 10
     pWeak.health = 100
-    local angW = Geometry.base_angle(pWeak.anchor, host.now() + 1 / 60)
+    local angW = Geometry.base_angle(pWeak.anchor, host.ports.clock.now() + 1 / 60)
     host:set_player_position("weak", 0.0, 4.0, 40.0)
     host:set_player_position("strong", 2.0 * math.cos(angW), 4.0, 40.0 + 2.0 * math.sin(angW))
     host:tick_frames(rt, 1, 1 / 30)
@@ -1478,7 +1478,7 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
 
   it("无敌 vs 无敌、无敌 vs 保护、保护 vs 普通全部互不生效；无敌期间使用传送符叠加 0.2s 保护不打断伤人与拼刀 (#102)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 1022 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("a", "Alpha")
     rt:on_player_join("b", "Beta")
@@ -1486,7 +1486,7 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     local pB = rt:get_player("b")
 
     local function run_contact(invA, protA, invB, protB)
-      local now = host.now()
+      local now = host.ports.clock.now()
       pA.invulnerableEnd = invA
       pA.protectedEnd = protA
       pB.invulnerableEnd = invB
@@ -1506,28 +1506,28 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
       host:tick_frames(rt, 8, 1 / 30)
     end
 
-    local t = host.now()
+    local t = host.ports.clock.now()
     run_contact(t + 10.0, 0.0, t + 10.0, 0.0)
     assert.are.equal(100, pA.health)
     assert.are.equal(100, pB.health)
     assert.same({ 20, 20 }, pA.blades)
     assert.same({ 20, 20 }, pB.blades)
 
-    t = host.now()
+    t = host.ports.clock.now()
     run_contact(t + 10.0, 0.0, 0.0, t + 5.0)
     assert.are.equal(100, pA.health)
     assert.are.equal(100, pB.health)
     assert.same({ 20, 20 }, pA.blades)
     assert.same({ 20, 20 }, pB.blades)
 
-    t = host.now()
+    t = host.ports.clock.now()
     run_contact(0.0, t + 5.0, 0.0, 0.0)
     assert.are.equal(100, pA.health)
     assert.are.equal(100, pB.health)
     assert.same({ 20, 20 }, pA.blades)
     assert.same({ 20, 20 }, pB.blades)
 
-    t = host.now()
+    t = host.ports.clock.now()
     pA.invulnerableEnd = t + 10.0
     pA.protectedEnd = 0.0
     pB.invulnerableEnd = 0.0
@@ -1541,10 +1541,10 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     host:set_player_position("b", 2.0, 4.0, 40.0)
     local tpRes = rt:on_intent("a", { kind = "UseHeldItem", dir = { x = 1.0, z = 0.0 } })
     assert.is_true(tpRes.used)
-    assert.is_true(pA.protectedEnd > host.now())
-    assert.is_true(pA.invulnerableEnd > host.now())
+    assert.is_true(pA.protectedEnd > host.ports.clock.now())
+    assert.is_true(pA.invulnerableEnd > host.ports.clock.now())
 
-    local tAfterTp = host.now()
+    local tAfterTp = host.ports.clock.now()
     pA.anchor = Geometry.create_anchor(tAfterTp, 0.0, pA.stats.bladeSpeedRad)
     pB.anchor = Geometry.create_anchor(tAfterTp, math.pi, pB.stats.bladeSpeedRad)
     rt:sync_player(pA, tAfterTp)

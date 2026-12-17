@@ -108,7 +108,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
 
   it("L1/L2 与粗柱旁破冰、击杀及红名终结掉落保持来源楼层高度、不嵌入障碍且 L0 无法跨层拾取", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6804 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p_l0", "L0蛋仔")
     host:set_player_position("p_l0", 60.0, SpatialTopology.L0_Y, 60.0)
@@ -131,7 +131,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
     }
     local killDropsL1 = probeArena:spawn_kill_drops(
-      victimL1, 54.0, SpatialTopology.L1_Y, -54.0, host.rand, host.now(), { shutdown = true }
+      victimL1, 54.0, SpatialTopology.L1_Y, -54.0, host.ports.clock.rand, host.ports.clock.now(), { shutdown = true }
     )
     assert.is_not_nil(killDropsL1)
     assert.are.equal(Config.KILL_DROP_MAX_COUNT + Config.SHUTDOWN_EXTRA_DROP_COUNT, #killDropsL1)
@@ -145,7 +145,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     }
     for _ = 1, 20 do
       local drops = probeArena:spawn_kill_drops(
-        victimPillar, 43.2, SpatialTopology.L0_Y, 46.5, host.rand, host.now(), { shutdown = true }
+        victimPillar, 43.2, SpatialTopology.L0_Y, 46.5, host.ports.clock.rand, host.ports.clock.now(), { shutdown = true }
       )
       for i = 1, #drops do
         local sp = drops[i]
@@ -169,7 +169,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
 
   it("L2 王座边缘与 L1 平台边缘破冰/击杀掉落物全部落在有效楼层支撑范围内，绝不悬空", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6805 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     local victimL2Edge = {
       userId = "victim_l2_edge",
@@ -185,12 +185,12 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
         rewardKind = "held",
         rewardId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
       }
-      local iceDrop = rt.arena:spawn_ice_drop(iceEdgeL2.id, iceEdgeL2, host.rand, host.now())
+      local iceDrop = rt.arena:spawn_ice_drop(iceEdgeL2.id, iceEdgeL2, host.ports.clock.rand, host.ports.clock.now())
       assert.is_near(SpatialTopology.L2_Y, iceDrop.y, 1e-6)
       assert.is_true(SpatialTopology.is_point_supported(iceDrop.x, iceDrop.y, iceDrop.z, 0.4))
 
       local killDrops = rt.arena:spawn_kill_drops(
-        victimL2Edge, 6.6, SpatialTopology.L2_Y, 6.6, host.rand, host.now(), { shutdown = true }
+        victimL2Edge, 6.6, SpatialTopology.L2_Y, 6.6, host.ports.clock.rand, host.ports.clock.now(), { shutdown = true }
       )
       for i = 1, #killDrops do
         local sp = killDrops[i]
@@ -205,7 +205,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     }
     for _ = 1, 20 do
       local killDropsL1 = rt.arena:spawn_kill_drops(
-        victimL1Edge, 25.6, SpatialTopology.L1_Y, -18.4, host.rand, host.now(), { shutdown = false }
+        victimL1Edge, 25.6, SpatialTopology.L1_Y, -18.4, host.ports.clock.rand, host.ports.clock.now(), { shutdown = false }
       )
       for i = 1, #killDropsL1 do
         local sp = killDropsL1[i]
@@ -232,7 +232,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
           rewardKind = "held",
           rewardId = Config.HELD_ITEM.TELEPORT,
         }
-        local iceDropSw = rt.arena:spawn_ice_drop(iceSw.id, iceSw, host.rand, host.now())
+        local iceDropSw = rt.arena:spawn_ice_drop(iceSw.id, iceSw, host.ports.clock.rand, host.ports.clock.now())
         assert.is_near(SpatialTopology.L1_Y, iceDropSw.y, 1e-6)
         assert.is_true(
           SpatialTopology.is_point_supported(iceDropSw.x, iceDropSw.y, iceDropSw.z, 0.4),
@@ -240,7 +240,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
         )
 
         local killDropsSw = rt.arena:spawn_kill_drops(
-          victimL1Edge, pt.x, SpatialTopology.L1_Y, pt.z, host.rand, host.now(), { shutdown = true }
+          victimL1Edge, pt.x, SpatialTopology.L1_Y, pt.z, host.ports.clock.rand, host.ports.clock.now(), { shutdown = true }
         )
         for i = 1, #killDropsSw do
           local sp = killDropsSw[i]

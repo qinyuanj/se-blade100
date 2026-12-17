@@ -11,7 +11,7 @@ end
 describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", function()
   it("1 真人 + 99 Bot 连续步进 600 ticks：每帧 think 数 <= 16、LOD2 零半空卡滞、全员无 NaN 无越界（可选 perf gate）", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 9001 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(100)
 
     rt:on_player_join("real_host", "BenchPlayer")
@@ -54,7 +54,7 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
 
       host:advance(dt)
       if host.step_physics then
-        host.step_physics(dt, rt)
+        host:step_physics(dt, rt)
       end
       rt:on_step(dt)
 
@@ -73,7 +73,7 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
           local p = rt.players and rt.players[uid]
           if p and p.state == Config.PLAYER_STATE.ALIVE then
             lod2SampleTicks = lod2SampleTicks + 1
-            local x, y, z = host.get_player_position(uid)
+            local x, y, z = host.ports.world.get_player_position(uid)
             local unsupportedMidAir = (y > 0.15)
               and (not SpatialTopology.is_point_supported(x, y, z, 0.50))
               and (SpatialTopology.sample_ramp_y(x, y, z, 0.50) == nil)
@@ -95,7 +95,7 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
       if tick % 60 == 0 then
         for uid, p in pairs(rt.players or {}) do
           if p and (p.isBot == true or Config.is_bot_user_id(uid)) then
-            local x, y, z = host.get_player_position(uid)
+            local x, y, z = host.ports.world.get_player_position(uid)
             assert.is_true(is_finite_number(x))
             assert.is_true(is_finite_number(y))
             assert.is_true(is_finite_number(z))
@@ -151,7 +151,7 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
 
     for uid, p in pairs(rt.players or {}) do
       if p and (p.isBot == true or Config.is_bot_user_id(uid)) then
-        local x, y, z = host.get_player_position(uid)
+        local x, y, z = host.ports.world.get_player_position(uid)
         assert.is_true(is_finite_number(x))
         assert.is_true(is_finite_number(y))
         assert.is_true(is_finite_number(z))
