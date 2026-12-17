@@ -9,10 +9,6 @@ local function raw_index(obj, key)
   return obj[key]
 end
 
-local function raw_newindex(obj, key, val)
-  obj[key] = val
-end
-
 local function call_get_service(g, name)
   return g:GetService(name)
 end
@@ -57,7 +53,7 @@ function SePlatformHost.get_env(rawEnv)
   }
 end
 
-function SePlatformHost.safe_get(obj, key)
+local function safe_get(obj, key)
   if obj == nil then
     return nil
   end
@@ -71,14 +67,7 @@ function SePlatformHost.safe_get(obj, key)
   return nil
 end
 
-function SePlatformHost.safe_set(obj, key, val)
-  if not obj then
-    return false
-  end
-  return pcall(raw_newindex, obj, key, val)
-end
-
-function SePlatformHost.get_service_safe(g, name)
+local function get_service_safe(g, name)
   if not g or not g.GetService then
     return nil
   end
@@ -89,8 +78,20 @@ function SePlatformHost.get_service_safe(g, name)
   return nil
 end
 
-local safe_get = SePlatformHost.safe_get
-local get_service_safe = SePlatformHost.get_service_safe
+local function is_object_like(v)
+  local t = type(v)
+  return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
+end
+
+function SePlatformHost.get_world_service(e)
+  return get_service_safe(e and e.game, "World")
+end
+
+function SePlatformHost.get_local_user_id(e)
+  local Players = get_service_safe(e and e.game, "Players")
+  local lp = safe_get(Players, "LocalPlayer")
+  return safe_get(lp, "UserId")
+end
 
 function SePlatformHost.get_eui_manager(e)
   local Players = get_service_safe(e and e.game, "Players")
@@ -145,12 +146,25 @@ function SePlatformHost.get_viewport_size(e)
   return DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H
 end
 
-function SePlatformHost.is_object_like(v)
-  local t = type(v)
-  return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
+function SePlatformHost.collect_disconnectable_handles(res)
+  if not is_object_like(res) then
+    return nil
+  end
+  local okDisc, hasDisc = pcall(function()
+    return res.Disconnect or res.disconnect
+  end)
+  if okDisc and hasDisc then
+    return { res }
+  end
+  if type(res) == "table" then
+    local handles = {}
+    for i = 1, #res do
+      handles[i] = res[i]
+    end
+    return handles
+  end
+  return nil
 end
-
-local is_object_like = SePlatformHost.is_object_like
 
 function SePlatformHost.disconnect_handle(conn)
   if conn == nil then
@@ -165,6 +179,35 @@ function SePlatformHost.disconnect_handle(conn)
     end
   elseif type(conn) == "function" then
     pcall(conn)
+  end
+end
+
+function SePlatformHost.make_disable_core_gui_fn(e)
+  local StarterGui = get_service_safe(e and e.game, "StarterGui")
+  return function(name)
+    local ct = e and e.Enums and e.Enums.CoreGuiType and e.Enums.CoreGuiType[name]
+    if ct ~= nil and StarterGui and StarterGui.SetCoreGuiEnabled then
+      pcall(StarterGui.SetCoreGuiEnabled, StarterGui, ct, false)
+    end
+  end
+end
+
+function SePlatformHost.get_input_began_signal(e)
+  local uis = get_service_safe(e and e.game, "UserInputService")
+  local sig = safe_get(uis, "InputBegan")
+  if sig and safe_get(sig, "Connect") then
+    return sig
+  end
+  return nil
+end
+
+function SePlatformHost.make_bind_frame_update_fn(e)
+  local RunService = get_service_safe(e and e.game, "RunService")
+  return function(fn)
+    if RunService and RunService.FrameUpdate and RunService.FrameUpdate.Connect then
+      return RunService.FrameUpdate:Connect(fn)
+    end
+    return nil
   end
 end
 

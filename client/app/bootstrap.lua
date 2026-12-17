@@ -20,14 +20,17 @@ local EMPTY_ATTRS = {}
 local RELAYOUT_MIN_DELTA_PX = 2.0
 
 local get_env = SePlatformHost.get_env
-local safe_get = SePlatformHost.safe_get
-local get_service_safe = SePlatformHost.get_service_safe
+local get_world_service = SePlatformHost.get_world_service
+local get_local_user_id = SePlatformHost.get_local_user_id
 local get_eui_manager = SePlatformHost.get_eui_manager
 local get_eui_root = SePlatformHost.get_eui_root
 local poll_viewport_size = SePlatformHost.poll_viewport_size
 local get_viewport_size = SePlatformHost.get_viewport_size
-local is_object_like = SePlatformHost.is_object_like
+local collect_disconnectable_handles = SePlatformHost.collect_disconnectable_handles
 local disconnect_handle = SePlatformHost.disconnect_handle
+local make_disable_core_gui_fn = SePlatformHost.make_disable_core_gui_fn
+local get_input_began_signal = SePlatformHost.get_input_began_signal
+local make_bind_frame_update_fn = SePlatformHost.make_bind_frame_update_fn
 local make_show_tips_fn = SePlatformHost.make_show_tips_fn
 local make_goods_price_fn = SePlatformHost.make_goods_price_fn
 local prompt_goods = SePlatformHost.prompt_goods
@@ -67,15 +70,12 @@ local function report_panel_error(logger, panelName, err)
 end
 
 local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPanelsDock, isSessionDisposed, actions)
-  local g = e.game
-  local World = get_service_safe(g, "World")
+  local World = get_world_service(e)
   if not World or not World.CreateUnit or not rootNode then
     return nil
   end
 
-  local Players = get_service_safe(g, "Players")
-  local localPlayer = safe_get(Players, "LocalPlayer")
-  local localUserId = safe_get(localPlayer, "UserId")
+  local localUserId = get_local_user_id(e)
     or (worldPort and worldPort.get_local_user_id and worldPort.get_local_user_id())
   local euiManager = get_eui_manager(e)
   local injectedShowTips = opts and opts.showTips or nil
@@ -402,20 +402,15 @@ local function own_session_handle(dock, key, handle)
 end
 
 local function track_remote_result(dock, res)
-  if dock == nil or not is_object_like(res) then
+  if dock == nil then
     return
   end
-  local okDisc, hasDisc = pcall(function()
-    return res.Disconnect or res.disconnect
-  end)
-  if okDisc and hasDisc then
-    own_session_handle(dock, "remote_res:0", res)
+  local handles = collect_disconnectable_handles(res)
+  if not handles then
     return
   end
-  if type(res) == "table" then
-    for i, item in ipairs(res) do
-      own_session_handle(dock, "remote_res:" .. tostring(i), item)
-    end
+  for i = 1, #handles do
+    own_session_handle(dock, "remote_res:" .. tostring(i), handles[i])
   end
 end
 
@@ -466,16 +461,7 @@ local function mount_session(opts)
   end), treeServices)
 
   local isCustomDisable = (opts.disableCoreGui ~= nil)
-  local disableFn = opts.disableCoreGui
-  if not disableFn then
-    local StarterGui = get_service_safe(e.game, "StarterGui")
-    disableFn = function(name)
-      local ct = e.Enums and e.Enums.CoreGuiType and e.Enums.CoreGuiType[name]
-      if ct ~= nil and StarterGui and StarterGui.SetCoreGuiEnabled then
-        pcall(StarterGui.SetCoreGuiEnabled, StarterGui, ct, false)
-      end
-    end
-  end
+  local disableFn = opts.disableCoreGui or make_disable_core_gui_fn(e)
   disable_native_actions(disableFn, e, isCustomDisable)
 
   local ownsClientHost = (opts.clientHost == nil)
@@ -608,10 +594,10 @@ local function mount_session(opts)
     if isStudio and e.game and e.Enums and e.Enums.KeyCode
       and ((gmView and e.Enums.KeyCode.G ~= nil) or e.Enums.KeyCode.H ~= nil)
     then
-      local uis = get_service_safe(e.game, "UserInputService")
-      if uis and uis.InputBegan and uis.InputBegan.Connect and sessionConnDock ~= nil then
+      local inputBegan = get_input_began_signal(e)
+      if inputBegan and sessionConnDock ~= nil then
         sessionConnDock:call("input_gm_toggle", spoke.LambdaEpoch.new("InputGmToggleWatcher", function(s)
-          connect_signal_in_epoch(s, uis.InputBegan, function(inputObj, processed)
+          connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
             if sessionDisposed or processed or not isStudio or not inputObj then
               return
             end
@@ -625,10 +611,10 @@ local function mount_session(opts)
       end
     end
   elseif e.game and e.Enums and e.Enums.KeyCode then
-    local uis = get_service_safe(e.game, "UserInputService")
-    if uis and uis.InputBegan and uis.InputBegan.Connect and sessionConnDock ~= nil then
+    local inputBegan = get_input_began_signal(e)
+    if inputBegan and sessionConnDock ~= nil then
       sessionConnDock:call("input_began", spoke.LambdaEpoch.new("InputBeganWatcher", function(s)
-        connect_signal_in_epoch(s, uis.InputBegan, function(inputObj, processed)
+        connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
           if sessionDisposed then
             return
           end
@@ -702,16 +688,7 @@ local function mount_session(opts)
   end
 
   local lastFrameTime = nil
-  local bindFn = opts.bindFrameUpdate
-  if not bindFn then
-    local RunService = get_service_safe(e.game, "RunService")
-    bindFn = function(fn)
-      if RunService and RunService.FrameUpdate and RunService.FrameUpdate.Connect then
-        return RunService.FrameUpdate:Connect(fn)
-      end
-      return nil
-    end
-  end
+  local bindFn = opts.bindFrameUpdate or make_bind_frame_update_fn(e)
   local frameConn = bindFn(function()
     local now = read_server_time()
     if fxPlayer and type(now) == "number" then

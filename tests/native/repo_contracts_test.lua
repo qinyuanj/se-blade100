@@ -684,16 +684,20 @@ describe("repo mechanical contracts", function()
     )
 
     local ClientAppApi = require("client.app.api")
-    assert.are.same({ "Bootstrap", "SePlatformHost", "start" }, sorted_keys(ClientAppApi))
-    assert.is_function(ClientAppApi.SePlatformHost.get_env)
-    assert.is_function(ClientAppApi.SePlatformHost.poll_viewport_size)
-    assert.is_function(ClientAppApi.SePlatformHost.get_viewport_size)
-    assert.is_function(ClientAppApi.SePlatformHost.get_eui_manager)
-    assert.is_function(ClientAppApi.SePlatformHost.get_eui_root)
-    assert.is_function(ClientAppApi.SePlatformHost.make_show_tips_fn)
-    assert.is_function(ClientAppApi.SePlatformHost.prompt_goods)
-    assert.is_function(ClientAppApi.SePlatformHost.resolve_is_studio)
-    assert.is_function(ClientAppApi.SePlatformHost.disconnect_handle)
+    assert.are.same(
+      { "Bootstrap", "start" },
+      sorted_keys(ClientAppApi),
+      "client.app.api 模块门面仅允许导出 Bootstrap 与 start，SePlatformHost 须下沉为模块内部私有单元"
+    )
+    assert.is_table(ClientAppApi.Bootstrap)
+    assert.is_function(ClientAppApi.start)
+    assert.is_nil(ClientAppApi.SePlatformHost)
+
+    local clientAppApiSrc = strip_comments_only(read_text("client/app/api.lua"))
+    assert.is_nil(
+      clientAppApiSrc:match('require%s*%(?%s*["\']client%.app%.se_platform_host["\']'),
+      "client/app/api.lua 不得引用或导出内部私有单元 client.app.se_platform_host"
+    )
 
     local probeAdapter = SeWorldAdapter.new({ env = {}, isStudio = false })
     assert.are.same(
@@ -726,6 +730,25 @@ describe("repo mechanical contracts", function()
       platformHostSrc:match('require%s*%(?%s*["\']client%.world_fx'),
       "client/app/se_platform_host.lua 不得耦合 client.world_fx"
     )
+    assert.is_nil(
+      platformHostSrc:match('require%s*%(?%s*["\']common%.packages%.spoke'),
+      "client/app/se_platform_host.lua 不得引入 common.packages.spoke"
+    )
+
+    local SePlatformHostInternal = require("client.app.se_platform_host")
+    for _, forbiddenHelper in ipairs({ "safe_get", "safe_set", "get_service_safe", "is_object_like" }) do
+      assert.is_nil(
+        SePlatformHostInternal[forbiddenHelper],
+        "client/app/se_platform_host.lua 不得对外暴露底层防御辅助函数: " .. forbiddenHelper
+      )
+    end
+    for _, unitTestPath in ipairs(list_lua_files("tests/unit/blade100")) do
+      local unitSrc = strip_comments_only(read_text(unitTestPath))
+      assert.is_nil(
+        unitSrc:match('require%s*%(?%s*["\']client%.app%.se_platform_host["\']'),
+        unitTestPath .. " 不得绕过 client.app.api 直接测试内部私有单元 client.app.se_platform_host，须经 Bootstrap Seam 验证"
+      )
+    end
 
     local HudApi = require("client.hud.api")
     assert.are.same({ "HudController", "SessionUiTips", "UiHudView" }, sorted_keys(HudApi))
