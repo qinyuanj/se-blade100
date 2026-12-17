@@ -7,7 +7,7 @@ end
 local M = {}
 
 M.commands = {
-  { name = "test", mod = "tools.test", summary = "运行 busted：test [fast|full] [--jobs N] [--compact] [-- <busted 参数>...]，缺省 fast" },
+  { name = "test", mod = "tools.test", summary = "运行测试：test [fast|full] [--jobs N] [--engine auto|fast|busted] [--no-cache] [--compact] [-- <参数>...]，缺省 fast" },
   { name = "deploy", mod = "tools.deploy", summary = "预览或应用仓库三端到编辑器宿主的镜像部署" },
   { name = "sync", mod = "tools.sync", summary = "预览或应用 API 存根与 data/ 从编辑器宿主到仓库的回同步" },
 }

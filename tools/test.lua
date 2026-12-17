@@ -1,17 +1,17 @@
 local seam = require("tools.seam")
 local exit_code = require("tools.exit_code")
+local test_cache = require("tools.test_cache")
 
 local M = {}
 
 M.LANES = {
-  { name = "fast", summary = "离线单元与 CLI 测试：tests/native" },
+  { name = "fast", summary = "离线单元与 CLI 测试：tests/native 与 tests/unit/blade100" },
   { name = "full", summary = "完整车道：fast 加 tests/native/slow 的临时目录 transport 测试" },
 }
 M.DEFAULT_LANE = "fast"
 M.DEFAULT_JOBS = 1
 M.DEFAULT_SHARD_TIMEOUT = 120
-
-M.MAX_JOBS = 8
+M.MAX_JOBS = 12
 
 M.SERIAL_ROOTS = {
   ["tests/native/slow"] = "使用固定路径 tmp/sync-transport-test 与 tmp/deploy-transport-test",
@@ -23,11 +23,38 @@ local function lane_names()
   return table.concat(names, ", ")
 end
 
+local function detect_auto_jobs()
+  local raw = os.getenv("NUMBER_OF_PROCESSORS")
+  local n = tonumber(raw)
+  if not n or n < 1 then return 4 end
+  n = math.floor(n)
+  -- 逻辑核通常为物理核 2 倍，取 2/3 左右避免超线程争抢导致单核基准变慢
+  if n >= 12 then return 8 end
+  if n > M.MAX_JOBS then n = M.MAX_JOBS end
+  return n
+end
+
+local function current_lua_exe()
+  if type(arg) == "table" then
+    for idx = -1, -8, -1 do
+      local v = arg[idx]
+      if type(v) == "string" and v ~= "" and not v:match("^%-") and seam.exists(v) then
+        return v
+      end
+    end
+  end
+  local found = seam.find_on_path({ "lua.exe", "lua54.exe" })
+  if found and found[1] then
+    return found[1]
+  end
+  return "lua"
+end
+
 function M.usage()
   local lines = {
-    "用法: lua tools/cli.lua test [fast|full] [--jobs N] [--shard-timeout SEC] [--compact] [-- <busted 参数>...]",
+    "用法: lua tools/cli.lua test [fast|full] [--jobs N] [--engine auto|fast|busted] [--no-cache|--fresh] [--shard-timeout SEC] [--compact] [-- <参数>...]",
     "",
-    "在仓库根按测试车道跑 busted（显式 --run=<车道>），测试通过退出码 0、有失败或错误 1。缺省车道 " .. M.DEFAULT_LANE .. "。",
+    "在仓库根按测试车道运行测试，通过退出码 0、有失败或错误 1。缺省车道 " .. M.DEFAULT_LANE .. "。",
     "",
     "车道（与 .busted 任务同名）：",
   }
@@ -35,15 +62,15 @@ function M.usage()
     lines[#lines + 1] = string.format("  %-6s %s", l.name, l.summary)
   end
   lines[#lines + 1] = ""
-  lines[#lines + 1] = string.format("--jobs N   把车道分给 N 个 busted 进程并跑（1..%d），缺省 %d 即串行；",
-    M.MAX_JOBS, M.DEFAULT_JOBS)
-  lines[#lines + 1] = "           写固定路径的车道段（slow）始终串行，段序与 .busted 的 ROOT 顺序相同。"
+  lines[#lines + 1] = "--engine auto|fast|busted  执行引擎（缺省 auto：自动使用轻量 Lua 5.4 执行器与多核分片，遇到高级 busted 选项自动回退 busted）。"
+  lines[#lines + 1] = string.format("--jobs N   并发分片进程数（1..%d）；fast 引擎缺省按 CPU 核数自动并行（上限 %d），busted 引擎缺省 %d。",
+    M.MAX_JOBS, M.MAX_JOBS, M.DEFAULT_JOBS)
+  lines[#lines + 1] = "--no-cache / --fresh  忽略增量依赖缓存，强制全量冷跑并刷新缓存。"
   lines[#lines + 1] = string.format("--shard-timeout SEC  并行模式下单段墙钟上限（正整数秒，缺省 %d）。",
     M.DEFAULT_SHARD_TIMEOUT)
-  lines[#lines + 1] = "--compact  紧凑输出模式：通过时只输出末行汇总统计，失败/报错时完整输出失败详情与汇总（支持串行与并行）。"
-  lines[#lines + 1] = "-- 之后的参数原样追加给 busted，例如: lua tools/cli.lua test fast -- --filter=<用例名>"
-  lines[#lines + 1] = "并行时 -- 之后只能给 busted 的选项：再给 ROOT 参数与分片冲突，直接按用法错误退出。"
-  lines[#lines + 1] = "busted 不在 PATH 上时退出码 3。"
+  lines[#lines + 1] = "--compact  紧凑输出模式：通过时只输出末行汇总统计，失败/报错时完整输出失败详情与汇总。"
+  lines[#lines + 1] = "-- 之后的参数原样追加给测试执行器，例如: lua tools/cli.lua test fast -- --filter=<用例名>"
+  lines[#lines + 1] = "使用 busted 引擎且 busted 不在 PATH 上时退出码 3。"
   return table.concat(lines, "\n") .. "\n"
 end
 
@@ -64,9 +91,11 @@ local function parse(args)
   local opts = {
     lane = M.DEFAULT_LANE,
     rest = {},
-    jobs = tostring(M.DEFAULT_JOBS),
+    jobs = nil,
     shard_timeout = tostring(M.DEFAULT_SHARD_TIMEOUT),
     compact = false,
+    engine = "auto",
+    no_cache = false,
   }
   local seen_lane = false
   local i = 1
@@ -79,6 +108,13 @@ local function parse(args)
       opts.help = true
     elseif a == "--compact" then
       opts.compact = true
+    elseif a == "--no-cache" or a == "--fresh" then
+      opts.no_cache = true
+    elseif a == "--engine" then
+      if args[i + 1] == nil then return nil, "--engine 后面要跟 auto|fast|busted" end
+      opts.engine, i = args[i + 1], i + 1
+    elseif a:sub(1, 9) == "--engine=" then
+      opts.engine = a:sub(10)
     elseif a == "--jobs" then
       if args[i + 1] == nil then return nil, "--jobs 后面要跟并发数" end
       opts.jobs, i = args[i + 1], i + 1
@@ -90,7 +126,7 @@ local function parse(args)
     elseif a:sub(1, 16) == "--shard-timeout=" then
       opts.shard_timeout = a:sub(17)
     elseif a:sub(1, 1) == "-" then
-      return nil, "未知参数: " .. a .. "（busted 参数写在 -- 之后）"
+      return nil, "未知参数: " .. a .. "（runner 参数写在 -- 之后）"
     elseif seen_lane then
       return nil, "只能指定一个车道（已有 " .. opts.lane .. "）: " .. a
     elseif not is_lane(a) then
@@ -100,15 +136,20 @@ local function parse(args)
     end
     i = i + 1
   end
-  local jobs = tonumber(opts.jobs)
-  if jobs == nil or jobs ~= math.floor(jobs) or jobs < 1 or jobs > M.MAX_JOBS then
-    return nil, string.format("--jobs 要 1 到 %d 的整数（给了 %s）", M.MAX_JOBS, tostring(opts.jobs))
+  if opts.engine ~= "auto" and opts.engine ~= "fast" and opts.engine ~= "busted" then
+    return nil, "--engine 只支持 auto、fast 或 busted（给了 " .. tostring(opts.engine) .. "）"
+  end
+  if opts.jobs ~= nil then
+    local jobs = tonumber(opts.jobs)
+    if jobs == nil or jobs ~= math.floor(jobs) or jobs < 1 or jobs > M.MAX_JOBS then
+      return nil, string.format("--jobs 要 1 到 %d 的整数（给了 %s）", M.MAX_JOBS, tostring(opts.jobs))
+    end
+    opts.jobs = math.floor(jobs)
   end
   local timeout = tonumber(opts.shard_timeout)
   if timeout == nil or timeout ~= math.floor(timeout) or timeout < 1 then
     return nil, string.format("--shard-timeout 要正整数秒（给了 %s）", tostring(opts.shard_timeout))
   end
-  opts.jobs = math.floor(jobs)
   opts.shard_timeout = math.floor(timeout)
   return opts
 end
@@ -159,7 +200,6 @@ end
 
 -- 发现口径对齐 busted 2.3.0 的 test_file_loader：recursive=false 只看一级文件，
 -- basename 命中 pattern 才算（busted 是 basename:find(pattern)，不是整条路径），再由 lua 加载器认 .lua。
--- busted 版本固定为 2.3.0，升级时要跟着复核这里的文件发现口径。
 local function root_files(root, dir, recursive, pattern)
   local abs = dir:match("^%a:/") and dir or (root .. "/" .. dir)
   local names = {}
@@ -187,10 +227,20 @@ local function root_files(root, dir, recursive, pattern)
   return files
 end
 
-local function shard(root, files, jobs)
+local function shard_files(root, files, jobs, cache)
   local weighted = {}
+  local cache_files = cache and cache.files or nil
   for _, file in ipairs(files) do
-    weighted[#weighted + 1] = { file = file, weight = seam.size(root .. "/" .. file) or 0 }
+    local cached = cache_files and cache_files[file]
+    local w
+    if type(cached) == "table" and type(cached.ms) == "number" and cached.ms > 0 then
+      w = cached.ms
+    else
+      -- 无历史耗时时用文件大小估算，并对已知超重仿真基准给更高初始权重
+      w = (seam.size(root .. "/" .. file) or 0) / 100.0
+      if file:find("ai_perf_bench", 1, true) then w = 2500 end
+    end
+    weighted[#weighted + 1] = { file = file, weight = w }
   end
   table.sort(weighted, function(a, b)
     if a.weight == b.weight then return a.file < b.file end
@@ -237,23 +287,45 @@ local function is_clean_pass(code, output)
   local sum = summary_of(output or "")
   return sum ~= nil and sum.failures == 0 and sum.errors == 0
 end
-
 local function run_shards(root, tmp_dir, plans, compact, shard_timeout)
   local timeout = shard_timeout or M.DEFAULT_SHARD_TIMEOUT
   local started = os.clock()
   local items = {}
-  for i, plan in ipairs(plans) do
+
+  -- 最重分片 1..#plans-1 优先在后台拉起，主进程同步执行最轻的最后一片，最大化并行重叠
+  local last_idx = #plans
+  for i = 1, last_idx - 1 do
+    local plan = plans[i]
     items[i] = {
       index = i,
       count = #plan.files,
       files = plan.files,
+      report_path = plan.report_path,
       handle = seam.spawn_bg({ argv = plan.argv, cwd = root, tmp_dir = tmp_dir, env = plan.env }),
     }
   end
-  local finished = 0
+
+  local local_plan = plans[last_idx]
+  local local_code, local_out = seam.capture({ argv = local_plan.argv, cwd = root, tmp_dir = tmp_dir, env = local_plan.env })
+  items[last_idx] = {
+    index = last_idx,
+    count = #local_plan.files,
+    files = local_plan.files,
+    report_path = local_plan.report_path,
+    code = local_code,
+    output = local_out,
+    reported = true,
+  }
+  local local_clean = is_clean_pass(local_code, local_out)
+  if not compact or not local_clean then
+    print_block(string.format("--- 分片 %d/%d（%d 个文件）退出码 %d ---", last_idx, #plans, #local_plan.files, local_code), local_out)
+  end
+
+  local finished = 1
   while finished < #items do
     if os.clock() - started > timeout then
-      for _, item in ipairs(items) do
+      for i = 1, last_idx - 1 do
+        local item = items[i]
         if not item.reported then
           item.reported = true
           item.code = nil
@@ -266,7 +338,8 @@ local function run_shards(root, tmp_dir, plans, compact, shard_timeout)
       end
       break
     end
-    for _, item in ipairs(items) do
+    for i = 1, last_idx - 1 do
+      local item = items[i]
       if not item.reported then
         local code = seam.bg_done(item.handle)
         if code ~= nil then
@@ -288,9 +361,234 @@ local function run_shards(root, tmp_dir, plans, compact, shard_timeout)
         end
       end
     end
-    if finished < #items then seam.sleep(50) end
+    if finished < #items then seam.sleep(5) end
   end
   return items
+end
+
+-- 判断 -- 之后的透传参数是否全部被 fast_runner 支持
+local function fast_runner_supports_rest(root, rest)
+  local i = 1
+  while i <= #rest do
+    local a = rest[i]
+    if a == "--filter" or a == "--filter-out" then
+      if rest[i + 1] == nil then return false end
+      i = i + 2
+    elseif a:sub(1, 9) == "--filter=" or a:sub(1, 13) == "--filter-out=" or a == "--profile" or a == "--compact" then
+      i = i + 1
+    elseif a:sub(1, 1) == "-" then
+      return false
+    elseif seam.exists(root .. "/" .. a) or seam.exists(a) then
+      i = i + 1
+    else
+      return false
+    end
+  end
+  return true
+end
+
+local function load_report_entries(path)
+  if not path or not seam.exists(path) then return nil end
+  local ok, data = pcall(dofile, path)
+  seam.remove(path)
+  if ok and type(data) == "table" then return data end
+  return nil
+end
+
+local function run_fast_engine(root, opts, cfg, task, all, child_env)
+  local lua_exe = current_lua_exe()
+  local runner = root .. "/tools/fast_runner.lua"
+  if not seam.exists(runner) then
+    io.stderr:write("test: 找不到轻量执行器 " .. runner .. "\n")
+    return exit_code.FAILURE
+  end
+
+  local tmp_dir = root .. "/tmp"
+  local started = os.clock()
+  local run_started_sec = os.time()
+  local has_rest = #opts.rest > 0
+  local has_filter = false
+  local explicit_target = false
+  local ri = 1
+  while ri <= #opts.rest do
+    local a = opts.rest[ri]
+    if a == "--filter" or a == "--filter-out" then
+      if a == "--filter" then has_filter = true end
+      ri = ri + 2
+    elseif a:sub(1, 9) == "--filter=" then
+      has_filter = true
+      ri = ri + 1
+    elseif a:sub(1, 13) == "--filter-out=" or a:sub(1, 1) == "-" then
+      ri = ri + 1
+    else
+      if seam.exists(root .. "/" .. a) or seam.exists(a) then
+        explicit_target = true
+      end
+      ri = ri + 1
+    end
+  end
+  local jobs = opts.jobs or (has_filter and 1 or detect_auto_jobs())
+  local use_cache = (not opts.no_cache) and (not has_rest)
+
+  -- 若 -- 之后显式指定了文件或目录，直接透传给单进程 fast_runner
+  if explicit_target then
+    local argv = { lua_exe, runner, "--run=" .. opts.lane }
+    if opts.compact then argv[#argv + 1] = "--compact" end
+    for _, r in ipairs(opts.rest) do argv[#argv + 1] = r end
+    local code, output = seam.capture({ argv = argv, cwd = root, tmp_dir = tmp_dir, env = child_env() })
+    local sum = summary_of(output or "")
+    local failed = code ~= 0 or not sum or sum.failures > 0 or sum.errors > 0
+    if failed or not opts.compact then
+      print_block("", output)
+    else
+      io.stdout:write(string.format("%d successes / %d failures / %d errors / %d pending : %.2f seconds\n",
+        sum.successes, sum.failures, sum.errors, sum.pending, os.clock() - started))
+    end
+    return failed and exit_code.FAILURE or exit_code.OK
+  end
+
+  local cache = test_cache.load(root)
+  local stat_memo, dir_memo = {}, {}
+  local totals = { successes = 0, failures = 0, errors = 0, pending = 0, crashed = 0 }
+  local cached_files_count = 0
+  local ran_files_count = 0
+  local all_reports = {}
+  local failed = false
+
+  local function account(code, output)
+    local sum = summary_of(output or "")
+    if sum then
+      totals.successes = totals.successes + sum.successes
+      totals.failures = totals.failures + sum.failures
+      totals.errors = totals.errors + sum.errors
+      totals.pending = totals.pending + sum.pending
+    else
+      totals.crashed = totals.crashed + 1
+      totals.errors = totals.errors + 1
+    end
+    if code ~= 0 then failed = true end
+  end
+
+  local recursive = lane_setting(task, all, "recursive", false) == true
+  local pattern = lane_setting(task, all, "pattern", "_test")
+  local report_seq = 0
+  local report_base = string.format("%s/fast-reports-%d-%d", tmp_dir, os.time(), math.floor(started * 1000 + 0.5))
+  local need_report_dir = false
+
+  local function next_report_path()
+    if not need_report_dir then
+      seam.ensure_dir(report_base)
+      need_report_dir = true
+    end
+    report_seq = report_seq + 1
+    return string.format("%s/shard-%d.lua", report_base, report_seq)
+  end
+
+  -- fast 引擎下所有文件各自独立（包括 slow 下使用独立目录的 deploy/sync transport 测试），统一合并进一个并行池
+  local all_files = {}
+  for _, dir in ipairs(task.ROOT) do
+    local found, find_err = root_files(root, dir, recursive, pattern)
+    if not found then
+      io.stderr:write("test: " .. find_err .. "\n")
+      return exit_code.FAILURE
+    end
+    for _, file in ipairs(found) do all_files[#all_files + 1] = file end
+  end
+
+  local to_run = {}
+  for _, file in ipairs(all_files) do
+    local hit = use_cache and test_cache.check_hit(root, cache, file, stat_memo, dir_memo) or nil
+    if hit then
+      cached_files_count = cached_files_count + 1
+      totals.successes = totals.successes + (hit.successes or 0)
+      totals.pending = totals.pending + (hit.pending or 0)
+    else
+      to_run[#to_run + 1] = file
+    end
+  end
+
+  ran_files_count = #to_run
+
+  if #to_run > 0 then
+    local seg_jobs = math.min(jobs, #to_run)
+    if seg_jobs > 1 and #to_run <= 2 then
+      local est_ms = 0
+      for _, f in ipairs(to_run) do
+        local ce = cache.files[f]
+        est_ms = est_ms + ((type(ce) == "table" and type(ce.ms) == "number") and ce.ms or 200)
+      end
+      if est_ms < 300 then seg_jobs = 1 end
+    end
+
+    if seg_jobs <= 1 then
+      local rep_path = (not has_rest) and next_report_path() or nil
+      local argv = { lua_exe, runner, "--run=" .. opts.lane }
+      if opts.compact then argv[#argv + 1] = "--compact" end
+      if rep_path then argv[#argv + 1] = "--report-out=" .. rep_path end
+      for _, a in ipairs(opts.rest) do argv[#argv + 1] = a end
+      for _, file in ipairs(to_run) do argv[#argv + 1] = file end
+      local code, output = seam.capture({ argv = argv, cwd = root, tmp_dir = tmp_dir, env = child_env() })
+      if not opts.compact or not is_clean_pass(code, output) then
+        print_block("", output)
+      end
+      account(code, output)
+      local reps = load_report_entries(rep_path)
+      if reps then
+        for _, r in ipairs(reps) do all_reports[#all_reports + 1] = r end
+      end
+    else
+      local plans = {}
+      for idx, bucket in ipairs(shard_files(root, to_run, seg_jobs, cache)) do
+        local rep_path = (not has_rest) and next_report_path() or nil
+        local argv = { lua_exe, runner, "--run=" .. opts.lane }
+        if opts.compact then argv[#argv + 1] = "--compact" end
+        if rep_path then argv[#argv + 1] = "--report-out=" .. rep_path end
+        for _, a in ipairs(opts.rest) do argv[#argv + 1] = a end
+        for _, file in ipairs(bucket.files) do argv[#argv + 1] = file end
+        plans[#plans + 1] = {
+          argv = argv,
+          files = bucket.files,
+          report_path = rep_path,
+          env = child_env(tostring(idx)),
+        }
+      end
+      if not opts.compact then
+        io.stdout:write(string.format("--- 并行段 %s：%d 个待跑文件分 %d 片（缓存命中 %d 个文件）---\n",
+          table.concat(task.ROOT, ", "), #to_run, #plans, cached_files_count))
+      end
+      for _, item in ipairs(run_shards(root, tmp_dir, plans, opts.compact, opts.shard_timeout)) do
+        account(item.code, item.output)
+        local reps = load_report_entries(item.report_path)
+        if reps then
+          for _, r in ipairs(reps) do all_reports[#all_reports + 1] = r end
+        end
+      end
+    end
+  end
+
+  if need_report_dir then
+    seam.remove(report_base)
+  end
+
+  if #all_reports > 0 and not has_rest then
+    test_cache.update_from_report(root, cache, all_reports, run_started_sec)
+    test_cache.save(root, cache)
+  end
+
+  if totals.crashed > 0 then
+    io.stdout:write(string.format("test: %d 个分片没有输出汇总行（没跑完或超时），已计入 errors\n", totals.crashed))
+  end
+  if totals.successes + totals.failures + totals.errors == 0 then
+    io.stdout:write("test: 这次一条用例都没有跑到（--filter 是否写错？），0 成功不等于通过\n")
+  end
+  local cache_note = ""
+  if cached_files_count > 0 then
+    cache_note = string.format(" (ran %d files, cached %d files)", ran_files_count, cached_files_count)
+  end
+  io.stdout:write(string.format("%d successes / %d failures / %d errors / %d pending : %.2f seconds%s\n",
+    totals.successes, totals.failures, totals.errors, totals.pending, os.clock() - started, cache_note))
+  if failed or totals.failures + totals.errors > 0 then return exit_code.FAILURE end
+  return exit_code.OK
 end
 
 function M.main(args, env)
@@ -303,23 +601,52 @@ function M.main(args, env)
     io.stdout:write(M.usage())
     return 0
   end
-  local busted = seam.which("busted")
-  if not busted then
-    io.stderr:write("test: 找不到 busted。按固定版本用 luarocks 安装（luarocks --local install busted），"
-      .. "并确认 %APPDATA%\\luarocks\\bin 在 PATH 中\n")
-    return exit_code.UNAVAILABLE
-  end
+
   local root = repo_root(env)
+  local cfg, cfg_err = load_config(root)
+  if not cfg then
+    io.stderr:write("test: " .. cfg_err .. "\n")
+    return exit_code.FAILURE
+  end
+  local task = cfg[opts.lane] or cfg.default
+  local all = cfg._all or {}
+  if type(task) ~= "table" or type(task.ROOT) ~= "table" or #task.ROOT == 0 then
+    io.stderr:write("test: .busted 的车道 " .. opts.lane .. " 没有 ROOT，无法运行\n")
+    return exit_code.FAILURE
+  end
+
+  local stale = stale_serial_roots(cfg)
+  if #stale > 0 then
+    io.stderr:write("test: SERIAL_ROOTS 里有 .busted 已经不用的 ROOT（改车道时漏了同步）："
+      .. table.concat(stale, ", ") .. "\n")
+    return exit_code.FAILURE
+  end
+
   -- 子进程身份：夹具要一个「同一次跑批里每个分片都不同」的标记。时钟给不了这个保证
   -- （MSVC 的 clock() 只有毫秒粒度，并起的进程会撞在同一毫秒），所以由跑批的人显式发号。
   local run_token = string.format("%d-%d", os.time(), math.floor(os.clock() * 1000 + 0.5))
   local function child_env(shard)
     return { SE_TEST_PROCESS = shard and (run_token .. "-" .. shard) or run_token }
   end
+
+  local use_fast = (opts.engine == "fast")
+    or (opts.engine == "auto" and fast_runner_supports_rest(root, opts.rest))
+  if use_fast then
+    return run_fast_engine(root, opts, cfg, task, all, child_env)
+  end
+
+  local busted = seam.which("busted")
+  if not busted then
+    io.stderr:write("test: 找不到 busted。按固定版本用 luarocks 安装（luarocks --local install busted），"
+      .. "并确认 %APPDATA%\\luarocks\\bin 在 PATH 中\n")
+    return exit_code.UNAVAILABLE
+  end
+
+  local jobs = opts.jobs or M.DEFAULT_JOBS
   local base_argv = { busted, "--run=" .. opts.lane }
   for _, a in ipairs(opts.rest) do base_argv[#base_argv + 1] = a end
 
-  if opts.jobs <= 1 then
+  if jobs <= 1 then
     if not opts.compact then
       if seam.spawn({ argv = base_argv, cwd = root, env = child_env() }) ~= 0 then return exit_code.FAILURE end
       return exit_code.OK
@@ -354,28 +681,7 @@ function M.main(args, env)
     end
   end
 
-  local cfg, cfg_err = load_config(root)
-  if not cfg then
-    io.stderr:write("test: " .. cfg_err .. "\n")
-    return exit_code.FAILURE
-  end
-  local task = cfg[opts.lane] or cfg.default
-  local all = cfg._all or {}
-  if type(task) ~= "table" or type(task.ROOT) ~= "table" or #task.ROOT == 0 then
-    io.stderr:write("test: .busted 的车道 " .. opts.lane .. " 没有 ROOT，无法分片\n")
-    return exit_code.FAILURE
-  end
-
-  local stale = stale_serial_roots(cfg)
-  if #stale > 0 then
-    io.stderr:write("test: SERIAL_ROOTS 里有 .busted 已经不用的 ROOT（改车道时漏了同步）："
-      .. table.concat(stale, ", ") .. "\n")
-    return exit_code.FAILURE
-  end
-
   local tmp_dir = root .. "/tmp"
-  -- 墙钟用 os.clock：本仓只跑 Windows（ADR-0002），MSVC 的 clock() 是「进程启动至今的墙钟」而不是
-  -- CPU 时间（实测空跑 ping 2 秒差值 2.07）。os.time 只有整秒，2.7 秒的运行会被写成 2 秒。
   local started = os.clock()
   local totals = { successes = 0, failures = 0, errors = 0, pending = 0, crashed = 0 }
   local failed = false
@@ -427,7 +733,7 @@ function M.main(args, env)
         return exit_code.FAILURE
       end
       local plans = {}
-      for _, bucket in ipairs(shard(root, files, opts.jobs)) do
+      for _, bucket in ipairs(shard_files(root, files, jobs, nil)) do
         local argv = { busted, "--run=" .. opts.lane }
         for _, a in ipairs(opts.rest) do argv[#argv + 1] = a end
         for _, file in ipairs(bucket.files) do argv[#argv + 1] = file end
