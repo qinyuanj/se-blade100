@@ -784,4 +784,56 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.are.equal("drop", kNwToSouth)
     assert.are.equal("drop_sw_w", pNwToSouth.id)
   end)
+
+  it("高台物理接地容差（sy≈3.59/7.19）、宽坡豁口连通、跨高差 3D 障碍求交与地面东北象限锚点校准 (#130)", function()
+    local SpatialTopology = KernelApi.SpatialTopology
+
+    -- 1. 高台与王座真实接地脚底存在 ~0.01m 物理下沉：不得误命中脚底顶面平齐的底层承重墩
+    assert.is_false(SpatialTopology.is_point_blocked(54.0, 3.59, -54.0, 0.0))
+    assert.is_false(SpatialTopology.is_point_blocked(61.5, 3.59, 46.5, 0.0))
+    assert.is_false(SpatialTopology.is_point_blocked(61.5, 3.59, 61.5, 0.0))
+    assert.is_false(SpatialTopology.is_point_blocked(-54.0, 3.59, 54.0, 0.0))
+    local hitUnderNe = SpatialTopology.raycast_obstacles_2d(56.4, -54.0, 46.4, -54.0, 3.59, 0.0, false)
+    assert.is_false(hitUnderNe, "L1 真实接地 sy=3.59 水平射线不得被底层 ne_core 拦截")
+
+    -- 2. 双向守卫：真实接地 sy=3.59 / 7.19 下本层真实凸起立柱（l2_center_support / l2_throne_shaft）仍严格拦截
+    assert.is_true(SpatialTopology.is_point_blocked(0.0, 3.59, 0.0, 0.0))
+    assert.is_true(SpatialTopology.is_point_blocked(0.0, 7.19, 0.0, 0.0))
+    local hitL1Pillar, _, _, _, obL1 = SpatialTopology.raycast_obstacles_2d(-5.0, 0.0, 5.0, 0.0, 3.59, 0.0, false)
+    assert.is_true(hitL1Pillar)
+    assert.are.equal("l2_center_support", obL1.id)
+    local hitL2Pillar, _, _, _, obL2 = SpatialTopology.raycast_obstacles_2d(-4.0, 0.0, 4.0, 0.0, 7.19, 0.0, false)
+    assert.is_true(hitL2Pillar)
+    assert.are.equal("l2_throne_shaft", obL2.id)
+
+    -- 3. 宽坡正对坡口纵深开阔区、同坡交界带与斜坡攻承重墩上方台面放行；侧翼穿板与大高差悬崖偷袭保持拦截
+    assert.is_true(SpatialTopology.is_combat_interaction_clear(29.8, 2.159, 0.0, 20.5, 3.59, 0.0, Config.MAX_HEIGHT_DIFF))
+    assert.is_true(SpatialTopology.is_combat_interaction_clear(28.0, 2.84, 0.0, 26.5, 3.41, 0.0, Config.MAX_HEIGHT_DIFF))
+    assert.is_true(SpatialTopology.is_combat_interaction_clear(54.0, 2.16, -39.2, 54.0, 3.59, -50.0, Config.MAX_HEIGHT_DIFF))
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(32.0, 1.32, 3.5, 22.0, 3.59, 12.0, Config.MAX_HEIGHT_DIFF))
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(15.0, 1.4, -29.0, 15.0, 3.59, -23.0, Config.MAX_HEIGHT_DIFF))
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(-3.5, 3.59, 0.0, 3.5, 3.59, 0.0, Config.MAX_HEIGHT_DIFF))
+    assert.is_false(SpatialTopology.is_combat_interaction_clear(-3.5, 7.19, 0.0, 3.5, 7.19, 0.0, Config.MAX_HEIGHT_DIFF))
+
+    -- 4. 地面东北象限刷冰锚点已外移至宽坡坡脚前方开阔平地 z=-30.0，且全图固定刷冰锚点均不侵入柱体/宽坡/攀爬墙禁区
+    local foundNeCorridorAnchor = false
+    for idx, pt in ipairs(SpatialTopology.POI_ANCHORS.L0) do
+      if pt.zone == "ne_quad" and math.abs(pt.x - 54.0) < 1e-6 then
+        foundNeCorridorAnchor = true
+        assert.is_near(-30.0, pt.z, 1e-6)
+      end
+      assert.is_false(SpatialTopology.is_point_blocked(pt.x, pt.y, pt.z, 1.2))
+      for _, box in ipairs(SpatialTopology.SPAWN_FORBIDDEN_BOXES) do
+        if box.kind == "ramp" or box.kind == "climb_step" then
+          local inside = pt.x >= (box.minX - 1.2) and pt.x <= (box.maxX + 1.2)
+            and pt.z >= (box.minZ - 1.2) and pt.z <= (box.maxZ + 1.2)
+          assert.is_false(
+            inside,
+            string.format("L0 POI #%d (%.1f, %.1f) 不得侵入斜坡/台阶 %s", idx, pt.x, pt.z, tostring(box.id))
+          )
+        end
+      end
+    end
+    assert.is_true(foundNeCorridorAnchor)
+  end)
 end)

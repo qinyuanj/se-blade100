@@ -121,8 +121,8 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
       if crossesSlab and not is_combat_interaction_clear(h.sA.x, yA, h.sA.z, h.sB.x, yB, h.sB.z, MAX_HEIGHT_DIFF) then
         occluded = true
       else
-        occluded = segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yPlane)
-          or segment_occluded_2d(h.sB.x, h.sB.z, contactX, contactZ, yPlane)
+        occluded = segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yA, yPlane)
+          or segment_occluded_2d(h.sB.x, h.sB.z, contactX, contactZ, yB, yPlane)
       end
     end
     local canClashPair = now == nil or can_interact_in_pvp(pA, pB, now)
