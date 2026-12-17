@@ -47,8 +47,7 @@ end
 describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)", function()
   it("持有传送符的 elite 精准跃过全部 3 组 8.0m 宽断隙（含 L0->北岛->4.5m跳滚->中心岛->8.0m传送南孤岛串联）", function()
     local host1 = FakeHost.new({ start_time = 0.0, seed = 11211 })
-    local rt1 = Runtime.new(host1.ports, { aiEnabled = true })
-    rt1:set_ai_target_population(0)
+    local rt1 = Runtime.new(host1.ports, { aiEnabled = true, targetPopulation = 0 })
     setup_observer(rt1, host1, -12.0, 0.0, 22.0)
 
     local throneDrop = spawn_drop_3d(rt1, host1, -3.5, SpatialTopology.L2_Y, 0.0, "upgrade", "blade_level")
@@ -67,17 +66,16 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       local bx, by, bz = host1.ports.world.get_player_position(eliteThrone.userId)
       assert.is_true(by >= 7.05, string.format("eliteThrone fell off L2 wide gap: (%.2f, %.2f, %.2f)", bx, by, bz))
       assert.is_false(bx > -14.95 and bx < -7.05, string.format("eliteThrone entered L2 chasm mid-air without teleport: x=%.2f", bx))
-      if bx >= -7.0 and by >= 7.10 and rt1:get_world_drops()[throneDrop.id] == nil then
+      if bx >= -7.0 and by >= 7.10 and rt1:get_room_snapshot().worldDrops[throneDrop.id] == nil then
         reachedThrone = true
         return true
       end
     end)
     assert.is_true(reachedThrone, "expected elite with TELEPORT to leap L2 West Pad -> Throne and pick drop")
-    assert.are.equal("", eliteThrone.heldItem)
+    assert.are.equal("", rt1:get_player_snapshot(eliteThrone.userId).heldItem)
 
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11212 })
-    local rt2 = Runtime.new(host2.ports, { aiEnabled = true })
-    rt2:set_ai_target_population(0)
+    local rt2 = Runtime.new(host2.ports, { aiEnabled = true, targetPopulation = 0 })
     setup_observer(rt2, host2, -55.0, 0.0, 32.0)
 
     local nwDrop = spawn_drop_3d(rt2, host2, -64.0, SpatialTopology.L1_Y, 43.0, "upgrade", "blade_count")
@@ -96,17 +94,16 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       local bx, by, bz = host2.ports.world.get_player_position(eliteNw.userId)
       assert.is_true(by >= 3.45, string.format("eliteNw fell off NW wide gap: (%.2f, %.2f, %.2f)", bx, by, bz))
       assert.is_false(bx < -53.05 and bx > -60.95, string.format("eliteNw walked into NW chasm: x=%.2f", bx))
-      if bx <= -61.0 and bx >= -67.0 and by >= 3.50 and rt2:get_world_drops()[nwDrop.id] == nil then
+      if bx <= -61.0 and bx >= -67.0 and by >= 3.50 and rt2:get_room_snapshot().worldDrops[nwDrop.id] == nil then
         reachedNw = true
         return true
       end
     end)
     assert.is_true(reachedNw, "expected elite with TELEPORT to land inside 6.0m-wide sw_island_nw and loot drop")
-    assert.are.equal("", eliteNw.heldItem)
+    assert.are.equal("", rt2:get_player_snapshot(eliteNw.userId).heldItem)
 
     local host3 = FakeHost.new({ start_time = 0.0, seed = 11213 })
-    local rt3 = Runtime.new(host3.ports, { aiEnabled = true })
-    rt3:set_ai_target_population(0)
+    local rt3 = Runtime.new(host3.ports, { aiEnabled = true, targetPopulation = 0 })
     -- 隔离随机自然补冰，避免 sw_island_nw 恰好刷出稀有冰吸引 bot 偏离本用例要测的多跳串联链路
     rt3.arena.step_ice_refill = function() return 0, false, 0 end
     setup_observer(rt3, host3, -45.0, 0.0, 48.0)
@@ -149,8 +146,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
 
   it("抵达 8.0m 起跳边缘前失去传送符时立即中止跨隙承诺并留在安全区或重新选路，绝不坠崖", function()
     local hostA = FakeHost.new({ start_time = 0.0, seed = 11214 })
-    local rtA = Runtime.new(hostA.ports, { aiEnabled = true })
-    rtA:set_ai_target_population(0)
+    local rtA = Runtime.new(hostA.ports, { aiEnabled = true, targetPopulation = 0 })
     setup_observer(rtA, hostA, -10.0, 0.0, 24.0)
 
     rtA.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, hostA.ports.clock.rand)
@@ -191,8 +187,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_true(abortedCleanly, "expected eliteAbortL2 to clear wide gap commitment immediately after losing TELEPORT")
 
     local hostB = FakeHost.new({ start_time = 0.0, seed = 11215 })
-    local rtB = Runtime.new(hostB.ports, { aiEnabled = true })
-    rtB:set_ai_target_population(0)
+    local rtB = Runtime.new(hostB.ports, { aiEnabled = true, targetPopulation = 0 })
     setup_observer(rtB, hostB, -45.0, 0.0, 48.0)
 
     rtB.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 67.5, hostB.ports.clock.rand)
@@ -264,8 +259,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_near(0.0, d2.castDirZ, 1e-4)
 
     local host = FakeHost.new({ start_time = 0.0, seed = 11222 })
-    local rt = Runtime.new(host.ports, { aiEnabled = true })
-    rt:set_ai_target_population(0)
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0 })
     local obs = setup_observer(rt, host, -12.0, 0.0, 20.0)
 
     rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, host.ports.clock.rand)

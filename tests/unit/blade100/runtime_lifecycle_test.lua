@@ -60,15 +60,19 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_near(15.0, char.attrs.B_ProtectedEnd, 1e-9)
     assert.are.equal(0.0, char.attrs.B_InvulnerableEnd)
 
-    local p1 = rt:get_player("p1")
-    p1.protectedEnd = 0
-    p1.invulnerableEnd = 0
-    p1.stunEnd = 13.0
-    rt:sync_player(p1, host.ports.clock.now())
+    assert.is_true(rt:on_gm_command("p1", { action = "reset_stats" }, true).ok)
+    rt:on_player_join("p2", "Caster")
+    host:set_player_position("p1", 0.0, 2.0, 30.0)
+    host:set_player_position("p2", 6.0, 2.0, 30.0)
+    assert.is_true(rt:on_gm_command("p2", { action = "give_held_item", itemId = Config.HELD_ITEM.FLASHBANG }, true).ok)
+    local stunRes = rt:on_intent("p2", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    assert.is_true(stunRes.used)
+    assert.is_true(rt:get_player_snapshot("p1").isStunned)
     assert.is_false(char.controller.states.Jumping)
     assert.is_false(char.controller.states.EggyRoll)
 
     host:tick_frames(rt, 95, 1 / 30)
+    assert.is_false(rt:get_player_snapshot("p1").isStunned)
     assert.is_true(char.controller.states.Jumping)
     assert.is_true(char.controller.states.EggyRoll)
   end)
@@ -96,10 +100,10 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     local rt = Runtime.new(host.ports)
 
     host:step(rt, 1.0)
-    assert.are.equal(2, rt:get_tick())
+    assert.are.equal(2, rt:get_room_snapshot().tick)
 
     host:step(rt, 0.001)
-    assert.are.equal(2, rt:get_tick())
+    assert.are.equal(2, rt:get_room_snapshot().tick)
   end)
 
   it("Alive 离房或掉线立即销毁角色并清理会话且不计入任何人的击杀数 (R-053)", function()
@@ -108,13 +112,13 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
-    assert.are.equal(2, rt:get_player_count())
+    assert.are.equal(2, rt:get_room_snapshot().counts.players)
 
     rt:on_player_leave("p1")
     assert.is_nil(host:get_character("p1"))
-    assert.is_nil(rt:get_player("p1"))
-    assert.are.equal(1, rt:get_player_count())
-    assert.are.equal(0, rt:get_player("p2").killCount)
+    assert.is_nil(rt:get_player_snapshot("p1"))
+    assert.are.equal(1, rt:get_room_snapshot().counts.players)
+    assert.are.equal(0, rt:get_player_snapshot("p2").killCount)
 
     local destroyed = host:get_destroyed_history()
     assert.are.equal(1, #destroyed)
@@ -165,7 +169,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_true(buyRes.ok)
 
     fake:tick_frames(rt, 95, 1 / 30)
-    assert.is_true(rt:get_tick() >= 95)
+    assert.is_true(rt:get_room_snapshot().tick >= 95)
 
     local resetRes = rt:on_gm_command("u1", { action = "reset_sandbox" }, true)
     assert.is_true(resetRes.ok)

@@ -34,39 +34,41 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_false(dummyUnit.Controller.stateEnabled.Climbing)
     assert.are.equal(Config.CLIMB_SPEED, dummyUnit.Controller.ClimbSpeed)
 
-    local p1State = started.runtime:get_player("u1")
-    local t0 = started.host.clock.now()
-    p1State.invulnerableEnd = 0
-    p1State.protectedEnd = 0
-    p1State.stunEnd = t0 + 1.0
-    started.runtime:sync_player(p1State, t0)
+    assert.is_true(started.runtime:on_gm_command("u1", { action = "reset_stats" }, true).ok)
+    local pCaster, charCaster = driver.add_player("u_caster", "Caster")
+    char1.pos = { x = 0.0, y = 2.0, z = 30.0 }
+    charCaster.pos = { x = 6.0, y = 2.0, z = 30.0 }
+    assert.is_true(started.runtime:on_gm_command("u_caster", { action = "give_held_item", itemId = Config.HELD_ITEM.FLASHBANG }, true).ok)
+    assert.is_true(started.runtime:on_intent("u_caster", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
     assert.is_false(char1.Controller.stateEnabled.EggyRoll)
-    for _ = 1, 35 do
+    driver.remove_player(pCaster)
+
+    for _ = 1, 95 do
       driver.tick(1 / 30)
     end
     assert.is_true(char1.Controller.stateEnabled.EggyRoll)
-    p1State.invulnerableEnd = started.host.clock.now() + 5.0
-    started.runtime:sync_player(p1State, started.host.clock.now())
+
+    assert.is_true(started.runtime:on_gm_command("u1", { action = "apply_shield" }, true).ok)
     assert.are.equal(Config.BASE_MAX_HEALTH, char1.Controller.Health)
     assert.are.equal(2, char1.attrs.B_Count)
     assert.are.equal(3, char1.attrs.B_Mask)
     assert.is_true(char1.pos.x >= -185 and char1.pos.x <= 185)
     assert.is_true(char1.fresnelHistory[#char1.fresnelHistory].intensity > 0)
 
-    for _ = 1, 150 do
+    for _ = 1, 305 do
       driver.tick(1 / 30)
     end
     assert.are.equal(0, char1.fresnelHistory[#char1.fresnelHistory].intensity)
 
     driver.remove_player(p1)
     assert.is_true(char1.destroyed)
-    assert.are.equal(0, started.runtime:get_player_count())
+    assert.are.equal(0, started.runtime:get_room_snapshot().counts.players)
 
     local p2, char2 = driver.add_player("u2", "P2")
-    assert.are.equal(1, started.runtime:get_player_count())
+    assert.are.equal(1, started.runtime:get_room_snapshot().counts.players)
     p2.LoseClient:Fire()
     assert.is_true(char2.destroyed)
-    assert.are.equal(0, started.runtime:get_player_count())
+    assert.are.equal(0, started.runtime:get_room_snapshot().counts.players)
   end)
 
   it("在 SE 环境中创建/区分普通与稀有冰封 WorldUnit 并下发 HUD 与 FX RemoteEvent", function()
@@ -176,13 +178,12 @@ describe("se_host SE 引擎适配连线", function()
       end
 
       driver.register_external_player("u_ud", tmpFile, charUd)
-      local rUd = started.runtime:get_player("u_ud")
-      assert.is_not_nil(rUd)
+      assert.is_not_nil(started.runtime:get_player_snapshot("u_ud"))
 
       driver.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 1, tmpFile)
-      assert.are.equal(1, rUd.permStats.lv)
+      assert.are.equal(1, started.runtime:get_player_snapshot("u_ud").permStats.lv)
       driver.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 1, tmpFile)
-      assert.are.equal(2, rUd.permStats.lv)
+      assert.are.equal(2, started.runtime:get_player_snapshot("u_ud").permStats.lv)
 
       local _, _ = driver.add_player("u_mt", "MtPlayer")
       local mtProxy = setmetatable({}, {
@@ -190,17 +191,17 @@ describe("se_host SE 引擎适配连线", function()
       })
       driver.fire_goods_purchase(Config.GOODS_ID.PERM_HP, 1, mtProxy, "tx_se_001")
       driver.fire_goods_purchase(Config.GOODS_ID.PERM_HP, 1, mtProxy, "tx_se_001")
-      assert.are.equal(1, started.runtime:get_player("u_mt").permStats.hp)
+      assert.are.equal(1, started.runtime:get_player_snapshot("u_mt").permStats.hp)
 
       driver.add_player(10086, "NumPlayer")
       driver.add_player("u_str", "StrPlayer")
       driver.fire_goods_purchase(Config.GOODS_ID.PERM_CNT, 1, 10086, { txId = "tx_num_1" })
       driver.fire_goods_purchase({ goodsId = Config.GOODS_ID.PERM_CNT, txId = "tx_num_1" }, 1, 10086)
-      assert.are.equal(1, started.runtime:get_player(10086).permStats.cnt)
+      assert.are.equal(1, started.runtime:get_player_snapshot(10086).permStats.cnt)
 
       driver.fire_goods_purchase({ goodsId = Config.GOODS_ID.PERM_CNT, txId = "tx_str_obj_1" }, 1, "u_str")
       driver.fire_goods_purchase({ goodsId = Config.GOODS_ID.PERM_CNT, txId = "tx_str_obj_1" }, 1, "u_str")
-      assert.are.equal(1, started.runtime:get_player("u_str").permStats.cnt)
+      assert.are.equal(1, started.runtime:get_player_snapshot("u_str").permStats.cnt)
 
       local badProxy = setmetatable({}, {
         __index = function() error("broken proxy") end,
@@ -278,7 +279,7 @@ describe("se_host SE 引擎适配连线", function()
     local envDefault, _ = SeHostTestEnv.create()
     envDefault.aiEnabled = false
     local startedDefault = SeHost.start(envDefault)
-    assert.is_true(startedDefault.runtime.botManager.enabled)
+    assert.is_true(startedDefault.runtime:get_room_snapshot().ai.enabled)
     startedDefault.stop()
 
     local envGlobal, _ = SeHostTestEnv.create()
@@ -289,7 +290,7 @@ describe("se_host SE 引擎适配连线", function()
     end
     local okNoArg, errNoArg = pcall(function()
       local startedNoArg = SeHost.start()
-      assert.is_true(startedNoArg.runtime.botManager.enabled)
+      assert.is_true(startedNoArg.runtime:get_room_snapshot().ai.enabled)
       startedNoArg.stop()
     end)
     for k, _ in pairs(envGlobal) do
@@ -299,7 +300,7 @@ describe("se_host SE 引擎适配连线", function()
 
     local envDisabled, _ = SeHostTestEnv.create()
     local startedDisabled = SeHost.start(envDisabled, { aiEnabled = false })
-    assert.is_false(startedDisabled.runtime.botManager.enabled)
+    assert.is_false(startedDisabled.runtime:get_room_snapshot().ai.enabled)
     startedDisabled.stop()
   end)
 
@@ -360,19 +361,37 @@ describe("se_host SE 引擎适配连线", function()
     local _, driver = SeHostTestEnv.create()
     local started = driver.start_host()
     local _, char = driver.add_player("uRed", "RedHero")
-    local p = started.runtime:get_player("uRed")
 
     assert.is_near(1.0, char.scale.x, 1e-6)
-    p.killStreak = Config.RED_NAME_KILL_STREAK_THRESHOLD
-    p.isRedName = true
-    started.runtime:sync_player(p, driver.now())
+    assert.is_true(started.runtime:on_gm_command("uRed", { action = "max_all_stats" }, true).ok)
+    assert.is_true(started.runtime:on_gm_command("uRed", { action = "apply_shield" }, true).ok)
+    char.pos = { x = 0.0, y = 2.0, z = 30.0 }
+
+    for i = 1, Config.RED_NAME_KILL_STREAK_THRESHOLD do
+      local vicId = "uVic_" .. tostring(i)
+      local pVic, charVic = driver.add_player(vicId, "Vic" .. tostring(i))
+      assert.is_true(started.runtime:on_gm_command(vicId, { action = "reset_stats" }, true).ok)
+      assert.is_true(started.runtime:on_gm_command(vicId, { action = "break_all_blades" }, true).ok)
+      char.pos = { x = 0.0, y = 2.0, z = 30.0 }
+      charVic.pos = { x = 2.0, y = 2.0, z = 30.0 }
+      for _ = 1, 30 do
+        driver.tick(1 / 30)
+        local snap = started.runtime:get_player_snapshot(vicId)
+        if snap and snap.state == Config.PLAYER_STATE.DEAD then
+          break
+        end
+      end
+      assert.are.equal(Config.PLAYER_STATE.DEAD, started.runtime:get_player_snapshot(vicId).state)
+      driver.remove_player(pVic)
+    end
+
+    assert.is_true(started.runtime:get_player_snapshot("uRed").isRedName)
     assert.is_near(Config.RED_NAME_SCALE, char.scale.x, 1e-6)
     assert.is_near(Config.RED_NAME_SCALE, char.scale.y, 1e-6)
     assert.is_near(Config.RED_NAME_SCALE, char.scale.z, 1e-6)
 
-    p.killStreak = 0
-    p.isRedName = false
-    started.runtime:sync_player(p, driver.now())
+    assert.is_true(started.runtime:on_gm_command("uRed", { action = "kill_self" }, true).ok)
+    assert.is_false(started.runtime:get_player_snapshot("uRed").isRedName)
     assert.is_near(1.0, char.scale.x, 1e-6)
     assert.is_near(1.0, char.scale.y, 1e-6)
     assert.is_near(1.0, char.scale.z, 1e-6)
