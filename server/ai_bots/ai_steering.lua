@@ -8,6 +8,8 @@ local AiSteering = {}
 local STATIC_OBSTACLES = SpatialTopology.OBSTACLES
 local STATIC_OBSTACLE_COUNT = #STATIC_OBSTACLES
 local INTENT = AiConfig.INTENT
+local ICE_BLOCK_RADIUS = Config.ICE_BLOCK_RADIUS
+local ice_block_radius = Config.ice_block_radius
 
 local floor = math.floor
 local sqrt = math.sqrt
@@ -200,8 +202,15 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
       local rampX, rampZ = find_nearest_ramp_entry(sx, sz)
       return rampX - sx, rampZ - sz
     end
-    local dOptMax = max(2.2, rOut - 0.35)
-    local dOpt = clamp(rBody + 0.65 * bladeLen, 2.2, dOptMax)
+    local iceRadius = perception.bestIceRadius
+      or perception.bestIce.radius
+      or ice_block_radius(perception.bestIce.kind)
+    local iceDelta = iceRadius - ICE_BLOCK_RADIUS
+    -- 基准 1.20m 普通冰块保持既定环绕身位；大半径冰块（如 1.50m 稀有冰）按半径差外扩并抬高防挤压下界
+    local dOptMin = max(2.2 + iceDelta, rBody + iceRadius + 0.40)
+    local dOptMax = max(dOptMin, rOut + iceDelta - 0.35)
+    local dOpt = clamp(rBody + iceDelta + 0.65 * bladeLen, dOptMin, dOptMax)
+    local dNear = (iceDelta > 0.0) and max(dOpt - 0.6, rBody + iceRadius + 0.15) or (dOpt - 0.6)
     if d > 1e-4 then
       local rx = dx / d
       local rz = dz / d
@@ -209,7 +218,7 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
       local tz = rx * orbitSign
       if d > dOpt + 0.8 then
         return rx, rz
-      elseif d >= dOpt - 0.6 then
+      elseif d >= dNear then
         return 0.30 * rx + 0.70 * tx, 0.30 * rz + 0.70 * tz
       else
         return -0.45 * rx + 0.85 * tx, -0.45 * rz + 0.85 * tz
@@ -296,21 +305,39 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
   return rx - sx, rz - sz
 end
 
+local FLOOR_SURFACE_TOL = SpatialTopology.FLOOR_SURFACE_TOL
+local OBS_Y_EPS = 1e-6
+local L1_Y_THRESHOLD = SpatialTopology.L1_Y - OBS_Y_EPS
 local OBS_OUTER_LIMIT = 0.0
 local OBS_MIN_X = {}
 local OBS_MAX_X = {}
+local OBS_MIN_Y = {}
+local OBS_MAX_Y = {}
 local OBS_MIN_Z = {}
 local OBS_MAX_Z = {}
+local ALL_OBS_INDICES = {}
+local UPPER_OBS_INDICES = {}
+local UPPER_OBS_COUNT = 0
+local UPPER_OBS_OUTER_LIMIT = 0.0
 for i = 1, STATIC_OBSTACLE_COUNT do
   local ob = STATIC_OBSTACLES[i]
+  ALL_OBS_INDICES[i] = i
   OBS_MIN_X[i] = ob.minX
   OBS_MAX_X[i] = ob.maxX
+  OBS_MIN_Y[i] = ob.minY
+  OBS_MAX_Y[i] = ob.maxY
   OBS_MIN_Z[i] = ob.minZ
   OBS_MAX_Z[i] = ob.maxZ
   local ax = max(abs(ob.minX), abs(ob.maxX))
   local az = max(abs(ob.minZ), abs(ob.maxZ))
   if ax > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = ax end
   if az > OBS_OUTER_LIMIT then OBS_OUTER_LIMIT = az end
+  if ob.maxY > (SpatialTopology.L1_Y + OBS_Y_EPS) then
+    UPPER_OBS_COUNT = UPPER_OBS_COUNT + 1
+    UPPER_OBS_INDICES[UPPER_OBS_COUNT] = i
+    if ax > UPPER_OBS_OUTER_LIMIT then UPPER_OBS_OUTER_LIMIT = ax end
+    if az > UPPER_OBS_OUTER_LIMIT then UPPER_OBS_OUTER_LIMIT = az end
+  end
 end
 
 local OBS_GRID_N = 16
@@ -342,9 +369,34 @@ do
   end
 end
 
+-- 零分配索引表静态障碍粗筛：按脚踝探测高度 yProbe 与水平 margin 统计命中障碍数（超过 1 个即短路返回）
+local function count_obs_in_index_list(indices, count, sx, yProbe, sz, margin)
+  local cnt = 0
+  local singleOb = nil
+  for j = 1, count do
+    local i = indices[j]
+    if yProbe >= (OBS_MIN_Y[i] - OBS_Y_EPS) and yProbe < (OBS_MAX_Y[i] - OBS_Y_EPS)
+      and sx >= (OBS_MIN_X[i] - margin) and sx <= (OBS_MAX_X[i] + margin)
+      and sz >= (OBS_MIN_Z[i] - margin) and sz <= (OBS_MAX_Z[i] + margin)
+    then
+      cnt = cnt + 1
+      singleOb = STATIC_OBSTACLES[i]
+      if cnt > 1 then
+        return cnt, nil
+      end
+    end
+  end
+  return cnt, singleOb
+end
+
 local function find_nearby_static_obstacle_count(sx, sy, sz, margin)
-  if sy >= (SpatialTopology.L1_Y - 1e-6) then
-    return 0, nil
+  local yProbe = (sy or 0.0) + FLOOR_SURFACE_TOL
+  if yProbe >= L1_Y_THRESHOLD then
+    local uLim = UPPER_OBS_OUTER_LIMIT + margin
+    if UPPER_OBS_COUNT == 0 or abs(sx) > uLim or abs(sz) > uLim then
+      return 0, nil
+    end
+    return count_obs_in_index_list(UPPER_OBS_INDICES, UPPER_OBS_COUNT, sx, yProbe, sz, margin)
   end
   local lim = OBS_OUTER_LIMIT + margin
   if abs(sx) > lim or abs(sz) > lim then
@@ -358,37 +410,10 @@ local function find_nearby_static_obstacle_count(sx, sy, sz, margin)
       if not list then
         return 0, nil
       end
-      local cnt = 0
-      local singleOb = nil
-      for j = 1, #list do
-        local i = list[j]
-        if sx >= (OBS_MIN_X[i] - margin) and sx <= (OBS_MAX_X[i] + margin)
-          and sz >= (OBS_MIN_Z[i] - margin) and sz <= (OBS_MAX_Z[i] + margin)
-        then
-          cnt = cnt + 1
-          singleOb = STATIC_OBSTACLES[i]
-          if cnt > 1 then
-            return cnt, nil
-          end
-        end
-      end
-      return cnt, singleOb
+      return count_obs_in_index_list(list, #list, sx, yProbe, sz, margin)
     end
   end
-  local cnt = 0
-  local singleOb = nil
-  for i = 1, STATIC_OBSTACLE_COUNT do
-    if sx >= (OBS_MIN_X[i] - margin) and sx <= (OBS_MAX_X[i] + margin)
-      and sz >= (OBS_MIN_Z[i] - margin) and sz <= (OBS_MAX_Z[i] + margin)
-    then
-      cnt = cnt + 1
-      singleOb = STATIC_OBSTACLES[i]
-      if cnt > 1 then
-        return cnt, nil
-      end
-    end
-  end
-  return cnt, singleOb
+  return count_obs_in_index_list(ALL_OBS_INDICES, STATIC_OBSTACLE_COUNT, sx, yProbe, sz, margin)
 end
 
 local function has_nearby_static_obstacle(sx, sy, sz, margin)
@@ -451,7 +476,7 @@ local function apply_danger_fields(
       if od < avoidDist and od > 1e-4 then
         local ux = (ob.x - sx) / od
         local uz = (ob.z - sz) / od
-        local span = max(0.5, avoidDist - (ob.radius or Config.ICE_BLOCK_RADIUS))
+        local span = max(0.5, avoidDist - (ob.radius or ICE_BLOCK_RADIUS))
         local strength = clamp((avoidDist - od) / span, 0.25, 1.0)
         for k = 1, SLOT_COUNT, step do
           local align = DIR_X[k] * ux + DIR_Z[k] * uz

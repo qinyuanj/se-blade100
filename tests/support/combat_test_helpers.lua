@@ -605,4 +605,19 @@ function CombatTestHelpers.spawn_kill_drop(host, rt, opts)
   return nil, nil
 end
 
+function CombatTestHelpers.count_fx_events(host, eventType, iceId)
+  local total = 0
+  local batches = host:get_fx_batches()
+  for i = 1, #batches do
+    local batch = batches[i]
+    for j = 1, #batch do
+      local ev = batch[j]
+      if ev.type == eventType and (iceId == nil or ev.iceId == iceId) then
+        total = total + 1
+      end
+    end
+  end
+  return total
+end
+
 return CombatTestHelpers

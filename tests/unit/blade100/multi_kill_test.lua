@@ -578,7 +578,8 @@ describe("Multi-Kill server runtime", function()
   end)
 
   it("applies Shutdown to an AI Eggy victim but never adds Shutdown rewards for a Dummy", function()
-    local host, runtime = new_runtime({ "hunter" }, { aiEnabled = true, targetPopulation = 2, maxBots = 1 })
+    -- maxBots=1 锁死只生成 1 个 AI 蛋仔，targetPopulation=10 预留空间避免临时陪练/压血辅助者触发超员退役
+    local host, runtime = new_runtime({ "hunter" }, { aiEnabled = true, targetPopulation = 10, maxBots = 1 })
     grant_gm_kills(runtime, "hunter", 10)
     local botUid = CombatTestHelpers.spawn_ai_bot(host, runtime)
     CombatTestHelpers.grant_kill_streak(host, runtime, botUid, 6, { expireMultiKill = true })

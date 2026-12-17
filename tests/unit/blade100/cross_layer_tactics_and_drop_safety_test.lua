@@ -177,8 +177,19 @@ local function shatter_and_damage_bot(host, rt, botUid, maxTargetHp, restoreX, r
 end
 
 local function slow_bot_with_snowball(host, rt, botUid, restoreX, restoreY, restoreZ)
-  local ax, ay, az = 82.0, 0.0, 82.0
-  wait_bots_protection_end(host, rt, { { uid = botUid, x = ax, y = ay, z = az } })
+  -- 停放于观察者 (35,0,-35) 的 LOD0 有效视野内且远离刀阵（20m），避免降级为 LOD1 漏扫掉落物
+  local ax, ay, az = 55.0, 0.0, -35.0
+  local guard = 0
+  while guard < 180 do
+    local snap = rt:get_player_snapshot(botUid)
+    if not snap or not snap.isProtected then
+      break
+    end
+    guard = guard + 1
+    host:set_player_position(botUid, ax, ay, az)
+    host:advance(Config.FIXED_DT)
+    rt:on_step(Config.FIXED_DT)
+  end
   local casterId = "snow_caster"
   rt:on_player_join(casterId, casterId)
   assert.is_true(rt:on_gm_command(casterId, { action = "reset_stats" }, true).ok)
@@ -315,7 +326,8 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       z = -34.5,
     })
     local reachedL2Ice = false
-    step_sim_ticks(hostThrone, rtThrone, 300, function()
+    -- 王座 L2 同步存在自动补刷稀有冰块；稀有冰按 1.50m 受击半径外扩环绕身位后，预留连破两块王座冰的步进预算
+    step_sim_ticks(hostThrone, rtThrone, 360, function()
       local _, y, _ = hostThrone.ports.world.get_player_position(climber.userId)
       if y >= 7.05 and (throneIce.hp or throneIce.maxHp) < throneIce.maxHp then
         reachedL2Ice = true

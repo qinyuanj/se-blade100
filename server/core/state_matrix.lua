@@ -51,7 +51,7 @@ function StateMatrix.apply_protected(player, duration, now)
     return { applied = false, reason = "dead" }
   end
   local tNow = now or 0.0
-  local dur = duration or Config.SPAWN_PROTECTED_DURATION
+  local dur = duration or Config.spawn_protected_duration(player)
   player.protectedEnd = math.max(player.protectedEnd or 0.0, tNow + dur)
   return {
     applied = true,

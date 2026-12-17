@@ -8,13 +8,16 @@ local Spawner = require("server.combat_arena.spawner")
 local IceField = {}
 
 local TIME_EPS = 1e-9
+local ICE_BLOCK_MAX_RADIUS = Config.ICE_BLOCK_MAX_RADIUS
+local ice_block_radius = Config.ice_block_radius
 local iceCombatCandBuf = {}
 
-local function find_earliest_ice_hit(snap, ice)
+local function find_earliest_ice_hit(snap, ice, iceRadius)
   if not Geometry.height_diff_ok(snap.y, ice.y) then
     return nil
   end
-  local reach = snap.rOut + Config.ICE_BLOCK_RADIUS + 1e-6
+  local radius = iceRadius or ice.radius or ice_block_radius(ice.kind)
+  local reach = snap.rOut + radius + 1e-6
   if math.abs(snap.x - ice.x) > reach or math.abs(snap.z - ice.z) > reach then
     return nil
   end
@@ -30,7 +33,7 @@ local function find_earliest_ice_hit(snap, ice)
     snap.x, snap.z, snap.rIn, snap.rOut,
     snap.thetaPrev, snap.dTheta,
     player.blades, player.stats.bladeCount,
-    ice.x, ice.z, Config.ICE_BLOCK_RADIUS
+    ice.x, ice.z, radius
   )
 end
 
@@ -98,6 +101,7 @@ function IceField.spawn_gm_ice(field, kind, sx, sy, sz, rand, now)
   local block = {
     id = id,
     kind = kind,
+    radius = ice_block_radius(kind),
     x = sx,
     y = sy,
     z = sz,
@@ -284,6 +288,7 @@ function IceField.refill(field, target, alivePositions, rand, onSpawn, opts, use
       local block = {
         id = id,
         kind = kind,
+        radius = ice_block_radius(kind),
         x = ix,
         y = iy,
         z = iz,
@@ -345,7 +350,8 @@ function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)
     grid = SpatialGrid.rebuild_snapshots(SpatialGrid.new(), snapshots)
   end
 
-  local iceReachMax = grid.maxROut + Config.ICE_BLOCK_RADIUS + 1e-6
+  -- 空间网格粗筛必须采用全场最大冰块受击半径上界，避免大半径稀有冰块在跨格边界被漏检
+  local iceReachMax = grid.maxROut + ICE_BLOCK_MAX_RADIUS + 1e-6
   local cooldowns = field.hitCooldowns
   local iceCd = Config.ICE_HIT_COOLDOWN
 
@@ -371,7 +377,8 @@ function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)
     local iceId = candidateIds[ci]
     local ice = field.blocks[iceId]
     if ice and ice.hp > 0 then
-      local curReachMax = grid.maxROut + Config.ICE_BLOCK_RADIUS + 1e-6
+      local iceRadius = ice.radius or ice_block_radius(ice.kind)
+      local curReachMax = grid.maxROut + iceRadius + 1e-6
       local candCount = SpatialGrid.query_box_raw(grid, ice.x, ice.z, curReachMax, iceCombatCandBuf)
       local cdMap = cooldowns[iceId]
       local hits = nil
@@ -379,7 +386,7 @@ function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)
         local snap = iceCombatCandBuf[bi]
         local lastHit = cdMap and cdMap[snap.userId]
         if not lastHit or (now + TIME_EPS) >= (lastHit + iceCd) then
-          local uHit = find_earliest_ice_hit(snap, ice)
+          local uHit = find_earliest_ice_hit(snap, ice, iceRadius)
           if uHit ~= nil then
             if not hits then
               hits = {}
