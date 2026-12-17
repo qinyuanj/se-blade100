@@ -11,6 +11,13 @@ VisualAssets.BLADE_ROTATION_OFFSET = {
 }
 VisualAssets.BLADE_RENDER_MESH_ID = "official://mesh/57363"
 VisualAssets.BLADE_RENDER_SKIN_ID = "official://skin/57363_0"
+-- 保护态刀阵视觉缩放与解除前高频离散脉冲参数（保护冰青白颜色直接复用 Config.FRESNEL_PROTECTED）
+VisualAssets.PROTECTED_BLADE = {
+  THICKNESS_SCALE = 0.55,
+  PULSE_WINDOW_SEC = 0.8,
+  PULSE_NORMAL_THICKNESS_SCALE = 0.85,
+  PULSE_HALF_PERIOD_SEC = 0.10,
+}
 
 VisualAssets.KILL_STREAK_BADGE = {
   offsetY = 3.15,
