@@ -682,47 +682,89 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
       return -180.0 + col * 20.0, 2.0, -180.0 + row * 20.0
     end
 
+    local function run_wave(pairsList)
+      for _, pair in ipairs(pairsList) do
+        CombatTestHelpers.gm_break_all_blades(rt, pair.victim)
+      end
+      local guard = 0
+      while guard < 10 do
+        guard = guard + 1
+        local active = {}
+        local tMid = host.ports.clock.now() + Config.FIXED_DT * 0.5
+        for idx, pair in ipairs(pairsList) do
+          if rt:get_player_snapshot(pair.victim).state == Config.PLAYER_STATE.ALIVE then
+            active[#active + 1] = pair
+            local col = (idx - 1) % 10
+            local row = math.floor((idx - 1) / 10)
+            local fx = 120.0 + col * 20.0
+            local fz = 120.0 + row * 20.0
+            local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, pair.killer), tMid)
+            host:set_player_position(pair.killer, fx, 2.0, fz)
+            host:set_player_position(pair.victim, fx + 2.0 * math.cos(ang), 2.0, fz + 2.0 * math.sin(ang))
+          end
+        end
+        if #active == 0 then
+          break
+        end
+        host:tick_frames(rt, 1, Config.FIXED_DT)
+        local anyAlive = false
+        for _, pair in ipairs(active) do
+          if rt:get_player_snapshot(pair.victim).state == Config.PLAYER_STATE.ALIVE then
+            anyAlive = true
+            local vx, vy, vz = park_slot(pair.victimIdx)
+            host:set_player_position(pair.victim, vx, vy, vz)
+          end
+        end
+        if anyAlive then
+          host:tick_frames(rt, 8, Config.FIXED_DT)
+        end
+      end
+      for _, pair in ipairs(pairsList) do
+        assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(pair.victim).state)
+        local kx, ky, kz = park_slot(pair.killerIdx)
+        host:set_player_position(pair.killer, kx, ky, kz)
+        respawn_via_coin(rt, pair.victim)
+        CombatTestHelpers.gm_reset_stats(rt, pair.victim)
+        local vx, vy, vz = park_slot(pair.victimIdx)
+        host:set_player_position(pair.victim, vx, vy, vz)
+      end
+    end
+
     for i = 1, 100 do
       local uid = string.format("p%03d", i)
       rt:on_player_join(uid, "P" .. tostring(i))
       CombatTestHelpers.gm_reset_stats(rt, uid)
-      CombatTestHelpers.gm_upgrade(rt, uid, "lv", 19)
       local px, py, pz = park_slot(i)
       host:set_player_position(uid, px, py, pz)
     end
-    for i = 1, 100 do
-      local uid = string.format("p%03d", i)
-      local vicIdx = (i % 100) + 1
-      local vicId = string.format("p%03d", vicIdx)
-      CombatTestHelpers.gm_break_all_blades(rt, vicId)
-      local guard = 0
-      while rt:get_player_snapshot(vicId).state == Config.PLAYER_STATE.ALIVE and guard < 10 do
-        guard = guard + 1
-        local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, uid), host.ports.clock.now() + Config.FIXED_DT * 0.5)
-        host:set_player_position(uid, 175.0, 2.0, 175.0)
-        host:set_player_position(vicId, 175.0 + 2.0 * math.cos(ang), 2.0, 175.0 + 2.0 * math.sin(ang))
-        host:tick_frames(rt, 1, Config.FIXED_DT)
-        if rt:get_player_snapshot(vicId).state == Config.PLAYER_STATE.ALIVE then
-          local vx, vy, vz = park_slot(vicIdx)
-          host:set_player_position(vicId, vx, vy, vz)
-          host:tick_frames(rt, 8, Config.FIXED_DT)
-        end
-      end
-      assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(vicId).state)
 
-      local kx, ky, kz = park_slot(i)
-      host:set_player_position(uid, kx, ky, kz)
-      respawn_via_coin(rt, vicId)
-      CombatTestHelpers.gm_reset_stats(rt, vicId)
-      CombatTestHelpers.gm_upgrade(rt, vicId, "lv", 19)
-      local vx, vy, vz = park_slot(vicIdx)
-      host:set_player_position(vicId, vx, vy, vz)
+    local wave1, wave2 = {}, {}
+    for i = 1, 100, 2 do
+      local oddId = string.format("p%03d", i)
+      local evenId = string.format("p%03d", i + 1)
+      CombatTestHelpers.gm_upgrade(rt, oddId, "lv", 19)
+      wave1[#wave1 + 1] = { killer = oddId, killerIdx = i, victim = evenId, victimIdx = i + 1 }
+      wave2[#wave2 + 1] = { killer = evenId, killerIdx = i + 1, victim = oddId, victimIdx = i }
     end
 
-    for i = 1, 50 do
+    run_wave(wave1)
+    for _, pair in ipairs(wave2) do
+      CombatTestHelpers.gm_upgrade(rt, pair.killer, "lv", 19)
+    end
+    run_wave(wave2)
+
+    -- 分批离房并跨越 5s 退避窗口，确保同时覆盖 429 异常、两次 force=false 部分失败留存，以及 BindToClose 全量兜底
+    host:tick_frames(rt, 155, Config.FIXED_DT)
+    for i = 1, 25 do
       local uid = string.format("p%03d", i)
       rt:on_player_leave(uid)
     end
+    host:tick_frames(rt, 155, Config.FIXED_DT)
+    for i = 26, 50 do
+      local uid = string.format("p%03d", i)
+      rt:on_player_leave(uid)
+    end
+    assert.are.equal(0, failCountdown)
 
     host:trigger_close()
 

@@ -8,6 +8,14 @@ local PHYS_GRAVITY = 28.0
 local PHYS_JUMP_VY = 7.6
 local PHYS_ROLL_DURATION = 0.48
 local PHYS_ROLL_SPEED = 11.5
+local ICE_GRID_SIZE = Config.GRID_SIZE
+local ICE_GRID_MAX_IDX = ICE_GRID_SIZE - 1
+local ICE_GRID_HALF = Config.ARENA_HALF_EXTENT
+local ICE_GRID_INV_CELL = 1.0 / Config.GRID_CELL_SIZE
+local floor = math.floor
+local function cmp_uid(a, b)
+  return tostring(a) < tostring(b)
+end
 -- 虚拟单位起跳触发翻越衔接的时间窗（覆盖距墙 0.95m 起跳飞抵墙面约 0.16s 加接管余量）与贴地高度容差
 local BOT_CLIMB_JUMP_WINDOW_SEC = 0.50
 local BOT_CLIMB_JUMP_BASE_TOL = 0.35
@@ -556,8 +564,11 @@ function FakeHost.new(opts)
     end
 
     local blocks = iceBlocks
+    local iceGrid = nil
     if type(runtimeOrIce) == "table" then
-      if type(runtimeOrIce.get_room_snapshot) == "function" then
+      if type(runtimeOrIce.arena) == "table" and type(runtimeOrIce.arena.get_ice_view) == "function" then
+        blocks, iceGrid = runtimeOrIce.arena:get_ice_view()
+      elseif type(runtimeOrIce.get_room_snapshot) == "function" then
         blocks = runtimeOrIce:get_room_snapshot().iceBlocks
       else
         blocks = runtimeOrIce
@@ -593,9 +604,7 @@ function FakeHost.new(opts)
       return
     end
     if #uids > 1 then
-      table.sort(uids, function(a, b)
-        return tostring(a) < tostring(b)
-      end)
+      table.sort(uids, cmp_uid)
     end
 
     local minIceDist = Config.BODY_RADIUS + Config.ICE_BLOCK_RADIUS
@@ -758,20 +767,65 @@ function FakeHost.new(opts)
         end
 
         if blocks and (nx ~= oldX or nz ~= oldZ) then
-          for _, ice in pairs(blocks) do
-            if ice and (ice.hp == nil or ice.hp > 0) and ice.x ~= nil and ice.z ~= nil then
-              local iceY = ice.y or 0.0
-              if math.abs(curY - iceY) <= Config.MAX_HEIGHT_DIFF then
-                local dx = nx - ice.x
-                local dz = nz - ice.z
-                local d2 = dx * dx + dz * dz
-                if d2 < minIceDistSq then
-                  if d2 > 1e-12 then
-                    local d = math.sqrt(d2)
-                    nx = ice.x + (dx / d) * minIceDist
-                    nz = ice.z + (dz / d) * minIceDist
-                  else
-                    nx = ice.x + minIceDist
+          local maxHeightDiff = Config.MAX_HEIGHT_DIFF
+          if iceGrid and iceGrid.cells and iceGrid.lens then
+            local cells = iceGrid.cells
+            local lens = iceGrid.lens
+            local queryPad = minIceDist * 2.0
+            local xMin = floor((nx - queryPad + ICE_GRID_HALF) * ICE_GRID_INV_CELL)
+            local xMax = floor((nx + queryPad + ICE_GRID_HALF) * ICE_GRID_INV_CELL)
+            local zMin = floor((nz - queryPad + ICE_GRID_HALF) * ICE_GRID_INV_CELL)
+            local zMax = floor((nz + queryPad + ICE_GRID_HALF) * ICE_GRID_INV_CELL)
+            if xMin < 0 then xMin = 0 elseif xMin > ICE_GRID_MAX_IDX then xMin = ICE_GRID_MAX_IDX end
+            if xMax < 0 then xMax = 0 elseif xMax > ICE_GRID_MAX_IDX then xMax = ICE_GRID_MAX_IDX end
+            if zMin < 0 then zMin = 0 elseif zMin > ICE_GRID_MAX_IDX then zMin = ICE_GRID_MAX_IDX end
+            if zMax < 0 then zMax = 0 elseif zMax > ICE_GRID_MAX_IDX then zMax = ICE_GRID_MAX_IDX end
+            for gx = xMin, xMax do
+              local rowOff = gx * ICE_GRID_SIZE
+              for gz = zMin, zMax do
+                local key = rowOff + gz
+                local len = lens[key]
+                if len and len > 0 then
+                  local bucket = cells[key]
+                  for bi = 1, len do
+                    local ice = bucket[bi]
+                    if ice and (ice.hp == nil or ice.hp > 0) and ice.x ~= nil and ice.z ~= nil then
+                      local iceY = ice.y or 0.0
+                      if math.abs(curY - iceY) <= maxHeightDiff then
+                        local dx = nx - ice.x
+                        local dz = nz - ice.z
+                        local d2 = dx * dx + dz * dz
+                        if d2 < minIceDistSq then
+                          if d2 > 1e-12 then
+                            local d = math.sqrt(d2)
+                            nx = ice.x + (dx / d) * minIceDist
+                            nz = ice.z + (dz / d) * minIceDist
+                          else
+                            nx = ice.x + minIceDist
+                          end
+                        end
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          else
+            for _, ice in pairs(blocks) do
+              if ice and (ice.hp == nil or ice.hp > 0) and ice.x ~= nil and ice.z ~= nil then
+                local iceY = ice.y or 0.0
+                if math.abs(curY - iceY) <= maxHeightDiff then
+                  local dx = nx - ice.x
+                  local dz = nz - ice.z
+                  local d2 = dx * dx + dz * dz
+                  if d2 < minIceDistSq then
+                    if d2 > 1e-12 then
+                      local d = math.sqrt(d2)
+                      nx = ice.x + (dx / d) * minIceDist
+                      nz = ice.z + (dz / d) * minIceDist
+                    else
+                      nx = ice.x + minIceDist
+                    end
                   end
                 end
               end
