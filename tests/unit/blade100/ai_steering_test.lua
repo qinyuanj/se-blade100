@@ -403,4 +403,146 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
       )
     end
   end)
+
+  it("高台真实接地 sy≈3.59 位于底层承重墩外缘正前方时无虚拟推斥，AI 蛋仔沿期望方向直线前进 (#130)", function()
+    local cases = {
+      {
+        name = "l1_over_ne_core",
+        botX = 46.5, botY = 3.59, botZ = -54.0,
+        dropX = 58.0, dropY = 3.6, dropZ = -54.0,
+        wantDirX = 1.0, wantDirZ = 0.0,
+        seed = 7101,
+      },
+      {
+        name = "l1_over_se_pillar_ne",
+        botX = 61.5, botY = 3.59, botZ = 52.0,
+        dropX = 61.5, dropY = 3.6, dropZ = 45.5,
+        wantDirX = 0.0, wantDirZ = -1.0,
+        seed = 7102,
+      },
+    }
+
+    for _, c in ipairs(cases) do
+      -- LOD 0：拾取正前方跨底层承重墩的同层掉落物，必须沿期望方向直线前进（无虚拟推斥）
+      local now = 32.0
+      local rng0 = Rng.new(c.seed)
+      local bot0 = make_player({ userId = "__bot_ground_" .. c.name .. "_0", health = 100 })
+      local botSnap0 = make_snap(bot0, c.botX, c.botZ, c.botY)
+      local world0 = make_world({
+        snaps = { botSnap0 },
+        worldDrops = {
+          targetDrop = {
+            id = "targetDrop",
+            rewardKind = "upgrade",
+            rewardId = "blade_level",
+            x = c.dropX,
+            y = c.dropY,
+            z = c.dropZ,
+            expireAt = now + 20.0,
+          },
+        },
+      })
+      local aiState0 = ArenaBotBrain.create_state(bot0.userId, "elite", "scavenger", rng0)
+      local out0 = ArenaBotBrain.decide(botSnap0, aiState0, world0, now, 0, rng0)
+      assert.are.equal(INTENT.LOOT_DROP, out0.intent, c.name .. " lod=0")
+      assert.is_false(out0.stop, c.name .. " lod=0")
+      local align0 = out0.moveX * c.wantDirX + out0.moveZ * c.wantDirZ
+      assert.is_true(
+        align0 > 0.90,
+        string.format("%s lod=0 不得受底层承重墩虚拟推斥: align=%.3f move=(%.3f, %.3f)", c.name, align0, out0.moveX, out0.moveZ)
+      )
+
+      -- LOD 2：同层漫游跨底层承重墩上方同样不得被虚拟推斥偏转
+      local rng2 = Rng.new(c.seed + 2)
+      local bot2 = make_player({ userId = "__bot_ground_" .. c.name .. "_2", health = 100 })
+      local botSnap2 = make_snap(bot2, c.botX, c.botZ, c.botY)
+      local world2 = make_world({ snaps = { botSnap2 } })
+      local aiState2 = ArenaBotBrain.create_state(bot2.userId, "elite", "farmer", rng2)
+      aiState2.roamX = c.dropX
+      aiState2.roamY = c.dropY
+      aiState2.roamZ = c.dropZ
+      aiState2.roamExpireAt = now + 20.0
+      local out2 = ArenaBotBrain.decide(botSnap2, aiState2, world2, now, 2, rng2)
+      assert.are.equal(INTENT.ROAM, out2.intent, c.name .. " lod=2")
+      assert.is_false(out2.stop, c.name .. " lod=2")
+      local align2 = out2.moveX * c.wantDirX + out2.moveZ * c.wantDirZ
+      assert.is_true(
+        align2 > 0.90,
+        string.format("%s lod=2 不得受底层承重墩虚拟推斥: align=%.3f move=(%.3f, %.3f)", c.name, align2, out2.moveX, out2.moveZ)
+      )
+    end
+  end)
+
+  it("高台与王座真实接地 sy≈3.59 / 7.19 迎面本层真实立柱时正确触发避障与切向滑墙 (#130)", function()
+    local cases = {
+      {
+        name = "l1_l2_center_support",
+        botX = -5.0, botY = 3.59, botZ = 0.0,
+        dropX = 8.0, dropY = 3.6, dropZ = 0.0,
+        checkLod2Tangent = true,
+        seed = 7201,
+      },
+      {
+        name = "l2_throne_shaft",
+        botX = -3.8, botY = 7.19, botZ = 0.0,
+        dropX = 4.2, dropY = 7.2, dropZ = 0.0,
+        checkLod2Tangent = false,
+        seed = 7202,
+      },
+    }
+
+    for _, c in ipairs(cases) do
+      local now = 35.0
+      local rng0 = Rng.new(c.seed)
+      local bot0 = make_player({ userId = "__bot_pillar_" .. c.name .. "_0", health = 100 })
+      local botSnap0 = make_snap(bot0, c.botX, c.botZ, c.botY)
+      local world0 = make_world({
+        snaps = { botSnap0 },
+        worldDrops = {
+          targetDrop = {
+            id = "targetDrop",
+            rewardKind = "upgrade",
+            rewardId = "blade_level",
+            x = c.dropX,
+            y = c.dropY,
+            z = c.dropZ,
+            expireAt = now + 20.0,
+          },
+        },
+      })
+      local aiState0 = ArenaBotBrain.create_state(bot0.userId, "elite", "scavenger", rng0)
+      local out0 = ArenaBotBrain.decide(botSnap0, aiState0, world0, now, 0, rng0)
+      assert.are.equal(INTENT.LOOT_DROP, out0.intent, c.name .. " lod=0")
+      assert.is_false(out0.stop, c.name .. " lod=0")
+      assert.is_true(
+        math.abs(out0.moveZ) >= 0.35 and out0.moveX < 0.85,
+        string.format("%s lod=0 迎面本层立柱必须切向绕开: move=(%.3f, %.3f)", c.name, out0.moveX, out0.moveZ)
+      )
+
+      -- LOD 2：同层漫游迎面本层立柱不得直撞柱心（开阔高台切向绕开；紧凑王座台面触发切向或防跌落保护）
+      local rng2 = Rng.new(c.seed + 2)
+      local bot2 = make_player({ userId = "__bot_pillar_" .. c.name .. "_2", health = 100 })
+      local botSnap2 = make_snap(bot2, c.botX, c.botZ, c.botY)
+      local world2 = make_world({ snaps = { botSnap2 } })
+      local aiState2 = ArenaBotBrain.create_state(bot2.userId, "elite", "farmer", rng2)
+      aiState2.roamX = c.dropX
+      aiState2.roamY = c.dropY
+      aiState2.roamZ = c.dropZ
+      aiState2.roamExpireAt = now + 20.0
+      local out2 = ArenaBotBrain.decide(botSnap2, aiState2, world2, now, 2, rng2)
+      assert.are.equal(INTENT.ROAM, out2.intent, c.name .. " lod=2")
+      if c.checkLod2Tangent then
+        assert.is_false(out2.stop, c.name .. " lod=2")
+        assert.is_true(
+          math.abs(out2.moveZ) >= 0.35 and out2.moveX < 0.85,
+          string.format("%s lod=2 迎面本层立柱必须切向绕开: move=(%.3f, %.3f)", c.name, out2.moveX, out2.moveZ)
+        )
+      else
+        assert.is_true(
+          out2.stop or out2.moveX < 0.85,
+          string.format("%s lod=2 不得直撞本层立柱: stop=%s move=(%.3f, %.3f)", c.name, tostring(out2.stop), out2.moveX, out2.moveZ)
+        )
+      end
+    end
+  end)
 end)

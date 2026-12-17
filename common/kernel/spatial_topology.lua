@@ -14,6 +14,10 @@ local TWO_PI = math.pi * 2.0
 
 local EPS = 1e-6
 local RAY_EPS = 1e-9
+-- SE 物理胶囊站立在地板表面（如 L1=3.6m / L2=7.2m / L0=0.0m）时脚底坐标存在 ~0.01m 接地皮肤下沉（实测 3.589~3.593m）；
+-- 2D 障碍与点位阻挡统一上移 0.08m 至脚踝探测平面，消除底层承重墩顶面误遮挡并防止本层立柱底面漏检。
+local FLOOR_SURFACE_TOL = 0.08
+SpatialTopology.FLOOR_SURFACE_TOL = FLOOR_SURFACE_TOL
 
 local function clamp01(r)
   if r == nil or r < 0.0 then
@@ -1058,7 +1062,7 @@ SpatialTopology.POI_ANCHORS = {
     { x = 0.0, y = 0.0, z = 45.0, layer = 0, zone = "corridor", weight = 1.0, scarce = false },
     { x = -45.0, y = 0.0, z = 0.0, layer = 0, zone = "corridor", weight = 1.0, scarce = false },
     { x = 45.0, y = 0.0, z = 0.0, layer = 0, zone = "corridor", weight = 1.0, scarce = false },
-    { x = 54.0, y = 0.0, z = -34.0, layer = 0, zone = "ne_quad", weight = 1.0, scarce = false },
+    { x = 54.0, y = 0.0, z = -30.0, layer = 0, zone = "ne_quad", weight = 1.0, scarce = false },
     { x = -54.0, y = 0.0, z = -34.0, layer = 0, zone = "nw_quad", weight = 1.0, scarce = false },
     { x = 54.0, y = 0.0, z = 34.0, layer = 0, zone = "se_quad", weight = 1.0, scarce = false },
     { x = -54.0, y = 0.0, z = 34.0, layer = 0, zone = "sw_quad", weight = 1.0, scarce = false },
@@ -1199,7 +1203,7 @@ function SpatialTopology.clamp_to_floor_support(x, y, z, margin)
 end
 
 function SpatialTopology.is_point_blocked(x, y, z, pad)
-  local yy = y or 0.0
+  local yy = (y or 0.0) + FLOOR_SURFACE_TOL
   local p = pad or 0.0
   if p < 0.0 then
     p = 0.0
@@ -1238,7 +1242,7 @@ function SpatialTopology.is_spawn_point_blocked(x, z, pad)
 end
 
 function SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yPlane, pad, combatOnly)
-  local yy = yPlane or 0.0
+  local yy = (yPlane or 0.0) + FLOOR_SURFACE_TOL
   if yy < (OBS_GLOBAL_MIN_Y - EPS) or yy >= (OBS_GLOBAL_MAX_Y - EPS) then
     return false, nil, nil, nil, nil
   end
@@ -1444,15 +1448,6 @@ function SpatialTopology.resolve_support_y(x, y, z, margin)
   return bestY
 end
 
-function SpatialTopology.segment_occluded_2d(x1, z1, x2, z2, yPlane, y2)
-  local yy = yPlane or 0.0
-  if y2 ~= nil then
-    yy = (yy + y2) * 0.5
-  end
-  local hit, _, _, _, ob = SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yy, 0.0, true)
-  return hit, ob
-end
-
 local COMBAT_INTERACT_Y_OFFSET = 0.65
 local COMBAT_DEFAULT_MAX_HEIGHT_DIFF = 2.5
 local COMBAT_CROSS_PLATFORM_MAX_DY = 1.6
@@ -1460,15 +1455,6 @@ local L1_SLAB_CROSS_LOW = SpatialTopology.L1_Y - SpatialTopology.SLAB_THICKNESS 
 local L1_SLAB_CROSS_HIGH = SpatialTopology.L1_Y - 0.25
 local L2_SLAB_CROSS_LOW = SpatialTopology.L2_Y - SpatialTopology.SLAB_THICKNESS - 0.05
 local L2_SLAB_CROSS_HIGH = SpatialTopology.L2_Y - 0.25
-
-function SpatialTopology.crosses_combat_slab(ay, by)
-  local yA = ay or 0.0
-  local yB = by or 0.0
-  local loFoot = yA < yB and yA or yB
-  local hiFoot = yA > yB and yA or yB
-  return (loFoot < L1_SLAB_CROSS_LOW and hiFoot >= L1_SLAB_CROSS_HIGH)
-    or (loFoot < L2_SLAB_CROSS_LOW and hiFoot >= L2_SLAB_CROSS_HIGH)
-end
 
 local function clip_segment_axis(origin, delta, minBound, maxBound, tMin, tMax)
   if abs(delta) < RAY_EPS then
@@ -1508,6 +1494,49 @@ local function segment_hits_aabb_3d(x1, y1, z1, x2, y2, z2, minX, maxX, minY, ma
   return tMin ~= nil
 end
 
+function SpatialTopology.segment_occluded_2d(x1, z1, x2, z2, yPlane, y2)
+  local y1 = yPlane or 0.0
+  if y2 == nil or abs(y2 - y1) <= 0.15 then
+    local yy = (y2 ~= nil) and ((y1 + y2) * 0.5) or y1
+    local hit, _, _, _, ob = SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yy, 0.0, true)
+    return hit, ob
+  end
+
+  local sy1 = y1 + COMBAT_INTERACT_Y_OFFSET
+  local sy2 = y2 + COMBAT_INTERACT_Y_OFFSET
+  local segMinY = (sy1 < sy2 and sy1 or sy2)
+  local segMaxY = (sy1 > sy2 and sy1 or sy2)
+  if segMaxY < (OBS_GLOBAL_MIN_Y - EPS) or segMinY >= (OBS_GLOBAL_MAX_Y - EPS) then
+    return false, nil
+  end
+  local segMinX = (x1 < x2 and x1 or x2)
+  local segMaxX = (x1 > x2 and x1 or x2)
+  local segMinZ = (z1 < z2 and z1 or z2)
+  local segMaxZ = (z1 > z2 and z1 or z2)
+  for i = 1, OBSTACLE_COUNT do
+    local ob = OBSTACLES[i]
+    if ob.occludesCombat
+      and segMaxX >= ob.minX and segMinX <= ob.maxX
+      and segMaxZ >= ob.minZ and segMinZ <= ob.maxZ
+      and segMaxY >= (ob.minY - EPS) and segMinY < (ob.maxY - EPS)
+    then
+      if segment_hits_aabb_3d(x1, sy1, z1, x2, sy2, z2, ob.minX, ob.maxX, ob.minY, ob.maxY - EPS, ob.minZ, ob.maxZ) then
+        return true, ob
+      end
+    end
+  end
+  return false, nil
+end
+
+function SpatialTopology.crosses_combat_slab(ay, by)
+  local yA = ay or 0.0
+  local yB = by or 0.0
+  local loFoot = yA < yB and yA or yB
+  local hiFoot = yA > yB and yA or yB
+  return (loFoot < L1_SLAB_CROSS_LOW and hiFoot >= L1_SLAB_CROSS_HIGH)
+    or (loFoot < L2_SLAB_CROSS_LOW and hiFoot >= L2_SLAB_CROSS_HIGH)
+end
+
 local function is_climb_top_mouth_pair(ax, ay, az, bx, by, bz)
   local loX, loY, loZ, hiX, hiY, hiZ
   if ay <= by then
@@ -1542,27 +1571,55 @@ local function is_climb_top_mouth_pair(ax, ay, az, bx, by, bz)
   return false
 end
 
-local function is_one_on_valid_ramp_pair(px, py, pz, ox, oy, oz, platA, platB)
+local function segment_crosses_ramp_mouth(px, pz, ox, oz, ramp, boundaryCoord, margin)
+  local pAlong, pLat, oAlong, oLat, minLat, maxLat
+  if ramp.axis == "x" then
+    pAlong, pLat = px, pz
+    oAlong, oLat = ox, oz
+    minLat, maxLat = ramp.minZ - margin, ramp.maxZ + margin
+  else
+    pAlong, pLat = pz, px
+    oAlong, oLat = oz, ox
+    minLat, maxLat = ramp.minX - margin, ramp.maxX + margin
+  end
+  local delta = oAlong - pAlong
+  if abs(delta) < RAY_EPS then
+    return abs(pAlong - boundaryCoord) <= 0.6 and pLat >= minLat and pLat <= maxLat
+  end
+  local t = (boundaryCoord - pAlong) / delta
+  if t < -0.05 or t > 1.05 then
+    return false
+  end
+  local latCross = pLat + (oLat - pLat) * t
+  return latCross >= minLat and latCross <= maxLat
+end
+
+local function is_one_on_valid_ramp_pair(px, py, pz, ox, oy, oz, platO)
   local ry, ramp = SpatialTopology.sample_ramp_y(px, py, pz, 0.65)
   if ry == nil or ramp == nil then
     return false
   end
-  if not ((ramp.lowPlatformId == platA and ramp.highPlatformId == platB)
-    or (ramp.lowPlatformId == platB and ramp.highPlatformId == platA))
-  then
-    return false
-  end
-  if SpatialTopology.sample_ramp_y(ox, oy, oz, 0.65) ~= nil then
+  local oyRamp, rampO = SpatialTopology.sample_ramp_y(ox, oy, oz, 0.65)
+  if oyRamp ~= nil and rampO == ramp then
     return true
   end
-  local dxH = ox - ramp.highAnchorX
-  local dzH = oz - ramp.highAnchorZ
-  if (dxH * dxH + dzH * dzH) <= 16.0 then
-    return true
+  if platO == ramp.highPlatformId then
+    local dxH = ox - ramp.highAnchorX
+    local dzH = oz - ramp.highAnchorZ
+    if (dxH * dxH + dzH * dzH) <= 16.0 then
+      return true
+    end
+    return segment_crosses_ramp_mouth(px, pz, ox, oz, ramp, ramp.highCoord, 0.6)
   end
-  local dxL = ox - ramp.lowAnchorX
-  local dzL = oz - ramp.lowAnchorZ
-  return (dxL * dxL + dzL * dzL) <= 16.0
+  if platO == ramp.lowPlatformId then
+    local dxL = ox - ramp.lowAnchorX
+    local dzL = oz - ramp.lowAnchorZ
+    if (dxL * dxL + dzL * dzL) <= 16.0 then
+      return true
+    end
+    return segment_crosses_ramp_mouth(px, pz, ox, oz, ramp, ramp.lowCoord, 0.6)
+  end
+  return false
 end
 
 -- 单一权威战斗/拆冰/拾取隔板遮挡判定（Plan C_opt）
@@ -1588,8 +1645,8 @@ function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, max
   local platB = SpatialTopology.resolve_platform_id(bx, yB, bz)
 
   if is_climb_top_mouth_pair(ax, yA, az, bx, yB, bz)
-    or is_one_on_valid_ramp_pair(ax, yA, az, bx, yB, bz, platA, platB)
-    or is_one_on_valid_ramp_pair(bx, yB, bz, ax, yA, az, platA, platB)
+    or is_one_on_valid_ramp_pair(ax, yA, az, bx, yB, bz, platB)
+    or is_one_on_valid_ramp_pair(bx, yB, bz, ax, yA, az, platA)
   then
     return not SpatialTopology.segment_occluded_2d(ax, az, bx, bz, yA, yB)
   end
