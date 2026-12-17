@@ -1,6 +1,6 @@
 local Config = require("common.kernel.api").Config
 
-local SePlatformHost = {}
+local PlatformHost = {}
 
 local DEFAULT_VIEWPORT_W = 1280
 local DEFAULT_VIEWPORT_H = 720
@@ -36,7 +36,7 @@ local function read_vec2_positive(v)
   return nil, nil
 end
 
-function SePlatformHost.get_env(rawEnv)
+function PlatformHost.get_env(rawEnv)
   if rawEnv then
     return rawEnv
   end
@@ -83,25 +83,25 @@ local function is_object_like(v)
   return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
 end
 
-function SePlatformHost.get_world_service(e)
+function PlatformHost.get_world_service(e)
   return get_service_safe(e and e.game, "World")
 end
 
-function SePlatformHost.get_local_user_id(e)
+function PlatformHost.get_local_user_id(e)
   local Players = get_service_safe(e and e.game, "Players")
   local lp = safe_get(Players, "LocalPlayer")
   return safe_get(lp, "UserId")
 end
 
-function SePlatformHost.get_eui_manager(e)
+function PlatformHost.get_eui_manager(e)
   local Players = get_service_safe(e and e.game, "Players")
   local lp = safe_get(Players, "LocalPlayer")
   local pg = safe_get(lp, "PlayerGui")
   return safe_get(pg, "EuiManager")
 end
 
-function SePlatformHost.get_eui_root(e)
-  local em = SePlatformHost.get_eui_manager(e)
+function PlatformHost.get_eui_root(e)
+  local em = PlatformHost.get_eui_manager(e)
   if not em or not em.GetRootNode then
     return nil
   end
@@ -111,9 +111,9 @@ function SePlatformHost.get_eui_root(e)
   return ok and root or nil
 end
 
-function SePlatformHost.poll_viewport_size(e)
+function PlatformHost.poll_viewport_size(e)
   -- EggyUI 坐标系以 EuiManager:GetDeviceResolution()（即 EUI 逻辑画布尺寸）为准；
-  local em = SePlatformHost.get_eui_manager(e)
+  local em = PlatformHost.get_eui_manager(e)
   if em and em.GetDeviceResolution then
     local okRes, res = pcall(call_get_device_resolution, em)
     if okRes and res ~= nil then
@@ -138,8 +138,8 @@ function SePlatformHost.poll_viewport_size(e)
   return nil, nil
 end
 
-function SePlatformHost.get_viewport_size(e)
-  local w, h = SePlatformHost.poll_viewport_size(e)
+function PlatformHost.get_viewport_size(e)
+  local w, h = PlatformHost.poll_viewport_size(e)
   if w and h then
     return w, h
   end
@@ -150,7 +150,7 @@ local function get_disconnect_fn(obj)
   return safe_get(obj, "Disconnect") or safe_get(obj, "disconnect")
 end
 
-function SePlatformHost.collect_disconnectable_handles(res)
+function PlatformHost.collect_disconnectable_handles(res)
   if not is_object_like(res) then
     return nil
   end
@@ -167,7 +167,7 @@ function SePlatformHost.collect_disconnectable_handles(res)
   return nil
 end
 
-function SePlatformHost.disconnect_handle(conn)
+function PlatformHost.disconnect_handle(conn)
   if conn == nil then
     return
   end
@@ -181,7 +181,7 @@ function SePlatformHost.disconnect_handle(conn)
   end
 end
 
-function SePlatformHost.make_disable_core_gui_fn(e)
+function PlatformHost.make_disable_core_gui_fn(e)
   local StarterGui = get_service_safe(e and e.game, "StarterGui")
   return function(name)
     local ct = e and e.Enums and e.Enums.CoreGuiType and e.Enums.CoreGuiType[name]
@@ -191,7 +191,7 @@ function SePlatformHost.make_disable_core_gui_fn(e)
   end
 end
 
-function SePlatformHost.get_input_began_signal(e)
+function PlatformHost.get_input_began_signal(e)
   local uis = get_service_safe(e and e.game, "UserInputService")
   local sig = safe_get(uis, "InputBegan")
   if sig and safe_get(sig, "Connect") then
@@ -200,7 +200,7 @@ function SePlatformHost.get_input_began_signal(e)
   return nil
 end
 
-function SePlatformHost.make_bind_frame_update_fn(e)
+function PlatformHost.make_bind_frame_update_fn(e)
   local RunService = get_service_safe(e and e.game, "RunService")
   return function(fn)
     if RunService and RunService.FrameUpdate and RunService.FrameUpdate.Connect then
@@ -210,7 +210,7 @@ function SePlatformHost.make_bind_frame_update_fn(e)
   end
 end
 
-function SePlatformHost.make_show_tips_fn(e)
+function PlatformHost.make_show_tips_fn(e)
   local g = e and e.game
   local Players = get_service_safe(g, "Players")
   local StarterGui = get_service_safe(g, "StarterGui")
@@ -231,7 +231,7 @@ function SePlatformHost.make_show_tips_fn(e)
   end
 end
 
-function SePlatformHost.prompt_goods(e, goodsId)
+function PlatformHost.prompt_goods(e, goodsId)
   local g = e and e.game
   local cs = get_service_safe(g, "CommodityService")
   local Players = get_service_safe(g, "Players")
@@ -340,7 +340,7 @@ end
 
 local PRICE_MISS_BACKOFF_CALLS = 10
 
-function SePlatformHost.make_goods_price_fn(e)
+function PlatformHost.make_goods_price_fn(e)
   local cache = {}
   local missBackoff = {}
   return function(goodsId, currency)
@@ -389,7 +389,7 @@ function SePlatformHost.make_goods_price_fn(e)
   end
 end
 
-function SePlatformHost.resolve_is_studio(opts, e)
+function PlatformHost.resolve_is_studio(opts, e)
   if opts and opts.isStudio ~= nil then
     return opts.isStudio == true
   end
@@ -401,4 +401,4 @@ function SePlatformHost.resolve_is_studio(opts, e)
   return false
 end
 
-return SePlatformHost
+return PlatformHost

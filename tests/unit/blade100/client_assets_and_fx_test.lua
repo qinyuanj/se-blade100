@@ -3,7 +3,7 @@ local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local ClientInit = require("client.app.api").Bootstrap
 local FxPlayer = require("client.world_fx.api").FxPlayer
-local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+local WorldAdapter = require("client.world_fx.api").WorldAdapter
 local UiStyle = require("client.ui_kit.api").UiStyle
 local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
@@ -405,7 +405,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(totalUnits, #destroyedUnits)
   end)
 
-  it("SeWorldAdapter 统一承载 SE 引擎 EffectUnit/SoundUnit/震屏宿主契约并挂载到 ClientInit", function()
+  it("WorldAdapter 统一承载 SE 引擎 EffectUnit/SoundUnit/震屏宿主契约并挂载到 ClientInit", function()
     local env, driver = make_mock_client_env()
     local localSounds = {}
     local shakes = {}
@@ -450,7 +450,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     })
     driver.set_time(12.5)
 
-    local adapter = SeWorldAdapter.new({ env = env, isStudio = false })
+    local adapter = WorldAdapter.new({ env = env, isStudio = false })
     assert.are.equal("p1", adapter.world.get_local_user_id())
     assert.are.equal(12.5, adapter.world.get_server_time())
     local ox, oy, oz = adapter.world.get_player_position("p2")
@@ -492,7 +492,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
         playbackOnlyRaw[k] = v
       end,
     })
-    local freshAdapter = SeWorldAdapter.new({ env = env, isStudio = false })
+    local freshAdapter = WorldAdapter.new({ env = env, isStudio = false })
     freshAdapter.fx.play_sound_3d(playbackOnlyUnit, "official://audio/4876", 1, 2, 3, 60, 0.75)
     assert.is_near(0.75, playbackOnlyRaw.PlaybackSpeed, 1e-6)
     freshAdapter.destroy()
@@ -1160,9 +1160,9 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/14847", createdSfx[2].audioId)
   end)
 
-  it("SeWorldAdapter 销毁时真实释放加速符残影活跃表与对象池中的循环特效单位", function()
+  it("WorldAdapter 销毁时真实释放加速符残影活跃表与对象池中的循环特效单位", function()
     local env, driver = make_mock_client_env()
-    local adapter = SeWorldAdapter.new({ env = env, isStudio = false })
+    local adapter = WorldAdapter.new({ env = env, isStudio = false })
     adapter.visuals.begin_frame()
     adapter.visuals.sync_speed_boost_trail("u1", 1, 2, 3)
     adapter.visuals.sync_speed_boost_trail("u2", 4, 5, 6)
@@ -1184,9 +1184,9 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     end
   end)
 
-  it("SeWorldAdapter 销毁后 3D 特效、3D 音效与 2D 音效端口均返回空值且不新建引擎单位", function()
+  it("WorldAdapter 销毁后 3D 特效、3D 音效与 2D 音效端口均返回空值且不新建引擎单位", function()
     local env, driver = make_mock_client_env()
-    local adapter = SeWorldAdapter.new({ env = env, isStudio = false })
+    local adapter = WorldAdapter.new({ env = env, isStudio = false })
     local eff = adapter.fx.play_effect(nil, "official://effect/320", 1, 2, 3, 0.8)
     local sfx3d = adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 80, 1.0)
     local sfx2d = adapter.fx.spawn_sound_2d("official://audio/7531", 100, 1.0)

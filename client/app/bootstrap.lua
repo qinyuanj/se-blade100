@@ -1,7 +1,7 @@
 local Config = require("common.kernel.api").Config
 local GmProtocol = require("common.protocol.api").GmProtocol
 local UiLayout = require("client.ui_kit.api").UiLayout
-local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+local WorldAdapter = require("client.world_fx.api").WorldAdapter
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local FxPlayer = require("client.world_fx.api").FxPlayer
 local LeaderTracker = require("client.world_fx.api").LeaderTracker
@@ -10,7 +10,7 @@ local UiHudView = require("client.hud.api").UiHudView
 local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
 local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
 local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
-local SePlatformHost = require("client.app.se_platform_host")
+local PlatformHost = require("client.app.platform_host")
 local spoke = require("common.packages.spoke.api")
 
 local Init = {}
@@ -19,22 +19,22 @@ local GM_EVENT_NAME = (Config.EVENTS and Config.EVENTS.GM) or "Blade100_GM"
 local EMPTY_ATTRS = {}
 local RELAYOUT_MIN_DELTA_PX = 2.0
 
-local get_env = SePlatformHost.get_env
-local get_world_service = SePlatformHost.get_world_service
-local get_local_user_id = SePlatformHost.get_local_user_id
-local get_eui_manager = SePlatformHost.get_eui_manager
-local get_eui_root = SePlatformHost.get_eui_root
-local poll_viewport_size = SePlatformHost.poll_viewport_size
-local get_viewport_size = SePlatformHost.get_viewport_size
-local collect_disconnectable_handles = SePlatformHost.collect_disconnectable_handles
-local disconnect_handle = SePlatformHost.disconnect_handle
-local make_disable_core_gui_fn = SePlatformHost.make_disable_core_gui_fn
-local get_input_began_signal = SePlatformHost.get_input_began_signal
-local make_bind_frame_update_fn = SePlatformHost.make_bind_frame_update_fn
-local make_show_tips_fn = SePlatformHost.make_show_tips_fn
-local make_goods_price_fn = SePlatformHost.make_goods_price_fn
-local prompt_goods = SePlatformHost.prompt_goods
-local resolve_is_studio = SePlatformHost.resolve_is_studio
+local get_env = PlatformHost.get_env
+local get_world_service = PlatformHost.get_world_service
+local get_local_user_id = PlatformHost.get_local_user_id
+local get_eui_manager = PlatformHost.get_eui_manager
+local get_eui_root = PlatformHost.get_eui_root
+local poll_viewport_size = PlatformHost.poll_viewport_size
+local get_viewport_size = PlatformHost.get_viewport_size
+local collect_disconnectable_handles = PlatformHost.collect_disconnectable_handles
+local disconnect_handle = PlatformHost.disconnect_handle
+local make_disable_core_gui_fn = PlatformHost.make_disable_core_gui_fn
+local get_input_began_signal = PlatformHost.get_input_began_signal
+local make_bind_frame_update_fn = PlatformHost.make_bind_frame_update_fn
+local make_show_tips_fn = PlatformHost.make_show_tips_fn
+local make_goods_price_fn = PlatformHost.make_goods_price_fn
+local prompt_goods = PlatformHost.prompt_goods
+local resolve_is_studio = PlatformHost.resolve_is_studio
 
 local _activeSession = nil
 
@@ -504,7 +504,7 @@ local function mount_session(opts)
   disable_native_actions(disableFn, e, isCustomDisable)
 
   local ownsClientHost = (opts.clientHost == nil)
-  local clientHost = opts.clientHost or SeWorldAdapter.new(e, isStudio, treeServices, spoke)
+  local clientHost = opts.clientHost or WorldAdapter.new(e, isStudio, treeServices, spoke)
   if ownsClientHost then
     ownedClientHostRef = clientHost
   end
@@ -542,9 +542,9 @@ local function mount_session(opts)
     elseif has_fx_port(clientHost) then
       fxHost = clientHost
     elseif e and e.game then
-      local seFxAdapter = SeWorldAdapter.new(e, isStudio, treeServices, spoke)
-      fxHost = seFxAdapter
-      ownedFxHostRef = seFxAdapter
+      local fxAdapter = WorldAdapter.new(e, isStudio, treeServices, spoke)
+      fxHost = fxAdapter
+      ownedFxHostRef = fxAdapter
     end
   end
   local fxPlayer = nil

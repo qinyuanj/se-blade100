@@ -1,8 +1,8 @@
--- SeWorldAdapter 的 world 端口私有实现：负责本地/远端玩家与假人/AI 蛋仔追踪、属性缓存、冰块/掉落物追踪与榜首视口投影
+-- WorldAdapter 的 world 端口私有实现：负责本地/远端玩家与假人/AI 蛋仔追踪、属性缓存、冰块/掉落物追踪与榜首视口投影
 
 local Config = require("common.kernel.api").Config
 local VisualAssets = require("client.ui_kit.api").VisualAssets
-local Common = require("client.world_fx.se_adapter_common")
+local Common = require("client.world_fx.adapter_common")
 
 local GM_DUMMY_CONTAINER_NAME = Common.GM_DUMMY_CONTAINER_NAME
 local GM_DUMMY_PREFIX = Common.GM_DUMMY_PREFIX
@@ -30,7 +30,7 @@ local read_vec2_finite = Common.read_vec2_finite
 local read_vec3_finite = Common.read_vec3_finite
 local is_object_like = Common.is_object_like
 
-local SeWorldPort = {}
+local WorldPort = {}
 
 local function connect_signal_safe(sig, fn)
   if sig == nil then
@@ -133,7 +133,7 @@ local function extract_drop_key_from_name(unit)
   return string.match(name, "^LootDrop_(.+)$")
 end
 
-function SeWorldPort.create(ctx)
+function WorldPort.create(ctx)
   local World = ctx.World
   local Players = ctx.Players
   local CameraService = ctx.CameraService
@@ -1212,4 +1212,4 @@ function SeWorldPort.create(ctx)
   return world, worldBridge
 end
 
-return SeWorldPort
+return WorldPort

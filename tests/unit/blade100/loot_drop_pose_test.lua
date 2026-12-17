@@ -1,7 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
-local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+local WorldAdapter = require("client.world_fx.api").WorldAdapter
 
 local function make_signal()
   local listeners = {}
@@ -162,7 +162,7 @@ describe("loot drop pose & matrix composition", function()
     end
   end)
 
-  it("SeWorldAdapter 快速 12 分量路径与欧拉回退路径在 yawSign=+1/-1 下严格一致，且精确还原服务端首帧偏移", function()
+  it("WorldAdapter 快速 12 分量路径与欧拉回退路径在 yawSign=+1/-1 下严格一致，且精确还原服务端首帧偏移", function()
     local mhSpec = Protocol.loot_drop_visual_spec("upgrade", "max_health")
     local px, py, pz = mhSpec.pivotOffset.x, mhSpec.pivotOffset.y, mhSpec.pivotOffset.z
     local phase = VisualAssets.loot_drop_hover_phase("mh_1")
@@ -170,7 +170,7 @@ describe("loot drop pose & matrix composition", function()
     local function run_adapter_path(exposeGetComponents, yawSign)
       local lib = make_matrix_cframe_lib(exposeGetComponents, yawSign)
       local fx = make_minimal_adapter_env(lib)
-      local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+      local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
       local initCf = lib.New(8.0, mhSpec.offsetY, -4.0)
         * lib.FromEulerAnglesXYZ(mhSpec.rotationOffset.x, mhSpec.rotationOffset.y, mhSpec.rotationOffset.z)
         * lib.New(-px, -py, -pz)
@@ -221,7 +221,7 @@ describe("loot drop pose & matrix composition", function()
   it("B_DropRewardId 迟到同步时通过属性变更信号确定性解析并精确还原初始锚点，且不产生每帧轮询", function()
     local lib = make_matrix_cframe_lib(true, 1.0)
     local fx = make_minimal_adapter_env(lib)
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
     local mhSpec = Protocol.loot_drop_visual_spec("upgrade", "max_health")
     local px, py, pz = mhSpec.pivotOffset.x, mhSpec.pivotOffset.y, mhSpec.pivotOffset.z
     local phase = VisualAssets.loot_drop_hover_phase("late_1")
@@ -296,7 +296,7 @@ describe("loot drop pose & matrix composition", function()
   it("无 GetAttributeChangedSignal 的回退环境在缺少 B_DropRewardId 时精确探测有界次数后负缓存", function()
     local lib = make_matrix_cframe_lib(true, 1.0)
     local fx = make_minimal_adapter_env(lib)
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
     local attrCalls = 0
     local drop = {
       Name = "LootDrop_no_attr",
@@ -321,7 +321,7 @@ describe("loot drop pose & matrix composition", function()
   it("B_DropRewardId 同步重入 Connect 回调不覆写已解析姿态标记并立即释放连接", function()
     local lib = make_matrix_cframe_lib(true, 1.0)
     local fx = make_minimal_adapter_env(lib)
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
     local mhSpec = Protocol.loot_drop_visual_spec("upgrade", "max_health")
     local px, py, pz = mhSpec.pivotOffset.x, mhSpec.pivotOffset.y, mhSpec.pivotOffset.z
     local phase = VisualAssets.loot_drop_hover_phase("reentrant_1")
@@ -378,7 +378,7 @@ describe("loot drop pose & matrix composition", function()
   it("掉落物属性变更连接随世界宿主销毁级联释放", function()
     local lib = make_matrix_cframe_lib(true, 1.0)
     local fx = make_minimal_adapter_env(lib)
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
     local connected = false
     local disconnected = false
     local drop = {

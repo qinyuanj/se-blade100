@@ -1,13 +1,13 @@
--- SeWorldAdapter 装配入口：托管 Spoke 生命周期树、本地玩家安全缓存与共享运行上下文，并组装 world/visuals/fx 三端口
+-- WorldAdapter 装配入口：托管 Spoke 生命周期树、本地玩家安全缓存与共享运行上下文，并组装 world/visuals/fx 三端口
 
 local Spoke = require("common.packages.spoke.api")
-local Common = require("client.world_fx.se_adapter_common")
-local SeWorldPort = require("client.world_fx.se_world_port")
-local SeVisualsPort = require("client.world_fx.se_visuals_port")
-local SeFxPort = require("client.world_fx.se_fx_port")
+local Common = require("client.world_fx.adapter_common")
+local WorldPort = require("client.world_fx.world_port")
+local VisualsPort = require("client.world_fx.visuals_port")
+local FxPort = require("client.world_fx.fx_port")
 
-local SeWorldAdapter = {}
-SeWorldAdapter.ATTR_KEYS = Common.ATTR_KEYS
+local WorldAdapter = {}
+WorldAdapter.ATTR_KEYS = Common.ATTR_KEYS
 
 local get_env = Common.get_env
 local safe_get = Common.safe_get
@@ -105,7 +105,7 @@ local function new_static_dock(lifecycle, name)
   return dock
 end
 
-function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
+function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   local e
   if type(eOrOpts) == "table" and (eOrOpts.env ~= nil or eOrOpts.spoke ~= nil or eOrOpts.treeServices ~= nil) and eOrOpts.game == nil then
     e = get_env(eOrOpts.env)
@@ -235,9 +235,9 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     drop_dock = drop_dock,
   }
 
-  local world, worldBridge = SeWorldPort.create(ctx)
-  local visuals, visualsCtrl = SeVisualsPort.create(ctx, worldBridge)
-  local fx, fxCtrl = SeFxPort.create(ctx)
+  local world, worldBridge = WorldPort.create(ctx)
+  local visuals, visualsCtrl = VisualsPort.create(ctx, worldBridge)
+  local fx, fxCtrl = FxPort.create(ctx)
 
   local adapter = {
     world = world,
@@ -266,4 +266,4 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   return adapter
 end
 
-return SeWorldAdapter
+return WorldAdapter
