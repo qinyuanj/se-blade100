@@ -20,6 +20,7 @@ local ICE_KIND_RARE = Config.ICE_KIND.RARE
 local ICE_RARE_HP = Config.ICE_RARE_HP
 local ICE_NORMAL_HP = Config.ICE_NORMAL_HP
 local ICE_BLOCK_RADIUS = Config.ICE_BLOCK_RADIUS
+local ICE_RARE_BLOCK_RADIUS = Config.ICE_RARE_BLOCK_RADIUS
 local MAX_HEIGHT_DIFF = Config.MAX_HEIGHT_DIFF
 local BASE_WALK_SPEED = Config.BASE_WALK_SPEED
 local BASE_MAX_HEALTH = Config.BASE_MAX_HEALTH
@@ -167,6 +168,7 @@ function AiPerception.new_buffer()
     bestIceZ = 0.0,
     bestIceDist = 0.0,
     bestIceRare = false,
+    bestIceRadius = ICE_BLOCK_RADIUS,
     bestIceHpRatio = 1.0,
     bestIceLayerMul = 1.0,
     bestIceHopKind = nil,
@@ -886,7 +888,8 @@ local function scan_ice_ring(
             obsCnt = obsCnt + 1
             local ob = obsArr[obsCnt]
             ob.id, ob.x, ob.z = block.id, bx, bz
-            ob.radius, ob.distSq = block.radius or ICE_BLOCK_RADIUS, d2
+            ob.radius = block.radius or (iRare[idx] and ICE_RARE_BLOCK_RADIUS or ICE_BLOCK_RADIUS)
+            ob.distSq = d2
             if obsCnt >= obsMax then
               needObs = false
               maxCheckD2 = (crossCutoffD2 > cutoffD2) and crossCutoffD2 or cutoffD2
@@ -1018,6 +1021,7 @@ local function scan_ice_ring(
     outBuf.bestIceZ = winBlock.z
     outBuf.bestIceDist = winDist
     outBuf.bestIceRare = winRare
+    outBuf.bestIceRadius = winBlock.radius or (winRare and ICE_RARE_BLOCK_RADIUS or ICE_BLOCK_RADIUS)
     outBuf.bestIceHpRatio = winHpRatio
     outBuf.bestIceLayerMul = winLayerMul
     outBuf.bestIceHopKind = winHopKind
@@ -1155,6 +1159,8 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
   outBuf.bestIceScore = -1.0
   outBuf.bestIceY = 0.0
   outBuf.bestIceDist = 0.0
+  outBuf.bestIceRare = false
+  outBuf.bestIceRadius = ICE_BLOCK_RADIUS
   outBuf.bestIceLayerMul = 1.0
   outBuf.bestIceHopKind = nil
   outBuf.bestIceHopPortalId = nil

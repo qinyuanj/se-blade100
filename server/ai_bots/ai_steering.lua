@@ -8,6 +8,8 @@ local AiSteering = {}
 local STATIC_OBSTACLES = SpatialTopology.OBSTACLES
 local STATIC_OBSTACLE_COUNT = #STATIC_OBSTACLES
 local INTENT = AiConfig.INTENT
+local ICE_BLOCK_RADIUS = Config.ICE_BLOCK_RADIUS
+local ice_block_radius = Config.ice_block_radius
 
 local floor = math.floor
 local sqrt = math.sqrt
@@ -200,8 +202,15 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
       local rampX, rampZ = find_nearest_ramp_entry(sx, sz)
       return rampX - sx, rampZ - sz
     end
-    local dOptMax = max(2.2, rOut - 0.35)
-    local dOpt = clamp(rBody + 0.65 * bladeLen, 2.2, dOptMax)
+    local iceRadius = perception.bestIceRadius
+      or perception.bestIce.radius
+      or ice_block_radius(perception.bestIce.kind)
+    local iceDelta = iceRadius - ICE_BLOCK_RADIUS
+    -- 基准 1.20m 普通冰块保持既定环绕身位；大半径冰块（如 1.50m 稀有冰）按半径差外扩并抬高防挤压下界
+    local dOptMin = max(2.2 + iceDelta, rBody + iceRadius + 0.40)
+    local dOptMax = max(dOptMin, rOut + iceDelta - 0.35)
+    local dOpt = clamp(rBody + iceDelta + 0.65 * bladeLen, dOptMin, dOptMax)
+    local dNear = (iceDelta > 0.0) and max(dOpt - 0.6, rBody + iceRadius + 0.15) or (dOpt - 0.6)
     if d > 1e-4 then
       local rx = dx / d
       local rz = dz / d
@@ -209,7 +218,7 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
       local tz = rx * orbitSign
       if d > dOpt + 0.8 then
         return rx, rz
-      elseif d >= dOpt - 0.6 then
+      elseif d >= dNear then
         return 0.30 * rx + 0.70 * tx, 0.30 * rz + 0.70 * tz
       else
         return -0.45 * rx + 0.85 * tx, -0.45 * rz + 0.85 * tz
@@ -451,7 +460,7 @@ local function apply_danger_fields(
       if od < avoidDist and od > 1e-4 then
         local ux = (ob.x - sx) / od
         local uz = (ob.z - sz) / od
-        local span = max(0.5, avoidDist - (ob.radius or Config.ICE_BLOCK_RADIUS))
+        local span = max(0.5, avoidDist - (ob.radius or ICE_BLOCK_RADIUS))
         local strength = clamp((avoidDist - od) / span, 0.25, 1.0)
         for k = 1, SLOT_COUNT, step do
           local align = DIR_X[k] * ux + DIR_Z[k] * uz
