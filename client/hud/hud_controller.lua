@@ -704,6 +704,10 @@ function HudController:request_buy_shop_item(goodsId)
       kind = Config.INTENT_KIND.PAUSE_RESPAWN_TIMER,
       goodsId = goodsId,
     })
+  elseif d.respawnState and d.respawnState.isPaused then
+    emit_send_intent(host, {
+      kind = Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE,
+    })
   end
   emit_prompt_goods(host, goodsId)
   return true, nil
