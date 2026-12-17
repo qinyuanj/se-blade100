@@ -59,10 +59,6 @@ function Runtime.new(host, opts)
   return self
 end
 
-function Runtime:sync_player(player, now)
-  SyncBroadcast.sync_player(self, player, now)
-end
-
 function Runtime:on_player_join(userId, name)
   return SessionLifecycle.on_player_join(self, userId, name)
 end
@@ -83,11 +79,7 @@ function Runtime:on_close()
   return SessionLifecycle.on_close(self)
 end
 
-function Runtime:respawn_player(userIdOrPlayer, mode, now, opts)
-  return SessionLifecycle.respawn_player(self, userIdOrPlayer, mode, now, opts)
-end
-
-function Runtime:_step_tick(now)
+local function step_tick(self, now)
   self.tick = self.tick + 1
   local fxEvents = {}
 
@@ -161,7 +153,7 @@ function Runtime:on_step(dt)
   while self.acc >= Config.FIXED_DT and steps < Config.MAX_STEPS_PER_FRAME do
     self.acc = self.acc - Config.FIXED_DT
     steps = steps + 1
-    self:_step_tick(nowFn())
+    step_tick(self, nowFn())
   end
 
   if steps >= Config.MAX_STEPS_PER_FRAME and self.acc >= Config.FIXED_DT then
@@ -187,60 +179,11 @@ function Runtime:get_player_snapshot(userId)
   return RoomSnapshot.build_player(player, self._clock.now())
 end
 
-function Runtime:get_tick()
-  return self.tick
-end
-
-function Runtime:get_player(userId)
-  return self.players[userId]
-end
-
-function Runtime:get_player_count()
-  return self.playerCount
-end
-
-function Runtime:get_bot_count()
-  return self.botCount or 0
-end
-
-function Runtime:set_ai_target_population(count)
-  if self.botManager then
-    return self.botManager:set_target_population(count)
-  end
-  return 0
-end
-
 function Runtime:spawn_bot(opts)
   if self.botManager then
     return self.botManager:spawn_bot(opts)
   end
   return nil, "no_bot_manager"
-end
-
-function Runtime:get_dummy_count()
-  return self.gmSandbox:get_dummy_count()
-end
-
-function Runtime:get_ice_blocks()
-  local blocks = self.arena:get_ice_view()
-  return blocks
-end
-
-function Runtime:get_ice_block_count()
-  return self.arena:get_ice_count()
-end
-
-function Runtime:get_world_drops()
-  local drops = self.arena:get_drop_view()
-  return drops
-end
-
-function Runtime:get_world_drop_count()
-  return self.arena:get_drop_count()
-end
-
-function Runtime:get_leader_user_id()
-  return self.leaderboardStore:get_leader_user_id()
 end
 
 return Runtime

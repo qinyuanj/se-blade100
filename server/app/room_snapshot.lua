@@ -138,6 +138,10 @@ function RoomSnapshot.build_player(player, now)
   local isBot = player.isBot == true
   local isDummy = player.isDummy == true
   local kind = (isBot and "bot") or (isDummy and "dummy") or "player"
+  local patrolEnabled = nil
+  if isDummy then
+    patrolEnabled = player.patrolEnabled == true
+  end
   return {
     userId = player.userId,
     name = player.name,
@@ -146,7 +150,7 @@ function RoomSnapshot.build_player(player, now)
     isDummy = isDummy,
     botTier = player.botTier,
     botArchetype = player.botArchetype,
-    patrolEnabled = isDummy and (player.patrolEnabled == true) or nil,
+    patrolEnabled = patrolEnabled,
     state = player.state,
     isAlive = player.state == ALIVE_STATE,
     health = player.health or 0,
