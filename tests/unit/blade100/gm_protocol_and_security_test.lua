@@ -370,7 +370,6 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     local host = FakeHost.new({ start_time = 10.0, seed = 501 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "Alice")
-    local p1 = rt:get_player("p1")
 
     local uiCountBefore = #host:get_ui_messages()
     local fxCountBefore = #host:get_fx_batches()
@@ -389,11 +388,12 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
       end
     end
 
+    local p1 = rt:get_player_snapshot("p1")
     assert.are.equal(1, p1.stats.bladeLevel)
     assert.are.equal(0, p1.runStats.lv)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, p1.state)
     assert.are.equal(0, p1.killCount)
-    assert.are.equal(1, rt:get_player_count())
+    assert.are.equal(1, rt:get_room_snapshot().counts.players)
     assert.are.equal(uiCountBefore, #host:get_ui_messages())
     assert.are.equal(fxCountBefore, #host:get_fx_batches())
 
@@ -428,7 +428,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
 
     local p1Obj = envStudio.game:GetService("Players"):GetPlayerByUserId("u1")
     gmEv.OnServerEvent:Fire(p1Obj, { action = "max_all_stats" })
-    assert.are.equal(Config.MAX_LEVEL, started.runtime:get_player("u1").stats.bladeLevel)
+    assert.are.equal(Config.MAX_LEVEL, started.runtime:get_player_snapshot("u1").stats.bladeLevel)
 
     local stateEv = drvStudio.get_remote_event(Config.EVENTS.STATE)
     local sawAck = false
@@ -609,14 +609,13 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
 
     local okTest, testErr = pcall(function()
       local started = serverDrv.start_host()
-      local joined = started.runtime:get_player("se_uid_1")
-      assert.is_not_nil(joined)
-      assert.are.equal(1, started.runtime:get_player_count())
+      assert.is_not_nil(started.runtime:get_player_snapshot("se_uid_1"))
+      assert.are.equal(1, started.runtime:get_room_snapshot().counts.players)
 
       local gmEv = serverDrv.get_remote_event(Config.EVENTS.GM)
       assert.is_not_nil(gmEv)
       gmEv.OnServerEvent:Fire(srvPlayer, { action = "max_all_stats" })
-      assert.are.equal(Config.MAX_LEVEL, joined.stats.bladeLevel)
+      assert.are.equal(Config.MAX_LEVEL, started.runtime:get_player_snapshot("se_uid_1").stats.bladeLevel)
 
       local panel = UiGmPanel.new()
       assert.is_true(panel:Init({
@@ -668,12 +667,8 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     local rt = Runtime.new(host.ports)
 
     rt:on_player_join("real_1", "Hero")
-    local pReal = rt:get_player("real_1")
-    pReal.invulnerableEnd = 0.0
-    pReal.protectedEnd = 0.0
-    rt:on_gm_command("real_1", { action = "max_all_stats" }, true)
-    pReal.invulnerableEnd = 0.0
-    pReal.protectedEnd = 0.0
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    assert.is_true(rt:on_gm_command("real_1", { action = "max_all_stats" }, true).ok)
 
     local store = LeaderboardStore.new(host.ports.storage, host.ports.clock)
     local dummyPlayer = { userId = "__gm_dummy_99", name = "Dummy99", isDummy = true, killCount = 5, respawnCount = 0 }
@@ -694,32 +689,50 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_false(store:_harvest_player(dummyPlayer))
     assert.is_nil(next(store.pendingQueue))
 
+    -- 先让 real_1 在无刀态被满配假人砍伤，以验证随后击杀榜首假人触发满血悬赏
+    assert.is_true(rt:on_gm_command("real_1", { action = "break_all_blades" }, true).ok)
+    local hurtDummy = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "maxed" }, true)
+    assert.is_true(hurtDummy.ok)
+    host:set_player_position("real_1", 0.0, 2.0, 30.0)
+    host:set_player_position(hurtDummy.dummyId, 2.0, 2.0, 30.0)
+    for _ = 1, 30 do
+      host:tick_frames(rt, 1, 1 / 30)
+      local s = rt:get_player_snapshot("real_1")
+      if s.health < s.maxHealth then
+        break
+      end
+    end
+    assert.is_true(rt:get_player_snapshot("real_1").health < rt:get_player_snapshot("real_1").maxHealth)
+    assert.is_true(rt:on_gm_command("real_1", { action = "clear_dummies" }, true).ok)
+    -- 等 3s 重铸出 1 把满攻刀，保证处于残血状态去击杀榜首假人
+    host:tick_frames(rt, 95, 1 / 30)
+    assert.is_true(rt:get_player_snapshot("real_1").aliveBladeCount >= 1)
+    assert.is_true(rt:get_player_snapshot("real_1").health < rt:get_player_snapshot("real_1").maxHealth)
+
     local spawnRes = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "zero_blade" }, true)
     assert.is_true(spawnRes.ok)
     local makeLeaderRes = rt:on_gm_command("real_1", { action = "dummy_action", op = "make_leader" }, true)
     assert.is_true(makeLeaderRes.ok)
 
-    local dummyUid = nil
-    for uid, p in pairs(rt.players) do
-      if p.isDummy then
-        dummyUid = uid
+    local dummyUid = spawnRes.dummyId
+    assert.is_not_nil(dummyUid)
+    assert.are.equal(dummyUid, rt:get_room_snapshot().leaderUserId)
+
+    host:set_player_position("real_1", 0.0, 2.0, 30.0)
+    host:set_player_position(dummyUid, 2.0, 2.0, 30.0)
+    for _ = 1, 150 do
+      host:tick_frames(rt, 1, 1 / 30)
+      if rt:get_player_snapshot(dummyUid) == nil then
         break
       end
     end
-    assert.is_not_nil(dummyUid)
-    assert.are.equal(dummyUid, rt:get_leader_user_id())
 
-    pReal.health = 100
-    rt:get_player(dummyUid).health = 150
-    host:set_player_position("real_1", 0.0, 2.0, 30.0)
-    host:set_player_position(dummyUid, 2.0, 2.0, 30.0)
-    host:tick_frames(rt, 10, 1 / 30)
-
-    assert.is_nil(rt:get_player(dummyUid))
-    assert.are.equal(1, pReal.killCount)
-    assert.are.equal("real_1", rt:get_leader_user_id())
-    assert.are.equal(pReal.stats.maxHealth, pReal.health)
-    assert.are.equal(0, pReal.dirtyKillDelta)
+    assert.is_nil(rt:get_player_snapshot(dummyUid))
+    local pRealSnap = rt:get_player_snapshot("real_1")
+    assert.are.equal(1, pRealSnap.killCount)
+    assert.are.equal("real_1", rt:get_room_snapshot().leaderUserId)
+    assert.are.equal(pRealSnap.stats.maxHealth, pRealSnap.health)
+    assert.are.equal(0, pRealSnap.dirtyKillDelta)
 
     local sawBountyFx = false
     for _, batch in ipairs(host:get_fx_batches()) do
@@ -739,16 +752,10 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     local host = FakeHost.new({ start_time = 0.0, seed = 503 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("real_1", "Hero")
-    rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "normal" }, true)
-
-    local dummyUid, dummyPlayer
-    for uid, p in pairs(rt.players) do
-      if p.isDummy then
-        dummyUid = uid
-        dummyPlayer = p
-        break
-      end
-    end
+    local spawnRes = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "normal" }, true)
+    assert.is_true(spawnRes.ok)
+    local dummyUid = spawnRes.dummyId
+    local dummyPlayer = rt:get_player_snapshot(dummyUid)
     assert.is_not_nil(dummyPlayer)
 
     local eco = rt.economy
