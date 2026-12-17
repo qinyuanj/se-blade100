@@ -13,6 +13,12 @@ function Arena.new()
   self._combatState = Combat.new_state()
   self._iceField = IceField.new()
   self._lootWorld = LootDrop.new_world()
+  -- 预分配复用缓冲，避免 30Hz 步进与掉落生成在热路径上反复建表
+  self._refillOpts = {
+    now = 0.0,
+    worldDrops = self._lootWorld.drops,
+  }
+  self._dropSpecBuf = {}
   return self
 end
 
@@ -67,14 +73,14 @@ function Arena:collect_drop_ids(predicate)
   return ids
 end
 
-function Arena:expire_drops(now, onRemoved)
+function Arena:expire_drops(now, onRemoved, userCtx)
   if (self._lootWorld.count or 0) <= 0 then
     return
   end
-  LootDrop.step_expire(self._lootWorld, now, onRemoved)
+  LootDrop.step_expire(self._lootWorld, now, onRemoved, userCtx)
 end
 
-function Arena:step_pickups(grid, now, onPickup)
+function Arena:step_pickups(grid, now, onPickup, userCtx)
   if (self._lootWorld.count or 0) <= 0 then
     return
   end
@@ -100,15 +106,15 @@ function Arena:step_pickups(grid, now, onPickup)
     if drop then
       local pickerSnap = LootDrop.find_body_picker(grid, drop, now)
       if pickerSnap then
-        onPickup(dropId, drop, pickerSnap)
+        onPickup(dropId, drop, pickerSnap, userCtx)
       end
     end
   end
 end
 
-function Arena:build_kill_drop_specs(victim, x, y, z, rand, opts)
+function Arena:spawn_kill_drops(victim, x, y, z, rand, now, opts, resolveGroundY, onSpawn, userCtx)
   if not victim or not victim.runStats then
-    return nil
+    return {}
   end
   local rolled = LootDrop.roll_kill_drops(victim.runStats, rand, Config.KILL_DROP_MAX_COUNT)
   local n = #rolled
@@ -122,34 +128,41 @@ function Arena:build_kill_drop_specs(victim, x, y, z, rand, opts)
     end
   end
   if n == 0 then
-    return nil
+    return {}
   end
   local oy = (y ~= nil) and y or SpatialTopology.L0_Y
   local spots = LootDrop.compute_kill_scatter(x, z, n, rand, oy)
-  local specs = {}
+  local drops = {}
+  local spec = self._dropSpecBuf
   for i = 1, n do
     local item = rolled[i]
     local spot = spots[i]
-    specs[i] = {
-      source = "kill",
-      rewardKind = item.kind,
-      rewardId = item.id,
-      rewardType = item.type,
-      originX = x,
-      originZ = z,
-      x = spot.x,
-      y = oy,
-      z = spot.z,
-      pickupLockSec = Config.KILL_PICKUP_LOCK_SEC,
-      ttlSec = Config.DROP_TTL_SEC,
-      fromDummy = fromDummy,
-      victimId = victim.userId,
-    }
+    local ty = resolveGroundY and resolveGroundY(spot.x, oy, spot.z, userCtx) or oy
+    spec.id = nil
+    spec.source = "kill"
+    spec.rewardKind = item.kind
+    spec.rewardId = item.id
+    spec.rewardType = item.type
+    spec.originX = x
+    spec.originZ = z
+    spec.x = spot.x
+    spec.y = ty
+    spec.z = spot.z
+    spec.pickupLockSec = Config.KILL_PICKUP_LOCK_SEC
+    spec.ttlSec = Config.DROP_TTL_SEC
+    spec.fromDummy = fromDummy
+    spec.victimId = victim.userId
+    spec.iceId = nil
+    local drop, evicted = LootDrop.spawn(self._lootWorld, spec, now)
+    drops[i] = drop
+    if onSpawn then
+      onSpawn(drop, evicted, userCtx)
+    end
   end
-  return specs
+  return drops
 end
 
-function Arena:build_ice_drop_spec(iceId, ice, rand)
+function Arena:spawn_ice_drop(iceId, ice, rand, now, resolveGroundY, userCtx)
   local rewardKind = ice.rewardKind
   local rewardId = ice.rewardId
   local rewardType = ice.rewardType
@@ -161,54 +174,44 @@ function Arena:build_ice_drop_spec(iceId, ice, rand)
   end
   local oy = (ice.y ~= nil) and ice.y or SpatialTopology.L0_Y
   local dx, dz = LootDrop.compute_ice_scatter(ice.x, ice.z, rand, oy)
-  return {
-    source = "ice",
-    rewardKind = rewardKind,
-    rewardId = rewardId,
-    rewardType = rewardType,
-    originX = ice.x,
-    originZ = ice.z,
-    x = dx,
-    y = oy,
-    z = dz,
-    pickupLockSec = Config.ICE_PICKUP_LOCK_SEC,
-    ttlSec = Config.DROP_TTL_SEC,
-    iceId = iceId,
-  }
-end
-
-function Arena:target_ice_count(playerCount)
-  return Spawner.target_ice_count(playerCount)
+  local dy = resolveGroundY and resolveGroundY(dx, oy, dz, userCtx) or oy
+  local spec = self._dropSpecBuf
+  spec.id = nil
+  spec.source = "ice"
+  spec.rewardKind = rewardKind
+  spec.rewardId = rewardId
+  spec.rewardType = rewardType
+  spec.originX = ice.x
+  spec.originZ = ice.z
+  spec.x = dx
+  spec.y = dy
+  spec.z = dz
+  spec.pickupLockSec = Config.ICE_PICKUP_LOCK_SEC
+  spec.ttlSec = Config.DROP_TTL_SEC
+  spec.fromDummy = false
+  spec.victimId = nil
+  spec.iceId = iceId
+  return LootDrop.spawn(self._lootWorld, spec, now)
 end
 
 function Arena:pick_spawn_position(aliveOthers, rand)
   return Spawner.pick_spawn_position(aliveOthers, rand)
 end
 
-function Arena:roll_ice_drop(kind, rand, anchor)
-  return Spawner.roll_ice_drop(kind, rand, anchor)
-end
-
-function Arena:recycle_idle_ice(now, alivePositions, onRemoved, opts)
-  return IceField.recycle_idle(self._iceField, now, alivePositions, onRemoved, opts)
-end
-
-function Arena:refill_ice(target, alivePositions, rand, onSpawn, now)
-  return IceField.refill(self._iceField, target, alivePositions, rand, onSpawn, {
-    now = now or 0.0,
-    worldDrops = self._lootWorld.drops,
-  })
-end
-
-function Arena:tick_ice_refill()
-  return IceField.tick_refill(self._iceField)
-end
-
-function Arena:step_ice_refill(target, alivePositionsOrFn, rand, onSpawn, now)
-  return IceField.step_refill(self._iceField, target, alivePositionsOrFn, rand, onSpawn, {
-    now = now or 0.0,
-    worldDrops = self._lootWorld.drops,
-  })
+function Arena:step_ice_refill(playerCount, alivePositionsOrFn, rand, now, onSpawn, onRemoved, userCtx)
+  local opts = self._refillOpts
+  opts.now = now or 0.0
+  opts.worldDrops = self._lootWorld.drops
+  return IceField.step_refill(
+    self._iceField,
+    playerCount,
+    alivePositionsOrFn,
+    rand,
+    opts,
+    onSpawn,
+    onRemoved,
+    userCtx
+  )
 end
 
 function Arena:step_ice_combat(snapshots, playerGrid, now, onHit, userCtx)
