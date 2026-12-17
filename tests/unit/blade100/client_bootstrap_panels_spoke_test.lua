@@ -1060,4 +1060,42 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     end
     adapter.destroy()
   end)
+
+  it("30Hz 帧循环通过 on_state_change 缓存榜首状态，每帧不调用 hud:get_snapshot()", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    local r = ClientInit.start({ env = fx.env, isStudio = false })
+
+    local getSnapshotCalls = 0
+    local origGetSnapshot = r.hud.get_snapshot
+    r.hud.get_snapshot = function(selfHud, ...)
+      getSnapshotCalls = getSnapshotCalls + 1
+      return origGetSnapshot(selfHud, ...)
+    end
+
+    local arrowCalls = 0
+    local origUpdateArrow = r.views.hud.UpdateLeaderArrow
+    r.views.hud.UpdateLeaderArrow = function(selfView, spec)
+      arrowCalls = arrowCalls + 1
+      return origUpdateArrow(selfView, spec)
+    end
+
+    fx.stateSignal:Fire({
+      kind = "leader_state",
+      leaderUserId = "p2",
+      name = "King",
+      kills = 5,
+      x = 40,
+      y = 2,
+      z = 0,
+      isAlive = true,
+    })
+
+    for i = 1, 10 do
+      fx.set_time(100.0 + i * (1 / 30))
+      fx.frameSignal:Fire()
+    end
+
+    assert.are.equal(10, arrowCalls)
+    assert.are.equal(0, getSnapshotCalls)
+  end)
 end)

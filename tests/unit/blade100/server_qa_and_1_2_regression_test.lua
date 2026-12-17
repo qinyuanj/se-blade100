@@ -19,6 +19,7 @@ local Spawner = require("server.combat_arena.spawner")
 local Economy = require("server.shop_rank.economy")
 local Runtime = require("server.app.api").Runtime
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 
 local AiConfig = require("server.ai_bots.ai_config")
 local AiItemPolicy = require("server.ai_bots.ai_item_policy")
@@ -407,76 +408,133 @@ describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 5001 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("u1", "测试蛋")
-    local p = rt.players["u1"]
-    assert.are.equal(Config.BASE_MAX_HEALTH, p.health)
-    assert.are.equal(2, p.stats.bladeCount)
+    host:set_player_position("u1", 0.0, 2.0, 0.0)
+    local p0 = rt:get_player_snapshot("u1")
+    assert.are.equal(Config.BASE_MAX_HEALTH, p0.health)
+    assert.are.equal(2, p0.stats.bladeCount)
 
-    -- 1. 加速符施法 + 定时自动过期（验证 step_status_timers 含 speedBoostEnd）
-    p.protectedEnd = 0.0
-    p.heldItem = Config.HELD_ITEM.SPEED_BOOST
+    -- 1. 减速与加速符叠加 + 定时自动过期（先中 10s 冰雪球推进 5s 后开 10s 加速符，验证减速先过期回 12.0、再加速过期回 6.0）
+    assert.is_true(rt:on_gm_command("u1", { action = "reset_stats" }, true).ok)
+    rt:on_player_join("u_slower", "减速助手")
+    host:set_player_position("u_slower", 4.0, 2.0, 0.0)
+    assert.is_true(rt:on_gm_command("u_slower", { action = "give_held_item", itemId = Config.HELD_ITEM.SNOWBALL }, true).ok)
+    assert.is_true(rt:on_intent("u_slower", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    rt:on_player_leave("u_slower")
+    assert.is_true(rt:get_player_snapshot("u1").isSlowed)
+    assert.is_near(3.0, rt:get_player_snapshot("u1").stats.walkSpeed, 1e-6)
+
+    -- 推进 5.0s（减速还剩 ~5.0s）后施放加速符（10.0s）-> 加速叠减速 = 6.0 m/s
+    host:tick_frames(rt, 150, Config.FIXED_DT)
+    assert.is_true(rt:on_gm_command("u1", { action = "give_held_item", itemId = Config.HELD_ITEM.SPEED_BOOST }, true).ok)
     local resSpd = rt:on_intent("u1", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
     assert.is_true(resSpd.used)
     assert.are.equal(Config.HELD_ITEM.SPEED_BOOST, resSpd.itemId)
-    assert.is_near(12.0, p.stats.walkSpeed, 1e-6)
-    assert.is_true(StateMatrix.is_speed_boosted(p, host.ports.clock.now()))
-
-    -- 加速态叠减速 -> 6.0 m/s
-    StateMatrix.apply_slow(p, 5.0, host.ports.clock.now())
-    assert.is_near(6.0, p.stats.walkSpeed, 1e-6)
+    local pSlowSpd = rt:get_player_snapshot("u1")
+    assert.is_true(pSlowSpd.isSlowed)
+    assert.is_true(pSlowSpd.isSpeedBoosted)
+    assert.is_near(6.0, pSlowSpd.stats.walkSpeed, 1e-6)
 
     -- 推进 5.1s 减速先到期 -> 自动恢复加速 12.0 m/s
     host:tick_frames(rt, 155, Config.FIXED_DT)
-    assert.is_false(StateMatrix.is_slowed(p, host.ports.clock.now()))
-    assert.is_true(StateMatrix.is_speed_boosted(p, host.ports.clock.now()))
-    assert.is_near(12.0, p.stats.walkSpeed, 1e-6)
+    local pAfterSlow = rt:get_player_snapshot("u1")
+    assert.is_false(pAfterSlow.isSlowed)
+    assert.is_true(pAfterSlow.isSpeedBoosted)
+    assert.is_near(12.0, pAfterSlow.stats.walkSpeed, 1e-6)
 
     -- 再推进 5.2s 加速符到期 -> 必须自动过期回 6.0 m/s（不能永不过期！）
     host:tick_frames(rt, 160, Config.FIXED_DT)
-    assert.is_false(StateMatrix.is_speed_boosted(p, host.ports.clock.now()))
-    assert.are.equal(0.0, p.speedBoostEnd)
-    assert.is_near(6.0, p.stats.walkSpeed, 1e-6)
+    local pAfterBoost = rt:get_player_snapshot("u1")
+    assert.is_false(pAfterBoost.isSpeedBoosted)
+    assert.are.equal(0.0, pAfterBoost.speedBoostEnd)
+    assert.is_near(6.0, pAfterBoost.stats.walkSpeed, 1e-6)
 
     -- 2. 无敌盾施法：清 protected/stun/slow 但保留 speedBoostEnd
-    local tNow = host.ports.clock.now()
-    StateMatrix.apply_speed_boost(p, 10.0, tNow)
-    StateMatrix.apply_slow(p, 8.0, tNow)
-    p.protectedEnd = tNow + 4.0
-    p.heldItem = Config.HELD_ITEM.INVULNERABLE_SHIELD
+    assert.is_true(rt:on_gm_command("u1", { action = "give_held_item", itemId = Config.HELD_ITEM.SPEED_BOOST }, true).ok)
+    assert.is_true(rt:on_intent("u1", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    rt:on_player_join("u_slower2", "减速助手2")
+    local ux, uy, uz = host.ports.world.get_player_position("u1")
+    host:set_player_position("u_slower2", ux + 4.0, uy, uz)
+    assert.is_true(rt:on_gm_command("u_slower2", { action = "give_held_item", itemId = Config.HELD_ITEM.SNOWBALL }, true).ok)
+    assert.is_true(rt:on_intent("u_slower2", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    rt:on_player_leave("u_slower2")
+    -- 用传送符叠加保护态（0.2s 落地保护），再立刻施放无敌盾验证清除 protected/slow 且保留 speedBoost
+    assert.is_true(rt:on_gm_command("u1", { action = "give_held_item", itemId = Config.HELD_ITEM.TELEPORT }, true).ok)
+    assert.is_true(rt:on_intent("u1", { kind = Config.INTENT_KIND.USE_HELD_ITEM, dir = { x = 1, z = 0 } }).used)
+    local pBeforeShield = rt:get_player_snapshot("u1")
+    assert.is_true(pBeforeShield.isProtected)
+    assert.is_true(pBeforeShield.isSlowed)
+    assert.is_true(pBeforeShield.isSpeedBoosted)
+
+    assert.is_true(rt:on_gm_command("u1", { action = "give_held_item", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD }, true).ok)
     local resInv = rt:on_intent("u1", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
     assert.is_true(resInv.used)
     assert.are.equal(Config.HELD_ITEM.INVULNERABLE_SHIELD, resInv.itemId)
-    assert.is_true(StateMatrix.is_invulnerable(p, host.ports.clock.now()))
-    assert.are.equal(0.0, p.protectedEnd)
-    assert.are.equal(0.0, p.slowEnd)
-    assert.is_true(StateMatrix.is_speed_boosted(p, host.ports.clock.now()))
-    assert.is_near(12.0, p.stats.walkSpeed, 1e-6)
+    local pInv = rt:get_player_snapshot("u1")
+    assert.is_true(pInv.isInvulnerable)
+    assert.are.equal(0.0, pInv.protectedEnd)
+    assert.are.equal(0.0, pInv.slowEnd)
+    assert.is_true(pInv.isSpeedBoosted)
+    assert.is_near(12.0, pInv.stats.walkSpeed, 1e-6)
 
     -- 3. 刀全碎 2.0s 自动恢复 1 把刀，绝不继续自动恢复第 2 把
-    p.blades[1] = 0
-    p.blades[2] = 0
-    p.reforgeEnd = host.ports.clock.now() + Config.REFORGE_DURATION
+    assert.is_true(rt:on_gm_command("u1", { action = "break_all_blades" }, true).ok)
     host:tick_frames(rt, 55, Config.FIXED_DT)
-    assert.are.equal(0, Stats.count_alive_blades(p))
+    assert.are.equal(0, rt:get_player_snapshot("u1").aliveBladeCount)
     host:tick_frames(rt, 10, Config.FIXED_DT)
-    assert.are.equal(1, Stats.count_alive_blades(p))
-    assert.are.equal(0.0, p.reforgeEnd)
+    local pReforged = rt:get_player_snapshot("u1")
+    assert.are.equal(1, pReforged.aliveBladeCount)
+    assert.are.equal(0.0, pReforged.reforgeEnd)
     host:tick_frames(rt, 120, Config.FIXED_DT)
-    assert.are.equal(1, Stats.count_alive_blades(p))
+    assert.are.equal(1, rt:get_player_snapshot("u1").aliveBladeCount)
 
-    -- 4. 拾取世界掉落主动道具恢复 1 把碎刀并清重铸计时
-    p.blades[1] = 0
-    p.blades[2] = 0
-    p.reforgeEnd = host.ports.clock.now() + Config.REFORGE_DURATION
-    local px, py, pz = host.ports.world.get_player_position("u1")
-    rt.arena:spawn_drop({
-      x = px, y = py, z = pz,
-      rewardKind = "held", rewardId = Config.HELD_ITEM.SPEED_BOOST,
-      pickupLockSec = 0.0,
-    }, host.ports.clock.now())
+    -- 4. 破冰产生真实世界掉落主动道具，全碎后拾取恢复 1 把碎刀并清重铸计时
+    local heldIce = CombatTestHelpers.find_or_spawn_ice(host, rt, {
+      rewardKind = "held",
+      gmUserId = "u1",
+    })
+    assert.is_not_nil(heldIce)
+    local expectedItem = heldIce.rewardId
+    local beforeDrops = {}
+    for id in pairs(rt:get_room_snapshot().worldDrops) do
+      beforeDrops[id] = true
+    end
+    -- 由临时辅助玩家破冰产生主动道具掉落物，再退场不抢拾
+    rt:on_player_join("u_breaker", "破冰助手")
+    assert.is_true(rt:on_gm_command("u_breaker", { action = "reset_stats" }, true).ok)
+    for _ = 1, 10 do
+      assert.is_true(rt:on_gm_command("u_breaker", { action = "upgrade_stat", stat = "lv" }, true).ok)
+    end
+    host:set_player_position("u1", -80.0, 2.0, -80.0)
+    host:set_player_position("u_breaker", heldIce.x - 2.0, heldIce.y, heldIce.z)
+    local newDrop = nil
+    for _ = 1, 60 do
+      host:tick_frames(rt, 2, Config.FIXED_DT)
+      local drops = rt:get_room_snapshot().worldDrops
+      for id, d in pairs(drops) do
+        if not beforeDrops[id] and d.rewardKind == "held" and d.rewardId == expectedItem then
+          newDrop = d
+          break
+        end
+      end
+      if newDrop then
+        break
+      end
+    end
+    rt:on_player_leave("u_breaker")
+    assert.is_not_nil(newDrop, "expected breaking held ice to spawn a held item drop")
+
+    -- 等待防瞬吸锁过期后全碎刀并走近拾取
+    local lockTicks = math.ceil((Config.ICE_PICKUP_LOCK_SEC or 0.5) / Config.FIXED_DT) + 2
+    host:tick_frames(rt, lockTicks, Config.FIXED_DT)
+    assert.is_true(rt:on_gm_command("u1", { action = "break_all_blades" }, true).ok)
+    assert.are.equal(0, rt:get_player_snapshot("u1").aliveBladeCount)
+    assert.is_true(rt:get_player_snapshot("u1").reforgeEnd > 0.0)
+    host:set_player_position("u1", newDrop.x, newDrop.y, newDrop.z)
     host:tick_frames(rt, 1, Config.FIXED_DT)
-    assert.are.equal(Config.HELD_ITEM.SPEED_BOOST, p.heldItem)
-    assert.are.equal(1, Stats.count_alive_blades(p))
-    assert.are.equal(0.0, p.reforgeEnd)
+    local pPicked = rt:get_player_snapshot("u1")
+    assert.are.equal(expectedItem, pPicked.heldItem)
+    assert.are.equal(1, pPicked.aliveBladeCount)
+    assert.are.equal(0.0, pPicked.reforgeEnd)
   end)
 
   it("AI 道具策略正确施放加速符与无敌盾且避免在已有长效态时浪费", function()

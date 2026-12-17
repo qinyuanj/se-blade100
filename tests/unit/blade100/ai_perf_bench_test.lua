@@ -16,9 +16,11 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
     rt:on_player_join("real_host", "BenchPlayer")
     host:set_player_position("real_host", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
 
+    local allBotIds = {}
     for _ = 1, 99 do
       local bot = rt:spawn_bot()
       assert.is_not_nil(bot)
+      allBotIds[#allBotIds + 1] = bot.userId
     end
     assert.are.equal(99, rt:get_room_snapshot().counts.bots)
 
@@ -39,23 +41,30 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
       return ret
     end
 
-    local tStart = os.clock()
+    collectgarbage("collect")
+    local fullElapsedSec = 0.0
     local prevPos = {}
     local stuckNearObstacleCount = 0
     local sampleCount = 0
     local lod2AirTicks = {}
     local lod2SampleTicks = 0
     local lod2MidAirStuckCount = 0
+    local lod2Uids = {}
+    local lod2Count = 0
+    local lodRefreshTicks = AiConfig.LOD.REFRESH_TICKS
+    local lod2DistSq = AiConfig.LOD.MID_DIST * AiConfig.LOD.MID_DIST
     for tick = 1, totalTicks do
       if tick == 301 then
         host:set_player_position("real_host", 85.0, Config.SPAWN_DEFAULT_Y, -85.0)
       end
 
+      local tStepStart = os.clock()
       host:advance(dt)
       if host.step_physics then
         host:step_physics(dt, rt)
       end
       rt:on_step(dt)
+      fullElapsedSec = fullElapsedSec + (os.clock() - tStepStart)
 
       local thinkCount = lastThinkCount
       assert.is_true(thinkCount <= AiConfig.MAX_THINKS_PER_TICK)
@@ -64,35 +73,51 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
       end
       totalThinkCount = totalThinkCount + thinkCount
 
-      local botEntries = rt.botManager and rt.botManager.botEntries or {}
-      for i = 1, #botEntries do
-        local entry = botEntries[i]
-        if entry and (entry.lodLevel or 0) >= 2 then
-          local uid = entry.userId
-          local p = rt.players and rt.players[uid]
-          if p and p.state == Config.PLAYER_STATE.ALIVE then
-            lod2SampleTicks = lod2SampleTicks + 1
-            local x, y, z = host.ports.world.get_player_position(uid)
-            local unsupportedMidAir = (y > 0.15)
-              and (not SpatialTopology.is_point_supported(x, y, z, 0.50))
-              and (SpatialTopology.sample_ramp_y(x, y, z, 0.50) == nil)
-            if unsupportedMidAir then
-              local curAir = (lod2AirTicks[uid] or 0) + 1
-              lod2AirTicks[uid] = curAir
-              if curAir == 75 then
-                lod2MidAirStuckCount = lod2MidAirStuckCount + 1
-              end
-            else
-              lod2AirTicks[uid] = 0
+      -- 与 LOD 刷新周期同步，基于公开宿主坐标与 MID_DIST=130m 识别 LOD2 个体（零额外快照 GC 污染基准）
+      if tick == 1 or tick % lodRefreshTicks == 0 then
+        local hx, _, hz = host.ports.world.get_player_position("real_host")
+        lod2Count = 0
+        for i = 1, #allBotIds do
+          local uid = allBotIds[i]
+          local bx, _, bz = host.ports.world.get_player_position(uid)
+          if bx ~= nil and hx ~= nil then
+            local dx = bx - hx
+            local dz = bz - hz
+            if (dx * dx + dz * dz) > lod2DistSq then
+              lod2Count = lod2Count + 1
+              lod2Uids[lod2Count] = uid
+            end
+          end
+        end
+      end
+
+      for i = 1, lod2Count do
+        local uid = lod2Uids[i]
+        local char = host:get_character(uid)
+        local isAlive = char and char.attrs and char.attrs[Config.ATTRS.STATE] == Config.PLAYER_STATE.ALIVE
+        if isAlive then
+          lod2SampleTicks = lod2SampleTicks + 1
+          local x, y, z = host.ports.world.get_player_position(uid)
+          local unsupportedMidAir = (y > 0.15)
+            and (not SpatialTopology.is_point_supported(x, y, z, 0.50))
+            and (SpatialTopology.sample_ramp_y(x, y, z, 0.50) == nil)
+          if unsupportedMidAir then
+            local curAir = (lod2AirTicks[uid] or 0) + 1
+            lod2AirTicks[uid] = curAir
+            if curAir == 75 then
+              lod2MidAirStuckCount = lod2MidAirStuckCount + 1
             end
           else
             lod2AirTicks[uid] = 0
           end
+        else
+          lod2AirTicks[uid] = 0
         end
       end
 
       if tick % 60 == 0 then
         local roomSnap = rt:get_room_snapshot()
+        allBotIds = roomSnap.ai.botIds
         for uid, p in pairs(roomSnap.players) do
           if p and (p.isBot == true or Config.is_bot_user_id(uid)) then
             local x, y, z = host.ports.world.get_player_position(uid)
@@ -118,8 +143,7 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
         end
       end
     end
-    local elapsedSec = os.clock() - tStart
-    local avgMsPerTick = (elapsedSec * 1000.0) / totalTicks
+    local avgMsPerTick = (fullElapsedSec * 1000.0) / totalTicks
     local aiAvgMsPerTick = (aiElapsedSec * 1000.0) / totalTicks
     local stuckRatio = sampleCount > 0 and (stuckNearObstacleCount / sampleCount) or 0.0
 

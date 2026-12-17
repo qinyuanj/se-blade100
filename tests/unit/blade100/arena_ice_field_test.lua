@@ -883,4 +883,39 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       assert.is_true(share >= 0.08 and share <= 0.30, itemId .. " 占比失衡: " .. tostring(share))
     end
   end)
+
+  it("IceField.step_refill 透传表形态 opts 至闲置冰块回收配置", function()
+    local field = IceField.new()
+    local rng = Rng.new(20261217)
+    local spawned = 0
+    for _ = 1, Config.ICE_REFILL_TICKS do
+      local s, triggered = IceField.step_refill(field, 10, {}, rng.nextFloat, { now = 1.0 })
+      if triggered then
+        spawned = s
+      end
+    end
+    assert.is_true(spawned >= 3)
+
+    local removed = {}
+    local recycled = 0
+    for _ = 1, Config.ICE_REFILL_TICKS do
+      local _, triggered, rec = IceField.step_refill(
+        field,
+        10,
+        {},
+        rng.nextFloat,
+        { now = 3.0, l0Ttl = 1.0, poiTtl = 1.0, maxRecycle = 2 },
+        nil,
+        function(id)
+          removed[#removed + 1] = id
+        end
+      )
+      if triggered then
+        recycled = rec
+      end
+    end
+
+    assert.are.equal(2, recycled)
+    assert.are.equal(2, #removed)
+  end)
 end)

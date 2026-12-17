@@ -302,6 +302,9 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
   local sessionPort = {
     localUserId = localUserId,
     on_state_change = function(snapshot, dirty)
+      if actions.onLeaderStateChange then
+        actions.onLeaderStateChange(snapshot.leaderState)
+      end
       if not is_panel_alive() then
         return
       end
@@ -539,6 +542,7 @@ local function mount_session(opts)
 
   local panels = nil
   local sessionPort = nil
+  local latestLeaderState = nil
 
   if e and e.game then
     panels = mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPanelsDock, is_session_disposed, {
@@ -561,6 +565,9 @@ local function mount_session(opts)
           hud:set_leaderboard_open(isOpen == true)
         end
       end,
+      onLeaderStateChange = function(leaderState)
+        latestLeaderState = leaderState
+      end,
       onCombatFx = dispatch_combat_fx,
       readServerTime = read_server_time,
     })
@@ -575,6 +582,7 @@ local function mount_session(opts)
   end
 
   hud = HudController.new(sessionPort)
+  latestLeaderState = hud:get_snapshot().leaderState
   renderer = BladeRenderer.new(clientHost, {
     hitboxDebug = opts.hitboxDebug == true,
   })
@@ -706,7 +714,7 @@ local function mount_session(opts)
       panels.sync_viewport_relayout()
       hud:step_frame(now, dt, read_local_attrs(), read_local_user_id())
       panels.step_hud_view(now, dt)
-      local arrowSpec = leaderTracker:compute(hud:get_snapshot().leaderState, snapshots, panels.views.hud.layout, lx, ly, lz)
+      local arrowSpec = leaderTracker:compute(latestLeaderState, snapshots, panels.views.hud.layout, lx, ly, lz)
       panels.update_leader_arrow(arrowSpec)
     elseif type(now) == "number" then
       hud:step_time(now)

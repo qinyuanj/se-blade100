@@ -758,7 +758,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     local dummyPlayer = rt:get_player_snapshot(dummyUid)
     assert.is_not_nil(dummyPlayer)
 
-    local eco = rt.economy
+    local eco = Economy.new()
     eco:mark_dirty(dummyPlayer)
     assert.is_false(dummyPlayer.permDirty == true)
     assert.is_nil(eco.pendingDirty[dummyUid])

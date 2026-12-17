@@ -35,13 +35,29 @@ local function spawn_drop_3d(rt, host, x, y, z, rewardKind, rewardId)
   }, host.ports.clock.now())
 end
 
+local function feed_bot_item(rt, host, botUid, itemId)
+  local bx, by, bz = host.ports.world.get_player_position(botUid)
+  rt.arena:spawn_drop({
+    source = "gm",
+    rewardKind = "held",
+    rewardId = itemId,
+    originX = bx,
+    originZ = bz,
+    x = bx,
+    y = by or 0.0,
+    z = bz,
+    pickupLockSec = 0.0,
+    ttlSec = 30.0,
+  }, host.ports.clock.now())
+  host:advance(Config.FIXED_DT)
+  rt:on_step(Config.FIXED_DT)
+end
+
 local function setup_observer(rt, host, x, y, z)
   rt:on_player_join("obs1", "Observer")
   host:set_player_position("obs1", x or -40.0, y or 0.0, z or 35.0)
-  local obs = rt.players["obs1"]
-  obs.protectedEnd = 9999.0
-  obs.bladeCount = 0
-  return obs
+  assert.is_true(rt:on_gm_command("obs1", { action = "break_all_blades" }, true).ok)
+  return rt:get_player_snapshot("obs1")
 end
 
 describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)", function()
@@ -58,8 +74,8 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       y = SpatialTopology.L2_Y,
       z = 2.5,
     })
-    eliteThrone.protectedEnd = 0.0
-    eliteThrone.heldItem = HELD_ITEM.TELEPORT
+    feed_bot_item(rt1, host1, eliteThrone.userId, HELD_ITEM.TELEPORT)
+    assert.are.equal(HELD_ITEM.TELEPORT, rt1:get_player_snapshot(eliteThrone.userId).heldItem)
 
     local reachedThrone = false
     step_sim_ticks(host1, rt1, 140, function()
@@ -86,8 +102,8 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       y = SpatialTopology.L1_Y,
       z = 45.2,
     })
-    eliteNw.protectedEnd = 0.0
-    eliteNw.heldItem = HELD_ITEM.TELEPORT
+    feed_bot_item(rt2, host2, eliteNw.userId, HELD_ITEM.TELEPORT)
+    assert.are.equal(HELD_ITEM.TELEPORT, rt2:get_player_snapshot(eliteNw.userId).heldItem)
 
     local reachedNw = false
     step_sim_ticks(host2, rt2, 140, function()
@@ -116,8 +132,8 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       y = 0.0,
       z = 27.5,
     })
-    eliteCombo.protectedEnd = 0.0
-    eliteCombo.heldItem = HELD_ITEM.TELEPORT
+    feed_bot_item(rt3, host3, eliteCombo.userId, HELD_ITEM.TELEPORT)
+    assert.are.equal(HELD_ITEM.TELEPORT, rt3:get_player_snapshot(eliteCombo.userId).heldItem)
 
     local climbedNorth = false
     local crossedNarrowToCenter = false
@@ -141,7 +157,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_true(climbedNorth, "expected eliteCombo to climb ramp_sw_north onto sw_island_north")
     assert.is_true(crossedNarrowToCenter, "expected eliteCombo to jump+roll 4.5m onto sw_island_center while saving TELEPORT")
     assert.is_true(teleportedToSouth, "expected eliteCombo to cast 10.0m TELEPORT from [0.4m,1.5m] window onto 5.0m-deep sw_island_south")
-    assert.are.equal("", eliteCombo.heldItem)
+    assert.are.equal("", rt3:get_player_snapshot(eliteCombo.userId).heldItem)
   end)
 
   it("抵达 8.0m 起跳边缘前失去传送符时立即中止跨隙承诺并留在安全区或重新选路，绝不坠崖", function()
@@ -157,23 +173,25 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       y = SpatialTopology.L2_Y,
       z = 0.0,
     })
-    eliteAbortL2.protectedEnd = 0.0
-    eliteAbortL2.heldItem = HELD_ITEM.TELEPORT
+    feed_bot_item(rtA, hostA, eliteAbortL2.userId, HELD_ITEM.TELEPORT)
+    assert.are.equal(HELD_ITEM.TELEPORT, rtA:get_player_snapshot(eliteAbortL2.userId).heldItem)
 
     local hadCommittedWideGap = false
     local strippedTeleport = false
     local abortedCleanly = false
     step_sim_ticks(hostA, rtA, 180, function()
       local bx, by, bz = hostA.ports.world.get_player_position(eliteAbortL2.userId)
-      local st = rtA.botManager.bots[eliteAbortL2.userId].aiState
-      if st.gapPortal and st.gapPortal.id == "gap_l2_pad_to_throne" then
+      local aiSnap = rtA:get_room_snapshot().ai.bots[eliteAbortL2.userId]
+      if aiSnap and (aiSnap.gapPhase or 0) ~= 0 then
         hadCommittedWideGap = true
       end
       if (not strippedTeleport) and bx > -18.5 then
         strippedTeleport = true
-        eliteAbortL2.heldItem = ""
+        -- 拾取新道具替换传送符（标准玩法规则），模拟起跳前失去传送符
+        feed_bot_item(rtA, hostA, eliteAbortL2.userId, HELD_ITEM.POTION)
+        assert.are.equal(HELD_ITEM.POTION, rtA:get_player_snapshot(eliteAbortL2.userId).heldItem)
       end
-      if strippedTeleport and st.gapPortal == nil and (st.gapPhase or 0) == 0 then
+      if strippedTeleport and aiSnap and (aiSnap.gapPhase or 0) == 0 then
         abortedCleanly = true
       end
       assert.is_true(by >= 7.05, string.format("eliteAbortL2 fell off L2 west pad: (%.2f, %.2f, %.2f)", bx, by, bz))
@@ -199,8 +217,8 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       y = SpatialTopology.L1_Y,
       z = 51.8,
     })
-    eliteAbortSw.protectedEnd = 0.0
-    eliteAbortSw.heldItem = HELD_ITEM.TELEPORT
+    feed_bot_item(rtB, hostB, eliteAbortSw.userId, HELD_ITEM.TELEPORT)
+    assert.are.equal(HELD_ITEM.TELEPORT, rtB:get_player_snapshot(eliteAbortSw.userId).heldItem)
 
     local strippedSw = false
     local hitEastFallback = false
@@ -208,7 +226,8 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       local bx, by, bz = hostB.ports.world.get_player_position(eliteAbortSw.userId)
       if (not strippedSw) and bz > 54.2 then
         strippedSw = true
-        eliteAbortSw.heldItem = ""
+        feed_bot_item(rtB, hostB, eliteAbortSw.userId, HELD_ITEM.POTION)
+        assert.are.equal(HELD_ITEM.POTION, rtB:get_player_snapshot(eliteAbortSw.userId).heldItem)
       end
       assert.is_true(by >= 3.35, string.format("eliteAbortSw fell off island after losing TELEPORT: (%.2f, %.2f, %.2f)", bx, by, bz))
       assert.is_true(bz <= 57.05, string.format("eliteAbortSw crossed south cliff Z=57.0 without TELEPORT: z=%.2f", bz))
@@ -264,19 +283,18 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
 
     rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, host.ports.clock.rand)
     local lod2Caster = rt:spawn_bot({ tier = "elite", archetype = "farmer", x = -20.5, y = SpatialTopology.L2_Y, z = -1.2 })
-    lod2Caster.protectedEnd = 0.0
-    lod2Caster.heldItem = HELD_ITEM.TELEPORT
+    feed_bot_item(rt, host, lod2Caster.userId, HELD_ITEM.TELEPORT)
 
     local lod2Loser = rt:spawn_bot({ tier = "elite", archetype = "farmer", x = -20.5, y = SpatialTopology.L2_Y, z = 1.2 })
-    lod2Loser.protectedEnd = 0.0
-    lod2Loser.heldItem = HELD_ITEM.TELEPORT
+    feed_bot_item(rt, host, lod2Loser.userId, HELD_ITEM.TELEPORT)
 
-    local stCaster = rt.botManager.bots[lod2Caster.userId].aiState
-    local stLoser = rt.botManager.bots[lod2Loser.userId].aiState
     local bothCommitted = false
     for _ = 1, 30 do
       step_sim_ticks(host, rt, 1)
-      if stCaster.gapPhase ~= 0 and stLoser.gapPhase ~= 0 then
+      local aiBots = rt:get_room_snapshot().ai.bots
+      local sc = aiBots[lod2Caster.userId]
+      local sl = aiBots[lod2Loser.userId]
+      if sc and sl and (sc.gapPhase or 0) ~= 0 and (sl.gapPhase or 0) ~= 0 then
         bothCommitted = true
         break
       end
@@ -284,11 +302,22 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_true(bothCommitted, "expected both elite bots to commit to gap_l2_pad_to_throne in LOD0")
 
     host:set_player_position(obs.userId, 90.0, 0.0, 90.0)
-    rt.botManager._lodDirty = true
-    lod2Loser.heldItem = ""
-    step_sim_ticks(host, rt, 1)
-    assert.are.equal(2, rt.botManager.bots[lod2Caster.userId].lodLevel)
-    assert.are.equal(2, rt.botManager.bots[lod2Loser.userId].lodLevel)
+    -- 令 lod2Loser 拾取新道具替换传送符，等待自然 LOD 周期刷新至 LOD2
+    feed_bot_item(rt, host, lod2Loser.userId, HELD_ITEM.POTION)
+    assert.are.equal(HELD_ITEM.POTION, rt:get_player_snapshot(lod2Loser.userId).heldItem)
+    local lod2Ready = false
+    for _ = 1, AiConfig.LOD.REFRESH_TICKS do
+      step_sim_ticks(host, rt, 1)
+      local aiBots = rt:get_room_snapshot().ai.bots
+      if aiBots[lod2Caster.userId].lodLevel == 2 and aiBots[lod2Loser.userId].lodLevel == 2 then
+        lod2Ready = true
+        break
+      end
+    end
+    assert.is_true(lod2Ready, "expected both bots to transition to LOD2")
+    local lodSnap = rt:get_room_snapshot().ai.bots
+    assert.are.equal(2, lodSnap[lod2Caster.userId].lodLevel)
+    assert.are.equal(2, lodSnap[lod2Loser.userId].lodLevel)
 
     local casterLandedOnThrone = false
     local loserAborted = false
@@ -296,17 +325,18 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       step_sim_ticks(host, rt, 1)
       local cx, cy, _ = host.ports.world.get_player_position(lod2Caster.userId)
       local lx, ly, _ = host.ports.world.get_player_position(lod2Loser.userId)
-      if stLoser.gapPhase == 0 and stLoser.gapPortal == nil then
+      local aiBots = rt:get_room_snapshot().ai.bots
+      if (aiBots[lod2Loser.userId].gapPhase or 0) == 0 then
         loserAborted = true
       end
       assert.is_true(ly >= 7.05 and lx <= -14.95, "LOD2 loser must abort cleanly on west pad without falling")
-      if cx >= -7.0 and cx <= 7.0 and cy >= 7.10 and stCaster.gapPhase == 0 then
+      if cx >= -7.0 and cx <= 7.0 and cy >= 7.10 and (aiBots[lod2Caster.userId].gapPhase or 0) == 0 then
         casterLandedOnThrone = true
         break
       end
     end
     assert.is_true(loserAborted, "LOD2 in-flight bot without TELEPORT must abort wide gap commitment immediately")
     assert.is_true(casterLandedOnThrone, "LOD2 in-flight bot with TELEPORT must cast TELEPORT and finish landing via lightweight continuation")
-    assert.are.equal("", lod2Caster.heldItem)
+    assert.are.equal("", rt:get_player_snapshot(lod2Caster.userId).heldItem)
   end)
 end)

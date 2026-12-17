@@ -1099,6 +1099,7 @@ function SeHost.start(rawEnv, opts)
 
   local sessionDock = nil
   local activeSessionPlayer = {}
+  local joinedPlayers = {}
   local stopped = false
 
   local function make_player_session_epoch(player, userId, key)
@@ -1116,9 +1117,10 @@ function SeHost.start(rawEnv, opts)
         end
         pendingDock:drop("poll")
         trackers.chars[userId] = char
-        if runtime:get_player_snapshot(userId) then
+        if joinedPlayers[userId] then
           host.world.configure_character(userId)
         else
+          joinedPlayers[userId] = true
           runtime:on_player_join(userId, name)
         end
       end
@@ -1128,6 +1130,7 @@ function SeHost.start(rawEnv, opts)
         local ownsSession = (activeSessionPlayer[key] == player)
         if ownsSession then
           activeSessionPlayer[key] = nil
+          joinedPlayers[userId] = nil
           runtime:on_player_leave(userId)
         end
         if trackers.players[userId] == player then
@@ -1268,6 +1271,7 @@ function SeHost.start(rawEnv, opts)
   end
 
   host.platform.bind_to_close(function()
+    joinedPlayers = {}
     runtime:on_close()
   end)
 

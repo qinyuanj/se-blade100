@@ -12,6 +12,20 @@ local function next_helper_id(prefix)
   return prefix .. tostring(helperSeq)
 end
 
+local function sorted_keys(tbl)
+  local keys = {}
+  if type(tbl) ~= "table" then
+    return keys
+  end
+  for k in pairs(tbl) do
+    keys[#keys + 1] = k
+  end
+  table.sort(keys, function(a, b)
+    return tostring(a) < tostring(b)
+  end)
+  return keys
+end
+
 -- 从宿主同步属性重建刀阵旋转锚点，避免读取 Runtime 内部 player.anchor
 function CombatTestHelpers.get_anchor_from_attrs(attrs)
   assert(type(attrs) == "table", "expected character attrs table")
@@ -448,8 +462,9 @@ function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
 
   local spawnerUid = gmUserId or tempSeed
   if not spawnerUid then
-    for uid, p in pairs(roomSnap.players) do
-      if not p.isBot and not p.isDummy then
+    for _, uid in ipairs(sorted_keys(roomSnap.players)) do
+      local p = roomSnap.players[uid]
+      if p and not p.isBot and not p.isDummy then
         spawnerUid = uid
         break
       end
@@ -474,8 +489,9 @@ function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
     if not res.ok and res.reason == "quota_exceeded" then
       -- 敲碎一个非目标冰块释放配额
       local blocks = host:get_ice_blocks()
-      for id, b in pairs(blocks) do
-        if not excludeIds[id] then
+      for _, id in ipairs(sorted_keys(blocks)) do
+        local b = blocks[id]
+        if b and not excludeIds[id] then
           local breaker = tempSeed or spawnerUid
           host:set_player_position(breaker, b.x - 2.0, b.y, b.z)
           local breakGuard = 0
@@ -549,11 +565,6 @@ function CombatTestHelpers.spawn_kill_drop(host, rt, opts)
     rt:on_player_join(killerId, opts.killerName or killerId)
     CombatTestHelpers.gm_reset_stats(rt, killerId)
     CombatTestHelpers.gm_upgrade(rt, killerId, "lv", 19)
-  else
-    if killerSnap.isProtected then
-      CombatTestHelpers.gm_reset_stats(rt, killerId)
-      CombatTestHelpers.gm_upgrade(rt, killerId, "lv", 19)
-    end
   end
 
   local victimSnap = rt:get_player_snapshot(victimId)
@@ -584,8 +595,10 @@ function CombatTestHelpers.spawn_kill_drop(host, rt, opts)
     rt:on_player_leave(victimId)
   end
 
-  for id, drop in pairs(host:get_world_drops()) do
-    if not existingDropIds[id] then
+  local drops = host:get_world_drops()
+  for _, id in ipairs(sorted_keys(drops)) do
+    local drop = drops[id]
+    if drop and not existingDropIds[id] then
       return id, drop
     end
   end

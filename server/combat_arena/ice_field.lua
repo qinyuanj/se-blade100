@@ -227,20 +227,23 @@ local function collect_held_stock_counts(blocks, worldDrops)
   return counts
 end
 
+local function resolve_refill_opts(opts)
+  if type(opts) == "number" then
+    return opts, nil, nil
+  end
+  if type(opts) == "table" then
+    return opts.now or 0.0, opts.worldDrops, opts
+  end
+  return 0.0, nil, nil
+end
+
 function IceField.refill(field, target, alivePositions, rand, onSpawn, opts, userCtx)
   local quota = Spawner.refill_quota(field.count, target)
   if quota <= 0 then
     return 0
   end
 
-  local tNow = 0.0
-  local worldDrops = nil
-  if type(opts) == "number" then
-    tNow = opts
-  elseif type(opts) == "table" then
-    tNow = opts.now or 0.0
-    worldDrops = opts.worldDrops
-  end
+  local tNow, worldDrops = resolve_refill_opts(opts)
 
   field.dropBag = field.dropBag or Spawner.new_drop_bag()
   local stockCounts = collect_held_stock_counts(field.blocks, worldDrops)
@@ -321,15 +324,10 @@ function IceField.step_refill(field, playerCount, alivePositionsOrFn, rand, opts
   if not IceField.tick_refill(field) then
     return 0, false, 0
   end
-  local tNow = 0.0
-  if type(opts) == "number" then
-    tNow = opts
-  elseif type(opts) == "table" then
-    tNow = opts.now or 0.0
-  end
+  local tNow, _, recycleOpts = resolve_refill_opts(opts)
   local target = Spawner.target_ice_count(playerCount)
   local alivePositions = type(alivePositionsOrFn) == "function" and alivePositionsOrFn(userCtx) or alivePositionsOrFn
-  local recycled = IceField.recycle_idle(field, tNow, alivePositions, onRemoved, nil, userCtx)
+  local recycled = IceField.recycle_idle(field, tNow, alivePositions, onRemoved, recycleOpts, userCtx)
   local spawned = IceField.refill(field, target, alivePositions, rand, onSpawn, opts, userCtx)
   return spawned, true, recycled
 end

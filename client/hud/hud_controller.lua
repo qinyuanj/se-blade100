@@ -330,6 +330,7 @@ function HudController.new(port)
   return self
 end
 
+-- 返回统一 HUD 视图快照（视图级只读约定：浅引用，调用方禁止修改返回的嵌套表）
 function HudController:get_snapshot()
   return build_snapshot(self)
 end
