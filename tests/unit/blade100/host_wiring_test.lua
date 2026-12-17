@@ -1,12 +1,12 @@
-local SeHost = require("server.app.api").SeHost
+local Host = require("server.app.api").Host
 local Config = require("common.kernel.api").Config
-local SeHostTestEnv = require("tests.support.se_host_test_env")
+local HostTestEnv = require("tests.support.host_test_env")
 
-local make_signal = SeHostTestEnv.make_signal
+local make_signal = HostTestEnv.make_signal
 
-describe("se_host SE 引擎适配连线", function()
+describe("host SE 引擎适配连线", function()
   it("连接 PlayerAdded/CharacterAdded/Heartbeat/PlayerRemoving/BindToClose 并同步控制器与属性", function()
-    local _, driver = SeHostTestEnv.create()
+    local _, driver = HostTestEnv.create()
     local started = driver.start_host()
     assert.is_not_nil(started.runtime)
     assert.are.equal(1, driver.get_close_count())
@@ -72,7 +72,7 @@ describe("se_host SE 引擎适配连线", function()
   end)
 
   it("在 SE 环境中创建/区分普通与稀有冰封 WorldUnit 并下发 HUD 与 FX RemoteEvent", function()
-    local _, driver = SeHostTestEnv.create()
+    local _, driver = HostTestEnv.create()
     local started = driver.start_host()
     driver.add_player("u1", "P1")
 
@@ -131,7 +131,7 @@ describe("se_host SE 引擎适配连线", function()
   end)
 
   it("GoodsPurchaseCompleted 兼容 userdata、metatable 代理与直接 uid，并支持透传 txId 幂等拦截", function()
-    local _, driver = SeHostTestEnv.create()
+    local _, driver = HostTestEnv.create()
     local started = driver.start_host()
 
     local tmpFile = assert(io.tmpfile())
@@ -216,7 +216,7 @@ describe("se_host SE 引擎适配连线", function()
   end)
 
   it("按需动态攀爬门控缓存幂等、假人永禁/玩家常开不变式、滚动触发与眩晕/阵亡强制复位 (#109)", function()
-    local _, driver = SeHostTestEnv.create()
+    local _, driver = HostTestEnv.create()
     local started = driver.start_host()
     local world = started.host.world
 
@@ -275,21 +275,21 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_false(botUnit.Controller.stateEnabled.Climbing)
   end)
 
-  it("SeHost.start 默认开启 AI 填房，仅显式 opts.aiEnabled=false 关闭且忽略 rawEnv.aiEnabled", function()
-    local envDefault, _ = SeHostTestEnv.create()
+  it("Host.start 默认开启 AI 填房，仅显式 opts.aiEnabled=false 关闭且忽略 rawEnv.aiEnabled", function()
+    local envDefault, _ = HostTestEnv.create()
     envDefault.aiEnabled = false
-    local startedDefault = SeHost.start(envDefault)
+    local startedDefault = Host.start(envDefault)
     assert.is_true(startedDefault.runtime:get_room_snapshot().ai.enabled)
     startedDefault.stop()
 
-    local envGlobal, _ = SeHostTestEnv.create()
+    local envGlobal, _ = HostTestEnv.create()
     local savedGlobals = {}
     for k, v in pairs(envGlobal) do
       savedGlobals[k] = rawget(_G, k)
       rawset(_G, k, v)
     end
     local okNoArg, errNoArg = pcall(function()
-      local startedNoArg = SeHost.start()
+      local startedNoArg = Host.start()
       assert.is_true(startedNoArg.runtime:get_room_snapshot().ai.enabled)
       startedNoArg.stop()
     end)
@@ -298,15 +298,15 @@ describe("se_host SE 引擎适配连线", function()
     end
     assert.is_true(okNoArg, tostring(errNoArg))
 
-    local envDisabled, _ = SeHostTestEnv.create()
-    local startedDisabled = SeHost.start(envDisabled, { aiEnabled = false })
+    local envDisabled, _ = HostTestEnv.create()
+    local startedDisabled = Host.start(envDisabled, { aiEnabled = false })
     assert.is_false(startedDisabled.runtime:get_room_snapshot().ai.enabled)
     startedDisabled.stop()
   end)
 
-  it("服务端 SeHost 为冰块与掉落物传入默认皮肤、接地/特效中心高度校准并支持更新与销毁", function()
-    local env, driver = SeHostTestEnv.create()
-    local host = SeHost.create(env)
+  it("服务端 Host 为冰块与掉落物传入默认皮肤、接地/特效中心高度校准并支持更新与销毁", function()
+    local env, driver = HostTestEnv.create()
+    local host = Host.create(env)
     local world = host.world
     local created = driver.get_created_units()
 
@@ -358,7 +358,7 @@ describe("se_host SE 引擎适配连线", function()
   end)
 
   it("红名缩放以 Vector3 调用 EggyUnit:SetScale，并在阵亡清除红名后恢复 (1,1,1)", function()
-    local _, driver = SeHostTestEnv.create()
+    local _, driver = HostTestEnv.create()
     local started = driver.start_host()
     local _, char = driver.add_player("uRed", "RedHero")
 

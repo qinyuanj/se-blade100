@@ -1,8 +1,8 @@
 local Runtime = require("server.app.runtime")
-local SeHost = require("server.app.se_host")
+local Host = require("server.app.host")
 
 return {
-  start = SeHost.start,
+  start = Host.start,
   Runtime = Runtime,
-  SeHost = SeHost,
+  Host = Host,
 }

@@ -1,6 +1,6 @@
-local SeHost = require("server.app.api").SeHost
+local Host = require("server.app.api").Host
 
-local SeHostTestEnv = {}
+local HostTestEnv = {}
 
 local function make_vec3(x, y, z)
   return { x = x or 0, y = y or 0, z = z or 0 }
@@ -28,7 +28,7 @@ local function make_controller()
   }
 end
 
-function SeHostTestEnv.make_signal()
+function HostTestEnv.make_signal()
   local listeners = {}
   local sig = {}
   function sig:Connect(fn)
@@ -63,7 +63,7 @@ function SeHostTestEnv.make_signal()
   return sig
 end
 
-function SeHostTestEnv.make_char(opts)
+function HostTestEnv.make_char(opts)
   opts = opts or {}
   local lookVector = opts.lookVector or { x = 0, y = 0, z = -1 }
   local pos = opts.pos or make_vec3(0, 2, 0)
@@ -118,14 +118,14 @@ function SeHostTestEnv.make_char(opts)
   }
 end
 
-function SeHostTestEnv.create(opts)
+function HostTestEnv.create(opts)
   opts = opts or {}
   local serverTime = opts.startTime or 0.0
   local closeCallbacks = {}
-  local playerAdded = SeHostTestEnv.make_signal()
-  local playerRemoving = SeHostTestEnv.make_signal()
-  local heartbeat = SeHostTestEnv.make_signal()
-  local purchaseCompleted = SeHostTestEnv.make_signal()
+  local playerAdded = HostTestEnv.make_signal()
+  local playerRemoving = HostTestEnv.make_signal()
+  local heartbeat = HostTestEnv.make_signal()
+  local purchaseCompleted = HostTestEnv.make_signal()
   local playerById = {}
   local createdUnits = {}
   local remoteEvents = {}
@@ -317,7 +317,7 @@ function SeHostTestEnv.create(opts)
           remoteEvents[name] = {
             name = name,
             Name = name,
-            OnServerEvent = SeHostTestEnv.make_signal(),
+            OnServerEvent = HostTestEnv.make_signal(),
             sentAll = sentAll,
             sentClient = sentClient,
             FireAllClients = function(_, args)
@@ -348,13 +348,13 @@ function SeHostTestEnv.create(opts)
     elseif type(charOrFalse) == "table" then
       char = charOrFalse
     else
-      char = SeHostTestEnv.make_char()
+      char = HostTestEnv.make_char()
     end
     return {
       UserId = userId,
       Character = char,
-      CharacterAdded = SeHostTestEnv.make_signal(),
-      LoseClient = SeHostTestEnv.make_signal(),
+      CharacterAdded = HostTestEnv.make_signal(),
+      LoseClient = HostTestEnv.make_signal(),
       GetName = function()
         return name or tostring(userId)
       end,
@@ -386,7 +386,7 @@ function SeHostTestEnv.create(opts)
     end,
     add_player = function(userId, name, addOpts)
       addOpts = addOpts or {}
-      local char = addOpts.char or SeHostTestEnv.make_char()
+      local char = addOpts.char or HostTestEnv.make_char()
       local player = make_player(userId, name, false)
       playerById[userId] = player
       playerAdded:Fire(player)
@@ -433,11 +433,11 @@ function SeHostTestEnv.create(opts)
           merged[k] = v
         end
       end
-      return SeHost.start(env, merged)
+      return Host.start(env, merged)
     end,
   }
 
   return env, driver
 end
 
-return SeHostTestEnv
+return HostTestEnv

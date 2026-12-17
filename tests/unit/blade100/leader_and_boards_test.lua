@@ -598,7 +598,7 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
 end)
 
 describe("blade100 global OrderedDataStore throttling, 100-player flush & BindToClose (R-054)", function()
-  local SeHostTestEnv = require("tests.support.se_host_test_env")
+  local HostTestEnv = require("tests.support.host_test_env")
 
   it("严格节流：击杀不直写库，仅死亡结算(有脏数据时)/离房/60s批量刷盘触发写入", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 806 })
@@ -738,8 +738,8 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal(100, totalRespawns)
   end)
 
-  it("SeHost 接入真实 OrderedDataStore 实现增量写入与全服 Top10 查询及 BindToClose 兜底", function()
-    local _, driver = SeHostTestEnv.create({ enableOrderedDataStore = true })
+  it("Host 接入真实 OrderedDataStore 实现增量写入与全服 Top10 查询及 BindToClose 兜底", function()
+    local _, driver = HostTestEnv.create({ enableOrderedDataStore = true })
 
     local started = driver.start_host()
     local _, charK = driver.add_player("se_k", "se_k")

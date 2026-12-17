@@ -391,8 +391,8 @@ describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", func
   end)
 end)
 
-describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", function()
-  local SeHostTestEnv = require("tests.support.se_host_test_env")
+describe("blade100 #7/#8 reservation, 60s cap & Host respawn loop wiring", function()
+  local HostTestEnv = require("tests.support.host_test_env")
 
   it("连续 26 次复活达 60s 等待上限并完整步进复活；AutoRespawn 后保留 deathSnapshot 供 #7 补恢复，KeepRespawn 路径保留 runStats 与 heldItem", function()
     local host = FakeHost.new({
@@ -471,8 +471,8 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal(0.0, heroKeep.invulnerableEnd)
   end)
 
-  it("SeHost 全链路驱动阵亡、复活倒计时下发、8s 后免费复活与角色显隐/属性恢复", function()
-    local _, driver = SeHostTestEnv.create()
+  it("Host 全链路驱动阵亡、复活倒计时下发、8s 后免费复活与角色显隐/属性恢复", function()
+    local _, driver = HostTestEnv.create()
     local started = driver.start_host()
     local _, charK = driver.add_player("uK", "uK")
     local _, charV = driver.add_player("uV", "uV")

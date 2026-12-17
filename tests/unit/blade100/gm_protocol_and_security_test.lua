@@ -3,11 +3,11 @@ local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
 local Economy = require("server.shop_rank.api").Economy
-local SeHostTestEnv = require("tests.support.se_host_test_env")
+local HostTestEnv = require("tests.support.host_test_env")
 local ClientInit = require("client.app.api").Bootstrap
 local Stats = require("common.kernel.api").Stats
 
-local make_signal = SeHostTestEnv.make_signal
+local make_signal = HostTestEnv.make_signal
 
 local function make_mock_client_env(isStudioReturn)
   local created = {}
@@ -361,7 +361,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
   end)
 end)
 
-describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户端 UiGmPanel / ClientInit）", function()
+describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户端 UiGmPanel / ClientInit）", function()
   after_each(function()
     ClientInit.Destroy()
   end)
@@ -410,16 +410,16 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     assert.are.equal("missing_player", missingRes.reason)
   end)
 
-  it("SeHost 非 Studio 跳过创建 Blade100_GM；Studio 下绑定通道并在 send_ui/prompt_goods 跳过假人", function()
-    local _, drvNonStudio = SeHostTestEnv.create({ isStudio = false })
+  it("Host 非 Studio 跳过创建 Blade100_GM；Studio 下绑定通道并在 send_ui/prompt_goods 跳过假人", function()
+    local _, drvNonStudio = HostTestEnv.create({ isStudio = false })
     drvNonStudio.start_host()
     assert.is_nil(drvNonStudio.get_remote_event(Config.EVENTS.GM))
 
-    local _, drvNoMethod = SeHostTestEnv.create({ isStudio = nil })
+    local _, drvNoMethod = HostTestEnv.create({ isStudio = nil })
     drvNoMethod.start_host()
     assert.is_nil(drvNoMethod.get_remote_event(Config.EVENTS.GM))
 
-    local envStudio, drvStudio = SeHostTestEnv.create({ isStudio = true })
+    local envStudio, drvStudio = HostTestEnv.create({ isStudio = true })
     local started = drvStudio.start_host()
     drvStudio.add_player("u1", "Operator")
 
@@ -535,7 +535,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
       }
     end
 
-    local serverEnv, serverDrv = SeHostTestEnv.create({ isStudio = true })
+    local serverEnv, serverDrv = HostTestEnv.create({ isStudio = true })
     local srvPlayer = {
       UserId = "se_uid_1",
       Character = {

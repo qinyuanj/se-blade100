@@ -276,7 +276,7 @@ describe("repo mechanical contracts", function()
       end
     end
     for _, path in ipairs(list_lua_files("server/app")) do
-      if path ~= "server/app/se_host.lua" then
+      if path ~= "server/app/host.lua" then
         check_no_engine_globals(path, strip_comments_and_strings(read_text(path)))
       end
     end
@@ -703,27 +703,29 @@ describe("repo mechanical contracts", function()
 
     local ServerAppApi = require("server.app.api")
     assert.is_table(ServerAppApi.Runtime)
-    assert.is_table(ServerAppApi.SeHost)
+    assert.is_table(ServerAppApi.Host)
     assert.is_function(ServerAppApi.start)
-    assert.are.same({ "Runtime", "SeHost", "start" }, sorted_keys(ServerAppApi))
+    assert.are.same({ "Host", "Runtime", "start" }, sorted_keys(ServerAppApi))
+    assert.is_nil(ServerAppApi["Se" .. "Host"], "服务端门面不得保留旧宿主别名")
+    assert.are.same({ "create", "start" }, sorted_keys(ServerAppApi.Host))
 
     -- 校验服务端宿主 Seam 按五领域（clock/world/net/storage/platform）分组，
-    -- 且 SeHost 与传入 Runtime 的 FakeHost 纯宿主端口对象（fake.ports）100% 同构、无测试辅助混入、无过渡扁平别名 (#140/#142)
-    local SeHostTestEnv = require("tests.support.se_host_test_env")
+    -- 且 Host 与传入 Runtime 的 FakeHost 纯宿主端口对象（fake.ports）100% 同构、无测试辅助混入、无过渡扁平别名 (#140/#142)
+    local HostTestEnv = require("tests.support.host_test_env")
     local FakeHost = require("tests.support.fake_host")
-    local seEnv = SeHostTestEnv.create()
-    local seHost = ServerAppApi.SeHost.create(seEnv)
+    local hostEnv = HostTestEnv.create()
+    local serverHost = ServerAppApi.Host.create(hostEnv)
     local expectedServerPorts = { "clock", "net", "platform", "storage", "world" }
-    assert.is_nil(getmetatable(seHost), "SeHost 返回的宿主端口表不得挂载隐式 metatable")
+    assert.is_nil(getmetatable(serverHost), "Host 返回的宿主端口表不得挂载隐式 metatable")
     assert.are.same(
       expectedServerPorts,
-      sorted_keys(seHost),
-      "SeHost.create 返回的服务端宿主实例顶层仅允许暴露 clock/world/net/storage/platform 五个领域子端口"
+      sorted_keys(serverHost),
+      "Host.create 返回的服务端宿主实例顶层仅允许暴露 clock/world/net/storage/platform 五个领域子端口"
     )
-    assert.is_nil(seHost._trackedPlayers, "SeHost 返回宿主表不得泄露内部跟踪表 _trackedPlayers")
-    assert.is_nil(seHost._trackedChars, "SeHost 返回宿主表不得泄露内部跟踪表 _trackedChars")
-    assert.is_function(seHost.world.set_climb_enabled, "ADR-0003: world 子端口须保留按单位动态开关攀爬 set_climb_enabled")
-    assert.is_function(seHost.world.roll_player, "ADR-0003: world 子端口须保留触发翻滚 roll_player")
+    assert.is_nil(serverHost._trackedPlayers, "Host 返回宿主表不得泄露内部跟踪表 _trackedPlayers")
+    assert.is_nil(serverHost._trackedChars, "Host 返回宿主表不得泄露内部跟踪表 _trackedChars")
+    assert.is_function(serverHost.world.set_climb_enabled, "ADR-0003: world 子端口须保留按单位动态开关攀爬 set_climb_enabled")
+    assert.is_function(serverHost.world.roll_player, "ADR-0003: world 子端口须保留触发翻滚 roll_player")
 
     local fakeCtrl = FakeHost.new()
     local fakePorts = fakeCtrl.ports
@@ -747,17 +749,17 @@ describe("repo mechanical contracts", function()
         fakeCtrl[subPort],
         "FakeHost 测试控制句柄顶层不得重复挂载子端口 " .. subPort .. "（防止误将控制句柄当作宿主端口传入 Runtime）"
       )
-      assert.is_table(seHost[subPort], "SeHost 缺失领域子端口: " .. subPort)
+      assert.is_table(serverHost[subPort], "Host 缺失领域子端口: " .. subPort)
       assert.is_table(fakePorts[subPort], "FakeHost.ports 缺失领域子端口: " .. subPort)
-      local seMethods = sorted_keys(seHost[subPort])
+      local hostMethods = sorted_keys(serverHost[subPort])
       local fakeMethods = sorted_keys(fakePorts[subPort])
       assert.are.same(
-        seMethods,
+        hostMethods,
         fakeMethods,
-        "SeHost 与 FakeHost.ports 的 " .. subPort .. " 端口方法集合须 100% 同构"
+        "Host 与 FakeHost.ports 的 " .. subPort .. " 端口方法集合须 100% 同构"
       )
-      for _, methodName in ipairs(seMethods) do
-        assert.is_function(seHost[subPort][methodName], "SeHost." .. subPort .. "." .. methodName .. " 须为函数")
+      for _, methodName in ipairs(hostMethods) do
+        assert.is_function(serverHost[subPort][methodName], "Host." .. subPort .. "." .. methodName .. " 须为函数")
         assert.is_function(fakePorts[subPort][methodName], "FakeHost.ports." .. subPort .. "." .. methodName .. " 须为函数")
         assert.is_nil(fakePorts[methodName], "FakeHost.ports 禁止暴露旧扁平宿主方法别名: " .. methodName)
         assert.is_nil(fakeCtrl[methodName], "FakeHost 测试控制句柄禁止暴露旧扁平宿主方法别名: " .. methodName)
@@ -1186,7 +1188,7 @@ describe("repo mechanical contracts", function()
     end
 
     for _, path in ipairs(list_lua_files("server/app")) do
-      if path ~= "server/app/api.lua" and path ~= "server/app/se_host.lua" and path ~= "server/app/runtime.lua" then
+      if path ~= "server/app/api.lua" and path ~= "server/app/host.lua" and path ~= "server/app/runtime.lua" then
         local collabCode = strip_comments_only(read_text(path))
         for mod in collabCode:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
           assert.are_not.equal(
@@ -1197,6 +1199,65 @@ describe("repo mechanical contracts", function()
         end
       end
     end
+  end)
+
+  it("adapter 命名契约：旧服务端宿主符号、模块路径与测试替身路径不再存在", function()
+    local legacySlug = "se" .. "_host"
+    local legacySymbol = "Se" .. "Host"
+    for _, legacyPath in ipairs({
+      "server/app/" .. legacySlug .. ".lua",
+      "tests/support/" .. legacySlug .. "_test_env.lua",
+      "tests/unit/blade100/" .. legacySlug .. "_wiring_test.lua",
+      "tests/unit/blade100/" .. legacySlug .. "_spoke_lifecycle_test.lua",
+    }) do
+      assert.is_nil(
+        lfs.attributes(legacyPath),
+        "旧服务端宿主 adapter 文件不得继续存在: " .. legacyPath
+      )
+    end
+
+    local files = {}
+    local function collect_text_files(root, out)
+      local attr = lfs.attributes(root)
+      if not attr then
+        return
+      end
+      if attr.mode == "file" then
+        if root:match("%.lua$") or root:match("%.md$") or root:match("%.json$") or root:match("%.txt$") then
+          out[#out + 1] = root
+        end
+        return
+      end
+      if attr.mode ~= "directory" then
+        return
+      end
+      for entry in lfs.dir(root) do
+        if entry ~= "." and entry ~= ".." then
+          collect_text_files(root .. "/" .. entry, out)
+        end
+      end
+    end
+    for _, root in ipairs({ "common", "server", "client", "tests", "tools", "docs" }) do
+      collect_text_files(root, files)
+    end
+    for entry in lfs.dir(".") do
+      if entry ~= "." and entry ~= ".." and entry:match("%.md$") then
+        files[#files + 1] = entry
+      end
+    end
+    table.sort(files)
+
+    local hits = {}
+    for _, path in ipairs(files) do
+      local content = read_text(path)
+      if content:find(legacySymbol, 1, true) then
+        hits[#hits + 1] = path .. ": legacy host symbol"
+      end
+      if content:find(legacySlug, 1, true) then
+        hits[#hits + 1] = path .. ": legacy host slug"
+      end
+    end
+    assert.are.same({}, hits, "旧服务端宿主 adapter 命名不得残留于源码、测试或文档")
   end)
 
   it("spoke 供应链与三端依赖边界契约：版本台账、LF 无 BOM、零幽灵文件、仅编排层经 api.lua 引用", function()
@@ -1296,7 +1357,7 @@ describe("repo mechanical contracts", function()
           ["client/app/bootstrap.lua"] = true,
           ["client/hud/hud_controller.lua"] = true,
           ["client/world_fx/se_world_adapter.lua"] = true,
-          ["server/app/se_host.lua"] = true,
+          ["server/app/host.lua"] = true,
         },
       },
     }
