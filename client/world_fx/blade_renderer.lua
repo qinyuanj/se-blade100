@@ -51,10 +51,20 @@ local ICE_SQUASH_OVERSHOOT_Y = COMBAT_JUICE.ICE_SQUASH_OVERSHOOT_Y or 1.09
 local ICE_SQUASH_OVERSHOOT_XZ = COMBAT_JUICE.ICE_SQUASH_OVERSHOOT_XZ or 0.95
 local HITSTOP_DURATION = COMBAT_JUICE.HITSTOP_DURATION or 0.045
 local HITSTOP_COOLDOWN = COMBAT_JUICE.HITSTOP_COOLDOWN or 0.25
+local FRESNEL_PROTECTED = Config.FRESNEL_PROTECTED or EMPTY_TABLE
+local PROTECTED_BLADE_R = FRESNEL_PROTECTED.r or 210
+local PROTECTED_BLADE_G = FRESNEL_PROTECTED.g or 245
+local PROTECTED_BLADE_B = FRESNEL_PROTECTED.b or 255
+local PROTECTED_BLADE = VisualAssets.PROTECTED_BLADE or EMPTY_TABLE
+local PROTECTED_THICK_SCALE = PROTECTED_BLADE.THICKNESS_SCALE or 0.55
+local PROTECTED_PULSE_WINDOW_SEC = PROTECTED_BLADE.PULSE_WINDOW_SEC or 0.8
+local PROTECTED_PULSE_NORMAL_THICK_SCALE = PROTECTED_BLADE.PULSE_NORMAL_THICKNESS_SCALE or 0.85
+local PROTECTED_PULSE_HALF_PERIOD_SEC = PROTECTED_BLADE.PULSE_HALF_PERIOD_SEC or 0.10
 local TWO_PI = math.pi * 2.0
 local cos = math.cos
 local sin = math.sin
 local max = math.max
+local floor = math.floor
 local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y or 2.0
 
 local DEBUG_RING_SEGMENTS = 16
@@ -420,7 +430,7 @@ function BladeRenderer:_sync_fresnel(userId, attrs, now)
   end
 end
 
-function BladeRenderer:_render_player_blades(snap, now)
+function BladeRenderer:_render_player_blades(snap, renderNow, now)
   local syncBlade = self._visuals.sync_blade
   if not syncBlade then
     return
@@ -435,10 +445,11 @@ function BladeRenderer:_render_player_blades(snap, now)
     return
   end
 
-  local anchorTime = attrs[ATTR_ANCHOR_TIME] or now
+  local stateNow = now or renderNow
+  local anchorTime = attrs[ATTR_ANCHOR_TIME] or renderNow
   local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
   local omega = attrs[ATTR_OMEGA] or 0.0
-  local baseTheta = (anchorTheta + omega * (now - anchorTime)) % TWO_PI
+  local baseTheta = (anchorTheta + omega * (renderNow - anchorTime)) % TWO_PI
 
   local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
   local level = attrs[ATTR_LEVEL] or BASE_LEVEL
@@ -446,6 +457,25 @@ function BladeRenderer:_render_player_blades(snap, now)
   local color = visual.color
   local r, g, b = color.r, color.g, color.b
   local thickScale = visual.thicknessScale
+
+  -- 保护态刀阵视觉覆盖与解除前高频离散脉冲（严格遵守 无敌 > 保护，按实时 now 与菲涅尔同帧同步）
+  local invulnerableEnd = attrs[ATTR_INVULNERABLE_END]
+  local protectedEnd = attrs[ATTR_PROTECTED_END]
+  if not (invulnerableEnd ~= nil and invulnerableEnd > stateNow)
+    and protectedEnd ~= nil and protectedEnd > stateNow
+  then
+    local remain = protectedEnd - stateNow
+    if remain <= PROTECTED_PULSE_WINDOW_SEC
+      and (floor(remain / PROTECTED_PULSE_HALF_PERIOD_SEC) % 2 == 1)
+    then
+      thickScale = thickScale * PROTECTED_PULSE_NORMAL_THICK_SCALE
+    else
+      r = PROTECTED_BLADE_R
+      g = PROTECTED_BLADE_G
+      b = PROTECTED_BLADE_B
+      thickScale = thickScale * PROTECTED_THICK_SCALE
+    end
+  end
 
   local stepCos = STEP_COS[count]
   local stepSin = STEP_SIN[count]
@@ -545,7 +575,7 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
     end
     if inView then
       self:_sync_fresnel(uid, attrs, now)
-      self:_render_player_blades(snap, renderNow)
+      self:_render_player_blades(snap, renderNow, now)
       self:_render_player_held(snap)
       local isAlive = (state == STATE_ALIVE)
       if syncSpeedTrail and isAlive and attrs ~= nil then
