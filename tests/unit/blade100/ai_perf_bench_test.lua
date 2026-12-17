@@ -11,8 +11,7 @@ end
 describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", function()
   it("1 真人 + 99 Bot 连续步进 600 ticks：每帧 think 数 <= 16、LOD2 零半空卡滞、全员无 NaN 无越界（可选 perf gate）", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 9001 })
-    local rt = Runtime.new(host.ports, { aiEnabled = true })
-    rt:set_ai_target_population(100)
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 100 })
 
     rt:on_player_join("real_host", "BenchPlayer")
     host:set_player_position("real_host", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
@@ -21,7 +20,7 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
       local bot = rt:spawn_bot()
       assert.is_not_nil(bot)
     end
-    assert.are.equal(99, rt:get_bot_count())
+    assert.are.equal(99, rt:get_room_snapshot().counts.bots)
 
     local totalTicks = 600
     local dt = Config.FIXED_DT
@@ -93,7 +92,8 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
       end
 
       if tick % 60 == 0 then
-        for uid, p in pairs(rt.players or {}) do
+        local roomSnap = rt:get_room_snapshot()
+        for uid, p in pairs(roomSnap.players) do
           if p and (p.isBot == true or Config.is_bot_user_id(uid)) then
             local x, y, z = host.ports.world.get_player_position(uid)
             assert.is_true(is_finite_number(x))
@@ -149,7 +149,8 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
     assert.are.equal(0, lod2MidAirStuckCount, "expected zero LOD2 mid-air stuck bots")
     assert.is_true(stuckRatio <= 0.08, "wallStuckRatio=" .. tostring(stuckRatio))
 
-    for uid, p in pairs(rt.players or {}) do
+    local finalSnap = rt:get_room_snapshot()
+    for uid, p in pairs(finalSnap.players) do
       if p and (p.isBot == true or Config.is_bot_user_id(uid)) then
         local x, y, z = host.ports.world.get_player_position(uid)
         assert.is_true(is_finite_number(x))

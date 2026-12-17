@@ -557,8 +557,8 @@ function FakeHost.new(opts)
 
     local blocks = iceBlocks
     if type(runtimeOrIce) == "table" then
-      if type(runtimeOrIce.get_ice_blocks) == "function" then
-        blocks = runtimeOrIce:get_ice_blocks()
+      if type(runtimeOrIce.get_room_snapshot) == "function" then
+        blocks = runtimeOrIce:get_room_snapshot().iceBlocks
       else
         blocks = runtimeOrIce
       end
