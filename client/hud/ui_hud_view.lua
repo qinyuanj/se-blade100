@@ -54,8 +54,11 @@ function UiHudView:Init(ctx)
   local world = ctx.world
   local rootNode = ctx.rootNode
   local api = build_api(ctx)
-  local sw, sh = resolve_resolution(ctx)
-  local layout = UiLayout.Compute(sw, sh)
+  local layout = ctx.layout
+  if not (type(layout) == "table" and layout.hud and is_finite_number(layout.sw) and is_finite_number(layout.sh)) then
+    local sw, sh = resolve_resolution(ctx)
+    layout = UiLayout.Compute(sw, sh)
+  end
 
   self.ctx = ctx
   self.api = api

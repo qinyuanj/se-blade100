@@ -423,7 +423,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(0, #calls, "复活面板隐藏后不应因 hud_stats 触发冗余 UpdateRespawn")
   end)
 
-  it("on_open_leaderboards 复用响应式同步的最新榜单状态，无冗余 pull-then-update，且延迟解析 localUserId 自动重同步", function()
+  it("排行榜关闭态零后台刷新，打开瞬间同帧同步最新榜单且无额外空渲染，关闭后再次归零", function()
     local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
     local resolvedUid = nil
     local fx = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
@@ -450,6 +450,13 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       return origUpdateBoards(selfView, boards, uid)
     end
 
+    local miniBoardCalls = 0
+    local origMini = renderer.views.hud.UpdateMiniBoard
+    renderer.views.hud.UpdateMiniBoard = function(selfView, leader, boards, uid)
+      miniBoardCalls = miniBoardCalls + 1
+      return origMini(selfView, leader, boards, uid)
+    end
+
     local openCalls = 0
     local origOpen = renderer.views.leaderboard.Open
     renderer.views.leaderboard.Open = function(selfView, tabKey)
@@ -468,23 +475,54 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       respawnBoard = {},
     })
     fx.stateSignal:Fire(payload)
-    assert.are.equal(1, updateBoardCalls)
-    assert.is_table(lastBoardsArg)
-    assert.is_nil(lastUidArg)
+    assert.are.equal(0, updateBoardCalls, "排行榜关闭期广播不得刷新完整榜单弹窗")
+    assert.are.equal(1, miniBoardCalls, "排行榜关闭期右上迷你榜须正常更新")
 
     resolvedUid = "p1"
     fx.frameSignal:Fire()
-    assert.are.equal(2, updateBoardCalls)
-    assert.are.equal("p1", lastUidArg)
+    assert.are.equal(0, updateBoardCalls, "关闭期 localUserId 变化也不得解冻完整榜单刷新")
 
-    local beforeOpenUpdates = updateBoardCalls
+    -- 打开瞬间先触发可见态回调完成同帧同步，再展示最新排名
     renderer.views.hud.ctx.onOpenLeaderboards()
     assert.are.equal(1, openCalls)
-    assert.are.equal(beforeOpenUpdates, updateBoardCalls, "on_open_leaderboards 不应重复手动拉取并调用 UpdateLeaderboards")
+    assert.are.equal(1, updateBoardCalls, "打开瞬间须同步最新榜单一次")
+    assert.are.equal(lastBoardsArg, renderer.hud.signals.leaderboards:now())
+    assert.are.equal("p1", lastUidArg)
     assert.is_true(renderer.views.leaderboard:IsOpen())
     assert.is_true(fx.byName.mask_leaderboards.Visible)
-    assert.are.equal(lastBoardsArg, renderer.views.leaderboard._lastBoardState)
-    assert.are.equal("p1", renderer.views.leaderboard._lastLocalUserId)
+    assert.are.equal("Ace", fx.byName.label_rowName_1.Text)
+    assert.are.equal("Hero (你)", fx.byName.label_rowName_2.Text)
+    assert.are.equal("我", fx.byName.label_rowTag_2.Text)
+
+    -- 打开期间持续刷新
+    local openPayload = Protocol.build_room_leaderboards_payload({
+      serverTime = 102.0,
+      leaderUserId = "p3",
+      leader = { userId = "p3", name = "Blade", kills = 12 },
+      killBoard = {
+        { userId = "p3", name = "Blade", kills = 12 },
+        { userId = "p1", name = "Hero", kills = 5 },
+      },
+      respawnBoard = {},
+    })
+    fx.stateSignal:Fire(openPayload)
+    assert.are.equal(2, updateBoardCalls)
+    assert.are.equal("Blade", fx.byName.label_rowName_1.Text)
+    assert.are.equal("Hero (你)", fx.byName.label_rowName_2.Text)
+
+    -- 关闭后立即停止后台刷新，迷你榜仍更新
+    renderer.views.leaderboard:Close()
+    assert.is_false(fx.byName.mask_leaderboards.Visible)
+    local beforeClosedMini = miniBoardCalls
+    fx.stateSignal:Fire(payload)
+    assert.are.equal(2, updateBoardCalls, "关闭后榜单广播不得再刷新完整榜单")
+    assert.is_true(miniBoardCalls > beforeClosedMini, "关闭弹窗后迷你榜须继续更新")
+
+    -- 再次打开仍同帧展示最新榜单且不重复拉取
+    renderer.views.hud.ctx.onOpenLeaderboards()
+    assert.are.equal(3, updateBoardCalls)
+    assert.are.equal("Hero (你)", fx.byName.label_rowName_2.Text)
+    assert.is_true(fx.byName.mask_leaderboards.Visible)
   end)
 
   it("Destroy 按严格 LIFO 顺序卸载全部 4 个视图，幂等且销毁后所有面板回调均安全无副作用", function()
@@ -912,7 +950,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
   it("首帧前初始 localUserId 为空时，状态与特效消息分发前即时回填 localUserId", function()
     local fx1 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r1 = ClientInit.start({ env = fx1.env, isStudio = false })
-    assert.is_nil(r1.hud:get_snapshot().localUserId)
+    assert.is_nil(r1.hud.signals.localUserId:now())
 
     fx1.players[1].UserId = "p_late_state"
     fx1.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
@@ -925,14 +963,14 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
       respawnBoard = {},
     }))
-    assert.are.equal("p_late_state", r1.hud:get_snapshot().localUserId)
+    assert.are.equal("p_late_state", r1.hud.signals.localUserId:now())
     r1.views.leaderboard:Open("kill")
     assert.are.equal("我", fx1.byName.label_rowTag_2.Text)
     ClientInit.Destroy()
 
     local fx2 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r2 = ClientInit.start({ env = fx2.env, isStudio = false })
-    assert.is_nil(r2.hud:get_snapshot().localUserId)
+    assert.is_nil(r2.hud.signals.localUserId:now())
 
     fx2.players[1].UserId = "p_late_fx"
     fx2.fxSignal:Fire({
@@ -941,7 +979,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
     })
     fx2.frameSignal:Fire()
-    assert.are.equal("p_late_fx", r2.hud:get_snapshot().localUserId)
+    assert.are.equal("p_late_fx", r2.hud.signals.localUserId:now())
     assert.are.equal("双杀！", fx2.byName.KillCalloutText.Text)
   end)
 
@@ -1061,15 +1099,343 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     adapter.destroy()
   end)
 
-  it("30Hz 帧循环通过 on_state_change 缓存榜首状态，每帧不调用 hud:get_snapshot()", function()
+  it("RespawnHudMemo 截断阵亡等待期无关 hud_stats 重绘并精准响应商城消费字段", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = true })
+
+    local calls = {}
+    local origRespawn = renderer.views.respawn.UpdateRespawn
+    renderer.views.respawn.UpdateRespawn = function(selfView, rs, hs)
+      calls[#calls + 1] = { rs = rs, hs = hs }
+      return origRespawn(selfView, rs, hs)
+    end
+
+    local NIL = {}
+    local perm = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }
+    local run = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }
+    local function dead_hud(overrides)
+      local p = {
+        kind = "hud_stats",
+        state = Config.PLAYER_STATE.DEAD,
+        bladeLevel = 4,
+        bladeMaxDur = 30,
+        bladeCount = 6,
+        aliveBladeCount = 0,
+        bladeSpeedDeg = 120,
+        bladeLength = 4.0,
+        walkSpeed = 6.0,
+        moveSteps = 2,
+        hpSteps = 1,
+        deathId = "p1#1",
+        health = 0,
+        maxHealth = 200,
+        invulnerableRemain = 0.0,
+        protectedRemain = 0.0,
+        stunRemain = 0.0,
+        slowRemain = 0.0,
+        speedBoostRemain = 0.0,
+        reforgeRemain = 0.0,
+        isInvulnerable = false,
+        isProtected = false,
+        isStunned = false,
+        isSlowed = false,
+        isSpeedBoosted = false,
+        heldItem = "Snowball",
+        canUseHeldItem = false,
+        killCount = 3,
+        isLeader = false,
+        respawnCount = 1,
+        respawnRemain = 10.0,
+        permRespawnCharmCount = 1,
+        permStats = perm,
+        runStats = run,
+        caps = {},
+      }
+      for k, v in pairs(overrides or {}) do
+        if v == NIL then
+          p[k] = nil
+        else
+          p[k] = v
+        end
+      end
+      return p
+    end
+
+    fx.stateSignal:Fire(dead_hud())
+    fx.stateSignal:Fire({
+      kind = "respawn_state",
+      serverTime = 100.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 10.0,
+      respawnTotal = 12.0,
+      displaySeconds = 10,
+      respawnCount = 1,
+      permRespawnCharmCount = 1,
+      permStats = perm,
+      preDeathStats = Protocol.normalize_pre_death_stats({
+        bladeLevel = 4, bladeCount = 6, maxHealth = 200, heldItem = "Snowball",
+      }, perm, run),
+      isPaused = false,
+      pauseRemain = 0.0,
+    })
+    assert.are.equal(1, #calls)
+    local initialSnap = calls[1].rs
+
+    -- 阵亡等待期无关 hud_stats 变化（榜首、生命、刀数、计时、保护、道具可用性）不得重绘商城
+    calls = {}
+    local unrelatedHudEvents = 0
+    renderer.hud.signals.hudStats:subscribe(function()
+      unrelatedHudEvents = unrelatedHudEvents + 1
+    end)
+    fx.stateSignal:Fire(dead_hud({ isLeader = true, health = 10, aliveBladeCount = 2 }))
+    fx.stateSignal:Fire(dead_hud({ isLeader = false, reforgeRemain = 2.5, invulnerableRemain = 1.0, isInvulnerable = true }))
+    fx.stateSignal:Fire(dead_hud({ protectedRemain = 3.0, isProtected = true, stunRemain = 0.5, isStunned = true }))
+    fx.stateSignal:Fire(dead_hud({ respawnRemain = 7.2, canUseHeldItem = true, caps = { bladeLevel = true } }))
+    assert.is_true(unrelatedHudEvents >= 4 and unrelatedHudEvents <= 4, "无关状态包须真实送达状态仓，实际: " .. tostring(unrelatedHudEvents))
+    assert.are.equal(0, #calls, "阵亡等待期无关 hud_stats 变化须被 RespawnHudMemo 严格截断")
+
+    -- 真实消费字段变化必须准确触发刷新
+    local killHud = dead_hud({ killCount = 4 })
+    fx.stateSignal:Fire(killHud)
+    assert.are.equal(1, #calls)
+    assert.are.equal(killHud, calls[1].hs)
+    assert.is_not_nil(fx.byName.label_respawnSummary.Text:find("4 击杀", 1, true))
+
+    calls = {}
+    fx.stateSignal:Fire(dead_hud({ killCount = 4, heldItem = "" }))
+    assert.are.equal(1, #calls)
+    fx.stateSignal:Fire(dead_hud({ killCount = 4, heldItem = NIL }))
+    assert.are.equal(2, #calls, "heldItem 空串与 nil 切换须触发刷新")
+
+    calls = {}
+    fx.stateSignal:Fire(dead_hud({ killCount = 4, runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 } }))
+    assert.are.equal(1, #calls)
+    fx.stateSignal:Fire(dead_hud({ killCount = 4, runStats = NIL }))
+    assert.are.equal(2, #calls, "runStats 全零表与缺省切换须触发刷新")
+
+    calls = {}
+    fx.stateSignal:Fire(dead_hud({ killCount = 4, permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 } }))
+    assert.are.equal(1, #calls)
+    fx.stateSignal:Fire(dead_hud({ killCount = 4, permRespawnCharmCount = 2 }))
+    assert.are.equal(2, #calls, "减时卡数量变化须触发刷新")
+
+    -- 倒计时步进仍经 respawnTick 驱动刷新，不破坏 #151 原地倒计时语义
+    calls = {}
+    fx.set_time(100.2)
+    fx.frameSignal:Fire()
+    assert.are.equal(1, #calls)
+    assert.are.equal(initialSnap, calls[1].rs)
+    assert.is_near(9.8, initialSnap.respawnRemain, 1e-6)
+    assert.is_near(9.8, calls[1].rs.respawnRemain, 1e-6)
+  end)
+
+  it("RespawnHudMemo 响应复活可见期 step_frame 原地临时移速到期，并保持无关实时计时零商城重绘", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = true })
+
+    local calls = {}
+    local origRespawn = renderer.views.respawn.UpdateRespawn
+    renderer.views.respawn.UpdateRespawn = function(selfView, rs, hs)
+      calls[#calls + 1] = { rs = rs, hs = hs }
+      return origRespawn(selfView, rs, hs)
+    end
+
+    local perm = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }
+    local run = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }
+    fx.stateSignal:Fire({
+      kind = "respawn_state",
+      serverTime = 100.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 0.0,
+      respawnTotal = 12.0,
+      displaySeconds = 0,
+      respawnCount = 1,
+      permRespawnCharmCount = 1,
+      permStats = perm,
+      preDeathStats = Protocol.normalize_pre_death_stats({
+        bladeLevel = 4, bladeCount = 6, maxHealth = 200, heldItem = "Snowball",
+      }, perm, run),
+      isPaused = false,
+      pauseRemain = 0.0,
+    })
+    fx.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.DEAD,
+      bladeLevel = 4,
+      bladeMaxDur = 30,
+      bladeCount = 6,
+      aliveBladeCount = 0,
+      bladeSpeedDeg = 120,
+      bladeLength = 4.0,
+      walkSpeed = 6.0,
+      moveSteps = 2,
+      hpSteps = 1,
+      deathId = "p1#1",
+      health = 0,
+      maxHealth = 200,
+      slowRemain = 2.0,
+      speedBoostRemain = 0.0,
+      isSlowed = true,
+      isSpeedBoosted = false,
+      heldItem = "Snowball",
+      killCount = 3,
+      respawnCount = 1,
+      respawnRemain = 0.0,
+      permRespawnCharmCount = 1,
+      permStats = perm,
+      runStats = run,
+      caps = {},
+    })
+    assert.is_true(#calls >= 1)
+    local baseMemo = renderer.hud.signals.respawnHudMemo:now()
+
+    calls = {}
+    fx.set_attr(Config.ATTRS.SLOW_END, 102.0)
+    fx.set_time(102.5)
+    fx.frameSignal:Fire()
+    assert.is_false(renderer.hud.signals.hudStats:now().isSlowed)
+    assert.is_near(0.0, renderer.hud.signals.hudStats:now().slowRemain, 1e-9)
+    assert.are_not.equal(baseMemo, renderer.hud.signals.respawnHudMemo:now(), "原地清除临时移速后商城指纹须更新")
+    assert.are.equal(1, #calls, "原地临时移速到期须立即触发商城面板刷新")
+
+    -- 无关 live attr 计时变化仍驱动战斗 HUD 计时信号，但不得重绘商城
+    calls = {}
+    local timerEvents = 0
+    renderer.hud.signals.hudTimersTick:subscribe(function()
+      timerEvents = timerEvents + 1
+    end)
+    fx.set_attr(Config.ATTRS.INVULNERABLE_END, 110.0)
+    fx.set_time(102.6)
+    fx.frameSignal:Fire()
+    assert.is_true(timerEvents >= 1 and timerEvents <= 2, "无关实时计时变化须真实产生有限次 hudTimersTick，实际: " .. tostring(timerEvents))
+    assert.are.equal(0, #calls, "与商城无关的实时计时变化不得触发商城重绘")
+  end)
+
+  it("单一视口布局驱动 4 视图重排，战斗 HUD 重排抛错不污染榜首箭头布局", function()
+    local devW, devH = 1920, 1080
+    local logged = {}
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    fx.localPlayer.PlayerGui.EuiManager.GetDeviceResolution = function()
+      return { x = devW, y = devH }
+    end
+    local camSvc = fx.env.game:GetService("CameraService")
+    camSvc.ViewportSize = nil
+    camSvc.WorldToScreenPoint = function(_, wp)
+      if wp and wp.x > 10 then
+        return { x = 3000, y = 540, z = 10 }, true
+      end
+      return { x = devW * 0.5, y = devH * 0.5, z = 10 }, true
+    end
+
+    local renderer = ClientInit.start({
+      env = fx.env,
+      isStudio = true,
+      logger = { error = function(_, msg) logged[#logged + 1] = msg end },
+    })
+
+    renderer.views.hud.ApplyLayout = function()
+      error("simulated hud layout error")
+    end
+
+    local received = {}
+    local origRespawnApply = renderer.views.respawn.ApplyLayout
+    renderer.views.respawn.ApplyLayout = function(selfView, layout)
+      received.respawn = layout
+      return origRespawnApply(selfView, layout)
+    end
+    local origLeaderboardApply = renderer.views.leaderboard.ApplyLayout
+    renderer.views.leaderboard.ApplyLayout = function(selfView, layout)
+      received.leaderboard = layout
+      return origLeaderboardApply(selfView, layout)
+    end
+    local origGmApply = renderer.views.gm.ApplyLayout
+    renderer.views.gm.ApplyLayout = function(selfView, layout)
+      received.gm = layout
+      return origGmApply(selfView, layout)
+    end
+
+    local capturedArrowSpec = nil
+    local origArrow = renderer.views.hud.UpdateLeaderArrow
+    renderer.views.hud.UpdateLeaderArrow = function(selfView, spec)
+      capturedArrowSpec = spec
+      return origArrow(selfView, spec)
+    end
+
+    fx.stateSignal:Fire({
+      kind = "leader_state",
+      leader = { userId = "p2", name = "King", killCount = 10, state = Config.PLAYER_STATE.ALIVE, x = 80.0, y = 2.0, z = 0.0 },
+    })
+
+    devW, devH = 2402, 1080
+    fx.set_time(100.1)
+    fx.frameSignal:Fire()
+
+    assert.is_true(#logged >= 1, "HudView 重排异常须被记录")
+    assert.are.equal(1920, renderer.views.hud.layout.sw, "HudView 重排抛错后仍停留在旧布局")
+    assert.is_table(received.respawn)
+    assert.are.equal(2402, received.respawn.sw)
+    assert.are.equal(received.respawn, received.leaderboard)
+    assert.are.equal(received.respawn, received.gm)
+    assert.is_table(capturedArrowSpec)
+    assert.is_true(capturedArrowSpec.visible)
+    assert.is_true(capturedArrowSpec.clampedX > 1920, "榜首追踪须消费单一视口布局而非 HudView 内部布局")
+  end)
+
+  it("同帧视口尺寸变化与帧步进合并在同一 spoke.batch 内单次刷新", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0 })
+    local devW, devH = 1920, 1080
+    fx.localPlayer.PlayerGui.EuiManager.GetDeviceResolution = function()
+      return { x = devW, y = devH }
+    end
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    renderer.hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 100.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 10.0,
+      respawnTotal = 12.0,
+      displaySeconds = 10,
+    })
+
+    local respawnLayoutCalls = 0
+    local remainSeenDuringLayout = nil
+    local origApply = renderer.views.respawn.ApplyLayout
+    renderer.views.respawn.ApplyLayout = function(selfView, layout)
+      respawnLayoutCalls = respawnLayoutCalls + 1
+      remainSeenDuringLayout = renderer.hud.signals.respawnState:now().respawnRemain
+      return origApply(selfView, layout)
+    end
+    local respawnUpdateCalls = 0
+    local origUpdate = renderer.views.respawn.UpdateRespawn
+    renderer.views.respawn.UpdateRespawn = function(selfView, rs, hs)
+      respawnUpdateCalls = respawnUpdateCalls + 1
+      return origUpdate(selfView, rs, hs)
+    end
+
+    devW, devH = 2402, 1080
+    fx.set_time(100.2)
+    fx.frameSignal:Fire()
+
+    assert.are.equal(1, respawnLayoutCalls, "同帧尺寸变化只触发一次重排")
+    assert.is_near(9.8, remainSeenDuringLayout, 1e-6, "帧步进须在布局 Effect flush 前完成于同一批次")
+    assert.are.equal(1, respawnUpdateCalls)
+    assert.is_near(9.8, renderer.hud.signals.respawnState:now().respawnRemain, 1e-6)
+  end)
+
+  it("30Hz 帧循环直接读取 hud.signals.leaderState 驱动榜首箭头，无宽快照协议", function()
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
     local r = ClientInit.start({ env = fx.env, isStudio = false })
+    assert.is_nil(r.hud.get_snapshot)
+    assert.is_nil(r.hud.on_state_change)
 
-    local getSnapshotCalls = 0
-    local origGetSnapshot = r.hud.get_snapshot
-    r.hud.get_snapshot = function(selfHud, ...)
-      getSnapshotCalls = getSnapshotCalls + 1
-      return origGetSnapshot(selfHud, ...)
+    local leaderNowCalls = 0
+    local origLeaderNow = r.hud.signals.leaderState.now
+    r.hud.signals.leaderState.now = function(...)
+      leaderNowCalls = leaderNowCalls + 1
+      return origLeaderNow(...)
     end
 
     local arrowCalls = 0
@@ -1082,13 +1448,16 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     fx.stateSignal:Fire({
       kind = "leader_state",
       leaderUserId = "p2",
-      name = "King",
-      kills = 5,
-      x = 40,
-      y = 2,
-      z = 0,
-      isAlive = true,
+      leader = {
+        userId = "p2",
+        name = "King",
+        killCount = 5,
+        x = 40,
+        y = 2,
+        z = 0,
+      },
     })
+    assert.are.equal("p2", r.hud.signals.leaderState:now().userId)
 
     for i = 1, 10 do
       fx.set_time(100.0 + i * (1 / 30))
@@ -1096,6 +1465,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     end
 
     assert.are.equal(10, arrowCalls)
-    assert.are.equal(0, getSnapshotCalls)
+    assert.is_true(leaderNowCalls >= 10, "帧循环须直接消费只读榜首信号")
   end)
 end)

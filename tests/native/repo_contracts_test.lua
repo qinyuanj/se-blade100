@@ -933,7 +933,8 @@ describe("repo mechanical contracts", function()
       {
         "__index",
         "cancel_paid_respawn",
-        "get_snapshot",
+        "destroy",
+        "is_combat_hud_suppressed",
         "new",
         "on_fx_message",
         "on_state_message",
@@ -947,9 +948,12 @@ describe("repo mechanical contracts", function()
         "step_time",
       },
       sorted_keys(HudApi.HudController),
-      "HudController 公开表面仅允许统一只读快照 get_snapshot 与命令/事件入口，禁止回流碎片读模型 getter"
+      "HudController 公开表面仅允许窄命令/事件入口、生命周期 destroy、同步压制态查询与只读 hud.signals，禁止宽快照或碎片 getter 回流"
     )
     for _, removedGetter in ipairs({
+      "get_snapshot",
+      "get_signals",
+      "get_last_now",
       "get_hud_state",
       "get_blade_mask",
       "get_respawn_state",
@@ -957,7 +961,6 @@ describe("repo mechanical contracts", function()
       "get_leaderboards",
       "get_local_user_id",
       "is_leaderboard_open",
-      "is_combat_hud_suppressed",
       "get_control_status",
       "get_shop_items",
       "get_shop_item",
@@ -965,7 +968,86 @@ describe("repo mechanical contracts", function()
     }) do
       assert.is_nil(
         HudApi.HudController[removedGetter],
-        "HudController 禁止回流已移除的碎片读模型 getter: " .. removedGetter
+        "HudController 禁止回流已移除的宽快照或碎片读模型 getter: " .. removedGetter
+      )
+    end
+    local probeHud = HudApi.HudController.new({ localUserId = "contract_probe" })
+    probeHud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      health = 100,
+      maxHealth = 100,
+      caps = {},
+    }, { [Config.ATTRS.MASK] = 1 }, 1.0)
+    probeHud:set_leaderboard_open(true)
+    probeHud:step(0.1)
+    assert.are.same(
+      { "signals" },
+      sorted_keys(probeHud),
+      "HudController 实例仅允许公开只读 signals，不得平铺内部可变状态/State/派生表字段"
+    )
+    for _, forbiddenField in ipairs({
+      "host",
+      "hudStats",
+      "bladeMask",
+      "respawnState",
+      "leaderState",
+      "leaderboards",
+      "localUserId",
+      "leaderboardOpen",
+      "_leaderboardOpen",
+      "_states",
+      "_memos",
+    }) do
+      assert.is_nil(
+        probeHud[forbiddenField],
+        "HudController 不得在公开实例上暴露内部可变状态字段: " .. forbiddenField
+      )
+    end
+    assert.are.same(
+      {
+        "bladeMask",
+        "combatHudSuppressed",
+        "hudStats",
+        "hudTimersTick",
+        "leaderState",
+        "leaderboardOpen",
+        "leaderboards",
+        "localUserId",
+        "respawnHudMemo",
+        "respawnState",
+        "respawnTick",
+      },
+      sorted_keys(probeHud.signals),
+      "HudController.signals 仅允许暴露本局只读信号集合"
+    )
+    for signalName, signal in pairs(probeHud.signals) do
+      assert.are.same(
+        { "now", "subscribe", "unsubscribe" },
+        sorted_keys(signal),
+        "HudController.signals." .. signalName .. " 须为只读信号包装（无 set/update）"
+      )
+    end
+    probeHud:destroy()
+    local hudControllerSrc = strip_comments_only(read_text("client/hud/hud_controller.lua"))
+    for _, forbidden in ipairs({ "get_snapshot", "on_state_change", "build_snapshot", "emit_state_change" }) do
+      assert.is_nil(
+        hudControllerSrc:find(forbidden, 1, true),
+        "client/hud/hud_controller.lua 不得保留宽快照/宽回调实现: " .. forbidden
+      )
+    end
+    local bootstrapLifecycleSrc = strip_comments_only(read_text("client/app/bootstrap.lua"))
+    for _, forbidden in ipairs({
+      "HudRev",
+      "RespawnRev",
+      "LeaderboardsRev",
+      "latestLeaderState",
+      "on_state_change",
+      "get_snapshot",
+    }) do
+      assert.is_nil(
+        bootstrapLifecycleSrc:find(forbidden, 1, true),
+        "client/app/bootstrap.lua 不得保留伪响应式计数器、榜首缓存或宽快照协议: " .. forbidden
       )
     end
 
@@ -1210,12 +1292,19 @@ describe("repo mechanical contracts", function()
       spoke = {
         allowedFacade = { ["common.packages.spoke.api"] = true },
         allowedImporters = {
+          -- 4 个模块精确白名单：客户端引导、客户端唯一本局响应式状态仓 HudController、客户端世界宿主、服务端宿主
           ["client/app/bootstrap.lua"] = true,
+          ["client/hud/hud_controller.lua"] = true,
           ["client/world_fx/se_world_adapter.lua"] = true,
           ["server/app/se_host.lua"] = true,
         },
       },
     }
+    local importerCount = 0
+    for _ in pairs(packageRules.spoke.allowedImporters) do
+      importerCount = importerCount + 1
+    end
+    assert.are.equal(4, importerCount, "spoke 允许导入名单须精确为 4 个模块（仅新增客户端唯一本局响应式状态仓 HudController）")
 
     local violations = {}
     for _, dir in ipairs(bladeDirs) do
@@ -1537,7 +1626,8 @@ describe("repo mechanical contracts", function()
 
     local hud = HudController.new({ localUserId = "p1" })
     hud:on_state_message(payload)
-    local stored = hud:get_snapshot().respawnState
+    local stored = hud.signals.respawnState:now()
+    hud:destroy()
 
     local missing = {}
     for k, v in pairs(payload) do

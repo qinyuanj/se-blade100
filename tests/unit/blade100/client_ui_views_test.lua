@@ -1112,13 +1112,10 @@ end)
 describe("blade100 client HudController step 增强", function()
   it("战斗态 4 项倒计时按 0.1s 刻度节流递减，实时 B_*End 属性下由结束时间戳驱动且不重复扣时", function()
     local timerCalls = 0
-    local hud = HudController.new({
-      on_state_change = function(_, dirty)
-        if dirty and dirty.hudTimersChanged then
-          timerCalls = timerCalls + 1
-        end
-      end,
-    })
+    local hud = HudController.new({})
+    hud.signals.hudTimersTick:subscribe(function()
+      timerCalls = timerCalls + 1
+    end)
 
     hud:on_state_message({
       kind = "hud_stats",
@@ -1142,20 +1139,20 @@ describe("blade100 client HudController step 增强", function()
     assert.are.equal(1, timerCalls)
 
     hud:step(0.45)
-    local st = hud:get_snapshot().hudStats
+    local st = hud.signals.hudStats:now()
     assert.is_near(0.0, st.stunRemain, 1e-9)
     assert.is_false(st.isStunned)
     assert.is_true(st.canUseHeldItem)
     assert.is_near(0.0, st.reforgeRemain, 1e-9)
 
     local liveChanges = 0
-    local liveHud = HudController.new({
-      on_state_change = function(_, dirty)
-        if dirty.hud and not dirty.hudStatsChanged then
-          liveChanges = liveChanges + 1
-        end
-      end,
-    })
+    local liveHud = HudController.new({})
+    liveHud.signals.hudTimersTick:subscribe(function()
+      liveChanges = liveChanges + 1
+    end)
+    liveHud.signals.bladeMask:subscribe(function()
+      liveChanges = liveChanges + 1
+    end)
     liveHud:on_state_message({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -1174,20 +1171,20 @@ describe("blade100 client HudController step 增强", function()
     assert.are.equal(0, liveChanges, "同一 0.1s 刻度桶内不得触发冗余重绘")
     liveHud:step_frame(100.5, 0.48, liveAttrs)
     assert.are.equal(1, liveChanges)
-    local liveStats = liveHud:get_snapshot().hudStats
+    local liveStats = liveHud.signals.hudStats:now()
     assert.is_near(1.5, liveStats.invulnerableRemain, 1e-9)
     assert.is_near(0.5, liveStats.stunRemain, 1e-9)
   end)
 
   it("阵亡态 0.05s 防空刷通知并在 isPaused 时冻结 respawnRemain 同时推进 pauseRemain", function()
     local respawnUiCalls = 0
-    local hud = HudController.new({
-      on_state_change = function(_, dirty)
-        if dirty and dirty.respawn then
-          respawnUiCalls = respawnUiCalls + 1
-        end
-      end,
-    })
+    local hud = HudController.new({})
+    hud.signals.respawnState:subscribe(function()
+      respawnUiCalls = respawnUiCalls + 1
+    end)
+    hud.signals.respawnTick:subscribe(function()
+      respawnUiCalls = respawnUiCalls + 1
+    end)
 
     hud:on_state_message({
       kind = "respawn_state",
@@ -1224,11 +1221,11 @@ describe("blade100 client HudController step 增强", function()
 
     hud:step(0.02)
     assert.are.equal(3, respawnUiCalls)
-    assert.is_near(8.0, hud:get_snapshot().respawnState.respawnRemain, 1e-9)
+    assert.is_near(8.0, hud.signals.respawnState:now().respawnRemain, 1e-9)
 
     hud:step(0.15)
     assert.are.equal(4, respawnUiCalls)
-    local pausedRs = hud:get_snapshot().respawnState
+    local pausedRs = hud.signals.respawnState:now()
     assert.is_near(8.0, pausedRs.respawnRemain, 1e-9)
     assert.is_near(14.83, pausedRs.pauseRemain, 1e-6)
   end)

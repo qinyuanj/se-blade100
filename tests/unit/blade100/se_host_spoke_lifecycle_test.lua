@@ -9,6 +9,73 @@ local function make_se_env()
   return SeHostTestEnv.create({ startTime = 100.0, isStudio = true })
 end
 
+local function has_slot_key_with_prefix(root, prefix)
+  local seen = {}
+  local function visit(node)
+    if type(node) ~= "table" or seen[node] then
+      return false
+    end
+    seen[node] = true
+    if type(node._slot_by_key) == "table" then
+      for key in pairs(node._slot_by_key) do
+        if type(key) == "string" and key:sub(1, #prefix) == prefix then
+          return true
+        end
+      end
+    end
+    if type(node._attachments) == "table" then
+      for i = 1, #node._attachments do
+        local record = node._attachments[i]
+        if record and record.kind == "call" and record.value ~= nil and visit(record.value) then
+          return true
+        end
+      end
+    end
+    if type(node._child_slots) == "table" then
+      for i = 1, #node._child_slots do
+        local slot = node._child_slots[i]
+        if slot and slot.epoch ~= nil and visit(slot.epoch) then
+          return true
+        end
+      end
+    end
+    return false
+  end
+  return visit(root)
+end
+
+local function count_nodes_with_prefix(root, prefix)
+  local seen = {}
+  local count = 0
+  local function visit(node)
+    if type(node) ~= "table" or seen[node] then
+      return
+    end
+    seen[node] = true
+    if type(node.name) == "string" and node.name:sub(1, #prefix) == prefix then
+      count = count + 1
+    end
+    if type(node._attachments) == "table" then
+      for i = 1, #node._attachments do
+        local record = node._attachments[i]
+        if record and record.kind == "call" and record.value ~= nil then
+          visit(record.value)
+        end
+      end
+    end
+    if type(node._child_slots) == "table" then
+      for i = 1, #node._child_slots do
+        local slot = node._child_slots[i]
+        if slot and slot.epoch ~= nil then
+          visit(slot.epoch)
+        end
+      end
+    end
+  end
+  visit(root)
+  return count
+end
+
 describe("se_host spoke lifecycle & isolation", function()
   it("玩家反复进出、同账号快速重进、角色重建与 LoseClient/PlayerRemoving 乱序竞态均安全且连接归零", function()
     local _, d = make_se_env()
@@ -242,6 +309,163 @@ describe("se_host spoke lifecycle & isolation", function()
 
     faultTree:dispose()
     started.stop()
+  end)
+
+  it("spoke.batch 内同批进入又离开不残留幽灵在线与会话连接", function()
+    local _, d = make_se_env()
+    local started = d.start_host()
+    for i = 1, 12 do
+      local char = make_char("batch_c" .. i)
+      local p = d.make_player("u_batch_" .. i, "Batch" .. i, char)
+      d.set_online(p)
+      spoke.batch(function()
+        d.playerAdded:Fire(p)
+        d.playerRemoving:Fire(p)
+      end)
+      assert.is_nil(started.runtime:get_player_snapshot(p.UserId), "同批进出后不得残留在线记录: " .. p.UserId)
+      assert.are.equal(0, p.CharacterAdded:count())
+      assert.are.equal(0, p.LoseClient:count())
+    end
+    assert.are.equal(0, started.runtime:get_room_snapshot().counts.players)
+
+    -- 缺失实体延迟轮询路径同样在同批进出后彻底释放
+    local delayed = d.make_player("u_batch_delayed", "BatchDelayed", false)
+    d.set_online(delayed)
+    spoke.batch(function()
+      d.playerAdded:Fire(delayed)
+      d.playerRemoving:Fire(delayed)
+    end)
+    assert.is_nil(started.runtime:get_player_snapshot("u_batch_delayed"))
+    assert.are.equal(0, delayed.CharacterAdded:count())
+    assert.are.equal(0, delayed.LoseClient:count())
+    assert.are.equal(0, d.heartbeat:count() - 1)
+
+    started.stop()
+  end)
+
+  it("已有蛋仔实体的玩家不创建空的延迟轮询连接，缺失实体玩家就绪后立即释放轮询", function()
+    local _, d = make_se_env()
+    local started = d.start_host()
+    local baseHeartbeat = d.heartbeat:count()
+
+    local existing = d.make_player("u_existing_poll", "Existing", make_char("existing"))
+    d.set_online(existing)
+    d.playerAdded:Fire(existing)
+    assert.are.equal(baseHeartbeat, d.heartbeat:count(), "已有实体的玩家不得额外挂延迟轮询连接")
+    assert.is_not_nil(started.runtime:get_player_snapshot("u_existing_poll"))
+
+    local delayed = d.make_player("u_delayed_poll", "Delayed", false)
+    d.set_online(delayed)
+    d.playerAdded:Fire(delayed)
+    assert.are.equal(baseHeartbeat + 1, d.heartbeat:count(), "缺失实体玩家按需开启一条延迟轮询连接")
+    assert.is_nil(started.runtime:get_player_snapshot("u_delayed_poll"))
+    assert.are.equal(1, count_nodes_with_prefix(started.tree.main, "PendingCharPoll:"), "缺失实体玩家须按需挂载唯一延迟轮询节点")
+
+    local readyChar = make_char("delayed_ready")
+    delayed.Character = readyChar
+    delayed.CharacterAdded:Fire(readyChar)
+    assert.are.equal(baseHeartbeat, d.heartbeat:count(), "实体就绪后立即释放轮询连接")
+    assert.is_not_nil(started.runtime:get_player_snapshot("u_delayed_poll"))
+    assert.are.equal(0, count_nodes_with_prefix(started.tree.main, "PendingCharPoll:"), "实体就绪后轮询节点与父会话引用须彻底释放")
+    assert.is_false(has_slot_key_with_prefix(started.tree.main, "PendingCharPoll:"), "实体就绪后容器键引用也须移除")
+
+    d.playerRemoving:Fire(existing)
+    d.playerRemoving:Fire(delayed)
+    started.stop()
+  end)
+
+  it("引擎信号 Connect/Disconnect 抛错均被捕获，不损坏宿主树或泄漏其他连接", function()
+    local _, d = make_se_env()
+    local silentLogger = { log = function() end, error = function() end }
+    local origPlayerAddedConnect = d.playerAdded.Connect
+    d.playerAdded.Connect = function()
+      error("simulated PlayerAdded Connect failure")
+    end
+    local ok, started = pcall(d.start_host, { logger = silentLogger })
+    d.playerAdded.Connect = origPlayerAddedConnect
+    assert.is_true(ok, "引擎 Connect 抛错不得逃逸初始化")
+    assert.is_nil(started.tree.fault)
+    assert.are.equal(1, d.playerRemoving:count())
+    assert.are.equal(1, d.heartbeat:count())
+    started.stop()
+
+    local _, d2 = make_se_env()
+    local started2 = d2.start_host({ logger = silentLogger })
+    local p2 = d2.make_player("u_disconnect_boom2", "Boom2", make_char("boom2"))
+    local origLoseConnect = p2.LoseClient.Connect
+    p2.LoseClient.Connect = function(sig, fn)
+      local conn = origLoseConnect(sig, fn)
+      return {
+        Disconnect = function()
+          error("simulated Disconnect failure")
+        end,
+      }
+    end
+    d2.set_online(p2)
+    local okAdd = pcall(function()
+      d2.playerAdded:Fire(p2)
+    end)
+    assert.is_true(okAdd)
+    local okStop = pcall(function()
+      d2.playerRemoving:Fire(p2)
+      started2.stop()
+    end)
+    assert.is_true(okStop, "引擎 Disconnect 抛错不得破坏离场清理或停止流程")
+    assert.are.equal(0, started2.runtime:get_room_snapshot().counts.players)
+    assert.are.equal(0, d2.heartbeat:count())
+  end)
+
+  it("静态生命周期挂载与百人同场零空 Tick，30Hz Heartbeat 仍直接步进 Runtime", function()
+    local originalTick = spoke.Epoch._tick
+    local tickCount = 0
+    spoke.Epoch._tick = function(self, ...)
+      tickCount = tickCount + 1
+      return originalTick(self, ...)
+    end
+    local ok, err = pcall(function()
+      local _, d = make_se_env()
+      local started = d.start_host()
+      assert.are.equal(0, tickCount, "宿主根初始化后不得挂载空 Tick")
+
+      local players = {}
+      for i = 1, 100 do
+        local char = make_char("scale_" .. i)
+        local p = d.make_player("u_scale_" .. i, "Scale" .. i, char)
+        d.set_online(p)
+        d.playerAdded:Fire(p)
+        players[#players + 1] = { player = p, char = char }
+      end
+      assert.are.equal(0, tickCount, "百人同场会话挂载不得产生 Spoke Tick")
+      assert.is_false(started.tree:has_pending())
+      assert.are.equal(100, started.runtime:get_room_snapshot().counts.players)
+
+      local delayed = d.make_player("u_scale_delayed", "ScaleDelayed", false)
+      d.set_online(delayed)
+      d.playerAdded:Fire(delayed)
+      assert.are.equal(0, tickCount, "延迟轮询挂载不得产生 Spoke Tick")
+      local readyChar = make_char("scale_delayed_ready")
+      delayed.Character = readyChar
+      delayed.CharacterAdded:Fire(readyChar)
+      assert.are.equal(0, tickCount, "延迟轮询释放不得产生 Spoke Tick")
+
+      local beforeTick = started.runtime:get_room_snapshot().tick
+      d.tick(1 / 30)
+      assert.is_true(started.runtime:get_room_snapshot().tick > beforeTick, "30Hz Heartbeat 仍直接驱动 Runtime 步进")
+      assert.are.equal(0, tickCount, "30Hz 步进不得经过 Spoke 调度")
+
+      for i = 1, #players do
+        d.playerRemoving:Fire(players[i].player)
+      end
+      d.playerRemoving:Fire(delayed)
+      assert.are.equal(0, tickCount, "百人离场清理不得产生 Spoke Tick")
+      assert.are.equal(0, started.runtime:get_room_snapshot().counts.players)
+
+      started.stop()
+      assert.are.equal(0, tickCount, "宿主停止不得产生 Spoke Tick")
+      assert.is_false(started.tree:has_pending())
+    end)
+    spoke.Epoch._tick = originalTick
+    assert.is_true(ok, tostring(err))
   end)
 
   it("on_char_ready 使用本地 O(1) 会话表判存在性，不调用 runtime:get_player_snapshot()", function()

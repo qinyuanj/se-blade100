@@ -622,7 +622,7 @@ describe("blade100 held items & 5x5 state matrix", function()
       heldItem = "Teleport",
       killCount = 0,
     }, 11.0))
-    local stunStatus = hud:get_snapshot().controlStatus
+    local stunStatus = hud.signals.hudStats:now()
     assert.is_true(stunStatus.isStunned)
     assert.is_true(stunStatus.isSlowed)
     assert.is_false(stunStatus.canUseHeldItem)

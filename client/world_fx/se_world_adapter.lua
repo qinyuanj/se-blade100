@@ -14,6 +14,34 @@ local safe_get = Common.safe_get
 local get_service_safe = Common.get_service_safe
 local disconnect_handle = Common.disconnect_handle
 
+local STATIC_SCOPE_DEFINITION = {
+  auto_arm_tick_after_init = false,
+  constructor = function(self, initFn)
+    if initFn ~= nil and type(initFn) ~= "function" then
+      error("StaticScope.new expects a block function", 2)
+    end
+    self._init_fn = initFn
+  end,
+  init = function(self, s)
+    local initFn = self._init_fn
+    self._init_fn = nil
+    if initFn ~= nil then
+      initFn(s)
+    end
+    return nil
+  end,
+}
+
+local staticScopeClassByLifecycle = setmetatable({}, { __mode = "k" })
+local function get_static_scope_class(lifecycle)
+  local cls = staticScopeClassByLifecycle[lifecycle]
+  if cls == nil then
+    cls = lifecycle.Epoch.extend("StaticScope", STATIC_SCOPE_DEFINITION)
+    staticScopeClassByLifecycle[lifecycle] = cls
+  end
+  return cls
+end
+
 local function read_local_player_prop(players)
   return players.LocalPlayer
 end
@@ -55,14 +83,26 @@ local function own_handle_list_in_epoch(s, handles)
 end
 
 local function connect_signal_in_epoch(s, sig, fn)
-  if not sig or not sig.Connect then
+  if sig == nil then
     return nil
   end
-  local okConn, conn = pcall(sig.Connect, sig, fn)
+  local okField, connectFn = pcall(function()
+    return sig.Connect
+  end)
+  if not okField or type(connectFn) ~= "function" then
+    return nil
+  end
+  local okConn, conn = pcall(connectFn, sig, fn)
   if okConn and conn ~= nil then
     return own_handle_in_epoch(s, conn)
   end
   return nil
+end
+
+local function new_static_dock(lifecycle, name)
+  local dock = lifecycle.Dock.new(name)
+  dock._auto_arm_tick_after_init = false
+  return dock
 end
 
 function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
@@ -77,6 +117,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   local lifecycle = spokeApi or Spoke
+  local StaticScope = get_static_scope_class(lifecycle)
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
@@ -98,13 +139,15 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     container = nil,
     unit_attr = nil,
     unit_id = nil,
+    drop_attr = nil,
   }
 
-  local clientHostTree = lifecycle.SpokeTree.spawn("ClientHostTree", lifecycle.Effect.new("ClientHostRoot", function(s)
-    docks.world = s:dock("WorldHost")
-    docks.container = s:dock("Containers")
-    docks.unit_attr = s:dock("UnitAttrs")
-    docks.unit_id = s:dock("UnitIds")
+  local clientHostTree = lifecycle.SpokeTree.spawn("ClientHostTree", StaticScope.new("ClientHostRoot", function(s)
+    docks.world = s:call(new_static_dock(lifecycle, "WorldHost"))
+    docks.container = s:call(new_static_dock(lifecycle, "Containers"))
+    docks.unit_attr = s:call(new_static_dock(lifecycle, "UnitAttrs"))
+    docks.unit_id = s:call(new_static_dock(lifecycle, "UnitIds"))
+    docks.drop_attr = s:call(new_static_dock(lifecycle, "DropAttrs"))
   end), treeServices)
 
   local cachedLocalPlayer = safe_get(Players, "LocalPlayer")
@@ -147,7 +190,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     if hostDisposed or not is_dock_alive(dock) then
       return false
     end
-    dock:call(key, lifecycle.Effect.new(label, function(s)
+    dock:call(key, StaticScope.new(label, function(s)
       setupFn({
         own_handle_list = function(handles)
           return own_handle_list_in_epoch(s, handles)
@@ -212,6 +255,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       docks.container = nil
       docks.unit_attr = nil
       docks.unit_id = nil
+      docks.drop_attr = nil
     end
     worldBridge.reset()
     visualsCtrl.reset()

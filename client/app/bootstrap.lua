@@ -38,6 +38,43 @@ local resolve_is_studio = SePlatformHost.resolve_is_studio
 
 local _activeSession = nil
 
+-- 静态生命周期作用域：Init 帧内同步完成连接挂载与清理注册，永不挂载 Tick。
+local StaticScope = spoke.Epoch.extend("StaticScope", {
+  auto_arm_tick_after_init = false,
+  constructor = function(self, initFn)
+    if initFn ~= nil and type(initFn) ~= "function" then
+      error("StaticScope.new expects a block function", 2)
+    end
+    self._init_fn = initFn
+  end,
+  init = function(self, s)
+    local initFn = self._init_fn
+    self._init_fn = nil
+    if initFn ~= nil then
+      initFn(s)
+    end
+    return nil
+  end,
+})
+
+local function new_static_dock(name)
+  local dock = spoke.Dock.new(name)
+  dock._auto_arm_tick_after_init = false
+  return dock
+end
+
+local function make_tracking_world(world, createdNodes)
+  return {
+    CreateUnit = function(_, className, desc)
+      local unit = world:CreateUnit(className, desc)
+      if unit ~= nil then
+        createdNodes[#createdNodes + 1] = unit
+      end
+      return unit
+    end,
+  }
+end
+
 local function own_handle_in_epoch(s, conn)
   if conn == nil then
     return nil
@@ -69,28 +106,18 @@ local function report_panel_error(logger, panelName, err)
   end
 end
 
-local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPanelsDock, isSessionDisposed, actions)
+local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDock, isSessionDisposed, actions)
   local World = get_world_service(e)
   if not World or not World.CreateUnit or not rootNode then
     return nil
   end
 
-  local localUserId = get_local_user_id(e)
-    or (worldPort and worldPort.get_local_user_id and worldPort.get_local_user_id())
+  local signals = hud.signals
+  local localUserId = signals.localUserId:now()
   local euiManager = get_eui_manager(e)
   local injectedShowTips = opts and opts.showTips or nil
   local rawShowTips = injectedShowTips or make_show_tips_fn(e)
   local logger = opts and opts.logger or nil
-
-  local sendIntentFn = actions.sendIntent
-  if not sendIntentFn and e.RemoteEvent then
-    local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
-    if intentEvent and intentEvent.FireServer then
-      sendIntentFn = function(payload)
-        intentEvent:FireServer(payload)
-      end
-    end
-  end
 
   local hudView = UiHudView.new()
   local respawnView = UiRespawnShopView.new()
@@ -98,14 +125,6 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
   local gmView = nil
   local panelAlive = true
   local panelScope = nil
-
-  local hudState = spoke.State.new("HudState", nil)
-  local hudRev = spoke.State.new("HudRev", 0)
-  local respawnState = spoke.State.new("RespawnState", nil)
-  local respawnRev = spoke.State.new("RespawnRev", 0)
-  local leaderboardsState = spoke.State.new("LeaderboardsState", nil)
-  local leaderboardsRev = spoke.State.new("LeaderboardsRev", 0)
-  local localUserIdState = spoke.State.new("LocalUserId", localUserId)
 
   local function is_panel_alive()
     return panelAlive
@@ -126,7 +145,8 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
   end
 
   local vw, vh = get_viewport_size(e)
-  local lastViewportW, lastViewportH = vw, vh
+  local initialLayout = UiLayout.Compute(vw, vh)
+  local viewportLayoutState = spoke.State.new("ViewportLayoutState", initialLayout)
 
   local function dispatch_view_layout(panelName, view, layout)
     if view and type(view.ApplyLayout) == "function" then
@@ -142,137 +162,202 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
     if not nw or not nh then
       return false
     end
-    if math.abs(nw - lastViewportW) < RELAYOUT_MIN_DELTA_PX
-      and math.abs(nh - lastViewportH) < RELAYOUT_MIN_DELTA_PX then
+    local currentLayout = viewportLayoutState:now()
+    if currentLayout
+      and math.abs(nw - currentLayout.sw) < RELAYOUT_MIN_DELTA_PX
+      and math.abs(nh - currentLayout.sh) < RELAYOUT_MIN_DELTA_PX then
       return false
     end
-    lastViewportW = nw
-    lastViewportH = nh
-    local layout = UiLayout.Compute(nw, nh)
-    dispatch_view_layout("HudView", hudView, layout)
-    dispatch_view_layout("RespawnView", respawnView, layout)
-    dispatch_view_layout("LeaderboardView", leaderboardView, layout)
-    if gmView then
-      dispatch_view_layout("GmPanel", gmView, layout)
-    end
+    viewportLayoutState:set(UiLayout.Compute(nw, nh))
     return true
   end
 
-  hudView:Init({
-    world = World,
-    rootNode = rootNode,
-    euiManager = euiManager,
-    sw = vw,
-    sh = vh,
-    Vector2 = e.Vector2,
-    Vector4 = e.Vector4,
-    Color = e.Color,
-    Enums = e.Enums,
-    onUseHeldItem = actions.onUseHeldItem,
-    onOpenLeaderboards = function()
-      safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
-    end,
-    showTipsFn = injectedShowTips,
-  })
-  if localUserId ~= nil then
-    hudView:SetLocalUserId(localUserId)
-  end
+  local createdNodes = {}
+  local trackingWorld = make_tracking_world(World, createdNodes)
 
-  respawnView:Init({
-    world = World,
-    rootNode = rootNode,
-    euiManager = euiManager,
-    sw = vw,
-    sh = vh,
-    Vector2 = e.Vector2,
-    Vector4 = e.Vector4,
-    Color = e.Color,
-    Enums = e.Enums,
-    getGoodsPrice = make_goods_price_fn(e),
-    onBuyShopItem = actions.onBuyShopItem,
-    onCancelPause = actions.onCancelPause,
-  })
-
-  leaderboardView:Init({
-    world = World,
-    rootNode = rootNode,
-    euiManager = euiManager,
-    sw = vw,
-    sh = vh,
-    Vector2 = e.Vector2,
-    Vector4 = e.Vector4,
-    Color = e.Color,
-    Enums = e.Enums,
-    localUserId = localUserId,
-    onVisibilityChange = actions.onLeaderboardVisibilityChange,
-  })
-
-  if isStudio == true then
-    local sendGmFn = opts and opts.sendGmCommand or nil
-    if not sendGmFn and e.RemoteEvent then
-      local gmEvent = e.RemoteEvent.New(GM_EVENT_NAME)
-      if gmEvent and gmEvent.FireServer then
-        sendGmFn = function(payload)
-          gmEvent:FireServer(payload)
+  -- 初始化与 on_cleanup 销毁回调紧挨成对注册：初始化抛错时仍可逆序回滚该视图及其已创建节点。
+  local function mount_panel_view(s, view, initFn)
+    local nodeStart = #createdNodes
+    local okInit, initErr = pcall(initFn)
+    local nodeEnd = #createdNodes
+    if okInit and type(view.ctx) == "table" and view.ctx.world == trackingWorld then
+      view.ctx.world = World
+    end
+    s:on_cleanup(function()
+      pcall(view.Destroy, view)
+      for i = nodeEnd, nodeStart + 1, -1 do
+        local node = createdNodes[i]
+        if node and node.RemoveFromParent then
+          pcall(node.RemoveFromParent, node)
         end
       end
-    end
-    local candidateGm = UiGmPanel.new()
-    local okGm = candidateGm:Init({
-      world      = World,
-      rootNode   = rootNode,
-      euiManager = euiManager,
-      sw         = vw,
-      sh         = vh,
-      Vector2    = e.Vector2,
-      Vector4    = e.Vector4,
-      Color      = e.Color,
-      Enums      = e.Enums,
-      isStudio   = true,
-      onCommand  = sendGmFn,
-    })
-    if okGm then
-      gmView = candidateGm
+    end)
+    if not okInit then
+      error(initErr, 0)
     end
   end
 
-  panelScope = uiPanelsDock:call("modular_panels", spoke.LambdaEpoch.new("ModularUiPanels", function(s)
-    s:on_cleanup(function()
-      pcall(hudView.Destroy, hudView)
+  local panelEpoch = StaticScope.new("ModularUiPanels", function(s)
+    mount_panel_view(s, hudView, function()
+      hudView:Init({
+        world = trackingWorld,
+        rootNode = rootNode,
+        euiManager = euiManager,
+        layout = initialLayout,
+        sw = vw,
+        sh = vh,
+        Vector2 = e.Vector2,
+        Vector4 = e.Vector4,
+        Color = e.Color,
+        Enums = e.Enums,
+        onUseHeldItem = actions.onUseHeldItem,
+        onOpenLeaderboards = function()
+          safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
+        end,
+        showTipsFn = injectedShowTips,
+      })
+      if localUserId ~= nil then
+        hudView:SetLocalUserId(localUserId)
+      end
     end)
-    s:on_cleanup(function()
-      pcall(respawnView.Destroy, respawnView)
+
+    mount_panel_view(s, respawnView, function()
+      respawnView:Init({
+        world = trackingWorld,
+        rootNode = rootNode,
+        euiManager = euiManager,
+        layout = initialLayout,
+        sw = vw,
+        sh = vh,
+        Vector2 = e.Vector2,
+        Vector4 = e.Vector4,
+        Color = e.Color,
+        Enums = e.Enums,
+        getGoodsPrice = make_goods_price_fn(e),
+        onBuyShopItem = actions.onBuyShopItem,
+        onCancelPause = actions.onCancelPause,
+      })
     end)
-    s:on_cleanup(function()
-      pcall(leaderboardView.Destroy, leaderboardView)
+
+    mount_panel_view(s, leaderboardView, function()
+      leaderboardView:Init({
+        world = trackingWorld,
+        rootNode = rootNode,
+        euiManager = euiManager,
+        layout = initialLayout,
+        sw = vw,
+        sh = vh,
+        Vector2 = e.Vector2,
+        Vector4 = e.Vector4,
+        Color = e.Color,
+        Enums = e.Enums,
+        localUserId = localUserId,
+        onVisibilityChange = actions.onLeaderboardVisibilityChange,
+      })
     end)
-    if gmView then
-      s:on_cleanup(function()
-        pcall(gmView.Destroy, gmView)
+
+    if isStudio == true then
+      local sendGmFn = opts and opts.sendGmCommand or nil
+      if not sendGmFn and e.RemoteEvent then
+        local gmEvent = e.RemoteEvent.New(GM_EVENT_NAME)
+        if gmEvent and gmEvent.FireServer then
+          sendGmFn = function(payload)
+            gmEvent:FireServer(payload)
+          end
+        end
+      end
+      local candidateGm = UiGmPanel.new()
+      mount_panel_view(s, candidateGm, function()
+        local okGm = candidateGm:Init({
+          world      = trackingWorld,
+          rootNode   = rootNode,
+          euiManager = euiManager,
+          layout     = initialLayout,
+          sw         = vw,
+          sh         = vh,
+          Vector2    = e.Vector2,
+          Vector4    = e.Vector4,
+          Color      = e.Color,
+          Enums      = e.Enums,
+          isStudio   = true,
+          onCommand  = sendGmFn,
+        })
+        if okGm then
+          gmView = candidateGm
+        end
       end)
     end
 
-    s:call(spoke.Effect.new("RespawnPanelSync", function(es)
-      local rev = es:d(respawnRev)
-      local rs = es:d(respawnState)
-      if rev == 0 then
+    local appliedLayout = initialLayout
+    s:call(spoke.Effect.new("ViewportLayoutSync", function(es)
+      local layout = es:d(viewportLayoutState)
+      if layout == nil or layout == appliedLayout then
         return
       end
-      local hs = nil
-      if rs and rs.visible then
-        es:d(hudRev)
-        hs = es:d(hudState)
-      else
-        hs = hudState:now()
+      appliedLayout = layout
+      dispatch_view_layout("HudView", hudView, layout)
+      dispatch_view_layout("RespawnView", respawnView, layout)
+      dispatch_view_layout("LeaderboardView", leaderboardView, layout)
+      if gmView then
+        dispatch_view_layout("GmPanel", gmView, layout)
       end
-      safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, hs)
+    end))
+
+    s:call(spoke.Effect.new("HudLocalUserIdSync", function(es)
+      local uid = es:d(signals.localUserId)
+      if uid ~= nil then
+        safe_view_call("HudView", hudView.SetLocalUserId, hudView, uid)
+      end
+    end))
+
+    s:call(spoke.Effect.new("HudSuppressedSync", function(es)
+      local suppressed = es:d(signals.combatHudSuppressed)
+      safe_view_call("HudView", hudView.SetCombatHudSuppressed, hudView, suppressed)
+    end))
+
+    s:call(spoke.Effect.new("HudCombatSync", function(es)
+      local hs = es:d(signals.hudStats)
+      local mask = es:d(signals.bladeMask)
+      es:d(signals.hudTimersTick)
+      if hs == nil then
+        return
+      end
+      local now = actions.readServerTime and actions.readServerTime() or nil
+      safe_view_call("HudView", hudView.UpdateHud, hudView, hs, mask, now)
+      if gmView then
+        safe_view_call("GmPanel", gmView.UpdateState, gmView, hs)
+      end
+    end))
+
+    s:call(spoke.Effect.new("HudMiniBoardSync", function(es)
+      local leader = es:d(signals.leaderState)
+      local boards = es:d(signals.leaderboards)
+      local uid = es:d(signals.localUserId)
+      if leader == nil and boards == nil then
+        return
+      end
+      safe_view_call("HudView", hudView.UpdateMiniBoard, hudView, leader, boards, uid)
+    end))
+
+    s:call(spoke.Effect.new("RespawnPanelSync", function(es)
+      local rs = es:d(signals.respawnState)
+      es:d(signals.respawnTick)
+      if rs == nil then
+        return
+      end
+      if rs.visible then
+        es:d(signals.respawnHudMemo)
+      end
+      safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, signals.hudStats:now())
     end))
 
     s:call(spoke.Effect.new("LeaderboardPanelSync", function(es)
-      local rev = es:d(leaderboardsRev)
-      local boards = es:d(leaderboardsState)
-      local uid = es:d(localUserIdState)
-      if rev == 0 or boards == nil then
+      if not es:d(signals.leaderboardOpen) then
+        return
+      end
+      local boards = es:d(signals.leaderboards)
+      local uid = es:d(signals.localUserId)
+      if boards == nil then
         return
       end
       safe_view_call("LeaderboardView", leaderboardView.UpdateLeaderboards, leaderboardView, boards, uid)
@@ -281,7 +366,10 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
     s:on_cleanup(function()
       panelAlive = false
     end)
-  end))
+  end)
+
+  panelScope = panelEpoch
+  uiPanelsDock:call("modular_panels", panelEpoch)
 
   local function present_white_tip(msg, duration)
     if type(msg) ~= "string" or msg == "" then
@@ -293,77 +381,11 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
         type = "white_tip",
         msg = msg,
         duration = duration,
-      }, localUserIdState:now(), now)
+      }, signals.localUserId:now(), now)
       return
     end
     rawShowTips(msg, duration)
   end
-
-  local sessionPort = {
-    localUserId = localUserId,
-    on_state_change = function(snapshot, dirty)
-      if actions.onLeaderStateChange then
-        actions.onLeaderStateChange(snapshot.leaderState)
-      end
-      if not is_panel_alive() then
-        return
-      end
-      if dirty.localUserId then
-        safe_view_call("HudView", hudView.SetLocalUserId, hudView, snapshot.localUserId)
-      end
-      if dirty.suppressed then
-        safe_view_call("HudView", hudView.SetCombatHudSuppressed, hudView, snapshot.combatHudSuppressed)
-      end
-      if dirty.hud and snapshot.hudStats then
-        safe_view_call("HudView", hudView.UpdateHud, hudView, snapshot.hudStats, snapshot.bladeMask, snapshot.now)
-        if gmView then
-          safe_view_call("GmPanel", gmView.UpdateState, gmView, snapshot.hudStats)
-        end
-      end
-      if dirty.leaderboards or dirty.leader then
-        safe_view_call("HudView", hudView.UpdateMiniBoard, hudView, snapshot.leaderState, snapshot.leaderboards, snapshot.localUserId)
-      end
-      if (dirty.localUserId or dirty.hudStatsChanged or dirty.respawn or (dirty.leaderboards and snapshot.leaderboards ~= nil))
-        and is_panel_alive()
-      then
-        spoke.batch(function()
-          if dirty.localUserId then
-            localUserIdState:set(snapshot.localUserId)
-          end
-          if dirty.hudStatsChanged then
-            hudState:set(snapshot.hudStats)
-            hudRev:set(hudRev:now() + 1)
-          end
-          if dirty.respawn then
-            respawnState:set(snapshot.respawnState)
-            respawnRev:set(respawnRev:now() + 1)
-          end
-          if dirty.leaderboards and snapshot.leaderboards ~= nil then
-            leaderboardsState:set(snapshot.leaderboards)
-            leaderboardsRev:set(leaderboardsRev:now() + 1)
-          end
-        end)
-      end
-    end,
-    on_fx = function(ev, localId, now)
-      if actions.onCombatFx then
-        actions.onCombatFx(ev, now)
-      end
-      safe_view_call("HudView", hudView.PushFxEvent, hudView, ev, localId, now)
-    end,
-    on_command = function(cmd)
-      if cmd.kind == "send_intent" then
-        if sendIntentFn then
-          return sendIntentFn(cmd.payload)
-        end
-      elseif cmd.kind == "prompt_goods" then
-        prompt_goods(e, cmd.goodsId)
-      elseif cmd.kind == "show_action_tip" then
-        present_white_tip(cmd.msg, cmd.duration)
-      end
-      return nil
-    end,
-  }
 
   return {
     views = {
@@ -372,10 +394,15 @@ local function mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPa
       leaderboard = leaderboardView,
       gm = gmView,
     },
-    sessionPort = sessionPort,
     rawShowTips = rawShowTips,
     show_white_tip = present_white_tip,
+    push_fx_event = function(ev, localId, now)
+      safe_view_call("HudView", hudView.PushFxEvent, hudView, ev, localId, now)
+    end,
     sync_viewport_relayout = sync_viewport_relayout,
+    get_viewport_layout = function()
+      return viewportLayoutState:now()
+    end,
     step_hud_view = function(now, dt)
       safe_view_call("HudView", hudView.Step, hudView, now, dt)
     end,
@@ -398,7 +425,7 @@ local function own_session_handle(dock, key, handle)
   if dock == nil or handle == nil then
     return nil
   end
-  dock:call(key, spoke.LambdaEpoch.new("SessionHandle:" .. key, function(s)
+  dock:call(key, StaticScope.new("SessionHandle:" .. key, function(s)
     own_handle_in_epoch(s, handle)
   end))
   return handle
@@ -429,6 +456,12 @@ local function has_fx_port(host)
     or fx.shake_camera ~= nil
 end
 
+local function step_panel_frame_batch(panels, hud, now, dt, attrs, uid)
+  panels.sync_viewport_relayout()
+  hud:step_frame(now, dt, attrs, uid)
+  panels.step_hud_view(now, dt)
+end
+
 local function mount_session(opts)
   opts = opts or {}
   local e = get_env(opts.env)
@@ -436,6 +469,7 @@ local function mount_session(opts)
   local treeServices = (opts.logger ~= nil) and { logger = opts.logger } or nil
 
   local sessionDisposed = false
+  local hudStoreDock = nil
   local sessionConnDock = nil
   local uiPanelsDock = nil
   local ownedClientHostRef = nil
@@ -446,7 +480,7 @@ local function mount_session(opts)
     return sessionDisposed
   end
 
-  local sessionTree = spoke.SpokeTree.spawn("ClientSessionTree", spoke.LambdaEpoch.new("ClientSessionRoot", function(s)
+  local sessionTree = spoke.SpokeTree.spawn("ClientSessionTree", StaticScope.new("ClientSessionRoot", function(s)
     s:on_cleanup(function()
       sessionDisposed = true
       if fxPlayerRef and fxPlayerRef.destroy then
@@ -459,10 +493,12 @@ local function mount_session(opts)
         pcall(ownedClientHostRef.destroy)
       end
     end)
-    uiPanelsDock = s:call(spoke.Dock.new("UiPanels"))
-    sessionConnDock = s:call(spoke.Dock.new("SessionConns"))
+    hudStoreDock = s:call(new_static_dock("HudStore"))
+    uiPanelsDock = s:call(new_static_dock("UiPanels"))
+    sessionConnDock = s:call(new_static_dock("SessionConns"))
   end), treeServices)
 
+  local assemblyOk, assemblyResult = xpcall(function()
   local isCustomDisable = (opts.disableCoreGui ~= nil)
   local disableFn = opts.disableCoreGui or make_disable_core_gui_fn(e)
   disable_native_actions(disableFn, e, isCustomDisable)
@@ -540,49 +576,63 @@ local function mount_session(opts)
     return false, "not_ready"
   end
 
+  local sendIntentFn = opts.sendIntent
+  if not sendIntentFn and e.RemoteEvent then
+    local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
+    if intentEvent and intentEvent.FireServer then
+      sendIntentFn = function(payload)
+        intentEvent:FireServer(payload)
+      end
+    end
+  end
+
+  local initialLocalUserId = get_local_user_id(e)
+    or (worldPort and worldPort.get_local_user_id and worldPort.get_local_user_id())
+
   local panels = nil
-  local sessionPort = nil
-  local latestLeaderState = nil
+  hud = HudController.new({
+    dock = hudStoreDock,
+    localUserId = initialLocalUserId,
+    respawn_hud_memo = UiRespawnShopView.respawn_hud_memo,
+    send_intent = sendIntentFn,
+    on_fx = function(ev, localId, now)
+      dispatch_combat_fx(ev, now)
+      if panels then
+        panels.push_fx_event(ev, localId, now)
+      end
+    end,
+    on_command = function(cmd)
+      if cmd.kind == "send_intent" then
+        if sendIntentFn then
+          return sendIntentFn(cmd.payload)
+        end
+      elseif cmd.kind == "prompt_goods" then
+        prompt_goods(e, cmd.goodsId)
+      elseif cmd.kind == "show_action_tip" and panels then
+        panels.show_white_tip(cmd.msg, cmd.duration)
+      end
+      return nil
+    end,
+  })
 
   if e and e.game then
-    panels = mount_modular_panels(e, rootNode, worldPort, opts, isStudio, uiPanelsDock, is_session_disposed, {
-      sendIntent = opts.sendIntent,
+    panels = mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDock, is_session_disposed, {
       onUseHeldItem = function()
         useItemFn()
       end,
       onBuyShopItem = function(goodsId)
-        if hud then
-          hud:request_buy_shop_item(goodsId)
-        end
+        hud:request_buy_shop_item(goodsId)
       end,
       onCancelPause = function()
-        if hud then
-          hud:cancel_paid_respawn()
-        end
+        hud:cancel_paid_respawn()
       end,
       onLeaderboardVisibilityChange = function(isOpen)
-        if hud then
-          hud:set_leaderboard_open(isOpen == true)
-        end
+        hud:set_leaderboard_open(isOpen == true)
       end,
-      onLeaderStateChange = function(leaderState)
-        latestLeaderState = leaderState
-      end,
-      onCombatFx = dispatch_combat_fx,
       readServerTime = read_server_time,
     })
   end
-  if panels then
-    sessionPort = panels.sessionPort
-  else
-    sessionPort = {
-      send_intent = opts.sendIntent,
-      on_combat_fx = dispatch_combat_fx,
-    }
-  end
 
-  hud = HudController.new(sessionPort)
-  latestLeaderState = hud:get_snapshot().leaderState
   renderer = BladeRenderer.new(clientHost, {
     hitboxDebug = opts.hitboxDebug == true,
   })
@@ -604,7 +654,7 @@ local function mount_session(opts)
     then
       local inputBegan = get_input_began_signal(e)
       if inputBegan and sessionConnDock ~= nil then
-        sessionConnDock:call("input_gm_toggle", spoke.LambdaEpoch.new("InputGmToggleWatcher", function(s)
+        sessionConnDock:call("input_gm_toggle", StaticScope.new("InputGmToggleWatcher", function(s)
           connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
             if sessionDisposed or processed or not isStudio or not inputObj then
               return
@@ -621,7 +671,7 @@ local function mount_session(opts)
   elseif e.game and e.Enums and e.Enums.KeyCode then
     local inputBegan = get_input_began_signal(e)
     if inputBegan and sessionConnDock ~= nil then
-      sessionConnDock:call("input_began", spoke.LambdaEpoch.new("InputBeganWatcher", function(s)
+      sessionConnDock:call("input_began", StaticScope.new("InputBeganWatcher", function(s)
         connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
           if sessionDisposed then
             return
@@ -643,13 +693,13 @@ local function mount_session(opts)
     bindRemoteFn = function(onState, onFx)
       local stateEv = e.RemoteEvent.New(Config.EVENTS.STATE)
       if stateEv and stateEv.OnClientEvent and stateEv.OnClientEvent.Connect and sessionConnDock ~= nil then
-        sessionConnDock:call("remote_state", spoke.LambdaEpoch.new("RemoteStateWatcher", function(s)
+        sessionConnDock:call("remote_state", StaticScope.new("RemoteStateWatcher", function(s)
           connect_signal_in_epoch(s, stateEv.OnClientEvent, onState)
         end))
       end
       local fxEv = e.RemoteEvent.New(Config.EVENTS.FX)
       if fxEv and fxEv.OnClientEvent and fxEv.OnClientEvent.Connect and sessionConnDock ~= nil then
-        sessionConnDock:call("remote_fx", spoke.LambdaEpoch.new("RemoteFxWatcher", function(s)
+        sessionConnDock:call("remote_fx", StaticScope.new("RemoteFxWatcher", function(s)
           connect_signal_in_epoch(s, fxEv.OnClientEvent, onFx)
         end))
       end
@@ -711,10 +761,23 @@ local function mount_session(opts)
       lastFrameTime = now
     end
     if panels then
-      panels.sync_viewport_relayout()
-      hud:step_frame(now, dt, read_local_attrs(), read_local_user_id())
-      panels.step_hud_view(now, dt)
-      local arrowSpec = leaderTracker:compute(latestLeaderState, snapshots, panels.views.hud.layout, lx, ly, lz)
+      spoke.batch(
+        step_panel_frame_batch,
+        panels,
+        hud,
+        now,
+        dt,
+        read_local_attrs(),
+        read_local_user_id()
+      )
+      local arrowSpec = leaderTracker:compute(
+        hud.signals.leaderState:now(),
+        snapshots,
+        panels.get_viewport_layout(),
+        lx,
+        ly,
+        lz
+      )
       panels.update_leader_arrow(arrowSpec)
     elseif type(now) == "number" then
       hud:step_time(now)
@@ -748,6 +811,18 @@ local function mount_session(opts)
   }
 
   return renderer
+  end, function(err)
+    return err
+  end)
+
+  if not assemblyOk then
+    sessionDisposed = true
+    if sessionTree then
+      pcall(sessionTree.dispose, sessionTree)
+    end
+    error(assemblyResult, 0)
+  end
+  return assemblyResult
 end
 
 function Init.Destroy()

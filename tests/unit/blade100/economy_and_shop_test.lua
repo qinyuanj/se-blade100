@@ -754,7 +754,8 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     kill_by_pvp(host, rt, "killer", "hero")
 
     local function is_shop_item_disabled(goodsId)
-      local items = hud:get_snapshot().shopItems
+      local rs = hud.signals.respawnState:now()
+      local items = rs and rs.shopItems or {}
       for _, item in ipairs(items) do
         if item.goodsId == goodsId then
           return item.disabled == true
@@ -786,12 +787,12 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
 
     assert.is_true(hud:request_paid_respawn(Config.RESPAWN_MODE.KEEP))
     assert.is_true(rt:get_player_snapshot("hero").respawnPaused)
-    assert.is_true(hud:get_snapshot().respawnState.isPaused)
+    assert.is_true(hud.signals.respawnState:now().isPaused)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, prompted[2])
 
     hud:cancel_paid_respawn()
     assert.is_false(rt:get_player_snapshot("hero").respawnPaused)
-    assert.is_false(hud:get_snapshot().respawnState.isPaused)
+    assert.is_false(hud.signals.respawnState:now().isPaused)
   end)
 
   it("SeHost 接入 CommodityService.GoodsPurchaseCompleted、Blade100_Perm_v1 读写与 LoseClient/BindToClose 刷盘", function()

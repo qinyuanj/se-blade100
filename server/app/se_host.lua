@@ -10,20 +10,60 @@ local function player_session_key(userId)
   return type(userId) .. ":" .. tostring(userId)
 end
 
+-- 静态生命周期作用域：Init 帧内同步完成挂载与清理注册，永不挂载 Tick。
+local StaticScope = spoke.Epoch.extend("StaticScope", {
+  auto_arm_tick_after_init = false,
+  constructor = function(self, block)
+    if block ~= nil and type(block) ~= "function" then
+      error("StaticScope.new expects a block function", 2)
+    end
+    self._block = block
+  end,
+  init = function(self, s)
+    local block = self._block
+    self._block = nil
+    if block ~= nil then
+      block(s)
+    end
+    return nil
+  end,
+})
+
+local function new_static_dock(name)
+  local dock = spoke.Dock.new(name)
+  dock._auto_arm_tick_after_init = false
+  return dock
+end
+
 local function connect_signal(s, signal, fn)
-  if not signal or type(signal.Connect) ~= "function" then
+  if not signal then
     return nil
   end
-  local conn = signal:Connect(fn)
+  local okConnectField, connectFn = pcall(function()
+    return signal.Connect
+  end)
+  if not okConnectField or type(connectFn) ~= "function" then
+    return nil
+  end
+  local okConn, conn = pcall(connectFn, signal, fn)
+  if not okConn or conn == nil then
+    return nil
+  end
   local disconnected = false
   s:on_cleanup(function()
-    if not disconnected and conn ~= nil and type(conn.Disconnect) == "function" then
+    if not disconnected then
       disconnected = true
-      conn:Disconnect()
+      local okDisconnectField, disconnectFn = pcall(function()
+        return conn.Disconnect
+      end)
+      if okDisconnectField and type(disconnectFn) == "function" then
+        pcall(disconnectFn, conn)
+      end
     end
   end)
   return conn
 end
+
 
 local function get_env(env)
   if env then
@@ -88,6 +128,26 @@ local function read_field_safe(obj, key)
   end)
   if ok then
     return val
+  end
+  return nil
+end
+
+local function new_remote_event_safe(e, name)
+  local remote = e and e.RemoteEvent
+  if not remote then
+    return nil
+  end
+  local newFn = read_field_safe(remote, "New")
+  if type(newFn) ~= "function" then
+    return nil
+  end
+  local ok, event = pcall(newFn, name)
+  if ok and event ~= nil then
+    return event
+  end
+  local okWithSelf, selfEvent = pcall(newFn, remote, name)
+  if okWithSelf then
+    return selfEvent
   end
   return nil
 end
@@ -1044,7 +1104,7 @@ local function create_host_internal(rawEnv)
 
   function platform.bind_to_close(fn)
     if g.BindToClose then
-      g:BindToClose(fn)
+      pcall(g.BindToClose, g, fn)
     end
   end
 
@@ -1093,40 +1153,81 @@ function SeHost.start(rawEnv, opts)
     aiSeed = opts and opts.aiSeed,
   })
   local g = e.game
-  local Players = g:GetService("Players")
-  local RunService = g:GetService("RunService")
-  local isStudio = (RunService ~= nil and RunService.IsStudio ~= nil and RunService:IsStudio() == true)
+  local okPlayersSvc, Players = pcall(g.GetService, g, "Players")
+  if not okPlayersSvc then
+    Players = nil
+  end
+  local okRunSvc, RunService = pcall(g.GetService, g, "RunService")
+  if not okRunSvc then
+    RunService = nil
+  end
+  local isStudio = false
+  if RunService then
+    local isStudioFn = read_field_safe(RunService, "IsStudio")
+    if type(isStudioFn) == "function" then
+      local okStudio, studioValue = pcall(isStudioFn, RunService)
+      isStudio = okStudio and studioValue == true
+    end
+  end
 
   local sessionDock = nil
   local activeSessionPlayer = {}
+  local sessionHandles = {}
   local joinedPlayers = {}
   local stopped = false
 
+  local function finalize_session(key, player)
+    local entry = sessionHandles[key]
+    if entry == nil then
+      return
+    end
+    if player ~= nil and entry.player ~= player then
+      return
+    end
+    entry.close()
+  end
+
   local function make_player_session_epoch(player, userId, key)
-    return spoke.Effect.new("PlayerSession:" .. key, function(s)
-      local name = player.GetName and player:GetName() or tostring(userId)
-      local pendingDock = s:dock("PendingCharReady")
+    return StaticScope.new("PlayerSession:" .. key, function(s)
+      local name = tostring(userId)
+      local getNameFn = read_field_safe(player, "GetName")
+      if type(getNameFn) == "function" then
+        local okName, resolvedName = pcall(getNameFn, player)
+        if okName and resolvedName ~= nil and resolvedName ~= false then
+          name = resolvedName
+        end
+      end
       local sessionAlive = true
+      local sessionClosed = false
+      local pendingPollScope = nil
+      local pendingPollKey = nil
 
       activeSessionPlayer[key] = player
       trackers.players[userId] = player
 
-      local function on_char_ready(char)
-        if not sessionAlive or char == nil then
+      local function stop_pending_poll()
+        local scope = pendingPollScope
+        local pollKey = pendingPollKey
+        pendingPollScope = nil
+        pendingPollKey = nil
+        if scope == nil then
           return
         end
-        pendingDock:drop("poll")
-        trackers.chars[userId] = char
-        if joinedPlayers[userId] then
-          host.world.configure_character(userId)
-        else
-          joinedPlayers[userId] = true
-          runtime:on_player_join(userId, name)
+        if sessionDock ~= nil and pollKey ~= nil and not sessionDock.is_detached then
+          sessionDock:drop(pollKey)
+        end
+        if not scope.is_detached then
+          scope:detach()
         end
       end
 
-      s:on_cleanup(function()
+      local function close_session()
+        if sessionClosed then
+          return
+        end
+        sessionClosed = true
         sessionAlive = false
+        stop_pending_poll()
         local ownsSession = (activeSessionPlayer[key] == player)
         if ownsSession then
           activeSessionPlayer[key] = nil
@@ -1137,11 +1238,32 @@ function SeHost.start(rawEnv, opts)
           trackers.players[userId] = nil
           trackers.chars[userId] = nil
         end
-      end)
+        if sessionHandles[key] ~= nil and sessionHandles[key].player == player then
+          sessionHandles[key] = nil
+        end
+      end
+      sessionHandles[key] = { player = player, close = close_session }
 
-      connect_signal(s, player.CharacterAdded, on_char_ready)
-      connect_signal(s, player.LoseClient, function()
+      local function on_char_ready(char)
+        if not sessionAlive or char == nil then
+          return
+        end
+        stop_pending_poll()
+        trackers.chars[userId] = char
+        if joinedPlayers[userId] then
+          host.world.configure_character(userId)
+        else
+          joinedPlayers[userId] = true
+          runtime:on_player_join(userId, name)
+        end
+      end
+
+      s:on_cleanup(close_session)
+
+      connect_signal(s, read_field_safe(player, "CharacterAdded"), on_char_ready)
+      connect_signal(s, read_field_safe(player, "LoseClient"), function()
         if not stopped and activeSessionPlayer[key] == player and sessionDock ~= nil then
+          finalize_session(key, player)
           sessionDock:drop(key)
         end
       end)
@@ -1150,15 +1272,20 @@ function SeHost.start(rawEnv, opts)
       if existingChar ~= nil then
         on_char_ready(existingChar)
       elseif not Config.is_dummy_user_id(userId) and read_field_safe(player, "isDummy") ~= true then
-        if RunService and RunService.Heartbeat and type(RunService.Heartbeat.Connect) == "function" then
-          pendingDock:call("poll", spoke.Effect.new("PendingCharPoll:" .. key, function(ps)
-            connect_signal(ps, RunService.Heartbeat, function()
+        local heartbeat = RunService and read_field_safe(RunService, "Heartbeat") or nil
+        if type(read_field_safe(heartbeat, "Connect")) == "function" and sessionDock ~= nil then
+          local pollKey = "PendingCharPoll:" .. key
+          local pollScope = StaticScope.new(pollKey, function(ps)
+            connect_signal(ps, heartbeat, function()
               local liveChar = read_field_safe(player, "Character")
               if trackers.chars[userId] == nil and liveChar ~= nil then
                 on_char_ready(liveChar)
               end
             end)
-          end))
+          end)
+          sessionDock:call(pollKey, pollScope)
+          pendingPollScope = pollScope
+          pendingPollKey = pollKey
         end
       end
     end)
@@ -1176,6 +1303,10 @@ function SeHost.start(rawEnv, opts)
     -- 幂等守卫：Players:GetPlayers() 与 PlayerAdded 竞态对同一 player 对象重复触发时不得踢掉在线会话
     if activeSessionPlayer[key] == player then
       return
+    end
+    if sessionHandles[key] ~= nil then
+      finalize_session(key, nil)
+      sessionDock:drop(key)
     end
     sessionDock:call(key, make_player_session_epoch(player, userId, key))
   end
@@ -1205,53 +1336,61 @@ function SeHost.start(rawEnv, opts)
     treeServices = { logger = opts.logger }
   end
 
-  local hostTree = spoke.SpokeTree.spawn("SeHostTree", spoke.Effect.new("SeHostRoot", function(s)
-    sessionDock = s:dock("PlayerSessions")
+  local hostTree = spoke.SpokeTree.spawn("SeHostTree", StaticScope.new("SeHostRoot", function(s)
+    sessionDock = s:call(new_static_dock("PlayerSessions"))
 
     if Players then
-      if Players.GetPlayers then
-        for _, player in pairs(Players:GetPlayers()) do
+      local okList, playersList = pcall(function()
+        local getPlayers = read_field_safe(Players, "GetPlayers")
+        if type(getPlayers) ~= "function" then
+          return nil
+        end
+        return getPlayers(Players)
+      end)
+      if okList and type(playersList) == "table" then
+        for _, player in pairs(playersList) do
           attach_player(player)
         end
       end
-      connect_signal(s, Players.PlayerAdded, attach_player)
-      connect_signal(s, Players.PlayerRemoving, detach_player)
+      connect_signal(s, read_field_safe(Players, "PlayerAdded"), attach_player)
+      connect_signal(s, read_field_safe(Players, "PlayerRemoving"), detach_player)
     end
 
     if RunService then
-      connect_signal(s, RunService.Heartbeat, function(dt)
+      connect_signal(s, read_field_safe(RunService, "Heartbeat"), function(dt)
         runtime:on_step(dt)
       end)
     end
 
-    if e.RemoteEvent then
-      local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
-      if intentEvent and intentEvent.OnServerEvent then
-        connect_signal(s, intentEvent.OnServerEvent, function(player, payload)
+    local intentEvent = new_remote_event_safe(e, Config.EVENTS.INTENT)
+    if intentEvent then
+      connect_signal(s, read_field_safe(intentEvent, "OnServerEvent"), function(player, payload)
+        local uid = extract_player_user_id(player)
+        if uid then
+          runtime:on_intent(uid, payload)
+        end
+      end)
+    end
+
+    if isStudio then
+      local gmEvent = new_remote_event_safe(e, Config.EVENTS.GM)
+      if gmEvent then
+        connect_signal(s, read_field_safe(gmEvent, "OnServerEvent"), function(player, payload)
           local uid = extract_player_user_id(player)
           if uid then
-            runtime:on_intent(uid, payload)
+            runtime:on_gm_command(uid, payload, isStudio)
           end
         end)
       end
-
-      if isStudio then
-        local gmEvent = e.RemoteEvent.New(Config.EVENTS.GM)
-        if gmEvent and gmEvent.OnServerEvent then
-          connect_signal(s, gmEvent.OnServerEvent, function(player, payload)
-            local uid = extract_player_user_id(player)
-            if uid then
-              runtime:on_gm_command(uid, payload, isStudio)
-            end
-          end)
-        end
-      end
     end
 
-    local CommodityService = g:GetService("CommodityService")
-    if CommodityService and CommodityService.GoodsPurchaseCompleted then
+    local okCommodity, CommodityService = pcall(g.GetService, g, "CommodityService")
+    if not okCommodity then
+      CommodityService = nil
+    end
+    if CommodityService then
       -- SE 引擎标准签名为 (goodsId, goodsNum, player)，Player 为 userdata；支持透传可选第 4 参数或商品对象内交易流水号
-      connect_signal(s, CommodityService.GoodsPurchaseCompleted, function(goodsId, goodsNum, player, txInfo)
+      connect_signal(s, read_field_safe(CommodityService, "GoodsPurchaseCompleted"), function(goodsId, goodsNum, player, txInfo)
         local uid = extract_player_user_id(player)
         local resolvedGoodsId, txId = extract_purchase_args(goodsId, txInfo)
         if uid and resolvedGoodsId then

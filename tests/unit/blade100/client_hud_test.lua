@@ -97,13 +97,11 @@ describe("blade100 client visual tiers & HUD controller", function()
     local tips = {}
     local hud = HudController.new({
       localUserId = "p1",
-      on_state_change = function(snapshot, dirty)
-        if dirty and dirty.hudStatsChanged then
-          hudUpdates[#hudUpdates + 1] = snapshot.hudStats
-        end
-      end,
       on_fx = HudTestHelpers.make_fx_tip_collector(tips),
     })
+    hud.signals.hudStats:subscribe(function(stats)
+      hudUpdates[#hudUpdates + 1] = stats
+    end)
 
     hud:on_state_message({
       kind = "hud_stats",
@@ -121,10 +119,10 @@ describe("blade100 client visual tiers & HUD controller", function()
       caps = { bladeLevel = false },
     })
     assert.are.equal(1, #hudUpdates)
-    local snap = hud:get_snapshot()
-    assert.are.equal(3, snap.hudStats.bladeLevel)
-    assert.are.equal(20, snap.hudStats.bladeMaxDur)
-    assert.are.equal("Teleport", snap.hudStats.heldItem)
+    local stats = hud.signals.hudStats:now()
+    assert.are.equal(3, stats.bladeLevel)
+    assert.are.equal(20, stats.bladeMaxDur)
+    assert.are.equal("Teleport", stats.heldItem)
 
     hud:on_fx_message({
       events = {
@@ -163,9 +161,9 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_not_nil(stateCb)
     assert.is_not_nil(fxCb)
     stateCb({ kind = "hud_stats", bladeLevel = 5, bladeMaxDur = 38 })
-    local snap = handles.hud:get_snapshot()
-    assert.are.equal(5, snap.hudStats.bladeLevel)
-    assert.are.equal(38, snap.hudStats.bladeMaxDur)
+    local stats = handles.hud.signals.hudStats:now()
+    assert.are.equal(5, stats.bladeLevel)
+    assert.are.equal(38, stats.bladeMaxDur)
   end)
 
   it("SE EUI 接线：使用 EUIButton.Disabled 置灰、动态视口更新榜首箭 Position/Opacity/Rotation/Visible、更新 HUD 并绑定商城与移动端道具按钮", function()
@@ -831,19 +829,18 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_nil(SessionUiTips.format_disabled_action_tip("unknown_reason"))
   end)
 
-  it("深 Session UI 窄端口：唯一持有本局状态/实时倒计时/0.1s 脏检查/刀数掩码/互斥抑制与命令分发", function()
-    local stateEvents = {}
+  it("深 Session UI 响应式 Store：唯一持有本局状态/实时倒计时/0.1s 节流/刀数掩码/互斥抑制只读 Signals 与命令分发", function()
+    local hudStatsEvents = {}
+    local maskEvents = {}
+    local timerEvents = {}
+    local uidEvents = {}
+    local respawnEvents = {}
+    local suppressedEvents = {}
     local fxEvents = {}
     local commands = {}
 
     local hud = HudController.new({
       localUserId = nil,
-      on_state_change = function(snapshot, dirty)
-        stateEvents[#stateEvents + 1] = {
-          snapshot = snapshot,
-          dirty = dirty,
-        }
-      end,
       on_fx = function(ev, localId, now)
         fxEvents[#fxEvents + 1] = { ev = ev, localId = localId, now = now }
       end,
@@ -851,6 +848,14 @@ describe("blade100 client visual tiers & HUD controller", function()
         commands[#commands + 1] = cmd
       end,
     })
+    local sig = hud.signals
+    assert.is_nil(sig.hudStats.set, "只读 Signal 不得暴露 set 写接口")
+    sig.hudStats:subscribe(function(v) hudStatsEvents[#hudStatsEvents + 1] = v end)
+    sig.bladeMask:subscribe(function(v) maskEvents[#maskEvents + 1] = v end)
+    sig.hudTimersTick:subscribe(function(v) timerEvents[#timerEvents + 1] = v end)
+    sig.localUserId:subscribe(function(v) uidEvents[#uidEvents + 1] = v end)
+    sig.respawnState:subscribe(function(v) respawnEvents[#respawnEvents + 1] = v end)
+    sig.combatHudSuppressed:subscribe(function(v) suppressedEvents[#suppressedEvents + 1] = v end)
 
     hud:on_state_message({
       kind = "hud_stats",
@@ -869,12 +874,11 @@ describe("blade100 client visual tiers & HUD controller", function()
       caps = {},
     }, { [Config.ATTRS.MASK] = 31 }, 100.0)
 
-    assert.are.equal(1, #stateEvents)
-    assert.is_true(stateEvents[1].dirty.hud)
-    assert.is_true(stateEvents[1].dirty.hudStatsChanged)
-    assert.are.equal(31, stateEvents[1].snapshot.bladeMask)
-    assert.are.equal(100.0, stateEvents[1].snapshot.now)
-    assert.is_false(stateEvents[1].snapshot.combatHudSuppressed)
+    assert.are.equal(1, #hudStatsEvents)
+    assert.are.equal(1, #maskEvents)
+    assert.are.equal(0, #timerEvents)
+    assert.are.equal(31, sig.bladeMask:now())
+    assert.is_false(sig.combatHudSuppressed:now())
 
     local liveAttrs = {
       [Config.ATTRS.MASK] = 31,
@@ -884,30 +888,29 @@ describe("blade100 client visual tiers & HUD controller", function()
       [Config.ATTRS.REFORGE_END] = 0.0,
     }
     hud:step_frame(100.0, nil, liveAttrs, "p1")
-    assert.are.equal(2, #stateEvents)
-    assert.is_true(stateEvents[2].dirty.localUserId)
-    assert.is_true(stateEvents[2].dirty.hud)
-    assert.are.equal("p1", stateEvents[2].snapshot.localUserId)
-    assert.is_near(4.5, stateEvents[2].snapshot.hudStats.invulnerableRemain, 1e-6)
-    assert.is_near(2.0, stateEvents[2].snapshot.hudStats.stunRemain, 1e-6)
-    assert.is_true(stateEvents[2].snapshot.hudStats.isStunned)
-    assert.is_false(stateEvents[2].snapshot.hudStats.canUseHeldItem)
+    assert.are.equal(1, #uidEvents)
+    assert.are.equal("p1", sig.localUserId:now())
+    assert.are.equal(1, #timerEvents)
+    assert.are.equal(1, #hudStatsEvents)
+    assert.is_near(4.5, sig.hudStats:now().invulnerableRemain, 1e-6)
+    assert.is_near(2.0, sig.hudStats:now().stunRemain, 1e-6)
+    assert.is_true(sig.hudStats:now().isStunned)
+    assert.is_false(sig.hudStats:now().canUseHeldItem)
 
     hud:step_frame(100.02, 0.02, liveAttrs, "p1")
-    assert.are.equal(2, #stateEvents)
-    local stepSnap = hud:get_snapshot()
-    assert.is_near(4.48, stepSnap.hudStats.invulnerableRemain, 1e-6)
-    assert.is_near(1.98, stepSnap.hudStats.stunRemain, 1e-6)
+    assert.are.equal(1, #timerEvents)
+    assert.is_near(4.48, sig.hudStats:now().invulnerableRemain, 1e-6)
+    assert.is_near(1.98, sig.hudStats:now().stunRemain, 1e-6)
 
     hud:step_frame(100.12, 0.10, liveAttrs, "p1")
-    assert.are.equal(3, #stateEvents)
-    assert.is_true(stateEvents[3].dirty.hud)
-    assert.is_nil(stateEvents[3].dirty.hudStatsChanged)
+    assert.are.equal(2, #timerEvents)
+    assert.are.equal(1, #hudStatsEvents)
 
     liveAttrs[Config.ATTRS.MASK] = 21
     hud:step_frame(100.13, 0.01, liveAttrs, "p1")
-    assert.are.equal(4, #stateEvents)
-    assert.are.equal(21, stateEvents[4].snapshot.bladeMask)
+    assert.are.equal(2, #maskEvents)
+    assert.are.equal(21, sig.bladeMask:now())
+    assert.are.equal(2, #timerEvents)
 
     local okStun, reasonStun = hud:request_use_held_item()
     assert.is_false(okStun)
@@ -917,21 +920,26 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("眩晕中无法释放道具", commands[1].msg)
 
     hud:step_frame(102.5, 2.37, liveAttrs, "p1")
-    assert.is_false(hud:get_snapshot().hudStats.isStunned)
+    assert.is_false(sig.hudStats:now().isStunned)
     local okCast = hud:request_use_held_item({ x = 1, z = 0 })
     assert.is_true(okCast)
     assert.are.equal(2, #commands)
     assert.are.equal("send_intent", commands[2].kind)
     assert.are.equal(Config.INTENT_KIND.USE_HELD_ITEM, commands[2].payload.kind)
 
-    assert.is_false(hud:get_snapshot().combatHudSuppressed)
+    assert.is_false(hud:is_combat_hud_suppressed())
+    assert.is_false(sig.combatHudSuppressed:now())
     hud:set_leaderboard_open(true)
-    assert.is_true(hud:get_snapshot().combatHudSuppressed)
-    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+    assert.is_true(hud:is_combat_hud_suppressed())
+    assert.is_true(sig.combatHudSuppressed:now())
+    assert.are.equal(1, #suppressedEvents)
+    assert.is_true(suppressedEvents[1])
 
     hud:set_leaderboard_open(false)
-    assert.is_false(hud:get_snapshot().combatHudSuppressed)
-    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+    assert.is_false(hud:is_combat_hud_suppressed())
+    assert.is_false(sig.combatHudSuppressed:now())
+    assert.are.equal(2, #suppressedEvents)
+    assert.is_false(suppressedEvents[2])
 
     hud:on_state_message({
       kind = "respawn_state",
@@ -942,15 +950,17 @@ describe("blade100 client visual tiers & HUD controller", function()
       respawnTotal = 8.0,
       displaySeconds = 8,
     })
-    assert.is_true(hud:get_snapshot().combatHudSuppressed)
-    assert.is_true(stateEvents[#stateEvents].dirty.respawn)
-    assert.is_true(stateEvents[#stateEvents].dirty.suppressed)
+    assert.is_true(hud:is_combat_hud_suppressed())
+    assert.is_true(sig.combatHudSuppressed:now())
+    assert.are.equal(1, #respawnEvents)
+    assert.are.equal(3, #suppressedEvents)
+    assert.is_true(suppressedEvents[3])
 
-    local countBeforeBoard = #stateEvents
+    local suppressedCountBeforeBoard = #suppressedEvents
     hud:set_leaderboard_open(true)
     hud:set_leaderboard_open(false)
-    assert.are.equal(countBeforeBoard, #stateEvents)
-    assert.is_true(hud:get_snapshot().combatHudSuppressed)
+    assert.are.equal(suppressedCountBeforeBoard, #suppressedEvents)
+    assert.is_true(hud:is_combat_hud_suppressed())
 
     local okBuy = hud:request_paid_respawn(Config.RESPAWN_MODE.COIN)
     assert.is_true(okBuy)
@@ -969,29 +979,29 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(1, #fxEvents)
     assert.are.equal("p1", fxEvents[1].localId)
     assert.are.equal(105.0, fxEvents[1].now)
+    hud:destroy()
   end)
 
-  it("step_frame 实时倒计时跨 0.1s 刻度时同步标记 dirty.hudTimersChanged 并通过窄端口 on_state_change 通知", function()
-    local stateDirties = {}
+  it("step_frame 实时倒计时跨 0.1s 刻度时递增 hudTimersTick 信号，刀数掩码变化仅通知 bladeMask 信号", function()
     local timerCalls = {}
     local hudCalls = {}
+    local maskCalls = {}
 
-    local hud = HudController.new({
-      localUserId = "p1",
-      on_state_change = function(snapshot, dirty)
-        stateDirties[#stateDirties + 1] = dirty
-        if dirty and dirty.hudStatsChanged then
-          hudCalls[#hudCalls + 1] = snapshot.hudStats
-        elseif dirty and dirty.hudTimersChanged then
-          local stats = snapshot.hudStats
-          timerCalls[#timerCalls + 1] = {
-            invulnerableRemain = stats.invulnerableRemain,
-            stunRemain = stats.stunRemain,
-            reforgeRemain = stats.reforgeRemain,
-          }
-        end
-      end,
-    })
+    local hud = HudController.new({ localUserId = "p1" })
+    hud.signals.hudStats:subscribe(function(stats)
+      hudCalls[#hudCalls + 1] = stats
+    end)
+    hud.signals.hudTimersTick:subscribe(function()
+      local stats = hud.signals.hudStats:now()
+      timerCalls[#timerCalls + 1] = {
+        invulnerableRemain = stats.invulnerableRemain,
+        stunRemain = stats.stunRemain,
+        reforgeRemain = stats.reforgeRemain,
+      }
+    end)
+    hud.signals.bladeMask:subscribe(function(mask)
+      maskCalls[#maskCalls + 1] = mask
+    end)
 
     hud:on_state_message({
       kind = "hud_stats",
@@ -1012,6 +1022,7 @@ describe("blade100 client visual tiers & HUD controller", function()
 
     assert.are.equal(1, #hudCalls)
     assert.are.equal(0, #timerCalls)
+    assert.are.equal(1, #maskCalls)
 
     local liveAttrs = {
       [Config.ATTRS.MASK] = 15,
@@ -1027,34 +1038,29 @@ describe("blade100 client visual tiers & HUD controller", function()
     hud:step_frame(100.12, 0.10, liveAttrs, "p1")
     assert.are.equal(1, #timerCalls)
     assert.is_near(2.88, timerCalls[1].invulnerableRemain, 1e-6)
-    assert.is_true(stateDirties[#stateDirties].hud)
-    assert.is_true(stateDirties[#stateDirties].hudTimersChanged)
+    assert.are.equal(1, #hudCalls)
 
     liveAttrs[Config.ATTRS.MASK] = 7
     hud:step_frame(100.13, 0.01, liveAttrs, "p1")
     assert.are.equal(1, #timerCalls)
-    assert.is_true(stateDirties[#stateDirties].hud)
-    assert.is_nil(stateDirties[#stateDirties].hudTimersChanged)
+    assert.are.equal(2, #maskCalls)
+    assert.are.equal(7, maskCalls[#maskCalls])
+    assert.are.equal(1, #hudCalls)
+    hud:destroy()
   end)
 
   it("HudController 独立同步与平滑推进保护倒计时（实时 B_ProtectedEnd 与离线 step），不与无敌混淆", function()
     local timerCalls = {}
-    local stateDirties = {}
-    local hud = HudController.new({
-      localUserId = "p1",
-      on_state_change = function(snapshot, dirty)
-        stateDirties[#stateDirties + 1] = dirty
-        if dirty and dirty.hudTimersChanged then
-          local stats = snapshot.hudStats
-          timerCalls[#timerCalls + 1] = {
-            invulnerableRemain = stats.invulnerableRemain,
-            protectedRemain = stats.protectedRemain,
-            isInvulnerable = stats.isInvulnerable,
-            isProtected = stats.isProtected,
-          }
-        end
-      end,
-    })
+    local hud = HudController.new({ localUserId = "p1" })
+    hud.signals.hudTimersTick:subscribe(function()
+      local stats = hud.signals.hudStats:now()
+      timerCalls[#timerCalls + 1] = {
+        invulnerableRemain = stats.invulnerableRemain,
+        protectedRemain = stats.protectedRemain,
+        isInvulnerable = stats.isInvulnerable,
+        isProtected = stats.isProtected,
+      }
+    end)
 
     hud:on_state_message({
       kind = "hud_stats",
@@ -1076,9 +1082,9 @@ describe("blade100 client visual tiers & HUD controller", function()
       caps = {},
     }, { [Config.ATTRS.MASK] = 3 }, 100.0)
 
-    local ctrlStatus = hud:get_snapshot().controlStatus
-    assert.is_false(ctrlStatus.isInvulnerable)
-    assert.is_true(ctrlStatus.isProtected)
+    local status = hud.signals.hudStats:now()
+    assert.is_false(status.isInvulnerable)
+    assert.is_true(status.isProtected)
 
     local liveAttrs = {
       [Config.ATTRS.MASK] = 3,
@@ -1098,23 +1104,18 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(timerCalls[1].isProtected)
     assert.is_near(0.0, timerCalls[1].invulnerableRemain, 1e-6)
     assert.is_false(timerCalls[1].isInvulnerable)
-    assert.is_true(stateDirties[#stateDirties].hudTimersChanged)
 
     hud:step_frame(105.0, 4.88, liveAttrs, "p1")
-    local endSnap = hud:get_snapshot()
-    assert.is_near(0.0, endSnap.hudStats.protectedRemain, 1e-6)
-    assert.is_false(endSnap.hudStats.isProtected)
-    assert.is_false(endSnap.controlStatus.isProtected)
+    local endStats = hud.signals.hudStats:now()
+    assert.is_near(0.0, endStats.protectedRemain, 1e-6)
+    assert.is_false(endStats.isProtected)
+    assert.is_false(endStats.isInvulnerable)
 
     local offlineTimers = 0
-    local offlineHud = HudController.new({
-      localUserId = "p2",
-      on_state_change = function(_, dirty)
-        if dirty and dirty.hudTimersChanged then
-          offlineTimers = offlineTimers + 1
-        end
-      end,
-    })
+    local offlineHud = HudController.new({ localUserId = "p2" })
+    offlineHud.signals.hudTimersTick:subscribe(function()
+      offlineTimers = offlineTimers + 1
+    end)
     offlineHud:on_state_message({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -1128,16 +1129,18 @@ describe("blade100 client visual tiers & HUD controller", function()
     })
     offlineHud:step(0.15)
     assert.are.equal(1, offlineTimers)
-    local offlineSnap1 = offlineHud:get_snapshot()
-    assert.is_near(0.35, offlineSnap1.hudStats.protectedRemain, 1e-6)
-    assert.is_true(offlineSnap1.hudStats.isProtected)
-    assert.is_false(offlineSnap1.hudStats.isInvulnerable)
+    local offlineStats1 = offlineHud.signals.hudStats:now()
+    assert.is_near(0.35, offlineStats1.protectedRemain, 1e-6)
+    assert.is_true(offlineStats1.isProtected)
+    assert.is_false(offlineStats1.isInvulnerable)
 
     offlineHud:step(0.40)
     assert.are.equal(2, offlineTimers)
-    local offlineSnap2 = offlineHud:get_snapshot()
-    assert.is_near(0.0, offlineSnap2.hudStats.protectedRemain, 1e-6)
-    assert.is_false(offlineSnap2.hudStats.isProtected)
+    local offlineStats2 = offlineHud.signals.hudStats:now()
+    assert.is_near(0.0, offlineStats2.protectedRemain, 1e-6)
+    assert.is_false(offlineStats2.isProtected)
+    hud:destroy()
+    offlineHud:destroy()
   end)
 
   it("HudController 转发 respawn_state 中的 preDeathStats 不可变阵亡前快照", function()
@@ -1156,7 +1159,7 @@ describe("blade100 client visual tiers & HUD controller", function()
       permStats = { lv = 2, cnt = 2, spd = 2, len = 1, move = 0, hp = 0 },
       preDeathStats = preDeath,
     })
-    local rs = hud:get_snapshot().respawnState
+    local rs = hud.signals.respawnState:now()
     assert.is_table(rs.preDeathStats)
     assert.are.equal("p1#3", rs.preDeathStats.deathId)
     assert.are.equal(7, rs.preDeathStats.bladeCount)
@@ -1175,41 +1178,34 @@ describe("blade100 client visual tiers & HUD controller", function()
     hud:step_frame(10.0, 0.05, {
       [Config.ATTRS.SPEED_BOOST_END] = 14.5,
     })
-    local boostSnap1 = hud:get_snapshot()
-    assert.is_near(4.5, boostSnap1.hudStats.speedBoostRemain, 1e-6)
-    assert.is_true(boostSnap1.controlStatus.isSpeedBoosted)
+    local boostStats1 = hud.signals.hudStats:now()
+    assert.is_near(4.5, boostStats1.speedBoostRemain, 1e-6)
+    assert.is_true(boostStats1.isSpeedBoosted)
 
     hud:step_frame(15.0, 0.05, {
       [Config.ATTRS.SPEED_BOOST_END] = 14.5,
     })
-    local boostSnap2 = hud:get_snapshot()
-    assert.is_near(0.0, boostSnap2.hudStats.speedBoostRemain, 1e-6)
-    assert.is_false(boostSnap2.controlStatus.isSpeedBoosted)
+    local boostStats2 = hud.signals.hudStats:now()
+    assert.is_near(0.0, boostStats2.speedBoostRemain, 1e-6)
+    assert.is_false(boostStats2.isSpeedBoosted)
   end)
 
-  it("HudController:get_snapshot() 与 on_state_change 推送同一份完整只读快照（含 ADR-0002 五类状态与 shopItems）", function()
-    local pushed = {}
+  it("HudController 只读信号覆盖 ADR-0002 五类状态与复活态商城数据，命令消费同一份真源", function()
+    local prompted = {}
     local hud = HudController.new({
       localUserId = "p1",
-      on_state_change = function(snapshot, dirty)
-        pushed[#pushed + 1] = { snapshot = snapshot, dirty = dirty }
+      on_command = function(cmd)
+        if cmd.kind == "prompt_goods" then
+          prompted[#prompted + 1] = cmd.goodsId
+        end
       end,
     })
-
-    local initSnap = hud:get_snapshot()
-    assert.are.equal("p1", initSnap.localUserId)
-    assert.is_false(initSnap.leaderboardOpen)
-    assert.is_false(initSnap.combatHudSuppressed)
-    assert.is_table(initSnap.controlStatus)
-    assert.is_false(initSnap.controlStatus.isInvulnerable)
-    assert.is_false(initSnap.controlStatus.isProtected)
-    assert.is_false(initSnap.controlStatus.isStunned)
-    assert.is_false(initSnap.controlStatus.isSlowed)
-    assert.is_false(initSnap.controlStatus.isSpeedBoosted)
-    assert.are.equal("", initSnap.controlStatus.heldItem)
-    assert.is_false(initSnap.controlStatus.canUseHeldItem)
-    assert.is_table(initSnap.shopItems)
-    assert.is_true(#initSnap.shopItems > 0)
+    local sig = hud.signals
+    assert.are.equal("p1", sig.localUserId:now())
+    assert.is_false(sig.leaderboardOpen:now())
+    assert.is_false(sig.combatHudSuppressed:now())
+    assert.is_nil(sig.hudStats:now())
+    assert.is_nil(sig.respawnState:now())
 
     local function find_item(items, goodsId)
       for _, item in ipairs(items) do
@@ -1220,7 +1216,7 @@ describe("blade100 client visual tiers & HUD controller", function()
       return nil
     end
 
-    -- 存活态未收到 respawn_state 时，shopItems 依据 hudStats 派生且复活类商品置灰
+    -- 存活态未收到 respawn_state 时，商城命令依据 hudStats 派生且复活类商品置灰
     hud:on_state_message({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -1233,39 +1229,43 @@ describe("blade100 client visual tiers & HUD controller", function()
       protectedRemain = 0.0,
       isInvulnerable = true,
       isProtected = false,
+      isStunned = false,
       stunRemain = 0.0,
       slowRemain = 2.0,
       isSlowed = true,
       speedBoostRemain = 3.0,
       isSpeedBoosted = true,
       heldItem = Config.HELD_ITEM.TELEPORT,
+      canUseHeldItem = true,
       permStats = { lv = Config.MAX_PERM_STEPS, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
       permRespawnCharmCount = 0,
       caps = {},
     }, { [Config.ATTRS.MASK] = 7 }, 50.0)
 
-    local liveSnap = hud:get_snapshot()
-    local pushedLive = pushed[#pushed].snapshot
-    assert.are.equal("p1", liveSnap.localUserId)
-    assert.are.equal(7, liveSnap.bladeMask)
-    assert.are.equal(50.0, liveSnap.now)
-    assert.are.same(liveSnap.controlStatus, pushedLive.controlStatus)
-    assert.are.same(liveSnap.shopItems, pushedLive.shopItems)
+    local live = sig.hudStats:now()
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, live.state)
+    assert.are.equal(7, sig.bladeMask:now())
 
     -- ADR-0002 五类状态独立表达：无敌与保护分离，加速与减速并存不互覆
-    assert.is_true(liveSnap.controlStatus.isInvulnerable)
-    assert.is_false(liveSnap.controlStatus.isProtected)
-    assert.is_false(liveSnap.controlStatus.isStunned)
-    assert.is_true(liveSnap.controlStatus.isSlowed)
-    assert.is_true(liveSnap.controlStatus.isSpeedBoosted)
-    assert.are.equal(Config.HELD_ITEM.TELEPORT, liveSnap.controlStatus.heldItem)
-    assert.is_true(liveSnap.controlStatus.canUseHeldItem)
+    assert.is_true(live.isInvulnerable)
+    assert.is_false(live.isProtected)
+    assert.is_false(live.isStunned)
+    assert.is_true(live.isSlowed)
+    assert.is_true(live.isSpeedBoosted)
+    assert.are.equal(Config.HELD_ITEM.TELEPORT, live.heldItem)
+    assert.is_true(live.canUseHeldItem)
 
-    assert.is_true(find_item(liveSnap.shopItems, Config.GOODS_ID.PERM_LV).disabled)
-    assert.is_false(find_item(liveSnap.shopItems, Config.GOODS_ID.PERM_CNT).disabled)
-    assert.is_true(find_item(liveSnap.shopItems, Config.GOODS_ID.COIN_RESPAWN).disabled)
+    local okLv, reasonLv = hud:request_buy_shop_item(Config.GOODS_ID.PERM_LV)
+    assert.is_false(okLv)
+    assert.are.equal("capped", reasonLv)
+    assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.PERM_CNT))
+    assert.are.equal(Config.GOODS_ID.PERM_CNT, prompted[1])
+    local okCoin, reasonCoin = hud:request_buy_shop_item(Config.GOODS_ID.COIN_RESPAWN)
+    assert.is_false(okCoin)
+    assert.are.equal("disabled", reasonCoin)
+    assert.are.equal(1, #prompted)
 
-    -- 收到 respawn_state 后，shopItems 优先使用 respawnState.shopItems（阵亡态付费复活启用）
+    -- 收到 respawn_state 后，shopItems 挂在 respawnState 信号上（阵亡态付费复活启用）
     hud:on_state_message({
       kind = "respawn_state",
       serverTime = 60.0,
@@ -1278,13 +1278,12 @@ describe("blade100 client visual tiers & HUD controller", function()
       permRespawnCharmCount = Config.MAX_RESPAWN_CHARMS,
     })
 
-    local deadSnap = hud:get_snapshot()
-    local pushedDead = pushed[#pushed].snapshot
-    assert.are.equal(deadSnap.respawnState.shopItems, deadSnap.shopItems)
-    assert.are.equal(deadSnap.respawnState.shopItems, pushedDead.shopItems)
-    assert.is_true(deadSnap.combatHudSuppressed)
-    assert.is_true(find_item(deadSnap.shopItems, Config.GOODS_ID.RESPAWN_CHARM).disabled)
-    assert.is_false(find_item(deadSnap.shopItems, Config.GOODS_ID.COIN_RESPAWN).disabled)
-    assert.is_false(find_item(deadSnap.shopItems, Config.GOODS_ID.KEEP_RESPAWN).disabled)
+    local deadRs = sig.respawnState:now()
+    assert.is_true(deadRs.visible)
+    assert.is_true(sig.combatHudSuppressed:now())
+    assert.is_true(find_item(deadRs.shopItems, Config.GOODS_ID.RESPAWN_CHARM).disabled)
+    assert.is_false(find_item(deadRs.shopItems, Config.GOODS_ID.COIN_RESPAWN).disabled)
+    assert.is_false(find_item(deadRs.shopItems, Config.GOODS_ID.KEEP_RESPAWN).disabled)
+    hud:destroy()
   end)
 end)

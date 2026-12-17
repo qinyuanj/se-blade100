@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local ClientInit = require("client.app.api").Bootstrap
 local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+local spoke = require("common.packages.spoke.api")
 
 local function make_countable_signal()
   local listeners = {}
@@ -35,6 +36,36 @@ local function make_countable_signal()
     return c
   end
   return sig
+end
+
+local function collect_spoke_nodes(root)
+  local nodes = {}
+  local seen = {}
+  local function visit(node)
+    if type(node) ~= "table" or seen[node] then
+      return
+    end
+    seen[node] = true
+    nodes[#nodes + 1] = node
+    if type(node._attachments) == "table" then
+      for i = 1, #node._attachments do
+        local record = node._attachments[i]
+        if record and record.kind == "call" and record.value ~= nil then
+          visit(record.value)
+        end
+      end
+    end
+    if type(node._child_slots) == "table" then
+      for i = 1, #node._child_slots do
+        local slot = node._child_slots[i]
+        if slot and slot.epoch ~= nil then
+          visit(slot.epoch)
+        end
+      end
+    end
+  end
+  visit(root)
+  return nodes
 end
 
 local function make_attr_char(name, initAttrs)
@@ -513,7 +544,10 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     }))
     assert.are.equal(1, hudUpdates)
     assert.are.equal(1, gmUpdates)
-    assert.are.equal(1, boardUpdates)
+    assert.are.equal(0, boardUpdates, "排行榜关闭态广播不得后台刷新完整榜单")
+
+    renderer.views.leaderboard:Open("kill")
+    assert.are.equal(1, boardUpdates, "打开排行榜后仍应正常同步榜单")
   end)
 
   it("本地角色替换自动 drop 旧属性监听且 60fps leaderArrow 保持直调不触发 HudCombatEffect", function()
@@ -627,7 +661,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     })
     assert.is_table(lastRs)
     assert.is_true(lastRs.visible)
-    assert.is_true(renderer.hud:get_snapshot().combatHudSuppressed)
+    assert.is_true(renderer.hud.signals.combatHudSuppressed:now())
 
     fx.stateSignal:Fire({
       kind = "hud_stats",
@@ -641,7 +675,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     })
     assert.is_table(lastRs)
     assert.is_false(lastRs.visible)
-    assert.is_false(renderer.hud:get_snapshot().combatHudSuppressed)
+    assert.is_false(renderer.hud.signals.combatHudSuppressed:now())
   end)
 
   it("SeWorldAdapter 独立使用（默认直连真实 spoke）支持唯一本地属性监听与 destroy 完整归零", function()
@@ -806,5 +840,445 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal("late_uid_42", adapter.world.get_local_user_id())
 
     adapter.destroy()
+  end)
+
+  it("客户端世界宿主静态作用域：挂载 200 个动态节点后容器与动态节点零空 Tick", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local capturedTree = nil
+    local injected = setmetatable({
+      SpokeTree = {
+        spawn = function(name, root, services)
+          local tree = spoke.SpokeTree.spawn_manual(name, root, services)
+          capturedTree = tree
+          return tree
+        end,
+      },
+    }, { __index = spoke })
+    local botContainer = fx.botUnit.Parent
+    local children = { fx.botUnit }
+    for i = 2, 200 do
+      local unit = make_attr_char("Bot_" .. i, default_char_attrs())
+      unit:SetAttribute(Config.ATTRS.IS_BOT, true)
+      unit:SetAttribute(Config.ATTRS.UNIT_ID, Config.BOT_USER_PREFIX .. i)
+      unit.Parent = botContainer
+      children[#children + 1] = unit
+    end
+    botContainer.GetChildren = function() return children end
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true, spoke = injected })
+    assert.is_not_nil(capturedTree)
+    local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+    assert.is_true(#inputs >= 201)
+    assert.is_true(fx.botUnit._totalAttrConnCount() > 0, "动态节点须真实完成挂载而非空跑")
+    local drained = 0
+    while capturedTree:has_pending() do
+      capturedTree:tick()
+      drained = drained + 1
+    end
+    assert.are.equal(0, drained, "200 个动态节点挂载后容器与动态节点均不得产生任何空 Tick，实际待执行 Tick: " .. tostring(drained))
+    assert.is_false(capturedTree:has_pending())
+    adapter.destroy()
+  end)
+
+  it("客户端世界宿主 StaticScope 初始化后释放闭包引用并校验初始化块类型", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local capturedTree = nil
+    local capturedDef = nil
+    local injected = setmetatable({
+      Epoch = {
+        extend = function(name, def)
+          capturedDef = def
+          return spoke.Epoch.extend(name, def)
+        end,
+      },
+      SpokeTree = {
+        spawn = function(name, root, services)
+          local tree = spoke.SpokeTree.spawn_manual(name, root, services)
+          capturedTree = tree
+          return tree
+        end,
+      },
+    }, { __index = spoke })
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true, spoke = injected })
+    assert.is_not_nil(capturedTree)
+    assert.is_table(capturedDef)
+    assert.is_false(capturedDef.auto_arm_tick_after_init)
+    local okBad, errBad = pcall(capturedDef.constructor, {}, "not_a_function")
+    assert.is_false(okBad, "StaticScope 须拒绝非函数初始化块")
+    assert.is_not_nil(tostring(errBad):find("StaticScope.new expects a block function", 1, true))
+
+    local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+    assert.is_true(#inputs >= 3, "动态节点须真实挂载")
+    local nodes = collect_spoke_nodes(capturedTree.main)
+    local dynamicScopeCount = 0
+    for _, node in ipairs(nodes) do
+      if type(node.name) == "string" and (node.name:find("UnitAttrs:", 1, true) == 1 or node.name:find("BotContainerWatcher", 1, true) == 1) then
+        dynamicScopeCount = dynamicScopeCount + 1
+      end
+      assert.is_nil(node._init_fn, "静态作用域初始化后须释放初始化闭包引用: " .. tostring(node.name))
+    end
+    assert.is_true(dynamicScopeCount >= 2, "应已创建宿主挂载与动态节点静态作用域，实际: " .. tostring(dynamicScopeCount))
+    adapter.destroy()
+  end)
+
+  it("客户端世界宿主信号字段读取与 Connect 异常均被 pcall 防护", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local function make_throwing_signal()
+      return setmetatable({}, {
+        __index = function(_, key)
+          if key == "Connect" then
+            error("simulated Connect field read failure")
+          end
+          return nil
+        end,
+      })
+    end
+    local world = fx.env.game:GetService("World")
+    local players = fx.env.game:GetService("Players")
+    world.ChildAdded = make_throwing_signal()
+    fx.botUnit.Parent.ChildAdded = make_throwing_signal()
+    players.PlayerRemoving = make_throwing_signal()
+    fx.localChar.GetAttributeChangedSignal = function()
+      return make_throwing_signal()
+    end
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local ok, err = pcall(function()
+      local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+      assert.is_true(#inputs >= 1)
+    end)
+    adapter.destroy()
+    assert.is_true(ok, "信号字段读取/Connect 抛错不得逃逸静态 Init: " .. tostring(err))
+  end)
+
+  it("spoke.batch 内首次触达 AI 蛋仔与假人时身份监听同步就绪不被误杀", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local newBotId = Config.BOT_USER_PREFIX .. "batch_renamed"
+    local newDummyId = Config.GM_DUMMY_PREFIX .. "batch_renamed"
+    spoke.batch(function()
+      local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+      assert.is_true(#inputs >= 3)
+      fx.botUnit:SetAttribute(Config.ATTRS.UNIT_ID, newBotId)
+      fx.dummyUnit:SetAttribute(Config.ATTRS.DUMMY_ID, newDummyId)
+      local nextInputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+      local seen = {}
+      for i = 1, #nextInputs do
+        seen[nextInputs[i].userId] = true
+      end
+      assert.is_true(seen[newBotId] == true, "batch 内首次触达 AI 蛋仔后身份监听须同步就绪")
+      assert.is_true(seen[newDummyId] == true, "batch 内首次触达假人后身份监听须同步就绪")
+    end)
+    adapter.destroy()
+  end)
+
+  it("缺信号属性回退轮询不因 batch 内首次触达的假阳性判定而冻结", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local attrs = default_char_attrs()
+    attrs[Config.ATTRS.IS_BOT] = true
+    attrs[Config.ATTRS.UNIT_ID] = Config.BOT_USER_PREFIX .. "fallback"
+    local fallback = make_attr_char("Bot_Fallback", attrs)
+    local origGetSignal = fallback.GetAttributeChangedSignal
+    fallback.GetAttributeChangedSignal = function(selfChar, key)
+      if key == Config.ATTRS.MASK then
+        return nil
+      end
+      return origGetSignal(selfChar, key)
+    end
+    local botContainer = fx.botUnit.Parent
+    botContainer.GetChildren = function() return { fx.botUnit, fallback } end
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    spoke.batch(function()
+      local first = adapter.world.get_player_render_inputs(0.0, 0.0)
+      local seenFirst = false
+      for i = 1, #first do
+        if first[i].userId == attrs[Config.ATTRS.UNIT_ID] then
+          seenFirst = true
+        end
+      end
+      assert.is_true(seenFirst)
+      fallback:SetAttribute(Config.ATTRS.MASK, 7)
+      local second = adapter.world.get_player_render_inputs(0.0, 0.0)
+      local seenSecond = nil
+      for i = 1, #second do
+        if second[i].userId == attrs[Config.ATTRS.UNIT_ID] then
+          seenSecond = second[i]
+        end
+      end
+      assert.is_not_nil(seenSecond)
+      assert.are.equal(7, seenSecond.attrs[Config.ATTRS.MASK], "缺信号属性须回退逐帧读取而非被假阳性冻结")
+    end)
+    assert.are.equal(0, fallback._attrSignals[Config.ATTRS.ANCHOR_TIME]:count(), "回退轮询单位不应残留逐键属性连接")
+    adapter.destroy()
+  end)
+
+  it("spoke.batch 内新建世界宿主同步挂载玩家退场监听并在同批退场时清理属性连接", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local adapter
+    spoke.batch(function()
+      adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+      adapter.world.get_local_char_attrs()
+      assert.is_true(fx.localChar._totalAttrConnCount() > 0, "初始化帧内本地角色属性监听须同步就绪")
+      fx.playerRemovingSignal:Fire(fx.localPlayer)
+      assert.are.equal(0, fx.localChar._totalAttrConnCount(), "同批退场须同步释放属性监听")
+    end)
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
+    adapter.destroy()
+  end)
+
+  it("冷启动静态作用域：零 LambdaEpoch、会话根按 HudStore→UiPanels→SessionConns 装配且无空 Tick", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local lambdaCalls = {}
+    local dockNames = {}
+    local capturedSessionTree = nil
+    local origLambdaNew = spoke.LambdaEpoch.new
+    local origDockNew = spoke.Dock.new
+    local origSpawn = spoke.SpokeTree.spawn
+    local origSpawnManual = spoke.SpokeTree.spawn_manual
+
+    spoke.LambdaEpoch.new = function(...)
+      local name = type(select(1, ...)) == "string" and select(1, ...) or "<unnamed>"
+      lambdaCalls[#lambdaCalls + 1] = name
+      return origLambdaNew(...)
+    end
+    spoke.Dock.new = function(...)
+      local name = type(select(1, ...)) == "string" and select(1, ...) or "<unnamed>"
+      dockNames[#dockNames + 1] = name
+      return origDockNew(...)
+    end
+    spoke.SpokeTree.spawn = function(first, second, third)
+      local name, root, services
+      if type(first) == "string" then
+        name, root, services = first, second, third
+      else
+        name, root, services = "SpokeTree", first, second
+      end
+      local tree = origSpawnManual(name, root, services)
+      if name == "ClientSessionTree" then
+        capturedSessionTree = tree
+      end
+      return tree
+    end
+
+    local ok, err = pcall(function()
+      ClientInit.start({ env = fx.env, isStudio = true })
+    end)
+
+    spoke.LambdaEpoch.new = origLambdaNew
+    spoke.Dock.new = origDockNew
+    spoke.SpokeTree.spawn = origSpawn
+
+    assert.is_true(ok, tostring(err))
+    assert.are.same({}, lambdaCalls, "冷启动静态挂载不得创建依赖空 Tick 的 LambdaEpoch")
+    assert.are.equal("HudStore", dockNames[1], "会话根须先装配 HudStore")
+    assert.are.equal("UiPanels", dockNames[2], "会话根须再装配 UiPanels")
+    assert.are.equal("SessionConns", dockNames[3], "会话根须最后装配 SessionConns")
+    assert.is_not_nil(capturedSessionTree)
+    local drained = 0
+    while capturedSessionTree:has_pending() do
+      capturedSessionTree:tick()
+      drained = drained + 1
+      assert.is_true(drained <= 9, "冷启动后仅保留 Effect/Memo 的首次求值 Tick，实际: " .. tostring(drained))
+    end
+    assert.is_false(capturedSessionTree:has_pending())
+  end)
+
+  it("视图初始化中途抛错时按严格逆序回滚全部界面节点且不残留连接", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local HudApi = require("client.hud.api")
+    local MenuApi = require("client.menus.api")
+    local GmApi = require("client.devtools.gm.api")
+    local classes = {
+      { name = "hud", cls = HudApi.UiHudView },
+      { name = "respawn", cls = MenuApi.UiRespawnShopView },
+      { name = "leaderboard", cls = MenuApi.UiLeaderboardView },
+      { name = "gm", cls = GmApi.UiGmPanel },
+    }
+    local destroyOrder = {}
+    local originals = {}
+    local initDepth = 0
+    for _, item in ipairs(classes) do
+      originals[item.name] = { Init = item.cls.Init, Destroy = item.cls.Destroy }
+      item.cls.Init = function(selfView, ctx)
+        initDepth = initDepth + 1
+        local okInit, errInit = pcall(originals[item.name].Init, selfView, ctx)
+        initDepth = initDepth - 1
+        if not okInit then
+          error(errInit, 0)
+        end
+      end
+      item.cls.Destroy = function(selfView)
+        if initDepth == 0 then
+          destroyOrder[#destroyOrder + 1] = item.name
+        end
+        return originals[item.name].Destroy(selfView)
+      end
+    end
+    local origLeaderInit = originals.leaderboard.Init
+    classes[3].cls.Init = function(selfView, ctx)
+      initDepth = initDepth + 1
+      local okInit, errInit = pcall(origLeaderInit, selfView, ctx)
+      initDepth = initDepth - 1
+      if not okInit then
+        error(errInit, 0)
+      end
+      error("simulated leaderboard init failure")
+    end
+
+    local ok, err = pcall(function()
+      ClientInit.start({ env = fx.env, isStudio = true })
+    end)
+
+    for _, item in ipairs(classes) do
+      item.cls.Init = originals[item.name].Init
+      item.cls.Destroy = originals[item.name].Destroy
+    end
+
+    assert.is_false(ok, "视图初始化抛错须向上传播")
+    assert.is_not_nil(tostring(err):find("simulated leaderboard init failure", 1, true))
+    assert.are.same({ "leaderboard", "respawn", "hud" }, destroyOrder, "已初始化视图须按严格逆序回滚销毁")
+    assert.is_true(#fx.created > 0)
+    for i, node in ipairs(fx.created) do
+      assert.is_true(node.removed == true, "回滚后不得残留界面节点 #" .. i .. " " .. tostring(node.Name))
+    end
+    assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
+    assert.are.equal(0, fx.frameSignal:count())
+    assert.are.equal(0, fx.inputSignal:count())
+    assert.are.equal(0, fx.playerRemovingSignal:count())
+    assert.are.equal(0, fx.worldChildAdded:count())
+    assert.are.equal(0, fx.worldChildRemoved:count())
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
+
+    local renderer = ClientInit.start({ env = fx.env, isStudio = true })
+    assert.is_not_nil(renderer.views)
+  end)
+
+  it("视图节点创建中途抛错时回滚已创建的部分节点与连接", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local world = fx.env.game:GetService("World")
+    local origCreateUnit = world.CreateUnit
+    world.CreateUnit = function(selfWorld, className, desc)
+      if desc and desc.Name == "img_hpBg" then
+        error("simulated node create failure")
+      end
+      return origCreateUnit(selfWorld, className, desc)
+    end
+
+    local ok, err = pcall(function()
+      ClientInit.start({ env = fx.env, isStudio = true })
+    end)
+
+    world.CreateUnit = origCreateUnit
+
+    assert.is_false(ok)
+    assert.is_not_nil(tostring(err):find("simulated node create failure", 1, true))
+    assert.is_true(#fx.created > 0)
+    for i, node in ipairs(fx.created) do
+      assert.is_true(node.removed == true, "半初始化节点不得残留 #" .. i .. " " .. tostring(node.Name))
+    end
+    assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
+    assert.are.equal(0, fx.frameSignal:count())
+    assert.are.equal(0, fx.inputSignal:count())
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
+  end)
+
+  it("连接绑定中途抛错时按逆序回滚全部视图与事件连接且零残留", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local HudApi = require("client.hud.api")
+    local MenuApi = require("client.menus.api")
+    local GmApi = require("client.devtools.gm.api")
+    local classes = {
+      { name = "hud", cls = HudApi.UiHudView },
+      { name = "respawn", cls = MenuApi.UiRespawnShopView },
+      { name = "leaderboard", cls = MenuApi.UiLeaderboardView },
+      { name = "gm", cls = GmApi.UiGmPanel },
+    }
+    local destroyOrder = {}
+    local originals = {}
+    local initDepth = 0
+    for _, item in ipairs(classes) do
+      originals[item.name] = { Init = item.cls.Init, Destroy = item.cls.Destroy }
+      item.cls.Init = function(selfView, ctx)
+        initDepth = initDepth + 1
+        local okInit, errInit = pcall(originals[item.name].Init, selfView, ctx)
+        initDepth = initDepth - 1
+        if not okInit then
+          error(errInit, 0)
+        end
+      end
+      item.cls.Destroy = function(selfView)
+        if initDepth == 0 then
+          destroyOrder[#destroyOrder + 1] = item.name
+        end
+        return originals[item.name].Destroy(selfView)
+      end
+    end
+
+    local ok, err = pcall(function()
+      ClientInit.start({
+        env = fx.env,
+        isStudio = true,
+        bindFrameUpdate = function()
+          error("simulated frame bind failure")
+        end,
+      })
+    end)
+
+    for _, item in ipairs(classes) do
+      item.cls.Init = originals[item.name].Init
+      item.cls.Destroy = originals[item.name].Destroy
+    end
+
+    assert.is_false(ok)
+    assert.is_not_nil(tostring(err):find("simulated frame bind failure", 1, true))
+    assert.are.same({ "gm", "leaderboard", "respawn", "hud" }, destroyOrder)
+    for i, node in ipairs(fx.created) do
+      assert.is_true(node.removed == true, "回滚后不得残留界面节点 #" .. i .. " " .. tostring(node.Name))
+    end
+    assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
+    assert.are.equal(0, fx.frameSignal:count())
+    assert.are.equal(0, fx.inputSignal:count())
+    assert.are.equal(0, fx.playerRemovingSignal:count())
+    assert.are.equal(0, fx.worldChildAdded:count())
+    assert.are.equal(0, fx.worldChildRemoved:count())
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
+  end)
+
+  it("销毁清理期间重入 Destroy 严格幂等且不二次析构", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = true })
+    local destroyCounts = {}
+    local reentered = false
+    for name, view in pairs(renderer.views) do
+      local origDestroy = view.Destroy
+      view.Destroy = function(selfView)
+        destroyCounts[name] = (destroyCounts[name] or 0) + 1
+        origDestroy(selfView)
+        if name == "respawn" and not reentered then
+          reentered = true
+          ClientInit.Destroy()
+          ClientInit.Destroy()
+        end
+      end
+    end
+
+    ClientInit.Destroy()
+    ClientInit.Destroy()
+
+    assert.is_true(reentered)
+    assert.are.equal(1, destroyCounts.hud or 0)
+    assert.are.equal(1, destroyCounts.respawn or 0)
+    assert.are.equal(1, destroyCounts.leaderboard or 0)
+    assert.are.equal(1, destroyCounts.gm or 0)
+    assert.are.equal(0, fx.frameSignal:count())
+    assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
+    assert.are.equal(0, fx.inputSignal:count())
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
   end)
 end)
