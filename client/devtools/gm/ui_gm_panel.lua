@@ -351,8 +351,11 @@ function UiGmPanel:Init(ctx)
   local world = ctx.world
   local rootNode = ctx.rootNode
   local api = build_api(ctx)
-  local sw, sh = resolve_resolution(ctx)
-  local layout = UiLayout.Compute(sw, sh)
+  local layout = ctx.layout
+  if not (type(layout) == "table" and layout.gm and layout.sw and layout.sh) then
+    local sw, sh = resolve_resolution(ctx)
+    layout = UiLayout.Compute(sw, sh)
+  end
   local gm = layout.gm
   local enums = api.Enums
 

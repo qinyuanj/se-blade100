@@ -108,7 +108,8 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
   end
 
   local vw, vh = get_viewport_size(e)
-  local lastViewportW, lastViewportH = vw, vh
+  local initialLayout = UiLayout.Compute(vw, vh)
+  local viewportLayoutState = spoke.State.new("ViewportLayoutState", initialLayout)
 
   local function dispatch_view_layout(panelName, view, layout)
     if view and type(view.ApplyLayout) == "function" then
@@ -124,19 +125,13 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     if not nw or not nh then
       return false
     end
-    if math.abs(nw - lastViewportW) < RELAYOUT_MIN_DELTA_PX
-      and math.abs(nh - lastViewportH) < RELAYOUT_MIN_DELTA_PX then
+    local currentLayout = viewportLayoutState:now()
+    if currentLayout
+      and math.abs(nw - currentLayout.sw) < RELAYOUT_MIN_DELTA_PX
+      and math.abs(nh - currentLayout.sh) < RELAYOUT_MIN_DELTA_PX then
       return false
     end
-    lastViewportW = nw
-    lastViewportH = nh
-    local layout = UiLayout.Compute(nw, nh)
-    dispatch_view_layout("HudView", hudView, layout)
-    dispatch_view_layout("RespawnView", respawnView, layout)
-    dispatch_view_layout("LeaderboardView", leaderboardView, layout)
-    if gmView then
-      dispatch_view_layout("GmPanel", gmView, layout)
-    end
+    viewportLayoutState:set(UiLayout.Compute(nw, nh))
     return true
   end
 
@@ -144,6 +139,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     world = World,
     rootNode = rootNode,
     euiManager = euiManager,
+    layout = initialLayout,
     sw = vw,
     sh = vh,
     Vector2 = e.Vector2,
@@ -164,6 +160,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     world = World,
     rootNode = rootNode,
     euiManager = euiManager,
+    layout = initialLayout,
     sw = vw,
     sh = vh,
     Vector2 = e.Vector2,
@@ -179,6 +176,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     world = World,
     rootNode = rootNode,
     euiManager = euiManager,
+    layout = initialLayout,
     sw = vw,
     sh = vh,
     Vector2 = e.Vector2,
@@ -204,6 +202,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
       world      = World,
       rootNode   = rootNode,
       euiManager = euiManager,
+      layout     = initialLayout,
       sw         = vw,
       sh         = vh,
       Vector2    = e.Vector2,
@@ -233,6 +232,21 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         pcall(gmView.Destroy, gmView)
       end)
     end
+
+    local appliedLayout = initialLayout
+    s:call(spoke.Effect.new("ViewportLayoutSync", function(es)
+      local layout = es:d(viewportLayoutState)
+      if layout == nil or layout == appliedLayout then
+        return
+      end
+      appliedLayout = layout
+      dispatch_view_layout("HudView", hudView, layout)
+      dispatch_view_layout("RespawnView", respawnView, layout)
+      dispatch_view_layout("LeaderboardView", leaderboardView, layout)
+      if gmView then
+        dispatch_view_layout("GmPanel", gmView, layout)
+      end
+    end))
 
     s:call(spoke.Effect.new("HudLocalUserIdSync", function(es)
       local uid = es:d(signals.localUserId)
@@ -276,16 +290,16 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
       if rs == nil then
         return
       end
-      local hs = nil
       if rs.visible then
-        hs = es:d(signals.hudStats)
-      else
-        hs = signals.hudStats:now()
+        es:d(signals.respawnHudMemo)
       end
-      safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, hs)
+      safe_view_call("RespawnView", respawnView.UpdateRespawn, respawnView, rs, signals.hudStats:now())
     end))
 
     s:call(spoke.Effect.new("LeaderboardPanelSync", function(es)
+      if not es:d(signals.leaderboardOpen) then
+        return
+      end
       local boards = es:d(signals.leaderboards)
       local uid = es:d(signals.localUserId)
       if boards == nil then
@@ -328,6 +342,9 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
       safe_view_call("HudView", hudView.PushFxEvent, hudView, ev, localId, now)
     end,
     sync_viewport_relayout = sync_viewport_relayout,
+    get_viewport_layout = function()
+      return viewportLayoutState:now()
+    end,
     step_hud_view = function(now, dt)
       safe_view_call("HudView", hudView.Step, hudView, now, dt)
     end,
@@ -379,6 +396,12 @@ local function has_fx_port(host)
     or fx.spawn_sound_2d ~= nil
     or fx.play_local_sound ~= nil
     or fx.shake_camera ~= nil
+end
+
+local function step_panel_frame_batch(panels, hud, now, dt, attrs, uid)
+  panels.sync_viewport_relayout()
+  hud:step_frame(now, dt, attrs, uid)
+  panels.step_hud_view(now, dt)
 end
 
 local function mount_session(opts)
@@ -511,6 +534,7 @@ local function mount_session(opts)
   hud = HudController.new({
     dock = hudStoreDock,
     localUserId = initialLocalUserId,
+    respawn_hud_memo = UiRespawnShopView.respawn_hud_memo,
     send_intent = sendIntentFn,
     on_fx = function(ev, localId, now)
       dispatch_combat_fx(ev, now)
@@ -678,10 +702,23 @@ local function mount_session(opts)
       lastFrameTime = now
     end
     if panels then
-      panels.sync_viewport_relayout()
-      hud:step_frame(now, dt, read_local_attrs(), read_local_user_id())
-      panels.step_hud_view(now, dt)
-      local arrowSpec = leaderTracker:compute(hud.signals.leaderState:now(), snapshots, panels.views.hud.layout, lx, ly, lz)
+      spoke.batch(
+        step_panel_frame_batch,
+        panels,
+        hud,
+        now,
+        dt,
+        read_local_attrs(),
+        read_local_user_id()
+      )
+      local arrowSpec = leaderTracker:compute(
+        hud.signals.leaderState:now(),
+        snapshots,
+        panels.get_viewport_layout(),
+        lx,
+        ly,
+        lz
+      )
       panels.update_leader_arrow(arrowSpec)
     elseif type(now) == "number" then
       hud:step_time(now)

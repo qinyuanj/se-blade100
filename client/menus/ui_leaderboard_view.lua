@@ -94,6 +94,7 @@ function UiLeaderboardView.new()
   self._activeScope = "room"
   self._lastBoardState = nil
   self._lastLocalUserId = nil
+  self._renderSerial = 0
   return self
 end
 
@@ -101,6 +102,7 @@ local function render_board(self)
   if not self.nodes then
     return
   end
+  self._renderSerial = (self._renderSerial or 0) + 1
   local nodes = self.nodes
   local cache = self.cache
   local api = self._api
@@ -508,7 +510,12 @@ local function build_view(self, ctx)
   assert(world and world.CreateUnit, "UiLeaderboardView.Init requires ctx.world with CreateUnit")
   assert(rootNode, "UiLeaderboardView.Init requires ctx.rootNode")
 
-  local layout = UiLayout.Compute(sw, sh)
+  local layout = ctx.layout
+  if not (type(layout) == "table" and layout.leaderboard and layout.sw and layout.sh) then
+    layout = UiLayout.Compute(sw, sh)
+  end
+  sw = layout.sw
+  sh = layout.sh
   local m = compute_leaderboard_metrics(layout)
   local scale = m.scale
   local w = m.w
@@ -876,6 +883,7 @@ function UiLeaderboardView:Destroy()
   self._isOpen = false
   self._lastBoardState = nil
   self._lastLocalUserId = nil
+  self._renderSerial = 0
 end
 
 function UiLeaderboardView:UpdateLeaderboards(boardState, localUserId)
@@ -897,12 +905,16 @@ function UiLeaderboardView:Open(tabKey)
   end
   local changed = (self._isOpen ~= true)
   self._isOpen = true
-  if self.nodes then
-    set_dirty(self.cache, "modalVisible", true, self.nodes.mask, "Visible")
-    render_board(self)
-  end
+  local renderSerialBefore = self._renderSerial or 0
+  -- 先触发可见态回调让同步 Effect 在同一帧写入最新榜单，再决定是否兜底渲染
   if changed and self.ctx and type(self.ctx.onVisibilityChange) == "function" then
     pcall(self.ctx.onVisibilityChange, true)
+  end
+  if self.nodes then
+    set_dirty(self.cache, "modalVisible", true, self.nodes.mask, "Visible")
+    if (self._renderSerial or 0) == renderSerialBefore then
+      render_board(self)
+    end
   end
 end
 

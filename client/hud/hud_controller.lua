@@ -31,6 +31,47 @@ local function make_readonly_signal(inner)
   }
 end
 
+-- 离线兜底投影：与 client/menus/ui_respawn_shop_view.lua 导出的商城投影保持同一字段集，
+-- 集成路径由 Bootstrap 注入商城投影，避免 client.hud 反向依赖 client.menus。
+local function default_respawn_hud_memo(hs)
+  if type(hs) ~= "table" then
+    return ""
+  end
+  local hasRun = type(hs.runStats) == "table"
+  local run = hasRun and hs.runStats or false
+  local hasPerm = type(hs.permStats) == "table"
+  local perm = hasPerm and hs.permStats or false
+  local hasTempSpeedMod = (hs.isSlowed == true)
+    or ((tonumber(hs.slowRemain) or 0) > 0)
+    or (hs.isSpeedBoosted == true)
+    or ((tonumber(hs.speedBoostRemain) or 0) > 0)
+  local heldToken = (hs.heldItem == nil) and "<nil>" or tostring(hs.heldItem)
+  local charmToken = (hs.permRespawnCharmCount == nil) and "<nil>" or tostring(hs.permRespawnCharmCount)
+  return string.format(
+    "%s|%s|%d:%s,%s,%s,%s,%s,%s|%d:%s,%s,%s,%s,%s,%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d",
+    tostring(hs.killCount or 0),
+    heldToken,
+    hasRun and 1 or 0,
+    tostring(run and run.lv or 0), tostring(run and run.cnt or 0), tostring(run and run.spd or 0),
+    tostring(run and run.len or 0), tostring(run and run.move or 0), tostring(run and run.hp or 0),
+    hasPerm and 1 or 0,
+    tostring(perm and perm.lv or 0), tostring(perm and perm.cnt or 0), tostring(perm and perm.spd or 0),
+    tostring(perm and perm.len or 0), tostring(perm and perm.move or 0), tostring(perm and perm.hp or 0),
+    charmToken,
+    tostring(hs.deathId or ""),
+    tostring(hs.bladeLevel or ""),
+    tostring(hs.bladeMaxDur or ""),
+    tostring(hs.bladeCount or ""),
+    tostring(hs.bladeSpeedDeg or ""),
+    tostring(hs.bladeLength or ""),
+    tostring(hs.walkSpeed or ""),
+    tostring(hs.moveSteps or ""),
+    tostring(hs.maxHealth or ""),
+    tostring(hs.hpSteps or ""),
+    hasTempSpeedMod and 1 or 0
+  )
+end
+
 local function is_finite_number(v)
   return type(v) == "number" and v == v and v < math.huge and v > -math.huge
 end
@@ -373,12 +414,21 @@ function HudController.new(port)
   }
   self._states = states
 
+  local projectRespawnHud = self.host.respawn_hud_memo
+  if type(projectRespawnHud) ~= "function" then
+    projectRespawnHud = default_respawn_hud_memo
+  end
+
   local combatHudSuppressedMemo = nil
+  local respawnHudMemo = nil
   local mountDerived = spoke.LambdaEpoch.new("HudStoreDerived", function(s)
     combatHudSuppressedMemo = s:call(spoke.Memo.new("CombatHudSuppressed", function(ms)
       local rs = ms:d(states.respawnState)
       local boardOpen = ms:d(states.leaderboardOpen)
       return (rs ~= nil and rs.visible == true) or (boardOpen == true)
+    end))
+    respawnHudMemo = s:call(spoke.Memo.new("RespawnHudMemo", function(ms)
+      return projectRespawnHud(ms:d(states.hudStats))
     end))
   end)
 
@@ -396,12 +446,14 @@ function HudController.new(port)
 
   self._memos = {
     combatHudSuppressed = combatHudSuppressedMemo,
+    respawnHudMemo = respawnHudMemo,
   }
   self.signals = {
     hudStats = make_readonly_signal(states.hudStats),
     hudTimersTick = make_readonly_signal(states.hudTimersTick),
     bladeMask = make_readonly_signal(states.bladeMask),
     respawnState = make_readonly_signal(states.respawnState),
+    respawnHudMemo = make_readonly_signal(respawnHudMemo),
     respawnTick = make_readonly_signal(states.respawnTick),
     leaderState = make_readonly_signal(states.leaderState),
     leaderboards = make_readonly_signal(states.leaderboards),

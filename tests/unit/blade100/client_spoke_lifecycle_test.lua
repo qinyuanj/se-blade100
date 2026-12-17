@@ -514,7 +514,10 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     }))
     assert.are.equal(1, hudUpdates)
     assert.are.equal(1, gmUpdates)
-    assert.are.equal(1, boardUpdates)
+    assert.are.equal(0, boardUpdates, "排行榜关闭态广播不得后台刷新完整榜单")
+
+    renderer.views.leaderboard:Open("kill")
+    assert.are.equal(1, boardUpdates, "打开排行榜后仍应正常同步榜单")
   end)
 
   it("本地角色替换自动 drop 旧属性监听且 60fps leaderArrow 保持直调不触发 HudCombatEffect", function()

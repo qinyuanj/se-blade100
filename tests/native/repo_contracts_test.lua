@@ -982,6 +982,7 @@ describe("repo mechanical contracts", function()
         "leaderboardOpen",
         "leaderboards",
         "localUserId",
+        "respawnHudMemo",
         "respawnState",
         "respawnTick",
       },

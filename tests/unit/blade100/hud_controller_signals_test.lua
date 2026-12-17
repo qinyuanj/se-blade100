@@ -193,6 +193,122 @@ describe("blade100 HudController reactive session store signals", function()
     hud:destroy()
   end)
 
+
+  it("respawnHudMemo 只读值指纹覆盖商城全部消费字段并截断无关 hud_stats 变化", function()
+    local hud = HudController.new({ localUserId = "p1" })
+    local memo = hud.signals.respawnHudMemo
+    assert.is_function(memo.now)
+    assert.is_nil(memo.set, "respawnHudMemo 不得暴露写入口")
+    assert.is_nil(memo.update)
+    local notifyCount = 0
+    memo:subscribe(function()
+      notifyCount = notifyCount + 1
+    end)
+
+    local NIL = {}
+    local function hud_payload(overrides)
+      local p = {
+        kind = "hud_stats",
+        state = Config.PLAYER_STATE.DEAD,
+        bladeLevel = 4,
+        bladeMaxDur = 30,
+        bladeCount = 6,
+        aliveBladeCount = 0,
+        bladeSpeedDeg = 120,
+        bladeLength = 4.0,
+        walkSpeed = 6.0,
+        moveSteps = 2,
+        hpSteps = 1,
+        deathId = "p1#2",
+        health = 0,
+        maxHealth = 200,
+        slowRemain = 0.0,
+        speedBoostRemain = 0.0,
+        isSlowed = false,
+        isSpeedBoosted = false,
+        heldItem = "Snowball",
+        killCount = 3,
+        permRespawnCharmCount = 1,
+        permStats = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+        runStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+        caps = {},
+      }
+      for k, v in pairs(overrides or {}) do
+        if v == NIL then
+          p[k] = nil
+        else
+          p[k] = v
+        end
+      end
+      return p
+    end
+
+    hud:on_state_message(hud_payload())
+    local baseMemo = memo:now()
+    assert.is_string(baseMemo)
+    local afterBaseNotify = notifyCount
+    assert.is_true(afterBaseNotify >= 1)
+
+    -- 无关字段变化不改变指纹也不触发订阅
+    hud:on_state_message(hud_payload({
+      isLeader = true,
+      health = 10,
+      aliveBladeCount = 2,
+      reforgeRemain = 2.5,
+      invulnerableRemain = 1.0,
+      isInvulnerable = true,
+      protectedRemain = 3.0,
+      isProtected = true,
+      stunRemain = 0.5,
+      isStunned = true,
+      canUseHeldItem = true,
+      caps = { bladeLevel = true },
+    }))
+    assert.are.equal(baseMemo, memo:now(), "无关 hud_stats 变化不得改变 respawnHudMemo")
+    assert.are.equal(afterBaseNotify, notifyCount, "无关 hud_stats 变化不得触发 respawnHudMemo 订阅")
+
+    -- 真实消费字段变化逐一改变指纹
+    local function expect_change(label, overrides)
+      local prev = memo:now()
+      hud:on_state_message(hud_payload(overrides))
+      assert.are_not.equal(prev, memo:now(), label)
+    end
+    expect_change("killCount", { killCount = 4 })
+    expect_change("heldItem 空串", { heldItem = "" })
+    expect_change("heldItem nil 与空串区分", { heldItem = NIL })
+    expect_change("runStats 缺失与全零表区分", { runStats = NIL })
+    expect_change("runStats 全零表", { runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 } })
+    expect_change("permStats 缺失与全零表区分", { permStats = NIL })
+    expect_change("permStats 全零表", { permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 } })
+    expect_change("减时卡数量", { permRespawnCharmCount = 2 })
+    expect_change("deathId", { deathId = "p1#3" })
+    expect_change("bladeLevel", { bladeLevel = 5 })
+    expect_change("bladeMaxDur", { bladeMaxDur = 36 })
+    expect_change("bladeCount", { bladeCount = 7 })
+    expect_change("bladeSpeedDeg", { bladeSpeedDeg = 135 })
+    expect_change("bladeLength", { bladeLength = 4.5 })
+    expect_change("walkSpeed", { walkSpeed = 6.6 })
+    expect_change("moveSteps", { moveSteps = 3 })
+    expect_change("maxHealth", { maxHealth = 300 })
+    expect_change("hpSteps", { hpSteps = 2 })
+    expect_change("临时减速标记", { isSlowed = true })
+    expect_change("临时移速标记清除", { isSlowed = false, slowRemain = 0.0, isSpeedBoosted = false, speedBoostRemain = 0.0 })
+    expect_change("临时加速标记", { isSpeedBoosted = true })
+    hud:destroy()
+  end)
+
+  it("respawnHudMemo 投影可注入并在缺省时保持完整离线行为", function()
+    local hud = HudController.new({
+      localUserId = "p1",
+      respawn_hud_memo = function(hs)
+        return "custom:" .. tostring(hs and hs.killCount)
+      end,
+    })
+    hud:on_state_message({ kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, killCount = 9 })
+    assert.are.equal("custom:9", hud.signals.respawnHudMemo:now())
+    hud:destroy()
+  end)
+
   it("30Hz 帧步进与 hud_stats 批量消息热路径不分配桥接快照或脏位表", function()
     local hud = HudController.new({ localUserId = "p1" })
     hud:on_state_message({

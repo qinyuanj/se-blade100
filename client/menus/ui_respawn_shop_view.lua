@@ -197,6 +197,50 @@ local function read_run_stats(hudStats, respawnState)
   }
 end
 
+-- 商城消费字段的不可变值指纹：零临时表分配，区分 nil/空串/缺省表/全零表，
+-- 并覆盖阵亡快照缺失或存活态下归一化回退所依赖的阵亡序号、六项属性与临时移速标记。
+-- 商城新增消费字段时须同步维护此投影与 HudController 的离线兜底投影。
+local function build_respawn_hud_memo(hs)
+  if type(hs) ~= "table" then
+    return ""
+  end
+  local hasRun = type(hs.runStats) == "table"
+  local run = hasRun and hs.runStats or false
+  local hasPerm = type(hs.permStats) == "table"
+  local perm = hasPerm and hs.permStats or false
+  local hasTempSpeedMod = (hs.isSlowed == true)
+    or ((tonumber(hs.slowRemain) or 0) > 0)
+    or (hs.isSpeedBoosted == true)
+    or ((tonumber(hs.speedBoostRemain) or 0) > 0)
+  local heldToken = (hs.heldItem == nil) and "<nil>" or tostring(hs.heldItem)
+  local charmToken = (hs.permRespawnCharmCount == nil) and "<nil>" or tostring(hs.permRespawnCharmCount)
+  return string.format(
+    "%s|%s|%d:%s,%s,%s,%s,%s,%s|%d:%s,%s,%s,%s,%s,%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d",
+    tostring(hs.killCount or 0),
+    heldToken,
+    hasRun and 1 or 0,
+    tostring(run and run.lv or 0), tostring(run and run.cnt or 0), tostring(run and run.spd or 0),
+    tostring(run and run.len or 0), tostring(run and run.move or 0), tostring(run and run.hp or 0),
+    hasPerm and 1 or 0,
+    tostring(perm and perm.lv or 0), tostring(perm and perm.cnt or 0), tostring(perm and perm.spd or 0),
+    tostring(perm and perm.len or 0), tostring(perm and perm.move or 0), tostring(perm and perm.hp or 0),
+    charmToken,
+    tostring(hs.deathId or ""),
+    tostring(hs.bladeLevel or ""),
+    tostring(hs.bladeMaxDur or ""),
+    tostring(hs.bladeCount or ""),
+    tostring(hs.bladeSpeedDeg or ""),
+    tostring(hs.bladeLength or ""),
+    tostring(hs.walkSpeed or ""),
+    tostring(hs.moveSteps or ""),
+    tostring(hs.maxHealth or ""),
+    tostring(hs.hpSteps or ""),
+    hasTempSpeedMod and 1 or 0
+  )
+end
+
+UiRespawnShopView.respawn_hud_memo = build_respawn_hud_memo
+
 local function freeze_pre_death_stats(hudStats, permStats, runStats)
   return Protocol.normalize_pre_death_stats(hudStats, permStats, runStats)
 end
@@ -648,7 +692,12 @@ local function build_view(self, ctx)
   assert(world and world.CreateUnit, "UiRespawnShopView.Init requires ctx.world with CreateUnit")
   assert(rootNode, "UiRespawnShopView.Init requires ctx.rootNode")
 
-  local layout = UiLayout.Compute(sw, sh)
+  local layout = ctx.layout
+  if not (type(layout) == "table" and layout.respawn and layout.sw and layout.sh) then
+    layout = UiLayout.Compute(sw, sh)
+  end
+  sw = layout.sw
+  sh = layout.sh
   local m = compute_respawn_metrics(layout)
   local w = m.w
   local h = m.h
