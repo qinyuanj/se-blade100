@@ -1,4 +1,6 @@
-local Config        = require("common.kernel.api").Config
+local Kernel        = require("common.kernel.api")
+local Config        = Kernel.Config
+local Stats         = Kernel.Stats
 local UiStyle       = require("client.ui_kit.api").UiStyle
 local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 
@@ -19,6 +21,7 @@ local disconnect_all = EuiPrimitives.disconnect_all
 local to_round_int = EuiPrimitives.to_round_int
 local to_finite = EuiPrimitives.to_finite
 local color_key = EuiPrimitives.color_key
+local MAX_ATK_DISPLAY = to_round_int(Stats.blade_max_dur(Config.MAX_LEVEL))
 
 local set_visible = EuiPrimitives.set_visible
 local set_text = EuiPrimitives.set_text
@@ -306,9 +309,10 @@ function HudStatsSection:update(hudStats, bladeLevel, bladeCount, hpMaxInt, api)
   local statCapBadges = nodes.statCapBadges
   local statPanels = nodes.statPanels
 
-  if cache._statLv ~= bladeLevel then
-    cache._statLv = bladeLevel
-    set_text(cache, STAT_TEXT_KEYS.lv, statLabels.lv, str_format("Lv.%d", bladeLevel))
+  local bladeAtk = to_round_int(hudStats.bladeMaxDur, to_round_int(Stats.blade_max_dur(bladeLevel)))
+  if cache._statLv ~= bladeAtk then
+    cache._statLv = bladeAtk
+    set_text(cache, STAT_TEXT_KEYS.lv, statLabels.lv, str_format("%d/%d", bladeAtk, MAX_ATK_DISPLAY))
   end
   if cache._statCnt ~= bladeCount then
     cache._statCnt = bladeCount

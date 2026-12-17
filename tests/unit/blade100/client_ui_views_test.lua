@@ -1,4 +1,6 @@
-local Config = require("common.kernel.api").Config
+local Kernel = require("common.kernel.api")
+local Config = Kernel.Config
+local Stats = Kernel.Stats
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
 local UiHudView = require("client.hud.api").UiHudView
@@ -817,6 +819,84 @@ describe("blade100 client UiHudView", function()
 
     view:Destroy()
   end)
+
+  it("属性面板第 1 项显示刀攻口径，缺省 bladeMaxDur 时按 bladeLevel 兜底且同值脏检查零写入", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local view = UiHudView.new()
+    view:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      Vector2 = env.api.Vector2,
+      Vector4 = env.api.Vector4,
+      Color = env.api.Color,
+      Enums = env.api.Enums,
+    })
+
+    assert.are.equal("刀攻", env.byName.label_statName_lv.Text)
+
+    view:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 4,
+      bladeMaxDur = 27,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      caps = {},
+    }, 15, 1.0)
+    assert.are.equal("27/200", env.byName.label_stat_lv.Text)
+
+    env.reset_writes()
+    view:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 5,
+      bladeMaxDur = 27,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      caps = {},
+    }, 15, 1.1)
+    assert.are.equal(0, env.get_write_count("label_stat_lv", "Text"))
+
+    view:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 6,
+      bladeMaxDur = 54,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      caps = {},
+    }, 15, 1.2)
+    assert.are.equal("54/200", env.byName.label_stat_lv.Text)
+
+    view:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      caps = {},
+    }, 15, 1.3)
+    assert.are.equal("30/200", env.byName.label_stat_lv.Text)
+
+    env.reset_writes()
+    view:UpdateHud({
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      caps = {},
+    }, 15, 1.4)
+    assert.are.equal(0, env.get_write_count("label_stat_lv", "Text"))
+
+    view:Destroy()
+  end)
 end)
 
 describe("blade100 client UiRespawnShopView", function()
@@ -1418,7 +1498,7 @@ describe("blade100 client HudController step 增强", function()
 
   it("UiStyle.STAT_META 上限文案与 Config 单源配置严格一致", function()
     local expectedMaxLabels = {
-      lv   = string.format("Lv.%d", Config.MAX_LEVEL),
+      lv   = string.format("%d", math.floor(Stats.blade_max_dur(Config.MAX_LEVEL) + 0.5)),
       cnt  = string.format("%d把", Config.MAX_BLADE_COUNT),
       spd  = string.format("%d°/s", Config.MAX_BLADE_SPEED_DEG),
       len  = string.format("%.1fm", Config.MAX_BLADE_LENGTH),

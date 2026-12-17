@@ -1,4 +1,6 @@
-local Config = require("common.kernel.api").Config
+local Kernel = require("common.kernel.api")
+local Config = Kernel.Config
+local Stats = Kernel.Stats
 local EuiPrimitives = require("client.ui_kit.eui_primitives")
 
 local UiStyle = {}
@@ -298,10 +300,10 @@ UiStyle.STAT_META = {
     key        = "lv",
     capKey     = "bladeLevel",
     permKey    = "lv",
-    label      = "刀具等级",
-    shortLabel = "等级",
+    label      = "刀攻",
+    shortLabel = "刀攻",
     icon       = "official://image/14003",
-    maxLabel   = string.format("Lv.%d", Config.MAX_LEVEL),
+    maxLabel   = string.format("%d", EuiPrimitives.to_round_int(Stats.blade_max_dur(Config.MAX_LEVEL))),
   },
   {
     key        = "cnt",
