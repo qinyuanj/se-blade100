@@ -621,6 +621,52 @@ describe("repo mechanical contracts", function()
     assert.are.same({ "Arena", "new" }, sorted_keys(CombatArenaApi))
     assert.is_function(Stats.count_alive_blades)
 
+    -- 锁定 Arena 公开方法表面严格白名单，防止低阶冰块/掉落过程出口回流 (#139)
+    local arenaPublicMethods = {}
+    for k, v in pairs(CombatArenaApi.Arena) do
+      if k ~= "__index" and type(v) == "function" then
+        arenaPublicMethods[#arenaPublicMethods + 1] = k
+      end
+    end
+    table.sort(arenaPublicMethods)
+    assert.are.same({
+      "clear_gm_ice",
+      "clear_player",
+      "collect_drop_ids",
+      "expire_drops",
+      "get_drop_count",
+      "get_drop_view",
+      "get_ice_count",
+      "get_ice_view",
+      "has_drops",
+      "has_ice_blocks",
+      "new",
+      "pick_spawn_position",
+      "remove_drop",
+      "spawn_drop",
+      "spawn_gm_ice",
+      "spawn_ice_drop",
+      "spawn_kill_drops",
+      "step_ice_combat",
+      "step_ice_refill",
+      "step_pickups",
+      "step_pvp",
+    }, arenaPublicMethods, "Arena 公开方法表面须收敛为高阶战场步进、高阶掉落生成、受控 GM 操作与只读视图查询")
+    for _, forbiddenMethod in ipairs({
+      "tick_ice_refill",
+      "target_ice_count",
+      "recycle_idle_ice",
+      "refill_ice",
+      "roll_ice_drop",
+      "build_ice_drop_spec",
+      "build_kill_drop_specs",
+    }) do
+      assert.is_nil(
+        CombatArenaApi.Arena[forbiddenMethod],
+        "Arena 禁止重新暴露已收敛的低阶过程方法: " .. forbiddenMethod
+      )
+    end
+
     local ServerAppApi = require("server.app.api")
     assert.is_table(ServerAppApi.Runtime)
     assert.is_table(ServerAppApi.SeHost)

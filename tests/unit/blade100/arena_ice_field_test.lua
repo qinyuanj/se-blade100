@@ -48,8 +48,18 @@ local function make_snap_hitting_at_u(userId, ice, dist, uTarget, bladeLevel)
   return snap
 end
 
-describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、冷却与离场清理）", function()
-  it("定时补冰按配额刷新，严格遵守与玩家和已有冰块的安全间距，并同步维护空间网格", function()
+local function run_ice_refill_cycle(arena, playerCount, alivePositionsOrFn, rand, now, onSpawn, onRemoved, userCtx)
+  local spawned, triggered, recycled = 0, false, 0
+  for _ = 1, Config.ICE_REFILL_TICKS do
+    spawned, triggered, recycled = arena:step_ice_refill(
+      playerCount, alivePositionsOrFn, rand, now, onSpawn, onRemoved, userCtx
+    )
+  end
+  return spawned, triggered, recycled
+end
+
+describe("Arena 门面：冰块子域（高阶周期步进、空间网格、破冰扫掠、冷却与离场清理）", function()
+  it("高阶 step_ice_refill 内部完成节拍判定、动态目标数、闲置回收与补齐，并透传 userCtx 避免热路径闭包", function()
     local arena = CombatArena.new()
     local rng = Rng.new(2026076)
     local rand = rng.nextFloat
@@ -57,25 +67,40 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
       { x = 0.0, y = Config.SPAWN_DEFAULT_Y, z = 0.0 },
       { x = 35.0, y = Config.SPAWN_DEFAULT_Y, z = -25.0 },
     }
-    local spawnedBlocks = {}
-    local target = arena:target_ice_count(2)
+    local userCtx = {
+      alive = alivePlayers,
+      spawned = {},
+      removed = {},
+    }
+    local function fail_if_called()
+      error("未到补冰周期不得计算存活玩家列表")
+    end
+    local function get_alive(ctx)
+      return ctx.alive
+    end
+    local function on_spawn(block, ctx)
+      ctx.spawned[#ctx.spawned + 1] = block
+    end
+    local function on_removed(iceId, _, ctx)
+      ctx.removed[#ctx.removed + 1] = iceId
+    end
 
-    for i = 1, Config.ICE_REFILL_TICKS - 1 do
-      local count, triggered = arena:step_ice_refill(target, function()
-        error("未到补冰周期不得计算存活玩家列表")
-      end, rand)
+    for _ = 1, Config.ICE_REFILL_TICKS - 1 do
+      local count, triggered, recycled = arena:step_ice_refill(
+        2, fail_if_called, rand, 1.0, on_spawn, on_removed, userCtx
+      )
       assert.are.equal(0, count)
       assert.is_false(triggered)
+      assert.are.equal(0, recycled)
     end
     assert.are.equal(0, arena:get_ice_count())
     assert.is_false(arena:has_ice_blocks())
 
-    local spawned, triggered = arena:step_ice_refill(target, function()
-      return alivePlayers
-    end, rand, function(block)
-      spawnedBlocks[#spawnedBlocks + 1] = block
-    end)
+    local spawned, triggered, recycled = arena:step_ice_refill(
+      2, get_alive, rand, 2.0, on_spawn, on_removed, userCtx
+    )
     assert.is_true(triggered)
+    assert.are.equal(0, recycled)
     assert.is_true(spawned > 0)
     assert.are.equal(spawned, arena:get_ice_count())
     assert.is_true(arena:has_ice_blocks())
@@ -83,7 +108,7 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
     local blocks, iceGrid = arena:get_ice_view()
     assert.is_table(blocks)
     assert.is_table(iceGrid)
-    assert.are.equal(spawned, #spawnedBlocks)
+    assert.are.equal(spawned, #userCtx.spawned)
 
     local buf = {}
     local list = {}
@@ -114,6 +139,16 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
         end
       end
     end
+
+    -- 推进时间超过 L0/POI 闲置 TTL 且移除附近玩家，单次高阶步进应同时完成闲置回收与补齐
+    userCtx.alive = {}
+    local spawnedLater, triggeredLater, recycledLater = run_ice_refill_cycle(
+      arena, 2, get_alive, rand, 60.0, on_spawn, on_removed, userCtx
+    )
+    assert.is_true(triggeredLater)
+    assert.is_true(recycledLater > 0)
+    assert.are.equal(recycledLater, #userCtx.removed)
+    assert.is_true(spawnedLater > 0)
   end)
 
   it("破冰扫掠命中按最早 uHit 与 UserId 字典序确定性归属，破冰后同步清理冰块表与空间网格", function()
@@ -203,7 +238,7 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
     local rng = Rng.new(7604)
     local rand = rng.nextFloat
 
-    local naturalSpawned = arena:refill_ice(5, {}, rand)
+    local naturalSpawned = run_ice_refill_cycle(arena, 2, {}, rand, 0.0)
     assert.is_true(naturalSpawned > 0)
     local gmIce = arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 20.0, Config.SPAWN_DEFAULT_Y, 20.0, rand)
     assert.are.equal(naturalSpawned + 1, arena:get_ice_count())
@@ -221,6 +256,121 @@ describe("Arena 门面：冰块子域（补刷、空间网格、破冰扫掠、�
     local n = SpatialGrid.query_box_raw(iceGrid, gmIce.x, gmIce.z, 0.5, buf)
     for i = 1, n do
       assert.are_not.equal(gmIce.id, buf[i].id)
+    end
+  end)
+
+  it("高阶 spawn_ice_drop 统一完成奖励兜底抽样、散落选点、地面高度回调、防瞬吸与入池淘汰", function()
+    local arena = CombatArena.new()
+    local rng = Rng.new(7605)
+    local rand = rng.nextFloat
+    local groundCtx = { calls = 0, fixedY = 1.25 }
+    local function resolve_ground_y(_, _, _, ctx)
+      ctx.calls = ctx.calls + 1
+      return ctx.fixedY
+    end
+
+    local ice = {
+      kind = Config.ICE_KIND.NORMAL,
+      x = 12.0,
+      y = SpatialTopology.L0_Y,
+      z = -8.0,
+      rewardKind = "held",
+      rewardId = Config.HELD_ITEM.TELEPORT,
+    }
+    local drop, evicted = arena:spawn_ice_drop("ice_explicit", ice, rand, 10.0, resolve_ground_y, groundCtx)
+    assert.is_not_nil(drop)
+    assert.is_nil(evicted)
+    assert.are.equal(1, groundCtx.calls)
+    assert.are.equal("ice", drop.source)
+    assert.are.equal("ice_explicit", drop.iceId)
+    assert.are.equal("held", drop.rewardKind)
+    assert.are.equal(Config.HELD_ITEM.TELEPORT, drop.rewardId)
+    assert.is_near(1.25, drop.y, 1e-9)
+    assert.is_near(10.0 + Config.ICE_PICKUP_LOCK_SEC, drop.unlockAt, 1e-9)
+    assert.is_near(10.0 + Config.DROP_TTL_SEC, drop.expireAt, 1e-9)
+    assert.are.equal(1, arena:get_drop_count())
+    local drops = arena:get_drop_view()
+    assert.are.equal(drop, drops[drop.id])
+
+    -- 缺少预设奖励时内部自动抽样兜底，不暴露低阶 roll_ice_drop
+    local fallbackIce = {
+      kind = Config.ICE_KIND.RARE,
+      x = -14.0,
+      y = SpatialTopology.L1_Y,
+      z = 16.0,
+    }
+    local drop2 = arena:spawn_ice_drop("ice_fallback", fallbackIce, rand, 12.0)
+    assert.is_not_nil(drop2)
+    assert.is_true(drop2.rewardKind == "upgrade" or drop2.rewardKind == "held")
+    assert.is_not_nil(drop2.rewardId)
+    assert.is_near(SpatialTopology.L1_Y, drop2.y, 1e-9)
+    assert.are.equal(2, arena:get_drop_count())
+  end)
+
+  it("高阶 spawn_kill_drops 统一完成击杀抽样、终结红名额外掉落、假人豁免、散落高度与逐件回调", function()
+    local arena = CombatArena.new()
+    local rng = Rng.new(7606)
+    local rand = rng.nextFloat
+    local cbCtx = { groundCalls = 0, spawned = {}, evictedCount = 0 }
+    local function resolve_ground_y(_, y, _, ctx)
+      ctx.groundCalls = ctx.groundCalls + 1
+      return y + 0.1
+    end
+    local function on_spawn(drop, evicted, ctx)
+      ctx.spawned[#ctx.spawned + 1] = drop
+      if evicted then
+        ctx.evictedCount = ctx.evictedCount + 1
+      end
+    end
+
+    -- 1. 无局内成长且非终结红名 -> 0 件掉落，返回空表且不触发回调
+    local emptyVictim = {
+      userId = "v_empty",
+      runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+    }
+    local emptyDrops = arena:spawn_kill_drops(
+      emptyVictim, 0.0, SpatialTopology.L0_Y, 0.0, rand, 5.0, nil, resolve_ground_y, on_spawn, cbCtx
+    )
+    assert.are.same({}, emptyDrops)
+    assert.are.equal(0, cbCtx.groundCalls)
+    assert.are.equal(0, #cbCtx.spawned)
+
+    -- 2. 终结红名：局内成长最多 3 件 + 额外 3 件随机强化，共 6 件，均带 KILL_PICKUP_LOCK_SEC 与 DROP_TTL_SEC
+    local redVictim = {
+      userId = "v_red",
+      runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
+    }
+    local shutdownDrops = arena:spawn_kill_drops(
+      redVictim, 10.0, SpatialTopology.L1_Y, -10.0, rand, 20.0, { shutdown = true }, resolve_ground_y, on_spawn, cbCtx
+    )
+    local expectedTotal = Config.KILL_DROP_MAX_COUNT + Config.SHUTDOWN_EXTRA_DROP_COUNT
+    assert.are.equal(expectedTotal, #shutdownDrops)
+    assert.are.equal(expectedTotal, cbCtx.groundCalls)
+    assert.are.equal(expectedTotal, #cbCtx.spawned)
+    assert.are.equal(expectedTotal, arena:get_drop_count())
+    for i = 1, expectedTotal do
+      local d = shutdownDrops[i]
+      assert.are.equal("kill", d.source)
+      assert.are.equal("upgrade", d.rewardKind)
+      assert.are.equal("v_red", d.victimId)
+      assert.is_false(d.fromDummy)
+      assert.is_near(SpatialTopology.L1_Y + 0.1, d.y, 1e-9)
+      assert.is_near(20.0 + Config.KILL_PICKUP_LOCK_SEC, d.unlockAt, 1e-9)
+      assert.is_near(20.0 + Config.DROP_TTL_SEC, d.expireAt, 1e-9)
+    end
+
+    -- 3. 假人豁免终结额外掉落并标记 fromDummy = true
+    local dummyVictim = {
+      userId = "dummy_1",
+      runStats = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+    }
+    local dummyDrops = arena:spawn_kill_drops(
+      dummyVictim, -5.0, SpatialTopology.L0_Y, 5.0, rand, 25.0, { fromDummy = true, shutdown = true }
+    )
+    assert.are.equal(2, #dummyDrops)
+    for i = 1, #dummyDrops do
+      assert.is_true(dummyDrops[i].fromDummy)
+      assert.are.equal("dummy_1", dummyDrops[i].victimId)
     end
   end)
 end)
@@ -449,7 +599,7 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       assert.are.equal(Config.HELD_ITEM.FLASHBANG, pickedNom.id)
     end)
 
-    -- 结合 Arena:refill_ice 与地面 worldDrops 的联动：地上已有超额 Teleport/Snowball 时，新刷冰块优先补足 Potion/Flashbang
+    -- 结合 Arena:step_ice_refill 与地面 worldDrops 的联动：地上已有超额 Teleport/Snowball 时，新刷冰块优先补足 Potion/Flashbang
     make_forced_held_pool("normal", function()
       make_forced_held_pool("rare", function()
         make_forced_held_pool("rare_high", function()
@@ -474,13 +624,13 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
           local firstHeadroom = nom.Potion + nom.Flashbang + nom.SpeedBoost + nom.InvulnerableShield
           local headroomCounts = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0, SpeedBoost = 0, InvulnerableShield = 0 }
           local idx = 0
-          arena:refill_ice(target, {}, rng.nextFloat, function(b)
+          run_ice_refill_cycle(arena, 4, {}, rng.nextFloat, 1.0, function(b)
             idx = idx + 1
             spawnedCounts[b.rewardId] = (spawnedCounts[b.rewardId] or 0) + 1
             if idx <= firstHeadroom then
               headroomCounts[b.rewardId] = (headroomCounts[b.rewardId] or 0) + 1
             end
-          end, 1.0)
+          end)
           assert.is_true((spawnedCounts.Potion + spawnedCounts.Flashbang + spawnedCounts.SpeedBoost + spawnedCounts.InvulnerableShield) > (spawnedCounts.Teleport + spawnedCounts.Snowball))
           assert.are.equal(0, headroomCounts.Teleport)
           assert.are.equal(0, headroomCounts.Snowball)
@@ -678,7 +828,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     local function run_sim(seed)
       local arena = CombatArena.new()
       local rng = Rng.new(seed)
-      local target = arena:target_ice_count(32)
       local heldCounts = {}
       for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
         heldCounts[itemId] = 0
@@ -687,13 +836,12 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       local now = 0.0
       for step = 1, 30 do
         now = step * Config.ICE_REFILL_INTERVAL
-        arena:recycle_idle_ice(now, {})
-        arena:refill_ice(target, {}, rng.nextFloat, function(b)
+        run_ice_refill_cycle(arena, 32, {}, rng.nextFloat, now, function(b)
           if b.rewardKind == "held" and heldCounts[b.rewardId] ~= nil then
             heldCounts[b.rewardId] = heldCounts[b.rewardId] + 1
             totalHeld = totalHeld + 1
           end
-        end, now)
+        end)
         -- 模拟玩家定期消耗部分全场冰块以持续触发多轮补给
         if step % 3 == 0 then
           local blocks = arena:get_ice_view()

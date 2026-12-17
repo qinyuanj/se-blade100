@@ -184,9 +184,11 @@ function CombatSettlement.apply_upgrade_and_sync(ctx, player, upgradeType, now, 
   return outcome
 end
 
-function CombatSettlement.spawn_world_drop(ctx, spec, now, fxEvents)
-  spec.y = CombatSettlement.resolve_ground_y(ctx, spec.x, spec.y, spec.z)
-  local drop, evicted = ctx.arena:spawn_drop(spec, now)
+local function resolve_ground_y_for_arena(x, y, z, ctx)
+  return CombatSettlement.resolve_ground_y(ctx, x, y, z)
+end
+
+local function notify_world_drop_spawned(ctx, drop, evicted, fxEvents)
   if evicted then
     host_remove_drop(ctx, evicted.id)
   end
@@ -210,7 +212,6 @@ function CombatSettlement.spawn_world_drop(ctx, spec, now, fxEvents)
       iceId = drop.iceId,
     })
   end
-  return drop, evicted
 end
 
 function CombatSettlement.remove_world_drop(ctx, id)
@@ -222,22 +223,32 @@ function CombatSettlement.remove_world_drop(ctx, id)
   return removed
 end
 
+local function collect_ice_refill_alive_positions(ctx)
+  return SyncBroadcast.collect_other_alive_positions(ctx, nil)
+end
+
+local function on_ice_refill_spawn(block, ctx)
+  ctx.host.upsert_ice_block(
+    block.id, block.kind, block.x, block.y, block.z,
+    block.hp, block.maxHp, block.rewardKind, block.rewardId
+  )
+end
+
+local function on_ice_refill_removed(iceId, _, ctx)
+  ctx.host.remove_ice_block(iceId)
+end
+
 function CombatSettlement.step_ice_refill(ctx, now)
-  if not ctx.arena:tick_ice_refill() then
-    return
-  end
   local tNow = now or (ctx.host and ctx.host.now and ctx.host.now()) or 0.0
-  local target = ctx.arena:target_ice_count(ctx.playerCount + (ctx.botCount or 0))
-  local alivePositions = SyncBroadcast.collect_other_alive_positions(ctx, nil)
-  ctx.arena:recycle_idle_ice(tNow, alivePositions, function(iceId)
-    ctx.host.remove_ice_block(iceId)
-  end)
-  ctx.arena:refill_ice(target, alivePositions, ctx.host.rand, function(block)
-    ctx.host.upsert_ice_block(
-      block.id, block.kind, block.x, block.y, block.z,
-      block.hp, block.maxHp, block.rewardKind, block.rewardId
-    )
-  end, tNow)
+  ctx.arena:step_ice_refill(
+    ctx.playerCount + (ctx.botCount or 0),
+    collect_ice_refill_alive_positions,
+    ctx.host.rand,
+    tNow,
+    on_ice_refill_spawn,
+    on_ice_refill_removed,
+    ctx
+  )
 end
 
 local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
@@ -247,8 +258,10 @@ local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
     end
     ctx.host.remove_ice_block(iceId)
 
-    local dropSpec = ctx.arena:build_ice_drop_spec(iceId, ice, ctx.host.rand)
-    local drop = CombatSettlement.spawn_world_drop(ctx, dropSpec, now, fxEvents)
+    local drop, evicted = ctx.arena:spawn_ice_drop(
+      iceId, ice, ctx.host.rand, now, resolve_ground_y_for_arena, ctx
+    )
+    notify_world_drop_spawned(ctx, drop, evicted, fxEvents)
 
     fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.ICE_BREAK, {
       iceId = iceId,
@@ -258,9 +271,9 @@ local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
       y = ice.y,
       z = ice.z,
       dropId = drop.id,
-      rewardKind = dropSpec.rewardKind,
-      rewardId = dropSpec.rewardId,
-      dropType = dropSpec.rewardType,
+      rewardKind = drop.rewardKind,
+      rewardId = drop.rewardId,
+      dropType = drop.rewardType,
       dropX = drop.x,
       dropZ = drop.z,
     })
@@ -500,15 +513,30 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
   )
 end
 
+local KILL_DROP_OPTS_DUMMY = { fromDummy = true, shutdown = false }
+local KILL_DROP_OPTS_SHUTDOWN = { fromDummy = false, shutdown = true }
+
+local function resolve_ground_y_for_kill_drop(x, y, z, args)
+  return CombatSettlement.resolve_ground_y(args.ctx, x, y, z)
+end
+
+local function on_kill_drop_spawned(drop, evicted, args)
+  notify_world_drop_spawned(args.ctx, drop, evicted, args.fxEvents)
+end
+
 function CombatSettlement.spawn_kill_drops(ctx, victim, x, y, z, now, fxEvents, opts)
-  local specs = ctx.arena:build_kill_drop_specs(victim, x, y, z, ctx.host.rand, opts)
-  if not specs then
-    return 0
+  local args = ctx._killDropArgs
+  if not args then
+    args = { ctx = ctx }
+    ctx._killDropArgs = args
   end
-  for i = 1, #specs do
-    CombatSettlement.spawn_world_drop(ctx, specs[i], now, fxEvents)
-  end
-  return #specs
+  args.fxEvents = fxEvents
+  local drops = ctx.arena:spawn_kill_drops(
+    victim, x, y, z, ctx.host.rand, now, opts,
+    resolve_ground_y_for_kill_drop, on_kill_drop_spawned, args
+  )
+  args.fxEvents = nil
+  return #drops
 end
 
 function CombatSettlement.spawn_deaths_kill_drops(ctx, deaths, now, fxEvents)
@@ -519,11 +547,52 @@ function CombatSettlement.spawn_deaths_kill_drops(ctx, deaths, now, fxEvents)
     local vs = d.victimSnap
     local isDummyVictim = (vs.player and vs.player.isDummy == true) or Config.is_dummy_user_id(vs.userId)
     local dropOpts = nil
-    if isDummyVictim or d.isShutdown then
-      dropOpts = { fromDummy = isDummyVictim, shutdown = d.isShutdown == true }
+    if isDummyVictim then
+      dropOpts = KILL_DROP_OPTS_DUMMY
+    elseif d.isShutdown then
+      dropOpts = KILL_DROP_OPTS_SHUTDOWN
     end
     CombatSettlement.spawn_kill_drops(ctx, vs.player, vs.x, vs.y, vs.z, now, fxEvents, dropOpts)
   end
+end
+
+local function on_world_drop_pickup(dropId, drop, pickerSnap, args)
+  local ctx = args.ctx
+  local now = args.now
+  local grid = args.grid
+  local fxEvents = args.fxEvents
+  CombatSettlement.remove_world_drop(ctx, dropId)
+  local picker = pickerSnap.player
+  local outcome = nil
+  if drop.rewardKind == "held" then
+    outcome = Stats.apply_held_item(picker, drop.rewardId, { repairOneBlade = true })
+    SyncBroadcast.sync_player(ctx, picker, now)
+    SyncBroadcast.send_hud(ctx, picker, now)
+  else
+    outcome = CombatSettlement.apply_upgrade_and_sync(ctx, picker, drop.rewardType, now, {
+      flatOverflowHeal = Config.OVERFLOW_FLAT_HEAL,
+    })
+  end
+
+  SyncBroadcast.refresh_snapshot_stats(pickerSnap, now)
+  if pickerSnap.rOut > grid.maxROut then
+    grid.maxROut = pickerSnap.rOut
+  end
+
+  fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP, {
+    dropId = dropId,
+    userId = picker.userId,
+    source = drop.source,
+    rewardKind = drop.rewardKind,
+    rewardId = drop.rewardId,
+    dropType = drop.rewardType,
+    overflow = outcome and outcome.overflow == true or false,
+    healAmount = outcome and outcome.healAmount or 0,
+    replacedHeldItem = outcome and outcome.replaced or nil,
+    x = drop.x,
+    y = drop.y,
+    z = drop.z,
+  })
 end
 
 function CombatSettlement.step_world_drop_pickups(ctx, now, fxEvents, snapshots, playerGrid)
@@ -542,49 +611,28 @@ function CombatSettlement.step_world_drop_pickups(ctx, now, fxEvents, snapshots,
     grid = SyncBroadcast.rebuild_player_grid(ctx, snapshots)
   end
 
-  ctx.arena:step_pickups(grid, now, function(dropId, drop, pickerSnap)
-    CombatSettlement.remove_world_drop(ctx, dropId)
-    local picker = pickerSnap.player
-    local outcome = nil
-    if drop.rewardKind == "held" then
-      outcome = Stats.apply_held_item(picker, drop.rewardId, { repairOneBlade = true })
-      SyncBroadcast.sync_player(ctx, picker, now)
-      SyncBroadcast.send_hud(ctx, picker, now)
-    else
-      outcome = CombatSettlement.apply_upgrade_and_sync(ctx, picker, drop.rewardType, now, {
-        flatOverflowHeal = Config.OVERFLOW_FLAT_HEAL,
-      })
-    end
+  local args = ctx._pickupArgs
+  if not args then
+    args = { ctx = ctx }
+    ctx._pickupArgs = args
+  end
+  args.now = now
+  args.grid = grid
+  args.fxEvents = fxEvents
+  ctx.arena:step_pickups(grid, now, on_world_drop_pickup, args)
+  args.grid = nil
+  args.fxEvents = nil
+end
 
-    SyncBroadcast.refresh_snapshot_stats(pickerSnap, now)
-    if pickerSnap.rOut > grid.maxROut then
-      grid.maxROut = pickerSnap.rOut
-    end
-
-    fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.LOOT_DROP_PICKUP, {
-      dropId = dropId,
-      userId = picker.userId,
-      source = drop.source,
-      rewardKind = drop.rewardKind,
-      rewardId = drop.rewardId,
-      dropType = drop.rewardType,
-      overflow = outcome and outcome.overflow == true or false,
-      healAmount = outcome and outcome.healAmount or 0,
-      replacedHeldItem = outcome and outcome.replaced or nil,
-      x = drop.x,
-      y = drop.y,
-      z = drop.z,
-    })
-  end)
+local function on_world_drop_expired(removed, ctx)
+  host_remove_drop(ctx, removed.id)
 end
 
 function CombatSettlement.expire_world_drops(ctx, now)
   if not ctx.arena:has_drops() then
     return
   end
-  ctx.arena:expire_drops(now, function(removed)
-    host_remove_drop(ctx, removed.id)
-  end)
+  ctx.arena:expire_drops(now, on_world_drop_expired, ctx)
 end
 
 function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByUid, playerGrid)
