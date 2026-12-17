@@ -1031,6 +1031,57 @@ for i = 1, OBSTACLE_COUNT do
   end
 end
 
+local floor = math.floor
+local STATIC_GRID_CELL = 10.0
+local STATIC_GRID_INV = 1.0 / STATIC_GRID_CELL
+local STATIC_GRID_HALF = 100.0
+local STATIC_GRID_DIM = 20
+local STATIC_GRID_MAX_IDX = STATIC_GRID_DIM - 1
+local STATIC_GRID_MAX_PAD = 3.0
+
+local OBS_GRID = {}
+local SPAWN_BLOCK_GRID = {}
+do
+  local function grid_idx(v)
+    local idx = floor((v + STATIC_GRID_HALF) * STATIC_GRID_INV)
+    if idx < 0 then return 0 end
+    if idx > STATIC_GRID_MAX_IDX then return STATIC_GRID_MAX_IDX end
+    return idx
+  end
+
+  local function insert_box(grid, box)
+    local x0 = grid_idx(box.minX - STATIC_GRID_MAX_PAD)
+    local x1 = grid_idx(box.maxX + STATIC_GRID_MAX_PAD)
+    local z0 = grid_idx(box.minZ - STATIC_GRID_MAX_PAD)
+    local z1 = grid_idx(box.maxZ + STATIC_GRID_MAX_PAD)
+    for gx = x0, x1 do
+      local row = gx * STATIC_GRID_DIM
+      for gz = z0, z1 do
+        local key = row + gz
+        local cell = grid[key]
+        if not cell then
+          cell = { box }
+          grid[key] = cell
+        else
+          cell[#cell + 1] = box
+        end
+      end
+    end
+  end
+
+  local l0ProbeY = SpatialTopology.L0_Y + FLOOR_SURFACE_TOL
+  for i = 1, OBSTACLE_COUNT do
+    local ob = OBSTACLES[i]
+    insert_box(OBS_GRID, ob)
+    if l0ProbeY >= (ob.minY - EPS) and l0ProbeY < (ob.maxY - EPS) then
+      insert_box(SPAWN_BLOCK_GRID, ob)
+    end
+  end
+  for i = 1, SPAWN_FORBIDDEN_COUNT do
+    insert_box(SPAWN_BLOCK_GRID, SPAWN_FORBIDDEN_BOXES[i])
+  end
+end
+
 SpatialTopology.POI_ANCHORS = {
   L2 = {
     { x = 3.5, y = 7.2, z = -3.5, layer = 2, zone = "main_quad", weight = 3.0, scarce = true },
@@ -1204,9 +1255,35 @@ end
 
 function SpatialTopology.is_point_blocked(x, y, z, pad)
   local yy = (y or 0.0) + FLOOR_SURFACE_TOL
+  if yy < (OBS_GLOBAL_MIN_Y - EPS) or yy >= (OBS_GLOBAL_MAX_Y - EPS) then
+    return false, nil
+  end
   local p = pad or 0.0
   if p < 0.0 then
     p = 0.0
+  end
+  if p <= STATIC_GRID_MAX_PAD and x >= -STATIC_GRID_HALF and x <= STATIC_GRID_HALF
+    and z >= -STATIC_GRID_HALF and z <= STATIC_GRID_HALF
+  then
+    local gx = floor((x + STATIC_GRID_HALF) * STATIC_GRID_INV)
+    local gz = floor((z + STATIC_GRID_HALF) * STATIC_GRID_INV)
+    if gx > STATIC_GRID_MAX_IDX then gx = STATIC_GRID_MAX_IDX end
+    if gz > STATIC_GRID_MAX_IDX then gz = STATIC_GRID_MAX_IDX end
+    local cell = OBS_GRID[gx * STATIC_GRID_DIM + gz]
+    if not cell then
+      return false, nil
+    end
+    for i = 1, #cell do
+      local ob = cell[i]
+      if yy >= (ob.minY - EPS) and yy < (ob.maxY - EPS) then
+        if x >= (ob.minX - p) and x <= (ob.maxX + p)
+          and z >= (ob.minZ - p) and z <= (ob.maxZ + p)
+        then
+          return true, ob
+        end
+      end
+    end
+    return false, nil
   end
   for i = 1, OBSTACLE_COUNT do
     local ob = OBSTACLES[i]
@@ -1225,6 +1302,27 @@ function SpatialTopology.is_spawn_point_blocked(x, z, pad)
   local p = pad or 0.0
   if p < 0.0 then
     p = 0.0
+  end
+  if p <= STATIC_GRID_MAX_PAD and x >= -STATIC_GRID_HALF and x <= STATIC_GRID_HALF
+    and z >= -STATIC_GRID_HALF and z <= STATIC_GRID_HALF
+  then
+    local gx = floor((x + STATIC_GRID_HALF) * STATIC_GRID_INV)
+    local gz = floor((z + STATIC_GRID_HALF) * STATIC_GRID_INV)
+    if gx > STATIC_GRID_MAX_IDX then gx = STATIC_GRID_MAX_IDX end
+    if gz > STATIC_GRID_MAX_IDX then gz = STATIC_GRID_MAX_IDX end
+    local cell = SPAWN_BLOCK_GRID[gx * STATIC_GRID_DIM + gz]
+    if not cell then
+      return false, nil
+    end
+    for i = 1, #cell do
+      local box = cell[i]
+      if x >= (box.minX - p) and x <= (box.maxX + p)
+        and z >= (box.minZ - p) and z <= (box.maxZ + p)
+      then
+        return true, box
+      end
+    end
+    return false, nil
   end
   local blocked, ob = SpatialTopology.is_point_blocked(x, SpatialTopology.L0_Y, z, p)
   if blocked then

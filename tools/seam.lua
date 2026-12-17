@@ -416,6 +416,7 @@ function M.spawn_bg(spec)
   lines[#lines + 1] = prefix .. lead .. command .. " > " .. quote(handle.out) .. " 2>&1"
   lines[#lines + 1] = ">" .. quote(handle.code) .. " echo %ERRORLEVEL%"
   lines[#lines + 1] = ">" .. quote(handle.done) .. " echo ok"
+  lines[#lines + 1] = "exit"
 
   local longest = ""
   for _, text in ipairs(lines) do
@@ -430,8 +431,8 @@ function M.spawn_bg(spec)
   file:write(table.concat(lines, "\r\n") .. "\r\n")
   file:close()
 
-  -- start 的第一个引号参数被当成窗口标题，必须显式给空串，否则带空格的路径会被当标题吞掉。
-  local _, _, code = os.execute("@start /B " .. quote("") .. " " .. quote(handle.cmd) .. " > nul 2>&1")
+  -- start 跑 .cmd 默认用 cmd /K 会残留子壳并占住父进程管道句柄，显式 cmd /c + 末尾 exit 彻底退出。
+  local _, _, code = os.execute("@start /B " .. quote("") .. " cmd /c " .. quote(handle.cmd) .. " > nul 2>&1")
   if code ~= 0 then
     local output = M.read_file(handle.out) or ""
     error(string.format("seam.spawn_bg: start 起不来（退出码 %s）：%s\n%s",
@@ -440,9 +441,9 @@ function M.spawn_bg(spec)
   -- start 找不到目标时退出码仍是 0（静默什么都不做），所以还要求证据：子进程一启动就建 out.log
   -- （重定向在命令跑之前就建好），3 秒内两样都没有，就是这次并发调用没起来。
   -- 窗口给到 10 秒：8 路同起、叠上杀软扫描时，进程真正起来可能要几秒，宁可多等也别误判成没起来。
-  for _ = 1, 200 do
+  for _ = 1, 2000 do
     if M.exists(handle.out) or M.exists(handle.done) then return handle end
-    M.sleep(50)
+    M.sleep(5)
   end
   error(string.format("seam.spawn_bg: start 之后 10 秒内没有生成 %s，子进程没起来：%s",
     handle.out, handle.cmd), 0)

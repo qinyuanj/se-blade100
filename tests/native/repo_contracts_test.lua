@@ -7,15 +7,31 @@ local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 local UiStyle = require("client.ui_kit.api").UiStyle
 local AdapterMigration = require("tests.support.adapter_migration_fixture")
 
+local textCache = {}
+local luaFileListCache = {}
+local legacyScanFilesCache = nil
+local stripCommentsStringsCache = {}
+local stripCommentsOnlyCache = {}
+local stringLiteralsCache = {}
+
 local function read_text(path)
+  local cached = textCache[path]
+  if cached ~= nil then
+    return cached
+  end
   local f, err = io.open(path, "rb")
   assert(f, "无法读取文件 " .. path .. ": " .. tostring(err))
   local content = f:read("*a")
   f:close()
+  textCache[path] = content
   return content
 end
 
 local function list_lua_files(dir)
+  local cached = luaFileListCache[dir]
+  if cached ~= nil then
+    return cached
+  end
   local files = {}
   for entry in lfs.dir(dir) do
     if entry ~= "." and entry ~= ".." and entry:match("%.lua$") then
@@ -27,96 +43,129 @@ local function list_lua_files(dir)
     end
   end
   table.sort(files)
+  luaFileListCache[dir] = files
   return files
 end
 
 local function strip_comments_and_strings(src)
+  local cached = stripCommentsStringsCache[src]
+  if cached ~= nil then
+    return cached
+  end
   local out = {}
   local i, n = 1, #src
   while i <= n do
-    local c = src:sub(i, i)
-    local two = src:sub(i, i + 1)
-    if two == "--" then
-      local eq = src:match("^%-%-%[(=*)%[", i)
-      if eq then
-        local close = "]" .. eq .. "]"
-        local _, e = src:find(close, i + 4 + #eq, true)
-        if e then
-          local chunk = src:sub(i, e)
-          out[#out + 1] = chunk:gsub("[^\n]", " ")
-          i = e + 1
+    local pos = src:find("[\"'%-]", i)
+    if not pos then
+      out[#out + 1] = src:sub(i)
+      break
+    end
+    if pos > i then
+      out[#out + 1] = src:sub(i, pos - 1)
+    end
+    local b = src:byte(pos)
+    if b == 45 then -- '-'
+      if src:byte(pos + 1) == 45 then
+        local eq = src:match("^%-%-%[(=*)%[", pos)
+        if eq then
+          local close = "]" .. eq .. "]"
+          local _, e = src:find(close, pos + 4 + #eq, true)
+          if e then
+            out[#out + 1] = src:sub(pos, e):gsub("[^\n]", " ")
+            i = e + 1
+          else
+            break
+          end
         else
-          break
+          local nl = src:find("\n", pos, true)
+          if nl then
+            out[#out + 1] = "\n"
+            i = nl + 1
+          else
+            break
+          end
         end
       else
-        local nl = src:find("\n", i, true)
-        if nl then
-          out[#out + 1] = "\n"
-          i = nl + 1
-        else
+        out[#out + 1] = "-"
+        i = pos + 1
+      end
+    else
+      local qPat = (b == 34) and '["\\\n]' or "['\\\n]"
+      i = pos + 1
+      while i <= n do
+        local sPos = src:find(qPat, i)
+        if not sPos then
+          i = n + 1
           break
         end
-      end
-    elseif c == '"' or c == "'" then
-      local q = c
-      i = i + 1
-      while i <= n do
-        local ch = src:sub(i, i)
-        if ch == "\\" then
-          i = i + 2
-        elseif ch == q then
-          i = i + 1
-          break
+        local sb = src:byte(sPos)
+        if sb == 92 then -- '\'
+          i = sPos + 2
+        elseif sb == 10 then -- '\n'
+          out[#out + 1] = "\n"
+          i = sPos + 1
         else
-          if ch == "\n" then out[#out + 1] = "\n" end
-          i = i + 1
+          i = sPos + 1
+          break
         end
       end
       out[#out + 1] = " "
-    else
-      out[#out + 1] = c
-      i = i + 1
     end
   end
-  return table.concat(out)
+  local res = table.concat(out)
+  stripCommentsStringsCache[src] = res
+  return res
 end
 
 local function extract_string_literals(src)
+  local cached = stringLiteralsCache[src]
+  if cached ~= nil then
+    return cached
+  end
   local literals = {}
   local i, n = 1, #src
   while i <= n do
-    local c = src:sub(i, i)
-    local two = src:sub(i, i + 1)
-    if two == "--" then
-      local eq = src:match("^%-%-%[(=*)%[", i)
-      if eq then
-        local close = "]" .. eq .. "]"
-        local _, e = src:find(close, i + 4 + #eq, true)
-        i = e and (e + 1) or (n + 1)
-      else
-        local nl = src:find("\n", i, true)
-        i = nl and (nl + 1) or (n + 1)
-      end
-    elseif c == '"' or c == "'" then
-      local q = c
-      local startPos = i + 1
-      i = i + 1
-      while i <= n do
-        local ch = src:sub(i, i)
-        if ch == "\\" then
-          i = i + 2
-        elseif ch == q then
-          literals[#literals + 1] = src:sub(startPos, i - 1)
-          i = i + 1
-          break
+    local pos = src:find("[\"'%-%[]", i)
+    if not pos then
+      break
+    end
+    local b = src:byte(pos)
+    if b == 45 then -- '-'
+      if src:byte(pos + 1) == 45 then
+        local eq = src:match("^%-%-%[(=*)%[", pos)
+        if eq then
+          local close = "]" .. eq .. "]"
+          local _, e = src:find(close, pos + 4 + #eq, true)
+          i = e and (e + 1) or (n + 1)
         else
-          i = i + 1
+          local nl = src:find("\n", pos, true)
+          i = nl and (nl + 1) or (n + 1)
+        end
+      else
+        i = pos + 1
+      end
+    elseif b == 34 or b == 39 then -- '"' or "'"
+      local qPat = (b == 34) and '["\\]' or "['\\]"
+      local startPos = pos + 1
+      i = startPos
+      while i <= n do
+        local sPos = src:find(qPat, i)
+        if not sPos then
+          i = n + 1
+          break
+        end
+        if src:byte(sPos) == 92 then
+          i = sPos + 2
+        else
+          literals[#literals + 1] = src:sub(startPos, sPos - 1)
+          i = sPos + 1
+          break
         end
       end
-    elseif c == "[" then
-      local eq = src:match("^%[(=*)%[", i)
+    else -- '['
+      local eq = src:match("^%[(=*)%[", pos)
       if eq then
-        local startPos = i + 2 + #eq
+        local startPos = pos + 2 + #eq
         local close = "]" .. eq .. "]"
         local s, e = src:find(close, startPos, true)
         if e then
@@ -126,12 +175,11 @@ local function extract_string_literals(src)
           i = n + 1
         end
       else
-        i = i + 1
+        i = pos + 1
       end
-    else
-      i = i + 1
     end
   end
+  stringLiteralsCache[src] = literals
   return literals
 end
 
@@ -183,6 +231,9 @@ local LEGACY_SCAN_SELF = "tests/native/repo_contracts_test.lua"
 local LEGACY_SCAN_ROOTS = { "common", "server", "client", "tests", "tools", "docs" }
 
 local function collect_legacy_scan_files()
+  if legacyScanFilesCache ~= nil then
+    return legacyScanFilesCache
+  end
   local files = {}
   for _, root in ipairs(LEGACY_SCAN_ROOTS) do
     for _, path in ipairs(walk_files_recursive(root)) do
@@ -197,6 +248,7 @@ local function collect_legacy_scan_files()
     end
   end
   table.sort(files)
+  legacyScanFilesCache = files
   return files
 end
 
@@ -217,36 +269,44 @@ local function assert_legacy_adapter_absent(label, legacyPaths, legacyNames)
 end
 
 local function strip_comments_only(src)
+  local cached = stripCommentsOnlyCache[src]
+  if cached ~= nil then
+    return cached
+  end
   local out = {}
   local i, n = 1, #src
   while i <= n do
-    local two = src:sub(i, i + 1)
-    if two == "--" then
-      local eq = src:match("^%-%-%[(=*)%[", i)
-      if eq then
-        local close = "]" .. eq .. "]"
-        local _, e = src:find(close, i + 4 + #eq, true)
-        if e then
-          out[#out + 1] = src:sub(i, e):gsub("[^\n]", " ")
-          i = e + 1
-        else
-          break
-        end
+    local pos = src:find("--", i, true)
+    if not pos then
+      out[#out + 1] = src:sub(i)
+      break
+    end
+    if pos > i then
+      out[#out + 1] = src:sub(i, pos - 1)
+    end
+    local eq = src:match("^%-%-%[(=*)%[", pos)
+    if eq then
+      local close = "]" .. eq .. "]"
+      local _, e = src:find(close, pos + 4 + #eq, true)
+      if e then
+        out[#out + 1] = src:sub(pos, e):gsub("[^\n]", " ")
+        i = e + 1
       else
-        local nl = src:find("\n", i, true)
-        if nl then
-          out[#out + 1] = "\n"
-          i = nl + 1
-        else
-          break
-        end
+        break
       end
     else
-      out[#out + 1] = src:sub(i, i)
-      i = i + 1
+      local nl = src:find("\n", pos, true)
+      if nl then
+        out[#out + 1] = "\n"
+        i = nl + 1
+      else
+        break
+      end
     end
   end
-  return table.concat(out)
+  local res = table.concat(out)
+  stripCommentsOnlyCache[src] = res
+  return res
 end
 
 describe("repo mechanical contracts", function()
@@ -291,10 +351,12 @@ describe("repo mechanical contracts", function()
 
     local function check_no_engine_globals(path, code)
       for _, g in ipairs(engineGlobals) do
-        for pre in code:gmatch("([^%w_%.])" .. g .. "[^%w_]") do
-          if pre ~= ":" then
-            violations[#violations + 1] = path .. ": forbidden engine global " .. g
-            break
+        if code:find(g, 1, true) then
+          for pre in code:gmatch("([^%w_%.])" .. g .. "[^%w_]") do
+            if pre ~= ":" then
+              violations[#violations + 1] = path .. ": forbidden engine global " .. g
+              break
+            end
           end
         end
       end
