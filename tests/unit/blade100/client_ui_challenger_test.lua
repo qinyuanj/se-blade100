@@ -513,7 +513,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     for _ = 1, 600 do
       hud:step(1 / 60)
     end
-    local rs = hud:get_respawn_state()
+    local rs = hud:get_snapshot().respawnState
     assert.is_near(5.0, rs.pauseRemain, 1e-4)
     assert.are.equal(14.0, rs.respawnRemain)
     assert.is_true(respawnUpdates <= 105)
@@ -543,7 +543,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     for _ = 1, 180 do
       hud:step(1 / 60)
     end
-    assert.are.equal(0.0, hud:get_respawn_state().respawnRemain)
+    assert.are.equal(0.0, hud:get_snapshot().respawnState.respawnRemain)
     local afterZeroCount = respawnUpdates
     for _ = 1, 60 do
       hud:step(1 / 60)
@@ -574,8 +574,9 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       pauseRemain = 15.0,
     })
     hud:step(0 / 0)
-    assert.is_near(15.0, hud:get_respawn_state().pauseRemain, 1e-6)
-    assert.is_near(12.0, hud:get_respawn_state().respawnRemain, 1e-6)
+    local pausedSnap = hud:get_snapshot().respawnState
+    assert.is_near(15.0, pausedSnap.pauseRemain, 1e-6)
+    assert.is_near(12.0, pausedSnap.respawnRemain, 1e-6)
 
     hud:on_state_message({
       kind = "respawn_state",
@@ -588,7 +589,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       pauseRemain = 0.0,
     })
     hud:step(0 / 0)
-    assert.is_near(12.0, hud:get_respawn_state().respawnRemain, 1e-6)
+    assert.is_near(12.0, hud:get_snapshot().respawnState.respawnRemain, 1e-6)
   end)
 
   it("4a. FX 防刷屏（100次碎刀/破冰 & 50次击杀）与全服榜大整数/nil/特殊字符/Destroy重建零残留", function()
@@ -723,7 +724,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal(0, eFirst.frameSignal.activeCount())
 
     eFirst.stateSignal:Fire({ kind = "hud_stats", bladeLevel = 9 })
-    assert.is_nil(rMod.hud:get_hud_state())
+    assert.is_nil(rMod.hud:get_snapshot().hudStats)
 
     eMod.startRuntimeTracking()
     eMod.stateSignal:Fire({
