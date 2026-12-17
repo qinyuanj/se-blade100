@@ -11,6 +11,7 @@ local SyncBroadcast = require("server.app.sync_broadcast")
 local SessionLifecycle = require("server.app.session_lifecycle")
 local CombatSettlement = require("server.app.combat_settlement")
 local SubsystemPorts = require("server.app.subsystem_ports")
+local RoomSnapshot = require("server.app.room_snapshot")
 
 local Runtime = {}
 Runtime.__index = Runtime
@@ -64,14 +65,6 @@ end
 
 function Runtime:on_player_join(userId, name)
   return SessionLifecycle.on_player_join(self, userId, name)
-end
-
-function Runtime:spawn_bot_entity(botUid, displayName, tierId, archetypeId, opts)
-  return SessionLifecycle.spawn_bot_entity(self, botUid, displayName, tierId, archetypeId, opts)
-end
-
-function Runtime:despawn_bot_entity(botUid)
-  return SessionLifecycle.despawn_bot_entity(self, botUid)
 end
 
 function Runtime:on_player_leave(userId)
@@ -180,6 +173,20 @@ function Runtime:on_gm_command(userId, payload, isStudio)
   return self.gmSandbox:on_gm_command(userId, payload, isStudio)
 end
 
+-- 按需构造房间只读快照，不参与 30Hz 步进热路径
+function Runtime:get_room_snapshot()
+  return RoomSnapshot.build_room(self, self._clock.now())
+end
+
+-- 按需构造单参与者只读快照，不存在时返回 nil
+function Runtime:get_player_snapshot(userId)
+  local player = userId and self.players[userId] or nil
+  if not player then
+    return nil
+  end
+  return RoomSnapshot.build_player(player, self._clock.now())
+end
+
 function Runtime:get_tick()
   return self.tick
 end
@@ -192,30 +199,13 @@ function Runtime:get_player_count()
   return self.playerCount
 end
 
-function Runtime:get_real_player_count()
-  return self.playerCount
-end
-
 function Runtime:get_bot_count()
   return self.botCount or 0
-end
-
-function Runtime:set_ai_enabled(enabled)
-  if self.botManager then
-    self.botManager:set_enabled(enabled)
-  end
 end
 
 function Runtime:set_ai_target_population(count)
   if self.botManager then
     return self.botManager:set_target_population(count)
-  end
-  return 0
-end
-
-function Runtime:clear_all_bots()
-  if self.botManager then
-    return self.botManager:clear_all_bots()
   end
   return 0
 end
@@ -227,19 +217,8 @@ function Runtime:spawn_bot(opts)
   return nil, "no_bot_manager"
 end
 
-function Runtime:remove_bot(botUid, reason)
-  if self.botManager then
-    return self.botManager:remove_bot(botUid, reason)
-  end
-  return false
-end
-
 function Runtime:get_dummy_count()
   return self.gmSandbox:get_dummy_count()
-end
-
-function Runtime:get_server_time()
-  return self._clock.now()
 end
 
 function Runtime:get_ice_blocks()
@@ -260,21 +239,8 @@ function Runtime:get_world_drop_count()
   return self.arena:get_drop_count()
 end
 
-function Runtime:get_drop_grid()
-  local _, grid = self.arena:get_drop_view()
-  return grid
-end
-
 function Runtime:get_leader_user_id()
   return self.leaderboardStore:get_leader_user_id()
-end
-
-function Runtime:get_room_leaderboard(boardKind, limit)
-  return self.leaderboardStore:get_room_board(self.players, boardKind, limit)
-end
-
-function Runtime:flush_leaderboards(force)
-  return self.leaderboardStore:flush_dirty_batch(self.players, force and "close" or "manual", self._clock.now(), force == true)
 end
 
 return Runtime

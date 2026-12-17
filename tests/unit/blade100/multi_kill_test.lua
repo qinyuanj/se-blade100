@@ -430,7 +430,13 @@ describe("Multi-Kill server runtime", function()
 
   it("applies Shutdown to an AI Eggy victim but never adds Shutdown rewards for a Dummy", function()
     local host, runtime = new_runtime({ "hunter" })
-    local bot = runtime:spawn_bot_entity("__bot_shutdown", "Bot Red", "standard", "farmer", { x = 2.0, z = 0.0 })
+    local bot = runtime:spawn_bot({
+      displayName = "Bot Red",
+      tier = "standard",
+      archetype = "farmer",
+      x = 2.0,
+      z = 0.0,
+    })
     bot.killStreak = 6
     bot.isRedName = true
     host:set_rand_seq({ 0.0 })
@@ -466,7 +472,13 @@ describe("Multi-Kill server runtime", function()
 
   it("promotes an AI Eggy once after five same-tick kills with synchronized display data", function()
     local host, runtime = new_runtime({ "victim1", "victim2", "victim3", "victim4", "victim5" })
-    local bot = runtime:spawn_bot_entity("__bot_red", "Bot Red", "standard", "farmer", { x = -100.0, z = -100.0 })
+    local bot = runtime:spawn_bot({
+      displayName = "Bot Red",
+      tier = "standard",
+      archetype = "farmer",
+      x = -100.0,
+      z = -100.0,
+    })
     bot.invulnerableEnd = 0.0
     bot.protectedEnd = 0.0
 
@@ -494,7 +506,8 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(1, promotions)
 
     local botChar = host:get_character(bot.userId)
-    assert.is_true(runtime:despawn_bot_entity(bot.userId))
+    runtime:on_player_leave(bot.userId)
+    assert.is_nil(runtime:get_player_snapshot(bot.userId))
     assert.are.equal(1.0, botChar.scale)
     assert.are.equal(3, botChar.scaleWriteCount)
     assert.are.equal(0, bot.killStreak)

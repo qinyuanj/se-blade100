@@ -1116,7 +1116,7 @@ function SeHost.start(rawEnv, opts)
         end
         pendingDock:drop("poll")
         trackers.chars[userId] = char
-        if runtime:get_player(userId) then
+        if runtime:get_player_snapshot(userId) then
           host.world.configure_character(userId)
         else
           runtime:on_player_join(userId, name)
