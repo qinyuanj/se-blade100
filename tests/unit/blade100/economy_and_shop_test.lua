@@ -704,9 +704,9 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
   end)
 end)
 
-describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wiring", function()
+describe("blade100 client shop gray-out & Host CommodityService / DataStore wiring", function()
   local HudController = require("client.hud.api").HudController
-  local SeHostTestEnv = require("tests.support.se_host_test_env")
+  local HostTestEnv = require("tests.support.host_test_env")
 
   it("HudController 满档商城按钮置灰并拦截重复购买，拉起付费复活自动发 PauseRespawnTimer / CancelRespawnPause", function()
     local host = FakeHost.new({
@@ -795,8 +795,8 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     assert.is_false(hud.signals.respawnState:now().isPaused)
   end)
 
-  it("SeHost 接入 CommodityService.GoodsPurchaseCompleted、Blade100_Perm_v1 读写与 LoseClient/BindToClose 刷盘", function()
-    local _, driver = SeHostTestEnv.create({
+  it("Host 接入 CommodityService.GoodsPurchaseCompleted、Blade100_Perm_v1 读写与 LoseClient/BindToClose 刷盘", function()
+    local _, driver = HostTestEnv.create({
       permTable = {
         u1 = {
           version = 1,

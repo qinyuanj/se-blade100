@@ -7,7 +7,7 @@ local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
 local StateMatrix = require("server.core.api").StateMatrix
 local Runtime = require("server.app.api").Runtime
-local SeHostTestEnv = require("tests.support.se_host_test_env")
+local HostTestEnv = require("tests.support.host_test_env")
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local HudController = require("client.hud.api").HudController
 local ClientInit = require("client.app.api").Bootstrap
@@ -663,9 +663,9 @@ describe("blade100 held items & 5x5 state matrix", function()
     end
   end)
 
-  it("SeHost 绑定 Blade100_Intent.OnServerEvent 并使用 GetPivot.LookVector 与过滤冰封的射线传送", function()
+  it("Host 绑定 Blade100_Intent.OnServerEvent 并使用 GetPivot.LookVector 与过滤冰封的射线传送", function()
     local lastRaycastParams = nil
-    local _, driver = SeHostTestEnv.create({
+    local _, driver = HostTestEnv.create({
       startTime = 10.0,
       raycast = function(origin, _, params)
         lastRaycastParams = params

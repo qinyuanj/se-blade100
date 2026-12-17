@@ -4,7 +4,7 @@ local Rng = require("server.core.api").Rng
 local Runtime = require("server.app.runtime")
 local spoke = require("common.packages.spoke.api")
 
-local SeHost = {}
+local Host = {}
 
 local function player_session_key(userId)
   return type(userId) .. ":" .. tostring(userId)
@@ -1138,12 +1138,12 @@ local function create_host_internal(rawEnv)
   return host, e, trackers
 end
 
-function SeHost.create(rawEnv)
+function Host.create(rawEnv)
   local host, e = create_host_internal(rawEnv)
   return host, e
 end
 
-function SeHost.start(rawEnv, opts)
+function Host.start(rawEnv, opts)
   local host, e, trackers = create_host_internal(rawEnv)
   local aiEnabled = (opts == nil or opts.aiEnabled ~= false)
   local runtime = Runtime.new(host, {
@@ -1336,7 +1336,7 @@ function SeHost.start(rawEnv, opts)
     treeServices = { logger = opts.logger }
   end
 
-  local hostTree = spoke.SpokeTree.spawn("SeHostTree", StaticScope.new("SeHostRoot", function(s)
+  local hostTree = spoke.SpokeTree.spawn("HostTree", StaticScope.new("HostRoot", function(s)
     sessionDock = s:call(new_static_dock("PlayerSessions"))
 
     if Players then
@@ -1422,4 +1422,4 @@ function SeHost.start(rawEnv, opts)
   }
 end
 
-return SeHost
+return Host

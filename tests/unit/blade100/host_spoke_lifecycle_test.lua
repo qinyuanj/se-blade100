@@ -1,12 +1,12 @@
 local spoke = require("common.packages.spoke.api")
-local SeHostTestEnv = require("tests.support.se_host_test_env")
+local HostTestEnv = require("tests.support.host_test_env")
 
 local function make_char(label)
-  return SeHostTestEnv.make_char({ label = label })
+  return HostTestEnv.make_char({ label = label })
 end
 
-local function make_se_env()
-  return SeHostTestEnv.create({ startTime = 100.0, isStudio = true })
+local function make_host_env()
+  return HostTestEnv.create({ startTime = 100.0, isStudio = true })
 end
 
 local function has_slot_key_with_prefix(root, prefix)
@@ -76,9 +76,9 @@ local function count_nodes_with_prefix(root, prefix)
   return count
 end
 
-describe("se_host spoke lifecycle & isolation", function()
+describe("host spoke lifecycle & isolation", function()
   it("玩家反复进出、同账号快速重进、角色重建与 LoseClient/PlayerRemoving 乱序竞态均安全且连接归零", function()
-    local _, d = make_se_env()
+    local _, d = make_host_env()
     local started = d.start_host()
     assert.is_nil(started.tree.fault)
     assert.is_nil(started.host._trackedPlayers)
@@ -189,7 +189,7 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("回调重入安全：on_player_join 内重入触发 LoseClient 时安全清理且不崩溃", function()
-    local _, d = make_se_env()
+    local _, d = make_host_env()
     local started = d.start_host()
 
     local origJoin = started.runtime.on_player_join
@@ -213,7 +213,7 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("同 player 对象重复触发 PlayerAdded（如 GetPlayers 与 PlayerAdded 竞态）保持幂等，不误踢也不销毁角色", function()
-    local env, d = make_se_env()
+    local env, d = make_host_env()
     local p1 = d.make_player("u_dup", "DupPlayer", make_char("dup_c1"))
     d.set_online(p1)
     local Players = env.game:GetService("Players")
@@ -246,7 +246,7 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("on_player_join 内重入触发 LoseClient 并同帧接管新 player 会话时，旧会话清理不得误踢新会话", function()
-    local _, d = make_se_env()
+    local _, d = make_host_env()
     local started = d.start_host()
 
     local oldSwapChar = make_char("old_c")
@@ -285,8 +285,8 @@ describe("se_host spoke lifecycle & isolation", function()
     started.stop()
   end)
 
-  it("tree.fault 故障隔离：独立 SpokeTree 故障不会中断 SeHostTree 主树运行", function()
-    local _, d = make_se_env()
+  it("tree.fault 故障隔离：独立 SpokeTree 故障不会中断 HostTree 主树运行", function()
+    local _, d = make_host_env()
     local silentLogger = { log = function() end, error = function() end }
     local started = d.start_host({ logger = silentLogger })
 
@@ -312,7 +312,7 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("spoke.batch 内同批进入又离开不残留幽灵在线与会话连接", function()
-    local _, d = make_se_env()
+    local _, d = make_host_env()
     local started = d.start_host()
     for i = 1, 12 do
       local char = make_char("batch_c" .. i)
@@ -344,7 +344,7 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("已有蛋仔实体的玩家不创建空的延迟轮询连接，缺失实体玩家就绪后立即释放轮询", function()
-    local _, d = make_se_env()
+    local _, d = make_host_env()
     local started = d.start_host()
     local baseHeartbeat = d.heartbeat:count()
 
@@ -375,7 +375,7 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("引擎信号 Connect/Disconnect 抛错均被捕获，不损坏宿主树或泄漏其他连接", function()
-    local _, d = make_se_env()
+    local _, d = make_host_env()
     local silentLogger = { log = function() end, error = function() end }
     local origPlayerAddedConnect = d.playerAdded.Connect
     d.playerAdded.Connect = function()
@@ -389,7 +389,7 @@ describe("se_host spoke lifecycle & isolation", function()
     assert.are.equal(1, d.heartbeat:count())
     started.stop()
 
-    local _, d2 = make_se_env()
+    local _, d2 = make_host_env()
     local started2 = d2.start_host({ logger = silentLogger })
     local p2 = d2.make_player("u_disconnect_boom2", "Boom2", make_char("boom2"))
     local origLoseConnect = p2.LoseClient.Connect
@@ -423,7 +423,7 @@ describe("se_host spoke lifecycle & isolation", function()
       return originalTick(self, ...)
     end
     local ok, err = pcall(function()
-      local _, d = make_se_env()
+      local _, d = make_host_env()
       local started = d.start_host()
       assert.are.equal(0, tickCount, "宿主根初始化后不得挂载空 Tick")
 
@@ -469,7 +469,7 @@ describe("se_host spoke lifecycle & isolation", function()
   end)
 
   it("on_char_ready 使用本地 O(1) 会话表判存在性，不调用 runtime:get_player_snapshot()", function()
-    local _, d = make_se_env()
+    local _, d = make_host_env()
     local started = d.start_host()
 
     local snapCalls = 0
