@@ -179,7 +179,7 @@ end)
 describe("blade100 runtime room snapshot (read-only)", function()
   it("统一房间快照覆盖 tick、时间、真人/AI 蛋仔/假人/存活计数、冰块、掉落物与榜首标识", function()
     local host = FakeHost.new({ start_time = 12.5, seed = 14301 })
-    local rt = Runtime.new(host, { aiEnabled = true, targetPopulation = 3, maxBots = 8 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3, maxBots = 8 })
 
     local emptySnap = rt:get_room_snapshot()
     assert.are.equal(0, emptySnap.tick)
@@ -221,7 +221,7 @@ describe("blade100 runtime room snapshot (read-only)", function()
 
     local snap = rt:get_room_snapshot()
     assert.are.equal(90, snap.tick)
-    assert.is_near(host.clock.now(), snap.now, 1e-9)
+    assert.is_near(host.ports.clock.now(), snap.now, 1e-9)
     assert.are.equal("p1", snap.leaderUserId)
     assert.are.equal(1, snap.counts.players)
     assert.are.equal(2, snap.counts.bots)
@@ -278,7 +278,7 @@ describe("blade100 runtime room snapshot (read-only)", function()
 
   it("快照完整保真 ADR-0002 五类独立战斗状态、掉落物、阵亡快照与支付暂停状态", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 14302 })
-    local rt = Runtime.new(host, { aiEnabled = false })
+    local rt = Runtime.new(host.ports, { aiEnabled = false })
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
@@ -374,7 +374,7 @@ describe("blade100 runtime room snapshot (read-only)", function()
 
   it("篡改房间快照与单玩家快照中的任何嵌套字段均不会污染 Runtime 内部状态", function()
     local host = FakeHost.new({ start_time = 5.0, seed = 14303 })
-    local rt = Runtime.new(host, { aiEnabled = true, targetPopulation = 2 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
 
     rt:on_player_join("p1", "Alice")
     assert.is_true(rt:on_gm_command("p1", { action = "upgrade_stat", stat = "lv" }, true).ok)
@@ -428,7 +428,7 @@ describe("blade100 runtime room snapshot (read-only)", function()
 
   it("30Hz 常规步进热路径不调用快照构造，仅在显式查询时按需生成", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 14304 })
-    local rt = Runtime.new(host, { aiEnabled = true, targetPopulation = 4 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 4 })
     rt:on_player_join("p1", "Alice")
 
     local snapCalls = 0
