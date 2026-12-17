@@ -126,7 +126,7 @@ local function extract_purchase_args(goodsArg, txArg)
   return goodsId, txId
 end
 
-function SeHost.create(rawEnv)
+local function create_host_internal(rawEnv)
   local e = get_env(rawEnv)
   local g = e.game
   local World = g:GetService("World")
@@ -145,9 +145,22 @@ function SeHost.create(rawEnv)
   local fxEvent = nil
   local uiEvent = nil
 
+  local clock = {}
+  local world = {}
+  local net = {}
+  local storage = {}
+  local platform = {}
+
   local host = {
-    _trackedPlayers = trackedPlayers,
-    _trackedChars = trackedChars,
+    clock = clock,
+    world = world,
+    net = net,
+    storage = storage,
+    platform = platform,
+  }
+  local trackers = {
+    players = trackedPlayers,
+    chars = trackedChars,
   }
 
   local initSeed
@@ -163,11 +176,11 @@ function SeHost.create(rawEnv)
   end
   local hostRng = Rng.new(initSeed)
 
-  function host.now()
+  function clock.now()
     return World:GetServerTime()
   end
 
-  function host.rand()
+  function clock.rand()
     return hostRng.nextFloat()
   end
 
@@ -189,7 +202,7 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.configure_character(userId)
+  function world.configure_character(userId)
     local _, char = find_character(Players, trackedPlayers, userId)
     if not char then
       return
@@ -256,7 +269,7 @@ function SeHost.create(rawEnv)
     return nil
   end
 
-  function host.get_player_xyz(userId)
+  function world.get_player_xyz(userId)
     local char = resolve_char_fast(userId)
     if not char then
       return nil
@@ -273,7 +286,7 @@ function SeHost.create(rawEnv)
     return pos.x, pos.y, pos.z
   end
 
-  function host.get_player_position(userId)
+  function world.get_player_position(userId)
     local char = resolve_char_fast(userId)
     if not char then
       return nil
@@ -299,7 +312,7 @@ function SeHost.create(rawEnv)
     return pos.x, pos.y, pos.z, yaw
   end
 
-  function host.get_player_forward(userId)
+  function world.get_player_forward(userId)
     local _, char = find_character(Players, trackedPlayers, userId)
     if not char then
       return nil
@@ -324,7 +337,7 @@ function SeHost.create(rawEnv)
     return math.cos(yaw), math.sin(yaw)
   end
 
-  function host.teleport_player(userId, x, y, z)
+  function world.teleport_player(userId, x, y, z)
     local _, char = find_character(Players, trackedPlayers, userId)
     if not char then
       return
@@ -332,7 +345,7 @@ function SeHost.create(rawEnv)
     char:SetPosition(e.Vector3.New(x, y, z))
   end
 
-  function host.move_player(userId, dirX, dirZ)
+  function world.move_player(userId, dirX, dirZ)
     local char = resolve_char_fast(userId)
     if not char then
       return
@@ -345,7 +358,7 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.jump_player(userId)
+  function world.jump_player(userId)
     local char = resolve_char_fast(userId)
     if not char then
       return
@@ -356,7 +369,7 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.set_climb_enabled(userId, enabled)
+  function world.set_climb_enabled(userId, enabled)
     local char = resolve_char_fast(userId)
     if not char then
       return false
@@ -394,7 +407,7 @@ function SeHost.create(rawEnv)
     return wantEnabled
   end
 
-  function host.roll_player(userId)
+  function world.roll_player(userId)
     local char = resolve_char_fast(userId)
     if not char then
       return false
@@ -419,7 +432,7 @@ function SeHost.create(rawEnv)
     return false
   end
 
-  function host.raycast_static(ox, oy, oz, dx, dy, dz)
+  function world.raycast_static(ox, oy, oz, dx, dy, dz)
     if not PhysicsService or not e.RaycastParams then
       return nil
     end
@@ -465,7 +478,7 @@ function SeHost.create(rawEnv)
     }
   end
 
-  function host.sync_player(userId, attrs, controllerProps)
+  function world.sync_player(userId, attrs, controllerProps)
     local _, char = find_character(Players, trackedPlayers, userId)
     if not char then
       return
@@ -583,7 +596,7 @@ function SeHost.create(rawEnv)
     return nil
   end
 
-  function host.create_dummy_unit(dummyUid, name, x, y, z)
+  function world.create_dummy_unit(dummyUid, name, x, y, z)
     if not World or not World.CreateUnit then
       return nil
     end
@@ -647,7 +660,7 @@ function SeHost.create(rawEnv)
     return nil
   end
 
-  function host.create_bot_unit(botUid, displayName, x, y, z, appearanceSpec)
+  function world.create_bot_unit(botUid, displayName, x, y, z, appearanceSpec)
     if not World or not World.CreateUnit then
       return nil
     end
@@ -690,7 +703,7 @@ function SeHost.create(rawEnv)
     return unit
   end
 
-  function host.destroy_character(userId)
+  function world.destroy_character(userId)
     local player, char = find_character(Players, trackedPlayers, userId)
     local targetChar = char or trackedChars[userId]
     if targetChar then
@@ -738,7 +751,7 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp, rewardKind, rewardId)
+  function world.upsert_ice_block(id, kind, x, y, z, hp, maxHp, rewardKind, rewardId)
     if not World or not World.CreateUnit then
       return
     end
@@ -784,7 +797,7 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.remove_ice_block(id)
+  function world.remove_ice_block(id)
     local unit = trackedIceUnits[id]
     trackedIceUnits[id] = nil
     if unit and unit.Destroy then
@@ -808,7 +821,7 @@ function SeHost.create(rawEnv)
     return cf
   end
 
-  function host.upsert_world_drop(drop)
+  function world.upsert_world_drop(drop)
     if not World or not World.CreateUnit or not drop then
       return
     end
@@ -861,7 +874,7 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.remove_world_drop(id)
+  function world.remove_world_drop(id)
     local unit = trackedWorldDrops[id]
     trackedWorldDrops[id] = nil
     if unit and unit.Destroy then
@@ -869,7 +882,7 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.broadcast_fx(events)
+  function net.broadcast_fx(events)
     if not fxEvent and e.RemoteEvent then
       fxEvent = e.RemoteEvent.New(Config.EVENTS.FX)
     end
@@ -878,7 +891,7 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.send_ui(userId, payload)
+  function net.send_ui(userId, payload)
     if Config.is_virtual_user_id(userId) then
       return
     end
@@ -899,7 +912,7 @@ function SeHost.create(rawEnv)
     end
   end
 
-  function host.broadcast_ui(payload)
+  function net.broadcast_ui(payload)
     if not uiEvent and e.RemoteEvent then
       uiEvent = e.RemoteEvent.New(Config.EVENTS.STATE)
     end
@@ -925,7 +938,7 @@ function SeHost.create(rawEnv)
     return permStore, true
   end
 
-  function host.load_perm(userId)
+  function storage.load_perm(userId)
     local store, hasService = get_perm_store()
     if not store then
       if hasService then
@@ -942,7 +955,7 @@ function SeHost.create(rawEnv)
     return nil, false, data
   end
 
-  function host.save_perm(userId, data)
+  function storage.save_perm(userId, data)
     local store = get_perm_store()
     if not store then
       return false, "DataStoreService unavailable"
@@ -964,7 +977,7 @@ function SeHost.create(rawEnv)
     return orderedStores[storeName]
   end
 
-  function host.save_board_scores(entries)
+  function storage.save_board_scores(entries)
     if type(entries) ~= "table" or #entries == 0 then
       return true
     end
@@ -1000,7 +1013,7 @@ function SeHost.create(rawEnv)
     return true
   end
 
-  function host.load_board_top(boardKind, limit)
+  function storage.load_board_top(boardKind, limit)
     local store = get_ordered_store(boardKind)
     if not store or not store.GetSortedAsync then
       return {}
@@ -1029,13 +1042,13 @@ function SeHost.create(rawEnv)
     return out
   end
 
-  function host.bind_to_close(fn)
+  function platform.bind_to_close(fn)
     if g.BindToClose then
       g:BindToClose(fn)
     end
   end
 
-  function host.prompt_goods(userId, goodsId)
+  function platform.prompt_goods(userId, goodsId)
     if Config.is_virtual_user_id(userId) then
       return
     end
@@ -1062,11 +1075,16 @@ function SeHost.create(rawEnv)
     end
   end
 
+  return host, e, trackers
+end
+
+function SeHost.create(rawEnv)
+  local host, e = create_host_internal(rawEnv)
   return host, e
 end
 
 function SeHost.start(rawEnv, opts)
-  local host, e = SeHost.create(rawEnv)
+  local host, e, trackers = create_host_internal(rawEnv)
   local aiEnabled = (opts == nil or opts.aiEnabled ~= false)
   local runtime = Runtime.new(host, {
     aiEnabled = aiEnabled,
@@ -1081,6 +1099,7 @@ function SeHost.start(rawEnv, opts)
 
   local sessionDock = nil
   local activeSessionPlayer = {}
+  local joinedPlayers = {}
   local stopped = false
 
   local function make_player_session_epoch(player, userId, key)
@@ -1090,17 +1109,18 @@ function SeHost.start(rawEnv, opts)
       local sessionAlive = true
 
       activeSessionPlayer[key] = player
-      host._trackedPlayers[userId] = player
+      trackers.players[userId] = player
 
       local function on_char_ready(char)
         if not sessionAlive or char == nil then
           return
         end
         pendingDock:drop("poll")
-        host._trackedChars[userId] = char
-        if runtime:get_player(userId) then
-          host.configure_character(userId)
+        trackers.chars[userId] = char
+        if joinedPlayers[userId] then
+          host.world.configure_character(userId)
         else
+          joinedPlayers[userId] = true
           runtime:on_player_join(userId, name)
         end
       end
@@ -1110,11 +1130,12 @@ function SeHost.start(rawEnv, opts)
         local ownsSession = (activeSessionPlayer[key] == player)
         if ownsSession then
           activeSessionPlayer[key] = nil
+          joinedPlayers[userId] = nil
           runtime:on_player_leave(userId)
         end
-        if host._trackedPlayers[userId] == player then
-          host._trackedPlayers[userId] = nil
-          host._trackedChars[userId] = nil
+        if trackers.players[userId] == player then
+          trackers.players[userId] = nil
+          trackers.chars[userId] = nil
         end
       end)
 
@@ -1133,7 +1154,7 @@ function SeHost.start(rawEnv, opts)
           pendingDock:call("poll", spoke.Effect.new("PendingCharPoll:" .. key, function(ps)
             connect_signal(ps, RunService.Heartbeat, function()
               local liveChar = read_field_safe(player, "Character")
-              if host._trackedChars[userId] == nil and liveChar ~= nil then
+              if trackers.chars[userId] == nil and liveChar ~= nil then
                 on_char_ready(liveChar)
               end
             end)
@@ -1249,7 +1270,8 @@ function SeHost.start(rawEnv, opts)
     sessionDock = nil
   end
 
-  host.bind_to_close(function()
+  host.platform.bind_to_close(function()
+    joinedPlayers = {}
     runtime:on_close()
   end)
 

@@ -8,10 +8,10 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     local host = FakeHost.new({
       rand_seq = { 0.0, 0.999999 },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
-    local x, y, z = host.get_player_position("p1")
+    local x, y, z = host.ports.world.get_player_position("p1")
 
     assert.is_true(x >= -185.0 and x <= 185.0)
     assert.is_true(z >= -185.0 and z <= 185.0)
@@ -20,19 +20,19 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
   it("防贴脸空降在已有存活玩家时始终与最近敌方保持 >= SPAWN_SAFE_MIN_DIST", function()
     local host = FakeHost.new({ seed = 4101 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
-    local x1, _, z1 = host.get_player_position("p1")
+    local x1, _, z1 = host.ports.world.get_player_position("p1")
     rt:on_player_join("p2", "Bob")
 
-    local x2, _, z2 = host.get_player_position("p2")
+    local x2, _, z2 = host.ports.world.get_player_position("p2")
     assert.is_true(Geometry.xz_distance(x1, z1, x2, z2) >= Config.SPAWN_SAFE_MIN_DIST - 1e-6)
   end)
 
   it("出生保留跳跃、攀爬与默认滚动（仅禁抓举/前扑），眩晕期动态禁用 EggyRoll 且结束后恢复", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 7 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     local char = host:get_character("p1")
@@ -60,22 +60,26 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_near(15.0, char.attrs.B_ProtectedEnd, 1e-9)
     assert.are.equal(0.0, char.attrs.B_InvulnerableEnd)
 
-    local p1 = rt:get_player("p1")
-    p1.protectedEnd = 0
-    p1.invulnerableEnd = 0
-    p1.stunEnd = 13.0
-    rt:sync_player(p1, host.now())
+    assert.is_true(rt:on_gm_command("p1", { action = "reset_stats" }, true).ok)
+    rt:on_player_join("p2", "Caster")
+    host:set_player_position("p1", 0.0, 2.0, 30.0)
+    host:set_player_position("p2", 6.0, 2.0, 30.0)
+    assert.is_true(rt:on_gm_command("p2", { action = "give_held_item", itemId = Config.HELD_ITEM.FLASHBANG }, true).ok)
+    local stunRes = rt:on_intent("p2", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    assert.is_true(stunRes.used)
+    assert.is_true(rt:get_player_snapshot("p1").isStunned)
     assert.is_false(char.controller.states.Jumping)
     assert.is_false(char.controller.states.EggyRoll)
 
     host:tick_frames(rt, 95, 1 / 30)
+    assert.is_false(rt:get_player_snapshot("p1").isStunned)
     assert.is_true(char.controller.states.Jumping)
     assert.is_true(char.controller.states.EggyRoll)
   end)
 
   it("30Hz 步进 5s 后出生保护自动过期并关闭保护菲涅尔", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 9 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     host:tick_frames(rt, 149, 1 / 30)
@@ -93,28 +97,28 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
   it("30Hz 主循环单帧最多追 2 步且不重放溢出债务", function()
     local host = FakeHost.new({ start_time = 0.0 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     host:step(rt, 1.0)
-    assert.are.equal(2, rt:get_tick())
+    assert.are.equal(2, rt:get_room_snapshot().tick)
 
     host:step(rt, 0.001)
-    assert.are.equal(2, rt:get_tick())
+    assert.are.equal(2, rt:get_room_snapshot().tick)
   end)
 
   it("Alive 离房或掉线立即销毁角色并清理会话且不计入任何人的击杀数 (R-053)", function()
     local host = FakeHost.new({ start_time = 2.0, seed = 11 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
-    assert.are.equal(2, rt:get_player_count())
+    assert.are.equal(2, rt:get_room_snapshot().counts.players)
 
     rt:on_player_leave("p1")
     assert.is_nil(host:get_character("p1"))
-    assert.is_nil(rt:get_player("p1"))
-    assert.are.equal(1, rt:get_player_count())
-    assert.are.equal(0, rt:get_player("p2").killCount)
+    assert.is_nil(rt:get_player_snapshot("p1"))
+    assert.are.equal(1, rt:get_room_snapshot().counts.players)
+    assert.are.equal(0, rt:get_player_snapshot("p2").killCount)
 
     local destroyed = host:get_destroyed_history()
     assert.are.equal(1, #destroyed)
@@ -122,5 +126,381 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
     rt:on_player_leave("p1")
     assert.are.equal(1, #host:get_destroyed_history())
+  end)
+
+  it("Runtime 与全部服务端协作层严格仅经五领域分组子端口访问宿主，且 FakeHost 控制句柄与纯端口表彻底分离 (#140/#142)", function()
+    local fake = FakeHost.new({ start_time = 5.0, seed = 140 })
+    assert.is_nil(getmetatable(fake.ports))
+    assert.is_nil(getmetatable(fake))
+    assert.is_nil(fake.now)
+    assert.is_nil(fake.ports.now)
+    assert.has_error(function()
+      Runtime.new(fake)
+    end)
+
+    local strictGroupedHost = setmetatable({
+      clock = fake.ports.clock,
+      world = fake.ports.world,
+      net = fake.ports.net,
+      storage = fake.ports.storage,
+      platform = fake.ports.platform,
+    }, {
+      __index = function(_, key)
+        error("Runtime/协作层禁止访问顶层扁平宿主键: " .. tostring(key))
+      end,
+    })
+
+    local rt = Runtime.new(strictGroupedHost, { aiEnabled = true, targetPopulation = 4 })
+    rt:on_player_join("u1", "Alice")
+    rt:on_player_join("u2", "Bob")
+
+    -- 覆盖 GM 沙盒端口（假人、冰块、属性、榜单）、AI 蛋仔步进、道具使用、商城购买、离场与关服刷盘
+    local gmIce = rt:on_gm_command("u1", { action = "spawn_ice", kind = "rare" }, true)
+    assert.is_true(gmIce.ok)
+    local gmDummy = rt:on_gm_command("u1", { action = "spawn_dummy", preset = "normal" }, true)
+    assert.is_true(gmDummy.ok)
+    local gmItem = rt:on_gm_command("u1", { action = "give_held_item", itemId = Config.HELD_ITEM.TELEPORT }, true)
+    assert.is_true(gmItem.ok)
+
+    local useRes = rt:on_intent("u1", { kind = Config.INTENT_KIND.USE_HELD_ITEM, dir = { x = 1, z = 0 } })
+    assert.is_true(useRes.used)
+
+    local buyRes = rt:on_purchase_completed("u1", Config.GOODS_ID.PERM_LV, 1, "tx_strict_1")
+    assert.is_true(buyRes.ok)
+
+    fake:tick_frames(rt, 95, 1 / 30)
+    assert.is_true(rt:get_room_snapshot().tick >= 95)
+
+    local resetRes = rt:on_gm_command("u1", { action = "reset_sandbox" }, true)
+    assert.is_true(resetRes.ok)
+    rt:on_player_leave("u2")
+    local closeRes = rt:on_close()
+    assert.is_not_nil(closeRes.economy)
+    assert.are.equal(1, closeRes.economy.savedCount)
+  end)
+end)
+
+describe("blade100 runtime room snapshot (read-only)", function()
+  it("统一房间快照覆盖 tick、时间、真人/AI 蛋仔/假人/存活计数、冰块、掉落物与榜首标识", function()
+    local host = FakeHost.new({ start_time = 12.5, seed = 14301 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3, maxBots = 8 })
+
+    local emptySnap = rt:get_room_snapshot()
+    assert.are.equal(0, emptySnap.tick)
+    assert.is_near(12.5, emptySnap.now, 1e-9)
+    assert.is_nil(emptySnap.leaderUserId)
+    assert.are.equal(0, emptySnap.counts.players)
+    assert.are.equal(0, emptySnap.counts.bots)
+    assert.are.equal(0, emptySnap.counts.dummies)
+    assert.are.equal(0, emptySnap.counts.totalEntities)
+    assert.are.equal(0, emptySnap.counts.alive)
+    assert.are.equal(0, emptySnap.counts.alivePlayers)
+    assert.are.equal(0, emptySnap.counts.aliveBots)
+    assert.are.equal(0, emptySnap.counts.aliveDummies)
+    assert.are.equal(0, emptySnap.counts.iceBlocks)
+    assert.are.equal(0, emptySnap.counts.worldDrops)
+    assert.is_true(emptySnap.ai.enabled)
+    assert.are.equal(3, emptySnap.ai.targetPopulation)
+    assert.are.equal(8, emptySnap.ai.maxBots)
+    assert.are.equal(0, emptySnap.ai.botCount)
+    assert.are.same({}, emptySnap.ai.botIds)
+    assert.is_nil(rt:get_player_snapshot("missing_user"))
+
+    rt:on_player_join("p1", "Alice")
+    local dummyRes = rt:on_gm_command("p1", { action = "spawn_dummy", preset = "normal" }, true)
+    assert.is_true(dummyRes.ok)
+    local iceRes = rt:on_gm_command("p1", { action = "spawn_ice", kind = "rare" }, true)
+    assert.is_true(iceRes.ok)
+    local afterIceSnap = rt:get_room_snapshot()
+    assert.is_not_nil(afterIceSnap.iceBlocks[iceRes.iceId])
+    assert.are.equal(Config.ICE_KIND.RARE, afterIceSnap.iceBlocks[iceRes.iceId].kind)
+    assert.is_true(afterIceSnap.iceBlocks[iceRes.iceId].gmSpawned)
+    assert.are.equal(1, afterIceSnap.counts.iceBlocks)
+
+    assert.is_true(rt:on_gm_command("p1", { action = "add_kill" }, true).ok)
+    assert.is_true(rt:on_gm_command("p1", { action = "add_kill" }, true).ok)
+
+    -- 推进至 AI 蛋仔填房完成（1 真人 + 2 AI 蛋仔 = 目标水位 3）
+    host:tick_frames(rt, 90, 1 / 30)
+
+    local snap = rt:get_room_snapshot()
+    assert.are.equal(90, snap.tick)
+    assert.is_near(host.ports.clock.now(), snap.now, 1e-9)
+    assert.are.equal("p1", snap.leaderUserId)
+    assert.are.equal(1, snap.counts.players)
+    assert.are.equal(2, snap.counts.bots)
+    assert.are.equal(1, snap.counts.dummies)
+    assert.are.equal(4, snap.counts.totalEntities)
+    assert.are.equal(4, snap.counts.alive)
+    assert.are.equal(1, snap.counts.alivePlayers)
+    assert.are.equal(2, snap.counts.aliveBots)
+    assert.are.equal(1, snap.counts.aliveDummies)
+    assert.is_true(snap.counts.iceBlocks >= 1)
+
+    local p1Snap = snap.players["p1"]
+    assert.is_not_nil(p1Snap)
+    assert.are.equal("player", p1Snap.kind)
+    assert.is_false(p1Snap.isBot)
+    assert.is_false(p1Snap.isDummy)
+    assert.is_nil(p1Snap.patrolEnabled)
+    assert.are.equal("Alice", p1Snap.name)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, p1Snap.state)
+    assert.is_true(p1Snap.isAlive)
+    assert.is_true(p1Snap.isLeader)
+    assert.are.equal(2, p1Snap.killCount)
+    assert.are.equal(Config.BASE_BLADE_COUNT, p1Snap.bladeCount)
+    assert.are.equal(Config.BASE_BLADE_COUNT, p1Snap.aliveBladeCount)
+    assert.are.equal(Config.BASE_MAX_HEALTH, p1Snap.maxHealth)
+
+    local singleP1 = rt:get_player_snapshot("p1")
+    assert.are.same(p1Snap, singleP1)
+
+    local dummySnap = snap.players[dummyRes.dummyId]
+    assert.is_not_nil(dummySnap)
+    assert.are.equal("dummy", dummySnap.kind)
+    assert.is_true(dummySnap.isDummy)
+    assert.is_false(dummySnap.isBot)
+    assert.is_false(dummySnap.patrolEnabled)
+
+    assert.are.equal(2, snap.ai.botCount)
+    assert.are.equal(2, #snap.ai.botIds)
+    for _, botUid in ipairs(snap.ai.botIds) do
+      local botPlayerSnap = snap.players[botUid]
+      local botAiSnap = snap.ai.bots[botUid]
+      assert.is_not_nil(botPlayerSnap)
+      assert.are.equal("bot", botPlayerSnap.kind)
+      assert.is_true(botPlayerSnap.isBot)
+      assert.is_not_nil(botAiSnap)
+      assert.are.equal(botUid, botAiSnap.userId)
+      assert.is_string(botAiSnap.tier)
+      assert.is_string(botAiSnap.archetype)
+      assert.is_string(botAiSnap.currentIntent)
+      assert.is_number(botAiSnap.climbPhase)
+      assert.is_boolean(botAiSnap.lastClimbEnabled)
+      assert.is_boolean(botAiSnap.climbGateOpen)
+      assert.is_number(botAiSnap.gapPhase)
+    end
+  end)
+
+  it("快照完整保真 ADR-0002 五类独立战斗状态、掉落物、阵亡快照与支付暂停状态", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 14302 })
+    local rt = Runtime.new(host.ports, { aiEnabled = false })
+
+    rt:on_player_join("p1", "Alice")
+    rt:on_player_join("p2", "Bob")
+
+    -- 刚出生：仅处于保护状态，非无敌
+    local spawnSnap = rt:get_player_snapshot("p1")
+    assert.is_true(spawnSnap.isProtected)
+    assert.is_false(spawnSnap.isInvulnerable)
+    assert.is_false(spawnSnap.isStunned)
+    assert.is_false(spawnSnap.isSlowed)
+    assert.is_false(spawnSnap.isSpeedBoosted)
+
+    -- 推进 5s 等待出生保护过期
+    host:tick_frames(rt, 155, 1 / 30)
+    host:set_player_position("p1", 0.0, 0.0, 30.0)
+    host:set_player_position("p2", 4.0, 0.0, 30.0)
+
+    -- p1 释放加速符 + 无敌盾（ADR-0002：无敌与加速可共存且与保护独立）
+    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = Config.HELD_ITEM.SPEED_BOOST }, true).ok)
+    assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD }, true).ok)
+    assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+
+    local invSnap = rt:get_player_snapshot("p1")
+    assert.is_true(invSnap.isInvulnerable)
+    assert.is_true(invSnap.isSpeedBoosted)
+    assert.is_false(invSnap.isProtected)
+    assert.is_false(invSnap.isStunned)
+    assert.is_false(invSnap.isSlowed)
+
+    -- p1 对 p2 施加冰雪球（减速）与震撼弹（眩晕）
+    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = Config.HELD_ITEM.SNOWBALL }, true).ok)
+    assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = Config.HELD_ITEM.FLASHBANG }, true).ok)
+    assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+
+    local ctrlSnap = rt:get_player_snapshot("p2")
+    assert.is_true(ctrlSnap.isSlowed)
+    assert.is_true(ctrlSnap.isStunned)
+    assert.is_false(ctrlSnap.isInvulnerable)
+    assert.is_false(ctrlSnap.isProtected)
+
+    -- p2 成长 + 持有道具后阵亡并触发支付暂停，验证 deathSnapshot 与掉落物
+    assert.is_true(rt:on_gm_command("p2", { action = "upgrade_stat", stat = "lv" }, true).ok)
+    assert.is_true(rt:on_gm_command("p2", { action = "upgrade_stat", stat = "lv" }, true).ok)
+    assert.is_true(rt:on_gm_command("p2", { action = "give_held_item", itemId = Config.HELD_ITEM.TELEPORT }, true).ok)
+    assert.is_true(rt:on_gm_command("p2", { action = "kill_self" }, true).ok)
+    local pauseRes = rt:on_intent("p2", { kind = Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, goodsId = Config.GOODS_ID.KEEP_RESPAWN })
+    assert.is_true(pauseRes.ok)
+
+    local roomSnap = rt:get_room_snapshot()
+    assert.are.equal(2, roomSnap.counts.players)
+    assert.are.equal(1, roomSnap.counts.alivePlayers)
+    local deadP2 = roomSnap.players["p2"]
+    assert.are.equal(Config.PLAYER_STATE.DEAD, deadP2.state)
+    assert.is_false(deadP2.isAlive)
+    assert.is_true(deadP2.respawnPaused)
+    assert.is_true(deadP2.respawnRemain > 0)
+    assert.is_not_nil(deadP2.deathSnapshot)
+    assert.are.equal(2, deadP2.deathSnapshot.runStats.lv)
+    assert.are.equal(Config.HELD_ITEM.TELEPORT, deadP2.deathSnapshot.heldItem)
+    assert.is_nil(deadP2.deathSnapshot.killStreak)
+    assert.is_nil(deadP2.deathSnapshot.isRedName)
+
+    -- 在 p1 身旁刷稀有冰块并满配砍破，验证掉落物出现在快照中且篡改快照不污染内部掉落物
+    assert.is_true(rt:on_gm_command("p1", { action = "max_all_stats" }, true).ok)
+    local iceRes = rt:on_gm_command("p1", { action = "spawn_ice", kind = "rare" }, true)
+    assert.is_true(iceRes.ok)
+    local iceSnap = rt:get_room_snapshot().iceBlocks[iceRes.iceId]
+    assert.is_not_nil(iceSnap)
+    host:set_player_position("p1", iceSnap.x - 2.0, iceSnap.y, iceSnap.z)
+    local sawDrop = false
+    for _ = 1, 180 do
+      host:tick_frames(rt, 1, 1 / 30)
+      local s = rt:get_room_snapshot()
+      if s.counts.worldDrops > 0 then
+        local dropId, drop = next(s.worldDrops)
+        assert.is_not_nil(drop)
+        assert.are.equal("ice", drop.source)
+        assert.is_string(drop.rewardKind)
+        assert.is_string(drop.rewardId)
+        assert.is_number(drop.unlockAt)
+        assert.is_number(drop.expireAt)
+        local origRewardId = drop.rewardId
+        drop.rewardId = "corrupted_reward"
+        assert.are.equal(origRewardId, rt:get_room_snapshot().worldDrops[dropId].rewardId)
+        sawDrop = true
+        break
+      end
+    end
+    assert.is_true(sawDrop)
+  end)
+
+  it("篡改房间快照与单玩家快照中的任何嵌套字段均不会污染 Runtime 内部状态", function()
+    local host = FakeHost.new({ start_time = 5.0, seed = 14303 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
+
+    rt:on_player_join("p1", "Alice")
+    assert.is_true(rt:on_gm_command("p1", { action = "upgrade_stat", stat = "lv" }, true).ok)
+    assert.is_true(rt:on_gm_command("p1", { action = "spawn_ice", kind = "rare" }, true).ok)
+    host:tick_frames(rt, 65, 1 / 30)
+    assert.is_true(rt:on_gm_command("p1", { action = "kill_self" }, true).ok)
+
+    local snap1 = rt:get_room_snapshot()
+    local origTick = snap1.tick
+    local origPlayerCount = snap1.counts.players
+    local origBotCount = snap1.counts.bots
+    local origIceCount = snap1.counts.iceBlocks
+    local origBotId = snap1.ai.botIds[1]
+    assert.is_not_nil(origBotId)
+    local origBotTier = snap1.ai.bots[origBotId].tier
+    local firstIceId = next(snap1.iceBlocks)
+    assert.is_not_nil(firstIceId)
+    local origIceHp = snap1.iceBlocks[firstIceId].hp
+
+    -- 刻意破坏快照中各层嵌套字段
+    snap1.tick = 99999
+    snap1.counts.players = 999
+    snap1.counts.bots = 999
+    snap1.players["p1"].health = -999
+    snap1.players["p1"].killCount = 777
+    snap1.players["p1"].blades[1] = -123
+    snap1.players["p1"].stats.maxHealth = 1
+    snap1.players["p1"].runStats.lv = 99
+    snap1.players["p1"].permStats.lv = 99
+    snap1.players["p1"].deathSnapshot.runStats.lv = 88
+    snap1.players["p1"].deathSnapshot.pos.x = 9999
+    snap1.players["injected"] = { userId = "injected" }
+    snap1.iceBlocks[firstIceId].hp = 0
+    snap1.ai.botIds[1] = "corrupted_bot"
+    snap1.ai.bots[origBotId].tier = "corrupted_tier"
+
+    local snap2 = rt:get_room_snapshot()
+    assert.are.equal(origTick, snap2.tick)
+    assert.are.equal(origPlayerCount, snap2.counts.players)
+    assert.are.equal(origBotCount, snap2.counts.bots)
+    assert.are.equal(origIceCount, snap2.counts.iceBlocks)
+    assert.is_nil(snap2.players["injected"])
+    assert.are.equal(0, snap2.players["p1"].killCount)
+    assert.are.equal(1, snap2.players["p1"].deathSnapshot.runStats.lv)
+    assert.are_not.equal(9999, snap2.players["p1"].deathSnapshot.pos.x)
+    assert.are.equal(0, snap2.players["p1"].permStats.lv)
+    assert.are.equal(origIceHp, snap2.iceBlocks[firstIceId].hp)
+    assert.are.equal(origBotId, snap2.ai.botIds[1])
+    assert.are.equal(origBotTier, snap2.ai.bots[origBotId].tier)
+  end)
+
+  it("30Hz 常规步进热路径不调用快照构造，仅在显式查询时按需生成", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 14304 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 4 })
+    rt:on_player_join("p1", "Alice")
+
+    local snapCalls = 0
+    local origRoomSnap = rt.get_room_snapshot
+    local origPlayerSnap = rt.get_player_snapshot
+    rt.get_room_snapshot = function(self)
+      snapCalls = snapCalls + 1
+      return origRoomSnap(self)
+    end
+    rt.get_player_snapshot = function(self, uid)
+      snapCalls = snapCalls + 1
+      return origPlayerSnap(self, uid)
+    end
+
+    host:tick_frames(rt, 120, 1 / 30)
+    assert.are.equal(0, snapCalls)
+
+    local snap = rt:get_room_snapshot()
+    assert.are.equal(1, snapCalls)
+    assert.are.equal(120, snap.tick)
+    assert.are.equal(3, snap.counts.bots)
+  end)
+
+  it("Runtime:spawn_bot 返回只读快照副本，篡改返回表字段不会影响 Runtime 内部状态", function()
+    local host = FakeHost.new({ start_time = 10.0, seed = 14305 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0, maxBots = 1 })
+
+    local botSnap = rt:spawn_bot({ tier = "elite", archetype = "hunter" })
+    assert.is_not_nil(botSnap)
+    assert.is_true(botSnap.isBot)
+    assert.are.equal("bot", botSnap.kind)
+    assert.are.equal("elite", botSnap.botTier)
+    assert.are.equal("hunter", botSnap.botArchetype)
+
+    local origHealth = botSnap.health
+    local origLv = botSnap.runStats.lv
+    local origBlade1 = botSnap.blades[1]
+    local origProtectedEnd = botSnap.protectedEnd
+
+    -- 刻意篡改 spawn_bot 返回表的标量与嵌套字段
+    botSnap.health = 1
+    botSnap.heldItem = Config.HELD_ITEM.TELEPORT
+    botSnap.protectedEnd = 0.0
+    botSnap.slowEnd = 999.0
+    botSnap.stunEnd = 999.0
+    botSnap.killStreak = 12
+    botSnap.isRedName = true
+    botSnap.runStats.lv = 20
+    botSnap.stats.maxHealth = 9999
+    botSnap.blades[1] = 0
+
+    local liveSnap = rt:get_player_snapshot(botSnap.userId)
+    assert.is_not_nil(liveSnap)
+    assert.are.equal(origHealth, liveSnap.health)
+    assert.are.equal("", liveSnap.heldItem)
+    assert.is_near(origProtectedEnd, liveSnap.protectedEnd, 1e-9)
+    assert.are.equal(0.0, liveSnap.slowEnd)
+    assert.are.equal(0.0, liveSnap.stunEnd)
+    assert.are.equal(0, liveSnap.killStreak)
+    assert.is_false(liveSnap.isRedName)
+    assert.are.equal(origLv, liveSnap.runStats.lv)
+    assert.are.equal(origBlade1, liveSnap.blades[1])
+
+    -- 超出 maxBots 上限时保持返回 nil, reason
+    local blocked, reason = rt:spawn_bot({ tier = "standard" })
+    assert.is_nil(blocked)
+    assert.is_string(reason)
   end)
 end)

@@ -412,22 +412,30 @@ describe("repo mechanical contracts", function()
     end
     assert.are.same({}, badHits)
 
-    for _, path in ipairs({ "client/world_fx/blade_renderer.lua", "client/app/bootstrap.lua" }) do
+    for _, path in ipairs({
+      "client/world_fx/blade_renderer.lua",
+      "client/world_fx/se_visuals_port.lua",
+      "client/app/bootstrap.lua",
+    }) do
       local code = strip_comments_and_strings(read_text(path))
       assert.is_nil(code:find("SetPosition"), path .. " must use PivotTo for RenderUnit, not SetPosition")
     end
 
+    local visualsRaw = read_text("client/world_fx/se_visuals_port.lua")
+    local visualsStripped = strip_comments_only(visualsRaw)
+    local visualsCode = strip_comments_and_strings(visualsRaw)
+    assert.is_not_nil(
+      visualsStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
+      "se_visuals_port.lua must own RenderUnit creation for contract guard"
+    )
+    assert.is_not_nil(
+      visualsCode:find(":PivotTo%s*%("),
+      "se_visuals_port.lua must position RenderUnit via PivotTo"
+    )
+
     local adapterRaw = read_text("client/world_fx/se_world_adapter.lua")
     local adapterStripped = strip_comments_only(adapterRaw)
     local adapterCode = strip_comments_and_strings(adapterRaw)
-    assert.is_not_nil(
-      adapterStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
-      "se_world_adapter.lua must own RenderUnit creation for contract guard"
-    )
-    assert.is_not_nil(
-      adapterCode:find(":PivotTo%s*%("),
-      "se_world_adapter.lua must position RenderUnit via PivotTo"
-    )
     local localPlayerHits = 0
     for _ in adapterCode:gmatch("%.LocalPlayer") do
       localPlayerHits = localPlayerHits + 1
@@ -437,6 +445,32 @@ describe("repo mechanical contracts", function()
       adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', 1, false)
         and adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', (adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']') or 0) + 1),
       "se_world_adapter.lua 不得在初始化缓存之外再调用 safe_get(Players, 'LocalPlayer')"
+    )
+
+    for _, subPath in ipairs({
+      "client/world_fx/se_adapter_common.lua",
+      "client/world_fx/se_world_port.lua",
+      "client/world_fx/se_visuals_port.lua",
+      "client/world_fx/se_fx_port.lua",
+    }) do
+      local subRaw = read_text(subPath)
+      local subStripped = strip_comments_only(subRaw)
+      local subCode = strip_comments_and_strings(subRaw)
+      assert.is_nil(subCode:find("%.LocalPlayer"), subPath .. " 不得直接读取 .LocalPlayer")
+      assert.is_nil(
+        subStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']'),
+        subPath .. " 不得绕过 se_world_adapter 读取 LocalPlayer"
+      )
+      if subPath ~= "client/world_fx/se_visuals_port.lua" then
+        assert.is_nil(
+          subStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
+          subPath .. " 不得创建 RenderUnit，RenderUnit 归属 se_visuals_port.lua"
+        )
+      end
+    end
+    assert.is_nil(
+      adapterStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
+      "se_world_adapter.lua 拆分后不得直接创建 RenderUnit，RenderUnit 归属 se_visuals_port.lua"
     )
 
     for itemId, meta in pairs(UiStyle.HELD_ITEM_META) do
@@ -621,11 +655,199 @@ describe("repo mechanical contracts", function()
     assert.are.same({ "Arena", "new" }, sorted_keys(CombatArenaApi))
     assert.is_function(Stats.count_alive_blades)
 
+    -- 锁定 Arena 公开方法表面严格白名单，防止低阶冰块/掉落过程出口回流 (#139)
+    local arenaPublicMethods = {}
+    for k, v in pairs(CombatArenaApi.Arena) do
+      if k ~= "__index" and type(v) == "function" then
+        arenaPublicMethods[#arenaPublicMethods + 1] = k
+      end
+    end
+    table.sort(arenaPublicMethods)
+    assert.are.same({
+      "clear_gm_ice",
+      "clear_player",
+      "collect_drop_ids",
+      "expire_drops",
+      "get_drop_count",
+      "get_drop_view",
+      "get_ice_count",
+      "get_ice_view",
+      "has_drops",
+      "has_ice_blocks",
+      "new",
+      "pick_spawn_position",
+      "remove_drop",
+      "spawn_drop",
+      "spawn_gm_ice",
+      "spawn_ice_drop",
+      "spawn_kill_drops",
+      "step_ice_combat",
+      "step_ice_refill",
+      "step_pickups",
+      "step_pvp",
+    }, arenaPublicMethods, "Arena 公开方法表面须收敛为高阶战场步进、高阶掉落生成、受控 GM 操作与只读视图查询")
+    for _, forbiddenMethod in ipairs({
+      "tick_ice_refill",
+      "target_ice_count",
+      "recycle_idle_ice",
+      "refill_ice",
+      "roll_ice_drop",
+      "build_ice_drop_spec",
+      "build_kill_drop_specs",
+    }) do
+      assert.is_nil(
+        CombatArenaApi.Arena[forbiddenMethod],
+        "Arena 禁止重新暴露已收敛的低阶过程方法: " .. forbiddenMethod
+      )
+    end
+
     local ServerAppApi = require("server.app.api")
     assert.is_table(ServerAppApi.Runtime)
     assert.is_table(ServerAppApi.SeHost)
     assert.is_function(ServerAppApi.start)
     assert.are.same({ "Runtime", "SeHost", "start" }, sorted_keys(ServerAppApi))
+
+    -- 校验服务端宿主 Seam 按五领域（clock/world/net/storage/platform）分组，
+    -- 且 SeHost 与传入 Runtime 的 FakeHost 纯宿主端口对象（fake.ports）100% 同构、无测试辅助混入、无过渡扁平别名 (#140/#142)
+    local SeHostTestEnv = require("tests.support.se_host_test_env")
+    local FakeHost = require("tests.support.fake_host")
+    local seEnv = SeHostTestEnv.create()
+    local seHost = ServerAppApi.SeHost.create(seEnv)
+    local expectedServerPorts = { "clock", "net", "platform", "storage", "world" }
+    assert.is_nil(getmetatable(seHost), "SeHost 返回的宿主端口表不得挂载隐式 metatable")
+    assert.are.same(
+      expectedServerPorts,
+      sorted_keys(seHost),
+      "SeHost.create 返回的服务端宿主实例顶层仅允许暴露 clock/world/net/storage/platform 五个领域子端口"
+    )
+    assert.is_nil(seHost._trackedPlayers, "SeHost 返回宿主表不得泄露内部跟踪表 _trackedPlayers")
+    assert.is_nil(seHost._trackedChars, "SeHost 返回宿主表不得泄露内部跟踪表 _trackedChars")
+    assert.is_function(seHost.world.set_climb_enabled, "ADR-0003: world 子端口须保留按单位动态开关攀爬 set_climb_enabled")
+    assert.is_function(seHost.world.roll_player, "ADR-0003: world 子端口须保留触发翻滚 roll_player")
+
+    local fakeCtrl = FakeHost.new()
+    local fakePorts = fakeCtrl.ports
+    assert.is_table(fakePorts, "FakeHost 须通过 .ports 显式暴露传入 Runtime 的纯宿主端口对象")
+    assert.is_nil(getmetatable(fakePorts), "FakeHost.ports 不得挂载 metatable 或隐藏扁平别名")
+    assert.is_nil(getmetatable(fakeCtrl), "FakeHost 测试控制句柄不得保留过渡期扁平别名 metatable")
+    assert.are.same(
+      expectedServerPorts,
+      sorted_keys(fakePorts),
+      "FakeHost.ports 顶层仅允许暴露 clock/world/net/storage/platform 五个领域子端口，不得混入任何测试辅助方法"
+    )
+    assert.is_nil(fakePorts.step_physics, "测试仿真步进 step_physics 不得混入纯宿主端口对象 FakeHost.ports")
+    assert.is_function(fakeCtrl.step_physics, "测试仿真步进 step_physics 须归属 FakeHost 测试控制句柄")
+    assert.has_error(function()
+      ServerAppApi.Runtime.new(fakeCtrl)
+    end, "Runtime.new 需要按 clock/world/net/storage/platform 分组的服务端宿主")
+    assert.is_table(ServerAppApi.Runtime.new(fakePorts))
+
+    for _, subPort in ipairs(expectedServerPorts) do
+      assert.is_nil(
+        fakeCtrl[subPort],
+        "FakeHost 测试控制句柄顶层不得重复挂载子端口 " .. subPort .. "（防止误将控制句柄当作宿主端口传入 Runtime）"
+      )
+      assert.is_table(seHost[subPort], "SeHost 缺失领域子端口: " .. subPort)
+      assert.is_table(fakePorts[subPort], "FakeHost.ports 缺失领域子端口: " .. subPort)
+      local seMethods = sorted_keys(seHost[subPort])
+      local fakeMethods = sorted_keys(fakePorts[subPort])
+      assert.are.same(
+        seMethods,
+        fakeMethods,
+        "SeHost 与 FakeHost.ports 的 " .. subPort .. " 端口方法集合须 100% 同构"
+      )
+      for _, methodName in ipairs(seMethods) do
+        assert.is_function(seHost[subPort][methodName], "SeHost." .. subPort .. "." .. methodName .. " 须为函数")
+        assert.is_function(fakePorts[subPort][methodName], "FakeHost.ports." .. subPort .. "." .. methodName .. " 须为函数")
+        assert.is_nil(fakePorts[methodName], "FakeHost.ports 禁止暴露旧扁平宿主方法别名: " .. methodName)
+        assert.is_nil(fakeCtrl[methodName], "FakeHost 测试控制句柄禁止暴露旧扁平宿主方法别名: " .. methodName)
+      end
+    end
+
+    -- 锁定 Runtime 最终公开方法表面为 11 个方法的严格白名单（8 房间生命周期/事件 + 2 受控只读快照 + 1 受控房间级控制），
+    -- 防止僵尸方法、细粒度探针、多余转发或内部步进函数泄露回流 (#143/#146)
+    local runtimePublicMethods = {}
+    for k, v in pairs(ServerAppApi.Runtime) do
+      if k ~= "__index" and type(v) == "function" then
+        runtimePublicMethods[#runtimePublicMethods + 1] = k
+      end
+    end
+    table.sort(runtimePublicMethods)
+    assert.are.same({
+      "get_player_snapshot",
+      "get_room_snapshot",
+      "new",
+      "on_close",
+      "on_gm_command",
+      "on_intent",
+      "on_player_join",
+      "on_player_leave",
+      "on_purchase_completed",
+      "on_step",
+      "spawn_bot",
+    }, runtimePublicMethods, "Runtime 公开方法表面须严格收敛为 8 房间生命周期/事件入口 + 2 只读快照 + spawn_bot")
+    assert.are.same(
+      {
+        "__index",
+        "get_player_snapshot",
+        "get_room_snapshot",
+        "new",
+        "on_close",
+        "on_gm_command",
+        "on_intent",
+        "on_player_join",
+        "on_player_leave",
+        "on_purchase_completed",
+        "on_step",
+        "spawn_bot",
+      },
+      sorted_keys(ServerAppApi.Runtime),
+      "Runtime 表不得挂出除 __index 与 11 个白名单方法外的任何公开字段"
+    )
+    for _, removedMethod in ipairs({
+      "get_real_player_count",
+      "set_ai_enabled",
+      "clear_all_bots",
+      "get_server_time",
+      "get_drop_grid",
+      "get_room_leaderboard",
+      "spawn_bot_entity",
+      "despawn_bot_entity",
+      "remove_bot",
+      "flush_leaderboards",
+      "get_tick",
+      "get_player",
+      "get_player_count",
+      "get_bot_count",
+      "get_dummy_count",
+      "get_ice_blocks",
+      "get_ice_block_count",
+      "get_world_drops",
+      "get_world_drop_count",
+      "get_leader_user_id",
+      "sync_player",
+      "respawn_player",
+      "set_ai_target_population",
+      "_step_tick",
+    }) do
+      assert.is_nil(
+        ServerAppApi.Runtime[removedMethod],
+        "Runtime 禁止重新暴露已移除的僵尸方法、细粒度探针、多余转发或内部函数: " .. removedMethod
+      )
+    end
+    local serverAppApiSrc = strip_comments_only(read_text("server/app/api.lua"))
+    for _, privateMod in ipairs({
+      "server.app.room_snapshot",
+      "server.app.subsystem_ports",
+      "server.app.session_lifecycle",
+      "server.app.combat_settlement",
+      "server.app.sync_broadcast",
+    }) do
+      assert.is_nil(
+        serverAppApiSrc:match('require%s*%(?%s*["\']' .. privateMod:gsub("%.", "%%.") .. '["\']'),
+        "server/app/api.lua 不得直接引用或导出内部协作单元: " .. privateMod
+      )
+    end
 
     local WorldFxApi = require("client.world_fx.api")
     assert.are.same({ "BladeRenderer", "FxPlayer", "LeaderTracker", "SeWorldAdapter" }, sorted_keys(WorldFxApi))
@@ -638,16 +860,20 @@ describe("repo mechanical contracts", function()
     )
 
     local ClientAppApi = require("client.app.api")
-    assert.are.same({ "Bootstrap", "SePlatformHost", "start" }, sorted_keys(ClientAppApi))
-    assert.is_function(ClientAppApi.SePlatformHost.get_env)
-    assert.is_function(ClientAppApi.SePlatformHost.poll_viewport_size)
-    assert.is_function(ClientAppApi.SePlatformHost.get_viewport_size)
-    assert.is_function(ClientAppApi.SePlatformHost.get_eui_manager)
-    assert.is_function(ClientAppApi.SePlatformHost.get_eui_root)
-    assert.is_function(ClientAppApi.SePlatformHost.make_show_tips_fn)
-    assert.is_function(ClientAppApi.SePlatformHost.prompt_goods)
-    assert.is_function(ClientAppApi.SePlatformHost.resolve_is_studio)
-    assert.is_function(ClientAppApi.SePlatformHost.disconnect_handle)
+    assert.are.same(
+      { "Bootstrap", "start" },
+      sorted_keys(ClientAppApi),
+      "client.app.api 模块门面仅允许导出 Bootstrap 与 start，SePlatformHost 须下沉为模块内部私有单元"
+    )
+    assert.is_table(ClientAppApi.Bootstrap)
+    assert.is_function(ClientAppApi.start)
+    assert.is_nil(ClientAppApi.SePlatformHost)
+
+    local clientAppApiSrc = strip_comments_only(read_text("client/app/api.lua"))
+    assert.is_nil(
+      clientAppApiSrc:match('require%s*%(?%s*["\']client%.app%.se_platform_host["\']'),
+      "client/app/api.lua 不得引用或导出内部私有单元 client.app.se_platform_host"
+    )
 
     local probeAdapter = SeWorldAdapter.new({ env = {}, isStudio = false })
     assert.are.same(
@@ -680,9 +906,68 @@ describe("repo mechanical contracts", function()
       platformHostSrc:match('require%s*%(?%s*["\']client%.world_fx'),
       "client/app/se_platform_host.lua 不得耦合 client.world_fx"
     )
+    assert.is_nil(
+      platformHostSrc:match('require%s*%(?%s*["\']common%.packages%.spoke'),
+      "client/app/se_platform_host.lua 不得引入 common.packages.spoke"
+    )
+
+    local SePlatformHostInternal = require("client.app.se_platform_host")
+    for _, forbiddenHelper in ipairs({ "safe_get", "safe_set", "get_service_safe", "is_object_like" }) do
+      assert.is_nil(
+        SePlatformHostInternal[forbiddenHelper],
+        "client/app/se_platform_host.lua 不得对外暴露底层防御辅助函数: " .. forbiddenHelper
+      )
+    end
+    for _, unitTestPath in ipairs(list_lua_files("tests/unit/blade100")) do
+      local unitSrc = strip_comments_only(read_text(unitTestPath))
+      assert.is_nil(
+        unitSrc:match('require%s*%(?%s*["\']client%.app%.se_platform_host["\']'),
+        unitTestPath .. " 不得绕过 client.app.api 直接测试内部私有单元 client.app.se_platform_host，须经 Bootstrap Seam 验证"
+      )
+    end
 
     local HudApi = require("client.hud.api")
     assert.are.same({ "HudController", "SessionUiTips", "UiHudView" }, sorted_keys(HudApi))
+
+    assert.are.same(
+      {
+        "__index",
+        "cancel_paid_respawn",
+        "get_snapshot",
+        "new",
+        "on_fx_message",
+        "on_state_message",
+        "request_buy_shop_item",
+        "request_paid_respawn",
+        "request_use_held_item",
+        "set_leaderboard_open",
+        "set_local_user_id",
+        "step",
+        "step_frame",
+        "step_time",
+      },
+      sorted_keys(HudApi.HudController),
+      "HudController 公开表面仅允许统一只读快照 get_snapshot 与命令/事件入口，禁止回流碎片读模型 getter"
+    )
+    for _, removedGetter in ipairs({
+      "get_hud_state",
+      "get_blade_mask",
+      "get_respawn_state",
+      "get_leader_state",
+      "get_leaderboards",
+      "get_local_user_id",
+      "is_leaderboard_open",
+      "is_combat_hud_suppressed",
+      "get_control_status",
+      "get_shop_items",
+      "get_shop_item",
+      "is_shop_item_disabled",
+    }) do
+      assert.is_nil(
+        HudApi.HudController[removedGetter],
+        "HudController 禁止回流已移除的碎片读模型 getter: " .. removedGetter
+      )
+    end
 
     local hudApiSrc = strip_comments_only(read_text("client/hud/api.lua"))
     assert.is_nil(
@@ -770,11 +1055,52 @@ describe("repo mechanical contracts", function()
       'require%s*%(?%s*["\']client%.world_fx%.blade_renderer["\']',
       'require%s*%(?%s*["\']client%.world_fx%.fx_player["\']',
       'require%s*%(?%s*["\']client%.world_fx%.se_world_adapter["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.se_adapter_common["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.se_world_port["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.se_visuals_port["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.se_fx_port["\']',
     }) do
       assert.is_nil(
         leaderTrackerSrc:match(forbiddenDep),
         "client/world_fx/leader_tracker.lua 不得反向耦合同目录渲染器或 SE 适配器"
       )
+    end
+
+    local worldFxApiSrc = strip_comments_only(read_text("client/world_fx/api.lua"))
+    for _, privateMod in ipairs({
+      "client.world_fx.se_adapter_common",
+      "client.world_fx.se_world_port",
+      "client.world_fx.se_visuals_port",
+      "client.world_fx.se_fx_port",
+    }) do
+      assert.is_nil(
+        worldFxApiSrc:match('require%s*%(?%s*["\']' .. privateMod:gsub("%.", "%%.") .. '["\']'),
+        "client/world_fx/api.lua 不得直接引用 SeWorldAdapter 内部私有子模块: " .. privateMod
+      )
+    end
+
+    local adapterCommonSrc = strip_comments_only(read_text("client/world_fx/se_adapter_common.lua"))
+    assert.is_nil(
+      adapterCommonSrc:match('require%s*%(?%s*["\']client%.world_fx%.'),
+      "client/world_fx/se_adapter_common.lua 不得依赖任何同目录文件"
+    )
+
+    local adapterPortFiles = {
+      "client/world_fx/se_world_port.lua",
+      "client/world_fx/se_visuals_port.lua",
+      "client/world_fx/se_fx_port.lua",
+    }
+    for _, portPath in ipairs(adapterPortFiles) do
+      local portSrc = strip_comments_only(read_text(portPath))
+      for mod in portSrc:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
+        if mod:match("^client%.world_fx%.") then
+          assert.are.equal(
+            "client.world_fx.se_adapter_common",
+            mod,
+            portPath .. " 仅允许依赖 client.world_fx.se_adapter_common，不得反向或横向依赖 " .. mod
+          )
+        end
+      end
     end
 
     for _, path in ipairs(list_lua_files("server/app")) do
@@ -1211,7 +1537,7 @@ describe("repo mechanical contracts", function()
 
     local hud = HudController.new({ localUserId = "p1" })
     hud:on_state_message(payload)
-    local stored = hud:get_respawn_state()
+    local stored = hud:get_snapshot().respawnState
 
     local missing = {}
     for k, v in pairs(payload) do

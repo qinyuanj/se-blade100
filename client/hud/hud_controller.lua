@@ -74,6 +74,52 @@ local function is_display_dirty(self, hudStats, bMask)
     or hudStats ~= self._lastDisplayHudStatsRef
 end
 
+local function build_control_status(self)
+  local s = self.hudStats or {}
+  local isStunned = s.isStunned == true or (s.stunRemain or 0.0) > 0.0
+  local isSlowed = s.isSlowed == true or (s.slowRemain or 0.0) > 0.0
+  local isSpeedBoosted = s.isSpeedBoosted == true or (s.speedBoostRemain or 0.0) > 0.0
+  local isInvulnerable = s.isInvulnerable == true or (s.invulnerableRemain or 0.0) > 0.0
+  local isProtected = s.isProtected == true or (s.protectedRemain or 0.0) > 0.0
+  local heldItem = s.heldItem or ""
+  return {
+    isInvulnerable = isInvulnerable,
+    isProtected = isProtected,
+    isStunned = isStunned,
+    isSlowed = isSlowed,
+    isSpeedBoosted = isSpeedBoosted,
+    heldItem = heldItem,
+    canUseHeldItem = (s.state ~= Config.PLAYER_STATE.DEAD) and (heldItem ~= "") and not isStunned,
+  }
+end
+
+local function resolve_shop_items(self)
+  if self.respawnState and self.respawnState.shopItems then
+    return self.respawnState.shopItems
+  end
+  if self._fallbackShopItems == nil or self._fallbackShopItemsHudRef ~= self.hudStats then
+    local s = self.hudStats or {}
+    local isDead = s.state == Config.PLAYER_STATE.DEAD
+    self._fallbackShopItems = Protocol.build_shop_items(s.permStats, s.permRespawnCharmCount, isDead)
+    self._fallbackShopItemsHudRef = self.hudStats
+  end
+  return self._fallbackShopItems
+end
+
+local function find_shop_item(self, goodsId)
+  if not goodsId then
+    return nil
+  end
+  local items = resolve_shop_items(self)
+  for i = 1, #items do
+    local item = items[i]
+    if item.goodsId == goodsId then
+      return item
+    end
+  end
+  return nil
+end
+
 local function build_snapshot(self)
   return {
     localUserId = self.localUserId,
@@ -85,6 +131,8 @@ local function build_snapshot(self)
     leaderboards = self.leaderboards,
     leaderboardOpen = self._leaderboardOpen,
     combatHudSuppressed = self._combatHudSuppressed,
+    controlStatus = build_control_status(self),
+    shopItems = resolve_shop_items(self),
   }
 end
 
@@ -277,15 +325,14 @@ function HudController.new(port)
   self._lastDisplayHudStatsRef = nil
   self._lastRespawnStateRef = nil
   self._lastRespawnNotifyRemain = nil
+  self._fallbackShopItems = nil
+  self._fallbackShopItemsHudRef = nil
   return self
 end
 
+-- 返回统一 HUD 视图快照（视图级只读约定：浅引用，调用方禁止修改返回的嵌套表）
 function HudController:get_snapshot()
   return build_snapshot(self)
-end
-
-function HudController:get_local_user_id()
-  return self.localUserId
 end
 
 function HudController:set_local_user_id(userId)
@@ -298,14 +345,6 @@ function HudController:set_local_user_id(userId)
   end
   emit_state_change(self, { localUserId = true })
   return true
-end
-
-function HudController:is_leaderboard_open()
-  return self._leaderboardOpen
-end
-
-function HudController:is_combat_hud_suppressed()
-  return self._combatHudSuppressed
 end
 
 function HudController:set_leaderboard_open(isOpen)
@@ -334,6 +373,7 @@ function HudController:on_state_message(payload, charAttrs, now)
 
   if payload.kind == "hud_stats" then
     self.hudStats = payload
+    self._fallbackShopItems = nil
     record_display_snapshot(self, payload, self.bladeMask)
     local dirty = {
       hud = true,
@@ -460,76 +500,8 @@ function HudController:request_use_held_item(dir)
   return true, nil
 end
 
-function HudController:get_control_status()
-  local s = self.hudStats or {}
-  local isStunned = s.isStunned == true or (s.stunRemain or 0.0) > 0.0
-  local isSlowed = s.isSlowed == true or (s.slowRemain or 0.0) > 0.0
-  local isSpeedBoosted = s.isSpeedBoosted == true or (s.speedBoostRemain or 0.0) > 0.0
-  local isInvulnerable = s.isInvulnerable == true or (s.invulnerableRemain or 0.0) > 0.0
-  local isProtected = s.isProtected == true or (s.protectedRemain or 0.0) > 0.0
-  local heldItem = s.heldItem or ""
-  return {
-    isInvulnerable = isInvulnerable,
-    isProtected = isProtected,
-    isStunned = isStunned,
-    isSlowed = isSlowed,
-    isSpeedBoosted = isSpeedBoosted,
-    heldItem = heldItem,
-    canUseHeldItem = (s.state ~= Config.PLAYER_STATE.DEAD) and (heldItem ~= "") and not isStunned,
-  }
-end
-
-function HudController:get_hud_state()
-  return self.hudStats
-end
-
-function HudController:get_blade_mask()
-  return self.bladeMask
-end
-
-function HudController:get_respawn_state()
-  return self.respawnState
-end
-
-function HudController:get_leader_state()
-  return self.leaderState
-end
-
-function HudController:get_leaderboards()
-  return self.leaderboards
-end
-
-function HudController:get_shop_items()
-  if self.respawnState and self.respawnState.shopItems then
-    return self.respawnState.shopItems
-  end
-  local s = self.hudStats or {}
-  local isDead = s.state == Config.PLAYER_STATE.DEAD
-  return Protocol.build_shop_items(s.permStats, s.permRespawnCharmCount, isDead)
-end
-
-function HudController:get_shop_item(goodsId)
-  if not goodsId then
-    return nil
-  end
-  for _, item in ipairs(self:get_shop_items()) do
-    if item.goodsId == goodsId then
-      return item
-    end
-  end
-  return nil
-end
-
-function HudController:is_shop_item_disabled(goodsId)
-  local item = self:get_shop_item(goodsId)
-  if not item then
-    return true
-  end
-  return item.disabled == true
-end
-
 function HudController:request_buy_shop_item(goodsId)
-  local item = self:get_shop_item(goodsId)
+  local item = find_shop_item(self, goodsId)
   if not item then
     return false, "unknown_goods"
   end

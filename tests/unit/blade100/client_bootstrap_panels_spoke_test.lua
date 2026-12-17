@@ -3,6 +3,7 @@ local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 local spoke = require("common.packages.spoke.api")
 
@@ -261,20 +262,37 @@ local function make_env(opts)
 end
 
 local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
-  local killer = runtime:get_player(killerId)
-  killer.invulnerableEnd = 0.0
-  killer.protectedEnd = 0.0
-  killer.blades = { 10, 0, 0 }
-  killer.anchor = Geometry.create_anchor(host.now(), 0.0, 0.0)
-  host:set_player_position(killerId, 0.0, 2.0, 30.0)
+  local killerSnap = runtime:get_player_snapshot(killerId)
+  if killerSnap.isProtected then
+    CombatTestHelpers.gm_reset_stats(runtime, killerId)
+  end
 
   for _, victimId in ipairs(victimIds) do
-    local victim = runtime:get_player(victimId)
-    victim.invulnerableEnd = 0.0
-    victim.protectedEnd = 0.0
-    victim.health = 10
-    victim.blades = { 0, 0, 0 }
-    host:set_player_position(victimId, 2.0, 2.0, 30.0)
+    CombatTestHelpers.gm_reset_stats(runtime, victimId)
+    CombatTestHelpers.damage_player_to(host, runtime, victimId, 10, { allowClash = true })
+  end
+  for _, victimId in ipairs(victimIds) do
+    CombatTestHelpers.gm_break_all_blades(runtime, victimId)
+  end
+
+  local exclude = { [killerId] = true }
+  for _, victimId in ipairs(victimIds) do
+    exclude[victimId] = true
+  end
+  CombatTestHelpers.park_other_players(host, runtime, exclude)
+
+  killerSnap = runtime:get_player_snapshot(killerId)
+  local aliveSlot = CombatTestHelpers.find_alive_blade_slot(killerSnap)
+  assert(aliveSlot ~= nil, "expected killer to have at least one alive blade")
+  local anchor = CombatTestHelpers.get_anchor(host, killerId)
+  local ang = Geometry.slot_angle(
+    Geometry.base_angle(anchor, host.ports.clock.now() + Config.FIXED_DT * 0.5),
+    aliveSlot,
+    killerSnap.bladeCount
+  )
+  host:set_player_position(killerId, 0.0, 2.0, 30.0)
+  for _, victimId in ipairs(victimIds) do
+    host:set_player_position(victimId, 2.0 * math.cos(ang), 2.0, 30.0 + 2.0 * math.sin(ang))
   end
 
   host:tick_frames(runtime, 1, Config.FIXED_DT)
@@ -664,7 +682,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
   it("真实第五杀红名全服广播停留 3.5 秒且字号放大，同时头顶独立展示五杀与后续 N 连杀", function()
     local host = FakeHost.new({ start_time = 100.0, seed = 4401 })
-    local runtime = Runtime.new(host)
+    local runtime = Runtime.new(host.ports)
     local victimIds = { "victim1", "victim2", "victim3", "victim4", "victim5" }
     runtime:on_player_join("attacker", "attacker")
     for _, victimId in ipairs(victimIds) do
@@ -686,7 +704,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_not_nil(fifthKillIndex)
     assert.is_true(redNameEnterIndex < fifthKillIndex)
 
-    local fx = make_env({ isStudio = false, startTime = host.now(), localUserId = "attacker" })
+    local fx = make_env({ isStudio = false, startTime = host.ports.clock.now(), localUserId = "attacker" })
     ClientInit.start({ env = fx.env, isStudio = false })
     fx.fxSignal:Fire({ events = fifthBatch })
     fx.frameSignal:Fire()
@@ -695,18 +713,18 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_true(fx.byName.label_fxBanner.FontSize >= 30)
     assert.are.equal("五杀！", fx.byName.KillCalloutText.Text)
 
-    fx.set_time(host.now() + 3.1)
+    fx.set_time(host.ports.clock.now() + 3.1)
     fx.frameSignal:Fire()
     assert.is_true(fx.byName.panel_fxBanner.Visible)
     assert.are.equal("红名降临：attacker 达成5连杀！", fx.byName.label_fxBanner.Text)
 
-    fx.set_time(host.now() + 3.6)
+    fx.set_time(host.ports.clock.now() + 3.6)
     fx.frameSignal:Fire()
     assert.is_false(fx.byName.panel_fxBanner.Visible)
 
     runtime:on_player_join("victim6", "victim6")
     local sixthBatch = kill_with_stationary_blade(host, runtime, "attacker", { "victim6" })
-    fx.set_time(host.now())
+    fx.set_time(host.ports.clock.now())
     fx.fxSignal:Fire({ events = sixthBatch })
     fx.frameSignal:Fire()
     assert.is_false(fx.byName.panel_fxBanner.Visible)
@@ -714,7 +732,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
     runtime:on_player_join("victim7", "victim7")
     local seventhBatch = kill_with_stationary_blade(host, runtime, "attacker", { "victim7" })
-    fx.set_time(host.now())
+    fx.set_time(host.ports.clock.now())
     fx.fxSignal:Fire({ events = seventhBatch })
     fx.frameSignal:Fire()
     assert.are.equal("7连杀！", fx.byName.KillCalloutText.Text)
@@ -894,7 +912,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
   it("首帧前初始 localUserId 为空时，状态与特效消息分发前即时回填 localUserId", function()
     local fx1 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r1 = ClientInit.start({ env = fx1.env, isStudio = false })
-    assert.is_nil(r1.hud:get_local_user_id())
+    assert.is_nil(r1.hud:get_snapshot().localUserId)
 
     fx1.players[1].UserId = "p_late_state"
     fx1.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
@@ -907,14 +925,14 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
       respawnBoard = {},
     }))
-    assert.are.equal("p_late_state", r1.hud:get_local_user_id())
+    assert.are.equal("p_late_state", r1.hud:get_snapshot().localUserId)
     r1.views.leaderboard:Open("kill")
     assert.are.equal("我", fx1.byName.label_rowTag_2.Text)
     ClientInit.Destroy()
 
     local fx2 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r2 = ClientInit.start({ env = fx2.env, isStudio = false })
-    assert.is_nil(r2.hud:get_local_user_id())
+    assert.is_nil(r2.hud:get_snapshot().localUserId)
 
     fx2.players[1].UserId = "p_late_fx"
     fx2.fxSignal:Fire({
@@ -923,7 +941,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
     })
     fx2.frameSignal:Fire()
-    assert.are.equal("p_late_fx", r2.hud:get_local_user_id())
+    assert.are.equal("p_late_fx", r2.hud:get_snapshot().localUserId)
     assert.are.equal("双杀！", fx2.byName.KillCalloutText.Text)
   end)
 
@@ -1041,5 +1059,43 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       assert.is_true(fx.sceneNodes[i].node.destroyed)
     end
     adapter.destroy()
+  end)
+
+  it("30Hz 帧循环通过 on_state_change 缓存榜首状态，每帧不调用 hud:get_snapshot()", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    local r = ClientInit.start({ env = fx.env, isStudio = false })
+
+    local getSnapshotCalls = 0
+    local origGetSnapshot = r.hud.get_snapshot
+    r.hud.get_snapshot = function(selfHud, ...)
+      getSnapshotCalls = getSnapshotCalls + 1
+      return origGetSnapshot(selfHud, ...)
+    end
+
+    local arrowCalls = 0
+    local origUpdateArrow = r.views.hud.UpdateLeaderArrow
+    r.views.hud.UpdateLeaderArrow = function(selfView, spec)
+      arrowCalls = arrowCalls + 1
+      return origUpdateArrow(selfView, spec)
+    end
+
+    fx.stateSignal:Fire({
+      kind = "leader_state",
+      leaderUserId = "p2",
+      name = "King",
+      kills = 5,
+      x = 40,
+      y = 2,
+      z = 0,
+      isAlive = true,
+    })
+
+    for i = 1, 10 do
+      fx.set_time(100.0 + i * (1 / 30))
+      fx.frameSignal:Fire()
+    end
+
+    assert.are.equal(10, arrowCalls)
+    assert.are.equal(0, getSnapshotCalls)
   end)
 end)

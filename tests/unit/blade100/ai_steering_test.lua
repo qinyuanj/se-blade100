@@ -487,12 +487,10 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
   it("Runtime + FakeHost 端到端：AI 蛋仔感知并绕行攻击稀有冰块，保持更大破冰身位不挤压卡顿并稳定击碎", function()
     local function run_bot_farm_e2e(iceKind)
       local host = FakeHost.new({ start_time = 0.0, seed = 13113 })
-      local rt = Runtime.new(host, { aiEnabled = true })
-      rt:set_ai_target_population(0)
+      local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0 })
       rt:on_player_join("real_observer", "Observer")
-      -- 观战真人位于 LOD0 有效视野内且处于保护态，避免 Bot 退化至低频 LOD2 或被真人吸引接战
+      -- 观战真人位于 LOD0 有效视野内且开局处于 5.0s 保护态，同时站位远离目标冰块避免干扰破冰
       host:set_player_position("real_observer", -18.0, Config.SPAWN_DEFAULT_Y, -45.0)
-      rt:get_player("real_observer").protectedEnd = 999.0
 
       local iceX, iceZ = 6.0, -45.0
       local bot = rt:spawn_bot({
@@ -503,22 +501,21 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
         z = -45.0,
       })
       assert.is_not_nil(bot)
-      bot.protectedEnd = 0.0
       local botUid = bot.userId
-      local ice = rt.arena:spawn_gm_ice(iceKind, iceX, Config.SPAWN_DEFAULT_Y, iceZ, host.rand, 0.0)
+      local ice = rt.arena:spawn_gm_ice(iceKind, iceX, Config.SPAWN_DEFAULT_Y, iceZ, host.ports.clock.rand, 0.0)
       local iceId = ice.id
 
       local dt = Config.FIXED_DT
       local broken = false
       local minDist = math.huge
       local totalTravel = 0.0
-      local prevX, _, prevZ = host.get_player_position(botUid)
+      local prevX, _, prevZ = host.ports.world.get_player_position(botUid)
       for _ = 1, 450 do
         host:advance(dt)
-        host.step_physics(dt, rt)
+        host:step_physics(dt, rt)
         rt:on_step(dt)
 
-        local cx, _, cz = host.get_player_position(botUid)
+        local cx, _, cz = host.ports.world.get_player_position(botUid)
         local stepDist = math.sqrt((cx - prevX) * (cx - prevX) + (cz - prevZ) * (cz - prevZ))
         totalTravel = totalTravel + stepDist
         prevX, prevZ = cx, cz

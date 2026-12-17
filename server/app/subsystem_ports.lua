@@ -14,8 +14,12 @@ local SubsystemPorts = {}
 local copy_stats = Stats.copy_stats
 
 function SubsystemPorts.build_bot_ports(ctx)
-  local host = ctx.host
-  local getPos = host.get_player_xyz or host.get_player_position
+  local clock = ctx._clock
+  local world = ctx._world
+  local nowFn = clock.now
+  local getPos = world.get_player_xyz or world.get_player_position
+  local setClimb = world.set_climb_enabled
+  local rollPlayer = world.roll_player
   local aliveState = Config.PLAYER_STATE.ALIVE
   return {
     spawn_bot_entity = function(botUid, displayName, tierId, archetypeId, botOpts)
@@ -24,37 +28,37 @@ function SubsystemPorts.build_bot_ports(ctx)
     despawn_bot_entity = function(botUid)
       return SessionLifecycle.despawn_bot_entity(ctx, botUid)
     end,
-    move_player = host.move_player,
-    jump_player = host.jump_player,
+    move_player = world.move_player,
+    jump_player = world.jump_player,
     set_climb_enabled = function(uid, enabled)
-      if not host.set_climb_enabled then
+      if not setClimb then
         return false
       end
       local p = ctx.players[uid]
       if not p or p.isDummy or not p.isBot then
-        return host.set_climb_enabled(uid, false)
+        return setClimb(uid, false)
       end
       local wantEnabled = (enabled == true)
       if wantEnabled then
-        local now = host.now()
+        local now = nowFn()
         if p.state ~= aliveState or StateMatrix.is_stunned(p, now) then
           wantEnabled = false
         end
       end
-      return host.set_climb_enabled(uid, wantEnabled)
+      return setClimb(uid, wantEnabled)
     end,
     roll_player = function(uid)
-      if not host.roll_player then
+      if not rollPlayer then
         return false
       end
       local p = ctx.players[uid]
       if not p or p.isDummy or not p.isBot or p.state ~= aliveState then
         return false
       end
-      if StateMatrix.is_stunned(p, host.now()) then
+      if StateMatrix.is_stunned(p, nowFn()) then
         return false
       end
-      return host.roll_player(uid)
+      return rollPlayer(uid)
     end,
     cast_held_item = function(uid, dirX, dirZ, botSnap, playerGrid)
       local outcome = SessionLifecycle.on_intent(ctx, uid, {
@@ -108,9 +112,11 @@ function SubsystemPorts.build_bot_ports(ctx)
 end
 
 function SubsystemPorts.build_gm_ports(ctx)
-  local host = ctx.host
+  local clock = ctx._clock
+  local world = ctx._world
+  local net = ctx._net
   return {
-    now = host.now,
+    now = clock.now,
     get_player = function(uid)
       return ctx.players[uid]
     end,
@@ -119,16 +125,16 @@ function SubsystemPorts.build_gm_ports(ctx)
         fn(uid, p)
       end
     end,
-    get_player_position = host.get_player_position,
-    get_player_xyz = host.get_player_xyz,
-    get_player_forward = host.get_player_forward,
+    get_player_position = world.get_player_position,
+    get_player_xyz = world.get_player_xyz,
+    get_player_forward = world.get_player_forward,
     teleport_player = function(uid, tx, ty, tz)
       local p = ctx.players[uid]
       if p then
         p._lastSnapX = nil
         p._lastSnapZ = nil
       end
-      return host.teleport_player(uid, tx, ty, tz)
+      return world.teleport_player(uid, tx, ty, tz)
     end,
     sync_player = function(player, now)
       SyncBroadcast.sync_player(ctx, player, now)
@@ -136,10 +142,14 @@ function SubsystemPorts.build_gm_ports(ctx)
     send_hud = function(player, now)
       SyncBroadcast.send_hud(ctx, player, now)
     end,
-    send_ui = host.send_ui,
+    send_ui = function(uid, payload)
+      if net.send_ui then
+        return net.send_ui(uid, payload)
+      end
+    end,
     broadcast_fx = function(fxEvents)
-      if host.broadcast_fx then
-        host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
+      if net.broadcast_fx then
+        net.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
       end
     end,
     register_dummy = function(dummy, sx, sy, sz, now)
@@ -147,12 +157,12 @@ function SubsystemPorts.build_gm_ports(ctx)
       ctx.players[dummyUid] = dummy
       ctx.dummyCount = (ctx.dummyCount or 0) + 1
       ctx.leaderboardStore:on_player_join(dummy, now)
-      if host.create_dummy_unit ~= nil then
-        host.create_dummy_unit(dummyUid, dummy.name, sx, sy, sz)
-        host.configure_character(dummyUid)
+      if world.create_dummy_unit ~= nil then
+        world.create_dummy_unit(dummyUid, dummy.name, sx, sy, sz)
+        world.configure_character(dummyUid)
       else
-        host.teleport_player(dummyUid, sx, sy, sz)
-        host.configure_character(dummyUid)
+        world.teleport_player(dummyUid, sx, sy, sz)
+        world.configure_character(dummyUid)
       end
       dummy._lastSnapX = nil
       dummy._lastSnapZ = nil
@@ -167,7 +177,7 @@ function SubsystemPorts.build_gm_ports(ctx)
       ctx.players[dummyUid] = nil
       ctx.dummyCount = math.max(0, (ctx.dummyCount or 0) - 1)
       ctx.arena:clear_player(dummyUid)
-      host.destroy_character(dummyUid)
+      world.destroy_character(dummyUid)
     end,
     get_dummy_count = function()
       return ctx.dummyCount or 0
@@ -188,8 +198,8 @@ function SubsystemPorts.build_gm_ports(ctx)
     end,
     spawn_gm_ice = function(kind, sx, sy, sz)
       local groundY = CombatSettlement.resolve_ground_y(ctx, sx, sy, sz)
-      local block = ctx.arena:spawn_gm_ice(kind, sx, groundY, sz, host.rand)
-      host.upsert_ice_block(
+      local block = ctx.arena:spawn_gm_ice(kind, sx, groundY, sz, clock.rand)
+      world.upsert_ice_block(
         block.id, block.kind, block.x, block.y, block.z,
         block.hp, block.maxHp, block.rewardKind, block.rewardId
       )
@@ -197,7 +207,7 @@ function SubsystemPorts.build_gm_ports(ctx)
     end,
     clear_gm_ice = function()
       ctx.arena:clear_gm_ice(function(id)
-        host.remove_ice_block(id)
+        world.remove_ice_block(id)
       end)
     end,
     clear_dummy_drops = function()

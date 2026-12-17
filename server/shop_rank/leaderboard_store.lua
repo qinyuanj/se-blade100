@@ -65,9 +65,10 @@ local function is_better_respawn_player(a, b)
   return tostring(a.userId) < tostring(b.userId)
 end
 
-function LeaderboardStore.new(host)
+function LeaderboardStore.new(storage, clock)
   local self = setmetatable({}, LeaderboardStore)
-  self.host = host
+  self.storage = storage
+  self.clock = clock
   self.leaderUserId = nil
   self.seq = 0
   self.globalKillBoard = {}
@@ -75,7 +76,7 @@ function LeaderboardStore.new(host)
   self.pendingQueue = {}
   self.backoffUntil = 0.0
   self.flushTicks = 0
-  self:refresh_global_boards(host)
+  self:refresh_global_boards(storage)
   return self
 end
 
@@ -213,7 +214,7 @@ function LeaderboardStore:roll_bounty_upgrade(randFn)
   local minT = Config.LEADER_BOUNTY_UPGRADE_MIN
   local maxT = Config.LEADER_BOUNTY_UPGRADE_MAX
   local span = maxT - minT + 1
-  local fn = randFn or (self.host and self.host.rand)
+  local fn = randFn or (self.clock and self.clock.rand)
   local r = math.max(0.0, math.min(1.0 - 1e-12, fn()))
   return minT + math.floor(r * span)
 end
@@ -422,9 +423,9 @@ local function build_batch_entries(currentEntries, startIdx, endIdx, reason)
   return batch
 end
 
-function LeaderboardStore:_dispatch_batch(batch, tNow, force, host)
-  local targetHost = host or self.host
-  local pcallOk, saveOk, secondRes = pcall(targetHost.save_board_scores, batch)
+function LeaderboardStore:_dispatch_batch(batch, tNow, force, storage)
+  local targetStorage = storage or self.storage
+  local pcallOk, saveOk, secondRes = pcall(targetStorage.save_board_scores, batch)
   if pcallOk and saveOk ~= false then
     return deduct_committed(self.pendingQueue, batch, nil), 0
   end
@@ -437,9 +438,9 @@ function LeaderboardStore:_dispatch_batch(batch, tNow, force, host)
   return 0, #batch
 end
 
-function LeaderboardStore:_flush_queue(reason, now, force, host)
-  local targetHost = host or self.host
-  if not targetHost or not targetHost.save_board_scores then
+function LeaderboardStore:_flush_queue(reason, now, force, storage)
+  local targetStorage = storage or self.storage
+  if not targetStorage or not targetStorage.save_board_scores then
     return { flushed = 0, failed = 0, skipped = true }
   end
   local tNow = now or 0.0
@@ -467,7 +468,7 @@ function LeaderboardStore:_flush_queue(reason, now, force, host)
     for startIdx = 1, #currentEntries, batchSize do
       local endIdx = math.min(#currentEntries, startIdx + batchSize - 1)
       local batch = build_batch_entries(currentEntries, startIdx, endIdx, reason)
-      local okCount, failCount = self:_dispatch_batch(batch, tNow, force, targetHost)
+      local okCount, failCount = self:_dispatch_batch(batch, tNow, force, targetStorage)
       totalFlushed = totalFlushed + okCount
       lastFailed = lastFailed + failCount
     end
@@ -483,48 +484,48 @@ function LeaderboardStore:_flush_queue(reason, now, force, host)
   }
 end
 
-function LeaderboardStore:flush_player(player, reason, now, host)
+function LeaderboardStore:flush_player(player, reason, now, storage)
   local hasPlayerDirty = self:_harvest_player(player)
   if (not hasPlayerDirty) and (reason ~= "leave" or next(self.pendingQueue) == nil) then
     return { flushed = 0, failed = 0, skipped = true }
   end
-  return self:_flush_queue(reason, now, false, host)
+  return self:_flush_queue(reason, now, false, storage)
 end
 
-function LeaderboardStore:flush_dirty_batch(players, reason, now, force, host)
+function LeaderboardStore:flush_dirty_batch(players, reason, now, force, storage)
   if players then
     for _, player in pairs(players) do
       self:_harvest_player(player)
     end
   end
-  local targetHost = host or self.host
-  local result = self:_flush_queue(reason, now, force == true, targetHost)
+  local targetStorage = storage or self.storage
+  local result = self:_flush_queue(reason, now, force == true, targetStorage)
   if reason == "periodic" then
-    self:refresh_global_boards(targetHost)
+    self:refresh_global_boards(targetStorage)
   end
   return result
 end
 
-function LeaderboardStore:step_flush(players, now, host)
+function LeaderboardStore:step_flush(players, now, storage)
   local ticks = (self.flushTicks or 0) + 1
   if ticks < BOARD_FLUSH_TICKS then
     self.flushTicks = ticks
     return false, nil
   end
   self.flushTicks = 0
-  return true, self:flush_dirty_batch(players, "periodic", now, false, host)
+  return true, self:flush_dirty_batch(players, "periodic", now, false, storage)
 end
 
-function LeaderboardStore:refresh_global_boards(host)
-  local targetHost = host or self.host
-  if not targetHost or not targetHost.load_board_top then
+function LeaderboardStore:refresh_global_boards(storage)
+  local targetStorage = storage or self.storage
+  if not targetStorage or not targetStorage.load_board_top then
     return
   end
-  local okKill, killTop = pcall(targetHost.load_board_top, "kill", Config.LEADERBOARD_TOP_LIMIT)
+  local okKill, killTop = pcall(targetStorage.load_board_top, "kill", Config.LEADERBOARD_TOP_LIMIT)
   if okKill and type(killTop) == "table" then
     self.globalKillBoard = killTop
   end
-  local okResp, respTop = pcall(targetHost.load_board_top, "respawn", Config.LEADERBOARD_TOP_LIMIT)
+  local okResp, respTop = pcall(targetStorage.load_board_top, "respawn", Config.LEADERBOARD_TOP_LIMIT)
   if okResp and type(respTop) == "table" then
     self.globalRespawnBoard = respTop
   end

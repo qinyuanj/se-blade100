@@ -316,7 +316,7 @@ function LootDrop.find_body_picker(playerGrid, drop, now)
   return bestSnap
 end
 
-function LootDrop.step_expire(world, now, onExpire)
+function LootDrop.step_expire(world, now, onExpire, userCtx)
   if not world or (world.count or 0) <= 0 then
     return 0
   end
@@ -339,7 +339,7 @@ function LootDrop.step_expire(world, now, onExpire)
   for i = 1, #expired do
     local removed = LootDrop.remove(world, expired[i])
     if removed and onExpire then
-      onExpire(removed)
+      onExpire(removed, userCtx)
     end
   end
   return #expired

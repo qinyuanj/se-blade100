@@ -11,7 +11,7 @@ local function step_ticks(host, rt, count)
   for _ = 1, count do
     host:advance(dt)
     if host.step_physics then
-      host.step_physics(dt, rt)
+      host:step_physics(dt, rt)
     end
     rt:on_step(dt)
   end
@@ -19,7 +19,8 @@ end
 
 local function list_bots(rt)
   local out = {}
-  for uid, p in pairs(rt.players or {}) do
+  local snap = rt:get_room_snapshot()
+  for uid, p in pairs(snap.players) do
     if p and (p.isBot == true or Config.is_bot_user_id(uid)) then
       out[#out + 1] = p
     end
@@ -30,14 +31,16 @@ local function list_bots(rt)
   return out
 end
 
-local function force_kill(rt, host, killer, victim)
-  assert.is_not_nil(killer)
-  assert.is_not_nil(victim)
+local function force_kill_by_real(rt, host, killerUid, victimUid)
+  assert.is_not_nil(rt:get_player_snapshot(killerUid))
+  assert.is_not_nil(rt:get_player_snapshot(victimUid))
+
   local savedPos = {}
   local parkIdx = 0
-  for uid, p in pairs(rt.players or {}) do
-    if uid ~= killer.userId and uid ~= victim.userId and p.state == Config.PLAYER_STATE.ALIVE then
-      local px, py, pz = host.get_player_position(uid)
+  local snap0 = rt:get_room_snapshot()
+  for uid, p in pairs(snap0.players) do
+    if uid ~= killerUid and uid ~= victimUid and p.state == Config.PLAYER_STATE.ALIVE then
+      local px, py, pz = host.ports.world.get_player_position(uid)
       savedPos[uid] = { x = px, y = py, z = pz }
       parkIdx = parkIdx + 1
       local col = (parkIdx - 1) % 10
@@ -46,37 +49,40 @@ local function force_kill(rt, host, killer, victim)
     end
   end
 
-  local kx, ky, kz = host.get_player_position(killer.userId)
-  local prevKillerInvul = killer.invulnerableEnd
-  local prevKillerProt = killer.protectedEnd
-  killer.invulnerableEnd = 0.0
-  killer.protectedEnd = 0.0
-  victim.invulnerableEnd = 0.0
-  victim.protectedEnd = 0.0
-  if Stats.count_alive_blades(killer) == 0 then
-    Stats.refill_blades(killer)
+  local kx, ky, kz = host.ports.world.get_player_position(killerUid)
+  assert.is_true(rt:on_gm_command(killerUid, { action = "max_all_stats" }, true).ok)
+  assert.is_true(rt:on_gm_command(killerUid, { action = "apply_shield" }, true).ok)
+
+  -- 等待目标出生保护自然过期（同时隔离其他单位）
+  local vSnap = rt:get_player_snapshot(victimUid)
+  if vSnap and vSnap.isProtected then
+    local remain = math.max(0.0, (vSnap.protectedEnd or 0.0) - host.ports.clock.now())
+    local waitTicks = math.ceil(remain * Config.TICK_RATE) + 2
+    for _ = 1, waitTicks do
+      host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
+      host:set_player_position(victimUid, 15.0, Config.SPAWN_DEFAULT_Y, 45.0)
+      host:advance(Config.FIXED_DT)
+      rt:on_step(Config.FIXED_DT)
+    end
   end
-  victim.blades = {}
-  for i = 1, victim.stats.bladeCount do
-    victim.blades[i] = 0
-  end
-  victim.health = 1
 
   local guard = 0
-  while victim.state == Config.PLAYER_STATE.ALIVE and guard < 30 do
+  while guard < 120 do
+    local cur = rt:get_player_snapshot(victimUid)
+    if (not cur) or cur.state == Config.PLAYER_STATE.DEAD then
+      break
+    end
     guard = guard + 1
-    local ang = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
-    host:set_player_position(killer.userId, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
-    host:set_player_position(victim.userId, 2.0 * math.cos(ang), Config.SPAWN_DEFAULT_Y, 45.0 + 2.0 * math.sin(ang))
+    host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    host:set_player_position(victimUid, 2.0, Config.SPAWN_DEFAULT_Y, 45.0)
     host:advance(Config.FIXED_DT)
     rt:on_step(Config.FIXED_DT)
   end
-  assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
+  local finalVic = rt:get_player_snapshot(victimUid)
+  assert.is_true(finalVic == nil or finalVic.state == Config.PLAYER_STATE.DEAD)
 
-  killer.invulnerableEnd = prevKillerInvul
-  killer.protectedEnd = prevKillerProt
   if kx ~= nil then
-    host:set_player_position(killer.userId, kx, ky or Config.SPAWN_DEFAULT_Y, kz)
+    host:set_player_position(killerUid, kx, ky or Config.SPAWN_DEFAULT_Y, kz)
   end
   for uid, pos in pairs(savedPos) do
     if pos.x ~= nil then
@@ -85,23 +91,104 @@ local function force_kill(rt, host, killer, victim)
   end
 end
 
+local function feed_bot_drop(rt, host, botUid, rewardKind, rewardId, rewardType)
+  local bx, by, bz = host.ports.world.get_player_position(botUid)
+  rt.arena:spawn_drop({
+    source = "ice",
+    rewardKind = rewardKind,
+    rewardId = rewardId,
+    rewardType = rewardType,
+    originX = bx,
+    originZ = bz,
+    x = bx,
+    y = by or Config.SPAWN_DEFAULT_Y,
+    z = bz,
+    pickupLockSec = 0.0,
+    ttlSec = 30.0,
+  }, host.ports.clock.now())
+  host:advance(Config.FIXED_DT)
+  rt:on_step(Config.FIXED_DT)
+end
+
+local function force_kill_bot_duel(rt, host, killerBot, victimBot)
+  assert.is_not_nil(killerBot)
+  assert.is_not_nil(victimBot)
+  local killerUid = killerBot.userId
+  local victimUid = victimBot.userId
+  -- 通过标准强化掉落物拾取提升 killerBot 刀攻与刀数，等双方出生保护过期后通过 30Hz 战斗决出胜负
+  for _ = 1, 5 do
+    host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    host:set_player_position(victimUid, 25.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    feed_bot_drop(rt, host, killerUid, "upgrade", "blade_level", Config.UPGRADE_TYPE.BLADE_LEVEL)
+  end
+  for _ = 1, 4 do
+    host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    host:set_player_position(victimUid, 25.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    feed_bot_drop(rt, host, killerUid, "upgrade", "blade_count", Config.UPGRADE_TYPE.BLADE_COUNT)
+  end
+
+  local vSnap = rt:get_player_snapshot(victimUid)
+  local kSnap = rt:get_player_snapshot(killerUid)
+  local maxProtEnd = math.max(vSnap and vSnap.protectedEnd or 0.0, kSnap and kSnap.protectedEnd or 0.0)
+  if maxProtEnd > host.ports.clock.now() then
+    local waitTicks = math.ceil((maxProtEnd - host.ports.clock.now()) * Config.TICK_RATE) + 2
+    for _ = 1, waitTicks do
+      host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
+      host:set_player_position(victimUid, 15.0, Config.SPAWN_DEFAULT_Y, 45.0)
+      host:advance(Config.FIXED_DT)
+      rt:on_step(Config.FIXED_DT)
+    end
+  end
+
+  local guard = 0
+  while guard < 180 do
+    local cur = rt:get_player_snapshot(victimUid)
+    if (not cur) or cur.state == Config.PLAYER_STATE.DEAD then
+      break
+    end
+    guard = guard + 1
+    host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    host:set_player_position(victimUid, 2.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    host:advance(Config.FIXED_DT)
+    rt:on_step(Config.FIXED_DT)
+  end
+  assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(victimUid).state)
+end
+
 describe("blade100 AI virtual entity isolation (R-060)", function()
   it("Bot 加入、升级、扣血、死亡、复活与离房全程不发个人 UI、不弹商品、不读写 perm 存档", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6001 })
-    local rt = Runtime.new(host, { aiEnabled = true })
-    rt:set_ai_target_population(4)
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 4 })
 
     rt:on_player_join("real_1", "Alice")
-    local bot = rt:spawn_bot({ tier = "standard", archetype = "farmer" })
-    assert.is_not_nil(bot)
-    assert.is_true(Config.is_bot_user_id(bot.userId))
-    assert.is_true(Config.is_virtual_user_id(bot.userId))
+    step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
+    local botIds = rt:get_room_snapshot().ai.botIds
+    assert.is_true(#botIds >= 1)
+    local botUid = botIds[1]
+    assert.is_true(Config.is_bot_user_id(botUid))
+    assert.is_true(Config.is_virtual_user_id(botUid))
 
+    -- 推进并投喂强化掉落物验证 Bot 升级、受击、死亡、自动复活与离房全链路隔离
     step_ticks(host, rt, 180)
-    Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    force_kill(rt, host, rt:get_player("real_1"), bot)
+    local bx, by, bz = host.ports.world.get_player_position(botUid)
+    rt.arena:spawn_drop({
+      source = "ice",
+      rewardKind = "upgrade",
+      rewardId = "blade_level",
+      rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL,
+      originX = bx,
+      originZ = bz,
+      x = bx,
+      y = by,
+      z = bz,
+      pickupLockSec = 0.0,
+      ttlSec = 30.0,
+    }, host.ports.clock.now())
+    step_ticks(host, rt, 3)
+
+    force_kill_by_real(rt, host, "real_1", botUid)
     step_ticks(host, rt, 270)
-    rt:remove_bot(bot.userId, "test_cleanup")
+    rt:on_player_leave(botUid)
 
     for _, msg in ipairs(host:get_ui_messages()) do
       if msg.target ~= "all" then
@@ -125,18 +212,17 @@ end)
 describe("blade100 AI population backfill & graceful retire (R-062)", function()
   it("每 2.0s 节流补位（单批最多 4 个）直至达到水位，超额后优先在 10s 后淘汰 AOI 外非榜首 Bot 而不凭空删真人身边 Bot", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6002 })
-    local rt = Runtime.new(host, { aiEnabled = true })
-    rt:set_ai_target_population(10)
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 10 })
 
     rt:on_player_join("real_1", "Alice")
-    assert.are.equal(0, rt:get_bot_count())
+    assert.are.equal(0, rt:get_room_snapshot().counts.bots)
 
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
-    local afterBatch1 = rt:get_bot_count()
+    local afterBatch1 = rt:get_room_snapshot().counts.bots
     assert.is_true(afterBatch1 >= 1 and afterBatch1 <= AiConfig.MAX_SPAWN_PER_STEP)
 
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 3)
-    assert.are.equal(9, rt:get_bot_count())
+    assert.are.equal(9, rt:get_room_snapshot().counts.bots)
 
     local bots = list_bots(rt)
     host:set_player_position("real_1", 0.0, 2.0, 0.0)
@@ -162,7 +248,7 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
       local ni = 0
       for uid in pairs(nearIds) do
         ni = ni + 1
-        if rt:get_player(uid) then
+        if rt:get_player_snapshot(uid) then
           local ang = ni * (math.pi * 2.0 / 5.0)
           host:set_player_position(uid, 18.0 * math.cos(ang), 2.0, 18.0 * math.sin(ang))
         end
@@ -170,7 +256,7 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
       local fi = 0
       for uid in pairs(farIds) do
         fi = fi + 1
-        if rt:get_player(uid) then
+        if rt:get_player_snapshot(uid) then
           host:set_player_position(uid, 130.0 + fi * 12.0, 2.0, 150.0)
         end
       end
@@ -182,37 +268,37 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
       step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
     end
 
-    assert.are.equal(7, rt:get_bot_count())
+    assert.are.equal(7, rt:get_room_snapshot().counts.bots)
 
     for uid in pairs(nearIds) do
-      assert.is_not_nil(rt:get_player(uid))
+      assert.is_not_nil(rt:get_player_snapshot(uid))
     end
   end)
 
   it("超额状态下死亡的 Bot 优先直接退场不再复活", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6003 })
-    local rt = Runtime.new(host, { aiEnabled = true })
-    rt:set_ai_target_population(3)
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3 })
 
     rt:on_player_join("real_1", "Alice")
-    local b1 = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
-    local b2 = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
-    assert.are.equal(2, rt:get_bot_count())
+    step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
+    local botIds = rt:get_room_snapshot().ai.botIds
+    assert.are.equal(2, #botIds)
+    local b1Uid, b2Uid = botIds[1], botIds[2]
 
     rt:on_player_join("real_2", "Bob")
-    force_kill(rt, host, rt:get_player("real_1"), b1)
+    force_kill_by_real(rt, host, "real_1", b1Uid)
     step_ticks(host, rt, 60)
 
-    assert.is_nil(rt:get_player(b1.userId))
-    assert.is_not_nil(rt:get_player(b2.userId))
-    assert.are.equal(1, rt:get_bot_count())
+    assert.is_nil(rt:get_player_snapshot(b1Uid))
+    assert.is_not_nil(rt:get_player_snapshot(b2Uid))
+    assert.are.equal(1, rt:get_room_snapshot().counts.bots)
   end)
 end)
 
 describe("blade100 AI ice target scaling (R-063)", function()
   it("混编房 Bot 计入冰封人口使冰块数显著高于单真人基线，且添加 GM 假人绝不抬高目标数", function()
     local dummyHost = FakeHost.new({ start_time = 0.0, seed = 6003 })
-    local dummyRt = Runtime.new(dummyHost, { aiEnabled = false })
+    local dummyRt = Runtime.new(dummyHost.ports, { aiEnabled = false })
     for i = 1, 8 do
       local id = "real_" .. i
       dummyRt:on_player_join(id, "Player" .. i)
@@ -223,7 +309,7 @@ describe("blade100 AI ice target scaling (R-063)", function()
     for _ = 1, 10 do
       dummyHost:tick_frames(dummyRt, 60, 1 / 30)
     end
-    assert.are.equal(eightTarget, dummyRt:get_ice_block_count())
+    assert.are.equal(eightTarget, dummyRt:get_room_snapshot().counts.iceBlocks)
 
     for _ = 1, 5 do
       local res = dummyRt:on_gm_command("real_1", { action = "spawn_dummy", preset = "zero_blade" }, true)
@@ -232,23 +318,23 @@ describe("blade100 AI ice target scaling (R-063)", function()
     for _ = 1, 5 do
       dummyHost:tick_frames(dummyRt, 60, 1 / 30)
     end
-    assert.are.equal(eightTarget, dummyRt:get_ice_block_count())
+    assert.are.equal(eightTarget, dummyRt:get_room_snapshot().counts.iceBlocks)
 
     local host = FakeHost.new({ start_time = 0.0, seed = 6004 })
-    local rt = Runtime.new(host, { aiEnabled = false })
+    local rt = Runtime.new(host.ports, { aiEnabled = false })
 
     rt:on_player_join("real_1", "Alice")
     for _ = 1, 29 do
       rt:spawn_bot({ tier = "standard", archetype = "farmer" })
     end
-    assert.are.equal(29, rt:get_bot_count())
+    assert.are.equal(29, rt:get_room_snapshot().counts.bots)
 
     local singleTarget = Spawner.target_ice_count(1)
     local expected = Spawner.target_ice_count(30)
     for _ = 1, 10 do
       host:tick_frames(rt, 60, 1 / 30)
     end
-    local mixedCount = rt:get_ice_block_count()
+    local mixedCount = rt:get_room_snapshot().counts.iceBlocks
     assert.is_true(mixedCount > singleTarget + 20 and mixedCount <= expected)
   end)
 end)
@@ -256,26 +342,31 @@ end)
 describe("blade100 AI leader participation & global board zero-pollution (R-064)", function()
   it("Bot 击杀进入房间人屠榜并可成为 Leader 榜首，但绝不写入全服 dirtyKills/dirtyRespawns；默认真人杀 Bot 也不污染全服榜", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6005 })
-    local rt = Runtime.new(host, { aiEnabled = false })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 4 })
 
     rt:on_player_join("real_1", "Alice")
     rt:on_player_join("real_2", "Bob")
     local botA = rt:spawn_bot({ tier = "elite", archetype = "hunter" })
     local botB = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
 
-    force_kill(rt, host, botA, botB)
-    assert.are.equal(1, botA.killCount)
-    assert.are.equal(botA.userId, rt:get_leader_user_id())
+    force_kill_bot_duel(rt, host, botA, botB)
+    local botASnap = rt:get_player_snapshot(botA.userId)
+    assert.are.equal(1, botASnap.killCount)
+    assert.are.equal(botA.userId, rt:get_room_snapshot().leaderUserId)
     assert.is_true(host:get_character(botA.userId).attrs.B_IsLeader)
-    assert.are.equal(0, botA.dirtyKillDelta or 0)
+    assert.are.equal(0, botASnap.dirtyKillDelta or 0)
 
     assert.is_false(Config.BOT_KILLS_COUNT_GLOBAL)
-    rt:respawn_player(botB.userId, Config.RESPAWN_MODE.AUTO, host.now())
-    assert.are.equal(0, botB.dirtyRespawnDelta or 0)
+    local autoWaitTicks = math.ceil((Stats.respawn_wait_seconds(0, 0) + 1.5) * Config.TICK_RATE)
+    step_ticks(host, rt, autoWaitTicks)
+    local botBSnap = rt:get_player_snapshot(botB.userId)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, botBSnap.state)
+    assert.are.equal(0, botBSnap.dirtyRespawnDelta or 0)
 
-    force_kill(rt, host, rt:get_player("real_1"), botB)
-    assert.are.equal(1, rt:get_player("real_1").killCount)
-    assert.are.equal(0, rt:get_player("real_1").dirtyKillDelta or 0)
+    force_kill_by_real(rt, host, "real_1", botB.userId)
+    local real1Snap = rt:get_player_snapshot("real_1")
+    assert.are.equal(1, real1Snap.killCount)
+    assert.are.equal(0, real1Snap.dirtyKillDelta or 0)
 
     step_ticks(host, rt, Config.BOARD_FLUSH_TICKS + 5)
     rt:on_player_leave("real_1")
@@ -295,53 +386,60 @@ end)
 describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
   it("Bot 死亡掉落 LootDrop 并走 Dead 倒计时自动复活，多次复活达到流动性阈值后退房并由新 Bot 补位", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6006 })
-    local rt = Runtime.new(host, { aiEnabled = true })
-    rt:set_ai_target_population(2)
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
 
     rt:on_player_join("real_1", "Alice")
-    local bot = rt:spawn_bot({ tier = "standard", archetype = "farmer" })
-    local originalUid = bot.userId
-    assert.are.equal(1, rt:get_bot_count())
+    step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
+    local botIds = rt:get_room_snapshot().ai.botIds
+    assert.are.equal(1, #botIds)
+    local originalUid = botIds[1]
+    assert.are.equal(1, rt:get_room_snapshot().counts.bots)
 
-    local realPlayer = rt:get_player("real_1")
-    realPlayer.invulnerableEnd = 0.0
-    realPlayer.protectedEnd = 0.0
-    bot.invulnerableEnd = 0.0
-    bot.protectedEnd = 0.0
-    Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    bot.health = 1
-    for i = 1, bot.stats.bladeCount do
-      bot.blades[i] = 0
-    end
-    host:set_player_position("real_1", 0.0, Config.SPAWN_DEFAULT_Y, 30.0)
-    host:set_player_position(originalUid, 2.0, Config.SPAWN_DEFAULT_Y, 30.0)
-    for _ = 1, 45 do
-      step_ticks(host, rt, 1)
-      if bot.state == Config.PLAYER_STATE.DEAD then
-        break
-      end
-      host:set_player_position(originalUid, 2.0, Config.SPAWN_DEFAULT_Y, 30.0)
-    end
-    assert.are.equal(Config.PLAYER_STATE.DEAD, bot.state)
+    -- 投放 1 枚无锁强化掉落物在 Bot 脚下让其拥有局内成长，从而在首次阵亡时必产生击杀掉落物
+    local bx, by, bz = host.ports.world.get_player_position(originalUid)
+    rt.arena:spawn_drop({
+      source = "ice",
+      rewardKind = "upgrade",
+      rewardId = "blade_level",
+      rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL,
+      originX = bx,
+      originZ = bz,
+      x = bx,
+      y = by,
+      z = bz,
+      pickupLockSec = 0.0,
+      ttlSec = 30.0,
+    }, host.ports.clock.now())
+    step_ticks(host, rt, 3)
+    assert.is_true(rt:get_player_snapshot(originalUid).runStats.lv >= 1)
+
+    force_kill_by_real(rt, host, "real_1", originalUid)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(originalUid).state)
     assert.is_not_nil(next(host:get_world_drops()))
 
     step_ticks(host, rt, 270)
-    assert.is_not_nil(rt:get_player(originalUid))
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, bot.state)
-    assert.are.equal(1, bot.respawnCount)
+    local revived = rt:get_player_snapshot(originalUid)
+    assert.is_not_nil(revived)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, revived.state)
+    assert.are.equal(1, revived.respawnCount)
 
     local rotated = false
     for _ = 1, 16 do
-      local cur = rt:get_player(originalUid)
+      local cur = rt:get_player_snapshot(originalUid)
       if not cur then
         rotated = true
         break
       end
-      force_kill(rt, host, rt:get_player("real_1"), cur)
-      local waitSec = Stats.respawn_wait_seconds(cur.respawnCount, 0) + 1.5
+      force_kill_by_real(rt, host, "real_1", originalUid)
+      local afterKill = rt:get_player_snapshot(originalUid)
+      if not afterKill then
+        rotated = true
+        break
+      end
+      local waitSec = Stats.respawn_wait_seconds(afterKill.respawnCount, 0) + 1.5
       local waitTicks = math.ceil(waitSec * Config.TICK_RATE)
       step_ticks(host, rt, waitTicks)
-      if not rt:get_player(originalUid) then
+      if not rt:get_player_snapshot(originalUid) then
         rotated = true
         break
       end
@@ -349,7 +447,7 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
 
     assert.is_true(rotated)
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS + 5)
-    assert.are.equal(1, rt:get_bot_count())
+    assert.are.equal(1, rt:get_room_snapshot().counts.bots)
     local botsNow = list_bots(rt)
     assert.are.equal(1, #botsNow)
     assert.are_not.equal(originalUid, botsNow[1].userId)
@@ -360,31 +458,27 @@ describe("blade100 AI full-pipeline determinism (R-068)", function()
   it("相同种子运行两套独立 Runtime（含 Bot 填房与步进 120 ticks），最终 Bot 列表、意图与坐标完全一致", function()
     local function run_simulation(seed)
       local host = FakeHost.new({ start_time = 0.0, seed = seed })
-      local rt = Runtime.new(host, { aiEnabled = true })
-      rt:set_ai_target_population(12)
+      local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 12 })
       rt:on_player_join("real_1", "Alice")
       host:set_player_position("real_1", 0.0, 2.0, 0.0)
 
       step_ticks(host, rt, 120)
 
       local snapshot = {}
+      local roomSnap = rt:get_room_snapshot()
       local bots = list_bots(rt)
       for i, b in ipairs(bots) do
-        local x, y, z = host.get_player_position(b.userId)
-        local intent = nil
-        if rt.botManager and rt.botManager.bots and rt.botManager.bots[b.userId] then
-          local rec = rt.botManager.bots[b.userId]
-          intent = rec.aiState and (rec.aiState.currentIntent or rec.aiState.intent) or rec.intent
-        end
+        local x, y, z = host.ports.world.get_player_position(b.userId)
+        local botAi = roomSnap.ai.bots[b.userId]
         snapshot[i] = {
           userId = b.userId,
-          displayName = b.displayName,
+          displayName = botAi and botAi.displayName or b.name,
           state = b.state,
           health = b.health,
           x = x,
           y = y,
           z = z,
-          intent = intent,
+          intent = botAi and botAi.currentIntent or nil,
         }
       end
       return snapshot
@@ -411,7 +505,7 @@ end)
 describe("blade100 BotManager direct behavior: round-robin cursor", function()
   it("动态移除 Bot 后轮询游标不越界且覆盖剩余全部 Bot，同时不再挂接假人 AI 大脑路径", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 202609 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:on_player_join("op", "Operator")
     host:set_player_position("op", 0.0, 2.0, 0.0)
 
@@ -442,12 +536,13 @@ describe("blade100 BotManager direct behavior: round-robin cursor", function()
     end
     step_ticks(host, rt, 1)
     assert.is_true(lastThinks > 0 and lastThinks <= AiConfig.MAX_THINKS_PER_TICK)
-    assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= rt:get_bot_count())
+    assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= rt:get_room_snapshot().counts.bots)
 
     for i = 1, 10 do
-      assert.is_true(rt:remove_bot(spawned[i], "test_remove"))
+      rt:on_player_leave(spawned[i])
+      assert.is_nil(rt:get_player_snapshot(spawned[i]))
     end
-    assert.are.equal(10, rt:get_bot_count())
+    assert.are.equal(10, rt:get_room_snapshot().counts.bots)
     assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= 10)
     step_ticks(host, rt, 6)
     assert.is_true(lastThinks <= AiConfig.MAX_THINKS_PER_TICK)
@@ -468,20 +563,21 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
 
   it("ai_clear_bots 立即清空全部 AI 蛋仔并归零目标人数、ACK 附带 target=0、后续多帧不再填房，重设非零水位后恢复填房；旧 AI 指令一律 unknown_action", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 202610 })
-    local rt = Runtime.new(host, { aiEnabled = true, targetPopulation = 15 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 15 })
     rt:on_player_join("op", "Operator")
     host:set_player_position("op", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
 
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 3)
-    local beforeBots = rt:get_bot_count()
+    local beforeBots = rt:get_room_snapshot().counts.bots
     assert.is_true(beforeBots > 0)
 
     local clearRes = rt:on_gm_command("op", { action = "ai_clear_bots" }, true)
     assert.is_true(clearRes.ok)
     assert.are.equal(beforeBots, clearRes.removed)
     assert.are.equal(0, clearRes.targetPopulation)
-    assert.are.equal(0, rt:get_bot_count())
-    assert.are.equal(0, rt.botManager:get_target_population())
+    local afterClearSnap = rt:get_room_snapshot()
+    assert.are.equal(0, afterClearSnap.counts.bots)
+    assert.are.equal(0, afterClearSnap.ai.targetPopulation)
 
     local clearAck = find_latest_gm_ack(host, "op")
     assert.is_not_nil(clearAck)
@@ -490,8 +586,9 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
     assert.are.equal(0, clearAck.target)
 
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 4)
-    assert.are.equal(0, rt:get_bot_count())
-    assert.are.equal(0, rt.botManager:get_target_population())
+    local stillZeroSnap = rt:get_room_snapshot()
+    assert.are.equal(0, stillZeroSnap.counts.bots)
+    assert.are.equal(0, stillZeroSnap.ai.targetPopulation)
 
     local targetRes = rt:on_gm_command("op", { action = "ai_set_target", count = 15 }, true)
     assert.is_true(targetRes.ok)
@@ -503,7 +600,7 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
     assert.are.equal(15, targetAck.target)
 
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 2)
-    assert.is_true(rt:get_bot_count() > 0)
+    assert.is_true(rt:get_room_snapshot().counts.bots > 0)
 
     for _, legacyPayload in ipairs({
       { action = "ai_set_enabled", enabled = "on" },
@@ -522,7 +619,7 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
 
   it("reset_sandbox 仅清理假人、GM 生成物并重置玩家自身，不移除 AI 蛋仔也不改变目标人数水位", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 202611 })
-    local rt = Runtime.new(host, { aiEnabled = true, targetPopulation = 15 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 15 })
     rt:on_player_join("op", "Operator")
     host:set_player_position("op", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
 
@@ -542,17 +639,18 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
     local resetRes = rt:on_gm_command("op", { action = "reset_sandbox" }, true)
     assert.is_true(resetRes.ok)
 
-    local op = rt:get_player("op")
-    assert.are.equal(0, rt:get_dummy_count())
+    local afterResetSnap = rt:get_room_snapshot()
+    local op = afterResetSnap.players["op"]
+    assert.are.equal(0, afterResetSnap.counts.dummies)
     assert.is_nil(host:get_ice_blocks()[iceRes.iceId])
     assert.are.equal(0, op.runStats.lv)
     assert.are.equal("", op.heldItem)
     assert.are.equal(0, op.killCount)
 
-    assert.are.equal(botCountBefore, rt:get_bot_count())
-    assert.are.equal(15, rt.botManager:get_target_population())
+    assert.are.equal(botCountBefore, afterResetSnap.counts.bots)
+    assert.are.equal(15, afterResetSnap.ai.targetPopulation)
     for _, bot in ipairs(botsBefore) do
-      assert.is_not_nil(rt:get_player(bot.userId))
+      assert.is_not_nil(afterResetSnap.players[bot.userId])
     end
   end)
 end)
@@ -560,84 +658,104 @@ end)
 describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", function()
   it("保护期 Bot 禁战转向发育；获得护盾无敌后对更强对手发动进攻传送并在落地 0.2s 保护期继续无敌进攻", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 6104 })
-    local rt = Runtime.new(host, { aiEnabled = true })
-    rt:set_ai_target_population(2)
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
 
     rt:on_player_join("real_titan", "Titan")
-    local titan = rt:get_player("real_titan")
-    titan.protectedEnd = 0.0
-    titan.invulnerableEnd = 0.0
+    assert.is_true(rt:on_gm_command("real_titan", { action = "reset_stats" }, true).ok)
     for _ = 1, 5 do
-      Stats.apply_upgrade(titan, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      assert.is_true(rt:on_gm_command("real_titan", { action = "upgrade_stat", stat = "lv" }, true).ok)
     end
     for _ = 1, 3 do
-      Stats.apply_upgrade(titan, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+      assert.is_true(rt:on_gm_command("real_titan", { action = "upgrade_stat", stat = "cnt" }, true).ok)
     end
-    Stats.refill_blades(titan)
 
     local bot = rt:spawn_bot({ tier = "elite", archetype = "brawler" })
-    assert.is_true((bot.protectedEnd or 0.0) > host.now() + 1.0)
-    assert.are.equal(0.0, bot.invulnerableEnd or 0.0)
+    local botSnap0 = rt:get_player_snapshot(bot.userId)
+    assert.is_true((botSnap0.protectedEnd or 0.0) > host.ports.clock.now() + 1.0)
+    assert.are.equal(0.0, botSnap0.invulnerableEnd or 0.0)
 
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_titan", 10.5, Config.SPAWN_DEFAULT_Y, -35.0)
     step_ticks(host, rt, 6)
 
-    local botRec = rt.botManager.bots[bot.userId]
-    assert.is_not_nil(botRec)
-    assert.are_not.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
+    local botAi1 = rt:get_room_snapshot().ai.bots[bot.userId]
+    assert.is_not_nil(botAi1)
+    assert.are_not.equal(AiConfig.INTENT.ENGAGE, botAi1.currentIntent)
 
-    Stats.apply_invulnerable_state(bot, Config.INVULNERABLE_SHIELD_DURATION, host.now())
-    assert.is_true((bot.invulnerableEnd or 0.0) > host.now() + 8.0)
-    assert.are.equal(0.0, bot.protectedEnd or 0.0)
-    bot.heldItem = Config.HELD_ITEM.TELEPORT
-    botRec.aiState.intentStartTime = 0.0
-    botRec.aiState.lastItemCastTime = -999.0
+    -- 通过标准掉落拾取 + 使用无敌盾获得护盾无敌（自动清除出生保护），再拾取传送符
+    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position("real_titan", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.INVULNERABLE_SHIELD, nil)
+    local shieldRes = rt:on_intent(bot.userId, { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    assert.is_true(shieldRes and shieldRes.used)
+    local botSnapInv = rt:get_player_snapshot(bot.userId)
+    assert.is_true((botSnapInv.invulnerableEnd or 0.0) > host.ports.clock.now() + 8.0)
+    assert.are.equal(0.0, botSnapInv.protectedEnd or 0.0)
+    feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.TELEPORT, nil)
+    assert.are.equal(Config.HELD_ITEM.TELEPORT, rt:get_player_snapshot(bot.userId).heldItem)
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_titan", 10.5, Config.SPAWN_DEFAULT_Y, -35.0)
 
-    step_ticks(host, rt, 6)
-    assert.are.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
-    assert.are.equal("", bot.heldItem)
-    local bxAfterTp, _, _ = host.get_player_position(bot.userId)
+    -- 逐帧推进直至 bot 跨过意图保持窗口并对更强对手发动进攻传送
+    local tpFired = false
+    for _ = 1, 45 do
+      step_ticks(host, rt, 1)
+      if rt:get_player_snapshot(bot.userId).heldItem == "" then
+        tpFired = true
+        break
+      end
+    end
+    assert.is_true(tpFired, "expected bot to cast offensive teleport")
+    local afterTpRoom = rt:get_room_snapshot()
+    assert.are.equal(AiConfig.INTENT.ENGAGE, afterTpRoom.ai.bots[bot.userId].currentIntent)
+    assert.are.equal("", afterTpRoom.players[bot.userId].heldItem)
+    local bxAfterTp, _, _ = host.ports.world.get_player_position(bot.userId)
     assert.is_true(bxAfterTp > 5.0, "expected offensive teleport toward +X titan, got x=" .. tostring(bxAfterTp))
-    assert.is_true((bot.protectedEnd or 0.0) > host.now())
+    assert.is_true((afterTpRoom.players[bot.userId].protectedEnd or 0.0) > host.ports.clock.now())
 
     step_ticks(host, rt, 3)
-    assert.are.equal(AiConfig.INTENT.ENGAGE, botRec.aiState.currentIntent)
+    assert.are.equal(AiConfig.INTENT.ENGAGE, rt:get_room_snapshot().ai.bots[bot.userId].currentIntent)
   end)
 
   it("Runtime 端到端：普通 Bot 遇开盾无敌玩家避让逃跑且不空放震撼弹，遇保护玩家不逃跑亦不空放震撼弹", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 6105 })
-    local rt = Runtime.new(host, { aiEnabled = true })
-    rt:set_ai_target_population(2)
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
 
     rt:on_player_join("real_shield", "ShieldHero")
-    local hero = rt:get_player("real_shield")
     local bot = rt:spawn_bot({ tier = "standard", archetype = "brawler" })
-    bot.protectedEnd = 0.0
-    bot.invulnerableEnd = 0.0
-    bot.heldItem = Config.HELD_ITEM.FLASHBANG
+    -- 推进 5s 等待 bot 出生保护自然结束，再通过标准掉落拾取震撼弹
+    for _ = 1, 155 do
+      host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+      host:set_player_position("real_shield", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
+      host:advance(Config.FIXED_DT)
+      rt:on_step(Config.FIXED_DT)
+    end
+    assert.is_false(rt:get_player_snapshot(bot.userId).isProtected)
+    feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.FLASHBANG, nil)
+    assert.are.equal(Config.HELD_ITEM.FLASHBANG, rt:get_player_snapshot(bot.userId).heldItem)
 
-    Stats.apply_invulnerable_state(hero, Config.INVULNERABLE_SHIELD_DURATION, host.now())
+    assert.is_true(rt:on_gm_command("real_shield", { action = "apply_shield" }, true).ok)
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_shield", 8.0, Config.SPAWN_DEFAULT_Y, -35.0)
-    step_ticks(host, rt, 10)
+    step_ticks(host, rt, 24)
 
-    local botRec = rt.botManager.bots[bot.userId]
-    assert.are.equal(AiConfig.INTENT.FLEE, botRec.aiState.currentIntent)
-    assert.are.equal(Config.HELD_ITEM.FLASHBANG, bot.heldItem)
-    local bxFlee, _, _ = host.get_player_position(bot.userId)
+    local snapFlee = rt:get_room_snapshot()
+    assert.are.equal(AiConfig.INTENT.FLEE, snapFlee.ai.bots[bot.userId].currentIntent)
+    assert.are.equal(Config.HELD_ITEM.FLASHBANG, snapFlee.players[bot.userId].heldItem)
+    local bxFlee, _, _ = host.ports.world.get_player_position(bot.userId)
     assert.is_true(bxFlee < -0.5, "expected bot to move away from +X invulnerable hero, got x=" .. tostring(bxFlee))
 
-    hero.invulnerableEnd = 0.0
-    hero.protectedEnd = host.now() + 4.0
-    botRec.aiState.intentStartTime = 0.0
+    -- 令 real_shield 经 reset_sandbox 切回出生保护态（无敌=false, 保护=true）
+    assert.is_true(rt:on_gm_command("real_shield", { action = "reset_sandbox" }, true).ok)
+    local heroProtSnap = rt:get_player_snapshot("real_shield")
+    assert.is_true(heroProtSnap.isProtected)
+    assert.is_false(heroProtSnap.isInvulnerable)
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_shield", 8.0, Config.SPAWN_DEFAULT_Y, -35.0)
-    step_ticks(host, rt, 10)
+    step_ticks(host, rt, 24)
 
-    assert.are_not.equal(AiConfig.INTENT.FLEE, botRec.aiState.currentIntent)
-    assert.are.equal(Config.HELD_ITEM.FLASHBANG, bot.heldItem)
+    local snapProt = rt:get_room_snapshot()
+    assert.are_not.equal(AiConfig.INTENT.FLEE, snapProt.ai.bots[bot.userId].currentIntent)
+    assert.are.equal(Config.HELD_ITEM.FLASHBANG, snapProt.players[bot.userId].heldItem)
   end)
 end)

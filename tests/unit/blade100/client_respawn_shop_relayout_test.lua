@@ -2,7 +2,6 @@ local Config = require("common.kernel.api").Config
 local Stats = require("common.kernel.api").Stats
 local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
-local SePlatformHost = require("client.app.api").SePlatformHost
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
 local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
@@ -646,76 +645,79 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     view:Destroy()
   end)
 
-  it("D2. SePlatformHost.make_goods_price_fn 支持确定性多货币表提取，以及 CommodityService:GetGoods() 的 map 与 array 双格式回退", function()
-    local envPreferred = {
-      game = {
-        GetService = function(_, name)
-          if name == "CommodityService" then
-            return {
-              GetGoodsInfo = function(_, id)
-                if id == "g_pref" then
-                  return { Price = { Other = 999, Coin = 30, GoldBean = 60 } }
-                elseif id == "g_sorted" then
-                  return { Price = { z_cur = 90, a_cur = 45, [1002] = 70, [1001] = 25 } }
-                elseif id == "g_buycoin" then
-                  return { BuyCoinNum = 88.4 }
-                end
-                return nil
-              end,
-            }
-          end
-        end,
-      },
-    }
-    local getPrice1 = SePlatformHost.make_goods_price_fn(envPreferred)
-    assert.are.equal(60, getPrice1("g_pref"))
-    assert.are.equal(25, getPrice1("g_sorted"))
-    assert.are.equal(88, getPrice1("g_buycoin"))
+  it("D2. Bootstrap 复活商城经 CommodityService 支持确定性多货币表提取，以及 GetGoods() 的 map 与 array 双格式回退", function()
+    local function open_shop_with_commodity_service(commodityService)
+      local fx = make_relayout_env({
+        sw = 1922,
+        sh = 1080,
+        commodityService = commodityService,
+      })
+      ClientInit.Init({ env = fx.env })
+      local zeroPerm = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
+      fx.stateSignal:Fire({
+        kind = "respawn_state",
+        serverTime = 50.0,
+        visible = true,
+        state = Config.PLAYER_STATE.DEAD,
+        respawnRemain = 10.0,
+        respawnTotal = 10.0,
+        displaySeconds = 10,
+        respawnCount = 1,
+        permRespawnCharmCount = 0,
+        permStats = zeroPerm,
+        preDeathStats = Protocol.normalize_pre_death_stats(nil, zeroPerm, nil),
+      })
+      return fx
+    end
 
-    local envMap = {
-      game = {
-        GetService = function(_, name)
-          if name == "CommodityService" then
-            return {
-              GetGoods = function()
-                return {
-                  [GOODS_ID.PERM_LV] = { Price = 120 },
-                  [GOODS_ID.PERM_CNT] = { Price = { GalleryCoin = 40 } },
-                }
-              end,
-            }
-          end
-        end,
-      },
-    }
-    local getPriceMap = SePlatformHost.make_goods_price_fn(envMap)
-    assert.are.equal(120, getPriceMap(GOODS_ID.PERM_LV))
-    assert.are.equal(40, getPriceMap(GOODS_ID.PERM_CNT))
+    -- 1) GetGoodsInfo：优先匹配 GoldBean、无优先键时数字键升序排在字符串键前、BuyCoinNum 四舍五入回退
+    local fxPreferred = open_shop_with_commodity_service({
+      GetGoodsInfo = function(_, id)
+        if id == GOODS_ID.PERM_LV then
+          return { Price = { Other = 999, Coin = 30, GoldBean = 60 } }
+        elseif id == GOODS_ID.PERM_CNT then
+          return { Price = { z_cur = 90, a_cur = 45, [1002] = 70, [1001] = 25 } }
+        elseif id == GOODS_ID.PERM_SPD then
+          return { BuyCoinNum = 88.4 }
+        end
+        return nil
+      end,
+    })
+    assert.are.equal("60 金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("25 金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("88 金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_SPD].Text)
+    assert.are.equal("金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
+    ClientInit.Destroy()
 
-    local envArray = {
-      game = {
-        GetService = function(_, name)
-          if name == "CommodityService" then
-            return {
-              GetGoods = function()
-                return {
-                  { ProductId = GOODS_ID.PERM_LV, Price = 55 },
-                  { RawId = GOODS_ID.PERM_CNT, Price = { Gold = 65 } },
-                  { GoodsId = GOODS_ID.PERM_SPD, BuyCoinNum = 75 },
-                  { Id = GOODS_ID.PERM_LEN, Price = { b = 95, a = 85 } },
-                }
-              end,
-            }
-          end
-        end,
-      },
-    }
-    local getPriceArr = SePlatformHost.make_goods_price_fn(envArray)
-    assert.are.equal(55, getPriceArr(GOODS_ID.PERM_LV))
-    assert.are.equal(65, getPriceArr(GOODS_ID.PERM_CNT))
-    assert.are.equal(75, getPriceArr(GOODS_ID.PERM_SPD))
-    assert.are.equal(85, getPriceArr(GOODS_ID.PERM_LEN))
-    assert.is_nil(getPriceArr("nonexistent_goods"))
+    -- 2) GetGoods map 格式回退
+    local fxMap = open_shop_with_commodity_service({
+      GetGoods = function()
+        return {
+          [GOODS_ID.PERM_LV] = { Price = 120 },
+          [GOODS_ID.PERM_CNT] = { Price = { GalleryCoin = 40 } },
+        }
+      end,
+    })
+    assert.are.equal("120 金豆购买", fxMap.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("40 金豆购买", fxMap.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    ClientInit.Destroy()
+
+    -- 3) GetGoods array 格式（ProductId/RawId/GoodsId/Id）回退与未知商品无价格保底
+    local fxArr = open_shop_with_commodity_service({
+      GetGoods = function()
+        return {
+          { ProductId = GOODS_ID.PERM_LV, Price = 55 },
+          { RawId = GOODS_ID.PERM_CNT, Price = { Gold = 65 } },
+          { GoodsId = GOODS_ID.PERM_SPD, BuyCoinNum = 75 },
+          { Id = GOODS_ID.PERM_LEN, Price = { b = 95, a = 85 } },
+        }
+      end,
+    })
+    assert.are.equal("55 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("65 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("75 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_SPD].Text)
+    assert.are.equal("85 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
+    assert.are.equal("金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_MOVE].Text)
   end)
 
   it("D3. 1.2 商城 19 次上限判定（1~18 可购、19/Lv.20 已购满）与满级 Lv.20 极长文案全分辨率零溢宽零重叠", function()

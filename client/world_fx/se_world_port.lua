@@ -1,0 +1,1200 @@
+-- SeWorldAdapter 的 world 端口私有实现：负责本地/远端玩家与假人/AI 蛋仔追踪、属性缓存、冰块/掉落物追踪与榜首视口投影
+
+local Config = require("common.kernel.api").Config
+local VisualAssets = require("client.ui_kit.api").VisualAssets
+local Common = require("client.world_fx.se_adapter_common")
+
+local GM_DUMMY_CONTAINER_NAME = Common.GM_DUMMY_CONTAINER_NAME
+local GM_DUMMY_PREFIX = Common.GM_DUMMY_PREFIX
+local BOT_CONTAINER_NAME = Common.BOT_CONTAINER_NAME
+local BOT_USER_PREFIX = Common.BOT_USER_PREFIX
+local ATTR_DUMMY_ID = Common.ATTR_DUMMY_ID
+local ATTR_UNIT_ID = Common.ATTR_UNIT_ID
+local ATTR_IS_DUMMY = Common.ATTR_IS_DUMMY
+local ATTR_IS_BOT = Common.ATTR_IS_BOT
+local ATTR_IS_LEADER = Common.ATTR_IS_LEADER
+local ATTR_DROP_REWARD_ID = Common.ATTR_DROP_REWARD_ID
+local ATTR_KEYS = Common.ATTR_KEYS
+local DEFAULT_VIEWPORT_W = Common.DEFAULT_VIEWPORT_W
+local DEFAULT_VIEWPORT_H = Common.DEFAULT_VIEWPORT_H
+local VIEW_DIST_SQ = Common.VIEW_DIST_SQ
+local EMPTY_ATTRS = Common.EMPTY_ATTRS
+
+local read_character_prop = Common.read_character_prop
+local read_get_position_prop = Common.read_get_position_prop
+local safe_get = Common.safe_get
+local safe_get_attr = Common.safe_get_attr
+local call_get_device_resolution = Common.call_get_device_resolution
+local read_vec2_positive = Common.read_vec2_positive
+local read_vec2_finite = Common.read_vec2_finite
+local read_vec3_finite = Common.read_vec3_finite
+local is_object_like = Common.is_object_like
+local disconnect_handle = Common.disconnect_handle
+
+local SeWorldPort = {}
+
+local function read_attrs_fast(unit, attrs, getAttrFn)
+  if not getAttrFn then
+    return
+  end
+  if type(unit) == "table" then
+    for i = 1, #ATTR_KEYS do
+      local key = ATTR_KEYS[i]
+      attrs[key] = getAttrFn(unit, key)
+    end
+  else
+    for i = 1, #ATTR_KEYS do
+      local key = ATTR_KEYS[i]
+      local ok, val = pcall(getAttrFn, unit, key)
+      if ok then
+        attrs[key] = val
+      end
+    end
+  end
+end
+
+local function read_virtual_unit_id(unit)
+  local getAttrFn = unit.GetAttribute
+  if not getAttrFn then
+    return nil
+  end
+  local val
+  if type(unit) == "table" then
+    val = getAttrFn(unit, ATTR_UNIT_ID)
+    if val == nil or val == "" then
+      val = getAttrFn(unit, ATTR_DUMMY_ID)
+    end
+  else
+    local okUnit, resUnit = pcall(getAttrFn, unit, ATTR_UNIT_ID)
+    if okUnit and resUnit ~= nil and resUnit ~= "" then
+      val = resUnit
+    else
+      local okDummy, resDummy = pcall(getAttrFn, unit, ATTR_DUMMY_ID)
+      if okDummy then
+        val = resDummy
+      end
+    end
+  end
+  if val ~= nil and val ~= "" then
+    return val
+  end
+  return nil
+end
+
+local function is_bot_name(name)
+  if type(name) ~= "string" then
+    return false
+  end
+  return string.sub(name, 1, 4) == "Bot_" or string.sub(name, 1, #BOT_USER_PREFIX) == BOT_USER_PREFIX
+end
+
+local function is_dummy_name(name)
+  if type(name) ~= "string" then
+    return false
+  end
+  return string.sub(name, 1, 6) == "Dummy_" or string.sub(name, 1, #GM_DUMMY_PREFIX) == GM_DUMMY_PREFIX
+end
+
+local function extract_ice_id_from_name(unit)
+  if not unit then
+    return nil
+  end
+  local name = safe_get(unit, "Name")
+  if type(name) ~= "string" then
+    return nil
+  end
+  return string.match(name, "^IceBlock_(.+)$")
+end
+
+local function extract_drop_key_from_name(unit)
+  if not unit then
+    return nil
+  end
+  local name = safe_get(unit, "Name")
+  if type(name) ~= "string" then
+    return nil
+  end
+  return string.match(name, "^LootDrop_(.+)$")
+end
+
+local function disconnect_drop_attr_conn(rec)
+  if rec and rec.rewardAttrConn ~= nil then
+    disconnect_handle(rec.rewardAttrConn)
+    rec.rewardAttrConn = nil
+  end
+end
+
+function SeWorldPort.create(ctx)
+  local World = ctx.World
+  local Players = ctx.Players
+  local CameraService = ctx.CameraService
+  local UserInputService = ctx.UserInputService
+  local vec2New = ctx.vec2New
+  local vec3New = ctx.vec3New
+  local isStudioFlag = ctx.isStudioFlag
+  local resolve_local_player = ctx.resolve_local_player
+
+  local cachedDummyContainer = nil
+  local cachedBotContainer = nil
+  local worldScanInitialized = false
+  local hasWorldChildAdded = false
+  local hasWorldChildRemoved = false
+  local hasContainerChildAdded = false
+  local hasContainerChildRemoved = false
+  local hasBotContainerChildAdded = false
+  local hasBotContainerChildRemoved = false
+  local dummyPatrolTick = 0
+  local skipBatchGetAttributes = false
+  local cachedPlayerUserdataGetPos = nil
+  local cachedDummyUserdataGetPos = nil
+  local dummyPosProbed = false
+  local trackedDummyIndex = {}
+  local trackedDummyHadParent = {}
+  local trackedDummyList = {}
+  local trackedDummyId = {}
+  local dummyById = {}
+  local trackedIceById = {}
+  local trackedDropByKey = {}
+  local attrCache = setmetatable({}, { __mode = "k" })
+  local trackedPlayerChar = setmetatable({}, { __mode = "k" })
+  local unitKeyByObj = setmetatable({}, { __mode = "k" })
+  local nextUnitKeySeq = 0
+  local renderInputsBuf = {}
+  local lastRenderInputCount = 0
+  local snapByUnit = setmetatable({}, { __mode = "k" })
+
+  local function get_unit_dock_key(unit)
+    local key = unitKeyByObj[unit]
+    if key == nil then
+      nextUnitKeySeq = nextUnitKeySeq + 1
+      key = "u:" .. tostring(nextUnitKeySeq)
+      unitKeyByObj[unit] = key
+    end
+    return key
+  end
+
+  local function cleanup_unit_attr_cache(unit)
+    if not unit then
+      return
+    end
+    local unitKey = unitKeyByObj[unit]
+    if unitKey ~= nil and not ctx.hostDisposed then
+      ctx.drop_dock("unit_attr", unitKey)
+      ctx.drop_dock("unit_id", unitKey)
+    end
+    attrCache[unit] = nil
+  end
+
+  local function get_or_init_unit_attrs(unit)
+    local entry = attrCache[unit]
+    if entry ~= nil then
+      if entry.eventDriven then
+        return entry.attrs
+      end
+      read_attrs_fast(unit, entry.attrs, entry.getAttrFn)
+      return entry.attrs
+    end
+
+    local attrs = {}
+    local getAttrFn = unit.GetAttribute
+    local eventDriven = false
+    local getSigFn = unit.GetAttributeChangedSignal
+    if type(getSigFn) == "function" and ctx.is_dock_alive("unit_attr") then
+      local unitKey = get_unit_dock_key(unit)
+      local allConnected = true
+      ctx.mount_dock("unit_attr", unitKey, "UnitAttrs:" .. unitKey, function(epoch)
+        local handles = {}
+        epoch.own_handle_list(handles)
+        for i = 1, #ATTR_KEYS do
+          local key = ATTR_KEYS[i]
+          local okSig, sig = pcall(getSigFn, unit, key)
+          if okSig and sig and sig.Connect then
+            local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+              if newVal ~= nil then
+                attrs[key] = newVal
+              elseif getAttrFn then
+                local okVal, val = pcall(getAttrFn, unit, key)
+                if okVal then
+                  attrs[key] = val
+                end
+              end
+            end)
+            if okConn and conn ~= nil then
+              handles[#handles + 1] = conn
+            else
+              allConnected = false
+              break
+            end
+          else
+            allConnected = false
+            break
+          end
+        end
+      end)
+      if allConnected then
+        eventDriven = true
+      else
+        ctx.drop_dock("unit_attr", unitKey)
+      end
+    end
+
+    -- SE 客户端中 GetAttributes() 可能仅返回空表而不包含服务端复制属性，
+    -- 仅当批量读取至少命中一个有效属性键时才信任批量结果，否则回退逐键初始化读取；
+    -- 对非 table（真实 SE userdata）一旦批量无效则记住 skipBatchGetAttributes，消除批量入视距尖刺
+    local isTable = (type(unit) == "table")
+    local filledByBatch = false
+    if isTable or not skipBatchGetAttributes then
+      local getAllFn = isTable and unit.GetAttributes or safe_get(unit, "GetAttributes")
+      if type(getAllFn) == "function" then
+        local okAll, allAttrs = pcall(getAllFn, unit)
+        if okAll and type(allAttrs) == "table" then
+          local hitAny = false
+          for i = 1, #ATTR_KEYS do
+            local key = ATTR_KEYS[i]
+            local val = allAttrs[key]
+            if val ~= nil then
+              attrs[key] = val
+              hitAny = true
+            end
+          end
+          filledByBatch = hitAny
+        end
+      end
+      if not isTable and not filledByBatch then
+        skipBatchGetAttributes = true
+      end
+    end
+    if not filledByBatch then
+      read_attrs_fast(unit, attrs, getAttrFn)
+    end
+
+    attrCache[unit] = {
+      attrs = attrs,
+      eventDriven = eventDriven,
+      getAttrFn = getAttrFn,
+    }
+    return attrs
+  end
+
+  local function track_player_character(player, char)
+    if player == nil then
+      return
+    end
+    local prevChar = trackedPlayerChar[player]
+    if prevChar ~= char then
+      if prevChar ~= nil then
+        cleanup_unit_attr_cache(prevChar)
+      end
+      trackedPlayerChar[player] = char
+    end
+  end
+
+  local function set_dummy_id_mapping(unit, newId)
+    local oldId = trackedDummyId[unit]
+    if oldId == newId then
+      return
+    end
+    if oldId ~= nil and dummyById[oldId] == unit then
+      dummyById[oldId] = nil
+    end
+    if newId ~= nil and newId ~= "" then
+      trackedDummyId[unit] = newId
+      dummyById[newId] = unit
+    else
+      trackedDummyId[unit] = nil
+    end
+  end
+
+  local function get_dummy_id_cached(unit)
+    local cached = trackedDummyId[unit]
+    if cached ~= nil then
+      return cached
+    end
+    local val = read_virtual_unit_id(unit)
+    if val ~= nil then
+      set_dummy_id_mapping(unit, val)
+      return val
+    end
+    return nil
+  end
+
+  local function is_dummy_candidate(unit, fromBotContainer)
+    if not unit or not is_object_like(unit) then
+      return false, nil
+    end
+    local unitId = read_virtual_unit_id(unit)
+    local isBotAttr = (safe_get_attr(unit, ATTR_IS_BOT) == true)
+    if not isStudioFlag then
+      if fromBotContainer == true or isBotAttr then
+        return true, unitId
+      end
+      if unitId ~= nil and Config.is_bot_user_id and Config.is_bot_user_id(unitId) then
+        return true, unitId
+      end
+      if is_bot_name(unit.Name) then
+        return true, unitId
+      end
+      return false, nil
+    end
+
+    if fromBotContainer == true or isBotAttr then
+      return true, unitId
+    end
+    if unitId ~= nil then
+      return true, unitId
+    end
+    if safe_get_attr(unit, ATTR_IS_DUMMY) == true then
+      return true, nil
+    end
+    local name = unit.Name
+    if is_dummy_name(name) or is_bot_name(name) then
+      return true, nil
+    end
+    return false, nil
+  end
+
+  local function add_candidate_unit(unit, fromBotContainer)
+    if not unit or trackedDummyIndex[unit] ~= nil then
+      return
+    end
+    local okCand, initialDummyId = is_dummy_candidate(unit, fromBotContainer)
+    if not okCand then
+      return
+    end
+    local idx = #trackedDummyList + 1
+    trackedDummyList[idx] = unit
+    trackedDummyIndex[unit] = idx
+    if unit.Parent ~= nil then
+      trackedDummyHadParent[unit] = true
+    end
+    if initialDummyId ~= nil then
+      set_dummy_id_mapping(unit, initialDummyId)
+    end
+    local getSigFn = unit.GetAttributeChangedSignal
+    if type(getSigFn) == "function" and ctx.is_dock_alive("unit_id") then
+      local unitKey = get_unit_dock_key(unit)
+      local connectedAny = false
+      ctx.mount_dock("unit_id", unitKey, "DummyId:" .. unitKey, function(epoch)
+        local handles = {}
+        epoch.own_handle_list(handles)
+        local idAttrKeys = { ATTR_UNIT_ID, ATTR_DUMMY_ID }
+        for kIdx = 1, #idAttrKeys do
+          local attrKey = idAttrKeys[kIdx]
+          local okSig, sig = pcall(getSigFn, unit, attrKey)
+          if okSig and sig and sig.Connect then
+            local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+              if newVal ~= nil and newVal ~= "" then
+                set_dummy_id_mapping(unit, newVal)
+              else
+                set_dummy_id_mapping(unit, read_virtual_unit_id(unit))
+              end
+            end)
+            if okConn and conn ~= nil then
+              handles[#handles + 1] = conn
+              connectedAny = true
+            end
+          end
+        end
+      end)
+      if not connectedAny then
+        ctx.drop_dock("unit_id", unitKey)
+      end
+    end
+  end
+
+  local function remove_candidate_unit(unit)
+    if not unit then
+      return
+    end
+    local idx = trackedDummyIndex[unit]
+    if idx ~= nil then
+      local lastIdx = #trackedDummyList
+      local lastUnit = trackedDummyList[lastIdx]
+      trackedDummyList[lastIdx] = nil
+      if idx < lastIdx then
+        trackedDummyList[idx] = lastUnit
+        trackedDummyIndex[lastUnit] = idx
+      end
+      trackedDummyIndex[unit] = nil
+    end
+    trackedDummyHadParent[unit] = nil
+    set_dummy_id_mapping(unit, nil)
+    cleanup_unit_attr_cache(unit)
+  end
+
+  local function scan_container_children(container, fromBotContainer)
+    if not container then
+      return
+    end
+    if container.GetChildren then
+      local okCh, children = pcall(container.GetChildren, container)
+      if okCh and is_object_like(children) then
+        for i = 1, #children do
+          local child = children[i]
+          if child and trackedDummyIndex[child] == nil then
+            add_candidate_unit(child, fromBotContainer)
+          end
+        end
+      end
+    elseif is_object_like(container.children) then
+      local children = container.children
+      for i = 1, #children do
+        local child = children[i]
+        if child and trackedDummyIndex[child] == nil then
+          add_candidate_unit(child, fromBotContainer)
+        end
+      end
+    end
+  end
+
+  local function remove_units_in_container(oldContainer)
+    if oldContainer == nil then
+      return
+    end
+    for i = #trackedDummyList, 1, -1 do
+      local unit = trackedDummyList[i]
+      if unit ~= nil and safe_get(unit, "Parent") == oldContainer then
+        remove_candidate_unit(unit)
+      end
+    end
+  end
+
+  local function bind_bot_container(container)
+    if cachedBotContainer == container then
+      return
+    end
+    local prevContainer = cachedBotContainer
+    if ctx.is_dock_alive("container") then
+      ctx.drop_dock("container", "bot")
+    end
+    cachedBotContainer = container
+    hasBotContainerChildAdded = false
+    hasBotContainerChildRemoved = false
+    if prevContainer ~= nil then
+      remove_units_in_container(prevContainer)
+    end
+    if not container or not ctx.is_dock_alive("container") then
+      return
+    end
+
+    ctx.mount_dock("container", "bot", "BotContainerWatcher", function(epoch)
+      local cAdded = safe_get(container, "ChildAdded")
+      if epoch.connect_signal(cAdded, function(child)
+        add_candidate_unit(child, true)
+      end) ~= nil then
+        hasBotContainerChildAdded = true
+      end
+
+      local cRemoved = safe_get(container, "ChildRemoved")
+      if epoch.connect_signal(cRemoved, function(child)
+        remove_candidate_unit(child)
+      end) ~= nil then
+        hasBotContainerChildRemoved = true
+      end
+    end)
+
+    scan_container_children(container, true)
+  end
+
+  local function bind_dummy_container(container)
+    if cachedDummyContainer == container then
+      return
+    end
+    local prevContainer = cachedDummyContainer
+    if ctx.is_dock_alive("container") then
+      ctx.drop_dock("container", "dummy")
+    end
+    cachedDummyContainer = container
+    hasContainerChildAdded = false
+    hasContainerChildRemoved = false
+    if prevContainer ~= nil then
+      remove_units_in_container(prevContainer)
+    end
+    if not container or not ctx.is_dock_alive("container") then
+      return
+    end
+
+    ctx.mount_dock("container", "dummy", "DummyContainerWatcher", function(epoch)
+      local cAdded = safe_get(container, "ChildAdded")
+      if epoch.connect_signal(cAdded, function(child)
+        add_candidate_unit(child, false)
+      end) ~= nil then
+        hasContainerChildAdded = true
+      end
+
+      local cRemoved = safe_get(container, "ChildRemoved")
+      if epoch.connect_signal(cRemoved, function(child)
+        remove_candidate_unit(child)
+      end) ~= nil then
+        hasContainerChildRemoved = true
+      end
+    end)
+
+    scan_container_children(container, false)
+  end
+
+  local function track_ice_unit(unit)
+    local iceKey = extract_ice_id_from_name(unit)
+    if iceKey ~= nil then
+      trackedIceById[iceKey] = unit
+      return true
+    end
+    return false
+  end
+
+  local function untrack_ice_unit(unit)
+    local iceKey = extract_ice_id_from_name(unit)
+    if iceKey ~= nil and trackedIceById[iceKey] == unit then
+      trackedIceById[iceKey] = nil
+      return true
+    end
+    return false
+  end
+
+  -- 世界掉落由服务端创建在贴地落点；客户端以名字为键记录服务端落点，
+  -- 之后只在本地做悬浮起伏与自转（SE 客户端每次取到的单位代理不稳定，不能以单位对象为键）
+  local function track_drop_unit(unit)
+    local dropKey = extract_drop_key_from_name(unit)
+    if dropKey == nil then
+      return false
+    end
+    local pos = safe_get(unit, "Position")
+    if pos ~= nil and trackedDropByKey[dropKey] == nil then
+      local rewardId = safe_get_attr(unit, ATTR_DROP_REWARD_ID)
+      local initPivotCf = nil
+      if unit.GetPivot then
+        local okPiv, curCf = pcall(unit.GetPivot, unit)
+        if okPiv and curCf then
+          initPivotCf = curCf
+        end
+      end
+      local rec = {
+        unit = unit,
+        x = pos.x,
+        y = pos.y,
+        z = pos.z,
+        phase = VisualAssets.loot_drop_hover_phase(dropKey),
+        rewardId = rewardId,
+        initPivotCf = initPivotCf,
+        poseResolved = false,
+        poseProbeCount = 0,
+        rewardAttrConn = nil,
+        restPose = nil,
+      }
+      -- 若服务端属性尚未同步到位，优先订阅一次性变更信号，避免每帧轮询或有限帧数后永久错位
+      if (rewardId == nil or rewardId == "") and type(unit.GetAttributeChangedSignal) == "function" then
+        local okSig, sig = pcall(unit.GetAttributeChangedSignal, unit, ATTR_DROP_REWARD_ID)
+        if okSig and sig and sig.Connect then
+          local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+            local resolved = newVal
+            if resolved == nil or resolved == "" then
+              resolved = safe_get_attr(unit, ATTR_DROP_REWARD_ID)
+            end
+            if resolved ~= nil and resolved ~= "" then
+              rec.rewardId = resolved
+              rec.poseResolved = false
+              disconnect_drop_attr_conn(rec)
+            end
+          end)
+          if okConn and conn ~= nil then
+            rec.rewardAttrConn = conn
+            rec.poseResolved = true
+          end
+        end
+      end
+      trackedDropByKey[dropKey] = rec
+    end
+    return true
+  end
+
+  local function untrack_drop_unit(unit)
+    local dropKey = extract_drop_key_from_name(unit)
+    if dropKey == nil then
+      return false
+    end
+    disconnect_drop_attr_conn(trackedDropByKey[dropKey])
+    trackedDropByKey[dropKey] = nil
+    return true
+  end
+
+  local function track_world_visual_unit(unit)
+    return track_ice_unit(unit) or track_drop_unit(unit)
+  end
+
+  local function untrack_world_visual_unit(unit)
+    return untrack_ice_unit(unit) or untrack_drop_unit(unit)
+  end
+
+  local function ensure_world_dummy_tracking()
+    if not World or worldScanInitialized or ctx.hostDisposed then
+      return
+    end
+    worldScanInitialized = true
+
+    if ctx.is_dock_alive("world") then
+      ctx.mount_dock("world", "world_children", "WorldChildrenWatcher", function(epoch)
+        local childAddedSig = safe_get(World, "ChildAdded")
+        if epoch.connect_signal(childAddedSig, function(child)
+          if child and child.Name == BOT_CONTAINER_NAME then
+            bind_bot_container(child)
+          elseif isStudioFlag and child and child.Name == GM_DUMMY_CONTAINER_NAME then
+            bind_dummy_container(child)
+          elseif not track_world_visual_unit(child) then
+            add_candidate_unit(child, false)
+          end
+        end) ~= nil then
+          hasWorldChildAdded = true
+        end
+
+        local childRemovedSig = safe_get(World, "ChildRemoved")
+        if epoch.connect_signal(childRemovedSig, function(child)
+          if child == cachedBotContainer then
+            bind_bot_container(nil)
+          elseif isStudioFlag and child == cachedDummyContainer then
+            bind_dummy_container(nil)
+          elseif not untrack_world_visual_unit(child) then
+            remove_candidate_unit(child)
+          end
+        end) ~= nil then
+          hasWorldChildRemoved = true
+        end
+      end)
+    end
+
+    if World.FindFirstChild then
+      local okBot, foundBot = pcall(World.FindFirstChild, World, BOT_CONTAINER_NAME)
+      if okBot and foundBot ~= nil then
+        bind_bot_container(foundBot)
+      end
+      if isStudioFlag then
+        local okFind, found = pcall(World.FindFirstChild, World, GM_DUMMY_CONTAINER_NAME)
+        if okFind and found ~= nil then
+          bind_dummy_container(found)
+        end
+      end
+    end
+
+    if World.GetChildren then
+      local okCh, children = pcall(World.GetChildren, World)
+      if okCh and is_object_like(children) then
+        for i = 1, #children do
+          local child = children[i]
+          if child ~= cachedDummyContainer and child ~= cachedBotContainer then
+            if not track_world_visual_unit(child) then
+              add_candidate_unit(child, false)
+            end
+          end
+        end
+      end
+    elseif is_object_like(safe_get(World, "children")) then
+      local children = World.children
+      for i = 1, #children do
+        local child = children[i]
+        if child ~= cachedDummyContainer and child ~= cachedBotContainer then
+          if not track_world_visual_unit(child) then
+            add_candidate_unit(child, false)
+          end
+        end
+      end
+    end
+  end
+
+  local function resolve_bot_container()
+    if not World then
+      return nil
+    end
+    if cachedBotContainer ~= nil then
+      if cachedBotContainer.Parent ~= nil then
+        return cachedBotContainer
+      end
+      bind_bot_container(nil)
+    end
+    if not hasWorldChildAdded and World.FindFirstChild then
+      local okFind, found = pcall(World.FindFirstChild, World, BOT_CONTAINER_NAME)
+      if okFind and found ~= nil then
+        bind_bot_container(found)
+      end
+    end
+    return cachedBotContainer
+  end
+
+  local function resolve_dummy_container()
+    if not isStudioFlag or not World then
+      return nil
+    end
+    if cachedDummyContainer ~= nil then
+      if cachedDummyContainer.Parent ~= nil then
+        return cachedDummyContainer
+      end
+      bind_dummy_container(nil)
+    end
+    if not hasWorldChildAdded and World.FindFirstChild then
+      local okFind, found = pcall(World.FindFirstChild, World, GM_DUMMY_CONTAINER_NAME)
+      if okFind and found ~= nil then
+        bind_dummy_container(found)
+      end
+    end
+    return cachedDummyContainer
+  end
+
+  local playerRemovingSig = safe_get(Players, "PlayerRemoving")
+  if playerRemovingSig and playerRemovingSig.Connect and ctx.is_dock_alive("world") then
+    ctx.mount_dock("world", "player_removing", "PlayerRemovingWatcher", function(epoch)
+      epoch.connect_signal(playerRemovingSig, function(player)
+        local char = (player and player.Character) or (player and trackedPlayerChar[player])
+        if player then
+          trackedPlayerChar[player] = nil
+        end
+        if char then
+          cleanup_unit_attr_cache(char)
+        end
+      end)
+    end)
+  end
+
+  local function find_virtual_unit(userId)
+    local char = dummyById[userId]
+    if char then
+      return char
+    end
+    ensure_world_dummy_tracking()
+    for i = 1, #trackedDummyList do
+      local unit = trackedDummyList[i]
+      if get_dummy_id_cached(unit) == userId then
+        return unit
+      end
+    end
+    return nil
+  end
+
+  local function get_ice_unit(iceKey)
+    ensure_world_dummy_tracking()
+    local unit = trackedIceById[iceKey]
+    if not unit or (type(unit) == "table" and rawget(unit, "destroyed") == true) or safe_get(unit, "Parent") == nil then
+      trackedIceById[iceKey] = nil
+      unit = nil
+      if World and World.FindFirstChild then
+        local okFind, found = pcall(World.FindFirstChild, World, "IceBlock_" .. iceKey)
+        if okFind and found ~= nil and not (type(found) == "table" and rawget(found, "destroyed") == true) then
+          unit = found
+          if safe_get(found, "Parent") ~= nil then
+            trackedIceById[iceKey] = found
+          end
+        end
+      end
+    end
+    return unit
+  end
+
+  local function get_tracked_drops()
+    ensure_world_dummy_tracking()
+    return trackedDropByKey
+  end
+
+  local function drop_tracked_drop(dropKey)
+    if dropKey == nil then
+      return
+    end
+    local rec = trackedDropByKey[dropKey]
+    if rec ~= nil then
+      disconnect_drop_attr_conn(rec)
+      trackedDropByKey[dropKey] = nil
+    end
+  end
+
+  local world = {}
+
+  function world.get_local_user_id()
+    local lp = resolve_local_player()
+    local uid = safe_get(lp, "UserId")
+    if uid ~= nil then
+      ctx.set_cached_local_user_id(uid)
+      return uid
+    end
+    return ctx.get_cached_local_user_id()
+  end
+
+  function world.get_server_time()
+    if World and World.GetServerTime then
+      return World:GetServerTime()
+    end
+    return 0.0
+  end
+
+  function world.get_local_char_attrs()
+    if ctx.hostDisposed then
+      return EMPTY_ATTRS
+    end
+    local lp = resolve_local_player()
+    if lp == nil then
+      return EMPTY_ATTRS
+    end
+    local char = nil
+    if type(lp) == "table" and getmetatable(lp) == nil then
+      char = lp.Character
+    else
+      local okChar, c = pcall(read_character_prop, lp)
+      if okChar then
+        char = c
+      end
+    end
+    track_player_character(lp, char)
+    if char == nil then
+      return EMPTY_ATTRS
+    end
+    return get_or_init_unit_attrs(char)
+  end
+
+  function world.get_local_position()
+    local lp = resolve_local_player()
+    if lp == nil then
+      return nil
+    end
+    local char = nil
+    if type(lp) == "table" and getmetatable(lp) == nil then
+      char = lp.Character
+    else
+      local okChar, c = pcall(read_character_prop, lp)
+      if okChar then
+        char = c
+      end
+    end
+    if not char then
+      return nil
+    end
+    local pos
+    if type(char) == "table" then
+      pos = char:GetPosition()
+    else
+      cachedPlayerUserdataGetPos = cachedPlayerUserdataGetPos or char.GetPosition
+      pos = cachedPlayerUserdataGetPos(char)
+    end
+    if not pos then
+      return nil
+    end
+    return pos.x, pos.y, pos.z
+  end
+
+  function world.get_player_render_inputs(lx, lz)
+    local list = renderInputsBuf
+    local n = 0
+    local hasViewFilter = (lx ~= nil and lz ~= nil)
+
+    if Players and Players.GetPlayers then
+      local players = Players:GetPlayers()
+      for i = 1, #players do
+        local player = players[i]
+        local char = player and player.Character
+        track_player_character(player, char)
+        if char then
+          local pos
+          if type(char) == "table" then
+            pos = char:GetPosition()
+          else
+            cachedPlayerUserdataGetPos = cachedPlayerUserdataGetPos or char.GetPosition
+            pos = cachedPlayerUserdataGetPos(char)
+          end
+          if pos then
+            local px, py, pz = pos.x, pos.y, pos.z
+            local attrs = get_or_init_unit_attrs(char)
+            local include = true
+            if hasViewFilter then
+              local dx = lx - px
+              local dz = lz - pz
+              if (dx * dx + dz * dz) > VIEW_DIST_SQ and not (attrs and attrs[ATTR_IS_LEADER]) then
+                include = false
+              end
+            end
+            if include then
+              local snap = snapByUnit[char]
+              if snap == nil then
+                snap = {}
+                snapByUnit[char] = snap
+              end
+              snap.userId = player.UserId
+              snap.x = px
+              snap.y = py
+              snap.z = pz
+              snap.attrs = attrs
+              n = n + 1
+              list[n] = snap
+            end
+          end
+        end
+      end
+    end
+
+    if World then
+      ensure_world_dummy_tracking()
+      local botContainer = resolve_bot_container()
+      if botContainer and not hasBotContainerChildAdded then
+        scan_container_children(botContainer, true)
+      end
+      local container = isStudioFlag and resolve_dummy_container() or nil
+      if container and not hasContainerChildAdded then
+        scan_container_children(container, false)
+      end
+
+      dummyPatrolTick = dummyPatrolTick + 1
+      local fullEventTracked = (hasWorldChildAdded and hasWorldChildRemoved)
+        and (botContainer == nil or (hasBotContainerChildAdded and hasBotContainerChildRemoved))
+        and (container == nil or (hasContainerChildAdded and hasContainerChildRemoved))
+      local checkParentThisFrame = (not fullEventTracked) or (dummyPatrolTick % 30 == 0)
+
+      local i = 1
+      local dummyCount = #trackedDummyList
+      while i <= dummyCount do
+        local unit = trackedDummyList[i]
+        local stillValid = true
+        if type(unit) == "table" and rawget(unit, "destroyed") == true then
+          stillValid = false
+        elseif checkParentThisFrame and trackedDummyHadParent[unit] and unit.Parent == nil then
+          stillValid = false
+        end
+        if not stillValid then
+          remove_candidate_unit(unit)
+          dummyCount = #trackedDummyList
+        else
+          local dummyId = trackedDummyId[unit]
+          if dummyId == nil then
+            dummyId = get_dummy_id_cached(unit)
+          end
+          if dummyId ~= nil then
+            local pos
+            if type(unit) == "table" then
+              local getPos = unit.GetPosition
+              pos = getPos and getPos(unit) or unit.Position
+            else
+              if not dummyPosProbed then
+                dummyPosProbed = true
+                local okGp, gp = pcall(read_get_position_prop, unit)
+                if okGp and type(gp) == "function" then
+                  cachedDummyUserdataGetPos = gp
+                end
+              end
+              pos = cachedDummyUserdataGetPos and cachedDummyUserdataGetPos(unit) or unit.Position
+            end
+            if pos then
+              local px, py, pz = pos.x, pos.y, pos.z
+              local entry = attrCache[unit]
+              local attrs = (entry and entry.eventDriven) and entry.attrs or get_or_init_unit_attrs(unit)
+              local inView = true
+              if hasViewFilter then
+                local dx = lx - px
+                local dz = lz - pz
+                if (dx * dx + dz * dz) > VIEW_DIST_SQ and not (attrs and attrs[ATTR_IS_LEADER]) then
+                  inView = false
+                end
+              end
+              if inView then
+                local snap = snapByUnit[unit]
+                if snap == nil then
+                  snap = {}
+                  snapByUnit[unit] = snap
+                end
+                snap.userId = dummyId
+                snap.x = px
+                snap.y = py
+                snap.z = pz
+                snap.attrs = attrs
+                n = n + 1
+                list[n] = snap
+              end
+            end
+          end
+          i = i + 1
+        end
+      end
+    end
+
+    for j = n + 1, lastRenderInputCount do
+      list[j] = nil
+    end
+    lastRenderInputCount = n
+    return list
+  end
+
+  local leaderScreenPointBuf = { x = 0.0, y = 0.0, z = 0.0 }
+  local leaderScreenInputBuf = { x = 0.0, y = 0.0 }
+  local leaderViewParamsBuf = {
+    localUserId = nil,
+    viewportWidth = DEFAULT_VIEWPORT_W,
+    viewportHeight = DEFAULT_VIEWPORT_H,
+    screenPoint = nil,
+  }
+
+  local function read_camera_viewport_size()
+    if not CameraService then
+      return nil, nil
+    end
+    local vs
+    if type(CameraService) == "table" and getmetatable(CameraService) == nil then
+      vs = CameraService.ViewportSize
+    else
+      vs = safe_get(CameraService, "ViewportSize")
+    end
+    local w, h = read_vec2_positive(vs)
+    if w and h then
+      return w, h
+    end
+    local cam = safe_get(CameraService, "LiveCamera") or safe_get(CameraService, "MainCamera")
+    if cam then
+      w, h = read_vec2_positive(safe_get(cam, "ViewportSize"))
+      if w and h then
+        return w, h
+      end
+    end
+    return nil, nil
+  end
+
+  local function read_ui_canvas_size(camW, camH)
+    local lp = resolve_local_player()
+    local pg = safe_get(lp, "PlayerGui")
+    local em = safe_get(pg, "EuiManager")
+    local getResFn = em and safe_get(em, "GetDeviceResolution") or nil
+    if type(getResFn) == "function" then
+      local okRes, res = pcall(call_get_device_resolution, em)
+      if okRes then
+        local w, h = read_vec2_positive(res)
+        if w and h then
+          return w, h
+        end
+      end
+    end
+    if camW and camH then
+      return camW, camH
+    end
+    return DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H
+  end
+
+  local function convert_screen_to_ui(sx, sy, uiW, uiH, vpW, vpH)
+    if UserInputService then
+      local convertFn = (type(UserInputService) == "table" and getmetatable(UserInputService) == nil)
+        and UserInputService.ConvertScreenToUIPosition
+        or safe_get(UserInputService, "ConvertScreenToUIPosition")
+      if type(convertFn) == "function" then
+        local arg
+        if vec2New then
+          arg = vec2New(sx, sy)
+        else
+          leaderScreenInputBuf.x = sx
+          leaderScreenInputBuf.y = sy
+          arg = leaderScreenInputBuf
+        end
+        local okUi, uiPos = pcall(convertFn, UserInputService, arg)
+        if okUi and uiPos ~= nil then
+          local ux, uy = read_vec2_finite(uiPos)
+          if ux and uy then
+            return ux, uy
+          end
+        end
+      end
+    end
+    -- #52 实机等价兜底：屏幕物理像素（左上原点，+Y 向下）-> EUI 逻辑画布（左下原点，+Y 向上）
+    if vpW and vpH and vpW > 0 and vpH > 0 then
+      return sx * (uiW / vpW), (vpH - sy) * (uiH / vpH)
+    end
+    return sx, uiH - sy
+  end
+
+  function world.get_leader_view_params(leaderInfo)
+    if not leaderInfo then
+      return nil
+    end
+    local camW, camH = read_camera_viewport_size()
+    local uiW, uiH = read_ui_canvas_size(camW, camH)
+    local screenPoint = nil
+    if CameraService and CameraService.WorldToScreenPoint and vec3New then
+      local okSp, sp = pcall(
+        CameraService.WorldToScreenPoint,
+        CameraService,
+        vec3New(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z)
+      )
+      if okSp and sp ~= nil then
+        local sx, sy, sz = read_vec3_finite(sp)
+        if sx and sy then
+          local ux, uy = convert_screen_to_ui(sx, sy, uiW, uiH, camW, camH)
+          leaderScreenPointBuf.x = ux
+          leaderScreenPointBuf.y = uy
+          leaderScreenPointBuf.z = sz
+          screenPoint = leaderScreenPointBuf
+        end
+      end
+    end
+    leaderViewParamsBuf.localUserId = world.get_local_user_id()
+    leaderViewParamsBuf.viewportWidth = uiW
+    leaderViewParamsBuf.viewportHeight = uiH
+    leaderViewParamsBuf.screenPoint = screenPoint
+    return leaderViewParamsBuf
+  end
+
+  function world.get_player_position(userId)
+    if not userId then
+      return nil
+    end
+    local char = nil
+    if Players and Players.GetPlayerByUserId then
+      local okP, player = pcall(Players.GetPlayerByUserId, Players, userId)
+      char = okP and player and safe_get(player, "Character") or nil
+    end
+    if not char then
+      char = dummyById[userId]
+    end
+    if not char then
+      return nil
+    end
+    local getPosFn = safe_get(char, "GetPosition")
+    if type(getPosFn) ~= "function" then
+      return nil
+    end
+    local okPos, pos = pcall(getPosFn, char)
+    if okPos and pos then
+      return pos.x, pos.y, pos.z
+    end
+    return nil
+  end
+
+  local function reset()
+    attrCache = setmetatable({}, { __mode = "k" })
+    trackedPlayerChar = setmetatable({}, { __mode = "k" })
+    unitKeyByObj = setmetatable({}, { __mode = "k" })
+    trackedDummyIndex = {}
+    trackedDummyHadParent = {}
+    trackedDummyList = {}
+    trackedDummyId = {}
+    dummyById = {}
+    trackedIceById = {}
+    for _, rec in pairs(trackedDropByKey) do
+      disconnect_drop_attr_conn(rec)
+    end
+    trackedDropByKey = {}
+    cachedDummyContainer = nil
+    cachedBotContainer = nil
+    worldScanInitialized = false
+    hasWorldChildAdded = false
+    hasWorldChildRemoved = false
+    hasContainerChildAdded = false
+    hasContainerChildRemoved = false
+    hasBotContainerChildAdded = false
+    hasBotContainerChildRemoved = false
+    dummyPatrolTick = 0
+    skipBatchGetAttributes = false
+    cachedPlayerUserdataGetPos = nil
+    cachedDummyUserdataGetPos = nil
+    dummyPosProbed = false
+  end
+
+  local worldBridge = {
+    reset = reset,
+    ensure_tracking = ensure_world_dummy_tracking,
+    find_virtual_unit = find_virtual_unit,
+    get_ice_unit = get_ice_unit,
+    get_tracked_drops = get_tracked_drops,
+    drop_tracked_drop = drop_tracked_drop,
+    disconnect_drop_attr_conn = disconnect_drop_attr_conn,
+  }
+
+  return world, worldBridge
+end
+
+return SeWorldPort

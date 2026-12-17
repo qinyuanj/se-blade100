@@ -67,13 +67,29 @@ function FakeHost.new(opts)
   local boardTops = opts.board_tops or { kill = {}, respawn = {} }
   local boardTopReads = 0
 
-  local host = {}
+  local clock = {}
+  local world = {}
+  local net = {}
+  local storage = {}
+  local platform = {}
 
-  function host.now()
+  local ports = {
+    clock = clock,
+    world = world,
+    net = net,
+    storage = storage,
+    platform = platform,
+  }
+
+  local ctrl = {
+    ports = ports,
+  }
+
+  function clock.now()
     return clockNow
   end
 
-  function host.rand()
+  function clock.rand()
     if seq then
       seqIdx = seqIdx + 1
       if seq[seqIdx] ~= nil then
@@ -91,7 +107,7 @@ function FakeHost.new(opts)
     char.controller.climbWriteCount = (char.controller.climbWriteCount or 0) + 1
   end
 
-  function host.configure_character(userId)
+  function world.configure_character(userId)
     local char = characters[userId]
     if not char then
       char = {
@@ -130,7 +146,7 @@ function FakeHost.new(opts)
     char.configured = true
   end
 
-  function host.create_dummy_unit(dummyUid, displayName, x, y, z)
+  function world.create_dummy_unit(dummyUid, displayName, x, y, z)
     local char = characters[dummyUid]
     if not char then
       char = {
@@ -160,7 +176,7 @@ function FakeHost.new(opts)
     return char
   end
 
-  function host.create_bot_unit(botUid, displayName, x, y, z, appearanceSpec)
+  function world.create_bot_unit(botUid, displayName, x, y, z, appearanceSpec)
     local char = characters[botUid]
     if not char then
       char = {
@@ -193,7 +209,7 @@ function FakeHost.new(opts)
     return char
   end
 
-  function host.move_player(userId, dirX, dirZ)
+  function world.move_player(userId, dirX, dirZ)
     local dx = dirX or 0.0
     local dz = dirZ or 0.0
     moveCalls[#moveCalls + 1] = {
@@ -220,7 +236,7 @@ function FakeHost.new(opts)
     end
   end
 
-  function host.jump_player(userId)
+  function world.jump_player(userId)
     jumpCalls[#jumpCalls + 1] = {
       userId = userId,
       time = clockNow,
@@ -236,7 +252,7 @@ function FakeHost.new(opts)
     end
   end
 
-  function host.set_climb_enabled(userId, enabled)
+  function world.set_climb_enabled(userId, enabled)
     local char = characters[userId]
     if not char or not char.controller then
       return false
@@ -272,7 +288,7 @@ function FakeHost.new(opts)
     return wantEnabled
   end
 
-  function host.roll_player(userId)
+  function world.roll_player(userId)
     local char = characters[userId]
     if not char or char.visible == false then
       return false
@@ -294,7 +310,15 @@ function FakeHost.new(opts)
     return true
   end
 
-  function host.get_player_position(userId)
+  function world.get_player_xyz(userId)
+    local char = characters[userId]
+    if not char then
+      return nil
+    end
+    return char.x, char.y, char.z
+  end
+
+  function world.get_player_position(userId)
     local char = characters[userId]
     if not char then
       return nil
@@ -302,7 +326,7 @@ function FakeHost.new(opts)
     return char.x, char.y, char.z, char.yaw
   end
 
-  function host.get_player_forward(userId)
+  function world.get_player_forward(userId)
     local char = characters[userId]
     if not char then
       return nil
@@ -314,7 +338,7 @@ function FakeHost.new(opts)
     return math.cos(yaw), math.sin(yaw)
   end
 
-  function host.teleport_player(userId, x, y, z)
+  function world.teleport_player(userId, x, y, z)
     local char = characters[userId]
     if not char then
       char = {
@@ -337,14 +361,14 @@ function FakeHost.new(opts)
     char._lastJumpY = nil
   end
 
-  function host.raycast_static(ox, oy, oz, dx, dy, dz)
+  function world.raycast_static(ox, oy, oz, dx, dy, dz)
     if staticRaycast then
       return staticRaycast(ox, oy, oz, dx, dy, dz)
     end
     return nil
   end
 
-  function host.sync_player(userId, attrs, controllerProps)
+  function world.sync_player(userId, attrs, controllerProps)
     local char = characters[userId]
     if not char then
       return
@@ -401,7 +425,7 @@ function FakeHost.new(opts)
     end
   end
 
-  function host.destroy_character(userId)
+  function world.destroy_character(userId)
     local char = characters[userId]
     local climbBefore = char and char.controller and char.controller.climbEnabled or false
     if char then
@@ -417,7 +441,7 @@ function FakeHost.new(opts)
     }
   end
 
-  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp, rewardKind, rewardId)
+  function world.upsert_ice_block(id, kind, x, y, z, hp, maxHp, rewardKind, rewardId)
     iceBlocks[id] = {
       id = id,
       kind = kind,
@@ -431,11 +455,11 @@ function FakeHost.new(opts)
     }
   end
 
-  function host.remove_ice_block(id)
+  function world.remove_ice_block(id)
     iceBlocks[id] = nil
   end
 
-  function host.upsert_world_drop(drop)
+  function world.upsert_world_drop(drop)
     if not drop then
       return
     end
@@ -457,26 +481,26 @@ function FakeHost.new(opts)
     }
   end
 
-  function host.remove_world_drop(id)
+  function world.remove_world_drop(id)
     worldDrops[id] = nil
   end
 
-  function host.broadcast_fx(events)
+  function net.broadcast_fx(events)
     fxBatches[#fxBatches + 1] = events
   end
 
-  function host.send_ui(userId, payload)
+  function net.send_ui(userId, payload)
     if Config.is_virtual_user_id(userId) then
       return
     end
     uiMessages[#uiMessages + 1] = { target = userId, payload = payload }
   end
 
-  function host.broadcast_ui(payload)
+  function net.broadcast_ui(payload)
     uiMessages[#uiMessages + 1] = { target = "all", payload = payload }
   end
 
-  function host.load_perm(userId)
+  function storage.load_perm(userId)
     permLoadCalls[#permLoadCalls + 1] = userId
     if loadPermHandler then
       return loadPermHandler(userId)
@@ -484,7 +508,7 @@ function FakeHost.new(opts)
     return permStorage[userId], true
   end
 
-  function host.save_perm(userId, data)
+  function storage.save_perm(userId, data)
     permSaveCalls[#permSaveCalls + 1] = { userId = userId, data = data, time = clockNow }
     if savePermHandler then
       local ok, err = savePermHandler(userId, data)
@@ -496,7 +520,7 @@ function FakeHost.new(opts)
     return true, nil
   end
 
-  function host.save_board_scores(entries)
+  function storage.save_board_scores(entries)
     boardWrites[#boardWrites + 1] = entries
     if customSaveBoardScores then
       return customSaveBoardScores(entries)
@@ -504,7 +528,7 @@ function FakeHost.new(opts)
     return true
   end
 
-  function host.load_board_top(boardKind, limit)
+  function storage.load_board_top(boardKind, limit)
     boardTopReads = boardTopReads + 1
     local src = boardTops[boardKind] or {}
     local maxRows = math.min(#src, limit or 10)
@@ -515,32 +539,26 @@ function FakeHost.new(opts)
     return out
   end
 
-  function host.bind_to_close(fn)
+  function platform.bind_to_close(fn)
     closeCallbacks[#closeCallbacks + 1] = fn
   end
 
-  function host.prompt_goods(userId, goodsId)
+  function platform.prompt_goods(userId, goodsId)
     if Config.is_virtual_user_id(userId) then
       return
     end
     promptGoodsCalls[#promptGoodsCalls + 1] = { userId = userId, goodsId = goodsId, time = clockNow }
   end
 
-  function host.step_physics(arg1, arg2, arg3)
-    local stepDt = arg1
-    local runtimeOrIce = arg2
-    if arg1 == host then
-      stepDt = arg2
-      runtimeOrIce = arg3
-    end
+  function ctrl:step_physics(stepDt, runtimeOrIce)
     if not stepDt or stepDt <= 0 then
       return
     end
 
     local blocks = iceBlocks
     if type(runtimeOrIce) == "table" then
-      if type(runtimeOrIce.get_ice_blocks) == "function" then
-        blocks = runtimeOrIce:get_ice_blocks()
+      if type(runtimeOrIce.get_room_snapshot) == "function" then
+        blocks = runtimeOrIce:get_room_snapshot().iceBlocks
       else
         blocks = runtimeOrIce
       end
@@ -657,7 +675,7 @@ function FakeHost.new(opts)
         end
 
         local isClimbingWall = false
-        local isBotUnit = (char.isBot == true) or Config.is_bot_user_id(userId)
+        local isBotUnit = (char.isBot == true) or Config.is_bot_user_id(uid)
         local climbEnabled = (char.controller and char.controller.climbEnabled == true) and canMove
         local climbSpeed = (char.controller and char.controller.climbSpeed) or Config.CLIMB_SPEED
         for cIdx = 1, #climbPortals do
@@ -809,21 +827,21 @@ function FakeHost.new(opts)
     end
   end
 
-  function host:advance(dt)
+  function ctrl:advance(dt)
     clockNow = clockNow + dt
     return clockNow
   end
 
-  function host:set_time(t)
+  function ctrl:set_time(t)
     clockNow = t
   end
 
-  function host:step(runtime, dt)
+  function ctrl:step(runtime, dt)
     clockNow = clockNow + dt
     runtime:on_step(dt)
   end
 
-  function host:tick_frames(runtime, count, dt)
+  function ctrl:tick_frames(runtime, count, dt)
     local stepDt = dt or (1 / 30)
     local startT = clockNow
     for i = 1, count do
@@ -832,41 +850,41 @@ function FakeHost.new(opts)
     end
   end
 
-  function host:trigger_close()
+  function ctrl:trigger_close()
     for _, fn in ipairs(closeCallbacks) do
       fn()
     end
   end
 
-  function host:get_character(userId)
+  function ctrl:get_character(userId)
     return characters[userId]
   end
 
-  function host:get_destroyed_history()
+  function ctrl:get_destroyed_history()
     return destroyedHistory
   end
 
-  function host:get_ice_blocks()
+  function ctrl:get_ice_blocks()
     return iceBlocks
   end
 
-  function host:get_world_drops()
+  function ctrl:get_world_drops()
     return worldDrops
   end
 
-  function host:get_fx_batches()
+  function ctrl:get_fx_batches()
     return fxBatches
   end
 
-  function host:get_ui_messages()
+  function ctrl:get_ui_messages()
     return uiMessages
   end
 
-  function host:set_player_position(userId, x, y, z)
-    host.teleport_player(userId, x, y, z)
+  function ctrl:set_player_position(userId, x, y, z)
+    world.teleport_player(userId, x, y, z)
   end
 
-  function host:set_player_forward(userId, fx, fz)
+  function ctrl:set_player_forward(userId, fx, fz)
     local char = characters[userId]
     if not char then
       return
@@ -879,7 +897,7 @@ function FakeHost.new(opts)
     end
   end
 
-  function host:set_player_yaw(userId, yaw)
+  function ctrl:set_player_yaw(userId, yaw)
     local char = characters[userId]
     if char then
       char.yaw = yaw
@@ -888,80 +906,80 @@ function FakeHost.new(opts)
     end
   end
 
-  function host:set_raycast_static(fn)
+  function ctrl:set_raycast_static(fn)
     staticRaycast = fn
   end
 
-  function host:set_rand_seq(newSeq)
+  function ctrl:set_rand_seq(newSeq)
     seq = newSeq
     seqIdx = 0
   end
 
-  function host:get_board_writes()
+  function ctrl:get_board_writes()
     return boardWrites
   end
 
-  function host:set_board_tops(tops)
+  function ctrl:set_board_tops(tops)
     boardTops = tops or { kill = {}, respawn = {} }
   end
 
-  function host:get_board_top_reads()
+  function ctrl:get_board_top_reads()
     return boardTopReads
   end
 
-  function host:set_save_board_scores(fn)
+  function ctrl:set_save_board_scores(fn)
     customSaveBoardScores = fn
   end
 
-  function host:set_load_perm_handler(fn)
+  function ctrl:set_load_perm_handler(fn)
     loadPermHandler = fn
   end
 
-  function host:set_save_perm_handler(fn)
+  function ctrl:set_save_perm_handler(fn)
     savePermHandler = fn
   end
 
-  function host:get_perm_load_calls()
+  function ctrl:get_perm_load_calls()
     return permLoadCalls
   end
 
-  function host:get_perm_save_calls()
+  function ctrl:get_perm_save_calls()
     return permSaveCalls
   end
 
-  function host:get_prompt_goods_calls()
+  function ctrl:get_prompt_goods_calls()
     return promptGoodsCalls
   end
 
-  function host:get_bot_units()
+  function ctrl:get_bot_units()
     return botUnits
   end
 
-  function host:get_move_calls()
+  function ctrl:get_move_calls()
     return moveCalls
   end
 
-  function host:get_jump_calls()
+  function ctrl:get_jump_calls()
     return jumpCalls
   end
 
-  function host:get_roll_calls()
+  function ctrl:get_roll_calls()
     return rollCalls
   end
 
-  function host:get_set_climb_calls()
+  function ctrl:get_set_climb_calls()
     return setClimbCalls
   end
 
-  function host:get_move_intent(userId)
+  function ctrl:get_move_intent(userId)
     return moveIntents[userId]
   end
 
-  function host:clear_move_calls()
+  function ctrl:clear_move_calls()
     moveCalls = {}
   end
 
-  return host
+  return ctrl
 end
 
 return FakeHost

@@ -2,74 +2,24 @@ local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 
 local function kill_by_pvp(host, rt, killerId, victimId)
-  local killer = rt:get_player(killerId)
-  local victim = rt:get_player(victimId)
-  assert.is_not_nil(killer)
-  assert.is_not_nil(victim)
-
-  local fightIdx = (victim.respawnCount or 0) % 10
-  local fightX = -90.0 + fightIdx * 20.0
-  local fightZ = ((victim.respawnCount or 0) % 2 == 0) and -40.0 or 40.0
-
-  local guard = 0
-  while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
-    guard = guard + 1
-    local now = host.now()
-    local immuneEnd = math.max(
-      killer.invulnerableEnd or 0.0,
-      killer.protectedEnd or 0.0,
-      victim.invulnerableEnd or 0.0,
-      victim.protectedEnd or 0.0
-    )
-    if immuneEnd > now then
-      host:set_player_position(killerId, -160.0, 2.0, 160.0)
-      host:set_player_position(victimId, 160.0, 2.0, -160.0)
-      host:tick_frames(rt, 1, 1 / 30)
-    else
-      local aliveSlot = nil
-      for s = 0, killer.stats.bladeCount - 1 do
-        if (killer.blades[s + 1] or 0) > 0 then
-          aliveSlot = s
-          break
-        end
-      end
-      if aliveSlot == nil then
-        host:set_player_position(killerId, -160.0, 2.0, 160.0)
-        host:set_player_position(victimId, 160.0, 2.0, -160.0)
-        host:tick_frames(rt, 1, 1 / 30)
-      else
-        local ang = Geometry.slot_angle(Geometry.base_angle(killer.anchor, now + 1 / 60), aliveSlot, killer.stats.bladeCount)
-        host:set_player_position(killerId, fightX, 2.0, fightZ)
-        host:set_player_position(victimId, fightX + 2.0 * math.cos(ang), 2.0, fightZ + 2.0 * math.sin(ang))
-        host:tick_frames(rt, 1, 1 / 30)
-        if victim.state == Config.PLAYER_STATE.ALIVE then
-          host:set_player_position(victimId, 160.0, 2.0, -160.0)
-          host:tick_frames(rt, 8, 1 / 30)
-        end
-      end
-    end
-  end
-  assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
+  return CombatTestHelpers.kill_by_pvp(host, rt, killerId, victimId)
 end
 
 describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)", function()
   it("永久属性 1~6 单项硬上限 19 档、满档服务端拒收、等待期购买于本次复活生效且受总硬上限约束", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 701 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("buyer", "B")
-    local killer = rt:get_player("killer")
-    local buyer = rt:get_player("buyer")
-    for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    end
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
     kill_by_pvp(host, rt, "killer", "buyer")
-    assert.are.equal(Config.PLAYER_STATE.DEAD, buyer.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("buyer").state)
 
     local permGoods = {
       { goodsId = Config.GOODS_ID.PERM_LV, key = "lv" },
@@ -84,62 +34,55 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
       for step = 1, Config.MAX_PERM_STEPS do
         local r = rt:on_purchase_completed("buyer", entry.goodsId, 1, "tx_" .. tostring(step) .. "_" .. tostring(idx))
         assert.is_true(r.ok)
-        assert.are.equal(step, buyer.permStats[entry.key])
+        assert.are.equal(step, rt:get_player_snapshot("buyer").permStats[entry.key])
       end
 
       local rOver = rt:on_purchase_completed("buyer", entry.goodsId, 1, "tx_over_" .. tostring(idx))
       assert.is_false(rOver.ok)
       assert.are.equal("perm_stat_capped", rOver.reason)
-      assert.are.equal(Config.MAX_PERM_STEPS, buyer.permStats[entry.key])
+      assert.are.equal(Config.MAX_PERM_STEPS, rt:get_player_snapshot("buyer").permStats[entry.key])
     end
 
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 240, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, buyer.state)
-    assert.are.equal(Config.MAX_LEVEL, buyer.stats.bladeLevel)
-    assert.are.equal(200, buyer.stats.bladeMaxDur)
-    assert.are.equal(Config.MAX_BLADE_COUNT, buyer.stats.bladeCount)
-    assert.are.equal(Config.MAX_BLADE_SPEED_DEG, buyer.stats.bladeSpeedDeg)
-    assert.is_near(Config.MAX_BLADE_LENGTH, buyer.stats.bladeLength, 1e-9)
-    assert.is_near(17.4, buyer.stats.walkSpeed, 1e-9)
-    assert.are.equal(Config.MAX_HEALTH_CAP, buyer.stats.maxHealth)
-    assert.are.equal(Config.MAX_HEALTH_CAP, buyer.health)
+    local buyerAlive = rt:get_player_snapshot("buyer")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, buyerAlive.state)
+    assert.are.equal(Config.MAX_LEVEL, buyerAlive.stats.bladeLevel)
+    assert.are.equal(200, buyerAlive.stats.bladeMaxDur)
+    assert.are.equal(Config.MAX_BLADE_COUNT, buyerAlive.stats.bladeCount)
+    assert.are.equal(Config.MAX_BLADE_SPEED_DEG, buyerAlive.stats.bladeSpeedDeg)
+    assert.is_near(Config.MAX_BLADE_LENGTH, buyerAlive.stats.bladeLength, 1e-9)
+    assert.is_near(17.4, buyerAlive.stats.walkSpeed, 1e-9)
+    assert.are.equal(Config.MAX_HEALTH_CAP, buyerAlive.stats.maxHealth)
+    assert.are.equal(Config.MAX_HEALTH_CAP, buyerAlive.health)
 
-    for _ = 1, 5 do
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
+    for _, stat in ipairs({ "lv", "cnt", "spd", "len", "move", "hp" }) do
+      CombatTestHelpers.gm_upgrade(rt, "buyer", stat, 5)
     end
-    assert.are.equal(Config.MAX_LEVEL, buyer.stats.bladeLevel)
-    assert.are.equal(Config.MAX_BLADE_COUNT, buyer.stats.bladeCount)
-    assert.are.equal(Config.MAX_BLADE_SPEED_DEG, buyer.stats.bladeSpeedDeg)
-    assert.is_near(Config.MAX_BLADE_LENGTH, buyer.stats.bladeLength, 1e-9)
-    assert.is_near(17.4, buyer.stats.walkSpeed, 1e-9)
-    assert.are.equal(Config.MAX_HEALTH_CAP, buyer.stats.maxHealth)
+    local buyerCapped = rt:get_player_snapshot("buyer")
+    assert.are.equal(Config.MAX_LEVEL, buyerCapped.stats.bladeLevel)
+    assert.are.equal(Config.MAX_BLADE_COUNT, buyerCapped.stats.bladeCount)
+    assert.are.equal(Config.MAX_BLADE_SPEED_DEG, buyerCapped.stats.bladeSpeedDeg)
+    assert.is_near(Config.MAX_BLADE_LENGTH, buyerCapped.stats.bladeLength, 1e-9)
+    assert.is_near(17.4, buyerCapped.stats.walkSpeed, 1e-9)
+    assert.are.equal(Config.MAX_HEALTH_CAP, buyerCapped.stats.maxHealth)
   end)
 
   it("减复活道具上限 12 个、超限服务端拒收，等待期间购买立减当前倒计时 5s 并最低钳制 0.5s", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 702 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("buyer", "B")
-    local killer = rt:get_player("killer")
-    local buyer = rt:get_player("buyer")
-    for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    end
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
     kill_by_pvp(host, rt, "killer", "buyer")
-    assert.is_near(8.0, buyer.respawnRemain, 1e-9)
+    assert.is_near(8.0, rt:get_player_snapshot("buyer").respawnRemain, 1e-9)
 
     local r1 = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_1")
     assert.is_true(r1.ok)
-    assert.are.equal(1, buyer.permRespawnCharmCount)
-    assert.is_near(3.0, buyer.respawnRemain, 1e-6)
+    assert.are.equal(1, rt:get_player_snapshot("buyer").permRespawnCharmCount)
+    assert.is_near(3.0, rt:get_player_snapshot("buyer").respawnRemain, 1e-6)
 
     local msgs = host:get_ui_messages()
     local lastRespawnMsg = nil
@@ -155,33 +98,36 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
 
     local r2 = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_2")
     assert.is_true(r2.ok)
-    assert.are.equal(2, buyer.permRespawnCharmCount)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, buyer.state)
-    assert.is_near(0.5, buyer.respawnRemain, 1e-6)
+    local snap2 = rt:get_player_snapshot("buyer")
+    assert.are.equal(2, snap2.permRespawnCharmCount)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, snap2.state)
+    assert.is_near(0.5, snap2.respawnRemain, 1e-6)
 
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 9, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, buyer.state)
-    assert.is_near(0.2, buyer.respawnRemain, 1e-6)
+    local snapWait = rt:get_player_snapshot("buyer")
+    assert.are.equal(Config.PLAYER_STATE.DEAD, snapWait.state)
+    assert.is_near(0.2, snapWait.respawnRemain, 1e-6)
 
     local r3 = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_3")
     assert.is_true(r3.ok)
-    assert.are.equal(3, buyer.permRespawnCharmCount)
-    assert.is_near(0.2, buyer.respawnRemain, 1e-6)
+    local snap3 = rt:get_player_snapshot("buyer")
+    assert.are.equal(3, snap3.permRespawnCharmCount)
+    assert.is_near(0.2, snap3.respawnRemain, 1e-6)
 
     host:tick_frames(rt, 6, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, buyer.state)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("buyer").state)
 
     for i = 4, Config.MAX_RESPAWN_CHARMS do
       local okRes = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_" .. tostring(i))
       assert.is_true(okRes.ok)
-      assert.are.equal(i, buyer.permRespawnCharmCount)
+      assert.are.equal(i, rt:get_player_snapshot("buyer").permRespawnCharmCount)
     end
 
     local overCap = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_13")
     assert.is_false(overCap.ok)
     assert.are.equal("respawn_charm_capped", overCap.reason)
-    assert.are.equal(Config.MAX_RESPAWN_CHARMS, buyer.permRespawnCharmCount)
+    assert.are.equal(Config.MAX_RESPAWN_CHARMS, rt:get_player_snapshot("buyer").permRespawnCharmCount)
   end)
 end)
 
@@ -197,111 +143,103 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
         },
       },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
-    local killer = rt:get_player("killer")
-    local hero = rt:get_player("hero")
-    for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    end
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
-    Stats.apply_held_item(hero, Config.HELD_ITEM.SNOWBALL)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "lv", 2)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "cnt", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "hp", 1)
+    CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.SNOWBALL)
     kill_by_pvp(host, rt, "killer", "hero")
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
 
     local forged1 = rt:on_intent("hero", { kind = "PurchaseCompleted", goodsId = Config.GOODS_ID.KEEP_RESPAWN })
     assert.is_false(forged1.handled)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
     local forged2 = rt:on_intent("hero", { kind = "KeepRespawn" })
     assert.is_false(forged2.handled)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
 
     local permBuy = rt:on_purchase_completed("hero", Config.GOODS_ID.PERM_CNT, 1, "tx_perm_cnt_1")
     assert.is_true(permBuy.ok)
     local permDup = rt:on_purchase_completed("hero", Config.GOODS_ID.PERM_CNT, 1, "tx_perm_cnt_1")
     assert.is_false(permDup.ok)
     assert.is_true(permDup.duplicate)
-    assert.are.equal(1, hero.permStats.cnt)
+    assert.are.equal(1, rt:get_player_snapshot("hero").permStats.cnt)
 
     local coinRes = rt:on_purchase_completed("hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_1")
-    local coinTime = host.now()
+    local coinTime = host.ports.clock.now()
     assert.is_true(coinRes.ok)
     assert.are.equal(Config.RESPAWN_MODE.COIN, coinRes.mode)
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
-    assert.are.equal(1, hero.respawnCount)
-    assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, hero.runStats)
-    assert.are.equal("", hero.heldItem)
-    assert.same({ lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }, hero.permStats)
-    assert.are.equal(2, hero.stats.bladeLevel)
-    assert.are.equal(3, hero.stats.bladeCount)
-    assert.are.equal(Config.BASE_MAX_HEALTH, hero.health)
-    assert.same({ 20, 20, 20 }, hero.blades)
-    assert.is_near(coinTime + 5.0, hero.protectedEnd, 1e-6)
-    assert.are.equal(0.0, hero.invulnerableEnd)
+    local heroCoin = rt:get_player_snapshot("hero")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, heroCoin.state)
+    assert.are.equal(1, heroCoin.respawnCount)
+    assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, heroCoin.runStats)
+    assert.are.equal("", heroCoin.heldItem)
+    assert.same({ lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }, heroCoin.permStats)
+    assert.are.equal(2, heroCoin.stats.bladeLevel)
+    assert.are.equal(3, heroCoin.stats.bladeCount)
+    assert.are.equal(Config.BASE_MAX_HEALTH, heroCoin.health)
+    assert.same({ 20, 20, 20 }, heroCoin.blades)
+    assert.is_near(coinTime + 5.0, heroCoin.protectedEnd, 1e-6)
+    assert.are.equal(0.0, heroCoin.invulnerableEnd)
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
-    Stats.apply_held_item(hero, Config.HELD_ITEM.FLASHBANG)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "lv", 2)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "cnt", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "spd", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "len", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "move", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "hp", 1)
+    CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.FLASHBANG)
     kill_by_pvp(host, rt, "killer", "hero")
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
 
     local coinReplay = rt:on_purchase_completed("hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_1")
     assert.is_false(coinReplay.ok)
     assert.is_true(coinReplay.duplicate)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
 
     assert.is_true(rt:on_purchase_completed("hero", Config.GOODS_ID.PERM_LV, 1, "tx_perm_lv_2").ok)
     local keepRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_1")
-    local keepTime = host.now()
+    local keepTime = host.ports.clock.now()
     assert.is_true(keepRes.ok)
     assert.are.equal(Config.RESPAWN_MODE.KEEP, keepRes.mode)
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
-    assert.are.equal(2, hero.respawnCount)
-    assert.are.equal(5, hero.stats.bladeLevel)
-    assert.are.equal(50, hero.stats.bladeMaxDur)
-    assert.are.equal(4, hero.stats.bladeCount)
-    assert.are.equal(90, hero.stats.bladeSpeedDeg)
-    assert.is_near(3.0, hero.stats.bladeLength, 1e-9)
-    assert.is_near(6.6, hero.stats.walkSpeed, 1e-9)
-    assert.are.equal(600, hero.stats.maxHealth)
-    assert.are.equal(600, hero.health)
-    assert.same({ 50, 50, 50, 50 }, hero.blades)
-    assert.are.equal(Config.HELD_ITEM.FLASHBANG, hero.heldItem)
-    assert.is_near(keepTime + 5.0, hero.protectedEnd, 1e-6)
-    assert.are.equal(0.0, hero.invulnerableEnd)
+    local heroKeep = rt:get_player_snapshot("hero")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, heroKeep.state)
+    assert.are.equal(2, heroKeep.respawnCount)
+    assert.are.equal(5, heroKeep.stats.bladeLevel)
+    assert.are.equal(50, heroKeep.stats.bladeMaxDur)
+    assert.are.equal(4, heroKeep.stats.bladeCount)
+    assert.are.equal(90, heroKeep.stats.bladeSpeedDeg)
+    assert.is_near(3.0, heroKeep.stats.bladeLength, 1e-9)
+    assert.is_near(6.6, heroKeep.stats.walkSpeed, 1e-9)
+    assert.are.equal(600, heroKeep.stats.maxHealth)
+    assert.are.equal(600, heroKeep.health)
+    assert.same({ 50, 50, 50, 50 }, heroKeep.blades)
+    assert.are.equal(Config.HELD_ITEM.FLASHBANG, heroKeep.heldItem)
+    assert.is_near(keepTime + 5.0, heroKeep.protectedEnd, 1e-6)
+    assert.are.equal(0.0, heroKeep.invulnerableEnd)
 
     local keepDupTx = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_1")
     assert.is_false(keepDupTx.ok)
     assert.is_true(keepDupTx.duplicate)
     local keepDupNoTx = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1)
     assert.is_false(keepDupNoTx.ok)
-    assert.are.equal(2, hero.respawnCount)
+    assert.are.equal(2, rt:get_player_snapshot("hero").respawnCount)
   end)
 end)
 
 describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", function()
   it("拉起支付触发最长 15s 倒计时暂停锁；支持主动取消解锁与 15s 超时自动恢复倒计时", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 704 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
-    local killer = rt:get_player("killer")
-    local hero = rt:get_player("hero")
-    for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    end
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
     local alivePause = rt:on_intent("hero", { kind = "PauseRespawnTimer" })
     assert.is_true(alivePause.handled)
@@ -309,11 +247,11 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal("not_dead", alivePause.reason)
 
     kill_by_pvp(host, rt, "killer", "hero")
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
 
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 225, 1 / 30)
-    assert.is_near(0.5, hero.respawnRemain, 1e-6)
+    assert.is_near(0.5, rt:get_player_snapshot("hero").respawnRemain, 1e-6)
 
     local pauseRes = rt:on_intent("hero", {
       kind = "PauseRespawnTimer",
@@ -322,40 +260,44 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     })
     assert.is_true(pauseRes.handled)
     assert.is_true(pauseRes.ok)
-    assert.is_true(hero.respawnPaused)
+    assert.is_true(rt:get_player_snapshot("hero").respawnPaused)
     assert.is_near(15.0, pauseRes.pauseRemain, 1e-6)
 
     host:tick_frames(rt, 300, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
-    assert.is_true(hero.respawnPaused)
-    assert.is_near(0.5, hero.respawnRemain, 1e-6)
+    local pausedSnap = rt:get_player_snapshot("hero")
+    assert.are.equal(Config.PLAYER_STATE.DEAD, pausedSnap.state)
+    assert.is_true(pausedSnap.respawnPaused)
+    assert.is_near(0.5, pausedSnap.respawnRemain, 1e-6)
 
     local cancelRes = rt:on_intent("hero", { kind = "CancelRespawnPause" })
     assert.is_true(cancelRes.handled)
     assert.is_true(cancelRes.ok)
-    assert.is_false(hero.respawnPaused)
+    assert.is_false(rt:get_player_snapshot("hero").respawnPaused)
 
     host:tick_frames(rt, 14, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
-    assert.are.equal(1, hero.respawnCount)
+    local revived1 = rt:get_player_snapshot("hero")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, revived1.state)
+    assert.are.equal(1, revived1.respawnCount)
 
     kill_by_pvp(host, rt, "killer", "hero")
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 285, 1 / 30)
-    assert.is_near(0.5, hero.respawnRemain, 1e-6)
+    assert.is_near(0.5, rt:get_player_snapshot("hero").respawnRemain, 1e-6)
 
     local p2 = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.COIN_RESPAWN })
     assert.is_true(p2.ok)
 
     host:tick_frames(rt, 449, 1 / 30)
-    assert.is_true(hero.respawnPaused)
-    assert.is_near(0.5, hero.respawnRemain, 1e-6)
+    local stillPaused = rt:get_player_snapshot("hero")
+    assert.is_true(stillPaused.respawnPaused)
+    assert.is_near(0.5, stillPaused.respawnRemain, 1e-6)
 
     host:tick_frames(rt, 1, 1 / 30)
-    assert.is_false(hero.respawnPaused)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+    local unpaused = rt:get_player_snapshot("hero")
+    assert.is_false(unpaused.respawnPaused)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, unpaused.state)
     local msgs = host:get_ui_messages()
     local lastMsg = nil
     for i = #msgs, 1, -1 do
@@ -368,32 +310,26 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_false(lastMsg.isPaused)
 
     host:tick_frames(rt, 14, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
-    assert.are.equal(2, hero.respawnCount)
+    local revived2 = rt:get_player_snapshot("hero")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, revived2.state)
+    assert.are.equal(2, revived2.respawnCount)
   end)
 
   it("极端延迟下自动复活先触发时，3s 内收到金豆保级回调按死亡快照完整补恢复且不重计复活次数；超时 3s 拒绝", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 705 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
     rt:on_player_join("late", "Late")
-    local killer = rt:get_player("killer")
-    local hero = rt:get_player("hero")
-    local late = rt:get_player("late")
-    for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    end
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
-    Stats.apply_held_item(hero, Config.HELD_ITEM.FLASHBANG)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "lv", 3)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "cnt", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "spd", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "len", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "hp", 1)
+    CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.FLASHBANG)
 
     host:set_player_position("late", -180.0, 2.0, -180.0)
     kill_by_pvp(host, rt, "killer", "hero")
@@ -402,36 +338,38 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
 
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 240, 1 / 30)
-    local autoAt = host.now()
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
-    assert.are.equal(1, hero.respawnCount)
-    assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, hero.runStats)
-    assert.are.equal("", hero.heldItem)
-    assert.are.equal(2, hero.stats.bladeLevel)
+    local autoAt = host.ports.clock.now()
+    local heroAuto = rt:get_player_snapshot("hero")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, heroAuto.state)
+    assert.are.equal(1, heroAuto.respawnCount)
+    assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, heroAuto.runStats)
+    assert.are.equal("", heroAuto.heldItem)
+    assert.are.equal(2, heroAuto.stats.bladeLevel)
 
     host:tick_frames(rt, 75, 1 / 30)
-    local recoverTime = host.now()
+    local recoverTime = host.ports.clock.now()
     assert.is_near(2.5, recoverTime - autoAt, 0.05)
 
-    local thetaBefore = Geometry.base_angle(hero.anchor, recoverTime)
+    local thetaBefore = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "hero"), recoverTime)
     local recRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_race")
     assert.is_true(recRes.ok)
     assert.is_true(recRes.recovered)
     assert.are.equal(Config.RESPAWN_MODE.KEEP, recRes.mode)
 
-    assert.are.equal(1, hero.respawnCount)
-    assert.are.equal(5, hero.stats.bladeLevel)
-    assert.are.equal(50, hero.stats.bladeMaxDur)
-    assert.are.equal(3, hero.stats.bladeCount)
-    assert.are.equal(90, hero.stats.bladeSpeedDeg)
-    assert.is_near(3.0, hero.stats.bladeLength, 1e-9)
-    assert.are.equal(600, hero.stats.maxHealth)
-    assert.are.equal(600, hero.health)
-    assert.same({ 50, 50, 50 }, hero.blades)
-    assert.are.equal(Config.HELD_ITEM.FLASHBANG, hero.heldItem)
-    assert.is_near(thetaBefore, Geometry.base_angle(hero.anchor, recoverTime), 1e-6)
-    assert.is_near(recoverTime + 5.0, hero.protectedEnd, 1e-6)
-    assert.are.equal(0.0, hero.invulnerableEnd)
+    local heroRec = rt:get_player_snapshot("hero")
+    assert.are.equal(1, heroRec.respawnCount)
+    assert.are.equal(5, heroRec.stats.bladeLevel)
+    assert.are.equal(50, heroRec.stats.bladeMaxDur)
+    assert.are.equal(3, heroRec.stats.bladeCount)
+    assert.are.equal(90, heroRec.stats.bladeSpeedDeg)
+    assert.is_near(3.0, heroRec.stats.bladeLength, 1e-9)
+    assert.are.equal(600, heroRec.stats.maxHealth)
+    assert.are.equal(600, heroRec.health)
+    assert.same({ 50, 50, 50 }, heroRec.blades)
+    assert.are.equal(Config.HELD_ITEM.FLASHBANG, heroRec.heldItem)
+    assert.is_near(thetaBefore, Geometry.base_angle(CombatTestHelpers.get_anchor(host, "hero"), recoverTime), 1e-6)
+    assert.is_near(recoverTime + 5.0, heroRec.protectedEnd, 1e-6)
+    assert.are.equal(0.0, heroRec.invulnerableEnd)
 
     local charH = host:get_character("hero")
     assert.are.equal(5, charH.attrs.B_Level)
@@ -443,117 +381,153 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_false(replayNoTx.ok)
     assert.are.equal("already_restored", replayNoTx.reason)
 
-    Stats.apply_upgrade(late, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_held_item(late, Config.HELD_ITEM.POTION)
+    CombatTestHelpers.gm_upgrade(rt, "late", "lv", 1)
+    CombatTestHelpers.gm_give_item(rt, "late", Config.HELD_ITEM.POTION)
     host:set_player_position("hero", -180.0, 2.0, -180.0)
     kill_by_pvp(host, rt, "killer", "late")
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 240, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, late.state)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("late").state)
     host:tick_frames(rt, 93, 1 / 30)
 
     local lateExpired = rt:on_purchase_completed("late", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_late")
     assert.is_false(lateExpired.ok)
     assert.are.equal("grace_window_expired", lateExpired.reason)
-    assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, late.runStats)
-    assert.are.equal("", late.heldItem)
+    local lateSnap = rt:get_player_snapshot("late")
+    assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, lateSnap.runStats)
+    assert.are.equal("", lateSnap.heldItem)
   end)
 
   it("宽限期内拾取护盾或身中控制后再触发金豆保级快照恢复时，必须清零无敌与控制、授予 5s 保护且移速恢复正常", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 706 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
-    rt:on_player_join("hero", "Hero")
-    local killer = rt:get_player("killer")
-    local hero = rt:get_player("hero")
-    for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    end
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
+    rt:on_player_join("caster", "C")
+    rt:on_player_join("hero_shield", "HeroShield")
+    rt:on_player_join("hero_ctrl", "HeroCtrl")
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
-    kill_by_pvp(host, rt, "killer", "hero")
-    host:set_player_position("killer", -160.0, 2.0, 160.0)
+    -- 场景 A：宽限期内释放加速符与无敌盾后再触发金豆保级恢复，无敌与加速全部清零并授予 5s 保护
+    CombatTestHelpers.gm_upgrade(rt, "hero_shield", "lv", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero_shield", "move", 1)
+    kill_by_pvp(host, rt, "killer", "hero_shield")
+    CombatTestHelpers.park_other_players(host, rt, nil)
     host:tick_frames(rt, 240, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("hero_shield").state)
 
     host:tick_frames(rt, 30, 1 / 30)
-    local tBefore = host.now()
-    Stats.apply_invulnerable_state(hero, Config.INVULNERABLE_SHIELD_DURATION, tBefore)
-    hero.stunEnd = tBefore + 2.5
-    hero.slowEnd = tBefore + 8.0
-    hero.speedBoostEnd = tBefore + 8.0
-    hero.stats = Stats.compute(hero.permStats, hero.runStats, true, hero.isRedName, false)
-    assert.is_true(hero.invulnerableEnd > tBefore)
-    assert.is_true(hero.stats.walkSpeed < Config.BASE_WALK_SPEED)
+    CombatTestHelpers.gm_give_item(rt, "hero_shield", Config.HELD_ITEM.SPEED_BOOST)
+    assert.is_true(rt:on_intent("hero_shield", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    CombatTestHelpers.gm_give_item(rt, "hero_shield", Config.HELD_ITEM.INVULNERABLE_SHIELD)
+    assert.is_true(rt:on_intent("hero_shield", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    local shieldBefore = rt:get_player_snapshot("hero_shield")
+    assert.is_true(shieldBefore.isInvulnerable)
+    assert.is_true(shieldBefore.isSpeedBoosted)
 
-    local recRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_clear_status")
-    assert.is_true(recRes.ok)
-    assert.is_true(recRes.recovered)
+    local recShield = rt:on_purchase_completed("hero_shield", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_clear_shield")
+    assert.is_true(recShield.ok)
+    assert.is_true(recShield.recovered)
+    local recoverTimeA = host.ports.clock.now()
+    local shieldAfter = rt:get_player_snapshot("hero_shield")
+    assert.are.equal(0.0, shieldAfter.invulnerableEnd)
+    assert.are.equal(0.0, shieldAfter.speedBoostEnd)
+    assert.are.equal(0.0, shieldAfter.stunEnd)
+    assert.are.equal(0.0, shieldAfter.slowEnd)
+    assert.is_true(shieldAfter.protectedEnd >= recoverTimeA + Config.SPAWN_PROTECTED_DURATION - 1e-6)
+    local expectedSpeedA = Stats.compute(shieldAfter.permStats, shieldAfter.runStats, false, shieldAfter.isRedName).walkSpeed
+    assert.is_near(expectedSpeedA, shieldAfter.stats.walkSpeed, 1e-9)
+    local charA = host:get_character("hero_shield")
+    assert.are.equal(0.0, charA.attrs.B_InvulnerableEnd)
+    assert.are.equal(0.0, charA.attrs.B_SpeedBoostEnd)
+    assert.is_true(charA.attrs.B_ProtectedEnd >= recoverTimeA + Config.SPAWN_PROTECTED_DURATION - 1e-6)
+    assert.is_near(expectedSpeedA, charA.controller.walkSpeed, 1e-9)
 
-    local recoverTime = host.now()
-    assert.are.equal(0.0, hero.invulnerableEnd)
-    assert.are.equal(0.0, hero.stunEnd)
-    assert.are.equal(0.0, hero.slowEnd)
-    assert.are.equal(0.0, hero.speedBoostEnd)
-    assert.is_true(hero.protectedEnd >= recoverTime + Config.SPAWN_PROTECTED_DURATION - 1e-6)
+    -- 场景 B：宽限期内身中减速与眩晕控制后再触发金豆保级恢复，必须清零控制、授予 5s 保护且移速恢复正常
+    CombatTestHelpers.gm_upgrade(rt, "hero_ctrl", "lv", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero_ctrl", "move", 1)
+    kill_by_pvp(host, rt, "killer", "hero_ctrl")
+    CombatTestHelpers.park_other_players(host, rt, nil)
+    host:tick_frames(rt, 240, 1 / 30)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("hero_ctrl").state)
 
-    local expectedWalkSpeed = Stats.compute(hero.permStats, hero.runStats, false, hero.isRedName).walkSpeed
-    assert.is_near(expectedWalkSpeed, hero.stats.walkSpeed, 1e-9)
+    host:tick_frames(rt, 30, 1 / 30)
+    -- 清除出生保护以允许在宽限期内真实吃满减速与眩晕控制（不影响 deathSnapshot）
+    CombatTestHelpers.gm_reset_stats(rt, "hero_ctrl")
+    host:set_player_position("hero_ctrl", 40.0, 2.0, 40.0)
+    host:set_player_position("caster", 46.0, 2.0, 40.0)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
+    assert.is_true(rt:on_intent("caster", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
+    assert.is_true(rt:on_intent("caster", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
 
-    local charH = host:get_character("hero")
-    assert.are.equal(0.0, charH.attrs.B_InvulnerableEnd)
-    assert.are.equal(0.0, charH.attrs.B_StunEnd)
-    assert.are.equal(0.0, charH.attrs.B_SlowEnd)
-    assert.is_true(charH.attrs.B_ProtectedEnd >= recoverTime + Config.SPAWN_PROTECTED_DURATION - 1e-6)
-    assert.is_near(expectedWalkSpeed, charH.controller.walkSpeed, 1e-9)
+    local ctrlBefore = rt:get_player_snapshot("hero_ctrl")
+    assert.is_true(ctrlBefore.isSlowed)
+    assert.is_true(ctrlBefore.isStunned)
+    assert.is_true(ctrlBefore.stats.walkSpeed < Config.BASE_WALK_SPEED)
+
+    local recCtrl = rt:on_purchase_completed("hero_ctrl", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_clear_ctrl")
+    assert.is_true(recCtrl.ok)
+    assert.is_true(recCtrl.recovered)
+    local recoverTimeB = host.ports.clock.now()
+    local ctrlAfter = rt:get_player_snapshot("hero_ctrl")
+    assert.are.equal(0.0, ctrlAfter.invulnerableEnd)
+    assert.are.equal(0.0, ctrlAfter.stunEnd)
+    assert.are.equal(0.0, ctrlAfter.slowEnd)
+    assert.are.equal(0.0, ctrlAfter.speedBoostEnd)
+    assert.is_true(ctrlAfter.protectedEnd >= recoverTimeB + Config.SPAWN_PROTECTED_DURATION - 1e-6)
+
+    local expectedSpeedB = Stats.compute(ctrlAfter.permStats, ctrlAfter.runStats, false, ctrlAfter.isRedName).walkSpeed
+    assert.is_near(expectedSpeedB, ctrlAfter.stats.walkSpeed, 1e-9)
+
+    local charB = host:get_character("hero_ctrl")
+    assert.are.equal(0.0, charB.attrs.B_InvulnerableEnd)
+    assert.are.equal(0.0, charB.attrs.B_StunEnd)
+    assert.are.equal(0.0, charB.attrs.B_SlowEnd)
+    assert.is_true(charB.attrs.B_ProtectedEnd >= recoverTimeB + Config.SPAWN_PROTECTED_DURATION - 1e-6)
+    assert.is_near(expectedSpeedB, charB.controller.walkSpeed, 1e-9)
   end)
 
   it("同一次死亡周期内重复发送 PauseRespawnTimer 不得延长既有 pauseEnd，且超时或取消耗尽预算后不可无限重锁 (R-052)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 709 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
-    local killer = rt:get_player("killer")
-    local hero = rt:get_player("hero")
-    for _ = 1, 19 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    end
-    for i = 1, hero.stats.bladeCount do
-      hero.blades[i] = 0
-    end
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 19)
+    CombatTestHelpers.gm_break_all_blades(rt, "hero")
 
     kill_by_pvp(host, rt, "killer", "hero")
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 210, 1 / 30)
-    assert.is_near(1.0, hero.respawnRemain, 1e-6)
+    assert.is_near(1.0, rt:get_player_snapshot("hero").respawnRemain, 1e-6)
 
     local firstPause = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.KEEP_RESPAWN })
     assert.is_true(firstPause.ok)
-    local initialPauseEnd = hero.respawnPauseEnd
-    assert.is_near(host.now() + 15.0, initialPauseEnd, 1e-6)
+    local initialPauseEnd = rt:get_player_snapshot("hero").respawnPauseEnd
+    assert.is_near(host.ports.clock.now() + 15.0, initialPauseEnd, 1e-6)
 
     host:tick_frames(rt, 300, 1 / 30)
-    assert.is_true(hero.respawnPaused)
+    assert.is_true(rt:get_player_snapshot("hero").respawnPaused)
     local repeatWhilePaused = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.COIN_RESPAWN, duration = 15.0 })
     assert.is_false(repeatWhilePaused.ok)
     assert.are.equal("already_paused", repeatWhilePaused.reason)
-    assert.is_true(hero.respawnPaused)
-    assert.is_near(initialPauseEnd, hero.respawnPauseEnd, 1e-6)
+    local snapStillPaused = rt:get_player_snapshot("hero")
+    assert.is_true(snapStillPaused.respawnPaused)
+    assert.is_near(initialPauseEnd, snapStillPaused.respawnPauseEnd, 1e-6)
 
     host:tick_frames(rt, 150, 1 / 30)
-    assert.is_false(hero.respawnPaused)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
+    local snapTimedOut = rt:get_player_snapshot("hero")
+    assert.is_false(snapTimedOut.respawnPaused)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, snapTimedOut.state)
 
     local afterTimeout = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.KEEP_RESPAWN })
     assert.is_false(afterTimeout.ok)
     assert.are.equal("pause_lock_exhausted", afterTimeout.reason)
-    assert.is_false(hero.respawnPaused)
+    assert.is_false(rt:get_player_snapshot("hero").respawnPaused)
 
     host:tick_frames(rt, 30, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("hero").state)
     kill_by_pvp(host, rt, "killer", "hero")
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 270, 1 / 30)
@@ -562,14 +536,14 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_true(p2First.ok)
     host:tick_frames(rt, 420, 1 / 30)
     assert.is_true(rt:on_intent("hero", { kind = "CancelRespawnPause" }).ok)
-    assert.is_false(hero.respawnPaused)
+    assert.is_false(rt:get_player_snapshot("hero").respawnPaused)
 
     local p2Second = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.COIN_RESPAWN, duration = 15.0 })
     assert.is_true(p2Second.ok)
     assert.is_true(p2Second.pauseRemain <= 1.0 + 1e-5)
 
     host:tick_frames(rt, 30, 1 / 30)
-    assert.is_false(hero.respawnPaused)
+    assert.is_false(rt:get_player_snapshot("hero").respawnPaused)
     local p2Exhausted = rt:on_intent("hero", { kind = "PauseRespawnTimer" })
     assert.is_false(p2Exhausted.ok)
     assert.are.equal("pause_lock_exhausted", p2Exhausted.reason)
@@ -579,31 +553,30 @@ end)
 describe("blade100 permanent stats persistence, dirty tracking & BindToClose flush (R-053)", function()
   it("入房读取、无购买离房不写库、购买标脏后离房写库且重进保留；BindToClose 全量刷盘与失败重试保底", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 706 })
-    local rt = Runtime.new(host)
-    host.bind_to_close(function()
+    local rt = Runtime.new(host.ports)
+    host.ports.platform.bind_to_close(function()
       rt:on_close()
     end)
 
     rt:on_player_join("uA", "A")
-    assert.is_false(rt:get_player("uA").permDirty)
+    assert.is_false(rt:get_player_snapshot("uA").permDirty)
     rt:on_player_leave("uA")
     assert.are.equal(0, #host:get_perm_save_calls())
 
     rt:on_player_join("uB", "B")
-    local pB = rt:get_player("uB")
     assert.is_true(rt:on_purchase_completed("uB", Config.GOODS_ID.PERM_LV, 1, "tx_b1").ok)
     assert.is_true(rt:on_purchase_completed("uB", Config.GOODS_ID.RESPAWN_CHARM, 2, "tx_b2").ok)
-    assert.is_true(pB.permDirty)
+    assert.is_true(rt:get_player_snapshot("uB").permDirty)
     assert.are.equal(0, #host:get_perm_save_calls())
 
     rt:on_player_leave("uB")
     assert.are.equal(1, #host:get_perm_save_calls())
     assert.are.equal("uB", host:get_perm_save_calls()[1].userId)
-    assert.is_false(pB.permDirty)
+    assert.is_nil(rt:get_player_snapshot("uB"))
 
-    local rt2 = Runtime.new(host)
+    local rt2 = Runtime.new(host.ports)
     rt2:on_player_join("uB", "B")
-    local pB2 = rt2:get_player("uB")
+    local pB2 = rt2:get_player_snapshot("uB")
     assert.are.equal(1, pB2.permStats.lv)
     assert.are.equal(2, pB2.permStats.lv + 1)
     assert.are.equal(2, pB2.stats.bladeLevel)
@@ -622,15 +595,15 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
       return true
     end)
     rt:on_player_leave("uD")
-    assert.is_nil(rt:get_player("uD"))
+    assert.is_nil(rt:get_player_snapshot("uD"))
 
     host:set_save_perm_handler(nil)
     local beforeCloseWrites = #host:get_perm_save_calls()
     host:trigger_close()
     assert.are.equal(beforeCloseWrites + 2, #host:get_perm_save_calls())
-    assert.are.equal(2, host.load_perm("uC").permStats.hp)
-    assert.are.equal(1, host.load_perm("uD").permStats.cnt)
-    assert.is_false(rt:get_player("uC").permDirty)
+    assert.are.equal(2, host.ports.storage.load_perm("uC").permStats.hp)
+    assert.are.equal(1, host.ports.storage.load_perm("uD").permStats.cnt)
+    assert.is_false(rt:get_player_snapshot("uC").permDirty)
 
     local afterCloseWrites = #host:get_perm_save_calls()
     host:trigger_close()
@@ -656,33 +629,27 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
         return nil, true
       end,
     })
-    local rt = Runtime.new(host)
-    host.bind_to_close(function()
+    local rt = Runtime.new(host.ports)
+    host.ports.platform.bind_to_close(function()
       rt:on_close()
     end)
 
     rt:on_player_join("uFail", "FailUser")
     rt:on_player_join("uNew", "NewUser")
 
-    local pFail = rt:get_player("uFail")
-    local pNew = rt:get_player("uNew")
-    assert.is_true(pFail.permLoadFailed)
-    assert.is_false(pNew.permLoadFailed)
+    assert.is_true(rt:get_player_snapshot("uFail").permLoadFailed)
+    assert.is_false(rt:get_player_snapshot("uNew").permLoadFailed)
 
     local buyHp = rt:on_purchase_completed("uFail", Config.GOODS_ID.PERM_HP, 1, "tx_fail_hp")
     assert.is_false(buyHp.ok)
     assert.are.equal("perm_load_failed", buyHp.reason)
-    assert.are.equal(0, pFail.permStats.hp)
-    assert.is_false(pFail.permDirty)
+    local failSnap = rt:get_player_snapshot("uFail")
+    assert.are.equal(0, failSnap.permStats.hp)
+    assert.is_false(failSnap.permDirty)
 
     local buyCharm = rt:on_purchase_completed("uFail", Config.GOODS_ID.RESPAWN_CHARM, 1, "tx_fail_charm")
     assert.is_false(buyCharm.ok)
     assert.are.equal("perm_load_failed", buyCharm.reason)
-
-    local flushOk, flushCount, flushErr = rt.economy:flush_player(pFail, host)
-    assert.is_false(flushOk)
-    assert.are.equal(0, flushCount)
-    assert.are.equal("perm_load_failed", flushErr)
 
     rt:on_player_leave("uFail")
     assert.are.equal(0, #host:get_perm_save_calls())
@@ -693,9 +660,9 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     assert.are.equal("uNew", host:get_perm_save_calls()[1].userId)
 
     host:set_load_perm_handler(nil)
-    local rt2 = Runtime.new(host)
+    local rt2 = Runtime.new(host.ports)
     rt2:on_player_join("uFail", "FailUser")
-    local pRecovered = rt2:get_player("uFail")
+    local pRecovered = rt2:get_player_snapshot("uFail")
     assert.is_false(pRecovered.permLoadFailed)
     assert.are.equal(2, pRecovered.permStats.lv)
     assert.are.equal(1, pRecovered.permStats.cnt)
@@ -719,20 +686,18 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
         },
       },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("uLegacy1", "L1")
     rt:on_player_join("uLegacy2", "L2")
 
-    local p1 = rt:get_player("uLegacy1")
-    local p2 = rt:get_player("uLegacy2")
-    assert.are.equal(4, p1.permRespawnCharmCount)
-    assert.are.equal(2, p2.permRespawnCharmCount)
+    assert.are.equal(4, rt:get_player_snapshot("uLegacy1").permRespawnCharmCount)
+    assert.are.equal(2, rt:get_player_snapshot("uLegacy2").permRespawnCharmCount)
 
     assert.is_true(rt:on_purchase_completed("uLegacy1", Config.GOODS_ID.RESPAWN_CHARM, 1, "tx_mig_1").ok)
-    assert.are.equal(5, p1.permRespawnCharmCount)
+    assert.are.equal(5, rt:get_player_snapshot("uLegacy1").permRespawnCharmCount)
     rt:on_player_leave("uLegacy1")
 
-    local saved = host.load_perm("uLegacy1")
+    local saved = host.ports.storage.load_perm("uLegacy1")
     assert.are.equal(5, saved.permRespawnCharmCount)
     assert.is_nil(saved.permRespawnItemCount)
     assert.is_nil(saved.respawnCharms)
@@ -754,7 +719,7 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
         },
       },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     local prompted = {}
     local hud = HudController.new({
@@ -768,37 +733,41 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
       end,
     })
 
-    local origSendUi = host.send_ui
-    host.send_ui = function(uid, payload)
+    local origSendUi = host.ports.net.send_ui
+    host.ports.net.send_ui = function(uid, payload)
       origSendUi(uid, payload)
       if uid == "hero" then
         hud:on_state_message(payload)
       end
     end
-    local origBroadcastFx = host.broadcast_fx
-    host.broadcast_fx = function(events)
+    local origBroadcastFx = host.ports.net.broadcast_fx
+    host.ports.net.broadcast_fx = function(events)
       origBroadcastFx(events)
       hud:on_fx_message({ events = events })
     end
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
-    local killer = rt:get_player("killer")
-    local hero = rt:get_player("hero")
-    for _ = 1, 19 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    end
-    for i = 1, hero.stats.bladeCount do
-      hero.blades[i] = 0
-    end
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 19)
+    CombatTestHelpers.gm_break_all_blades(rt, "hero")
 
     kill_by_pvp(host, rt, "killer", "hero")
 
-    assert.is_true(hud:is_shop_item_disabled(Config.GOODS_ID.PERM_LV))
-    assert.is_true(hud:is_shop_item_disabled(Config.GOODS_ID.RESPAWN_CHARM))
-    assert.is_false(hud:is_shop_item_disabled(Config.GOODS_ID.PERM_CNT))
-    assert.is_false(hud:is_shop_item_disabled(Config.GOODS_ID.COIN_RESPAWN))
-    assert.is_false(hud:is_shop_item_disabled(Config.GOODS_ID.KEEP_RESPAWN))
+    local function is_shop_item_disabled(goodsId)
+      local items = hud:get_snapshot().shopItems
+      for _, item in ipairs(items) do
+        if item.goodsId == goodsId then
+          return item.disabled == true
+        end
+      end
+      return true
+    end
+
+    assert.is_true(is_shop_item_disabled(Config.GOODS_ID.PERM_LV))
+    assert.is_true(is_shop_item_disabled(Config.GOODS_ID.RESPAWN_CHARM))
+    assert.is_false(is_shop_item_disabled(Config.GOODS_ID.PERM_CNT))
+    assert.is_false(is_shop_item_disabled(Config.GOODS_ID.COIN_RESPAWN))
+    assert.is_false(is_shop_item_disabled(Config.GOODS_ID.KEEP_RESPAWN))
 
     local blockedLv, blockReason = hud:request_buy_shop_item(Config.GOODS_ID.PERM_LV)
     assert.is_false(blockedLv)
@@ -813,16 +782,16 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.PERM_CNT))
     assert.are.equal(Config.GOODS_ID.PERM_CNT, prompted[1])
     assert.is_true(rt:on_purchase_completed("hero", Config.GOODS_ID.PERM_CNT, 1, "tx_ui_cnt").ok)
-    assert.is_true(hud:is_shop_item_disabled(Config.GOODS_ID.PERM_CNT))
+    assert.is_true(is_shop_item_disabled(Config.GOODS_ID.PERM_CNT))
 
     assert.is_true(hud:request_paid_respawn(Config.RESPAWN_MODE.KEEP))
-    assert.is_true(hero.respawnPaused)
-    assert.is_true(hud:get_respawn_state().isPaused)
+    assert.is_true(rt:get_player_snapshot("hero").respawnPaused)
+    assert.is_true(hud:get_snapshot().respawnState.isPaused)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, prompted[2])
 
     hud:cancel_paid_respawn()
-    assert.is_false(hero.respawnPaused)
-    assert.is_false(hud:get_respawn_state().isPaused)
+    assert.is_false(rt:get_player_snapshot("hero").respawnPaused)
+    assert.is_false(hud:get_snapshot().respawnState.isPaused)
   end)
 
   it("SeHost 接入 CommodityService.GoodsPurchaseCompleted、Blade100_Perm_v1 读写与 LoseClient/BindToClose 刷盘", function()
@@ -840,14 +809,14 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     local p1 = driver.add_player("u1", "u1")
     assert.are.same({ "Blade100_Perm_v1" }, driver.dataStoreNames)
     local p2 = driver.add_player("u2", "u2")
-    local r1 = started.runtime:get_player("u1")
+    local r1 = started.runtime:get_player_snapshot("u1")
     assert.are.equal(2, r1.stats.bladeLevel)
     assert.are.equal(1, r1.permRespawnCharmCount)
 
     driver.fire_goods_purchase(Config.GOODS_ID.PERM_HP, 1, p1)
     driver.fire_goods_purchase(Config.GOODS_ID.PERM_SPD, 2, p2)
-    assert.are.equal(1, r1.permStats.hp)
-    assert.are.equal(2, started.runtime:get_player("u2").permStats.spd)
+    assert.are.equal(1, started.runtime:get_player_snapshot("u1").permStats.hp)
+    assert.are.equal(2, started.runtime:get_player_snapshot("u2").permStats.spd)
 
     p1.LoseClient:Fire()
     assert.are.equal(1, #driver.storeSets)
@@ -873,10 +842,9 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
       return origGetAsync(ds, key)
     end
     local pErr = driver.add_player("uErr", "uErr")
-    local rErr = started.runtime:get_player("uErr")
-    assert.is_true(rErr.permLoadFailed)
+    assert.is_true(started.runtime:get_player_snapshot("uErr").permLoadFailed)
     driver.fire_goods_purchase(Config.GOODS_ID.PERM_LEN, 1, pErr)
-    assert.are.equal(0, rErr.permStats.len)
+    assert.are.equal(0, started.runtime:get_player_snapshot("uErr").permStats.len)
     local setsBeforeErrLeave = #driver.storeSets
     pErr.LoseClient:Fire()
     driver.run_close_callbacks()
@@ -939,5 +907,75 @@ describe("Economy 独立纯效果指令与复活暂停锁单一所有权契约",
     local dupRes = eco:process_purchase(player, "solo_1", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_pure_1", 112.0)
     assert.is_false(dupRes.ok)
     assert.is_true(dupRes.duplicate)
+  end)
+
+  it("Economy 仅消费 storage 窄子端口即可完成永久强化读写与批量刷盘 (#140)", function()
+    local eco = Economy.new()
+    local savedByUid = {
+      u_narrow = {
+        version = 1,
+        permStats = { lv = 2, cnt = 1, len = 0, spd = 0, mov = 0, hp = 3 },
+        permRespawnCharmCount = 1,
+      },
+    }
+    local storagePort = setmetatable({
+      load_perm = function(uid)
+        return savedByUid[uid], true
+      end,
+      save_perm = function(uid, rec)
+        savedByUid[uid] = rec
+        return true, nil
+      end,
+    }, {
+      __index = function(_, key)
+        error("Economy 不得访问非 storage 子端口字段: " .. tostring(key))
+      end,
+    })
+
+    local permStats, charms, dirty, loadOk = eco:load_player_perm(storagePort, "u_narrow")
+    assert.is_true(loadOk)
+    assert.is_false(dirty)
+    assert.are.equal(2, permStats.lv)
+    assert.are.equal(3, permStats.hp)
+    assert.are.equal(1, charms)
+
+    local player = {
+      userId = "u_narrow",
+      state = Config.PLAYER_STATE.ALIVE,
+      permStats = permStats,
+      permRespawnCharmCount = charms,
+      permDirty = false,
+      permLoadFailed = false,
+      runStats = Stats.copy_stats(nil),
+      stats = Stats.compute(permStats, nil, false),
+      health = 500,
+      blades = {},
+    }
+    local buyRes = eco:process_purchase(player, "u_narrow", Config.GOODS_ID.PERM_LV, 1, "tx_narrow_1", 10.0)
+    assert.is_true(buyRes.ok)
+    local ok, cnt = eco:flush_player(player, storagePort)
+    assert.is_true(ok)
+    assert.are.equal(1, cnt)
+    assert.are.equal(3, savedByUid.u_narrow.permStats.lv)
+
+    local buyRes2 = eco:process_purchase(player, "u_narrow", Config.GOODS_ID.RESPAWN_CHARM, 1, "tx_narrow_2", 11.0)
+    assert.is_true(buyRes2.ok)
+    local allRes = eco:flush_all({ u_narrow = player }, storagePort)
+    assert.are.equal(1, allRes.savedCount)
+    assert.are.equal(0, allRes.failedCount)
+    assert.are.equal(2, savedByUid.u_narrow.permRespawnCharmCount)
+
+    -- permLoadFailed 标记保护：直接刷盘也必须被拒绝并报错 perm_load_failed
+    local failedPlayer = {
+      userId = "u_fail_direct",
+      permStats = Stats.copy_stats(nil),
+      permRespawnCharmCount = 0,
+      permDirty = true,
+      permLoadFailed = true,
+    }
+    local flushOk, flushCount, flushErr = eco:flush_player(failedPlayer, storagePort)
+    assert.is_false(flushOk)
+    assert.are.equal(0, flushCount)
+    assert.are.equal("perm_load_failed", flushErr)
   end)
 end)
