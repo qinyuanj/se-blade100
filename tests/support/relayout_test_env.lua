@@ -136,8 +136,17 @@ function M.make_relayout_env(opts)
     },
   }
 
+  local initialCameraViewport = { x = camW, y = camH }
+  if opts.cameraViewport == false then
+    initialCameraViewport = nil
+  elseif opts.cameraViewport ~= nil then
+    initialCameraViewport = opts.cameraViewport
+  end
+
   local cameraService = {
-    ViewportSize = { x = camW, y = camH },
+    ViewportSize = initialCameraViewport,
+    LiveCamera = opts.liveCameraViewport and { ViewportSize = opts.liveCameraViewport } or nil,
+    MainCamera = opts.mainCameraViewport and { ViewportSize = opts.mainCameraViewport } or nil,
     WorldToScreenPoint = function(...)
       if opts.worldToScreenPoint then
         return opts.worldToScreenPoint(sw, sh, camW, camH, ...)
@@ -184,7 +193,7 @@ function M.make_relayout_env(opts)
       FrameUpdate = frameSignal,
       IsStudio = function() return opts.isStudio == true end,
     },
-    CommodityService = {
+    CommodityService = opts.commodityService or {
       ShowGoodsPurchasePanel = function(_, _player, goodsId)
         promptedGoods[#promptedGoods + 1] = goodsId
       end,
