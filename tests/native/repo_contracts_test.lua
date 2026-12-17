@@ -655,6 +655,52 @@ describe("repo mechanical contracts", function()
     assert.are.same({ "Arena", "new" }, sorted_keys(CombatArenaApi))
     assert.is_function(Stats.count_alive_blades)
 
+    -- 锁定 Arena 公开方法表面严格白名单，防止低阶冰块/掉落过程出口回流 (#139)
+    local arenaPublicMethods = {}
+    for k, v in pairs(CombatArenaApi.Arena) do
+      if k ~= "__index" and type(v) == "function" then
+        arenaPublicMethods[#arenaPublicMethods + 1] = k
+      end
+    end
+    table.sort(arenaPublicMethods)
+    assert.are.same({
+      "clear_gm_ice",
+      "clear_player",
+      "collect_drop_ids",
+      "expire_drops",
+      "get_drop_count",
+      "get_drop_view",
+      "get_ice_count",
+      "get_ice_view",
+      "has_drops",
+      "has_ice_blocks",
+      "new",
+      "pick_spawn_position",
+      "remove_drop",
+      "spawn_drop",
+      "spawn_gm_ice",
+      "spawn_ice_drop",
+      "spawn_kill_drops",
+      "step_ice_combat",
+      "step_ice_refill",
+      "step_pickups",
+      "step_pvp",
+    }, arenaPublicMethods, "Arena 公开方法表面须收敛为高阶战场步进、高阶掉落生成、受控 GM 操作与只读视图查询")
+    for _, forbiddenMethod in ipairs({
+      "tick_ice_refill",
+      "target_ice_count",
+      "recycle_idle_ice",
+      "refill_ice",
+      "roll_ice_drop",
+      "build_ice_drop_spec",
+      "build_kill_drop_specs",
+    }) do
+      assert.is_nil(
+        CombatArenaApi.Arena[forbiddenMethod],
+        "Arena 禁止重新暴露已收敛的低阶过程方法: " .. forbiddenMethod
+      )
+    end
+
     local ServerAppApi = require("server.app.api")
     assert.is_table(ServerAppApi.Runtime)
     assert.is_table(ServerAppApi.SeHost)
@@ -672,16 +718,20 @@ describe("repo mechanical contracts", function()
     )
 
     local ClientAppApi = require("client.app.api")
-    assert.are.same({ "Bootstrap", "SePlatformHost", "start" }, sorted_keys(ClientAppApi))
-    assert.is_function(ClientAppApi.SePlatformHost.get_env)
-    assert.is_function(ClientAppApi.SePlatformHost.poll_viewport_size)
-    assert.is_function(ClientAppApi.SePlatformHost.get_viewport_size)
-    assert.is_function(ClientAppApi.SePlatformHost.get_eui_manager)
-    assert.is_function(ClientAppApi.SePlatformHost.get_eui_root)
-    assert.is_function(ClientAppApi.SePlatformHost.make_show_tips_fn)
-    assert.is_function(ClientAppApi.SePlatformHost.prompt_goods)
-    assert.is_function(ClientAppApi.SePlatformHost.resolve_is_studio)
-    assert.is_function(ClientAppApi.SePlatformHost.disconnect_handle)
+    assert.are.same(
+      { "Bootstrap", "start" },
+      sorted_keys(ClientAppApi),
+      "client.app.api 模块门面仅允许导出 Bootstrap 与 start，SePlatformHost 须下沉为模块内部私有单元"
+    )
+    assert.is_table(ClientAppApi.Bootstrap)
+    assert.is_function(ClientAppApi.start)
+    assert.is_nil(ClientAppApi.SePlatformHost)
+
+    local clientAppApiSrc = strip_comments_only(read_text("client/app/api.lua"))
+    assert.is_nil(
+      clientAppApiSrc:match('require%s*%(?%s*["\']client%.app%.se_platform_host["\']'),
+      "client/app/api.lua 不得引用或导出内部私有单元 client.app.se_platform_host"
+    )
 
     local probeAdapter = SeWorldAdapter.new({ env = {}, isStudio = false })
     assert.are.same(
@@ -714,9 +764,68 @@ describe("repo mechanical contracts", function()
       platformHostSrc:match('require%s*%(?%s*["\']client%.world_fx'),
       "client/app/se_platform_host.lua 不得耦合 client.world_fx"
     )
+    assert.is_nil(
+      platformHostSrc:match('require%s*%(?%s*["\']common%.packages%.spoke'),
+      "client/app/se_platform_host.lua 不得引入 common.packages.spoke"
+    )
+
+    local SePlatformHostInternal = require("client.app.se_platform_host")
+    for _, forbiddenHelper in ipairs({ "safe_get", "safe_set", "get_service_safe", "is_object_like" }) do
+      assert.is_nil(
+        SePlatformHostInternal[forbiddenHelper],
+        "client/app/se_platform_host.lua 不得对外暴露底层防御辅助函数: " .. forbiddenHelper
+      )
+    end
+    for _, unitTestPath in ipairs(list_lua_files("tests/unit/blade100")) do
+      local unitSrc = strip_comments_only(read_text(unitTestPath))
+      assert.is_nil(
+        unitSrc:match('require%s*%(?%s*["\']client%.app%.se_platform_host["\']'),
+        unitTestPath .. " 不得绕过 client.app.api 直接测试内部私有单元 client.app.se_platform_host，须经 Bootstrap Seam 验证"
+      )
+    end
 
     local HudApi = require("client.hud.api")
     assert.are.same({ "HudController", "SessionUiTips", "UiHudView" }, sorted_keys(HudApi))
+
+    assert.are.same(
+      {
+        "__index",
+        "cancel_paid_respawn",
+        "get_snapshot",
+        "new",
+        "on_fx_message",
+        "on_state_message",
+        "request_buy_shop_item",
+        "request_paid_respawn",
+        "request_use_held_item",
+        "set_leaderboard_open",
+        "set_local_user_id",
+        "step",
+        "step_frame",
+        "step_time",
+      },
+      sorted_keys(HudApi.HudController),
+      "HudController 公开表面仅允许统一只读快照 get_snapshot 与命令/事件入口，禁止回流碎片读模型 getter"
+    )
+    for _, removedGetter in ipairs({
+      "get_hud_state",
+      "get_blade_mask",
+      "get_respawn_state",
+      "get_leader_state",
+      "get_leaderboards",
+      "get_local_user_id",
+      "is_leaderboard_open",
+      "is_combat_hud_suppressed",
+      "get_control_status",
+      "get_shop_items",
+      "get_shop_item",
+      "is_shop_item_disabled",
+    }) do
+      assert.is_nil(
+        HudApi.HudController[removedGetter],
+        "HudController 禁止回流已移除的碎片读模型 getter: " .. removedGetter
+      )
+    end
 
     local hudApiSrc = strip_comments_only(read_text("client/hud/api.lua"))
     assert.is_nil(
@@ -1286,7 +1395,7 @@ describe("repo mechanical contracts", function()
 
     local hud = HudController.new({ localUserId = "p1" })
     hud:on_state_message(payload)
-    local stored = hud:get_respawn_state()
+    local stored = hud:get_snapshot().respawnState
 
     local missing = {}
     for k, v in pairs(payload) do

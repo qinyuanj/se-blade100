@@ -142,7 +142,7 @@ local function compare_idle_candidates(a, b)
   return tostring(a.id) < tostring(b.id)
 end
 
-function IceField.recycle_idle(field, now, alivePositions, onRemoved, opts)
+function IceField.recycle_idle(field, now, alivePositions, onRemoved, opts, userCtx)
   local tNow = now or 0.0
   local l0Ttl = (opts and opts.l0Ttl) or Config.ICE_IDLE_TTL_SEC or 45.0
   local poiTtl = (opts and opts.poiTtl) or Config.ICE_POI_IDLE_TTL_SEC or 35.0
@@ -198,7 +198,7 @@ function IceField.recycle_idle(field, now, alivePositions, onRemoved, opts)
     SpatialGrid.remove(field.grid, block)
     field.hitCooldowns[id] = nil
     if onRemoved then
-      onRemoved(id, block)
+      onRemoved(id, block, userCtx)
     end
   end
   return nRecycle
@@ -227,7 +227,7 @@ local function collect_held_stock_counts(blocks, worldDrops)
   return counts
 end
 
-function IceField.refill(field, target, alivePositions, rand, onSpawn, opts)
+function IceField.refill(field, target, alivePositions, rand, onSpawn, opts, userCtx)
   local quota = Spawner.refill_quota(field.count, target)
   if quota <= 0 then
     return 0
@@ -300,7 +300,7 @@ function IceField.refill(field, target, alivePositions, rand, onSpawn, opts)
         stockCounts[reward.id] = stockCounts[reward.id] + 1
       end
       if onSpawn then
-        onSpawn(block)
+        onSpawn(block, userCtx)
       end
       spawned = spawned + 1
     end
@@ -317,12 +317,21 @@ function IceField.tick_refill(field)
   return true
 end
 
-function IceField.step_refill(field, target, alivePositionsOrFn, rand, onSpawn, opts)
+function IceField.step_refill(field, playerCount, alivePositionsOrFn, rand, opts, onSpawn, onRemoved, userCtx)
   if not IceField.tick_refill(field) then
-    return 0, false
+    return 0, false, 0
   end
-  local alivePositions = type(alivePositionsOrFn) == "function" and alivePositionsOrFn() or alivePositionsOrFn
-  return IceField.refill(field, target, alivePositions, rand, onSpawn, opts), true
+  local tNow = 0.0
+  if type(opts) == "number" then
+    tNow = opts
+  elseif type(opts) == "table" then
+    tNow = opts.now or 0.0
+  end
+  local target = Spawner.target_ice_count(playerCount)
+  local alivePositions = type(alivePositionsOrFn) == "function" and alivePositionsOrFn(userCtx) or alivePositionsOrFn
+  local recycled = IceField.recycle_idle(field, tNow, alivePositions, onRemoved, nil, userCtx)
+  local spawned = IceField.refill(field, target, alivePositions, rand, onSpawn, opts, userCtx)
+  return spawned, true, recycled
 end
 
 function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)

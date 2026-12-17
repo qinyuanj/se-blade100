@@ -794,11 +794,21 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
 
     kill_by_pvp(host, rt, "killer", "hero")
 
-    assert.is_true(hud:is_shop_item_disabled(Config.GOODS_ID.PERM_LV))
-    assert.is_true(hud:is_shop_item_disabled(Config.GOODS_ID.RESPAWN_CHARM))
-    assert.is_false(hud:is_shop_item_disabled(Config.GOODS_ID.PERM_CNT))
-    assert.is_false(hud:is_shop_item_disabled(Config.GOODS_ID.COIN_RESPAWN))
-    assert.is_false(hud:is_shop_item_disabled(Config.GOODS_ID.KEEP_RESPAWN))
+    local function is_shop_item_disabled(goodsId)
+      local items = hud:get_snapshot().shopItems
+      for _, item in ipairs(items) do
+        if item.goodsId == goodsId then
+          return item.disabled == true
+        end
+      end
+      return true
+    end
+
+    assert.is_true(is_shop_item_disabled(Config.GOODS_ID.PERM_LV))
+    assert.is_true(is_shop_item_disabled(Config.GOODS_ID.RESPAWN_CHARM))
+    assert.is_false(is_shop_item_disabled(Config.GOODS_ID.PERM_CNT))
+    assert.is_false(is_shop_item_disabled(Config.GOODS_ID.COIN_RESPAWN))
+    assert.is_false(is_shop_item_disabled(Config.GOODS_ID.KEEP_RESPAWN))
 
     local blockedLv, blockReason = hud:request_buy_shop_item(Config.GOODS_ID.PERM_LV)
     assert.is_false(blockedLv)
@@ -813,16 +823,16 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.PERM_CNT))
     assert.are.equal(Config.GOODS_ID.PERM_CNT, prompted[1])
     assert.is_true(rt:on_purchase_completed("hero", Config.GOODS_ID.PERM_CNT, 1, "tx_ui_cnt").ok)
-    assert.is_true(hud:is_shop_item_disabled(Config.GOODS_ID.PERM_CNT))
+    assert.is_true(is_shop_item_disabled(Config.GOODS_ID.PERM_CNT))
 
     assert.is_true(hud:request_paid_respawn(Config.RESPAWN_MODE.KEEP))
     assert.is_true(hero.respawnPaused)
-    assert.is_true(hud:get_respawn_state().isPaused)
+    assert.is_true(hud:get_snapshot().respawnState.isPaused)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, prompted[2])
 
     hud:cancel_paid_respawn()
     assert.is_false(hero.respawnPaused)
-    assert.is_false(hud:get_respawn_state().isPaused)
+    assert.is_false(hud:get_snapshot().respawnState.isPaused)
   end)
 
   it("SeHost 接入 CommodityService.GoodsPurchaseCompleted、Blade100_Perm_v1 读写与 LoseClient/BindToClose 刷盘", function()

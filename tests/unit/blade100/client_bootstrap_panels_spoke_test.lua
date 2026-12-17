@@ -894,7 +894,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
   it("首帧前初始 localUserId 为空时，状态与特效消息分发前即时回填 localUserId", function()
     local fx1 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r1 = ClientInit.start({ env = fx1.env, isStudio = false })
-    assert.is_nil(r1.hud:get_local_user_id())
+    assert.is_nil(r1.hud:get_snapshot().localUserId)
 
     fx1.players[1].UserId = "p_late_state"
     fx1.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
@@ -907,14 +907,14 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
       respawnBoard = {},
     }))
-    assert.are.equal("p_late_state", r1.hud:get_local_user_id())
+    assert.are.equal("p_late_state", r1.hud:get_snapshot().localUserId)
     r1.views.leaderboard:Open("kill")
     assert.are.equal("我", fx1.byName.label_rowTag_2.Text)
     ClientInit.Destroy()
 
     local fx2 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r2 = ClientInit.start({ env = fx2.env, isStudio = false })
-    assert.is_nil(r2.hud:get_local_user_id())
+    assert.is_nil(r2.hud:get_snapshot().localUserId)
 
     fx2.players[1].UserId = "p_late_fx"
     fx2.fxSignal:Fire({
@@ -923,7 +923,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
     })
     fx2.frameSignal:Fire()
-    assert.are.equal("p_late_fx", r2.hud:get_local_user_id())
+    assert.are.equal("p_late_fx", r2.hud:get_snapshot().localUserId)
     assert.are.equal("双杀！", fx2.byName.KillCalloutText.Text)
   end)
 

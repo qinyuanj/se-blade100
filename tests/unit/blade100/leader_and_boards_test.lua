@@ -224,7 +224,7 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
       local function step_client()
         frameCb()
         local snapshots, lx, ly, lz = renderer:on_frame()
-        arrowSink[#arrowSink + 1] = tracker:compute(renderer.hud:get_leader_state(), snapshots, nil, lx, ly, lz)
+        arrowSink[#arrowSink + 1] = tracker:compute(renderer.hud:get_snapshot().leaderState, snapshots, nil, lx, ly, lz)
       end
       return renderer, step_client
     end
@@ -582,7 +582,7 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(syncedBase + 1, count_room_board_msgs())
 
-    local boards = hud:get_leaderboards()
+    local boards = hud:get_snapshot().leaderboards
     assert.is_not_nil(boards)
     local roomKill = boards.boards.kill.room
     local roomRespawn = boards.boards.respawn.room
@@ -816,7 +816,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.is_true(host:get_board_top_reads() >= 2)
     rt:on_player_join("u1", "P1")
     host:tick_frames(rt, 90, 1 / 30)
-    local boardsInit = hud:get_leaderboards()
+    local boardsInit = hud:get_snapshot().leaderboards
     assert.is_not_nil(boardsInit)
     assert.are.equal(2, #boardsInit.boards.kill.global)
     assert.are.equal("champ_1", boardsInit.boards.kill.global[1].userId)
@@ -839,7 +839,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.is_true(host:get_board_top_reads() >= readsBefore + 2)
 
     host:tick_frames(rt, 90, 1 / 30)
-    local boardsAfter = hud:get_leaderboards()
+    local boardsAfter = hud:get_snapshot().leaderboards
     assert.are.equal("new_king", boardsAfter.boards.kill.global[1].userId)
     assert.are.equal(150, boardsAfter.boards.kill.global[1].score)
     assert.are.equal("new_phoenix", boardsAfter.boards.respawn.global[1].userId)

@@ -65,34 +65,37 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
   it("双池 3D 冰块刷新同时覆盖 L0 避障随机点与 L0/L1/L2 POI 锚点，且 L2/L1 高台稳定产出高权重稀有冰块", function()
     local arena = Arena.new()
     local rng = Rng.new(6803)
-    local target = arena:target_ice_count(30)
 
     local byLayer = { [0] = 0, [1] = 0, [2] = 0 }
     local rareByLayer = { [0] = 0, [1] = 0, [2] = 0 }
     local highValueOnUpper = 0
+    local function on_spawn(block)
+      local ix, iy, iz = block.x, block.y, block.z
+      assert.is_true(math.abs(ix) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
+      assert.is_true(math.abs(iz) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
+      assert.is_false(SpatialTopology.is_point_blocked(ix, iy, iz, Config.ICE_BLOCK_RADIUS))
 
-    for _ = 1, 8 do
-      arena:refill_ice(target, {}, rng.nextFloat, function(block)
-        local ix, iy, iz = block.x, block.y, block.z
-        assert.is_true(math.abs(ix) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
-        assert.is_true(math.abs(iz) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
-        assert.is_false(SpatialTopology.is_point_blocked(ix, iy, iz, Config.ICE_BLOCK_RADIUS))
+      local layer = SpatialTopology.get_layer_index(iy)
+      assert.is_near(SpatialTopology.FLOOR_LEVELS[layer + 1], iy, 1e-6)
+      byLayer[layer] = byLayer[layer] + 1
+      if block.kind == Config.ICE_KIND.RARE then
+        rareByLayer[layer] = rareByLayer[layer] + 1
+      end
+      if layer >= 1 and (
+        block.rewardId == Config.HELD_ITEM.INVULNERABLE_SHIELD
+        or block.rewardId == Config.HELD_ITEM.SPEED_BOOST
+        or block.rewardId == Config.HELD_ITEM.POTION
+        or block.rewardId == Config.HELD_ITEM.FLASHBANG
+      ) then
+        highValueOnUpper = highValueOnUpper + 1
+      end
+    end
 
-        local layer = SpatialTopology.get_layer_index(iy)
-        assert.is_near(SpatialTopology.FLOOR_LEVELS[layer + 1], iy, 1e-6)
-        byLayer[layer] = byLayer[layer] + 1
-        if block.kind == Config.ICE_KIND.RARE then
-          rareByLayer[layer] = rareByLayer[layer] + 1
-        end
-        if layer >= 1 and (
-          block.rewardId == Config.HELD_ITEM.INVULNERABLE_SHIELD
-          or block.rewardId == Config.HELD_ITEM.SPEED_BOOST
-          or block.rewardId == Config.HELD_ITEM.POTION
-          or block.rewardId == Config.HELD_ITEM.FLASHBANG
-        ) then
-          highValueOnUpper = highValueOnUpper + 1
-        end
-      end)
+    for cycle = 1, 8 do
+      local now = cycle * Config.ICE_REFILL_INTERVAL
+      for _ = 1, Config.ICE_REFILL_TICKS do
+        arena:step_ice_refill(30, {}, rng.nextFloat, now, on_spawn)
+      end
     end
 
     assert.is_true(byLayer[0] > 0)
@@ -122,17 +125,18 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     assert.is_not_nil(iceDrop)
     assert.is_near(SpatialTopology.L2_Y, iceDrop.y, 1e-6)
 
+    local probeArena = Arena.new()
     local victimL1 = {
       userId = "victim_l1",
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
     }
-    local killSpecsL1 = rt.arena:build_kill_drop_specs(
-      victimL1, 54.0, SpatialTopology.L1_Y, -54.0, host.rand, { shutdown = true }
+    local killDropsL1 = probeArena:spawn_kill_drops(
+      victimL1, 54.0, SpatialTopology.L1_Y, -54.0, host.rand, host.now(), { shutdown = true }
     )
-    assert.is_not_nil(killSpecsL1)
-    assert.are.equal(Config.KILL_DROP_MAX_COUNT + Config.SHUTDOWN_EXTRA_DROP_COUNT, #killSpecsL1)
-    for i = 1, #killSpecsL1 do
-      assert.is_near(SpatialTopology.L1_Y, killSpecsL1[i].y, 1e-6)
+    assert.is_not_nil(killDropsL1)
+    assert.are.equal(Config.KILL_DROP_MAX_COUNT + Config.SHUTDOWN_EXTRA_DROP_COUNT, #killDropsL1)
+    for i = 1, #killDropsL1 do
+      assert.is_near(SpatialTopology.L1_Y, killDropsL1[i].y, 1e-6)
     end
 
     local victimPillar = {
@@ -140,11 +144,11 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       runStats = { lv = 2, cnt = 2, spd = 1, len = 0, move = 0, hp = 0 },
     }
     for _ = 1, 20 do
-      local specs = rt.arena:build_kill_drop_specs(
-        victimPillar, 43.2, SpatialTopology.L0_Y, 46.5, host.rand, { shutdown = true }
+      local drops = probeArena:spawn_kill_drops(
+        victimPillar, 43.2, SpatialTopology.L0_Y, 46.5, host.rand, host.now(), { shutdown = true }
       )
-      for i = 1, #specs do
-        local sp = specs[i]
+      for i = 1, #drops do
+        local sp = drops[i]
         assert.is_near(SpatialTopology.L0_Y, sp.y, 1e-6)
         assert.is_true(math.abs(sp.x) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
         assert.is_true(math.abs(sp.z) <= SpatialTopology.SAFE_HALF_EXTENT + 1e-6)
@@ -181,15 +185,15 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
         rewardKind = "held",
         rewardId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
       }
-      local iceSpec = rt.arena:build_ice_drop_spec(iceEdgeL2.id, iceEdgeL2, host.rand)
-      assert.is_near(SpatialTopology.L2_Y, iceSpec.y, 1e-6)
-      assert.is_true(SpatialTopology.is_point_supported(iceSpec.x, iceSpec.y, iceSpec.z, 0.4))
+      local iceDrop = rt.arena:spawn_ice_drop(iceEdgeL2.id, iceEdgeL2, host.rand, host.now())
+      assert.is_near(SpatialTopology.L2_Y, iceDrop.y, 1e-6)
+      assert.is_true(SpatialTopology.is_point_supported(iceDrop.x, iceDrop.y, iceDrop.z, 0.4))
 
-      local killSpecs = rt.arena:build_kill_drop_specs(
-        victimL2Edge, 6.6, SpatialTopology.L2_Y, 6.6, host.rand, { shutdown = true }
+      local killDrops = rt.arena:spawn_kill_drops(
+        victimL2Edge, 6.6, SpatialTopology.L2_Y, 6.6, host.rand, host.now(), { shutdown = true }
       )
-      for i = 1, #killSpecs do
-        local sp = killSpecs[i]
+      for i = 1, #killDrops do
+        local sp = killDrops[i]
         assert.is_near(SpatialTopology.L2_Y, sp.y, 1e-6)
         assert.is_true(SpatialTopology.is_point_supported(sp.x, sp.y, sp.z, 0.4))
       end
@@ -200,11 +204,11 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
     }
     for _ = 1, 20 do
-      local killSpecsL1 = rt.arena:build_kill_drop_specs(
-        victimL1Edge, 25.6, SpatialTopology.L1_Y, -18.4, host.rand, { shutdown = false }
+      local killDropsL1 = rt.arena:spawn_kill_drops(
+        victimL1Edge, 25.6, SpatialTopology.L1_Y, -18.4, host.rand, host.now(), { shutdown = false }
       )
-      for i = 1, #killSpecsL1 do
-        local sp = killSpecsL1[i]
+      for i = 1, #killDropsL1 do
+        local sp = killDropsL1[i]
         assert.is_near(SpatialTopology.L1_Y, sp.y, 1e-6)
         assert.is_true(SpatialTopology.is_point_supported(sp.x, sp.y, sp.z, 0.4))
       end
@@ -228,18 +232,18 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
           rewardKind = "held",
           rewardId = Config.HELD_ITEM.TELEPORT,
         }
-        local iceSpecSw = rt.arena:build_ice_drop_spec(iceSw.id, iceSw, host.rand)
-        assert.is_near(SpatialTopology.L1_Y, iceSpecSw.y, 1e-6)
+        local iceDropSw = rt.arena:spawn_ice_drop(iceSw.id, iceSw, host.rand, host.now())
+        assert.is_near(SpatialTopology.L1_Y, iceDropSw.y, 1e-6)
         assert.is_true(
-          SpatialTopology.is_point_supported(iceSpecSw.x, iceSpecSw.y, iceSpecSw.z, 0.4),
-          string.format("SW %s ice drop (%f, %f) fell into chasm", pt.id, iceSpecSw.x, iceSpecSw.z)
+          SpatialTopology.is_point_supported(iceDropSw.x, iceDropSw.y, iceDropSw.z, 0.4),
+          string.format("SW %s ice drop (%f, %f) fell into chasm", pt.id, iceDropSw.x, iceDropSw.z)
         )
 
-        local killSpecsSw = rt.arena:build_kill_drop_specs(
-          victimL1Edge, pt.x, SpatialTopology.L1_Y, pt.z, host.rand, { shutdown = true }
+        local killDropsSw = rt.arena:spawn_kill_drops(
+          victimL1Edge, pt.x, SpatialTopology.L1_Y, pt.z, host.rand, host.now(), { shutdown = true }
         )
-        for i = 1, #killSpecsSw do
-          local sp = killSpecsSw[i]
+        for i = 1, #killDropsSw do
+          local sp = killDropsSw[i]
           assert.is_near(SpatialTopology.L1_Y, sp.y, 1e-6)
           assert.is_true(
             SpatialTopology.is_point_supported(sp.x, sp.y, sp.z, 0.4),
