@@ -1,9 +1,9 @@
--- SeWorldAdapter 的 visuals 端口私有实现：负责 3D 刀阵、头顶道具、加速拖尾、调试标记、SceneGui 徽章与掉落物悬浮渲染
+-- WorldAdapter 的 visuals 端口私有实现：负责 3D 刀阵、头顶道具、加速拖尾、调试标记、SceneGui 徽章与掉落物悬浮渲染
 
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
-local Common = require("client.world_fx.se_adapter_common")
+local Common = require("client.world_fx.adapter_common")
 
 local ATTR_DROP_REWARD_ID = Common.ATTR_DROP_REWARD_ID
 local VIEW_DIST_SQ = Common.VIEW_DIST_SQ
@@ -17,7 +17,7 @@ local resolve_enum_member = Common.resolve_enum_member
 local acquire_slot_map = Common.acquire_slot_map
 local get_kind_pool = Common.get_kind_pool
 
-local SeVisualsPort = {}
+local VisualsPort = {}
 
 local function dispose_render_unit_cache(cache)
   for unit in pairs(cache) do
@@ -42,7 +42,7 @@ local function dispose_effect_unit(unit)
   end
 end
 
-function SeVisualsPort.create(ctx, worldBridge)
+function VisualsPort.create(ctx, worldBridge)
   local e = ctx.env
   local World = ctx.World
   local Players = ctx.Players
@@ -1175,4 +1175,4 @@ function SeVisualsPort.create(ctx, worldBridge)
   }
 end
 
-return SeVisualsPort
+return VisualsPort

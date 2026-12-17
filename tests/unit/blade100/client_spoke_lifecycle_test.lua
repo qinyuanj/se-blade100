@@ -1,6 +1,6 @@
 local Config = require("common.kernel.api").Config
 local ClientInit = require("client.app.api").Bootstrap
-local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+local WorldAdapter = require("client.world_fx.api").WorldAdapter
 local spoke = require("common.packages.spoke.api")
 
 local function make_countable_signal()
@@ -344,7 +344,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
         caps = {},
       })
       assert.is_true(fx.frameSignal:count() > 0)
-      assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount(), "localChar 应仅有一份唯一真源属性监听")
+      assert.are.equal(#WorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount(), "localChar 应仅有一份唯一真源属性监听")
       assert.is_true(fx.dummyUnit._totalAttrConnCount() > 0)
       assert.is_true(fx.botUnit._totalAttrConnCount() > 0)
 
@@ -678,17 +678,17 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_false(renderer.hud.signals.combatHudSuppressed:now())
   end)
 
-  it("SeWorldAdapter 独立使用（默认直连真实 spoke）支持唯一本地属性监听与 destroy 完整归零", function()
+  it("WorldAdapter 独立使用（默认直连真实 spoke）支持唯一本地属性监听与 destroy 完整归零", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
 
     local attrs1 = adapter.world.get_local_char_attrs()
     assert.are.equal(15, attrs1[Config.ATTRS.MASK])
-    assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
+    assert.are.equal(#WorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
     local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
     assert.is_true(#inputs >= 1)
-    assert.are.equal(#SeWorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
+    assert.are.equal(#WorldAdapter.ATTR_KEYS, fx.localChar._totalAttrConnCount())
 
     fx.localChar:SetAttribute(Config.ATTRS.MASK, 7)
     assert.are.equal(7, adapter.world.get_local_char_attrs()[Config.ATTRS.MASK])
@@ -700,10 +700,10 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, fx.playerRemovingSignal:count())
   end)
 
-  it("SeWorldAdapter 对 World 下 LootDrop_* 本地贴地起伏+自转，ChildRemoved 后停止，视距外剔除", function()
+  it("WorldAdapter 对 World 下 LootDrop_* 本地贴地起伏+自转，ChildRemoved 后停止，视距外剔除", function()
     local VisualAssets = require("client.ui_kit.api").VisualAssets
     local fx = make_env({ isStudio = true, startTime = 100.0 })
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
     local pivots = {}
     local drop = {
       Name = "LootDrop_drop_7",
@@ -782,7 +782,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, newBotRemoved:count())
   end)
 
-  it("SeWorldAdapter 统一经 resolve_local_player 懒解析本地玩家（位置/画布/榜首参数一致且安全回退）", function()
+  it("WorldAdapter 统一经 resolve_local_player 懒解析本地玩家（位置/画布/榜首参数一致且安全回退）", function()
     local fx = make_env({ isStudio = false, startTime = 100.0 })
     local currentLp = nil
     local rawPlayers = fx.env.game:GetService("Players")
@@ -802,7 +802,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       return origGetService(selfGame, name)
     end
 
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = false })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = false })
     assert.is_nil(adapter.world.get_local_user_id())
     assert.is_nil(adapter.world.get_local_position())
     local vpNil = adapter.world.get_leader_view_params({ x = 10, y = 2, z = 20 })
@@ -865,7 +865,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     end
     botContainer.GetChildren = function() return children end
 
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true, spoke = injected })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true, spoke = injected })
     assert.is_not_nil(capturedTree)
     local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
     assert.is_true(#inputs >= 201)
@@ -900,7 +900,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       },
     }, { __index = spoke })
 
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true, spoke = injected })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true, spoke = injected })
     assert.is_not_nil(capturedTree)
     assert.is_table(capturedDef)
     assert.is_false(capturedDef.auto_arm_tick_after_init)
@@ -943,7 +943,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
       return make_throwing_signal()
     end
 
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
     local ok, err = pcall(function()
       local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
       assert.is_true(#inputs >= 1)
@@ -954,7 +954,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
 
   it("spoke.batch 内首次触达 AI 蛋仔与假人时身份监听同步就绪不被误杀", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
     local newBotId = Config.BOT_USER_PREFIX .. "batch_renamed"
     local newDummyId = Config.GM_DUMMY_PREFIX .. "batch_renamed"
     spoke.batch(function()
@@ -989,7 +989,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     local botContainer = fx.botUnit.Parent
     botContainer.GetChildren = function() return { fx.botUnit, fallback } end
 
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
     spoke.batch(function()
       local first = adapter.world.get_player_render_inputs(0.0, 0.0)
       local seenFirst = false
@@ -1018,7 +1018,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local adapter
     spoke.batch(function()
-      adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+      adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
       adapter.world.get_local_char_attrs()
       assert.is_true(fx.localChar._totalAttrConnCount() > 0, "初始化帧内本地角色属性监听须同步就绪")
       fx.playerRemovingSignal:Fire(fx.localPlayer)

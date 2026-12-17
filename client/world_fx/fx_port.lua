@@ -1,7 +1,7 @@
--- SeWorldAdapter 的 fx 端口私有实现：负责 3D/2D 音效、特效播放、镜头震动与单位存活性管理
+-- WorldAdapter 的 fx 端口私有实现：负责 3D/2D 音效、特效播放、镜头震动与单位存活性管理
 
 local VisualAssets = require("client.ui_kit.api").VisualAssets
-local Common = require("client.world_fx.se_adapter_common")
+local Common = require("client.world_fx.adapter_common")
 
 local read_parent = Common.read_parent
 local write_pos_prop = Common.write_pos_prop
@@ -12,9 +12,9 @@ local write_playback_speed_prop = Common.write_playback_speed_prop
 local safe_get = Common.safe_get
 local resolve_enum_member = Common.resolve_enum_member
 
-local SeFxPort = {}
+local FxPort = {}
 
-function SeFxPort.create(ctx)
+function FxPort.create(ctx)
   local World = ctx.World
   local SoundService = ctx.SoundService
   local CameraService = ctx.CameraService
@@ -244,4 +244,4 @@ function SeFxPort.create(ctx)
   }
 end
 
-return SeFxPort
+return FxPort

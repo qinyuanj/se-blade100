@@ -2,7 +2,7 @@ local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
-local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+local WorldAdapter = require("client.world_fx.api").WorldAdapter
 local ClientInit = require("client.app.api").Bootstrap
 local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
@@ -819,15 +819,15 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
     assert.are.equal(0, char2.conn_count("B_Mask"))
   end)
 
-  it("SeWorldAdapter 监听 B_ProtectedEnd 并按银白浅青与金色区分驱动菲涅尔及自动解绑", function()
+  it("WorldAdapter 监听 B_ProtectedEnd 并按银白浅青与金色区分驱动菲涅尔及自动解绑", function()
     local hasProtectedKey = false
-    for _, key in ipairs(SeWorldAdapter.ATTR_KEYS) do
+    for _, key in ipairs(WorldAdapter.ATTR_KEYS) do
       if key == Config.ATTRS.PROTECTED_END then
         hasProtectedKey = true
         break
       end
     end
-    assert.is_true(hasProtectedKey, "SeWorldAdapter.ATTR_KEYS 必须包含 B_ProtectedEnd")
+    assert.is_true(hasProtectedKey, "WorldAdapter.ATTR_KEYS 必须包含 B_ProtectedEnd")
 
     local attrs = make_base_attrs({
       B_Count = 3,

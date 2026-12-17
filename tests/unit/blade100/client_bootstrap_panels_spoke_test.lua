@@ -1073,7 +1073,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
   end)
 
   it("EUITextLabel 创建失败时 sync_red_name_badge 与 sync_kill_callout 均完整销毁孤儿 SceneNode", function()
-    local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+    local WorldAdapter = require("client.world_fx.api").WorldAdapter
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
     local worldSvc = fx.env.game:GetService("World")
     local origCreateUnit = worldSvc.CreateUnit
@@ -1084,7 +1084,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       return origCreateUnit(selfSvc, className, desc)
     end
 
-    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = false })
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = false })
     adapter.visuals.begin_frame()
     assert.is_false(adapter.visuals.sync_red_name_badge("p1", "Alice", 2, false))
     assert.is_false(adapter.visuals.sync_kill_callout("p1", "击杀！", 56, false))

@@ -414,44 +414,44 @@ describe("repo mechanical contracts", function()
 
     for _, path in ipairs({
       "client/world_fx/blade_renderer.lua",
-      "client/world_fx/se_visuals_port.lua",
+      "client/world_fx/visuals_port.lua",
       "client/app/bootstrap.lua",
     }) do
       local code = strip_comments_and_strings(read_text(path))
       assert.is_nil(code:find("SetPosition"), path .. " must use PivotTo for RenderUnit, not SetPosition")
     end
 
-    local visualsRaw = read_text("client/world_fx/se_visuals_port.lua")
+    local visualsRaw = read_text("client/world_fx/visuals_port.lua")
     local visualsStripped = strip_comments_only(visualsRaw)
     local visualsCode = strip_comments_and_strings(visualsRaw)
     assert.is_not_nil(
       visualsStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
-      "se_visuals_port.lua must own RenderUnit creation for contract guard"
+      "visuals_port.lua must own RenderUnit creation for contract guard"
     )
     assert.is_not_nil(
       visualsCode:find(":PivotTo%s*%("),
-      "se_visuals_port.lua must position RenderUnit via PivotTo"
+      "visuals_port.lua must position RenderUnit via PivotTo"
     )
 
-    local adapterRaw = read_text("client/world_fx/se_world_adapter.lua")
+    local adapterRaw = read_text("client/world_fx/world_adapter.lua")
     local adapterStripped = strip_comments_only(adapterRaw)
     local adapterCode = strip_comments_and_strings(adapterRaw)
     local localPlayerHits = 0
     for _ in adapterCode:gmatch("%.LocalPlayer") do
       localPlayerHits = localPlayerHits + 1
     end
-    assert.are.equal(2, localPlayerHits, "se_world_adapter.lua 仅允许 read_local_player_prop 与 resolve_local_player 读取 .LocalPlayer")
+    assert.are.equal(2, localPlayerHits, "world_adapter.lua 仅允许 read_local_player_prop 与 resolve_local_player 读取 .LocalPlayer")
     assert.is_nil(
       adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', 1, false)
         and adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']', (adapterStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']') or 0) + 1),
-      "se_world_adapter.lua 不得在初始化缓存之外再调用 safe_get(Players, 'LocalPlayer')"
+      "world_adapter.lua 不得在初始化缓存之外再调用 safe_get(Players, 'LocalPlayer')"
     )
 
     for _, subPath in ipairs({
-      "client/world_fx/se_adapter_common.lua",
-      "client/world_fx/se_world_port.lua",
-      "client/world_fx/se_visuals_port.lua",
-      "client/world_fx/se_fx_port.lua",
+      "client/world_fx/adapter_common.lua",
+      "client/world_fx/world_port.lua",
+      "client/world_fx/visuals_port.lua",
+      "client/world_fx/fx_port.lua",
     }) do
       local subRaw = read_text(subPath)
       local subStripped = strip_comments_only(subRaw)
@@ -459,18 +459,18 @@ describe("repo mechanical contracts", function()
       assert.is_nil(subCode:find("%.LocalPlayer"), subPath .. " 不得直接读取 .LocalPlayer")
       assert.is_nil(
         subStripped:find('safe_get%s*%(%s*Players%s*,%s*["\']LocalPlayer["\']'),
-        subPath .. " 不得绕过 se_world_adapter 读取 LocalPlayer"
+        subPath .. " 不得绕过 world_adapter 读取 LocalPlayer"
       )
-      if subPath ~= "client/world_fx/se_visuals_port.lua" then
+      if subPath ~= "client/world_fx/visuals_port.lua" then
         assert.is_nil(
           subStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
-          subPath .. " 不得创建 RenderUnit，RenderUnit 归属 se_visuals_port.lua"
+          subPath .. " 不得创建 RenderUnit，RenderUnit 归属 visuals_port.lua"
         )
       end
     end
     assert.is_nil(
       adapterStripped:find('CreateUnit%s*%(%s*["\']RenderUnit["\']'),
-      "se_world_adapter.lua 拆分后不得直接创建 RenderUnit，RenderUnit 归属 se_visuals_port.lua"
+      "world_adapter.lua 拆分后不得直接创建 RenderUnit，RenderUnit 归属 visuals_port.lua"
     )
 
     for itemId, meta in pairs(UiStyle.HELD_ITEM_META) do
@@ -850,36 +850,62 @@ describe("repo mechanical contracts", function()
     end
 
     local WorldFxApi = require("client.world_fx.api")
-    assert.are.same({ "BladeRenderer", "FxPlayer", "LeaderTracker", "SeWorldAdapter" }, sorted_keys(WorldFxApi))
+    assert.are.same({ "BladeRenderer", "FxPlayer", "LeaderTracker", "WorldAdapter" }, sorted_keys(WorldFxApi))
+    assert.is_nil(WorldFxApi.SeWorldAdapter)
 
-    local SeWorldAdapter = WorldFxApi.SeWorldAdapter
+    local WorldAdapter = WorldFxApi.WorldAdapter
     assert.are.same(
       { "ATTR_KEYS", "new" },
-      sorted_keys(SeWorldAdapter),
-      "SeWorldAdapter 模块静态表面仅允许导出 ATTR_KEYS 与 new，UI/商城/Studio/环境辅助须归属 client/app/se_platform_host.lua"
+      sorted_keys(WorldAdapter),
+      "WorldAdapter 模块静态表面仅允许导出 ATTR_KEYS 与 new，UI/商城/Studio/环境辅助须归属 client/app/platform_host.lua"
     )
 
     local ClientAppApi = require("client.app.api")
     assert.are.same(
       { "Bootstrap", "start" },
       sorted_keys(ClientAppApi),
-      "client.app.api 模块门面仅允许导出 Bootstrap 与 start，SePlatformHost 须下沉为模块内部私有单元"
+      "client.app.api 模块门面仅允许导出 Bootstrap 与 start，PlatformHost 须下沉为模块内部私有单元"
     )
     assert.is_table(ClientAppApi.Bootstrap)
     assert.is_function(ClientAppApi.start)
+    assert.is_nil(ClientAppApi.PlatformHost)
     assert.is_nil(ClientAppApi.SePlatformHost)
+
+    for _, oldClientAdapterPath in ipairs({
+      "client/world_fx/se_world_adapter.lua",
+      "client/world_fx/se_world_port.lua",
+      "client/world_fx/se_visuals_port.lua",
+      "client/world_fx/se_fx_port.lua",
+      "client/world_fx/se_adapter_common.lua",
+      "client/app/se_platform_host.lua",
+    }) do
+      assert.is_nil(lfs.attributes(oldClientAdapterPath), "旧客户端适配器模块不得残留: " .. oldClientAdapterPath)
+    end
+
+    local legacyClientAdapterNames = {
+      "se_world_adapter", "se_world_port", "se_visuals_port", "se_fx_port", "se_adapter_common", "se_platform_host",
+      "SeWorldAdapter", "SeWorldPort", "SeVisualsPort", "SeFxPort", "SePlatformHost",
+    }
+    for _, dir in ipairs({ "client/world_fx", "client/app" }) do
+      for _, path in ipairs(list_lua_files(dir)) do
+        local src = read_text(path)
+        for _, legacy in ipairs(legacyClientAdapterNames) do
+          assert.is_nil(src:find(legacy, 1, true), path .. " 不得残留旧客户端 adapter 命名: " .. legacy)
+        end
+      end
+    end
 
     local clientAppApiSrc = strip_comments_only(read_text("client/app/api.lua"))
     assert.is_nil(
-      clientAppApiSrc:match('require%s*%(?%s*["\']client%.app%.se_platform_host["\']'),
-      "client/app/api.lua 不得引用或导出内部私有单元 client.app.se_platform_host"
+      clientAppApiSrc:match('require%s*%(?%s*["\']client%.app%.platform_host["\']'),
+      "client/app/api.lua 不得引用或导出内部私有单元 client.app.platform_host"
     )
 
-    local probeAdapter = SeWorldAdapter.new({ env = {}, isStudio = false })
+    local probeAdapter = WorldAdapter.new({ env = {}, isStudio = false })
     assert.are.same(
       { "destroy", "fx", "visuals", "world" },
       sorted_keys(probeAdapter),
-      "SeWorldAdapter 实例顶层仅允许暴露 world/visuals/fx/destroy 收窄端口，禁止平铺低阶原语、_tree 或 prompt_goods"
+      "WorldAdapter 实例顶层仅允许暴露 world/visuals/fx/destroy 收窄端口，禁止平铺低阶原语、_tree 或 prompt_goods"
     )
     assert.is_table(probeAdapter.world)
     assert.is_table(probeAdapter.visuals)
@@ -891,38 +917,38 @@ describe("repo mechanical contracts", function()
       assert.are.same(
         sorted_keys(probeAdapter[subPort]),
         sorted_keys(memAdapter[subPort]),
-        "SeWorldAdapter 与 MemoryWorldFxAdapter 的 " .. subPort .. " 端口方法集合须严格一致"
+        "WorldAdapter 与 MemoryWorldFxAdapter 的 " .. subPort .. " 端口方法集合须严格一致"
       )
     end
     memAdapter.destroy()
     probeAdapter.destroy()
 
-    local platformHostSrc = strip_comments_only(read_text("client/app/se_platform_host.lua"))
+    local platformHostSrc = strip_comments_only(read_text("client/app/platform_host.lua"))
     assert.is_nil(
       platformHostSrc:match('require%s*%(?%s*["\']client%.app%.bootstrap["\']'),
-      "client/app/se_platform_host.lua 不得反向 require client.app.bootstrap"
+      "client/app/platform_host.lua 不得反向 require client.app.bootstrap"
     )
     assert.is_nil(
       platformHostSrc:match('require%s*%(?%s*["\']client%.world_fx'),
-      "client/app/se_platform_host.lua 不得耦合 client.world_fx"
+      "client/app/platform_host.lua 不得耦合 client.world_fx"
     )
     assert.is_nil(
       platformHostSrc:match('require%s*%(?%s*["\']common%.packages%.spoke'),
-      "client/app/se_platform_host.lua 不得引入 common.packages.spoke"
+      "client/app/platform_host.lua 不得引入 common.packages.spoke"
     )
 
-    local SePlatformHostInternal = require("client.app.se_platform_host")
+    local PlatformHostInternal = require("client.app.platform_host")
     for _, forbiddenHelper in ipairs({ "safe_get", "safe_set", "get_service_safe", "is_object_like" }) do
       assert.is_nil(
-        SePlatformHostInternal[forbiddenHelper],
-        "client/app/se_platform_host.lua 不得对外暴露底层防御辅助函数: " .. forbiddenHelper
+        PlatformHostInternal[forbiddenHelper],
+        "client/app/platform_host.lua 不得对外暴露底层防御辅助函数: " .. forbiddenHelper
       )
     end
     for _, unitTestPath in ipairs(list_lua_files("tests/unit/blade100")) do
       local unitSrc = strip_comments_only(read_text(unitTestPath))
       assert.is_nil(
-        unitSrc:match('require%s*%(?%s*["\']client%.app%.se_platform_host["\']'),
-        unitTestPath .. " 不得绕过 client.app.api 直接测试内部私有单元 client.app.se_platform_host，须经 Bootstrap Seam 验证"
+        unitSrc:match('require%s*%(?%s*["\']client%.app%.platform_host["\']'),
+        unitTestPath .. " 不得绕过 client.app.api 直接测试内部私有单元 client.app.platform_host，须经 Bootstrap Seam 验证"
       )
     end
 
@@ -1136,11 +1162,11 @@ describe("repo mechanical contracts", function()
     for _, forbiddenDep in ipairs({
       'require%s*%(?%s*["\']client%.world_fx%.blade_renderer["\']',
       'require%s*%(?%s*["\']client%.world_fx%.fx_player["\']',
-      'require%s*%(?%s*["\']client%.world_fx%.se_world_adapter["\']',
-      'require%s*%(?%s*["\']client%.world_fx%.se_adapter_common["\']',
-      'require%s*%(?%s*["\']client%.world_fx%.se_world_port["\']',
-      'require%s*%(?%s*["\']client%.world_fx%.se_visuals_port["\']',
-      'require%s*%(?%s*["\']client%.world_fx%.se_fx_port["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.world_adapter["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.adapter_common["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.world_port["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.visuals_port["\']',
+      'require%s*%(?%s*["\']client%.world_fx%.fx_port["\']',
     }) do
       assert.is_nil(
         leaderTrackerSrc:match(forbiddenDep),
@@ -1150,36 +1176,36 @@ describe("repo mechanical contracts", function()
 
     local worldFxApiSrc = strip_comments_only(read_text("client/world_fx/api.lua"))
     for _, privateMod in ipairs({
-      "client.world_fx.se_adapter_common",
-      "client.world_fx.se_world_port",
-      "client.world_fx.se_visuals_port",
-      "client.world_fx.se_fx_port",
+      "client.world_fx.adapter_common",
+      "client.world_fx.world_port",
+      "client.world_fx.visuals_port",
+      "client.world_fx.fx_port",
     }) do
       assert.is_nil(
         worldFxApiSrc:match('require%s*%(?%s*["\']' .. privateMod:gsub("%.", "%%.") .. '["\']'),
-        "client/world_fx/api.lua 不得直接引用 SeWorldAdapter 内部私有子模块: " .. privateMod
+        "client/world_fx/api.lua 不得直接引用 WorldAdapter 内部私有子模块: " .. privateMod
       )
     end
 
-    local adapterCommonSrc = strip_comments_only(read_text("client/world_fx/se_adapter_common.lua"))
+    local adapterCommonSrc = strip_comments_only(read_text("client/world_fx/adapter_common.lua"))
     assert.is_nil(
       adapterCommonSrc:match('require%s*%(?%s*["\']client%.world_fx%.'),
-      "client/world_fx/se_adapter_common.lua 不得依赖任何同目录文件"
+      "client/world_fx/adapter_common.lua 不得依赖任何同目录文件"
     )
 
     local adapterPortFiles = {
-      "client/world_fx/se_world_port.lua",
-      "client/world_fx/se_visuals_port.lua",
-      "client/world_fx/se_fx_port.lua",
+      "client/world_fx/world_port.lua",
+      "client/world_fx/visuals_port.lua",
+      "client/world_fx/fx_port.lua",
     }
     for _, portPath in ipairs(adapterPortFiles) do
       local portSrc = strip_comments_only(read_text(portPath))
       for mod in portSrc:gmatch('require%s*%(?%s*["\']([^"\']+)["\']%s*%)?') do
         if mod:match("^client%.world_fx%.") then
           assert.are.equal(
-            "client.world_fx.se_adapter_common",
+            "client.world_fx.adapter_common",
             mod,
-            portPath .. " 仅允许依赖 client.world_fx.se_adapter_common，不得反向或横向依赖 " .. mod
+            portPath .. " 仅允许依赖 client.world_fx.adapter_common，不得反向或横向依赖 " .. mod
           )
         end
       end
@@ -1295,7 +1321,7 @@ describe("repo mechanical contracts", function()
           -- 4 个模块精确白名单：客户端引导、客户端唯一本局响应式状态仓 HudController、客户端世界宿主、服务端宿主
           ["client/app/bootstrap.lua"] = true,
           ["client/hud/hud_controller.lua"] = true,
-          ["client/world_fx/se_world_adapter.lua"] = true,
+          ["client/world_fx/world_adapter.lua"] = true,
           ["server/app/se_host.lua"] = true,
         },
       },
