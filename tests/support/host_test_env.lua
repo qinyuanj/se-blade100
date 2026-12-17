@@ -63,11 +63,40 @@ function HostTestEnv.make_signal()
   return sig
 end
 
+local function make_collision_groups()
+  return {
+    Default = true,
+    Character = true,
+    Creature = true,
+    StaticBody = true,
+  }
+end
+
+local function attach_collision_methods(unit)
+  unit.collisionGroups = make_collision_groups()
+  unit.AddCollisionWithGroup = function(self, groupName)
+    self.collisionGroups[groupName] = true
+  end
+  unit.RemoveCollisionWithGroup = function(self, groupName)
+    self.collisionGroups[groupName] = false
+  end
+  unit.GetCollisionWithGroups = function(self)
+    local out = {}
+    for k, enabled in pairs(self.collisionGroups) do
+      if enabled then
+        out[#out + 1] = k
+      end
+    end
+    table.sort(out)
+    return out
+  end
+end
+
 function HostTestEnv.make_char(opts)
   opts = opts or {}
   local lookVector = opts.lookVector or { x = 0, y = 0, z = -1 }
   local pos = opts.pos or make_vec3(0, 2, 0)
-  return {
+  local char = {
     _label = opts.label,
     pos = { x = pos.x or 0, y = pos.y or 0, z = pos.z or 0 },
     yaw = opts.yaw or 0,
@@ -116,6 +145,8 @@ function HostTestEnv.make_char(opts)
       self.destroyed = true
     end,
   }
+  attach_collision_methods(char)
+  return char
 end
 
 function HostTestEnv.create(opts)
@@ -164,6 +195,8 @@ function HostTestEnv.create(opts)
         self.children[#self.children + 1] = u
       elseif unitType == "EggyUnit" then
         u.Controller = make_controller()
+        u.Visible = true
+        attach_collision_methods(u)
       end
       createdUnits[#createdUnits + 1] = u
       return u
@@ -288,6 +321,7 @@ function HostTestEnv.create(opts)
         EggyRush = "EggyRush",
         EggyRoll = "EggyRoll",
         Jumping = "Jumping",
+        Dead = "Dead",
       },
       RaycastFilterType = {
         Exclude = 0,

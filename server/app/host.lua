@@ -563,9 +563,14 @@ local function create_host_internal(rawEnv)
           cache.maxHealth = controllerProps.maxHealth
           ctrl.MaxHealth = controllerProps.maxHealth
         end
-        if controllerProps.health ~= nil and cache.health ~= controllerProps.health then
-          cache.health = controllerProps.health
-          ctrl.Health = controllerProps.health
+        if controllerProps.health ~= nil then
+          -- 引擎原生 Health 一旦归零：开启 Dead 会触发 5s 自动 OnReborn 重置 Visible=true，
+          -- 禁用 Dead 则会把引擎 Health 永久锁死在 0；因此引擎侧保底写 >= 1，业务血量仍以 Lua/HUD 为准。
+          local engineHealth = math.max(1, controllerProps.health)
+          if cache.health ~= engineHealth then
+            cache.health = engineHealth
+            ctrl.Health = engineHealth
+          end
         end
         if controllerProps.walkSpeed ~= nil and cache.walkSpeed ~= controllerProps.walkSpeed then
           cache.walkSpeed = controllerProps.walkSpeed
@@ -600,6 +605,17 @@ local function create_host_internal(rawEnv)
       if controllerProps.visible ~= nil and cache.visible ~= controllerProps.visible then
         cache.visible = controllerProps.visible
         char.Visible = controllerProps.visible
+        if controllerProps.visible then
+          if char.AddCollisionWithGroup then
+            pcall(char.AddCollisionWithGroup, char, "Character")
+            pcall(char.AddCollisionWithGroup, char, "Creature")
+          end
+        else
+          if char.RemoveCollisionWithGroup then
+            pcall(char.RemoveCollisionWithGroup, char, "Character")
+            pcall(char.RemoveCollisionWithGroup, char, "Creature")
+          end
+        end
       end
       if controllerProps.scale ~= nil and cache.scale ~= controllerProps.scale then
         local s = controllerProps.scale

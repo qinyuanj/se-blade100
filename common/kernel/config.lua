@@ -380,9 +380,12 @@ Config.ATTRS = {
   DROP_ORIGIN_Z = "B_DropOriginZ",
 }
 
+-- 禁用抓举/前扑以及引擎原生 Dead 状态：SE 引擎原生 Dead 会在 5 秒后自动 OnReborn 并重置
+-- Visible=true 与满血，早于业务 8~60 秒复活等待，导致阵亡蛋仔以无刀阵幽灵态傻站原地。
 Config.DISABLED_CONTROLLER_STATES = {
   "EggyLiftStart",
   "EggyRush",
+  "Dead",
 }
 
 Config.SNOWBALL_RADIUS = 30.0

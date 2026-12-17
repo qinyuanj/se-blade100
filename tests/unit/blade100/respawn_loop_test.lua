@@ -504,6 +504,11 @@ describe("blade100 #7/#8 reservation, 60s cap & Host respawn loop wiring", funct
     assert.are.equal("Dead", charV.attrs.B_State)
     assert.are.equal(0, charV.attrs.B_Mask)
     assert.is_false(charV.Visible)
+    assert.is_false(charV.Controller.stateEnabled.Dead)
+    assert.is_true(charV.Controller.Health >= 1)
+    assert.is_false(charV.collisionGroups.Character)
+    assert.is_false(charV.collisionGroups.Creature)
+    assert.is_true(charV.collisionGroups.StaticBody)
     assert.are.equal(0, charV.fresnelIntensity)
 
     charK.pos = { x = -120, y = 2, z = 0 }
@@ -515,6 +520,9 @@ describe("blade100 #7/#8 reservation, 60s cap & Host respawn loop wiring", funct
     assert.are.equal("Alive", charV.attrs.B_State)
     assert.are.equal(3, charV.attrs.B_Mask)
     assert.is_true(charV.Visible)
+    assert.is_false(charV.Controller.stateEnabled.Dead)
+    assert.is_true(charV.collisionGroups.Character)
+    assert.is_true(charV.collisionGroups.Creature)
     assert.are.equal(Config.BASE_MAX_HEALTH, charV.Controller.Health)
     assert.is_true(charV.fresnelIntensity > 0)
     assert.is_near(driver.now() + 5.0, charV.attrs.B_ProtectedEnd, 1e-6)
