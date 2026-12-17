@@ -664,7 +664,7 @@ local function mount_session(opts)
 
   local function sync_local_user_id()
     local uid = read_local_user_id()
-    if uid ~= nil and hud and hud:get_local_user_id() ~= uid then
+    if uid ~= nil and hud then
       hud:set_local_user_id(uid)
     end
   end
@@ -729,7 +729,7 @@ local function mount_session(opts)
       panels.sync_viewport_relayout()
       hud:step_frame(now, dt, read_local_attrs(), read_local_user_id())
       panels.step_hud_view(now, dt)
-      local arrowSpec = leaderTracker:compute(hud:get_leader_state(), snapshots, panels.views.hud.layout, lx, ly, lz)
+      local arrowSpec = leaderTracker:compute(hud:get_snapshot().leaderState, snapshots, panels.views.hud.layout, lx, ly, lz)
       panels.update_leader_arrow(arrowSpec)
     elseif type(now) == "number" then
       hud:step_time(now)

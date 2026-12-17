@@ -730,6 +730,46 @@ describe("repo mechanical contracts", function()
     local HudApi = require("client.hud.api")
     assert.are.same({ "HudController", "SessionUiTips", "UiHudView" }, sorted_keys(HudApi))
 
+    assert.are.same(
+      {
+        "__index",
+        "cancel_paid_respawn",
+        "get_snapshot",
+        "new",
+        "on_fx_message",
+        "on_state_message",
+        "request_buy_shop_item",
+        "request_paid_respawn",
+        "request_use_held_item",
+        "set_leaderboard_open",
+        "set_local_user_id",
+        "step",
+        "step_frame",
+        "step_time",
+      },
+      sorted_keys(HudApi.HudController),
+      "HudController 公开表面仅允许统一只读快照 get_snapshot 与命令/事件入口，禁止回流碎片读模型 getter"
+    )
+    for _, removedGetter in ipairs({
+      "get_hud_state",
+      "get_blade_mask",
+      "get_respawn_state",
+      "get_leader_state",
+      "get_leaderboards",
+      "get_local_user_id",
+      "is_leaderboard_open",
+      "is_combat_hud_suppressed",
+      "get_control_status",
+      "get_shop_items",
+      "get_shop_item",
+      "is_shop_item_disabled",
+    }) do
+      assert.is_nil(
+        HudApi.HudController[removedGetter],
+        "HudController 禁止回流已移除的碎片读模型 getter: " .. removedGetter
+      )
+    end
+
     local hudApiSrc = strip_comments_only(read_text("client/hud/api.lua"))
     assert.is_nil(
       hudApiSrc:match('require%s*%(?%s*["\']client%.hud%.hud_[%w_]+_section["\']'),
@@ -1257,7 +1297,7 @@ describe("repo mechanical contracts", function()
 
     local hud = HudController.new({ localUserId = "p1" })
     hud:on_state_message(payload)
-    local stored = hud:get_respawn_state()
+    local stored = hud:get_snapshot().respawnState
 
     local missing = {}
     for k, v in pairs(payload) do

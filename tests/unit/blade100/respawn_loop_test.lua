@@ -214,7 +214,7 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     end
     assert.are.equal("none", lastVictimFresnel)
 
-    local rs = hud:get_respawn_state()
+    local rs = hud:get_snapshot().respawnState
     assert.is_not_nil(rs)
     assert.is_true(rs.visible)
     assert.are.equal("Dead", rs.state)
@@ -224,7 +224,7 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
 
     host:tick_frames(rt, 90, 1 / 30)
     frameCb()
-    rs = hud:get_respawn_state()
+    rs = hud:get_snapshot().respawnState
     assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
     assert.is_true(rs.visible)
     assert.is_near(5.0, rs.respawnRemain, 0.05)
@@ -293,12 +293,12 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     kill_by_pvp(host, rt, "killer", "hero")
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
     assert.are.equal(0, hero.respawnCount)
-    assert.is_true(hud:get_respawn_state().visible)
+    assert.is_true(hud:get_snapshot().respawnState.visible)
 
     host:set_player_position("killer", 0.0, 2.0, 0.0)
     host:tick_frames(rt, 239, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
-    assert.is_true(hud:get_respawn_state().visible)
+    assert.is_true(hud:get_snapshot().respawnState.visible)
 
     local randSeq = {
       rand_for_coord(2), rand_for_coord(0),
@@ -343,10 +343,11 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.is_true(charH.controller.states.Jumping)
     assert.is_near(6.0, charH.controller.walkSpeed, 1e-9)
 
-    assert.is_false(hud:get_respawn_state().visible)
-    assert.are.equal("Alive", hud:get_hud_state().state)
-    assert.are.equal(600, hud:get_hud_state().health)
-    assert.are.equal(1, hud:get_hud_state().respawnCount)
+    local respawnedSnap = hud:get_snapshot()
+    assert.is_false(respawnedSnap.respawnState.visible)
+    assert.are.equal("Alive", respawnedSnap.hudStats.state)
+    assert.are.equal(600, respawnedSnap.hudStats.health)
+    assert.are.equal(1, respawnedSnap.hudStats.respawnCount)
     local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
     local sawRespawnFx = false
     for _, ev in ipairs(lastBatch) do
@@ -367,7 +368,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
 
     kill_by_pvp(host, rt, "killer", "hero")
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
-    assert.is_near(10.0, hud:get_respawn_state().respawnRemain, 1e-6)
+    assert.is_near(10.0, hud:get_snapshot().respawnState.respawnRemain, 1e-6)
 
     host:tick_frames(rt, 299, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
