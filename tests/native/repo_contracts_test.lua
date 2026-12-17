@@ -740,6 +740,32 @@ describe("repo mechanical contracts", function()
       end
     end
 
+    -- 校验 Runtime 统一只读快照入口并防止已清理的零引用僵尸与低频转发方法回流 (#143)
+    assert.is_function(ServerAppApi.Runtime.get_room_snapshot, "Runtime 须提供统一只读房间快照 get_room_snapshot")
+    assert.is_function(ServerAppApi.Runtime.get_player_snapshot, "Runtime 须提供单参与者只读快照 get_player_snapshot")
+    for _, removedMethod in ipairs({
+      "get_real_player_count",
+      "set_ai_enabled",
+      "clear_all_bots",
+      "get_server_time",
+      "get_drop_grid",
+      "get_room_leaderboard",
+      "spawn_bot_entity",
+      "despawn_bot_entity",
+      "remove_bot",
+      "flush_leaderboards",
+    }) do
+      assert.is_nil(
+        ServerAppApi.Runtime[removedMethod],
+        "Runtime 禁止重新暴露已删除的零引用僵尸或低频转发方法: " .. removedMethod
+      )
+    end
+    local seHostSrc = strip_comments_only(read_text("server/app/se_host.lua"))
+    assert.is_nil(
+      seHostSrc:match("runtime:get_player%s*%("),
+      "server/app/se_host.lua 不得调用已废弃探针 runtime:get_player，须改用公开只读快照"
+    )
+
     local WorldFxApi = require("client.world_fx.api")
     assert.are.same({ "BladeRenderer", "FxPlayer", "LeaderTracker", "SeWorldAdapter" }, sorted_keys(WorldFxApi))
 

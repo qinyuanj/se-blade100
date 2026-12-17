@@ -139,7 +139,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_true(SpatialTopology.is_point_supported(tx, ty, tz, 0.5))
     assert.is_false(throneChar.controller.climbEnabled)
 
-    rt:remove_bot(botThrone.userId, "test_next")
+    rt:on_player_leave(botThrone.userId)
     for _, id in ipairs(rt.arena:collect_drop_ids()) do
       rt.arena:remove_drop(id)
     end

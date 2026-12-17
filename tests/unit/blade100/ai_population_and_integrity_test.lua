@@ -101,7 +101,7 @@ describe("blade100 AI virtual entity isolation (R-060)", function()
     Stats.apply_upgrade(bot, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
     force_kill(rt, host, rt:get_player("real_1"), bot)
     step_ticks(host, rt, 270)
-    rt:remove_bot(bot.userId, "test_cleanup")
+    rt:on_player_leave(bot.userId)
 
     for _, msg in ipairs(host:get_ui_messages()) do
       if msg.target ~= "all" then
@@ -445,7 +445,8 @@ describe("blade100 BotManager direct behavior: round-robin cursor", function()
     assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= rt:get_bot_count())
 
     for i = 1, 10 do
-      assert.is_true(rt:remove_bot(spawned[i], "test_remove"))
+      rt:on_player_leave(spawned[i])
+      assert.is_nil(rt:get_player_snapshot(spawned[i]))
     end
     assert.are.equal(10, rt:get_bot_count())
     assert.is_true(rt.botManager.roundRobinCursor >= 1 and rt.botManager.roundRobinCursor <= 10)

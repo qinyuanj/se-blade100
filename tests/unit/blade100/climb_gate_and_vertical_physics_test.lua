@@ -153,7 +153,8 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
 
     assert.is_true(ports.set_climb_enabled(bot.userId, true))
     assert.is_true(bChar.controller.climbEnabled)
-    assert.is_true(rt:remove_bot(bot.userId, "retire"))
+    rt:on_player_leave(bot.userId)
+    assert.is_nil(rt:get_player_snapshot(bot.userId))
     local destroyed = host:get_destroyed_history()
     assert.are.equal(bot.userId, destroyed[#destroyed].userId)
     assert.is_false(destroyed[#destroyed].climbEnabledBeforeDestroy)

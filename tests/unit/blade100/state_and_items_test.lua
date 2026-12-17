@@ -718,14 +718,23 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     rt:on_player_join("caster", "Caster")
     rt:on_player_join("enemy_1", "Enemy1")
-    rt:spawn_bot_entity("__bot_7", "Bot7", "mid", "chaser", { x = -8.0, y = 3.0, z = 9.5 })
+    local bot = rt:spawn_bot({
+      displayName = "Bot7",
+      tier = "standard",
+      archetype = "farmer",
+      x = -8.0,
+      y = 3.0,
+      z = 9.5,
+    })
+    assert.is_not_nil(bot)
+    local botUid = bot.userId
 
     host:set_time(16.0)
     rt:on_step(Config.FIXED_DT)
 
     host:set_player_position("caster", 2.0, 2.0, 3.0)
     host:set_player_position("enemy_1", 14.5, 2.5, -6.0)
-    host:set_player_position("__bot_7", -8.0, 3.0, 9.5)
+    host:set_player_position(botUid, -8.0, 3.0, 9.5)
 
     local pCaster = rt:get_player("caster")
     local casterSpeedBefore = host:get_character("caster").controller.walkSpeed
@@ -755,11 +764,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(2.5, controlByTarget["enemy_1"].y, 1e-9)
     assert.is_near(-6.0, controlByTarget["enemy_1"].z, 1e-9)
 
-    assert.is_not_nil(controlByTarget["__bot_7"])
-    assert.are.equal("slow", controlByTarget["__bot_7"].controlKind)
-    assert.is_near(-8.0, controlByTarget["__bot_7"].x, 1e-9)
-    assert.is_near(3.0, controlByTarget["__bot_7"].y, 1e-9)
-    assert.is_near(9.5, controlByTarget["__bot_7"].z, 1e-9)
+    assert.is_not_nil(controlByTarget[botUid])
+    assert.are.equal("slow", controlByTarget[botUid].controlKind)
+    assert.is_near(-8.0, controlByTarget[botUid].x, 1e-9)
+    assert.is_near(3.0, controlByTarget[botUid].y, 1e-9)
+    assert.is_near(9.5, controlByTarget[botUid].z, 1e-9)
   end)
 
   it("AOE 道具垂直截断：L1/L2 释放冰雪球与震撼弹仅命中同层 |ΔY|<=3.0m 敌方，跨层 L0 水平重合不受控 (#69)", function()
