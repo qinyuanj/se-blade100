@@ -1142,7 +1142,7 @@ describe("blade100 client HudController step 增强", function()
     assert.are.equal(1, timerCalls)
 
     hud:step(0.45)
-    local st = hud:get_hud_state()
+    local st = hud:get_snapshot().hudStats
     assert.is_near(0.0, st.stunRemain, 1e-9)
     assert.is_false(st.isStunned)
     assert.is_true(st.canUseHeldItem)
@@ -1174,8 +1174,9 @@ describe("blade100 client HudController step 增强", function()
     assert.are.equal(0, liveChanges, "同一 0.1s 刻度桶内不得触发冗余重绘")
     liveHud:step_frame(100.5, 0.48, liveAttrs)
     assert.are.equal(1, liveChanges)
-    assert.is_near(1.5, liveHud:get_hud_state().invulnerableRemain, 1e-9)
-    assert.is_near(0.5, liveHud:get_hud_state().stunRemain, 1e-9)
+    local liveStats = liveHud:get_snapshot().hudStats
+    assert.is_near(1.5, liveStats.invulnerableRemain, 1e-9)
+    assert.is_near(0.5, liveStats.stunRemain, 1e-9)
   end)
 
   it("阵亡态 0.05s 防空刷通知并在 isPaused 时冻结 respawnRemain 同时推进 pauseRemain", function()
@@ -1223,12 +1224,13 @@ describe("blade100 client HudController step 增强", function()
 
     hud:step(0.02)
     assert.are.equal(3, respawnUiCalls)
-    assert.is_near(8.0, hud:get_respawn_state().respawnRemain, 1e-9)
+    assert.is_near(8.0, hud:get_snapshot().respawnState.respawnRemain, 1e-9)
 
     hud:step(0.15)
     assert.are.equal(4, respawnUiCalls)
-    assert.is_near(8.0, hud:get_respawn_state().respawnRemain, 1e-9)
-    assert.is_near(14.83, hud:get_respawn_state().pauseRemain, 1e-6)
+    local pausedRs = hud:get_snapshot().respawnState
+    assert.is_near(8.0, pausedRs.respawnRemain, 1e-9)
+    assert.is_near(14.83, pausedRs.pauseRemain, 1e-6)
   end)
 
   it("移动端 HUD 专项：右侧技能板默认收起可展开、血量增减跳字与边框闪红闪绿、1080p 全字号 >= 20px 且无残留“存活”", function()
