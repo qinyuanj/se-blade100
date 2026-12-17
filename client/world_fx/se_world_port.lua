@@ -32,6 +32,23 @@ local is_object_like = Common.is_object_like
 
 local SeWorldPort = {}
 
+local function connect_signal_safe(sig, fn)
+  if sig == nil then
+    return nil
+  end
+  local okField, connectFn = pcall(function()
+    return sig.Connect
+  end)
+  if not okField or type(connectFn) ~= "function" then
+    return nil
+  end
+  local okConn, conn = pcall(connectFn, sig, fn)
+  if not okConn then
+    return nil
+  end
+  return conn
+end
+
 local function read_attrs_fast(unit, attrs, getAttrFn)
   if not getAttrFn then
     return
@@ -188,9 +205,9 @@ function SeWorldPort.create(ctx)
     end
 
     local attrs = {}
-    local getAttrFn = unit.GetAttribute
+    local getAttrFn = safe_get(unit, "GetAttribute")
     local eventDriven = false
-    local getSigFn = unit.GetAttributeChangedSignal
+    local getSigFn = safe_get(unit, "GetAttributeChangedSignal")
     if type(getSigFn) == "function" and ctx.is_dock_alive("unit_attr") then
       local unitKey = get_unit_dock_key(unit)
       local allConnected = true
@@ -200,8 +217,8 @@ function SeWorldPort.create(ctx)
         for i = 1, #ATTR_KEYS do
           local key = ATTR_KEYS[i]
           local okSig, sig = pcall(getSigFn, unit, key)
-          if okSig and sig and sig.Connect then
-            local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+          if okSig and sig then
+            local conn = connect_signal_safe(sig, function(newVal)
               if newVal ~= nil then
                 attrs[key] = newVal
               elseif getAttrFn then
@@ -211,7 +228,7 @@ function SeWorldPort.create(ctx)
                 end
               end
             end)
-            if okConn and conn ~= nil then
+            if conn ~= nil then
               handles[#handles + 1] = conn
             else
               allConnected = false
@@ -362,7 +379,7 @@ function SeWorldPort.create(ctx)
     if initialDummyId ~= nil then
       set_dummy_id_mapping(unit, initialDummyId)
     end
-    local getSigFn = unit.GetAttributeChangedSignal
+    local getSigFn = safe_get(unit, "GetAttributeChangedSignal")
     if type(getSigFn) == "function" and ctx.is_dock_alive("unit_id") then
       local unitKey = get_unit_dock_key(unit)
       local connectedAny = false
@@ -373,15 +390,15 @@ function SeWorldPort.create(ctx)
         for kIdx = 1, #idAttrKeys do
           local attrKey = idAttrKeys[kIdx]
           local okSig, sig = pcall(getSigFn, unit, attrKey)
-          if okSig and sig and sig.Connect then
-            local okConn, conn = pcall(sig.Connect, sig, function(newVal)
+          if okSig and sig then
+            local conn = connect_signal_safe(sig, function(newVal)
               if newVal ~= nil and newVal ~= "" then
                 set_dummy_id_mapping(unit, newVal)
               else
                 set_dummy_id_mapping(unit, read_virtual_unit_id(unit))
               end
             end)
-            if okConn and conn ~= nil then
+            if conn ~= nil then
               handles[#handles + 1] = conn
               connectedAny = true
             end
@@ -573,9 +590,10 @@ function SeWorldPort.create(ctx)
         restPose = nil,
       }
       -- 若服务端属性尚未同步到位，优先订阅一次性变更信号，避免每帧轮询或有限帧数后永久错位
-      if (rewardId == nil or rewardId == "") and type(unit.GetAttributeChangedSignal) == "function" then
-        local okSig, sig = pcall(unit.GetAttributeChangedSignal, unit, ATTR_DROP_REWARD_ID)
-        if okSig and sig and sig.Connect then
+      local dropSigFn = safe_get(unit, "GetAttributeChangedSignal")
+      if (rewardId == nil or rewardId == "") and type(dropSigFn) == "function" then
+        local okSig, sig = pcall(dropSigFn, unit, ATTR_DROP_REWARD_ID)
+        if okSig and sig then
           rec.poseResolved = true
           local connected = false
           local mounted = ctx.mount_dock("drop_attr", dropKey, "DropAttr:" .. dropKey, function(epoch)
@@ -734,7 +752,7 @@ function SeWorldPort.create(ctx)
   end
 
   local playerRemovingSig = safe_get(Players, "PlayerRemoving")
-  if playerRemovingSig and playerRemovingSig.Connect and ctx.is_dock_alive("world") then
+  if playerRemovingSig and ctx.is_dock_alive("world") then
     ctx.mount_dock("world", "player_removing", "PlayerRemovingWatcher", function(epoch)
       epoch.connect_signal(playerRemovingSig, function(player)
         local char = (player and player.Character) or (player and trackedPlayerChar[player])

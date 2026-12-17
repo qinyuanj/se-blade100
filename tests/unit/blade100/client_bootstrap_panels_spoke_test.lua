@@ -1184,10 +1184,15 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
     -- 阵亡等待期无关 hud_stats 变化（榜首、生命、刀数、计时、保护、道具可用性）不得重绘商城
     calls = {}
+    local unrelatedHudEvents = 0
+    renderer.hud.signals.hudStats:subscribe(function()
+      unrelatedHudEvents = unrelatedHudEvents + 1
+    end)
     fx.stateSignal:Fire(dead_hud({ isLeader = true, health = 10, aliveBladeCount = 2 }))
     fx.stateSignal:Fire(dead_hud({ isLeader = false, reforgeRemain = 2.5, invulnerableRemain = 1.0, isInvulnerable = true }))
     fx.stateSignal:Fire(dead_hud({ protectedRemain = 3.0, isProtected = true, stunRemain = 0.5, isStunned = true }))
     fx.stateSignal:Fire(dead_hud({ respawnRemain = 7.2, canUseHeldItem = true, caps = { bladeLevel = true } }))
+    assert.is_true(unrelatedHudEvents >= 4 and unrelatedHudEvents <= 4, "无关状态包须真实送达状态仓，实际: " .. tostring(unrelatedHudEvents))
     assert.are.equal(0, #calls, "阵亡等待期无关 hud_stats 变化须被 RespawnHudMemo 严格截断")
 
     -- 真实消费字段变化必须准确触发刷新
@@ -1223,6 +1228,89 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(initialSnap, calls[1].rs)
     assert.is_near(9.8, initialSnap.respawnRemain, 1e-6)
     assert.is_near(9.8, calls[1].rs.respawnRemain, 1e-6)
+  end)
+
+  it("RespawnHudMemo 响应复活可见期 step_frame 原地临时移速到期，并保持无关实时计时零商城重绘", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = true })
+
+    local calls = {}
+    local origRespawn = renderer.views.respawn.UpdateRespawn
+    renderer.views.respawn.UpdateRespawn = function(selfView, rs, hs)
+      calls[#calls + 1] = { rs = rs, hs = hs }
+      return origRespawn(selfView, rs, hs)
+    end
+
+    local perm = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }
+    local run = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }
+    fx.stateSignal:Fire({
+      kind = "respawn_state",
+      serverTime = 100.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 0.0,
+      respawnTotal = 12.0,
+      displaySeconds = 0,
+      respawnCount = 1,
+      permRespawnCharmCount = 1,
+      permStats = perm,
+      preDeathStats = Protocol.normalize_pre_death_stats({
+        bladeLevel = 4, bladeCount = 6, maxHealth = 200, heldItem = "Snowball",
+      }, perm, run),
+      isPaused = false,
+      pauseRemain = 0.0,
+    })
+    fx.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.DEAD,
+      bladeLevel = 4,
+      bladeMaxDur = 30,
+      bladeCount = 6,
+      aliveBladeCount = 0,
+      bladeSpeedDeg = 120,
+      bladeLength = 4.0,
+      walkSpeed = 6.0,
+      moveSteps = 2,
+      hpSteps = 1,
+      deathId = "p1#1",
+      health = 0,
+      maxHealth = 200,
+      slowRemain = 2.0,
+      speedBoostRemain = 0.0,
+      isSlowed = true,
+      isSpeedBoosted = false,
+      heldItem = "Snowball",
+      killCount = 3,
+      respawnCount = 1,
+      respawnRemain = 0.0,
+      permRespawnCharmCount = 1,
+      permStats = perm,
+      runStats = run,
+      caps = {},
+    })
+    assert.is_true(#calls >= 1)
+    local baseMemo = renderer.hud.signals.respawnHudMemo:now()
+
+    calls = {}
+    fx.set_attr(Config.ATTRS.SLOW_END, 102.0)
+    fx.set_time(102.5)
+    fx.frameSignal:Fire()
+    assert.is_false(renderer.hud.signals.hudStats:now().isSlowed)
+    assert.is_near(0.0, renderer.hud.signals.hudStats:now().slowRemain, 1e-9)
+    assert.are_not.equal(baseMemo, renderer.hud.signals.respawnHudMemo:now(), "原地清除临时移速后商城指纹须更新")
+    assert.are.equal(1, #calls, "原地临时移速到期须立即触发商城面板刷新")
+
+    -- 无关 live attr 计时变化仍驱动战斗 HUD 计时信号，但不得重绘商城
+    calls = {}
+    local timerEvents = 0
+    renderer.hud.signals.hudTimersTick:subscribe(function()
+      timerEvents = timerEvents + 1
+    end)
+    fx.set_attr(Config.ATTRS.INVULNERABLE_END, 110.0)
+    fx.set_time(102.6)
+    fx.frameSignal:Fire()
+    assert.is_true(timerEvents >= 1 and timerEvents <= 2, "无关实时计时变化须真实产生有限次 hudTimersTick，实际: " .. tostring(timerEvents))
+    assert.are.equal(0, #calls, "与商城无关的实时计时变化不得触发商城重绘")
   end)
 
   it("单一视口布局驱动 4 视图重排，战斗 HUD 重排抛错不污染榜首箭头布局", function()

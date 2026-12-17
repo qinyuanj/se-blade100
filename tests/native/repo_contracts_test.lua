@@ -972,6 +972,38 @@ describe("repo mechanical contracts", function()
       )
     end
     local probeHud = HudApi.HudController.new({ localUserId = "contract_probe" })
+    probeHud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      health = 100,
+      maxHealth = 100,
+      caps = {},
+    }, { [Config.ATTRS.MASK] = 1 }, 1.0)
+    probeHud:set_leaderboard_open(true)
+    probeHud:step(0.1)
+    assert.are.same(
+      { "signals" },
+      sorted_keys(probeHud),
+      "HudController 实例仅允许公开只读 signals，不得平铺内部可变状态/State/派生表字段"
+    )
+    for _, forbiddenField in ipairs({
+      "host",
+      "hudStats",
+      "bladeMask",
+      "respawnState",
+      "leaderState",
+      "leaderboards",
+      "localUserId",
+      "leaderboardOpen",
+      "_leaderboardOpen",
+      "_states",
+      "_memos",
+    }) do
+      assert.is_nil(
+        probeHud[forbiddenField],
+        "HudController 不得在公开实例上暴露内部可变状态字段: " .. forbiddenField
+      )
+    end
     assert.are.same(
       {
         "bladeMask",

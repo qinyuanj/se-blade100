@@ -9,6 +9,73 @@ local function make_se_env()
   return SeHostTestEnv.create({ startTime = 100.0, isStudio = true })
 end
 
+local function has_slot_key_with_prefix(root, prefix)
+  local seen = {}
+  local function visit(node)
+    if type(node) ~= "table" or seen[node] then
+      return false
+    end
+    seen[node] = true
+    if type(node._slot_by_key) == "table" then
+      for key in pairs(node._slot_by_key) do
+        if type(key) == "string" and key:sub(1, #prefix) == prefix then
+          return true
+        end
+      end
+    end
+    if type(node._attachments) == "table" then
+      for i = 1, #node._attachments do
+        local record = node._attachments[i]
+        if record and record.kind == "call" and record.value ~= nil and visit(record.value) then
+          return true
+        end
+      end
+    end
+    if type(node._child_slots) == "table" then
+      for i = 1, #node._child_slots do
+        local slot = node._child_slots[i]
+        if slot and slot.epoch ~= nil and visit(slot.epoch) then
+          return true
+        end
+      end
+    end
+    return false
+  end
+  return visit(root)
+end
+
+local function count_nodes_with_prefix(root, prefix)
+  local seen = {}
+  local count = 0
+  local function visit(node)
+    if type(node) ~= "table" or seen[node] then
+      return
+    end
+    seen[node] = true
+    if type(node.name) == "string" and node.name:sub(1, #prefix) == prefix then
+      count = count + 1
+    end
+    if type(node._attachments) == "table" then
+      for i = 1, #node._attachments do
+        local record = node._attachments[i]
+        if record and record.kind == "call" and record.value ~= nil then
+          visit(record.value)
+        end
+      end
+    end
+    if type(node._child_slots) == "table" then
+      for i = 1, #node._child_slots do
+        local slot = node._child_slots[i]
+        if slot and slot.epoch ~= nil then
+          visit(slot.epoch)
+        end
+      end
+    end
+  end
+  visit(root)
+  return count
+end
+
 describe("se_host spoke lifecycle & isolation", function()
   it("玩家反复进出、同账号快速重进、角色重建与 LoseClient/PlayerRemoving 乱序竞态均安全且连接归零", function()
     local _, d = make_se_env()
@@ -292,12 +359,15 @@ describe("se_host spoke lifecycle & isolation", function()
     d.playerAdded:Fire(delayed)
     assert.are.equal(baseHeartbeat + 1, d.heartbeat:count(), "缺失实体玩家按需开启一条延迟轮询连接")
     assert.is_nil(started.runtime:get_player_snapshot("u_delayed_poll"))
+    assert.are.equal(1, count_nodes_with_prefix(started.tree.main, "PendingCharPoll:"), "缺失实体玩家须按需挂载唯一延迟轮询节点")
 
     local readyChar = make_char("delayed_ready")
     delayed.Character = readyChar
     delayed.CharacterAdded:Fire(readyChar)
     assert.are.equal(baseHeartbeat, d.heartbeat:count(), "实体就绪后立即释放轮询连接")
     assert.is_not_nil(started.runtime:get_player_snapshot("u_delayed_poll"))
+    assert.are.equal(0, count_nodes_with_prefix(started.tree.main, "PendingCharPoll:"), "实体就绪后轮询节点与父会话引用须彻底释放")
+    assert.is_false(has_slot_key_with_prefix(started.tree.main, "PendingCharPoll:"), "实体就绪后容器键引用也须移除")
 
     d.playerRemoving:Fire(existing)
     d.playerRemoving:Fire(delayed)

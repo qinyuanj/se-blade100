@@ -297,6 +297,106 @@ describe("blade100 HudController reactive session store signals", function()
     hud:destroy()
   end)
 
+  it("respawnHudMemo 响应 step_frame/step 原地临时移速字段变化并截断无关变化", function()
+    local hud = HudController.new({ localUserId = "p1" })
+    local memo = hud.signals.respawnHudMemo
+    local notifyCount = 0
+    memo:subscribe(function()
+      notifyCount = notifyCount + 1
+    end)
+    local function dead_stats(overrides)
+      local p = {
+        kind = "hud_stats",
+        state = Config.PLAYER_STATE.DEAD,
+        bladeLevel = 4,
+        bladeMaxDur = 30,
+        bladeCount = 6,
+        aliveBladeCount = 0,
+        bladeSpeedDeg = 120,
+        bladeLength = 4.0,
+        walkSpeed = 6.0,
+        moveSteps = 2,
+        hpSteps = 1,
+        deathId = "p1#2",
+        health = 0,
+        maxHealth = 200,
+        slowRemain = 2.0,
+        speedBoostRemain = 0.0,
+        isSlowed = true,
+        isSpeedBoosted = false,
+        heldItem = "Snowball",
+        killCount = 3,
+        permRespawnCharmCount = 1,
+        permStats = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+        runStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+        caps = {},
+      }
+      for k, v in pairs(overrides or {}) do
+        p[k] = v
+      end
+      return p
+    end
+    hud:on_state_message(dead_stats())
+    local base = memo:now()
+    local baseNotify = notifyCount
+    assert.is_true(baseNotify >= 1)
+    assert.are.equal("1", memo:now():sub(-1), "初始临时减速标记应为 1")
+
+    local liveAttrs = {
+      [Config.ATTRS.MASK] = 15,
+      [Config.ATTRS.SLOW_END] = 102.0,
+      [Config.ATTRS.INVULNERABLE_END] = 105.0,
+      [Config.ATTRS.STUN_END] = 0.0,
+      [Config.ATTRS.REFORGE_END] = 0.0,
+    }
+    -- 仍在减速窗口内：临时移速标记不变，无关 live attr 变化不得触发商城指纹更新
+    hud:step_frame(100.5, 0.5, liveAttrs, "p1")
+    assert.is_true(hud.signals.hudStats:now().isSlowed)
+    assert.are.equal(base, memo:now(), "临时移速仍生效时不得重复更新指纹")
+    assert.are.equal(baseNotify, notifyCount)
+
+    -- 原地推进导致减速到期：消费字段 isSlowed/slowRemain 变为 false/0，指纹须立即更新
+    hud:step_frame(102.5, 2.0, liveAttrs, "p1")
+    assert.is_false(hud.signals.hudStats:now().isSlowed)
+    assert.is_near(0.0, hud.signals.hudStats:now().slowRemain, 1e-9)
+    assert.are_not.equal(base, memo:now(), "step_frame 原地清除临时移速后 respawnHudMemo 须更新")
+    assert.are.equal(baseNotify + 1, notifyCount)
+    hud:destroy()
+
+    -- 离线 step 原地推进倒计时同样触发指纹更新
+    local offline = HudController.new({ localUserId = "p2" })
+    local offlineMemo = offline.signals.respawnHudMemo
+    local offlineNotify = 0
+    offlineMemo:subscribe(function()
+      offlineNotify = offlineNotify + 1
+    end)
+    offline:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      health = 100,
+      maxHealth = 100,
+      slowRemain = 0.2,
+      isSlowed = true,
+      speedBoostRemain = 0.0,
+      isSpeedBoosted = false,
+      heldItem = "",
+      killCount = 1,
+      caps = {},
+    })
+    local offlineBase = offlineMemo:now()
+    local offlineBaseNotify = offlineNotify
+    offline:step(0.1)
+    assert.is_true(offline.signals.hudStats:now().isSlowed)
+    assert.are.equal(offlineBase, offlineMemo:now())
+    assert.are.equal(offlineBaseNotify, offlineNotify)
+    offline:step(0.2)
+    assert.is_false(offline.signals.hudStats:now().isSlowed)
+    assert.is_near(0.0, offline.signals.hudStats:now().slowRemain, 1e-9)
+    assert.are_not.equal(offlineBase, offlineMemo:now())
+    assert.are.equal(offlineBaseNotify + 1, offlineNotify)
+    offline:destroy()
+  end)
+
   it("respawnHudMemo 投影可注入并在缺省时保持完整离线行为", function()
     local hud = HudController.new({
       localUserId = "p1",

@@ -17,10 +17,17 @@ local disconnect_handle = Common.disconnect_handle
 local STATIC_SCOPE_DEFINITION = {
   auto_arm_tick_after_init = false,
   constructor = function(self, initFn)
+    if initFn ~= nil and type(initFn) ~= "function" then
+      error("StaticScope.new expects a block function", 2)
+    end
     self._init_fn = initFn
   end,
   init = function(self, s)
-    self._init_fn(s)
+    local initFn = self._init_fn
+    self._init_fn = nil
+    if initFn ~= nil then
+      initFn(s)
+    end
     return nil
   end,
 }
@@ -76,14 +83,26 @@ local function own_handle_list_in_epoch(s, handles)
 end
 
 local function connect_signal_in_epoch(s, sig, fn)
-  if not sig or not sig.Connect then
+  if sig == nil then
     return nil
   end
-  local okConn, conn = pcall(sig.Connect, sig, fn)
+  local okField, connectFn = pcall(function()
+    return sig.Connect
+  end)
+  if not okField or type(connectFn) ~= "function" then
+    return nil
+  end
+  local okConn, conn = pcall(connectFn, sig, fn)
   if okConn and conn ~= nil then
     return own_handle_in_epoch(s, conn)
   end
   return nil
+end
+
+local function new_static_dock(lifecycle, name)
+  local dock = lifecycle.Dock.new(name)
+  dock._auto_arm_tick_after_init = false
+  return dock
 end
 
 function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
@@ -124,11 +143,11 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   }
 
   local clientHostTree = lifecycle.SpokeTree.spawn("ClientHostTree", StaticScope.new("ClientHostRoot", function(s)
-    docks.world = s:call(lifecycle.Dock.new("WorldHost"))
-    docks.container = s:call(lifecycle.Dock.new("Containers"))
-    docks.unit_attr = s:call(lifecycle.Dock.new("UnitAttrs"))
-    docks.unit_id = s:call(lifecycle.Dock.new("UnitIds"))
-    docks.drop_attr = s:call(lifecycle.Dock.new("DropAttrs"))
+    docks.world = s:call(new_static_dock(lifecycle, "WorldHost"))
+    docks.container = s:call(new_static_dock(lifecycle, "Containers"))
+    docks.unit_attr = s:call(new_static_dock(lifecycle, "UnitAttrs"))
+    docks.unit_id = s:call(new_static_dock(lifecycle, "UnitIds"))
+    docks.drop_attr = s:call(new_static_dock(lifecycle, "DropAttrs"))
   end), treeServices)
 
   local cachedLocalPlayer = safe_get(Players, "LocalPlayer")

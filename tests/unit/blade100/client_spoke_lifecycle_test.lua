@@ -38,6 +38,36 @@ local function make_countable_signal()
   return sig
 end
 
+local function collect_spoke_nodes(root)
+  local nodes = {}
+  local seen = {}
+  local function visit(node)
+    if type(node) ~= "table" or seen[node] then
+      return
+    end
+    seen[node] = true
+    nodes[#nodes + 1] = node
+    if type(node._attachments) == "table" then
+      for i = 1, #node._attachments do
+        local record = node._attachments[i]
+        if record and record.kind == "call" and record.value ~= nil then
+          visit(record.value)
+        end
+      end
+    end
+    if type(node._child_slots) == "table" then
+      for i = 1, #node._child_slots do
+        local slot = node._child_slots[i]
+        if slot and slot.epoch ~= nil then
+          visit(slot.epoch)
+        end
+      end
+    end
+  end
+  visit(root)
+  return nodes
+end
+
 local function make_attr_char(name, initAttrs)
   local attrs = {}
   for k, v in pairs(initAttrs or {}) do
@@ -812,7 +842,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     adapter.destroy()
   end)
 
-  it("客户端世界宿主静态作用域：挂载 200 个动态节点后仅宿主容器有常量级 Tick，动态节点零空 Tick", function()
+  it("客户端世界宿主静态作用域：挂载 200 个动态节点后容器与动态节点零空 Tick", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local capturedTree = nil
     local injected = setmetatable({
@@ -839,13 +869,87 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.is_not_nil(capturedTree)
     local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
     assert.is_true(#inputs >= 201)
+    assert.is_true(fx.botUnit._totalAttrConnCount() > 0, "动态节点须真实完成挂载而非空跑")
     local drained = 0
     while capturedTree:has_pending() do
       capturedTree:tick()
       drained = drained + 1
     end
-    assert.is_true(drained <= 8, "200 个动态节点挂载后不得按节点产生空 Tick，实际待执行 Tick: " .. tostring(drained))
+    assert.are.equal(0, drained, "200 个动态节点挂载后容器与动态节点均不得产生任何空 Tick，实际待执行 Tick: " .. tostring(drained))
+    assert.is_false(capturedTree:has_pending())
     adapter.destroy()
+  end)
+
+  it("客户端世界宿主 StaticScope 初始化后释放闭包引用并校验初始化块类型", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local capturedTree = nil
+    local capturedDef = nil
+    local injected = setmetatable({
+      Epoch = {
+        extend = function(name, def)
+          capturedDef = def
+          return spoke.Epoch.extend(name, def)
+        end,
+      },
+      SpokeTree = {
+        spawn = function(name, root, services)
+          local tree = spoke.SpokeTree.spawn_manual(name, root, services)
+          capturedTree = tree
+          return tree
+        end,
+      },
+    }, { __index = spoke })
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true, spoke = injected })
+    assert.is_not_nil(capturedTree)
+    assert.is_table(capturedDef)
+    assert.is_false(capturedDef.auto_arm_tick_after_init)
+    local okBad, errBad = pcall(capturedDef.constructor, {}, "not_a_function")
+    assert.is_false(okBad, "StaticScope 须拒绝非函数初始化块")
+    assert.is_not_nil(tostring(errBad):find("StaticScope.new expects a block function", 1, true))
+
+    local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+    assert.is_true(#inputs >= 3, "动态节点须真实挂载")
+    local nodes = collect_spoke_nodes(capturedTree.main)
+    local dynamicScopeCount = 0
+    for _, node in ipairs(nodes) do
+      if type(node.name) == "string" and (node.name:find("UnitAttrs:", 1, true) == 1 or node.name:find("BotContainerWatcher", 1, true) == 1) then
+        dynamicScopeCount = dynamicScopeCount + 1
+      end
+      assert.is_nil(node._init_fn, "静态作用域初始化后须释放初始化闭包引用: " .. tostring(node.name))
+    end
+    assert.is_true(dynamicScopeCount >= 2, "应已创建宿主挂载与动态节点静态作用域，实际: " .. tostring(dynamicScopeCount))
+    adapter.destroy()
+  end)
+
+  it("客户端世界宿主信号字段读取与 Connect 异常均被 pcall 防护", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local function make_throwing_signal()
+      return setmetatable({}, {
+        __index = function(_, key)
+          if key == "Connect" then
+            error("simulated Connect field read failure")
+          end
+          return nil
+        end,
+      })
+    end
+    local world = fx.env.game:GetService("World")
+    local players = fx.env.game:GetService("Players")
+    world.ChildAdded = make_throwing_signal()
+    fx.botUnit.Parent.ChildAdded = make_throwing_signal()
+    players.PlayerRemoving = make_throwing_signal()
+    fx.localChar.GetAttributeChangedSignal = function()
+      return make_throwing_signal()
+    end
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local ok, err = pcall(function()
+      local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+      assert.is_true(#inputs >= 1)
+    end)
+    adapter.destroy()
+    assert.is_true(ok, "信号字段读取/Connect 抛错不得逃逸静态 Init: " .. tostring(err))
   end)
 
   it("spoke.batch 内首次触达 AI 蛋仔与假人时身份监听同步就绪不被误杀", function()

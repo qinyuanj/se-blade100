@@ -1200,14 +1200,23 @@ function SeHost.start(rawEnv, opts)
       local sessionAlive = true
       local sessionClosed = false
       local pendingPollScope = nil
+      local pendingPollKey = nil
 
       activeSessionPlayer[key] = player
       trackers.players[userId] = player
 
       local function stop_pending_poll()
         local scope = pendingPollScope
+        local pollKey = pendingPollKey
         pendingPollScope = nil
-        if scope ~= nil then
+        pendingPollKey = nil
+        if scope == nil then
+          return
+        end
+        if sessionDock ~= nil and pollKey ~= nil and not sessionDock.is_detached then
+          sessionDock:drop(pollKey)
+        end
+        if not scope.is_detached then
           scope:detach()
         end
       end
@@ -1264,15 +1273,19 @@ function SeHost.start(rawEnv, opts)
         on_char_ready(existingChar)
       elseif not Config.is_dummy_user_id(userId) and read_field_safe(player, "isDummy") ~= true then
         local heartbeat = RunService and read_field_safe(RunService, "Heartbeat") or nil
-        if type(read_field_safe(heartbeat, "Connect")) == "function" then
-          pendingPollScope = s:call(StaticScope.new("PendingCharPoll:" .. key, function(ps)
+        if type(read_field_safe(heartbeat, "Connect")) == "function" and sessionDock ~= nil then
+          local pollKey = "PendingCharPoll:" .. key
+          local pollScope = StaticScope.new(pollKey, function(ps)
             connect_signal(ps, heartbeat, function()
               local liveChar = read_field_safe(player, "Character")
               if trackers.chars[userId] == nil and liveChar ~= nil then
                 on_char_ready(liveChar)
               end
             end)
-          end))
+          end)
+          sessionDock:call(pollKey, pollScope)
+          pendingPollScope = pollScope
+          pendingPollKey = pollKey
         end
       end
     end)
