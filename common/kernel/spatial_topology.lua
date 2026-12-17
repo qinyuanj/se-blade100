@@ -1,3 +1,7 @@
+-- 编辑器场景树与引擎物理硬约束（本文件为几何拓扑单一真源，改场景几何须同步更新本表）：
+-- 1. 物理与渲染隔离：Arena_Physics 仅承载碰撞/承重/攀爬（Visible=false）；Arena_Visual 仅渲染（CanCollide=false, Climbable=false）。
+-- 2. 攀爬墙禁静态优化：Arena_Physics 中全部 20 个 Climbable=true 节点（10 组 *_Step1 / *_Wall2）必须保持
+--    IsStaticOptimization=false（CanCollide=true, CanQuery=true, BodyType=Static），否则运行时退化为无 Unit 静态体导致无法攀爬。
 local SpatialTopology = {}
 
 local abs = math.abs
