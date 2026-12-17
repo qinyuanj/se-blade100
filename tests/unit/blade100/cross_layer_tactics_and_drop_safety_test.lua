@@ -22,12 +22,21 @@ local function step_sim_ticks(host, rt, count, onTick)
   end
 end
 
-local function spawn_drop_3d(rt, host, x, y, z, rewardKind, rewardId)
+local UPGRADE_INFO = {
+  lv = { id = "blade_level", type = Config.UPGRADE_TYPE.BLADE_LEVEL },
+  cnt = { id = "blade_count", type = Config.UPGRADE_TYPE.BLADE_COUNT },
+  spd = { id = "blade_speed", type = Config.UPGRADE_TYPE.BLADE_SPEED },
+  len = { id = "blade_length", type = Config.UPGRADE_TYPE.BLADE_LENGTH },
+  move = { id = "walk_speed", type = Config.UPGRADE_TYPE.WALK_SPEED },
+  hp = { id = "max_health", type = Config.UPGRADE_TYPE.MAX_HEALTH },
+}
+
+local function spawn_drop_3d(rt, host, x, y, z, rewardKind, rewardId, rewardType)
   return rt.arena:spawn_drop({
     source = "gm",
     rewardKind = rewardKind or "upgrade",
     rewardId = rewardId or "blade_level",
-    rewardType = rewardId or "blade_level",
+    rewardType = rewardType,
     originX = x,
     originZ = z,
     x = x,
@@ -36,6 +45,151 @@ local function spawn_drop_3d(rt, host, x, y, z, rewardKind, rewardId)
     pickupLockSec = 0.0,
     ttlSec = 90.0,
   }, host.ports.clock.now())
+end
+
+local function wait_bots_protection_end(host, rt, botSpecs)
+  local guard = 0
+  while guard < 180 do
+    local anyProt = false
+    for i = 1, #botSpecs do
+      local snap = rt:get_player_snapshot(botSpecs[i].uid)
+      if snap and snap.isProtected then
+        anyProt = true
+        break
+      end
+    end
+    if not anyProt then
+      break
+    end
+    guard = guard + 1
+    for i = 1, #botSpecs do
+      host:set_player_position(botSpecs[i].uid, 80.0 + (i - 1) * 6.0, 0.0, 82.0)
+    end
+    host:advance(Config.FIXED_DT)
+    rt:on_step(Config.FIXED_DT)
+  end
+  for i = 1, #botSpecs do
+    local s = botSpecs[i]
+    host:set_player_position(s.uid, s.x, s.y, s.z)
+  end
+end
+
+local function feed_bot_upgrades(rt, host, botUid, counts, restoreX, restoreY, restoreZ)
+  local order = { "lv", "cnt", "spd", "len", "move", "hp" }
+  for _, statKey in ipairs(order) do
+    local n = counts[statKey] or 0
+    local info = UPGRADE_INFO[statKey]
+    for _ = 1, n do
+      host:set_player_position(botUid, 82.0, 0.0, 82.0)
+      rt.arena:spawn_drop({
+        source = "ice",
+        rewardKind = "upgrade",
+        rewardId = info.id,
+        rewardType = info.type,
+        originX = 82.0,
+        originZ = 82.0,
+        x = 82.0,
+        y = 0.0,
+        z = 82.0,
+        pickupLockSec = 0.0,
+        ttlSec = 30.0,
+      }, host.ports.clock.now())
+      host:advance(Config.FIXED_DT)
+      rt:on_step(Config.FIXED_DT)
+    end
+  end
+  if restoreX ~= nil then
+    host:set_player_position(botUid, restoreX, restoreY or 0.0, restoreZ)
+  end
+end
+
+-- 通过标准无敌盾 PvP 助手在隔离区将 bot 先全碎刀再精准压至残血（不触碰 Runtime 内部表，不干扰其他玩家位置）
+local function shatter_and_damage_bot(host, rt, botUid, maxTargetHp, restoreX, restoreY, restoreZ)
+  local ax, ay, az = 82.0, 0.0, 82.0
+  wait_bots_protection_end(host, rt, { { uid = botUid, x = ax, y = ay, z = az } })
+
+  -- 第 1 步：在纯拼刀距离（严格大于 rOut + bodyRadius 绝不伤身）拼碎 bot 全部刀
+  local helperId = "shatter_helper"
+  rt:on_player_join(helperId, helperId)
+  assert.is_true(rt:on_gm_command(helperId, { action = "reset_stats" }, true).ok)
+  assert.is_true(rt:on_gm_command(helperId, { action = "upgrade_stat", stat = "lv" }, true).ok)
+  for _ = 1, 6 do
+    assert.is_true(rt:on_gm_command(helperId, { action = "upgrade_stat", stat = "cnt" }, true).ok)
+  end
+  for _ = 1, 8 do
+    assert.is_true(rt:on_gm_command(helperId, { action = "upgrade_stat", stat = "spd" }, true).ok)
+  end
+  assert.is_true(rt:on_gm_command(helperId, { action = "apply_shield" }, true).ok)
+
+  local botSnap0 = rt:get_player_snapshot(botUid)
+  local hSnap0 = rt:get_player_snapshot(helperId)
+  local botOut = botSnap0.stats.bodyRadius + botSnap0.stats.bladeLength
+  local helperOut = hSnap0.stats.bodyRadius + hSnap0.stats.bladeLength
+  local clashDist = math.max(helperOut + botSnap0.stats.bodyRadius, botOut + hSnap0.stats.bodyRadius) + 0.15
+
+  local guard = 0
+  while guard < 90 do
+    local snap = rt:get_player_snapshot(botUid)
+    assert.is_not_nil(snap)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, snap.state)
+    if snap.aliveBladeCount == 0 then
+      break
+    end
+    guard = guard + 1
+    host:set_player_position(botUid, ax, ay, az)
+    host:set_player_position(helperId, ax + clashDist, ay, az)
+    host:advance(Config.FIXED_DT)
+    rt:on_step(Config.FIXED_DT)
+  end
+  assert.are.equal(0, rt:get_player_snapshot(botUid).aliveBladeCount, "failed to shatter bot blades")
+
+  -- 第 2 步：在 2s 重铸窗口内用 200 攻（每次恰好扣 200，500 -> 300 -> 100）两刀压血至残血
+  assert.is_true(rt:on_gm_command(helperId, { action = "reset_stats" }, true).ok)
+  for _ = 1, 19 do
+    assert.is_true(rt:on_gm_command(helperId, { action = "upgrade_stat", stat = "lv" }, true).ok)
+  end
+  for _ = 1, 4 do
+    assert.is_true(rt:on_gm_command(helperId, { action = "upgrade_stat", stat = "spd" }, true).ok)
+  end
+  assert.is_true(rt:on_gm_command(helperId, { action = "apply_shield" }, true).ok)
+
+  local hitGuard = 0
+  while hitGuard < 45 do
+    local snap = rt:get_player_snapshot(botUid)
+    assert.is_not_nil(snap)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, snap.state)
+    if snap.health <= maxTargetHp then
+      break
+    end
+    hitGuard = hitGuard + 1
+    host:set_player_position(botUid, ax, ay, az)
+    host:set_player_position(helperId, ax + 2.0, ay, az)
+    host:advance(Config.FIXED_DT)
+    rt:on_step(Config.FIXED_DT)
+  end
+  rt:on_player_leave(helperId)
+  local finalSnap = rt:get_player_snapshot(botUid)
+  assert.is_true(
+    finalSnap.aliveBladeCount == 0 and finalSnap.health <= maxTargetHp and finalSnap.health > 0,
+    string.format("failed to shatter/damage bot: blades=%s health=%s", tostring(finalSnap.aliveBladeCount), tostring(finalSnap.health))
+  )
+  host:set_player_position(botUid, restoreX, restoreY, restoreZ)
+end
+
+local function slow_bot_with_snowball(host, rt, botUid, restoreX, restoreY, restoreZ)
+  local ax, ay, az = 82.0, 0.0, 82.0
+  wait_bots_protection_end(host, rt, { { uid = botUid, x = ax, y = ay, z = az } })
+  local casterId = "snow_caster"
+  rt:on_player_join(casterId, casterId)
+  assert.is_true(rt:on_gm_command(casterId, { action = "reset_stats" }, true).ok)
+  assert.is_true(rt:on_gm_command(casterId, { action = "give_held_item", itemId = Config.HELD_ITEM.SNOWBALL }, true).ok)
+  host:set_player_position(botUid, ax, ay, az)
+  host:set_player_position(casterId, ax + 4.0, ay, az)
+  local res = rt:on_intent(casterId, { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+  assert.is_true(res and res.used)
+  rt:on_player_leave(casterId)
+  assert.is_true(rt:get_player_snapshot(botUid).isSlowed)
+  host:set_player_position(botUid, restoreX, restoreY, restoreZ)
 end
 
 local function setup_observer(rt, host, x, y, z)
@@ -70,7 +224,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = SpatialTopology.L1_Y,
       z = -22.0,
     })
-    highBot.protectedEnd = 0.0
 
     rt:on_player_join("red_below", "RedBelow")
     host:set_player_position("red_below", 2.0, SpatialTopology.L0_Y, -22.0)
@@ -88,11 +241,9 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     end)
     assert.is_true((l1Ice.hp or l1Ice.maxHp) < l1Ice.maxHp, "expected highBot to keep farming L1 ice")
 
+    shatter_and_damage_bot(host, rt, highBot.userId, 110, 8.0, SpatialTopology.L1_Y, -22.5)
     host:set_player_position("red_below", -3.0, SpatialTopology.L1_Y, -22.0)
-    highBot.health = 22
-    highBot.blades = { 0, 0 }
-    highBot.reforgeEnd = host.ports.clock.now() + 3.0
-    host:set_player_position(highBot.userId, 8.0, SpatialTopology.L1_Y, -22.5)
+    make_red_juggernaut(rt, "red_below")
 
     local droppedToL0 = false
     step_sim_ticks(host, rt, 95, function()
@@ -114,10 +265,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = 0.0,
       z = -34.0,
     })
-    groundBot.protectedEnd = 0.0
-    groundBot.health = 24
-    groundBot.blades = { 0, 0 }
-    groundBot.reforgeEnd = host2.ports.clock.now() + 3.0
+    shatter_and_damage_bot(host2, rt2, groundBot.userId, 110, 0.0, 0.0, -34.0)
 
     rt2:on_player_join("chaser_l0", "ChaserL0")
     host2:set_player_position("chaser_l0", 0.0, 0.0, -47.5)
@@ -149,7 +297,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = 0.0,
       z = 38.0,
     })
-    isoBot.protectedEnd = 0.0
     step_sim_ticks(hostIso, rtIso, 55)
     local _, isoY, _ = hostIso.ports.world.get_player_position(isoBot.userId)
     assert.is_true(isoY < 0.2, "bot without teleport should not climb toward unreachable 8m island")
@@ -167,7 +314,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = 0.0,
       z = -34.5,
     })
-    climber.protectedEnd = 0.0
     local reachedL2Ice = false
     step_sim_ticks(hostThrone, rtThrone, 300, function()
       local _, y, _ = hostThrone.ports.world.get_player_position(climber.userId)
@@ -179,7 +325,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
     local hostHunt = FakeHost.new({ start_time = 0.0, seed = 11105 })
     local rtHunt = Runtime.new(hostHunt.ports, { aiEnabled = true, targetPopulation = 0 })
-    setup_observer(rtHunt, hostHunt, 32.0, 0.0, -28.0)
 
     rtHunt:on_player_join("king_l2", "KingL2")
     hostHunt:set_player_position("king_l2", 0.0, SpatialTopology.L2_Y, -7.5)
@@ -195,13 +340,14 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = 0.0,
       z = -31.0,
     })
-    hunter.protectedEnd = 0.0
-    hunter.runStats = { lv = 3, cnt = 2 }
-    hunter.stats = Stats.compute(hunter.permStats, hunter.runStats, false, false)
-    Stats.refill_blades(hunter)
+    wait_bots_protection_end(hostHunt, rtHunt, { { uid = hunter.userId, x = 82.0, y = 0.0, z = 82.0 } })
+    feed_bot_upgrades(rtHunt, hostHunt, hunter.userId, { lv = 3, cnt = 2 }, 2.0, 0.0, -31.0)
+    -- 观察者在追猎开始前入场，处于出生保护期不干扰同层追猎目标选择
+    setup_observer(rtHunt, hostHunt, 32.0, 0.0, -28.0)
+    hostHunt:set_player_position("king_l2", 0.0, SpatialTopology.L2_Y, -7.5)
 
     local hunterReachedThrone = false
-    step_sim_ticks(hostHunt, rtHunt, 320, function()
+    step_sim_ticks(hostHunt, rtHunt, 420, function()
       local _, y, _ = hostHunt.ports.world.get_player_position(hunter.userId)
       if y >= 7.05 then
         hunterReachedThrone = true
@@ -240,10 +386,10 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = SpatialTopology.L1_Y,
       z = -21.5,
     })
-    brawler.protectedEnd = 0.0
-    brawler.runStats = { lv = 3, cnt = 2 }
-    brawler.stats = Stats.compute(brawler.permStats, brawler.runStats, false, false)
-    Stats.refill_blades(brawler)
+    wait_bots_protection_end(hostDropKill, rtDropKill, { { uid = brawler.userId, x = 82.0, y = 0.0, z = 82.0 } })
+    feed_bot_upgrades(rtDropKill, hostDropKill, brawler.userId, { lv = 3, cnt = 2 }, -14.0, SpatialTopology.L1_Y, -21.5)
+    assert.is_true(rtDropKill:on_gm_command("prey_l0", { action = "break_all_blades" }, true).ok)
+    hostDropKill:set_player_position("prey_l0", -14.0, 0.0, -29.5)
 
     local droppedAndHit = false
     step_sim_ticks(hostDropKill, rtDropKill, 90, function()
@@ -260,7 +406,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     local hostSpeed = FakeHost.new({ start_time = 0.0, seed = 11107 })
     local rtSpeed = Runtime.new(hostSpeed.ports, { aiEnabled = true, targetPopulation = 0 })
     setup_observer(rtSpeed, hostSpeed, 35.0, 0.0, -35.0)
-    spawn_drop_3d(rtSpeed, hostSpeed, 14.0, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_level")
 
     local fastBot = rtSpeed:spawn_bot({
       tier = "standard",
@@ -269,19 +414,26 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = 0.0,
       z = -26.0,
     })
-    fastBot.protectedEnd = 0.0
-    fastBot.runStats = { move = 5 }
-    fastBot.stats = Stats.compute(fastBot.permStats, fastBot.runStats, false, false)
+    feed_bot_upgrades(rtSpeed, hostSpeed, fastBot.userId, { move = 5 }, 29.0, 0.0, -26.0)
+    spawn_drop_3d(rtSpeed, hostSpeed, 14.0, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_level")
 
-    step_sim_ticks(hostSpeed, rtSpeed, 12)
-    local fastMove = hostSpeed:get_move_intent(fastBot.userId)
+    local fastMove = nil
+    for _ = 1, 36 do
+      hostSpeed:set_player_position(fastBot.userId, 29.0, 0.0, -26.0)
+      step_sim_ticks(hostSpeed, rtSpeed, 1)
+      local mv = hostSpeed:get_move_intent(fastBot.userId)
+      if mv and mv.x > 0.25 and mv.z > 0.5 then
+        fastMove = mv
+        break
+      end
+    end
+    fastMove = fastMove or hostSpeed:get_move_intent(fastBot.userId)
     assert.is_not_nil(fastMove)
     assert.is_true(fastMove.x > 0.25 and fastMove.z > 0.5, "expected fast bot to head toward east ramp (+X,+Z), got x=" .. tostring(fastMove.x) .. " z=" .. tostring(fastMove.z))
 
     local hostSlow = FakeHost.new({ start_time = 0.0, seed = 11107 })
     local rtSlow = Runtime.new(hostSlow.ports, { aiEnabled = true, targetPopulation = 0 })
     setup_observer(rtSlow, hostSlow, 35.0, 0.0, -35.0)
-    spawn_drop_3d(rtSlow, hostSlow, 14.0, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_level")
 
     local slowBot = rtSlow:spawn_bot({
       tier = "standard",
@@ -290,12 +442,20 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = 0.0,
       z = -26.0,
     })
-    slowBot.protectedEnd = 0.0
-    slowBot.slowEnd = hostSlow.ports.clock.now() + 12.0
-    slowBot.stats = Stats.compute(slowBot.permStats, slowBot.runStats, true, false)
+    slow_bot_with_snowball(hostSlow, rtSlow, slowBot.userId, 29.0, 0.0, -26.0)
+    spawn_drop_3d(rtSlow, hostSlow, 14.0, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_level")
 
-    step_sim_ticks(hostSlow, rtSlow, 12)
-    local slowMove = hostSlow:get_move_intent(slowBot.userId)
+    local slowMove = nil
+    for _ = 1, 36 do
+      hostSlow:set_player_position(slowBot.userId, 29.0, 0.0, -26.0)
+      step_sim_ticks(hostSlow, rtSlow, 1)
+      local mv = hostSlow:get_move_intent(slowBot.userId)
+      if mv and mv.x < -0.5 then
+        slowMove = mv
+        break
+      end
+    end
+    slowMove = slowMove or hostSlow:get_move_intent(slowBot.userId)
     assert.is_not_nil(slowMove)
     assert.is_true(slowMove.x < -0.5, "expected slowed bot to head toward climb_main_n (-X), got " .. tostring(slowMove.x))
 
@@ -311,7 +471,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = SpatialTopology.L1_Y,
       z = -24.5,
     })
-    downBot.protectedEnd = 0.0
     local downChar = hostDown:get_character(downBot.userId)
     local reachedGround = false
     step_sim_ticks(hostDown, rtDown, 95, function()
@@ -375,9 +534,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = SpatialTopology.L2_Y,
       z = -3.2,
     })
-    throneFarmer.protectedEnd = 0.0
-    throneFarmer.runStats = { len = 2 }
-    throneFarmer.stats = Stats.compute(throneFarmer.permStats, throneFarmer.runStats, false, false)
+    feed_bot_upgrades(rtEdgeIce, hostEdgeIce, throneFarmer.userId, { len = 2 }, -3.2, SpatialTopology.L2_Y, -3.2)
 
     local gapFarmer = rtEdgeIce:spawn_bot({
       tier = "standard",
@@ -386,9 +543,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = SpatialTopology.L1_Y,
       z = -21.5,
     })
-    gapFarmer.protectedEnd = 0.0
-    gapFarmer.runStats = { len = 2 }
-    gapFarmer.stats = Stats.compute(gapFarmer.permStats, gapFarmer.runStats, false, false)
+    feed_bot_upgrades(rtEdgeIce, hostEdgeIce, gapFarmer.userId, { len = 2 }, -14.0, SpatialTopology.L1_Y, -21.5)
 
     step_sim_ticks(hostEdgeIce, rtEdgeIce, 180, function()
       local _, y2, _ = hostEdgeIce.ports.world.get_player_position(throneFarmer.userId)
@@ -417,31 +572,36 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = SpatialTopology.L1_Y,
       z = -56.2,
     })
-    duelistA.protectedEnd = 0.0
-    duelistA.runStats = { lv = 4, hp = 20, len = 2, cnt = 5 }
-    duelistA.stats = Stats.compute(duelistA.permStats, duelistA.runStats, false, false)
-    duelistA.health = duelistA.stats.maxHealth
-    Stats.refill_blades(duelistA)
+    wait_bots_protection_end(hostBridge, rtBridge, {
+      { uid = duelistA.userId, x = 80.0, y = 0.0, z = 82.0 },
+      { uid = duelistB.userId, x = 86.0, y = 0.0, z = 82.0 },
+    })
+    feed_bot_upgrades(rtBridge, hostBridge, duelistA.userId, { lv = 4, hp = 12, len = 2, cnt = 5 }, -62.5, SpatialTopology.L1_Y, -51.4)
+    feed_bot_upgrades(rtBridge, hostBridge, duelistB.userId, { lv = 3, hp = 12, len = 2, cnt = 4 }, -62.5, SpatialTopology.L1_Y, -56.2)
+    hostBridge:set_player_position(duelistA.userId, -62.5, SpatialTopology.L1_Y, -51.4)
+    hostBridge:set_player_position(duelistB.userId, -62.5, SpatialTopology.L1_Y, -56.2)
 
-    duelistB.protectedEnd = 0.0
-    duelistB.runStats = { lv = 3, hp = 20, len = 2, cnt = 4 }
-    duelistB.stats = Stats.compute(duelistB.permStats, duelistB.runStats, false, false)
-    duelistB.health = duelistB.stats.maxHealth
-    Stats.refill_blades(duelistB)
-
-    local initialTotalDur = (duelistA.blades[1] or 0) + (duelistB.blades[1] or 0)
+    local snapA0 = rtBridge:get_player_snapshot(duelistA.userId)
+    local snapB0 = rtBridge:get_player_snapshot(duelistB.userId)
+    local initialTotalDur = (snapA0.blades[1] or 0) + (snapB0.blades[1] or 0)
+    local clashObserved = false
     step_sim_ticks(hostBridge, rtBridge, 135, function()
       local xa, ya, _ = hostBridge.ports.world.get_player_position(duelistA.userId)
       local xb, yb, _ = hostBridge.ports.world.get_player_position(duelistB.userId)
-      if duelistA.state ~= "dead" and xa <= -40.2 then
+      local curA = rtBridge:get_player_snapshot(duelistA.userId)
+      local curB = rtBridge:get_player_snapshot(duelistB.userId)
+      if curA and curA.state ~= Config.PLAYER_STATE.DEAD and xa <= -40.2 then
         assert.is_true(ya >= 3.45, "duelistA fell off NW unguarded bridge during blade clash: y=" .. tostring(ya))
       end
-      if duelistB.state ~= "dead" and xb <= -40.2 then
+      if curB and curB.state ~= Config.PLAYER_STATE.DEAD and xb <= -40.2 then
         assert.is_true(yb >= 3.45, "duelistB fell off NW unguarded bridge during blade clash: y=" .. tostring(yb))
       end
+      local curDur = (curA and curA.blades[1] or 0) + (curB and curB.blades[1] or 0)
+      if curDur < initialTotalDur or (curB and curB.health < snapB0.maxHealth) or (curA and curA.health < snapA0.maxHealth) then
+        clashObserved = true
+      end
     end)
-    local afterTotalDur = (duelistA.blades[1] or 0) + (duelistB.blades[1] or 0)
-    assert.is_true(afterTotalDur < initialTotalDur or duelistB.health < duelistB.stats.maxHealth, "expected real blade clash on bridge")
+    assert.is_true(clashObserved, "expected real blade clash on bridge")
 
     local hostDrop = FakeHost.new({ start_time = 0.0, seed = 11112 })
     local rtDrop = Runtime.new(hostDrop.ports, { aiEnabled = true, targetPopulation = 0 })
@@ -454,7 +614,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = SpatialTopology.L1_Y,
       z = -44.5,
     })
-    looter.protectedEnd = 0.0
     spawn_drop_3d(rtDrop, hostDrop, -54.0, 0.0, -34.0, "upgrade", "blade_level")
 
     local droppedCleanly = false
@@ -479,11 +638,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       y = SpatialTopology.L1_Y,
       z = -11.4,
     })
-    runner.protectedEnd = 0.0
-    runner.health = math.max(1, math.floor(runner.stats.maxHealth * 0.22))
-    for i = 1, #runner.blades do
-      runner.blades[i] = 0
-    end
+    shatter_and_damage_bot(host, rt, runner.userId, 110, 0.0, SpatialTopology.L1_Y, -11.4)
 
     rt:on_player_join("l1_chaser", "Chaser")
     host:set_player_position("l1_chaser", 0.0, SpatialTopology.L1_Y, -21.0)

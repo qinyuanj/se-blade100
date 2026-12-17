@@ -91,19 +91,41 @@ local function force_kill_by_real(rt, host, killerUid, victimUid)
   end
 end
 
+local function feed_bot_drop(rt, host, botUid, rewardKind, rewardId, rewardType)
+  local bx, by, bz = host.ports.world.get_player_position(botUid)
+  rt.arena:spawn_drop({
+    source = "ice",
+    rewardKind = rewardKind,
+    rewardId = rewardId,
+    rewardType = rewardType,
+    originX = bx,
+    originZ = bz,
+    x = bx,
+    y = by or Config.SPAWN_DEFAULT_Y,
+    z = bz,
+    pickupLockSec = 0.0,
+    ttlSec = 30.0,
+  }, host.ports.clock.now())
+  host:advance(Config.FIXED_DT)
+  rt:on_step(Config.FIXED_DT)
+end
+
 local function force_kill_bot_duel(rt, host, killerBot, victimBot)
   assert.is_not_nil(killerBot)
   assert.is_not_nil(victimBot)
   local killerUid = killerBot.userId
   local victimUid = victimBot.userId
-  -- 让 killerBot 刀攻明显高于 victimBot 并等双方出生保护过期后通过 30Hz 战斗决出胜负
+  -- 通过标准强化掉落物拾取提升 killerBot 刀攻与刀数，等双方出生保护过期后通过 30Hz 战斗决出胜负
   for _ = 1, 5 do
-    Stats.apply_upgrade(killerBot, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    host:set_player_position(victimUid, 25.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    feed_bot_drop(rt, host, killerUid, "upgrade", "blade_level", Config.UPGRADE_TYPE.BLADE_LEVEL)
   end
   for _ = 1, 4 do
-    Stats.apply_upgrade(killerBot, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+    host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    host:set_player_position(victimUid, 25.0, Config.SPAWN_DEFAULT_Y, 45.0)
+    feed_bot_drop(rt, host, killerUid, "upgrade", "blade_count", Config.UPGRADE_TYPE.BLADE_COUNT)
   end
-  Stats.refill_blades(killerBot)
 
   local vSnap = rt:get_player_snapshot(victimUid)
   local kSnap = rt:get_player_snapshot(killerUid)
@@ -660,18 +682,30 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     assert.is_not_nil(botAi1)
     assert.are_not.equal(AiConfig.INTENT.ENGAGE, botAi1.currentIntent)
 
-    Stats.apply_invulnerable_state(bot, Config.INVULNERABLE_SHIELD_DURATION, host.ports.clock.now())
+    -- 通过标准掉落拾取 + 使用无敌盾获得护盾无敌（自动清除出生保护），再拾取传送符
+    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position("real_titan", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.INVULNERABLE_SHIELD, nil)
+    local shieldRes = rt:on_intent(bot.userId, { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    assert.is_true(shieldRes and shieldRes.used)
     local botSnapInv = rt:get_player_snapshot(bot.userId)
     assert.is_true((botSnapInv.invulnerableEnd or 0.0) > host.ports.clock.now() + 8.0)
     assert.are.equal(0.0, botSnapInv.protectedEnd or 0.0)
-    bot.heldItem = Config.HELD_ITEM.TELEPORT
-    local botRec = rt.botManager.bots[bot.userId]
-    botRec.aiState.intentStartTime = 0.0
-    botRec.aiState.lastItemCastTime = -999.0
+    feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.TELEPORT, nil)
+    assert.are.equal(Config.HELD_ITEM.TELEPORT, rt:get_player_snapshot(bot.userId).heldItem)
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_titan", 10.5, Config.SPAWN_DEFAULT_Y, -35.0)
 
-    step_ticks(host, rt, 6)
+    -- 逐帧推进直至 bot 跨过意图保持窗口并对更强对手发动进攻传送
+    local tpFired = false
+    for _ = 1, 45 do
+      step_ticks(host, rt, 1)
+      if rt:get_player_snapshot(bot.userId).heldItem == "" then
+        tpFired = true
+        break
+      end
+    end
+    assert.is_true(tpFired, "expected bot to cast offensive teleport")
     local afterTpRoom = rt:get_room_snapshot()
     assert.are.equal(AiConfig.INTENT.ENGAGE, afterTpRoom.ai.bots[bot.userId].currentIntent)
     assert.are.equal("", afterTpRoom.players[bot.userId].heldItem)
@@ -689,14 +723,21 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
 
     rt:on_player_join("real_shield", "ShieldHero")
     local bot = rt:spawn_bot({ tier = "standard", archetype = "brawler" })
-    bot.protectedEnd = 0.0
-    bot.invulnerableEnd = 0.0
-    bot.heldItem = Config.HELD_ITEM.FLASHBANG
+    -- 推进 5s 等待 bot 出生保护自然结束，再通过标准掉落拾取震撼弹
+    for _ = 1, 155 do
+      host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+      host:set_player_position("real_shield", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
+      host:advance(Config.FIXED_DT)
+      rt:on_step(Config.FIXED_DT)
+    end
+    assert.is_false(rt:get_player_snapshot(bot.userId).isProtected)
+    feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.FLASHBANG, nil)
+    assert.are.equal(Config.HELD_ITEM.FLASHBANG, rt:get_player_snapshot(bot.userId).heldItem)
 
     assert.is_true(rt:on_gm_command("real_shield", { action = "apply_shield" }, true).ok)
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_shield", 8.0, Config.SPAWN_DEFAULT_Y, -35.0)
-    step_ticks(host, rt, 10)
+    step_ticks(host, rt, 24)
 
     local snapFlee = rt:get_room_snapshot()
     assert.are.equal(AiConfig.INTENT.FLEE, snapFlee.ai.bots[bot.userId].currentIntent)
@@ -709,11 +750,9 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     local heroProtSnap = rt:get_player_snapshot("real_shield")
     assert.is_true(heroProtSnap.isProtected)
     assert.is_false(heroProtSnap.isInvulnerable)
-    local botRec = rt.botManager.bots[bot.userId]
-    botRec.aiState.intentStartTime = 0.0
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_shield", 8.0, Config.SPAWN_DEFAULT_Y, -35.0)
-    step_ticks(host, rt, 10)
+    step_ticks(host, rt, 24)
 
     local snapProt = rt:get_room_snapshot()
     assert.are_not.equal(AiConfig.INTENT.FLEE, snapProt.ai.bots[bot.userId].currentIntent)

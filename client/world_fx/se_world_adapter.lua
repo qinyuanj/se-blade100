@@ -192,8 +192,8 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     drop_dock = drop_dock,
   }
 
-  local world, worldCtrl = SeWorldPort.create(ctx)
-  local visuals, visualsCtrl = SeVisualsPort.create(ctx)
+  local world, worldBridge = SeWorldPort.create(ctx)
+  local visuals, visualsCtrl = SeVisualsPort.create(ctx, worldBridge)
   local fx, fxCtrl = SeFxPort.create(ctx)
 
   local adapter = {
@@ -213,7 +213,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       docks.unit_attr = nil
       docks.unit_id = nil
     end
-    worldCtrl.reset()
+    worldBridge.reset()
     visualsCtrl.reset()
     fxCtrl.reset()
     cachedLocalPlayer = nil

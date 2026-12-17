@@ -28,7 +28,6 @@ function Runtime.new(host, opts)
   )
   opts = opts or {}
   local self = setmetatable({}, Runtime)
-  self.host = host
   self._clock = host.clock
   self._world = host.world
   self._net = host.net
@@ -181,7 +180,11 @@ end
 
 function Runtime:spawn_bot(opts)
   if self.botManager then
-    return self.botManager:spawn_bot(opts)
+    local bot, err = self.botManager:spawn_bot(opts)
+    if not bot then
+      return nil, err
+    end
+    return RoomSnapshot.build_player(bot, self._clock.now())
   end
   return nil, "no_bot_manager"
 end

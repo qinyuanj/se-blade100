@@ -41,6 +41,24 @@ local function spawn_drop_3d(rt, host, x, y, z, rewardKind, rewardId)
   }, host.ports.clock.now())
 end
 
+local function feed_bot_item(rt, host, botUid, itemId)
+  local bx, by, bz = host.ports.world.get_player_position(botUid)
+  rt.arena:spawn_drop({
+    source = "gm",
+    rewardKind = "held",
+    rewardId = itemId,
+    originX = bx,
+    originZ = bz,
+    x = bx,
+    y = by or 0.0,
+    z = bz,
+    pickupLockSec = 0.0,
+    ttlSec = 30.0,
+  }, host.ports.clock.now())
+  host:advance(Config.FIXED_DT)
+  rt:on_step(Config.FIXED_DT)
+end
+
 local function setup_observer(rt, host, x, y, z)
   rt:on_player_join("obs1", "Observer")
   host:set_player_position("obs1", x or -40.0, y or 0.0, z or 35.0)
@@ -69,7 +87,6 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
       y = SpatialTopology.L1_Y,
       z = 54.0,
     })
-    noviceBot.protectedEnd = 0.0
 
     step_sim_ticks(host1, rt1, 90, function()
       local bx, by, bz = host1.ports.world.get_player_position(noviceBot.userId)
@@ -110,8 +127,15 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
       y = SpatialTopology.L1_Y,
       z = 54.0,
     })
-    stdWithTp.protectedEnd = 0.0
-    stdWithTp.heldItem = HELD_ITEM.TELEPORT
+    feed_bot_item(rt2, host2, stdWithTp.userId, HELD_ITEM.TELEPORT)
+    assert.are.equal(HELD_ITEM.TELEPORT, rt2:get_player_snapshot(stdWithTp.userId).heldItem)
+    -- 等待脚下拾取传送符的瞬时 LootDrop 意图保持期自然结束再开始屏蔽断言
+    for _ = 1, 25 do
+      host2:set_player_position(stdWithTp.userId, -54.0, SpatialTopology.L1_Y, 54.0)
+      host2:advance(Config.FIXED_DT)
+      rt2:on_step(Config.FIXED_DT)
+    end
+    host2:set_player_position(stdWithTp.userId, -54.0, SpatialTopology.L1_Y, 54.0)
 
     local eliteNoTp = rt2:spawn_bot({
       tier = "elite",
@@ -120,13 +144,11 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
       y = SpatialTopology.L1_Y,
       z = 43.5,
     })
-    eliteNoTp.protectedEnd = 0.0
-    eliteNoTp.heldItem = nil
 
     step_sim_ticks(host2, rt2, 90, function()
       local sx, sy, sz = host2.ports.world.get_player_position(stdWithTp.userId)
       local ex, ey, ez = host2.ports.world.get_player_position(eliteNoTp.userId)
-      assert.are.equal(HELD_ITEM.TELEPORT, stdWithTp.heldItem)
+      assert.are.equal(HELD_ITEM.TELEPORT, rt2:get_player_snapshot(stdWithTp.userId).heldItem)
       assert.is_false(sz > 57.05 and sz < 64.95 and sy < 3.45, string.format("stdWithTp fell into south chasm: (%.2f, %.2f, %.2f)", sx, sy, sz))
       assert.is_false(ex < -53.05 and ex > -60.95 and ey < 3.45, string.format("eliteNoTp fell into nw chasm: (%.2f, %.2f, %.2f)", ex, ey, ez))
 
@@ -160,7 +182,6 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
       y = 0.0,
       z = 54.0,
     })
-    stdFarmer.protectedEnd = 0.0
 
     local reachedEastL1 = false
     local landedCenterL1 = false
@@ -191,7 +212,6 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
       y = SpatialTopology.L1_Y,
       z = 42.5,
     })
-    eliteScav.protectedEnd = 0.0
 
     local pickedCenter = false
     step_sim_ticks(hostB, rtB, 140, function()
@@ -228,7 +248,6 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
       y = SpatialTopology.L1_Y,
       z = 54.0,
     })
-    lodBot.protectedEnd = 0.0
 
     step_sim_ticks(hostC, rtC, 60, function()
       local bx, by, _ = hostC.ports.world.get_player_position(lodBot.userId)
@@ -248,13 +267,11 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
       y = SpatialTopology.L1_Y,
       z = 54.0,
     })
-    midAirBot.protectedEnd = 0.0
 
     local switchedToLod2MidAir = false
     local safelyLandedAfterLod2 = false
     step_sim_ticks(hostD, rtD, 120, function()
       local bx, by, _ = hostD.ports.world.get_player_position(midAirBot.userId)
-      local botEntry = rtD.botManager.bots[midAirBot.userId]
       if (not switchedToLod2MidAir) and bx < -46.65 and bx > -50.5 then
         switchedToLod2MidAir = true
         hostD:set_player_position("obs1", 85.0, 0.0, -85.0)
@@ -262,7 +279,8 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
       end
       if switchedToLod2MidAir then
         assert.is_true(by >= 3.35, string.format("mid-leap LOD2 bot fell into chasm: x=%.2f, y=%.2f", bx, by))
-        if botEntry.lodLevel == 2 and bx <= -51.4 and by >= 3.50 and (botEntry.aiState.gapPhase or 0) == AiConfig.GAP_PHASE.IDLE then
+        local botAiSnap = rtD:get_room_snapshot().ai.bots[midAirBot.userId]
+        if botAiSnap and botAiSnap.lodLevel == 2 and bx <= -51.4 and by >= 3.50 and (botAiSnap.gapPhase or 0) == AiConfig.GAP_PHASE.IDLE then
           safelyLandedAfterLod2 = true
           return true
         end

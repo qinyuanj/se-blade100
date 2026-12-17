@@ -146,14 +146,15 @@ function SePlatformHost.get_viewport_size(e)
   return DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H
 end
 
+local function get_disconnect_fn(obj)
+  return safe_get(obj, "Disconnect") or safe_get(obj, "disconnect")
+end
+
 function SePlatformHost.collect_disconnectable_handles(res)
   if not is_object_like(res) then
     return nil
   end
-  local okDisc, hasDisc = pcall(function()
-    return res.Disconnect or res.disconnect
-  end)
-  if okDisc and hasDisc then
+  if get_disconnect_fn(res) then
     return { res }
   end
   if type(res) == "table" then
@@ -171,10 +172,8 @@ function SePlatformHost.disconnect_handle(conn)
     return
   end
   if is_object_like(conn) then
-    local okGet, discFn = pcall(function()
-      return conn.Disconnect or conn.disconnect
-    end)
-    if okGet and discFn then
+    local discFn = get_disconnect_fn(conn)
+    if discFn then
       pcall(discFn, conn)
     end
   elseif type(conn) == "function" then

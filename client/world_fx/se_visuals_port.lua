@@ -31,7 +31,7 @@ local function dispose_render_unit_cache(cache)
   end
 end
 
-function SeVisualsPort.create(ctx)
+function SeVisualsPort.create(ctx, worldBridge)
   local e = ctx.env
   local World = ctx.World
   local Players = ctx.Players
@@ -432,7 +432,7 @@ function SeVisualsPort.create(ctx)
     if char then
       return char
     end
-    return ctx.find_virtual_unit(userId)
+    return worldBridge.find_virtual_unit(userId)
   end
 
   local function destroy_scene_badge_record(rec)
@@ -785,7 +785,7 @@ function SeVisualsPort.create(ctx)
     local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
     local char = player and player.Character
     if not char then
-      char = ctx.find_virtual_unit(userId)
+      char = worldBridge.find_virtual_unit(userId)
     end
     if not char or not char.EnableFresnelEffect then
       return
@@ -803,23 +803,7 @@ function SeVisualsPort.create(ctx)
     if iceId == nil then
       return
     end
-    ctx.ensure_world_dummy_tracking()
-    local trackedIceById = ctx.trackedIceById
-    local iceKey = tostring(iceId)
-    local unit = trackedIceById[iceKey]
-    if not unit or (type(unit) == "table" and rawget(unit, "destroyed") == true) or safe_get(unit, "Parent") == nil then
-      trackedIceById[iceKey] = nil
-      unit = nil
-      if World and World.FindFirstChild then
-        local okFind, found = pcall(World.FindFirstChild, World, "IceBlock_" .. iceKey)
-        if okFind and found ~= nil and not (type(found) == "table" and rawget(found, "destroyed") == true) then
-          unit = found
-          if safe_get(found, "Parent") ~= nil then
-            trackedIceById[iceKey] = found
-          end
-        end
-      end
-    end
+    local unit = worldBridge.get_ice_unit(tostring(iceId))
     if not unit or not vec3New then
       return
     end
@@ -961,7 +945,7 @@ function SeVisualsPort.create(ctx)
       end
     end
     rec.poseResolved = true
-    ctx.disconnect_drop_attr_conn(rec)
+    worldBridge.disconnect_drop_attr_conn(rec)
     local pose = resolve_drop_rest_pose(rewardId)
     rec.restPose = pose
     -- 若服务端已在创建时施加初始姿态与枢轴归心，则 unit.Position 为 (dropPos - R_cur * pivotOffset)，
@@ -1036,8 +1020,7 @@ function SeVisualsPort.create(ctx)
     if not cframeNew then
       return
     end
-    ctx.ensure_world_dummy_tracking()
-    local trackedDropByKey = ctx.trackedDropByKey
+    local trackedDropByKey = worldBridge.get_tracked_drops()
     local t = now or 0.0
     for dropKey, rec in pairs(trackedDropByKey) do
       reconcile_drop_anchor_if_needed(rec)
@@ -1050,8 +1033,7 @@ function SeVisualsPort.create(ctx)
         local y, yaw = hoverPose(rec.y, t, rec.phase)
         local ok = pcall(pivot_unit, rec.unit, build_yaw_cframe(rec.x, y, rec.z, yaw, rec.restPose))
         if not ok then
-          ctx.disconnect_drop_attr_conn(rec)
-          trackedDropByKey[dropKey] = nil
+          worldBridge.drop_tracked_drop(dropKey)
         end
       end
     end

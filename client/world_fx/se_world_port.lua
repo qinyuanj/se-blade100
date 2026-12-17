@@ -163,10 +163,6 @@ function SeWorldPort.create(ctx)
   local lastRenderInputCount = 0
   local snapByUnit = setmetatable({}, { __mode = "k" })
 
-  ctx.trackedIceById = trackedIceById
-  ctx.trackedDropByKey = trackedDropByKey
-  ctx.disconnect_drop_attr_conn = disconnect_drop_attr_conn
-
   local function get_unit_dock_key(unit)
     local key = unitKeyByObj[unit]
     if key == nil then
@@ -756,8 +752,7 @@ function SeWorldPort.create(ctx)
     end)
   end
 
-  ctx.ensure_world_dummy_tracking = ensure_world_dummy_tracking
-  ctx.find_virtual_unit = function(userId)
+  local function find_virtual_unit(userId)
     local char = dummyById[userId]
     if char then
       return char
@@ -770,6 +765,41 @@ function SeWorldPort.create(ctx)
       end
     end
     return nil
+  end
+
+  local function get_ice_unit(iceKey)
+    ensure_world_dummy_tracking()
+    local unit = trackedIceById[iceKey]
+    if not unit or (type(unit) == "table" and rawget(unit, "destroyed") == true) or safe_get(unit, "Parent") == nil then
+      trackedIceById[iceKey] = nil
+      unit = nil
+      if World and World.FindFirstChild then
+        local okFind, found = pcall(World.FindFirstChild, World, "IceBlock_" .. iceKey)
+        if okFind and found ~= nil and not (type(found) == "table" and rawget(found, "destroyed") == true) then
+          unit = found
+          if safe_get(found, "Parent") ~= nil then
+            trackedIceById[iceKey] = found
+          end
+        end
+      end
+    end
+    return unit
+  end
+
+  local function get_tracked_drops()
+    ensure_world_dummy_tracking()
+    return trackedDropByKey
+  end
+
+  local function drop_tracked_drop(dropKey)
+    if dropKey == nil then
+      return
+    end
+    local rec = trackedDropByKey[dropKey]
+    if rec ~= nil then
+      disconnect_drop_attr_conn(rec)
+      trackedDropByKey[dropKey] = nil
+    end
   end
 
   local world = {}
@@ -1134,12 +1164,10 @@ function SeWorldPort.create(ctx)
     trackedDummyId = {}
     dummyById = {}
     trackedIceById = {}
-    ctx.trackedIceById = trackedIceById
     for _, rec in pairs(trackedDropByKey) do
       disconnect_drop_attr_conn(rec)
     end
     trackedDropByKey = {}
-    ctx.trackedDropByKey = trackedDropByKey
     cachedDummyContainer = nil
     cachedBotContainer = nil
     worldScanInitialized = false
@@ -1156,9 +1184,17 @@ function SeWorldPort.create(ctx)
     dummyPosProbed = false
   end
 
-  return world, {
+  local worldBridge = {
     reset = reset,
+    ensure_tracking = ensure_world_dummy_tracking,
+    find_virtual_unit = find_virtual_unit,
+    get_ice_unit = get_ice_unit,
+    get_tracked_drops = get_tracked_drops,
+    drop_tracked_drop = drop_tracked_drop,
+    disconnect_drop_attr_conn = disconnect_drop_attr_conn,
   }
+
+  return world, worldBridge
 end
 
 return SeWorldPort

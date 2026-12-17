@@ -243,4 +243,51 @@ describe("se_host spoke lifecycle & isolation", function()
     faultTree:dispose()
     started.stop()
   end)
+
+  it("on_char_ready 使用本地 O(1) 会话表判存在性，不调用 runtime:get_player_snapshot()", function()
+    local _, d = make_se_env()
+    local started = d.start_host()
+
+    local snapCalls = 0
+    local origSnap = started.runtime.get_player_snapshot
+    started.runtime.get_player_snapshot = function(selfRt, uid)
+      snapCalls = snapCalls + 1
+      return origSnap(selfRt, uid)
+    end
+
+    local joinCount = 0
+    local origJoin = started.runtime.on_player_join
+    started.runtime.on_player_join = function(selfRt, uid, name)
+      joinCount = joinCount + 1
+      return origJoin(selfRt, uid, name)
+    end
+
+    local c1 = make_char("c1")
+    local p1 = d.make_player("u_fast_check", "Fast", c1)
+    d.set_online(p1)
+    d.playerAdded:Fire(p1)
+
+    assert.are.equal(1, joinCount)
+    assert.are.equal(0, snapCalls)
+    assert.is_false(c1.Controller.LiftedEnabled)
+
+    -- 同一玩家角色重建：应直接配置新角色而非重复 on_player_join，且不构造快照
+    local c2 = make_char("c2")
+    p1.Character = c2
+    p1.CharacterAdded:Fire(c2)
+    assert.are.equal(1, joinCount)
+    assert.are.equal(0, snapCalls)
+    assert.is_false(c2.Controller.LiftedEnabled)
+
+    -- 离场后重新加入：应再次触发 on_player_join
+    d.playerRemoving:Fire(p1)
+    local c3 = make_char("c3")
+    local p2 = d.make_player("u_fast_check", "Fast2", c3)
+    d.set_online(p2)
+    d.playerAdded:Fire(p2)
+    assert.are.equal(2, joinCount)
+    assert.are.equal(0, snapCalls)
+
+    started.stop()
+  end)
 end)

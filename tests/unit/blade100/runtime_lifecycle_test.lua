@@ -457,4 +457,50 @@ describe("blade100 runtime room snapshot (read-only)", function()
     assert.are.equal(120, snap.tick)
     assert.are.equal(3, snap.counts.bots)
   end)
+
+  it("Runtime:spawn_bot 返回只读快照副本，篡改返回表字段不会影响 Runtime 内部状态", function()
+    local host = FakeHost.new({ start_time = 10.0, seed = 14305 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0, maxBots = 1 })
+
+    local botSnap = rt:spawn_bot({ tier = "elite", archetype = "hunter" })
+    assert.is_not_nil(botSnap)
+    assert.is_true(botSnap.isBot)
+    assert.are.equal("bot", botSnap.kind)
+    assert.are.equal("elite", botSnap.botTier)
+    assert.are.equal("hunter", botSnap.botArchetype)
+
+    local origHealth = botSnap.health
+    local origLv = botSnap.runStats.lv
+    local origBlade1 = botSnap.blades[1]
+    local origProtectedEnd = botSnap.protectedEnd
+
+    -- 刻意篡改 spawn_bot 返回表的标量与嵌套字段
+    botSnap.health = 1
+    botSnap.heldItem = Config.HELD_ITEM.TELEPORT
+    botSnap.protectedEnd = 0.0
+    botSnap.slowEnd = 999.0
+    botSnap.stunEnd = 999.0
+    botSnap.killStreak = 12
+    botSnap.isRedName = true
+    botSnap.runStats.lv = 20
+    botSnap.stats.maxHealth = 9999
+    botSnap.blades[1] = 0
+
+    local liveSnap = rt:get_player_snapshot(botSnap.userId)
+    assert.is_not_nil(liveSnap)
+    assert.are.equal(origHealth, liveSnap.health)
+    assert.are.equal("", liveSnap.heldItem)
+    assert.is_near(origProtectedEnd, liveSnap.protectedEnd, 1e-9)
+    assert.are.equal(0.0, liveSnap.slowEnd)
+    assert.are.equal(0.0, liveSnap.stunEnd)
+    assert.are.equal(0, liveSnap.killStreak)
+    assert.is_false(liveSnap.isRedName)
+    assert.are.equal(origLv, liveSnap.runStats.lv)
+    assert.are.equal(origBlade1, liveSnap.blades[1])
+
+    -- 超出 maxBots 上限时保持返回 nil, reason
+    local blocked, reason = rt:spawn_bot({ tier = "standard" })
+    assert.is_nil(blocked)
+    assert.is_string(reason)
+  end)
 end)
