@@ -9,7 +9,7 @@ local function step_sim_ticks(host, rt, count)
   local dt = Config.FIXED_DT
   for _ = 1, count do
     host:advance(dt)
-    host.step_physics(dt, rt)
+    host:step_physics(dt, rt)
     rt:on_step(dt)
   end
 end
@@ -17,7 +17,7 @@ end
 describe("按需动态攀爬门控、全生命周期复位与离线三维运动物理仿真 (#109)", function()
   it("玩家常开攀爬、假人静止与巡逻均永禁攀爬、AI 蛋仔常规移动破冰拼刀保持门控关闭且切换幂等", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 1091 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     rt:on_player_join("p1", "Alice")
@@ -26,7 +26,7 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
     assert.is_true(pChar.controller.climbEnabled)
     assert.is_true(pChar.controller.states.Climbing)
     assert.are.equal(Config.CLIMB_SPEED, pChar.controller.climbSpeed)
-    assert.is_true(host.set_climb_enabled("p1", false))
+    assert.is_true(host.ports.world.set_climb_enabled("p1", false))
     assert.is_true(pChar.controller.climbEnabled)
 
     rt:on_gm_command("p1", { action = "spawn_dummy", preset = "normal" }, true)
@@ -42,14 +42,14 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
     assert.is_false(dChar.controller.climbEnabled)
     assert.is_false(dChar.controller.states.Climbing)
     assert.are.equal(Config.CLIMB_SPEED, dChar.controller.climbSpeed)
-    assert.is_false(host.set_climb_enabled(dummyUid, true))
+    assert.is_false(host.ports.world.set_climb_enabled(dummyUid, true))
     assert.is_false(dChar.controller.climbEnabled)
 
     rt:on_gm_command("p1", { action = "dummy_action", op = "toggle_patrol" }, true)
     step_sim_ticks(host, rt, 30)
     assert.is_false(dChar.controller.climbEnabled)
     assert.is_false(dChar.controller.states.Climbing)
-    assert.is_false(host.set_climb_enabled(dummyUid, true))
+    assert.is_false(host.ports.world.set_climb_enabled(dummyUid, true))
     assert.is_false(dChar.controller.climbEnabled)
 
     local bot1 = rt:spawn_bot({ x = 0.0, y = 0.0, z = -34.5 })
@@ -68,7 +68,7 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
     assert.is_false(b1Char.controller.states.Climbing)
     assert.are.equal(Config.CLIMB_SPEED, b1Char.controller.climbSpeed)
 
-    rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 1.2, 0.0, -33.5, host.rand)
+    rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 1.2, 0.0, -33.5, host.ports.clock.rand)
     bot1.protectedEnd = 0.0
     bot2.protectedEnd = 0.0
     for _ = 1, 60 do
@@ -98,7 +98,7 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
 
   it("已开启攀爬门控的 AI 蛋仔遭遇眩晕、阵亡、复活重刷或退场移除时立即强制复位为 false", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 1092 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
 
     rt:on_player_join("caster", "Caster")
@@ -146,7 +146,7 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
 
     bChar.controller.climbEnabled = true
     bChar.controller.states.Climbing = true
-    local respRes = rt:respawn_player(bot.userId, Config.RESPAWN_MODE.AUTO, host.now())
+    local respRes = rt:respawn_player(bot.userId, Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
     assert.is_true(respRes.respawned)
     assert.is_false(bChar.controller.climbEnabled)
     assert.is_false(bChar.controller.states.Climbing)

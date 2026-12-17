@@ -14,7 +14,7 @@ local function step_sim_ticks(host, rt, count, onTick)
   local dt = Config.FIXED_DT
   for i = 1, count do
     host:advance(dt)
-    host.step_physics(dt, rt)
+    host:step_physics(dt, rt)
     rt:on_step(dt)
     if onTick then
       onTick(i)
@@ -35,7 +35,7 @@ local function spawn_drop_3d(rt, host, x, y, z, rewardKind, rewardId)
     z = z,
     pickupLockSec = 0.0,
     ttlSec = 90.0,
-  }, host.now())
+  }, host.ports.clock.now())
 end
 
 local function setup_observer(rt, host, x, y, z)
@@ -60,11 +60,11 @@ end
 describe("跨层战术感知、实时移速择优、跳落口下台与高台防失足 (#111)", function()
   it("同层威胁严格隔离：高台 AI 不因台下 L0 或头顶 L2 红名强敌盲逃；同层强敌逼近时能经跳落口或攀爬墙跨层脱战", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11101 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
     setup_observer(rt, host, 35.0, 0.0, -35.0)
 
-    local l1Ice = rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -22.0, host.rand)
+    local l1Ice = rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L1_Y, -22.0, host.ports.clock.rand)
     local highBot = rt:spawn_bot({
       tier = "standard",
       archetype = "farmer",
@@ -76,14 +76,14 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
     rt:on_player_join("red_below", "RedBelow")
     host:set_player_position("red_below", 2.0, SpatialTopology.L0_Y, -22.0)
-    make_red_juggernaut(rt:get_player("red_below"), host.now())
+    make_red_juggernaut(rt:get_player("red_below"), host.ports.clock.now())
 
     rt:on_player_join("red_above", "RedAbove")
     host:set_player_position("red_above", 0.0, SpatialTopology.L2_Y, -5.5)
-    make_red_juggernaut(rt:get_player("red_above"), host.now())
+    make_red_juggernaut(rt:get_player("red_above"), host.ports.clock.now())
 
     step_sim_ticks(host, rt, 45, function()
-      local x, y, z = host.get_player_position(highBot.userId)
+      local x, y, z = host.ports.world.get_player_position(highBot.userId)
       assert.is_true(y >= 3.4, "highBot unexpectedly left L1: y=" .. tostring(y))
       local distToIce = math.sqrt(x * x + (z + 22.0) * (z + 22.0))
       assert.is_true(distToIce <= 6.5, "highBot fled away from L1 ice due to cross-layer enemy: dist=" .. tostring(distToIce))
@@ -93,12 +93,12 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     host:set_player_position("red_below", -3.0, SpatialTopology.L1_Y, -22.0)
     highBot.health = 22
     highBot.blades = { 0, 0 }
-    highBot.reforgeEnd = host.now() + 3.0
+    highBot.reforgeEnd = host.ports.clock.now() + 3.0
     host:set_player_position(highBot.userId, 8.0, SpatialTopology.L1_Y, -22.5)
 
     local droppedToL0 = false
     step_sim_ticks(host, rt, 95, function()
-      local _, y, z = host.get_player_position(highBot.userId)
+      local _, y, z = host.ports.world.get_player_position(highBot.userId)
       if y <= 0.15 and z < -26.0 then
         droppedToL0 = true
       end
@@ -106,7 +106,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true(droppedToL0, "expected shattered L1 bot to escape via north drop portal to L0")
 
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11102 })
-    local rt2 = Runtime.new(host2, { aiEnabled = true })
+    local rt2 = Runtime.new(host2.ports, { aiEnabled = true })
     rt2:set_ai_target_population(0)
     setup_observer(rt2, host2, 35.0, 0.0, -35.0)
 
@@ -120,15 +120,15 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     groundBot.protectedEnd = 0.0
     groundBot.health = 24
     groundBot.blades = { 0, 0 }
-    groundBot.reforgeEnd = host2.now() + 3.0
+    groundBot.reforgeEnd = host2.ports.clock.now() + 3.0
 
     rt2:on_player_join("chaser_l0", "ChaserL0")
     host2:set_player_position("chaser_l0", 0.0, 0.0, -47.5)
-    make_red_juggernaut(rt2:get_player("chaser_l0"), host2.now())
+    make_red_juggernaut(rt2:get_player("chaser_l0"), host2.ports.clock.now())
 
     local escapedToL1 = false
     step_sim_ticks(host2, rt2, 135, function()
-      local _, y, _ = host2.get_player_position(groundBot.userId)
+      local _, y, _ = host2.ports.world.get_player_position(groundBot.userId)
       if y and y >= 3.45 then
         escapedToL1 = true
       end
@@ -138,13 +138,13 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
   it("跨层争抢二层王座稀有冰块、登台追猎头顶榜首、居高跳落收割台下残血猎物并剔除无传送符 8m 孤岛目标", function()
     local hostIso = FakeHost.new({ start_time = 0.0, seed = 11103 })
-    local rtIso = Runtime.new(hostIso, { aiEnabled = true })
+    local rtIso = Runtime.new(hostIso.ports, { aiEnabled = true })
     rtIso:set_ai_target_population(0)
     setup_observer(rtIso, hostIso, -40.0, 0.0, 35.0)
 
-    rtIso.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -64.0, SpatialTopology.L1_Y, 44.0, hostIso.rand)
+    rtIso.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -64.0, SpatialTopology.L1_Y, 44.0, hostIso.ports.clock.rand)
     spawn_drop_3d(rtIso, hostIso, -63.5, SpatialTopology.L1_Y, 44.0, "upgrade", "blade_level")
-    local reachableIce = rtIso.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, -54.0, 0.0, 34.0, hostIso.rand)
+    local reachableIce = rtIso.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, -54.0, 0.0, 34.0, hostIso.ports.clock.rand)
 
     local isoBot = rtIso:spawn_bot({
       tier = "elite",
@@ -155,16 +155,16 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     })
     isoBot.protectedEnd = 0.0
     step_sim_ticks(hostIso, rtIso, 55)
-    local _, isoY, _ = hostIso.get_player_position(isoBot.userId)
+    local _, isoY, _ = hostIso.ports.world.get_player_position(isoBot.userId)
     assert.is_true(isoY < 0.2, "bot without teleport should not climb toward unreachable 8m island")
     assert.is_true((reachableIce.hp or reachableIce.maxHp) < reachableIce.maxHp, "expected bot to farm reachable L0 ice instead")
 
     local hostThrone = FakeHost.new({ start_time = 0.0, seed = 11104 })
-    local rtThrone = Runtime.new(hostThrone, { aiEnabled = true })
+    local rtThrone = Runtime.new(hostThrone.ports, { aiEnabled = true })
     rtThrone:set_ai_target_population(0)
     setup_observer(rtThrone, hostThrone, 30.0, 0.0, -30.0)
 
-    local throneIce = rtThrone.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 3.5, SpatialTopology.L2_Y, -3.5, hostThrone.rand)
+    local throneIce = rtThrone.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 3.5, SpatialTopology.L2_Y, -3.5, hostThrone.ports.clock.rand)
     local climber = rtThrone:spawn_bot({
       tier = "elite",
       archetype = "farmer",
@@ -175,7 +175,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     climber.protectedEnd = 0.0
     local reachedL2Ice = false
     step_sim_ticks(hostThrone, rtThrone, 300, function()
-      local _, y, _ = hostThrone.get_player_position(climber.userId)
+      local _, y, _ = hostThrone.ports.world.get_player_position(climber.userId)
       if y >= 7.05 and (throneIce.hp or throneIce.maxHp) < throneIce.maxHp then
         reachedL2Ice = true
       end
@@ -183,7 +183,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true(reachedL2Ice, "expected elite farmer to climb L0 -> L1 -> L2 and damage throne rare ice")
 
     local hostHunt = FakeHost.new({ start_time = 0.0, seed = 11105 })
-    local rtHunt = Runtime.new(hostHunt, { aiEnabled = true })
+    local rtHunt = Runtime.new(hostHunt.ports, { aiEnabled = true })
     rtHunt:set_ai_target_population(0)
     setup_observer(rtHunt, hostHunt, 32.0, 0.0, -28.0)
 
@@ -191,7 +191,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     hostHunt:set_player_position("king_l2", 0.0, SpatialTopology.L2_Y, -7.5)
     local king = rtHunt:get_player("king_l2")
     king.protectedEnd = 0.0
-    rtHunt.leaderboardStore:set_sandbox_kills(king, 9, hostHunt.now())
+    rtHunt.leaderboardStore:set_sandbox_kills(king, 9, hostHunt.ports.clock.now())
     rtHunt.leaderboardStore:recompute_leader(rtHunt.players)
 
     local hunter = rtHunt:spawn_bot({
@@ -208,7 +208,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
     local hunterReachedThrone = false
     step_sim_ticks(hostHunt, rtHunt, 320, function()
-      local _, y, _ = hostHunt.get_player_position(hunter.userId)
+      local _, y, _ = hostHunt.ports.world.get_player_position(hunter.userId)
       if y >= 7.05 then
         hunterReachedThrone = true
       end
@@ -216,7 +216,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true(hunterReachedThrone, "expected hunter to ascend onto L2 throne to hunt overhead leader")
 
     local hostDropKill = FakeHost.new({ start_time = 0.0, seed = 11106 })
-    local rtDropKill = Runtime.new(hostDropKill, { aiEnabled = true })
+    local rtDropKill = Runtime.new(hostDropKill.ports, { aiEnabled = true })
     rtDropKill:set_ai_target_population(0)
     setup_observer(rtDropKill, hostDropKill, -32.0, 0.0, -32.0)
 
@@ -226,7 +226,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     prey.protectedEnd = 0.0
     prey.health = 15
     prey.blades = { 0, 0 }
-    prey.reforgeEnd = hostDropKill.now() + 10.0
+    prey.reforgeEnd = hostDropKill.ports.clock.now() + 10.0
 
     local brawler = rtDropKill:spawn_bot({
       tier = "standard",
@@ -242,7 +242,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
     local droppedAndHit = false
     step_sim_ticks(hostDropKill, rtDropKill, 90, function()
-      local _, y, _ = hostDropKill.get_player_position(brawler.userId)
+      local _, y, _ = hostDropKill.ports.world.get_player_position(brawler.userId)
       if y <= 0.15 and ((prey.health or 0) < 15 or prey.state == "dead") then
         droppedAndHit = true
       end
@@ -252,7 +252,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
   it("实时移速（含减速 50%）动态切换宽坡/攀爬墙、下行绝不反向倒爬，以及 3 档难度×4 原型立体分化与三层漫游", function()
     local hostSpeed = FakeHost.new({ start_time = 0.0, seed = 11107 })
-    local rtSpeed = Runtime.new(hostSpeed, { aiEnabled = true })
+    local rtSpeed = Runtime.new(hostSpeed.ports, { aiEnabled = true })
     rtSpeed:set_ai_target_population(0)
     setup_observer(rtSpeed, hostSpeed, 35.0, 0.0, -35.0)
     spawn_drop_3d(rtSpeed, hostSpeed, 14.0, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_level")
@@ -274,7 +274,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true(fastMove.x > 0.25 and fastMove.z > 0.5, "expected fast bot to head toward east ramp (+X,+Z), got x=" .. tostring(fastMove.x) .. " z=" .. tostring(fastMove.z))
 
     local hostSlow = FakeHost.new({ start_time = 0.0, seed = 11107 })
-    local rtSlow = Runtime.new(hostSlow, { aiEnabled = true })
+    local rtSlow = Runtime.new(hostSlow.ports, { aiEnabled = true })
     rtSlow:set_ai_target_population(0)
     setup_observer(rtSlow, hostSlow, 35.0, 0.0, -35.0)
     spawn_drop_3d(rtSlow, hostSlow, 14.0, SpatialTopology.L1_Y, -22.0, "upgrade", "blade_level")
@@ -287,7 +287,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       z = -26.0,
     })
     slowBot.protectedEnd = 0.0
-    slowBot.slowEnd = hostSlow.now() + 12.0
+    slowBot.slowEnd = hostSlow.ports.clock.now() + 12.0
     slowBot.stats = Stats.compute(slowBot.permStats, slowBot.runStats, true, false)
 
     step_sim_ticks(hostSlow, rtSlow, 12)
@@ -296,7 +296,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true(slowMove.x < -0.5, "expected slowed bot to head toward climb_main_n (-X), got " .. tostring(slowMove.x))
 
     local hostDown = FakeHost.new({ start_time = 0.0, seed = 11108 })
-    local rtDown = Runtime.new(hostDown, { aiEnabled = true })
+    local rtDown = Runtime.new(hostDown.ports, { aiEnabled = true })
     rtDown:set_ai_target_population(0)
     setup_observer(rtDown, hostDown, 25.0, 0.0, -35.0)
     spawn_drop_3d(rtDown, hostDown, 0.0, 0.0, -35.0, "upgrade", "blade_level")
@@ -313,7 +313,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     local reachedGround = false
     step_sim_ticks(hostDown, rtDown, 95, function()
       assert.is_false(downChar.controller.climbEnabled == true, "descending bot must never open climb gate")
-      local _, y, _ = hostDown.get_player_position(downBot.userId)
+      local _, y, _ = hostDown.ports.world.get_player_position(downBot.userId)
       if y <= 0.15 then
         reachedGround = true
       end
@@ -355,14 +355,14 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
   it("高台无护栏外缘防失足危险场：贴边绕圈破冰与窄桥近身拼刀不意外坠台，且主动经跳落口下台豁免顺畅跳落", function()
     local hostEdgeIce = FakeHost.new({ start_time = 0.0, seed = 11110 })
-    local rtEdgeIce = Runtime.new(hostEdgeIce, { aiEnabled = true })
+    local rtEdgeIce = Runtime.new(hostEdgeIce.ports, { aiEnabled = true })
     rtEdgeIce:set_ai_target_population(0)
     setup_observer(rtEdgeIce, hostEdgeIce, 28.0, 0.0, -28.0)
 
-    local cornerIce = rtEdgeIce.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -4.8, SpatialTopology.L2_Y, -4.8, hostEdgeIce.rand)
+    local cornerIce = rtEdgeIce.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -4.8, SpatialTopology.L2_Y, -4.8, hostEdgeIce.ports.clock.rand)
     cornerIce.hp = 900
     cornerIce.maxHp = 900
-    local gapIce = rtEdgeIce.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -14.0, SpatialTopology.L1_Y, -23.6, hostEdgeIce.rand)
+    local gapIce = rtEdgeIce.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -14.0, SpatialTopology.L1_Y, -23.6, hostEdgeIce.ports.clock.rand)
     gapIce.hp = 900
     gapIce.maxHp = 900
 
@@ -389,8 +389,8 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     gapFarmer.stats = Stats.compute(gapFarmer.permStats, gapFarmer.runStats, false, false)
 
     step_sim_ticks(hostEdgeIce, rtEdgeIce, 180, function()
-      local _, y2, _ = hostEdgeIce.get_player_position(throneFarmer.userId)
-      local _, y1, _ = hostEdgeIce.get_player_position(gapFarmer.userId)
+      local _, y2, _ = hostEdgeIce.ports.world.get_player_position(throneFarmer.userId)
+      local _, y1, _ = hostEdgeIce.ports.world.get_player_position(gapFarmer.userId)
       assert.is_true(y2 >= 7.0, "throneFarmer fell off L2 unguarded corner while orbiting ice: y=" .. tostring(y2))
       assert.is_true(y1 >= 3.4, "gapFarmer fell through L1 drop gap while orbiting ice: y=" .. tostring(y1))
     end)
@@ -398,7 +398,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true(gapIce.hp < 900, "gapFarmer should damage gap-side ice while staying on L1")
 
     local hostBridge = FakeHost.new({ start_time = 0.0, seed = 11111 })
-    local rtBridge = Runtime.new(hostBridge, { aiEnabled = true })
+    local rtBridge = Runtime.new(hostBridge.ports, { aiEnabled = true })
     rtBridge:set_ai_target_population(0)
     setup_observer(rtBridge, hostBridge, -35.0, 0.0, -35.0)
 
@@ -430,8 +430,8 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
     local initialTotalDur = (duelistA.blades[1] or 0) + (duelistB.blades[1] or 0)
     step_sim_ticks(hostBridge, rtBridge, 135, function()
-      local xa, ya, _ = hostBridge.get_player_position(duelistA.userId)
-      local xb, yb, _ = hostBridge.get_player_position(duelistB.userId)
+      local xa, ya, _ = hostBridge.ports.world.get_player_position(duelistA.userId)
+      local xb, yb, _ = hostBridge.ports.world.get_player_position(duelistB.userId)
       if duelistA.state ~= "dead" and xa <= -40.2 then
         assert.is_true(ya >= 3.45, "duelistA fell off NW unguarded bridge during blade clash: y=" .. tostring(ya))
       end
@@ -443,7 +443,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true(afterTotalDur < initialTotalDur or duelistB.health < duelistB.stats.maxHealth, "expected real blade clash on bridge")
 
     local hostDrop = FakeHost.new({ start_time = 0.0, seed = 11112 })
-    local rtDrop = Runtime.new(hostDrop, { aiEnabled = true })
+    local rtDrop = Runtime.new(hostDrop.ports, { aiEnabled = true })
     rtDrop:set_ai_target_population(0)
     setup_observer(rtDrop, hostDrop, -35.0, 0.0, -35.0)
 
@@ -459,7 +459,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
     local droppedCleanly = false
     step_sim_ticks(hostDrop, rtDrop, 80, function()
-      local _, yl, _ = hostDrop.get_player_position(looter.userId)
+      local _, yl, _ = hostDrop.ports.world.get_player_position(looter.userId)
       if yl and yl <= 0.15 then
         droppedCleanly = true
       end
@@ -469,7 +469,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
 
   it("plat_main_l1 一层高台濒死残血个体面对外缘强敌追击时择近翻上二层攀爬墙跨层脱战", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11119 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
     setup_observer(rt, host, 15.0, 0.0, -35.0)
 
@@ -489,11 +489,11 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     rt:on_player_join("l1_chaser", "Chaser")
     host:set_player_position("l1_chaser", 0.0, SpatialTopology.L1_Y, -21.0)
     local chaser = rt:get_player("l1_chaser")
-    make_red_juggernaut(chaser, host.now())
+    make_red_juggernaut(chaser, host.ports.clock.now())
 
     local escapedToL2 = false
     step_sim_ticks(host, rt, 180, function()
-      local _, ry, _ = host.get_player_position(runner.userId)
+      local _, ry, _ = host.ports.world.get_player_position(runner.userId)
       if ry and ry >= SpatialTopology.L2_Y - 0.12 then
         escapedToL2 = true
         return true

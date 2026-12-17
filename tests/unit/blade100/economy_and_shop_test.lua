@@ -17,7 +17,7 @@ local function kill_by_pvp(host, rt, killerId, victimId)
   local guard = 0
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
-    local now = host.now()
+    local now = host.ports.clock.now()
     local immuneEnd = math.max(
       killer.invulnerableEnd or 0.0,
       killer.protectedEnd or 0.0,
@@ -58,14 +58,14 @@ end
 describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)", function()
   it("永久属性 1~6 单项硬上限 19 档、满档服务端拒收、等待期购买于本次复活生效且受总硬上限约束", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 701 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("buyer", "B")
     local killer = rt:get_player("killer")
     local buyer = rt:get_player("buyer")
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
 
     kill_by_pvp(host, rt, "killer", "buyer")
@@ -106,12 +106,12 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     assert.are.equal(Config.MAX_HEALTH_CAP, buyer.health)
 
     for _ = 1, 5 do
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
-      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
+      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now())
+      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.BLADE_LENGTH, host.ports.clock.now())
+      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.WALK_SPEED, host.ports.clock.now())
+      Stats.apply_upgrade(buyer, Config.UPGRADE_TYPE.MAX_HEALTH, host.ports.clock.now())
     end
     assert.are.equal(Config.MAX_LEVEL, buyer.stats.bladeLevel)
     assert.are.equal(Config.MAX_BLADE_COUNT, buyer.stats.bladeCount)
@@ -123,14 +123,14 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
 
   it("减复活道具上限 12 个、超限服务端拒收，等待期间购买立减当前倒计时 5s 并最低钳制 0.5s", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 702 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("buyer", "B")
     local killer = rt:get_player("killer")
     local buyer = rt:get_player("buyer")
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
 
     kill_by_pvp(host, rt, "killer", "buyer")
@@ -197,20 +197,20 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
         },
       },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
     local killer = rt:get_player("killer")
     local hero = rt:get_player("hero")
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.ports.clock.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.SNOWBALL)
     kill_by_pvp(host, rt, "killer", "hero")
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
@@ -230,7 +230,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.are.equal(1, hero.permStats.cnt)
 
     local coinRes = rt:on_purchase_completed("hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_coin_1")
-    local coinTime = host.now()
+    local coinTime = host.ports.clock.now()
     assert.is_true(coinRes.ok)
     assert.are.equal(Config.RESPAWN_MODE.COIN, coinRes.mode)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
@@ -245,13 +245,13 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
     assert.is_near(coinTime + 5.0, hero.protectedEnd, 1e-6)
     assert.are.equal(0.0, hero.invulnerableEnd)
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LENGTH, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.ports.clock.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.FLASHBANG)
     kill_by_pvp(host, rt, "killer", "hero")
     assert.are.equal(Config.PLAYER_STATE.DEAD, hero.state)
@@ -263,7 +263,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
 
     assert.is_true(rt:on_purchase_completed("hero", Config.GOODS_ID.PERM_LV, 1, "tx_perm_lv_2").ok)
     local keepRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_1")
-    local keepTime = host.now()
+    local keepTime = host.ports.clock.now()
     assert.is_true(keepRes.ok)
     assert.are.equal(Config.RESPAWN_MODE.KEEP, keepRes.mode)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
@@ -293,14 +293,14 @@ end)
 describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", function()
   it("拉起支付触发最长 15s 倒计时暂停锁；支持主动取消解锁与 15s 超时自动恢复倒计时", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 704 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
     local killer = rt:get_player("killer")
     local hero = rt:get_player("hero")
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
 
     local alivePause = rt:on_intent("hero", { kind = "PauseRespawnTimer" })
@@ -374,7 +374,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
 
   it("极端延迟下自动复活先触发时，3s 内收到金豆保级回调按死亡快照完整补恢复且不重计复活次数；超时 3s 拒绝", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 705 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
@@ -383,16 +383,16 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     local hero = rt:get_player("hero")
     local late = rt:get_player("late")
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LENGTH, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.ports.clock.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.FLASHBANG)
 
     host:set_player_position("late", -180.0, 2.0, -180.0)
@@ -402,7 +402,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
 
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 240, 1 / 30)
-    local autoAt = host.now()
+    local autoAt = host.ports.clock.now()
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
     assert.are.equal(1, hero.respawnCount)
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, hero.runStats)
@@ -410,7 +410,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal(2, hero.stats.bladeLevel)
 
     host:tick_frames(rt, 75, 1 / 30)
-    local recoverTime = host.now()
+    local recoverTime = host.ports.clock.now()
     assert.is_near(2.5, recoverTime - autoAt, 0.05)
 
     local thetaBefore = Geometry.base_angle(hero.anchor, recoverTime)
@@ -443,7 +443,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_false(replayNoTx.ok)
     assert.are.equal("already_restored", replayNoTx.reason)
 
-    Stats.apply_upgrade(late, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    Stats.apply_upgrade(late, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     Stats.apply_held_item(late, Config.HELD_ITEM.POTION)
     host:set_player_position("hero", -180.0, 2.0, -180.0)
     kill_by_pvp(host, rt, "killer", "late")
@@ -461,17 +461,17 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
 
   it("宽限期内拾取护盾或身中控制后再触发金豆保级快照恢复时，必须清零无敌与控制、授予 5s 保护且移速恢复正常", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 706 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
     local killer = rt:get_player("killer")
     local hero = rt:get_player("hero")
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.ports.clock.now())
 
     kill_by_pvp(host, rt, "killer", "hero")
     host:set_player_position("killer", -160.0, 2.0, 160.0)
@@ -479,7 +479,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
 
     host:tick_frames(rt, 30, 1 / 30)
-    local tBefore = host.now()
+    local tBefore = host.ports.clock.now()
     Stats.apply_invulnerable_state(hero, Config.INVULNERABLE_SHIELD_DURATION, tBefore)
     hero.stunEnd = tBefore + 2.5
     hero.slowEnd = tBefore + 8.0
@@ -492,7 +492,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_true(recRes.ok)
     assert.is_true(recRes.recovered)
 
-    local recoverTime = host.now()
+    local recoverTime = host.ports.clock.now()
     assert.are.equal(0.0, hero.invulnerableEnd)
     assert.are.equal(0.0, hero.stunEnd)
     assert.are.equal(0.0, hero.slowEnd)
@@ -512,14 +512,14 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
 
   it("同一次死亡周期内重复发送 PauseRespawnTimer 不得延长既有 pauseEnd，且超时或取消耗尽预算后不可无限重锁 (R-052)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 709 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
     local killer = rt:get_player("killer")
     local hero = rt:get_player("hero")
     for _ = 1, 19 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
     for i = 1, hero.stats.bladeCount do
       hero.blades[i] = 0
@@ -533,7 +533,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     local firstPause = rt:on_intent("hero", { kind = "PauseRespawnTimer", goodsId = Config.GOODS_ID.KEEP_RESPAWN })
     assert.is_true(firstPause.ok)
     local initialPauseEnd = hero.respawnPauseEnd
-    assert.is_near(host.now() + 15.0, initialPauseEnd, 1e-6)
+    assert.is_near(host.ports.clock.now() + 15.0, initialPauseEnd, 1e-6)
 
     host:tick_frames(rt, 300, 1 / 30)
     assert.is_true(hero.respawnPaused)
@@ -579,8 +579,8 @@ end)
 describe("blade100 permanent stats persistence, dirty tracking & BindToClose flush (R-053)", function()
   it("入房读取、无购买离房不写库、购买标脏后离房写库且重进保留；BindToClose 全量刷盘与失败重试保底", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 706 })
-    local rt = Runtime.new(host)
-    host.bind_to_close(function()
+    local rt = Runtime.new(host.ports)
+    host.ports.platform.bind_to_close(function()
       rt:on_close()
     end)
 
@@ -601,7 +601,7 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     assert.are.equal("uB", host:get_perm_save_calls()[1].userId)
     assert.is_false(pB.permDirty)
 
-    local rt2 = Runtime.new(host)
+    local rt2 = Runtime.new(host.ports)
     rt2:on_player_join("uB", "B")
     local pB2 = rt2:get_player("uB")
     assert.are.equal(1, pB2.permStats.lv)
@@ -628,8 +628,8 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     local beforeCloseWrites = #host:get_perm_save_calls()
     host:trigger_close()
     assert.are.equal(beforeCloseWrites + 2, #host:get_perm_save_calls())
-    assert.are.equal(2, host.load_perm("uC").permStats.hp)
-    assert.are.equal(1, host.load_perm("uD").permStats.cnt)
+    assert.are.equal(2, host.ports.storage.load_perm("uC").permStats.hp)
+    assert.are.equal(1, host.ports.storage.load_perm("uD").permStats.cnt)
     assert.is_false(rt:get_player("uC").permDirty)
 
     local afterCloseWrites = #host:get_perm_save_calls()
@@ -656,8 +656,8 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
         return nil, true
       end,
     })
-    local rt = Runtime.new(host)
-    host.bind_to_close(function()
+    local rt = Runtime.new(host.ports)
+    host.ports.platform.bind_to_close(function()
       rt:on_close()
     end)
 
@@ -679,7 +679,7 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     assert.is_false(buyCharm.ok)
     assert.are.equal("perm_load_failed", buyCharm.reason)
 
-    local flushOk, flushCount, flushErr = rt.economy:flush_player(pFail, host.storage)
+    local flushOk, flushCount, flushErr = rt.economy:flush_player(pFail, host.ports.storage)
     assert.is_false(flushOk)
     assert.are.equal(0, flushCount)
     assert.are.equal("perm_load_failed", flushErr)
@@ -693,7 +693,7 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     assert.are.equal("uNew", host:get_perm_save_calls()[1].userId)
 
     host:set_load_perm_handler(nil)
-    local rt2 = Runtime.new(host)
+    local rt2 = Runtime.new(host.ports)
     rt2:on_player_join("uFail", "FailUser")
     local pRecovered = rt2:get_player("uFail")
     assert.is_false(pRecovered.permLoadFailed)
@@ -719,7 +719,7 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
         },
       },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("uLegacy1", "L1")
     rt:on_player_join("uLegacy2", "L2")
 
@@ -732,7 +732,7 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     assert.are.equal(5, p1.permRespawnCharmCount)
     rt:on_player_leave("uLegacy1")
 
-    local saved = host.load_perm("uLegacy1")
+    local saved = host.ports.storage.load_perm("uLegacy1")
     assert.are.equal(5, saved.permRespawnCharmCount)
     assert.is_nil(saved.permRespawnItemCount)
     assert.is_nil(saved.respawnCharms)
@@ -754,7 +754,7 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
         },
       },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     local prompted = {}
     local hud = HudController.new({
@@ -768,15 +768,15 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
       end,
     })
 
-    local origSendUi = host.send_ui
-    host.send_ui = function(uid, payload)
+    local origSendUi = host.ports.net.send_ui
+    host.ports.net.send_ui = function(uid, payload)
       origSendUi(uid, payload)
       if uid == "hero" then
         hud:on_state_message(payload)
       end
     end
-    local origBroadcastFx = host.broadcast_fx
-    host.broadcast_fx = function(events)
+    local origBroadcastFx = host.ports.net.broadcast_fx
+    host.ports.net.broadcast_fx = function(events)
       origBroadcastFx(events)
       hud:on_fx_message({ events = events })
     end
@@ -786,7 +786,7 @@ describe("blade100 client shop gray-out & SeHost CommodityService / DataStore wi
     local killer = rt:get_player("killer")
     local hero = rt:get_player("hero")
     for _ = 1, 19 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
     for i = 1, hero.stats.bladeCount do
       hero.blades[i] = 0

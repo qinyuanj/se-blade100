@@ -783,7 +783,7 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
 
   it("Runtime 端到端空闲轮转：静默回收过期 POI/L0 冰块并立即补刷，全程零破冰与掉落 FX", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 9301 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "Observer")
     -- 将观察者放在东南外环角落，远离中心 L1/L2 POI（>14m）
     host:set_player_position("p1", 86.0, 0.0, 86.0)

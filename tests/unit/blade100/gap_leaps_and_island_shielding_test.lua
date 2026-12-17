@@ -11,7 +11,7 @@ local function step_sim_ticks(host, rt, count, onTick)
   local dt = Config.FIXED_DT
   for i = 1, count do
     host:advance(dt)
-    host.step_physics(dt, rt)
+    host:step_physics(dt, rt)
     rt:on_step(dt)
     if onTick and onTick(i) == true then
       break
@@ -20,7 +20,7 @@ local function step_sim_ticks(host, rt, count, onTick)
 end
 
 local function set_as_leader(rt, host, player)
-  rt.leaderboardStore:set_sandbox_kills(player, 9, host.now())
+  rt.leaderboardStore:set_sandbox_kills(player, 9, host.ports.clock.now())
   rt.leaderboardStore:recompute_leader(rt.players)
 end
 
@@ -37,7 +37,7 @@ local function spawn_drop_3d(rt, host, x, y, z, rewardKind, rewardId)
     z = z,
     pickupLockSec = 0.0,
     ttlSec = 90.0,
-  }, host.now())
+  }, host.ports.clock.now())
 end
 
 local function setup_observer(rt, host, x, y, z)
@@ -51,11 +51,11 @@ end
 describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安全中止 (#112)", function()
   it("novice 彻底屏蔽 4.5m/8.0m 断隙孤岛目标，standard（含持传送符）与无传送符 elite 彻底屏蔽 8.0m 宽断隙孤岛目标", function()
     local host1 = FakeHost.new({ start_time = 0.0, seed = 11201 })
-    local rt1 = Runtime.new(host1, { aiEnabled = true })
+    local rt1 = Runtime.new(host1.ports, { aiEnabled = true })
     rt1:set_ai_target_population(0)
     setup_observer(rt1, host1, -38.0, 0.0, 48.0)
 
-    local centerIce = rt1.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -55.5, SpatialTopology.L1_Y, 55.5, host1.rand)
+    local centerIce = rt1.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -55.5, SpatialTopology.L1_Y, 55.5, host1.ports.clock.rand)
     spawn_drop_3d(rt1, host1, -53.0, SpatialTopology.L1_Y, 54.0, "upgrade", "blade_level")
 
     rt1:on_player_join("prey_center", "PreyCenter")
@@ -78,7 +78,7 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     noviceBot.protectedEnd = 0.0
 
     step_sim_ticks(host1, rt1, 90, function()
-      local bx, by, bz = host1.get_player_position(noviceBot.userId)
+      local bx, by, bz = host1.ports.world.get_player_position(noviceBot.userId)
       local inChasm = (bx < -46.55 and bx > -50.95 and by < 3.45)
       assert.is_false(inChasm, string.format("novice fell into 4.5m narrow chasm: (%.2f, %.2f, %.2f)", bx, by, bz))
       local entry = rt1.botManager.bots[noviceBot.userId]
@@ -91,11 +91,11 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     assert.are.equal(centerIce.maxHp, centerIce.hp)
 
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11202 })
-    local rt2 = Runtime.new(host2, { aiEnabled = true })
+    local rt2 = Runtime.new(host2.ports, { aiEnabled = true })
     rt2:set_ai_target_population(0)
     setup_observer(rt2, host2, -45.0, 0.0, 50.0)
 
-    local southIce = rt2.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -55.8, SpatialTopology.L1_Y, 68.8, host2.rand)
+    local southIce = rt2.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -55.8, SpatialTopology.L1_Y, 68.8, host2.ports.clock.rand)
     spawn_drop_3d(rt2, host2, -54.0, SpatialTopology.L1_Y, 66.8, "upgrade", "blade_level")
     rt2:on_player_join("prey_south", "PreySouth")
     host2:set_player_position("prey_south", -52.0, SpatialTopology.L1_Y, 66.0)
@@ -107,7 +107,7 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     preySouth.reforgeEnd = 999.0
     set_as_leader(rt2, host2, preySouth)
 
-    local nwIce = rt2.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -65.8, SpatialTopology.L1_Y, 45.8, host2.rand)
+    local nwIce = rt2.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -65.8, SpatialTopology.L1_Y, 45.8, host2.ports.clock.rand)
     spawn_drop_3d(rt2, host2, -63.2, SpatialTopology.L1_Y, 44.0, "upgrade", "blade_count")
     rt2:on_player_join("prey_nw", "PreyNW")
     host2:set_player_position("prey_nw", -62.0, SpatialTopology.L1_Y, 42.0)
@@ -139,8 +139,8 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     eliteNoTp.heldItem = nil
 
     step_sim_ticks(host2, rt2, 90, function()
-      local sx, sy, sz = host2.get_player_position(stdWithTp.userId)
-      local ex, ey, ez = host2.get_player_position(eliteNoTp.userId)
+      local sx, sy, sz = host2.ports.world.get_player_position(stdWithTp.userId)
+      local ex, ey, ez = host2.ports.world.get_player_position(eliteNoTp.userId)
       assert.are.equal(HELD_ITEM.TELEPORT, stdWithTp.heldItem)
       assert.is_false(sz > 57.05 and sz < 64.95 and sy < 3.45, string.format("stdWithTp fell into south chasm: (%.2f, %.2f, %.2f)", sx, sy, sz))
       assert.is_false(ex < -53.05 and ex > -60.95 and ey < 3.45, string.format("eliteNoTp fell into nw chasm: (%.2f, %.2f, %.2f)", ex, ey, ez))
@@ -164,11 +164,11 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
 
   it("standard 与 elite 通过跳跃+滚动飞跃两处 4.5m 窄断隙（含 X=-52 对齐往返），且 LOD2 不新发起、在途 LOD2 平稳续推落地", function()
     local hostA = FakeHost.new({ start_time = 0.0, seed = 11203 })
-    local rtA = Runtime.new(hostA, { aiEnabled = true })
+    local rtA = Runtime.new(hostA.ports, { aiEnabled = true })
     rtA:set_ai_target_population(0)
     setup_observer(rtA, hostA, -42.0, 0.0, 48.0)
 
-    local centerIce = rtA.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 54.0, hostA.rand)
+    local centerIce = rtA.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 54.0, hostA.ports.clock.rand)
     local stdFarmer = rtA:spawn_bot({
       tier = "standard",
       archetype = "farmer",
@@ -181,7 +181,7 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     local reachedEastL1 = false
     local landedCenterL1 = false
     step_sim_ticks(hostA, rtA, 240, function()
-      local bx, by, _ = hostA.get_player_position(stdFarmer.userId)
+      local bx, by, _ = hostA.ports.world.get_player_position(stdFarmer.userId)
       if bx <= -41.0 and bx >= -46.5 and by >= 3.45 then
         reachedEastL1 = true
       end
@@ -196,7 +196,7 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     assert.is_true(landedCenterL1, "expected stdFarmer to jump+roll onto sw_island_center and hit rare ice")
 
     local hostB = FakeHost.new({ start_time = 0.0, seed = 11204 })
-    local rtB = Runtime.new(hostB, { aiEnabled = true })
+    local rtB = Runtime.new(hostB.ports, { aiEnabled = true })
     rtB:set_ai_target_population(0)
     setup_observer(rtB, hostB, -45.0, 0.0, 46.0)
 
@@ -212,7 +212,7 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
 
     local pickedCenter = false
     step_sim_ticks(hostB, rtB, 140, function()
-      local bx, by, bz = hostB.get_player_position(eliteScav.userId)
+      local bx, by, bz = hostB.ports.world.get_player_position(eliteScav.userId)
       assert.is_true(by >= 3.35, string.format("eliteScav fell on north->center leap: (%.2f, %.2f, %.2f)", bx, by, bz))
       if rtB:get_world_drops()[dropCenter.id] == nil and bz >= 51.4 and by >= 3.50 then
         pickedCenter = true
@@ -224,7 +224,7 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     local dropNorth = spawn_drop_3d(rtB, hostB, -50.0, SpatialTopology.L1_Y, 43.0, "upgrade", "blade_count")
     local pickedNorth = false
     step_sim_ticks(hostB, rtB, 140, function()
-      local bx, by, bz = hostB.get_player_position(eliteScav.userId)
+      local bx, by, bz = hostB.ports.world.get_player_position(eliteScav.userId)
       assert.is_true(by >= 3.35, string.format("eliteScav fell on center->north return leap: (%.2f, %.2f, %.2f)", bx, by, bz))
       if rtB:get_world_drops()[dropNorth.id] == nil and bz <= 46.1 and by >= 3.50 then
         pickedNorth = true
@@ -234,11 +234,11 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     assert.is_true(pickedNorth, "expected eliteScav to leap back center->north via X=-52 corridor")
 
     local hostC = FakeHost.new({ start_time = 0.0, seed = 11205 })
-    local rtC = Runtime.new(hostC, { aiEnabled = true })
+    local rtC = Runtime.new(hostC.ports, { aiEnabled = true })
     rtC:set_ai_target_population(0)
     setup_observer(rtC, hostC, 85.0, 0.0, -85.0)
 
-    rtC.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 54.0, hostC.rand)
+    rtC.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 54.0, hostC.ports.clock.rand)
     local lodBot = rtC:spawn_bot({
       tier = "standard",
       archetype = "farmer",
@@ -249,17 +249,17 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     lodBot.protectedEnd = 0.0
 
     step_sim_ticks(hostC, rtC, 60, function()
-      local bx, by, _ = hostC.get_player_position(lodBot.userId)
+      local bx, by, _ = hostC.ports.world.get_player_position(lodBot.userId)
       assert.is_false(bx < -46.55 and bx > -50.95, "LOD2 bot must not initiate new gap leap")
       assert.is_true(by >= 0.0)
     end)
 
     local hostD = FakeHost.new({ start_time = 0.0, seed = 11206 })
-    local rtD = Runtime.new(hostD, { aiEnabled = true })
+    local rtD = Runtime.new(hostD.ports, { aiEnabled = true })
     rtD:set_ai_target_population(0)
     setup_observer(rtD, hostD, -44.0, 0.0, 48.0)
 
-    rtD.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 54.0, hostD.rand)
+    rtD.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 54.0, hostD.ports.clock.rand)
     local midAirBot = rtD:spawn_bot({
       tier = "standard",
       archetype = "farmer",
@@ -272,7 +272,7 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
     local switchedToLod2MidAir = false
     local safelyLandedAfterLod2 = false
     step_sim_ticks(hostD, rtD, 120, function()
-      local bx, by, _ = hostD.get_player_position(midAirBot.userId)
+      local bx, by, _ = hostD.ports.world.get_player_position(midAirBot.userId)
       local botEntry = rtD.botManager.bots[midAirBot.userId]
       if (not switchedToLod2MidAir) and bx < -46.65 and bx > -50.5 then
         switchedToLod2MidAir = true

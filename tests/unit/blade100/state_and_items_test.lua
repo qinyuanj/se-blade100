@@ -14,7 +14,7 @@ local ClientInit = require("client.app.api").Bootstrap
 describe("blade100 held items & 5x5 state matrix", function()
   it("持有道具最多 1 种、覆盖替换不回刀，恢复药回满血与全刀且满状态可消耗释放 (R-035, R-039, R-013)", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 101 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     local p1 = rt:get_player("p1")
@@ -23,16 +23,16 @@ describe("blade100 held items & 5x5 state matrix", function()
     p1.health = 45
     p1.blades[2] = 0
     p1.reforgeEnd = 20.0
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     assert.are.equal(1, char1.attrs.B_Mask)
 
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     assert.are.equal("Teleport", char1.attrs.B_HeldItem)
     assert.are.equal(1, char1.attrs.B_Mask)
 
     local replaceOut = Stats.apply_held_item(p1, Config.HELD_ITEM.POTION)
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     assert.are.equal("Teleport", replaceOut.replaced)
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
     assert.are.equal(1, char1.attrs.B_Mask)
@@ -48,7 +48,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
 
     Stats.apply_held_item(p1, Config.HELD_ITEM.POTION)
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     local fullRes = rt:on_intent("p1", { kind = "UseHeldItem" })
     assert.is_true(fullRes.used)
     assert.are.equal("", char1.attrs.B_HeldItem)
@@ -60,7 +60,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
   it("冰雪球对 <=30m 内其他非无敌存活玩家施加 10s 独立 0.5x 减速（满速降至 8.7 m/s），不伤己、不叠乘、重复仅刷新 (R-036)", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 202 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("caster", "Caster")
     rt:on_player_join("near", "Near")
@@ -117,7 +117,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
   it("震撼弹对 <=30m 内其他非无敌存活玩家施加 3s 眩晕：禁移禁跳禁放道具但刀阵保持自转 (R-031, R-037)", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 303 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("caster", "Caster")
     rt:on_player_join("victim", "Victim")
@@ -187,7 +187,7 @@ describe("blade100 held items & 5x5 state matrix", function()
         return nil
       end,
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("caster", "Caster")
@@ -203,7 +203,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     local res1 = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 0, z = 0 } })
     assert.is_true(res1.used)
     assert.are.equal("Teleport", res1.itemId)
-    local x1, y1, z1 = host.get_player_position("p1")
+    local x1, y1, z1 = host.ports.world.get_player_position("p1")
     assert.is_near(10.0, x1, 1e-9)
     assert.is_near(2.0, y1, 1e-9)
     assert.is_near(10.0, z1, 1e-9)
@@ -219,7 +219,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:tick_frames(rt, 4, 1 / 30)
     assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
 
-    local tNow = host.now()
+    local tNow = host.ports.clock.now()
     Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_near(tNow + 10.0, char1.attrs.B_SlowEnd, 1e-6)
@@ -231,7 +231,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
     local res2 = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 3.0, z = 0.0 } })
     assert.is_true(res2.used)
-    local x2, _, z2 = host.get_player_position("p1")
+    local x2, _, z2 = host.ports.world.get_player_position("p1")
     assert.is_near(14.2, x2, 1e-9)
     assert.is_near(10.0, z2, 1e-9)
     assert.is_near(tNow + Config.TELEPORT_PROTECTED_DURATION, char1.attrs.B_ProtectedEnd, 1e-6)
@@ -239,7 +239,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
 
     host:set_player_position("p1", 96.0, 2.0, 0.0)
-    p1.invulnerableEnd = host.now() + 8.0
+    p1.invulnerableEnd = host.ports.clock.now() + 8.0
     p1.protectedEnd = 0.0
     p1.slowEnd = 0.0
     p1.stats = Stats.compute(p1.permStats, p1.runStats, false)
@@ -249,17 +249,17 @@ describe("blade100 held items & 5x5 state matrix", function()
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
     local tpInv = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
     assert.is_true(tpInv.used)
-    local x3 = host.get_player_position("p1")
+    local x3 = host.ports.world.get_player_position("p1")
     assert.is_near(96.0, x3, 1e-9)
-    assert.is_near(host.now() + 8.0, char1.attrs.B_InvulnerableEnd, 1e-9)
-    assert.is_near(host.now() + Config.TELEPORT_PROTECTED_DURATION, char1.attrs.B_ProtectedEnd, 1e-9)
-    assert.is_true(StateMatrix.can_attack_others(p1, host.now()))
+    assert.is_near(host.ports.clock.now() + 8.0, char1.attrs.B_InvulnerableEnd, 1e-9)
+    assert.is_near(host.ports.clock.now() + Config.TELEPORT_PROTECTED_DURATION, char1.attrs.B_ProtectedEnd, 1e-9)
+    assert.is_true(StateMatrix.can_attack_others(p1, host.ports.clock.now()))
     assert.are.equal("shield", char1.fresnel.mode)
 
     rayHits.handler = nil
     Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
     rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
-    local x4 = host.get_player_position("p1")
+    local x4 = host.ports.world.get_player_position("p1")
     assert.is_near(Config.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF, x4, 1e-9)
   end)
 
@@ -459,7 +459,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
   it("Runtime 端到端：眩晕期间自转刀阵仍可破冰但禁止拾取脚下掉落，眩晕结束后自动拾取且可恢复施法；死亡后服务端拒收意图 (R-030, R-031)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("seed", "Seed")
     local rareIce = nil
@@ -484,7 +484,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     rt:on_player_join("caster", "Caster")
     rt:on_player_join("hero", "Hero")
-    host:set_time(host.now() + 5.0)
+    host:set_time(host.ports.clock.now() + 5.0)
     rt:on_step(Config.FIXED_DT)
 
     local pHero = rt:get_player("hero")
@@ -507,13 +507,13 @@ describe("blade100 held items & 5x5 state matrix", function()
     rtIce.rewardId = "blade_level"
     rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL
 
-    local thetaBefore = Geometry.base_angle(pHero.anchor, host.now())
+    local thetaBefore = Geometry.base_angle(pHero.anchor, host.ports.clock.now())
     local steps = 0
     while host:get_ice_blocks()[rareIce.id] and steps < 45 do
       steps = steps + 1
       host:tick_frames(rt, 1, 1 / 30)
     end
-    local thetaAfter = Geometry.base_angle(pHero.anchor, host.now())
+    local thetaAfter = Geometry.base_angle(pHero.anchor, host.ports.clock.now())
     assert.is_true(steps > 0 and steps < 45)
     assert.is_true(Geometry.angle_diff(thetaBefore, thetaAfter) > 0.04)
     assert.is_nil(host:get_ice_blocks()[rareIce.id])
@@ -527,8 +527,8 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     assert.is_not_nil(host:get_world_drops()[lvDrop.id])
     assert.are.equal(1, pHero.stats.bladeLevel)
-    assert.is_true(hChar.attrs.B_StunEnd > host.now())
-    assert.is_true(hChar.attrs.B_SlowEnd > host.now())
+    assert.is_true(hChar.attrs.B_StunEnd > host.ports.clock.now())
+    assert.is_true(hChar.attrs.B_SlowEnd > host.ports.clock.now())
     assert.are.equal(0.0, hChar.controller.walkSpeed)
     assert.is_false(hChar.controller.states.Jumping)
     assert.is_false(hChar.controller.states.EggyRoll)
@@ -536,7 +536,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(blockedUse.used)
     assert.are.equal("stunned", blockedUse.reason)
 
-    local remainStun = math.max(0.0, hChar.attrs.B_StunEnd - host.now())
+    local remainStun = math.max(0.0, hChar.attrs.B_StunEnd - host.ports.clock.now())
     local waitFrames = math.ceil(remainStun * 30) + 2
     host:tick_frames(rt, waitFrames, 1 / 30)
 
@@ -549,7 +549,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     Stats.apply_held_item(pHero, Config.HELD_ITEM.TELEPORT)
     StateMatrix.enter_dead_state(pHero)
-    rt:sync_player(pHero, host.now())
+    rt:sync_player(pHero, host.ports.clock.now())
     local deadRes = rt:on_intent("hero", { kind = "UseHeldItem" })
     assert.is_false(deadRes.used)
     assert.are.equal("dead", deadRes.reason)
@@ -714,7 +714,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
   it("冰雪球广播的 control_applied 附带目标世界坐标 (x, y, z)，且施法者 slowEnd==0、walkSpeed 不变", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 505 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("caster", "Caster")
     rt:on_player_join("enemy_1", "Enemy1")
@@ -773,7 +773,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
   it("AOE 道具垂直截断：L1/L2 释放冰雪球与震撼弹仅命中同层 |ΔY|<=3.0m 敌方，跨层 L0 水平重合不受控 (#69)", function()
     local host = FakeHost.new({ start_time = 30.0, seed = 6901 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("caster", "Caster")
     rt:on_player_join("same_l1", "SameL1")
@@ -821,7 +821,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
   it("传送符面向 7.5m-8.5m 悬空断隙完整前进 10.0m 越过断隙并获得 0.2s 落地保护 (#69)", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 6902 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "GapRunner")
     host:set_time(16.0)
@@ -839,7 +839,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(res.blocked)
     assert.is_near(Config.TELEPORT_DISTANCE, res.travel, 1e-9)
 
-    local x1, y1, z1 = host.get_player_position("p1")
+    local x1, y1, z1 = host.ports.world.get_player_position("p1")
     assert.is_near(-16.0, x1, 1e-9)
     assert.is_near(SpatialTopology.L2_Y, y1, 1e-9)
     assert.is_near(0.0, z1, 1e-9)
@@ -895,7 +895,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
   it("Runtime 端到端：眩晕期间自转刀阵可正常拼刀并伤害对手，同时维持禁移禁跳禁滚动禁施法", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2027 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("caster", "Caster")
     rt:on_player_join("stunned", "Stunned")
@@ -926,13 +926,13 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_player_position("caster", 160.0, 2.0, 160.0)
 
     local sChar = host:get_character("stunned")
-    assert.is_true(sChar.attrs.B_StunEnd > host.now())
+    assert.is_true(sChar.attrs.B_StunEnd > host.ports.clock.now())
     assert.are.equal(0.0, sChar.controller.walkSpeed)
     assert.is_false(sChar.controller.states.Jumping)
     assert.is_false(sChar.controller.states.EggyRoll)
     assert.is_false(rt:on_intent("stunned", { kind = "UseHeldItem" }).used)
 
-    local stunStart = host.now()
+    local stunStart = host.ports.clock.now()
     host:set_player_position("enemy", cx + 3.4, cy, cz)
     local clashed = false
     for _ = 1, 60 do
@@ -951,8 +951,8 @@ describe("blade100 held items & 5x5 state matrix", function()
       end
     end
     assert.is_true(clashed)
-    assert.is_true(sChar.attrs.B_StunEnd > host.now())
-    assert.is_true(host.now() - stunStart < 2.5)
+    assert.is_true(sChar.attrs.B_StunEnd > host.ports.clock.now())
+    assert.is_true(host.ports.clock.now() - stunStart < 2.5)
 
     local hpBefore = pEnemy.health
     host:set_player_position("enemy", cx + 2.0, cy, cz)
@@ -966,12 +966,12 @@ describe("blade100 held items & 5x5 state matrix", function()
     end
 
     assert.is_true(damaged)
-    assert.is_true(sChar.attrs.B_StunEnd > host.now())
+    assert.is_true(sChar.attrs.B_StunEnd > host.ports.clock.now())
   end)
 
   it("Runtime 端到端：减速期间仅移速降为 50%，不降转速、不禁用跳跃/滚动/道具释放与拾取掉落物，重复命中仅刷新时长不叠乘", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2028 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("seed", "Seed")
     host:tick_frames(rt, 60, 1 / 30)
@@ -1003,7 +1003,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rt:on_player_join("hero", "Hero")
     host:set_player_position("caster", 160.0, 2.0, 160.0)
     host:set_player_position("hero", -160.0, 2.0, -160.0)
-    host:set_time(host.now() + 5.5)
+    host:set_time(host.ports.clock.now() + 5.5)
     rt:on_step(Config.FIXED_DT)
 
     local pHero = rt:get_player("hero")
@@ -1020,7 +1020,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_player_position("hero", drop.x + 12.0, drop.y, drop.z)
     host:set_player_position("caster", drop.x + 18.0, drop.y, drop.z)
     Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
-    local tFirstSlow = host.now()
+    local tFirstSlow = host.ports.clock.now()
     assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
 
     assert.is_near(tFirstSlow + Config.SNOWBALL_DURATION, hChar.attrs.B_SlowEnd, 1e-9)
@@ -1041,7 +1041,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(3, pHero.stats.bladeCount)
 
     host:tick_frames(rt, 60, 1 / 30)
-    local tSecondSlow = host.now()
+    local tSecondSlow = host.ports.clock.now()
     Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
     assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
     assert.is_near(tSecondSlow + Config.SNOWBALL_DURATION, hChar.attrs.B_SlowEnd, 1e-6)

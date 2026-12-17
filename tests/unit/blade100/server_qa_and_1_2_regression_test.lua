@@ -405,7 +405,7 @@ describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
 
   it("加速符与无敌盾施法、状态叠加、定时器自动过期、2.0s 单刀重铸及拾取道具/强化修 1 把刀全链路", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 5001 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("u1", "测试蛋")
     local p = rt.players["u1"]
     assert.are.equal(Config.BASE_MAX_HEALTH, p.health)
@@ -418,26 +418,26 @@ describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
     assert.is_true(resSpd.used)
     assert.are.equal(Config.HELD_ITEM.SPEED_BOOST, resSpd.itemId)
     assert.is_near(12.0, p.stats.walkSpeed, 1e-6)
-    assert.is_true(StateMatrix.is_speed_boosted(p, host.now()))
+    assert.is_true(StateMatrix.is_speed_boosted(p, host.ports.clock.now()))
 
     -- 加速态叠减速 -> 6.0 m/s
-    StateMatrix.apply_slow(p, 5.0, host.now())
+    StateMatrix.apply_slow(p, 5.0, host.ports.clock.now())
     assert.is_near(6.0, p.stats.walkSpeed, 1e-6)
 
     -- 推进 5.1s 减速先到期 -> 自动恢复加速 12.0 m/s
     host:tick_frames(rt, 155, Config.FIXED_DT)
-    assert.is_false(StateMatrix.is_slowed(p, host.now()))
-    assert.is_true(StateMatrix.is_speed_boosted(p, host.now()))
+    assert.is_false(StateMatrix.is_slowed(p, host.ports.clock.now()))
+    assert.is_true(StateMatrix.is_speed_boosted(p, host.ports.clock.now()))
     assert.is_near(12.0, p.stats.walkSpeed, 1e-6)
 
     -- 再推进 5.2s 加速符到期 -> 必须自动过期回 6.0 m/s（不能永不过期！）
     host:tick_frames(rt, 160, Config.FIXED_DT)
-    assert.is_false(StateMatrix.is_speed_boosted(p, host.now()))
+    assert.is_false(StateMatrix.is_speed_boosted(p, host.ports.clock.now()))
     assert.are.equal(0.0, p.speedBoostEnd)
     assert.is_near(6.0, p.stats.walkSpeed, 1e-6)
 
     -- 2. 无敌盾施法：清 protected/stun/slow 但保留 speedBoostEnd
-    local tNow = host.now()
+    local tNow = host.ports.clock.now()
     StateMatrix.apply_speed_boost(p, 10.0, tNow)
     StateMatrix.apply_slow(p, 8.0, tNow)
     p.protectedEnd = tNow + 4.0
@@ -445,16 +445,16 @@ describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
     local resInv = rt:on_intent("u1", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
     assert.is_true(resInv.used)
     assert.are.equal(Config.HELD_ITEM.INVULNERABLE_SHIELD, resInv.itemId)
-    assert.is_true(StateMatrix.is_invulnerable(p, host.now()))
+    assert.is_true(StateMatrix.is_invulnerable(p, host.ports.clock.now()))
     assert.are.equal(0.0, p.protectedEnd)
     assert.are.equal(0.0, p.slowEnd)
-    assert.is_true(StateMatrix.is_speed_boosted(p, host.now()))
+    assert.is_true(StateMatrix.is_speed_boosted(p, host.ports.clock.now()))
     assert.is_near(12.0, p.stats.walkSpeed, 1e-6)
 
     -- 3. 刀全碎 2.0s 自动恢复 1 把刀，绝不继续自动恢复第 2 把
     p.blades[1] = 0
     p.blades[2] = 0
-    p.reforgeEnd = host.now() + Config.REFORGE_DURATION
+    p.reforgeEnd = host.ports.clock.now() + Config.REFORGE_DURATION
     host:tick_frames(rt, 55, Config.FIXED_DT)
     assert.are.equal(0, Stats.count_alive_blades(p))
     host:tick_frames(rt, 10, Config.FIXED_DT)
@@ -466,13 +466,13 @@ describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
     -- 4. 拾取世界掉落主动道具恢复 1 把碎刀并清重铸计时
     p.blades[1] = 0
     p.blades[2] = 0
-    p.reforgeEnd = host.now() + Config.REFORGE_DURATION
-    local px, py, pz = host.get_player_position("u1")
+    p.reforgeEnd = host.ports.clock.now() + Config.REFORGE_DURATION
+    local px, py, pz = host.ports.world.get_player_position("u1")
     rt.arena:spawn_drop({
       x = px, y = py, z = pz,
       rewardKind = "held", rewardId = Config.HELD_ITEM.SPEED_BOOST,
       pickupLockSec = 0.0,
-    }, host.now())
+    }, host.ports.clock.now())
     host:tick_frames(rt, 1, Config.FIXED_DT)
     assert.are.equal(Config.HELD_ITEM.SPEED_BOOST, p.heldItem)
     assert.are.equal(1, Stats.count_alive_blades(p))

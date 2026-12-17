@@ -20,7 +20,7 @@ local function kill_by_pvp_clean(host, rt, killerId, victimId, fightX, fightZ)
   local guard = 0
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
-    local now = host.now()
+    local now = host.ports.clock.now()
     if math.max(
       killer.invulnerableEnd or 0.0,
       killer.protectedEnd or 0.0,
@@ -53,7 +53,7 @@ end
 
 local function spawn_ice_reward_drop(seed, rewardKind, rewardId, rewardType)
   local host = FakeHost.new({ start_time = 0.0, seed = seed })
-  local rt = Runtime.new(host)
+  local rt = Runtime.new(host.ports)
   rt:on_player_join("seed_bot", "Seed")
   host:tick_frames(rt, 60, 1 / 30)
   rt:on_player_leave("seed_bot")
@@ -172,19 +172,19 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
           },
         },
       })
-      local rt = Runtime.new(host)
+      local rt = Runtime.new(host.ports)
       rt:on_player_join("killer", "K")
       rt:on_player_join("victim", "V")
       local killer = rt:get_player("killer")
       local victim = rt:get_player("victim")
       for _ = 1, 9 do
-        Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+        Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
       end
 
-      for _ = 1, (tc.run.lv or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now()) end
-      for _ = 1, (tc.run.cnt or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_COUNT, host.now()) end
-      for _ = 1, (tc.run.spd or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_SPEED, host.now()) end
-      for _ = 1, (tc.run.len or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now()) end
+      for _ = 1, (tc.run.lv or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now()) end
+      for _ = 1, (tc.run.cnt or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now()) end
+      for _ = 1, (tc.run.spd or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now()) end
+      for _ = 1, (tc.run.len or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_LENGTH, host.ports.clock.now()) end
 
       local beforeRunLv = victim.runStats.lv
       local beforeRunCnt = victim.runStats.cnt
@@ -207,7 +207,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
 
   it("破冰掉落防瞬吸期内不可拾取，解锁后任意路人玩家均可自由本体触碰拾取（D3=A）", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 950 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("seed_bot", "Seed")
     host:tick_frames(rt, 60, 1 / 30)
     rt:on_player_leave("seed_bot")
@@ -258,7 +258,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
 
   it("动态生成的世界掉落向下射线贴地，未命中时回落到地面兜底高度", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 951 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     local rays = {}
     host:set_raycast_static(function(ox, oy, oz, dx, dy, dz)
@@ -345,7 +345,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       rt:on_player_join("victim", "Victim")
       host:set_player_position("caster", 160.0, 2.0, 160.0)
       host:set_player_position("victim", -160.0, 2.0, -160.0)
-      host:set_time(host.now() + 5.5)
+      host:set_time(host.ports.clock.now() + 5.5)
       rt:on_step(Config.FIXED_DT)
 
       host:set_player_position("caster", drop.x + 8.0, drop.y, drop.z)
@@ -353,7 +353,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
       local castRes = rt:on_intent("caster", { kind = "UseHeldItem" })
       assert.is_true(castRes.used)
-      assert.is_true(host:get_character("victim").attrs.B_StunEnd > host.now())
+      assert.is_true(host:get_character("victim").attrs.B_StunEnd > host.ports.clock.now())
 
       local fxCountBefore = #host:get_fx_batches()
       host:tick_frames(rt, 15, 1 / 30)
@@ -372,7 +372,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       assert.are.equal(0, pickupFxDuringStun)
 
       local fxCountBeforeRecover = #host:get_fx_batches()
-      local remainStun = math.max(0.0, host:get_character("victim").attrs.B_StunEnd - host.now())
+      local remainStun = math.max(0.0, host:get_character("victim").attrs.B_StunEnd - host.ports.clock.now())
       host:tick_frames(rt, math.ceil(remainStun * 30) + 2, 1 / 30)
       assert.is_nil(host:get_world_drops()[dropId], "recovered player must pick up " .. tc.label)
       tc.assertPicked(rt, host)
@@ -402,14 +402,14 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       host:set_player_position("a_stunned", -160.0, 2.0, -160.0)
       host:set_player_position("b_ready", 160.0, 2.0, -160.0)
       host:set_player_position("c_ready", -160.0, 2.0, 160.0)
-      host:set_time(host.now() + 5.5)
+      host:set_time(host.ports.clock.now() + 5.5)
       rt:on_step(Config.FIXED_DT)
 
       host:set_player_position("caster", drop.x + 5.0, drop.y, drop.z)
       host:set_player_position("a_stunned", drop.x, drop.y, drop.z)
       Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
       assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
-      assert.is_true(host:get_character("a_stunned").attrs.B_StunEnd > host.now())
+      assert.is_true(host:get_character("a_stunned").attrs.B_StunEnd > host.ports.clock.now())
       assert.are.equal(0.0, host:get_character("b_ready").attrs.B_StunEnd)
       assert.are.equal(0.0, host:get_character("c_ready").attrs.B_StunEnd)
 
@@ -447,7 +447,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       host:set_player_position("a_stunned", -160.0, 2.0, -160.0)
       host:set_player_position("b_far", 160.0, 2.0, -160.0)
       host:set_player_position("c_near", -160.0, 2.0, 160.0)
-      host:set_time(host.now() + 5.5)
+      host:set_time(host.ports.clock.now() + 5.5)
       rt:on_step(Config.FIXED_DT)
 
       host:set_player_position("caster", drop.x + 5.0, drop.y, drop.z)

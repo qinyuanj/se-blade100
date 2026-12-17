@@ -28,7 +28,7 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
   local guard = 0
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
-    local now = host.now()
+    local now = host.ports.clock.now()
     local immuneEnd = math.max(
       killer.invulnerableEnd or 0.0,
       killer.protectedEnd or 0.0,
@@ -56,7 +56,7 @@ end
 describe("blade100 leader selection & no-nerf contract (R-029b)", function()
   it("房间击杀 >= 1 的第 1 名成为榜首，同分按先达成时间升序，离房或被反超时即时转移且属性不削弱", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 801 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
@@ -78,7 +78,7 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     assert.are.equal(10, p1.stats.bladeMaxDur)
     assert.are.equal(2, p1.stats.bladeCount)
 
-    rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.now())
+    rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
     host:tick_frames(rt, 160, 1 / 30)
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
     assert.are.equal(1, rt:get_player("p1").killCount)
@@ -87,7 +87,7 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     assert.is_true(host:get_character("p1").attrs.B_IsLeader)
     assert.is_false(host:get_character("p2").attrs.B_IsLeader)
 
-    rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.now())
+    rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
     host:tick_frames(rt, 160, 1 / 30)
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
     assert.are.equal("p2", rt:get_leader_user_id())
@@ -171,7 +171,7 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
 
   it("端到端客户端渲染：榜首亮红光，其余玩家远距(>60m AOI外亦可)显示边缘方向箭，走近<25m淡出", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 802 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     local arrowsP1 = {}
     local arrowsP2 = {}
@@ -182,7 +182,7 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
     local function make_client_for(uid, arrowSink, fresnelSink)
       local cHost = MemoryWorldFxAdapter.new({
         local_user_id = uid,
-        get_server_time = function() return host.now() end,
+        get_server_time = function() return host.ports.clock.now() end,
         get_local_position = function()
           local ch = host:get_character(uid)
           return ch and ch.x or 0, ch and ch.y or 2, ch and ch.z or 0
@@ -232,14 +232,14 @@ describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
     local renderer1, frame1 = make_client_for("p1", arrowsP1)
     local renderer2, frame2 = make_client_for("p2", arrowsP2, fresnelP2Calls)
 
-    local origBroadcastUi = host.broadcast_ui
-    host.broadcast_ui = function(payload)
+    local origBroadcastUi = host.ports.net.broadcast_ui
+    host.ports.net.broadcast_ui = function(payload)
       origBroadcastUi(payload)
       renderer1.hud:on_state_message(payload)
       renderer2.hud:on_state_message(payload)
     end
-    local origSendUi = host.send_ui
-    host.send_ui = function(uid, payload)
+    local origSendUi = host.ports.net.send_ui
+    host.ports.net.send_ui = function(uid, payload)
       origSendUi(uid, payload)
       if uid == "p1" then renderer1.hud:on_state_message(payload) end
       if uid == "p2" then renderer2.hud:on_state_message(payload) end
@@ -285,7 +285,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 
   it("击杀当前榜首立即回满生命、修补全部碎刀、随机发放 1~6 升级（含转速无缝与溢出补偿）并即时转移榜首", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 803 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     local HudTestHelpers = require("tests.support.hud_test_helpers")
     local tips = {}
@@ -293,8 +293,8 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
       localUserId = "p2",
       on_fx = HudTestHelpers.make_fx_tip_collector(tips),
     })
-    local origBroadcastFx = host.broadcast_fx
-    host.broadcast_fx = function(events)
+    local origBroadcastFx = host.ports.net.broadcast_fx
+    host.ports.net.broadcast_fx = function(events)
       origBroadcastFx(events)
       hud:on_fx_message({ events = events })
     end
@@ -305,7 +305,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 
     kill_by_pvp(host, rt, "p1", "p3", { "p2" })
     assert.are.equal("p1", rt:get_leader_user_id())
-    rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.now())
+    rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
     host:tick_frames(rt, 160, 1 / 30)
 
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
@@ -314,7 +314,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local p2 = rt:get_player("p2")
     p2.health = 45
     p2.blades = { 10, 0 }
-    rt:sync_player(p2, host.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_rand_seq({ 0.4 })
     local preAnchor = {
@@ -359,11 +359,11 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 
     local p1 = rt:get_player("p1")
     local p3 = rt:get_player("p3")
-    rt:respawn_player("p1", Config.RESPAWN_MODE.AUTO, host.now())
+    rt:respawn_player("p1", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
     host:tick_frames(rt, 160, 1 / 30)
     for _ = 1, 3 do
       if p1.state == Config.PLAYER_STATE.DEAD then
-        rt:respawn_player("p1", Config.RESPAWN_MODE.AUTO, host.now())
+        rt:respawn_player("p1", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
         host:tick_frames(rt, 160, 1 / 30)
       end
       kill_by_pvp(host, rt, "p3", "p1", { "p2" })
@@ -371,11 +371,11 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     assert.are.equal("p3", rt:get_leader_user_id())
 
     for _ = 1, 19 do
-      Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
     p2.health = 50
     p2.blades = { 200, 0 }
-    rt:sync_player(p2, host.now())
+    rt:sync_player(p2, host.ports.clock.now())
     host:set_rand_seq({ 0.0 })
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
 
@@ -396,7 +396,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 
   it("Leader Bounty and Shutdown execute independently when the victim holds both statuses", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 804 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "Red Leader")
     rt:on_player_join("p2", "Hunter")
     rt:on_player_join("p3", "Fodder")
@@ -440,7 +440,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
 
   it("同帧双杀榜首时：双方计杀并正常死亡，不向已死亡的攻击者发放回血复活悬赏", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 804 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Leader")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
@@ -457,23 +457,23 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     host:set_player_position("p1", -100.0, 2.0, 0.0)
     host:set_player_position("p2", 100.0, 2.0, 0.0)
     host:tick_frames(rt, 1, 1 / 30)
-    while math.abs(Geometry.base_angle(rt:get_player("p1").anchor, host.now())) > 0.08 do
+    while math.abs(Geometry.base_angle(rt:get_player("p1").anchor, host.ports.clock.now())) > 0.08 do
       host:set_player_position("p1", -100.0, 2.0, 0.0)
       host:set_player_position("p2", 100.0, 2.0, 0.0)
       host:tick_frames(rt, 1, 1 / 30)
     end
     local p1 = rt:get_player("p1")
     local p2 = rt:get_player("p2")
-    local ang = Geometry.base_angle(p1.anchor, host.now() + 1 / 60)
+    local ang = Geometry.base_angle(p1.anchor, host.ports.clock.now() + 1 / 60)
     local dx, dz = math.cos(ang), math.sin(ang)
     local nx, nz = -dz, dx
-    p2.anchor = Geometry.create_anchor(host.now(), Geometry.base_angle(p1.anchor, host.now()) + math.pi, p2.stats.bladeSpeedRad)
+    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), Geometry.base_angle(p1.anchor, host.ports.clock.now()) + math.pi, p2.stats.bladeSpeedRad)
     p1.health = 10
     p2.health = 10
     p1.blades = { 10, 0, 0 }
     p2.blades = { 10, 0, 0 }
-    rt:sync_player(p1, host.now())
-    rt:sync_player(p2, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
+    rt:sync_player(p2, host.ports.clock.now())
 
     host:set_player_position("p1", 0.25 * nx, 2.0, 30.0 + 0.25 * nz)
     host:set_player_position("p2", 2.5 * dx - 0.25 * nx, 2.0, 30.0 + 2.5 * dz - 0.25 * nz)
@@ -492,7 +492,7 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
 
   it("房间人屠榜与复活榜按降序与先达成时间升序稳定排序、截断 Top10、每 3.0s 广播，且仅保留人屠榜与复活榜", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 805 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     local boardUpdates = {}
     local hud = HudController.new({
@@ -504,8 +504,8 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
       end,
     })
 
-    local origBroadcastUi = host.broadcast_ui
-    host.broadcast_ui = function(payload)
+    local origBroadcastUi = host.ports.net.broadcast_ui
+    host.ports.net.broadcast_ui = function(payload)
       origBroadcastUi(payload)
       hud:on_state_message(payload)
     end
@@ -541,7 +541,7 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
     local function give_kills(kid, count)
       for _ = 1, count do
         if victim.state == Config.PLAYER_STATE.DEAD then
-          rt:respawn_player("u12", Config.RESPAWN_MODE.AUTO, host.now())
+          rt:respawn_player("u12", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
           host:tick_frames(rt, 160, 1 / 30)
         end
         kill_by_pvp(host, rt, kid, "u12", ids)
@@ -562,7 +562,7 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
     local function give_respawns(uid, count)
       for _ = 1, count do
         kill_by_pvp(host, rt, "u07", uid, ids)
-        rt:respawn_player(uid, Config.RESPAWN_MODE.AUTO, host.now())
+        rt:respawn_player(uid, Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
         host:tick_frames(rt, 160, 1 / 30)
       end
     end
@@ -618,7 +618,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
 
   it("严格节流：击杀不直写库，仅死亡结算(有脏数据时)/离房/60s批量刷盘触发写入", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 806 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("k1", "Killer")
     rt:on_player_join("v1", "Victim")
@@ -628,7 +628,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     kill_by_pvp(host, rt, "k1", "v1", { "idle" })
     assert.are.equal(0, #host:get_board_writes())
 
-    rt:respawn_player("v1", Config.RESPAWN_MODE.AUTO, host.now())
+    rt:respawn_player("v1", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
     host:tick_frames(rt, 160, 1 / 30)
     assert.are.equal(0, #host:get_board_writes())
 
@@ -665,8 +665,8 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     local failCountdown = 3
     local committedTotals = { kill = {}, respawn = {} }
     local host = FakeHost.new({ start_time = 0.0, seed = 807 })
-    local rt = Runtime.new(host)
-    host.bind_to_close(function()
+    local rt = Runtime.new(host.ports)
+    host.ports.platform.bind_to_close(function()
       rt:on_close()
     end)
 
@@ -719,7 +719,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
         vic.blades[b] = 0
       end
       vic.health = 1
-      local ang = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
+      local ang = Geometry.base_angle(killer.anchor, host.ports.clock.now() + Config.FIXED_DT * 0.5)
       host:set_player_position(uid, 175.0, 2.0, 175.0)
       host:set_player_position(vicId, 175.0 + 2.0 * math.cos(ang), 2.0, 175.0 + 2.0 * math.sin(ang))
       host:tick_frames(rt, 1, Config.FIXED_DT)
@@ -727,7 +727,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
 
       local kx, ky, kz = park_slot(i)
       host:set_player_position(uid, kx, ky, kz)
-      rt:respawn_player(vicId, Config.RESPAWN_MODE.AUTO, host.now())
+      rt:respawn_player(vicId, Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
       local vx, vy, vz = park_slot(vicIdx)
       host:set_player_position(vicId, vx, vy, vz)
     end
@@ -805,10 +805,10 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
         },
       },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     local hud = HudController.new({ localUserId = "u1" })
-    local origBroadcastUi = host.broadcast_ui
-    host.broadcast_ui = function(payload)
+    local origBroadcastUi = host.ports.net.broadcast_ui
+    host.ports.net.broadcast_ui = function(payload)
       origBroadcastUi(payload)
       hud:on_state_message(payload)
     end
@@ -844,16 +844,16 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal(150, boardsAfter.boards.kill.global[1].score)
     assert.are.equal("new_phoenix", boardsAfter.boards.respawn.global[1].userId)
 
-    local store = LeaderboardStore.new(host.storage, host.clock)
+    local store = LeaderboardStore.new(host.ports.storage, host.ports.clock)
     host:set_board_tops({
       kill = { { rank = 1, userId = "direct_top", score = 300 } },
       respawn = {},
     })
     for _ = 1, Config.BOARD_FLUSH_TICKS - 1 do
-      local due = store:step_flush({}, 1.0, host.storage)
+      local due = store:step_flush({}, 1.0, host.ports.storage)
       assert.is_false(due)
     end
-    local due, flushRes = store:step_flush({}, 60.0, host.storage)
+    local due, flushRes = store:step_flush({}, 60.0, host.ports.storage)
     assert.is_true(due)
     assert.is_true(flushRes.skipped)
     assert.are.equal("direct_top", store.globalKillBoard[1].userId)
