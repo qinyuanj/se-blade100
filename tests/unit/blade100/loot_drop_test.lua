@@ -1,7 +1,5 @@
 local Config = require("common.kernel.api").Config
-local Geometry = require("common.kernel.api").Geometry
 local LootDrop = require("server.combat_arena.loot_drop")
-local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
 local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
@@ -14,62 +12,19 @@ local function count_map(tbl)
   return n
 end
 
-local function kill_by_pvp_clean(host, rt, killerId, victimId, fightX, fightZ)
-  local killer = rt:get_player(killerId)
-  local victim = rt:get_player(victimId)
-  local guard = 0
-  while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
-    guard = guard + 1
-    local now = host.ports.clock.now()
-    if math.max(
-      killer.invulnerableEnd or 0.0,
-      killer.protectedEnd or 0.0,
-      victim.invulnerableEnd or 0.0,
-      victim.protectedEnd or 0.0
-    ) > now then
-      host:set_player_position(killerId, -165.0, 2.0, 165.0)
-      host:set_player_position(victimId, 165.0, 2.0, -165.0)
-      host:tick_frames(rt, 1, 1 / 30)
-    else
-      local aliveSlot = 0
-      for s = 0, killer.stats.bladeCount - 1 do
-        if (killer.blades[s + 1] or 0) > 0 then
-          aliveSlot = s
-          break
-        end
-      end
-      local ang = Geometry.slot_angle(Geometry.base_angle(killer.anchor, now + 1 / 60), aliveSlot, killer.stats.bladeCount)
-      host:set_player_position(killerId, fightX, 2.0, fightZ)
-      host:set_player_position(victimId, fightX + 2.0 * math.cos(ang), 2.0, fightZ + 2.0 * math.sin(ang))
-      host:tick_frames(rt, 1, 1 / 30)
-      if victim.state == Config.PLAYER_STATE.ALIVE then
-        host:set_player_position(victimId, 165.0, 2.0, -165.0)
-        host:tick_frames(rt, 8, 1 / 30)
-      end
-    end
-  end
-  assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
-end
-
-local function spawn_ice_reward_drop(seed, rewardKind, rewardId, rewardType)
+local function spawn_ice_reward_drop(seed, rewardKind, rewardId)
   local host = FakeHost.new({ start_time = 0.0, seed = seed })
   local rt = Runtime.new(host.ports)
-  rt:on_player_join("seed_bot", "Seed")
-  host:tick_frames(rt, 60, 1 / 30)
-  rt:on_player_leave("seed_bot")
+  local ice = CombatTestHelpers.find_or_spawn_ice(host, rt, {
+    kind = "normal",
+    rewardKind = rewardKind or "upgrade",
+    rewardId = rewardId or "blade_count",
+  })
 
-  local ice = nil
-  for _, b in pairs(host:get_ice_blocks()) do
-    if b.kind == "normal" then
-      ice = b
-      break
-    end
+  local existingDrops = {}
+  for id in pairs(host:get_world_drops()) do
+    existingDrops[id] = true
   end
-  assert.is_not_nil(ice)
-  local rtIce = rt:get_ice_blocks()[ice.id]
-  rtIce.rewardKind = rewardKind or "upgrade"
-  rtIce.rewardId = rewardId or "blade_count"
-  rtIce.rewardType = (rewardKind == "held") and nil or (rewardType or Config.UPGRADE_TYPE.BLADE_COUNT)
 
   rt:on_player_join("breaker", "Breaker")
   host:set_player_position("breaker", ice.x - 2.0, ice.y, ice.z)
@@ -78,9 +33,12 @@ local function spawn_ice_reward_drop(seed, rewardKind, rewardId, rewardType)
   end
   rt:on_player_leave("breaker")
 
-  local dropId, drop = next(host:get_world_drops())
-  assert.is_not_nil(drop)
-  return host, rt, dropId, drop
+  for dropId, drop in pairs(host:get_world_drops()) do
+    if not existingDrops[dropId] then
+      return host, rt, dropId, drop
+    end
+  end
+  error("expected world drop from broken ice")
 end
 
 describe("blade100 unified LootDrop & dropGrid (M1)", function()
@@ -175,21 +133,21 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       local rt = Runtime.new(host.ports)
       rt:on_player_join("killer", "K")
       rt:on_player_join("victim", "V")
-      local killer = rt:get_player("killer")
-      local victim = rt:get_player("victim")
-      for _ = 1, 9 do
-        Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-      end
+      CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
-      for _ = 1, (tc.run.lv or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now()) end
-      for _ = 1, (tc.run.cnt or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now()) end
-      for _ = 1, (tc.run.spd or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now()) end
-      for _ = 1, (tc.run.len or 0) do Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_LENGTH, host.ports.clock.now()) end
+      CombatTestHelpers.gm_upgrade(rt, "victim", "lv", tc.run.lv or 0)
+      CombatTestHelpers.gm_upgrade(rt, "victim", "cnt", tc.run.cnt or 0)
+      CombatTestHelpers.gm_upgrade(rt, "victim", "spd", tc.run.spd or 0)
+      CombatTestHelpers.gm_upgrade(rt, "victim", "len", tc.run.len or 0)
 
-      local beforeRunLv = victim.runStats.lv
-      local beforeRunCnt = victim.runStats.cnt
+      local victimBefore = rt:get_player_snapshot("victim")
+      local beforeRunLv = victimBefore.runStats.lv
+      local beforeRunCnt = victimBefore.runStats.cnt
 
-      kill_by_pvp_clean(host, rt, "killer", "victim", -60.0 + idx * 20.0, 30.0)
+      CombatTestHelpers.kill_by_pvp(host, rt, "killer", "victim", {
+        x = -60.0 + idx * 20.0,
+        z = 30.0,
+      })
 
       local killDrops = 0
       for _, d in pairs(host:get_world_drops()) do
@@ -199,31 +157,21 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       end
       assert.are.equal(tc.expectDrops, killDrops)
 
-      assert.is_not_nil(victim.deathSnapshot)
-      assert.are.equal(beforeRunLv, victim.deathSnapshot.runStats.lv)
-      assert.are.equal(beforeRunCnt, victim.deathSnapshot.runStats.cnt)
+      local victimAfter = rt:get_player_snapshot("victim")
+      assert.is_not_nil(victimAfter.deathSnapshot)
+      assert.are.equal(beforeRunLv, victimAfter.deathSnapshot.runStats.lv)
+      assert.are.equal(beforeRunCnt, victimAfter.deathSnapshot.runStats.cnt)
     end
   end)
 
   it("破冰掉落防瞬吸期内不可拾取，解锁后任意路人玩家均可自由本体触碰拾取（D3=A）", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 950 })
     local rt = Runtime.new(host.ports)
-    rt:on_player_join("seed_bot", "Seed")
-    host:tick_frames(rt, 60, 1 / 30)
-    rt:on_player_leave("seed_bot")
-
-    local ice = nil
-    for _, b in pairs(host:get_ice_blocks()) do
-      if b.kind == "normal" then
-        ice = b
-        break
-      end
-    end
-    assert.is_not_nil(ice)
-    local rtIce = rt:get_ice_blocks()[ice.id]
-    rtIce.rewardKind = "upgrade"
-    rtIce.rewardId = "blade_count"
-    rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_COUNT
+    local ice = CombatTestHelpers.find_or_spawn_ice(host, rt, {
+      kind = "normal",
+      rewardKind = "upgrade",
+      rewardId = "blade_count",
+    })
 
     rt:on_player_join("breaker", "B")
     rt:on_player_join("looter", "L")
@@ -236,7 +184,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
 
     local drop = nil
     for _, d in pairs(host:get_world_drops()) do
-      if d.source == "ice" then
+      if d.source == "ice" and d.rewardId == "blade_count" then
         drop = d
         break
       end
@@ -247,11 +195,11 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     host:set_player_position("breaker", 170.0, 2.0, 170.0)
     host:set_player_position("looter", drop.x, drop.y or 2.0, drop.z)
     host:tick_frames(rt, 5, 1 / 30)
-    assert.are.equal(2, rt:get_player("looter").stats.bladeCount)
+    assert.are.equal(2, rt:get_player_snapshot("looter").stats.bladeCount)
     assert.is_not_nil(host:get_world_drops()[drop.id])
 
     host:tick_frames(rt, 12, 1 / 30)
-    assert.are.equal(3, rt:get_player("looter").stats.bladeCount)
+    assert.are.equal(3, rt:get_player_snapshot("looter").stats.bladeCount)
     assert.is_nil(host:get_world_drops()[drop.id])
     assert.are.equal(0, count_map(host:get_world_drops()))
   end)
@@ -317,10 +265,10 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
         rewardId = "blade_count",
         rewardType = Config.UPGRADE_TYPE.BLADE_COUNT,
         assertNotPicked = function(rt)
-          assert.are.equal(2, rt:get_player("victim").stats.bladeCount)
+          assert.are.equal(2, rt:get_player_snapshot("victim").stats.bladeCount)
         end,
         assertPicked = function(rt)
-          assert.are.equal(3, rt:get_player("victim").stats.bladeCount)
+          assert.are.equal(3, rt:get_player_snapshot("victim").stats.bladeCount)
         end,
       },
       {
@@ -338,7 +286,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     }
 
     for idx, tc in ipairs(cases) do
-      local host, rt, dropId, drop = spawn_ice_reward_drop(960 + idx, tc.rewardKind, tc.rewardId, tc.rewardType)
+      local host, rt, dropId, drop = spawn_ice_reward_drop(960 + idx, tc.rewardKind, tc.rewardId)
       assert.are.equal(tc.rewardId, drop.rewardId)
 
       rt:on_player_join("caster", "Caster")
@@ -350,7 +298,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
 
       host:set_player_position("caster", drop.x + 8.0, drop.y, drop.z)
       host:set_player_position("victim", drop.x, drop.y, drop.z)
-      Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+      CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
       local castRes = rt:on_intent("caster", { kind = "UseHeldItem" })
       assert.is_true(castRes.used)
       assert.is_true(host:get_character("victim").attrs.B_StunEnd > host.ports.clock.now())
@@ -407,7 +355,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
 
       host:set_player_position("caster", drop.x + 5.0, drop.y, drop.z)
       host:set_player_position("a_stunned", drop.x, drop.y, drop.z)
-      Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+      CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
       assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
       assert.is_true(host:get_character("a_stunned").attrs.B_StunEnd > host.ports.clock.now())
       assert.are.equal(0.0, host:get_character("b_ready").attrs.B_StunEnd)
@@ -421,9 +369,9 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       host:tick_frames(rt, 1, 1 / 30)
 
       assert.is_nil(host:get_world_drops()[dropId])
-      assert.are.equal(2, rt:get_player("a_stunned").stats.bladeCount)
-      assert.are.equal(3, rt:get_player("b_ready").stats.bladeCount)
-      assert.are.equal(2, rt:get_player("c_ready").stats.bladeCount)
+      assert.are.equal(2, rt:get_player_snapshot("a_stunned").stats.bladeCount)
+      assert.are.equal(3, rt:get_player_snapshot("b_ready").stats.bladeCount)
+      assert.are.equal(2, rt:get_player_snapshot("c_ready").stats.bladeCount)
 
       local pickupOwner = nil
       local batches = host:get_fx_batches()
@@ -452,7 +400,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
 
       host:set_player_position("caster", drop.x + 5.0, drop.y, drop.z)
       host:set_player_position("a_stunned", drop.x, drop.y, drop.z)
-      Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+      CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
       assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
 
       host:set_player_position("caster", 160.0, 2.0, 160.0)
@@ -461,9 +409,9 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
       host:tick_frames(rt, 1, 1 / 30)
 
       assert.is_nil(host:get_world_drops()[dropId])
-      assert.are.equal(2, rt:get_player("a_stunned").stats.bladeCount)
-      assert.are.equal(2, rt:get_player("b_far").stats.bladeCount)
-      assert.are.equal(3, rt:get_player("c_near").stats.bladeCount)
+      assert.are.equal(2, rt:get_player_snapshot("a_stunned").stats.bladeCount)
+      assert.are.equal(2, rt:get_player_snapshot("b_far").stats.bladeCount)
+      assert.are.equal(3, rt:get_player_snapshot("c_near").stats.bladeCount)
     end
   end)
 end)

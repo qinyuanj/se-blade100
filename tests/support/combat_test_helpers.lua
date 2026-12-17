@@ -3,6 +3,538 @@ local Geometry = require("common.kernel.api").Geometry
 
 local CombatTestHelpers = {}
 
+local DAMAGE_HELPER_PREFIX = "__test_dmg_helper_"
+local STREAK_FODDER_PREFIX = "__test_streak_fodder_"
+local helperSeq = 0
+
+local function next_helper_id(prefix)
+  helperSeq = helperSeq + 1
+  return prefix .. tostring(helperSeq)
+end
+
+-- 从宿主同步属性重建刀阵旋转锚点，避免读取 Runtime 内部 player.anchor
+function CombatTestHelpers.get_anchor_from_attrs(attrs)
+  assert(type(attrs) == "table", "expected character attrs table")
+  return {
+    anchorTime = attrs[Config.ATTRS.ANCHOR_TIME] or 0.0,
+    anchorTheta = attrs[Config.ATTRS.ANCHOR_THETA] or 0.0,
+    omegaRad = attrs[Config.ATTRS.OMEGA] or 0.0,
+  }
+end
+
+function CombatTestHelpers.get_anchor(host, userId)
+  local char = host:get_character(userId)
+  assert(char and char.attrs, "missing character attrs for " .. tostring(userId))
+  return CombatTestHelpers.get_anchor_from_attrs(char.attrs)
+end
+
+function CombatTestHelpers.gm_upgrade(rt, userId, stat, times)
+  local count = times or 1
+  for _ = 1, count do
+    local res = rt:on_gm_command(userId, { action = "upgrade_stat", stat = stat }, true)
+    assert(res and res.ok, "gm upgrade_stat failed for " .. tostring(userId) .. ": " .. tostring(res and res.reason))
+  end
+end
+
+function CombatTestHelpers.gm_give_item(rt, userId, itemId)
+  local res = rt:on_gm_command(userId, { action = "give_held_item", itemId = itemId }, true)
+  assert(res and res.ok, "gm give_held_item failed for " .. tostring(userId) .. ": " .. tostring(res and res.reason))
+  return res
+end
+
+function CombatTestHelpers.gm_reset_stats(rt, userId)
+  local res = rt:on_gm_command(userId, { action = "reset_stats" }, true)
+  assert(res and res.ok, "gm reset_stats failed for " .. tostring(userId) .. ": " .. tostring(res and res.reason))
+  return res
+end
+
+function CombatTestHelpers.gm_break_all_blades(rt, userId)
+  local res = rt:on_gm_command(userId, { action = "break_all_blades" }, true)
+  assert(res and res.ok, "gm break_all_blades failed for " .. tostring(userId) .. ": " .. tostring(res and res.reason))
+  return res
+end
+
+function CombatTestHelpers.gm_apply_shield(rt, userId)
+  local res = rt:on_gm_command(userId, { action = "apply_shield" }, true)
+  assert(res and res.ok, "gm apply_shield failed for " .. tostring(userId) .. ": " .. tostring(res and res.reason))
+  return res
+end
+
+function CombatTestHelpers.gm_max_all_stats(rt, userId)
+  local res = rt:on_gm_command(userId, { action = "max_all_stats" }, true)
+  assert(res and res.ok, "gm max_all_stats failed for " .. tostring(userId) .. ": " .. tostring(res and res.reason))
+  return res
+end
+
+function CombatTestHelpers.gm_kill_self(rt, userId)
+  local res = rt:on_gm_command(userId, { action = "kill_self" }, true)
+  assert(res and res.ok, "gm kill_self failed for " .. tostring(userId) .. ": " .. tostring(res and res.reason))
+  return res
+end
+
+function CombatTestHelpers.find_alive_blade_slot(snap)
+  if not snap or not snap.blades or not snap.bladeCount then
+    return nil
+  end
+  for s = 0, snap.bladeCount - 1 do
+    if (snap.blades[s + 1] or 0) > 0 then
+      return s
+    end
+  end
+  return nil
+end
+
+-- 将房间内除 excludeSet 外的全部存活参与者分散停放到外围安全坐标，避免干扰战斗或拾取
+function CombatTestHelpers.park_other_players(host, rt, excludeSet)
+  local roomSnap = rt:get_room_snapshot()
+  local uids = {}
+  for uid, p in pairs(roomSnap.players) do
+    if p.state == Config.PLAYER_STATE.ALIVE and (not excludeSet or not excludeSet[uid]) then
+      uids[#uids + 1] = uid
+    end
+  end
+  table.sort(uids)
+  for idx, uid in ipairs(uids) do
+    local col = (idx - 1) % 10
+    local row = math.floor((idx - 1) / 10)
+    host:set_player_position(uid, -180.0 + col * 16.0, 2.0, -180.0 + row * 16.0)
+  end
+end
+
+-- 推进仿真时间直至指定参与者的保护期与无敌期均自然结束
+function CombatTestHelpers.wait_immunity_end(host, rt, userIds, dt)
+  local stepDt = dt or Config.FIXED_DT
+  local guard = 0
+  while guard < 600 do
+    local pending = false
+    for _, uid in ipairs(userIds) do
+      local snap = rt:get_player_snapshot(uid)
+      if snap and snap.state == Config.PLAYER_STATE.ALIVE and (snap.isProtected or snap.isInvulnerable) then
+        pending = true
+        break
+      end
+    end
+    if not pending then
+      return
+    end
+    guard = guard + 1
+    CombatTestHelpers.park_other_players(host, rt, nil)
+    host:tick_frames(rt, 1, stepDt)
+  end
+  error("timed out waiting for protection/invulnerability to expire")
+end
+
+-- 通过全碎刀 + 2.0s 自然重铸使玩家精确进入“仅 0 号槽有 1 把满耐久刀”状态
+function CombatTestHelpers.reforge_to_single_blade(host, rt, userId, dt)
+  local stepDt = dt or Config.FIXED_DT
+  CombatTestHelpers.park_other_players(host, rt, nil)
+  CombatTestHelpers.gm_break_all_blades(rt, userId)
+  local frames = math.ceil(Config.REFORGE_DURATION / stepDt)
+  host:tick_frames(rt, frames, stepDt)
+  local snap = rt:get_player_snapshot(userId)
+  assert(snap and snap.aliveBladeCount == 1 and (snap.blades[1] or 0) > 0, "expected single reforged blade in slot 0")
+  return snap
+end
+
+-- 查找一个与目标所有存活刀角度保持安全夹角的攻击方向，避免压血时误拼碎目标刀阵
+local function is_direction_clear_of_blades(host, targetSnap, targetId, dirAngle, tMid)
+  if not targetSnap or (targetSnap.aliveBladeCount or 0) == 0 then
+    return true
+  end
+  local anchor = CombatTestHelpers.get_anchor(host, targetId)
+  local base = Geometry.base_angle(anchor, tMid)
+  local count = targetSnap.bladeCount or 0
+  local minSep = math.min(0.95, (math.pi / math.max(1, count)) * 0.75)
+  for s = 0, count - 1 do
+    if (targetSnap.blades[s + 1] or 0) > 0 then
+      local bladeAng = Geometry.slot_angle(base, s, count)
+      if Geometry.angle_diff(bladeAng, dirAngle) < minSep then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+-- 使用临时辅助玩家通过真实 PvP 身体受击将目标压血至 targetHp（10 的倍数），不污染击杀/阵亡/刀耐久
+function CombatTestHelpers.damage_player_to(host, rt, targetId, targetHp, opts)
+  opts = opts or {}
+  local snap = rt:get_player_snapshot(targetId)
+  assert(snap and snap.state == Config.PLAYER_STATE.ALIVE, "target must be alive for damage_player_to")
+  if snap.health <= targetHp then
+    return snap
+  end
+
+  local helperId = next_helper_id(DAMAGE_HELPER_PREFIX)
+  rt:on_player_join(helperId, helperId)
+  CombatTestHelpers.gm_reset_stats(rt, helperId)
+  -- 升 1 级转速使辅助者与目标保持角速度差，避免同相锁定导致找不到清净角度
+  CombatTestHelpers.gm_upgrade(rt, helperId, "spd", 1)
+  -- 开无敌盾保证辅助者仅伤身不损刀，且若目标有刀时仍尽量避开刀锋角度
+  CombatTestHelpers.gm_apply_shield(rt, helperId)
+
+  local fightX = opts.x or 150.0
+  local fightY = opts.y or 2.0
+  local fightZ = opts.z or 150.0
+  local origX, origY, origZ = host.ports.world.get_player_position(targetId)
+
+  local guard = 0
+  while guard < 400 do
+    guard = guard + 1
+    snap = rt:get_player_snapshot(targetId)
+    assert(snap and snap.state == Config.PLAYER_STATE.ALIVE, "target died unexpectedly during damage_player_to")
+    local need = snap.health - targetHp
+    if need <= 0 then
+      break
+    end
+    if snap.isProtected or snap.isInvulnerable then
+      CombatTestHelpers.park_other_players(host, rt, nil)
+      host:tick_frames(rt, 1, Config.FIXED_DT)
+    else
+      -- 按当前剩余差值选择最大不超过 need 的 10 倍刀攻（10..200）
+      local wantDmg = math.min(200, math.floor(need / 10) * 10)
+      assert(wantDmg >= 10, "damage_player_to requires delta to be a multiple of 10, got need=" .. tostring(need))
+      local helperSnap = rt:get_player_snapshot(helperId)
+      local wantLv = math.floor(wantDmg / 10)
+      if helperSnap.stats.bladeLevel ~= wantLv then
+        CombatTestHelpers.gm_reset_stats(rt, helperId)
+        if wantLv > 1 then
+          CombatTestHelpers.gm_upgrade(rt, helperId, "lv", wantLv - 1)
+        end
+        if rt:get_player_snapshot(helperId).stats.bladeSpeedDeg == snap.stats.bladeSpeedDeg then
+          CombatTestHelpers.gm_upgrade(rt, helperId, "spd", 1)
+        end
+        CombatTestHelpers.gm_apply_shield(rt, helperId)
+      else
+        if helperSnap.stats.bladeSpeedDeg == snap.stats.bladeSpeedDeg then
+          CombatTestHelpers.gm_upgrade(rt, helperId, "spd", 1)
+        end
+        if not helperSnap.isInvulnerable then
+          CombatTestHelpers.gm_apply_shield(rt, helperId)
+        end
+      end
+
+      local now = host.ports.clock.now()
+      local tMid = now + Config.FIXED_DT * 0.5
+      local helperAnchor = CombatTestHelpers.get_anchor(host, helperId)
+      local helperBase = Geometry.base_angle(helperAnchor, tMid)
+      local helperSnapNow = rt:get_player_snapshot(helperId)
+      local chosenAng = nil
+      for s = 0, helperSnapNow.bladeCount - 1 do
+        if (helperSnapNow.blades[s + 1] or 0) > 0 then
+          local ang = Geometry.slot_angle(helperBase, s, helperSnapNow.bladeCount)
+          local dirFromTarget = ang + math.pi
+          if opts.allowClash or is_direction_clear_of_blades(host, snap, targetId, dirFromTarget, tMid) then
+            chosenAng = ang
+            break
+          end
+        end
+      end
+
+      if not chosenAng then
+        CombatTestHelpers.park_other_players(host, rt, nil)
+        host:tick_frames(rt, 1, Config.FIXED_DT)
+      else
+        CombatTestHelpers.park_other_players(host, rt, { [helperId] = true, [targetId] = true })
+        -- 将辅助者置于刀尖刚好切入目标身体圆边缘的距离，避免刀身穿过目标圆心误拼目标其余刀槽
+        local tipHitDist = helperSnapNow.stats.bodyRadius + helperSnapNow.stats.bladeLength + snap.stats.bodyRadius - 0.35
+        host:set_player_position(targetId, fightX, fightY, fightZ)
+        host:set_player_position(helperId, fightX - tipHitDist * math.cos(chosenAng), fightY, fightZ - tipHitDist * math.sin(chosenAng))
+        host:tick_frames(rt, 1, Config.FIXED_DT)
+        -- 度过 0.25s 同攻击者受击保护
+        host:set_player_position(helperId, -180.0, fightY, 180.0)
+        host:tick_frames(rt, 8, Config.FIXED_DT)
+      end
+    end
+  end
+
+  rt:on_player_leave(helperId)
+  if origX ~= nil then
+    host:set_player_position(targetId, origX, origY or fightY, origZ)
+  end
+  snap = rt:get_player_snapshot(targetId)
+  assert(snap and snap.health == targetHp, "expected target hp=" .. tostring(targetHp) .. ", got " .. tostring(snap and snap.health))
+  return snap
+end
+
+-- 通过标准房间事件与 PvP 碰撞击杀目标，不访问 Runtime 内部可变对象
+function CombatTestHelpers.kill_by_pvp(host, rt, killerId, victimId, opts)
+  opts = opts or {}
+  local dt = opts.dt or Config.FIXED_DT
+  local fightX = opts.x
+  local fightY = opts.y or 2.0
+  local fightZ = opts.z
+
+  local killerSnap = rt:get_player_snapshot(killerId)
+  local victimSnap = rt:get_player_snapshot(victimId)
+  assert(killerSnap, "missing killer: " .. tostring(killerId))
+  assert(victimSnap, "missing victim: " .. tostring(victimId))
+
+  if fightX == nil or fightZ == nil then
+    local fightIdx = (victimSnap.respawnCount or 0) % 10
+    fightX = fightX or (-90.0 + fightIdx * 20.0)
+    fightZ = fightZ or (((victimSnap.respawnCount or 0) % 2 == 0) and -40.0 or 40.0)
+  end
+
+  if opts.breakVictimBlades and not victimSnap.isBot and not victimSnap.isDummy then
+    CombatTestHelpers.gm_break_all_blades(rt, victimId)
+  end
+
+  local exclude = { [killerId] = true, [victimId] = true }
+  local guard = 0
+  while guard < 800 do
+    victimSnap = rt:get_player_snapshot(victimId)
+    if (not victimSnap) or victimSnap.state ~= Config.PLAYER_STATE.ALIVE then
+      break
+    end
+    killerSnap = rt:get_player_snapshot(killerId)
+    assert(killerSnap and killerSnap.state == Config.PLAYER_STATE.ALIVE, "killer must stay alive during kill_by_pvp")
+    guard = guard + 1
+
+    local now = host.ports.clock.now()
+    local immune = killerSnap.isProtected or victimSnap.isProtected or victimSnap.isInvulnerable
+    local aliveSlot = CombatTestHelpers.find_alive_blade_slot(killerSnap)
+
+    if opts.parkOthers ~= false then
+      CombatTestHelpers.park_other_players(host, rt, exclude)
+    end
+
+    if immune or aliveSlot == nil then
+      host:set_player_position(killerId, -160.0, fightY, 160.0)
+      host:set_player_position(victimId, 160.0, fightY, -160.0)
+      host:tick_frames(rt, 1, dt)
+    else
+      local anchor = CombatTestHelpers.get_anchor(host, killerId)
+      local ang = Geometry.slot_angle(Geometry.base_angle(anchor, now + dt * 0.5), aliveSlot, killerSnap.bladeCount)
+      local dist = opts.hitDist or 2.0
+      if opts.victimFixedPos then
+        host:set_player_position(victimId, fightX, fightY, fightZ)
+        host:set_player_position(killerId, fightX - dist * math.cos(ang), fightY, fightZ - dist * math.sin(ang))
+      else
+        host:set_player_position(killerId, fightX, fightY, fightZ)
+        host:set_player_position(victimId, fightX + dist * math.cos(ang), fightY, fightZ + dist * math.sin(ang))
+      end
+      host:tick_frames(rt, 1, dt)
+      victimSnap = rt:get_player_snapshot(victimId)
+      if victimSnap and victimSnap.state == Config.PLAYER_STATE.ALIVE then
+        host:set_player_position(victimId, 160.0, fightY, -160.0)
+        host:tick_frames(rt, 8, dt)
+      end
+    end
+  end
+
+  victimSnap = rt:get_player_snapshot(victimId)
+  if victimSnap then
+    assert(victimSnap.state == Config.PLAYER_STATE.DEAD, "expected victim to die from kill_by_pvp")
+  else
+    assert(Config.is_dummy_user_id(victimId), "non-dummy victim disappeared unexpectedly")
+  end
+  return host.ports.clock.now()
+end
+
+-- 通过同帧击杀多名临时陪练玩家为指定参与者授予精确连杀（含触发红名）
+function CombatTestHelpers.grant_kill_streak(host, rt, killerId, count, opts)
+  opts = opts or {}
+  local dt = opts.dt or Config.FIXED_DT
+  local fightX = opts.x or 0.0
+  local fightY = opts.y or 2.0
+  local fightZ = opts.z or 30.0
+
+  local killerSnap = rt:get_player_snapshot(killerId)
+  assert(killerSnap and killerSnap.state == Config.PLAYER_STATE.ALIVE, "killer must be alive for grant_kill_streak")
+  if killerSnap.isProtected then
+    CombatTestHelpers.wait_immunity_end(host, rt, { killerId }, dt)
+  end
+
+  local fodderIds = {}
+  for _ = 1, count do
+    local fid = next_helper_id(STREAK_FODDER_PREFIX)
+    rt:on_player_join(fid, fid)
+    CombatTestHelpers.gm_reset_stats(rt, fid)
+    fodderIds[#fodderIds + 1] = fid
+  end
+
+  -- 先压血，再在同帧击杀前统一全碎陪练刀阵，避免压血期间 2.0s 重铸触发导致拼刀
+  killerSnap = rt:get_player_snapshot(killerId)
+  local hitDmg = killerSnap.stats.bladeMaxDur
+  for _, fid in ipairs(fodderIds) do
+    CombatTestHelpers.damage_player_to(host, rt, fid, math.min(10, hitDmg), { x = 140.0, y = fightY, z = 140.0, allowClash = true })
+  end
+  for _, fid in ipairs(fodderIds) do
+    CombatTestHelpers.gm_break_all_blades(rt, fid)
+  end
+
+  local exclude = { [killerId] = true }
+  for _, fid in ipairs(fodderIds) do
+    exclude[fid] = true
+  end
+  CombatTestHelpers.park_other_players(host, rt, exclude)
+
+  killerSnap = rt:get_player_snapshot(killerId)
+  local aliveSlot = CombatTestHelpers.find_alive_blade_slot(killerSnap)
+  if aliveSlot == nil then
+    host:tick_frames(rt, math.ceil(Config.REFORGE_DURATION / dt) + 1, dt)
+    killerSnap = rt:get_player_snapshot(killerId)
+    aliveSlot = CombatTestHelpers.find_alive_blade_slot(killerSnap)
+  end
+  assert(aliveSlot ~= nil, "killer has no alive blade for grant_kill_streak")
+
+  local now = host.ports.clock.now()
+  local anchor = CombatTestHelpers.get_anchor(host, killerId)
+  local ang = Geometry.slot_angle(Geometry.base_angle(anchor, now + dt * 0.5), aliveSlot, killerSnap.bladeCount)
+  host:set_player_position(killerId, fightX, fightY, fightZ)
+  for _, fid in ipairs(fodderIds) do
+    host:set_player_position(fid, fightX + 2.0 * math.cos(ang), fightY, fightZ + 2.0 * math.sin(ang))
+  end
+  host:tick_frames(rt, 1, dt)
+
+  for _, fid in ipairs(fodderIds) do
+    local fs = rt:get_player_snapshot(fid)
+    assert(fs and fs.state == Config.PLAYER_STATE.DEAD, "expected streak fodder to die: " .. tostring(fid))
+    rt:on_player_leave(fid)
+  end
+
+  if opts.expireMultiKill then
+    CombatTestHelpers.park_other_players(host, rt, nil)
+    host:set_time(host.ports.clock.now() + Config.MULTI_KILL_WINDOW_SECONDS + 0.1)
+    host:tick_frames(rt, 1, dt)
+  end
+
+  return rt:get_player_snapshot(killerId)
+end
+
+-- 从宿主录制的冰块中查找匹配指定类型与掉落物的冰块；若场上暂缺则自然推进补刷或借 GM 刷冰补齐
+function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
+  opts = opts or {}
+  local wantKind = opts.kind
+  local wantRewardKind = opts.rewardKind
+  local wantRewardId = opts.rewardId
+  local excludeIds = opts.excludeIds or {}
+  local gmUserId = opts.gmUserId
+
+  local function find_matching()
+    local blocks = host:get_ice_blocks()
+    local ids = {}
+    for id in pairs(blocks) do
+      ids[#ids + 1] = id
+    end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      if not excludeIds[id] then
+        local b = blocks[id]
+        local kindOk = (not wantKind) or (b.kind == wantKind)
+        local rKindOk = (not wantRewardKind) or (b.rewardKind == wantRewardKind)
+        local rIdOk = (not wantRewardId) or (b.rewardId == wantRewardId)
+        if kindOk and rKindOk and rIdOk then
+          return b
+        end
+      end
+    end
+    return nil
+  end
+
+  local found = find_matching()
+  if found then
+    return found
+  end
+
+  local tempSeed = nil
+  local roomSnap = rt:get_room_snapshot()
+  if roomSnap.counts.players == 0 then
+    tempSeed = next_helper_id("__ice_seed_")
+    rt:on_player_join(tempSeed, tempSeed)
+    host:set_player_position(tempSeed, -180.0, 2.0, -180.0)
+  end
+
+  local spawnerUid = gmUserId or tempSeed
+  if not spawnerUid then
+    for uid, p in pairs(roomSnap.players) do
+      if not p.isBot and not p.isDummy then
+        spawnerUid = uid
+        break
+      end
+    end
+  end
+
+  -- 先让场地自然补刷冰块（通常 68 个冰块即可覆盖全部掉落类型）
+  for _ = 1, 15 do
+    CombatTestHelpers.park_other_players(host, rt, nil)
+    host:tick_frames(rt, 60, Config.FIXED_DT)
+    found = find_matching()
+    if found then
+      break
+    end
+  end
+
+  -- 若仍未抽中特定稀有/指定掉落，利用 GM spawn_ice 补充抽样（必要时清掉无用 GM 冰块腾配额）
+  local attempts = 0
+  while (not found) and spawnerUid and attempts < 80 do
+    attempts = attempts + 1
+    local res = rt:on_gm_command(spawnerUid, { action = "spawn_ice", kind = wantKind or Config.ICE_KIND.NORMAL }, true)
+    if not res.ok and res.reason == "quota_exceeded" then
+      -- 敲碎一个非目标冰块释放配额
+      local blocks = host:get_ice_blocks()
+      for id, b in pairs(blocks) do
+        if not excludeIds[id] then
+          local breaker = tempSeed or spawnerUid
+          host:set_player_position(breaker, b.x - 2.0, b.y, b.z)
+          local breakGuard = 0
+          while host:get_ice_blocks()[id] and breakGuard < 40 do
+            breakGuard = breakGuard + 1
+            host:tick_frames(rt, 6, Config.FIXED_DT)
+          end
+          break
+        end
+      end
+    else
+      found = find_matching()
+    end
+  end
+
+  if tempSeed then
+    rt:on_player_leave(tempSeed)
+  end
+
+  assert(
+    found ~= nil,
+    string.format(
+      "failed to find ice matching kind=%s rewardKind=%s rewardId=%s",
+      tostring(wantKind), tostring(wantRewardKind), tostring(wantRewardId)
+    )
+  )
+  return found
+end
+
+-- 通过标准 AI 填房机制生成指定数量的 AI 蛋仔并返回新生成的 botId 列表
+function CombatTestHelpers.spawn_ai_bot(host, rt, opts)
+  opts = opts or {}
+  local beforeIds = {}
+  for _, uid in ipairs(rt:get_room_snapshot().ai.botIds) do
+    beforeIds[uid] = true
+  end
+
+  local snap = rt:get_room_snapshot()
+  local wantTotal = snap.counts.players + snap.counts.bots + 1
+  if opts.gmUserId then
+    local res = rt:on_gm_command(opts.gmUserId, { action = "ai_set_target", count = wantTotal }, true)
+    assert(res and res.ok, "gm ai_set_target failed: " .. tostring(res and res.reason))
+  end
+
+  local guard = 0
+  while guard < 10 do
+    guard = guard + 1
+    CombatTestHelpers.park_other_players(host, rt, nil)
+    host:tick_frames(rt, 60, Config.FIXED_DT)
+    for _, uid in ipairs(rt:get_room_snapshot().ai.botIds) do
+      if not beforeIds[uid] then
+        return uid
+      end
+    end
+  end
+  error("failed to spawn AI bot via standard backfill")
+end
+
+-- 生成 1 件击杀掉落物：完全基于标准事件与快照，不触碰 Runtime 内部可变对象
 function CombatTestHelpers.spawn_kill_drop(host, rt, opts)
   opts = opts or {}
   local killerId = opts.killerId or "drop_killer"
@@ -12,37 +544,38 @@ function CombatTestHelpers.spawn_kill_drop(host, rt, opts)
   local z = opts.z or 0.0
   local dt = opts.dt or Config.FIXED_DT
 
-  local killer = rt:get_player(killerId)
-  if not killer then
+  local killerSnap = rt:get_player_snapshot(killerId)
+  if not killerSnap then
     rt:on_player_join(killerId, opts.killerName or killerId)
-    killer = rt:get_player(killerId)
+    CombatTestHelpers.gm_reset_stats(rt, killerId)
+    CombatTestHelpers.gm_upgrade(rt, killerId, "lv", 19)
+  else
+    if killerSnap.isProtected then
+      CombatTestHelpers.gm_reset_stats(rt, killerId)
+      CombatTestHelpers.gm_upgrade(rt, killerId, "lv", 19)
+    end
   end
-  local victim = rt:get_player(victimId)
-  if not victim then
+
+  local victimSnap = rt:get_player_snapshot(victimId)
+  if not victimSnap then
     rt:on_player_join(victimId, opts.victimName or victimId)
-    victim = rt:get_player(victimId)
   end
+  CombatTestHelpers.gm_reset_stats(rt, victimId)
+  CombatTestHelpers.gm_upgrade(rt, victimId, "lv", 1)
+  CombatTestHelpers.gm_break_all_blades(rt, victimId)
 
   local existingDropIds = {}
   for id in pairs(host:get_world_drops()) do
     existingDropIds[id] = true
   end
 
-  killer.invulnerableEnd = 0.0
-  killer.protectedEnd = 0.0
-  victim.invulnerableEnd = 0.0
-  victim.protectedEnd = 0.0
-  victim.runStats.lv = math.max(1, victim.runStats.lv or 0)
-  for i = 1, victim.stats.bladeCount do
-    victim.blades[i] = 0
-  end
-  victim.health = 1
-
-  local ang = Geometry.base_angle(killer.anchor, host.ports.clock.now() + Config.FIXED_DT * 0.5)
-  host:set_player_position(killerId, x, y, z)
-  host:set_player_position(victimId, x + 2.0 * math.cos(ang), y, z + 2.0 * math.sin(ang))
-  host:tick_frames(rt, 1, dt)
-  assert(victim.state == Config.PLAYER_STATE.DEAD, "expected victim to die from kill drop setup")
+  CombatTestHelpers.kill_by_pvp(host, rt, killerId, victimId, {
+    x = x,
+    y = y,
+    z = z,
+    dt = dt,
+    victimFixedPos = true,
+  })
 
   if opts.leaveKiller then
     rt:on_player_leave(killerId)

@@ -1,4 +1,5 @@
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local SpatialTopology = require("common.kernel.api").SpatialTopology
@@ -17,26 +18,22 @@ describe("blade100 held items & 5x5 state matrix", function()
     local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
-    local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
-    p1.health = 45
-    p1.blades[2] = 0
-    p1.reforgeEnd = 20.0
-    rt:sync_player(p1, host.ports.clock.now())
-    assert.are.equal(1, char1.attrs.B_Mask)
+    CombatTestHelpers.gm_reset_stats(rt, "p1")
+    CombatTestHelpers.damage_player_to(host, rt, "p1", 50)
+    CombatTestHelpers.gm_break_all_blades(rt, "p1")
+    assert.are.equal(0, char1.attrs.B_Mask)
+    assert.is_true(char1.attrs.B_ReforgeEnd > host.ports.clock.now())
 
-    Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
-    rt:sync_player(p1, host.ports.clock.now())
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)
     assert.are.equal("Teleport", char1.attrs.B_HeldItem)
-    assert.are.equal(1, char1.attrs.B_Mask)
+    assert.are.equal(0, char1.attrs.B_Mask)
 
-    local replaceOut = Stats.apply_held_item(p1, Config.HELD_ITEM.POTION)
-    rt:sync_player(p1, host.ports.clock.now())
-    assert.are.equal("Teleport", replaceOut.replaced)
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.POTION)
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
-    assert.are.equal(1, char1.attrs.B_Mask)
-    assert.are.equal(45, char1.controller.health)
+    assert.are.equal(0, char1.attrs.B_Mask)
+    assert.are.equal(50, char1.controller.health)
 
     local res = rt:on_intent("p1", { kind = "UseHeldItem" })
     assert.is_true(res.used)
@@ -44,11 +41,10 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("", char1.attrs.B_HeldItem)
     assert.are.equal(Config.BASE_MAX_HEALTH, char1.controller.health)
     assert.are.equal(3, char1.attrs.B_Mask)
-    assert.same({ 10, 10 }, p1.blades)
+    assert.same({ 10, 10 }, rt:get_player_snapshot("p1").blades)
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
 
-    Stats.apply_held_item(p1, Config.HELD_ITEM.POTION)
-    rt:sync_player(p1, host.ports.clock.now())
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.POTION)
     local fullRes = rt:on_intent("p1", { kind = "UseHeldItem" })
     assert.is_true(fullRes.used)
     assert.are.equal("", char1.attrs.B_HeldItem)
@@ -70,15 +66,9 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     host:set_time(15.0)
     rt:on_step(Config.FIXED_DT)
-    local pShielded = rt:get_player("shielded")
-    pShielded.invulnerableEnd = 25.0
-    rt:sync_player(pShielded, 15.0)
+    CombatTestHelpers.gm_apply_shield(rt, "shielded")
 
-    local pNear = rt:get_player("near")
-    for _ = 1, 19 do
-      Stats.apply_upgrade(pNear, Config.UPGRADE_TYPE.WALK_SPEED, 15.0)
-    end
-    rt:sync_player(pNear, 15.0)
+    CombatTestHelpers.gm_upgrade(rt, "near", "move", 19)
     assert.is_near(17.4, host:get_character("near").controller.walkSpeed, 1e-9)
 
     host:set_player_position("caster", 0.0, 2.0, 0.0)
@@ -87,8 +77,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_player_position("far", 30.1, 2.0, 0.0)
     host:set_player_position("shielded", 5.0, 2.0, 0.0)
 
-    local pCaster = rt:get_player("caster")
-    Stats.apply_held_item(pCaster, Config.HELD_ITEM.SNOWBALL)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
     local res = rt:on_intent("caster", { kind = "UseHeldItem" })
 
     assert.is_true(res.used)
@@ -105,7 +94,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, host:get_character("shielded").attrs.B_SlowEnd)
 
     host:tick_frames(rt, 60, 1 / 30)
-    Stats.apply_held_item(pCaster, Config.HELD_ITEM.SNOWBALL)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_near(27.0, host:get_character("near").attrs.B_SlowEnd, 1e-6)
     assert.is_near(8.7, host:get_character("near").controller.walkSpeed, 1e-9)
@@ -126,21 +115,17 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     host:set_time(25.0)
     rt:on_step(Config.FIXED_DT)
-    rt:get_player("shielded").invulnerableEnd = 35.0
-    rt:sync_player(rt:get_player("shielded"), 25.0)
+    CombatTestHelpers.gm_apply_shield(rt, "shielded")
 
     host:set_player_position("caster", 0.0, 2.0, 0.0)
     host:set_player_position("victim", 0.0, 2.0, 15.0)
     host:set_player_position("shielded", 5.0, 2.0, 0.0)
     host:set_player_position("far", 35.0, 2.0, 0.0)
 
-    local pCaster = rt:get_player("caster")
-    local pVictim = rt:get_player("victim")
-    Stats.apply_held_item(pVictim, Config.HELD_ITEM.POTION)
-    rt:sync_player(pVictim, 25.0)
-    Stats.apply_held_item(pCaster, Config.HELD_ITEM.FLASHBANG)
+    CombatTestHelpers.gm_give_item(rt, "victim", Config.HELD_ITEM.POTION)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
 
-    local omegaBefore = pVictim.anchor.omegaRad
+    local omegaBefore = host:get_character("victim").attrs.B_Omega
     local res = rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_true(res.used)
     assert.are.equal("Flashbang", res.itemId)
@@ -160,7 +145,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("Potion", vChar.attrs.B_HeldItem)
 
     host:tick_frames(rt, 30, 1 / 30)
-    Stats.apply_held_item(pCaster, Config.HELD_ITEM.FLASHBANG)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_near(29.0, vChar.attrs.B_StunEnd, 1e-6)
 
@@ -194,12 +179,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_time(5.0)
     rt:on_step(Config.FIXED_DT)
 
-    local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
     host:set_player_position("p1", 10.0, 2.0, 0.0)
     host:set_player_forward("p1", 0.0, 1.0)
 
-    Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)
     local res1 = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 0, z = 0 } })
     assert.is_true(res1.used)
     assert.are.equal("Teleport", res1.itemId)
@@ -212,7 +196,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     host:set_time(5.1)
     host:set_player_position("caster", 12.0, 2.0, 10.0)
-    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.are.equal(0.0, char1.attrs.B_StunEnd)
 
@@ -220,7 +204,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
 
     local tNow = host.ports.clock.now()
-    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_near(tNow + 10.0, char1.attrs.B_SlowEnd, 1e-6)
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
@@ -228,7 +212,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     rayHits.handler = function(ox, oy, oz, dx, dy, dz)
       return { hit = true, x = ox + 5.0, y = oy, z = oz, distance = 5.0 }
     end
-    Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)
     local res2 = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 3.0, z = 0.0 } })
     assert.is_true(res2.used)
     local x2, _, z2 = host.ports.world.get_player_position("p1")
@@ -239,25 +223,23 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
 
     host:set_player_position("p1", 96.0, 2.0, 0.0)
-    p1.invulnerableEnd = host.ports.clock.now() + 8.0
-    p1.protectedEnd = 0.0
-    p1.slowEnd = 0.0
-    p1.stats = Stats.compute(p1.permStats, p1.runStats, false)
+    CombatTestHelpers.gm_apply_shield(rt, "p1")
+    local expectedInvEnd = host.ports.clock.now() + Config.ITEM_SHIELD_DURATION
     rayHits.handler = function(ox, oy, oz)
       return { hit = true, x = ox + 0.3, y = oy, z = oz, distance = 0.3 }
     end
-    Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)
     local tpInv = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
     assert.is_true(tpInv.used)
     local x3 = host.ports.world.get_player_position("p1")
     assert.is_near(96.0, x3, 1e-9)
-    assert.is_near(host.ports.clock.now() + 8.0, char1.attrs.B_InvulnerableEnd, 1e-9)
+    assert.is_near(expectedInvEnd, char1.attrs.B_InvulnerableEnd, 1e-9)
     assert.is_near(host.ports.clock.now() + Config.TELEPORT_PROTECTED_DURATION, char1.attrs.B_ProtectedEnd, 1e-9)
-    assert.is_true(StateMatrix.can_attack_others(p1, host.ports.clock.now()))
+    assert.is_true(StateMatrix.can_attack_others(rt:get_player_snapshot("p1"), host.ports.clock.now()))
     assert.are.equal("shield", char1.fresnel.mode)
 
     rayHits.handler = nil
-    Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)
     rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = 1, z = 0 } })
     local x4 = host.ports.world.get_player_position("p1")
     assert.is_near(Config.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF, x4, 1e-9)
@@ -461,18 +443,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
     local rt = Runtime.new(host.ports)
 
-    rt:on_player_join("seed", "Seed")
-    local rareIce = nil
-    while not rareIce do
-      host:tick_frames(rt, 60, 1 / 30)
-      for _, b in pairs(host:get_ice_blocks()) do
-        if b.kind == "rare" then
-          rareIce = b
-          break
-        end
-      end
-    end
-    rt:on_player_leave("seed")
+    local rareIce = CombatTestHelpers.find_or_spawn_ice(host, rt, {
+      kind = "rare",
+      rewardKind = "upgrade",
+      rewardId = "blade_level",
+    })
 
     rt:on_player_join("prep", "Prep")
     host:set_player_position("prep", rareIce.x - 2.0, rareIce.y, rareIce.z)
@@ -487,38 +462,43 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_time(host.ports.clock.now() + 5.0)
     rt:on_step(Config.FIXED_DT)
 
-    local pHero = rt:get_player("hero")
     local hChar = host:get_character("hero")
+    CombatTestHelpers.damage_player_to(host, rt, "hero", 60)
+    CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.POTION)
     host:set_player_position("hero", rareIce.x - 2.0, rareIce.y, rareIce.z)
     host:set_player_position("caster", rareIce.x, rareIce.y, rareIce.z + 5.0)
 
-    Stats.apply_held_item(pHero, Config.HELD_ITEM.POTION)
-    pHero.health = 60
-    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
     rt:on_intent("caster", { kind = "UseHeldItem" })
-    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
     rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.are.equal(0.0, hChar.controller.walkSpeed)
     assert.is_false(hChar.controller.states.Jumping)
     assert.is_false(hChar.controller.states.EggyRoll)
 
-    local rtIce = rt:get_ice_blocks()[rareIce.id]
-    rtIce.rewardKind = "upgrade"
-    rtIce.rewardId = "blade_level"
-    rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL
+    local existingDropIds = {}
+    for id in pairs(host:get_world_drops()) do
+      existingDropIds[id] = true
+    end
 
-    local thetaBefore = Geometry.base_angle(pHero.anchor, host.ports.clock.now())
+    local thetaBefore = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "hero"), host.ports.clock.now())
     local steps = 0
     while host:get_ice_blocks()[rareIce.id] and steps < 45 do
       steps = steps + 1
       host:tick_frames(rt, 1, 1 / 30)
     end
-    local thetaAfter = Geometry.base_angle(pHero.anchor, host.ports.clock.now())
+    local thetaAfter = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "hero"), host.ports.clock.now())
     assert.is_true(steps > 0 and steps < 45)
     assert.is_true(Geometry.angle_diff(thetaBefore, thetaAfter) > 0.04)
     assert.is_nil(host:get_ice_blocks()[rareIce.id])
 
-    local _, lvDrop = next(rt:get_world_drops())
+    local lvDrop = nil
+    for id, d in pairs(host:get_world_drops()) do
+      if not existingDropIds[id] then
+        lvDrop = d
+        break
+      end
+    end
     assert.is_not_nil(lvDrop)
     assert.are.equal("blade_level", lvDrop.rewardId)
     host:tick_frames(rt, 15, 1 / 30)
@@ -526,7 +506,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:tick_frames(rt, 5, 1 / 30)
 
     assert.is_not_nil(host:get_world_drops()[lvDrop.id])
-    assert.are.equal(1, pHero.stats.bladeLevel)
+    assert.are.equal(1, rt:get_player_snapshot("hero").stats.bladeLevel)
     assert.is_true(hChar.attrs.B_StunEnd > host.ports.clock.now())
     assert.is_true(hChar.attrs.B_SlowEnd > host.ports.clock.now())
     assert.are.equal(0.0, hChar.controller.walkSpeed)
@@ -541,15 +521,14 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:tick_frames(rt, waitFrames, 1 / 30)
 
     assert.is_nil(host:get_world_drops()[lvDrop.id])
-    assert.are.equal(2, pHero.stats.bladeLevel)
+    assert.are.equal(2, rt:get_player_snapshot("hero").stats.bladeLevel)
     assert.are.equal(0.0, hChar.attrs.B_StunEnd)
     assert.is_true(hChar.controller.states.Jumping)
     assert.is_true(hChar.controller.states.EggyRoll)
     assert.is_true(rt:on_intent("hero", { kind = "UseHeldItem" }).used)
 
-    Stats.apply_held_item(pHero, Config.HELD_ITEM.TELEPORT)
-    StateMatrix.enter_dead_state(pHero)
-    rt:sync_player(pHero, host.ports.clock.now())
+    CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.TELEPORT)
+    CombatTestHelpers.gm_kill_self(rt, "hero")
     local deadRes = rt:on_intent("hero", { kind = "UseHeldItem" })
     assert.is_false(deadRes.used)
     assert.are.equal("dead", deadRes.reason)
@@ -700,9 +679,8 @@ describe("blade100 held items & 5x5 state matrix", function()
     local started = driver.start_host()
     local player, char = driver.add_player("u1", "P1")
     started.host.world.upsert_ice_block("ice_1", "normal", 3, 2, -20, 30, 30)
-    local p1 = started.runtime:get_player("u1")
     char.pos = { x = 0, y = 2, z = -20 }
-    Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
+    CombatTestHelpers.gm_give_item(started.runtime, "u1", Config.HELD_ITEM.TELEPORT)
 
     driver.get_remote_event(Config.EVENTS.INTENT).OnServerEvent:Fire(player, { kind = "UseHeldItem" })
 
@@ -714,35 +692,26 @@ describe("blade100 held items & 5x5 state matrix", function()
 
   it("冰雪球广播的 control_applied 附带目标世界坐标 (x, y, z)，且施法者 slowEnd==0、walkSpeed 不变", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 505 })
-    local rt = Runtime.new(host.ports)
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3, maxBots = 1 })
 
     rt:on_player_join("caster", "Caster")
     rt:on_player_join("enemy_1", "Enemy1")
-    local bot = rt:spawn_bot({
-      displayName = "Bot7",
-      tier = "standard",
-      archetype = "farmer",
-      x = -8.0,
-      y = 3.0,
-      z = 9.5,
-    })
-    assert.is_not_nil(bot)
-    local botUid = bot.userId
+    local botUid = CombatTestHelpers.spawn_ai_bot(host, rt)
+    assert.is_not_nil(botUid)
 
-    host:set_time(16.0)
+    host:set_time(host.ports.clock.now() + 6.0)
     rt:on_step(Config.FIXED_DT)
 
     host:set_player_position("caster", 2.0, 2.0, 3.0)
     host:set_player_position("enemy_1", 14.5, 2.5, -6.0)
     host:set_player_position(botUid, -8.0, 3.0, 9.5)
 
-    local pCaster = rt:get_player("caster")
     local casterSpeedBefore = host:get_character("caster").controller.walkSpeed
-    Stats.apply_held_item(pCaster, Config.HELD_ITEM.SNOWBALL)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
     local res = rt:on_intent("caster", { kind = "UseHeldItem" })
 
     assert.is_true(res.used)
-    assert.are.equal(0.0, pCaster.slowEnd)
+    assert.are.equal(0.0, rt:get_player_snapshot("caster").slowEnd)
     assert.are.equal(0.0, host:get_character("caster").attrs.B_SlowEnd)
     assert.is_near(casterSpeedBefore, host:get_character("caster").controller.walkSpeed, 1e-9)
 
@@ -790,8 +759,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_player_position("below_l0", 20.0, SpatialTopology.L0_Y, 0.0)
     host:set_player_position("above_l2", 20.0, SpatialTopology.L2_Y, 0.0)
 
-    local pCaster = rt:get_player("caster")
-    Stats.apply_held_item(pCaster, Config.HELD_ITEM.SNOWBALL)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
     local snowRes = rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_true(snowRes.used)
     assert.are.equal("Snowball", snowRes.itemId)
@@ -808,7 +776,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_player_position("same_l1", 0.0, SpatialTopology.L1_Y, 0.0)
     host:set_player_position("below_l0", 0.0, SpatialTopology.L0_Y, 0.0)
 
-    Stats.apply_held_item(pCaster, Config.HELD_ITEM.FLASHBANG)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
     local flashRes = rt:on_intent("caster", { kind = "UseHeldItem" })
     assert.is_true(flashRes.used)
     assert.are.equal("Flashbang", flashRes.itemId)
@@ -827,11 +795,10 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_time(16.0)
     rt:on_step(Config.FIXED_DT)
 
-    local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
     host:set_player_position("p1", -6.0, SpatialTopology.L2_Y, 0.0)
-    Stats.apply_held_item(p1, Config.HELD_ITEM.TELEPORT)
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)
     local res = rt:on_intent("p1", { kind = "UseHeldItem", dir = { x = -1.0, z = 0.0 } })
 
     assert.is_true(res.used)
@@ -906,8 +873,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_time(5.5)
     rt:on_step(Config.FIXED_DT)
 
-    local pStunned = rt:get_player("stunned")
-    local pEnemy = rt:get_player("enemy")
     assert.is_true(rt:on_gm_command("stunned", { action = "upgrade_stat", stat = "lv" }, true).ok)
     assert.is_true(rt:on_gm_command("stunned", { action = "upgrade_stat", stat = "cnt" }, true).ok)
     assert.is_true(rt:on_gm_command("stunned", { action = "upgrade_stat", stat = "cnt" }, true).ok)
@@ -915,13 +880,13 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(rt:on_gm_command("enemy", { action = "upgrade_stat", stat = "cnt" }, true).ok)
     assert.is_true(rt:on_gm_command("enemy", { action = "upgrade_stat", stat = "cnt" }, true).ok)
     assert.is_true(rt:on_gm_command("stunned", { action = "give_held_item", itemId = Config.HELD_ITEM.POTION }, true).ok)
-    assert.same({ 20, 20, 20, 20 }, pStunned.blades)
-    assert.same({ 10, 10, 10, 10 }, pEnemy.blades)
+    assert.same({ 20, 20, 20, 20 }, rt:get_player_snapshot("stunned").blades)
+    assert.same({ 10, 10, 10, 10 }, rt:get_player_snapshot("enemy").blades)
 
     local cx, cy, cz = 20.0, 2.0, 20.0
     host:set_player_position("stunned", cx, cy, cz)
     host:set_player_position("caster", cx, cy, cz + 8.0)
-    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.FLASHBANG)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
     assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
     host:set_player_position("caster", 160.0, 2.0, 160.0)
 
@@ -937,13 +902,15 @@ describe("blade100 held items & 5x5 state matrix", function()
     local clashed = false
     for _ = 1, 60 do
       host:tick_frames(rt, 1, 1 / 30)
+      local enemySnap = rt:get_player_snapshot("enemy")
+      local stunnedSnap = rt:get_player_snapshot("stunned")
       local enemyTotalDur = 0
-      for i = 1, pEnemy.stats.bladeCount do
-        enemyTotalDur = enemyTotalDur + (pEnemy.blades[i] or 0)
+      for i = 1, enemySnap.stats.bladeCount do
+        enemyTotalDur = enemyTotalDur + (enemySnap.blades[i] or 0)
       end
       local stunnedTotalDur = 0
-      for i = 1, pStunned.stats.bladeCount do
-        stunnedTotalDur = stunnedTotalDur + (pStunned.blades[i] or 0)
+      for i = 1, stunnedSnap.stats.bladeCount do
+        stunnedTotalDur = stunnedTotalDur + (stunnedSnap.blades[i] or 0)
       end
       if enemyTotalDur < 40 and stunnedTotalDur < 80 then
         clashed = true
@@ -954,12 +921,12 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_true(sChar.attrs.B_StunEnd > host.ports.clock.now())
     assert.is_true(host.ports.clock.now() - stunStart < 2.5)
 
-    local hpBefore = pEnemy.health
+    local hpBefore = rt:get_player_snapshot("enemy").health
     host:set_player_position("enemy", cx + 2.0, cy, cz)
     local damaged = false
     for _ = 1, 30 do
       host:tick_frames(rt, 1, 1 / 30)
-      if pEnemy.health < hpBefore then
+      if rt:get_player_snapshot("enemy").health < hpBefore then
         damaged = true
         break
       end
@@ -973,22 +940,16 @@ describe("blade100 held items & 5x5 state matrix", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2028 })
     local rt = Runtime.new(host.ports)
 
-    rt:on_player_join("seed", "Seed")
-    host:tick_frames(rt, 60, 1 / 30)
-    rt:on_player_leave("seed")
+    local ice = CombatTestHelpers.find_or_spawn_ice(host, rt, {
+      kind = "normal",
+      rewardKind = "upgrade",
+      rewardId = "blade_count",
+    })
 
-    local ice = nil
-    for _, b in pairs(host:get_ice_blocks()) do
-      if b.kind == "normal" then
-        ice = b
-        break
-      end
+    local existingDrops = {}
+    for id in pairs(host:get_world_drops()) do
+      existingDrops[id] = true
     end
-    assert.is_not_nil(ice)
-    local rtIce = rt:get_ice_blocks()[ice.id]
-    rtIce.rewardKind = "upgrade"
-    rtIce.rewardId = "blade_count"
-    rtIce.rewardType = Config.UPGRADE_TYPE.BLADE_COUNT
 
     rt:on_player_join("breaker", "Breaker")
     host:set_player_position("breaker", ice.x - 2.0, ice.y, ice.z)
@@ -996,7 +957,13 @@ describe("blade100 held items & 5x5 state matrix", function()
       host:tick_frames(rt, 6, 1 / 30)
     end
     rt:on_player_leave("breaker")
-    local dropId, drop = next(host:get_world_drops())
+    local dropId, drop = nil, nil
+    for id, d in pairs(host:get_world_drops()) do
+      if not existingDrops[id] then
+        dropId, drop = id, d
+        break
+      end
+    end
     assert.is_not_nil(drop)
 
     rt:on_player_join("caster", "Caster")
@@ -1006,10 +973,9 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_time(host.ports.clock.now() + 5.5)
     rt:on_step(Config.FIXED_DT)
 
-    local pHero = rt:get_player("hero")
     local hChar = host:get_character("hero")
     assert.is_true(rt:on_gm_command("hero", { action = "upgrade_stat", stat = "spd" }, true).ok)
-    pHero.health = 50
+    CombatTestHelpers.damage_player_to(host, rt, "hero", 50)
     assert.is_true(rt:on_gm_command("hero", { action = "give_held_item", itemId = Config.HELD_ITEM.POTION }, true).ok)
 
     local baseWalkSpeed = hChar.controller.walkSpeed
@@ -1019,7 +985,7 @@ describe("blade100 held items & 5x5 state matrix", function()
 
     host:set_player_position("hero", drop.x + 12.0, drop.y, drop.z)
     host:set_player_position("caster", drop.x + 18.0, drop.y, drop.z)
-    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
     local tFirstSlow = host.ports.clock.now()
     assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
 
@@ -1038,11 +1004,11 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:set_player_position("hero", drop.x, drop.y, drop.z)
     host:tick_frames(rt, 1, 1 / 30)
     assert.is_nil(host:get_world_drops()[dropId])
-    assert.are.equal(3, pHero.stats.bladeCount)
+    assert.are.equal(3, rt:get_player_snapshot("hero").stats.bladeCount)
 
     host:tick_frames(rt, 60, 1 / 30)
     local tSecondSlow = host.ports.clock.now()
-    Stats.apply_held_item(rt:get_player("caster"), Config.HELD_ITEM.SNOWBALL)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
     assert.is_true(rt:on_intent("caster", { kind = "UseHeldItem" }).used)
     assert.is_near(tSecondSlow + Config.SNOWBALL_DURATION, hChar.attrs.B_SlowEnd, 1e-6)
     assert.is_near(baseWalkSpeed * 0.5, hChar.controller.walkSpeed, 1e-9)
