@@ -64,7 +64,7 @@ function SeFxPort.create(ctx)
   local fx = {}
 
   function fx.play_effect(unit, effectId, x, y, z, duration)
-    if not vec3New then
+    if ctx.hostDisposed or not vec3New then
       return nil
     end
     if unit ~= nil then
@@ -95,7 +95,7 @@ function SeFxPort.create(ctx)
   end
 
   function fx.play_sound_3d(unit, audioId, x, y, z, volume, speed)
-    if not vec3New then
+    if ctx.hostDisposed or not vec3New then
       return nil
     end
     if unit ~= nil then
@@ -146,7 +146,7 @@ function SeFxPort.create(ctx)
   end
 
   function fx.spawn_sound_2d(audioId, volume, speed)
-    if not World or not World.CreateUnit or not audioId or audioId == "" then
+    if ctx.hostDisposed or not World or not World.CreateUnit or not audioId or audioId == "" then
       return nil
     end
     local ok, unit = pcall(World.CreateUnit, World, "SoundUnit", {

@@ -14,6 +14,27 @@ local safe_get = Common.safe_get
 local get_service_safe = Common.get_service_safe
 local disconnect_handle = Common.disconnect_handle
 
+local STATIC_SCOPE_DEFINITION = {
+  auto_arm_tick_after_init = false,
+  constructor = function(self, initFn)
+    self._init_fn = initFn
+  end,
+  init = function(self, s)
+    self._init_fn(s)
+    return nil
+  end,
+}
+
+local staticScopeClassByLifecycle = setmetatable({}, { __mode = "k" })
+local function get_static_scope_class(lifecycle)
+  local cls = staticScopeClassByLifecycle[lifecycle]
+  if cls == nil then
+    cls = lifecycle.Epoch.extend("StaticScope", STATIC_SCOPE_DEFINITION)
+    staticScopeClassByLifecycle[lifecycle] = cls
+  end
+  return cls
+end
+
 local function read_local_player_prop(players)
   return players.LocalPlayer
 end
@@ -77,6 +98,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
   end
 
   local lifecycle = spokeApi or Spoke
+  local StaticScope = get_static_scope_class(lifecycle)
   local g = e.game
   local World = get_service_safe(g, "World")
   local Players = get_service_safe(g, "Players")
@@ -98,13 +120,15 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     container = nil,
     unit_attr = nil,
     unit_id = nil,
+    drop_attr = nil,
   }
 
-  local clientHostTree = lifecycle.SpokeTree.spawn("ClientHostTree", lifecycle.Effect.new("ClientHostRoot", function(s)
-    docks.world = s:dock("WorldHost")
-    docks.container = s:dock("Containers")
-    docks.unit_attr = s:dock("UnitAttrs")
-    docks.unit_id = s:dock("UnitIds")
+  local clientHostTree = lifecycle.SpokeTree.spawn("ClientHostTree", StaticScope.new("ClientHostRoot", function(s)
+    docks.world = s:call(lifecycle.Dock.new("WorldHost"))
+    docks.container = s:call(lifecycle.Dock.new("Containers"))
+    docks.unit_attr = s:call(lifecycle.Dock.new("UnitAttrs"))
+    docks.unit_id = s:call(lifecycle.Dock.new("UnitIds"))
+    docks.drop_attr = s:call(lifecycle.Dock.new("DropAttrs"))
   end), treeServices)
 
   local cachedLocalPlayer = safe_get(Players, "LocalPlayer")
@@ -147,7 +171,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     if hostDisposed or not is_dock_alive(dock) then
       return false
     end
-    dock:call(key, lifecycle.Effect.new(label, function(s)
+    dock:call(key, StaticScope.new(label, function(s)
       setupFn({
         own_handle_list = function(handles)
           return own_handle_list_in_epoch(s, handles)
@@ -212,6 +236,7 @@ function SeWorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       docks.container = nil
       docks.unit_attr = nil
       docks.unit_id = nil
+      docks.drop_attr = nil
     end
     worldBridge.reset()
     visualsCtrl.reset()

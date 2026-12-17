@@ -317,4 +317,97 @@ describe("loot drop pose & matrix composition", function()
     -- 1 次来自 track_drop_unit，2 次来自 step 重试，之后永久负缓存
     assert.are.equal(3, attrCalls)
   end)
+
+  it("B_DropRewardId 同步重入 Connect 回调不覆写已解析姿态标记并立即释放连接", function()
+    local lib = make_matrix_cframe_lib(true, 1.0)
+    local fx = make_minimal_adapter_env(lib)
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local mhSpec = Protocol.loot_drop_visual_spec("upgrade", "max_health")
+    local px, py, pz = mhSpec.pivotOffset.x, mhSpec.pivotOffset.y, mhSpec.pivotOffset.z
+    local phase = VisualAssets.loot_drop_hover_phase("reentrant_1")
+    local initCf = lib.New(8.0, mhSpec.offsetY, -4.0)
+      * lib.FromEulerAnglesXYZ(mhSpec.rotationOffset.x, mhSpec.rotationOffset.y, mhSpec.rotationOffset.z)
+      * lib.New(-px, -py, -pz)
+    local curCf = initCf
+    local disconnected = false
+    local lastPivot = nil
+    local drop = {
+      Name = "LootDrop_reentrant_1",
+      Parent = true,
+      Position = { x = initCf.x, y = initCf.y, z = initCf.z },
+      GetPivot = function() return curCf end,
+      GetAttribute = function()
+        return nil
+      end,
+      GetAttributeChangedSignal = function(_, k)
+        if k ~= Config.ATTRS.DROP_REWARD_ID then
+          return nil
+        end
+        return {
+          Connect = function(_, cb)
+            cb("max_health")
+            return {
+              Disconnect = function()
+                disconnected = true
+              end,
+            }
+          end,
+        }
+      end,
+      PivotTo = function(_, cf)
+        curCf = cf
+        lastPivot = cf
+      end,
+    }
+    adapter.visuals.step_loot_drop_hover(0.0, 0.0, 0.0)
+    fx.worldChildAdded:Fire(drop)
+    assert.is_true(disconnected, "同步重入解析后应立即释放属性连接")
+    local tLate = 2.5
+    adapter.visuals.step_loot_drop_hover(tLate, 0.0, 0.0)
+    assert.is_not_nil(lastPivot)
+    local expectedY = VisualAssets.loot_drop_hover_pose(mhSpec.offsetY, tLate, phase)
+    local wx = lastPivot.x + lastPivot.r00 * px + lastPivot.r01 * py + lastPivot.r02 * pz
+    local wy = lastPivot.y + lastPivot.r10 * px + lastPivot.r11 * py + lastPivot.r12 * pz
+    local wz = lastPivot.z + lastPivot.r20 * px + lastPivot.r21 * py + lastPivot.r22 * pz
+    assert.is_true(math.abs(wx - 8.0) < 1e-5)
+    assert.is_true(math.abs(wy - expectedY) < 1e-5)
+    assert.is_true(math.abs(wz - (-4.0)) < 1e-5)
+    adapter.destroy()
+  end)
+
+  it("掉落物属性变更连接随世界宿主销毁级联释放", function()
+    local lib = make_matrix_cframe_lib(true, 1.0)
+    local fx = make_minimal_adapter_env(lib)
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local connected = false
+    local disconnected = false
+    local drop = {
+      Name = "LootDrop_cascade_1",
+      Parent = true,
+      Position = { x = 1.0, y = 0.0, z = 2.0 },
+      GetAttribute = function() return nil end,
+      GetAttributeChangedSignal = function(_, k)
+        if k ~= Config.ATTRS.DROP_REWARD_ID then
+          return nil
+        end
+        return {
+          Connect = function()
+            connected = true
+            return {
+              Disconnect = function()
+                disconnected = true
+              end,
+            }
+          end,
+        }
+      end,
+      PivotTo = function() end,
+    }
+    adapter.visuals.step_loot_drop_hover(0.0, 0.0, 0.0)
+    fx.worldChildAdded:Fire(drop)
+    assert.is_true(connected)
+    assert.is_false(disconnected)
+    adapter.destroy()
+    assert.is_true(disconnected, "宿主销毁后掉落物属性连接须随收纳 Dock 级联释放")
+  end)
 end)

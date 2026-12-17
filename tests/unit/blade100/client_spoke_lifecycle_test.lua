@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local ClientInit = require("client.app.api").Bootstrap
 local SeWorldAdapter = require("client.world_fx.api").SeWorldAdapter
+local spoke = require("common.packages.spoke.api")
 
 local function make_countable_signal()
   local listeners = {}
@@ -805,6 +806,118 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(1080, vpLate.viewportHeight)
     assert.are.equal("late_uid_42", adapter.world.get_local_user_id())
 
+    adapter.destroy()
+  end)
+
+  it("客户端世界宿主静态作用域：挂载 200 个动态节点后仅宿主容器有常量级 Tick，动态节点零空 Tick", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local capturedTree = nil
+    local injected = setmetatable({
+      SpokeTree = {
+        spawn = function(name, root, services)
+          local tree = spoke.SpokeTree.spawn_manual(name, root, services)
+          capturedTree = tree
+          return tree
+        end,
+      },
+    }, { __index = spoke })
+    local botContainer = fx.botUnit.Parent
+    local children = { fx.botUnit }
+    for i = 2, 200 do
+      local unit = make_attr_char("Bot_" .. i, default_char_attrs())
+      unit:SetAttribute(Config.ATTRS.IS_BOT, true)
+      unit:SetAttribute(Config.ATTRS.UNIT_ID, Config.BOT_USER_PREFIX .. i)
+      unit.Parent = botContainer
+      children[#children + 1] = unit
+    end
+    botContainer.GetChildren = function() return children end
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true, spoke = injected })
+    assert.is_not_nil(capturedTree)
+    local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+    assert.is_true(#inputs >= 201)
+    local drained = 0
+    while capturedTree:has_pending() do
+      capturedTree:tick()
+      drained = drained + 1
+    end
+    assert.is_true(drained <= 8, "200 个动态节点挂载后不得按节点产生空 Tick，实际待执行 Tick: " .. tostring(drained))
+    adapter.destroy()
+  end)
+
+  it("spoke.batch 内首次触达 AI 蛋仔与假人时身份监听同步就绪不被误杀", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    local newBotId = Config.BOT_USER_PREFIX .. "batch_renamed"
+    local newDummyId = Config.GM_DUMMY_PREFIX .. "batch_renamed"
+    spoke.batch(function()
+      local inputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+      assert.is_true(#inputs >= 3)
+      fx.botUnit:SetAttribute(Config.ATTRS.UNIT_ID, newBotId)
+      fx.dummyUnit:SetAttribute(Config.ATTRS.DUMMY_ID, newDummyId)
+      local nextInputs = adapter.world.get_player_render_inputs(0.0, 0.0)
+      local seen = {}
+      for i = 1, #nextInputs do
+        seen[nextInputs[i].userId] = true
+      end
+      assert.is_true(seen[newBotId] == true, "batch 内首次触达 AI 蛋仔后身份监听须同步就绪")
+      assert.is_true(seen[newDummyId] == true, "batch 内首次触达假人后身份监听须同步就绪")
+    end)
+    adapter.destroy()
+  end)
+
+  it("缺信号属性回退轮询不因 batch 内首次触达的假阳性判定而冻结", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local attrs = default_char_attrs()
+    attrs[Config.ATTRS.IS_BOT] = true
+    attrs[Config.ATTRS.UNIT_ID] = Config.BOT_USER_PREFIX .. "fallback"
+    local fallback = make_attr_char("Bot_Fallback", attrs)
+    local origGetSignal = fallback.GetAttributeChangedSignal
+    fallback.GetAttributeChangedSignal = function(selfChar, key)
+      if key == Config.ATTRS.MASK then
+        return nil
+      end
+      return origGetSignal(selfChar, key)
+    end
+    local botContainer = fx.botUnit.Parent
+    botContainer.GetChildren = function() return { fx.botUnit, fallback } end
+
+    local adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+    spoke.batch(function()
+      local first = adapter.world.get_player_render_inputs(0.0, 0.0)
+      local seenFirst = false
+      for i = 1, #first do
+        if first[i].userId == attrs[Config.ATTRS.UNIT_ID] then
+          seenFirst = true
+        end
+      end
+      assert.is_true(seenFirst)
+      fallback:SetAttribute(Config.ATTRS.MASK, 7)
+      local second = adapter.world.get_player_render_inputs(0.0, 0.0)
+      local seenSecond = nil
+      for i = 1, #second do
+        if second[i].userId == attrs[Config.ATTRS.UNIT_ID] then
+          seenSecond = second[i]
+        end
+      end
+      assert.is_not_nil(seenSecond)
+      assert.are.equal(7, seenSecond.attrs[Config.ATTRS.MASK], "缺信号属性须回退逐帧读取而非被假阳性冻结")
+    end)
+    assert.are.equal(0, fallback._attrSignals[Config.ATTRS.ANCHOR_TIME]:count(), "回退轮询单位不应残留逐键属性连接")
+    adapter.destroy()
+  end)
+
+  it("spoke.batch 内新建世界宿主同步挂载玩家退场监听并在同批退场时清理属性连接", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local adapter
+    spoke.batch(function()
+      adapter = SeWorldAdapter.new({ env = fx.env, isStudio = true })
+      adapter.world.get_local_char_attrs()
+      assert.is_true(fx.localChar._totalAttrConnCount() > 0, "初始化帧内本地角色属性监听须同步就绪")
+      fx.playerRemovingSignal:Fire(fx.localPlayer)
+      assert.are.equal(0, fx.localChar._totalAttrConnCount(), "同批退场须同步释放属性监听")
+    end)
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
     adapter.destroy()
   end)
 end)
