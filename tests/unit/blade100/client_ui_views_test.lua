@@ -990,6 +990,112 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.equal(1, cancelCount)
     assert.are.equal(2, #boughtGoods)
   end)
+
+  it("支付暂停时触摸复活界面任意处或整条横幅自动恢复倒计时，非暂停不误触且防连点，销毁后断开连接", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local cancelCount = 0
+
+    local view = UiRespawnShopView.new()
+    view:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      Vector2 = env.api.Vector2,
+      Vector4 = env.api.Vector4,
+      Color = env.api.Color,
+      Enums = env.api.Enums,
+      onCancelPause = function()
+        cancelCount = cancelCount + 1
+      end,
+    })
+
+    local permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
+    local hudStats = {
+      state = Config.PLAYER_STATE.DEAD,
+      killCount = 1,
+      bladeLevel = 3,
+      bladeCount = 4,
+      permStats = permStats,
+    }
+    local rsUnpaused = {
+      kind = "respawn_state",
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 10.0,
+      respawnTotal = 16.0,
+      displaySeconds = 10,
+      respawnCount = 1,
+      permRespawnCharmCount = 0,
+      permStats = permStats,
+      isPaused = false,
+      pauseRemain = 0.0,
+    }
+
+    -- 非暂停状态下点击面板、遮罩、横幅均不得误触取消暂停
+    view:UpdateRespawn(rsUnpaused, hudStats)
+    env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
+    env.byName.scrim_respawn.OnTouchBegan:Fire("p1")
+    env.byName.panel_pauseLockBanner.OnClicked:Fire("p1")
+    assert.are.equal(0, cancelCount)
+
+    -- 进入支付暂停：横幅可点且提示点任意处恢复
+    local rsPaused1 = {
+      kind = "respawn_state",
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 10.0,
+      respawnTotal = 16.0,
+      displaySeconds = 10,
+      respawnCount = 1,
+      permRespawnCharmCount = 0,
+      permStats = permStats,
+      isPaused = true,
+      pauseRemain = 12.3,
+    }
+    view:UpdateRespawn(rsPaused1, hudStats)
+    assert.is_true(env.byName.panel_pauseLockBanner.TouchEnabled)
+    assert.matches("12%.3s", env.byName.label_pauseLockText.Text)
+    assert.matches("点任意处恢复", env.byName.label_pauseLockText.Text)
+
+    -- 点面板任意位置自动恢复，且等待回包期间连点不重复发送
+    env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
+    env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
+    env.byName.scrim_respawn.OnTouchBegan:Fire("p1")
+    assert.are.equal(1, cancelCount)
+
+    -- 显式点击整条暂停横幅或右侧按钮仍可触发恢复（防极端丢包兜底）
+    env.byName.panel_pauseLockBanner.OnClicked:Fire("p1")
+    assert.are.equal(2, cancelCount)
+
+    -- 收到恢复后的未暂停态并再次进入新一轮暂停：遮罩任意触摸也能再次自动触发一次
+    view:UpdateRespawn(rsUnpaused, hudStats)
+    local rsPaused2 = {
+      kind = "respawn_state",
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 16.0,
+      displaySeconds = 8,
+      respawnCount = 1,
+      permRespawnCharmCount = 0,
+      permStats = permStats,
+      isPaused = true,
+      pauseRemain = 9.0,
+    }
+    view:UpdateRespawn(rsPaused2, hudStats)
+    env.byName.scrim_respawn.OnTouchBegan:Fire("p1")
+    env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
+    assert.are.equal(3, cancelCount)
+
+    -- 销毁后所有新增触摸/点击连接必须断开
+    local panel = env.byName.panel_respawnShop
+    local scrim = env.byName.scrim_respawn
+    local banner = env.byName.panel_pauseLockBanner
+    view:Destroy()
+    assert.are.equal(0, panel.OnTouchBegan.count())
+    assert.are.equal(0, scrim.OnTouchBegan.count())
+    assert.are.equal(0, banner.OnClicked.count())
+  end)
 end)
 
 describe("blade100 client UiLeaderboardView", function()

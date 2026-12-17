@@ -680,6 +680,26 @@ local function apply_layout_to_nodes(self, layout)
   self._layout = layout
 end
 
+local function is_pause_active(self)
+  local rs = self._lastRespawnState
+  return type(rs) == "table" and rs.visible == true and rs.isPaused == true
+end
+
+local function try_cancel_pause(self, isExplicit)
+  if not is_pause_active(self) then
+    return
+  end
+  if not isExplicit then
+    if self._autoCancelSent then
+      return
+    end
+    self._autoCancelSent = true
+  end
+  if self.ctx and self.ctx.onCancelPause then
+    self.ctx.onCancelPause()
+  end
+end
+
 local function build_view(self, ctx)
   ctx = ctx or {}
   self.ctx = ctx
@@ -745,6 +765,15 @@ local function build_view(self, ctx)
   self.nodes.scrim = shell.scrim
   self.nodes.panel = panel
   self.nodes.btnClose = shell.btnClose
+
+  -- SE 引擎原生商品购买弹窗无取消回调：弹窗打开时会全屏吞掉触摸，
+  -- 玩家关闭原生弹窗后对复活面板或暗幕的任意触摸即自动解除支付暂停。
+  bind_conn(self.conns, panel.OnTouchBegan, function()
+    try_cancel_pause(self, false)
+  end)
+  bind_conn(self.conns, shell.scrim.OnTouchBegan, function()
+    try_cancel_pause(self, false)
+  end)
 
   local topPanel = world:CreateUnit("EUIImage", {
     Parent       = panel,
@@ -868,17 +897,21 @@ local function build_view(self, ctx)
   self.nodes.progressBar = progBar
 
   local pauseBanner = world:CreateUnit("EUIImage", {
-    Parent       = topPanel,
-    Name         = "panel_pauseLockBanner",
-    Image        = STYLE.ASSET_SOLID,
-    Color        = UiStyle.ToColor(api, STYLE.RESPAWN_PAUSE_BORDER_COLOR),
-    StretchArea  = UiStyle.ToVector4(api, STYLE.SA_PANEL),
-    Position     = UiStyle.ToVector2(api, innerW * 0.5, m.pauseY),
-    Size         = UiStyle.ToVector2(api, m.progW, m.pauseH),
-    Visible      = false,
-    TouchEnabled = false,
-    LocalZOrder  = 5,
+    Parent              = topPanel,
+    Name                = "panel_pauseLockBanner",
+    Image               = STYLE.ASSET_SOLID,
+    Color               = UiStyle.ToColor(api, STYLE.RESPAWN_PAUSE_BORDER_COLOR),
+    StretchArea         = UiStyle.ToVector4(api, STYLE.SA_PANEL),
+    Position            = UiStyle.ToVector2(api, innerW * 0.5, m.pauseY),
+    Size                = UiStyle.ToVector2(api, m.progW, m.pauseH),
+    Visible             = false,
+    TouchEnabled        = true,
+    SwallowTouchEnabled = true,
+    LocalZOrder         = 5,
   })
+  bind_conn(self.conns, pauseBanner.OnClicked, function()
+    try_cancel_pause(self, true)
+  end)
   local pauseInner = world:CreateUnit("EUIImage", {
     Parent       = pauseBanner,
     Name         = "panel_pauseLockInner",
@@ -904,7 +937,7 @@ local function build_view(self, ctx)
   self.nodes.pauseLockLabel = UiStyle.CreateLabel(world, {
     parent       = pauseInner,
     name         = "label_pauseLockText",
-    text         = "支付中，倒计时已暂停（0.0s）",
+    text         = "支付中已暂停（0.0s）· 已取消请点任意处恢复",
     x            = m.pauseTxtX,
     y            = m.pInH * 0.5,
     w            = m.pauseTxtW,
@@ -1321,6 +1354,9 @@ function UiRespawnShopView:Destroy()
   self._lastRespawnState = nil
   self._frozenPreDeathStats = nil
   self._frozenPreDeathKey = nil
+  self._autoCancelSent = nil
+  self._lastIsPaused = nil
+  self._lastPauseRemain = nil
 end
 
 function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
@@ -1339,6 +1375,9 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   if not rs then
     self._frozenPreDeathStats = nil
     self._frozenPreDeathKey = nil
+    self._autoCancelSent = false
+    self._lastIsPaused = false
+    self._lastPauseRemain = 0.0
     set_dirty(cache, "visible", false, nodes.mask, "Visible")
     return
   end
@@ -1348,6 +1387,9 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   if not isVisible then
     self._frozenPreDeathStats = nil
     self._frozenPreDeathKey = nil
+    self._autoCancelSent = false
+    self._lastIsPaused = false
+    self._lastPauseRemain = 0.0
     return
   end
 
@@ -1359,6 +1401,13 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local charms = to_int(clamp(tonumber(rs.permRespawnCharmCount) or 0, 0, Config.MAX_RESPAWN_CHARMS))
   local isPaused = (rs.isPaused == true)
   local pauseRemain = math.max(0.0, tonumber(rs.pauseRemain) or 0.0)
+  if (not isPaused)
+    or (not self._lastIsPaused)
+    or (pauseRemain > (self._lastPauseRemain or 0.0) + 0.05) then
+    self._autoCancelSent = false
+  end
+  self._lastIsPaused = isPaused
+  self._lastPauseRemain = pauseRemain
   local isDead = (rs.state == nil) or (rs.state == Config.PLAYER_STATE.DEAD)
   local perm = rs.permStats or hud.permStats or {}
   local run = read_run_stats(hud, rs)
@@ -1430,7 +1479,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
   set_dirty(cache, "isPaused", isPaused, nodes.pauseBanner, "Visible")
   if isPaused then
-    local pauseText = string.format("支付中，倒计时已暂停（%.1fs，剩余 %ds）", pauseRemain, displaySec)
+    local pauseText = string.format("支付中已暂停（%.1fs）· 已取消请点任意处恢复", pauseRemain)
     set_dirty(cache, "pauseText", pauseText, nodes.pauseLockLabel, "Text")
     set_dirty_disabled(cache, "cancelDisabled", false, nodes.cancelPauseHandle)
   end

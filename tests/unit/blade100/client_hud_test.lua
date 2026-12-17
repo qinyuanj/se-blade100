@@ -982,6 +982,48 @@ describe("blade100 client visual tiers & HUD controller", function()
     hud:destroy()
   end)
 
+  it("支付暂停期间购买非复活商城商品会先自动发 CancelRespawnPause，再拉起付费复活则保持暂停", function()
+    local commands = {}
+    local hud = HudController.new({
+      localUserId = "p1",
+      on_command = function(cmd)
+        commands[#commands + 1] = cmd
+      end,
+    })
+
+    hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 100.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 10.0,
+      respawnTotal = 16.0,
+      displaySeconds = 10,
+      isPaused = true,
+      pauseRemain = 12.0,
+      permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+      permRespawnCharmCount = 0,
+    })
+
+    -- 暂停中再次点保级复活：不得误发 CancelRespawnPause，应发 PauseRespawnTimer + prompt_goods
+    assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.KEEP_RESPAWN))
+    assert.are.equal(2, #commands)
+    assert.are.equal("send_intent", commands[1].kind)
+    assert.are.equal(Config.INTENT_KIND.PAUSE_RESPAWN_TIMER, commands[1].payload.kind)
+    assert.are.equal("prompt_goods", commands[2].kind)
+    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, commands[2].goodsId)
+
+    -- 暂停中改买永久强化：应先发 CancelRespawnPause 再 prompt_goods
+    assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.PERM_LV))
+    assert.are.equal(4, #commands)
+    assert.are.equal("send_intent", commands[3].kind)
+    assert.are.equal(Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE, commands[3].payload.kind)
+    assert.are.equal("prompt_goods", commands[4].kind)
+    assert.are.equal(Config.GOODS_ID.PERM_LV, commands[4].goodsId)
+
+    hud:destroy()
+  end)
+
   it("step_frame 实时倒计时跨 0.1s 刻度时递增 hudTimersTick 信号，刀数掩码变化仅通知 bladeMask 信号", function()
     local timerCalls = {}
     local hudCalls = {}
