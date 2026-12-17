@@ -5,6 +5,8 @@ local Rng = require("server.core.api").Rng
 local SpatialGrid = require("server.core.api").SpatialGrid
 local AiConfig = require("server.ai_bots.ai_config")
 local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
+local Runtime = require("server.app.api").Runtime
+local FakeHost = require("tests.support.fake_host")
 
 local INTENT = AiConfig.INTENT
 
@@ -401,6 +403,296 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
         SpatialTopology.is_point_blocked(entry.x, SpatialTopology.L0_Y, entry.z, 0.5),
         "ramp entry blocked: " .. tostring(entry.id)
       )
+    end
+  end)
+
+  it("FarmIce 破冰身位按冰块类别区分（普通 1.20m vs 稀有 1.50m）：近距对稀有冰主动外推避挤、远距更早切入环绕", function()
+    local function decide_farm_ice(iceKind, dist)
+      local now = 12.0
+      local rng = Rng.new(13111)
+      local bot = make_player({ userId = "__bot_ice_rad", health = 100 })
+      local botSnap = make_snap(bot, 0.0, -45.0)
+      -- 刻意不手动填 radius，验证 AI 感知层按 kind 自动解析 1.20m / 1.50m
+      local hp = (iceKind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
+      local ice = {
+        id = "ice_probe_" .. iceKind,
+        kind = iceKind,
+        x = dist,
+        y = Config.SPAWN_DEFAULT_Y,
+        z = -45.0,
+        hp = hp,
+        maxHp = hp,
+      }
+      local world = make_world({
+        snaps = { botSnap },
+        iceBlocks = { ice },
+      })
+      local aiState = ArenaBotBrain.create_state(bot.userId, "elite", "farmer", rng)
+      local out = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
+      assert.are.equal(INTENT.FARM_ICE, out.intent)
+      assert.is_false(out.stop)
+      return out
+    end
+
+    -- 近距 2.15m：普通冰处于切向内收环绕带，稀有冰已侵入 1.50m 受击外缘防挤区必须外推拉开（moveX < 0）
+    local nearNormal = decide_farm_ice(Config.ICE_KIND.NORMAL, 2.15)
+    local nearRare = decide_farm_ice(Config.ICE_KIND.RARE, 2.15)
+    assert.is_true(nearNormal.moveX > 0.0, "普通冰 2.15m 仍处于环绕内收带，got moveX=" .. tostring(nearNormal.moveX))
+    assert.is_true(math.abs(nearNormal.moveZ) >= 0.45)
+    assert.is_true(nearRare.moveX < 0.0, "稀有冰 2.15m 必须外推避挤，got moveX=" .. tostring(nearRare.moveX))
+    assert.is_true(math.abs(nearRare.moveZ) >= 0.45)
+
+    -- 远距 3.20m：普通冰仍在直线接近，稀有冰因受击半径更大已提前切入切向破冰环绕带
+    local farNormal = decide_farm_ice(Config.ICE_KIND.NORMAL, 3.20)
+    local farRare = decide_farm_ice(Config.ICE_KIND.RARE, 3.20)
+    assert.is_true(farNormal.moveX > 0.85, "普通冰 3.20m 应直线逼近，got moveX=" .. tostring(farNormal.moveX))
+    assert.is_true(math.abs(farRare.moveZ) >= 0.45, "稀有冰 3.20m 应提前进入切向环绕，got moveZ=" .. tostring(farRare.moveZ))
+  end)
+
+  it("非目标冰块避障按类别解析半径：绕行未显式带 radius 的稀有冰块时侧向规避强于同位置普通冰块", function()
+    local function steer_past_blocker(iceKind)
+      local now = 18.0
+      local rng = Rng.new(13112)
+      local bot = make_player({ userId = "__bot_obs_rare", health = 100 })
+      local botSnap = make_snap(bot, 0.0, 0.0)
+      local hp = (iceKind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
+      local blocker = {
+        id = "blocker_" .. iceKind,
+        kind = iceKind,
+        x = 2.4,
+        y = Config.SPAWN_DEFAULT_Y,
+        z = 0.7,
+        hp = hp,
+        maxHp = hp,
+      }
+      local world = make_world({
+        snaps = { botSnap },
+        iceBlocks = { blocker },
+        worldDrops = {
+          dropTarget = { id = "dropTarget", rewardKind = "upgrade", rewardId = "blade_level", x = 8.0, z = 0.0, expireAt = now + 20.0 },
+        },
+      })
+      local aiState = ArenaBotBrain.create_state(bot.userId, "elite", "scavenger", rng)
+      local out = ArenaBotBrain.decide(botSnap, aiState, world, now, 0, rng)
+      assert.are.equal(INTENT.LOOT_DROP, out.intent)
+      return out
+    end
+
+    local outNormal = steer_past_blocker(Config.ICE_KIND.NORMAL)
+    local outRare = steer_past_blocker(Config.ICE_KIND.RARE)
+    assert.is_true(outNormal.moveZ < 0.0)
+    assert.is_true(outRare.moveZ < outNormal.moveZ, "稀有冰避障侧移应强于普通冰: rare=" .. tostring(outRare.moveZ) .. " normal=" .. tostring(outNormal.moveZ))
+  end)
+
+  it("Runtime + FakeHost 端到端：AI 蛋仔感知并绕行攻击稀有冰块，保持更大破冰身位不挤压卡顿并稳定击碎", function()
+    local function run_bot_farm_e2e(iceKind)
+      local host = FakeHost.new({ start_time = 0.0, seed = 13113 })
+      local rt = Runtime.new(host, { aiEnabled = true })
+      rt:set_ai_target_population(0)
+      rt:on_player_join("real_observer", "Observer")
+      -- 观战真人位于 LOD0 有效视野内且处于保护态，避免 Bot 退化至低频 LOD2 或被真人吸引接战
+      host:set_player_position("real_observer", -18.0, Config.SPAWN_DEFAULT_Y, -45.0)
+      rt:get_player("real_observer").protectedEnd = 999.0
+
+      local iceX, iceZ = 6.0, -45.0
+      local bot = rt:spawn_bot({
+        tier = "elite",
+        archetype = "farmer",
+        x = 0.5,
+        y = Config.SPAWN_DEFAULT_Y,
+        z = -45.0,
+      })
+      assert.is_not_nil(bot)
+      bot.protectedEnd = 0.0
+      local botUid = bot.userId
+      local ice = rt.arena:spawn_gm_ice(iceKind, iceX, Config.SPAWN_DEFAULT_Y, iceZ, host.rand, 0.0)
+      local iceId = ice.id
+
+      local dt = Config.FIXED_DT
+      local broken = false
+      local minDist = math.huge
+      local totalTravel = 0.0
+      local prevX, _, prevZ = host.get_player_position(botUid)
+      for _ = 1, 450 do
+        host:advance(dt)
+        host.step_physics(dt, rt)
+        rt:on_step(dt)
+
+        local cx, _, cz = host.get_player_position(botUid)
+        local stepDist = math.sqrt((cx - prevX) * (cx - prevX) + (cz - prevZ) * (cz - prevZ))
+        totalTravel = totalTravel + stepDist
+        prevX, prevZ = cx, cz
+
+        local blocks = rt.arena:get_ice_view()
+        if blocks[iceId] then
+          local d = math.sqrt((cx - iceX) * (cx - iceX) + (cz - iceZ) * (cz - iceZ))
+          if d < minDist then
+            minDist = d
+          end
+        else
+          broken = true
+          break
+        end
+      end
+
+      return {
+        broken = broken,
+        minDist = minDist,
+        totalTravel = totalTravel,
+      }
+    end
+
+    local normalRes = run_bot_farm_e2e(Config.ICE_KIND.NORMAL)
+    local rareRes = run_bot_farm_e2e(Config.ICE_KIND.RARE)
+
+    assert.is_true(normalRes.broken, "AI 蛋仔应能击碎普通冰块")
+    assert.is_true(rareRes.broken, "AI 蛋仔应在合理步数内绕行击碎稀有冰块")
+    assert.is_true(rareRes.totalTravel >= 5.0, "AI 蛋仔破冰期间应保持顺畅环绕位移而非贴脸卡死，travel=" .. tostring(rareRes.totalTravel))
+    assert.is_true(rareRes.minDist >= (Config.BODY_RADIUS + Config.ICE_RARE_BLOCK_RADIUS),
+      "AI 蛋仔自身转向应保持在稀有冰块 1.50m 受击外缘之外不贴脸挤压，minDist=" .. tostring(rareRes.minDist))
+    assert.is_true(rareRes.minDist > normalRes.minDist,
+      "稀有冰块破冰最小身位应大于普通冰块，rare=" .. tostring(rareRes.minDist) .. " normal=" .. tostring(normalRes.minDist))
+  end)
+
+  it("高台真实接地 sy≈3.59 位于底层承重墩外缘正前方时无虚拟推斥，AI 蛋仔沿期望方向直线前进 (#130)", function()
+    local cases = {
+      {
+        name = "l1_over_ne_core",
+        botX = 46.5, botY = 3.59, botZ = -54.0,
+        dropX = 58.0, dropY = 3.6, dropZ = -54.0,
+        wantDirX = 1.0, wantDirZ = 0.0,
+        seed = 7101,
+      },
+      {
+        name = "l1_over_se_pillar_ne",
+        botX = 61.5, botY = 3.59, botZ = 52.0,
+        dropX = 61.5, dropY = 3.6, dropZ = 45.5,
+        wantDirX = 0.0, wantDirZ = -1.0,
+        seed = 7102,
+      },
+    }
+
+    for _, c in ipairs(cases) do
+      -- LOD 0：拾取正前方跨底层承重墩的同层掉落物，必须沿期望方向直线前进（无虚拟推斥）
+      local now = 32.0
+      local rng0 = Rng.new(c.seed)
+      local bot0 = make_player({ userId = "__bot_ground_" .. c.name .. "_0", health = 100 })
+      local botSnap0 = make_snap(bot0, c.botX, c.botZ, c.botY)
+      local world0 = make_world({
+        snaps = { botSnap0 },
+        worldDrops = {
+          targetDrop = {
+            id = "targetDrop",
+            rewardKind = "upgrade",
+            rewardId = "blade_level",
+            x = c.dropX,
+            y = c.dropY,
+            z = c.dropZ,
+            expireAt = now + 20.0,
+          },
+        },
+      })
+      local aiState0 = ArenaBotBrain.create_state(bot0.userId, "elite", "scavenger", rng0)
+      local out0 = ArenaBotBrain.decide(botSnap0, aiState0, world0, now, 0, rng0)
+      assert.are.equal(INTENT.LOOT_DROP, out0.intent, c.name .. " lod=0")
+      assert.is_false(out0.stop, c.name .. " lod=0")
+      local align0 = out0.moveX * c.wantDirX + out0.moveZ * c.wantDirZ
+      assert.is_true(
+        align0 > 0.90,
+        string.format("%s lod=0 不得受底层承重墩虚拟推斥: align=%.3f move=(%.3f, %.3f)", c.name, align0, out0.moveX, out0.moveZ)
+      )
+
+      -- LOD 2：同层漫游跨底层承重墩上方同样不得被虚拟推斥偏转
+      local rng2 = Rng.new(c.seed + 2)
+      local bot2 = make_player({ userId = "__bot_ground_" .. c.name .. "_2", health = 100 })
+      local botSnap2 = make_snap(bot2, c.botX, c.botZ, c.botY)
+      local world2 = make_world({ snaps = { botSnap2 } })
+      local aiState2 = ArenaBotBrain.create_state(bot2.userId, "elite", "farmer", rng2)
+      aiState2.roamX = c.dropX
+      aiState2.roamY = c.dropY
+      aiState2.roamZ = c.dropZ
+      aiState2.roamExpireAt = now + 20.0
+      local out2 = ArenaBotBrain.decide(botSnap2, aiState2, world2, now, 2, rng2)
+      assert.are.equal(INTENT.ROAM, out2.intent, c.name .. " lod=2")
+      assert.is_false(out2.stop, c.name .. " lod=2")
+      local align2 = out2.moveX * c.wantDirX + out2.moveZ * c.wantDirZ
+      assert.is_true(
+        align2 > 0.90,
+        string.format("%s lod=2 不得受底层承重墩虚拟推斥: align=%.3f move=(%.3f, %.3f)", c.name, align2, out2.moveX, out2.moveZ)
+      )
+    end
+  end)
+
+  it("高台与王座真实接地 sy≈3.59 / 7.19 迎面本层真实立柱时正确触发避障与切向滑墙 (#130)", function()
+    local cases = {
+      {
+        name = "l1_l2_center_support",
+        botX = -5.0, botY = 3.59, botZ = 0.0,
+        dropX = 8.0, dropY = 3.6, dropZ = 0.0,
+        checkLod2Tangent = true,
+        seed = 7201,
+      },
+      {
+        name = "l2_throne_shaft",
+        botX = -3.8, botY = 7.19, botZ = 0.0,
+        dropX = 4.2, dropY = 7.2, dropZ = 0.0,
+        checkLod2Tangent = false,
+        seed = 7202,
+      },
+    }
+
+    for _, c in ipairs(cases) do
+      local now = 35.0
+      local rng0 = Rng.new(c.seed)
+      local bot0 = make_player({ userId = "__bot_pillar_" .. c.name .. "_0", health = 100 })
+      local botSnap0 = make_snap(bot0, c.botX, c.botZ, c.botY)
+      local world0 = make_world({
+        snaps = { botSnap0 },
+        worldDrops = {
+          targetDrop = {
+            id = "targetDrop",
+            rewardKind = "upgrade",
+            rewardId = "blade_level",
+            x = c.dropX,
+            y = c.dropY,
+            z = c.dropZ,
+            expireAt = now + 20.0,
+          },
+        },
+      })
+      local aiState0 = ArenaBotBrain.create_state(bot0.userId, "elite", "scavenger", rng0)
+      local out0 = ArenaBotBrain.decide(botSnap0, aiState0, world0, now, 0, rng0)
+      assert.are.equal(INTENT.LOOT_DROP, out0.intent, c.name .. " lod=0")
+      assert.is_false(out0.stop, c.name .. " lod=0")
+      assert.is_true(
+        math.abs(out0.moveZ) >= 0.35 and out0.moveX < 0.85,
+        string.format("%s lod=0 迎面本层立柱必须切向绕开: move=(%.3f, %.3f)", c.name, out0.moveX, out0.moveZ)
+      )
+
+      -- LOD 2：同层漫游迎面本层立柱不得直撞柱心（开阔高台切向绕开；紧凑王座台面触发切向或防跌落保护）
+      local rng2 = Rng.new(c.seed + 2)
+      local bot2 = make_player({ userId = "__bot_pillar_" .. c.name .. "_2", health = 100 })
+      local botSnap2 = make_snap(bot2, c.botX, c.botZ, c.botY)
+      local world2 = make_world({ snaps = { botSnap2 } })
+      local aiState2 = ArenaBotBrain.create_state(bot2.userId, "elite", "farmer", rng2)
+      aiState2.roamX = c.dropX
+      aiState2.roamY = c.dropY
+      aiState2.roamZ = c.dropZ
+      aiState2.roamExpireAt = now + 20.0
+      local out2 = ArenaBotBrain.decide(botSnap2, aiState2, world2, now, 2, rng2)
+      assert.are.equal(INTENT.ROAM, out2.intent, c.name .. " lod=2")
+      if c.checkLod2Tangent then
+        assert.is_false(out2.stop, c.name .. " lod=2")
+        assert.is_true(
+          math.abs(out2.moveZ) >= 0.35 and out2.moveX < 0.85,
+          string.format("%s lod=2 迎面本层立柱必须切向绕开: move=(%.3f, %.3f)", c.name, out2.moveX, out2.moveZ)
+        )
+      else
+        assert.is_true(
+          out2.stop or out2.moveX < 0.85,
+          string.format("%s lod=2 不得直撞本层立柱: stop=%s move=(%.3f, %.3f)", c.name, tostring(out2.stop), out2.moveX, out2.moveZ)
+        )
+      end
     end
   end)
 end)

@@ -265,7 +265,7 @@ end
 
 function Stats.apply_spawn_protected_state(player, now, duration, opts)
   local tNow = now or 0.0
-  local dur = duration or Config.SPAWN_PROTECTED_DURATION
+  local dur = duration or Config.spawn_protected_duration(player)
   local cfg = opts or {}
 
   player.invulnerableEnd = 0.0

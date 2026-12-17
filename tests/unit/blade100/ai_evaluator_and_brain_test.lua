@@ -221,7 +221,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     assert.are.equal(INTENT.FLEE, out3.intent)
   end)
 
-  it("R-066：自身保护剩余 > 0.8s 时禁战并强制打断接战转向发育；<= 0.8s 时恢复评估战斗意图", function()
+  it("R-066：自身保护剩余 > 0.25s 时禁战并强制打断接战转向发育；<= 0.25s 时恢复评估战斗意图", function()
     local now = 30.0
     local rng = Rng.new(202)
 
@@ -249,16 +249,23 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outBeforeProt = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now - 0.1, 0, rng)
     assert.are.equal(INTENT.ENGAGE, outBeforeProt.intent)
 
-    bot.protectedEnd = now + 3.0
+    bot.protectedEnd = now + 2.0
     local outProtected = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now, 0, rng)
     assert.is_true(outProtected.intent == INTENT.FARM_ICE or outProtected.intent == INTENT.LOOT_DROP)
 
+    -- 剩余 0.50s（> 0.25s）：仍处于保护禁战期，不得提前切入接战或猎杀
     bot.protectedEnd = now + 1.5
     local worldFightOnly = make_world({
       snaps = { botSnap, enemySnap },
       leaderInfo = { userId = "p_leader", player = weakEnemy, x = 9.0, z = 0.0 },
     })
-    local outPreEnd = ArenaBotBrain.decide(botSnap, aiState, worldFightOnly, now + 1.0, 0, rng)
+    local outMidProt = ArenaBotBrain.decide(botSnap, aiState, worldFightOnly, now + 1.0, 0, rng)
+    assert.are_not.equal(INTENT.ENGAGE, outMidProt.intent)
+    assert.are_not.equal(INTENT.HUNT_LEADER, outMidProt.intent)
+
+    -- 等待意图最小保持时长（0.75s）后，剩余 0.20s（<= 0.25s）：解锁提前切入接战
+    bot.protectedEnd = now + 2.0
+    local outPreEnd = ArenaBotBrain.decide(botSnap, aiState, worldFightOnly, now + 1.8, 0, rng)
     assert.are.equal(INTENT.ENGAGE, outPreEnd.intent)
   end)
 

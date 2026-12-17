@@ -11,6 +11,7 @@ local Spawner = require("server.combat_arena.spawner")
 local IceField = require("server.combat_arena.ice_field")
 local Runtime = require("server.app.api").Runtime
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 
 local function make_attacker_snap(userId, x, y, z, thetaPrev, dTheta, bladeLevel)
   local perm = Stats.copy_stats({})
@@ -733,6 +734,162 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     for _, itemId in ipairs(Config.HELD_ITEM_ORDER) do
       local share = countsA[itemId] / totalA
       assert.is_true(share >= 0.08 and share <= 0.30, itemId .. " 占比失衡: " .. tostring(share))
+    end
+  end)
+end)
+
+describe("稀有冰块受击半径对齐（1.50m）与权威破冰行为", function()
+  local count_fx_events = CombatTestHelpers.count_fx_events
+
+  it("共享配置提供普通 1.20m、稀有 1.50m 受击半径、最大上界 1.50m 及按类别解析真源", function()
+    assert.is_near(1.20, Config.ICE_BLOCK_RADIUS, 1e-9)
+    assert.is_near(1.50, Config.ICE_RARE_BLOCK_RADIUS, 1e-9)
+    assert.is_near(1.50, Config.ICE_BLOCK_MAX_RADIUS, 1e-9)
+    assert.is_function(Config.ice_block_radius)
+    assert.is_near(1.20, Config.ice_block_radius(Config.ICE_KIND.NORMAL), 1e-9)
+    assert.is_near(1.50, Config.ice_block_radius(Config.ICE_KIND.RARE), 1e-9)
+    assert.is_near(1.20, Config.ice_block_radius(nil), 1e-9)
+  end)
+
+  it("Runtime 顶层接缝：刀尖扫掠落在 (rOut+1.20m, rOut+1.50m] 环形带内时稀有冰块稳定受击破冰而普通冰块不误命中", function()
+    local function run_ring_band_probe(iceKind)
+      local host = FakeHost.new({ start_time = 0.0, seed = 13101 })
+      local rt = Runtime.new(host, { aiEnabled = false })
+      rt:on_player_join("p_ring", "RingTester")
+      local p = rt.players["p_ring"]
+      assert.is_near(0.60, p.stats.bodyRadius, 1e-9)
+      assert.is_near(2.50, p.stats.bladeLength, 1e-9)
+
+      -- 玩家立于 L0 开阔区 (0, 0, -45)，rOut = 3.10m；冰块置于 d = 4.45m ∈ (4.30m, 4.60m]
+      host:set_player_position("p_ring", 0.0, Config.SPAWN_DEFAULT_Y, -45.0)
+      local ice = rt.arena:spawn_gm_ice(iceKind, 4.45, Config.SPAWN_DEFAULT_Y, -45.0, host.rand, 0.0)
+      local iceId = ice.id
+      local initialHp = ice.hp
+
+      local dt = Config.FIXED_DT
+      for _ = 1, 300 do
+        host:advance(dt)
+        rt:on_step(dt)
+      end
+
+      local blocks = rt.arena:get_ice_view()
+      return {
+        iceId = iceId,
+        initialHp = initialHp,
+        remainingBlock = blocks[iceId],
+        hitEvents = count_fx_events(host, "ice_hit", iceId),
+        breakEvents = count_fx_events(host, "ice_break", iceId),
+      }
+    end
+
+    local rareRes = run_ring_band_probe(Config.ICE_KIND.RARE)
+    assert.is_true(rareRes.hitEvents >= 1, "环形带内稀有冰块应触发 ice_hit 受击事件")
+    assert.are.equal(1, rareRes.breakEvents, "环形带内稀有冰块持续挥刀应触发 ice_break 破冰反馈")
+    assert.is_nil(rareRes.remainingBlock, "稀有冰块击碎后应从冰块表移除")
+
+    local normalRes = run_ring_band_probe(Config.ICE_KIND.NORMAL)
+    assert.are.equal(0, normalRes.hitEvents, "同位置普通冰块超出 rOut+1.20m 不得触发 ice_hit")
+    assert.are.equal(0, normalRes.breakEvents, "同位置普通冰块不得破冰")
+    assert.is_not_nil(normalRes.remainingBlock)
+    assert.are.equal(normalRes.initialHp, normalRes.remainingBlock.hp)
+  end)
+
+  it("Runtime 顶层接缝：初始刀长（2.5m）紧贴稀有冰块正平边与四角外缘绕行挥刀稳定受击并破冰", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 13102 })
+    local rt = Runtime.new(host, { aiEnabled = false })
+    rt:on_player_join("p_orbit_rare", "RareEdgeTester")
+    local p = rt.players["p_orbit_rare"]
+    assert.is_near(2.50, p.stats.bladeLength, 1e-9)
+
+    local iceX, iceZ = 0.0, -45.0
+    local ice = rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, iceX, Config.SPAWN_DEFAULT_Y, iceZ, host.rand, 0.0)
+    local iceId = ice.id
+
+    -- 稀有冰块视觉/物理半宽 1.40m，蛋仔体半径 0.60m：
+    -- 正平边外缘圆心距 = 2.00m；四角外缘圆心距 = sqrt(1.4^2 + 1.4^2) + 0.60 ≈ 2.58m
+    local cornerOffset = 1.40 + 0.60 / math.sqrt(2.0)
+    local waypoints = {
+      { name = "east_flat", x = iceX + 2.00, z = iceZ },
+      { name = "ne_corner", x = iceX + cornerOffset, z = iceZ - cornerOffset },
+      { name = "north_flat", x = iceX, z = iceZ - 2.00 },
+      { name = "nw_corner", x = iceX - cornerOffset, z = iceZ - cornerOffset },
+      { name = "west_flat", x = iceX - 2.00, z = iceZ },
+      { name = "sw_corner", x = iceX - cornerOffset, z = iceZ + cornerOffset },
+      { name = "south_flat", x = iceX, z = iceZ + 2.00 },
+      { name = "se_corner", x = iceX + cornerOffset, z = iceZ + cornerOffset },
+    }
+
+    -- 依次贴着每个正平边与四角外缘挥刀，验证每个方位均可稳定命中（含至少 1 次扣血或破冰）
+    local dt = Config.FIXED_DT
+    local hitWaypoints = 0
+    for wi = 1, #waypoints do
+      local wp = waypoints[wi]
+      local blocksNow = rt.arena:get_ice_view()
+      if not blocksNow[iceId] then
+        break
+      end
+      host:set_player_position("p_orbit_rare", wp.x, Config.SPAWN_DEFAULT_Y, wp.z)
+      local hpBefore = blocksNow[iceId].hp
+      local hitsBefore = count_fx_events(host, "ice_hit", iceId) + count_fx_events(host, "ice_break", iceId)
+      for _ = 1, 45 do
+        host:advance(dt)
+        rt:on_step(dt)
+        local curHits = count_fx_events(host, "ice_hit", iceId) + count_fx_events(host, "ice_break", iceId)
+        if curHits > hitsBefore then
+          hitWaypoints = hitWaypoints + 1
+          break
+        end
+      end
+      local blkAfter = rt.arena:get_ice_view()[iceId]
+      assert.is_true(blkAfter == nil or blkAfter.hp < hpBefore, "方位 " .. wp.name .. " 贴边/贴角挥刀必须造成扣血或破冰")
+    end
+
+    assert.is_true(hitWaypoints >= 8, "绕行 8 个正平边与四角方位均应触发受击并击碎 80HP 稀有冰块")
+    assert.are.equal(1, count_fx_events(host, "ice_break", iceId))
+    assert.is_nil(rt.arena:get_ice_view()[iceId])
+  end)
+
+  it("Runtime 顶层接缝：空间网格跨格边界（X 轴与 Z 轴）下稀有冰块在大半径边缘不被粗筛漏检", function()
+    local cases = {
+      {
+        name = "x_grid_boundary",
+        iceX = 15.55, iceZ = -45.0,
+        playerX = 20.05, playerZ = -45.0,
+      },
+      {
+        name = "z_grid_boundary",
+        iceX = 0.0, iceZ = -44.45,
+        playerX = 0.0, playerZ = -39.95,
+      },
+    }
+
+    for _, c in ipairs(cases) do
+      local icx, icz = SpatialGrid.cell_coords(c.iceX, c.iceZ)
+      local pcx, pcz = SpatialGrid.cell_coords(c.playerX, c.playerZ)
+      assert.is_true(icx ~= pcx or icz ~= pcz, c.name .. " 测试前置条件：冰块与玩家必须位于不同空间网格")
+
+      local function run_cross_cell(kind)
+        local host = FakeHost.new({ start_time = 0.0, seed = 13103 })
+        local rt = Runtime.new(host, { aiEnabled = false })
+        rt:on_player_join("p_cross", "CrossCellTester")
+        host:set_player_position("p_cross", c.playerX, Config.SPAWN_DEFAULT_Y, c.playerZ)
+        local ice = rt.arena:spawn_gm_ice(kind, c.iceX, Config.SPAWN_DEFAULT_Y, c.iceZ, host.rand, 0.0)
+        local initialHp = ice.hp
+        local dt = Config.FIXED_DT
+        for _ = 1, 60 do
+          host:advance(dt)
+          rt:on_step(dt)
+        end
+        return ice.hp < initialHp, count_fx_events(host, "ice_hit", ice.id)
+      end
+
+      local rareDamaged, rareHits = run_cross_cell(Config.ICE_KIND.RARE)
+      assert.is_true(rareDamaged, c.name .. " 跨格边界稀有冰块不得被粗筛漏检")
+      assert.is_true(rareHits >= 1, c.name .. " 跨格边界稀有冰块应产生 ice_hit 事件")
+
+      local normalDamaged, normalHits = run_cross_cell(Config.ICE_KIND.NORMAL)
+      assert.is_false(normalDamaged, c.name .. " 同位置普通冰块超出 1.20m 半径不得误命中")
+      assert.are.equal(0, normalHits)
     end
   end)
 end)
