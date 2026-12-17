@@ -67,13 +67,25 @@ function FakeHost.new(opts)
   local boardTops = opts.board_tops or { kill = {}, respawn = {} }
   local boardTopReads = 0
 
-  local host = {}
+  local clock = {}
+  local world = {}
+  local net = {}
+  local storage = {}
+  local platform = {}
 
-  function host.now()
+  local host = {
+    clock = clock,
+    world = world,
+    net = net,
+    storage = storage,
+    platform = platform,
+  }
+
+  function clock.now()
     return clockNow
   end
 
-  function host.rand()
+  function clock.rand()
     if seq then
       seqIdx = seqIdx + 1
       if seq[seqIdx] ~= nil then
@@ -91,7 +103,7 @@ function FakeHost.new(opts)
     char.controller.climbWriteCount = (char.controller.climbWriteCount or 0) + 1
   end
 
-  function host.configure_character(userId)
+  function world.configure_character(userId)
     local char = characters[userId]
     if not char then
       char = {
@@ -130,7 +142,7 @@ function FakeHost.new(opts)
     char.configured = true
   end
 
-  function host.create_dummy_unit(dummyUid, displayName, x, y, z)
+  function world.create_dummy_unit(dummyUid, displayName, x, y, z)
     local char = characters[dummyUid]
     if not char then
       char = {
@@ -160,7 +172,7 @@ function FakeHost.new(opts)
     return char
   end
 
-  function host.create_bot_unit(botUid, displayName, x, y, z, appearanceSpec)
+  function world.create_bot_unit(botUid, displayName, x, y, z, appearanceSpec)
     local char = characters[botUid]
     if not char then
       char = {
@@ -193,7 +205,7 @@ function FakeHost.new(opts)
     return char
   end
 
-  function host.move_player(userId, dirX, dirZ)
+  function world.move_player(userId, dirX, dirZ)
     local dx = dirX or 0.0
     local dz = dirZ or 0.0
     moveCalls[#moveCalls + 1] = {
@@ -220,7 +232,7 @@ function FakeHost.new(opts)
     end
   end
 
-  function host.jump_player(userId)
+  function world.jump_player(userId)
     jumpCalls[#jumpCalls + 1] = {
       userId = userId,
       time = clockNow,
@@ -236,7 +248,7 @@ function FakeHost.new(opts)
     end
   end
 
-  function host.set_climb_enabled(userId, enabled)
+  function world.set_climb_enabled(userId, enabled)
     local char = characters[userId]
     if not char or not char.controller then
       return false
@@ -272,7 +284,7 @@ function FakeHost.new(opts)
     return wantEnabled
   end
 
-  function host.roll_player(userId)
+  function world.roll_player(userId)
     local char = characters[userId]
     if not char or char.visible == false then
       return false
@@ -294,7 +306,15 @@ function FakeHost.new(opts)
     return true
   end
 
-  function host.get_player_position(userId)
+  function world.get_player_xyz(userId)
+    local char = characters[userId]
+    if not char then
+      return nil
+    end
+    return char.x, char.y, char.z
+  end
+
+  function world.get_player_position(userId)
     local char = characters[userId]
     if not char then
       return nil
@@ -302,7 +322,7 @@ function FakeHost.new(opts)
     return char.x, char.y, char.z, char.yaw
   end
 
-  function host.get_player_forward(userId)
+  function world.get_player_forward(userId)
     local char = characters[userId]
     if not char then
       return nil
@@ -314,7 +334,7 @@ function FakeHost.new(opts)
     return math.cos(yaw), math.sin(yaw)
   end
 
-  function host.teleport_player(userId, x, y, z)
+  function world.teleport_player(userId, x, y, z)
     local char = characters[userId]
     if not char then
       char = {
@@ -337,14 +357,14 @@ function FakeHost.new(opts)
     char._lastJumpY = nil
   end
 
-  function host.raycast_static(ox, oy, oz, dx, dy, dz)
+  function world.raycast_static(ox, oy, oz, dx, dy, dz)
     if staticRaycast then
       return staticRaycast(ox, oy, oz, dx, dy, dz)
     end
     return nil
   end
 
-  function host.sync_player(userId, attrs, controllerProps)
+  function world.sync_player(userId, attrs, controllerProps)
     local char = characters[userId]
     if not char then
       return
@@ -401,7 +421,7 @@ function FakeHost.new(opts)
     end
   end
 
-  function host.destroy_character(userId)
+  function world.destroy_character(userId)
     local char = characters[userId]
     local climbBefore = char and char.controller and char.controller.climbEnabled or false
     if char then
@@ -417,7 +437,7 @@ function FakeHost.new(opts)
     }
   end
 
-  function host.upsert_ice_block(id, kind, x, y, z, hp, maxHp, rewardKind, rewardId)
+  function world.upsert_ice_block(id, kind, x, y, z, hp, maxHp, rewardKind, rewardId)
     iceBlocks[id] = {
       id = id,
       kind = kind,
@@ -431,11 +451,11 @@ function FakeHost.new(opts)
     }
   end
 
-  function host.remove_ice_block(id)
+  function world.remove_ice_block(id)
     iceBlocks[id] = nil
   end
 
-  function host.upsert_world_drop(drop)
+  function world.upsert_world_drop(drop)
     if not drop then
       return
     end
@@ -457,26 +477,26 @@ function FakeHost.new(opts)
     }
   end
 
-  function host.remove_world_drop(id)
+  function world.remove_world_drop(id)
     worldDrops[id] = nil
   end
 
-  function host.broadcast_fx(events)
+  function net.broadcast_fx(events)
     fxBatches[#fxBatches + 1] = events
   end
 
-  function host.send_ui(userId, payload)
+  function net.send_ui(userId, payload)
     if Config.is_virtual_user_id(userId) then
       return
     end
     uiMessages[#uiMessages + 1] = { target = userId, payload = payload }
   end
 
-  function host.broadcast_ui(payload)
+  function net.broadcast_ui(payload)
     uiMessages[#uiMessages + 1] = { target = "all", payload = payload }
   end
 
-  function host.load_perm(userId)
+  function storage.load_perm(userId)
     permLoadCalls[#permLoadCalls + 1] = userId
     if loadPermHandler then
       return loadPermHandler(userId)
@@ -484,7 +504,7 @@ function FakeHost.new(opts)
     return permStorage[userId], true
   end
 
-  function host.save_perm(userId, data)
+  function storage.save_perm(userId, data)
     permSaveCalls[#permSaveCalls + 1] = { userId = userId, data = data, time = clockNow }
     if savePermHandler then
       local ok, err = savePermHandler(userId, data)
@@ -496,7 +516,7 @@ function FakeHost.new(opts)
     return true, nil
   end
 
-  function host.save_board_scores(entries)
+  function storage.save_board_scores(entries)
     boardWrites[#boardWrites + 1] = entries
     if customSaveBoardScores then
       return customSaveBoardScores(entries)
@@ -504,7 +524,7 @@ function FakeHost.new(opts)
     return true
   end
 
-  function host.load_board_top(boardKind, limit)
+  function storage.load_board_top(boardKind, limit)
     boardTopReads = boardTopReads + 1
     local src = boardTops[boardKind] or {}
     local maxRows = math.min(#src, limit or 10)
@@ -515,11 +535,11 @@ function FakeHost.new(opts)
     return out
   end
 
-  function host.bind_to_close(fn)
+  function platform.bind_to_close(fn)
     closeCallbacks[#closeCallbacks + 1] = fn
   end
 
-  function host.prompt_goods(userId, goodsId)
+  function platform.prompt_goods(userId, goodsId)
     if Config.is_virtual_user_id(userId) then
       return
     end
@@ -863,7 +883,7 @@ function FakeHost.new(opts)
   end
 
   function host:set_player_position(userId, x, y, z)
-    host.teleport_player(userId, x, y, z)
+    world.teleport_player(userId, x, y, z)
   end
 
   function host:set_player_forward(userId, fx, fz)
@@ -960,6 +980,32 @@ function FakeHost.new(opts)
   function host:clear_move_calls()
     moveCalls = {}
   end
+
+  -- 过渡期兼容别名（#140 expand 阶段，留待 #142 分离探针句柄并移除）：
+  -- 将旧扁平宿主方法读写透明转发至五领域子端口，保障既有服务端测试持续绿灯
+  local flatPortByKey = {}
+  for _, subPort in ipairs({ clock, world, net, storage, platform }) do
+    for k in pairs(subPort) do
+      flatPortByKey[k] = subPort
+    end
+  end
+  setmetatable(host, {
+    __index = function(_, key)
+      local sub = flatPortByKey[key]
+      if sub then
+        return sub[key]
+      end
+      return nil
+    end,
+    __newindex = function(tbl, key, val)
+      local sub = flatPortByKey[key]
+      if sub then
+        sub[key] = val
+        return
+      end
+      rawset(tbl, key, val)
+    end,
+  })
 
   return host
 end

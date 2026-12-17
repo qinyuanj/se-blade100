@@ -17,16 +17,29 @@ Runtime.__index = Runtime
 
 function Runtime.new(host, opts)
   assert(host, "Runtime.new 需要注入 host")
+  assert(
+    type(host.clock) == "table"
+      and type(host.world) == "table"
+      and type(host.net) == "table"
+      and type(host.storage) == "table"
+      and type(host.platform) == "table",
+    "Runtime.new 需要按 clock/world/net/storage/platform 分组的服务端宿主"
+  )
   opts = opts or {}
   local self = setmetatable({}, Runtime)
   self.host = host
+  self._clock = host.clock
+  self._world = host.world
+  self._net = host.net
+  self._storage = host.storage
+  self._platform = host.platform
   self.players = {}
   self.playerCount = 0
   self.botCount = 0
   self.dummyCount = 0
   self.arena = CombatArena.new()
   self.economy = Economy.new()
-  self.leaderboardStore = LeaderboardStore.new(host)
+  self.leaderboardStore = LeaderboardStore.new(self._storage, self._clock)
   self._lastLeaderBroadcast = nil
   self.boardBroadcastTicks = 0
   self.tick = 0
@@ -135,12 +148,12 @@ function Runtime:_step_tick(now)
     self.botManager:tick_population(now)
   end
   SyncBroadcast.step_room_leaderboards(self, now)
-  self.leaderboardStore:step_flush(self.players, now, self.host)
+  self.leaderboardStore:step_flush(self.players, now)
   if self.leaderboardStore:get_leader_user_id() then
     SyncBroadcast.broadcast_leader_state(self, now, false)
   end
   if #fxEvents > 0 then
-    self.host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
+    self._net.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
   end
 end
 
@@ -150,11 +163,12 @@ function Runtime:on_step(dt)
   end
   self.acc = self.acc + dt
 
+  local nowFn = self._clock.now
   local steps = 0
   while self.acc >= Config.FIXED_DT and steps < Config.MAX_STEPS_PER_FRAME do
     self.acc = self.acc - Config.FIXED_DT
     steps = steps + 1
-    self:_step_tick(self.host.now())
+    self:_step_tick(nowFn())
   end
 
   if steps >= Config.MAX_STEPS_PER_FRAME and self.acc >= Config.FIXED_DT then
@@ -225,7 +239,7 @@ function Runtime:get_dummy_count()
 end
 
 function Runtime:get_server_time()
-  return self.host.now()
+  return self._clock.now()
 end
 
 function Runtime:get_ice_blocks()
@@ -260,7 +274,7 @@ function Runtime:get_room_leaderboard(boardKind, limit)
 end
 
 function Runtime:flush_leaderboards(force)
-  return self.leaderboardStore:flush_dirty_batch(self.players, force and "close" or "manual", self.host.now(), force == true)
+  return self.leaderboardStore:flush_dirty_batch(self.players, force and "close" or "manual", self._clock.now(), force == true)
 end
 
 return Runtime

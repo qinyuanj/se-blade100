@@ -76,7 +76,7 @@ function Economy.clear_respawn_pause(player)
   player.respawnPauseExhausted = false
 end
 
-function Economy:load_player_perm(host, userId)
+function Economy:load_player_perm(storage, userId)
   if Config.is_dummy_user_id(userId) then
     return Stats.copy_stats(nil, Config.MAX_PERM_STEPS), 0, false, true
   end
@@ -89,8 +89,8 @@ function Economy:load_player_perm(host, userId)
   end
 
   local saved, loadOk = nil, true
-  if host and host.load_perm then
-    local callOk, res, okFlag = pcall(host.load_perm, userId)
+  if storage and storage.load_perm then
+    local callOk, res, okFlag = pcall(storage.load_perm, userId)
     if not callOk then
       loadOk = false
     else
@@ -116,14 +116,14 @@ function Economy:mark_dirty(player)
   self.pendingDirty[player.userId] = Economy.build_perm_record(player)
 end
 
-local function flush_record(self, host, userId, record, player)
+local function flush_record(self, storage, userId, record, player)
   if player and player.permLoadFailed then
     return false, "perm_load_failed"
   end
-  if not host or not host.save_perm then
+  if not storage or not storage.save_perm then
     return false, "save_perm_unavailable"
   end
-  local ok, err = host.save_perm(userId, record)
+  local ok, err = storage.save_perm(userId, record)
   if ok then
     self.pendingDirty[userId] = nil
     if player then
@@ -138,7 +138,7 @@ local function flush_record(self, host, userId, record, player)
   return false, err
 end
 
-function Economy:flush_player(player, host)
+function Economy:flush_player(player, storage)
   if not player or not player.userId or is_dummy_user(player.userId, player) then
     return true, 0
   end
@@ -150,11 +150,11 @@ function Economy:flush_player(player, host)
     return true, 0
   end
   local record = Economy.build_perm_record(player)
-  local ok, err = flush_record(self, host, uid, record, player)
+  local ok, err = flush_record(self, storage, uid, record, player)
   return ok, ok and 1 or 0, err
 end
 
-function Economy:flush_all(players, host)
+function Economy:flush_all(players, storage)
   local recordsByUid = {}
   local uids = {}
 
@@ -190,7 +190,7 @@ function Economy:flush_all(players, host)
   local failedCount = 0
   for _, uid in ipairs(uids) do
     local entry = recordsByUid[uid]
-    local ok = flush_record(self, host, uid, entry.record, entry.player)
+    local ok = flush_record(self, storage, uid, entry.record, entry.player)
     if ok then
       savedCount = savedCount + 1
     else

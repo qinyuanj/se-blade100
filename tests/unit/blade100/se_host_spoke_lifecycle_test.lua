@@ -14,6 +14,8 @@ describe("se_host spoke lifecycle & isolation", function()
     local _, d = make_se_env()
     local started = d.start_host()
     assert.is_nil(started.tree.fault)
+    assert.is_nil(started.host._trackedPlayers)
+    assert.is_nil(started.host._trackedChars)
 
     local leaveCount = 0
     local origLeave = started.runtime.on_player_leave
@@ -35,21 +37,37 @@ describe("se_host spoke lifecycle & isolation", function()
     assert.are.equal(0, p1Old.CharacterAdded:count())
     assert.are.equal(0, p1Old.LoseClient:count())
 
-    local p1New = d.make_player("u1", "P1_new", make_char("new"))
+    local newChar = make_char("new")
+    local p1New = d.make_player("u1", "P1_new", newChar)
     d.set_online(p1New)
     d.playerAdded:Fire(p1New)
     assert.is_not_nil(started.runtime:get_player("u1"))
-    assert.are.equal("new", started.host._trackedChars["u1"]._label)
+    assert.is_false(newChar.Controller.LiftedEnabled)
+    newChar.pos = { x = 11.0, y = 2.0, z = 22.0 }
+    local nx1, ny1, nz1 = started.host.world.get_player_xyz("u1")
+    assert.are.equal(11.0, nx1)
+    assert.are.equal(2.0, ny1)
+    assert.are.equal(22.0, nz1)
 
-    p1Old.CharacterAdded:Fire(make_char("ghost"))
+    local ghostChar = make_char("ghost")
+    p1Old.CharacterAdded:Fire(ghostChar)
     d.playerRemoving:Fire(p1Old)
     assert.is_not_nil(started.runtime:get_player("u1"))
-    assert.are.equal("new", started.host._trackedChars["u1"]._label)
+    assert.is_true(ghostChar.Controller.LiftedEnabled)
+    assert.is_false(newChar.destroyed == true)
+    local nx2, _, nz2 = started.host.world.get_player_xyz("u1")
+    assert.are.equal(11.0, nx2)
+    assert.are.equal(22.0, nz2)
     assert.are.equal(1, leaveCount)
 
     local respawnChar = make_char("respawned")
+    respawnChar.pos = { x = 33.0, y = 2.0, z = 44.0 }
+    p1New.Character = respawnChar
     p1New.CharacterAdded:Fire(respawnChar)
-    assert.are.equal("respawned", started.host._trackedChars["u1"]._label)
+    assert.is_false(respawnChar.Controller.LiftedEnabled)
+    local rx, _, rz = started.host.world.get_player_xyz("u1")
+    assert.are.equal(33.0, rx)
+    assert.are.equal(44.0, rz)
     assert.is_not_nil(started.runtime:get_player("u1"))
 
     local leavesBefore = leaveCount
@@ -164,8 +182,10 @@ describe("se_host spoke lifecycle & isolation", function()
     local _, d = make_se_env()
     local started = d.start_host()
 
-    local pOld = d.make_player("u_swap", "Old", make_char("old_c"))
-    local pNew = d.make_player("u_swap", "New", make_char("new_c"))
+    local oldSwapChar = make_char("old_c")
+    local newSwapChar = make_char("new_c")
+    local pOld = d.make_player("u_swap", "Old", oldSwapChar)
+    local pNew = d.make_player("u_swap", "New", newSwapChar)
     d.set_online(pOld)
 
     local origJoin = started.runtime.on_player_join
@@ -182,7 +202,13 @@ describe("se_host spoke lifecycle & isolation", function()
 
     d.playerAdded:Fire(pOld)
     assert.is_not_nil(started.runtime:get_player("u_swap"), "新 player 会话应保持在线")
-    assert.are.equal("new_c", started.host._trackedChars["u_swap"]._label)
+    assert.is_true(oldSwapChar.destroyed == true)
+    assert.is_false(newSwapChar.destroyed == true)
+    assert.is_false(newSwapChar.Controller.LiftedEnabled)
+    newSwapChar.pos = { x = 55.0, y = 2.0, z = 66.0 }
+    local sx, _, sz = started.host.world.get_player_xyz("u_swap")
+    assert.are.equal(55.0, sx)
+    assert.are.equal(66.0, sz)
     assert.are.equal(0, pOld.CharacterAdded:count())
     assert.are.equal(0, pOld.LoseClient:count())
     assert.are.equal(1, pNew.CharacterAdded:count())

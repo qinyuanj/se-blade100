@@ -26,10 +26,10 @@ end
 
 function SyncBroadcast.collect_other_alive_positions(ctx, excludeUserId)
   local list = {}
-  local host = ctx.host
+  local getPos = ctx._world.get_player_position
   for uid, p in pairs(ctx.players) do
     if uid ~= excludeUserId and p.state == Config.PLAYER_STATE.ALIVE then
-      local px, py, pz = host.get_player_position(uid)
+      local px, py, pz = getPos(uid)
       if px ~= nil then
         list[#list + 1] = { x = px, y = py or Config.SPAWN_DEFAULT_Y, z = pz }
       end
@@ -73,8 +73,8 @@ function SyncBroadcast.collect_alive_blade_snapshots(ctx, now, reuseBuffers)
     end
   end
 
-  local host = ctx.host
-  local getPos = host.get_player_xyz or host.get_player_position
+  local world = ctx._world
+  local getPos = world.get_player_xyz or world.get_player_position
   local baseAngle = Geometry.base_angle
   local tPrev = now - Config.FIXED_DT
   local fixedDt = Config.FIXED_DT
@@ -162,9 +162,10 @@ function SyncBroadcast.sync_player(ctx, player, now)
     attrs[Config.ATTRS.UNIT_ID] = player.userId
     attrs[Config.ATTRS.DUMMY_ID] = player.userId
   end
+  local world = ctx._world
   local canMove = StateMatrix.can_move(player, now)
-  if (player.isBot or player.isDummy) and not canMove and ctx.host.set_climb_enabled then
-    ctx.host.set_climb_enabled(player.userId, false)
+  if (player.isBot or player.isDummy) and not canMove and world.set_climb_enabled then
+    world.set_climb_enabled(player.userId, false)
   end
   local walkSpeed = canMove and player.stats.walkSpeed or 0.0
   local controllerProps = {
@@ -176,15 +177,16 @@ function SyncBroadcast.sync_player(ctx, player, now)
     scale = player.isRedName == true and Config.RED_NAME_SCALE or 1.0,
     fresnel = build_fresnel_prop(player, now),
   }
-  ctx.host.sync_player(player.userId, attrs, controllerProps)
+  world.sync_player(player.userId, attrs, controllerProps)
 end
 
 function SyncBroadcast.send_hud(ctx, player, now)
   if not player or player.isDummy or player.isBot or Config.is_virtual_user_id(player.userId) then
     return
   end
-  if ctx.host.send_ui then
-    ctx.host.send_ui(player.userId, Protocol.build_hud_payload(player, now))
+  local sendUi = ctx._net.send_ui
+  if sendUi then
+    sendUi(player.userId, Protocol.build_hud_payload(player, now))
   end
 end
 
@@ -192,17 +194,19 @@ function SyncBroadcast.send_respawn_state(ctx, player, now, extra)
   if not player or player.isDummy or player.isBot or Config.is_virtual_user_id(player.userId) then
     return
   end
-  if ctx.host.send_ui then
-    ctx.host.send_ui(player.userId, Protocol.build_respawn_payload(player, now, extra))
+  local sendUi = ctx._net.send_ui
+  if sendUi then
+    sendUi(player.userId, Protocol.build_respawn_payload(player, now, extra))
   end
 end
 
 function SyncBroadcast.broadcast_room_leaderboards(ctx, now)
-  if not ctx.host.broadcast_ui then
+  local broadcastUi = ctx._net.broadcast_ui
+  if not broadcastUi then
     return
   end
-  local payload = ctx.leaderboardStore:build_broadcast_payload(ctx.players, now, ctx.host.get_player_position)
-  ctx.host.broadcast_ui(payload)
+  local payload = ctx.leaderboardStore:build_broadcast_payload(ctx.players, now, ctx._world.get_player_position)
+  broadcastUi(payload)
 end
 
 function SyncBroadcast.step_room_leaderboards(ctx, now)
@@ -214,14 +218,15 @@ function SyncBroadcast.step_room_leaderboards(ctx, now)
 end
 
 function SyncBroadcast.broadcast_leader_state(ctx, now, force)
-  if not ctx.host.broadcast_ui then
+  local broadcastUi = ctx._net.broadcast_ui
+  if not broadcastUi then
     return
   end
   local leaderId = ctx.leaderboardStore:get_leader_user_id()
   local leaderPlayer = leaderId and ctx.players[leaderId] or nil
   local lx, ly, lz = nil, nil, nil
   if leaderPlayer then
-    lx, ly, lz = ctx.host.get_player_position(leaderId)
+    lx, ly, lz = ctx._world.get_player_position(leaderId)
   end
   local state = leaderPlayer and leaderPlayer.state or nil
   local prev = ctx._lastLeaderBroadcast
@@ -245,7 +250,7 @@ function SyncBroadcast.broadcast_leader_state(ctx, now, force)
     z = lz,
   }
   local pos = (lx ~= nil) and { x = lx, y = ly or Config.SPAWN_DEFAULT_Y, z = lz } or nil
-  ctx.host.broadcast_ui(Protocol.build_leader_state_payload(leaderPlayer, pos, now))
+  broadcastUi(Protocol.build_leader_state_payload(leaderPlayer, pos, now))
 end
 
 function SyncBroadcast.sync_leader_change(ctx, change, now)

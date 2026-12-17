@@ -123,4 +123,47 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     rt:on_player_leave("p1")
     assert.are.equal(1, #host:get_destroyed_history())
   end)
+
+  it("Runtime 与全部服务端协作层严格仅经五领域分组子端口访问宿主，绝不触碰顶层扁平键 (#140)", function()
+    local fake = FakeHost.new({ start_time = 5.0, seed = 140 })
+    local strictGroupedHost = setmetatable({
+      clock = fake.clock,
+      world = fake.world,
+      net = fake.net,
+      storage = fake.storage,
+      platform = fake.platform,
+    }, {
+      __index = function(_, key)
+        error("Runtime/协作层禁止访问顶层扁平宿主键: " .. tostring(key))
+      end,
+    })
+
+    local rt = Runtime.new(strictGroupedHost, { aiEnabled = true, targetPopulation = 4 })
+    rt:on_player_join("u1", "Alice")
+    rt:on_player_join("u2", "Bob")
+
+    -- 覆盖 GM 沙盒端口（假人、冰块、属性、榜单）、AI 蛋仔步进、道具使用、商城购买、离场与关服刷盘
+    local gmIce = rt:on_gm_command("u1", { action = "spawn_ice", kind = "rare" }, true)
+    assert.is_true(gmIce.ok)
+    local gmDummy = rt:on_gm_command("u1", { action = "spawn_dummy", preset = "normal" }, true)
+    assert.is_true(gmDummy.ok)
+    local gmItem = rt:on_gm_command("u1", { action = "give_held_item", itemId = Config.HELD_ITEM.TELEPORT }, true)
+    assert.is_true(gmItem.ok)
+
+    local useRes = rt:on_intent("u1", { kind = Config.INTENT_KIND.USE_HELD_ITEM, dir = { x = 1, z = 0 } })
+    assert.is_true(useRes.used)
+
+    local buyRes = rt:on_purchase_completed("u1", Config.GOODS_ID.PERM_LV, 1, "tx_strict_1")
+    assert.is_true(buyRes.ok)
+
+    fake:tick_frames(rt, 95, 1 / 30)
+    assert.is_true(rt:get_tick() >= 95)
+
+    local resetRes = rt:on_gm_command("u1", { action = "reset_sandbox" }, true)
+    assert.is_true(resetRes.ok)
+    rt:on_player_leave("u2")
+    local closeRes = rt:on_close()
+    assert.is_not_nil(closeRes.economy)
+    assert.are.equal(1, closeRes.economy.savedCount)
+  end)
 end)

@@ -147,20 +147,22 @@ local function prepare_kill_streak_batch(deaths, deadIds)
 end
 
 local function host_upsert_drop(ctx, drop)
-  if ctx.host.upsert_world_drop then
-    ctx.host.upsert_world_drop(drop)
+  local upsert = ctx._world.upsert_world_drop
+  if upsert then
+    upsert(drop)
   end
 end
 
 local function host_remove_drop(ctx, id)
-  if ctx.host.remove_world_drop then
-    ctx.host.remove_world_drop(id)
+  local remove = ctx._world.remove_world_drop
+  if remove then
+    remove(id)
   end
 end
 
 function CombatSettlement.resolve_ground_y(ctx, x, y, z)
   local tx, tz = Geometry.clamp_to_safe_zone(x or 0.0, z or 0.0)
-  local raycast = ctx.host.raycast_static
+  local raycast = ctx._world.raycast_static
   if raycast then
     local fromY = (y or Config.SPAWN_DEFAULT_Y) + Config.DROP_GROUND_PROBE_UP
     local hit = raycast(tx, fromY, tz, 0.0, -Config.DROP_GROUND_PROBE_DEPTH, 0.0)
@@ -228,22 +230,22 @@ local function collect_ice_refill_alive_positions(ctx)
 end
 
 local function on_ice_refill_spawn(block, ctx)
-  ctx.host.upsert_ice_block(
+  ctx._world.upsert_ice_block(
     block.id, block.kind, block.x, block.y, block.z,
     block.hp, block.maxHp, block.rewardKind, block.rewardId
   )
 end
 
 local function on_ice_refill_removed(iceId, _, ctx)
-  ctx.host.remove_ice_block(iceId)
+  ctx._world.remove_ice_block(iceId)
 end
 
 function CombatSettlement.step_ice_refill(ctx, now)
-  local tNow = now or (ctx.host and ctx.host.now and ctx.host.now()) or 0.0
+  local tNow = now or (ctx._clock and ctx._clock.now and ctx._clock.now()) or 0.0
   ctx.arena:step_ice_refill(
     ctx.playerCount + (ctx.botCount or 0),
     collect_ice_refill_alive_positions,
-    ctx.host.rand,
+    ctx._clock.rand,
     tNow,
     on_ice_refill_spawn,
     on_ice_refill_removed,
@@ -256,10 +258,10 @@ local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
     if ice.gmSpawned then
       ctx.gmSandbox:on_gm_ice_removed()
     end
-    ctx.host.remove_ice_block(iceId)
+    ctx._world.remove_ice_block(iceId)
 
     local drop, evicted = ctx.arena:spawn_ice_drop(
-      iceId, ice, ctx.host.rand, now, resolve_ground_y_for_arena, ctx
+      iceId, ice, ctx._clock.rand, now, resolve_ground_y_for_arena, ctx
     )
     notify_world_drop_spawned(ctx, drop, evicted, fxEvents)
 
@@ -280,7 +282,7 @@ local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
     return
   end
 
-  ctx.host.upsert_ice_block(iceId, ice.kind, ice.x, ice.y, ice.z, ice.hp, ice.maxHp, ice.rewardKind, ice.rewardId)
+  ctx._world.upsert_ice_block(iceId, ice.kind, ice.x, ice.y, ice.z, ice.hp, ice.maxHp, ice.rewardKind, ice.rewardId)
   fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.ICE_HIT, {
     iceId = iceId,
     iceKind = ice.kind,
@@ -338,7 +340,7 @@ end
 
 function CombatSettlement.grant_leader_bounty(ctx, killer, victim, now, fxEvents)
   killer.health = killer.stats.maxHealth
-  local upgradeType = ctx.leaderboardStore:roll_bounty_upgrade(ctx.host.rand)
+  local upgradeType = ctx.leaderboardStore:roll_bounty_upgrade(ctx._clock.rand)
   local outcome = CombatSettlement.apply_upgrade_and_sync(ctx, killer, upgradeType, now, { refillAllBlades = true })
 
   if fxEvents then
@@ -429,7 +431,7 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
 
   local pos = victimPos
   if not pos then
-    local vx, vy, vz = ctx.host.get_player_position(victim.userId)
+    local vx, vy, vz = ctx._world.get_player_position(victim.userId)
     pos = { x = vx or 0.0, y = vy or Config.SPAWN_DEFAULT_Y, z = vz or 0.0 }
   end
 
@@ -532,7 +534,7 @@ function CombatSettlement.spawn_kill_drops(ctx, victim, x, y, z, now, fxEvents, 
   end
   args.fxEvents = fxEvents
   local drops = ctx.arena:spawn_kill_drops(
-    victim, x, y, z, ctx.host.rand, now, opts,
+    victim, x, y, z, ctx._clock.rand, now, opts,
     resolve_ground_y_for_kill_drop, on_kill_drop_spawned, args
   )
   args.fxEvents = nil

@@ -440,8 +440,8 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
     assert.is_true(sawAck)
 
     local sentBefore = #stateEv.sentClient
-    started.host.send_ui("__gm_dummy_1", { kind = "hud_stats" })
-    started.host.prompt_goods("__gm_dummy_1", Config.GOODS_ID.PERM_LV)
+    started.host.net.send_ui("__gm_dummy_1", { kind = "hud_stats" })
+    started.host.platform.prompt_goods("__gm_dummy_1", Config.GOODS_ID.PERM_LV)
     assert.are.equal(sentBefore, #stateEv.sentClient)
     assert.are.equal(0, #drvStudio.get_prompt_calls())
   end)
@@ -675,7 +675,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     pReal.invulnerableEnd = 0.0
     pReal.protectedEnd = 0.0
 
-    local store = LeaderboardStore.new(host)
+    local store = LeaderboardStore.new(host.storage, host.clock)
     local dummyPlayer = { userId = "__gm_dummy_99", name = "Dummy99", isDummy = true, killCount = 5, respawnCount = 0 }
     local realPlayer = { userId = "r99", name = "Real99", killCount = 0, respawnCount = 0 }
     store:on_player_join(dummyPlayer, 1.0)
@@ -757,7 +757,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_false(dummyPlayer.permDirty == true)
     assert.is_nil(eco.pendingDirty[dummyUid])
 
-    local flushOk, flushCount = eco:flush_player(dummyPlayer, host)
+    local flushOk, flushCount = eco:flush_player(dummyPlayer, host.storage)
     assert.is_true(flushOk)
     assert.are.equal(0, flushCount)
 
