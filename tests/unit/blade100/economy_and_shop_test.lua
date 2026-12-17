@@ -679,7 +679,7 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     assert.is_false(buyCharm.ok)
     assert.are.equal("perm_load_failed", buyCharm.reason)
 
-    local flushOk, flushCount, flushErr = rt.economy:flush_player(pFail, host)
+    local flushOk, flushCount, flushErr = rt.economy:flush_player(pFail, host.storage)
     assert.is_false(flushOk)
     assert.are.equal(0, flushCount)
     assert.are.equal("perm_load_failed", flushErr)
@@ -949,5 +949,62 @@ describe("Economy 独立纯效果指令与复活暂停锁单一所有权契约",
     local dupRes = eco:process_purchase(player, "solo_1", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_pure_1", 112.0)
     assert.is_false(dupRes.ok)
     assert.is_true(dupRes.duplicate)
+  end)
+
+  it("Economy 仅消费 storage 窄子端口即可完成永久强化读写与批量刷盘 (#140)", function()
+    local eco = Economy.new()
+    local savedByUid = {
+      u_narrow = {
+        version = 1,
+        permStats = { lv = 2, cnt = 1, len = 0, spd = 0, mov = 0, hp = 3 },
+        permRespawnCharmCount = 1,
+      },
+    }
+    local storagePort = setmetatable({
+      load_perm = function(uid)
+        return savedByUid[uid], true
+      end,
+      save_perm = function(uid, rec)
+        savedByUid[uid] = rec
+        return true, nil
+      end,
+    }, {
+      __index = function(_, key)
+        error("Economy 不得访问非 storage 子端口字段: " .. tostring(key))
+      end,
+    })
+
+    local permStats, charms, dirty, loadOk = eco:load_player_perm(storagePort, "u_narrow")
+    assert.is_true(loadOk)
+    assert.is_false(dirty)
+    assert.are.equal(2, permStats.lv)
+    assert.are.equal(3, permStats.hp)
+    assert.are.equal(1, charms)
+
+    local player = {
+      userId = "u_narrow",
+      state = Config.PLAYER_STATE.ALIVE,
+      permStats = permStats,
+      permRespawnCharmCount = charms,
+      permDirty = false,
+      permLoadFailed = false,
+      runStats = Stats.copy_stats(nil),
+      stats = Stats.compute(permStats, nil, false),
+      health = 500,
+      blades = {},
+    }
+    local buyRes = eco:process_purchase(player, "u_narrow", Config.GOODS_ID.PERM_LV, 1, "tx_narrow_1", 10.0)
+    assert.is_true(buyRes.ok)
+    local ok, cnt = eco:flush_player(player, storagePort)
+    assert.is_true(ok)
+    assert.are.equal(1, cnt)
+    assert.are.equal(3, savedByUid.u_narrow.permStats.lv)
+
+    local buyRes2 = eco:process_purchase(player, "u_narrow", Config.GOODS_ID.RESPAWN_CHARM, 1, "tx_narrow_2", 11.0)
+    assert.is_true(buyRes2.ok)
+    local allRes = eco:flush_all({ u_narrow = player }, storagePort)
+    assert.are.equal(1, allRes.savedCount)
+    assert.are.equal(0, allRes.failedCount)
+    assert.are.equal(2, savedByUid.u_narrow.permRespawnCharmCount)
   end)
 end)

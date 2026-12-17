@@ -21,21 +21,21 @@ describe("se_host SE 引擎适配连线", function()
     assert.is_true(char1.Controller.stateEnabled.EggyRoll)
     assert.is_true(char1.Controller.stateEnabled.Jumping)
 
-    local botUnit = started.host.create_bot_unit("__bot_1", "Bot1", 0, 2, 0)
-    started.host.configure_character("__bot_1")
+    local botUnit = started.host.world.create_bot_unit("__bot_1", "Bot1", 0, 2, 0)
+    started.host.world.configure_character("__bot_1")
     assert.is_false(botUnit.Controller.ClimbEnabled)
     assert.is_false(botUnit.Controller.stateEnabled.Climbing)
     assert.are.equal(Config.CLIMB_SPEED, botUnit.Controller.ClimbSpeed)
     assert.is_false(botUnit.Controller.InertiaEnabled)
 
-    local dummyUnit = started.host.create_dummy_unit("__gm_dummy_1", "Dummy1", 0, 2, 0)
-    started.host.configure_character("__gm_dummy_1")
+    local dummyUnit = started.host.world.create_dummy_unit("__gm_dummy_1", "Dummy1", 0, 2, 0)
+    started.host.world.configure_character("__gm_dummy_1")
     assert.is_false(dummyUnit.Controller.ClimbEnabled)
     assert.is_false(dummyUnit.Controller.stateEnabled.Climbing)
     assert.are.equal(Config.CLIMB_SPEED, dummyUnit.Controller.ClimbSpeed)
 
     local p1State = started.runtime:get_player("u1")
-    local t0 = started.host.now()
+    local t0 = started.host.clock.now()
     p1State.invulnerableEnd = 0
     p1State.protectedEnd = 0
     p1State.stunEnd = t0 + 1.0
@@ -45,8 +45,8 @@ describe("se_host SE 引擎适配连线", function()
       driver.tick(1 / 30)
     end
     assert.is_true(char1.Controller.stateEnabled.EggyRoll)
-    p1State.invulnerableEnd = started.host.now() + 5.0
-    started.runtime:sync_player(p1State, started.host.now())
+    p1State.invulnerableEnd = started.host.clock.now() + 5.0
+    started.runtime:sync_player(p1State, started.host.clock.now())
     assert.are.equal(Config.BASE_MAX_HEALTH, char1.Controller.Health)
     assert.are.equal(2, char1.attrs.B_Count)
     assert.are.equal(3, char1.attrs.B_Mask)
@@ -119,10 +119,10 @@ describe("se_host SE 引擎适配连线", function()
     end
 
     local firstId = renderUnits[1].props.Name:gsub("^IceBlock_", "")
-    started.host.remove_ice_block(firstId)
+    started.host.world.remove_ice_block(firstId)
     assert.is_true(renderUnits[1].destroyed)
 
-    started.host.broadcast_fx({ { type = "ice_break", killerId = "u1" } })
+    started.host.net.broadcast_fx({ { type = "ice_break", killerId = "u1" } })
     local fxEv = driver.get_remote_event("Blade100_FX")
     assert.are.equal(1, #fxEv.sentAll)
     assert.are.equal("ice_break", fxEv.sentAll[1].events[1].type)
@@ -217,59 +217,59 @@ describe("se_host SE 引擎适配连线", function()
   it("按需动态攀爬门控缓存幂等、假人永禁/玩家常开不变式、滚动触发与眩晕/阵亡强制复位 (#109)", function()
     local _, driver = SeHostTestEnv.create()
     local started = driver.start_host()
-    local host = started.host
+    local world = started.host.world
 
     local _, playerChar = driver.add_player("u_real", "RealP")
-    local botUnit = host.create_bot_unit("__bot_climb", "ClimbBot", 0, 0, 0)
-    host.configure_character("__bot_climb")
-    local dummyUnit = host.create_dummy_unit("__gm_dummy_climb", "ClimbDummy", 0, 0, 0)
-    host.configure_character("__gm_dummy_climb")
+    local botUnit = world.create_bot_unit("__bot_climb", "ClimbBot", 0, 0, 0)
+    world.configure_character("__bot_climb")
+    local dummyUnit = world.create_dummy_unit("__gm_dummy_climb", "ClimbDummy", 0, 0, 0)
+    world.configure_character("__gm_dummy_climb")
 
     assert.are.equal(1, botUnit.Controller.stateWriteCounts.Climbing)
-    assert.is_false(host.set_climb_enabled("__bot_climb", false))
+    assert.is_false(world.set_climb_enabled("__bot_climb", false))
     assert.are.equal(1, botUnit.Controller.stateWriteCounts.Climbing)
 
-    assert.is_true(host.set_climb_enabled("__bot_climb", true))
+    assert.is_true(world.set_climb_enabled("__bot_climb", true))
     assert.is_true(botUnit.Controller.ClimbEnabled)
     assert.is_true(botUnit.Controller.stateEnabled.Climbing)
     assert.are.equal(2, botUnit.Controller.stateWriteCounts.Climbing)
-    assert.is_true(host.set_climb_enabled("__bot_climb", true))
+    assert.is_true(world.set_climb_enabled("__bot_climb", true))
     assert.are.equal(2, botUnit.Controller.stateWriteCounts.Climbing)
 
     local dummyWritesBefore = dummyUnit.Controller.stateWriteCounts.Climbing
-    assert.is_false(host.set_climb_enabled("__gm_dummy_climb", true))
+    assert.is_false(world.set_climb_enabled("__gm_dummy_climb", true))
     assert.is_false(dummyUnit.Controller.ClimbEnabled)
     assert.is_false(dummyUnit.Controller.stateEnabled.Climbing)
     assert.are.equal(dummyWritesBefore, dummyUnit.Controller.stateWriteCounts.Climbing)
 
-    assert.is_true(host.set_climb_enabled("u_real", false))
+    assert.is_true(world.set_climb_enabled("u_real", false))
     assert.is_true(playerChar.Controller.ClimbEnabled)
     assert.is_true(playerChar.Controller.stateEnabled.Climbing)
 
-    assert.is_true(host.roll_player("__bot_climb"))
+    assert.is_true(world.roll_player("__bot_climb"))
     assert.are.equal(1, botUnit.Controller.flingCount)
 
-    host.sync_player("__bot_climb", nil, { jumpingEnabled = false, visible = true })
+    world.sync_player("__bot_climb", nil, { jumpingEnabled = false, visible = true })
     assert.is_false(botUnit.Controller.ClimbEnabled)
     assert.is_false(botUnit.Controller.stateEnabled.Climbing)
-    assert.is_false(host.roll_player("__bot_climb"))
+    assert.is_false(world.roll_player("__bot_climb"))
     assert.are.equal(1, botUnit.Controller.flingCount)
-    assert.is_false(host.set_climb_enabled("__bot_climb", true))
+    assert.is_false(world.set_climb_enabled("__bot_climb", true))
     assert.is_false(botUnit.Controller.ClimbEnabled)
 
-    host.sync_player("__bot_climb", nil, { jumpingEnabled = true, visible = true })
-    assert.is_true(host.set_climb_enabled("__bot_climb", true))
+    world.sync_player("__bot_climb", nil, { jumpingEnabled = true, visible = true })
+    assert.is_true(world.set_climb_enabled("__bot_climb", true))
     assert.is_true(botUnit.Controller.ClimbEnabled)
-    assert.is_true(host.roll_player("__bot_climb"))
+    assert.is_true(world.roll_player("__bot_climb"))
     assert.are.equal(2, botUnit.Controller.flingCount)
 
-    host.sync_player("__bot_climb", nil, { jumpingEnabled = false, visible = false })
+    world.sync_player("__bot_climb", nil, { jumpingEnabled = false, visible = false })
     assert.is_false(botUnit.Controller.ClimbEnabled)
     assert.is_false(botUnit.Controller.stateEnabled.Climbing)
 
-    host.sync_player("__bot_climb", nil, { jumpingEnabled = true, visible = true })
-    assert.is_true(host.set_climb_enabled("__bot_climb", true))
-    host.configure_character("__bot_climb")
+    world.sync_player("__bot_climb", nil, { jumpingEnabled = true, visible = true })
+    assert.is_true(world.set_climb_enabled("__bot_climb", true))
+    world.configure_character("__bot_climb")
     assert.is_false(botUnit.Controller.ClimbEnabled)
     assert.is_false(botUnit.Controller.stateEnabled.Climbing)
   end)
@@ -306,9 +306,10 @@ describe("se_host SE 引擎适配连线", function()
   it("服务端 SeHost 为冰块与掉落物传入默认皮肤、接地/特效中心高度校准并支持更新与销毁", function()
     local env, driver = SeHostTestEnv.create()
     local host = SeHost.create(env)
+    local world = host.world
     local created = driver.get_created_units()
 
-    host.upsert_ice_block("i1", "rare", 12.0, 0.0, -5.0, 80, 80)
+    world.upsert_ice_block("i1", "rare", 12.0, 0.0, -5.0, 80, 80)
     assert.are.equal(2, #created)
     local iceUnit, effUnit = created[1], created[2]
     assert.are.equal("WorldUnit", iceUnit.unitType)
@@ -326,24 +327,24 @@ describe("se_host SE 引擎适配连线", function()
     assert.are.equal(iceUnit, effUnit.props.Parent)
     assert.is_near(1.4, effUnit.props.Position.y, 1e-6)
 
-    host.upsert_ice_block("i_l1", "normal", -54.0, 3.6, 54.0, 30, 30)
+    world.upsert_ice_block("i_l1", "normal", -54.0, 3.6, 54.0, 30, 30)
     local iceL1 = created[3]
     assert.is_near(3.6, iceL1.props.Position.y, 1e-6)
     assert.is_near(1.2, iceL1.props.Scale.x, 1e-6)
 
-    host.upsert_ice_block("i_l2", "rare", 0.0, 7.2, 0.0, 80, 80)
+    world.upsert_ice_block("i_l2", "rare", 0.0, 7.2, 0.0, 80, 80)
     local iceL2, effL2 = created[4], created[5]
     assert.is_near(7.2, iceL2.props.Position.y, 1e-6)
     assert.is_near(8.6, effL2.props.Position.y, 1e-6)
 
-    host.upsert_world_drop({ id = "s1", rewardKind = "upgrade", rewardId = "__unknown__", x = 3.0, y = 2.0, z = 4.0 })
+    world.upsert_world_drop({ id = "s1", rewardKind = "upgrade", rewardId = "__unknown__", x = 3.0, y = 2.0, z = 4.0 })
     local dropUnit = created[6]
     assert.are.equal("official://mesh/59302", dropUnit.props.RenderMeshId)
     assert.are.equal("official://skin/59302_0", dropUnit.props.SkinId)
     assert.is_near(2.0, dropUnit.props.Position.y, 1e-6)
     assert.is_near(0.28 * Config.LOOT_DROP_WORLD_SCALE_MUL, dropUnit.props.Scale.x, 1e-6)
 
-    host.upsert_world_drop({ id = "drop_1", rewardKind = "upgrade", rewardId = "blade_speed", x = 12.0, y = 4.0, z = -8.0 })
+    world.upsert_world_drop({ id = "drop_1", rewardKind = "upgrade", rewardId = "blade_speed", x = 12.0, y = 4.0, z = -8.0 })
     local drop1 = created[7]
     assert.are.equal("RenderUnit", drop1.unitType)
     assert.are.equal("LootDrop_drop_1", drop1.props.Name)
@@ -351,7 +352,7 @@ describe("se_host SE 引擎适配连线", function()
     assert.are.equal("upgrade", drop1.attrs[Config.ATTRS.DROP_KIND])
     assert.are.equal("blade_speed", drop1.attrs[Config.ATTRS.DROP_REWARD_ID])
 
-    host.remove_world_drop("drop_1")
+    world.remove_world_drop("drop_1")
     assert.is_true(drop1.destroyed)
   end)
 

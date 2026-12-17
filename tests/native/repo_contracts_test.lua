@@ -673,6 +673,39 @@ describe("repo mechanical contracts", function()
     assert.is_function(ServerAppApi.start)
     assert.are.same({ "Runtime", "SeHost", "start" }, sorted_keys(ServerAppApi))
 
+    -- 校验服务端宿主 Seam 按五领域（clock/world/net/storage/platform）分组且 SeHost 与 FakeHost 100% 同构 (#140)
+    local SeHostTestEnv = require("tests.support.se_host_test_env")
+    local FakeHost = require("tests.support.fake_host")
+    local seEnv = SeHostTestEnv.create()
+    local seHost = ServerAppApi.SeHost.create(seEnv)
+    local expectedServerPorts = { "clock", "net", "platform", "storage", "world" }
+    assert.are.same(
+      expectedServerPorts,
+      sorted_keys(seHost),
+      "SeHost.create 返回的服务端宿主实例顶层仅允许暴露 clock/world/net/storage/platform 五个领域子端口"
+    )
+    assert.is_nil(seHost._trackedPlayers, "SeHost 返回宿主表不得泄露内部跟踪表 _trackedPlayers")
+    assert.is_nil(seHost._trackedChars, "SeHost 返回宿主表不得泄露内部跟踪表 _trackedChars")
+    assert.is_function(seHost.world.set_climb_enabled, "ADR-0003: world 子端口须保留按单位动态开关攀爬 set_climb_enabled")
+    assert.is_function(seHost.world.roll_player, "ADR-0003: world 子端口须保留触发翻滚 roll_player")
+
+    local fakeHost = FakeHost.new()
+    for _, subPort in ipairs(expectedServerPorts) do
+      assert.is_table(seHost[subPort], "SeHost 缺失领域子端口: " .. subPort)
+      assert.is_table(fakeHost[subPort], "FakeHost 缺失领域子端口: " .. subPort)
+      local seMethods = sorted_keys(seHost[subPort])
+      local fakeMethods = sorted_keys(fakeHost[subPort])
+      assert.are.same(
+        seMethods,
+        fakeMethods,
+        "SeHost 与 FakeHost 的 " .. subPort .. " 端口方法集合须 100% 同构"
+      )
+      for _, methodName in ipairs(seMethods) do
+        assert.is_function(seHost[subPort][methodName], "SeHost." .. subPort .. "." .. methodName .. " 须为函数")
+        assert.is_function(fakeHost[subPort][methodName], "FakeHost." .. subPort .. "." .. methodName .. " 须为函数")
+      end
+    end
+
     local WorldFxApi = require("client.world_fx.api")
     assert.are.same({ "BladeRenderer", "FxPlayer", "LeaderTracker", "SeWorldAdapter" }, sorted_keys(WorldFxApi))
 

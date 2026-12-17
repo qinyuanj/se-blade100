@@ -41,9 +41,10 @@ function SessionLifecycle.spawn_into_arena(ctx, player, now)
   player.anchor = Geometry.create_anchor(now, 0.0, player.stats.bladeSpeedRad)
 
   local aliveOthers = SyncBroadcast.collect_other_alive_positions(ctx, player.userId)
-  local sx, sy, sz = ctx.arena:pick_spawn_position(aliveOthers, ctx.host.rand)
-  ctx.host.configure_character(player.userId)
-  ctx.host.teleport_player(player.userId, sx, sy, sz)
+  local sx, sy, sz = ctx.arena:pick_spawn_position(aliveOthers, ctx._clock.rand)
+  local world = ctx._world
+  world.configure_character(player.userId)
+  world.teleport_player(player.userId, sx, sy, sz)
   player._lastSnapX = nil
   player._lastSnapZ = nil
 
@@ -58,8 +59,8 @@ function SessionLifecycle.on_player_join(ctx, userId, name)
     return
   end
 
-  local now = ctx.host.now()
-  local permStats, permRespawnCharmCount, permDirty, loadOk = ctx.economy:load_player_perm(ctx.host, userId)
+  local now = ctx._clock.now()
+  local permStats, permRespawnCharmCount, permDirty, loadOk = ctx.economy:load_player_perm(ctx._storage, userId)
   local player = {
     userId = userId,
     name = name or userId,
@@ -105,7 +106,7 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
   if not botUid or ctx.players[botUid] then
     return nil
   end
-  local now = ctx.host.now()
+  local now = ctx._clock.now()
   local bot = {
     userId = botUid,
     name = displayName or botUid,
@@ -157,19 +158,20 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
     sy = opts.y or Config.SPAWN_DEFAULT_Y
   else
     local aliveOthers = SyncBroadcast.collect_other_alive_positions(ctx, botUid)
-    sx, sy, sz = ctx.arena:pick_spawn_position(aliveOthers, ctx.host.rand)
+    sx, sy, sz = ctx.arena:pick_spawn_position(aliveOthers, ctx._clock.rand)
   end
 
   ctx.players[botUid] = bot
   ctx.botCount = (ctx.botCount or 0) + 1
   ctx.leaderboardStore:on_player_join(bot, now)
 
-  if ctx.host.create_bot_unit then
-    ctx.host.create_bot_unit(botUid, bot.name, sx, sy, sz, opts and opts.appearanceSpec)
-    ctx.host.configure_character(botUid)
+  local world = ctx._world
+  if world.create_bot_unit then
+    world.create_bot_unit(botUid, bot.name, sx, sy, sz, opts and opts.appearanceSpec)
+    world.configure_character(botUid)
   else
-    ctx.host.configure_character(botUid)
-    ctx.host.teleport_player(botUid, sx, sy, sz)
+    world.configure_character(botUid)
+    world.teleport_player(botUid, sx, sy, sz)
   end
 
   bot._lastSnapX = nil
@@ -184,7 +186,7 @@ function SessionLifecycle.despawn_bot_entity(ctx, botUid)
   if not bot or not bot.isBot then
     return false
   end
-  local now = ctx.host.now()
+  local now = ctx._clock.now()
   SessionLifecycle.clear_respawn_timer(bot)
   SessionLifecycle.reset_multi_kill(bot)
   local wasRedName = bot.isRedName == true
@@ -205,10 +207,11 @@ function SessionLifecycle.despawn_bot_entity(ctx, botUid)
   ctx.players[botUid] = nil
   ctx.botCount = math.max(0, (ctx.botCount or 0) - 1)
   ctx.arena:clear_player(botUid)
-  if ctx.host.set_climb_enabled then
-    ctx.host.set_climb_enabled(botUid, false)
+  local world = ctx._world
+  if world.set_climb_enabled then
+    world.set_climb_enabled(botUid, false)
   end
-  ctx.host.destroy_character(botUid)
+  world.destroy_character(botUid)
 
   local change = ctx.leaderboardStore:recompute_leader(ctx.players)
   SyncBroadcast.sync_leader_change(ctx, change, now)
@@ -221,7 +224,7 @@ function SessionLifecycle.on_player_leave(ctx, userId)
     return
   end
 
-  local now = ctx.host.now()
+  local now = ctx._clock.now()
   SessionLifecycle.reset_multi_kill(player)
   local wasRedName = player.isRedName == true
   SessionLifecycle.reset_kill_streak(player)
@@ -249,7 +252,7 @@ function SessionLifecycle.on_player_leave(ctx, userId)
     end
     return
   end
-  ctx.economy:flush_player(player, ctx.host)
+  ctx.economy:flush_player(player, ctx._storage)
   ctx.leaderboardStore:flush_player(player, "leave", now)
   SessionLifecycle.clear_respawn_timer(player)
   player.deathSnapshot = nil
@@ -259,7 +262,7 @@ function SessionLifecycle.on_player_leave(ctx, userId)
   ctx.players[userId] = nil
   ctx.playerCount = math.max(0, ctx.playerCount - 1)
   ctx.arena:clear_player(userId)
-  ctx.host.destroy_character(userId)
+  ctx._world.destroy_character(userId)
 
   local change = ctx.leaderboardStore:recompute_leader(ctx.players)
   SyncBroadcast.sync_leader_change(ctx, change, now)
@@ -275,7 +278,7 @@ function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
     return { respawned = false, reason = "not_dead" }
   end
 
-  local tNow = now or ctx.host.now()
+  local tNow = now or ctx._clock.now()
   local resolvedMode = mode or Config.RESPAWN_MODE.AUTO
 
   player.state = Config.PLAYER_STATE.RESPAWNING
@@ -316,8 +319,8 @@ function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
   })
   if opts and opts.fxEvents then
     opts.fxEvents[#opts.fxEvents + 1] = ev
-  elseif ctx.host.broadcast_fx then
-    ctx.host.broadcast_fx(Protocol.pack_fx_batch({ ev }))
+  elseif ctx._net.broadcast_fx then
+    ctx._net.broadcast_fx(Protocol.pack_fx_batch({ ev }))
   end
 
   return {
@@ -360,11 +363,11 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   if effects.sendRespawnState then
     SyncBroadcast.send_respawn_state(ctx, player, now)
   end
-  if effects.promptGoods and ctx.host.prompt_goods then
-    ctx.host.prompt_goods(effects.promptGoods.userId, effects.promptGoods.goodsId)
+  if effects.promptGoods and ctx._platform.prompt_goods then
+    ctx._platform.prompt_goods(effects.promptGoods.userId, effects.promptGoods.goodsId)
   end
-  if effects.fxEvents and #effects.fxEvents > 0 and ctx.host.broadcast_fx then
-    ctx.host.broadcast_fx(Protocol.pack_fx_batch(effects.fxEvents))
+  if effects.fxEvents and #effects.fxEvents > 0 and ctx._net.broadcast_fx then
+    ctx._net.broadcast_fx(Protocol.pack_fx_batch(effects.fxEvents))
   end
 
   return res
@@ -381,7 +384,7 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
     if not player then
       return { handled = true, ok = false, reason = "missing_player" }
     end
-    local now = ctx.host.now()
+    local now = ctx._clock.now()
     local res, effects = ctx.economy:pause_respawn_timer(player, now, payload)
     return SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   elseif kind == Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE then
@@ -389,7 +392,7 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
     if not player then
       return { handled = true, ok = false, reason = "missing_player" }
     end
-    local now = ctx.host.now()
+    local now = ctx._clock.now()
     local res, effects = ctx.economy:cancel_respawn_pause(player, now)
     return SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   elseif kind ~= Config.INTENT_KIND.USE_HELD_ITEM then
@@ -401,13 +404,14 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
     return { handled = true, used = false, reason = "missing_player" }
   end
 
-  local now = ctx.host.now()
+  local world = ctx._world
+  local now = ctx._clock.now()
   local outcome = StateMatrix.cast_held_item(caster, {
     players = ctx.players,
-    getPosition = ctx.host.get_player_position,
-    getForward = ctx.host.get_player_forward,
-    raycastStatic = ctx.host.raycast_static,
-    teleportPlayer = ctx.host.teleport_player,
+    getPosition = world.get_player_position,
+    getForward = world.get_player_forward,
+    raycastStatic = world.raycast_static,
+    teleportPlayer = world.teleport_player,
   }, now, payload)
 
   if not outcome.used then
@@ -450,8 +454,8 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
           SyncBroadcast.send_hud(ctx, target, now)
           if controlKind then
             local tx, ty, tz = nil, nil, nil
-            if ctx.host.get_player_position then
-              tx, ty, tz = ctx.host.get_player_position(targetId)
+            if world.get_player_position then
+              tx, ty, tz = world.get_player_position(targetId)
             end
             if tx == nil then
               tx, ty, tz = target.x, target.y, target.z
@@ -470,20 +474,20 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
       end
     end
   end
-  ctx.host.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
+  ctx._net.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
   return outcome
 end
 
 function SessionLifecycle.on_purchase_completed(ctx, userId, goodsId, count, txId)
-  local now = ctx.host.now()
+  local now = ctx._clock.now()
   local player = userId and ctx.players[userId] or nil
   local res, effects = ctx.economy:process_purchase(player, userId, goodsId, count, txId, now)
   return SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
 end
 
 function SessionLifecycle.on_close(ctx)
-  local ecoRes = ctx.economy:flush_all(ctx.players, ctx.host)
-  local boardRes = ctx.leaderboardStore:flush_dirty_batch(ctx.players, "close", ctx.host.now(), true)
+  local ecoRes = ctx.economy:flush_all(ctx.players, ctx._storage)
+  local boardRes = ctx.leaderboardStore:flush_dirty_batch(ctx.players, "close", ctx._clock.now(), true)
   return {
     economy = ecoRes,
     leaderboards = boardRes,

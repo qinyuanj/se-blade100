@@ -782,7 +782,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal(1, driver.orderedStores[Config.BOARD_STORE_NAMES.KILL].data.se_k)
     assert.are.equal(1, driver.orderedStores[Config.BOARD_STORE_NAMES.RESPAWN].data.se_v)
 
-    local topKills = started.host.load_board_top("kill", 10)
+    local topKills = started.host.storage.load_board_top("kill", 10)
     assert.are.equal(1, #topKills)
     assert.are.equal("se_k", topKills[1].userId)
     assert.are.equal(1, topKills[1].score)
@@ -844,18 +844,68 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal(150, boardsAfter.boards.kill.global[1].score)
     assert.are.equal("new_phoenix", boardsAfter.boards.respawn.global[1].userId)
 
-    local store = LeaderboardStore.new(host)
+    local store = LeaderboardStore.new(host.storage, host.clock)
     host:set_board_tops({
       kill = { { rank = 1, userId = "direct_top", score = 300 } },
       respawn = {},
     })
     for _ = 1, Config.BOARD_FLUSH_TICKS - 1 do
-      local due = store:step_flush({}, 1.0, host)
+      local due = store:step_flush({}, 1.0, host.storage)
       assert.is_false(due)
     end
-    local due, flushRes = store:step_flush({}, 60.0, host)
+    local due, flushRes = store:step_flush({}, 60.0, host.storage)
     assert.is_true(due)
     assert.is_true(flushRes.skipped)
     assert.are.equal("direct_top", store.globalKillBoard[1].userId)
+  end)
+
+  it("LeaderboardStore 仅依赖 storage 与 clock 窄子端口即可拉榜、刷盘与抽取榜首悬赏 (#140)", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local writes = {}
+    local killTopRows = { { rank = 1, userId = "king_1", score = 88 } }
+    local storagePort = setmetatable({
+      save_board_scores = function(entries)
+        writes[#writes + 1] = entries
+        return true
+      end,
+      load_board_top = function(kind)
+        if kind == "kill" then
+          return killTopRows
+        end
+        return {}
+      end,
+    }, {
+      __index = function(_, key)
+        error("LeaderboardStore 不得访问非 storage 子端口字段: " .. tostring(key))
+      end,
+    })
+    local clockPort = setmetatable({
+      rand = function()
+        return 0.5
+      end,
+    }, {
+      __index = function(_, key)
+        error("LeaderboardStore 不得访问非 clock 子端口字段: " .. tostring(key))
+      end,
+    })
+
+    local store = LeaderboardStore.new(storagePort, clockPort)
+    assert.are.equal("king_1", store.globalKillBoard[1].userId)
+
+    local pA = { userId = "uA", name = "A", killCount = 0, respawnCount = 0 }
+    local pB = { userId = "uB", name = "B", killCount = 0, respawnCount = 0 }
+    store:on_player_join(pA, 1.0)
+    store:on_player_join(pB, 1.0)
+    pA.killCount = 1
+    store:on_kill(pA, pB, 2.0)
+
+    local flushRes = store:flush_dirty_batch({ uA = pA, uB = pB }, "close", 3.0, true)
+    assert.are.equal(1, flushRes.flushed)
+    assert.are.equal(1, #writes)
+    assert.are.equal("uA", writes[1][1].userId)
+
+    local rolled = store:roll_bounty_upgrade()
+    assert.is_number(rolled)
+    assert.is_true(rolled >= Config.LEADER_BOUNTY_UPGRADE_MIN and rolled <= Config.LEADER_BOUNTY_UPGRADE_MAX)
   end)
 end)
