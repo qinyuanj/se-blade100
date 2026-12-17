@@ -38,7 +38,7 @@ function CombatTestHelpers.spawn_kill_drop(host, rt, opts)
   end
   victim.health = 1
 
-  local ang = Geometry.base_angle(killer.anchor, host.now() + Config.FIXED_DT * 0.5)
+  local ang = Geometry.base_angle(killer.anchor, host.ports.clock.now() + Config.FIXED_DT * 0.5)
   host:set_player_position(killerId, x, y, z)
   host:set_player_position(victimId, x + 2.0 * math.cos(ang), y, z + 2.0 * math.sin(ang))
   host:tick_frames(rt, 1, dt)

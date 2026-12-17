@@ -368,7 +368,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / SeHost / 客户
 
   it("Runtime:on_gm_command 在 isStudio=false 或 nil 时一律返回 not_studio 且零状态变更、零下发", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 501 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "Alice")
     local p1 = rt:get_player("p1")
 
@@ -665,7 +665,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
 
   it("LeaderboardStore 对假人及真杀假人零 dirtyKillDelta/dirtyRespawnDelta/OrderedDataStore 污染，且保留 R-029b 榜首悬赏", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 502 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("real_1", "Hero")
     local pReal = rt:get_player("real_1")
@@ -675,7 +675,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     pReal.invulnerableEnd = 0.0
     pReal.protectedEnd = 0.0
 
-    local store = LeaderboardStore.new(host.storage, host.clock)
+    local store = LeaderboardStore.new(host.ports.storage, host.ports.clock)
     local dummyPlayer = { userId = "__gm_dummy_99", name = "Dummy99", isDummy = true, killCount = 5, respawnCount = 0 }
     local realPlayer = { userId = "r99", name = "Real99", killCount = 0, respawnCount = 0 }
     store:on_player_join(dummyPlayer, 1.0)
@@ -738,7 +738,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
 
   it("Economy 彻底禁止假人购买、暂停锁与永久资产持久化读写", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 503 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("real_1", "Hero")
     rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "normal" }, true)
 
@@ -757,7 +757,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_false(dummyPlayer.permDirty == true)
     assert.is_nil(eco.pendingDirty[dummyUid])
 
-    local flushOk, flushCount = eco:flush_player(dummyPlayer, host.storage)
+    local flushOk, flushCount = eco:flush_player(dummyPlayer, host.ports.storage)
     assert.is_true(flushOk)
     assert.are.equal(0, flushCount)
 
@@ -765,11 +765,11 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_false(buyRes.ok)
     assert.are.equal("dummy_forbidden", buyRes.reason)
 
-    local pauseRes = eco:pause_respawn_timer(dummyPlayer, host.now(), { goodsId = Config.GOODS_ID.KEEP_RESPAWN })
+    local pauseRes = eco:pause_respawn_timer(dummyPlayer, host.ports.clock.now(), { goodsId = Config.GOODS_ID.KEEP_RESPAWN })
     assert.is_false(pauseRes.ok)
     assert.are.equal("dummy_forbidden", pauseRes.reason)
 
-    local cancelRes = eco:cancel_respawn_pause(dummyPlayer, host.now())
+    local cancelRes = eco:cancel_respawn_pause(dummyPlayer, host.ports.clock.now())
     assert.is_false(cancelRes.ok)
     assert.are.equal("dummy_forbidden", cancelRes.reason)
 

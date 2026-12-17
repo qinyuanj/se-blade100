@@ -8,10 +8,10 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     local host = FakeHost.new({
       rand_seq = { 0.0, 0.999999 },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
-    local x, y, z = host.get_player_position("p1")
+    local x, y, z = host.ports.world.get_player_position("p1")
 
     assert.is_true(x >= -185.0 and x <= 185.0)
     assert.is_true(z >= -185.0 and z <= 185.0)
@@ -20,19 +20,19 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
   it("防贴脸空降在已有存活玩家时始终与最近敌方保持 >= SPAWN_SAFE_MIN_DIST", function()
     local host = FakeHost.new({ seed = 4101 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
-    local x1, _, z1 = host.get_player_position("p1")
+    local x1, _, z1 = host.ports.world.get_player_position("p1")
     rt:on_player_join("p2", "Bob")
 
-    local x2, _, z2 = host.get_player_position("p2")
+    local x2, _, z2 = host.ports.world.get_player_position("p2")
     assert.is_true(Geometry.xz_distance(x1, z1, x2, z2) >= Config.SPAWN_SAFE_MIN_DIST - 1e-6)
   end)
 
   it("出生保留跳跃、攀爬与默认滚动（仅禁抓举/前扑），眩晕期动态禁用 EggyRoll 且结束后恢复", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 7 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     local char = host:get_character("p1")
@@ -64,7 +64,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     p1.protectedEnd = 0
     p1.invulnerableEnd = 0
     p1.stunEnd = 13.0
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     assert.is_false(char.controller.states.Jumping)
     assert.is_false(char.controller.states.EggyRoll)
 
@@ -75,7 +75,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
   it("30Hz 步进 5s 后出生保护自动过期并关闭保护菲涅尔", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 9 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     host:tick_frames(rt, 149, 1 / 30)
@@ -93,7 +93,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
   it("30Hz 主循环单帧最多追 2 步且不重放溢出债务", function()
     local host = FakeHost.new({ start_time = 0.0 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     host:step(rt, 1.0)
     assert.are.equal(2, rt:get_tick())
@@ -104,7 +104,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
   it("Alive 离房或掉线立即销毁角色并清理会话且不计入任何人的击杀数 (R-053)", function()
     local host = FakeHost.new({ start_time = 2.0, seed = 11 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
@@ -124,14 +124,22 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.are.equal(1, #host:get_destroyed_history())
   end)
 
-  it("Runtime 与全部服务端协作层严格仅经五领域分组子端口访问宿主，绝不触碰顶层扁平键 (#140)", function()
+  it("Runtime 与全部服务端协作层严格仅经五领域分组子端口访问宿主，且 FakeHost 控制句柄与纯端口表彻底分离 (#140/#142)", function()
     local fake = FakeHost.new({ start_time = 5.0, seed = 140 })
+    assert.is_nil(getmetatable(fake.ports))
+    assert.is_nil(getmetatable(fake))
+    assert.is_nil(fake.now)
+    assert.is_nil(fake.ports.now)
+    assert.has_error(function()
+      Runtime.new(fake)
+    end)
+
     local strictGroupedHost = setmetatable({
-      clock = fake.clock,
-      world = fake.world,
-      net = fake.net,
-      storage = fake.storage,
-      platform = fake.platform,
+      clock = fake.ports.clock,
+      world = fake.ports.world,
+      net = fake.ports.net,
+      storage = fake.ports.storage,
+      platform = fake.ports.platform,
     }, {
       __index = function(_, key)
         error("Runtime/协作层禁止访问顶层扁平宿主键: " .. tostring(key))

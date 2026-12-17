@@ -349,7 +349,7 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
 
   it("每 2.0s 节流补刷冰封并按在线人数伸缩目标数，且全在安全区、不重叠不贴脸", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     for i = 1, 10 do
       rt:on_player_join("p" .. i, "P" .. i)
@@ -377,7 +377,7 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
         assert.are.equal(80, b.maxHp)
       end
       for i = 1, 10 do
-        local px, py, pz = host.get_player_position("p" .. i)
+        local px, py, pz = host.ports.world.get_player_position("p" .. i)
         if Geometry.height_diff_ok(b.y, py) then
           assert.is_true(Geometry.xz_distance(b.x, b.z, px, pz) >= Config.ICE_MIN_PLAYER_DIST - 1e-9)
         end
@@ -412,7 +412,7 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     for id, b in pairs(crowdedBlocks) do
       if not existingIceIds[id] then
         for i = 1, 50 do
-          local px, py, pz = host.get_player_position("p" .. i)
+          local px, py, pz = host.ports.world.get_player_position("p" .. i)
           if Geometry.height_diff_ok(b.y, py) then
             assert.is_true(Geometry.xz_distance(b.x, b.z, px, pz) >= Config.ICE_MIN_PLAYER_DIST - 1e-9)
           end
@@ -475,7 +475,7 @@ describe("blade100 swept blade vs ice block & cooldown (R-020)", function()
 
   it("出生保护期间允许正常破冰，按 bladeMaxDur 扣冰封血量且不耗自身刀耐久，遵守 0.20s 冷却与 2.5m 高度差", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("seed_bot", "Seed")
     host:tick_frames(rt, 60, 1 / 30)
@@ -487,7 +487,7 @@ describe("blade100 swept blade vs ice block & cooldown (R-020)", function()
 
     rt:on_player_join("p1", "Alice")
     local char1 = host:get_character("p1")
-    assert.is_true(char1.attrs.B_ProtectedEnd > host.now())
+    assert.is_true(char1.attrs.B_ProtectedEnd > host.ports.clock.now())
     assert.are.equal(0.0, char1.attrs.B_InvulnerableEnd)
 
     host:set_player_position("p1", normalIce.x - 2.0, normalIce.y + 2.6, normalIce.z)
@@ -533,7 +533,7 @@ describe("blade100 ice break ownership & deterministic tie-break (R-021)", funct
 
   it("同帧多人造成致命一击时优先归属扫掠最早命中者（无视 UserId 大小与入场顺序）", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("seed_bot", "Seed")
     host:tick_frames(rt, 60, 1 / 30)
@@ -585,7 +585,7 @@ describe("blade100 ice break ownership & deterministic tie-break (R-021)", funct
 
   it("同帧扫掠命中时间相等时按 UserId 字典序唯一归属破冰者并生成世界掉落物", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("seed_bot", "Seed")
     host:tick_frames(rt, 60, 1 / 30)
@@ -626,7 +626,7 @@ end)
 describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~003, R-010, R-013, R-030, R-035)", function()
   local function setup_arena_with_ice(kindWanted)
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("seed_bot", "Seed")
     host:tick_frames(rt, 60, 1 / 30)
     rt:on_player_leave("seed_bot")
@@ -786,8 +786,8 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
       omegaRad = p1.anchor.omegaRad,
     }
     host:tick_frames(rt, 1, 1 / 30)
-    local expectedTheta = Geometry.base_angle(oldAnchor, host.now())
-    local afterTheta = Geometry.base_angle(p1.anchor, host.now())
+    local expectedTheta = Geometry.base_angle(oldAnchor, host.ports.clock.now())
+    local afterTheta = Geometry.base_angle(p1.anchor, host.ports.clock.now())
     assert.are.equal(90, p1.stats.bladeSpeedDeg)
     assert.is_true(Geometry.angle_diff(expectedTheta, afterTheta) < 1e-6)
     assert.is_near(math.rad(90), char1.attrs.B_Omega, 1e-9)
@@ -811,7 +811,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     p1.health = 600
     p1.blades[1] = 3
     p1.blades[3] = 0
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     assert.are.equal(3, char1.attrs.B_Mask)
     break_ice_with_reward(host, rt, "p1", normalList[5], "upgrade", "walk_speed", Config.UPGRADE_TYPE.WALK_SPEED)
     assert.is_nil(host:get_ice_blocks()[normalList[5].id])
@@ -820,25 +820,25 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
 
     -- 1.2 拾取任意主动道具也立即恢复 1 把碎刀并清重铸计时
     p1.blades[3] = 0
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     break_ice_with_reward(host, rt, "p1", normalList[6], "held", Config.HELD_ITEM.TELEPORT, nil)
     assert.are.equal("Teleport", char1.attrs.B_HeldItem)
     assert.are.equal(7, char1.attrs.B_Mask)
 
     p1.blades[2] = 0
     p1.blades[3] = 0
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     break_ice_with_reward(host, rt, "p1", normalList[7], "held", Config.HELD_ITEM.POTION, nil)
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
     assert.are.equal(3, char1.attrs.B_Mask)
 
     for _ = 1, 19 do
-      Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
     assert.are.equal(Config.MAX_LEVEL, p1.stats.bladeLevel)
     p1.health = 80
     p1.blades[3] = 0
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     break_ice_with_reward(host, rt, "p1", normalList[8], "upgrade", "blade_level", Config.UPGRADE_TYPE.BLADE_LEVEL)
     assert.are.equal(Config.MAX_LEVEL, char1.attrs.B_Level)
     assert.are.equal(7, char1.attrs.B_Mask)
@@ -873,11 +873,11 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
 
     host:tick_frames(rt, 30, 1 / 30)
     for _ = 1, 3 do
-      Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
-    p1.slowEnd = host.now() + 10.0
+    p1.slowEnd = host.ports.clock.now() + 10.0
     p1.stats = Stats.compute(p1.permStats, p1.runStats, true)
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
     assert.is_true(char1.controller.states.Jumping)
 
@@ -889,66 +889,66 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
     assert.is_true(char1.controller.states.Jumping)
     assert.is_near(6.0, char1.controller.walkSpeed, 1e-9)
-    local remain1 = char1.attrs.B_InvulnerableEnd - host.now()
+    local remain1 = char1.attrs.B_InvulnerableEnd - host.ports.clock.now()
     assert.is_near(10.0, remain1, 0.25)
     assert.is_true(remain1 <= 10.0 + 1e-9)
 
     break_ice_with_reward(host, rt, "p1", rareList[2], "held", Config.HELD_ITEM.INVULNERABLE_SHIELD, nil)
     local cast2 = rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
     assert.is_true(cast2.used)
-    local remain2 = char1.attrs.B_InvulnerableEnd - host.now()
+    local remain2 = char1.attrs.B_InvulnerableEnd - host.ports.clock.now()
     assert.is_near(15.0, remain2, 0.25)
     assert.is_true(remain2 <= 15.0 + 1e-9)
   end)
 
   it("v1.2 单把回刀规则：多把碎刀拾取强化/主动道具均仅修 1 把、受损刀修最残 1 把、全碎拾取取消重铸", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6501 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "Alice")
     local p1 = rt:get_player("p1")
     local char1 = host:get_character("p1")
 
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
     assert.are.equal(4, p1.stats.bladeCount)
     p1.blades = { 10, 0, 0, 0 }
-    rt:sync_player(p1, host.now())
+    rt:sync_player(p1, host.ports.clock.now())
 
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_SPEED, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now())
     assert.same({ 10, 10, 0, 0 }, p1.blades)
 
     Stats.apply_held_item(p1, Config.HELD_ITEM.SPEED_BOOST, { repairOneBlade = true })
     assert.same({ 10, 10, 10, 0 }, p1.blades)
 
     p1.blades = { 10, 0, 0, 0 }
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     assert.are.equal(20, p1.stats.bladeMaxDur)
     assert.same({ 20, 20, 0, 0 }, p1.blades)
 
     p1.blades = { 20, 6, 14, 20 }
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.WALK_SPEED, host.ports.clock.now())
     assert.same({ 20, 20, 14, 20 }, p1.blades)
 
     p1.blades = { 20, 0, 0, 0 }
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
     assert.are.equal(5, p1.stats.bladeCount)
     assert.same({ 20, 20, 0, 0, 20 }, p1.blades)
 
     p1.blades = { 0, 0, 0, 0, 0 }
-    p1.reforgeEnd = host.now() + Config.REFORGE_DURATION
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    p1.reforgeEnd = host.ports.clock.now() + Config.REFORGE_DURATION
+    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
     assert.are.equal(6, p1.stats.bladeCount)
     assert.same({ 20, 0, 0, 0, 0, 20 }, p1.blades)
     assert.are.equal(0.0, p1.reforgeEnd)
 
     for _ = 1, Config.MAX_BLADE_COUNT do
-      Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+      Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
     end
     assert.are.equal(Config.MAX_BLADE_COUNT, p1.stats.bladeCount)
     for i = 1, Config.MAX_BLADE_COUNT do
       p1.blades[i] = (i == 1) and 20 or 0
     end
-    local countOverflow = Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
+    local countOverflow = Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
     assert.is_true(countOverflow.overflow)
     assert.are.equal(2, Stats.count_alive_blades(p1))
     assert.are.equal(20, p1.blades[1])
@@ -973,9 +973,9 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     for i = 1, p1.stats.bladeCount do
       p1.blades[i] = 0
     end
-    p1.reforgeEnd = host.now() + Config.REFORGE_DURATION
+    p1.reforgeEnd = host.ports.clock.now() + Config.REFORGE_DURATION
     assert.are.equal(0, Stats.count_alive_blades(p1))
-    assert.is_true(p1.reforgeEnd > host.now())
+    assert.is_true(p1.reforgeEnd > host.ports.clock.now())
 
     host:set_player_position("p1", spawnedDrop.x, spawnedDrop.y, spawnedDrop.z)
 

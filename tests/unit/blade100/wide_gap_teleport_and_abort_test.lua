@@ -11,7 +11,7 @@ local function step_sim_ticks(host, rt, count, onTick)
   local dt = Config.FIXED_DT
   for i = 1, count do
     host:advance(dt)
-    host.step_physics(dt, rt)
+    host:step_physics(dt, rt)
     rt:on_step(dt)
     if onTick and onTick(i) == true then
       break
@@ -32,7 +32,7 @@ local function spawn_drop_3d(rt, host, x, y, z, rewardKind, rewardId)
     z = z,
     pickupLockSec = 0.0,
     ttlSec = 90.0,
-  }, host.now())
+  }, host.ports.clock.now())
 end
 
 local function setup_observer(rt, host, x, y, z)
@@ -47,7 +47,7 @@ end
 describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)", function()
   it("持有传送符的 elite 精准跃过全部 3 组 8.0m 宽断隙（含 L0->北岛->4.5m跳滚->中心岛->8.0m传送南孤岛串联）", function()
     local host1 = FakeHost.new({ start_time = 0.0, seed = 11211 })
-    local rt1 = Runtime.new(host1, { aiEnabled = true })
+    local rt1 = Runtime.new(host1.ports, { aiEnabled = true })
     rt1:set_ai_target_population(0)
     setup_observer(rt1, host1, -12.0, 0.0, 22.0)
 
@@ -64,7 +64,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
 
     local reachedThrone = false
     step_sim_ticks(host1, rt1, 140, function()
-      local bx, by, bz = host1.get_player_position(eliteThrone.userId)
+      local bx, by, bz = host1.ports.world.get_player_position(eliteThrone.userId)
       assert.is_true(by >= 7.05, string.format("eliteThrone fell off L2 wide gap: (%.2f, %.2f, %.2f)", bx, by, bz))
       assert.is_false(bx > -14.95 and bx < -7.05, string.format("eliteThrone entered L2 chasm mid-air without teleport: x=%.2f", bx))
       if bx >= -7.0 and by >= 7.10 and rt1:get_world_drops()[throneDrop.id] == nil then
@@ -76,7 +76,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.are.equal("", eliteThrone.heldItem)
 
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11212 })
-    local rt2 = Runtime.new(host2, { aiEnabled = true })
+    local rt2 = Runtime.new(host2.ports, { aiEnabled = true })
     rt2:set_ai_target_population(0)
     setup_observer(rt2, host2, -55.0, 0.0, 32.0)
 
@@ -93,7 +93,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
 
     local reachedNw = false
     step_sim_ticks(host2, rt2, 140, function()
-      local bx, by, bz = host2.get_player_position(eliteNw.userId)
+      local bx, by, bz = host2.ports.world.get_player_position(eliteNw.userId)
       assert.is_true(by >= 3.45, string.format("eliteNw fell off NW wide gap: (%.2f, %.2f, %.2f)", bx, by, bz))
       assert.is_false(bx < -53.05 and bx > -60.95, string.format("eliteNw walked into NW chasm: x=%.2f", bx))
       if bx <= -61.0 and bx >= -67.0 and by >= 3.50 and rt2:get_world_drops()[nwDrop.id] == nil then
@@ -105,13 +105,13 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.are.equal("", eliteNw.heldItem)
 
     local host3 = FakeHost.new({ start_time = 0.0, seed = 11213 })
-    local rt3 = Runtime.new(host3, { aiEnabled = true })
+    local rt3 = Runtime.new(host3.ports, { aiEnabled = true })
     rt3:set_ai_target_population(0)
     -- 隔离随机自然补冰，避免 sw_island_nw 恰好刷出稀有冰吸引 bot 偏离本用例要测的多跳串联链路
     rt3.arena.step_ice_refill = function() return 0, false, 0 end
     setup_observer(rt3, host3, -45.0, 0.0, 48.0)
 
-    local southIce = rt3.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 67.5, host3.rand)
+    local southIce = rt3.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 67.5, host3.ports.clock.rand)
     local eliteCombo = rt3:spawn_bot({
       tier = "elite",
       archetype = "farmer",
@@ -126,7 +126,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     local crossedNarrowToCenter = false
     local teleportedToSouth = false
     step_sim_ticks(host3, rt3, 300, function()
-      local bx, by, bz = host3.get_player_position(eliteCombo.userId)
+      local bx, by, bz = host3.ports.world.get_player_position(eliteCombo.userId)
       if bz >= 40.5 and bz <= 46.5 and by >= 3.45 then
         climbedNorth = true
       end
@@ -149,11 +149,11 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
 
   it("抵达 8.0m 起跳边缘前失去传送符时立即中止跨隙承诺并留在安全区或重新选路，绝不坠崖", function()
     local hostA = FakeHost.new({ start_time = 0.0, seed = 11214 })
-    local rtA = Runtime.new(hostA, { aiEnabled = true })
+    local rtA = Runtime.new(hostA.ports, { aiEnabled = true })
     rtA:set_ai_target_population(0)
     setup_observer(rtA, hostA, -10.0, 0.0, 24.0)
 
-    rtA.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, hostA.rand)
+    rtA.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, hostA.ports.clock.rand)
     local eliteAbortL2 = rtA:spawn_bot({
       tier = "elite",
       archetype = "farmer",
@@ -168,7 +168,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     local strippedTeleport = false
     local abortedCleanly = false
     step_sim_ticks(hostA, rtA, 180, function()
-      local bx, by, bz = hostA.get_player_position(eliteAbortL2.userId)
+      local bx, by, bz = hostA.ports.world.get_player_position(eliteAbortL2.userId)
       local st = rtA.botManager.bots[eliteAbortL2.userId].aiState
       if st.gapPortal and st.gapPortal.id == "gap_l2_pad_to_throne" then
         hadCommittedWideGap = true
@@ -191,12 +191,12 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_true(abortedCleanly, "expected eliteAbortL2 to clear wide gap commitment immediately after losing TELEPORT")
 
     local hostB = FakeHost.new({ start_time = 0.0, seed = 11215 })
-    local rtB = Runtime.new(hostB, { aiEnabled = true })
+    local rtB = Runtime.new(hostB.ports, { aiEnabled = true })
     rtB:set_ai_target_population(0)
     setup_observer(rtB, hostB, -45.0, 0.0, 48.0)
 
-    rtB.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 67.5, hostB.rand)
-    local eastFallbackIce = rtB.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, -43.5, SpatialTopology.L1_Y, 54.0, hostB.rand)
+    rtB.arena:spawn_gm_ice(Config.ICE_KIND.RARE, -54.0, SpatialTopology.L1_Y, 67.5, hostB.ports.clock.rand)
+    local eastFallbackIce = rtB.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, -43.5, SpatialTopology.L1_Y, 54.0, hostB.ports.clock.rand)
     local eliteAbortSw = rtB:spawn_bot({
       tier = "elite",
       archetype = "farmer",
@@ -210,7 +210,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     local strippedSw = false
     local hitEastFallback = false
     step_sim_ticks(hostB, rtB, 220, function()
-      local bx, by, bz = hostB.get_player_position(eliteAbortSw.userId)
+      local bx, by, bz = hostB.ports.world.get_player_position(eliteAbortSw.userId)
       if (not strippedSw) and bz > 54.2 then
         strippedSw = true
         eliteAbortSw.heldItem = ""
@@ -264,11 +264,11 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_near(0.0, d2.castDirZ, 1e-4)
 
     local host = FakeHost.new({ start_time = 0.0, seed = 11222 })
-    local rt = Runtime.new(host, { aiEnabled = true })
+    local rt = Runtime.new(host.ports, { aiEnabled = true })
     rt:set_ai_target_population(0)
     local obs = setup_observer(rt, host, -12.0, 0.0, 20.0)
 
-    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, host.rand)
+    rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, host.ports.clock.rand)
     local lod2Caster = rt:spawn_bot({ tier = "elite", archetype = "farmer", x = -20.5, y = SpatialTopology.L2_Y, z = -1.2 })
     lod2Caster.protectedEnd = 0.0
     lod2Caster.heldItem = HELD_ITEM.TELEPORT
@@ -300,8 +300,8 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     local loserAborted = false
     for _ = 1, 90 do
       step_sim_ticks(host, rt, 1)
-      local cx, cy, _ = host.get_player_position(lod2Caster.userId)
-      local lx, ly, _ = host.get_player_position(lod2Loser.userId)
+      local cx, cy, _ = host.ports.world.get_player_position(lod2Caster.userId)
+      local lx, ly, _ = host.ports.world.get_player_position(lod2Loser.userId)
       if stLoser.gapPhase == 0 and stLoser.gapPortal == nil then
         loserAborted = true
       end

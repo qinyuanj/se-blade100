@@ -707,12 +707,14 @@ describe("repo mechanical contracts", function()
     assert.is_function(ServerAppApi.start)
     assert.are.same({ "Runtime", "SeHost", "start" }, sorted_keys(ServerAppApi))
 
-    -- 校验服务端宿主 Seam 按五领域（clock/world/net/storage/platform）分组且 SeHost 与 FakeHost 100% 同构 (#140)
+    -- 校验服务端宿主 Seam 按五领域（clock/world/net/storage/platform）分组，
+    -- 且 SeHost 与传入 Runtime 的 FakeHost 纯宿主端口对象（fake.ports）100% 同构、无测试辅助混入、无过渡扁平别名 (#140/#142)
     local SeHostTestEnv = require("tests.support.se_host_test_env")
     local FakeHost = require("tests.support.fake_host")
     local seEnv = SeHostTestEnv.create()
     local seHost = ServerAppApi.SeHost.create(seEnv)
     local expectedServerPorts = { "clock", "net", "platform", "storage", "world" }
+    assert.is_nil(getmetatable(seHost), "SeHost 返回的宿主端口表不得挂载隐式 metatable")
     assert.are.same(
       expectedServerPorts,
       sorted_keys(seHost),
@@ -723,20 +725,42 @@ describe("repo mechanical contracts", function()
     assert.is_function(seHost.world.set_climb_enabled, "ADR-0003: world 子端口须保留按单位动态开关攀爬 set_climb_enabled")
     assert.is_function(seHost.world.roll_player, "ADR-0003: world 子端口须保留触发翻滚 roll_player")
 
-    local fakeHost = FakeHost.new()
+    local fakeCtrl = FakeHost.new()
+    local fakePorts = fakeCtrl.ports
+    assert.is_table(fakePorts, "FakeHost 须通过 .ports 显式暴露传入 Runtime 的纯宿主端口对象")
+    assert.is_nil(getmetatable(fakePorts), "FakeHost.ports 不得挂载 metatable 或隐藏扁平别名")
+    assert.is_nil(getmetatable(fakeCtrl), "FakeHost 测试控制句柄不得保留过渡期扁平别名 metatable")
+    assert.are.same(
+      expectedServerPorts,
+      sorted_keys(fakePorts),
+      "FakeHost.ports 顶层仅允许暴露 clock/world/net/storage/platform 五个领域子端口，不得混入任何测试辅助方法"
+    )
+    assert.is_nil(fakePorts.step_physics, "测试仿真步进 step_physics 不得混入纯宿主端口对象 FakeHost.ports")
+    assert.is_function(fakeCtrl.step_physics, "测试仿真步进 step_physics 须归属 FakeHost 测试控制句柄")
+    assert.has_error(function()
+      ServerAppApi.Runtime.new(fakeCtrl)
+    end, "Runtime.new 需要按 clock/world/net/storage/platform 分组的服务端宿主")
+    assert.is_table(ServerAppApi.Runtime.new(fakePorts))
+
     for _, subPort in ipairs(expectedServerPorts) do
+      assert.is_nil(
+        fakeCtrl[subPort],
+        "FakeHost 测试控制句柄顶层不得重复挂载子端口 " .. subPort .. "（防止误将控制句柄当作宿主端口传入 Runtime）"
+      )
       assert.is_table(seHost[subPort], "SeHost 缺失领域子端口: " .. subPort)
-      assert.is_table(fakeHost[subPort], "FakeHost 缺失领域子端口: " .. subPort)
+      assert.is_table(fakePorts[subPort], "FakeHost.ports 缺失领域子端口: " .. subPort)
       local seMethods = sorted_keys(seHost[subPort])
-      local fakeMethods = sorted_keys(fakeHost[subPort])
+      local fakeMethods = sorted_keys(fakePorts[subPort])
       assert.are.same(
         seMethods,
         fakeMethods,
-        "SeHost 与 FakeHost 的 " .. subPort .. " 端口方法集合须 100% 同构"
+        "SeHost 与 FakeHost.ports 的 " .. subPort .. " 端口方法集合须 100% 同构"
       )
       for _, methodName in ipairs(seMethods) do
         assert.is_function(seHost[subPort][methodName], "SeHost." .. subPort .. "." .. methodName .. " 须为函数")
-        assert.is_function(fakeHost[subPort][methodName], "FakeHost." .. subPort .. "." .. methodName .. " 须为函数")
+        assert.is_function(fakePorts[subPort][methodName], "FakeHost.ports." .. subPort .. "." .. methodName .. " 须为函数")
+        assert.is_nil(fakePorts[methodName], "FakeHost.ports 禁止暴露旧扁平宿主方法别名: " .. methodName)
+        assert.is_nil(fakeCtrl[methodName], "FakeHost 测试控制句柄禁止暴露旧扁平宿主方法别名: " .. methodName)
       end
     end
 

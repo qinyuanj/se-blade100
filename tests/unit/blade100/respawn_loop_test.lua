@@ -31,7 +31,7 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
   local guard = 0
   while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
     guard = guard + 1
-    local now = host.now()
+    local now = host.ports.clock.now()
     local immuneEnd = math.max(
       killer.invulnerableEnd or 0.0,
       killer.protectedEnd or 0.0,
@@ -88,13 +88,13 @@ end)
 describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)", function()
   it("生命归零转入死亡状态：隐藏刀阵、清除增益控制、保存死亡快照、启动 8s 倒计时并驱动客户端实时展示", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 601 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
     local cHost = MemoryWorldFxAdapter.new({
       local_user_id = "victim",
-      get_server_time = function() return host.now() end,
+      get_server_time = function() return host.ports.clock.now() end,
       get_local_position = function()
         local char = host:get_character("victim")
         if char then
@@ -133,15 +133,15 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     })
     local hud = renderer.hud
 
-    local origSendUi = host.send_ui
-    host.send_ui = function(uid, payload)
+    local origSendUi = host.ports.net.send_ui
+    host.ports.net.send_ui = function(uid, payload)
       origSendUi(uid, payload)
       if uid == "victim" then
         hud:on_state_message(payload)
       end
     end
-    local origBroadcastFx = host.broadcast_fx
-    host.broadcast_fx = function(events)
+    local origBroadcastFx = host.ports.net.broadcast_fx
+    host.ports.net.broadcast_fx = function(events)
       origBroadcastFx(events)
       hud:on_fx_message({ events = events })
     end
@@ -152,11 +152,11 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     local victim = rt:get_player("victim")
 
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
-    Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
+    Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+    Stats.apply_upgrade(victim, Config.UPGRADE_TYPE.WALK_SPEED, host.ports.clock.now())
     Stats.apply_held_item(victim, Config.HELD_ITEM.TELEPORT)
 
     host:set_player_position("killer", -160.0, 2.0, 160.0)
@@ -165,7 +165,7 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     Stats.apply_held_item(killer, Config.HELD_ITEM.SNOWBALL)
     host:set_player_position("killer", 150.0, 2.0, -160.0)
     rt:on_intent("killer", { kind = "UseHeldItem" })
-    assert.is_true(host:get_character("victim").attrs.B_SlowEnd > host.now())
+    assert.is_true(host:get_character("victim").attrs.B_SlowEnd > host.ports.clock.now())
 
     frameCb()
     local anyBladeVisibleBefore = false
@@ -176,7 +176,7 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
     assert.is_true(createdHeld[1].visible)
 
     kill_by_pvp(host, rt, "killer", "victim")
-    local deathTime = host.now()
+    local deathTime = host.ports.clock.now()
     local charV = host:get_character("victim")
 
     assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
@@ -244,7 +244,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
         },
       },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     local HudTestHelpers = require("tests.support.hud_test_helpers")
     local tips = {}
@@ -252,15 +252,15 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
       localUserId = "hero",
       on_fx = HudTestHelpers.make_fx_tip_collector(tips),
     })
-    local origSendUi = host.send_ui
-    host.send_ui = function(uid, payload)
+    local origSendUi = host.ports.net.send_ui
+    host.ports.net.send_ui = function(uid, payload)
       origSendUi(uid, payload)
       if uid == "hero" then
         hud:on_state_message(payload)
       end
     end
-    local origBroadcastFx = host.broadcast_fx
-    host.broadcast_fx = function(events)
+    local origBroadcastFx = host.ports.net.broadcast_fx
+    host.ports.net.broadcast_fx = function(events)
       origBroadcastFx(events)
       hud:on_fx_message({ events = events })
     end
@@ -278,14 +278,14 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.are.equal(600, hero.health)
 
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LENGTH, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LENGTH, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.WALK_SPEED, host.ports.clock.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.POTION)
     assert.are.equal(4, hero.stats.bladeLevel)
     assert.are.equal(3, hero.stats.bladeCount)
@@ -315,7 +315,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     host:set_rand_seq(randSeq)
 
     host:tick_frames(rt, 1, 1 / 30)
-    local respawnNow = host.now()
+    local respawnNow = host.ports.clock.now()
 
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
     assert.are.equal(1, hero.respawnCount)
@@ -330,8 +330,8 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     assert.same({ 20, 20 }, hero.blades)
     assert.are.equal(0.0, hero.reforgeEnd)
 
-    local hx, _, hz = host.get_player_position("hero")
-    local kx, _, kz = host.get_player_position("killer")
+    local hx, _, hz = host.ports.world.get_player_position("hero")
+    local kx, _, kz = host.ports.world.get_player_position("killer")
     assert.is_true(Geometry.xz_distance(hx, hz, kx, kz) >= Config.SPAWN_SAFE_MIN_DIST - 1e-6)
     assert.are.equal("Alive", charH.attrs.B_State)
     assert.are.equal(3, charH.attrs.B_Mask)
@@ -381,7 +381,7 @@ end)
 describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", function()
   it("Dead 状态掉线或离房彻底清理倒计时、快照与宿主角色，不影响其他玩家；重新进房重置复活次数为 0", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 603 })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("leaver", "L")
@@ -391,9 +391,9 @@ describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", func
     local leaver = rt:get_player("leaver")
     local stayer = rt:get_player("stayer")
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
-    Stats.apply_upgrade(leaver, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+    Stats.apply_upgrade(leaver, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     Stats.apply_held_item(leaver, Config.HELD_ITEM.TELEPORT)
 
     kill_by_pvp(host, rt, "killer", "leaver", { "stayer" })
@@ -455,14 +455,14 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
         },
       },
     })
-    local rt = Runtime.new(host)
+    local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
     local killer = rt:get_player("killer")
     local hero = rt:get_player("hero")
     for _ = 1, 9 do
-      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
+      Stats.apply_upgrade(killer, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
     end
 
     for i = 1, 26 do
@@ -470,17 +470,17 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
       local expectedWait = math.min(60.0, 8.0 + (i - 1) * 2.0)
       assert.is_near(expectedWait, hero.respawnRemain, 1e-6)
       if i < 26 then
-        local res = rt:respawn_player("hero", Config.RESPAWN_MODE.AUTO, host.now())
+        local res = rt:respawn_player("hero", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
         assert.is_true(res.respawned)
       end
     end
 
     assert.is_near(58.0, hero.respawnRemain, 1e-6)
-    rt:respawn_player("hero", Config.RESPAWN_MODE.AUTO, host.now())
+    rt:respawn_player("hero", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
     assert.are.equal(26, hero.respawnCount)
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.ports.clock.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.SNOWBALL)
 
     hero.blades = { 0, 0, 0, 0 }
@@ -497,18 +497,18 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, hero.runStats)
     assert.are.equal("", hero.heldItem)
     assert.is_not_nil(hero.deathSnapshot)
-    assert.is_near(host.now(), hero.deathSnapshot.autoRespawnAt, 1e-6)
+    assert.is_near(host.ports.clock.now(), hero.deathSnapshot.autoRespawnAt, 1e-6)
     assert.are.equal(Config.RESPAWN_MODE.AUTO, hero.deathSnapshot.respawnMode)
     assert.are.equal(1, hero.deathSnapshot.runStats.lv)
     assert.are.equal(1, hero.deathSnapshot.runStats.hp)
     assert.are.equal("Snowball", hero.deathSnapshot.heldItem)
 
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.now())
-    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
+    Stats.apply_upgrade(hero, Config.UPGRADE_TYPE.MAX_HEALTH, host.ports.clock.now())
     Stats.apply_held_item(hero, Config.HELD_ITEM.FLASHBANG)
     kill_by_pvp(host, rt, "killer", "hero")
 
-    local keepRes = rt:respawn_player("hero", Config.RESPAWN_MODE.KEEP, host.now())
+    local keepRes = rt:respawn_player("hero", Config.RESPAWN_MODE.KEEP, host.ports.clock.now())
     assert.is_true(keepRes.respawned)
     assert.are.equal(Config.RESPAWN_MODE.KEEP, keepRes.mode)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, hero.state)
@@ -518,7 +518,7 @@ describe("blade100 #7/#8 reservation, 60s cap & SeHost respawn loop wiring", fun
     assert.are.equal(600, hero.health)
     assert.same({ 30, 30, 30 }, hero.blades)
     assert.are.equal("Flashbang", hero.heldItem)
-    assert.is_near(host.now() + 5.0, hero.protectedEnd, 1e-6)
+    assert.is_near(host.ports.clock.now() + 5.0, hero.protectedEnd, 1e-6)
     assert.are.equal(0.0, hero.invulnerableEnd)
   end)
 
