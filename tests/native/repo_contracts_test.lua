@@ -764,9 +764,46 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 校验 Runtime 统一只读快照入口并防止已清理的零引用僵尸与低频转发方法回流 (#143)
-    assert.is_function(ServerAppApi.Runtime.get_room_snapshot, "Runtime 须提供统一只读房间快照 get_room_snapshot")
-    assert.is_function(ServerAppApi.Runtime.get_player_snapshot, "Runtime 须提供单参与者只读快照 get_player_snapshot")
+    -- 锁定 Runtime 最终公开方法表面为 11 个方法的严格白名单（8 房间生命周期/事件 + 2 受控只读快照 + 1 受控房间级控制），
+    -- 防止僵尸方法、细粒度探针、多余转发或内部步进函数泄露回流 (#143/#146)
+    local runtimePublicMethods = {}
+    for k, v in pairs(ServerAppApi.Runtime) do
+      if k ~= "__index" and type(v) == "function" then
+        runtimePublicMethods[#runtimePublicMethods + 1] = k
+      end
+    end
+    table.sort(runtimePublicMethods)
+    assert.are.same({
+      "get_player_snapshot",
+      "get_room_snapshot",
+      "new",
+      "on_close",
+      "on_gm_command",
+      "on_intent",
+      "on_player_join",
+      "on_player_leave",
+      "on_purchase_completed",
+      "on_step",
+      "spawn_bot",
+    }, runtimePublicMethods, "Runtime 公开方法表面须严格收敛为 8 房间生命周期/事件入口 + 2 只读快照 + spawn_bot")
+    assert.are.same(
+      {
+        "__index",
+        "get_player_snapshot",
+        "get_room_snapshot",
+        "new",
+        "on_close",
+        "on_gm_command",
+        "on_intent",
+        "on_player_join",
+        "on_player_leave",
+        "on_purchase_completed",
+        "on_step",
+        "spawn_bot",
+      },
+      sorted_keys(ServerAppApi.Runtime),
+      "Runtime 表不得挂出除 __index 与 11 个白名单方法外的任何公开字段"
+    )
     for _, removedMethod in ipairs({
       "get_real_player_count",
       "set_ai_enabled",
@@ -778,17 +815,39 @@ describe("repo mechanical contracts", function()
       "despawn_bot_entity",
       "remove_bot",
       "flush_leaderboards",
+      "get_tick",
+      "get_player",
+      "get_player_count",
+      "get_bot_count",
+      "get_dummy_count",
+      "get_ice_blocks",
+      "get_ice_block_count",
+      "get_world_drops",
+      "get_world_drop_count",
+      "get_leader_user_id",
+      "sync_player",
+      "respawn_player",
+      "set_ai_target_population",
+      "_step_tick",
     }) do
       assert.is_nil(
         ServerAppApi.Runtime[removedMethod],
-        "Runtime 禁止重新暴露已删除的零引用僵尸或低频转发方法: " .. removedMethod
+        "Runtime 禁止重新暴露已移除的僵尸方法、细粒度探针、多余转发或内部函数: " .. removedMethod
       )
     end
-    local seHostSrc = strip_comments_only(read_text("server/app/se_host.lua"))
-    assert.is_nil(
-      seHostSrc:match("runtime:get_player%s*%("),
-      "server/app/se_host.lua 不得调用已废弃探针 runtime:get_player，须改用公开只读快照"
-    )
+    local serverAppApiSrc = strip_comments_only(read_text("server/app/api.lua"))
+    for _, privateMod in ipairs({
+      "server.app.room_snapshot",
+      "server.app.subsystem_ports",
+      "server.app.session_lifecycle",
+      "server.app.combat_settlement",
+      "server.app.sync_broadcast",
+    }) do
+      assert.is_nil(
+        serverAppApiSrc:match('require%s*%(?%s*["\']' .. privateMod:gsub("%.", "%%.") .. '["\']'),
+        "server/app/api.lua 不得直接引用或导出内部协作单元: " .. privateMod
+      )
+    end
 
     local WorldFxApi = require("client.world_fx.api")
     assert.are.same({ "BladeRenderer", "FxPlayer", "LeaderTracker", "SeWorldAdapter" }, sorted_keys(WorldFxApi))

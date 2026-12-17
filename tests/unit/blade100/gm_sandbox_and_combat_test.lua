@@ -653,7 +653,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local stopPatrolRes = rt:on_gm_command("op", { action = "dummy_action", op = "toggle_patrol" }, true)
     assert.is_true(stopPatrolRes.ok)
     assert.is_false(stopPatrolRes.patrolEnabled)
-    assert.is_not_true(rt:get_player_snapshot(dUid).patrolEnabled)
+    assert.is_false(rt:get_player_snapshot(dUid).patrolEnabled)
     local stopX, _, stopZ = host.ports.world.get_player_position(dUid)
     host:tick_frames(rt, 10, 1 / 30)
     local afterStopX, _, afterStopZ = host.ports.world.get_player_position(dUid)

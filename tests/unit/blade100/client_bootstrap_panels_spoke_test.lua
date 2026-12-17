@@ -3,6 +3,7 @@ local Geometry = require("common.kernel.api").Geometry
 local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 local spoke = require("common.packages.spoke.api")
 
@@ -261,20 +262,37 @@ local function make_env(opts)
 end
 
 local function kill_with_stationary_blade(host, runtime, killerId, victimIds)
-  local killer = runtime:get_player(killerId)
-  killer.invulnerableEnd = 0.0
-  killer.protectedEnd = 0.0
-  killer.blades = { 10, 0, 0 }
-  killer.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, 0.0)
-  host:set_player_position(killerId, 0.0, 2.0, 30.0)
+  local killerSnap = runtime:get_player_snapshot(killerId)
+  if killerSnap.isProtected then
+    CombatTestHelpers.gm_reset_stats(runtime, killerId)
+  end
 
   for _, victimId in ipairs(victimIds) do
-    local victim = runtime:get_player(victimId)
-    victim.invulnerableEnd = 0.0
-    victim.protectedEnd = 0.0
-    victim.health = 10
-    victim.blades = { 0, 0, 0 }
-    host:set_player_position(victimId, 2.0, 2.0, 30.0)
+    CombatTestHelpers.gm_reset_stats(runtime, victimId)
+    CombatTestHelpers.damage_player_to(host, runtime, victimId, 10, { allowClash = true })
+  end
+  for _, victimId in ipairs(victimIds) do
+    CombatTestHelpers.gm_break_all_blades(runtime, victimId)
+  end
+
+  local exclude = { [killerId] = true }
+  for _, victimId in ipairs(victimIds) do
+    exclude[victimId] = true
+  end
+  CombatTestHelpers.park_other_players(host, runtime, exclude)
+
+  killerSnap = runtime:get_player_snapshot(killerId)
+  local aliveSlot = CombatTestHelpers.find_alive_blade_slot(killerSnap)
+  assert(aliveSlot ~= nil, "expected killer to have at least one alive blade")
+  local anchor = CombatTestHelpers.get_anchor(host, killerId)
+  local ang = Geometry.slot_angle(
+    Geometry.base_angle(anchor, host.ports.clock.now() + Config.FIXED_DT * 0.5),
+    aliveSlot,
+    killerSnap.bladeCount
+  )
+  host:set_player_position(killerId, 0.0, 2.0, 30.0)
+  for _, victimId in ipairs(victimIds) do
+    host:set_player_position(victimId, 2.0 * math.cos(ang), 2.0, 30.0 + 2.0 * math.sin(ang))
   end
 
   host:tick_frames(runtime, 1, Config.FIXED_DT)
