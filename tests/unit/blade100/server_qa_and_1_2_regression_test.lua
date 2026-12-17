@@ -519,3 +519,309 @@ describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
     assert.is_false(wasteShield)
   end)
 end)
+
+describe("高台物理接地标高、宽坡跨高差 3D 遮挡与刷冰锚点校准顶层接缝回归 (#130)", function()
+  local function count_fx_events(host, eventType)
+    local count = 0
+    for _, batch in ipairs(host:get_fx_batches()) do
+      for _, ev in ipairs(batch) do
+        if ev.type == eventType then
+          count = count + 1
+        end
+      end
+    end
+    return count
+  end
+
+  local function apply_run_upgrades(player, counts, now)
+    for upgradeType, n in pairs(counts) do
+      for _ = 1, n do
+        Stats.apply_upgrade(player, upgradeType, now)
+      end
+    end
+  end
+
+  it("Runtime 顶层接缝：真实物理接地 sy≈3.59 下 4 处高台承重结构上方普通/稀有冰块均可破冰，且贴身 PvP 正常拼刀、扣血与击杀", function()
+    -- 采集自试玩态的真实物理接地浮点坐标：站在 L1 (3.6m) 台面时脚底存在 ~0.01m 下沉（3.589~3.593m）
+    local livePoiCases = {
+      {
+        name = "ne_core_poi10_ice1269",
+        ix = 54.0, iy = 3.6, iz = -54.0, kind = Config.ICE_KIND.RARE,
+        sx = 54.02424240112305, sy = 3.5899999141693115, sz = -56.02117919921875,
+        lenSteps = 1,
+      },
+      {
+        name = "se_pillar_ne_poi15_ice280",
+        ix = 61.5, iy = 3.6, iz = 46.5, kind = Config.ICE_KIND.RARE,
+        sx = 59.564048767089844, sy = 3.5929112434387207, sz = 45.47428894042969,
+        lenSteps = 0,
+      },
+      {
+        name = "se_pillar_se_poi14_normal",
+        ix = 61.5, iy = 3.6, iz = 61.5, kind = Config.ICE_KIND.NORMAL,
+        sx = 59.5, sy = 3.5900001525878906, sz = 61.5,
+        lenSteps = 0,
+      },
+      {
+        name = "sw_pier_c_poi16_rare",
+        ix = -54.0, iy = 3.6, iz = 54.0, kind = Config.ICE_KIND.RARE,
+        sx = -52.0, sy = 3.5900001525878906, sz = 54.0,
+        lenSteps = 0,
+      },
+    }
+
+    for idx, tc in ipairs(livePoiCases) do
+      local host = FakeHost.new({ start_time = 10.0, seed = 6100 + idx })
+      local rt = Runtime.new(host)
+      rt:on_player_join("u_ice", "破冰蛋")
+      local p = rt:get_player("u_ice")
+      p.protectedEnd = 0.0
+      apply_run_upgrades(p, {
+        [Config.UPGRADE_TYPE.BLADE_LEVEL] = (tc.kind == Config.ICE_KIND.RARE) and 2 or 0,
+        [Config.UPGRADE_TYPE.BLADE_LENGTH] = tc.lenSteps,
+      }, host.now())
+      rt:sync_player(p, host.now())
+      host:set_player_position("u_ice", tc.sx, tc.sy, tc.sz)
+
+      local ice = rt.arena:spawn_gm_ice(tc.kind, tc.ix, tc.iy, tc.iz, host.rand, host.now())
+      host:tick_frames(rt, 120, Config.FIXED_DT)
+
+      local blocks = rt.arena:get_ice_view()
+      assert.is_nil(blocks[ice.id], tc.name .. " 在 L1 真实接地 sy≈3.59 下必须成功击碎冰块")
+      assert.is_true(count_fx_events(host, "ice_hit") > 0, tc.name .. " 必须产生 ice_hit 事件")
+      assert.is_true(count_fx_events(host, "ice_break") > 0, tc.name .. " 必须产生 ice_break 事件")
+    end
+
+    -- 活体样本 __bot_26 vs __bot_31：SE 真实物理接地 sy≈3.59 下 L1 承重墩上方贴身 PvP 正常拼刀、扣血并完成击杀
+    local pvpHost = FakeHost.new({ start_time = 10.0, seed = 6199 })
+    local pvpRt = Runtime.new(pvpHost)
+    pvpRt:on_player_join("p26", "斗士甲")
+    pvpRt:on_player_join("p31", "斗士乙")
+    local p26 = pvpRt:get_player("p26")
+    local p31 = pvpRt:get_player("p31")
+    p26.protectedEnd = 0.0
+    p31.protectedEnd = 0.0
+    apply_run_upgrades(p26, {
+      [Config.UPGRADE_TYPE.BLADE_LEVEL] = 3,
+      [Config.UPGRADE_TYPE.BLADE_COUNT] = 2,
+    }, pvpHost.now())
+    apply_run_upgrades(p31, {
+      [Config.UPGRADE_TYPE.BLADE_LEVEL] = 2,
+      [Config.UPGRADE_TYPE.BLADE_COUNT] = 2,
+    }, pvpHost.now())
+    p31.health = 25
+    pvpRt:sync_player(p26, pvpHost.now())
+    pvpRt:sync_player(p31, pvpHost.now())
+    pvpHost:set_player_position("p26", 59.564048767089844, 3.5929112434387207, 45.47428894042969)
+    pvpHost:set_player_position("p31", 59.9664306640625, 3.592738628387451, 44.680442810058594)
+
+    pvpHost:tick_frames(pvpRt, 120, Config.FIXED_DT)
+
+    assert.is_true(count_fx_events(pvpHost, "blade_clash") > 0, "L1 承重墩上方贴身对决必须触发拼刀")
+    assert.is_true(count_fx_events(pvpHost, "player_hit") > 0, "L1 承重墩上方贴身对决必须触发本体受击")
+    assert.is_true(
+      p31.state == Config.PLAYER_STATE.DEAD or p26.state == Config.PLAYER_STATE.DEAD,
+      "L1 承重墩上方贴身对决必须能够完成击杀"
+    )
+    assert.is_true(count_fx_events(pvpHost, "player_kill") >= 1, "L1 承重墩上方贴身对决必须广播 player_kill 事件")
+    assert.is_true((p26.killStreak or 0) >= 1 or (p31.killStreak or 0) >= 1)
+  end)
+
+  it("Runtime 顶层接缝：高台承重墩上方释放传送符不被底层柱自锁，而面对本层真实立柱（L1/L2）严格碰撞退让", function()
+    local host = FakeHost.new({ start_time = 20.0, seed = 6201 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("u_tp", "瞬移蛋")
+    local p = rt:get_player("u_tp")
+    p.protectedEnd = 0.0
+
+    -- 1. 站在 L1 ne_core 承重墩正上方（sy=3.59）朝 -X 释放传送符：完整前进 10m，不被底层 ne_core 自锁
+    host:set_player_position("u_tp", 56.4, 3.59, -54.0)
+    Stats.apply_held_item(p, Config.HELD_ITEM.TELEPORT)
+    rt:sync_player(p, host.now())
+    local resOverPier = rt:on_intent("u_tp", { kind = Config.INTENT_KIND.USE_HELD_ITEM, dir = { x = -1.0, z = 0.0 } })
+    assert.is_true(resOverPier.used)
+    local x1, y1, z1 = host.get_player_position("u_tp")
+    assert.is_near(56.4 - Config.TELEPORT_DISTANCE, x1, 1e-5)
+    assert.is_near(3.59, y1, 1e-6)
+    assert.is_near(-54.0, z1, 1e-6)
+
+    -- 2. 站在 L1 真实接地 sy=3.59 朝本层中心立柱 l2_center_support (x∈[-2,2], y∈[3.6,6.8]) 释放传送符：必须截断退让
+    host:set_player_position("u_tp", -5.5, 3.59, 0.0)
+    Stats.apply_held_item(p, Config.HELD_ITEM.TELEPORT)
+    rt:sync_player(p, host.now())
+    local resL1Pillar = rt:on_intent("u_tp", { kind = Config.INTENT_KIND.USE_HELD_ITEM, dir = { x = 1.0, z = 0.0 } })
+    assert.is_true(resL1Pillar.used)
+    local x2 = host.get_player_position("u_tp")
+    assert.is_true(x2 > -5.5 and x2 <= -2.0, "L1 传送符不得穿透 l2_center_support，实际 x=" .. tostring(x2))
+
+    -- 3. 站在 L2 王座真实接地 sy=7.19 朝本层中心立柱 l2_throne_shaft (x∈[-1.38,1.38], y∈[7.2,11.76]) 释放传送符：必须截断退让
+    host:set_player_position("u_tp", -4.5, 7.19, 0.0)
+    Stats.apply_held_item(p, Config.HELD_ITEM.TELEPORT)
+    rt:sync_player(p, host.now())
+    local resL2Pillar = rt:on_intent("u_tp", { kind = Config.INTENT_KIND.USE_HELD_ITEM, dir = { x = 1.0, z = 0.0 } })
+    assert.is_true(resL2Pillar.used)
+    local x3 = host.get_player_position("u_tp")
+    assert.is_true(x3 > -4.5 and x3 <= -1.38, "L2 传送符不得穿透 l2_throne_shaft，实际 x=" .. tostring(x3))
+  end)
+
+  it("Runtime 顶层接缝：高台真实接地 sy≈3.59 可正常拾取同层掉落物，同时 L0 正下方起跳隔板无法偷破冰或偷吸掉落物", function()
+    local host = FakeHost.new({ start_time = 25.0, seed = 6202 })
+    local rt = Runtime.new(host)
+    rt:on_player_join("u_under", "楼下蛋")
+    rt:on_player_join("u_top", "楼上蛋")
+    local pUnder = rt:get_player("u_under")
+    local pTop = rt:get_player("u_top")
+    pUnder.protectedEnd = 0.0
+    pTop.protectedEnd = 0.0
+    apply_run_upgrades(pUnder, {
+      [Config.UPGRADE_TYPE.BLADE_LEVEL] = 10,
+      [Config.UPGRADE_TYPE.BLADE_LENGTH] = 10,
+    }, host.now())
+    rt:sync_player(pUnder, host.now())
+    rt:sync_player(pTop, host.now())
+
+    -- 在 L1 东北高台无柱区上方放冰块，在 ne_core 承重墩上方放无锁掉落物
+    local topIce = rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 46.0, 3.6, -54.0, host.rand, host.now())
+    local topDrop = rt.arena:spawn_drop({
+      x = 54.0, y = 3.6, z = -54.0,
+      rewardKind = "upgrade",
+      rewardId = "blade_level",
+      rewardType = Config.UPGRADE_TYPE.BLADE_LEVEL,
+      pickupLockSec = 0.0,
+    }, host.now())
+
+    -- L0 正下方起跳（y=1.5）尝试隔板破冰与吸取掉落物：全部拦截
+    host:set_player_position("u_under", 46.0, 1.5, -54.0)
+    host:set_player_position("u_top", -80.0, 0.0, -80.0)
+    host:tick_frames(rt, 45, Config.FIXED_DT)
+    assert.are.equal(topIce.maxHp, topIce.hp, "楼板正下方起跳不得隔板消耗上方冰块耐久")
+
+    host:set_player_position("u_under", 54.0, 1.5, -54.0)
+    host:tick_frames(rt, 15, Config.FIXED_DT)
+    local dropsAfterUnder = rt.arena:get_drop_view()
+    assert.is_not_nil(dropsAfterUnder[topDrop.id], "楼板正下方起跳不得隔板吸取高台掉落物")
+
+    -- L1 真实物理接地 sy=3.59 站在 ne_core 正上方拾取同层掉落物：立即生效
+    local beforeLv = pTop.runStats.lv
+    host:set_player_position("u_top", 54.0, 3.59, -54.0)
+    host:tick_frames(rt, 2, Config.FIXED_DT)
+    local dropsAfterTop = rt.arena:get_drop_view()
+    assert.is_nil(dropsAfterTop[topDrop.id], "L1 真实接地 sy=3.59 必须正常拾取承重墩上方掉落物")
+    assert.are.equal(beforeLv + 1, pTop.runStats.lv)
+  end)
+
+  it("Runtime 顶层接缝：宽坡跨高差拼刀与纵深破冰正常生效，而跨悬崖大高差偷袭与同层真立柱隔墙攻击 100% 拦截", function()
+    -- 1. 东北宽坡 (54, 2.16, -39.2) 与 L1 ne_core 上方 (54, 3.59, -50.0) 跨高差拼刀与本体受击
+    local clashHost = FakeHost.new({ start_time = 30.0, seed = 6203 })
+    local clashRt = Runtime.new(clashHost)
+    clashRt:on_player_join("u_ramp", "坡上蛋")
+    clashRt:on_player_join("u_l1", "台上蛋")
+    local pRamp = clashRt:get_player("u_ramp")
+    local pL1 = clashRt:get_player("u_l1")
+    pRamp.protectedEnd = 0.0
+    pL1.protectedEnd = 0.0
+    apply_run_upgrades(pRamp, {
+      [Config.UPGRADE_TYPE.BLADE_LENGTH] = 19,
+      [Config.UPGRADE_TYPE.BLADE_COUNT] = 2,
+    }, clashHost.now())
+    apply_run_upgrades(pL1, {
+      [Config.UPGRADE_TYPE.BLADE_LENGTH] = 19,
+      [Config.UPGRADE_TYPE.BLADE_COUNT] = 2,
+    }, clashHost.now())
+    clashRt:sync_player(pRamp, clashHost.now())
+    clashRt:sync_player(pL1, clashHost.now())
+    clashHost:set_player_position("u_ramp", 54.0, 2.16, -39.2)
+    clashHost:set_player_position("u_l1", 54.0, 3.59, -50.0)
+
+    clashHost:tick_frames(clashRt, 90, Config.FIXED_DT)
+    assert.is_true(count_fx_events(clashHost, "blade_clash") > 0, "宽坡向承重墩上方高台跨高差对决必须正常拼刀")
+    assert.is_true(count_fx_events(clashHost, "player_hit") > 0, "宽坡向承重墩上方高台跨高差对决必须正常造成本体伤害")
+
+    -- 2. 东宽坡 (29.8, 2.159, 0.0) 正对坡口扫向高台纵深开阔区冰块 (20.5, 3.6, 0.0)（距离 9.3m，超出 4m 锚点圆）
+    local rampIceHost = FakeHost.new({ start_time = 30.0, seed = 6204 })
+    local rampIceRt = Runtime.new(rampIceHost)
+    rampIceRt:on_player_join("u_ramp_ice", "破坡冰蛋")
+    local pRampIce = rampIceRt:get_player("u_ramp_ice")
+    pRampIce.protectedEnd = 0.0
+    apply_run_upgrades(pRampIce, {
+      [Config.UPGRADE_TYPE.BLADE_LENGTH] = 19,
+      [Config.UPGRADE_TYPE.BLADE_LEVEL] = 5,
+    }, rampIceHost.now())
+    rampIceRt:sync_player(pRampIce, rampIceHost.now())
+    rampIceHost:set_player_position("u_ramp_ice", 29.8, 2.159, 0.0)
+    local deepIce = rampIceRt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, 20.5, 3.6, 0.0, rampIceHost.rand, rampIceHost.now())
+    rampIceHost:tick_frames(rampIceRt, 90, Config.FIXED_DT)
+    local deepBlocks = rampIceRt.arena:get_ice_view()
+    assert.is_true(deepBlocks[deepIce.id] == nil or deepIce.hp < deepIce.maxHp, "宽坡沿坡口纵深扫击高台冰块必须正常命中")
+
+    -- 3. 反例守卫：跨悬崖大高差偷袭（|dy|=2.19 > 1.6）与 L1/L2 真实接地隔本层真立柱攻击必须 100% 拦截
+    local guardCases = {
+      {
+        name = "cliff_dy_gt_1_6",
+        ax = 15.0, ay = 1.4, az = -29.0,
+        bx = 15.0, by = 3.59, bz = -23.0,
+        lenSteps = 19,
+        checkZeroClash = true,
+      },
+      {
+        name = "l1_real_pillar_l2_center_support_clash",
+        ax = -3.5, ay = 3.59, az = 0.0,
+        bx = 3.5, by = 3.59, bz = 0.0,
+        lenSteps = 1,
+        checkZeroClash = true,
+      },
+      {
+        name = "l1_real_pillar_l2_center_support_body",
+        ax = -3.5, ay = 3.59, az = 0.0,
+        bx = 3.5, by = 3.59, bz = 0.0,
+        lenSteps = 19,
+        checkZeroClash = false,
+      },
+      {
+        name = "l2_real_pillar_throne_shaft_clash",
+        ax = -3.5, ay = 7.19, az = 0.0,
+        bx = 3.5, by = 7.19, bz = 0.0,
+        lenSteps = 1,
+        checkZeroClash = true,
+      },
+      {
+        name = "l2_real_pillar_throne_shaft_body",
+        ax = -3.5, ay = 7.19, az = 0.0,
+        bx = 3.5, by = 7.19, bz = 0.0,
+        lenSteps = 19,
+        checkZeroClash = false,
+      },
+    }
+
+    for idx, gc in ipairs(guardCases) do
+      local gHost = FakeHost.new({ start_time = 40.0, seed = 6210 + idx })
+      local gRt = Runtime.new(gHost)
+      gRt:on_player_join("ga", "攻方")
+      gRt:on_player_join("gb", "守方")
+      local pA = gRt:get_player("ga")
+      local pB = gRt:get_player("gb")
+      pA.protectedEnd = 0.0
+      pB.protectedEnd = 0.0
+      apply_run_upgrades(pA, {
+        [Config.UPGRADE_TYPE.BLADE_LENGTH] = gc.lenSteps,
+        [Config.UPGRADE_TYPE.BLADE_COUNT] = 4,
+      }, gHost.now())
+      apply_run_upgrades(pB, {
+        [Config.UPGRADE_TYPE.BLADE_LENGTH] = gc.lenSteps,
+        [Config.UPGRADE_TYPE.BLADE_COUNT] = 4,
+      }, gHost.now())
+      gRt:sync_player(pA, gHost.now())
+      gRt:sync_player(pB, gHost.now())
+      gHost:set_player_position("ga", gc.ax, gc.ay, gc.az)
+      gHost:set_player_position("gb", gc.bx, gc.by, gc.bz)
+
+      gHost:tick_frames(gRt, 60, Config.FIXED_DT)
+      if gc.checkZeroClash then
+        assert.are.equal(0, count_fx_events(gHost, "blade_clash"), gc.name .. " 必须严格拦截拼刀")
+      end
+      assert.are.equal(0, count_fx_events(gHost, "player_hit"), gc.name .. " 必须严格拦截本体伤害")
+      assert.are.equal(pA.stats.maxHealth, pA.health, gc.name)
+      assert.are.equal(pB.stats.maxHealth, pB.health, gc.name)
+    end
+  end)
+end)
