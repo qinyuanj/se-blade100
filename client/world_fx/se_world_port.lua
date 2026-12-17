@@ -29,7 +29,6 @@ local read_vec2_positive = Common.read_vec2_positive
 local read_vec2_finite = Common.read_vec2_finite
 local read_vec3_finite = Common.read_vec3_finite
 local is_object_like = Common.is_object_like
-local disconnect_handle = Common.disconnect_handle
 
 local SeWorldPort = {}
 
@@ -115,13 +114,6 @@ local function extract_drop_key_from_name(unit)
     return nil
   end
   return string.match(name, "^LootDrop_(.+)$")
-end
-
-local function disconnect_drop_attr_conn(rec)
-  if rec and rec.rewardAttrConn ~= nil then
-    disconnect_handle(rec.rewardAttrConn)
-    rec.rewardAttrConn = nil
-  end
 end
 
 function SeWorldPort.create(ctx)
@@ -578,27 +570,31 @@ function SeWorldPort.create(ctx)
         initPivotCf = initPivotCf,
         poseResolved = false,
         poseProbeCount = 0,
-        rewardAttrConn = nil,
         restPose = nil,
       }
       -- 若服务端属性尚未同步到位，优先订阅一次性变更信号，避免每帧轮询或有限帧数后永久错位
       if (rewardId == nil or rewardId == "") and type(unit.GetAttributeChangedSignal) == "function" then
         local okSig, sig = pcall(unit.GetAttributeChangedSignal, unit, ATTR_DROP_REWARD_ID)
         if okSig and sig and sig.Connect then
-          local okConn, conn = pcall(sig.Connect, sig, function(newVal)
-            local resolved = newVal
-            if resolved == nil or resolved == "" then
-              resolved = safe_get_attr(unit, ATTR_DROP_REWARD_ID)
-            end
-            if resolved ~= nil and resolved ~= "" then
-              rec.rewardId = resolved
-              rec.poseResolved = false
-              disconnect_drop_attr_conn(rec)
+          rec.poseResolved = true
+          local connected = false
+          local mounted = ctx.mount_dock("drop_attr", dropKey, "DropAttr:" .. dropKey, function(epoch)
+            if epoch.connect_signal(sig, function(newVal)
+              local resolved = newVal
+              if resolved == nil or resolved == "" then
+                resolved = safe_get_attr(unit, ATTR_DROP_REWARD_ID)
+              end
+              if resolved ~= nil and resolved ~= "" then
+                rec.rewardId = resolved
+                rec.poseResolved = false
+                ctx.drop_dock("drop_attr", dropKey)
+              end
+            end) ~= nil then
+              connected = true
             end
           end)
-          if okConn and conn ~= nil then
-            rec.rewardAttrConn = conn
-            rec.poseResolved = true
+          if not mounted or not connected then
+            rec.poseResolved = false
           end
         end
       end
@@ -612,7 +608,7 @@ function SeWorldPort.create(ctx)
     if dropKey == nil then
       return false
     end
-    disconnect_drop_attr_conn(trackedDropByKey[dropKey])
+    ctx.drop_dock("drop_attr", dropKey)
     trackedDropByKey[dropKey] = nil
     return true
   end
@@ -797,7 +793,7 @@ function SeWorldPort.create(ctx)
     end
     local rec = trackedDropByKey[dropKey]
     if rec ~= nil then
-      disconnect_drop_attr_conn(rec)
+      ctx.drop_dock("drop_attr", dropKey)
       trackedDropByKey[dropKey] = nil
     end
   end
@@ -1164,9 +1160,6 @@ function SeWorldPort.create(ctx)
     trackedDummyId = {}
     dummyById = {}
     trackedIceById = {}
-    for _, rec in pairs(trackedDropByKey) do
-      disconnect_drop_attr_conn(rec)
-    end
     trackedDropByKey = {}
     cachedDummyContainer = nil
     cachedBotContainer = nil
@@ -1191,7 +1184,11 @@ function SeWorldPort.create(ctx)
     get_ice_unit = get_ice_unit,
     get_tracked_drops = get_tracked_drops,
     drop_tracked_drop = drop_tracked_drop,
-    disconnect_drop_attr_conn = disconnect_drop_attr_conn,
+    release_drop_attr = function(dropKey)
+      if dropKey ~= nil then
+        ctx.drop_dock("drop_attr", dropKey)
+      end
+    end,
   }
 
   return world, worldBridge

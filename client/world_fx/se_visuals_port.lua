@@ -31,6 +31,17 @@ local function dispose_render_unit_cache(cache)
   end
 end
 
+local function dispose_effect_unit(unit)
+  if unit == nil then
+    return
+  end
+  if safe_get(unit, "Destroy") then
+    pcall(unit.Destroy, unit)
+  else
+    safe_set(unit, "Visible", false)
+  end
+end
+
 function SeVisualsPort.create(ctx, worldBridge)
   local e = ctx.env
   local World = ctx.World
@@ -924,7 +935,7 @@ function SeVisualsPort.create(ctx, worldBridge)
 
   local MAX_DROP_REWARD_PROBES = 2
 
-  local function reconcile_drop_anchor_if_needed(rec)
+  local function reconcile_drop_anchor_if_needed(dropKey, rec)
     if rec.poseResolved then
       return
     end
@@ -945,7 +956,7 @@ function SeVisualsPort.create(ctx, worldBridge)
       end
     end
     rec.poseResolved = true
-    worldBridge.disconnect_drop_attr_conn(rec)
+    worldBridge.release_drop_attr(dropKey)
     local pose = resolve_drop_rest_pose(rewardId)
     rec.restPose = pose
     -- 若服务端已在创建时施加初始姿态与枢轴归心，则 unit.Position 为 (dropPos - R_cur * pivotOffset)，
@@ -1023,7 +1034,7 @@ function SeVisualsPort.create(ctx, worldBridge)
     local trackedDropByKey = worldBridge.get_tracked_drops()
     local t = now or 0.0
     for dropKey, rec in pairs(trackedDropByKey) do
-      reconcile_drop_anchor_if_needed(rec)
+      reconcile_drop_anchor_if_needed(dropKey, rec)
       local inView = true
       if lx ~= nil and lz ~= nil then
         local dx, dz = rec.x - lx, rec.z - lz
@@ -1122,6 +1133,12 @@ function SeVisualsPort.create(ctx, worldBridge)
     dispose_render_unit_cache(debugMarkerStateCache)
     dispose_render_unit_cache(bladeStateCache)
     dispose_render_unit_cache(heldStateCache)
+    for _, unit in pairs(activeSpeedTrails) do
+      dispose_effect_unit(unit)
+    end
+    for i = 1, #speedTrailPool do
+      dispose_effect_unit(speedTrailPool[i])
+    end
   end
 
   local function reset()

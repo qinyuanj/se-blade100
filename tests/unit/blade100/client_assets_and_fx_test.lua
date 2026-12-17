@@ -1159,4 +1159,47 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/10757", createdSfx[1].audioId)
     assert.are.equal("official://audio/14847", createdSfx[2].audioId)
   end)
+
+  it("SeWorldAdapter 销毁时真实释放加速符残影活跃表与对象池中的循环特效单位", function()
+    local env, driver = make_mock_client_env()
+    local adapter = SeWorldAdapter.new({ env = env, isStudio = false })
+    adapter.visuals.begin_frame()
+    adapter.visuals.sync_speed_boost_trail("u1", 1, 2, 3)
+    adapter.visuals.sync_speed_boost_trail("u2", 4, 5, 6)
+    adapter.visuals.end_frame()
+    adapter.visuals.begin_frame()
+    adapter.visuals.sync_speed_boost_trail("u1", 7, 8, 9)
+    adapter.visuals.end_frame()
+
+    local trailUnits = {}
+    for _, unit in ipairs(driver.get_units()) do
+      if unit._raw.unitType == "EffectUnit" and unit._raw.props and unit._raw.props.ForceLoop == true then
+        trailUnits[#trailUnits + 1] = unit
+      end
+    end
+    assert.are.equal(2, #trailUnits, "应同时覆盖 1 个活跃残影与 1 个对象池残影")
+    adapter.destroy()
+    for _, unit in ipairs(trailUnits) do
+      assert.is_true(unit._raw.destroyed, "销毁宿主后残影循环特效单位须真实 Destroy")
+    end
+  end)
+
+  it("SeWorldAdapter 销毁后 3D 特效、3D 音效与 2D 音效端口均返回空值且不新建引擎单位", function()
+    local env, driver = make_mock_client_env()
+    local adapter = SeWorldAdapter.new({ env = env, isStudio = false })
+    local eff = adapter.fx.play_effect(nil, "official://effect/320", 1, 2, 3, 0.8)
+    local sfx3d = adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 80, 1.0)
+    local sfx2d = adapter.fx.spawn_sound_2d("official://audio/7531", 100, 1.0)
+    assert.is_not_nil(eff)
+    assert.is_not_nil(sfx3d)
+    assert.is_not_nil(sfx2d)
+    local countBefore = #driver.get_units()
+    adapter.destroy()
+    assert.is_nil(adapter.fx.play_effect(nil, "official://effect/320", 1, 2, 3, 0.8))
+    assert.is_nil(adapter.fx.play_effect(eff, "official://effect/320", 1, 2, 3, 0.8))
+    assert.is_nil(adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 80, 1.0))
+    assert.is_nil(adapter.fx.play_sound_3d(sfx3d, "official://audio/4876", 1, 2, 3, 80, 1.0))
+    assert.is_nil(adapter.fx.spawn_sound_2d("official://audio/7531", 100, 1.0))
+    assert.are.equal(countBefore, #driver.get_units(), "销毁后特效与音效端口不得新建任何引擎单位")
+  end)
 end)
