@@ -174,7 +174,8 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     })
     climber.protectedEnd = 0.0
     local reachedL2Ice = false
-    step_sim_ticks(hostThrone, rtThrone, 300, function()
+    -- 王座 L2 同步存在自动补刷稀有冰块；稀有冰按 1.50m 受击半径外扩环绕身位后，预留连破两块王座冰的步进预算
+    step_sim_ticks(hostThrone, rtThrone, 360, function()
       local _, y, _ = hostThrone.get_player_position(climber.userId)
       if y >= 7.05 and (throneIce.hp or throneIce.maxHp) < throneIce.maxHp then
         reachedL2Ice = true
