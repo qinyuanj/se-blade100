@@ -1,0 +1,266 @@
+local Config = require("common.kernel.api").Config
+local HudController = require("client.hud.api").HudController
+local spoke = require("common.packages.spoke.api")
+
+describe("blade100 HudController reactive session store signals", function()
+  it("支持无外部树独立构造与幂等 destroy，并注入父 Dock 挂载派生计算", function()
+    local standalone = HudController.new({ localUserId = "u1" })
+    assert.is_function(standalone.destroy)
+    assert.are.equal("u1", standalone.signals.localUserId:now())
+    assert.is_false(standalone.signals.combatHudSuppressed:now())
+    standalone:destroy()
+    standalone:destroy()
+
+    local dock = spoke.Dock.new("HudStore")
+    local tree = spoke.SpokeTree.spawn("ClientSessionTree", spoke.LambdaEpoch.new("Root", function(s)
+      s:call(dock)
+    end))
+    local mounted = HudController.new({ dock = dock, localUserId = "u2" })
+    assert.are.equal("u2", mounted.signals.localUserId:now())
+    mounted:set_leaderboard_open(true)
+    assert.is_true(mounted.signals.combatHudSuppressed:now())
+    assert.is_true(mounted:is_combat_hud_suppressed())
+    mounted:set_leaderboard_open(false)
+    assert.is_false(mounted.signals.combatHudSuppressed:now())
+    tree:dispose()
+    mounted:destroy()
+  end)
+
+  it("复活等待状态引用仅在可见态切换或新包到达时替换，节流倒计时原地推进并递增 respawnTick", function()
+    local hud = HudController.new({ localUserId = "p1" })
+    local stateEvents = 0
+    local tickEvents = 0
+    local suppressedEvents = {}
+    hud.signals.respawnState:subscribe(function()
+      stateEvents = stateEvents + 1
+    end)
+    hud.signals.respawnTick:subscribe(function()
+      tickEvents = tickEvents + 1
+    end)
+    hud.signals.combatHudSuppressed:subscribe(function(v)
+      suppressedEvents[#suppressedEvents + 1] = v
+    end)
+
+    hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 10.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 10.0,
+      respawnTotal = 10.0,
+      displaySeconds = 10,
+    })
+    local firstRef = hud.signals.respawnState:now()
+    assert.are.equal(1, stateEvents)
+    assert.are.equal(0, tickEvents)
+    assert.is_true(hud.signals.combatHudSuppressed:now())
+    assert.are.equal(1, #suppressedEvents)
+
+    hud:step(0.016)
+    hud:step(0.016)
+    assert.are.equal(1, stateEvents)
+    assert.are.equal(0, tickEvents)
+    assert.are.equal(firstRef, hud.signals.respawnState:now())
+
+    hud:step(0.02)
+    assert.are.equal(1, stateEvents)
+    assert.are.equal(1, tickEvents)
+    assert.are.equal(firstRef, hud.signals.respawnState:now())
+    assert.is_near(9.948, firstRef.respawnRemain, 1e-6)
+
+    local nextPayload = {
+      kind = "respawn_state",
+      serverTime = 12.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 10.0,
+      displaySeconds = 8,
+    }
+    hud:on_state_message(nextPayload)
+    local secondRef = hud.signals.respawnState:now()
+    assert.are_not.equal(firstRef, secondRef)
+    assert.are.equal(2, stateEvents)
+    assert.are.equal(1, #suppressedEvents, "可见态持续为真时不重复触发压制信号")
+
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      health = 100,
+      maxHealth = 100,
+    })
+    local thirdRef = hud.signals.respawnState:now()
+    assert.are_not.equal(secondRef, thirdRef)
+    assert.is_false(thirdRef.visible)
+    assert.are.equal(3, stateEvents)
+    assert.is_false(hud.signals.combatHudSuppressed:now())
+    assert.are.equal(2, #suppressedEvents)
+    hud:destroy()
+  end)
+
+  it("spoke.batch 内同步压制态查询读取基础状态实时结果，flush 后派生 Memo 与订阅者一致", function()
+    local hud = HudController.new({ localUserId = "p1" })
+    local suppressedEvents = {}
+    hud.signals.combatHudSuppressed:subscribe(function(v)
+      suppressedEvents[#suppressedEvents + 1] = v
+    end)
+
+    spoke.batch(function()
+      hud:on_state_message({
+        kind = "respawn_state",
+        serverTime = 10.0,
+        visible = true,
+        state = Config.PLAYER_STATE.DEAD,
+        respawnRemain = 5.0,
+        respawnTotal = 5.0,
+        displaySeconds = 5,
+      })
+      assert.is_true(hud:is_combat_hud_suppressed(), "batch 内不得读取未 flush 的旧 Memo 值")
+      assert.is_false(hud.signals.combatHudSuppressed:now(), "Memo 在 batch 内尚未 flush")
+    end)
+    assert.is_true(hud.signals.combatHudSuppressed:now())
+    assert.are.same({ true }, suppressedEvents)
+
+    spoke.batch(function()
+      hud:set_leaderboard_open(true)
+      assert.is_true(hud:is_combat_hud_suppressed())
+      hud:set_leaderboard_open(false)
+      assert.is_true(hud:is_combat_hud_suppressed(), "复活等待仍可见时关闭排行榜仍处于压制态")
+    end)
+    assert.is_true(hud.signals.combatHudSuppressed:now())
+    assert.are.equal(1, #suppressedEvents, "压制态净结果不变时 Memo 不重复触发")
+
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      health = 100,
+      maxHealth = 100,
+    })
+    assert.is_false(hud.signals.combatHudSuppressed:now())
+    assert.are.equal(2, #suppressedEvents)
+
+    spoke.batch(function()
+      hud:set_leaderboard_open(true)
+      assert.is_true(hud:is_combat_hud_suppressed())
+      assert.is_false(hud.signals.combatHudSuppressed:now(), "batch 内 Memo 尚未 flush")
+    end)
+    assert.is_true(hud.signals.combatHudSuppressed:now())
+    assert.are.equal(3, #suppressedEvents)
+
+    hud:set_leaderboard_open(false)
+    assert.is_false(hud.signals.combatHudSuppressed:now())
+    assert.are.equal(4, #suppressedEvents)
+    hud:destroy()
+  end)
+
+  it("信号全部只读：仅暴露 now/subscribe/unsubscribe，外部无法写回内部状态", function()
+    local hud = HudController.new({ localUserId = "p1" })
+    for name, signal in pairs(hud.signals) do
+      assert.is_function(signal.now, name .. ".now")
+      assert.is_function(signal.subscribe, name .. ".subscribe")
+      assert.is_function(signal.unsubscribe, name .. ".unsubscribe")
+      assert.is_nil(signal.set, name .. " 不得暴露 set")
+      assert.is_nil(signal.update, name .. " 不得暴露 update")
+    end
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      invulnerableRemain = 3.0,
+      protectedRemain = 2.0,
+      isInvulnerable = true,
+      isProtected = true,
+      stunRemain = 1.0,
+      isStunned = true,
+      slowRemain = 2.0,
+      isSlowed = true,
+      speedBoostRemain = 4.0,
+      isSpeedBoosted = true,
+      heldItem = Config.HELD_ITEM.TELEPORT,
+      canUseHeldItem = false,
+    }, { [Config.ATTRS.MASK] = 7 }, 20.0)
+    local stats = hud.signals.hudStats:now()
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, stats.state)
+    assert.is_true(stats.isInvulnerable)
+    assert.is_true(stats.isProtected)
+    assert.is_true(stats.isStunned)
+    assert.is_true(stats.isSlowed)
+    assert.is_true(stats.isSpeedBoosted)
+    assert.is_near(3.0, stats.invulnerableRemain, 1e-9)
+    assert.is_near(2.0, stats.protectedRemain, 1e-9)
+    assert.are.equal(7, hud.signals.bladeMask:now())
+    assert.are.equal(Config.HELD_ITEM.TELEPORT, stats.heldItem)
+    assert.is_false(stats.canUseHeldItem)
+    hud:destroy()
+  end)
+
+  it("30Hz 帧步进与 hud_stats 批量消息热路径不分配桥接快照或脏位表", function()
+    local hud = HudController.new({ localUserId = "p1" })
+    hud:on_state_message({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      invulnerableRemain = 5.0,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+      heldItem = "",
+      canUseHeldItem = false,
+      caps = {},
+    }, { [Config.ATTRS.MASK] = 15 }, 100.0)
+    local liveAttrs = {
+      [Config.ATTRS.MASK] = 15,
+      [Config.ATTRS.INVULNERABLE_END] = 105.0,
+      [Config.ATTRS.STUN_END] = 0.0,
+      [Config.ATTRS.SLOW_END] = 0.0,
+      [Config.ATTRS.REFORGE_END] = 0.0,
+    }
+    local payload = {
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = 3,
+      bladeCount = 4,
+      aliveBladeCount = 4,
+      health = 100,
+      maxHealth = 100,
+      invulnerableRemain = 5.0,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      reforgeRemain = 0.0,
+      heldItem = "",
+      canUseHeldItem = false,
+      caps = {},
+    }
+    local ticks = 0
+    hud.signals.hudTimersTick:subscribe(function()
+      ticks = ticks + 1
+    end)
+    local now = 100.0
+    for _ = 1, 10 do
+      now = now + 1 / 30
+      hud:step_frame(now, 1 / 30, liveAttrs, "p1")
+      spoke.batch(function()
+        hud:on_state_message(payload, liveAttrs, now)
+      end)
+    end
+    assert.is_true(ticks > 0)
+    collectgarbage("collect")
+    collectgarbage("collect")
+    collectgarbage("stop")
+    local before = collectgarbage("count")
+    for _ = 1, 240 do
+      now = now + 1 / 30
+      hud:step_frame(now, 1 / 30, liveAttrs, "p1")
+      spoke.batch(function()
+        hud:on_state_message(payload, liveAttrs, now)
+      end)
+    end
+    local after = collectgarbage("count")
+    collectgarbage("restart")
+    assert.is_true(after - before < 24, "热路径桥接表分配应接近零（仅余 spoke.batch 运行时开销），实测增长 " .. tostring(after - before) .. " KB")
+    hud:destroy()
+  end)
+end)

@@ -2,6 +2,7 @@ local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local Stats = require("common.kernel.api").Stats
 local SessionUiTips = require("client.hud.session_ui_tips")
+local spoke = require("common.packages.spoke.api")
 
 local ATTR_MASK = Config.ATTRS.MASK
 local HUD_TIMER_SPECS = {
@@ -16,6 +17,20 @@ local HUD_TIMER_SPECS = {
 local HudController = {}
 HudController.__index = HudController
 
+local function make_readonly_signal(inner)
+  return {
+    now = function()
+      return inner:now()
+    end,
+    subscribe = function(_, fn)
+      return inner:subscribe(fn)
+    end,
+    unsubscribe = function(_, fn)
+      inner:unsubscribe(fn)
+    end,
+  }
+end
+
 local function is_finite_number(v)
   return type(v) == "number" and v == v and v < math.huge and v > -math.huge
 end
@@ -27,29 +42,12 @@ local function timer_bucket_tenths(v)
   return math.ceil(v * 10.0 - 1e-9)
 end
 
-local function compute_suppressed(self)
-  local rs = self.respawnState
-  local isRespawnVisible = (rs ~= nil and rs.visible == true)
-  return isRespawnVisible or (self._leaderboardOpen == true)
-end
-
-local function refresh_suppressed(self)
-  local nextSuppressed = compute_suppressed(self)
-  if nextSuppressed ~= self._combatHudSuppressed then
-    self._combatHudSuppressed = nextSuppressed
-    return true
-  end
-  return false
-end
-
-local function record_display_snapshot(self, hudStats, bMask)
-  self._lastDisplayMask = bMask
+local function record_display_timers(self, hudStats)
   local buckets = self._lastDisplayTimerT
   for i = 1, #HUD_TIMER_SPECS do
     local spec = HUD_TIMER_SPECS[i]
     buckets[i] = hudStats and timer_bucket_tenths(hudStats[spec.remain]) or nil
   end
-  self._lastDisplayHudStatsRef = hudStats
 end
 
 local function has_display_timer_changed(self, hudStats)
@@ -63,34 +61,6 @@ local function has_display_timer_changed(self, hudStats)
     end
   end
   return false
-end
-
-local function is_display_dirty(self, hudStats, bMask)
-  if not hudStats then
-    return false
-  end
-  return bMask ~= self._lastDisplayMask
-    or has_display_timer_changed(self, hudStats)
-    or hudStats ~= self._lastDisplayHudStatsRef
-end
-
-local function build_control_status(self)
-  local s = self.hudStats or {}
-  local isStunned = s.isStunned == true or (s.stunRemain or 0.0) > 0.0
-  local isSlowed = s.isSlowed == true or (s.slowRemain or 0.0) > 0.0
-  local isSpeedBoosted = s.isSpeedBoosted == true or (s.speedBoostRemain or 0.0) > 0.0
-  local isInvulnerable = s.isInvulnerable == true or (s.invulnerableRemain or 0.0) > 0.0
-  local isProtected = s.isProtected == true or (s.protectedRemain or 0.0) > 0.0
-  local heldItem = s.heldItem or ""
-  return {
-    isInvulnerable = isInvulnerable,
-    isProtected = isProtected,
-    isStunned = isStunned,
-    isSlowed = isSlowed,
-    isSpeedBoosted = isSpeedBoosted,
-    heldItem = heldItem,
-    canUseHeldItem = (s.state ~= Config.PLAYER_STATE.DEAD) and (heldItem ~= "") and not isStunned,
-  }
 end
 
 local function resolve_shop_items(self)
@@ -118,32 +88,6 @@ local function find_shop_item(self, goodsId)
     end
   end
   return nil
-end
-
-local function build_snapshot(self)
-  return {
-    localUserId = self.localUserId,
-    hudStats = self.hudStats,
-    bladeMask = self.bladeMask,
-    now = self._lastNow,
-    respawnState = self.respawnState,
-    leaderState = self.leaderState,
-    leaderboards = self.leaderboards,
-    leaderboardOpen = self._leaderboardOpen,
-    combatHudSuppressed = self._combatHudSuppressed,
-    controlStatus = build_control_status(self),
-    shopItems = resolve_shop_items(self),
-  }
-end
-
-local function emit_state_change(self, dirty)
-  local host = self.host
-  if not host then
-    return
-  end
-  if host.on_state_change then
-    host.on_state_change(build_snapshot(self), dirty)
-  end
 end
 
 local function emit_send_intent(host, payload)
@@ -306,33 +250,183 @@ local function step_timers_internal(self, dt)
   return hudTimerChanged, respawnChanged
 end
 
+local function clone_hidden_respawn_state(rs)
+  local copy = {}
+  for k, v in pairs(rs) do
+    copy[k] = v
+  end
+  copy.visible = false
+  copy.state = Config.PLAYER_STATE.ALIVE
+  copy.respawnRemain = 0.0
+  copy.displaySeconds = 0
+  return copy
+end
+
+local function bump_state_counter(stateObj)
+  stateObj:set(stateObj:now() + 1)
+end
+
+local function apply_hud_stats_batch(self, payload, hasMask, nextMask)
+  local st = self._states
+  if hasMask then
+    self.bladeMask = nextMask
+    st.bladeMask:set(nextMask)
+  end
+  self.hudStats = payload
+  record_display_timers(self, payload)
+  st.hudStats:set(payload)
+  if self.respawnState and self.respawnState.visible and payload.state == Config.PLAYER_STATE.ALIVE then
+    local hidden = clone_hidden_respawn_state(self.respawnState)
+    self.respawnState = hidden
+    self._lastRespawnStateRef = hidden
+    self._lastRespawnNotifyRemain = 0.0
+    st.respawnState:set(hidden)
+  end
+end
+
+local function apply_respawn_state_batch(self, nextRs, hasMask, nextMask)
+  local st = self._states
+  if hasMask then
+    self.bladeMask = nextMask
+    st.bladeMask:set(nextMask)
+  end
+  self.respawnState = nextRs
+  self._lastRespawnStateRef = nextRs
+  self._lastRespawnNotifyRemain = nextRs.respawnRemain
+  st.respawnState:set(nextRs)
+end
+
+local function apply_room_leaderboards_batch(self, boardPayload, hasMask, nextMask)
+  local st = self._states
+  if hasMask then
+    self.bladeMask = nextMask
+    st.bladeMask:set(nextMask)
+  end
+  self.leaderState = boardPayload.leader
+  self.leaderboards = boardPayload
+  st.leaderState:set(boardPayload.leader)
+  st.leaderboards:set(boardPayload)
+end
+
+local function apply_step_batch(self, hudTimerChanged, respawnChanged)
+  local st = self._states
+  if hudTimerChanged then
+    record_display_timers(self, self.hudStats)
+    bump_state_counter(st.hudTimersTick)
+  end
+  if respawnChanged then
+    bump_state_counter(st.respawnTick)
+  end
+end
+
+local function apply_step_frame_batch(self, uidChanged, nextUid, maskChanged, nextMask, timerChanged, respawnChanged)
+  local st = self._states
+  if uidChanged then
+    self.localUserId = nextUid
+    if self.host then
+      self.host.localUserId = nextUid
+    end
+    st.localUserId:set(nextUid)
+  end
+  if maskChanged then
+    st.bladeMask:set(nextMask)
+  end
+  if timerChanged then
+    record_display_timers(self, self.hudStats)
+    bump_state_counter(st.hudTimersTick)
+  end
+  if respawnChanged then
+    bump_state_counter(st.respawnTick)
+  end
+end
+
 function HudController.new(port)
   local self = setmetatable({}, HudController)
   self.host = port or {}
-  self.localUserId = self.host.localUserId
+  local initialUserId = self.host.localUserId
+  self.localUserId = initialUserId
   self.hudStats = nil
   self.bladeMask = nil
   self.respawnState = nil
   self.leaderState = nil
   self.leaderboards = nil
   self._leaderboardOpen = false
-  self._combatHudSuppressed = false
   self._hasLiveEndAttrs = false
   self._lastStepTime = nil
   self._lastNow = nil
-  self._lastDisplayMask = nil
   self._lastDisplayTimerT = {}
-  self._lastDisplayHudStatsRef = nil
   self._lastRespawnStateRef = nil
   self._lastRespawnNotifyRemain = nil
   self._fallbackShopItems = nil
   self._fallbackShopItemsHudRef = nil
+
+  local states = {
+    localUserId = spoke.State.new("HudLocalUserId", initialUserId),
+    hudStats = spoke.State.new("HudStats", nil),
+    bladeMask = spoke.State.new("HudBladeMask", nil),
+    hudTimersTick = spoke.State.new("HudTimersTick", 0),
+    respawnState = spoke.State.new("HudRespawnState", nil),
+    respawnTick = spoke.State.new("HudRespawnTick", 0),
+    leaderState = spoke.State.new("HudLeaderState", nil),
+    leaderboards = spoke.State.new("HudLeaderboards", nil),
+    leaderboardOpen = spoke.State.new("HudLeaderboardOpen", false),
+  }
+  self._states = states
+
+  local combatHudSuppressedMemo = nil
+  local mountDerived = spoke.LambdaEpoch.new("HudStoreDerived", function(s)
+    combatHudSuppressedMemo = s:call(spoke.Memo.new("CombatHudSuppressed", function(ms)
+      local rs = ms:d(states.respawnState)
+      local boardOpen = ms:d(states.leaderboardOpen)
+      return (rs ~= nil and rs.visible == true) or (boardOpen == true)
+    end))
+  end)
+
+  local dock = self.host.dock or self.host.parentDock
+  if dock and type(dock.call) == "function" then
+    self._dock = dock
+    self._dockKey = "hud_store_derived"
+    self._ownedTree = nil
+    dock:call(self._dockKey, mountDerived)
+  else
+    self._dock = nil
+    self._dockKey = nil
+    self._ownedTree = spoke.SpokeTree.spawn("HudStoreTree", mountDerived)
+  end
+
+  self._memos = {
+    combatHudSuppressed = combatHudSuppressedMemo,
+  }
+  self.signals = {
+    hudStats = make_readonly_signal(states.hudStats),
+    hudTimersTick = make_readonly_signal(states.hudTimersTick),
+    bladeMask = make_readonly_signal(states.bladeMask),
+    respawnState = make_readonly_signal(states.respawnState),
+    respawnTick = make_readonly_signal(states.respawnTick),
+    leaderState = make_readonly_signal(states.leaderState),
+    leaderboards = make_readonly_signal(states.leaderboards),
+    leaderboardOpen = make_readonly_signal(states.leaderboardOpen),
+    localUserId = make_readonly_signal(states.localUserId),
+    combatHudSuppressed = make_readonly_signal(combatHudSuppressedMemo),
+  }
   return self
 end
 
--- 返回统一 HUD 视图快照（视图级只读约定：浅引用，调用方禁止修改返回的嵌套表）
-function HudController:get_snapshot()
-  return build_snapshot(self)
+function HudController:destroy()
+  if self._ownedTree then
+    local tree = self._ownedTree
+    self._ownedTree = nil
+    tree:dispose()
+  end
+  local dock = self._dock
+  if dock and not dock.is_detached then
+    local key = self._dockKey
+    self._dockKey = nil
+    if key ~= nil then
+      pcall(dock.drop, dock, key)
+    end
+  end
+  self._dock = nil
 end
 
 function HudController:set_local_user_id(userId)
@@ -343,8 +437,13 @@ function HudController:set_local_user_id(userId)
   if self.host then
     self.host.localUserId = userId
   end
-  emit_state_change(self, { localUserId = true })
+  self._states.localUserId:set(userId)
   return true
+end
+
+function HudController:is_combat_hud_suppressed()
+  local rs = self.respawnState
+  return (rs ~= nil and rs.visible == true) or (self._leaderboardOpen == true)
 end
 
 function HudController:set_leaderboard_open(isOpen)
@@ -353,9 +452,7 @@ function HudController:set_leaderboard_open(isOpen)
     return false
   end
   self._leaderboardOpen = nextOpen
-  if refresh_suppressed(self) then
-    emit_state_change(self, { suppressed = true })
-  end
+  self._states.leaderboardOpen:set(nextOpen)
   return true
 end
 
@@ -366,32 +463,15 @@ function HudController:on_state_message(payload, charAttrs, now)
   if is_finite_number(now) then
     self._lastNow = now
   end
-  if type(charAttrs) == "table" then
+  local hasMask = (type(charAttrs) == "table")
+  local nextMask = nil
+  if hasMask then
     local m = charAttrs[ATTR_MASK]
-    self.bladeMask = (type(m) == "number") and m or nil
+    nextMask = (type(m) == "number") and m or nil
   end
 
   if payload.kind == "hud_stats" then
-    self.hudStats = payload
-    self._fallbackShopItems = nil
-    record_display_snapshot(self, payload, self.bladeMask)
-    local dirty = {
-      hud = true,
-      hudStatsChanged = true,
-    }
-    if self.respawnState and self.respawnState.visible and payload.state == Config.PLAYER_STATE.ALIVE then
-      self.respawnState.visible = false
-      self.respawnState.state = Config.PLAYER_STATE.ALIVE
-      self.respawnState.respawnRemain = 0.0
-      self.respawnState.displaySeconds = 0
-      self._lastRespawnStateRef = self.respawnState
-      self._lastRespawnNotifyRemain = 0.0
-      dirty.respawn = true
-      if refresh_suppressed(self) then
-        dirty.suppressed = true
-      end
-    end
-    emit_state_change(self, dirty)
+    spoke.batch(apply_hud_stats_batch, self, payload, hasMask, nextMask)
   elseif payload.kind == "respawn_state" then
     local remain = math.max(0.0, payload.respawnRemain or 0.0)
     local isDead = payload.state == Config.PLAYER_STATE.DEAD
@@ -399,7 +479,7 @@ function HudController:on_state_message(payload, charAttrs, now)
     local charms = Stats.clamp(payload.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
     local shopItems = payload.shopItems or Protocol.build_shop_items(permStats, charms, isDead)
 
-    self.respawnState = {
+    local nextRs = {
       kind = "respawn_state",
       serverTime = payload.serverTime,
       visible = payload.visible == true,
@@ -422,27 +502,23 @@ function HudController:on_state_message(payload, charAttrs, now)
     if is_finite_number(payload.serverTime) then
       self._lastNow = payload.serverTime
     end
-    self._lastRespawnStateRef = self.respawnState
-    self._lastRespawnNotifyRemain = remain
-    local suppressedChanged = refresh_suppressed(self)
-    emit_state_change(self, {
-      respawn = true,
-      suppressed = suppressedChanged or nil,
-    })
+    spoke.batch(apply_respawn_state_batch, self, nextRs, hasMask, nextMask)
   elseif payload.kind == "leader_state" then
+    if hasMask then
+      self.bladeMask = nextMask
+      self._states.bladeMask:set(nextMask)
+    end
     self.leaderState = payload.leader
-    emit_state_change(self, { leader = true })
+    self._states.leaderState:set(payload.leader)
   elseif payload.kind == "room_leaderboards" then
     local boardPayload = Protocol.parse_room_leaderboards_payload(payload)
     if not boardPayload then
       return
     end
-    self.leaderState = boardPayload.leader
-    self.leaderboards = boardPayload
-    emit_state_change(self, {
-      leader = true,
-      leaderboards = true,
-    })
+    spoke.batch(apply_room_leaderboards_batch, self, boardPayload, hasMask, nextMask)
+  elseif hasMask then
+    self.bladeMask = nextMask
+    self._states.bladeMask:set(nextMask)
   end
 end
 
@@ -544,16 +620,7 @@ function HudController:step(dt)
 
   local hudTimerChanged, respawnChanged = step_timers_internal(self, dt)
   if hudTimerChanged or respawnChanged then
-    local dirty = {}
-    if hudTimerChanged then
-      record_display_snapshot(self, self.hudStats, self.bladeMask)
-      dirty.hud = true
-      dirty.hudTimersChanged = true
-    end
-    if respawnChanged then
-      dirty.respawn = true
-    end
-    emit_state_change(self, dirty)
+    spoke.batch(apply_step_batch, self, hudTimerChanged, respawnChanged)
   end
 end
 
@@ -570,21 +637,7 @@ function HudController:step_time(now)
 end
 
 function HudController:step_frame(now, dt, charAttrs, localUserId)
-  local dirty = nil
-  local function mark(key)
-    if not dirty then
-      dirty = {}
-    end
-    dirty[key] = true
-  end
-
-  if localUserId ~= nil and localUserId ~= self.localUserId then
-    self.localUserId = localUserId
-    if self.host then
-      self.host.localUserId = localUserId
-    end
-    mark("localUserId")
-  end
+  local uidChanged = (localUserId ~= nil and localUserId ~= self.localUserId)
 
   local validNow = is_finite_number(now)
   if validNow then
@@ -602,9 +655,13 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     stepDt = dt
   end
 
+  local maskChanged = false
+  local nextMask = self.bladeMask
   if type(charAttrs) == "table" then
     local m = charAttrs[ATTR_MASK]
-    self.bladeMask = (type(m) == "number") and m or nil
+    nextMask = (type(m) == "number") and m or nil
+    maskChanged = (nextMask ~= self.bladeMask)
+    self.bladeMask = nextMask
     local attrDt = (is_finite_number(dt) and dt > 0.0) and dt or stepDt
     sync_live_end_attrs(self, validNow and now or nil, attrDt, charAttrs)
   else
@@ -616,29 +673,22 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     hudTimerChanged, respawnChanged = step_timers_internal(self, stepDt)
   end
 
-  local liveTimerBucketChanged = has_display_timer_changed(self, self.hudStats)
-
-  if is_display_dirty(self, self.hudStats, self.bladeMask) then
-    record_display_snapshot(self, self.hudStats, self.bladeMask)
-    mark("hud")
-    if hudTimerChanged or liveTimerBucketChanged then
-      mark("hudTimersChanged")
-    end
-  elseif hudTimerChanged then
-    record_display_snapshot(self, self.hudStats, self.bladeMask)
-    mark("hud")
-    mark("hudTimersChanged")
+  local timerChanged = hudTimerChanged or has_display_timer_changed(self, self.hudStats)
+  local hasSignalUpdate = uidChanged or maskChanged or timerChanged or respawnChanged
+  if hasSignalUpdate then
+    spoke.batch(
+      apply_step_frame_batch,
+      self,
+      uidChanged,
+      localUserId,
+      maskChanged,
+      nextMask,
+      timerChanged,
+      respawnChanged
+    )
   end
 
-  if respawnChanged then
-    mark("respawn")
-  end
-
-  if dirty then
-    emit_state_change(self, dirty)
-  end
-
-  return dirty ~= nil
+  return uidChanged or (self.hudStats ~= nil and (maskChanged or timerChanged)) or respawnChanged
 end
 
 return HudController

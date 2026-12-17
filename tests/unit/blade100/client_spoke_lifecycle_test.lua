@@ -627,7 +627,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     })
     assert.is_table(lastRs)
     assert.is_true(lastRs.visible)
-    assert.is_true(renderer.hud:get_snapshot().combatHudSuppressed)
+    assert.is_true(renderer.hud.signals.combatHudSuppressed:now())
 
     fx.stateSignal:Fire({
       kind = "hud_stats",
@@ -641,7 +641,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     })
     assert.is_table(lastRs)
     assert.is_false(lastRs.visible)
-    assert.is_false(renderer.hud:get_snapshot().combatHudSuppressed)
+    assert.is_false(renderer.hud.signals.combatHudSuppressed:now())
   end)
 
   it("SeWorldAdapter 独立使用（默认直连真实 spoke）支持唯一本地属性监听与 destroy 完整归零", function()

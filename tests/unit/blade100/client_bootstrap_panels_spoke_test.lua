@@ -912,7 +912,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
   it("首帧前初始 localUserId 为空时，状态与特效消息分发前即时回填 localUserId", function()
     local fx1 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r1 = ClientInit.start({ env = fx1.env, isStudio = false })
-    assert.is_nil(r1.hud:get_snapshot().localUserId)
+    assert.is_nil(r1.hud.signals.localUserId:now())
 
     fx1.players[1].UserId = "p_late_state"
     fx1.stateSignal:Fire(Protocol.build_room_leaderboards_payload({
@@ -925,14 +925,14 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
       respawnBoard = {},
     }))
-    assert.are.equal("p_late_state", r1.hud:get_snapshot().localUserId)
+    assert.are.equal("p_late_state", r1.hud.signals.localUserId:now())
     r1.views.leaderboard:Open("kill")
     assert.are.equal("我", fx1.byName.label_rowTag_2.Text)
     ClientInit.Destroy()
 
     local fx2 = make_env({ isStudio = false, startTime = 100.0, allowNilLocalUserId = true })
     local r2 = ClientInit.start({ env = fx2.env, isStudio = false })
-    assert.is_nil(r2.hud:get_snapshot().localUserId)
+    assert.is_nil(r2.hud.signals.localUserId:now())
 
     fx2.players[1].UserId = "p_late_fx"
     fx2.fxSignal:Fire({
@@ -941,7 +941,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
     })
     fx2.frameSignal:Fire()
-    assert.are.equal("p_late_fx", r2.hud:get_snapshot().localUserId)
+    assert.are.equal("p_late_fx", r2.hud.signals.localUserId:now())
     assert.are.equal("双杀！", fx2.byName.KillCalloutText.Text)
   end)
 
@@ -1061,15 +1061,17 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     adapter.destroy()
   end)
 
-  it("30Hz 帧循环通过 on_state_change 缓存榜首状态，每帧不调用 hud:get_snapshot()", function()
+  it("30Hz 帧循环直接读取 hud.signals.leaderState 驱动榜首箭头，无宽快照协议", function()
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
     local r = ClientInit.start({ env = fx.env, isStudio = false })
+    assert.is_nil(r.hud.get_snapshot)
+    assert.is_nil(r.hud.on_state_change)
 
-    local getSnapshotCalls = 0
-    local origGetSnapshot = r.hud.get_snapshot
-    r.hud.get_snapshot = function(selfHud, ...)
-      getSnapshotCalls = getSnapshotCalls + 1
-      return origGetSnapshot(selfHud, ...)
+    local leaderNowCalls = 0
+    local origLeaderNow = r.hud.signals.leaderState.now
+    r.hud.signals.leaderState.now = function(...)
+      leaderNowCalls = leaderNowCalls + 1
+      return origLeaderNow(...)
     end
 
     local arrowCalls = 0
@@ -1082,13 +1084,16 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     fx.stateSignal:Fire({
       kind = "leader_state",
       leaderUserId = "p2",
-      name = "King",
-      kills = 5,
-      x = 40,
-      y = 2,
-      z = 0,
-      isAlive = true,
+      leader = {
+        userId = "p2",
+        name = "King",
+        killCount = 5,
+        x = 40,
+        y = 2,
+        z = 0,
+      },
     })
+    assert.are.equal("p2", r.hud.signals.leaderState:now().userId)
 
     for i = 1, 10 do
       fx.set_time(100.0 + i * (1 / 30))
@@ -1096,6 +1101,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     end
 
     assert.are.equal(10, arrowCalls)
-    assert.are.equal(0, getSnapshotCalls)
+    assert.is_true(leaderNowCalls >= 10, "帧循环须直接消费只读榜首信号")
   end)
 end)
