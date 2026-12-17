@@ -5,6 +5,7 @@ local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 local UiStyle = require("client.ui_kit.api").UiStyle
+local AdapterMigration = require("tests.support.adapter_migration_fixture")
 
 local function read_text(path)
   local f, err = io.open(path, "rb")
@@ -134,25 +135,85 @@ local function extract_string_literals(src)
   return literals
 end
 
-local function list_lua_files_recursive(root, out)
-  out = out or {}
-  local attr = lfs.attributes(root)
-  if not attr or attr.mode ~= "directory" then
-    return out
-  end
-  for entry in lfs.dir(root) do
-    if entry ~= "." and entry ~= ".." then
-      local full = root .. "/" .. entry
-      local eattr = lfs.attributes(full)
-      if eattr and eattr.mode == "directory" then
-        list_lua_files_recursive(full, out)
-      elseif eattr and eattr.mode == "file" and entry:match("%.lua$") then
-        out[#out + 1] = full
+-- 统一递归遍历普通文件；extension 按文件名过滤，relative_to 可返回相对路径。
+local function walk_files_recursive(root, opts)
+  opts = opts or {}
+  local out = {}
+  local function visit(path)
+    local attr = lfs.attributes(path)
+    if not attr then
+      return
+    end
+    if attr.mode == "file" then
+      local name = path:match("[^/]+$")
+      if not opts.extension or name:match(opts.extension) then
+        if opts.relative_to then
+          out[#out + 1] = path:sub(#opts.relative_to + 2)
+        else
+          out[#out + 1] = path
+        end
+      end
+      return
+    end
+    if attr.mode ~= "directory" then
+      return
+    end
+    for entry in lfs.dir(path) do
+      if entry ~= "." and entry ~= ".." then
+        visit(path .. "/" .. entry)
       end
     end
   end
+  visit(root)
   table.sort(out)
   return out
+end
+
+local function list_lua_files_recursive(root)
+  return walk_files_recursive(root, { extension = "%.lua$" })
+end
+
+local function is_legacy_scan_text(path)
+  return path:match("%.lua$") or path:match("%.md$") or path:match("%.json$") or path:match("%.txt$")
+end
+
+-- 仓库级旧命名扫描覆盖 common/server/client/tests/tools/docs 与根 Markdown；
+-- 仅排除契约测试自身（它需要以可读形式写明旧路径与旧符号作为断言）。
+local LEGACY_SCAN_SELF = "tests/native/repo_contracts_test.lua"
+local LEGACY_SCAN_ROOTS = { "common", "server", "client", "tests", "tools", "docs" }
+
+local function collect_legacy_scan_files()
+  local files = {}
+  for _, root in ipairs(LEGACY_SCAN_ROOTS) do
+    for _, path in ipairs(walk_files_recursive(root)) do
+      if path ~= LEGACY_SCAN_SELF and is_legacy_scan_text(path) then
+        files[#files + 1] = path
+      end
+    end
+  end
+  for entry in lfs.dir(".") do
+    if entry ~= "." and entry ~= ".." and entry:match("%.md$") then
+      files[#files + 1] = entry
+    end
+  end
+  table.sort(files)
+  return files
+end
+
+local function assert_legacy_adapter_absent(label, legacyPaths, legacyNames)
+  for _, path in ipairs(legacyPaths) do
+    assert.is_nil(lfs.attributes(path), label .. " 文件不得残留: " .. path)
+  end
+  local hits = {}
+  for _, path in ipairs(collect_legacy_scan_files()) do
+    local content = read_text(path)
+    for _, legacy in ipairs(legacyNames) do
+      if content:find(legacy, 1, true) then
+        hits[#hits + 1] = path .. ": " .. legacy
+      end
+    end
+  end
+  assert.are.same({}, hits, label .. "旧命名不得残留于源码、测试或文档")
 end
 
 local function strip_comments_only(src)
@@ -706,7 +767,7 @@ describe("repo mechanical contracts", function()
     assert.is_table(ServerAppApi.Host)
     assert.is_function(ServerAppApi.start)
     assert.are.same({ "Host", "Runtime", "start" }, sorted_keys(ServerAppApi))
-    assert.is_nil(ServerAppApi["Se" .. "Host"], "服务端门面不得保留旧宿主别名")
+    assert.is_nil(ServerAppApi.SeHost, "服务端门面不得保留旧宿主别名")
     assert.are.same({ "create", "start" }, sorted_keys(ServerAppApi.Host))
 
     -- 校验服务端宿主 Seam 按五领域（clock/world/net/storage/platform）分组，
@@ -873,29 +934,11 @@ describe("repo mechanical contracts", function()
     assert.is_nil(ClientAppApi.PlatformHost)
     assert.is_nil(ClientAppApi.SePlatformHost)
 
-    for _, oldClientAdapterPath in ipairs({
-      "client/world_fx/se_world_adapter.lua",
-      "client/world_fx/se_world_port.lua",
-      "client/world_fx/se_visuals_port.lua",
-      "client/world_fx/se_fx_port.lua",
-      "client/world_fx/se_adapter_common.lua",
-      "client/app/se_platform_host.lua",
-    }) do
-      assert.is_nil(lfs.attributes(oldClientAdapterPath), "旧客户端适配器模块不得残留: " .. oldClientAdapterPath)
-    end
-
-    local legacyClientAdapterNames = {
-      "se_world_adapter", "se_world_port", "se_visuals_port", "se_fx_port", "se_adapter_common", "se_platform_host",
-      "SeWorldAdapter", "SeWorldPort", "SeVisualsPort", "SeFxPort", "SePlatformHost",
-    }
-    for _, dir in ipairs({ "client/world_fx", "client/app" }) do
-      for _, path in ipairs(list_lua_files(dir)) do
-        local src = read_text(path)
-        for _, legacy in ipairs(legacyClientAdapterNames) do
-          assert.is_nil(src:find(legacy, 1, true), path .. " 不得残留旧客户端 adapter 命名: " .. legacy)
-        end
-      end
-    end
+    assert_legacy_adapter_absent(
+      "旧客户端适配器",
+      AdapterMigration.legacy_paths("client"),
+      AdapterMigration.legacy_names("client")
+    )
 
     local clientAppApiSrc = strip_comments_only(read_text("client/app/api.lua"))
     assert.is_nil(
@@ -1228,62 +1271,19 @@ describe("repo mechanical contracts", function()
   end)
 
   it("adapter 命名契约：旧服务端宿主符号、模块路径与测试替身路径不再存在", function()
-    local legacySlug = "se" .. "_host"
-    local legacySymbol = "Se" .. "Host"
-    for _, legacyPath in ipairs({
-      "server/app/" .. legacySlug .. ".lua",
-      "tests/support/" .. legacySlug .. "_test_env.lua",
-      "tests/unit/blade100/" .. legacySlug .. "_wiring_test.lua",
-      "tests/unit/blade100/" .. legacySlug .. "_spoke_lifecycle_test.lua",
+    local legacyPaths = AdapterMigration.legacy_paths("server")
+    for _, legacyTestPath in ipairs({
+      "tests/support/se_host_test_env.lua",
+      "tests/unit/blade100/se_host_wiring_test.lua",
+      "tests/unit/blade100/se_host_spoke_lifecycle_test.lua",
     }) do
-      assert.is_nil(
-        lfs.attributes(legacyPath),
-        "旧服务端宿主 adapter 文件不得继续存在: " .. legacyPath
-      )
+      legacyPaths[#legacyPaths + 1] = legacyTestPath
     end
-
-    local files = {}
-    local function collect_text_files(root, out)
-      local attr = lfs.attributes(root)
-      if not attr then
-        return
-      end
-      if attr.mode == "file" then
-        if root:match("%.lua$") or root:match("%.md$") or root:match("%.json$") or root:match("%.txt$") then
-          out[#out + 1] = root
-        end
-        return
-      end
-      if attr.mode ~= "directory" then
-        return
-      end
-      for entry in lfs.dir(root) do
-        if entry ~= "." and entry ~= ".." then
-          collect_text_files(root .. "/" .. entry, out)
-        end
-      end
-    end
-    for _, root in ipairs({ "common", "server", "client", "tests", "tools", "docs" }) do
-      collect_text_files(root, files)
-    end
-    for entry in lfs.dir(".") do
-      if entry ~= "." and entry ~= ".." and entry:match("%.md$") then
-        files[#files + 1] = entry
-      end
-    end
-    table.sort(files)
-
-    local hits = {}
-    for _, path in ipairs(files) do
-      local content = read_text(path)
-      if content:find(legacySymbol, 1, true) then
-        hits[#hits + 1] = path .. ": legacy host symbol"
-      end
-      if content:find(legacySlug, 1, true) then
-        hits[#hits + 1] = path .. ": legacy host slug"
-      end
-    end
-    assert.are.same({}, hits, "旧服务端宿主 adapter 命名不得残留于源码、测试或文档")
+    assert_legacy_adapter_absent(
+      "旧服务端宿主 adapter",
+      legacyPaths,
+      AdapterMigration.legacy_names("server")
+    )
   end)
 
   it("spoke 供应链与三端依赖边界契约：版本台账、LF 无 BOM、零幽灵文件、仅编排层经 api.lua 引用", function()
@@ -1294,25 +1294,7 @@ describe("repo mechanical contracts", function()
     assert.are.equal("common/packages/spoke", manifest.package_root)
     assert.are.equal(#manifest.files, manifest.file_count)
 
-    local function list_all_files_recursive(root, prefix, out)
-      out = out or {}
-      for entry in lfs.dir(root) do
-        if entry ~= "." and entry ~= ".." then
-          local full = root .. "/" .. entry
-          local rel = prefix ~= "" and (prefix .. "/" .. entry) or entry
-          local attr = lfs.attributes(full)
-          if attr and attr.mode == "directory" then
-            list_all_files_recursive(full, rel, out)
-          elseif attr and attr.mode == "file" then
-            out[#out + 1] = rel
-          end
-        end
-      end
-      table.sort(out)
-      return out
-    end
-
-    local actualFiles = list_all_files_recursive(manifest.package_root, "")
+    local actualFiles = walk_files_recursive(manifest.package_root, { relative_to = manifest.package_root })
     local expectedFiles = {}
     local expectedByRel = {}
     for _, item in ipairs(manifest.files) do
@@ -1354,26 +1336,6 @@ describe("repo mechanical contracts", function()
       return mods
     end
 
-    local function list_lua_recursive(root, out)
-      out = out or {}
-      local attr = lfs.attributes(root)
-      if not attr or attr.mode ~= "directory" then
-        return out
-      end
-      for entry in lfs.dir(root) do
-        if entry ~= "." and entry ~= ".." then
-          local full = root .. "/" .. entry
-          local eattr = lfs.attributes(full)
-          if eattr and eattr.mode == "directory" then
-            list_lua_recursive(full, out)
-          elseif eattr and eattr.mode == "file" and entry:match("%.lua$") then
-            out[#out + 1] = full
-          end
-        end
-      end
-      table.sort(out)
-      return out
-    end
 
     local packageRules = {
       spoke = {
@@ -1417,7 +1379,7 @@ describe("repo mechanical contracts", function()
     end
 
     for _, pkgRoot in ipairs({ "common/packages", "server/packages", "client/packages" }) do
-      for _, path in ipairs(list_lua_recursive(pkgRoot)) do
+      for _, path in ipairs(list_lua_files_recursive(pkgRoot)) do
         local code = strip_comments_only(read_text(path))
         for _, mod in ipairs(extract_requires(code)) do
           local isRealmMod = mod:match("^common%.") or mod:match("^server%.") or mod:match("^client%.")
