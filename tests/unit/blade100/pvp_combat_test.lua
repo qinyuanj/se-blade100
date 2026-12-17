@@ -140,7 +140,7 @@ end)
 
 describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, R-022~024)", function()
   local FakeHost = require("tests.support.fake_host")
-  local Stats = require("common.kernel.api").Stats
+  local CombatTestHelpers = require("tests.support.combat_test_helpers")
   local Runtime = require("server.app.api").Runtime
 
   it("D2 守恒扣减（1 耐久换 80 耐久剩 79）且同子步先碎的刀跳过后续碰撞", function()
@@ -217,17 +217,13 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
 
-    local p1 = rt:get_player("p1")
-    local p2 = rt:get_player("p2")
     local char1 = host:get_character("p1")
     local char2 = host:get_character("p2")
 
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
-    assert.are.equal(20, p1.stats.bladeMaxDur)
+    CombatTestHelpers.gm_upgrade(rt, "p1", "lv", 1)
+    CombatTestHelpers.gm_upgrade(rt, "p1", "cnt", 1)
+    CombatTestHelpers.gm_upgrade(rt, "p2", "cnt", 1)
+    assert.are.equal(20, rt:get_player_snapshot("p1").stats.bladeMaxDur)
 
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:set_player_position("p2", 100.0, 4.0, 0.0)
@@ -240,8 +236,8 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     host:set_player_position("p1", 0.0, 4.0, 40.0)
     host:set_player_position("p2", 3.5, 4.0, 40.0)
     host:tick_frames(rt, 29, 1 / 30)
-    assert.same({ 20, 20, 20 }, p1.blades)
-    assert.same({ 10, 10, 10 }, p2.blades)
+    assert.same({ 20, 20, 20 }, rt:get_player_snapshot("p1").blades)
+    assert.same({ 10, 10, 10 }, rt:get_player_snapshot("p2").blades)
 
     host:set_player_position("p1", -100.0, 4.0, 40.0)
     host:set_player_position("p2", 100.0, 4.0, 40.0)
@@ -249,42 +245,44 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
     assert.are.equal(0.0, char2.attrs.B_ProtectedEnd)
 
-    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
+    -- 沿当前同相刀阵基准角旋转相对偏移 (2.5, -1.6)，使 p1 0 号槽与 p2 1 号槽精确拼刀
+    local ang0 = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), host.ports.clock.now())
+    local c0, s0 = math.cos(ang0), math.sin(ang0)
+    local rx = 2.5 * c0 - (-1.6) * s0
+    local rz = 2.5 * s0 + (-1.6) * c0
 
     host:set_player_position("p1", 0.0, 4.0, 40.0)
-    host:set_player_position("p2", 2.5, 4.0, 38.4)
+    host:set_player_position("p2", rx, 4.0, 40.0 + rz)
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.same({ 10, 20, 20 }, p1.blades)
-    assert.same({ 10, 0, 10 }, p2.blades)
+    assert.same({ 10, 20, 20 }, rt:get_player_snapshot("p1").blades)
+    assert.same({ 10, 0, 10 }, rt:get_player_snapshot("p2").blades)
     assert.are.equal(5, char2.attrs.B_Mask)
     assert.are.equal(3, char2.attrs.B_Count)
 
-    local angle0 = Geometry.slot_angle(Geometry.base_angle(p2.anchor, host.ports.clock.now()), 0, 3)
-    local angle2 = Geometry.slot_angle(Geometry.base_angle(p2.anchor, host.ports.clock.now()), 2, 3)
+    local p2Anchor = CombatTestHelpers.get_anchor(host, "p2")
+    local angle0 = Geometry.slot_angle(Geometry.base_angle(p2Anchor, host.ports.clock.now()), 0, 3)
+    local angle2 = Geometry.slot_angle(Geometry.base_angle(p2Anchor, host.ports.clock.now()), 2, 3)
     assert.is_near(2 * math.pi / 3, Geometry.angle_diff(angle0, angle2), 1e-6)
 
-    Stats.repair_one_blade(p2)
-    rt:sync_player(p2, host.ports.clock.now())
-    assert.same({ 10, 10, 10 }, p2.blades)
+    -- 升级生命上限以不改变刀数/刀攻/转速的方式单把修复 p2 的 1 号碎刀
+    CombatTestHelpers.gm_upgrade(rt, "p2", "hp", 1)
+    assert.same({ 10, 10, 10 }, rt:get_player_snapshot("p2").blades)
 
     host:tick_frames(rt, 2, 1 / 30)
-    assert.same({ 10, 20, 20 }, p1.blades)
-    assert.same({ 10, 10, 10 }, p2.blades)
+    assert.same({ 10, 20, 20 }, rt:get_player_snapshot("p1").blades)
+    assert.same({ 10, 10, 10 }, rt:get_player_snapshot("p2").blades)
 
     host:tick_frames(rt, 1, 1 / 30)
-    assert.same({ 0, 20, 20 }, p1.blades)
-    assert.same({ 10, 0, 10 }, p2.blades)
+    assert.same({ 0, 20, 20 }, rt:get_player_snapshot("p1").blades)
+    assert.same({ 10, 0, 10 }, rt:get_player_snapshot("p2").blades)
     assert.are.equal(6, char1.attrs.B_Mask)
   end)
 end)
 
 describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutual kill (R-023~029, R-030)", function()
   local FakeHost = require("tests.support.fake_host")
-  local Stats = require("common.kernel.api").Stats
+  local CombatTestHelpers = require("tests.support.combat_test_helpers")
   local Runtime = require("server.app.api").Runtime
 
   it("同帧阶段 2 碎裂的刀不再于阶段 3 伤害本体；存活刀伤人扣 bladeMaxDur 且不耗刀耐", function()
@@ -293,52 +291,49 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
-    local p1 = rt:get_player("p1")
-    local p2 = rt:get_player("p2")
 
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
+    CombatTestHelpers.gm_upgrade(rt, "p2", "lv", 1)
 
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:set_player_position("p2", 100.0, 4.0, 0.0)
     host:tick_frames(rt, 180, 1 / 30)
 
-    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
+    local function place_clash_body_pair()
+      local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), host.ports.clock.now())
+      local c, s = math.cos(ang), math.sin(ang)
+      local rx = 3.0 * c - 0.15 * s
+      local rz = 3.0 * s + 0.15 * c
+      host:set_player_position("p1", 0.0, 4.0, 40.0)
+      host:set_player_position("p2", rx, 4.0, 40.0 + rz)
+    end
 
-    host:set_player_position("p1", 0.0, 4.0, 40.0)
-    host:set_player_position("p2", 3.0, 4.0, 40.15)
+    place_clash_body_pair()
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(0, p1.blades[1])
-    assert.are.equal(10, p2.blades[2])
-    assert.are.equal(Config.BASE_MAX_HEALTH, p2.health)
+    local p1Snap1 = rt:get_player_snapshot("p1")
+    local p2Snap1 = rt:get_player_snapshot("p2")
+    assert.are.equal(0, p1Snap1.blades[1])
+    assert.are.equal(10, p2Snap1.blades[2])
+    assert.are.equal(Config.BASE_MAX_HEALTH, p2Snap1.health)
     assert.are.equal(Config.BASE_MAX_HEALTH, host:get_character("p2").controller.health)
 
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    rt:sync_player(p1, host.ports.clock.now())
-    assert.are.equal(30, p1.stats.bladeMaxDur)
-    Stats.refill_blades(p2)
-    rt:sync_player(p2, host.ports.clock.now())
+    CombatTestHelpers.gm_upgrade(rt, "p1", "lv", 2)
+    assert.are.equal(30, rt:get_player_snapshot("p1").stats.bladeMaxDur)
+    CombatTestHelpers.gm_upgrade(rt, "p2", "hp", 1)
+    local p2HpBefore = rt:get_player_snapshot("p2").health
 
     host:set_player_position("p1", -100.0, 4.0, 40.0)
     host:set_player_position("p2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 119, 1 / 30)
-    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
-    host:set_player_position("p1", 0.0, 4.0, 40.0)
-    host:set_player_position("p2", 3.0, 4.0, 40.15)
+    place_clash_body_pair()
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(10, p1.blades[1])
-    assert.are.equal(0, p2.blades[2])
-    assert.are.equal(Config.BASE_MAX_HEALTH - 30, p2.health)
-    assert.are.equal(Config.BASE_MAX_HEALTH - 30, host:get_character("p2").controller.health)
+    local p1Snap2 = rt:get_player_snapshot("p1")
+    local p2Snap2 = rt:get_player_snapshot("p2")
+    assert.are.equal(10, p1Snap2.blades[1])
+    assert.are.equal(0, p2Snap2.blades[2])
+    assert.are.equal(p2HpBefore - 30, p2Snap2.health)
+    assert.are.equal(p2HpBefore - 30, host:get_character("p2").controller.health)
   end)
 
   it("Red Name real PvP uses the victim radius and shifts the attacker Blade Ring outward", function()
@@ -347,25 +342,25 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
       local rt = Runtime.new(host.ports)
       rt:on_player_join("atk", "Attacker")
       rt:on_player_join("def", "Defender")
-      local atk = rt:get_player("atk")
-      local def = rt:get_player("def")
-      atk.invulnerableEnd = 0.0
-      atk.protectedEnd = 0.0
-      def.invulnerableEnd = 0.0
-      def.protectedEnd = 0.0
-      atk.blades = { 10, 0 }
-      def.blades = { 0, 0 }
-      atk.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, 0.0)
+      CombatTestHelpers.gm_reset_stats(rt, "atk")
+      CombatTestHelpers.gm_reset_stats(rt, "def")
 
-      for player, isRedName in pairs({ [atk] = redAttacker, [def] = redVictim }) do
-        player.isRedName = isRedName
-        player.stats = Stats.compute(player.permStats, player.runStats, false, isRedName)
-        rt:sync_player(player, host.ports.clock.now())
+      if redAttacker then
+        CombatTestHelpers.grant_kill_streak(host, rt, "atk", 5, { expireMultiKill = true })
       end
+      if redVictim then
+        CombatTestHelpers.grant_kill_streak(host, rt, "def", 5, { expireMultiKill = true })
+      end
+
+      CombatTestHelpers.reforge_to_single_blade(host, rt, "atk")
+      CombatTestHelpers.gm_break_all_blades(rt, "def")
+
+      local tMid = host.ports.clock.now() + Config.FIXED_DT * 0.5
+      local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk"), tMid)
       host:set_player_position("atk", 0.0, 4.0, 40.0)
-      host:set_player_position("def", 3.85, 4.0, 40.0)
+      host:set_player_position("def", 3.85 * math.cos(ang), 4.0, 40.0 + 3.85 * math.sin(ang))
       host:tick_frames(rt, 1, Config.FIXED_DT)
-      return atk, def
+      return rt:get_player_snapshot("atk"), rt:get_player_snapshot("def")
     end
 
     local normalAtk, normalDef = run_body_hit(false, false)
@@ -388,26 +383,18 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
     rt:on_player_join("atk", "MaxAtk")
     rt:on_player_join("def", "MaxDef")
-    local atk = rt:get_player("atk")
-    local def = rt:get_player("def")
 
-    for _, p in ipairs({ atk, def }) do
-      for _ = 1, 19 do
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_COUNT, host.ports.clock.now())
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now())
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.BLADE_LENGTH, host.ports.clock.now())
-        Stats.apply_upgrade(p, Config.UPGRADE_TYPE.MAX_HEALTH, host.ports.clock.now())
-      end
-      p.invulnerableEnd = 0.0
-      p.protectedEnd = 0.0
-      rt:sync_player(p, host.ports.clock.now())
+    for _, uid in ipairs({ "atk", "def" }) do
+      CombatTestHelpers.gm_reset_stats(rt, uid)
+      CombatTestHelpers.gm_max_all_stats(rt, uid)
     end
 
+    local atkSnap0 = rt:get_player_snapshot("atk")
+    local defSnap0 = rt:get_player_snapshot("def")
     local fullMask = (2 ^ Config.MAX_BLADE_COUNT) - 1
-    assert.are.equal(Config.MAX_BLADE_COUNT, atk.stats.bladeCount)
-    assert.are.equal(200, atk.stats.bladeMaxDur)
-    assert.are.equal(Config.MAX_HEALTH_CAP, def.stats.maxHealth)
+    assert.are.equal(Config.MAX_BLADE_COUNT, atkSnap0.stats.bladeCount)
+    assert.are.equal(200, atkSnap0.stats.bladeMaxDur)
+    assert.are.equal(Config.MAX_HEALTH_CAP, defSnap0.stats.maxHealth)
     assert.are.equal(fullMask, host:get_character("atk").attrs.B_Mask)
 
     host:set_player_position("atk", 0.0, 4.0, 40.0)
@@ -418,27 +405,30 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     assert.is_true(maskAtk >= 0 and maskAtk <= fullMask)
     assert.is_true(maskDef >= 0 and maskDef <= fullMask)
 
-    Stats.refill_blades(atk)
-    for i = 1, Config.MAX_BLADE_COUNT do
-      def.blades[i] = 0
-    end
-    def.health = Config.MAX_HEALTH_CAP
-    rt:sync_player(atk, host.ports.clock.now())
-    rt:sync_player(def, host.ports.clock.now())
+    -- 使用恢复药回满双方血量与刀阵，并全碎 def 刀阵测试 12 刀精准击杀 2400 HP
+    CombatTestHelpers.gm_give_item(rt, "atk", Config.HELD_ITEM.POTION)
+    assert.is_true(rt:on_intent("atk", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    CombatTestHelpers.gm_give_item(rt, "def", Config.HELD_ITEM.POTION)
+    assert.is_true(rt:on_intent("def", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    CombatTestHelpers.gm_break_all_blades(rt, "def")
 
     for hitIdx = 1, 12 do
-      local ang = Geometry.base_angle(atk.anchor, host.ports.clock.now() + 1 / 60)
+      if rt:get_player_snapshot("def").aliveBladeCount > 0 then
+        CombatTestHelpers.gm_break_all_blades(rt, "def")
+      end
+      local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk"), host.ports.clock.now() + 1 / 60)
       host:set_player_position("atk", 0.0, 4.0, 40.0)
       host:set_player_position("def", 3.0 * math.cos(ang), 4.0, 40.0 + 3.0 * math.sin(ang))
       host:tick_frames(rt, 1, 1 / 30)
-      assert.are.equal(Config.MAX_HEALTH_CAP - hitIdx * 200, def.health)
+      local defSnap = rt:get_player_snapshot("def")
+      assert.are.equal(Config.MAX_HEALTH_CAP - hitIdx * 200, defSnap.health)
       if hitIdx < 12 then
-        assert.are.equal(Config.PLAYER_STATE.ALIVE, def.state)
+        assert.are.equal(Config.PLAYER_STATE.ALIVE, defSnap.state)
         host:set_player_position("def", -150.0, 4.0, -150.0)
         host:tick_frames(rt, 8, 1 / 30)
       else
-        assert.are.equal(Config.PLAYER_STATE.DEAD, def.state)
-        assert.are.equal(1, atk.killCount)
+        assert.are.equal(Config.PLAYER_STATE.DEAD, defSnap.state)
+        assert.are.equal(1, rt:get_player_snapshot("atk").killCount)
       end
     end
   end)
@@ -451,99 +441,116 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     rt:on_player_join("atk2", "A2")
     rt:on_player_join("vic", "Victim")
 
-    local vic = rt:get_player("vic")
     local charVic = host:get_character("vic")
 
     host:set_player_position("atk1", -100.0, 4.0, 40.0)
     host:set_player_position("atk2", -120.0, 4.0, 40.0)
     host:set_player_position("vic", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 180, 1 / 30)
-    vic.blades = { 0, 0 }
+    CombatTestHelpers.gm_break_all_blades(rt, "vic")
     local hp0 = Config.BASE_MAX_HEALTH
 
-    local angA1 = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
+    local angA1 = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk1"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(angA1), 4.0, 40.0 - 2.0 * math.sin(angA1))
     host:set_player_position("vic", 0.0, 4.0, 40.0)
     host:set_player_position("atk2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(hp0 - 10, vic.health)
+    assert.are.equal(hp0 - 10, rt:get_player_snapshot("vic").health)
     assert.are.equal(hp0 - 10, charVic.controller.health)
-    assert.same({ 10, 10 }, rt:get_player("atk1").blades)
+    assert.same({ 10, 10 }, rt:get_player_snapshot("atk1").blades)
 
-    local angA1Next = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
+    local angA1Next = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk1"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(angA1Next), 4.0, 40.0 - 2.0 * math.sin(angA1Next))
     host:tick_frames(rt, 2, 1 / 30)
-    assert.are.equal(hp0 - 10, vic.health)
+    assert.are.equal(hp0 - 10, rt:get_player_snapshot("vic").health)
 
     host:set_player_position("atk1", -100.0, 4.0, 40.0)
-    local ang = Geometry.base_angle(rt:get_player("atk2").anchor, host.ports.clock.now() + 1 / 60)
+    local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk2"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk2", -2.0 * math.cos(ang), 4.0, 40.0 - 2.0 * math.sin(ang))
     host:set_player_position("vic", 0.0, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(hp0 - 20, vic.health)
+    assert.are.equal(hp0 - 20, rt:get_player_snapshot("vic").health)
 
     host:set_player_position("atk2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 4, 1 / 30)
-    local ang8 = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
+    local ang8 = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk1"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(ang8), 4.0, 40.0 - 2.0 * math.sin(ang8))
     host:set_player_position("vic", 0.0, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(hp0 - 30, vic.health)
+    assert.are.equal(hp0 - 30, rt:get_player_snapshot("vic").health)
 
-    Stats.apply_invulnerable_state(rt:get_player("atk1"), Config.INVULNERABLE_SHIELD_DURATION, host.ports.clock.now())
-    rt:sync_player(rt:get_player("atk1"), host.ports.clock.now())
+    CombatTestHelpers.gm_apply_shield(rt, "atk1")
+    host:set_player_position("atk1", -100.0, 4.0, 40.0)
     host:tick_frames(rt, 8, 1 / 30)
-    local angShield = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
+    if rt:get_player_snapshot("vic").aliveBladeCount > 0 then
+      CombatTestHelpers.gm_break_all_blades(rt, "vic")
+    end
+    local angShield = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk1"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(angShield), 4.0, 40.0 - 2.0 * math.sin(angShield))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(hp0 - 40, vic.health)
+    assert.are.equal(hp0 - 40, rt:get_player_snapshot("vic").health)
 
-    Stats.apply_invulnerable_state(vic, Config.INVULNERABLE_SHIELD_DURATION, host.ports.clock.now())
-    rt:sync_player(vic, host.ports.clock.now())
+    CombatTestHelpers.gm_apply_shield(rt, "vic")
+    host:set_player_position("atk1", -100.0, 4.0, 40.0)
     host:tick_frames(rt, 8, 1 / 30)
-    local angInvVsInv = Geometry.base_angle(rt:get_player("atk1").anchor, host.ports.clock.now() + 1 / 60)
+    local angInvVsInv = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk1"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk1", -2.0 * math.cos(angInvVsInv), 4.0, 40.0 - 2.0 * math.sin(angInvVsInv))
-    local angVicShield = Geometry.base_angle(rt:get_player("atk2").anchor, host.ports.clock.now() + 1 / 60)
+    local angVicShield = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk2"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("atk2", -2.0 * math.cos(angVicShield), 4.0, 40.0 - 2.0 * math.sin(angVicShield))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(hp0 - 40, vic.health)
+    assert.are.equal(hp0 - 40, rt:get_player_snapshot("vic").health)
   end)
 
   it("延迟扣血在双方同帧生命归零时判定为双杀，各自 killCount + 1 并进入 Dead 状态清理增益控制", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
+    -- 错开 72 帧（基础转速 75°/s 下精确旋转 180°）使 p1 与 p2 的 0 号刀恒定反向
     rt:on_player_join("p1", "Alice")
     host:set_player_position("p1", -100.0, 4.0, 0.0)
-    host:tick_frames(rt, 60, 1 / 30)
+    host:tick_frames(rt, 72, 1 / 30)
 
     rt:on_player_join("p2", "Bob")
     host:set_player_position("p2", 100.0, 4.0, 0.0)
     host:tick_frames(rt, 180, 1 / 30)
 
-    local p1 = rt:get_player("p1")
-    local p2 = rt:get_player("p2")
-    p1.health = 10
-    p2.health = 10
-    p1.blades = { 10, 0 }
-    p2.blades = { 10, 0 }
-    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), math.pi, p2.stats.bladeSpeedRad)
-    p1.slowEnd = host.ports.clock.now() + 5.0
-    p2.stunEnd = host.ports.clock.now() + 3.0
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
+    CombatTestHelpers.damage_player_to(host, rt, "p1", 10, { allowClash = true })
+    CombatTestHelpers.damage_player_to(host, rt, "p2", 10, { allowClash = true })
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
 
-    host:set_player_position("p1", 0.0, 4.0, 40.25)
-    host:set_player_position("p2", 2.0, 4.0, 39.75)
+    -- 通过临时施法者真实施加减速给 p1、眩晕给 p2，随后离场
+    rt:on_player_join("caster", "Caster")
+    CombatTestHelpers.gm_reset_stats(rt, "caster")
+    host:set_player_position("p1", -120.0, 4.0, -120.0)
+    host:set_player_position("p2", 120.0, 4.0, 120.0)
+    host:set_player_position("caster", -114.0, 4.0, -120.0)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
+    assert.is_true(rt:on_intent("caster", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    host:set_player_position("caster", 114.0, 4.0, 120.0)
+    CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.FLASHBANG)
+    assert.is_true(rt:on_intent("caster", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
+    rt:on_player_leave("caster")
+    assert.is_true(rt:get_player_snapshot("p1").isSlowed)
+    assert.is_true(rt:get_player_snapshot("p2").isStunned)
+
+    local tNow = host.ports.clock.now()
+    local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), tNow)
+    local dx, dz = math.cos(ang), math.sin(ang)
+    local nx, nz = -dz, dx
+
+    host:set_player_position("p1", 0.28 * nx, 4.0, 40.0 + 0.28 * nz)
+    host:set_player_position("p2", 2.0 * dx - 0.28 * nx, 4.0, 40.0 + 2.0 * dz - 0.28 * nz)
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(0, p1.health)
-    assert.are.equal(0, p2.health)
-    assert.are.equal(1, p1.killCount)
-    assert.are.equal(1, p2.killCount)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, p2.state)
+    local p1Dead = rt:get_player_snapshot("p1")
+    local p2Dead = rt:get_player_snapshot("p2")
+    assert.are.equal(0, p1Dead.health)
+    assert.are.equal(0, p2Dead.health)
+    assert.are.equal(1, p1Dead.killCount)
+    assert.are.equal(1, p2Dead.killCount)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, p1Dead.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, p2Dead.state)
 
     local char1 = host:get_character("p1")
     local char2 = host:get_character("p2")
@@ -570,7 +577,7 @@ end)
 
 describe("blade100 zero-blade reforge & cancellation (R-014)", function()
   local FakeHost = require("tests.support.fake_host")
-  local Stats = require("common.kernel.api").Stats
+  local CombatTestHelpers = require("tests.support.combat_test_helpers")
   local Runtime = require("server.app.api").Runtime
 
   it("0 刀存活自动开启 2.0s 保底重铸，到期在 0 号槽再生 1 把当前等级满耐久刀", function()
@@ -579,43 +586,36 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
-    local p1 = rt:get_player("p1")
-    local p2 = rt:get_player("p2")
     local char1 = host:get_character("p1")
 
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    p1.blades = { 10, 0 }
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
+    CombatTestHelpers.gm_upgrade(rt, "p1", "lv", 1)
+    CombatTestHelpers.gm_upgrade(rt, "p2", "lv", 2)
 
     host:set_player_position("p1", -100.0, 4.0, 40.0)
     host:set_player_position("p2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 180, 1 / 30)
 
-    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
+    -- 重铸使 p1 仅剩 0 号槽 1 把 20 耐久刀，再与 Lv3(30 耐久) 的 p2 拼碎触发重铸
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
 
+    local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), host.ports.clock.now())
     host:set_player_position("p1", 0.0, 4.0, 40.0)
-    host:set_player_position("p2", 3.2, 4.0, 40.0)
+    host:set_player_position("p2", 3.2 * math.cos(ang), 4.0, 40.0 + 3.2 * math.sin(ang))
     host:tick_frames(rt, 1, 1 / 30)
     local reforgeStart = host.ports.clock.now()
 
     assert.are.equal(0, char1.attrs.B_Mask)
-    assert.same({ 0, 0 }, p1.blades)
+    assert.same({ 0, 0 }, rt:get_player_snapshot("p1").blades)
     assert.is_near(reforgeStart + Config.REFORGE_DURATION, char1.attrs.B_ReforgeEnd, 1e-6)
 
     host:set_player_position("p1", -100.0, 4.0, 40.0)
     host:tick_frames(rt, 59, 1 / 30)
     assert.are.equal(0, char1.attrs.B_Mask)
-    assert.same({ 0, 0 }, p1.blades)
+    assert.same({ 0, 0 }, rt:get_player_snapshot("p1").blades)
 
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(1, char1.attrs.B_Mask)
-    assert.same({ 20, 0 }, p1.blades)
+    assert.same({ 20, 0 }, rt:get_player_snapshot("p1").blades)
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
 
     local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
@@ -636,62 +636,49 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
-    local p1 = rt:get_player("p1")
-    local p2 = rt:get_player("p2")
     local char1 = host:get_character("p1")
 
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:set_player_position("p2", 100.0, 4.0, 0.0)
     host:tick_frames(rt, 180, 1 / 30)
 
-    p1.blades = { 10, 0 }
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
+    CombatTestHelpers.gm_upgrade(rt, "p2", "lv", 1)
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
+
+    local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), host.ports.clock.now())
     host:set_player_position("p1", 0.0, 4.0, 40.0)
-    host:set_player_position("p2", 3.2, 4.0, 40.0)
+    host:set_player_position("p2", 3.2 * math.cos(ang), 4.0, 40.0 + 3.2 * math.sin(ang))
     host:tick_frames(rt, 1, 1 / 30)
     assert.is_true(char1.attrs.B_ReforgeEnd > host.ports.clock.now())
 
     host:set_player_position("p1", -100.0, 4.0, 40.0)
     host:tick_frames(rt, 30, 1 / 30)
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_SPEED, host.ports.clock.now())
-    rt:sync_player(p1, host.ports.clock.now())
+    CombatTestHelpers.gm_upgrade(rt, "p1", "spd", 1)
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
     assert.are.equal(1, char1.attrs.B_Mask)
-    assert.same({ 10, 0 }, p1.blades)
+    assert.same({ 10, 0 }, rt:get_player_snapshot("p1").blades)
 
-    host:tick_frames(rt, 80, 1 / 30)
-    p1.blades = { 10, 0 }
-    p1.health = 10
-    Stats.refill_blades(p2)
-    p1.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
-
-    host:set_player_position("p1", 0.0, 4.0, 40.0)
-    host:set_player_position("p2", 4.2, 4.0, 40.0)
-    host:tick_frames(rt, 1, 1 / 30)
+    -- 压血至 10 HP 后全碎启动重铸，立即被 p2 击杀，验证死亡取消重铸且后续不再再生
+    CombatTestHelpers.damage_player_to(host, rt, "p1", 10, { allowClash = true })
+    CombatTestHelpers.gm_break_all_blades(rt, "p1")
     assert.is_true(char1.attrs.B_ReforgeEnd > host.ports.clock.now())
 
-    local angP2 = Geometry.base_angle(p2.anchor, host.ports.clock.now() + 1 / 60)
+    local angP2 = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p2"), host.ports.clock.now() + 1 / 60)
+    host:set_player_position("p2", 4.2, 4.0, 40.0)
     host:set_player_position("p1", 4.2 + 2.0 * math.cos(angP2), 4.0, 40.0 + 2.0 * math.sin(angP2))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("p1").state)
     assert.are.equal(0.0, char1.attrs.B_ReforgeEnd)
 
     host:tick_frames(rt, 105, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("p1").state)
     assert.are.equal(0, char1.attrs.B_Mask)
   end)
 end)
 
 describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
   local FakeHost = require("tests.support.fake_host")
-  local Stats = require("common.kernel.api").Stats
+  local CombatTestHelpers = require("tests.support.combat_test_helpers")
   local Runtime = require("server.app.api").Runtime
 
   local function count_map(tbl)
@@ -714,19 +701,17 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     host:set_player_position("vic", 195.0, 4.0, -192.0)
     host:tick_frames(rt, 180, 1 / 30)
 
-    local killer = rt:get_player("killer")
-    local vic = rt:get_player("vic")
-    vic.runStats.lv = 1
-    vic.health = 10
-    vic.blades = { 0, 0 }
-    killer.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, killer.stats.bladeSpeedRad)
-    rt:sync_player(killer, host.ports.clock.now())
-    host:set_player_position("killer", 193.0, 4.0, -192.0)
+    CombatTestHelpers.gm_upgrade(rt, "vic", "lv", 1)
+    CombatTestHelpers.damage_player_to(host, rt, "vic", 10, { allowClash = true })
+    CombatTestHelpers.gm_break_all_blades(rt, "vic")
+
+    local angK = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "killer"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("vic", 195.0, 4.0, -192.0)
+    host:set_player_position("killer", 195.0 - 2.0 * math.cos(angK), 4.0, -192.0 - 2.0 * math.sin(angK))
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(Config.PLAYER_STATE.DEAD, vic.state)
-    assert.are.equal(1, rt:get_player("killer").killCount)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("vic").state)
+    assert.are.equal(1, rt:get_player_snapshot("killer").killCount)
 
     local drops = host:get_world_drops()
     assert.are.equal(1, count_map(drops))
@@ -752,51 +737,44 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     host:set_player_position("picker", -120.0, 4.0, 0.0)
     host:tick_frames(rt, 240, 1 / 30)
 
-    local killer = rt:get_player("killer")
-    local vic = rt:get_player("vic")
-    vic.runStats.lv = 1
-    vic.health = 10
-    vic.blades = { 0, 0 }
-    killer.anchor = Geometry.create_anchor(host.ports.clock.now(), 0.0, killer.stats.bladeSpeedRad)
-    rt:sync_player(killer, host.ports.clock.now())
-    host:set_player_position("killer", 48.0, 4.0, 0.0)
+    CombatTestHelpers.gm_upgrade(rt, "vic", "lv", 1)
+    CombatTestHelpers.damage_player_to(host, rt, "vic", 10, { allowClash = true })
+    CombatTestHelpers.gm_break_all_blades(rt, "vic")
+
+    local angK1 = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "killer"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("vic", 50.0, 4.0, 0.0)
+    host:set_player_position("killer", 50.0 - 2.0 * math.cos(angK1), 4.0, -2.0 * math.sin(angK1))
+    host:set_player_position("picker", -120.0, 4.0, 0.0)
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(1, count_map(host:get_world_drops()))
     local _, drop1 = next(host:get_world_drops())
 
-    local picker = rt:get_player("picker")
-    picker.blades = { 0, 0 }
-    picker.reforgeEnd = host.ports.clock.now() + 2.5
-    rt:sync_player(picker, host.ports.clock.now())
+    CombatTestHelpers.gm_break_all_blades(rt, "picker")
 
     host:set_player_position("killer", -100.0, 4.0, 0.0)
     host:tick_frames(rt, 12, 1 / 30)
     host:set_player_position("picker", drop1.x + 1.7, drop1.y or 2.0, drop1.z)
     host:tick_frames(rt, 1, 1 / 30)
 
+    local pickerSnap1 = rt:get_player_snapshot("picker")
     assert.are.equal(0, count_map(host:get_world_drops()))
-    assert.are.equal(2, picker.stats.bladeLevel)
-    assert.same({ 20, 0 }, picker.blades)
-    assert.are.equal(0.0, picker.reforgeEnd)
+    assert.are.equal(2, pickerSnap1.stats.bladeLevel)
+    assert.same({ 20, 0 }, pickerSnap1.blades)
+    assert.are.equal(0.0, pickerSnap1.reforgeEnd)
     assert.are.equal(1, host:get_character("picker").attrs.B_Mask)
 
-    for _ = 1, 18 do
-      Stats.apply_upgrade(picker, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    end
-    picker.health = 60
-    picker.blades[2] = 0
-    rt:sync_player(picker, host.ports.clock.now())
+    CombatTestHelpers.gm_upgrade(rt, "picker", "lv", 18)
+    CombatTestHelpers.damage_player_to(host, rt, "picker", 60, { allowClash = true })
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "picker")
 
     rt:on_player_join("vic2", "V2")
-    local v2 = rt:get_player("vic2")
-    v2.invulnerableEnd = 0.0
-    v2.protectedEnd = 0.0
-    v2.runStats.lv = 1
-    v2.health = 10
-    v2.blades = { 0, 0 }
-    local angK = Geometry.base_angle(rt:get_player("killer").anchor, host.ports.clock.now() + 1 / 60)
-    host:set_player_position("killer", -2.0 * math.cos(angK), 4.0, 40.0 - 2.0 * math.sin(angK))
+    CombatTestHelpers.gm_reset_stats(rt, "vic2")
+    CombatTestHelpers.gm_upgrade(rt, "vic2", "lv", 1)
+    CombatTestHelpers.damage_player_to(host, rt, "vic2", 10, { allowClash = true })
+    CombatTestHelpers.gm_break_all_blades(rt, "vic2")
+    local angK2 = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "killer"), host.ports.clock.now() + 1 / 60)
+    host:set_player_position("picker", -120.0, 4.0, 0.0)
+    host:set_player_position("killer", -2.0 * math.cos(angK2), 4.0, 40.0 - 2.0 * math.sin(angK2))
     host:set_player_position("vic2", 0.0, 4.0, 40.0)
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(1, count_map(host:get_world_drops()))
@@ -804,7 +782,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
 
     host:set_player_position("killer", -100.0, 4.0, 0.0)
     host:tick_frames(rt, 12, 1 / 30)
-    local angP = Geometry.base_angle(picker.anchor, host.ports.clock.now() + 1 / 60)
+    local angP = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "picker"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("picker", drop2.x - 2.3 * math.cos(angP), 4.0, drop2.z - 2.3 * math.sin(angP))
     host:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(1, count_map(host:get_world_drops()))
@@ -812,16 +790,16 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     host:set_player_position("picker", drop2.x + 1.0, drop2.y or 2.0, drop2.z)
     host:tick_frames(rt, 1, 1 / 30)
 
+    local pickerSnap2 = rt:get_player_snapshot("picker")
     assert.are.equal(0, count_map(host:get_world_drops()))
-    assert.are.equal(60 + Config.OVERFLOW_FLAT_HEAL, picker.health)
-    assert.same({ 200, 200 }, picker.blades)
+    assert.are.equal(60 + Config.OVERFLOW_FLAT_HEAL, pickerSnap2.health)
+    assert.same({ 200, 200 }, pickerSnap2.blades)
   end)
 end)
 
 describe("blade100 client gap sync, combat FX feedback & loot drop rendering", function()
   local FakeHost = require("tests.support.fake_host")
-  local Protocol = require("common.protocol.api").Protocol
-  local Stats = require("common.kernel.api").Stats
+  local CombatTestHelpers = require("tests.support.combat_test_helpers")
   local Runtime = require("server.app.api").Runtime
   local BladeRenderer = require("client.world_fx.api").BladeRenderer
   local HudController = require("client.hud.api").HudController
@@ -831,22 +809,16 @@ describe("blade100 client gap sync, combat FX feedback & loot drop rendering", f
     local rt = Runtime.new(sHost.ports)
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
-    local p1 = rt:get_player("p1")
-    local p2 = rt:get_player("p2")
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_LEVEL, sHost.ports.clock.now())
-    Stats.apply_upgrade(p1, Config.UPGRADE_TYPE.BLADE_COUNT, sHost.ports.clock.now())
-    Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_COUNT, sHost.ports.clock.now())
-    rt:sync_player(p1, sHost.ports.clock.now())
-    rt:sync_player(p2, sHost.ports.clock.now())
+    CombatTestHelpers.gm_upgrade(rt, "p1", "lv", 1)
+    CombatTestHelpers.gm_upgrade(rt, "p1", "cnt", 1)
+    CombatTestHelpers.gm_upgrade(rt, "p2", "cnt", 1)
     sHost:set_player_position("p1", -100.0, 4.0, 0.0)
     sHost:set_player_position("p2", 100.0, 4.0, 0.0)
     sHost:tick_frames(rt, 180, 1 / 30)
-    p1.anchor = Geometry.create_anchor(sHost.ports.clock.now(), 0.0, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(sHost.ports.clock.now(), 0.0, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, sHost.ports.clock.now())
-    rt:sync_player(p2, sHost.ports.clock.now())
+    local ang0 = Geometry.base_angle(CombatTestHelpers.get_anchor(sHost, "p1"), sHost.ports.clock.now())
+    local c0, s0 = math.cos(ang0), math.sin(ang0)
     sHost:set_player_position("p1", 0.0, 4.0, 40.0)
-    sHost:set_player_position("p2", 2.5, 4.0, 38.4)
+    sHost:set_player_position("p2", 2.5 * c0 - (-1.6) * s0, 4.0, 40.0 + 2.5 * s0 + (-1.6) * c0)
     sHost:tick_frames(rt, 1, 1 / 30)
     assert.are.equal(5, sHost:get_character("p2").attrs.B_Mask)
 
@@ -1327,68 +1299,63 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
   end)
 
   it("Runtime 移动态连续扫掠捕获 tick 中途外围掠射，超单 tick 位移上限瞬移退化为静止点不误判", function()
+    local CombatTestHelpers = require("tests.support.combat_test_helpers")
     local host = FakeHost.new({ start_time = 0.0, seed = 901 })
     local rt = Runtime.new(host.ports)
+    -- 错开 72 帧（180°）使 p1 与 p2 的 0 号刀恒定反向
     rt:on_player_join("p1", "RunnerA")
-    rt:on_player_join("p2", "RunnerB")
-
-    local p1 = rt:get_player("p1")
-    local p2 = rt:get_player("p2")
-
     host:set_player_position("p1", -100.0, 4.0, 40.0)
+    host:tick_frames(rt, 72, 1 / 30)
+    rt:on_player_join("p2", "RunnerB")
     host:set_player_position("p2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 180, 1 / 30)
 
-    p1.blades = { 10, 0, 0 }
-    p2.blades = { 10, 0, 0 }
-    local rOut = p1.stats.bodyRadius + p1.stats.bladeLength
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
+
+    local p1Snap0 = rt:get_player_snapshot("p1")
+    local rOut = p1Snap0.stats.bodyRadius + p1Snap0.stats.bladeLength
     local xDist = 2 * rOut + 0.08
-    local now0 = host.ports.clock.now()
-    local dTheta = p1.stats.bladeSpeedRad * Config.FIXED_DT
-    p1.anchor = Geometry.create_anchor(now0, -dTheta * 0.5, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(now0, math.pi - dTheta * 0.5, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, now0)
-    rt:sync_player(p2, now0)
 
-    host:set_player_position("p1", 0.0, 4.0, 39.1)
-    host:set_player_position("p2", xDist, 4.0, 40.9)
+    -- 预对齐下一帧移动中点（now + 1.5 * FIXED_DT）的刀阵方向，确保穿越中点时两刀尖反向掠射相交
+    local tHitMid = host.ports.clock.now() + Config.FIXED_DT * 1.5
+    local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), tHitMid)
+    local dx, dz = math.cos(ang), math.sin(ang)
+    local nx, nz = -dz, dx
+
+    host:set_player_position("p1", -0.9 * nx, 4.0, 40.0 - 0.9 * nz)
+    host:set_player_position("p2", xDist * dx + 0.9 * nx, 4.0, 40.0 + xDist * dz + 0.9 * nz)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(10, p1.blades[1])
-    assert.are.equal(10, p2.blades[1])
+    assert.are.equal(10, rt:get_player_snapshot("p1").blades[1])
+    assert.are.equal(10, rt:get_player_snapshot("p2").blades[1])
 
-    local now1 = host.ports.clock.now()
-    p1.anchor = Geometry.create_anchor(now1, -dTheta * 0.5, p1.stats.bladeSpeedRad)
-    p2.anchor = Geometry.create_anchor(now1, math.pi - dTheta * 0.5, p2.stats.bladeSpeedRad)
-    rt:sync_player(p1, now1)
-    rt:sync_player(p2, now1)
-    host:set_player_position("p1", 0.0, 4.0, 40.9)
-    host:set_player_position("p2", xDist, 4.0, 39.1)
+    host:set_player_position("p1", 0.9 * nx, 4.0, 40.0 + 0.9 * nz)
+    host:set_player_position("p2", xDist * dx - 0.9 * nx, 4.0, 40.0 + xDist * dz - 0.9 * nz)
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(0, p1.blades[1])
-    assert.are.equal(0, p2.blades[1])
+    assert.are.equal(0, rt:get_player_snapshot("p1").blades[1])
+    assert.are.equal(0, rt:get_player_snapshot("p2").blades[1])
 
-    p1.blades = { 10, 0, 0 }
-    p2.blades = { 10, 0, 0 }
+    -- 等待 2.0s 自然重铸回 1 把刀后测试超单 tick 位移上限瞬移不误判
     host:set_player_position("p1", 0.0, 4.0, 30.0)
     host:set_player_position("p2", 0.0, 4.0, 40.0)
-    host:tick_frames(rt, 4, 1 / 30)
-    assert.are.equal(10, p1.blades[1])
-    assert.are.equal(10, p2.blades[1])
+    host:tick_frames(rt, 64, 1 / 30)
+    assert.are.equal(10, rt:get_player_snapshot("p1").blades[1])
+    assert.are.equal(10, rt:get_player_snapshot("p2").blades[1])
 
     host:set_player_position("p1", 0.0, 4.0, 50.0)
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(10, p1.blades[1])
-    assert.are.equal(10, p2.blades[1])
+    assert.are.equal(10, rt:get_player_snapshot("p1").blades[1])
+    assert.are.equal(10, rt:get_player_snapshot("p2").blades[1])
   end)
 end)
 
 describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
   local Config = require("common.kernel.api").Config
   local Geometry = require("common.kernel.api").Geometry
-  local Stats = require("common.kernel.api").Stats
   local Runtime = require("server.app.api").Runtime
   local FakeHost = require("tests.support.fake_host")
+  local CombatTestHelpers = require("tests.support.combat_test_helpers")
 
   local function collect_fx_since(host, startBatchIdx, eventType)
     local out = {}
@@ -1407,33 +1374,24 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 1021 })
     local rt = Runtime.new(host.ports)
 
+    -- 错开 72 帧（180°）使 weak 与 strong 的 0 号刀恒定反向对拼
     rt:on_player_join("weak", "WeakShield")
+    host:set_player_position("weak", -100.0, 4.0, 40.0)
+    host:tick_frames(rt, 72, 1 / 30)
     rt:on_player_join("strong", "StrongNormal")
+    CombatTestHelpers.gm_reset_stats(rt, "weak")
+    CombatTestHelpers.gm_reset_stats(rt, "strong")
 
-    local pWeak = rt:get_player("weak")
-    local pStrong = rt:get_player("strong")
-    pWeak.invulnerableEnd = 0.0
-    pWeak.protectedEnd = 0.0
-    pStrong.invulnerableEnd = 0.0
-    pStrong.protectedEnd = 0.0
-
-    Stats.apply_upgrade(pStrong, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    Stats.apply_upgrade(pStrong, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    pStrong.blades = { 30, 0 }
-    pWeak.blades = { 10, 0 }
-    Stats.apply_invulnerable_state(pWeak, Config.INVULNERABLE_SHIELD_DURATION, host.ports.clock.now())
-    rt:sync_player(pWeak, host.ports.clock.now())
-    rt:sync_player(pStrong, host.ports.clock.now())
+    CombatTestHelpers.gm_upgrade(rt, "strong", "lv", 2)
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "weak")
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "strong")
+    CombatTestHelpers.gm_apply_shield(rt, "weak")
 
     local function clash_once()
       local batchMark = #host:get_fx_batches()
-      local t0 = host.ports.clock.now()
-      pWeak.anchor = Geometry.create_anchor(t0, 0.0, pWeak.stats.bladeSpeedRad)
-      pStrong.anchor = Geometry.create_anchor(t0, math.pi, pStrong.stats.bladeSpeedRad)
-      rt:sync_player(pWeak, t0)
-      rt:sync_player(pStrong, t0)
+      local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "weak"), host.ports.clock.now() + 1 / 60)
       host:set_player_position("weak", 0.0, 4.0, 40.0)
-      host:set_player_position("strong", 4.6, 4.0, 40.0)
+      host:set_player_position("strong", 4.6 * math.cos(ang), 4.0, 40.0 + 4.6 * math.sin(ang))
       host:tick_frames(rt, 1, 1 / 30)
       local clashEvs = collect_fx_since(host, batchMark, "blade_clash")
       local breakEvs = collect_fx_since(host, batchMark, "blade_break")
@@ -1444,15 +1402,15 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     assert.are.equal(1, #clash1)
     assert.are.equal(10, clash1[1].loss)
     assert.are.equal(0, #break1)
-    assert.are.equal(10, pWeak.blades[1])
-    assert.are.equal(20, pStrong.blades[1])
+    assert.are.equal(10, rt:get_player_snapshot("weak").blades[1])
+    assert.are.equal(20, rt:get_player_snapshot("strong").blades[1])
 
     host:set_player_position("strong", 80.0, 4.0, 40.0)
     host:tick_frames(rt, 4, 1 / 30)
     local clash2 = clash_once()
     assert.are.equal(1, #clash2)
-    assert.are.equal(10, pWeak.blades[1])
-    assert.are.equal(10, pStrong.blades[1])
+    assert.are.equal(10, rt:get_player_snapshot("weak").blades[1])
+    assert.are.equal(10, rt:get_player_snapshot("strong").blades[1])
 
     host:set_player_position("strong", 80.0, 4.0, 40.0)
     host:tick_frames(rt, 4, 1 / 30)
@@ -1460,101 +1418,101 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     assert.are.equal(1, #clash3)
     assert.are.equal(1, #break3)
     assert.are.equal("strong", break3[1].ownerId)
-    assert.are.equal(10, pWeak.blades[1])
-    assert.are.equal(0, pStrong.blades[1])
-    assert.is_true((pStrong.reforgeEnd or 0.0) > host.ports.clock.now())
+    assert.are.equal(10, rt:get_player_snapshot("weak").blades[1])
+    local strongBroken = rt:get_player_snapshot("strong")
+    assert.are.equal(0, strongBroken.blades[1])
+    assert.is_true((strongBroken.reforgeEnd or 0.0) > host.ports.clock.now())
 
-    Stats.refill_blades(pStrong)
-    pStrong.health = 10
-    pWeak.health = 100
-    local angW = Geometry.base_angle(pWeak.anchor, host.ports.clock.now() + 1 / 60)
+    -- 让 strong 自然重铸并压血至 10 HP，验证无敌态 weak 单向击杀带刀 strong 且自身满血
+    CombatTestHelpers.park_other_players(host, rt, nil)
+    host:tick_frames(rt, 60, 1 / 30)
+    CombatTestHelpers.damage_player_to(host, rt, "strong", 10)
+    local weakHpBefore = rt:get_player_snapshot("weak").health
+    local angW = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "weak"), host.ports.clock.now() + 1 / 60)
     host:set_player_position("weak", 0.0, 4.0, 40.0)
     host:set_player_position("strong", 2.0 * math.cos(angW), 4.0, 40.0 + 2.0 * math.sin(angW))
     host:tick_frames(rt, 1, 1 / 30)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, pStrong.state)
-    assert.are.equal(100, pWeak.health)
-    assert.are.equal(1, pWeak.killCount)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("strong").state)
+    local weakAfter = rt:get_player_snapshot("weak")
+    assert.are.equal(weakHpBefore, weakAfter.health)
+    assert.are.equal(1, weakAfter.killCount)
   end)
 
   it("无敌 vs 无敌、无敌 vs 保护、保护 vs 普通全部互不生效；无敌期间使用传送符叠加 0.2s 保护不打断伤人与拼刀 (#102)", function()
-    local host = FakeHost.new({ start_time = 0.0, seed = 1022 })
-    local rt = Runtime.new(host.ports)
-
-    rt:on_player_join("a", "Alpha")
-    rt:on_player_join("b", "Beta")
-    local pA = rt:get_player("a")
-    local pB = rt:get_player("b")
-
-    local function run_contact(invA, protA, invB, protB)
-      local now = host.ports.clock.now()
-      pA.invulnerableEnd = invA
-      pA.protectedEnd = protA
-      pB.invulnerableEnd = invB
-      pB.protectedEnd = protB
-      pA.health = 100
-      pB.health = 100
-      pA.blades = { 20, 20 }
-      pB.blades = { 20, 20 }
-      pA.anchor = Geometry.create_anchor(now, 0.0, pA.stats.bladeSpeedRad)
-      pB.anchor = Geometry.create_anchor(now, math.pi, pB.stats.bladeSpeedRad)
-      rt:sync_player(pA, now)
-      rt:sync_player(pB, now)
+    local function run_contact_case(seed, setupFn)
+      local host = FakeHost.new({ start_time = 0.0, seed = seed })
+      local rt = Runtime.new(host.ports)
+      rt:on_player_join("a", "Alpha")
+      rt:on_player_join("b", "Beta")
+      CombatTestHelpers.gm_upgrade(rt, "a", "lv", 1)
+      CombatTestHelpers.gm_upgrade(rt, "b", "lv", 1)
+      setupFn(host, rt)
+      local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "a"), host.ports.clock.now() + 1 / 60)
       host:set_player_position("a", 0.0, 4.0, 40.0)
-      host:set_player_position("b", 2.0, 4.0, 40.0)
+      host:set_player_position("b", 2.0 * math.cos(ang), 4.0, 40.0 + 2.0 * math.sin(ang))
       host:tick_frames(rt, 1, 1 / 30)
       host:set_player_position("b", 80.0, 4.0, 40.0)
       host:tick_frames(rt, 8, 1 / 30)
+      return rt:get_player_snapshot("a"), rt:get_player_snapshot("b")
     end
 
-    local t = host.ports.clock.now()
-    run_contact(t + 10.0, 0.0, t + 10.0, 0.0)
-    assert.are.equal(100, pA.health)
-    assert.are.equal(100, pB.health)
-    assert.same({ 20, 20 }, pA.blades)
-    assert.same({ 20, 20 }, pB.blades)
+    -- 1. 无敌 vs 无敌
+    local a1, b1 = run_contact_case(1022, function(_, rt)
+      CombatTestHelpers.gm_apply_shield(rt, "a")
+      CombatTestHelpers.gm_apply_shield(rt, "b")
+    end)
+    assert.are.equal(Config.BASE_MAX_HEALTH, a1.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, b1.health)
+    assert.same({ 20, 20 }, a1.blades)
+    assert.same({ 20, 20 }, b1.blades)
 
-    t = host.ports.clock.now()
-    run_contact(t + 10.0, 0.0, 0.0, t + 5.0)
-    assert.are.equal(100, pA.health)
-    assert.are.equal(100, pB.health)
-    assert.same({ 20, 20 }, pA.blades)
-    assert.same({ 20, 20 }, pB.blades)
+    -- 2. 无敌 vs 保护（b 保持出生保护）
+    local a2, b2 = run_contact_case(1023, function(_, rt)
+      CombatTestHelpers.gm_apply_shield(rt, "a")
+    end)
+    assert.are.equal(Config.BASE_MAX_HEALTH, a2.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, b2.health)
+    assert.same({ 20, 20 }, a2.blades)
+    assert.same({ 20, 20 }, b2.blades)
 
-    t = host.ports.clock.now()
-    run_contact(0.0, t + 5.0, 0.0, 0.0)
-    assert.are.equal(100, pA.health)
-    assert.are.equal(100, pB.health)
-    assert.same({ 20, 20 }, pA.blades)
-    assert.same({ 20, 20 }, pB.blades)
+    -- 3. 保护 vs 普通（a 保持出生保护，b 清除保护）
+    local a3, b3 = run_contact_case(1024, function(_, rt)
+      CombatTestHelpers.gm_reset_stats(rt, "b")
+      CombatTestHelpers.gm_upgrade(rt, "b", "lv", 1)
+    end)
+    assert.are.equal(Config.BASE_MAX_HEALTH, a3.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH, b3.health)
+    assert.same({ 20, 20 }, a3.blades)
+    assert.same({ 20, 20 }, b3.blades)
 
-    t = host.ports.clock.now()
-    pA.invulnerableEnd = t + 10.0
-    pA.protectedEnd = 0.0
-    pB.invulnerableEnd = 0.0
-    pB.protectedEnd = 0.0
-    pA.health = 100
-    pB.health = 100
-    pA.blades = { 10, 10 }
-    pB.blades = { 10, 10 }
-    Stats.apply_held_item(pA, Config.HELD_ITEM.TELEPORT)
-    host:set_player_position("a", -10.0, 4.0, 40.0)
-    host:set_player_position("b", 2.0, 4.0, 40.0)
-    local tpRes = rt:on_intent("a", { kind = "UseHeldItem", dir = { x = 1.0, z = 0.0 } })
+    -- 4. 无敌期间使用传送符叠加 0.2s 保护不打断单向伤人与拼刀
+    local host = FakeHost.new({ start_time = 0.0, seed = 1025 })
+    local rt = Runtime.new(host.ports)
+    rt:on_player_join("a", "Alpha")
+    rt:on_player_join("b", "Beta")
+    CombatTestHelpers.gm_reset_stats(rt, "a")
+    CombatTestHelpers.gm_reset_stats(rt, "b")
+    CombatTestHelpers.gm_apply_shield(rt, "a")
+    CombatTestHelpers.gm_give_item(rt, "a", Config.HELD_ITEM.TELEPORT)
+
+    local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "a"), host.ports.clock.now() + 1 / 60)
+    local dx, dz = math.cos(ang), math.sin(ang)
+    host:set_player_position("a", -10.0 * dx, 4.0, 40.0 - 10.0 * dz)
+    host:set_player_position("b", 2.0 * dx, 4.0, 40.0 + 2.0 * dz)
+    local tpRes = rt:on_intent("a", { kind = "UseHeldItem", dir = { x = dx, z = dz } })
     assert.is_true(tpRes.used)
-    assert.is_true(pA.protectedEnd > host.ports.clock.now())
-    assert.is_true(pA.invulnerableEnd > host.ports.clock.now())
+    local aAfterTp = rt:get_player_snapshot("a")
+    assert.is_true(aAfterTp.isProtected)
+    assert.is_true(aAfterTp.isInvulnerable)
 
-    local tAfterTp = host.ports.clock.now()
-    pA.anchor = Geometry.create_anchor(tAfterTp, 0.0, pA.stats.bladeSpeedRad)
-    pB.anchor = Geometry.create_anchor(tAfterTp, math.pi, pB.stats.bladeSpeedRad)
-    rt:sync_player(pA, tAfterTp)
-    rt:sync_player(pB, tAfterTp)
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(100, pA.health)
-    assert.are.equal(90, pB.health)
-    assert.same({ 10, 10 }, pA.blades)
-    assert.is_true(pB.blades[1] < 10 or pB.blades[2] < 10)
+    local aFinal = rt:get_player_snapshot("a")
+    local bFinal = rt:get_player_snapshot("b")
+    assert.are.equal(Config.BASE_MAX_HEALTH, aFinal.health)
+    assert.are.equal(Config.BASE_MAX_HEALTH - 10, bFinal.health)
+    assert.same({ 10, 10 }, aFinal.blades)
+    assert.is_true(bFinal.blades[1] < 10 or bFinal.blades[2] < 10)
   end)
 end)
 

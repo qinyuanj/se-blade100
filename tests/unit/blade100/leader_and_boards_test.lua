@@ -1,15 +1,29 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
-local Stats = require("common.kernel.api").Stats
 local Protocol = require("common.protocol.api").Protocol
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 
-local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
-  local killer = rt:get_player(killerId)
-  local victim = rt:get_player(victimId)
-  assert.is_not_nil(killer)
-  assert.is_not_nil(victim)
+local respawnTxSeq = 0
+local function respawn_via_coin(rt, userId)
+  respawnTxSeq = respawnTxSeq + 1
+  local res = rt:on_purchase_completed(
+    userId,
+    Config.GOODS_ID.COIN_RESPAWN,
+    1,
+    "tx_leader_coin_" .. tostring(respawnTxSeq)
+  )
+  assert.is_true(res.ok)
+  return res
+end
+
+local function kill_by_pvp(host, rt, killerId, victimId, parkOthers, opts)
+  opts = opts or {}
+  local killerSnap = rt:get_player_snapshot(killerId)
+  local victimSnap = rt:get_player_snapshot(victimId)
+  assert.is_not_nil(killerSnap)
+  assert.is_not_nil(victimSnap)
 
   if parkOthers then
     for idx, uid in ipairs(parkOthers) do
@@ -19,38 +33,21 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
     end
   end
 
-  victim.blades = {}
-  for i = 1, victim.stats.bladeCount do
-    victim.blades[i] = 0
-  end
-  victim.health = math.min(victim.health, killer.stats.bladeMaxDur)
-
-  local guard = 0
-  while victim.state == Config.PLAYER_STATE.ALIVE and guard < 600 do
-    guard = guard + 1
-    local now = host.ports.clock.now()
-    local immuneEnd = math.max(
-      killer.invulnerableEnd or 0.0,
-      killer.protectedEnd or 0.0,
-      victim.invulnerableEnd or 0.0,
-      victim.protectedEnd or 0.0
-    )
-    if immuneEnd > now then
-      host:set_player_position(killerId, -160.0, 2.0, 160.0)
-      host:set_player_position(victimId, 160.0, 2.0, -160.0)
-      host:tick_frames(rt, 1, 1 / 30)
-    else
-      local ang = Geometry.base_angle(killer.anchor, now + 1 / 60)
-      host:set_player_position(killerId, 0.0, 2.0, 30.0)
-      host:set_player_position(victimId, 2.0 * math.cos(ang), 2.0, 30.0 + 2.0 * math.sin(ang))
-      host:tick_frames(rt, 1, 1 / 30)
-      if victim.state == Config.PLAYER_STATE.ALIVE then
-        host:set_player_position(victimId, 160.0, 2.0, -160.0)
-        host:tick_frames(rt, 8, 1 / 30)
-      end
+  if not opts.skipWeaken then
+    if victimSnap.isProtected or victimSnap.isInvulnerable then
+      CombatTestHelpers.wait_immunity_end(host, rt, { victimId })
     end
+    if not victimSnap.isBot and not victimSnap.isDummy then
+      CombatTestHelpers.gm_break_all_blades(rt, victimId)
+    end
+    local targetHp = math.min(victimSnap.health, killerSnap.stats.bladeMaxDur)
+    CombatTestHelpers.damage_player_to(host, rt, victimId, targetHp)
   end
-  assert.are.equal(Config.PLAYER_STATE.DEAD, victim.state)
+
+  return CombatTestHelpers.kill_by_pvp(host, rt, killerId, victimId, {
+    x = 0.0,
+    z = 30.0,
+  })
 end
 
 describe("blade100 leader selection & no-nerf contract (R-029b)", function()
@@ -62,15 +59,15 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     rt:on_player_join("p2", "Bob")
     rt:on_player_join("p3", "Carol")
 
-    assert.is_nil(rt:get_leader_user_id())
+    assert.is_nil(rt:get_room_snapshot().leaderUserId)
     assert.is_false(host:get_character("p1").attrs.B_IsLeader)
     assert.is_false(host:get_character("p2").attrs.B_IsLeader)
     assert.is_false(host:get_character("p3").attrs.B_IsLeader)
 
     kill_by_pvp(host, rt, "p1", "p3", { "p2" })
-    assert.are.equal("p1", rt:get_leader_user_id())
+    assert.are.equal("p1", rt:get_room_snapshot().leaderUserId)
     local char1 = host:get_character("p1")
-    local p1 = rt:get_player("p1")
+    local p1 = rt:get_player_snapshot("p1")
     assert.is_true(char1.attrs.B_IsLeader)
     assert.are.equal("leader", char1.fresnel.mode)
     assert.are.equal(6.0, p1.stats.walkSpeed)
@@ -78,31 +75,31 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
     assert.are.equal(10, p1.stats.bladeMaxDur)
     assert.are.equal(2, p1.stats.bladeCount)
 
-    rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
+    respawn_via_coin(rt, "p3")
     host:tick_frames(rt, 160, 1 / 30)
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
-    assert.are.equal(1, rt:get_player("p1").killCount)
-    assert.are.equal(1, rt:get_player("p2").killCount)
-    assert.are.equal("p1", rt:get_leader_user_id())
+    assert.are.equal(1, rt:get_player_snapshot("p1").killCount)
+    assert.are.equal(1, rt:get_player_snapshot("p2").killCount)
+    assert.are.equal("p1", rt:get_room_snapshot().leaderUserId)
     assert.is_true(host:get_character("p1").attrs.B_IsLeader)
     assert.is_false(host:get_character("p2").attrs.B_IsLeader)
 
-    rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
+    respawn_via_coin(rt, "p3")
     host:tick_frames(rt, 160, 1 / 30)
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
-    assert.are.equal("p2", rt:get_leader_user_id())
+    assert.are.equal("p2", rt:get_room_snapshot().leaderUserId)
     assert.is_false(host:get_character("p1").attrs.B_IsLeader)
     assert.are.equal("none", host:get_character("p1").fresnel.mode)
     assert.is_true(host:get_character("p2").attrs.B_IsLeader)
     assert.are.equal("leader", host:get_character("p2").fresnel.mode)
 
     rt:on_player_leave("p2")
-    assert.are.equal("p1", rt:get_leader_user_id())
+    assert.are.equal("p1", rt:get_room_snapshot().leaderUserId)
     assert.is_true(host:get_character("p1").attrs.B_IsLeader)
     assert.are.equal("leader", host:get_character("p1").fresnel.mode)
 
     rt:on_player_leave("p1")
-    assert.is_nil(rt:get_leader_user_id())
+    assert.is_nil(rt:get_room_snapshot().leaderUserId)
   end)
 end)
 
@@ -304,38 +301,36 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     rt:on_player_join("p3", "Fodder")
 
     kill_by_pvp(host, rt, "p1", "p3", { "p2" })
-    assert.are.equal("p1", rt:get_leader_user_id())
-    rt:respawn_player("p3", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
+    assert.are.equal("p1", rt:get_room_snapshot().leaderUserId)
+    respawn_via_coin(rt, "p3")
     host:tick_frames(rt, 160, 1 / 30)
 
     kill_by_pvp(host, rt, "p2", "p3", { "p1" })
-    assert.are.equal("p1", rt:get_leader_user_id())
+    assert.are.equal("p1", rt:get_room_snapshot().leaderUserId)
 
-    local p2 = rt:get_player("p2")
-    p2.health = 45
-    p2.blades = { 10, 0 }
-    rt:sync_player(p2, host.ports.clock.now())
+    CombatTestHelpers.damage_player_to(host, rt, "p2", 50)
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
+    CombatTestHelpers.gm_break_all_blades(rt, "p1")
+    CombatTestHelpers.damage_player_to(host, rt, "p1", 10)
 
+    local preAnchor = CombatTestHelpers.get_anchor(host, "p2")
     host:set_rand_seq({ 0.4 })
-    local preAnchor = {
-      anchorTime = p2.anchor.anchorTime,
-      anchorTheta = p2.anchor.anchorTheta,
-      omegaRad = p2.anchor.omegaRad,
-    }
-    kill_by_pvp(host, rt, "p2", "p1", { "p3" })
+    kill_by_pvp(host, rt, "p2", "p1", { "p3" }, { skipWeaken = true })
 
-    assert.are.equal(Config.PLAYER_STATE.ALIVE, p2.state)
-    assert.are.equal(p2.stats.maxHealth, p2.health)
-    assert.same({ 10, 10 }, p2.blades)
-    assert.are.equal(90, p2.stats.bladeSpeedDeg)
-    local expectedThetaAtSwitch = Geometry.base_angle(preAnchor, p2.anchor.anchorTime)
-    local actualThetaAtSwitch = Geometry.base_angle(p2.anchor, p2.anchor.anchorTime)
+    local p2After = rt:get_player_snapshot("p2")
+    local postAnchor = CombatTestHelpers.get_anchor(host, "p2")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, p2After.state)
+    assert.are.equal(p2After.stats.maxHealth, p2After.health)
+    assert.same({ 10, 10 }, p2After.blades)
+    assert.are.equal(90, p2After.stats.bladeSpeedDeg)
+    local expectedThetaAtSwitch = Geometry.base_angle(preAnchor, postAnchor.anchorTime)
+    local actualThetaAtSwitch = Geometry.base_angle(postAnchor, postAnchor.anchorTime)
     assert.is_true(
       Geometry.angle_diff(actualThetaAtSwitch, expectedThetaAtSwitch) < 1e-6,
       "speed upgrade must preserve phase continuity"
     )
-    assert.are.equal(2, p2.killCount)
-    assert.are.equal("p2", rt:get_leader_user_id())
+    assert.are.equal(2, p2After.killCount)
+    assert.are.equal("p2", rt:get_room_snapshot().leaderUserId)
     assert.is_true(host:get_character("p2").attrs.B_IsLeader)
     assert.is_false(host:get_character("p1").attrs.B_IsLeader)
 
@@ -357,31 +352,29 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     end
     assert.is_true(sawBountyTip)
 
-    local p1 = rt:get_player("p1")
-    local p3 = rt:get_player("p3")
-    rt:respawn_player("p1", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
+    respawn_via_coin(rt, "p1")
     host:tick_frames(rt, 160, 1 / 30)
     for _ = 1, 3 do
-      if p1.state == Config.PLAYER_STATE.DEAD then
-        rt:respawn_player("p1", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
+      if rt:get_player_snapshot("p1").state == Config.PLAYER_STATE.DEAD then
+        respawn_via_coin(rt, "p1")
         host:tick_frames(rt, 160, 1 / 30)
       end
       kill_by_pvp(host, rt, "p3", "p1", { "p2" })
     end
-    assert.are.equal("p3", rt:get_leader_user_id())
+    assert.are.equal("p3", rt:get_room_snapshot().leaderUserId)
 
-    for _ = 1, 19 do
-      Stats.apply_upgrade(p2, Config.UPGRADE_TYPE.BLADE_LEVEL, host.ports.clock.now())
-    end
-    p2.health = 50
-    p2.blades = { 200, 0 }
-    rt:sync_player(p2, host.ports.clock.now())
+    CombatTestHelpers.gm_upgrade(rt, "p2", "lv", 19)
+    CombatTestHelpers.damage_player_to(host, rt, "p2", 50)
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
+    CombatTestHelpers.gm_break_all_blades(rt, "p3")
+    CombatTestHelpers.damage_player_to(host, rt, "p3", 200)
     host:set_rand_seq({ 0.0 })
-    kill_by_pvp(host, rt, "p2", "p3", { "p1" })
+    kill_by_pvp(host, rt, "p2", "p3", { "p1" }, { skipWeaken = true })
 
-    assert.are.equal(Config.MAX_LEVEL, p2.stats.bladeLevel)
-    assert.are.equal(p2.stats.maxHealth, p2.health)
-    assert.same({ 200, 200 }, p2.blades)
+    local p2Maxed = rt:get_player_snapshot("p2")
+    assert.are.equal(Config.MAX_LEVEL, p2Maxed.stats.bladeLevel)
+    assert.are.equal(p2Maxed.stats.maxHealth, p2Maxed.health)
+    assert.same({ 200, 200 }, p2Maxed.blades)
     local lastBounty
     for _, batch in ipairs(host:get_fx_batches()) do
       for _, ev in ipairs(batch) do
@@ -401,21 +394,22 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     rt:on_player_join("p2", "Hunter")
     rt:on_player_join("p3", "Fodder")
 
-    kill_by_pvp(host, rt, "p1", "p3", { "p2" })
-    assert.are.equal("p1", rt:get_leader_user_id())
-    local leader = rt:get_player("p1")
-    leader.killStreak = 5
-    leader.isRedName = true
-    local hunter = rt:get_player("p2")
-    hunter.health = 40
-    hunter.blades = { 10, 0 }
+    CombatTestHelpers.grant_kill_streak(host, rt, "p1", 5)
+    assert.are.equal("p1", rt:get_room_snapshot().leaderUserId)
+    assert.is_true(rt:get_player_snapshot("p1").isRedName)
+
+    CombatTestHelpers.damage_player_to(host, rt, "p2", 40)
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
+    CombatTestHelpers.gm_break_all_blades(rt, "p1")
+    CombatTestHelpers.damage_player_to(host, rt, "p1", 10)
     host:set_rand_seq({ 0.4 })
 
-    kill_by_pvp(host, rt, "p2", "p1", { "p3" })
+    kill_by_pvp(host, rt, "p2", "p1", { "p3" }, { skipWeaken = true })
 
-    assert.are.equal(hunter.stats.maxHealth, hunter.health)
-    assert.same({ 10, 10 }, hunter.blades)
-    assert.are.equal(90, hunter.stats.bladeSpeedDeg)
+    local hunterAfter = rt:get_player_snapshot("p2")
+    assert.are.equal(hunterAfter.stats.maxHealth, hunterAfter.health)
+    assert.same({ 10, 10 }, hunterAfter.blades)
+    assert.are.equal(90, hunterAfter.stats.bladeSpeedDeg)
     local sawBounty = false
     local sawShutdown = false
     for _, event in ipairs(host:get_fx_batches()[#host:get_fx_batches()]) do
@@ -442,9 +436,10 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 804 })
     local rt = Runtime.new(host.ports)
 
+    -- 错开 72 帧（基础转速 75°/s 下精确旋转 180°）使 p1 与 p2 的 0 号刀恒定反向
     rt:on_player_join("p1", "Leader")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
-    host:tick_frames(rt, 60, 1 / 30)
+    host:tick_frames(rt, 72, 1 / 30)
 
     rt:on_player_join("p2", "Challenger")
     rt:on_player_join("p3", "Fodder")
@@ -453,37 +448,30 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     host:tick_frames(rt, 180, 1 / 30)
 
     kill_by_pvp(host, rt, "p1", "p3", { "p2" })
-    assert.are.equal("p1", rt:get_leader_user_id())
-    host:set_player_position("p1", -100.0, 2.0, 0.0)
-    host:set_player_position("p2", 100.0, 2.0, 0.0)
-    host:tick_frames(rt, 1, 1 / 30)
-    while math.abs(Geometry.base_angle(rt:get_player("p1").anchor, host.ports.clock.now())) > 0.08 do
-      host:set_player_position("p1", -100.0, 2.0, 0.0)
-      host:set_player_position("p2", 100.0, 2.0, 0.0)
-      host:tick_frames(rt, 1, 1 / 30)
-    end
-    local p1 = rt:get_player("p1")
-    local p2 = rt:get_player("p2")
-    local ang = Geometry.base_angle(p1.anchor, host.ports.clock.now() + 1 / 60)
+    assert.are.equal("p1", rt:get_room_snapshot().leaderUserId)
+
+    CombatTestHelpers.damage_player_to(host, rt, "p1", 10, { allowClash = true })
+    CombatTestHelpers.damage_player_to(host, rt, "p2", 10, { allowClash = true })
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
+    CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
+
+    -- 按本帧起点角度错开 0.56m（大于拼刀胶囊间距、小于 0.6m 本体半径）并沿外扫方向分离，确保不拼刀且同帧互砍致死
+    local tNow = host.ports.clock.now()
+    local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), tNow)
     local dx, dz = math.cos(ang), math.sin(ang)
     local nx, nz = -dz, dx
-    p2.anchor = Geometry.create_anchor(host.ports.clock.now(), Geometry.base_angle(p1.anchor, host.ports.clock.now()) + math.pi, p2.stats.bladeSpeedRad)
-    p1.health = 10
-    p2.health = 10
-    p1.blades = { 10, 0, 0 }
-    p2.blades = { 10, 0, 0 }
-    rt:sync_player(p1, host.ports.clock.now())
-    rt:sync_player(p2, host.ports.clock.now())
 
-    host:set_player_position("p1", 0.25 * nx, 2.0, 30.0 + 0.25 * nz)
-    host:set_player_position("p2", 2.5 * dx - 0.25 * nx, 2.0, 30.0 + 2.5 * dz - 0.25 * nz)
+    host:set_player_position("p1", 0.28 * nx, 2.0, 30.0 + 0.28 * nz)
+    host:set_player_position("p2", 2.0 * dx - 0.28 * nx, 2.0, 30.0 + 2.0 * dz - 0.28 * nz)
     host:tick_frames(rt, 1, 1 / 30)
 
-    assert.are.equal(Config.PLAYER_STATE.DEAD, p1.state)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, p2.state)
-    assert.are.equal(2, p1.killCount)
-    assert.are.equal(1, p2.killCount)
-    assert.are.equal(0, p2.health)
+    local p1After = rt:get_player_snapshot("p1")
+    local p2After = rt:get_player_snapshot("p2")
+    assert.are.equal(Config.PLAYER_STATE.DEAD, p1After.state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, p2After.state)
+    assert.are.equal(2, p1After.killCount)
+    assert.are.equal(1, p2After.killCount)
+    assert.are.equal(0, p2After.health)
   end)
 end)
 
@@ -537,11 +525,10 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
     local baseMsgCount = count_room_board_msgs()
     assert.is_true(baseMsgCount >= 1)
 
-    local victim = rt:get_player("u12")
     local function give_kills(kid, count)
       for _ = 1, count do
-        if victim.state == Config.PLAYER_STATE.DEAD then
-          rt:respawn_player("u12", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
+        if rt:get_player_snapshot("u12").state == Config.PLAYER_STATE.DEAD then
+          respawn_via_coin(rt, "u12")
           host:tick_frames(rt, 160, 1 / 30)
         end
         kill_by_pvp(host, rt, kid, "u12", ids)
@@ -562,7 +549,7 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
     local function give_respawns(uid, count)
       for _ = 1, count do
         kill_by_pvp(host, rt, "u07", uid, ids)
-        rt:respawn_player(uid, Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
+        respawn_via_coin(rt, uid)
         host:tick_frames(rt, 160, 1 / 30)
       end
     end
@@ -609,7 +596,7 @@ describe("blade100 room leaderboards, 3s Top10 broadcast & 2-board client view (
 
     rt:on_player_leave("u02")
     rt:on_player_join("u02", "Player2")
-    assert.are.equal(0, rt:get_player("u02").respawnCount)
+    assert.are.equal(0, rt:get_player_snapshot("u02").respawnCount)
   end)
 end)
 
@@ -628,7 +615,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     kill_by_pvp(host, rt, "k1", "v1", { "idle" })
     assert.are.equal(0, #host:get_board_writes())
 
-    rt:respawn_player("v1", Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
+    respawn_via_coin(rt, "v1")
     host:tick_frames(rt, 160, 1 / 30)
     assert.are.equal(0, #host:get_board_writes())
 
@@ -644,7 +631,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     local writesAfterLeave = #host:get_board_writes()
     assert.are.equal(writesBefore60, writesAfterLeave)
 
-    local remainTicks = 1800 - (rt:get_tick() % 1800)
+    local remainTicks = 1800 - (rt:get_room_snapshot().tick % 1800)
     if remainTicks > 1 then
       host:tick_frames(rt, remainTicks - 1, 1 / 30)
       assert.are.equal(writesAfterLeave, #host:get_board_writes())
@@ -701,6 +688,8 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     for i = 1, 100 do
       local uid = string.format("p%03d", i)
       rt:on_player_join(uid, "P" .. tostring(i))
+      CombatTestHelpers.gm_reset_stats(rt, uid)
+      CombatTestHelpers.gm_upgrade(rt, uid, "lv", 19)
       local px, py, pz = park_slot(i)
       host:set_player_position(uid, px, py, pz)
     end
@@ -708,26 +697,27 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
       local uid = string.format("p%03d", i)
       local vicIdx = (i % 100) + 1
       local vicId = string.format("p%03d", vicIdx)
-      local killer = rt:get_player(uid)
-      local vic = rt:get_player(vicId)
-      killer.invulnerableEnd = 0.0
-      killer.protectedEnd = 0.0
-      vic.invulnerableEnd = 0.0
-      vic.protectedEnd = 0.0
-      vic.blades = {}
-      for b = 1, vic.stats.bladeCount do
-        vic.blades[b] = 0
+      CombatTestHelpers.gm_break_all_blades(rt, vicId)
+      local guard = 0
+      while rt:get_player_snapshot(vicId).state == Config.PLAYER_STATE.ALIVE and guard < 10 do
+        guard = guard + 1
+        local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, uid), host.ports.clock.now() + Config.FIXED_DT * 0.5)
+        host:set_player_position(uid, 175.0, 2.0, 175.0)
+        host:set_player_position(vicId, 175.0 + 2.0 * math.cos(ang), 2.0, 175.0 + 2.0 * math.sin(ang))
+        host:tick_frames(rt, 1, Config.FIXED_DT)
+        if rt:get_player_snapshot(vicId).state == Config.PLAYER_STATE.ALIVE then
+          local vx, vy, vz = park_slot(vicIdx)
+          host:set_player_position(vicId, vx, vy, vz)
+          host:tick_frames(rt, 8, Config.FIXED_DT)
+        end
       end
-      vic.health = 1
-      local ang = Geometry.base_angle(killer.anchor, host.ports.clock.now() + Config.FIXED_DT * 0.5)
-      host:set_player_position(uid, 175.0, 2.0, 175.0)
-      host:set_player_position(vicId, 175.0 + 2.0 * math.cos(ang), 2.0, 175.0 + 2.0 * math.sin(ang))
-      host:tick_frames(rt, 1, Config.FIXED_DT)
-      assert.are.equal(Config.PLAYER_STATE.DEAD, vic.state)
+      assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(vicId).state)
 
       local kx, ky, kz = park_slot(i)
       host:set_player_position(uid, kx, ky, kz)
-      rt:respawn_player(vicId, Config.RESPAWN_MODE.AUTO, host.ports.clock.now())
+      respawn_via_coin(rt, vicId)
+      CombatTestHelpers.gm_reset_stats(rt, vicId)
+      CombatTestHelpers.gm_upgrade(rt, vicId, "lv", 19)
       local vx, vy, vz = park_slot(vicIdx)
       host:set_player_position(vicId, vx, vy, vz)
     end
@@ -757,25 +747,30 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     local started = driver.start_host()
     local _, charK = driver.add_player("se_k", "se_k")
     local _, charV = driver.add_player("se_v", "se_v")
-    local pk = started.runtime:get_player("se_k")
-    local pv = started.runtime:get_player("se_v")
 
-    pk.invulnerableEnd = 0.0
-    pk.protectedEnd = 0.0
-    pv.invulnerableEnd = 0.0
-    pv.protectedEnd = 0.0
-    pv.blades = {}
-    for b = 1, pv.stats.bladeCount do
-      pv.blades[b] = 0
+    CombatTestHelpers.gm_reset_stats(started.runtime, "se_k")
+    CombatTestHelpers.gm_upgrade(started.runtime, "se_k", "lv", 19)
+    CombatTestHelpers.gm_reset_stats(started.runtime, "se_v")
+    CombatTestHelpers.gm_break_all_blades(started.runtime, "se_v")
+
+    for _ = 1, 5 do
+      if started.runtime:get_player_snapshot("se_v").state == Config.PLAYER_STATE.DEAD then
+        break
+      end
+      local nextTime = driver.now() + Config.FIXED_DT
+      local ang = Geometry.base_angle(CombatTestHelpers.get_anchor_from_attrs(charK.attrs), nextTime - Config.FIXED_DT * 0.5)
+      charK.pos = { x = 0.0, y = 2.0, z = 45.0 }
+      charV.pos = { x = 2.0 * math.cos(ang), y = 2.0, z = 45.0 + 2.0 * math.sin(ang) }
+      driver.tick(Config.FIXED_DT)
+      if started.runtime:get_player_snapshot("se_v").state == Config.PLAYER_STATE.ALIVE then
+        charV.pos = { x = 120.0, y = 2.0, z = 0.0 }
+        for _ = 1, 8 do
+          driver.tick(Config.FIXED_DT)
+        end
+      end
     end
-    pv.health = 1
-    local nextTime = driver.now() + Config.FIXED_DT
-    local ang = Geometry.base_angle(pk.anchor, nextTime - Config.FIXED_DT * 0.5)
-    charK.pos = { x = 0.0, y = 2.0, z = 45.0 }
-    charV.pos = { x = 2.0 * math.cos(ang), y = 2.0, z = 45.0 + 2.0 * math.sin(ang) }
-    driver.tick(Config.FIXED_DT)
-    assert.are.equal(Config.PLAYER_STATE.DEAD, pv.state)
-    started.runtime:respawn_player("se_v", Config.RESPAWN_MODE.AUTO, driver.now())
+    assert.are.equal(Config.PLAYER_STATE.DEAD, started.runtime:get_player_snapshot("se_v").state)
+    respawn_via_coin(started.runtime, "se_v")
 
     driver.run_close_callbacks()
 
