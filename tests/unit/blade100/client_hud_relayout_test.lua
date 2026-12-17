@@ -348,7 +348,8 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       assert.is_true(hudView:IsStatsExpanded())
       assert.is_true(fx.byName.panel_statsGrid.Visible)
       assert.are.equal("属性面板 ▲", fx.byName.btn_statsToggle_label.Text)
-      assert.are.equal("Lv.6", fx.byName.label_stat_lv.Text)
+      assert.are.equal("刀攻", fx.byName.label_statName_lv.Text)
+      assert.are.equal("54/200", fx.byName.label_stat_lv.Text)
       assert.is_true(fx.byName.badge_statCap_lv.Visible)
       assert.are.equal("震撼弹", fx.byName.label_heldItem.Text)
       assert.is_true(fx.byName.badge_heldLock.Visible)
@@ -598,6 +599,8 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
 
     assert.are.equal("加速符", fx.byName.label_heldItem.Text)
     assert.are.equal("刀数 21/21", fx.byName.label_bladeAlive.Text)
+    assert.are.equal("刀攻", fx.byName.label_statName_lv.Text)
+    assert.are.equal("200/200", fx.byName.label_stat_lv.Text)
     assert.are.equal("400%", fx.byName.label_stat_move.Text)
     assert.are.equal("无敌 10.0s", fx.byName.panel_ctrlShield_label.Text)
     assert.are.equal("眩晕 3.0s", fx.byName.panel_ctrlStun_label.Text)
@@ -629,6 +632,13 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       local rSlot21 = compute_screen_rect(slot21, fx.rootNode)
       local rAlive = compute_screen_rect(fx.byName.label_bladeAlive, fx.rootNode)
       assert.are.equal(0, overlap_area(rSlot21, rAlive), tag .. " slot 21 vs bladeAlive")
+
+      local statLvLbl = fx.byName.label_stat_lv
+      local statLvEstW = estimate_line_px(statLvLbl.Text or "", statLvLbl.FontSize or 0)
+      assert.is_true(
+        statLvEstW <= statLvLbl.Size.x + 0.5,
+        string.format("%s label_stat_lv wrap: text=%q fs=%d est=%.1f boxW=%.1f", tag, statLvLbl.Text, statLvLbl.FontSize, statLvEstW, statLvLbl.Size.x)
+      )
 
       local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
       local pills = {
