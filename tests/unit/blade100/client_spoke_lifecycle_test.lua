@@ -923,4 +923,258 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     assert.are.equal(0, fx.localChar._totalAttrConnCount())
     adapter.destroy()
   end)
+
+  it("冷启动静态作用域：零 LambdaEpoch、会话根按 HudStore→UiPanels→SessionConns 装配且无空 Tick", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local lambdaCalls = {}
+    local dockNames = {}
+    local capturedSessionTree = nil
+    local origLambdaNew = spoke.LambdaEpoch.new
+    local origDockNew = spoke.Dock.new
+    local origSpawn = spoke.SpokeTree.spawn
+    local origSpawnManual = spoke.SpokeTree.spawn_manual
+
+    spoke.LambdaEpoch.new = function(...)
+      local name = type(select(1, ...)) == "string" and select(1, ...) or "<unnamed>"
+      lambdaCalls[#lambdaCalls + 1] = name
+      return origLambdaNew(...)
+    end
+    spoke.Dock.new = function(...)
+      local name = type(select(1, ...)) == "string" and select(1, ...) or "<unnamed>"
+      dockNames[#dockNames + 1] = name
+      return origDockNew(...)
+    end
+    spoke.SpokeTree.spawn = function(first, second, third)
+      local name, root, services
+      if type(first) == "string" then
+        name, root, services = first, second, third
+      else
+        name, root, services = "SpokeTree", first, second
+      end
+      local tree = origSpawnManual(name, root, services)
+      if name == "ClientSessionTree" then
+        capturedSessionTree = tree
+      end
+      return tree
+    end
+
+    local ok, err = pcall(function()
+      ClientInit.start({ env = fx.env, isStudio = true })
+    end)
+
+    spoke.LambdaEpoch.new = origLambdaNew
+    spoke.Dock.new = origDockNew
+    spoke.SpokeTree.spawn = origSpawn
+
+    assert.is_true(ok, tostring(err))
+    assert.are.same({}, lambdaCalls, "冷启动静态挂载不得创建依赖空 Tick 的 LambdaEpoch")
+    assert.are.equal("HudStore", dockNames[1], "会话根须先装配 HudStore")
+    assert.are.equal("UiPanels", dockNames[2], "会话根须再装配 UiPanels")
+    assert.are.equal("SessionConns", dockNames[3], "会话根须最后装配 SessionConns")
+    assert.is_not_nil(capturedSessionTree)
+    local drained = 0
+    while capturedSessionTree:has_pending() do
+      capturedSessionTree:tick()
+      drained = drained + 1
+      assert.is_true(drained <= 9, "冷启动后仅保留 Effect/Memo 的首次求值 Tick，实际: " .. tostring(drained))
+    end
+    assert.is_false(capturedSessionTree:has_pending())
+  end)
+
+  it("视图初始化中途抛错时按严格逆序回滚全部界面节点且不残留连接", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local HudApi = require("client.hud.api")
+    local MenuApi = require("client.menus.api")
+    local GmApi = require("client.devtools.gm.api")
+    local classes = {
+      { name = "hud", cls = HudApi.UiHudView },
+      { name = "respawn", cls = MenuApi.UiRespawnShopView },
+      { name = "leaderboard", cls = MenuApi.UiLeaderboardView },
+      { name = "gm", cls = GmApi.UiGmPanel },
+    }
+    local destroyOrder = {}
+    local originals = {}
+    local initDepth = 0
+    for _, item in ipairs(classes) do
+      originals[item.name] = { Init = item.cls.Init, Destroy = item.cls.Destroy }
+      item.cls.Init = function(selfView, ctx)
+        initDepth = initDepth + 1
+        local okInit, errInit = pcall(originals[item.name].Init, selfView, ctx)
+        initDepth = initDepth - 1
+        if not okInit then
+          error(errInit, 0)
+        end
+      end
+      item.cls.Destroy = function(selfView)
+        if initDepth == 0 then
+          destroyOrder[#destroyOrder + 1] = item.name
+        end
+        return originals[item.name].Destroy(selfView)
+      end
+    end
+    local origLeaderInit = originals.leaderboard.Init
+    classes[3].cls.Init = function(selfView, ctx)
+      initDepth = initDepth + 1
+      local okInit, errInit = pcall(origLeaderInit, selfView, ctx)
+      initDepth = initDepth - 1
+      if not okInit then
+        error(errInit, 0)
+      end
+      error("simulated leaderboard init failure")
+    end
+
+    local ok, err = pcall(function()
+      ClientInit.start({ env = fx.env, isStudio = true })
+    end)
+
+    for _, item in ipairs(classes) do
+      item.cls.Init = originals[item.name].Init
+      item.cls.Destroy = originals[item.name].Destroy
+    end
+
+    assert.is_false(ok, "视图初始化抛错须向上传播")
+    assert.is_not_nil(tostring(err):find("simulated leaderboard init failure", 1, true))
+    assert.are.same({ "leaderboard", "respawn", "hud" }, destroyOrder, "已初始化视图须按严格逆序回滚销毁")
+    assert.is_true(#fx.created > 0)
+    for i, node in ipairs(fx.created) do
+      assert.is_true(node.removed == true, "回滚后不得残留界面节点 #" .. i .. " " .. tostring(node.Name))
+    end
+    assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
+    assert.are.equal(0, fx.frameSignal:count())
+    assert.are.equal(0, fx.inputSignal:count())
+    assert.are.equal(0, fx.playerRemovingSignal:count())
+    assert.are.equal(0, fx.worldChildAdded:count())
+    assert.are.equal(0, fx.worldChildRemoved:count())
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
+
+    local renderer = ClientInit.start({ env = fx.env, isStudio = true })
+    assert.is_not_nil(renderer.views)
+  end)
+
+  it("视图节点创建中途抛错时回滚已创建的部分节点与连接", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local world = fx.env.game:GetService("World")
+    local origCreateUnit = world.CreateUnit
+    world.CreateUnit = function(selfWorld, className, desc)
+      if desc and desc.Name == "img_hpBg" then
+        error("simulated node create failure")
+      end
+      return origCreateUnit(selfWorld, className, desc)
+    end
+
+    local ok, err = pcall(function()
+      ClientInit.start({ env = fx.env, isStudio = true })
+    end)
+
+    world.CreateUnit = origCreateUnit
+
+    assert.is_false(ok)
+    assert.is_not_nil(tostring(err):find("simulated node create failure", 1, true))
+    assert.is_true(#fx.created > 0)
+    for i, node in ipairs(fx.created) do
+      assert.is_true(node.removed == true, "半初始化节点不得残留 #" .. i .. " " .. tostring(node.Name))
+    end
+    assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
+    assert.are.equal(0, fx.frameSignal:count())
+    assert.are.equal(0, fx.inputSignal:count())
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
+  end)
+
+  it("连接绑定中途抛错时按逆序回滚全部视图与事件连接且零残留", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local HudApi = require("client.hud.api")
+    local MenuApi = require("client.menus.api")
+    local GmApi = require("client.devtools.gm.api")
+    local classes = {
+      { name = "hud", cls = HudApi.UiHudView },
+      { name = "respawn", cls = MenuApi.UiRespawnShopView },
+      { name = "leaderboard", cls = MenuApi.UiLeaderboardView },
+      { name = "gm", cls = GmApi.UiGmPanel },
+    }
+    local destroyOrder = {}
+    local originals = {}
+    local initDepth = 0
+    for _, item in ipairs(classes) do
+      originals[item.name] = { Init = item.cls.Init, Destroy = item.cls.Destroy }
+      item.cls.Init = function(selfView, ctx)
+        initDepth = initDepth + 1
+        local okInit, errInit = pcall(originals[item.name].Init, selfView, ctx)
+        initDepth = initDepth - 1
+        if not okInit then
+          error(errInit, 0)
+        end
+      end
+      item.cls.Destroy = function(selfView)
+        if initDepth == 0 then
+          destroyOrder[#destroyOrder + 1] = item.name
+        end
+        return originals[item.name].Destroy(selfView)
+      end
+    end
+
+    local ok, err = pcall(function()
+      ClientInit.start({
+        env = fx.env,
+        isStudio = true,
+        bindFrameUpdate = function()
+          error("simulated frame bind failure")
+        end,
+      })
+    end)
+
+    for _, item in ipairs(classes) do
+      item.cls.Init = originals[item.name].Init
+      item.cls.Destroy = originals[item.name].Destroy
+    end
+
+    assert.is_false(ok)
+    assert.is_not_nil(tostring(err):find("simulated frame bind failure", 1, true))
+    assert.are.same({ "gm", "leaderboard", "respawn", "hud" }, destroyOrder)
+    for i, node in ipairs(fx.created) do
+      assert.is_true(node.removed == true, "回滚后不得残留界面节点 #" .. i .. " " .. tostring(node.Name))
+    end
+    assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
+    assert.are.equal(0, fx.frameSignal:count())
+    assert.are.equal(0, fx.inputSignal:count())
+    assert.are.equal(0, fx.playerRemovingSignal:count())
+    assert.are.equal(0, fx.worldChildAdded:count())
+    assert.are.equal(0, fx.worldChildRemoved:count())
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
+  end)
+
+  it("销毁清理期间重入 Destroy 严格幂等且不二次析构", function()
+    local fx = make_env({ isStudio = true, startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = true })
+    local destroyCounts = {}
+    local reentered = false
+    for name, view in pairs(renderer.views) do
+      local origDestroy = view.Destroy
+      view.Destroy = function(selfView)
+        destroyCounts[name] = (destroyCounts[name] or 0) + 1
+        origDestroy(selfView)
+        if name == "respawn" and not reentered then
+          reentered = true
+          ClientInit.Destroy()
+          ClientInit.Destroy()
+        end
+      end
+    end
+
+    ClientInit.Destroy()
+    ClientInit.Destroy()
+
+    assert.is_true(reentered)
+    assert.are.equal(1, destroyCounts.hud or 0)
+    assert.are.equal(1, destroyCounts.respawn or 0)
+    assert.are.equal(1, destroyCounts.leaderboard or 0)
+    assert.are.equal(1, destroyCounts.gm or 0)
+    assert.are.equal(0, fx.frameSignal:count())
+    assert.are.equal(0, fx.stateSignal:count())
+    assert.are.equal(0, fx.fxSignal:count())
+    assert.are.equal(0, fx.inputSignal:count())
+    assert.are.equal(0, fx.localChar._totalAttrConnCount())
+  end)
 end)

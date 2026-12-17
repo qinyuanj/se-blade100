@@ -38,6 +38,43 @@ local resolve_is_studio = SePlatformHost.resolve_is_studio
 
 local _activeSession = nil
 
+-- 静态生命周期作用域：Init 帧内同步完成连接挂载与清理注册，永不挂载 Tick。
+local StaticScope = spoke.Epoch.extend("StaticScope", {
+  auto_arm_tick_after_init = false,
+  constructor = function(self, initFn)
+    if initFn ~= nil and type(initFn) ~= "function" then
+      error("StaticScope.new expects a block function", 2)
+    end
+    self._init_fn = initFn
+  end,
+  init = function(self, s)
+    local initFn = self._init_fn
+    self._init_fn = nil
+    if initFn ~= nil then
+      initFn(s)
+    end
+    return nil
+  end,
+})
+
+local function new_static_dock(name)
+  local dock = spoke.Dock.new(name)
+  dock._auto_arm_tick_after_init = false
+  return dock
+end
+
+local function make_tracking_world(world, createdNodes)
+  return {
+    CreateUnit = function(_, className, desc)
+      local unit = world:CreateUnit(className, desc)
+      if unit ~= nil then
+        createdNodes[#createdNodes + 1] = unit
+      end
+      return unit
+    end,
+  }
+end
+
 local function own_handle_in_epoch(s, conn)
   if conn == nil then
     return nil
@@ -135,101 +172,119 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     return true
   end
 
-  hudView:Init({
-    world = World,
-    rootNode = rootNode,
-    euiManager = euiManager,
-    layout = initialLayout,
-    sw = vw,
-    sh = vh,
-    Vector2 = e.Vector2,
-    Vector4 = e.Vector4,
-    Color = e.Color,
-    Enums = e.Enums,
-    onUseHeldItem = actions.onUseHeldItem,
-    onOpenLeaderboards = function()
-      safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
-    end,
-    showTipsFn = injectedShowTips,
-  })
-  if localUserId ~= nil then
-    hudView:SetLocalUserId(localUserId)
-  end
+  local createdNodes = {}
+  local trackingWorld = make_tracking_world(World, createdNodes)
 
-  respawnView:Init({
-    world = World,
-    rootNode = rootNode,
-    euiManager = euiManager,
-    layout = initialLayout,
-    sw = vw,
-    sh = vh,
-    Vector2 = e.Vector2,
-    Vector4 = e.Vector4,
-    Color = e.Color,
-    Enums = e.Enums,
-    getGoodsPrice = make_goods_price_fn(e),
-    onBuyShopItem = actions.onBuyShopItem,
-    onCancelPause = actions.onCancelPause,
-  })
-
-  leaderboardView:Init({
-    world = World,
-    rootNode = rootNode,
-    euiManager = euiManager,
-    layout = initialLayout,
-    sw = vw,
-    sh = vh,
-    Vector2 = e.Vector2,
-    Vector4 = e.Vector4,
-    Color = e.Color,
-    Enums = e.Enums,
-    localUserId = localUserId,
-    onVisibilityChange = actions.onLeaderboardVisibilityChange,
-  })
-
-  if isStudio == true then
-    local sendGmFn = opts and opts.sendGmCommand or nil
-    if not sendGmFn and e.RemoteEvent then
-      local gmEvent = e.RemoteEvent.New(GM_EVENT_NAME)
-      if gmEvent and gmEvent.FireServer then
-        sendGmFn = function(payload)
-          gmEvent:FireServer(payload)
+  -- 初始化与 on_cleanup 销毁回调紧挨成对注册：初始化抛错时仍可逆序回滚该视图及其已创建节点。
+  local function mount_panel_view(s, view, initFn)
+    local nodeStart = #createdNodes
+    local okInit, initErr = pcall(initFn)
+    local nodeEnd = #createdNodes
+    if okInit and type(view.ctx) == "table" and view.ctx.world == trackingWorld then
+      view.ctx.world = World
+    end
+    s:on_cleanup(function()
+      pcall(view.Destroy, view)
+      for i = nodeEnd, nodeStart + 1, -1 do
+        local node = createdNodes[i]
+        if node and node.RemoveFromParent then
+          pcall(node.RemoveFromParent, node)
         end
       end
-    end
-    local candidateGm = UiGmPanel.new()
-    local okGm = candidateGm:Init({
-      world      = World,
-      rootNode   = rootNode,
-      euiManager = euiManager,
-      layout     = initialLayout,
-      sw         = vw,
-      sh         = vh,
-      Vector2    = e.Vector2,
-      Vector4    = e.Vector4,
-      Color      = e.Color,
-      Enums      = e.Enums,
-      isStudio   = true,
-      onCommand  = sendGmFn,
-    })
-    if okGm then
-      gmView = candidateGm
+    end)
+    if not okInit then
+      error(initErr, 0)
     end
   end
 
-  panelScope = uiPanelsDock:call("modular_panels", spoke.LambdaEpoch.new("ModularUiPanels", function(s)
-    s:on_cleanup(function()
-      pcall(hudView.Destroy, hudView)
+  local panelEpoch = StaticScope.new("ModularUiPanels", function(s)
+    mount_panel_view(s, hudView, function()
+      hudView:Init({
+        world = trackingWorld,
+        rootNode = rootNode,
+        euiManager = euiManager,
+        layout = initialLayout,
+        sw = vw,
+        sh = vh,
+        Vector2 = e.Vector2,
+        Vector4 = e.Vector4,
+        Color = e.Color,
+        Enums = e.Enums,
+        onUseHeldItem = actions.onUseHeldItem,
+        onOpenLeaderboards = function()
+          safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
+        end,
+        showTipsFn = injectedShowTips,
+      })
+      if localUserId ~= nil then
+        hudView:SetLocalUserId(localUserId)
+      end
     end)
-    s:on_cleanup(function()
-      pcall(respawnView.Destroy, respawnView)
+
+    mount_panel_view(s, respawnView, function()
+      respawnView:Init({
+        world = trackingWorld,
+        rootNode = rootNode,
+        euiManager = euiManager,
+        layout = initialLayout,
+        sw = vw,
+        sh = vh,
+        Vector2 = e.Vector2,
+        Vector4 = e.Vector4,
+        Color = e.Color,
+        Enums = e.Enums,
+        getGoodsPrice = make_goods_price_fn(e),
+        onBuyShopItem = actions.onBuyShopItem,
+        onCancelPause = actions.onCancelPause,
+      })
     end)
-    s:on_cleanup(function()
-      pcall(leaderboardView.Destroy, leaderboardView)
+
+    mount_panel_view(s, leaderboardView, function()
+      leaderboardView:Init({
+        world = trackingWorld,
+        rootNode = rootNode,
+        euiManager = euiManager,
+        layout = initialLayout,
+        sw = vw,
+        sh = vh,
+        Vector2 = e.Vector2,
+        Vector4 = e.Vector4,
+        Color = e.Color,
+        Enums = e.Enums,
+        localUserId = localUserId,
+        onVisibilityChange = actions.onLeaderboardVisibilityChange,
+      })
     end)
-    if gmView then
-      s:on_cleanup(function()
-        pcall(gmView.Destroy, gmView)
+
+    if isStudio == true then
+      local sendGmFn = opts and opts.sendGmCommand or nil
+      if not sendGmFn and e.RemoteEvent then
+        local gmEvent = e.RemoteEvent.New(GM_EVENT_NAME)
+        if gmEvent and gmEvent.FireServer then
+          sendGmFn = function(payload)
+            gmEvent:FireServer(payload)
+          end
+        end
+      end
+      local candidateGm = UiGmPanel.new()
+      mount_panel_view(s, candidateGm, function()
+        local okGm = candidateGm:Init({
+          world      = trackingWorld,
+          rootNode   = rootNode,
+          euiManager = euiManager,
+          layout     = initialLayout,
+          sw         = vw,
+          sh         = vh,
+          Vector2    = e.Vector2,
+          Vector4    = e.Vector4,
+          Color      = e.Color,
+          Enums      = e.Enums,
+          isStudio   = true,
+          onCommand  = sendGmFn,
+        })
+        if okGm then
+          gmView = candidateGm
+        end
       end)
     end
 
@@ -311,7 +366,10 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     s:on_cleanup(function()
       panelAlive = false
     end)
-  end))
+  end)
+
+  panelScope = panelEpoch
+  uiPanelsDock:call("modular_panels", panelEpoch)
 
   local function present_white_tip(msg, duration)
     if type(msg) ~= "string" or msg == "" then
@@ -367,7 +425,7 @@ local function own_session_handle(dock, key, handle)
   if dock == nil or handle == nil then
     return nil
   end
-  dock:call(key, spoke.LambdaEpoch.new("SessionHandle:" .. key, function(s)
+  dock:call(key, StaticScope.new("SessionHandle:" .. key, function(s)
     own_handle_in_epoch(s, handle)
   end))
   return handle
@@ -422,7 +480,7 @@ local function mount_session(opts)
     return sessionDisposed
   end
 
-  local sessionTree = spoke.SpokeTree.spawn("ClientSessionTree", spoke.LambdaEpoch.new("ClientSessionRoot", function(s)
+  local sessionTree = spoke.SpokeTree.spawn("ClientSessionTree", StaticScope.new("ClientSessionRoot", function(s)
     s:on_cleanup(function()
       sessionDisposed = true
       if fxPlayerRef and fxPlayerRef.destroy then
@@ -435,11 +493,12 @@ local function mount_session(opts)
         pcall(ownedClientHostRef.destroy)
       end
     end)
-    hudStoreDock = s:call(spoke.Dock.new("HudStore"))
-    uiPanelsDock = s:call(spoke.Dock.new("UiPanels"))
-    sessionConnDock = s:call(spoke.Dock.new("SessionConns"))
+    hudStoreDock = s:call(new_static_dock("HudStore"))
+    uiPanelsDock = s:call(new_static_dock("UiPanels"))
+    sessionConnDock = s:call(new_static_dock("SessionConns"))
   end), treeServices)
 
+  local assemblyOk, assemblyResult = xpcall(function()
   local isCustomDisable = (opts.disableCoreGui ~= nil)
   local disableFn = opts.disableCoreGui or make_disable_core_gui_fn(e)
   disable_native_actions(disableFn, e, isCustomDisable)
@@ -595,7 +654,7 @@ local function mount_session(opts)
     then
       local inputBegan = get_input_began_signal(e)
       if inputBegan and sessionConnDock ~= nil then
-        sessionConnDock:call("input_gm_toggle", spoke.LambdaEpoch.new("InputGmToggleWatcher", function(s)
+        sessionConnDock:call("input_gm_toggle", StaticScope.new("InputGmToggleWatcher", function(s)
           connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
             if sessionDisposed or processed or not isStudio or not inputObj then
               return
@@ -612,7 +671,7 @@ local function mount_session(opts)
   elseif e.game and e.Enums and e.Enums.KeyCode then
     local inputBegan = get_input_began_signal(e)
     if inputBegan and sessionConnDock ~= nil then
-      sessionConnDock:call("input_began", spoke.LambdaEpoch.new("InputBeganWatcher", function(s)
+      sessionConnDock:call("input_began", StaticScope.new("InputBeganWatcher", function(s)
         connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
           if sessionDisposed then
             return
@@ -634,13 +693,13 @@ local function mount_session(opts)
     bindRemoteFn = function(onState, onFx)
       local stateEv = e.RemoteEvent.New(Config.EVENTS.STATE)
       if stateEv and stateEv.OnClientEvent and stateEv.OnClientEvent.Connect and sessionConnDock ~= nil then
-        sessionConnDock:call("remote_state", spoke.LambdaEpoch.new("RemoteStateWatcher", function(s)
+        sessionConnDock:call("remote_state", StaticScope.new("RemoteStateWatcher", function(s)
           connect_signal_in_epoch(s, stateEv.OnClientEvent, onState)
         end))
       end
       local fxEv = e.RemoteEvent.New(Config.EVENTS.FX)
       if fxEv and fxEv.OnClientEvent and fxEv.OnClientEvent.Connect and sessionConnDock ~= nil then
-        sessionConnDock:call("remote_fx", spoke.LambdaEpoch.new("RemoteFxWatcher", function(s)
+        sessionConnDock:call("remote_fx", StaticScope.new("RemoteFxWatcher", function(s)
           connect_signal_in_epoch(s, fxEv.OnClientEvent, onFx)
         end))
       end
@@ -752,6 +811,18 @@ local function mount_session(opts)
   }
 
   return renderer
+  end, function(err)
+    return err
+  end)
+
+  if not assemblyOk then
+    sessionDisposed = true
+    if sessionTree then
+      pcall(sessionTree.dispose, sessionTree)
+    end
+    error(assemblyResult, 0)
+  end
+  return assemblyResult
 end
 
 function Init.Destroy()

@@ -4,6 +4,24 @@ local Stats = require("common.kernel.api").Stats
 local SessionUiTips = require("client.hud.session_ui_tips")
 local spoke = require("common.packages.spoke.api")
 
+local StaticScope = spoke.Epoch.extend("StaticScope", {
+  auto_arm_tick_after_init = false,
+  constructor = function(self, initFn)
+    if initFn ~= nil and type(initFn) ~= "function" then
+      error("StaticScope.new expects a block function", 2)
+    end
+    self._init_fn = initFn
+  end,
+  init = function(self, s)
+    local initFn = self._init_fn
+    self._init_fn = nil
+    if initFn ~= nil then
+      initFn(s)
+    end
+    return nil
+  end,
+})
+
 local ATTR_MASK = Config.ATTRS.MASK
 local HUD_TIMER_SPECS = {
   { remain = "invulnerableRemain", flag = "isInvulnerable", attr = Config.ATTRS.INVULNERABLE_END },
@@ -421,7 +439,7 @@ function HudController.new(port)
 
   local combatHudSuppressedMemo = nil
   local respawnHudMemo = nil
-  local mountDerived = spoke.LambdaEpoch.new("HudStoreDerived", function(s)
+  local mountDerived = StaticScope.new("HudStoreDerived", function(s)
     combatHudSuppressedMemo = s:call(spoke.Memo.new("CombatHudSuppressed", function(ms)
       local rs = ms:d(states.respawnState)
       local boardOpen = ms:d(states.leaderboardOpen)
