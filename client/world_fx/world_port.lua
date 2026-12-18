@@ -317,8 +317,17 @@ function WorldPort.create(ctx)
       dummyById[oldId] = nil
     end
     if newId ~= nil and newId ~= "" then
+      local prevOwner = dummyById[newId]
       trackedDummyId[unit] = newId
       dummyById[newId] = unit
+      if ctx.notify_target_invalidated then
+        if oldId ~= nil then
+          ctx.notify_target_invalidated(oldId, unit)
+        end
+        if prevOwner ~= nil and prevOwner ~= unit then
+          ctx.notify_target_invalidated(newId, prevOwner)
+        end
+      end
     else
       trackedDummyId[unit] = nil
     end
@@ -828,29 +837,27 @@ function WorldPort.create(ctx)
     if not userId then
       return nil
     end
-    if Players then
-      if Players.GetPlayerByUserId then
-        local okP, player = pcall(Players.GetPlayerByUserId, Players, userId)
-        if okP and player then
-          local char = safe_get(player, "Character")
-          if char ~= nil then
-            return char
-          end
-        end
-      elseif Players.GetPlayers then
-        local okPs, players = pcall(Players.GetPlayers, Players)
-        if okPs and is_object_like(players) then
-          for i = 1, #players do
-            local p = players[i]
-            if p and safe_get(p, "UserId") == userId then
-              local char = safe_get(p, "Character")
-              if char ~= nil then
-                return char
-              end
-            end
+    local player = nil
+    if Players and Players.GetPlayerByUserId then
+      local okP, found = pcall(Players.GetPlayerByUserId, Players, userId)
+      player = okP and found or nil
+    end
+    if player == nil and Players and Players.GetPlayers then
+      local okPs, players = pcall(Players.GetPlayers, Players)
+      if okPs and is_object_like(players) then
+        local key = tostring(userId)
+        for i = 1, #players do
+          local p = players[i]
+          if p and tostring(safe_get(p, "UserId")) == key then
+            player = p
+            break
           end
         end
       end
+    end
+    local char = player and safe_get(player, "Character") or nil
+    if char ~= nil then
+      return char
     end
     return find_virtual_unit(userId)
   end
@@ -863,10 +870,9 @@ function WorldPort.create(ctx)
     if unit == nil then
       return false
     end
-    local entry = attrCache[unit]
-    local state = nil
-    if entry ~= nil and entry.attrs ~= nil then
-      state = entry.attrs[ATTR_STATE]
+    local state
+    if attrCache[unit] ~= nil then
+      state = get_or_init_unit_attrs(unit)[ATTR_STATE]
     else
       state = safe_get_attr(unit, ATTR_STATE)
     end
@@ -1235,17 +1241,7 @@ function WorldPort.create(ctx)
   end
 
   function world.get_player_position(userId)
-    if not userId then
-      return nil
-    end
-    local char = nil
-    if Players and Players.GetPlayerByUserId then
-      local okP, player = pcall(Players.GetPlayerByUserId, Players, userId)
-      char = okP and player and safe_get(player, "Character") or nil
-    end
-    if not char then
-      char = dummyById[userId]
-    end
+    local char = get_target_unit(userId)
     if not char then
       return nil
     end

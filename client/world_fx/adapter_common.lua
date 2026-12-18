@@ -130,15 +130,6 @@ function Common.is_effect_unit_alive(unit)
   if unit == nil then
     return false
   end
-  if type(unit) == "table" then
-    if rawget(unit, "destroyed") == true then
-      return false
-    end
-    local raw = rawget(unit, "_raw")
-    if type(raw) == "table" and raw.destroyed == true then
-      return false
-    end
-  end
   local ok, parent = pcall(Common.read_parent, unit)
   return ok and parent ~= nil
 end
@@ -147,24 +138,11 @@ function Common.is_target_unit_alive(unit, hadParent)
   if unit == nil then
     return false
   end
-  if type(unit) == "table" then
-    if rawget(unit, "destroyed") == true then
-      return false
-    end
-    local raw = rawget(unit, "_raw")
-    if type(raw) == "table" and raw.destroyed == true then
-      return false
-    end
-    if hadParent then
-      local okP, parent = pcall(Common.read_parent, unit)
-      if not okP or parent == nil then
-        return false
-      end
-    end
+  if not hadParent then
     return true
   end
-  local okP, parent = pcall(Common.read_parent, unit)
-  return okP and parent ~= nil
+  local ok, parent = pcall(Common.read_parent, unit)
+  return ok and parent ~= nil
 end
 
 function Common.dispose_effect_unit(unit)

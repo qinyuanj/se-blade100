@@ -77,11 +77,14 @@ local function make_harness()
   local createdUnits = {}
   local players = {}
   local botUnits = {}
+  local dummyUnits = {}
   local playerRemoving = make_signal()
   local worldChildAdded = make_signal()
   local worldChildRemoved = make_signal()
   local botChildAdded = make_signal()
   local botChildRemoved = make_signal()
+  local dummyChildAdded = make_signal()
+  local dummyChildRemoved = make_signal()
 
   local World
   local botContainer = {
@@ -91,6 +94,15 @@ local function make_harness()
     ChildRemoved = botChildRemoved,
     GetChildren = function()
       return botUnits
+    end,
+  }
+  local gmDummyContainer = {
+    Name = Config.GM_DUMMY_CONTAINER_NAME,
+    Parent = nil,
+    ChildAdded = dummyChildAdded,
+    ChildRemoved = dummyChildRemoved,
+    GetChildren = function()
+      return dummyUnits
     end,
   }
 
@@ -105,10 +117,13 @@ local function make_harness()
       if name == Config.BOT_CONTAINER_NAME then
         return botContainer
       end
+      if name == Config.GM_DUMMY_CONTAINER_NAME then
+        return gmDummyContainer
+      end
       return nil
     end,
     GetChildren = function()
-      return { botContainer }
+      return { botContainer, gmDummyContainer }
     end,
     CreateUnit = function(_, unitType, props)
       local raw = {
@@ -162,6 +177,7 @@ local function make_harness()
     end,
   }
   botContainer.Parent = World
+  gmDummyContainer.Parent = World
 
   local Players = {
     LocalPlayer = nil,
@@ -277,6 +293,10 @@ local function make_harness()
     local aliveFx = count_alive_effect_units()
     assert.are.equal(0, totalEpochs, (label or "terminal") .. ": spoke 活跃特效 Epoch 须为 0 (followed=" .. fCount .. ", world=" .. wCount .. ")")
     assert.are.equal(0, aliveFx, (label or "terminal") .. ": 未 Destroy 的 EffectUnit 须为 0")
+    for _, u in ipairs(get_effect_units()) do
+      assert.is_true(u._raw.destroyed, (label or "terminal") .. ": 每个 EffectUnit 都已被销毁")
+      assert.are.equal(1, u._raw.destroyCount, (label or "terminal") .. ": 每个 EffectUnit 须严格只 Destroy 一次")
+    end
   end
 
   local function step_frame(t)
@@ -346,6 +366,33 @@ local function make_harness()
     botChildRemoved:Fire(unit)
   end
 
+  local function add_gm_dummy(dummyId, x, y, z, extraAttrs)
+    local attrs = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_IsDummy = true,
+      B_DummyId = dummyId,
+      B_Count = 0,
+      B_Mask = 0,
+    }
+    for k, v in pairs(extraAttrs or {}) do
+      attrs[k] = v
+    end
+    local unit = make_char(Config.GM_DUMMY_PREFIX .. tostring(dummyId), x, y, z, attrs, gmDummyContainer)
+    dummyUnits[#dummyUnits + 1] = unit
+    dummyChildAdded:Fire(unit)
+    return unit
+  end
+
+  local function remove_gm_dummy(unit)
+    for i = #dummyUnits, 1, -1 do
+      if dummyUnits[i] == unit then
+        table.remove(dummyUnits, i)
+      end
+    end
+    unit.Parent = nil
+    dummyChildRemoved:Fire(unit)
+  end
+
   return {
     World = World,
     adapter = adapter,
@@ -356,6 +403,8 @@ local function make_harness()
     remove_player = remove_player,
     add_bot = add_bot,
     remove_bot = remove_bot,
+    add_gm_dummy = add_gm_dummy,
+    remove_gm_dummy = remove_gm_dummy,
     get_effect_units = get_effect_units,
     active_fx_epoch_counts = active_fx_epoch_counts,
     count_alive_effect_units = count_alive_effect_units,
@@ -365,7 +414,7 @@ local function make_harness()
   }
 end
 
-describe("Client FX spoke lifecycle (followed & world_fx)", function()
+describe("客户端特效 spoke 生命周期（跟人特效与世界静态特效）", function()
   it("加速拖尾（1986）支持 >10s 续杯不断裂，采用 Parent+SetBindData(POS)+Duration=-1，到期后双指标归零", function()
     local h = make_harness()
     local _, char = h.add_player("p1", 0, 2, 0, { B_SpeedBoostEnd = 20.0 }, true)
@@ -401,7 +450,7 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
     h.adapter.destroy()
   end)
 
-  it("无敌护盾（3290）开盾与 1.2s 内续杯按配置偏移缩放跟人脉冲，续杯幂等替换旧单位，到期归零", function()
+  it("无敌盾（3290）开盾与 1.2s 内续杯按配置偏移缩放跟人脉冲，续杯幂等替换旧单位，到期归零", function()
     local h = make_harness()
     local _, char = h.add_player("p1", 0, 2, 0, { B_InvulnerableEnd = 15.0 }, true)
     h.step_frame(10.0)
@@ -410,7 +459,6 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
       type = "held_item_used",
       casterId = "p1",
       itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
-      x = 0, y = 2, z = 0,
     })
     local shields = h.get_effect_units("official://effect/3290")
     assert.are.equal(1, #shields)
@@ -432,7 +480,6 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
       type = "held_item_used",
       casterId = "p1",
       itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
-      x = 2, y = 2, z = 1,
     })
     shields = h.get_effect_units("official://effect/3290")
     assert.are.equal(2, #shields)
@@ -457,11 +504,11 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
     local botUnit = h.add_bot("__bot_1", 10, 2, 0, {})
     h.step_frame(20.0)
 
-    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "SpeedBoost", x = 0, y = 2, z = 0 })
-    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "Potion", x = 0, y = 2, z = 0 })
+    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "SpeedBoost" })
+    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "Potion" })
     h.fxPlayer:handle_event({
       type = "held_item_used", casterId = "p1", itemId = "Teleport",
-      fromX = 0, fromZ = 0, toX = 12, toY = 2, toZ = 4, y = 2,
+      fromX = 0, fromZ = 0, toX = 12, toY = 2, toZ = 4,
     })
     h.fxPlayer:handle_event({
       type = "control_applied", controlKind = "slow", casterId = "p1", targetId = "__bot_1",
@@ -482,7 +529,7 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
     }
     for _, chk in ipairs(followedChecks) do
       local units = h.get_effect_units(chk.id)
-      assert.are.equal(1, #units, "expected 1 unit for " .. chk.id)
+      assert.are.equal(1, #units, "每个跟人特效须恰好创建 1 个单位: " .. chk.id)
       assert.are.equal(chk.target, units[1]._raw.Parent)
       assert.are.equal(1, #units[1]._raw.bindCalls)
       assert.are.equal(chk.target, units[1]._raw.bindCalls[1].target)
@@ -503,22 +550,24 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
     -- 世界静态战斗特效（不跟人）
     h.fxPlayer:handle_event({ type = "player_hit", attackerId = "p1", victimId = "__bot_1", damage = 15, maxHealth = 100, x = 10, y = 2, z = 0 })
     h.fxPlayer:handle_event({ type = "player_hit", attackerId = "__bot_1", victimId = "p1", damage = 15, maxHealth = 100, x = 0, y = 2, z = 0 })
-    h.fxPlayer:handle_event({ type = "blade_break", victimId = "__bot_1", x = 10, y = 2, z = 0 })
+    h.fxPlayer:handle_event({ type = "blade_break", ownerId = "__bot_1", attackerId = "__bot_2", slot = 1, x = 10, y = 2, z = 0 })
     h.fxPlayer:handle_event({ type = "blade_clash", playerA = "p1", playerB = "__bot_1", x = 5, y = 2, z = 0 })
     h.fxPlayer:handle_event({ type = "ice_break", x = 8, y = 2, z = 0 })
     h.fxPlayer:handle_event({ type = "player_kill", killerId = "p1", victimId = "__bot_1", x = 10, y = 2, z = 0 })
+    h.fxPlayer:handle_event({ type = "player_kill", killerId = "p1", victimId = "__bot_1", isMutualKill = true, x = 10, y = 2, z = 0 })
 
-    -- 验证 Teleport 出发（2421）与世界静态特效停留在世界坐标、未绑定角色、Duration=-1
+    -- 验证 Teleport 出发（2421）与世界静态特效停留在世界坐标、未绑定任何蛋仔、Duration=-1
     local worldStaticIds = {
       "official://effect/3966",
       "official://effect/5879",
       "official://effect/3000",
       "official://effect/320",
       "official://effect/2032",
+      "official://effect/2073",
     }
     for _, id in ipairs(worldStaticIds) do
       local units = h.get_effect_units(id)
-      assert.is_true(#units >= 1, "expected world static unit for " .. id)
+      assert.is_true(#units >= 1, "缺少世界静态特效单位: " .. id)
       for _, u in ipairs(units) do
         assert.are.equal(h.World, u._raw.Parent)
         assert.are.equal(0, #u._raw.bindCalls)
@@ -532,17 +581,17 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
     h.adapter.destroy()
   end)
 
-  it("角色死亡（B_State=Dead）与复活更换 Character 时旧特效立即解绑销毁，新身体正确绑定", function()
+  it("目标蛋仔阵亡（B_State=Dead）与复活更换 Character 时旧特效立即解绑销毁，新身体正确绑定", function()
     local h = make_harness()
     local player, char1 = h.add_player("p1", 0, 2, 0, { B_SpeedBoostEnd = 50.0 }, true)
     h.step_frame(10.0)
-    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "InvulnerableShield", x = 0, y = 2, z = 0 })
+    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "InvulnerableShield" })
     local trail1 = h.get_effect_units("official://effect/1986")[1]
     local shield1 = h.get_effect_units("official://effect/3290")[1]
     assert.is_false(trail1._raw.destroyed)
     assert.is_false(shield1._raw.destroyed)
 
-    -- 死亡（B_State = Dead）：持续拖尾与短时护盾均立刻回收
+    -- 阵亡（B_State = Dead）：持续拖尾与短时护盾均立刻回收
     char1:SetAttribute(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
     h.step_frame(10.2)
     assert.is_true(trail1._raw.destroyed)
@@ -566,7 +615,7 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
     assert.are.equal(char2, trail2._raw.bindCalls[1].target)
 
     -- 再直接换身（不经过 Dead）：char2 -> char3，旧 trail2 立即销毁，新 trail3 绑定 char3
-    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "Potion", x = 5, y = 2, z = 5 })
+    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "Potion" })
     local potion1 = h.get_effect_units("official://effect/3292")[1]
     assert.is_false(potion1._raw.destroyed)
     local char3 = h.make_char("Char_p1_swap", 8, 2, 8, {
@@ -622,14 +671,14 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
     h.adapter.destroy()
   end)
 
-  it("真人离场（PlayerRemoving）与 Bot 离场（BotContainer.ChildRemoved）立即清零全部跟人特效", function()
+  it("玩家离场（PlayerRemoving）与 AI 蛋仔离场（BotContainer.ChildRemoved）立即清零全部跟人特效", function()
     local h = make_harness()
     h.add_player("p1", 0, 2, 0, {}, true)
     local remotePlayer = h.add_player("p2", 12, 2, 0, { B_SpeedBoostEnd = 60.0 }, false)
     local botUnit = h.add_bot("__bot_7", 15, 2, 0, { B_SpeedBoostEnd = 60.0 })
 
     h.step_frame(10.0)
-    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p2", itemId = "InvulnerableShield", x = 12, y = 2, z = 0 })
+    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p2", itemId = "InvulnerableShield" })
     h.fxPlayer:handle_event({ type = "control_applied", controlKind = "stun", casterId = "p1", targetId = "__bot_7", x = 15, y = 2, z = 0 })
 
     local fActive = h.active_fx_epoch_counts()
@@ -647,12 +696,12 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
     h.adapter.destroy()
   end)
 
-  it("会话 destroy() 级联回收全部活跃持续拖尾、短时跟人特效与世界静态特效且幂等", function()
+  it("本局 destroy() 级联回收全部活跃持续拖尾、短时跟人特效与世界静态特效且幂等", function()
     local h = make_harness()
     h.add_player("p1", 0, 2, 0, { B_SpeedBoostEnd = 60.0 }, true)
     h.step_frame(10.0)
-    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "InvulnerableShield", x = 0, y = 2, z = 0 })
-    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "Teleport", fromX = 0, fromZ = 0, toX = 8, toY = 2, toZ = 0, y = 2 })
+    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "InvulnerableShield" })
+    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "Teleport", fromX = 0, fromZ = 0, toX = 8, toY = 2, toZ = 0 })
     h.fxPlayer:handle_event({ type = "ice_break", x = 5, y = 2, z = 0 })
 
     local fCount, wCount = h.active_fx_epoch_counts()
@@ -669,5 +718,88 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
     for _, u in ipairs(h.get_effect_units()) do
       assert.are.equal(1, u._raw.destroyCount, "每个 EffectUnit 须严格只 Destroy 一次")
     end
+  end)
+
+  it("AI 蛋仔释放无坐标道具早于首帧追踪预热时仍解析目标并跟人绑定", function()
+    local h = make_harness()
+    h.add_player("p1", 0, 2, 0, {}, true)
+    local botUnit = h.add_bot("__bot_3", 6, 2, 0, {})
+    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "__bot_3", itemId = "Potion" })
+    local potions = h.get_effect_units("official://effect/3292")
+    assert.are.equal(1, #potions)
+    assert.are.equal(botUnit, potions[1]._raw.bindCalls[1].target)
+    h.step_frame(11.5)
+    h.assert_zero_leak("bot_potion_expired")
+    h.adapter.destroy()
+  end)
+
+  it("目标蛋仔晚于跟人特效就绪时下一帧补绑挂点，不残留在世界原地", function()
+    local h = make_harness()
+    h.add_player("p1", 0, 2, 0, {}, true)
+    local remote, remoteChar = h.add_player("p2", 10, 2, 0, {}, false)
+    remote.Character = nil
+    h.fxPlayer:handle_event({
+      type = "control_applied", controlKind = "stun", casterId = "p1", targetId = "p2",
+      x = 10, y = 2, z = 0, duration = 2.0,
+    })
+    local stun = h.get_effect_units("official://effect/2264")[1]
+    assert.are.equal(h.World, stun._raw.Parent)
+    assert.are.equal(0, #stun._raw.bindCalls)
+
+    remote.Character = remoteChar
+    h.step_frame(10.1)
+    assert.is_false(stun._raw.destroyed)
+    assert.are.equal(1, #stun._raw.bindCalls)
+    assert.are.equal(remoteChar, stun._raw.bindCalls[1].target)
+
+    h.step_frame(11.5)
+    h.assert_zero_leak("late_target_rebound_expired")
+    h.adapter.destroy()
+  end)
+
+  it("属性轮询模式下目标阵亡当帧即回收跟人特效，不读上一帧过期缓存", function()
+    local h = make_harness()
+    local _, char = h.add_player("p1", 0, 2, 0, {}, true)
+    char.GetAttributeChangedSignal = nil
+    h.step_frame(10.0)
+    h.fxPlayer:handle_event({ type = "held_item_used", casterId = "p1", itemId = "InvulnerableShield" })
+    local shield = h.get_effect_units("official://effect/3290")[1]
+    assert.is_false(shield._raw.destroyed)
+
+    char:SetAttribute(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    h.fxPlayer:begin_frame(10.2)
+    assert.is_true(shield._raw.destroyed)
+    h.step_frame(10.3)
+    h.assert_zero_leak("polling_target_dead")
+    h.adapter.destroy()
+  end)
+
+  it("假人改 ID 与离场时立即回收旧 ID 的全部跟人特效，新 ID 重新绑定", function()
+    local h = make_harness()
+    h.add_player("p1", 0, 2, 0, {}, true)
+    local dummy = h.add_gm_dummy("d1", 8, 2, 0, { B_SpeedBoostEnd = 60.0 })
+    h.step_frame(10.0)
+    h.fxPlayer:handle_event({
+      type = "control_applied", controlKind = "slow", casterId = "p1", targetId = "d1",
+      x = 8, y = 2, z = 0, duration = 6.0,
+    })
+    local trail1 = h.get_effect_units("official://effect/1986")[1]
+    local slow1 = h.get_effect_units("official://effect/1228")[1]
+    assert.are.equal(dummy, trail1._raw.bindCalls[1].target)
+    assert.are.equal(dummy, slow1._raw.bindCalls[1].target)
+
+    dummy:SetAttribute("B_DummyId", "d2")
+    assert.is_true(trail1._raw.destroyed)
+    assert.is_true(slow1._raw.destroyed)
+
+    h.step_frame(10.1)
+    local trails = h.get_effect_units("official://effect/1986")
+    assert.are.equal(2, #trails)
+    assert.are.equal(dummy, trails[2]._raw.bindCalls[1].target)
+
+    h.remove_gm_dummy(dummy)
+    h.step_frame(10.2)
+    h.assert_zero_leak("gm_dummy_removed")
+    h.adapter.destroy()
   end)
 end)

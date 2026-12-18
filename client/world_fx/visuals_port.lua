@@ -35,7 +35,6 @@ end
 function VisualsPort.create(ctx, worldBridge)
   local e = ctx.env
   local World = ctx.World
-  local Players = ctx.Players
   local SceneGui = ctx.SceneGui
   local enumsLib = ctx.enumsLib
   local vec2New = ctx.vec2New
@@ -449,27 +448,6 @@ function VisualsPort.create(ctx, worldBridge)
     unit.ModelVisible = false
   end
 
-  local function resolve_player_character(userId)
-    local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
-    if not player and Players and Players.GetPlayers then
-      local okPlayers, players = pcall(Players.GetPlayers, Players)
-      if okPlayers and type(players) == "table" then
-        for i = 1, #players do
-          local candidate = players[i]
-          if candidate and tostring(safe_get(candidate, "UserId")) == tostring(userId) then
-            player = candidate
-            break
-          end
-        end
-      end
-    end
-    local char = player and safe_get(player, "Character") or nil
-    if char then
-      return char
-    end
-    return worldBridge.find_virtual_unit(userId)
-  end
-
   local function destroy_scene_badge_record(rec)
     if not rec then
       return
@@ -534,7 +512,7 @@ function VisualsPort.create(ctx, worldBridge)
     if ctx.hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New then
       return false
     end
-    local char = resolve_player_character(userId)
+    local char = worldBridge.get_target_unit(userId)
     if not char then
       channel.remove(userId)
       return false
@@ -737,7 +715,7 @@ function VisualsPort.create(ctx, worldBridge)
     if ctx.hostDisposed or not ctx.is_dock_alive("followed_fx") then
       return
     end
-    local targetUnit = worldBridge.get_target_unit and worldBridge.get_target_unit(userId) or nil
+    local targetUnit = worldBridge.get_target_unit(userId)
     local rec = activeSpeedTrails[userId]
     if rec ~= nil then
       local valid = is_effect_unit_alive(rec.unit) and rec.targetUnit == targetUnit
@@ -843,11 +821,7 @@ function VisualsPort.create(ctx, worldBridge)
   end
 
   function visuals.apply_fresnel(userId, mode)
-    local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
-    local char = player and player.Character
-    if not char then
-      char = worldBridge.find_virtual_unit(userId)
-    end
+    local char = worldBridge.get_target_unit(userId)
     if not char or not char.EnableFresnelEffect then
       return
     end

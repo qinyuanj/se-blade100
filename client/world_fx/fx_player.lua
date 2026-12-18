@@ -583,7 +583,7 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
     end
   end
 
-  local fresh = playEffectFn(nil, effectId, px, py, pz, dur, opts)
+  local fresh = playEffectFn(effectId, px, py, pz, opts)
   if fresh == nil then
     return nil
   end

@@ -2,8 +2,6 @@ local VisualAssets = require("client.ui_kit.api").VisualAssets
 local Common = require("client.world_fx.adapter_common")
 
 local read_parent = Common.read_parent
-local write_pos_prop = Common.write_pos_prop
-local write_effect_props = Common.write_effect_props
 local write_vol_prop = Common.write_vol_prop
 local write_speed_prop = Common.write_speed_prop
 local write_playback_speed_prop = Common.write_playback_speed_prop
@@ -33,20 +31,25 @@ function FxPort.create(ctx, worldBridge)
   local nextWorldFxSeq = 0
   local invalidateScratch = {}
 
+  local function release_managed_effect(rec)
+    if rec.disposed then
+      return
+    end
+    rec.disposed = true
+    if rec.dock == "followed_fx" and followedByKey[rec.key] == rec then
+      followedByKey[rec.key] = nil
+    end
+    dispose_effect_unit(rec.unit)
+  end
+
   local function drop_managed_effect(rec)
-    if rec == nil then
+    if rec == nil or rec.disposed then
       return
     end
     if ctx.is_dock_alive(rec.dock) then
       ctx.drop_dock(rec.dock, rec.key)
     else
-      if managedEffects[rec.unit] == rec then
-        managedEffects[rec.unit] = nil
-      end
-      if rec.dock == "followed_fx" and followedByKey[rec.key] == rec then
-        followedByKey[rec.key] = nil
-      end
-      dispose_effect_unit(rec.unit)
+      release_managed_effect(rec)
     end
   end
 
@@ -105,22 +108,9 @@ function FxPort.create(ctx, worldBridge)
 
   local fx = {}
 
-  function fx.play_effect(unit, effectId, x, y, z, _duration, opts)
+  function fx.play_effect(effectId, x, y, z, opts)
     if ctx.hostDisposed or not vec3New then
       return nil
-    end
-    if unit ~= nil then
-      local pos = vec3New(x, y, z)
-      if unit.SetPosition then
-        pcall(unit.SetPosition, unit, pos)
-      else
-        pcall(write_pos_prop, unit, pos)
-      end
-      pcall(write_effect_props, unit, -1.0)
-      if unit.Restart then
-        pcall(unit.Restart, unit)
-      end
-      return unit
     end
     if not World or not World.CreateUnit then
       return nil
@@ -176,16 +166,12 @@ function FxPort.create(ctx, worldBridge)
       targetUserId = targetUserId,
       targetUnit = targetUnit,
       targetHadParent = (targetUnit ~= nil and safe_get(targetUnit, "Parent") ~= nil),
+      follow = followSpec,
+      disposed = false,
     }
     local mounted = ctx.mount_dock(dockName, dockKey, epochLabel, function(epoch)
       epoch.on_cleanup(function()
-        if managedEffects[created] == rec then
-          managedEffects[created] = nil
-        end
-        if isFollowed and followedByKey[dockKey] == rec then
-          followedByKey[dockKey] = nil
-        end
-        dispose_effect_unit(created)
+        release_managed_effect(rec)
       end)
     end)
     if not mounted then
@@ -331,12 +317,21 @@ function FxPort.create(ctx, worldBridge)
     end
     local rec = managedEffects[unit]
     if rec ~= nil then
+      if rec.disposed then
+        return false
+      end
       if not is_effect_unit_alive(unit) then
         drop_managed_effect(rec)
         return false
       end
       if rec.dock == "followed_fx" and rec.targetUserId ~= nil then
         local curTarget = worldBridge and worldBridge.get_target_unit and worldBridge.get_target_unit(rec.targetUserId) or nil
+        if rec.targetUnit == nil and curTarget ~= nil
+          and bind_effect_to_target(unit, curTarget, rec.follow, vec3New, enumsLib)
+        then
+          rec.targetUnit = curTarget
+          rec.targetHadParent = safe_get(curTarget, "Parent") ~= nil
+        end
         if rec.targetUnit ~= nil and curTarget ~= rec.targetUnit then
           drop_managed_effect(rec)
           return false
@@ -362,6 +357,7 @@ function FxPort.create(ctx, worldBridge)
     end
     local rec = managedEffects[unit]
     if rec ~= nil then
+      managedEffects[unit] = nil
       drop_managed_effect(rec)
       return
     end

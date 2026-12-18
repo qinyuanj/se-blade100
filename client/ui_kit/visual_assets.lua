@@ -209,7 +209,6 @@ VisualAssets.FX_ASSETS = {
       trailEffectId = "official://effect/1986",
       audioId = "official://audio/10757",
       duration = 1.0,
-      trailDuration = 10.0,
       volume = 92,
       follow = { offsetX = 0.0, offsetY = 0.5, offsetZ = 0.0, scale = 1.0, bindType = "POS" },
       trailFollow = { offsetX = 0.0, offsetY = 0.5, offsetZ = 0.0, scale = 1.0, bindType = "POS" },
