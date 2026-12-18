@@ -30,7 +30,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_true(Geometry.xz_distance(x1, z1, x2, z2) >= Config.SPAWN_SAFE_MIN_DIST - 1e-6)
   end)
 
-  it("出生保留跳跃、攀爬与默认滚动（仅禁抓举/前扑），眩晕期动态禁用 EggyRoll 且结束后恢复", function()
+  it("出生保留跳跃、攀爬、默认滚动与前扑（仅禁抓举），眩晕与复活等待期动态禁用 EggyRoll/EggyRush 且恢复后重新启用", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 7 })
     local rt = Runtime.new(host.ports)
 
@@ -41,7 +41,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_false(char.controller.liftedEnabled)
     assert.is_false(char.controller.states.EggyLiftStart)
     assert.is_true(char.controller.states.Climbing)
-    assert.is_false(char.controller.states.EggyRush)
+    assert.is_true(char.controller.states.EggyRush)
     assert.is_true(char.controller.states.EggyRoll)
     assert.is_true(char.controller.states.Jumping)
 
@@ -70,11 +70,52 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_true(rt:get_player_snapshot("p1").isStunned)
     assert.is_false(char.controller.states.Jumping)
     assert.is_false(char.controller.states.EggyRoll)
+    assert.is_false(char.controller.states.EggyRush)
 
     host:tick_frames(rt, 95, 1 / 30)
     assert.is_false(rt:get_player_snapshot("p1").isStunned)
     assert.is_true(char.controller.states.Jumping)
     assert.is_true(char.controller.states.EggyRoll)
+    assert.is_true(char.controller.states.EggyRush)
+
+    assert.is_true(rt:on_gm_command("p1", { action = "kill_self" }, true).ok)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("p1").state)
+    assert.is_false(char.controller.states.Jumping)
+    assert.is_false(char.controller.states.EggyRoll)
+    assert.is_false(char.controller.states.EggyRush)
+
+    local respawnWaitFrames = math.ceil(Config.RESPAWN_BASE_SECONDS / Config.FIXED_DT) + 5
+    host:tick_frames(rt, respawnWaitFrames, Config.FIXED_DT)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("p1").state)
+    assert.is_true(char.controller.states.Jumping)
+    assert.is_true(char.controller.states.EggyRoll)
+    assert.is_true(char.controller.states.EggyRush)
+    assert.is_false(char.controller.states.EggyLiftStart)
+    assert.is_false(char.controller.liftedEnabled)
+  end)
+
+  it("AI 蛋仔与假人出生同样启用前扑且保持抓举禁用", function()
+    local host = FakeHost.new({ start_time = 10.0, seed = 171 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3, maxBots = 8 })
+
+    rt:on_player_join("p1", "Alice")
+    local dummyRes = rt:on_gm_command("p1", { action = "spawn_dummy", preset = "normal" }, true)
+    assert.is_true(dummyRes.ok)
+    host:tick_frames(rt, 90, Config.FIXED_DT)
+
+    local dummyChar = host:get_character(dummyRes.dummyId)
+    assert.is_true(dummyChar.controller.states.EggyRush)
+    assert.is_false(dummyChar.controller.states.EggyLiftStart)
+    assert.is_false(dummyChar.controller.liftedEnabled)
+
+    local snap = rt:get_room_snapshot()
+    assert.is_true(#snap.ai.botIds >= 1)
+    for _, botUid in ipairs(snap.ai.botIds) do
+      local botChar = host:get_character(botUid)
+      assert.is_true(botChar.controller.states.EggyRush)
+      assert.is_false(botChar.controller.states.EggyLiftStart)
+      assert.is_false(botChar.controller.liftedEnabled)
+    end
   end)
 
   it("30Hz 步进 5s 后出生保护自动过期并关闭保护菲涅尔", function()

@@ -259,6 +259,20 @@ local function create_host_internal(rawEnv)
     end
   end
 
+  local function apply_controller_state(cache, ctrl, stateType, cacheKey, stateName, enabled, force)
+    if enabled == nil or not stateType or not ctrl.SetStateEnabled then
+      return
+    end
+    if not force and cache[cacheKey] == enabled then
+      return
+    end
+    local st = stateType[stateName]
+    if st ~= nil then
+      cache[cacheKey] = enabled
+      ctrl:SetStateEnabled(st, enabled)
+    end
+  end
+
   function world.configure_character(userId)
     local _, char = find_character(Players, trackedPlayers, userId)
     if not char then
@@ -293,14 +307,9 @@ local function create_host_internal(rawEnv)
           ctrl:SetStateEnabled(st, false)
         end
       end
-      if stateType.Jumping ~= nil then
-        cache.jumpingEnabled = true
-        ctrl:SetStateEnabled(stateType.Jumping, true)
-      end
-      if stateType.EggyRoll ~= nil then
-        cache.rollEnabled = true
-        ctrl:SetStateEnabled(stateType.EggyRoll, true)
-      end
+      apply_controller_state(cache, ctrl, stateType, "jumpingEnabled", "Jumping", true, true)
+      apply_controller_state(cache, ctrl, stateType, "rollEnabled", "EggyRoll", true, true)
+      apply_controller_state(cache, ctrl, stateType, "rushEnabled", "EggyRush", true, true)
     end
     apply_climb_gate(cache, ctrl, climbEnabled)
   end
@@ -573,24 +582,14 @@ local function create_host_internal(rawEnv)
           cache.walkSpeed = controllerProps.walkSpeed
           ctrl.WalkSpeed = controllerProps.walkSpeed
         end
-        if controllerProps.jumpingEnabled ~= nil and cache.jumpingEnabled ~= controllerProps.jumpingEnabled and ctrl.SetStateEnabled and e.Enums then
-          local jumping = e.Enums.ControllerStateType and e.Enums.ControllerStateType.Jumping
-          if jumping ~= nil then
-            cache.jumpingEnabled = controllerProps.jumpingEnabled
-            ctrl:SetStateEnabled(jumping, controllerProps.jumpingEnabled)
-          end
-        end
+        local stateType = e.Enums and e.Enums.ControllerStateType
         local rollEnabled = controllerProps.rollEnabled
         if rollEnabled == nil then
           rollEnabled = controllerProps.jumpingEnabled
         end
-        if rollEnabled ~= nil and cache.rollEnabled ~= rollEnabled and ctrl.SetStateEnabled and e.Enums then
-          local eggyRoll = e.Enums.ControllerStateType and e.Enums.ControllerStateType.EggyRoll
-          if eggyRoll ~= nil then
-            cache.rollEnabled = rollEnabled
-            ctrl:SetStateEnabled(eggyRoll, rollEnabled)
-          end
-        end
+        apply_controller_state(cache, ctrl, stateType, "jumpingEnabled", "Jumping", controllerProps.jumpingEnabled, false)
+        apply_controller_state(cache, ctrl, stateType, "rollEnabled", "EggyRoll", rollEnabled, false)
+        apply_controller_state(cache, ctrl, stateType, "rushEnabled", "EggyRush", controllerProps.jumpingEnabled, false)
         if isVirtual and cache.climbEnabled == true and (
           controllerProps.jumpingEnabled == false
           or rollEnabled == false

@@ -482,11 +482,11 @@ describe("blade100 client init 模块化运行时与集成契约", function()
         customDisabled[#customDisabled + 1] = name
       end,
     })
-    assert.are.same({ "RushButton", "LiftButton" }, customDisabled)
+    assert.are.same({ "LiftButton" }, customDisabled)
     ClientInit.Destroy()
 
     local handles = ClientInit.start({ env = fxNoBattle.env })
-    assert.are.equal(2, #fxNoBattle.coreGuiCalls)
+    assert.are.equal(1, #fxNoBattle.coreGuiCalls)
 
     ClientInit.Destroy()
     local fxWithBattle = make_env_fixture({ localUserId = "p1", withBattleButton = true, startTime = 50.0 })
@@ -497,7 +497,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
         customWithBattle[#customWithBattle + 1] = name
       end,
     })
-    assert.are.same({ "RushButton", "LiftButton", "BattleButton" }, customWithBattle)
+    assert.are.same({ "LiftButton", "BattleButton" }, customWithBattle)
     ClientInit.Destroy()
 
     handles = ClientInit.start({ env = fxNoBattle.env })

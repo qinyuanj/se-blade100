@@ -411,7 +411,6 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
 end
 
 local function disable_native_actions(disableFn, e, isCustom)
-  disableFn("RushButton")
   disableFn("LiftButton")
   local hasBattle = e and e.Enums and e.Enums.CoreGuiType and e.Enums.CoreGuiType.BattleButton ~= nil
   if not isCustom or hasBattle then
