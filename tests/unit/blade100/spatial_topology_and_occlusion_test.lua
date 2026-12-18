@@ -439,8 +439,8 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     end
     assert.are.equal(10, #seenSlots)
 
-    local axLeft, azLeft, txLeft, tzLeft = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, -1.0, 0.9)
-    local axRight, azRight, txRight, tzRight = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, 1.0, 0.9)
+    local axLeft, azLeft, _, tzLeft = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, -1.0, 0.9)
+    local axRight, _, txRight, tzRight = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, 1.0, 0.9)
     assert.is_near(-1.8, axLeft, 1e-5)
     assert.is_near(1.8, axRight, 1e-5)
     assert.is_true(azLeft < climbById.climb_main_n.outerCoord)

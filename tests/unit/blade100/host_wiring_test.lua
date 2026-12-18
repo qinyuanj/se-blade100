@@ -92,7 +92,6 @@ describe("host SE 引擎适配连线", function()
     for _ = 1, 60 do
       driver.tick(1 / 30)
     end
-    local Config = require("common.kernel.api").Config
     local units = driver.get_created_units()
     local renderUnits, effectUnits = {}, {}
     local sawNormal, rareCount = false, 0

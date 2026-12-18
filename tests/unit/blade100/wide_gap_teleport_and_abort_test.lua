@@ -1,7 +1,6 @@
 local KernelApi = require("common.kernel.api")
 local Config = KernelApi.Config
 local SpatialTopology = KernelApi.SpatialTopology
-local AiConfig = require("server.ai_bots.ai_config")
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 

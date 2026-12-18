@@ -3,14 +3,11 @@ local Config = KernelApi.Config
 local Geometry = KernelApi.Geometry
 local SpatialTopology = KernelApi.SpatialTopology
 local Stats = KernelApi.Stats
-local Protocol = require("common.protocol.api").Protocol
 
 local CoreApi = require("server.core.api")
 local Rng = CoreApi.Rng
 local SpatialGrid = CoreApi.SpatialGrid
-local StateMatrix = CoreApi.StateMatrix
 
-local Arena = require("server.combat_arena.arena")
 local Combat = require("server.combat_arena.combat")
 local IceField = require("server.combat_arena.ice_field")
 local LootDrop = require("server.combat_arena.loot_drop")

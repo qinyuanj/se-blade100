@@ -655,11 +655,11 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       return b
     end
 
-    local bL0 = add_test_block("ice_l0", Config.ICE_KIND.NORMAL, -60.0, SpatialTopology.L0_Y, 0.0, 30, 30, 0.0, false)
+    add_test_block("ice_l0", Config.ICE_KIND.NORMAL, -60.0, SpatialTopology.L0_Y, 0.0, 30, 30, 0.0, false)
     local bL1 = add_test_block("ice_l1", Config.ICE_KIND.RARE, -22.0, SpatialTopology.L1_Y, -22.0, 80, 80, 0.0, false)
     local bL2 = add_test_block("ice_l2", Config.ICE_KIND.RARE, 0.0, SpatialTopology.L2_Y, 0.0, 80, 80, 0.0, false)
-    local bDamaged = add_test_block("ice_dmg", Config.ICE_KIND.NORMAL, 60.0, SpatialTopology.L0_Y, 0.0, 20, 30, 0.0, false)
-    local bGm = add_test_block("gm_ice_1", Config.ICE_KIND.RARE, 70.0, SpatialTopology.L1_Y, 0.0, 80, 80, 0.0, true)
+    add_test_block("ice_dmg", Config.ICE_KIND.NORMAL, 60.0, SpatialTopology.L0_Y, 0.0, 20, 30, 0.0, false)
+    add_test_block("gm_ice_1", Config.ICE_KIND.RARE, 70.0, SpatialTopology.L1_Y, 0.0, 80, 80, 0.0, true)
 
     assert.are.equal(0, IceField.recycle_idle(field, 34.9, {}))
     assert.are.equal(5, field.count)
@@ -811,9 +811,8 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
         heldCounts[itemId] = 0
       end
       local totalHeld = 0
-      local now = 0.0
       for step = 1, 30 do
-        now = step * Config.ICE_REFILL_INTERVAL
+        local now = step * Config.ICE_REFILL_INTERVAL
         run_ice_refill_cycle(arena, 32, {}, rng.nextFloat, now, function(b)
           if b.rewardKind == "held" and heldCounts[b.rewardId] ~= nil then
             heldCounts[b.rewardId] = heldCounts[b.rewardId] + 1

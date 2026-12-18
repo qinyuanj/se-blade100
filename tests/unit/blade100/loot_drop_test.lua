@@ -252,10 +252,10 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
         rewardKind = "held",
         rewardId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
         rewardType = nil,
-        assertNotPicked = function(rt, host)
+        assertNotPicked = function(_rt, host)
           assert.are.equal("", host:get_character("victim").attrs.B_HeldItem)
         end,
-        assertPicked = function(rt, host)
+        assertPicked = function(_rt, host)
           assert.are.equal(Config.HELD_ITEM.INVULNERABLE_SHIELD, host:get_character("victim").attrs.B_HeldItem)
         end,
       },
@@ -276,10 +276,10 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
         rewardKind = "held",
         rewardId = Config.HELD_ITEM.SNOWBALL,
         rewardType = nil,
-        assertNotPicked = function(rt, host)
+        assertNotPicked = function(_rt, host)
           assert.are.equal("", host:get_character("victim").attrs.B_HeldItem)
         end,
-        assertPicked = function(rt, host)
+        assertPicked = function(_rt, host)
           assert.are.equal(Config.HELD_ITEM.SNOWBALL, host:get_character("victim").attrs.B_HeldItem)
         end,
       },

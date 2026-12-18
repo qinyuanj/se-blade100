@@ -1,5 +1,4 @@
 local Config = require("common.kernel.api").Config
-local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
 local AiConfig = require("server.ai_bots.ai_config")
 local Spawner = require("server.combat_arena.spawner")

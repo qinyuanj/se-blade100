@@ -92,7 +92,7 @@ function SubsystemPorts.build_bot_ports(ctx)
       local count = 0
       for uid, player in pairs(ctx.players) do
         if (not player.isBot) and (not player.isDummy) and player.state == aliveState then
-          local px, pz
+          local px, _, pz
           local snap = snapByUid and snapByUid[uid]
           if snap then
             px, pz = snap.x, snap.z

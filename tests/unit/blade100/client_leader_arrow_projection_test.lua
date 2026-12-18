@@ -1,5 +1,4 @@
 local Config = require("common.kernel.api").Config
-local Protocol = require("common.protocol.api").Protocol
 local UiLayout = require("client.ui_kit.api").UiLayout
 local ClientInit = require("client.app.api").Bootstrap
 

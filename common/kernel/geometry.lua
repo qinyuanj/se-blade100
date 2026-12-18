@@ -15,9 +15,6 @@ local min = math.min
 local max = math.max
 local asin = math.asin
 local acos = math.acos
-local floor = math.floor
-local cos = math.cos
-local sin = math.sin
 local GEO_EPS = 1e-9
 
 function Geometry.normalize_angle(theta)

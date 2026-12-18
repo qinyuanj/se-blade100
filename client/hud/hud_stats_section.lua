@@ -365,7 +365,7 @@ function HudStatsSection:set_expanded(expanded)
 end
 
 function HudStatsSection:toggle_expanded()
-  return self:set_expanded(not (self._expanded == true))
+  return self:set_expanded(self._expanded ~= true)
 end
 
 function HudStatsSection:is_expanded()

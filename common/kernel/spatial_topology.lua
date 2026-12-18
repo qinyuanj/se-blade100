@@ -5,8 +5,6 @@
 local SpatialTopology = {}
 
 local abs = math.abs
-local min = math.min
-local max = math.max
 local sqrt = math.sqrt
 local cos = math.cos
 local sin = math.sin
@@ -1584,7 +1582,7 @@ local function segment_hits_aabb_3d(x1, y1, z1, x2, y2, z2, minX, maxX, minY, ma
   if tMin == nil then return false end
   tMin, tMax = clip_segment_axis(y1, y2 - y1, minY, maxY, tMin, tMax)
   if tMin == nil then return false end
-  tMin, tMax = clip_segment_axis(z1, z2 - z1, minZ, maxZ, tMin, tMax)
+  tMin = clip_segment_axis(z1, z2 - z1, minZ, maxZ, tMin, tMax)
   return tMin ~= nil
 end
 
@@ -2626,7 +2624,7 @@ local ssFromPlat, ssFromIdx = "plat_l0", 1
 local ssSx, ssSz = -99999.0, -99999.0
 local ssInvSpeed, ssMode, ssValid = 1.0 / 6.0, 1, false
 local ssClimbExtra, ssCongThresh, ssCongPenalty, ssCongSig = 0.0, 2, 18.0, 0
-local ssCurSlot, ssCurFromData = nil, nil
+local ssCurFromData = nil
 local ssFirstWalk, ssWalkReady, ssMinFirstWalk = {}, false, 0.0
 local ssToReadyGen, ssQueryGen = {}, 0
 local ssMinExitCost = {}
@@ -2704,7 +2702,7 @@ function SpatialTopology.begin_single_source_query(
   end
   ssValid, ssFromPlat, ssFromIdx, ssSx, ssSz, ssInvSpeed, ssMode = true, fromPlat, fromIdx, sx, sz, invSpeed, mode
   ssClimbExtra, ssCongThresh, ssCongPenalty, ssCongSig = climbExtra, congThresh, congPenalty, congSig
-  ssCurSlot, ssCurFromData = hitSlot, hitSlot.fromData[fromIdx]
+  ssCurFromData = hitSlot.fromData[fromIdx]
   ssWalkReady = false
   ssQueryGen = ssQueryGen + 1
   return fromPlat

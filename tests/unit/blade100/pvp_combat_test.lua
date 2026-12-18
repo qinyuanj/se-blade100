@@ -26,7 +26,7 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
     e2.x = 7.0
     assert.is_true(SpatialGrid.relocate(dynGrid, e2))
     assert.is_false(SpatialGrid.relocate(dynGrid, e2))
-    local near2, n2 = SpatialGrid.query_radius(dynGrid, 6.0, 5.0, 3.0)
+    local _, n2 = SpatialGrid.query_radius(dynGrid, 6.0, 5.0, 3.0)
     assert.are.equal(2, n2)
     assert.is_true(SpatialGrid.has_any_in_radius(dynGrid, 6.0, 5.0, 3.0))
 
@@ -1359,8 +1359,6 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
 end)
 
 describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
-  local Config = require("common.kernel.api").Config
-  local Geometry = require("common.kernel.api").Geometry
   local Runtime = require("server.app.api").Runtime
   local FakeHost = require("tests.support.fake_host")
   local CombatTestHelpers = require("tests.support.combat_test_helpers")

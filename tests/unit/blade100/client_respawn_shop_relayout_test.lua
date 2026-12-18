@@ -102,7 +102,7 @@ local function assert_respawn_geometry(fx, sw, sh, tag, checkStrictNoOverlap)
   end
 end
 
-local function assert_respawn_sections_clean(fx, sw, sh, tag)
+local function assert_respawn_sections_clean(fx, _sw, _sh, tag)
   local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
   local topRect = compute_screen_rect(fx.byName.panel_respawnTopSection, fx.rootNode)
   local midRect = compute_screen_rect(fx.byName.panel_respawnMidSection, fx.rootNode)

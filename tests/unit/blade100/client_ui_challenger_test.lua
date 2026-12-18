@@ -3,9 +3,6 @@ local Protocol = require("common.protocol.api").Protocol
 local Geometry = require("common.kernel.api").Geometry
 local UiLayout = require("client.ui_kit.api").UiLayout
 local UiStyle = require("client.ui_kit.api").UiStyle
-local UiHudView = require("client.hud.api").UiHudView
-local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
-local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
 local HudController = require("client.hud.api").HudController
 local ClientInit = require("client.app.api").Bootstrap
 local RelayoutEnv = require("tests.support.relayout_test_env")
@@ -637,7 +634,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     hv:Step(44.01, 1 / 60)
     assert.is_false(hv.nodes.panel_fxBanner.Visible)
 
-    local Protocol = require("common.protocol.api").Protocol
     lv:Open("kill")
     lv:UpdateLeaderboards(Protocol.build_room_leaderboards_payload({
       killBoard = {},
@@ -683,7 +679,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local e = make_challenger_env({ sw = 1280, sh = 720, localUserId = "u1" })
     local r = ClientInit.start({ env = e.env })
     r.views.leaderboard:Open("kill")
-    local Protocol = require("common.protocol.api").Protocol
     local boardPayload = Protocol.build_room_leaderboards_payload({
       killBoard = {
         { rank = 1, userId = "u1", name = "Alpha", score = 12.5, isLeader = true },

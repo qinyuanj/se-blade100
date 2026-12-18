@@ -1,6 +1,5 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
-local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 
@@ -369,7 +368,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:set_player_position("op", 0.0, 2.0, 0.0)
     host:set_player_forward("op", 0.0, 1.0)
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
-    local dNormUid, dNorm = find_first_dummy_uid(rt)
+    local _, dNorm = find_first_dummy_uid(rt)
     assert.are.equal(1, dNorm.stats.bladeLevel)
     assert.are.equal(2, dNorm.stats.bladeCount)
     assert.are.equal(Config.BASE_MAX_HEALTH, dNorm.health)
@@ -377,7 +376,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
 
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true).ok)
-    local dMaxUid, dMax = find_first_dummy_uid(rt)
+    local _, dMax = find_first_dummy_uid(rt)
     assert.are.equal(Config.MAX_LEVEL, dMax.stats.bladeLevel)
     assert.are.equal(Config.MAX_BLADE_COUNT, dMax.stats.bladeCount)
     assert.are.equal(Config.MAX_BLADE_SPEED_DEG, dMax.stats.bladeSpeedDeg)

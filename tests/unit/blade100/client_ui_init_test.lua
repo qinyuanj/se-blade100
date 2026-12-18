@@ -1,7 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local ClientInit = require("client.app.api").Bootstrap
-local UiStyle = require("client.ui_kit.api").UiStyle
 
 local function make_signal()
   local cbs = {}
@@ -485,7 +484,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.same({ "LiftButton" }, customDisabled)
     ClientInit.Destroy()
 
-    local handles = ClientInit.start({ env = fxNoBattle.env })
+    ClientInit.start({ env = fxNoBattle.env })
     assert.are.equal(1, #fxNoBattle.coreGuiCalls)
 
     ClientInit.Destroy()
@@ -500,7 +499,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.same({ "LiftButton", "BattleButton" }, customWithBattle)
     ClientInit.Destroy()
 
-    handles = ClientInit.start({ env = fxNoBattle.env })
+    local handles = ClientInit.start({ env = fxNoBattle.env })
     fxNoBattle.fxSignal:Fire({
       events = {
         { type = "red_name_enter", userId = "p1", nickname = "Hero" },

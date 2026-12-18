@@ -799,7 +799,7 @@ end
 local function scan_ice_ring(
   outBuf, iceGrid, cx, cz, ring,
   selfX, selfY, selfZ, selfPlat,
-  needObstacles, allowCross, selfPower, bot, selfHpRatio,
+  needObstacles, allowCross, selfPower, _bot, _selfHpRatio,
   tier, arch, walkSpeed, activeCounts, blacklist, now, climbExtra
 )
   local iCells = iceGrid.cells
@@ -1032,7 +1032,7 @@ local function scan_ice_ring(
 end
 
 local function evaluate_drop_candidate(
-  drop, sx, sy, sz, selfPlat, bot, selfHpRatio,
+  drop, sx, sy, sz, selfPlat, _bot, _selfHpRatio,
   tier, crossLootMul, walkSpeed, activeCounts, blacklist, now, climbExtra,
   bestDropScore
 )
@@ -1228,7 +1228,6 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     local maxScanD2 = (lod == 0) and 1600.0 or 784.0
     local threatsArr = outBuf.threats
     local selfUid = botSnap.userId
-    local nowEps = now + TIME_EPS
     local invSelfP15 = 1.0 / (selfPower + 15.0)
     local maxErrMul = 1.0 + errRange
     local hasErr = (errRange > 0.0)

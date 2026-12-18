@@ -1,5 +1,4 @@
 local Config = require("common.kernel.api").Config
-local VisualAssets = require("client.ui_kit.api").VisualAssets
 local Spoke = require("common.packages.spoke.api")
 local WorldFxApi = require("client.world_fx.api")
 local WorldAdapter = WorldFxApi.WorldAdapter

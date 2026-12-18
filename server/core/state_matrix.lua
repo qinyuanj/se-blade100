@@ -7,7 +7,6 @@ local StateMatrix = {}
 
 local TIME_EPS = 1e-9
 local ALIVE_STATE = Config.PLAYER_STATE.ALIVE
-local DEAD_STATE = Config.PLAYER_STATE.DEAD
 
 function StateMatrix.is_alive(player)
   return player ~= nil and player.state == ALIVE_STATE

@@ -104,8 +104,6 @@ describe("blade100 leader selection & no-nerf contract (R-029b)", function()
 end)
 
 describe("blade100 leader fresnel & edge direction arrow (R-029b)", function()
-  local BladeRenderer = require("client.world_fx.api").BladeRenderer
-  local HudController = require("client.hud.api").HudController
   local ClientInit = require("client.app.api").Bootstrap
 
   it("边缘方向箭在距离 >= 25.0m 显示且 < 25.0m 自动淡出，榜首本人及 Dead 状态不显示", function()

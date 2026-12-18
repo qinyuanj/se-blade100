@@ -82,21 +82,6 @@ local function make_mock_world()
   return world
 end
 
-local function rect_from_center(cx, cy, w, h)
-  return {
-    x1 = cx - w * 0.5,
-    y1 = cy - h * 0.5,
-    x2 = cx + w * 0.5,
-    y2 = cy + h * 0.5,
-  }
-end
-
-local function rects_overlap(a, b, eps)
-  eps = eps or 1e-6
-  return a.x1 < (b.x2 - eps) and a.x2 > (b.x1 + eps)
-     and a.y1 < (b.y2 - eps) and a.y2 > (b.y1 + eps)
-end
-
 describe("blade100 client UiStyle", function()
   it("STYLE 资源 URI 与数值格式合规，字号不低于 20px", function()
     local S = UiStyle.STYLE
@@ -374,58 +359,6 @@ describe("blade100 client UiStyle", function()
 end)
 
 describe("blade100 client UiLayout", function()
-  local function assert_safe_layout(layout)
-    local z = layout.zones
-    local h = layout.hud
-
-    local statsTotalH = 5 * h.statsItemStepY + h.statsItemSize.h
-    local statsRect = rect_from_center(h.statsColCenter.x, h.statsColCenter.y, h.statsItemSize.w, statsTotalH)
-    assert.is_true(statsRect.x1 >= layout.safeX - 1e-6)
-    assert.is_false(rects_overlap(statsRect, z.joystick), "左侧属性列不得与左下摇杆重叠")
-    assert.is_false(rects_overlap(statsRect, z.topLeftSys), "左侧属性列不得与左上系统栏重叠")
-    assert.is_false(rects_overlap(statsRect, z.centerClear), "左侧属性列不得侵入中心净空区")
-
-    local useRect = rect_from_center(h.useItemCenter.x, h.useItemCenter.y, h.useItemSize.w, h.useItemSize.h)
-    local jumpCoreRect = rect_from_center(z.jumpCore.cx, z.jumpCore.cy, z.jumpCore.w, z.jumpCore.h)
-    assert.is_true(useRect.x2 <= layout.sw - layout.safeX + 1e-6)
-    assert.is_false(rects_overlap(useRect, jumpCoreRect), "主动道具按钮不得与原生跳跃核心键重叠")
-    assert.is_false(rects_overlap(useRect, z.joystick), "主动道具按钮不得与左下摇杆重叠")
-    assert.is_false(rects_overlap(useRect, z.topRightSys), "主动道具按钮不得与右上系统栏重叠")
-    assert.is_false(rects_overlap(useRect, z.centerClear), "主动道具按钮不得侵入中心净空区")
-
-    local dx = h.useItemCenter.x - z.jumpCore.cx
-    local dy = h.useItemCenter.y - z.jumpCore.cy
-    local centerDist = math.sqrt(dx * dx + dy * dy)
-    assert.is_true(centerDist >= 160 * layout.scale, "主动道具与跳跃键中心距须 >= 160*scale")
-
-    local topRect = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h)
-    local slotsRect = rect_from_center(h.bladeSlotsCenter.x, h.bladeSlotsCenter.y, h.bladeSlotsSize.w, h.bladeSlotsSize.h)
-    local bannerRect = rect_from_center(h.fxBannerCenter.x, h.fxBannerCenter.y, h.fxBannerSize.w, h.fxBannerSize.h)
-    local miniRect = rect_from_center(h.miniBoardCenter.x, h.miniBoardCenter.y, h.miniBoardSize.w, h.miniBoardSize.h)
-
-    for _, r in ipairs({ topRect, slotsRect, bannerRect, miniRect }) do
-      assert.is_false(rects_overlap(r, z.topLeftSys), "HUD 元素不得侵入左上系统栏")
-      assert.is_false(rects_overlap(r, z.topRightSys), "HUD 元素不得侵入右上系统栏")
-      assert.is_false(rects_overlap(r, z.centerClear), "HUD 元素不得侵入中心净空区")
-    end
-
-    assert.is_true(miniRect.y2 <= layout.topSafeY + 1e-6, "迷你榜须处于 topSafeY 之下")
-    assert.is_true(miniRect.x2 <= layout.sw - layout.safeX + 1e-6, "迷你榜须保留右侧安全距")
-    assert.is_false(rects_overlap(miniRect, topRect), "迷你榜与顶部血条面板不得重叠")
-    assert.is_false(rects_overlap(miniRect, useRect), "迷你榜与主动道具格不得重叠")
-    assert.is_false(rects_overlap(miniRect, z.jump), "迷你榜不得落入右下跳跃区")
-
-    assert.is_true(layout.respawn.modalW <= layout.rightSysRailX - layout.leftSysRailX + 1e-6)
-    assert.is_true(layout.respawn.modalW <= layout.sw - 2 * layout.safeX + 1e-6)
-    assert.is_true(layout.respawn.modalH <= layout.sh + 1e-6)
-    assert.are.equal(
-      layout.respawn.modalW,
-      layout.respawn.leftColW + layout.respawn.rightColW + 2 * layout.respawn.pad + layout.respawn.colGap
-    )
-    assert.is_true(layout.leaderboard.modalW <= layout.sw - 2 * layout.safeX + 1e-6)
-    assert.is_true(layout.leaderboard.modalH <= layout.sh + 1e-6)
-  end
-
   it("ClampLeaderArrow 在多画幅下将越界点裁剪出顶部系统栏、左右系统栏/刘海、左下摇杆与右下跳跃热区", function()
     local resolutions = {
       { 1920, 1080, nil },

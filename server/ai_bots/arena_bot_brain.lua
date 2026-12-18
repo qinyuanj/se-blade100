@@ -765,7 +765,7 @@ local function extract_intent_goal_3d(activeIntent, perception, aiState, tier, t
   return 0.0, 0.0, 0.0, false
 end
 
-local function apply_drop_portal_routing(aiState, fromPlat, sx, sy, sz, portal, tNow)
+local function apply_drop_portal_routing(aiState, fromPlat, sx, _sy, sz, portal, tNow)
   local wx, wz, isDetour = SpatialTopology.resolve_same_platform_waypoint(fromPlat, sx, sz, portal.entryX, portal.entryZ)
   if isDetour then
     aiState.navOverrideActive = true
@@ -849,7 +849,7 @@ local function update_cross_layer_routing(bot, botSnap, aiState, perception, act
   local walkSpeed = perception.selfWalkSpeed or StateMatrix.effective_walk_speed(bot, tNow)
   local activeCounts = worldView and worldView.activeClimbersBySlot or nil
   local kind, portal, enX, enZ, exX, exZ
-  local gx, gy, gz, hasGoal = 0.0, 0.0, 0.0, false
+  local gx, gy, gz, hasGoal
 
   if activeIntent == INTENT.FLEE and perception.escapeHopKind ~= nil and perception.escapePortal ~= nil then
     kind = perception.escapeHopKind

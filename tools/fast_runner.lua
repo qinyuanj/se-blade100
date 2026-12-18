@@ -14,10 +14,9 @@ local REPO_ROOT_LOWER = REPO_ROOT:lower()
 local function collapse_rel(p)
   local segs = {}
   for seg in p:gmatch("[^/]+") do
-    if seg == "." then
-    elseif seg == ".." then
+    if seg == ".." then
       if #segs > 0 then segs[#segs] = nil else return nil end
-    else
+    elseif seg ~= "." then
       segs[#segs + 1] = seg
     end
   end

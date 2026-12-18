@@ -5,7 +5,6 @@ local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
 local Economy = require("server.shop_rank.api").Economy
 local HostTestEnv = require("tests.support.host_test_env")
 local ClientInit = require("client.app.api").Bootstrap
-local Stats = require("common.kernel.api").Stats
 
 local make_signal = HostTestEnv.make_signal
 

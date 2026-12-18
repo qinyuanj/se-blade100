@@ -565,7 +565,7 @@ local function on_world_drop_pickup(dropId, drop, pickerSnap, args)
   local fxEvents = args.fxEvents
   CombatSettlement.remove_world_drop(ctx, dropId)
   local picker = pickerSnap.player
-  local outcome = nil
+  local outcome
   if drop.rewardKind == "held" then
     outcome = Stats.apply_held_item(picker, drop.rewardId, { repairOneBlade = true })
     SyncBroadcast.sync_player(ctx, picker, now)

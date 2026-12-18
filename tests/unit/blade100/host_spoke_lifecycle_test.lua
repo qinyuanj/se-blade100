@@ -393,7 +393,7 @@ describe("host spoke lifecycle & isolation", function()
     local p2 = d2.make_player("u_disconnect_boom2", "Boom2", make_char("boom2"))
     local origLoseConnect = p2.LoseClient.Connect
     p2.LoseClient.Connect = function(sig, fn)
-      local conn = origLoseConnect(sig, fn)
+      origLoseConnect(sig, fn)
       return {
         Disconnect = function()
           error("simulated Disconnect failure")

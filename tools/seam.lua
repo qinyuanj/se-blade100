@@ -26,14 +26,13 @@ local function collapse(path)
   local leading = path:sub(1, 1) == "/"
   local segs = {}
   for seg in path:gmatch("[^/]+") do
-    if seg == "." then
-    elseif seg == ".." then
+    if seg == ".." then
       if #segs > 0 and segs[#segs] ~= ".." then
         segs[#segs] = nil
       elseif not leading then
         segs[#segs + 1] = ".."
       end
-    else
+    elseif seg ~= "." then
       segs[#segs + 1] = seg
     end
   end

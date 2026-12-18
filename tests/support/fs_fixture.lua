@@ -3,7 +3,6 @@ local lfs = require("lfs")
 local M = {}
 
 local BACKSLASH = string.char(92)
-local DQUOTE = string.char(34)
 
 function M.normalize(path)
   if path == nil then return nil end

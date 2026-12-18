@@ -1067,7 +1067,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.same({ Config.GOODS_ID.PERM_CNT, Config.GOODS_ID.KEEP_RESPAWN }, boughtGoods)
 
     local cancelBtn = env.byName.btn_cancelPause
-    local permCntBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
+    permCntBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
     view:Destroy()
     assert.is_true(env.byName.mask_respawn.removed)
     assert.are.equal(0, cancelBtn.OnClicked.count())

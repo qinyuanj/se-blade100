@@ -4,7 +4,6 @@ local VisualAssets = require("client.ui_kit.api").VisualAssets
 local ClientInit = require("client.app.api").Bootstrap
 local FxPlayer = require("client.world_fx.api").FxPlayer
 local WorldAdapter = require("client.world_fx.api").WorldAdapter
-local UiStyle = require("client.ui_kit.api").UiStyle
 local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
 local function make_vec3(x, y, z)
@@ -34,7 +33,7 @@ local function make_mock_client_env()
     New = function(v)
       return make_cframe(v, nil, nil)
     end,
-    LookAlong = function(pos, dir, up)
+    LookAlong = function(pos, dir, _up)
       return make_cframe(pos, dir, nil)
     end,
     FromEulerAnglesXYZ = function(rx, ry, rz)

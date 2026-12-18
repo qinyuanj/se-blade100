@@ -4,7 +4,6 @@ local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
 local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
-local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local HudController = require("client.hud.api").HudController
 local ClientInit = require("client.app.api").Bootstrap
 

@@ -10,7 +10,6 @@ local Runtime = require("server.app.api").Runtime
 local HostTestEnv = require("tests.support.host_test_env")
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local HudController = require("client.hud.api").HudController
-local ClientInit = require("client.app.api").Bootstrap
 
 describe("blade100 held items & 5x5 state matrix", function()
   it("道具最多 1 种、覆盖替换不回刀，恢复药回满血与全刀且满状态可消耗释放 (R-035, R-039, R-013)", function()
@@ -209,7 +208,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(tNow + 10.0, char1.attrs.B_SlowEnd, 1e-6)
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
 
-    rayHits.handler = function(ox, oy, oz, dx, dy, dz)
+    rayHits.handler = function(ox, oy, oz)
       return { hit = true, x = ox + 5.0, y = oy, z = oz, distance = 5.0 }
     end
     CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)

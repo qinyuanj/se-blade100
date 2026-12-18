@@ -50,7 +50,7 @@ local function fake_cli(spec)
       return EXE
     end,
     has_project = function() return spec.project ~= false end,
-    validate = function(exe, ws)
+    validate = function(_, ws)
       calls.validate = calls.validate + 1
       calls.workspaces[#calls.workspaces + 1] = ws
       return spec.validate or validate_ok()

@@ -171,7 +171,7 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.is_not_nil(bot)
     assert.are.equal(1, #world.spawnCalls)
 
-    local snaps, byUid, grid = world.build_snapshots(1.0)
+    local _, byUid, grid = world.build_snapshots(1.0)
     local origX, origZ = byUid[bot.userId].x, byUid[bot.userId].z
     mgr:_apply_decision(bot.userId, bot, byUid[bot.userId], entry, {
       castItem = true,

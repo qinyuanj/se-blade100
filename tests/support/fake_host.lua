@@ -49,7 +49,6 @@ function FakeHost.new(opts)
 
   local characters = {}
   local botUnits = {}
-  local dummyUnits = {}
   local moveCalls = {}
   local jumpCalls = {}
   local rollCalls = {}
@@ -178,7 +177,6 @@ function FakeHost.new(opts)
     end
     char.attrs[Config.ATTRS.IS_DUMMY] = true
     char.attrs[Config.ATTRS.DUMMY_ID] = dummyUid
-    dummyUnits[dummyUid] = char
     return char
   end
 
@@ -439,7 +437,6 @@ function FakeHost.new(opts)
       characters[userId] = nil
     end
     botUnits[userId] = nil
-    dummyUnits[userId] = nil
     moveIntents[userId] = nil
     destroyedHistory[#destroyedHistory + 1] = {
       userId = userId,
@@ -641,7 +638,6 @@ function FakeHost.new(opts)
           char._wantJump = false
           if onGround then
             vy = PHYS_JUMP_VY
-            onGround = false
             char._lastJumpY = curY
             char._lastJumpAt = clockNow
           end

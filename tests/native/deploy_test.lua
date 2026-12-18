@@ -186,12 +186,6 @@ local function run_cli(ctx, opts)
   return code, out
 end
 
-local function ops_after(fs, from)
-  local out = {}
-  for i = from + 1, #fs.ops do out[#out + 1] = fs.ops[i] end
-  return out
-end
-
 local function index_of(list, pred)
   for i, v in ipairs(list) do
     if pred(v) then return i end
@@ -204,10 +198,6 @@ local function deep_copy(v)
   local out = {}
   for k, x in pairs(v) do out[k] = deep_copy(x) end
   return out
-end
-
-local function counts(p)
-  return { #p.changes.add, #p.changes.change, #p.changes.delete, p.changes.unchanged }
 end
 
 local function assert_converged(ctx)
@@ -544,7 +534,7 @@ describe("deploy CLI 薄壳", function()
     assert.matches("deploy --clean → /host: 0 新增, 0 修改, 2 删除, 0 未变", out.text, 1, true)
     assert.are.equal(0, fs.mutations())
 
-    code, out = run_cli(ctx, { clean = true, apply = true })
+    code = run_cli(ctx, { clean = true, apply = true })
     assert.are.equal(2, code)
     assert.are.equal(0, fs.mutations())
 
