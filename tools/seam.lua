@@ -1,4 +1,3 @@
--- 共享 OS / 文件系统 / 进程 adapter：只放与业务无关、多个工具复用的原语。
 local lfs = require("lfs")
 
 local M = {}
@@ -55,6 +54,11 @@ function M.absolute(path)
     p = M.normalize(cwd) .. "/" .. p
   end
   return collapse(p)
+end
+
+function M.strip_utf8_bom(text)
+  if type(text) ~= "string" then return text end
+  return (text:gsub("^\239\187\191", ""))
 end
 
 function M.exists(path)
@@ -157,7 +161,6 @@ local function try_write(path, body)
   return true
 end
 
--- opts.retries 覆盖缺省重试次数；遇 Windows 短文件锁时退避再试。
 function M.write_file(path, body, opts)
   if path == nil or path == "" then return nil, "路径为空" end
   path = M.normalize(path)
@@ -206,7 +209,6 @@ local function rmrf(path)
   end
 end
 
--- 递归删除文件或目录；路径为空视为无事可做。删完仍存在则返回 nil, err。
 function M.remove(path)
   if type(path) ~= "string" or path == "" then return true end
   path = M.normalize(path)
@@ -220,8 +222,6 @@ function M.rmdir(path)
   return lfs.rmdir(M.normalize(path))
 end
 
--- 扫描 PATH，按「目录顺序 × names 顺序」返回所有命中的完整路径（可能为空表）。
--- env_fn 缺省 os.getenv，exists_fn 缺省「是普通文件」；两者可注入以便测试。
 function M.find_on_path(names, env_fn, exists_fn)
   if type(names) == "string" then names = { names } end
   local env = env_fn or os.getenv
@@ -271,7 +271,6 @@ local function unique_dir(base, prefix, label)
   error(string.format("%s: 无法在 %s 下创建临时目录", label, base), 0)
 end
 
--- 临时目录必须绝对化：spawn 会先 cd 到 spec.cwd，相对路径的重定向文件会落到那边去。
 local function capture_dir(spec, label)
   assert(type(spec) == "table", label .. " 需要一个 table 参数")
   local base, base_err = M.absolute(spec.tmp_dir or "tmp")
@@ -280,7 +279,6 @@ local function capture_dir(spec, label)
   return unique_dir(base, "seam-capture", label)
 end
 
--- stdout 与 stderr 合并捕获，返回 exit_code, output。
 function M.capture(spec)
   local dir = capture_dir(spec, "seam.capture")
   local out = dir .. "/out.log"
@@ -290,7 +288,6 @@ function M.capture(spec)
   return code, body
 end
 
--- stdout 与 stderr 分开捕获，返回 exit_code, stdout, stderr（缺省为 ""）。
 function M.capture_split(spec)
   local dir = capture_dir(spec, "seam.capture_split")
   local out, err = dir .. "/out.log", dir .. "/err.log"
@@ -344,7 +341,6 @@ local function render_argv(argv)
   return table.concat(rendered, " ")
 end
 
--- cmd 的单行上限。超了要在起进程之前断言，否则 cmd 会截断命令、跑出莫名其妙的结果。
 local function assert_line_limit(text, label)
   if #text > CMD_LINE_LIMIT then
     error(string.format("%s：命令行超过 cmd %d 字符上限（实际 %d 字符）：%s...",
@@ -352,6 +348,7 @@ local function assert_line_limit(text, label)
   end
 end
 
+-- #167: spec.cwd 与重定向同传时先执行 cd /d，调用方须预先绝对化 spec.stdout / spec.stderr。
 function M.spawn(spec)
   assert(type(spec) == "table", "spawn 需要一个 table 参数")
   local argv = spec.argv
@@ -391,8 +388,7 @@ function M.spawn_bg(spec)
   local argv = spec.argv
   assert(type(argv) == "table" and #argv > 0, "spawn_bg.argv 必须是非空字符串数组")
 
-  -- 临时目录必须绝对化：run.cmd 里会 cd 到 spec.cwd，相对路径的日志文件会被解析到那边去；
-  -- 而且 `start` 拿相对路径（哪怕文件真的在）不会去当前目录找，只会静默什么都不做。
+  -- Windows cmd 的 start 传相对路径不会查当前目录而会静默退 0，且 #167 run.cmd 会先 cd /d spec.cwd，故临时目录须先绝对化。
   local base, base_err = M.absolute(spec.tmp_dir or "tmp")
   assert(base, "spawn_bg.tmp_dir 无效: " .. tostring(base_err))
   M.ensure_dir(base)
@@ -438,15 +434,18 @@ function M.spawn_bg(spec)
     error(string.format("seam.spawn_bg: start 起不来（退出码 %s）：%s\n%s",
       tostring(code), handle.cmd, output), 0)
   end
+  local BG_LAUNCH_POLL_MAX_ATTEMPTS = 2000
+  local BG_LAUNCH_POLL_INTERVAL_MS = 5
+  local BG_LAUNCH_TIMEOUT_MS = BG_LAUNCH_POLL_MAX_ATTEMPTS * BG_LAUNCH_POLL_INTERVAL_MS
   -- start 找不到目标时退出码仍是 0（静默什么都不做），所以还要求证据：子进程一启动就建 out.log
-  -- （重定向在命令跑之前就建好），3 秒内两样都没有，就是这次并发调用没起来。
-  -- 窗口给到 10 秒：8 路同起、叠上杀软扫描时，进程真正起来可能要几秒，宁可多等也别误判成没起来。
-  for _ = 1, 2000 do
+  -- （重定向在命令跑之前就建好）。窗口给到 10 秒：8 路同起、叠上杀软扫描时，
+  -- 进程真正起来可能要几秒，宁可多等也别误判成没起来。
+  for _ = 1, BG_LAUNCH_POLL_MAX_ATTEMPTS do
     if M.exists(handle.out) or M.exists(handle.done) then return handle end
-    M.sleep(5)
+    M.sleep(BG_LAUNCH_POLL_INTERVAL_MS)
   end
-  error(string.format("seam.spawn_bg: start 之后 10 秒内没有生成 %s，子进程没起来：%s",
-    handle.out, handle.cmd), 0)
+  error(string.format("seam.spawn_bg: start 之后 %g 秒内没有生成 %s，子进程没起来：%s",
+    BG_LAUNCH_TIMEOUT_MS / 1000, handle.out, handle.cmd), 0)
 end
 
 function M.bg_done(handle)
@@ -473,9 +472,8 @@ function M.bg_close(handle)
   return false
 end
 
--- 亚秒等待，单位毫秒。Windows 没有内置的亚秒 sleep（timeout 最小 1 秒，ping 的包间隔固定 1 秒），
--- 起一个进程去睡比本进程空转更贵，所以这里就空转：只在轮询并发子进程与短锁退避时用。
--- 空转是占满一个核的，调用方要自己把间隔放大（分片是秒级的，50~100 ms 一轮不影响墙钟）。
+-- Windows 无内置亚秒级 sleep（timeout/ping 最小粒度 1s）且拉起子进程更贵；
+-- 此处占单核忙等，仅限毫秒级子进程轮询与短锁退避。
 function M.sleep(ms)
   local deadline = os.clock() + (tonumber(ms) or 0) / 1000
   while os.clock() < deadline do end

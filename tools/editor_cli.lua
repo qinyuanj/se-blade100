@@ -1,5 +1,3 @@
--- editor-cli 外部 adapter：定位可执行文件、检查工程绑定、调用 code validate/diff/push 并解析 JSON。
--- editor_finalize 只依赖本模块的接口，测试时整体换成 fake adapter。
 local lfs = require("lfs")
 local dkjson = require("dkjson")
 local seam = require("tools.seam")
@@ -18,7 +16,6 @@ local function is_file(path)
 end
 
 -- 查找顺序：EGGITOR_CLI > 默认路径（USERPROFILE/HOME 下）> PATH。
--- deps 可注入 { env = fn, exists = fn }，缺省 os.getenv 与「是普通文件」。
 function M.locate(deps)
   deps = deps or {}
   local env = deps.env or os.getenv
@@ -48,9 +45,8 @@ function M.has_project(ws)
   return seam.exists(seam.normalize(ws) .. "/eggy.json")
 end
 
--- 整段 stdout 必须恰好是一个 JSON 对象；日志混入、截断、空输出都记为 json_err。
 local function decode_object(stdout)
-  local body = (stdout or ""):gsub("^\239\187\191", "")
+  local body = seam.strip_utf8_bom(stdout or "")
   if not body:find("%S") then return nil, "stdout 为空" end
   local value, pos, err = dkjson.decode(body, 1, nil)
   if err then return nil, "JSON 解析失败: " .. tostring(err) end
@@ -76,7 +72,6 @@ function M.parse_json_response(code, stdout, stderr)
   }
 end
 
--- 纯函数：拼出三个命令的 argv，便于单测核对参数。
 function M.build_argv(command, exe, ws, opts)
   local argv
   if command == "validate" then

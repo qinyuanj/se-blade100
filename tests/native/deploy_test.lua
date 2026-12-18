@@ -1,4 +1,3 @@
--- deploy 行为测试：deploy_core + deploy CLI 薄壳，全部走内存 FS / Finalize / Clock adapter。
 local core = require("tools.deploy_core")
 local deploy = require("tools.deploy")
 local AdapterMigration = require("tests.support.adapter_migration_fixture")
@@ -10,8 +9,6 @@ local NOW = 1700000000
 local function parent_of(path) return path:match("^(.*)/[^/]+$") end
 local function base_of(path) return path:match("([^/]+)$") end
 
--- 内存文件系统；ci=true 时模拟 Windows 大小写不敏感（保留首次创建时的大小写）。
--- ops 记录所有改动类调用，hooks 用于注入写坏、漏写、删不掉与异常。
 local function new_fs(opts)
   opts = opts or {}
   local nodes, ops, hooks = {}, {}, {}
@@ -127,7 +124,6 @@ local function new_fs(opts)
     return true
   end
 
-  -- 改动计数：write / ensure_dir / remove / rmdir 都算，编辑器替身记录的调用不算。
   function fs.mutations()
     local n = 0
     for _, op in ipairs(ops) do
@@ -135,7 +131,6 @@ local function new_fs(opts)
     end
     return n
   end
-  -- 真实大小写下的条目名，用于断言重命名结果。
   function fs.real_name(path)
     local n = node(path)
     return n and base_of(n.path) or nil
@@ -148,7 +143,6 @@ local function new_fs(opts)
   return fs
 end
 
--- 编辑器收尾替身：按脚本返回结果，并把调用顺序写进 fs.ops。
 local function new_finalize(fs, script)
   script = script or {}
   local f = { calls = {} }
@@ -181,7 +175,6 @@ local function new_ctx(fs, script)
   }
 end
 
--- 跑 CLI 薄壳，收集 stdout/stderr。
 local function run_cli(ctx, opts)
   local out = { stdout = {}, stderr = {} }
   local code = deploy.run(opts or {}, ctx, {

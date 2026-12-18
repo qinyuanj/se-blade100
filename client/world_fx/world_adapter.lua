@@ -1,5 +1,3 @@
--- WorldAdapter 装配入口：托管 Spoke 生命周期树、本地玩家安全缓存与共享运行上下文，并组装 world/visuals/fx 三端口
-
 local Spoke = require("common.packages.spoke.api")
 local Common = require("client.world_fx.adapter_common")
 local WorldPort = require("client.world_fx.world_port")

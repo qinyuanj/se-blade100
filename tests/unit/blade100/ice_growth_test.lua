@@ -53,7 +53,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
       end
     end
 
-    -- 1.2 移除废弃的 shield/heal_all 强化
     for _, poolKey in ipairs({ "normal", "rare", "rare_high" }) do
       for _, entry in ipairs(Config.ICE_DROP_POOLS[poolKey].upgrades) do
         assert.are_not.equal("shield", entry.id)
@@ -118,7 +117,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
       assert.is_true(rareHighHeldSeen[itemId] == true)
     end
 
-    -- 类别解耦：修改升级条目权重不影响持有道具类别的触发概率（仅由 categoryWeights 决定）
     local normalUpgrades = Config.ICE_DROP_POOLS.normal.upgrades
     local origWeight = normalUpgrades[1].weight
     local ok, err = pcall(function()
@@ -138,7 +136,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
   end)
 
   it("跨袋/跨池干旱期控制与强控防干旱：压低连续 upgrade 与强控 P95 间隔且 10000 次抽样精确收敛（<=1.5pp）", function()
-    -- 1. compute_held_quotas 0.88/1.10 精确配额校验（1.2 六主动道具）
     local min32, nom32 = Spawner.compute_held_quotas(99)
     assert.are.same({ Teleport = 5, Potion = 4, SpeedBoost = 4, Snowball = 4, InvulnerableShield = 4, Flashbang = 3 }, min32)
     assert.are.same({ Teleport = 6, Potion = 5, SpeedBoost = 5, Snowball = 5, InvulnerableShield = 5, Flashbang = 4 }, nom32)
@@ -153,7 +150,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
       assert.is_true(nom25[itemId] >= 2)
     end
 
-    -- 2. 跨袋/跨池 10000 次交错抽样（80% normal / 15% rare / 5% rare_high）对比无状态基准
     local function percentile(sorted, p)
       if #sorted == 0 then
         return 0
@@ -257,7 +253,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
     local stateful = run_sample(true)
     local stateless = run_sample(false)
 
-    -- 跨袋/跨池连续 upgrade 干旱期受控，且强控 P95 破冰间隔显著压低
     assert.is_true(stateful.upRunP95 <= 5, "stateful upRunP95=" .. tostring(stateful.upRunP95))
     assert.is_true(stateful.upRunP99 <= 7, "stateful upRunP99=" .. tostring(stateful.upRunP99))
     assert.is_true(stateful.upRunP95 <= stateless.upRunP95 - 4,
@@ -270,7 +265,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
     assert.is_true(stateful.maxNonCcRun < stateless.maxNonCcRun,
       "expected stateful maxNonCcRun < stateless (" .. stateful.maxNonCcRun .. " vs " .. stateless.maxNonCcRun .. ")")
 
-    -- 计算按实际抽中池分布加权的理论目标比例，验证 10000 次抽样误差 <= 1.5 pp
     local expectedHeldTotal = 0
     local expectedById = { Teleport = 0, Snowball = 0, Potion = 0, Flashbang = 0, SpeedBoost = 0, InvulnerableShield = 0 }
     for _, spec in ipairs(poolMix) do
@@ -300,7 +294,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
         string.format("%s share drift: actual=%.4f target=%.4f", itemId, actualShare, targetShare))
     end
 
-    -- 3. stockCtx 强控防干旱：Pass 1 平局且 preferCc 时优先选强控；Pass 2 优先选未达 nominal 的强控
     local normalPool = Config.ICE_DROP_POOLS.normal
     local origUpW = normalPool.categoryWeights.upgrade
     local origHeldW = normalPool.categoryWeights.held
@@ -312,7 +305,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
       bagStock.lastHeldId = Config.HELD_ITEM.POTION
       bagStock.nonCcHeldStreak = 2
       local rngStock = Rng.new(20260419)
-      -- Pass 1: Teleport 与 Snowball 同为 100% 缺额且均 ~= lastHeldId(Potion)，preferCc=true 应选 Snowball
       local d1 = Spawner.roll_ice_drop_stateful(bagStock, Config.ICE_KIND.NORMAL, rngStock.nextFloat, nil, {
         counts = { Teleport = 0, Snowball = 0, Potion = 2, Flashbang = 2, SpeedBoost = 2, InvulnerableShield = 2 },
         minQuota = { Teleport = 2, Snowball = 2, Potion = 2, Flashbang = 2, SpeedBoost = 2, InvulnerableShield = 2 },
@@ -321,7 +313,6 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
       assert.are.equal(Config.HELD_ITEM.SNOWBALL, d1.id)
       assert.are.equal(0, bagStock.nonCcHeldStreak)
 
-      -- Pass 2: 全员满足 minQuota，但 preferCc=true 时优先从余袋挑出未达 nominal 的强控
       bagStock.lastHeldId = Config.HELD_ITEM.TELEPORT
       bagStock.nonCcHeldStreak = 2
       local d2 = Spawner.roll_ice_drop_stateful(bagStock, Config.ICE_KIND.NORMAL, rngStock.nextFloat, nil, {
@@ -637,7 +628,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     return ice
   end
 
-  -- 通过真实拼刀使目标玩家的指定槽位刀耐久受损或碎裂，不直接篡改内部 blades 表
   local function clash_target_slot(host, rt, targetId, slotIdx, opponentLv)
     local foeId = "__clash_foe_" .. tostring(slotIdx) .. "_" .. tostring(opponentLv) .. "_" .. tostring(rt:get_room_snapshot().tick)
     rt:on_player_join(foeId, foeId)
@@ -831,7 +821,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(600, char1.controller.maxHealth)
     assert.are.equal(160, char1.controller.health)
 
-    -- 升至 Lv2（耐久 20）后制造“0 号槽受损 10/20 + 2 号槽全碎 0/20”，验证拾取强化优先满修碎刀而保留受损刀
     CombatTestHelpers.gm_upgrade(rt, "p1", "lv", 1)
     clash_target_slot(host, rt, "p1", 0, 1)
     clash_target_slot(host, rt, "p1", 2, 2)
@@ -842,7 +831,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.are.equal(7, char1.attrs.B_Mask)
     assert.same({ 10, 20, 20 }, rt:get_player_snapshot("p1").blades)
 
-    -- 1.2 拾取任意主动道具也立即恢复 1 把碎刀并清重铸计时
     clash_target_slot(host, rt, "p1", 2, 2)
     assert.are.equal(3, char1.attrs.B_Mask)
     break_ice_and_pickup(host, rt, "p1", "normal", "held", Config.HELD_ITEM.TELEPORT)
@@ -858,7 +846,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     CombatTestHelpers.gm_upgrade(rt, "p1", "lv", 18)
     assert.are.equal(Config.MAX_LEVEL, rt:get_player_snapshot("p1").stats.bladeLevel)
     CombatTestHelpers.damage_player_to(host, rt, "p1", 80)
-    -- 制造缺 1 把刀以验证满级溢出强化同时修 1 把碎刀并回血
     clash_target_slot(host, rt, "p1", 2, 20)
     assert.are.equal(3, char1.attrs.B_Mask)
     break_ice_and_pickup(host, rt, "p1", "normal", "upgrade", "blade_level")
@@ -885,7 +872,6 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     rt:on_player_join("caster", "Caster")
     local char1 = host:get_character("p1")
 
-    -- 预先锁定两块稀有冰封（携带无敌盾），避免找第二块冰期间耗尽第一次 10s 无敌时长
     local rare1 = CombatTestHelpers.find_or_spawn_ice(host, rt, {
       kind = "rare",
       rewardKind = "held",

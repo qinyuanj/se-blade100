@@ -1,7 +1,3 @@
--- 轻量级 busted 兼容测试执行器（Lua 5.4），支持动态依赖追踪与单文件耗时报告。
--- 用法: lua tools/fast_runner.lua [--run=<lane>] [--filter=<pat>] [--filter-out=<pat>]
---       [--compact] [--report-out=<path>] [--profile] [file_or_dir...]
-
 package.path = "./?.lua;./?/init.lua;" .. package.path
 local lfs = require("lfs")
 
@@ -50,7 +46,6 @@ local function to_repo_rel(path)
   return p
 end
 
--- 动态依赖追踪器（仅在传入 --report-out 时启用）
 local tracker = {
   enabled = false,
   active_file = nil,
@@ -129,13 +124,16 @@ local function record_tools_lua_deps(af)
   end
 end
 
+local function is_cacheable_cli_help_cmd(cmd)
+  if type(cmd) ~= "string" then return false end
+  local norm = cmd:gsub("\\", "/")
+  return norm:find("tools/cli.lua", 1, true) ~= nil and norm:find("--help", 1, true) ~= nil
+end
+
 local function tracker_on_exec(cmd)
   local af = tracker.active_file
   if not af then return end
-  local norm_cmd = type(cmd) == "string" and cmd:gsub("\\", "/") or ""
-  -- 仅对纯帮助查询（tools/cli.lua ... --help）扩展为 tools/*.lua 依赖并允许缓存；
-  -- 其余所有外部子进程（含 deploy/sync transport 等读写外部环境的命令）一律标为不可缓存。
-  if norm_cmd:find("tools/cli.lua", 1, true) and norm_cmd:find("--help", 1, true) then
+  if is_cacheable_cli_help_cmd(cmd) then
     record_tools_lua_deps(af)
   else
     tracker_mark_uncacheable()

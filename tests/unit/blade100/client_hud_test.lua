@@ -1005,7 +1005,6 @@ describe("blade100 client visual tiers & HUD controller", function()
       permRespawnCharmCount = 0,
     })
 
-    -- 暂停中再次点保级复活：不得误发 CancelRespawnPause，应发 PauseRespawnTimer + prompt_goods
     assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.KEEP_RESPAWN))
     assert.are.equal(2, #commands)
     assert.are.equal("send_intent", commands[1].kind)
@@ -1013,7 +1012,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("prompt_goods", commands[2].kind)
     assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, commands[2].goodsId)
 
-    -- 暂停中改买永久强化：应先发 CancelRespawnPause 再 prompt_goods
     assert.is_true(hud:request_buy_shop_item(Config.GOODS_ID.PERM_LV))
     assert.are.equal(4, #commands)
     assert.are.equal("send_intent", commands[3].kind)
@@ -1258,7 +1256,6 @@ describe("blade100 client visual tiers & HUD controller", function()
       return nil
     end
 
-    -- 存活态未收到 respawn_state 时，商城命令依据 hudStats 派生且复活类商品置灰
     hud:on_state_message({
       kind = "hud_stats",
       state = Config.PLAYER_STATE.ALIVE,
@@ -1288,7 +1285,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal(Config.PLAYER_STATE.ALIVE, live.state)
     assert.are.equal(7, sig.bladeMask:now())
 
-    -- ADR-0002 五类状态独立表达：无敌与保护分离，加速与减速并存不互覆
     assert.is_true(live.isInvulnerable)
     assert.is_false(live.isProtected)
     assert.is_false(live.isStunned)
@@ -1307,7 +1303,6 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are.equal("disabled", reasonCoin)
     assert.are.equal(1, #prompted)
 
-    -- 收到 respawn_state 后，shopItems 挂在 respawnState 信号上（阵亡态付费复活启用）
     hud:on_state_message({
       kind = "respawn_state",
       serverTime = 60.0,

@@ -689,7 +689,6 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_false(store:_harvest_player(dummyPlayer))
     assert.is_nil(next(store.pendingQueue))
 
-    -- 先让 real_1 在无刀态被满配假人砍伤，以验证随后击杀榜首假人触发满血悬赏
     assert.is_true(rt:on_gm_command("real_1", { action = "break_all_blades" }, true).ok)
     local hurtDummy = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "maxed" }, true)
     assert.is_true(hurtDummy.ok)
@@ -704,7 +703,6 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     end
     assert.is_true(rt:get_player_snapshot("real_1").health < rt:get_player_snapshot("real_1").maxHealth)
     assert.is_true(rt:on_gm_command("real_1", { action = "clear_dummies" }, true).ok)
-    -- 等 3s 重铸出 1 把满攻刀，保证处于残血状态去击杀榜首假人
     host:tick_frames(rt, 95, 1 / 30)
     assert.is_true(rt:get_player_snapshot("real_1").aliveBladeCount >= 1)
     assert.is_true(rt:get_player_snapshot("real_1").health < rt:get_player_snapshot("real_1").maxHealth)

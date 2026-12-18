@@ -1,5 +1,3 @@
--- WorldAdapter 的 fx 端口私有实现：负责 3D/2D 音效、特效播放、镜头震动与单位存活性管理
-
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local Common = require("client.world_fx.adapter_common")
 

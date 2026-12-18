@@ -56,11 +56,9 @@ describe("tools.test_cache 依赖指纹与失效契约", function()
     assert.is_not_nil(hit)
     assert.are.equal(4, hit.successes)
 
-    -- 修改依赖文件字节大小 -> 立即失效
     fs.write_file(SANDBOX .. "/common/mod_a.lua", "return 12345\n")
     assert.is_nil(test_cache.check_hit(SANDBOX, reloaded, "tests/sample_test.lua", {}, {}))
 
-    -- 刷新缓存后再在扫描目录新增文件 -> 目录指纹变化立即失效
     test_cache.update_from_report(SANDBOX, reloaded, {
       {
         file = "tests/sample_test.lua",
@@ -99,7 +97,6 @@ describe("tools.test_cache 依赖指纹与失效契约", function()
     })
     assert.is_not_nil(test_cache.check_hit(SANDBOX, cache, "tests/flaky_test.lua", {}, {}))
 
-    -- 下一轮失败：清除旧通过记录，但保留 ms
     test_cache.update_from_report(SANDBOX, cache, {
       {
         file = "tests/flaky_test.lua",
@@ -116,7 +113,6 @@ describe("tools.test_cache 依赖指纹与失效契约", function()
     assert.is_nil(test_cache.check_hit(SANDBOX, cache, "tests/flaky_test.lua", {}, {}))
     assert.are.equal(77.0, cache.files["tests/flaky_test.lua"].ms)
 
-    -- uncacheable 测试同样绝不命中
     test_cache.update_from_report(SANDBOX, cache, {
       {
         file = "tests/flaky_test.lua",
@@ -182,7 +178,6 @@ describe("tools.test_cache 依赖指纹与失效契约", function()
     local reloaded = test_cache.load(SANDBOX)
     assert.is_not_nil(test_cache.check_hit(SANDBOX, reloaded, "tests/racy_test.lua", {}, {}))
 
-    -- 同秒等长覆写：size 与整秒 mtime 均可能不变，内容哈希必须拦截假绿
     fs.write_file(SANDBOX .. "/common/val.lua", "return 20\n")
     assert.is_nil(test_cache.check_hit(SANDBOX, reloaded, "tests/racy_test.lua", {}, {}))
   end)

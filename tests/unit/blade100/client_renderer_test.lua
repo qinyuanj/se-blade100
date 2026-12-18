@@ -1388,8 +1388,9 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
   it("常规状态按刀具等级渲染原色与原厚度；保护前期保持完好刀可见并覆盖冰青白保护色与 0.55× 厚度", function()
     local lv16Snap = make_alive_snapshot("p_lv16", 0.0, 0.0, 0.0, 0.0)
     lv16Snap.attrs[Config.ATTRS.LEVEL] = 16
+    local MASK_SLOTS_0_1_3 = 1 | 2 | 8
     lv16Snap.attrs[Config.ATTRS.COUNT] = 4
-    lv16Snap.attrs[Config.ATTRS.MASK] = 11 -- 0b1011：3 把完好刀（槽位 0、1、3）
+    lv16Snap.attrs[Config.ATTRS.MASK] = MASK_SLOTS_0_1_3
 
     local lv1Snap = make_alive_snapshot("p_lv1", 5.0, 0.0, 0.0, 0.0)
     lv1Snap.attrs[Config.ATTRS.LEVEL] = 1
@@ -1412,7 +1413,6 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
       return res
     end
 
-    -- 常规态（未保护、未无敌）：下发对应刀具等级原色与 1.0× 原厚度
     renderer:on_frame()
     local lv16Normal = visible_blades_for("p_lv16")
     assert.are.equal(3, #lv16Normal)
@@ -1431,7 +1431,6 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
       assert.is_near(1.00, u.thicknessScale, 1e-6)
     end
 
-    -- 保护前期（剩余保护 3.0s > 0.8s，且未无敌）：完好刀保持可见，冰青白保护色 + 0.55× 厚度
     lv16Snap.attrs[Config.ATTRS.PROTECTED_END] = 13.0
     lv1Snap.attrs[Config.ATTRS.PROTECTED_END] = 13.0
     renderer:on_frame()
@@ -1457,7 +1456,7 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
 
   it("保护末期剩余 <= 0.8s 时按高频离散脉冲在（冰青白、0.55×）与（常规等级色、0.85×）间切换", function()
     local snap = make_alive_snapshot("p_pulse", 0.0, 0.0, 0.0, 0.0)
-    snap.attrs[Config.ATTRS.LEVEL] = 11 -- 紫色等级：(190, 90, 255)，基础厚度 1.30
+    snap.attrs[Config.ATTRS.LEVEL] = 11
     snap.attrs[Config.ATTRS.COUNT] = 3
     snap.attrs[Config.ATTRS.MASK] = 7
     snap.attrs[Config.ATTRS.PROTECTED_END] = 15.0
@@ -1468,7 +1467,6 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
     })
     local renderer = BladeRenderer.new(cHost)
 
-    -- 剩余 > 0.8s 时应保持稳态保护外观，不出现脉冲闪烁
     for _, t in ipairs({ 14.05, 14.10, 14.15, 14.19 }) do
       cHost:set_time(t)
       renderer:on_frame()
@@ -1481,14 +1479,13 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
       end
     end
 
-    -- 进入剩余 <= 0.8s 预警窗口：以 0.02s 步进扫过末期，观测严格两态高频离散切换
     local protectedStateFrames = 0
     local normalPulseFrames = 0
     local transitions = 0
     local prevPhase = nil
 
     for step = 0, 39 do
-      local t = 14.20 + step * 0.02 -- remain 从 0.80 降至 0.02
+      local t = 14.20 + step * 0.02
       cHost:set_time(t)
       renderer:on_frame()
 
@@ -1533,7 +1530,7 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
   it("保护到期瞬间、无敌优先（无敌 > 保护）与 hitstop 冻结期间均按实时 now 即时恢复常规配色与 1.0× 厚度", function()
     local localSnap = make_alive_snapshot("p_local", 0.0, 0.0, 0.0, 0.0)
     local targetSnap = make_alive_snapshot("p_target", 6.0, 0.0, 0.0, 0.0)
-    targetSnap.attrs[Config.ATTRS.LEVEL] = 6 -- 冰蓝等级：(70, 180, 255)，基础厚度 1.15
+    targetSnap.attrs[Config.ATTRS.LEVEL] = 6
     targetSnap.attrs[Config.ATTRS.COUNT] = 3
     targetSnap.attrs[Config.ATTRS.MASK] = 7
     targetSnap.attrs[Config.ATTRS.PROTECTED_END] = 20.0
@@ -1571,45 +1568,38 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
       return nil
     end
 
-    -- 1. 纯保护态：冰青白 + 0.55×
     renderer:on_frame()
     assert_target_blades(210, 245, 255, 1.15 * 0.55)
     assert.are.equal("protected", last_fresnel_for("p_target"))
 
-    -- 2. 保护与无敌同时生效（无敌 > 保护）：立即恢复常规 Lv.6 配色与 1.0× 厚度
     targetSnap.attrs[Config.ATTRS.INVULNERABLE_END] = 18.0
     renderer:on_frame()
     assert_target_blades(70, 180, 255, 1.15)
     assert.are.equal("shield", last_fresnel_for("p_target"))
 
-    -- 3. 无敌先于保护到期，立即回退到保护态外观
     cHost:set_time(18.0)
     renderer:on_frame()
     assert_target_blades(210, 245, 255, 1.15 * 0.55)
     assert.are.equal("protected", last_fresnel_for("p_target"))
 
-    -- 4. 保护末期脉冲窗口内叠加无敌：无敌优先，立即恢复常规 1.0× 厚度
     cHost:set_time(19.55)
     targetSnap.attrs[Config.ATTRS.INVULNERABLE_END] = 19.8
     renderer:on_frame()
     assert_target_blades(70, 180, 255, 1.15)
     assert.are.equal("shield", last_fresnel_for("p_target"))
 
-    -- 5. 保护到期瞬间（now == protectedEnd）：立即恢复常规 Lv.6 配色与 1.0× 厚度
     targetSnap.attrs[Config.ATTRS.INVULNERABLE_END] = 0.0
     cHost:set_time(20.0)
     renderer:on_frame()
     assert_target_blades(70, 180, 255, 1.15)
     assert.are.equal("none", last_fresnel_for("p_target"))
 
-    -- 6. Hitstop 冻结 renderNow 期间，刀阵保护态切换依然跟随实时 now，与蛋仔菲涅尔同帧同步
     targetSnap.attrs[Config.ATTRS.PROTECTED_END] = 25.02
     cHost:set_time(25.00)
     renderer:on_combat_fx({ type = "player_kill", killerId = "p_local", victimId = "v1", multiKillCount = 1 }, 25.00)
     renderer:on_frame()
     assert.are.equal("protected", last_fresnel_for("p_target"))
 
-    -- 处于 45ms hitstop 窗内（renderNow 仍冻结在 25.00，但实时 now = 25.02 == protectedEnd）
     cHost:set_time(25.02)
     renderer:on_frame()
     assert.are.equal("none", last_fresnel_for("p_target"))

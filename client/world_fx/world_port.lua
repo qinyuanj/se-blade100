@@ -1,5 +1,3 @@
--- WorldAdapter 的 world 端口私有实现：负责本地/远端玩家与假人/AI 蛋仔追踪、属性缓存、冰块/掉落物追踪与榜首视口投影
-
 local Config = require("common.kernel.api").Config
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local Common = require("client.world_fx.adapter_common")
@@ -19,6 +17,13 @@ local DEFAULT_VIEWPORT_W = Common.DEFAULT_VIEWPORT_W
 local DEFAULT_VIEWPORT_H = Common.DEFAULT_VIEWPORT_H
 local VIEW_DIST_SQ = Common.VIEW_DIST_SQ
 local EMPTY_ATTRS = Common.EMPTY_ATTRS
+
+local DROP_POSE_STATE = {
+  PENDING = "pending",
+  AWAITING_SIGNAL = "awaiting_signal",
+  RESOLVED = "resolved",
+}
+local MAX_DROP_REWARD_PROBES = 2
 
 local read_character_prop = Common.read_character_prop
 local read_get_position_prop = Common.read_get_position_prop
@@ -585,16 +590,15 @@ function WorldPort.create(ctx)
         phase = VisualAssets.loot_drop_hover_phase(dropKey),
         rewardId = rewardId,
         initPivotCf = initPivotCf,
-        poseResolved = false,
+        poseState = DROP_POSE_STATE.PENDING,
         poseProbeCount = 0,
         restPose = nil,
       }
-      -- 若服务端属性尚未同步到位，优先订阅一次性变更信号，避免每帧轮询或有限帧数后永久错位
       local dropSigFn = safe_get(unit, "GetAttributeChangedSignal")
       if (rewardId == nil or rewardId == "") and type(dropSigFn) == "function" then
         local okSig, sig = pcall(dropSigFn, unit, ATTR_DROP_REWARD_ID)
         if okSig and sig then
-          rec.poseResolved = true
+          rec.poseState = DROP_POSE_STATE.AWAITING_SIGNAL
           local connected = false
           local mounted = ctx.mount_dock("drop_attr", dropKey, "DropAttr:" .. dropKey, function(epoch)
             if epoch.connect_signal(sig, function(newVal)
@@ -604,7 +608,7 @@ function WorldPort.create(ctx)
               end
               if resolved ~= nil and resolved ~= "" then
                 rec.rewardId = resolved
-                rec.poseResolved = false
+                rec.poseState = DROP_POSE_STATE.PENDING
                 ctx.drop_dock("drop_attr", dropKey)
               end
             end) ~= nil then
@@ -612,13 +616,40 @@ function WorldPort.create(ctx)
             end
           end)
           if not mounted or not connected then
-            rec.poseResolved = false
+            rec.poseState = DROP_POSE_STATE.PENDING
           end
         end
       end
       trackedDropByKey[dropKey] = rec
     end
     return true
+  end
+
+  local function resolve_drop_reward(dropKey, rec)
+    if rec.poseState ~= DROP_POSE_STATE.PENDING then
+      return nil
+    end
+    local rewardId = rec.rewardId
+    if rewardId == nil or rewardId == "" then
+      if not rec.unit or not rec.unit.GetAttribute then
+        rec.poseState = DROP_POSE_STATE.RESOLVED
+        return nil
+      end
+      rec.poseProbeCount = (rec.poseProbeCount or 0) + 1
+      rewardId = safe_get_attr(rec.unit, ATTR_DROP_REWARD_ID)
+      rec.rewardId = rewardId
+      if rewardId == nil or rewardId == "" then
+        if rec.poseProbeCount >= MAX_DROP_REWARD_PROBES then
+          rec.poseState = DROP_POSE_STATE.RESOLVED
+        end
+        return nil
+      end
+    end
+    rec.poseState = DROP_POSE_STATE.RESOLVED
+    if dropKey ~= nil then
+      ctx.drop_dock("drop_attr", dropKey)
+    end
+    return rewardId
   end
 
   local function untrack_drop_unit(unit)
@@ -1202,11 +1233,7 @@ function WorldPort.create(ctx)
     get_ice_unit = get_ice_unit,
     get_tracked_drops = get_tracked_drops,
     drop_tracked_drop = drop_tracked_drop,
-    release_drop_attr = function(dropKey)
-      if dropKey ~= nil then
-        ctx.drop_dock("drop_attr", dropKey)
-      end
-    end,
+    resolve_drop_reward = resolve_drop_reward,
   }
 
   return world, worldBridge

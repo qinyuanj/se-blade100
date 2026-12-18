@@ -104,7 +104,6 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_not_nil(byId.se_pillar_se)
     assert.is_not_nil(byId.sw_pier_c)
 
-    -- #4 新增 8 根 L0 支撑柱与 3 根 L1 支撑柱 + #1 L2 中心柱
     for _, id in ipairs({
       "l1_pillar_nw", "l1_pillar_ne", "l1_pillar_sw", "l1_pillar_se",
       "ne_pillar_nw", "ne_pillar_ne", "ne_pillar_sw", "ne_pillar_se",
@@ -170,46 +169,39 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(SpatialTopology.segment_occluded_2d(-3.5, 0.0, 3.5, 0.0, 7.2))
     assert.is_false(SpatialTopology.segment_occluded_2d(8.0, -5.0, 8.0, 5.0, 0.0))
 
-    -- #4 SPAWN_FORBIDDEN_BOXES（7 台阶 + 6 斜坡 + 17 L1 楼板投影 = 30 项）与 is_spawn_point_blocked
     assert.are.equal(30, #SpatialTopology.SPAWN_FORBIDDEN_BOXES)
-    assert.is_true(SpatialTopology.is_spawn_point_blocked(0.0, -27.5, 0.0))   -- L1_Climb_North_Step1
-    assert.is_true(SpatialTopology.is_spawn_point_blocked(30.6, 0.0, 0.0))    -- L1_Ramp_East
-    assert.is_true(SpatialTopology.is_spawn_point_blocked(-30.6, 0.0, 0.0))   -- L1_Ramp_West
-    assert.is_true(SpatialTopology.is_spawn_point_blocked(24.5, 24.5, 0.0))   -- L1_Pillar_SE
-    assert.is_true(SpatialTopology.is_spawn_point_blocked(0.0, -22.0, 0.0))   -- L1 楼板空心底座投影
-    assert.is_true(SpatialTopology.is_spawn_point_blocked(54.0, -38.0, 0.0))  -- NE_Ramp_South
-    assert.is_true(SpatialTopology.is_spawn_point_blocked(-54.0, -69.5, 0.0)) -- NW_Climb_North_Step1
-    assert.is_false(SpatialTopology.is_spawn_point_blocked(0.0, -45.0, 1.8))  -- 兜底安全点
-    assert.is_false(SpatialTopology.is_spawn_point_blocked(85.0, 0.0, 1.8))   -- 外环开阔点
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(0.0, -27.5, 0.0), "L1_Climb_North_Step1")
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(30.6, 0.0, 0.0), "L1_Ramp_East")
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(-30.6, 0.0, 0.0), "L1_Ramp_West")
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(24.5, 24.5, 0.0), "L1_Pillar_SE")
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(0.0, -22.0, 0.0), "L1 楼板空心底座投影")
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(54.0, -38.0, 0.0), "NE_Ramp_South")
+    assert.is_true(SpatialTopology.is_spawn_point_blocked(-54.0, -69.5, 0.0), "NW_Climb_North_Step1")
+    assert.is_false(SpatialTopology.is_spawn_point_blocked(0.0, -45.0, 1.8), "兜底安全点")
+    assert.is_false(SpatialTopology.is_spawn_point_blocked(85.0, 0.0, 1.8), "外环开阔点")
   end)
 
   it("Plan C_opt 隔板拦截（is_combat_interaction_clear）精确拦截穿板/台阶扫深/悬崖偷袭，同时放行同层与斜坡/爬墙顶口合法交互 (#3A)", function()
     local SpatialTopology = KernelApi.SpatialTopology
 
-    -- 1. 同层无障碍放行，同层隔柱（L0/L1/L2）拦截
     assert.is_true(SpatialTopology.is_combat_interaction_clear(8.0, 0.0, -4.0, 8.0, 1.2, 4.0))
     assert.is_false(SpatialTopology.is_combat_interaction_clear(-8.0, 0.0, 0.0, 8.0, 0.0, 0.0))
     assert.is_false(SpatialTopology.is_combat_interaction_clear(-5.0, 3.6, 0.0, 5.0, 3.6, 0.0))
     assert.is_false(SpatialTopology.is_combat_interaction_clear(-3.5, 7.2, 0.0, 3.5, 7.2, 0.0))
     assert.is_true(SpatialTopology.is_combat_interaction_clear(-3.5, 7.2, -3.5, 3.5, 7.2, -3.5))
 
-    -- 2. 楼板正下方起跳攻击楼板上方（L0->L1、L1->L2）必须拦截
     assert.is_false(SpatialTopology.is_combat_interaction_clear(0.0, 1.5, -22.0, 0.0, 3.6, -22.0))
     assert.is_false(SpatialTopology.is_combat_interaction_clear(10.0, 1.8, -22.0, 12.0, 3.6, -22.0))
     assert.is_false(SpatialTopology.is_combat_interaction_clear(3.5, 5.0, 3.5, 3.5, 7.2, 3.5))
 
-    -- 3. 站在 Step1 (y=1.8) 用长刀隔墙扫 L1 纵深（距顶口 > 2.5m）必须拦截
     assert.is_false(SpatialTopology.is_combat_interaction_clear(0.0, 1.8, -27.5, 6.0, 3.6, -19.5))
 
-    -- 4. 板外悬崖边起跳偷袭 L1（|dy| > 1.6 且非斜坡/爬墙顶口）必须拦截
     assert.is_false(SpatialTopology.is_combat_interaction_clear(15.0, 1.4, -29.0, 15.0, 3.6, -23.0))
 
-    -- 5. 合法斜坡上下交互 & 爬墙顶口近身交互必须放行
     assert.is_true(SpatialTopology.is_combat_interaction_clear(28.0, 2.84, 0.0, 24.8, 3.6, 0.0))
     assert.is_true(SpatialTopology.is_combat_interaction_clear(33.5, 0.76, 0.0, 36.5, 0.0, 0.0))
     assert.is_true(SpatialTopology.is_combat_interaction_clear(0.0, 1.8, -27.5, 0.0, 3.6, -24.5))
 
-    -- 6. 超过最大高度差 2.5m 直接拦截
     assert.is_false(SpatialTopology.is_combat_interaction_clear(85.0, 0.0, 0.0, 85.0, 3.0, 0.0))
   end)
 
@@ -287,7 +279,6 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
 
   it("双满配红名在 30m 跨格边界、近 25.8m 中心距与 360°/s 转速下拼刀与砍身稳定命中", function()
     local combatState = Combat.new_state()
-    -- 30m 格界在 x = -10.0（-100 + 3*30），两人中心距 25.0 < 25.8
     local pA = make_full_red_player("redA", -22.5, 0.0, 35.0, 0.0)
     local pB = make_full_red_player("redB", 2.5, 0.0, 35.0, math.pi)
     local cxA = SpatialGrid.cell_coords(pA.x, pA.z)
@@ -788,7 +779,6 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
   it("高台物理接地容差（sy≈3.59/7.19）、宽坡豁口连通、跨高差 3D 障碍求交与地面东北象限锚点校准 (#130)", function()
     local SpatialTopology = KernelApi.SpatialTopology
 
-    -- 1. 高台与王座真实接地脚底存在 ~0.01m 物理下沉：不得误命中脚底顶面平齐的底层承重墩
     assert.is_false(SpatialTopology.is_point_blocked(54.0, 3.59, -54.0, 0.0))
     assert.is_false(SpatialTopology.is_point_blocked(61.5, 3.59, 46.5, 0.0))
     assert.is_false(SpatialTopology.is_point_blocked(61.5, 3.59, 61.5, 0.0))
@@ -796,7 +786,6 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     local hitUnderNe = SpatialTopology.raycast_obstacles_2d(56.4, -54.0, 46.4, -54.0, 3.59, 0.0, false)
     assert.is_false(hitUnderNe, "L1 真实接地 sy=3.59 水平射线不得被底层 ne_core 拦截")
 
-    -- 2. 双向守卫：真实接地 sy=3.59 / 7.19 下本层真实凸起立柱（l2_center_support / l2_throne_shaft）仍严格拦截
     assert.is_true(SpatialTopology.is_point_blocked(0.0, 3.59, 0.0, 0.0))
     assert.is_true(SpatialTopology.is_point_blocked(0.0, 7.19, 0.0, 0.0))
     local hitL1Pillar, _, _, _, obL1 = SpatialTopology.raycast_obstacles_2d(-5.0, 0.0, 5.0, 0.0, 3.59, 0.0, false)
@@ -806,9 +795,6 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(hitL2Pillar)
     assert.are.equal("l2_throne_shaft", obL2.id)
 
-    -- 2b. 2D 快路径边界（|y2 - y1| <= SAME_PLANE_Y_TOL = 0.15）：
-    -- 高台真实接地 3.59m 与坡顶/接触点 3.44m（或 yA=3.59 vs yB=3.30 半高差 3.445m）交互时，
-    -- 探测基准高度应取 max(y1, y2) 以避免跌至 < 3.60m 重新触发底层承重墩自锁，同时继续拦截本层立柱。
     assert.is_false(
       SpatialTopology.segment_occluded_2d(56.4, -54.0, 46.4, -54.0, 3.59, 3.44),
       "2D 快路径边界 y1=3.59, y2=3.44 不得误命中底层 ne_core"
@@ -821,7 +807,6 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(hitSamePlanePillar, "2D 快路径边界 y1=3.59, y2=3.44 下本层 l2_center_support 必须继续拦截")
     assert.are.equal("l2_center_support", obSamePlane.id)
 
-    -- 拼刀边界回归：yA=3.59（ne_core 上方）vs yB=3.30（东北宽坡近顶），半高差接触点恰好落入 2D 快路径窗口
     local clashEdgeState = Combat.new_state()
     local pEdgeA = make_full_red_player("edgeA", 54.0, 3.59, -50.0, math.pi * 0.5, { bladeCount = 1, bladeLength = 5.0 })
     local pEdgeB = make_full_red_player("edgeB", 54.0, 3.30, -42.2, -math.pi * 0.5, { bladeCount = 1, bladeLength = 5.0 })
@@ -829,7 +814,6 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_not_nil(edgeChanged)
     assert.is_true(edgeChanged.edgeA == true and edgeChanged.edgeB == true, "yA=3.59 vs yB=3.30 宽坡近顶拼刀不得被底层 ne_core 误遮挡")
 
-    -- 3. 宽坡正对坡口纵深开阔区、同坡交界带与斜坡攻承重墩上方台面放行；侧翼穿板与大高差悬崖偷袭保持拦截
     assert.is_true(SpatialTopology.is_combat_interaction_clear(29.8, 2.159, 0.0, 20.5, 3.59, 0.0, Config.MAX_HEIGHT_DIFF))
     assert.is_true(SpatialTopology.is_combat_interaction_clear(28.0, 2.84, 0.0, 26.5, 3.41, 0.0, Config.MAX_HEIGHT_DIFF))
     assert.is_true(SpatialTopology.is_combat_interaction_clear(54.0, 2.16, -39.2, 54.0, 3.59, -50.0, Config.MAX_HEIGHT_DIFF))
@@ -838,7 +822,6 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_false(SpatialTopology.is_combat_interaction_clear(-3.5, 3.59, 0.0, 3.5, 3.59, 0.0, Config.MAX_HEIGHT_DIFF))
     assert.is_false(SpatialTopology.is_combat_interaction_clear(-3.5, 7.19, 0.0, 3.5, 7.19, 0.0, Config.MAX_HEIGHT_DIFF))
 
-    -- 4. 地面东北象限刷冰锚点已外移至宽坡坡脚前方开阔平地 z=-30.0，且全图 L0/L1/L2 全部 29 处固定刷冰锚点均不侵入同层柱体/宽坡/攀爬墙禁区
     local foundNeCorridorAnchor = false
     local totalAnchors = 0
     for _, layerName in ipairs({ "L0", "L1", "L2" }) do
@@ -848,7 +831,6 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
           foundNeCorridorAnchor = true
           assert.is_near(-30.0, pt.z, 1e-6)
         end
-        -- 稀有/高台锚点按稀有冰块受击半径 1.50m 验证净距，普通地面锚点按普通冰块半径 1.20m 验证净距
         local pad = (pt.scarce or pt.layer >= 1) and Config.ICE_RARE_BLOCK_RADIUS or Config.ICE_BLOCK_RADIUS
         assert.is_false(
           SpatialTopology.is_point_blocked(pt.x, pt.y, pt.z, pad),

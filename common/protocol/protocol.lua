@@ -500,7 +500,6 @@ function Protocol.is_nonzero_vec3(v)
   return v ~= nil and ((v.x or 0.0) ~= 0.0 or (v.y or 0.0) ~= 0.0 or (v.z or 0.0) ~= 0.0)
 end
 
--- 合成 Translate(x,y,z) * RotY(yaw) * RotRest * Translate(-px,-py,-pz) 的 12 分量矩阵（零表分配）
 function Protocol.compose_yaw_rest_components(
   x, y, z, yaw, yawSign,
   a00, a01, a02, a10, a11, a12, a20, a21, a22,
@@ -645,11 +644,7 @@ function Protocol.normalize_pre_death_stats(rawStats, permStats, runStats, extra
   local perm = type(permStats) == "table" and permStats or {}
   local run = type(runStats) == "table" and runStats or {}
   local opts = type(extra) == "table" and extra or {}
-  local isSlowed = (src.isSlowed == true) or ((tonumber(src.slowRemain) or 0) > 0) or (opts.isSlowed == true)
-  local isSpeedBoosted = (src.isSpeedBoosted == true)
-    or ((tonumber(src.speedBoostRemain) or 0) > 0)
-    or (opts.isSpeedBoosted == true)
-  local hasTempSpeedMod = isSlowed or isSpeedBoosted
+  local hasTempSpeedMod = Stats.has_temp_speed_mod(src, opts)
   local computed = Stats.compute(perm, run, false, opts.isRedName == true, false)
 
   local bladeLevel = Stats.clamp(src.bladeLevel or computed.bladeLevel, Config.BASE_LEVEL, Config.MAX_LEVEL)

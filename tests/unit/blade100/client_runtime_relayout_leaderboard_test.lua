@@ -154,7 +154,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
   end)
 
   it("A3. 缺失 EuiManager 时 Bootstrap 经 CameraService 与 LiveCamera 回退探测视口、非法值保底 1280x720 且运行期缩放触发原地重排", function()
-    -- 1) 缺失 EuiManager 时优先回退 CameraService.ViewportSize
     local fxCs = make_relayout_env({
       omitEuiManager = true,
       cameraViewport = { x = 2280, y = 1080 },
@@ -165,7 +164,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     assert.is_near(1080, csScrim.h, 1e-3)
     ClientInit.Destroy()
 
-    -- 2) CameraService.ViewportSize 缺失时回退 LiveCamera.ViewportSize
     local fxLiveCam = make_relayout_env({
       omitEuiManager = true,
       cameraViewport = false,
@@ -177,7 +175,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     assert.is_near(1441, liveCamScrim.h, 1e-3)
     ClientInit.Destroy()
 
-    -- 3) 全部候选分辨率非法时（0 / 负数 / NaN / inf）保底 1280x720，且运行期忽略非法样本
     local badSamples = {
       { x = 0, y = 1080 },
       { x = -10, y = 720 },
@@ -207,7 +204,6 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
       ClientInit.Destroy()
     end
 
-    -- 4) 缺失 EuiManager 时运行期 CameraService 尺寸变更触发全屏原地重排（零新建、零查找）
     local fx = make_relayout_env({ sw = 1920, sh = 1080, camW = 1920, camH = 1080, omitEuiManager = true })
     ClientInit.Init({ env = fx.env, rootNode = fx.rootNode })
     fx.reset_create_count()

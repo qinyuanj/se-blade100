@@ -1,6 +1,5 @@
 package.path = "./?.lua;./?/init.lua;" .. package.path
 
--- deploy 子命令薄壳：解析参数、装配真实 adapter、打印 deploy_core 的计划与结果。
 local core = require("tools.deploy_core")
 local exit_code = require("tools.exit_code")
 
@@ -49,7 +48,6 @@ local function report(plan, say)
     #changes.add, #changes.change, #changes.delete, changes.unchanged))
 end
 
--- 用已装配好的 ctx 执行一次 deploy；out = { print = fn(line), err = fn(line) }。
 function M.run(opts, ctx, out)
   local plan, plan_err = core.plan(ctx, { clean = opts.clean })
   if not plan then
@@ -84,7 +82,6 @@ local STDIO = {
   err = function(line) io.stderr:write(line .. "\n") end,
 }
 
--- 源根取当前工作目录：cli.lua 可能在别的仓库目录下被调用，不能用 cli 自身所在仓库。
 local function run_deploy(opts)
   local seam = require("tools.seam")
   local workspace = require("tools.eggy_workspace")

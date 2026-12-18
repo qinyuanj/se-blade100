@@ -447,7 +447,6 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     rt:on_player_join("hero_ctrl", "HeroCtrl")
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
-    -- 场景 A：宽限期内释放加速符与无敌盾后再触发金豆保级恢复，无敌与加速全部清零并授予 5s 保护
     CombatTestHelpers.gm_upgrade(rt, "hero_shield", "lv", 1)
     CombatTestHelpers.gm_upgrade(rt, "hero_shield", "move", 1)
     kill_by_pvp(host, rt, "killer", "hero_shield")
@@ -482,7 +481,6 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_true(charA.attrs.B_ProtectedEnd >= recoverTimeA + Config.SPAWN_PROTECTED_DURATION - 1e-6)
     assert.is_near(expectedSpeedA, charA.controller.walkSpeed, 1e-9)
 
-    -- 场景 B：宽限期内身中减速与眩晕控制后再触发金豆保级恢复，必须清零控制、授予 5s 保护且移速恢复正常
     CombatTestHelpers.gm_upgrade(rt, "hero_ctrl", "lv", 1)
     CombatTestHelpers.gm_upgrade(rt, "hero_ctrl", "move", 1)
     kill_by_pvp(host, rt, "killer", "hero_ctrl")
@@ -490,8 +488,8 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     host:tick_frames(rt, 240, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("hero_ctrl").state)
 
+    -- #168: 借 gm_reset_stats 清除出生保护，使宽限期内吃满减速与眩晕控制
     host:tick_frames(rt, 30, 1 / 30)
-    -- 清除出生保护以允许在宽限期内真实吃满减速与眩晕控制（不影响 deathSnapshot）
     CombatTestHelpers.gm_reset_stats(rt, "hero_ctrl")
     host:set_player_position("hero_ctrl", 40.0, 2.0, 40.0)
     host:set_player_position("caster", 46.0, 2.0, 40.0)
@@ -1005,7 +1003,6 @@ describe("Economy 独立纯效果指令与复活暂停锁单一所有权契约",
     assert.are.equal(0, allRes.failedCount)
     assert.are.equal(2, savedByUid.u_narrow.permRespawnCharmCount)
 
-    -- permLoadFailed 标记保护：直接刷盘也必须被拒绝并报错 perm_load_failed
     local failedPlayer = {
       userId = "u_fail_direct",
       permStats = Stats.copy_stats(nil),

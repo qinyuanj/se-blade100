@@ -97,6 +97,28 @@ local function emit_blade_break_fx(fxEvents, ownerSnap, attackerId, slot)
   })
 end
 
+local function lerp(a, b, t)
+  return a + (b - a) * t
+end
+
+local function project_contact_t(sA, sB, cx, cz)
+  local abx = sB.x - sA.x
+  local abz = sB.z - sA.z
+  local abLenSq = abx * abx + abz * abz
+  if abLenSq <= 1e-12 then
+    return 0.5
+  end
+  local dx = cx - sA.x
+  local dz = cz - sA.z
+  local t = (dx * abx + dz * abz) / abLenSq
+  if t < 0.0 then
+    return 0.0
+  elseif t > 1.0 then
+    return 1.0
+  end
+  return t
+end
+
 local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFraction, markBroken)
   local cooldowns = ctx.cooldowns
   local now = ctx.now
@@ -114,23 +136,8 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
     local yB = h.sB.y or 0.0
     local contactX = h.cx ~= nil and h.cx or ((h.sA.x + h.sB.x) * 0.5)
     local contactZ = h.cz ~= nil and h.cz or ((h.sA.z + h.sB.z) * 0.5)
-    -- 按接触点在 (sA -> sB) 水平线段上的投影比例线性插值接触点高度，
-    -- 避免不等长刀跨高差拼刀时取中点高度导致接触点下沉并被底层承重墩误判遮挡
-    local abx = h.sB.x - h.sA.x
-    local abz = h.sB.z - h.sA.z
-    local abLenSq = abx * abx + abz * abz
-    local projT = 0.5
-    if abLenSq > 1e-12 then
-      local dx = contactX - h.sA.x
-      local dz = contactZ - h.sA.z
-      projT = (dx * abx + dz * abz) / abLenSq
-      if projT < 0.0 then
-        projT = 0.0
-      elseif projT > 1.0 then
-        projT = 1.0
-      end
-    end
-    local contactY = yA + (yB - yA) * projT
+    local projT = project_contact_t(h.sA, h.sB, contactX, contactZ)
+    local contactY = lerp(yA, yB, projT)
     local occluded = false
     if durA > 0 and durB > 0 then
       local crossesSlab = crosses_combat_slab(yA, yB)
@@ -161,7 +168,7 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
       if fxEvents then
         local fxYA = h.sA.y or SPAWN_DEFAULT_Y
         local fxYB = h.sB.y or SPAWN_DEFAULT_Y
-        local fxContactY = fxYA + (fxYB - fxYA) * projT + BLADE_HEIGHT_OFFSET
+        local fxContactY = lerp(fxYA, fxYB, projT) + BLADE_HEIGHT_OFFSET
         local toi = uStart + (h.uHit or 0.0) * stepFraction
         fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_BLADE_CLASH, {
           tick = tick,

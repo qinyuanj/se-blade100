@@ -16,7 +16,6 @@ local floor = math.floor
 local function cmp_uid(a, b)
   return tostring(a) < tostring(b)
 end
--- 虚拟单位起跳触发翻越衔接的时间窗（覆盖距墙 0.95m 起跳飞抵墙面约 0.16s 加接管余量）与贴地高度容差
 local BOT_CLIMB_JUMP_WINDOW_SEC = 0.50
 local BOT_CLIMB_JUMP_BASE_TOL = 0.35
 
@@ -24,7 +23,6 @@ local function can_bot_lift_wall(isBotUnit, char, curY, segBaseY, clockNow)
   if not isBotUnit then
     return true
   end
-  -- 已由本段 Jump() 离地进入空中翻越接管（落上 stepY 后 curY==segBaseY，对段 2 自动失效，仍须重新起跳）
   if curY > segBaseY + 0.05 then
     return true
   end

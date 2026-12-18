@@ -1,5 +1,3 @@
--- WorldAdapter 共享基础工具、常量与对象池私有子模块（仅 client.world_fx 内部复用）
-
 local Config = require("common.kernel.api").Config
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 

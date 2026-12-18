@@ -5,6 +5,8 @@ local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 
 local DT = Config.FIXED_DT
+local KILL_PICKUP_LOCK_GRACE_TICKS = math.ceil(Config.KILL_PICKUP_LOCK_SEC / DT) + 1
+local BOT_SPAWN_PROTECT_TICKS = math.ceil(Config.BOT_SPAWN_PROTECTED_DURATION / DT) + 1
 
 local function step_with_physics(host, rt, count)
   for _ = 1, count do
@@ -70,7 +72,7 @@ local function assert_protected_pickup_and_ice_break(host, rt, actorUid, opts)
     host:set_player_position(opts.isolateId, -160.0, Config.SPAWN_DEFAULT_Y, 160.0)
   end
   host:set_player_position(actorUid, 100.0, Config.SPAWN_DEFAULT_Y, -35.0)
-  host:tick_frames(rt, 12, DT) -- 0.40s > KILL_PICKUP_LOCK_SEC(0.35s)，仍在保护期内
+  host:tick_frames(rt, KILL_PICKUP_LOCK_GRACE_TICKS, DT)
   local charActor = host:get_character(actorUid)
   assert.is_true((charActor.attrs.B_ProtectedEnd or 0.0) > host.ports.clock.now() + minRemain)
   host:set_player_position(actorUid, drop.x, Config.SPAWN_DEFAULT_Y, drop.z)
@@ -86,7 +88,6 @@ local function assert_protected_pickup_and_ice_break(host, rt, actorUid, opts)
     )
   end
 
-  -- 保护期内正常挥刀破冰（在开阔 L0 区域生成冰块，避开高台承重结构与宽坡）
   local targetIce = rt.arena:spawn_gm_ice(
     Config.ICE_KIND.NORMAL,
     0.0,
@@ -124,7 +125,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.is_near(10.0 + 5.0, charHero.attrs.B_ProtectedEnd, 1e-6)
     assert.are.equal(0.0, charHero.attrs.B_InvulnerableEnd)
 
-    -- 1. 玩家免费自动复活：8s 倒计时后重返战场，同步属性 B_ProtectedEnd = now + 5.0s
     CombatTestHelpers.kill_by_pvp(host, rt, "killer", "hero", { breakVictimBlades = true })
     host:set_player_position("killer", -160.0, Config.SPAWN_DEFAULT_Y, 160.0)
     host:tick_frames(rt, 240, DT)
@@ -133,7 +133,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.is_near(autoRespawnNow + 5.0, charHero.attrs.B_ProtectedEnd, 1e-6)
     assert.are.equal(0.0, charHero.attrs.B_InvulnerableEnd)
 
-    -- 2. 免费复活后宽限期内购买保级复活：恢复快照并刷新完整 5.0s 保护
     host:tick_frames(rt, 30, DT)
     local keepGraceRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_132_grace")
     local graceNow = host.ports.clock.now()
@@ -142,7 +141,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.is_near(graceNow + 5.0, charHero.attrs.B_ProtectedEnd, 1e-6)
     assert.are.equal(0.0, charHero.attrs.B_InvulnerableEnd)
 
-    -- 3. 阵亡期购买乐园币复活：立即复活并获得完整 5.0s 保护
     CombatTestHelpers.kill_by_pvp(host, rt, "killer", "hero", { breakVictimBlades = true })
     local coinRes = rt:on_purchase_completed("hero", Config.GOODS_ID.COIN_RESPAWN, 1, "tx_132_coin")
     local coinNow = host.ports.clock.now()
@@ -151,7 +149,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.is_near(coinNow + 5.0, charHero.attrs.B_ProtectedEnd, 1e-6)
     assert.are.equal(0.0, charHero.attrs.B_InvulnerableEnd)
 
-    -- 4. 阵亡期购买保级复活：立即复活并获得完整 5.0s 保护
     CombatTestHelpers.kill_by_pvp(host, rt, "killer", "hero", { breakVictimBlades = true })
     local keepDeadRes = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_132_keep_dead")
     local keepDeadNow = host.ports.clock.now()
@@ -160,7 +157,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.is_near(keepDeadNow + 5.0, charHero.attrs.B_ProtectedEnd, 1e-6)
     assert.are.equal(0.0, charHero.attrs.B_InvulnerableEnd)
 
-    -- 5. 玩家与 AI 蛋仔释放传送符落地均对应 0.2s 保护
     CombatTestHelpers.wait_immunity_end(host, rt, { "hero" })
     CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.TELEPORT)
     host:set_player_position("hero", 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
@@ -193,7 +189,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     rt:on_player_join("duelist", "Duelist")
     CombatTestHelpers.wait_immunity_end(host, rt, { "duelist" })
 
-    -- AI 蛋仔出生入场：同步属性 B_ProtectedEnd = now + 2.0s
     local spawnNow = host.ports.clock.now()
     local bot = rt:spawn_bot({ tier = "standard", archetype = "brawler" })
     local botUid = bot.userId
@@ -201,7 +196,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.is_near(spawnNow + 2.0, charBot.attrs.B_ProtectedEnd, 1e-6)
     assert.are.equal(0.0, charBot.attrs.B_InvulnerableEnd)
 
-    -- 保护期内贴脸不拼刀、不伤人、不受伤
     local duelistSnap0 = rt:get_player_snapshot("duelist")
     local botSnap0 = rt:get_player_snapshot(botUid)
     local duelistHpBefore = duelistSnap0.health
@@ -220,13 +214,11 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.same(duelistBladesBefore, duelistSnap1.blades)
     assert.same(botBladesBefore, botSnap1.blades)
 
-    -- 推进至 2.0s 保护刚结束，立即恢复常规可拼刀与相互伤人
     host:set_player_position("duelist", -120.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position(botUid, 120.0, Config.SPAWN_DEFAULT_Y, -35.0)
-    host:tick_frames(rt, 51, DT) -- 共推进 61 ticks (> 2.0s)
+    host:tick_frames(rt, BOT_SPAWN_PROTECT_TICKS - 10, DT)
     assert.is_true(host.ports.clock.now() > spawnNow + 2.0)
 
-    -- 1) 恢复可拼刀：双方完好刀阵贴脸相交立即扣减刀耐久
     local sawClash = false
     for _ = 1, 15 do
       host:set_player_position(botUid, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
@@ -241,7 +233,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     end
     assert.is_true(sawClash, "2.0s 保护到期后 AI 蛋仔应立即恢复拼刀")
 
-    -- 2) 恢复可伤人：AI 蛋仔完好刀扫中对手本体造成扣血
     CombatTestHelpers.gm_break_all_blades(rt, "duelist")
     local bsNow = rt:get_player_snapshot(botUid)
     local aliveSlot = CombatTestHelpers.find_alive_blade_slot(bsNow)
@@ -262,14 +253,12 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     host:tick_frames(rt, 1, DT)
     assert.is_true(rt:get_player_snapshot("duelist").health < duelistHpPreBotHit, "2.0s 保护到期后 AI 蛋仔应立即恢复可伤人")
 
-    -- 3) 恢复可受击：玩家完好刀扫中 AI 蛋仔本体造成扣血
     CombatTestHelpers.gm_reset_stats(rt, "duelist")
     CombatTestHelpers.gm_upgrade(rt, "duelist", "lv", 19)
     local botHpPreHit = rt:get_player_snapshot(botUid).health
     CombatTestHelpers.damage_player_to(host, rt, botUid, botHpPreHit - 100, { x = 0.0, y = Config.SPAWN_DEFAULT_Y, z = -35.0, allowClash = true })
     assert.is_true(rt:get_player_snapshot(botUid).health < botHpPreHit, "2.0s 保护到期后 AI 蛋仔应立即恢复可受击")
 
-    -- 击杀 AI 蛋仔并等待其自动复活重返战场：提升目标人口使该 AI 蛋仔走正常复活而非超员退役，再次获得完整 2.0s 保护
     assert.is_true(rt:on_gm_command("duelist", { action = "ai_set_target", count = 4 }, true).ok)
     CombatTestHelpers.kill_by_pvp(host, rt, "duelist", botUid)
     host:set_player_position("duelist", -160.0, Config.SPAWN_DEFAULT_Y, 160.0)
@@ -309,13 +298,11 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
       })
     end
 
-    -- 西侧放置可发育冰块、东侧近距放置残血无刀玩家，通过 host:step_physics 观测实际移动轨迹
     rt.arena:spawn_gm_ice(Config.ICE_KIND.NORMAL, -14.0, 0.0, -35.0, host.ports.clock.rand, host.ports.clock.now())
     host:set_player_position(botUid, 0.0, 0.0, -35.0)
     host:set_player_position("prey", 8.0, 0.0, -35.0)
     CombatTestHelpers.gm_break_all_blades(rt, "prey")
 
-    -- 阶段 1：推进至保护剩余约 0.80s -> 0.43s（全程 > 0.25s 但 < 旧阈值 0.80s），经物理驱动验证不向玩家逼近贴脸
     local remainNow = (charBot.attrs.B_ProtectedEnd or 0.0) - host.ports.clock.now()
     local ticksTo080 = math.max(0, math.floor((remainNow - 0.78) / DT))
     host:tick_frames(rt, ticksTo080, DT)
@@ -323,7 +310,8 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     host:set_player_position("prey", 8.0, 0.0, -35.0)
     CombatTestHelpers.gm_break_all_blades(rt, "prey")
     local distBeforeMid = 8.0
-    step_with_physics(host, rt, 11) -- 再过 ~0.37s，剩余 ~0.41s（仍 > 0.25s）
+    local TICKS_080_TO_040 = 11
+    step_with_physics(host, rt, TICKS_080_TO_040)
     local remainMid = (charBot.attrs.B_ProtectedEnd or 0.0) - host.ports.clock.now()
     assert.is_true(remainMid > 0.25 and remainMid < 0.80, "expected remain in (0.25, 0.80), got " .. tostring(remainMid))
     local bxMid, _, bzMid = host.ports.world.get_player_position(botUid)
@@ -334,7 +322,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     )
     assert.are.equal(20, rt:get_player_snapshot("prey").health)
 
-    -- 阶段 2：自然推进进入保护剩余 <= 0.25s 提前接战窗口，经物理驱动观测 AI 蛋仔主动转向追击残血玩家
     local ticksTo020 = math.max(1, math.ceil((remainMid - 0.20) / DT))
     host:tick_frames(rt, ticksTo020, DT)
     local remainWindowStart = (charBot.attrs.B_ProtectedEnd or 0.0) - host.ports.clock.now()
@@ -345,7 +332,8 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     host:set_player_position(botUid, 0.0, 0.0, -35.0)
     host:set_player_position("prey", 8.0, 0.0, -35.0)
     CombatTestHelpers.gm_break_all_blades(rt, "prey")
-    step_with_physics(host, rt, 6) -- 在剩余 ~0.20s 内驱动物理位移，应明显朝 +X 逼近玩家
+    local TICKS_TO_020_WINDOW = 6
+    step_with_physics(host, rt, TICKS_TO_020_WINDOW)
     local bxLate, _, bzLate = host.ports.world.get_player_position(botUid)
     local distAfterLate = Geometry.xz_distance(bxLate, bzLate, 8.0, -35.0)
     assert.is_true(
@@ -353,7 +341,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
       string.format("保护剩余 <= 0.25s 应切入追击玩家，实际 x=%.2f, 距玩家 %.2fm", bxLate, distAfterLate)
     )
 
-    -- 保护期内破冰与拾取掉落物发育（新生成保护态 AI 蛋仔走真实 2.0s 保护窗口）
     local freshBot = rt:spawn_bot({ tier = "standard", archetype = "farmer", x = 100.0, y = 0.0, z = -35.0 })
     assert_protected_pickup_and_ice_break(host, rt, freshBot.userId, {
       label = "AI 蛋仔",
@@ -369,14 +356,12 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     local host = FakeHost.new({ start_time = 40.0, seed = 13204 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0, maxBots = 4 })
 
-    -- 先让 target 渡过出生保护，再让 hero 入场以拥有完整 5.0s 保护期
     rt:on_player_join("target", "Target")
     CombatTestHelpers.wait_immunity_end(host, rt, { "target" })
 
     rt:on_player_join("hero", "Hero")
     local charHero = host:get_character("hero")
 
-    -- 1. 玩家在 5.0s 保护期内仍可正常破冰与拾取掉落物
     assert_protected_pickup_and_ice_break(host, rt, "hero", {
       label = "玩家",
       minProtectedRemain = 3.5,
@@ -386,7 +371,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
       checkGrowth = false,
     })
 
-    -- 2. 玩家在 5.0s 保护期间主动释放无敌盾：立即清除剩余保护并单向进攻（己刀免损耐久、对手碎刀、对手扣血、己方免伤）
     assert.is_true((charHero.attrs.B_ProtectedEnd or 0.0) > host.ports.clock.now() + 2.0)
     CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.INVULNERABLE_SHIELD)
     local shieldNow = host.ports.clock.now()
@@ -437,7 +421,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     host:tick_frames(rt, 1, DT)
     assert.is_true(rt:get_player_snapshot("target").health < targetHpBefore, "无敌状态下应可正常砍伤普通对手")
 
-    -- 3. AI 蛋仔在 2.0s 保护期间主动释放无敌盾：立即清除剩余保护并单向进攻
     host:set_player_position("hero", -160.0, Config.SPAWN_DEFAULT_Y, 160.0)
     host:set_player_position("target", 160.0, Config.SPAWN_DEFAULT_Y, -160.0)
     local bot = rt:spawn_bot({ tier = "elite", archetype = "brawler", x = 20.0, y = Config.SPAWN_DEFAULT_Y, z = -35.0 })
@@ -457,7 +440,6 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.are.equal(0.0, charBot.attrs.B_ProtectedEnd)
     assert.is_near(botShieldNow + Config.INVULNERABLE_SHIELD_DURATION, charBot.attrs.B_InvulnerableEnd, 1e-6)
 
-    -- 隔离 hero，让无敌 AI 蛋仔单向砍伤普通 target
     CombatTestHelpers.gm_break_all_blades(rt, "target")
     local targetHpBeforeBot = rt:get_player_snapshot("target").health
     local botHpBefore = rt:get_player_snapshot(botUid).health

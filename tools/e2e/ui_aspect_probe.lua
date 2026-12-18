@@ -50,7 +50,6 @@ local function make_sample_respawn(isPaused)
     aliveBladeCount = 0,
     kills = 7,
     respawnCount = 2,
-    -- 覆盖 1.2 满级极长文案（Lv.20 360/360°/s, 2400/2400, 12.0/12.0m）与未满级状态（未到 19 次不报已购满）
     permStats = { lv = 19, cnt = 5, spd = 19, len = 8, move = 0, hp = 19 },
     preDeathStats = {
       lv = 20,

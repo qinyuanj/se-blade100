@@ -26,7 +26,6 @@ local function sorted_keys(tbl)
   return keys
 end
 
--- 从宿主同步属性重建刀阵旋转锚点，避免读取 Runtime 内部 player.anchor
 function CombatTestHelpers.get_anchor_from_attrs(attrs)
   assert(type(attrs) == "table", "expected character attrs table")
   return {
@@ -98,7 +97,6 @@ function CombatTestHelpers.find_alive_blade_slot(snap)
   return nil
 end
 
--- 将房间内除 excludeSet 外的全部存活参与者分散停放到外围安全坐标，避免干扰战斗或拾取
 function CombatTestHelpers.park_other_players(host, rt, excludeSet)
   local roomSnap = rt:get_room_snapshot()
   local uids = {}
@@ -115,7 +113,6 @@ function CombatTestHelpers.park_other_players(host, rt, excludeSet)
   end
 end
 
--- 推进仿真时间直至指定参与者的保护期与无敌期均自然结束
 function CombatTestHelpers.wait_immunity_end(host, rt, userIds, dt)
   local stepDt = dt or Config.FIXED_DT
   local guard = 0
@@ -138,7 +135,6 @@ function CombatTestHelpers.wait_immunity_end(host, rt, userIds, dt)
   error("timed out waiting for protection/invulnerability to expire")
 end
 
--- 通过全碎刀 + 2.0s 自然重铸使玩家精确进入“仅 0 号槽有 1 把满耐久刀”状态
 function CombatTestHelpers.reforge_to_single_blade(host, rt, userId, dt)
   local stepDt = dt or Config.FIXED_DT
   CombatTestHelpers.park_other_players(host, rt, nil)
@@ -150,7 +146,6 @@ function CombatTestHelpers.reforge_to_single_blade(host, rt, userId, dt)
   return snap
 end
 
--- 查找一个与目标所有存活刀角度保持安全夹角的攻击方向，避免压血时误拼碎目标刀阵
 local function is_direction_clear_of_blades(host, targetSnap, targetId, dirAngle, tMid)
   if not targetSnap or (targetSnap.aliveBladeCount or 0) == 0 then
     return true
@@ -170,7 +165,6 @@ local function is_direction_clear_of_blades(host, targetSnap, targetId, dirAngle
   return true
 end
 
--- 使用临时辅助玩家通过真实 PvP 身体受击将目标压血至 targetHp（10 的倍数），不污染击杀/阵亡/刀耐久
 function CombatTestHelpers.damage_player_to(host, rt, targetId, targetHp, opts)
   opts = opts or {}
   local snap = rt:get_player_snapshot(targetId)
@@ -182,9 +176,7 @@ function CombatTestHelpers.damage_player_to(host, rt, targetId, targetHp, opts)
   local helperId = next_helper_id(DAMAGE_HELPER_PREFIX)
   rt:on_player_join(helperId, helperId)
   CombatTestHelpers.gm_reset_stats(rt, helperId)
-  -- 升 1 级转速使辅助者与目标保持角速度差，避免同相锁定导致找不到清净角度
   CombatTestHelpers.gm_upgrade(rt, helperId, "spd", 1)
-  -- 开无敌盾保证辅助者仅伤身不损刀，且若目标有刀时仍尽量避开刀锋角度
   CombatTestHelpers.gm_apply_shield(rt, helperId)
 
   local fightX = opts.x or 150.0
@@ -205,7 +197,6 @@ function CombatTestHelpers.damage_player_to(host, rt, targetId, targetHp, opts)
       CombatTestHelpers.park_other_players(host, rt, nil)
       host:tick_frames(rt, 1, Config.FIXED_DT)
     else
-      -- 按当前剩余差值选择最大不超过 need 的 10 倍刀攻（10..200）
       local wantDmg = math.min(200, math.floor(need / 10) * 10)
       assert(wantDmg >= 10, "damage_player_to requires delta to be a multiple of 10, got need=" .. tostring(need))
       local helperSnap = rt:get_player_snapshot(helperId)
@@ -250,12 +241,10 @@ function CombatTestHelpers.damage_player_to(host, rt, targetId, targetHp, opts)
         host:tick_frames(rt, 1, Config.FIXED_DT)
       else
         CombatTestHelpers.park_other_players(host, rt, { [helperId] = true, [targetId] = true })
-        -- 将辅助者置于刀尖刚好切入目标身体圆边缘的距离，避免刀身穿过目标圆心误拼目标其余刀槽
         local tipHitDist = helperSnapNow.stats.bodyRadius + helperSnapNow.stats.bladeLength + snap.stats.bodyRadius - 0.35
         host:set_player_position(targetId, fightX, fightY, fightZ)
         host:set_player_position(helperId, fightX - tipHitDist * math.cos(chosenAng), fightY, fightZ - tipHitDist * math.sin(chosenAng))
         host:tick_frames(rt, 1, Config.FIXED_DT)
-        -- 度过 0.25s 同攻击者受击保护
         host:set_player_position(helperId, -180.0, fightY, 180.0)
         host:tick_frames(rt, 8, Config.FIXED_DT)
       end
@@ -271,7 +260,6 @@ function CombatTestHelpers.damage_player_to(host, rt, targetId, targetHp, opts)
   return snap
 end
 
--- 通过标准房间事件与 PvP 碰撞击杀目标，不访问 Runtime 内部可变对象
 function CombatTestHelpers.kill_by_pvp(host, rt, killerId, victimId, opts)
   opts = opts or {}
   local dt = opts.dt or Config.FIXED_DT
@@ -346,7 +334,6 @@ function CombatTestHelpers.kill_by_pvp(host, rt, killerId, victimId, opts)
   return host.ports.clock.now()
 end
 
--- 通过同帧击杀多名临时陪练玩家为指定参与者授予精确连杀（含触发红名）
 function CombatTestHelpers.grant_kill_streak(host, rt, killerId, count, opts)
   opts = opts or {}
   local dt = opts.dt or Config.FIXED_DT
@@ -368,7 +355,6 @@ function CombatTestHelpers.grant_kill_streak(host, rt, killerId, count, opts)
     fodderIds[#fodderIds + 1] = fid
   end
 
-  -- 先压血，再在同帧击杀前统一全碎陪练刀阵，避免压血期间 2.0s 重铸触发导致拼刀
   killerSnap = rt:get_player_snapshot(killerId)
   local hitDmg = killerSnap.stats.bladeMaxDur
   for _, fid in ipairs(fodderIds) do
@@ -417,7 +403,6 @@ function CombatTestHelpers.grant_kill_streak(host, rt, killerId, count, opts)
   return rt:get_player_snapshot(killerId)
 end
 
--- 从宿主录制的冰块中查找匹配指定类型与掉落物的冰块；若场上暂缺则自然推进补刷或借 GM 刷冰补齐
 function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
   opts = opts or {}
   local wantKind = opts.kind
@@ -471,7 +456,6 @@ function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
     end
   end
 
-  -- 先让场地自然补刷冰块（通常 68 个冰块即可覆盖全部掉落类型）
   for _ = 1, 15 do
     CombatTestHelpers.park_other_players(host, rt, nil)
     host:tick_frames(rt, 60, Config.FIXED_DT)
@@ -481,13 +465,11 @@ function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
     end
   end
 
-  -- 若仍未抽中特定稀有/指定掉落，利用 GM spawn_ice 补充抽样（必要时清掉无用 GM 冰块腾配额）
   local attempts = 0
   while (not found) and spawnerUid and attempts < 80 do
     attempts = attempts + 1
     local res = rt:on_gm_command(spawnerUid, { action = "spawn_ice", kind = wantKind or Config.ICE_KIND.NORMAL }, true)
     if not res.ok and res.reason == "quota_exceeded" then
-      -- 敲碎一个非目标冰块释放配额
       local blocks = host:get_ice_blocks()
       for _, id in ipairs(sorted_keys(blocks)) do
         local b = blocks[id]
@@ -521,7 +503,6 @@ function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
   return found
 end
 
--- 通过标准 AI 填房机制生成指定数量的 AI 蛋仔并返回新生成的 botId 列表
 function CombatTestHelpers.spawn_ai_bot(host, rt, opts)
   opts = opts or {}
   local beforeIds = {}
@@ -550,7 +531,6 @@ function CombatTestHelpers.spawn_ai_bot(host, rt, opts)
   error("failed to spawn AI bot via standard backfill")
 end
 
--- 生成 1 件击杀掉落物：完全基于标准事件与快照，不触碰 Runtime 内部可变对象
 function CombatTestHelpers.spawn_kill_drop(host, rt, opts)
   opts = opts or {}
   local killerId = opts.killerId or "drop_killer"

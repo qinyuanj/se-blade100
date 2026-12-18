@@ -540,19 +540,18 @@ local function refresh_reward_prio_map(bot, stats, selfHpRatio)
   rewardPrioMap.blade_count = (maxCnt ~= 0) and maxedPrio or 1.30
 end
 
--- 预计算每格邻居索引表：*_KEYS1 为 1-based（供冰块 SoA 数组直接索引），
--- *_KEYS0 / QUAD_KEYS0 为 0-based（供 SpatialGrid.cells / lens 直接索引）。
-local RING0_KEYS1 = {}
-local RING1_KEYS1 = {}
-local RING2_KEYS1 = {}
-local RING1_KEYS0 = {}
-local RING2_KEYS0 = {}
-local QUAD_KEYS0 = {}
+-- #165: SpatialGrid 统一为 1-based 前暂分存两套预计算邻域键
+local RING0_CELL_KEYS_1BASED = {}
+local RING1_CELL_KEYS_1BASED = {}
+local RING2_CELL_KEYS_1BASED = {}
+local RING1_CELL_KEYS_0BASED = {}
+local RING2_CELL_KEYS_0BASED = {}
+local QUAD_CELL_KEYS_0BASED = {}
 do
   for gx0 = 0, MAX_GRID_IDX do
     for gz0 = 0, MAX_GRID_IDX do
       local k1 = gx0 * GRID_SIZE + gz0 + 1
-      RING0_KEYS1[k1] = { k1 }
+      RING0_CELL_KEYS_1BASED[k1] = { k1 }
       local r1_1, r1_0 = {}, {}
       for ri = 1, 9 do
         local gx = gx0 + RING1_DX[ri]
@@ -563,8 +562,8 @@ do
           r1_1[#r1_1 + 1] = k0 + 1
         end
       end
-      RING1_KEYS1[k1] = r1_1
-      RING1_KEYS0[k1] = r1_0
+      RING1_CELL_KEYS_1BASED[k1] = r1_1
+      RING1_CELL_KEYS_0BASED[k1] = r1_0
 
       local r2_1, r2_0 = {}, {}
       for ri = 1, 16 do
@@ -576,8 +575,8 @@ do
           r2_1[#r2_1 + 1] = k0 + 1
         end
       end
-      RING2_KEYS1[k1] = r2_1
-      RING2_KEYS0[k1] = r2_0
+      RING2_CELL_KEYS_1BASED[k1] = r2_1
+      RING2_CELL_KEYS_0BASED[k1] = r2_0
 
       for qi = 0, 3 do
         local sx = (qi == 1 or qi == 3) and 1 or -1
@@ -592,7 +591,7 @@ do
             q[#q + 1] = gx * GRID_SIZE + gz
           end
         end
-        QUAD_KEYS0[(k1 - 1) * 4 + qi + 1] = q
+        QUAD_CELL_KEYS_0BASED[(k1 - 1) * 4 + qi + 1] = q
       end
     end
   end
@@ -850,7 +849,7 @@ local function scan_ice_ring(
   local invBestIce = (bestIceScore > 0.0) and (1.0 / bestIceScore) or 0.0
   local curIceTok = iceCurTok
   local selfKey1 = cx * GRID_SIZE + cz + 1
-  local keyList = (r == 0) and RING0_KEYS1[selfKey1] or ((r == 1) and RING1_KEYS1[selfKey1] or RING2_KEYS1[selfKey1])
+  local keyList = (r == 0) and RING0_CELL_KEYS_1BASED[selfKey1] or ((r == 1) and RING1_CELL_KEYS_1BASED[selfKey1] or RING2_CELL_KEYS_1BASED[selfKey1])
   local offCount = #keyList
   local obsCnt = outBuf.nearObstacleCount
   local obsArr = outBuf.nearObstacles
@@ -1261,12 +1260,12 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     local selfKey1 = cx * GRID_SIZE + cz + 1
     local pKeys
     if lod == 0 then
-      pKeys = RING1_KEYS0[selfKey1]
+      pKeys = RING1_CELL_KEYS_0BASED[selfKey1]
     else
       maxScanD2 = 676.0
       local qi = ((sx >= -HALF_EXTENT + (cx + 0.5) * CELL_SIZE) and 1 or 0)
         + ((sz >= -HALF_EXTENT + (cz + 0.5) * CELL_SIZE) and 2 or 0)
-      pKeys = QUAD_KEYS0[(selfKey1 - 1) * 4 + qi + 1]
+      pKeys = QUAD_CELL_KEYS_0BASED[(selfKey1 - 1) * 4 + qi + 1]
     end
     local pKeyCount = #pKeys
 
@@ -1726,7 +1725,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
         end
       end
       if lod == 0 and bestDropScore < 0.12 then
-        local r2Keys = RING2_KEYS0[cx * GRID_SIZE + cz + 1]
+        local r2Keys = RING2_CELL_KEYS_0BASED[cx * GRID_SIZE + cz + 1]
         for ri = 1, #r2Keys do
           local key = r2Keys[ri]
           local bLen = dLens[key]

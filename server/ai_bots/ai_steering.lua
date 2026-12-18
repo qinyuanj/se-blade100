@@ -206,7 +206,6 @@ local function compute_desired_direction(bot, intent, perception, aiState, tier,
       or perception.bestIce.radius
       or ice_block_radius(perception.bestIce.kind)
     local iceDelta = iceRadius - ICE_BLOCK_RADIUS
-    -- 基准 1.20m 普通冰块保持既定环绕身位；大半径冰块（如 1.50m 稀有冰）按半径差外扩并抬高防挤压下界
     local dOptMin = max(2.2 + iceDelta, rBody + iceRadius + 0.40)
     local dOptMax = max(dOptMin, rOut + iceDelta - 0.35)
     local dOpt = clamp(rBody + iceDelta + 0.65 * bladeLen, dOptMin, dOptMax)
@@ -369,7 +368,6 @@ do
   end
 end
 
--- 零分配索引表静态障碍粗筛：按脚踝探测高度 yProbe 与水平 margin 统计命中障碍数（超过 1 个即短路返回）
 local function count_obs_in_index_list(indices, count, sx, yProbe, sz, margin)
   local cnt = 0
   local singleOb = nil

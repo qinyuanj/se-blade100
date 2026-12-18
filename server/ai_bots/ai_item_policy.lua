@@ -370,19 +370,16 @@ function AiItemPolicy.decide(bot, perception, activeIntent, lastItemCastTime, ti
     local nearestEnemy = find_nearest_non_protected_dist(perception)
     local curIntent = activeIntent or INTENT.ROAM
 
-    -- 1. 被冰雪球减速且附近有敌人时立刻开加速符抵消减速
     if perception.selfSlowed == true and nearestEnemy <= 24.0 then
       return true, 0.0, 0.0
     end
 
-    -- 2. 逃生场景：低血/无刀/FLEE 且有追兵
     if (curIntent == INTENT.FLEE and nearestEnemy <= 20.0)
       or ((hpRatio <= 0.45 or aliveBlades == 0) and nearestEnemy <= 18.0)
     then
       return true, 0.0, 0.0
     end
 
-    -- 3. 追击残血 / 无刀 / 开盾冲锋（standard & elite）
     if tierId ~= "novice"
       and not perception.protectedLocked
       and aliveBlades > 0

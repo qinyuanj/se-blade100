@@ -67,6 +67,20 @@ function Stats.compute_walk_speed(permStats, runStats, isSlowed, isSpeedBoosted)
   return speed
 end
 
+local function table_has_temp_speed_mod(t)
+  if type(t) ~= "table" then
+    return false
+  end
+  return (t.isSlowed == true)
+    or ((tonumber(t.slowRemain) or 0) > 0)
+    or (t.isSpeedBoosted == true)
+    or ((tonumber(t.speedBoostRemain) or 0) > 0)
+end
+
+function Stats.has_temp_speed_mod(hs, extra)
+  return table_has_temp_speed_mod(hs) or table_has_temp_speed_mod(extra)
+end
+
 function Stats.compute(permStats, runStats, isSlowed, isRedName, isSpeedBoosted)
   local perm = permStats or {}
   local run = runStats or {}
@@ -371,7 +385,6 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
       end
     end
 
-    -- 拾取任意 6 项强化（含刀数+1），若仍有碎刀/受损槽均立即恢复 1 把刀并清重铸计时
     repairedBladeSlot = Stats.repair_one_blade(player)
   end
 

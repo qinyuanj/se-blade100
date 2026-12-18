@@ -245,7 +245,6 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     assert.are.equal(0.0, char1.attrs.B_ProtectedEnd)
     assert.are.equal(0.0, char2.attrs.B_ProtectedEnd)
 
-    -- 沿当前同相刀阵基准角旋转相对偏移 (2.5, -1.6)，使 p1 0 号槽与 p2 1 号槽精确拼刀
     local ang0 = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), host.ports.clock.now())
     local c0, s0 = math.cos(ang0), math.sin(ang0)
     local rx = 2.5 * c0 - (-1.6) * s0
@@ -265,7 +264,6 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
     local angle2 = Geometry.slot_angle(Geometry.base_angle(p2Anchor, host.ports.clock.now()), 2, 3)
     assert.is_near(2 * math.pi / 3, Geometry.angle_diff(angle0, angle2), 1e-6)
 
-    -- 升级生命上限以不改变刀数/刀攻/转速的方式单把修复 p2 的 1 号碎刀
     CombatTestHelpers.gm_upgrade(rt, "p2", "hp", 1)
     assert.same({ 10, 10, 10 }, rt:get_player_snapshot("p2").blades)
 
@@ -405,7 +403,6 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     assert.is_true(maskAtk >= 0 and maskAtk <= fullMask)
     assert.is_true(maskDef >= 0 and maskDef <= fullMask)
 
-    -- 使用恢复药回满双方血量与刀阵，并全碎 def 刀阵测试 12 刀精准击杀 2400 HP
     CombatTestHelpers.gm_give_item(rt, "atk", Config.HELD_ITEM.POTION)
     assert.is_true(rt:on_intent("atk", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
     CombatTestHelpers.gm_give_item(rt, "def", Config.HELD_ITEM.POTION)
@@ -505,7 +502,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
-    -- 错开 72 帧（基础转速 75°/s 下精确旋转 180°）使 p1 与 p2 的 0 号刀恒定反向
+    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     rt:on_player_join("p1", "Alice")
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:tick_frames(rt, 72, 1 / 30)
@@ -519,7 +516,6 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
 
-    -- 通过临时施法者真实施加减速给 p1、眩晕给 p2，随后离场
     rt:on_player_join("caster", "Caster")
     CombatTestHelpers.gm_reset_stats(rt, "caster")
     host:set_player_position("p1", -120.0, 4.0, -120.0)
@@ -595,7 +591,6 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
     host:set_player_position("p2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 180, 1 / 30)
 
-    -- 重铸使 p1 仅剩 0 号槽 1 把 20 耐久刀，再与 Lv3(30 耐久) 的 p2 拼碎触发重铸
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
 
     local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), host.ports.clock.now())
@@ -658,7 +653,6 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
     assert.are.equal(1, char1.attrs.B_Mask)
     assert.same({ 10, 0 }, rt:get_player_snapshot("p1").blades)
 
-    -- 压血至 10 HP 后全碎启动重铸，立即被 p2 击杀，验证死亡取消重铸且后续不再再生
     CombatTestHelpers.damage_player_to(host, rt, "p1", 10, { allowClash = true })
     CombatTestHelpers.gm_break_all_blades(rt, "p1")
     assert.is_true(char1.attrs.B_ReforgeEnd > host.ports.clock.now())
@@ -1302,9 +1296,9 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     local CombatTestHelpers = require("tests.support.combat_test_helpers")
     local host = FakeHost.new({ start_time = 0.0, seed = 901 })
     local rt = Runtime.new(host.ports)
-    -- 错开 72 帧（180°）使 p1 与 p2 的 0 号刀恒定反向
     rt:on_player_join("p1", "RunnerA")
     host:set_player_position("p1", -100.0, 4.0, 40.0)
+    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     host:tick_frames(rt, 72, 1 / 30)
     rt:on_player_join("p2", "RunnerB")
     host:set_player_position("p2", 100.0, 4.0, 40.0)
@@ -1317,7 +1311,6 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     local rOut = p1Snap0.stats.bodyRadius + p1Snap0.stats.bladeLength
     local xDist = 2 * rOut + 0.08
 
-    -- 预对齐下一帧移动中点（now + 1.5 * FIXED_DT）的刀阵方向，确保穿越中点时两刀尖反向掠射相交
     local tHitMid = host.ports.clock.now() + Config.FIXED_DT * 1.5
     local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), tHitMid)
     local dx, dz = math.cos(ang), math.sin(ang)
@@ -1336,7 +1329,6 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     assert.are.equal(0, rt:get_player_snapshot("p1").blades[1])
     assert.are.equal(0, rt:get_player_snapshot("p2").blades[1])
 
-    -- 等待 2.0s 自然重铸回 1 把刀后测试超单 tick 位移上限瞬移不误判
     host:set_player_position("p1", 0.0, 4.0, 30.0)
     host:set_player_position("p2", 0.0, 4.0, 40.0)
     host:tick_frames(rt, 64, 1 / 30)
@@ -1374,7 +1366,7 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 1021 })
     local rt = Runtime.new(host.ports)
 
-    -- 错开 72 帧（180°）使 weak 与 strong 的 0 号刀恒定反向对拼
+    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     rt:on_player_join("weak", "WeakShield")
     host:set_player_position("weak", -100.0, 4.0, 40.0)
     host:tick_frames(rt, 72, 1 / 30)
@@ -1423,7 +1415,6 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     assert.are.equal(0, strongBroken.blades[1])
     assert.is_true((strongBroken.reforgeEnd or 0.0) > host.ports.clock.now())
 
-    -- 让 strong 自然重铸并压血至 10 HP，验证无敌态 weak 单向击杀带刀 strong 且自身满血
     CombatTestHelpers.park_other_players(host, rt, nil)
     host:tick_frames(rt, 60, 1 / 30)
     CombatTestHelpers.damage_player_to(host, rt, "strong", 10)
@@ -1456,7 +1447,6 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
       return rt:get_player_snapshot("a"), rt:get_player_snapshot("b")
     end
 
-    -- 1. 无敌 vs 无敌
     local a1, b1 = run_contact_case(1022, function(_, rt)
       CombatTestHelpers.gm_apply_shield(rt, "a")
       CombatTestHelpers.gm_apply_shield(rt, "b")
@@ -1466,7 +1456,6 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     assert.same({ 20, 20 }, a1.blades)
     assert.same({ 20, 20 }, b1.blades)
 
-    -- 2. 无敌 vs 保护（b 保持出生保护）
     local a2, b2 = run_contact_case(1023, function(_, rt)
       CombatTestHelpers.gm_apply_shield(rt, "a")
     end)
@@ -1475,7 +1464,6 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     assert.same({ 20, 20 }, a2.blades)
     assert.same({ 20, 20 }, b2.blades)
 
-    -- 3. 保护 vs 普通（a 保持出生保护，b 清除保护）
     local a3, b3 = run_contact_case(1024, function(_, rt)
       CombatTestHelpers.gm_reset_stats(rt, "b")
       CombatTestHelpers.gm_upgrade(rt, "b", "lv", 1)
@@ -1485,7 +1473,6 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     assert.same({ 20, 20 }, a3.blades)
     assert.same({ 20, 20 }, b3.blades)
 
-    -- 4. 无敌期间使用传送符叠加 0.2s 保护不打断单向伤人与拼刀
     local host = FakeHost.new({ start_time = 0.0, seed = 1025 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("a", "Alpha")

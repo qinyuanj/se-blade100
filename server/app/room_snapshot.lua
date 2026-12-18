@@ -128,7 +128,6 @@ local function copy_bot_summary(entry)
   }
 end
 
--- 构造单个参与者（真人玩家 / AI 蛋仔 / 假人）的只读快照副本
 function RoomSnapshot.build_player(player, now)
   if not player then
     return nil
@@ -198,7 +197,6 @@ function RoomSnapshot.build_player(player, now)
   }
 end
 
--- 按需构造房间统一只读快照，不暴露内部可变子系统引用
 function RoomSnapshot.build_room(ctx, now)
   local tNow = now or 0.0
   local playersSnap = {}

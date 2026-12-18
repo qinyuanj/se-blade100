@@ -22,7 +22,6 @@ local function grant_gm_kills(runtime, userId, count)
   end
 end
 
--- 将一组受害者压血至 <= 击杀者单刀伤害并在指定点 (victimX, victimZ) 实施同帧击杀
 local function kill_same_tick(host, runtime, killerId, victimIds, opts)
   opts = opts or {}
   local victimX = opts.victimX or 2.0
@@ -93,13 +92,13 @@ local function kill_same_tick(host, runtime, killerId, victimIds, opts)
   local anchor = CombatTestHelpers.get_anchor(host, killerId)
   local ang = Geometry.slot_angle(Geometry.base_angle(anchor, now + Config.FIXED_DT * 0.5), aliveSlot, killerSnap.bladeCount)
 
-  -- 使用刀尖边缘切入，确保即使目标为带刀的 AI/假人也不会在阶段 2 互相拼碎
   local dist = opts.hitDist or 2.0
   if #victimIds == 1 then
     local vs = runtime:get_player_snapshot(victimIds[1])
     if vs and (vs.aliveBladeCount or 0) > 0 then
+      -- #168: 刀尖内缩 0.35m 边缘切入，避免阶段 2 与带刀目标互相拼碎
       dist = killerSnap.stats.bodyRadius + killerSnap.stats.bladeLength + vs.stats.bodyRadius - 0.35
-      -- 等待目标刀槽转离切入方向，避免阶段 2 拼刀
+      -- #168: 最多步进 60 帧等待目标刀槽转离切入方向以避开拼刀
       for _ = 1, 60 do
         local tMid = host.ports.clock.now() + Config.FIXED_DT * 0.5
         anchor = CombatTestHelpers.get_anchor(host, killerId)
@@ -171,7 +170,6 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(0, attackerInit.multiKillCount)
     assert.are.equal(0.0, attackerInit.multiKillExpireAt)
 
-    -- 预先压血所有受害者，确保后续精准检验 8s 滑动窗口而不被准备阶段耗时影响
     for _, vid in ipairs({ "victim1", "victim2", "victim3", "victim4" }) do
       CombatTestHelpers.damage_player_to(host, runtime, vid, 10, { allowClash = true })
     end
@@ -221,7 +219,6 @@ describe("Multi-Kill server runtime", function()
     CombatTestHelpers.grant_kill_streak(host, runtime, "other", 5, { expireMultiKill = true })
     CombatTestHelpers.damage_player_to(host, runtime, "red", 10, { allowClash = true })
     CombatTestHelpers.damage_player_to(host, runtime, "other", 10, { allowClash = true })
-    -- 在同帧双杀前先给 attacker 真实 1 杀，使其进入 multiKillCount == 1 的活跃窗口
     CombatTestHelpers.grant_kill_streak(host, runtime, "attacker", 1)
     CombatTestHelpers.gm_break_all_blades(runtime, "red")
     CombatTestHelpers.gm_break_all_blades(runtime, "other")
@@ -355,7 +352,6 @@ describe("Multi-Kill server runtime", function()
     kill_same_tick(host, runtime, "attacker", { "victim6" })
     assert.are.equal(2, char.scaleWriteCount)
 
-    -- 完整验证菲涅尔优先级：无敌 > 眩晕 > 减速 > 红名 > 榜首（全部经真实道具/状态驱动）
     assert.is_true(runtime:get_player_snapshot("attacker").isLeader)
     assert.are.equal("red_name", char.fresnel.mode)
 
@@ -437,7 +433,6 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(0, heroKept.killStreak)
     assert.is_false(heroKept.isRedName)
 
-    -- 免费复活 (AUTO) 清除红名、runStats 与 heldItem
     CombatTestHelpers.grant_kill_streak(host, runtime, "hero", 6, { expireMultiKill = true })
     kill_same_tick(host, runtime, "killer", { "hero" })
     local waitRemain = runtime:get_player_snapshot("hero").respawnRemain
@@ -450,7 +445,6 @@ describe("Multi-Kill server runtime", function()
     assert.are.equal(0, heroAuto.killStreak)
     assert.is_false(heroAuto.isRedName)
 
-    -- 乐园币复活 (COIN) 同样清除红名、runStats 与 heldItem
     CombatTestHelpers.gm_upgrade(runtime, "hero", "lv", 1)
     CombatTestHelpers.gm_give_item(runtime, "hero", Config.HELD_ITEM.SNOWBALL)
     CombatTestHelpers.grant_kill_streak(host, runtime, "hero", 6, { expireMultiKill = true })
@@ -476,7 +470,6 @@ describe("Multi-Kill server runtime", function()
       { id = "hunter", name = "hunter" },
       { id = "red", name = "Red Nick" },
     })
-    -- 让 hunter 保持榜首，避免击杀 red 时叠加榜首悬赏消耗 rand_seq
     grant_gm_kills(runtime, "hunter", 10)
     CombatTestHelpers.grant_kill_streak(host, runtime, "red", 7, { expireMultiKill = true })
 
@@ -578,7 +571,6 @@ describe("Multi-Kill server runtime", function()
   end)
 
   it("applies Shutdown to an AI Eggy victim but never adds Shutdown rewards for a Dummy", function()
-    -- maxBots=1 锁死只生成 1 个 AI 蛋仔，targetPopulation=10 预留空间避免临时陪练/压血辅助者触发超员退役
     local host, runtime = new_runtime({ "hunter" }, { aiEnabled = true, targetPopulation = 10, maxBots = 1 })
     grant_gm_kills(runtime, "hunter", 10)
     local botUid = CombatTestHelpers.spawn_ai_bot(host, runtime)
@@ -602,7 +594,6 @@ describe("Multi-Kill server runtime", function()
     assert.is_true(sawBotShutdown)
     assert.are.equal(3, count_kill_drops(host))
 
-    -- 满配假人具备局内成长，即使先拿到 6 连杀也绝不进红名、绝不额外掉落 3 件终结奖励（仅掉常规 3 件击杀掉落）
     local spawned = runtime:on_gm_command("hunter", { action = "spawn_dummy", preset = "maxed" }, true)
     assert.is_true(spawned.ok)
     local dummyUid = spawned.dummyId
@@ -692,7 +683,7 @@ describe("Multi-Kill server runtime", function()
   it("keeps same-tick Mutual Kill accounting but clears and suppresses the dead killer's celebration", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 4402 })
     local runtime = Runtime.new(host.ports)
-    -- 错开 72 帧（75°/s 下精确旋转 180°）使 p1 与 p2 的 0 号刀恒定反向
+    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     runtime:on_player_join("p1", "Alice")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
     host:tick_frames(runtime, 72, Config.FIXED_DT)
@@ -700,14 +691,13 @@ describe("Multi-Kill server runtime", function()
     host:set_player_position("p2", 100.0, 2.0, 0.0)
     host:tick_frames(runtime, 180, Config.FIXED_DT)
 
-    -- 先让 p2 真实达成 6 连杀红名并清空多杀窗口，再压血重铸单刀
     CombatTestHelpers.grant_kill_streak(host, runtime, "p2", 6, { expireMultiKill = true })
     CombatTestHelpers.damage_player_to(host, runtime, "p1", 10, { allowClash = true })
     CombatTestHelpers.damage_player_to(host, runtime, "p2", 10, { allowClash = true })
     CombatTestHelpers.reforge_to_single_blade(host, runtime, "p1")
     CombatTestHelpers.reforge_to_single_blade(host, runtime, "p2")
-    -- 给 p1 真实 1 杀使其进入 multiKillCount == 1 活跃窗口，并拉远一帧清空上帧位置缓存，避免移动态扫掠误拼刀
     CombatTestHelpers.grant_kill_streak(host, runtime, "p1", 1)
+    -- #168: 拉远并步进 1 帧清空上帧位置缓存，避免瞬移触发移动态连续扫掠误拼刀
     CombatTestHelpers.park_other_players(host, runtime, nil)
     host:tick_frames(runtime, 1, Config.FIXED_DT)
 

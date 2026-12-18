@@ -328,7 +328,6 @@ describe("host spoke lifecycle & isolation", function()
     end
     assert.are.equal(0, started.runtime:get_room_snapshot().counts.players)
 
-    -- 缺失实体延迟轮询路径同样在同批进出后彻底释放
     local delayed = d.make_player("u_batch_delayed", "BatchDelayed", false)
     d.set_online(delayed)
     spoke.batch(function()
@@ -495,7 +494,6 @@ describe("host spoke lifecycle & isolation", function()
     assert.are.equal(0, snapCalls)
     assert.is_false(c1.Controller.LiftedEnabled)
 
-    -- 同一玩家角色重建：应直接配置新角色而非重复 on_player_join，且不构造快照
     local c2 = make_char("c2")
     p1.Character = c2
     p1.CharacterAdded:Fire(c2)
@@ -503,7 +501,6 @@ describe("host spoke lifecycle & isolation", function()
     assert.are.equal(0, snapCalls)
     assert.is_false(c2.Controller.LiftedEnabled)
 
-    -- 离场后重新加入：应再次触发 on_player_join
     d.playerRemoving:Fire(p1)
     local c3 = make_char("c3")
     local p2 = d.make_player("u_fast_check", "Fast2", c3)

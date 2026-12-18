@@ -60,7 +60,6 @@ describe("blade100 stats (R-001)", function()
     assert.are.equal(2400, stats.compute(nil, { hp = 19 }, false).maxHealth)
     assert.are.equal(2400, stats.compute(nil, { hp = 25 }, false).maxHealth)
 
-    -- 加速符 x2 + 减速 x0.5 + 24.0m/s 物理安全上限
     assert.is_near(12.0, stats.compute_walk_speed(nil, nil, false, true), 1e-9)
     assert.is_near(6.0, stats.compute_walk_speed(nil, nil, true, true), 1e-9)
     assert.is_near(24.0, stats.compute_walk_speed(nil, { move = 10 }, false, true), 1e-9)
@@ -293,7 +292,6 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_near(0.0, expiredHud.speedBoostRemain, 1e-6)
     assert.is_false(expiredHud.isSpeedBoosted)
 
-    -- 加速期间阵亡快照不得把 2x 移速反推出错误 moveSteps，且生命采用 500 + hpSteps*100
     local preDeath = protocol.normalize_pre_death_stats({
       walkSpeed = computed.walkSpeed,
       maxHealth = computed.maxHealth,

@@ -99,7 +99,6 @@ Config.ICE_BLOCK_RADIUS_BY_KIND = {
 }
 Config.ICE_BLOCK_MAX_RADIUS = math.max(Config.ICE_BLOCK_RADIUS, Config.ICE_RARE_BLOCK_RADIUS)
 
--- 按冰块类别解析受击圆半径（统一真源：普通 1.20m，稀有 1.50m）
 function Config.ice_block_radius(kind)
   return Config.ICE_BLOCK_RADIUS_BY_KIND[kind] or Config.ICE_BLOCK_RADIUS
 end
@@ -425,7 +424,6 @@ function Config.is_virtual_user_id(userId)
   return Config.is_dummy_user_id(userId) or Config.is_bot_user_id(userId)
 end
 
--- 按参与者身份返回默认出生/复活保护时长（玩家 5.0s，AI 蛋仔 2.0s）
 function Config.spawn_protected_duration(player)
   if type(player) == "table" and (player.isBot == true or Config.is_bot_user_id(player.userId)) then
     return Config.BOT_SPAWN_PROTECTED_DURATION

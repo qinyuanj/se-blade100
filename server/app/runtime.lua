@@ -164,12 +164,10 @@ function Runtime:on_gm_command(userId, payload, isStudio)
   return self.gmSandbox:on_gm_command(userId, payload, isStudio)
 end
 
--- 按需构造房间只读快照，不参与 30Hz 步进热路径
 function Runtime:get_room_snapshot()
   return RoomSnapshot.build_room(self, self._clock.now())
 end
 
--- 按需构造单参与者只读快照，不存在时返回 nil
 function Runtime:get_player_snapshot(userId)
   local player = userId and self.players[userId] or nil
   if not player then

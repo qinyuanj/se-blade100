@@ -13,7 +13,6 @@ function Arena.new()
   self._combatState = Combat.new_state()
   self._iceField = IceField.new()
   self._lootWorld = LootDrop.new_world()
-  -- 预分配复用缓冲，避免 30Hz 步进与掉落生成在热路径上反复建表
   self._refillOpts = {
     now = 0.0,
     worldDrops = self._lootWorld.drops,

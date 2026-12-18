@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
+local RespawnHudMemo = require("client.ui_kit.api").RespawnHudMemo
 local Stats = require("common.kernel.api").Stats
 local SessionUiTips = require("client.hud.session_ui_tips")
 local spoke = require("common.packages.spoke.api")
@@ -35,7 +36,6 @@ local HUD_TIMER_SPECS = {
 local HudController = {}
 HudController.__index = HudController
 
--- 内部可变状态只保存在模块私有弱表中，公开实例仅暴露只读 signals 与窄命令入口。
 local internalsByHud = setmetatable({}, { __mode = "k" })
 
 local function get_internal(self)
@@ -56,56 +56,8 @@ local function make_readonly_signal(inner)
   }
 end
 
-local function has_temp_speed_mod(hs)
-  if type(hs) ~= "table" then
-    return false
-  end
-  return (hs.isSlowed == true)
-    or ((tonumber(hs.slowRemain) or 0) > 0)
-    or (hs.isSpeedBoosted == true)
-    or ((tonumber(hs.speedBoostRemain) or 0) > 0)
-end
-
 local function is_suppressed(rs, boardOpen)
   return (rs ~= nil and rs.visible == true) or (boardOpen == true)
-end
-
--- 离线兜底投影：与 client/menus/ui_respawn_shop_view.lua 导出的商城投影保持同一字段集，
--- 集成路径由 Bootstrap 注入商城投影，避免 client.hud 反向依赖 client.menus。
-local function default_respawn_hud_memo(hs)
-  if type(hs) ~= "table" then
-    return ""
-  end
-  local hasRun = type(hs.runStats) == "table"
-  local run = hasRun and hs.runStats or false
-  local hasPerm = type(hs.permStats) == "table"
-  local perm = hasPerm and hs.permStats or false
-  local hasTempSpeedMod = has_temp_speed_mod(hs)
-  local heldToken = (hs.heldItem == nil) and "<nil>" or tostring(hs.heldItem)
-  local charmToken = (hs.permRespawnCharmCount == nil) and "<nil>" or tostring(hs.permRespawnCharmCount)
-  return string.format(
-    "%s|%s|%d:%s,%s,%s,%s,%s,%s|%d:%s,%s,%s,%s,%s,%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d",
-    tostring(hs.killCount or 0),
-    heldToken,
-    hasRun and 1 or 0,
-    tostring(run and run.lv or 0), tostring(run and run.cnt or 0), tostring(run and run.spd or 0),
-    tostring(run and run.len or 0), tostring(run and run.move or 0), tostring(run and run.hp or 0),
-    hasPerm and 1 or 0,
-    tostring(perm and perm.lv or 0), tostring(perm and perm.cnt or 0), tostring(perm and perm.spd or 0),
-    tostring(perm and perm.len or 0), tostring(perm and perm.move or 0), tostring(perm and perm.hp or 0),
-    charmToken,
-    tostring(hs.deathId or ""),
-    tostring(hs.bladeLevel or ""),
-    tostring(hs.bladeMaxDur or ""),
-    tostring(hs.bladeCount or ""),
-    tostring(hs.bladeSpeedDeg or ""),
-    tostring(hs.bladeLength or ""),
-    tostring(hs.walkSpeed or ""),
-    tostring(hs.moveSteps or ""),
-    tostring(hs.maxHealth or ""),
-    tostring(hs.hpSteps or ""),
-    hasTempSpeedMod and 1 or 0
-  )
 end
 
 local function is_finite_number(v)
@@ -465,11 +417,6 @@ function HudController.new(port)
   }
   internalsByHud[self] = d
 
-  local projectRespawnHud = host.respawn_hud_memo
-  if type(projectRespawnHud) ~= "function" then
-    projectRespawnHud = default_respawn_hud_memo
-  end
-
   local combatHudSuppressedMemo = nil
   local respawnHudMemo = nil
   local mountDerived = StaticScope.new("HudStoreDerived", function(s)
@@ -480,7 +427,7 @@ function HudController.new(port)
     end))
     respawnHudMemo = s:call(spoke.Memo.new("RespawnHudMemo", function(ms)
       ms:d(states.respawnHudRev)
-      return projectRespawnHud(ms:d(states.hudStats))
+      return RespawnHudMemo.build(ms:d(states.hudStats))
     end))
   end)
 
@@ -735,9 +682,9 @@ function HudController:step(dt)
     return
   end
   local d = get_internal(self)
-  local oldTempSpeed = has_temp_speed_mod(d.hudStats)
+  local oldTempSpeed = Stats.has_temp_speed_mod(d.hudStats)
   local hudTimerChanged, respawnChanged = step_timers_internal(d, dt)
-  local shopFieldsChanged = (has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
+  local shopFieldsChanged = (Stats.has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
   if hudTimerChanged or respawnChanged or shopFieldsChanged then
     spoke.batch(apply_step_batch, d, hudTimerChanged, respawnChanged, shopFieldsChanged)
   end
@@ -776,7 +723,7 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     stepDt = dt
   end
 
-  local oldTempSpeed = has_temp_speed_mod(d.hudStats)
+  local oldTempSpeed = Stats.has_temp_speed_mod(d.hudStats)
   local maskChanged = false
   local nextMask = d.bladeMask
   if type(charAttrs) == "table" then
@@ -795,7 +742,7 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     hudTimerChanged, respawnChanged = step_timers_internal(d, stepDt)
   end
 
-  local shopFieldsChanged = (has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
+  local shopFieldsChanged = (Stats.has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
   local timerChanged = hudTimerChanged or has_display_timer_changed(d, d.hudStats)
   local hasSignalUpdate = uidChanged or maskChanged or timerChanged or respawnChanged or shopFieldsChanged
   if hasSignalUpdate then

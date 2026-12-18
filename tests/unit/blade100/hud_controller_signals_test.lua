@@ -1,5 +1,7 @@
 local Config = require("common.kernel.api").Config
+local Stats = require("common.kernel.api").Stats
 local HudController = require("client.hud.api").HudController
+local RespawnHudMemo = require("client.ui_kit.api").RespawnHudMemo
 local spoke = require("common.packages.spoke.api")
 
 describe("blade100 HudController reactive session store signals", function()
@@ -249,7 +251,6 @@ describe("blade100 HudController reactive session store signals", function()
     local afterBaseNotify = notifyCount
     assert.is_true(afterBaseNotify >= 1)
 
-    -- 无关字段变化不改变指纹也不触发订阅
     hud:on_state_message(hud_payload({
       isLeader = true,
       health = 10,
@@ -267,7 +268,6 @@ describe("blade100 HudController reactive session store signals", function()
     assert.are.equal(baseMemo, memo:now(), "无关 hud_stats 变化不得改变 respawnHudMemo")
     assert.are.equal(afterBaseNotify, notifyCount, "无关 hud_stats 变化不得触发 respawnHudMemo 订阅")
 
-    -- 真实消费字段变化逐一改变指纹
     local function expect_change(label, overrides)
       local prev = memo:now()
       hud:on_state_message(hud_payload(overrides))
@@ -349,13 +349,11 @@ describe("blade100 HudController reactive session store signals", function()
       [Config.ATTRS.STUN_END] = 0.0,
       [Config.ATTRS.REFORGE_END] = 0.0,
     }
-    -- 仍在减速窗口内：临时移速标记不变，无关 live attr 变化不得触发商城指纹更新
     hud:step_frame(100.5, 0.5, liveAttrs, "p1")
     assert.is_true(hud.signals.hudStats:now().isSlowed)
     assert.are.equal(base, memo:now(), "临时移速仍生效时不得重复更新指纹")
     assert.are.equal(baseNotify, notifyCount)
 
-    -- 原地推进导致减速到期：消费字段 isSlowed/slowRemain 变为 false/0，指纹须立即更新
     hud:step_frame(102.5, 2.0, liveAttrs, "p1")
     assert.is_false(hud.signals.hudStats:now().isSlowed)
     assert.is_near(0.0, hud.signals.hudStats:now().slowRemain, 1e-9)
@@ -363,7 +361,6 @@ describe("blade100 HudController reactive session store signals", function()
     assert.are.equal(baseNotify + 1, notifyCount)
     hud:destroy()
 
-    -- 离线 step 原地推进倒计时同样触发指纹更新
     local offline = HudController.new({ localUserId = "p2" })
     local offlineMemo = offline.signals.respawnHudMemo
     local offlineNotify = 0
@@ -397,16 +394,48 @@ describe("blade100 HudController reactive session store signals", function()
     offline:destroy()
   end)
 
-  it("respawnHudMemo 投影可注入并在缺省时保持完整离线行为", function()
-    local hud = HudController.new({
-      localUserId = "p1",
-      respawn_hud_memo = function(hs)
-        return "custom:" .. tostring(hs and hs.killCount)
-      end,
-    })
-    hud:on_state_message({ kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, killCount = 9 })
-    assert.are.equal("custom:9", hud.signals.respawnHudMemo:now())
+  it("RespawnHudMemo 精确区分空值/假值/分隔符与属性表缺省，且热路径零临时表分配", function()
+    assert.is_true(Stats.has_temp_speed_mod(nil, { isSlowed = true }))
+    assert.is_true(Stats.has_temp_speed_mod({}, { slowRemain = 0.25 }))
+    assert.is_false(Stats.has_temp_speed_mod(nil, nil))
+
+    assert.are_not.equal(RespawnHudMemo.build({ deathId = nil }), RespawnHudMemo.build({ deathId = "" }))
+    assert.are_not.equal(RespawnHudMemo.build({ deathId = "" }), RespawnHudMemo.build({ deathId = false }))
+    assert.are_not.equal(RespawnHudMemo.build({ heldItem = "a|b", deathId = "c" }), RespawnHudMemo.build({ heldItem = "a", deathId = "b|c" }))
+    assert.are_not.equal(RespawnHudMemo.build({ runStats = nil }), RespawnHudMemo.build({ runStats = {} }))
+
+    local perm = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 }
+    local run = { lv = 2, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
+    local sampleA = { kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, killCount = 3, heldItem = "Snowball", permStats = perm, runStats = run, deathId = "p1#1", bladeLevel = 4 }
+    local sampleB = { kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, killCount = 3, heldItem = "Snowball", permStats = perm, runStats = run, deathId = "p1#1", bladeLevel = 4 }
+    assert.are.equal(RespawnHudMemo.build(sampleA), RespawnHudMemo.build(sampleB))
+
+    collectgarbage("collect")
+    collectgarbage("collect")
+    collectgarbage("stop")
+    local before = collectgarbage("count")
+    for i = 1, 240 do
+      RespawnHudMemo.build((i % 2 == 0) and sampleA or sampleB)
+    end
+    local after = collectgarbage("count")
+    collectgarbage("restart")
+    assert.is_true(after - before < 36, "RespawnHudMemo.build 须保持零临时表分配，实测 240 次增长 " .. tostring(after - before) .. " KB")
+
+    local hud = HudController.new({ localUserId = "p1" })
+    for i = 1, 10 do
+      hud:on_state_message((i % 2 == 0) and sampleA or sampleB)
+    end
+    collectgarbage("collect")
+    collectgarbage("collect")
+    collectgarbage("stop")
+    local hudBefore = collectgarbage("count")
+    for i = 1, 240 do
+      hud:on_state_message((i % 2 == 0) and sampleA or sampleB)
+    end
+    local hudAfter = collectgarbage("count")
+    collectgarbage("restart")
     hud:destroy()
+    assert.is_true(hudAfter - hudBefore < 128, "交替传入新反序列化 hud_stats 表时不应退化出多层临时表分配，实测增长 " .. tostring(hudAfter - hudBefore) .. " KB")
   end)
 
   it("30Hz 帧步进与 hud_stats 批量消息热路径不分配桥接快照或脏位表", function()

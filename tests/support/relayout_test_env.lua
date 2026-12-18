@@ -285,8 +285,6 @@ function M.make_relayout_env(opts)
   }
 end
 
--- 离线屏幕空间包围盒投影器（合并自 4 套既有重排测试的相同实现，遵循 SE EUI 左下角原点与 Scale 级联）。
--- 说明：按 ADR-0001 生产侧由纯 Lua 写入最终 Position/Size，此函数仅用于离线验证多画幅零重叠与不越界，不参与生产渲染。
 function M.compute_screen_rect(node, rootNode)
   if node == nil or node == rootNode then
     return { x1 = 0, y1 = 0, x2 = 0, y2 = 0, w = 0, h = 0, cx = 0, cy = 0, sx = 1, sy = 1 }

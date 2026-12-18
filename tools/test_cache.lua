@@ -1,5 +1,3 @@
--- 基于动态依赖指纹的测试结果缓存与耗时表（存储于 .toolcache/test-cache.lua）。
--- 结合 (size, mtime) 与 racy-git 64 位 FNV-1a 内容指纹防止同秒等长修改与运行期竞态假绿。
 local lfs = require("lfs")
 local seam = require("tools.seam")
 
@@ -215,7 +213,6 @@ function M.update_from_report(root, cache, reports, run_started_at)
             if sz == nil then
               st = false
             elseif mt > started_sec then
-              -- 测试执行期间该依赖文件被写入，拒绝缓存以防旧结果绑定新文件
               st = "modified_during_run"
             else
               local h = (mt >= started_sec) and hash_file_fnv64(root .. "/" .. dep) or nil

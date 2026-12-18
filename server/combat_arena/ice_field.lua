@@ -350,7 +350,6 @@ function IceField.step_combat(field, snapshots, playerGrid, now, onHit, userCtx)
     grid = SpatialGrid.rebuild_snapshots(SpatialGrid.new(), snapshots)
   end
 
-  -- 空间网格粗筛必须采用全场最大冰块受击半径上界，避免大半径稀有冰块在跨格边界被漏检
   local iceReachMax = grid.maxROut + ICE_BLOCK_MAX_RADIUS + 1e-6
   local cooldowns = field.hitCooldowns
   local iceCd = Config.ICE_HIT_COOLDOWN

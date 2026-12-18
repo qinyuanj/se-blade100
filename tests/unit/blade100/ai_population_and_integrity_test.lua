@@ -53,7 +53,6 @@ local function force_kill_by_real(rt, host, killerUid, victimUid)
   assert.is_true(rt:on_gm_command(killerUid, { action = "max_all_stats" }, true).ok)
   assert.is_true(rt:on_gm_command(killerUid, { action = "apply_shield" }, true).ok)
 
-  -- 等待目标出生保护自然过期（同时隔离其他单位）
   local vSnap = rt:get_player_snapshot(victimUid)
   if vSnap and vSnap.isProtected then
     local remain = math.max(0.0, (vSnap.protectedEnd or 0.0) - host.ports.clock.now())
@@ -115,7 +114,6 @@ local function force_kill_bot_duel(rt, host, killerBot, victimBot)
   assert.is_not_nil(victimBot)
   local killerUid = killerBot.userId
   local victimUid = victimBot.userId
-  -- 通过标准强化掉落物拾取提升 killerBot 刀攻与刀数，等双方出生保护过期后通过 30Hz 战斗决出胜负
   for _ = 1, 5 do
     host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, 45.0)
     host:set_player_position(victimUid, 25.0, Config.SPAWN_DEFAULT_Y, 45.0)
@@ -168,7 +166,6 @@ describe("blade100 AI virtual entity isolation (R-060)", function()
     assert.is_true(Config.is_bot_user_id(botUid))
     assert.is_true(Config.is_virtual_user_id(botUid))
 
-    -- 推进并投喂强化掉落物验证 Bot 升级、受击、死亡、自动复活与离房全链路隔离
     step_ticks(host, rt, 180)
     local bx, by, bz = host.ports.world.get_player_position(botUid)
     rt.arena:spawn_drop({
@@ -395,7 +392,6 @@ describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
     local originalUid = botIds[1]
     assert.are.equal(1, rt:get_room_snapshot().counts.bots)
 
-    -- 投放 1 枚无锁强化掉落物在 Bot 脚下让其拥有局内成长，从而在首次阵亡时必产生击杀掉落物
     local bx, by, bz = host.ports.world.get_player_position(originalUid)
     rt.arena:spawn_drop({
       source = "ice",
@@ -682,7 +678,6 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     assert.is_not_nil(botAi1)
     assert.are_not.equal(AiConfig.INTENT.ENGAGE, botAi1.currentIntent)
 
-    -- 通过标准掉落拾取 + 使用无敌盾获得护盾无敌（自动清除出生保护），再拾取传送符
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_titan", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
     feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.INVULNERABLE_SHIELD, nil)
@@ -696,7 +691,6 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position("real_titan", 10.5, Config.SPAWN_DEFAULT_Y, -35.0)
 
-    -- 逐帧推进直至 bot 跨过意图保持窗口并对更强对手发动进攻传送
     local tpFired = false
     for _ = 1, 45 do
       step_ticks(host, rt, 1)
@@ -723,7 +717,6 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
 
     rt:on_player_join("real_shield", "ShieldHero")
     local bot = rt:spawn_bot({ tier = "standard", archetype = "brawler" })
-    -- 推进 5s 等待 bot 出生保护自然结束，再通过标准掉落拾取震撼弹
     for _ = 1, 155 do
       host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
       host:set_player_position("real_shield", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
@@ -745,7 +738,6 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     local bxFlee, _, _ = host.ports.world.get_player_position(bot.userId)
     assert.is_true(bxFlee < -0.5, "expected bot to move away from +X invulnerable hero, got x=" .. tostring(bxFlee))
 
-    -- 令 real_shield 经 reset_sandbox 切回出生保护态（无敌=false, 保护=true）
     assert.is_true(rt:on_gm_command("real_shield", { action = "reset_sandbox" }, true).ok)
     local heroProtSnap = rt:get_player_snapshot("real_shield")
     assert.is_true(heroProtSnap.isProtected)
