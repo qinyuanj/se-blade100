@@ -79,6 +79,10 @@ local function make_mock_api()
       EUIListviewGravity = {
         Left = "Left",
       },
+      CurrencyType = {
+        GALLERY = 0,
+        GOLD = 1,
+      },
     },
   }
 end
@@ -944,7 +948,7 @@ describe("blade100 client UiRespawnShopView", function()
       respawnRemain = 12.0,
       respawnTotal = 20.0,
       displaySeconds = 12,
-      respawnCount = 2,
+      respawnCount = 36,
       permRespawnCharmCount = 12,
       permStats = permStats,
       isPaused = false,
@@ -957,7 +961,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.matches("12s", env.byName.label_respawnCountdown.Text)
     assert.is_near(60.0, env.byName.bar_respawnProgress.Percent, 0.5)
     local charmCard = view.nodes.shopCards[Config.GOODS_ID.RESPAWN_CHARM]
-    assert.are.equal("本次等待：12s（原 12s）", charmCard.totalLabel.Text)
+    assert.are.equal("本次等待：20s（原 60s）", charmCard.totalLabel.Text)
     assert.are.equal("已购数量：12/12张", charmCard.preDeathLabel.Text)
     assert.is_nil(env.byName.label_respawnCount)
 
@@ -1044,7 +1048,7 @@ describe("blade100 client UiRespawnShopView", function()
       respawnRemain = 12.0,
       respawnTotal = 20.0,
       displaySeconds = 12,
-      respawnCount = 2,
+      respawnCount = 36,
       permRespawnCharmCount = 12,
       permStats = permStats,
       isPaused = true,
@@ -1611,20 +1615,36 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
     return env, view, hudStats, permStats
   end
 
-  it("减时卡「本次等待」直接读当前 respawnRemain，覆盖 0.5s 下限与已耗时场景", function()
+  it("减时卡「本次等待」与顶栏总等待同源读取 respawnTotal，覆盖 1s/0.5s 下限、已耗时购卡且逐帧倒计时不跳字", function()
     local env, view, hudStats, permStats = make_view_with_quote(nil)
+    local charmCard = view.nodes.shopCards[Config.GOODS_ID.RESPAWN_CHARM]
+    local cdSubLabel = env.byName.label_respawnCountdownSub
+
+    view:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 1.0,
+      respawnTotal = 1.0,
+      displaySeconds = 1,
+      respawnCount = 2,
+      permRespawnCharmCount = 12,
+      permStats = permStats,
+    }, hudStats)
+    assert.are.equal("本次等待：1s（原 12s）", charmCard.totalLabel.Text)
+    assert.are.equal("后免费复活（总 1s）", cdSubLabel.Text)
+
     view:UpdateRespawn({
       visible = true,
       state = Config.PLAYER_STATE.DEAD,
       respawnRemain = 0.5,
-      respawnTotal = 8.0,
+      respawnTotal = 0.5,
       displaySeconds = 1,
       respawnCount = 0,
       permRespawnCharmCount = 2,
       permStats = permStats,
     }, hudStats)
-    local charmCard = view.nodes.shopCards[Config.GOODS_ID.RESPAWN_CHARM]
     assert.are.equal("本次等待：0.5s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("后免费复活（总 0.5s）", cdSubLabel.Text)
 
     view:UpdateRespawn({
       visible = true,
@@ -1636,16 +1656,59 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
       permRespawnCharmCount = 1,
       permStats = permStats,
     }, hudStats)
-    assert.are.equal("本次等待：0.5s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("本次等待：6.5s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("后免费复活（总 6.5s）", cdSubLabel.Text)
+
+    local hud = HudController.new({
+      localUserId = "p1",
+      respawn_hud_memo = UiRespawnShopView.respawn_hud_memo,
+    })
+    local function sync_from_hud()
+      view:UpdateRespawn(hud.signals.respawnState:now(), hud.signals.hudStats:now() or hudStats)
+    end
+    hud.signals.respawnState:subscribe(sync_from_hud)
+    hud.signals.respawnTick:subscribe(sync_from_hud)
+    hud:on_state_message({
+      kind = "respawn_state",
+      serverTime = 10.0,
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 8.0,
+      displaySeconds = 8,
+      respawnCount = 0,
+      permRespawnCharmCount = 0,
+      permStats = permStats,
+    })
+    assert.are.equal("本次等待：8s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("后免费复活（总 8s）", cdSubLabel.Text)
+
+    env.reset_writes()
+    hud:step(0.1)
+    hud:step(2.2)
+    assert.are.equal("6s", env.byName.label_respawnCountdown.Text)
+    assert.are.equal("本次等待：8s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal(0, env.get_write_count("label_shopTotal_" .. Config.GOODS_ID.RESPAWN_CHARM, "Text"))
+
+    hud:destroy()
     view:Destroy()
   end)
 
-  it("复活按钮按 quote.currency 切换货币图标，无报价时隐藏图标", function()
+  it("复活按钮按 quote.currency 切换货币图标，无报价时隐藏图标并保持合法 URI 与标题居中", function()
     local env, view, hudStats, permStats = make_view_with_quote(function(goodsId)
       if goodsId == Config.GOODS_ID.COIN_RESPAWN then return { amount = 100, currency = "gold" } end
       if goodsId == Config.GOODS_ID.KEEP_RESPAWN then return { amount = 5, currency = "gallery" } end
       return nil
     end)
+    local coinBtn = env.byName["btn_shop_" .. Config.GOODS_ID.COIN_RESPAWN]
+    local keepBtn = env.byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
+    assert.is_false(view.nodes.coinIcon.Visible)
+    assert.is_false(view.nodes.keepIcon.Visible)
+    assert.matches("^official://image/%d+$", view.nodes.coinIcon.Image)
+    assert.matches("^official://image/%d+$", view.nodes.keepIcon.Image)
+    assert.is_near(coinBtn.Size.x * 0.5, env.byName.label_coinCardTitle.Position.x, 1e-3)
+    assert.is_near(keepBtn.Size.x * 0.5, env.byName.label_keepCardTitle.Position.x, 1e-3)
+
     view:UpdateRespawn({
       visible = true,
       state = Config.PLAYER_STATE.DEAD,
@@ -1662,6 +1725,8 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
     assert.is_true(view.nodes.keepIcon.Visible)
     assert.are.equal("立即复活（100金豆）", env.byName.label_coinCardTitle.Text)
     assert.are.equal("保级复活（5乐园币）", env.byName.label_keepCardTitle.Text)
+    assert.is_true(env.byName.label_coinCardTitle.Position.x > coinBtn.Size.x * 0.5)
+    assert.is_true(env.byName.label_keepCardTitle.Position.x > keepBtn.Size.x * 0.5)
 
     view.ctx.getGoodsQuote = nil
     view:UpdateRespawn({
@@ -1676,7 +1741,16 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
     }, hudStats)
     assert.is_false(view.nodes.coinIcon.Visible)
     assert.is_false(view.nodes.keepIcon.Visible)
+    assert.matches("^official://image/%d+$", view.nodes.coinIcon.Image)
+    assert.matches("^official://image/%d+$", view.nodes.keepIcon.Image)
     assert.are.equal("立即复活", env.byName.label_coinCardTitle.Text)
+    assert.are.equal("保级复活", env.byName.label_keepCardTitle.Text)
+    assert.is_near(coinBtn.Size.x * 0.5, env.byName.label_coinCardTitle.Position.x, 1e-3)
+    assert.is_near(keepBtn.Size.x * 0.5, env.byName.label_keepCardTitle.Position.x, 1e-3)
+
+    view:ApplyLayout(1440, 1080)
+    assert.is_near(coinBtn.Size.x * 0.5, env.byName.label_coinCardTitle.Position.x, 1e-3)
+    assert.is_near(keepBtn.Size.x * 0.5, env.byName.label_keepCardTitle.Position.x, 1e-3)
     view:Destroy()
   end)
 end)

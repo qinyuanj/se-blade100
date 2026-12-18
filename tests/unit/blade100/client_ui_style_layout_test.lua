@@ -164,7 +164,7 @@ describe("blade100 client UiStyle", function()
     assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", SessionUiTips.format_loot_pickup_tip({ overflow = true, healAmount = 30 }))
   end)
 
-  it("HELD_ITEM_META / STAT_META / SHOP_ICON_MAP / CONTROL_META 与 Config 契约完整", function()
+  it("HELD_ITEM_META / STAT_META / SHOP_ICON_MAP / CURRENCY_META / CONTROL_META 与 Config 契约完整", function()
     for _, itemId in pairs(Config.HELD_ITEM) do
       local meta = UiStyle.HELD_ITEM_META[itemId]
       assert.is_table(meta, "缺少 HELD_ITEM_META[" .. tostring(itemId) .. "]")
@@ -195,6 +195,16 @@ describe("blade100 client UiStyle", function()
       assert.is_string(iconUri, "缺少 SHOP_ICON_MAP[" .. tostring(entry.goodsId) .. "]")
       assert.matches("^official://image/%d+$", iconUri)
     end
+
+    local currencyCount = 0
+    for currencyKey, meta in pairs(UiStyle.CURRENCY_META) do
+      currencyCount = currencyCount + 1
+      assert.is_true(currencyKey == "gold" or currencyKey == "gallery", "未知货币键: " .. tostring(currencyKey))
+      assert.is_string(meta.label)
+      assert.is_true(#meta.label > 0)
+      assert.matches("^official://image/%d+$", meta.icon)
+    end
+    assert.are.equal(2, currencyCount)
 
     for _, ctrlKey in ipairs({ "shield", "protected", "stun", "slow", "reforge" }) do
       local meta = UiStyle.CONTROL_META[ctrlKey]

@@ -901,7 +901,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal("阵亡前：Lv.4 40/200", cards[Config.GOODS_ID.PERM_LV].preDeathLabel.Text)
     assert.are.equal("已购满", cards[Config.GOODS_ID.PERM_LV].buyLabel.Text)
     assert.are.equal("60 金豆购买", cards[Config.GOODS_ID.PERM_CNT].buyLabel.Text)
-    assert.are.equal("60 金豆购买", cards[Config.GOODS_ID.PERM_CNT].buyLabel.Text)
     assert.are.equal("保级复活（100金豆）", shop.nodes.keepTitleLabel.Text)
     assert.are.equal("立即复活（20乐园币）", shop.nodes.coinTitleLabel.Text)
   end)
@@ -911,7 +910,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local targetInfoCalls = 0
     local goodsCalls = 0
     local ready = false
-    local CurrencyType = nil
+    local CurrencyType = RelayoutEnv.CURRENCY_TYPE
     local cs = {
       GetGoodsInfo = function(_, id)
         if id == targetGoodsId then
@@ -935,7 +934,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       playerState = Config.PLAYER_STATE.DEAD,
       commodityService = cs,
     })
-    CurrencyType = fx.env.Enums.CurrencyType
     ClientInit.Init({ env = fx.env })
 
     local zeroPerm = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
@@ -959,13 +957,11 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     end
 
     local ok, err = pcall(function()
-      -- 第 1 次查询失败：触发 1 次 GetGoodsInfo + 1 次 GetGoods 回退，并进入 10 次退避冷却
       push_respawn_update()
       assert.are.equal("购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
       assert.are.equal(1, targetInfoCalls)
       assert.are.equal(1, goodsCalls)
 
-      -- 退避期内的 10 次状态更新均不再重复 pcall 平台服务
       for _ = 1, 10 do
         push_respawn_update()
         assert.are.equal("购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
@@ -973,13 +969,11 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       assert.are.equal(1, targetInfoCalls)
       assert.are.equal(1, goodsCalls)
 
-      -- 冷却结束且平台恢复后，重新查询成功并刷新按钮文案
       ready = true
       push_respawn_update()
       assert.are.equal("5 金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
       assert.are.equal(2, targetInfoCalls)
 
-      -- 命中缓存后不再重复查询平台服务
       push_respawn_update()
       assert.are.equal("5 金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
       assert.are.equal(2, targetInfoCalls)
@@ -990,7 +984,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
   end)
 
   it("Bootstrap 复活商城按 GoodsInfo.Price 的 CurrencyType 键显示编辑器配置的币种", function()
-    local CurrencyType = nil
+    local CurrencyType = RelayoutEnv.CURRENCY_TYPE
     local cs = {
       GetGoodsInfo = function(_, id)
         if id == Config.GOODS_ID.COIN_RESPAWN then
@@ -1007,7 +1001,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       playerState = Config.PLAYER_STATE.DEAD,
       commodityService = cs,
     })
-    CurrencyType = fx.env.Enums.CurrencyType
     ClientInit.Init({ env = fx.env })
 
     local zeroPerm = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }

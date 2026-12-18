@@ -63,7 +63,7 @@ local function make_dead_payloads(opts)
     respawnRemain = opts.remain or 12.0,
     respawnTotal = opts.total or 20.0,
     displaySeconds = opts.displaySeconds or 12,
-    respawnCount = 3,
+    respawnCount = 36,
     permRespawnCharmCount = Config.MAX_RESPAWN_CHARMS,
     permStats = permStats,
     isPaused = opts.isPaused == true,
@@ -213,7 +213,11 @@ local function assert_respawn_sections_clean(fx, sw, sh, tag)
   assert_inside(coinIcon, coinRect, tag .. " coinIcon")
   assert_inside(coinTitle, coinRect, tag .. " coinTitle")
   assert_inside(coinSub, coinRect, tag .. " coinSub")
-  assert.are.equal(0, overlap_area(coinIcon, coinTitle), tag .. " coin icon vs title")
+  if fx.byName.img_coinGalleryIcon.Visible ~= false then
+    assert.are.equal(0, overlap_area(coinIcon, coinTitle), tag .. " coin icon vs title")
+  else
+    assert.is_near(coinRect.cx, coinTitle.cx, 1e-2, tag .. " coin title centered when unquoted")
+  end
   assert.are.equal(0, overlap_area(coinTitle, coinSub), tag .. " coin title vs sub")
 
   local keepIcon = compute_screen_rect(fx.byName.img_keepBeanIcon, fx.rootNode)
@@ -222,7 +226,11 @@ local function assert_respawn_sections_clean(fx, sw, sh, tag)
   assert_inside(keepIcon, keepRect, tag .. " keepIcon")
   assert_inside(keepTitle, keepRect, tag .. " keepTitle")
   assert_inside(keepSub, keepRect, tag .. " keepSub")
-  assert.are.equal(0, overlap_area(keepIcon, keepTitle), tag .. " keep icon vs title")
+  if fx.byName.img_keepBeanIcon.Visible ~= false then
+    assert.are.equal(0, overlap_area(keepIcon, keepTitle), tag .. " keep icon vs title")
+  else
+    assert.is_near(keepRect.cx, keepTitle.cx, 1e-2, tag .. " keep title centered when unquoted")
+  end
   assert.are.equal(0, overlap_area(keepTitle, keepSub), tag .. " keep title vs sub")
 end
 
@@ -644,14 +652,13 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
   end)
 
   it("D2. Bootstrap 复活商城经 CommodityService 按 CurrencyType 键读取编辑器价格，以及 GetGoods() 的 map 与 array 双格式回退", function()
-    local CurrencyType = nil
+    local CurrencyType = RelayoutEnv.CURRENCY_TYPE
     local function open_shop_with_commodity_service(commodityService)
       local fx = make_relayout_env({
         sw = 1922,
         sh = 1080,
         commodityService = commodityService,
       })
-      CurrencyType = fx.env.Enums.CurrencyType
       ClientInit.Init({ env = fx.env })
       local zeroPerm = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
       fx.stateSignal:Fire({
@@ -688,7 +695,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
     ClientInit.Destroy()
 
-    -- 1b) 同一 Price 表多个 CurrencyType 键：0 值跳过，双正值按 GOLD -> GALLERY 优先级选取
     local fxMulti = open_shop_with_commodity_service({
       GetGoodsInfo = function(_, id)
         if id == GOODS_ID.PERM_LV then
@@ -703,7 +709,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("60 金豆购买", fxMulti.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     ClientInit.Destroy()
 
-    -- 2) GetGoods map 格式回退
     local fxMap = open_shop_with_commodity_service({
       GetGoods = function()
         return {
@@ -716,7 +721,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("40 乐园币购买", fxMap.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     ClientInit.Destroy()
 
-    -- 3) GetGoods array 格式（ProductId/RawId/GoodsId/Id）回退与未知商品无价格保底
     local fxArr = open_shop_with_commodity_service({
       GetGoods = function()
         return {

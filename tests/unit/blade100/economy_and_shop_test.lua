@@ -68,7 +68,7 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     assert.are.equal(Config.MAX_HEALTH_CAP, buyerCapped.stats.maxHealth)
   end)
 
-  it("减复活道具上限 12 个、超限服务端拒收，等待期间购买立减当前倒计时 5s 并最低钳制 0.5s", function()
+  it("减时卡上限 12 个、超限服务端拒收，等待期间购买立减当前倒计时 5s 并最低钳制 0.5s", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 702 })
     local rt = Runtime.new(host.ports)
 
@@ -95,6 +95,7 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     end
     assert.is_not_nil(lastRespawnMsg)
     assert.is_near(3.0, lastRespawnMsg.respawnRemain, 1e-6)
+    assert.is_near(3.0, lastRespawnMsg.respawnTotal, 1e-6)
     assert.are.equal(1, lastRespawnMsg.permRespawnCharmCount)
 
     local r2 = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_2")
@@ -154,11 +155,23 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     local snap = rt:get_player_snapshot("buyer")
     assert.is_near(0.5, snap.respawnRemain, 1e-6)
     assert.is_near(6.5, snap.respawnTotal, 1e-6)
+
+    local msgs = host:get_ui_messages()
+    local lastRespawnMsg = nil
+    for i = #msgs, 1, -1 do
+      if msgs[i].target == "buyer" and msgs[i].payload.kind == "respawn_state" then
+        lastRespawnMsg = msgs[i].payload
+        break
+      end
+    end
+    assert.is_not_nil(lastRespawnMsg)
+    assert.is_near(0.5, lastRespawnMsg.respawnRemain, 1e-6)
+    assert.is_near(6.5, lastRespawnMsg.respawnTotal, 1e-6)
   end)
 end)
 
 describe("blade100 paid respawn authority, settlement diff & idempotency (R-051, R-052)", function()
-  it("拒绝客户端伪造购买意图；乐园币复活清局内保永久；金豆保级保留全属性与持有道具并防交易重复发奖", function()
+  it("拒绝客户端伪造购买意图；立即复活清局内保永久；保级复活保留全属性与持有道具并防交易重复发奖", function()
     local host = FakeHost.new({
       start_time = 0.0,
       seed = 703,
