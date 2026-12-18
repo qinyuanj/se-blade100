@@ -303,30 +303,29 @@ local function find_goods_in_collection(all, goodsId)
   return nil
 end
 
-local PRICE_MISS_BACKOFF_CALLS = 10
+local QUOTE_MISS_BACKOFF_CALLS = 10
 
 function PlatformHost.make_goods_quote_fn(e)
   local cache = {}
   local missBackoff = {}
   local currencyType = e and e.Enums and e.Enums.CurrencyType
   return function(goodsId)
-    if goodsId == nil or goodsId == "" then
+    if goodsId == nil or goodsId == "" or type(currencyType) ~= "table" then
       return nil
     end
-    local cacheKey = goodsId
-    local cached = cache[cacheKey]
+    local cached = cache[goodsId]
     if cached ~= nil then
       return cached
     end
-    local remain = missBackoff[cacheKey]
+    local remain = missBackoff[goodsId]
     if remain ~= nil and remain > 0 then
-      missBackoff[cacheKey] = remain - 1
+      missBackoff[goodsId] = remain - 1
       return nil
     end
     local g = e and e.game
     local cs = get_service_safe(g, "CommodityService")
     if not cs then
-      missBackoff[cacheKey] = PRICE_MISS_BACKOFF_CALLS
+      missBackoff[goodsId] = QUOTE_MISS_BACKOFF_CALLS
       return nil
     end
     local quote = nil
@@ -346,10 +345,10 @@ function PlatformHost.make_goods_quote_fn(e)
       end
     end
     if quote ~= nil then
-      cache[cacheKey] = quote
-      missBackoff[cacheKey] = nil
+      cache[goodsId] = quote
+      missBackoff[goodsId] = nil
     else
-      missBackoff[cacheKey] = PRICE_MISS_BACKOFF_CALLS
+      missBackoff[goodsId] = QUOTE_MISS_BACKOFF_CALLS
     end
     return quote
   end

@@ -83,7 +83,8 @@ local SHOP_ITEM_META = {
     permKey = "lv",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LV],
-    formatLines = function(_, initStats, pre)
+    formatLines = function(ctx)
+      local initStats, pre = ctx.initStats, ctx.preDeathStats
       local initLv = to_int(clamp(initStats.bladeLevel or BASE_LEVEL, BASE_LEVEL, MAX_LEVEL))
       local preLv = to_int(clamp(pre.bladeLevel or BASE_LEVEL, BASE_LEVEL, MAX_LEVEL))
       return
@@ -97,7 +98,8 @@ local SHOP_ITEM_META = {
     permKey = "cnt",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_CNT],
-    formatLines = function(_, initStats, pre)
+    formatLines = function(ctx)
+      local initStats, pre = ctx.initStats, ctx.preDeathStats
       local initLv = resolve_cnt_level(initStats.bladeCount)
       local preLv = resolve_cnt_level(pre.bladeCount)
       return
@@ -111,7 +113,8 @@ local SHOP_ITEM_META = {
     permKey = "spd",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_SPD],
-    formatLines = function(_, initStats, pre)
+    formatLines = function(ctx)
+      local initStats, pre = ctx.initStats, ctx.preDeathStats
       local initLv = resolve_spd_level(initStats.bladeSpeedDeg)
       local preLv = resolve_spd_level(pre.bladeSpeedDeg)
       return
@@ -125,7 +128,8 @@ local SHOP_ITEM_META = {
     permKey = "len",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_LEN],
-    formatLines = function(_, initStats, pre)
+    formatLines = function(ctx)
+      local initStats, pre = ctx.initStats, ctx.preDeathStats
       local initLv = resolve_len_level(initStats.bladeLength)
       local preLv = resolve_len_level(pre.bladeLength)
       return
@@ -139,7 +143,8 @@ local SHOP_ITEM_META = {
     permKey = "move",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_MOVE],
-    formatLines = function(_, initStats, pre)
+    formatLines = function(ctx)
+      local initStats, pre = ctx.initStats, ctx.preDeathStats
       local initSteps = to_int(initStats.moveSteps)
       local preSteps = to_int(pre.moveSteps)
       local initLv = resolve_stat_level_from_step(initSteps)
@@ -155,7 +160,8 @@ local SHOP_ITEM_META = {
     permKey = "hp",
     cap     = Config.MAX_PERM_STEPS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.PERM_HP],
-    formatLines = function(_, initStats, pre)
+    formatLines = function(ctx)
+      local initStats, pre = ctx.initStats, ctx.preDeathStats
       local initLv = resolve_stat_level_from_step(initStats.hpSteps)
       local preLv = resolve_stat_level_from_step(pre.hpSteps)
       return
@@ -170,11 +176,11 @@ local SHOP_ITEM_META = {
     cap     = Config.MAX_RESPAWN_CHARMS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.RESPAWN_CHARM],
     isCharm = true,
-    formatLines = function(curInt, _, _, respawnCount, respawnRemain)
-      local baseSec = to_int(Stats.respawn_wait_seconds(respawnCount, 0))
+    formatLines = function(ctx)
+      local baseSec = to_int(Stats.respawn_wait_seconds(ctx.respawnCount, 0))
       return
-        string.format("本次等待：%ss（原 %ds）", format_wait_seconds(respawnRemain), baseSec),
-        string.format("已购数量：%d/%d张", curInt, to_int(Config.MAX_RESPAWN_CHARMS))
+        string.format("本次等待：%ss（原 %ds）", format_wait_seconds(ctx.waitSeconds), baseSec),
+        string.format("已购数量：%d/%d张", ctx.current, to_int(Config.MAX_RESPAWN_CHARMS))
     end,
   },
 }
@@ -253,19 +259,6 @@ local function freeze_pre_death_stats(hudStats, permStats, runStats)
   return Protocol.normalize_pre_death_stats(hudStats, permStats, runStats)
 end
 
-local function format_card_lines(meta, itemCurrent, initStats, preDeathStats, respawnCount, respawnRemain)
-  if type(meta) ~= "table" or type(meta.formatLines) ~= "function" then
-    return "", ""
-  end
-  return meta.formatLines(
-    math.max(0, to_int(itemCurrent)),
-    initStats,
-    preDeathStats,
-    respawnCount,
-    respawnRemain
-  )
-end
-
 local function build_loss_summary(run, heldMeta)
   local parts = {}
   for i = 1, #RUN_LOSS_FIELDS do
@@ -299,6 +292,7 @@ function UiRespawnShopView.new()
   self._api = nil
   self._shell = nil
   self._layout = nil
+  self._metrics = nil
   self._lastHudStats = nil
   self._lastRespawnState = nil
   self._frozenPreDeathStats = nil
@@ -610,9 +604,16 @@ local function apply_top_layout(nodes, m, api, layoutCache)
   relayout_color_btn(layoutCache, "cancelPauseHandle", nodes.cancelPauseHandle, m.cancelX, m.pInH * 0.5, m.cancelW, m.cancelH, m.fsPause, api)
 end
 
+local function apply_cta_title_layout(layoutCache, keyPrefix, titleNode, cm, hasIcon, api)
+  local titleX = hasIcon and cm.titleX or cm.subX
+  local titleW = hasIcon and cm.titleW or cm.subW
+  relayout_label(layoutCache, keyPrefix .. "_title", titleNode, titleX, cm.titleY, titleW, cm.titleH, cm.titleFs, api)
+end
+
 local function apply_cta_inner_layout(layoutCache, keyPrefix, iconNode, titleNode, subNode, cm, api)
+  local hasIcon = iconNode and iconNode.Visible ~= false
   set_rect(layoutCache, keyPrefix .. "_icon", iconNode, cm.iconX, cm.iconY, cm.iconSz, cm.iconSz, api)
-  relayout_label(layoutCache, keyPrefix .. "_title", titleNode, cm.titleX, cm.titleY, cm.titleW, cm.titleH, cm.titleFs, api)
+  apply_cta_title_layout(layoutCache, keyPrefix, titleNode, cm, hasIcon, api)
   relayout_label(layoutCache, keyPrefix .. "_sub", subNode, cm.subX, cm.subY, cm.subW, cm.subH, cm.subFs, api)
 end
 
@@ -686,6 +687,7 @@ local function apply_layout_to_nodes(self, layout)
   apply_mid_layout(nodes, m, api, layoutCache)
   apply_bottom_layout(nodes, m, api, layoutCache)
   self._layout = layout
+  self._metrics = m
 end
 
 local function is_pause_active(self)
@@ -1222,15 +1224,16 @@ local function build_view(self, ctx)
     Image        = STYLE.ASSET_GALLERY_COIN,
     Position     = UiStyle.ToVector2(api, cm.iconX, cm.iconY),
     Size         = UiStyle.ToVector2(api, cm.iconSz, cm.iconSz),
+    Visible      = false,
     TouchEnabled = false,
   })
   self.nodes.coinTitleLabel = UiStyle.CreateLabel(world, {
     parent       = coinBtn,
     name         = "label_coinCardTitle",
     text         = "立即复活",
-    x            = cm.titleX,
+    x            = cm.subX,
     y            = cm.titleY,
-    w            = cm.titleW,
+    w            = cm.subW,
     h            = cm.titleH,
     fontSize     = cm.titleFs,
     textColor    = STYLE.RESPAWN_CTA_BLUE_TXT_COLOR,
@@ -1279,15 +1282,16 @@ local function build_view(self, ctx)
     Image        = STYLE.ASSET_GOLD_BEAN,
     Position     = UiStyle.ToVector2(api, km.iconX, km.iconY),
     Size         = UiStyle.ToVector2(api, km.iconSz, km.iconSz),
+    Visible      = false,
     TouchEnabled = false,
   })
   self.nodes.keepTitleLabel = UiStyle.CreateLabel(world, {
     parent       = keepBtn,
     name         = "label_keepCardTitle",
     text         = "保级复活",
-    x            = km.titleX,
+    x            = km.subX,
     y            = km.titleY,
-    w            = km.titleW,
+    w            = km.subW,
     h            = km.titleH,
     fontSize     = km.titleFs,
     textColor    = STYLE.RESPAWN_CTA_GOLD_TXT_COLOR,
@@ -1308,6 +1312,7 @@ local function build_view(self, ctx)
 
   self._api = api
   self._layout = layout
+  self._metrics = m
 end
 
 function UiRespawnShopView:ApplyLayout(layoutOrSw, sh)
@@ -1344,6 +1349,7 @@ function UiRespawnShopView:Destroy()
   self._api = nil
   self._shell = nil
   self._layout = nil
+  self._metrics = nil
   self._lastHudStats = nil
   self._lastRespawnState = nil
   self._frozenPreDeathStats = nil
@@ -1439,7 +1445,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   if isPaused then
     cdSubText = "倒计时已冻结"
   elseif total > 0 then
-    cdSubText = string.format("后免费复活（总 %ds）", to_int(math.ceil(total)))
+    cdSubText = string.format("后免费复活（总 %ss）", format_wait_seconds(total))
   else
     cdSubText = "后免费复活"
   end
@@ -1547,23 +1553,27 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     return { amount = amount, label = meta.label, icon = meta.icon }
   end
 
-  local keepItem = byId[GOODS_ID.KEEP_RESPAWN]
-  local keepDisabled = (keepItem and keepItem.disabled == true) or (not isDead)
-  set_dirty_disabled(cache, "keepDisabled", keepDisabled, nodes.keepHandle)
-  local keepQuote = resolve_quote(GOODS_ID.KEEP_RESPAWN)
-  local keepTitle = keepQuote and string.format("保级复活（%d%s）", keepQuote.amount, keepQuote.label) or "保级复活"
-  set_dirty(cache, "keepTitle", keepTitle, nodes.keepTitleLabel, "Text")
-  set_dirty(cache, "keepIconImage", keepQuote and keepQuote.icon or "", nodes.keepIcon, "Image")
-  set_dirty(cache, "keepIconVisible", keepQuote ~= nil, nodes.keepIcon, "Visible")
+  local layoutCache = self._layoutCache
+  local metrics = self._metrics
+  local function update_respawn_cta(prefix, goodsId, baseTitle, handle, iconNode, titleNode, cm)
+    local item = byId[goodsId]
+    local disabled = (item and item.disabled == true) or (not isDead)
+    set_dirty_disabled(cache, prefix .. "Disabled", disabled, handle)
+    local quote = resolve_quote(goodsId)
+    local hasQuote = (quote ~= nil)
+    local titleText = hasQuote and string.format("%s（%d%s）", baseTitle, quote.amount, quote.label) or baseTitle
+    set_dirty(cache, prefix .. "Title", titleText, titleNode, "Text")
+    if hasQuote then
+      set_dirty(cache, prefix .. "IconImage", quote.icon, iconNode, "Image")
+    end
+    set_dirty(cache, prefix .. "IconVisible", hasQuote, iconNode, "Visible")
+    if cm and layoutCache then
+      apply_cta_title_layout(layoutCache, prefix .. "Cta", titleNode, cm, hasQuote, api)
+    end
+  end
 
-  local coinItem = byId[GOODS_ID.COIN_RESPAWN]
-  local coinDisabled = (coinItem and coinItem.disabled == true) or (not isDead)
-  set_dirty_disabled(cache, "coinDisabled", coinDisabled, nodes.coinHandle)
-  local coinQuote = resolve_quote(GOODS_ID.COIN_RESPAWN)
-  local coinTitle = coinQuote and string.format("立即复活（%d%s）", coinQuote.amount, coinQuote.label) or "立即复活"
-  set_dirty(cache, "coinTitle", coinTitle, nodes.coinTitleLabel, "Text")
-  set_dirty(cache, "coinIconImage", coinQuote and coinQuote.icon or "", nodes.coinIcon, "Image")
-  set_dirty(cache, "coinIconVisible", coinQuote ~= nil, nodes.coinIcon, "Visible")
+  update_respawn_cta("keep", GOODS_ID.KEEP_RESPAWN, "保级复活", nodes.keepHandle, nodes.keepIcon, nodes.keepTitleLabel, metrics and metrics.keepCta or nil)
+  update_respawn_cta("coin", GOODS_ID.COIN_RESPAWN, "立即复活", nodes.coinHandle, nodes.coinIcon, nodes.coinTitleLabel, metrics and metrics.coinCta or nil)
 
   local effectivePerm = {
     lv   = to_int((byId[GOODS_ID.PERM_LV] and byId[GOODS_ID.PERM_LV].current) or perm.lv),
@@ -1574,6 +1584,14 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     hp   = to_int((byId[GOODS_ID.PERM_HP] and byId[GOODS_ID.PERM_HP].current) or perm.hp),
   }
   local initStats = Protocol.normalize_pre_death_stats(nil, effectivePerm, nil)
+  local waitSeconds = (isDead and total > 0) and total or Stats.respawn_wait_seconds(respawnCount, charms)
+  local cardCtx = {
+    current = 0,
+    initStats = initStats,
+    preDeathStats = preDeathStats,
+    respawnCount = respawnCount,
+    waitSeconds = waitSeconds,
+  }
 
   for _, goodsId in ipairs(SHOP_GOODS_ORDER) do
     local card = nodes.shopCards[goodsId]
@@ -1589,9 +1607,10 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
       set_dirty(cCache, "tierText", meta.effect or "", card.tierLabel, "Text")
 
-      local initText, preDeathText = format_card_lines(meta, cur, initStats, preDeathStats, respawnCount, remain)
-      set_dirty(cCache, "totalText", initText, card.totalLabel, "Text")
-      set_dirty(cCache, "preDeathText", preDeathText, card.preDeathLabel, "Text")
+      cardCtx.current = math.max(0, cur)
+      local topLine, bottomLine = meta.formatLines(cardCtx)
+      set_dirty(cCache, "totalText", topLine, card.totalLabel, "Text")
+      set_dirty(cCache, "preDeathText", bottomLine, card.preDeathLabel, "Text")
 
       local capStateKey
       local buyText
