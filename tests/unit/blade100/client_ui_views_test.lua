@@ -956,7 +956,10 @@ describe("blade100 client UiRespawnShopView", function()
     assert.is_false(env.byName.panel_pauseLockBanner.Visible)
     assert.matches("12s", env.byName.label_respawnCountdown.Text)
     assert.is_near(60.0, env.byName.bar_respawnProgress.Percent, 0.5)
-    assert.matches("12/12", env.byName.label_respawnCount.Text)
+    local charmCard = view.nodes.shopCards[Config.GOODS_ID.RESPAWN_CHARM]
+    assert.are.equal("本次等待：1s（原 12s）", charmCard.totalLabel.Text)
+    assert.are.equal("已购数量：12/12张", charmCard.preDeathLabel.Text)
+    assert.is_nil(env.byName.label_respawnCount)
 
     local lossTxt = env.byName.label_keepLossSummary.Text
     assert.matches("冰雪球", lossTxt)
@@ -987,7 +990,7 @@ describe("blade100 client UiRespawnShopView", function()
 
     local permCntBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
     local permCntLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.PERM_CNT]
-    assert.are.equal("金豆购买", permCntLbl.Text)
+    assert.are.equal("购买", permCntLbl.Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, permCntBtn.Color.r)
 
     permLvBtn.OnClicked:Fire("p1")
@@ -999,7 +1002,7 @@ describe("blade100 client UiRespawnShopView", function()
 
     local leftSummary = env.byName.label_respawnSummary
     local midCountdown = env.byName.label_respawnCountdown
-    local rightCount = env.byName.label_respawnCount
+    local rightCount = env.byName.label_respawnTimes
     assert.is_true((leftSummary.Position.x + leftSummary.Size.x * 0.5) < (midCountdown.Position.x - midCountdown.Size.x * 0.5))
     assert.is_true((midCountdown.Position.x + midCountdown.Size.x * 0.5) < (rightCount.Position.x - rightCount.Size.x * 0.5))
     assert.is_true(env.byName.img_respawnProgressBg.Position.y > env.byName.panel_pauseLockBanner.Position.y)
@@ -1014,7 +1017,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.equal(UiStyle.STYLE.RESPAWN_CTA_GOLD_BG_COLOR.r, keepBtn.Color.r)
     assert.is_true(coinBtn.Position.x < keepBtn.Position.x)
     assert.is_true(keepBtn.Size.x > coinBtn.Size.x)
-    assert.are.equal("乐园币复活", env.byName.label_coinCardTitle.Text)
+    assert.are.equal("立即复活", env.byName.label_coinCardTitle.Text)
 
     env.reset_writes()
     view:UpdateRespawn(rsNormal, hudStats)

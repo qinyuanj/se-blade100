@@ -250,13 +250,9 @@ function PlatformHost.prompt_goods(e, goodsId)
   end
 end
 
-local PRICE_KEYS_BY_CURRENCY = {
-  gold = { "GoldBean", "goldBean", "Gold", "gold" },
-  gallery = { "GalleryCoin", "galleryCoin", "ParkCoin", "parkCoin", "Coin", "coin" },
-}
-
-local DEFAULT_PRICE_KEYS = {
-  "GoldBean", "goldBean", "GalleryCoin", "galleryCoin", "Price", "price", 1,
+local CURRENCY_ENUM_KEYS = {
+  { currency = "gold", enumKey = "GOLD" },
+  { currency = "gallery", enumKey = "GALLERY" },
 }
 
 local GOODS_ID_FIELDS = {
@@ -266,52 +262,21 @@ local GOODS_ID_FIELDS = {
   "Id",
 }
 
-local function compare_deterministic_keys(a, b)
-  local ta, tb = type(a), type(b)
-  if ta ~= tb then
-    if ta == "number" then
-      return true
-    end
-    if tb == "number" then
-      return false
-    end
-    return ta < tb
-  end
-  if ta == "number" or ta == "string" then
-    return a < b
-  end
-  return tostring(a) < tostring(b)
-end
-
-local function extract_goods_price(info, currency)
-  if not is_object_like(info) then
+local function extract_goods_quote(info, currencyType)
+  if not is_object_like(info) or type(currencyType) ~= "table" then
     return nil
   end
   local price = safe_get(info, "Price")
-  if is_finite_number(price) and price > 0 then
-    return math.floor(price + 0.5)
-  elseif type(price) == "table" then
-    local preferred = (currency and PRICE_KEYS_BY_CURRENCY[currency]) or DEFAULT_PRICE_KEYS
-    for i = 1, #preferred do
-      local v = price[preferred[i]]
-      if is_finite_number(v) and v > 0 then
-        return math.floor(v + 0.5)
-      end
-    end
-    local keys = {}
-    for k, v in pairs(price) do
-      if is_finite_number(v) and v > 0 then
-        keys[#keys + 1] = k
-      end
-    end
-    if #keys > 0 then
-      table.sort(keys, compare_deterministic_keys)
-      return math.floor(price[keys[1]] + 0.5)
-    end
+  if type(price) ~= "table" then
+    return nil
   end
-  local buyCoinNum = safe_get(info, "BuyCoinNum")
-  if is_finite_number(buyCoinNum) and buyCoinNum > 0 then
-    return math.floor(buyCoinNum + 0.5)
+  for i = 1, #CURRENCY_ENUM_KEYS do
+    local entry = CURRENCY_ENUM_KEYS[i]
+    local key = currencyType[entry.enumKey]
+    local v = (key ~= nil) and price[key] or nil
+    if is_finite_number(v) and v > 0 then
+      return { amount = math.floor(v + 0.5), currency = entry.currency }
+    end
   end
   return nil
 end
@@ -343,11 +308,12 @@ local PRICE_MISS_BACKOFF_CALLS = 10
 function PlatformHost.make_goods_price_fn(e)
   local cache = {}
   local missBackoff = {}
-  return function(goodsId, currency)
+  local currencyType = e and e.Enums and e.Enums.CurrencyType
+  return function(goodsId)
     if goodsId == nil or goodsId == "" then
       return nil
     end
-    local cacheKey = currency and (tostring(goodsId) .. "|" .. tostring(currency)) or goodsId
+    local cacheKey = goodsId
     local cached = cache[cacheKey]
     if cached ~= nil then
       return cached
@@ -367,7 +333,7 @@ function PlatformHost.make_goods_price_fn(e)
     if cs.GetGoodsInfo then
       local ok, res = pcall(cs.GetGoodsInfo, cs, goodsId)
       if ok and is_object_like(res) then
-        price = extract_goods_price(res, currency)
+        price = extract_goods_quote(res, currencyType)
       end
     end
     if price == nil and cs.GetGoods then
@@ -375,7 +341,7 @@ function PlatformHost.make_goods_price_fn(e)
       if ok and type(all) == "table" then
         local entry = find_goods_in_collection(all, goodsId)
         if entry ~= nil then
-          price = extract_goods_price(entry, currency)
+          price = extract_goods_quote(entry, currencyType)
         end
       end
     end

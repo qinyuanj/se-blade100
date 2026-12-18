@@ -210,6 +210,7 @@ function M.make_relayout_env(opts)
       EUIProgressDirection = { Normal = "Normal", Reverse = "Reverse" },
       EUIScrollDirection = { Vertical = "Vertical" },
       EUIListviewGravity = { Left = "Left" },
+      CurrencyType = { GALLERY = 0, GOLD = 1 },
     },
     Vector2 = { New = function(x, y) return { x = x, y = y } end },
     Vector4 = { New = function(t, b, l, r) return { x = t, y = b, z = l, w = r } end },

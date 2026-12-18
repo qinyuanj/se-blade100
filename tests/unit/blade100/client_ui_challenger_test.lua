@@ -883,9 +883,9 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal("阵亡前：Lv.4 800/2400", cards[Config.GOODS_ID.PERM_HP].preDeathLabel.Text)
 
     shop.ctx.getGoodsPrice = function(goodsId)
-      if goodsId == Config.GOODS_ID.PERM_CNT then return 60 end
-      if goodsId == Config.GOODS_ID.KEEP_RESPAWN then return 100 end
-      if goodsId == Config.GOODS_ID.COIN_RESPAWN then return 20 end
+      if goodsId == Config.GOODS_ID.PERM_CNT then return { amount = 60, currency = "gold" } end
+      if goodsId == Config.GOODS_ID.KEEP_RESPAWN then return { amount = 100, currency = "gold" } end
+      if goodsId == Config.GOODS_ID.COIN_RESPAWN then return { amount = 20, currency = "gallery" } end
       return nil
     end
     shop:UpdateRespawn({
@@ -901,8 +901,8 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal("已购满", cards[Config.GOODS_ID.PERM_LV].buyLabel.Text)
     assert.are.equal("60 金豆购买", cards[Config.GOODS_ID.PERM_CNT].buyLabel.Text)
     assert.are.equal("60 金豆购买", cards[Config.GOODS_ID.PERM_CNT].buyLabel.Text)
-    assert.are.equal("金豆保级复活（100金豆）", shop.nodes.keepTitleLabel.Text)
-    assert.are.equal("乐园币复活（20乐园币）", shop.nodes.coinTitleLabel.Text)
+    assert.are.equal("保级复活（100金豆）", shop.nodes.keepTitleLabel.Text)
+    assert.are.equal("立即复活（20乐园币）", shop.nodes.coinTitleLabel.Text)
   end)
 
   it("Bootstrap 复活商城价格查询失败后进入 10 次退避冷却避免每帧重复 pcall，冷却结束后恢复读取并命中缓存", function()
@@ -915,11 +915,11 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         if id == targetGoodsId then
           targetInfoCalls = targetInfoCalls + 1
           if ready then
-            return { Price = { GoldBean = 5 } }
+            return { Price = { [1] = 5 } }
           end
           return nil
         end
-        return { Price = { GoldBean = 10, GalleryCoin = 20 } }
+        return { Price = { [1] = 10 } }
       end,
       GetGoods = function(_)
         goodsCalls = goodsCalls + 1
@@ -958,14 +958,14 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local ok, err = pcall(function()
       -- 第 1 次查询失败：触发 1 次 GetGoodsInfo + 1 次 GetGoods 回退，并进入 10 次退避冷却
       push_respawn_update()
-      assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
+      assert.are.equal("购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
       assert.are.equal(1, targetInfoCalls)
       assert.are.equal(1, goodsCalls)
 
       -- 退避期内的 10 次状态更新均不再重复 pcall 平台服务
       for _ = 1, 10 do
         push_respawn_update()
-        assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
+        assert.are.equal("购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
       end
       assert.are.equal(1, targetInfoCalls)
       assert.are.equal(1, goodsCalls)
@@ -986,11 +986,13 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.is_true(ok, tostring(err))
   end)
 
-  it("Bootstrap 复活商城多币种 Price 表按商品 currency 精准匹配（gallery 不误读 GoldBean）", function()
+  it("Bootstrap 复活商城按 GoodsInfo.Price 的 CurrencyType 键显示编辑器配置的币种", function()
     local cs = {
       GetGoodsInfo = function(_, id)
-        if id == Config.GOODS_ID.COIN_RESPAWN or id == Config.GOODS_ID.KEEP_RESPAWN then
-          return { Price = { GoldBean = 5, GalleryCoin = 100 } }
+        if id == Config.GOODS_ID.COIN_RESPAWN then
+          return { Price = { [0] = 100 } }
+        elseif id == Config.GOODS_ID.KEEP_RESPAWN then
+          return { Price = { [1] = 5 } }
         end
         return nil
       end,
@@ -1019,8 +1021,8 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         preDeathStats = Protocol.normalize_pre_death_stats(nil, zeroPerm, nil),
       })
 
-      assert.are.equal("乐园币复活（100乐园币）", fx.byName.label_coinCardTitle.Text)
-      assert.are.equal("金豆保级复活（5金豆）", fx.byName.label_keepCardTitle.Text)
+      assert.are.equal("立即复活（100乐园币）", fx.byName.label_coinCardTitle.Text)
+      assert.are.equal("保级复活（5金豆）", fx.byName.label_keepCardTitle.Text)
     end)
 
     ClientInit.Destroy()

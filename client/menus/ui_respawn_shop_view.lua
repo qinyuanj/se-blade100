@@ -10,6 +10,7 @@ UiRespawnShopView.__index = UiRespawnShopView
 
 local STYLE = UiStyle.STYLE
 local GOODS_ID = Config.GOODS_ID
+local CURRENCY_LABEL = { gold = "金豆", gallery = "乐园币" }
 
 local SHOP_GOODS_ORDER = {
   GOODS_ID.PERM_LV,
@@ -161,12 +162,12 @@ local SHOP_ITEM_META = {
     cap     = Config.MAX_RESPAWN_CHARMS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.RESPAWN_CHARM],
     isCharm = true,
-    formatLines = function(curInt)
-      local maxCharms = to_int(Config.MAX_RESPAWN_CHARMS)
-      local stepSec = to_int(Config.RESPAWN_CHARM_REDUCTION or 5)
+    formatLines = function(curInt, _, _, respawnCount)
+      local baseSec = to_int(Stats.respawn_wait_seconds(respawnCount, 0))
+      local actualSec = to_int(Stats.respawn_wait_seconds(respawnCount, curInt))
       return
-        string.format("已减等待：%d/%d秒", curInt * stepSec, maxCharms * stepSec),
-        string.format("已购数量：%d/%d张", curInt, maxCharms)
+        string.format("本次等待：%ds（原 %ds）", actualSec, baseSec),
+        string.format("已购数量：%d/%d张", curInt, to_int(Config.MAX_RESPAWN_CHARMS))
     end,
   },
 }
@@ -245,14 +246,15 @@ local function freeze_pre_death_stats(hudStats, permStats, runStats)
   return Protocol.normalize_pre_death_stats(hudStats, permStats, runStats)
 end
 
-local function format_initial_and_predeath(meta, itemCurrent, initStats, preDeathStats)
+local function format_initial_and_predeath(meta, itemCurrent, initStats, preDeathStats, respawnCount)
   if type(meta) ~= "table" or type(meta.formatLines) ~= "function" then
     return "", ""
   end
   return meta.formatLines(
     math.max(0, to_int(itemCurrent)),
     initStats,
-    preDeathStats
+    preDeathStats,
+    respawnCount
   )
 end
 
@@ -268,7 +270,7 @@ local function build_loss_summary(run, heldMeta)
   local growthCount = #parts
   local hasLoss = (growthCount > 0) or (heldMeta ~= nil)
   if not hasLoss then
-    return false, 0, "局内成长均为 0 · 无道具\n无需保级，等待倒计时或直接乐园币复活"
+    return false, 0, "局内成长均为 0 · 无道具\n无需保级，等待倒计时或立即复活"
   end
 
   local growthLine = (growthCount > 0)
@@ -590,7 +592,6 @@ local function apply_top_layout(nodes, m, api, layoutCache)
   relayout_label(layoutCache, "countdownLabel", nodes.countdownLabel, m.midCenterX, m.cdY, m.midColW, m.cdH, m.fsHero, api)
   relayout_label(layoutCache, "countdownSubLabel", nodes.countdownSubLabel, m.midCenterX, m.cdSubY, m.midColW, m.cdSubH, m.fsCdSub, api)
   relayout_label(layoutCache, "respawnTimesLabel", nodes.respawnTimesLabel, m.rightCenterX, m.row1Y, m.rightColW, m.sideRow1H, m.fsSideBody, api)
-  relayout_label(layoutCache, "respawnCountLabel", nodes.respawnCountLabel, m.rightCenterX, m.row2Y, m.rightColW, m.sideRow2H, m.fsSideBadge, api)
 
   set_rect(layoutCache, "progressBg", nodes.progressBg, m.innerW * 0.5, m.progY, m.progW, m.progH, api)
   set_rect(layoutCache, "progressBar", nodes.progressBar, 0, 0, m.progW, m.progH, api)
@@ -857,20 +858,6 @@ local function build_view(self, ctx)
     touchEnabled = false,
   }, api)
 
-  self.nodes.respawnCountLabel = UiStyle.CreateLabel(world, {
-    parent       = topPanel,
-    name         = "label_respawnCount",
-    text         = "减时卡 0/12（已减少 0s）",
-    x            = m.rightCenterX,
-    y            = m.row2Y,
-    w            = m.rightColW,
-    h            = m.sideRow2H,
-    fontSize     = m.fsSideBadge,
-    textColor    = STYLE.RESPAWN_TXT_MUTED_COLOR,
-    hAlign       = hRight,
-    touchEnabled = false,
-  }, api)
-
   local progBg = world:CreateUnit("EUIImage", {
     Parent       = topPanel,
     Name         = "img_respawnProgressBg",
@@ -1104,7 +1091,7 @@ local function build_view(self, ctx)
       color         = STYLE.RESPAWN_BUY_OPEN_BG_COLOR,
       pressColor    = STYLE.RESPAWN_BUY_OPEN_PRESS_COLOR,
       disabledColor = STYLE.RESPAWN_BUY_CAPPED_BG_COLOR,
-      text          = "金豆购买",
+      text          = "购买",
       textColor     = STYLE.RESPAWN_BUY_OPEN_TXT_COLOR,
       fontSize      = m.fsCardBuy,
       onClick       = function()
@@ -1233,7 +1220,7 @@ local function build_view(self, ctx)
   self.nodes.coinTitleLabel = UiStyle.CreateLabel(world, {
     parent       = coinBtn,
     name         = "label_coinCardTitle",
-    text         = "乐园币复活",
+    text         = "立即复活",
     x            = cm.titleX,
     y            = cm.titleY,
     w            = cm.titleW,
@@ -1245,7 +1232,7 @@ local function build_view(self, ctx)
   self.nodes.autoRespawnLabel = UiStyle.CreateLabel(world, {
     parent       = coinBtn,
     name         = "label_autoRespawnStatus",
-    text         = "跳过 0s 等待 · 清空局内成长，保留全部永久强化",
+    text         = "跳过 0s 等待 · 局内成长与道具清零",
     x            = cm.subX,
     y            = cm.subY,
     w            = cm.subW,
@@ -1290,7 +1277,7 @@ local function build_view(self, ctx)
   self.nodes.keepTitleLabel = UiStyle.CreateLabel(world, {
     parent       = keepBtn,
     name         = "label_keepCardTitle",
-    text         = "金豆保级复活",
+    text         = "保级复活",
     x            = km.titleX,
     y            = km.titleY,
     w            = km.titleW,
@@ -1473,10 +1460,6 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   local timesText = string.format("本局已复活 %d 次", respawnCount)
   set_dirty(cache, "timesText", timesText, nodes.respawnTimesLabel, "Text")
 
-  local charmStepSec = to_int(Config.RESPAWN_CHARM_REDUCTION or 5)
-  local countText = string.format("减时卡 %d/%d（已减少 %ds）", charms, to_int(Config.MAX_RESPAWN_CHARMS), charms * charmStepSec)
-  set_dirty(cache, "countText", countText, nodes.respawnCountLabel, "Text")
-
   set_dirty(cache, "isPaused", isPaused, nodes.pauseBanner, "Visible")
   if isPaused then
     local pauseText = string.format("支付中已暂停（%.1fs）· 已取消请点任意处恢复", pauseRemain)
@@ -1527,7 +1510,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   set_dirty(cache, "keepDescText", keepDescText, nodes.keepDescLabel, "Text")
 
   local autoText = string.format(
-    "跳过 %ds 等待 · 清空局内成长，保留全部永久强化",
+    "跳过 %ds 等待 · 局内成长与道具清零",
     displaySec
   )
   set_dirty(cache, "autoText", autoText, nodes.autoRespawnLabel, "Text")
@@ -1541,32 +1524,34 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   end
 
   local getPrice = self.ctx and self.ctx.getGoodsPrice or nil
-  local function resolve_price(goodsId, itemObj, defaultCurrency)
-    if type(itemObj) == "table" and type(itemObj.price) == "number" and itemObj.price > 0 then
-      return to_int(itemObj.price)
+  local function resolve_price(goodsId)
+    if type(getPrice) ~= "function" then
+      return nil
     end
-    if type(getPrice) == "function" then
-      local currency = (type(itemObj) == "table" and itemObj.currency) or defaultCurrency
-      local ok, p = pcall(getPrice, goodsId, currency)
-      if ok and type(p) == "number" and p > 0 then
-        return to_int(p)
-      end
+    local ok, quote = pcall(getPrice, goodsId)
+    if not ok or type(quote) ~= "table" then
+      return nil
     end
-    return nil
+    local amount = to_int(quote.amount)
+    local label = CURRENCY_LABEL[quote.currency]
+    if amount <= 0 or label == nil then
+      return nil
+    end
+    return amount, label
   end
 
   local keepItem = byId[GOODS_ID.KEEP_RESPAWN]
   local keepDisabled = (keepItem and keepItem.disabled == true) or (not isDead)
   set_dirty_disabled(cache, "keepDisabled", keepDisabled, nodes.keepHandle)
-  local keepPrice = resolve_price(GOODS_ID.KEEP_RESPAWN, keepItem, "gold")
-  local keepTitle = keepPrice and string.format("金豆保级复活（%d金豆）", keepPrice) or "金豆保级复活"
+  local keepPrice, keepCurrency = resolve_price(GOODS_ID.KEEP_RESPAWN)
+  local keepTitle = keepPrice and string.format("保级复活（%d%s）", keepPrice, keepCurrency) or "保级复活"
   set_dirty(cache, "keepTitle", keepTitle, nodes.keepTitleLabel, "Text")
 
   local coinItem = byId[GOODS_ID.COIN_RESPAWN]
   local coinDisabled = (coinItem and coinItem.disabled == true) or (not isDead)
   set_dirty_disabled(cache, "coinDisabled", coinDisabled, nodes.coinHandle)
-  local coinPrice = resolve_price(GOODS_ID.COIN_RESPAWN, coinItem, "gallery")
-  local coinTitle = coinPrice and string.format("乐园币复活（%d乐园币）", coinPrice) or "乐园币复活"
+  local coinPrice, coinCurrency = resolve_price(GOODS_ID.COIN_RESPAWN)
+  local coinTitle = coinPrice and string.format("立即复活（%d%s）", coinPrice, coinCurrency) or "立即复活"
   set_dirty(cache, "coinTitle", coinTitle, nodes.coinTitleLabel, "Text")
 
   local effectivePerm = {
@@ -1593,13 +1578,13 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
       set_dirty(cCache, "tierText", meta.effect or "", card.tierLabel, "Text")
 
-      local initText, preDeathText = format_initial_and_predeath(meta, cur, initStats, preDeathStats)
+      local initText, preDeathText = format_initial_and_predeath(meta, cur, initStats, preDeathStats, respawnCount)
       set_dirty(cCache, "totalText", initText, card.totalLabel, "Text")
       set_dirty(cCache, "preDeathText", preDeathText, card.preDeathLabel, "Text")
 
       local capStateKey
       local buyText
-      local price = resolve_price(goodsId, item, "gold")
+      local price, currencyLabel = resolve_price(goodsId)
       if isCapped then
         capStateKey = "capped"
         buyText = "已购满"
@@ -1608,10 +1593,10 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
         buyText = "不可购买"
       elseif price then
         capStateKey = "open"
-        buyText = string.format("%d 金豆购买", price)
+        buyText = string.format("%d %s购买", price, currencyLabel)
       else
         capStateKey = "open"
-        buyText = "金豆购买"
+        buyText = "购买"
       end
       set_dirty_disabled(cCache, "disabled", isDisabled, card.buyHandle)
       set_dirty(cCache, "btnText", buyText, card.buyLabel, "Text")

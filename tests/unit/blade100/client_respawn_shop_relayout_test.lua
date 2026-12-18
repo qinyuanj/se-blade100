@@ -121,7 +121,6 @@ local function assert_respawn_sections_clean(fx, sw, sh, tag)
   local midCd = compute_screen_rect(fx.byName.label_respawnCountdown, fx.rootNode)
   local midSub = compute_screen_rect(fx.byName.label_respawnCountdownSub, fx.rootNode)
   local rightTimes = compute_screen_rect(fx.byName.label_respawnTimes, fx.rootNode)
-  local rightCount = compute_screen_rect(fx.byName.label_respawnCount, fx.rootNode)
   local progRect = compute_screen_rect(fx.byName.img_respawnProgressBg, fx.rootNode)
   local pauseRect = compute_screen_rect(fx.byName.panel_pauseLockBanner, fx.rootNode)
   local pauseInnerRect = compute_screen_rect(fx.byName.panel_pauseLockInner, fx.rootNode)
@@ -131,13 +130,12 @@ local function assert_respawn_sections_clean(fx, sw, sh, tag)
 
   for _, item in ipairs({
     { leftTitle, "title" }, { leftSummary, "summary" }, { midCd, "cd" }, { midSub, "cdSub" },
-    { rightTimes, "times" }, { rightCount, "count" }, { progRect, "prog" }, { pauseRect, "pause" },
+    { rightTimes, "times" }, { progRect, "prog" }, { pauseRect, "pause" },
   }) do
     assert_inside(item[1], topRect, tag .. " top." .. item[2])
   end
   assert.are.equal(0, overlap_area(leftTitle, leftSummary), tag .. " left rows")
   assert.are.equal(0, overlap_area(midCd, midSub), tag .. " mid rows")
-  assert.are.equal(0, overlap_area(rightTimes, rightCount), tag .. " right rows")
   assert.are.equal(0, overlap_area(leftSummary, midCd), tag .. " left vs mid")
   assert.are.equal(0, overlap_area(midCd, rightTimes), tag .. " mid vs right")
   assert.are.equal(0, overlap_area(leftSummary, progRect), tag .. " summary vs prog")
@@ -384,7 +382,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.matches("11%.4s", fx.byName.label_pauseLockText.Text)
     assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
     assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
-    assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("购买", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_LV].Color.r)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].Color.r)
 
@@ -431,7 +429,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.matches("11%.2s", fx.byName.label_pauseLockText.Text)
     assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
     assert.are.equal("已购满", fx.byName["label_shopBtn_" .. GOODS_ID.RESPAWN_CHARM].Text)
-    assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("购买", fx.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_LV].Color.r)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_OPEN_BG_COLOR.r, fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].Color.r)
     assert.matches("冰雪球", fx.byName.label_keepLossSummary.Text)
@@ -514,7 +512,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       Color = fx.env.Color,
       Enums = fx.env.Enums,
       getGoodsPrice = function(goodsId)
-        if goodsId == GOODS_ID.PERM_CNT then return 60 end
+        if goodsId == GOODS_ID.PERM_CNT then return { amount = 60, currency = "gold" } end
         return nil
       end,
     })
@@ -670,54 +668,55 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       return fx
     end
 
-    -- 1) GetGoodsInfo：优先匹配 GoldBean、无优先键时数字键升序排在字符串键前、BuyCoinNum 四舍五入回退
+    local GOLD, GALLERY = 1, 0
+
     local fxPreferred = open_shop_with_commodity_service({
       GetGoodsInfo = function(_, id)
         if id == GOODS_ID.PERM_LV then
-          return { Price = { Other = 999, Coin = 30, GoldBean = 60 } }
+          return { Price = { [GOLD] = 60 } }
         elseif id == GOODS_ID.PERM_CNT then
-          return { Price = { z_cur = 90, a_cur = 45, [1002] = 70, [1001] = 25 } }
+          return { Price = { [GALLERY] = 25.4 } }
         elseif id == GOODS_ID.PERM_SPD then
-          return { BuyCoinNum = 88.4 }
+          return { Price = { GoldBean = 88 }, BuyCoinNum = 88 }
         end
         return nil
       end,
     })
     assert.are.equal("60 金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("25 金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
-    assert.are.equal("88 金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_SPD].Text)
-    assert.are.equal("金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
+    assert.are.equal("25 乐园币购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_SPD].Text)
+    assert.are.equal("购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
     ClientInit.Destroy()
 
     -- 2) GetGoods map 格式回退
     local fxMap = open_shop_with_commodity_service({
       GetGoods = function()
         return {
-          [GOODS_ID.PERM_LV] = { Price = 120 },
-          [GOODS_ID.PERM_CNT] = { Price = { GalleryCoin = 40 } },
+          [GOODS_ID.PERM_LV] = { Price = { [GOLD] = 120 } },
+          [GOODS_ID.PERM_CNT] = { Price = { [GALLERY] = 40 } },
         }
       end,
     })
     assert.are.equal("120 金豆购买", fxMap.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("40 金豆购买", fxMap.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("40 乐园币购买", fxMap.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     ClientInit.Destroy()
 
     -- 3) GetGoods array 格式（ProductId/RawId/GoodsId/Id）回退与未知商品无价格保底
     local fxArr = open_shop_with_commodity_service({
       GetGoods = function()
         return {
-          { ProductId = GOODS_ID.PERM_LV, Price = 55 },
-          { RawId = GOODS_ID.PERM_CNT, Price = { Gold = 65 } },
-          { GoodsId = GOODS_ID.PERM_SPD, BuyCoinNum = 75 },
-          { Id = GOODS_ID.PERM_LEN, Price = { b = 95, a = 85 } },
+          { ProductId = GOODS_ID.PERM_LV, Price = { [GOLD] = 55 } },
+          { RawId = GOODS_ID.PERM_CNT, Price = { [GOLD] = 65 } },
+          { GoodsId = GOODS_ID.PERM_SPD, Price = { [GALLERY] = 75 } },
+          { Id = GOODS_ID.PERM_LEN, Price = { [GOLD] = 85 } },
         }
       end,
     })
     assert.are.equal("55 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
     assert.are.equal("65 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
-    assert.are.equal("75 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_SPD].Text)
+    assert.are.equal("75 乐园币购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_SPD].Text)
     assert.are.equal("85 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
-    assert.are.equal("金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_MOVE].Text)
+    assert.are.equal("购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_MOVE].Text)
   end)
 
   it("D3. 1.2 商城 19 次上限判定（1~18 可购、19/Lv.20 已购满）与满级 Lv.20 极长文案全分辨率零溢宽零重叠", function()
@@ -749,7 +748,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
         preDeathStats = Protocol.normalize_pre_death_stats(nil, perm, nil),
       })
       for _, entry in ipairs(permGoods) do
-        assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. entry.gid].Text, "step=" .. step .. " " .. entry.key .. " should stay buyable")
+        assert.are.equal("购买", fx.byName["label_shopBtn_" .. entry.gid].Text, "step=" .. step .. " " .. entry.key .. " should stay buyable")
       end
     end
 
