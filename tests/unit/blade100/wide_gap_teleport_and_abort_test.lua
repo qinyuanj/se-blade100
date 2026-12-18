@@ -120,7 +120,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
 
     local host3 = FakeHost.new({ start_time = 0.0, seed = 11213 })
     local rt3 = Runtime.new(host3.ports, { aiEnabled = true, targetPopulation = 0 })
-    -- 隔离随机自然补冰，避免 sw_island_nw 恰好刷出稀有冰吸引 bot 偏离本用例要测的多跳串联链路
     rt3.arena.step_ice_refill = function() return 0, false, 0 end
     setup_observer(rt3, host3, -45.0, 0.0, 48.0)
 
@@ -187,7 +186,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
       end
       if (not strippedTeleport) and bx > -18.5 then
         strippedTeleport = true
-        -- 拾取新道具替换传送符（标准玩法规则），模拟起跳前失去传送符
         feed_bot_item(rtA, hostA, eliteAbortL2.userId, HELD_ITEM.POTION)
         assert.are.equal(HELD_ITEM.POTION, rtA:get_player_snapshot(eliteAbortL2.userId).heldItem)
       end
@@ -302,7 +300,6 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_true(bothCommitted, "expected both elite bots to commit to gap_l2_pad_to_throne in LOD0")
 
     host:set_player_position(obs.userId, 90.0, 0.0, 90.0)
-    -- 令 lod2Loser 拾取新道具替换传送符，等待自然 LOD 周期刷新至 LOD2
     feed_bot_item(rt, host, lod2Loser.userId, HELD_ITEM.POTION)
     assert.are.equal(HELD_ITEM.POTION, rt:get_player_snapshot(lod2Loser.userId).heldItem)
     local lod2Ready = false

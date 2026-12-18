@@ -436,7 +436,6 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 804 })
     local rt = Runtime.new(host.ports)
 
-    -- 错开 72 帧（基础转速 75°/s 下精确旋转 180°）使 p1 与 p2 的 0 号刀恒定反向
     rt:on_player_join("p1", "Leader")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
     host:tick_frames(rt, 72, 1 / 30)
@@ -455,7 +454,6 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
 
-    -- 按本帧起点角度错开 0.56m（大于拼刀胶囊间距、小于 0.6m 本体半径）并沿外扫方向分离，确保不拼刀且同帧互砍致死
     local tNow = host.ports.clock.now()
     local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), tNow)
     local dx, dz = math.cos(ang), math.sin(ang)
@@ -753,7 +751,6 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     end
     run_wave(wave2)
 
-    -- 分批离房并跨越 5s 退避窗口，确保同时覆盖 429 异常、两次 force=false 部分失败留存，以及 BindToClose 全量兜底
     host:tick_frames(rt, 155, Config.FIXED_DT)
     for i = 1, 25 do
       local uid = string.format("p%03d", i)

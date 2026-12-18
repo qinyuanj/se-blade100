@@ -103,12 +103,10 @@ local function feed_bot_upgrades(rt, host, botUid, counts, restoreX, restoreY, r
   end
 end
 
--- 通过标准无敌盾 PvP 助手在隔离区将 bot 先全碎刀再精准压至残血（不触碰 Runtime 内部表，不干扰其他玩家位置）
 local function shatter_and_damage_bot(host, rt, botUid, maxTargetHp, restoreX, restoreY, restoreZ)
   local ax, ay, az = 82.0, 0.0, 82.0
   wait_bots_protection_end(host, rt, { { uid = botUid, x = ax, y = ay, z = az } })
 
-  -- 第 1 步：在纯拼刀距离（严格大于 rOut + bodyRadius 绝不伤身）拼碎 bot 全部刀
   local helperId = "shatter_helper"
   rt:on_player_join(helperId, helperId)
   assert.is_true(rt:on_gm_command(helperId, { action = "reset_stats" }, true).ok)
@@ -143,7 +141,6 @@ local function shatter_and_damage_bot(host, rt, botUid, maxTargetHp, restoreX, r
   end
   assert.are.equal(0, rt:get_player_snapshot(botUid).aliveBladeCount, "failed to shatter bot blades")
 
-  -- 第 2 步：在 2s 重铸窗口内用 200 攻（每次恰好扣 200，500 -> 300 -> 100）两刀压血至残血
   assert.is_true(rt:on_gm_command(helperId, { action = "reset_stats" }, true).ok)
   for _ = 1, 19 do
     assert.is_true(rt:on_gm_command(helperId, { action = "upgrade_stat", stat = "lv" }, true).ok)
@@ -177,7 +174,6 @@ local function shatter_and_damage_bot(host, rt, botUid, maxTargetHp, restoreX, r
 end
 
 local function slow_bot_with_snowball(host, rt, botUid, restoreX, restoreY, restoreZ)
-  -- 停放于观察者 (35,0,-35) 的 LOD0 有效视野内且远离刀阵（20m），避免降级为 LOD1 漏扫掉落物
   local ax, ay, az = 55.0, 0.0, -35.0
   local guard = 0
   while guard < 180 do
@@ -326,7 +322,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
       z = -34.5,
     })
     local reachedL2Ice = false
-    -- 王座 L2 同步存在自动补刷稀有冰块；稀有冰按 1.50m 受击半径外扩环绕身位后，预留连破两块王座冰的步进预算
     step_sim_ticks(hostThrone, rtThrone, 360, function()
       local _, y, _ = hostThrone.ports.world.get_player_position(climber.userId)
       if y >= 7.05 and (throneIce.hp or throneIce.maxHp) < throneIce.maxHp then
@@ -354,7 +349,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     })
     wait_bots_protection_end(hostHunt, rtHunt, { { uid = hunter.userId, x = 82.0, y = 0.0, z = 82.0 } })
     feed_bot_upgrades(rtHunt, hostHunt, hunter.userId, { lv = 3, cnt = 2 }, 2.0, 0.0, -31.0)
-    -- 观察者在追猎开始前入场，处于出生保护期不干扰同层追猎目标选择
     setup_observer(rtHunt, hostHunt, 32.0, 0.0, -28.0)
     hostHunt:set_player_position("king_l2", 0.0, SpatialTopology.L2_Y, -7.5)
 
@@ -374,7 +368,6 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     rtDropKill:on_player_join("prey_l0", "PreyL0")
     assert.is_true(rtDropKill:on_gm_command("prey_l0", { action = "reset_stats" }, true).ok)
     assert.is_true(rtDropKill:on_gm_command("prey_l0", { action = "break_all_blades" }, true).ok)
-    -- 让满配假人先削血至残血（100 HP）后清空假人，构造无刀残血猎物
     local dHurt = rtDropKill:on_gm_command("prey_l0", { action = "spawn_dummy", preset = "maxed" }, true)
     assert.is_true(dHurt.ok)
     hostDropKill:set_player_position("prey_l0", -14.0, 0.0, -29.5)

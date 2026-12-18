@@ -956,13 +956,11 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     end
 
     local ok, err = pcall(function()
-      -- 第 1 次查询失败：触发 1 次 GetGoodsInfo + 1 次 GetGoods 回退，并进入 10 次退避冷却
       push_respawn_update()
       assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
       assert.are.equal(1, targetInfoCalls)
       assert.are.equal(1, goodsCalls)
 
-      -- 退避期内的 10 次状态更新均不再重复 pcall 平台服务
       for _ = 1, 10 do
         push_respawn_update()
         assert.are.equal("金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
@@ -970,13 +968,11 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       assert.are.equal(1, targetInfoCalls)
       assert.are.equal(1, goodsCalls)
 
-      -- 冷却结束且平台恢复后，重新查询成功并刷新按钮文案
       ready = true
       push_respawn_update()
       assert.are.equal("5 金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
       assert.are.equal(2, targetInfoCalls)
 
-      -- 命中缓存后不再重复查询平台服务
       push_respawn_update()
       assert.are.equal("5 金豆购买", fx.byName["label_shopBtn_" .. targetGoodsId].Text)
       assert.are.equal(2, targetInfoCalls)

@@ -454,7 +454,6 @@ local function build_category_bag(pool, randFn, forceHeldFirst)
         end
       end
     end
-    -- 限制单袋内连续 upgrade 的最长干旱期（<=5），在不改变袋内精确计数的前提下用 held 置换打断
     local upRun = 0
     local fallbackStart = forceHeldFirst and 2 or 1
     for i = 1, #bag do
@@ -583,7 +582,6 @@ local function pick_held_from_stock(bagState, pState, pool, stockCtx)
   local cursor = pState.heldCursor
   local order = Config.HELD_ITEM_ORDER
 
-  -- 1. 缺额优先：低于 minQuota 且存在当前池中，按相对缺额降序，避开上一件后按强控防干旱与 HELD_ITEM_ORDER 决胜
   local bestDeficitId = nil
   local bestDeficitRatio = -1
   for i = 1, #order do
@@ -615,7 +613,6 @@ local function pick_held_from_stock(bagState, pState, pool, stockCtx)
     return { kind = "held", id = bestDeficitId }
   end
 
-  -- 2. Nominal 准入检查 + 强控防干旱 + 跨步避重复
   if preferCc then
     for idx = cursor, #heldBag do
       local id = heldBag[idx].id
@@ -643,7 +640,6 @@ local function pick_held_from_stock(bagState, pState, pool, stockCtx)
     end
   end
 
-  -- Pass 3: 余袋全达 nominal 时，从序列表挑仍低于 nominal 且填充率最低者（不消耗余袋）
   local bestNomId = nil
   local bestFillRatio = huge
   for i = 1, #order do
@@ -665,7 +661,6 @@ local function pick_held_from_stock(bagState, pState, pool, stockCtx)
     return { kind = "held", id = bestNomId }
   end
 
-  -- Pass 4: 全员已达 nominal，仍优先取余袋中与上次不同的条目
   for idx = cursor, #heldBag do
     if heldBag[idx].id ~= lastHeldId then
       return consume_held_at(bagState, pState, idx)

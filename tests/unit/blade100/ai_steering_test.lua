@@ -412,7 +412,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
       local rng = Rng.new(13111)
       local bot = make_player({ userId = "__bot_ice_rad", health = 100 })
       local botSnap = make_snap(bot, 0.0, -45.0)
-      -- 刻意不手动填 radius，验证 AI 感知层按 kind 自动解析 1.20m / 1.50m
       local hp = (iceKind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
       local ice = {
         id = "ice_probe_" .. iceKind,
@@ -434,7 +433,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
       return out
     end
 
-    -- 近距 2.15m：普通冰处于切向内收环绕带，稀有冰已侵入 1.50m 受击外缘防挤区必须外推拉开（moveX < 0）
     local nearNormal = decide_farm_ice(Config.ICE_KIND.NORMAL, 2.15)
     local nearRare = decide_farm_ice(Config.ICE_KIND.RARE, 2.15)
     assert.is_true(nearNormal.moveX > 0.0, "普通冰 2.15m 仍处于环绕内收带，got moveX=" .. tostring(nearNormal.moveX))
@@ -442,7 +440,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     assert.is_true(nearRare.moveX < 0.0, "稀有冰 2.15m 必须外推避挤，got moveX=" .. tostring(nearRare.moveX))
     assert.is_true(math.abs(nearRare.moveZ) >= 0.45)
 
-    -- 远距 3.20m：普通冰仍在直线接近，稀有冰因受击半径更大已提前切入切向破冰环绕带
     local farNormal = decide_farm_ice(Config.ICE_KIND.NORMAL, 3.20)
     local farRare = decide_farm_ice(Config.ICE_KIND.RARE, 3.20)
     assert.is_true(farNormal.moveX > 0.85, "普通冰 3.20m 应直线逼近，got moveX=" .. tostring(farNormal.moveX))
@@ -489,7 +486,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
       local host = FakeHost.new({ start_time = 0.0, seed = 13113 })
       local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0 })
       rt:on_player_join("real_observer", "Observer")
-      -- 观战真人位于 LOD0 有效视野内且开局处于 5.0s 保护态，同时站位远离目标冰块避免干扰破冰
       host:set_player_position("real_observer", -18.0, Config.SPAWN_DEFAULT_Y, -45.0)
 
       local iceX, iceZ = 6.0, -45.0
@@ -570,7 +566,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     }
 
     for _, c in ipairs(cases) do
-      -- LOD 0：拾取正前方跨底层承重墩的同层掉落物，必须沿期望方向直线前进（无虚拟推斥）
       local now = 32.0
       local rng0 = Rng.new(c.seed)
       local bot0 = make_player({ userId = "__bot_ground_" .. c.name .. "_0", health = 100 })
@@ -599,7 +594,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
         string.format("%s lod=0 不得受底层承重墩虚拟推斥: align=%.3f move=(%.3f, %.3f)", c.name, align0, out0.moveX, out0.moveZ)
       )
 
-      -- LOD 2：同层漫游跨底层承重墩上方同样不得被虚拟推斥偏转
       local rng2 = Rng.new(c.seed + 2)
       local bot2 = make_player({ userId = "__bot_ground_" .. c.name .. "_2", health = 100 })
       local botSnap2 = make_snap(bot2, c.botX, c.botZ, c.botY)
@@ -666,7 +660,6 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
         string.format("%s lod=0 迎面本层立柱必须切向绕开: move=(%.3f, %.3f)", c.name, out0.moveX, out0.moveZ)
       )
 
-      -- LOD 2：同层漫游迎面本层立柱不得直撞柱心（开阔高台切向绕开；紧凑王座台面触发切向或防跌落保护）
       local rng2 = Rng.new(c.seed + 2)
       local bot2 = make_player({ userId = "__bot_pillar_" .. c.name .. "_2", health = 100 })
       local botSnap2 = make_snap(bot2, c.botX, c.botZ, c.botY)

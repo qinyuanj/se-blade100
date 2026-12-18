@@ -154,7 +154,6 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     rt:on_player_join("u1", "Alice")
     rt:on_player_join("u2", "Bob")
 
-    -- 覆盖 GM 沙盒端口（假人、冰块、属性、榜单）、AI 蛋仔步进、道具使用、商城购买、离场与关服刷盘
     local gmIce = rt:on_gm_command("u1", { action = "spawn_ice", kind = "rare" }, true)
     assert.is_true(gmIce.ok)
     local gmDummy = rt:on_gm_command("u1", { action = "spawn_dummy", preset = "normal" }, true)
@@ -220,7 +219,6 @@ describe("blade100 runtime room snapshot (read-only)", function()
     assert.is_true(rt:on_gm_command("p1", { action = "add_kill" }, true).ok)
     assert.is_true(rt:on_gm_command("p1", { action = "add_kill" }, true).ok)
 
-    -- 推进至 AI 蛋仔填房完成（1 真人 + 2 AI 蛋仔 = 目标水位 3）
     host:tick_frames(rt, 90, 1 / 30)
 
     local snap = rt:get_room_snapshot()
@@ -289,7 +287,6 @@ describe("blade100 runtime room snapshot (read-only)", function()
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
 
-    -- 刚出生：仅处于保护状态，非无敌
     local spawnSnap = rt:get_player_snapshot("p1")
     assert.is_true(spawnSnap.isProtected)
     assert.is_false(spawnSnap.isInvulnerable)
@@ -297,12 +294,10 @@ describe("blade100 runtime room snapshot (read-only)", function()
     assert.is_false(spawnSnap.isSlowed)
     assert.is_false(spawnSnap.isSpeedBoosted)
 
-    -- 推进 5s 等待出生保护过期
     host:tick_frames(rt, 155, 1 / 30)
     host:set_player_position("p1", 0.0, 0.0, 30.0)
     host:set_player_position("p2", 4.0, 0.0, 30.0)
 
-    -- p1 释放加速符 + 无敌盾（ADR-0002：无敌与加速可共存且与保护独立）
     assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = Config.HELD_ITEM.SPEED_BOOST }, true).ok)
     assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
     assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD }, true).ok)
@@ -315,7 +310,6 @@ describe("blade100 runtime room snapshot (read-only)", function()
     assert.is_false(invSnap.isStunned)
     assert.is_false(invSnap.isSlowed)
 
-    -- p1 对 p2 施加冰雪球（减速）与震撼弹（眩晕）
     assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = Config.HELD_ITEM.SNOWBALL }, true).ok)
     assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
     assert.is_true(rt:on_gm_command("p1", { action = "give_held_item", itemId = Config.HELD_ITEM.FLASHBANG }, true).ok)
@@ -327,7 +321,6 @@ describe("blade100 runtime room snapshot (read-only)", function()
     assert.is_false(ctrlSnap.isInvulnerable)
     assert.is_false(ctrlSnap.isProtected)
 
-    -- p2 成长 + 持有道具后阵亡并触发支付暂停，验证 deathSnapshot 与掉落物
     assert.is_true(rt:on_gm_command("p2", { action = "upgrade_stat", stat = "lv" }, true).ok)
     assert.is_true(rt:on_gm_command("p2", { action = "upgrade_stat", stat = "lv" }, true).ok)
     assert.is_true(rt:on_gm_command("p2", { action = "give_held_item", itemId = Config.HELD_ITEM.TELEPORT }, true).ok)
@@ -349,7 +342,6 @@ describe("blade100 runtime room snapshot (read-only)", function()
     assert.is_nil(deadP2.deathSnapshot.killStreak)
     assert.is_nil(deadP2.deathSnapshot.isRedName)
 
-    -- 在 p1 身旁刷稀有冰块并满配砍破，验证掉落物出现在快照中且篡改快照不污染内部掉落物
     assert.is_true(rt:on_gm_command("p1", { action = "max_all_stats" }, true).ok)
     local iceRes = rt:on_gm_command("p1", { action = "spawn_ice", kind = "rare" }, true)
     assert.is_true(iceRes.ok)
@@ -400,7 +392,6 @@ describe("blade100 runtime room snapshot (read-only)", function()
     assert.is_not_nil(firstIceId)
     local origIceHp = snap1.iceBlocks[firstIceId].hp
 
-    -- 刻意破坏快照中各层嵌套字段
     snap1.tick = 99999
     snap1.counts.players = 999
     snap1.counts.bots = 999
@@ -474,7 +465,6 @@ describe("blade100 runtime room snapshot (read-only)", function()
     local origBlade1 = botSnap.blades[1]
     local origProtectedEnd = botSnap.protectedEnd
 
-    -- 刻意篡改 spawn_bot 返回表的标量与嵌套字段
     botSnap.health = 1
     botSnap.heldItem = Config.HELD_ITEM.TELEPORT
     botSnap.protectedEnd = 0.0
@@ -498,7 +488,6 @@ describe("blade100 runtime room snapshot (read-only)", function()
     assert.are.equal(origLv, liveSnap.runStats.lv)
     assert.are.equal(origBlade1, liveSnap.blades[1])
 
-    -- 超出 maxBots 上限时保持返回 nil, reason
     local blocked, reason = rt:spawn_bot({ tier = "standard" })
     assert.is_nil(blocked)
     assert.is_string(reason)

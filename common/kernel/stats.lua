@@ -371,7 +371,6 @@ function Stats.apply_upgrade(player, upgradeType, now, opts)
       end
     end
 
-    -- 拾取任意 6 项强化（含刀数+1），若仍有碎刀/受损槽均立即恢复 1 把刀并清重铸计时
     repairedBladeSlot = Stats.repair_one_blade(player)
   end
 

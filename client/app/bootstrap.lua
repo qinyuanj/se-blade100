@@ -38,7 +38,6 @@ local resolve_is_studio = PlatformHost.resolve_is_studio
 
 local _activeSession = nil
 
--- 静态生命周期作用域：Init 帧内同步完成连接挂载与清理注册，永不挂载 Tick。
 local StaticScope = spoke.Epoch.extend("StaticScope", {
   auto_arm_tick_after_init = false,
   constructor = function(self, initFn)
@@ -175,7 +174,6 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
   local createdNodes = {}
   local trackingWorld = make_tracking_world(World, createdNodes)
 
-  -- 初始化与 on_cleanup 销毁回调紧挨成对注册：初始化抛错时仍可逆序回滚该视图及其已创建节点。
   local function mount_panel_view(s, view, initFn)
     local nodeStart = #createdNodes
     local okInit, initErr = pcall(initFn)

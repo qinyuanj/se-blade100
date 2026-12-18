@@ -670,7 +670,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       return fx
     end
 
-    -- 1) GetGoodsInfo：优先匹配 GoldBean、无优先键时数字键升序排在字符串键前、BuyCoinNum 四舍五入回退
     local fxPreferred = open_shop_with_commodity_service({
       GetGoodsInfo = function(_, id)
         if id == GOODS_ID.PERM_LV then
@@ -689,7 +688,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
     ClientInit.Destroy()
 
-    -- 2) GetGoods map 格式回退
     local fxMap = open_shop_with_commodity_service({
       GetGoods = function()
         return {
@@ -702,7 +700,6 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("40 金豆购买", fxMap.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
     ClientInit.Destroy()
 
-    -- 3) GetGoods array 格式（ProductId/RawId/GoodsId/Id）回退与未知商品无价格保底
     local fxArr = open_shop_with_commodity_service({
       GetGoods = function()
         return {

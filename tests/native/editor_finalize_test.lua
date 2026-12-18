@@ -1,5 +1,3 @@
--- editor_finalize 与 editor_cli 的行为测试：editor_finalize 通过注入 fake cli adapter 驱动，
--- fake 的返回值经 editor_cli.parse_json_response 解析，覆盖真实的 JSON 解析路径。
 local dkjson = require("dkjson")
 local editor_cli = require("tools.editor_cli")
 local finalize = require("tools.editor_finalize")
@@ -41,7 +39,6 @@ local function push_ok(data)
   return respond(0, { ok = true, data = data or { deletions_skipped = {} }, meta = { warnings = {} } })
 end
 
--- spec: exe=false / project=false / validate / diffs（按调用顺序）/ push
 local function fake_cli(spec)
   spec = spec or {}
   local calls = { validate = 0, diff = 0, push = 0, push_opts = {}, workspaces = {} }

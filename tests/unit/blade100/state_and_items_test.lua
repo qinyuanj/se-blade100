@@ -323,30 +323,26 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(17.0, pSpawnProt.protectedEnd, 1e-9)
     assert.is_near(Config.BASE_WALK_SPEED, pSpawnProt.stats.walkSpeed, 1e-9)
 
-    -- 无敌盾保留加速符并净化控制、续期不超 15s 上限且不缩短已有更长无敌
     local pBoostShield = make_player("boost_shield")
     pBoostShield.protectedEnd = 13.0
     pBoostShield.slowEnd = 20.0
     pBoostShield.stunEnd = 12.0
     Stats.apply_speed_boost_state(pBoostShield, 10.0, 10.0)
     assert.is_near(20.0, pBoostShield.speedBoostEnd, 1e-9)
-    assert.is_near(6.0, pBoostShield.stats.walkSpeed, 1e-9) -- 加速 x2 与减速 x0.5 抵消
+    assert.is_near(6.0, pBoostShield.stats.walkSpeed, 1e-9)
     Stats.apply_invulnerable_state(pBoostShield, 10.0, 10.0)
     assert.is_near(20.0, pBoostShield.invulnerableEnd, 1e-9)
     assert.are.equal(0.0, pBoostShield.protectedEnd)
     assert.are.equal(0.0, pBoostShield.slowEnd)
     assert.are.equal(0.0, pBoostShield.stunEnd)
     assert.is_near(20.0, pBoostShield.speedBoostEnd, 1e-9)
-    assert.is_near(12.0, pBoostShield.stats.walkSpeed, 1e-9) -- 净化减速后立刻恢复 2x 移速
-    -- 再次续期 10s 封顶 now + 15s = 25s
+    assert.is_near(12.0, pBoostShield.stats.walkSpeed, 1e-9)
     Stats.apply_invulnerable_state(pBoostShield, 10.0, 10.0)
     assert.is_near(25.0, pBoostShield.invulnerableEnd, 1e-9)
-    -- 已有更长无敌（如 30s）不被短续期缩短
     pBoostShield.invulnerableEnd = 30.0
     Stats.apply_invulnerable_state(pBoostShield, 10.0, 10.0)
     assert.is_near(30.0, pBoostShield.invulnerableEnd, 1e-9)
 
-    -- 1.2 恢复刀契约：6 项强化（含 BLADE_COUNT）和拾取主动道具（repairOneBlade=true）均立即恢复 1 把碎刀并清重铸计时
     local pRepairCnt = make_player("repair_cnt")
     pRepairCnt.blades = { 0, 0 }
     pRepairCnt.reforgeEnd = 12.0
@@ -366,7 +362,6 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.same({ 10, 0 }, pRepairHeld.blades)
     assert.are.equal(0.0, pRepairHeld.reforgeEnd)
 
-    -- 废弃强化类型 7/8 不再被 apply_upgrade 接受
     local obsoleteRes = Stats.apply_upgrade(pRepairHeld, 7, 10.0)
     assert.is_false(obsoleteRes.applied)
 

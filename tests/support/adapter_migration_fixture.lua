@@ -1,54 +1,39 @@
--- #155 adapter 改名单一真源：旧→新路径配对供部署迁移回归与仓库契约扫描共用。
--- 旧文件名/旧符号统一带 `se_` / `Se` 前缀；这里只在派生函数中拼接前缀，
--- 避免夹具自身命中“旧命名不得残留”的仓库级契约扫描。
 local M = {}
-
-local LEGACY_FILE_PREFIX = "se_"
-local LEGACY_SYMBOL_PREFIX = "Se"
-
-local function legacy_path(new_path)
-  local dir, base = new_path:match("^(.*)/([^/]+)$")
-  return dir .. "/" .. LEGACY_FILE_PREFIX .. base
-end
-
-local function legacy_symbol(new_symbol)
-  return LEGACY_SYMBOL_PREFIX .. new_symbol
-end
 
 M.ADAPTER_RENAMES = {
   {
-    old = legacy_path("client/app/platform_host.lua"),
+    old = "client/app/se_platform_host.lua",
     new = "client/app/platform_host.lua",
-    legacy_symbol = legacy_symbol("PlatformHost"),
+    legacy_symbol = "SePlatformHost",
   },
   {
-    old = legacy_path("client/world_fx/adapter_common.lua"),
+    old = "client/world_fx/se_adapter_common.lua",
     new = "client/world_fx/adapter_common.lua",
   },
   {
-    old = legacy_path("client/world_fx/fx_port.lua"),
+    old = "client/world_fx/se_fx_port.lua",
     new = "client/world_fx/fx_port.lua",
-    legacy_symbol = legacy_symbol("FxPort"),
+    legacy_symbol = "SeFxPort",
   },
   {
-    old = legacy_path("client/world_fx/visuals_port.lua"),
+    old = "client/world_fx/se_visuals_port.lua",
     new = "client/world_fx/visuals_port.lua",
-    legacy_symbol = legacy_symbol("VisualsPort"),
+    legacy_symbol = "SeVisualsPort",
   },
   {
-    old = legacy_path("client/world_fx/world_adapter.lua"),
+    old = "client/world_fx/se_world_adapter.lua",
     new = "client/world_fx/world_adapter.lua",
-    legacy_symbol = legacy_symbol("WorldAdapter"),
+    legacy_symbol = "SeWorldAdapter",
   },
   {
-    old = legacy_path("client/world_fx/world_port.lua"),
+    old = "client/world_fx/se_world_port.lua",
     new = "client/world_fx/world_port.lua",
-    legacy_symbol = legacy_symbol("WorldPort"),
+    legacy_symbol = "SeWorldPort",
   },
   {
-    old = legacy_path("server/app/host.lua"),
+    old = "server/app/se_host.lua",
     new = "server/app/host.lua",
-    legacy_symbol = legacy_symbol("Host"),
+    legacy_symbol = "SeHost",
   },
 }
 

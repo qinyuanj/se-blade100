@@ -253,7 +253,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     local outProtected = ArenaBotBrain.decide(botSnap, aiState, worldWithIce, now, 0, rng)
     assert.is_true(outProtected.intent == INTENT.FARM_ICE or outProtected.intent == INTENT.LOOT_DROP)
 
-    -- 剩余 0.50s（> 0.25s）：仍处于保护禁战期，不得提前切入接战或猎杀
     bot.protectedEnd = now + 1.5
     local worldFightOnly = make_world({
       snaps = { botSnap, enemySnap },
@@ -263,7 +262,6 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     assert.are_not.equal(INTENT.ENGAGE, outMidProt.intent)
     assert.are_not.equal(INTENT.HUNT_LEADER, outMidProt.intent)
 
-    -- 等待意图最小保持时长（0.75s）后，剩余 0.20s（<= 0.25s）：解锁提前切入接战
     bot.protectedEnd = now + 2.0
     local outPreEnd = ArenaBotBrain.decide(botSnap, aiState, worldFightOnly, now + 1.8, 0, rng)
     assert.are.equal(INTENT.ENGAGE, outPreEnd.intent)

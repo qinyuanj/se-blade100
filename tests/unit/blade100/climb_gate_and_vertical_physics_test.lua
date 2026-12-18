@@ -47,7 +47,6 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
     assert.is_false(host.ports.world.set_climb_enabled(dummyUid, true))
     assert.is_false(dChar.controller.climbEnabled)
 
-    -- 经标准 GM 水位指令自然填房产出 2 只 AI 蛋仔，待出生保护过期后放置到平地冰块旁测试常规破冰/拼刀
     assert.is_true(rt:on_gm_command("p1", { action = "ai_set_target", count = 3 }, true).ok)
     step_sim_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
     assert.is_true(rt:on_gm_command("p1", { action = "ai_set_target", count = 0 }, true).ok)
@@ -61,7 +60,6 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
     assert.is_false(b1Char.controller.states.Climbing)
     assert.are.equal(Config.CLIMB_SPEED, b1Char.controller.climbSpeed)
 
-    -- 推进出生保护自然过期并将两只 Bot 放置于平地常规破冰与拼刀区域（避开高台攀爬墙触发）
     step_sim_ticks(host, rt, 155)
     host:set_player_position(bot1Id, 0.0, 0.0, -34.5)
     host:set_player_position(bot2Id, 2.5, 0.0, -34.5)
@@ -97,7 +95,6 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
 
     rt:on_player_join("caster", "Caster")
     host:set_player_position("caster", 0.0, 0.0, -33.0)
-    -- 自然填房 1 只 AI 蛋仔并等待双方出生保护过期（保持 targetPopulation=2 使 Bot 阵亡后走正常自动复活而非超额淘汰）
     step_sim_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
     local botIds = rt:get_room_snapshot().ai.botIds
     assert.are.equal(1, #botIds)
@@ -139,7 +136,6 @@ describe("按需动态攀爬门控、全生命周期复位与离线三维运动�
     assert.is_false(bChar.controller.states.Climbing)
     assert.is_false(ports.roll_player(botId))
 
-    -- 模拟复活前控制器残留攀爬标志，验证标准自动复活倒计时完成后强制复位为 false
     bChar.controller.climbEnabled = true
     bChar.controller.states.Climbing = true
     local waitTicks = math.ceil((Stats.respawn_wait_seconds(0, 0) + 1.5) * Config.TICK_RATE)

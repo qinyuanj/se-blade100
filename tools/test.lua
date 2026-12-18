@@ -28,7 +28,6 @@ local function detect_auto_jobs()
   local n = tonumber(raw)
   if not n or n < 1 then return 4 end
   n = math.floor(n)
-  -- 逻辑核通常为物理核 2 倍，取 2/3 左右避免超线程争抢导致单核基准变慢
   if n >= 12 then return 8 end
   if n > M.MAX_JOBS then n = M.MAX_JOBS end
   return n
@@ -227,6 +226,11 @@ local function root_files(root, dir, recursive, pattern)
   return files
 end
 
+local DEFAULT_BYTES_PER_MS = 100.0
+local DEFAULT_WEIGHT_OVERRIDES = {
+  ai_perf_bench = 2500,
+}
+
 local function shard_files(root, files, jobs, cache)
   local weighted = {}
   local cache_files = cache and cache.files or nil
@@ -236,9 +240,13 @@ local function shard_files(root, files, jobs, cache)
     if type(cached) == "table" and type(cached.ms) == "number" and cached.ms > 0 then
       w = cached.ms
     else
-      -- 无历史耗时时用文件大小估算，并对已知超重仿真基准给更高初始权重
-      w = (seam.size(root .. "/" .. file) or 0) / 100.0
-      if file:find("ai_perf_bench", 1, true) then w = 2500 end
+      w = (seam.size(root .. "/" .. file) or 0) / DEFAULT_BYTES_PER_MS
+      for token, overrideWeight in pairs(DEFAULT_WEIGHT_OVERRIDES) do
+        if file:find(token, 1, true) then
+          w = overrideWeight
+          break
+        end
+      end
     end
     weighted[#weighted + 1] = { file = file, weight = w }
   end
@@ -292,7 +300,6 @@ local function run_shards(root, tmp_dir, plans, compact, shard_timeout)
   local started = os.clock()
   local items = {}
 
-  -- 最重分片 1..#plans-1 优先在后台拉起，主进程同步执行最轻的最后一片，最大化并行重叠
   local last_idx = #plans
   for i = 1, last_idx - 1 do
     local plan = plans[i]
@@ -366,7 +373,6 @@ local function run_shards(root, tmp_dir, plans, compact, shard_timeout)
   return items
 end
 
--- 判断 -- 之后的透传参数是否全部被 fast_runner 支持
 local function fast_runner_supports_rest(root, rest)
   local i = 1
   while i <= #rest do
@@ -430,7 +436,6 @@ local function run_fast_engine(root, opts, cfg, task, all, child_env)
   local jobs = opts.jobs or (has_filter and 1 or detect_auto_jobs())
   local use_cache = (not opts.no_cache) and (not has_rest)
 
-  -- 若 -- 之后显式指定了文件或目录，直接透传给单进程 fast_runner
   if explicit_target then
     local argv = { lua_exe, runner, "--run=" .. opts.lane }
     if opts.compact then argv[#argv + 1] = "--compact" end
@@ -484,7 +489,6 @@ local function run_fast_engine(root, opts, cfg, task, all, child_env)
     return string.format("%s/shard-%d.lua", report_base, report_seq)
   end
 
-  -- fast 引擎下所有文件各自独立（包括 slow 下使用独立目录的 deploy/sync transport 测试），统一合并进一个并行池
   local all_files = {}
   for _, dir in ipairs(task.ROOT) do
     local found, find_err = root_files(root, dir, recursive, pattern)

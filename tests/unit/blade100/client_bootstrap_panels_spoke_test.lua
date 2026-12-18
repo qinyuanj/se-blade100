@@ -482,7 +482,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     fx.frameSignal:Fire()
     assert.are.equal(0, updateBoardCalls, "关闭期 localUserId 变化也不得解冻完整榜单刷新")
 
-    -- 打开瞬间先触发可见态回调完成同帧同步，再展示最新排名
     renderer.views.hud.ctx.onOpenLeaderboards()
     assert.are.equal(1, openCalls)
     assert.are.equal(1, updateBoardCalls, "打开瞬间须同步最新榜单一次")
@@ -494,7 +493,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal("Hero (你)", fx.byName.label_rowName_2.Text)
     assert.are.equal("我", fx.byName.label_rowTag_2.Text)
 
-    -- 打开期间持续刷新
     local openPayload = Protocol.build_room_leaderboards_payload({
       serverTime = 102.0,
       leaderUserId = "p3",
@@ -510,7 +508,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal("Blade", fx.byName.label_rowName_1.Text)
     assert.are.equal("Hero (你)", fx.byName.label_rowName_2.Text)
 
-    -- 关闭后立即停止后台刷新，迷你榜仍更新
     renderer.views.leaderboard:Close()
     assert.is_false(fx.byName.mask_leaderboards.Visible)
     local beforeClosedMini = miniBoardCalls
@@ -518,7 +515,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(2, updateBoardCalls, "关闭后榜单广播不得再刷新完整榜单")
     assert.is_true(miniBoardCalls > beforeClosedMini, "关闭弹窗后迷你榜须继续更新")
 
-    -- 再次打开仍同帧展示最新榜单且不重复拉取
     renderer.views.hud.ctx.onOpenLeaderboards()
     assert.are.equal(3, updateBoardCalls)
     assert.are.equal("Hero (你)", fx.byName.label_rowName_2.Text)
@@ -1182,7 +1178,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(1, #calls)
     local initialSnap = calls[1].rs
 
-    -- 阵亡等待期无关 hud_stats 变化（榜首、生命、刀数、计时、保护、道具可用性）不得重绘商城
     calls = {}
     local unrelatedHudEvents = 0
     renderer.hud.signals.hudStats:subscribe(function()
@@ -1195,7 +1190,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_true(unrelatedHudEvents >= 4 and unrelatedHudEvents <= 4, "无关状态包须真实送达状态仓，实际: " .. tostring(unrelatedHudEvents))
     assert.are.equal(0, #calls, "阵亡等待期无关 hud_stats 变化须被 RespawnHudMemo 严格截断")
 
-    -- 真实消费字段变化必须准确触发刷新
     local killHud = dead_hud({ killCount = 4 })
     fx.stateSignal:Fire(killHud)
     assert.are.equal(1, #calls)
@@ -1220,7 +1214,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     fx.stateSignal:Fire(dead_hud({ killCount = 4, permRespawnCharmCount = 2 }))
     assert.are.equal(2, #calls, "减时卡数量变化须触发刷新")
 
-    -- 倒计时步进仍经 respawnTick 驱动刷新，不破坏 #151 原地倒计时语义
     calls = {}
     fx.set_time(100.2)
     fx.frameSignal:Fire()
@@ -1300,7 +1293,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are_not.equal(baseMemo, renderer.hud.signals.respawnHudMemo:now(), "原地清除临时移速后商城指纹须更新")
     assert.are.equal(1, #calls, "原地临时移速到期须立即触发商城面板刷新")
 
-    -- 无关 live attr 计时变化仍驱动战斗 HUD 计时信号，但不得重绘商城
     calls = {}
     local timerEvents = 0
     renderer.hud.signals.hudTimersTick:subscribe(function()

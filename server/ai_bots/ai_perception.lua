@@ -540,8 +540,6 @@ local function refresh_reward_prio_map(bot, stats, selfHpRatio)
   rewardPrioMap.blade_count = (maxCnt ~= 0) and maxedPrio or 1.30
 end
 
--- 预计算每格邻居索引表：*_KEYS1 为 1-based（供冰块 SoA 数组直接索引），
--- *_KEYS0 / QUAD_KEYS0 为 0-based（供 SpatialGrid.cells / lens 直接索引）。
 local RING0_KEYS1 = {}
 local RING1_KEYS1 = {}
 local RING2_KEYS1 = {}

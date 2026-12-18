@@ -270,14 +270,12 @@ describe("loot drop pose & matrix composition", function()
     adapter.visuals.step_loot_drop_hover(0.0, 0.0, 0.0)
     fx.worldChildAdded:Fire(drop)
     assert.is_function(attrSignalCb)
-    -- 前 10 帧属性尚未同步：不重复轮询 GetAttribute，即便每帧已覆盖 curCf
     for i = 1, 10 do
       adapter.visuals.step_loot_drop_hover(i * 0.1, 0.0, 0.0)
     end
     assert.are.equal(1, attrCalls)
     assert.is_false(disconnected)
 
-    -- 第 11 帧后属性迟到同步：信号触发解析并立即断连，且使用入队快照精确还原服务端锚点
     currentRewardId = "max_health"
     attrSignalCb("max_health")
     assert.is_true(disconnected)
@@ -314,7 +312,6 @@ describe("loot drop pose & matrix composition", function()
       adapter.visuals.step_loot_drop_hover(i * 0.1, 0.0, 0.0)
     end
     adapter.destroy()
-    -- 1 次来自 track_drop_unit，2 次来自 step 重试，之后永久负缓存
     assert.are.equal(3, attrCalls)
   end)
 

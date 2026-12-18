@@ -1111,14 +1111,12 @@ describe("blade100 client UiRespawnShopView", function()
       pauseRemain = 0.0,
     }
 
-    -- 非暂停状态下点击面板、遮罩、横幅均不得误触取消暂停
     view:UpdateRespawn(rsUnpaused, hudStats)
     env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
     env.byName.scrim_respawn.OnTouchBegan:Fire("p1")
     env.byName.panel_pauseLockBanner.OnClicked:Fire("p1")
     assert.are.equal(0, cancelCount)
 
-    -- 进入支付暂停：横幅可点且提示点任意处恢复
     local rsPaused1 = {
       kind = "respawn_state",
       visible = true,
@@ -1137,17 +1135,14 @@ describe("blade100 client UiRespawnShopView", function()
     assert.matches("12%.3s", env.byName.label_pauseLockText.Text)
     assert.matches("点任意处恢复", env.byName.label_pauseLockText.Text)
 
-    -- 点面板任意位置自动恢复，且等待回包期间连点不重复发送
     env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
     env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
     env.byName.scrim_respawn.OnTouchBegan:Fire("p1")
     assert.are.equal(1, cancelCount)
 
-    -- 显式点击整条暂停横幅或右侧按钮仍可触发恢复（防极端丢包兜底）
     env.byName.panel_pauseLockBanner.OnClicked:Fire("p1")
     assert.are.equal(2, cancelCount)
 
-    -- 收到恢复后的未暂停态并再次进入新一轮暂停：遮罩任意触摸也能再次自动触发一次
     view:UpdateRespawn(rsUnpaused, hudStats)
     local rsPaused2 = {
       kind = "respawn_state",
@@ -1167,7 +1162,6 @@ describe("blade100 client UiRespawnShopView", function()
     env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
     assert.are.equal(3, cancelCount)
 
-    -- 销毁后所有新增触摸/点击连接必须断开
     local panel = env.byName.panel_respawnShop
     local scrim = env.byName.scrim_respawn
     local banner = env.byName.panel_pauseLockBanner

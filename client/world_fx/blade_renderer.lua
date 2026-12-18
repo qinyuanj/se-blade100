@@ -458,7 +458,6 @@ function BladeRenderer:_render_player_blades(snap, renderNow, now)
   local r, g, b = color.r, color.g, color.b
   local thickScale = visual.thicknessScale
 
-  -- 保护态刀阵视觉覆盖与解除前高频离散脉冲（严格遵守 无敌 > 保护，按实时 now 与菲涅尔同帧同步）
   local invulnerableEnd = attrs[ATTR_INVULNERABLE_END]
   local protectedEnd = attrs[ATTR_PROTECTED_END]
   if not (invulnerableEnd ~= nil and invulnerableEnd > stateNow)

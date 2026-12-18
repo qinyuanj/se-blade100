@@ -1,5 +1,3 @@
--- 部署核心：把仓库 client/common/server 三端的 .lua 按不可变计划精确同步到编辑器宿主。
--- 纯逻辑 + 注入 adapter：ctx = { root, ws, fs, finalize, clock }，本模块不直接打印、不碰进程。
 local M = {}
 
 M.REALMS = { "client", "common", "server" }
@@ -8,7 +6,6 @@ local LOG_NAME = "log.txt"
 local LOG_MAX_BYTES = 512 * 1024
 local LOG_MAX_AGE_SEC = 4 * 3600
 
--- 唯一的 .lua 谓词：只看 basename，大小写不敏感，裸 ".lua" 不算。
 local function is_lua(name)
   if type(name) ~= "string" then return false end
   local base = name:match("([^/\\]+)$") or name
@@ -40,7 +37,6 @@ local function set_of(list)
   return set
 end
 
--- 仓库拥有的一级条目：目录全收，文件只收 .lua。
 local function owned(entry)
   return entry.dir == true or is_lua(entry.name)
 end
@@ -114,12 +110,11 @@ local function compare_file(p, fs, rel, src, dst)
   end
 end
 
--- doomed=true 表示宿主同路径（大小写不敏感）已列入删除，按「目标不存在」规划，保证先删后写能收敛。
-local function compare_dir_target(p, fs, t, doomed)
+local function compare_dir_target(p, fs, t, dst_scheduled_for_delete)
   local raw = fs.list_files(t.src)
   if not raw then fail("源目录读不出来: " .. t.src) end
   local src_files = filter_lua(raw)
-  local dst_exists = not doomed and fs.exists(t.dst)
+  local dst_exists = not dst_scheduled_for_delete and fs.exists(t.dst)
   local dst_dir = dst_exists and fs.is_dir(t.dst)
   if dst_exists and not dst_dir then plan_delete(p, t.rel, t.dst, false) end
   if not dst_dir then
@@ -151,8 +146,8 @@ local function compare_dir_target(p, fs, t, doomed)
   if pruned then p.empty_dir_roots[#p.empty_dir_roots + 1] = { src = t.src, dst = t.dst } end
 end
 
-local function compare_file_target(p, fs, t, doomed)
-  local dst_exists = not doomed and fs.exists(t.dst)
+local function compare_file_target(p, fs, t, dst_scheduled_for_delete)
+  local dst_exists = not dst_scheduled_for_delete and fs.exists(t.dst)
   if dst_exists and fs.is_dir(t.dst) then
     plan_delete(p, t.rel .. "/", t.dst, true)
     plan_write(p, "add", t.rel, t.src, t.dst)
@@ -200,7 +195,6 @@ local function build(ctx, clean)
   return p
 end
 
--- 只读规划：不改宿主、不改入参；失败返回 nil, err。
 function M.plan(ctx, opts)
   opts = opts or {}
   local ok, res = pcall(build, ctx, opts.clean == true)
@@ -215,7 +209,6 @@ local function has_exact_dir(fs, parent, name)
   return false
 end
 
--- 自底向上删掉宿主中变空且源侧没有同名（大小写精确）目录的子目录；目标根本身不动。
 local function prune_empty(fs, src, dst)
   for _, entry in ipairs(fs.list_entries(dst)) do
     if entry.dir then
@@ -271,7 +264,6 @@ local function mutate(p, ctx, lines)
     if not ok then fail("写入失败: " .. w.rel .. "（" .. tostring(write_err) .. "）") end
   end
   if #p.writes > 0 then lines[#lines + 1] = "已写入 " .. #p.writes .. " 个文件" end
-  -- 写完整体重算一遍计划，目录与单文件都逐字节对称比对，任何漏写/写坏都在这里暴露。
   verify_after(ctx)
 end
 
@@ -295,7 +287,6 @@ local function inspect_log(ctx, path)
   return { status = "removed", reason = reason, size = size }
 end
 
--- 宿主 log.txt 过大或过旧时顺手删掉；尽力而为，任何异常都只记一行，不影响部署结果与编辑器收尾。
 local function clean_host_log(ctx, lines)
   local ok, res = pcall(inspect_log, ctx, ctx.ws .. "/" .. LOG_NAME)
   if not ok then
@@ -371,7 +362,6 @@ function M.apply(p, ctx, opts)
   return editor_stop(fin, lines, "编辑器收尾", { log_cleanup = log_cleanup })
 end
 
--- 生产 adapter：把共享 seam 原语装成 ctx.fs。
 function M.default_fs()
   local seam = require("tools.seam")
   return {

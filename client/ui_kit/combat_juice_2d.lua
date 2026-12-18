@@ -283,9 +283,10 @@ function CombatJuice2D:trigger_damage_vignette(ev)
     if len > 1e-6 then
       local nx = dx / len
       local nz = dz / len
-      -- hitDir 由攻击者指向受击者，来向取反；EggyUI 屏幕 +X 向右、+Y 向上（对应世界 -Z）
-      local inScreenX = -nx
-      local inScreenY = nz
+      local incomingWorldX = -nx
+      local incomingWorldZ = -nz
+      local inScreenX = incomingWorldX
+      local inScreenY = -incomingWorldZ
       bias.right  = 0.65 + 0.35 * max(0, inScreenX)
       bias.left   = 0.65 + 0.35 * max(0, -inScreenX)
       bias.top    = 0.65 + 0.35 * max(0, inScreenY)

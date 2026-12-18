@@ -249,7 +249,6 @@ describe("blade100 HudController reactive session store signals", function()
     local afterBaseNotify = notifyCount
     assert.is_true(afterBaseNotify >= 1)
 
-    -- 无关字段变化不改变指纹也不触发订阅
     hud:on_state_message(hud_payload({
       isLeader = true,
       health = 10,
@@ -267,7 +266,6 @@ describe("blade100 HudController reactive session store signals", function()
     assert.are.equal(baseMemo, memo:now(), "无关 hud_stats 变化不得改变 respawnHudMemo")
     assert.are.equal(afterBaseNotify, notifyCount, "无关 hud_stats 变化不得触发 respawnHudMemo 订阅")
 
-    -- 真实消费字段变化逐一改变指纹
     local function expect_change(label, overrides)
       local prev = memo:now()
       hud:on_state_message(hud_payload(overrides))
@@ -349,13 +347,11 @@ describe("blade100 HudController reactive session store signals", function()
       [Config.ATTRS.STUN_END] = 0.0,
       [Config.ATTRS.REFORGE_END] = 0.0,
     }
-    -- 仍在减速窗口内：临时移速标记不变，无关 live attr 变化不得触发商城指纹更新
     hud:step_frame(100.5, 0.5, liveAttrs, "p1")
     assert.is_true(hud.signals.hudStats:now().isSlowed)
     assert.are.equal(base, memo:now(), "临时移速仍生效时不得重复更新指纹")
     assert.are.equal(baseNotify, notifyCount)
 
-    -- 原地推进导致减速到期：消费字段 isSlowed/slowRemain 变为 false/0，指纹须立即更新
     hud:step_frame(102.5, 2.0, liveAttrs, "p1")
     assert.is_false(hud.signals.hudStats:now().isSlowed)
     assert.is_near(0.0, hud.signals.hudStats:now().slowRemain, 1e-9)
@@ -363,7 +359,6 @@ describe("blade100 HudController reactive session store signals", function()
     assert.are.equal(baseNotify + 1, notifyCount)
     hud:destroy()
 
-    -- 离线 step 原地推进倒计时同样触发指纹更新
     local offline = HudController.new({ localUserId = "p2" })
     local offlineMemo = offline.signals.respawnHudMemo
     local offlineNotify = 0

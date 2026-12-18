@@ -4,10 +4,11 @@ local M = {}
 
 M.CONFIG_FILE = ".eggy-workspace"
 
+local UTF8_BOM = "\239\187\191"
+
 local function parse_config(body)
   if body == nil or body == "" then return nil end
-  -- 兼容 Windows 编辑器可能写入的 UTF-8 BOM。
-  body = body:gsub("^\239\187\191", "")
+  body = body:gsub("^" .. UTF8_BOM, "")
   for line in (body .. "\n"):gmatch("(.-)\n") do
     local trimmed = line:gsub("^%s+", ""):gsub("%s+$", "")
     if trimmed ~= "" and trimmed:sub(1, 1) ~= "#" then

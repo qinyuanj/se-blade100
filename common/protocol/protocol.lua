@@ -500,7 +500,6 @@ function Protocol.is_nonzero_vec3(v)
   return v ~= nil and ((v.x or 0.0) ~= 0.0 or (v.y or 0.0) ~= 0.0 or (v.z or 0.0) ~= 0.0)
 end
 
--- 合成 Translate(x,y,z) * RotY(yaw) * RotRest * Translate(-px,-py,-pz) 的 12 分量矩阵（零表分配）
 function Protocol.compose_yaw_rest_components(
   x, y, z, yaw, yawSign,
   a00, a01, a02, a10, a11, a12, a20, a21, a22,
@@ -1035,6 +1034,45 @@ function Protocol.parse_room_leaderboards_payload(payload)
     return nil
   end
   return payload
+end
+
+function Protocol.build_respawn_hud_memo(hs)
+  if type(hs) ~= "table" then
+    return ""
+  end
+  local hasRun = type(hs.runStats) == "table"
+  local run = hasRun and hs.runStats or false
+  local hasPerm = type(hs.permStats) == "table"
+  local perm = hasPerm and hs.permStats or false
+  local hasTempSpeedMod = (hs.isSlowed == true)
+    or ((tonumber(hs.slowRemain) or 0) > 0)
+    or (hs.isSpeedBoosted == true)
+    or ((tonumber(hs.speedBoostRemain) or 0) > 0)
+  local heldToken = (hs.heldItem == nil) and "<nil>" or tostring(hs.heldItem)
+  local charmToken = (hs.permRespawnCharmCount == nil) and "<nil>" or tostring(hs.permRespawnCharmCount)
+  return string.format(
+    "%s|%s|%d:%s,%s,%s,%s,%s,%s|%d:%s,%s,%s,%s,%s,%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d",
+    tostring(hs.killCount or 0),
+    heldToken,
+    hasRun and 1 or 0,
+    tostring(run and run.lv or 0), tostring(run and run.cnt or 0), tostring(run and run.spd or 0),
+    tostring(run and run.len or 0), tostring(run and run.move or 0), tostring(run and run.hp or 0),
+    hasPerm and 1 or 0,
+    tostring(perm and perm.lv or 0), tostring(perm and perm.cnt or 0), tostring(perm and perm.spd or 0),
+    tostring(perm and perm.len or 0), tostring(perm and perm.move or 0), tostring(perm and perm.hp or 0),
+    charmToken,
+    tostring(hs.deathId or ""),
+    tostring(hs.bladeLevel or ""),
+    tostring(hs.bladeMaxDur or ""),
+    tostring(hs.bladeCount or ""),
+    tostring(hs.bladeSpeedDeg or ""),
+    tostring(hs.bladeLength or ""),
+    tostring(hs.walkSpeed or ""),
+    tostring(hs.moveSteps or ""),
+    tostring(hs.maxHealth or ""),
+    tostring(hs.hpSteps or ""),
+    hasTempSpeedMod and 1 or 0
+  )
 end
 
 return Protocol

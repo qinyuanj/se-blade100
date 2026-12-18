@@ -141,7 +141,6 @@ describe("Arena 门面：冰块子域（高阶周期步进、空间网格、破�
       end
     end
 
-    -- 推进时间超过 L0/POI 闲置 TTL 且移除附近玩家，单次高阶步进应同时完成闲置回收与补齐
     userCtx.alive = {}
     local spawnedLater, triggeredLater, recycledLater = run_ice_refill_cycle(
       arena, 2, get_alive, rand, 60.0, on_spawn, on_removed, userCtx
@@ -293,7 +292,6 @@ describe("Arena 门面：冰块子域（高阶周期步进、空间网格、破�
     local drops = arena:get_drop_view()
     assert.are.equal(drop, drops[drop.id])
 
-    -- 缺少预设奖励时内部自动抽样兜底，不暴露低阶 roll_ice_drop
     local fallbackIce = {
       kind = Config.ICE_KIND.RARE,
       x = -14.0,
@@ -324,7 +322,6 @@ describe("Arena 门面：冰块子域（高阶周期步进、空间网格、破�
       end
     end
 
-    -- 1. 无局内成长且非终结红名 -> 0 件掉落，返回空表且不触发回调
     local emptyVictim = {
       userId = "v_empty",
       runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
@@ -336,7 +333,6 @@ describe("Arena 门面：冰块子域（高阶周期步进、空间网格、破�
     assert.are.equal(0, cbCtx.groundCalls)
     assert.are.equal(0, #cbCtx.spawned)
 
-    -- 2. 终结红名：局内成长最多 3 件 + 额外 3 件随机强化，共 6 件，均带 KILL_PICKUP_LOCK_SEC 与 DROP_TTL_SEC
     local redVictim = {
       userId = "v_red",
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
@@ -360,7 +356,6 @@ describe("Arena 门面：冰块子域（高阶周期步进、空间网格、破�
       assert.is_near(20.0 + Config.DROP_TTL_SEC, d.expireAt, 1e-9)
     end
 
-    -- 3. 假人豁免终结额外掉落并标记 fromDummy = true
     local dummyVictim = {
       userId = "dummy_1",
       runStats = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
@@ -420,7 +415,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
   end)
 
   it("加权洗牌袋：单周期内类别与持有道具严格无放回精确配比，跨袋边界防连重且连重率极低", function()
-    -- 1. 类别洗牌袋精确配比（normal: 37/13, rare: 17/8, rare_high: 16/9）
     local bagCat = Spawner.new_drop_bag()
     local rngCat = Rng.new(9101)
     local catExpect = {
@@ -442,7 +436,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       assert.are.equal(spec.held, held)
     end
 
-    -- 2. 持有道具洗牌袋在单周期内严格无放回精确分布（1.2 六主动道具，每袋总权 25）
     local heldCycleSpecs = {
       {
         poolKey = "normal", kind = Config.ICE_KIND.NORMAL, anchor = nil, len = 25,
@@ -471,7 +464,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       end)
     end
 
-    -- 3. 跨袋边界防连重 + 1000 次连续抽取极低连重率（远低于纯独立随机约 31.3%）
     make_forced_held_pool("normal", function()
       local bag = Spawner.new_drop_bag()
       local rng = Rng.new(9103)
@@ -575,11 +567,9 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
         and nom100.InvulnerableShield >= nom100.Flashbang
     )
 
-    -- 直接测试 stockCtx 优先级：缺额最大优先，避开上一件后再按 HELD_ITEM_ORDER
     make_forced_held_pool("normal", function()
       local bag = Spawner.new_drop_bag()
       local rng = Rng.new(9201)
-      -- 预先消耗部分袋后构造 Teleport 缺额最大但等于 lastHeldId、Snowball 同样满缺额的情况
       bag.lastHeldId = Config.HELD_ITEM.TELEPORT
       local stockCtx = {
         counts = { Teleport = 0, Snowball = 0, Potion = 2, Flashbang = 2, SpeedBoost = 2, InvulnerableShield = 2 },
@@ -589,7 +579,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       local picked = Spawner.roll_ice_drop_stateful(bag, Config.ICE_KIND.NORMAL, rng.nextFloat, nil, stockCtx)
       assert.are.equal(Config.HELD_ITEM.SNOWBALL, picked.id)
 
-      -- 所有在场库存接近/超过 nominal，仅 Flashbang 低于 nominal，验证不会盲目刷出超标 Teleport
       local bag2 = Spawner.new_drop_bag()
       local stockCtxNom = {
         counts = { Teleport = 8, Snowball = 8, Potion = 7, Flashbang = 2, SpeedBoost = 7, InvulnerableShield = 7 },
@@ -600,13 +589,12 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       assert.are.equal(Config.HELD_ITEM.FLASHBANG, pickedNom.id)
     end)
 
-    -- 结合 Arena:step_ice_refill 与地面 worldDrops 的联动：地上已有超额 Teleport/Snowball 时，新刷冰块优先补足 Potion/Flashbang
     make_forced_held_pool("normal", function()
       make_forced_held_pool("rare", function()
         make_forced_held_pool("rare_high", function()
           local arena = CombatArena.new()
           local rng = Rng.new(9202)
-          local target = Spawner.target_ice_count(4) -- 64
+          local target = Spawner.target_ice_count(4)
           local _, nom = Spawner.compute_held_quotas(target)
           for i = 1, nom.Teleport + 2 do
             arena:spawn_drop({
@@ -673,11 +661,9 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     local bDamaged = add_test_block("ice_dmg", Config.ICE_KIND.NORMAL, 60.0, SpatialTopology.L0_Y, 0.0, 20, 30, 0.0, false)
     local bGm = add_test_block("gm_ice_1", Config.ICE_KIND.RARE, 70.0, SpatialTopology.L1_Y, 0.0, 80, 80, 0.0, true)
 
-    -- 34.9s 时全部未超时
     assert.are.equal(0, IceField.recycle_idle(field, 34.9, {}))
     assert.are.equal(5, field.count)
 
-    -- 35.0s：有玩家恰好距 L1 冰块 14.0m 时（<=14m），L1 被保护不回收，仅 L2 被回收
     local removed35 = {}
     local n35 = IceField.recycle_idle(field, 35.0, {
       { x = bL1.x + 14.0, y = SpatialTopology.L1_Y, z = bL1.z },
@@ -694,7 +680,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     end
     assert.is_nil(bL2._gridKey)
 
-    -- 玩家退至 14.1m（>14m），L1 立即允许回收；此时 44.9s 下 L0 仍未满 45s
     local n44 = IceField.recycle_idle(field, 44.9, {
       { x = bL1.x + 14.1, y = SpatialTopology.L1_Y, z = bL1.z },
     })
@@ -702,7 +687,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     assert.is_nil(field.blocks["ice_l1"])
     assert.is_not_nil(field.blocks["ice_l0"])
 
-    -- 45.0s：L0 到期回收；残血冰块与 GM 冰块直到 100s 仍豁免
     assert.are.equal(1, IceField.recycle_idle(field, 45.0, {}))
     assert.is_nil(field.blocks["ice_l0"])
     assert.are.equal(0, IceField.recycle_idle(field, 100.0, {}))
@@ -710,7 +694,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     assert.is_not_nil(field.blocks["gm_ice_1"])
     assert.are.equal(2, field.count)
 
-    -- 单周期上限 6 个与最老优先排序（spawnTime 升序，同时间按 id 字典序升序），并清理 hitCooldowns
     local capField = IceField.new()
     for i = 1, 10 do
       local id = "ice_c_" .. string.format("%02d", i)
@@ -759,7 +742,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
       return b
     end
 
-    -- 1. L0 玩家正处于 L1 POI 冰块正下方（XZ 距离 0m，高度差 3.6 > MAX_HEIGHT_DIFF），不阻挡回收
     add_poi("poi_l1_a")
     local nBelow = IceField.recycle_idle(field, 35.0, {
       { x = -22.0, y = SpatialTopology.L0_Y, z = -22.0 },
@@ -767,7 +749,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     assert.are.equal(1, nBelow)
     assert.is_nil(field.blocks["poi_l1_a"])
 
-    -- 2. 同层 L1 玩家距冰块 13.5m（<= 14m 且同层），正常阻挡回收；退至 14.5m 后允许回收
     add_poi("poi_l1_b")
     local nSameLayerNear = IceField.recycle_idle(field, 35.0, {
       { x = -22.0 + 13.5, y = SpatialTopology.L1_Y, z = -22.0 },
@@ -786,10 +767,8 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     local host = FakeHost.new({ start_time = 0.0, seed = 9301 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "Observer")
-    -- 将观察者放在东南外环角落，远离中心 L1/L2 POI（>14m）
     host:set_player_position("p1", 86.0, 0.0, 86.0)
 
-    -- t=2.0s 首次补刷生成 POI 冰块
     host:tick_frames(rt, 60, 1 / 30)
     local initialPoiIds = {}
     for id, b in pairs(host:get_ice_blocks()) do
@@ -799,13 +778,11 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     end
     assert.is_true(#initialPoiIds > 0)
 
-    -- 先补满若干周期使 L1/L2 与 L0 冰块稳定在场
     for _ = 1, 5 do
       host:tick_frames(rt, 60, 1 / 30)
     end
     local fxBefore = #host:get_fx_batches()
 
-    -- 推进 36s（超过 POI 35s TTL），观察至少有首批 POI 冰块被静默替换，且零破冰/掉落 FX
     host:tick_frames(rt, 36 * 30, 1 / 30)
     local curBlocks = host:get_ice_blocks()
     local survivedCount = 0
@@ -843,7 +820,6 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
             totalHeld = totalHeld + 1
           end
         end)
-        -- 模拟玩家定期消耗部分全场冰块以持续触发多轮补给
         if step % 3 == 0 then
           local blocks = arena:get_ice_view()
           local ids = {}
@@ -943,7 +919,6 @@ describe("稀有冰块受击半径对齐（1.50m）与权威破冰行为", funct
       assert.is_near(0.60, p.stats.bodyRadius, 1e-9)
       assert.is_near(2.50, p.stats.bladeLength, 1e-9)
 
-      -- 玩家立于 L0 开阔区 (0, 0, -45)，rOut = 3.10m；冰块置于 d = 4.45m ∈ (4.30m, 4.60m]
       host:set_player_position("p_ring", 0.0, Config.SPAWN_DEFAULT_Y, -45.0)
       local ice = rt.arena:spawn_gm_ice(iceKind, 4.45, Config.SPAWN_DEFAULT_Y, -45.0, host.ports.clock.rand, 0.0)
       local iceId = ice.id
@@ -988,8 +963,6 @@ describe("稀有冰块受击半径对齐（1.50m）与权威破冰行为", funct
     local ice = rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, iceX, Config.SPAWN_DEFAULT_Y, iceZ, host.ports.clock.rand, 0.0)
     local iceId = ice.id
 
-    -- 稀有冰块视觉/物理半宽 1.40m，蛋仔体半径 0.60m：
-    -- 正平边外缘圆心距 = 2.00m；四角外缘圆心距 = sqrt(1.4^2 + 1.4^2) + 0.60 ≈ 2.58m
     local cornerOffset = 1.40 + 0.60 / math.sqrt(2.0)
     local waypoints = {
       { name = "east_flat", x = iceX + 2.00, z = iceZ },
@@ -1002,7 +975,6 @@ describe("稀有冰块受击半径对齐（1.50m）与权威破冰行为", funct
       { name = "se_corner", x = iceX + cornerOffset, z = iceZ + cornerOffset },
     }
 
-    -- 依次贴着每个正平边与四角外缘挥刀，验证每个方位均可稳定命中（含至少 1 次扣血或破冰）
     local dt = Config.FIXED_DT
     local hitWaypoints = 0
     for wi = 1, #waypoints do

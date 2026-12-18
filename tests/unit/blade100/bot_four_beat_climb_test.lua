@@ -97,7 +97,6 @@ local function grant_bot_red_name(host, rt, botUid, restoreX, restoreY, restoreZ
     end
     rt:on_player_leave(fodderId)
   end
-  -- 清除靶子阵亡留在隔离区的掉落物
   for _, dropId in ipairs(rt.arena:collect_drop_ids(function(d)
     return math.abs((d.x or 0.0) - arenaX) < 15.0 and math.abs((d.z or 0.0) - arenaZ) < 15.0
   end)) do
@@ -474,7 +473,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     wait_bot_protection_end(host, rt, bot.userId, 82.0, 0.0, 82.0)
     feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.TELEPORT, nil)
     assert.are.equal(Config.HELD_ITEM.TELEPORT, rt:get_player_snapshot(bot.userId).heldItem)
-    -- 等待保护期后重新令 prey 全碎刀，避免 2s 重铸干扰追猎目标优先级
     assert.is_true(rt:on_gm_command("prey", { action = "break_all_blades" }, true).ok)
     host:set_player_position(bot.userId, 0.0, 0.0, -30.2)
     local bChar = host:get_character(bot.userId)
@@ -875,7 +873,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local host = FakeHost.new({ start_time = 0.0, seed = 11095 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0 })
 
-    -- 1. 真人玩家仅开启 ClimbEnabled + 贴墙 Move（不跳）可直接爬上段 1
     rt:on_player_join("human_climber", "Human")
     host:set_player_position("human_climber", 0.0, 0.0, -29.3)
     host.ports.world.move_player("human_climber", 0.0, 1.0)
@@ -886,7 +883,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local _, humanY = host.ports.world.get_player_position("human_climber")
     assert.is_true(humanY >= 1.75, "human player should climb seg1 via wall push alone, got y=" .. tostring(humanY))
 
-    -- 2. 服务端虚拟单位仅开启 ClimbEnabled + 贴墙 Move（不跳）在段 1 与段 2 均零抬升（复现真机 Sim-to-Real 缺陷）
     host.ports.world.create_bot_unit("__bot_nojump_probe", "Probe", 0.0, 0.0, -29.3)
     host.ports.world.configure_character("__bot_nojump_probe")
     assert.is_true(host.ports.world.set_climb_enabled("__bot_nojump_probe", true))
@@ -907,7 +903,6 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local _, probeSeg2Y = host.ports.world.get_player_position("__bot_nojump_probe")
     assert.is_near(1.8, probeSeg2Y, 1e-2, "virtual bot must NOT gain height on seg2 without Jump()")
 
-    -- 3. 修复后的 AI 蛋仔在段 1 与段 2 均主动发出原生 Jump()，并周期性刷新 move_player 顺利登顶
     host:set_player_position("human_climber", 28.0, 0.0, -35.0)
     spawn_high_value_drop(rt, host, 0.0, SpatialTopology.L1_Y, -21.5, "upgrade", "blade_level")
 
@@ -959,10 +954,9 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     local AiConfig = require("server.ai_bots.ai_config")
     local Rng = require("server.core.api").Rng
 
-    -- 1. 锁定 CLIMB_JUMP_TRIGGER_DIST (0.95m) 与 CLIMB_JUMP_COOLDOWN_SEC (0.55s)
     local rng = Rng.new(11099)
     local st = ArenaBotBrain.create_state("__bot_jump_contract", "elite", "farmer", rng)
-    local portal = SpatialTopology.CLIMB_PORTALS[1] -- outerCoord=-29.0, normalZ=+1
+    local portal = SpatialTopology.CLIMB_PORTALS[1]
     st.climbPhase = AiConfig.CLIMB_PHASE.APPROACH
     st.climbSlot = portal.slotIndex
     st.climbPortal = portal
@@ -981,23 +975,18 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
       lastMoveX = 0.0,
       lastMoveZ = 1.0,
     }
-    -- 距外墙 1.00m (> 0.95m)：不触发起跳（同时锁住上界变异 0.95 -> 1.05）
     local dFar = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -30.00, bodyRadius = 0.6 }, st, nil, 10.0)
     assert.is_false(dFar.wantJump, "must not trigger climb jump beyond CLIMB_JUMP_TRIGGER_DIST")
 
-    -- 距外墙 0.90m (<= 0.95m)：立即触发起跳（锁住下界变异 0.95 -> 0.50）
     local dNear = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.90, bodyRadius = 0.6 }, st, nil, 10.10)
     assert.is_true(dNear.wantJump, "must trigger climb jump within CLIMB_JUMP_TRIGGER_DIST")
 
-    -- +0.20s (< 0.55s) 冷却期内禁止连跳
     local dCooldown = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.85, bodyRadius = 0.6 }, st, nil, 10.30)
     assert.is_false(dCooldown.wantJump, "must respect CLIMB_JUMP_COOLDOWN_SEC")
 
-    -- +0.60s (>= 0.55s) 冷却就绪后允许再次起跳
     local dReady = ArenaBotBrain.decide({ userId = botStub.userId, player = botStub, x = 0.0, y = 0.0, z = -29.85, bodyRadius = 0.6 }, st, nil, 10.70)
     assert.is_true(dReady.wantJump, "must allow climb jump once CLIMB_JUMP_COOLDOWN_SEC elapsed")
 
-    -- 2. 锁定攀爬续推期在完全同向 (dot=1.0)、无门控变化、无跳跃时每 CLIMB_MOVE_REFRESH_TICKS 刷新 move_player
     local host = FakeHost.new({ start_time = 0.0, seed = 11100 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0 })
     local bot = rt:spawn_bot({ tier = "elite", archetype = "scavenger", x = 0.0, y = 0.0, z = -30.0 })

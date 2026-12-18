@@ -105,7 +105,6 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(3, p1Init.stats.bladeLevel)
     assert.are.equal(700, p1Init.stats.maxHealth)
 
-    -- 清除出生保护并在无刀态受伤（同时触发重铸倒计时），验证 hp 升级等额加血、修 1 把刀并取消重铸
     assert.is_true(rt:on_gm_command("p1", { action = "reset_stats" }, true).ok)
     local hpBeforeUp = damage_player_via_dummy(rt, host, "p1", "normal", 10)
     local beforeUpSnap = rt:get_player_snapshot("p1")
@@ -147,7 +146,6 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(200, p1Max.blades[1])
     assert.is_true(Geometry.angle_diff(thetaBeforeMax, Geometry.base_angle(read_char_anchor(char1), nowBeforeMax)) < 1e-6)
 
-    -- 满配后全碎并承伤 >= 600，验证满级溢出 20% MaxHP (=480) 回血与修 1 把满攻刀
     local hpBeforeOverflow = damage_player_via_dummy(rt, host, "p1", "maxed", 600)
     local ovRes = rt:on_gm_command("p1", { action = "upgrade_stat", stat = "lv" }, true)
     assert.is_true(ovRes.ok)
@@ -157,7 +155,6 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(1, p1Ov.aliveBladeCount)
     assert.are.equal(200, p1Ov.blades[1])
 
-    -- 施加加速、减速、眩晕后验证 reset_stats 清空全部战斗状态与 runStats、保留 permStats、满血满刀且相位连续
     rt:on_player_join("caster_reset", "CasterReset")
     host:set_player_position("p1", 0.0, 2.0, 30.0)
     host:set_player_position("caster_reset", 6.0, 2.0, 30.0)
@@ -192,7 +189,6 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.same({ 30, 30, 30 }, p1Reset.blades)
     assert.is_true(Geometry.angle_diff(thetaBeforeReset, Geometry.base_angle(read_char_anchor(char1), nowBeforeReset)) < 1e-6)
 
-    -- 验证 apply_shield 后 reset_stats 同步清除无敌状态
     assert.is_true(rt:on_gm_command("p1", { action = "apply_shield" }, true).ok)
     assert.is_true(rt:get_player_snapshot("p1").invulnerableEnd > host.ports.clock.now())
     assert.is_true(rt:on_gm_command("p1", { action = "reset_stats" }, true).ok)
@@ -236,7 +232,6 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal("invalid_arg", rClearHeld.reason)
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
 
-    -- 清除出生保护后由临时施法者施加冰雪球减速与震撼弹眩晕，再验证 apply_shield 净化并叠加封顶 15s
     assert.is_true(rt:on_gm_command("p1", { action = "reset_stats" }, true).ok)
     rt:on_player_join("caster_ctrl", "CasterCtrl")
     host:set_player_position("p1", 0.0, 2.0, 30.0)
@@ -544,7 +539,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local dNormUid = dNormRes.dummyId
     local dNormChar = host:get_character(dNormUid)
 
-    -- 3.5m 为纯拼刀不伤身距离，逐帧推进直至首次拼刀碎裂 1 把假人刀并扣减 op 对应耐久 10
     host:set_player_position("op", 0.0, 2.0, 30.0)
     host:set_player_position(dNormUid, 3.5, 2.0, 30.0)
     local clashed = false
@@ -572,7 +566,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local dZeroUid = dZeroRes.dummyId
     assert.are.equal(Config.BASE_MAX_HEALTH, rt:get_player_snapshot(dZeroUid).health)
 
-    -- 满配单刀伤害 200：首刀扣 200（500 -> 300），紧邻下帧触发 HitGuard 零伤害，冷却后补两刀击杀并清理实体
     local ang1 = Geometry.base_angle(read_char_anchor(opChar), host.ports.clock.now() + 1 / 60)
     host:set_player_position("op", 3.5, 7.2, -3.5)
     host:set_player_position(dZeroUid, 3.5 + 2.0 * math.cos(ang1), 7.2, -3.5 + 2.0 * math.sin(ang1))
@@ -602,7 +595,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_nil(host:get_character(dZeroUid))
     assert.are.equal(1, rt:get_room_snapshot().counts.players)
 
-    -- 击杀拥有局内成长的 maxed 假人：掉落击杀强化掉落物并立即销毁假人实体
     assert.is_true(rt:on_gm_command("op", { action = "apply_shield" }, true).ok)
     local dMaxRes = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
     assert.is_true(dMaxRes.ok)
@@ -745,7 +737,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(rt:on_gm_command("op", { action = "max_all_stats" }, true).ok)
     assert.is_true(rt:on_gm_command("op", { action = "apply_shield" }, true).ok)
 
-    -- 击杀拥有局内成长的 maxed 假人生成假人掉落物，验证 reset_sandbox 将其与 GM 冰块一并清除
     local dRes = rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true)
     assert.is_true(dRes.ok)
     local dUid = dRes.dummyId
@@ -771,7 +762,6 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.are.equal(0, count_map(host:get_world_drops()))
     assert.are.equal(iceCountBeforeReset - 1, rt:get_room_snapshot().counts.iceBlocks)
 
-    -- 击杀带局内成长的真实玩家，验证真实玩家掉落物在 reset_sandbox 后保留
     assert.is_true(rt:on_gm_command("op", { action = "reset_stats" }, true).ok)
     assert.is_true(rt:on_gm_command("op", { action = "max_all_stats" }, true).ok)
     assert.is_true(rt:on_gm_command("real_vic", { action = "reset_stats" }, true).ok)

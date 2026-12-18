@@ -73,7 +73,6 @@ describe("blade100 AI 100-player performance benchmark & quota guard (R-069)", f
       end
       totalThinkCount = totalThinkCount + thinkCount
 
-      -- 与 LOD 刷新周期同步，基于公开宿主坐标与 MID_DIST=130m 识别 LOD2 个体（零额外快照 GC 污染基准）
       if tick == 1 or tick % lodRefreshTicks == 0 then
         local hx, _, hz = host.ports.world.get_player_position("real_host")
         lod2Count = 0

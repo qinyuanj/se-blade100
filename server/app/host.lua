@@ -10,7 +10,6 @@ local function player_session_key(userId)
   return type(userId) .. ":" .. tostring(userId)
 end
 
--- 静态生命周期作用域：Init 帧内同步完成挂载与清理注册，永不挂载 Tick。
 local StaticScope = spoke.Epoch.extend("StaticScope", {
   auto_arm_tick_after_init = false,
   constructor = function(self, block)
@@ -1314,7 +1313,6 @@ function Host.start(rawEnv, opts)
       return
     end
     local key = player_session_key(userId)
-    -- 幂等守卫：Players:GetPlayers() 与 PlayerAdded 竞态对同一 player 对象重复触发时不得踢掉在线会话
     if activeSessionPlayer[key] == player then
       return
     end
@@ -1338,7 +1336,6 @@ function Host.start(rawEnv, opts)
     if current == nil then
       return
     end
-    -- 仅当传入的是当前活跃 player 对象（或非对象直接传 uid）时才移除，防止快速重进时旧 PlayerRemoving 误踢新会话
     if is_object_like(player) and current ~= player then
       return
     end
@@ -1403,7 +1400,6 @@ function Host.start(rawEnv, opts)
       CommodityService = nil
     end
     if CommodityService then
-      -- SE 引擎标准签名为 (goodsId, goodsNum, player)，Player 为 userdata；支持透传可选第 4 参数或商品对象内交易流水号
       connect_signal(s, read_field_safe(CommodityService, "GoodsPurchaseCompleted"), function(goodsId, goodsNum, player, txInfo)
         local uid = extract_player_user_id(player)
         local resolvedGoodsId, txId = extract_purchase_args(goodsId, txInfo)

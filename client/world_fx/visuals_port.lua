@@ -1,5 +1,3 @@
--- WorldAdapter 的 visuals 端口私有实现：负责 3D 刀阵、头顶道具、加速拖尾、调试标记、SceneGui 徽章与掉落物悬浮渲染
-
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
@@ -826,8 +824,6 @@ function VisualsPort.create(ctx, worldBridge)
     end
   end
 
-  -- 绕 Y 轴旋转的 12 分量快速 CFrame：同时探测纯 RotY 与 Translate*RotY*RotRest*Translate(-pivot) 的行主序与符号约定，
-  -- 仅当两条路径全部 12 分量严格一致时启用快速路径，否则回退为欧拉角 CFrame 乘法路径
   local fromEulerXYZ = cframeLib and cframeLib.FromEulerAnglesXYZ or nil
   local composeYawRest = Protocol.compose_yaw_rest_components
   local fastYawSign = nil
@@ -936,13 +932,13 @@ function VisualsPort.create(ctx, worldBridge)
   local MAX_DROP_REWARD_PROBES = 2
 
   local function reconcile_drop_anchor_if_needed(dropKey, rec)
-    if rec.poseResolved then
+    if rec.poseState ~= "pending" then
       return
     end
     local rewardId = rec.rewardId
     if rewardId == nil or rewardId == "" then
       if not rec.unit or not rec.unit.GetAttribute then
-        rec.poseResolved = true
+        rec.poseState = "resolved"
         return
       end
       rec.poseProbeCount = (rec.poseProbeCount or 0) + 1
@@ -950,17 +946,15 @@ function VisualsPort.create(ctx, worldBridge)
       rec.rewardId = rewardId
       if rewardId == nil or rewardId == "" then
         if rec.poseProbeCount >= MAX_DROP_REWARD_PROBES then
-          rec.poseResolved = true
+          rec.poseState = "resolved"
         end
         return
       end
     end
-    rec.poseResolved = true
+    rec.poseState = "resolved"
     worldBridge.release_drop_attr(dropKey)
     local pose = resolve_drop_rest_pose(rewardId)
     rec.restPose = pose
-    -- 若服务端已在创建时施加初始姿态与枢轴归心，则 unit.Position 为 (dropPos - R_cur * pivotOffset)，
-    -- 此处优先使用入队瞬间捕获的 initPivotCf 精确还原逻辑锚点，避免迟到属性被客户端悬停 PivotTo 覆盖
     local curCf = rec.initPivotCf
     rec.initPivotCf = nil
     if curCf == nil and pose and pose.hasPiv and rec.unit and rec.unit.GetPivot then

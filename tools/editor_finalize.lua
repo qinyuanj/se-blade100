@@ -1,6 +1,3 @@
--- deploy 之后的编辑器收尾：严格 validate → diff → （按需）push → diff 复核。
--- 不打印任何东西，结果全部以结构化 table 返回，由 CLI 壳按 lines / message 输出。
--- 外部调用全部经由 cli adapter（缺省 tools.editor_cli），测试注入 fake adapter。
 local dkjson = require("dkjson")
 local default_cli = require("tools.editor_cli")
 
@@ -8,7 +5,6 @@ local M = {}
 
 M.DEFAULT_REALMS = { "client", "common", "server" }
 
--- 这两个错误码表示编辑器没开该地图：preflight / 初检按跳过处理，其余错误一律 fail-closed。
 local MAP_NOT_OPEN_CODES = { MAP_NOT_FOUND = true, EDITOR_NOT_FOUND = true }
 
 local function normalize(path)
@@ -34,7 +30,6 @@ local function error_code(res)
   return type(res.error) == "table" and res.error.code or nil
 end
 
--- 把一次 editor-cli 调用的失败证据拼成一行：退出码、错误码、错误信息、JSON 问题、stderr。
 local function describe(res)
   local parts = { "退出码 " .. tostring(res.exit) }
   local code = error_code(res)
@@ -62,7 +57,6 @@ local function failed(reason, message, res)
   }
 end
 
--- changelist 条目可能是路径字符串，也可能是带 path 字段的对象。
 local function entry_path(entry)
   if type(entry) == "string" then return normalize(entry) end
   if type(entry) == "table" and type(entry.path) == "string" then return normalize(entry.path) end
@@ -77,7 +71,6 @@ local function path_list(entries)
   return out
 end
 
--- 计数字段兼容数组与数字；其余类型返回 nil 让调用方 fail-closed。
 local function count_of(value)
   if value == nil then return 0 end
   if type(value) == "number" then return value end
@@ -122,7 +115,6 @@ local function parse_changelist(cl, realms)
       map_only[#map_only + 1] = path
     end
   elseif map_only_raw ~= nil and map_only_raw ~= 0 then
-    -- 只有计数没有路径就分不清删除候选，宁可失败也不推送。
     return nil, "only-on-map 没有逐条路径，分不清删除候选: " .. encode(map_only_raw)
   end
 
@@ -139,8 +131,6 @@ local function parse_changelist(cl, realms)
   }
 end
 
--- 解析一次 code diff。phase 为 "initial"（preflight 与 run 初检）或 "post-push"（推送后复核）。
--- 成功返回 diff；否则返回 nil 与应当直接返回给调用方的结果。
 local function read_diff(res, realms, phase)
   local post = phase == "post-push"
   if res.exit == 0 and res.ok == true and type(res.data) == "table" then
@@ -211,7 +201,6 @@ local function check_validate(res)
     .. table.concat(why, "；"), res)
 end
 
--- preflight 与 run 共用的前置探针：缺 editor-cli 或缺工程绑定时直接跳过，不调用任何命令。
 local function probe(ws, cli)
   local exe, why = cli.locate()
   if not exe then
@@ -240,7 +229,6 @@ function M.preflight(ws, opts, cli)
   return deletion_verdict(diff, opts.allow_delete == true) or { status = "ok" }
 end
 
--- 推送结果里被跳过的删除项：不带 --delete 时三端外文件被跳过是预期的，其余一律视为未完整应用。
 local function unexpected_skips(res, foreign)
   local list = type(res.data) == "table" and res.data.deletions_skipped or nil
   if is_empty(list) then return nil end

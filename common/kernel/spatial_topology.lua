@@ -1,7 +1,3 @@
--- 编辑器场景树与引擎物理硬约束（本文件为几何拓扑单一真源，改场景几何须同步更新本表）：
--- 1. 物理与渲染隔离：Arena_Physics 仅承载碰撞/承重/攀爬（Visible=false）；Arena_Visual 仅渲染（CanCollide=false, Climbable=false）。
--- 2. 攀爬墙禁静态优化：Arena_Physics 中全部 20 个 Climbable=true 节点（10 组 *_Step1 / *_Wall2）必须保持
---    IsStaticOptimization=false（CanCollide=true, CanQuery=true, BodyType=Static），否则运行时退化为无 Unit 静态体导致无法攀爬。
 local SpatialTopology = {}
 
 local abs = math.abs
@@ -838,7 +834,6 @@ SpatialTopology.OBSTACLES = {
     occludesCombat = true,
   },
 
-  -- 8 根 L0 支撑柱（y ∈ [0.0, 3.2]）
   {
     id = "l1_pillar_nw",
     zone = "main_quad",
@@ -904,7 +899,6 @@ SpatialTopology.OBSTACLES = {
     occludesCombat = true,
   },
 
-  -- 3 根 L1 支撑柱（y ∈ [3.6, 6.8]）
   {
     id = "l2_center_support",
     zone = "main_quad",
@@ -930,7 +924,6 @@ SpatialTopology.OBSTACLES = {
     occludesCombat = true,
   },
 
-  -- L2 王座中心立柱（实测碰撞外接 Extent=(2.76,4.44,2.494)，y ∈ [7.2, 11.76]）
   {
     id = "l2_throne_shaft",
     zone = "main_quad",
@@ -941,10 +934,7 @@ SpatialTopology.OBSTACLES = {
   },
 }
 
--- 复活落点专属禁刷投影盒（含 7 个 L0 攀爬台阶 Step1、6 条 L0->L1 实心斜坡、17 块 L1 楼板底座投影）
--- 不加入 OBSTACLES.occludesCombat，避免误拦斜坡与台阶上的正常战斗
 SpatialTopology.SPAWN_FORBIDDEN_BOXES = {
-  -- 7 个 L0 攀爬台阶 Step1
   { id = "l1_climb_north_step1", kind = "climb_step", minX = -3.0, maxX = 3.0, minZ = -29.0, maxZ = -26.0 },
   { id = "l1_climb_south_step1", kind = "climb_step", minX = -3.0, maxX = 3.0, minZ = 26.0, maxZ = 29.0 },
   { id = "ne_climb_west_step1", kind = "climb_step", minX = 38.0, maxX = 41.0, minZ = -57.0, maxZ = -51.0 },
@@ -953,7 +943,6 @@ SpatialTopology.SPAWN_FORBIDDEN_BOXES = {
   { id = "se_climb_north_step1", kind = "climb_step", minX = 58.5, maxX = 64.5, minZ = 39.5, maxZ = 42.5 },
   { id = "sw_climb_north_step1", kind = "climb_step", minX = -53.0, maxX = -47.0, minZ = 37.5, maxZ = 40.5 },
 
-  -- 6 条 L0->L1 实心斜坡（取实测旋转投影与拓扑边界的并集）
   { id = "l1_ramp_east", kind = "ramp", minX = 25.79, maxX = 35.5, minZ = -4.0, maxZ = 4.0 },
   { id = "l1_ramp_west", kind = "ramp", minX = -35.5, maxX = -25.79, minZ = -4.0, maxZ = 4.0 },
   { id = "ne_ramp_south", kind = "ramp", minX = 51.0, maxX = 57.0, minZ = -43.21, maxZ = -33.5 },
@@ -1549,10 +1538,6 @@ end
 local COMBAT_INTERACT_Y_OFFSET = 0.65
 local COMBAT_DEFAULT_MAX_HEIGHT_DIFF = 2.5
 local COMBAT_CROSS_PLATFORM_MAX_DY = 1.6
--- 同层 2D 脚踝快路径与跨高差 3D 刀面线段的垂直切换阈值：
--- |y2 - y1| <= SAME_PLANE_Y_TOL 走 2D 脚踝平面快路径（以 max(y1, y2) + FLOOR_SURFACE_TOL 为探测高度，
--- 既保证 L1 真实接地 3.59m 与坡顶/接触点 3.44m 交互越过 3.60m 底层承重墩顶面，又继续命中本层立柱底面）；
--- |y2 - y1| > SAME_PLANE_Y_TOL 走 3D 刀面斜线段（脚底 + COMBAT_INTERACT_Y_OFFSET）与静态障碍 AABB 精确求交。
 local SAME_PLANE_Y_TOL = 0.15
 SpatialTopology.SAME_PLANE_Y_TOL = SAME_PLANE_Y_TOL
 local L1_SLAB_CROSS_LOW = SpatialTopology.L1_Y - SpatialTopology.SLAB_THICKNESS - 0.05
@@ -1598,10 +1583,6 @@ local function segment_hits_aabb_3d(x1, y1, z1, x2, y2, z2, minX, maxX, minY, ma
   return tMin ~= nil
 end
 
--- 双模战斗线段遮挡判定：
--- 1. 同层/小高差（y2 为空或 |y2 - y1| <= SAME_PLANE_Y_TOL）：走 2D 脚踝平面快路径，
---    取两端较高脚底 max(y1, y2) 叠加 FLOOR_SURFACE_TOL，防止高台接地容差边界跌回下层承重墩顶面下方；
--- 2. 跨高差（|y2 - y1| > SAME_PLANE_Y_TOL）：沿 3D 刀面线段（两端脚底 + COMBAT_INTERACT_Y_OFFSET）与实体障碍 AABB 求交。
 function SpatialTopology.segment_occluded_2d(x1, z1, x2, z2, yPlane, y2)
   local y1 = yPlane or 0.0
   if y2 == nil or abs(y2 - y1) <= SAME_PLANE_Y_TOL then
@@ -1730,10 +1711,6 @@ local function is_one_on_valid_ramp_pair(px, py, pz, ox, oy, oz, platO)
   return false
 end
 
--- 单一权威战斗/拆冰/拾取隔板遮挡判定（Plan C_opt）
--- 1. |dy| > maxHeightDiff -> false
--- 2. 同层快路径（未跨越 L1/L2 楼板带）-> 仅做 2D 障碍遮挡
--- 3. 跨楼板带 -> 仅放行严格位于斜坡/爬墙顶口的合法交互；否则做 3D 楼板 AABB 穿板拦截 + 跨平台悬崖 |dy| > 1.6 拦截
 function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, maxHeightDiff)
   local yA = ay or 0.0
   local yB = by or 0.0

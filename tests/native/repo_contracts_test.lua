@@ -13,6 +13,11 @@ local legacyScanFilesCache = nil
 local stripCommentsStringsCache = {}
 local stripCommentsOnlyCache = {}
 local stringLiteralsCache = {}
+local BYTE_DASH = string.byte("-")
+local BYTE_DQUOTE = string.byte('"')
+local BYTE_SQUOTE = string.byte("'")
+local BYTE_BACKSLASH = string.byte("\\")
+local BYTE_NEWLINE = string.byte("\n")
 
 local function read_text(path)
   local cached = textCache[path]
@@ -64,8 +69,8 @@ local function strip_comments_and_strings(src)
       out[#out + 1] = src:sub(i, pos - 1)
     end
     local b = src:byte(pos)
-    if b == 45 then -- '-'
-      if src:byte(pos + 1) == 45 then
+    if b == BYTE_DASH then
+      if src:byte(pos + 1) == BYTE_DASH then
         local eq = src:match("^%-%-%[(=*)%[", pos)
         if eq then
           local close = "]" .. eq .. "]"
@@ -90,7 +95,7 @@ local function strip_comments_and_strings(src)
         i = pos + 1
       end
     else
-      local qPat = (b == 34) and '["\\\n]' or "['\\\n]"
+      local qPat = (b == BYTE_DQUOTE) and '["\\\n]' or "['\\\n]"
       i = pos + 1
       while i <= n do
         local sPos = src:find(qPat, i)
@@ -99,9 +104,9 @@ local function strip_comments_and_strings(src)
           break
         end
         local sb = src:byte(sPos)
-        if sb == 92 then -- '\'
+        if sb == BYTE_BACKSLASH then
           i = sPos + 2
-        elseif sb == 10 then -- '\n'
+        elseif sb == BYTE_NEWLINE then
           out[#out + 1] = "\n"
           i = sPos + 1
         else
@@ -130,8 +135,8 @@ local function extract_string_literals(src)
       break
     end
     local b = src:byte(pos)
-    if b == 45 then -- '-'
-      if src:byte(pos + 1) == 45 then
+    if b == BYTE_DASH then
+      if src:byte(pos + 1) == BYTE_DASH then
         local eq = src:match("^%-%-%[(=*)%[", pos)
         if eq then
           local close = "]" .. eq .. "]"
@@ -144,8 +149,8 @@ local function extract_string_literals(src)
       else
         i = pos + 1
       end
-    elseif b == 34 or b == 39 then -- '"' or "'"
-      local qPat = (b == 34) and '["\\]' or "['\\]"
+    elseif b == BYTE_DQUOTE or b == BYTE_SQUOTE then
+      local qPat = (b == BYTE_DQUOTE) and '["\\]' or "['\\]"
       local startPos = pos + 1
       i = startPos
       while i <= n do
@@ -154,7 +159,7 @@ local function extract_string_literals(src)
           i = n + 1
           break
         end
-        if src:byte(sPos) == 92 then
+        if src:byte(sPos) == BYTE_BACKSLASH then
           i = sPos + 2
         else
           literals[#literals + 1] = src:sub(startPos, sPos - 1)
@@ -162,7 +167,7 @@ local function extract_string_literals(src)
           break
         end
       end
-    else -- '['
+    else
       local eq = src:match("^%[(=*)%[", pos)
       if eq then
         local startPos = pos + 2 + #eq
@@ -183,7 +188,6 @@ local function extract_string_literals(src)
   return literals
 end
 
--- 统一递归遍历普通文件；extension 按文件名过滤，relative_to 可返回相对路径。
 local function walk_files_recursive(root, opts)
   opts = opts or {}
   local out = {}
@@ -225,9 +229,10 @@ local function is_legacy_scan_text(path)
   return path:match("%.lua$") or path:match("%.md$") or path:match("%.json$") or path:match("%.txt$")
 end
 
--- 仓库级旧命名扫描覆盖 common/server/client/tests/tools/docs 与根 Markdown；
--- 仅排除契约测试自身（它需要以可读形式写明旧路径与旧符号作为断言）。
-local LEGACY_SCAN_SELF = "tests/native/repo_contracts_test.lua"
+local LEGACY_SCAN_EXCLUDED = {
+  ["tests/native/repo_contracts_test.lua"] = true,
+  ["tests/support/adapter_migration_fixture.lua"] = true,
+}
 local LEGACY_SCAN_ROOTS = { "common", "server", "client", "tests", "tools", "docs" }
 
 local function collect_legacy_scan_files()
@@ -237,7 +242,7 @@ local function collect_legacy_scan_files()
   local files = {}
   for _, root in ipairs(LEGACY_SCAN_ROOTS) do
     for _, path in ipairs(walk_files_recursive(root)) do
-      if path ~= LEGACY_SCAN_SELF and is_legacy_scan_text(path) then
+      if not LEGACY_SCAN_EXCLUDED[path] and is_legacy_scan_text(path) then
         files[#files + 1] = path
       end
     end
@@ -779,7 +784,6 @@ describe("repo mechanical contracts", function()
     assert.are.same({ "Arena", "new" }, sorted_keys(CombatArenaApi))
     assert.is_function(Stats.count_alive_blades)
 
-    -- 锁定 Arena 公开方法表面严格白名单，防止低阶冰块/掉落过程出口回流 (#139)
     local arenaPublicMethods = {}
     for k, v in pairs(CombatArenaApi.Arena) do
       if k ~= "__index" and type(v) == "function" then
@@ -833,8 +837,6 @@ describe("repo mechanical contracts", function()
     assert.is_nil(ServerAppApi.SeHost, "服务端门面不得保留旧宿主别名")
     assert.are.same({ "create", "start" }, sorted_keys(ServerAppApi.Host))
 
-    -- 校验服务端宿主 Seam 按五领域（clock/world/net/storage/platform）分组，
-    -- 且 Host 与传入 Runtime 的 FakeHost 纯宿主端口对象（fake.ports）100% 同构、无测试辅助混入、无过渡扁平别名 (#140/#142)
     local HostTestEnv = require("tests.support.host_test_env")
     local FakeHost = require("tests.support.fake_host")
     local hostEnv = HostTestEnv.create()
@@ -890,8 +892,6 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    -- 锁定 Runtime 最终公开方法表面为 11 个方法的严格白名单（8 房间生命周期/事件 + 2 受控只读快照 + 1 受控房间级控制），
-    -- 防止僵尸方法、细粒度探针、多余转发或内部步进函数泄露回流 (#143/#146)
     local runtimePublicMethods = {}
     for k, v in pairs(ServerAppApi.Runtime) do
       if k ~= "__index" and type(v) == "function" then
@@ -1404,7 +1404,6 @@ describe("repo mechanical contracts", function()
       spoke = {
         allowedFacade = { ["common.packages.spoke.api"] = true },
         allowedImporters = {
-          -- 4 个模块精确白名单：客户端引导、客户端唯一本局响应式状态仓 HudController、客户端世界宿主、服务端宿主
           ["client/app/bootstrap.lua"] = true,
           ["client/hud/hud_controller.lua"] = true,
           ["client/world_fx/world_adapter.lua"] = true,
