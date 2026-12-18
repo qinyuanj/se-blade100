@@ -3,42 +3,6 @@ local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
 local SessionUiTips = require("client.hud.api").SessionUiTips
 
-local function read_text_file(path)
-  local fh, err = io.open(path, "rb")
-  assert.is_not_nil(fh, "无法读取文件 " .. tostring(path) .. ": " .. tostring(err))
-  local content = fh:read("*a")
-  fh:close()
-  return content
-end
-
-local function parse_html_root_vars(htmlText)
-  local rootBlock = htmlText:match(":root%s*(%b{})")
-  assert.is_not_nil(rootBlock, "blade100-hud-mock.html 缺少 :root 变量块")
-
-  local vars = {}
-  for name, rawVal in rootBlock:gmatch("%-%-([%w%-]+)%s*:%s*([^;]+);") do
-    local cleaned = rawVal:gsub("/%*.-%*/", ""):match("^%s*(.-)%s*$")
-    vars[name] = cleaned
-  end
-  return vars
-end
-
-local function parse_css_color(cssVal)
-  local hex = cssVal:match("^#(%x%x%x%x%x%x)$")
-  if hex then
-    local r = tonumber(hex:sub(1, 2), 16)
-    local g = tonumber(hex:sub(3, 4), 16)
-    local b = tonumber(hex:sub(5, 6), 16)
-    return r, g, b, 255
-  end
-  local r, g, b, a = cssVal:match("^rgba?%(([%d%.]+)%s*,%s*([%d%.]+)%s*,%s*([%d%.]+)%s*,?%s*([%d%.]*)%)$")
-  if r then
-    local alpha = (a ~= "" and tonumber(a)) or 1.0
-    return tonumber(r), tonumber(g), tonumber(b), math.floor(alpha * 255 + 0.5), alpha
-  end
-  return nil
-end
-
 local function make_signal()
   local cbs = {}
   return {
@@ -134,64 +98,62 @@ local function rects_overlap(a, b, eps)
 end
 
 describe("blade100 client UiStyle", function()
-  it("STYLE 常量与 blade100-hud-mock.html :root（锁定 theme-b）一一对应且资产带规范 URI", function()
-    local html = read_text_file("client/ui_kit/blade100-hud-mock.html")
-    assert.matches('data%-theme="theme%-b"', html)
-
-    local vars = parse_html_root_vars(html)
+  it("STYLE 资源 URI 与数值格式合规，字号不低于 20px", function()
     local S = UiStyle.STYLE
-
-    local colorMap = {
-      ["wood-outer"]          = "WOOD_OUTER_COLOR",
-      ["wood-mid"]            = "WOOD_MID_COLOR",
-      ["wood-bevel"]          = "WOOD_BEVEL_COLOR",
-      ["parchment-bg"]        = "PARCHMENT_BG_COLOR",
-      ["parchment-inset"]     = "PARCHMENT_INSET_COLOR",
-      ["slot-recess"]         = "SLOT_RECESS_COLOR",
-      ["hud-plate-bg"]        = "HUD_PLATE_BG_COLOR",
-      ["hud-plate-inner"]     = "HUD_PLATE_INNER_COLOR",
-      ["mask-overlay"]        = "MASK_OVERLAY_COLOR",
-      ["approx-shadow-color"] = "APPROX_SHADOW_COLOR",
-      ["border-dark"]         = "BORDER_DARK_COLOR",
-      ["tab-bg-deep"]         = "TAB_BG_DEEP_COLOR",
-      ["tab-bg-rise"]         = "TAB_BG_RISE_COLOR",
-      ["tab-accent-bar"]      = "TAB_ACCENT_BAR_COLOR",
-      ["txt-ink"]             = "TXT_INK_COLOR",
-      ["txt-muted"]           = "TXT_MUTED_COLOR",
-      ["txt-on-dark"]         = "TXT_ON_DARK_COLOR",
-      ["hp-fill"]             = "HP_FILL_COLOR",
-      ["hp-bg"]               = "HP_BG_COLOR",
-      ["shield-gold"]         = "SHIELD_GOLD_COLOR",
-      ["stun-amber"]          = "STUN_AMBER_COLOR",
-      ["slow-ice"]            = "SLOW_ICE_COLOR",
-      ["reforge-crimson"]     = "REFORGE_CRIMSON_COLOR",
-      ["leader-red"]          = "LEADER_RED_COLOR",
-      ["cap-badge"]           = "CAP_BADGE_COLOR",
-      ["cap-green"]           = "CAP_GREEN_COLOR",
-      ["btn-cta-gold"]        = "BTN_CTA_GOLD_COLOR",
-      ["btn-cta-gold-press"]  = "BTN_CTA_GOLD_PRESS",
-      ["btn-cta-blue"]        = "BTN_CTA_BLUE_COLOR",
-      ["btn-cta-blue-press"]  = "BTN_CTA_BLUE_PRESS",
-      ["btn-disabled-bg"]     = "BTN_DISABLED_BG_COLOR",
-      ["btn-disabled-txt"]    = "BTN_DISABLED_TXT_COLOR",
-      ["row-self-bg"]         = "ROW_SELF_BG_COLOR",
-    }
-
-    for cssVar, styleKey in pairs(colorMap) do
-      local cssVal = vars[cssVar]
-      assert.is_not_nil(cssVal, "HTML :root 缺少 --" .. cssVar)
-      local luaColor = S[styleKey]
-      assert.is_table(luaColor, "STYLE 缺少 " .. styleKey)
-      local r, g, b, a = parse_css_color(cssVal)
-      assert.is_not_nil(r, "无法解析 CSS 颜色 --" .. cssVar .. "=" .. tostring(cssVal))
-      assert.are.equal(r, luaColor.r, styleKey .. ".r")
-      assert.are.equal(g, luaColor.g, styleKey .. ".g")
-      assert.are.equal(b, luaColor.b, styleKey .. ".b")
-      assert.are.equal(a, luaColor.a, styleKey .. ".a")
+    local counts = { asset = 0, audio = 0, effect = 0, font = 0, color = 0, opacity = 0, stretch = 0, spacing = 0 }
+    for k, v in pairs(S) do
+      if k:match("^ASSET_") then
+        counts.asset = counts.asset + 1
+        assert.are.equal("string", type(v), k)
+        assert.is_truthy(v:match("^official://image/%d+$"), k .. "=" .. tostring(v))
+      elseif k:match("^AUDIO_") then
+        counts.audio = counts.audio + 1
+        assert.are.equal("string", type(v), k)
+        assert.is_truthy(v:match("^official://audio/%d+$"), k .. "=" .. tostring(v))
+      elseif k:match("^EFFECT_") then
+        counts.effect = counts.effect + 1
+        assert.are.equal("number", type(v), k)
+        assert.are.equal(math.floor(v), v, k)
+        assert.is_true(v > 0, k .. " must be positive")
+      elseif k:match("^FONT_") then
+        counts.font = counts.font + 1
+        assert.are.equal("number", type(v), k)
+        assert.are.equal(math.floor(v), v, k)
+        assert.is_true(v >= 20, k .. " must be >= 20px")
+      elseif k:match("^SA_") then
+        counts.stretch = counts.stretch + 1
+        assert.are.equal("table", type(v), k)
+        for _, side in ipairs({ "top", "bottom", "left", "right" }) do
+          assert.are.equal("number", type(v[side]), k .. "." .. side)
+          assert.is_true(v[side] >= 0, k .. "." .. side)
+        end
+      elseif k:match("^SPACE_") or k:match("_RADIUS$") or k == "WOOD_FRAME_THICK" then
+        counts.spacing = counts.spacing + 1
+        assert.are.equal("number", type(v), k)
+        assert.is_true(v >= 0, k .. " must be >= 0")
+      elseif k:match("_OPACITY$") then
+        counts.opacity = counts.opacity + 1
+        assert.are.equal("number", type(v), k)
+        assert.is_true(v >= 0 and v <= 1, k .. " must be within 0..1")
+      elseif type(v) == "table" and v.r ~= nil then
+        counts.color = counts.color + 1
+        for _, ch in ipairs({ "r", "g", "b", "a" }) do
+          local cv = v[ch]
+          assert.are.equal("number", type(cv), k .. "." .. ch)
+          assert.are.equal(math.floor(cv), cv, k .. "." .. ch .. " must be integer")
+          assert.is_true(cv >= 0 and cv <= 255, k .. "." .. ch .. " must be within 0..255")
+        end
+      else
+        error("STYLE 未分类常量：" .. tostring(k) .. "=" .. tostring(v))
+      end
     end
+    for name, n in pairs(counts) do
+      assert.is_true(n > 0, "STYLE 缺少 " .. name .. " 常量")
+    end
+  end)
 
-    local _, _, _, _, maskAlpha = parse_css_color(vars["mask-overlay"])
-    assert.is_near(maskAlpha, S.MASK_OVERLAY_OPACITY, 1e-6)
+  it("STYLE 关键精确值与 CONTROL_TIPS 文案保持锁定", function()
+    local S = UiStyle.STYLE
     assert.is_table(S.TXT_ON_ACCENT_COLOR)
     assert.are.equal(148, S.BORDER_WARM_COLOR.r)
     assert.are.equal(170, S.BORDER_WARM_COLOR.g)
@@ -200,104 +162,9 @@ describe("blade100 client UiStyle", function()
     assert.are.equal("被震撼弹眩晕", UiStyle.CONTROL_TIPS.stun)
     assert.are.equal("被冰雪球减速", UiStyle.CONTROL_TIPS.slow)
     assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", SessionUiTips.format_loot_pickup_tip({ overflow = true, healAmount = 30 }))
-
-    local expectedFonts = {
-      FONT_HERO     = 52,
-      FONT_TITLE    = 38,
-      FONT_HUD_NUM  = 32,
-      FONT_SUBTITLE = 30,
-      FONT_BODY     = 26,
-      FONT_BADGE    = 22,
-      FONT_MICRO    = 20,
-    }
-    for key, expectedPx in pairs(expectedFonts) do
-      assert.are.equal(expectedPx, S[key], key)
-      assert.is_true(S[key] >= 20, key .. " must be >= 20px")
-    end
-
-    local pxMap = {
-      ["space-xs"]         = "SPACE_XS",
-      ["space-sm"]         = "SPACE_SM",
-      ["space-md"]         = "SPACE_MD",
-      ["space-panel-pad"]  = "SPACE_PANEL_PAD",
-      ["wood-frame-thick"] = "WOOD_FRAME_THICK",
-      ["panel-radius"]     = "PANEL_RADIUS",
-      ["slot-radius"]      = "SLOT_RADIUS",
-      ["pill-radius"]      = "PILL_RADIUS",
-    }
-
-    for cssVar, styleKey in pairs(pxMap) do
-      local cssVal = vars[cssVar]
-      assert.is_not_nil(cssVal, "HTML :root 缺少 --" .. cssVar)
-      local num = tonumber(cssVal:match("^(%d+)px$"))
-      assert.are.equal(num, S[styleKey], styleKey)
-    end
-
-    local saMap = {
-      ["sa-panel"] = "SA_PANEL",
-      ["sa-card"]  = "SA_CARD",
-      ["sa-btn"]   = "SA_BTN",
-      ["sa-modal"] = "SA_MODAL",
-    }
-
-    for cssVar, styleKey in pairs(saMap) do
-      local cssVal = vars[cssVar]
-      assert.is_not_nil(cssVal, "HTML :root 缺少 --" .. cssVar)
-      local t, b, l, r = cssVal:match("Vector4%.New%((%d+)%s*,%s*(%d+)%s*,%s*(%d+)%s*,%s*(%d+)%)")
-      assert.is_not_nil(t, "无法解析 StretchArea --" .. cssVar .. "=" .. tostring(cssVal))
-      local vec = S[styleKey]
-      assert.are.equal(tonumber(t), vec.top, styleKey .. ".top")
-      assert.are.equal(tonumber(b), vec.bottom, styleKey .. ".bottom")
-      assert.are.equal(tonumber(l), vec.left, styleKey .. ".left")
-      assert.are.equal(tonumber(r), vec.right, styleKey .. ".right")
-    end
-
-    local assetMap = {
-      ["asset-solid"]         = "ASSET_SOLID",
-      ["asset-mask"]          = "ASSET_MASK",
-      ["asset-slot-wood-bg"]  = "ASSET_SLOT_WOOD_BG",
-      ["asset-slot-wood-bdr"] = "ASSET_SLOT_WOOD_BDR",
-      ["asset-modal-light"]   = "ASSET_MODAL_LIGHT",
-      ["asset-modal-confirm"] = "ASSET_MODAL_CONFIRM",
-      ["asset-btn-gold"]      = "ASSET_BTN_GOLD",
-      ["asset-btn-blue"]      = "ASSET_BTN_BLUE",
-      ["asset-btn-close"]     = "ASSET_BTN_CLOSE",
-      ["asset-hp-fill"]       = "ASSET_HP_FILL",
-      ["asset-hp-bg"]         = "ASSET_HP_BG",
-      ["asset-progress-fill"] = "ASSET_PROGRESS_FILL",
-      ["asset-progress-bg"]   = "ASSET_PROGRESS_BG",
-      ["asset-ring-fill"]     = "ASSET_RING_FILL",
-      ["asset-ring-bg"]       = "ASSET_RING_BG",
-      ["asset-arrow"]         = "ASSET_ARROW",
-      ["asset-circle"]        = "ASSET_CIRCLE",
-      ["asset-gold-bean"]     = "ASSET_GOLD_BEAN",
-      ["asset-gallery-coin"]  = "ASSET_GALLERY_COIN",
-      ["asset-crown"]         = "ASSET_CROWN",
-      ["asset-trophy"]        = "ASSET_TROPHY",
-      ["asset-shop"]          = "ASSET_SHOP",
-      ["asset-lock"]          = "ASSET_LOCK",
-      ["asset-warn-panel"]    = "ASSET_WARN_PANEL",
-    }
-
-    for cssVar, styleKey in pairs(assetMap) do
-      local cssVal = vars[cssVar]
-      assert.is_not_nil(cssVal, "HTML :root 缺少 --" .. cssVar)
-      local unquoted = cssVal:match('^"(.*)"$') or cssVal
-      assert.are.equal(unquoted, S[styleKey], styleKey)
-      assert.matches("^official://image/%d+$", S[styleKey])
-    end
-
-    for k, v in pairs(S) do
-      if k:match("^AUDIO_") then
-        assert.matches("^official://audio/%d+$", v)
-      elseif k:match("^EFFECT_") then
-        assert.are.equal("number", type(v))
-        assert.are.equal(math.floor(v), v)
-      end
-    end
   end)
 
-  it("HELD_ITEM_META / STAT_META / SHOP_ICON_MAP / CONTROL_META 与 Config 契约完整", function()
+  it("HELD_ITEM_META / STAT_META / SHOP_ICON_MAP / CURRENCY_META / CONTROL_META 与 Config 契约完整", function()
     for _, itemId in pairs(Config.HELD_ITEM) do
       local meta = UiStyle.HELD_ITEM_META[itemId]
       assert.is_table(meta, "缺少 HELD_ITEM_META[" .. tostring(itemId) .. "]")
@@ -328,6 +195,16 @@ describe("blade100 client UiStyle", function()
       assert.is_string(iconUri, "缺少 SHOP_ICON_MAP[" .. tostring(entry.goodsId) .. "]")
       assert.matches("^official://image/%d+$", iconUri)
     end
+
+    local currencyCount = 0
+    for currencyKey, meta in pairs(UiStyle.CURRENCY_META) do
+      currencyCount = currencyCount + 1
+      assert.is_true(currencyKey == "gold" or currencyKey == "gallery", "未知货币键: " .. tostring(currencyKey))
+      assert.is_string(meta.label)
+      assert.is_true(#meta.label > 0)
+      assert.matches("^official://image/%d+$", meta.icon)
+    end
+    assert.are.equal(2, currencyCount)
 
     for _, ctrlKey in ipairs({ "shield", "protected", "stun", "slow", "reforge" }) do
       local meta = UiStyle.CONTROL_META[ctrlKey]

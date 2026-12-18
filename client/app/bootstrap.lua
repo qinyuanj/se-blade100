@@ -32,7 +32,7 @@ local make_disable_core_gui_fn = PlatformHost.make_disable_core_gui_fn
 local get_input_began_signal = PlatformHost.get_input_began_signal
 local make_bind_frame_update_fn = PlatformHost.make_bind_frame_update_fn
 local make_show_tips_fn = PlatformHost.make_show_tips_fn
-local make_goods_price_fn = PlatformHost.make_goods_price_fn
+local make_goods_quote_fn = PlatformHost.make_goods_quote_fn
 local prompt_goods = PlatformHost.prompt_goods
 local resolve_is_studio = PlatformHost.resolve_is_studio
 
@@ -233,7 +233,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         Vector4 = e.Vector4,
         Color = e.Color,
         Enums = e.Enums,
-        getGoodsPrice = make_goods_price_fn(e),
+        getGoodsQuote = make_goods_quote_fn(e),
         onBuyShopItem = actions.onBuyShopItem,
         onCancelPause = actions.onCancelPause,
       })

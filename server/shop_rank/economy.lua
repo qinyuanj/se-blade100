@@ -302,6 +302,8 @@ local function apply_respawn_charm_purchase(self, player, item, qty)
       before - add * Config.RESPAWN_CHARM_REDUCTION
     )
     player.respawnRemain = math.min(before, reduced)
+    local elapsed = math.max(0.0, (player.respawnTotal or 0.0) - before)
+    player.respawnTotal = elapsed + player.respawnRemain
     player.respawnUiBucket = (player.respawnRemain > TIME_EPS)
       and math.ceil(player.respawnRemain - TIME_EPS)
       or 0

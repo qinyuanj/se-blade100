@@ -2,6 +2,8 @@ local Config = require("common.kernel.api").Config
 
 local M = {}
 
+M.CURRENCY_TYPE = { GALLERY = 0, GOLD = 1 }
+
 function M.make_signal()
   local cbs = {}
   local nextId = 0
@@ -210,6 +212,7 @@ function M.make_relayout_env(opts)
       EUIProgressDirection = { Normal = "Normal", Reverse = "Reverse" },
       EUIScrollDirection = { Vertical = "Vertical" },
       EUIListviewGravity = { Left = "Left" },
+      CurrencyType = M.CURRENCY_TYPE,
     },
     Vector2 = { New = function(x, y) return { x = x, y = y } end },
     Vector4 = { New = function(t, b, l, r) return { x = t, y = b, z = l, w = r } end },
