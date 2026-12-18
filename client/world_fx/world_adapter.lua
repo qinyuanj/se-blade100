@@ -138,6 +138,8 @@ function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     unit_attr = nil,
     unit_id = nil,
     drop_attr = nil,
+    followed_fx = nil,
+    world_fx = nil,
   }
 
   local clientHostTree = lifecycle.SpokeTree.spawn("ClientHostTree", StaticScope.new("ClientHostRoot", function(s)
@@ -146,6 +148,8 @@ function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     docks.unit_attr = s:call(new_static_dock(lifecycle, "UnitAttrs"))
     docks.unit_id = s:call(new_static_dock(lifecycle, "UnitIds"))
     docks.drop_attr = s:call(new_static_dock(lifecycle, "DropAttrs"))
+    docks.followed_fx = s:call(new_static_dock(lifecycle, "FollowedFx"))
+    docks.world_fx = s:call(new_static_dock(lifecycle, "WorldFx"))
   end), treeServices)
 
   local cachedLocalPlayer = safe_get(Players, "LocalPlayer")
@@ -196,6 +200,18 @@ function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
         connect_signal = function(sig, fn)
           return connect_signal_in_epoch(s, sig, fn)
         end,
+        on_cleanup = function(fn)
+          if type(fn) ~= "function" then
+            return
+          end
+          local cleaned = false
+          s:on_cleanup(function()
+            if not cleaned then
+              cleaned = true
+              fn()
+            end
+          end)
+        end,
       })
     end))
     return true
@@ -205,6 +221,22 @@ function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     local dock = docks[dockName]
     if not hostDisposed and is_dock_alive(dock) then
       dock:drop(key)
+    end
+  end
+
+  local targetInvalidatedListeners = {}
+  local function on_target_invalidated(fn)
+    if type(fn) == "function" then
+      targetInvalidatedListeners[#targetInvalidatedListeners + 1] = fn
+    end
+  end
+
+  local function notify_target_invalidated(userId, oldUnit)
+    if hostDisposed then
+      return
+    end
+    for i = 1, #targetInvalidatedListeners do
+      targetInvalidatedListeners[i](userId, oldUnit)
     end
   end
 
@@ -231,11 +263,13 @@ function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     is_dock_alive = check_dock_alive,
     mount_dock = mount_dock,
     drop_dock = drop_dock,
+    on_target_invalidated = on_target_invalidated,
+    notify_target_invalidated = notify_target_invalidated,
   }
 
   local world, worldBridge = WorldPort.create(ctx)
   local visuals, visualsCtrl = VisualsPort.create(ctx, worldBridge)
-  local fx, fxCtrl = FxPort.create(ctx)
+  local fx, fxCtrl = FxPort.create(ctx, worldBridge)
 
   local adapter = {
     world = world,
@@ -254,6 +288,9 @@ function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       docks.unit_attr = nil
       docks.unit_id = nil
       docks.drop_attr = nil
+      docks.followed_fx = nil
+      docks.world_fx = nil
+      targetInvalidatedListeners = {}
     end
     worldBridge.reset()
     visualsCtrl.reset()

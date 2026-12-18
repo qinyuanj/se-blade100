@@ -287,6 +287,7 @@ function FxPlayer:step(now, dt)
   if t ~= nil then
     self:_step_shutdown_audio(t)
   end
+  self:_sweep_all_effect_pools(t)
   if dt == nil then
     if t ~= nil and self.lastTraumaTime ~= nil then
       dt = t - self.lastTraumaTime
@@ -453,7 +454,85 @@ local function select_pool_slot(pool, maxCap, assetId, now, imp, isAliveFn)
   return nil, "reject"
 end
 
-function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, importance, x, y, z)
+function FxPlayer:_drop_effect_slot(pool, idx)
+  local slot = pool[idx]
+  local last = #pool
+  pool[idx] = pool[last]
+  pool[last] = nil
+  local fx = self._fx
+  if slot ~= nil and slot.unit ~= nil and fx.destroy_unit then
+    fx.destroy_unit(slot.unit)
+  end
+end
+
+function FxPlayer:_sweep_effect_pool(pool, now, localId, lx, lz)
+  if not pool or #pool == 0 then
+    return
+  end
+  local fx = self._fx
+  local world = self._world
+  local aliveFn = fx.is_unit_alive
+  local getPlayerPos = world.get_player_position
+  local i = 1
+  while i <= #pool do
+    local slot = pool[i]
+    local drop = false
+    if slot == nil or slot.unit == nil then
+      drop = true
+    elseif now ~= nil and slot.expireAt <= now then
+      drop = true
+    elseif aliveFn and not aliveFn(slot.unit) then
+      drop = true
+    elseif slot.targetUserId ~= nil and getPlayerPos ~= nil then
+      local px, _, pz = getPlayerPos(slot.targetUserId)
+      if px ~= nil and pz ~= nil then
+        slot.hadTargetPosition = true
+        if slot.targetUserId ~= localId and not self:_in_view(px, pz, lx, lz) then
+          drop = true
+        end
+      elseif slot.hadTargetPosition then
+        drop = true
+      end
+    end
+    if drop then
+      self:_drop_effect_slot(pool, i)
+    else
+      i = i + 1
+    end
+  end
+end
+
+function FxPlayer:_sweep_all_effect_pools(now)
+  if #self.localEffectPool == 0 and #self.generalEffectPool == 0 and #self.clashEffectPool == 0 then
+    return
+  end
+  local localId = self:_get_local_id()
+  local lx, lz = nil, nil
+  local getLocalPos = self._world.get_local_position
+  if getLocalPos then
+    lx, _, lz = getLocalPos()
+  end
+  self:_sweep_effect_pool(self.localEffectPool, now, localId, lx, lz)
+  self:_sweep_effect_pool(self.generalEffectPool, now, localId, lx, lz)
+  self:_sweep_effect_pool(self.clashEffectPool, now, localId, lx, lz)
+end
+
+function FxPlayer:_drop_followed_duplicate(pool, targetUserId, effectId)
+  if not pool then
+    return
+  end
+  local i = 1
+  while i <= #pool do
+    local slot = pool[i]
+    if slot ~= nil and slot.targetUserId == targetUserId and slot.assetId == effectId then
+      self:_drop_effect_slot(pool, i)
+    else
+      i = i + 1
+    end
+  end
+end
+
+function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, importance, x, y, z, opts)
   local fx = self._fx
   local playEffectFn = fx.play_effect
   if not pool or not effectId or effectId == "" or not playEffectFn then
@@ -469,55 +548,78 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   local px = x ~= nil and x or 0.0
   local py = y ~= nil and y or SPAWN_DEFAULT_Y
   local pz = z ~= nil and z or 0.0
+  local targetUserId = opts and opts.targetUserId or nil
 
-  local target, mode = select_pool_slot(pool, cap, effectId, t, imp, fx.is_unit_alive)
-  if mode == "reject" then
-    return nil
+  local localId = self:_get_local_id()
+  local lx, lz = nil, nil
+  local getLocalPos = self._world.get_local_position
+  if getLocalPos then
+    lx, _, lz = getLocalPos()
+  end
+  self:_sweep_effect_pool(pool, t, localId, lx, lz)
+
+  if targetUserId ~= nil then
+    self:_drop_followed_duplicate(self.localEffectPool, targetUserId, effectId)
+    self:_drop_followed_duplicate(self.generalEffectPool, targetUserId, effectId)
   end
 
-  if mode == "new" then
-    local unit = playEffectFn(nil, effectId, px, py, pz, dur)
-    if unit == nil then
+  local victimIdx = nil
+  if #pool >= cap then
+    local victim = nil
+    for i = 1, #pool do
+      local slot = pool[i]
+      if slot.importance <= imp then
+        if victim == nil
+          or slot.importance < victim.importance
+          or (slot.importance == victim.importance and slot.seq < victim.seq)
+        then
+          victim = slot
+          victimIdx = i
+        end
+      end
+    end
+    if victimIdx == nil then
       return nil
     end
-    local seq = self._slotSeq + 1
-    self._slotSeq = seq
-    local slot = {
-      unit = unit,
-      assetId = effectId,
-      expireAt = t + dur,
-      importance = imp,
-      seq = seq,
-    }
-    pool[#pool + 1] = slot
-    return slot
   end
 
-  if mode == "reuse" and target.assetId == effectId then
-    playEffectFn(target.unit, effectId, px, py, pz, dur)
-    local seq = self._slotSeq + 1
-    self._slotSeq = seq
-    target.expireAt = t + dur
-    target.importance = imp
-    target.seq = seq
-    return target
-  end
-
-  local fresh = playEffectFn(nil, effectId, px, py, pz, dur)
+  local fresh = playEffectFn(nil, effectId, px, py, pz, dur, opts)
   if fresh == nil then
     return nil
   end
-  if mode == "reuse" and target.unit ~= nil and fx.destroy_unit then
-    fx.destroy_unit(target.unit)
+
+  local hadTargetPos = false
+  if targetUserId ~= nil and self._world.get_player_position then
+    local tx, _, tz = self._world.get_player_position(targetUserId)
+    hadTargetPos = (tx ~= nil and tz ~= nil)
   end
   local seq = self._slotSeq + 1
   self._slotSeq = seq
-  target.unit = fresh
-  target.assetId = effectId
-  target.expireAt = t + dur
-  target.importance = imp
-  target.seq = seq
-  return target
+  if victimIdx ~= nil then
+    local victim = pool[victimIdx]
+    if victim ~= nil and victim.unit ~= nil and fx.destroy_unit then
+      fx.destroy_unit(victim.unit)
+    end
+    victim.unit = fresh
+    victim.assetId = effectId
+    victim.expireAt = t + dur
+    victim.importance = imp
+    victim.seq = seq
+    victim.targetUserId = targetUserId
+    victim.hadTargetPosition = hadTargetPos
+    return victim
+  end
+  local slot = {
+    unit = fresh,
+    assetId = effectId,
+    expireAt = t + dur,
+    importance = imp,
+    seq = seq,
+    targetUserId = targetUserId,
+    hadTargetPosition = hadTargetPos,
+  }
+  pool[#pool + 1] = slot
+  return slot
 end
 
 function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, importance, x, y, z, volume, speed)
@@ -597,7 +699,7 @@ function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, impor
   return target
 end
 
-function FxPlayer:_play_local_effect(effectId, x, y, z, duration, now)
+function FxPlayer:_play_local_effect(effectId, x, y, z, duration, now, opts)
   if x == nil or z == nil then
     return false
   end
@@ -615,7 +717,8 @@ function FxPlayer:_play_local_effect(effectId, x, y, z, duration, now)
     duration,
     now,
     IMP_SELF,
-    x, y, z
+    x, y, z,
+    opts
   )
   if slot ~= nil then
     self.localEffectFrameCount = self.localEffectFrameCount + 1
@@ -956,6 +1059,9 @@ function FxPlayer:_handle_held_item_used(ev, now)
     local tx = ev.toX ~= nil and ev.toX or ev.x
     local tz = ev.toZ ~= nil and ev.toZ or ev.z
     local ty = ev.toY ~= nil and ev.toY or fy
+    local arriveFollowOpts = (ev.casterId ~= nil and itemCfg.arriveFollow ~= nil)
+      and { targetUserId = ev.casterId, follow = itemCfg.arriveFollow }
+      or nil
 
     if isSelf then
       local hasDepart = fx ~= nil and fz ~= nil
@@ -964,7 +1070,7 @@ function FxPlayer:_handle_held_item_used(ev, now)
         self:_play_local_effect(itemCfg.departEffectId, fx, fy, fz, itemCfg.duration, now)
       end
       if hasArrive then
-        self:_play_local_effect(itemCfg.arriveEffectId, tx, ty, tz, itemCfg.duration, now)
+        self:_play_local_effect(itemCfg.arriveEffectId, tx, ty, tz, itemCfg.duration, now, arriveFollowOpts)
         self:_play_local_or_2d_sound(itemCfg.audioId, tx, ty, tz, itemCfg.duration, itemCfg.volume, nil, now)
       elseif hasDepart then
         self:_play_local_or_2d_sound(itemCfg.audioId, fx, fy, fz, itemCfg.duration, itemCfg.volume, nil, now)
@@ -991,7 +1097,7 @@ function FxPlayer:_handle_held_item_used(ev, now)
       local impA = self:classify_importance(ev, tx, tz)
       self:acquire_effect_slot(
         self.generalEffectPool, GENERAL_EFFECT_POOL_MAX,
-        itemCfg.arriveEffectId, itemCfg.duration, now, impA, tx, ty, tz
+        itemCfg.arriveEffectId, itemCfg.duration, now, impA, tx, ty, tz, arriveFollowOpts
       )
       self:acquire_sound_slot(
         self.generalSoundPool, GENERAL_SOUND_POOL_MAX,
@@ -1025,10 +1131,14 @@ function FxPlayer:_handle_held_item_used(ev, now)
     return
   end
 
+  local followOpts = (ev.casterId ~= nil and itemCfg.follow ~= nil)
+    and { targetUserId = ev.casterId, follow = itemCfg.follow }
+    or nil
+
   if isSelf then
     local x, y, z = self:_resolve_self_pos(ev, ev.casterId, nil)
     if x ~= nil then
-      self:_play_local_effect(itemCfg.effectId, x, y, z, itemCfg.duration, now)
+      self:_play_local_effect(itemCfg.effectId, x, y, z, itemCfg.duration, now, followOpts)
     end
     self:_play_local_or_2d_sound(itemCfg.audioId, x, y, z, itemCfg.duration, itemCfg.volume, nil, now)
     return
@@ -1041,7 +1151,7 @@ function FxPlayer:_handle_held_item_used(ev, now)
   local importance = self:classify_importance(ev, x, z)
   self:acquire_effect_slot(
     self.generalEffectPool, GENERAL_EFFECT_POOL_MAX,
-    itemCfg.effectId, itemCfg.duration, now, importance, x, y, z
+    itemCfg.effectId, itemCfg.duration, now, importance, x, y, z, followOpts
   )
   self:acquire_sound_slot(
     self.generalSoundPool, GENERAL_SOUND_POOL_MAX,
@@ -1061,11 +1171,14 @@ function FxPlayer:_handle_control_applied(ev, now)
   local localId = self:_get_local_id()
   local isLocalTarget = (localId ~= nil and ev.targetId == localId)
   local isLocalCaster = (localId ~= nil and ev.casterId == localId)
+  local followOpts = (ev.targetId ~= nil and itemCfg.follow ~= nil)
+    and { targetUserId = ev.targetId, follow = itemCfg.follow }
+    or nil
 
   if isLocalTarget then
     local x, y, z = self:_resolve_self_pos(ev, ev.targetId, SPAWN_DEFAULT_Y)
     if x ~= nil then
-      self:_play_local_effect(itemCfg.effectId, x, y, z, itemCfg.duration, now)
+      self:_play_local_effect(itemCfg.effectId, x, y, z, itemCfg.duration, now, followOpts)
     end
     self:_play_local_or_2d_sound(itemCfg.audioId, x, y, z, itemCfg.duration, itemCfg.volume, nil, now)
     return
@@ -1074,7 +1187,7 @@ function FxPlayer:_handle_control_applied(ev, now)
   if isLocalCaster then
     local x, y, z = self:_resolve_pos(ev, ev.targetId, SPAWN_DEFAULT_Y)
     if x ~= nil then
-      self:_play_local_effect(itemCfg.effectId, x, y, z, itemCfg.duration, now)
+      self:_play_local_effect(itemCfg.effectId, x, y, z, itemCfg.duration, now, followOpts)
     end
     return
   end
@@ -1086,7 +1199,7 @@ function FxPlayer:_handle_control_applied(ev, now)
   local importance = self:classify_importance(ev, x, z)
   self:acquire_effect_slot(
     self.generalEffectPool, GENERAL_EFFECT_POOL_MAX,
-    itemCfg.effectId, itemCfg.duration, now, importance, x, y, z
+    itemCfg.effectId, itemCfg.duration, now, importance, x, y, z, followOpts
   )
 end
 

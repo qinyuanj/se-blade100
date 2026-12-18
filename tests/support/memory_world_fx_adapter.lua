@@ -268,17 +268,13 @@ function MemoryWorldFxAdapter.new(opts)
   function visuals.sync_speed_boost_trail(userId, x, y, z)
     local unit = activeSpeedTrails[userId]
     if unit == nil then
-      local pn = #speedTrailPool
-      if pn > 0 then
-        unit = speedTrailPool[pn]
-        speedTrailPool[pn] = nil
-      else
-        unit = {
-          id = #speedTrailUnits + 1,
-          visible = false,
-        }
-        speedTrailUnits[#speedTrailUnits + 1] = unit
-      end
+      unit = {
+        id = #speedTrailUnits + 1,
+        visible = false,
+        alive = true,
+        destroyed = false,
+      }
+      speedTrailUnits[#speedTrailUnits + 1] = unit
       activeSpeedTrails[userId] = unit
     end
     activeSpeedTrailFrame[userId] = visualFrameId
@@ -432,7 +428,8 @@ function MemoryWorldFxAdapter.new(opts)
     for uid, unit in pairs(activeSpeedTrails) do
       if activeSpeedTrailFrame[uid] ~= visualFrameId then
         unit.visible = false
-        speedTrailPool[#speedTrailPool + 1] = unit
+        unit.alive = false
+        unit.destroyed = true
         activeSpeedTrails[uid] = nil
         activeSpeedTrailFrame[uid] = nil
       end
@@ -468,12 +465,13 @@ function MemoryWorldFxAdapter.new(opts)
     debugMarkerActiveCount = debugMarkerUsed
   end
 
-  function fx.play_effect(unit, effectId, x, y, z, duration)
+  function fx.play_effect(unit, effectId, x, y, z, duration, opts)
     if unit ~= nil then
       unit.x = x
       unit.y = y
       unit.z = z
-      unit.duration = duration
+      unit.duration = -1.0
+      unit.requestedDuration = duration
       unit.replays = (unit.replays or 0) + 1
       replayedEffects[#replayedEffects + 1] = {
         unit = unit,
@@ -493,8 +491,12 @@ function MemoryWorldFxAdapter.new(opts)
       x = x,
       y = y,
       z = z,
-      duration = duration,
+      duration = -1.0,
+      requestedDuration = duration,
+      targetUserId = opts and opts.targetUserId or nil,
+      follow = opts and opts.follow or nil,
       alive = true,
+      destroyed = false,
       replays = 0,
       time = world.get_server_time(),
     }
@@ -578,7 +580,7 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   function fx.destroy_unit(unit)
-    if unit ~= nil then
+    if unit ~= nil and not unit.destroyed then
       unit.alive = false
       unit.destroyed = true
       destroyedUnits[#destroyedUnits + 1] = unit
@@ -617,6 +619,8 @@ function MemoryWorldFxAdapter.new(opts)
     end
     for uid, unit in pairs(activeSpeedTrails) do
       unit.visible = false
+      unit.alive = false
+      unit.destroyed = true
       activeSpeedTrails[uid] = nil
       activeSpeedTrailFrame[uid] = nil
     end

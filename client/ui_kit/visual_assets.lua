@@ -180,12 +180,14 @@ VisualAssets.FX_ASSETS = {
       audioId = "official://audio/10744",
       duration = 1.0,
       volume = 90,
+      follow = { offsetX = 0.0, offsetY = 0.5, offsetZ = 0.0, scale = 1.0, bindType = "POS" },
     },
     Flashbang = {
       effectId = "official://effect/2264",
       audioId = "official://audio/10774",
       duration = 1.0,
       volume = 95,
+      follow = { offsetX = 0.0, offsetY = 0.5, offsetZ = 0.0, scale = 1.0, bindType = "POS" },
     },
     Teleport = {
       departEffectId = "official://effect/2421",
@@ -193,12 +195,14 @@ VisualAssets.FX_ASSETS = {
       audioId = "official://audio/14828",
       duration = 0.9,
       volume = 90,
+      arriveFollow = { offsetX = 0.0, offsetY = 0.5, offsetZ = 0.0, scale = 1.0, bindType = "POS" },
     },
     Potion = {
       effectId = "official://effect/3292",
       audioId = "official://audio/14855",
       duration = 1.0,
       volume = 90,
+      follow = { offsetX = 0.0, offsetY = 0.5, offsetZ = 0.0, scale = 1.0, bindType = "POS" },
     },
     SpeedBoost = {
       effectId = "official://effect/2423",
@@ -207,12 +211,15 @@ VisualAssets.FX_ASSETS = {
       duration = 1.0,
       trailDuration = 10.0,
       volume = 92,
+      follow = { offsetX = 0.0, offsetY = 0.5, offsetZ = 0.0, scale = 1.0, bindType = "POS" },
+      trailFollow = { offsetX = 0.0, offsetY = 0.5, offsetZ = 0.0, scale = 1.0, bindType = "POS" },
     },
     InvulnerableShield = {
       effectId = "official://effect/3290",
       audioId = "official://audio/14847",
       duration = 1.2,
       volume = 95,
+      follow = { offsetX = 0.0, offsetY = 0.55, offsetZ = 0.0, scale = 1.15, bindType = "POS" },
     },
   },
 }

@@ -68,6 +68,7 @@ local function make_mock_client_env()
         plays = 0,
         stops = 0,
         positions = {},
+        bindCalls = {},
         destroyed = false,
       }
       for k, v in pairs(props or {}) do
@@ -89,11 +90,17 @@ local function make_mock_client_env()
         SetPosition = function(_, pos)
           raw.positions[#raw.positions + 1] = pos
         end,
+        SetBindData = function(_, target, socket, offset, bindType)
+          local bd = { target = target, socket = socket, offset = offset, bindType = bindType }
+          raw.bindCalls[#raw.bindCalls + 1] = bd
+          raw.EffectBindData = bd
+        end,
         SetVolume = function(_, vol)
           raw.Volume = vol
         end,
         Destroy = function()
           raw.destroyed = true
+          raw.Parent = nil
         end,
         _raw = raw,
       }, {
@@ -382,23 +389,27 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(fxBefore + 2, #createdFx)
     assert.are.equal(sfxBefore + 1, #createdSfx)
 
-    for step = 1, 20 do
-      local t = 3.0 + step * 0.12
+    for step = 1, 12 do
+      local t = 3.0 + step * 0.04
       worldFx:set_time(t)
       fxPlayer:begin_frame(t)
       fxPlayer:handle_event({ type = "blade_clash", playerA = "a" .. step, playerB = "b" .. step, x = 2, z = 0 })
+      fxPlayer:handle_event({ type = "blade_clash", playerA = "c" .. step, playerB = "d" .. step, x = 3, z = 0 })
     end
-    local clashFxCreated, clashSfxCreated = 0, 0
-    for _, u in ipairs(createdFx) do
-      if u.effectId == "official://effect/2276" then clashFxCreated = clashFxCreated + 1 end
-    end
+    local clashSfxCreated = 0
     for _, u in ipairs(createdSfx) do
       if u.audioId == "official://audio/4880" then clashSfxCreated = clashSfxCreated + 1 end
     end
-    assert.are.equal(16, clashFxCreated)
+    assert.are.equal(16, #fxPlayer.clashEffectPool)
     assert.are.equal(4, clashSfxCreated)
-    assert.is_true(#replayedFx > 0)
     assert.is_true(#replayedSfx > 0)
+
+    worldFx:set_time(5.0)
+    fxPlayer:begin_frame(5.0)
+    assert.are.equal(0, #fxPlayer.clashEffectPool)
+    for _, u in ipairs(createdFx) do
+      assert.is_true(u.destroyed, "所有已到期 EffectUnit 须在 step 确定性销毁")
+    end
 
     local totalUnits = #createdFx + #createdSfx
     fxPlayer:destroy()
@@ -461,10 +472,11 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     local effUnit = adapter.fx.play_effect(nil, "official://effect/320", 1, 2, 3, 0.8)
     assert.is_not_nil(effUnit)
     assert.is_true(adapter.fx.is_unit_alive(effUnit))
+    assert.are.equal(-1.0, effUnit._raw.props.Duration)
     adapter.fx.play_effect(effUnit, "official://effect/320", 4, 5, 6, 1.2)
-    assert.are.equal(1, #effUnit._raw.pivots)
+    assert.are.equal(1, #effUnit._raw.positions)
     assert.are.equal(1, effUnit._raw.restarts)
-    assert.are.equal(1.2, effUnit._raw.Duration)
+    assert.are.equal(-1.0, effUnit._raw.Duration)
 
     local sfx3d = adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 85, 0.9)
     assert.is_not_nil(sfx3d)
@@ -542,7 +554,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://effect/320", eff._raw.props.EffectId)
     assert.is_false(eff._raw.props.ForceLoop)
     assert.is_true(eff._raw.props.IsMute)
-    assert.are.equal(1.0, eff._raw.props.Duration)
+    assert.are.equal(-1.0, eff._raw.props.Duration)
 
     assert.are.equal("SoundUnit", sfx._raw.unitType)
     assert.are.equal("official://audio/4876", sfx._raw.props.SoundId)
@@ -596,8 +608,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
 
     local fxPlayer = FxPlayer.new(worldFx)
 
-    for step = 1, 16 do
-      local t = 1.0 + step * 0.12
+    for step = 1, 10 do
+      local t = 1.0 + step * 0.04
       worldFx:set_time(t)
       fxPlayer:begin_frame(t)
       fxPlayer:handle_event({ type = "blade_clash", playerA = "b" .. step, playerB = "c" .. step, x = 4.0, z = 0.0 })
@@ -1130,6 +1142,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     frameCb()
 
     assert.is_false(trailUnit._raw.Visible)
+    assert.is_true(trailUnit._raw.destroyed)
+    assert.is_nil(trailUnit._raw.EffectBindData)
     local shieldHeld = nil
     for _, u in ipairs(driver.get_units()) do
       if u._raw.props.RenderMeshId == "official://mesh/57362" then
@@ -1178,6 +1192,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       end
     end
     assert.are.equal(2, #trailUnits, "应同时覆盖 1 个活跃残影与 1 个对象池残影")
+    assert.is_false(trailUnits[1]._raw.destroyed, "仍在加速中的 u1 残影应保持活跃")
+    assert.is_true(trailUnits[2]._raw.destroyed, "未续约的 u2 残影须在帧末立即销毁而非回池隐藏")
     adapter.destroy()
     for _, unit in ipairs(trailUnits) do
       assert.is_true(unit._raw.destroyed, "销毁宿主后残影循环特效单位须真实 Destroy")

@@ -9,21 +9,65 @@ local write_speed_prop = Common.write_speed_prop
 local write_playback_speed_prop = Common.write_playback_speed_prop
 local safe_get = Common.safe_get
 local resolve_enum_member = Common.resolve_enum_member
+local is_effect_unit_alive = Common.is_effect_unit_alive
+local is_target_unit_alive = Common.is_target_unit_alive
+local dispose_effect_unit = Common.dispose_effect_unit
+local apply_effect_scale = Common.apply_effect_scale
+local bind_effect_to_target = Common.bind_effect_to_target
 
 local FxPort = {}
 
-function FxPort.create(ctx)
+function FxPort.create(ctx, worldBridge)
   local World = ctx.World
   local SoundService = ctx.SoundService
   local CameraService = ctx.CameraService
   local enumsLib = ctx.enumsLib
   local vec3New = ctx.vec3New
-  local cframeNew = ctx.cframeNew
   local resolve_local_player = ctx.resolve_local_player
   local fxFadeDist = VisualAssets.FX_LIMITS.VIEW_DISTANCE
 
   local userdataSpeedCache = { probed = false, prop = nil }
   local metatableSpeedCache = { probed = false, prop = nil }
+  local managedEffects = {}
+  local followedByKey = {}
+  local nextWorldFxSeq = 0
+  local invalidateScratch = {}
+
+  local function drop_managed_effect(rec)
+    if rec == nil then
+      return
+    end
+    if ctx.is_dock_alive(rec.dock) then
+      ctx.drop_dock(rec.dock, rec.key)
+    else
+      if managedEffects[rec.unit] == rec then
+        managedEffects[rec.unit] = nil
+      end
+      if rec.dock == "followed_fx" and followedByKey[rec.key] == rec then
+        followedByKey[rec.key] = nil
+      end
+      dispose_effect_unit(rec.unit)
+    end
+  end
+
+  if ctx.on_target_invalidated then
+    ctx.on_target_invalidated(function(userId, oldUnit)
+      local n = 0
+      for _, rec in pairs(followedByKey) do
+        local matchUser = (userId ~= nil and rec.targetUserId == userId and (oldUnit == nil or rec.targetUnit == oldUnit))
+        local matchUnit = (oldUnit ~= nil and rec.targetUnit == oldUnit)
+        if matchUser or matchUnit then
+          n = n + 1
+          invalidateScratch[n] = rec
+        end
+      end
+      for i = 1, n do
+        local rec = invalidateScratch[i]
+        invalidateScratch[i] = nil
+        drop_managed_effect(rec)
+      end
+    end)
+  end
 
   local function apply_cached_speed(cache, unit, speed)
     if not cache.probed then
@@ -61,18 +105,18 @@ function FxPort.create(ctx)
 
   local fx = {}
 
-  function fx.play_effect(unit, effectId, x, y, z, duration)
+  function fx.play_effect(unit, effectId, x, y, z, _duration, opts)
     if ctx.hostDisposed or not vec3New then
       return nil
     end
     if unit ~= nil then
       local pos = vec3New(x, y, z)
-      if unit.PivotTo and cframeNew then
-        pcall(unit.PivotTo, unit, cframeNew(pos))
+      if unit.SetPosition then
+        pcall(unit.SetPosition, unit, pos)
       else
         pcall(write_pos_prop, unit, pos)
       end
-      pcall(write_effect_props, unit, duration)
+      pcall(write_effect_props, unit, -1.0)
       if unit.Restart then
         pcall(unit.Restart, unit)
       end
@@ -81,15 +125,78 @@ function FxPort.create(ctx)
     if not World or not World.CreateUnit then
       return nil
     end
-    local ok, created = pcall(World.CreateUnit, World, "EffectUnit", {
+    local targetUserId = opts and opts.targetUserId or nil
+    local followSpec = opts and opts.follow or nil
+    local isFollowed = (targetUserId ~= nil)
+    local dockName = isFollowed and "followed_fx" or "world_fx"
+    if not ctx.is_dock_alive(dockName) then
+      return nil
+    end
+    local targetUnit = nil
+    if isFollowed and worldBridge and worldBridge.get_target_unit then
+      targetUnit = worldBridge.get_target_unit(targetUserId)
+    end
+    local props = {
       EffectId = effectId,
       Position = vec3New(x, y, z),
-      Duration = duration,
+      Duration = -1.0,
       ForceLoop = false,
       Visible = true,
       IsMute = true,
-    })
-    return ok and created or nil
+    }
+    if targetUnit ~= nil then
+      props.Parent = targetUnit
+    end
+    local ok, created = pcall(World.CreateUnit, World, "EffectUnit", props)
+    if not ok or not created then
+      return nil
+    end
+    local scaleVal = (followSpec and followSpec.scale) or (opts and opts.scale) or nil
+    if scaleVal ~= nil then
+      apply_effect_scale(created, scaleVal, vec3New)
+    end
+    if targetUnit ~= nil then
+      bind_effect_to_target(created, targetUnit, followSpec, vec3New, enumsLib)
+    end
+
+    local dockKey
+    local epochLabel
+    if isFollowed then
+      dockKey = "follow:" .. tostring(targetUserId) .. ":" .. tostring(effectId)
+      epochLabel = "FollowFx:" .. tostring(targetUserId)
+    else
+      nextWorldFxSeq = nextWorldFxSeq + 1
+      dockKey = "wfx:" .. tostring(nextWorldFxSeq)
+      epochLabel = "WorldFx:" .. tostring(nextWorldFxSeq)
+    end
+    local rec = {
+      dock = dockName,
+      key = dockKey,
+      unit = created,
+      targetUserId = targetUserId,
+      targetUnit = targetUnit,
+      targetHadParent = (targetUnit ~= nil and safe_get(targetUnit, "Parent") ~= nil),
+    }
+    local mounted = ctx.mount_dock(dockName, dockKey, epochLabel, function(epoch)
+      epoch.on_cleanup(function()
+        if managedEffects[created] == rec then
+          managedEffects[created] = nil
+        end
+        if isFollowed and followedByKey[dockKey] == rec then
+          followedByKey[dockKey] = nil
+        end
+        dispose_effect_unit(created)
+      end)
+    end)
+    if not mounted then
+      dispose_effect_unit(created)
+      return nil
+    end
+    managedEffects[created] = rec
+    if isFollowed then
+      followedByKey[dockKey] = rec
+    end
+    return created
   end
 
   function fx.play_sound_3d(unit, audioId, x, y, z, volume, speed)
@@ -222,11 +329,42 @@ function FxPort.create(ctx)
     if not unit then
       return false
     end
+    local rec = managedEffects[unit]
+    if rec ~= nil then
+      if not is_effect_unit_alive(unit) then
+        drop_managed_effect(rec)
+        return false
+      end
+      if rec.dock == "followed_fx" and rec.targetUserId ~= nil then
+        local curTarget = worldBridge and worldBridge.get_target_unit and worldBridge.get_target_unit(rec.targetUserId) or nil
+        if rec.targetUnit ~= nil and curTarget ~= rec.targetUnit then
+          drop_managed_effect(rec)
+          return false
+        end
+        if rec.targetUnit ~= nil and not is_target_unit_alive(rec.targetUnit, rec.targetHadParent) then
+          drop_managed_effect(rec)
+          return false
+        end
+        if worldBridge and worldBridge.is_target_dead and worldBridge.is_target_dead(rec.targetUserId, rec.targetUnit) then
+          drop_managed_effect(rec)
+          return false
+        end
+      end
+      return true
+    end
     local ok, parent = pcall(read_parent, unit)
     return ok and parent ~= nil
   end
 
   function fx.destroy_unit(unit)
+    if unit == nil then
+      return
+    end
+    local rec = managedEffects[unit]
+    if rec ~= nil then
+      drop_managed_effect(rec)
+      return
+    end
     if unit and unit.Destroy then
       pcall(unit.Destroy, unit)
     end
@@ -235,6 +373,9 @@ function FxPort.create(ctx)
   local function reset()
     userdataSpeedCache = { probed = false, prop = nil }
     metatableSpeedCache = { probed = false, prop = nil }
+    managedEffects = {}
+    followedByKey = {}
+    invalidateScratch = {}
   end
 
   return fx, {
