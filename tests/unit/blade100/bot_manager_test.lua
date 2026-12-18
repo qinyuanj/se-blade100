@@ -228,7 +228,7 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     end
   end)
 
-  it("LOD 刷新按最近存活真人距离划分 0/1/2 三档，无真人时按距中心距离定级且 nearestRealDist=9999", function()
+  it("LOD 刷新按最近未阵亡真人距离划分 0/1/2 三档，无真人时按距中心距离定级且 nearestRealDist=9999", function()
     local world = make_mock_world()
     world.add_real("r1", 0.0, 0.0)
     local mgr = BotManager.new(world.ports, Rng.new(303), { aiEnabled = true })

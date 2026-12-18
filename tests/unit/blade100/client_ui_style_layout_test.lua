@@ -483,7 +483,7 @@ describe("blade100 client UiLayout", function()
     end
   end)
 
-  it("移动端 16:9 与 20:9 布局：底部血条距摇杆/RollButton 留足净距、右侧技能板与主动键零重叠、GM 左迁、全屏三段复活", function()
+  it("移动端 16:9 与 20:9 布局：底部血条距摇杆/RollButton 留足净距、右侧属性板与主动键零重叠、GM 左迁、全屏三段复活", function()
     local function rect_from_center(cx, cy, w, h)
       return { x1 = cx - w * 0.5, x2 = cx + w * 0.5, y1 = cy - h * 0.5, y2 = cy + h * 0.5 }
     end

@@ -304,7 +304,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     ClientInit.Destroy()
   end)
 
-  it("spoke.batch 合并 hud_stats + respawn_state 无冗余 RespawnView:UpdateRespawn 重绘，且死亡/存活切换动态增删依赖", function()
+  it("spoke.batch 合并 hud_stats + respawn_state 无冗余 RespawnView:UpdateRespawn 重绘，且 Dead/Alive 状态切换动态增删依赖", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })
 

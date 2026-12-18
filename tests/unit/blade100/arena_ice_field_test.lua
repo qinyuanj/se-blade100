@@ -414,7 +414,7 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     assert.is_true(ok, err)
   end)
 
-  it("加权洗牌袋：单周期内类别与持有道具严格无放回精确配比，跨袋边界防连重且连重率极低", function()
+  it("加权洗牌袋：单周期内类别与道具严格无放回精确配比，跨袋边界防连重且连重率极低", function()
     local bagCat = Spawner.new_drop_bag()
     local rngCat = Rng.new(9101)
     local catExpect = {
@@ -802,7 +802,7 @@ describe("冰块掉落监管与空闲轮转：分层解耦、洗牌袋、库存�
     end
   end)
 
-  it("全图多轮稳态补给与同种子确定性复现：6 种持有道具全图占比贴近目标配比且同种子完全一致", function()
+  it("全图多轮稳态补给与同种子确定性复现：6 种道具全图占比贴近目标配比且同种子完全一致", function()
     local function run_sim(seed)
       local arena = CombatArena.new()
       local rng = Rng.new(seed)

@@ -189,6 +189,65 @@ local function list_lua_files_recursive(root)
   return walk_files_recursive(root, { extension = "%.lua$" })
 end
 
+local SANDBOX_LIBRARIES = { "os", "io", "package", "debug" }
+local UTF8_BOM = string.char(239, 187, 191)
+
+local function find_sandbox_library_violations(path, src)
+  local scanned = scan_lua(src)
+  local violations = {}
+  for _, lib in ipairs(SANDBOX_LIBRARIES) do
+    if scanned.code:find("%f[%w_]" .. lib .. "%s*%.") then
+      violations[#violations + 1] = path .. ": 禁止调用沙箱裁剪库 " .. lib
+    end
+    if scanned.noComments:find('require%s*%(?%s*["\']' .. lib .. '["\']') then
+      violations[#violations + 1] = path .. ": 禁止 require 沙箱裁剪库 " .. lib
+    end
+  end
+  return violations
+end
+
+local function find_text_format_violations(path, content)
+  local violations = {}
+  if content:sub(1, 3) == UTF8_BOM then
+    violations[#violations + 1] = path .. ": 不得包含 UTF-8 BOM"
+  end
+  if content:find(string.char(13), 1, true) then
+    violations[#violations + 1] = path .. ": 必须使用 LF，不得包含 CR 或 CRLF"
+  end
+  return violations
+end
+
+local function is_text_format_path(path)
+  return path:match("%.lua$") ~= nil or path:match("%.md$") ~= nil or path:match("%.json$") ~= nil
+end
+
+local function should_scan_text_format(path)
+  return is_text_format_path(path)
+    and not path:match("^server/_trigger/")
+    and not path:match("/packages/")
+end
+
+local function collect_text_format_files()
+  local files = {}
+  for _, root in ipairs({ "common", "server", "client", "tests", "tools", "docs", "data" }) do
+    for _, path in ipairs(walk_files_recursive(root)) do
+      if should_scan_text_format(path) then
+        files[#files + 1] = path
+      end
+    end
+  end
+  for entry in lfs.dir(".") do
+    if entry ~= "." and entry ~= ".." then
+      local attr = lfs.attributes(entry)
+      if attr and attr.mode == "file" and should_scan_text_format(entry) then
+        files[#files + 1] = entry
+      end
+    end
+  end
+  table.sort(files)
+  return files
+end
+
 local function is_legacy_scan_text(path)
   return path:match("%.lua$") or path:match("%.md$") or path:match("%.json$") or path:match("%.txt$")
 end
@@ -611,7 +670,7 @@ describe("repo mechanical contracts", function()
     end
   end)
 
-  it("持有道具跨端对齐、客户端独占资产剥离与协议 Seam 单一真源契约", function()
+  it("道具跨端对齐、客户端独占资产剥离与协议 Seam 单一真源契约", function()
     local Protocol = require("common.protocol.api").Protocol
     local GmProtocol = require("common.protocol.api").GmProtocol
     for _, itemId in pairs(Config.HELD_ITEM) do
@@ -1712,4 +1771,63 @@ describe("repo mechanical contracts", function()
     assert.is_nil(scanned.code:find("math.random", 1, true))
     assert.is_nil(scanned.noComments:find("still comment", 1, true))
   end)
+
+  it("SE 沙箱契约：三端运行时禁止调用被裁剪的标准库", function()
+    local files = { "server/main.lua", "client/main.lua" }
+    for _, dir in ipairs(moduleDirs) do
+      for _, path in ipairs(list_lua_files(dir)) do
+        files[#files + 1] = path
+      end
+    end
+    local violations = {}
+    for _, path in ipairs(files) do
+      for _, message in ipairs(find_sandbox_library_violations(path, read_text(path))) do
+        violations[#violations + 1] = message
+      end
+    end
+    table.sort(violations)
+    assert.are.same({}, violations)
+  end)
+
+  it("文本格式契约：一方 Lua、Markdown 与 JSON 使用 LF 且不含 UTF-8 BOM", function()
+    local violations = {}
+    for _, path in ipairs(collect_text_format_files()) do
+      for _, message in ipairs(find_text_format_violations(path, read_text(path))) do
+        violations[#violations + 1] = message
+      end
+    end
+    assert.are.same({}, violations)
+  end)
+
+  it("沙箱库与文本格式契约负例自测：屏蔽注释字符串并拦截注入违规", function()
+    local sample = table.concat({
+      "-- os.time()",
+      "local note = 'debug.traceback()'",
+      "local a = os.time()",
+      "local b = io.open('x')",
+      "local c = package.path",
+      "local d = debug.traceback()",
+      [[local e = require("os")]],
+      "local f = require 'io'",
+      "return note, a, b, c, d, e, f",
+    }, string.char(10))
+    local sandboxHits = find_sandbox_library_violations("fixture.lua", sample)
+    assert.are.equal(6, #sandboxHits)
+    local cleanSample = table.concat({
+      "-- os.time()",
+      "local note = 'debug.traceback()'",
+      "return note",
+    }, string.char(10))
+    assert.are.same({}, find_sandbox_library_violations("fixture.lua", cleanSample))
+
+    assert.are.same(
+      { "fixture.lua: 不得包含 UTF-8 BOM", "fixture.lua: 必须使用 LF，不得包含 CR 或 CRLF" },
+      find_text_format_violations("fixture.lua", UTF8_BOM .. "local value = 1" .. string.char(13, 10))
+    )
+    assert.are.same({}, find_text_format_violations("fixture.lua", "local value = 1" .. string.char(10)))
+    assert.is_false(should_scan_text_format("server/_trigger/GlobalVars.lua"))
+    assert.is_false(should_scan_text_format("common/packages/spoke/init.lua"))
+    assert.is_true(should_scan_text_format("data/OfficialAsset.lua"))
+  end)
+
 end)

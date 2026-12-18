@@ -154,7 +154,7 @@ local function force_kill_bot_duel(rt, host, killerBot, victimBot)
 end
 
 describe("blade100 AI virtual entity isolation (R-060)", function()
-  it("Bot 加入、升级、扣血、死亡、复活与离房全程不发个人 UI、不弹商品、不读写 perm 存档", function()
+  it("Bot 加入、升级、扣血、阵亡、复活与离房全程不发个人 UI、不弹商品、不读写 perm 持久化数据", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6001 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 4 })
 
@@ -272,7 +272,7 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
     end
   end)
 
-  it("超额状态下死亡的 Bot 优先直接退场不再复活", function()
+  it("超额状态下阵亡的 Bot 优先直接退场不再复活", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6003 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3 })
 
@@ -293,7 +293,7 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
 end)
 
 describe("blade100 AI ice target scaling (R-063)", function()
-  it("混编房 Bot 计入冰封人口使冰块数显著高于单真人基线，且添加 GM 假人绝不抬高目标数", function()
+  it("混编房 Bot 计入冰块目标人数使冰块数显著高于单真人基线，且添加 GM 假人绝不抬高目标数", function()
     local dummyHost = FakeHost.new({ start_time = 0.0, seed = 6003 })
     local dummyRt = Runtime.new(dummyHost.ports, { aiEnabled = false })
     for i = 1, 8 do
@@ -381,7 +381,7 @@ describe("blade100 AI leader participation & global board zero-pollution (R-064)
 end)
 
 describe("blade100 AI auto-respawn & liquidity rotation (R-065)", function()
-  it("Bot 死亡掉落 LootDrop 并走 Dead 倒计时自动复活，多次复活达到流动性阈值后退房并由新 Bot 补位", function()
+  it("Bot 阵亡掉落 LootDrop 并走 Dead 倒计时免费复活，多次复活达到流动性阈值后退房并由新 Bot 补位", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6006 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
 
@@ -652,7 +652,7 @@ describe("blade100 GM 靶场 AI 清场水位同步与 reset_sandbox 边界", fun
 end)
 
 describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", function()
-  it("保护期 Bot 禁战转向发育；获得护盾无敌后对更强对手发动进攻传送并在落地 0.2s 保护期继续无敌进攻", function()
+  it("保护期 Bot 禁战转向发育；获得护盾无敌后对更强对手发动传送符进攻并在落地 0.2s 保护期继续无敌进攻", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 6104 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
 

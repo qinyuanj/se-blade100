@@ -84,7 +84,7 @@ describe("ArenaBotBrain deep module surface & observable intent decisions", func
     assert.are.same({ "create_state", "decide" }, exported)
   end)
 
-  it("0 刀/残血遇近敌时决策 Flee；优势满刀遇残血弱敌时决策 Engage；同种子确定性一致", function()
+  it("全碎/残血遇近敌时决策 Flee；优势满刀遇残血弱敌时决策 Engage；同种子确定性一致", function()
     local now = 20.0
     local rng1 = Rng.new(1001)
     local rng2 = Rng.new(1001)
@@ -188,7 +188,7 @@ describe("ArenaBotBrain deep module surface & observable intent decisions", func
 end)
 
 describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", function()
-  it("Hysteresis 防抖：微小分差变化不来回切意图，但 0 刀/Flee 紧急情况可立即打破最小保持期", function()
+  it("Hysteresis 防抖：微小分差变化不来回切意图，但全碎/Flee 紧急情况可立即打破最小保持期", function()
     local rng = Rng.new(101)
     local aiState = ArenaBotBrain.create_state("__bot_hyst", "standard", "farmer", rng)
 
@@ -531,7 +531,7 @@ describe("ArenaBotBrain hysteresis, shield rule (R-066) & held items (R-067)", f
     assert.is_true(outSelfInvulVsInvul.castItem)
   end)
 
-  it("R-067：Teleport 面对近身无敌敌触发逃生传送，面对保护敌不触发逃生传送", function()
+  it("R-067：Teleport 面对近身无敌敌触发传送符逃生，面对保护敌不触发传送符逃生", function()
     local now = 72.0
     local bot = make_player({
       userId = "__bot_tp_threat",

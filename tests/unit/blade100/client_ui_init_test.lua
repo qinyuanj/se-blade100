@@ -363,7 +363,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.equal(0, fx.inputSignal.count())
   end)
 
-  it("新模块化运行时模式：FrameUpdate 读取本地角色 B_Mask 与 B_*End 实时同步并驱动 0 刀重铸环", function()
+  it("新模块化运行时模式：FrameUpdate 读取本地 Character B_Mask 与 B_*End 实时同步并驱动全碎重铸环", function()
     local fx = make_env_fixture({
       localUserId = "p1",
       startTime = 100.0,
@@ -595,7 +595,7 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.equal("Hunter终结了红名玩家：Red Nick，特此嘉奖", fx.byName.label_fxBanner.Text)
   end)
 
-  it("死亡商城点击购买优先拉起 ShowGoodsDetailPanel，缺失时回退正时长 ShowGoodsPurchasePanel", function()
+  it("复活界面商城点击购买优先拉起 ShowGoodsDetailPanel，缺失时回退正时长 ShowGoodsPurchasePanel", function()
     local fx = make_env_fixture({ localUserId = "p1", startTime = 60.0 })
     local detailPanels = {}
     local cs = fx.env.game:GetService("CommodityService")

@@ -1718,7 +1718,7 @@ local function is_one_on_valid_ramp_pair(px, py, pz, ox, oy, oz, platO)
   return false
 end
 
--- 跨高差战斗/拆冰/拾取连通契约：超 maxHeightDiff 拒绝；跨楼板带仅放行斜坡/爬墙顶口交互，其余拦截穿板与跨悬崖。
+-- 跨高差战斗/破冰/拾取连通契约：超 maxHeightDiff 拒绝；跨楼板带仅放行斜坡/爬墙顶口交互，其余拦截穿板与跨悬崖。
 function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, maxHeightDiff)
   local yA = ay or 0.0
   local yB = by or 0.0

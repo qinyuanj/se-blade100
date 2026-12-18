@@ -746,7 +746,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.are.equal(0, #host:get_board_writes())
   end)
 
-  it("Economy 彻底禁止假人购买、暂停锁与永久资产持久化读写", function()
+  it("Economy 彻底禁止假人购买、支付暂停与永久资产持久化读写", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 503 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("real_1", "Hero")

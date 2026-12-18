@@ -205,7 +205,7 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_false(SpatialTopology.is_combat_interaction_clear(85.0, 0.0, 0.0, 85.0, 3.0, 0.0))
   end)
 
-  it("西南象限一层精确建模为 5 座独立悬空浮岛，岛间窄/宽断隙无假支撑且 29 处刷冰锚点均在实心台面内 (#109)", function()
+  it("西南象限一层精确建模为 5 座独立悬空浮岛，岛间窄/宽断隙无假支撑且 29 处刷冰块锚点均在实心台面内 (#109)", function()
     local SpatialTopology = KernelApi.SpatialTopology
     local swRects = {}
     for _, rect in ipairs(SpatialTopology.FLOOR_SUPPORTS.L1) do
@@ -314,7 +314,7 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(def.health < 1000)
   end)
 
-  it("L0 / L1 / L2 不同楼层且水平重合的蛋仔之间零跨层拼刀、零跨层砍身", function()
+  it("L0 / L1 / L2 不同高台层且水平重合的蛋仔之间零跨层拼刀、零跨层砍身", function()
     local floors = { { 0.0, 3.6 }, { 3.6, 7.2 }, { 0.0, 7.2 } }
     for _, pair in ipairs(floors) do
       local combatState = Combat.new_state()

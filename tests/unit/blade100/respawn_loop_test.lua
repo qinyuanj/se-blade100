@@ -39,7 +39,7 @@ describe("blade100 respawn wait formula (R-050)", function()
 end)
 
 describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)", function()
-  it("生命归零转入死亡状态：隐藏刀阵、清除增益控制、保存死亡快照、启动 8s 倒计时并驱动客户端实时展示", function()
+  it("生命归零转入阵亡状态：隐藏刀阵、清除增益控制、保存阵亡快照、启动 8s 倒计时并驱动客户端实时展示", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 601 })
     local rt = Runtime.new(host.ports)
 
@@ -183,7 +183,7 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
 end)
 
 describe("blade100 auto respawn loop, perm preservation, safe spawn & session escalation (R-041, R-050, R-051)", function()
-  it("8s 倒计时归零自动复活：清零 runStats/heldItem、保留 permStats、防贴脸空降、满血满刀 + 5s 保护，且次次死亡按 8->10s 递增", function()
+  it("8s 倒计时归零免费复活：清零 runStats/heldItem、保留 permStats、防贴脸空降、满血满刀 + 5s 保护，且次次阵亡按 8->10s 递增", function()
     local host = FakeHost.new({
       start_time = 0.0,
       seed = 602,
@@ -330,7 +330,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
 end)
 
 describe("blade100 dead disconnect cleanup & session reset (R-050, R-053)", function()
-  it("Dead 状态掉线或离房彻底清理倒计时、快照与宿主角色，不影响其他玩家；重新进房重置复活次数为 0", function()
+  it("Dead 状态掉线或离房彻底清理倒计时、快照与宿主 Character，不影响其他玩家；重新进房重置复活次数为 0", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 603 })
     local rt = Runtime.new(host.ports)
 
@@ -471,7 +471,7 @@ describe("blade100 #7/#8 reservation, 60s cap & Host respawn loop wiring", funct
     assert.are.equal(0.0, heroKeep.invulnerableEnd)
   end)
 
-  it("Host 全链路驱动阵亡、复活倒计时下发、8s 后免费复活与角色显隐/属性恢复", function()
+  it("Host 全链路驱动阵亡、复活倒计时下发、8s 后免费复活与 Character 显隐/属性恢复", function()
     local _, driver = HostTestEnv.create()
     local started = driver.start_host()
     local _, charK = driver.add_player("uK", "uK")

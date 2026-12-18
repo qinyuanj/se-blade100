@@ -106,7 +106,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     assert.is_true(highValueOnUpper >= 1)
   end)
 
-  it("L1/L2 与粗柱旁破冰、击杀及红名终结掉落保持来源楼层高度、不嵌入障碍且 L0 无法跨层拾取", function()
+  it("L1/L2 与粗柱旁破冰、击杀及红名终结掉落保持来源高台高度、不嵌入障碍且 L0 无法跨层拾取", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6804 })
     local rt = Runtime.new(host.ports)
 
@@ -167,7 +167,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
     assert.is_nil(host:get_world_drops()[iceDropId])
   end)
 
-  it("L2 王座边缘与 L1 平台边缘破冰/击杀掉落物全部落在有效楼层支撑范围内，绝不悬空", function()
+  it("L2 王座边缘与 L1 高台边缘破冰/击杀掉落物全部落在有效高台支撑范围内，绝不悬空", function()
     local arena = Arena.new()
     local rng = Rng.new(6805)
     local now = 0.0

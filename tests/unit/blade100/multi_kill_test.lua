@@ -98,7 +98,7 @@ local function kill_same_tick(host, runtime, killerId, victimIds, opts)
     if vs and (vs.aliveBladeCount or 0) > 0 then
       -- #168: 刀尖内缩 0.35m 边缘切入，避免阶段 2 与带刀目标互相拼碎
       dist = killerSnap.stats.bodyRadius + killerSnap.stats.bladeLength + vs.stats.bodyRadius - 0.35
-      -- #168: 最多步进 60 帧等待目标刀槽转离切入方向以避开拼刀
+      -- #168: 最多步进 60 帧等待目标刀位转离切入方向以避开拼刀
       for _ = 1, 60 do
         local tMid = host.ports.clock.now() + Config.FIXED_DT * 0.5
         anchor = CombatTestHelpers.get_anchor(host, killerId)

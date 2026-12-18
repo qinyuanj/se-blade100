@@ -431,7 +431,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     ClientInit.Destroy()
   end)
 
-  it("2. B_Mask 0..255 全边界、bladeCount 越界钳制与 0 刀重铸状态切换", function()
+  it("2. B_Mask 0..255 全边界、bladeCount 越界钳制与全碎重铸状态切换", function()
     local e = make_challenger_env({ sw = 1920, sh = 1080 })
     local r = ClientInit.start({ env = e.env })
     local hv = r.views.hud

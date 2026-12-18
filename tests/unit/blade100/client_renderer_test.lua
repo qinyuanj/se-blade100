@@ -32,7 +32,7 @@ local function make_alive_snapshot(userId, x, z, invulnerableEnd, omegaRad)
 end
 
 describe("blade100 client pooled renderer & init", function()
-  it("视距 60m 内对 Alive 玩家池化渲染旋转刀阵并在离场/超距后零分配复用", function()
+  it("视距 60m 内对 Alive 玩家池化渲染刀阵旋转并在离场/超距后零分配复用", function()
     local cHost = make_fake_client_host({
       start_time = 0.0,
       snapshots = {
@@ -383,7 +383,7 @@ describe("blade100 client pooled renderer & init", function()
   end)
 end)
 
-describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重生缓存重建与事件驱动假人巡检", function()
+describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地 Character 重生缓存重建与事件驱动假人巡检", function()
   local function make_signal()
     local cbs = {}
     local nextId = 0
@@ -729,7 +729,7 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地角色重�
     end)
   end)
 
-  it("本地角色死亡置 nil 与重生切换后 sync_frame 自动断开旧监听并重绑新角色属性缓存", function()
+  it("本地 Character阵亡置 nil 与重生切换后 sync_frame 自动断开旧监听并重绑新 Character 属性缓存", function()
     local function make_event_char(initialAttrs)
       local attrs = make_base_attrs(initialAttrs)
       local listeners = {}
@@ -1110,7 +1110,7 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.are.equal(countBeforeBreakFrame, #scaleCalls)
   end)
 
-  it("纯客户端 Local Hitstop 仅在本地击杀/断刀/重击时触发 45ms 冻结、结束后无缝恢复且冷却期内不卡死", function()
+  it("纯客户端 Local Hitstop 仅在本地击杀/碎刀/重击时触发 45ms 冻结、结束后无缝恢复且冷却期内不卡死", function()
     local omega = math.rad(180)
     local snap = make_alive_snapshot("p1", 0.0, 0.0, 0.0, omega)
     local cHost = make_fake_client_host({
@@ -1385,7 +1385,7 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
 end)
 
 describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", function()
-  it("常规状态按刀具等级渲染原色与原厚度；保护前期保持完好刀可见并覆盖冰青白保护色与 0.55× 厚度", function()
+  it("常规状态按刀具等级渲染原色与原厚度；保护前期保持完好刀可见并覆盖青白保护色与 0.55× 厚度", function()
     local lv16Snap = make_alive_snapshot("p_lv16", 0.0, 0.0, 0.0, 0.0)
     lv16Snap.attrs[Config.ATTRS.LEVEL] = 16
     local MASK_SLOTS_0_1_3 = 1 | 2 | 8
@@ -1454,7 +1454,7 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
     end
   end)
 
-  it("保护末期剩余 <= 0.8s 时按高频离散脉冲在（冰青白、0.55×）与（常规等级色、0.85×）间切换", function()
+  it("保护末期剩余 <= 0.8s 时按高频离散脉冲在（青白、0.55×）与（常规刀具等级色、0.85×）间切换", function()
     local snap = make_alive_snapshot("p_pulse", 0.0, 0.0, 0.0, 0.0)
     snap.attrs[Config.ATTRS.LEVEL] = 11
     snap.attrs[Config.ATTRS.COUNT] = 3

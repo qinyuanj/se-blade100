@@ -113,8 +113,8 @@ describe("QA #4 复活点零底座落点回归（10,000 次采样）", function(
   end)
 end)
 
-describe("QA #3A 跨楼板隔板拦截回归（拆冰/拾取/PvP）", function()
-  it("楼板正下方起跳与 Step1 无法隔板拆上方冰块，同层与斜坡口正常拆冰 100%", function()
+describe("QA #3A 跨楼板隔板拦截回归（破冰/拾取/PvP）", function()
+  it("楼板正下方起跳与 Step1 无法隔板拆上方冰块，同层与斜坡口正常破冰 100%", function()
     local field1 = IceField.new()
     local iceCorner = IceField.spawn_gm_ice(field1, Config.ICE_KIND.RARE, 22.0, 3.6, -22.0, function() return 0.1 end, 0.0)
     local pJump = make_combat_player("jump_under", 22.0, 1.5, -22.0, 0.0)
@@ -553,7 +553,7 @@ describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
   end)
 end)
 
-describe("高台物理接地标高、宽坡跨高差 3D 遮挡与刷冰锚点校准顶层接缝回归 (#130)", function()
+describe("高台物理接地标高、宽坡跨高差 3D 遮挡与刷冰块锚点校准顶层接缝回归 (#130)", function()
   local count_fx_events = CombatTestHelpers.count_fx_events
 
   local UPGRADE_STAT_KEY = {

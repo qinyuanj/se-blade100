@@ -18,7 +18,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.is_true(y >= 0)
   end)
 
-  it("防贴脸空降在已有存活玩家时始终与最近敌方保持 >= SPAWN_SAFE_MIN_DIST", function()
+  it("防贴脸空降在已有未阵亡玩家时始终与最近敌方保持 >= SPAWN_SAFE_MIN_DIST", function()
     local host = FakeHost.new({ seed = 4101 })
     local rt = Runtime.new(host.ports)
 
@@ -147,7 +147,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
     assert.are.equal(2, rt:get_room_snapshot().tick)
   end)
 
-  it("Alive 离房或掉线立即销毁角色并清理会话且不计入任何人的击杀数 (R-053)", function()
+  it("Alive 离房或掉线立即销毁 Character并清理会话且不计入任何人的击杀数 (R-053)", function()
     local host = FakeHost.new({ start_time = 2.0, seed = 11 })
     local rt = Runtime.new(host.ports)
 
@@ -221,7 +221,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 end)
 
 describe("blade100 runtime room snapshot (read-only)", function()
-  it("统一房间快照覆盖 tick、时间、真人/AI 蛋仔/假人/存活计数、冰块、掉落物与榜首标识", function()
+  it("统一房间快照覆盖 tick、时间、真人/AI 蛋仔/假人/未阵亡计数、冰块、掉落物与榜首标识", function()
     local host = FakeHost.new({ start_time = 12.5, seed = 14301 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3, maxBots = 8 })
 

@@ -432,7 +432,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     assert.are.equal(3, shutdownDrops)
   end)
 
-  it("同帧双杀榜首时：双方计杀并正常死亡，不向已死亡的攻击者发放回血复活悬赏", function()
+  it("与榜首同帧同归于尽时：双方计杀并正常阵亡，不向已阵亡的攻击者发放回血复活悬赏", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 804 })
     local rt = Runtime.new(host.ports)
 
@@ -455,7 +455,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
 
-    -- #168: 按起点角法向错开 0.56m（大于拼刀胶囊间距、小于 0.6m 本体半径）以避开拼刀实现同帧双杀
+    -- #168: 按起点角法向错开 0.56m（大于拼刀胶囊间距、小于 0.6m 本体半径）以避开拼刀实现同帧同归于尽
     local tNow = host.ports.clock.now()
     local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), tNow)
     local dx, dz = math.cos(ang), math.sin(ang)
@@ -600,7 +600,7 @@ end)
 describe("blade100 global OrderedDataStore throttling, 100-player flush & BindToClose (R-054)", function()
   local HostTestEnv = require("tests.support.host_test_env")
 
-  it("严格节流：击杀不直写库，仅死亡结算(有脏数据时)/离房/60s批量刷盘触发写入", function()
+  it("严格节流：击杀不直写库，仅阵亡结算(有脏数据时)/离房/60s批量刷盘触发写入", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 806 })
     local rt = Runtime.new(host.ports)
 

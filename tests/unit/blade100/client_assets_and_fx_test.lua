@@ -1003,7 +1003,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(shakesAtZero, #shakes)
   end)
 
-  it("冰雪球特效归属：施法者脚下不播受击冰爆，control_applied(slow/stun) 在目标坐标播特效（支持 Bot/Dummy）", function()
+  it("冰雪球特效归属：施法者脚下不播受击冰块爆裂，control_applied(slow/stun) 在目标坐标播特效（支持 Bot/Dummy）", function()
     local worldFx = MemoryWorldFxAdapter.new({
       start_time = 5.0,
       local_user_id = "caster",
