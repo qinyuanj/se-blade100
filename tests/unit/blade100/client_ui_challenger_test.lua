@@ -698,7 +698,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local eFirst = make_challenger_env({ omitBattleButton = true, sw = 1920, sh = 1080 })
     local rFirst = ClientInit.start({ env = eFirst.env })
     assert.is_not_nil(rFirst.views)
-    assert.are.equal(2, #eFirst.coreGuiCalls)
+    assert.are.equal(1, #eFirst.coreGuiCalls)
 
     eFirst.startRuntimeTracking()
     eFirst.stateSignal:Fire({

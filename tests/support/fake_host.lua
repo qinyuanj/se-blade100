@@ -137,7 +137,7 @@ function FakeHost.new(opts)
     char.controller.states = {
       EggyLiftStart = false,
       Climbing = climbEnabled,
-      EggyRush = false,
+      EggyRush = true,
       EggyRoll = true,
       Jumping = true,
     }
@@ -402,6 +402,7 @@ function FakeHost.new(opts)
           rollEnabled = controllerProps.jumpingEnabled
         end
         char.controller.states.EggyRoll = rollEnabled
+        char.controller.states.EggyRush = controllerProps.jumpingEnabled
       elseif controllerProps.rollEnabled ~= nil then
         char.controller.states = char.controller.states or {}
         char.controller.states.EggyRoll = controllerProps.rollEnabled

@@ -301,6 +301,10 @@ local function create_host_internal(rawEnv)
         cache.rollEnabled = true
         ctrl:SetStateEnabled(stateType.EggyRoll, true)
       end
+      if stateType.EggyRush ~= nil then
+        cache.rushEnabled = true
+        ctrl:SetStateEnabled(stateType.EggyRush, true)
+      end
     end
     apply_climb_gate(cache, ctrl, climbEnabled)
   end
@@ -589,6 +593,13 @@ local function create_host_internal(rawEnv)
           if eggyRoll ~= nil then
             cache.rollEnabled = rollEnabled
             ctrl:SetStateEnabled(eggyRoll, rollEnabled)
+          end
+        end
+        if controllerProps.jumpingEnabled ~= nil and cache.rushEnabled ~= controllerProps.jumpingEnabled and ctrl.SetStateEnabled and e.Enums then
+          local eggyRush = e.Enums.ControllerStateType and e.Enums.ControllerStateType.EggyRush
+          if eggyRush ~= nil then
+            cache.rushEnabled = controllerProps.jumpingEnabled
+            ctrl:SetStateEnabled(eggyRush, controllerProps.jumpingEnabled)
           end
         end
         if isVirtual and cache.climbEnabled == true and (
