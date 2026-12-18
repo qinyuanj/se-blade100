@@ -336,7 +336,7 @@ local function should_emergency_abort_continuation(uid, player, botSnap, aiState
   for dxCell = -1, 1 do
     local gx = cx + dxCell
     if gx >= 0 and gx <= MAX_GRID_IDX then
-      local rowBase = gx * GRID_SIZE
+      local rowBase = gx * GRID_SIZE + 1
       for dzCell = -1, 1 do
         local gz = cz + dzCell
         if gz >= 0 and gz <= MAX_GRID_IDX then

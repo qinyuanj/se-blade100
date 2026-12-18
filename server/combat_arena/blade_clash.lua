@@ -19,7 +19,7 @@ local crosses_combat_slab = SpatialTopology.crosses_combat_slab
 local FX_TYPE_BLADE_BREAK = Protocol.FX_EVENT_TYPE.BLADE_BREAK
 local FX_TYPE_BLADE_CLASH = Protocol.FX_EVENT_TYPE.BLADE_CLASH
 local build_fx_event = Protocol.build_fx_event
-local segment_occluded_2d = SpatialTopology.segment_occluded_2d
+local segment_occluded = SpatialTopology.segment_occluded
 local is_combat_interaction_clear = SpatialTopology.is_combat_interaction_clear
 local can_interact_in_pvp = StateMatrix.can_interact_in_pvp
 local is_blade_durability_immune = StateMatrix.is_blade_durability_immune
@@ -145,8 +145,8 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
       if crossesSlab and not is_combat_interaction_clear(h.sA.x, yA, h.sA.z, h.sB.x, yB, h.sB.z, MAX_HEIGHT_DIFF) then
         occluded = true
       else
-        occluded = segment_occluded_2d(h.sA.x, h.sA.z, contactX, contactZ, yA, contactY)
-          or segment_occluded_2d(h.sB.x, h.sB.z, contactX, contactZ, yB, contactY)
+        occluded = segment_occluded(h.sA.x, h.sA.z, contactX, contactZ, yA, contactY)
+          or segment_occluded(h.sB.x, h.sB.z, contactX, contactZ, yB, contactY)
       end
     end
     local canClashPair = now == nil or can_interact_in_pvp(pA, pB, now)

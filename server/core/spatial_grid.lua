@@ -22,7 +22,7 @@ function SpatialGrid.cell_coords(x, z)
 end
 
 function SpatialGrid.cell_key(cx, cz)
-  return cx * GRID_SIZE + cz
+  return cx * GRID_SIZE + cz + 1
 end
 
 function SpatialGrid.cell_bounds(x, z, radius)
@@ -75,7 +75,7 @@ function SpatialGrid.add(grid, item)
   local cz = floor((item.z + HALF_EXTENT) * INV_CELL)
   if cx < 0 then cx = 0 elseif cx > MAX_IDX then cx = MAX_IDX end
   if cz < 0 then cz = 0 elseif cz > MAX_IDX then cz = MAX_IDX end
-  local key = cx * GRID_SIZE + cz
+  local key = cx * GRID_SIZE + cz + 1
   local cells = grid.cells
   local bucket = cells[key]
   if not bucket then
@@ -119,7 +119,7 @@ function SpatialGrid.relocate(grid, item)
     return false
   end
   local cx, cz = SpatialGrid.cell_coords(item.x, item.z)
-  local newKey = cx * GRID_SIZE + cz
+  local newKey = cx * GRID_SIZE + cz + 1
   if item._gridKey == newKey then
     return false
   end
@@ -157,7 +157,7 @@ function SpatialGrid.rebuild_snapshots(grid, snapshots, snapCount)
     if cz < 0 then cz = 0 elseif cz > MAX_IDX then cz = MAX_IDX end
     coordX[i] = cx
     coordZ[i] = cz
-    local key = cx * GRID_SIZE + cz
+    local key = cx * GRID_SIZE + cz + 1
     local len = lens[key] or 0
     if len == 0 then
       usedCount = usedCount + 1
@@ -196,7 +196,7 @@ function SpatialGrid.relocate_snapshot(grid, snap)
   local cells = grid.cells
   local lens = grid.lens
   if oldCx ~= nil and oldCz ~= nil then
-    local oldKey = oldCx * GRID_SIZE + oldCz
+    local oldKey = oldCx * GRID_SIZE + oldCz + 1
     local oldBucket = cells[oldKey]
     local oldLen = lens[oldKey] or 0
     if oldBucket and oldLen > 0 then
@@ -211,7 +211,7 @@ function SpatialGrid.relocate_snapshot(grid, snap)
     end
   end
 
-  local newKey = newCx * GRID_SIZE + newCz
+  local newKey = newCx * GRID_SIZE + newCz + 1
   local newLen = lens[newKey] or 0
   if newLen == 0 then
     local uc = (grid.usedCount or 0) + 1
@@ -238,7 +238,7 @@ function SpatialGrid.has_any_in_radius(grid, x, z, radius)
   local xMin, xMax, zMin, zMax = SpatialGrid.cell_bounds(x, z, radius)
   local lens = grid.lens
   for gx = xMin, xMax do
-    local rowBase = gx * GRID_SIZE
+    local rowBase = gx * GRID_SIZE + 1
     for gz = zMin, zMax do
       local len = lens[rowBase + gz]
       if len and len > 0 then
@@ -258,7 +258,7 @@ function SpatialGrid.query_box_raw(grid, x, z, radius, outList)
   local lens = grid.lens
   local n = 0
   for gx = xMin, xMax do
-    local rowBase = gx * GRID_SIZE
+    local rowBase = gx * GRID_SIZE + 1
     for gz = zMin, zMax do
       local key = rowBase + gz
       local len = lens[key]
@@ -288,7 +288,7 @@ function SpatialGrid.query_ring_raw(grid, cx, cz, ring, outList, outerOnly)
   local skipInner = outerOnly == true and r > 1
   local n = 0
   for gx = xMin, xMax do
-    local rowBase = gx * GRID_SIZE
+    local rowBase = gx * GRID_SIZE + 1
     local gxOuter = skipInner and (abs(gx - cx) == r)
     for gz = zMin, zMax do
       if (not skipInner) or gxOuter or abs(gz - cz) == r then
@@ -325,7 +325,7 @@ function SpatialGrid.query_radius(grid, x, z, radius, outList)
   local cells = grid.cells
   local lens = grid.lens
   for gx = xMin, xMax do
-    local rowBase = gx * GRID_SIZE
+    local rowBase = gx * GRID_SIZE + 1
     for gz = zMin, zMax do
       local key = rowBase + gz
       local len = lens[key]

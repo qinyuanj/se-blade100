@@ -776,7 +776,7 @@ function FakeHost.new(opts)
             if zMin < 0 then zMin = 0 elseif zMin > ICE_GRID_MAX_IDX then zMin = ICE_GRID_MAX_IDX end
             if zMax < 0 then zMax = 0 elseif zMax > ICE_GRID_MAX_IDX then zMax = ICE_GRID_MAX_IDX end
             for gx = xMin, xMax do
-              local rowOff = gx * ICE_GRID_SIZE
+              local rowOff = gx * ICE_GRID_SIZE + 1
               for gz = zMin, zMax do
                 local key = rowOff + gz
                 local len = lens[key]
