@@ -15,6 +15,8 @@ local function is_file(path)
   return lfs.attributes(path, "mode") == "file"
 end
 
+-- 查找顺序：EGGITOR_CLI > 默认路径（USERPROFILE/HOME 下）> PATH。
+-- deps 可注入 { env = fn, exists = fn }，缺省 os.getenv 与「是普通文件」。
 function M.locate(deps)
   deps = deps or {}
   local env = deps.env or os.getenv
@@ -45,7 +47,7 @@ function M.has_project(ws)
 end
 
 local function decode_object(stdout)
-  local body = (stdout or ""):gsub("^\239\187\191", "")
+  local body = seam.strip_utf8_bom(stdout or "")
   if not body:find("%S") then return nil, "stdout 为空" end
   local value, pos, err = dkjson.decode(body, 1, nil)
   if err then return nil, "JSON 解析失败: " .. tostring(err) end

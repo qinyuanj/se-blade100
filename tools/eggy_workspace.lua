@@ -4,11 +4,9 @@ local M = {}
 
 M.CONFIG_FILE = ".eggy-workspace"
 
-local UTF8_BOM = "\239\187\191"
-
 local function parse_config(body)
   if body == nil or body == "" then return nil end
-  body = body:gsub("^" .. UTF8_BOM, "")
+  body = seam.strip_utf8_bom(body)
   for line in (body .. "\n"):gmatch("(.-)\n") do
     local trimmed = line:gsub("^%s+", ""):gsub("%s+$", "")
     if trimmed ~= "" and trimmed:sub(1, 1) ~= "#" then

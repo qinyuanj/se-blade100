@@ -456,6 +456,7 @@ Config.BLADE_TIERS = {
   { minLevel = 1, tier = 1, r = 220, g = 235, b = 255, thicknessScale = 1.00, glowIntensity = 0 },
 }
 
+-- official://mesh/250152 实测 nativeSize=(2,2,2)、视觉与物理原点均在底面中心 (0,0,0)
 Config.ICE_VISUALS = {
   normal = {
     meshId = "official://mesh/250152",
@@ -624,6 +625,7 @@ Config.LOOT_DROP_VISUALS = {
   },
   InvulnerableShield = {
     label = "无敌盾",
+    -- 实测 official://mesh/57362 nativeSize=(0.5,2.5,2.0) 枢轴在底面正中心，worldScale=0.60 实高 1.50m
     meshId = "official://mesh/57362",
     skinId = "official://skin/57362_0",
     scale = 0.30,

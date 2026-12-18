@@ -502,6 +502,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
+    -- 错开 72 帧（基础转速 75°/s 下精确旋转 180°）使 p1 与 p2 的 0 号刀恒定反向
     rt:on_player_join("p1", "Alice")
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:tick_frames(rt, 72, 1 / 30)
@@ -1297,6 +1298,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "RunnerA")
     host:set_player_position("p1", -100.0, 4.0, 40.0)
+    -- 错开 72 帧（180°）使 p1 与 p2 的 0 号刀恒定反向
     host:tick_frames(rt, 72, 1 / 30)
     rt:on_player_join("p2", "RunnerB")
     host:set_player_position("p2", 100.0, 4.0, 40.0)
@@ -1364,6 +1366,7 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 1021 })
     local rt = Runtime.new(host.ports)
 
+    -- 错开 72 帧（180°）使 weak 与 strong 的 0 号刀恒定反向对拼
     rt:on_player_join("weak", "WeakShield")
     host:set_player_position("weak", -100.0, 4.0, 40.0)
     host:tick_frames(rt, 72, 1 / 30)

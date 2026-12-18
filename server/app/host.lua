@@ -1400,6 +1400,7 @@ function Host.start(rawEnv, opts)
       CommodityService = nil
     end
     if CommodityService then
+      -- SE 引擎标准签名为 (goodsId, goodsNum, player)，Player 为 userdata；支持透传可选第 4 参数或商品对象内交易流水号
       connect_signal(s, read_field_safe(CommodityService, "GoodsPurchaseCompleted"), function(goodsId, goodsNum, player, txInfo)
         local uid = extract_player_user_id(player)
         local resolvedGoodsId, txId = extract_purchase_args(goodsId, txInfo)

@@ -227,9 +227,7 @@ local function root_files(root, dir, recursive, pattern)
 end
 
 local DEFAULT_BYTES_PER_MS = 100.0
-local DEFAULT_WEIGHT_OVERRIDES = {
-  ai_perf_bench = 2500,
-}
+local AI_PERF_BENCH_ESTIMATED_MS = 2500
 
 local function shard_files(root, files, jobs, cache)
   local weighted = {}
@@ -241,11 +239,8 @@ local function shard_files(root, files, jobs, cache)
       w = cached.ms
     else
       w = (seam.size(root .. "/" .. file) or 0) / DEFAULT_BYTES_PER_MS
-      for token, overrideWeight in pairs(DEFAULT_WEIGHT_OVERRIDES) do
-        if file:find(token, 1, true) then
-          w = overrideWeight
-          break
-        end
+      if file:find("ai_perf_bench", 1, true) then
+        w = AI_PERF_BENCH_ESTIMATED_MS
       end
     end
     weighted[#weighted + 1] = { file = file, weight = w }

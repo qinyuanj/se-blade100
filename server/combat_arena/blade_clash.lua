@@ -97,22 +97,26 @@ local function emit_blade_break_fx(fxEvents, ownerSnap, attackerId, slot)
   })
 end
 
-local function interpolate_contact_y(xA, yA, zA, xB, yB, zB, cx, cz)
-  local abx = xB - xA
-  local abz = zB - zA
+local function lerp(a, b, t)
+  return a + (b - a) * t
+end
+
+local function project_contact_t(sA, sB, cx, cz)
+  local abx = sB.x - sA.x
+  local abz = sB.z - sA.z
   local abLenSq = abx * abx + abz * abz
-  local projT = 0.5
-  if abLenSq > 1e-12 then
-    local dx = cx - xA
-    local dz = cz - zA
-    projT = (dx * abx + dz * abz) / abLenSq
-    if projT < 0.0 then
-      projT = 0.0
-    elseif projT > 1.0 then
-      projT = 1.0
-    end
+  if abLenSq <= 1e-12 then
+    return 0.5
   end
-  return yA + (yB - yA) * projT, projT
+  local dx = cx - sA.x
+  local dz = cz - sA.z
+  local t = (dx * abx + dz * abz) / abLenSq
+  if t < 0.0 then
+    return 0.0
+  elseif t > 1.0 then
+    return 1.0
+  end
+  return t
 end
 
 local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFraction, markBroken)
@@ -132,7 +136,8 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
     local yB = h.sB.y or 0.0
     local contactX = h.cx ~= nil and h.cx or ((h.sA.x + h.sB.x) * 0.5)
     local contactZ = h.cz ~= nil and h.cz or ((h.sA.z + h.sB.z) * 0.5)
-    local contactY, projT = interpolate_contact_y(h.sA.x, yA, h.sA.z, h.sB.x, yB, h.sB.z, contactX, contactZ)
+    local projT = project_contact_t(h.sA, h.sB, contactX, contactZ)
+    local contactY = lerp(yA, yB, projT)
     local occluded = false
     if durA > 0 and durB > 0 then
       local crossesSlab = crosses_combat_slab(yA, yB)
@@ -163,7 +168,7 @@ local function apply_substep_hits(ctx, hits, hitCount, subStep, uStart, stepFrac
       if fxEvents then
         local fxYA = h.sA.y or SPAWN_DEFAULT_Y
         local fxYB = h.sB.y or SPAWN_DEFAULT_Y
-        local fxContactY = fxYA + (fxYB - fxYA) * projT + BLADE_HEIGHT_OFFSET
+        local fxContactY = lerp(fxYA, fxYB, projT) + BLADE_HEIGHT_OFFSET
         local toi = uStart + (h.uHit or 0.0) * stepFraction
         fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_BLADE_CLASH, {
           tick = tick,

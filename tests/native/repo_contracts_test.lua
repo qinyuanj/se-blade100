@@ -10,14 +10,12 @@ local AdapterMigration = require("tests.support.adapter_migration_fixture")
 local textCache = {}
 local luaFileListCache = {}
 local legacyScanFilesCache = nil
-local stripCommentsStringsCache = {}
-local stripCommentsOnlyCache = {}
-local stringLiteralsCache = {}
 local BYTE_DASH = string.byte("-")
 local BYTE_DQUOTE = string.byte('"')
 local BYTE_SQUOTE = string.byte("'")
 local BYTE_BACKSLASH = string.byte("\\")
 local BYTE_NEWLINE = string.byte("\n")
+local BYTE_LBRACKET = string.byte("[")
 
 local function read_text(path)
   local cached = textCache[path]
@@ -52,140 +50,110 @@ local function list_lua_files(dir)
   return files
 end
 
-local function strip_comments_and_strings(src)
-  local cached = stripCommentsStringsCache[src]
+local luaScanCache = {}
+
+local function scan_lua(src)
+  local cached = luaScanCache[src]
   if cached ~= nil then
     return cached
   end
-  local out = {}
+  local both = {}
+  local noComments = {}
+  local literals = {}
   local i, n = 1, #src
-  while i <= n do
-    local pos = src:find("[\"'%-]", i)
-    if not pos then
-      out[#out + 1] = src:sub(i)
-      break
-    end
-    if pos > i then
-      out[#out + 1] = src:sub(i, pos - 1)
-    end
-    local b = src:byte(pos)
-    if b == BYTE_DASH then
-      if src:byte(pos + 1) == BYTE_DASH then
-        local eq = src:match("^%-%-%[(=*)%[", pos)
-        if eq then
-          local close = "]" .. eq .. "]"
-          local _, e = src:find(close, pos + 4 + #eq, true)
-          if e then
-            out[#out + 1] = src:sub(pos, e):gsub("[^\n]", " ")
-            i = e + 1
-          else
-            break
-          end
-        else
-          local nl = src:find("\n", pos, true)
-          if nl then
-            out[#out + 1] = "\n"
-            i = nl + 1
-          else
-            break
-          end
-        end
-      else
-        out[#out + 1] = "-"
-        i = pos + 1
-      end
-    else
-      local qPat = (b == BYTE_DQUOTE) and '["\\\n]' or "['\\\n]"
-      i = pos + 1
-      while i <= n do
-        local sPos = src:find(qPat, i)
-        if not sPos then
-          i = n + 1
-          break
-        end
-        local sb = src:byte(sPos)
-        if sb == BYTE_BACKSLASH then
-          i = sPos + 2
-        elseif sb == BYTE_NEWLINE then
-          out[#out + 1] = "\n"
-          i = sPos + 1
-        else
-          i = sPos + 1
-          break
-        end
-      end
-      out[#out + 1] = " "
+  local plain = 1
+
+  local function flush(upto)
+    if upto >= plain then
+      local text = src:sub(plain, upto)
+      both[#both + 1] = text
+      noComments[#noComments + 1] = text
     end
   end
-  local res = table.concat(out)
-  stripCommentsStringsCache[src] = res
+
+  while i <= n do
+    local b = src:byte(i)
+    if b == BYTE_DASH and i < n and src:byte(i + 1) == BYTE_DASH then
+      flush(i - 1)
+      local eq = src:match("^%-%-%[(=*)%[", i)
+      local e
+      if eq ~= nil then
+        local close = "]" .. eq .. "]"
+        local _, found = src:find(close, i + 4 + #eq, true)
+        e = found
+      else
+        local nl = src:find("\n", i, true)
+        e = nl and (nl - 1) or n
+      end
+      if e == nil then
+        break
+      end
+      local masked = src:sub(i, e):gsub("[^\n]", " ")
+      both[#both + 1] = masked
+      noComments[#noComments + 1] = masked
+      i = e + 1
+      plain = i
+    elseif b == BYTE_DQUOTE or b == BYTE_SQUOTE then
+      flush(i - 1)
+      local j = i + 1
+      local closed = false
+      while j <= n do
+        local sb = src:byte(j)
+        if sb == BYTE_BACKSLASH then
+          j = j + 2
+        elseif sb == b then
+          closed = true
+          break
+        else
+          j = j + 1
+        end
+      end
+      if closed then
+        literals[#literals + 1] = src:sub(i + 1, j - 1)
+      end
+      local stop = closed and j or n
+      both[#both + 1] = src:sub(i, stop):gsub("[^\n]", " ")
+      noComments[#noComments + 1] = src:sub(i, stop)
+      i = stop + 1
+      plain = i
+    elseif b == BYTE_LBRACKET then
+      local eq = src:match("^%[(=*)%[", i)
+      if eq ~= nil then
+        flush(i - 1)
+        local close = "]" .. eq .. "]"
+        local s, e = src:find(close, i + 2 + #eq, true)
+        if e ~= nil then
+          literals[#literals + 1] = src:sub(i + 2 + #eq, s - 1)
+        end
+        local stop = e or n
+        both[#both + 1] = src:sub(i, stop):gsub("[^\n]", " ")
+        noComments[#noComments + 1] = src:sub(i, stop)
+        i = stop + 1
+        plain = i
+      else
+        i = i + 1
+      end
+    else
+      i = i + 1
+    end
+  end
+  flush(n)
+
+  local res = { code = table.concat(both), noComments = table.concat(noComments), literals = literals }
+  luaScanCache[src] = res
   return res
 end
 
+local function strip_comments_and_strings(src)
+  return scan_lua(src).code
+end
+
 local function extract_string_literals(src)
-  local cached = stringLiteralsCache[src]
-  if cached ~= nil then
-    return cached
-  end
-  local literals = {}
-  local i, n = 1, #src
-  while i <= n do
-    local pos = src:find("[\"'%-%[]", i)
-    if not pos then
-      break
-    end
-    local b = src:byte(pos)
-    if b == BYTE_DASH then
-      if src:byte(pos + 1) == BYTE_DASH then
-        local eq = src:match("^%-%-%[(=*)%[", pos)
-        if eq then
-          local close = "]" .. eq .. "]"
-          local _, e = src:find(close, pos + 4 + #eq, true)
-          i = e and (e + 1) or (n + 1)
-        else
-          local nl = src:find("\n", pos, true)
-          i = nl and (nl + 1) or (n + 1)
-        end
-      else
-        i = pos + 1
-      end
-    elseif b == BYTE_DQUOTE or b == BYTE_SQUOTE then
-      local qPat = (b == BYTE_DQUOTE) and '["\\]' or "['\\]"
-      local startPos = pos + 1
-      i = startPos
-      while i <= n do
-        local sPos = src:find(qPat, i)
-        if not sPos then
-          i = n + 1
-          break
-        end
-        if src:byte(sPos) == BYTE_BACKSLASH then
-          i = sPos + 2
-        else
-          literals[#literals + 1] = src:sub(startPos, sPos - 1)
-          i = sPos + 1
-          break
-        end
-      end
-    else
-      local eq = src:match("^%[(=*)%[", pos)
-      if eq then
-        local startPos = pos + 2 + #eq
-        local close = "]" .. eq .. "]"
-        local s, e = src:find(close, startPos, true)
-        if e then
-          literals[#literals + 1] = src:sub(startPos, s - 1)
-          i = e + 1
-        else
-          i = n + 1
-        end
-      else
-        i = pos + 1
-      end
-    end
-  end
-  stringLiteralsCache[src] = literals
-  return literals
+  return scan_lua(src).literals
+end
+
+local function strip_comments_only(src)
+  return scan_lua(src).noComments
 end
 
 local function walk_files_recursive(root, opts)
@@ -271,47 +239,6 @@ local function assert_legacy_adapter_absent(label, legacyPaths, legacyNames)
     end
   end
   assert.are.same({}, hits, label .. "旧命名不得残留于源码、测试或文档")
-end
-
-local function strip_comments_only(src)
-  local cached = stripCommentsOnlyCache[src]
-  if cached ~= nil then
-    return cached
-  end
-  local out = {}
-  local i, n = 1, #src
-  while i <= n do
-    local pos = src:find("--", i, true)
-    if not pos then
-      out[#out + 1] = src:sub(i)
-      break
-    end
-    if pos > i then
-      out[#out + 1] = src:sub(i, pos - 1)
-    end
-    local eq = src:match("^%-%-%[(=*)%[", pos)
-    if eq then
-      local close = "]" .. eq .. "]"
-      local _, e = src:find(close, pos + 4 + #eq, true)
-      if e then
-        out[#out + 1] = src:sub(pos, e):gsub("[^\n]", " ")
-        i = e + 1
-      else
-        break
-      end
-    else
-      local nl = src:find("\n", pos, true)
-      if nl then
-        out[#out + 1] = "\n"
-        i = nl + 1
-      else
-        break
-      end
-    end
-  end
-  local res = table.concat(out)
-  stripCommentsOnlyCache[src] = res
-  return res
 end
 
 describe("repo mechanical contracts", function()
@@ -718,6 +645,15 @@ describe("repo mechanical contracts", function()
     assert.is_function(Protocol.parse_fx_envelope)
     assert.is_function(Protocol.build_room_leaderboards_payload)
     assert.is_function(Protocol.parse_room_leaderboards_payload)
+    assert.is_nil(Protocol.build_respawn_hud_memo, "复活商城 UI 投影指纹不属双端协议，须归 client.ui_kit")
+    local RespawnHudMemo = require("client.ui_kit.api").RespawnHudMemo
+    assert.is_table(RespawnHudMemo)
+    assert.is_function(RespawnHudMemo.build)
+    for _, memoPath in ipairs({ "client/hud/hud_controller.lua", "client/menus/ui_respawn_shop_view.lua" }) do
+      local memoCode = strip_comments_only(read_text(memoPath))
+      assert.is_nil(memoCode:match("local%s+function%s+build_respawn_hud_memo"), "复活商城投影指纹禁止客户端局部副本回流: " .. memoPath)
+      assert.is_nil(memoCode:match("local%s+function%s+default_respawn_hud_memo"), "复活商城投影指纹禁止客户端局部副本回流: " .. memoPath)
+    end
     assert.is_function(GmProtocol.build_ack)
     assert.is_function(GmProtocol.is_ack)
     assert.is_function(GmProtocol.format_ack_error)
@@ -1748,5 +1684,18 @@ describe("repo mechanical contracts", function()
     end
     table.sort(missing)
     assert.are.same({}, missing, "HudController:on_state_message 静默丢弃了 respawn_state 字段")
+  end)
+
+  it("仓库级旧命名扫描豁免白名单精确锁定 2 项", function()
+    local excluded = {}
+    for path in pairs(LEGACY_SCAN_EXCLUDED) do
+      excluded[#excluded + 1] = path
+    end
+    table.sort(excluded)
+    assert.are.same(
+      { "tests/native/repo_contracts_test.lua", "tests/support/adapter_migration_fixture.lua" },
+      excluded,
+      "LEGACY_SCAN_EXCLUDED 必须精确为 2 项：新增整文件豁免须显式审查并锁定"
+    )
   end)
 end)

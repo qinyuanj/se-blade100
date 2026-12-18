@@ -932,13 +932,13 @@ function VisualsPort.create(ctx, worldBridge)
   local MAX_DROP_REWARD_PROBES = 2
 
   local function reconcile_drop_anchor_if_needed(dropKey, rec)
-    if rec.poseState ~= "pending" then
+    if rec.poseState ~= Common.DROP_POSE_STATE.PENDING then
       return
     end
     local rewardId = rec.rewardId
     if rewardId == nil or rewardId == "" then
       if not rec.unit or not rec.unit.GetAttribute then
-        rec.poseState = "resolved"
+        rec.poseState = Common.DROP_POSE_STATE.RESOLVED
         return
       end
       rec.poseProbeCount = (rec.poseProbeCount or 0) + 1
@@ -946,12 +946,12 @@ function VisualsPort.create(ctx, worldBridge)
       rec.rewardId = rewardId
       if rewardId == nil or rewardId == "" then
         if rec.poseProbeCount >= MAX_DROP_REWARD_PROBES then
-          rec.poseState = "resolved"
+          rec.poseState = Common.DROP_POSE_STATE.RESOLVED
         end
         return
       end
     end
-    rec.poseState = "resolved"
+    rec.poseState = Common.DROP_POSE_STATE.RESOLVED
     worldBridge.release_drop_attr(dropKey)
     local pose = resolve_drop_rest_pose(rewardId)
     rec.restPose = pose

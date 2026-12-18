@@ -645,11 +645,7 @@ function Protocol.normalize_pre_death_stats(rawStats, permStats, runStats, extra
   local perm = type(permStats) == "table" and permStats or {}
   local run = type(runStats) == "table" and runStats or {}
   local opts = type(extra) == "table" and extra or {}
-  local isSlowed = (src.isSlowed == true) or ((tonumber(src.slowRemain) or 0) > 0) or (opts.isSlowed == true)
-  local isSpeedBoosted = (src.isSpeedBoosted == true)
-    or ((tonumber(src.speedBoostRemain) or 0) > 0)
-    or (opts.isSpeedBoosted == true)
-  local hasTempSpeedMod = isSlowed or isSpeedBoosted
+  local hasTempSpeedMod = Stats.has_temp_speed_mod(src, opts)
   local computed = Stats.compute(perm, run, false, opts.isRedName == true, false)
 
   local bladeLevel = Stats.clamp(src.bladeLevel or computed.bladeLevel, Config.BASE_LEVEL, Config.MAX_LEVEL)
@@ -1034,45 +1030,6 @@ function Protocol.parse_room_leaderboards_payload(payload)
     return nil
   end
   return payload
-end
-
-function Protocol.build_respawn_hud_memo(hs)
-  if type(hs) ~= "table" then
-    return ""
-  end
-  local hasRun = type(hs.runStats) == "table"
-  local run = hasRun and hs.runStats or false
-  local hasPerm = type(hs.permStats) == "table"
-  local perm = hasPerm and hs.permStats or false
-  local hasTempSpeedMod = (hs.isSlowed == true)
-    or ((tonumber(hs.slowRemain) or 0) > 0)
-    or (hs.isSpeedBoosted == true)
-    or ((tonumber(hs.speedBoostRemain) or 0) > 0)
-  local heldToken = (hs.heldItem == nil) and "<nil>" or tostring(hs.heldItem)
-  local charmToken = (hs.permRespawnCharmCount == nil) and "<nil>" or tostring(hs.permRespawnCharmCount)
-  return string.format(
-    "%s|%s|%d:%s,%s,%s,%s,%s,%s|%d:%s,%s,%s,%s,%s,%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d",
-    tostring(hs.killCount or 0),
-    heldToken,
-    hasRun and 1 or 0,
-    tostring(run and run.lv or 0), tostring(run and run.cnt or 0), tostring(run and run.spd or 0),
-    tostring(run and run.len or 0), tostring(run and run.move or 0), tostring(run and run.hp or 0),
-    hasPerm and 1 or 0,
-    tostring(perm and perm.lv or 0), tostring(perm and perm.cnt or 0), tostring(perm and perm.spd or 0),
-    tostring(perm and perm.len or 0), tostring(perm and perm.move or 0), tostring(perm and perm.hp or 0),
-    charmToken,
-    tostring(hs.deathId or ""),
-    tostring(hs.bladeLevel or ""),
-    tostring(hs.bladeMaxDur or ""),
-    tostring(hs.bladeCount or ""),
-    tostring(hs.bladeSpeedDeg or ""),
-    tostring(hs.bladeLength or ""),
-    tostring(hs.walkSpeed or ""),
-    tostring(hs.moveSteps or ""),
-    tostring(hs.maxHealth or ""),
-    tostring(hs.hpSteps or ""),
-    hasTempSpeedMod and 1 or 0
-  )
 end
 
 return Protocol

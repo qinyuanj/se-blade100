@@ -1388,8 +1388,9 @@ describe("blade100 保护态刀阵视觉区分与解除前高频脉冲预警", f
   it("常规状态按刀具等级渲染原色与原厚度；保护前期保持完好刀可见并覆盖冰青白保护色与 0.55× 厚度", function()
     local lv16Snap = make_alive_snapshot("p_lv16", 0.0, 0.0, 0.0, 0.0)
     lv16Snap.attrs[Config.ATTRS.LEVEL] = 16
+    local MASK_SLOTS_0_1_3 = 1 | 2 | 8
     lv16Snap.attrs[Config.ATTRS.COUNT] = 4
-    lv16Snap.attrs[Config.ATTRS.MASK] = 11
+    lv16Snap.attrs[Config.ATTRS.MASK] = MASK_SLOTS_0_1_3
 
     local lv1Snap = make_alive_snapshot("p_lv1", 5.0, 0.0, 0.0, 0.0)
     lv1Snap.attrs[Config.ATTRS.LEVEL] = 1

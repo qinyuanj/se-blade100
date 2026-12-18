@@ -67,6 +67,17 @@ function Stats.compute_walk_speed(permStats, runStats, isSlowed, isSpeedBoosted)
   return speed
 end
 
+function Stats.has_temp_speed_mod(hs, extra)
+  if type(hs) ~= "table" then
+    return false
+  end
+  return (hs.isSlowed == true)
+    or ((tonumber(hs.slowRemain) or 0) > 0)
+    or (hs.isSpeedBoosted == true)
+    or ((tonumber(hs.speedBoostRemain) or 0) > 0)
+    or (type(extra) == "table" and (extra.isSlowed == true or extra.isSpeedBoosted == true))
+end
+
 function Stats.compute(permStats, runStats, isSlowed, isRedName, isSpeedBoosted)
   local perm = permStats or {}
   local run = runStats or {}

@@ -591,7 +591,6 @@ local function mount_session(opts)
   hud = HudController.new({
     dock = hudStoreDock,
     localUserId = initialLocalUserId,
-    respawn_hud_memo = UiRespawnShopView.respawn_hud_memo,
     send_intent = sendIntentFn,
     on_fx = function(ev, localId, now)
       dispatch_combat_fx(ev, now)

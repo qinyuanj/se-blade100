@@ -436,6 +436,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 804 })
     local rt = Runtime.new(host.ports)
 
+    -- 错开 72 帧（基础转速 75°/s 下精确旋转 180°）使 p1 与 p2 的 0 号刀恒定反向
     rt:on_player_join("p1", "Leader")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
     host:tick_frames(rt, 72, 1 / 30)

@@ -5,6 +5,7 @@ local M = {}
 
 M.DEFAULT_REALMS = { "client", "common", "server" }
 
+-- 这两个错误码表示编辑器没开该地图：preflight / 初检按跳过处理，其余错误一律 fail-closed。
 local MAP_NOT_OPEN_CODES = { MAP_NOT_FOUND = true, EDITOR_NOT_FOUND = true }
 
 local function normalize(path)

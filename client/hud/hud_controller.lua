@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
+local RespawnHudMemo = require("client.ui_kit.api").RespawnHudMemo
 local Stats = require("common.kernel.api").Stats
 local SessionUiTips = require("client.hud.session_ui_tips")
 local spoke = require("common.packages.spoke.api")
@@ -53,16 +54,6 @@ local function make_readonly_signal(inner)
       inner:unsubscribe(fn)
     end,
   }
-end
-
-local function has_temp_speed_mod(hs)
-  if type(hs) ~= "table" then
-    return false
-  end
-  return (hs.isSlowed == true)
-    or ((tonumber(hs.slowRemain) or 0) > 0)
-    or (hs.isSpeedBoosted == true)
-    or ((tonumber(hs.speedBoostRemain) or 0) > 0)
 end
 
 local function is_suppressed(rs, boardOpen)
@@ -428,7 +419,7 @@ function HudController.new(port)
 
   local projectRespawnHud = host.respawn_hud_memo
   if type(projectRespawnHud) ~= "function" then
-    projectRespawnHud = Protocol.build_respawn_hud_memo
+    projectRespawnHud = RespawnHudMemo.build
   end
 
   local combatHudSuppressedMemo = nil
@@ -696,9 +687,9 @@ function HudController:step(dt)
     return
   end
   local d = get_internal(self)
-  local oldTempSpeed = has_temp_speed_mod(d.hudStats)
+  local oldTempSpeed = Stats.has_temp_speed_mod(d.hudStats)
   local hudTimerChanged, respawnChanged = step_timers_internal(d, dt)
-  local shopFieldsChanged = (has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
+  local shopFieldsChanged = (Stats.has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
   if hudTimerChanged or respawnChanged or shopFieldsChanged then
     spoke.batch(apply_step_batch, d, hudTimerChanged, respawnChanged, shopFieldsChanged)
   end
@@ -737,7 +728,7 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     stepDt = dt
   end
 
-  local oldTempSpeed = has_temp_speed_mod(d.hudStats)
+  local oldTempSpeed = Stats.has_temp_speed_mod(d.hudStats)
   local maskChanged = false
   local nextMask = d.bladeMask
   if type(charAttrs) == "table" then
@@ -756,7 +747,7 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     hudTimerChanged, respawnChanged = step_timers_internal(d, stepDt)
   end
 
-  local shopFieldsChanged = (has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
+  local shopFieldsChanged = (Stats.has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
   local timerChanged = hudTimerChanged or has_display_timer_changed(d, d.hudStats)
   local hasSignalUpdate = uidChanged or maskChanged or timerChanged or respawnChanged or shopFieldsChanged
   if hasSignalUpdate then

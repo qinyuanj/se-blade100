@@ -56,6 +56,11 @@ function M.absolute(path)
   return collapse(p)
 end
 
+function M.strip_utf8_bom(text)
+  if type(text) ~= "string" then return text end
+  return (text:gsub("^\239\187\191", ""))
+end
+
 function M.exists(path)
   if path == nil then return false end
   return lfs.attributes(tostring(path)) ~= nil
@@ -266,6 +271,7 @@ local function unique_dir(base, prefix, label)
   error(string.format("%s: 无法在 %s 下创建临时目录", label, base), 0)
 end
 
+-- 临时目录必须绝对化：spawn 会先 cd 到 spec.cwd，相对路径的重定向文件会落到那边去。
 local function capture_dir(spec, label)
   assert(type(spec) == "table", label .. " 需要一个 table 参数")
   local base, base_err = M.absolute(spec.tmp_dir or "tmp")
@@ -382,6 +388,8 @@ function M.spawn_bg(spec)
   local argv = spec.argv
   assert(type(argv) == "table" and #argv > 0, "spawn_bg.argv 必须是非空字符串数组")
 
+  -- 临时目录必须绝对化：run.cmd 里会 cd 到 spec.cwd，相对路径的日志文件会被解析到那边去；
+  -- 而且 `start` 拿相对路径（哪怕文件真的在）不会去当前目录找，只会静默什么都不做。
   local base, base_err = M.absolute(spec.tmp_dir or "tmp")
   assert(base, "spawn_bg.tmp_dir 无效: " .. tostring(base_err))
   M.ensure_dir(base)
@@ -427,15 +435,18 @@ function M.spawn_bg(spec)
     error(string.format("seam.spawn_bg: start 起不来（退出码 %s）：%s\n%s",
       tostring(code), handle.cmd, output), 0)
   end
-  -- start 找不到目标时退出码仍是 0（静默什么都不做），所以还要求证据：子进程一启动就建 out.log
   local BG_LAUNCH_POLL_MAX_ATTEMPTS = 2000
   local BG_LAUNCH_POLL_INTERVAL_MS = 5
+  local BG_LAUNCH_TIMEOUT_MS = BG_LAUNCH_POLL_MAX_ATTEMPTS * BG_LAUNCH_POLL_INTERVAL_MS
+  -- start 找不到目标时退出码仍是 0（静默什么都不做），所以还要求证据：子进程一启动就建 out.log
+  -- （重定向在命令跑之前就建好）。窗口给到 10 秒：8 路同起、叠上杀软扫描时，
+  -- 进程真正起来可能要几秒，宁可多等也别误判成没起来。
   for _ = 1, BG_LAUNCH_POLL_MAX_ATTEMPTS do
     if M.exists(handle.out) or M.exists(handle.done) then return handle end
     M.sleep(BG_LAUNCH_POLL_INTERVAL_MS)
   end
-  error(string.format("seam.spawn_bg: start 之后 10 秒内没有生成 %s，子进程没起来：%s",
-    handle.out, handle.cmd), 0)
+  error(string.format("seam.spawn_bg: start 之后 %g 秒内没有生成 %s，子进程没起来：%s",
+    BG_LAUNCH_TIMEOUT_MS / 1000, handle.out, handle.cmd), 0)
 end
 
 function M.bg_done(handle)
@@ -464,7 +475,7 @@ end
 
 -- 亚秒等待，单位毫秒。Windows 没有内置的亚秒 sleep（timeout 最小 1 秒，ping 的包间隔固定 1 秒），
 -- 起一个进程去睡比本进程空转更贵，所以这里就空转：只在轮询并发子进程与短锁退避时用。
--- 空转是占满一个核的，调用方要自己把间隔放大（分片是秒级的，50~100 ms 一轮不影响墙钟）。
+-- 空转是占满一个核的，调用方要自己把间隔放大（现行调用点：分片轮询与启动轮询 5 ms，短锁退避 50 ms）。
 function M.sleep(ms)
   local deadline = os.clock() + (tonumber(ms) or 0) / 1000
   while os.clock() < deadline do end

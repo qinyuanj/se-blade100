@@ -197,7 +197,6 @@ local function read_run_stats(hudStats, respawnState)
   }
 end
 
-UiRespawnShopView.respawn_hud_memo = Protocol.build_respawn_hud_memo
 
 local function freeze_pre_death_stats(hudStats, permStats, runStats)
   return Protocol.normalize_pre_death_stats(hudStats, permStats, runStats)

@@ -128,6 +128,7 @@ describe("窄/宽断隙分级飞跃、不可达孤岛感知期屏蔽与失符安
       z = 54.0,
     })
     feed_bot_item(rt2, host2, stdWithTp.userId, HELD_ITEM.TELEPORT)
+    -- 等待脚下拾取传送符的瞬时 LootDrop 意图保持期自然结束再开始屏蔽断言
     assert.are.equal(HELD_ITEM.TELEPORT, rt2:get_player_snapshot(stdWithTp.userId).heldItem)
     for _ = 1, 25 do
       host2:set_player_position(stdWithTp.userId, -54.0, SpatialTopology.L1_Y, 54.0)

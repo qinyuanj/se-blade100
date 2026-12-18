@@ -449,6 +449,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     host:tick_frames(rt, 240, 1 / 30)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("hero_ctrl").state)
 
+    -- 清除出生保护以允许在宽限期内真实吃满减速与眩晕控制（不影响 deathSnapshot）
     host:tick_frames(rt, 30, 1 / 30)
     CombatTestHelpers.gm_reset_stats(rt, "hero_ctrl")
     host:set_player_position("hero_ctrl", 40.0, 2.0, 40.0)

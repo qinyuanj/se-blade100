@@ -195,6 +195,7 @@ local function build(ctx, clean)
   return p
 end
 
+-- 只读规划：不改宿主、不改入参；失败返回 nil, err。
 function M.plan(ctx, opts)
   opts = opts or {}
   local ok, res = pcall(build, ctx, opts.clean == true)

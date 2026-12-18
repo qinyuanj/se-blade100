@@ -5,6 +5,8 @@ local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 
 local DT = Config.FIXED_DT
+local KILL_PICKUP_LOCK_GRACE_TICKS = math.ceil(Config.KILL_PICKUP_LOCK_SEC / DT) + 1
+local BOT_SPAWN_PROTECT_TICKS = math.ceil(2.0 / DT) + 1
 
 local function step_with_physics(host, rt, count)
   for _ = 1, count do
@@ -70,7 +72,7 @@ local function assert_protected_pickup_and_ice_break(host, rt, actorUid, opts)
     host:set_player_position(opts.isolateId, -160.0, Config.SPAWN_DEFAULT_Y, 160.0)
   end
   host:set_player_position(actorUid, 100.0, Config.SPAWN_DEFAULT_Y, -35.0)
-  host:tick_frames(rt, 12, DT)
+  host:tick_frames(rt, KILL_PICKUP_LOCK_GRACE_TICKS, DT)
   local charActor = host:get_character(actorUid)
   assert.is_true((charActor.attrs.B_ProtectedEnd or 0.0) > host.ports.clock.now() + minRemain)
   host:set_player_position(actorUid, drop.x, Config.SPAWN_DEFAULT_Y, drop.z)
@@ -214,7 +216,7 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
 
     host:set_player_position("duelist", -120.0, Config.SPAWN_DEFAULT_Y, -35.0)
     host:set_player_position(botUid, 120.0, Config.SPAWN_DEFAULT_Y, -35.0)
-    host:tick_frames(rt, 51, DT)
+    host:tick_frames(rt, BOT_SPAWN_PROTECT_TICKS - 10, DT)
     assert.is_true(host.ports.clock.now() > spawnNow + 2.0)
 
     local sawClash = false
@@ -308,7 +310,8 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     host:set_player_position("prey", 8.0, 0.0, -35.0)
     CombatTestHelpers.gm_break_all_blades(rt, "prey")
     local distBeforeMid = 8.0
-    step_with_physics(host, rt, 11)
+    local TICKS_080_TO_040 = 11
+    step_with_physics(host, rt, TICKS_080_TO_040)
     local remainMid = (charBot.attrs.B_ProtectedEnd or 0.0) - host.ports.clock.now()
     assert.is_true(remainMid > 0.25 and remainMid < 0.80, "expected remain in (0.25, 0.80), got " .. tostring(remainMid))
     local bxMid, _, bzMid = host.ports.world.get_player_position(botUid)
@@ -329,7 +332,8 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     host:set_player_position(botUid, 0.0, 0.0, -35.0)
     host:set_player_position("prey", 8.0, 0.0, -35.0)
     CombatTestHelpers.gm_break_all_blades(rt, "prey")
-    step_with_physics(host, rt, 6)
+    local TICKS_TO_020_WINDOW = 6
+    step_with_physics(host, rt, TICKS_TO_020_WINDOW)
     local bxLate, _, bzLate = host.ports.world.get_player_position(botUid)
     local distAfterLate = Geometry.xz_distance(bxLate, bzLate, 8.0, -35.0)
     assert.is_true(

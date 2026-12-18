@@ -583,7 +583,7 @@ function WorldPort.create(ctx)
         phase = VisualAssets.loot_drop_hover_phase(dropKey),
         rewardId = rewardId,
         initPivotCf = initPivotCf,
-        poseState = "pending",
+        poseState = Common.DROP_POSE_STATE.PENDING,
         poseProbeCount = 0,
         restPose = nil,
       }
@@ -591,7 +591,7 @@ function WorldPort.create(ctx)
       if (rewardId == nil or rewardId == "") and type(dropSigFn) == "function" then
         local okSig, sig = pcall(dropSigFn, unit, ATTR_DROP_REWARD_ID)
         if okSig and sig then
-          rec.poseState = "awaiting_signal"
+          rec.poseState = Common.DROP_POSE_STATE.AWAITING_SIGNAL
           local connected = false
           local mounted = ctx.mount_dock("drop_attr", dropKey, "DropAttr:" .. dropKey, function(epoch)
             if epoch.connect_signal(sig, function(newVal)
@@ -601,7 +601,7 @@ function WorldPort.create(ctx)
               end
               if resolved ~= nil and resolved ~= "" then
                 rec.rewardId = resolved
-                rec.poseState = "pending"
+                rec.poseState = Common.DROP_POSE_STATE.PENDING
                 ctx.drop_dock("drop_attr", dropKey)
               end
             end) ~= nil then
@@ -609,7 +609,7 @@ function WorldPort.create(ctx)
             end
           end)
           if not mounted or not connected then
-            rec.poseState = "pending"
+            rec.poseState = Common.DROP_POSE_STATE.PENDING
           end
         end
       end
