@@ -436,7 +436,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 804 })
     local rt = Runtime.new(host.ports)
 
-    -- 错开 72 帧（基础转速 75°/s 下精确旋转 180°）使 p1 与 p2 的 0 号刀恒定反向
+    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     rt:on_player_join("p1", "Leader")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
     host:tick_frames(rt, 72, 1 / 30)
@@ -455,6 +455,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p1")
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
 
+    -- #168: 按起点角法向错开 0.56m（大于拼刀胶囊间距、小于 0.6m 本体半径）以避开拼刀实现同帧双杀
     local tNow = host.ports.clock.now()
     local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "p1"), tNow)
     local dx, dz = math.cos(ang), math.sin(ang)

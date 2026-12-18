@@ -1543,10 +1543,6 @@ end
 local COMBAT_INTERACT_Y_OFFSET = 0.65
 local COMBAT_DEFAULT_MAX_HEIGHT_DIFF = 2.5
 local COMBAT_CROSS_PLATFORM_MAX_DY = 1.6
--- 同层 2D 脚踝快路径与跨高差 3D 刀面线段的垂直切换阈值：
--- |y2 - y1| <= SAME_PLANE_Y_TOL 走 2D 脚踝平面快路径（以 max(y1, y2) + FLOOR_SURFACE_TOL 为探测高度，
--- 既保证 L1 真实接地 3.59m 与坡顶/接触点 3.44m 交互越过 3.60m 底层承重墩顶面，又继续命中本层立柱底面）；
--- |y2 - y1| > SAME_PLANE_Y_TOL 走 3D 刀面斜线段（脚底 + COMBAT_INTERACT_Y_OFFSET）与静态障碍 AABB 精确求交。
 local SAME_PLANE_Y_TOL = 0.15
 SpatialTopology.SAME_PLANE_Y_TOL = SAME_PLANE_Y_TOL
 local L1_SLAB_CROSS_LOW = SpatialTopology.L1_Y - SpatialTopology.SLAB_THICKNESS - 0.05
@@ -1592,10 +1588,8 @@ local function segment_hits_aabb_3d(x1, y1, z1, x2, y2, z2, minX, maxX, minY, ma
   return tMin ~= nil
 end
 
--- 双模战斗线段遮挡判定：
--- 1. 同层/小高差（y2 为空或 |y2 - y1| <= SAME_PLANE_Y_TOL）：走 2D 脚踝平面快路径，
---    取两端较高脚底 max(y1, y2) 叠加 FLOOR_SURFACE_TOL，防止高台接地容差边界跌回下层承重墩顶面下方；
--- 2. 跨高差（|y2 - y1| > SAME_PLANE_Y_TOL）：沿 3D 刀面线段（两端脚底 + COMBAT_INTERACT_Y_OFFSET）与实体障碍 AABB 求交。
+-- #164 公开双模遮挡契约：y2 缺省或 |y2 - yPlane| <= SAME_PLANE_Y_TOL 时取 max(y) + FLOOR_SURFACE_TOL 走 2D 脚踝快路径；
+-- |y2 - yPlane| > SAME_PLANE_Y_TOL 时按两端脚底 + COMBAT_INTERACT_Y_OFFSET 走 3D 静态障碍 AABB 线段求交。
 function SpatialTopology.segment_occluded_2d(x1, z1, x2, z2, yPlane, y2)
   local y1 = yPlane or 0.0
   if y2 == nil or abs(y2 - y1) <= SAME_PLANE_Y_TOL then
@@ -1724,10 +1718,7 @@ local function is_one_on_valid_ramp_pair(px, py, pz, ox, oy, oz, platO)
   return false
 end
 
--- 单一权威战斗/拆冰/拾取隔板遮挡判定（Plan C_opt）
--- 1. |dy| > maxHeightDiff -> false
--- 2. 同层快路径（未跨越 L1/L2 楼板带）-> 仅做 2D 障碍遮挡
--- 3. 跨楼板带 -> 仅放行严格位于斜坡/爬墙顶口的合法交互；否则做 3D 楼板 AABB 穿板拦截 + 跨平台悬崖 |dy| > 1.6 拦截
+-- 跨高差战斗/拆冰/拾取连通契约：超 maxHeightDiff 拒绝；跨楼板带仅放行斜坡/爬墙顶口交互，其余拦截穿板与跨悬崖。
 function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, maxHeightDiff)
   local yA = ay or 0.0
   local yB = by or 0.0

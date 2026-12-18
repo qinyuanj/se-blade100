@@ -112,8 +112,7 @@ function PlatformHost.get_eui_root(e)
 end
 
 function PlatformHost.poll_viewport_size(e)
-  -- EggyUI 坐标系以 EuiManager:GetDeviceResolution()（即 EUI 逻辑画布尺寸）为准；
-  -- 取不到时回退 CameraService 的 ViewportSize / LiveCamera（MainCamera）视口，仍无则返回 nil, nil。
+  -- EggyUI 坐标系以 EuiManager:GetDeviceResolution()（即 EUI 逻辑画布尺寸）为准。
   local em = PlatformHost.get_eui_manager(e)
   if em and em.GetDeviceResolution then
     local okRes, res = pcall(call_get_device_resolution, em)

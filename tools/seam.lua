@@ -271,7 +271,6 @@ local function unique_dir(base, prefix, label)
   error(string.format("%s: 无法在 %s 下创建临时目录", label, base), 0)
 end
 
--- 临时目录必须绝对化：spawn 会先 cd 到 spec.cwd，相对路径的重定向文件会落到那边去。
 local function capture_dir(spec, label)
   assert(type(spec) == "table", label .. " 需要一个 table 参数")
   local base, base_err = M.absolute(spec.tmp_dir or "tmp")
@@ -349,6 +348,7 @@ local function assert_line_limit(text, label)
   end
 end
 
+-- #167: spec.cwd 与重定向同传时先执行 cd /d，调用方须预先绝对化 spec.stdout / spec.stderr。
 function M.spawn(spec)
   assert(type(spec) == "table", "spawn 需要一个 table 参数")
   local argv = spec.argv
@@ -388,8 +388,7 @@ function M.spawn_bg(spec)
   local argv = spec.argv
   assert(type(argv) == "table" and #argv > 0, "spawn_bg.argv 必须是非空字符串数组")
 
-  -- 临时目录必须绝对化：run.cmd 里会 cd 到 spec.cwd，相对路径的日志文件会被解析到那边去；
-  -- 而且 `start` 拿相对路径（哪怕文件真的在）不会去当前目录找，只会静默什么都不做。
+  -- Windows cmd 的 start 传相对路径不会查当前目录而会静默退 0，且 #167 run.cmd 会先 cd /d spec.cwd，故临时目录须先绝对化。
   local base, base_err = M.absolute(spec.tmp_dir or "tmp")
   assert(base, "spawn_bg.tmp_dir 无效: " .. tostring(base_err))
   M.ensure_dir(base)
@@ -473,9 +472,8 @@ function M.bg_close(handle)
   return false
 end
 
--- 亚秒等待，单位毫秒。Windows 没有内置的亚秒 sleep（timeout 最小 1 秒，ping 的包间隔固定 1 秒），
--- 起一个进程去睡比本进程空转更贵，所以这里就空转：只在轮询并发子进程与短锁退避时用。
--- 空转是占满一个核的，调用方要自己把间隔放大（现行调用点：分片轮询与启动轮询 5 ms，短锁退避 50 ms）。
+-- Windows 无内置亚秒级 sleep（timeout/ping 最小粒度 1s）且拉起子进程更贵；
+-- 此处占单核忙等，仅限毫秒级子进程轮询与短锁退避。
 function M.sleep(ms)
   local deadline = os.clock() + (tonumber(ms) or 0) / 1000
   while os.clock() < deadline do end

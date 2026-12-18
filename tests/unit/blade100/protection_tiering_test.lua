@@ -6,7 +6,7 @@ local Runtime = require("server.app.api").Runtime
 
 local DT = Config.FIXED_DT
 local KILL_PICKUP_LOCK_GRACE_TICKS = math.ceil(Config.KILL_PICKUP_LOCK_SEC / DT) + 1
-local BOT_SPAWN_PROTECT_TICKS = math.ceil(2.0 / DT) + 1
+local BOT_SPAWN_PROTECT_TICKS = math.ceil(Config.BOT_SPAWN_PROTECTED_DURATION / DT) + 1
 
 local function step_with_physics(host, rt, count)
   for _ = 1, count do

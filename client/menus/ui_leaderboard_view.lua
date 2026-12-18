@@ -906,7 +906,7 @@ function UiLeaderboardView:Open(tabKey)
   local changed = (self._isOpen ~= true)
   self._isOpen = true
   local renderSerialBefore = self._renderSerial or 0
-  -- 先触发可见态回调让同步 Effect 在同一帧写入最新榜单，再决定是否兜底渲染
+  -- #166: onVisibilityChange(true) 可能同步重入触发 render_board，凭 _renderSerial 仅在未重入时兜底首帧渲染
   if changed and self.ctx and type(self.ctx.onVisibilityChange) == "function" then
     pcall(self.ctx.onVisibilityChange, true)
   end

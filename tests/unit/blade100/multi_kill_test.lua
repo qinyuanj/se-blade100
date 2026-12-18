@@ -92,13 +92,13 @@ local function kill_same_tick(host, runtime, killerId, victimIds, opts)
   local anchor = CombatTestHelpers.get_anchor(host, killerId)
   local ang = Geometry.slot_angle(Geometry.base_angle(anchor, now + Config.FIXED_DT * 0.5), aliveSlot, killerSnap.bladeCount)
 
-  -- 使用刀尖边缘切入，确保即使目标为带刀的 AI/假人也不会在阶段 2 互相拼碎
   local dist = opts.hitDist or 2.0
   if #victimIds == 1 then
     local vs = runtime:get_player_snapshot(victimIds[1])
     if vs and (vs.aliveBladeCount or 0) > 0 then
+      -- #168: 刀尖内缩 0.35m 边缘切入，避免阶段 2 与带刀目标互相拼碎
       dist = killerSnap.stats.bodyRadius + killerSnap.stats.bladeLength + vs.stats.bodyRadius - 0.35
-      -- 等待目标刀槽转离切入方向，避免阶段 2 拼刀
+      -- #168: 最多步进 60 帧等待目标刀槽转离切入方向以避开拼刀
       for _ = 1, 60 do
         local tMid = host.ports.clock.now() + Config.FIXED_DT * 0.5
         anchor = CombatTestHelpers.get_anchor(host, killerId)
@@ -683,7 +683,7 @@ describe("Multi-Kill server runtime", function()
   it("keeps same-tick Mutual Kill accounting but clears and suppresses the dead killer's celebration", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 4402 })
     local runtime = Runtime.new(host.ports)
-    -- 错开 72 帧（75°/s 下精确旋转 180°）使 p1 与 p2 的 0 号刀恒定反向
+    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     runtime:on_player_join("p1", "Alice")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
     host:tick_frames(runtime, 72, Config.FIXED_DT)
@@ -691,14 +691,13 @@ describe("Multi-Kill server runtime", function()
     host:set_player_position("p2", 100.0, 2.0, 0.0)
     host:tick_frames(runtime, 180, Config.FIXED_DT)
 
-    -- 先让 p2 真实达成 6 连杀红名并清空多杀窗口，再压血重铸单刀
     CombatTestHelpers.grant_kill_streak(host, runtime, "p2", 6, { expireMultiKill = true })
     CombatTestHelpers.damage_player_to(host, runtime, "p1", 10, { allowClash = true })
     CombatTestHelpers.damage_player_to(host, runtime, "p2", 10, { allowClash = true })
     CombatTestHelpers.reforge_to_single_blade(host, runtime, "p1")
     CombatTestHelpers.reforge_to_single_blade(host, runtime, "p2")
-    -- 给 p1 真实 1 杀使其进入 multiKillCount == 1 活跃窗口，并拉远一帧清空上帧位置缓存，避免移动态扫掠误拼刀
     CombatTestHelpers.grant_kill_streak(host, runtime, "p1", 1)
+    -- #168: 拉远并步进 1 帧清空上帧位置缓存，避免瞬移触发移动态连续扫掠误拼刀
     CombatTestHelpers.park_other_players(host, runtime, nil)
     host:tick_frames(runtime, 1, Config.FIXED_DT)
 

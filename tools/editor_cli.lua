@@ -16,7 +16,6 @@ local function is_file(path)
 end
 
 -- 查找顺序：EGGITOR_CLI > 默认路径（USERPROFILE/HOME 下）> PATH。
--- deps 可注入 { env = fn, exists = fn }，缺省 os.getenv 与「是普通文件」。
 function M.locate(deps)
   deps = deps or {}
   local env = deps.env or os.getenv

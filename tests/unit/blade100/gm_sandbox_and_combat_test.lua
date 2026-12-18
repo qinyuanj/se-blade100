@@ -105,7 +105,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal(3, p1Init.stats.bladeLevel)
     assert.are.equal(700, p1Init.stats.maxHealth)
 
-    -- 清除出生保护并在无刀态受伤（同时触发重铸倒计时），验证 hp 升级等额加血、修 1 把刀并取消重铸
+    -- #168: 借 reset_stats 清除出生保护以便紧接着造成真实伤害
     assert.is_true(rt:on_gm_command("p1", { action = "reset_stats" }, true).ok)
     local hpBeforeUp = damage_player_via_dummy(rt, host, "p1", "normal", 10)
     local beforeUpSnap = rt:get_player_snapshot("p1")
@@ -233,7 +233,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.are.equal("invalid_arg", rClearHeld.reason)
     assert.are.equal("Potion", char1.attrs.B_HeldItem)
 
-    -- 清除出生保护后由临时施法者施加冰雪球减速与震撼弹眩晕，再验证 apply_shield 净化并叠加封顶 15s
+    -- #168: 借 reset_stats 清除出生保护以便施加减速与眩晕控制
     assert.is_true(rt:on_gm_command("p1", { action = "reset_stats" }, true).ok)
     rt:on_player_join("caster_ctrl", "CasterCtrl")
     host:set_player_position("p1", 0.0, 2.0, 30.0)

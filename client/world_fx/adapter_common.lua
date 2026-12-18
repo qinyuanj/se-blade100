@@ -42,12 +42,6 @@ Common.DEFAULT_VIEWPORT_H = 720
 Common.VIEW_DIST_SQ = VisualAssets.CLIENT_VIEW_DISTANCE * VisualAssets.CLIENT_VIEW_DISTANCE
 Common.EMPTY_ATTRS = {}
 
-Common.DROP_POSE_STATE = {
-  PENDING = "pending",
-  AWAITING_SIGNAL = "awaiting_signal",
-  RESOLVED = "resolved",
-}
-
 function Common.extract_cframe_components(cf)
   if not cf then
     return nil

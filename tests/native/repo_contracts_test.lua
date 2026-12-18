@@ -14,7 +14,6 @@ local BYTE_DASH = string.byte("-")
 local BYTE_DQUOTE = string.byte('"')
 local BYTE_SQUOTE = string.byte("'")
 local BYTE_BACKSLASH = string.byte("\\")
-local BYTE_NEWLINE = string.byte("\n")
 local BYTE_LBRACKET = string.byte("[")
 
 local function read_text(path)
@@ -80,13 +79,10 @@ local function scan_lua(src)
       if eq ~= nil then
         local close = "]" .. eq .. "]"
         local _, found = src:find(close, i + 4 + #eq, true)
-        e = found
+        e = found or n
       else
         local nl = src:find("\n", i, true)
         e = nl and (nl - 1) or n
-      end
-      if e == nil then
-        break
       end
       local masked = src:sub(i, e):gsub("[^\n]", " ")
       both[#both + 1] = masked
@@ -653,6 +649,7 @@ describe("repo mechanical contracts", function()
       local memoCode = strip_comments_only(read_text(memoPath))
       assert.is_nil(memoCode:match("local%s+function%s+build_respawn_hud_memo"), "复活商城投影指纹禁止客户端局部副本回流: " .. memoPath)
       assert.is_nil(memoCode:match("local%s+function%s+default_respawn_hud_memo"), "复活商城投影指纹禁止客户端局部副本回流: " .. memoPath)
+      assert.is_nil(memoCode:match("respawn_hud_memo"), "复活商城投影指纹禁止残留转发或注入钩子: " .. memoPath)
     end
     assert.is_function(GmProtocol.build_ack)
     assert.is_function(GmProtocol.is_ack)
@@ -719,6 +716,7 @@ describe("repo mechanical contracts", function()
     assert.is_function(CombatArenaApi.new)
     assert.are.same({ "Arena", "new" }, sorted_keys(CombatArenaApi))
     assert.is_function(Stats.count_alive_blades)
+    assert.is_function(Stats.has_temp_speed_mod)
 
     local arenaPublicMethods = {}
     for k, v in pairs(CombatArenaApi.Arena) do
@@ -1686,7 +1684,7 @@ describe("repo mechanical contracts", function()
     assert.are.same({}, missing, "HudController:on_state_message 静默丢弃了 respawn_state 字段")
   end)
 
-  it("仓库级旧命名扫描豁免白名单精确锁定 2 项", function()
+  it("仓库级旧命名扫描豁免白名单精确锁定 2 项且词法扫描正确屏蔽未闭合块注释", function()
     local excluded = {}
     for path in pairs(LEGACY_SCAN_EXCLUDED) do
       excluded[#excluded + 1] = path
@@ -1697,5 +1695,12 @@ describe("repo mechanical contracts", function()
       excluded,
       "LEGACY_SCAN_EXCLUDED 必须精确为 2 项：新增整文件豁免须显式审查并锁定"
     )
+
+    local sample = "local a = 1\n--[[ math.random()\nstill comment"
+    local scanned = scan_lua(sample)
+    assert.are.equal(#sample, #scanned.code)
+    assert.are.equal(#sample, #scanned.noComments)
+    assert.is_nil(scanned.code:find("math.random", 1, true))
+    assert.is_nil(scanned.noComments:find("still comment", 1, true))
   end)
 end)

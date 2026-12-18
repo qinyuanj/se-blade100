@@ -417,11 +417,6 @@ function HudController.new(port)
   }
   internalsByHud[self] = d
 
-  local projectRespawnHud = host.respawn_hud_memo
-  if type(projectRespawnHud) ~= "function" then
-    projectRespawnHud = RespawnHudMemo.build
-  end
-
   local combatHudSuppressedMemo = nil
   local respawnHudMemo = nil
   local mountDerived = StaticScope.new("HudStoreDerived", function(s)
@@ -432,7 +427,7 @@ function HudController.new(port)
     end))
     respawnHudMemo = s:call(spoke.Memo.new("RespawnHudMemo", function(ms)
       ms:d(states.respawnHudRev)
-      return projectRespawnHud(ms:d(states.hudStats))
+      return RespawnHudMemo.build(ms:d(states.hudStats))
     end))
   end)
 

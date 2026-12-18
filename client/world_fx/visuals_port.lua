@@ -3,14 +3,12 @@ local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local Common = require("client.world_fx.adapter_common")
 
-local ATTR_DROP_REWARD_ID = Common.ATTR_DROP_REWARD_ID
 local VIEW_DIST_SQ = Common.VIEW_DIST_SQ
 local extract_cframe_components = Common.extract_cframe_components
 local components_near = Common.components_near
 local write_pos_prop = Common.write_pos_prop
 local safe_get = Common.safe_get
 local safe_set = Common.safe_set
-local safe_get_attr = Common.safe_get_attr
 local resolve_enum_member = Common.resolve_enum_member
 local acquire_slot_map = Common.acquire_slot_map
 local get_kind_pool = Common.get_kind_pool
@@ -929,30 +927,11 @@ function VisualsPort.create(ctx, worldBridge)
     return pose
   end
 
-  local MAX_DROP_REWARD_PROBES = 2
-
   local function reconcile_drop_anchor_if_needed(dropKey, rec)
-    if rec.poseState ~= Common.DROP_POSE_STATE.PENDING then
+    local rewardId = worldBridge.resolve_drop_reward(dropKey, rec)
+    if rewardId == nil then
       return
     end
-    local rewardId = rec.rewardId
-    if rewardId == nil or rewardId == "" then
-      if not rec.unit or not rec.unit.GetAttribute then
-        rec.poseState = Common.DROP_POSE_STATE.RESOLVED
-        return
-      end
-      rec.poseProbeCount = (rec.poseProbeCount or 0) + 1
-      rewardId = safe_get_attr(rec.unit, ATTR_DROP_REWARD_ID)
-      rec.rewardId = rewardId
-      if rewardId == nil or rewardId == "" then
-        if rec.poseProbeCount >= MAX_DROP_REWARD_PROBES then
-          rec.poseState = Common.DROP_POSE_STATE.RESOLVED
-        end
-        return
-      end
-    end
-    rec.poseState = Common.DROP_POSE_STATE.RESOLVED
-    worldBridge.release_drop_attr(dropKey)
     local pose = resolve_drop_rest_pose(rewardId)
     rec.restPose = pose
     local curCf = rec.initPivotCf
