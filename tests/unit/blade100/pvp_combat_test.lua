@@ -332,6 +332,22 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     assert.are.equal(0, p2Snap2.blades[2])
     assert.are.equal(p2HpBefore - 30, p2Snap2.health)
     assert.are.equal(p2HpBefore - 30, host:get_character("p2").controller.health)
+
+    local sawBreakY, sawHitY = false, false
+    local lastBatch = host:get_fx_batches()[#host:get_fx_batches()]
+    for _, ev in ipairs(lastBatch or {}) do
+      if ev.type == "blade_break" and ev.ownerId == "p2" then
+        assert.is_number(ev.y)
+        assert.is_near(4.0 + (Config.BLADE_HEIGHT_OFFSET or 0.0), ev.y, 1e-6)
+        sawBreakY = true
+      elseif ev.type == "player_hit" and ev.victimId == "p2" then
+        assert.is_number(ev.y)
+        assert.is_near(4.0, ev.y, 1e-6)
+        sawHitY = true
+      end
+    end
+    assert.is_true(sawBreakY)
+    assert.is_true(sawHitY)
   end)
 
   it("Red Name real PvP uses the victim radius and shifts the attacker Blade Ring outward", function()

@@ -122,15 +122,15 @@ VisualAssets.FX_ASSETS = {
     volume = 90,
   },
   blade_clash = {
-    effectId = "official://effect/2276",
+    effectId = "official://effect/3966",
     audioId = "official://audio/4880",
     duration = 0.7,
     volume = 75,
     pitchSteps = { 1.0, 0.94, 0.88, 0.97, 0.91 },
   },
   player_hit = {
-    effectId = "official://effect/2276",
-    victimEffectId = "official://effect/2311",
+    effectId = "official://effect/3966",
+    victimEffectId = "official://effect/5879",
     audioId = "official://audio/12166",
     attackAudioVariants = { "official://audio/12166", "official://audio/4880", "official://audio/12203" },
     victimAudioVariants = { "official://audio/14850", "official://audio/5152" },
@@ -151,7 +151,7 @@ VisualAssets.FX_ASSETS = {
     ambientVolume = 38,
   },
   blade_break = {
-    effectId = "official://effect/2311",
+    effectId = "official://effect/3000",
     audioId = "official://audio/14850",
     duration = 0.9,
     volume = 90,

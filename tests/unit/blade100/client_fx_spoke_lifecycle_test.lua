@@ -502,6 +502,7 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
 
     -- 世界静态战斗特效（不跟人）
     h.fxPlayer:handle_event({ type = "player_hit", attackerId = "p1", victimId = "__bot_1", damage = 15, maxHealth = 100, x = 10, y = 2, z = 0 })
+    h.fxPlayer:handle_event({ type = "player_hit", attackerId = "__bot_1", victimId = "p1", damage = 15, maxHealth = 100, x = 0, y = 2, z = 0 })
     h.fxPlayer:handle_event({ type = "blade_break", victimId = "__bot_1", x = 10, y = 2, z = 0 })
     h.fxPlayer:handle_event({ type = "blade_clash", playerA = "p1", playerB = "__bot_1", x = 5, y = 2, z = 0 })
     h.fxPlayer:handle_event({ type = "ice_break", x = 8, y = 2, z = 0 })
@@ -509,8 +510,9 @@ describe("Client FX spoke lifecycle (followed & world_fx)", function()
 
     -- 验证 Teleport 出发（2421）与世界静态特效停留在世界坐标、未绑定角色、Duration=-1
     local worldStaticIds = {
-      "official://effect/2276",
-      "official://effect/2311",
+      "official://effect/3966",
+      "official://effect/5879",
+      "official://effect/3000",
       "official://effect/320",
       "official://effect/2032",
     }

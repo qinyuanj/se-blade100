@@ -344,7 +344,7 @@ function FxPlayer:_resolve_pos(ev, fallbackUserId, fallbackY)
   local y = ev.y
   local z = ev.z
   local world = self._world
-  if (x == nil or z == nil) and fallbackUserId and world.get_player_position then
+  if (x == nil or y == nil or z == nil) and fallbackUserId and world.get_player_position then
     local px, py, pz = world.get_player_position(fallbackUserId)
     x = x ~= nil and x or px
     y = y ~= nil and y or py

@@ -93,6 +93,7 @@ local function emit_blade_break_fx(fxEvents, ownerSnap, attackerId, slot)
     slot = slot,
     remainingBlades = Stats.count_alive_blades(ownerSnap.player),
     x = ownerSnap.x,
+    y = (ownerSnap.y or SPAWN_DEFAULT_Y) + BLADE_HEIGHT_OFFSET,
     z = ownerSnap.z,
   })
 end

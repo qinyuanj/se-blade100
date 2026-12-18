@@ -356,7 +356,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     for _, u in ipairs(createdSfx) do sfxIds[u.audioId] = true end
 
     assert.is_true(fxIds["official://effect/320"])
-    assert.is_true(fxIds["official://effect/2311"])
+    assert.is_true(fxIds["official://effect/3000"])
     assert.is_true(fxIds["official://effect/2032"])
     assert.is_true(fxIds["official://effect/2073"])
     assert.is_true(fxIds["official://effect/1228"])
@@ -1066,6 +1066,43 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(-12.0, createdFx[2].x, 1e-6)
     assert.is_near(2.0, createdFx[2].y, 1e-6)
     assert.is_near(8.0, createdFx[2].z, 1e-6)
+  end)
+
+  it("事件缺省 y 时优先按目标实体高度解析，避免高台本地玩家高度污染地面碎刀与受击特效", function()
+    local worldFx = MemoryWorldFxAdapter.new({
+      start_time = 2.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 7.2, z = 0.0 },
+      player_positions = {
+        ["local"] = { x = 0.0, y = 7.2, z = 0.0 },
+        ["__bot_1"] = { x = 10.0, y = 0.5, z = 2.0 },
+      },
+    })
+    local createdFx = worldFx:get_created_effects()
+    local fxPlayer = FxPlayer.new(worldFx)
+
+    fxPlayer:handle_event({
+      type = "blade_break",
+      ownerId = "__bot_1",
+      attackerId = "__bot_2",
+      x = 10.0,
+      z = 2.0,
+    })
+    fxPlayer:handle_event({
+      type = "player_hit",
+      attackerId = "__bot_2",
+      victimId = "__bot_1",
+      damage = 10,
+      maxHealth = 100,
+      x = 10.0,
+      z = 2.0,
+    })
+
+    assert.are.equal(2, #createdFx)
+    assert.are.equal("official://effect/3000", createdFx[1].effectId)
+    assert.is_near(0.5, createdFx[1].y, 1e-6)
+    assert.are.equal("official://effect/3966", createdFx[2].effectId)
+    assert.is_near(0.5, createdFx[2].y, 1e-6)
   end)
 
   it("1.2 SpeedBoost 与 InvulnerableShield 视觉资产、头顶旋转挂载、Fresnel 模式、持续拖尾与释放 FX/SFX", function()
