@@ -305,7 +305,7 @@ end
 
 local PRICE_MISS_BACKOFF_CALLS = 10
 
-function PlatformHost.make_goods_price_fn(e)
+function PlatformHost.make_goods_quote_fn(e)
   local cache = {}
   local missBackoff = {}
   local currencyType = e and e.Enums and e.Enums.CurrencyType
@@ -329,29 +329,29 @@ function PlatformHost.make_goods_price_fn(e)
       missBackoff[cacheKey] = PRICE_MISS_BACKOFF_CALLS
       return nil
     end
-    local price = nil
+    local quote = nil
     if cs.GetGoodsInfo then
       local ok, res = pcall(cs.GetGoodsInfo, cs, goodsId)
       if ok and is_object_like(res) then
-        price = extract_goods_quote(res, currencyType)
+        quote = extract_goods_quote(res, currencyType)
       end
     end
-    if price == nil and cs.GetGoods then
+    if quote == nil and cs.GetGoods then
       local ok, all = pcall(cs.GetGoods, cs)
       if ok and type(all) == "table" then
         local entry = find_goods_in_collection(all, goodsId)
         if entry ~= nil then
-          price = extract_goods_quote(entry, currencyType)
+          quote = extract_goods_quote(entry, currencyType)
         end
       end
     end
-    if price ~= nil then
-      cache[cacheKey] = price
+    if quote ~= nil then
+      cache[cacheKey] = quote
       missBackoff[cacheKey] = nil
     else
       missBackoff[cacheKey] = PRICE_MISS_BACKOFF_CALLS
     end
-    return price
+    return quote
   end
 end
 

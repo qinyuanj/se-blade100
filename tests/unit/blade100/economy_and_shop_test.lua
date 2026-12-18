@@ -83,6 +83,7 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     assert.is_true(r1.ok)
     assert.are.equal(1, rt:get_player_snapshot("buyer").permRespawnCharmCount)
     assert.is_near(3.0, rt:get_player_snapshot("buyer").respawnRemain, 1e-6)
+    assert.is_near(3.0, rt:get_player_snapshot("buyer").respawnTotal, 1e-6)
 
     local msgs = host:get_ui_messages()
     local lastRespawnMsg = nil
@@ -102,6 +103,7 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     assert.are.equal(2, snap2.permRespawnCharmCount)
     assert.are.equal(Config.PLAYER_STATE.DEAD, snap2.state)
     assert.is_near(0.5, snap2.respawnRemain, 1e-6)
+    assert.is_near(0.5, snap2.respawnTotal, 1e-6)
 
     host:set_player_position("killer", -160.0, 2.0, 160.0)
     host:tick_frames(rt, 9, 1 / 30)
@@ -128,6 +130,30 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
     assert.is_false(overCap.ok)
     assert.are.equal("respawn_charm_capped", overCap.reason)
     assert.are.equal(Config.MAX_RESPAWN_CHARMS, rt:get_player_snapshot("buyer").permRespawnCharmCount)
+  end)
+
+  it("阵亡等待已流逝后购买减时卡，respawnTotal 按已耗时 + 新剩余重算为当次实际总等待", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 704 })
+    local rt = Runtime.new(host.ports)
+
+    rt:on_player_join("killer", "K")
+    rt:on_player_join("buyer", "B")
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
+
+    kill_by_pvp(host, rt, "killer", "buyer")
+    assert.is_near(8.0, rt:get_player_snapshot("buyer").respawnRemain, 1e-9)
+
+    host:tick_frames(rt, 180, 1 / 30)
+    local snapWait = rt:get_player_snapshot("buyer")
+    assert.are.equal(Config.PLAYER_STATE.DEAD, snapWait.state)
+    assert.is_near(2.0, snapWait.respawnRemain, 1e-5)
+    assert.is_near(8.0, snapWait.respawnTotal, 1e-9)
+
+    local r = rt:on_purchase_completed("buyer", Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_elapsed_1")
+    assert.is_true(r.ok)
+    local snap = rt:get_player_snapshot("buyer")
+    assert.is_near(0.5, snap.respawnRemain, 1e-6)
+    assert.is_near(6.5, snap.respawnTotal, 1e-6)
   end)
 end)
 

@@ -511,7 +511,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       Vector4 = fx.env.Vector4,
       Color = fx.env.Color,
       Enums = fx.env.Enums,
-      getGoodsPrice = function(goodsId)
+      getGoodsQuote = function(goodsId)
         if goodsId == GOODS_ID.PERM_CNT then return { amount = 60, currency = "gold" } end
         return nil
       end,
@@ -643,13 +643,15 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     view:Destroy()
   end)
 
-  it("D2. Bootstrap 复活商城经 CommodityService 支持确定性多货币表提取，以及 GetGoods() 的 map 与 array 双格式回退", function()
+  it("D2. Bootstrap 复活商城经 CommodityService 按 CurrencyType 键读取编辑器价格，以及 GetGoods() 的 map 与 array 双格式回退", function()
+    local CurrencyType = nil
     local function open_shop_with_commodity_service(commodityService)
       local fx = make_relayout_env({
         sw = 1922,
         sh = 1080,
         commodityService = commodityService,
       })
+      CurrencyType = fx.env.Enums.CurrencyType
       ClientInit.Init({ env = fx.env })
       local zeroPerm = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
       fx.stateSignal:Fire({
@@ -668,14 +670,12 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
       return fx
     end
 
-    local GOLD, GALLERY = 1, 0
-
     local fxPreferred = open_shop_with_commodity_service({
       GetGoodsInfo = function(_, id)
         if id == GOODS_ID.PERM_LV then
-          return { Price = { [GOLD] = 60 } }
+          return { Price = { [CurrencyType.GOLD] = 60 } }
         elseif id == GOODS_ID.PERM_CNT then
-          return { Price = { [GALLERY] = 25.4 } }
+          return { Price = { [CurrencyType.GALLERY] = 25.4 } }
         elseif id == GOODS_ID.PERM_SPD then
           return { Price = { GoldBean = 88 }, BuyCoinNum = 88 }
         end
@@ -688,12 +688,27 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
     ClientInit.Destroy()
 
+    -- 1b) 同一 Price 表多个 CurrencyType 键：0 值跳过，双正值按 GOLD -> GALLERY 优先级选取
+    local fxMulti = open_shop_with_commodity_service({
+      GetGoodsInfo = function(_, id)
+        if id == GOODS_ID.PERM_LV then
+          return { Price = { [CurrencyType.GOLD] = 0, [CurrencyType.GALLERY] = 100 } }
+        elseif id == GOODS_ID.PERM_CNT then
+          return { Price = { [CurrencyType.GALLERY] = 100, [CurrencyType.GOLD] = 60 } }
+        end
+        return nil
+      end,
+    })
+    assert.are.equal("100 乐园币购买", fxMulti.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
+    assert.are.equal("60 金豆购买", fxMulti.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    ClientInit.Destroy()
+
     -- 2) GetGoods map 格式回退
     local fxMap = open_shop_with_commodity_service({
       GetGoods = function()
         return {
-          [GOODS_ID.PERM_LV] = { Price = { [GOLD] = 120 } },
-          [GOODS_ID.PERM_CNT] = { Price = { [GALLERY] = 40 } },
+          [GOODS_ID.PERM_LV] = { Price = { [CurrencyType.GOLD] = 120 } },
+          [GOODS_ID.PERM_CNT] = { Price = { [CurrencyType.GALLERY] = 40 } },
         }
       end,
     })
@@ -705,10 +720,10 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     local fxArr = open_shop_with_commodity_service({
       GetGoods = function()
         return {
-          { ProductId = GOODS_ID.PERM_LV, Price = { [GOLD] = 55 } },
-          { RawId = GOODS_ID.PERM_CNT, Price = { [GOLD] = 65 } },
-          { GoodsId = GOODS_ID.PERM_SPD, Price = { [GALLERY] = 75 } },
-          { Id = GOODS_ID.PERM_LEN, Price = { [GOLD] = 85 } },
+          { ProductId = GOODS_ID.PERM_LV, Price = { [CurrencyType.GOLD] = 55 } },
+          { RawId = GOODS_ID.PERM_CNT, Price = { [CurrencyType.GOLD] = 65 } },
+          { GoodsId = GOODS_ID.PERM_SPD, Price = { [CurrencyType.GALLERY] = 75 } },
+          { Id = GOODS_ID.PERM_LEN, Price = { [CurrencyType.GOLD] = 85 } },
         }
       end,
     })

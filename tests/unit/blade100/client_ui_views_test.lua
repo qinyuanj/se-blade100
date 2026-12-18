@@ -957,7 +957,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.matches("12s", env.byName.label_respawnCountdown.Text)
     assert.is_near(60.0, env.byName.bar_respawnProgress.Percent, 0.5)
     local charmCard = view.nodes.shopCards[Config.GOODS_ID.RESPAWN_CHARM]
-    assert.are.equal("本次等待：1s（原 12s）", charmCard.totalLabel.Text)
+    assert.are.equal("本次等待：12s（原 12s）", charmCard.totalLabel.Text)
     assert.are.equal("已购数量：12/12张", charmCard.preDeathLabel.Text)
     assert.is_nil(env.byName.label_respawnCount)
 
@@ -1002,9 +1002,9 @@ describe("blade100 client UiRespawnShopView", function()
 
     local leftSummary = env.byName.label_respawnSummary
     local midCountdown = env.byName.label_respawnCountdown
-    local rightCount = env.byName.label_respawnTimes
+    local rightTimes = env.byName.label_respawnTimes
     assert.is_true((leftSummary.Position.x + leftSummary.Size.x * 0.5) < (midCountdown.Position.x - midCountdown.Size.x * 0.5))
-    assert.is_true((midCountdown.Position.x + midCountdown.Size.x * 0.5) < (rightCount.Position.x - rightCount.Size.x * 0.5))
+    assert.is_true((midCountdown.Position.x + midCountdown.Size.x * 0.5) < (rightTimes.Position.x - rightTimes.Size.x * 0.5))
     assert.is_true(env.byName.img_respawnProgressBg.Position.y > env.byName.panel_pauseLockBanner.Position.y)
 
     local coinBtn = env.byName["btn_shop_" .. Config.GOODS_ID.COIN_RESPAWN]
@@ -1582,6 +1582,101 @@ describe("blade100 client HudController step 增强", function()
     assert.are.equal("榜首", env.byName.label_rowTag_1.Text)
     assert.are.equal("我", env.byName.label_rowTag_2.Text)
 
+    view:Destroy()
+  end)
+end)
+
+describe("blade100 client UiRespawnShopView runtime truth", function()
+  local function make_view_with_quote(getGoodsQuote)
+    local env = make_mock_eui_env(1920, 1080)
+    local view = UiRespawnShopView.new()
+    view:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      Vector2 = env.api.Vector2,
+      Vector4 = env.api.Vector4,
+      Color = env.api.Color,
+      Enums = env.api.Enums,
+      getGoodsQuote = getGoodsQuote,
+    })
+    local permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
+    local hudStats = {
+      state = Config.PLAYER_STATE.DEAD,
+      bladeLevel = 1,
+      bladeCount = 1,
+      permStats = permStats,
+      runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+    }
+    return env, view, hudStats, permStats
+  end
+
+  it("减时卡「本次等待」直接读当前 respawnRemain，覆盖 0.5s 下限与已耗时场景", function()
+    local env, view, hudStats, permStats = make_view_with_quote(nil)
+    view:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 0.5,
+      respawnTotal = 8.0,
+      displaySeconds = 1,
+      respawnCount = 0,
+      permRespawnCharmCount = 2,
+      permStats = permStats,
+    }, hudStats)
+    local charmCard = view.nodes.shopCards[Config.GOODS_ID.RESPAWN_CHARM]
+    assert.are.equal("本次等待：0.5s（原 8s）", charmCard.totalLabel.Text)
+
+    view:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 0.5,
+      respawnTotal = 6.5,
+      displaySeconds = 1,
+      respawnCount = 0,
+      permRespawnCharmCount = 1,
+      permStats = permStats,
+    }, hudStats)
+    assert.are.equal("本次等待：0.5s（原 8s）", charmCard.totalLabel.Text)
+    view:Destroy()
+  end)
+
+  it("复活按钮按 quote.currency 切换货币图标，无报价时隐藏图标", function()
+    local env, view, hudStats, permStats = make_view_with_quote(function(goodsId)
+      if goodsId == Config.GOODS_ID.COIN_RESPAWN then return { amount = 100, currency = "gold" } end
+      if goodsId == Config.GOODS_ID.KEEP_RESPAWN then return { amount = 5, currency = "gallery" } end
+      return nil
+    end)
+    view:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 8.0,
+      displaySeconds = 8,
+      respawnCount = 0,
+      permRespawnCharmCount = 0,
+      permStats = permStats,
+    }, hudStats)
+    assert.are.equal(UiStyle.STYLE.ASSET_GOLD_BEAN, view.nodes.coinIcon.Image)
+    assert.are.equal(UiStyle.STYLE.ASSET_GALLERY_COIN, view.nodes.keepIcon.Image)
+    assert.is_true(view.nodes.coinIcon.Visible)
+    assert.is_true(view.nodes.keepIcon.Visible)
+    assert.are.equal("立即复活（100金豆）", env.byName.label_coinCardTitle.Text)
+    assert.are.equal("保级复活（5乐园币）", env.byName.label_keepCardTitle.Text)
+
+    view.ctx.getGoodsQuote = nil
+    view:UpdateRespawn({
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 8.0,
+      displaySeconds = 8,
+      respawnCount = 0,
+      permRespawnCharmCount = 0,
+      permStats = permStats,
+    }, hudStats)
+    assert.is_false(view.nodes.coinIcon.Visible)
+    assert.is_false(view.nodes.keepIcon.Visible)
+    assert.are.equal("立即复活", env.byName.label_coinCardTitle.Text)
     view:Destroy()
   end)
 end)

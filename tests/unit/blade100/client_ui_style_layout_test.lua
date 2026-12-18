@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local UiStyle = require("client.ui_kit.api").UiStyle
 local UiLayout = require("client.ui_kit.api").UiLayout
+local SessionUiTips = require("client.hud.api").SessionUiTips
 
 local function make_signal()
   local cbs = {}
@@ -99,21 +100,68 @@ end
 describe("blade100 client UiStyle", function()
   it("STYLE 资源 URI 与数值格式合规，字号不低于 20px", function()
     local S = UiStyle.STYLE
-    local fontCount = 0
+    local counts = { asset = 0, audio = 0, effect = 0, font = 0, color = 0, opacity = 0, stretch = 0, spacing = 0 }
     for k, v in pairs(S) do
       if k:match("^ASSET_") then
-        assert.is_truthy(type(v) == "string" and v:match("^official://image/%d+$"), k .. "=" .. tostring(v))
+        counts.asset = counts.asset + 1
+        assert.are.equal("string", type(v), k)
+        assert.is_truthy(v:match("^official://image/%d+$"), k .. "=" .. tostring(v))
       elseif k:match("^AUDIO_") then
-        assert.is_truthy(type(v) == "string" and v:match("^official://audio/%d+$"), k .. "=" .. tostring(v))
+        counts.audio = counts.audio + 1
+        assert.are.equal("string", type(v), k)
+        assert.is_truthy(v:match("^official://audio/%d+$"), k .. "=" .. tostring(v))
       elseif k:match("^EFFECT_") then
+        counts.effect = counts.effect + 1
         assert.are.equal("number", type(v), k)
         assert.are.equal(math.floor(v), v, k)
-      elseif k:match("^FONT_") and type(v) == "number" then
-        fontCount = fontCount + 1
+        assert.is_true(v > 0, k .. " must be positive")
+      elseif k:match("^FONT_") then
+        counts.font = counts.font + 1
+        assert.are.equal("number", type(v), k)
+        assert.are.equal(math.floor(v), v, k)
         assert.is_true(v >= 20, k .. " must be >= 20px")
+      elseif k:match("^SA_") then
+        counts.stretch = counts.stretch + 1
+        assert.are.equal("table", type(v), k)
+        for _, side in ipairs({ "top", "bottom", "left", "right" }) do
+          assert.are.equal("number", type(v[side]), k .. "." .. side)
+          assert.is_true(v[side] >= 0, k .. "." .. side)
+        end
+      elseif k:match("^SPACE_") or k:match("_RADIUS$") or k == "WOOD_FRAME_THICK" then
+        counts.spacing = counts.spacing + 1
+        assert.are.equal("number", type(v), k)
+        assert.is_true(v >= 0, k .. " must be >= 0")
+      elseif k:match("_OPACITY$") then
+        counts.opacity = counts.opacity + 1
+        assert.are.equal("number", type(v), k)
+        assert.is_true(v >= 0 and v <= 1, k .. " must be within 0..1")
+      elseif type(v) == "table" and v.r ~= nil then
+        counts.color = counts.color + 1
+        for _, ch in ipairs({ "r", "g", "b", "a" }) do
+          local cv = v[ch]
+          assert.are.equal("number", type(cv), k .. "." .. ch)
+          assert.are.equal(math.floor(cv), cv, k .. "." .. ch .. " must be integer")
+          assert.is_true(cv >= 0 and cv <= 255, k .. "." .. ch .. " must be within 0..255")
+        end
+      else
+        error("STYLE 未分类常量：" .. tostring(k) .. "=" .. tostring(v))
       end
     end
-    assert.is_true(fontCount > 0, "STYLE 缺少 FONT_* 字号常量")
+    for name, n in pairs(counts) do
+      assert.is_true(n > 0, "STYLE 缺少 " .. name .. " 常量")
+    end
+  end)
+
+  it("STYLE 关键精确值与 CONTROL_TIPS 文案保持锁定", function()
+    local S = UiStyle.STYLE
+    assert.is_table(S.TXT_ON_ACCENT_COLOR)
+    assert.are.equal(148, S.BORDER_WARM_COLOR.r)
+    assert.are.equal(170, S.BORDER_WARM_COLOR.g)
+    assert.are.equal(200, S.BORDER_WARM_COLOR.b)
+    assert.are.equal(255, S.BORDER_WARM_COLOR.a)
+    assert.are.equal("被震撼弹眩晕", UiStyle.CONTROL_TIPS.stun)
+    assert.are.equal("被冰雪球减速", UiStyle.CONTROL_TIPS.slow)
+    assert.are.equal("属性已满：修复 1 把刀 + 回复 30 生命", SessionUiTips.format_loot_pickup_tip({ overflow = true, healAmount = 30 }))
   end)
 
   it("HELD_ITEM_META / STAT_META / SHOP_ICON_MAP / CONTROL_META 与 Config 契约完整", function()

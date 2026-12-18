@@ -10,7 +10,7 @@ UiRespawnShopView.__index = UiRespawnShopView
 
 local STYLE = UiStyle.STYLE
 local GOODS_ID = Config.GOODS_ID
-local CURRENCY_LABEL = { gold = "金豆", gallery = "乐园币" }
+local CURRENCY_META = UiStyle.CURRENCY_META
 
 local SHOP_GOODS_ORDER = {
   GOODS_ID.PERM_LV,
@@ -36,6 +36,14 @@ local set_rect = EuiPrimitives.set_rect
 local relayout_label = EuiPrimitives.relayout_label
 local relayout_color_btn = EuiPrimitives.relayout_color_btn
 local relayout_wood_slot = EuiPrimitives.relayout_wood_slot
+
+local function format_wait_seconds(seconds)
+  local tenths = math.floor(math.max(0, tonumber(seconds) or 0) * 10 + 0.5)
+  if tenths % 10 == 0 then
+    return string.format("%d", tenths / 10)
+  end
+  return string.format("%.1f", tenths / 10)
+end
 
 local BASE_LEVEL = Config.BASE_LEVEL or 1
 local MAX_LEVEL = Config.MAX_LEVEL or 20
@@ -162,11 +170,10 @@ local SHOP_ITEM_META = {
     cap     = Config.MAX_RESPAWN_CHARMS,
     icon    = UiStyle.SHOP_ICON_MAP[GOODS_ID.RESPAWN_CHARM],
     isCharm = true,
-    formatLines = function(curInt, _, _, respawnCount)
+    formatLines = function(curInt, _, _, respawnCount, respawnRemain)
       local baseSec = to_int(Stats.respawn_wait_seconds(respawnCount, 0))
-      local actualSec = to_int(Stats.respawn_wait_seconds(respawnCount, curInt))
       return
-        string.format("本次等待：%ds（原 %ds）", actualSec, baseSec),
+        string.format("本次等待：%ss（原 %ds）", format_wait_seconds(respawnRemain), baseSec),
         string.format("已购数量：%d/%d张", curInt, to_int(Config.MAX_RESPAWN_CHARMS))
     end,
   },
@@ -246,7 +253,7 @@ local function freeze_pre_death_stats(hudStats, permStats, runStats)
   return Protocol.normalize_pre_death_stats(hudStats, permStats, runStats)
 end
 
-local function format_initial_and_predeath(meta, itemCurrent, initStats, preDeathStats, respawnCount)
+local function format_card_lines(meta, itemCurrent, initStats, preDeathStats, respawnCount, respawnRemain)
   if type(meta) ~= "table" or type(meta.formatLines) ~= "function" then
     return "", ""
   end
@@ -254,7 +261,8 @@ local function format_initial_and_predeath(meta, itemCurrent, initStats, preDeat
     math.max(0, to_int(itemCurrent)),
     initStats,
     preDeathStats,
-    respawnCount
+    respawnCount,
+    respawnRemain
   )
 end
 
@@ -572,7 +580,6 @@ local function compute_respawn_metrics(layout)
     fsTitle       = fsTitle,
     fsSub         = fit_font(fsSub, sideRow1H),
     fsSideBody    = fit_font(fsBody, sideRow2H),
-    fsSideBadge   = fit_font(fsBadge, sideRow2H),
     fsCdSub       = fit_font(fsBadge, cdSubH),
     fsPause       = fit_font(fsBadge, math.min(pInH - 2, cancelH)),
     fsCardName    = fit_font(scaled_font(36, scale, 22), nameH),
@@ -1523,36 +1530,40 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
     end
   end
 
-  local getPrice = self.ctx and self.ctx.getGoodsPrice or nil
-  local function resolve_price(goodsId)
-    if type(getPrice) ~= "function" then
+  local getQuote = self.ctx and self.ctx.getGoodsQuote or nil
+  local function resolve_quote(goodsId)
+    if type(getQuote) ~= "function" then
       return nil
     end
-    local ok, quote = pcall(getPrice, goodsId)
+    local ok, quote = pcall(getQuote, goodsId)
     if not ok or type(quote) ~= "table" then
       return nil
     end
     local amount = to_int(quote.amount)
-    local label = CURRENCY_LABEL[quote.currency]
-    if amount <= 0 or label == nil then
+    local meta = CURRENCY_META[quote.currency]
+    if amount <= 0 or meta == nil then
       return nil
     end
-    return amount, label
+    return { amount = amount, label = meta.label, icon = meta.icon }
   end
 
   local keepItem = byId[GOODS_ID.KEEP_RESPAWN]
   local keepDisabled = (keepItem and keepItem.disabled == true) or (not isDead)
   set_dirty_disabled(cache, "keepDisabled", keepDisabled, nodes.keepHandle)
-  local keepPrice, keepCurrency = resolve_price(GOODS_ID.KEEP_RESPAWN)
-  local keepTitle = keepPrice and string.format("保级复活（%d%s）", keepPrice, keepCurrency) or "保级复活"
+  local keepQuote = resolve_quote(GOODS_ID.KEEP_RESPAWN)
+  local keepTitle = keepQuote and string.format("保级复活（%d%s）", keepQuote.amount, keepQuote.label) or "保级复活"
   set_dirty(cache, "keepTitle", keepTitle, nodes.keepTitleLabel, "Text")
+  set_dirty(cache, "keepIconImage", keepQuote and keepQuote.icon or "", nodes.keepIcon, "Image")
+  set_dirty(cache, "keepIconVisible", keepQuote ~= nil, nodes.keepIcon, "Visible")
 
   local coinItem = byId[GOODS_ID.COIN_RESPAWN]
   local coinDisabled = (coinItem and coinItem.disabled == true) or (not isDead)
   set_dirty_disabled(cache, "coinDisabled", coinDisabled, nodes.coinHandle)
-  local coinPrice, coinCurrency = resolve_price(GOODS_ID.COIN_RESPAWN)
-  local coinTitle = coinPrice and string.format("立即复活（%d%s）", coinPrice, coinCurrency) or "立即复活"
+  local coinQuote = resolve_quote(GOODS_ID.COIN_RESPAWN)
+  local coinTitle = coinQuote and string.format("立即复活（%d%s）", coinQuote.amount, coinQuote.label) or "立即复活"
   set_dirty(cache, "coinTitle", coinTitle, nodes.coinTitleLabel, "Text")
+  set_dirty(cache, "coinIconImage", coinQuote and coinQuote.icon or "", nodes.coinIcon, "Image")
+  set_dirty(cache, "coinIconVisible", coinQuote ~= nil, nodes.coinIcon, "Visible")
 
   local effectivePerm = {
     lv   = to_int((byId[GOODS_ID.PERM_LV] and byId[GOODS_ID.PERM_LV].current) or perm.lv),
@@ -1578,22 +1589,22 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
 
       set_dirty(cCache, "tierText", meta.effect or "", card.tierLabel, "Text")
 
-      local initText, preDeathText = format_initial_and_predeath(meta, cur, initStats, preDeathStats, respawnCount)
+      local initText, preDeathText = format_card_lines(meta, cur, initStats, preDeathStats, respawnCount, remain)
       set_dirty(cCache, "totalText", initText, card.totalLabel, "Text")
       set_dirty(cCache, "preDeathText", preDeathText, card.preDeathLabel, "Text")
 
       local capStateKey
       local buyText
-      local price, currencyLabel = resolve_price(goodsId)
+      local quote = resolve_quote(goodsId)
       if isCapped then
         capStateKey = "capped"
         buyText = "已购满"
       elseif isDisabled then
         capStateKey = "disabled"
         buyText = "不可购买"
-      elseif price then
+      elseif quote then
         capStateKey = "open"
-        buyText = string.format("%d %s购买", price, currencyLabel)
+        buyText = string.format("%d %s购买", quote.amount, quote.label)
       else
         capStateKey = "open"
         buyText = "购买"

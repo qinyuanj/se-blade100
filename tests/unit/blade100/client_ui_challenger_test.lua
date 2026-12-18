@@ -2,6 +2,7 @@ local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local Geometry = require("common.kernel.api").Geometry
 local UiLayout = require("client.ui_kit.api").UiLayout
+local UiStyle = require("client.ui_kit.api").UiStyle
 local UiHudView = require("client.hud.api").UiHudView
 local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
 local UiLeaderboardView = require("client.menus.api").UiLeaderboardView
@@ -882,7 +883,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     assert.are.equal("初始：Lv.2 600/2400", cards[Config.GOODS_ID.PERM_HP].totalLabel.Text)
     assert.are.equal("阵亡前：Lv.4 800/2400", cards[Config.GOODS_ID.PERM_HP].preDeathLabel.Text)
 
-    shop.ctx.getGoodsPrice = function(goodsId)
+    shop.ctx.getGoodsQuote = function(goodsId)
       if goodsId == Config.GOODS_ID.PERM_CNT then return { amount = 60, currency = "gold" } end
       if goodsId == Config.GOODS_ID.KEEP_RESPAWN then return { amount = 100, currency = "gold" } end
       if goodsId == Config.GOODS_ID.COIN_RESPAWN then return { amount = 20, currency = "gallery" } end
@@ -910,16 +911,17 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
     local targetInfoCalls = 0
     local goodsCalls = 0
     local ready = false
+    local CurrencyType = nil
     local cs = {
       GetGoodsInfo = function(_, id)
         if id == targetGoodsId then
           targetInfoCalls = targetInfoCalls + 1
           if ready then
-            return { Price = { [1] = 5 } }
+            return { Price = { [CurrencyType.GOLD] = 5 } }
           end
           return nil
         end
-        return { Price = { [1] = 10 } }
+        return { Price = { [CurrencyType.GOLD] = 10 } }
       end,
       GetGoods = function(_)
         goodsCalls = goodsCalls + 1
@@ -933,6 +935,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       playerState = Config.PLAYER_STATE.DEAD,
       commodityService = cs,
     })
+    CurrencyType = fx.env.Enums.CurrencyType
     ClientInit.Init({ env = fx.env })
 
     local zeroPerm = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
@@ -987,12 +990,13 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
   end)
 
   it("Bootstrap 复活商城按 GoodsInfo.Price 的 CurrencyType 键显示编辑器配置的币种", function()
+    local CurrencyType = nil
     local cs = {
       GetGoodsInfo = function(_, id)
         if id == Config.GOODS_ID.COIN_RESPAWN then
-          return { Price = { [0] = 100 } }
+          return { Price = { [CurrencyType.GOLD] = 100 } }
         elseif id == Config.GOODS_ID.KEEP_RESPAWN then
-          return { Price = { [1] = 5 } }
+          return { Price = { [CurrencyType.GALLERY] = 5 } }
         end
         return nil
       end,
@@ -1003,6 +1007,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       playerState = Config.PLAYER_STATE.DEAD,
       commodityService = cs,
     })
+    CurrencyType = fx.env.Enums.CurrencyType
     ClientInit.Init({ env = fx.env })
 
     local zeroPerm = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }
@@ -1021,8 +1026,12 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         preDeathStats = Protocol.normalize_pre_death_stats(nil, zeroPerm, nil),
       })
 
-      assert.are.equal("立即复活（100乐园币）", fx.byName.label_coinCardTitle.Text)
-      assert.are.equal("保级复活（5金豆）", fx.byName.label_keepCardTitle.Text)
+      assert.are.equal("立即复活（100金豆）", fx.byName.label_coinCardTitle.Text)
+      assert.are.equal("保级复活（5乐园币）", fx.byName.label_keepCardTitle.Text)
+      assert.are.equal(UiStyle.STYLE.ASSET_GOLD_BEAN, fx.byName.img_coinGalleryIcon.Image)
+      assert.are.equal(UiStyle.STYLE.ASSET_GALLERY_COIN, fx.byName.img_keepBeanIcon.Image)
+      assert.is_true(fx.byName.img_coinGalleryIcon.Visible)
+      assert.is_true(fx.byName.img_keepBeanIcon.Visible)
     end)
 
     ClientInit.Destroy()
