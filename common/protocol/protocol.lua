@@ -563,7 +563,6 @@ function Protocol.build_shop_items(permStats, permRespawnCharmCount, isDead)
       category = entry.category,
       permKey = entry.permKey,
       respawnMode = entry.respawnMode,
-      currency = entry.currency,
       label = entry.label,
       current = current,
       max = entry.cap,

@@ -364,6 +364,11 @@ UiStyle.SHOP_ICON_MAP = {
   [Config.GOODS_ID.KEEP_RESPAWN]  = "official://image/15055",
 }
 
+UiStyle.CURRENCY_META = {
+  gold = { label = "金豆", icon = STYLE.ASSET_GOLD_BEAN },
+  gallery = { label = "乐园币", icon = STYLE.ASSET_GALLERY_COIN },
+}
+
 UiStyle.CONTROL_META = {
   shield = {
     key   = "shield",

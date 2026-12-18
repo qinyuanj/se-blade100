@@ -467,7 +467,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     local btnKeep = byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
     assert.are.equal("已购满", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV].Text)
     assert.are.equal("已购满", byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM].Text)
-    assert.are.equal("金豆购买", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_CNT].Text)
+    assert.are.equal("购买", byName["label_shopBtn_" .. Config.GOODS_ID.PERM_CNT].Text)
     assert.are.equal("EUIImage", btnKeep.ClassName)
 
     btnPermLv.OnClicked:Fire(localPlayer)
@@ -744,7 +744,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(dur > 3.0)
 
     msg = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.COIN }, "p1")
-    assert.are.equal("乐园币复活：已重返战场（5秒保护）！", msg)
+    assert.are.equal("立即复活：已重返战场（5秒保护）！", msg)
 
     msg = SessionUiTips.format_fx_tip({ type = "player_respawn", userId = "p1", mode = Config.RESPAWN_MODE.FREE }, "p1")
     assert.are.equal("免费复活：已重返战场（5秒保护）！", msg)

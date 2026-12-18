@@ -1623,6 +1623,8 @@ describe("repo mechanical contracts", function()
       "无敌保护罩",
       "减复活道具",
       "复活商店",
+      "乐园币复活",
+      "金豆保级复活",
     }
 
     local violations = {}
