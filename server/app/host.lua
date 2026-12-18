@@ -229,8 +229,6 @@ local function create_host_internal(rawEnv)
   end)
   if okTime and type(serverNow) == "number" then
     initSeed = math.floor(serverNow * 1000) + 1
-  elseif os and os.time then
-    initSeed = os.time()
   else
     initSeed = 1
   end
