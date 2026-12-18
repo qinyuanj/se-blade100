@@ -13,8 +13,43 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
     local cx1, cz1 = SpatialGrid.cell_coords(100.0, 100.0)
     assert.are.equal(6, cx1)
     assert.are.equal(6, cz1)
+    assert.are.equal(1, SpatialGrid.cell_key(0, 0))
+    assert.are.equal(10, SpatialGrid.cell_key(1, 2))
+    assert.are.equal(49, SpatialGrid.cell_key(6, 6))
 
     local dynGrid = SpatialGrid.new()
+    local cornerMin = { id = "cornerMin", x = -100.0, z = -100.0 }
+    local cornerMax = { id = "cornerMax", x = 100.0, z = 100.0 }
+    SpatialGrid.add(dynGrid, cornerMin)
+    SpatialGrid.add(dynGrid, cornerMax)
+    assert.is_nil(dynGrid.cells[0])
+    assert.is_nil(dynGrid.lens[0])
+    assert.are.equal(1, dynGrid.lens[1])
+    assert.are.equal(1, dynGrid.lens[49])
+    local cornerBuf = {}
+    assert.are.equal(1, SpatialGrid.query_ring_raw(dynGrid, 0, 0, 0, cornerBuf))
+    assert.are.equal("cornerMin", cornerBuf[1].id)
+    assert.are.equal(1, SpatialGrid.query_box_raw(dynGrid, 100.0, 100.0, 1.0, cornerBuf))
+    assert.are.equal("cornerMax", cornerBuf[1].id)
+    SpatialGrid.remove(dynGrid, cornerMin)
+    SpatialGrid.remove(dynGrid, cornerMax)
+    assert.are.equal(0, dynGrid.lens[1])
+    assert.are.equal(0, dynGrid.lens[49])
+
+    local snapGrid = SpatialGrid.new()
+    local sCorner = { userId = "sCorner", x = -100.0, z = -100.0, rOut = 2.0 }
+    SpatialGrid.rebuild_snapshots(snapGrid, { sCorner }, 1)
+    assert.is_nil(snapGrid.cells[0])
+    assert.is_nil(snapGrid.lens[0])
+    assert.are.equal(1, snapGrid.lens[1])
+    sCorner.x = 100.0
+    sCorner.z = 100.0
+    assert.is_true(SpatialGrid.relocate_snapshot(snapGrid, sCorner))
+    assert.are.equal(0, snapGrid.lens[1])
+    assert.are.equal(1, snapGrid.lens[49])
+    assert.are.equal(0, SpatialGrid.query_ring_raw(snapGrid, 0, 0, 0, cornerBuf))
+    assert.are.equal(1, SpatialGrid.query_ring_raw(snapGrid, 6, 6, 0, cornerBuf))
+    assert.are.equal("sCorner", cornerBuf[1].userId)
     local e1 = { id = "e1", x = 5.0, z = 5.0 }
     local e2 = { id = "e2", x = 45.0, z = 5.0 }
     SpatialGrid.add(dynGrid, e1)
@@ -1516,4 +1551,3 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     assert.is_true(bFinal.blades[1] < 10 or bFinal.blades[2] < 10)
   end)
 end)
-
