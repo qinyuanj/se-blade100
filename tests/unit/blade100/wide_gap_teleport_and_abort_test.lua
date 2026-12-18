@@ -1,7 +1,6 @@
 local KernelApi = require("common.kernel.api")
 local Config = KernelApi.Config
 local SpatialTopology = KernelApi.SpatialTopology
-local AiConfig = require("server.ai_bots.ai_config")
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 
@@ -61,7 +60,7 @@ local function setup_observer(rt, host, x, y, z)
 end
 
 describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)", function()
-  it("持有传送符的 elite 精准跃过全部 3 组 8.0m 宽断隙（含 L0->北岛->4.5m跳滚->中心岛->8.0m传送南孤岛串联）", function()
+  it("持有传送符的 elite 精准跃过全部 3 组 8.0m 宽断隙（含 L0->北岛->4.5m跳滚->中心岛->8.0m传送符跨越南孤岛串联）", function()
     local host1 = FakeHost.new({ start_time = 0.0, seed = 11211 })
     local rt1 = Runtime.new(host1.ports, { aiEnabled = true, targetPopulation = 0 })
     setup_observer(rt1, host1, -12.0, 0.0, 22.0)
@@ -238,7 +237,7 @@ describe("8.0m 宽断隙定向传送符跃迁与失符安全中止改道 (#112)"
     assert.is_true(hitEastFallback, "expected eliteAbortSw to safely abort south wide gap and reroute to east island ice")
   end)
 
-  it("宽断隙起跳窗口须先满足 WIDE_GAP_ALIGN_COS 朝向对准再施放传送符；LOD2 在途宽断隙轻量续推完成传送收口或失符中止 (#108)", function()
+  it("宽断隙起跳窗口须先满足 WIDE_GAP_ALIGN_COS 朝向对准再施放传送符；LOD2 在途宽断隙轻量续推完成传送符位移收口或失符中止 (#108)", function()
     local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
     local AiConfig = require("server.ai_bots.ai_config")
     local Rng = require("server.core.api").Rng

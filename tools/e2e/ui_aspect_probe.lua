@@ -97,13 +97,12 @@ function M.check_live()
 end
 
 function M.scene(name)
-  local rt, views = get_views()
+  local _, views = get_views()
   if not views then
     print("[E2E_SCENE] ok=false scene=" .. tostring(name) .. " err=no_runtime_views")
     return
   end
   local r = read_res()
-  local layout = UiLayout.Compute(r.drW, r.drH)
   local hud, lb, rs, gm = views.hud, views.leaderboard, views.respawn, views.gm
 
   if name == "hud_full" then

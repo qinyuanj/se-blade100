@@ -7,7 +7,7 @@ local ClientInit = require("client.app.api").Bootstrap
 local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
 describe("blade100 client visual tiers & HUD controller", function()
-  it("按刀等级渲染不同外观分级（tier、颜色与刀身宽度缩放）", function()
+  it("按刀具等级渲染不同外观分级（tier、颜色与刀身宽度缩放）", function()
     local function snap_with_level(lv)
       return {
         userId = "p1",
@@ -80,7 +80,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     end)
   end)
 
-  it("按普通/稀有冰封区分外观规格差异（金紫发光与尺度）", function()
+  it("按普通/稀有冰块区分外观规格差异（金紫发光与尺度）", function()
     local normalSpec = Protocol.ice_visual_spec("normal", 30, 30)
     local rareSpec = Protocol.ice_visual_spec("rare", 80, 80)
 
@@ -91,7 +91,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.are_not.same(normalSpec.color, rareSpec.color)
   end)
 
-  it("HudController 响应服务器属性同步更新战斗 HUD 并展示破冰/溢出/持有道具飘字", function()
+  it("HudController 响应服务端属性同步更新战斗 HUD 并展示破冰/溢出/道具飘字", function()
     local HudTestHelpers = require("tests.support.hud_test_helpers")
     local hudUpdates = {}
     local tips = {}
@@ -982,7 +982,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     hud:destroy()
   end)
 
-  it("支付暂停期间购买非复活商城商品会先自动发 CancelRespawnPause，再拉起付费复活则保持暂停", function()
+  it("支付暂停期间购买非复活商城商品会先自动发 CancelRespawnPause，再拉起立即复活则保持暂停", function()
     local commands = {}
     local hud = HudController.new({
       localUserId = "p1",

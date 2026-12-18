@@ -13,8 +13,43 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
     local cx1, cz1 = SpatialGrid.cell_coords(100.0, 100.0)
     assert.are.equal(6, cx1)
     assert.are.equal(6, cz1)
+    assert.are.equal(1, SpatialGrid.cell_key(0, 0))
+    assert.are.equal(10, SpatialGrid.cell_key(1, 2))
+    assert.are.equal(49, SpatialGrid.cell_key(6, 6))
 
     local dynGrid = SpatialGrid.new()
+    local cornerMin = { id = "cornerMin", x = -100.0, z = -100.0 }
+    local cornerMax = { id = "cornerMax", x = 100.0, z = 100.0 }
+    SpatialGrid.add(dynGrid, cornerMin)
+    SpatialGrid.add(dynGrid, cornerMax)
+    assert.is_nil(dynGrid.cells[0])
+    assert.is_nil(dynGrid.lens[0])
+    assert.are.equal(1, dynGrid.lens[1])
+    assert.are.equal(1, dynGrid.lens[49])
+    local cornerBuf = {}
+    assert.are.equal(1, SpatialGrid.query_ring_raw(dynGrid, 0, 0, 0, cornerBuf))
+    assert.are.equal("cornerMin", cornerBuf[1].id)
+    assert.are.equal(1, SpatialGrid.query_box_raw(dynGrid, 100.0, 100.0, 1.0, cornerBuf))
+    assert.are.equal("cornerMax", cornerBuf[1].id)
+    SpatialGrid.remove(dynGrid, cornerMin)
+    SpatialGrid.remove(dynGrid, cornerMax)
+    assert.are.equal(0, dynGrid.lens[1])
+    assert.are.equal(0, dynGrid.lens[49])
+
+    local snapGrid = SpatialGrid.new()
+    local sCorner = { userId = "sCorner", x = -100.0, z = -100.0, rOut = 2.0 }
+    SpatialGrid.rebuild_snapshots(snapGrid, { sCorner }, 1)
+    assert.is_nil(snapGrid.cells[0])
+    assert.is_nil(snapGrid.lens[0])
+    assert.are.equal(1, snapGrid.lens[1])
+    sCorner.x = 100.0
+    sCorner.z = 100.0
+    assert.is_true(SpatialGrid.relocate_snapshot(snapGrid, sCorner))
+    assert.are.equal(0, snapGrid.lens[1])
+    assert.are.equal(1, snapGrid.lens[49])
+    assert.are.equal(0, SpatialGrid.query_ring_raw(snapGrid, 0, 0, 0, cornerBuf))
+    assert.are.equal(1, SpatialGrid.query_ring_raw(snapGrid, 6, 6, 0, cornerBuf))
+    assert.are.equal("sCorner", cornerBuf[1].userId)
     local e1 = { id = "e1", x = 5.0, z = 5.0 }
     local e2 = { id = "e2", x = 45.0, z = 5.0 }
     SpatialGrid.add(dynGrid, e1)
@@ -26,7 +61,7 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
     e2.x = 7.0
     assert.is_true(SpatialGrid.relocate(dynGrid, e2))
     assert.is_false(SpatialGrid.relocate(dynGrid, e2))
-    local near2, n2 = SpatialGrid.query_radius(dynGrid, 6.0, 5.0, 3.0)
+    local _, n2 = SpatialGrid.query_radius(dynGrid, 6.0, 5.0, 3.0)
     assert.are.equal(2, n2)
     assert.is_true(SpatialGrid.has_any_in_radius(dynGrid, 6.0, 5.0, 3.0))
 
@@ -283,7 +318,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
   local CombatTestHelpers = require("tests.support.combat_test_helpers")
   local Runtime = require("server.app.api").Runtime
 
-  it("同帧阶段 2 碎裂的刀不再于阶段 3 伤害本体；存活刀伤人扣 bladeMaxDur 且不耗刀耐", function()
+  it("同帧阶段 2 碎裂的刀不再于阶段 3 伤害本体；完好刀伤人扣 bladeMaxDur 且不耗刀耐久", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
@@ -514,7 +549,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     assert.are.equal(hp0 - 40, rt:get_player_snapshot("vic").health)
   end)
 
-  it("延迟扣血在双方同帧生命归零时判定为双杀，各自 killCount + 1 并进入 Dead 状态清理增益控制", function()
+  it("延迟扣血在双方同帧生命归零时判定为同归于尽，各自 killCount + 1 并进入 Dead 状态清理增益控制", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
@@ -592,7 +627,7 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
   local CombatTestHelpers = require("tests.support.combat_test_helpers")
   local Runtime = require("server.app.api").Runtime
 
-  it("0 刀存活自动开启 2.0s 保底重铸，到期在 0 号槽再生 1 把当前等级满耐久刀", function()
+  it("全碎状态自动开启 2.0s 重铸，到期在 0 号刀位再生 1 把当前刀具等级满耐久刀", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
@@ -641,7 +676,7 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
     assert.is_true(sawReforge)
   end)
 
-  it("保底重铸期间若通过回刀升级取消，或玩家死亡则立即取消且死后不再再生", function()
+  it("重铸期间若通过回刀升级取消，或玩家阵亡则立即取消且阵亡后不再再生", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
@@ -699,7 +734,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     return n
   end
 
-  it("安全区外死亡掉落灵魂强化球被钳制在 [-185, 185]^2 内，且无人拾取 25.0s 后自动消失", function()
+  it("安全区外阵亡产生的掉落物被钳制在 [-185, 185]^2 内，且无人拾取 25.0s 后自动消失", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
@@ -735,7 +770,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     assert.are.equal(0, count_map(host:get_world_drops()))
   end)
 
-  it("0 刀玩家度过防瞬吸后本体圆触碰拾取掉落物取消重铸并恢复 1 把满耐久刀，刀锋不吸取且满上限转化 +100 HP", function()
+  it("全碎玩家度过防瞬吸后本体圆触碰拾取掉落物取消重铸并恢复 1 把满耐久刀，刀锋不吸取且满上限转化 +100 HP", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
@@ -814,7 +849,7 @@ describe("blade100 client gap sync, combat FX feedback & loot drop rendering", f
   local BladeRenderer = require("client.world_fx.api").BladeRenderer
   local HudController = require("client.hud.api").HudController
 
-  it("客户端渲染器依据服务端同步 B_Mask 实时隐藏碎裂刀槽并保持其余槽位角度缺口", function()
+  it("客户端渲染器依据服务端同步 B_Mask 实时隐藏碎裂刀位并保持其余刀位角度缺口", function()
     local sHost = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(sHost.ports)
     rt:on_player_join("p1", "Alice")
@@ -865,7 +900,7 @@ describe("blade100 client gap sync, combat FX feedback & loot drop rendering", f
     assert.is_near(2 * math.pi / 3, Geometry.angle_diff(bySlot[0].theta, bySlot[2].theta), 1e-6)
   end)
 
-  it("HudController 展示碎刀/重铸/受击/击杀与灵魂球拾取反馈，并透传战斗 FX 事件", function()
+  it("HudController 展示碎刀/重铸/受击/击杀与掉落物拾取反馈，并透传战斗 FX 事件", function()
     local HudTestHelpers = require("tests.support.hud_test_helpers")
     local tips = {}
     local onFxLog = {}
@@ -935,7 +970,7 @@ describe("blade100 Round 2B: 子步 1 碎刀剔除与槽位紧凑复用、宽相
     }
   end
 
-  it("子步 1 前置槽位碎刀后不参与子步 2，紧凑存活槽位保留精确槽位号、冷却键与耐久守恒，且不跨 tick 泄漏", function()
+  it("子步 1 前置槽位碎刀后不参与子步 2，紧凑完好刀位保留精确刀位号、冷却键与耐久守恒，且不跨 tick 泄漏", function()
     local arena = Arena.new()
     local now = 10.0
 
@@ -1359,8 +1394,6 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
 end)
 
 describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
-  local Config = require("common.kernel.api").Config
-  local Geometry = require("common.kernel.api").Geometry
   local Runtime = require("server.app.api").Runtime
   local FakeHost = require("tests.support.fake_host")
   local CombatTestHelpers = require("tests.support.combat_test_helpers")
@@ -1518,4 +1551,3 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     assert.is_true(bFinal.blades[1] < 10 or bFinal.blades[2] < 10)
   end)
 end)
-

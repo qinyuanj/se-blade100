@@ -6,7 +6,6 @@ local FxPlayer = {}
 FxPlayer.__index = FxPlayer
 
 local floor = math.floor
-local sqrt = math.sqrt
 local min = math.min
 local max = math.max
 local type = type
@@ -329,6 +328,7 @@ function FxPlayer:_in_view(x, z, lx, lz)
     if not getLocalPos then
       return true
     end
+    local _
     lx, _, lz = getLocalPos()
     if lx == nil or lz == nil then
       return true
@@ -507,7 +507,7 @@ function FxPlayer:_sweep_all_effect_pools(now)
     return
   end
   local localId = self:_get_local_id()
-  local lx, lz = nil, nil
+  local lx, _, lz = nil, nil, nil
   local getLocalPos = self._world.get_local_position
   if getLocalPos then
     lx, _, lz = getLocalPos()
@@ -551,7 +551,7 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   local targetUserId = opts and opts.targetUserId or nil
 
   local localId = self:_get_local_id()
-  local lx, lz = nil, nil
+  local lx, _, lz = nil, nil, nil
   local getLocalPos = self._world.get_local_position
   if getLocalPos then
     lx, _, lz = getLocalPos()
@@ -1080,7 +1080,7 @@ function FxPlayer:_handle_held_item_used(ev, now)
       return
     end
 
-    local lx, lz = nil, nil
+    local lx, _, lz = nil, nil, nil
     if self._world.get_local_position then
       lx, _, lz = self._world.get_local_position()
     end

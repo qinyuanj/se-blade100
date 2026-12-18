@@ -402,15 +402,6 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
     local fxSignal = make_signal()
     local inputSignal = make_signal()
 
-    local rootNode = {
-      ClassName = "EUILayout",
-      Name = "Root",
-      Visible = true,
-      children = {},
-      GetChildren = function(self) return self.children end,
-      FindFirstChild = function() return nil end,
-    }
-
     local renderUnits = {}
     local worldChildren = {}
     local sandboxFolderQueries = 0
@@ -641,15 +632,6 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
     local stateSignal = make_signal()
     local fxSignal = make_signal()
     local inputSignal = make_signal()
-
-    local rootNode = {
-      ClassName = "EUILayout",
-      Name = "Root",
-      Visible = true,
-      children = {},
-      GetChildren = function(self) return self.children end,
-      FindFirstChild = function() return nil end,
-    }
 
     local renderUnits = {}
     local botChildren = {}

@@ -10,7 +10,7 @@ local function kill_by_pvp(host, rt, killerId, victimId)
 end
 
 describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)", function()
-  it("永久属性 1~6 单项硬上限 19 档、满档服务端拒收、等待期购买于本次复活生效且受总硬上限约束", function()
+  it("永久强化 1~6 单项硬上限 19 档、满档服务端拒收、等待期购买于本次复活生效且受总硬上限约束", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 701 })
     local rt = Runtime.new(host.ports)
 
@@ -171,7 +171,7 @@ describe("blade100 economy, permanent stats cap & death-wait shop (R-004, R-052)
 end)
 
 describe("blade100 paid respawn authority, settlement diff & idempotency (R-051, R-052)", function()
-  it("拒绝客户端伪造购买意图；立即复活清局内保永久；保级复活保留全属性与持有道具并防交易重复发奖", function()
+  it("拒绝客户端伪造购买意图；立即复活清局内保永久；保级复活保留全属性与道具并防交易重复发奖", function()
     local host = FakeHost.new({
       start_time = 0.0,
       seed = 703,
@@ -272,7 +272,7 @@ describe("blade100 paid respawn authority, settlement diff & idempotency (R-051,
 end)
 
 describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", function()
-  it("拉起支付触发最长 15s 倒计时暂停锁；支持主动取消解锁与 15s 超时自动恢复倒计时", function()
+  it("拉起支付触发最长 15s 倒计时支付暂停；支持主动取消解锁与 15s 超时自动恢复倒计时", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 704 })
     local rt = Runtime.new(host.ports)
 
@@ -354,7 +354,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal(2, revived2.respawnCount)
   end)
 
-  it("极端延迟下自动复活先触发时，3s 内收到金豆保级回调按死亡快照完整补恢复且不重计复活次数；超时 3s 拒绝", function()
+  it("极端延迟下免费复活先触发时，3s 内收到金豆保级回调按阵亡快照完整补恢复且不重计复活次数；超时 3s 拒绝", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 705 })
     local rt = Runtime.new(host.ports)
 
@@ -525,7 +525,7 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.is_near(expectedSpeedB, charB.controller.walkSpeed, 1e-9)
   end)
 
-  it("同一次死亡周期内重复发送 PauseRespawnTimer 不得延长既有 pauseEnd，且超时或取消耗尽预算后不可无限重锁 (R-052)", function()
+  it("同一次阵亡周期内重复发送 PauseRespawnTimer 不得延长既有 pauseEnd，且超时或取消耗尽预算后不可无限重锁 (R-052)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 709 })
     local rt = Runtime.new(host.ports)
 
@@ -706,7 +706,7 @@ describe("blade100 permanent stats persistence, dirty tracking & BindToClose flu
     assert.are.equal(3, pRecovered.permRespawnCharmCount)
   end)
 
-  it("load_perm 向后兼容读取旧存档 permRespawnItemCount / respawnCharms，写盘统一产出 permRespawnCharmCount", function()
+  it("load_perm 向后兼容读取旧持久化数据 permRespawnItemCount / respawnCharms，写盘统一产出 permRespawnCharmCount", function()
     local host = FakeHost.new({
       start_time = 0.0,
       seed = 710,
@@ -745,7 +745,7 @@ describe("blade100 client shop gray-out & Host CommodityService / DataStore wiri
   local HudController = require("client.hud.api").HudController
   local HostTestEnv = require("tests.support.host_test_env")
 
-  it("HudController 满档商城按钮置灰并拦截重复购买，拉起付费复活自动发 PauseRespawnTimer / CancelRespawnPause", function()
+  it("HudController 满档商城按钮置灰并拦截重复购买，拉起立即复活自动发 PauseRespawnTimer / CancelRespawnPause", function()
     local host = FakeHost.new({
       start_time = 0.0,
       seed = 707,
@@ -892,7 +892,7 @@ describe("blade100 client shop gray-out & Host CommodityService / DataStore wiri
   end)
 end)
 
-describe("Economy 独立纯效果指令与复活暂停锁单一所有权契约", function()
+describe("Economy 独立纯效果指令与复活等待支付暂停单一所有权契约", function()
   local Economy = require("server.shop_rank.api").Economy
 
   it("零 runtime 依赖：pause / cancel / step_respawn_pause 与 process_purchase 仅返回纯效果指令", function()

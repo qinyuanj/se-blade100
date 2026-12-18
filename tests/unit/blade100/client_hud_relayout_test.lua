@@ -566,7 +566,7 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     ClientInit.Destroy()
   end)
 
-  it("1.2 21 刀槽窄槽隐藏编号防裁剪，且 4 状态胶囊（含加速）全分辨率零折行零重叠", function()
+  it("1.2 21 刀位窄槽隐藏编号防裁剪，且 4 状态胶囊（含加速）全分辨率零折行零重叠", function()
     local fx = make_hud_env({ sw = 1920, sh = 1080 })
     local rt = ClientInit.Init({ env = fx.env })
 

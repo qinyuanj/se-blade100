@@ -4,11 +4,8 @@ local SpatialTopology = KernelApi.SpatialTopology
 local Stats = KernelApi.Stats
 local Rng = require("server.core.api").Rng
 local ArenaBotBrain = require("server.ai_bots.arena_bot_brain")
-local AiConfig = require("server.ai_bots.ai_config")
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
-
-local INTENT = AiConfig.INTENT
 
 local function step_sim_ticks(host, rt, count, onTick)
   local dt = Config.FIXED_DT

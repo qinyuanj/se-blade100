@@ -245,7 +245,7 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_not_nil(Config.ICE_RARE_EFFECT_ID)
   end)
 
-  it("跨端协议 Seam：pack_player_attrs/is_speed_boost_active、normalize_pre_death_stats 排除加速干扰、6 主动道具 GM 校验与 FX/排行榜统一构造", function()
+  it("跨端协议 Seam：pack_player_attrs/is_speed_boost_active、normalize_pre_death_stats 排除加速干扰、6 种道具 GM 校验与 FX/排行榜统一构造", function()
     local Config = require("common.kernel.api").Config
     local GmProtocol = require("common.protocol.api").GmProtocol
     local Stats = require("common.kernel.api").Stats

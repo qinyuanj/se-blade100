@@ -8,7 +8,7 @@ local Rng = require("server.core.api").Rng
 local Runtime = require("server.app.api").Runtime
 
 describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
-  it("200m 缩图后在线人数为 10/20/50/100 时动态冰封目标数精确为 68/82/124/180 且受 [64, 180] 钳制", function()
+  it("200m 缩图后在线人数为 10/20/50/100 时动态冰块目标数精确为 68/82/124/180 且受 [64, 180] 钳制", function()
     assert.are.equal(64, Spawner.target_ice_count(0))
     assert.are.equal(64, Spawner.target_ice_count(5))
     assert.are.equal(68, Spawner.target_ice_count(10))
@@ -28,7 +28,7 @@ describe("blade100 dynamic ice target & refill quota (R-042, R-043)", function()
     assert.are.equal(116, Spawner.refill_quota(0, 330))
   end)
 
-  it("普通冰封占 80%、稀有冰封占 20% 且掉落严格遵循两层分层池与类别解耦", function()
+  it("普通冰块占 80%、稀有冰块占 20% 且掉落严格遵循两层分层池与类别解耦", function()
     assert.are.equal("normal", Spawner.roll_ice_kind(function() return 0.0 end))
     assert.are.equal("normal", Spawner.roll_ice_kind(function() return 0.799 end))
     assert.are.equal("rare", Spawner.roll_ice_kind(function() return 0.80 end))
@@ -338,7 +338,7 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     return n
   end
 
-  it("每 2.0s 节流补刷冰封并按在线人数伸缩目标数，且全在安全区、不重叠不贴脸", function()
+  it("每 2.0s 节流补刷冰块并按在线人数伸缩目标数，且全在安全区、不重叠不贴脸", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
     local rt = Runtime.new(host.ports)
 
@@ -464,7 +464,7 @@ describe("blade100 swept blade vs ice block & cooldown (R-020)", function()
     assert.is_false(hit3)
   end)
 
-  it("出生保护期间允许正常破冰，按 bladeMaxDur 扣冰封血量且不耗自身刀耐久，遵守 0.20s 冷却与 2.5m 高度差", function()
+  it("出生保护期间允许正常破冰，按 bladeMaxDur 扣冰块耐久且不耗自身刀耐久，遵守 0.20s 冷却与 2.5m 高度差", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
     local rt = Runtime.new(host.ports)
 
@@ -864,7 +864,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_true(sawOverflow)
   end)
 
-  it("稀有冰封主动道具无敌盾释放累加无敌时间并封顶 15s，减速状态下开盾立即净化减速", function()
+  it("稀有冰块道具无敌盾释放累加无敌时间并封顶 15s，减速状态下开盾立即净化减速", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
     local rt = Runtime.new(host.ports)
 
@@ -932,7 +932,7 @@ describe("blade100 growth, caps, overflow, repair & held-item occupancy (R-001~0
     assert.is_true(remain2 <= 15.0 + 1e-9)
   end)
 
-  it("v1.2 单把回刀规则：多把碎刀拾取强化/主动道具均仅修 1 把、受损刀修最残 1 把、全碎拾取取消重铸", function()
+  it("v1.2 单把回刀规则：多把碎刀拾取强化/道具均仅修 1 把、受损刀修最残 1 把、全碎拾取取消重铸", function()
     local pPure = {
       permStats = Stats.copy_stats(nil),
       runStats = Stats.copy_stats(nil),

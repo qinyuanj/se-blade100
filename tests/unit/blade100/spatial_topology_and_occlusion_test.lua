@@ -139,7 +139,7 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     end
   end)
 
-  it("纯几何查询 helper（is_point_blocked / is_spawn_point_blocked / raycast_obstacles_2d / segment_occluded_2d / get_floor_y）准确", function()
+  it("纯几何查询 helper（is_point_blocked / is_spawn_point_blocked / raycast_obstacles_2d / segment_occluded / get_floor_y）准确", function()
     local SpatialTopology = KernelApi.SpatialTopology
 
     assert.are.equal(0, SpatialTopology.get_layer_index(0.0))
@@ -163,11 +163,16 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_near(-1.0, nx, 1e-6)
     assert.is_near(0.0, nz, 1e-6)
 
-    assert.is_true(SpatialTopology.segment_occluded_2d(-10.0, 0.0, 10.0, 0.0, 0.0))
-    assert.is_true(SpatialTopology.segment_occluded_2d(-10.0, 0.0, 10.0, 0.0, 3.6))
-    assert.is_false(SpatialTopology.segment_occluded_2d(-10.0, -22.0, 10.0, -22.0, 3.6))
-    assert.is_true(SpatialTopology.segment_occluded_2d(-3.5, 0.0, 3.5, 0.0, 7.2))
-    assert.is_false(SpatialTopology.segment_occluded_2d(8.0, -5.0, 8.0, 5.0, 0.0))
+    assert.is_true(SpatialTopology.segment_occluded(-10.0, 0.0, 10.0, 0.0, 0.0))
+    assert.is_true(SpatialTopology.segment_occluded(-10.0, 0.0, 10.0, 0.0, 3.6))
+    assert.is_false(SpatialTopology.segment_occluded(-10.0, -22.0, 10.0, -22.0, 3.6))
+    assert.is_true(SpatialTopology.segment_occluded(-3.5, 0.0, 3.5, 0.0, 7.2))
+    assert.is_false(SpatialTopology.segment_occluded(8.0, -5.0, 8.0, 5.0, 0.0))
+    local hit3dCore, ob3dCore = SpatialTopology.segment_occluded(-10.0, 0.0, 10.0, 0.0, 0.0, 2.0)
+    assert.is_true(hit3dCore, "跨高度差 3D 线段穿过 central_core 应判遮挡")
+    assert.are.equal("central_core", ob3dCore.id)
+    assert.is_false(SpatialTopology.segment_occluded(8.0, -5.0, 8.0, 5.0, 0.0, 2.0), "跨高度差 3D 线段在 central_core 外侧不应误遮挡")
+    assert.is_nil(SpatialTopology.segment_occluded_2d)
 
     assert.are.equal(30, #SpatialTopology.SPAWN_FORBIDDEN_BOXES)
     assert.is_true(SpatialTopology.is_spawn_point_blocked(0.0, -27.5, 0.0), "L1_Climb_North_Step1")
@@ -205,7 +210,7 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_false(SpatialTopology.is_combat_interaction_clear(85.0, 0.0, 0.0, 85.0, 3.0, 0.0))
   end)
 
-  it("西南象限一层精确建模为 5 座独立悬空浮岛，岛间窄/宽断隙无假支撑且 29 处刷冰锚点均在实心台面内 (#109)", function()
+  it("西南象限一层精确建模为 5 座独立悬空浮岛，岛间窄/宽断隙无假支撑且 29 处刷冰块锚点均在实心台面内 (#109)", function()
     local SpatialTopology = KernelApi.SpatialTopology
     local swRects = {}
     for _, rect in ipairs(SpatialTopology.FLOOR_SUPPORTS.L1) do
@@ -314,7 +319,7 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.is_true(def.health < 1000)
   end)
 
-  it("L0 / L1 / L2 不同楼层且水平重合的蛋仔之间零跨层拼刀、零跨层砍身", function()
+  it("L0 / L1 / L2 不同高台层且水平重合的蛋仔之间零跨层拼刀、零跨层砍身", function()
     local floors = { { 0.0, 3.6 }, { 3.6, 7.2 }, { 0.0, 7.2 } }
     for _, pair in ipairs(floors) do
       local combatState = Combat.new_state()
@@ -403,9 +408,9 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
 
   it("墙角外合法拼刀：两人分居核心相邻两侧、中心连线擦过墙角但刀尖在墙角外开阔区相撞时必须成功拼刀", function()
     local SpatialTopology = KernelApi.SpatialTopology
-    assert.is_true(SpatialTopology.segment_occluded_2d(8.0, 2.0, 2.0, 8.0, 0.0))
-    assert.is_false(SpatialTopology.segment_occluded_2d(8.0, 2.0, 8.0, 8.0, 0.0))
-    assert.is_false(SpatialTopology.segment_occluded_2d(2.0, 8.0, 8.0, 8.0, 0.0))
+    assert.is_true(SpatialTopology.segment_occluded(8.0, 2.0, 2.0, 8.0, 0.0))
+    assert.is_false(SpatialTopology.segment_occluded(8.0, 2.0, 8.0, 8.0, 0.0))
+    assert.is_false(SpatialTopology.segment_occluded(2.0, 8.0, 8.0, 8.0, 0.0))
 
     local combatState = Combat.new_state()
     local pA = make_full_red_player("cornerValidA", 8.0, 0.0, 2.0, math.pi * 0.5 - 0.05, { bladeCount = 1 })
@@ -439,8 +444,8 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     end
     assert.are.equal(10, #seenSlots)
 
-    local axLeft, azLeft, txLeft, tzLeft = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, -1.0, 0.9)
-    local axRight, azRight, txRight, tzRight = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, 1.0, 0.9)
+    local axLeft, azLeft, _, tzLeft = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, -1.0, 0.9)
+    local axRight, _, txRight, tzRight = SpatialTopology.compute_climb_waypoints(climbById.climb_main_n, 1.0, 0.9)
     assert.is_near(-1.8, axLeft, 1e-5)
     assert.is_near(1.8, axRight, 1e-5)
     assert.is_true(azLeft < climbById.climb_main_n.outerCoord)
@@ -796,14 +801,14 @@ describe("SpatialTopology 共享空间拓扑契约、200m 缩图与同层墙体�
     assert.are.equal("l2_throne_shaft", obL2.id)
 
     assert.is_false(
-      SpatialTopology.segment_occluded_2d(56.4, -54.0, 46.4, -54.0, 3.59, 3.44),
+      SpatialTopology.segment_occluded(56.4, -54.0, 46.4, -54.0, 3.59, 3.44),
       "2D 快路径边界 y1=3.59, y2=3.44 不得误命中底层 ne_core"
     )
     assert.is_false(
-      SpatialTopology.segment_occluded_2d(54.0, -50.0, 54.0, -46.1, 3.59, 3.445),
+      SpatialTopology.segment_occluded(54.0, -50.0, 54.0, -46.1, 3.59, 3.445),
       "yA=3.59, yB=3.30 半高差接触点 3.445 不得误命中底层 ne_core"
     )
-    local hitSamePlanePillar, obSamePlane = SpatialTopology.segment_occluded_2d(-3.5, 0.0, 3.5, 0.0, 3.59, 3.44)
+    local hitSamePlanePillar, obSamePlane = SpatialTopology.segment_occluded(-3.5, 0.0, 3.5, 0.0, 3.59, 3.44)
     assert.is_true(hitSamePlanePillar, "2D 快路径边界 y1=3.59, y2=3.44 下本层 l2_center_support 必须继续拦截")
     assert.are.equal("l2_center_support", obSamePlane.id)
 

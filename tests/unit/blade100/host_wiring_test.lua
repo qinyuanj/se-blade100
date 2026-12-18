@@ -79,7 +79,7 @@ describe("host SE 引擎适配连线", function()
     assert.are.equal(0, started.runtime:get_room_snapshot().counts.players)
   end)
 
-  it("在 SE 环境中创建/区分普通与稀有冰封 WorldUnit 并下发 HUD 与 FX RemoteEvent", function()
+  it("在 SE 环境中创建/区分普通与稀有冰块 WorldUnit 并下发 HUD 与 FX RemoteEvent", function()
     local _, driver = HostTestEnv.create()
     local started = driver.start_host()
     driver.add_player("u1", "P1")
@@ -92,7 +92,6 @@ describe("host SE 引擎适配连线", function()
     for _ = 1, 60 do
       driver.tick(1 / 30)
     end
-    local Config = require("common.kernel.api").Config
     local units = driver.get_created_units()
     local renderUnits, effectUnits = {}, {}
     local sawNormal, rareCount = false, 0

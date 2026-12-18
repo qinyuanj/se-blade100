@@ -76,7 +76,6 @@ function MemoryWorldFxAdapter.new(opts)
   local activeHeldFrame = {}
 
   local speedTrailUnits = {}
-  local speedTrailPool = {}
   local activeSpeedTrails = {}
   local activeSpeedTrailFrame = {}
 
@@ -464,7 +463,7 @@ function MemoryWorldFxAdapter.new(opts)
     debugMarkerActiveCount = debugMarkerUsed
   end
 
-  function fx.play_effect(effectId, x, y, z, opts)
+  function fx.play_effect(effectId, x, y, z, effectOpts)
     local created = {
       id = #createdEffects + 1,
       kind = "effect",
@@ -473,8 +472,8 @@ function MemoryWorldFxAdapter.new(opts)
       y = y,
       z = z,
       duration = -1.0,
-      targetUserId = opts and opts.targetUserId or nil,
-      follow = opts and opts.follow or nil,
+      targetUserId = effectOpts and effectOpts.targetUserId or nil,
+      follow = effectOpts and effectOpts.follow or nil,
       alive = true,
       destroyed = false,
       time = world.get_server_time(),

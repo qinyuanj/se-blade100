@@ -10,10 +10,9 @@ local Runtime = require("server.app.api").Runtime
 local HostTestEnv = require("tests.support.host_test_env")
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local HudController = require("client.hud.api").HudController
-local ClientInit = require("client.app.api").Bootstrap
 
 describe("blade100 held items & 5x5 state matrix", function()
-  it("持有道具最多 1 种、覆盖替换不回刀，恢复药回满血与全刀且满状态可消耗释放 (R-035, R-039, R-013)", function()
+  it("道具最多 1 种、覆盖替换不回刀，恢复药回满血与全刀且满状态可消耗释放 (R-035, R-039, R-013)", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 101 })
     local rt = Runtime.new(host.ports)
 
@@ -54,7 +53,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("no_held_item", emptyRes.reason)
   end)
 
-  it("冰雪球对 <=30m 内其他非无敌存活玩家施加 10s 独立 0.5x 减速（满速降至 8.7 m/s），不伤己、不叠乘、重复仅刷新 (R-036)", function()
+  it("冰雪球对 <=30m 内其他非无敌且未阵亡的玩家施加 10s 独立 0.5x 减速（满速降至 8.7 m/s），不伤己、不叠乘、重复仅刷新 (R-036)", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 202 })
     local rt = Runtime.new(host.ports)
 
@@ -104,7 +103,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(17.4, host:get_character("near").controller.walkSpeed, 1e-9)
   end)
 
-  it("震撼弹对 <=30m 内其他非无敌存活玩家施加 3s 眩晕：禁移禁跳禁放道具但刀阵保持自转 (R-031, R-037)", function()
+  it("震撼弹对 <=30m 内其他非无敌且未阵亡的玩家施加 3s 眩晕：禁移禁跳禁放道具但刀阵保持自转 (R-031, R-037)", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 303 })
     local rt = Runtime.new(host.ports)
 
@@ -209,7 +208,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(tNow + 10.0, char1.attrs.B_SlowEnd, 1e-6)
     assert.is_near(3.0, char1.controller.walkSpeed, 1e-9)
 
-    rayHits.handler = function(ox, oy, oz, dx, dy, dz)
+    rayHits.handler = function(ox, oy, oz)
       return { hit = true, x = ox + 5.0, y = oy, z = oz, distance = 5.0 }
     end
     CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)
@@ -245,7 +244,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(Config.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF, x4, 1e-9)
   end)
 
-  it("完整覆盖状态交互矩阵：无敌(进攻型)/保护独立计时、护盾清保护不吞并时长、眩晕与减速独立计时、死亡清态 (R-030, R-031)", function()
+  it("完整覆盖状态交互矩阵：无敌(进攻型)/保护独立计时、护盾清保护不吞并时长、眩晕与减速独立计时、阵亡清态 (R-030, R-031)", function()
     local function make_player(uid, state)
       return {
         userId = uid,
@@ -434,7 +433,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("dead", deadReason)
   end)
 
-  it("Runtime 端到端：眩晕期间自转刀阵仍可破冰但禁止拾取脚下掉落，眩晕结束后自动拾取且可恢复施法；死亡后服务端拒收意图 (R-030, R-031)", function()
+  it("Runtime 端到端：眩晕期间刀阵自转仍可破冰但禁止拾取脚下掉落，眩晕结束后自动拾取且可恢复施法；阵亡后服务端拒收意图 (R-030, R-031)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2026 })
     local rt = Runtime.new(host.ports)
 
@@ -533,7 +532,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.are.equal("dead", deadRes.reason)
   end)
 
-  it("客户端渲染头顶持有道具挂件池化复用、眩晕/减速菲涅尔反馈与 HUD 主动释放拦截 (R-035)", function()
+  it("客户端渲染头顶道具挂件池化复用、眩晕/减速菲涅尔反馈与 HUD 主动释放拦截 (R-035)", function()
     local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
     local cHost = MemoryWorldFxAdapter.new({ start_time = 1.0 })
     local createdHeld = cHost:get_held_units()
@@ -662,7 +661,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     end
   end)
 
-  it("Host 绑定 Blade100_Intent.OnServerEvent 并使用 GetPivot.LookVector 与过滤冰封的射线传送", function()
+  it("Host 绑定 Blade100_Intent.OnServerEvent 并使用 GetPivot.LookVector 与过滤冰块的射线执行传送符位移", function()
     local lastRaycastParams = nil
     local _, driver = HostTestEnv.create({
       startTime = 10.0,
@@ -859,7 +858,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_near(-(SpatialTopology.ARENA_HALF_EXTENT - Config.TELEPORT_WALL_BACKOFF), tz5, 1e-9)
   end)
 
-  it("Runtime 端到端：眩晕期间自转刀阵可正常拼刀并伤害对手，同时维持禁移禁跳禁滚动禁施法", function()
+  it("Runtime 端到端：眩晕期间刀阵自转可正常拼刀并伤害对手，同时维持禁移禁跳禁滚动禁施法", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 2027 })
     local rt = Runtime.new(host.ports)
 

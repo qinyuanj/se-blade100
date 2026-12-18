@@ -102,7 +102,7 @@ local function assert_respawn_geometry(fx, sw, sh, tag, checkStrictNoOverlap)
   end
 end
 
-local function assert_respawn_sections_clean(fx, sw, sh, tag)
+local function assert_respawn_sections_clean(fx, _sw, _sh, tag)
   local panelRect = compute_screen_rect(fx.byName.panel_respawnShop, fx.rootNode)
   local topRect = compute_screen_rect(fx.byName.panel_respawnTopSection, fx.rootNode)
   local midRect = compute_screen_rect(fx.byName.panel_respawnMidSection, fx.rootNode)
@@ -738,7 +738,7 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     assert.are.equal("购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_MOVE].Text)
   end)
 
-  it("D3. 1.2 商城 19 次上限判定（1~18 可购、19/Lv.20 已购满）与满级 Lv.20 极长文案全分辨率零溢宽零重叠", function()
+  it("D3. 1.2 商城 19 次上限判定（1~18 可购、19/Lv.20 已购满）与满配 Lv.20 极长文案全分辨率零溢宽零重叠", function()
     local fx = make_relayout_env({ sw = 1922, sh = 1080 })
     ClientInit.Init({ env = fx.env })
 

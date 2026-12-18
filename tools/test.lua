@@ -396,7 +396,7 @@ local function load_report_entries(path)
   return nil
 end
 
-local function run_fast_engine(root, opts, cfg, task, all, child_env)
+local function run_fast_engine(root, opts, _cfg, task, all, child_env)
   local lua_exe = current_lua_exe()
   local runner = root .. "/tools/fast_runner.lua"
   if not seam.exists(runner) then
@@ -451,7 +451,7 @@ local function run_fast_engine(root, opts, cfg, task, all, child_env)
   local stat_memo, dir_memo = {}, {}
   local totals = { successes = 0, failures = 0, errors = 0, pending = 0, crashed = 0 }
   local cached_files_count = 0
-  local ran_files_count = 0
+  local ran_files_count
   local all_reports = {}
   local failed = false
 

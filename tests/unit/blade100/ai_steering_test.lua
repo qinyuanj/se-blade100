@@ -80,7 +80,7 @@ local function make_world(opts)
 end
 
 describe("ArenaBotBrain 12-direction context steering (observable via decide)", function()
-  it("FarmIce 破冰切向轨道（Orbit-to-Break）：在理想擦刀距离附近包含显著切向分量而不直冲冰心", function()
+  it("FarmIce 破冰切向轨道（Orbit-to-Break）：在理想擦刀距离附近包含显著切向分量而不直冲冰块中心", function()
     local now = 10.0
     local rng = Rng.new(401)
     local bot = make_player({ userId = "__bot_orbit", health = 100 })
@@ -237,7 +237,7 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     assert.is_true(corridorCount >= 6, "corridorCount=" .. tostring(corridorCount))
   end)
 
-  it("敌方刀阵危险排斥：0 刀残血遇 +X 强敌时触发 Flee 且移动向量远离强敌（moveX < -0.5）", function()
+  it("敌方刀阵危险排斥：全碎且残血时遇 +X 强敌时触发 Flee 且移动向量远离强敌（moveX < -0.5）", function()
     local now = 25.0
     local rng = Rng.new(404)
     local bot = make_player({ userId = "__bot_flee", health = 40, blades = { 0, 0, 0 } })
@@ -406,7 +406,7 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     end
   end)
 
-  it("FarmIce 破冰身位按冰块类别区分（普通 1.20m vs 稀有 1.50m）：近距对稀有冰主动外推避挤、远距更早切入环绕", function()
+  it("FarmIce 破冰身位按冰块类别区分（普通 1.20m vs 稀有 1.50m）：近距对稀有冰块主动外推避挤、远距更早切入环绕", function()
     local function decide_farm_ice(iceKind, dist)
       local now = 12.0
       local rng = Rng.new(13111)

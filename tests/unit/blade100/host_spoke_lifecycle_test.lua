@@ -77,7 +77,7 @@ local function count_nodes_with_prefix(root, prefix)
 end
 
 describe("host spoke lifecycle & isolation", function()
-  it("玩家反复进出、同账号快速重进、角色重建与 LoseClient/PlayerRemoving 乱序竞态均安全且连接归零", function()
+  it("玩家反复进出、同账号快速重进、Character 重建与 LoseClient/PlayerRemoving 乱序竞态均安全且连接归零", function()
     local _, d = make_host_env()
     local started = d.start_host()
     assert.is_nil(started.tree.fault)
@@ -212,7 +212,7 @@ describe("host spoke lifecycle & isolation", function()
     started.stop()
   end)
 
-  it("同 player 对象重复触发 PlayerAdded（如 GetPlayers 与 PlayerAdded 竞态）保持幂等，不误踢也不销毁角色", function()
+  it("同 player 对象重复触发 PlayerAdded（如 GetPlayers 与 PlayerAdded 竞态）保持幂等，不误踢也不销毁 Character", function()
     local env, d = make_host_env()
     local p1 = d.make_player("u_dup", "DupPlayer", make_char("dup_c1"))
     d.set_online(p1)
@@ -393,7 +393,7 @@ describe("host spoke lifecycle & isolation", function()
     local p2 = d2.make_player("u_disconnect_boom2", "Boom2", make_char("boom2"))
     local origLoseConnect = p2.LoseClient.Connect
     p2.LoseClient.Connect = function(sig, fn)
-      local conn = origLoseConnect(sig, fn)
+      origLoseConnect(sig, fn)
       return {
         Disconnect = function()
           error("simulated Disconnect failure")

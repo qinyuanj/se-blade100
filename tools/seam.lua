@@ -26,14 +26,13 @@ local function collapse(path)
   local leading = path:sub(1, 1) == "/"
   local segs = {}
   for seg in path:gmatch("[^/]+") do
-    if seg == "." then
-    elseif seg == ".." then
+    if seg == ".." then
       if #segs > 0 and segs[#segs] ~= ".." then
         segs[#segs] = nil
       elseif not leading then
         segs[#segs + 1] = ".."
       end
-    else
+    elseif seg ~= "." then
       segs[#segs + 1] = seg
     end
   end
@@ -348,11 +347,20 @@ local function assert_line_limit(text, label)
   end
 end
 
--- #167: spec.cwd 与重定向同传时先执行 cd /d，调用方须预先绝对化 spec.stdout / spec.stderr。
+local function resolve_redirect_path(path, label)
+  if not path then return nil end
+  local abs_path, err = M.absolute(path)
+  assert(abs_path, label .. " 无效: " .. tostring(err))
+  return abs_path
+end
+
 function M.spawn(spec)
   assert(type(spec) == "table", "spawn 需要一个 table 参数")
   local argv = spec.argv
   assert(type(argv) == "table" and #argv > 0, "spawn.argv 必须是非空字符串数组")
+
+  local stdout_path = resolve_redirect_path(spec.stdout, "spawn.stdout")
+  local stderr_path = resolve_redirect_path(spec.stderr, "spawn.stderr")
 
   local parts = {}
   if spec.cwd then
@@ -362,11 +370,11 @@ function M.spawn(spec)
 
   local command = render_argv(argv)
 
-  if spec.stdout and spec.stderr and spec.stdout == spec.stderr then
-    command = command .. " > " .. quote(spec.stdout) .. " 2>&1"
+  if stdout_path and stderr_path and stdout_path == stderr_path then
+    command = command .. " > " .. quote(stdout_path) .. " 2>&1"
   else
-    if spec.stdout then command = command .. " > " .. quote(spec.stdout) end
-    if spec.stderr then command = command .. " 2> " .. quote(spec.stderr) end
+    if stdout_path then command = command .. " > " .. quote(stdout_path) end
+    if stderr_path then command = command .. " 2> " .. quote(stderr_path) end
   end
   parts[#parts + 1] = command
 
@@ -388,7 +396,7 @@ function M.spawn_bg(spec)
   local argv = spec.argv
   assert(type(argv) == "table" and #argv > 0, "spawn_bg.argv 必须是非空字符串数组")
 
-  -- Windows cmd 的 start 传相对路径不会查当前目录而会静默退 0，且 #167 run.cmd 会先 cd /d spec.cwd，故临时目录须先绝对化。
+  -- Windows cmd 的 start 传相对路径不会查当前目录而会静默退 0，且 run.cmd 会先 cd /d spec.cwd，故临时目录须先绝对化。
   local base, base_err = M.absolute(spec.tmp_dir or "tmp")
   assert(base, "spawn_bg.tmp_dir 无效: " .. tostring(base_err))
   M.ensure_dir(base)

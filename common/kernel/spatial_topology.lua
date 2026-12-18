@@ -5,8 +5,6 @@
 local SpatialTopology = {}
 
 local abs = math.abs
-local min = math.min
-local max = math.max
 local sqrt = math.sqrt
 local cos = math.cos
 local sin = math.sin
@@ -1584,21 +1582,21 @@ local function segment_hits_aabb_3d(x1, y1, z1, x2, y2, z2, minX, maxX, minY, ma
   if tMin == nil then return false end
   tMin, tMax = clip_segment_axis(y1, y2 - y1, minY, maxY, tMin, tMax)
   if tMin == nil then return false end
-  tMin, tMax = clip_segment_axis(z1, z2 - z1, minZ, maxZ, tMin, tMax)
+  tMin = clip_segment_axis(z1, z2 - z1, minZ, maxZ, tMin, tMax)
   return tMin ~= nil
 end
 
--- #164 公开双模遮挡契约：y2 缺省或 |y2 - yPlane| <= SAME_PLANE_Y_TOL 时取 max(y) + FLOOR_SURFACE_TOL 走 2D 脚踝快路径；
--- |y2 - yPlane| > SAME_PLANE_Y_TOL 时按两端脚底 + COMBAT_INTERACT_Y_OFFSET 走 3D 静态障碍 AABB 线段求交。
-function SpatialTopology.segment_occluded_2d(x1, z1, x2, z2, yPlane, y2)
-  local y1 = yPlane or 0.0
-  if y2 == nil or abs(y2 - y1) <= SAME_PLANE_Y_TOL then
-    local yy = (y2 ~= nil and y2 > y1) and y2 or y1
+-- 公开遮挡契约：y2 缺省或 |y2 - y1| <= SAME_PLANE_Y_TOL 时取 max(y1, y2) + FLOOR_SURFACE_TOL 走 2D 脚踝快路径；
+-- |y2 - y1| > SAME_PLANE_Y_TOL 时按两端脚底 + COMBAT_INTERACT_Y_OFFSET 走 3D 静态障碍 AABB 线段求交。
+function SpatialTopology.segment_occluded(x1, z1, x2, z2, y1, y2)
+  local ay = y1 or 0.0
+  if y2 == nil or abs(y2 - ay) <= SAME_PLANE_Y_TOL then
+    local yy = (y2 ~= nil and y2 > ay) and y2 or ay
     local hit, _, _, _, ob = SpatialTopology.raycast_obstacles_2d(x1, z1, x2, z2, yy, 0.0, true)
     return hit, ob
   end
 
-  local sy1 = y1 + COMBAT_INTERACT_Y_OFFSET
+  local sy1 = ay + COMBAT_INTERACT_Y_OFFSET
   local sy2 = y2 + COMBAT_INTERACT_Y_OFFSET
   local segMinY = (sy1 < sy2 and sy1 or sy2)
   local segMaxY = (sy1 > sy2 and sy1 or sy2)
@@ -1718,7 +1716,7 @@ local function is_one_on_valid_ramp_pair(px, py, pz, ox, oy, oz, platO)
   return false
 end
 
--- 跨高差战斗/拆冰/拾取连通契约：超 maxHeightDiff 拒绝；跨楼板带仅放行斜坡/爬墙顶口交互，其余拦截穿板与跨悬崖。
+-- 跨高差战斗/破冰/拾取连通契约：超 maxHeightDiff 拒绝；跨楼板带仅放行斜坡/爬墙顶口交互，其余拦截穿板与跨悬崖。
 function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, maxHeightDiff)
   local yA = ay or 0.0
   local yB = by or 0.0
@@ -1731,7 +1729,7 @@ function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, max
   local loFoot = yA < yB and yA or yB
   local hiFoot = yA > yB and yA or yB
   if not SpatialTopology.crosses_combat_slab(yA, yB) then
-    return not SpatialTopology.segment_occluded_2d(ax, az, bx, bz, yA, yB)
+    return not SpatialTopology.segment_occluded(ax, az, bx, bz, yA, yB)
   end
 
   local platA = SpatialTopology.resolve_platform_id(ax, yA, az)
@@ -1741,7 +1739,7 @@ function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, max
     or is_one_on_valid_ramp_pair(ax, yA, az, bx, yB, bz, platB)
     or is_one_on_valid_ramp_pair(bx, yB, bz, ax, yA, az, platA)
   then
-    return not SpatialTopology.segment_occluded_2d(ax, az, bx, bz, yA, yB)
+    return not SpatialTopology.segment_occluded(ax, az, bx, bz, yA, yB)
   end
 
   local y1 = yA + COMBAT_INTERACT_Y_OFFSET
@@ -1759,7 +1757,7 @@ function SpatialTopology.is_combat_interaction_clear(ax, ay, az, bx, by, bz, max
     return false
   end
 
-  return not SpatialTopology.segment_occluded_2d(ax, az, bx, bz, yA, yB)
+  return not SpatialTopology.segment_occluded(ax, az, bx, bz, yA, yB)
 end
 
 local PLATFORM_EDGE_TOL = 0.45
@@ -2626,7 +2624,7 @@ local ssFromPlat, ssFromIdx = "plat_l0", 1
 local ssSx, ssSz = -99999.0, -99999.0
 local ssInvSpeed, ssMode, ssValid = 1.0 / 6.0, 1, false
 local ssClimbExtra, ssCongThresh, ssCongPenalty, ssCongSig = 0.0, 2, 18.0, 0
-local ssCurSlot, ssCurFromData = nil, nil
+local ssCurFromData = nil
 local ssFirstWalk, ssWalkReady, ssMinFirstWalk = {}, false, 0.0
 local ssToReadyGen, ssQueryGen = {}, 0
 local ssMinExitCost = {}
@@ -2704,7 +2702,7 @@ function SpatialTopology.begin_single_source_query(
   end
   ssValid, ssFromPlat, ssFromIdx, ssSx, ssSz, ssInvSpeed, ssMode = true, fromPlat, fromIdx, sx, sz, invSpeed, mode
   ssClimbExtra, ssCongThresh, ssCongPenalty, ssCongSig = climbExtra, congThresh, congPenalty, congSig
-  ssCurSlot, ssCurFromData = hitSlot, hitSlot.fromData[fromIdx]
+  ssCurFromData = hitSlot.fromData[fromIdx]
   ssWalkReady = false
   ssQueryGen = ssQueryGen + 1
   return fromPlat

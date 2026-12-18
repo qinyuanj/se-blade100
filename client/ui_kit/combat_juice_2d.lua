@@ -8,7 +8,6 @@ local COMBAT_JUICE = VisualAssets.COMBAT_JUICE or {}
 
 local floor      = math.floor
 local ceil       = math.ceil
-local abs        = math.abs
 local max        = math.max
 local min        = math.min
 local sqrt       = math.sqrt

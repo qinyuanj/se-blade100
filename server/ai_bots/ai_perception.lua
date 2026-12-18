@@ -540,43 +540,34 @@ local function refresh_reward_prio_map(bot, stats, selfHpRatio)
   rewardPrioMap.blade_count = (maxCnt ~= 0) and maxedPrio or 1.30
 end
 
--- #165: SpatialGrid 统一为 1-based 前暂分存两套预计算邻域键
 local RING0_CELL_KEYS_1BASED = {}
 local RING1_CELL_KEYS_1BASED = {}
 local RING2_CELL_KEYS_1BASED = {}
-local RING1_CELL_KEYS_0BASED = {}
-local RING2_CELL_KEYS_0BASED = {}
-local QUAD_CELL_KEYS_0BASED = {}
+local QUAD_CELL_KEYS_1BASED = {}
 do
   for gx0 = 0, MAX_GRID_IDX do
     for gz0 = 0, MAX_GRID_IDX do
-      local k1 = gx0 * GRID_SIZE + gz0 + 1
+      local k1 = SpatialGrid.cell_key(gx0, gz0)
       RING0_CELL_KEYS_1BASED[k1] = { k1 }
-      local r1_1, r1_0 = {}, {}
+      local r1 = {}
       for ri = 1, 9 do
         local gx = gx0 + RING1_DX[ri]
         local gz = gz0 + RING1_DZ[ri]
         if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
-          local k0 = gx * GRID_SIZE + gz
-          r1_0[#r1_0 + 1] = k0
-          r1_1[#r1_1 + 1] = k0 + 1
+          r1[#r1 + 1] = SpatialGrid.cell_key(gx, gz)
         end
       end
-      RING1_CELL_KEYS_1BASED[k1] = r1_1
-      RING1_CELL_KEYS_0BASED[k1] = r1_0
+      RING1_CELL_KEYS_1BASED[k1] = r1
 
-      local r2_1, r2_0 = {}, {}
+      local r2 = {}
       for ri = 1, 16 do
         local gx = gx0 + RING2_DX[ri]
         local gz = gz0 + RING2_DZ[ri]
         if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
-          local k0 = gx * GRID_SIZE + gz
-          r2_0[#r2_0 + 1] = k0
-          r2_1[#r2_1 + 1] = k0 + 1
+          r2[#r2 + 1] = SpatialGrid.cell_key(gx, gz)
         end
       end
-      RING2_CELL_KEYS_1BASED[k1] = r2_1
-      RING2_CELL_KEYS_0BASED[k1] = r2_0
+      RING2_CELL_KEYS_1BASED[k1] = r2
 
       for qi = 0, 3 do
         local sx = (qi == 1 or qi == 3) and 1 or -1
@@ -588,10 +579,10 @@ do
           local gx = gx0 + dxs[ri]
           local gz = gz0 + dzs[ri]
           if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
-            q[#q + 1] = gx * GRID_SIZE + gz
+            q[#q + 1] = SpatialGrid.cell_key(gx, gz)
           end
         end
-        QUAD_CELL_KEYS_0BASED[(k1 - 1) * 4 + qi + 1] = q
+        QUAD_CELL_KEYS_1BASED[(k1 - 1) * 4 + qi + 1] = q
       end
     end
   end
@@ -699,14 +690,13 @@ end
 
 local function expand_ice_coarse_cell(cKey1, iCells, iLens, channelBonus)
   iceCoarseTok[cKey1] = iceCurTok
-  local cKey = cKey1 - 1
-  local bLen = iLens[cKey]
+  local bLen = iLens[cKey1]
   if not bLen or bLen <= 0 then
     iceRawLen[cKey1] = 0
     iceEnd[cKey1] = 0
     return
   end
-  local bucket = iCells[cKey]
+  local bucket = iCells[cKey1]
   local useFixed = (bLen <= ICE_CELL_STRIDE)
   local base = useFixed and ((cKey1 - 1) * ICE_CELL_STRIDE) or iceSoaCursor
   if useFixed and iceCurTok > 0 and iceRawLen[cKey1] == bLen then
@@ -799,7 +789,7 @@ end
 local function scan_ice_ring(
   outBuf, iceGrid, cx, cz, ring,
   selfX, selfY, selfZ, selfPlat,
-  needObstacles, allowCross, selfPower, bot, selfHpRatio,
+  needObstacles, allowCross, selfPower, _bot, _selfHpRatio,
   tier, arch, walkSpeed, activeCounts, blacklist, now, climbExtra
 )
   local iCells = iceGrid.cells
@@ -1032,7 +1022,7 @@ local function scan_ice_ring(
 end
 
 local function evaluate_drop_candidate(
-  drop, sx, sy, sz, selfPlat, bot, selfHpRatio,
+  drop, sx, sy, sz, selfPlat, _bot, _selfHpRatio,
   tier, crossLootMul, walkSpeed, activeCounts, blacklist, now, climbExtra,
   bestDropScore
 )
@@ -1228,7 +1218,6 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     local maxScanD2 = (lod == 0) and 1600.0 or 784.0
     local threatsArr = outBuf.threats
     local selfUid = botSnap.userId
-    local nowEps = now + TIME_EPS
     local invSelfP15 = 1.0 / (selfPower + 15.0)
     local maxErrMul = 1.0 + errRange
     local hasErr = (errRange > 0.0)
@@ -1260,12 +1249,12 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
     local selfKey1 = cx * GRID_SIZE + cz + 1
     local pKeys
     if lod == 0 then
-      pKeys = RING1_CELL_KEYS_0BASED[selfKey1]
+      pKeys = RING1_CELL_KEYS_1BASED[selfKey1]
     else
       maxScanD2 = 676.0
       local qi = ((sx >= -HALF_EXTENT + (cx + 0.5) * CELL_SIZE) and 1 or 0)
         + ((sz >= -HALF_EXTENT + (cz + 0.5) * CELL_SIZE) and 2 or 0)
-      pKeys = QUAD_CELL_KEYS_0BASED[(selfKey1 - 1) * 4 + qi + 1]
+      pKeys = QUAD_CELL_KEYS_1BASED[(selfKey1 - 1) * 4 + qi + 1]
     end
     local pKeyCount = #pKeys
 
@@ -1693,7 +1682,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
       local nowLockLim = now + 0.50
       local nowExpLim = now + TIME_EPS
       for gx = x1, x2 do
-        local rowBase = gx * GRID_SIZE
+        local rowBase = gx * GRID_SIZE + 1
         for gz = z1, z2 do
           local key = rowBase + gz
           local bLen = dLens[key]
@@ -1725,7 +1714,7 @@ function AiPerception.perceive(botSnap, aiState, worldView, now, lodLevel, outBu
         end
       end
       if lod == 0 and bestDropScore < 0.12 then
-        local r2Keys = RING2_CELL_KEYS_0BASED[cx * GRID_SIZE + cz + 1]
+        local r2Keys = RING2_CELL_KEYS_1BASED[cx * GRID_SIZE + cz + 1]
         for ri = 1, #r2Keys do
           local key = r2Keys[ri]
           local bLen = dLens[key]

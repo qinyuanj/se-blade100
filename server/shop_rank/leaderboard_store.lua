@@ -6,8 +6,6 @@ LeaderboardStore.__index = LeaderboardStore
 
 local TIME_EPS = 1e-9
 local abs = math.abs
-local min = math.min
-local max = math.max
 local tostring = tostring
 local LEADER_MIN_KILLS = Config.LEADER_MIN_KILLS
 local LEADERBOARD_TOP_LIMIT = Config.LEADERBOARD_TOP_LIMIT

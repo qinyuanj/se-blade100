@@ -376,7 +376,7 @@ function HostTestEnv.create(opts)
   }
 
   local function make_player(userId, name, charOrFalse)
-    local char = nil
+    local char
     if charOrFalse == false then
       char = nil
     elseif type(charOrFalse) == "table" then

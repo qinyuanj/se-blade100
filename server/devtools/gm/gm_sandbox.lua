@@ -181,7 +181,7 @@ function GmSandbox:_find_nearest_dummy(userId)
       local tx = dx or (p.patrolOrigin and p.patrolOrigin.x) or 0.0
       local tz = dz or (p.patrolOrigin and p.patrolOrigin.z) or 0.0
       local d2 = Geometry.xz_distance_sq(refX, refZ, tx, tz)
-      local isBetter = false
+      local isBetter
       if not bestDummy then
         isBetter = true
       elseif math.abs(d2 - bestDistSq) > 1e-9 then
@@ -336,7 +336,7 @@ function GmSandbox:_gm_dummy_action(userId, op, now)
   end
 
   if op == "toggle_patrol" then
-    dummy.patrolEnabled = not (dummy.patrolEnabled == true)
+    dummy.patrolEnabled = dummy.patrolEnabled ~= true
     if dummy.patrolEnabled then
       local dx, dy, dz = self.ports.get_player_position(dummy.userId)
       dummy.patrolOrigin = {

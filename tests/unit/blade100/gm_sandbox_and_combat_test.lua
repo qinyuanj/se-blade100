@@ -1,6 +1,5 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
-local Stats = require("common.kernel.api").Stats
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 
@@ -369,7 +368,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     host:set_player_position("op", 0.0, 2.0, 0.0)
     host:set_player_forward("op", 0.0, 1.0)
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "normal" }, true).ok)
-    local dNormUid, dNorm = find_first_dummy_uid(rt)
+    local _, dNorm = find_first_dummy_uid(rt)
     assert.are.equal(1, dNorm.stats.bladeLevel)
     assert.are.equal(2, dNorm.stats.bladeCount)
     assert.are.equal(Config.BASE_MAX_HEALTH, dNorm.health)
@@ -377,7 +376,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(rt:on_gm_command("op", { action = "clear_dummies" }, true).ok)
 
     assert.is_true(rt:on_gm_command("op", { action = "spawn_dummy", preset = "maxed" }, true).ok)
-    local dMaxUid, dMax = find_first_dummy_uid(rt)
+    local _, dMax = find_first_dummy_uid(rt)
     assert.are.equal(Config.MAX_LEVEL, dMax.stats.bladeLevel)
     assert.are.equal(Config.MAX_BLADE_COUNT, dMax.stats.bladeCount)
     assert.are.equal(Config.MAX_BLADE_SPEED_DEG, dMax.stats.bladeSpeedDeg)
@@ -524,7 +523,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(okExt, errExt)
   end)
 
-  it("真实 30Hz 刀碰刀耐久扣减/碎裂、刀碰人伤害/HitGuard、击杀假人掉灵魂球并立即清理实体", function()
+  it("真实 30Hz 刀碰刀耐久扣减/碎裂、刀碰人伤害/HitGuard、击杀假人产生掉落物并立即清理实体", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 604 })
     local rt = Runtime.new(host.ports)
 
@@ -727,7 +726,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     assert.is_true(rt:on_gm_command("op", { action = "spawn_ice", kind = "rare" }, true).ok)
   end)
 
-  it("假人死亡掉落物由 reset_sandbox 彻底清除，真实玩家死亡自然掉落物在 reset_sandbox 中保留", function()
+  it("假人阵亡掉落物由 reset_sandbox 彻底清除，真实玩家阵亡自然掉落物在 reset_sandbox 中保留", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 606 })
     local rt = Runtime.new(host.ports)
 
@@ -788,8 +787,8 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
   end)
 end)
 
-describe("blade100 GM 靶场刷冰贴地", function()
-  it("GM 刷冰通过静态射线吸附楼面并在无射线时回退 L0 标高，避免空中刷冰浮空", function()
+describe("blade100 GM 靶场刷冰块贴地", function()
+  it("GM 刷冰块通过静态射线吸附楼面并在无射线时回退 L0 标高，避免空中刷冰块浮空", function()
     local host = FakeHost.new({ start_time = 50.0, seed = 704 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("op", "Operator")

@@ -51,6 +51,14 @@ end
 
 local luaScanCache = {}
 
+local function count_newlines(src, a, b)
+  if b < a then
+    return 0
+  end
+  local _, count = src:sub(a, b):gsub("\n", "")
+  return count
+end
+
 local function scan_lua(src)
   local cached = luaScanCache[src]
   if cached ~= nil then
@@ -59,14 +67,17 @@ local function scan_lua(src)
   local both = {}
   local noComments = {}
   local literals = {}
+  local comments = {}
   local i, n = 1, #src
   local plain = 1
+  local line = 1
 
   local function flush(upto)
     if upto >= plain then
       local text = src:sub(plain, upto)
       both[#both + 1] = text
       noComments[#noComments + 1] = text
+      line = line + count_newlines(src, plain, upto)
     end
   end
 
@@ -76,7 +87,8 @@ local function scan_lua(src)
       flush(i - 1)
       local eq = src:match("^%-%-%[(=*)%[", i)
       local e
-      if eq ~= nil then
+      local isBlock = eq ~= nil
+      if isBlock then
         local close = "]" .. eq .. "]"
         local _, found = src:find(close, i + 4 + #eq, true)
         e = found or n
@@ -84,7 +96,19 @@ local function scan_lua(src)
         local nl = src:find("\n", i, true)
         e = nl and (nl - 1) or n
       end
-      local masked = src:sub(i, e):gsub("[^\n]", " ")
+      local raw = src:sub(i, e)
+      local startLine = line
+      local endLine = line + count_newlines(src, i, e)
+      local body = isBlock and raw:gsub("^%-%-%[=*%[", ""):gsub("%]=*%]$", "") or raw
+      comments[#comments + 1] = {
+        line = startLine,
+        endLine = endLine,
+        block = isBlock,
+        raw = raw,
+        text = body,
+      }
+      line = endLine
+      local masked = raw:gsub("[^\n]", " ")
       both[#both + 1] = masked
       noComments[#noComments + 1] = masked
       i = e + 1
@@ -108,6 +132,7 @@ local function scan_lua(src)
         literals[#literals + 1] = src:sub(i + 1, j - 1)
       end
       local stop = closed and j or n
+      line = line + count_newlines(src, i, stop)
       both[#both + 1] = src:sub(i, stop):gsub("[^\n]", " ")
       noComments[#noComments + 1] = src:sub(i, stop)
       i = stop + 1
@@ -122,6 +147,7 @@ local function scan_lua(src)
           literals[#literals + 1] = src:sub(i + 2 + #eq, s - 1)
         end
         local stop = e or n
+        line = line + count_newlines(src, i, stop)
         both[#both + 1] = src:sub(i, stop):gsub("[^\n]", " ")
         noComments[#noComments + 1] = src:sub(i, stop)
         i = stop + 1
@@ -135,7 +161,12 @@ local function scan_lua(src)
   end
   flush(n)
 
-  local res = { code = table.concat(both), noComments = table.concat(noComments), literals = literals }
+  local res = {
+    code = table.concat(both),
+    noComments = table.concat(noComments),
+    literals = literals,
+    comments = comments,
+  }
   luaScanCache[src] = res
   return res
 end
@@ -187,6 +218,291 @@ end
 
 local function list_lua_files_recursive(root)
   return walk_files_recursive(root, { extension = "%.lua$" })
+end
+
+local SANDBOX_LIBRARIES = { "os", "io", "package", "debug" }
+local UTF8_BOM = string.char(239, 187, 191)
+
+local function find_sandbox_library_violations(path, src)
+  local scanned = scan_lua(src)
+  local violations = {}
+  for _, lib in ipairs(SANDBOX_LIBRARIES) do
+    if scanned.code:find("%f[%w_]" .. lib .. "%s*%.") then
+      violations[#violations + 1] = path .. ": 禁止调用沙箱裁剪库 " .. lib
+    end
+    if scanned.noComments:find('require%s*%(?%s*["\']' .. lib .. '["\']') then
+      violations[#violations + 1] = path .. ": 禁止 require 沙箱裁剪库 " .. lib
+    end
+  end
+  return violations
+end
+
+local function find_text_format_violations(path, content)
+  local violations = {}
+  if content:sub(1, 3) == UTF8_BOM then
+    violations[#violations + 1] = path .. ": 不得包含 UTF-8 BOM"
+  end
+  if content:find(string.char(13), 1, true) then
+    violations[#violations + 1] = path .. ": 必须使用 LF，不得包含 CR 或 CRLF"
+  end
+  return violations
+end
+
+local function is_text_format_path(path)
+  return path == ".busted"
+    or path == ".luacheckrc"
+    or path:match("%.lua$") ~= nil
+    or path:match("%.md$") ~= nil
+    or path:match("%.json$") ~= nil
+end
+
+local function should_scan_text_format(path)
+  return is_text_format_path(path)
+    and not path:match("^server/_trigger/")
+    and not path:match("/packages/")
+end
+
+local function collect_text_format_files()
+  local files = {}
+  for _, root in ipairs({ "common", "server", "client", "tests", "tools", "docs", "data" }) do
+    for _, path in ipairs(walk_files_recursive(root)) do
+      if should_scan_text_format(path) then
+        files[#files + 1] = path
+      end
+    end
+  end
+  for entry in lfs.dir(".") do
+    if entry ~= "." and entry ~= ".." then
+      local attr = lfs.attributes(entry)
+      if attr and attr.mode == "file" and should_scan_text_format(entry) then
+        files[#files + 1] = entry
+      end
+    end
+  end
+  table.sort(files)
+  return files
+end
+
+local function collect_first_party_lua_files()
+  local files = {}
+  for _, root in ipairs({ "common", "server", "client", "tests", "tools" }) do
+    for _, path in ipairs(list_lua_files_recursive(root)) do
+      if not path:match("/packages/") and not path:match("^server/_trigger/") then
+        files[#files + 1] = path
+      end
+    end
+  end
+  table.sort(files)
+  return files
+end
+
+local function parse_glossary_terms(glossaryText)
+  local approved = {}
+  local approvedSeen = {}
+  local avoid = {}
+  local avoidSeen = {}
+  for line in (glossaryText or ""):gmatch("[^\n]+") do
+    for term in line:gmatch("%*%*(.-)%*%*") do
+      local cleaned = term:gsub("（.-）", ""):gsub("^%s+", ""):gsub("%s+$", "")
+      if #cleaned > 0 and not approvedSeen[cleaned] then
+        approvedSeen[cleaned] = true
+        approved[#approved + 1] = cleaned
+      end
+    end
+    local rest = line:match("_Avoid_%s*[:：](.*)$")
+    if rest then
+      rest = rest:gsub("（.-）", "")
+      rest = rest:gsub("、", "\1"):gsub("，", "\1"):gsub(",", "\1"):gsub("/", "\1")
+      for term in rest:gmatch("[^\1]+") do
+        local cleaned = term:gsub("^%s+", ""):gsub("%s+$", "")
+        if #cleaned > 0 and not avoidSeen[cleaned] then
+          avoidSeen[cleaned] = true
+          avoid[#avoid + 1] = cleaned
+        end
+      end
+    end
+  end
+  table.sort(approved, function(a, b)
+    if #a == #b then
+      return a < b
+    end
+    return #a > #b
+  end)
+  table.sort(avoid)
+  return approved, avoid
+end
+
+local function find_glossary_avoid_hits(text, approved, avoid)
+  local approvedRanges = {}
+  for _, term in ipairs(approved) do
+    local init = 1
+    while true do
+      local s, e = text:find(term, init, true)
+      if not s then
+        break
+      end
+      approvedRanges[#approvedRanges + 1] = { s, e }
+      init = s + 1
+    end
+  end
+
+  local hits = {}
+  for _, term in ipairs(avoid) do
+    local init = 1
+    while true do
+      local s, e = text:find(term, init, true)
+      if not s then
+        break
+      end
+      local nestedInApproved = false
+      for _, range in ipairs(approvedRanges) do
+        if range[1] <= s and range[2] >= e then
+          nestedInApproved = true
+          break
+        end
+      end
+      if not nestedInApproved then
+        hits[#hits + 1] = term
+        break
+      end
+      init = s + 1
+    end
+  end
+  return hits
+end
+
+local function extract_test_titles(src)
+  local code = strip_comments_and_strings(src)
+  local titles = {}
+  for _, kw in ipairs({ "describe", "it" }) do
+    local init = 1
+    while true do
+      local s, parenPos = code:find("%f[%w_]" .. kw .. "%s*%(", init)
+      if not s then
+        break
+      end
+      local _, wsEnd = src:find("^%s*", parenPos + 1)
+      local pos = (wsEnd or parenPos) + 1
+      local ch = src:byte(pos)
+      if ch == BYTE_DQUOTE or ch == BYTE_SQUOTE then
+        local j = pos + 1
+        local closed = false
+        while j <= #src do
+          local sb = src:byte(j)
+          if sb == BYTE_BACKSLASH then
+            j = j + 2
+          elseif sb == ch then
+            closed = true
+            break
+          else
+            j = j + 1
+          end
+        end
+        if closed then
+          titles[#titles + 1] = {
+            line = 1 + count_newlines(src, 1, pos),
+            title = src:sub(pos + 1, j - 1),
+          }
+          init = j + 1
+        else
+          init = pos + 1
+        end
+      else
+        local eq = src:match("^%[(=*)%[", pos)
+        if eq ~= nil then
+          local close = "]" .. eq .. "]"
+          local cs, ce = src:find(close, pos + 2 + #eq, true)
+          if ce then
+            titles[#titles + 1] = {
+              line = 1 + count_newlines(src, 1, pos),
+              title = src:sub(pos + 2 + #eq, cs - 1),
+            }
+            init = ce + 1
+          else
+            init = pos + 1
+          end
+        else
+          init = pos
+        end
+      end
+    end
+  end
+  table.sort(titles, function(a, b)
+    return a.line < b.line
+  end)
+  return titles
+end
+
+local function find_glossary_comment_violations(path, src, approved, avoid)
+  local violations = {}
+  for _, c in ipairs(scan_lua(src).comments) do
+    local hits = find_glossary_avoid_hits(c.text, approved, avoid)
+    if #hits > 0 then
+      violations[#violations + 1] = string.format(
+        "%s:%d: 注释包含 GLOSSARY 禁用词 [%s]",
+        path,
+        c.line,
+        table.concat(hits, ", ")
+      )
+    end
+  end
+  return violations
+end
+
+local function find_glossary_title_violations(path, src, approved, avoid)
+  local violations = {}
+  for _, item in ipairs(extract_test_titles(src)) do
+    local hits = find_glossary_avoid_hits(item.title, approved, avoid)
+    if #hits > 0 then
+      violations[#violations + 1] = string.format(
+        "%s:%d: 测试标题包含 GLOSSARY 禁用词 [%s]",
+        path,
+        item.line,
+        table.concat(hits, ", ")
+      )
+    end
+  end
+  return violations
+end
+
+local function is_comment_directive(raw)
+  local trimmed = raw:gsub("^%s+", "")
+  return trimmed:match("^%-%-%-+%s*@") ~= nil
+    or trimmed:match("^%-%-%s*luacheck:") ~= nil
+end
+
+local function has_cjk_utf8(text)
+  return text:find("[\228-\233][\128-\191][\128-\191]") ~= nil
+end
+
+local function find_comment_language_violations(path, src)
+  local comments = scan_lua(src).comments
+  local blocks = {}
+  for _, c in ipairs(comments) do
+    if not is_comment_directive(c.raw) then
+      local prev = blocks[#blocks]
+      if prev and (not prev.block) and (not c.block) and c.line == prev.endLine + 1 then
+        prev.endLine = c.endLine
+        prev.texts[#prev.texts + 1] = c.text
+      else
+        blocks[#blocks + 1] = {
+          line = c.line,
+          endLine = c.endLine,
+          block = c.block,
+          texts = { c.text },
+        }
+      end
+    end
+  end
+
+  local violations = {}
+  for _, blk in ipairs(blocks) do
+    local combined = table.concat(blk.texts, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+    if #combined > 0 and (not has_cjk_utf8(combined)) and combined:match("%a%a%a") then
+      violations[#violations + 1] = string.format("%s:%d: 注释须使用中文", path, blk.line)
+    end
+  end
+  return violations
 end
 
 local function is_legacy_scan_text(path)
@@ -609,10 +925,14 @@ describe("repo mechanical contracts", function()
     for _, entry in ipairs({ "/.eggy-workspace", "/EggyEditorAPI.lua", "/docs/uml/", "/.metrics/", "/target/", "/.toolcache/" }) do
       assert.is_not_nil(gitignore:find(entry, 1, true), ".gitignore must exclude " .. entry)
     end
+
+    local luacheckrc = read_text(".luacheckrc")
+    assert.is_not_nil(luacheckrc:find('std = "lua54"', 1, true), ".luacheckrc 必须固定 std = lua54")
+    assert.is_not_nil(luacheckrc:find('"**/packages/**"', 1, true), ".luacheckrc 必须排除第三方 packages")
+    assert.is_not_nil(luacheckrc:find('"server/_trigger/**"', 1, true), ".luacheckrc 必须排除编辑器 _trigger")
   end)
 
-  it("持有道具跨端对齐、客户端独占资产剥离与协议 Seam 单一真源契约", function()
-    local Protocol = require("common.protocol.api").Protocol
+  it("道具跨端对齐、客户端独占资产剥离与协议 Seam 单一真源契约", function()
     local GmProtocol = require("common.protocol.api").GmProtocol
     for _, itemId in pairs(Config.HELD_ITEM) do
       if type(itemId) == "string" and itemId ~= "" then
@@ -1156,7 +1476,6 @@ describe("repo mechanical contracts", function()
       end
     end
 
-    local hudControllerSrc = strip_comments_only(read_text("client/hud/hud_controller.lua"))
     assert.is_nil(
       hudControllerSrc:match('require%s*%(?%s*["\']client%.hud%.ui_hud_view["\']'),
       "client/hud/hud_controller.lua 不得反向依赖 client.hud.ui_hud_view"
@@ -1175,7 +1494,7 @@ describe("repo mechanical contracts", function()
     end
 
     local UiKitApi = require("client.ui_kit.api")
-    local EuiPrimitives = UiKitApi.EuiPrimitives
+    assert.are.equal(EuiPrimitives, UiKitApi.EuiPrimitives)
     assert.is_function(EuiPrimitives.compact_font)
     assert.is_function(EuiPrimitives.fit_font)
     assert.is_function(EuiPrimitives.set_rect)
@@ -1712,4 +2031,134 @@ describe("repo mechanical contracts", function()
     assert.is_nil(scanned.code:find("math.random", 1, true))
     assert.is_nil(scanned.noComments:find("still comment", 1, true))
   end)
+
+  it("SE 沙箱契约：三端运行时禁止调用被裁剪的标准库", function()
+    local files = { "server/main.lua", "client/main.lua" }
+    for _, dir in ipairs(moduleDirs) do
+      for _, path in ipairs(list_lua_files(dir)) do
+        files[#files + 1] = path
+      end
+    end
+    local violations = {}
+    for _, path in ipairs(files) do
+      for _, message in ipairs(find_sandbox_library_violations(path, read_text(path))) do
+        violations[#violations + 1] = message
+      end
+    end
+    table.sort(violations)
+    assert.are.same({}, violations)
+  end)
+
+  it("文本格式契约：一方 Lua、Markdown 与 JSON 使用 LF 且不含 UTF-8 BOM", function()
+    local violations = {}
+    for _, path in ipairs(collect_text_format_files()) do
+      for _, message in ipairs(find_text_format_violations(path, read_text(path))) do
+        violations[#violations + 1] = message
+      end
+    end
+    assert.are.same({}, violations)
+  end)
+
+  it("沙箱库与文本格式契约负例自测：屏蔽注释字符串并拦截注入违规", function()
+    local sample = table.concat({
+      "-- os.time()",
+      "local note = 'debug.traceback()'",
+      "local a = os.time()",
+      "local b = io.open('x')",
+      "local c = package.path",
+      "local d = debug.traceback()",
+      [[local e = require("os")]],
+      "local f = require 'io'",
+      "return note, a, b, c, d, e, f",
+    }, string.char(10))
+    local sandboxHits = find_sandbox_library_violations("fixture.lua", sample)
+    assert.are.equal(6, #sandboxHits)
+    local cleanSample = table.concat({
+      "-- os.time()",
+      "local note = 'debug.traceback()'",
+      "return note",
+    }, string.char(10))
+    assert.are.same({}, find_sandbox_library_violations("fixture.lua", cleanSample))
+
+    assert.are.same(
+      { "fixture.lua: 不得包含 UTF-8 BOM", "fixture.lua: 必须使用 LF，不得包含 CR 或 CRLF" },
+      find_text_format_violations("fixture.lua", UTF8_BOM .. "local value = 1" .. string.char(13, 10))
+    )
+    assert.are.same({}, find_text_format_violations("fixture.lua", "local value = 1" .. string.char(10)))
+    assert.is_false(should_scan_text_format("server/_trigger/GlobalVars.lua"))
+    assert.is_false(should_scan_text_format("common/packages/spoke/init.lua"))
+    assert.is_true(should_scan_text_format("data/OfficialAsset.lua"))
+    assert.is_true(should_scan_text_format(".luacheckrc"))
+  end)
+
+  it("术语表注释与测试标题契约：一方 Lua 注释及 describe/it 用例名不得包含 GLOSSARY 禁用词", function()
+    local approved, avoid = parse_glossary_terms(read_text("GLOSSARY.md"))
+    assert.is_true(#approved >= 60, "GLOSSARY 推荐术语解析数量异常: " .. tostring(#approved))
+    assert.is_true(#avoid >= 150, "GLOSSARY 禁用术语解析数量异常: " .. tostring(#avoid))
+
+    local violations = {}
+    local titleCount = 0
+    for _, path in ipairs(collect_first_party_lua_files()) do
+      local src = read_text(path)
+      for _, msg in ipairs(find_glossary_comment_violations(path, src, approved, avoid)) do
+        violations[#violations + 1] = msg
+      end
+      if path:match("^tests/") then
+        titleCount = titleCount + #extract_test_titles(src)
+        for _, msg in ipairs(find_glossary_title_violations(path, src, approved, avoid)) do
+          violations[#violations + 1] = msg
+        end
+      end
+    end
+    assert.is_true(titleCount >= 600, "测试标题提取数量异常偏少: " .. tostring(titleCount))
+    assert.are.same({}, violations, table.concat(violations, "\n"))
+  end)
+
+  it("一方 Lua 注释语言契约：非指令类注释块须使用中文", function()
+    local violations = {}
+    for _, path in ipairs(collect_first_party_lua_files()) do
+      for _, msg in ipairs(find_comment_language_violations(path, read_text(path))) do
+        violations[#violations + 1] = msg
+      end
+    end
+    assert.are.same({}, violations, table.concat(violations, "\n"))
+  end)
+
+  it("术语表注释/标题与中文注释契约负例自测：豁免推荐词内部子串并拦截禁用长短语与纯英文注释", function()
+    local approved, avoid = parse_glossary_terms(read_text("GLOSSARY.md"))
+
+    local cleanLua = table.concat({
+      "-- 传送符落地保护与全碎后重铸倒计时，修复 1 把刀耐久并拾取强化：",
+      "--   lua tools/cli.lua test fast -> exit 0",
+      "---@param x number",
+      "-- luacheck: ignore",
+      "describe('免费复活与阵亡快照恢复', function()",
+      "  it([[传送符跨断隙与重铸计时]], function() end)",
+      "end)",
+    }, "\n")
+    assert.are.same({}, find_glossary_comment_violations("fixture_test.lua", cleanLua, approved, avoid))
+    assert.are.same({}, find_glossary_title_violations("fixture_test.lua", cleanLua, approved, avoid))
+    assert.are.same({}, find_comment_language_violations("fixture_test.lua", cleanLua))
+
+    local badGlossaryLua = table.concat({
+      "-- 触发" .. "保底" .. "重铸与" .. "灵魂" .. "强化球掉落",
+      "describe('测试" .. "死亡" .. "快照', function()",
+      "  it('" .. "自动" .. "复活与" .. "传送" .. "冷却', function() end)",
+      "end)",
+    }, "\n")
+    local commentHits = find_glossary_comment_violations("fixture_test.lua", badGlossaryLua, approved, avoid)
+    local titleHits = find_glossary_title_violations("fixture_test.lua", badGlossaryLua, approved, avoid)
+    assert.are.equal(1, #commentHits)
+    assert.are.equal(2, #titleHits)
+
+    local badEnglishCommentLua = table.concat({
+      "-- initialize player state before tick",
+      "local x = 1",
+      "--[[ fallback branch when target is missing ]]",
+      "return x",
+    }, "\n")
+    local langHits = find_comment_language_violations("fixture.lua", badEnglishCommentLua)
+    assert.are.equal(2, #langHits)
+  end)
+
 end)

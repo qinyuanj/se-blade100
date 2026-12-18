@@ -42,7 +42,7 @@ local function spawn_ice_reward_drop(seed, rewardKind, rewardId)
 end
 
 describe("blade100 unified LootDrop & dropGrid (M1)", function()
-  it("支持 20m dropGrid 增量检索、硬上限 160 FIFO 优先淘汰普通升级球并保留主动道具、25s TTL 过期清理", function()
+  it("支持 20m dropGrid 增量检索、硬上限 160 FIFO 优先淘汰普通强化并保留道具、25s TTL 过期清理", function()
     local world = LootDrop.new_world()
     assert.are.equal(160, Config.MAX_WORLD_DROPS)
 
@@ -103,7 +103,7 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
     assert.is_nil(world.drops[heldDrop.id])
   end)
 
-  it("击杀掉落严格按受害者本局升级次数掉落 0/1/2/3/3 件（不计永久属性、不篡改 deathSnapshot）", function()
+  it("击杀掉落严格按受害者局内成长次数掉落 0/1/2/3/3 件（不计永久强化、不篡改 deathSnapshot）", function()
     local cases = {
       { run = {}, perm = { lv = 2, cnt = 2 }, expectDrops = 0 },
       { run = { lv = 1 }, perm = { lv = 2 }, expectDrops = 1 },
@@ -252,10 +252,10 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
         rewardKind = "held",
         rewardId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
         rewardType = nil,
-        assertNotPicked = function(rt, host)
+        assertNotPicked = function(_rt, host)
           assert.are.equal("", host:get_character("victim").attrs.B_HeldItem)
         end,
-        assertPicked = function(rt, host)
+        assertPicked = function(_rt, host)
           assert.are.equal(Config.HELD_ITEM.INVULNERABLE_SHIELD, host:get_character("victim").attrs.B_HeldItem)
         end,
       },
@@ -276,10 +276,10 @@ describe("blade100 unified LootDrop & dropGrid (M1)", function()
         rewardKind = "held",
         rewardId = Config.HELD_ITEM.SNOWBALL,
         rewardType = nil,
-        assertNotPicked = function(rt, host)
+        assertNotPicked = function(_rt, host)
           assert.are.equal("", host:get_character("victim").attrs.B_HeldItem)
         end,
-        assertPicked = function(rt, host)
+        assertPicked = function(_rt, host)
           assert.are.equal(Config.HELD_ITEM.SNOWBALL, host:get_character("victim").attrs.B_HeldItem)
         end,
       },

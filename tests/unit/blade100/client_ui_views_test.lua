@@ -294,7 +294,7 @@ describe("blade100 client UiHudView", function()
     assert.are.equal(1, boardOpenCount)
   end)
 
-  it("逐位渲染 B_Mask 刀槽缺口、0 刀 3s 重铸环、控制独立倒计时、6 项 MAX 印记与主动道具禁用", function()
+  it("逐位渲染 B_Mask 刀位缺口、全碎 3s 重铸环、控制独立倒计时、6 项 MAX 印记与道具禁用", function()
     local env = make_mock_eui_env(2340, 1080)
     local view = UiHudView.new()
     view:Init({
@@ -1067,7 +1067,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.same({ Config.GOODS_ID.PERM_CNT, Config.GOODS_ID.KEEP_RESPAWN }, boughtGoods)
 
     local cancelBtn = env.byName.btn_cancelPause
-    local permCntBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
+    permCntBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT]
     view:Destroy()
     assert.is_true(env.byName.mask_respawn.removed)
     assert.are.equal(0, cancelBtn.OnClicked.count())
@@ -1417,7 +1417,7 @@ describe("blade100 client HudController step 增强", function()
     assert.is_near(14.83, pausedRs.pauseRemain, 1e-6)
   end)
 
-  it("移动端 HUD 专项：右侧技能板默认收起可展开、血量增减跳字与边框闪红闪绿、1080p 全字号 >= 20px 且无残留“存活”", function()
+  it("移动端 HUD 专项：右侧属性板默认收起可展开、血量增减跳字与边框闪红闪绿、1080p 全字号 >= 20px 且无残留旧刀数文案", function()
     local env = make_mock_eui_env(1920, 1080)
     local hudView = UiHudView.new()
     hudView:Init({

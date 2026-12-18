@@ -260,7 +260,7 @@ function BotManager:_refresh_lod(snapByUid)
     local entry = entries[i]
     if entry then
       local uid = entry.userId
-      local bx, bz
+      local bx, _, bz
       local snap = snapByUid and snapByUid[uid]
       if snap then
         bx, bz = snap.x, snap.z
@@ -336,7 +336,7 @@ local function should_emergency_abort_continuation(uid, player, botSnap, aiState
   for dxCell = -1, 1 do
     local gx = cx + dxCell
     if gx >= 0 and gx <= MAX_GRID_IDX then
-      local rowBase = gx * GRID_SIZE
+      local rowBase = gx * GRID_SIZE + 1
       for dzCell = -1, 1 do
         local gz = cz + dzCell
         if gz >= 0 and gz <= MAX_GRID_IDX then
@@ -474,7 +474,7 @@ function BotManager:_apply_decision(uid, player, botSnap, entry, decision, now, 
   end
 end
 
-function BotManager:step_tick(now, tickCount, snapshots, snapByUid, playerGrid, iceGrid, worldDrops, leaderInfo, dropGrid)
+function BotManager:step_tick(now, tickCount, _snapshots, snapByUid, playerGrid, iceGrid, worldDrops, leaderInfo, dropGrid)
   local botCount = #self.botList
   if not self.enabled or botCount == 0 then
     return 0
@@ -742,7 +742,7 @@ function BotManager:step_population(now)
   self.excessSince = nil
 end
 
-function BotManager:should_retire_on_respawn(player, now)
+function BotManager:should_retire_on_respawn(player, _now)
   if not player then
     return false
   end

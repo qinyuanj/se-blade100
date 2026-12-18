@@ -49,7 +49,6 @@ function FakeHost.new(opts)
 
   local characters = {}
   local botUnits = {}
-  local dummyUnits = {}
   local moveCalls = {}
   local jumpCalls = {}
   local rollCalls = {}
@@ -178,7 +177,6 @@ function FakeHost.new(opts)
     end
     char.attrs[Config.ATTRS.IS_DUMMY] = true
     char.attrs[Config.ATTRS.DUMMY_ID] = dummyUid
-    dummyUnits[dummyUid] = char
     return char
   end
 
@@ -439,7 +437,6 @@ function FakeHost.new(opts)
       characters[userId] = nil
     end
     botUnits[userId] = nil
-    dummyUnits[userId] = nil
     moveIntents[userId] = nil
     destroyedHistory[#destroyedHistory + 1] = {
       userId = userId,
@@ -641,7 +638,6 @@ function FakeHost.new(opts)
           char._wantJump = false
           if onGround then
             vy = PHYS_JUMP_VY
-            onGround = false
             char._lastJumpY = curY
             char._lastJumpAt = clockNow
           end
@@ -780,7 +776,7 @@ function FakeHost.new(opts)
             if zMin < 0 then zMin = 0 elseif zMin > ICE_GRID_MAX_IDX then zMin = ICE_GRID_MAX_IDX end
             if zMax < 0 then zMax = 0 elseif zMax > ICE_GRID_MAX_IDX then zMax = ICE_GRID_MAX_IDX end
             for gx = xMin, xMax do
-              local rowOff = gx * ICE_GRID_SIZE
+              local rowOff = gx * ICE_GRID_SIZE + 1
               for gz = zMin, zMax do
                 local key = rowOff + gz
                 local len = lens[key]
