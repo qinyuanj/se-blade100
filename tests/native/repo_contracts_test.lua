@@ -419,6 +419,12 @@ describe("repo mechanical contracts", function()
       if entry.effectId then
         assert.is_not_nil(entry.effectId:match("^official://effect/%d+$"), label .. " bad effectId")
       end
+      if entry.victimEffectId then
+        assert.is_not_nil(entry.victimEffectId:match("^official://effect/%d+$"), label .. " bad victimEffectId")
+      end
+      if entry.trailEffectId then
+        assert.is_not_nil(entry.trailEffectId:match("^official://effect/%d+$"), label .. " bad trailEffectId")
+      end
       if entry.mutualKillEffectId then
         assert.is_not_nil(entry.mutualKillEffectId:match("^official://effect/%d+$"), label .. " bad mutualKillEffectId")
       end
@@ -447,6 +453,7 @@ describe("repo mechanical contracts", function()
     local blacklisted = {
       "official://audio/14856", "official://audio/5098",
       "official://effect/2125", "official://effect/2200", "official://effect/2206",
+      "official://effect/2276", "official://effect/2311",
       "official://image/21701", "official://image/20306", "official://image/15313", "official://image/21749",
       "official://mesh/20201038", "official://mesh/54319", "official://mesh/55016", "official://mesh/55015",
       "official://mesh/54559", "official://mesh/400702", "official://mesh/58545", "official://mesh/40611",

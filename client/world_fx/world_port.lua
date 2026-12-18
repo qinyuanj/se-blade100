@@ -12,6 +12,8 @@ local ATTR_IS_DUMMY = Common.ATTR_IS_DUMMY
 local ATTR_IS_BOT = Common.ATTR_IS_BOT
 local ATTR_IS_LEADER = Common.ATTR_IS_LEADER
 local ATTR_DROP_REWARD_ID = Common.ATTR_DROP_REWARD_ID
+local ATTR_STATE = Config.ATTRS.STATE
+local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local ATTR_KEYS = Common.ATTR_KEYS
 local DEFAULT_VIEWPORT_W = Common.DEFAULT_VIEWPORT_W
 local DEFAULT_VIEWPORT_H = Common.DEFAULT_VIEWPORT_H
@@ -298,6 +300,9 @@ function WorldPort.create(ctx)
     if prevChar ~= char then
       if prevChar ~= nil then
         cleanup_unit_attr_cache(prevChar)
+        if ctx.notify_target_invalidated then
+          ctx.notify_target_invalidated(safe_get(player, "UserId"), prevChar)
+        end
       end
       trackedPlayerChar[player] = char
     end
@@ -312,8 +317,17 @@ function WorldPort.create(ctx)
       dummyById[oldId] = nil
     end
     if newId ~= nil and newId ~= "" then
+      local prevOwner = dummyById[newId]
       trackedDummyId[unit] = newId
       dummyById[newId] = unit
+      if ctx.notify_target_invalidated then
+        if oldId ~= nil then
+          ctx.notify_target_invalidated(oldId, unit)
+        end
+        if prevOwner ~= nil and prevOwner ~= unit then
+          ctx.notify_target_invalidated(newId, prevOwner)
+        end
+      end
     else
       trackedDummyId[unit] = nil
     end
@@ -420,6 +434,7 @@ function WorldPort.create(ctx)
     if not unit then
       return
     end
+    local oldId = trackedDummyId[unit]
     local idx = trackedDummyIndex[unit]
     if idx ~= nil then
       local lastIdx = #trackedDummyList
@@ -434,6 +449,9 @@ function WorldPort.create(ctx)
     trackedDummyHadParent[unit] = nil
     set_dummy_id_mapping(unit, nil)
     cleanup_unit_attr_cache(unit)
+    if ctx.notify_target_invalidated then
+      ctx.notify_target_invalidated(oldId, unit)
+    end
   end
 
   local function scan_container_children(container, fromBotContainer)
@@ -793,6 +811,9 @@ function WorldPort.create(ctx)
         if char then
           cleanup_unit_attr_cache(char)
         end
+        if ctx.notify_target_invalidated then
+          ctx.notify_target_invalidated(safe_get(player, "UserId"), char)
+        end
       end)
     end)
   end
@@ -810,6 +831,52 @@ function WorldPort.create(ctx)
       end
     end
     return nil
+  end
+
+  local function get_target_unit(userId)
+    if not userId then
+      return nil
+    end
+    local player = nil
+    if Players and Players.GetPlayerByUserId then
+      local okP, found = pcall(Players.GetPlayerByUserId, Players, userId)
+      player = okP and found or nil
+    end
+    if player == nil and Players and Players.GetPlayers then
+      local okPs, players = pcall(Players.GetPlayers, Players)
+      if okPs and is_object_like(players) then
+        local key = tostring(userId)
+        for i = 1, #players do
+          local p = players[i]
+          if p and tostring(safe_get(p, "UserId")) == key then
+            player = p
+            break
+          end
+        end
+      end
+    end
+    local char = player and safe_get(player, "Character") or nil
+    if char ~= nil then
+      return char
+    end
+    return find_virtual_unit(userId)
+  end
+
+  local function is_target_dead(userId, targetUnit)
+    local unit = targetUnit
+    if unit == nil and userId ~= nil then
+      unit = get_target_unit(userId)
+    end
+    if unit == nil then
+      return false
+    end
+    local state
+    if attrCache[unit] ~= nil then
+      state = get_or_init_unit_attrs(unit)[ATTR_STATE]
+    else
+      state = safe_get_attr(unit, ATTR_STATE)
+    end
+    return state == STATE_DEAD
   end
 
   local function get_ice_unit(iceKey)
@@ -1174,17 +1241,7 @@ function WorldPort.create(ctx)
   end
 
   function world.get_player_position(userId)
-    if not userId then
-      return nil
-    end
-    local char = nil
-    if Players and Players.GetPlayerByUserId then
-      local okP, player = pcall(Players.GetPlayerByUserId, Players, userId)
-      char = okP and player and safe_get(player, "Character") or nil
-    end
-    if not char then
-      char = dummyById[userId]
-    end
+    local char = get_target_unit(userId)
     if not char then
       return nil
     end
@@ -1230,6 +1287,8 @@ function WorldPort.create(ctx)
     reset = reset,
     ensure_tracking = ensure_world_dummy_tracking,
     find_virtual_unit = find_virtual_unit,
+    get_target_unit = get_target_unit,
+    is_target_dead = is_target_dead,
     get_ice_unit = get_ice_unit,
     get_tracked_drops = get_tracked_drops,
     drop_tracked_drop = drop_tracked_drop,

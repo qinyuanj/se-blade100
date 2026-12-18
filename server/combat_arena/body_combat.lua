@@ -192,6 +192,7 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
         health = nextHp,
         maxHealth = def.stats.maxHealth,
         x = h.defSnap.x,
+        y = h.defSnap.y,
         z = h.defSnap.z,
         hitDirX = hitDirX,
         hitDirZ = hitDirZ,

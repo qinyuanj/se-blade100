@@ -68,6 +68,7 @@ local function make_mock_client_env()
         plays = 0,
         stops = 0,
         positions = {},
+        bindCalls = {},
         destroyed = false,
       }
       for k, v in pairs(props or {}) do
@@ -89,11 +90,17 @@ local function make_mock_client_env()
         SetPosition = function(_, pos)
           raw.positions[#raw.positions + 1] = pos
         end,
+        SetBindData = function(_, target, socket, offset, bindType)
+          local bd = { target = target, socket = socket, offset = offset, bindType = bindType }
+          raw.bindCalls[#raw.bindCalls + 1] = bd
+          raw.EffectBindData = bd
+        end,
         SetVolume = function(_, vol)
           raw.Volume = vol
         end,
         Destroy = function()
           raw.destroyed = true
+          raw.Parent = nil
         end,
         _raw = raw,
       }, {
@@ -319,7 +326,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       local_pos = { x = 0.0, y = 2.0, z = 0.0 },
     })
     local createdFx = worldFx:get_created_effects()
-    local replayedFx = worldFx:get_replayed_effects()
     local createdSfx = worldFx:get_created_sounds_3d()
     local replayedSfx = worldFx:get_replayed_sounds_3d()
     local destroyedUnits = worldFx:get_destroyed_units()
@@ -349,7 +355,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     for _, u in ipairs(createdSfx) do sfxIds[u.audioId] = true end
 
     assert.is_true(fxIds["official://effect/320"])
-    assert.is_true(fxIds["official://effect/2311"])
+    assert.is_true(fxIds["official://effect/3000"])
     assert.is_true(fxIds["official://effect/2032"])
     assert.is_true(fxIds["official://effect/2073"])
     assert.is_true(fxIds["official://effect/1228"])
@@ -382,23 +388,27 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(fxBefore + 2, #createdFx)
     assert.are.equal(sfxBefore + 1, #createdSfx)
 
-    for step = 1, 20 do
-      local t = 3.0 + step * 0.12
+    for step = 1, 12 do
+      local t = 3.0 + step * 0.04
       worldFx:set_time(t)
       fxPlayer:begin_frame(t)
       fxPlayer:handle_event({ type = "blade_clash", playerA = "a" .. step, playerB = "b" .. step, x = 2, z = 0 })
+      fxPlayer:handle_event({ type = "blade_clash", playerA = "c" .. step, playerB = "d" .. step, x = 3, z = 0 })
     end
-    local clashFxCreated, clashSfxCreated = 0, 0
-    for _, u in ipairs(createdFx) do
-      if u.effectId == "official://effect/2276" then clashFxCreated = clashFxCreated + 1 end
-    end
+    local clashSfxCreated = 0
     for _, u in ipairs(createdSfx) do
       if u.audioId == "official://audio/4880" then clashSfxCreated = clashSfxCreated + 1 end
     end
-    assert.are.equal(16, clashFxCreated)
+    assert.are.equal(16, #fxPlayer.clashEffectPool)
     assert.are.equal(4, clashSfxCreated)
-    assert.is_true(#replayedFx > 0)
     assert.is_true(#replayedSfx > 0)
+
+    worldFx:set_time(5.0)
+    fxPlayer:begin_frame(5.0)
+    assert.are.equal(0, #fxPlayer.clashEffectPool)
+    for _, u in ipairs(createdFx) do
+      assert.is_true(u.destroyed, "所有已到期 EffectUnit 须在 step 确定性销毁")
+    end
 
     local totalUnits = #createdFx + #createdSfx
     fxPlayer:destroy()
@@ -458,13 +468,10 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(2, oy)
     assert.are.equal(-4, oz)
 
-    local effUnit = adapter.fx.play_effect(nil, "official://effect/320", 1, 2, 3, 0.8)
+    local effUnit = adapter.fx.play_effect("official://effect/320", 1, 2, 3)
     assert.is_not_nil(effUnit)
     assert.is_true(adapter.fx.is_unit_alive(effUnit))
-    adapter.fx.play_effect(effUnit, "official://effect/320", 4, 5, 6, 1.2)
-    assert.are.equal(1, #effUnit._raw.pivots)
-    assert.are.equal(1, effUnit._raw.restarts)
-    assert.are.equal(1.2, effUnit._raw.Duration)
+    assert.are.equal(-1.0, effUnit._raw.props.Duration)
 
     local sfx3d = adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 85, 0.9)
     assert.is_not_nil(sfx3d)
@@ -542,7 +549,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://effect/320", eff._raw.props.EffectId)
     assert.is_false(eff._raw.props.ForceLoop)
     assert.is_true(eff._raw.props.IsMute)
-    assert.are.equal(1.0, eff._raw.props.Duration)
+    assert.are.equal(-1.0, eff._raw.props.Duration)
 
     assert.are.equal("SoundUnit", sfx._raw.unitType)
     assert.are.equal("official://audio/4876", sfx._raw.props.SoundId)
@@ -596,8 +603,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
 
     local fxPlayer = FxPlayer.new(worldFx)
 
-    for step = 1, 16 do
-      local t = 1.0 + step * 0.12
+    for step = 1, 10 do
+      local t = 1.0 + step * 0.04
       worldFx:set_time(t)
       fxPlayer:begin_frame(t)
       fxPlayer:handle_event({ type = "blade_clash", playerA = "b" .. step, playerB = "c" .. step, x = 4.0, z = 0.0 })
@@ -1056,6 +1063,43 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(8.0, createdFx[2].z, 1e-6)
   end)
 
+  it("事件缺省 y 时优先按目标实体高度解析，避免高台本地玩家高度污染地面碎刀与受击特效", function()
+    local worldFx = MemoryWorldFxAdapter.new({
+      start_time = 2.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 7.2, z = 0.0 },
+      player_positions = {
+        ["local"] = { x = 0.0, y = 7.2, z = 0.0 },
+        ["__bot_1"] = { x = 10.0, y = 0.5, z = 2.0 },
+      },
+    })
+    local createdFx = worldFx:get_created_effects()
+    local fxPlayer = FxPlayer.new(worldFx)
+
+    fxPlayer:handle_event({
+      type = "blade_break",
+      ownerId = "__bot_1",
+      attackerId = "__bot_2",
+      x = 10.0,
+      z = 2.0,
+    })
+    fxPlayer:handle_event({
+      type = "player_hit",
+      attackerId = "__bot_2",
+      victimId = "__bot_1",
+      damage = 10,
+      maxHealth = 100,
+      x = 10.0,
+      z = 2.0,
+    })
+
+    assert.are.equal(2, #createdFx)
+    assert.are.equal("official://effect/3000", createdFx[1].effectId)
+    assert.is_near(0.5, createdFx[1].y, 1e-6)
+    assert.are.equal("official://effect/3966", createdFx[2].effectId)
+    assert.is_near(0.5, createdFx[2].y, 1e-6)
+  end)
+
   it("1.2 SpeedBoost 与 InvulnerableShield 视觉资产、头顶旋转挂载、Fresnel 模式、持续拖尾与释放 FX/SFX", function()
     local sbVis = VisualAssets.HELD_ITEM_VISUALS.SpeedBoost
     local shVis = VisualAssets.HELD_ITEM_VISUALS.InvulnerableShield
@@ -1130,6 +1174,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     frameCb()
 
     assert.is_false(trailUnit._raw.Visible)
+    assert.is_true(trailUnit._raw.destroyed)
+    assert.is_nil(trailUnit._raw.EffectBindData)
     local shieldHeld = nil
     for _, u in ipairs(driver.get_units()) do
       if u._raw.props.RenderMeshId == "official://mesh/57362" then
@@ -1160,7 +1206,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/14847", createdSfx[2].audioId)
   end)
 
-  it("WorldAdapter 销毁时真实释放加速符残影活跃表与对象池中的循环特效单位", function()
+  it("WorldAdapter 帧末销毁未续约残影，销毁宿主时释放仍活跃的循环特效单位", function()
     local env, driver = make_mock_client_env()
     local adapter = WorldAdapter.new({ env = env, isStudio = false })
     adapter.visuals.begin_frame()
@@ -1177,7 +1223,9 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
         trailUnits[#trailUnits + 1] = unit
       end
     end
-    assert.are.equal(2, #trailUnits, "应同时覆盖 1 个活跃残影与 1 个对象池残影")
+    assert.are.equal(2, #trailUnits, "应同时覆盖 1 个续约残影与 1 个未续约残影")
+    assert.is_false(trailUnits[1]._raw.destroyed, "仍在加速中的 u1 残影应保持活跃")
+    assert.is_true(trailUnits[2]._raw.destroyed, "未续约的 u2 残影须在帧末立即销毁而非回池隐藏")
     adapter.destroy()
     for _, unit in ipairs(trailUnits) do
       assert.is_true(unit._raw.destroyed, "销毁宿主后残影循环特效单位须真实 Destroy")
@@ -1187,7 +1235,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   it("WorldAdapter 销毁后 3D 特效、3D 音效与 2D 音效端口均返回空值且不新建引擎单位", function()
     local env, driver = make_mock_client_env()
     local adapter = WorldAdapter.new({ env = env, isStudio = false })
-    local eff = adapter.fx.play_effect(nil, "official://effect/320", 1, 2, 3, 0.8)
+    local eff = adapter.fx.play_effect("official://effect/320", 1, 2, 3)
     local sfx3d = adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 80, 1.0)
     local sfx2d = adapter.fx.spawn_sound_2d("official://audio/7531", 100, 1.0)
     assert.is_not_nil(eff)
@@ -1195,8 +1243,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_not_nil(sfx2d)
     local countBefore = #driver.get_units()
     adapter.destroy()
-    assert.is_nil(adapter.fx.play_effect(nil, "official://effect/320", 1, 2, 3, 0.8))
-    assert.is_nil(adapter.fx.play_effect(eff, "official://effect/320", 1, 2, 3, 0.8))
+    assert.is_nil(adapter.fx.play_effect("official://effect/320", 1, 2, 3))
     assert.is_nil(adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 80, 1.0))
     assert.is_nil(adapter.fx.play_sound_3d(sfx3d, "official://audio/4876", 1, 2, 3, 80, 1.0))
     assert.is_nil(adapter.fx.spawn_sound_2d("official://audio/7531", 100, 1.0))

@@ -97,7 +97,6 @@ function MemoryWorldFxAdapter.new(opts)
   local lootHoverCalls = {}
 
   local createdEffects = {}
-  local replayedEffects = {}
   local createdSounds3d = {}
   local replayedSounds3d = {}
   local createdSounds2d = {}
@@ -268,17 +267,13 @@ function MemoryWorldFxAdapter.new(opts)
   function visuals.sync_speed_boost_trail(userId, x, y, z)
     local unit = activeSpeedTrails[userId]
     if unit == nil then
-      local pn = #speedTrailPool
-      if pn > 0 then
-        unit = speedTrailPool[pn]
-        speedTrailPool[pn] = nil
-      else
-        unit = {
-          id = #speedTrailUnits + 1,
-          visible = false,
-        }
-        speedTrailUnits[#speedTrailUnits + 1] = unit
-      end
+      unit = {
+        id = #speedTrailUnits + 1,
+        visible = false,
+        alive = true,
+        destroyed = false,
+      }
+      speedTrailUnits[#speedTrailUnits + 1] = unit
       activeSpeedTrails[userId] = unit
     end
     activeSpeedTrailFrame[userId] = visualFrameId
@@ -432,7 +427,8 @@ function MemoryWorldFxAdapter.new(opts)
     for uid, unit in pairs(activeSpeedTrails) do
       if activeSpeedTrailFrame[uid] ~= visualFrameId then
         unit.visible = false
-        speedTrailPool[#speedTrailPool + 1] = unit
+        unit.alive = false
+        unit.destroyed = true
         activeSpeedTrails[uid] = nil
         activeSpeedTrailFrame[uid] = nil
       end
@@ -468,24 +464,7 @@ function MemoryWorldFxAdapter.new(opts)
     debugMarkerActiveCount = debugMarkerUsed
   end
 
-  function fx.play_effect(unit, effectId, x, y, z, duration)
-    if unit ~= nil then
-      unit.x = x
-      unit.y = y
-      unit.z = z
-      unit.duration = duration
-      unit.replays = (unit.replays or 0) + 1
-      replayedEffects[#replayedEffects + 1] = {
-        unit = unit,
-        effectId = effectId,
-        x = x,
-        y = y,
-        z = z,
-        duration = duration,
-        time = world.get_server_time(),
-      }
-      return unit
-    end
+  function fx.play_effect(effectId, x, y, z, opts)
     local created = {
       id = #createdEffects + 1,
       kind = "effect",
@@ -493,9 +472,11 @@ function MemoryWorldFxAdapter.new(opts)
       x = x,
       y = y,
       z = z,
-      duration = duration,
+      duration = -1.0,
+      targetUserId = opts and opts.targetUserId or nil,
+      follow = opts and opts.follow or nil,
       alive = true,
-      replays = 0,
+      destroyed = false,
       time = world.get_server_time(),
     }
     createdEffects[#createdEffects + 1] = created
@@ -578,7 +559,7 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   function fx.destroy_unit(unit)
-    if unit ~= nil then
+    if unit ~= nil and not unit.destroyed then
       unit.alive = false
       unit.destroyed = true
       destroyedUnits[#destroyedUnits + 1] = unit
@@ -604,6 +585,9 @@ function MemoryWorldFxAdapter.new(opts)
 
   function adapter.destroy()
     disposed = true
+    for i = 1, #createdEffects do
+      fx.destroy_unit(createdEffects[i])
+    end
     visuals.clear_debug_markers()
     for uid, slots in pairs(activeBlades) do
       recycle_slot_map(slots, bladePool, slotMapPool)
@@ -617,6 +601,8 @@ function MemoryWorldFxAdapter.new(opts)
     end
     for uid, unit in pairs(activeSpeedTrails) do
       unit.visible = false
+      unit.alive = false
+      unit.destroyed = true
       activeSpeedTrails[uid] = nil
       activeSpeedTrailFrame[uid] = nil
     end
@@ -677,7 +663,6 @@ function MemoryWorldFxAdapter.new(opts)
   function adapter:get_loot_hover_calls() return lootHoverCalls end
 
   function adapter:get_created_effects() return createdEffects end
-  function adapter:get_replayed_effects() return replayedEffects end
   function adapter:get_created_sounds_3d() return createdSounds3d end
   function adapter:get_replayed_sounds_3d() return replayedSounds3d end
   function adapter:get_created_sounds_2d() return createdSounds2d end

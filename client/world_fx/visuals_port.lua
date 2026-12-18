@@ -12,6 +12,11 @@ local safe_set = Common.safe_set
 local resolve_enum_member = Common.resolve_enum_member
 local acquire_slot_map = Common.acquire_slot_map
 local get_kind_pool = Common.get_kind_pool
+local is_effect_unit_alive = Common.is_effect_unit_alive
+local is_target_unit_alive = Common.is_target_unit_alive
+local dispose_effect_unit = Common.dispose_effect_unit
+local apply_effect_scale = Common.apply_effect_scale
+local bind_effect_to_target = Common.bind_effect_to_target
 
 local VisualsPort = {}
 
@@ -27,21 +32,9 @@ local function dispose_render_unit_cache(cache)
   end
 end
 
-local function dispose_effect_unit(unit)
-  if unit == nil then
-    return
-  end
-  if safe_get(unit, "Destroy") then
-    pcall(unit.Destroy, unit)
-  else
-    safe_set(unit, "Visible", false)
-  end
-end
-
 function VisualsPort.create(ctx, worldBridge)
   local e = ctx.env
   local World = ctx.World
-  local Players = ctx.Players
   local SceneGui = ctx.SceneGui
   local enumsLib = ctx.enumsLib
   local vec2New = ctx.vec2New
@@ -66,9 +59,8 @@ function VisualsPort.create(ctx, worldBridge)
   local activeHeld = {}
   local activeHeldKind = {}
   local activeHeldFrame = {}
-  local speedTrailPool = {}
   local activeSpeedTrails = {}
-  local activeSpeedTrailFrame = {}
+  local trailDropScratch = {}
   local debugMarkerPool = {}
   local debugMarkerActive = {}
   local debugMarkerActiveCount = 0
@@ -330,41 +322,76 @@ function VisualsPort.create(ctx, worldBridge)
     and VisualAssets.FX_ASSETS.held_item_used
     and VisualAssets.FX_ASSETS.held_item_used.SpeedBoost
   local speedTrailEffectId = (speedBoostFxCfg and speedBoostFxCfg.trailEffectId) or "official://effect/1986"
-  local speedTrailDuration = (speedBoostFxCfg and speedBoostFxCfg.trailDuration) or Config.SPEED_BOOST_DURATION or 10.0
+  local speedTrailFollow = (speedBoostFxCfg and speedBoostFxCfg.trailFollow) or {
+    offsetX = 0.0,
+    offsetY = 0.5,
+    offsetZ = 0.0,
+    scale = 1.0,
+    bindType = "POS",
+  }
 
-  local function create_speed_trail_unit(x, y, z)
+  local function drop_speed_trail(userId)
+    local rec = activeSpeedTrails[userId]
+    if rec == nil then
+      return
+    end
+    if ctx.is_dock_alive("followed_fx") then
+      ctx.drop_dock("followed_fx", rec.key)
+    else
+      activeSpeedTrails[userId] = nil
+      dispose_effect_unit(rec.unit)
+    end
+  end
+
+  if ctx.on_target_invalidated then
+    ctx.on_target_invalidated(function(userId, oldUnit)
+      if userId ~= nil then
+        local rec = activeSpeedTrails[userId]
+        if rec ~= nil and (oldUnit == nil or rec.targetUnit == oldUnit) then
+          drop_speed_trail(userId)
+        end
+      end
+      if oldUnit ~= nil then
+        local n = 0
+        for uid, rec in pairs(activeSpeedTrails) do
+          if rec.targetUnit == oldUnit then
+            n = n + 1
+            trailDropScratch[n] = uid
+          end
+        end
+        for i = 1, n do
+          local uid = trailDropScratch[i]
+          trailDropScratch[i] = nil
+          drop_speed_trail(uid)
+        end
+      end
+    end)
+  end
+
+  local function create_speed_trail_unit(targetUnit, x, y, z)
     if ctx.hostDisposed or not World or not World.CreateUnit or not vec3New or not speedTrailEffectId or speedTrailEffectId == "" then
       return nil
     end
-    local ok, created = pcall(World.CreateUnit, World, "EffectUnit", {
+    local props = {
       EffectId = speedTrailEffectId,
       Position = vec3New(x, y, z),
-      Duration = speedTrailDuration,
+      Duration = -1.0,
       ForceLoop = true,
       Visible = true,
       IsMute = true,
-    })
-    return ok and created or nil
-  end
-
-  local function update_speed_trail_unit(unit, x, y, z)
-    if unit == nil or not vec3New then
-      return
+    }
+    if targetUnit ~= nil then
+      props.Parent = targetUnit
     end
-    local pos = vec3New(x, y, z)
-    if unit.PivotTo and cframeNew then
-      pcall(unit.PivotTo, unit, useFastHeldCFrame and cframeNew(x, y, z) or cframeNew(pos))
-    else
-      pcall(write_pos_prop, unit, pos)
+    local ok, created = pcall(World.CreateUnit, World, "EffectUnit", props)
+    if not ok or not created then
+      return nil
     end
-    safe_set(unit, "Visible", true)
-  end
-
-  local function hide_speed_trail_unit(unit)
-    if unit == nil then
-      return
+    apply_effect_scale(created, speedTrailFollow.scale, vec3New)
+    if targetUnit ~= nil then
+      bind_effect_to_target(created, targetUnit, speedTrailFollow, vec3New, enumsLib)
     end
-    safe_set(unit, "Visible", false)
+    return created
   end
 
   local function create_debug_marker_unit()
@@ -419,27 +446,6 @@ function VisualsPort.create(ctx, worldBridge)
       cache.visible = false
     end
     unit.ModelVisible = false
-  end
-
-  local function resolve_player_character(userId)
-    local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
-    if not player and Players and Players.GetPlayers then
-      local okPlayers, players = pcall(Players.GetPlayers, Players)
-      if okPlayers and type(players) == "table" then
-        for i = 1, #players do
-          local candidate = players[i]
-          if candidate and tostring(safe_get(candidate, "UserId")) == tostring(userId) then
-            player = candidate
-            break
-          end
-        end
-      end
-    end
-    local char = player and safe_get(player, "Character") or nil
-    if char then
-      return char
-    end
-    return worldBridge.find_virtual_unit(userId)
   end
 
   local function destroy_scene_badge_record(rec)
@@ -506,7 +512,7 @@ function VisualsPort.create(ctx, worldBridge)
     if ctx.hostDisposed or not SceneGui or not World or not World.CreateUnit or not vec3New then
       return false
     end
-    local char = resolve_player_character(userId)
+    local char = worldBridge.get_target_unit(userId)
     if not char then
       channel.remove(userId)
       return false
@@ -706,25 +712,51 @@ function VisualsPort.create(ctx, worldBridge)
   end
 
   function visuals.sync_speed_boost_trail(userId, x, y, z)
-    local unit = activeSpeedTrails[userId]
-    if unit == nil then
-      local pn = #speedTrailPool
-      if pn > 0 then
-        unit = speedTrailPool[pn]
-        speedTrailPool[pn] = nil
-        if unit.Restart then
-          pcall(unit.Restart, unit)
-        end
-      else
-        unit = create_speed_trail_unit(x, y, z)
+    if ctx.hostDisposed or not ctx.is_dock_alive("followed_fx") then
+      return
+    end
+    local targetUnit = worldBridge.get_target_unit(userId)
+    local rec = activeSpeedTrails[userId]
+    if rec ~= nil then
+      local valid = is_effect_unit_alive(rec.unit) and rec.targetUnit == targetUnit
+      if valid and rec.targetUnit ~= nil then
+        valid = is_target_unit_alive(rec.targetUnit, rec.targetHadParent)
       end
-      if unit == nil then
+      if valid then
+        rec.frame = visualFrameId
+        if rec.targetUnit == nil and vec3New then
+          pcall(write_pos_prop, rec.unit, vec3New(x, y, z))
+        end
         return
       end
-      activeSpeedTrails[userId] = unit
+      drop_speed_trail(userId)
     end
-    activeSpeedTrailFrame[userId] = visualFrameId
-    update_speed_trail_unit(unit, x, y, z)
+
+    local unit = create_speed_trail_unit(targetUnit, x, y, z)
+    if unit == nil then
+      return
+    end
+    local dockKey = "trail:" .. tostring(userId)
+    local record = {
+      key = dockKey,
+      unit = unit,
+      targetUnit = targetUnit,
+      targetHadParent = (targetUnit ~= nil and safe_get(targetUnit, "Parent") ~= nil),
+      frame = visualFrameId,
+    }
+    local mounted = ctx.mount_dock("followed_fx", dockKey, "SpeedTrail:" .. tostring(userId), function(epoch)
+      epoch.on_cleanup(function()
+        if activeSpeedTrails[userId] == record then
+          activeSpeedTrails[userId] = nil
+        end
+        dispose_effect_unit(unit)
+      end)
+    end)
+    if not mounted then
+      dispose_effect_unit(unit)
+      return
+    end
+    activeSpeedTrails[userId] = record
   end
 
   function visuals.sync_red_name_badge(userId, displayName, killStreak, isRedName)
@@ -789,11 +821,7 @@ function VisualsPort.create(ctx, worldBridge)
   end
 
   function visuals.apply_fresnel(userId, mode)
-    local player = Players and Players.GetPlayerByUserId and Players:GetPlayerByUserId(userId)
-    local char = player and player.Character
-    if not char then
-      char = worldBridge.find_virtual_unit(userId)
-    end
+    local char = worldBridge.get_target_unit(userId)
     if not char or not char.EnableFresnelEffect then
       return
     end
@@ -1064,13 +1092,17 @@ function VisualsPort.create(ctx, worldBridge)
       end
     end
 
-    for uid, unit in pairs(activeSpeedTrails) do
-      if activeSpeedTrailFrame[uid] ~= visualFrameId then
-        hide_speed_trail_unit(unit)
-        speedTrailPool[#speedTrailPool + 1] = unit
-        activeSpeedTrails[uid] = nil
-        activeSpeedTrailFrame[uid] = nil
+    local dropCount = 0
+    for uid, rec in pairs(activeSpeedTrails) do
+      if rec.frame ~= visualFrameId then
+        dropCount = dropCount + 1
+        trailDropScratch[dropCount] = uid
       end
+    end
+    for i = 1, dropCount do
+      local uid = trailDropScratch[i]
+      trailDropScratch[i] = nil
+      drop_speed_trail(uid)
     end
 
     for uid in pairs(activeRedNameBadges) do
@@ -1106,12 +1138,6 @@ function VisualsPort.create(ctx, worldBridge)
     dispose_render_unit_cache(debugMarkerStateCache)
     dispose_render_unit_cache(bladeStateCache)
     dispose_render_unit_cache(heldStateCache)
-    for _, unit in pairs(activeSpeedTrails) do
-      dispose_effect_unit(unit)
-    end
-    for i = 1, #speedTrailPool do
-      dispose_effect_unit(speedTrailPool[i])
-    end
   end
 
   local function reset()
@@ -1133,9 +1159,8 @@ function VisualsPort.create(ctx, worldBridge)
     activeHeld = {}
     activeHeldKind = {}
     activeHeldFrame = {}
-    speedTrailPool = {}
     activeSpeedTrails = {}
-    activeSpeedTrailFrame = {}
+    trailDropScratch = {}
     debugMarkerPool = {}
     debugMarkerActive = {}
     debugMarkerActiveCount = 0

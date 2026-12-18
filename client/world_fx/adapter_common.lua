@@ -126,6 +126,64 @@ function Common.write_effect_props(unit, duration)
   unit.Visible = true
 end
 
+function Common.is_effect_unit_alive(unit)
+  if unit == nil then
+    return false
+  end
+  local ok, parent = pcall(Common.read_parent, unit)
+  return ok and parent ~= nil
+end
+
+function Common.is_target_unit_alive(unit, hadParent)
+  if unit == nil then
+    return false
+  end
+  if not hadParent then
+    return true
+  end
+  local ok, parent = pcall(Common.read_parent, unit)
+  return ok and parent ~= nil
+end
+
+function Common.dispose_effect_unit(unit)
+  if unit == nil then
+    return
+  end
+  Common.safe_set(unit, "Visible", false)
+  Common.safe_set(unit, "EffectBindData", nil)
+  local destroyFn = Common.safe_get(unit, "Destroy")
+  if type(destroyFn) == "function" then
+    pcall(destroyFn, unit)
+  end
+end
+
+function Common.apply_effect_scale(unit, scale, vec3New)
+  if unit == nil or not vec3New then
+    return
+  end
+  local s = (type(scale) == "number" and scale > 0.0) and scale or 1.0
+  Common.safe_set(unit, "Scale", vec3New(s, s, s))
+end
+
+function Common.bind_effect_to_target(unit, targetUnit, followSpec, vec3New, enumsLib)
+  if unit == nil or targetUnit == nil or not vec3New then
+    return false
+  end
+  local setBindFn = Common.safe_get(unit, "SetBindData")
+  if type(setBindFn) ~= "function" then
+    return false
+  end
+  local spec = followSpec or {}
+  local offset = vec3New(spec.offsetX or 0.0, spec.offsetY or 0.5, spec.offsetZ or 0.0)
+  local bindEnumTbl = Common.safe_get(enumsLib, "EffectBindType")
+  local bindType = Common.resolve_enum_member(bindEnumTbl, spec.bindType or "POS", "POS")
+  if bindType == nil then
+    bindType = 1
+  end
+  local ok = pcall(setBindFn, unit, targetUnit, "", offset, bindType)
+  return ok == true
+end
+
 function Common.write_vol_prop(unit, volume)
   unit.Volume = volume
 end
