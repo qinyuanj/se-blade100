@@ -1,6 +1,6 @@
 {
   "upstream_repo": "https://github.com/qinyuanj/spoke.git",
-  "upstream_commit": "8e555edc5aa27743183c80df60d98e19b1e188d7",
+  "upstream_commit": "a665942afaeba7ac1d798d5c250c548f67d9b5c9",
   "package_root": "common/packages/spoke",
   "file_count": 35,
   "files": [
@@ -21,8 +21,8 @@
     },
     {
       "path": "reactive/effect_builder.lua",
-      "bytes": 8651,
-      "sha256": "0318464116274eb0322298af7729816ded7bf77da7e312af8d9cb7ffc02d33e3"
+      "bytes": 8795,
+      "sha256": "48d516ea0a82e8f462809d004f88d8085392ca08cf9765d5716e67ae729a336d"
     },
     {
       "path": "reactive/memo.lua",
@@ -51,8 +51,8 @@
     },
     {
       "path": "runtime/dock.lua",
-      "bytes": 4681,
-      "sha256": "b7e35417d7744d01364e6da5f981d28c544273cab487ee79e795981df613b36c"
+      "bytes": 4719,
+      "sha256": "3af66a76ccc3bb60c369ed15a7588368049e3ad873c1082ede7da8db28df3ee6"
     },
     {
       "path": "runtime/dock_slots.lua",
@@ -71,8 +71,8 @@
     },
     {
       "path": "runtime/epoch_builder.lua",
-      "bytes": 6106,
-      "sha256": "0eb791e37901d76e01a56c8fb4838cf433621ecd9bd2fd64dfb42fa2a1fd679a"
+      "bytes": 6142,
+      "sha256": "dbc9f7f156cdd8a6a5eff70f626f01626bf119ed48b17728a31092e825df46e7"
     },
     {
       "path": "runtime/epoch_class.lua",
@@ -136,13 +136,13 @@
     },
     {
       "path": "runtime/spoke_error.lua",
-      "bytes": 1025,
-      "sha256": "6c8ad32fbcb03f55b07ab0d8a73c58c21e06dc6bb9ea843a48ff464607180fbe"
+      "bytes": 1069,
+      "sha256": "a28474afed9c5d73ba68e83f09a937e48cfa6231ec283c264019513ee78321d9"
     },
     {
       "path": "runtime/spoke_exception.lua",
-      "bytes": 1484,
-      "sha256": "04c8b3f99ecc16e0158c13518edfa7cc84f1c61f9c601ae7106822e62f984df0"
+      "bytes": 1526,
+      "sha256": "38b187646dd90701b6ca2d35129e8017b7cbd8ed080c224c84941ca67feb0f2a"
     },
     {
       "path": "runtime/spoke_handle.lua",

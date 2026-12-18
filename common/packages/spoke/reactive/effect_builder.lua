@@ -164,7 +164,8 @@ end
 ---@return Spoke.Memo<any>
 function methods:memo(a, b, ...)
   assert_active(self)
-  local Memo = require("common.packages.spoke.reactive.memo")
+  local lazy_require = require
+  local Memo = lazy_require("common.packages.spoke.reactive.memo")
   return call_block_factory(self, Memo, a, b, ...) --[[@as Spoke.Memo<any>]]
 end
 
@@ -177,7 +178,8 @@ end
 ---@return Spoke.Effect<any>
 function methods:effect(a, b, ...)
   assert_active(self)
-  local Effect = require("common.packages.spoke.reactive.effect")
+  local lazy_require = require
+  local Effect = lazy_require("common.packages.spoke.reactive.effect")
   local name, block, triggers = Computation._parse_effect_args(a, b, ...)
   if name ~= nil then
     return self:call(Effect.new(name, block, triggers))
@@ -193,7 +195,8 @@ end
 ---@return Spoke.Reaction
 function methods:reaction(a, b, ...)
   assert_active(self)
-  local Reaction = require("common.packages.spoke.reactive.reaction")
+  local lazy_require = require
+  local Reaction = lazy_require("common.packages.spoke.reactive.reaction")
   return call_block_factory(self, Reaction, a, b, ...) --[[@as Spoke.Reaction]]
 end
 
@@ -206,7 +209,8 @@ end
 ---@return Spoke.Phase
 function methods:phase(a, b, c, ...)
   assert_active(self)
-  local Phase = require("common.packages.spoke.reactive.phase")
+  local lazy_require = require
+  local Phase = lazy_require("common.packages.spoke.reactive.phase")
   if type(a) == "string" then
     return self:call(Phase.new(a, b, c, collect_triggers(...)))
   end

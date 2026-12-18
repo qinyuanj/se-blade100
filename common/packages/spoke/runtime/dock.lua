@@ -128,7 +128,8 @@ function methods:effect(a, b, ...)
   local Effect = cached_effect
   local parse_args = cached_parse_effect_args
   if Effect == nil or parse_args == nil then
-    Effect = require("common.packages.spoke.reactive.effect")
+    local lazy_require = require
+    Effect = lazy_require("common.packages.spoke.reactive.effect")
     parse_args = require("common.packages.spoke.reactive.computation")._parse_effect_args
     cached_effect = Effect
     cached_parse_effect_args = parse_args
