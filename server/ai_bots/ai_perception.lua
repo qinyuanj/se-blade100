@@ -547,14 +547,14 @@ local QUAD_CELL_KEYS_1BASED = {}
 do
   for gx0 = 0, MAX_GRID_IDX do
     for gz0 = 0, MAX_GRID_IDX do
-      local k1 = gx0 * GRID_SIZE + gz0 + 1
+      local k1 = SpatialGrid.cell_key(gx0, gz0)
       RING0_CELL_KEYS_1BASED[k1] = { k1 }
       local r1 = {}
       for ri = 1, 9 do
         local gx = gx0 + RING1_DX[ri]
         local gz = gz0 + RING1_DZ[ri]
         if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
-          r1[#r1 + 1] = gx * GRID_SIZE + gz + 1
+          r1[#r1 + 1] = SpatialGrid.cell_key(gx, gz)
         end
       end
       RING1_CELL_KEYS_1BASED[k1] = r1
@@ -564,7 +564,7 @@ do
         local gx = gx0 + RING2_DX[ri]
         local gz = gz0 + RING2_DZ[ri]
         if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
-          r2[#r2 + 1] = gx * GRID_SIZE + gz + 1
+          r2[#r2 + 1] = SpatialGrid.cell_key(gx, gz)
         end
       end
       RING2_CELL_KEYS_1BASED[k1] = r2
@@ -579,7 +579,7 @@ do
           local gx = gx0 + dxs[ri]
           local gz = gz0 + dzs[ri]
           if gx >= 0 and gx <= MAX_GRID_IDX and gz >= 0 and gz <= MAX_GRID_IDX then
-            q[#q + 1] = gx * GRID_SIZE + gz + 1
+            q[#q + 1] = SpatialGrid.cell_key(gx, gz)
           end
         end
         QUAD_CELL_KEYS_1BASED[(k1 - 1) * 4 + qi + 1] = q
