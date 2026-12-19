@@ -17,6 +17,8 @@ local IMPORTANCE = VisualAssets.FX_IMPORTANCE
 local JUICE = VisualAssets.COMBAT_JUICE
 local FX_ASSETS = VisualAssets.FX_ASSETS
 local MULTI_KILL = VisualAssets.MULTI_KILL
+local ANNOUNCER_DEDUP_AUDIO_ID = "official://audio/5793"
+local ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT = 5
 
 local function get_announcer_cfg()
   return VisualAssets.ANNOUNCER or {}
@@ -124,6 +126,8 @@ function FxPlayer.new(worldFx)
     releasing = {},
     gapUntil = 0.0,
     recentRedName = {},
+    recentRedName5793 = {},
+    recentMultiKill5793 = {},
   }
   self.generalEffectPool = {}
   self.generalSoundPool = {}
@@ -1277,12 +1281,13 @@ function FxPlayer:_announcer_priority(kind)
   return ANNOUNCER_PRIORITY_FALLBACK[kind] or 0
 end
 
-function FxPlayer:_new_multi_kill_item(count, cfg)
+function FxPlayer:_new_multi_kill_item(count, cfg, userId)
   return {
     kind = "multi_kill",
     scope = "local",
     priority = self:_announcer_priority("multi_kill"),
     multiKillCount = count,
+    userId = userId,
     volume = cfg.volume,
     duration = cfg.duration or 1.0,
   }
@@ -1321,7 +1326,17 @@ end
 
 function FxPlayer:_resolve_announcer_cues(item)
   if item.kind == "multi_kill" then
-    return self:_resolve_multi_kill_cues(item.multiKillCount, item.volume)
+    local cues = self:_resolve_multi_kill_cues(item.multiKillCount, item.volume)
+    if cues == nil or not item.stripDedupAudio then
+      return cues
+    end
+    local filtered = {}
+    for i = 1, #cues do
+      if cues[i].audioId ~= ANNOUNCER_DEDUP_AUDIO_ID then
+        filtered[#filtered + 1] = cues[i]
+      end
+    end
+    return filtered
   end
   local cfg = FX_ASSETS[item.kind]
   if not cfg or not cfg.audioId or cfg.audioId == "" then
@@ -1338,6 +1353,12 @@ function FxPlayer:_start_announcer_item(item, now)
   local ann = self.announcer
   ann.token = ann.token + 1
   local token = ann.token
+  local includesDedupAudio = false
+  for i = 1, #cues do
+    if cues[i].audioId == ANNOUNCER_DEDUP_AUDIO_ID then
+      includesDedupAudio = true
+    end
+  end
   local active = {
     token = token,
     kind = item.kind,
@@ -1345,6 +1366,7 @@ function FxPlayer:_start_announcer_item(item, now)
     priority = item.priority,
     userId = item.userId,
     multiKillCount = item.multiKillCount,
+    includesDedupAudio = includesDedupAudio,
     units = {},
     remainingUnits = 0,
     startedAt = now,
@@ -1355,6 +1377,15 @@ function FxPlayer:_start_announcer_item(item, now)
   ann.gapUntil = 0.0
   if item.kind == "red_name_enter" and item.userId ~= nil then
     ann.recentRedName[item.userId] = now
+    if includesDedupAudio then
+      ann.recentRedName5793[item.userId] = now
+    end
+  elseif item.kind == "multi_kill"
+    and item.userId ~= nil
+    and (item.multiKillCount or 0) >= ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT
+    and includesDedupAudio
+  then
+    ann.recentMultiKill5793[item.userId] = now
   end
   local fx = self._fx
   local function on_unit_complete()
@@ -1572,10 +1603,101 @@ function FxPlayer:_is_duplicate_red_name_enter(item, now)
   return false
 end
 
+function FxPlayer:_item_contains_audio(item, audioId)
+  if item.kind == "multi_kill" then
+    if (item.multiKillCount or 0) < ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT then
+      return false
+    end
+    local cues = self:_resolve_announcer_cues(item)
+    if cues == nil then
+      return false
+    end
+    for i = 1, #cues do
+      if cues[i].audioId == audioId then
+        return true
+      end
+    end
+    return false
+  end
+  if item.kind == "red_name_enter" then
+    local cfg = FX_ASSETS.red_name_enter
+    return cfg ~= nil and cfg.audioId == audioId
+  end
+  return false
+end
+
+function FxPlayer:_should_strip_multi_kill_5793(item, now)
+  local localId = self:_get_local_id()
+  if localId == nil or item.kind ~= "multi_kill" or item.userId ~= localId then
+    return false
+  end
+  if (item.multiKillCount or 0) < ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT then
+    return false
+  end
+  if not self:_item_contains_audio(item, ANNOUNCER_DEDUP_AUDIO_ID) then
+    return false
+  end
+  local ann = self.announcer
+  local active = ann.active
+  if active ~= nil
+    and active.kind == "red_name_enter"
+    and active.userId == localId
+    and active.includesDedupAudio
+  then
+    return true
+  end
+  local pending = ann.pending
+  if pending ~= nil
+    and pending.kind == "red_name_enter"
+    and pending.userId == localId
+    and self:_item_contains_audio(pending, ANNOUNCER_DEDUP_AUDIO_ID)
+  then
+    return true
+  end
+  local lastAt = ann.recentRedName5793[localId]
+  return lastAt ~= nil and now < lastAt + self:_announcer_dedup_window_sec() - 1e-9
+end
+
+function FxPlayer:_should_drop_red_name_enter_5793(item, now)
+  local localId = self:_get_local_id()
+  if localId == nil or item.kind ~= "red_name_enter" or item.userId ~= localId then
+    return false
+  end
+  if not self:_item_contains_audio(item, ANNOUNCER_DEDUP_AUDIO_ID) then
+    return false
+  end
+  local ann = self.announcer
+  local active = ann.active
+  if active ~= nil
+    and active.kind == "multi_kill"
+    and active.userId == localId
+    and (active.multiKillCount or 0) >= ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT
+    and active.includesDedupAudio
+  then
+    return true
+  end
+  local pending = ann.pending
+  if pending ~= nil
+    and pending.kind == "multi_kill"
+    and pending.userId == localId
+    and self:_item_contains_audio(pending, ANNOUNCER_DEDUP_AUDIO_ID)
+  then
+    return true
+  end
+  local lastAt = ann.recentMultiKill5793[localId]
+  return lastAt ~= nil and now < lastAt + self:_announcer_dedup_window_sec() - 1e-9
+end
+
 function FxPlayer:_enqueue_announcer(item, now)
   local ann = self.announcer
   if item.kind == "red_name_enter" and self:_is_duplicate_red_name_enter(item, now) then
     return false
+  end
+  if item.kind == "red_name_enter" and self:_should_drop_red_name_enter_5793(item, now) then
+    return false
+  end
+  if item.kind == "multi_kill" and self:_should_strip_multi_kill_5793(item, now) then
+    item.stripDedupAudio = true
   end
   if ann.state == "idle" then
     return self:_start_announcer_item(item, now)
@@ -1610,8 +1732,8 @@ function FxPlayer:_enqueue_announcer(item, now)
   return self:_merge_announcer_pending(item)
 end
 
-function FxPlayer:_enqueue_multi_kill(count, cfg, now)
-  return self:_enqueue_announcer(self:_new_multi_kill_item(count, cfg), now)
+function FxPlayer:_enqueue_multi_kill(count, cfg, now, userId)
+  return self:_enqueue_announcer(self:_new_multi_kill_item(count, cfg, userId), now)
 end
 
 function FxPlayer:_step_announcer(now)
@@ -1674,6 +1796,8 @@ function FxPlayer:_destroy_announcer()
   ann.state = "idle"
   ann.gapUntil = 0.0
   ann.recentRedName = {}
+  ann.recentRedName5793 = {}
+  ann.recentMultiKill5793 = {}
 end
 
 function FxPlayer:handle_event(ev)
@@ -1740,7 +1864,7 @@ function FxPlayer:handle_event(ev)
         local count = floor(tonumber(ev.multiKillCount) or 1)
         local playMultiKill = count >= 2 and not ev.suppressMultiKillPresentation and ev.isMutualKill ~= true
         if playMultiKill then
-          self:_enqueue_multi_kill(count, cfg, now)
+          self:_enqueue_multi_kill(count, cfg, now, localId)
         elseif ev.isMutualKill == true or not ev.suppressMultiKillPresentation then
           self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, nil, now)
         end

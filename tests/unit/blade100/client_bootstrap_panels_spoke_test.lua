@@ -867,6 +867,41 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal("红名降临：Alice 达成5连杀！", fx.byName.label_fxBanner.Text)
   end)
 
+  it("反序五杀→红名降临时丢弃重复音频但 HUD 顶部红名横幅照常显示", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    ClientInit.start({ env = fx.env, isStudio = false })
+
+    fx.set_time(100.0)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", killerId = "p1", victimId = "red", multiKillCount = 5 },
+    } })
+    fx.frameSignal:Fire()
+    assert.are.equal(2, #fx.soundUnits, "五杀复合 cue 起播")
+    assert.are.equal("official://audio/7533", fx.soundUnits[1].SoundId)
+    assert.are.equal("official://audio/5793", fx.soundUnits[2].SoundId)
+
+    local beforeEnter = #fx.soundUnits
+    fx.set_time(100.1)
+    fx.fxSignal:Fire({ events = {
+      {
+        type = "red_name_enter",
+        userId = "p1",
+        nickname = "Alice",
+        killStreak = 5,
+        msg = "红名降临：Alice 达成5连杀！",
+      },
+    } })
+    fx.frameSignal:Fire()
+    assert.are.equal(beforeEnter, #fx.soundUnits, "反序重复红名降临音频须被去重")
+    assert.is_true(fx.byName.panel_fxBanner.Visible, "HUD 顶部红名横幅照常显示")
+    assert.are.equal("红名", fx.byName.label_fxBannerTag.Text)
+    assert.are.equal("红名降临：Alice 达成5连杀！", fx.byName.label_fxBanner.Text)
+    assert.are.equal(0, fx.soundUnits[1].stops)
+    assert.are.equal(0, fx.soundUnits[2].stops)
+    assert.is_false(fx.soundUnits[1].destroyed)
+    assert.is_false(fx.soundUnits[2].destroyed)
+  end)
+
   it("synchronized Red Name attributes attach update and clean up 3D badges for self and nearby players", function()
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
     local remoteAttrs = {

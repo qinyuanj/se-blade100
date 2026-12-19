@@ -301,6 +301,17 @@ local function new_2d_sound_units(units, firstIndex)
   return result
 end
 
+local function count_2d_sound_id(units, audioId)
+  local count = 0
+  for i = 1, #units do
+    local raw = units[i]._raw
+    if raw.unitType == "SoundUnit" and raw.props.SoundType == "2D" and raw.props.SoundId == audioId then
+      count = count + 1
+    end
+  end
+  return count
+end
+
 describe("blade100 dynamic assets & P0 FxPlayer", function()
   after_each(function()
     ClientInit.Destroy()
@@ -2044,4 +2055,306 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     resetUnit.Ended:Fire()
     assert.are.equal(1, completed, "reset 断连后不得回调")
   end)
+
+  it("本地红名降临在播时五杀剥离重复 5793 并保留主音效顺延播放", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    local enter = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(1, #enter)
+    assert.are.equal("official://audio/5793", enter[1]._raw.props.SoundId)
+
+    local beforeKill = #fx.units + 1
+    fx.at(1.05)
+    fx.emit_kill(5)
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeKill), "红名在播期间五杀只进入待播槽")
+    assert.are.equal(0, enter[1]._raw.stops)
+
+    fx.at(1.1)
+    enter[1]._raw.Ended:Fire()
+    local afterGap = #fx.units + 1
+    fx.at(1.19)
+    assert.are.equal(0, #new_2d_sound_units(fx.units, afterGap), "GapTime 未到不得出队五杀")
+    fx.at(1.2)
+    local penta = new_2d_sound_units(fx.units, afterGap)
+    assert.are.equal(1, #penta, "五杀须剥离重复的副音效 5793")
+    assert.are.equal("official://audio/7533", penta[1]._raw.props.SoundId)
+    assert.are.equal("2D", penta[1]._raw.props.SoundType)
+    assert.are.equal(1, penta[1]._raw.plays)
+    assert.are.equal(1, count_2d_sound_id(fx.units, "official://audio/5793"))
+  end)
+
+  it("反序到达：本地五杀在播时红名降临重复音频被丢弃且不打断五杀，窗口外恢复", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(5)
+    local penta = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(2, #penta)
+    assert.are.equal("official://audio/7533", penta[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", penta[2]._raw.props.SoundId)
+
+    local beforeEnter = #fx.units + 1
+    fx.at(1.1)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeEnter), "反序重复红名音频请求必须丢弃")
+    assert.are.equal(0, penta[1]._raw.stops)
+    assert.are.equal(0, penta[2]._raw.stops)
+    assert.is_false(penta[1]._raw.destroyed)
+    assert.is_false(penta[2]._raw.destroyed)
+
+    fx.at(1.2)
+    penta[1]._raw.Ended:Fire()
+    penta[2]._raw.Ended:Fire()
+    fx.at(1.3)
+    local beforeRecent = #fx.units + 1
+    fx.at(1.4)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeRecent), "窗口内刚播放过的五杀仍须丢弃重复红名音频")
+    local beforeLate = #fx.units + 1
+    fx.at(2.5)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    local late = new_2d_sound_units(fx.units, beforeLate)
+    assert.are.equal(1, #late, "去重窗口外再次红名降临须恢复播放")
+    assert.are.equal("official://audio/5793", late[1]._raw.props.SoundId)
+  end)
+
+  it("本地红名降临去重窗口内五杀仍剥离 5793，窗口外恢复完整复合 cue", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    local enter = new_2d_sound_units(fx.units, 1)[1]
+    assert.are.equal("official://audio/5793", enter._raw.props.SoundId)
+    fx.at(1.1)
+    enter._raw.Ended:Fire()
+    fx.at(1.2)
+
+    local beforeRecent = #fx.units + 1
+    fx.at(2.49)
+    fx.emit_kill(5)
+    local stripped = new_2d_sound_units(fx.units, beforeRecent)
+    assert.are.equal(1, #stripped, "窗口内刚播放过的本地红名仍须剥离五杀副音效")
+    assert.are.equal("official://audio/7533", stripped[1]._raw.props.SoundId)
+
+    fx.at(2.5)
+    stripped[1]._raw.Ended:Fire()
+    fx.at(2.6)
+    local beforeExpired = #fx.units + 1
+    fx.emit_kill(5)
+    local full = new_2d_sound_units(fx.units, beforeExpired)
+    assert.are.equal(2, #full, "去重窗口外再次五杀须恢复完整复合 cue")
+    assert.are.equal("official://audio/7533", full[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", full[2]._raw.props.SoundId)
+  end)
+
+  it("反序到达：待播五杀包含 5793 时本地红名降临被丢弃且五杀继续顺延完整播放", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(2)
+    local double = new_2d_sound_units(fx.units, 1)[1]
+    assert.are.equal("official://audio/7531", double._raw.props.SoundId)
+
+    fx.at(1.05)
+    fx.emit_kill(5)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "五杀进入待播槽")
+
+    local beforeEnter = #fx.units + 1
+    fx.at(1.1)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeEnter), "待播五杀已含 5793 时本地红名音频须被丢弃")
+    assert.are.equal(0, double._raw.stops)
+    assert.is_false(double._raw.destroyed)
+
+    fx.at(1.2)
+    double._raw.Ended:Fire()
+    local afterGap = #fx.units + 1
+    fx.at(1.29)
+    assert.are.equal(0, #new_2d_sound_units(fx.units, afterGap))
+    fx.at(1.3)
+    local penta = new_2d_sound_units(fx.units, afterGap)
+    assert.are.equal(2, #penta, "被丢弃的红名音频不得影响待播五杀完整复合 cue")
+    assert.are.equal("official://audio/7533", penta[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", penta[2]._raw.props.SoundId)
+  end)
+
+  it("已处于红名状态后再次五杀不误触发去重，完整播放 7533 与 5793", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    local enter = new_2d_sound_units(fx.units, 1)[1]
+    fx.at(1.1)
+    enter._raw.Ended:Fire()
+    fx.at(1.2)
+    local beforeKill = #fx.units + 1
+    fx.at(3.0)
+    fx.emit_kill(5)
+    local penta = new_2d_sound_units(fx.units, beforeKill)
+    assert.are.equal(2, #penta)
+    assert.are.equal("official://audio/7533", penta[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", penta[2]._raw.props.SoundId)
+  end)
+
+  it("单杀累加到 5 连杀时 5331 与红名降临 5793 均照常播放", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    local beforeSingle = #fx.units + 1
+    fx.emit_kill(1)
+    local single = new_sound_units(fx.units, beforeSingle)
+    assert.are.equal(1, #single)
+    assert.are.equal("official://audio/5331", single[1]._raw.props.SoundId)
+    assert.are.equal("3D", single[1]._raw.props.SoundType)
+    local enter = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(1, #enter)
+    assert.are.equal("official://audio/5793", enter[1]._raw.props.SoundId)
+  end)
+
+  it("其他玩家红名降临不被本地五杀去重，仍抢占本地多杀并播放 5793", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(5)
+    local localPenta = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(2, #localPenta)
+    local beforeEnter = #fx.units + 1
+    fx.at(1.1)
+    fx.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
+    local enter = new_2d_sound_units(fx.units, beforeEnter)
+    assert.are.equal(1, #enter)
+    assert.are.equal("official://audio/5793", enter[1]._raw.props.SoundId)
+    assert.are.equal(2, count_2d_sound_id(fx.units, "official://audio/5793"))
+    assert.are.equal(0, localPenta[1]._raw.stops)
+    assert.is_false(localPenta[1]._raw.destroyed)
+    fx.at(1.16)
+    assert.are.equal(1, localPenta[1]._raw.stops)
+    assert.is_true(localPenta[1]._raw.destroyed)
+    assert.is_false(enter[1]._raw.destroyed)
+  end)
+
+  it("其他玩家红名降临在播时本地五杀仍完整保留 7533 与 5793", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
+    local enter = new_2d_sound_units(fx.units, 1)[1]
+    assert.are.equal("official://audio/5793", enter._raw.props.SoundId)
+    local beforeKill = #fx.units + 1
+    fx.at(1.05)
+    fx.emit_kill(5)
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeKill))
+    fx.at(1.1)
+    enter._raw.Ended:Fire()
+    fx.at(1.2)
+    local penta = new_2d_sound_units(fx.units, beforeKill)
+    assert.are.equal(2, #penta, "其他玩家红名不得触发本地五杀去重")
+    assert.are.equal("official://audio/7533", penta[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", penta[2]._raw.props.SoundId)
+  end)
+
+  it("五杀档位改为不含 5793 的自定义音效时，去重不误触发", function()
+    local audio = VisualAssets.MULTI_KILL.TIERS[4].audio
+    local oldPrimary, oldSecondary = audio.primaryAudioId, audio.secondaryAudioId
+    local ok, err = pcall(function()
+      audio.primaryAudioId = "custom://voice/five-kill"
+      audio.secondaryAudioId = nil
+
+      local reverse = start_multi_kill_client()
+      reverse.at(1.0)
+      reverse.emit_kill(5)
+      local custom = new_2d_sound_units(reverse.units, 1)
+      assert.are.equal(1, #custom)
+      assert.are.equal("custom://voice/five-kill", custom[1]._raw.props.SoundId)
+      local beforeEnter = #reverse.units + 1
+      reverse.at(1.1)
+      reverse.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+      local enter = new_2d_sound_units(reverse.units, beforeEnter)
+      assert.are.equal(1, #enter, "五杀不含 5793 时不得丢弃本地红名降临音频")
+      assert.are.equal("official://audio/5793", enter[1]._raw.props.SoundId)
+
+      local forward = start_multi_kill_client()
+      forward.at(1.0)
+      forward.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+      local redEnter = new_2d_sound_units(forward.units, 1)[1]
+      assert.are.equal("official://audio/5793", redEnter._raw.props.SoundId)
+      local beforeKill = #forward.units + 1
+      forward.at(1.05)
+      forward.emit_kill(5)
+      forward.at(1.1)
+      redEnter._raw.Ended:Fire()
+      forward.at(1.2)
+      local penta = new_2d_sound_units(forward.units, beforeKill)
+      assert.are.equal(1, #penta)
+      assert.are.equal("custom://voice/five-kill", penta[1]._raw.props.SoundId)
+      assert.are.equal(1, count_2d_sound_id(forward.units, "official://audio/5793"))
+    end)
+    audio.primaryAudioId, audio.secondaryAudioId = oldPrimary, oldSecondary
+    assert.is_true(ok, err)
+  end)
+
+  it("去重窗口长度读取 VisualAssets.ANNOUNCER.dedupWindowSec", function()
+    local announcer = VisualAssets.ANNOUNCER
+    local oldWindow = announcer.dedupWindowSec
+    local ok, err = pcall(function()
+      announcer.dedupWindowSec = 0.2
+      local fx = start_multi_kill_client()
+      fx.at(1.0)
+      fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+      local enter = new_2d_sound_units(fx.units, 1)[1]
+      fx.at(1.1)
+      enter._raw.Ended:Fire()
+      fx.at(1.2)
+      local beforeKill = #fx.units + 1
+      fx.at(1.21)
+      fx.emit_kill(5)
+      local penta = new_2d_sound_units(fx.units, beforeKill)
+      assert.are.equal(2, #penta, "缩短后的去重窗口外应恢复完整复合 cue")
+    end)
+    announcer.dedupWindowSec = oldWindow
+    assert.is_true(ok, err)
+  end)
+
+  it("FxPlayer destroy 清空 5793 去重历史，后续播报恢复完整复合 cue", function()
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 1.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+    })
+    local fxPlayer = FxPlayer.new(adapter)
+    fxPlayer:begin_frame(1.0)
+    fxPlayer:handle_event({ type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 })
+    local created = adapter:get_created_sounds_2d()
+    assert.are.equal(1, #created)
+    assert.are.equal("official://audio/5793", created[1].audioId)
+    fxPlayer:destroy()
+    assert.is_true(created[1].destroyed)
+
+    adapter:set_time(1.05)
+    fxPlayer:begin_frame(1.05)
+    fxPlayer:handle_event({
+      type = "player_kill", killerId = "local", victimId = "v5", multiKillCount = 5,
+      x = 3.0, y = 2.0, z = 0.0,
+    })
+    created = adapter:get_created_sounds_2d()
+    assert.are.equal(3, #created, "destroy 后须清空红名降临去重历史")
+    assert.are.equal("official://audio/7533", created[2].audioId)
+    assert.are.equal("official://audio/5793", created[3].audioId)
+
+    fxPlayer:destroy()
+    adapter:set_time(1.06)
+    fxPlayer:begin_frame(1.06)
+    fxPlayer:handle_event({ type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 })
+    created = adapter:get_created_sounds_2d()
+    assert.are.equal(4, #created, "destroy 后须清空五杀 5793 去重历史")
+    assert.are.equal("official://audio/5793", created[4].audioId)
+
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    ClientInit.Destroy()
+    local fresh = start_multi_kill_client()
+    fresh.at(1.05)
+    fresh.emit_kill(5)
+    local penta = new_2d_sound_units(fresh.units, 1)
+    assert.are.equal(2, #penta, "新会话不受上一会话去重历史影响")
+    assert.are.equal("official://audio/7533", penta[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", penta[2]._raw.props.SoundId)
+  end)
+
 end)
