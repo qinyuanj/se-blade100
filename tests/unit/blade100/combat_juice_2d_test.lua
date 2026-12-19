@@ -544,4 +544,100 @@ describe("CombatJuice2D", function()
     assert.is_near(960.0, nodes.fctLabels[1].Position.x, 1e-6)
     assert.is_near(1080.0 * 0.50, nodes.fctLabels[1].Position.y, 1e-6)
   end)
+
+  it("clear_fct 立即隐藏全部在播飘字并清空活跃槽位与世界锚点，清理后复用无脏状态", function()
+    local nodes = make_minimal_nodes(3)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return x * 2.0, y * 3.0, 5.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+    }, "p1", 1.0)
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "e9", victimId = "p1",
+      damage = 20, maxHealth = 100, hitDirX = -1, hitDirZ = 0,
+    }, "p1", 1.05)
+    assert.is_true(nodes.fctLabels[1].Visible)
+    assert.is_true(nodes.fctLabels[2].Visible)
+
+    juice:clear_fct()
+    for i = 1, 3 do
+      assert.is_false(nodes.fctLabels[i].Visible)
+      assert.are.equal(0.0, nodes.fctLabels[i].Opacity)
+    end
+
+    local callsAfterClear = #calls
+    juice:step(1.2, 0.15)
+    assert.are.equal(callsAfterClear, #calls, "清空活跃槽位后不得再重投影旧世界锚点")
+    assert.is_false(nodes.fctLabels[1].Visible)
+    assert.is_false(nodes.fctLabels[2].Visible)
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "e9", victimId = "p1",
+      damage = 20, maxHealth = 100, hitDirX = -1, hitDirZ = 0,
+    }, "p1", 1.3)
+    local screenNode = nodes.fctLabels[1]
+    assert.is_true(screenNode.Visible)
+    assert.are.equal(1.0, screenNode.Opacity)
+    assert.are.equal("-20", screenNode.Text)
+    assert.is_near(960.0, screenNode.Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.42, screenNode.Position.y, 1e-6)
+    assert.are.equal(callsAfterClear, #calls, "屏幕锚定飘字复用不得沿用旧世界锚点投影")
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e3",
+      damage = 12, maxHealth = 500, x = 7.0, y = 5.0, z = -8.0,
+    }, "p1", 1.4)
+    assert.are.equal(callsAfterClear + 1, #calls)
+    assert.are.equal(7.0, calls[#calls].x)
+    assert.is_near(5.0 + FCT_HEAD_OFFSET_Y, calls[#calls].y, 1e-9)
+    local worldNode = nodes.fctLabels[2]
+    assert.is_true(worldNode.Visible)
+    assert.are.equal(1.0, worldNode.Opacity)
+    assert.is_near(7.0 * 2.0 - 54.0, worldNode.Position.x, 1e-6)
+    assert.is_near((5.0 + FCT_HEAD_OFFSET_Y) * 3.0 + 14.0, worldNode.Position.y, 1e-6)
+  end)
+
+  it("reset 先隐藏全部在播节点并清空世界锚点，重置后飘字池可重新使用", function()
+    local nodes = make_minimal_nodes(2)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return x * 2.0, y * 3.0, 5.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+    }, "p1", 1.0)
+    juice:step(1.05, 0.05)
+    assert.is_true(nodes.fctLabels[1].Visible)
+
+    juice:reset()
+    assert.is_false(nodes.fctLabels[1].Visible)
+    assert.are.equal(0.0, nodes.fctLabels[1].Opacity)
+    assert.is_false(nodes.fctLabels[2].Visible)
+    assert.are.equal(0.0, nodes.fctLabels[2].Opacity)
+
+    local callsAfterReset = #calls
+    juice:step(1.1, 0.05)
+    assert.are.equal(callsAfterReset, #calls)
+    assert.is_false(nodes.fctLabels[1].Visible)
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e3",
+      damage = 12, maxHealth = 500, x = 7.0, y = 5.0, z = -8.0,
+    }, "p1", 1.2)
+    assert.is_true(nodes.fctLabels[1].Visible)
+    assert.are.equal(1.0, nodes.fctLabels[1].Opacity)
+    assert.are.equal("-12", nodes.fctLabels[1].Text)
+    assert.are.equal(callsAfterReset + 1, #calls)
+    assert.are.equal(7.0, calls[#calls].x)
+    assert.is_near(7.0 * 2.0, nodes.fctLabels[1].Position.x, 1e-6)
+    assert.is_near((5.0 + FCT_HEAD_OFFSET_Y) * 3.0, nodes.fctLabels[1].Position.y, 1e-6)
+  end)
 end)

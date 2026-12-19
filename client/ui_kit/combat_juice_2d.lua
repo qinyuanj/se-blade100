@@ -170,7 +170,46 @@ function CombatJuice2D.new(opts)
   return self
 end
 
+-- 生命周期清理：立即隐藏全部在播飘字节点并把槽位、世界锚点与散射序恢复到干净初始态。
+function CombatJuice2D:clear_fct()
+  local slots = self._fctSlots
+  if not slots then
+    return
+  end
+  local cache = self._cache
+  local layout = self.layout
+  local sw = (layout and layout.sw) or 1920
+  local sh = (layout and layout.sh) or 1080
+  local scale = (layout and layout.scale) or 1.0
+  local centerX = sw * 0.5
+  local centerY = sh * 0.5
+  for i = 1, #slots do
+    local slot = slots[i]
+    slot.active = false
+    slot.seq = 0
+    slot.spawnTime = 0.0
+    slot.duration = FCT_LIFETIME
+    slot.baseX = centerX
+    slot.baseY = centerY
+    slot.driftX = 0.0
+    slot.riseY = FCT_RISE_PIXELS * scale
+    slot.baseFontSize = 26
+    slot.worldAnchored = false
+    slot.worldX = 0.0
+    slot.worldY = 0.0
+    slot.worldZ = 0.0
+    slot.anchorOffsetIdx = 0
+    local node = slot.node
+    if node then
+      set_visible(cache, slot.visKey, node, false)
+      set_opacity(cache, slot.opKey, node, 0.0)
+    end
+  end
+  self._fctSeq = 0
+end
+
 function CombatJuice2D:reset()
+  self:clear_fct()
   self._cache = init_cache(self.nodes)
   self._lastNow = nil
   self._hpTargetPct = 100
