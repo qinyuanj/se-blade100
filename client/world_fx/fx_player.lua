@@ -322,7 +322,8 @@ function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent, respawnServerT
   local localDeadLifeId = flags.lifeId
   if localDead then
     if flags.hudDeadSampledAt ~= nil
-      and announcer:is_stale_local_evidence(localDeadLifeId, flags.hudDeadSampledAt)
+      and (announcer:is_stale_local_evidence(localDeadLifeId, flags.hudDeadSampledAt)
+        or (localDeadLifeId == nil and announcer:is_stale_local_hud_sample(flags.hudDeadSampledAt, true)))
     then
       localDead = false
     elseif announcer:is_stale_local_dead_life(localDeadLifeId)
@@ -342,23 +343,32 @@ function FxPlayer:observe_local_hud_stats(payload, now, hudAccepted)
   local sampledAt = to_authoritative_time(payload.serverTime)
   local hudLifeId = to_positive_life(payload.lifeId)
   local accepted = (hudAccepted ~= false)
-  if accepted then
-    if sampledAt ~= nil and sampledAt > 0 then
-      announcer:record_local_hud_sample(sampledAt)
-    end
-    if hudLifeId ~= nil then
+  if hudLifeId ~= nil then
+    if accepted then
+      if sampledAt ~= nil and sampledAt > 0 then
+        announcer:record_local_hud_sample(sampledAt)
+      end
       if announcer:is_stale_local_evidence(hudLifeId, sampledAt) then
         announcer:note_stale_local_life(hudLifeId)
       end
-      return
     end
-  elseif hudLifeId ~= nil then
     return
   end
 
   if sampledAt == nil or sampledAt <= 0 then
     return
   end
+  if announcer:is_stale_local_evidence(nil, sampledAt) then
+    return
+  end
+  if announcer:is_stale_local_hud_sample(sampledAt, accepted) then
+    return
+  end
+
+  if accepted then
+    announcer:record_local_hud_sample(sampledAt)
+  end
+
   if announcer.observedLifeId ~= nil or announcer.lastRespawnServerTime == nil then
     return
   end
@@ -370,13 +380,7 @@ function FxPlayer:observe_local_hud_stats(payload, now, hudAccepted)
   if gateLife == nil or not announcer:is_stale_local_life(gateLife) then
     return
   end
-  if announcer:is_stale_local_evidence(nil, sampledAt) then
-    return
-  end
   if not accepted then
-    if not announcer:is_strictly_later_hud_sample(sampledAt) then
-      return
-    end
     announcer:record_local_hud_sample(sampledAt)
   end
   if payload.state == STATE_DEAD then

@@ -3304,6 +3304,144 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     })), "已有编号基线(observedLifeId=10) 时不得由被门控拒绝的无编号 HUD 覆盖编号基线")
   end)
 
+  it("Announcer 统一排序接受与拒绝的无编号 HUD 样本并拦截后续帧投影绕过", function()
+    local function run_hud_order_case(opts)
+      local fx = start_multi_kill_client()
+      fx.at(1.00)
+      fx.emit_events({ { type = "player_respawn", userId = "local", serverTime = 1.01 } })
+      fx.at(1.02)
+      local beforeRoomS = #fx.units + 1
+      fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+      local roomS = new_2d_sound_units(fx.units, beforeRoomS)[1]
+      assert.are.equal("official://audio/5150", roomS._raw.props.SoundId)
+      fx.at(1.05)
+      fx.emit_kill(2)
+      fx.at(1.06)
+      for _, st in ipairs(opts.initialStates or {}) do
+        fx.emit_state(st)
+      end
+      fx.at(1.07)
+      if opts.midEvents ~= nil then
+        fx.emit_events(opts.midEvents)
+      end
+      for _, st in ipairs(opts.midStates or {}) do
+        fx.emit_state(st)
+      end
+      if opts.lateState ~= nil then
+        fx.emit_state(opts.lateState)
+      end
+      -- 显式步进一帧（晚于迟到 HUD 且早于房间播报结束），校验帧投影同样不能绕过水位
+      fx.at(1.085)
+      if opts.afterFrameStates ~= nil then
+        for _, st in ipairs(opts.afterFrameStates) do
+          fx.emit_state(st)
+        end
+      end
+      if opts.rawDead then
+        fx.set_local_state(Config.PLAYER_STATE.DEAD)
+      end
+      fx.at(1.09)
+      local beforeM2 = #fx.units + 1
+      roomS._raw.Ended:Fire()
+      fx.at(1.20)
+      local played = new_2d_sound_units(fx.units, beforeM2)
+      local m2Count = 0
+      for _, unit in ipairs(played) do
+        if unit._raw.props.SoundId == "official://audio/7531" then
+          m2Count = m2Count + 1
+        end
+      end
+      ClientInit.Destroy()
+      return m2Count
+    end
+
+    local oldHudDead10 = { kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, lifeId = 10, serverTime = 0.98, health = 0, maxHealth = 100 }
+    local alive108 = { kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, serverTime = 1.08, health = 100, maxHealth = 100 }
+    local staleDead106 = { kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, serverTime = 1.06, health = 0, maxHealth = 100 }
+    local equalDead108 = { kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, serverTime = 1.08, health = 0, maxHealth = 100 }
+    local freshDead110 = { kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, serverTime = 1.10, health = 0, maxHealth = 100 }
+    local untimedAlive = { kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, health = 100, maxHealth = 100 }
+    local oldHit10 = { type = "player_hit", attackerId = "enemy", victimId = "local", lifeId = 10, serverTime = 0.99, damage = 20, x = 0, y = 2, z = 0 }
+    local oldHit11 = { type = "player_hit", attackerId = "enemy", victimId = "local", lifeId = 11, serverTime = 0.99, damage = 20, x = 0, y = 2, z = 0 }
+    local newerNumberedDead11 = { kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, lifeId = 11, serverTime = 1.05, health = 0, maxHealth = 100 }
+
+    -- 1. 门控切换（初始被拒 ALIVE@1.08 -> 旧 hit(life11@0.99) 清缓存 -> 被接受的迟到 DEAD@1.06）
+    assert.are.equal(1, run_hud_order_case({
+      initialStates = { oldHudDead10, alive108 },
+      midEvents = { oldHit11 },
+      lateState = staleDead106,
+    }), "旧编号 HUD + 被拒 ALIVE@1.08 后，旧 hit(11@0.99) 清缓存再被门控接受的迟到 DEAD@1.06 不得取消 M2")
+    assert.are.equal(1, run_hud_order_case({
+      initialStates = { oldHudDead10, alive108 },
+      lateState = staleDead106,
+    }), "无插入旧 hit 对照：被拒 ALIVE@1.08 后迟到 DEAD@1.06 同样保留 M2")
+    assert.are.equal(0, run_hud_order_case({
+      initialStates = { oldHudDead10, alive108 },
+      midEvents = { oldHit11 },
+      lateState = staleDead106,
+      afterFrameStates = { freshDead110 },
+    }), "门控切换忽略迟到 DEAD@1.06 后，后续真实无编号 DEAD@1.10 仍须取消 M2")
+
+    -- 2. 门控切换短对照（初始被接受 ALIVE@1.08 -> 旧 hit(life10@0.99) 清缓存 -> 被接受的迟到 DEAD@1.06）
+    assert.are.equal(1, run_hud_order_case({
+      initialStates = { alive108 },
+      midEvents = { oldHit10 },
+      lateState = staleDead106,
+    }), "被接受 ALIVE@1.08 后，旧 hit(10@0.99) 清缓存再被门控接受的迟到 DEAD@1.06 不得取消 M2")
+    assert.are.equal(1, run_hud_order_case({
+      initialStates = { alive108 },
+      lateState = staleDead106,
+    }), "无插入旧 hit 对照：被接受 ALIVE@1.08 后迟到 DEAD@1.06 同样保留 M2")
+    assert.are.equal(0, run_hud_order_case({
+      initialStates = { alive108 },
+      midEvents = { oldHit10 },
+      lateState = staleDead106,
+      afterFrameStates = { freshDead110 },
+    }), "短对照忽略迟到 DEAD@1.06 后，后续真实无编号 DEAD@1.10 仍须取消 M2")
+
+    -- 3. 后续帧投影守卫（无编号缓存被无时刻 HUD 清空后，被门控接受的迟到 DEAD@1.06 不得在下一帧投影绕过水位）
+    assert.are.equal(1, run_hud_order_case({
+      initialStates = { alive108 },
+      midStates = { untimedAlive },
+      lateState = staleDead106,
+    }), "无时刻 HUD 清空共享缓存后，被门控接受的迟到 DEAD@1.06 在后续帧投影中亦不得取消 M2")
+    assert.are.equal(0, run_hud_order_case({
+      initialStates = { alive108 },
+      midStates = { untimedAlive },
+      lateState = staleDead106,
+      afterFrameStates = { freshDead110 },
+    }), "帧投影守卫忽略迟到 DEAD@1.06 后，后续真实无编号 DEAD@1.10 仍须取消 M2")
+
+    -- 4. 既定同刻策略、新编号阵亡与原始 B_State=DEAD 保持兼容
+    assert.are.equal(0, run_hud_order_case({
+      initialStates = { alive108 },
+      lateState = equalDead108,
+    }), "共享门控接受的同刻 DEAD@1.08 须继续胜出并取消 M2")
+    assert.are.equal(0, run_hud_order_case({
+      initialStates = { alive108 },
+      midEvents = { oldHit10 },
+      lateState = equalDead108,
+    }), "旧 hit 清缓存后被共享门控接受的同刻 DEAD@1.08 同样须胜出并取消 M2")
+    assert.are.equal(1, run_hud_order_case({
+      initialStates = { oldHudDead10, alive108 },
+      lateState = equalDead108,
+    }), "被共享门控拒绝的同刻无编号 DEAD@1.08 回放不得提权取消 M2")
+    assert.are.equal(0, run_hud_order_case({
+      initialStates = { alive108 },
+      lateState = newerNumberedDead11,
+    }), "存在旧版时间戳水位(1.08) 时，较新编号 HUD DEAD(life11@1.05) 仍须取消 M2")
+    assert.are.equal(0, run_hud_order_case({
+      initialStates = { oldHudDead10, alive108 },
+      lateState = newerNumberedDead11,
+    }), "旧编号 + 被拒 ALIVE@1.08 水位下，较新编号 HUD DEAD(life11@1.05) 仍须取消 M2")
+    assert.are.equal(0, run_hud_order_case({
+      initialStates = { alive108 },
+      midStates = { untimedAlive },
+      lateState = staleDead106,
+      rawDead = true,
+    }), "迟到无编号 HUD DEAD@1.06 被水位忽略后，原始无时刻 B_State=DEAD 仍须取消 M2")
+  end)
+
   it("Announcer 已缓存权威生命时，无编号复活重置 5793 去重并保留条件红名原 TTL 与淡出", function()
     -- 条件红名原 TTL 保留且归旧生命；新生命红名后首次观测 11 不冲掉新生命 5793 去重
     local fx = start_multi_kill_client()

@@ -322,12 +322,19 @@ function AnnouncerQueue:record_local_hud_sample(serverTime)
   end
 end
 
-function AnnouncerQueue:is_strictly_later_hud_sample(serverTime)
+function AnnouncerQueue:is_stale_local_hud_sample(serverTime, allowEqual)
   local t = to_authoritative_time(serverTime)
   if t == nil or t <= 0 then
     return false
   end
-  return self.lastLocalHudServerTime == nil or t > self.lastLocalHudServerTime
+  local last = self.lastLocalHudServerTime
+  if last == nil then
+    return false
+  end
+  if allowEqual then
+    return t < last
+  end
+  return t <= last
 end
 
 function AnnouncerQueue:sync_local_life(lifeId, now, syncMode, respawnServerTime)
