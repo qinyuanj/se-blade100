@@ -415,6 +415,33 @@ function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now, lifeEpoch)
   return false
 end
 
+function AnnouncerQueue:_is_superseded_by_pending_current_local_red_enter(scope, priority, userId, lifeEpoch, now)
+  local localId = self:_get_local_id()
+  if localId == nil or userId ~= localId or lifeEpoch >= self.localLifeEpoch then
+    return false
+  end
+  local pending = self.pending
+  if pending == nil then
+    return false
+  end
+  if pending.kind == "red_name_enter"
+    and pending.userId == localId
+    and pending.lifeEpoch == self.localLifeEpoch
+    and not is_higher_priority(scope, priority, pending.scope, pending.priority)
+  then
+    return true
+  end
+  if pending.hasAltRedEnter
+    and pending.altUserId == localId
+    and pending.altLifeEpoch == self.localLifeEpoch
+    and (now == nil or now <= pending.altExpiresAt)
+    and not is_higher_priority(scope, priority, "room", pending.altPriority)
+  then
+    return true
+  end
+  return false
+end
+
 function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStreak, now, lifeEpoch)
   local localId = self:_get_local_id()
   if localId == nil or userId ~= localId then
@@ -990,6 +1017,9 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
   self:_prune_pending(now)
   if kind == "red_name_enter" then
     if self:_is_duplicate_red_name_enter(userId, now, lifeEpoch) then
+      return false
+    end
+    if self:_is_superseded_by_pending_current_local_red_enter(scope, priority, userId, lifeEpoch, now) then
       return false
     end
     local dedupAction = self:_classify_red_name_enter_5793_dedup(userId, killStreak, now, lifeEpoch)
