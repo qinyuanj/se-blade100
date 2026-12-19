@@ -583,9 +583,16 @@ local function mount_session(opts)
       return
     end
     local t = now or read_server_time() or 0.0
+    if fxPlayer then
+      fxPlayer:observe_local_event_staleness(ev)
+    end
     local uid = PresentationRules.cue_target(ev)
     local attrs = read_player_attrs(uid, localId)
     if not fxEventGate.record(ev, t, attrs) then
+      if fxPlayer and ev.type == "player_kill" and ev.killerId == localId and ev.becameRedName == true then
+        -- 仍拒绝旧目标表现，仅保留同批有效来源的晋升配对信息。
+        fxPlayer:observe_batch_red_promotion(ev, read_player_attrs(ev.killerId, localId))
+      end
       return
     end
     local flags = fxEventGate.resolve_state_flags(uid, attrs, t, cueFlags)
@@ -755,8 +762,14 @@ local function mount_session(opts)
     local serverNow = read_server_time()
     if type(payload) == "table" and payload.kind == "hud_stats" then
       local localUid = read_local_user_id() or (hud and hud.signals and hud.signals.localUserId and hud.signals.localUserId:now())
-      if localUid ~= nil and not fxEventGate.observe_hud(localUid, payload) then
-        return
+      if localUid ~= nil then
+        local hudAccepted = fxEventGate.observe_hud(localUid, payload)
+        if not sessionDisposed and fxPlayer and fxPlayer.observe_local_hud_stats then
+          fxPlayer:observe_local_hud_stats(payload, serverNow, hudAccepted)
+        end
+        if not hudAccepted then
+          return
+        end
       end
       if fxPlayer and fxPlayer.sweep_active_effects then
         fxPlayer:sweep_active_effects(serverNow)
@@ -786,7 +799,16 @@ local function mount_session(opts)
       end,
       function(payload)
         sync_local_user_id()
-        hud:on_fx_message(payload, read_server_time())
+        if fxPlayer then
+          fxPlayer:begin_event_batch(type(payload) == "table" and payload.events or nil)
+        end
+        local ok, err = pcall(hud.on_fx_message, hud, payload, read_server_time())
+        if fxPlayer then
+          fxPlayer:end_event_batch()
+        end
+        if not ok then
+          error(err, 0)
+        end
       end
     )
     track_remote_result(sessionConnDock, remoteRes)

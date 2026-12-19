@@ -928,4 +928,82 @@ describe("PresentationRules 单一事实源（全通道、菲涅尔级联层、�
     assert.is_true(live2.record({ type = "player_hit", victimId = "ghost2", attackerId = "p2", lifeId = 3 }, 200.0, { B_LifeId = 3, B_State = Config.PLAYER_STATE.ALIVE }))
     assert.are.equal(3, live2.get_life("ghost2"))
   end)
+
+  it("resolve_state_flags 仅在最终 HUD DEAD 回退时携带 hudDeadSampledAt，scratch 复用及属性/事件覆写不泄漏时刻", function()
+    local gate = PresentationRules.new_event_gate()
+    local scratch = {}
+    assert.is_true(gate.observe_hud("local", {
+      state = Config.PLAYER_STATE.DEAD,
+      lifeId = 0,
+      serverTime = 1.00,
+    }))
+    -- 1. 仅 HUD DEAD 回退生效时携带权威采样时刻 1.00
+    local fHud = gate.resolve_state_flags("local", {}, 1.02, scratch)
+    assert.is_true(fHud.dead)
+    assert.are.equal(1.00, fHud.hudDeadSampledAt)
+
+    -- 2. 复用同一 scratch 读取原始无时刻 DEAD 属性时必须清空 hudDeadSampledAt
+    local fRawDead = gate.resolve_state_flags("local", { B_State = Config.PLAYER_STATE.DEAD }, 1.03, scratch)
+    assert.is_true(fRawDead.dead)
+    assert.is_nil(fRawDead.hudDeadSampledAt)
+
+    -- 3. 复用同一 scratch 再次命中 HUD DEAD 后，被新生命无编号 player_kill(deathUntil) 支撑时不得保留旧 HUD 采样时刻
+    assert.is_true(gate.record({ type = "player_respawn", userId = "local", serverTime = 1.01 }, 1.01, {}))
+    local fHudAgain = gate.resolve_state_flags("local", {}, 1.04, scratch)
+    assert.is_true(fHudAgain.dead)
+    assert.are.equal(1.00, fHudAgain.hudDeadSampledAt)
+    assert.is_true(gate.record({ type = "player_kill", victimId = "local", killerId = "enemy", serverTime = 1.06 }, 1.06, {}))
+    local fNewKill = gate.resolve_state_flags("local", {}, 1.07, scratch)
+    assert.is_true(fNewKill.dead)
+    assert.is_nil(fNewKill.hudDeadSampledAt, "新生命 pending deathUntil 生效时不得沿用旧 HUD DEAD 采样时刻")
+
+    -- 4. 复用同一 scratch 读取带编号当前阵亡属性或 extract_state_flags_from_hud 时必须清空 hudDeadSampledAt
+    local g2 = PresentationRules.new_event_gate()
+    assert.is_true(g2.observe_hud("local", { state = Config.PLAYER_STATE.DEAD, serverTime = 1.00 }))
+    local fHud2 = g2.resolve_state_flags("local", {}, 1.02, scratch)
+    assert.are.equal(1.00, fHud2.hudDeadSampledAt)
+    local fNumDead = g2.resolve_state_flags("local", { B_State = Config.PLAYER_STATE.DEAD, B_LifeId = 11 }, 1.05, scratch)
+    assert.is_true(fNumDead.dead)
+    assert.are.equal(11, fNumDead.lifeId)
+    assert.is_nil(fNumDead.hudDeadSampledAt)
+    local g3 = PresentationRules.new_event_gate()
+    assert.is_true(g3.observe_hud("local", { state = Config.PLAYER_STATE.DEAD, serverTime = 1.00 }))
+    local fHud3 = g3.resolve_state_flags("local", {}, 1.02, scratch)
+    assert.are.equal(1.00, fHud3.hudDeadSampledAt)
+    local fFromHud = PresentationRules.extract_state_flags_from_hud({ state = Config.PLAYER_STATE.DEAD, serverTime = 1.00 }, scratch)
+    assert.is_true(fFromHud.dead)
+    assert.is_nil(fFromHud.hudDeadSampledAt)
+  end)
+
+  it("is_source_stale_readonly 遵循当前生命、来源属性与墓碑规则，且不修改门控生命、墓碑、HUD 缓存或 LRU 顺序", function()
+    local gate = PresentationRules.new_event_gate({ maxEntries = 2 })
+    assert.is_true(gate.observe_hud("p1", { state = Config.PLAYER_STATE.ALIVE, lifeId = 10, serverTime = 1.00 }))
+    gate.observe_life("p2", 1)
+
+    -- 1. 更高来源生命与来源属性均只读校验：不推进 p1 生命，不刷新 p1 LRU（插入 p3 仍淘汰最旧的 p1）
+    assert.is_false(gate.is_source_stale_readonly({ type = "player_kill", killerId = "p1", killerLifeId = 11, victimId = "v5", lifeId = 20, serverTime = 1.02 }))
+    assert.are.equal(10, gate.get_life("p1"), "只读来源校验不得将门控生命从 10 推进到 11")
+    assert.is_true(gate.is_source_stale_readonly({ type = "player_kill", killerId = "p1", killerLifeId = 9, victimId = "v5", lifeId = 20, serverTime = 1.02 }))
+    assert.is_true(gate.is_source_stale_readonly({ type = "player_kill", killerId = "p1", killerLifeId = 11, victimId = "v5", lifeId = 20, serverTime = 1.02 }, { B_LifeId = 12 }))
+    assert.are.equal(10, gate.get_life("p1"), "只读校验读取更高来源属性 12 时也不得推进门控生命")
+    gate.observe_life("p3", 1)
+    assert.is_nil(gate.get_life("p1"), "只读校验不得刷新 p1 的 LRU 顺序")
+    assert.are.equal(1, gate.get_life("p2"))
+
+    -- 2. 显式离场墓碑：只读校验遵循离场时间与当前属性重入规则，且不移除墓碑或重建活跃条目
+    local tombGate = PresentationRules.new_event_gate()
+    tombGate.observe_life("p1", 10)
+    tombGate.evict("p1", 100.0)
+    assert.is_true(tombGate.is_source_stale_readonly({ type = "player_kill", killerId = "p1", killerLifeId = 11, victimId = "v5", lifeId = 20, serverTime = 99.5 }))
+    assert.is_false(tombGate.is_source_stale_readonly({ type = "player_kill", killerId = "p1", killerLifeId = 11, victimId = "v5", lifeId = 20, serverTime = 100.5 }))
+    assert.is_nil(tombGate.get_life("p1"), "可重入只读校验不得重建活跃条目")
+    assert.is_false(tombGate.record({ type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 11, serverTime = 99.5 }, 101.0),
+      "可重入只读校验不得清掉既有显式离场墓碑")
+    assert.is_false(tombGate.is_source_stale_readonly({ type = "player_kill", killerId = "p1", killerLifeId = 12, victimId = "v5", lifeId = 20, serverTime = 99.5 }, { B_LifeId = 12 }))
+    assert.is_true(tombGate.is_source_stale_readonly({ type = "player_kill", killerId = "p1", killerLifeId = 11, victimId = "v5", lifeId = 20, serverTime = 99.5 }, { B_LifeId = 12 }))
+    assert.is_nil(tombGate.get_life("p1"), "带当前属性的墓碑只读校验也不得提前写入门控")
+    -- 正常接受路径的 is_source_stale 仍照常推进
+    assert.is_false(tombGate.is_source_stale({ type = "player_kill", killerId = "p1", killerLifeId = 11, victimId = "v5", lifeId = 20, serverTime = 100.5 }))
+    assert.are.equal(11, tombGate.get_life("p1"))
+  end)
 end)

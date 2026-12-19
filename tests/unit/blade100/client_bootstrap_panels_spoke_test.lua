@@ -52,6 +52,7 @@ local function make_env(opts)
   local byName = {}
   local tips = {}
   local sounds = {}
+  local soundUnits = {}
   local sceneNodes = {}
   local attrSignals = {}
   local playerList = {}
@@ -163,6 +164,23 @@ local function make_env(opts)
           return { ModelVisible = false, Scale = nil, PivotTo = function() end }
         end
         local n = make_node(className, desc and desc.Name or className, desc)
+        if className == "SoundUnit" then
+          n.Ended = make_countable_signal()
+          n.Stopped = make_countable_signal()
+          n.plays = 0
+          n.stops = 0
+          n.volumeHistory = { desc and desc.Volume or nil }
+          n.Play = function() n.plays = n.plays + 1 end
+          n.Stop = function()
+            n.stops = n.stops + 1
+            n.Stopped:Fire()
+          end
+          n.SetVolume = function(_, volume)
+            n.Volume = volume
+            n.volumeHistory[#n.volumeHistory + 1] = volume
+          end
+          soundUnits[#soundUnits + 1] = n
+        end
         if desc and desc.Parent and desc.Parent.children then
           desc.Parent.children[#desc.Parent.children + 1] = n
         end
@@ -249,6 +267,7 @@ local function make_env(opts)
     byName = byName,
     tips = tips,
     sounds = sounds,
+    soundUnits = soundUnits,
     sceneNodes = sceneNodes,
     players = playerList,
     set_attr = function(key, value)
@@ -802,6 +821,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
     -- 迟到旧击杀者事件：p1(killerLifeId=1) 已在 lifeId=2，受害者 p2 仍在 lifeId=1
     local localSoundsBefore = #adapter:get_local_sounds()
+    local sounds2dBefore = #adapter:get_created_sounds_2d()
     fx.fxSignal:Fire({ events = {
       {
         type = "player_kill",
@@ -817,7 +837,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     -- 来源侧（新生命 p1）不挂旧三杀徽章、不触发击杀顿帧、不播多杀本地音频
     assert.is_nil(renderer.killCallouts.p1)
     assert.are.equal(0.0, renderer.hitstopEnd)
-    assert.are.equal(0, #renderer.fxPlayer.multiKillSoundUnits)
+    assert.are.equal(sounds2dBefore, #adapter:get_created_sounds_2d(), "来源侧旧生命多杀不得触发播报 2D 声道")
     assert.are.equal(0.0, renderer.fxPlayer.trauma)
     -- 受害者侧（当前生命 p2）当帧清理仍执行，且后续同代受击被阵亡门控拦截
     assert.is_nil(renderer.hitFlashes.p2)
@@ -1696,7 +1716,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
   end)
 
   it("RED_NAME_ENTER broadcasts exact high-priority wording and its distinct cue without routine tip replacement", function()
-    local VisualAssets = require("client.ui_kit.api").VisualAssets
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "observer" })
     ClientInit.start({ env = fx.env, isStudio = false })
 
@@ -1713,9 +1732,16 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_true(fx.byName.panel_fxBanner.Visible)
     assert.are.equal("红名", fx.byName.label_fxBannerTag.Text)
     assert.are.equal("红名降临：Alice 达成5连杀！", fx.byName.label_fxBanner.Text)
-    assert.are.equal(1, #fx.sounds)
-    assert.are.equal(VisualAssets.FX_ASSETS.red_name_enter.audioId, fx.sounds[1].audioId)
-    assert.are_not.equal(VisualAssets.FX_ASSETS.player_kill.audioId, fx.sounds[1].audioId)
+    assert.are.equal(0, #fx.sounds, "红名降临不再走无句柄 PlayLocalSound")
+    assert.are.equal(1, #fx.soundUnits)
+    local soundUnit = fx.soundUnits[1]
+    assert.are.equal("official://audio/5793", soundUnit.SoundId)
+    assert.are.equal("2D", soundUnit.SoundType)
+    assert.are.equal(100, soundUnit.Volume)
+    assert.are.equal(1, soundUnit.plays)
+    assert.are.equal(1, soundUnit.Ended:count())
+    assert.are.equal(1, soundUnit.Stopped:count())
+    assert.are_not.equal("official://audio/5331", soundUnit.SoundId)
 
     fx.fxSignal:Fire({ events = {
       { type = "player_kill", killerId = "observer", victimId = "routine", multiKillCount = 1 },
@@ -1732,6 +1758,41 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
       },
     } })
     assert.are.equal("红名降临：Alice 达成5连杀！", fx.byName.label_fxBanner.Text)
+  end)
+
+  it("反序五杀→红名降临时丢弃重复音频但 HUD 顶部红名横幅照常显示", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    ClientInit.start({ env = fx.env, isStudio = false })
+
+    fx.set_time(100.0)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", killerId = "p1", victimId = "red", multiKillCount = 5 },
+    } })
+    fx.frameSignal:Fire()
+    assert.are.equal(2, #fx.soundUnits, "五杀复合 cue 起播")
+    assert.are.equal("official://audio/7533", fx.soundUnits[1].SoundId)
+    assert.are.equal("official://audio/5793", fx.soundUnits[2].SoundId)
+
+    local beforeEnter = #fx.soundUnits
+    fx.set_time(100.1)
+    fx.fxSignal:Fire({ events = {
+      {
+        type = "red_name_enter",
+        userId = "p1",
+        nickname = "Alice",
+        killStreak = 5,
+        msg = "红名降临：Alice 达成5连杀！",
+      },
+    } })
+    fx.frameSignal:Fire()
+    assert.are.equal(beforeEnter, #fx.soundUnits, "反序重复红名降临音频须被去重")
+    assert.is_true(fx.byName.panel_fxBanner.Visible, "HUD 顶部红名横幅照常显示")
+    assert.are.equal("红名", fx.byName.label_fxBannerTag.Text)
+    assert.are.equal("红名降临：Alice 达成5连杀！", fx.byName.label_fxBanner.Text)
+    assert.are.equal(0, fx.soundUnits[1].stops)
+    assert.are.equal(0, fx.soundUnits[2].stops)
+    assert.is_false(fx.soundUnits[1].destroyed)
+    assert.is_false(fx.soundUnits[2].destroyed)
   end)
 
   it("synchronized Red Name attributes attach update and clean up 3D badges for self and nearby players", function()

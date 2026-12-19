@@ -172,7 +172,6 @@ VisualAssets.FX_ASSETS = {
     audioId = "official://audio/5150",
     duration = 1.8,
     volume = 100,
-    collisionDelaySec = 0.2,
   },
   held_item_used = {
     Snowball = {
@@ -254,6 +253,27 @@ VisualAssets.MULTI_KILL = {
     { bannerText = "三杀！", fontSize = 64, audio = { primaryAudioId = "official://audio/7532" }, cameraShakeMultiplier = 1.10 },
     { bannerText = "四杀！", fontSize = 68, audio = { primaryAudioId = "official://audio/7533" }, cameraShakeMultiplier = 1.15 },
     { bannerText = "五杀！", fontSize = 74, audio = { primaryAudioId = "official://audio/7533", secondaryAudioId = "official://audio/5793" }, cameraShakeMultiplier = 1.15 },
+  },
+}
+
+VisualAssets.ANNOUNCER = {
+  gapSec = 0.10,
+  releaseSec = 0.06,
+  watchdogPadSec = 0.50,
+  dedupWindowSec = 1.5,
+  -- 固定资产规则（模块加载期读取，不支持运行期热切换）：仅对本地 5+ 杀与红名降临共用的 5793 去重
+  dedupAudioId = "official://audio/5793",
+  dedupMinMultiKillCount = 5,
+  ttlSec = {
+    multi_kill = 1.5,
+    red_name_enter = 2.5,
+    red_name_shutdown = 3.0,
+  },
+  -- 仲裁不变式：仅全房事件可抢占或跳过 gapSec，全房作用域始终高于本地多杀，默认对齐 HUD 110 > 100 > 50
+  priority = {
+    red_name_shutdown = 110,
+    red_name_enter = 100,
+    multi_kill = 50,
   },
 }
 

@@ -3,6 +3,41 @@ local MemoryWorldFxAdapter = {}
 local TWO_PI = math.pi * 2.0
 local atan2 = math.atan2 or math.atan
 
+local function make_countable_signal()
+  local listeners = {}
+  local sig = {}
+  function sig:Connect(fn)
+    local entry = { fn = fn, active = true }
+    listeners[#listeners + 1] = entry
+    return {
+      Disconnect = function()
+        entry.active = false
+      end,
+    }
+  end
+  function sig:Fire(...)
+    local snap = {}
+    for i = 1, #listeners do
+      snap[i] = listeners[i]
+    end
+    for i = 1, #snap do
+      if snap[i].active then
+        snap[i].fn(...)
+      end
+    end
+  end
+  function sig:count()
+    local c = 0
+    for i = 1, #listeners do
+      if listeners[i].active then
+        c = c + 1
+      end
+    end
+    return c
+  end
+  return sig
+end
+
 local function acquire_slot_map(slotMapPool)
   local n = #slotMapPool
   if n > 0 then
@@ -104,11 +139,106 @@ function MemoryWorldFxAdapter.new(opts)
   local stoppedSounds = {}
   local destroyedUnits = {}
   local cameraShakes = {}
+  local managedSounds = {}
   local disposed = false
 
   local world = {}
   local visuals = {}
   local fx = {}
+
+  local function disconnect_managed_sound(rec)
+    local conns = rec.conns
+    if conns == nil then
+      return
+    end
+    rec.conns = nil
+    for i = 1, #conns do
+      local conn = conns[i]
+      if conn ~= nil and conn.Disconnect ~= nil then
+        conn.Disconnect()
+      end
+    end
+  end
+
+  local function settle_managed_sound(rec)
+    if rec.settled then
+      return
+    end
+    rec.settled = true
+    disconnect_managed_sound(rec)
+    local onComplete = rec.onComplete
+    local hasArg = rec.hasOnCompleteArg
+    local arg = rec.onCompleteArg
+    rec.onComplete = nil
+    rec.hasOnCompleteArg = false
+    rec.onCompleteArg = nil
+    if onComplete ~= nil then
+      if hasArg then
+        onComplete(arg)
+      else
+        onComplete()
+      end
+    end
+  end
+
+  local function detach_managed_sound(rec)
+    if rec.settled then
+      rec.hasOnCompleteArg = false
+      rec.onCompleteArg = nil
+      disconnect_managed_sound(rec)
+      return
+    end
+    rec.settled = true
+    rec.onComplete = nil
+    rec.hasOnCompleteArg = false
+    rec.onCompleteArg = nil
+    disconnect_managed_sound(rec)
+  end
+
+  local function attach_managed_sound(created, volume, soundOpts)
+    local ended = make_countable_signal()
+    local stopped = make_countable_signal()
+    created.stopped = false
+    created.destroyed = false
+    created.Ended = ended
+    created.Stopped = stopped
+    created.volumeHistory = { volume }
+    created.SetVolume = function(selfUnit, nextVolume)
+      selfUnit.volume = nextVolume
+      selfUnit.volumeHistory[#selfUnit.volumeHistory + 1] = nextVolume
+      return true
+    end
+    created.Stop = function(selfUnit)
+      selfUnit.stopped = true
+    end
+    created.Destroy = function(selfUnit)
+      selfUnit.alive = false
+      selfUnit.destroyed = true
+    end
+    local onComplete = type(soundOpts) == "table" and soundOpts.onComplete or nil
+    local onCompleteFn = (type(onComplete) == "function") and onComplete or nil
+    local hasOnCompleteArg = (onCompleteFn ~= nil and type(soundOpts) == "table" and soundOpts.onCompleteArg ~= nil)
+    local onCompleteArg = nil
+    if hasOnCompleteArg then
+      onCompleteArg = soundOpts.onCompleteArg
+    end
+    local rec = {
+      conns = {},
+      settled = false,
+      onComplete = onCompleteFn,
+      hasOnCompleteArg = hasOnCompleteArg,
+      onCompleteArg = onCompleteArg,
+    }
+    managedSounds[created] = rec
+    if rec.onComplete ~= nil then
+      rec.conns[#rec.conns + 1] = ended:Connect(function()
+        settle_managed_sound(rec)
+      end)
+      rec.conns[#rec.conns + 1] = stopped:Connect(function()
+        settle_managed_sound(rec)
+      end)
+    end
+  end
 
   function world.get_server_time()
     if getServerTimeFn then
@@ -493,6 +623,9 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   function fx.play_effect(effectId, x, y, z, effectOpts)
+    if disposed then
+      return nil
+    end
     local created = {
       id = #createdEffects + 1,
       kind = "effect",
@@ -512,7 +645,10 @@ function MemoryWorldFxAdapter.new(opts)
     return created
   end
 
-  function fx.play_sound_3d(unit, audioId, x, y, z, volume, speed)
+  function fx.play_sound_3d(unit, audioId, x, y, z, volume, speed, soundOpts)
+    if disposed then
+      return nil
+    end
     if unit ~= nil then
       unit.x = x
       unit.y = y
@@ -532,6 +668,9 @@ function MemoryWorldFxAdapter.new(opts)
       }
       return unit
     end
+    if not audioId or audioId == "" then
+      return nil
+    end
     local created = {
       id = #createdSounds3d + 1,
       kind = "sound_3d",
@@ -545,25 +684,29 @@ function MemoryWorldFxAdapter.new(opts)
       replays = 0,
       time = world.get_server_time(),
     }
+    if type(soundOpts) == "table" then
+      attach_managed_sound(created, volume, soundOpts)
+    end
     createdSounds3d[#createdSounds3d + 1] = created
     return created
   end
 
-  if opts.disable_sound_2d ~= true then
-    function fx.spawn_sound_2d(audioId, volume, speed)
-      local created = {
-        id = #createdSounds2d + 1,
-        kind = "sound_2d",
-        audioId = audioId,
-        volume = volume,
-        speed = speed,
-        alive = true,
-        stopped = false,
-        time = world.get_server_time(),
-      }
-      createdSounds2d[#createdSounds2d + 1] = created
-      return created
+  function fx.spawn_sound_2d(audioId, volume, speed, soundOpts)
+    if disposed or not audioId or audioId == "" then
+      return nil
     end
+    local created = {
+      id = #createdSounds2d + 1,
+      kind = "sound_2d",
+      audioId = audioId,
+      volume = volume,
+      speed = speed,
+      alive = true,
+      time = world.get_server_time(),
+    }
+    attach_managed_sound(created, volume, soundOpts)
+    createdSounds2d[#createdSounds2d + 1] = created
+    return created
   end
 
   function fx.play_local_sound(audioId, volume, speed)
@@ -578,9 +721,43 @@ function MemoryWorldFxAdapter.new(opts)
 
   function fx.stop_sound(unit)
     if unit ~= nil then
+      local rec = managedSounds[unit]
+      if rec ~= nil then
+        detach_managed_sound(rec)
+      end
       unit.stopped = true
       stoppedSounds[#stoppedSounds + 1] = unit
+      if unit.Stopped ~= nil then
+        unit.Stopped:Fire()
+      end
     end
+  end
+
+  function fx.set_sound_volume(unit, volume)
+    if unit == nil then
+      return false
+    end
+    local okGet, setVolumeFn = pcall(function()
+      return unit.SetVolume
+    end)
+    if okGet and type(setVolumeFn) == "function" then
+      local ok, res = pcall(setVolumeFn, unit, volume)
+      if ok and res ~= false then
+        return true
+      end
+    end
+    if not pcall(function() unit.volume = volume end) then
+      return false
+    end
+    pcall(function()
+      local history = unit.volumeHistory
+      if history == nil then
+        history = {}
+        unit.volumeHistory = history
+      end
+      history[#history + 1] = volume
+    end)
+    return true
   end
 
   function fx.set_effect_visible(unit, visible)
@@ -596,7 +773,15 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   function fx.destroy_unit(unit)
-    if unit ~= nil and not unit.destroyed then
+    if unit == nil then
+      return
+    end
+    local rec = managedSounds[unit]
+    if rec ~= nil then
+      managedSounds[unit] = nil
+      detach_managed_sound(rec)
+    end
+    if not unit.destroyed then
       unit.alive = false
       unit.destroyed = true
       destroyedUnits[#destroyedUnits + 1] = unit
@@ -622,6 +807,15 @@ function MemoryWorldFxAdapter.new(opts)
 
   function adapter.destroy()
     disposed = true
+    local sounds = managedSounds
+    managedSounds = {}
+    for unit, rec in pairs(sounds) do
+      detach_managed_sound(rec)
+      if not unit.stopped then
+        fx.stop_sound(unit)
+      end
+      fx.destroy_unit(unit)
+    end
     for i = 1, #createdEffects do
       fx.destroy_unit(createdEffects[i])
     end
