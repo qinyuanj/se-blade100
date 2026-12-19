@@ -166,19 +166,31 @@ function MemoryWorldFxAdapter.new(opts)
     rec.settled = true
     disconnect_sound_2d(rec)
     local onComplete = rec.onComplete
+    local hasArg = rec.hasOnCompleteArg
+    local arg = rec.onCompleteArg
     rec.onComplete = nil
+    rec.hasOnCompleteArg = false
+    rec.onCompleteArg = nil
     if onComplete ~= nil then
-      onComplete(rec.onCompleteArg)
+      if hasArg then
+        onComplete(arg)
+      else
+        onComplete()
+      end
     end
   end
 
   local function detach_sound_2d(rec)
     if rec.settled then
+      rec.hasOnCompleteArg = false
+      rec.onCompleteArg = nil
       disconnect_sound_2d(rec)
       return
     end
     rec.settled = true
     rec.onComplete = nil
+    rec.hasOnCompleteArg = false
+    rec.onCompleteArg = nil
     disconnect_sound_2d(rec)
   end
 
@@ -622,11 +634,18 @@ function MemoryWorldFxAdapter.new(opts)
       selfUnit.destroyed = true
     end
     local onComplete = soundOpts and soundOpts.onComplete or nil
+    local onCompleteFn = (type(onComplete) == "function") and onComplete or nil
+    local hasOnCompleteArg = (onCompleteFn ~= nil and soundOpts ~= nil and soundOpts.onCompleteArg ~= nil)
+    local onCompleteArg = nil
+    if hasOnCompleteArg then
+      onCompleteArg = soundOpts.onCompleteArg
+    end
     local rec = {
       conns = {},
       settled = false,
-      onComplete = (type(onComplete) == "function") and onComplete or nil,
-      onCompleteArg = soundOpts and soundOpts.onCompleteArg or nil,
+      onComplete = onCompleteFn,
+      hasOnCompleteArg = hasOnCompleteArg,
+      onCompleteArg = onCompleteArg,
     }
     managedSounds2d[created] = rec
     if rec.onComplete ~= nil then
