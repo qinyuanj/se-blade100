@@ -357,6 +357,7 @@ end
 
 function PresentationRules.extract_state_flags(attrs, now, out)
   local f = out or {}
+  f.hudDeadSampledAt = nil
   if type(attrs) ~= "table" then
     f.known = false
     f.alive = false
@@ -420,6 +421,7 @@ end
 
 function PresentationRules.extract_state_flags_from_hud(hudStats, out)
   local f = out or {}
+  f.hudDeadSampledAt = nil
   if type(hudStats) ~= "table" then
     f.known = false
     f.alive = false
@@ -1173,6 +1175,7 @@ function PresentationRules.new_event_gate(opts)
     if flags.dead then
       if type(now) == "number" and entry.deathUntil > now and (attrLife == nil or entry.pendingLife == nil or entry.pendingLife == attrLife) then
         entry.sawDead = true
+        flags.hudDeadSampledAt = nil
       end
       return flags
     end
@@ -1249,6 +1252,8 @@ function PresentationRules.new_event_gate(opts)
           flags.known = true
           flags.dead = true
           flags.lifeId = hudLife
+          -- 仅最终由 HUD DEAD 回退得到的阵亡携带权威采样时刻，供调用方判断其是否早于复活。
+          flags.hudDeadSampledAt = hud.sampledAt
         elseif hudState == STATE_ALIVE or hudState == Config.PLAYER_STATE.RESPAWNING then
           flags.known = true
           flags.alive = (hudState == STATE_ALIVE)

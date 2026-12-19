@@ -928,4 +928,46 @@ describe("PresentationRules 单一事实源（全通道、菲涅尔级联层、�
     assert.is_true(live2.record({ type = "player_hit", victimId = "ghost2", attackerId = "p2", lifeId = 3 }, 200.0, { B_LifeId = 3, B_State = Config.PLAYER_STATE.ALIVE }))
     assert.are.equal(3, live2.get_life("ghost2"))
   end)
+
+  it("resolve_state_flags 仅在最终 HUD DEAD 回退时携带 hudDeadSampledAt，scratch 复用及属性/事件覆写不泄漏时刻", function()
+    local gate = PresentationRules.new_event_gate()
+    local scratch = {}
+    assert.is_true(gate.observe_hud("local", {
+      state = Config.PLAYER_STATE.DEAD,
+      lifeId = 0,
+      serverTime = 1.00,
+    }))
+    -- 1. 仅 HUD DEAD 回退生效时携带权威采样时刻 1.00
+    local fHud = gate.resolve_state_flags("local", {}, 1.02, scratch)
+    assert.is_true(fHud.dead)
+    assert.are.equal(1.00, fHud.hudDeadSampledAt)
+
+    -- 2. 复用同一 scratch 读取原始无时刻 DEAD 属性时必须清空 hudDeadSampledAt
+    local fRawDead = gate.resolve_state_flags("local", { B_State = Config.PLAYER_STATE.DEAD }, 1.03, scratch)
+    assert.is_true(fRawDead.dead)
+    assert.is_nil(fRawDead.hudDeadSampledAt)
+
+    -- 3. 复用同一 scratch 再次命中 HUD DEAD 后，被新生命无编号 player_kill(deathUntil) 支撑时不得保留旧 HUD 采样时刻
+    assert.is_true(gate.record({ type = "player_respawn", userId = "local", serverTime = 1.01 }, 1.01, {}))
+    local fHudAgain = gate.resolve_state_flags("local", {}, 1.04, scratch)
+    assert.is_true(fHudAgain.dead)
+    assert.are.equal(1.00, fHudAgain.hudDeadSampledAt)
+    assert.is_true(gate.record({ type = "player_kill", victimId = "local", killerId = "enemy", serverTime = 1.06 }, 1.06, {}))
+    local fNewKill = gate.resolve_state_flags("local", {}, 1.07, scratch)
+    assert.is_true(fNewKill.dead)
+    assert.is_nil(fNewKill.hudDeadSampledAt, "新生命 pending deathUntil 生效时不得沿用旧 HUD DEAD 采样时刻")
+
+    -- 4. 复用同一 scratch 读取带编号当前阵亡属性或 extract_state_flags_from_hud 时必须清空 hudDeadSampledAt
+    local g2 = PresentationRules.new_event_gate()
+    assert.is_true(g2.observe_hud("local", { state = Config.PLAYER_STATE.DEAD, serverTime = 1.00 }))
+    local fHud2 = g2.resolve_state_flags("local", {}, 1.02, scratch)
+    assert.are.equal(1.00, fHud2.hudDeadSampledAt)
+    local fNumDead = g2.resolve_state_flags("local", { B_State = Config.PLAYER_STATE.DEAD, B_LifeId = 11 }, 1.05, scratch)
+    assert.is_true(fNumDead.dead)
+    assert.are.equal(11, fNumDead.lifeId)
+    assert.is_nil(fNumDead.hudDeadSampledAt)
+    local fFromHud = PresentationRules.extract_state_flags_from_hud({ state = Config.PLAYER_STATE.DEAD, serverTime = 1.00 }, scratch)
+    assert.is_true(fFromHud.dead)
+    assert.is_nil(fFromHud.hudDeadSampledAt)
+  end)
 end)

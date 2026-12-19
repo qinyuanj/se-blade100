@@ -182,6 +182,8 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
   self.staleDeadLifeId = nil
+  self.staleLifeCeiling = nil
+  self.postRespawnDead = false
   self.lastRespawnServerTime = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
@@ -258,22 +260,49 @@ function AnnouncerQueue:_is_within_dedup_window(completedAt, now)
 end
 
 function AnnouncerQueue:is_stale_local_life(lifeId)
-  local observed = self.observedLifeId
-  if lifeId == nil or observed == nil then
+  if lifeId == nil then
     return false
   end
-  if self.awaitingPostRespawnLifeId then
-    return lifeId <= observed
+  local observed = self.observedLifeId
+  if observed ~= nil then
+    if self.awaitingPostRespawnLifeId then
+      return lifeId <= observed
+    end
+    return lifeId < observed
   end
-  return lifeId < observed
+  return self.staleLifeCeiling ~= nil and lifeId <= self.staleLifeCeiling
 end
 
 function AnnouncerQueue:is_stale_local_evidence(lifeId, serverTime)
   if lifeId ~= nil then
-    return self:is_stale_local_life(lifeId)
+    if self:is_stale_local_life(lifeId) then
+      return true
+    end
+    -- 已有权威生命基线时，以编号单调性为权威，不再被旧时刻反向否决。
+    if self.observedLifeId ~= nil then
+      return false
+    end
   end
   local t = to_authoritative_time(serverTime)
-  return t ~= nil and self.lastRespawnServerTime ~= nil and t < self.lastRespawnServerTime
+  -- 无编号或尚无生命基线时仅信正的服务端时刻，不从本地接收时刻推断。
+  if t == nil or t <= 0 then
+    return false
+  end
+  return self.lastRespawnServerTime ~= nil and t < self.lastRespawnServerTime
+end
+
+function AnnouncerQueue:note_stale_local_life(lifeId)
+  if lifeId == nil or self.observedLifeId ~= nil then
+    return
+  end
+  if self.staleLifeCeiling == nil or lifeId > self.staleLifeCeiling then
+    self.staleLifeCeiling = lifeId
+  end
+  if not self.postRespawnDead
+    and (self.staleDeadLifeId == nil or lifeId > self.staleDeadLifeId)
+  then
+    self.staleDeadLifeId = lifeId
+  end
 end
 
 function AnnouncerQueue:sync_local_life(lifeId, now, syncMode, respawnServerTime)
@@ -281,6 +310,7 @@ function AnnouncerQueue:sync_local_life(lifeId, now, syncMode, respawnServerTime
   local isLifelessRespawn = (syncMode == "respawn_lifeless")
   local respawnTime = (isNumberedRespawn or isLifelessRespawn) and to_authoritative_time(respawnServerTime) or nil
   if respawnTime ~= nil
+    and respawnTime > 0
     and not (isNumberedRespawn and self:is_stale_local_life(lifeId))
     and (self.lastRespawnServerTime == nil or respawnTime > self.lastRespawnServerTime)
   then
@@ -288,20 +318,28 @@ function AnnouncerQueue:sync_local_life(lifeId, now, syncMode, respawnServerTime
   end
   if lifeId ~= nil then
     local previousLifeId = self.observedLifeId
-    if previousLifeId ~= nil and lifeId <= previousLifeId then
+    local floorLife = previousLifeId
+    if self.staleLifeCeiling ~= nil and (floorLife == nil or self.staleLifeCeiling > floorLife) then
+      floorLife = self.staleLifeCeiling
+    end
+    if floorLife ~= nil and lifeId <= floorLife then
       if not isLifelessRespawn then
         return false
       end
       self.awaitingPostRespawnLifeId = true
-      self.staleDeadLifeId = self.observedLifeId
+      self.postRespawnDead = false
+      self.staleDeadLifeId = floorLife
     else
       self.observedLifeId = lifeId
+      self.staleLifeCeiling = nil
       if isLifelessRespawn then
         self.awaitingPostRespawnLifeId = (previousLifeId == nil)
+        self.postRespawnDead = false
         self.staleDeadLifeId = self.awaitingPostRespawnLifeId and self.observedLifeId or nil
       else
         local awaiting = self.awaitingPostRespawnLifeId
         self.awaitingPostRespawnLifeId = false
+        self.postRespawnDead = false
         self.staleDeadLifeId = nil
         -- 首次获知生命编号或无编号复活后首次观测新编号不重复重置，带编号复活除外。
         if not isNumberedRespawn and (previousLifeId == nil or awaiting) then
@@ -311,7 +349,12 @@ function AnnouncerQueue:sync_local_life(lifeId, now, syncMode, respawnServerTime
     end
   elseif isLifelessRespawn then
     self.awaitingPostRespawnLifeId = true
-    self.staleDeadLifeId = self.observedLifeId
+    self.postRespawnDead = false
+    local floorLife = self.observedLifeId
+    if self.staleLifeCeiling ~= nil and (floorLife == nil or self.staleLifeCeiling > floorLife) then
+      floorLife = self.staleLifeCeiling
+    end
+    self.staleDeadLifeId = floorLife
   else
     return false
   end
@@ -924,12 +967,16 @@ end
 
 function AnnouncerQueue:on_local_death(now, lifeId, serverTime)
   if self:is_stale_local_evidence(lifeId, serverTime) then
+    if lifeId ~= nil then
+      self:note_stale_local_life(lifeId)
+    end
     return false
   end
   if lifeId ~= nil then
     self:sync_local_life(lifeId, now, nil)
   end
   -- 新接受的本地阵亡（含无编号）解除旧命阵亡忽略窗口并立即取消本地待播。
+  self.postRespawnDead = true
   self.staleDeadLifeId = nil
   return self:cancel_local_pending(now)
 end
@@ -1229,6 +1276,8 @@ function AnnouncerQueue:destroy()
   self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
   self.staleDeadLifeId = nil
+  self.staleLifeCeiling = nil
+  self.postRespawnDead = false
   self.lastRespawnServerTime = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
