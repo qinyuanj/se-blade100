@@ -6220,14 +6220,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1, #fxNoPos.localSounds)
     ClientInit.Destroy()
   end)
-  it("2D 与无句柄降级都不可用时，播报退回 3D 定位声道并保留同归于尽 5331+5150", function()
-    -- 评审复现：2D CreateUnit 失败 + PlayLocalSound 抛错 + 3D 可用
-    local fx = start_multi_kill_client({
-      failSound2d = true,
-      onPlayLocalSound = function()
-        error("simulated local sound failure")
-      end,
-    })
+  it("2D 不可用时播报按本地位置走受管 3D 声道并保留同归于尽 5331+5150", function()
+    local fx = start_multi_kill_client({ failSound2d = true })
     fx.at(1.0)
     fx.emit_kill(2)
     local fallback = new_sound_units(fx.units, 1)
@@ -6235,7 +6229,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/7531", fallback[1]._raw.props.SoundId)
     assert.are.equal("3D", fallback[1]._raw.props.SoundType)
     assert.are.equal(1, fallback[1]._raw.plays)
-    assert.are.equal(0, #fx.localSounds, "PlayLocalSound 抛错后不得记为无句柄降级成功")
+    assert.are.equal(0, #fx.localSounds)
     local pos = fallback[1]._raw.positions[1]
     assert.is_not_nil(pos)
     assert.is_near(0.0, pos.x, 1e-6)
@@ -6243,12 +6237,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(0.0, pos.z, 1e-6)
     ClientInit.Destroy()
 
-    local mutual = start_multi_kill_client({
-      failSound2d = true,
-      onPlayLocalSound = function()
-        error("simulated local sound failure")
-      end,
-    })
+    local mutual = start_multi_kill_client({ failSound2d = true })
     mutual.at(2.0)
     mutual.emit_events({
       {
@@ -6265,6 +6254,30 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/5150", sounds[2]._raw.props.SoundId)
     assert.are.equal("3D", sounds[2]._raw.props.SoundType)
     assert.are.equal(0, #mutual.localSounds)
+    ClientInit.Destroy()
+
+    -- 无句柄降级真实失败覆盖：2D 与 3D 均不可用且 PlayLocalSound 抛错时不虚构在播项，恢复后立即正常起播
+    local failLocal = true
+    local localSoundCalls = 0
+    local fxHandlelessFail = start_multi_kill_client({
+      failSound2d = true,
+      failSound3d = true,
+      onPlayLocalSound = function()
+        localSoundCalls = localSoundCalls + 1
+        if failLocal then
+          error("simulated local sound failure")
+        end
+      end,
+    })
+    fxHandlelessFail.at(1.0)
+    fxHandlelessFail.emit_kill(2)
+    assert.are.equal(1, localSoundCalls, "2D/3D 均不可用时须实际调用无句柄 PlayLocalSound")
+    assert.are.equal(0, #fxHandlelessFail.localSounds, "PlayLocalSound 抛错后不得记为无句柄降级成功")
+    failLocal = false
+    fxHandlelessFail.at(1.02)
+    fxHandlelessFail.emit_kill(3)
+    assert.are.equal(1, #fxHandlelessFail.localSounds, "无句柄降级失败不得虚构在播项，恢复后须立即可播")
+    assert.are.equal("official://audio/7532", fxHandlelessFail.localSounds[1].audioId)
     ClientInit.Destroy()
   end)
 
