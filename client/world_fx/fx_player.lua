@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local PresentationRules = require("common.protocol.api").PresentationRules
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local CombatJuice2D = require("client.ui_kit.api").CombatJuice2D
 
@@ -55,7 +56,14 @@ local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y
 local TELEPORT_ITEM_ID = Config.HELD_ITEM.TELEPORT
 local SNOWBALL_ITEM_ID = Config.HELD_ITEM.SNOWBALL
 local FLASHBANG_ITEM_ID = Config.HELD_ITEM.FLASHBANG
+local INVULNERABLE_SHIELD_ITEM_ID = Config.HELD_ITEM.INVULNERABLE_SHIELD
 local VICTIM_HIT_OFFSET = 0.45
+local extract_state_flags = PresentationRules.extract_state_flags
+local is_cue_blocked = PresentationRules.is_cue_blocked
+local is_followed_fx_purged = PresentationRules.is_followed_fx_purged
+local resolve_followed_fx_tag = PresentationRules.resolve_followed_fx_tag
+local DEAD_PURGE_FLAGS = { known = true, alive = false, dead = true }
+local INVULNERABLE_PURGE_FLAGS = { known = true, alive = true, dead = false, invulnerable = true }
 
 local SHAKE_TYPE_BY_KIND = {
   player_kill = "ROTATE",
@@ -147,6 +155,7 @@ function FxPlayer.new(worldFx)
   self.lastTraumaTime = nil
   self.lastShakeTriggerAt = -1e9
   self.lastShakeKind = nil
+  self._flagScratch = {}
 
   return self
 end
@@ -157,6 +166,51 @@ function FxPlayer:_get_local_id()
     return getUid()
   end
   return nil
+end
+
+function FxPlayer:_get_player_attrs(userId)
+  if userId == nil then
+    return nil
+  end
+  local world = self._world
+  local getPlayerAttrs = world.get_player_attrs
+  if getPlayerAttrs then
+    local attrs = getPlayerAttrs(userId)
+    if attrs ~= nil then
+      return attrs
+    end
+  end
+  local localId = self:_get_local_id()
+  if localId ~= nil and userId == localId and world.get_local_char_attrs then
+    local localAttrs = world.get_local_char_attrs()
+    if type(localAttrs) == "table" and next(localAttrs) ~= nil then
+      return localAttrs
+    end
+  end
+  return nil
+end
+
+function FxPlayer:_purge_followed_fx_in_pool(pool, targetUserId, triggerFlags)
+  if not pool or #pool == 0 then
+    return
+  end
+  local i = 1
+  while i <= #pool do
+    local slot = pool[i]
+    if slot ~= nil and slot.targetUserId == targetUserId and is_followed_fx_purged(slot.fxTag, triggerFlags) then
+      self:_drop_effect_slot(pool, i)
+    else
+      i = i + 1
+    end
+  end
+end
+
+function FxPlayer:_purge_followed_fx_for_trigger(targetUserId, triggerFlags)
+  if targetUserId == nil then
+    return
+  end
+  self:_purge_followed_fx_in_pool(self.localEffectPool, targetUserId, triggerFlags)
+  self:_purge_followed_fx_in_pool(self.generalEffectPool, targetUserId, triggerFlags)
 end
 
 function FxPlayer:_get_now()
@@ -483,15 +537,24 @@ function FxPlayer:_sweep_effect_pool(pool, now, localId, lx, lz)
       drop = true
     elseif aliveFn and not aliveFn(slot.unit) then
       drop = true
-    elseif slot.targetUserId ~= nil and getPlayerPos ~= nil then
-      local px, _, pz = getPlayerPos(slot.targetUserId)
-      if px ~= nil and pz ~= nil then
-        slot.hadTargetPosition = true
-        if slot.targetUserId ~= localId and not self:_in_view(px, pz, lx, lz) then
+    elseif slot.targetUserId ~= nil then
+      local targetAttrs = self:_get_player_attrs(slot.targetUserId)
+      if targetAttrs ~= nil then
+        local flags = extract_state_flags(targetAttrs, now, self._flagScratch)
+        if is_followed_fx_purged(slot.fxTag, flags) then
           drop = true
         end
-      elseif slot.hadTargetPosition then
-        drop = true
+      end
+      if not drop and getPlayerPos ~= nil then
+        local px, _, pz = getPlayerPos(slot.targetUserId)
+        if px ~= nil and pz ~= nil then
+          slot.hadTargetPosition = true
+          if slot.targetUserId ~= localId and not self:_in_view(px, pz, lx, lz) then
+            drop = true
+          end
+        elseif slot.hadTargetPosition then
+          drop = true
+        end
       end
     end
     if drop then
@@ -549,6 +612,16 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   local py = y ~= nil and y or SPAWN_DEFAULT_Y
   local pz = z ~= nil and z or 0.0
   local targetUserId = opts and opts.targetUserId or nil
+  local fxTag = opts and opts.fxTag or nil
+  if targetUserId ~= nil then
+    local targetAttrs = self:_get_player_attrs(targetUserId)
+    if targetAttrs ~= nil then
+      local targetFlags = extract_state_flags(targetAttrs, t, self._flagScratch)
+      if is_followed_fx_purged(fxTag, targetFlags) then
+        return nil
+      end
+    end
+  end
 
   local localId = self:_get_local_id()
   local lx, _, lz = nil, nil, nil
@@ -606,6 +679,7 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
     victim.importance = imp
     victim.seq = seq
     victim.targetUserId = targetUserId
+    victim.fxTag = fxTag
     victim.hadTargetPosition = hadTargetPos
     return victim
   end
@@ -616,6 +690,7 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
     importance = imp,
     seq = seq,
     targetUserId = targetUserId,
+    fxTag = fxTag,
     hadTargetPosition = hadTargetPos,
   }
   pool[#pool + 1] = slot
@@ -817,6 +892,13 @@ function FxPlayer:_handle_player_hit(ev, now)
   local cfg = FX_ASSETS.player_hit
   if not cfg then
     return
+  end
+  if ev.victimId ~= nil then
+    local victimAttrs = self:_get_player_attrs(ev.victimId)
+    local victimFlags = extract_state_flags(victimAttrs, now, self._flagScratch)
+    if is_cue_blocked("player_hit", victimFlags) then
+      return
+    end
   end
   local localId = self:_get_local_id()
 
@@ -1049,8 +1131,19 @@ function FxPlayer:_handle_held_item_used(ev, now)
   if not itemCfg then
     return
   end
+  if ev.casterId ~= nil then
+    local casterAttrs = self:_get_player_attrs(ev.casterId)
+    local casterFlags = extract_state_flags(casterAttrs, now, self._flagScratch)
+    if is_cue_blocked("held_item_used", casterFlags) then
+      return
+    end
+    if ev.itemId == INVULNERABLE_SHIELD_ITEM_ID then
+      self:_purge_followed_fx_for_trigger(ev.casterId, INVULNERABLE_PURGE_FLAGS)
+    end
+  end
   local localId = self:_get_local_id()
   local isSelf = (localId ~= nil and ev.casterId == localId)
+  local fxTag = resolve_followed_fx_tag("held_item_used", ev.itemId)
 
   if ev.itemId == TELEPORT_ITEM_ID then
     local fx = ev.fromX ~= nil and ev.fromX or ev.x
@@ -1060,7 +1153,7 @@ function FxPlayer:_handle_held_item_used(ev, now)
     local tz = ev.toZ ~= nil and ev.toZ or ev.z
     local ty = ev.toY ~= nil and ev.toY or fy
     local arriveFollowOpts = (ev.casterId ~= nil and itemCfg.arriveFollow ~= nil)
-      and { targetUserId = ev.casterId, follow = itemCfg.arriveFollow }
+      and { targetUserId = ev.casterId, follow = itemCfg.arriveFollow, fxTag = fxTag }
       or nil
 
     if isSelf then
@@ -1132,7 +1225,7 @@ function FxPlayer:_handle_held_item_used(ev, now)
   end
 
   local followOpts = (ev.casterId ~= nil and itemCfg.follow ~= nil)
-    and { targetUserId = ev.casterId, follow = itemCfg.follow }
+    and { targetUserId = ev.casterId, follow = itemCfg.follow, fxTag = fxTag }
     or nil
 
   if isSelf then
@@ -1167,12 +1260,20 @@ function FxPlayer:_handle_control_applied(ev, now)
   if not itemCfg or not itemCfg.effectId then
     return
   end
+  if ev.targetId ~= nil then
+    local targetAttrs = self:_get_player_attrs(ev.targetId)
+    local targetFlags = extract_state_flags(targetAttrs, now, self._flagScratch)
+    if is_cue_blocked("control_applied", targetFlags) then
+      return
+    end
+  end
 
   local localId = self:_get_local_id()
   local isLocalTarget = (localId ~= nil and ev.targetId == localId)
   local isLocalCaster = (localId ~= nil and ev.casterId == localId)
+  local fxTag = resolve_followed_fx_tag("control_applied", ev.controlKind)
   local followOpts = (ev.targetId ~= nil and itemCfg.follow ~= nil)
-    and { targetUserId = ev.targetId, follow = itemCfg.follow }
+    and { targetUserId = ev.targetId, follow = itemCfg.follow, fxTag = fxTag }
     or nil
 
   if isLocalTarget then
@@ -1384,6 +1485,9 @@ function FxPlayer:handle_event(ev)
   end
 
   if kind == "player_kill" then
+    if ev.victimId ~= nil then
+      self:_purge_followed_fx_for_trigger(ev.victimId, DEAD_PURGE_FLAGS)
+    end
     local cfg = FX_ASSETS.player_kill
     if cfg then
       local effectId = (ev.isMutualKill == true and cfg.mutualKillEffectId) or cfg.effectId

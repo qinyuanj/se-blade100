@@ -60,6 +60,7 @@ function MemoryWorldFxAdapter.new(opts)
   local getLocalPositionFn = opts.get_local_position
   local getPlayerPositionFn = opts.get_player_position
   local getLocalCharAttrsFn = opts.get_local_char_attrs
+  local getPlayerAttrsFn = opts.get_player_attrs
   local getPlayerRenderInputsFn = opts.get_player_render_inputs
   local getLeaderViewParamsFn = opts.get_leader_view_params
 
@@ -155,6 +156,25 @@ function MemoryWorldFxAdapter.new(opts)
       return getLocalCharAttrsFn()
     end
     return localCharAttrs
+  end
+
+  function world.get_player_attrs(userId)
+    if getPlayerAttrsFn then
+      return getPlayerAttrsFn(userId)
+    end
+    if userId == nil then
+      return nil
+    end
+    for i = 1, #snapshots do
+      local snap = snapshots[i]
+      if snap and snap.userId == userId then
+        return snap.attrs
+      end
+    end
+    if localUserId ~= nil and userId == localUserId and next(localCharAttrs) ~= nil then
+      return localCharAttrs
+    end
+    return nil
   end
 
   function world.get_player_render_inputs(lx, lz)

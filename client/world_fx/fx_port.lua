@@ -1,3 +1,4 @@
+local PresentationRules = require("common.protocol.api").PresentationRules
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local Common = require("client.world_fx.adapter_common")
 
@@ -30,6 +31,7 @@ function FxPort.create(ctx, worldBridge)
   local followedByKey = {}
   local nextWorldFxSeq = 0
   local invalidateScratch = {}
+  local fxFlagScratch = {}
 
   local function release_managed_effect(rec)
     if rec.disposed then
@@ -117,6 +119,7 @@ function FxPort.create(ctx, worldBridge)
     end
     local targetUserId = opts and opts.targetUserId or nil
     local followSpec = opts and opts.follow or nil
+    local fxTag = opts and opts.fxTag or nil
     local isFollowed = (targetUserId ~= nil)
     local dockName = isFollowed and "followed_fx" or "world_fx"
     if not ctx.is_dock_alive(dockName) then
@@ -125,6 +128,16 @@ function FxPort.create(ctx, worldBridge)
     local targetUnit = nil
     if isFollowed and worldBridge and worldBridge.get_target_unit then
       targetUnit = worldBridge.get_target_unit(targetUserId)
+    end
+    if isFollowed and worldBridge and worldBridge.get_target_attrs then
+      local attrs = worldBridge.get_target_attrs(targetUserId, targetUnit)
+      if attrs ~= nil then
+        local tNow = worldBridge.get_server_time and worldBridge.get_server_time() or 0.0
+        local flags = PresentationRules.extract_state_flags(attrs, tNow, fxFlagScratch)
+        if PresentationRules.is_followed_fx_purged(fxTag, flags) then
+          return nil
+        end
+      end
     end
     local props = {
       EffectId = effectId,
@@ -167,6 +180,7 @@ function FxPort.create(ctx, worldBridge)
       targetUnit = targetUnit,
       targetHadParent = (targetUnit ~= nil and safe_get(targetUnit, "Parent") ~= nil),
       follow = followSpec,
+      fxTag = fxTag,
       disposed = false,
     }
     local mounted = ctx.mount_dock(dockName, dockKey, epochLabel, function(epoch)
@@ -343,6 +357,17 @@ function FxPort.create(ctx, worldBridge)
         if worldBridge and worldBridge.is_target_dead and worldBridge.is_target_dead(rec.targetUserId, rec.targetUnit) then
           drop_managed_effect(rec)
           return false
+        end
+        if worldBridge and worldBridge.get_target_attrs then
+          local attrs = worldBridge.get_target_attrs(rec.targetUserId, rec.targetUnit)
+          if attrs ~= nil then
+            local tNow = worldBridge.get_server_time and worldBridge.get_server_time() or 0.0
+            local flags = PresentationRules.extract_state_flags(attrs, tNow, fxFlagScratch)
+            if PresentationRules.is_followed_fx_purged(rec.fxTag, flags) then
+              drop_managed_effect(rec)
+              return false
+            end
+          end
         end
       end
       return true

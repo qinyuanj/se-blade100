@@ -1,3 +1,4 @@
+local PresentationRules       = require("common.protocol.api").PresentationRules
 local UiStyle                 = require("client.ui_kit.api").UiStyle
 local UiLayout                = require("client.ui_kit.api").UiLayout
 local EuiPrimitives           = require("client.ui_kit.api").EuiPrimitives
@@ -200,6 +201,13 @@ function UiHudView:UpdateMiniBoard(leaderState, boardState, localUserId)
   self._itemMiniboard:update_mini_board(leaderState, boardState, localUserId, self.lastHudStats, self.api)
 end
 
+local function ids_match(a, b)
+  if a == nil or b == nil then
+    return false
+  end
+  return a == b or tostring(a) == tostring(b)
+end
+
 function UiHudView:PushFxEvent(ev, localUserId, now)
   if not self.initialized or type(ev) ~= "table" then
     return
@@ -209,6 +217,19 @@ function UiHudView:PushFxEvent(ev, localUserId, now)
     self._localUserId = effLocalId
   else
     effLocalId = self._localUserId
+  end
+  if self.lastHudStats ~= nil and effLocalId ~= nil then
+    local localFlags = PresentationRules.extract_state_flags_from_hud(self.lastHudStats, self._flagScratch)
+    self._flagScratch = localFlags
+    if ev.type == "player_hit" and ids_match(ev.victimId, effLocalId) then
+      if PresentationRules.is_cue_blocked("player_hit", localFlags) then
+        return
+      end
+    elseif ev.type == "control_applied" and ids_match(ev.targetId, effLocalId) then
+      if PresentationRules.is_cue_blocked("control_applied", localFlags) then
+        return
+      end
+    end
   end
   self._feedbackArrow:push_fx_event(ev, effLocalId, now, self.api)
 end

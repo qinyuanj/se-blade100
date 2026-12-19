@@ -879,6 +879,17 @@ function WorldPort.create(ctx)
     return state == STATE_DEAD
   end
 
+  local function get_target_attrs(userId, targetUnit)
+    local unit = targetUnit
+    if unit == nil and userId ~= nil then
+      unit = get_target_unit(userId)
+    end
+    if unit == nil then
+      return nil
+    end
+    return get_or_init_unit_attrs(unit)
+  end
+
   local function get_ice_unit(iceKey)
     ensure_world_dummy_tracking()
     local unit = trackedIceById[iceKey]
@@ -1256,6 +1267,10 @@ function WorldPort.create(ctx)
     return nil
   end
 
+  function world.get_player_attrs(userId)
+    return get_target_attrs(userId, nil)
+  end
+
   local function reset()
     attrCache = setmetatable({}, { __mode = "k" })
     trackedPlayerChar = setmetatable({}, { __mode = "k" })
@@ -1288,6 +1303,8 @@ function WorldPort.create(ctx)
     ensure_tracking = ensure_world_dummy_tracking,
     find_virtual_unit = find_virtual_unit,
     get_target_unit = get_target_unit,
+    get_target_attrs = get_target_attrs,
+    get_server_time = world.get_server_time,
     is_target_dead = is_target_dead,
     get_ice_unit = get_ice_unit,
     get_tracked_drops = get_tracked_drops,

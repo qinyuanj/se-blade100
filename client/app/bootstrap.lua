@@ -1,5 +1,7 @@
 local Config = require("common.kernel.api").Config
-local GmProtocol = require("common.protocol.api").GmProtocol
+local ProtocolApi = require("common.protocol.api")
+local GmProtocol = ProtocolApi.GmProtocol
+local PresentationRules = ProtocolApi.PresentationRules
 local UiLayout = require("client.ui_kit.api").UiLayout
 local WorldAdapter = require("client.world_fx.api").WorldAdapter
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
@@ -553,9 +555,45 @@ local function mount_session(opts)
   local renderer = nil
   local hud = nil
 
+  local fxGateFlagScratch = {}
+  local function is_world_cue_blocked(ev, t)
+    if type(ev) ~= "table" or not worldPort then
+      return false
+    end
+    local kind = ev.type
+    local targetId
+    if kind == "player_hit" then
+      targetId = ev.victimId
+    elseif kind == "control_applied" then
+      targetId = ev.targetId
+    elseif kind == "held_item_used" then
+      targetId = ev.casterId
+    else
+      return false
+    end
+    if targetId == nil then
+      return false
+    end
+    local attrs = worldPort.get_player_attrs and worldPort.get_player_attrs(targetId) or nil
+    if attrs == nil then
+      local localId = read_local_user_id()
+      if localId ~= nil and targetId == localId then
+        local localAttrs = read_local_attrs()
+        if next(localAttrs) ~= nil then
+          attrs = localAttrs
+        end
+      end
+    end
+    if attrs == nil then
+      return false
+    end
+    local flags = PresentationRules.extract_state_flags(attrs, t, fxGateFlagScratch)
+    return PresentationRules.is_cue_blocked(kind, flags)
+  end
+
   local function dispatch_combat_fx(ev, now)
     if sessionDisposed then
-      return
+      return false
     end
     local t = (type(now) == "number") and now or read_server_time()
     if renderer then
@@ -564,6 +602,7 @@ local function mount_session(opts)
     if fxPlayer then
       fxPlayer:handle_event(ev)
     end
+    return is_world_cue_blocked(ev, t)
   end
 
   local useItemFn = function(dir)
@@ -592,8 +631,8 @@ local function mount_session(opts)
     localUserId = initialLocalUserId,
     send_intent = sendIntentFn,
     on_fx = function(ev, localId, now)
-      dispatch_combat_fx(ev, now)
-      if panels then
+      local blocked = dispatch_combat_fx(ev, now)
+      if not blocked and panels then
         panels.push_fx_event(ev, localId, now)
       end
     end,

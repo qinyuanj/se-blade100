@@ -297,6 +297,13 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
 
     hudView:SetLocalUserId("p1")
     hudView:SetStatsExpanded(true)
+    local preShieldStats = make_full_combat_stats()
+    preShieldStats.invulnerableRemain = 0.0
+    hudView:UpdateHud(preShieldStats, 0, 10.0)
+    hudView:PushFxEvent({
+      type = "player_hit", attackerId = "p2", victimId = "p1",
+      damage = 36, maxHealth = 200, hitDirX = -1, hitDirZ = 0,
+    }, "p1", 10.0)
     hudView:UpdateHud(make_full_combat_stats(), 0, 10.0)
     hudView:UpdateMiniBoard({ userId = "p2", name = "刀王", killCount = 12 }, Protocol.build_room_leaderboards_payload({
       killBoard = {
@@ -308,10 +315,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
 
     hudView:PushFxEvent({ type = "red_name_enter", userId = "p2", nickname = "刀王" }, "p1", 10.0)
     hudView:PushFxEvent({ type = "loot_drop_pickup", userId = "p1", rewardKind = "upgrade", rewardId = "blade_count" }, "p1", 10.0)
-    hudView:PushFxEvent({
-      type = "player_hit", attackerId = "p2", victimId = "p1",
-      damage = 36, maxHealth = 200, hitDirX = -1, hitDirZ = 0,
-    }, "p1", 10.0)
 
     local fctNode = fx.byName.label_fct_1
     local tipPanel = fx.byName.panel_whiteTip

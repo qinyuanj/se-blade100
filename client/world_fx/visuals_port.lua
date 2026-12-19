@@ -1,5 +1,7 @@
 local Config = require("common.kernel.api").Config
-local Protocol = require("common.protocol.api").Protocol
+local ProtocolApi = require("common.protocol.api")
+local Protocol = ProtocolApi.Protocol
+local PresentationRules = ProtocolApi.PresentationRules
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local Common = require("client.world_fx.adapter_common")
 
@@ -61,6 +63,7 @@ function VisualsPort.create(ctx, worldBridge)
   local activeHeldFrame = {}
   local activeSpeedTrails = {}
   local trailDropScratch = {}
+  local trailFlagScratch = {}
   local debugMarkerPool = {}
   local debugMarkerActive = {}
   local debugMarkerActiveCount = 0
@@ -494,6 +497,36 @@ function VisualsPort.create(ctx, worldBridge)
     remove_scene_badge(activeKillCallouts, activeKillCalloutFrame, userId)
   end
 
+  if ctx.on_target_invalidated then
+    local badgeDropScratch = {}
+    local function drop_invalidated_badges(activeMap, removeFn, userId, oldUnit)
+      if userId ~= nil then
+        local rec = activeMap[userId]
+        if rec ~= nil and (oldUnit == nil or rec.unit == oldUnit) then
+          removeFn(userId)
+        end
+      end
+      if oldUnit ~= nil then
+        local n = 0
+        for uid, rec in pairs(activeMap) do
+          if rec.unit == oldUnit then
+            n = n + 1
+            badgeDropScratch[n] = uid
+          end
+        end
+        for i = 1, n do
+          local uid = badgeDropScratch[i]
+          badgeDropScratch[i] = nil
+          removeFn(uid)
+        end
+      end
+    end
+    ctx.on_target_invalidated(function(userId, oldUnit)
+      drop_invalidated_badges(activeRedNameBadges, remove_red_name_badge, userId, oldUnit)
+      drop_invalidated_badges(activeKillCallouts, remove_kill_callout, userId, oldUnit)
+    end)
+  end
+
   local redNameBadgeChannel = {
     active = activeRedNameBadges,
     frame = activeRedNameFrame,
@@ -716,6 +749,17 @@ function VisualsPort.create(ctx, worldBridge)
       return
     end
     local targetUnit = worldBridge.get_target_unit(userId)
+    if worldBridge.get_target_attrs then
+      local attrs = worldBridge.get_target_attrs(userId, targetUnit)
+      if attrs ~= nil then
+        local tNow = worldBridge.get_server_time and worldBridge.get_server_time() or 0.0
+        local flags = PresentationRules.extract_state_flags(attrs, tNow, trailFlagScratch)
+        if PresentationRules.is_followed_fx_purged("speed_boost_trail", flags) then
+          drop_speed_trail(userId)
+          return
+        end
+      end
+    end
     local rec = activeSpeedTrails[userId]
     if rec ~= nil then
       local valid = is_effect_unit_alive(rec.unit) and rec.targetUnit == targetUnit

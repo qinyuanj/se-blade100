@@ -801,4 +801,47 @@ describe("客户端特效 spoke 生命周期（跟人特效与世界静态特效
     h.assert_zero_leak("gm_dummy_removed")
     h.adapter.destroy()
   end)
+
+  it("无敌态属性快照净化已有减速/眩晕跟人特效并卸载 Spoke followed_fx，加速拖尾与无敌盾并存且乱序迟到受控事件被阻断", function()
+    local h = make_harness()
+    local _, char = h.add_player("p1", 0, 2, 0, { B_SpeedBoostEnd = 30.0 }, true)
+    h.step_frame(10.0)
+
+    h.fxPlayer:handle_event({
+      type = "control_applied", controlKind = "slow", casterId = "e1", targetId = "p1",
+      x = 0, y = 2, z = 0, duration = 6.0,
+    })
+    h.fxPlayer:handle_event({
+      type = "control_applied", controlKind = "stun", casterId = "e1", targetId = "p1",
+      x = 0, y = 2, z = 0, duration = 2.0,
+    })
+    local trail1 = h.get_effect_units("official://effect/1986")[1]
+    local slow1 = h.get_effect_units("official://effect/1228")[1]
+    local stun1 = h.get_effect_units("official://effect/2264")[1]
+    assert.is_false(trail1._raw.destroyed)
+    assert.is_false(slow1._raw.destroyed)
+    assert.is_false(stun1._raw.destroyed)
+    assert.are.equal(3, (h.active_fx_epoch_counts()))
+
+    -- 属性快照同步 B_InvulnerableEnd（即便无 held_item_used 事件）：立即净化控制跟人特效，保留加速拖尾
+    char:SetAttribute(Config.ATTRS.INVULNERABLE_END, 20.0)
+    h.step_frame(10.2)
+    assert.is_true(slow1._raw.destroyed)
+    assert.is_true(stun1._raw.destroyed)
+    assert.is_false(trail1._raw.destroyed)
+    assert.are.equal(1, (h.active_fx_epoch_counts()))
+
+    -- 乱序迟到的 control_applied 在无敌期间被阻断，不得新建 EffectUnit
+    h.fxPlayer:handle_event({
+      type = "control_applied", controlKind = "slow", casterId = "e1", targetId = "p1",
+      x = 0, y = 2, z = 0, duration = 6.0,
+    })
+    assert.are.equal(1, #h.get_effect_units("official://effect/1228"))
+
+    -- 加速到期后拖尾卸载，双指标归零
+    h.step_frame(30.5)
+    assert.is_true(trail1._raw.destroyed)
+    h.assert_zero_leak("after_invul_purge_and_speed_expire")
+    h.adapter.destroy()
+  end)
 end)
