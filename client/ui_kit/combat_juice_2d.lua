@@ -44,6 +44,7 @@ local VIGNETTE_DECAY_PER_SEC     = COMBAT_JUICE.VIGNETTE_DECAY_PER_SEC or 1.8
 local FCT_POOL_SIZE   = COMBAT_JUICE.FCT_POOL_SIZE or 10
 local FCT_LIFETIME    = COMBAT_JUICE.FCT_LIFETIME or 0.75
 local FCT_RISE_PIXELS = COMBAT_JUICE.FCT_RISE_PIXELS or 76.0
+local FCT_TARGET_HEAD_OFFSET_Y = COMBAT_JUICE.FCT_TARGET_HEAD_OFFSET_Y or 1.8
 local FCT_OFFSET_X    = { 0, -54, 54, -92, 92, -30, 30, -76, 76, 0 }
 local FCT_OFFSET_Y    = { 0, 14, -10, 22, -18, 8, -14, 18, -8, 12 }
 
@@ -109,6 +110,12 @@ local function build_fct_slots(fctLabels, layout)
       colorKey    = "fctColor_" .. i,
       fontSizeKey = "fctFs_" .. i,
       posKey      = "fctPos_" .. i,
+      -- 世界锚定飘字：命中瞬间世界坐标锚点与散射序号；未锚定时 worldAnchored 为 false。
+      worldAnchored   = false,
+      worldX          = 0.0,
+      worldY          = 0.0,
+      worldZ          = 0.0,
+      anchorOffsetIdx = 0,
     }
   end
   return slots
@@ -157,6 +164,7 @@ function CombatJuice2D.new(opts)
   self.api = opts.api or EuiPrimitives.build_api()
   self.layout = opts.layout or { sw = 1920, sh = 1080, scale = 1.0 }
   self._localUserId = opts.localUserId
+  self._projectWorldToUi = opts.projectWorldToUi
   self._lastMaxHealth = to_finite(opts.defaultMaxHealth, 0)
   self:reset()
   return self
@@ -307,7 +315,19 @@ function CombatJuice2D:trigger_damage_vignette(ev)
   end
 end
 
-function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spawnNow)
+-- 共享世界坐标投影四标量返回（ux, uy, depth, visible）；非有限坐标视为投影不可用，调用方回退原屏幕坐标。
+local function project_world_point(projector, x, y, z)
+  if type(projector) ~= "function" then
+    return nil, nil, false, false
+  end
+  local ux, uy, depth, visible = projector(x, y, z)
+  if not is_finite_number(ux) or not is_finite_number(uy) then
+    return nil, nil, false, false
+  end
+  return ux, uy, true, visible == true and is_finite_number(depth) and depth > 0
+end
+
+function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spawnNow, worldX, worldY, worldZ)
   local slots = self._fctSlots
   if not slots or #slots == 0 then
     return nil
@@ -348,6 +368,27 @@ function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spa
   chosen.driftX = offX * 0.25
   chosen.riseY = FCT_RISE_PIXELS * scale
   chosen.baseFontSize = fontSize or 26
+  chosen.anchorOffsetIdx = offsetIdx
+  chosen.worldAnchored = false
+  chosen.worldX = 0.0
+  chosen.worldY = 0.0
+  chosen.worldZ = 0.0
+
+  local worldVisible = nil
+  local projector = self._projectWorldToUi
+  if type(projector) == "function"
+    and is_finite_number(worldX) and is_finite_number(worldY) and is_finite_number(worldZ) then
+    local ux, uy, hasPoint, visible = project_world_point(projector, worldX, worldY, worldZ)
+    if hasPoint then
+      chosen.worldAnchored = true
+      chosen.worldX = worldX
+      chosen.worldY = worldY
+      chosen.worldZ = worldZ
+      chosen.baseX = ux + offX
+      chosen.baseY = uy + offY
+      worldVisible = visible
+    end
+  end
 
   local node = chosen.node
   if not node then
@@ -359,9 +400,9 @@ function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spa
   set_text(cache, chosen.textKey, node, text)
   set_color(cache, chosen.colorKey, node, colorRgb, api, "TextColor")
   set_dirty(cache, chosen.fontSizeKey, scale_font(fontSize, scale), node, "FontSize")
-  set_position(cache, chosen.posKey, node, baseX, baseY, api)
+  set_position(cache, chosen.posKey, node, chosen.baseX, chosen.baseY, api)
   set_opacity(cache, chosen.opKey, node, 1.0)
-  set_visible(cache, chosen.visKey, node, true)
+  set_visible(cache, chosen.visKey, node, worldVisible ~= false)
   return chosen
 end
 
@@ -385,7 +426,12 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow, sourceSuppressed)
       local txt = isHeavy and str_format("-%d!", dmg) or str_format("-%d", dmg)
       local clr = isHeavy and COLOR.FCT_ATTACK_HEAVY or COLOR.FCT_ATTACK
       local fs = isHeavy and 32 or 26
-      self:spawn_fct(txt, clr, fs, cx, sh * 0.58, tNow)
+      local wx, wy, wz = ev.x, ev.y, ev.z
+      if is_finite_number(wx) and is_finite_number(wy) and is_finite_number(wz) then
+        self:spawn_fct(txt, clr, fs, cx, sh * 0.58, tNow, wx, wy + FCT_TARGET_HEAD_OFFSET_Y, wz)
+      else
+        self:spawn_fct(txt, clr, fs, cx, sh * 0.58, tNow)
+      end
     end
     if ids_match(ev.victimId, localId) then
       self:spawn_fct(str_format("-%d", dmg), COLOR.FCT_VICTIM, 28, cx, sh * 0.42, tNow)
@@ -517,6 +563,8 @@ function CombatJuice2D:step(now, dt)
   end
 
   local slots = self._fctSlots
+  local projector = self._projectWorldToUi
+  local fctScale = (self.layout and self.layout.scale) or 1.0
   if slots then
     for i = 1, #slots do
       local slot = slots[i]
@@ -533,14 +581,29 @@ function CombatJuice2D:step(now, dt)
         else
           local inv = 1.0 - progress
           local easeOut = 1.0 - inv * inv
-          local newX = slot.baseX + slot.driftX * progress
-          local newY = slot.baseY + slot.riseY * easeOut
-          set_position(cache, slot.posKey, slot.node, newX, newY, api)
           local newOp = 1.0
           if progress >= 0.6 then
             newOp = max(0.0, min(1.0, 1.0 - (progress - 0.6) / 0.4))
           end
-          set_opacity(cache, slot.opKey, slot.node, newOp)
+          if slot.worldAnchored and type(projector) == "function" then
+            local ux, uy, hasPoint, visible = project_world_point(projector, slot.worldX, slot.worldY, slot.worldZ)
+            if hasPoint and visible then
+              local offX = FCT_OFFSET_X[slot.anchorOffsetIdx] * fctScale
+              local offY = FCT_OFFSET_Y[slot.anchorOffsetIdx] * fctScale
+              local newX = ux + offX + slot.driftX * progress
+              local newY = uy + offY + slot.riseY * easeOut
+              set_position(cache, slot.posKey, slot.node, newX, newY, api)
+              set_visible(cache, slot.visKey, slot.node, true)
+              set_opacity(cache, slot.opKey, slot.node, newOp)
+            else
+              set_visible(cache, slot.visKey, slot.node, false)
+            end
+          else
+            local newX = slot.baseX + slot.driftX * progress
+            local newY = slot.baseY + slot.riseY * easeOut
+            set_position(cache, slot.posKey, slot.node, newX, newY, api)
+            set_opacity(cache, slot.opKey, slot.node, newOp)
+          end
         end
       end
     end

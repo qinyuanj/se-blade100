@@ -333,6 +333,7 @@ VisualAssets.COMBAT_JUICE = {
   FCT_POOL_SIZE = 10,
   FCT_LIFETIME = 0.75,
   FCT_RISE_PIXELS = 76.0,
+  FCT_TARGET_HEAD_OFFSET_Y = 1.8, -- 命中敌人时伤害飘字锚点相对受击目标世界坐标向上的头部高度偏移（米）
 }
 
 VisualAssets.LOOT_DROP_HOVER = {

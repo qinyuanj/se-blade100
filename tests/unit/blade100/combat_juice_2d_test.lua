@@ -1,4 +1,17 @@
 local CombatJuice2D = require("client.ui_kit.api").CombatJuice2D
+local UiStyle = require("client.ui_kit.api").UiStyle
+local VisualAssets = require("client.ui_kit.api").VisualAssets
+
+local FCT_HEAD_OFFSET_Y = VisualAssets.COMBAT_JUICE.FCT_TARGET_HEAD_OFFSET_Y
+
+local function make_projection_recorder(fn)
+  local calls = {}
+  local function projector(x, y, z)
+    calls[#calls + 1] = { x = x, y = y, z = z }
+    return fn(x, y, z)
+  end
+  return projector, calls
+end
 
 local function make_fake_node(initial)
   local n = {
@@ -113,5 +126,213 @@ describe("CombatJuice2D", function()
     juice:step(2.5, 1.3)
     assert.is_false(nodes.fctLabels[1].Visible)
     assert.is_false(nodes.fctLabels[2].Visible)
+  end)
+
+  it("本地玩家刀阵命中敌人：飘字锚定受击敌人世界坐标（含头部高度偏移）并每帧重投影", function()
+    local nodes = make_minimal_nodes(4)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return x * 4.0, y * 6.0, 12.5, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+    }, "p1", 1.0)
+
+    assert.are.equal(1, #calls)
+    assert.are.equal(20.0, calls[1].x)
+    assert.is_near(3.0 + FCT_HEAD_OFFSET_Y, calls[1].y, 1e-9)
+    assert.are.equal(-8.0, calls[1].z)
+    local node = nodes.fctLabels[1]
+    assert.is_true(node.Visible)
+    assert.is_near(20.0 * 4.0, node.Position.x, 1e-6)
+    assert.is_near((3.0 + FCT_HEAD_OFFSET_Y) * 6.0, node.Position.y, 1e-6)
+    assert.are.equal("-12", node.Text)
+    assert.are.equal(26, node.FontSize)
+
+    juice:step(1.05, 0.05)
+    assert.are.equal(2, #calls)
+    assert.are.equal(20.0, calls[2].x)
+    assert.is_near(3.0 + FCT_HEAD_OFFSET_Y, calls[2].y, 1e-9)
+    local baseY = (3.0 + FCT_HEAD_OFFSET_Y) * 6.0
+    local p = 0.05 / 0.75
+    local eased = 1.0 - (1.0 - p) * (1.0 - p)
+    assert.is_near(baseY + 76.0 * eased, node.Position.y, 1e-3)
+    assert.is_true(node.Position.y > baseY)
+    assert.is_near(1.0, node.Opacity, 1e-6)
+
+    juice:step(1.6, 0.55)
+    assert.are.equal(3, #calls)
+    assert.is_near(0.5, node.Opacity, 1e-3)
+    juice:step(1.8, 0.2)
+    assert.is_false(node.Visible)
+    assert.are.equal(3, #calls)
+  end)
+
+  it("重击与普通伤害沿用字号、感叹号文案与颜色，散射序列叠加到投影位置", function()
+    local nodes = make_minimal_nodes(4)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector = make_projection_recorder(function(x, y, _z)
+      return x * 4.0, y * 6.0, 5.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = 0.0,
+    }, "p1", 1.0)
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e3",
+      damage = 60, maxHealth = 500, x = 20.0, y = 3.0, z = 0.0,
+    }, "p1", 1.1)
+
+    local normal = nodes.fctLabels[1]
+    local heavy = nodes.fctLabels[2]
+    assert.are.equal("-12", normal.Text)
+    assert.are.equal(26, normal.FontSize)
+    assert.are.equal(UiStyle.COLOR.FCT_ATTACK[1], normal.TextColor.r)
+    assert.are.equal(UiStyle.COLOR.FCT_ATTACK[2], normal.TextColor.g)
+    assert.are.equal(UiStyle.COLOR.FCT_ATTACK[3], normal.TextColor.b)
+    assert.are.equal("-60!", heavy.Text)
+    assert.are.equal(32, heavy.FontSize)
+    assert.are.equal(UiStyle.COLOR.FCT_ATTACK_HEAVY[1], heavy.TextColor.r)
+    assert.are.equal(UiStyle.COLOR.FCT_ATTACK_HEAVY[2], heavy.TextColor.g)
+    assert.are.equal(UiStyle.COLOR.FCT_ATTACK_HEAVY[3], heavy.TextColor.b)
+
+    assert.is_near(20.0 * 4.0 - 54, heavy.Position.x, 1e-6)
+    assert.is_near((3.0 + FCT_HEAD_OFFSET_Y) * 6.0 + 14, heavy.Position.y, 1e-6)
+  end)
+
+  it("远距离屏幕边缘与高台/低层跨高度命中按事件世界坐标投影到 UI 画布不同高度", function()
+    local layout = { sw = 2402, sh = 1080, scale = 1.0 }
+    local cases = {
+      { x = 35.0, y = 2.0, z = -30.0 },
+      { x = 20.0, y = 10.0, z = -30.0 },
+    }
+    local projectedY = {}
+    for i = 1, #cases do
+      local c = cases[i]
+      local nodes = make_minimal_nodes(2)
+      local projector, calls = make_projection_recorder(function(x, y, _z)
+        return 960.0 + x * 40.0, 540.0 + y * 30.0, 10.0, true
+      end)
+      local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+      juice:push_fx_event({
+        type = "player_hit", attackerId = "p1", victimId = "e2",
+        damage = 10, maxHealth = 500, x = c.x, y = c.y, z = c.z,
+      }, "p1", 1.0)
+      local node = nodes.fctLabels[1]
+      assert.are.equal(c.x, calls[1].x)
+      assert.is_near(c.y + FCT_HEAD_OFFSET_Y, calls[1].y, 1e-9)
+      assert.is_near(960.0 + c.x * 40.0, node.Position.x, 1e-6)
+      assert.is_near(540.0 + (c.y + FCT_HEAD_OFFSET_Y) * 30.0, node.Position.y, 1e-6)
+      projectedY[i] = node.Position.y
+    end
+    assert.is_near(540.0 + (2.0 + FCT_HEAD_OFFSET_Y) * 30.0, projectedY[1], 1e-6)
+    assert.is_near(540.0 + (10.0 + FCT_HEAD_OFFSET_Y) * 30.0, projectedY[2], 1e-6)
+    assert.is_true(projectedY[2] > projectedY[1], "高台目标投影应高于低层目标")
+  end)
+
+  it("本地玩家自身受击时飘字留在自身屏幕原位且不触发世界投影，边缘红晕照旧", function()
+    local nodes = make_minimal_nodes(3)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function()
+      return 1.0, 2.0, 3.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "e9", victimId = "p1",
+      damage = 20, maxHealth = 100, hitDirX = -1, hitDirZ = 0, x = 40.0, y = 2.0, z = 0.0,
+    }, "p1", 1.0)
+
+    assert.are.equal(0, #calls)
+    local node = nodes.fctLabels[1]
+    assert.is_true(node.Visible)
+    assert.is_near(960.0, node.Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.42, node.Position.y, 1e-6)
+    assert.is_true(nodes.img_hitVignetteRight.Visible)
+  end)
+
+  it("未注入投影函数、投影空实现或事件缺少有限世界坐标时回退原有屏幕坐标", function()
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local ev = {
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+    }
+
+    local nodesNoProjector = make_minimal_nodes(1)
+    local juiceNoProjector = CombatJuice2D.new({ nodes = nodesNoProjector, layout = layout, localUserId = "p1" })
+    juiceNoProjector:push_fx_event(ev, "p1", 1.0)
+    assert.is_true(nodesNoProjector.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesNoProjector.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.58, nodesNoProjector.fctLabels[1].Position.y, 1e-6)
+
+    local emptyCalls = 0
+    local nodesEmpty = make_minimal_nodes(1)
+    local juiceEmpty = CombatJuice2D.new({
+      nodes = nodesEmpty, layout = layout, localUserId = "p1",
+      projectWorldToUi = function()
+        emptyCalls = emptyCalls + 1
+        return nil, nil, nil, false
+      end,
+    })
+    juiceEmpty:push_fx_event(ev, "p1", 1.0)
+    assert.are.equal(1, emptyCalls)
+    assert.is_true(nodesEmpty.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesEmpty.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.58, nodesEmpty.fctLabels[1].Position.y, 1e-6)
+
+    local nodesNoCoords = make_minimal_nodes(1)
+    local projector, calls = make_projection_recorder(function()
+      return 1.0, 2.0, 3.0, true
+    end)
+    local juiceNoCoords = CombatJuice2D.new({ nodes = nodesNoCoords, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juiceNoCoords:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2", damage = 12, maxHealth = 500,
+    }, "p1", 1.0)
+    assert.are.equal(0, #calls)
+    assert.is_true(nodesNoCoords.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesNoCoords.fctLabels[1].Position.x, 1e-6)
+
+    local nodesNan = make_minimal_nodes(1)
+    local juiceNan = CombatJuice2D.new({ nodes = nodesNan, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juiceNan:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2", damage = 12, maxHealth = 500,
+      x = 0 / 0, y = 3.0, z = -8.0,
+    }, "p1", 1.0)
+    assert.are.equal(0, #calls)
+    assert.is_true(nodesNan.fctLabels[1].Visible)
+  end)
+
+  it("出生时世界投影不可见则隐藏节点但槽位保持活跃，回到可见后恢复显示", function()
+    local nodes = make_minimal_nodes(2)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local visible = false
+    local projector = function()
+      if visible then
+        return 100.0, 200.0, 5.0, true
+      end
+      return 100.0, 200.0, -1.0, false
+    end
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+    }, "p1", 1.0)
+    local node = nodes.fctLabels[1]
+    assert.is_false(node.Visible)
+
+    visible = true
+    juice:step(1.1, 0.1)
+    assert.is_true(node.Visible)
+    assert.is_near(100.0, node.Position.x, 1e-6)
+
+    visible = false
+    juice:step(1.2, 0.1)
+    assert.is_false(node.Visible)
   end)
 end)
