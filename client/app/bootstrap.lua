@@ -818,6 +818,9 @@ local function mount_session(opts)
   local bindFn = opts.bindFrameUpdate or make_bind_frame_update_fn(e)
   local frameConn = bindFn(function()
     local now = read_server_time()
+    if worldPort and type(worldPort.begin_ui_projection_frame) == "function" then
+      worldPort.begin_ui_projection_frame()
+    end
     if fxPlayer and type(now) == "number" then
       fxPlayer:begin_frame(now)
     end
@@ -850,6 +853,9 @@ local function mount_session(opts)
       panels.update_leader_arrow(arrowSpec)
     elseif type(now) == "number" then
       hud:step_time(now)
+    end
+    if worldPort and type(worldPort.end_ui_projection_frame) == "function" then
+      worldPort.end_ui_projection_frame()
     end
   end)
   own_session_handle(sessionConnDock, "frame_update", frameConn)
