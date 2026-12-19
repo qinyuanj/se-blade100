@@ -24,9 +24,12 @@ local StaticScope = spoke.Epoch.extend("StaticScope", {
 })
 
 local ATTR_MASK = Config.ATTRS.MASK
+local ATTR_LIFE_ID = Config.ATTRS.LIFE_ID
+local ATTR_INVULNERABLE_END = Config.ATTRS.INVULNERABLE_END
+local ATTR_PROTECTED_END = Config.ATTRS.PROTECTED_END
 local HUD_TIMER_SPECS = {
-  { remain = "invulnerableRemain", flag = "isInvulnerable", attr = Config.ATTRS.INVULNERABLE_END },
-  { remain = "protectedRemain", flag = "isProtected", attr = Config.ATTRS.PROTECTED_END },
+  { remain = "invulnerableRemain", flag = "isInvulnerable", attr = ATTR_INVULNERABLE_END, isDefense = true },
+  { remain = "protectedRemain", flag = "isProtected", attr = ATTR_PROTECTED_END, isDefense = true },
   { remain = "stunRemain", flag = "isStunned", attr = Config.ATTRS.STUN_END, updatesHeld = true },
   { remain = "slowRemain", flag = "isSlowed", attr = Config.ATTRS.SLOW_END },
   { remain = "speedBoostRemain", flag = "isSpeedBoosted", attr = Config.ATTRS.SPEED_BOOST_END },
@@ -71,15 +74,61 @@ local function timer_bucket_tenths(v)
   return math.ceil(v * 10.0 - 1e-9)
 end
 
-local function record_display_timers(d, hudStats)
+local function to_positive_life(v)
+  if type(v) == "number" and v > 0 and v == v and v < math.huge then
+    return v
+  end
+  return nil
+end
+
+local function is_stale_hud_stats(prev, nextPayload)
+  if type(prev) ~= "table" or type(nextPayload) ~= "table" then
+    return false
+  end
+  if not is_finite_number(nextPayload.serverTime) or not is_finite_number(prev.serverTime) then
+    return false
+  end
+  local prevLife = to_positive_life(prev.lifeId)
+  local nextLife = to_positive_life(nextPayload.lifeId)
+  if prevLife ~= nil and nextLife == nil then
+    return true
+  end
+  if prevLife ~= nil and nextLife ~= nil and nextLife < prevLife then
+    return true
+  end
+  if prevLife == nextLife then
+    if nextPayload.serverTime < prev.serverTime then
+      return true
+    end
+    if nextPayload.serverTime == prev.serverTime and prev.state == Config.PLAYER_STATE.DEAD and nextPayload.state ~= Config.PLAYER_STATE.DEAD then
+      return true
+    end
+  end
+  return false
+end
+
+local function compute_gate_overlay_key(d, hudStats, now, uidOverride)
+  local gate = d.eventGate
+  local uid = uidOverride ~= nil and uidOverride or d.localUserId
+  if not (gate and gate.get_hud_overlay and hudStats and uid ~= nil and is_finite_number(now)) then
+    return nil
+  end
+  local isDead, shieldRem, protRem, staleLife = gate.get_hud_overlay(uid, hudStats, now)
+  local deadBit = isDead and 1 or 0
+  local staleBit = staleLife and 1 or 0
+  return deadBit * 10000000 + staleBit * 1000000 + timer_bucket_tenths(shieldRem) * 1000 + timer_bucket_tenths(protRem)
+end
+
+local function record_display_timers(d, hudStats, now, uidOverride)
   local buckets = d.lastDisplayTimerT
   for i = 1, #HUD_TIMER_SPECS do
     local spec = HUD_TIMER_SPECS[i]
     buckets[i] = hudStats and timer_bucket_tenths(hudStats[spec.remain]) or nil
   end
+  d.lastGateOverlayKey = compute_gate_overlay_key(d, hudStats, now, uidOverride)
 end
 
-local function has_display_timer_changed(d, hudStats)
+local function has_display_timer_changed(d, hudStats, now, uidOverride)
   if not hudStats then
     return false
   end
@@ -88,6 +137,9 @@ local function has_display_timer_changed(d, hudStats)
     if timer_bucket_tenths(hudStats[HUD_TIMER_SPECS[i].remain]) ~= buckets[i] then
       return true
     end
+  end
+  if compute_gate_overlay_key(d, hudStats, now, uidOverride) ~= d.lastGateOverlayKey then
+    return true
   end
   return false
 end
@@ -175,7 +227,77 @@ local function advance_hud_timer(s, field, dt)
   return true, changed
 end
 
-local function sync_live_end_attrs(d, now, dt, charAttrs)
+local function is_char_attrs_stale(d, s, charAttrs, uidOverride)
+  if type(charAttrs) ~= "table" then
+    return true
+  end
+  local uid = uidOverride ~= nil and uidOverride or d.localUserId
+  local attrLife = to_positive_life(charAttrs[ATTR_LIFE_ID])
+  local gateLife = d.eventGate and uid ~= nil and d.eventGate.get_life and d.eventGate.get_life(uid) or nil
+  local hudLife = s and to_positive_life(s.lifeId) or nil
+  local curLife = gateLife or hudLife
+  return attrLife ~= nil and curLife ~= nil and attrLife < curLife
+end
+
+local function reconcile_defense_timers(d, s, charAttrs, now, uidOverride)
+  if type(s) ~= "table" or s.state == Config.PLAYER_STATE.DEAD or not is_finite_number(now) then
+    return
+  end
+  local gate = d.eventGate
+  local uid = uidOverride ~= nil and uidOverride or d.localUserId
+  local hasGate = (gate ~= nil and gate.get_hud_overlay ~= nil and uid ~= nil)
+  local gateDead, gateShieldRem, gateProtRem, gateStaleLife, gateHasAuth = false, 0.0, 0.0, false, false
+  if hasGate then
+    gateDead, gateShieldRem, gateProtRem, gateStaleLife, gateHasAuth = gate.get_hud_overlay(uid, s, now)
+  end
+  if gateDead or gateStaleLife then
+    return
+  end
+  local attrsValid = (type(charAttrs) == "table") and not is_char_attrs_stale(d, s, charAttrs, uid)
+  local hasAttrInv = attrsValid and type(charAttrs[ATTR_INVULNERABLE_END]) == "number"
+  local hasAttrProt = attrsValid and type(charAttrs[ATTR_PROTECTED_END]) == "number"
+  local attrInvRem = hasAttrInv and math.max(0.0, charAttrs[ATTR_INVULNERABLE_END] - now) or 0.0
+  local attrProtRem = hasAttrProt and math.max(0.0, charAttrs[ATTR_PROTECTED_END] - now) or 0.0
+
+  if d.hasHudAuthDefense then
+    local baseInvRem, baseProtRem
+    if gateHasAuth then
+      baseInvRem = gateShieldRem
+      baseProtRem = gateProtRem
+    else
+      local authInvRem = (d.hudAuthInvulnerableEnd ~= nil and d.hudAuthInvulnerableEnd > now) and (d.hudAuthInvulnerableEnd - now) or 0.0
+      local authProtRem = (d.hudAuthProtectedEnd ~= nil and d.hudAuthProtectedEnd > now) and (d.hudAuthProtectedEnd - now) or 0.0
+      baseInvRem = math.max(authInvRem, gateShieldRem)
+      baseProtRem = math.max(authProtRem, gateProtRem)
+    end
+    s.invulnerableRemain = math.max(attrInvRem, baseInvRem)
+    s.protectedRemain = math.max(attrProtRem, baseProtRem)
+    s.isInvulnerable = s.invulnerableRemain > 0.0
+    s.isProtected = s.protectedRemain > 0.0
+  elseif hasGate and (gateShieldRem > 0.0 or gateProtRem > 0.0) then
+    if hasAttrInv then
+      s.invulnerableRemain = math.max(attrInvRem, gateShieldRem)
+      s.isInvulnerable = s.invulnerableRemain > 0.0
+    elseif gateShieldRem > (s.invulnerableRemain or 0.0) then
+      s.invulnerableRemain = gateShieldRem
+      s.isInvulnerable = true
+    end
+    if hasAttrProt then
+      s.protectedRemain = math.max(attrProtRem, gateProtRem)
+      s.isProtected = s.protectedRemain > 0.0
+    elseif gateProtRem > (s.protectedRemain or 0.0) then
+      s.protectedRemain = gateProtRem
+      s.isProtected = true
+    end
+  end
+end
+
+local function sync_live_end_attrs(d, now, dt, charAttrs, uidOverride)
+  local s = d.hudStats
+  if is_char_attrs_stale(d, s, charAttrs, uidOverride) then
+    d.hasLiveEndAttrs = false
+    return false
+  end
   local hasLiveEndAttrs = false
   for i = 1, #HUD_TIMER_SPECS do
     if type(charAttrs[HUD_TIMER_SPECS[i].attr]) == "number" then
@@ -185,7 +307,6 @@ local function sync_live_end_attrs(d, now, dt, charAttrs)
   end
   d.hasLiveEndAttrs = hasLiveEndAttrs
 
-  local s = d.hudStats
   if not hasLiveEndAttrs or not s or not is_finite_number(now) then
     return hasLiveEndAttrs
   end
@@ -197,7 +318,7 @@ local function sync_live_end_attrs(d, now, dt, charAttrs)
     local remainKey = spec.remain
     if type(endVal) == "number" then
       s[remainKey] = math.max(0.0, endVal - now)
-    elseif hasDt and type(s[remainKey]) == "number" and s[remainKey] > 0.0 then
+    elseif hasDt and not (spec.isDefense and d.hasHudAuthDefense) and type(s[remainKey]) == "number" and s[remainKey] > 0.0 then
       s[remainKey] = math.max(0.0, s[remainKey] - dt)
     end
     if spec.flag then
@@ -213,7 +334,7 @@ local function sync_live_end_attrs(d, now, dt, charAttrs)
   return true
 end
 
-local function step_timers_internal(d, dt)
+local function step_timers_internal(d, dt, skipAuthDefense)
   if not is_finite_number(dt) or dt <= 0.0 then
     return false, false
   end
@@ -223,17 +344,19 @@ local function step_timers_internal(d, dt)
   if s and s.state == Config.PLAYER_STATE.ALIVE and not d.hasLiveEndAttrs then
     for i = 1, #HUD_TIMER_SPECS do
       local spec = HUD_TIMER_SPECS[i]
-      local active, changed = advance_hud_timer(s, spec.remain, dt)
-      if active then
-        if spec.flag then
-          s[spec.flag] = s[spec.remain] > 0.0
-        end
-        if spec.updatesHeld then
-          local heldItem = s.heldItem or ""
-          s.canUseHeldItem = (heldItem ~= "") and not s.isStunned
-        end
-        if changed then
-          hudTimerChanged = true
+      if not (skipAuthDefense and spec.isDefense) then
+        local active, changed = advance_hud_timer(s, spec.remain, dt)
+        if active then
+          if spec.flag then
+            s[spec.flag] = s[spec.remain] > 0.0
+          end
+          if spec.updatesHeld then
+            local heldItem = s.heldItem or ""
+            s.canUseHeldItem = (heldItem ~= "") and not s.isStunned
+          end
+          if changed then
+            hudTimerChanged = true
+          end
         end
       end
     end
@@ -302,7 +425,7 @@ local function apply_hud_stats_batch(d, payload, hasMask, nextMask)
     st.bladeMask:set(nextMask)
   end
   d.hudStats = payload
-  record_display_timers(d, payload)
+  record_display_timers(d, payload, d.lastNow)
   st.hudStats:set(payload)
   if d.respawnState and d.respawnState.visible and payload.state == Config.PLAYER_STATE.ALIVE then
     local hidden = clone_hidden_respawn_state(d.respawnState)
@@ -340,7 +463,7 @@ end
 local function apply_step_batch(d, hudTimerChanged, respawnChanged, shopFieldsChanged)
   local st = d.states
   if hudTimerChanged then
-    record_display_timers(d, d.hudStats)
+    record_display_timers(d, d.hudStats, d.lastNow)
     bump_state_counter(st.hudTimersTick)
   end
   if respawnChanged then
@@ -364,7 +487,7 @@ local function apply_step_frame_batch(d, uidChanged, nextUid, maskChanged, nextM
     st.bladeMask:set(nextMask)
   end
   if timerChanged then
-    record_display_timers(d, d.hudStats)
+    record_display_timers(d, d.hudStats, d.lastNow)
     bump_state_counter(st.hudTimersTick)
   end
   if respawnChanged then
@@ -406,6 +529,8 @@ function HudController.new(port)
     lastStepTime = nil,
     lastNow = nil,
     lastDisplayTimerT = {},
+    lastGateOverlayKey = nil,
+    eventGate = host.eventGate,
     lastRespawnStateRef = nil,
     lastRespawnNotifyRemain = nil,
     fallbackShopItems = nil,
@@ -516,6 +641,8 @@ function HudController:on_state_message(payload, charAttrs, now)
   local d = get_internal(self)
   if is_finite_number(now) then
     d.lastNow = now
+  elseif is_finite_number(payload.serverTime) then
+    d.lastNow = payload.serverTime
   end
   local hasMask = (type(charAttrs) == "table")
   local nextMask = nil
@@ -525,6 +652,22 @@ function HudController:on_state_message(payload, charAttrs, now)
   end
 
   if payload.kind == "hud_stats" then
+    if is_stale_hud_stats(d.hudStats, payload) then
+      return
+    end
+    if is_finite_number(payload.serverTime) then
+      local sampledAt = payload.serverTime
+      local rawInv = (type(payload.invulnerableRemain) == "number" and payload.invulnerableRemain > 0.0) and payload.invulnerableRemain or 0.0
+      local rawProt = (type(payload.protectedRemain) == "number" and payload.protectedRemain > 0.0) and payload.protectedRemain or 0.0
+      d.hudAuthInvulnerableEnd = rawInv > 0.0 and (sampledAt + rawInv) or 0.0
+      d.hudAuthProtectedEnd = rawProt > 0.0 and (sampledAt + rawProt) or 0.0
+      d.hasHudAuthDefense = true
+    else
+      d.hudAuthInvulnerableEnd = nil
+      d.hudAuthProtectedEnd = nil
+      d.hasHudAuthDefense = false
+    end
+    reconcile_defense_timers(d, payload, charAttrs, d.lastNow, d.localUserId)
     spoke.batch(apply_hud_stats_batch, d, payload, hasMask, nextMask)
   elseif payload.kind == "respawn_state" then
     local remain = math.max(0.0, payload.respawnRemain or 0.0)
@@ -706,6 +849,7 @@ end
 function HudController:step_frame(now, dt, charAttrs, localUserId)
   local d = get_internal(self)
   local uidChanged = (localUserId ~= nil and localUserId ~= d.localUserId)
+  local effUid = localUserId ~= nil and localUserId or d.localUserId
 
   local validNow = is_finite_number(now)
   if validNow then
@@ -732,18 +876,19 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     maskChanged = (nextMask ~= d.bladeMask)
     d.bladeMask = nextMask
     local attrDt = (is_finite_number(dt) and dt > 0.0) and dt or stepDt
-    sync_live_end_attrs(d, validNow and now or nil, attrDt, charAttrs)
+    sync_live_end_attrs(d, validNow and now or nil, attrDt, charAttrs, effUid)
   else
     d.hasLiveEndAttrs = false
   end
 
   local hudTimerChanged, respawnChanged = false, false
   if stepDt ~= nil then
-    hudTimerChanged, respawnChanged = step_timers_internal(d, stepDt)
+    hudTimerChanged, respawnChanged = step_timers_internal(d, stepDt, validNow and d.hasHudAuthDefense)
   end
+  reconcile_defense_timers(d, d.hudStats, charAttrs, validNow and now or nil, effUid)
 
   local shopFieldsChanged = (Stats.has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
-  local timerChanged = hudTimerChanged or has_display_timer_changed(d, d.hudStats)
+  local timerChanged = hudTimerChanged or has_display_timer_changed(d, d.hudStats, d.lastNow, effUid)
   local hasSignalUpdate = uidChanged or maskChanged or timerChanged or respawnChanged or shopFieldsChanged
   if hasSignalUpdate then
     spoke.batch(

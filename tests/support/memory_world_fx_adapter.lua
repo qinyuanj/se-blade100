@@ -60,6 +60,7 @@ function MemoryWorldFxAdapter.new(opts)
   local getLocalPositionFn = opts.get_local_position
   local getPlayerPositionFn = opts.get_player_position
   local getLocalCharAttrsFn = opts.get_local_char_attrs
+  local getPlayerAttrsFn = opts.get_player_attrs
   local getPlayerRenderInputsFn = opts.get_player_render_inputs
   local getLeaderViewParamsFn = opts.get_leader_view_params
 
@@ -155,6 +156,25 @@ function MemoryWorldFxAdapter.new(opts)
       return getLocalCharAttrsFn()
     end
     return localCharAttrs
+  end
+
+  function world.get_player_attrs(userId)
+    if getPlayerAttrsFn then
+      return getPlayerAttrsFn(userId)
+    end
+    if userId == nil then
+      return nil
+    end
+    for i = 1, #snapshots do
+      local snap = snapshots[i]
+      if snap and snap.userId == userId then
+        return snap.attrs
+      end
+    end
+    if localUserId ~= nil and userId == localUserId and next(localCharAttrs) ~= nil then
+      return localCharAttrs
+    end
+    return nil
   end
 
   function world.get_player_render_inputs(lx, lz)
@@ -261,6 +281,15 @@ function MemoryWorldFxAdapter.new(opts)
     unit.x = x
     unit.y = y
     unit.z = z
+  end
+
+  function visuals.drop_speed_boost_trail(userId)
+    local unit = activeSpeedTrails[userId]
+    if unit ~= nil then
+      activeSpeedTrails[userId] = nil
+      activeSpeedTrailFrame[userId] = nil
+      unit.destroyed = true
+    end
   end
 
   function visuals.sync_speed_boost_trail(userId, x, y, z)
@@ -476,6 +505,7 @@ function MemoryWorldFxAdapter.new(opts)
       follow = effectOpts and effectOpts.follow or nil,
       alive = true,
       destroyed = false,
+      visible = true,
       time = world.get_server_time(),
     }
     createdEffects[#createdEffects + 1] = created
@@ -551,6 +581,14 @@ function MemoryWorldFxAdapter.new(opts)
       unit.stopped = true
       stoppedSounds[#stoppedSounds + 1] = unit
     end
+  end
+
+  function fx.set_effect_visible(unit, visible)
+    if unit ~= nil then
+      unit.visible = (visible == true)
+      return true
+    end
+    return false
   end
 
   function fx.is_unit_alive(unit)

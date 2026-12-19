@@ -415,10 +415,8 @@ describe("blade100 client init 模块化运行时与集成契约", function()
 
     assert.is_true(fx.byName.panel_ctrlShield.Visible)
     assert.matches("4%.5s", fx.byName.panel_ctrlShield_label.Text)
-    assert.is_true(fx.byName.panel_ctrlStun.Visible)
-    assert.matches("2%.0s", fx.byName.panel_ctrlStun_label.Text)
-    assert.is_true(fx.byName.panel_ctrlSlow.Visible)
-    assert.matches("6%.0s", fx.byName.panel_ctrlSlow_label.Text)
+    assert.is_false(fx.byName.panel_ctrlStun.Visible)
+    assert.is_false(fx.byName.panel_ctrlSlow.Visible)
     assert.is_true(fx.byName.btn_useHeldItem.Disabled)
     assert.is_true(fx.byName.badge_heldLock.Visible)
 
@@ -427,7 +425,9 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.is_false(fx.byName.panel_ctrlStun.Visible)
     assert.is_false(fx.byName.btn_useHeldItem.Disabled)
     assert.matches("2%.0s", fx.byName.panel_ctrlShield_label.Text)
-    assert.matches("3%.5s", fx.byName.panel_ctrlSlow_label.Text)
+    assert.is_false(fx.byName.panel_ctrlSlow.Visible)
+
+
 
     fx.localAttrs.B_Mask = 0
     fx.localAttrs.B_ReforgeEnd = 104.1

@@ -318,7 +318,7 @@ describe("blade100 client UiHudView", function()
       walkSpeed = 6.6,
       health = 140,
       maxHealth = 200,
-      invulnerableRemain = 4.2,
+      invulnerableRemain = 0.0,
       stunRemain = 2.1,
       slowRemain = 7.5,
       reforgeRemain = 0,
@@ -355,13 +355,11 @@ describe("blade100 client UiHudView", function()
     assert.is_true(env.byName.label_bladeAlive.Visible)
     assert.are.equal("刀数 3/5", env.byName.label_bladeAlive.Text)
 
-    assert.is_true(env.byName.panel_ctrlShield.Visible)
-    assert.matches("4%.2s", env.byName.panel_ctrlShield_label.Text)
+    assert.is_false(env.byName.panel_ctrlShield.Visible)
     assert.is_true(env.byName.panel_ctrlStun.Visible)
     assert.matches("2%.1s", env.byName.panel_ctrlStun_label.Text)
     assert.is_true(env.byName.panel_ctrlSlow.Visible)
     assert.matches("7%.5s", env.byName.panel_ctrlSlow_label.Text)
-    assert.is_true(env.byName.panel_ctrlShield.Position.x < env.byName.panel_ctrlStun.Position.x)
     assert.is_true(env.byName.panel_ctrlStun.Position.x < env.byName.panel_ctrlSlow.Position.x)
 
     assert.is_true(env.byName.badge_statCap_lv.Visible)
@@ -801,8 +799,11 @@ describe("blade100 client UiHudView", function()
     view:UpdateHud(baseStats, 7, 10.1)
     assert.is_true(env.byName.panel_ctrlProtected.Visible)
     assert.are.equal("保护 0.2s", env.byName.panel_ctrlProtected_label.Text)
+    assert.is_false(env.byName.panel_ctrlSlow.Visible, "保护期间不显示已有减速胶囊")
+
+    baseStats.protectedRemain = 0.0
+    view:UpdateHud(baseStats, 7, 10.15)
     assert.is_true(env.byName.panel_ctrlSlow.Visible)
-    assert.is_true(env.byName.panel_ctrlProtected.Position.x < env.byName.panel_ctrlSlow.Position.x)
 
     baseStats.invulnerableRemain = 9.0
     baseStats.protectedRemain = 0.2

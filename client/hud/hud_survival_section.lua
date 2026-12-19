@@ -1,5 +1,6 @@
 local Config        = require("common.kernel.api").Config
-local Geometry      = require("common.kernel.api").Geometry
+local Geometry          = require("common.kernel.api").Geometry
+local PresentationRules = require("common.protocol.api").PresentationRules
 local UiStyle       = require("client.ui_kit.api").UiStyle
 local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 local CombatJuice2D = require("client.ui_kit.api").CombatJuice2D
@@ -755,7 +756,7 @@ function HudSurvivalSection:apply_layout(layout, api)
   end
 end
 
-function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, layout, api)
+function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, layout, api, eventGate, localUserId, now)
   local nodes = self.nodes
   local cache = self.cache
   local scale = layout.scale
@@ -775,8 +776,10 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     set_text(cache, "hpText", nodes.label_hp, str_format("HP %d/%d", hpCurInt, hpMaxInt))
   end
 
-  local invulnerableRemain = max(0, to_finite(hudStats.invulnerableRemain, 0))
-  local invulBarVisible = invulnerableRemain > 0
+  local capsules = PresentationRules.derive_hud_capsules(hudStats, self._capsuleScratch, eventGate, localUserId, now)
+  self._capsuleScratch = capsules
+  local invulnerableRemain = capsules.invulnerableRemain
+  local invulBarVisible = capsules.shieldBarVisible
   set_visible(cache, "shieldBarVisible", nodes.bar_shieldOverlay, invulBarVisible)
   if invulBarVisible then
     local invulPct = max(0, min(100, (invulnerableRemain / MAX_INVULNERABLE_DURATION) * 100))
@@ -859,7 +862,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     end
   end
 
-  local isDead = (hudStats.state == Config.PLAYER_STATE.DEAD)
+  local isDead = capsules.isDead
   local reforgeRemain = max(0, to_finite(hudStats.reforgeRemain, 0))
   local showReforge = (not isDead) and (aliveBladeCount == 0) and (reforgeRemain > 0)
   local prevReforgeVisible = cache.reforgeVisible == true
@@ -891,30 +894,29 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     end
   end
 
-  local protectedRemain = max(0, to_finite(hudStats.protectedRemain, 0))
-  local stunRemain = max(0, to_finite(hudStats.stunRemain, 0))
-  local slowRemain = max(0, to_finite(hudStats.slowRemain, 0))
-  local speedBoostRemain = max(0, to_finite(hudStats.speedBoostRemain, 0))
+  local stunRemain = capsules.stunRemain
+  local slowRemain = capsules.slowRemain
+  local speedBoostRemain = capsules.speedBoostRemain
   local ctrlCount = 0
   local c1k, c1n, c2k, c2n, c3k, c3n, c4k, c4n
 
-  if invulnerableRemain > 0 then
+  if capsules.primarySlot == "shield" then
     set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, true)
     set_visible(cache, "ctrlProtectedVisible", nodes.panel_ctrlProtected, false)
-    local st = floor(invulnerableRemain * 10 + 0.5)
+    local st = floor(capsules.primaryRemain * 10 + 0.5)
     if cache._shieldTenths ~= st then
       cache._shieldTenths = st
-      set_text(cache, "ctrlShieldText", nodes.label_ctrlShield, str_format("无敌 %.1fs", invulnerableRemain))
+      set_text(cache, "ctrlShieldText", nodes.label_ctrlShield, str_format("无敌 %.1fs", capsules.primaryRemain))
     end
     ctrlCount = 1
     c1k, c1n = "ctrlShieldPos", nodes.panel_ctrlShield
-  elseif protectedRemain > 0 then
+  elseif capsules.primarySlot == "protected" then
     set_visible(cache, "ctrlShieldVisible", nodes.panel_ctrlShield, false)
     set_visible(cache, "ctrlProtectedVisible", nodes.panel_ctrlProtected, true)
-    local pt = floor(protectedRemain * 10 + 0.5)
+    local pt = floor(capsules.primaryRemain * 10 + 0.5)
     if cache._protectedTenths ~= pt then
       cache._protectedTenths = pt
-      set_text(cache, "ctrlProtectedText", nodes.label_ctrlProtected, str_format("保护 %.1fs", protectedRemain))
+      set_text(cache, "ctrlProtectedText", nodes.label_ctrlProtected, str_format("保护 %.1fs", capsules.primaryRemain))
     end
     ctrlCount = 1
     c1k, c1n = "ctrlProtectedPos", nodes.panel_ctrlProtected
@@ -923,7 +925,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     set_visible(cache, "ctrlProtectedVisible", nodes.panel_ctrlProtected, false)
   end
 
-  if stunRemain > 0 then
+  if capsules.stunVisible then
     set_visible(cache, "ctrlStunVisible", nodes.panel_ctrlStun, true)
     local st = floor(stunRemain * 10 + 0.5)
     if cache._stunTenths ~= st then
@@ -940,7 +942,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     set_visible(cache, "ctrlStunVisible", nodes.panel_ctrlStun, false)
   end
 
-  if slowRemain > 0 then
+  if capsules.slowVisible then
     set_visible(cache, "ctrlSlowVisible", nodes.panel_ctrlSlow, true)
     local st = floor(slowRemain * 10 + 0.5)
     if cache._slowTenths ~= st then
@@ -959,7 +961,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     set_visible(cache, "ctrlSlowVisible", nodes.panel_ctrlSlow, false)
   end
 
-  if speedBoostRemain > 0 then
+  if capsules.speedBoostVisible then
     set_visible(cache, "ctrlSpeedBoostVisible", nodes.panel_ctrlSpeedBoost, true)
     local st = floor(speedBoostRemain * 10 + 0.5)
     if cache._speedBoostTenths ~= st then

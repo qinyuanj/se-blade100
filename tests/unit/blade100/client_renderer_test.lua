@@ -183,7 +183,7 @@ describe("blade100 client pooled renderer & init", function()
     ClientInit.Destroy()
   end)
 
-  it("按 6 档优先级切换无敌/保护/控制/红名/榜首菲涅尔，保护到期熄灭且受击白闪后恢复保护", function()
+  it("按显式菲涅尔级联层切换无敌/保护/控制/红名/榜首，保护压制受击白闪且到期后眩晕可受击白闪还原", function()
     local shieldSpec = Protocol.fresnel_spec("shield")
     local protectedSpec = Protocol.fresnel_spec("protected")
     assert.are.equal("shield", shieldSpec.mode)
@@ -227,10 +227,8 @@ describe("blade100 client pooled renderer & init", function()
 
     renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 10, maxHealth = 100 }, 10.0)
     renderer:on_frame()
-    assert.are.equal("hit_flash", last_mode())
-    cHost:set_time(10.10)
-    renderer:on_frame()
     assert.are.equal("protected", last_mode())
+    assert.are.equal(callsAfterProtected, #cHost:get_fresnel_calls())
 
     snap.attrs[Config.ATTRS.INVULNERABLE_END] = 18.0
     renderer:on_frame()
@@ -241,6 +239,13 @@ describe("blade100 client pooled renderer & init", function()
     assert.are.equal("protected", last_mode())
 
     cHost:set_time(15.0)
+    renderer:on_frame()
+    assert.are.equal("stun", last_mode())
+
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 10, maxHealth = 100 }, 15.0)
+    renderer:on_frame()
+    assert.are.equal("hit_flash", last_mode())
+    cHost:set_time(15.10)
     renderer:on_frame()
     assert.are.equal("stun", last_mode())
 
@@ -1009,7 +1014,7 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地 Character 
 end)
 
 describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop）", function()
-  it("瞬态 White Flash 叠加于护盾/领跑者/减速常驻态之上并在到期自动还原，冷却期不重触发", function()
+  it("无敌/保护态压制受击白闪；领跑者/减速常驻态允许白闪覆写并在到期还原，冷却期不重触发", function()
     local snap = make_alive_snapshot("p1", 0.0, 0.0, 20.0)
     local cHost = make_fake_client_host({
       start_time = 10.0,
@@ -1022,21 +1027,21 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
 
     renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.0)
     renderer:on_frame()
-    assert.are.equal("hit_flash", cHost:get_fresnel_calls()[2].mode)
+    assert.are.equal(1, #cHost:get_fresnel_calls())
+    assert.are.equal("shield", cHost:get_fresnel_calls()[1].mode)
     assert.are.equal(20.0, snap.attrs.B_InvulnerableEnd)
 
-    cHost:set_time(10.09)
+    snap.attrs.B_InvulnerableEnd = 0.0
+    snap.attrs.B_ProtectedEnd = 20.0
     renderer:on_frame()
-    assert.are.equal("shield", cHost:get_fresnel_calls()[3].mode)
-
-    local callsBeforeCd = #cHost:get_fresnel_calls()
-    cHost:set_time(10.12)
-    renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.12)
+    assert.are.equal("protected", cHost:get_fresnel_calls()[2].mode)
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.05)
     renderer:on_frame()
-    assert.are.equal(callsBeforeCd, #cHost:get_fresnel_calls())
+    assert.are.equal(2, #cHost:get_fresnel_calls())
+    assert.are.equal("protected", cHost:get_fresnel_calls()[2].mode)
 
     cHost:set_time(10.20)
-    snap.attrs.B_InvulnerableEnd = 0.0
+    snap.attrs.B_ProtectedEnd = 0.0
     snap.attrs.B_IsLeader = true
     renderer:on_frame()
     assert.are.equal("leader", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
@@ -1045,9 +1050,15 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     renderer:on_frame()
     assert.are.equal("hit_flash", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
 
-    cHost:set_time(10.30)
+    cHost:set_time(10.29)
     renderer:on_frame()
     assert.are.equal("leader", cHost:get_fresnel_calls()[#cHost:get_fresnel_calls()].mode)
+
+    local callsBeforeCd = #cHost:get_fresnel_calls()
+    cHost:set_time(10.32)
+    renderer:on_combat_fx({ type = "player_hit", attackerId = "e1", victimId = "p1", damage = 12, maxHealth = 100 }, 10.32)
+    renderer:on_frame()
+    assert.are.equal(callsBeforeCd, #cHost:get_fresnel_calls())
 
     cHost:set_time(10.45)
     snap.attrs.B_IsLeader = false
