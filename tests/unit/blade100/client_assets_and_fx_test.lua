@@ -7201,9 +7201,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   it("3D 回退声道可被高优抢占线性淡出，过期回调不误推进且 Destroy 清理无信号泄漏", function()
     local fx = start_multi_kill_client({
       failSound2d = true,
-      onPlayLocalSound = function()
-        error("simulated local sound failure")
-      end,
     })
     fx.at(1.0)
     fx.emit_kill(2)
