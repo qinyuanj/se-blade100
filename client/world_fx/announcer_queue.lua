@@ -174,6 +174,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.observedLifeId = nil
   self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
+  self.staleDeadLifeId = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil
@@ -258,13 +259,16 @@ function AnnouncerQueue:sync_local_life(lifeId, now, syncMode)
         return false
       end
       self.awaitingPostRespawnLifeId = true
+      self.staleDeadLifeId = self.observedLifeId
     else
       self.observedLifeId = lifeId
       if isLifelessRespawn then
         self.awaitingPostRespawnLifeId = (previousLifeId == nil)
+        self.staleDeadLifeId = self.awaitingPostRespawnLifeId and self.observedLifeId or nil
       else
         local awaiting = self.awaitingPostRespawnLifeId
         self.awaitingPostRespawnLifeId = false
+        self.staleDeadLifeId = nil
         -- 首次获知生命编号或无编号复活后首次观测新编号不重复重置，带编号复活除外。
         if not isNumberedRespawn and (previousLifeId == nil or awaiting) then
           return false
@@ -273,6 +277,7 @@ function AnnouncerQueue:sync_local_life(lifeId, now, syncMode)
     end
   elseif isLifelessRespawn then
     self.awaitingPostRespawnLifeId = true
+    self.staleDeadLifeId = self.observedLifeId
   else
     return false
   end
@@ -337,25 +342,26 @@ function AnnouncerQueue:_record_active_completed(active, now)
   end
 end
 
-function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now)
+function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now, lifeEpoch)
   if userId == nil then
     return false
   end
   local localId = self:_get_local_id()
   local isLocalUser = localId ~= nil and userId == localId
+  local targetEpoch = lifeEpoch ~= nil and lifeEpoch or self.localLifeEpoch
   local active = self.active
   if active ~= nil and active.kind == "red_name_enter" and active.userId == userId
-    and (not isLocalUser or active.lifeEpoch == self.localLifeEpoch) then
+    and (not isLocalUser or active.lifeEpoch == targetEpoch) then
     return true
   end
   local pending = self.pending
   if pending ~= nil then
     if pending.kind == "red_name_enter" and pending.userId == userId
-      and (not isLocalUser or pending.lifeEpoch == self.localLifeEpoch) then
+      and (not isLocalUser or pending.lifeEpoch == targetEpoch) then
       return true
     end
     if pending.hasAltRedEnter and pending.altUserId == userId
-      and (not isLocalUser or pending.altLifeEpoch == self.localLifeEpoch) then
+      and (not isLocalUser or pending.altLifeEpoch == targetEpoch) then
       return true
     end
   end
@@ -365,7 +371,7 @@ function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now)
     if rel.unitCount > 0
       and rel.kind == "red_name_enter"
       and rel.userId == userId
-      and (not isLocalUser or rel.lifeEpoch == self.localLifeEpoch)
+      and (not isLocalUser or rel.lifeEpoch == targetEpoch)
       and now ~= nil
       and now - rel.startedAt < rel.releaseSec - 1e-9
     then
@@ -375,9 +381,12 @@ function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now)
   return false
 end
 
-function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStreak, now)
+function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStreak, now, lifeEpoch)
   local localId = self:_get_local_id()
   if localId == nil or userId ~= localId then
+    return nil
+  end
+  if lifeEpoch ~= nil and lifeEpoch ~= self.localLifeEpoch then
     return nil
   end
   local enterAudioId = get_red_enter_audio_id()
@@ -494,13 +503,15 @@ function AnnouncerQueue:_spawn_cue(active, audioId, volume, token)
   if unit ~= nil then
     register_active_unit(active, unit, volume)
     return true
-  elseif fx.play_local_sound then
-    if fx.play_local_sound(audioId, volume, 1.0) ~= false then
-      active.hasFallback = true
-      return true
-    end
   end
-  return self:_spawn_cue_3d(active, audioId, volume, token)
+  if self:_spawn_cue_3d(active, audioId, volume, token) then
+    return true
+  end
+  if fx.play_local_sound and fx.play_local_sound(audioId, volume, 1.0) ~= false then
+    active.hasFallback = true
+    return true
+  end
+  return false
 end
 
 function AnnouncerQueue:_retain_gap_after_start_failure(now, gapUntil)
@@ -806,7 +817,7 @@ function AnnouncerQueue:_promote_alt_red_enter(now)
   return false
 end
 
-function AnnouncerQueue:_evict_pending_for_room_start(scope, priority, userId, now)
+function AnnouncerQueue:_evict_pending_for_room_start(scope, priority, userId, now, lifeEpoch)
   local pending = self.pending
   if pending == nil then
     return
@@ -814,7 +825,8 @@ function AnnouncerQueue:_evict_pending_for_room_start(scope, priority, userId, n
   if pending.hasAltRedEnter
     and (now == nil or now <= pending.altExpiresAt)
     and not is_higher_priority(scope, priority, "room", pending.altPriority)
-    and (userId == nil or userId ~= pending.altUserId)
+    and (userId == nil or userId ~= pending.altUserId
+      or (lifeEpoch ~= nil and pending.altLifeEpoch ~= lifeEpoch))
   then
     self:_promote_alt_red_enter(now)
     return
@@ -847,6 +859,12 @@ function AnnouncerQueue:cancel_local_pending(now)
     return true
   end
   return false
+end
+
+function AnnouncerQueue:on_local_death(now)
+  -- 新接受的本地阵亡（含无编号）解除旧命阵亡忽略窗口并立即取消本地待播。
+  self.staleDeadLifeId = nil
+  return self:cancel_local_pending(now)
 end
 
 function AnnouncerQueue:_set_pending(
@@ -924,17 +942,17 @@ function AnnouncerQueue:_merge_pending(
   return true
 end
 
-function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, duration, killStreak, becameRedName, now)
+function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, duration, killStreak, becameRedName, now, staleLocalOrigin)
   -- 生命周期归属在入口快照：在途记录只携带入队时的 lifeEpoch，不随当前生命重写
-  local lifeEpoch = self.localLifeEpoch
+  local lifeEpoch = staleLocalOrigin and (self.localLifeEpoch - 1) or self.localLifeEpoch
   local priority = get_priority(kind)
   local expiresAt = now + get_ttl_sec(kind)
   self:_prune_pending(now)
   if kind == "red_name_enter" then
-    if self:_is_duplicate_red_name_enter(userId, now) then
+    if self:_is_duplicate_red_name_enter(userId, now, lifeEpoch) then
       return false
     end
-    local dedupAction = self:_classify_red_name_enter_5793_dedup(userId, killStreak, now)
+    local dedupAction = self:_classify_red_name_enter_5793_dedup(userId, killStreak, now, lifeEpoch)
     if dedupAction == "drop" then
       return false
     end
@@ -987,7 +1005,7 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
       return true
     end
     if scope == "room" and is_higher_priority(scope, priority, pending.scope, pending.priority) then
-      self:_evict_pending_for_room_start(scope, priority, userId, now)
+      self:_evict_pending_for_room_start(scope, priority, userId, now, lifeEpoch)
       return self:_start_item(
         kind, scope, priority, multiKillCount, userId, volume, duration,
         killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, lifeEpoch, now
@@ -1012,7 +1030,7 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
     self:_preempt_active(now)
     local pending = self.pending
     if pending ~= nil and is_higher_priority(scope, priority, pending.scope, pending.priority) then
-      self:_evict_pending_for_room_start(scope, priority, userId, now)
+      self:_evict_pending_for_room_start(scope, priority, userId, now, lifeEpoch)
     end
     return self:_start_item(
       kind, scope, priority, multiKillCount, userId, volume, duration,
@@ -1034,7 +1052,7 @@ function AnnouncerQueue:enqueue_multi_kill(count, cfg, now, userId, killStreak, 
   return self:_enqueue("multi_kill", "local", count, userId, cfg.volume, cfg.duration or 1.0, streak, became, now)
 end
 
-function AnnouncerQueue:enqueue_room(kind, ev, now)
+function AnnouncerQueue:enqueue_room(kind, ev, now, staleLocalOrigin)
   local cfg = FX_ASSETS[kind]
   if not cfg then
     return false
@@ -1042,12 +1060,18 @@ function AnnouncerQueue:enqueue_room(kind, ev, now)
   local isEnter = (kind == "red_name_enter" and type(ev) == "table")
   local userId = isEnter and ev.userId or nil
   local streak = (isEnter and type(ev.killStreak) == "number") and ev.killStreak or nil
-  return self:_enqueue(kind, "room", nil, userId, cfg.volume, cfg.duration or 1.0, streak, nil, now)
+  return self:_enqueue(
+    kind, "room", nil, userId, cfg.volume, cfg.duration or 1.0, streak, nil, now,
+    isEnter and staleLocalOrigin == true
+  )
 end
 
-function AnnouncerQueue:step(now, localDead)
+function AnnouncerQueue:step(now, localDead, localDeadLifeId)
   self:_update_releasing(now)
-  if localDead then
+  local staleDead = self.staleDeadLifeId ~= nil
+    and localDeadLifeId ~= nil
+    and localDeadLifeId <= self.staleDeadLifeId
+  if localDead and not staleDead then
     self:cancel_local_pending(now)
   else
     self:_prune_pending(now)
@@ -1134,6 +1158,7 @@ function AnnouncerQueue:destroy()
   self.observedLifeId = nil
   self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
+  self.staleDeadLifeId = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil

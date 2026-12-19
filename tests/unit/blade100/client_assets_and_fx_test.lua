@@ -337,16 +337,17 @@ local function start_multi_kill_client(clientOpts)
     },
   })
 
-  local onFxCb = nil
+  local onStateCb, onFxCb
   local frameCb = nil
   ClientInit.start({
     env = env,
     disableCoreGui = function() end,
-    bindRemoteEvents = function(_, onFx) onFxCb = onFx end,
+    bindRemoteEvents = function(onState, onFx) onStateCb, onFxCb = onState, onFx end,
     bindFrameUpdate = function(fn) frameCb = fn end,
   })
 
   return {
+    emit_state = function(payload) onStateCb(payload) end,
     localSounds = localSounds,
     shakes = shakes,
     units = driver.get_units(),
@@ -1458,7 +1459,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   end)
 
   it("无 SoundUnit 时本地多杀降级为无句柄本地播放并由 Watchdog 推进队列", function()
-    local fx = start_multi_kill_client({ failSound2d = true })
+    local fx = start_multi_kill_client({ failSound2d = true, failSound3d = true })
     fx.at(1.0)
     fx.emit_kill(2)
     assert.are.equal(0, #new_2d_sound_units(fx.units, 1))
@@ -2028,8 +2029,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(2, #new_2d_sound_units(fx.units, 1))
   end)
 
-  it("无 2D SoundUnit 时红名降临降级为无句柄本地播放并由 Watchdog 推进待播多杀", function()
-    local fx = start_multi_kill_client({ failSound2d = true })
+  it("2D 与 3D SoundUnit 均不可用时红名降临降级为无句柄本地播放并由 Watchdog 推进待播多杀", function()
+    local fx = start_multi_kill_client({ failSound2d = true, failSound3d = true })
     fx.at(1.0)
     fx.emit_events({ { type = "red_name_enter", userId = "other", killStreak = 5 } })
     assert.are.equal(0, #new_2d_sound_units(fx.units, 1))
@@ -2411,6 +2412,113 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     activeNewM2._raw.Ended:Fire()
     fx2.at(1.45)
     assert.are.equal(0, count_2d_sound_id(fx2.units, "official://audio/7532"), "绑定 11 后切到 12 须正常取消旧待播 M3")
+    ClientInit.Destroy()
+  end)
+
+  it("Announcer 无编号复活后旧生命阵亡证据不清新生命待播，后续真实阵亡仍取消", function()
+    local function setup_post_lifeless_respawn()
+      local fx = start_multi_kill_client()
+      fx.set_local_life(10)
+      fx.set_local_state(Config.PLAYER_STATE.ALIVE)
+      fx.at(1.00)
+      fx.emit_events({
+        { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = 10, serverTime = 1.00, x = 0, y = 2, z = 0 },
+      })
+      fx.emit_events({ { type = "player_respawn", userId = "local", serverTime = 1.01 } })
+      fx.at(1.02)
+      local beforeRoomS = #fx.units + 1
+      fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+      local roomS = new_2d_sound_units(fx.units, beforeRoomS)
+      assert.are.equal(1, #roomS)
+      assert.are.equal("official://audio/5150", roomS[1]._raw.props.SoundId)
+      return fx, roomS[1]
+    end
+
+    -- 正例：已知生命 10 带编号阵亡后收到无编号复活（属性仍停 10），旧命 DEAD 证据不得清掉新待播 M2；共享门控仍拦旧命受击
+    local fx, roomS = setup_post_lifeless_respawn()
+    local unitsBeforeStaleHit = #fx.units
+    fx.emit_events({
+      { type = "player_hit", attackerId = "enemy", victimId = "local", lifeId = 10, damage = 20, x = 0, y = 2, z = 0 },
+    })
+    assert.are.equal(unitsBeforeStaleHit, #fx.units, "共享 EventGate 仍须按旧命 deadLife=10 过滤旧目标受击表现")
+    fx.at(1.05)
+    fx.emit_kill(2)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "全房终结在播时新生命多杀仅入待播")
+    fx.at(1.10)
+    local beforeM2 = #fx.units + 1
+    roomS._raw.Ended:Fire()
+    fx.at(1.20)
+    local played = new_2d_sound_units(fx.units, beforeM2)
+    assert.are.equal(1, #played, "无编号复活后旧生命 DEAD 证据不得取消新待播 M2")
+    assert.are.equal("official://audio/7531", played[1]._raw.props.SoundId)
+    ClientInit.Destroy()
+
+    -- 负对照 A：复活后再次被接受的本地无编号阵亡立即取消新待播，并恢复帧步进阵亡取消且保留条件红名原 TTL
+    local fxPostDeath, roomSDeath = setup_post_lifeless_respawn()
+    fxPostDeath.at(1.05)
+    fxPostDeath.emit_kill(5, { killStreak = 5, becameRedName = true })
+    fxPostDeath.at(1.06)
+    fxPostDeath.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    fxPostDeath.at(1.08)
+    fxPostDeath.emit_events({
+      { type = "player_kill", killerId = "enemy", victimId = "local", serverTime = 1.08, x = 0, y = 2, z = 0 },
+    })
+    assert.is_false(roomSDeath._raw.destroyed, "本地阵亡不得中断全房终结在播")
+    fxPostDeath.at(1.12)
+    local beforeAlt = #fxPostDeath.units + 1
+    roomSDeath._raw.Ended:Fire()
+    fxPostDeath.at(1.25)
+    local altPlayed = new_2d_sound_units(fxPostDeath.units, beforeAlt)
+    assert.are.equal(1, #altPlayed, "复活后再次阵亡须取消本地待播 M5 并按原 TTL 保留条件全房红名")
+    assert.are.equal("official://audio/5793", altPlayed[1]._raw.props.SoundId)
+    -- 已解除旧命忽略窗口后，同帧残留阵亡态下再次入队的本地待播也须在帧步进被取消
+    fxPostDeath.emit_kill(2)
+    fxPostDeath.at(1.26)
+    local beforeBlockedM2 = #fxPostDeath.units + 1
+    altPlayed[1]._raw.Ended:Fire()
+    fxPostDeath.at(1.40)
+    assert.are.equal(0, #new_2d_sound_units(fxPostDeath.units, beforeBlockedM2), "复活后真实阵亡须解除旧命忽略，帧步进继续取消本地待播")
+    ClientInit.Destroy()
+
+    -- 负对照 B：等待新编号期间收到权威新生命 hud_stats DEAD(lifeId=11)，帧步进必须取消新待播
+    local fxHudDead, roomSHud = setup_post_lifeless_respawn()
+    fxHudDead.at(1.05)
+    fxHudDead.emit_kill(2)
+    fxHudDead.emit_state({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.DEAD,
+      lifeId = 11,
+      serverTime = 1.06,
+      health = 0,
+      maxHealth = 100,
+    })
+    fxHudDead.at(1.08)
+    local beforeHudDead = #fxHudDead.units + 1
+    roomSHud._raw.Ended:Fire()
+    fxHudDead.at(1.20)
+    assert.are.equal(0, #new_2d_sound_units(fxHudDead.units, beforeHudDead), "新生命权威 hud_stats DEAD(11) 必须取消待播 M2")
+    ClientInit.Destroy()
+
+    -- 负对照 C：常规观测新编号 11(ALIVE) 保留新待播 M2，随后新生命 11 切 DEAD 取消后续待播 M3
+    local fxReconcile, roomSRec = setup_post_lifeless_respawn()
+    fxReconcile.at(1.05)
+    fxReconcile.emit_kill(2)
+    fxReconcile.set_local_life(11)
+    fxReconcile.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fxReconcile.at(1.08)
+    local beforeRecM2 = #fxReconcile.units + 1
+    roomSRec._raw.Ended:Fire()
+    fxReconcile.at(1.20)
+    local recM2 = new_2d_sound_units(fxReconcile.units, beforeRecM2)
+    assert.are.equal(1, #recM2, "首次观测新编号 11(ALIVE) 不得取消新待播 M2")
+    assert.are.equal("official://audio/7531", recM2[1]._raw.props.SoundId)
+    fxReconcile.emit_kill(3, { killerLifeId = 11 })
+    fxReconcile.set_local_state(Config.PLAYER_STATE.DEAD)
+    fxReconcile.at(1.25)
+    local beforeRecM3 = #fxReconcile.units + 1
+    recM2[1]._raw.Ended:Fire()
+    fxReconcile.at(1.40)
+    assert.are.equal(0, #new_2d_sound_units(fxReconcile.units, beforeRecM3), "观测 11 后真实阵亡必须取消待播 M3")
     ClientInit.Destroy()
   end)
 
@@ -3653,6 +3761,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
         end
         return nil
       end,
+      onCreateSound3d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
     })
     fx.at(1.0)
     fx.emit_kill(5)
@@ -3987,10 +4101,16 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/5793", enterB[1]._raw.props.SoundId)
     ClientInit.Destroy()
 
-    -- 场景 C（正向对照）：5793 通过无句柄 PlayLocalSound 降级成功时，在播与 Watchdog 完成窗口内均正常去重
+    -- 场景 C（正向对照）：5793 在 2D/3D 均不可用时通过无句柄 PlayLocalSound 降级成功，在播与 Watchdog 完成窗口内均正常去重
     local fallback5793 = true
     local fxC = start_multi_kill_client({
       onCreateSound2d = function(props)
+        if fallback5793 and props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
+      onCreateSound3d = function(props)
         if fallback5793 and props.SoundId == "official://audio/5793" then
           return false
         end
@@ -4246,8 +4366,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   end)
 
   it("无句柄降级在播期间高优全房播报转入待播并在 Watchdog+GapTime 后出队，受管 2D 仍保持即时抢占", function()
-    -- 场景 A：纯无句柄降级（failSound2d=true），M5@1.00 后 S@1.01 不得立刻并发提交 5150，须待 Watchdog(2.50)+GapTime(2.60) 出队
-    local fxA = start_multi_kill_client({ failSound2d = true })
+    -- 场景 A：纯无句柄降级（2D/3D 均不可用），M5@1.00 后 S@1.01 不得立刻并发提交 5150，须待 Watchdog(2.50)+GapTime(2.60) 出队
+    local fxA = start_multi_kill_client({ failSound2d = true, failSound3d = true })
     fxA.at(1.00)
     fxA.emit_kill(5)
     assert.are.equal(0, #new_2d_sound_units(fxA.units, 1))
@@ -4274,6 +4394,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     -- 场景 B：混合受管 2D(7533) + 无句柄降级(5793) 在播期间，S@1.01 同样转入待播并在 Watchdog 清理受管声道且经过 GapTime 后出队
     local fxB = start_multi_kill_client({
       onCreateSound2d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
+      onCreateSound3d = function(props)
         if props.SoundId == "official://audio/5793" then
           return false
         end
@@ -5001,6 +5127,249 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     ClientInit.Destroy()
   end)
 
+  it("迟到旧生命同批红名降临归属旧命，不压制当前生命新红名并保留房间播报与门控", function()
+    local function count_effects(units, fromIdx)
+      local n = 0
+      for i = fromIdx, #units do
+        if units[i]._raw.unitType == "EffectUnit" then
+          n = n + 1
+        end
+      end
+      return n
+    end
+
+    -- 场景 1（旧 E 在播）：已观测本地生命 11，迟到旧批 E(local,5)+M5(killerLifeId=10) 仅播房间 E 且不恢复旧击杀特效；
+    -- 旧 E 在播期间收到生命 11 新批 E+M5，不得按当前生命重复压制新 E，两段 5793 均播报，且门控不被回退到 10。
+    local fx = start_multi_kill_client()
+    fx.set_local_life(11)
+    fx.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fx.at(1.00)
+    local beforeOldBatch = #fx.units + 1
+    fx.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 10, victimId = "v5", lifeId = 20,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+    })
+    local oldE = new_2d_sound_units(fx.units, beforeOldBatch)
+    assert.are.equal(1, #oldE, "迟到旧批红名降临仍作为全房播报起播")
+    assert.are.equal("official://audio/5793", oldE[1]._raw.props.SoundId)
+    assert.are.equal(0, count_2d_sound_id(fx.units, "official://audio/7533"), "旧来源 M5(10) 不得触发本地多杀播报")
+    assert.are.equal(0, #fx.shakes, "旧来源 M5(10) 不得触发本地击杀震屏")
+
+    -- 门控不回退：lifeId=10 的本地受击仍被 EventGate 拒绝
+    local unitsBeforeStaleHit = #fx.units
+    fx.emit_events({
+      { type = "player_hit", attackerId = "enemy", victimId = "local", lifeId = 10, damage = 20, x = 0, y = 2, z = 0 },
+    })
+    assert.are.equal(unitsBeforeStaleHit, #fx.units, "旧批晋升不得回退 EventGate 生命 11")
+
+    -- 旧 E 仍在播时，当前生命 11 真实新批到达
+    fx.at(1.05)
+    local beforeNewBatch = #fx.units + 1
+    fx.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v6", lifeId = 21,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 4, y = 2, z = 0,
+      },
+    })
+    assert.are.equal(1, count_effects(fx.units, beforeNewBatch), "当前生命 11 的 M5 击杀特效照常播放")
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeNewBatch), "旧 E 在播期间新 E 仅入待播")
+    fx.at(1.10)
+    oldE[1]._raw.Ended:Fire()
+    fx.at(1.25)
+    local newE = new_2d_sound_units(fx.units, beforeNewBatch)
+    assert.are.equal(1, #newE, "旧生命在播 E 不得压制当前生命 11 新红名降临")
+    assert.are.equal("official://audio/5793", newE[1]._raw.props.SoundId)
+    assert.are.equal(2, count_2d_sound_id(fx.units, "official://audio/5793"))
+    ClientInit.Destroy()
+
+    -- 场景 1b：旧目标也已过期(v5 life=21)的迟到旧批不恢复旧击杀特效，且旧 E 播完后不污染生命 11 的 5793 窗口
+    local fxDone = start_multi_kill_client()
+    fxDone.set_local_life(11)
+    fxDone.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fxDone.at(1.00)
+    fxDone.emit_events({ { type = "player_respawn", userId = "v5", lifeId = 21 } })
+    local beforeOldDone = #fxDone.units + 1
+    fxDone.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 10, victimId = "v5", lifeId = 20,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+    })
+    local oldEDone = new_2d_sound_units(fxDone.units, beforeOldDone)
+    assert.are.equal(1, #oldEDone)
+    assert.are.equal(0, count_effects(fxDone.units, beforeOldDone), "过期目标与旧来源不得恢复击杀特效")
+    fxDone.at(1.05)
+    oldEDone[1]._raw.Ended:Fire()
+    fxDone.at(1.20)
+    local beforeFreshM5 = #fxDone.units + 1
+    fxDone.emit_kill(5, { killerLifeId = 11, killStreak = 5, becameRedName = true })
+    local freshM5 = new_2d_sound_units(fxDone.units, beforeFreshM5)
+    assert.are.equal(2, #freshM5, "旧生命 E 完成后不得剥离当前生命 11 的 M5 副音效 5793")
+    assert.are.equal("official://audio/7533", freshM5[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", freshM5[2]._raw.props.SoundId)
+    ClientInit.Destroy()
+
+    -- 场景 2a（旧 E 待播，未触发单槽替换时保留两段晋升）：S 在播 -> 旧批入待播 -> S 结束旧 E 起播 -> 新批到达顺延再播
+    local fxQueued = start_multi_kill_client()
+    fxQueued.set_local_life(11)
+    fxQueued.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fxQueued.at(1.00)
+    fxQueued.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    local roomSQ = new_2d_sound_units(fxQueued.units, 1)[1]
+    fxQueued.at(1.05)
+    fxQueued.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 10, victimId = "v5", lifeId = 20,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+    })
+    assert.are.equal(1, #new_2d_sound_units(fxQueued.units, 1), "S 在播时旧 E 仅入待播")
+    fxQueued.at(1.20)
+    local beforeOldQ = #fxQueued.units + 1
+    roomSQ._raw.Ended:Fire()
+    fxQueued.at(1.30)
+    local playedOldQ = new_2d_sound_units(fxQueued.units, beforeOldQ)
+    assert.are.equal(1, #playedOldQ, "S 结束后待播旧 E 正常出队")
+    assert.are.equal("official://audio/5793", playedOldQ[1]._raw.props.SoundId)
+    fxQueued.at(1.35)
+    local beforeNewQ = #fxQueued.units + 1
+    fxQueued.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v6", lifeId = 21,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 4, y = 2, z = 0,
+      },
+    })
+    fxQueued.at(1.40)
+    playedOldQ[1]._raw.Ended:Fire()
+    fxQueued.at(1.55)
+    local playedNewQ = new_2d_sound_units(fxQueued.units, beforeNewQ)
+    assert.are.equal(1, #playedNewQ, "待播旧 E 出队后仍不得压制新生命 E，两段晋升均播报")
+    assert.are.equal("official://audio/5793", playedNewQ[1]._raw.props.SoundId)
+    assert.are.equal(2, count_2d_sound_id(fxQueued.units, "official://audio/5793"))
+    ClientInit.Destroy()
+
+    -- 场景 2b（旧 E 待播遵循原 TTL；新 E 在 S 仍播期间到达按正常单槽同级替换刷新 TTL）
+    local fxTtl = start_multi_kill_client()
+    fxTtl.set_local_life(11)
+    fxTtl.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fxTtl.at(1.00)
+    fxTtl.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    local roomSTtl = new_2d_sound_units(fxTtl.units, 1)[1]
+    fxTtl.at(1.05)
+    fxTtl.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 10, victimId = "v5", lifeId = 20,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+    })
+    fxTtl.at(3.60)
+    local beforeExpTtl = #fxTtl.units + 1
+    roomSTtl._raw.Ended:Fire()
+    fxTtl.at(3.75)
+    assert.are.equal(0, #new_2d_sound_units(fxTtl.units, beforeExpTtl), "旧 E 待播须按原 1.05+2.5 TTL 过期")
+    ClientInit.Destroy()
+
+    local fxReplace = start_multi_kill_client()
+    fxReplace.set_local_life(11)
+    fxReplace.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fxReplace.at(1.00)
+    fxReplace.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    local roomSRep = new_2d_sound_units(fxReplace.units, 1)[1]
+    fxReplace.at(1.05)
+    fxReplace.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 10, victimId = "v5", lifeId = 20,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+    })
+    fxReplace.at(1.50)
+    fxReplace.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v6", lifeId = 21,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 4, y = 2, z = 0,
+      },
+    })
+    fxReplace.at(3.70)
+    local beforeRep = #fxReplace.units + 1
+    roomSRep._raw.Ended:Fire()
+    fxReplace.at(3.85)
+    local playedRep = new_2d_sound_units(fxReplace.units, beforeRep)
+    assert.are.equal(1, #playedRep, "旧 E 待播不得按重复拦截新 E，单槽替换后新 E 按 1.50+2.5 TTL 出队")
+    assert.are.equal("official://audio/5793", playedRep[1]._raw.props.SoundId)
+    ClientInit.Destroy()
+
+    -- 负对照：同生命重复、连杀不匹配未知来源与跨批均保持原去重（不做跨批推断）
+    local function check_same_or_unknown_dedup(batch1, extraBatch)
+      local f = start_multi_kill_client()
+      f.set_local_life(11)
+      f.set_local_state(Config.PLAYER_STATE.ALIVE)
+      f.at(1.00)
+      f.emit_events(batch1)
+      local firstE = new_2d_sound_units(f.units, 1)
+      assert.are.equal(1, #firstE)
+      if extraBatch ~= nil then
+        f.emit_events(extraBatch)
+      end
+      local beforeDup = #f.units + 1
+      f.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+      f.at(1.05)
+      firstE[1]._raw.Ended:Fire()
+      f.at(1.20)
+      local dup5793 = 0
+      for _, unit in ipairs(new_2d_sound_units(f.units, beforeDup)) do
+        if unit._raw.props.SoundId == "official://audio/5793" then
+          dup5793 = dup5793 + 1
+        end
+      end
+      ClientInit.Destroy()
+      return dup5793
+    end
+
+    assert.are.equal(0, check_same_or_unknown_dedup({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v5", lifeId = 20,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+    }), "同生命 11 重复红名降临仍须去重")
+    assert.are.equal(0, check_same_or_unknown_dedup({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 10, victimId = "v5", lifeId = 20,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 7, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+    }), "连杀数不匹配的旧击杀不得把 E 判为旧生命")
+    assert.are.equal(0, check_same_or_unknown_dedup(
+      { { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } },
+      {
+        {
+          type = "player_kill", killerId = "local", killerLifeId = 10, victimId = "v5", lifeId = 20,
+          multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+          x = 3, y = 2, z = 0,
+        },
+      }
+    ), "不得跨批用后续旧击杀反推前批无来源 E 为旧生命")
+  end)
   it("玩家快速重生后跨生命 5793 去重失效且 player_respawn 不清在播/淡出/全房待播", function()
     -- 旧生命 M5 于 1.00 完成并记录 5793 播后窗口；1.01 阵亡、2.02 快速重生、2.10 全房 S、2.11 新生命同批 E+M5
     local fx = start_multi_kill_client()
@@ -5280,6 +5649,63 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     ClientInit.Destroy()
   end)
 
+  it("2D 不可用而受管 3D 与无句柄本地播放均可用时优先受管 3D 并保留高优即时抢占与淡出", function()
+    -- 正例：failSound2d=true，3D 与 PlayLocalSound 均可用 -> 优先受管 3D，不选无句柄，且高优终结立即抢占并 60ms 淡出
+    local fx = start_multi_kill_client({ failSound2d = true })
+    fx.at(1.00)
+    fx.emit_kill(5)
+    local m5Units = new_sound_units(fx.units, 1)
+    assert.are.equal(2, #m5Units, "2D 失败且 3D 可用时须优先走受管 3D 声道")
+    assert.are.equal("3D", m5Units[1]._raw.props.SoundType)
+    assert.are.equal("3D", m5Units[2]._raw.props.SoundType)
+    assert.are.equal(0, #fx.localSounds, "受管 3D 成功时不得退选无句柄 PlayLocalSound")
+
+    local beforeShutdown = #fx.units + 1
+    fx.at(1.01)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    local shutdownUnits = new_sound_units(fx.units, beforeShutdown)
+    assert.are.equal(1, #shutdownUnits, "受管 3D 在播时高优全房终结须立即抢占")
+    assert.are.equal("official://audio/5150", shutdownUnits[1]._raw.props.SoundId)
+    assert.are.equal("3D", shutdownUnits[1]._raw.props.SoundType)
+    assert.are.equal(0, #fx.localSounds, "高优终结在受管 3D 可用时同样不走无句柄")
+    assert.are.equal(0, m5Units[1]._raw.stops, "抢占后旧受管 3D 声道须先进入淡出而非立即硬停")
+    fx.at(1.04)
+    assert.is_false(m5Units[1]._raw.destroyed)
+    assert.is_true(m5Units[1]._raw.Volume < m5Units[1]._raw.props.Volume)
+    fx.at(1.07)
+    assert.is_true(m5Units[1]._raw.destroyed, "旧受管 3D 声道须在 60ms 淡出后停止销毁")
+    assert.is_true(m5Units[2]._raw.destroyed)
+    assert.are.equal(1, m5Units[1]._raw.stops)
+    assert.is_false(shutdownUnits[1]._raw.destroyed)
+    ClientInit.Destroy()
+
+    -- 边界对照：本地位置缺失 + 2D 不可用 + 3D 与 PlayLocalSound 均可用时：
+    -- 本地多杀不回退默认 3D 位置，退选无句柄本地播放且保持严禁并发与 Watchdog；全房终结待出队时走默认位置受管 3D
+    local fxNoPos = start_multi_kill_client({
+      failSound2d = true,
+      getLocalPosition = function()
+        return nil
+      end,
+    })
+    fxNoPos.at(1.00)
+    fxNoPos.emit_kill(2)
+    assert.are.equal(0, #new_sound_units(fxNoPos.units, 1), "无本地位置时本地多杀不得回退默认 3D 位置")
+    assert.are.equal(1, #fxNoPos.localSounds, "本地 3D 不可用时退选无句柄 PlayLocalSound")
+    assert.are.equal("official://audio/7531", fxNoPos.localSounds[1].audioId)
+    fxNoPos.at(1.05)
+    fxNoPos.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    assert.are.equal(0, #new_sound_units(fxNoPos.units, 1), "无句柄降级在播期高优全房终结须等待 Watchdog 不得并发")
+    assert.are.equal(1, #fxNoPos.localSounds)
+    fxNoPos.at(2.50)
+    assert.are.equal(0, #new_sound_units(fxNoPos.units, 1), "Watchdog 到期须先进入 GapTime")
+    fxNoPos.at(2.60)
+    local room3d = new_sound_units(fxNoPos.units, 1)
+    assert.are.equal(1, #room3d, "GapTime 后全房终结优先走默认位置受管 3D")
+    assert.are.equal("official://audio/5150", room3d[1]._raw.props.SoundId)
+    assert.are.equal("3D", room3d[1]._raw.props.SoundType)
+    assert.are.equal(1, #fxNoPos.localSounds)
+    ClientInit.Destroy()
+  end)
   it("2D 与无句柄降级都不可用时，播报退回 3D 定位声道并保留同归于尽 5331+5150", function()
     -- 评审复现：2D CreateUnit 失败 + PlayLocalSound 抛错 + 3D 可用
     local fx = start_multi_kill_client({
@@ -5809,9 +6235,11 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
 
     -- 场景 C（模拟代理，非引擎确认）：PlayLocalSound 方法查询本身抛错 + 2D 不可用 + 本地位置缺失，
     -- 同批全房 E→S 仍须各自回退默认位置 3D 声道，且整批 FX 不得中止。
+    local proxyLookups = 0
     local throwingSoundService = setmetatable({}, {
       __index = function(_, key)
         if key == "PlayLocalSound" then
+          proxyLookups = proxyLookups + 1
           error("simulated unavailable PlayLocalSound lookup")
         end
         return nil
@@ -5827,9 +6255,15 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fxProxy.at(1.00)
     local beforeProxy = #fxProxy.units + 1
     fxProxy.emit_events({
+      {
+        type = "player_kill", killerId = "local", victimId = "v2",
+        isMutualKill = false, multiKillCount = 2, suppressMultiKillPresentation = false,
+        x = 3.0, y = 2.0, z = 0.0,
+      },
       { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 },
       { type = "red_name_shutdown", killerId = "hunter", victimId = "other" },
     })
+    assert.is_true(proxyLookups >= 1, "本地多杀在无本地位置回退无句柄时须真实触发 PlayLocalSound 查询保护")
     local proxyUnits = new_sound_units(fxProxy.units, beforeProxy)
     assert.are.equal(2, #proxyUnits, "PlayLocalSound 查询抛错不得中止同批全房 E→S，两条均须回退 3D")
     assert.are.equal("official://audio/5793", proxyUnits[1]._raw.props.SoundId)
