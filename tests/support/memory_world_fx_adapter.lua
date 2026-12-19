@@ -332,7 +332,6 @@ function MemoryWorldFxAdapter.new(opts)
     if projectWorldToUiFn then
       return projectWorldToUiFn(x, y, z)
     end
-    return nil, nil, nil, false
   end
 
   function visuals.begin_frame()

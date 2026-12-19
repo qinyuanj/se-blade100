@@ -84,7 +84,7 @@ local function make_projection_env(opts)
   local convertCalls = 0
   local deviceResolutionCalls = 0
   local viewportSizeReads = 0
-  local worldToScreenCalls = 0
+  local projectedAtX = {}
   local screenPt = { x = vpW * 0.85, y = vpH * 0.25, z = 12.0 }
 
   local byName = {}
@@ -127,9 +127,11 @@ local function make_projection_env(opts)
   local leaderPlayer = { UserId = "leader_1", Character = leaderChar }
 
   local cameraService = setmetatable({
-    WorldToScreenPoint = function()
-      worldToScreenCalls = worldToScreenCalls + 1
-      return { x = screenPt.x, y = screenPt.y, z = screenPt.z }, true
+    WorldToScreenPoint = function(_, point)
+      projectedAtX[point.x] = (projectedAtX[point.x] or 0) + 1
+      local onScreen = (screenPt.z or 0) > 0
+        and screenPt.x >= 0 and screenPt.x <= vpW and screenPt.y >= 0 and screenPt.y <= vpH
+      return { x = screenPt.x, y = screenPt.y, z = screenPt.z }, onScreen
     end,
   }, {
     __index = function(_, key)
@@ -220,11 +222,11 @@ local function make_projection_env(opts)
     getConvertCalls = function() return convertCalls end,
     getDeviceResolutionCalls = function() return deviceResolutionCalls end,
     getViewportSizeReads = function() return viewportSizeReads end,
-    getWorldToScreenCalls = function() return worldToScreenCalls end,
+    getProjectionCallsAtX = function(x) return projectedAtX[x] or 0 end,
     resetCounts = function()
       deviceResolutionCalls = 0
       viewportSizeReads = 0
-      worldToScreenCalls = 0
+      projectedAtX = {}
     end,
     setScreenPoint = function(sx, sy, sz)
       screenPt.x, screenPt.y, screenPt.z = sx, sy, sz
@@ -457,6 +459,23 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     assert_arrow_and_dist_safe(arrow, distBg, UiLayout.Compute(1280, 720), "dyn_back_720p")
   end)
 
+  it("榜首屏幕点缺失或无效深度时保留 xy 方位，负深度仍反转", function()
+    local fx = make_projection_env({})
+    ClientInit.start({ env = fx.env })
+    local arrow = fx.byName.img_leaderArrow
+    for _, depth in ipairs({ false, 0 / 0, math.huge }) do
+      -- 世界方位在右侧，屏幕点在正上方；缺深度不能退回世界方位。
+      fx.setScreenPoint(960, 100, depth or nil)
+      fx.frameSignal:Fire()
+      assert.is_true(arrow.Visible)
+      assert.is_near(-90.0, arrow.Rotation, 1.0)
+    end
+    fx.setScreenPoint(960, 100, -12.0)
+    fx.frameSignal:Fire()
+    assert.is_true(arrow.Visible)
+    assert.is_near(90.0, arrow.Rotation, 1.0)
+  end)
+
   it("Issue #188 同帧活跃世界锚定伤害飘字与榜首投影共享一次设备分辨率与视口尺寸查询", function()
     local fx = make_projection_env({ drW = 2402, drH = 1080, vpW = 1254, vpH = 564 })
     local rt = ClientInit.start({ env = fx.env })
@@ -473,6 +492,7 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     fx.frameSignal:Fire()
     assert.are.equal(1, fx.getDeviceResolutionCalls(), "同帧飘字与榜首投影共用一次设备分辨率查询")
     assert.are.equal(1, fx.getViewportSizeReads(), "同帧飘字与榜首投影共用一次视口尺寸查询")
-    assert.is_true(fx.getWorldToScreenCalls() >= 2, "活跃飘字与榜首各投影一次")
+    assert.are.equal(1, fx.getProjectionCallsAtX(30.0), "受击目标世界 x=30 米的飘字只投影一次")
+    assert.are.equal(1, fx.getProjectionCallsAtX(60.0), "榜首世界 x=60 米只投影一次")
   end)
 end)

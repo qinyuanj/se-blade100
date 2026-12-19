@@ -167,9 +167,11 @@ describe("Issue #184 共享世界坐标→UI 画布投影能力", function()
       { vpW = 1254, vpH = 705, devW = 1922, devH = 1080 },
       { vpW = 1254, vpH = 594, devW = 2280, devH = 1080 },
       { vpW = 1254, vpH = 564, devW = 2402, devH = 1080 },
+      { vpW = 1362, vpH = 889, devW = 1920, devH = 1254 },
     }
     for _, cfg in ipairs(configs) do
       local state = new_state(cfg)
+      state.convertMode = "missing"
       state.sx = cfg.vpW * 0.25
       state.sy = cfg.vpH * 0.75
       local ux, uy, depth, visible = new_projector(state):project(1.0, 2.0, 3.0)

@@ -1,11 +1,9 @@
 local ClientInit = require("client.app.api").Bootstrap
 local VisualAssets = require("client.ui_kit.api").VisualAssets
-local UiLayout = require("client.ui_kit.api").UiLayout
-local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 local RelayoutEnv = require("tests.support.relayout_test_env")
 local Config = require("common.kernel.api").Config
 
-local FCT_HEAD_OFFSET_Y = VisualAssets.COMBAT_JUICE.FCT_TARGET_HEAD_OFFSET_Y
+local FCT_HEAD_OFFSET_Y = VisualAssets.COMBAT_JUICE.FCT_TARGET_HEAD_OFFSET_Y_METERS
 
 local function make_projection_env(opts)
   opts = opts or {}
@@ -19,7 +17,10 @@ local function make_projection_env(opts)
   camera.WorldToScreenPoint = function(_, point)
     state.calls = state.calls + 1
     state.lastX, state.lastY, state.lastZ = point.x, point.y, point.z
-    return { x = state.sx, y = state.sy, z = state.depth }, true
+    if state.cameraUnavailable then
+      return nil, false
+    end
+    return { x = state.sx, y = state.sy, z = state.depth }, state.inScreen ~= false
   end
   local userInputService = fx.env.game:GetService("UserInputService")
   userInputService.ConvertScreenToUIPosition = function(_, screenPos)
@@ -130,44 +131,60 @@ describe("Issue #187 客户端引导投影边界：失效隐藏、锚点冻结�
     pcall(ClientInit.Destroy)
   end)
 
-  it("镜头深度转负或投影无效时飘字立即隐藏，回到可见视野后按当前进度恢复淡出", function()
+  it("相机出生投影无结果时隐藏，恢复后用同一个事件锚点继续淡出", function()
     local e = make_projection_env()
-    local rt = ClientInit.Init({ env = e.fx.env })
-    local hudView = rt.views.hud
-    hudView:PushFxEvent({
-      type = "player_hit", attackerId = "p1", victimId = "e2",
+    ClientInit.Init({ env = e.fx.env })
+    e.state.cameraUnavailable = true
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "p1", victimId = "e2", serverTime = 10.0,
       damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
-    }, "p1", 10.0)
+    } } })
     local node = e.fx.byName.label_fct_1
-    assert.is_true(node.Visible)
-    local visibleY = node.Position.y
+    assert.is_false(node.Visible, "真实投影失败不能退回屏幕锚点")
+    assert.are.equal(1, e.state.calls)
 
-    e.state.depth = -5.0
-    e.fx.frameSignal:Fire()
-    assert.is_false(node.Visible)
-
-    e.state.depth = 15.0
-    e.fx.set_time(10.3)
+    e.state.cameraUnavailable = false
+    e.fx.set_time(10.6)
     e.fx.frameSignal:Fire()
     assert.is_true(node.Visible)
-    assert.is_true(node.Position.y > visibleY, "恢复后按当前进度继续上浮")
-    assert.is_near(1.0, node.Opacity, 1e-6)
-
-    e.state.depth = 0 / 0
-    e.fx.frameSignal:Fire()
-    assert.is_false(node.Visible)
-
-    e.state.depth = 15.0
-    e.fx.set_time(10.7)
-    e.fx.frameSignal:Fire()
-    assert.is_true(node.Visible)
-    local p = (10.7 - 10.0) / 0.75
-    assert.is_near(1.0 - (p - 0.6) / 0.4, node.Opacity, 1e-3)
-
-    e.fx.set_time(10.9)
-    e.fx.frameSignal:Fire()
-    assert.is_false(node.Visible)
+    assert.are.equal("-24", node.Text)
+    assert.are.equal(2, e.state.calls)
+    assert.are.equal(30.0, e.state.lastX)
+    assert.is_near(4.0 + FCT_HEAD_OFFSET_Y, e.state.lastY, 1e-9)
+    assert.are.equal(-12.0, e.state.lastZ)
+    assert.is_near(0.5, node.Opacity, 1e-3, "出生后 0.60 秒恢复时应已进入半透明淡出")
   end)
+
+  for _, sample in ipairs({
+    { name = "缺深度", depth = false },
+    { name = "非有限深度", depth = 0 / 0 },
+    { name = "镜头背后", depth = -5.0, inScreen = false },
+    { name = "转出屏幕", depth = 15.0, inScreen = false, sx = -20.0 },
+    { name = "近裁剪面内", depth = 2.0 },
+    { name = "远裁剪面外", depth = 81.0 },
+  }) do
+    it(sample.name .. "隐藏世界飘字，仍在寿命内回到可见范围时恢复", function()
+      local e = make_projection_env()
+      local camera = e.fx.env.game:GetService("CameraService")
+      camera.LiveCamera = { ClippingRange = { x = 3.0, y = 80.0 } }
+      ClientInit.Init({ env = e.fx.env })
+      e.fx.fxSignal:Fire({ events = { {
+        type = "player_hit", attackerId = "p1", victimId = "e2", serverTime = 10.0,
+        damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+      } } })
+      local node = e.fx.byName.label_fct_1
+      assert.is_true(node.Visible)
+      e.state.depth = sample.depth or nil
+      e.state.inScreen = sample.inScreen
+      e.state.sx = sample.sx or 600.0
+      e.fx.frameSignal:Fire()
+      assert.is_false(node.Visible)
+
+      e.state.depth, e.state.inScreen, e.state.sx = 15.0, true, 600.0
+      e.fx.frameSignal:Fire()
+      assert.is_true(node.Visible)
+    end)
+  end
 
   it("同时命中多名敌人各在自己的投影位置；10 槽满时复用最旧槽且不新建节点", function()
     local e = make_projection_env({ sw = 1920, sh = 1080, vpW = 1920, vpH = 1080 })
@@ -299,7 +316,35 @@ describe("Issue #187 客户端引导投影边界：失效隐藏、锚点冻结�
     assert.are.equal(callsAfterFirst, e.state.calls)
   end)
 
-  it("保护状态拦截的本地命中事件不生成多余飘字", function()
+  for _, defense in ipairs({
+    { name = "保护", item = Config.HELD_ITEM.TELEPORT, field = "protectedEnd" },
+    { name = "无敌", item = Config.HELD_ITEM.INVULNERABLE_SHIELD, field = "invulnerableEnd" },
+  }) do
+    it("本地玩家命中处于" .. defense.name .. "的目标时不投影，效果结束后恢复", function()
+      local e = make_projection_env()
+      ClientInit.Init({ env = e.fx.env })
+      e.fx.fxSignal:Fire({ events = { {
+        type = "held_item_used", casterId = "e2", itemId = defense.item, lifeId = 1,
+        serverTime = 10.0, [defense.field] = 10.5, x = 30, y = 4, z = -12,
+      } } })
+      local function fire_hit(at)
+        e.fx.set_time(at)
+        e.fx.fxSignal:Fire({ events = { {
+          type = "player_hit", attackerId = "p1", victimId = "e2", lifeId = 1, serverTime = at,
+          damage = 20, maxHealth = 100, x = 30, y = 4, z = -12,
+        } } })
+      end
+      fire_hit(10.1)
+      local node = e.fx.byName.label_fct_1
+      assert.is_false(node.Visible)
+      assert.are.equal(0, e.state.calls)
+      fire_hit(10.6)
+      assert.is_true(node.Visible)
+      assert.are.equal(1, e.state.calls)
+    end)
+  end
+
+  it("保护拦截本地受击飘字", function()
     local e = make_projection_env()
     ClientInit.Init({ env = e.fx.env })
     e.fx.stateSignal:Fire({
@@ -311,10 +356,9 @@ describe("Issue #187 客户端引导投影边界：失效隐藏、锚点冻结�
       damage = 20, maxHealth = 100, serverTime = 10.0, x = 30.0, y = 4.0, z = -12.0,
     } } })
     assert.is_false(e.fx.byName.label_fct_1.Visible)
-    assert.are.equal(0, e.state.calls)
   end)
 
-  it("无敌状态拦截的本地命中事件不生成多余飘字", function()
+  it("无敌拦截本地受击飘字", function()
     local e = make_projection_env()
     ClientInit.Init({ env = e.fx.env })
     e.fx.stateSignal:Fire({
@@ -326,7 +370,6 @@ describe("Issue #187 客户端引导投影边界：失效隐藏、锚点冻结�
       damage = 20, maxHealth = 100, serverTime = 10.0, x = 30.0, y = 4.0, z = -12.0,
     } } })
     assert.is_false(e.fx.byName.label_fct_1.Visible)
-    assert.are.equal(0, e.state.calls)
   end)
 end)
 
@@ -335,77 +378,76 @@ describe("Issue #188 多画幅、运行期改分辨率与每帧一次分辨率�
     pcall(ClientInit.Destroy)
   end)
 
-  it("4:3、16:10、16:9、19:9、20:9 与自由比例画幅下世界锚定伤害飘字精准落在目标 UI 画布投影位置", function()
-    local cases = {
-      { name = "4:3", sw = 1920, sh = 1441, vpW = 1185, vpH = 889 },
-      { name = "16:10", sw = 1920, sh = 1199, vpW = 1254, vpH = 783 },
-      { name = "16:9", sw = 1922, sh = 1080, vpW = 1254, vpH = 705 },
-      { name = "19:9", sw = 2280, sh = 1080, vpW = 1254, vpH = 594 },
-      { name = "20:9", sw = 2402, sh = 1080, vpW = 1254, vpH = 564 },
-      { name = "free 1.53", sw = 1920, sh = 1254, vpW = 1362, vpH = 889 },
-    }
-    for _, cfg in ipairs(cases) do
-      local e = make_projection_env(cfg)
-      local rt = ClientInit.Init({ env = e.fx.env })
-      e.state.sx = e.vpW * 0.25
-      e.state.sy = e.vpH * 0.75
-      rt.views.hud:PushFxEvent({
-        type = "player_hit", attackerId = "p1", victimId = "e2",
-        damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
-      }, "p1", 10.0)
-      local node = e.fx.byName.label_fct_1
-      assert.is_true(node.Visible, cfg.name .. " 可见")
-      assert.is_near(cfg.sw * 0.25, node.Position.x, 1e-3, cfg.name .. " 应落在 UI 画布投影 x")
-      assert.is_near(cfg.sh * 0.25, node.Position.y, 1e-3, cfg.name .. " 应落在 UI 画布投影 y")
-      ClientInit.Destroy()
-    end
-  end)
+  it("运行期切换分辨率当帧只投影各活跃槽一次，按新画布和缩放定位", function()
+    local e = make_projection_env({ sw = 1280, sh = 720, vpW = 1280, vpH = 720 })
+    e.fx.env.game:GetService("UserInputService").ConvertScreenToUIPosition = nil
+    local counts = install_resolution_counters(e.fx)
+    ClientInit.Init({ env = e.fx.env })
+    e.state.sx, e.state.sy = 640, 360
+    e.fx.fxSignal:Fire({ events = {
+      { type = "player_hit", attackerId = "p1", victimId = "e2", serverTime = 10.0,
+        damage = 12, maxHealth = 500, x = 21.0, y = 4.0, z = -12.0 },
+      { type = "player_hit", attackerId = "p1", victimId = "e3", serverTime = 10.0,
+        damage = 13, maxHealth = 500, x = 22.0, y = 4.0, z = -12.0 },
+    } })
+    local first, second = e.fx.byName.label_fct_1, e.fx.byName.label_fct_2
+    assert.is_true(first.Visible)
+    assert.is_true(second.Visible)
+    assert.is_true(second.FontSize < 26)
 
-  it("运行期切换设备分辨率与视口尺寸后，下一帧立即按新坐标系重投影并按新 scale 更新字号、节点尺寸与散射上浮", function()
-    local cfg = { sw = 1280, sh = 720, vpW = 1280, vpH = 720 }
-    local e = make_projection_env(cfg)
-    local uis = e.fx.env.game:GetService("UserInputService")
-    uis.ConvertScreenToUIPosition = function(_, screenPos)
-      return {
-        x = screenPos.x * (cfg.sw / cfg.vpW),
-        y = (cfg.vpH - screenPos.y) * (cfg.sh / cfg.vpH),
-      }
-    end
-    local rt = ClientInit.Init({ env = e.fx.env })
-    e.state.sx = cfg.vpW * 0.5
-    e.state.sy = cfg.vpH * 0.5
-    for i = 1, 2 do
-      rt.views.hud:PushFxEvent({
-        type = "player_hit", attackerId = "p1", victimId = "e2",
-        damage = 12, maxHealth = 500, x = 20.0 + i, y = 4.0, z = -12.0,
-      }, "p1", 10.0)
-    end
-    local node = e.fx.byName.label_fct_2
-    local s1 = UiLayout.Compute(cfg.sw, cfg.sh).scale
-    assert.is_near(cfg.sw * 0.5 - 54 * s1, node.Position.x, 1e-3)
-    local oldFontSize = node.FontSize
-
-    cfg.sw, cfg.sh, cfg.vpW, cfg.vpH = 2402, 1080, 1254, 564
-    e.fx.set_device_resolution(cfg.sw, cfg.sh)
-    e.fx.set_camera_viewport(cfg.vpW, cfg.vpH)
-    e.state.sx = cfg.vpW * 0.5
-    e.state.sy = cfg.vpH * 0.5
+    e.fx.set_device_resolution(2402, 1080)
+    e.fx.set_camera_viewport(1254, 564)
+    e.state.sx, e.state.sy = 627, 282
+    e.state.calls, counts.deviceResolution = 0, 0
     e.fx.set_time(10.2)
     e.fx.frameSignal:Fire()
 
-    local s2 = UiLayout.Compute(cfg.sw, cfg.sh).scale
-    assert.is_true(s2 > s1)
-    local p = 0.2 / 0.75
-    local inv = 1.0 - p
-    local ease = 1.0 - inv * inv
-    local ux = cfg.sw * 0.5
-    local uy = cfg.sh * 0.5
-    assert.is_near(ux - 54 * s2 - 54 * s2 * 0.25 * p, node.Position.x, 1e-3, "新 scale 散射与 driftX")
-    assert.is_near(uy + 14 * s2 + 76 * s2 * ease, node.Position.y, 1e-3, "新 scale 上浮")
-    assert.is_true(node.FontSize > oldFontSize)
-    assert.are.equal(EuiPrimitives.scaled_font(26, s2), node.FontSize)
-    assert.is_near(math.floor(240 * s2 + 0.5), node.Size.x, 1e-6)
-    assert.is_near(math.max(24, math.floor(48 * s2 + 0.5)), node.Size.y, 1e-6)
+    assert.are.equal(2, e.state.calls, "resize 当帧两个活跃世界锚各投影一次")
+    assert.are.equal(1, counts.deviceResolution)
+    assert.is_near(1201, first.Position.x, 1e-3, "首槽新画布中心，无散射")
+    assert.is_near(1143.4, second.Position.x, 1e-3, "次槽在 0.20 秒的散射和横移（画布像素）")
+    assert.is_near(589.129, second.Position.y, 1e-3, "次槽在 0.20 秒的散射和抬升（画布像素）")
+    assert.are.equal(26, second.FontSize)
+    assert.are.equal(240, second.Size.x)
+    assert.are.equal(48, second.Size.y)
+  end)
+
+  it("帧外一批本地命中在出生投影时只采样一次尺寸", function()
+    local e = make_projection_env()
+    local counts = install_resolution_counters(e.fx)
+    ClientInit.Init({ env = e.fx.env })
+    counts.deviceResolution, counts.viewportSize = 0, 0
+    e.fx.fxSignal:Fire({ events = {
+      { type = "player_hit", attackerId = "p1", victimId = "e2", serverTime = 10.0,
+        damage = 12, maxHealth = 500, x = 21.0, y = 4.0, z = -12.0 },
+      { type = "player_hit", attackerId = "p1", victimId = "e3", serverTime = 10.0,
+        damage = 13, maxHealth = 500, x = 22.0, y = 4.0, z = -12.0 },
+      { type = "player_hit", attackerId = "p1", victimId = "e4", serverTime = 10.0,
+        damage = 14, maxHealth = 500, x = 23.0, y = 4.0, z = -12.0 },
+    } })
+    assert.are.equal(3, e.state.calls)
+    assert.is_true(e.fx.byName.label_fct_3.Visible)
+    assert.are.equal(1, counts.deviceResolution)
+    assert.are.equal(1, counts.viewportSize)
+  end)
+
+  it("渲染端口抛错后下一批 FX 仍独立采样尺寸", function()
+    local e = make_projection_env()
+    local counts = install_resolution_counters(e.fx)
+    local adapter = require("client.world_fx.api").WorldAdapter.new({ env = e.fx.env })
+    adapter.visuals.begin_frame = function() error("render boundary failure") end
+    ClientInit.Init({ env = e.fx.env, clientHost = adapter })
+    local ok, err = pcall(e.fx.frameSignal.Fire, e.fx.frameSignal)
+    counts.deviceResolution = 0
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "p1", victimId = "e2", serverTime = 10.0,
+      damage = 12, maxHealth = 500, x = 21.0, y = 4.0, z = -12.0,
+    } } })
+    ClientInit.Destroy()
+    adapter.destroy()
+    assert.is_false(ok)
+    assert.is_truthy(tostring(err):find("render boundary failure", 1, true))
+    assert.are.equal(1, counts.deviceResolution, "异常后的 FX 不得沿用失败帧的快照")
   end)
 
   it("整帧只查询一次视口尺寸与 EUI 设备分辨率：同帧 3 个活跃世界锚定飘字共享快照，投影调用严格 3 次，空闲帧 0 次", function()
@@ -453,15 +495,12 @@ describe("Issue #186 客户端引导投影透传：冰块命中与破冰回复�
 
   it("本地玩家砍中冰块的伤害飘字经引导装配锚定冰块世界坐标并逐帧重投影", function()
     local e = make_projection_env()
-    local rt = ClientInit.Init({ env = e.fx.env })
-    local hudView = rt.views.hud
-    assert.is_not_nil(hudView)
-
-    hudView:PushFxEvent({
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.fxSignal:Fire({ events = { {
       type = "ice_hit", iceId = "ice-1", iceKind = "normal",
       attackerId = "p1", damage = 18, hp = 10, maxHp = 28,
       x = 30.0, y = 2.0, z = -12.0,
-    }, "p1", 10.0)
+    } } })
 
     local node = e.fx.byName.label_fct_1
     assert.is_true(node.Visible)
@@ -482,104 +521,27 @@ describe("Issue #186 客户端引导投影透传：冰块命中与破冰回复�
     assert.is_near((e.vpH - 100.0) * (e.sh / e.vpH), node.Position.y, 1e-3)
   end)
 
-  it("本地玩家破冰回复飘字经引导装配锚定冰块世界坐标，无回复量不产生多余飘字", function()
+  it("忽略非本地玩家的冰块命中；现网破冰无回复，随后拾取回复仍在屏幕原位", function()
     local e = make_projection_env()
-    local rt = ClientInit.Init({ env = e.fx.env })
-    local hudView = rt.views.hud
-    assert.is_not_nil(hudView)
-
-    hudView:PushFxEvent({
-      type = "ice_break", iceId = "ice-2", iceKind = "normal", killerId = "p1",
-      x = 30.0, y = 2.0, z = -12.0, healAmount = 3.9,
-    }, "p1", 10.0)
-
-    local node = e.fx.byName.label_fct_1
-    assert.is_true(node.Visible)
-    assert.are.equal("+3", node.Text)
-    assert.are.equal(1, e.state.calls)
-    assert.are.equal(30.0, e.state.lastX)
-    assert.are.equal(2.0, e.state.lastY)
-    assert.are.equal(-12.0, e.state.lastZ)
-    assert.is_near(600.0 * (e.sw / e.vpW), node.Position.x, 1e-3)
-    assert.is_near((e.vpH - 200.0) * (e.sh / e.vpH), node.Position.y, 1e-3)
-
-    e.state.sx = 500.0
-    e.state.sy = 100.0
-    e.fx.frameSignal:Fire()
-    assert.are.equal(2, e.state.calls)
-    assert.is_near(500.0 * (e.sw / e.vpW), node.Position.x, 1e-3)
-
-    hudView:PushFxEvent({
-      type = "ice_break", iceId = "ice-3", iceKind = "normal", killerId = "p1",
-      x = 30.0, y = 2.0, z = -12.0, healAmount = 0,
-    }, "p1", 10.1)
-    assert.is_false(e.fx.byName.label_fct_2.Visible)
-    assert.are.equal(2, e.state.calls)
-  end)
-
-  it("非本地玩家砍中或打破冰块不生成飘字；拾取掉落物回复保持原屏幕位置", function()
-    local e = make_projection_env()
-    local rt = ClientInit.Init({ env = e.fx.env })
-    local hudView = rt.views.hud
-    assert.is_not_nil(hudView)
-
-    hudView:PushFxEvent({
-      type = "ice_hit", iceId = "ice-1", iceKind = "normal", attackerId = "p2",
-      damage = 18, x = 30.0, y = 2.0, z = -12.0,
-    }, "p1", 10.0)
-    hudView:PushFxEvent({
-      type = "ice_break", iceId = "ice-2", iceKind = "normal", killerId = "p2",
-      healAmount = 5, x = 30.0, y = 2.0, z = -12.0,
-    }, "p1", 10.1)
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.fxSignal:Fire({ events = {
+      { type = "ice_hit", iceId = "ice-1", iceKind = "normal", attackerId = "p2",
+        damage = 18, hp = 10, maxHp = 28, x = 30, y = 2, z = -12 },
+      { type = "ice_break", iceId = "ice-2", iceKind = "normal", killerId = "p1",
+        x = 30, y = 2, z = -12, dropId = "drop-1", dropX = 30, dropZ = -12 },
+    } })
     assert.are.equal(0, e.state.calls)
     assert.is_false(e.fx.byName.label_fct_1.Visible)
-    assert.is_false(e.fx.byName.label_fct_2.Visible)
 
-    hudView:PushFxEvent({
-      type = "loot_drop_pickup", userId = "p1", healAmount = 5,
-      x = 30.0, y = 2.0, z = -12.0,
-    }, "p1", 10.2)
+    e.fx.fxSignal:Fire({ events = { {
+      type = "loot_drop_pickup", userId = "p1", dropId = "drop-1", source = "ice",
+      rewardKind = "upgrade", overflow = true, healAmount = 5, x = 30, y = 2, z = -12,
+    } } })
     local lootNode = e.fx.byName.label_fct_1
     assert.is_true(lootNode.Visible)
     assert.are.equal("+5", lootNode.Text)
     assert.are.equal(0, e.state.calls)
     assert.is_near(e.sw * 0.5, lootNode.Position.x, 1e-3)
-    assert.is_near(e.sh * 0.50, lootNode.Position.y, 1e-3)
-  end)
-
-  it("测试支撑适配器空实现时冰块命中回退原屏幕位置，注入假投影后锚定冰块世界坐标", function()
-    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
-    local fx = RelayoutEnv.make_relayout_env({ sw = 1920, sh = 1080 })
-    local adapter = MemoryWorldFxAdapter.new({
-      start_time = 10.0,
-      local_user_id = "p1",
-      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
-      local_char_attrs = { B_State = 1, B_Mask = 15 },
-    })
-    local renderer = ClientInit.start({ env = fx.env, isStudio = false, clientHost = adapter, fxHost = adapter })
-    local hudView = renderer.views.hud
-    assert.is_not_nil(hudView)
-
-    hudView:PushFxEvent({
-      type = "ice_hit", iceId = "ice-1", iceKind = "normal", attackerId = "p1",
-      damage = 18, x = 30.0, y = 4.0, z = -12.0,
-    }, "p1", 10.0)
-    local node = fx.byName.label_fct_1
-    assert.is_true(node.Visible)
-    assert.is_near(960.0, node.Position.x, 1e-6)
-    assert.is_near(1080.0 * 0.56, node.Position.y, 1e-6)
-
-    adapter:set_project_world_to_ui_fn(function(x, y, _z)
-      return 111.0 + x, 222.0 + y, 3.0, true
-    end)
-    hudView:PushFxEvent({
-      type = "ice_hit", iceId = "ice-2", iceKind = "rare", attackerId = "p1",
-      damage = 18, x = 30.0, y = 4.0, z = -12.0,
-    }, "p1", 10.1)
-    local projectedNode = fx.byName.label_fct_2
-    assert.is_true(projectedNode.Visible)
-    assert.is_near(111.0 + 30.0 - 54.0, projectedNode.Position.x, 1e-6)
-    assert.is_near(222.0 + 4.0 + 14.0, projectedNode.Position.y, 1e-6)
-    adapter.destroy()
+    assert.is_near(e.sh * 0.5, lootNode.Position.y, 1e-3)
   end)
 end)

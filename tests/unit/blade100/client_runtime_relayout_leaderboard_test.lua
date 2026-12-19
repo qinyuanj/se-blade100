@@ -127,6 +127,31 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     assert.is_true(ok, tostring(err))
   end)
 
+  it("EUI 尺寸瞬态无效时不按物理视口重排，恢复后原地更新", function()
+    local fx = make_relayout_env({ sw = 1920, sh = 1441, camW = 1185, camH = 889 })
+    ClientInit.Init({ env = fx.env })
+    local scrim = fx.byName.scrim_leaderboards
+    local em = fx.env.game:GetService("Players").LocalPlayer.PlayerGui.EuiManager
+    local getResolution = em.GetDeviceResolution
+    local calls = 0
+    for _, sample in ipairs({ { x = 0, y = 1441 }, false }) do
+      em.GetDeviceResolution = function()
+        calls = calls + 1
+        return sample or nil
+      end
+      fx.frameSignal:Fire()
+      assert.are.equal(1920, scrim.Size.x, "非法或空的 EUI 样本不是物理视口布局")
+      assert.are.equal(1441, scrim.Size.y)
+    end
+    assert.are.equal(2, calls, "无效样本也只查询一次")
+
+    em.GetDeviceResolution = getResolution
+    fx.set_device_resolution(2402, 1080)
+    fx.frameSignal:Fire()
+    assert.are.equal(2402, scrim.Size.x)
+    assert.are.equal(1080, scrim.Size.y)
+  end)
+
   it("A2. 缺失 GetDeviceResolution 时兜底监听 CameraService.ViewportSize，且单视图异常不阻断其他视图重排", function()
     local fx = make_relayout_env({ sw = 1920, sh = 1080, camW = 1920, camH = 1080, omitDeviceResolution = true })
     local logged = {}

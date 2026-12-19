@@ -116,6 +116,38 @@ describe("Issue #189 飘字生命周期清理：阵亡、复活、压制与会�
     assert_all_fct_hidden(fx, "player_respawn")
   end)
 
+  for _, eventFirst in ipairs({ true, false }) do
+    it(eventFirst and "先收到复活 FX 后到 HUD 同命样本，不清新一命飘字"
+      or "先收到 HUD 新命后到同命复活 FX，不清新一命飘字", function()
+      local fx = make_env()
+      ClientInit.Init({ env = fx.env })
+      fx.stateSignal:Fire(make_stats(ALIVE_STATE, 1, 200, 10.0))
+      fx.stateSignal:Fire(make_stats(DEAD_STATE, 1, 0, 10.05))
+      local function fire_respawn()
+        fx.fxSignal:Fire({ events = { {
+          type = "player_respawn", userId = "p1", lifeId = 2, serverTime = 10.1,
+        } } })
+      end
+      local function fire_stats()
+        fx.stateSignal:Fire(make_stats(ALIVE_STATE, 2, 200, 10.1))
+      end
+      fx.set_time(10.1)
+      local first = eventFirst and fire_respawn or fire_stats
+      local second = eventFirst and fire_stats or fire_respawn
+      first()
+      fx.set_time(10.2)
+      fx.fxSignal:Fire({ events = { {
+        type = "player_hit", attackerId = "p1", attackerLifeId = 2, victimId = "e2",
+        serverTime = 10.2, damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+      } } })
+      local node = fx.byName.label_fct_1
+      assert.is_true(node.Visible)
+      second()
+      assert.is_true(node.Visible, "同一次复活不能再清一次池")
+      assert.are.equal("-24", node.Text)
+    end)
+  end
+
   it("战斗 HUD 压制态（复活界面 respawn_state）立即隐藏全部在播飘字，解除压制后不恢复旧飘字且再次命中正常", function()
     local fx = make_env()
     local rt = ClientInit.Init({ env = fx.env })
@@ -166,6 +198,20 @@ describe("Issue #189 飘字生命周期清理：阵亡、复活、压制与会�
     rt.hud:set_leaderboard_open(true)
     assert.is_true(hudView:IsCombatHudSuppressed())
     assert_all_fct_hidden(fx, "排行榜弹窗压制")
+    local camera = fx.env.game:GetService("CameraService")
+    local original = camera.WorldToScreenPoint
+    local calls = 0
+    camera.WorldToScreenPoint = function(...)
+      calls = calls + 1
+      return original(...)
+    end
+    fx.set_time(10.4)
+    fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "p1", victimId = "e2", serverTime = 10.4,
+      damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+    } } })
+    fx.frameSignal:Fire()
+    assert.are.equal(0, calls, "压制期间不入池、不投影")
     rt.hud:set_leaderboard_open(false)
     assert.is_false(hudView:IsCombatHudSuppressed())
     assert_all_fct_hidden(fx, "排行榜弹窗解除")

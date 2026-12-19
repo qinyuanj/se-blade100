@@ -400,7 +400,7 @@ function HudFeedbackArrowSection:init(opts)
       outlineColor   = FCT_OUTLINE_COLOR,
       outlineWidth   = 2,
       visible        = false,
-      opacity        = 1.0,
+      opacity        = 0.0,
       touchEnabled   = false,
       zOrder         = 45,
     }, api)
@@ -455,7 +455,7 @@ function HudFeedbackArrowSection:sync_hp(health, maxHealth, now)
   return nil, nil, nil
 end
 
-function HudFeedbackArrowSection:apply_layout(layout, oldSw, oldSh, api)
+function HudFeedbackArrowSection:apply_layout(layout, oldSw, oldSh, api, deferFctPosition)
   local nodes = self.nodes
   local cache = self.cache
   local layoutCache = self._layoutCache
@@ -529,7 +529,7 @@ function HudFeedbackArrowSection:apply_layout(layout, oldSw, oldSh, api)
   end
 
   if self._juice and self._juice.Relayout then
-    self._juice:Relayout(layout)
+    self._juice:Relayout(layout, deferFctPosition)
   end
 end
 
@@ -621,12 +621,14 @@ end
 
 function HudFeedbackArrowSection:set_suppressed(flag, baseLayout, api)
   self._suppressed = (flag == true)
+  if self._juice then
+    self._juice:set_fct_suppressed(self._suppressed)
+  end
   if self._suppressed then
     set_visible(self.cache, "arrowVisible", self.nodes.img_leaderArrow, false)
     set_opacity(self.cache, "arrowOpacity", self.nodes.img_leaderArrow, 0.0)
     set_visible(self.cache, "arrowDistVisible", self.nodes.bg_leaderArrowDist, false)
     set_opacity(self.cache, "arrowDistOpacity", self.nodes.bg_leaderArrowDist, 0.0)
-    self:clear_fct()
   elseif self._lastArrowSpec ~= nil then
     self:update_leader_arrow(self._lastArrowSpec, baseLayout, api)
   end
