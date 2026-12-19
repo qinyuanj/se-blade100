@@ -172,7 +172,6 @@ VisualAssets.FX_ASSETS = {
     audioId = "official://audio/5150",
     duration = 1.8,
     volume = 100,
-    collisionDelaySec = 0.2,
   },
   held_item_used = {
     Snowball = {
