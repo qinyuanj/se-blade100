@@ -174,6 +174,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.observedLifeId = nil
   self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
+  self.staleDeadLifeId = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil
@@ -258,13 +259,16 @@ function AnnouncerQueue:sync_local_life(lifeId, now, syncMode)
         return false
       end
       self.awaitingPostRespawnLifeId = true
+      self.staleDeadLifeId = self.observedLifeId
     else
       self.observedLifeId = lifeId
       if isLifelessRespawn then
         self.awaitingPostRespawnLifeId = (previousLifeId == nil)
+        self.staleDeadLifeId = self.awaitingPostRespawnLifeId and self.observedLifeId or nil
       else
         local awaiting = self.awaitingPostRespawnLifeId
         self.awaitingPostRespawnLifeId = false
+        self.staleDeadLifeId = nil
         -- 首次获知生命编号或无编号复活后首次观测新编号不重复重置，带编号复活除外。
         if not isNumberedRespawn and (previousLifeId == nil or awaiting) then
           return false
@@ -273,6 +277,7 @@ function AnnouncerQueue:sync_local_life(lifeId, now, syncMode)
     end
   elseif isLifelessRespawn then
     self.awaitingPostRespawnLifeId = true
+    self.staleDeadLifeId = self.observedLifeId
   else
     return false
   end
@@ -849,6 +854,12 @@ function AnnouncerQueue:cancel_local_pending(now)
   return false
 end
 
+function AnnouncerQueue:on_local_death(now)
+  -- 新接受的本地阵亡（含无编号）解除旧命阵亡忽略窗口并立即取消本地待播。
+  self.staleDeadLifeId = nil
+  return self:cancel_local_pending(now)
+end
+
 function AnnouncerQueue:_set_pending(
   kind, scope, priority, multiKillCount, userId, volume, duration, expiresAt,
   killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, lifeEpoch
@@ -1045,9 +1056,12 @@ function AnnouncerQueue:enqueue_room(kind, ev, now)
   return self:_enqueue(kind, "room", nil, userId, cfg.volume, cfg.duration or 1.0, streak, nil, now)
 end
 
-function AnnouncerQueue:step(now, localDead)
+function AnnouncerQueue:step(now, localDead, localDeadLifeId)
   self:_update_releasing(now)
-  if localDead then
+  local staleDead = self.staleDeadLifeId ~= nil
+    and localDeadLifeId ~= nil
+    and localDeadLifeId <= self.staleDeadLifeId
+  if localDead and not staleDead then
     self:cancel_local_pending(now)
   else
     self:_prune_pending(now)
@@ -1134,6 +1148,7 @@ function AnnouncerQueue:destroy()
   self.observedLifeId = nil
   self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
+  self.staleDeadLifeId = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil

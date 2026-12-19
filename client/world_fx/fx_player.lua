@@ -270,12 +270,11 @@ function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent)
       lifeId = promoLife
     end
   end
-  -- 仅在确认属性来自旧生命时，才忽略属性中的阵亡状态。
   if self._announcer:sync_local_life(lifeId, now, syncMode) then
     self._batchRedPromotionActive = false
     self._batchRedPromotionStreak = nil
   end
-  return flags.dead
+  return flags.dead, flags.lifeId
 end
 
 function FxPlayer:_purge_followed_fx_in_pool(pool, targetUserId, triggerFlags)
@@ -437,7 +436,8 @@ function FxPlayer:step(now, dt)
   local getTime = self._world.get_server_time
   local t = now ~= nil and now or (getTime and getTime() or nil)
   if t ~= nil then
-    self._announcer:step(t, self:_sync_announcer_life(t))
+    local localDead, localDeadLifeId = self:_sync_announcer_life(t)
+    self._announcer:step(t, localDead, localDeadLifeId)
   end
   self:_sweep_all_effect_pools(t)
   if dt == nil then
@@ -1604,7 +1604,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
     if localId ~= nil and ev.victimId == localId then
       self._batchRedPromotionActive = false
       self._batchRedPromotionStreak = nil
-      self._announcer:cancel_local_pending(now)
+      self._announcer:on_local_death(now)
     end
     return
   end
