@@ -309,6 +309,7 @@ function FxPort.create(ctx, worldBridge)
     local rec = {
       conns = {},
       settled = false,
+      stopped = false,
       onComplete = (type(onComplete) == "function") and onComplete or nil,
     }
     managedSounds[unit] = rec
@@ -332,9 +333,11 @@ function FxPort.create(ctx, worldBridge)
     local rec = managedSounds[unit]
     if rec ~= nil then
       detach_sound(rec)
+      rec.stopped = true
     end
-    if unit.Stop then
-      pcall(unit.Stop, unit)
+    local stopFn = safe_get(unit, "Stop")
+    if type(stopFn) == "function" then
+      pcall(stopFn, unit)
     end
   end
 
@@ -342,13 +345,14 @@ function FxPort.create(ctx, worldBridge)
     if unit == nil then
       return false
     end
-    if unit.SetVolume then
-      local ok = pcall(unit.SetVolume, unit, volume)
-      if ok then
+    local setVolumeFn = safe_get(unit, "SetVolume")
+    if type(setVolumeFn) == "function" then
+      local ok, res = pcall(setVolumeFn, unit, volume)
+      if ok and res ~= false then
         return true
       end
     end
-    return pcall(write_vol_prop, unit, volume)
+    return pcall(write_vol_prop, unit, volume) == true
   end
 
   function fx.play_local_sound(audioId, volume, speed)
@@ -451,16 +455,29 @@ function FxPort.create(ctx, worldBridge)
       drop_managed_effect(rec)
       return
     end
-    if unit and unit.Destroy then
-      pcall(unit.Destroy, unit)
+    local destroyFn = safe_get(unit, "Destroy")
+    if type(destroyFn) == "function" then
+      pcall(destroyFn, unit)
     end
   end
 
   local function reset()
-    for _, rec in pairs(managedSounds) do
-      detach_sound(rec)
-    end
+    local sounds = managedSounds
     managedSounds = {}
+    for unit, rec in pairs(sounds) do
+      detach_sound(rec)
+      if not rec.stopped then
+        rec.stopped = true
+        local stopFn = safe_get(unit, "Stop")
+        if type(stopFn) == "function" then
+          pcall(stopFn, unit)
+        end
+      end
+      local destroyFn = safe_get(unit, "Destroy")
+      if type(destroyFn) == "function" then
+        pcall(destroyFn, unit)
+      end
+    end
     userdataSpeedCache = { probed = false, prop = nil }
     metatableSpeedCache = { probed = false, prop = nil }
     managedEffects = {}

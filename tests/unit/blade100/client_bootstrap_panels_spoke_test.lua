@@ -822,7 +822,6 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
   end)
 
   it("RED_NAME_ENTER broadcasts exact high-priority wording and its distinct cue without routine tip replacement", function()
-    local VisualAssets = require("client.ui_kit.api").VisualAssets
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "observer" })
     ClientInit.start({ env = fx.env, isStudio = false })
 
@@ -842,13 +841,13 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(0, #fx.sounds, "红名降临不再走无句柄 PlayLocalSound")
     assert.are.equal(1, #fx.soundUnits)
     local soundUnit = fx.soundUnits[1]
-    assert.are.equal(VisualAssets.FX_ASSETS.red_name_enter.audioId, soundUnit.SoundId)
+    assert.are.equal("official://audio/5793", soundUnit.SoundId)
     assert.are.equal("2D", soundUnit.SoundType)
-    assert.are.equal(VisualAssets.FX_ASSETS.red_name_enter.volume, soundUnit.Volume)
+    assert.are.equal(100, soundUnit.Volume)
     assert.are.equal(1, soundUnit.plays)
     assert.are.equal(1, soundUnit.Ended:count())
     assert.are.equal(1, soundUnit.Stopped:count())
-    assert.are_not.equal(VisualAssets.FX_ASSETS.player_kill.audioId, soundUnit.SoundId)
+    assert.are_not.equal("official://audio/5331", soundUnit.SoundId)
 
     fx.fxSignal:Fire({ events = {
       { type = "player_kill", killerId = "observer", victimId = "routine", multiKillCount = 1 },
