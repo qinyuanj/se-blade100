@@ -73,6 +73,12 @@ local function to_positive_life(v)
   end
   return nil
 end
+local function to_authoritative_time(v)
+  if type(v) == "number" and v >= 0 and v == v and v < math.huge then
+    return v
+  end
+  return nil
+end
 local DEAD_PURGE_FLAGS = { known = true, alive = false, dead = true }
 local INVULNERABLE_PURGE_FLAGS = { known = true, alive = true, dead = false, invulnerable = true }
 
@@ -254,7 +260,7 @@ function FxPlayer:_find_batch_local_promotion_life(ev, localId, knownLife)
   return nil
 end
 
-function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent)
+function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent, respawnServerTime)
   local uid = self:_get_local_id()
   local readAttrs = self._world.get_local_char_attrs
   local attrs = readAttrs and readAttrs() or self:_get_player_attrs(uid)
@@ -277,7 +283,7 @@ function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent)
       end
     end
   end
-  if self._announcer:sync_local_life(lifeId, now, syncMode) then
+  if self._announcer:sync_local_life(lifeId, now, syncMode, respawnServerTime) then
     self._batchRedPromotionActive = false
     self._batchRedPromotionStreak = nil
   end
@@ -1518,7 +1524,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
     local localId = self:_get_local_id()
     if localId ~= nil and ev.userId == localId then
       local syncMode = to_positive_life(ev.lifeId) ~= nil and "respawn_numbered" or "respawn_lifeless"
-      self:_sync_announcer_life(now, syncMode)
+      self:_sync_announcer_life(now, syncMode, nil, to_authoritative_time(ev.serverTime))
     end
     return
   end
@@ -1609,9 +1615,13 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
       end
     end
     if localId ~= nil and ev.victimId == localId then
-      self._batchRedPromotionActive = false
-      self._batchRedPromotionStreak = nil
-      self._announcer:on_local_death(now)
+      local deathLifeId = to_positive_life(ev.lifeId)
+      local deathServerTime = to_authoritative_time(ev.serverTime)
+      if not self._announcer:is_stale_local_evidence(deathLifeId, deathServerTime) then
+        self._batchRedPromotionActive = false
+        self._batchRedPromotionStreak = nil
+        self._announcer:on_local_death(now, deathLifeId, deathServerTime)
+      end
     end
     return
   end

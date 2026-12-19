@@ -13,6 +13,13 @@ local MULTI_KILL = VisualAssets.MULTI_KILL
 local DEDUP_AUDIO_ID = VisualAssets.ANNOUNCER.dedupAudioId
 local DEDUP_MIN_MULTI_KILL_COUNT = VisualAssets.ANNOUNCER.dedupMinMultiKillCount
 
+local function to_authoritative_time(v)
+  if type(v) == "number" and v >= 0 and v == v and v < math.huge then
+    return v
+  end
+  return nil
+end
+
 local function get_announcer_cfg()
   return VisualAssets.ANNOUNCER
 end
@@ -175,6 +182,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
   self.staleDeadLifeId = nil
+  self.lastRespawnServerTime = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil
@@ -249,9 +257,35 @@ function AnnouncerQueue:_is_within_dedup_window(completedAt, now)
   return now < completedAt + get_announcer_cfg().dedupWindowSec - 1e-9
 end
 
-function AnnouncerQueue:sync_local_life(lifeId, now, syncMode)
+function AnnouncerQueue:is_stale_local_life(lifeId)
+  local observed = self.observedLifeId
+  if lifeId == nil or observed == nil then
+    return false
+  end
+  if self.awaitingPostRespawnLifeId then
+    return lifeId <= observed
+  end
+  return lifeId < observed
+end
+
+function AnnouncerQueue:is_stale_local_evidence(lifeId, serverTime)
+  if lifeId ~= nil then
+    return self:is_stale_local_life(lifeId)
+  end
+  local t = to_authoritative_time(serverTime)
+  return t ~= nil and self.lastRespawnServerTime ~= nil and t < self.lastRespawnServerTime
+end
+
+function AnnouncerQueue:sync_local_life(lifeId, now, syncMode, respawnServerTime)
   local isNumberedRespawn = (syncMode == "respawn_numbered")
   local isLifelessRespawn = (syncMode == "respawn_lifeless")
+  local respawnTime = (isNumberedRespawn or isLifelessRespawn) and to_authoritative_time(respawnServerTime) or nil
+  if respawnTime ~= nil
+    and not (isNumberedRespawn and self:is_stale_local_life(lifeId))
+    and (self.lastRespawnServerTime == nil or respawnTime > self.lastRespawnServerTime)
+  then
+    self.lastRespawnServerTime = respawnTime
+  end
   if lifeId ~= nil then
     local previousLifeId = self.observedLifeId
     if previousLifeId ~= nil and lifeId <= previousLifeId then
@@ -861,7 +895,13 @@ function AnnouncerQueue:cancel_local_pending(now)
   return false
 end
 
-function AnnouncerQueue:on_local_death(now)
+function AnnouncerQueue:on_local_death(now, lifeId, serverTime)
+  if self:is_stale_local_evidence(lifeId, serverTime) then
+    return false
+  end
+  if lifeId ~= nil then
+    self:sync_local_life(lifeId, now, nil)
+  end
   -- 新接受的本地阵亡（含无编号）解除旧命阵亡忽略窗口并立即取消本地待播。
   self.staleDeadLifeId = nil
   return self:cancel_local_pending(now)
@@ -1068,9 +1108,9 @@ end
 
 function AnnouncerQueue:step(now, localDead, localDeadLifeId)
   self:_update_releasing(now)
-  local staleDead = self.staleDeadLifeId ~= nil
-    and localDeadLifeId ~= nil
-    and localDeadLifeId <= self.staleDeadLifeId
+  local staleDead = localDeadLifeId ~= nil
+    and ((self.observedLifeId ~= nil and localDeadLifeId < self.observedLifeId)
+      or (self.staleDeadLifeId ~= nil and localDeadLifeId <= self.staleDeadLifeId))
   if localDead and not staleDead then
     self:cancel_local_pending(now)
   else
@@ -1159,6 +1199,7 @@ function AnnouncerQueue:destroy()
   self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
   self.staleDeadLifeId = nil
+  self.lastRespawnServerTime = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil

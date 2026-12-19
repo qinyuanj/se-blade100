@@ -2522,6 +2522,112 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     ClientInit.Destroy()
   end)
 
+  it("Announcer 无编号复活等待新编号期间，旧命带编号阵亡重放或迟到首达不得清旧命标记、批晋升归属或新待播", function()
+    local function run_case(opts)
+      local fx = start_multi_kill_client()
+      fx.set_local_life(10)
+      fx.set_local_state(Config.PLAYER_STATE.ALIVE)
+      fx.at(1.00)
+      if opts.initialHudDead then
+        fx.emit_state({
+          kind = "hud_stats",
+          state = Config.PLAYER_STATE.DEAD,
+          lifeId = 10,
+          serverTime = 1.00,
+          health = 0,
+          maxHealth = 100,
+        })
+      else
+        fx.emit_events({
+          { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = 10, serverTime = 1.00, x = 0, y = 2, z = 0 },
+        })
+      end
+      fx.emit_events({ { type = "player_respawn", userId = "local", serverTime = 1.01 } })
+      fx.at(1.02)
+      local beforeRoomS = #fx.units + 1
+      fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+      local roomS = new_2d_sound_units(fx.units, beforeRoomS)[1]
+      assert.are.equal("official://audio/5150", roomS._raw.props.SoundId)
+      fx.at(1.05)
+      fx.emit_kill(2)
+      if opts.injectDeath ~= nil then
+        fx.at(1.07)
+        fx.emit_events({ opts.injectDeath })
+      end
+      -- 补走一帧验证旧命阵亡抑制标记未被误清
+      fx.at(1.09)
+      local beforeM2 = #fx.units + 1
+      roomS._raw.Ended:Fire()
+      fx.at(1.20)
+      local played = new_2d_sound_units(fx.units, beforeM2)
+      local m2Count = 0
+      for _, unit in ipairs(played) do
+        if unit._raw.props.SoundId == "official://audio/7531" then
+          m2Count = m2Count + 1
+        end
+      end
+      ClientInit.Destroy()
+      return m2Count
+    end
+
+    -- 基线对照：无重放 -> 1 x 7531
+    assert.are.equal(1, run_case({}), "无重放基线须正常出队新待播 M2")
+    -- 复现 1：已观测 life10 阵亡事件并无编号复活后，重放旧命带编号阵亡(lifeId=10, serverTime=1.00)不得清旧命标记或取消 M2
+    assert.are.equal(1, run_case({
+      injectDeath = { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = 10, serverTime = 1.00, x = 0, y = 2, z = 0 },
+    }), "重放旧命带编号阵亡不得取消新待播 M2 或清旧命抑制标记")
+    -- 复现 2：HUD DEAD(life10@1.00) 后无编号复活，迟到首达的旧命带编号阵亡(lifeId=10, serverTime=1.00)同样不得取消 M2
+    assert.are.equal(1, run_case({
+      initialHudDead = true,
+      injectDeath = { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = 10, serverTime = 1.00, x = 0, y = 2, z = 0 },
+    }), "HUD DEAD 后迟到首达的旧命阵亡不得取消新待播 M2")
+    -- 负对照 A：复活后新接受的无编号阵亡(serverTime=1.08)仍立即取消 M2
+    assert.are.equal(0, run_case({
+      injectDeath = { type = "player_kill", killerId = "enemy", victimId = "local", serverTime = 1.08, x = 0, y = 2, z = 0 },
+    }), "复活后真实无编号阵亡须取消新待播 M2")
+    -- 负对照 B：复活后新接受的带新编号阵亡(lifeId=11, serverTime=1.08)仍立即取消 M2
+    assert.are.equal(0, run_case({
+      injectDeath = { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = 11, serverTime = 1.08, x = 0, y = 2, z = 0 },
+    }), "复活后新生命带编号阵亡(life11)须取消新待播 M2")
+
+    -- 批晋升归属保护：无编号复活后同批夹带旧命阵亡(life10@1.00)，不得清空同批受抑制五杀晋升归属
+    local fxBatch = start_multi_kill_client()
+    fxBatch.set_local_life(10)
+    fxBatch.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fxBatch.at(1.00)
+    fxBatch.emit_events({
+      { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = 10, serverTime = 1.00, x = 0, y = 2, z = 0 },
+    })
+    fxBatch.emit_events({ { type = "player_respawn", userId = "local", serverTime = 1.01 } })
+    fxBatch.at(1.05)
+    local beforeBatch = #fxBatch.units + 1
+    fxBatch.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", victimId = "v5",
+        isMutualKill = false, multiKillCount = 5, suppressMultiKillPresentation = true,
+        killStreak = 5, becameRedName = true, serverTime = 1.05, x = 3, y = 2, z = 0,
+      },
+      { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = 10, serverTime = 1.00, x = 0, y = 2, z = 0 },
+      {
+        type = "player_kill", killerId = "local", victimId = "v6",
+        isMutualKill = false, multiKillCount = 6, suppressMultiKillPresentation = false,
+        killStreak = 6, becameRedName = false, serverTime = 1.05, x = 4, y = 2, z = 0,
+      },
+    })
+    local batchE = new_2d_sound_units(fxBatch.units, beforeBatch)
+    assert.are.equal(1, #batchE)
+    assert.are.equal("official://audio/5793", batchE[1]._raw.props.SoundId)
+    local beforeM6 = #fxBatch.units + 1
+    fxBatch.at(1.10)
+    batchE[1]._raw.Ended:Fire()
+    fxBatch.at(1.25)
+    local m6Units = new_2d_sound_units(fxBatch.units, beforeM6)
+    assert.are.equal(1, #m6Units, "旧命阵亡重放不得清空同批受抑制五杀晋升归属或取消待播 M6")
+    assert.are.equal("official://audio/7533", m6Units[1]._raw.props.SoundId)
+    ClientInit.Destroy()
+  end)
+
   it("Announcer 已缓存权威生命时，无编号复活重置 5793 去重并保留条件红名原 TTL 与淡出", function()
     -- 条件红名原 TTL 保留且归旧生命；新生命红名后首次观测 11 不冲掉新生命 5793 去重
     local fx = start_multi_kill_client()
