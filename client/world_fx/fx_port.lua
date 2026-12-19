@@ -12,6 +12,7 @@ local is_target_unit_alive = Common.is_target_unit_alive
 local dispose_effect_unit = Common.dispose_effect_unit
 local apply_effect_scale = Common.apply_effect_scale
 local bind_effect_to_target = Common.bind_effect_to_target
+local disconnect_handle = Common.disconnect_handle
 
 local FxPort = {}
 
@@ -30,6 +31,59 @@ function FxPort.create(ctx, worldBridge)
   local followedByKey = {}
   local nextWorldFxSeq = 0
   local invalidateScratch = {}
+  local managedSounds = {}
+
+  local function disconnect_sound_connections(rec)
+    local conns = rec.conns
+    if conns == nil then
+      return
+    end
+    rec.conns = nil
+    for i = 1, #conns do
+      disconnect_handle(conns[i])
+    end
+  end
+
+  local function settle_sound(rec)
+    if rec.settled then
+      return
+    end
+    rec.settled = true
+    disconnect_sound_connections(rec)
+    local onComplete = rec.onComplete
+    rec.onComplete = nil
+    if onComplete ~= nil then
+      onComplete()
+    end
+  end
+
+  local function detach_sound(rec)
+    if rec.settled then
+      disconnect_sound_connections(rec)
+      return
+    end
+    rec.settled = true
+    rec.onComplete = nil
+    disconnect_sound_connections(rec)
+  end
+
+  local function connect_sound_signal(rec, sig)
+    if sig == nil then
+      return
+    end
+    local okField, connectFn = pcall(function()
+      return sig.Connect
+    end)
+    if not okField or type(connectFn) ~= "function" then
+      return
+    end
+    local okConn, conn = pcall(connectFn, sig, function()
+      settle_sound(rec)
+    end)
+    if okConn and conn ~= nil then
+      rec.conns[#rec.conns + 1] = conn
+    end
+  end
 
   local function release_managed_effect(rec)
     if rec.disposed then
@@ -236,7 +290,7 @@ function FxPort.create(ctx, worldBridge)
     return created
   end
 
-  function fx.spawn_sound_2d(audioId, volume, speed)
+  function fx.spawn_sound_2d(audioId, volume, speed, opts)
     if ctx.hostDisposed or not World or not World.CreateUnit or not audioId or audioId == "" then
       return nil
     end
@@ -251,6 +305,17 @@ function FxPort.create(ctx, worldBridge)
     if not ok or not unit then
       return nil
     end
+    local onComplete = opts and opts.onComplete or nil
+    local rec = {
+      conns = {},
+      settled = false,
+      onComplete = (type(onComplete) == "function") and onComplete or nil,
+    }
+    managedSounds[unit] = rec
+    if rec.onComplete ~= nil then
+      connect_sound_signal(rec, safe_get(unit, "Ended"))
+      connect_sound_signal(rec, safe_get(unit, "Stopped"))
+    end
     if type(speed) == "number" then
       apply_sound_speed(unit, speed)
     end
@@ -261,9 +326,29 @@ function FxPort.create(ctx, worldBridge)
   end
 
   function fx.stop_sound(unit)
-    if unit and unit.Stop then
+    if unit == nil then
+      return
+    end
+    local rec = managedSounds[unit]
+    if rec ~= nil then
+      detach_sound(rec)
+    end
+    if unit.Stop then
       pcall(unit.Stop, unit)
     end
+  end
+
+  function fx.set_sound_volume(unit, volume)
+    if unit == nil then
+      return false
+    end
+    if unit.SetVolume then
+      local ok = pcall(unit.SetVolume, unit, volume)
+      if ok then
+        return true
+      end
+    end
+    return pcall(write_vol_prop, unit, volume)
   end
 
   function fx.play_local_sound(audioId, volume, speed)
@@ -355,6 +440,11 @@ function FxPort.create(ctx, worldBridge)
     if unit == nil then
       return
     end
+    local soundRec = managedSounds[unit]
+    if soundRec ~= nil then
+      managedSounds[unit] = nil
+      detach_sound(soundRec)
+    end
     local rec = managedEffects[unit]
     if rec ~= nil then
       managedEffects[unit] = nil
@@ -367,6 +457,10 @@ function FxPort.create(ctx, worldBridge)
   end
 
   local function reset()
+    for _, rec in pairs(managedSounds) do
+      detach_sound(rec)
+    end
+    managedSounds = {}
     userdataSpeedCache = { probed = false, prop = nil }
     metatableSpeedCache = { probed = false, prop = nil }
     managedEffects = {}

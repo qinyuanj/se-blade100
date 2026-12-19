@@ -3,6 +3,41 @@ local MemoryWorldFxAdapter = {}
 local TWO_PI = math.pi * 2.0
 local atan2 = math.atan2 or math.atan
 
+local function make_countable_signal()
+  local listeners = {}
+  local sig = {}
+  function sig:Connect(fn)
+    local entry = { fn = fn, active = true }
+    listeners[#listeners + 1] = entry
+    return {
+      Disconnect = function()
+        entry.active = false
+      end,
+    }
+  end
+  function sig:Fire(...)
+    local snap = {}
+    for i = 1, #listeners do
+      snap[i] = listeners[i]
+    end
+    for i = 1, #snap do
+      if snap[i].active then
+        snap[i].fn(...)
+      end
+    end
+  end
+  function sig:count()
+    local c = 0
+    for i = 1, #listeners do
+      if listeners[i].active then
+        c = c + 1
+      end
+    end
+    return c
+  end
+  return sig
+end
+
 local function acquire_slot_map(slotMapPool)
   local n = #slotMapPool
   if n > 0 then
@@ -103,11 +138,50 @@ function MemoryWorldFxAdapter.new(opts)
   local stoppedSounds = {}
   local destroyedUnits = {}
   local cameraShakes = {}
+  local managedSounds2d = {}
+  local volumeChanges = {}
   local disposed = false
 
   local world = {}
   local visuals = {}
   local fx = {}
+
+  local function disconnect_sound_2d(rec)
+    local conns = rec.conns
+    if conns == nil then
+      return
+    end
+    rec.conns = nil
+    for i = 1, #conns do
+      local conn = conns[i]
+      if conn ~= nil and conn.Disconnect ~= nil then
+        conn.Disconnect()
+      end
+    end
+  end
+
+  local function settle_sound_2d(rec)
+    if rec.settled then
+      return
+    end
+    rec.settled = true
+    disconnect_sound_2d(rec)
+    local onComplete = rec.onComplete
+    rec.onComplete = nil
+    if onComplete ~= nil then
+      onComplete()
+    end
+  end
+
+  local function detach_sound_2d(rec)
+    if rec.settled then
+      disconnect_sound_2d(rec)
+      return
+    end
+    rec.settled = true
+    rec.onComplete = nil
+    disconnect_sound_2d(rec)
+  end
 
   function world.get_server_time()
     if getServerTimeFn then
@@ -520,7 +594,9 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   if opts.disable_sound_2d ~= true then
-    function fx.spawn_sound_2d(audioId, volume, speed)
+    function fx.spawn_sound_2d(audioId, volume, speed, soundOpts)
+      local ended = make_countable_signal()
+      local stopped = make_countable_signal()
       local created = {
         id = #createdSounds2d + 1,
         kind = "sound_2d",
@@ -529,8 +605,44 @@ function MemoryWorldFxAdapter.new(opts)
         speed = speed,
         alive = true,
         stopped = false,
+        destroyed = false,
         time = world.get_server_time(),
+        Ended = ended,
+        Stopped = stopped,
+        volumeHistory = { volume },
       }
+      created.SetVolume = function(selfUnit, nextVolume)
+        selfUnit.volume = nextVolume
+        selfUnit.volumeHistory[#selfUnit.volumeHistory + 1] = nextVolume
+        volumeChanges[#volumeChanges + 1] = {
+          unit = selfUnit,
+          volume = nextVolume,
+          time = world.get_server_time(),
+        }
+        return true
+      end
+      created.Stop = function(selfUnit)
+        selfUnit.stopped = true
+      end
+      created.Destroy = function(selfUnit)
+        selfUnit.alive = false
+        selfUnit.destroyed = true
+      end
+      local onComplete = soundOpts and soundOpts.onComplete or nil
+      local rec = {
+        conns = {},
+        settled = false,
+        onComplete = (type(onComplete) == "function") and onComplete or nil,
+      }
+      managedSounds2d[created] = rec
+      if rec.onComplete ~= nil then
+        rec.conns[#rec.conns + 1] = ended:Connect(function()
+          settle_sound_2d(rec)
+        end)
+        rec.conns[#rec.conns + 1] = stopped:Connect(function()
+          settle_sound_2d(rec)
+        end)
+      end
       createdSounds2d[#createdSounds2d + 1] = created
       return created
     end
@@ -548,9 +660,34 @@ function MemoryWorldFxAdapter.new(opts)
 
   function fx.stop_sound(unit)
     if unit ~= nil then
+      local rec = managedSounds2d[unit]
+      if rec ~= nil then
+        detach_sound_2d(rec)
+      end
       unit.stopped = true
       stoppedSounds[#stoppedSounds + 1] = unit
+      if unit.Stopped ~= nil then
+        unit.Stopped:Fire()
+      end
     end
+  end
+
+  function fx.set_sound_volume(unit, volume)
+    if unit == nil then
+      return false
+    end
+    if unit.SetVolume ~= nil then
+      return unit:SetVolume(volume) ~= false
+    end
+    unit.volume = volume
+    unit.volumeHistory = unit.volumeHistory or {}
+    unit.volumeHistory[#unit.volumeHistory + 1] = volume
+    volumeChanges[#volumeChanges + 1] = {
+      unit = unit,
+      volume = volume,
+      time = world.get_server_time(),
+    }
+    return true
   end
 
   function fx.is_unit_alive(unit)
@@ -558,7 +695,15 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   function fx.destroy_unit(unit)
-    if unit ~= nil and not unit.destroyed then
+    if unit == nil then
+      return
+    end
+    local rec = managedSounds2d[unit]
+    if rec ~= nil then
+      managedSounds2d[unit] = nil
+      detach_sound_2d(rec)
+    end
+    if not unit.destroyed then
       unit.alive = false
       unit.destroyed = true
       destroyedUnits[#destroyedUnits + 1] = unit
@@ -584,6 +729,10 @@ function MemoryWorldFxAdapter.new(opts)
 
   function adapter.destroy()
     disposed = true
+    for _, rec in pairs(managedSounds2d) do
+      detach_sound_2d(rec)
+    end
+    managedSounds2d = {}
     for i = 1, #createdEffects do
       fx.destroy_unit(createdEffects[i])
     end
@@ -669,6 +818,7 @@ function MemoryWorldFxAdapter.new(opts)
   function adapter:get_stopped_sounds() return stoppedSounds end
   function adapter:get_destroyed_units() return destroyedUnits end
   function adapter:get_camera_shakes() return cameraShakes end
+  function adapter:get_volume_changes() return volumeChanges end
 
   return adapter
 end
