@@ -35,7 +35,8 @@ local safe_get_attr = Common.safe_get_attr
 local call_get_device_resolution = Common.call_get_device_resolution
 local read_vec2_positive = Common.read_vec2_positive
 local read_vec2_finite = Common.read_vec2_finite
-local read_vec3_finite = Common.read_vec3_finite
+local read_xyz_props = Common.read_xyz_props
+local is_finite_number = Common.is_finite_number
 local is_object_like = Common.is_object_like
 
 local WorldPort = {}
@@ -1297,8 +1298,9 @@ function WorldPort.create(ctx)
       vec3New(x, y, z)
     )
     if okSp and sp ~= nil then
-      local sx, sy, sz = read_vec3_finite(sp)
-      if sx and sy then
+      -- #187 飘字投影的深度必须真实有限：缺省或非有限深度视为无效投影，不得静默补 1.0 当成可见。
+      local okVec, sx, sy, sz = pcall(read_xyz_props, sp)
+      if okVec and is_finite_number(sx) and is_finite_number(sy) and is_finite_number(sz) then
         return sx, sy, sz
       end
     end

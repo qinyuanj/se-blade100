@@ -1,6 +1,7 @@
 local ClientInit = require("client.app.api").Bootstrap
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local RelayoutEnv = require("tests.support.relayout_test_env")
+local Config = require("common.kernel.api").Config
 
 local FCT_HEAD_OFFSET_Y = VisualAssets.COMBAT_JUICE.FCT_TARGET_HEAD_OFFSET_Y
 
@@ -97,6 +98,211 @@ describe("Issue #185 客户端引导投影透传：本地刀阵命中敌人伤�
     assert.is_near(111.0 + 30.0 - 54.0, projectedNode.Position.x, 1e-6)
     assert.is_near(222.0 + 4.0 + FCT_HEAD_OFFSET_Y + 14.0, projectedNode.Position.y, 1e-6)
     adapter.destroy()
+  end)
+end)
+
+describe("Issue #187 客户端引导投影边界：失效隐藏、锚点冻结与混战过滤", function()
+  after_each(function()
+    pcall(ClientInit.Destroy)
+  end)
+
+  it("镜头深度转负或投影无效时飘字立即隐藏，回到可见视野后按当前进度恢复淡出", function()
+    local e = make_projection_env()
+    local rt = ClientInit.Init({ env = e.fx.env })
+    local hudView = rt.views.hud
+    hudView:PushFxEvent({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+    }, "p1", 10.0)
+    local node = e.fx.byName.label_fct_1
+    assert.is_true(node.Visible)
+    local visibleY = node.Position.y
+
+    e.state.depth = -5.0
+    e.fx.frameSignal:Fire()
+    assert.is_false(node.Visible)
+
+    e.state.depth = 15.0
+    e.fx.set_time(10.3)
+    e.fx.frameSignal:Fire()
+    assert.is_true(node.Visible)
+    assert.is_true(node.Position.y > visibleY, "恢复后按当前进度继续上浮")
+    assert.is_near(1.0, node.Opacity, 1e-6)
+
+    e.state.depth = 0 / 0
+    e.fx.frameSignal:Fire()
+    assert.is_false(node.Visible)
+
+    e.state.depth = 15.0
+    e.fx.set_time(10.7)
+    e.fx.frameSignal:Fire()
+    assert.is_true(node.Visible)
+    local p = (10.7 - 10.0) / 0.75
+    assert.is_near(1.0 - (p - 0.6) / 0.4, node.Opacity, 1e-3)
+
+    e.fx.set_time(10.9)
+    e.fx.frameSignal:Fire()
+    assert.is_false(node.Visible)
+  end)
+
+  it("同时命中多名敌人各在自己的投影位置；10 槽满时复用最旧槽且不新建节点", function()
+    local e = make_projection_env({ sw = 1920, sh = 1080, vpW = 1920, vpH = 1080 })
+    local rt = ClientInit.Init({ env = e.fx.env })
+    local hudView = rt.views.hud
+    local camera = e.fx.env.game:GetService("CameraService")
+    camera.WorldToScreenPoint = function(_, point)
+      return { x = point.x * 10.0, y = point.y * 10.0, z = 15.0 }, true
+    end
+    local userInputService = e.fx.env.game:GetService("UserInputService")
+    userInputService.ConvertScreenToUIPosition = function(_, sp)
+      return { x = sp.x, y = sp.y }
+    end
+    local baselineCreate = e.fx.get_create_count()
+
+    local targets = {
+      { id = "e2", x = 10.0, y = 2.0, dmg = 10 },
+      { id = "e3", x = 20.0, y = 3.0, dmg = 20 },
+      { id = "e4", x = 30.0, y = 4.0, dmg = 30 },
+    }
+    for i = 1, #targets do
+      local tg = targets[i]
+      hudView:PushFxEvent({
+        type = "player_hit", attackerId = "p1", victimId = tg.id,
+        damage = tg.dmg, maxHealth = 500, x = tg.x, y = tg.y, z = -5.0,
+      }, "p1", 10.0)
+    end
+    assert.is_true(e.fx.byName.label_fct_1.Visible)
+    assert.is_near(100.0, e.fx.byName.label_fct_1.Position.x, 1e-3)
+    assert.is_near((2.0 + FCT_HEAD_OFFSET_Y) * 10.0, e.fx.byName.label_fct_1.Position.y, 1e-3)
+    assert.is_near(200.0 - 54.0, e.fx.byName.label_fct_2.Position.x, 1e-3)
+    assert.is_near((3.0 + FCT_HEAD_OFFSET_Y) * 10.0 + 14.0, e.fx.byName.label_fct_2.Position.y, 1e-3)
+    assert.is_near(300.0 + 54.0, e.fx.byName.label_fct_3.Position.x, 1e-3)
+    assert.are.equal("-10", e.fx.byName.label_fct_1.Text)
+    assert.are.equal("-20", e.fx.byName.label_fct_2.Text)
+    assert.are.equal("-30", e.fx.byName.label_fct_3.Text)
+
+    for i = 4, 10 do
+      hudView:PushFxEvent({
+        type = "player_hit", attackerId = "p1", victimId = "e" .. i,
+        damage = 10, maxHealth = 500, x = i * 10.0, y = 2.0, z = -5.0,
+      }, "p1", 10.0)
+    end
+    hudView:PushFxEvent({
+      type = "player_hit", attackerId = "p1", victimId = "e11",
+      damage = 60, maxHealth = 500, x = 50.0, y = 4.0, z = -5.0,
+    }, "p1", 10.2)
+    assert.are.equal("-60!", e.fx.byName.label_fct_1.Text)
+    assert.are.equal(32, e.fx.byName.label_fct_1.FontSize)
+    assert.is_near(500.0, e.fx.byName.label_fct_1.Position.x, 1e-3)
+    assert.is_near((4.0 + FCT_HEAD_OFFSET_Y) * 10.0, e.fx.byName.label_fct_1.Position.y, 1e-3)
+    assert.are.equal(baselineCreate, e.fx.get_create_count())
+  end)
+
+  it("命中后目标移动、前扑或阵亡不改变世界锚点，帧更新不查询受击单位位置", function()
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local fx = RelayoutEnv.make_relayout_env({ sw = 1920, sh = 1080 })
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      local_char_attrs = { B_State = 1, B_Mask = 15 },
+    })
+    local seen = {}
+    adapter:set_project_world_to_ui_fn(function(x, y, z)
+      seen[#seen + 1] = { x = x, y = y, z = z }
+      return 30.0 + x, 40.0 + y, 5.0, true
+    end)
+    local rt = ClientInit.start({ env = fx.env, isStudio = false, clientHost = adapter, fxHost = adapter })
+    local hudView = rt.views.hud
+    local getPlayerPosCalls = 0
+    local origGetPlayerPosition = adapter.world.get_player_position
+    adapter.world.get_player_position = function(...)
+      getPlayerPosCalls = getPlayerPosCalls + 1
+      return origGetPlayerPosition(...)
+    end
+
+    hudView:PushFxEvent({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+    }, "p1", 10.0)
+    local node = fx.byName.label_fct_1
+    assert.is_true(node.Visible)
+    assert.are.equal(1, #seen)
+
+    adapter:set_player_position("e2", 500.0, 9.0, 500.0)
+    adapter:set_snapshots({ { userId = "e2", x = 500.0, y = 9.0, z = 500.0, attrs = { B_State = 2 } } })
+    hudView:PushFxEvent({ type = "player_kill", killerId = "p1", victimId = "e2", isMutualKill = false }, "p1", 10.05)
+    for i = 1, 3 do
+      fx.set_time(10.0 + i * 0.1)
+      fx.frameSignal:Fire()
+    end
+    assert.are.equal(0, getPlayerPosCalls)
+    assert.are.equal(4, #seen)
+    for i = 1, #seen do
+      assert.are.equal(30.0, seen[i].x)
+      assert.is_near(4.0 + FCT_HEAD_OFFSET_Y, seen[i].y, 1e-9)
+      assert.are.equal(-12.0, seen[i].z)
+    end
+    assert.is_true(node.Visible)
+    adapter.destroy()
+  end)
+
+  it("房间内其他玩家互砍的命中事件不生成飘字也不调用投影", function()
+    local e = make_projection_env()
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "p2", victimId = "p3",
+      damage = 12, maxHealth = 100, serverTime = 10.0, x = 30.0, y = 4.0, z = -12.0,
+    } } })
+    assert.is_false(e.fx.byName.label_fct_1.Visible)
+    assert.are.equal(0, e.state.calls)
+  end)
+
+  it("来源压制的本地命中事件不生成多余飘字", function()
+    local e = make_projection_env()
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "p1", attackerLifeId = 5, victimId = "e2",
+      damage = 12, maxHealth = 100, serverTime = 10.0, x = 30.0, y = 4.0, z = -12.0,
+    } } })
+    assert.is_true(e.fx.byName.label_fct_1.Visible)
+    local callsAfterFirst = e.state.calls
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "p1", attackerLifeId = 3, victimId = "e3",
+      damage = 12, maxHealth = 100, serverTime = 10.0, x = 40.0, y = 4.0, z = -12.0,
+    } } })
+    assert.is_false(e.fx.byName.label_fct_2.Visible)
+    assert.are.equal(callsAfterFirst, e.state.calls)
+  end)
+
+  it("保护状态拦截的本地命中事件不生成多余飘字", function()
+    local e = make_projection_env()
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.stateSignal:Fire({
+      kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, lifeId = 1, serverTime = 10.0,
+      health = 100, maxHealth = 100, protectedRemain = 5.0, invulnerableRemain = 0.0,
+    })
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "e9", victimId = "p1",
+      damage = 20, maxHealth = 100, serverTime = 10.0, x = 30.0, y = 4.0, z = -12.0,
+    } } })
+    assert.is_false(e.fx.byName.label_fct_1.Visible)
+    assert.are.equal(0, e.state.calls)
+  end)
+
+  it("无敌状态拦截的本地命中事件不生成多余飘字", function()
+    local e = make_projection_env()
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.stateSignal:Fire({
+      kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, lifeId = 1, serverTime = 10.0,
+      health = 100, maxHealth = 100, protectedRemain = 0.0, invulnerableRemain = 5.0,
+    })
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "e9", victimId = "p1",
+      damage = 20, maxHealth = 100, serverTime = 10.0, x = 30.0, y = 4.0, z = -12.0,
+    } } })
+    assert.is_false(e.fx.byName.label_fct_1.Visible)
+    assert.are.equal(0, e.state.calls)
   end)
 end)
 

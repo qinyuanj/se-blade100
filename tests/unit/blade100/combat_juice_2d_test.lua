@@ -641,3 +641,349 @@ describe("CombatJuice2D", function()
     assert.is_near((5.0 + FCT_HEAD_OFFSET_Y) * 3.0, nodes.fctLabels[1].Position.y, 1e-6)
   end)
 end)
+
+describe("Issue #187 投影失效隐藏、锚点冻结与混战边界", function()
+  it("镜头背后出生即隐藏，回到可见视野后按当前进度恢复上浮淡出并到期回收", function()
+    local nodes = make_minimal_nodes(2)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local visible = false
+    local calls = 0
+    local projector = function()
+      calls = calls + 1
+      if visible then
+        return 100.0, 200.0, 8.0, true
+      end
+      return 100.0, 200.0, -4.0, false
+    end
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+    }, "p1", 1.0)
+    local node = nodes.fctLabels[1]
+    assert.are.equal(1, calls)
+    assert.is_false(node.Visible)
+
+    juice:step(1.1, 0.1)
+    assert.is_false(node.Visible)
+    assert.are.equal(2, calls)
+
+    visible = true
+    juice:step(1.3, 0.2)
+    assert.is_true(node.Visible)
+    assert.is_near(100.0, node.Position.x, 1e-6)
+    local p = 0.4
+    assert.is_near(200.0 + 76.0 * (1.0 - (1.0 - p) * (1.0 - p)), node.Position.y, 1e-3)
+    assert.is_near(1.0, node.Opacity, 1e-6)
+
+    visible = false
+    juice:step(1.4, 0.1)
+    assert.is_false(node.Visible)
+
+    visible = true
+    juice:step(1.7, 0.3)
+    assert.is_true(node.Visible)
+    local p2 = (1.7 - 1.0) / 0.75
+    assert.is_near(1.0 - (p2 - 0.6) / 0.4, node.Opacity, 1e-3)
+
+    local callsBeforeExpire = calls
+    juice:step(1.8, 0.1)
+    assert.is_false(node.Visible)
+    assert.are.equal(0.0, node.Opacity)
+    juice:step(1.9, 0.1)
+    assert.are.equal(callsBeforeExpire, calls)
+  end)
+
+  it("投影结果无效（非有限值或缺深度）时出生即隐藏，回到有效投影后按当前进度恢复", function()
+    local nodes = make_minimal_nodes(2)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local mode = "nan"
+    local projector = function()
+      if mode == "nan" then
+        return 0 / 0, 0 / 0, 0 / 0, true
+      elseif mode == "nodepth" then
+        return 100.0, 200.0, nil, true
+      end
+      return 100.0, 200.0, 8.0, true
+    end
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+    }, "p1", 1.0)
+    local node = nodes.fctLabels[1]
+    assert.is_false(node.Visible)
+
+    juice:step(1.2, 0.2)
+    assert.is_false(node.Visible)
+
+    mode = "ok"
+    juice:step(1.3, 0.1)
+    assert.is_true(node.Visible)
+    assert.is_near(100.0, node.Position.x, 1e-6)
+    assert.is_near(200.0 + 76.0 * 0.64, node.Position.y, 1e-3)
+
+    mode = "nodepth"
+    juice:step(1.5, 0.2)
+    assert.is_false(node.Visible)
+
+    mode = "ok"
+    juice:step(1.6, 0.1)
+    assert.is_true(node.Visible)
+    assert.is_near(0.5, node.Opacity, 1e-3)
+  end)
+
+  it("命中瞬间锚点冻结：后续改写事件坐标、目标移动或阵亡都不改变逐帧投影的世界坐标", function()
+    local nodes = make_minimal_nodes(2)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local calls = {}
+    local projector = function(x, y, z)
+      calls[#calls + 1] = { x = x, y = y, z = z }
+      return x * 10.0, y * 10.0, 5.0, true
+    end
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    local ev = {
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+    }
+    juice:push_fx_event(ev, "p1", 1.0)
+    local anchorY = 3.0 + FCT_HEAD_OFFSET_Y
+    assert.are.equal(1, #calls)
+
+    ev.x = 999.0
+    ev.y = 999.0
+    ev.z = 999.0
+    juice:push_fx_event({
+      type = "player_kill", killerId = "p1", victimId = "e2", isMutualKill = false,
+      x = 999.0, y = 999.0, z = 999.0,
+    }, "p1", 1.05)
+
+    for i = 1, 4 do
+      juice:step(1.05 + i * 0.05, 0.05)
+    end
+    assert.are.equal(5, #calls)
+    for i = 1, #calls do
+      assert.are.equal(20.0, calls[i].x)
+      assert.is_near(anchorY, calls[i].y, 1e-9)
+      assert.are.equal(-8.0, calls[i].z)
+    end
+    assert.is_true(nodes.fctLabels[1].Visible)
+  end)
+
+  it("同时命中多名敌人：各自显示在自己的投影位置并沿用散射序列错开", function()
+    local nodes = make_minimal_nodes(5)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local seen = {}
+    local projector = function(x, y, z)
+      seen[#seen + 1] = { x = x, y = y, z = z }
+      return x * 10.0, y * 10.0, 20.0, true
+    end
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    local targets = {
+      { id = "e2", x = 10.0, y = 2.0, dmg = 10 },
+      { id = "e3", x = 20.0, y = 3.0, dmg = 20 },
+      { id = "e4", x = 30.0, y = 4.0, dmg = 30 },
+    }
+    for i = 1, #targets do
+      local tg = targets[i]
+      juice:push_fx_event({
+        type = "player_hit", attackerId = "p1", victimId = tg.id,
+        damage = tg.dmg, maxHealth = 500, x = tg.x, y = tg.y, z = -5.0,
+      }, "p1", 1.0)
+    end
+    assert.are.equal(3, #seen)
+    assert.is_near(10.0, seen[1].x, 1e-9)
+    assert.is_near(2.0 + FCT_HEAD_OFFSET_Y, seen[1].y, 1e-9)
+    assert.is_near(20.0, seen[2].x, 1e-9)
+    assert.is_near(3.0 + FCT_HEAD_OFFSET_Y, seen[2].y, 1e-9)
+    assert.is_near(30.0, seen[3].x, 1e-9)
+    assert.is_near(4.0 + FCT_HEAD_OFFSET_Y, seen[3].y, 1e-9)
+
+    local expected = {
+      { 100.0, (2.0 + FCT_HEAD_OFFSET_Y) * 10.0 },
+      { 200.0 - 54.0, (3.0 + FCT_HEAD_OFFSET_Y) * 10.0 + 14.0 },
+      { 300.0 + 54.0, (4.0 + FCT_HEAD_OFFSET_Y) * 10.0 - 10.0 },
+    }
+    for i = 1, 3 do
+      local node = nodes.fctLabels[i]
+      assert.is_true(node.Visible)
+      assert.is_near(expected[i][1], node.Position.x, 1e-6)
+      assert.is_near(expected[i][2], node.Position.y, 1e-6)
+    end
+    assert.are.equal("-10", nodes.fctLabels[1].Text)
+    assert.are.equal("-20", nodes.fctLabels[2].Text)
+    assert.are.equal("-30", nodes.fctLabels[3].Text)
+    assert.is_true(nodes.fctLabels[1].Position.x ~= nodes.fctLabels[2].Position.x)
+  end)
+
+  it("连续多刀命中同一目标沿用原有散射序列横向错开", function()
+    local nodes = make_minimal_nodes(4)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector = function(x, y, _z)
+      return x * 10.0, y * 10.0, 20.0, true
+    end
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    for i = 1, 3 do
+      juice:push_fx_event({
+        type = "player_hit", attackerId = "p1", victimId = "e2",
+        damage = 12, maxHealth = 500, x = 10.0, y = 2.0, z = -5.0,
+      }, "p1", 1.0 + (i - 1) * 0.1)
+    end
+    local baseY = (2.0 + FCT_HEAD_OFFSET_Y) * 10.0
+    local px = { 100.0, 100.0 - 54.0, 100.0 + 54.0 }
+    local py = { baseY, baseY + 14.0, baseY - 10.0 }
+    for i = 1, 3 do
+      local node = nodes.fctLabels[i]
+      assert.is_true(node.Visible)
+      assert.is_near(px[i], node.Position.x, 1e-6)
+      assert.is_near(py[i], node.Position.y, 1e-6)
+      assert.are.equal("-12", node.Text)
+    end
+    assert.are.equal(10, CombatJuice2D.FCT_POOL_SIZE)
+  end)
+
+  it("固定 10 槽满时淘汰最旧世界锚定槽并完整重置锚点、文案、字号与可见态", function()
+    local nodes = make_minimal_nodes(10)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local calls = {}
+    local projector = function(x, y, z)
+      calls[#calls + 1] = { x = x, y = y, z = z }
+      return x * 10.0, y * 10.0, 20.0, true
+    end
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    for i = 1, 10 do
+      juice:push_fx_event({
+        type = "player_hit", attackerId = "p1", victimId = "e" .. i,
+        damage = 10, maxHealth = 500, x = i * 10.0, y = 2.0, z = -5.0,
+      }, "p1", 1.0)
+    end
+    assert.are.equal(10, #calls)
+    assert.are.equal("-10", nodes.fctLabels[1].Text)
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e11",
+      damage = 60, maxHealth = 500, x = 50.0, y = 4.0, z = -5.0,
+    }, "p1", 1.2)
+    local node1 = nodes.fctLabels[1]
+    assert.are.equal("-60!", node1.Text)
+    assert.are.equal(32, node1.FontSize)
+    assert.is_true(node1.Visible)
+    assert.is_near(1.0, node1.Opacity, 1e-6)
+    assert.are.equal(50.0, calls[#calls].x)
+    assert.is_near(4.0 + FCT_HEAD_OFFSET_Y, calls[#calls].y, 1e-9)
+    assert.is_near(50.0 * 10.0, node1.Position.x, 1e-6)
+    assert.is_near((4.0 + FCT_HEAD_OFFSET_Y) * 10.0, node1.Position.y, 1e-6)
+
+    local before = #calls
+    juice:step(1.4, 0.2)
+    assert.are.equal(before + 10, #calls)
+    for i = before + 1, #calls do
+      assert.is_false(calls[i].x == 10.0 and math.abs(calls[i].y - (2.0 + FCT_HEAD_OFFSET_Y)) < 1e-9)
+    end
+    assert.are.equal(10, #nodes.fctLabels)
+  end)
+
+  it("屏幕锚定槽复用旧世界锚定槽时清掉世界锚点并退出投影路径", function()
+    local nodes = make_minimal_nodes(10)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local calls = 0
+    local projector = function(x, y, _z)
+      calls = calls + 1
+      return x * 10.0, y * 10.0, 20.0, true
+    end
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    for i = 1, 10 do
+      juice:push_fx_event({
+        type = "player_hit", attackerId = "p1", victimId = "e" .. i,
+        damage = 10, maxHealth = 500, x = i * 10.0, y = 2.0, z = -5.0,
+      }, "p1", 1.0)
+    end
+    assert.are.equal(10, calls)
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "e9", victimId = "p1",
+      damage = 20, maxHealth = 100, hitDirX = -1, hitDirZ = 0,
+    }, "p1", 1.2)
+    local node1 = nodes.fctLabels[1]
+    assert.are.equal("-20", node1.Text)
+    assert.are.equal(28, node1.FontSize)
+    assert.is_true(node1.Visible)
+    assert.is_near(960.0, node1.Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.42, node1.Position.y, 1e-6)
+
+    local before = calls
+    juice:step(1.3, 0.1)
+    assert.are.equal(before + 9, calls)
+    assert.is_near(960.0, node1.Position.x, 1e-6)
+  end)
+
+  it("世界锚定槽复用旧屏幕锚定槽时改写为世界锚点并开始投影", function()
+    local nodes = make_minimal_nodes(10)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local calls = 0
+    local projector = function(x, y, _z)
+      calls = calls + 1
+      return x * 10.0, y * 10.0, 20.0, true
+    end
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    for _ = 1, 10 do
+      juice:push_fx_event({
+        type = "player_hit", attackerId = "e9", victimId = "p1",
+        damage = 5, maxHealth = 100,
+      }, "p1", 1.0)
+    end
+    assert.are.equal(0, calls)
+    assert.are.equal("-5", nodes.fctLabels[1].Text)
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 60, maxHealth = 500, x = 50.0, y = 4.0, z = -5.0,
+    }, "p1", 1.2)
+    local node1 = nodes.fctLabels[1]
+    assert.are.equal("-60!", node1.Text)
+    assert.are.equal(32, node1.FontSize)
+    assert.is_true(node1.Visible)
+    assert.is_near(50.0 * 10.0, node1.Position.x, 1e-6)
+    assert.is_near((4.0 + FCT_HEAD_OFFSET_Y) * 10.0, node1.Position.y, 1e-6)
+    assert.are.equal(1, calls)
+
+    juice:step(1.3, 0.1)
+    assert.are.equal(2, calls)
+  end)
+
+  it("非本地玩家互砍与来源压制的命中事件不生成飘字也不触发投影", function()
+    local nodes = make_minimal_nodes(3)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function()
+      return 10.0, 20.0, 5.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p2", victimId = "p3",
+      damage = 30, maxHealth = 100, x = 10.0, y = 2.0, z = -5.0,
+    }, "p1", 1.0)
+    assert.are.equal(0, #calls)
+    for i = 1, 3 do
+      assert.is_false(nodes.fctLabels[i].Visible)
+    end
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 30, maxHealth = 100, x = 10.0, y = 2.0, z = -5.0,
+    }, "p1", 1.1, true)
+    assert.are.equal(0, #calls)
+    for i = 1, 3 do
+      assert.is_false(nodes.fctLabels[i].Visible)
+    end
+
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 30, maxHealth = 100, x = 10.0, y = 2.0, z = -5.0,
+    }, "p1", 1.2, false)
+    assert.are.equal(1, #calls)
+    assert.is_true(nodes.fctLabels[1].Visible)
+  end)
+end)

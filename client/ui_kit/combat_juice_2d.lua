@@ -354,14 +354,18 @@ function CombatJuice2D:trigger_damage_vignette(ev)
   end
 end
 
--- 共享世界坐标投影四标量返回（ux, uy, depth, visible）；非有限坐标视为投影不可用，调用方回退原屏幕坐标。
+-- 共享世界坐标投影四标量返回（ux, uy, depth, visible）。
+-- 空实现的全空返回视为未接入投影（调用方回退原屏幕坐标）；返回了数值却非有限则是无效投影，隐藏已锚定飘字。
 local function project_world_point(projector, x, y, z)
   if type(projector) ~= "function" then
     return nil, nil, false, false
   end
   local ux, uy, depth, visible = projector(x, y, z)
-  if not is_finite_number(ux) or not is_finite_number(uy) then
+  if ux == nil and uy == nil and depth == nil then
     return nil, nil, false, false
+  end
+  if not is_finite_number(ux) or not is_finite_number(uy) then
+    return nil, nil, true, false
   end
   return ux, uy, true, visible == true and is_finite_number(depth) and depth > 0
 end
@@ -417,14 +421,16 @@ function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spa
   local projector = self._projectWorldToUi
   if type(projector) == "function"
     and is_finite_number(worldX) and is_finite_number(worldY) and is_finite_number(worldZ) then
-    local ux, uy, hasPoint, visible = project_world_point(projector, worldX, worldY, worldZ)
-    if hasPoint then
+    local ux, uy, anchored, visible = project_world_point(projector, worldX, worldY, worldZ)
+    if anchored then
       chosen.worldAnchored = true
       chosen.worldX = worldX
       chosen.worldY = worldY
       chosen.worldZ = worldZ
-      chosen.baseX = ux + offX
-      chosen.baseY = uy + offY
+      if ux ~= nil then
+        chosen.baseX = ux + offX
+        chosen.baseY = uy + offY
+      end
       worldVisible = visible
     end
   end
@@ -635,8 +641,8 @@ function CombatJuice2D:step(now, dt)
             newOp = max(0.0, min(1.0, 1.0 - (progress - 0.6) / 0.4))
           end
           if slot.worldAnchored and type(projector) == "function" then
-            local ux, uy, hasPoint, visible = project_world_point(projector, slot.worldX, slot.worldY, slot.worldZ)
-            if hasPoint and visible then
+            local ux, uy, anchored, visible = project_world_point(projector, slot.worldX, slot.worldY, slot.worldZ)
+            if anchored and visible then
               local offX = FCT_OFFSET_X[slot.anchorOffsetIdx] * fctScale
               local offY = FCT_OFFSET_Y[slot.anchorOffsetIdx] * fctScale
               local newX = ux + offX + slot.driftX * progress
