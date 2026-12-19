@@ -697,8 +697,11 @@ function MemoryWorldFxAdapter.new(opts)
     if unit == nil then
       return false
     end
-    if type(unit.SetVolume) == "function" then
-      local ok, res = pcall(unit.SetVolume, unit, volume)
+    local okGet, setVolumeFn = pcall(function()
+      return unit.SetVolume
+    end)
+    if okGet and type(setVolumeFn) == "function" then
+      local ok, res = pcall(setVolumeFn, unit, volume)
       if ok and res ~= false then
         return true
       end
@@ -706,8 +709,14 @@ function MemoryWorldFxAdapter.new(opts)
     if not pcall(function() unit.volume = volume end) then
       return false
     end
-    unit.volumeHistory = unit.volumeHistory or {}
-    unit.volumeHistory[#unit.volumeHistory + 1] = volume
+    pcall(function()
+      local history = unit.volumeHistory
+      if history == nil then
+        history = {}
+        unit.volumeHistory = history
+      end
+      history[#history + 1] = volume
+    end)
     return true
   end
 

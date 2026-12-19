@@ -2715,6 +2715,54 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     argAdapter.destroy()
   end)
 
+  it("MemoryWorldFxAdapter set_sound_volume 与 FxPort 同构：SetVolume 查询抛错仍回退属性写入", function()
+    local env = make_mock_client_env()
+    local worldAdapter = WorldAdapter.new({ env = env, isStudio = false })
+    local memAdapter = MemoryWorldFxAdapter.new()
+    local function makeThrowingLookupUnit()
+      return setmetatable({ volume = 1, Volume = 1 }, {
+        __index = function(_, key)
+          if key == "SetVolume" then
+            error("SetVolume lookup unsupported")
+          end
+        end,
+      })
+    end
+    local worldUnit = makeThrowingLookupUnit()
+    assert.is_true(worldAdapter.fx.set_sound_volume(worldUnit, 45), "FxPort 对 SetVolume 查询抛错须回退属性写入")
+    assert.are.equal(45, worldUnit.Volume)
+    local memUnit = makeThrowingLookupUnit()
+    assert.is_true(memAdapter.fx.set_sound_volume(memUnit, 45), "MemoryWorldFxAdapter 对 SetVolume 查询抛错须同构回退属性写入")
+    assert.are.equal(45, memUnit.volume)
+    worldAdapter.destroy()
+    memAdapter.destroy()
+  end)
+
+  it("MemoryWorldFxAdapter set_sound_volume 与 FxPort 同构：可选 volumeHistory 失败不影响成功写入", function()
+    local env = make_mock_client_env()
+    local worldAdapter = WorldAdapter.new({ env = env, isStudio = false })
+    local memAdapter = MemoryWorldFxAdapter.new()
+    local function makeRejectHistoryUnit()
+      return setmetatable({}, {
+        __newindex = function(t, key, value)
+          if key == "volumeHistory" then
+            error("volume history unavailable")
+          end
+          rawset(t, key, value)
+        end,
+      })
+    end
+    local worldUnit = makeRejectHistoryUnit()
+    assert.is_true(worldAdapter.fx.set_sound_volume(worldUnit, 46), "FxPort 不依赖 volumeHistory 轨迹")
+    assert.are.equal(46, worldUnit.Volume)
+    local memUnit = makeRejectHistoryUnit()
+    assert.is_true(memAdapter.fx.set_sound_volume(memUnit, 46), "MemoryWorldFxAdapter 可选 volumeHistory 失败不得使成功写入失败")
+    assert.are.equal(46, memUnit.volume)
+    assert.is_nil(memUnit.volumeHistory)
+    worldAdapter.destroy()
+    memAdapter.destroy()
+  end)
+
   it("本地红名降临在播时五杀剥离重复 5793 并保留主音效顺延播放", function()
     local fx = start_multi_kill_client()
     fx.at(1.0)
