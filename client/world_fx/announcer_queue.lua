@@ -247,13 +247,21 @@ function AnnouncerQueue:_is_within_dedup_window(completedAt, now)
   return now < completedAt + get_announcer_cfg().dedupWindowSec - 1e-9
 end
 
-function AnnouncerQueue:sync_local_life(lifeId, now, legacyRespawn)
-  if lifeId ~= nil and (self.observedLifeId == nil or lifeId > self.observedLifeId) then
+function AnnouncerQueue:sync_local_life(lifeId, now, isRespawn)
+  if lifeId ~= nil then
+    local previousLifeId = self.observedLifeId
+    if previousLifeId ~= nil and lifeId <= previousLifeId then
+      return false
+    end
     self.observedLifeId = lifeId
-    self:cancel_local_pending(now)
-  elseif not legacyRespawn then
+    -- 首次获知当前生命不是生命切换，除非收到了复活事件。
+    if previousLifeId == nil and not isRespawn then
+      return false
+    end
+  elseif not isRespawn then
     return false
   end
+  self:cancel_local_pending(now)
   self.localLifeEpoch = self.localLifeEpoch + 1
   self.localRedEnterEpoch = self.localRedEnterEpoch + 1
   self.localRedEnterConsumed = true

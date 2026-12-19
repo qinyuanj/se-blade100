@@ -200,13 +200,13 @@ function FxPlayer:_get_player_attrs(userId)
   return nil
 end
 
-function FxPlayer:_sync_announcer_life(now, legacyRespawn)
+function FxPlayer:_sync_announcer_life(now, isRespawn)
   local uid = self:_get_local_id()
   local readAttrs = self._world.get_local_char_attrs
   local attrs = readAttrs and readAttrs() or self:_get_player_attrs(uid)
   local flags = self._eventGate.resolve_state_flags(uid, attrs, now, self._flagScratch)
   -- 仅在确认属性来自旧生命时，才忽略属性中的阵亡状态。
-  if self._announcer:sync_local_life(self._eventGate.get_life(uid), now, legacyRespawn) then
+  if self._announcer:sync_local_life(self._eventGate.get_life(uid), now, isRespawn) then
     self._batchRedPromotionActive = false
     self._batchRedPromotionStreak = nil
   end
@@ -1441,7 +1441,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   if kind == "player_respawn" then
     local localId = self:_get_local_id()
     if localId ~= nil and ev.userId == localId then
-      self:_sync_announcer_life(now, ev.lifeId == nil)
+      self:_sync_announcer_life(now, true)
     end
     return
   end

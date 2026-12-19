@@ -2256,6 +2256,51 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "B_State=DEAD 帧观测后待播多杀不得出队")
   end)
 
+  it("Announcer 首次从击杀获知生命时保留同批红名 5793 去重", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({
+      { type = "red_name_enter", userId = "local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 10, victimId = "v5",
+        multiKillCount = 5, killStreak = 5, becameRedName = true,
+      },
+    })
+    local active = new_2d_sound_units(fx.units, 1)[1]
+    assert.are.equal("official://audio/5793", active._raw.props.SoundId)
+    active._raw.Ended:Fire()
+    fx.at(1.2)
+    assert.are.equal(1, count_2d_sound_id(fx.units, "official://audio/7533"))
+    assert.are.equal(1, count_2d_sound_id(fx.units, "official://audio/5793"))
+  end)
+
+  it("Announcer 首次同步本地生命属性不取消当前待播", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(2)
+    local active = new_2d_sound_units(fx.units, 1)[1]
+    fx.emit_kill(3)
+    fx.set_local_life(10)
+    fx.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fx.at(1.1)
+    active._raw.Ended:Fire()
+    fx.at(1.3)
+    assert.are.equal(1, count_2d_sound_id(fx.units, "official://audio/7532"))
+  end)
+
+  it("Announcer 无生命编号的复活仍取消上一命待播", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(2)
+    local active = new_2d_sound_units(fx.units, 1)[1]
+    fx.emit_kill(3)
+    fx.emit_events({ { type = "player_respawn", userId = "local" } })
+    assert.is_false(active._raw.destroyed)
+    active._raw.Ended:Fire()
+    fx.at(1.2)
+    assert.are.equal(0, count_2d_sound_id(fx.units, "official://audio/7532"))
+  end)
+
   it("Announcer 本地生命属性先到时取消旧待播，迟到阵亡仍无表现", function()
     local fx = start_multi_kill_client()
     fx.set_local_life(10)
