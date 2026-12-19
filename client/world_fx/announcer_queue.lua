@@ -185,6 +185,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.staleLifeCeiling = nil
   self.postRespawnDead = false
   self.lastRespawnServerTime = nil
+  self.lastLocalHudServerTime = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil
@@ -273,6 +274,12 @@ function AnnouncerQueue:is_stale_local_life(lifeId)
   return self.staleLifeCeiling ~= nil and lifeId <= self.staleLifeCeiling
 end
 
+function AnnouncerQueue:is_stale_local_dead_life(lifeId)
+  return lifeId ~= nil
+    and ((self.observedLifeId ~= nil and lifeId < self.observedLifeId)
+      or (self.staleDeadLifeId ~= nil and lifeId <= self.staleDeadLifeId))
+end
+
 function AnnouncerQueue:is_stale_local_evidence(lifeId, serverTime)
   if lifeId ~= nil then
     if self:is_stale_local_life(lifeId) then
@@ -303,6 +310,24 @@ function AnnouncerQueue:note_stale_local_life(lifeId)
   then
     self.staleDeadLifeId = lifeId
   end
+end
+
+function AnnouncerQueue:record_local_hud_sample(serverTime)
+  local t = to_authoritative_time(serverTime)
+  if t == nil or t <= 0 then
+    return
+  end
+  if self.lastLocalHudServerTime == nil or t > self.lastLocalHudServerTime then
+    self.lastLocalHudServerTime = t
+  end
+end
+
+function AnnouncerQueue:is_strictly_later_hud_sample(serverTime)
+  local t = to_authoritative_time(serverTime)
+  if t == nil or t <= 0 then
+    return false
+  end
+  return self.lastLocalHudServerTime == nil or t > self.lastLocalHudServerTime
 end
 
 function AnnouncerQueue:sync_local_life(lifeId, now, syncMode, respawnServerTime)
@@ -1185,9 +1210,7 @@ end
 
 function AnnouncerQueue:step(now, localDead, localDeadLifeId)
   self:_update_releasing(now)
-  local staleDead = localDeadLifeId ~= nil
-    and ((self.observedLifeId ~= nil and localDeadLifeId < self.observedLifeId)
-      or (self.staleDeadLifeId ~= nil and localDeadLifeId <= self.staleDeadLifeId))
+  local staleDead = self:is_stale_local_dead_life(localDeadLifeId)
   if localDead and not staleDead then
     self:cancel_local_pending(now)
   else
@@ -1279,6 +1302,7 @@ function AnnouncerQueue:destroy()
   self.staleLifeCeiling = nil
   self.postRespawnDead = false
   self.lastRespawnServerTime = nil
+  self.lastLocalHudServerTime = nil
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil
