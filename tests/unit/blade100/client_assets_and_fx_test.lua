@@ -4587,6 +4587,54 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/5793", crossM6[2]._raw.props.SoundId)
   end)
 
+  it("同批晋升目标生命过期时只保留有效本地来源的 5793 配对", function()
+    local function play_batch(victimLife, killerLife)
+      local fx = start_multi_kill_client()
+      fx.set_local_life(11)
+      fx.set_local_state(Config.PLAYER_STATE.ALIVE)
+      fx.at(1.0)
+      fx.emit_events({ { type = "player_respawn", userId = "v5", lifeId = victimLife } })
+      fx.emit_events({
+        { type = "red_name_enter", userId = "local", killStreak = 5 },
+        {
+          type = "player_kill", killerId = "local", killerLifeId = killerLife, victimId = "v5", lifeId = 12,
+          multiKillCount = 5, suppressMultiKillPresentation = true, killStreak = 5, becameRedName = true,
+          x = 3, y = 2, z = 0,
+        },
+        {
+          type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v6", lifeId = 14,
+          multiKillCount = 6, suppressMultiKillPresentation = false, killStreak = 6, becameRedName = false,
+          x = 4, y = 2, z = 0,
+        },
+      })
+      local entered = new_2d_sound_units(fx.units, 1)
+      assert.are.equal(1, #entered, "受抑制的晋升事件不单独起播")
+      local killEffects = 0
+      for _, unit in ipairs(fx.units) do
+        if unit._raw.unitType == "EffectUnit" then
+          killEffects = killEffects + 1
+        end
+      end
+      fx.at(1.1)
+      entered[1]._raw.Ended:Fire()
+      fx.at(1.2)
+      local played = {}
+      for _, unit in ipairs(new_2d_sound_units(fx.units, 1)) do
+        played[#played + 1] = unit._raw.props.SoundId
+      end
+      return played, killEffects
+    end
+
+    local control, controlEffects = play_batch(12, 11)
+    assert.same({ "official://audio/5793", "official://audio/7533" }, control)
+    assert.are.equal(2, controlEffects)
+    local obsoleteTarget, effects = play_batch(13, 11)
+    assert.are.equal(1, effects, "不得恢复过期目标击杀特效")
+    assert.same(control, obsoleteTarget, "过期目标不应使同一生命的晋升失去 5793 配对")
+    local obsoleteSource = play_batch(13, 10)
+    assert.same({ "official://audio/5793", "official://audio/7533", "official://audio/5793" }, obsoleteSource)
+  end)
+
   it("玩家快速重生后跨生命 5793 去重失效且 player_respawn 不清在播/淡出/全房待播", function()
     -- 旧生命 M5 于 1.00 完成并记录 5793 播后窗口；1.01 阵亡、2.02 快速重生、2.10 全房 S、2.11 新生命同批 E+M5
     local fx = start_multi_kill_client()
