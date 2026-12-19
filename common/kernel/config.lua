@@ -346,6 +346,7 @@ Config.ATTRS = {
   HELD_ITEM = "B_HeldItem",
   IS_LEADER = "B_IsLeader",
   STATE = "B_State",
+  LIFE_ID = "B_LifeId",
   REFORGE_END = "B_ReforgeEnd",
   KILL_STREAK = "B_KillStreak",
   IS_RED_NAME = "B_IsRedName",

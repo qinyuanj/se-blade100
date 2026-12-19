@@ -22,7 +22,6 @@ local ATTR_LEVEL = ATTRS.LEVEL
 local ATTR_BODY_RADIUS = ATTRS.BODY_RADIUS
 local ATTR_DISPLAY_NAME = ATTRS.DISPLAY_NAME
 local STATE_ALIVE = Config.PLAYER_STATE.ALIVE
-local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local INVULNERABLE_SHIELD_ITEM_ID = Config.HELD_ITEM and Config.HELD_ITEM.INVULNERABLE_SHIELD or nil
 local BODY_RADIUS = Config.BODY_RADIUS
 local BASE_BLADE_LENGTH = Config.BASE_BLADE_LENGTH
@@ -77,9 +76,12 @@ local STEP_COS = Protocol.STEP_COS
 local STEP_SIN = Protocol.STEP_SIN
 local BLADE_VISUAL_BY_LEVEL = Protocol.BLADE_VISUAL_BY_LEVEL
 local blade_visual_readonly = Protocol.blade_visual_readonly
-local extract_state_flags = PresentationRules.extract_state_flags
 local is_cue_blocked = PresentationRules.is_cue_blocked
 local derive_player_presentation = PresentationRules.derive_player_presentation
+local cue_target = PresentationRules.cue_target
+local cue_source = PresentationRules.cue_source
+
+local new_event_gate = PresentationRules.new_event_gate
 
 local function ease_out_quad(u)
   local inv = 1.0 - u
@@ -153,6 +155,8 @@ function BladeRenderer.new(worldFx, opts)
   self._frameId = 0
   self._seenUserFrame = {}
   self._flagScratch = {}
+  self._ownsEventGate = (opts.eventGate == nil)
+  self._eventGate = opts.eventGate or new_event_gate()
   self._derivedScratch = {}
   self._transientScratch = {
     isHitFlashActive = false,
@@ -201,7 +205,7 @@ function BladeRenderer:_trigger_hitstop(now)
   end
 end
 
-function BladeRenderer:on_combat_fx(ev, now)
+function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed)
   if type(ev) ~= "table" or not ev.type then
     return
   end
@@ -210,15 +214,33 @@ function BladeRenderer:on_combat_fx(ev, now)
     now = getTime and getTime() or 0.0
   end
 
+  if allowed == false then
+    return
+  end
   local kind = ev.type
+  local targetAttrs = nil
+  if allowed == nil then
+    local targetId = cue_target(ev)
+    if targetId ~= nil then
+      targetAttrs = self:_get_player_attrs(targetId)
+    end
+    if self._ownsEventGate and not self._eventGate.record(ev, now, targetAttrs) then
+      return
+    end
+  end
+  if sourceSuppressed == nil then
+    local srcId = cue_source(ev)
+    local srcAttrs = srcId ~= nil and self:_get_player_attrs(srcId) or nil
+    sourceSuppressed = self._eventGate.is_source_stale(ev, srcAttrs)
+  end
   if kind == "player_hit" then
     local victimId = ev.victimId
     if victimId ~= nil then
-      local victimAttrs = self:_get_player_attrs(victimId)
-      local victimFlags = extract_state_flags(victimAttrs, now, self._flagScratch)
-      if is_cue_blocked("player_hit", victimFlags) then
-        self.hitFlashes[victimId] = nil
-        return
+      if allowed == nil then
+        local flags = self._eventGate.resolve_state_flags(victimId, targetAttrs, now, self._flagScratch)
+        if is_cue_blocked(kind, flags) then
+          return
+        end
       end
       local rec = self.hitFlashes[victimId]
       if rec == nil then
@@ -232,7 +254,9 @@ function BladeRenderer:on_combat_fx(ev, now)
       end
     end
     local localId = self:_get_local_user_id()
-    if localId ~= nil and (ev.attackerId == localId or ev.victimId == localId) and is_heavy_hit(ev) then
+    local isLocalVictim = localId ~= nil and ev.victimId == localId
+    local isLocalAttacker = localId ~= nil and ev.attackerId == localId and not sourceSuppressed
+    if (isLocalVictim or isLocalAttacker) and is_heavy_hit(ev) then
       self:_trigger_hitstop(now)
     end
   elseif kind == "ice_hit" then
@@ -269,6 +293,12 @@ function BladeRenderer:on_combat_fx(ev, now)
       self.iceSquashes[ev.iceId] = nil
     end
   elseif kind == "held_item_used" then
+    if allowed == nil and ev.casterId ~= nil then
+      local flags = self._eventGate.resolve_state_flags(ev.casterId, targetAttrs, now, self._flagScratch)
+      if is_cue_blocked(kind, flags) then
+        return
+      end
+    end
     if INVULNERABLE_SHIELD_ITEM_ID ~= nil and ev.itemId == INVULNERABLE_SHIELD_ITEM_ID and ev.casterId ~= nil then
       self.hitFlashes[ev.casterId] = nil
     end
@@ -276,10 +306,14 @@ function BladeRenderer:on_combat_fx(ev, now)
     if ev.victimId ~= nil then
       self.killCallouts[ev.victimId] = nil
       self.hitFlashes[ev.victimId] = nil
+      local dropTrail = self._visuals.drop_speed_boost_trail
+      if dropTrail then
+        dropTrail(ev.victimId)
+      end
     end
-    if ev.killerId ~= nil and not ev.isMutualKill and not ev.suppressMultiKillPresentation then
+    if ev.killerId ~= nil and not sourceSuppressed and not ev.isMutualKill and not ev.suppressMultiKillPresentation then
       local killerAttrs = self:_get_player_attrs(ev.killerId)
-      local killerFlags = extract_state_flags(killerAttrs, now, self._flagScratch)
+      local killerFlags = self._eventGate.resolve_state_flags(ev.killerId, killerAttrs, now, self._flagScratch)
       if not is_cue_blocked("kill_callout", killerFlags) then
         local callout = VisualAssets.resolve_kill_callout(ev.multiKillCount)
         self.killCallouts[ev.killerId] = {
@@ -291,7 +325,7 @@ function BladeRenderer:on_combat_fx(ev, now)
       end
     end
     local localId = self:_get_local_user_id()
-    if localId ~= nil and (ev.killerId == localId or ev.victimId == localId) then
+    if localId ~= nil and (ev.victimId == localId or (ev.killerId == localId and not sourceSuppressed)) then
       self:_trigger_hitstop(now)
     end
   elseif kind == "blade_break" then
@@ -518,7 +552,7 @@ function BladeRenderer:_render_player_held(snap)
     return
   end
   local attrs = snap.attrs
-  if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
+  if not attrs then
     return
   end
   local itemId = attrs[ATTR_HELD_ITEM]
@@ -563,15 +597,6 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
     local snap = snapshots[i]
     local uid = snap.userId
     local attrs = snap.attrs
-    local state = attrs and attrs[ATTR_STATE] or nil
-    if state == STATE_DEAD then
-      if killCallouts[uid] ~= nil then
-        killCallouts[uid] = nil
-      end
-      if hitFlashes[uid] ~= nil then
-        hitFlashes[uid] = nil
-      end
-    end
     local inView = true
     if hasLocalPos then
       local dx = lx - snap.x
@@ -590,7 +615,7 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
         end
       end
       transient.isHitFlashActive = isFlashActive
-      local derived = derive_player_presentation(attrs, now, transient, derivedScratch)
+      local derived = derive_player_presentation(attrs, now, transient, derivedScratch, self._eventGate, uid)
       if derived.flags.dead then
         hitFlashes[uid] = nil
         killCallouts[uid] = nil
@@ -633,6 +658,12 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
           end
           syncKillCallout(uid, calloutRec.text, displayFontSize, derived.isRedName)
         end
+      end
+    elseif killCallouts[uid] ~= nil or hitFlashes[uid] ~= nil then
+      local outFlags = self._eventGate.resolve_state_flags(uid, attrs, now, self._flagScratch)
+      if outFlags.dead then
+        killCallouts[uid] = nil
+        hitFlashes[uid] = nil
       end
     end
   end

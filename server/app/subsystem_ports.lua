@@ -154,6 +154,7 @@ function SubsystemPorts.build_gm_ports(ctx)
     end,
     register_dummy = function(dummy, sx, sy, sz, now)
       local dummyUid = dummy.userId
+      dummy.lifeId = SessionLifecycle.allocate_life_id(ctx)
       ctx.players[dummyUid] = dummy
       ctx.dummyCount = (ctx.dummyCount or 0) + 1
       ctx.leaderboardStore:on_player_join(dummy, now)

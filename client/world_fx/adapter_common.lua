@@ -30,6 +30,7 @@ Common.ATTR_KEYS = {
   Config.ATTRS.HELD_ITEM,
   Config.ATTRS.IS_LEADER,
   Config.ATTRS.STATE,
+  Config.ATTRS.LIFE_ID,
   Config.ATTRS.REFORGE_END,
   Config.ATTRS.KILL_STREAK,
   Config.ATTRS.IS_RED_NAME,

@@ -187,7 +187,10 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
       end
       fxEvents[#fxEvents + 1] = build_fx_event(FX_TYPE_PLAYER_HIT, {
         attackerId = h.atkSnap.userId,
+        attackerLifeId = h.atkSnap.player and h.atkSnap.player.lifeId or nil,
         victimId = h.defSnap.userId,
+        lifeId = def.lifeId,
+        serverTime = now,
         damage = h.damage,
         health = nextHp,
         maxHealth = def.stats.maxHealth,

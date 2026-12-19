@@ -365,7 +365,7 @@ function CombatJuice2D:spawn_fct(text, colorRgb, fontSize, originX, originY, spa
   return chosen
 end
 
-function CombatJuice2D:process_combat_juice(ev, localId, tNow)
+function CombatJuice2D:process_combat_juice(ev, localId, tNow, sourceSuppressed)
   if type(ev) ~= "table" or localId == nil then
     return
   end
@@ -381,7 +381,7 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow)
     local dmg = to_round_int(max(0, to_finite(ev.damage, 0)), 0)
     local isHeavy = CombatJuice2D.is_heavy_hit(ev, self._lastMaxHealth)
 
-    if ids_match(ev.attackerId, localId) then
+    if ids_match(ev.attackerId, localId) and not sourceSuppressed then
       local txt = isHeavy and str_format("-%d!", dmg) or str_format("-%d", dmg)
       local clr = isHeavy and COLOR.FCT_ATTACK_HEAVY or COLOR.FCT_ATTACK
       local fs = isHeavy and 32 or 26
@@ -401,7 +401,7 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow)
       self:spawn_fct("碎刀!", COLOR.FCT_BREAK, 28, cx, sh * 0.46, tNow)
     end
   elseif evType == "player_kill" then
-    if ids_match(ev.killerId, localId) and ev.isMutualKill then
+    if ids_match(ev.killerId, localId) and not sourceSuppressed and ev.isMutualKill then
       self:spawn_fct("同归于尽!", COLOR.FCT_KILL, 34, cx, sh * 0.62, tNow)
     end
   elseif evType == "ice_break" then
@@ -421,7 +421,7 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow)
   end
 end
 
-function CombatJuice2D:push_fx_event(ev, localUserId, now)
+function CombatJuice2D:push_fx_event(ev, localUserId, now, sourceSuppressed)
   if type(ev) ~= "table" then
     return
   end
@@ -437,7 +437,7 @@ function CombatJuice2D:push_fx_event(ev, localUserId, now)
     effLocalId = self._localUserId
   end
 
-  self:process_combat_juice(ev, effLocalId, tNow)
+  self:process_combat_juice(ev, effLocalId, tNow, sourceSuppressed)
 end
 
 function CombatJuice2D:step(now, dt)

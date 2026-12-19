@@ -103,7 +103,6 @@ local function assert_hud_geometry_compliant(byName, rootNode, sw, sh, tag)
   local regions = {
     { key = "topBar",      node = byName.panel_topBarOuter },
     { key = "bladeSlots",  node = byName.panel_bladeSlotsOuter },
-    { key = "ctrlShield",  node = byName.panel_ctrlShield },
     { key = "ctrlStun",    node = byName.panel_ctrlStun },
     { key = "ctrlSlow",    node = byName.panel_ctrlSlow },
     { key = "miniBoard",   node = byName.panel_miniBoard },
@@ -165,9 +164,8 @@ local function assert_hud_geometry_compliant(byName, rootNode, sw, sh, tag)
   assert.is_true(math.sqrt(jdx * jdx + jdy * jdy) >= 160 * layout.scale,
     tag .. " useItem vs jumpCore center distance >= 160*scale")
 
-  assert.is_true(rects.ctrlShield.x2 <= rects.ctrlStun.x1 + 1e-2, tag .. " ctrl shield/stun gap")
   assert.is_true(rects.ctrlStun.x2 <= rects.ctrlSlow.x1 + 1e-2, tag .. " ctrl stun/slow gap")
-  assert.is_near(sw * 0.5, rects.ctrlStun.cx, 1.0, tag .. " ctrl center")
+  assert.is_near(sw * 0.5, (rects.ctrlStun.x1 + rects.ctrlSlow.x2) * 0.5, 1.0, tag .. " ctrl center")
 
   assert.is_near(sw * 0.5, rects.fxBanner.cx, 1.0, tag .. " banner center")
   assert.is_true(rects.miniBoard.x2 <= rects.fxBanner.x1 + 1e-2, tag .. " miniBoard left of banner")
@@ -213,7 +211,9 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     assert.is_function(hudView.ApplyLayout)
 
     hudView:SetStatsExpanded(true)
-    hudView:UpdateHud(make_full_combat_stats(), 0, 10.0)
+    local st = make_full_combat_stats()
+    st.invulnerableRemain = 0.0
+    hudView:UpdateHud(st, 0, 10.0)
     hudView:PushFxEvent({ type = "red_name_enter", userId = "p2", nickname = "刀王" }, "p1", 10.0)
     assert_no_adapt_mode(fx.created)
 
@@ -359,8 +359,8 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       assert.is_true(fx.byName.panel_reforge.Visible)
       assert.are.equal("1.8s", fx.byName.label_reforge.Text)
       assert.is_true(fx.byName.panel_ctrlShield.Visible)
-      assert.is_true(fx.byName.panel_ctrlStun.Visible)
-      assert.is_true(fx.byName.panel_ctrlSlow.Visible)
+      assert.is_false(fx.byName.panel_ctrlStun.Visible)
+      assert.is_false(fx.byName.panel_ctrlSlow.Visible)
       assert.is_true(fx.byName.panel_fxBanner.Visible)
       assert.is_true(fx.byName.badge_fxBannerTag.Visible)
       assert.matches("刀王", fx.byName.label_fxBanner.Text)
@@ -551,25 +551,37 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       assert.is_not_nil(fx.byName.panel_ctrlProtected, tag .. " missing panel_ctrlProtected")
       local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
       local rProt = compute_screen_rect(fx.byName.panel_ctrlProtected, fx.rootNode)
-      local rStun = compute_screen_rect(fx.byName.panel_ctrlStun, fx.rootNode)
-      local rSlow = compute_screen_rect(fx.byName.panel_ctrlSlow, fx.rootNode)
       local rTop  = compute_screen_rect(fx.byName.panel_topBarOuter, fx.rootNode)
 
       assert.is_true(fx.byName.panel_ctrlProtected.Visible, tag .. " protected visible")
       assert.is_false(fx.byName.panel_ctrlShield.Visible, tag .. " shield hidden")
+      assert.is_false(fx.byName.panel_ctrlStun.Visible, tag .. " protected suppresses stun capsule")
+      assert.is_false(fx.byName.panel_ctrlSlow.Visible, tag .. " protected suppresses slow capsule")
       assert_inside(rProt, screenRect, tag .. " ctrlProtected inside")
-      assert.are.equal(0, overlap_area(rProt, rStun), tag .. " prot vs stun")
-      assert.are.equal(0, overlap_area(rProt, rSlow), tag .. " prot vs slow")
       assert.are.equal(0, overlap_area(rProt, rTop), tag .. " prot vs topBar")
-      assert.is_true(rProt.x2 <= rStun.x1 + 1e-2, tag .. " prot left of stun")
-      assert.is_true(rStun.x2 <= rSlow.x1 + 1e-2, tag .. " stun left of slow")
-      assert.is_near(sw * 0.5, rStun.cx, 1.0, tag .. " 3-pill row centered")
+      assert.is_near(sw * 0.5, rProt.cx, 1.0, tag .. " protected capsule centered")
     end
+
+    stats.protectedRemain = 0.0
+    t = t + 0.05
+    fx.set_time(t)
+    hudView:UpdateHud(stats, 0, t)
+    fx.frameSignal:Fire(0.05)
+    assert.is_true(fx.byName.panel_ctrlStun.Visible, "保护到期后眩晕胶囊恢复显示")
+    assert.is_true(fx.byName.panel_ctrlSlow.Visible, "保护到期后减速胶囊恢复显示")
+    local sw, sh = 1280, 720
+    local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
+    local rStun = compute_screen_rect(fx.byName.panel_ctrlStun, fx.rootNode)
+    local rSlow = compute_screen_rect(fx.byName.panel_ctrlSlow, fx.rootNode)
+    assert_inside(rStun, screenRect, "到期后 ctrlStun inside")
+    assert.are.equal(0, overlap_area(rStun, rSlow), "到期后 stun vs slow")
+    assert.is_true(rStun.x2 <= rSlow.x1 + 1e-2, "到期后 stun left of slow")
+    assert.is_near(sw * 0.5, (rStun.cx + rSlow.cx) * 0.5, 1.0, "到期后 2-pill row centered")
 
     ClientInit.Destroy()
   end)
 
-  it("1.2 21 刀位窄槽隐藏编号防裁剪，且 4 状态胶囊（含加速）全分辨率零折行零重叠", function()
+  it("1.2 21 刀位窄槽隐藏编号防裁剪，且 3 状态胶囊（含加速）全分辨率零折行零重叠", function()
     local fx = make_hud_env({ sw = 1920, sh = 1080 })
     local rt = ClientInit.Init({ env = fx.env })
 
@@ -585,11 +597,11 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       walkSpeed = 24.0,
       health = 2400,
       maxHealth = 2400,
-      invulnerableRemain = 10.0,
+      invulnerableRemain = 0.0,
       stunRemain = 3.0,
       slowRemain = 10.0,
       speedBoostRemain = 10.0,
-      isInvulnerable = true,
+      isInvulnerable = false,
       isStunned = true,
       isSlowed = true,
       isSpeedBoosted = true,
@@ -605,7 +617,7 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     assert.are.equal("刀攻", fx.byName.label_statName_lv.Text)
     assert.are.equal("200/200", fx.byName.label_stat_lv.Text)
     assert.are.equal("400%", fx.byName.label_stat_move.Text)
-    assert.are.equal("无敌 10.0s", fx.byName.panel_ctrlShield_label.Text)
+    assert.is_false(fx.byName.panel_ctrlShield.Visible)
     assert.are.equal("眩晕 3.0s", fx.byName.panel_ctrlStun_label.Text)
     assert.are.equal("减速 10.0s", fx.byName.panel_ctrlSlow_label.Text)
     assert.are.equal("加速 10.0s", fx.byName.panel_ctrlSpeedBoost_label.Text)
@@ -645,7 +657,6 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
 
       local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
       local pills = {
-        { name = "ctrlShield",     root = fx.byName.panel_ctrlShield,     lbl = fx.byName.panel_ctrlShield_label },
         { name = "ctrlStun",       root = fx.byName.panel_ctrlStun,       lbl = fx.byName.panel_ctrlStun_label },
         { name = "ctrlSlow",       root = fx.byName.panel_ctrlSlow,       lbl = fx.byName.panel_ctrlSlow_label },
         { name = "ctrlSpeedBoost", root = fx.byName.panel_ctrlSpeedBoost, lbl = fx.byName.panel_ctrlSpeedBoost_label },
@@ -669,7 +680,7 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
         assert.is_true(rects[i].x2 <= rects[i + 1].x1 + 1e-2, tag .. " pill ordering " .. i)
         assert.are.equal(0, overlap_area(rects[i], rects[i + 1]), tag .. " pill overlap " .. i)
       end
-      assert.is_near(sw * 0.5, (rects[1].x1 + rects[4].x2) * 0.5, 1.0, tag .. " 4-pill row centered")
+      assert.is_near(sw * 0.5, (rects[1].x1 + rects[3].x2) * 0.5, 1.0, tag .. " 3-pill row centered")
     end
 
     ClientInit.Destroy()

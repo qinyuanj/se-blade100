@@ -283,6 +283,15 @@ function MemoryWorldFxAdapter.new(opts)
     unit.z = z
   end
 
+  function visuals.drop_speed_boost_trail(userId)
+    local unit = activeSpeedTrails[userId]
+    if unit ~= nil then
+      activeSpeedTrails[userId] = nil
+      activeSpeedTrailFrame[userId] = nil
+      unit.destroyed = true
+    end
+  end
+
   function visuals.sync_speed_boost_trail(userId, x, y, z)
     local unit = activeSpeedTrails[userId]
     if unit == nil then
@@ -496,6 +505,7 @@ function MemoryWorldFxAdapter.new(opts)
       follow = effectOpts and effectOpts.follow or nil,
       alive = true,
       destroyed = false,
+      visible = true,
       time = world.get_server_time(),
     }
     createdEffects[#createdEffects + 1] = created
@@ -571,6 +581,14 @@ function MemoryWorldFxAdapter.new(opts)
       unit.stopped = true
       stoppedSounds[#stoppedSounds + 1] = unit
     end
+  end
+
+  function fx.set_effect_visible(unit, visible)
+    if unit ~= nil then
+      unit.visible = (visible == true)
+      return true
+    end
+    return false
   end
 
   function fx.is_unit_alive(unit)

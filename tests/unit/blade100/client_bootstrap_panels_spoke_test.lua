@@ -304,6 +304,899 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     ClientInit.Destroy()
   end)
 
+  it("传送符落地与续盾早于属性同步时，重击在所有通道统一阻断，到期后恢复", function()
+    local fx = make_env({ startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fx.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, health = 0, maxHealth = 100 })
+    local function emit(event)
+      fx.fxSignal:Fire({ events = { event } })
+    end
+    local hit = { type = "player_hit", victimId = "p1", attackerId = "p2", damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 }
+    local protectEnd = 100.0 + Config.TELEPORT_PROTECTED_DURATION
+    emit({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.TELEPORT, serverTime = 100.0, protectedEnd = protectEnd })
+    fx.set_time(100.1)
+    local beforeHitSounds = #fx.sounds
+    emit(hit)
+    assert.are.equal(beforeHitSounds, #fx.sounds)
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.is_false(fx.byName.img_hitVignetteRight.Visible)
+
+    fx.set_time(101.0)
+    fx.set_attr(Config.ATTRS.INVULNERABLE_END, 101.04)
+    emit({ type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD, serverTime = 101.0, invulnerableEnd = 102.0 })
+    fx.set_time(101.02)
+    emit(hit)
+    fx.set_time(101.05)
+    beforeHitSounds = #fx.sounds
+    emit(hit)
+    assert.are.equal(beforeHitSounds, #fx.sounds)
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.is_false(fx.byName.img_hitVignetteRight.Visible)
+
+    fx.set_time(102.01)
+    emit(hit)
+    assert.is_true(#fx.sounds > beforeHitSounds)
+    assert.is_true(renderer.hitstopEnd > 102.01)
+    assert.is_true(fx.byName.img_hitVignetteRight.Visible)
+
+    -- 已有 slow 且 B_ProtectedEnd 未复制时：传送符事件先到，帧内保护胶囊/场景生效且已有 slow 胶囊与跟随粒子均被压制而不改写真实计时，到期回到原本 slow，阵亡仍优先
+    ClientInit.Destroy()
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local fx2 = make_env({ startTime = 200.0 })
+    local slowAttrs = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_LifeId = 2,
+      B_AnchorTime = 200.0,
+      B_AnchorTheta = 0.0,
+      B_Omega = 2.0,
+      B_Count = 4,
+      B_Len = 4.0,
+      B_Level = 3,
+      B_Mask = 15,
+      B_ProtectedEnd = 0.0,
+      B_SlowEnd = 205.0,
+    }
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 200.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      local_char_attrs = slowAttrs,
+      snapshots = { { userId = "p1", x = 0.0, y = 2.0, z = 0.0, attrs = slowAttrs } },
+    })
+    local r2 = ClientInit.start({ env = fx2.env, isStudio = false, clientHost = adapter, fxHost = adapter })
+    fx2.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      lifeId = 2,
+      serverTime = 200.0,
+      health = 100,
+      maxHealth = 100,
+      slowRemain = 5.0,
+      protectedRemain = 0.0,
+    })
+    fx2.fxSignal:Fire({ events = {
+      { type = "control_applied", targetId = "p1", casterId = "p2", controlKind = "slow", lifeId = 2, serverTime = 200.0, x = 0, y = 2, z = 0 },
+    } })
+    local effects = adapter:get_created_effects()
+    assert.are.equal(1, #effects)
+    assert.is_true(effects[1].visible)
+    assert.is_true(fx2.byName.panel_ctrlSlow.Visible)
+    assert.is_false(fx2.byName.panel_ctrlProtected.Visible)
+
+    -- 传送符保护到达（权威结束 200.2），B_ProtectedEnd 保持 0 未复制
+    local tpEnd = 200.0 + Config.TELEPORT_PROTECTED_DURATION
+    fx2.fxSignal:Fire({ events = {
+      { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.TELEPORT, lifeId = 2, serverTime = 200.0, protectedEnd = tpEnd },
+    } })
+    adapter:set_time(200.05)
+    fx2.set_time(200.05)
+    fx2.frameSignal:Fire()
+    assert.are.equal("protected", r2.fresnelModes.p1)
+    assert.is_true(fx2.byName.panel_ctrlProtected.Visible)
+    assert.is_false(fx2.byName.panel_ctrlSlow.Visible)
+    assert.is_false(effects[1].destroyed)
+    assert.is_false(effects[1].visible)
+    assert.are.equal(205.0, slowAttrs.B_SlowEnd)
+    assert.is_true((r2.hud.signals.hudStats:now().slowRemain or 0) > 4.5)
+
+    -- 到权威保护结束时间后回到原本 slow 胶囊、粒子可见与场景表现
+    local afterTp = tpEnd + 0.05
+    adapter:set_time(afterTp)
+    fx2.set_time(afterTp)
+    fx2.frameSignal:Fire()
+    assert.are.equal("slow", r2.fresnelModes.p1)
+    assert.is_false(fx2.byName.panel_ctrlProtected.Visible)
+    assert.is_true(fx2.byName.panel_ctrlSlow.Visible)
+    assert.is_true(effects[1].visible)
+
+    -- 阵亡优先：同生命权威阵亡立即隐藏保护/减速胶囊并净化粒子
+    fx2.fxSignal:Fire({ events = {
+      { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.TELEPORT, lifeId = 2, serverTime = afterTp, protectedEnd = afterTp + 0.5 },
+      { type = "player_kill", victimId = "p1", killerId = "p2", lifeId = 2, serverTime = afterTp + 0.01, x = 0, y = 2, z = 0 },
+    } })
+    adapter:set_time(afterTp + 0.02)
+    fx2.set_time(afterTp + 0.02)
+    fx2.frameSignal:Fire()
+    assert.is_true(effects[1].destroyed)
+    assert.are.equal("none", r2.fresnelModes.p1)
+    assert.is_false(fx2.byName.panel_ctrlProtected.Visible)
+    assert.is_false(fx2.byName.panel_ctrlSlow.Visible)
+    adapter.destroy()
+  end)
+
+  it("复活事件释放上次击杀门控，迟到的旧击杀不再阻断施法", function()
+    local fx = make_env({ startTime = 100.0 })
+    local castSounds = 0
+    ClientInit.start({
+      env = fx.env, isStudio = false,
+      fxHost = {
+        world = { get_local_user_id = function() return "p1" end },
+        fx = { play_local_sound = function() castSounds = castSounds + 1 end },
+      },
+    })
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    local kill = { type = "player_kill", victimId = "p1", killerId = "p2", lifeId = 1, serverTime = 100.0, x = 0, y = 2, z = 0 }
+    fx.fxSignal:Fire({ events = { kill } })
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fx.set_time(100.4)
+    fx.fxSignal:Fire({ events = { { type = "player_respawn", userId = "p1", lifeId = 2, respawnCount = 1, serverTime = 100.4 }, kill } })
+    local count = castSounds
+    fx.fxSignal:Fire({ events = { { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.FLASHBANG, lifeId = 2, serverTime = 100.4, x = 0, y = 2, z = 0 } } })
+    assert.are.equal(count + 1, castSounds)
+  end)
+
+  it("房间单调 lifeId 跨入局/复活/重入与假人/Bot 生效：重入归零 respawnCount 不拒新事件，旧受击/受控/击杀被统一拒绝且不以标识覆盖 DEAD", function()
+    local host = FakeHost.new({ start_time = 100.0, seed = 7701 })
+    local runtime = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3, maxBots = 1 })
+    runtime:on_player_join("p1", "P1")
+    runtime:on_player_join("p2", "P2")
+    local life1 = runtime:get_player_snapshot("p1").lifeId
+    local life2 = runtime:get_player_snapshot("p2").lifeId
+    assert.is_true(life1 >= 1 and life2 > life1)
+
+    local botUid = CombatTestHelpers.spawn_ai_bot(host, runtime)
+    local botLife = runtime:get_player_snapshot(botUid).lifeId
+    assert.is_true(botLife > life2)
+
+    local dummyRes = runtime:on_gm_command("p1", { action = "spawn_dummy", preset = "normal" }, true)
+    assert.is_true(dummyRes and dummyRes.ok)
+    local dummyLife = nil
+    for uid, _ in pairs(runtime.players) do
+      if Config.is_dummy_user_id(uid) then
+        dummyLife = runtime:get_player_snapshot(uid).lifeId
+      end
+    end
+    assert.is_true(dummyLife ~= nil and dummyLife > botLife)
+
+    local killBatch = kill_with_stationary_blade(host, runtime, "p2", { "p1" })
+    local life1Hit, life1Kill = nil, nil
+    for _, ev in ipairs(killBatch) do
+      if ev.type == "player_hit" and ev.victimId == "p1" then
+        life1Hit = ev
+      elseif ev.type == "player_kill" and ev.victimId == "p1" then
+        life1Kill = ev
+      end
+    end
+    assert.is_not_nil(life1Hit)
+    assert.is_not_nil(life1Kill)
+    assert.are.equal(life1, life1Hit.lifeId)
+    assert.are.equal(life1, life1Kill.lifeId)
+
+    local batchBeforeRespawn = #host:get_fx_batches()
+    host:tick_frames(runtime, math.ceil(Config.RESPAWN_BASE_SECONDS / Config.FIXED_DT) + 5, Config.FIXED_DT)
+    local snapRespawn = runtime:get_player_snapshot("p1")
+    assert.are.equal(1, snapRespawn.respawnCount)
+    assert.is_true(snapRespawn.lifeId > dummyLife)
+    local respawnEv = nil
+    local batches = host:get_fx_batches()
+    for i = batchBeforeRespawn + 1, #batches do
+      for _, ev in ipairs(batches[i]) do
+        if ev.type == "player_respawn" and ev.userId == "p1" then
+          respawnEv = ev
+        end
+      end
+    end
+    assert.is_not_nil(respawnEv)
+    assert.are.equal(snapRespawn.lifeId, respawnEv.lifeId)
+    assert.are.equal(1, respawnEv.respawnCount)
+
+    CombatTestHelpers.wait_immunity_end(host, runtime, { "p1", "p2" })
+    host:set_player_position("p1", 0.0, 2.0, 0.0)
+    host:set_player_position("p2", 4.0, 2.0, 0.0)
+    CombatTestHelpers.gm_give_item(runtime, "p2", Config.HELD_ITEM.SNOWBALL)
+    local batchBeforeCtrl = #host:get_fx_batches()
+    runtime:on_intent("p2", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    local lifeRespawnCtrl = nil
+    for i = batchBeforeCtrl + 1, #batches do
+      for _, ev in ipairs(batches[i]) do
+        if ev.type == "control_applied" and ev.targetId == "p1" then
+          lifeRespawnCtrl = ev
+        end
+      end
+    end
+    assert.is_not_nil(lifeRespawnCtrl)
+    assert.are.equal(snapRespawn.lifeId, lifeRespawnCtrl.lifeId)
+
+    CombatTestHelpers.gm_give_item(runtime, "p1", Config.HELD_ITEM.INVULNERABLE_SHIELD)
+    local batchBeforeCast = #host:get_fx_batches()
+    runtime:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    local lifeRespawnCast = nil
+    for i = batchBeforeCast + 1, #batches do
+      for _, ev in ipairs(batches[i]) do
+        if ev.type == "held_item_used" and ev.casterId == "p1" then
+          lifeRespawnCast = ev
+        end
+      end
+    end
+    assert.is_not_nil(lifeRespawnCast)
+    assert.are.equal(snapRespawn.lifeId, lifeRespawnCast.lifeId)
+
+    runtime:on_player_leave("p1")
+    runtime:on_player_join("p1", "P1")
+    local rejoinSnap = runtime:get_player_snapshot("p1")
+    assert.are.equal(0, rejoinSnap.respawnCount)
+    assert.is_true(rejoinSnap.lifeId > snapRespawn.lifeId)
+    assert.are.equal(rejoinSnap.lifeId, host:get_character("p1").attrs[Config.ATTRS.LIFE_ID])
+    local latestHud = nil
+    for _, msg in ipairs(host:get_ui_messages()) do
+      if msg.target == "p1" and type(msg.payload) == "table" and msg.payload.kind == "hud_stats" then
+        latestHud = msg.payload
+      end
+    end
+    assert.is_not_nil(latestHud)
+    assert.are.equal(rejoinSnap.lifeId, latestHud.lifeId)
+
+    local tRejoin = host.ports.clock.now()
+    local fx = make_env({ startTime = tRejoin })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    fx.fxSignal:Fire({ events = { respawnEv } })
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fx.set_attr(Config.ATTRS.LIFE_ID, rejoinSnap.lifeId)
+
+    local soundsBefore = #fx.sounds
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = life1, serverTime = tRejoin, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+      { type = "control_applied", targetId = "p1", casterId = "p2", controlKind = "slow", lifeId = snapRespawn.lifeId, serverTime = tRejoin, x = 0, y = 2, z = 0 },
+      { type = "player_kill", victimId = "p1", killerId = "p2", lifeId = life1, serverTime = tRejoin, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(soundsBefore, #fx.sounds)
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.is_false(fx.byName.img_hitVignetteRight.Visible)
+
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = rejoinSnap.lifeId, serverTime = tRejoin, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.is_true(#fx.sounds > soundsBefore)
+    assert.is_true(renderer.hitstopEnd > tRejoin)
+    assert.is_true(fx.byName.img_hitVignetteRight.Visible)
+
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    fx.set_attr(Config.ATTRS.LIFE_ID, rejoinSnap.lifeId + 1)
+    fx.set_time(tRejoin + 1.0)
+    local soundsDead = #fx.sounds
+    local prevHitstop = renderer.hitstopEnd
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = rejoinSnap.lifeId + 1, serverTime = tRejoin + 1.0, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(soundsDead, #fx.sounds)
+    assert.are.equal(prevHitstop, renderer.hitstopEnd)
+  end)
+
+  it("同世代后到 player_respawn 不清除当前有效的无敌盾门控", function()
+    local fx = make_env({ startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fx.set_attr(Config.ATTRS.LIFE_ID, 5)
+    fx.fxSignal:Fire({ events = {
+      { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD, lifeId = 5, serverTime = 100.0, invulnerableEnd = 105.0 },
+      { type = "player_respawn", userId = "p1", lifeId = 5, respawnCount = 1, serverTime = 100.0 },
+    } })
+    fx.set_time(100.2)
+    local soundsBefore = #fx.sounds
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 5, serverTime = 100.2, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(soundsBefore, #fx.sounds)
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.is_false(fx.byName.img_hitVignetteRight.Visible)
+  end)
+
+  it("世界属性未知时由 Bootstrap 统一裁决各通道：陈旧 HUD 不得单独否决，同生命权威 HUD 三通道同步阻断", function()
+    local fx = make_env({ startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    fx.set_attr(Config.ATTRS.STATE, nil)
+
+    fx.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, lifeId = 1, serverTime = 99.0, health = 0, maxHealth = 100 })
+    local beforeSounds = #fx.sounds
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 2, serverTime = 100.0, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.is_true(#fx.sounds > beforeSounds)
+    assert.is_true(renderer.hitstopEnd > 100.0)
+    assert.is_true(fx.byName.img_hitVignetteRight.Visible)
+
+    ClientInit.Destroy()
+    local fx2 = make_env({ startTime = 100.0 })
+    local renderer2 = ClientInit.start({ env = fx2.env, isStudio = false })
+    fx2.set_attr(Config.ATTRS.STATE, nil)
+    fx2.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, lifeId = 3, serverTime = 100.0, health = 0, maxHealth = 100 })
+    -- 倒序更旧同生命 ALIVE HUD 不得覆盖权威 DEAD，且同生命 pending 无敌盾不得越过权威 DEAD
+    fx2.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, lifeId = 3, serverTime = 99.0, health = 100, maxHealth = 100 })
+    fx2.fxSignal:Fire({ events = {
+      { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD, lifeId = 3, serverTime = 100.05, invulnerableEnd = 105.0 },
+    } })
+    local beforeSounds2 = #fx2.sounds
+    fx2.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 3, serverTime = 100.1, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(beforeSounds2, #fx2.sounds)
+    assert.are.equal(0.0, renderer2.hitstopEnd)
+    assert.is_false(fx2.byName.img_hitVignetteRight.Visible)
+
+    -- lifeId=3 已明确 DEAD 后首次迟到同代 player_respawn 不得弹复活白字，也不得清掉同生命阵亡
+    fx2.fxSignal:Fire({ events = {
+      { type = "player_respawn", userId = "p1", lifeId = 3, respawnCount = 1, serverTime = 98.0 },
+    } })
+    assert.is_false(fx2.byName.panel_whiteTip.Visible)
+    fx2.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 3, serverTime = 100.2, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(beforeSounds2, #fx2.sounds)
+    assert.are.equal(0.0, renderer2.hitstopEnd)
+
+    -- 新生命 lifeId=4 复活可正常提示，且同生命内倒序旧 HUD 不得回滚有效护盾
+    fx2.set_time(101.0)
+    fx2.fxSignal:Fire({ events = {
+      { type = "player_respawn", userId = "p1", lifeId = 4, respawnCount = 2, serverTime = 101.0 },
+    } })
+    assert.is_true(fx2.byName.panel_whiteTip.Visible)
+    fx2.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, lifeId = 4, serverTime = 101.5, health = 100, maxHealth = 100, invulnerableRemain = 5.0 })
+    fx2.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, lifeId = 4, serverTime = 101.0, health = 100, maxHealth = 100, invulnerableRemain = 0.0 })
+    fx2.set_time(101.6)
+    local beforeShieldHit = #fx2.sounds
+    fx2.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 4, serverTime = 101.6, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(beforeShieldHit, #fx2.sounds)
+    assert.is_true(fx2.byName.panel_ctrlShield.Visible)
+  end)
+
+  it("Bootstrap 跨生命可信来源裁决：旧 DEAD 不拦新生命施法，旧盾不拦新生命受击，旧 ALIVE 不覆盖新 HUD DEAD 且无标识不猜活", function()
+    -- 复现 A：B_LifeId=1/DEAD 滞留，player_respawn(lifeId=2) 后同代 Flashbang 与 Shield 均不被旧 DEAD 拦截
+    local fxA = make_env({ startTime = 100.0 })
+    local castSounds = 0
+    ClientInit.start({
+      env = fxA.env, isStudio = false,
+      fxHost = {
+        world = { get_local_user_id = function() return "p1" end },
+        fx = { play_local_sound = function() castSounds = castSounds + 1 end },
+      },
+    })
+    fxA.set_attr(Config.ATTRS.LIFE_ID, 1)
+    fxA.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    fxA.fxSignal:Fire({ events = {
+      { type = "player_respawn", userId = "p1", lifeId = 2, respawnCount = 1, serverTime = 100.0 },
+    } })
+    local beforeCast = castSounds
+    fxA.fxSignal:Fire({ events = {
+      { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.FLASHBANG, lifeId = 2, serverTime = 100.1, x = 0, y = 2, z = 0 },
+      { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD, lifeId = 2, serverTime = 100.2, invulnerableEnd = 105.2, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(beforeCast + 2, castSounds)
+
+    -- 复现 B：旧世代 B_LifeId=1/ALIVE+盾 滞留，同代 2 权威 ALIVE HUD 到达后正常 player_hit 不被旧盾拦截
+    ClientInit.Destroy()
+    local fxB = make_env({ startTime = 100.0 })
+    local rendererB = ClientInit.start({ env = fxB.env, isStudio = false })
+    fxB.set_attr(Config.ATTRS.LIFE_ID, 1)
+    fxB.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fxB.set_attr(Config.ATTRS.INVULNERABLE_END, 200.0)
+    fxB.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, lifeId = 2, serverTime = 100.0, health = 100, maxHealth = 100, invulnerableRemain = 0.0 })
+    local beforeHitB = #fxB.sounds
+    fxB.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 2, serverTime = 100.1, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.is_true(#fxB.sounds > beforeHitB)
+    assert.is_true(rendererB.hitstopEnd > 100.0)
+    assert.is_true(fxB.byName.img_hitVignetteRight.Visible)
+
+    -- 世界仍滞留 ALIVE/lifeId=2，权威 HUD 为 DEAD/lifeId=3：同生命重击应被阻断
+    fxB.set_attr(Config.ATTRS.LIFE_ID, 2)
+    fxB.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fxB.set_attr(Config.ATTRS.INVULNERABLE_END, 0.0)
+    fxB.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, lifeId = 3, serverTime = 101.0, health = 0, maxHealth = 100 })
+    fxB.set_time(101.1)
+    local beforeDead3 = #fxB.sounds
+    local prevHitstopB = rendererB.hitstopEnd
+    fxB.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 3, serverTime = 101.1, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(beforeDead3, #fxB.sounds)
+    assert.are.equal(prevHitstopB, rendererB.hitstopEnd)
+
+    -- 无生命标识时：世界 DEAD 不得被 HUD ALIVE 猜成 ALIVE
+    ClientInit.Destroy()
+    local fxC = make_env({ startTime = 100.0 })
+    local rendererC = ClientInit.start({ env = fxC.env, isStudio = false })
+    fxC.set_attr(Config.ATTRS.LIFE_ID, nil)
+    fxC.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    fxC.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, serverTime = 100.0, health = 100, maxHealth = 100 })
+    local beforeHitC = #fxC.sounds
+    fxC.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", serverTime = 100.1, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(beforeHitC, #fxC.sounds)
+    assert.are.equal(0.0, rendererC.hitstopEnd)
+    assert.is_false(fxC.byName.img_hitVignetteRight.Visible)
+  end)
+
+  it("逐帧渲染在 B_State 暂缺且同生命权威 ALIVE HUD 时仍产出下一帧白闪，真实 DEAD 与旧生命模型不误画", function()
+    local fx = make_env({ startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    fx.set_attr(Config.ATTRS.LIFE_ID, 2)
+    fx.set_attr(Config.ATTRS.STATE, nil)
+    fx.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, lifeId = 2, serverTime = 100.0, health = 100, maxHealth = 100 })
+
+    local beforeSounds = #fx.sounds
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 2, serverTime = 100.0, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.is_true(#fx.sounds > beforeSounds)
+    assert.is_true(renderer.hitstopEnd > 100.0)
+    assert.is_true(fx.byName.img_hitVignetteRight.Visible)
+
+    fx.set_time(100.02)
+    fx.frameSignal:Fire()
+    assert.are.equal("hit_flash", renderer.fresnelModes.p1)
+
+    -- 对照 1：同生命权威 DEAD HUD 到达后下一帧立即清除白闪
+    fx.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, lifeId = 2, serverTime = 100.04, health = 0, maxHealth = 100 })
+    fx.set_time(100.05)
+    fx.frameSignal:Fire()
+    assert.are.equal("none", renderer.fresnelModes.p1)
+    assert.is_nil(renderer.hitFlashes.p1)
+
+    -- 对照 2：旧生命模型 B_LifeId=1/ALIVE 面对新生命 lifeId=3 权威 ALIVE HUD 不得误画旧生命模型
+    fx.set_attr(Config.ATTRS.LIFE_ID, 1)
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fx.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, lifeId = 3, serverTime = 101.0, health = 100, maxHealth = 100 })
+    fx.set_time(101.0)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 3, serverTime = 101.0, damage = 30, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    fx.set_time(101.02)
+    fx.frameSignal:Fire()
+    assert.are.equal("none", renderer.fresnelModes.p1)
+  end)
+
+  it("旧生命击杀者/攻击者的迟到事件定向抑制来源侧反馈，同时保留当前生命受害者的当帧清理与阵亡状态", function()
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local fx = make_env({ startTime = 100.0 })
+    local killerAttrs = { B_State = Config.PLAYER_STATE.ALIVE, B_LifeId = 2, B_Count = 4, B_Mask = 15 }
+    local victimAttrs = { B_State = Config.PLAYER_STATE.ALIVE, B_LifeId = 1, B_Count = 4, B_Mask = 15, B_SlowEnd = 108.0 }
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 100.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      local_char_attrs = killerAttrs,
+      snapshots = {
+        { userId = "p1", x = 0.0, y = 2.0, z = 0.0, attrs = killerAttrs },
+        { userId = "p2", x = 4.0, y = 2.0, z = 0.0, attrs = victimAttrs },
+      },
+    })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false, clientHost = adapter, fxHost = adapter })
+
+    -- 给当前生命受害者 p2 挂载跟人减速粒子、白闪与头顶播报
+    fx.fxSignal:Fire({ events = {
+      { type = "control_applied", targetId = "p2", casterId = "p1", controlKind = "slow", lifeId = 1, serverTime = 100.0, x = 4, y = 2, z = 0 },
+      { type = "player_hit", victimId = "p2", attackerId = "p1", attackerLifeId = 1, lifeId = 1, serverTime = 100.0, damage = 80, maxHealth = 100, x = 4, y = 2, z = 0 },
+    } })
+    -- 攻击者 p1 处于 lifeId=2 而事件为旧 attackerLifeId=1：抑制 p1 攻击侧 hitstop/音效，同时保留受害者 p2 的受击白闪
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.is_not_nil(renderer.hitFlashes.p2)
+    local effects = adapter:get_created_effects()
+    assert.is_false(effects[1].destroyed)
+    renderer.killCallouts.p2 = { text = "双杀", fontSize = 24, startTime = 100.0, expireAt = 103.0 }
+
+    -- 迟到旧击杀者事件：p1(killerLifeId=1) 已在 lifeId=2，受害者 p2 仍在 lifeId=1
+    local localSoundsBefore = #adapter:get_local_sounds()
+    fx.fxSignal:Fire({ events = {
+      {
+        type = "player_kill",
+        killerId = "p1",
+        killerLifeId = 1,
+        victimId = "p2",
+        lifeId = 1,
+        multiKillCount = 3,
+        serverTime = 100.05,
+        x = 4, y = 2, z = 0,
+      },
+    } })
+    -- 来源侧（新生命 p1）不挂旧三杀徽章、不触发击杀顿帧、不播多杀本地音频
+    assert.is_nil(renderer.killCallouts.p1)
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.are.equal(0, #renderer.fxPlayer.multiKillSoundUnits)
+    assert.are.equal(0.0, renderer.fxPlayer.trauma)
+    -- 受害者侧（当前生命 p2）当帧清理仍执行，且后续同代受击被阵亡门控拦截
+    assert.is_nil(renderer.hitFlashes.p2)
+    assert.is_nil(renderer.killCallouts.p2)
+    assert.is_true(effects[1].destroyed)
+
+    fx.set_time(100.1)
+    adapter:set_time(100.1)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p2", attackerId = "p1", attackerLifeId = 2, lifeId = 1, serverTime = 100.1, damage = 30, maxHealth = 100, x = 4, y = 2, z = 0 },
+    } })
+    assert.is_nil(renderer.hitFlashes.p2)
+    assert.are.equal(localSoundsBefore, #adapter:get_local_sounds())
+    adapter.destroy()
+  end)
+
+  it("Runtime 真实生成的 slow+传送符 HUD-first 先到且传送符 FX 与 B_ProtectedEnd 全程缺席时，完整 0.2s 窗口内场景/受击/粒子/HUD 均以保护优先，到期回到 slow 且真实阵亡优先", function()
+    local host = FakeHost.new({ start_time = 200.0, seed = 8801 })
+    local runtime = Runtime.new(host.ports)
+    runtime:on_player_join("p1", "P1")
+    runtime:on_player_join("p2", "P2")
+    CombatTestHelpers.wait_immunity_end(host, runtime, { "p1", "p2" })
+    host:set_player_position("p1", 0.0, 2.0, 0.0)
+    host:set_player_position("p2", 3.0, 2.0, 0.0)
+
+    -- p2 用冻冻球给 p1 施加真实 slow
+    CombatTestHelpers.gm_give_item(runtime, "p2", Config.HELD_ITEM.SNOWBALL)
+    local batchBeforeSlow = #host:get_fx_batches()
+    runtime:on_intent("p2", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    local slowEv = nil
+    local batches = host:get_fx_batches()
+    for i = batchBeforeSlow + 1, #batches do
+      for _, ev in ipairs(batches[i]) do
+        if ev.type == "control_applied" and ev.targetId == "p1" and ev.controlKind == "slow" then
+          slowEv = ev
+        end
+      end
+    end
+    assert.is_not_nil(slowEv)
+    local p1SnapBeforeTp = runtime:get_player_snapshot("p1")
+    local lifeId = p1SnapBeforeTp.lifeId
+    local slowEnd = host:get_character("p1").attrs[Config.ATTRS.SLOW_END]
+    assert.is_true(type(slowEnd) == "number" and slowEnd > host.ports.clock.now())
+
+    -- p1 使用真实传送符，截取服务端发出的权威 HUD（带 protectedRemain=0.2 与 slowRemain>0），故意不投递传送符 FX 与 B_ProtectedEnd
+    CombatTestHelpers.gm_give_item(runtime, "p1", Config.HELD_ITEM.TELEPORT)
+    local uiBeforeTp = #host:get_ui_messages()
+    runtime:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM, dir = { x = 1, z = 0 } })
+    local tpHud = nil
+    local uiMsgs = host:get_ui_messages()
+    for i = uiBeforeTp + 1, #uiMsgs do
+      local m = uiMsgs[i]
+      if m.target == "p1" and type(m.payload) == "table" and m.payload.kind == "hud_stats" and (m.payload.protectedRemain or 0) > 0 then
+        tpHud = m.payload
+      end
+    end
+    assert.is_not_nil(tpHud)
+    assert.are.equal(lifeId, tpHud.lifeId)
+    assert.is_true((tpHud.protectedRemain or 0) > 0.15 and (tpHud.slowRemain or 0) > 0)
+    local tTp = tpHud.serverTime
+
+    -- Bootstrap 侧：属性仍滞留 B_ProtectedEnd=0 与有效 B_SlowEnd
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local fx = make_env({ startTime = tTp })
+    local lagAttrs = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_LifeId = lifeId,
+      B_AnchorTime = tTp,
+      B_AnchorTheta = 0.0,
+      B_Omega = 2.0,
+      B_Count = 4,
+      B_Len = 4.0,
+      B_Level = 3,
+      B_Mask = 15,
+      B_ProtectedEnd = 0.0,
+      B_InvulnerableEnd = 0.0,
+      B_SlowEnd = slowEnd,
+    }
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = tTp,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      local_char_attrs = lagAttrs,
+      snapshots = { { userId = "p1", x = 0.0, y = 2.0, z = 0.0, attrs = lagAttrs } },
+    })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false, clientHost = adapter, fxHost = adapter })
+    -- 先挂上 slow 跟随粒子，确认保护前粒子可见
+    fx.fxSignal:Fire({ events = { slowEv } })
+    local effects = adapter:get_created_effects()
+    assert.are.equal(1, #effects)
+    assert.is_true(effects[1].visible)
+
+    -- 仅投递 HUD-first（不投递传送符 FX、不更新 B_ProtectedEnd）
+    fx.stateSignal:Fire(tpHud)
+    assert.is_true(fx.byName.panel_ctrlProtected.Visible)
+    assert.is_false(fx.byName.panel_ctrlSlow.Visible)
+    assert.is_false(effects[1].visible)
+    assert.is_false(effects[1].destroyed)
+
+    -- tTp + 0.02：迟到重击必须被保护阻断，帧更新不得把 HUD 保护回写清零
+    local tMid1 = tTp + 0.02
+    fx.set_time(tMid1)
+    adapter:set_time(tMid1)
+    local soundsBeforeHit = #adapter:get_local_sounds() + #adapter:get_created_sounds_3d()
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = lifeId, serverTime = tMid1, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(soundsBeforeHit, #adapter:get_local_sounds() + #adapter:get_created_sounds_3d())
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.is_nil(renderer.hitFlashes.p1)
+    assert.is_false(fx.byName.img_hitVignetteRight.Visible)
+
+    fx.frameSignal:Fire()
+    assert.are.equal("protected", renderer.fresnelModes.p1)
+    assert.is_true(fx.byName.panel_ctrlProtected.Visible)
+    assert.is_false(fx.byName.panel_ctrlSlow.Visible)
+    assert.is_false(effects[1].visible)
+    assert.is_false(effects[1].destroyed)
+    assert.are.equal(slowEnd, lagAttrs.B_SlowEnd)
+    assert.is_true((renderer.hud.signals.hudStats:now().slowRemain or 0) > 0)
+
+    -- tTp + 0.15：仍在 0.2s 窗口内且传送符 FX 全程未到，保持保护一致
+    local tMid2 = tTp + 0.15
+    fx.set_time(tMid2)
+    adapter:set_time(tMid2)
+    fx.frameSignal:Fire()
+    assert.are.equal("protected", renderer.fresnelModes.p1)
+    assert.is_true(fx.byName.panel_ctrlProtected.Visible)
+    assert.is_false(fx.byName.panel_ctrlSlow.Visible)
+    assert.is_false(effects[1].visible)
+
+    -- tTp + 0.25：权威保护到期后回到 slow 表现、slow 粒子重现、重击放行
+    local tAfter = tTp + Config.TELEPORT_PROTECTED_DURATION + 0.05
+    fx.set_time(tAfter)
+    adapter:set_time(tAfter)
+    fx.frameSignal:Fire()
+    assert.are.equal("slow", renderer.fresnelModes.p1)
+    assert.is_false(fx.byName.panel_ctrlProtected.Visible)
+    assert.is_true(fx.byName.panel_ctrlSlow.Visible)
+    assert.is_true(effects[1].visible)
+
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = lifeId, serverTime = tAfter + 0.01, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.is_true(renderer.hitstopEnd > tAfter)
+    assert.is_true(fx.byName.img_hitVignetteRight.Visible)
+
+    -- 真实阵亡优先：再次进入 HUD-first 短保护后收到权威同代 player_kill，立即清零胶囊与粒子
+    local tDeadBase = tAfter + 0.1
+    fx.set_time(tDeadBase)
+    adapter:set_time(tDeadBase)
+    fx.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      lifeId = lifeId,
+      serverTime = tDeadBase,
+      health = 100,
+      maxHealth = 100,
+      protectedRemain = 0.2,
+      slowRemain = slowEnd - tDeadBase,
+    })
+    assert.is_true(fx.byName.panel_ctrlProtected.Visible)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", victimId = "p1", killerId = "p2", lifeId = lifeId, serverTime = tDeadBase + 0.01, x = 0, y = 2, z = 0 },
+    } })
+    fx.set_time(tDeadBase + 0.02)
+    adapter:set_time(tDeadBase + 0.02)
+    fx.frameSignal:Fire()
+    assert.are.equal("none", renderer.fresnelModes.p1)
+    assert.is_true(effects[1].destroyed)
+    assert.is_false(fx.byName.panel_ctrlProtected.Visible)
+    assert.is_false(fx.byName.panel_ctrlSlow.Visible)
+    adapter.destroy()
+  end)
+
+  it("迟到已过期盾 HUD（serverTime=100/remain=2 在 t=105 到达且属性暂缺）收件当帧与逐帧均不显盾，有效短盾正常显示到期消失", function()
+    local fx = make_env({ startTime = 105.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    fx.set_attr(Config.ATTRS.LIFE_ID, 4)
+    fx.set_attr(Config.ATTRS.STATE, nil)
+    fx.set_attr(Config.ATTRS.INVULNERABLE_END, nil)
+    fx.set_attr(Config.ATTRS.PROTECTED_END, nil)
+    fx.set_attr(Config.ATTRS.STUN_END, nil)
+    fx.set_attr(Config.ATTRS.SLOW_END, nil)
+    fx.set_attr(Config.ATTRS.SPEED_BOOST_END, nil)
+    fx.set_attr(Config.ATTRS.REFORGE_END, nil)
+
+    -- serverTime=100, invulnerableRemain=2 绝对到期为 102，在 t=105 才到达：收件当帧与下一帧均无盾
+    fx.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      lifeId = 4,
+      serverTime = 100.0,
+      health = 100,
+      maxHealth = 100,
+      invulnerableRemain = 2.0,
+      protectedRemain = 0.0,
+      slowRemain = 3.0,
+    })
+    assert.is_false(fx.byName.panel_ctrlShield.Visible)
+    assert.is_false(fx.byName.bar_shieldOverlay.Visible)
+    assert.are.equal(0.0, renderer.hud.signals.hudStats:now().invulnerableRemain)
+    assert.is_true(fx.byName.panel_ctrlSlow.Visible)
+
+    fx.set_time(105.1)
+    fx.frameSignal:Fire()
+    assert.is_false(fx.byName.panel_ctrlShield.Visible)
+    assert.is_false(fx.byName.bar_shieldOverlay.Visible)
+    assert.is_true(fx.byName.panel_ctrlSlow.Visible)
+    assert.are.equal("none", renderer.fresnelModes.p1)
+    local beforeSounds = #fx.sounds
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 4, serverTime = 105.1, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.is_true(#fx.sounds > beforeSounds)
+    assert.is_true(renderer.hitstopEnd > 105.1)
+
+    -- 对照：有效短保护（serverTime=105.2, protectedRemain=0.2）在 t=105.22 生效、t=105.45 到期消失
+    fx.set_time(105.22)
+    fx.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      lifeId = 4,
+      serverTime = 105.2,
+      health = 100,
+      maxHealth = 100,
+      invulnerableRemain = 0.0,
+      protectedRemain = 0.2,
+    })
+    assert.is_true(fx.byName.panel_ctrlProtected.Visible)
+    fx.frameSignal:Fire()
+    assert.is_true(fx.byName.panel_ctrlProtected.Visible)
+    assert.are.equal("protected", renderer.fresnelModes.p1)
+
+    fx.set_time(105.45)
+    fx.frameSignal:Fire()
+    assert.is_false(fx.byName.panel_ctrlProtected.Visible)
+    assert.are.equal("none", renderer.fresnelModes.p1)
+  end)
+
+  it("非原子属性同步下新 B_LifeId 先于 B_State 到达不永久锁死新生命，真实同生命 player_kill 仍不可被滞后 ALIVE 擦除", function()
+    local fx = make_env({ startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    fx.set_attr(Config.ATTRS.LIFE_ID, 1)
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    fx.frameSignal:Fire()
+
+    -- 独立键更新：先同步新 B_LifeId=2，旧 B_State=DEAD 停留一帧 -> 当帧保守阻断但不得把 lifeId=2 写死为 deadLife
+    fx.set_attr(Config.ATTRS.LIFE_ID, 2)
+    fx.set_time(100.05)
+    fx.frameSignal:Fire()
+    assert.are.equal("none", renderer.fresnelModes.p1)
+    local soundsWhileSplit = #fx.sounds
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 2, serverTime = 100.05, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(soundsWhileSplit, #fx.sounds)
+    assert.are.equal(0.0, renderer.hitstopEnd)
+
+    -- 随后正常同步 B_State=ALIVE 与同代 HUD/复活事件 -> 新生命必须完整回到正常受击与白闪
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fx.set_time(100.1)
+    fx.stateSignal:Fire({ kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, lifeId = 2, serverTime = 100.1, health = 100, maxHealth = 100 })
+    fx.fxSignal:Fire({ events = {
+      { type = "player_respawn", userId = "p1", lifeId = 2, respawnCount = 1, serverTime = 100.0 },
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 2, serverTime = 100.1, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.is_true(#fx.sounds > soundsWhileSplit)
+    assert.is_true(renderer.hitstopEnd > 100.1)
+    assert.is_true(fx.byName.img_hitVignetteRight.Visible)
+    fx.set_time(100.12)
+    fx.frameSignal:Fire()
+    assert.are.equal("hit_flash", renderer.fresnelModes.p1)
+
+    -- 对照：同生命 lifeId=2 收到真实权威 player_kill 后，滞留的 B_State=ALIVE 不得擦除阵亡
+    fx.set_time(100.2)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", victimId = "p1", killerId = "p2", lifeId = 2, serverTime = 100.2, x = 0, y = 2, z = 0 },
+    } })
+    fx.set_time(100.25)
+    fx.frameSignal:Fire()
+    assert.are.equal("none", renderer.fresnelModes.p1)
+    local soundsAfterKill = #fx.sounds
+    local hitstopAfterKill = renderer.hitstopEnd
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 2, serverTime = 100.25, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(soundsAfterKill, #fx.sounds)
+    assert.are.equal(hitstopAfterKill, renderer.hitstopEnd)
+  end)
+
+  it("旧生命 HUD 样本在当前生命阵亡或切入新生命时不再残留旧盾与控制胶囊，且不猜测改写生命值", function()
+    local fx = make_env({ startTime = 100.0 })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    fx.set_attr(Config.ATTRS.LIFE_ID, 1)
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fx.stateSignal:Fire({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.ALIVE,
+      lifeId = 1,
+      serverTime = 100.0,
+      health = 85,
+      maxHealth = 100,
+      invulnerableRemain = 5.0,
+      slowRemain = 4.0,
+    })
+    assert.is_true(fx.byName.panel_ctrlShield.Visible)
+    assert.is_true(fx.byName.bar_shieldOverlay.Visible)
+    assert.are.equal("HP 85/100", fx.byName.label_hp.Text)
+
+    -- 场景与事件已切到 lifeId=2 且收到当前 lifeId=2 权威 player_kill，HUD 仍停留在旧 lifeId=1
+    fx.set_time(101.0)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_kill", victimId = "p1", killerId = "p2", lifeId = 2, serverTime = 101.0, x = 0, y = 2, z = 0 },
+    } })
+    fx.set_time(101.02)
+    fx.frameSignal:Fire()
+    assert.is_false(fx.byName.panel_ctrlShield.Visible)
+    assert.is_false(fx.byName.bar_shieldOverlay.Visible)
+    assert.is_false(fx.byName.panel_ctrlSlow.Visible)
+    assert.are.equal("none", renderer.fresnelModes.p1)
+    assert.are.equal("HP 85/100", fx.byName.label_hp.Text)
+
+    -- 对照：旧 lifeId=1 HUD 遇新生命 lifeId=3 复活（尚未收到 lifeId=3 HUD），同样隐藏旧盾与旧减速胶囊且不猜测生命值
+    fx.set_time(102.0)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_respawn", userId = "p1", lifeId = 3, respawnCount = 1, serverTime = 102.0 },
+    } })
+    fx.set_time(102.02)
+    fx.frameSignal:Fire()
+    assert.is_false(fx.byName.panel_ctrlShield.Visible)
+    assert.is_false(fx.byName.bar_shieldOverlay.Visible)
+    assert.is_false(fx.byName.panel_ctrlSlow.Visible)
+    assert.are.equal("HP 85/100", fx.byName.label_hp.Text)
+  end)
+
+  it("Bootstrap 中迟到且已过期权威 invulnerableEnd 的无敌盾不净化当前闪白与控制，有效无敌盾才净化", function()
+    local fx = make_env({ startTime = 105.0 })
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local snap = {
+      userId = "p1",
+      x = 0.0, y = 2.0, z = 0.0,
+      attrs = { B_State = Config.PLAYER_STATE.ALIVE, B_LifeId = 2, B_AnchorTime = 105.0, B_AnchorTheta = 0.0, B_Omega = 2.0, B_Count = 4, B_Len = 4.0, B_Level = 3, B_Mask = 15, B_StunEnd = 108.0 },
+    }
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 105.0,
+      local_user_id = "p1",
+      local_position = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { snap },
+    })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false, clientHost = adapter, fxHost = adapter })
+    fx.fxSignal:Fire({ events = {
+      { type = "control_applied", targetId = "p1", casterId = "p2", controlKind = "stun", lifeId = 2, serverTime = 105.0, x = 0, y = 2, z = 0 },
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 2, serverTime = 105.0, damage = 30, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    local effects = adapter:get_created_effects()
+    assert.are.equal(2, #effects)
+    assert.is_false(effects[1].destroyed)
+    assert.is_not_nil(renderer.hitFlashes.p1)
+
+    adapter:set_time(105.1)
+    fx.set_time(105.1)
+    fx.fxSignal:Fire({ events = {
+      { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD, lifeId = 2, serverTime = 100.0, invulnerableEnd = 103.0 },
+    } })
+    assert.is_false(effects[1].destroyed)
+    assert.is_not_nil(renderer.hitFlashes.p1)
+    assert.are.equal(2, #effects)
+
+    adapter:set_time(105.2)
+    fx.set_time(105.2)
+    fx.fxSignal:Fire({ events = {
+      { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD, lifeId = 2, serverTime = 105.2, invulnerableEnd = 108.2 },
+    } })
+    assert.is_true(effects[1].destroyed)
+    assert.is_nil(renderer.hitFlashes.p1)
+    adapter.destroy()
+  end)
+
   it("spoke.batch 合并 hud_stats + respawn_state 无冗余 RespawnView:UpdateRespawn 重绘，且 Dead/Alive 状态切换动态增删依赖", function()
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = true })
@@ -1458,5 +2351,149 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
 
     assert.are.equal(10, arrowCalls)
     assert.is_true(leaderNowCalls >= 10, "帧循环须直接消费只读榜首信号")
+  end)
+
+  it("远离视距且从未观察 lifeId 的玩家离场后，迟到旧 hit/kill 不得凭正数 lifeId 重建，正常重入仍受理", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    local remoteAttrs = { [Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE }
+    local remoteChar = {
+      Name = "Player_far",
+      Parent = true,
+      GetPosition = function() return { x = 999.0, y = 2.0, z = 999.0 } end,
+      GetAttribute = function(_, key) return remoteAttrs[key] end,
+      GetAttributeChangedSignal = function() return make_countable_signal() end,
+    }
+    local remotePlayer = { UserId = "far", Character = remoteChar }
+    fx.players[#fx.players + 1] = remotePlayer
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    local playersService = fx.env.game:GetService("Players")
+
+    -- 不调用帧渲染（远离视距，快照不会观察该 UID），门控无此 UID 的 life 记录；玩家离场只留下 departedAt 墓碑
+    fx.set_time(100.0)
+    playersService.PlayerRemoving:Fire(remotePlayer)
+    fx.players[#fx.players] = nil
+
+    fx.set_time(101.0)
+    local soundsBefore = #fx.sounds
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "far", attackerId = "p1", lifeId = 7, serverTime = 99.9, damage = 80, maxHealth = 100, x = 999, y = 2, z = 999 },
+      { type = "player_kill", victimId = "far", killerId = "p1", lifeId = 7, serverTime = 100.0, multiKillCount = 2, x = 999, y = 2, z = 999 },
+    } })
+    assert.are.equal(soundsBefore, #fx.sounds)
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.is_nil(renderer.hitFlashes.far)
+    assert.is_nil(renderer.killCallouts.p1)
+
+    -- 旧 Character 的离场属性缓存不得再作为当前实体属性重新观察（即使还挂在旧 Player.Character）
+    assert.is_nil(renderer._world.get_player_attrs("far"))
+
+    -- 正常重入：同 UID 以新的当前 Character 重新加入且当前属性带更高 lifeId，后续同代 hit 恢复受理
+    remoteAttrs[Config.ATTRS.LIFE_ID] = 8
+    local remoteChar2 = {
+      Name = "Player_far_2",
+      Parent = true,
+      GetPosition = function() return { x = 999.0, y = 2.0, z = 999.0 } end,
+      GetAttribute = function(_, key) return remoteAttrs[key] end,
+      GetAttributeChangedSignal = function() return make_countable_signal() end,
+    }
+    fx.players[#fx.players + 1] = { UserId = "far", Character = remoteChar2 }
+    assert.are.equal(8, renderer._world.get_player_attrs("far")[Config.ATTRS.LIFE_ID])
+    fx.set_time(105.0)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_respawn", userId = "far", lifeId = 8, respawnCount = 1, serverTime = 105.0 },
+    } })
+    assert.is_nil(renderer.hitFlashes.far)
+    fx.set_time(105.1)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "far", attackerId = "p1", lifeId = 8, serverTime = 105.1, damage = 80, maxHealth = 100, x = 999, y = 2, z = 999 },
+    } })
+    assert.is_true(renderer.hitstopEnd > 105.1)
+  end)
+
+  it("相邻阻断：最后观察 life10 的远端在视距外真实 life11 复活后离场 t100，t99.5 的 life11 respawn/kill/hit/source 与 HUD 均不得复建，晚于离场才可重入", function()
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    local px = 5.0
+    local remoteAttrs = {
+      [Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE,
+      [Config.ATTRS.LIFE_ID] = 10,
+      [Config.ATTRS.COUNT] = 4,
+      [Config.ATTRS.MASK] = 15,
+    }
+    local remoteChar = {
+      Name = "Player_near",
+      Parent = true,
+      GetPosition = function() return { x = px, y = 2.0, z = 0.0 } end,
+      GetAttribute = function(_, key) return remoteAttrs[key] end,
+      GetAttributeChangedSignal = function() return make_countable_signal() end,
+    }
+    local remotePlayer = { UserId = "near", Character = remoteChar }
+    fx.players[#fx.players + 1] = remotePlayer
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false })
+    local playersService = fx.env.game:GetService("Players")
+
+    -- 近距帧先真实观察 life10
+    fx.set_time(100.0)
+    fx.frameSignal:Fire()
+    assert.are.equal(10, renderer._eventGate.get_life("near"))
+
+    -- 视距外真实 life11 复活：后续帧不再纳入快照观察，门控仍停在 life10
+    px = 999.0
+    remoteAttrs[Config.ATTRS.LIFE_ID] = 11
+    fx.frameSignal:Fire()
+    assert.are.equal(10, renderer._eventGate.get_life("near"))
+
+    -- t100 真实离场；Player.Character 仍旧对象但离场属性缓存不得被当当前实体重新观察
+    fx.set_time(100.0)
+    playersService.PlayerRemoving:Fire(remotePlayer)
+    assert.is_nil(renderer._eventGate.get_life("near"))
+    assert.is_nil(renderer._world.get_player_attrs("near"))
+    -- 旧对象故意继续留在 Players 列表且拉回视距：弱键离场标记仍阻断旧属性/旧快照，不因列表仍在而误读
+    px = 5.0
+    local inputs = renderer._world.get_player_render_inputs(0.0, 0.0)
+    local nearInInputs = false
+    for i = 1, #inputs do
+      if inputs[i].userId == "near" then nearInInputs = true end
+    end
+    assert.is_false(nearInInputs)
+
+    -- 迟到包 t99.5（life11>10）全部拒绝，不重建活跃条目也不出任何反馈
+    local soundsBefore = #fx.sounds
+    fx.set_time(100.05)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_respawn", userId = "near", lifeId = 11, respawnCount = 1, serverTime = 99.5 },
+      { type = "player_kill", victimId = "near", killerId = "p1", lifeId = 11, multiKillCount = 2, serverTime = 99.5, x = 999, y = 2, z = 999 },
+      { type = "player_hit", victimId = "near", attackerId = "p1", lifeId = 11, serverTime = 99.5, damage = 80, maxHealth = 100, x = 999, y = 2, z = 999 },
+    } })
+    assert.are.equal(soundsBefore, #fx.sounds)
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.is_nil(renderer.hitFlashes.near)
+    assert.is_nil(renderer.killCallouts.p1)
+    assert.is_nil(renderer._eventGate.get_life("near"))
+    -- 来源侧 life11 也同样被拒且不得清墓碑：同一共享门控的来源判定为 stale
+    assert.is_true(renderer._eventGate.is_source_stale({
+      type = "player_hit", victimId = "p1", attackerId = "near", attackerLifeId = 11, lifeId = 1, serverTime = 99.5,
+    }, nil))
+    assert.is_true(renderer._eventGate.is_source_stale({
+      type = "player_kill", killerId = "near", killerLifeId = 11, victimId = "p1", lifeId = 1, serverTime = 99.5,
+    }, nil))
+    assert.is_nil(renderer._eventGate.get_life("near"))
+    -- HUD 迟到样本 t99.5 也拒绝
+    assert.is_false(renderer._eventGate.observe_hud("near", { state = Config.PLAYER_STATE.ALIVE, lifeId = 11, serverTime = 99.5, health = 100, maxHealth = 100 }))
+    assert.is_nil(renderer._eventGate.get_life("near"))
+
+    -- 严格晚于离场的新代事件才正常重入
+    fx.set_time(100.1)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_respawn", userId = "near", lifeId = 11, respawnCount = 1, serverTime = 100.1 },
+    } })
+    assert.are.equal(11, renderer._eventGate.get_life("near"))
+    -- 同一旧对象仅凭可信新代事件/活跃条目也不能恢复读取陈旧属性；新实际对象才可恢复（见上一回归）
+    assert.is_nil(renderer._world.get_player_attrs("near"))
+    local inputsAfter = renderer._world.get_player_render_inputs(0.0, 0.0)
+    local nearInInputsAfter = false
+    for i = 1, #inputsAfter do
+      if inputsAfter[i].userId == "near" then nearInInputsAfter = true end
+    end
+    assert.is_false(nearInInputsAfter)
   end)
 end)

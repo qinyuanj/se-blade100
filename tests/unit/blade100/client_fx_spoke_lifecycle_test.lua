@@ -71,7 +71,7 @@ local function make_char(name, x, y, z, initialAttrs, parentObj)
   return char
 end
 
-local function make_harness()
+local function make_harness(eventGate)
   local now = 10.0
   local createdUnits = {}
   local players = {}
@@ -225,9 +225,9 @@ local function make_harness()
     },
   }, { __index = Spoke })
 
-  local adapter = WorldAdapter.new({ env = env, isStudio = true, spoke = injectedSpoke })
-  local renderer = BladeRenderer.new(adapter)
-  local fxPlayer = FxPlayer.new(adapter)
+  local adapter = WorldAdapter.new({ env = env, isStudio = true, spoke = injectedSpoke, eventGate = eventGate })
+  local renderer = BladeRenderer.new(adapter, eventGate and { eventGate = eventGate } or nil)
+  local fxPlayer = FxPlayer.new(adapter, eventGate)
 
   local function get_fx_dock(dockName)
     if not capturedTree or not capturedTree.main then
@@ -842,6 +842,140 @@ describe("客户端特效 spoke 生命周期（跟人特效与世界静态特效
     h.step_frame(30.5)
     assert.is_true(trail1._raw.destroyed)
     h.assert_zero_leak("after_invul_purge_and_speed_expire")
+    h.adapter.destroy()
+  end)
+
+  it("WorldPort get_player_attrs 返回只读视图隔离写且实时反映属性变更，且共享门控避免 FxPort 旧 DEAD 二次否决与误清", function()
+    local PresentationRules = require("common.protocol.api").PresentationRules
+    local gate = PresentationRules.new_event_gate()
+    local h = make_harness(gate)
+    local _, char = h.add_player("p1", 0, 2, 0, { B_LifeId = 1, B_State = Config.PLAYER_STATE.ALIVE }, true)
+    h.set_time(100.0)
+
+    local view = h.adapter.world.get_player_attrs("p1")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, view[Config.ATTRS.STATE])
+    assert.has_error(function()
+      view[Config.ATTRS.STATE] = Config.PLAYER_STATE.DEAD
+    end)
+    local _, iterState = pairs(view)
+    assert.is_nil(iterState)
+    rawset(view, Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, h.adapter.world.get_local_char_attrs()[Config.ATTRS.STATE])
+    rawset(view, Config.ATTRS.STATE, nil)
+
+    char:SetAttribute(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, view[Config.ATTRS.STATE])
+    assert.are.equal(1, view[Config.ATTRS.LIFE_ID])
+
+    -- 复活到 lifeId=2 但 Character 属性仍滞留 lifeId=1/DEAD：FxPort 不得用旧 DEAD 二次否决或下一帧误清
+    assert.is_true(gate.record({ type = "player_respawn", userId = "p1", lifeId = 2, serverTime = 100.0 }, 100.0, view))
+    h.fxPlayer:handle_event({
+      type = "held_item_used",
+      casterId = "p1",
+      itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
+      lifeId = 2,
+      serverTime = 100.1,
+      invulnerableEnd = 105.1,
+      x = 0, y = 2, z = 0,
+    }, 100.1)
+    local shieldUnits = h.get_effect_units("official://effect/3290")
+    assert.are.equal(1, #shieldUnits)
+    assert.is_false(shieldUnits[1]._raw.destroyed)
+
+    h.step_frame(100.2)
+    assert.is_false(shieldUnits[1]._raw.destroyed)
+
+    h.fxPlayer:destroy()
+    h.adapter.destroy()
+  end)
+
+  it("WorldPort 仅在玩家/AI 蛋仔/假人真实离场时回收事件门控条目，换模型、出视距与同 ID 模型替换不误当离场", function()
+    local PresentationRules = require("common.protocol.api").PresentationRules
+    local gate = PresentationRules.new_event_gate()
+    local h = make_harness(gate)
+    local pLocal, charLocal = h.add_player("p1", 0, 2, 0, { B_LifeId = 1, B_State = Config.PLAYER_STATE.ALIVE }, true)
+    local pRemote, charRemote = h.add_player("p2", 5, 2, 0, { B_LifeId = 2, B_State = Config.PLAYER_STATE.ALIVE }, false)
+    local botUnit = h.add_bot("ai_bot_1", 6, 2, 0, { B_LifeId = 3, B_State = Config.PLAYER_STATE.ALIVE })
+    local dummyUnit = h.add_gm_dummy("d1", 8, 2, 0, { B_LifeId = 4, B_State = Config.PLAYER_STATE.ALIVE })
+    h.step_frame(100.0)
+
+    assert.are.equal(1, gate.get_life("p1"))
+    assert.are.equal(2, gate.get_life("p2"))
+    assert.are.equal(3, gate.get_life("ai_bot_1"))
+    assert.are.equal(4, gate.get_life("d1"))
+
+    -- 1. 换模型与临时 Character=nil 不得误当离场
+    pLocal.Character = nil
+    h.step_frame(100.1)
+    assert.are.equal(1, gate.get_life("p1"))
+    local charLocal2 = h.make_char("Char_p1_2", 0, 2, 0, { B_LifeId = 1, B_State = Config.PLAYER_STATE.ALIVE }, h.World)
+    pLocal.Character = charLocal2
+    assert.is_not_nil(charLocal)
+    h.step_frame(100.2)
+    assert.are.equal(1, gate.get_life("p1"))
+
+    -- 2. 远端玩家走出视距不得误当离场
+    charRemote.SetPos(999.0, 2.0, 999.0)
+    h.step_frame(100.3)
+    assert.are.equal(2, gate.get_life("p2"))
+
+    -- 3. 同 ID 假人模型替换（新模型先接管 d1、再移除旧模型）不得误当离场
+    local dummyUnit2 = h.add_gm_dummy("d1", 8, 2, 0, { B_LifeId = 4, B_State = Config.PLAYER_STATE.ALIVE })
+    h.remove_gm_dummy(dummyUnit)
+    assert.are.equal(4, gate.get_life("d1"))
+
+    -- 4. 真实离场（PlayerRemoving / BotContainer.ChildRemoved / DummyContainer.ChildRemoved）立即回收并拒绝迟到旧包重建
+    h.remove_player(pRemote)
+    assert.is_nil(gate.get_life("p2"))
+    assert.is_false(gate.record({ type = "player_hit", victimId = "p2", attackerId = "p1", lifeId = 2, serverTime = 100.2 }, 100.4))
+    assert.is_nil(gate.get_life("p2"))
+
+    h.remove_bot(botUnit)
+    assert.is_nil(gate.get_life("ai_bot_1"))
+    assert.is_false(gate.record({ type = "player_kill", victimId = "ai_bot_1", killerId = "p1", lifeId = 3, serverTime = 100.2 }, 100.4))
+    assert.is_nil(gate.get_life("ai_bot_1"))
+
+    h.remove_gm_dummy(dummyUnit2)
+    assert.is_nil(gate.get_life("d1"))
+    assert.is_false(gate.record({ type = "player_hit", victimId = "d1", attackerId = "p1", lifeId = 4, serverTime = 100.2 }, 100.4))
+    assert.is_nil(gate.get_life("d1"))
+
+    -- 5. 离场玩家以更高 lifeId 重入房间后正常接管
+    h.add_player("p2", 5, 2, 0, { B_LifeId = 9, B_State = Config.PLAYER_STATE.ALIVE }, false)
+    h.step_frame(101.0)
+    assert.are.equal(9, gate.get_life("p2"))
+
+    h.fxPlayer:destroy()
+    h.adapter.destroy()
+  end)
+
+  it("WorldPort 离场标记按实际对象弱键持有：释放旧 Character 引用后可被回收，不因门控重建活跃条目而重新读取旧对象", function()
+    local PresentationRules = require("common.protocol.api").PresentationRules
+    local gate = PresentationRules.new_event_gate()
+    local h = make_harness(gate)
+    local weakChar = setmetatable({}, { __mode = "k" })
+    do
+      local player, char = h.add_player("weakp", 0, 2, 0, { B_LifeId = 10, B_State = Config.PLAYER_STATE.ALIVE }, false)
+      h.step_frame(100.0)
+      assert.are.equal(10, gate.get_life("weakp"))
+      weakChar[char] = true
+      h.set_time(100.0)
+      h.remove_player(player)
+      assert.is_nil(gate.get_life("weakp"))
+
+      -- 旧 Character 仍被局部变量强引用、门控也已由可信新代事件重建活跃条目，但旧对象属性不可重新读取
+      assert.is_true(gate.record({ type = "player_respawn", userId = "weakp", lifeId = 11, serverTime = 101.0 }, 101.0))
+      assert.are.equal(11, gate.get_life("weakp"))
+      assert.is_nil(h.adapter.world.get_player_attrs("weakp"))
+      assert.is_true(next(weakChar) ~= nil)
+    end
+
+    -- 离开作用域释放旧 Character 的所有强引用后，WorldPort 不得再持有它（旧强映射会令此处失败）
+    collectgarbage("collect")
+    collectgarbage("collect")
+    assert.is_nil(next(weakChar))
+
+    h.fxPlayer:destroy()
     h.adapter.destroy()
   end)
 end)

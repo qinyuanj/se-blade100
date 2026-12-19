@@ -756,7 +756,7 @@ function HudSurvivalSection:apply_layout(layout, api)
   end
 end
 
-function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, layout, api)
+function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, layout, api, eventGate, localUserId, now)
   local nodes = self.nodes
   local cache = self.cache
   local scale = layout.scale
@@ -776,7 +776,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     set_text(cache, "hpText", nodes.label_hp, str_format("HP %d/%d", hpCurInt, hpMaxInt))
   end
 
-  local capsules = PresentationRules.derive_hud_capsules(hudStats, self._capsuleScratch)
+  local capsules = PresentationRules.derive_hud_capsules(hudStats, self._capsuleScratch, eventGate, localUserId, now)
   self._capsuleScratch = capsules
   local invulnerableRemain = capsules.invulnerableRemain
   local invulBarVisible = capsules.shieldBarVisible

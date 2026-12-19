@@ -100,6 +100,7 @@ function Protocol.pack_player_attrs(playerState)
     [ATTRS.HELD_ITEM] = playerState.heldItem or "",
     [ATTRS.IS_LEADER] = playerState.isLeader == true,
     [ATTRS.STATE] = playerState.state or Config.PLAYER_STATE.ALIVE,
+    [ATTRS.LIFE_ID] = playerState.lifeId or 0,
     [ATTRS.REFORGE_END] = playerState.reforgeEnd or 0.0,
     [ATTRS.KILL_STREAK] = playerState.killStreak or 0,
     [ATTRS.IS_RED_NAME] = playerState.isRedName == true,
@@ -574,6 +575,8 @@ function Protocol.build_hud_payload(playerState, now)
 
   return {
     kind = "hud_stats",
+    serverTime = tNow,
+    lifeId = playerState.lifeId or 0,
     state = state,
     bladeLevel = s.bladeLevel,
     bladeMaxDur = s.bladeMaxDur,

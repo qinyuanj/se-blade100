@@ -437,7 +437,10 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
 
   local playerKillEvent = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_KILL, {
     killerId = killer and killer.userId or nil,
+    killerLifeId = killer and killer.lifeId or nil,
     victimId = victim.userId,
+    lifeId = victim.lifeId,
+    serverTime = now,
     isMutualKill = isMutualKill == true,
     multiKillCount = multiKillEvent and multiKillEvent.multiKillCount or nil,
     suppressMultiKillPresentation = multiKillEvent and multiKillEvent.suppressMultiKillPresentation,

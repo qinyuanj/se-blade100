@@ -397,4 +397,535 @@ describe("PresentationRules 单一事实源（全通道、菲涅尔级联层、�
     fxPlayer:destroy()
     adapter.destroy()
   end)
+
+  it("开盾事件先于属性快照时建立暂态门控：迟到受击/受控不建粒子音效、不过 hitstop、不触发 hit_flash，快照前直切 shield", function()
+    local snap = make_alive_snapshot("p1", 0.0, 0.0, { B_SpeedBoostEnd = 25.0 })
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_position = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { snap },
+    })
+    local renderer = BladeRenderer.new(adapter)
+    local fxPlayer = FxPlayer.new(adapter)
+    renderer:on_frame()
+
+    local shieldEv = {
+      type = "held_item_used",
+      casterId = "p1",
+      itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD,
+      x = 0, y = 2, z = 0,
+    }
+    adapter:set_time(10.02)
+    renderer:on_combat_fx(shieldEv, 10.02)
+    fxPlayer:handle_event(shieldEv)
+    local effectsAfterShield = #adapter:get_created_effects()
+    local soundsAfterShield = #adapter:get_local_sounds()
+
+    -- 属性快照仍未带 B_InvulnerableEnd：门控让下一帧的菲涅尔直切 shield
+    adapter:set_time(10.03)
+    renderer:on_frame()
+    local calls = adapter:get_fresnel_calls()
+    assert.are.equal("shield", calls[#calls].mode)
+
+    local lateHit = {
+      type = "player_hit", attackerId = "e1", victimId = "p1",
+      damage = 80, maxHealth = 100, x = 0, y = 2, z = 0,
+    }
+    renderer:on_combat_fx(lateHit, 10.03)
+    fxPlayer:handle_event(lateHit)
+    assert.are.equal(0.0, renderer.hitstopEnd)
+    assert.is_nil(renderer.hitFlashes["p1"])
+    assert.are.equal(effectsAfterShield, #adapter:get_created_effects())
+    assert.are.equal(soundsAfterShield, #adapter:get_local_sounds())
+    assert.are.equal(0.0, fxPlayer.trauma)
+
+    local lateCtrl = {
+      type = "control_applied", controlKind = "slow", casterId = "e1", targetId = "p1",
+      x = 0, y = 2, z = 0, duration = 6.0,
+    }
+    fxPlayer:handle_event(lateCtrl)
+    assert.are.equal(effectsAfterShield, #adapter:get_created_effects())
+
+    -- 快照正式到达后状态与门控一致
+    snap.attrs.B_InvulnerableEnd = 20.0
+    adapter:set_time(10.05)
+    renderer:on_frame()
+    calls = adapter:get_fresnel_calls()
+    assert.are.equal("shield", calls[#calls].mode)
+
+    -- 门控到期且快照已否定无敌后，受击反馈恢复，证明不是永久阻断
+    snap.attrs.B_InvulnerableEnd = 0.0
+    adapter:set_time(11.5)
+    renderer:on_frame()
+    renderer:on_combat_fx(lateHit, 11.5)
+    assert.is_not_nil(renderer.hitFlashes["p1"])
+
+    fxPlayer:destroy()
+    adapter.destroy()
+  end)
+
+  it("player_kill 事件先于 DEAD 快照时以 dead 门控立即卸载 renderer-owned speed_boost_trail 并阻断迟到受击", function()
+    local snapVictim = make_alive_snapshot("v1", 5.0, 0.0, { B_SpeedBoostEnd = 30.0 })
+    local snapKiller = make_alive_snapshot("k1", 0.0, 0.0, {})
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 10.0,
+      local_user_id = "k1",
+      local_position = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { snapKiller, snapVictim },
+    })
+    local renderer = BladeRenderer.new(adapter)
+    local fxPlayer = FxPlayer.new(adapter)
+    renderer:on_frame()
+    assert.are.equal(1, #adapter:get_speed_trail_units())
+    local trail = adapter:get_speed_trail_units()[1]
+    assert.is_false(trail.destroyed)
+
+    local killEv = { type = "player_kill", killerId = "k1", victimId = "v1", x = 5, y = 2, z = 0 }
+    adapter:set_time(10.02)
+    renderer:on_combat_fx(killEv, 10.02)
+    assert.is_true(trail.destroyed, "player_kill 事件当帧即卸载 renderer-owned 加速拖尾")
+    fxPlayer:handle_event(killEv)
+    local hitstopAfterKill = renderer.hitstopEnd
+    local effectsAfterKill = #adapter:get_created_effects()
+    adapter:set_time(10.03)
+    renderer:on_frame()
+    assert.is_true(trail.destroyed)
+
+    local lateHit = {
+      type = "player_hit", attackerId = "k1", victimId = "v1",
+      damage = 80, maxHealth = 100, x = 5, y = 2, z = 0,
+    }
+    adapter:set_time(10.3)
+    renderer:on_combat_fx(lateHit, 10.3)
+    fxPlayer:handle_event(lateHit)
+    assert.is_nil(renderer.hitFlashes["v1"])
+    assert.are.equal(hitstopAfterKill, renderer.hitstopEnd)
+    assert.are.equal(effectsAfterKill, #adapter:get_created_effects())
+
+    fxPlayer:destroy()
+    adapter.destroy()
+  end)
+
+  it("protected 只压制已有 slow/stun 跟随粒子与 HUD 胶囊，状态不净化且保护到期后恢复显示", function()
+    local snap = make_alive_snapshot("p1", 0.0, 0.0, { B_SlowEnd = 25.0, B_StunEnd = 20.0 })
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_position = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { snap },
+    })
+    local renderer = BladeRenderer.new(adapter)
+    local fxPlayer = FxPlayer.new(adapter)
+    renderer:on_frame()
+    fxPlayer:handle_event({ type = "control_applied", controlKind = "slow", casterId = "e1", targetId = "p1", x = 0, y = 2, z = 0, duration = 6.0 })
+    fxPlayer:handle_event({ type = "control_applied", controlKind = "stun", casterId = "e1", targetId = "p1", x = 0, y = 2, z = 0, duration = 2.0 })
+    local effects = adapter:get_created_effects()
+    assert.are.equal(2, #effects)
+    local slowUnit = effects[1]
+    local stunUnit = effects[2]
+    assert.is_true(slowUnit.visible)
+    assert.is_true(stunUnit.visible)
+
+    snap.attrs.B_ProtectedEnd = 22.0
+    adapter:set_time(10.2)
+    renderer:on_frame()
+    fxPlayer:step(10.2)
+    assert.is_false(slowUnit.destroyed)
+    assert.is_false(stunUnit.destroyed)
+    assert.is_false(slowUnit.visible)
+    assert.is_false(stunUnit.visible)
+    assert.are.equal(25.0, snap.attrs.B_SlowEnd)
+    assert.are.equal(20.0, snap.attrs.B_StunEnd)
+
+    local caps = PresentationRules.derive_hud_capsules({
+      state = Config.PLAYER_STATE.ALIVE,
+      invulnerableRemain = 0.0,
+      protectedRemain = 5.0,
+      stunRemain = 2.0,
+      slowRemain = 3.0,
+      speedBoostRemain = 4.0,
+    })
+    assert.is_false(caps.stunVisible)
+    assert.is_false(caps.slowVisible)
+    assert.are.equal(2.0, caps.stunRemain)
+    assert.are.equal(3.0, caps.slowRemain)
+    assert.is_true(caps.speedBoostVisible)
+
+    snap.attrs.B_ProtectedEnd = 10.3
+    adapter:set_time(10.4)
+    renderer:on_frame()
+    fxPlayer:step(10.4)
+    assert.is_false(slowUnit.destroyed)
+    assert.is_false(stunUnit.destroyed)
+    assert.is_true(slowUnit.visible)
+    assert.is_true(stunUnit.visible)
+
+    fxPlayer:destroy()
+    adapter.destroy()
+  end)
+
+  it("无敌施法者的 Flashbang 施法事件使用独立施法标签：自身施法粒子不被净化且音效正常播放，目标控制仍走 stun_control", function()
+    assert.are.equal("stun_control_cast", PresentationRules.resolve_followed_fx_tag("held_item_used", Config.HELD_ITEM.FLASHBANG))
+    assert.are.equal("stun_control", PresentationRules.resolve_followed_fx_tag("control_applied", "stun"))
+    assert.are.equal("slow_control_cast", PresentationRules.resolve_followed_fx_tag("held_item_used", Config.HELD_ITEM.SNOWBALL))
+
+    local snapCaster = make_alive_snapshot("p1", 0.0, 0.0, { B_InvulnerableEnd = 20.0 })
+    local snapTarget = make_alive_snapshot("p2", 3.0, 0.0, {})
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_position = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { snapCaster, snapTarget },
+    })
+    local fxPlayer = FxPlayer.new(adapter)
+    local castEv = { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.FLASHBANG, x = 0, y = 2, z = 0 }
+    fxPlayer:handle_event(castEv)
+    local castEffects = adapter:get_created_effects()
+    assert.are.equal(1, #castEffects)
+    assert.is_false(castEffects[1].destroyed)
+    assert.is_true(#adapter:get_created_sounds_3d() >= 1)
+    fxPlayer:step(10.05)
+    assert.is_false(castEffects[1].destroyed)
+
+    fxPlayer:handle_event({
+      type = "control_applied", controlKind = "stun", casterId = "p1", targetId = "p2",
+      x = 3, y = 2, z = 0, duration = 2.0,
+    })
+    assert.are.equal(2, #adapter:get_created_effects())
+
+    fxPlayer:destroy()
+    adapter.destroy()
+  end)
+
+  it("公开规则嵌套表深度只读，rawset 公开代理不污染私有规则树且无未消费重复字段", function()
+    assert.is_nil(PresentationRules.CUE_RULES.player_kill.purgesTarget)
+    assert.is_nil(PresentationRules.CUE_RULES.hit_flash.overrides)
+    assert.has_error(function() PresentationRules.CUE_RULES.player_hit.blockedBy[1] = "dead" end)
+    assert.has_error(function() PresentationRules.CUE_RULES.hit_flash.channels[1] = "nope" end)
+    assert.has_error(function() PresentationRules.FRESNEL_CASCADE_LAYERS[1].entries[1].flag = "nope" end)
+    local blockedBy = PresentationRules.CUE_RULES.player_hit.blockedBy
+    local layer1 = PresentationRules.FRESNEL_CASCADE_LAYERS[1]
+    local _, iteratorState = pairs(blockedBy)
+    if type(iteratorState) == "table" then
+      pcall(function() iteratorState[1] = "unknown" end)
+    end
+    rawset(blockedBy, 1, "tampered")
+    rawset(layer1, "entries", {})
+    local okCheck, errCheck = pcall(function()
+      assert.is_true(PresentationRules.is_cue_blocked("player_hit", { dead = true }))
+      assert.are.equal("none", PresentationRules.resolve_fresnel_mode({ alive = true, dead = true, invulnerable = true }, true))
+    end)
+    rawset(blockedBy, 1, nil)
+    rawset(layer1, "entries", nil)
+    assert.is_true(okCheck, errCheck)
+    local visited = 0
+    for _ in pairs(blockedBy) do
+      visited = visited + 1
+    end
+    assert.are.equal(3, visited)
+    assert.are.equal("dead", PresentationRules.CUE_RULES.player_hit.blockedBy[1])
+  end)
+
+  it("to_nonneg_finite 拒绝 math.huge：HUD 胶囊与 HUD 状态标志不把无限剩余视作生效", function()
+    local caps = PresentationRules.derive_hud_capsules({
+      state = Config.PLAYER_STATE.ALIVE,
+      invulnerableRemain = math.huge,
+      protectedRemain = 0.0,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      speedBoostRemain = 0.0,
+    })
+    assert.are.equal(0.0, caps.invulnerableRemain)
+    assert.is_false(caps.shieldBarVisible)
+    local flags = PresentationRules.extract_state_flags_from_hud({
+      state = Config.PLAYER_STATE.ALIVE,
+      invulnerableRemain = math.huge,
+      protectedRemain = 0.0,
+      stunRemain = 0.0,
+      slowRemain = 0.0,
+      speedBoostRemain = 0.0,
+    })
+    assert.is_false(flags.invulnerable)
+  end)
+
+  it("UiHudView 独立门控以服务端采样为准，不把较晚的接收时刻当作起点", function()
+    local uiEnv = RelayoutEnv.make_relayout_env({ sw = 1920, sh = 1080 })
+    local hudView = UiHudView.new()
+    hudView:Init({ world = uiEnv.env.game:GetService("World"), rootNode = uiEnv.rootNode, env = uiEnv.env, sw = 1920, sh = 1080 })
+    hudView:SetLocalUserId("p1")
+    local hudStats = {
+      state = Config.PLAYER_STATE.ALIVE,
+      health = 100, maxHealth = 100,
+      bladeLevel = 1, bladeMaxDur = 10, bladeCount = 2, aliveBladeCount = 2,
+      invulnerableRemain = 0.0,
+      protectedRemain = 1.0,
+      serverTime = 10.0,
+    }
+    local hitEv = { type = "player_hit", attackerId = "e2", victimId = "p1", damage = 20, maxHealth = 100 }
+    hudView:UpdateHud(hudStats, 3, 10.0)
+    hudView:PushFxEvent(hitEv, "p1", 10.0)
+    assert.is_false(uiEnv.byName.img_hitVignetteRight.Visible)
+
+    hudView:UpdateHud(hudStats, 3, 10.8)
+    hudView:PushFxEvent(hitEv, "p1", 11.1)
+    assert.is_true(uiEnv.byName.img_hitVignetteRight.Visible)
+
+    hudView:Destroy()
+  end)
+
+  it("player_kill 门控在 DEAD 快照确认并复活返回战场后立即释放，不在 1s TTL 内把复活态误遮蔽为阵亡", function()
+    local snapVictim = make_alive_snapshot("v1", 5.0, 0.0, {})
+    local snapKiller = make_alive_snapshot("k1", 0.0, 0.0, {})
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 10.0,
+      local_user_id = "k1",
+      local_position = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { snapKiller, snapVictim },
+    })
+    local renderer = BladeRenderer.new(adapter)
+    renderer:on_frame()
+
+    renderer:on_combat_fx({ type = "player_kill", killerId = "k1", victimId = "v1", x = 5, y = 2, z = 0 }, 10.02)
+    -- 快照同步为 DEAD 确认阵亡
+    snapVictim.attrs.B_State = Config.PLAYER_STATE.DEAD
+    adapter:set_time(10.05)
+    renderer:on_frame()
+    -- 0.4s 后复活并进入出生保护（仍在 1.0s TTL 内）
+    snapVictim.attrs.B_State = Config.PLAYER_STATE.ALIVE
+    snapVictim.attrs.B_ProtectedEnd = 15.0
+    adapter:set_time(10.45)
+    renderer:on_frame()
+    local calls = adapter:get_fresnel_calls()
+    assert.are.equal("protected", calls[#calls].mode)
+
+    adapter.destroy()
+  end)
+
+  it("FxPlayer 复用先前处于 suppressed 状态的特效槽位时，新建受保护目标的控制粒子仍会正确隐藏", function()
+    local snap = make_alive_snapshot("p1", 0.0, 0.0, { B_ProtectedEnd = 20.0 })
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_position = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { snap },
+    })
+    local fxPlayer = FxPlayer.new(adapter)
+    local pool = {}
+    local s1 = fxPlayer:acquire_effect_slot(pool, 1, "fx_a", 5.0, 10.0, 1, 0, 2, 0, { targetUserId = "p1", fxTag = "slow_control" })
+    assert.is_not_nil(s1)
+    assert.is_false(s1.unit.visible)
+
+    local s2 = fxPlayer:acquire_effect_slot(pool, 1, "fx_b", 5.0, 10.1, 2, 0, 2, 0, { targetUserId = "p1", fxTag = "stun_control" })
+    assert.is_not_nil(s2)
+    assert.are.equal(s1, s2)
+    assert.is_false(s2.unit.visible, "复用 suppressed 槽位的新特效单位必须同步设为隐藏")
+
+    fxPlayer:destroy()
+    adapter.destroy()
+  end)
+
+  it("独立 BladeRenderer 与 FxPlayer 拒绝过期权威无敌盾净化及旧生命受击/受控", function()
+    local snap = make_alive_snapshot("p1", 0.0, 0.0, { B_LifeId = 2, B_StunEnd = 108.0 })
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 105.0,
+      local_user_id = "p1",
+      local_position = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { snap },
+    })
+    local renderer = BladeRenderer.new(adapter)
+    local fxPlayer = FxPlayer.new(adapter)
+
+    local staleHit = { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 1, serverTime = 105.0, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 }
+    local staleCtrl = { type = "control_applied", targetId = "p1", casterId = "p2", controlKind = "stun", lifeId = 1, serverTime = 105.0, x = 0, y = 2, z = 0 }
+    renderer:on_combat_fx(staleHit, 105.0)
+    fxPlayer:handle_event(staleHit, 105.0)
+    fxPlayer:handle_event(staleCtrl, 105.0)
+    assert.is_nil(renderer.hitFlashes.p1)
+    local effects = adapter:get_created_effects()
+    assert.are.equal(0, #effects)
+
+    local curCtrl = { type = "control_applied", targetId = "p1", casterId = "p2", controlKind = "stun", lifeId = 2, serverTime = 105.0, x = 0, y = 2, z = 0 }
+    local curHit = { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 2, serverTime = 105.0, damage = 30, maxHealth = 100, x = 0, y = 2, z = 0 }
+    fxPlayer:handle_event(curCtrl, 105.0)
+    renderer:on_combat_fx(curHit, 105.0)
+    assert.are.equal(1, #effects)
+    assert.is_not_nil(renderer.hitFlashes.p1)
+
+    local expiredShield = { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD, lifeId = 2, serverTime = 100.0, invulnerableEnd = 103.0 }
+    renderer:on_combat_fx(expiredShield, 105.1)
+    fxPlayer:handle_event(expiredShield, 105.1)
+    assert.is_false(effects[1].destroyed)
+    assert.is_not_nil(renderer.hitFlashes.p1)
+
+    local activeShield = { type = "held_item_used", casterId = "p1", itemId = Config.HELD_ITEM.INVULNERABLE_SHIELD, lifeId = 2, serverTime = 105.2, invulnerableEnd = 108.2 }
+    renderer:on_combat_fx(activeShield, 105.2)
+    fxPlayer:handle_event(activeShield, 105.2)
+    assert.is_true(effects[1].destroyed)
+    assert.is_nil(renderer.hitFlashes.p1)
+
+    local deadFlags = PresentationRules.extract_state_flags({ B_State = Config.PLAYER_STATE.DEAD, B_LifeId = 2 }, 105.3)
+    assert.is_true(deadFlags.dead)
+    assert.are.equal(2, deadFlags.lifeId)
+    local nilHudFlags = PresentationRules.extract_state_flags_from_hud(nil, deadFlags)
+    assert.is_nil(nilHudFlags.lifeId)
+
+    -- 同生命权威 player_kill 延迟超过 1s 仍绑定到该生命，旧属性 ALIVE 不得抹掉阵亡，直到更高 lifeId 清除
+    local delayGate = PresentationRules.new_event_gate()
+    local staleAliveAttrs = { B_State = Config.PLAYER_STATE.ALIVE, B_LifeId = 2 }
+    assert.is_true(delayGate.record({ type = "player_kill", victimId = "p9", killerId = "p2", lifeId = 2, serverTime = 90.0 }, 105.0, staleAliveAttrs))
+    -- 不再需要显式 prune：读取路径按 now 惰性判断 pending 到期
+    local deadByLife = delayGate.resolve_state_flags("p9", staleAliveAttrs, 106.0)
+    assert.is_true(deadByLife.dead)
+    assert.is_true(PresentationRules.is_cue_blocked("player_hit", deadByLife))
+    local derivedDead = PresentationRules.derive_player_presentation(staleAliveAttrs, 106.0, { isHitFlashActive = true }, nil, delayGate, "p9")
+    assert.is_true(derivedDead.flags.dead)
+    assert.are.equal("none", derivedDead.fresnelMode)
+    assert.is_true(delayGate.record({ type = "player_respawn", userId = "p9", lifeId = 3, serverTime = 107.0 }, 107.0, staleAliveAttrs))
+    local aliveNewLife = delayGate.resolve_state_flags("p9", { B_State = Config.PLAYER_STATE.ALIVE, B_LifeId = 3 }, 107.1)
+    assert.is_false(aliveNewLife.dead)
+    assert.is_true(aliveNewLife.alive)
+    assert.is_false(PresentationRules.is_cue_blocked("player_hit", aliveNewLife))
+
+    fxPlayer:destroy()
+    adapter.destroy()
+  end)
+
+  it("事件门控有界回收与墓碑边界：离场回收不重建活跃项、重入新 lifeId 放行、超容 LRU 回收且同生命保护/无敌按绝对期限收敛", function()
+    local gate = PresentationRules.new_event_gate({ maxEntries = 4, maxTombstones = 3 })
+    gate.observe_life("p1", 10)
+    assert.are.equal(10, gate.get_life("p1"))
+    gate.evict("p1", 100.0)
+    assert.is_nil(gate.get_life("p1"))
+
+    -- 已离场玩家迟到旧包（含同代/旧代/无 lifeId）必须被墓碑拦截且不得重建 lives 活跃条目
+    assert.is_false(gate.record({ type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 10, serverTime = 99.5 }, 100.1))
+    assert.is_false(gate.record({ type = "player_kill", victimId = "p1", killerId = "p2", lifeId = 10, serverTime = 99.8 }, 100.1))
+    assert.is_false(gate.record({ type = "player_respawn", userId = "p1", lifeId = 10, serverTime = 99.0 }, 100.1))
+    assert.is_false(gate.record({ type = "player_hit", victimId = "p1", attackerId = "p2", serverTime = 99.9 }, 100.1))
+    assert.is_false(gate.observe_hud("p1", { state = Config.PLAYER_STATE.ALIVE, lifeId = 10, serverTime = 99.9 }))
+    assert.is_true(gate.is_source_stale({ type = "player_kill", killerId = "p1", killerLifeId = 10, victimId = "p2", lifeId = 5, serverTime = 99.8 }))
+    assert.is_nil(gate.get_life("p1"))
+
+    -- 同 UID 重入房间拿到更高单调 lifeId 后恢复追踪，旧代事件仍被拒绝
+    assert.is_true(gate.record({ type = "player_respawn", userId = "p1", lifeId = 15, serverTime = 105.0 }, 105.0))
+    assert.are.equal(15, gate.get_life("p1"))
+    assert.is_false(gate.record({ type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 10, serverTime = 99.9 }, 105.1))
+
+    -- 容量硬上限兜底：无显式离场时超容淘汰最久未活跃条目，保留近期活跃玩家
+    for i = 1, 8 do
+      gate.observe_life("hist_" .. tostring(i), i)
+    end
+    assert.is_nil(gate.get_life("p1"))
+    assert.is_nil(gate.get_life("hist_1"))
+    assert.are.equal(8, gate.get_life("hist_8"))
+    assert.are.equal(5, gate.get_life("hist_5"))
+
+    -- 同生命 HUD-first 保护 + 服务端开无敌取消保护 + 新生命不继承 + 直接 derive_hud_capsules 过期盾裁决
+    local defGate = PresentationRules.new_event_gate()
+    assert.is_true(defGate.observe_hud("p1", {
+      state = Config.PLAYER_STATE.ALIVE,
+      lifeId = 2,
+      serverTime = 200.0,
+      protectedRemain = 0.2,
+      invulnerableRemain = 0.0,
+      slowRemain = 5.0,
+    }))
+    local lagAttrs = { B_State = Config.PLAYER_STATE.ALIVE, B_LifeId = 2, B_ProtectedEnd = 0.0, B_SlowEnd = 205.0 }
+    local fProt = defGate.resolve_state_flags("p1", lagAttrs, 200.02)
+    assert.is_true(fProt.protected)
+    assert.is_true(PresentationRules.is_cue_blocked("player_hit", fProt))
+
+    -- 服务端开启无敌会清空 protectedEnd：同生命无敌样本取消保护，且旧时间戳样本不得倒退
+    assert.is_true(defGate.observe_hud("p1", {
+      state = Config.PLAYER_STATE.ALIVE,
+      lifeId = 2,
+      serverTime = 200.05,
+      invulnerableRemain = 10.0,
+      protectedRemain = 0.0,
+    }))
+    local isDeadInv, shieldRem, protRem = defGate.get_hud_overlay("p1", { state = Config.PLAYER_STATE.ALIVE, lifeId = 2, serverTime = 200.05 }, 200.06)
+    assert.is_false(isDeadInv)
+    assert.is_true(shieldRem > 9.9)
+    assert.are.equal(0.0, protRem)
+    assert.is_false(defGate.observe_hud("p1", { state = Config.PLAYER_STATE.ALIVE, lifeId = 2, serverTime = 200.0, protectedRemain = 0.2 }))
+
+    -- 新生命 lifeId=3 不继承 lifeId=2 的无敌/保护
+    defGate.observe_life("p1", 3)
+    local fNewLife = defGate.resolve_state_flags("p1", { B_State = Config.PLAYER_STATE.ALIVE, B_LifeId = 3 }, 200.1)
+    assert.is_false(fNewLife.invulnerable)
+    assert.is_false(fNewLife.protected)
+
+    -- 直接调用 derive_hud_capsules 时，迟到已过期盾（serverTime=100, remain=2 在 t=105）也不得显示盾
+    local lateGate = PresentationRules.new_event_gate()
+    local lateHud = { state = Config.PLAYER_STATE.ALIVE, lifeId = 4, serverTime = 100.0, invulnerableRemain = 2.0, protectedRemain = 0.0 }
+    assert.is_true(lateGate.observe_hud("p1", lateHud))
+    local lateCaps = PresentationRules.derive_hud_capsules(lateHud, nil, lateGate, "p1", 105.0)
+    assert.is_false(lateCaps.shieldBarVisible)
+    assert.are.equal(0.0, lateCaps.invulnerableRemain)
+    assert.is_nil(lateCaps.primarySlot)
+  end)
+
+  it("显式离场墓碑的事件与 HUD 即便更高 lifeId 也须源时间晚于离场，容量淘汰仅按代比较且当前属性可重观察", function()
+    local gate = PresentationRules.new_event_gate()
+    gate.evict("far", 100.0)
+    assert.is_nil(gate.get_life("far"))
+
+    -- 从未观察过 lifeId 的墓碑只有 departedAt：正数 lifeId 的旧 hit/kill（serverTime <= departedAt）必须拒绝
+    assert.is_false(gate.record({ type = "player_hit", victimId = "far", attackerId = "p2", lifeId = 7, serverTime = 99.9 }, 500.0))
+    assert.is_false(gate.record({ type = "player_kill", victimId = "far", killerId = "p2", lifeId = 7, serverTime = 100.0 }, 500.0))
+    -- 缺 serverTime 不得拿接收时刻 now 当事件时间
+    assert.is_false(gate.record({ type = "player_hit", victimId = "far", attackerId = "p2", lifeId = 7 }, 500.0))
+    assert.is_false(gate.observe_hud("far", { state = Config.PLAYER_STATE.ALIVE, lifeId = 7, serverTime = 99.9 }))
+    assert.is_true(gate.is_source_stale({ type = "player_kill", killerId = "far", killerLifeId = 7, victimId = "p2", lifeId = 5, serverTime = 99.9 }))
+    assert.is_nil(gate.get_life("far"))
+
+    -- 带可信时间（serverTime 严格大于 departedAt）的后续事件可以重入
+    assert.is_true(gate.record({ type = "player_kill", victimId = "far", killerId = "p2", lifeId = 7, serverTime = 100.01 }, 500.0))
+    assert.are.equal(7, gate.get_life("far"))
+
+    -- 相邻阻断：最后观察 life10，视距外真实 life11 复活后离场 t100；t99.5 的 respawn/kill/hit/source/HUD 即便 life11>10 也须拒绝
+    local known = PresentationRules.new_event_gate()
+    known.observe_life("p2", 10)
+    known.evict("p2", 100.0)
+    assert.is_false(known.record({ type = "player_respawn", userId = "p2", lifeId = 11, serverTime = 99.5 }, 100.1))
+    assert.is_false(known.record({ type = "player_kill", victimId = "p2", killerId = "p1", lifeId = 11, serverTime = 99.5 }, 100.1))
+    assert.is_false(known.record({ type = "player_hit", victimId = "p2", attackerId = "p1", lifeId = 11, serverTime = 99.5 }, 100.1))
+    assert.is_false(known.record({ type = "player_hit", victimId = "p2", attackerId = "p1", lifeId = 11 }, 100.1))
+    assert.is_true(known.is_source_stale({ type = "player_kill", killerId = "p2", killerLifeId = 11, victimId = "p1", lifeId = 1, serverTime = 99.5 }))
+    assert.is_true(known.is_source_stale({ type = "player_hit", attackerId = "p2", attackerLifeId = 11, victimId = "p1", serverTime = 99.5 }))
+    assert.is_false(known.observe_hud("p2", { state = Config.PLAYER_STATE.ALIVE, lifeId = 11, serverTime = 99.5 }))
+    assert.is_nil(known.get_life("p2"))
+    -- 同代/旧代即便带晚时间也拒绝
+    assert.is_false(known.record({ type = "player_hit", victimId = "p2", attackerId = "p1", lifeId = 10, serverTime = 200.0 }, 200.0))
+    assert.is_false(known.record({ type = "player_hit", victimId = "p2", attackerId = "p1", lifeId = 4, serverTime = 200.0 }, 200.0))
+    -- 新代 + 严格晚于离场时间才可正常重入
+    assert.is_true(known.record({ type = "player_hit", victimId = "p2", attackerId = "p1", lifeId = 11, serverTime = 100.01 }, 200.0))
+    assert.are.equal(11, known.get_life("p2"))
+    local hudReenter = PresentationRules.new_event_gate()
+    hudReenter.observe_life("p2", 10)
+    hudReenter.evict("p2", 100.0)
+    assert.is_true(hudReenter.observe_hud("p2", { state = Config.PLAYER_STATE.ALIVE, lifeId = 11, serverTime = 100.01 }))
+
+    -- 容量淘汰墓碑无 departedAt：保持仅按代比较，同代拒绝、更高代无需时间即可重入
+    local cap = PresentationRules.new_event_gate({ maxEntries = 1 })
+    cap.observe_life("cap_a", 5)
+    cap.observe_life("cap_b", 1)
+    assert.is_nil(cap.get_life("cap_a"))
+    assert.is_false(cap.record({ type = "player_hit", victimId = "cap_a", attackerId = "p1", lifeId = 5, serverTime = 200.0 }, 200.0))
+    assert.is_true(cap.record({ type = "player_hit", victimId = "cap_a", attackerId = "p1", lifeId = 6, serverTime = 90.0 }, 200.0))
+    assert.are.equal(6, cap.get_life("cap_a"))
+
+    -- 真实当前实体属性（正数 lifeId）属于当前实体证据，可恢复追踪；无属性的迟到包仍被拒
+    local live = PresentationRules.new_event_gate()
+    live.evict("ghost", 100.0)
+    local gf = live.resolve_state_flags("ghost", { B_LifeId = 12, B_State = Config.PLAYER_STATE.ALIVE }, 100.5)
+    assert.is_true(gf.known)
+    assert.is_true(gf.alive)
+    assert.are.equal(12, live.get_life("ghost"))
+    local live2 = PresentationRules.new_event_gate()
+    live2.evict("ghost2", 100.0)
+    assert.is_true(live2.record({ type = "player_hit", victimId = "ghost2", attackerId = "p2", lifeId = 3 }, 200.0, { B_LifeId = 3, B_State = Config.PLAYER_STATE.ALIVE }))
+    assert.are.equal(3, live2.get_life("ghost2"))
+  end)
 end)

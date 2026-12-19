@@ -744,6 +744,10 @@ function VisualsPort.create(ctx, worldBridge)
     update_held_unit(heldUnit, x, y, z, itemId)
   end
 
+  function visuals.drop_speed_boost_trail(userId)
+    drop_speed_trail(userId)
+  end
+
   function visuals.sync_speed_boost_trail(userId, x, y, z)
     if ctx.hostDisposed or not ctx.is_dock_alive("followed_fx") then
       return
@@ -751,9 +755,15 @@ function VisualsPort.create(ctx, worldBridge)
     local targetUnit = worldBridge.get_target_unit(userId)
     if worldBridge.get_target_attrs then
       local attrs = worldBridge.get_target_attrs(userId, targetUnit)
-      if attrs ~= nil then
-        local tNow = worldBridge.get_server_time and worldBridge.get_server_time() or 0.0
-        local flags = PresentationRules.extract_state_flags(attrs, tNow, trailFlagScratch)
+      local gate = ctx.eventGate
+      local tNow = worldBridge.get_server_time and worldBridge.get_server_time() or 0.0
+      local flags = nil
+      if gate ~= nil and gate.resolve_state_flags then
+        flags = gate.resolve_state_flags(userId, attrs, tNow, trailFlagScratch)
+      elseif attrs ~= nil then
+        flags = PresentationRules.extract_state_flags(attrs, tNow, trailFlagScratch)
+      end
+      if flags ~= nil then
         if PresentationRules.is_followed_fx_purged("speed_boost_trail", flags) then
           drop_speed_trail(userId)
           return

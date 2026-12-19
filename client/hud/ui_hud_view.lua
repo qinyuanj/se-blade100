@@ -10,6 +10,8 @@ local HudFeedbackArrowSection = require("client.hud.hud_feedback_arrow_section")
 local build_api = EuiPrimitives.build_api
 local resolve_resolution = EuiPrimitives.resolve_resolution
 local is_finite_number = EuiPrimitives.is_finite_number
+local to_finite = EuiPrimitives.to_finite
+local max = math.max
 local set_visible = EuiPrimitives.set_visible
 local set_rect = EuiPrimitives.set_rect
 
@@ -35,8 +37,11 @@ function UiHudView.new()
   self._rootCache = {}
   self._layoutCache = {}
   self._localUserId = nil
+  self._eventGate = nil
   self._combatHudSuppressed = false
   self.lastHudStats = nil
+  self._hudEndInvulnerable = nil
+  self._hudEndProtected = nil
   self._survival = HudSurvivalSection.new()
   self._stats = HudStatsSection.new()
   self._itemMiniboard = HudItemMiniboardSection.new()
@@ -70,6 +75,8 @@ function UiHudView:Init(ctx)
   self._localUserId = ctx.localUserId
   self._combatHudSuppressed = false
   self.lastHudStats = nil
+  self._hudEndInvulnerable = nil
+  self._hudEndProtected = nil
 
   local panelCombatHud = world:CreateUnit("EUILayout", {
     Parent              = rootNode,
@@ -160,8 +167,11 @@ function UiHudView:Destroy()
   self._rootCache = {}
   self._layoutCache = {}
   self._localUserId = nil
+  self._eventGate = nil
   self._combatHudSuppressed = false
   self.lastHudStats = nil
+  self._hudEndInvulnerable = nil
+  self._hudEndProtected = nil
 end
 
 function UiHudView:SetLocalUserId(localUserId)
@@ -169,15 +179,28 @@ function UiHudView:SetLocalUserId(localUserId)
   self._feedbackArrow:set_local_user_id(localUserId)
 end
 
+function UiHudView:SetEventGate(gate)
+  self._eventGate = gate
+end
+
 function UiHudView:UpdateHud(hudStats, maskOverride, now)
   if not self.initialized or type(hudStats) ~= "table" then
     return
+  end
+  if self.lastHudStats ~= hudStats or not is_finite_number(hudStats.serverTime) then
+    local sampledAt = is_finite_number(hudStats.serverTime) and hudStats.serverTime or now
+    self._hudEndInvulnerable = nil
+    self._hudEndProtected = nil
+    if is_finite_number(sampledAt) then
+      self._hudEndInvulnerable = sampledAt + max(0.0, to_finite(hudStats.invulnerableRemain, 0.0))
+      self._hudEndProtected = sampledAt + max(0.0, to_finite(hudStats.protectedRemain, 0.0))
+    end
   end
   self.lastHudStats = hudStats
 
   local hpPct, hpCurInt, hpMaxInt = self._feedbackArrow:sync_hp(hudStats.health, hudStats.maxHealth, now)
   local bladeLevel, bladeCount, resolvedHpMaxInt, isDead, stunRemain =
-    self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api)
+    self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api, self._eventGate, self._localUserId, now)
   self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api)
   self._itemMiniboard:update_held_item(hudStats, isDead, stunRemain, self.api)
 end
@@ -208,7 +231,7 @@ local function ids_match(a, b)
   return a == b or tostring(a) == tostring(b)
 end
 
-function UiHudView:PushFxEvent(ev, localUserId, now)
+function UiHudView:PushFxEvent(ev, localUserId, now, worldDecided, sourceSuppressed)
   if not self.initialized or type(ev) ~= "table" then
     return
   end
@@ -218,20 +241,29 @@ function UiHudView:PushFxEvent(ev, localUserId, now)
   else
     effLocalId = self._localUserId
   end
-  if self.lastHudStats ~= nil and effLocalId ~= nil then
-    local localFlags = PresentationRules.extract_state_flags_from_hud(self.lastHudStats, self._flagScratch)
-    self._flagScratch = localFlags
-    if ev.type == "player_hit" and ids_match(ev.victimId, effLocalId) then
-      if PresentationRules.is_cue_blocked("player_hit", localFlags) then
+  if not worldDecided and self.lastHudStats ~= nil and effLocalId ~= nil then
+    local targetMatches = (ev.type == "player_hit" and ids_match(ev.victimId, effLocalId))
+      or (ev.type == "control_applied" and ids_match(ev.targetId, effLocalId))
+    if targetMatches then
+      local localFlags = PresentationRules.extract_state_flags_from_hud(self.lastHudStats, self._flagScratch)
+      self._flagScratch = localFlags
+      local evLife = (type(ev.lifeId) == "number" and ev.lifeId > 0 and is_finite_number(ev.lifeId)) and ev.lifeId or nil
+      local hudLife = localFlags.lifeId
+      if evLife ~= nil and hudLife ~= nil and evLife < hudLife then
         return
       end
-    elseif ev.type == "control_applied" and ids_match(ev.targetId, effLocalId) then
-      if PresentationRules.is_cue_blocked("control_applied", localFlags) then
-        return
+      if evLife == nil or hudLife == nil or evLife == hudLife then
+        if not localFlags.dead and is_finite_number(now) and self._hudEndInvulnerable ~= nil then
+          localFlags.invulnerable = self._hudEndInvulnerable > now
+          localFlags.protected = self._hudEndProtected > now
+        end
+        if PresentationRules.is_cue_blocked(ev.type, localFlags) then
+          return
+        end
       end
     end
   end
-  self._feedbackArrow:push_fx_event(ev, effLocalId, now, self.api)
+  self._feedbackArrow:push_fx_event(ev, effLocalId, now, self.api, sourceSuppressed)
 end
 
 UiHudView.OnCombatFx = UiHudView.PushFxEvent

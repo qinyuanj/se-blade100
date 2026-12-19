@@ -173,6 +173,7 @@ function WorldPort.create(ctx)
   local trackedDropByKey = {}
   local attrCache = setmetatable({}, { __mode = "k" })
   local trackedPlayerChar = setmetatable({}, { __mode = "k" })
+  local departedUnits = setmetatable({}, { __mode = "k" })
   local unitKeyByObj = setmetatable({}, { __mode = "k" })
   local nextUnitKeySeq = 0
   local renderInputsBuf = {}
@@ -189,6 +190,24 @@ function WorldPort.create(ctx)
     return key
   end
 
+  local function evict_event_gate_entity(uid)
+    if uid == nil or ctx.hostDisposed or not (ctx.eventGate and ctx.eventGate.evict) then
+      return
+    end
+    local now = nil
+    if World and World.GetServerTime then
+      local okT, t = pcall(World.GetServerTime, World)
+      if okT and type(t) == "number" then
+        now = t
+      end
+    end
+    ctx.eventGate.evict(uid, now)
+  end
+
+  local function is_departed_unit(unit)
+    return unit ~= nil and departedUnits[unit] == true
+  end
+
   local function cleanup_unit_attr_cache(unit)
     if not unit then
       return
@@ -201,14 +220,29 @@ function WorldPort.create(ctx)
     attrCache[unit] = nil
   end
 
+  local function make_readonly_attrs_view(backing)
+    return setmetatable({}, {
+      __index = backing,
+      __newindex = function()
+        error("world player attrs view is read-only", 2)
+      end,
+      __pairs = function()
+        return function(_, key)
+          return next(backing, key)
+        end
+      end,
+      __metatable = false,
+    })
+  end
+
   local function get_or_init_unit_attrs(unit)
     local entry = attrCache[unit]
     if entry ~= nil then
       if entry.eventDriven then
-        return entry.attrs
+        return entry.attrs, entry.view
       end
       read_attrs_fast(unit, entry.attrs, entry.getAttrFn)
-      return entry.attrs
+      return entry.attrs, entry.view
     end
 
     local attrs = {}
@@ -284,12 +318,14 @@ function WorldPort.create(ctx)
       read_attrs_fast(unit, attrs, getAttrFn)
     end
 
+    local view = make_readonly_attrs_view(attrs)
     attrCache[unit] = {
       attrs = attrs,
+      view = view,
       eventDriven = eventDriven,
       getAttrFn = getAttrFn,
     }
-    return attrs
+    return attrs, view
   end
 
   local function track_player_character(player, char)
@@ -449,6 +485,10 @@ function WorldPort.create(ctx)
     trackedDummyHadParent[unit] = nil
     set_dummy_id_mapping(unit, nil)
     cleanup_unit_attr_cache(unit)
+    departedUnits[unit] = true
+    if oldId ~= nil and dummyById[oldId] == nil then
+      evict_event_gate_entity(oldId)
+    end
     if ctx.notify_target_invalidated then
       ctx.notify_target_invalidated(oldId, unit)
     end
@@ -804,6 +844,7 @@ function WorldPort.create(ctx)
   if playerRemovingSig and ctx.is_dock_alive("world") then
     ctx.mount_dock("world", "player_removing", "PlayerRemovingWatcher", function(epoch)
       epoch.connect_signal(playerRemovingSig, function(player)
+        local uid = safe_get(player, "UserId")
         local char = (player and player.Character) or (player and trackedPlayerChar[player])
         if player then
           trackedPlayerChar[player] = nil
@@ -811,8 +852,12 @@ function WorldPort.create(ctx)
         if char then
           cleanup_unit_attr_cache(char)
         end
+        if char ~= nil then
+          departedUnits[char] = true
+        end
+        evict_event_gate_entity(uid)
         if ctx.notify_target_invalidated then
-          ctx.notify_target_invalidated(safe_get(player, "UserId"), char)
+          ctx.notify_target_invalidated(uid, char)
         end
       end)
     end)
@@ -826,7 +871,7 @@ function WorldPort.create(ctx)
     ensure_world_dummy_tracking()
     for i = 1, #trackedDummyList do
       local unit = trackedDummyList[i]
-      if get_dummy_id_cached(unit) == userId then
+      if get_dummy_id_cached(unit) == userId and not is_departed_unit(unit) then
         return unit
       end
     end
@@ -857,6 +902,9 @@ function WorldPort.create(ctx)
     end
     local char = player and safe_get(player, "Character") or nil
     if char ~= nil then
+      if is_departed_unit(char) then
+        return nil
+      end
       return char
     end
     return find_virtual_unit(userId)
@@ -887,7 +935,20 @@ function WorldPort.create(ctx)
     if unit == nil then
       return nil
     end
-    return get_or_init_unit_attrs(unit)
+    local attrs = get_or_init_unit_attrs(unit)
+    return attrs
+  end
+
+  local function get_target_attrs_view(userId, targetUnit)
+    local unit = targetUnit
+    if unit == nil and userId ~= nil then
+      unit = get_target_unit(userId)
+    end
+    if unit == nil then
+      return nil
+    end
+    local _, view = get_or_init_unit_attrs(unit)
+    return view
   end
 
   local function get_ice_unit(iceKey)
@@ -965,7 +1026,11 @@ function WorldPort.create(ctx)
     if char == nil then
       return EMPTY_ATTRS
     end
-    return get_or_init_unit_attrs(char)
+    if is_departed_unit(char) then
+      return EMPTY_ATTRS
+    end
+    local attrs = get_or_init_unit_attrs(char)
+    return attrs
   end
 
   function world.get_local_position()
@@ -1008,6 +1073,9 @@ function WorldPort.create(ctx)
       for i = 1, #players do
         local player = players[i]
         local char = player and player.Character
+        if is_departed_unit(char) then
+          char = nil
+        end
         track_player_character(player, char)
         if char then
           local pos
@@ -1268,12 +1336,13 @@ function WorldPort.create(ctx)
   end
 
   function world.get_player_attrs(userId)
-    return get_target_attrs(userId, nil)
+    return get_target_attrs_view(userId, nil)
   end
 
   local function reset()
     attrCache = setmetatable({}, { __mode = "k" })
     trackedPlayerChar = setmetatable({}, { __mode = "k" })
+    departedUnits = setmetatable({}, { __mode = "k" })
     unitKeyByObj = setmetatable({}, { __mode = "k" })
     trackedDummyIndex = {}
     trackedDummyHadParent = {}

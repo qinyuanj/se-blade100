@@ -58,10 +58,14 @@ local SNOWBALL_ITEM_ID = Config.HELD_ITEM.SNOWBALL
 local FLASHBANG_ITEM_ID = Config.HELD_ITEM.FLASHBANG
 local INVULNERABLE_SHIELD_ITEM_ID = Config.HELD_ITEM.INVULNERABLE_SHIELD
 local VICTIM_HIT_OFFSET = 0.45
-local extract_state_flags = PresentationRules.extract_state_flags
 local is_cue_blocked = PresentationRules.is_cue_blocked
 local is_followed_fx_purged = PresentationRules.is_followed_fx_purged
+local is_followed_fx_suppressed = PresentationRules.is_followed_fx_suppressed
 local resolve_followed_fx_tag = PresentationRules.resolve_followed_fx_tag
+local cue_target = PresentationRules.cue_target
+local cue_source = PresentationRules.cue_source
+
+local new_event_gate = PresentationRules.new_event_gate
 local DEAD_PURGE_FLAGS = { known = true, alive = false, dead = true }
 local INVULNERABLE_PURGE_FLAGS = { known = true, alive = true, dead = false, invulnerable = true }
 
@@ -108,7 +112,7 @@ local function make_pair_key(ev, x, z)
   return "cell|" .. gx .. "," .. gz
 end
 
-function FxPlayer.new(worldFx)
+function FxPlayer.new(worldFx, eventGate)
   assert(
     type(worldFx) == "table" and type(worldFx.world) == "table" and type(worldFx.fx) == "table",
     "FxPlayer.new 需要注入包含 world 与 fx 的 WorldFx 端口"
@@ -156,6 +160,9 @@ function FxPlayer.new(worldFx)
   self.lastShakeTriggerAt = -1e9
   self.lastShakeKind = nil
   self._flagScratch = {}
+  self._playOptsScratch = {}
+  self._ownsEventGate = (eventGate == nil)
+  self._eventGate = eventGate or new_event_gate()
 
   return self
 end
@@ -213,6 +220,17 @@ function FxPlayer:_purge_followed_fx_for_trigger(targetUserId, triggerFlags)
   self:_purge_followed_fx_in_pool(self.generalEffectPool, targetUserId, triggerFlags)
 end
 
+function FxPlayer:_set_effect_slot_suppressed(slot, suppressed)
+  local want = suppressed == true
+  if slot == nil or (slot.suppressed == true) == want then
+    return
+  end
+  local setVisible = self._fx.set_effect_visible
+  if setVisible and setVisible(slot.unit, not want) then
+    slot.suppressed = want or nil
+  end
+end
+
 function FxPlayer:_get_now()
   local getTime = self._world.get_server_time
   if getTime then
@@ -221,14 +239,14 @@ function FxPlayer:_get_now()
   return self.lastTraumaTime or self.clashFrameTime or 0.0
 end
 
-function FxPlayer:_is_self_event(ev)
+function FxPlayer:_is_self_event(ev, sourceSuppressed)
   local localId = self:_get_local_id()
   if localId == nil or type(ev) ~= "table" then
     return false
   end
-  return ev.attackerId == localId
+  return (not sourceSuppressed and ev.attackerId == localId)
     or ev.victimId == localId
-    or ev.killerId == localId
+    or (not sourceSuppressed and ev.killerId == localId)
     or ev.ownerId == localId
     or ev.casterId == localId
     or ev.targetId == localId
@@ -237,8 +255,8 @@ function FxPlayer:_is_self_event(ev)
     or ev.playerB == localId
 end
 
-function FxPlayer:classify_importance(ev, x, z)
-  if self:_is_self_event(ev) then
+function FxPlayer:classify_importance(ev, x, z, sourceSuppressed)
+  if self:_is_self_event(ev, sourceSuppressed) then
     return IMP_SELF
   end
   local px = x ~= nil and x or (type(ev) == "table" and ev.x or nil)
@@ -539,10 +557,12 @@ function FxPlayer:_sweep_effect_pool(pool, now, localId, lx, lz)
       drop = true
     elseif slot.targetUserId ~= nil then
       local targetAttrs = self:_get_player_attrs(slot.targetUserId)
-      if targetAttrs ~= nil then
-        local flags = extract_state_flags(targetAttrs, now, self._flagScratch)
+      local flags = self._eventGate.resolve_state_flags(slot.targetUserId, targetAttrs, now, self._flagScratch)
+      if flags.known then
         if is_followed_fx_purged(slot.fxTag, flags) then
           drop = true
+        else
+          self:_set_effect_slot_suppressed(slot, is_followed_fx_suppressed(slot.fxTag, flags))
         end
       end
       if not drop and getPlayerPos ~= nil then
@@ -563,6 +583,12 @@ function FxPlayer:_sweep_effect_pool(pool, now, localId, lx, lz)
       i = i + 1
     end
   end
+end
+
+function FxPlayer:sweep_active_effects(now)
+  local getTime = self._world.get_server_time
+  local t = now ~= nil and now or (getTime and getTime() or nil)
+  self:_sweep_all_effect_pools(t)
 end
 
 function FxPlayer:_sweep_all_effect_pools(now)
@@ -613,13 +639,15 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   local pz = z ~= nil and z or 0.0
   local targetUserId = opts and opts.targetUserId or nil
   local fxTag = opts and opts.fxTag or nil
+  local targetSuppressed = false
   if targetUserId ~= nil then
     local targetAttrs = self:_get_player_attrs(targetUserId)
-    if targetAttrs ~= nil then
-      local targetFlags = extract_state_flags(targetAttrs, t, self._flagScratch)
+    local targetFlags = self._eventGate.resolve_state_flags(targetUserId, targetAttrs, t, self._flagScratch)
+    if targetFlags.known then
       if is_followed_fx_purged(fxTag, targetFlags) then
         return nil
       end
+      targetSuppressed = is_followed_fx_suppressed(fxTag, targetFlags) == true
     end
   end
 
@@ -656,7 +684,17 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
     end
   end
 
-  local fresh = playEffectFn(effectId, px, py, pz, opts)
+  local playOpts = opts
+  if targetUserId ~= nil and opts ~= nil and opts.eventGate == nil then
+    local scratch = self._playOptsScratch
+    scratch.targetUserId = opts.targetUserId
+    scratch.follow = opts.follow
+    scratch.fxTag = opts.fxTag
+    scratch.scale = opts.scale
+    scratch.eventGate = self._eventGate
+    playOpts = scratch
+  end
+  local fresh = playEffectFn(effectId, px, py, pz, playOpts)
   if fresh == nil then
     return nil
   end
@@ -681,6 +719,8 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
     victim.targetUserId = targetUserId
     victim.fxTag = fxTag
     victim.hadTargetPosition = hadTargetPos
+    victim.suppressed = nil
+    self:_set_effect_slot_suppressed(victim, targetSuppressed)
     return victim
   end
   local slot = {
@@ -694,6 +734,7 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
     hadTargetPosition = hadTargetPos,
   }
   pool[#pool + 1] = slot
+  self:_set_effect_slot_suppressed(slot, targetSuppressed)
   return slot
 end
 
@@ -888,21 +929,14 @@ function FxPlayer:_play_ambient_hit(cfg, fxCooldown, fxTimeField, sfxTimeField, 
   end
 end
 
-function FxPlayer:_handle_player_hit(ev, now)
+function FxPlayer:_handle_player_hit(ev, now, sourceSuppressed)
   local cfg = FX_ASSETS.player_hit
   if not cfg then
     return
   end
-  if ev.victimId ~= nil then
-    local victimAttrs = self:_get_player_attrs(ev.victimId)
-    local victimFlags = extract_state_flags(victimAttrs, now, self._flagScratch)
-    if is_cue_blocked("player_hit", victimFlags) then
-      return
-    end
-  end
   local localId = self:_get_local_id()
 
-  if localId ~= nil and ev.attackerId == localId then
+  if localId ~= nil and ev.attackerId == localId and not sourceSuppressed then
     local audioId, speed = self:next_audio_variant(
       "player_hit_atk",
       cfg.audioId,
@@ -1132,13 +1166,10 @@ function FxPlayer:_handle_held_item_used(ev, now)
     return
   end
   if ev.casterId ~= nil then
-    local casterAttrs = self:_get_player_attrs(ev.casterId)
-    local casterFlags = extract_state_flags(casterAttrs, now, self._flagScratch)
-    if is_cue_blocked("held_item_used", casterFlags) then
-      return
-    end
     if ev.itemId == INVULNERABLE_SHIELD_ITEM_ID then
       self:_purge_followed_fx_for_trigger(ev.casterId, INVULNERABLE_PURGE_FLAGS)
+    elseif ev.itemId == TELEPORT_ITEM_ID then
+      self:_sweep_all_effect_pools(now)
     end
   end
   local localId = self:_get_local_id()
@@ -1260,13 +1291,6 @@ function FxPlayer:_handle_control_applied(ev, now)
   if not itemCfg or not itemCfg.effectId then
     return
   end
-  if ev.targetId ~= nil then
-    local targetAttrs = self:_get_player_attrs(ev.targetId)
-    local targetFlags = extract_state_flags(targetAttrs, now, self._flagScratch)
-    if is_cue_blocked("control_applied", targetFlags) then
-      return
-    end
-  end
 
   local localId = self:_get_local_id()
   local isLocalTarget = (localId ~= nil and ev.targetId == localId)
@@ -1304,11 +1328,11 @@ function FxPlayer:_handle_control_applied(ev, now)
   )
 end
 
-function FxPlayer:_handle_standard_event(ev, cfg, effectId, fallbackUserId, fallbackY, traumaKey, now)
+function FxPlayer:_handle_standard_event(ev, cfg, effectId, fallbackUserId, fallbackY, traumaKey, now, sourceSuppressed)
   if not cfg then
     return
   end
-  if self:_is_self_event(ev) then
+  if self:_is_self_event(ev, sourceSuppressed) then
     local x, y, z = self:_resolve_self_pos(ev, fallbackUserId, fallbackY)
     if x ~= nil then
       self:_play_local_effect(effectId, x, y, z, cfg.duration, now)
@@ -1324,7 +1348,7 @@ function FxPlayer:_handle_standard_event(ev, cfg, effectId, fallbackUserId, fall
   if x == nil then
     return
   end
-  local importance = self:classify_importance(ev, x, z)
+  local importance = self:classify_importance(ev, x, z, sourceSuppressed)
   self:acquire_effect_slot(
     self.generalEffectPool, GENERAL_EFFECT_POOL_MAX,
     effectId, cfg.duration, now, importance, x, y, z
@@ -1433,7 +1457,7 @@ function FxPlayer:_handle_shutdown_audio(now)
   self:_play_shutdown_audio(cfg)
 end
 
-function FxPlayer:handle_event(ev)
+function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   if type(ev) ~= "table" then
     return
   end
@@ -1441,10 +1465,31 @@ function FxPlayer:handle_event(ev)
   if not kind then
     return
   end
-  local now = self:_get_now()
+  if allowed == false then
+    return
+  end
+  now = now or self:_get_now()
+  if allowed == nil then
+    local uid = cue_target(ev)
+    local attrs = uid ~= nil and self:_get_player_attrs(uid) or nil
+    if self._ownsEventGate and not self._eventGate.record(ev, now, attrs) then
+      return
+    end
+    if uid ~= nil then
+      local flags = self._eventGate.resolve_state_flags(uid, attrs, now, self._flagScratch)
+      if is_cue_blocked(kind, flags) then
+        return
+      end
+    end
+  end
+  if sourceSuppressed == nil then
+    local srcId = cue_source(ev)
+    local srcAttrs = srcId ~= nil and self:_get_player_attrs(srcId) or nil
+    sourceSuppressed = self._eventGate.is_source_stale(ev, srcAttrs)
+  end
 
   if kind == "player_hit" then
-    self:_handle_player_hit(ev, now)
+    self:_handle_player_hit(ev, now, sourceSuppressed)
     return
   end
 
@@ -1492,7 +1537,7 @@ function FxPlayer:handle_event(ev)
     if cfg then
       local effectId = (ev.isMutualKill == true and cfg.mutualKillEffectId) or cfg.effectId
       local localId = self:_get_local_id()
-      if localId ~= nil and ev.killerId == localId then
+      if localId ~= nil and ev.killerId == localId and not sourceSuppressed then
         local x, y, z = self:_resolve_self_pos(ev, ev.victimId, SPAWN_DEFAULT_Y)
         if x ~= nil then
           self:_play_local_effect(effectId, x, y, z, cfg.duration, now)
@@ -1513,7 +1558,7 @@ function FxPlayer:handle_event(ev)
           self:add_trauma(traumaGain, "player_kill", now)
         end
       else
-        self:_handle_standard_event(ev, cfg, effectId, ev.victimId, SPAWN_DEFAULT_Y, "player_kill", now)
+        self:_handle_standard_event(ev, cfg, effectId, ev.victimId, SPAWN_DEFAULT_Y, "player_kill", now, sourceSuppressed)
       end
     end
     return
@@ -1605,6 +1650,9 @@ function FxPlayer:destroy()
   self.lastTraumaTime = nil
   self.lastShakeTriggerAt = -1e9
   self.lastShakeKind = nil
+  if self._ownsEventGate then
+    self._eventGate = new_event_gate()
+  end
 end
 
 return FxPlayer
