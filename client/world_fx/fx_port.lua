@@ -53,6 +53,9 @@ function FxPort.create(ctx, worldBridge)
       disconnect_sound_connections(rec)
       return
     end
+    if not rec.playAttempted then
+      return
+    end
     rec.settled = true
     rec.pendingSettle = false
     disconnect_sound_connections(rec)
@@ -197,6 +200,7 @@ function FxPort.create(ctx, worldBridge)
         conns = {},
         settled = false,
         inPlay = false,
+        playAttempted = false,
         pendingSettle = false,
         stopped = false,
         onComplete = onCompleteFn,
@@ -217,6 +221,7 @@ function FxPort.create(ctx, worldBridge)
     if type(playFn) == "function" then
       if rec ~= nil then
         rec.inPlay = true
+        rec.playAttempted = true
       end
       okPlay, resPlay = pcall(playFn, unit)
       if rec ~= nil then
