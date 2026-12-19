@@ -725,8 +725,13 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     local env = make_mock_client_env()
     local adapter = WorldAdapter.new({ env = env, isStudio = false })
     local completed = 0
+    local completedArg = nil
     local first = adapter.fx.spawn_sound_2d("official://audio/7531", 100, 1.0, {
-      onComplete = function() completed = completed + 1 end,
+      onComplete = function(arg)
+        completed = completed + 1
+        completedArg = arg
+      end,
+      onCompleteArg = "token-1",
     })
     assert.is_not_nil(first)
     assert.are.equal(1, first._raw.Ended:count())
@@ -742,6 +747,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_true(stoppedIndex < playIndex, "Stopped 须在 Play 前绑定")
     first._raw.Ended:Fire()
     assert.are.equal(1, completed)
+    assert.are.equal("token-1", completedArg, "onComplete 须收到端口透传的完成参数")
     assert.are.equal(0, first._raw.Ended:count())
     assert.are.equal(0, first._raw.Stopped:count())
     first._raw.Stopped:Fire()
@@ -946,6 +952,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(0.06, announcer.releaseSec)
     assert.are.equal(0.50, announcer.watchdogPadSec)
     assert.are.equal(1.5, announcer.dedupWindowSec)
+    assert.are.equal("official://audio/5793", announcer.dedupAudioId)
+    assert.are.equal(5, announcer.dedupMinMultiKillCount)
     assert.are.equal(1.5, announcer.ttlSec.multi_kill)
     assert.are.equal(2.5, announcer.ttlSec.red_name_enter)
     assert.are.equal(3.0, announcer.ttlSec.red_name_shutdown)
@@ -2346,14 +2354,20 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   it("MemoryWorldFxAdapter 2D 音效端口同构支持完成回调、单次守卫、断连与音量轨迹", function()
     local adapter = MemoryWorldFxAdapter.new({ start_time = 3.0 })
     local completed = 0
+    local completedArg = nil
     local unit = adapter.fx.spawn_sound_2d("official://audio/7531", 100, 1.0, {
-      onComplete = function() completed = completed + 1 end,
+      onComplete = function(arg)
+        completed = completed + 1
+        completedArg = arg
+      end,
+      onCompleteArg = "memory-token-1",
     })
     assert.is_not_nil(unit)
     assert.are.equal(1, unit.Ended:count())
     assert.are.equal(1, unit.Stopped:count())
     unit.Ended:Fire()
     assert.are.equal(1, completed)
+    assert.are.equal("memory-token-1", completedArg, "内存适配器须同构透传 onCompleteArg")
     assert.are.equal(0, unit.Ended:count())
     assert.are.equal(0, unit.Stopped:count())
     unit.Stopped:Fire()
@@ -2424,6 +2438,48 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("2D", penta[1]._raw.props.SoundType)
     assert.are.equal(1, penta[1]._raw.plays)
     assert.are.equal(1, count_2d_sound_id(fx.units, "official://audio/5793"))
+  end)
+
+  it("红名降临结束进入 gap 后，待播配对五杀不被同一玩家重复红名顶掉且 7533 仍出队", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    local enter = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(1, #enter)
+    assert.are.equal("official://audio/5793", enter[1]._raw.props.SoundId)
+
+    fx.at(1.10)
+    enter[1]._raw.Ended:Fire()
+
+    local beforeKill = #fx.units + 1
+    fx.at(1.15)
+    fx.emit_kill(5)
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeKill), "gap 内五杀仅进入待播槽")
+
+    local beforeDuplicate = #fx.units + 1
+    fx.at(1.16)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeDuplicate), "重复本地红名不得重播 5793 也不得顶掉待播配对五杀")
+
+    local beforeDrain = #fx.units + 1
+    fx.at(1.19)
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeDrain), "GapTime 未到不得出队")
+    fx.at(1.20)
+    local penta = new_2d_sound_units(fx.units, beforeDrain)
+    assert.are.equal(1, #penta, "待播五杀须仍按配对剥离 5793 并播放 7533")
+    assert.are.equal("official://audio/7533", penta[1]._raw.props.SoundId)
+    assert.are.equal(1, count_2d_sound_id(fx.units, "official://audio/5793"))
+
+    -- 负向对照：队列回到 idle 后同一玩家再次红名降临仍应立即播放（不存在通用播后冷却）
+    fx.at(1.30)
+    penta[1]._raw.Ended:Fire()
+    fx.at(1.40)
+    local beforeIdle = #fx.units + 1
+    fx.at(1.50)
+    fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    local again = new_2d_sound_units(fx.units, beforeIdle)
+    assert.are.equal(1, #again, "idle 后同一玩家红名降临须照常播放，不得引入通用播后冷却")
+    assert.are.equal("official://audio/5793", again[1]._raw.props.SoundId)
   end)
 
   it("反序到达：本地五杀在播时红名降临重复音频被丢弃且不打断五杀，窗口外恢复", function()
@@ -2652,6 +2708,47 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       assert.are.equal(2, #penta, "缩短后的去重窗口外应恢复完整复合 cue")
     end)
     announcer.dedupWindowSec = oldWindow
+    assert.is_true(ok, err)
+  end)
+
+  it("去重音频与最小多杀数读取 VisualAssets.ANNOUNCER 配置", function()
+    local announcer = VisualAssets.ANNOUNCER
+    local oldAudio = announcer.dedupAudioId
+    local oldMin = announcer.dedupMinMultiKillCount
+    local ok, err = pcall(function()
+      announcer.dedupMinMultiKillCount = 6
+      local fx = start_multi_kill_client()
+      fx.at(1.0)
+      fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+      local enter = new_2d_sound_units(fx.units, 1)[1]
+      local beforeKill = #fx.units + 1
+      fx.at(1.05)
+      fx.emit_kill(5)
+      fx.at(1.1)
+      enter._raw.Ended:Fire()
+      fx.at(1.2)
+      local penta = new_2d_sound_units(fx.units, beforeKill)
+      assert.are.equal(2, #penta, "提高最小多杀数后五杀不再触发 5793 去重")
+      assert.are.equal("official://audio/7533", penta[1]._raw.props.SoundId)
+      assert.are.equal("official://audio/5793", penta[2]._raw.props.SoundId)
+      ClientInit.Destroy()
+
+      announcer.dedupMinMultiKillCount = oldMin
+      announcer.dedupAudioId = "official://audio/7532"
+      local rev = start_multi_kill_client()
+      rev.at(1.0)
+      rev.emit_kill(5)
+      local first = new_2d_sound_units(rev.units, 1)
+      assert.are.equal(2, #first)
+      local beforeEnter = #rev.units + 1
+      rev.at(1.1)
+      rev.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+      local enter2 = new_2d_sound_units(rev.units, beforeEnter)
+      assert.are.equal(1, #enter2, "改写去重音频后本地红名不再被五杀去重丢弃")
+      assert.are.equal("official://audio/5793", enter2[1]._raw.props.SoundId)
+    end)
+    announcer.dedupAudioId = oldAudio
+    announcer.dedupMinMultiKillCount = oldMin
     assert.is_true(ok, err)
   end)
 

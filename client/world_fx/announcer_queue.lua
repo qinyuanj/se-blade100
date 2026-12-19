@@ -10,11 +10,17 @@ local type = type
 
 local FX_ASSETS = VisualAssets.FX_ASSETS
 local MULTI_KILL = VisualAssets.MULTI_KILL
-local ANNOUNCER_DEDUP_AUDIO_ID = "official://audio/5793"
-local ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT = 5
 
 local function get_announcer_cfg()
   return VisualAssets.ANNOUNCER
+end
+
+local function get_dedup_audio_id()
+  return get_announcer_cfg().dedupAudioId
+end
+
+local function get_dedup_min_multi_kill_count()
+  return get_announcer_cfg().dedupMinMultiKillCount
 end
 
 local function get_priority(kind)
@@ -51,7 +57,7 @@ end
 
 local function is_red_enter_using_dedup_audio()
   local cfg = FX_ASSETS.red_name_enter
-  return cfg ~= nil and cfg.audioId == ANNOUNCER_DEDUP_AUDIO_ID
+  return cfg ~= nil and cfg.audioId == get_dedup_audio_id()
 end
 
 local function resolve_multi_kill_audio(count, stripSecondary5793)
@@ -66,7 +72,7 @@ local function resolve_multi_kill_audio(count, stripSecondary5793)
   if not secondary or secondary == "" then
     return primary, nil, false
   end
-  if stripSecondary5793 and secondary == ANNOUNCER_DEDUP_AUDIO_ID then
+  if stripSecondary5793 and secondary == get_dedup_audio_id() then
     return primary, nil, true
   end
   return primary, secondary, false
@@ -85,11 +91,11 @@ local function resolve_item_audio(kind, multiKillCount, itemVolume, stripSeconda
 end
 
 local function multi_kill_contains_dedup_audio(count, stripSecondary5793)
-  if (count or 0) < ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT then
+  if (count or 0) < get_dedup_min_multi_kill_count() then
     return false
   end
   local a1, a2 = resolve_multi_kill_audio(count, stripSecondary5793)
-  return a1 == ANNOUNCER_DEDUP_AUDIO_ID or a2 == ANNOUNCER_DEDUP_AUDIO_ID
+  return a1 == get_dedup_audio_id() or a2 == get_dedup_audio_id()
 end
 
 local function dispose_sound_unit(fx, unit, forceStop)
@@ -164,7 +170,10 @@ function AnnouncerQueue.new(world, fx, getNowFn)
     pairedRedEnterEpoch = nil,
   }
   self._releasingPool = {}
-  self._spawnOpts = { onComplete = nil }
+  self._spawnOpts = { onComplete = nil, onCompleteArg = nil }
+  self._onCueComplete = function(token)
+    self:_on_unit_complete(token)
+  end
   return self
 end
 
@@ -211,7 +220,7 @@ function AnnouncerQueue:_record_active_completed(active, now)
   end
   if active.kind == "red_name_enter" then
     self.localRedEnterCompletedAt = now
-  elseif active.kind == "multi_kill" and (active.multiKillCount or 0) >= ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT then
+  elseif active.kind == "multi_kill" and (active.multiKillCount or 0) >= get_dedup_min_multi_kill_count() then
     self.localMultiKill5793CompletedAt = now
   end
 end
@@ -243,7 +252,7 @@ function AnnouncerQueue:_should_drop_red_name_enter_5793(userId, now)
   if active ~= nil
     and active.kind == "multi_kill"
     and active.userId == localId
-    and (active.multiKillCount or 0) >= ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT
+    and (active.multiKillCount or 0) >= get_dedup_min_multi_kill_count()
     and active.includesDedupAudio
   then
     return true
@@ -252,19 +261,21 @@ function AnnouncerQueue:_should_drop_red_name_enter_5793(userId, now)
   if pending ~= nil
     and pending.kind == "multi_kill"
     and pending.userId == localId
-    and (pending.multiKillCount or 0) >= ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT
+    and (pending.multiKillCount or 0) >= get_dedup_min_multi_kill_count()
   then
     local willStrip = pending.pairedRedEnterEpoch ~= nil
       and pending.pairedRedEnterEpoch == self.localRedEnterEpoch
       and not self.localRedEnterConsumed
-    if multi_kill_contains_dedup_audio(pending.multiKillCount, willStrip) then
+    if multi_kill_contains_dedup_audio(pending.multiKillCount, willStrip)
+      or (willStrip and multi_kill_contains_dedup_audio(pending.multiKillCount, false))
+    then
       return true
     end
   end
   return self:_is_within_dedup_window(self.localMultiKill5793CompletedAt, now)
 end
 
-function AnnouncerQueue:_spawn_cue(active, audioId, volume, onComplete)
+function AnnouncerQueue:_spawn_cue(active, audioId, volume, token)
   if audioId == nil or audioId == "" then
     return
   end
@@ -272,9 +283,11 @@ function AnnouncerQueue:_spawn_cue(active, audioId, volume, onComplete)
   local unit = nil
   if fx.spawn_sound_2d then
     local opts = self._spawnOpts
-    opts.onComplete = onComplete
+    opts.onComplete = self._onCueComplete
+    opts.onCompleteArg = token
     unit = fx.spawn_sound_2d(audioId, volume, 1.0, opts)
     opts.onComplete = nil
+    opts.onCompleteArg = nil
   end
   if unit ~= nil then
     local idx = active.unitCount + 1
@@ -300,7 +313,7 @@ function AnnouncerQueue:_start_item(kind, scope, priority, multiKillCount, userI
   if kind == "multi_kill"
     and localId ~= nil
     and userId == localId
-    and (multiKillCount or 0) >= ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT
+    and (multiKillCount or 0) >= get_dedup_min_multi_kill_count()
   then
     if pairedRedEnterEpoch ~= nil
       and pairedRedEnterEpoch == self.localRedEnterEpoch
@@ -319,7 +332,7 @@ function AnnouncerQueue:_start_item(kind, scope, priority, multiKillCount, userI
   end
   self.token = self.token + 1
   local token = self.token
-  local includesDedupAudio = (audio1 == ANNOUNCER_DEDUP_AUDIO_ID or audio2 == ANNOUNCER_DEDUP_AUDIO_ID)
+  local includesDedupAudio = (audio1 == get_dedup_audio_id() or audio2 == get_dedup_audio_id())
   local active = self._activeSlot
   active.token = token
   active.kind = kind
@@ -338,11 +351,8 @@ function AnnouncerQueue:_start_item(kind, scope, priority, multiKillCount, userI
   self.state = "playing"
   self.gapUntil = 0.0
 
-  local function on_unit_complete()
-    self:_on_unit_complete(token)
-  end
-  self:_spawn_cue(active, audio1, volume, on_unit_complete)
-  self:_spawn_cue(active, audio2, volume, on_unit_complete)
+  self:_spawn_cue(active, audio1, volume, token)
+  self:_spawn_cue(active, audio2, volume, token)
   if self.active ~= active or active.token ~= token then
     return true
   end
@@ -612,7 +622,7 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
   if kind == "multi_kill"
     and userId ~= nil
     and userId == self:_get_local_id()
-    and (multiKillCount or 0) >= ANNOUNCER_DEDUP_MIN_MULTI_KILL_COUNT
+    and (multiKillCount or 0) >= get_dedup_min_multi_kill_count()
   then
     pairedRedEnterEpoch = self:_current_unconsumed_local_red_enter_epoch(userId, now)
   end

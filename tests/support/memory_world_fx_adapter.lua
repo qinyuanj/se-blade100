@@ -168,7 +168,7 @@ function MemoryWorldFxAdapter.new(opts)
     local onComplete = rec.onComplete
     rec.onComplete = nil
     if onComplete ~= nil then
-      onComplete()
+      onComplete(rec.onCompleteArg)
     end
   end
 
@@ -626,6 +626,7 @@ function MemoryWorldFxAdapter.new(opts)
       conns = {},
       settled = false,
       onComplete = (type(onComplete) == "function") and onComplete or nil,
+      onCompleteArg = soundOpts and soundOpts.onCompleteArg or nil,
     }
     managedSounds2d[created] = rec
     if rec.onComplete ~= nil then
