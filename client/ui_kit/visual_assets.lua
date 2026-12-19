@@ -266,6 +266,7 @@ VisualAssets.ANNOUNCER = {
     red_name_enter = 2.5,
     red_name_shutdown = 3.0,
   },
+  -- 仲裁不变式：仅全房事件可抢占或跳过 gapSec，全房作用域始终高于本地多杀，默认对齐 HUD 110 > 100 > 50
   priority = {
     red_name_shutdown = 110,
     red_name_enter = 100,
