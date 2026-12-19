@@ -257,6 +257,23 @@ VisualAssets.MULTI_KILL = {
   },
 }
 
+VisualAssets.ANNOUNCER = {
+  gapSec = 0.10,
+  releaseSec = 0.06,
+  watchdogPadSec = 0.50,
+  dedupWindowSec = 1.5,
+  ttlSec = {
+    multi_kill = 1.5,
+    red_name_enter = 2.5,
+    red_name_shutdown = 3.0,
+  },
+  priority = {
+    red_name_shutdown = 110,
+    red_name_enter = 100,
+    multi_kill = 50,
+  },
+}
+
 function VisualAssets.resolve_kill_callout(multiKillCount)
   local cfg = VisualAssets.KILL_CALLOUT
   local numericCount = math.floor(tonumber(multiKillCount) or 0)

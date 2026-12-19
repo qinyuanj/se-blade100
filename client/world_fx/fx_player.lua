@@ -18,6 +18,10 @@ local JUICE = VisualAssets.COMBAT_JUICE
 local FX_ASSETS = VisualAssets.FX_ASSETS
 local MULTI_KILL = VisualAssets.MULTI_KILL
 
+local function get_announcer_cfg()
+  return VisualAssets.ANNOUNCER or {}
+end
+
 local IMP_AMBIENT = IMPORTANCE.AMBIENT or 1
 local IMP_NEARBY = IMPORTANCE.NEARBY or 2
 local IMP_SELF = IMPORTANCE.SELF or 3
@@ -112,7 +116,14 @@ function FxPlayer.new(worldFx)
 
   self.localEffectPool = {}
   self.localSoundPool = {}
-  self.multiKillSoundUnits = {}
+  self.announcer = {
+    state = "idle",
+    token = 0,
+    active = nil,
+    pending = nil,
+    releasing = {},
+    gapUntil = 0.0,
+  }
   self.shutdownSoundUnits = {}
   self.pendingShutdownAudio = {}
   self.lastMultiKillAudioAt = nil
@@ -284,6 +295,7 @@ function FxPlayer:step(now, dt)
   local getTime = self._world.get_server_time
   local t = now ~= nil and now or (getTime and getTime() or nil)
   if t ~= nil then
+    self:_step_announcer(t)
     self:_step_shutdown_audio(t)
   end
   self:_sweep_all_effect_pools(t)
@@ -1234,20 +1246,212 @@ function FxPlayer:_handle_standard_event(ev, cfg, effectId, fallbackUserId, fall
   )
 end
 
-function FxPlayer:_stop_multi_kill_audio()
-  local units = self.multiKillSoundUnits
-  local stopFn = self._fx.stop_sound
-  local destroyFn = self._fx.destroy_unit
-  for i = 1, #units do
-    local unit = units[i]
-    if stopFn then
+function FxPlayer:_multi_kill_tier(count)
+  local tiers = MULTI_KILL and MULTI_KILL.TIERS or nil
+  return tiers and tiers[min(4, max(1, count - 1))] or nil
+end
+
+function FxPlayer:_resolve_multi_kill_cues(count, volume)
+  local tier = self:_multi_kill_tier(count)
+  local audio = tier and tier.audio or nil
+  local primaryAudioId = audio and audio.primaryAudioId or nil
+  if not primaryAudioId or primaryAudioId == "" then
+    return nil
+  end
+  local cues = { { audioId = primaryAudioId, volume = volume } }
+  if audio.secondaryAudioId and audio.secondaryAudioId ~= "" then
+    cues[#cues + 1] = { audioId = audio.secondaryAudioId, volume = volume }
+  end
+  return cues
+end
+
+function FxPlayer:_new_multi_kill_item(count, cfg)
+  local announcer = get_announcer_cfg()
+  return {
+    kind = "multi_kill",
+    scope = "local",
+    priority = (announcer.priority and announcer.priority.multi_kill) or 50,
+    multiKillCount = count,
+    volume = cfg.volume,
+    duration = cfg.duration or 1.0,
+  }
+end
+
+function FxPlayer:_announcer_gap_sec()
+  return get_announcer_cfg().gapSec or 0.10
+end
+
+function FxPlayer:_announcer_watchdog_pad_sec()
+  return get_announcer_cfg().watchdogPadSec or 0.50
+end
+
+function FxPlayer:_start_announcer_item(item, now)
+  local cues
+  if item.kind == "multi_kill" then
+    cues = self:_resolve_multi_kill_cues(item.multiKillCount, item.volume)
+  else
+    cues = item.cues
+  end
+  if cues == nil or #cues == 0 then
+    return false
+  end
+  local ann = self.announcer
+  ann.token = ann.token + 1
+  local token = ann.token
+  local active = {
+    token = token,
+    kind = item.kind,
+    scope = item.scope,
+    priority = item.priority,
+    multiKillCount = item.multiKillCount,
+    units = {},
+    remainingUnits = 0,
+    startedAt = now,
+    watchdogAt = now + (item.duration or 1.0) + self:_announcer_watchdog_pad_sec(),
+  }
+  ann.active = active
+  ann.state = "playing"
+  ann.gapUntil = 0.0
+  local fx = self._fx
+  local function on_unit_complete()
+    self:_on_announcer_unit_complete(token)
+  end
+  for i = 1, #cues do
+    local cue = cues[i]
+    local unit = nil
+    if fx.spawn_sound_2d then
+      unit = fx.spawn_sound_2d(cue.audioId, cue.volume, 1.0, { onComplete = on_unit_complete })
+    end
+    if unit ~= nil then
+      active.units[#active.units + 1] = unit
+      active.remainingUnits = active.remainingUnits + 1
+    elseif fx.play_local_sound then
+      fx.play_local_sound(cue.audioId, cue.volume, 1.0)
+    end
+  end
+  return true
+end
+
+function FxPlayer:_on_announcer_unit_complete(token)
+  local ann = self.announcer
+  local active = ann.active
+  if active == nil or active.token ~= token then
+    return
+  end
+  active.remainingUnits = active.remainingUnits - 1
+  if active.remainingUnits <= 0 then
+    self:_finish_announcer_active(self:_get_now(), false)
+  end
+end
+
+function FxPlayer:_finish_announcer_active(now, forceStop)
+  local ann = self.announcer
+  local active = ann.active
+  if active == nil then
+    return
+  end
+  ann.active = nil
+  local fx = self._fx
+  local stopFn = fx.stop_sound
+  local destroyFn = fx.destroy_unit
+  for i = 1, #active.units do
+    local unit = active.units[i]
+    if forceStop and stopFn then
       stopFn(unit)
     end
     if destroyFn then
       destroyFn(unit)
     end
   end
-  self.multiKillSoundUnits = {}
+  active.units = {}
+  active.remainingUnits = 0
+  ann.state = "gap"
+  ann.gapUntil = now + self:_announcer_gap_sec()
+end
+
+function FxPlayer:_enqueue_announcer(item, now)
+  local ann = self.announcer
+  if ann.state == "idle" then
+    return self:_start_announcer_item(item, now)
+  end
+  local pending = ann.pending
+  if pending == nil then
+    ann.pending = item
+    return true
+  end
+  if pending.kind == "multi_kill" and item.kind == "multi_kill" then
+    if item.multiKillCount > pending.multiKillCount then
+      ann.pending = item
+    end
+    return true
+  end
+  return false
+end
+
+function FxPlayer:_enqueue_multi_kill(count, cfg, now)
+  local accepted = self:_enqueue_announcer(self:_new_multi_kill_item(count, cfg), now)
+  if accepted then
+    self.lastMultiKillAudioAt = now
+  end
+  return accepted
+end
+
+function FxPlayer:_step_announcer(now)
+  local ann = self.announcer
+  local active = ann.active
+  if active ~= nil and now + 1e-9 >= active.watchdogAt then
+    self:_finish_announcer_active(now, true)
+  end
+  if ann.state == "gap" and now + 1e-9 >= ann.gapUntil then
+    local pending = ann.pending
+    ann.pending = nil
+    if pending ~= nil then
+      if not self:_start_announcer_item(pending, now) then
+        ann.state = "idle"
+      end
+    else
+      ann.state = "idle"
+    end
+  end
+end
+
+function FxPlayer:_destroy_announcer()
+  local ann = self.announcer
+  ann.token = ann.token + 1
+  local active = ann.active
+  ann.active = nil
+  local fx = self._fx
+  local stopFn = fx.stop_sound
+  local destroyFn = fx.destroy_unit
+  if active ~= nil then
+    for i = 1, #active.units do
+      local unit = active.units[i]
+      if stopFn then
+        stopFn(unit)
+      end
+      if destroyFn then
+        destroyFn(unit)
+      end
+    end
+    active.units = {}
+    active.remainingUnits = 0
+  end
+  for i = 1, #ann.releasing do
+    local rel = ann.releasing[i]
+    local unit = rel and rel.unit
+    if unit ~= nil then
+      if stopFn then
+        stopFn(unit)
+      end
+      if destroyFn then
+        destroyFn(unit)
+      end
+    end
+  end
+  ann.releasing = {}
+  ann.pending = nil
+  ann.state = "idle"
+  ann.gapUntil = 0.0
 end
 
 function FxPlayer:_create_local_sound_unit(audioId, volume)
@@ -1263,31 +1467,6 @@ function FxPlayer:_create_local_sound_unit(audioId, volume)
     end
   end
   return unit
-end
-
-function FxPlayer:_play_multi_kill_audio(count, cfg, now)
-  self:_stop_multi_kill_audio()
-  local tiers = MULTI_KILL and MULTI_KILL.TIERS or nil
-  local tier = tiers and tiers[min(4, max(1, count - 1))] or nil
-  local audio = tier and tier.audio or nil
-  local primaryAudioId = audio and audio.primaryAudioId or nil
-  if not primaryAudioId or primaryAudioId == "" then
-    return false
-  end
-
-  local primaryUnit = self:_create_local_sound_unit(primaryAudioId, cfg.volume)
-  if primaryUnit == nil then
-    return false
-  end
-  self.multiKillSoundUnits[#self.multiKillSoundUnits + 1] = primaryUnit
-  self.lastMultiKillAudioAt = now
-  if audio.secondaryAudioId and audio.secondaryAudioId ~= "" then
-    local secondaryUnit = self:_create_local_sound_unit(audio.secondaryAudioId, cfg.volume)
-    if secondaryUnit ~= nil then
-      self.multiKillSoundUnits[#self.multiKillSoundUnits + 1] = secondaryUnit
-    end
-  end
-  return true
 end
 
 function FxPlayer:_play_shutdown_audio(cfg)
@@ -1396,7 +1575,7 @@ function FxPlayer:handle_event(ev)
         local count = floor(tonumber(ev.multiKillCount) or 1)
         local playMultiKill = count >= 2 and not ev.suppressMultiKillPresentation and ev.isMutualKill ~= true
         if playMultiKill then
-          self:_play_multi_kill_audio(count, cfg, now)
+          self:_enqueue_multi_kill(count, cfg, now)
         elseif ev.isMutualKill == true or not ev.suppressMultiKillPresentation then
           self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, nil, now)
         end
@@ -1442,7 +1621,7 @@ local function destroy_pool(pool, destroyFn, isAliveFn)
 end
 
 function FxPlayer:destroy()
-  self:_stop_multi_kill_audio()
+  self:_destroy_announcer()
   local fx = self._fx
   local destroyFn = fx.destroy_unit
   local stopFn = fx.stop_sound
