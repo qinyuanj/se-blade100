@@ -12,6 +12,12 @@ local SessionLifecycle = {}
 local copy_stats = Stats.copy_stats
 local TIME_EPS = 1e-9
 
+function SessionLifecycle.allocate_life_id(ctx)
+  local nextId = (ctx._nextLifeId or 0) + 1
+  ctx._nextLifeId = nextId
+  return nextId
+end
+
 function SessionLifecycle.clear_respawn_timer(player)
   player.respawnRemain = 0.0
   player.respawnTotal = 0.0
@@ -31,6 +37,7 @@ function SessionLifecycle.reset_kill_streak(player)
 end
 
 function SessionLifecycle.spawn_into_arena(ctx, player, now)
+  player.lifeId = SessionLifecycle.allocate_life_id(ctx)
   SessionLifecycle.reset_multi_kill(player)
   SessionLifecycle.reset_kill_streak(player)
   player.state = Config.PLAYER_STATE.SPAWNING
@@ -88,6 +95,7 @@ function SessionLifecycle.on_player_join(ctx, userId, name)
     killStreak = 0,
     isRedName = false,
     respawnCount = 0,
+    lifeId = 0,
     deathSeq = 0,
     deathTick = nil,
     respawnRemain = 0.0,
@@ -138,6 +146,7 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
     killStreak = 0,
     isRedName = false,
     respawnCount = 0,
+    lifeId = 0,
     deathSeq = 0,
     deathTick = nil,
     respawnRemain = 0.0,
@@ -176,6 +185,7 @@ function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, arc
 
   bot._lastSnapX = nil
   bot._lastSnapZ = nil
+  bot.lifeId = SessionLifecycle.allocate_life_id(ctx)
   bot.state = Config.PLAYER_STATE.ALIVE
   SyncBroadcast.sync_player(ctx, bot, now)
   return bot
@@ -316,6 +326,8 @@ function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
     y = sy,
     z = sz,
     respawnCount = player.respawnCount,
+    lifeId = player.lifeId,
+    serverTime = tNow,
   })
   if opts and opts.fxEvents then
     opts.fxEvents[#opts.fxEvents + 1] = ev
@@ -429,6 +441,10 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
     Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.HELD_ITEM_USED, {
       casterId = userId,
       itemId = outcome.itemId,
+      lifeId = caster.lifeId,
+      serverTime = now,
+      invulnerableEnd = outcome.invulnerableEnd,
+      protectedEnd = outcome.protectedEnd,
       healAmount = outcome.healAmount,
       fromX = outcome.fromX,
       fromZ = outcome.fromZ,
@@ -464,6 +480,8 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
               controlKind = controlKind,
               casterId = userId,
               targetId = targetId,
+              lifeId = target.lifeId,
+              serverTime = now,
               duration = outcome.duration,
               x = tx,
               y = ty,

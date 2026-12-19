@@ -1,7 +1,9 @@
 local Kernel = require("common.kernel.api")
 local Config = Kernel.Config
 local Geometry = Kernel.Geometry
-local Protocol = require("common.protocol.api").Protocol
+local ProtocolApi = require("common.protocol.api")
+local Protocol = ProtocolApi.Protocol
+local PresentationRules = ProtocolApi.PresentationRules
 local ServerCore = require("server.core.api")
 local SpatialGrid = ServerCore.SpatialGrid
 local StateMatrix = ServerCore.StateMatrix
@@ -9,17 +11,16 @@ local StateMatrix = ServerCore.StateMatrix
 local SyncBroadcast = {}
 
 local function build_fresnel_prop(player, now)
-  if player.state ~= Config.PLAYER_STATE.ALIVE then
-    return Protocol.fresnel_spec("none")
-  end
-  local mode = Protocol.resolve_fresnel_mode(
+  local mode = PresentationRules.resolve_fresnel_from_booleans(
     player.isLeader == true,
     StateMatrix.is_invulnerable(player, now),
     StateMatrix.is_stunned(player, now),
     StateMatrix.is_slowed(player, now),
     player.isRedName == true,
     StateMatrix.is_protected(player, now),
-    StateMatrix.is_speed_boosted(player, now)
+    StateMatrix.is_speed_boosted(player, now),
+    false,
+    player.state ~= Config.PLAYER_STATE.ALIVE
   )
   return Protocol.fresnel_spec(mode)
 end

@@ -968,6 +968,20 @@ describe("repo mechanical contracts", function()
     assert.is_function(Protocol.parse_fx_envelope)
     assert.is_function(Protocol.build_room_leaderboards_payload)
     assert.is_function(Protocol.parse_room_leaderboards_payload)
+    assert.is_nil(Protocol.compose_fresnel_mode, "禁止在菲涅尔级联层之外保留 compose_fresnel_mode 无条件覆盖")
+    local PresentationRules = require("common.protocol.api").PresentationRules
+    assert.is_table(PresentationRules)
+    assert.is_table(PresentationRules.CHANNELS)
+    assert.is_table(PresentationRules.FRESNEL_CASCADE_LAYERS)
+    assert.is_table(PresentationRules.CUE_RULES)
+    assert.is_table(PresentationRules.FOLLOWED_FX_RULES)
+    assert.is_table(PresentationRules.CONFLICT_MATRIX)
+    for _, chName in ipairs({
+      "fresnel", "blade_visual", "followed_particles", "burst_particles",
+      "overhead_badges", "hud_capsules", "audio", "trauma_hitstop",
+    }) do
+      assert.is_table(PresentationRules.CHANNELS[chName], "PresentationRules.CHANNELS 缺少通道: " .. chName)
+    end
     assert.is_nil(Protocol.build_respawn_hud_memo, "复活商城 UI 投影指纹不属双端协议，须归 client.ui_kit")
     local RespawnHudMemo = require("client.ui_kit.api").RespawnHudMemo
     assert.is_table(RespawnHudMemo)

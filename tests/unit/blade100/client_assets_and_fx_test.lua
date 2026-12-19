@@ -6,7 +6,7 @@ local FxPlayer = require("client.world_fx.api").FxPlayer
 local WorldAdapter = require("client.world_fx.api").WorldAdapter
 local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
-local function make_countable_signal(log, label)
+local function make_countable_signal(log, label, reentrantConnect)
   local listeners = {}
   local sig = {}
   function sig:Connect(fn)
@@ -14,6 +14,9 @@ local function make_countable_signal(log, label)
     listeners[#listeners + 1] = entry
     if log ~= nil then
       log[#log + 1] = "connect:" .. tostring(label)
+    end
+    if reentrantConnect then
+      fn()
     end
     return {
       Disconnect = function()
@@ -142,8 +145,9 @@ local function make_mock_client_env(envOpts)
         raw[k] = v
       end
       if not (type(soundHook) == "table" and soundHook.noSignals) then
-        raw.Ended = make_countable_signal(raw.events, "Ended")
-        raw.Stopped = make_countable_signal(raw.events, "Stopped")
+        local reentrantConnect = type(soundHook) == "table" and soundHook.reentrantConnect == true
+        raw.Ended = make_countable_signal(raw.events, "Ended", reentrantConnect)
+        raw.Stopped = make_countable_signal(raw.events, "Stopped", reentrantConnect)
       end
       local soundId = props and props.SoundId or nil
       if unitType == "SoundUnit" then
@@ -292,7 +296,7 @@ local function start_multi_kill_client(clientOpts)
   local env, driver = make_mock_client_env(clientOpts)
   local localSounds = {}
   local shakes = {}
-  local soundService = {
+  local soundService = clientOpts and clientOpts.soundService or {
     PlayLocalSound = function(_, audioId, volume, speed)
       if clientOpts and clientOpts.onPlayLocalSound ~= nil then
         local hookRes = clientOpts.onPlayLocalSound(audioId, volume, speed)
@@ -994,6 +998,93 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_false(adapterArg.fx.play_local_sound("official://audio/local-false", 100, 1.0), "PlayLocalSound 返回 false 须返回 false")
     assert.are.equal(3, localSoundCalls)
     adapterArg.destroy()
+  end)
+
+  it("fresh 2D/受管 3D 在 Connect 同步重入回调时不得提前完成，Play 失败不透传且真实 Ended 仍完成一次", function()
+    local env, driver = make_mock_client_env({
+      onCreateSound2d = function(props)
+        if props.SoundId == "official://audio/2d-reentrant-ok" then
+          return { reentrantConnect = true }
+        elseif props.SoundId == "official://audio/2d-reentrant-fail" then
+          return { reentrantConnect = true, playReturnsFalse = true }
+        end
+        return nil
+      end,
+      onCreateSound3d = function(props)
+        if props.SoundId == "official://audio/3d-reentrant-ok" then
+          return { reentrantConnect = true }
+        elseif props.SoundId == "official://audio/3d-reentrant-fail" then
+          return { reentrantConnect = true, playReturnsFalse = true }
+        end
+        return nil
+      end,
+    })
+    local adapter = WorldAdapter.new({ env = env, isStudio = false })
+
+    local done2d, arg2d = 0, nil
+    local ok2d = adapter.fx.spawn_sound_2d("official://audio/2d-reentrant-ok", 100, 1.0, {
+      onComplete = function(arg)
+        done2d = done2d + 1
+        arg2d = arg
+      end,
+      onCompleteArg = "2d-token",
+    })
+    assert.is_not_nil(ok2d)
+    assert.are.equal(1, ok2d._raw.plays)
+    assert.are.equal(0, done2d, "Ended:Connect 同步重入不得在 Play 前完成新起播")
+    assert.are.equal(1, ok2d._raw.Ended:count(), "Connect 重入不得消耗 Ended 订阅")
+    assert.are.equal(1, ok2d._raw.Stopped:count())
+    ok2d._raw.Ended:Fire()
+    assert.are.equal(1, done2d, "真实 Ended 仍须完成一次")
+    assert.are.equal("2d-token", arg2d)
+    assert.are.equal(0, ok2d._raw.Ended:count())
+    assert.are.equal(0, ok2d._raw.Stopped:count())
+
+    local failDone2d = 0
+    assert.is_nil(adapter.fx.spawn_sound_2d("official://audio/2d-reentrant-fail", 100, 1.0, {
+      onComplete = function() failDone2d = failDone2d + 1 end,
+      onCompleteArg = "never",
+    }))
+    local fail2d = driver.get_units()[#driver.get_units()]
+    assert.are.equal(0, failDone2d, "Connect 重入回调不得在 Play 失败时透传完成")
+    assert.is_true(fail2d._raw.destroyed)
+    assert.are.equal(0, fail2d._raw.Ended:count())
+    assert.are.equal(0, fail2d._raw.Stopped:count())
+    fail2d._raw.Ended:Fire()
+    assert.are.equal(0, failDone2d, "Play 失败后的迟到 Ended 不得回调")
+
+    local done3d, arg3d = 0, nil
+    local ok3d = adapter.fx.play_sound_3d(nil, "official://audio/3d-reentrant-ok", 1, 2, 3, 80, 1.0, {
+      onComplete = function(arg)
+        done3d = done3d + 1
+        arg3d = arg
+      end,
+      onCompleteArg = "3d-token",
+    })
+    assert.is_not_nil(ok3d)
+    assert.are.equal(1, ok3d._raw.plays)
+    assert.are.equal(0, done3d, "受管 3D Connect 重入不得在 Play 前完成新起播")
+    assert.are.equal(1, ok3d._raw.Ended:count(), "受管 3D Connect 重入不得消耗 Ended 订阅")
+    assert.are.equal(1, ok3d._raw.Stopped:count())
+    ok3d._raw.Ended:Fire()
+    assert.are.equal(1, done3d, "受管 3D 真实 Ended 仍须完成一次")
+    assert.are.equal("3d-token", arg3d)
+    assert.are.equal(0, ok3d._raw.Ended:count())
+    assert.are.equal(0, ok3d._raw.Stopped:count())
+
+    local failDone3d = 0
+    assert.is_nil(adapter.fx.play_sound_3d(nil, "official://audio/3d-reentrant-fail", 1, 2, 3, 80, 1.0, {
+      onComplete = function() failDone3d = failDone3d + 1 end,
+      onCompleteArg = "never",
+    }))
+    local fail3d = driver.get_units()[#driver.get_units()]
+    assert.are.equal(0, failDone3d, "受管 3D Connect 重入回调不得在 Play 失败时透传完成")
+    assert.is_true(fail3d._raw.destroyed)
+    assert.are.equal(0, fail3d._raw.Ended:count())
+    assert.are.equal(0, fail3d._raw.Stopped:count())
+    fail3d._raw.Ended:Fire()
+    assert.are.equal(0, failDone3d, "受管 3D Play 失败后的迟到 Ended 不得回调")
+    adapter.destroy()
   end)
 
   it("事件分级与预算隔离：路人碰刀占满上限不挤占本地打击，NEARBY 满池拒绝 AMBIENT 抢占", function()
@@ -4792,10 +4883,10 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     mixed[1]._raw.Stopped:Fire()
     assert.is_false(mixed[1]._raw.destroyed, "仅 2D 结束且重复 Stopped 时不得提前销毁复合项")
     assert.is_false(mixed[2]._raw.destroyed)
-    mixed[2]._raw.Ended:Fire()
-    assert.is_true(mixed[1]._raw.destroyed, "双声道均 Ended 后须立即结束在播项")
-    assert.is_true(mixed[2]._raw.destroyed, "3D 回退声道 Ended 后须一并销毁")
-    assert.are.equal(0, mixed[2]._raw.stops, "正常 Ended 结束不得强制 Stop")
+    mixed[2]._raw.Stopped:Fire()
+    assert.is_true(mixed[1]._raw.destroyed, "双声道均结束（3D 经 Stopped）后须立即结束在播项")
+    assert.is_true(mixed[2]._raw.destroyed, "3D 回退声道 Stopped 后须一并销毁")
+    assert.are.equal(0, mixed[2]._raw.stops, "正常 Stopped 结束不得强制 Stop")
     assert.are.equal(0, mixed[2]._raw.Ended:count())
     assert.are.equal(0, mixed[2]._raw.Stopped:count())
     fxSignal.at(1.29)
@@ -4805,6 +4896,9 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(2, #m6Units, "待播 M6 须在正常 GapTime(1.30) 出队而非因 Watchdog 过期")
     assert.are.equal("official://audio/7533", m6Units[1]._raw.props.SoundId)
     assert.are.equal("official://audio/5793", m6Units[2]._raw.props.SoundId)
+    mixed[2]._raw.Ended:Fire()
+    assert.is_false(m6Units[1]._raw.destroyed, "旧 3D 声道迟到 Ended 不得误结束当前 M6")
+    assert.is_false(m6Units[2]._raw.destroyed)
     mixed[2]._raw.Stopped:Fire()
     assert.is_false(m6Units[1]._raw.destroyed, "旧 3D 声道重复/迟到 Stopped 不得误结束当前 M6")
     assert.is_false(m6Units[2]._raw.destroyed)
@@ -5232,6 +5326,44 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(7.0, actualPos.x, 1e-6)
     assert.is_near(3.5, actualPos.y, 1e-6)
     assert.is_near(-5.0, actualPos.z, 1e-6)
+    ClientInit.Destroy()
+
+    -- 场景 C（模拟代理，非引擎确认）：PlayLocalSound 方法查询本身抛错 + 2D 不可用 + 本地位置缺失，
+    -- 同批全房 E→S 仍须各自回退默认位置 3D 声道，且整批 FX 不得中止。
+    local throwingSoundService = setmetatable({}, {
+      __index = function(_, key)
+        if key == "PlayLocalSound" then
+          error("simulated unavailable PlayLocalSound lookup")
+        end
+        return nil
+      end,
+    })
+    local fxProxy = start_multi_kill_client({
+      failSound2d = true,
+      getLocalPosition = function()
+        return nil
+      end,
+      soundService = throwingSoundService,
+    })
+    fxProxy.at(1.00)
+    local beforeProxy = #fxProxy.units + 1
+    fxProxy.emit_events({
+      { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 },
+      { type = "red_name_shutdown", killerId = "hunter", victimId = "other" },
+    })
+    local proxyUnits = new_sound_units(fxProxy.units, beforeProxy)
+    assert.are.equal(2, #proxyUnits, "PlayLocalSound 查询抛错不得中止同批全房 E→S，两条均须回退 3D")
+    assert.are.equal("official://audio/5793", proxyUnits[1]._raw.props.SoundId)
+    assert.are.equal("3D", proxyUnits[1]._raw.props.SoundType)
+    assert.are.equal(1, proxyUnits[1]._raw.plays)
+    assert.are.equal("official://audio/5150", proxyUnits[2]._raw.props.SoundId)
+    assert.are.equal("3D", proxyUnits[2]._raw.props.SoundType)
+    assert.are.equal(1, proxyUnits[2]._raw.plays)
+    local proxyPos = proxyUnits[1]._raw.positions[1]
+    assert.is_not_nil(proxyPos)
+    assert.is_near(0.0, proxyPos.x, 1e-6)
+    assert.is_near(Config.SPAWN_DEFAULT_Y, proxyPos.y, 1e-6)
+    assert.is_near(0.0, proxyPos.z, 1e-6)
     ClientInit.Destroy()
   end)
 

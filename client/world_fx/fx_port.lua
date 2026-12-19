@@ -1,3 +1,4 @@
+local PresentationRules = require("common.protocol.api").PresentationRules
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local Common = require("client.world_fx.adapter_common")
 
@@ -6,6 +7,7 @@ local write_vol_prop = Common.write_vol_prop
 local write_speed_prop = Common.write_speed_prop
 local write_playback_speed_prop = Common.write_playback_speed_prop
 local safe_get = Common.safe_get
+local safe_set = Common.safe_set
 local resolve_enum_member = Common.resolve_enum_member
 local is_effect_unit_alive = Common.is_effect_unit_alive
 local is_target_unit_alive = Common.is_target_unit_alive
@@ -51,6 +53,9 @@ function FxPort.create(ctx, worldBridge)
     if rec.inPlay then
       rec.pendingSettle = true
       disconnect_sound_connections(rec)
+      return
+    end
+    if not rec.playAttempted then
       return
     end
     rec.settled = true
@@ -107,6 +112,8 @@ function FxPort.create(ctx, worldBridge)
       end
     end
   end
+
+  local fxFlagScratch = {}
 
   local function release_managed_effect(rec)
     if rec.disposed then
@@ -197,6 +204,7 @@ function FxPort.create(ctx, worldBridge)
         conns = {},
         settled = false,
         inPlay = false,
+        playAttempted = false,
         pendingSettle = false,
         stopped = false,
         onComplete = onCompleteFn,
@@ -217,6 +225,7 @@ function FxPort.create(ctx, worldBridge)
     if type(playFn) == "function" then
       if rec ~= nil then
         rec.inPlay = true
+        rec.playAttempted = true
       end
       okPlay, resPlay = pcall(playFn, unit)
       if rec ~= nil then
@@ -251,6 +260,7 @@ function FxPort.create(ctx, worldBridge)
     end
     local targetUserId = opts and opts.targetUserId or nil
     local followSpec = opts and opts.follow or nil
+    local fxTag = opts and opts.fxTag or nil
     local isFollowed = (targetUserId ~= nil)
     local dockName = isFollowed and "followed_fx" or "world_fx"
     if not ctx.is_dock_alive(dockName) then
@@ -259,6 +269,22 @@ function FxPort.create(ctx, worldBridge)
     local targetUnit = nil
     if isFollowed and worldBridge and worldBridge.get_target_unit then
       targetUnit = worldBridge.get_target_unit(targetUserId)
+    end
+    if isFollowed and worldBridge and worldBridge.get_target_attrs then
+      local attrs = worldBridge.get_target_attrs(targetUserId, targetUnit)
+      local gate = (opts and opts.eventGate) or ctx.eventGate
+      local tNow = worldBridge.get_server_time and worldBridge.get_server_time() or 0.0
+      local flags = nil
+      if gate ~= nil and gate.resolve_state_flags then
+        flags = gate.resolve_state_flags(targetUserId, attrs, tNow, fxFlagScratch)
+      elseif attrs ~= nil then
+        flags = PresentationRules.extract_state_flags(attrs, tNow, fxFlagScratch)
+      end
+      if flags ~= nil then
+        if PresentationRules.is_followed_fx_purged(fxTag, flags) then
+          return nil
+        end
+      end
     end
     local props = {
       EffectId = effectId,
@@ -301,6 +327,8 @@ function FxPort.create(ctx, worldBridge)
       targetUnit = targetUnit,
       targetHadParent = (targetUnit ~= nil and safe_get(targetUnit, "Parent") ~= nil),
       follow = followSpec,
+      fxTag = fxTag,
+      eventGate = opts and opts.eventGate or nil,
       disposed = false,
     }
     local mounted = ctx.mount_dock(dockName, dockKey, epochLabel, function(epoch)
@@ -416,7 +444,11 @@ function FxPort.create(ctx, worldBridge)
   end
 
   function fx.play_local_sound(audioId, volume, speed)
-    if not SoundService or not SoundService.PlayLocalSound or not audioId or audioId == "" then
+    if not SoundService or not audioId or audioId == "" then
+      return false
+    end
+    local playFn = safe_get(SoundService, "PlayLocalSound")
+    if type(playFn) ~= "function" then
       return false
     end
     local vol = volume ~= nil and volume or 100
@@ -426,7 +458,7 @@ function FxPort.create(ctx, worldBridge)
     elseif spd > 1.0 then
       spd = 1.0
     end
-    local ok, res = pcall(SoundService.PlayLocalSound, SoundService, audioId, vol, spd)
+    local ok, res = pcall(playFn, SoundService, audioId, vol, spd)
     return ok == true and res ~= false
   end
 
@@ -460,6 +492,13 @@ function FxPort.create(ctx, worldBridge)
     return ok == true
   end
 
+  function fx.set_effect_visible(unit, visible)
+    if unit == nil then
+      return false
+    end
+    return safe_set(unit, "Visible", visible == true)
+  end
+
   function fx.is_unit_alive(unit)
     if not unit then
       return false
@@ -489,9 +528,31 @@ function FxPort.create(ctx, worldBridge)
           drop_managed_effect(rec)
           return false
         end
-        if worldBridge and worldBridge.is_target_dead and worldBridge.is_target_dead(rec.targetUserId, rec.targetUnit) then
-          drop_managed_effect(rec)
-          return false
+        local gate = rec.eventGate or ctx.eventGate
+        if gate ~= nil and gate.resolve_state_flags then
+          local attrs = worldBridge and worldBridge.get_target_attrs and worldBridge.get_target_attrs(rec.targetUserId, rec.targetUnit) or nil
+          local tNow = worldBridge and worldBridge.get_server_time and worldBridge.get_server_time() or 0.0
+          local flags = gate.resolve_state_flags(rec.targetUserId, attrs, tNow, fxFlagScratch)
+          if flags.dead or PresentationRules.is_followed_fx_purged(rec.fxTag, flags) then
+            drop_managed_effect(rec)
+            return false
+          end
+        else
+          if worldBridge and worldBridge.is_target_dead and worldBridge.is_target_dead(rec.targetUserId, rec.targetUnit) then
+            drop_managed_effect(rec)
+            return false
+          end
+          if worldBridge and worldBridge.get_target_attrs then
+            local attrs = worldBridge.get_target_attrs(rec.targetUserId, rec.targetUnit)
+            if attrs ~= nil then
+              local tNow = worldBridge.get_server_time and worldBridge.get_server_time() or 0.0
+              local flags = PresentationRules.extract_state_flags(attrs, tNow, fxFlagScratch)
+              if PresentationRules.is_followed_fx_purged(rec.fxTag, flags) then
+                drop_managed_effect(rec)
+                return false
+              end
+            end
+          end
         end
       end
       return true

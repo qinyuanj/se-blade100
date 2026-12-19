@@ -310,7 +310,7 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
         aliveBladeCount = 4,
         health = 100,
         maxHealth = 200,
-        invulnerableRemain = 5.0,
+        invulnerableRemain = 0.0,
         stunRemain = 2.0,
         slowRemain = 4.0,
         heldItem = Config.HELD_ITEM.POTION,
@@ -327,7 +327,6 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       local hudNodes = {
         hv.nodes.panel_topBarOuter,
         hv.nodes.panel_bladeSlots.Parent,
-        hv.nodes.panel_ctrlShield,
         hv.nodes.panel_ctrlStun,
         hv.nodes.panel_ctrlSlow,
         hv.nodes.btn_useHeldItem,

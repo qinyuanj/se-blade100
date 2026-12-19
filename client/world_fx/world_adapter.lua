@@ -103,13 +103,14 @@ local function new_static_dock(lifecycle, name)
   return dock
 end
 
-function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
+function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi, eventGate)
   local e
-  if type(eOrOpts) == "table" and (eOrOpts.env ~= nil or eOrOpts.spoke ~= nil or eOrOpts.treeServices ~= nil) and eOrOpts.game == nil then
+  if type(eOrOpts) == "table" and (eOrOpts.env ~= nil or eOrOpts.spoke ~= nil or eOrOpts.treeServices ~= nil or eOrOpts.eventGate ~= nil) and eOrOpts.game == nil then
     e = get_env(eOrOpts.env)
     isStudio = eOrOpts.isStudio
     treeServices = eOrOpts.treeServices
     spokeApi = eOrOpts.spoke
+    eventGate = eOrOpts.eventGate
   else
     e = get_env(eOrOpts)
   end
@@ -257,6 +258,7 @@ function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
     cframeLookAlong = cframeLookAlong,
     isStudioFlag = (isStudio == true),
     hostDisposed = false,
+    eventGate = eventGate,
     resolve_local_player = resolve_local_player,
     get_cached_local_user_id = get_cached_local_user_id,
     set_cached_local_user_id = set_cached_local_user_id,
@@ -282,6 +284,7 @@ function WorldAdapter.new(eOrOpts, isStudio, treeServices, spokeApi)
       visualsCtrl.dispose_active()
       hostDisposed = true
       ctx.hostDisposed = true
+      ctx.eventGate = nil
       clientHostTree:dispose()
       docks.world = nil
       docks.container = nil

@@ -676,7 +676,7 @@ local function expire_white_tip(self)
   self._whiteTipRemain = 0
 end
 
-function HudFeedbackArrowSection:push_fx_event(ev, localUserId, now, api)
+function HudFeedbackArrowSection:push_fx_event(ev, localUserId, now, api, sourceSuppressed)
   if type(ev) ~= "table" then
     return
   end
@@ -698,10 +698,10 @@ function HudFeedbackArrowSection:push_fx_event(ev, localUserId, now, api)
   end
 
   if self._juice then
-    self._juice:push_fx_event(ev, effLocalId, tNow)
+    self._juice:push_fx_event(ev, effLocalId, tNow, sourceSuppressed)
   end
 
-  local msg, dur, isHighPrio, tagLabel, bannerPriority = SessionUiTips.format_fx_tip(ev, effLocalId)
+  local msg, dur, isHighPrio, tagLabel, bannerPriority = SessionUiTips.format_fx_tip(ev, effLocalId, sourceSuppressed)
   if not msg or msg == "" then
     return
   end

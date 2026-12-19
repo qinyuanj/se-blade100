@@ -183,6 +183,7 @@ function RoomSnapshot.build_player(player, now)
     multiKillCount = player.multiKillCount or 0,
     multiKillExpireAt = player.multiKillExpireAt or 0.0,
     respawnCount = player.respawnCount or 0,
+    lifeId = player.lifeId or 0,
     deathSeq = player.deathSeq or 0,
     respawnRemain = player.respawnRemain or 0.0,
     respawnTotal = player.respawnTotal or 0.0,
