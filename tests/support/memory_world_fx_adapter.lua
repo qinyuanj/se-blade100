@@ -549,6 +549,9 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   function fx.play_effect(effectId, x, y, z, effectOpts)
+    if disposed then
+      return nil
+    end
     local created = {
       id = #createdEffects + 1,
       kind = "effect",
@@ -568,6 +571,9 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   function fx.play_sound_3d(unit, audioId, x, y, z, volume, speed)
+    if disposed then
+      return nil
+    end
     if unit ~= nil then
       unit.x = x
       unit.y = y
@@ -605,6 +611,9 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   function fx.spawn_sound_2d(audioId, volume, speed, soundOpts)
+    if disposed then
+      return nil
+    end
     local ended = make_countable_signal()
     local stopped = make_countable_signal()
     local created = {
