@@ -54,6 +54,11 @@ local function get_red_enter_audio_id()
   return cfg ~= nil and cfg.audioId or nil
 end
 
+local function is_red_enter_dedup_audio()
+  local enterAudioId = get_red_enter_audio_id()
+  return DEDUP_AUDIO_ID ~= nil and DEDUP_AUDIO_ID ~= "" and enterAudioId == DEDUP_AUDIO_ID
+end
+
 local function are_dedup_events_correlated(multiKillBecameRedName, multiKillStreak, redEnterStreak)
   if multiKillBecameRedName == false then
     return false
@@ -386,11 +391,24 @@ function AnnouncerQueue:_spawn_cue(active, audioId, volume, token)
   return false
 end
 
+function AnnouncerQueue:_retain_pending_after_start_failure(now, gapUntil)
+  if self.pending == nil then
+    return false
+  end
+  self.state = "gap"
+  self.gapUntil = gapUntil
+  if self.gapUntil < now then
+    self.gapUntil = now
+  end
+  return true
+end
+
 function AnnouncerQueue:_start_item(
   kind, scope, priority, multiKillCount, userId, itemVolume, duration,
   killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
 )
   local localId = self:_get_local_id()
+  local previousGapUntil = self.gapUntil
   local shouldStripSecondary5793 = false
   local strippedRedEnterKillStreak = nil
   if kind == "multi_kill"
@@ -415,6 +433,7 @@ function AnnouncerQueue:_start_item(
     kind, multiKillCount, itemVolume, shouldStripSecondary5793
   )
   if audio1 == nil then
+    self:_retain_pending_after_start_failure(now, previousGapUntil)
     return false, false
   end
   self.token = self.token + 1
@@ -451,7 +470,10 @@ function AnnouncerQueue:_start_item(
   active.spawning = false
   if active.unitCount == 0 and not active.hasFallback then
     self.active = nil
-    self.state = "idle"
+    if not self:_retain_pending_after_start_failure(now, previousGapUntil) then
+      self.state = "idle"
+      self.gapUntil = 0.0
+    end
     return false, false
   end
   active.playedDedupAudio = playedDedupAudio
@@ -934,7 +956,8 @@ function AnnouncerQueue:step(now)
         pKind, pScope, pPriority, pMultiKillCount, pUserId, pVolume, pDuration,
         pKillStreak, pBecameRedName, pPairedEpoch, pPairedStreak, now
       )
-      if hasAlt and not playedDedupAudio and now <= altExpiresAt then
+      local altConsumedByDedup = playedDedupAudio and is_red_enter_dedup_audio()
+      if hasAlt and not altConsumedByDedup and now <= altExpiresAt then
         if not started then
           started = self:_start_item(
             "red_name_enter", "room", altPriority, nil, altUserId, altVolume, altDuration,
