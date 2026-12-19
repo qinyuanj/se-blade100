@@ -3442,6 +3442,80 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     }), "迟到无编号 HUD DEAD@1.06 被水位忽略后，原始无时刻 B_State=DEAD 仍须取消 M2")
   end)
 
+  it("Announcer 已接受的当前无编号 HUD DEAD 须在证据边界立即按权威阵亡取消 M2，迟到旧 hit 不得抹除", function()
+    local function run_case(opts)
+      local fx = start_multi_kill_client()
+      if opts.rawState ~= nil then
+        fx.set_local_state(opts.rawState)
+      end
+      fx.at(1.00)
+      fx.emit_events({ { type = "player_respawn", userId = "local", serverTime = 1.01 } })
+      fx.at(1.02)
+      local beforeRoomS = #fx.units + 1
+      fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+      local roomS = new_2d_sound_units(fx.units, beforeRoomS)[1]
+      assert.are.equal("official://audio/5150", roomS._raw.props.SoundId)
+      fx.at(1.05)
+      fx.emit_kill(2)
+      fx.at(1.07)
+      local hudDead = { kind = "hud_stats", state = Config.PLAYER_STATE.DEAD, health = 0, maxHealth = 100 }
+      if not opts.untimedHud then
+        hudDead.serverTime = opts.hudTime or 1.08
+      end
+      local oldHit = { type = "player_hit", attackerId = "enemy", victimId = "local", lifeId = 10, serverTime = 0.99, damage = 20, x = 0, y = 2, z = 0 }
+      if opts.priorState ~= nil then
+        fx.emit_state(opts.priorState)
+      end
+      if opts.hitBeforeHud then
+        fx.emit_events({ oldHit })
+      end
+      if opts.hud ~= false then
+        fx.emit_state(hudDead)
+      end
+      if opts.frameAfterHud then
+        fx.at(1.085)
+      end
+      if opts.hitAfterHud then
+        fx.emit_events({ oldHit })
+      end
+      if opts.deathEvent then
+        fx.emit_events({ { type = "player_kill", killerId = "enemy", victimId = "local", serverTime = 1.08, x = 0, y = 2, z = 0 } })
+      end
+      fx.at(1.09)
+      assert.is_false(roomS._raw.destroyed, "本地 HUD 阵亡边界处理不得中断在播全房播报")
+      local beforeM2 = #fx.units + 1
+      roomS._raw.Ended:Fire()
+      fx.at(1.20)
+      local played = new_2d_sound_units(fx.units, beforeM2)
+      local m2Count = 0
+      for _, unit in ipairs(played) do
+        if unit._raw.props.SoundId == "official://audio/7531" then
+          m2Count = m2Count + 1
+        end
+      end
+      ClientInit.Destroy()
+      return m2Count
+    end
+
+    -- 核心复现：已接受的无编号 HUD DEAD 已在当前证据上按权威阵亡生效，下一帧前迟到旧编号 hit 不得把它抹掉
+    assert.are.equal(0, run_case({ hitAfterHud = true }),
+      "已接受的无编号 HUD DEAD@1.08 后下一帧前收到迟到旧 hit(life10@0.99) 不得恢复待播 M2")
+    -- 无 hit / 先 hit / 先帧对照均须取消 M2
+    assert.are.equal(0, run_case({}), "无 hit 对照：已接受的无编号 HUD DEAD@1.08 须取消 M2")
+    assert.are.equal(0, run_case({ hitBeforeHud = true }), "hit 先于 HUD 到达时仍须取消 M2")
+    assert.are.equal(0, run_case({ frameAfterHud = true, hitAfterHud = true }), "HUD 后先步进一帧再收 hit 仍须取消 M2")
+    -- 原始 ALIVE 权威优先（无论无 hit、后 hit 或先 hit，均不得由无编号 HUD DEAD 取消 M2）
+    assert.are.equal(1, run_case({ rawState = Config.PLAYER_STATE.ALIVE }), "原始 B_State=ALIVE 时不得由无编号 HUD DEAD 取消 M2")
+    assert.are.equal(1, run_case({ rawState = Config.PLAYER_STATE.ALIVE, hitAfterHud = true }), "原始 B_State=ALIVE 且后收旧 hit 时仍不得由无编号 HUD DEAD 取消 M2")
+    assert.are.equal(1, run_case({ rawState = Config.PLAYER_STATE.ALIVE, hitBeforeHud = true }), "原始 B_State=ALIVE 且先收旧 hit 时仍不得由无编号 HUD DEAD 取消 M2")
+    -- 旧档位 / 复活前 / 无时刻 HUD 负对照
+    assert.are.equal(1, run_case({ priorState = { kind = "hud_stats", state = Config.PLAYER_STATE.ALIVE, serverTime = 1.09, health = 100, maxHealth = 100 }, hitAfterHud = true }), "较早的无编号 DEAD@1.08 被 ALIVE@1.09 水位淘汰后不得取消 M2")
+    assert.are.equal(1, run_case({ hudTime = 1.00, hitAfterHud = true }), "早于复活时刻的无编号 DEAD@1.00 不得取消 M2")
+    assert.are.equal(1, run_case({ untimedHud = true, hitAfterHud = true }), "缺 serverTime 的无编号 DEAD 不得按接收时刻取消 M2")
+    -- 真实阵亡对照：无 HUD 时本地真阵亡事件照常取消 M2
+    assert.are.equal(0, run_case({ hud = false, deathEvent = true }), "真实本地阵亡事件须照常取消 M2")
+  end)
+
   it("Announcer 已缓存权威生命时，无编号复活重置 5793 去重并保留条件红名原 TTL 与淡出", function()
     -- 条件红名原 TTL 保留且归旧生命；新生命红名后首次观测 11 不冲掉新生命 5793 去重
     local fx = start_multi_kill_client()
