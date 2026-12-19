@@ -129,8 +129,8 @@ local FX_FORMATTERS = {
       return "击杀榜首悬赏！满血满刀 + " .. label, DURATION_BANNER, true, "悬赏"
     end
   end,
-  player_kill = function(ev, localId)
-    if ids_match(ev.killerId, localId) then
+  player_kill = function(ev, localId, sourceSuppressed)
+    if ids_match(ev.killerId, localId) and not sourceSuppressed then
       if ev.isMutualKill then
         return ev.msg or "同归于尽！击杀对手", DURATION_BANNER, true, "击杀"
       end
@@ -247,14 +247,14 @@ local FX_FORMATTERS = {
   end,
 }
 
-function SessionUiTips.format_fx_tip(ev, localId)
+function SessionUiTips.format_fx_tip(ev, localId, sourceSuppressed)
   if type(ev) ~= "table" then
     return nil, DURATION_NORMAL, false, nil, 0
   end
   local evType = ev.type
   local formatter = FX_FORMATTERS[evType]
   if formatter then
-    local msg, dur, isHighPrio, tagLabel = formatter(ev, localId)
+    local msg, dur, isHighPrio, tagLabel = formatter(ev, localId, sourceSuppressed)
     if msg ~= nil then
       return msg, dur, isHighPrio, tagLabel, resolve_banner_priority(evType, isHighPrio)
     end

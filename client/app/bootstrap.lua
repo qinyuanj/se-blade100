@@ -1,5 +1,7 @@
 local Config = require("common.kernel.api").Config
-local GmProtocol = require("common.protocol.api").GmProtocol
+local ProtocolApi = require("common.protocol.api")
+local GmProtocol = ProtocolApi.GmProtocol
+local PresentationRules = ProtocolApi.PresentationRules
 local UiLayout = require("client.ui_kit.api").UiLayout
 local WorldAdapter = require("client.world_fx.api").WorldAdapter
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
@@ -217,6 +219,9 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
       if localUserId ~= nil then
         hudView:SetLocalUserId(localUserId)
       end
+      if actions.eventGate ~= nil and hudView.SetEventGate then
+        hudView:SetEventGate(actions.eventGate)
+      end
     end)
 
     mount_panel_view(s, respawnView, function()
@@ -394,8 +399,8 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     },
     rawShowTips = rawShowTips,
     show_white_tip = present_white_tip,
-    push_fx_event = function(ev, localId, now)
-      safe_view_call("HudView", hudView.PushFxEvent, hudView, ev, localId, now)
+    push_fx_event = function(ev, localId, now, decided, sourceSuppressed)
+      safe_view_call("HudView", hudView.PushFxEvent, hudView, ev, localId, now, decided, sourceSuppressed)
     end,
     sync_viewport_relayout = sync_viewport_relayout,
     get_viewport_layout = function()
@@ -500,8 +505,9 @@ local function mount_session(opts)
   local disableFn = opts.disableCoreGui or make_disable_core_gui_fn(e)
   disable_native_actions(disableFn, e, isCustomDisable)
 
+  local fxEventGate = PresentationRules.new_event_gate()
   local ownsClientHost = (opts.clientHost == nil)
-  local clientHost = opts.clientHost or WorldAdapter.new(e, isStudio, treeServices, spoke)
+  local clientHost = opts.clientHost or WorldAdapter.new(e, isStudio, treeServices, spoke, fxEventGate)
   if ownsClientHost then
     ownedClientHostRef = clientHost
   end
@@ -539,31 +545,63 @@ local function mount_session(opts)
     elseif has_fx_port(clientHost) then
       fxHost = clientHost
     elseif e and e.game then
-      local fxAdapter = WorldAdapter.new(e, isStudio, treeServices, spoke)
+      local fxAdapter = WorldAdapter.new(e, isStudio, treeServices, spoke, fxEventGate)
       fxHost = fxAdapter
       ownedFxHostRef = fxAdapter
     end
   end
   local fxPlayer = nil
   if fxHost then
-    fxPlayer = FxPlayer.new(fxHost)
+    fxPlayer = FxPlayer.new(fxHost, fxEventGate)
     fxPlayerRef = fxPlayer
   end
 
   local renderer = nil
   local hud = nil
 
-  local function dispatch_combat_fx(ev, now)
+  local function ids_match(a, b)
+    if a == nil or b == nil then
+      return false
+    end
+    return a == b or tostring(a) == tostring(b)
+  end
+
+  local function read_player_attrs(uid, localId)
+    if uid == nil then
+      return nil
+    end
+    local attrs = worldPort and worldPort.get_player_attrs and worldPort.get_player_attrs(uid) or nil
+    if not attrs and ids_match(uid, localId) then
+      attrs = read_local_attrs()
+    end
+    return attrs
+  end
+
+  local cueFlags = {}
+  local function dispatch_combat_fx(ev, localId, now)
     if sessionDisposed then
       return
     end
-    local t = (type(now) == "number") and now or read_server_time()
+    local t = now or read_server_time() or 0.0
+    local uid = PresentationRules.cue_target(ev)
+    local attrs = read_player_attrs(uid, localId)
+    if not fxEventGate.record(ev, t, attrs) then
+      return
+    end
+    local flags = fxEventGate.resolve_state_flags(uid, attrs, t, cueFlags)
+    if PresentationRules.is_cue_blocked(ev.type, flags) then
+      return
+    end
+    local srcUid = PresentationRules.cue_source(ev)
+    local srcAttrs = read_player_attrs(srcUid, localId)
+    local sourceSuppressed = fxEventGate.is_source_stale(ev, srcAttrs)
     if renderer then
-      renderer:on_combat_fx(ev, t)
+      renderer:on_combat_fx(ev, t, true, sourceSuppressed)
     end
     if fxPlayer then
-      fxPlayer:handle_event(ev)
+      fxPlayer:handle_event(ev, t, true, sourceSuppressed)
     end
+    return t, true, sourceSuppressed
   end
 
   local useItemFn = function(dir)
@@ -590,11 +628,12 @@ local function mount_session(opts)
   hud = HudController.new({
     dock = hudStoreDock,
     localUserId = initialLocalUserId,
+    eventGate = fxEventGate,
     send_intent = sendIntentFn,
     on_fx = function(ev, localId, now)
-      dispatch_combat_fx(ev, now)
-      if panels then
-        panels.push_fx_event(ev, localId, now)
+      local eventTime, decided, sourceSuppressed = dispatch_combat_fx(ev, localId, now)
+      if eventTime ~= nil and panels then
+        panels.push_fx_event(ev, localId, eventTime, decided, sourceSuppressed)
       end
     end,
     on_command = function(cmd)
@@ -626,10 +665,12 @@ local function mount_session(opts)
         hud:set_leaderboard_open(isOpen == true)
       end,
       readServerTime = read_server_time,
+      eventGate = fxEventGate,
     })
   end
 
   renderer = BladeRenderer.new(clientHost, {
+    eventGate = fxEventGate,
     hitboxDebug = opts.hitboxDebug == true,
   })
   local leaderTracker = LeaderTracker.new(clientHost)
@@ -711,10 +752,20 @@ local function mount_session(opts)
 
   local function dispatch_state_message(payload)
     sync_local_user_id()
+    local serverNow = read_server_time()
+    if type(payload) == "table" and payload.kind == "hud_stats" then
+      local localUid = read_local_user_id() or (hud and hud.signals and hud.signals.localUserId and hud.signals.localUserId:now())
+      if localUid ~= nil and not fxEventGate.observe_hud(localUid, payload) then
+        return
+      end
+      if fxPlayer and fxPlayer.sweep_active_effects then
+        fxPlayer:sweep_active_effects(serverNow)
+      end
+    end
     if panels then
-      hud:on_state_message(payload, read_local_attrs(), read_server_time())
+      hud:on_state_message(payload, read_local_attrs(), serverNow)
     else
-      hud:on_state_message(payload)
+      hud:on_state_message(payload, nil, serverNow)
     end
   end
 

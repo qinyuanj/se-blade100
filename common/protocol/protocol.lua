@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
+local PresentationRules = require("common.protocol.presentation_rules")
 
 local Protocol = {}
 
@@ -99,6 +100,7 @@ function Protocol.pack_player_attrs(playerState)
     [ATTRS.HELD_ITEM] = playerState.heldItem or "",
     [ATTRS.IS_LEADER] = playerState.isLeader == true,
     [ATTRS.STATE] = playerState.state or Config.PLAYER_STATE.ALIVE,
+    [ATTRS.LIFE_ID] = playerState.lifeId or 0,
     [ATTRS.REFORGE_END] = playerState.reforgeEnd or 0.0,
     [ATTRS.KILL_STREAK] = playerState.killStreak or 0,
     [ATTRS.IS_RED_NAME] = playerState.isRedName == true,
@@ -149,36 +151,12 @@ local FRESNEL_MODE_MAP = {
 local SLOW_FRESNEL_MIN_SCALE = 0.72
 local SLOW_FRESNEL_MIN_INTENSITY = 40
 
-function Protocol.resolve_fresnel_mode(isLeader, isInvulnerable, isStunned, isSlowed, isRedName, isProtected, isSpeedBoosted)
-  if isInvulnerable then
-    return "shield"
-  end
-  if isProtected then
-    return "protected"
-  end
-  if isStunned then
-    return "stun"
-  end
-  if isSlowed then
-    return "slow"
-  end
-  if isSpeedBoosted then
-    return "speed_boost"
-  end
-  if isRedName then
-    return "red_name"
-  end
-  if isLeader then
-    return "leader"
-  end
-  return "none"
-end
-
-function Protocol.compose_fresnel_mode(baseMode, isHitFlashActive)
-  if isHitFlashActive == true then
-    return "hit_flash"
-  end
-  return baseMode or "none"
+function Protocol.resolve_fresnel_mode(
+  isLeader, isInvulnerable, isStunned, isSlowed, isRedName, isProtected, isSpeedBoosted, isHitFlashActive, isDead
+)
+  return PresentationRules.resolve_fresnel_from_booleans(
+    isLeader, isInvulnerable, isStunned, isSlowed, isRedName, isProtected, isSpeedBoosted, isHitFlashActive, isDead
+  )
 end
 
 function Protocol.fresnel_spec(mode)
@@ -597,6 +575,8 @@ function Protocol.build_hud_payload(playerState, now)
 
   return {
     kind = "hud_stats",
+    serverTime = tNow,
+    lifeId = playerState.lifeId or 0,
     state = state,
     bladeLevel = s.bladeLevel,
     bladeMaxDur = s.bladeMaxDur,
