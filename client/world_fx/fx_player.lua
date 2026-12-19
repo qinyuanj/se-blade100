@@ -208,8 +208,8 @@ function FxPlayer:_get_player_attrs(userId)
   return nil
 end
 
-function FxPlayer:_find_batch_local_promotion_life(ev, localId, gateLife)
-  if not self._inEventBatch or gateLife == nil or localId == nil then
+function FxPlayer:_find_batch_local_promotion_life(ev, localId, knownLife)
+  if not self._inEventBatch or knownLife == nil or localId == nil then
     return nil
   end
   local events = self._batchEvents
@@ -246,11 +246,7 @@ function FxPlayer:_find_batch_local_promotion_life(ev, localId, gateLife)
       then
         local candStreak = type(cand.killStreak) == "number" and cand.killStreak or nil
         if enterStreak == nil or candStreak == enterStreak then
-          local candLife = to_positive_life(cand.killerLifeId)
-          if candLife ~= nil and candLife > gateLife then
-            return candLife
-          end
-          return nil
+          return to_positive_life(cand.killerLifeId)
         end
       end
     end
@@ -263,18 +259,29 @@ function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent)
   local readAttrs = self._world.get_local_char_attrs
   local attrs = readAttrs and readAttrs() or self:_get_player_attrs(uid)
   local flags = self._eventGate.resolve_state_flags(uid, attrs, now, self._flagScratch)
-  local lifeId = self._eventGate.get_life(uid)
+  local gateLife = self._eventGate.get_life(uid)
+  local lifeId = gateLife
+  local staleLocalOrigin = false
   if syncMode == nil and batchEvent ~= nil then
-    local promoLife = self:_find_batch_local_promotion_life(batchEvent, uid, lifeId)
+    local knownLife = gateLife
+    local obsLife = self._announcer.observedLifeId
+    if obsLife ~= nil and (knownLife == nil or obsLife > knownLife) then
+      knownLife = obsLife
+    end
+    local promoLife = self:_find_batch_local_promotion_life(batchEvent, uid, knownLife)
     if promoLife ~= nil then
-      lifeId = promoLife
+      if promoLife > knownLife then
+        lifeId = promoLife
+      elseif promoLife < knownLife then
+        staleLocalOrigin = true
+      end
     end
   end
   if self._announcer:sync_local_life(lifeId, now, syncMode) then
     self._batchRedPromotionActive = false
     self._batchRedPromotionStreak = nil
   end
-  return flags.dead, flags.lifeId
+  return flags.dead, flags.lifeId, staleLocalOrigin
 end
 
 function FxPlayer:_purge_followed_fx_in_pool(pool, targetUserId, triggerFlags)
@@ -1610,8 +1617,8 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   end
 
   if kind == "red_name_enter" or kind == "red_name_shutdown" then
-    self:_sync_announcer_life(now, nil, kind == "red_name_enter" and ev or nil)
-    self._announcer:enqueue_room(kind, ev, now)
+    local _, _, staleLocalOrigin = self:_sync_announcer_life(now, nil, kind == "red_name_enter" and ev or nil)
+    self._announcer:enqueue_room(kind, ev, now, staleLocalOrigin)
   end
 end
 
