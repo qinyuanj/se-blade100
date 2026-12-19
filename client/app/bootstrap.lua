@@ -791,7 +791,7 @@ local function mount_session(opts)
       function(payload)
         sync_local_user_id()
         if fxPlayer then
-          fxPlayer:begin_event_batch()
+          fxPlayer:begin_event_batch(type(payload) == "table" and payload.events or nil)
         end
         local ok, err = pcall(hud.on_fx_message, hud, payload, read_server_time())
         if fxPlayer then

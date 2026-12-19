@@ -67,6 +67,12 @@ local cue_target = PresentationRules.cue_target
 local cue_source = PresentationRules.cue_source
 
 local new_event_gate = PresentationRules.new_event_gate
+local function to_positive_life(v)
+  if type(v) == "number" and v > 0 and v == v and v < math.huge then
+    return v
+  end
+  return nil
+end
 local DEAD_PURGE_FLAGS = { known = true, alive = false, dead = true }
 local INVULNERABLE_PURGE_FLAGS = { known = true, alive = true, dead = false, invulnerable = true }
 
@@ -160,6 +166,8 @@ function FxPlayer.new(worldFx, eventGate)
   self.lastShakeTriggerAt = -1e9
   self.lastShakeKind = nil
   self._inEventBatch = false
+  self._batchEvents = nil
+  self._batchScanFrom = 1
   self._batchRedPromotionActive = false
   self._batchRedPromotionStreak = nil
   self._flagScratch = {}
@@ -200,13 +208,70 @@ function FxPlayer:_get_player_attrs(userId)
   return nil
 end
 
-function FxPlayer:_sync_announcer_life(now, isRespawn)
+function FxPlayer:_find_batch_local_promotion_life(ev, localId, gateLife)
+  if not self._inEventBatch or gateLife == nil or localId == nil then
+    return nil
+  end
+  local events = self._batchEvents
+  if events == nil or type(ev) ~= "table" or ev.type ~= "red_name_enter" or ev.userId ~= localId then
+    return nil
+  end
+  local startIdx = nil
+  local count = #events
+  for i = self._batchScanFrom, count do
+    if events[i] == ev then
+      startIdx = i
+      self._batchScanFrom = i + 1
+      break
+    end
+  end
+  if startIdx == nil then
+    return nil
+  end
+  local enterStreak = type(ev.killStreak) == "number" and ev.killStreak or nil
+  for j = startIdx + 1, count do
+    local cand = events[j]
+    if type(cand) == "table" then
+      local ctype = cand.type
+      if (ctype == "player_respawn" and cand.userId == localId)
+        or (ctype == "red_name_enter" and cand.userId == localId)
+        or (ctype == "player_kill" and cand.victimId == localId)
+      then
+        break
+      end
+      if ctype == "player_kill"
+        and cand.killerId == localId
+        and cand.becameRedName == true
+        and cand.isMutualKill ~= true
+      then
+        local candStreak = type(cand.killStreak) == "number" and cand.killStreak or nil
+        if enterStreak == nil or candStreak == enterStreak then
+          local candLife = to_positive_life(cand.killerLifeId)
+          if candLife ~= nil and candLife > gateLife then
+            return candLife
+          end
+          return nil
+        end
+      end
+    end
+  end
+  return nil
+end
+
+function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent)
   local uid = self:_get_local_id()
   local readAttrs = self._world.get_local_char_attrs
   local attrs = readAttrs and readAttrs() or self:_get_player_attrs(uid)
   local flags = self._eventGate.resolve_state_flags(uid, attrs, now, self._flagScratch)
+  local lifeId = self._eventGate.get_life(uid)
+  if syncMode == nil and batchEvent ~= nil then
+    local promoLife = self:_find_batch_local_promotion_life(batchEvent, uid, lifeId)
+    if promoLife ~= nil then
+      lifeId = promoLife
+    end
+  end
   -- 仅在确认属性来自旧生命时，才忽略属性中的阵亡状态。
-  if self._announcer:sync_local_life(self._eventGate.get_life(uid), now, isRespawn) then
+  if self._announcer:sync_local_life(lifeId, now, syncMode) then
     self._batchRedPromotionActive = false
     self._batchRedPromotionStreak = nil
   end
@@ -1377,14 +1442,18 @@ end
 
 
 
-function FxPlayer:begin_event_batch()
+function FxPlayer:begin_event_batch(events)
   self._inEventBatch = true
+  self._batchEvents = type(events) == "table" and events or nil
+  self._batchScanFrom = 1
   self._batchRedPromotionActive = false
   self._batchRedPromotionStreak = nil
 end
 
 function FxPlayer:end_event_batch()
   self._inEventBatch = false
+  self._batchEvents = nil
+  self._batchScanFrom = 1
   self._batchRedPromotionActive = false
   self._batchRedPromotionStreak = nil
 end
@@ -1441,7 +1510,8 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   if kind == "player_respawn" then
     local localId = self:_get_local_id()
     if localId ~= nil and ev.userId == localId then
-      self:_sync_announcer_life(now, true)
+      local syncMode = to_positive_life(ev.lifeId) ~= nil and "respawn_numbered" or "respawn_lifeless"
+      self:_sync_announcer_life(now, syncMode)
     end
     return
   end
@@ -1540,7 +1610,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   end
 
   if kind == "red_name_enter" or kind == "red_name_shutdown" then
-    self:_sync_announcer_life(now)
+    self:_sync_announcer_life(now, nil, kind == "red_name_enter" and ev or nil)
     self._announcer:enqueue_room(kind, ev, now)
   end
 end
@@ -1603,6 +1673,8 @@ function FxPlayer:destroy()
   self.lastShakeTriggerAt = -1e9
   self.lastShakeKind = nil
   self._inEventBatch = false
+  self._batchEvents = nil
+  self._batchScanFrom = 1
   self._batchRedPromotionActive = false
   self._batchRedPromotionStreak = nil
   if self._ownsEventGate then

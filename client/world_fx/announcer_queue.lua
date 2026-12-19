@@ -172,6 +172,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.releasing = {}
   self.gapUntil = 0.0
   self.observedLifeId = nil
+  self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
@@ -247,18 +248,32 @@ function AnnouncerQueue:_is_within_dedup_window(completedAt, now)
   return now < completedAt + get_announcer_cfg().dedupWindowSec - 1e-9
 end
 
-function AnnouncerQueue:sync_local_life(lifeId, now, isRespawn)
+function AnnouncerQueue:sync_local_life(lifeId, now, syncMode)
+  local isNumberedRespawn = (syncMode == "respawn_numbered")
+  local isLifelessRespawn = (syncMode == "respawn_lifeless")
   if lifeId ~= nil then
     local previousLifeId = self.observedLifeId
     if previousLifeId ~= nil and lifeId <= previousLifeId then
-      return false
+      if not isLifelessRespawn then
+        return false
+      end
+      self.awaitingPostRespawnLifeId = true
+    else
+      self.observedLifeId = lifeId
+      if isLifelessRespawn then
+        self.awaitingPostRespawnLifeId = (previousLifeId == nil)
+      else
+        local awaiting = self.awaitingPostRespawnLifeId
+        self.awaitingPostRespawnLifeId = false
+        -- 首次获知生命编号或无编号复活后首次观测新编号不重复重置，带编号复活除外。
+        if not isNumberedRespawn and (previousLifeId == nil or awaiting) then
+          return false
+        end
+      end
     end
-    self.observedLifeId = lifeId
-    -- 首次获知当前生命不是生命切换，除非收到了复活事件。
-    if previousLifeId == nil and not isRespawn then
-      return false
-    end
-  elseif not isRespawn then
+  elseif isLifelessRespawn then
+    self.awaitingPostRespawnLifeId = true
+  else
     return false
   end
   self:cancel_local_pending(now)
@@ -1117,6 +1132,7 @@ function AnnouncerQueue:destroy()
   self.state = "idle"
   self.gapUntil = 0.0
   self.observedLifeId = nil
+  self.awaitingPostRespawnLifeId = false
   self.localLifeEpoch = 0
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
