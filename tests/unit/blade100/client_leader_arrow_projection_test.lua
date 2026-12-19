@@ -82,6 +82,9 @@ local function make_projection_env(opts)
   local vpH = opts.vpH or drH
   local convertMode = opts.convertMode or "engine"
   local convertCalls = 0
+  local deviceResolutionCalls = 0
+  local viewportSizeReads = 0
+  local worldToScreenCalls = 0
   local screenPt = { x = vpW * 0.85, y = vpH * 0.25, z = 12.0 }
 
   local byName = {}
@@ -111,7 +114,10 @@ local function make_projection_env(opts)
   }
   local euiManager = {
     GetRootNode = function() return rootNode end,
-    GetDeviceResolution = function() return { x = drW, y = drH } end,
+    GetDeviceResolution = function()
+      deviceResolutionCalls = deviceResolutionCalls + 1
+      return { x = drW, y = drH }
+    end,
   }
   local localPlayer = {
     UserId = "p1",
@@ -122,11 +128,13 @@ local function make_projection_env(opts)
 
   local cameraService = setmetatable({
     WorldToScreenPoint = function()
+      worldToScreenCalls = worldToScreenCalls + 1
       return { x = screenPt.x, y = screenPt.y, z = screenPt.z }, true
     end,
   }, {
     __index = function(_, key)
       if key == "ViewportSize" then
+        viewportSizeReads = viewportSizeReads + 1
         return { x = vpW, y = vpH }
       end
       return nil
@@ -210,6 +218,14 @@ local function make_projection_env(opts)
     byName = byName,
     frameSignal = frameSignal,
     getConvertCalls = function() return convertCalls end,
+    getDeviceResolutionCalls = function() return deviceResolutionCalls end,
+    getViewportSizeReads = function() return viewportSizeReads end,
+    getWorldToScreenCalls = function() return worldToScreenCalls end,
+    resetCounts = function()
+      deviceResolutionCalls = 0
+      viewportSizeReads = 0
+      worldToScreenCalls = 0
+    end,
     setScreenPoint = function(sx, sy, sz)
       screenPt.x, screenPt.y, screenPt.z = sx, sy, sz
     end,
@@ -439,5 +455,24 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
     fx.frameSignal:Fire()
     assert.is_true(arrow.Position.x <= 1280)
     assert_arrow_and_dist_safe(arrow, distBg, UiLayout.Compute(1280, 720), "dyn_back_720p")
+  end)
+
+  it("Issue #188 同帧活跃世界锚定伤害飘字与榜首投影共享一次设备分辨率与视口尺寸查询", function()
+    local fx = make_projection_env({ drW = 2402, drH = 1080, vpW = 1254, vpH = 564 })
+    local rt = ClientInit.start({ env = fx.env })
+    fx.resetCounts()
+    fx.frameSignal:Fire()
+    assert.are.equal(1, fx.getDeviceResolutionCalls())
+    assert.are.equal(1, fx.getViewportSizeReads())
+
+    rt.views.hud:PushFxEvent({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+    }, "p1", 10.0)
+    fx.resetCounts()
+    fx.frameSignal:Fire()
+    assert.are.equal(1, fx.getDeviceResolutionCalls(), "同帧飘字与榜首投影共用一次设备分辨率查询")
+    assert.are.equal(1, fx.getViewportSizeReads(), "同帧飘字与榜首投影共用一次视口尺寸查询")
+    assert.is_true(fx.getWorldToScreenCalls() >= 2, "活跃飘字与榜首各投影一次")
   end)
 end)

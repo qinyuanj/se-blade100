@@ -155,11 +155,15 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     end
   end
 
-  local function sync_viewport_relayout()
+  local function sync_viewport_relayout(frameUiW, frameUiH)
     if not is_panel_alive() then
       return false
     end
-    local nw, nh = poll_viewport_size(e)
+    -- 帧首世界投影快照已统一读取设备分辨率，本帧布局同步直接复用，避免重复查询。
+    local nw, nh = frameUiW, frameUiH
+    if not nw or not nh then
+      nw, nh = poll_viewport_size(e)
+    end
     if not nw or not nh then
       return false
     end
@@ -459,8 +463,8 @@ local function has_fx_port(host)
     or fx.shake_camera ~= nil
 end
 
-local function step_panel_frame_batch(panels, hud, now, dt, attrs, uid)
-  panels.sync_viewport_relayout()
+local function step_panel_frame_batch(panels, hud, now, dt, attrs, uid, frameUiW, frameUiH)
+  panels.sync_viewport_relayout(frameUiW, frameUiH)
   hud:step_frame(now, dt, attrs, uid)
   panels.step_hud_view(now, dt)
 end
@@ -821,8 +825,9 @@ local function mount_session(opts)
   local bindFn = opts.bindFrameUpdate or make_bind_frame_update_fn(e)
   local frameConn = bindFn(function()
     local now = read_server_time()
+    local frameUiW, frameUiH = nil, nil
     if worldPort and type(worldPort.begin_ui_projection_frame) == "function" then
-      worldPort.begin_ui_projection_frame()
+      frameUiW, frameUiH = worldPort.begin_ui_projection_frame()
     end
     if fxPlayer and type(now) == "number" then
       fxPlayer:begin_frame(now)
@@ -843,7 +848,9 @@ local function mount_session(opts)
         now,
         dt,
         read_local_attrs(),
-        read_local_user_id()
+        read_local_user_id(),
+        frameUiW,
+        frameUiH
       )
       local arrowSpec = leaderTracker:compute(
         hud.signals.leaderState:now(),

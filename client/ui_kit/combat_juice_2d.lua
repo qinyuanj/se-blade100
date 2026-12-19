@@ -667,24 +667,51 @@ function CombatJuice2D:Relayout(newLayout)
         set_size(cache, "fctSize_" .. i, node, fctW, fctH, api)
       end
       if slot.active then
-        slot.baseX = slot.baseX * rx
-        slot.baseY = slot.baseY * ry
-        slot.driftX = slot.driftX * rx
-        slot.riseY = slot.riseY * ry
-        if node then
-          local dur = slot.duration
-          local refNow = is_finite_number(tNow) and tNow or slot.spawnTime
-          local progress = (dur > 0) and ((refNow - slot.spawnTime) / dur) or 0
-          if progress < 0 then
-            progress = 0
-          elseif progress > 1 then
-            progress = 1
+        local dur = slot.duration
+        local refNow = is_finite_number(tNow) and tNow or slot.spawnTime
+        local progress = (dur > 0) and ((refNow - slot.spawnTime) / dur) or 0
+        if progress < 0 then
+          progress = 0
+        elseif progress > 1 then
+          progress = 1
+        end
+        local inv = 1.0 - progress
+        local easeOut = 1.0 - inv * inv
+        if slot.worldAnchored then
+          -- 世界锚定飘字不能乘 rx/ry 缩放投影坐标：按新 scale 重算散射、漂移与上浮并立即重投影。
+          local offX = FCT_OFFSET_X[slot.anchorOffsetIdx] * newScale
+          local offY = FCT_OFFSET_Y[slot.anchorOffsetIdx] * newScale
+          slot.driftX = offX * 0.25
+          slot.riseY = FCT_RISE_PIXELS * newScale
+          local ux, uy, hasPoint, visible = project_world_point(self._projectWorldToUi, slot.worldX, slot.worldY, slot.worldZ)
+          if hasPoint then
+            slot.baseX = ux + offX
+            slot.baseY = uy + offY
+            if visible then
+              if node then
+                local curX = ux + offX + slot.driftX * progress
+                local curY = uy + offY + slot.riseY * easeOut
+                set_position(cache, slot.posKey, node, curX, curY, api, 0.5)
+                set_visible(cache, slot.visKey, node, true)
+              end
+            elseif node then
+              set_visible(cache, slot.visKey, node, false)
+            end
+          elseif node then
+            set_visible(cache, slot.visKey, node, false)
           end
-          local inv = 1.0 - progress
-          local easeOut = 1.0 - inv * inv
-          local curX = slot.baseX + slot.driftX * progress
-          local curY = slot.baseY + slot.riseY * easeOut
-          set_position(cache, slot.posKey, node, curX, curY, api, 0.5)
+        else
+          slot.baseX = slot.baseX * rx
+          slot.baseY = slot.baseY * ry
+          slot.driftX = slot.driftX * rx
+          slot.riseY = slot.riseY * ry
+          if node then
+            local curX = slot.baseX + slot.driftX * progress
+            local curY = slot.baseY + slot.riseY * easeOut
+            set_position(cache, slot.posKey, node, curX, curY, api, 0.5)
+          end
+        end
+        if node then
           set_font_size(cache, slot.fontSizeKey, node, scale_font(slot.baseFontSize or 26, newScale))
         end
       else

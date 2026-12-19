@@ -336,3 +336,136 @@ describe("CombatJuice2D", function()
     assert.is_false(node.Visible)
   end)
 end)
+
+describe("Issue #188 多画幅、运行期改分辨率与每帧一次分辨率查询", function()
+  it("空闲帧零投影；N 个活跃世界锚定槽位每帧严格 N 次投影且不扫描空闲槽位", function()
+    local nodes = make_minimal_nodes(6)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return x * 2.0, y * 3.0, 10.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:step(1.0, 0.1)
+    assert.are.equal(0, #calls, "无活跃世界锚定飘字时每帧投影调用次数为 0")
+
+    for i = 1, 2 do
+      juice:push_fx_event({
+        type = "player_hit", attackerId = "p1", victimId = "e2",
+        damage = 12, maxHealth = 500, x = 20.0 + i, y = 3.0, z = -8.0,
+      }, "p1", 1.0)
+    end
+    assert.are.equal(2, #calls, "出生当帧每个世界锚定飘字各投影一次")
+
+    juice:step(1.05, 0.05)
+    assert.are.equal(4, #calls, "2 个活跃槽位每帧恰好 2 次投影，不扫描其余 4 个空闲槽位")
+
+    juice:step(1.1, 0.05)
+    assert.are.equal(6, #calls, "仍为 2 个活跃槽位")
+
+    juice:step(1.75, 0.65)
+    assert.are.equal(6, #calls, "到期帧不投影")
+    juice:step(1.9, 0.15)
+    assert.are.equal(6, #calls, "全部空闲后投影为 0")
+  end)
+
+  it("快速转镜头：同一帧 step 立即用新投影坐标重算世界锚定飘字位置", function()
+    local nodes = make_minimal_nodes(2)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local state = { ux = 100.0, uy = 200.0 }
+    local projector = make_projection_recorder(function(_x, _y, _z)
+      return state.ux, state.uy, 10.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p1", victimId = "e2",
+      damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+    }, "p1", 1.0)
+    local node = nodes.fctLabels[1]
+    assert.is_near(100.0, node.Position.x, 1e-6)
+
+    state.ux, state.uy = 500.0, 600.0
+    juice:step(1.05, 0.05)
+    local p = 0.05 / 0.75
+    local eased = 1.0 - (1.0 - p) * (1.0 - p)
+    assert.is_near(500.0, node.Position.x, 1e-6)
+    assert.is_near(600.0 + 76.0 * eased, node.Position.y, 1e-6)
+  end)
+
+  it("运行期 Relayout：世界锚定飘字按新 scale 重算散射、driftX、riseY、字号与节点尺寸并立即重投影", function()
+    local UiLayout = require("client.ui_kit.api").UiLayout
+    local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
+    local OFFSET2_X = -54
+    local OFFSET2_Y = 14
+    local RISE_PIXELS = 76.0
+    local nodes = make_minimal_nodes(4)
+    local layout1 = UiLayout.Compute(1920, 1080)
+    local layout2 = UiLayout.Compute(1280, 720)
+    local state = { ox = 100.0, oy = 200.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return state.ox + x, state.oy + y, 10.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout1, localUserId = "p1", projectWorldToUi = projector })
+    for _ = 1, 2 do
+      juice:push_fx_event({
+        type = "player_hit", attackerId = "p1", victimId = "e2",
+        damage = 12, maxHealth = 500, x = 20.0, y = 3.0, z = -8.0,
+      }, "p1", 1.0)
+    end
+    juice:step(1.15, 0.15)
+
+    local node = nodes.fctLabels[2]
+    local s1 = layout1.scale
+    local p = 0.15 / 0.75
+    local inv = 1.0 - p
+    local ease = 1.0 - inv * inv
+    assert.is_near(state.ox + 20.0 + OFFSET2_X * s1 + OFFSET2_X * s1 * 0.25 * p, node.Position.x, 1e-6)
+    assert.is_near(state.oy + 4.8 + OFFSET2_Y * s1 + RISE_PIXELS * s1 * ease, node.Position.y, 1e-6)
+    local oldFontSize = node.FontSize
+
+    state.ox, state.oy = 1000.0, 500.0
+    local callsBeforeRelayout = #calls
+    juice:Relayout(layout2)
+
+    local s2 = layout2.scale
+    assert.is_true(s2 < s1, "1280x720 的 scale 应小于 1920x1080")
+    assert.is_near(state.ox + 20.0 + OFFSET2_X * s2 + OFFSET2_X * s2 * 0.25 * p, node.Position.x, 1e-6,
+      "散射与 driftX 按新 scale 重算并叠加新投影")
+    assert.is_near(state.oy + 4.8 + OFFSET2_Y * s2 + RISE_PIXELS * s2 * ease, node.Position.y, 1e-6,
+      "上升距离按新 scale 重算")
+    assert.is_true(node.FontSize < oldFontSize)
+    assert.are.equal(EuiPrimitives.scaled_font(26, s2), node.FontSize)
+    assert.is_near(math.floor(240 * s2 + 0.5), node.Size.x, 1e-6)
+    assert.is_near(math.max(24, math.floor(48 * s2 + 0.5)), node.Size.y, 1e-6)
+    assert.is_true(#calls > callsBeforeRelayout, "Relayout 当帧立即重投影")
+
+    local p2 = 0.30 / 0.75
+    local inv2 = 1.0 - p2
+    local ease2 = 1.0 - inv2 * inv2
+    juice:step(1.3, 0.15)
+    assert.is_near(state.ox + 20.0 + OFFSET2_X * s2 + OFFSET2_X * s2 * 0.25 * p2, node.Position.x, 1e-6)
+    assert.is_near(state.oy + 4.8 + OFFSET2_Y * s2 + RISE_PIXELS * s2 * ease2, node.Position.y, 1e-6)
+  end)
+
+  it("混合池 Relayout：纯屏幕锚定飘字仍按 rx/ry 平滑重映射，不被世界锚定分支串扰", function()
+    local UiLayout = require("client.ui_kit.api").UiLayout
+    local nodes = make_minimal_nodes(4)
+    local layout1 = UiLayout.Compute(1920, 1080)
+    local layout2 = UiLayout.Compute(1280, 720)
+    local projector = make_projection_recorder(function(x, y, _z)
+      return x * 2.0, y * 2.0, 10.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout1, localUserId = "p1", projectWorldToUi = projector })
+    juice:push_fx_event({
+      type = "player_hit", attackerId = "p9", victimId = "p1",
+      damage = 20, maxHealth = 100, hitDirX = -1, hitDirZ = 0,
+    }, "p1", 1.0)
+    juice:step(1.15, 0.15)
+    local node = nodes.fctLabels[1]
+    local oldX, oldY = node.Position.x, node.Position.y
+    juice:Relayout(layout2)
+    assert.is_true(node.Visible)
+    assert.is_near(oldX * (1280 / 1920), node.Position.x, 1.5)
+    assert.is_near(oldY * (720 / 1080), node.Position.y, 1.5)
+  end)
+end)
