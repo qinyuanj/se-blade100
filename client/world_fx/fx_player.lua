@@ -56,7 +56,9 @@ local TRAUMA_GAIN = JUICE.TRAUMA_GAIN or {}
 local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y
 local ATTR_STATE = Config.ATTRS.STATE
 local ATTR_LIFE_ID = Config.ATTRS.LIFE_ID
+local STATE_ALIVE = Config.PLAYER_STATE.ALIVE
 local STATE_DEAD = Config.PLAYER_STATE.DEAD
+local STATE_RESPAWNING = Config.PLAYER_STATE.RESPAWNING
 local TELEPORT_ITEM_ID = Config.HELD_ITEM.TELEPORT
 local SNOWBALL_ITEM_ID = Config.HELD_ITEM.SNOWBALL
 local FLASHBANG_ITEM_ID = Config.HELD_ITEM.FLASHBANG
@@ -335,6 +337,18 @@ function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent, respawnServerT
   return localDead, localDeadLifeId, staleLocalOrigin
 end
 
+local function has_authoritative_raw_non_dead(attrs, announcer)
+  if type(attrs) ~= "table" then
+    return false
+  end
+  local rawState = attrs[ATTR_STATE]
+  if rawState ~= STATE_ALIVE and rawState ~= STATE_RESPAWNING then
+    return false
+  end
+  local attrLife = to_positive_life(attrs[ATTR_LIFE_ID])
+  return attrLife == nil or not announcer:is_stale_local_life(attrLife)
+end
+
 function FxPlayer:observe_local_hud_stats(payload, now, hudAccepted)
   if type(payload) ~= "table" then
     return
@@ -369,21 +383,32 @@ function FxPlayer:observe_local_hud_stats(payload, now, hudAccepted)
     announcer:record_local_hud_sample(sampledAt)
   end
 
-  if announcer.observedLifeId ~= nil or announcer.lastRespawnServerTime == nil then
-    return
-  end
   local localId = self:_get_local_id()
   if localId == nil then
     return
   end
   local gateLife = self._eventGate.get_life(localId)
+  local readAttrs = self._world.get_local_char_attrs
+  local attrs = readAttrs and readAttrs() or self:_get_player_attrs(localId)
+  local attrLife = type(attrs) == "table" and to_positive_life(attrs[ATTR_LIFE_ID]) or nil
+  -- 已接受的无编号 HUD DEAD 在当前无门控/原始生命且原始状态非 ALIVE/RESPAWNING 时即构成权威投影，须在证据边界立即结算，避免帧前旧事件清掉 HUD 缓存。
+  if accepted and payload.state == STATE_DEAD and gateLife == nil and attrLife == nil
+    and not has_authoritative_raw_non_dead(attrs, announcer)
+  then
+    announcer:on_local_death(now or self:_get_now(), nil, sampledAt)
+    return
+  end
+
+  if announcer.observedLifeId ~= nil or announcer.lastRespawnServerTime == nil then
+    return
+  end
   if gateLife == nil or not announcer:is_stale_local_life(gateLife) then
     return
   end
   if not accepted then
     announcer:record_local_hud_sample(sampledAt)
   end
-  if payload.state == STATE_DEAD then
+  if payload.state == STATE_DEAD and not has_authoritative_raw_non_dead(attrs, announcer) then
     announcer:on_local_death(now or self:_get_now(), nil, sampledAt)
   end
 end
@@ -1608,9 +1633,9 @@ function FxPlayer:observe_batch_red_promotion(ev, sourceAttrs, sourceSuppressed)
     return
   end
   if sourceSuppressed == nil then
-    local life = ev.killerLifeId
-    if life == nil or self._eventGate.is_source_stale(ev, sourceAttrs)
-      or self._eventGate.get_life(ev.killerId) ~= life then
+    if ev.killerId == nil or killerLifeId == nil
+      or self._eventGate.is_source_stale_readonly(ev, sourceAttrs)
+    then
       return
     end
   elseif sourceSuppressed then
