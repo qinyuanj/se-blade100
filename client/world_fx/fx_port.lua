@@ -100,7 +100,11 @@ function FxPort.create(ctx, worldBridge)
       settle_sound(rec)
     end)
     if okConn and conn ~= nil then
-      rec.conns[#rec.conns + 1] = conn
+      if rec.conns ~= nil then
+        rec.conns[#rec.conns + 1] = conn
+      else
+        disconnect_handle(conn)
+      end
     end
   end
 
@@ -177,6 +181,63 @@ function FxPort.create(ctx, worldBridge)
       return
     end
     apply_cached_speed(userdataSpeedCache, unit, speed)
+  end
+
+  local function start_fresh_sound(unit, speed, opts, trackManaged)
+    local rec = nil
+    if trackManaged then
+      local onComplete = type(opts) == "table" and opts.onComplete or nil
+      local onCompleteFn = (type(onComplete) == "function") and onComplete or nil
+      local hasOnCompleteArg = (onCompleteFn ~= nil and type(opts) == "table" and opts.onCompleteArg ~= nil)
+      local onCompleteArg = nil
+      if hasOnCompleteArg then
+        onCompleteArg = opts.onCompleteArg
+      end
+      rec = {
+        conns = {},
+        settled = false,
+        inPlay = false,
+        pendingSettle = false,
+        stopped = false,
+        onComplete = onCompleteFn,
+        hasOnCompleteArg = hasOnCompleteArg,
+        onCompleteArg = onCompleteArg,
+      }
+      managedSounds[unit] = rec
+      if rec.onComplete ~= nil then
+        connect_sound_signal(rec, safe_get(unit, "Ended"))
+        connect_sound_signal(rec, safe_get(unit, "Stopped"))
+      end
+    end
+    if type(speed) == "number" then
+      apply_sound_speed(unit, speed)
+    end
+    local playFn = safe_get(unit, "Play")
+    local okPlay, resPlay = false, nil
+    if type(playFn) == "function" then
+      if rec ~= nil then
+        rec.inPlay = true
+      end
+      okPlay, resPlay = pcall(playFn, unit)
+      if rec ~= nil then
+        rec.inPlay = false
+      end
+    end
+    if not okPlay or resPlay == false then
+      if rec ~= nil then
+        managedSounds[unit] = nil
+        detach_sound(rec)
+      end
+      local destroyFn = safe_get(unit, "Destroy")
+      if type(destroyFn) == "function" then
+        pcall(destroyFn, unit)
+      end
+      return nil
+    end
+    if rec ~= nil and rec.pendingSettle then
+      settle_sound(rec)
+    end
+    return unit
   end
 
   local fx = {}
@@ -258,7 +319,7 @@ function FxPort.create(ctx, worldBridge)
     return created
   end
 
-  function fx.play_sound_3d(unit, audioId, x, y, z, volume, speed)
+  function fx.play_sound_3d(unit, audioId, x, y, z, volume, speed, opts)
     if ctx.hostDisposed or not vec3New then
       return nil
     end
@@ -282,7 +343,7 @@ function FxPort.create(ctx, worldBridge)
       end
       return unit
     end
-    if not World or not World.CreateUnit then
+    if not World or not World.CreateUnit or not audioId or audioId == "" then
       return nil
     end
     local ok, created = pcall(World.CreateUnit, World, "SoundUnit", {
@@ -297,25 +358,14 @@ function FxPort.create(ctx, worldBridge)
     if not ok or not created then
       return nil
     end
-    if created.SetPosition then
-      pcall(created.SetPosition, created, vec3New(x, y, z))
-    end
-    if type(speed) == "number" then
-      apply_sound_speed(created, speed)
-    end
-    local playFn = safe_get(created, "Play")
-    local okPlay, resPlay = false, nil
-    if type(playFn) == "function" then
-      okPlay, resPlay = pcall(playFn, created)
-    end
-    if not okPlay or resPlay == false then
-      local destroyFn = safe_get(created, "Destroy")
-      if type(destroyFn) == "function" then
-        pcall(destroyFn, created)
+    local setPosFn = safe_get(created, "SetPosition")
+    if type(setPosFn) == "function" then
+      local okPos, pos = pcall(vec3New, x, y, z)
+      if okPos and pos ~= nil then
+        pcall(setPosFn, created, pos)
       end
-      return nil
     end
-    return created
+    return start_fresh_sound(created, speed, opts, type(opts) == "table")
   end
 
   function fx.spawn_sound_2d(audioId, volume, speed, opts)
@@ -333,51 +383,7 @@ function FxPort.create(ctx, worldBridge)
     if not ok or not unit then
       return nil
     end
-    local onComplete = opts and opts.onComplete or nil
-    local onCompleteFn = (type(onComplete) == "function") and onComplete or nil
-    local hasOnCompleteArg = (onCompleteFn ~= nil and opts ~= nil and opts.onCompleteArg ~= nil)
-    local onCompleteArg = nil
-    if hasOnCompleteArg then
-      onCompleteArg = opts.onCompleteArg
-    end
-    local rec = {
-      conns = {},
-      settled = false,
-      inPlay = false,
-      pendingSettle = false,
-      stopped = false,
-      onComplete = onCompleteFn,
-      hasOnCompleteArg = hasOnCompleteArg,
-      onCompleteArg = onCompleteArg,
-    }
-    managedSounds[unit] = rec
-    if rec.onComplete ~= nil then
-      connect_sound_signal(rec, safe_get(unit, "Ended"))
-      connect_sound_signal(rec, safe_get(unit, "Stopped"))
-    end
-    if type(speed) == "number" then
-      apply_sound_speed(unit, speed)
-    end
-    local playFn = safe_get(unit, "Play")
-    local okPlay, resPlay = false, nil
-    if type(playFn) == "function" then
-      rec.inPlay = true
-      okPlay, resPlay = pcall(playFn, unit)
-      rec.inPlay = false
-    end
-    if not okPlay or resPlay == false then
-      managedSounds[unit] = nil
-      detach_sound(rec)
-      local destroyFn = safe_get(unit, "Destroy")
-      if type(destroyFn) == "function" then
-        pcall(destroyFn, unit)
-      end
-      return nil
-    end
-    if rec.pendingSettle then
-      settle_sound(rec)
-    end
-    return unit
+    return start_fresh_sound(unit, speed, opts, true)
   end
 
   function fx.stop_sound(unit)

@@ -66,6 +66,9 @@ local function make_mock_client_env(envOpts)
 
   local Vector3 = {
     New = function(x, y, z)
+      if envOpts.onVec3New ~= nil then
+        envOpts.onVec3New(x, y, z)
+      end
       return make_vec3(x, y, z)
     end,
   }
@@ -138,8 +141,10 @@ local function make_mock_client_env(envOpts)
       for k, v in pairs(props or {}) do
         raw[k] = v
       end
-      raw.Ended = make_countable_signal(raw.events, "Ended")
-      raw.Stopped = make_countable_signal(raw.events, "Stopped")
+      if not (type(soundHook) == "table" and soundHook.noSignals) then
+        raw.Ended = make_countable_signal(raw.events, "Ended")
+        raw.Stopped = make_countable_signal(raw.events, "Stopped")
+      end
       local soundId = props and props.SoundId or nil
       if unitType == "SoundUnit" then
         soundEventLog[#soundEventLog + 1] = "create:" .. tostring(soundId)
@@ -215,8 +220,17 @@ local function make_mock_client_env(envOpts)
       if type(soundHook) == "table" and soundHook.noPlay then
         methods.Play = nil
       end
+      local denySetPositionLookup = (type(soundHook) == "table" and soundHook.setPositionLookupThrows == true)
+      if denySetPositionLookup then
+        methods.SetPosition = nil
+      end
       local unit = setmetatable(methods, {
-        __index = raw,
+        __index = function(_, k)
+          if denySetPositionLookup and k == "SetPosition" then
+            error("SetPosition lookup unsupported")
+          end
+          return raw[k]
+        end,
         __newindex = function(_, k, v)
           if denyVolumeProp and k == "Volume" then
             error("Volume property unsupported")
@@ -307,11 +321,13 @@ local function start_multi_kill_client(clientOpts)
     return getService(self, name)
   end
   local localAttrs = {}
+  local getLocalPos = (clientOpts and clientOpts.getLocalPosition)
+    or function() return make_vec3(0, 2, 0) end
   driver.set_players({
     {
       UserId = "local",
       Character = {
-        GetPosition = function() return make_vec3(0, 2, 0) end,
+        GetPosition = getLocalPos,
         GetAttribute = function(_, key) return localAttrs[key] end,
       },
     },
@@ -1295,7 +1311,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(0, folded[2]._raw.Stopped:count())
   end)
 
-  it("五杀及以上复合庆祝 cue 待双声道全部完成才释放，且支持动态替换可配置 cue", function()
+  it("五杀及以上多杀在出队时动态解析可配置 cue", function()
     local fx = start_multi_kill_client()
     fx.at(1.0)
     fx.emit_kill(2)
@@ -2574,8 +2590,11 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_not_nil(eff)
     assert.is_not_nil(sfx3d)
     assert.is_not_nil(sfx2d)
+    assert.are.equal(0, sfx3d._raw.Ended:count(), "普通非受管 3D 声道不得绑定完成信号")
+    assert.are.equal(0, sfx3d._raw.Stopped:count())
     local countBefore = #driver.get_units()
     adapter.destroy()
+    assert.is_false(sfx3d._raw.destroyed, "普通非受管 3D 声道不受 FxPort 受管音效表销毁")
     assert.is_nil(adapter.fx.play_effect("official://effect/320", 1, 2, 3))
     assert.is_nil(adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 80, 1.0))
     assert.is_nil(adapter.fx.play_sound_3d(sfx3d, "official://audio/4876", 1, 2, 3, 80, 1.0))
@@ -2636,6 +2655,28 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     destroyed.Ended:Fire()
     assert.are.equal(1, completed, "destroy_unit 断连后不得回调")
 
+    local unmanaged3d = adapter.fx.play_sound_3d(nil, "official://audio/4876", 1, 2, 3, 80, 1.0)
+    assert.is_not_nil(unmanaged3d)
+    assert.is_nil(unmanaged3d.Ended, "普通非受管 3D 声道不挂完成信号")
+    local managed3dCompleted = 0
+    local managed3dArg = nil
+    local managed3d = adapter.fx.play_sound_3d(nil, "official://audio/5793", 1, 2, 3, 90, 1.0, {
+      onComplete = function(arg)
+        managed3dCompleted = managed3dCompleted + 1
+        managed3dArg = arg
+      end,
+      onCompleteArg = "memory-3d-token",
+    })
+    assert.is_not_nil(managed3d)
+    assert.are.equal(1, managed3d.Ended:count())
+    assert.are.equal(1, managed3d.Stopped:count())
+    managed3d.Ended:Fire()
+    assert.are.equal(1, managed3dCompleted)
+    assert.are.equal("memory-3d-token", managed3dArg)
+    assert.are.equal(0, managed3d.Ended:count())
+    managed3d.Stopped:Fire()
+    assert.are.equal(1, managed3dCompleted)
+
     local resetUnit = adapter.fx.spawn_sound_2d("official://audio/7533", 100, 1.0, {
       onComplete = function() completed = completed + 1 end,
     })
@@ -2648,6 +2689,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     local created2dBeforeDestroy = #adapter:get_created_sounds_2d()
     local createdFxBeforeDestroy = #adapter:get_created_effects()
     adapter.destroy()
+    assert.is_true(managed3d.destroyed, "受管 3D 声道须在 destroy 时统一清理")
+    assert.is_nil(unmanaged3d.destroyed, "普通非受管 3D 声道不受受管表清理")
     assert.is_nil(adapter.fx.spawn_sound_2d("official://audio/7531", 100, 1.0), "Memory adapter destroy 后 2D 端口须与 FxPort 同构返回 nil")
     assert.are.equal(created2dBeforeDestroy, #adapter:get_created_sounds_2d(), "destroy 后不得新建 2D 音效记录")
     assert.is_nil(adapter.fx.play_effect("official://effect/320", 1, 2, 3), "Memory adapter destroy 后特效端口须与 FxPort 同构返回 nil")
@@ -4715,8 +4758,9 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     ClientInit.Destroy()
   end)
 
-  it("3D 回退声道与受管 2D 同属单一在播项：混合五杀不提前完成，Watchdog 清理后照常出队", function()
-    local fx = start_multi_kill_client({
+  it("3D 回退声道与受管 2D 共享完成追踪：双声道正常结束经 GapTime 出队，无信号/未触发由 Watchdog 兜底", function()
+    -- 场景 A：混合 M5 (2D 7533 + 3D 5793) @1.00，M6 待播 @1.05，双声道 @1.20 结束 -> GapTime @1.30 出队 M6（不拖到 Watchdog 过期）
+    local fxSignal = start_multi_kill_client({
       onCreateSound2d = function(props)
         if props.SoundId == "official://audio/5793" then
           return false
@@ -4729,34 +4773,167 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
         end
       end,
     })
-    fx.at(1.0)
-    fx.emit_kill(5)
-    local all = new_sound_units(fx.units, 1)
+    fxSignal.at(1.00)
+    fxSignal.emit_kill(5)
+    local mixed = new_sound_units(fxSignal.units, 1)
+    assert.are.equal(2, #mixed)
+    assert.are.equal("official://audio/7533", mixed[1]._raw.props.SoundId)
+    assert.are.equal("2D", mixed[1]._raw.props.SoundType)
+    assert.are.equal("official://audio/5793", mixed[2]._raw.props.SoundId)
+    assert.are.equal("3D", mixed[2]._raw.props.SoundType)
+    assert.are.equal(1, mixed[2]._raw.plays, "无返回值的 3D Play 仍视为起播成功")
+    assert.are.equal(1, mixed[2]._raw.Ended:count(), "队列自建 3D 回退声道须在 Play 前绑定 Ended")
+    assert.are.equal(1, mixed[2]._raw.Stopped:count(), "队列自建 3D 回退声道须在 Play 前绑定 Stopped")
+    fxSignal.at(1.05)
+    fxSignal.emit_kill(6)
+    local beforeM6 = #fxSignal.units + 1
+    fxSignal.at(1.20)
+    mixed[1]._raw.Ended:Fire()
+    mixed[1]._raw.Stopped:Fire()
+    assert.is_false(mixed[1]._raw.destroyed, "仅 2D 结束且重复 Stopped 时不得提前销毁复合项")
+    assert.is_false(mixed[2]._raw.destroyed)
+    mixed[2]._raw.Ended:Fire()
+    assert.is_true(mixed[1]._raw.destroyed, "双声道均 Ended 后须立即结束在播项")
+    assert.is_true(mixed[2]._raw.destroyed, "3D 回退声道 Ended 后须一并销毁")
+    assert.are.equal(0, mixed[2]._raw.stops, "正常 Ended 结束不得强制 Stop")
+    assert.are.equal(0, mixed[2]._raw.Ended:count())
+    assert.are.equal(0, mixed[2]._raw.Stopped:count())
+    fxSignal.at(1.29)
+    assert.are.equal(0, #new_sound_units(fxSignal.units, beforeM6), "双声道结束后须遵守 GapTime")
+    fxSignal.at(1.30)
+    local m6Units = new_sound_units(fxSignal.units, beforeM6)
+    assert.are.equal(2, #m6Units, "待播 M6 须在正常 GapTime(1.30) 出队而非因 Watchdog 过期")
+    assert.are.equal("official://audio/7533", m6Units[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", m6Units[2]._raw.props.SoundId)
+    mixed[2]._raw.Stopped:Fire()
+    assert.is_false(m6Units[1]._raw.destroyed, "旧 3D 声道重复/迟到 Stopped 不得误结束当前 M6")
+    assert.is_false(m6Units[2]._raw.destroyed)
+    ClientInit.Destroy()
+
+    -- 场景 B：3D 信号存在但始终未触发 -> Watchdog @2.50 清理并断连，经 GapTime 出队待播项
+    local fxSilent = start_multi_kill_client({
+      onCreateSound2d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
+      onPlayLocalSound = function(audioId)
+        if audioId == "official://audio/5793" then
+          error("simulated local sound failure")
+        end
+      end,
+    })
+    fxSilent.at(1.0)
+    fxSilent.emit_kill(5)
+    local all = new_sound_units(fxSilent.units, 1)
     assert.are.equal(2, #all)
-    assert.are.equal("official://audio/7533", all[1]._raw.props.SoundId)
-    assert.are.equal("2D", all[1]._raw.props.SoundType)
-    assert.are.equal("official://audio/5793", all[2]._raw.props.SoundId)
-    assert.are.equal("3D", all[2]._raw.props.SoundType)
-    assert.are.equal(1, all[2]._raw.plays, "无返回值的 3D Play 仍视为起播成功")
-    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
-    local beforePending = #fx.units + 1
-    fx.at(1.20)
+    assert.are.equal(1, all[2]._raw.Ended:count())
+    assert.are.equal(1, #new_2d_sound_units(fxSilent.units, 1))
+    local beforePending = #fxSilent.units + 1
+    fxSilent.at(1.20)
     all[1]._raw.Ended:Fire()
     assert.is_false(all[1]._raw.destroyed, "3D 回退声道未结束前不得提前销毁在播复合项")
     assert.is_false(all[2]._raw.destroyed)
-    fx.at(1.30)
-    fx.emit_kill(3)
-    fx.at(2.49)
+    fxSilent.at(1.30)
+    fxSilent.emit_kill(3)
+    fxSilent.at(2.49)
     assert.is_false(all[2]._raw.destroyed)
-    fx.at(2.50)
+    fxSilent.at(2.50)
     assert.is_true(all[1]._raw.destroyed)
     assert.is_true(all[2]._raw.destroyed)
     assert.are.equal(1, all[2]._raw.stops)
-    assert.are.equal(0, #new_2d_sound_units(fx.units, beforePending), "Watchdog 结束须经 GapTime")
-    fx.at(2.60)
-    local nextUnits = new_2d_sound_units(fx.units, beforePending)
+    assert.are.equal(0, all[2]._raw.Ended:count(), "Watchdog 清理后须断连 3D Ended")
+    assert.are.equal(0, all[2]._raw.Stopped:count(), "Watchdog 清理后须断连 3D Stopped")
+    assert.are.equal(0, #new_2d_sound_units(fxSilent.units, beforePending), "Watchdog 结束须经 GapTime")
+    fxSilent.at(2.60)
+    local nextUnits = new_2d_sound_units(fxSilent.units, beforePending)
     assert.are.equal(1, #nextUnits)
     assert.are.equal("official://audio/7532", nextUnits[1]._raw.props.SoundId)
+    all[2]._raw.Ended:Fire()
+    assert.is_false(nextUnits[1]._raw.destroyed, "Watchdog 清理后迟到 3D Ended 不得误结束新在播项")
+    ClientInit.Destroy()
+
+    -- 场景 C：3D 句柄无可用 Ended/Stopped 信号 -> 仍走 Watchdog 兜底并在 GapTime 后出队
+    local fxNoSig = start_multi_kill_client({
+      onCreateSound2d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
+      onPlayLocalSound = function(audioId)
+        if audioId == "official://audio/5793" then
+          error("simulated local sound failure")
+        end
+      end,
+      onCreateSound3d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return { noSignals = true }
+        end
+      end,
+    })
+    fxNoSig.at(1.0)
+    fxNoSig.emit_kill(5)
+    local noSigAll = new_sound_units(fxNoSig.units, 1)
+    assert.are.equal(2, #noSigAll)
+    assert.is_nil(noSigAll[2]._raw.Ended)
+    local beforeNoSigPending = #fxNoSig.units + 1
+    fxNoSig.at(1.20)
+    noSigAll[1]._raw.Ended:Fire()
+    assert.is_false(noSigAll[1]._raw.destroyed, "无信号 3D 句柄存在时不得在 2D Ended 后提前释放")
+    assert.is_false(noSigAll[2]._raw.destroyed)
+    fxNoSig.at(1.30)
+    fxNoSig.emit_kill(3)
+    fxNoSig.at(2.49)
+    assert.is_false(noSigAll[2]._raw.destroyed)
+    fxNoSig.at(2.50)
+    assert.is_true(noSigAll[1]._raw.destroyed)
+    assert.is_true(noSigAll[2]._raw.destroyed)
+    assert.are.equal(1, noSigAll[2]._raw.stops)
+    fxNoSig.at(2.60)
+    local noSigNext = new_2d_sound_units(fxNoSig.units, beforeNoSigPending)
+    assert.are.equal(1, #noSigNext)
+    assert.are.equal("official://audio/7532", noSigNext[1]._raw.props.SoundId)
+    ClientInit.Destroy()
+
+    -- 场景 D：3D Play 同步触发 Ended 且起播成功 -> syncCompleted 正确抵消，2D 结束后立即可释放
+    local fxSyncOk = start_multi_kill_client({
+      onCreateSound2d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
+      onPlayLocalSound = function(audioId)
+        if audioId == "official://audio/5793" then
+          return false
+        end
+      end,
+      onCreateSound3d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return { syncEnd = true }
+        end
+      end,
+    })
+    fxSyncOk.at(1.00)
+    fxSyncOk.emit_kill(5)
+    local syncUnits = new_sound_units(fxSyncOk.units, 1)
+    assert.are.equal(2, #syncUnits)
+    assert.is_false(syncUnits[1]._raw.destroyed, "仅 3D 同步结束时 2D 主声道仍须保持在播")
+    assert.are.equal(0, syncUnits[2]._raw.Ended:count(), "同步结束后 3D 信号须已断连")
+    assert.are.equal(0, syncUnits[2]._raw.Stopped:count())
+    fxSyncOk.at(1.05)
+    fxSyncOk.emit_kill(3)
+    local beforeSyncNext = #fxSyncOk.units + 1
+    fxSyncOk.at(1.20)
+    syncUnits[1]._raw.Ended:Fire()
+    assert.is_true(syncUnits[1]._raw.destroyed, "3D 已同步结束，2D 结束须立即完成复合项")
+    assert.is_true(syncUnits[2]._raw.destroyed)
+    fxSyncOk.at(1.30)
+    local syncNext = new_2d_sound_units(fxSyncOk.units, beforeSyncNext)
+    assert.are.equal(1, #syncNext)
+    assert.are.equal("official://audio/7532", syncNext[1]._raw.props.SoundId)
     ClientInit.Destroy()
   end)
 
@@ -4764,6 +4941,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     { name = "返回 false", hook = { playReturnsFalse = true }, plays = 1 },
     { name = "抛错", hook = { playThrows = true }, plays = 1 },
     { name = "缺失", hook = { noPlay = true }, plays = 0 },
+    { name = "同步触发 Stopped 后返回 false", hook = { syncStop = true, playReturnsFalse = true }, plays = 1 },
+    { name = "同步触发 Stopped 后抛错", hook = { syncStop = true, playThrows = true }, plays = 1 },
   }) do
     it("3D Play " .. failure.name .. " 时立即清理失败的 5793，且不抑制后续匹配红名", function()
       local fail5793 = true
@@ -4795,6 +4974,9 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       assert.are.equal("3D", failed.props.SoundType)
       assert.are.equal(failure.plays, failed.plays)
       local immediateDestroys = failed.destroys
+      assert.are.equal(0, failed.Ended:count(), "失败 3D 声道须立即断连 Ended")
+      assert.are.equal(0, failed.Stopped:count(), "失败 3D 声道须立即断连 Stopped")
+      assert.is_false(primary.destroyed, "3D 同步失败回调不得误抵消主 2D 声道计数")
 
       fx.at(1.20)
       primary.Ended:Fire()
@@ -4814,7 +4996,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     end)
   end
 
-  it("3D 回退声道可被高优抢占线性淡出，Destroy 立即停止销毁且无信号泄漏", function()
+  it("3D 回退声道可被高优抢占线性淡出，过期回调不误推进且 Destroy 清理无信号泄漏", function()
     local fx = start_multi_kill_client({
       failSound2d = true,
       onPlayLocalSound = function()
@@ -4825,6 +5007,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fx.emit_kill(2)
     local first = new_sound_units(fx.units, 1)[1]
     assert.are.equal("3D", first._raw.props.SoundType)
+    assert.are.equal(1, first._raw.Ended:count())
+    assert.are.equal(1, first._raw.Stopped:count())
     local beforeEnter = #fx.units + 1
     fx.at(1.1)
     fx.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
@@ -4832,7 +5016,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1, #enter)
     assert.are.equal("official://audio/5793", enter[1]._raw.props.SoundId)
     assert.are.equal("3D", enter[1]._raw.props.SoundType)
+    assert.are.equal(1, enter[1]._raw.Ended:count())
+    assert.are.equal(1, enter[1]._raw.Stopped:count())
     assert.are.equal(0, first._raw.stops, "抢占后 3D 回退声道须先淡出，不得立即 Stop")
+    assert.are.equal(1, first._raw.Ended:count(), "淡出期间旧 3D 信号仍连接，以验证旧 token 被忽略")
+    first._raw.Ended:Fire()
+    assert.is_false(enter[1]._raw.destroyed, "淡出旧 3D 声道的过期回调不得误结束当前红名")
     assert.are.equal(0, first._raw.Ended:count())
     assert.are.equal(0, first._raw.Stopped:count())
     fx.at(1.13)
@@ -4845,6 +5034,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     ClientInit.Destroy()
     assert.is_true(enter[1]._raw.destroyed)
     assert.are.equal(1, enter[1]._raw.stops)
+    assert.are.equal(0, enter[1]._raw.Ended:count())
+    assert.are.equal(0, enter[1]._raw.Stopped:count())
   end)
 
   it("3D 回退为 nil 或抛错时按既有失败语义不虚构在播项，恢复后正常起播", function()
@@ -4891,6 +5082,156 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1, #nilRecovered)
     assert.are.equal("official://audio/7531", nilRecovered[1]._raw.props.SoundId)
     assert.are.equal("3D", nilRecovered[1]._raw.props.SoundType)
+    ClientInit.Destroy()
+  end)
+
+  it("新建 3D 定位设置遇 SetPosition 查询抛错或 Vector3 构造抛错时保持托管归属且不泄漏句柄", function()
+    -- 场景 A：SetPosition 代理查询抛错但 Play 正常 -> 保留可选定位语义，完成起播并由队列/Destroy 正常回收
+    local fxLookupOk = start_multi_kill_client({
+      failSound2d = true,
+      onPlayLocalSound = function()
+        return false
+      end,
+      onCreateSound3d = function()
+        return { setPositionLookupThrows = true }
+      end,
+    })
+    fxLookupOk.at(1.0)
+    fxLookupOk.emit_kill(2)
+    local unitsA = new_sound_units(fxLookupOk.units, 1)
+    assert.are.equal(1, #unitsA)
+    assert.are.equal(1, unitsA[1]._raw.plays, "SetPosition 查询抛错后须继续完成受管 3D 起播")
+    assert.are.equal(1, unitsA[1]._raw.Ended:count())
+    assert.are.equal(1, unitsA[1]._raw.Stopped:count())
+    unitsA[1]._raw.Ended:Fire()
+    assert.is_true(unitsA[1]._raw.destroyed)
+    assert.are.equal(1, unitsA[1]._raw.destroys)
+    ClientInit.Destroy()
+    assert.are.equal(1, unitsA[1]._raw.destroys)
+
+    -- 场景 B：SetPosition 查询抛错且 Play 失败 -> 立即单次销毁，不得泄漏到 reset 之后
+    local fxLookupFail = start_multi_kill_client({
+      failSound2d = true,
+      onPlayLocalSound = function()
+        return false
+      end,
+      onCreateSound3d = function()
+        return { setPositionLookupThrows = true, playReturnsFalse = true }
+      end,
+    })
+    fxLookupFail.at(1.0)
+    fxLookupFail.emit_kill(2)
+    local unitsB = new_sound_units(fxLookupFail.units, 1)
+    assert.are.equal(1, #unitsB)
+    assert.is_true(unitsB[1]._raw.destroyed, "SetPosition 查询抛错且 Play 失败时须立即销毁新建 3D 句柄")
+    assert.are.equal(1, unitsB[1]._raw.destroys)
+    assert.are.equal(0, unitsB[1]._raw.Ended:count())
+    ClientInit.Destroy()
+    assert.are.equal(1, unitsB[1]._raw.destroys)
+
+    -- 场景 C：新建 3D 定位阶段 Vector3.New 抛错 -> 不得提前抛出导致未归属句柄泄漏，Destroy 完整清理
+    local failNextVec3 = false
+    local fxVecThrow = start_multi_kill_client({
+      failSound2d = true,
+      onPlayLocalSound = function()
+        return false
+      end,
+      onCreateSound3d = function()
+        failNextVec3 = true
+        return nil
+      end,
+      onVec3New = function()
+        if failNextVec3 then
+          failNextVec3 = false
+          error("simulated Vector3.New failure")
+        end
+      end,
+    })
+    fxVecThrow.at(1.0)
+    fxVecThrow.emit_kill(2)
+    local unitsC = new_sound_units(fxVecThrow.units, 1)
+    assert.are.equal(1, #unitsC)
+    assert.are.equal(1, unitsC[1]._raw.plays, "Vector3.New 抛错后须保留可选定位语义并完成受管 3D 起播")
+    assert.are.equal(1, unitsC[1]._raw.Ended:count())
+    ClientInit.Destroy()
+    assert.is_true(unitsC[1]._raw.destroyed, "ClientInit.Destroy 须清理受管 3D 句柄且无泄漏")
+    assert.are.equal(1, unitsC[1]._raw.destroys)
+    assert.are.equal(0, unitsC[1]._raw.Ended:count())
+  end)
+
+  it("本地位置不可用时仅全房红名/终结回退默认 3D 位置并托管完成，有位置时使用实际位置且不扩展到本地多杀", function()
+    -- 场景 A：GetPosition 返回 nil + 2D 不可用 + PlayLocalSound 抛错（对齐 83fa144 基线）
+    -- red_name_enter 与 red_name_shutdown 回退默认位置 (0, SPAWN_DEFAULT_Y, 0)，本地多杀不回退
+    local fxMissing = start_multi_kill_client({
+      failSound2d = true,
+      getLocalPosition = function()
+        return nil
+      end,
+      onPlayLocalSound = function()
+        error("simulated local sound failure")
+      end,
+    })
+    fxMissing.at(1.00)
+    fxMissing.emit_kill(2)
+    assert.are.equal(0, #new_sound_units(fxMissing.units, 1), "本地位置不可用时本地多杀不得回退默认 3D 位置")
+
+    fxMissing.at(1.10)
+    fxMissing.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
+    local enterUnits = new_sound_units(fxMissing.units, 1)
+    assert.are.equal(1, #enterUnits, "本地位置不可用时全房红名须回退默认 3D 位置播放")
+    assert.are.equal("official://audio/5793", enterUnits[1]._raw.props.SoundId)
+    assert.are.equal("3D", enterUnits[1]._raw.props.SoundType)
+    assert.are.equal(1, enterUnits[1]._raw.plays)
+    assert.are.equal(1, enterUnits[1]._raw.Ended:count())
+    local enterPos = enterUnits[1]._raw.positions[1]
+    assert.is_not_nil(enterPos)
+    assert.is_near(0.0, enterPos.x, 1e-6)
+    assert.is_near(Config.SPAWN_DEFAULT_Y, enterPos.y, 1e-6)
+    assert.is_near(0.0, enterPos.z, 1e-6)
+    fxMissing.at(1.20)
+    enterUnits[1]._raw.Ended:Fire()
+    assert.is_true(enterUnits[1]._raw.destroyed, "默认位置 3D 全房红名须由受管 Ended 信号正常收尾")
+
+    local beforeShutdown = #fxMissing.units + 1
+    fxMissing.at(1.30)
+    fxMissing.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    local shutdownUnits = new_sound_units(fxMissing.units, beforeShutdown)
+    assert.are.equal(1, #shutdownUnits, "本地位置不可用时全房终结须回退默认 3D 位置播放")
+    assert.are.equal("official://audio/5150", shutdownUnits[1]._raw.props.SoundId)
+    assert.are.equal("3D", shutdownUnits[1]._raw.props.SoundType)
+    assert.are.equal(1, shutdownUnits[1]._raw.plays)
+    assert.are.equal(1, shutdownUnits[1]._raw.Ended:count())
+    local shutdownPos = shutdownUnits[1]._raw.positions[1]
+    assert.is_not_nil(shutdownPos)
+    assert.is_near(0.0, shutdownPos.x, 1e-6)
+    assert.is_near(Config.SPAWN_DEFAULT_Y, shutdownPos.y, 1e-6)
+    assert.is_near(0.0, shutdownPos.z, 1e-6)
+    fxMissing.at(1.40)
+    shutdownUnits[1]._raw.Ended:Fire()
+    assert.is_true(shutdownUnits[1]._raw.destroyed)
+    ClientInit.Destroy()
+
+    -- 场景 B：PlayLocalSound 返回 false + 实际本地位置可用时，全房红名使用实际本地位置而非默认位置
+    local fxActualPos = start_multi_kill_client({
+      failSound2d = true,
+      getLocalPosition = function()
+        return make_vec3(7.0, 3.5, -5.0)
+      end,
+      onPlayLocalSound = function()
+        return false
+      end,
+    })
+    fxActualPos.at(1.00)
+    fxActualPos.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
+    local actualUnits = new_sound_units(fxActualPos.units, 1)
+    assert.are.equal(1, #actualUnits)
+    assert.are.equal("official://audio/5793", actualUnits[1]._raw.props.SoundId)
+    assert.are.equal("3D", actualUnits[1]._raw.props.SoundType)
+    local actualPos = actualUnits[1]._raw.positions[1]
+    assert.is_not_nil(actualPos)
+    assert.is_near(7.0, actualPos.x, 1e-6)
+    assert.is_near(3.5, actualPos.y, 1e-6)
+    assert.is_near(-5.0, actualPos.z, 1e-6)
     ClientInit.Destroy()
   end)
 

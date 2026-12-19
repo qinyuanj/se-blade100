@@ -128,10 +128,22 @@ local function dispose_unit_entries(fx, entries, count, forceStop)
   end
 end
 
+local function register_active_unit(active, unit, volume)
+  local idx = active.unitCount + 1
+  active.unitCount = idx
+  local entry = active.units[idx]
+  if entry == nil then
+    entry = { unit = nil, volume = 0 }
+    active.units[idx] = entry
+  end
+  entry.unit = unit
+  entry.volume = volume
+  active.remainingUnits = active.remainingUnits + 1
+end
+
 local function reset_active_counters(active)
   active.unitCount = 0
   active.remainingUnits = 0
-  active.unsignaledUnits = 0
   active.syncCompleted = 0
   active.spawning = false
   active.hasFallback = false
@@ -183,7 +195,6 @@ function AnnouncerQueue.new(world, fx, getNowFn)
     units = { { unit = nil, volume = 0 }, { unit = nil, volume = 0 } },
     unitCount = 0,
     remainingUnits = 0,
-    unsignaledUnits = 0,
     syncCompleted = 0,
     spawning = false,
     hasFallback = false,
@@ -398,36 +409,40 @@ function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStr
   return nil
 end
 
--- 最后兜底：2D 受管声道与无句柄本地播放都失败后，在本地位置创建 3D SoundUnit。
--- 该句柄仍纳入 active.units 统一淡出/清理，但不接完成信号，故只计 unsignaledUnits 由 Watchdog 推进。
-function AnnouncerQueue:_spawn_cue_3d(active, audioId, volume)
+function AnnouncerQueue:_spawn_cue_3d(active, audioId, volume, token)
   local fx = self._fx
   local play3d = fx.play_sound_3d
   if type(play3d) ~= "function" then
     return false
   end
+  local x, y, z = nil, nil, nil
   local getLocalPosition = self._world.get_local_position
-  if type(getLocalPosition) ~= "function" then
-    return false
+  if type(getLocalPosition) == "function" then
+    local okPos, lx, ly, lz = pcall(getLocalPosition)
+    if okPos then
+      x, y, z = lx, ly, lz
+    end
   end
-  local okPos, x, y, z = pcall(getLocalPosition)
-  if not okPos or x == nil or z == nil then
-    return false
+  if x == nil or z == nil then
+    if active.scope ~= "room" then
+      return false
+    end
+    x = x or 0.0
+    y = y or Config.SPAWN_DEFAULT_Y
+    z = z or 0.0
+  else
+    y = y or Config.SPAWN_DEFAULT_Y
   end
-  local okPlay, unit = pcall(play3d, nil, audioId, x, y or Config.SPAWN_DEFAULT_Y, z, volume, 1.0)
+  local opts = self._spawnOpts
+  opts.onComplete = self._onCueComplete
+  opts.onCompleteArg = token
+  local okPlay, unit = pcall(play3d, nil, audioId, x, y, z, volume, 1.0, opts)
+  opts.onComplete = nil
+  opts.onCompleteArg = nil
   if not okPlay or not unit then
     return false
   end
-  local idx = active.unitCount + 1
-  active.unitCount = idx
-  local entry = active.units[idx]
-  if entry == nil then
-    entry = { unit = nil, volume = 0 }
-    active.units[idx] = entry
-  end
-  entry.unit = unit
-  entry.volume = volume
-  active.unsignaledUnits = active.unsignaledUnits + 1
+  register_active_unit(active, unit, volume)
   return true
 end
 
@@ -446,16 +461,7 @@ function AnnouncerQueue:_spawn_cue(active, audioId, volume, token)
     opts.onCompleteArg = nil
   end
   if unit ~= nil then
-    local idx = active.unitCount + 1
-    active.unitCount = idx
-    local entry = active.units[idx]
-    if entry == nil then
-      entry = { unit = nil, volume = 0 }
-      active.units[idx] = entry
-    end
-    entry.unit = unit
-    entry.volume = volume
-    active.remainingUnits = active.remainingUnits + 1
+    register_active_unit(active, unit, volume)
     return true
   elseif fx.play_local_sound then
     if fx.play_local_sound(audioId, volume, 1.0) ~= false then
@@ -463,7 +469,7 @@ function AnnouncerQueue:_spawn_cue(active, audioId, volume, token)
       return true
     end
   end
-  return self:_spawn_cue_3d(active, audioId, volume)
+  return self:_spawn_cue_3d(active, audioId, volume, token)
 end
 
 function AnnouncerQueue:_retain_gap_after_start_failure(now, gapUntil)
@@ -529,7 +535,6 @@ function AnnouncerQueue:_start_item(
   active.strippedRedEnterKillStreak = nil
   active.unitCount = 0
   active.remainingUnits = 0
-  active.unsignaledUnits = 0
   active.syncCompleted = 0
   active.spawning = true
   active.hasFallback = false
@@ -575,7 +580,7 @@ function AnnouncerQueue:_start_item(
     active.remainingUnits = max(0, active.remainingUnits - active.syncCompleted)
     active.syncCompleted = 0
   end
-  if active.remainingUnits <= 0 and active.unsignaledUnits <= 0 and not active.hasFallback then
+  if active.remainingUnits <= 0 and not active.hasFallback then
     self:_finish_active(now, false)
   end
   return true, playedDedupAudio
@@ -591,7 +596,7 @@ function AnnouncerQueue:_on_unit_complete(token)
     return
   end
   active.remainingUnits = active.remainingUnits - 1
-  if active.remainingUnits <= 0 and active.unsignaledUnits <= 0 and not active.hasFallback then
+  if active.remainingUnits <= 0 and not active.hasFallback then
     self:_finish_active(self._getNowFn(), false)
   end
 end
