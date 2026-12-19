@@ -336,6 +336,215 @@ describe("CombatJuice2D", function()
     assert.is_false(node.Visible)
   end)
 
+  it("本地玩家砍中普通冰块：飘字锚定冰块世界坐标并每帧重投影，字号颜色与上浮淡出照旧", function()
+    local nodes = make_minimal_nodes(3)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return x * 4.0, y * 6.0, 12.5, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "ice_hit", iceId = "ice-1", iceKind = "normal",
+      attackerId = "p1", damage = 18, hp = 10, maxHp = 28,
+      x = 24.0, y = 2.5, z = -9.0,
+    }, "p1", 1.0)
+
+    assert.are.equal(1, #calls)
+    assert.are.equal(24.0, calls[1].x)
+    assert.are.equal(2.5, calls[1].y)
+    assert.are.equal(-9.0, calls[1].z)
+    local node = nodes.fctLabels[1]
+    assert.is_true(node.Visible)
+    assert.are.equal("-18", node.Text)
+    assert.are.equal(24, node.FontSize)
+    assert.are.equal(UiStyle.COLOR.FCT_ICE[1], node.TextColor.r)
+    assert.are.equal(UiStyle.COLOR.FCT_ICE[2], node.TextColor.g)
+    assert.are.equal(UiStyle.COLOR.FCT_ICE[3], node.TextColor.b)
+    local baseX = 24.0 * 4.0
+    local baseY = 2.5 * 6.0
+    assert.is_near(baseX, node.Position.x, 1e-6)
+    assert.is_near(baseY, node.Position.y, 1e-6)
+    assert.is_near(1.0, node.Opacity, 1e-6)
+
+    juice:step(1.05, 0.05)
+    assert.are.equal(2, #calls)
+    local p = 0.05 / 0.75
+    local eased = 1.0 - (1.0 - p) * (1.0 - p)
+    assert.is_near(baseY + 76.0 * eased, node.Position.y, 1e-3)
+    assert.is_true(node.Position.y > baseY)
+    assert.is_near(baseX, node.Position.x, 1e-3)
+
+    juice:step(1.6, 0.55)
+    assert.are.equal(3, #calls)
+    assert.is_near(0.5, node.Opacity, 1e-3)
+    juice:step(1.8, 0.2)
+    assert.is_false(node.Visible)
+  end)
+
+  it("本地玩家破冰触发回复：回复飘字锚定冰块世界坐标并每帧重投影，无回复量不产生多余飘字", function()
+    local nodes = make_minimal_nodes(3)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return x * 4.0 + 10.0, y * 6.0 + 20.0, 8.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "ice_break", iceId = "ice-2", iceKind = "normal", killerId = "p1",
+      x = 30.0, y = 2.0, z = -9.0, healAmount = 3.9,
+    }, "p1", 1.0)
+
+    assert.are.equal(1, #calls)
+    assert.are.equal(30.0, calls[1].x)
+    assert.are.equal(2.0, calls[1].y)
+    assert.are.equal(-9.0, calls[1].z)
+    local node = nodes.fctLabels[1]
+    assert.is_true(node.Visible)
+    assert.are.equal("+3", node.Text)
+    assert.are.equal(26, node.FontSize)
+    assert.are.equal(UiStyle.COLOR.FCT_HEAL[1], node.TextColor.r)
+    assert.are.equal(UiStyle.COLOR.FCT_HEAL[2], node.TextColor.g)
+    assert.are.equal(UiStyle.COLOR.FCT_HEAL[3], node.TextColor.b)
+    assert.is_near(30.0 * 4.0 + 10.0, node.Position.x, 1e-6)
+    assert.is_near(2.0 * 6.0 + 20.0, node.Position.y, 1e-6)
+
+    juice:step(1.05, 0.05)
+    assert.are.equal(2, #calls)
+    assert.are.equal(30.0, calls[2].x)
+    assert.are.equal(2.0, calls[2].y)
+
+    juice:push_fx_event({
+      type = "ice_break", iceId = "ice-3", iceKind = "normal", killerId = "p1",
+      x = 30.0, y = 2.0, z = -9.0, healAmount = 0.4,
+    }, "p1", 1.1)
+    juice:push_fx_event({
+      type = "ice_break", iceId = "ice-4", iceKind = "normal", killerId = "p1",
+      x = 30.0, y = 2.0, z = -9.0,
+    }, "p1", 1.2)
+    assert.are.equal(2, #calls)
+    assert.is_false(nodes.fctLabels[2].Visible)
+    assert.is_false(nodes.fctLabels[3].Visible)
+  end)
+
+  it("本地玩家砍中稀有冰块同样锚定冰块世界坐标且不叠加头部偏移", function()
+    local nodes = make_minimal_nodes(2)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return x * 2.0, y * 3.0, 7.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "ice_hit", iceId = "ice-rare", iceKind = "rare",
+      attackerId = "p1", damage = 30, hp = 10, maxHp = 60,
+      x = 12.0, y = 4.5, z = -18.0,
+    }, "p1", 1.0)
+
+    assert.are.equal(1, #calls)
+    assert.are.equal(12.0, calls[1].x)
+    assert.are.equal(4.5, calls[1].y)
+    assert.are.equal(-18.0, calls[1].z)
+    local node = nodes.fctLabels[1]
+    assert.is_true(node.Visible)
+    assert.are.equal("-30", node.Text)
+    assert.are.equal(24, node.FontSize)
+    assert.is_near(24.0, node.Position.x, 1e-6)
+    assert.is_near(13.5, node.Position.y, 1e-6)
+  end)
+
+  it("连续冰块命中沿用原横向散射错位序列", function()
+    local nodes = make_minimal_nodes(3)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector = make_projection_recorder(function(x, y, _z)
+      return x * 4.0, y * 6.0, 12.5, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({ type = "ice_hit", attackerId = "p1", damage = 18, x = 24.0, y = 2.5, z = -9.0 }, "p1", 1.0)
+    juice:push_fx_event({ type = "ice_hit", attackerId = "p1", damage = 18, x = 24.0, y = 2.5, z = -9.0 }, "p1", 1.1)
+    assert.is_near(24.0 * 4.0, nodes.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(2.5 * 6.0, nodes.fctLabels[1].Position.y, 1e-6)
+    assert.is_near(24.0 * 4.0 - 54.0, nodes.fctLabels[2].Position.x, 1e-6)
+    assert.is_near(2.5 * 6.0 + 14.0, nodes.fctLabels[2].Position.y, 1e-6)
+  end)
+
+  it("非本地玩家砍中或打破冰块不生成飘字", function()
+    local nodes = make_minimal_nodes(2)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function()
+      return 10.0, 20.0, 5.0, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "ice_hit", iceId = "ice-1", iceKind = "normal", attackerId = "p2", damage = 18,
+      x = 24.0, y = 2.5, z = -9.0,
+    }, "p1", 1.0)
+    juice:push_fx_event({
+      type = "ice_break", iceId = "ice-2", iceKind = "normal", killerId = "p2", healAmount = 5,
+      x = 24.0, y = 2.5, z = -9.0,
+    }, "p1", 1.1)
+    assert.are.equal(0, #calls)
+    assert.is_false(nodes.fctLabels[1].Visible)
+    assert.is_false(nodes.fctLabels[2].Visible)
+  end)
+
+  it("冰块命中与破冰回复未注入投影函数或缺少有效坐标时回退原有屏幕位置", function()
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local iceHit = { type = "ice_hit", attackerId = "p1", damage = 18, x = 24.0, y = 2.5, z = -9.0 }
+    local iceBreak = { type = "ice_break", killerId = "p1", healAmount = 4, x = 24.0, y = 2.5, z = -9.0 }
+
+    local nodesHit = make_minimal_nodes(1)
+    local juiceHit = CombatJuice2D.new({ nodes = nodesHit, layout = layout, localUserId = "p1" })
+    juiceHit:push_fx_event(iceHit, "p1", 1.0)
+    assert.is_true(nodesHit.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesHit.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.56, nodesHit.fctLabels[1].Position.y, 1e-6)
+
+    local nodesBreak = make_minimal_nodes(1)
+    local juiceBreak = CombatJuice2D.new({ nodes = nodesBreak, layout = layout, localUserId = "p1" })
+    juiceBreak:push_fx_event(iceBreak, "p1", 1.0)
+    assert.is_true(nodesBreak.fctLabels[1].Visible)
+    assert.are.equal("+4", nodesBreak.fctLabels[1].Text)
+    assert.is_near(960.0, nodesBreak.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.50, nodesBreak.fctLabels[1].Position.y, 1e-6)
+
+    local projector, calls = make_projection_recorder(function() return 1.0, 2.0, 3.0, true end)
+    local nodesNoCoordsHit = make_minimal_nodes(1)
+    local juiceNoCoordsHit = CombatJuice2D.new({ nodes = nodesNoCoordsHit, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juiceNoCoordsHit:push_fx_event({ type = "ice_hit", attackerId = "p1", damage = 18 }, "p1", 1.0)
+    assert.is_true(nodesNoCoordsHit.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesNoCoordsHit.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.56, nodesNoCoordsHit.fctLabels[1].Position.y, 1e-6)
+
+    local nodesNoCoordsBreak = make_minimal_nodes(1)
+    local juiceNoCoordsBreak = CombatJuice2D.new({ nodes = nodesNoCoordsBreak, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juiceNoCoordsBreak:push_fx_event({
+      type = "ice_break", killerId = "p1", healAmount = 4, x = 0 / 0, y = 2.5, z = -9.0,
+    }, "p1", 1.0)
+    assert.is_true(nodesNoCoordsBreak.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesNoCoordsBreak.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.50, nodesNoCoordsBreak.fctLabels[1].Position.y, 1e-6)
+    assert.are.equal(0, #calls)
+  end)
+
+  it("非破冰类回复（拾取掉落物）带世界坐标也保持原有屏幕位置", function()
+    local nodes = make_minimal_nodes(2)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function() return 1.0, 2.0, 3.0, true end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "loot_drop_pickup", userId = "p1", healAmount = 5, x = 40.0, y = 1.0, z = -12.0,
+    }, "p1", 1.0)
+    assert.are.equal(0, #calls)
+    assert.is_true(nodes.fctLabels[1].Visible)
+    assert.are.equal("+5", nodes.fctLabels[1].Text)
+    assert.is_near(960.0, nodes.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.50, nodes.fctLabels[1].Position.y, 1e-6)
+  end)
+
   it("clear_fct 立即隐藏全部在播飘字并清空活跃槽位与世界锚点，清理后复用无脏状态", function()
     local nodes = make_minimal_nodes(3)
     local layout = { sw = 1920, sh = 1080, scale = 1.0 }
