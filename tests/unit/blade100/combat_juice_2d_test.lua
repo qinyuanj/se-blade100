@@ -549,6 +549,173 @@ describe("CombatJuice2D", function()
   end)
 end)
 
+describe("Issue #186 跟进：破冰回复飘字按 dropId 锚定冰块世界坐标", function()
+  it("本地 ice_break 记录 dropId 锚点，随后 ice 来源拾取回复锚定冰块坐标并逐帧重投影", function()
+    local nodes = make_minimal_nodes(3)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return x * 4.0, y * 6.0, 12.5, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({
+      type = "ice_break", iceId = "ice-2", iceKind = "normal", killerId = "p1",
+      x = 30.0, y = 2.0, z = -12.0,
+      dropId = "drop-1", dropX = 45.5, dropZ = -30.5,
+      rewardKind = "upgrade", rewardId = "blade_count", dropType = 2,
+    }, "p1", 1.0)
+    assert.are.equal(0, #calls, "现网 ice_break 无 healAmount 不产生飘字")
+    assert.is_false(nodes.fctLabels[1].Visible)
+    juice:step(1.01, 0.01)
+    assert.are.equal(0, #calls, "锚点只在事件里查，空闲帧不扫描")
+
+    juice:push_fx_event({
+      type = "loot_drop_pickup", userId = "p1", dropId = "drop-1", source = "ice",
+      rewardKind = "upgrade", rewardId = "blade_count", overflow = true, healAmount = 5,
+      x = 45.5, y = 1.0, z = -30.5,
+    }, "p1", 1.05)
+
+    assert.are.equal(1, #calls)
+    assert.are.equal(30.0, calls[1].x, "锚定 ice_break 的冰块坐标而非拾取散落坐标")
+    assert.are.equal(2.0, calls[1].y)
+    assert.are.equal(-12.0, calls[1].z)
+    local node = nodes.fctLabels[1]
+    assert.is_true(node.Visible)
+    assert.are.equal("+5", node.Text)
+    assert.are.equal(26, node.FontSize)
+    assert.are.equal(UiStyle.COLOR.FCT_HEAL[1], node.TextColor.r)
+    assert.are.equal(UiStyle.COLOR.FCT_HEAL[2], node.TextColor.g)
+    assert.are.equal(UiStyle.COLOR.FCT_HEAL[3], node.TextColor.b)
+    assert.is_near(30.0 * 4.0, node.Position.x, 1e-6)
+    assert.is_near(2.0 * 6.0, node.Position.y, 1e-6)
+
+    juice:step(1.425, 0.375)
+    assert.are.equal(2, #calls)
+    assert.are.equal(30.0, calls[2].x)
+    assert.are.equal(2.0, calls[2].y)
+    assert.are.equal(-12.0, calls[2].z)
+    assert.is_near(12.0 + 57.0, node.Position.y, 1e-3)
+  end)
+
+  it("非 ice 来源、无锚点或 healAmount<=0 的拾取回复保持原屏幕坐标", function()
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function() return 1.0, 2.0, 3.0, true end)
+
+    local nodesNoAnchor = make_minimal_nodes(1)
+    local juiceNoAnchor = CombatJuice2D.new({ nodes = nodesNoAnchor, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juiceNoAnchor:push_fx_event({
+      type = "loot_drop_pickup", userId = "p1", dropId = "drop-unknown", source = "ice",
+      healAmount = 5, x = 45.5, y = 1.0, z = -30.5,
+    }, "p1", 1.0)
+    assert.is_true(nodesNoAnchor.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesNoAnchor.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.50, nodesNoAnchor.fctLabels[1].Position.y, 1e-6)
+    assert.are.equal(0, #calls)
+
+    local nodesOtherSource = make_minimal_nodes(1)
+    local juiceOtherSource = CombatJuice2D.new({ nodes = nodesOtherSource, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juiceOtherSource:push_fx_event({
+      type = "ice_break", killerId = "p1", dropId = "drop-2", x = 30.0, y = 2.0, z = -12.0,
+    }, "p1", 1.0)
+    juiceOtherSource:push_fx_event({
+      type = "loot_drop_pickup", userId = "p1", dropId = "drop-2", source = "kill",
+      healAmount = 5, x = 45.5, y = 1.0, z = -30.5,
+    }, "p1", 1.05)
+    assert.is_true(nodesOtherSource.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesOtherSource.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.50, nodesOtherSource.fctLabels[1].Position.y, 1e-6)
+    assert.are.equal(0, #calls)
+
+    local nodesNoHeal = make_minimal_nodes(1)
+    local juiceNoHeal = CombatJuice2D.new({ nodes = nodesNoHeal, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juiceNoHeal:push_fx_event({ type = "ice_break", killerId = "p1", dropId = "drop-3", x = 30.0, y = 2.0, z = -12.0 }, "p1", 1.0)
+    juiceNoHeal:push_fx_event({ type = "loot_drop_pickup", userId = "p1", dropId = "drop-3", source = "ice", healAmount = 0 }, "p1", 1.05)
+    assert.is_false(nodesNoHeal.fctLabels[1].Visible)
+    assert.are.equal(0, #calls)
+  end)
+
+  it("非本地玩家破冰不记锚点也不生成飘字；非本地拾取不生成", function()
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function() return 1.0, 2.0, 3.0, true end)
+    local nodes = make_minimal_nodes(2)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({ type = "ice_break", killerId = "p2", dropId = "drop-x", x = 30.0, y = 2.0, z = -12.0 }, "p1", 1.0)
+    assert.is_false(nodes.fctLabels[1].Visible)
+    juice:push_fx_event({ type = "loot_drop_pickup", userId = "p1", dropId = "drop-x", source = "ice", healAmount = 5 }, "p1", 1.05)
+    assert.is_true(nodes.fctLabels[1].Visible)
+    assert.is_near(960.0, nodes.fctLabels[1].Position.x, 1e-6)
+    assert.are.equal(0, #calls, "非本地破冰不记锚点，本地拾取回退屏幕原位")
+
+    juice:push_fx_event({ type = "ice_break", killerId = "p1", dropId = "drop-y", x = 30.0, y = 2.0, z = -12.0 }, "p1", 1.1)
+    juice:push_fx_event({ type = "loot_drop_pickup", userId = "p2", dropId = "drop-y", source = "ice", healAmount = 5 }, "p1", 1.15)
+    assert.are.equal(0, #calls, "非本地拾取不生成飘字")
+  end)
+
+  it("坐标非有限或 dropId 为 nil 的 ice_break 不记录锚点", function()
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function() return 1.0, 2.0, 3.0, true end)
+
+    local nodesNan = make_minimal_nodes(1)
+    local juiceNan = CombatJuice2D.new({ nodes = nodesNan, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juiceNan:push_fx_event({ type = "ice_break", killerId = "p1", dropId = "drop-nan", x = 0 / 0, y = 2.0, z = -12.0 }, "p1", 1.0)
+    juiceNan:push_fx_event({ type = "loot_drop_pickup", userId = "p1", dropId = "drop-nan", source = "ice", healAmount = 5 }, "p1", 1.05)
+    assert.is_true(nodesNan.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesNan.fctLabels[1].Position.x, 1e-6)
+    assert.are.equal(0, #calls)
+
+    local nodesNoId = make_minimal_nodes(1)
+    local juiceNoId = CombatJuice2D.new({ nodes = nodesNoId, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    juiceNoId:push_fx_event({ type = "ice_break", killerId = "p1", x = 30.0, y = 2.0, z = -12.0 }, "p1", 1.0)
+    juiceNoId:push_fx_event({ type = "loot_drop_pickup", userId = "p1", source = "ice", healAmount = 5 }, "p1", 1.05)
+    assert.is_true(nodesNoId.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesNoId.fctLabels[1].Position.x, 1e-6)
+    assert.are.equal(0, #calls)
+  end)
+
+  it("reset 清空破冰掉落锚点，重置后同 dropId 的拾取回复回退屏幕原位", function()
+    local nodes = make_minimal_nodes(1)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function() return 100.0, 200.0, 5.0, true end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+
+    juice:push_fx_event({ type = "ice_break", killerId = "p1", dropId = "drop-r", x = 30.0, y = 2.0, z = -12.0 }, "p1", 1.0)
+    juice:reset()
+    juice:push_fx_event({ type = "loot_drop_pickup", userId = "p1", dropId = "drop-r", source = "ice", healAmount = 5 }, "p1", 1.05)
+    local node = nodes.fctLabels[1]
+    assert.is_true(node.Visible)
+    assert.is_near(960.0, node.Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.50, node.Position.y, 1e-6)
+    assert.are.equal(0, #calls)
+  end)
+
+  it("破冰掉落锚点容量有界且拾取后消费：超过 32 条淘汰最旧，消费后不再残留", function()
+    local nodes = make_minimal_nodes(3)
+    local layout = { sw = 1920, sh = 1080, scale = 1.0 }
+    local projector, calls = make_projection_recorder(function(x, y, _z)
+      return x * 4.0, y * 6.0, 12.5, true
+    end)
+    local juice = CombatJuice2D.new({ nodes = nodes, layout = layout, localUserId = "p1", projectWorldToUi = projector })
+    for i = 1, 32 do
+      juice:push_fx_event({ type = "ice_break", killerId = "p1", dropId = "drop-" .. i, x = i, y = 2.0, z = -12.0 }, "p1", 1.0)
+    end
+    juice:push_fx_event({ type = "ice_break", killerId = "p1", dropId = "drop-overflow", x = 99.0, y = 2.0, z = -12.0 }, "p1", 1.0)
+
+    juice:push_fx_event({ type = "loot_drop_pickup", userId = "p1", dropId = "drop-1", source = "ice", healAmount = 5 }, "p1", 1.05)
+    assert.is_true(nodes.fctLabels[1].Visible)
+    assert.is_near(960.0, nodes.fctLabels[1].Position.x, 1e-6)
+    assert.are.equal(0, #calls, "最旧锚点被淘汰后回退屏幕原位")
+
+    juice:push_fx_event({ type = "loot_drop_pickup", userId = "p1", dropId = "drop-overflow", source = "ice", healAmount = 5 }, "p1", 1.1)
+    assert.are.equal(1, #calls)
+    assert.are.equal(99.0, calls[1].x)
+    assert.is_true(nodes.fctLabels[2].Visible)
+
+    juice:push_fx_event({ type = "loot_drop_pickup", userId = "p1", dropId = "drop-overflow", source = "ice", healAmount = 5 }, "p1", 1.15)
+    assert.are.equal(1, #calls, "锚点已随首次拾取消耗，重复 dropId 不再沿用旧坐标")
+  end)
+end)
+
 describe("Issue #187 投影失效隐藏、锚点冻结与混战边界", function()
   it("镜头背后的飘字出生即隐藏，恢复后按原寿命淡出并到期回收", function()
     local nodes = make_minimal_nodes(1)

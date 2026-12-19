@@ -46,6 +46,7 @@ local FCT_RISE_PIXELS = COMBAT_JUICE.FCT_RISE_PIXELS or 76.0
 local FCT_TARGET_HEAD_OFFSET_Y_METERS = COMBAT_JUICE.FCT_TARGET_HEAD_OFFSET_Y_METERS
 local FCT_OFFSET_X    = { 0, -54, 54, -92, 92, -30, 30, -76, 76, 0 }
 local FCT_OFFSET_Y    = { 0, 14, -10, 22, -18, 8, -14, 18, -8, 12 }
+local ICE_DROP_ANCHOR_CAPACITY = 32
 
 local VIGNETTE_DIRS = {
   { biasKey = "top",    nodeKey = "img_hitVignetteTop",    visKey = "vignetteTopVis",    opKey = "vignetteTopOp" },
@@ -115,6 +116,38 @@ end
 
 local function clear_fct_anchor(slot)
   slot.worldX, slot.worldY, slot.worldZ = nil, nil, nil
+end
+
+local function remember_ice_drop_anchor(self, dropId, x, y, z)
+  if dropId == nil or not is_finite_number(x) or not is_finite_number(y) or not is_finite_number(z) then
+    return
+  end
+  local anchors = self._iceDropAnchors
+  for i = #anchors, 1, -1 do
+    if ids_match(anchors[i].dropId, dropId) then
+      table.remove(anchors, i)
+      break
+    end
+  end
+  anchors[#anchors + 1] = { dropId = dropId, x = x, y = y, z = z }
+  if #anchors > ICE_DROP_ANCHOR_CAPACITY then
+    table.remove(anchors, 1)
+  end
+end
+
+local function take_ice_drop_anchor(self, dropId)
+  if dropId == nil then
+    return nil
+  end
+  local anchors = self._iceDropAnchors
+  for i = #anchors, 1, -1 do
+    local anchor = anchors[i]
+    if ids_match(anchor.dropId, dropId) then
+      table.remove(anchors, i)
+      return anchor
+    end
+  end
+  return nil
 end
 
 local function hide_fct_slot(cache, slot)
@@ -188,6 +221,7 @@ end
 
 function CombatJuice2D:reset()
   self:clear_fct()
+  self._iceDropAnchors = {}
   self._cache = init_cache(self.nodes)
   self._lastNow = nil
   self._hpTargetPct = 100
@@ -491,18 +525,24 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow, sourceSuppressed)
       spawn_fct(self, "同归于尽!", COLOR.FCT_KILL, 34, cx, sh * 0.62, tNow)
     end
   elseif evType == "ice_break" then
-    -- 现网破冰只生成掉落物，不携带回复量；仅兼容显式携带回复量的旧载荷。
     if ids_match(ev.killerId, localId) then
+      -- 现网 ice_break 不带 healAmount，记录 dropId→冰块坐标供 ice 掉落物拾取回复锚定；保留旧载荷兼容。
+      remember_ice_drop_anchor(self, ev.dropId, ev.x, ev.y, ev.z)
       local healAmt = floor(to_finite(ev.healAmount, 0))
       if healAmt > 0 then
         spawn_fct(self, str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow, ev.x, ev.y, ev.z)
       end
     end
   elseif evType == "loot_drop_pickup" then
+    local anchor = ev.source == "ice" and take_ice_drop_anchor(self, ev.dropId) or nil
     if ids_match(ev.userId, localId) then
       local healAmt = floor(to_finite(ev.healAmount, 0))
       if healAmt > 0 then
-        spawn_fct(self, str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow)
+        if anchor then
+          spawn_fct(self, str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow, anchor.x, anchor.y, anchor.z)
+        else
+          spawn_fct(self, str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow)
+        end
       end
     end
   end
