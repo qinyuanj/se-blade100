@@ -1633,9 +1633,9 @@ function FxPlayer:observe_batch_red_promotion(ev, sourceAttrs, sourceSuppressed)
     return
   end
   if sourceSuppressed == nil then
-    local life = ev.killerLifeId
-    if life == nil or self._eventGate.is_source_stale(ev, sourceAttrs)
-      or self._eventGate.get_life(ev.killerId) ~= life then
+    if ev.killerId == nil or killerLifeId == nil
+      or self._eventGate.is_source_stale_readonly(ev, sourceAttrs)
+    then
       return
     end
   elseif sourceSuppressed then

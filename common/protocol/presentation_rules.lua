@@ -965,7 +965,7 @@ function PresentationRules.new_event_gate(opts)
     return true
   end
 
-  function gate.is_source_stale(ev, sourceAttrs)
+  local function check_source_stale(ev, sourceAttrs, mutate)
     if type(ev) ~= "table" then
       return false
     end
@@ -974,20 +974,34 @@ function PresentationRules.new_event_gate(opts)
       return false
     end
     local key = norm_uid(srcUid)
+    local entry = lives[key]
+    local tomb = tombstones[key]
+    local curLife = entry and entry.life or nil
     if type(sourceAttrs) == "table" then
       local attrLife = to_positive_life(sourceAttrs[ATTR_LIFE_ID])
       if attrLife ~= nil then
-        local tomb = tombstones[key]
         if tomb == nil then
-          advance_life(srcUid, attrLife)
+          if mutate then
+            entry = advance_life(srcUid, attrLife)
+            curLife = entry and entry.life or curLife
+          elseif curLife == nil or attrLife > curLife then
+            curLife = attrLife
+          end
         elseif can_reenter_from_current_attrs(tomb, attrLife) then
-          remove_tombstone(key)
-          advance_life(srcUid, attrLife)
+          if mutate then
+            remove_tombstone(key)
+            entry = advance_life(srcUid, attrLife)
+            tomb = nil
+            curLife = entry and entry.life or curLife
+          else
+            tomb = nil
+            if curLife == nil or attrLife > curLife then
+              curLife = attrLife
+            end
+          end
         end
       end
     end
-    local entry = lives[key]
-    local tomb = tombstones[key]
     local srcLife = to_positive_life(rawSrcLife)
     local emittedAt = to_nonneg_finite(ev.serverTime)
     if entry == nil and tomb ~= nil then
@@ -995,8 +1009,10 @@ function PresentationRules.new_event_gate(opts)
         if not can_reenter_from_event(tomb, srcLife, emittedAt, false) then
           return true
         end
-        remove_tombstone(key)
-        advance_life(srcUid, srcLife)
+        if mutate then
+          remove_tombstone(key)
+          advance_life(srcUid, srcLife)
+        end
         return false
       end
       if not can_reenter_from_event(tomb, nil, emittedAt, false) then
@@ -1004,20 +1020,30 @@ function PresentationRules.new_event_gate(opts)
       end
       return false
     end
-    if entry ~= nil then
+    if mutate and entry ~= nil then
       lru_touch(entry)
     end
     if srcLife ~= nil then
-      if entry ~= nil and entry.life ~= nil and srcLife < entry.life then
+      if curLife ~= nil and srcLife < curLife then
         return true
       end
-      advance_life(srcUid, srcLife)
+      if mutate then
+        advance_life(srcUid, srcLife)
+      end
       return false
     end
     if emittedAt > 0 and entry ~= nil and entry.respawnAt ~= nil and emittedAt < entry.respawnAt then
       return true
     end
     return false
+  end
+
+  function gate.is_source_stale(ev, sourceAttrs)
+    return check_source_stale(ev, sourceAttrs, true)
+  end
+
+  function gate.is_source_stale_readonly(ev, sourceAttrs)
+    return check_source_stale(ev, sourceAttrs, false)
   end
 
   function gate.record(ev, now, attrs)
