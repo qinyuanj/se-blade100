@@ -157,6 +157,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.pending = nil
   self.releasing = {}
   self.gapUntil = 0.0
+  self.localLifeEpoch = 0
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil
@@ -170,6 +171,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
     scope = nil,
     priority = 0,
     userId = nil,
+    lifeEpoch = 0,
     multiKillCount = nil,
     killStreak = nil,
     becameRedName = nil,
@@ -192,6 +194,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
     killStreak = nil,
     becameRedName = nil,
     userId = nil,
+    lifeEpoch = 0,
     volume = nil,
     duration = 1.0,
     expiresAt = 0.0,
@@ -228,6 +231,17 @@ function AnnouncerQueue:_is_within_dedup_window(completedAt, now)
   return now < completedAt + get_announcer_cfg().dedupWindowSec - 1e-9
 end
 
+function AnnouncerQueue:on_local_respawn()
+  self.localLifeEpoch = self.localLifeEpoch + 1
+  self.localRedEnterEpoch = self.localRedEnterEpoch + 1
+  self.localRedEnterConsumed = true
+  self.localRedEnterCompletedAt = nil
+  self.localRedEnterKillStreak = nil
+  self.localMultiKill5793CompletedAt = nil
+  self.localMultiKill5793KillStreak = nil
+  self.localMultiKill5793BecameRedName = nil
+end
+
 function AnnouncerQueue:_current_unconsumed_local_red_enter_epoch(localId, now, becameRedName, killStreak)
   if localId == nil or self.localRedEnterConsumed then
     return nil
@@ -242,6 +256,7 @@ function AnnouncerQueue:_current_unconsumed_local_red_enter_epoch(localId, now, 
   if active ~= nil
     and active.kind == "red_name_enter"
     and active.userId == localId
+    and active.lifeEpoch == self.localLifeEpoch
     and active.playedDedupAudio
   then
     return self.localRedEnterEpoch
@@ -258,6 +273,9 @@ function AnnouncerQueue:_record_active_completed(active, now)
   end
   local localId = self:_get_local_id()
   if localId == nil or active.userId ~= localId then
+    return
+  end
+  if active.lifeEpoch ~= self.localLifeEpoch then
     return
   end
   if active.kind == "red_name_enter" then
@@ -277,16 +295,21 @@ function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now)
   if userId == nil then
     return false
   end
+  local localId = self:_get_local_id()
+  local isLocalUser = localId ~= nil and userId == localId
   local active = self.active
-  if active ~= nil and active.kind == "red_name_enter" and active.userId == userId then
+  if active ~= nil and active.kind == "red_name_enter" and active.userId == userId
+    and (not isLocalUser or active.lifeEpoch == self.localLifeEpoch) then
     return true
   end
   local pending = self.pending
   if pending ~= nil then
-    if pending.kind == "red_name_enter" and pending.userId == userId then
+    if pending.kind == "red_name_enter" and pending.userId == userId
+      and (not isLocalUser or pending.lifeEpoch == self.localLifeEpoch) then
       return true
     end
-    if pending.hasAltRedEnter and pending.altUserId == userId then
+    if pending.hasAltRedEnter and pending.altUserId == userId
+      and (not isLocalUser or pending.lifeEpoch == self.localLifeEpoch) then
       return true
     end
   end
@@ -296,6 +319,7 @@ function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now)
     if rel.unitCount > 0
       and rel.kind == "red_name_enter"
       and rel.userId == userId
+      and (not isLocalUser or rel.lifeEpoch == self.localLifeEpoch)
       and now ~= nil
       and now - rel.startedAt < rel.releaseSec - 1e-9
     then
@@ -318,6 +342,7 @@ function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStr
   if active ~= nil
     and active.kind == "multi_kill"
     and active.userId == localId
+    and active.lifeEpoch == self.localLifeEpoch
     and (active.multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
   then
     if active.playedDedupAudio
@@ -346,6 +371,7 @@ function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStr
   if pending ~= nil
     and pending.kind == "multi_kill"
     and pending.userId == localId
+    and pending.lifeEpoch == self.localLifeEpoch
     and (pending.multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
   then
     local willStrip = pending.pairedRedEnterEpoch ~= nil
@@ -456,6 +482,7 @@ function AnnouncerQueue:_start_item(
   active.scope = scope
   active.priority = priority
   active.userId = userId
+  active.lifeEpoch = self.localLifeEpoch
   active.multiKillCount = multiKillCount
   active.killStreak = killStreak
   active.becameRedName = becameRedName
@@ -538,7 +565,7 @@ function AnnouncerQueue:_finish_active(now, forceStop)
   self.gapUntil = now + get_announcer_cfg().gapSec
 end
 
-function AnnouncerQueue:_acquire_releasing(now, releaseSec, kind, userId)
+function AnnouncerQueue:_acquire_releasing(now, releaseSec, kind, userId, lifeEpoch)
   local pool = self._releasingPool
   local n = #pool
   local rel
@@ -553,6 +580,7 @@ function AnnouncerQueue:_acquire_releasing(now, releaseSec, kind, userId)
       releaseSec = 0.0,
       kind = nil,
       userId = nil,
+      lifeEpoch = 0,
     }
   end
   rel.unitCount = 0
@@ -560,6 +588,7 @@ function AnnouncerQueue:_acquire_releasing(now, releaseSec, kind, userId)
   rel.releaseSec = releaseSec
   rel.kind = kind
   rel.userId = userId
+  rel.lifeEpoch = lifeEpoch
   return rel
 end
 
@@ -567,6 +596,7 @@ function AnnouncerQueue:_recycle_releasing(rel)
   rel.unitCount = 0
   rel.kind = nil
   rel.userId = nil
+  rel.lifeEpoch = nil
   local pool = self._releasingPool
   pool[#pool + 1] = rel
 end
@@ -595,7 +625,7 @@ function AnnouncerQueue:_preempt_active(now)
     if unit ~= nil then
       if allowFade and setVolume(unit, volume) ~= false then
         if rel == nil then
-          rel = self:_acquire_releasing(now, releaseSec, active.kind, active.userId)
+          rel = self:_acquire_releasing(now, releaseSec, active.kind, active.userId, active.lifeEpoch)
         end
         relCount = relCount + 1
         local rEntry = rel.units[relCount]
@@ -762,6 +792,7 @@ function AnnouncerQueue:_set_pending(
   slot.killStreak = killStreak
   slot.becameRedName = becameRedName
   slot.userId = userId
+  slot.lifeEpoch = self.localLifeEpoch
   slot.volume = volume
   slot.duration = duration
   slot.expiresAt = expiresAt
@@ -1018,6 +1049,7 @@ function AnnouncerQueue:destroy()
   self.pending = nil
   self.state = "idle"
   self.gapUntil = 0.0
+  self.localLifeEpoch = 0
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil

@@ -4217,4 +4217,99 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/5793", crossM6[2]._raw.props.SoundId)
   end)
 
+  it("玩家快速重生后跨生命 5793 去重失效且 player_respawn 不清在播/淡出/全房待播", function()
+    -- 旧生命 M5 于 1.00 完成并记录 5793 播后窗口；1.01 阵亡、2.02 快速重生、2.10 全房 S、2.11 新生命同批 E+M5
+    local fx = start_multi_kill_client()
+    fx.at(0.90)
+    fx.emit_kill(5, { killStreak = 5, becameRedName = true })
+    local oldM5 = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(2, #oldM5)
+    assert.are.equal("official://audio/7533", oldM5[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", oldM5[2]._raw.props.SoundId)
+    fx.at(1.00)
+    oldM5[1]._raw.Ended:Fire()
+    oldM5[2]._raw.Ended:Fire()
+    fx.at(1.01)
+    fx.emit_events({ { type = "player_kill", killerId = "enemy", victimId = "local", x = 0.0, y = 2.0, z = 0.0 } })
+    fx.at(2.02)
+    fx.emit_events({ { type = "player_respawn", userId = "local", mode = "free", x = 0.0, y = 2.0, z = 0.0, respawnCount = 1 } })
+    fx.at(2.10)
+    local beforeRoomS = #fx.units + 1
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    local roomS = new_2d_sound_units(fx.units, beforeRoomS)
+    assert.are.equal(1, #roomS)
+    assert.are.equal("official://audio/5150", roomS[1]._raw.props.SoundId)
+    local beforeNewLife = #fx.units + 1
+    fx.at(2.11)
+    fx.emit_events({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", victimId = "v5",
+        isMutualKill = false, multiKillCount = 5, suppressMultiKillPresentation = false,
+        killStreak = 5, becameRedName = true, x = 3.0, y = 2.0, z = 0.0,
+      },
+    })
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeNewLife), "全房终结在播时新生命红名先入待播")
+    fx.at(3.70)
+    roomS[1]._raw.Ended:Fire()
+    fx.at(3.80)
+    local newLifeEnter = new_2d_sound_units(fx.units, beforeNewLife)
+    assert.are.equal(1, #newLifeEnter, "player_respawn 后新生命的红名降临不得被旧生命 5793 完成记录误丢")
+    assert.are.equal("official://audio/5793", newLifeEnter[1]._raw.props.SoundId)
+    ClientInit.Destroy()
+
+    -- 旧生命仍在播的本地 M5（active）也不得在重生后误丢新生命红名，并保持旧在播不被取消
+    local fxActive = start_multi_kill_client()
+    fxActive.at(1.00)
+    fxActive.emit_kill(5, { killStreak = 5, becameRedName = true })
+    local oldActive = new_2d_sound_units(fxActive.units, 1)
+    assert.are.equal(2, #oldActive)
+    fxActive.at(1.01)
+    fxActive.emit_events({ { type = "player_kill", killerId = "enemy", victimId = "local", x = 0.0, y = 2.0, z = 0.0 } })
+    fxActive.at(2.02)
+    fxActive.emit_events({ { type = "player_respawn", userId = "local", mode = "free" } })
+    assert.is_false(oldActive[1]._raw.destroyed, "player_respawn 不得取消旧生命仍在播的本地 M5")
+    local beforeActiveNewE = #fxActive.units + 1
+    fxActive.at(2.11)
+    fxActive.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    local activeNewE = new_2d_sound_units(fxActive.units, beforeActiveNewE)
+    assert.are.equal(1, #activeNewE, "旧生命 active 本地 M5 的 5793 历史不得误丢新生命红名")
+    assert.are.equal("official://audio/5793", activeNewE[1]._raw.props.SoundId)
+    ClientInit.Destroy()
+
+    -- player_respawn 不得清空全房待播，也不得取消在播音频
+    local fxPending = start_multi_kill_client()
+    fxPending.at(1.00)
+    fxPending.emit_events({ { type = "red_name_enter", userId = "A", nickname = "A", killStreak = 5 } })
+    local pendingActive = new_2d_sound_units(fxPending.units, 1)[1]
+    fxPending.at(1.05)
+    fxPending.emit_events({ { type = "red_name_enter", userId = "B", nickname = "B", killStreak = 5 } })
+    fxPending.at(1.10)
+    fxPending.emit_events({ { type = "player_respawn", userId = "local", mode = "free" } })
+    assert.is_false(pendingActive._raw.destroyed, "player_respawn 不得取消在播音频")
+    local beforePendingPlay = #fxPending.units + 1
+    fxPending.at(1.20)
+    pendingActive._raw.Ended:Fire()
+    fxPending.at(1.30)
+    local pendingPlay = new_2d_sound_units(fxPending.units, beforePendingPlay)
+    assert.are.equal(1, #pendingPlay, "player_respawn 不得清空全房待播")
+    assert.are.equal("official://audio/5793", pendingPlay[1]._raw.props.SoundId)
+    ClientInit.Destroy()
+
+    -- player_respawn 不得取消正在淡出的旧声道
+    local fxFade = start_multi_kill_client()
+    fxFade.at(1.00)
+    fxFade.emit_events({ { type = "red_name_enter", userId = "A", nickname = "A", killStreak = 5 } })
+    local fadeA = new_2d_sound_units(fxFade.units, 1)[1]
+    local beforeFadeShutdown = #fxFade.units + 1
+    fxFade.at(1.10)
+    fxFade.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
+    assert.are.equal(1, #new_2d_sound_units(fxFade.units, beforeFadeShutdown))
+    fxFade.at(1.12)
+    fxFade.emit_events({ { type = "player_respawn", userId = "local", mode = "free" } })
+    assert.is_false(fadeA._raw.destroyed, "player_respawn 不得取消淡出释放")
+    fxFade.at(1.16)
+    assert.is_true(fadeA._raw.destroyed, "淡出释放须按原 releaseSec 到期销毁")
+  end)
+
 end)
