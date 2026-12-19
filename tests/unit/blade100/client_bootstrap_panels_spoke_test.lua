@@ -52,6 +52,7 @@ local function make_env(opts)
   local byName = {}
   local tips = {}
   local sounds = {}
+  local soundUnits = {}
   local sceneNodes = {}
   local attrSignals = {}
   local playerList = {}
@@ -163,6 +164,23 @@ local function make_env(opts)
           return { ModelVisible = false, Scale = nil, PivotTo = function() end }
         end
         local n = make_node(className, desc and desc.Name or className, desc)
+        if className == "SoundUnit" then
+          n.Ended = make_countable_signal()
+          n.Stopped = make_countable_signal()
+          n.plays = 0
+          n.stops = 0
+          n.volumeHistory = { desc and desc.Volume or nil }
+          n.Play = function() n.plays = n.plays + 1 end
+          n.Stop = function()
+            n.stops = n.stops + 1
+            n.Stopped:Fire()
+          end
+          n.SetVolume = function(_, volume)
+            n.Volume = volume
+            n.volumeHistory[#n.volumeHistory + 1] = volume
+          end
+          soundUnits[#soundUnits + 1] = n
+        end
         if desc and desc.Parent and desc.Parent.children then
           desc.Parent.children[#desc.Parent.children + 1] = n
         end
@@ -249,6 +267,7 @@ local function make_env(opts)
     byName = byName,
     tips = tips,
     sounds = sounds,
+    soundUnits = soundUnits,
     sceneNodes = sceneNodes,
     players = playerList,
     set_attr = function(key, value)
@@ -820,9 +839,16 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_true(fx.byName.panel_fxBanner.Visible)
     assert.are.equal("红名", fx.byName.label_fxBannerTag.Text)
     assert.are.equal("红名降临：Alice 达成5连杀！", fx.byName.label_fxBanner.Text)
-    assert.are.equal(1, #fx.sounds)
-    assert.are.equal(VisualAssets.FX_ASSETS.red_name_enter.audioId, fx.sounds[1].audioId)
-    assert.are_not.equal(VisualAssets.FX_ASSETS.player_kill.audioId, fx.sounds[1].audioId)
+    assert.are.equal(0, #fx.sounds, "红名降临不再走无句柄 PlayLocalSound")
+    assert.are.equal(1, #fx.soundUnits)
+    local soundUnit = fx.soundUnits[1]
+    assert.are.equal(VisualAssets.FX_ASSETS.red_name_enter.audioId, soundUnit.SoundId)
+    assert.are.equal("2D", soundUnit.SoundType)
+    assert.are.equal(VisualAssets.FX_ASSETS.red_name_enter.volume, soundUnit.Volume)
+    assert.are.equal(1, soundUnit.plays)
+    assert.are.equal(1, soundUnit.Ended:count())
+    assert.are.equal(1, soundUnit.Stopped:count())
+    assert.are_not.equal(VisualAssets.FX_ASSETS.player_kill.audioId, soundUnit.SoundId)
 
     fx.fxSignal:Fire({ events = {
       { type = "player_kill", killerId = "observer", victimId = "routine", multiKillCount = 1 },
