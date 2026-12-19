@@ -521,27 +521,86 @@ describe("Issue #186 客户端引导投影透传：冰块命中与破冰回复�
     assert.is_near((e.vpH - 100.0) * (e.sh / e.vpH), node.Position.y, 1e-3)
   end)
 
-  it("忽略非本地玩家的冰块命中；现网破冰无回复，随后拾取回复仍在屏幕原位", function()
+  it("忽略非本地玩家的冰块命中；本地破冰后拾取 ice 掉落物回复锚定冰块世界坐标并逐帧重投影", function()
     local e = make_projection_env()
     ClientInit.Init({ env = e.fx.env })
     e.fx.fxSignal:Fire({ events = {
       { type = "ice_hit", iceId = "ice-1", iceKind = "normal", attackerId = "p2",
         damage = 18, hp = 10, maxHp = 28, x = 30, y = 2, z = -12 },
       { type = "ice_break", iceId = "ice-2", iceKind = "normal", killerId = "p1",
-        x = 30, y = 2, z = -12, dropId = "drop-1", dropX = 30, dropZ = -12 },
+        x = 30, y = 2, z = -12, dropId = "drop-1", dropX = 45, dropZ = -25 },
     } })
     assert.are.equal(0, e.state.calls)
     assert.is_false(e.fx.byName.label_fct_1.Visible)
 
     e.fx.fxSignal:Fire({ events = { {
       type = "loot_drop_pickup", userId = "p1", dropId = "drop-1", source = "ice",
-      rewardKind = "upgrade", overflow = true, healAmount = 5, x = 30, y = 2, z = -12,
+      rewardKind = "upgrade", overflow = true, healAmount = 5, x = 45, y = 1, z = -25,
     } } })
     local lootNode = e.fx.byName.label_fct_1
     assert.is_true(lootNode.Visible)
     assert.are.equal("+5", lootNode.Text)
+    assert.are.equal(1, e.state.calls)
+    assert.are.equal(30.0, e.state.lastX)
+    assert.are.equal(2.0, e.state.lastY)
+    assert.are.equal(-12.0, e.state.lastZ)
+    assert.is_near(600.0 * (e.sw / e.vpW), lootNode.Position.x, 1e-3)
+    assert.is_near((e.vpH - 200.0) * (e.sh / e.vpH), lootNode.Position.y, 1e-3)
+
+    -- 镜头移动后按下一帧重新投影到新的 UI 画布坐标
+    e.state.sx = 500.0
+    e.state.sy = 100.0
+    e.fx.frameSignal:Fire()
+    assert.are.equal(2, e.state.calls)
+    assert.is_near(500.0 * (e.sw / e.vpW), lootNode.Position.x, 1e-3)
+    assert.is_near((e.vpH - 100.0) * (e.sh / e.vpH), lootNode.Position.y, 1e-3)
+  end)
+
+  it("非 ice 来源或无锚点的拾取回复保持原屏幕坐标，不调用投影", function()
+    local e = make_projection_env()
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.fxSignal:Fire({ events = { {
+      type = "loot_drop_pickup", userId = "p1", dropId = "drop-unknown", source = "ice",
+      rewardKind = "upgrade", overflow = true, healAmount = 5, x = 45, y = 1, z = -25,
+    } } })
+    local noAnchorNode = e.fx.byName.label_fct_1
+    assert.is_true(noAnchorNode.Visible)
+    assert.are.equal("+5", noAnchorNode.Text)
     assert.are.equal(0, e.state.calls)
-    assert.is_near(e.sw * 0.5, lootNode.Position.x, 1e-3)
-    assert.is_near(e.sh * 0.5, lootNode.Position.y, 1e-3)
+    assert.is_near(e.sw * 0.5, noAnchorNode.Position.x, 1e-3)
+    assert.is_near(e.sh * 0.5, noAnchorNode.Position.y, 1e-3)
+
+    e.fx.fxSignal:Fire({ events = {
+      { type = "ice_break", iceId = "ice-3", iceKind = "normal", killerId = "p1",
+        x = 30, y = 2, z = -12, dropId = "drop-2", dropX = 45, dropZ = -25 },
+      { type = "loot_drop_pickup", userId = "p1", dropId = "drop-2", source = "kill",
+        rewardKind = "upgrade", overflow = true, healAmount = 5, x = 45, y = 1, z = -25 },
+    } })
+    local otherSourceNode = e.fx.byName.label_fct_2
+    assert.is_true(otherSourceNode.Visible)
+    assert.are.equal("+5", otherSourceNode.Text)
+    assert.are.equal(0, e.state.calls)
+    assert.is_near(e.sw * 0.5 - 54, otherSourceNode.Position.x, 1e-3)
+    assert.is_near(e.sh * 0.5 + 14, otherSourceNode.Position.y, 1e-3)
+  end)
+
+  it("非本地玩家破冰不记录锚点，本地拾取同一 dropId 的回复仍在屏幕原位", function()
+    local e = make_projection_env()
+    local rt = ClientInit.Init({ env = e.fx.env })
+    rt.views.hud:PushFxEvent({
+      type = "ice_break", iceId = "ice-9", iceKind = "normal", killerId = "p2",
+      x = 30, y = 2, z = -12, dropId = "drop-9", dropX = 45, dropZ = -25,
+    }, "p1", 10.0)
+    assert.are.equal(0, e.state.calls)
+    rt.views.hud:PushFxEvent({
+      type = "loot_drop_pickup", userId = "p1", dropId = "drop-9", source = "ice",
+      rewardKind = "upgrade", overflow = true, healAmount = 5, x = 45, y = 1, z = -25,
+    }, "p1", 10.1)
+    local node = e.fx.byName.label_fct_1
+    assert.is_true(node.Visible)
+    assert.are.equal("+5", node.Text)
+    assert.are.equal(0, e.state.calls)
+    assert.is_near(e.sw * 0.5, node.Position.x, 1e-3)
+    assert.is_near(e.sh * 0.5, node.Position.y, 1e-3)
   end)
 end)
