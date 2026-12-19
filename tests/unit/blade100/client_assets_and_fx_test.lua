@@ -2882,6 +2882,72 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       "已有生命基线时更高编号(life11)按编号权威胜出，旧时刻不得误判为旧命")
   end)
 
+  it("Announcer 无生命基线时迟到编号本地目标 HUD 或事件不得误锁 observedLifeId 取消新待播 M2", function()
+    local function run_case(opts)
+      local fx = start_multi_kill_client()
+      fx.at(1.00)
+      fx.emit_events({ { type = "player_respawn", userId = "local", serverTime = 1.01 } })
+      fx.at(1.02)
+      local beforeRoomS = #fx.units + 1
+      fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+      local roomS = new_2d_sound_units(fx.units, beforeRoomS)[1]
+      assert.are.equal("official://audio/5150", roomS._raw.props.SoundId)
+      fx.at(1.05)
+      fx.emit_kill(2)
+      if opts.hudDead then
+        fx.at(1.07)
+        fx.emit_state({
+          kind = "hud_stats",
+          state = Config.PLAYER_STATE.DEAD,
+          lifeId = opts.hudLifeId,
+          serverTime = opts.hudServerTime,
+          health = 0,
+          maxHealth = 100,
+        })
+      end
+      if opts.targetHit then
+        fx.at(1.07)
+        fx.emit_events({
+          { type = "player_hit", attackerId = "enemy", victimId = "local", lifeId = opts.targetHit.lifeId, serverTime = opts.targetHit.serverTime, damage = 20, x = 0, y = 2, z = 0 },
+        })
+        if opts.targetKill then
+          fx.at(1.08)
+          fx.emit_events({
+            { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = opts.targetKill.lifeId, serverTime = opts.targetKill.serverTime, x = 0, y = 2, z = 0 },
+          })
+        end
+      end
+      fx.at(1.09)
+      local beforeM2 = #fx.units + 1
+      roomS._raw.Ended:Fire()
+      fx.at(1.20)
+      local played = new_2d_sound_units(fx.units, beforeM2)
+      local m2Count = 0
+      for _, unit in ipairs(played) do
+        if unit._raw.props.SoundId == "official://audio/7531" then
+          m2Count = m2Count + 1
+        end
+      end
+      ClientInit.Destroy()
+      return m2Count
+    end
+
+    assert.are.equal(1, run_case({ hudDead = true, hudLifeId = 10, hudServerTime = 1.00 }),
+      "复活前迟到编号 hud_stats DEAD(life10@1.00) 不得在帧步进误锁 observedLifeId 并取消新待播 M2")
+    assert.are.equal(0, run_case({ hudDead = true, hudLifeId = 10, hudServerTime = 1.08 }),
+      "复活后真实编号 hud_stats DEAD(life10@1.08) 须取消新待播 M2")
+    assert.are.equal(0, run_case({ hudDead = true, hudLifeId = 11, hudServerTime = 1.08 }),
+      "复活后真实新编号 hud_stats DEAD(life11@1.08) 须取消新待播 M2")
+    assert.are.equal(1, run_case({
+      targetHit = { lifeId = 10, serverTime = 0.99 },
+      targetKill = { lifeId = 10, serverTime = 0.99 },
+    }), "迟到编号本地 player_hit(life10@0.99)+player_kill(life10@0.99) 不得误锁 observedLifeId 或取消新待播 M2")
+    assert.are.equal(0, run_case({
+      targetHit = { lifeId = 10, serverTime = 0.99 },
+      targetKill = { lifeId = 11, serverTime = 1.08 },
+    }), "旧编号本地受击(life10@0.99) 后真实新编号阵亡(life11@1.08) 仍须取消新待播 M2")
+  end)
+
   it("Announcer 已缓存权威生命时，无编号复活重置 5793 去重并保留条件红名原 TTL 与淡出", function()
     -- 条件红名原 TTL 保留且归旧生命；新生命红名后首次观测 11 不冲掉新生命 5793 去重
     local fx = start_multi_kill_client()

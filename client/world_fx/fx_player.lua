@@ -324,6 +324,19 @@ function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent, respawnServerT
   return localDead, flags.lifeId, staleLocalOrigin
 end
 
+function FxPlayer:observe_local_hud_stats(payload)
+  if type(payload) ~= "table" then
+    return
+  end
+  local hudLifeId = to_positive_life(payload.lifeId)
+  if hudLifeId == nil then
+    return
+  end
+  if self._announcer:is_stale_local_evidence(hudLifeId, to_authoritative_time(payload.serverTime)) then
+    self._announcer:note_stale_local_life(hudLifeId)
+  end
+end
+
 function FxPlayer:_purge_followed_fx_in_pool(pool, targetUserId, triggerFlags)
   if not pool or #pool == 0 then
     return
@@ -1543,6 +1556,17 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
     return
   end
   now = now or self:_get_now()
+  if kind ~= "player_respawn" then
+    local localId = self:_get_local_id()
+    if localId ~= nil and cue_target(ev) == localId then
+      local targetLifeId = to_positive_life(ev.lifeId)
+      if targetLifeId ~= nil
+        and self._announcer:is_stale_local_evidence(targetLifeId, to_authoritative_time(ev.serverTime))
+      then
+        self._announcer:note_stale_local_life(targetLifeId)
+      end
+    end
+  end
   if allowed == nil then
     local uid = cue_target(ev)
     local attrs = uid ~= nil and self:_get_player_attrs(uid) or nil
