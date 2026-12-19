@@ -53,7 +53,7 @@ function FxPort.create(ctx, worldBridge)
     local onComplete = rec.onComplete
     rec.onComplete = nil
     if onComplete ~= nil then
-      onComplete()
+      onComplete(rec.onCompleteArg)
     end
   end
 
@@ -311,6 +311,7 @@ function FxPort.create(ctx, worldBridge)
       settled = false,
       stopped = false,
       onComplete = (type(onComplete) == "function") and onComplete or nil,
+      onCompleteArg = opts and opts.onCompleteArg or nil,
     }
     managedSounds[unit] = rec
     if rec.onComplete ~= nil then
