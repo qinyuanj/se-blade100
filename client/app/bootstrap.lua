@@ -735,7 +735,16 @@ local function mount_session(opts)
       end,
       function(payload)
         sync_local_user_id()
-        hud:on_fx_message(payload, read_server_time())
+        if fxPlayer then
+          fxPlayer:begin_event_batch()
+        end
+        local ok, err = pcall(hud.on_fx_message, hud, payload, read_server_time())
+        if fxPlayer then
+          fxPlayer:end_event_batch()
+        end
+        if not ok then
+          error(err, 0)
+        end
       end
     )
     track_remote_result(sessionConnDock, remoteRes)

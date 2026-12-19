@@ -261,6 +261,7 @@ VisualAssets.ANNOUNCER = {
   releaseSec = 0.06,
   watchdogPadSec = 0.50,
   dedupWindowSec = 1.5,
+  -- 固定资产规则（模块加载期读取，不支持运行期热切换）：仅对本地 5+ 杀与红名降临共用的 5793 去重
   dedupAudioId = "official://audio/5793",
   dedupMinMultiKillCount = 5,
   ttlSec = {

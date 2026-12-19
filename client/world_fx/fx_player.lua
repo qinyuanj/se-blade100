@@ -147,6 +147,9 @@ function FxPlayer.new(worldFx)
   self.lastTraumaTime = nil
   self.lastShakeTriggerAt = -1e9
   self.lastShakeKind = nil
+  self._inEventBatch = false
+  self._batchRedPromotionActive = false
+  self._batchRedPromotionStreak = nil
 
   return self
 end
@@ -1236,6 +1239,18 @@ end
 
 
 
+function FxPlayer:begin_event_batch()
+  self._inEventBatch = true
+  self._batchRedPromotionActive = false
+  self._batchRedPromotionStreak = nil
+end
+
+function FxPlayer:end_event_batch()
+  self._inEventBatch = false
+  self._batchRedPromotionActive = false
+  self._batchRedPromotionStreak = nil
+end
+
 function FxPlayer:handle_event(ev)
   if type(ev) ~= "table" then
     return
@@ -1300,9 +1315,27 @@ function FxPlayer:handle_event(ev)
         local count = floor(tonumber(ev.multiKillCount) or 1)
         local playMultiKill = count >= 2 and not ev.suppressMultiKillPresentation and ev.isMutualKill ~= true
         if playMultiKill then
-          self._announcer:enqueue_multi_kill(count, cfg, now, localId, ev.killStreak, ev.becameRedName)
-        elseif ev.isMutualKill == true or not ev.suppressMultiKillPresentation then
-          self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, nil, now)
+          local killStreak = ev.killStreak
+          local becameRedName = ev.becameRedName
+          if self._inEventBatch and self._batchRedPromotionActive and becameRedName ~= true then
+            killStreak = self._batchRedPromotionStreak
+            becameRedName = true
+            self._batchRedPromotionActive = false
+            self._batchRedPromotionStreak = nil
+          end
+          self._announcer:enqueue_multi_kill(count, cfg, now, localId, killStreak, becameRedName)
+        else
+          if self._inEventBatch
+            and ev.suppressMultiKillPresentation == true
+            and ev.isMutualKill ~= true
+            and ev.becameRedName == true
+          then
+            self._batchRedPromotionActive = true
+            self._batchRedPromotionStreak = (type(ev.killStreak) == "number") and ev.killStreak or nil
+          end
+          if ev.isMutualKill == true or not ev.suppressMultiKillPresentation then
+            self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, nil, now)
+          end
         end
         if TRAUMA_GAIN.player_kill then
           local traumaGain = TRAUMA_GAIN.player_kill
@@ -1317,7 +1350,9 @@ function FxPlayer:handle_event(ev)
       end
     end
     if localId ~= nil and ev.victimId == localId then
-      self._announcer:cancel_local_pending()
+      self._batchRedPromotionActive = false
+      self._batchRedPromotionStreak = nil
+      self._announcer:cancel_local_pending(now)
     end
     return
   end
@@ -1384,6 +1419,9 @@ function FxPlayer:destroy()
   self.lastTraumaTime = nil
   self.lastShakeTriggerAt = -1e9
   self.lastShakeKind = nil
+  self._inEventBatch = false
+  self._batchRedPromotionActive = false
+  self._batchRedPromotionStreak = nil
 end
 
 return FxPlayer

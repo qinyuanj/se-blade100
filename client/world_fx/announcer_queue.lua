@@ -10,17 +10,11 @@ local type = type
 
 local FX_ASSETS = VisualAssets.FX_ASSETS
 local MULTI_KILL = VisualAssets.MULTI_KILL
+local DEDUP_AUDIO_ID = VisualAssets.ANNOUNCER.dedupAudioId
+local DEDUP_MIN_MULTI_KILL_COUNT = VisualAssets.ANNOUNCER.dedupMinMultiKillCount
 
 local function get_announcer_cfg()
   return VisualAssets.ANNOUNCER
-end
-
-local function get_dedup_audio_id()
-  return get_announcer_cfg().dedupAudioId
-end
-
-local function get_dedup_min_multi_kill_count()
-  return get_announcer_cfg().dedupMinMultiKillCount
 end
 
 local function get_priority(kind)
@@ -82,8 +76,7 @@ local function resolve_multi_kill_audio(count, stripSecondary5793)
   if not secondary or secondary == "" then
     return primary, nil, false
   end
-  local dedupAudioId = get_dedup_audio_id()
-  if stripSecondary5793 and dedupAudioId ~= nil and dedupAudioId ~= "" and secondary == dedupAudioId then
+  if stripSecondary5793 and DEDUP_AUDIO_ID ~= nil and DEDUP_AUDIO_ID ~= "" and secondary == DEDUP_AUDIO_ID then
     return primary, nil, true
   end
   return primary, secondary, false
@@ -102,11 +95,11 @@ local function resolve_item_audio(kind, multiKillCount, itemVolume, stripSeconda
 end
 
 local function multi_kill_contains_dedup_audio(count, stripSecondary5793)
-  if (count or 0) < get_dedup_min_multi_kill_count() then
+  if (count or 0) < DEDUP_MIN_MULTI_KILL_COUNT then
     return false
   end
   local a1, a2 = resolve_multi_kill_audio(count, stripSecondary5793)
-  return a1 == get_dedup_audio_id() or a2 == get_dedup_audio_id()
+  return a1 == DEDUP_AUDIO_ID or a2 == DEDUP_AUDIO_ID
 end
 
 local function dispose_sound_unit(fx, unit, forceStop)
@@ -138,6 +131,16 @@ local function reset_active_counters(active)
   active.hasFallback = false
 end
 
+local function clear_alt_red_enter(slot)
+  slot.hasAltRedEnter = false
+  slot.altPriority = 0
+  slot.altUserId = nil
+  slot.altVolume = nil
+  slot.altDuration = 1.0
+  slot.altExpiresAt = 0.0
+  slot.altKillStreak = nil
+end
+
 function AnnouncerQueue.new(world, fx, getNowFn)
   local self = setmetatable({}, AnnouncerQueue)
   self._world = world
@@ -152,10 +155,8 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil
-  self.localRedEnterAudioId = nil
   self.localRedEnterKillStreak = nil
   self.localMultiKill5793CompletedAt = nil
-  self.localMultiKill5793AudioId = nil
   self.localMultiKill5793KillStreak = nil
   self.localMultiKill5793BecameRedName = nil
   self._activeSlot = {
@@ -167,8 +168,8 @@ function AnnouncerQueue.new(world, fx, getNowFn)
     multiKillCount = nil,
     killStreak = nil,
     becameRedName = nil,
-    playedDedupAudioId = nil,
-    strippedDedupAudioId = nil,
+    playedDedupAudio = false,
+    strippedDedupAudio = false,
     strippedRedEnterKillStreak = nil,
     units = { { unit = nil, volume = 0 }, { unit = nil, volume = 0 } },
     unitCount = 0,
@@ -190,8 +191,14 @@ function AnnouncerQueue.new(world, fx, getNowFn)
     duration = 1.0,
     expiresAt = 0.0,
     pairedRedEnterEpoch = nil,
-    pairedRedEnterAudioId = nil,
     pairedRedEnterKillStreak = nil,
+    hasAltRedEnter = false,
+    altPriority = 0,
+    altUserId = nil,
+    altVolume = nil,
+    altDuration = 1.0,
+    altExpiresAt = 0.0,
+    altKillStreak = nil,
   }
   self._releasingPool = {}
   self._spawnOpts = { onComplete = nil, onCompleteArg = nil }
@@ -220,8 +227,7 @@ function AnnouncerQueue:_current_unconsumed_local_red_enter_epoch(localId, now, 
   if localId == nil or self.localRedEnterConsumed then
     return nil
   end
-  local dedupAudioId = get_dedup_audio_id()
-  if dedupAudioId == nil or dedupAudioId == "" or self.localRedEnterAudioId ~= dedupAudioId then
+  if DEDUP_AUDIO_ID == nil or DEDUP_AUDIO_ID == "" then
     return nil
   end
   if not are_dedup_events_correlated(becameRedName, killStreak, self.localRedEnterKillStreak) then
@@ -231,7 +237,7 @@ function AnnouncerQueue:_current_unconsumed_local_red_enter_epoch(localId, now, 
   if active ~= nil
     and active.kind == "red_name_enter"
     and active.userId == localId
-    and active.playedDedupAudioId == dedupAudioId
+    and active.playedDedupAudio
   then
     return self.localRedEnterEpoch
   end
@@ -242,7 +248,7 @@ function AnnouncerQueue:_current_unconsumed_local_red_enter_epoch(localId, now, 
 end
 
 function AnnouncerQueue:_record_active_completed(active, now)
-  if active == nil or active.playedDedupAudioId == nil then
+  if active == nil or not active.playedDedupAudio then
     return
   end
   local localId = self:_get_local_id()
@@ -251,14 +257,12 @@ function AnnouncerQueue:_record_active_completed(active, now)
   end
   if active.kind == "red_name_enter" then
     self.localRedEnterCompletedAt = now
-    self.localRedEnterAudioId = active.playedDedupAudioId
     self.localRedEnterKillStreak = active.killStreak
   elseif active.kind == "multi_kill"
-    and (active.multiKillCount or 0) >= get_dedup_min_multi_kill_count()
+    and (active.multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
     and active.becameRedName ~= false
   then
     self.localMultiKill5793CompletedAt = now
-    self.localMultiKill5793AudioId = active.playedDedupAudioId
     self.localMultiKill5793KillStreak = active.killStreak
     self.localMultiKill5793BecameRedName = active.becameRedName
   end
@@ -273,74 +277,78 @@ function AnnouncerQueue:_is_duplicate_red_name_enter(userId)
     return true
   end
   local pending = self.pending
-  if pending ~= nil and pending.kind == "red_name_enter" and pending.userId == userId then
-    return true
+  if pending ~= nil then
+    if pending.kind == "red_name_enter" and pending.userId == userId then
+      return true
+    end
+    if pending.hasAltRedEnter and pending.altUserId == userId then
+      return true
+    end
   end
   return false
 end
 
-function AnnouncerQueue:_should_drop_red_name_enter_5793(userId, enterKillStreak, now)
+function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStreak, now)
   local localId = self:_get_local_id()
   if localId == nil or userId ~= localId then
-    return false
+    return nil
   end
-  local dedupAudioId = get_dedup_audio_id()
   local enterAudioId = get_red_enter_audio_id()
-  if dedupAudioId == nil or dedupAudioId == "" or enterAudioId ~= dedupAudioId then
-    return false
+  if DEDUP_AUDIO_ID == nil or DEDUP_AUDIO_ID == "" or enterAudioId ~= DEDUP_AUDIO_ID then
+    return nil
   end
-  local minCount = get_dedup_min_multi_kill_count()
   local active = self.active
   if active ~= nil
     and active.kind == "multi_kill"
     and active.userId == localId
-    and (active.multiKillCount or 0) >= minCount
+    and (active.multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
   then
-    if active.playedDedupAudioId == enterAudioId
+    if active.playedDedupAudio
       and are_dedup_events_correlated(active.becameRedName, active.killStreak, enterKillStreak)
     then
-      return true
+      return "drop"
     end
     local strippedStreak = active.strippedRedEnterKillStreak ~= nil
       and active.strippedRedEnterKillStreak or active.killStreak
-    if active.strippedDedupAudioId == enterAudioId
+    if active.strippedDedupAudio
       and are_dedup_events_correlated(nil, strippedStreak, enterKillStreak)
     then
-      return true
+      return "drop"
     end
+  end
+  if self:_is_within_dedup_window(self.localMultiKill5793CompletedAt, now)
+    and are_dedup_events_correlated(
+      self.localMultiKill5793BecameRedName,
+      self.localMultiKill5793KillStreak,
+      enterKillStreak
+    )
+  then
+    return "drop"
   end
   local pending = self.pending
   if pending ~= nil
     and pending.kind == "multi_kill"
     and pending.userId == localId
-    and (pending.multiKillCount or 0) >= minCount
+    and (pending.multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
   then
     local willStrip = pending.pairedRedEnterEpoch ~= nil
       and pending.pairedRedEnterEpoch == self.localRedEnterEpoch
       and not self.localRedEnterConsumed
-      and self.localRedEnterAudioId == enterAudioId
-      and pending.pairedRedEnterAudioId == enterAudioId
     local pairedStreak = pending.pairedRedEnterKillStreak ~= nil
       and pending.pairedRedEnterKillStreak or pending.killStreak
     if willStrip
       and are_dedup_events_correlated(nil, pairedStreak, enterKillStreak)
       and multi_kill_contains_dedup_audio(pending.multiKillCount, false)
     then
-      return true
+      return "drop"
     end
     if are_dedup_events_correlated(pending.becameRedName, pending.killStreak, enterKillStreak)
       and multi_kill_contains_dedup_audio(pending.multiKillCount, willStrip)
     then
-      return true
+      return "attach_pending"
     end
   end
-  return self.localMultiKill5793AudioId == enterAudioId
-    and self:_is_within_dedup_window(self.localMultiKill5793CompletedAt, now)
-    and are_dedup_events_correlated(
-      self.localMultiKill5793BecameRedName,
-      self.localMultiKill5793KillStreak,
-      enterKillStreak
-    )
+  return nil
 end
 
 function AnnouncerQueue:_spawn_cue(active, audioId, volume, token)
@@ -380,24 +388,21 @@ end
 
 function AnnouncerQueue:_start_item(
   kind, scope, priority, multiKillCount, userId, itemVolume, duration,
-  killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak, now
+  killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
 )
   local localId = self:_get_local_id()
-  local dedupAudioId = get_dedup_audio_id()
   local shouldStripSecondary5793 = false
   local strippedRedEnterKillStreak = nil
   if kind == "multi_kill"
     and localId ~= nil
     and userId == localId
-    and (multiKillCount or 0) >= get_dedup_min_multi_kill_count()
-    and dedupAudioId ~= nil
-    and dedupAudioId ~= ""
+    and (multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
+    and DEDUP_AUDIO_ID ~= nil
+    and DEDUP_AUDIO_ID ~= ""
   then
     if pairedRedEnterEpoch ~= nil
       and pairedRedEnterEpoch == self.localRedEnterEpoch
       and not self.localRedEnterConsumed
-      and self.localRedEnterAudioId == dedupAudioId
-      and pairedRedEnterAudioId == dedupAudioId
     then
       shouldStripSecondary5793 = true
       strippedRedEnterKillStreak = pairedRedEnterKillStreak
@@ -410,7 +415,7 @@ function AnnouncerQueue:_start_item(
     kind, multiKillCount, itemVolume, shouldStripSecondary5793
   )
   if audio1 == nil then
-    return false
+    return false, false
   end
   self.token = self.token + 1
   local token = self.token
@@ -423,8 +428,8 @@ function AnnouncerQueue:_start_item(
   active.multiKillCount = multiKillCount
   active.killStreak = killStreak
   active.becameRedName = becameRedName
-  active.playedDedupAudioId = nil
-  active.strippedDedupAudioId = nil
+  active.playedDedupAudio = false
+  active.strippedDedupAudio = false
   active.strippedRedEnterKillStreak = nil
   active.unitCount = 0
   active.remainingUnits = 0
@@ -438,30 +443,27 @@ function AnnouncerQueue:_start_item(
 
   local started1 = self:_spawn_cue(active, audio1, volume, token)
   local started2 = self:_spawn_cue(active, audio2, volume, token)
+  local playedDedupAudio = DEDUP_AUDIO_ID ~= nil and DEDUP_AUDIO_ID ~= ""
+    and ((started1 and audio1 == DEDUP_AUDIO_ID) or (started2 and audio2 == DEDUP_AUDIO_ID))
   if self.active ~= active or active.token ~= token then
-    return true
+    return true, playedDedupAudio
   end
   active.spawning = false
   if active.unitCount == 0 and not active.hasFallback then
     self.active = nil
     self.state = "idle"
-    return false
+    return false, false
   end
-  if dedupAudioId ~= nil and dedupAudioId ~= "" then
-    if (started1 and audio1 == dedupAudioId) or (started2 and audio2 == dedupAudioId) then
-      active.playedDedupAudioId = dedupAudioId
-    end
-  end
-  if strippedSecondary5793 and dedupAudioId ~= nil and dedupAudioId ~= "" then
-    active.strippedDedupAudioId = dedupAudioId
+  active.playedDedupAudio = playedDedupAudio
+  if strippedSecondary5793 and DEDUP_AUDIO_ID ~= nil and DEDUP_AUDIO_ID ~= "" then
+    active.strippedDedupAudio = true
     active.strippedRedEnterKillStreak = strippedRedEnterKillStreak
     self.localRedEnterConsumed = true
   end
-  if kind == "red_name_enter" and localId ~= nil and userId == localId and active.playedDedupAudioId ~= nil then
+  if kind == "red_name_enter" and localId ~= nil and userId == localId and active.playedDedupAudio then
     self.localRedEnterEpoch = self.localRedEnterEpoch + 1
     self.localRedEnterConsumed = false
     self.localRedEnterCompletedAt = nil
-    self.localRedEnterAudioId = active.playedDedupAudioId
     self.localRedEnterKillStreak = killStreak
   end
   if active.syncCompleted > 0 then
@@ -471,7 +473,7 @@ function AnnouncerQueue:_start_item(
   if active.remainingUnits <= 0 and not active.hasFallback then
     self:_finish_active(now, false)
   end
-  return true
+  return true, playedDedupAudio
 end
 
 function AnnouncerQueue:_on_unit_complete(token)
@@ -630,19 +632,67 @@ function AnnouncerQueue:_update_releasing(now)
   end
 end
 
+function AnnouncerQueue:_promote_alt_red_enter(now)
+  local pending = self.pending
+  if pending == nil then
+    return false
+  end
+  if pending.hasAltRedEnter and (now == nil or now <= pending.altExpiresAt) then
+    local priority = pending.altPriority
+    local userId = pending.altUserId
+    local volume = pending.altVolume
+    local duration = pending.altDuration
+    local expiresAt = pending.altExpiresAt
+    local killStreak = pending.altKillStreak
+    self:_set_pending(
+      "red_name_enter", "room", priority, nil, userId, volume, duration, expiresAt,
+      killStreak, nil, nil, nil
+    )
+    return true
+  end
+  clear_alt_red_enter(pending)
+  self.pending = nil
+  return false
+end
+
+function AnnouncerQueue:_evict_pending_for_room_start(scope, priority, userId, now)
+  local pending = self.pending
+  if pending == nil then
+    return
+  end
+  if pending.hasAltRedEnter
+    and (now == nil or now <= pending.altExpiresAt)
+    and not is_higher_priority(scope, priority, "room", pending.altPriority)
+    and (userId == nil or userId ~= pending.altUserId)
+  then
+    self:_promote_alt_red_enter(now)
+    return
+  end
+  clear_alt_red_enter(pending)
+  self.pending = nil
+end
+
 function AnnouncerQueue:_prune_pending(now)
   local pending = self.pending
-  if pending ~= nil and now ~= nil and now > pending.expiresAt then
-    self.pending = nil
+  if pending == nil or now == nil then
+    return false
+  end
+  if pending.hasAltRedEnter and now > pending.altExpiresAt then
+    clear_alt_red_enter(pending)
+  end
+  if now > pending.expiresAt then
+    self:_promote_alt_red_enter(now)
     return true
   end
   return false
 end
 
-function AnnouncerQueue:cancel_local_pending()
+function AnnouncerQueue:cancel_local_pending(now)
+  local t = now ~= nil and now or self._getNowFn()
+  self:_prune_pending(t)
   local pending = self.pending
   if pending ~= nil and pending.scope == "local" then
-    self.pending = nil
+    self:_promote_alt_red_enter(t)
     return true
   end
   return false
@@ -662,7 +712,7 @@ end
 
 function AnnouncerQueue:_set_pending(
   kind, scope, priority, multiKillCount, userId, volume, duration, expiresAt,
-  killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak
+  killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak
 )
   local slot = self._pendingSlot
   slot.kind = kind
@@ -676,28 +726,27 @@ function AnnouncerQueue:_set_pending(
   slot.duration = duration
   slot.expiresAt = expiresAt
   slot.pairedRedEnterEpoch = pairedRedEnterEpoch
-  slot.pairedRedEnterAudioId = pairedRedEnterAudioId
   slot.pairedRedEnterKillStreak = pairedRedEnterKillStreak
+  clear_alt_red_enter(slot)
   self.pending = slot
 end
 
 function AnnouncerQueue:_merge_pending(
   kind, scope, priority, multiKillCount, userId, volume, duration, expiresAt,
-  killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak, now
+  killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
 )
   self:_prune_pending(now)
   local pending = self.pending
   if pending == nil then
     self:_set_pending(
       kind, scope, priority, multiKillCount, userId, volume, duration, expiresAt,
-      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak
+      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak
     )
     return true
   end
   if kind == "multi_kill" and pending.kind == "multi_kill" then
     if multiKillCount > pending.multiKillCount then
-      local minCount = get_dedup_min_multi_kill_count()
-      local prevDedupEligible = (pending.multiKillCount or 0) >= minCount
+      local prevDedupEligible = (pending.multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
       local keepPrevPair = prevDedupEligible and pending.pairedRedEnterEpoch ~= nil
       local keepPrevReverseRed = prevDedupEligible and pending.becameRedName == true
       pending.multiKillCount = multiKillCount
@@ -705,11 +754,9 @@ function AnnouncerQueue:_merge_pending(
       pending.duration = duration
       if pairedRedEnterEpoch ~= nil then
         pending.pairedRedEnterEpoch = pairedRedEnterEpoch
-        pending.pairedRedEnterAudioId = pairedRedEnterAudioId
         pending.pairedRedEnterKillStreak = pairedRedEnterKillStreak
       elseif not keepPrevPair then
         pending.pairedRedEnterEpoch = nil
-        pending.pairedRedEnterAudioId = nil
         pending.pairedRedEnterKillStreak = nil
       end
       if not (keepPrevReverseRed and becameRedName == false) then
@@ -725,7 +772,7 @@ function AnnouncerQueue:_merge_pending(
   end
   self:_set_pending(
     kind, scope, priority, multiKillCount, userId, volume, duration, expiresAt,
-    killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak
+    killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak
   )
   return true
 end
@@ -738,28 +785,40 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
     if self:_is_duplicate_red_name_enter(userId) then
       return false
     end
-    if self:_should_drop_red_name_enter_5793(userId, killStreak, now) then
+    local dedupAction = self:_classify_red_name_enter_5793_dedup(userId, killStreak, now)
+    if dedupAction == "drop" then
+      return false
+    end
+    if dedupAction == "attach_pending" then
+      local pending = self.pending
+      if pending ~= nil and not pending.hasAltRedEnter then
+        pending.hasAltRedEnter = true
+        pending.altPriority = priority
+        pending.altUserId = userId
+        pending.altVolume = volume
+        pending.altDuration = duration
+        pending.altExpiresAt = expiresAt
+        pending.altKillStreak = killStreak
+      end
       return false
     end
   end
   local pairedRedEnterEpoch = nil
-  local pairedRedEnterAudioId = nil
   local pairedRedEnterKillStreak = nil
   if kind == "multi_kill"
     and userId ~= nil
     and userId == self:_get_local_id()
-    and (multiKillCount or 0) >= get_dedup_min_multi_kill_count()
+    and (multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
   then
     pairedRedEnterEpoch = self:_current_unconsumed_local_red_enter_epoch(userId, now, becameRedName, killStreak)
     if pairedRedEnterEpoch ~= nil then
-      pairedRedEnterAudioId = self.localRedEnterAudioId
       pairedRedEnterKillStreak = self.localRedEnterKillStreak
     end
   end
   if self.state == "idle" then
     return self:_start_item(
       kind, scope, priority, multiKillCount, userId, volume, duration,
-      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak, now
+      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
     )
   end
   if self.state == "gap" and self.active == nil then
@@ -768,32 +827,32 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
       if scope == "room" then
         return self:_start_item(
           kind, scope, priority, multiKillCount, userId, volume, duration,
-          killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak, now
+          killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
         )
       end
       self:_set_pending(
         kind, scope, priority, multiKillCount, userId, volume, duration, expiresAt,
-        killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak
+        killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak
       )
       return true
     end
     if scope == "room" and is_higher_priority(scope, priority, pending.scope, pending.priority) then
-      self.pending = nil
+      self:_evict_pending_for_room_start(scope, priority, userId, now)
       return self:_start_item(
         kind, scope, priority, multiKillCount, userId, volume, duration,
-        killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak, now
+        killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
       )
     end
     return self:_merge_pending(
       kind, scope, priority, multiKillCount, userId, volume, duration, expiresAt,
-      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak, now
+      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
     )
   end
   local active = self.active
   if active == nil then
     return self:_start_item(
       kind, scope, priority, multiKillCount, userId, volume, duration,
-      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak, now
+      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
     )
   end
   if scope == "room"
@@ -803,16 +862,16 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
     self:_preempt_active(now)
     local pending = self.pending
     if pending ~= nil and is_higher_priority(scope, priority, pending.scope, pending.priority) then
-      self.pending = nil
+      self:_evict_pending_for_room_start(scope, priority, userId, now)
     end
     return self:_start_item(
       kind, scope, priority, multiKillCount, userId, volume, duration,
-      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak, now
+      killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
     )
   end
   return self:_merge_pending(
     kind, scope, priority, multiKillCount, userId, volume, duration, expiresAt,
-    killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterAudioId, pairedRedEnterKillStreak, now
+    killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, now
   )
 end
 
@@ -840,7 +899,7 @@ function AnnouncerQueue:step(now)
   self:_update_releasing(now)
   self:_prune_pending(now)
   if self.pending ~= nil and self.pending.scope == "local" and self:_is_local_player_dead() then
-    self.pending = nil
+    self:cancel_local_pending(now)
   end
   local active = self.active
   if active ~= nil and now + 1e-9 >= active.watchdogAt then
@@ -851,21 +910,43 @@ function AnnouncerQueue:step(now)
     local pending = self.pending
     self.pending = nil
     if pending ~= nil then
-      local started = self:_start_item(
-        pending.kind,
-        pending.scope,
-        pending.priority,
-        pending.multiKillCount,
-        pending.userId,
-        pending.volume,
-        pending.duration,
-        pending.killStreak,
-        pending.becameRedName,
-        pending.pairedRedEnterEpoch,
-        pending.pairedRedEnterAudioId,
-        pending.pairedRedEnterKillStreak,
-        now
+      local pKind = pending.kind
+      local pScope = pending.scope
+      local pPriority = pending.priority
+      local pMultiKillCount = pending.multiKillCount
+      local pUserId = pending.userId
+      local pVolume = pending.volume
+      local pDuration = pending.duration
+      local pKillStreak = pending.killStreak
+      local pBecameRedName = pending.becameRedName
+      local pPairedEpoch = pending.pairedRedEnterEpoch
+      local pPairedStreak = pending.pairedRedEnterKillStreak
+      local hasAlt = pending.hasAltRedEnter
+      local altPriority = pending.altPriority
+      local altUserId = pending.altUserId
+      local altVolume = pending.altVolume
+      local altDuration = pending.altDuration
+      local altExpiresAt = pending.altExpiresAt
+      local altKillStreak = pending.altKillStreak
+      clear_alt_red_enter(pending)
+
+      local started, playedDedupAudio = self:_start_item(
+        pKind, pScope, pPriority, pMultiKillCount, pUserId, pVolume, pDuration,
+        pKillStreak, pBecameRedName, pPairedEpoch, pPairedStreak, now
       )
+      if hasAlt and not playedDedupAudio and now <= altExpiresAt then
+        if not started then
+          started = self:_start_item(
+            "red_name_enter", "room", altPriority, nil, altUserId, altVolume, altDuration,
+            altKillStreak, nil, nil, nil, now
+          )
+        elseif self.pending == nil then
+          self:_set_pending(
+            "red_name_enter", "room", altPriority, nil, altUserId, altVolume, altDuration, altExpiresAt,
+            altKillStreak, nil, nil, nil
+          )
+        end
+      end
       if not started then
         self.state = "idle"
         self.gapUntil = 0.0
@@ -892,16 +973,15 @@ function AnnouncerQueue:destroy()
     self:_recycle_releasing(rel)
     releasing[i] = nil
   end
+  clear_alt_red_enter(self._pendingSlot)
   self.pending = nil
   self.state = "idle"
   self.gapUntil = 0.0
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
   self.localRedEnterCompletedAt = nil
-  self.localRedEnterAudioId = nil
   self.localRedEnterKillStreak = nil
   self.localMultiKill5793CompletedAt = nil
-  self.localMultiKill5793AudioId = nil
   self.localMultiKill5793KillStreak = nil
   self.localMultiKill5793BecameRedName = nil
 end
