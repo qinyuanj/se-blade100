@@ -1317,6 +1317,8 @@ function WorldPort.create(ctx)
 
   function world.begin_ui_projection_frame()
     uiProjector:begin_frame()
+    -- 返回本帧快照的 UI 画布尺寸，供帧内布局同步复用，整帧只查询一次设备分辨率。
+    return uiProjector:ui_canvas_size()
   end
 
   function world.end_ui_projection_frame()

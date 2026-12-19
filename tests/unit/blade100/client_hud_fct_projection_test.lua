@@ -1,5 +1,7 @@
 local ClientInit = require("client.app.api").Bootstrap
 local VisualAssets = require("client.ui_kit.api").VisualAssets
+local UiLayout = require("client.ui_kit.api").UiLayout
+local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 local RelayoutEnv = require("tests.support.relayout_test_env")
 local Config = require("common.kernel.api").Config
 
@@ -27,6 +29,28 @@ local function make_projection_env(opts)
     }
   end
   return { fx = fx, state = state, sw = sw, sh = sh, vpW = vpW, vpH = vpH }
+end
+
+local function install_resolution_counters(fx)
+  local em = fx.env.game:GetService("Players").LocalPlayer.PlayerGui.EuiManager
+  local origGetDeviceResolution = em.GetDeviceResolution
+  local counts = { deviceResolution = 0, viewportSize = 0 }
+  em.GetDeviceResolution = function()
+    counts.deviceResolution = counts.deviceResolution + 1
+    return origGetDeviceResolution()
+  end
+  local camera = fx.env.game:GetService("CameraService")
+  local viewportValue = camera.ViewportSize
+  camera.ViewportSize = nil
+  setmetatable(camera, {
+    __index = function(_, key)
+      if key == "ViewportSize" then
+        counts.viewportSize = counts.viewportSize + 1
+        return viewportValue
+      end
+    end,
+  })
+  return counts
 end
 
 describe("Issue #185 客户端引导投影透传：本地刀阵命中敌人伤害飘字锚定世界坐标", function()
@@ -303,6 +327,122 @@ describe("Issue #187 客户端引导投影边界：失效隐藏、锚点冻结�
     } } })
     assert.is_false(e.fx.byName.label_fct_1.Visible)
     assert.are.equal(0, e.state.calls)
+  end)
+end)
+
+describe("Issue #188 多画幅、运行期改分辨率与每帧一次分辨率查询：客户端引导投影接缝", function()
+  after_each(function()
+    pcall(ClientInit.Destroy)
+  end)
+
+  it("4:3、16:10、16:9、19:9、20:9 与自由比例画幅下世界锚定伤害飘字精准落在目标 UI 画布投影位置", function()
+    local cases = {
+      { name = "4:3", sw = 1920, sh = 1441, vpW = 1185, vpH = 889 },
+      { name = "16:10", sw = 1920, sh = 1199, vpW = 1254, vpH = 783 },
+      { name = "16:9", sw = 1922, sh = 1080, vpW = 1254, vpH = 705 },
+      { name = "19:9", sw = 2280, sh = 1080, vpW = 1254, vpH = 594 },
+      { name = "20:9", sw = 2402, sh = 1080, vpW = 1254, vpH = 564 },
+      { name = "free 1.53", sw = 1920, sh = 1254, vpW = 1362, vpH = 889 },
+    }
+    for _, cfg in ipairs(cases) do
+      local e = make_projection_env(cfg)
+      local rt = ClientInit.Init({ env = e.fx.env })
+      e.state.sx = e.vpW * 0.25
+      e.state.sy = e.vpH * 0.75
+      rt.views.hud:PushFxEvent({
+        type = "player_hit", attackerId = "p1", victimId = "e2",
+        damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+      }, "p1", 10.0)
+      local node = e.fx.byName.label_fct_1
+      assert.is_true(node.Visible, cfg.name .. " 可见")
+      assert.is_near(cfg.sw * 0.25, node.Position.x, 1e-3, cfg.name .. " 应落在 UI 画布投影 x")
+      assert.is_near(cfg.sh * 0.25, node.Position.y, 1e-3, cfg.name .. " 应落在 UI 画布投影 y")
+      ClientInit.Destroy()
+    end
+  end)
+
+  it("运行期切换设备分辨率与视口尺寸后，下一帧立即按新坐标系重投影并按新 scale 更新字号、节点尺寸与散射上浮", function()
+    local cfg = { sw = 1280, sh = 720, vpW = 1280, vpH = 720 }
+    local e = make_projection_env(cfg)
+    local uis = e.fx.env.game:GetService("UserInputService")
+    uis.ConvertScreenToUIPosition = function(_, screenPos)
+      return {
+        x = screenPos.x * (cfg.sw / cfg.vpW),
+        y = (cfg.vpH - screenPos.y) * (cfg.sh / cfg.vpH),
+      }
+    end
+    local rt = ClientInit.Init({ env = e.fx.env })
+    e.state.sx = cfg.vpW * 0.5
+    e.state.sy = cfg.vpH * 0.5
+    for i = 1, 2 do
+      rt.views.hud:PushFxEvent({
+        type = "player_hit", attackerId = "p1", victimId = "e2",
+        damage = 12, maxHealth = 500, x = 20.0 + i, y = 4.0, z = -12.0,
+      }, "p1", 10.0)
+    end
+    local node = e.fx.byName.label_fct_2
+    local s1 = UiLayout.Compute(cfg.sw, cfg.sh).scale
+    assert.is_near(cfg.sw * 0.5 - 54 * s1, node.Position.x, 1e-3)
+    local oldFontSize = node.FontSize
+
+    cfg.sw, cfg.sh, cfg.vpW, cfg.vpH = 2402, 1080, 1254, 564
+    e.fx.set_device_resolution(cfg.sw, cfg.sh)
+    e.fx.set_camera_viewport(cfg.vpW, cfg.vpH)
+    e.state.sx = cfg.vpW * 0.5
+    e.state.sy = cfg.vpH * 0.5
+    e.fx.set_time(10.2)
+    e.fx.frameSignal:Fire()
+
+    local s2 = UiLayout.Compute(cfg.sw, cfg.sh).scale
+    assert.is_true(s2 > s1)
+    local p = 0.2 / 0.75
+    local inv = 1.0 - p
+    local ease = 1.0 - inv * inv
+    local ux = cfg.sw * 0.5
+    local uy = cfg.sh * 0.5
+    assert.is_near(ux - 54 * s2 - 54 * s2 * 0.25 * p, node.Position.x, 1e-3, "新 scale 散射与 driftX")
+    assert.is_near(uy + 14 * s2 + 76 * s2 * ease, node.Position.y, 1e-3, "新 scale 上浮")
+    assert.is_true(node.FontSize > oldFontSize)
+    assert.are.equal(EuiPrimitives.scaled_font(26, s2), node.FontSize)
+    assert.is_near(math.floor(240 * s2 + 0.5), node.Size.x, 1e-6)
+    assert.is_near(math.max(24, math.floor(48 * s2 + 0.5)), node.Size.y, 1e-6)
+  end)
+
+  it("整帧只查询一次视口尺寸与 EUI 设备分辨率：同帧 3 个活跃世界锚定飘字共享快照，投影调用严格 3 次，空闲帧 0 次", function()
+    local e = make_projection_env({ sw = 2402, sh = 1080, vpW = 1254, vpH = 564 })
+    local counts = install_resolution_counters(e.fx)
+    local rt = ClientInit.Init({ env = e.fx.env })
+
+    counts.deviceResolution = 0
+    counts.viewportSize = 0
+    e.state.calls = 0
+    e.fx.frameSignal:Fire()
+    assert.are.equal(0, e.state.calls, "无活跃世界锚定飘字时每帧投影调用次数为 0")
+    assert.are.equal(1, counts.deviceResolution, "空闲帧整帧只查询一次设备分辨率")
+    assert.are.equal(1, counts.viewportSize, "空闲帧整帧只查询一次视口尺寸")
+
+    for i = 1, 3 do
+      rt.views.hud:PushFxEvent({
+        type = "player_hit", attackerId = "p1", victimId = "e2",
+        damage = 12, maxHealth = 500, x = 20.0 + i, y = 4.0, z = -12.0,
+      }, "p1", 10.0)
+    end
+    counts.deviceResolution = 0
+    counts.viewportSize = 0
+    e.state.calls = 0
+    e.fx.frameSignal:Fire()
+    assert.are.equal(3, e.state.calls, "3 个活跃世界锚定飘字恰好 3 次投影")
+    assert.are.equal(1, counts.deviceResolution, "同帧 3 个活跃飘字只触发一次设备分辨率查询")
+    assert.are.equal(1, counts.viewportSize, "同帧 3 个活跃飘字只触发一次视口尺寸查询")
+
+    e.fx.set_time(10.8)
+    counts.deviceResolution = 0
+    counts.viewportSize = 0
+    e.state.calls = 0
+    e.fx.frameSignal:Fire()
+    assert.are.equal(0, e.state.calls, "到期后投影调用归零")
+    assert.are.equal(1, counts.deviceResolution)
+    assert.are.equal(1, counts.viewportSize)
   end)
 end)
 
