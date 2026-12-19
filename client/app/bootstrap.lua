@@ -762,6 +762,9 @@ local function mount_session(opts)
       if localUid ~= nil and not fxEventGate.observe_hud(localUid, payload) then
         return
       end
+      if localUid ~= nil and fxPlayer and fxPlayer.observe_local_hud_stats then
+        fxPlayer:observe_local_hud_stats(payload)
+      end
       if fxPlayer and fxPlayer.sweep_active_effects then
         fxPlayer:sweep_active_effects(serverNow)
       end
