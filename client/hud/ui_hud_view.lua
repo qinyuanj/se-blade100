@@ -128,6 +128,7 @@ function UiHudView:Init(ctx)
     api            = api,
     layout         = layout,
     localUserId    = ctx.localUserId,
+    projectWorldToUi = ctx.projectWorldToUi,
     juiceHostNodes = self._survival:get_juice_nodes(),
     showTipsFn     = function(msg, dur)
       if self.ctx and self.ctx.showTipsFn then

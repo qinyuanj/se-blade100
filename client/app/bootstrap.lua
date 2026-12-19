@@ -215,6 +215,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
           safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
         end,
         showTipsFn = injectedShowTips,
+        projectWorldToUi = actions.projectWorldToUi,
       })
       if localUserId ~= nil then
         hudView:SetLocalUserId(localUserId)
@@ -673,6 +674,8 @@ local function mount_session(opts)
       end,
       readServerTime = read_server_time,
       eventGate = fxEventGate,
+      projectWorldToUi = (worldPort and type(worldPort.project_world_to_ui) == "function")
+        and worldPort.project_world_to_ui or nil,
     })
   end
 
