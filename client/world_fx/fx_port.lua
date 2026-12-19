@@ -48,7 +48,13 @@ function FxPort.create(ctx, worldBridge)
     if rec.settled then
       return
     end
+    if rec.inPlay then
+      rec.pendingSettle = true
+      disconnect_sound_connections(rec)
+      return
+    end
     rec.settled = true
+    rec.pendingSettle = false
     disconnect_sound_connections(rec)
     local onComplete = rec.onComplete
     local hasArg = rec.hasOnCompleteArg
@@ -66,6 +72,7 @@ function FxPort.create(ctx, worldBridge)
   end
 
   local function detach_sound(rec)
+    rec.pendingSettle = false
     if rec.settled then
       rec.hasOnCompleteArg = false
       rec.onCompleteArg = nil
@@ -327,6 +334,8 @@ function FxPort.create(ctx, worldBridge)
     local rec = {
       conns = {},
       settled = false,
+      inPlay = false,
+      pendingSettle = false,
       stopped = false,
       onComplete = onCompleteFn,
       hasOnCompleteArg = hasOnCompleteArg,
@@ -343,7 +352,9 @@ function FxPort.create(ctx, worldBridge)
     local playFn = safe_get(unit, "Play")
     local okPlay, resPlay = false, nil
     if type(playFn) == "function" then
+      rec.inPlay = true
       okPlay, resPlay = pcall(playFn, unit)
+      rec.inPlay = false
     end
     if not okPlay or resPlay == false then
       managedSounds[unit] = nil
@@ -353,6 +364,9 @@ function FxPort.create(ctx, worldBridge)
         pcall(destroyFn, unit)
       end
       return nil
+    end
+    if rec.pendingSettle then
+      settle_sound(rec)
     end
     return unit
   end
