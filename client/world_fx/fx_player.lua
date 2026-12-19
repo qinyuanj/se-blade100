@@ -1261,6 +1261,16 @@ function FxPlayer:handle_event(ev)
   end
   local now = self:_get_now()
 
+  if kind == "player_respawn" then
+    local localId = self:_get_local_id()
+    if localId ~= nil and ev.userId == localId then
+      self._batchRedPromotionActive = false
+      self._batchRedPromotionStreak = nil
+      self._announcer:on_local_respawn()
+    end
+    return
+  end
+
   if kind == "player_hit" then
     self:_handle_player_hit(ev, now)
     return
