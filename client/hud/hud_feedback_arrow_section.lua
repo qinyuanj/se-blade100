@@ -439,6 +439,12 @@ function HudFeedbackArrowSection:set_local_user_id(localUserId)
   end
 end
 
+function HudFeedbackArrowSection:clear_fct()
+  if self._juice then
+    self._juice:clear_fct()
+  end
+end
+
 function HudFeedbackArrowSection:sync_hp(health, maxHealth, now)
   if is_finite_number(now) then
     self._lastNow = now
@@ -620,6 +626,7 @@ function HudFeedbackArrowSection:set_suppressed(flag, baseLayout, api)
     set_opacity(self.cache, "arrowOpacity", self.nodes.img_leaderArrow, 0.0)
     set_visible(self.cache, "arrowDistVisible", self.nodes.bg_leaderArrowDist, false)
     set_opacity(self.cache, "arrowDistOpacity", self.nodes.bg_leaderArrowDist, 0.0)
+    self:clear_fct()
   elseif self._lastArrowSpec ~= nil then
     self:update_leader_arrow(self._lastArrowSpec, baseLayout, api)
   end
@@ -773,6 +780,7 @@ function HudFeedbackArrowSection:step(now, dt)
 end
 
 function HudFeedbackArrowSection:destroy()
+  self:clear_fct()
   local nodes = self.nodes
   if nodes then
     for _, n in ipairs({ nodes.img_leaderArrow, nodes.bg_leaderArrowDist, nodes.panel_whiteTip }) do
