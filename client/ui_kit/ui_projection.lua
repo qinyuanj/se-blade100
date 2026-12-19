@@ -116,4 +116,3 @@ function UiProjection.new(opts)
 end
 
 return UiProjection
-
