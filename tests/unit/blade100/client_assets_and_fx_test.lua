@@ -296,7 +296,7 @@ local function start_multi_kill_client(clientOpts)
   local env, driver = make_mock_client_env(clientOpts)
   local localSounds = {}
   local shakes = {}
-  local soundService = {
+  local soundService = clientOpts and clientOpts.soundService or {
     PlayLocalSound = function(_, audioId, volume, speed)
       if clientOpts and clientOpts.onPlayLocalSound ~= nil then
         local hookRes = clientOpts.onPlayLocalSound(audioId, volume, speed)
@@ -5326,6 +5326,44 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(7.0, actualPos.x, 1e-6)
     assert.is_near(3.5, actualPos.y, 1e-6)
     assert.is_near(-5.0, actualPos.z, 1e-6)
+    ClientInit.Destroy()
+
+    -- 场景 C（模拟代理，非引擎确认）：PlayLocalSound 方法查询本身抛错 + 2D 不可用 + 本地位置缺失，
+    -- 同批全房 E→S 仍须各自回退默认位置 3D 声道，且整批 FX 不得中止。
+    local throwingSoundService = setmetatable({}, {
+      __index = function(_, key)
+        if key == "PlayLocalSound" then
+          error("simulated unavailable PlayLocalSound lookup")
+        end
+        return nil
+      end,
+    })
+    local fxProxy = start_multi_kill_client({
+      failSound2d = true,
+      getLocalPosition = function()
+        return nil
+      end,
+      soundService = throwingSoundService,
+    })
+    fxProxy.at(1.00)
+    local beforeProxy = #fxProxy.units + 1
+    fxProxy.emit_events({
+      { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 },
+      { type = "red_name_shutdown", killerId = "hunter", victimId = "other" },
+    })
+    local proxyUnits = new_sound_units(fxProxy.units, beforeProxy)
+    assert.are.equal(2, #proxyUnits, "PlayLocalSound 查询抛错不得中止同批全房 E→S，两条均须回退 3D")
+    assert.are.equal("official://audio/5793", proxyUnits[1]._raw.props.SoundId)
+    assert.are.equal("3D", proxyUnits[1]._raw.props.SoundType)
+    assert.are.equal(1, proxyUnits[1]._raw.plays)
+    assert.are.equal("official://audio/5150", proxyUnits[2]._raw.props.SoundId)
+    assert.are.equal("3D", proxyUnits[2]._raw.props.SoundType)
+    assert.are.equal(1, proxyUnits[2]._raw.plays)
+    local proxyPos = proxyUnits[1]._raw.positions[1]
+    assert.is_not_nil(proxyPos)
+    assert.is_near(0.0, proxyPos.x, 1e-6)
+    assert.is_near(Config.SPAWN_DEFAULT_Y, proxyPos.y, 1e-6)
+    assert.is_near(0.0, proxyPos.z, 1e-6)
     ClientInit.Destroy()
   end)
 

@@ -444,7 +444,11 @@ function FxPort.create(ctx, worldBridge)
   end
 
   function fx.play_local_sound(audioId, volume, speed)
-    if not SoundService or not SoundService.PlayLocalSound or not audioId or audioId == "" then
+    if not SoundService or not audioId or audioId == "" then
+      return false
+    end
+    local playFn = safe_get(SoundService, "PlayLocalSound")
+    if type(playFn) ~= "function" then
       return false
     end
     local vol = volume ~= nil and volume or 100
@@ -454,7 +458,7 @@ function FxPort.create(ctx, worldBridge)
     elseif spd > 1.0 then
       spd = 1.0
     end
-    local ok, res = pcall(SoundService.PlayLocalSound, SoundService, audioId, vol, spd)
+    local ok, res = pcall(playFn, SoundService, audioId, vol, spd)
     return ok == true and res ~= false
   end
 
