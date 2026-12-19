@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local VisualAssets = require("client.ui_kit.api").VisualAssets
+local UiProjection = require("client.ui_kit.api").UiProjection
 local Common = require("client.world_fx.adapter_common")
 
 local GM_DUMMY_CONTAINER_NAME = Common.GM_DUMMY_CONTAINER_NAME
@@ -15,8 +16,6 @@ local ATTR_DROP_REWARD_ID = Common.ATTR_DROP_REWARD_ID
 local ATTR_STATE = Config.ATTRS.STATE
 local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local ATTR_KEYS = Common.ATTR_KEYS
-local DEFAULT_VIEWPORT_W = Common.DEFAULT_VIEWPORT_W
-local DEFAULT_VIEWPORT_H = Common.DEFAULT_VIEWPORT_H
 local VIEW_DIST_SQ = Common.VIEW_DIST_SQ
 local EMPTY_ATTRS = Common.EMPTY_ATTRS
 
@@ -34,7 +33,7 @@ local safe_get_attr = Common.safe_get_attr
 local call_get_device_resolution = Common.call_get_device_resolution
 local read_vec2_positive = Common.read_vec2_positive
 local read_vec2_finite = Common.read_vec2_finite
-local read_vec3_finite = Common.read_vec3_finite
+local read_xyz_props = Common.read_xyz_props
 local is_object_like = Common.is_object_like
 
 local WorldPort = {}
@@ -1207,12 +1206,7 @@ function WorldPort.create(ctx)
 
   local leaderScreenPointBuf = { x = 0.0, y = 0.0, z = 0.0 }
   local leaderScreenInputBuf = { x = 0.0, y = 0.0 }
-  local leaderViewParamsBuf = {
-    localUserId = nil,
-    viewportWidth = DEFAULT_VIEWPORT_W,
-    viewportHeight = DEFAULT_VIEWPORT_H,
-    screenPoint = nil,
-  }
+  local leaderViewParamsBuf = {}
 
   local function read_camera_viewport_size()
     if not CameraService then
@@ -1238,7 +1232,7 @@ function WorldPort.create(ctx)
     return nil, nil
   end
 
-  local function read_ui_canvas_size(camW, camH)
+  local function read_ui_canvas_size()
     local lp = resolve_local_player()
     local pg = safe_get(lp, "PlayerGui")
     local em = safe_get(pg, "EuiManager")
@@ -1247,70 +1241,92 @@ function WorldPort.create(ctx)
       local okRes, res = pcall(call_get_device_resolution, em)
       if okRes then
         local w, h = read_vec2_positive(res)
-        if w and h then
-          return w, h
-        end
+        return w, h, true
       end
+      return nil, nil, true
     end
-    if camW and camH then
-      return camW, camH
-    end
-    return DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H
   end
 
-  local function convert_screen_to_ui(sx, sy, uiW, uiH, vpW, vpH)
-    if UserInputService then
-      local convertFn = (type(UserInputService) == "table" and getmetatable(UserInputService) == nil)
-        and UserInputService.ConvertScreenToUIPosition
-        or safe_get(UserInputService, "ConvertScreenToUIPosition")
-      if type(convertFn) == "function" then
-        local arg
-        if vec2New then
-          arg = vec2New(sx, sy)
-        else
-          leaderScreenInputBuf.x = sx
-          leaderScreenInputBuf.y = sy
-          arg = leaderScreenInputBuf
-        end
-        local okUi, uiPos = pcall(convertFn, UserInputService, arg)
-        if okUi and uiPos ~= nil then
-          local ux, uy = read_vec2_finite(uiPos)
-          if ux and uy then
-            return ux, uy
-          end
-        end
+  local function convert_screen_to_ui_engine(sx, sy)
+    if not UserInputService then
+      return nil
+    end
+    local convertFn = (type(UserInputService) == "table" and getmetatable(UserInputService) == nil)
+      and UserInputService.ConvertScreenToUIPosition
+      or safe_get(UserInputService, "ConvertScreenToUIPosition")
+    if type(convertFn) ~= "function" then
+      return nil
+    end
+    local arg
+    if vec2New then
+      arg = vec2New(sx, sy)
+    else
+      leaderScreenInputBuf.x = sx
+      leaderScreenInputBuf.y = sy
+      arg = leaderScreenInputBuf
+    end
+    return read_vec2_finite(convertFn(UserInputService, arg))
+  end
+
+  local function invoke_world_to_screen(projectFn, x, y, z)
+    return projectFn(CameraService, vec3New(x, y, z))
+  end
+
+  local function world_to_screen_point(x, y, z)
+    local projectFn = safe_get(CameraService, "WorldToScreenPoint")
+    if type(projectFn) ~= "function" or not vec3New then
+      return nil
+    end
+    local okSp, sp, inScreen = pcall(invoke_world_to_screen, projectFn, x, y, z)
+    if okSp and sp ~= nil then
+      local okVec, sx, sy, sz = pcall(read_xyz_props, sp)
+      if okVec then
+        return sx, sy, sz, inScreen
       end
     end
-    -- #52 实机等价兜底：屏幕物理像素（左上原点，+Y 向下）-> EUI 逻辑画布（左下原点，+Y 向上）
-    if vpW and vpH and vpW > 0 and vpH > 0 then
-      return sx * (uiW / vpW), (vpH - sy) * (uiH / vpH)
-    end
-    return sx, uiH - sy
+    return nil
+  end
+
+  local function read_camera_clipping_range()
+    local cam = safe_get(CameraService, "LiveCamera") or safe_get(CameraService, "MainCamera")
+    return read_vec2_finite(safe_get(cam, "ClippingRange"))
+  end
+
+  -- #184 共享世界坐标→UI 画布投影：同帧分辨率快照与换算兜底由 UiProjection 统一承载。
+  local uiProjector = UiProjection.new({
+    read_viewport_size = read_camera_viewport_size,
+    read_ui_canvas_size = read_ui_canvas_size,
+    read_clipping_range = read_camera_clipping_range,
+    world_to_screen = world_to_screen_point,
+    convert_screen_to_ui = convert_screen_to_ui_engine,
+  })
+
+  function world.begin_ui_projection_frame(deferSample)
+    -- nil 尺寸加 true 表示已采样但不能重排，而非要求引导层重新查询。
+    local layoutW, layoutH = uiProjector:begin_frame(deferSample)
+    return layoutW, layoutH, not deferSample
+  end
+
+  function world.end_ui_projection_frame()
+    uiProjector:end_frame()
+  end
+
+  function world.project_world_to_ui(x, y, z)
+    return uiProjector:project(x, y, z)
   end
 
   function world.get_leader_view_params(leaderInfo)
     if not leaderInfo then
       return nil
     end
-    local camW, camH = read_camera_viewport_size()
-    local uiW, uiH = read_ui_canvas_size(camW, camH)
+    local ux, uy, depth = uiProjector:project(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z)
+    local uiW, uiH = uiProjector:ui_canvas_size()
     local screenPoint = nil
-    if CameraService and CameraService.WorldToScreenPoint and vec3New then
-      local okSp, sp = pcall(
-        CameraService.WorldToScreenPoint,
-        CameraService,
-        vec3New(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z)
-      )
-      if okSp and sp ~= nil then
-        local sx, sy, sz = read_vec3_finite(sp)
-        if sx and sy then
-          local ux, uy = convert_screen_to_ui(sx, sy, uiW, uiH, camW, camH)
-          leaderScreenPointBuf.x = ux
-          leaderScreenPointBuf.y = uy
-          leaderScreenPointBuf.z = sz
-          screenPoint = leaderScreenPointBuf
-        end
-      end
+    if ux ~= nil and uy ~= nil then
+      leaderScreenPointBuf.x = ux
+      leaderScreenPointBuf.y = uy
+      leaderScreenPointBuf.z = depth or 1.0
+      screenPoint = leaderScreenPointBuf
     end
     leaderViewParamsBuf.localUserId = world.get_local_user_id()
     leaderViewParamsBuf.viewportWidth = uiW

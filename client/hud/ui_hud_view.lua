@@ -42,6 +42,8 @@ function UiHudView.new()
   self.lastHudStats = nil
   self._hudEndInvulnerable = nil
   self._hudEndProtected = nil
+  self._fctDead = false
+  self._fctLifeId = nil
   self._survival = HudSurvivalSection.new()
   self._stats = HudStatsSection.new()
   self._itemMiniboard = HudItemMiniboardSection.new()
@@ -77,6 +79,8 @@ function UiHudView:Init(ctx)
   self.lastHudStats = nil
   self._hudEndInvulnerable = nil
   self._hudEndProtected = nil
+  self._fctDead = false
+  self._fctLifeId = nil
 
   local panelCombatHud = world:CreateUnit("EUILayout", {
     Parent              = rootNode,
@@ -128,6 +132,7 @@ function UiHudView:Init(ctx)
     api            = api,
     layout         = layout,
     localUserId    = ctx.localUserId,
+    projectWorldToUi = ctx.projectWorldToUi,
     juiceHostNodes = self._survival:get_juice_nodes(),
     showTipsFn     = function(msg, dur)
       if self.ctx and self.ctx.showTipsFn then
@@ -172,6 +177,8 @@ function UiHudView:Destroy()
   self.lastHudStats = nil
   self._hudEndInvulnerable = nil
   self._hudEndProtected = nil
+  self._fctDead = false
+  self._fctLifeId = nil
 end
 
 function UiHudView:SetLocalUserId(localUserId)
@@ -181,6 +188,23 @@ end
 
 function UiHudView:SetEventGate(gate)
   self._eventGate = gate
+end
+
+local function observe_fct_life(self, lifeId, isDead, isRespawn)
+  local previousLife = self._fctLifeId
+  local lifeChanged = false
+  if is_finite_number(lifeId) and lifeId > 0 then
+    if previousLife ~= nil and (lifeId < previousLife or (isRespawn and lifeId == previousLife)) then
+      return
+    end
+    lifeChanged = previousLife ~= nil and lifeId > previousLife
+    self._fctLifeId = lifeId
+  end
+  -- 有编号的复活 FX 与 HUD 样本共用生命序号；无编号事件仍按旧的复活信号清理。
+  if isRespawn or lifeChanged or isDead or self._fctDead then
+    self._feedbackArrow:clear_fct()
+  end
+  self._fctDead = isDead
 end
 
 function UiHudView:UpdateHud(hudStats, maskOverride, now)
@@ -201,6 +225,7 @@ function UiHudView:UpdateHud(hudStats, maskOverride, now)
   local hpPct, hpCurInt, hpMaxInt = self._feedbackArrow:sync_hp(hudStats.health, hudStats.maxHealth, now)
   local bladeLevel, bladeCount, resolvedHpMaxInt, isDead, stunRemain =
     self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api, self._eventGate, self._localUserId, now)
+  observe_fct_life(self, hudStats.lifeId, isDead == true, false)
   self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api)
   self._itemMiniboard:update_held_item(hudStats, isDead, stunRemain, self.api)
 end
@@ -240,6 +265,9 @@ function UiHudView:PushFxEvent(ev, localUserId, now, worldDecided, sourceSuppres
     self._localUserId = effLocalId
   else
     effLocalId = self._localUserId
+  end
+  if ev.type == "player_respawn" and effLocalId ~= nil and ids_match(ev.userId, effLocalId) then
+    observe_fct_life(self, ev.lifeId, false, true)
   end
   if not worldDecided and self.lastHudStats ~= nil and effLocalId ~= nil then
     local targetMatches = (ev.type == "player_hit" and ids_match(ev.victimId, effLocalId))
@@ -298,7 +326,7 @@ function UiHudView:IsCombatHudSuppressed()
   return self._combatHudSuppressed == true
 end
 
-function UiHudView:ApplyLayout(layoutOrSw, sh)
+function UiHudView:ApplyLayout(layoutOrSw, sh, deferFctPosition)
   if not self.initialized then
     return false
   end
@@ -320,7 +348,7 @@ function UiHudView:ApplyLayout(layoutOrSw, sh)
   self._survival:apply_layout(layout, self.api)
   self._stats:apply_layout(layout, self.api)
   self._itemMiniboard:apply_layout(layout, self.api)
-  self._feedbackArrow:apply_layout(layout, oldSw, oldSh, self.api)
+  self._feedbackArrow:apply_layout(layout, oldSw, oldSh, self.api, deferFctPosition)
   return true
 end
 

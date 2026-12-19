@@ -4,6 +4,7 @@ local UiStyle = require("client.ui_kit.ui_style")
 local UiLayout = require("client.ui_kit.ui_layout")
 local CombatJuice2D = require("client.ui_kit.combat_juice_2d")
 local RespawnHudMemo = require("client.ui_kit.respawn_hud_memo")
+local UiProjection = require("client.ui_kit.ui_projection")
 
 return {
   VisualAssets = VisualAssets,
@@ -12,4 +13,5 @@ return {
   EuiPrimitives = EuiPrimitives,
   CombatJuice2D = CombatJuice2D,
   RespawnHudMemo = RespawnHudMemo,
+  UiProjection = UiProjection,
 }

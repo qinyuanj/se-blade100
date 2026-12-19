@@ -400,7 +400,7 @@ function HudFeedbackArrowSection:init(opts)
       outlineColor   = FCT_OUTLINE_COLOR,
       outlineWidth   = 2,
       visible        = false,
-      opacity        = 1.0,
+      opacity        = 0.0,
       touchEnabled   = false,
       zOrder         = 45,
     }, api)
@@ -426,6 +426,7 @@ function HudFeedbackArrowSection:init(opts)
     api         = api,
     layout      = layout,
     localUserId = opts.localUserId,
+    projectWorldToUi = opts.projectWorldToUi,
   })
 
   return self.nodes
@@ -435,6 +436,12 @@ function HudFeedbackArrowSection:set_local_user_id(localUserId)
   self._localUserId = localUserId
   if self._juice then
     self._juice:set_local_user_id(localUserId)
+  end
+end
+
+function HudFeedbackArrowSection:clear_fct()
+  if self._juice then
+    self._juice:clear_fct()
   end
 end
 
@@ -448,7 +455,7 @@ function HudFeedbackArrowSection:sync_hp(health, maxHealth, now)
   return nil, nil, nil
 end
 
-function HudFeedbackArrowSection:apply_layout(layout, oldSw, oldSh, api)
+function HudFeedbackArrowSection:apply_layout(layout, oldSw, oldSh, api, deferFctPosition)
   local nodes = self.nodes
   local cache = self.cache
   local layoutCache = self._layoutCache
@@ -522,7 +529,7 @@ function HudFeedbackArrowSection:apply_layout(layout, oldSw, oldSh, api)
   end
 
   if self._juice and self._juice.Relayout then
-    self._juice:Relayout(layout)
+    self._juice:Relayout(layout, deferFctPosition)
   end
 end
 
@@ -614,6 +621,9 @@ end
 
 function HudFeedbackArrowSection:set_suppressed(flag, baseLayout, api)
   self._suppressed = (flag == true)
+  if self._juice then
+    self._juice:set_fct_suppressed(self._suppressed)
+  end
   if self._suppressed then
     set_visible(self.cache, "arrowVisible", self.nodes.img_leaderArrow, false)
     set_opacity(self.cache, "arrowOpacity", self.nodes.img_leaderArrow, 0.0)
@@ -772,6 +782,7 @@ function HudFeedbackArrowSection:step(now, dt)
 end
 
 function HudFeedbackArrowSection:destroy()
+  self:clear_fct()
   local nodes = self.nodes
   if nodes then
     for _, n in ipairs({ nodes.img_leaderArrow, nodes.bg_leaderArrowDist, nodes.panel_whiteTip }) do
