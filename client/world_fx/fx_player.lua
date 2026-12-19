@@ -54,6 +54,9 @@ local TRAUMA_SHAKE_DURATION = JUICE.TRAUMA_SHAKE_DURATION or 0.14
 local TRAUMA_GAIN = JUICE.TRAUMA_GAIN or {}
 
 local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y
+local ATTR_STATE = Config.ATTRS.STATE
+local ATTR_LIFE_ID = Config.ATTRS.LIFE_ID
+local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local TELEPORT_ITEM_ID = Config.HELD_ITEM.TELEPORT
 local SNOWBALL_ITEM_ID = Config.HELD_ITEM.SNOWBALL
 local FLASHBANG_ITEM_ID = Config.HELD_ITEM.FLASHBANG
@@ -316,24 +319,93 @@ function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent, respawnServerT
     self._batchRedPromotionStreak = nil
   end
   local localDead = flags.dead
-  if localDead and flags.hudDeadSampledAt ~= nil
-    and announcer:is_stale_local_evidence(flags.lifeId, flags.hudDeadSampledAt)
-  then
-    localDead = false
+  local localDeadLifeId = flags.lifeId
+  if localDead then
+    if flags.hudDeadSampledAt ~= nil
+      and announcer:is_stale_local_evidence(localDeadLifeId, flags.hudDeadSampledAt)
+    then
+      localDead = false
+    elseif announcer:is_stale_local_dead_life(localDeadLifeId)
+      and type(attrs) == "table" and attrs[ATTR_STATE] == STATE_DEAD
+    then
+      localDeadLifeId = to_positive_life(attrs[ATTR_LIFE_ID])
+    end
   end
-  return localDead, flags.lifeId, staleLocalOrigin
+  return localDead, localDeadLifeId, staleLocalOrigin
 end
 
-function FxPlayer:observe_local_hud_stats(payload)
+function FxPlayer:observe_local_hud_stats(payload, now, hudAccepted)
   if type(payload) ~= "table" then
     return
   end
+  local announcer = self._announcer
+  local sampledAt = to_authoritative_time(payload.serverTime)
   local hudLifeId = to_positive_life(payload.lifeId)
-  if hudLifeId == nil then
+  local accepted = (hudAccepted ~= false)
+  if accepted then
+    if sampledAt ~= nil and sampledAt > 0 then
+      announcer:record_local_hud_sample(sampledAt)
+    end
+    if hudLifeId ~= nil then
+      if announcer:is_stale_local_evidence(hudLifeId, sampledAt) then
+        announcer:note_stale_local_life(hudLifeId)
+      end
+      return
+    end
+  elseif hudLifeId ~= nil then
     return
   end
-  if self._announcer:is_stale_local_evidence(hudLifeId, to_authoritative_time(payload.serverTime)) then
-    self._announcer:note_stale_local_life(hudLifeId)
+
+  if sampledAt == nil or sampledAt <= 0 then
+    return
+  end
+  if announcer.observedLifeId ~= nil or announcer.lastRespawnServerTime == nil then
+    return
+  end
+  local localId = self:_get_local_id()
+  if localId == nil then
+    return
+  end
+  local gateLife = self._eventGate.get_life(localId)
+  if gateLife == nil or not announcer:is_stale_local_life(gateLife) then
+    return
+  end
+  if announcer:is_stale_local_evidence(nil, sampledAt) then
+    return
+  end
+  if not accepted then
+    if not announcer:is_strictly_later_hud_sample(sampledAt) then
+      return
+    end
+    announcer:record_local_hud_sample(sampledAt)
+  end
+  if payload.state == STATE_DEAD then
+    announcer:on_local_death(now or self:_get_now(), nil, sampledAt)
+  end
+end
+
+function FxPlayer:observe_local_event_staleness(ev)
+  if type(ev) ~= "table" then
+    return
+  end
+  local localId = self:_get_local_id()
+  if localId == nil then
+    return
+  end
+  local serverTime = to_authoritative_time(ev.serverTime)
+  local announcer = self._announcer
+  if cue_target(ev) == localId then
+    local targetLifeId = to_positive_life(ev.lifeId)
+    if targetLifeId ~= nil and announcer:is_stale_local_evidence(targetLifeId, serverTime) then
+      announcer:note_stale_local_life(targetLifeId)
+    end
+  end
+  local srcId, rawSrcLife = cue_source(ev)
+  if srcId == localId then
+    local srcLifeId = to_positive_life(rawSrcLife)
+    if srcLifeId ~= nil and announcer:is_stale_local_evidence(srcLifeId, serverTime) then
+      announcer:note_stale_local_life(srcLifeId)
+    end
   end
 end
 
@@ -1556,18 +1628,8 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
     return
   end
   now = now or self:_get_now()
-  if kind ~= "player_respawn" then
-    local localId = self:_get_local_id()
-    if localId ~= nil and cue_target(ev) == localId then
-      local targetLifeId = to_positive_life(ev.lifeId)
-      if targetLifeId ~= nil
-        and self._announcer:is_stale_local_evidence(targetLifeId, to_authoritative_time(ev.serverTime))
-      then
-        self._announcer:note_stale_local_life(targetLifeId)
-      end
-    end
-  end
   if allowed == nil then
+    self:observe_local_event_staleness(ev)
     local uid = cue_target(ev)
     local attrs = uid ~= nil and self:_get_player_attrs(uid) or nil
     if self._ownsEventGate and not self._eventGate.record(ev, now, attrs) then
@@ -1589,8 +1651,14 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   if kind == "player_respawn" then
     local localId = self:_get_local_id()
     if localId ~= nil and ev.userId == localId then
-      local syncMode = to_positive_life(ev.lifeId) ~= nil and "respawn_numbered" or "respawn_lifeless"
-      self:_sync_announcer_life(now, syncMode, nil, to_authoritative_time(ev.serverTime))
+      local respawnLifeId = to_positive_life(ev.lifeId)
+      local respawnServerTime = to_authoritative_time(ev.serverTime)
+      if respawnLifeId ~= nil and self._announcer:is_stale_local_evidence(respawnLifeId, respawnServerTime) then
+        self._announcer:note_stale_local_life(respawnLifeId)
+        return
+      end
+      local syncMode = respawnLifeId ~= nil and "respawn_numbered" or "respawn_lifeless"
+      self:_sync_announcer_life(now, syncMode, nil, respawnServerTime)
     end
     return
   end

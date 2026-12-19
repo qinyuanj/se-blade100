@@ -583,6 +583,9 @@ local function mount_session(opts)
       return
     end
     local t = now or read_server_time() or 0.0
+    if fxPlayer then
+      fxPlayer:observe_local_event_staleness(ev)
+    end
     local uid = PresentationRules.cue_target(ev)
     local attrs = read_player_attrs(uid, localId)
     if not fxEventGate.record(ev, t, attrs) then
@@ -759,11 +762,14 @@ local function mount_session(opts)
     local serverNow = read_server_time()
     if type(payload) == "table" and payload.kind == "hud_stats" then
       local localUid = read_local_user_id() or (hud and hud.signals and hud.signals.localUserId and hud.signals.localUserId:now())
-      if localUid ~= nil and not fxEventGate.observe_hud(localUid, payload) then
-        return
-      end
-      if localUid ~= nil and fxPlayer and fxPlayer.observe_local_hud_stats then
-        fxPlayer:observe_local_hud_stats(payload)
+      if localUid ~= nil then
+        local hudAccepted = fxEventGate.observe_hud(localUid, payload)
+        if not sessionDisposed and fxPlayer and fxPlayer.observe_local_hud_stats then
+          fxPlayer:observe_local_hud_stats(payload, serverNow, hudAccepted)
+        end
+        if not hudAccepted then
+          return
+        end
       end
       if fxPlayer and fxPlayer.sweep_active_effects then
         fxPlayer:sweep_active_effects(serverNow)
