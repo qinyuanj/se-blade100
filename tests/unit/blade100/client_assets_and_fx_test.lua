@@ -4422,23 +4422,25 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/5793", admittedNewE[1]._raw.props.SoundId)
     ClientInit.Destroy()
 
-    -- 场景 C：旧生命在播本地 E 的迟到完成回调不得写入新生命 5793 去重历史
+    -- 场景 C：旧生命在播本地 M5 的迟到完成回调不得写入新生命 5793 去重历史
     local fxLate = start_multi_kill_client()
     fxLate.at(1.00)
-    fxLate.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
-    local oldActiveE = new_2d_sound_units(fxLate.units, 1)[1]
-    assert.are.equal("official://audio/5793", oldActiveE._raw.props.SoundId)
+    fxLate.emit_kill(5, { killStreak = 5, becameRedName = true })
+    local lateOldM5 = new_2d_sound_units(fxLate.units, 1)
+    assert.are.equal(2, #lateOldM5)
+    assert.are.equal("official://audio/7533", lateOldM5[1]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", lateOldM5[2]._raw.props.SoundId)
     fxLate.at(1.01)
     fxLate.emit_events({ { type = "player_respawn", userId = "local", mode = "free" } })
     fxLate.at(1.20)
-    oldActiveE._raw.Ended:Fire()
+    lateOldM5[1]._raw.Ended:Fire()
+    lateOldM5[2]._raw.Ended:Fire()
     fxLate.at(1.30)
-    local beforeLateM5 = #fxLate.units + 1
-    fxLate.emit_kill(5, { killStreak = 5, becameRedName = true })
-    local lateM5 = new_2d_sound_units(fxLate.units, beforeLateM5)
-    assert.are.equal(2, #lateM5, "旧生命在播 E 的迟到完成不得写入新生命 5793 去重历史")
-    assert.are.equal("official://audio/7533", lateM5[1]._raw.props.SoundId)
-    assert.are.equal("official://audio/5793", lateM5[2]._raw.props.SoundId)
+    local beforeLateE = #fxLate.units + 1
+    fxLate.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+    local lateE = new_2d_sound_units(fxLate.units, beforeLateE)
+    assert.are.equal(1, #lateE, "旧生命本地 M5 的迟到完成不得写入新生命 5793 去重历史")
+    assert.are.equal("official://audio/5793", lateE[1]._raw.props.SoundId)
     ClientInit.Destroy()
 
     -- 场景 D：旧生命待播 M5 附着的条件红名在重生后经 TTL 过期晋升，仍属旧生命
@@ -4515,6 +4517,10 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     local beforeOtherDup = #fxOther.units + 1
     fxOther.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
     assert.are.equal(0, #new_2d_sound_units(fxOther.units, beforeOtherDup), "其他玩家在播红名同玩家去重不因本地重生改变")
+    fxOther.at(1.20)
+    otherE._raw.Ended:Fire()
+    fxOther.at(1.30)
+    assert.are.equal(0, #new_2d_sound_units(fxOther.units, beforeOtherDup), "其他玩家在播红名同玩家去重不得在 gap 后补播重复项")
     ClientInit.Destroy()
 
     -- 场景 G：重生后待播多杀不得跨生命折叠：旧生命待播 M5 不得吞掉新生命 M4
