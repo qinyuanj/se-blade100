@@ -16,8 +16,6 @@ local ATTR_DROP_REWARD_ID = Common.ATTR_DROP_REWARD_ID
 local ATTR_STATE = Config.ATTRS.STATE
 local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local ATTR_KEYS = Common.ATTR_KEYS
-local DEFAULT_VIEWPORT_W = Common.DEFAULT_VIEWPORT_W
-local DEFAULT_VIEWPORT_H = Common.DEFAULT_VIEWPORT_H
 local VIEW_DIST_SQ = Common.VIEW_DIST_SQ
 local EMPTY_ATTRS = Common.EMPTY_ATTRS
 
@@ -36,7 +34,6 @@ local call_get_device_resolution = Common.call_get_device_resolution
 local read_vec2_positive = Common.read_vec2_positive
 local read_vec2_finite = Common.read_vec2_finite
 local read_xyz_props = Common.read_xyz_props
-local is_finite_number = Common.is_finite_number
 local is_object_like = Common.is_object_like
 
 local WorldPort = {}
@@ -1209,12 +1206,7 @@ function WorldPort.create(ctx)
 
   local leaderScreenPointBuf = { x = 0.0, y = 0.0, z = 0.0 }
   local leaderScreenInputBuf = { x = 0.0, y = 0.0 }
-  local leaderViewParamsBuf = {
-    localUserId = nil,
-    viewportWidth = DEFAULT_VIEWPORT_W,
-    viewportHeight = DEFAULT_VIEWPORT_H,
-    screenPoint = nil,
-  }
+  local leaderViewParamsBuf = {}
 
   local function read_camera_viewport_size()
     if not CameraService then
@@ -1240,7 +1232,7 @@ function WorldPort.create(ctx)
     return nil, nil
   end
 
-  local function read_ui_canvas_size(camW, camH)
+  local function read_ui_canvas_size()
     local lp = resolve_local_player()
     local pg = safe_get(lp, "PlayerGui")
     local em = safe_get(pg, "EuiManager")
@@ -1249,15 +1241,10 @@ function WorldPort.create(ctx)
       local okRes, res = pcall(call_get_device_resolution, em)
       if okRes then
         local w, h = read_vec2_positive(res)
-        if w and h then
-          return w, h
-        end
+        return w, h, true
       end
+      return nil, nil, true
     end
-    if camW and camH then
-      return camW, camH
-    end
-    return DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H
   end
 
   local function convert_screen_to_ui_engine(sx, sy)
@@ -1278,47 +1265,46 @@ function WorldPort.create(ctx)
       leaderScreenInputBuf.y = sy
       arg = leaderScreenInputBuf
     end
-    local okUi, uiPos = pcall(convertFn, UserInputService, arg)
-    if okUi and uiPos ~= nil then
-      local ux, uy = read_vec2_finite(uiPos)
-      if ux and uy then
-        return ux, uy
+    return read_vec2_finite(convertFn(UserInputService, arg))
+  end
+
+  local function invoke_world_to_screen(projectFn, x, y, z)
+    return projectFn(CameraService, vec3New(x, y, z))
+  end
+
+  local function world_to_screen_point(x, y, z)
+    local projectFn = safe_get(CameraService, "WorldToScreenPoint")
+    if type(projectFn) ~= "function" or not vec3New then
+      return nil
+    end
+    local okSp, sp, inScreen = pcall(invoke_world_to_screen, projectFn, x, y, z)
+    if okSp and sp ~= nil then
+      local okVec, sx, sy, sz = pcall(read_xyz_props, sp)
+      if okVec then
+        return sx, sy, sz, inScreen
       end
     end
     return nil
   end
 
-  local function world_to_screen_point(x, y, z)
-    if not CameraService or not CameraService.WorldToScreenPoint or not vec3New then
-      return nil
-    end
-    local okSp, sp = pcall(
-      CameraService.WorldToScreenPoint,
-      CameraService,
-      vec3New(x, y, z)
-    )
-    if okSp and sp ~= nil then
-      -- #187 飘字投影的深度必须真实有限：缺省或非有限深度视为无效投影，不得静默补 1.0 当成可见。
-      local okVec, sx, sy, sz = pcall(read_xyz_props, sp)
-      if okVec and is_finite_number(sx) and is_finite_number(sy) and is_finite_number(sz) then
-        return sx, sy, sz
-      end
-    end
-    return nil
+  local function read_camera_clipping_range()
+    local cam = safe_get(CameraService, "LiveCamera") or safe_get(CameraService, "MainCamera")
+    return read_vec2_finite(safe_get(cam, "ClippingRange"))
   end
 
   -- #184 共享世界坐标→UI 画布投影：同帧分辨率快照与换算兜底由 UiProjection 统一承载。
   local uiProjector = UiProjection.new({
     read_viewport_size = read_camera_viewport_size,
     read_ui_canvas_size = read_ui_canvas_size,
+    read_clipping_range = read_camera_clipping_range,
     world_to_screen = world_to_screen_point,
     convert_screen_to_ui = convert_screen_to_ui_engine,
   })
 
-  function world.begin_ui_projection_frame()
-    uiProjector:begin_frame()
-    -- 返回本帧快照的 UI 画布尺寸，供帧内布局同步复用，整帧只查询一次设备分辨率。
-    return uiProjector:ui_canvas_size()
+  function world.begin_ui_projection_frame(deferSample)
+    -- nil 尺寸加 true 表示已采样但不能重排，而非要求引导层重新查询。
+    local layoutW, layoutH = uiProjector:begin_frame(deferSample)
+    return layoutW, layoutH, not deferSample
   end
 
   function world.end_ui_projection_frame()
@@ -1339,7 +1325,7 @@ function WorldPort.create(ctx)
     if ux ~= nil and uy ~= nil then
       leaderScreenPointBuf.x = ux
       leaderScreenPointBuf.y = uy
-      leaderScreenPointBuf.z = depth
+      leaderScreenPointBuf.z = depth or 1.0
       screenPoint = leaderScreenPointBuf
     end
     leaderViewParamsBuf.localUserId = world.get_local_user_id()

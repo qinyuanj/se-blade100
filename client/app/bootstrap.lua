@@ -149,19 +149,19 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
   local initialLayout = UiLayout.Compute(vw, vh)
   local viewportLayoutState = spoke.State.new("ViewportLayoutState", initialLayout)
 
-  local function dispatch_view_layout(panelName, view, layout)
+  local function dispatch_view_layout(panelName, view, layout, ...)
     if view and type(view.ApplyLayout) == "function" then
-      safe_view_call(panelName, view.ApplyLayout, view, layout)
+      safe_view_call(panelName, view.ApplyLayout, view, layout, ...)
     end
   end
 
-  local function sync_viewport_relayout(frameUiW, frameUiH)
+  local function sync_viewport_relayout(frameUiW, frameUiH, frameSampled)
     if not is_panel_alive() then
       return false
     end
     -- 帧首世界投影快照已统一读取设备分辨率，本帧布局同步直接复用，避免重复查询。
     local nw, nh = frameUiW, frameUiH
-    if not nw or not nh then
+    if not frameSampled and (not nw or not nh) then
       nw, nh = poll_viewport_size(e)
     end
     if not nw or not nh then
@@ -303,7 +303,8 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         return
       end
       appliedLayout = layout
-      dispatch_view_layout("HudView", hudView, layout)
+      -- 本帧布局先落地，由随后的 HUD Step 唯一负责投影并定位飘字。
+      dispatch_view_layout("HudView", hudView, layout, nil, true)
       dispatch_view_layout("RespawnView", respawnView, layout)
       dispatch_view_layout("LeaderboardView", leaderboardView, layout)
       if gmView then
@@ -463,10 +464,9 @@ local function has_fx_port(host)
     or fx.shake_camera ~= nil
 end
 
-local function step_panel_frame_batch(panels, hud, now, dt, attrs, uid, frameUiW, frameUiH)
-  panels.sync_viewport_relayout(frameUiW, frameUiH)
+local function step_panel_frame_batch(panels, hud, now, dt, attrs, uid, frameUiW, frameUiH, frameSampled)
+  panels.sync_viewport_relayout(frameUiW, frameUiH, frameSampled)
   hud:step_frame(now, dt, attrs, uid)
-  panels.step_hud_view(now, dt)
 end
 
 local function mount_session(opts)
@@ -518,6 +518,26 @@ local function mount_session(opts)
   end
   local worldPort = clientHost and clientHost.world or nil
   local rootNode = opts.rootNode or get_eui_root(e)
+
+  local beginUiProjection = worldPort and worldPort.begin_ui_projection_frame
+  local endUiProjection = worldPort and worldPort.end_ui_projection_frame
+  local hasProjectionScope = type(beginUiProjection) == "function" and type(endUiProjection) == "function"
+
+  local function run_projection_scope(fn, deferSample, payload)
+    if not hasProjectionScope then
+      return fn(payload)
+    end
+    local layoutW, layoutH, sampled = beginUiProjection(deferSample)
+    return fn(payload, layoutW, layoutH, sampled)
+  end
+
+  local function call_with_projection_scope(fn, deferSample, payload)
+    local ok, err = pcall(run_projection_scope, fn, deferSample, payload)
+    if hasProjectionScope then
+      endUiProjection()
+    end
+    return ok, err
+  end
 
   local function read_server_time()
     if worldPort and worldPort.get_server_time then
@@ -789,6 +809,10 @@ local function mount_session(opts)
     end
   end
 
+  local function dispatch_fx_message(payload)
+    hud:on_fx_message(payload, read_server_time())
+  end
+
   if bindRemoteFn then
     local remoteRes = bindRemoteFn(
       function(payload)
@@ -809,7 +833,8 @@ local function mount_session(opts)
         if fxPlayer then
           fxPlayer:begin_event_batch(type(payload) == "table" and payload.events or nil)
         end
-        local ok, err = pcall(hud.on_fx_message, hud, payload, read_server_time())
+        -- 帧外一批 FX 共用一次尺寸快照；没有世界投影的批次不采样。
+        local ok, err = call_with_projection_scope(dispatch_fx_message, true, payload)
         if fxPlayer then
           fxPlayer:end_event_batch()
         end
@@ -822,13 +847,8 @@ local function mount_session(opts)
   end
 
   local lastFrameTime = nil
-  local bindFn = opts.bindFrameUpdate or make_bind_frame_update_fn(e)
-  local frameConn = bindFn(function()
+  local function step_frame(_payload, frameUiW, frameUiH, frameSampled)
     local now = read_server_time()
-    local frameUiW, frameUiH = nil, nil
-    if worldPort and type(worldPort.begin_ui_projection_frame) == "function" then
-      frameUiW, frameUiH = worldPort.begin_ui_projection_frame()
-    end
     if fxPlayer and type(now) == "number" then
       fxPlayer:begin_frame(now)
     end
@@ -850,8 +870,10 @@ local function mount_session(opts)
         read_local_attrs(),
         read_local_user_id(),
         frameUiW,
-        frameUiH
+        frameUiH,
+        frameSampled
       )
+      panels.step_hud_view(now, dt)
       local arrowSpec = leaderTracker:compute(
         hud.signals.leaderState:now(),
         snapshots,
@@ -864,8 +886,12 @@ local function mount_session(opts)
     elseif type(now) == "number" then
       hud:step_time(now)
     end
-    if worldPort and type(worldPort.end_ui_projection_frame) == "function" then
-      worldPort.end_ui_projection_frame()
+  end
+  local bindFn = opts.bindFrameUpdate or make_bind_frame_update_fn(e)
+  local frameConn = bindFn(function()
+    local ok, err = call_with_projection_scope(step_frame, false)
+    if not ok then
+      error(err, 0)
     end
   end)
   own_session_handle(sessionConnDock, "frame_update", frameConn)

@@ -307,17 +307,6 @@ function Common.read_vec2_finite(v)
   return nil, nil
 end
 
-function Common.read_vec3_finite(v)
-  if not v then
-    return nil, nil, nil
-  end
-  local ok, x, y, z = pcall(read_xyz_props, v)
-  if ok and is_finite_number(x) and is_finite_number(y) then
-    return x, y, is_finite_number(z) and z or 1.0
-  end
-  return nil, nil, nil
-end
-
 local function is_object_like(v)
   local t = type(v)
   return t == "table" or (t ~= "nil" and t ~= "boolean" and t ~= "number" and t ~= "string" and t ~= "function" and t ~= "thread")
