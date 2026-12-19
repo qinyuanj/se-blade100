@@ -4818,6 +4818,189 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.same({ "official://audio/5793", "official://audio/7533", "official://audio/5793" }, obsoleteSource)
   end)
 
+  it("本地生命属性滞后时，同批无编号红名降临与新生命晋升保持 5793 去重且不提前推进门控", function()
+    local function run_delayed_batch(opts)
+      local fx = start_multi_kill_client()
+      fx.set_local_life(opts.localAttrLife or 10)
+      fx.set_local_state(Config.PLAYER_STATE.ALIVE)
+      fx.at(1.0)
+      if opts.victimLife ~= nil then
+        fx.emit_events({ { type = "player_respawn", userId = "v5", lifeId = opts.victimLife } })
+      end
+      local batch = opts.events
+      if batch == nil then
+        batch = {
+          { type = "red_name_enter", userId = "local", killStreak = 5 },
+          {
+            type = "player_kill", killerId = "local", killerLifeId = opts.m5KillerLife or 11, victimId = "v5", lifeId = 12,
+            multiKillCount = 5, suppressMultiKillPresentation = true, killStreak = 5, becameRedName = true,
+            x = 3, y = 2, z = 0,
+          },
+          {
+            type = "player_kill", killerId = "local", killerLifeId = opts.m6KillerLife or 11, victimId = "v6", lifeId = 14,
+            multiKillCount = 6, suppressMultiKillPresentation = false, killStreak = 6, becameRedName = false,
+            x = 4, y = 2, z = 0,
+          },
+        }
+      end
+      fx.emit_events(batch)
+      local entered = new_2d_sound_units(fx.units, 1)
+      assert.are.equal(1, #entered, "首帧仅红名降临起播")
+      local effects = 0
+      for _, unit in ipairs(fx.units) do
+        if unit._raw.unitType == "EffectUnit" then
+          effects = effects + 1
+        end
+      end
+      fx.at(1.1)
+      entered[1]._raw.Ended:Fire()
+      fx.at(1.2)
+      local played = {}
+      for _, unit in ipairs(new_2d_sound_units(fx.units, 1)) do
+        played[#played + 1] = unit._raw.props.SoundId
+      end
+      ClientInit.Destroy()
+      return played, effects
+    end
+
+    -- 对照（属性已到 11）与滞后属性（仍停在 10，首个目标有效 / 过期）均须输出 {5793, 7533}
+    local ctrl, ctrlEffects = run_delayed_batch({ localAttrLife = 11, victimLife = 12 })
+    assert.same({ "official://audio/5793", "official://audio/7533" }, ctrl)
+    assert.are.equal(2, ctrlEffects)
+
+    local delayedValid, validEffects = run_delayed_batch({ localAttrLife = 10, victimLife = 12 })
+    assert.same(ctrl, delayedValid, "本地生命属性仍为 10 时，同批 E->受抑制 M5(11)->M6(11) 须去重 5793")
+    assert.are.equal(2, validEffects)
+
+    local delayedStaleVictim, staleVictimEffects = run_delayed_batch({ localAttrLife = 10, victimLife = 13 })
+    assert.same(ctrl, delayedStaleVictim, "首个目标过期时，同批 E->受抑制 M5(11)->M6(11) 仍须去重 5793")
+    assert.are.equal(1, staleVictimEffects, "过期目标击杀特效不得恢复")
+
+    -- 单杀晋升同批（无 M6）同样生效
+    local singlePromo, singleEffects = run_delayed_batch({
+      localAttrLife = 10,
+      victimLife = 12,
+      events = {
+        { type = "red_name_enter", userId = "local", killStreak = 5 },
+        {
+          type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v5", lifeId = 12,
+          multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+          x = 3, y = 2, z = 0,
+        },
+      },
+    })
+    assert.same(ctrl, singlePromo, "同批 E->非抑制 M5(11) 在滞后属性 10 下也须去重 5793")
+    assert.are.equal(1, singleEffects)
+
+    -- 门控顺序守卫：E 与 M5 之间夹带 lifeId=10 的本地受击仍按原顺序放行，证明未提前推进 EventGate
+    local orderedPlayed, orderedEffects = run_delayed_batch({
+      localAttrLife = 10,
+      victimLife = 12,
+      events = {
+        { type = "red_name_enter", userId = "local", killStreak = 5 },
+        { type = "player_hit", attackerId = "enemy", victimId = "local", lifeId = 10, damage = 20, x = 0, y = 2, z = 0 },
+        {
+          type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v5", lifeId = 12,
+          multiKillCount = 5, suppressMultiKillPresentation = true, killStreak = 5, becameRedName = true,
+          x = 3, y = 2, z = 0,
+        },
+        {
+          type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v6", lifeId = 14,
+          multiKillCount = 6, suppressMultiKillPresentation = false, killStreak = 6, becameRedName = false,
+          x = 4, y = 2, z = 0,
+        },
+      },
+    })
+    assert.same(ctrl, orderedPlayed)
+    assert.are.equal(3, orderedEffects, "不得提前推进 EventGate 导致中间 lifeId=10 受击被拒")
+
+    -- 负对照：过期来源(9)、不匹配连杀(7)、非晋升击杀(becameRedName=false) 与跨批均不得推断关联
+    local staleSrc, staleSrcEffects = run_delayed_batch({ localAttrLife = 10, victimLife = 13, m5KillerLife = 9, m6KillerLife = 11 })
+    assert.same({ "official://audio/5793", "official://audio/7533", "official://audio/5793" }, staleSrc)
+    assert.are.equal(1, staleSrcEffects)
+
+    local mismatchedStreak = run_delayed_batch({
+      localAttrLife = 10,
+      victimLife = 12,
+      events = {
+        { type = "red_name_enter", userId = "local", killStreak = 5 },
+        {
+          type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v5", lifeId = 12,
+          multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 7, becameRedName = true,
+          x = 3, y = 2, z = 0,
+        },
+      },
+    })
+    assert.same({ "official://audio/5793", "official://audio/7533", "official://audio/5793" }, mismatchedStreak)
+
+    local nonPromo = run_delayed_batch({
+      localAttrLife = 10,
+      events = {
+        { type = "red_name_enter", userId = "local", killStreak = 5 },
+        {
+          type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v6", lifeId = 14,
+          multiKillCount = 6, suppressMultiKillPresentation = false, killStreak = 6, becameRedName = false,
+          x = 4, y = 2, z = 0,
+        },
+      },
+    })
+    assert.same({ "official://audio/5793", "official://audio/7533", "official://audio/5793" }, nonPromo)
+
+    -- 跨批对照：独立批次的 E 与下一批 M5(11) 不得跨批推断
+    local fxCross = start_multi_kill_client()
+    fxCross.set_local_life(10)
+    fxCross.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fxCross.at(1.0)
+    fxCross.emit_events({ { type = "red_name_enter", userId = "local", killStreak = 5 } })
+    local crossE = new_2d_sound_units(fxCross.units, 1)[1]
+    fxCross.emit_events({
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v5", lifeId = 12,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+    })
+    fxCross.at(1.1)
+    crossE._raw.Ended:Fire()
+    fxCross.at(1.2)
+    local crossPlayed = {}
+    for _, unit in ipairs(new_2d_sound_units(fxCross.units, 1)) do
+      crossPlayed[#crossPlayed + 1] = unit._raw.props.SoundId
+    end
+    assert.same({ "official://audio/5793", "official://audio/7533", "official://audio/5793" }, crossPlayed, "不得跨批将前一批 E 归入新生命 11")
+    ClientInit.Destroy()
+
+    -- 无关全房红名对照：他人 E(other) 与过期目标的本地 M5(11) 同批，不得提前推进本地生命并抹掉旧生命 5793 历史
+    local fxOtherE = start_multi_kill_client()
+    fxOtherE.set_local_life(10)
+    fxOtherE.set_local_state(Config.PLAYER_STATE.ALIVE)
+    fxOtherE.at(1.00)
+    fxOtherE.emit_events({ { type = "player_respawn", userId = "v5", lifeId = 13 } })
+    fxOtherE.emit_kill(5, { killerLifeId = 10, killStreak = 5, becameRedName = true })
+    local oldM5 = new_2d_sound_units(fxOtherE.units, 1)
+    fxOtherE.at(1.05)
+    oldM5[1]._raw.Ended:Fire()
+    oldM5[2]._raw.Ended:Fire()
+    fxOtherE.at(1.20)
+    local beforeOtherBatch = #fxOtherE.units + 1
+    fxOtherE.emit_events({
+      { type = "red_name_enter", userId = "other", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v5", lifeId = 12,
+        multiKillCount = 5, suppressMultiKillPresentation = false, killStreak = 5, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+    })
+    local otherPlayed = new_2d_sound_units(fxOtherE.units, beforeOtherBatch)
+    assert.are.equal(1, #otherPlayed)
+    local beforeLateLocalE = #fxOtherE.units + 1
+    fxOtherE.emit_events({ { type = "red_name_enter", userId = "local", killStreak = 5 } })
+    otherPlayed[1]._raw.Ended:Fire()
+    fxOtherE.at(1.35)
+    assert.are.equal(0, #new_2d_sound_units(fxOtherE.units, beforeLateLocalE), "他人红名降临不得提前切换本地生命并清空旧生命 5793 窗口")
+    ClientInit.Destroy()
+  end)
+
   it("玩家快速重生后跨生命 5793 去重失效且 player_respawn 不清在播/淡出/全房待播", function()
     -- 旧生命 M5 于 1.00 完成并记录 5793 播后窗口；1.01 阵亡、2.02 快速重生、2.10 全房 S、2.11 新生命同批 E+M5
     local fx = start_multi_kill_client()
