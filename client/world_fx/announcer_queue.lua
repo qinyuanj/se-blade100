@@ -273,7 +273,7 @@ function AnnouncerQueue:_record_active_completed(active, now)
   end
 end
 
-function AnnouncerQueue:_is_duplicate_red_name_enter(userId)
+function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now)
   if userId == nil then
     return false
   end
@@ -287,6 +287,18 @@ function AnnouncerQueue:_is_duplicate_red_name_enter(userId)
       return true
     end
     if pending.hasAltRedEnter and pending.altUserId == userId then
+      return true
+    end
+  end
+  local releasing = self.releasing
+  for i = 1, #releasing do
+    local rel = releasing[i]
+    if rel.unitCount > 0
+      and rel.kind == "red_name_enter"
+      and rel.userId == userId
+      and now ~= nil
+      and now - rel.startedAt < rel.releaseSec - 1e-9
+    then
       return true
     end
   end
@@ -526,7 +538,7 @@ function AnnouncerQueue:_finish_active(now, forceStop)
   self.gapUntil = now + get_announcer_cfg().gapSec
 end
 
-function AnnouncerQueue:_acquire_releasing(now, releaseSec)
+function AnnouncerQueue:_acquire_releasing(now, releaseSec, kind, userId)
   local pool = self._releasingPool
   local n = #pool
   local rel
@@ -539,16 +551,22 @@ function AnnouncerQueue:_acquire_releasing(now, releaseSec)
       unitCount = 0,
       startedAt = 0.0,
       releaseSec = 0.0,
+      kind = nil,
+      userId = nil,
     }
   end
   rel.unitCount = 0
   rel.startedAt = now
   rel.releaseSec = releaseSec
+  rel.kind = kind
+  rel.userId = userId
   return rel
 end
 
 function AnnouncerQueue:_recycle_releasing(rel)
   rel.unitCount = 0
+  rel.kind = nil
+  rel.userId = nil
   local pool = self._releasingPool
   pool[#pool + 1] = rel
 end
@@ -577,7 +595,7 @@ function AnnouncerQueue:_preempt_active(now)
     if unit ~= nil then
       if allowFade and setVolume(unit, volume) ~= false then
         if rel == nil then
-          rel = self:_acquire_releasing(now, releaseSec)
+          rel = self:_acquire_releasing(now, releaseSec, active.kind, active.userId)
         end
         relCount = relCount + 1
         local rEntry = rel.units[relCount]
@@ -804,7 +822,7 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
   local expiresAt = now + get_ttl_sec(kind)
   self:_prune_pending(now)
   if kind == "red_name_enter" then
-    if self:_is_duplicate_red_name_enter(userId) then
+    if self:_is_duplicate_red_name_enter(userId, now) then
       return false
     end
     local dedupAction = self:_classify_red_name_enter_5793_dedup(userId, killStreak, now)

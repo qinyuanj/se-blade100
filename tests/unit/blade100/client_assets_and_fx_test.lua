@@ -1573,6 +1573,54 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(0, multiUnit._raw.Ended:count())
     assert.are.equal(0, multiUnit._raw.Stopped:count())
     assert.is_false(enterUnits[1]._raw.destroyed)
+
+    -- 红名被终结抢占后 20ms 淡出中，同玩家重复红名须按 live release 记录去重；
+    -- 释放结束后无冷却，同玩家可再播；淡出中的不同玩家不受同玩家去重影响
+    local beforeFadeShutdown = #fx.units + 1
+    fx.at(1.20)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    local fadeShutdown = new_2d_sound_units(fx.units, beforeFadeShutdown)[1]
+    assert.are.equal("official://audio/5150", fadeShutdown._raw.props.SoundId)
+    assert.is_false(enterUnits[1]._raw.destroyed, "红名被终结抢占后须仍在 60ms 淡出中")
+    fx.at(1.22)
+    assert.is_false(enterUnits[1]._raw.destroyed, "20ms 时旧红名仍须在 60ms 淡出中")
+    local beforeDupDuringRelease = #fx.units + 1
+    fx.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeDupDuringRelease), "淡出中的同玩家重复红名不得立即起播")
+    fx.at(1.26)
+    assert.is_true(enterUnits[1]._raw.destroyed, "60ms 淡出到期须销毁旧红名")
+    fx.at(1.30)
+    fadeShutdown._raw.Ended:Fire()
+    fx.at(1.40)
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforeDupDuringRelease), "终结结束+gap 后不得重放淡出期间已去重的同玩家红名")
+    local beforeAfterRelease = #fx.units + 1
+    fx.at(1.50)
+    fx.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
+    local afterRelease = new_2d_sound_units(fx.units, beforeAfterRelease)
+    assert.are.equal(1, #afterRelease, "释放结束且无冷却后同玩家红名再次到达须正常播放")
+    assert.are.equal("official://audio/5793", afterRelease[1]._raw.props.SoundId)
+
+    local fxOtherPlayer = start_multi_kill_client()
+    fxOtherPlayer.at(2.0)
+    fxOtherPlayer.emit_events({ { type = "red_name_enter", userId = "A", nickname = "A", killStreak = 5 } })
+    local otherA = new_2d_sound_units(fxOtherPlayer.units, 1)[1]
+    assert.are.equal("official://audio/5793", otherA._raw.props.SoundId)
+    local beforeOtherShutdown = #fxOtherPlayer.units + 1
+    fxOtherPlayer.at(2.1)
+    fxOtherPlayer.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
+    local otherShutdown = new_2d_sound_units(fxOtherPlayer.units, beforeOtherShutdown)[1]
+    assert.are.equal("official://audio/5150", otherShutdown._raw.props.SoundId)
+    fxOtherPlayer.at(2.12)
+    assert.is_false(otherA._raw.destroyed, "不同玩家负对照须在 20ms 淡出窗口中")
+    local beforeOtherPlayerEnter = #fxOtherPlayer.units + 1
+    fxOtherPlayer.emit_events({ { type = "red_name_enter", userId = "B", nickname = "B", killStreak = 5 } })
+    assert.are.equal(0, #new_2d_sound_units(fxOtherPlayer.units, beforeOtherPlayerEnter), "淡出中的不同玩家红名不得立即起播，应入待播")
+    fxOtherPlayer.at(2.2)
+    otherShutdown._raw.Ended:Fire()
+    fxOtherPlayer.at(2.3)
+    local otherEnter = new_2d_sound_units(fxOtherPlayer.units, beforeOtherPlayerEnter)
+    assert.are.equal(1, #otherEnter, "淡出期间不同玩家红名须照常入待播并在 gap 后出队")
+    assert.are.equal("official://audio/5793", otherEnter[1]._raw.props.SoundId)
   end)
 
   it("终结红名抢占在播红名并清除低优待播多杀，连续终结顺延且最新终结覆盖旧待播", function()
