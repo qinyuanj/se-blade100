@@ -1459,7 +1459,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   end)
 
   it("无 SoundUnit 时本地多杀降级为无句柄本地播放并由 Watchdog 推进队列", function()
-    local fx = start_multi_kill_client({ failSound2d = true })
+    local fx = start_multi_kill_client({ failSound2d = true, failSound3d = true })
     fx.at(1.0)
     fx.emit_kill(2)
     assert.are.equal(0, #new_2d_sound_units(fx.units, 1))
@@ -2029,8 +2029,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(2, #new_2d_sound_units(fx.units, 1))
   end)
 
-  it("无 2D SoundUnit 时红名降临降级为无句柄本地播放并由 Watchdog 推进待播多杀", function()
-    local fx = start_multi_kill_client({ failSound2d = true })
+  it("2D 与 3D SoundUnit 均不可用时红名降临降级为无句柄本地播放并由 Watchdog 推进待播多杀", function()
+    local fx = start_multi_kill_client({ failSound2d = true, failSound3d = true })
     fx.at(1.0)
     fx.emit_events({ { type = "red_name_enter", userId = "other", killStreak = 5 } })
     assert.are.equal(0, #new_2d_sound_units(fx.units, 1))
@@ -3761,6 +3761,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
         end
         return nil
       end,
+      onCreateSound3d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
     })
     fx.at(1.0)
     fx.emit_kill(5)
@@ -4095,10 +4101,16 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/5793", enterB[1]._raw.props.SoundId)
     ClientInit.Destroy()
 
-    -- 场景 C（正向对照）：5793 通过无句柄 PlayLocalSound 降级成功时，在播与 Watchdog 完成窗口内均正常去重
+    -- 场景 C（正向对照）：5793 在 2D/3D 均不可用时通过无句柄 PlayLocalSound 降级成功，在播与 Watchdog 完成窗口内均正常去重
     local fallback5793 = true
     local fxC = start_multi_kill_client({
       onCreateSound2d = function(props)
+        if fallback5793 and props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
+      onCreateSound3d = function(props)
         if fallback5793 and props.SoundId == "official://audio/5793" then
           return false
         end
@@ -4354,8 +4366,8 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   end)
 
   it("无句柄降级在播期间高优全房播报转入待播并在 Watchdog+GapTime 后出队，受管 2D 仍保持即时抢占", function()
-    -- 场景 A：纯无句柄降级（failSound2d=true），M5@1.00 后 S@1.01 不得立刻并发提交 5150，须待 Watchdog(2.50)+GapTime(2.60) 出队
-    local fxA = start_multi_kill_client({ failSound2d = true })
+    -- 场景 A：纯无句柄降级（2D/3D 均不可用），M5@1.00 后 S@1.01 不得立刻并发提交 5150，须待 Watchdog(2.50)+GapTime(2.60) 出队
+    local fxA = start_multi_kill_client({ failSound2d = true, failSound3d = true })
     fxA.at(1.00)
     fxA.emit_kill(5)
     assert.are.equal(0, #new_2d_sound_units(fxA.units, 1))
@@ -4382,6 +4394,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     -- 场景 B：混合受管 2D(7533) + 无句柄降级(5793) 在播期间，S@1.01 同样转入待播并在 Watchdog 清理受管声道且经过 GapTime 后出队
     local fxB = start_multi_kill_client({
       onCreateSound2d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
+      onCreateSound3d = function(props)
         if props.SoundId == "official://audio/5793" then
           return false
         end
@@ -5631,6 +5649,63 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     ClientInit.Destroy()
   end)
 
+  it("2D 不可用而受管 3D 与无句柄本地播放均可用时优先受管 3D 并保留高优即时抢占与淡出", function()
+    -- 正例：failSound2d=true，3D 与 PlayLocalSound 均可用 -> 优先受管 3D，不选无句柄，且高优终结立即抢占并 60ms 淡出
+    local fx = start_multi_kill_client({ failSound2d = true })
+    fx.at(1.00)
+    fx.emit_kill(5)
+    local m5Units = new_sound_units(fx.units, 1)
+    assert.are.equal(2, #m5Units, "2D 失败且 3D 可用时须优先走受管 3D 声道")
+    assert.are.equal("3D", m5Units[1]._raw.props.SoundType)
+    assert.are.equal("3D", m5Units[2]._raw.props.SoundType)
+    assert.are.equal(0, #fx.localSounds, "受管 3D 成功时不得退选无句柄 PlayLocalSound")
+
+    local beforeShutdown = #fx.units + 1
+    fx.at(1.01)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    local shutdownUnits = new_sound_units(fx.units, beforeShutdown)
+    assert.are.equal(1, #shutdownUnits, "受管 3D 在播时高优全房终结须立即抢占")
+    assert.are.equal("official://audio/5150", shutdownUnits[1]._raw.props.SoundId)
+    assert.are.equal("3D", shutdownUnits[1]._raw.props.SoundType)
+    assert.are.equal(0, #fx.localSounds, "高优终结在受管 3D 可用时同样不走无句柄")
+    assert.are.equal(0, m5Units[1]._raw.stops, "抢占后旧受管 3D 声道须先进入淡出而非立即硬停")
+    fx.at(1.04)
+    assert.is_false(m5Units[1]._raw.destroyed)
+    assert.is_true(m5Units[1]._raw.Volume < m5Units[1]._raw.props.Volume)
+    fx.at(1.07)
+    assert.is_true(m5Units[1]._raw.destroyed, "旧受管 3D 声道须在 60ms 淡出后停止销毁")
+    assert.is_true(m5Units[2]._raw.destroyed)
+    assert.are.equal(1, m5Units[1]._raw.stops)
+    assert.is_false(shutdownUnits[1]._raw.destroyed)
+    ClientInit.Destroy()
+
+    -- 边界对照：本地位置缺失 + 2D 不可用 + 3D 与 PlayLocalSound 均可用时：
+    -- 本地多杀不回退默认 3D 位置，退选无句柄本地播放且保持严禁并发与 Watchdog；全房终结待出队时走默认位置受管 3D
+    local fxNoPos = start_multi_kill_client({
+      failSound2d = true,
+      getLocalPosition = function()
+        return nil
+      end,
+    })
+    fxNoPos.at(1.00)
+    fxNoPos.emit_kill(2)
+    assert.are.equal(0, #new_sound_units(fxNoPos.units, 1), "无本地位置时本地多杀不得回退默认 3D 位置")
+    assert.are.equal(1, #fxNoPos.localSounds, "本地 3D 不可用时退选无句柄 PlayLocalSound")
+    assert.are.equal("official://audio/7531", fxNoPos.localSounds[1].audioId)
+    fxNoPos.at(1.05)
+    fxNoPos.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
+    assert.are.equal(0, #new_sound_units(fxNoPos.units, 1), "无句柄降级在播期高优全房终结须等待 Watchdog 不得并发")
+    assert.are.equal(1, #fxNoPos.localSounds)
+    fxNoPos.at(2.50)
+    assert.are.equal(0, #new_sound_units(fxNoPos.units, 1), "Watchdog 到期须先进入 GapTime")
+    fxNoPos.at(2.60)
+    local room3d = new_sound_units(fxNoPos.units, 1)
+    assert.are.equal(1, #room3d, "GapTime 后全房终结优先走默认位置受管 3D")
+    assert.are.equal("official://audio/5150", room3d[1]._raw.props.SoundId)
+    assert.are.equal("3D", room3d[1]._raw.props.SoundType)
+    assert.are.equal(1, #fxNoPos.localSounds)
+    ClientInit.Destroy()
+  end)
   it("2D 与无句柄降级都不可用时，播报退回 3D 定位声道并保留同归于尽 5331+5150", function()
     -- 评审复现：2D CreateUnit 失败 + PlayLocalSound 抛错 + 3D 可用
     local fx = start_multi_kill_client({
@@ -6160,9 +6235,11 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
 
     -- 场景 C（模拟代理，非引擎确认）：PlayLocalSound 方法查询本身抛错 + 2D 不可用 + 本地位置缺失，
     -- 同批全房 E→S 仍须各自回退默认位置 3D 声道，且整批 FX 不得中止。
+    local proxyLookups = 0
     local throwingSoundService = setmetatable({}, {
       __index = function(_, key)
         if key == "PlayLocalSound" then
+          proxyLookups = proxyLookups + 1
           error("simulated unavailable PlayLocalSound lookup")
         end
         return nil
@@ -6178,9 +6255,15 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fxProxy.at(1.00)
     local beforeProxy = #fxProxy.units + 1
     fxProxy.emit_events({
+      {
+        type = "player_kill", killerId = "local", victimId = "v2",
+        isMutualKill = false, multiKillCount = 2, suppressMultiKillPresentation = false,
+        x = 3.0, y = 2.0, z = 0.0,
+      },
       { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 },
       { type = "red_name_shutdown", killerId = "hunter", victimId = "other" },
     })
+    assert.is_true(proxyLookups >= 1, "本地多杀在无本地位置回退无句柄时须真实触发 PlayLocalSound 查询保护")
     local proxyUnits = new_sound_units(fxProxy.units, beforeProxy)
     assert.are.equal(2, #proxyUnits, "PlayLocalSound 查询抛错不得中止同批全房 E→S，两条均须回退 3D")
     assert.are.equal("official://audio/5793", proxyUnits[1]._raw.props.SoundId)

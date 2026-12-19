@@ -503,13 +503,15 @@ function AnnouncerQueue:_spawn_cue(active, audioId, volume, token)
   if unit ~= nil then
     register_active_unit(active, unit, volume)
     return true
-  elseif fx.play_local_sound then
-    if fx.play_local_sound(audioId, volume, 1.0) ~= false then
-      active.hasFallback = true
-      return true
-    end
   end
-  return self:_spawn_cue_3d(active, audioId, volume, token)
+  if self:_spawn_cue_3d(active, audioId, volume, token) then
+    return true
+  end
+  if fx.play_local_sound and fx.play_local_sound(audioId, volume, 1.0) ~= false then
+    active.hasFallback = true
+    return true
+  end
+  return false
 end
 
 function AnnouncerQueue:_retain_gap_after_start_failure(now, gapUntil)
