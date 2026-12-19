@@ -6869,9 +6869,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     -- 场景 A：SetPosition 代理查询抛错但 Play 正常 -> 保留可选定位语义，完成起播并由队列/Destroy 正常回收
     local fxLookupOk = start_multi_kill_client({
       failSound2d = true,
-      onPlayLocalSound = function()
-        return false
-      end,
       onCreateSound3d = function()
         return { setPositionLookupThrows = true }
       end,
@@ -6913,9 +6910,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     local failNextVec3 = false
     local fxVecThrow = start_multi_kill_client({
       failSound2d = true,
-      onPlayLocalSound = function()
-        return false
-      end,
       onCreateSound3d = function()
         failNextVec3 = true
         return nil
@@ -6991,14 +6985,11 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_true(shutdownUnits[1]._raw.destroyed)
     ClientInit.Destroy()
 
-    -- 场景 B：PlayLocalSound 返回 false + 实际本地位置可用时，全房红名使用实际本地位置而非默认位置
+    -- 场景 B：2D 不可用且实际本地位置可用时，全房红名优先走受管 3D 并使用实际本地位置而非默认位置
     local fxActualPos = start_multi_kill_client({
       failSound2d = true,
       getLocalPosition = function()
         return make_vec3(7.0, 3.5, -5.0)
-      end,
-      onPlayLocalSound = function()
-        return false
       end,
     })
     fxActualPos.at(1.00)
