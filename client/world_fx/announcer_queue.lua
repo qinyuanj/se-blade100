@@ -171,6 +171,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.pending = nil
   self.releasing = {}
   self.gapUntil = 0.0
+  self.observedLifeId = nil
   self.localLifeEpoch = 0
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true
@@ -246,7 +247,13 @@ function AnnouncerQueue:_is_within_dedup_window(completedAt, now)
   return now < completedAt + get_announcer_cfg().dedupWindowSec - 1e-9
 end
 
-function AnnouncerQueue:on_local_respawn()
+function AnnouncerQueue:sync_local_life(lifeId, now, legacyRespawn)
+  if lifeId ~= nil and (self.observedLifeId == nil or lifeId > self.observedLifeId) then
+    self.observedLifeId = lifeId
+    self:cancel_local_pending(now)
+  elseif not legacyRespawn then
+    return false
+  end
   self.localLifeEpoch = self.localLifeEpoch + 1
   self.localRedEnterEpoch = self.localRedEnterEpoch + 1
   self.localRedEnterConsumed = true
@@ -255,6 +262,7 @@ function AnnouncerQueue:on_local_respawn()
   self.localMultiKill5793CompletedAt = nil
   self.localMultiKill5793KillStreak = nil
   self.localMultiKill5793BecameRedName = nil
+  return true
 end
 
 function AnnouncerQueue:_current_unconsumed_local_red_enter_epoch(localId, now, becameRedName, killStreak)
@@ -818,18 +826,6 @@ function AnnouncerQueue:cancel_local_pending(now)
   return false
 end
 
-function AnnouncerQueue:_is_local_player_dead()
-  local getLocalAttrs = self._world.get_local_char_attrs
-  if type(getLocalAttrs) ~= "function" then
-    return false
-  end
-  local attrs = getLocalAttrs()
-  if type(attrs) ~= "table" then
-    return false
-  end
-  return attrs[Config.ATTRS.STATE] == Config.PLAYER_STATE.DEAD
-end
-
 function AnnouncerQueue:_set_pending(
   kind, scope, priority, multiKillCount, userId, volume, duration, expiresAt,
   killStreak, becameRedName, pairedRedEnterEpoch, pairedRedEnterKillStreak, lifeEpoch
@@ -1026,11 +1022,12 @@ function AnnouncerQueue:enqueue_room(kind, ev, now)
   return self:_enqueue(kind, "room", nil, userId, cfg.volume, cfg.duration or 1.0, streak, nil, now)
 end
 
-function AnnouncerQueue:step(now)
+function AnnouncerQueue:step(now, localDead)
   self:_update_releasing(now)
-  self:_prune_pending(now)
-  if self.pending ~= nil and self.pending.scope == "local" and self:_is_local_player_dead() then
+  if localDead then
     self:cancel_local_pending(now)
+  else
+    self:_prune_pending(now)
   end
   local active = self.active
   if active ~= nil and now + 1e-9 >= active.watchdogAt then
@@ -1111,6 +1108,7 @@ function AnnouncerQueue:destroy()
   self.pending = nil
   self.state = "idle"
   self.gapUntil = 0.0
+  self.observedLifeId = nil
   self.localLifeEpoch = 0
   self.localRedEnterEpoch = 0
   self.localRedEnterConsumed = true

@@ -200,6 +200,19 @@ function FxPlayer:_get_player_attrs(userId)
   return nil
 end
 
+function FxPlayer:_sync_announcer_life(now, legacyRespawn)
+  local uid = self:_get_local_id()
+  local readAttrs = self._world.get_local_char_attrs
+  local attrs = readAttrs and readAttrs() or self:_get_player_attrs(uid)
+  local flags = self._eventGate.resolve_state_flags(uid, attrs, now, self._flagScratch)
+  -- EventGate ignores DEAD only when the attributes are known to be from an older life.
+  if self._announcer:sync_local_life(self._eventGate.get_life(uid), now, legacyRespawn) then
+    self._batchRedPromotionActive = false
+    self._batchRedPromotionStreak = nil
+  end
+  return flags.dead
+end
+
 function FxPlayer:_purge_followed_fx_in_pool(pool, targetUserId, triggerFlags)
   if not pool or #pool == 0 then
     return
@@ -359,7 +372,7 @@ function FxPlayer:step(now, dt)
   local getTime = self._world.get_server_time
   local t = now ~= nil and now or (getTime and getTime() or nil)
   if t ~= nil then
-    self._announcer:step(t)
+    self._announcer:step(t, self:_sync_announcer_life(t))
   end
   self:_sweep_all_effect_pools(t)
   if dt == nil then
@@ -1410,9 +1423,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   if kind == "player_respawn" then
     local localId = self:_get_local_id()
     if localId ~= nil and ev.userId == localId then
-      self._batchRedPromotionActive = false
-      self._batchRedPromotionStreak = nil
-      self._announcer:on_local_respawn()
+      self:_sync_announcer_life(now, ev.lifeId == nil)
     end
     return
   end
@@ -1467,6 +1478,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
     if cfg then
       local effectId = (ev.isMutualKill == true and cfg.mutualKillEffectId) or cfg.effectId
       if localId ~= nil and ev.killerId == localId and not sourceSuppressed then
+        self:_sync_announcer_life(now)
         local x, y, z = self:_resolve_self_pos(ev, ev.victimId, SPAWN_DEFAULT_Y)
         if x ~= nil then
           self:_play_local_effect(effectId, x, y, z, cfg.duration, now)
@@ -1517,6 +1529,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   end
 
   if kind == "red_name_enter" or kind == "red_name_shutdown" then
+    self:_sync_announcer_life(now)
     self._announcer:enqueue_room(kind, ev, now)
   end
 end
