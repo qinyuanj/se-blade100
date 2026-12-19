@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local VisualAssets = require("client.ui_kit.api").VisualAssets
+local UiProjection = require("client.ui_kit.api").UiProjection
 local Common = require("client.world_fx.adapter_common")
 
 local GM_DUMMY_CONTAINER_NAME = Common.GM_DUMMY_CONTAINER_NAME
@@ -1258,59 +1259,84 @@ function WorldPort.create(ctx)
     return DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H
   end
 
-  local function convert_screen_to_ui(sx, sy, uiW, uiH, vpW, vpH)
-    if UserInputService then
-      local convertFn = (type(UserInputService) == "table" and getmetatable(UserInputService) == nil)
-        and UserInputService.ConvertScreenToUIPosition
-        or safe_get(UserInputService, "ConvertScreenToUIPosition")
-      if type(convertFn) == "function" then
-        local arg
-        if vec2New then
-          arg = vec2New(sx, sy)
-        else
-          leaderScreenInputBuf.x = sx
-          leaderScreenInputBuf.y = sy
-          arg = leaderScreenInputBuf
-        end
-        local okUi, uiPos = pcall(convertFn, UserInputService, arg)
-        if okUi and uiPos ~= nil then
-          local ux, uy = read_vec2_finite(uiPos)
-          if ux and uy then
-            return ux, uy
-          end
-        end
+  local function convert_screen_to_ui_engine(sx, sy)
+    if not UserInputService then
+      return nil
+    end
+    local convertFn = (type(UserInputService) == "table" and getmetatable(UserInputService) == nil)
+      and UserInputService.ConvertScreenToUIPosition
+      or safe_get(UserInputService, "ConvertScreenToUIPosition")
+    if type(convertFn) ~= "function" then
+      return nil
+    end
+    local arg
+    if vec2New then
+      arg = vec2New(sx, sy)
+    else
+      leaderScreenInputBuf.x = sx
+      leaderScreenInputBuf.y = sy
+      arg = leaderScreenInputBuf
+    end
+    local okUi, uiPos = pcall(convertFn, UserInputService, arg)
+    if okUi and uiPos ~= nil then
+      local ux, uy = read_vec2_finite(uiPos)
+      if ux and uy then
+        return ux, uy
       end
     end
-    -- #52 实机等价兜底：屏幕物理像素（左上原点，+Y 向下）-> EUI 逻辑画布（左下原点，+Y 向上）
-    if vpW and vpH and vpW > 0 and vpH > 0 then
-      return sx * (uiW / vpW), (vpH - sy) * (uiH / vpH)
+    return nil
+  end
+
+  local function world_to_screen_point(x, y, z)
+    if not CameraService or not CameraService.WorldToScreenPoint or not vec3New then
+      return nil
     end
-    return sx, uiH - sy
+    local okSp, sp = pcall(
+      CameraService.WorldToScreenPoint,
+      CameraService,
+      vec3New(x, y, z)
+    )
+    if okSp and sp ~= nil then
+      local sx, sy, sz = read_vec3_finite(sp)
+      if sx and sy then
+        return sx, sy, sz
+      end
+    end
+    return nil
+  end
+
+  -- #184 共享世界坐标→UI 画布投影：同帧分辨率快照与换算兜底由 UiProjection 统一承载。
+  local uiProjector = UiProjection.new({
+    read_viewport_size = read_camera_viewport_size,
+    read_ui_canvas_size = read_ui_canvas_size,
+    world_to_screen = world_to_screen_point,
+    convert_screen_to_ui = convert_screen_to_ui_engine,
+  })
+
+  function world.begin_ui_projection_frame()
+    uiProjector:begin_frame()
+  end
+
+  function world.end_ui_projection_frame()
+    uiProjector:end_frame()
+  end
+
+  function world.project_world_to_ui(x, y, z)
+    return uiProjector:project(x, y, z)
   end
 
   function world.get_leader_view_params(leaderInfo)
     if not leaderInfo then
       return nil
     end
-    local camW, camH = read_camera_viewport_size()
-    local uiW, uiH = read_ui_canvas_size(camW, camH)
+    local ux, uy, depth = uiProjector:project(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z)
+    local uiW, uiH = uiProjector:ui_canvas_size()
     local screenPoint = nil
-    if CameraService and CameraService.WorldToScreenPoint and vec3New then
-      local okSp, sp = pcall(
-        CameraService.WorldToScreenPoint,
-        CameraService,
-        vec3New(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z)
-      )
-      if okSp and sp ~= nil then
-        local sx, sy, sz = read_vec3_finite(sp)
-        if sx and sy then
-          local ux, uy = convert_screen_to_ui(sx, sy, uiW, uiH, camW, camH)
-          leaderScreenPointBuf.x = ux
-          leaderScreenPointBuf.y = uy
-          leaderScreenPointBuf.z = sz
-          screenPoint = leaderScreenPointBuf
-        end
-      end
+    if ux ~= nil and uy ~= nil then
+      leaderScreenPointBuf.x = ux
+      leaderScreenPointBuf.y = uy
+      leaderScreenPointBuf.z = depth
+      screenPoint = leaderScreenPointBuf
     end
     leaderViewParamsBuf.localUserId = world.get_local_user_id()
     leaderViewParamsBuf.viewportWidth = uiW

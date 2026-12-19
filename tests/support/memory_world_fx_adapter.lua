@@ -98,6 +98,7 @@ function MemoryWorldFxAdapter.new(opts)
   local getPlayerAttrsFn = opts.get_player_attrs
   local getPlayerRenderInputsFn = opts.get_player_render_inputs
   local getLeaderViewParamsFn = opts.get_leader_view_params
+  local projectWorldToUiFn = opts.project_world_to_ui
 
   local visualFrameId = 0
   local bladeUnits = {}
@@ -319,6 +320,19 @@ function MemoryWorldFxAdapter.new(opts)
       return getLeaderViewParamsFn(leaderInfo)
     end
     return nil
+  end
+
+  function world.begin_ui_projection_frame()
+  end
+
+  function world.end_ui_projection_frame()
+  end
+
+  function world.project_world_to_ui(x, y, z)
+    if projectWorldToUiFn then
+      return projectWorldToUiFn(x, y, z)
+    end
+    return nil, nil, nil, false
   end
 
   function visuals.begin_frame()
@@ -863,6 +877,7 @@ function MemoryWorldFxAdapter.new(opts)
   function adapter:set_local_char_attrs(attrs) localCharAttrs = attrs or {} end
   function adapter:set_snapshots(list) snapshots = list or {} end
   function adapter:set_leader_view_params_fn(fn) getLeaderViewParamsFn = fn end
+  function adapter:set_project_world_to_ui_fn(fn) projectWorldToUiFn = fn end
 
   function adapter:get_blade_units() return bladeUnits end
   function adapter:get_visible_blades()
