@@ -586,6 +586,10 @@ local function mount_session(opts)
     local uid = PresentationRules.cue_target(ev)
     local attrs = read_player_attrs(uid, localId)
     if not fxEventGate.record(ev, t, attrs) then
+      if fxPlayer and ev.type == "player_kill" and ev.killerId == localId and ev.becameRedName == true then
+        -- 仍拒绝旧目标表现，仅保留同批有效来源的晋升配对信息。
+        fxPlayer:observe_batch_red_promotion(ev, read_player_attrs(ev.killerId, localId))
+      end
       return
     end
     local flags = fxEventGate.resolve_state_flags(uid, attrs, t, cueFlags)

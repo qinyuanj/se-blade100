@@ -200,6 +200,19 @@ function FxPlayer:_get_player_attrs(userId)
   return nil
 end
 
+function FxPlayer:_sync_announcer_life(now, isRespawn)
+  local uid = self:_get_local_id()
+  local readAttrs = self._world.get_local_char_attrs
+  local attrs = readAttrs and readAttrs() or self:_get_player_attrs(uid)
+  local flags = self._eventGate.resolve_state_flags(uid, attrs, now, self._flagScratch)
+  -- 仅在确认属性来自旧生命时，才忽略属性中的阵亡状态。
+  if self._announcer:sync_local_life(self._eventGate.get_life(uid), now, isRespawn) then
+    self._batchRedPromotionActive = false
+    self._batchRedPromotionStreak = nil
+  end
+  return flags.dead
+end
+
 function FxPlayer:_purge_followed_fx_in_pool(pool, targetUserId, triggerFlags)
   if not pool or #pool == 0 then
     return
@@ -359,7 +372,7 @@ function FxPlayer:step(now, dt)
   local getTime = self._world.get_server_time
   local t = now ~= nil and now or (getTime and getTime() or nil)
   if t ~= nil then
-    self._announcer:step(t)
+    self._announcer:step(t, self:_sync_announcer_life(t))
   end
   self:_sweep_all_effect_pools(t)
   if dt == nil then
@@ -1376,6 +1389,24 @@ function FxPlayer:end_event_batch()
   self._batchRedPromotionStreak = nil
 end
 
+function FxPlayer:observe_batch_red_promotion(ev, sourceAttrs, sourceSuppressed)
+  if not self._inEventBatch or ev.suppressMultiKillPresentation ~= true
+    or ev.isMutualKill == true or ev.becameRedName ~= true then
+    return
+  end
+  if sourceSuppressed == nil then
+    local life = ev.killerLifeId
+    if life == nil or self._eventGate.is_source_stale(ev, sourceAttrs)
+      or self._eventGate.get_life(ev.killerId) ~= life then
+      return
+    end
+  elseif sourceSuppressed then
+    return
+  end
+  self._batchRedPromotionActive = true
+  self._batchRedPromotionStreak = (type(ev.killStreak) == "number") and ev.killStreak or nil
+end
+
 function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   if type(ev) ~= "table" then
     return
@@ -1410,9 +1441,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   if kind == "player_respawn" then
     local localId = self:_get_local_id()
     if localId ~= nil and ev.userId == localId then
-      self._batchRedPromotionActive = false
-      self._batchRedPromotionStreak = nil
-      self._announcer:on_local_respawn()
+      self:_sync_announcer_life(now, true)
     end
     return
   end
@@ -1467,6 +1496,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
     if cfg then
       local effectId = (ev.isMutualKill == true and cfg.mutualKillEffectId) or cfg.effectId
       if localId ~= nil and ev.killerId == localId and not sourceSuppressed then
+        self:_sync_announcer_life(now)
         local x, y, z = self:_resolve_self_pos(ev, ev.victimId, SPAWN_DEFAULT_Y)
         if x ~= nil then
           self:_play_local_effect(effectId, x, y, z, cfg.duration, now)
@@ -1484,14 +1514,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
           end
           self._announcer:enqueue_multi_kill(count, cfg, now, localId, killStreak, becameRedName)
         else
-          if self._inEventBatch
-            and ev.suppressMultiKillPresentation == true
-            and ev.isMutualKill ~= true
-            and ev.becameRedName == true
-          then
-            self._batchRedPromotionActive = true
-            self._batchRedPromotionStreak = (type(ev.killStreak) == "number") and ev.killStreak or nil
-          end
+          self:observe_batch_red_promotion(ev, nil, sourceSuppressed)
           if ev.isMutualKill == true or not ev.suppressMultiKillPresentation then
             self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, nil, now)
           end
@@ -1517,6 +1540,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   end
 
   if kind == "red_name_enter" or kind == "red_name_shutdown" then
+    self:_sync_announcer_life(now)
     self._announcer:enqueue_room(kind, ev, now)
   end
 end
