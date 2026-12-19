@@ -1268,6 +1268,12 @@ local ANNOUNCER_PRIORITY_FALLBACK = {
   red_name_shutdown = 110,
 }
 
+local ANNOUNCER_TTL_FALLBACK = {
+  multi_kill = 1.5,
+  red_name_enter = 2.5,
+  red_name_shutdown = 3.0,
+}
+
 function FxPlayer:_announcer_priority(kind)
   local announcer = get_announcer_cfg()
   local priority = announcer.priority and announcer.priority[kind]
@@ -1317,6 +1323,15 @@ end
 
 function FxPlayer:_announcer_dedup_window_sec()
   return get_announcer_cfg().dedupWindowSec or 1.5
+end
+
+function FxPlayer:_announcer_ttl_sec(kind)
+  local announcer = get_announcer_cfg()
+  local ttl = announcer.ttlSec and announcer.ttlSec[kind]
+  if type(ttl) == "number" then
+    return ttl
+  end
+  return ANNOUNCER_TTL_FALLBACK[kind] or 0.0
 end
 
 function FxPlayer:_resolve_announcer_cues(item)
@@ -1515,7 +1530,53 @@ function FxPlayer:_update_announcer_releasing(now)
   end
 end
 
-function FxPlayer:_merge_announcer_pending(item)
+function FxPlayer:_prune_announcer_pending(now)
+  local ann = self.announcer
+  local pending = ann.pending
+  if pending ~= nil and pending.expiresAt ~= nil and now ~= nil and now > pending.expiresAt then
+    ann.pending = nil
+    return true
+  end
+  return false
+end
+
+function FxPlayer:_cancel_local_announcer_pending()
+  local ann = self.announcer
+  local pending = ann.pending
+  if pending ~= nil and pending.scope == "local" then
+    ann.pending = nil
+    return true
+  end
+  return false
+end
+
+function FxPlayer:_is_local_player_dead()
+  local getLocalAttrs = self._world.get_local_char_attrs
+  if type(getLocalAttrs) ~= "function" then
+    return false
+  end
+  local attrs = getLocalAttrs()
+  if type(attrs) ~= "table" then
+    return false
+  end
+  return attrs[Config.ATTRS.STATE] == Config.PLAYER_STATE.DEAD
+end
+
+function FxPlayer:_cancel_local_announcer_pending_if_dead()
+  local ann = self.announcer
+  local pending = ann.pending
+  if pending == nil or pending.scope ~= "local" then
+    return false
+  end
+  if not self:_is_local_player_dead() then
+    return false
+  end
+  ann.pending = nil
+  return true
+end
+
+function FxPlayer:_merge_announcer_pending(item, now)
+  self:_prune_announcer_pending(now)
   local ann = self.announcer
   local pending = ann.pending
   if pending == nil then
@@ -1574,6 +1635,8 @@ end
 
 function FxPlayer:_enqueue_announcer(item, now)
   local ann = self.announcer
+  item.expiresAt = now + self:_announcer_ttl_sec(item.kind)
+  self:_prune_announcer_pending(now)
   if item.kind == "red_name_enter" and self:_is_duplicate_red_name_enter(item, now) then
     return false
   end
@@ -1593,7 +1656,7 @@ function FxPlayer:_enqueue_announcer(item, now)
       ann.pending = nil
       return self:_start_announcer_item(item, now)
     end
-    return self:_merge_announcer_pending(item)
+    return self:_merge_announcer_pending(item, now)
   end
   local active = ann.active
   if active == nil then
@@ -1607,7 +1670,7 @@ function FxPlayer:_enqueue_announcer(item, now)
     end
     return self:_start_announcer_item(item, now)
   end
-  return self:_merge_announcer_pending(item)
+  return self:_merge_announcer_pending(item, now)
 end
 
 function FxPlayer:_enqueue_multi_kill(count, cfg, now)
@@ -1616,12 +1679,15 @@ end
 
 function FxPlayer:_step_announcer(now)
   self:_update_announcer_releasing(now)
+  self:_prune_announcer_pending(now)
+  self:_cancel_local_announcer_pending_if_dead()
   local ann = self.announcer
   local active = ann.active
   if active ~= nil and now + 1e-9 >= active.watchdogAt then
     self:_finish_announcer_active(now, true)
   end
   if ann.state == "gap" and now + 1e-9 >= ann.gapUntil then
+    self:_prune_announcer_pending(now)
     local pending = ann.pending
     ann.pending = nil
     if pending ~= nil then
@@ -1729,9 +1795,9 @@ function FxPlayer:handle_event(ev)
 
   if kind == "player_kill" then
     local cfg = FX_ASSETS.player_kill
+    local localId = self:_get_local_id()
     if cfg then
       local effectId = (ev.isMutualKill == true and cfg.mutualKillEffectId) or cfg.effectId
-      local localId = self:_get_local_id()
       if localId ~= nil and ev.killerId == localId then
         local x, y, z = self:_resolve_self_pos(ev, ev.victimId, SPAWN_DEFAULT_Y)
         if x ~= nil then
@@ -1755,6 +1821,9 @@ function FxPlayer:handle_event(ev)
       else
         self:_handle_standard_event(ev, cfg, effectId, ev.victimId, SPAWN_DEFAULT_Y, "player_kill", now)
       end
+    end
+    if localId ~= nil and ev.victimId == localId then
+      self:_cancel_local_announcer_pending()
     end
     return
   end
