@@ -697,10 +697,15 @@ function MemoryWorldFxAdapter.new(opts)
     if unit == nil then
       return false
     end
-    if unit.SetVolume ~= nil then
-      return unit:SetVolume(volume) ~= false
+    if type(unit.SetVolume) == "function" then
+      local ok, res = pcall(unit.SetVolume, unit, volume)
+      if ok and res ~= false then
+        return true
+      end
     end
-    unit.volume = volume
+    if not pcall(function() unit.volume = volume end) then
+      return false
+    end
     unit.volumeHistory = unit.volumeHistory or {}
     unit.volumeHistory[#unit.volumeHistory + 1] = volume
     return true
