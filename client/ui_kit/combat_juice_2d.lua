@@ -446,7 +446,12 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow, sourceSuppressed)
   elseif evType == "ice_hit" then
     if ids_match(ev.attackerId, localId) then
       local dmg = to_round_int(max(0, to_finite(ev.damage, 0)), 0)
-      self:spawn_fct(str_format("-%d", dmg), COLOR.FCT_ICE, 24, cx, sh * 0.56, tNow)
+      local wx, wy, wz = ev.x, ev.y, ev.z
+      if is_finite_number(wx) and is_finite_number(wy) and is_finite_number(wz) then
+        self:spawn_fct(str_format("-%d", dmg), COLOR.FCT_ICE, 24, cx, sh * 0.56, tNow, wx, wy, wz)
+      else
+        self:spawn_fct(str_format("-%d", dmg), COLOR.FCT_ICE, 24, cx, sh * 0.56, tNow)
+      end
     end
   elseif evType == "blade_break" then
     if ids_match(ev.ownerId, localId) then
@@ -460,7 +465,12 @@ function CombatJuice2D:process_combat_juice(ev, localId, tNow, sourceSuppressed)
     if ids_match(ev.killerId, localId) then
       local healAmt = floor(to_finite(ev.healAmount, 0))
       if healAmt > 0 then
-        self:spawn_fct(str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow)
+        local wx, wy, wz = ev.x, ev.y, ev.z
+        if is_finite_number(wx) and is_finite_number(wy) and is_finite_number(wz) then
+          self:spawn_fct(str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow, wx, wy, wz)
+        else
+          self:spawn_fct(str_format("+%d", healAmt), COLOR.FCT_HEAL, 26, cx, sh * 0.50, tNow)
+        end
       end
     end
   elseif evType == "loot_drop_pickup" then
