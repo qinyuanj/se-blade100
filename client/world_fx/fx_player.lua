@@ -67,6 +67,12 @@ local cue_target = PresentationRules.cue_target
 local cue_source = PresentationRules.cue_source
 
 local new_event_gate = PresentationRules.new_event_gate
+local function to_positive_life(v)
+  if type(v) == "number" and v > 0 and v == v and v < math.huge then
+    return v
+  end
+  return nil
+end
 local DEAD_PURGE_FLAGS = { known = true, alive = false, dead = true }
 local INVULNERABLE_PURGE_FLAGS = { known = true, alive = true, dead = false, invulnerable = true }
 
@@ -200,13 +206,13 @@ function FxPlayer:_get_player_attrs(userId)
   return nil
 end
 
-function FxPlayer:_sync_announcer_life(now, isRespawn)
+function FxPlayer:_sync_announcer_life(now, syncMode)
   local uid = self:_get_local_id()
   local readAttrs = self._world.get_local_char_attrs
   local attrs = readAttrs and readAttrs() or self:_get_player_attrs(uid)
   local flags = self._eventGate.resolve_state_flags(uid, attrs, now, self._flagScratch)
   -- 仅在确认属性来自旧生命时，才忽略属性中的阵亡状态。
-  if self._announcer:sync_local_life(self._eventGate.get_life(uid), now, isRespawn) then
+  if self._announcer:sync_local_life(self._eventGate.get_life(uid), now, syncMode) then
     self._batchRedPromotionActive = false
     self._batchRedPromotionStreak = nil
   end
@@ -1441,7 +1447,8 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   if kind == "player_respawn" then
     local localId = self:_get_local_id()
     if localId ~= nil and ev.userId == localId then
-      self:_sync_announcer_life(now, true)
+      local syncMode = to_positive_life(ev.lifeId) ~= nil and "respawn_numbered" or "respawn_lifeless"
+      self:_sync_announcer_life(now, syncMode)
     end
     return
   end
