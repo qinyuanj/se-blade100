@@ -229,12 +229,13 @@ local function start_multi_kill_client()
     if name == "CameraService" then return cameraService end
     return getService(self, name)
   end
+  local localAttrs = {}
   driver.set_players({
     {
       UserId = "local",
       Character = {
         GetPosition = function() return make_vec3(0, 2, 0) end,
-        GetAttribute = function() return nil end,
+        GetAttribute = function(_, key) return localAttrs[key] end,
       },
     },
   })
@@ -275,6 +276,9 @@ local function start_multi_kill_client()
         event[key] = value
       end
       onFxCb({ events = { event } })
+    end,
+    set_local_state = function(state)
+      localAttrs[Config.ATTRS.STATE] = state
     end,
   }
 end
@@ -1643,7 +1647,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(0, #adapter:get_created_sounds_2d())
     assert.are.equal(1, #adapter:get_local_sounds())
     assert.are.equal("official://audio/5793", adapter:get_local_sounds()[1].audioId)
-    at(1.1)
+    at(2.0)
     onFx({ events = { { type = "player_kill", killerId = "local", victimId = "v", multiKillCount = 2, x = 3.0, y = 2.0, z = 0.0 } } })
     assert.are.equal(1, #adapter:get_local_sounds(), "降级在播期间待播多杀不得立即播放")
     at(3.29)
@@ -1684,6 +1688,262 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_true(units[1]._raw.destroyed)
     assert.is_false(units[2]._raw.destroyed)
     assert.are.equal(1, units[1]._raw.stops)
+  end)
+
+  it("Announcer 待播多杀超过分类 TTL 1.5s 在帧步进时丢弃", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(2)
+    local active = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(1, #active)
+    assert.are.equal("official://audio/7531", active[1]._raw.props.SoundId)
+    fx.at(1.1)
+    fx.emit_kill(3)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(3.0)
+    fx.at(3.1)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "超过 1.5s TTL 的待播多杀不得在 GapTime 后出队")
+  end)
+
+  it("Announcer 待播红名降临超过分类 TTL 2.5s 在帧步进时丢弃", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_enter", userId = "A", killStreak = 5 } })
+    fx.at(1.1)
+    fx.emit_events({ { type = "red_name_enter", userId = "B", killStreak = 5 } })
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(4.0)
+    fx.at(4.1)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "超过 2.5s TTL 的待播红名降临不得出队")
+  end)
+
+  it("Announcer 待播终结红名超过分类 TTL 3.0s 在帧步进时丢弃", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
+    fx.at(1.1)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "B" } })
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(4.2)
+    fx.at(4.3)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "超过 3.0s TTL 的待播终结不得出队")
+  end)
+
+  it("Announcer 待播项在 expiresAt 当刻仍可出队，严格大于才过期", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(2)
+    fx.at(1.1)
+    fx.emit_kill(3)
+    fx.at(2.5)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(2.6)
+    local after = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(2, #after)
+    assert.are.equal("official://audio/7532", after[2]._raw.props.SoundId)
+  end)
+
+  it("Announcer 多杀待播折叠升档到六杀、七杀时刷新 TTL", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(2)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(1.05)
+    fx.emit_kill(3)
+    fx.at(1.1)
+    fx.emit_kill(6)
+    fx.at(1.15)
+    fx.emit_kill(7)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "折叠升档不得新建在播声道")
+    fx.at(2.5)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "GapTime 未到不得出队")
+    fx.at(2.6)
+    local folded = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(3, #folded)
+    assert.are.equal("official://audio/7533", folded[2]._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", folded[3]._raw.props.SoundId)
+  end)
+
+  it("Announcer 同级红名降临待播替换刷新 TTL", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_enter", userId = "A", killStreak = 5 } })
+    fx.at(1.05)
+    fx.emit_events({ { type = "red_name_enter", userId = "B", killStreak = 5 } })
+    fx.at(1.2)
+    fx.emit_events({ { type = "red_name_enter", userId = "C", killStreak = 5 } })
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(3.5)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(3.6)
+    local after = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(2, #after, "同级替换后的待播项须按替换时刻刷新 TTL")
+    assert.are.equal("official://audio/5793", after[2]._raw.props.SoundId)
+  end)
+
+  it("Announcer 同级终结待播替换刷新 TTL", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
+    fx.at(1.05)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "B" } })
+    fx.at(1.2)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "C" } })
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(4.1)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(4.2)
+    local after = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(2, #after, "同级替换后的待播终结须按替换时刻刷新 TTL")
+    assert.are.equal("official://audio/5150", after[2]._raw.props.SoundId)
+  end)
+
+  it("Announcer 本地阵亡事件（victimId == localId）立即取消待播本地多杀", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(2)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(1.1)
+    fx.emit_kill(3)
+    fx.at(1.2)
+    fx.emit_events({
+      { type = "player_kill", killerId = "enemy", victimId = "local", multiKillCount = 1, x = 0.0, y = 2.0, z = 0.0 },
+    })
+    fx.at(1.3)
+    local active = new_2d_sound_units(fx.units, 1)[1]
+    active._raw.Ended:Fire()
+    fx.at(1.4)
+    fx.at(2.0)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "本地阵亡后待播多杀不得再出队")
+  end)
+
+  it("Announcer 帧步进观测到本地 B_State=DEAD 时取消待播本地多杀", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_kill(2)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(1.1)
+    fx.emit_kill(3)
+    fx.set_local_state(Config.PLAYER_STATE.DEAD)
+    fx.at(1.15)
+    fx.at(1.2)
+    local active = new_2d_sound_units(fx.units, 1)[1]
+    active._raw.Ended:Fire()
+    fx.at(1.3)
+    fx.at(2.0)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "B_State=DEAD 帧观测后待播多杀不得出队")
+  end)
+
+  it("Announcer 本地阵亡事件不取消待播全房红名降临", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
+    local active = new_2d_sound_units(fx.units, 1)[1]
+    assert.are.equal("official://audio/5150", active._raw.props.SoundId)
+    fx.at(1.1)
+    fx.emit_events({ { type = "red_name_enter", userId = "B", killStreak = 5 } })
+    fx.at(1.2)
+    fx.emit_events({
+      { type = "player_kill", killerId = "enemy", victimId = "local", multiKillCount = 1, x = 0.0, y = 2.0, z = 0.0 },
+    })
+    fx.at(1.3)
+    active._raw.Ended:Fire()
+    fx.at(1.4)
+    local after = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(2, #after, "本地阵亡事件不得取消待播全房红名降临")
+    assert.are.equal("official://audio/5793", after[2]._raw.props.SoundId)
+  end)
+
+  it("Announcer 帧步进观测到本地 B_State=DEAD 时不取消待播全房终结", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
+    local active = new_2d_sound_units(fx.units, 1)[1]
+    fx.at(1.1)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "B" } })
+    fx.set_local_state(Config.PLAYER_STATE.DEAD)
+    fx.at(1.2)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "全房终结在播期间本地阵亡不得清除待播项")
+    active._raw.Ended:Fire()
+    fx.at(1.3)
+    local after = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(2, #after, "B_State=DEAD 不得取消待播全房终结")
+    assert.are.equal("official://audio/5150", after[2]._raw.props.SoundId)
+  end)
+
+  it("Announcer gap 态等待出队的全房红名降临不受本地阵亡事件取消", function()
+    local fx = start_multi_kill_client()
+    fx.at(1.0)
+    fx.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
+    local active = new_2d_sound_units(fx.units, 1)[1]
+    fx.at(1.1)
+    fx.emit_events({ { type = "red_name_enter", userId = "B", killStreak = 5 } })
+    fx.at(1.2)
+    active._raw.Ended:Fire()
+    fx.at(1.25)
+    fx.emit_events({
+      { type = "player_kill", killerId = "enemy", victimId = "local", multiKillCount = 1, x = 0.0, y = 2.0, z = 0.0 },
+    })
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "GapTime 未到不得提前出队")
+    fx.at(1.3)
+    local after = new_2d_sound_units(fx.units, 1)
+    assert.are.equal(2, #after, "gap 态待播全房红名降临不得被本地阵亡取消")
+    assert.are.equal("official://audio/5793", after[2]._raw.props.SoundId)
+  end)
+
+  it("Announcer 同归于尽时本地阵亡取消本地待播多杀且 5331 与 5150 共存", function()
+    local fx = start_multi_kill_client()
+    fx.at(9.0)
+    fx.emit_kill(2)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    fx.at(9.1)
+    fx.emit_kill(3)
+    local beforeMutual = #fx.units + 1
+    fx.at(9.2)
+    fx.emit_events({
+      {
+        type = "player_kill",
+        killerId = "red",
+        victimId = "local",
+        isMutualKill = true,
+        multiKillCount = 1,
+        x = 0.0,
+        y = 2.0,
+        z = 0.0,
+      },
+      {
+        type = "player_kill",
+        killerId = "local",
+        victimId = "red",
+        isMutualKill = true,
+        multiKillCount = 5,
+        suppressMultiKillPresentation = true,
+        x = 3.0,
+        y = 2.0,
+        z = 0.0,
+      },
+      { type = "red_name_shutdown", killerId = "local", victimId = "red" },
+    })
+    local shutdownUnits = new_2d_sound_units(fx.units, beforeMutual)
+    assert.are.equal(1, #shutdownUnits)
+    assert.are.equal("official://audio/5150", shutdownUnits[1]._raw.props.SoundId)
+    assert.are.equal(1, shutdownUnits[1]._raw.plays)
+    assert.are.equal(0, shutdownUnits[1]._raw.stops)
+    assert.is_false(shutdownUnits[1]._raw.destroyed)
+    local baseKill = nil
+    for _, unit in ipairs(new_sound_units(fx.units, beforeMutual)) do
+      if unit._raw.props.SoundId == "official://audio/5331" then
+        baseKill = unit
+      end
+    end
+    assert.is_not_nil(baseKill, "同归于尽时基础击杀音效 5331 必须发声")
+    assert.are.equal("3D", baseKill._raw.props.SoundType)
+    assert.are.equal(0, baseKill._raw.stops)
+    assert.is_false(baseKill._raw.destroyed)
+    fx.at(9.4)
+    shutdownUnits[1]._raw.Ended:Fire()
+    fx.at(9.5)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, beforeMutual), "同归于尽后不得播放已取消的待播多杀")
   end)
 
   it("Multi-Kill 镜头冲击逐档轻微增强且有界，单杀与受抑制击杀保持原基线", function()
