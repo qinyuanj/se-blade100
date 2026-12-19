@@ -4689,6 +4689,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("2D", all[1]._raw.props.SoundType)
     assert.are.equal("official://audio/5793", all[2]._raw.props.SoundId)
     assert.are.equal("3D", all[2]._raw.props.SoundType)
+    assert.are.equal(1, all[2]._raw.plays, "无返回值的 3D Play 仍视为起播成功")
     assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
     local beforePending = #fx.units + 1
     fx.at(1.20)
@@ -4710,6 +4711,60 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/7532", nextUnits[1]._raw.props.SoundId)
     ClientInit.Destroy()
   end)
+
+  for _, failure in ipairs({
+    { name = "返回 false", hook = { playReturnsFalse = true }, plays = 1 },
+    { name = "抛错", hook = { playThrows = true }, plays = 1 },
+    { name = "缺失", hook = { noPlay = true }, plays = 0 },
+  }) do
+    it("3D Play " .. failure.name .. " 时立即清理失败的 5793，且不抑制后续匹配红名", function()
+      local fail5793 = true
+      local fx = start_multi_kill_client({
+        onCreateSound2d = function(props)
+          if fail5793 and props.SoundId == "official://audio/5793" then
+            return false
+          end
+        end,
+        onPlayLocalSound = function(audioId)
+          if fail5793 and audioId == "official://audio/5793" then
+            return false
+          end
+        end,
+        onCreateSound3d = function(props)
+          if fail5793 and props.SoundId == "official://audio/5793" then
+            return failure.hook
+          end
+        end,
+      })
+      fx.at(1.00)
+      fx.emit_kill(5, { killStreak = 5, becameRedName = true })
+      local sounds = new_sound_units(fx.units, 1)
+      assert.are.equal(2, #sounds)
+      local primary, failed = sounds[1]._raw, sounds[2]._raw
+      assert.are.equal("official://audio/7533", primary.props.SoundId)
+      assert.are.equal("2D", primary.props.SoundType)
+      assert.are.equal("official://audio/5793", failed.props.SoundId)
+      assert.are.equal("3D", failed.props.SoundType)
+      assert.are.equal(failure.plays, failed.plays)
+      local immediateDestroys = failed.destroys
+
+      fx.at(1.20)
+      primary.Ended:Fire()
+      local completedOnEnded = primary.destroyed
+      fail5793 = false
+      local beforeEnter = #fx.units + 1
+      fx.at(1.30)
+      fx.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
+      local recovery = new_2d_sound_units(fx.units, beforeEnter)
+      assert.are.equal(1, #recovery, "未起播的 5793 不得抑制后续匹配红名")
+      assert.are.equal("official://audio/5793", recovery[1]._raw.props.SoundId)
+      assert.are.equal(1, recovery[1]._raw.plays)
+      assert.is_true(completedOnEnded, "主声道 Ended 后不应等待失败声道的 Watchdog")
+      assert.are.equal(1, immediateDestroys, "起播失败必须立即销毁新建的 3D SoundUnit")
+      ClientInit.Destroy()
+      assert.are.equal(1, failed.destroys, "失败声道不得再次被队列清理")
+    end)
+  end
 
   it("3D 回退声道可被高优抢占线性淡出，Destroy 立即停止销毁且无信号泄漏", function()
     local fx = start_multi_kill_client({

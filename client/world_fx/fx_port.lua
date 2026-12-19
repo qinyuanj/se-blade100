@@ -303,8 +303,17 @@ function FxPort.create(ctx, worldBridge)
     if type(speed) == "number" then
       apply_sound_speed(created, speed)
     end
-    if created.Play then
-      pcall(created.Play, created)
+    local playFn = safe_get(created, "Play")
+    local okPlay, resPlay = false, nil
+    if type(playFn) == "function" then
+      okPlay, resPlay = pcall(playFn, created)
+    end
+    if not okPlay or resPlay == false then
+      local destroyFn = safe_get(created, "Destroy")
+      if type(destroyFn) == "function" then
+        pcall(destroyFn, created)
+      end
+      return nil
     end
     return created
   end
