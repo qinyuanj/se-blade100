@@ -108,6 +108,16 @@ local function make_mock_client_env(envOpts)
             return nil
           end
         end
+      elseif unitType == "SoundUnit" and props and props.SoundType == "3D" then
+        if envOpts.failSound3d == true then
+          return nil
+        end
+        if envOpts.onCreateSound3d ~= nil then
+          soundHook = envOpts.onCreateSound3d(props, createdUnits)
+          if soundHook == false then
+            return nil
+          end
+        end
       end
       local raw = {
         unitType = unitType,
@@ -652,6 +662,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     local volumeOnlyUnit = { Volume = 80 }
     assert.is_true(adapter.fx.set_sound_volume(volumeOnlyUnit, 20))
     assert.are.equal(20, volumeOnlyUnit.Volume)
+    local falseSetVolumeUnit = { Volume = 0, SetVolume = function() return false end }
+    assert.is_true(adapter.fx.set_sound_volume(falseSetVolumeUnit, 30), "SetVolume 返回 false 须回退属性写入")
+    assert.are.equal(30, falseSetVolumeUnit.Volume)
+    local throwSetVolumeUnit = { Volume = 0, SetVolume = function() error("SetVolume unsupported") end }
+    assert.is_true(adapter.fx.set_sound_volume(throwSetVolumeUnit, 25), "SetVolume 抛错须回退属性写入")
+    assert.are.equal(25, throwSetVolumeUnit.Volume)
     adapter.fx.stop_sound(sfx2d)
     assert.are.equal(1, sfx2d._raw.stops)
 
@@ -2591,6 +2607,17 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_true(adapter.fx.set_sound_volume(unit, 42))
     assert.are.equal(42, unit.volume)
     assert.are.equal(42, unit.volumeHistory[#unit.volumeHistory])
+    local falseSetVolumeUnit = { volume = 1, volumeHistory = {}, SetVolume = function() return false end }
+    assert.is_true(adapter.fx.set_sound_volume(falseSetVolumeUnit, 43), "内存适配器 SetVolume 返回 false 须同构回退属性写入")
+    assert.are.equal(43, falseSetVolumeUnit.volume)
+    assert.are.equal(43, falseSetVolumeUnit.volumeHistory[#falseSetVolumeUnit.volumeHistory])
+    local throwSetVolumeUnit = { volume = 1, SetVolume = function() error("SetVolume unsupported") end }
+    assert.is_true(adapter.fx.set_sound_volume(throwSetVolumeUnit, 44), "内存适配器 SetVolume 抛错须同构回退属性写入")
+    assert.are.equal(44, throwSetVolumeUnit.volume)
+    local propOnlyVolumeUnit = { volume = 5 }
+    assert.is_true(adapter.fx.set_sound_volume(propOnlyVolumeUnit, 7))
+    assert.are.equal(7, propOnlyVolumeUnit.volume)
+    assert.is_false(adapter.fx.set_sound_volume(nil, 7))
 
     local stopped = adapter.fx.spawn_sound_2d("official://audio/7532", 100, 1.0, {
       onComplete = function() completed = completed + 1 end,
@@ -3156,6 +3183,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
             return false
           end
         end,
+        onCreateSound3d = function(props)
+          if props.SoundId == "official://audio/5793" then
+            return false
+          end
+          return nil
+        end,
       })
       syncFailSec.at(3.0)
       syncFailSec.emit_kill(5)
@@ -3462,6 +3495,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
           error("simulated local sound failure")
         end
       end,
+      onCreateSound3d = function(props)
+        if fail5793 and props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
     })
     fxA.at(1.0)
     fxA.emit_kill(5)
@@ -3491,6 +3530,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
         if failPlay and audioId == "official://audio/5793" then
           return false
         end
+      end,
+      onCreateSound3d = function(props)
+        if failPlay and props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
       end,
     })
     fxB.at(1.0)
@@ -3945,6 +3990,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
           return false
         end
       end,
+      onCreateSound3d = function(props)
+        if block5793 and props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
     })
     fxFailCue.at(1.00)
     fxFailCue.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "redA" } })
@@ -4008,6 +4059,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
           return false
         end
       end,
+      onCreateSound3d = function(props)
+        if blockPreemptEnter and props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
     })
     fxPreemptFail.at(1.00)
     fxPreemptFail.emit_kill(2)
@@ -4047,6 +4104,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
           return false
         end
       end,
+      onCreateSound3d = function(props)
+        if blockExpireEnter and props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
     })
     fxPreemptExpired.at(1.00)
     fxPreemptExpired.emit_kill(2)
@@ -4076,6 +4139,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
         if blockGapEnter and audioId == "official://audio/5793" then
           return false
         end
+      end,
+      onCreateSound3d = function(props)
+        if blockGapEnter and props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
       end,
     })
     fxGapFail.at(1.00)
@@ -4174,6 +4243,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
       end,
       onPlayLocalSound = function(audioId)
         if blockGapBypass and audioId == "official://audio/5150" then
+          return false
+        end
+        return nil
+      end,
+      onCreateSound3d = function(props)
+        if blockGapBypass and props.SoundId == "official://audio/5150" then
           return false
         end
         return nil
@@ -4541,6 +4616,178 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     local coalesceOut = new_2d_sound_units(fxCoalesce.units, beforeCoalesce)
     assert.are.equal(1, #coalesceOut, "新生命多杀不得与旧生命待播多杀跨生命折叠")
     assert.are.equal("official://audio/7533", coalesceOut[1]._raw.props.SoundId)
+    ClientInit.Destroy()
+  end)
+
+  it("2D 与无句柄降级都不可用时，播报退回 3D 定位声道并保留同归于尽 5331+5150", function()
+    -- 评审复现：2D CreateUnit 失败 + PlayLocalSound 抛错 + 3D 可用
+    local fx = start_multi_kill_client({
+      failSound2d = true,
+      onPlayLocalSound = function()
+        error("simulated local sound failure")
+      end,
+    })
+    fx.at(1.0)
+    fx.emit_kill(2)
+    local fallback = new_sound_units(fx.units, 1)
+    assert.are.equal(1, #fallback)
+    assert.are.equal("official://audio/7531", fallback[1]._raw.props.SoundId)
+    assert.are.equal("3D", fallback[1]._raw.props.SoundType)
+    assert.are.equal(1, fallback[1]._raw.plays)
+    assert.are.equal(0, #fx.localSounds, "PlayLocalSound 抛错后不得记为无句柄降级成功")
+    local pos = fallback[1]._raw.positions[1]
+    assert.is_not_nil(pos)
+    assert.is_near(0.0, pos.x, 1e-6)
+    assert.is_near(2.0, pos.y, 1e-6)
+    assert.is_near(0.0, pos.z, 1e-6)
+    ClientInit.Destroy()
+
+    local mutual = start_multi_kill_client({
+      failSound2d = true,
+      onPlayLocalSound = function()
+        error("simulated local sound failure")
+      end,
+    })
+    mutual.at(2.0)
+    mutual.emit_events({
+      {
+        type = "player_kill", killerId = "local", victimId = "red",
+        isMutualKill = true, multiKillCount = 5, suppressMultiKillPresentation = true,
+        x = 3.0, y = 2.0, z = 0.0,
+      },
+      { type = "red_name_shutdown", killerId = "local", victimId = "red" },
+    })
+    local sounds = new_sound_units(mutual.units, 1)
+    assert.are.equal(2, #sounds)
+    assert.are.equal("official://audio/5331", sounds[1]._raw.props.SoundId)
+    assert.are.equal("3D", sounds[1]._raw.props.SoundType)
+    assert.are.equal("official://audio/5150", sounds[2]._raw.props.SoundId)
+    assert.are.equal("3D", sounds[2]._raw.props.SoundType)
+    assert.are.equal(0, #mutual.localSounds)
+    ClientInit.Destroy()
+  end)
+
+  it("3D 回退声道与受管 2D 同属单一在播项：混合五杀不提前完成，Watchdog 清理后照常出队", function()
+    local fx = start_multi_kill_client({
+      onCreateSound2d = function(props)
+        if props.SoundId == "official://audio/5793" then
+          return false
+        end
+        return nil
+      end,
+      onPlayLocalSound = function(audioId)
+        if audioId == "official://audio/5793" then
+          error("simulated local sound failure")
+        end
+      end,
+    })
+    fx.at(1.0)
+    fx.emit_kill(5)
+    local all = new_sound_units(fx.units, 1)
+    assert.are.equal(2, #all)
+    assert.are.equal("official://audio/7533", all[1]._raw.props.SoundId)
+    assert.are.equal("2D", all[1]._raw.props.SoundType)
+    assert.are.equal("official://audio/5793", all[2]._raw.props.SoundId)
+    assert.are.equal("3D", all[2]._raw.props.SoundType)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
+    local beforePending = #fx.units + 1
+    fx.at(1.20)
+    all[1]._raw.Ended:Fire()
+    assert.is_false(all[1]._raw.destroyed, "3D 回退声道未结束前不得提前销毁在播复合项")
+    assert.is_false(all[2]._raw.destroyed)
+    fx.at(1.30)
+    fx.emit_kill(3)
+    fx.at(2.49)
+    assert.is_false(all[2]._raw.destroyed)
+    fx.at(2.50)
+    assert.is_true(all[1]._raw.destroyed)
+    assert.is_true(all[2]._raw.destroyed)
+    assert.are.equal(1, all[2]._raw.stops)
+    assert.are.equal(0, #new_2d_sound_units(fx.units, beforePending), "Watchdog 结束须经 GapTime")
+    fx.at(2.60)
+    local nextUnits = new_2d_sound_units(fx.units, beforePending)
+    assert.are.equal(1, #nextUnits)
+    assert.are.equal("official://audio/7532", nextUnits[1]._raw.props.SoundId)
+    ClientInit.Destroy()
+  end)
+
+  it("3D 回退声道可被高优抢占线性淡出，Destroy 立即停止销毁且无信号泄漏", function()
+    local fx = start_multi_kill_client({
+      failSound2d = true,
+      onPlayLocalSound = function()
+        error("simulated local sound failure")
+      end,
+    })
+    fx.at(1.0)
+    fx.emit_kill(2)
+    local first = new_sound_units(fx.units, 1)[1]
+    assert.are.equal("3D", first._raw.props.SoundType)
+    local beforeEnter = #fx.units + 1
+    fx.at(1.1)
+    fx.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
+    local enter = new_sound_units(fx.units, beforeEnter)
+    assert.are.equal(1, #enter)
+    assert.are.equal("official://audio/5793", enter[1]._raw.props.SoundId)
+    assert.are.equal("3D", enter[1]._raw.props.SoundType)
+    assert.are.equal(0, first._raw.stops, "抢占后 3D 回退声道须先淡出，不得立即 Stop")
+    assert.are.equal(0, first._raw.Ended:count())
+    assert.are.equal(0, first._raw.Stopped:count())
+    fx.at(1.13)
+    assert.is_near(50, first._raw.Volume, 1e-6)
+    fx.at(1.16)
+    assert.is_near(0, first._raw.Volume, 1e-6)
+    assert.are.equal(1, first._raw.stops)
+    assert.is_true(first._raw.destroyed)
+    assert.is_false(enter[1]._raw.destroyed)
+    ClientInit.Destroy()
+    assert.is_true(enter[1]._raw.destroyed)
+    assert.are.equal(1, enter[1]._raw.stops)
+  end)
+
+  it("3D 回退为 nil 或抛错时按既有失败语义不虚构在播项，恢复后正常起播", function()
+    local block3d = true
+    local fx = start_multi_kill_client({
+      failSound2d = true,
+      onPlayLocalSound = function()
+        error("simulated local sound failure")
+      end,
+      onCreateSound3d = function()
+        if block3d then
+          error("simulated 3d create failure")
+        end
+        return nil
+      end,
+    })
+    fx.at(1.0)
+    fx.emit_kill(2)
+    assert.are.equal(0, #new_sound_units(fx.units, 1))
+    block3d = false
+    fx.at(1.1)
+    fx.emit_kill(2)
+    local recovered = new_sound_units(fx.units, 1)
+    assert.are.equal(1, #recovered)
+    assert.are.equal("official://audio/7531", recovered[1]._raw.props.SoundId)
+    assert.are.equal("3D", recovered[1]._raw.props.SoundType)
+    ClientInit.Destroy()
+
+    local opts = {
+      failSound2d = true,
+      failSound3d = true,
+      onPlayLocalSound = function()
+        error("simulated local sound failure")
+      end,
+    }
+    local nil3d = start_multi_kill_client(opts)
+    nil3d.at(1.0)
+    nil3d.emit_kill(2)
+    assert.are.equal(0, #new_sound_units(nil3d.units, 1))
+    opts.failSound3d = false
+    nil3d.at(1.1)
+    nil3d.emit_kill(2)
+    local nilRecovered = new_sound_units(nil3d.units, 1)
+    assert.are.equal(1, #nilRecovered)
+    assert.are.equal("official://audio/7531", nilRecovered[1]._raw.props.SoundId)
+    assert.are.equal("3D", nilRecovered[1]._raw.props.SoundType)
     ClientInit.Destroy()
   end)
 

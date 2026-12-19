@@ -131,6 +131,7 @@ end
 local function reset_active_counters(active)
   active.unitCount = 0
   active.remainingUnits = 0
+  active.unsignaledUnits = 0
   active.syncCompleted = 0
   active.spawning = false
   active.hasFallback = false
@@ -182,6 +183,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
     units = { { unit = nil, volume = 0 }, { unit = nil, volume = 0 } },
     unitCount = 0,
     remainingUnits = 0,
+    unsignaledUnits = 0,
     syncCompleted = 0,
     spawning = false,
     hasFallback = false,
@@ -396,6 +398,39 @@ function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStr
   return nil
 end
 
+-- 最后兜底：2D 受管声道与无句柄本地播放都失败后，在本地位置创建 3D SoundUnit。
+-- 该句柄仍纳入 active.units 统一淡出/清理，但不接完成信号，故只计 unsignaledUnits 由 Watchdog 推进。
+function AnnouncerQueue:_spawn_cue_3d(active, audioId, volume)
+  local fx = self._fx
+  local play3d = fx.play_sound_3d
+  if type(play3d) ~= "function" then
+    return false
+  end
+  local getLocalPosition = self._world.get_local_position
+  if type(getLocalPosition) ~= "function" then
+    return false
+  end
+  local okPos, x, y, z = pcall(getLocalPosition)
+  if not okPos or x == nil or z == nil then
+    return false
+  end
+  local okPlay, unit = pcall(play3d, nil, audioId, x, y or Config.SPAWN_DEFAULT_Y, z, volume, 1.0)
+  if not okPlay or not unit then
+    return false
+  end
+  local idx = active.unitCount + 1
+  active.unitCount = idx
+  local entry = active.units[idx]
+  if entry == nil then
+    entry = { unit = nil, volume = 0 }
+    active.units[idx] = entry
+  end
+  entry.unit = unit
+  entry.volume = volume
+  active.unsignaledUnits = active.unsignaledUnits + 1
+  return true
+end
+
 function AnnouncerQueue:_spawn_cue(active, audioId, volume, token)
   if audioId == nil or audioId == "" then
     return false
@@ -428,7 +463,7 @@ function AnnouncerQueue:_spawn_cue(active, audioId, volume, token)
       return true
     end
   end
-  return false
+  return self:_spawn_cue_3d(active, audioId, volume)
 end
 
 function AnnouncerQueue:_retain_gap_after_start_failure(now, gapUntil)
@@ -494,6 +529,7 @@ function AnnouncerQueue:_start_item(
   active.strippedRedEnterKillStreak = nil
   active.unitCount = 0
   active.remainingUnits = 0
+  active.unsignaledUnits = 0
   active.syncCompleted = 0
   active.spawning = true
   active.hasFallback = false
@@ -539,7 +575,7 @@ function AnnouncerQueue:_start_item(
     active.remainingUnits = max(0, active.remainingUnits - active.syncCompleted)
     active.syncCompleted = 0
   end
-  if active.remainingUnits <= 0 and not active.hasFallback then
+  if active.remainingUnits <= 0 and active.unsignaledUnits <= 0 and not active.hasFallback then
     self:_finish_active(now, false)
   end
   return true, playedDedupAudio
@@ -555,7 +591,7 @@ function AnnouncerQueue:_on_unit_complete(token)
     return
   end
   active.remainingUnits = active.remainingUnits - 1
-  if active.remainingUnits <= 0 and not active.hasFallback then
+  if active.remainingUnits <= 0 and active.unsignaledUnits <= 0 and not active.hasFallback then
     self:_finish_active(self._getNowFn(), false)
   end
 end
