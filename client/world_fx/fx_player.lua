@@ -1300,7 +1300,7 @@ function FxPlayer:handle_event(ev)
         local count = floor(tonumber(ev.multiKillCount) or 1)
         local playMultiKill = count >= 2 and not ev.suppressMultiKillPresentation and ev.isMutualKill ~= true
         if playMultiKill then
-          self._announcer:enqueue_multi_kill(count, cfg, now, localId)
+          self._announcer:enqueue_multi_kill(count, cfg, now, localId, ev.killStreak, ev.becameRedName)
         elseif ev.isMutualKill == true or not ev.suppressMultiKillPresentation then
           self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, nil, now)
         end
