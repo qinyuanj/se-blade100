@@ -42,6 +42,8 @@ function UiHudView.new()
   self.lastHudStats = nil
   self._hudEndInvulnerable = nil
   self._hudEndProtected = nil
+  self._lastHudDead = false
+  self._lastHudLifeId = nil
   self._survival = HudSurvivalSection.new()
   self._stats = HudStatsSection.new()
   self._itemMiniboard = HudItemMiniboardSection.new()
@@ -77,6 +79,8 @@ function UiHudView:Init(ctx)
   self.lastHudStats = nil
   self._hudEndInvulnerable = nil
   self._hudEndProtected = nil
+  self._lastHudDead = false
+  self._lastHudLifeId = nil
 
   local panelCombatHud = world:CreateUnit("EUILayout", {
     Parent              = rootNode,
@@ -173,6 +177,8 @@ function UiHudView:Destroy()
   self.lastHudStats = nil
   self._hudEndInvulnerable = nil
   self._hudEndProtected = nil
+  self._lastHudDead = false
+  self._lastHudLifeId = nil
 end
 
 function UiHudView:SetLocalUserId(localUserId)
@@ -202,6 +208,17 @@ function UiHudView:UpdateHud(hudStats, maskOverride, now)
   local hpPct, hpCurInt, hpMaxInt = self._feedbackArrow:sync_hp(hudStats.health, hudStats.maxHealth, now)
   local bladeLevel, bladeCount, resolvedHpMaxInt, isDead, stunRemain =
     self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api, self._eventGate, self._localUserId, now)
+  if isDead or self._lastHudDead then
+    self._feedbackArrow:clear_fct()
+  end
+  self._lastHudDead = isDead == true
+  local hudLifeId = hudStats.lifeId
+  if is_finite_number(hudLifeId) then
+    if self._lastHudLifeId ~= nil and self._lastHudLifeId ~= hudLifeId then
+      self._feedbackArrow:clear_fct()
+    end
+    self._lastHudLifeId = hudLifeId
+  end
   self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api)
   self._itemMiniboard:update_held_item(hudStats, isDead, stunRemain, self.api)
 end
@@ -241,6 +258,9 @@ function UiHudView:PushFxEvent(ev, localUserId, now, worldDecided, sourceSuppres
     self._localUserId = effLocalId
   else
     effLocalId = self._localUserId
+  end
+  if ev.type == "player_respawn" and effLocalId ~= nil and ids_match(ev.userId, effLocalId) then
+    self._feedbackArrow:clear_fct()
   end
   if not worldDecided and self.lastHudStats ~= nil and effLocalId ~= nil then
     local targetMatches = (ev.type == "player_hit" and ids_match(ev.victimId, effLocalId))
