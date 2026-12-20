@@ -5,7 +5,16 @@ local SpatialGrid = require("server.core.api").SpatialGrid
 local Arena = require("server.combat_arena.api").Arena
 
 describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased hash (R-022, R-023)", function()
-  it("7x7 SpatialGrid 精确映射 [-100, 100]^2 并确保满配近邻不漏检（含增删/换桶/环形查询）", function()
+  it("盒查询不漏掉恰好在查询半径且位于格线另一侧的快照", function()
+    local center = { x = 15.440000999999988, z = 40.0 }
+    local neighbor = { x = -10.000000000000009, z = center.z }
+    local grid = SpatialGrid.rebuild_snapshots(SpatialGrid.new(), { center, neighbor })
+    local radius = center.x - neighbor.x
+
+    assert.are.equal(2, SpatialGrid.query_box_raw(grid, center.x, center.z, radius, {}))
+  end)
+
+  it("7x7 SpatialGrid 精确映射 [-100, 100]^2 并确保满配近邻不漏检（含增删、换桶和盒查询）", function()
     local cx0, cz0 = SpatialGrid.cell_coords(-100.0, -100.0)
     assert.are.equal(0, cx0)
     assert.are.equal(0, cz0)
@@ -27,7 +36,7 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
     assert.are.equal(1, dynGrid.lens[1])
     assert.are.equal(1, dynGrid.lens[49])
     local cornerBuf = {}
-    assert.are.equal(1, SpatialGrid.query_ring_raw(dynGrid, 0, 0, 0, cornerBuf))
+    assert.are.equal(1, SpatialGrid.query_box_raw(dynGrid, -100.0, -100.0, 0.0, cornerBuf))
     assert.are.equal("cornerMin", cornerBuf[1].id)
     assert.are.equal(1, SpatialGrid.query_box_raw(dynGrid, 100.0, 100.0, 1.0, cornerBuf))
     assert.are.equal("cornerMax", cornerBuf[1].id)
@@ -47,8 +56,8 @@ describe("blade100 pvp combat core: SpatialGrid, tunnel-free substep & unbiased 
     assert.is_true(SpatialGrid.relocate_snapshot(snapGrid, sCorner))
     assert.are.equal(0, snapGrid.lens[1])
     assert.are.equal(1, snapGrid.lens[49])
-    assert.are.equal(0, SpatialGrid.query_ring_raw(snapGrid, 0, 0, 0, cornerBuf))
-    assert.are.equal(1, SpatialGrid.query_ring_raw(snapGrid, 6, 6, 0, cornerBuf))
+    assert.are.equal(0, SpatialGrid.query_box_raw(snapGrid, -100.0, -100.0, 0.0, cornerBuf))
+    assert.are.equal(1, SpatialGrid.query_box_raw(snapGrid, 100.0, 100.0, 0.0, cornerBuf))
     assert.are.equal("sCorner", cornerBuf[1].userId)
     local e1 = { id = "e1", x = 5.0, z = 5.0 }
     local e2 = { id = "e2", x = 45.0, z = 5.0 }
@@ -1197,22 +1206,28 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
   it("跨格非对称刀长拼刀输出精确 TOI 与 Contact Manifold 交点（落在刀尖接触处而非玩家连线中点）", function()
     local rOutA = Config.BODY_RADIUS + Config.BASE_BLADE_LENGTH
     local rOutB = Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH
+    local tipGap = 0.05
+    local tipReach = rOutA + rOutB
+    local centerDistance = tipReach + tipGap
     local xB = 4 * Config.GRID_CELL_SIZE - Config.ARENA_HALF_EXTENT
-    local xA = xB - (rOutA + rOutB + 0.05)
+    local xA = xB - centerDistance
     local dTheta = math.rad(180) * Config.FIXED_DT
-    local uTrue = 0.72
+    local alignedU = 0.72
+    local capsuleReach = 2 * Config.BLADE_CLASH_CONTACT_OFFSET
+    local contactAngle = math.acos(1 - (capsuleReach ^ 2 - tipGap ^ 2) / (2 * centerDistance * tipReach))
+    local expectedToi = alignedU - contactAngle / dTheta
 
     local arena = Arena.new()
     local pA = make_p("pA", 20, rOutA)
     local pB = make_p("pB", 20, rOutB)
     local sA = {
       userId = "pA", player = pA, x = xA, y = 4.0, z = 40.0,
-      thetaPrev = -dTheta * uTrue, dTheta = dTheta,
+      thetaPrev = -dTheta * alignedU, dTheta = dTheta,
       rIn = Config.BODY_RADIUS, rOut = rOutA,
     }
     local sB = {
       userId = "pB", player = pB, x = xB, y = 4.0, z = 40.0,
-      thetaPrev = math.pi - dTheta * uTrue, dTheta = dTheta,
+      thetaPrev = math.pi - dTheta * alignedU, dTheta = dTheta,
       rIn = Config.BODY_RADIUS, rOut = rOutB,
     }
     local fx = {}
@@ -1223,11 +1238,11 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     assert.are.equal(0, pB.blades[1])
     local clashEv = fx[1]
     assert.are.equal("blade_clash", clashEv.type)
-    assert.is_near(xA + rOutA + 0.025, clashEv.x, 0.20)
+    assert.is_near(xA + rOutA + tipGap * 0.5, clashEv.x, 0.20)
     assert.is_true(math.abs(clashEv.x - (xA + xB) * 0.5) > 1.5, "交点应位于刀尖接触处而非玩家中点")
     assert.is_near(4.0 + Config.BLADE_HEIGHT_OFFSET, clashEv.y, 1e-6)
     assert.is_near(40.0, clashEv.z, 0.30)
-    assert.is_true(clashEv.toi > 0.35 and clashEv.toi <= uTrue + 0.05)
+    assert.is_near(expectedToi, clashEv.toi, 0.01)
   end)
 
   it("Broad-Phase 扩展距离纳入胶囊半径与本 tick 位移且跨 25m 网格边界不漏对，同时自适应 Sub-stepping 按最大刀尖弧长动态扩步", function()

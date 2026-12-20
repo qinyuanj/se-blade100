@@ -91,8 +91,8 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
             local reach = extAEps + pairExtBuf[j]
             local dx = ax - sB.x
             local dz = az - sB.z
-            local d2 = dx * dx + dz * dz
-            if d2 <= reach * reach then
+            local distSqXZ = dx * dx + dz * dz
+            if distSqXZ <= reach * reach then
               local pB = sB.player
               if now == nil or can_interact_in_pvp(pA, pB, now) then
                 local crossesSlab = crosses_combat_slab(ay, by)
@@ -100,7 +100,7 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
                   pairCount = pairCount + 1
                   outA[pairCount] = sA
                   outB[pairCount] = sB
-                  outDistSq[pairCount] = d2
+                  outDistSq[pairCount] = distSqXZ
                 end
               end
             end
