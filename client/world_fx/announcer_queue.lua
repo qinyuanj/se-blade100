@@ -12,6 +12,7 @@ local FX_ASSETS = VisualAssets.FX_ASSETS
 local MULTI_KILL = VisualAssets.MULTI_KILL
 local DEDUP_AUDIO_ID = VisualAssets.ANNOUNCER.dedupAudioId
 local DEDUP_MIN_MULTI_KILL_COUNT = VisualAssets.ANNOUNCER.dedupMinMultiKillCount
+local ANNOUNCER_AUDIO_DURATION = VisualAssets.ANNOUNCER_AUDIO_DURATION or {}
 
 local function to_authoritative_time(v)
   if type(v) == "number" and v >= 0 and v == v and v < math.huge then
@@ -59,6 +60,18 @@ end
 local function get_red_enter_audio_id()
   local cfg = FX_ASSETS.red_name_enter
   return cfg ~= nil and cfg.audioId or nil
+end
+
+-- 播报音频的真实时长（秒）：未知音频返回 0，由调用方回落到配置时长。
+local function measure_audio_duration(audioId)
+  if audioId == nil then
+    return 0.0
+  end
+  local value = ANNOUNCER_AUDIO_DURATION[audioId]
+  if type(value) == "number" and value > 0 then
+    return value
+  end
+  return 0.0
 end
 
 local function is_red_enter_dedup_audio()
@@ -193,6 +206,9 @@ function AnnouncerQueue.new(world, fx, getNowFn)
   self.localMultiKill5793CompletedAt = nil
   self.localMultiKill5793KillStreak = nil
   self.localMultiKill5793BecameRedName = nil
+  -- 播报完成承诺：记录最近一次起播的播报项结局（completed=自然播完，truncated=被掐断），
+  -- 供上层判定"最后一条是否完整播完"。
+  self.lastCue = nil
   self._activeSlot = {
     token = 0,
     kind = nil,
@@ -211,6 +227,8 @@ function AnnouncerQueue.new(world, fx, getNowFn)
     remainingUnits = 0,
     syncCompleted = 0,
     spawning = false,
+    startedAt = 0.0,
+    naturalEndAt = 0.0,
     hasFallback = false,
     watchdogAt = 0.0,
   }
@@ -716,7 +734,6 @@ function AnnouncerQueue:_start_item(
   active.syncCompleted = 0
   active.spawning = true
   active.hasFallback = false
-  active.watchdogAt = now + (duration or 1.0) + get_announcer_cfg().watchdogPadSec
   self.active = active
   self.state = "playing"
   self.gapUntil = 0.0
@@ -737,6 +754,21 @@ function AnnouncerQueue:_start_item(
     end
     return false, false
   end
+  -- 自然完成时刻由真正起播的音频实测长度决定；watchdog 只在该时刻之后介入，
+  -- 因此只会命中"完成回调丢失"而不会截断仍在播放的播报。
+  local naturalDuration = 0.0
+  if started1 then
+    naturalDuration = max(naturalDuration, measure_audio_duration(audio1))
+  end
+  if started2 then
+    naturalDuration = max(naturalDuration, measure_audio_duration(audio2))
+  end
+  if naturalDuration <= 0.0 then
+    naturalDuration = duration or 1.0
+  end
+  active.startedAt = now
+  active.naturalEndAt = now + naturalDuration
+  active.watchdogAt = now + max(duration or 1.0, naturalDuration) + get_announcer_cfg().watchdogPadSec
   active.playedDedupAudio = playedDedupAudio
   if strippedSecondary5793 and DEDUP_AUDIO_ID ~= nil and DEDUP_AUDIO_ID ~= "" then
     active.strippedDedupAudio = true
@@ -784,7 +816,21 @@ function AnnouncerQueue:_finish_active(now, forceStop)
   if active == nil then
     return
   end
-  self:_record_active_completed(active, now)
+  local completedAt = nil
+  if not forceStop then
+    completedAt = now
+  elseif active.naturalEndAt ~= nil and now + 1e-9 >= active.naturalEndAt then
+    completedAt = active.naturalEndAt
+  end
+  if completedAt ~= nil then
+    self:_record_active_completed(active, completedAt)
+  end
+  self.lastCue = {
+    kind = active.kind,
+    scope = active.scope,
+    outcome = completedAt ~= nil and "completed" or "truncated",
+    at = completedAt or now,
+  }
   self.active = nil
   dispose_unit_entries(self._fx, active.units, active.unitCount, forceStop)
   reset_active_counters(active)
@@ -834,7 +880,13 @@ function AnnouncerQueue:_preempt_active(now)
     return
   end
   self.token = self.token + 1
-  self:_record_active_completed(active, now)
+  -- 被抢占的播报没有播完，不得按"已完成"记账；结局记为 truncated。
+  self.lastCue = {
+    kind = active.kind,
+    scope = active.scope,
+    outcome = "truncated",
+    at = now,
+  }
   self.active = nil
   self.state = "idle"
   self.gapUntil = 0.0
