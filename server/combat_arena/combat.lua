@@ -9,9 +9,6 @@ local ClashSolver = require("server.combat_arena.clash_solver")
 
 local Combat = {}
 
-local ceil = math.ceil
-
-local GRID_CELL_SIZE = Config.GRID_CELL_SIZE or 20.0
 local crosses_combat_slab = SpatialTopology.crosses_combat_slab
 local is_combat_interaction_clear = SpatialTopology.is_combat_interaction_clear
 local snap_broad_extent = ClashSolver.snap_broad_extent
@@ -58,8 +55,6 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
   end
 
   local maxHeightDiff = Config.MAX_HEIGHT_DIFF
-  local coordX = grid.coordX
-  local coordZ = grid.coordZ
   local outA = flatPairsBuf.a
   local outB = flatPairsBuf.b
   local outDistSq = flatPairsBuf.distSq
@@ -84,29 +79,28 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
       local az = sA.z
       local extAEps = pairExtBuf[i] + 1e-6
       local reachMax = extAEps + maxExt
-      local ring = (reachMax > GRID_CELL_SIZE) and ceil(reachMax / GRID_CELL_SIZE) or 1
-      local candCount = SpatialGrid.query_ring_raw(grid, coordX[i], coordZ[i], ring, neighborCandBuf)
+      local candCount = SpatialGrid.query_box_raw(grid, ax, az, reachMax, neighborCandBuf)
       for bi = 1, candCount do
         local sB = neighborCandBuf[bi]
         local j = sB._snapIdx
         if j > i then
-          local pB = sB.player
-          if now == nil or can_interact_in_pvp(pA, pB, now) then
-            local by = sB.y or 0
-            local dy = ay - by
-            if dy < 0 then dy = -dy end
-            if dy <= maxHeightDiff then
-              local reach = extAEps + pairExtBuf[j]
-              local dx = ax - sB.x
-              local dz = az - sB.z
-              local d2 = dx * dx + dz * dz
-              if d2 <= reach * reach then
+          local by = sB.y or 0
+          local dy = ay - by
+          if dy < 0 then dy = -dy end
+          if dy <= maxHeightDiff then
+            local reach = extAEps + pairExtBuf[j]
+            local dx = ax - sB.x
+            local dz = az - sB.z
+            local distSqXZ = dx * dx + dz * dz
+            if distSqXZ <= reach * reach then
+              local pB = sB.player
+              if now == nil or can_interact_in_pvp(pA, pB, now) then
                 local crossesSlab = crosses_combat_slab(ay, by)
                 if (not crossesSlab) or is_combat_interaction_clear(ax, ay, az, sB.x, by, sB.z, maxHeightDiff) then
                   pairCount = pairCount + 1
                   outA[pairCount] = sA
                   outB[pairCount] = sB
-                  outDistSq[pairCount] = d2
+                  outDistSq[pairCount] = distSqXZ
                 end
               end
             end

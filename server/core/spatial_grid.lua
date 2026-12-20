@@ -3,13 +3,13 @@ local Config = require("common.kernel.api").Config
 local SpatialGrid = {}
 
 local floor = math.floor
-local abs = math.abs
 local max = math.max
 
 local GRID_SIZE = Config.GRID_SIZE
 local MAX_IDX = GRID_SIZE - 1
 local HALF_EXTENT = Config.ARENA_HALF_EXTENT
 local INV_CELL = 1.0 / Config.GRID_CELL_SIZE
+local CELL_BOUNDS_PADDING = 1e-9
 
 SpatialGrid.GRID_SIZE = GRID_SIZE
 
@@ -30,6 +30,7 @@ function SpatialGrid.cell_bounds(x, z, radius)
   if r < 0.0 then
     r = 0.0
   end
+  r = r + CELL_BOUNDS_PADDING
   local xMin = floor((x - r + HALF_EXTENT) * INV_CELL)
   local xMax = floor((x + r + HALF_EXTENT) * INV_CELL)
   local zMin = floor((z - r + HALF_EXTENT) * INV_CELL)
@@ -38,19 +39,6 @@ function SpatialGrid.cell_bounds(x, z, radius)
   if xMax < 0 then xMax = 0 elseif xMax > MAX_IDX then xMax = MAX_IDX end
   if zMin < 0 then zMin = 0 elseif zMin > MAX_IDX then zMin = MAX_IDX end
   if zMax < 0 then zMax = 0 elseif zMax > MAX_IDX then zMax = MAX_IDX end
-  return xMin, xMax, zMin, zMax
-end
-
-function SpatialGrid.ring_bounds(cx, cz, ring)
-  local r = ring or 1
-  local xMin = cx - r
-  local xMax = cx + r
-  local zMin = cz - r
-  local zMax = cz + r
-  if xMin < 0 then xMin = 0 end
-  if xMax > MAX_IDX then xMax = MAX_IDX end
-  if zMin < 0 then zMin = 0 end
-  if zMax > MAX_IDX then zMax = MAX_IDX end
   return xMin, xMax, zMin, zMax
 end
 
@@ -269,39 +257,6 @@ function SpatialGrid.query_box_raw(grid, x, z, radius, outList)
           if item ~= nil then
             n = n + 1
             outList[n] = item
-          end
-        end
-      end
-    end
-  end
-  return n
-end
-
-function SpatialGrid.query_ring_raw(grid, cx, cz, ring, outList, outerOnly)
-  if not grid or not grid.cells or not grid.lens then
-    return 0
-  end
-  local r = ring or 1
-  local xMin, xMax, zMin, zMax = SpatialGrid.ring_bounds(cx, cz, r)
-  local cells = grid.cells
-  local lens = grid.lens
-  local skipInner = outerOnly == true and r > 1
-  local n = 0
-  for gx = xMin, xMax do
-    local rowBase = gx * GRID_SIZE + 1
-    local gxOuter = skipInner and (abs(gx - cx) == r)
-    for gz = zMin, zMax do
-      if (not skipInner) or gxOuter or abs(gz - cz) == r then
-        local key = rowBase + gz
-        local len = lens[key]
-        if len and len > 0 then
-          local bucket = cells[key]
-          for i = 1, len do
-            local item = bucket[i]
-            if item ~= nil then
-              n = n + 1
-              outList[n] = item
-            end
           end
         end
       end
