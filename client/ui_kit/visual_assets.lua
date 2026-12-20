@@ -165,12 +165,12 @@ VisualAssets.FX_ASSETS = {
   },
   red_name_enter = {
     audioId = "official://audio/5793",
-    duration = 1.8,
+    duration = 1.53,
     volume = 100,
   },
   red_name_shutdown = {
     audioId = "official://audio/5150",
-    duration = 1.8,
+    duration = 3.56,
     volume = 100,
   },
   held_item_used = {
@@ -275,6 +275,16 @@ VisualAssets.ANNOUNCER = {
     red_name_enter = 100,
     multi_kill = 50,
   },
+}
+
+-- 播报音频实测时长（秒）：由真实引擎 Ended 事件多次采样得出，取观测上界加余量，
+-- 作为队列"自然完成时刻"的判据；watchdog 只能在此之后介入，避免截断仍在播放的播报。
+VisualAssets.ANNOUNCER_AUDIO_DURATION = {
+  ["official://audio/7531"] = 0.06, -- 实测 0.0178~0.0374
+  ["official://audio/7532"] = 0.05, -- 实测 0.0196~0.0256
+  ["official://audio/7533"] = 0.06, -- 实测 0.0237~0.0371
+  ["official://audio/5793"] = 1.53, -- 实测 1.5010~1.5022
+  ["official://audio/5150"] = 3.56, -- 实测 3.5145~3.5365
 }
 
 function VisualAssets.resolve_kill_callout(multiKillCount)
