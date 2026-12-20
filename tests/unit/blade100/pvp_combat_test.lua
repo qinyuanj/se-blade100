@@ -1194,10 +1194,11 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     end
   end)
 
-  it("非对称刀长拼刀输出精确 TOI 与 Contact Manifold 交点（落在刀尖接触处而非玩家连线中点）", function()
+  it("跨格非对称刀长拼刀输出精确 TOI 与 Contact Manifold 交点（落在刀尖接触处而非玩家连线中点）", function()
     local rOutA = Config.BODY_RADIUS + Config.BASE_BLADE_LENGTH
     local rOutB = Config.BODY_RADIUS + Config.MAX_BLADE_LENGTH
-    local xB = rOutA + rOutB + 0.05
+    local xB = 4 * Config.GRID_CELL_SIZE - Config.ARENA_HALF_EXTENT
+    local xA = xB - (rOutA + rOutB + 0.05)
     local dTheta = math.rad(180) * Config.FIXED_DT
     local uTrue = 0.72
 
@@ -1205,7 +1206,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     local pA = make_p("pA", 20, rOutA)
     local pB = make_p("pB", 20, rOutB)
     local sA = {
-      userId = "pA", player = pA, x = 0.0, y = 4.0, z = 40.0,
+      userId = "pA", player = pA, x = xA, y = 4.0, z = 40.0,
       thetaPrev = -dTheta * uTrue, dTheta = dTheta,
       rIn = Config.BODY_RADIUS, rOut = rOutA,
     }
@@ -1215,13 +1216,15 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
       rIn = Config.BODY_RADIUS, rOut = rOutB,
     }
     local fx = {}
-    arena:step_pvp({ sA, sB }, nil, 1, 10.0, fx)
+    local snapshots = { sA, sB }
+    local grid = SpatialGrid.rebuild_snapshots(SpatialGrid.new(), snapshots, #snapshots)
+    arena:step_pvp(snapshots, grid, 1, 10.0, fx)
     assert.are.equal(0, pA.blades[1])
     assert.are.equal(0, pB.blades[1])
     local clashEv = fx[1]
     assert.are.equal("blade_clash", clashEv.type)
-    assert.is_near(rOutA + 0.025, clashEv.x, 0.20)
-    assert.is_true(math.abs(clashEv.x - xB * 0.5) > 1.5, "交点应位于刀尖接触处而非玩家中点")
+    assert.is_near(xA + rOutA + 0.025, clashEv.x, 0.20)
+    assert.is_true(math.abs(clashEv.x - (xA + xB) * 0.5) > 1.5, "交点应位于刀尖接触处而非玩家中点")
     assert.is_near(4.0 + Config.BLADE_HEIGHT_OFFSET, clashEv.y, 1e-6)
     assert.is_near(40.0, clashEv.z, 0.30)
     assert.is_true(clashEv.toi > 0.35 and clashEv.toi <= uTrue + 0.05)
