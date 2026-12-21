@@ -3,8 +3,10 @@ local Geometry = require("common.kernel.api").Geometry
 local ProtocolApi = require("common.protocol.api")
 local Protocol = ProtocolApi.Protocol
 local PresentationRules = ProtocolApi.PresentationRules
-local VisualAssets = require("client.ui_kit.api").VisualAssets
-local CombatJuice2D = require("client.ui_kit.api").CombatJuice2D
+local UiKit = require("client.ui_kit.api")
+local VisualAssets = UiKit.VisualAssets
+local CombatJuice2D = UiKit.CombatJuice2D
+local ids_match = UiKit.EuiPrimitives.ids_match
 
 local BladeRenderer = {}
 BladeRenderer.__index = BladeRenderer
@@ -568,6 +570,7 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
   local killCallouts = self.killCallouts
   local seenUserFrame = self._seenUserFrame
   local hasLocalPos = (lx ~= nil and lz ~= nil)
+  local localId = self:_get_local_user_id()
 
   local hitFlashes = self.hitFlashes
   local transient = self._transientScratch
@@ -594,7 +597,15 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
         end
       end
       transient.isHitFlashActive = isFlashActive
-      local derived = derive_player_presentation(attrs, now, transient, derivedScratch, self._eventGate, uid)
+      local derived = derive_player_presentation(
+        attrs,
+        now,
+        transient,
+        derivedScratch,
+        self._eventGate,
+        uid,
+        ids_match(uid, localId)
+      )
       if derived.flags.dead then
         hitFlashes[uid] = nil
         killCallouts[uid] = nil
@@ -609,7 +620,7 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
       if syncSpeedTrail and derived.speedBoostTrail then
         syncSpeedTrail(uid, snap.x, (snap.y or 0.0) + 0.5, snap.z)
       end
-      if syncRedName and derived.showStreakBadge then
+      if syncRedName and derived.showNameplate then
         syncRedName(uid, (attrs and attrs[ATTR_DISPLAY_NAME]) or tostring(uid), derived.flags.killStreak, derived.isRedName)
       end
       local calloutRec = killCallouts[uid]

@@ -573,7 +573,7 @@ function VisualsPort.create(ctx, worldBridge)
     local oa = (outlineColorSpec and outlineColorSpec.a) or 255
 
     local rec = activeMap[userId]
-    if rec and (rec.unit ~= char or rec.offsetY ~= offsetY) then
+    if rec and rec.unit ~= char then
       channel.remove(userId)
       rec = nil
     end
@@ -675,6 +675,10 @@ function VisualsPort.create(ctx, worldBridge)
       if rec.outlineWidth ~= outlineWidth then
         safe_set(rec.label, "OutlineWidth", outlineWidth)
         rec.outlineWidth = outlineWidth
+      end
+      if rec.offsetY ~= offsetY then
+        safe_set(rec.root, "Position", vec3New(0.0, offsetY, 0.0))
+        rec.offsetY = offsetY
       end
     end
 
@@ -815,8 +819,11 @@ function VisualsPort.create(ctx, worldBridge)
 
   function visuals.sync_red_name_badge(userId, displayName, killStreak, isRedName)
     local cfg = (isRedName ~= false) and VisualAssets.RED_NAME_BADGE or VisualAssets.KILL_STREAK_BADGE
+    local streak = math.floor(tonumber(killStreak) or 0)
+    local name = tostring(displayName or userId)
+    local text = (streak >= 1) and string.format("%s [%d]", name, streak) or name
     return sync_scene_text_badge(redNameBadgeChannel, userId, {
-      text = string.format("%s [%d]", tostring(displayName or userId), math.floor(tonumber(killStreak) or 0)),
+      text = text,
       fontSize = cfg.fontSize,
       offsetY = cfg.offsetY,
       width = cfg.width,

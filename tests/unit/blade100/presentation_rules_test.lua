@@ -1023,4 +1023,47 @@ describe("PresentationRules 单一事实源（全通道、菲涅尔级联层、�
     assert.is_false(tombGate.is_source_stale({ type = "player_kill", killerId = "p1", killerLifeId = 11, victimId = "v5", lifeId = 20, serverTime = 100.5 }))
     assert.are.equal(11, tombGate.get_life("p1"))
   end)
+
+  it("头顶名牌显隐按视角分流：他人 0 连杀即显，本地玩家 1 连杀起显，5 连杀红名，阵亡与陈旧属性隐藏", function()
+    local function alive_streak(streak, red_name)
+      return make_alive_snapshot("p1", 0.0, 0.0, {
+        B_KillStreak = streak or 0,
+        B_IsRedName = red_name == true,
+      })
+    end
+
+    local other0 = PresentationRules.derive_player_presentation(alive_streak(0).attrs, 10.0, nil, nil, nil, "p1", false)
+    assert.is_true(other0.showNameplate)
+    assert.is_false(other0.isRedName)
+
+    local self0 = PresentationRules.derive_player_presentation(alive_streak(0).attrs, 10.0, nil, nil, nil, "p1", true)
+    assert.is_false(self0.showNameplate)
+
+    local self1 = PresentationRules.derive_player_presentation(alive_streak(1).attrs, 10.0, nil, nil, nil, "p1", true)
+    assert.is_true(self1.showNameplate)
+    assert.are.equal(1, self1.flags.killStreak)
+
+    local other1 = PresentationRules.derive_player_presentation(alive_streak(1).attrs, 10.0, nil, nil, nil, "p1", false)
+    assert.is_true(other1.showNameplate)
+
+    local red5 = PresentationRules.derive_player_presentation(alive_streak(5, true).attrs, 10.0, nil, nil, nil, "p1", true)
+    assert.is_true(red5.showNameplate)
+    assert.is_true(red5.isRedName)
+    assert.are.equal(5, red5.flags.killStreak)
+
+    local dead = alive_streak(5, true)
+    dead.attrs.B_State = Config.PLAYER_STATE.DEAD
+    local dead_self = PresentationRules.derive_player_presentation(dead.attrs, 10.0, nil, nil, nil, "p1", true)
+    assert.is_false(dead_self.showNameplate)
+    local dead_other = PresentationRules.derive_player_presentation(dead.attrs, 10.0, nil, nil, nil, "p1", false)
+    assert.is_false(dead_other.showNameplate)
+
+    local gate = PresentationRules.new_event_gate()
+    local stale_alive_attrs = { B_State = Config.PLAYER_STATE.ALIVE, B_LifeId = 2, B_KillStreak = 3, B_IsRedName = false }
+    assert.is_true(gate.record({ type = "player_kill", victimId = "p1", killerId = "p2", lifeId = 2, serverTime = 90.0 }, 105.0, stale_alive_attrs))
+    local stale_other = PresentationRules.derive_player_presentation(stale_alive_attrs, 106.0, nil, nil, gate, "p1", false)
+    assert.is_true(stale_other.flags.dead)
+    assert.is_false(stale_other.showNameplate)
+    assert.is_false(stale_other.isRedName)
+  end)
 end)

@@ -42,6 +42,10 @@ local function make_char(name, x, y, z, initialAttrs, parentObj)
     Name = name or "Char",
     Parent = parentObj,
     destroyed = false,
+    Controller = {
+      DisplayDistanceType = 1,
+      HPBarShowMode = 2,
+    },
     GetPosition = function()
       return pos
     end,
@@ -211,6 +215,8 @@ local function make_harness(eventGate)
     Color3 = { FromRGB = function(r, g, b) return { r = r, g = g, b = b } end },
     Enums = {
       EffectBindType = { POS = 1, POS_ROT = 3, POS_SCALE = 5, ALL = 7 },
+      DisplayDistanceType = { None = 0 },
+      HpBarShowMode = { None = 0 },
     },
   }
 
@@ -414,6 +420,20 @@ local function make_harness(eventGate)
 end
 
 describe("客户端特效 spoke 生命周期（跟人特效与世界静态特效）", function()
+  it("AI 蛋仔与假人被发现时关闭引擎原生头顶名称与血条", function()
+    local h = make_harness()
+    local botUnit = h.add_bot("__bot_1", 10, 2, 0, {})
+    local dummyUnit = h.add_gm_dummy("__gm_dummy_1", 12, 2, 0, {})
+    h.step_frame(10.0)
+
+    assert.are.equal(0, botUnit.Controller.DisplayDistanceType)
+    assert.are.equal(0, botUnit.Controller.HPBarShowMode)
+    assert.are.equal(0, dummyUnit.Controller.DisplayDistanceType)
+    assert.are.equal(0, dummyUnit.Controller.HPBarShowMode)
+
+    h.adapter.destroy()
+  end)
+
   it("加速拖尾（1986）支持 >10s 续杯不断裂，采用 Parent+SetBindData(POS)+Duration=-1，到期后双指标归零", function()
     local h = make_harness()
     local _, char = h.add_player("p1", 0, 2, 0, { B_SpeedBoostEnd = 20.0 }, true)

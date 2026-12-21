@@ -8,6 +8,8 @@ end
 
 local function make_controller()
   return {
+    DisplayDistanceType = 1,
+    HPBarShowMode = 2,
     ClimbEnabled = true,
     ClimbSpeed = 3.0,
     LiftedEnabled = true,
@@ -315,6 +317,16 @@ function HostTestEnv.create(opts)
 
   local env = {
     Enums = {
+      DisplayDistanceType = {
+        None = 0,
+        Viewer = 1,
+        Subject = 2,
+      },
+      HpBarShowMode = {
+        None = 0,
+        Persistent = 1,
+        NotFull = 2,
+      },
       ControllerStateType = {
         EggyLiftStart = "EggyLiftStart",
         Climbing = "Climbing",
@@ -467,7 +479,15 @@ function HostTestEnv.create(opts)
           merged[k] = v
         end
       end
-      return Host.start(env, merged)
+      local started = Host.start(env, merged)
+      local hostWorld = started.host.world
+      world.create_bot_unit = function(_, ...)
+        return hostWorld.create_bot_unit(hostWorld, ...)
+      end
+      world.create_dummy_unit = function(_, ...)
+        return hostWorld.create_dummy_unit(hostWorld, ...)
+      end
+      return started
     end,
   }
 

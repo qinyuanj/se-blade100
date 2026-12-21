@@ -1508,7 +1508,7 @@ function PresentationRules.resolve_blade_visual_mode(flags, pulseWindowSec, puls
   return "normal"
 end
 
-function PresentationRules.derive_player_presentation(attrs, now, transient, out, gate, userId)
+function PresentationRules.derive_player_presentation(attrs, now, transient, out, gate, userId, isLocalPlayer)
   local res = out or {}
   local flags, attrsStale
   if gate ~= nil and gate.resolve_state_flags then
@@ -1527,7 +1527,7 @@ function PresentationRules.derive_player_presentation(attrs, now, transient, out
     res.bladeMode = "hidden"
     res.speedBoostTrail = false
     res.showHeldItem = false
-    res.showStreakBadge = false
+    res.showNameplate = false
     res.isRedName = false
     res.allowKillCallout = false
     return res
@@ -1544,7 +1544,9 @@ function PresentationRules.derive_player_presentation(attrs, now, transient, out
   )
   res.speedBoostTrail = (flags.alive and flags.speed_boost) == true
   res.showHeldItem = (flags.alive and flags.heldItem ~= "") == true
-  res.showStreakBadge = (flags.alive and flags.killStreak >= 1) == true
+  local alive = flags.alive == true
+  local showNameplate = alive and (isLocalPlayer ~= true or (flags.killStreak or 0) >= 1)
+  res.showNameplate = showNameplate == true
   res.isRedName = flags.red_name == true
   res.allowKillCallout = (flags.alive and not PresentationRules.is_cue_blocked("kill_callout", flags)) == true
   return res

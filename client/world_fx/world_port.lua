@@ -29,6 +29,7 @@ local MAX_DROP_REWARD_PROBES = 2
 local read_character_prop = Common.read_character_prop
 local read_get_position_prop = Common.read_get_position_prop
 local safe_get = Common.safe_get
+local safe_set = Common.safe_set
 local safe_get_attr = Common.safe_get_attr
 local call_get_device_resolution = Common.call_get_device_resolution
 local read_vec2_positive = Common.read_vec2_positive
@@ -148,6 +149,7 @@ function WorldPort.create(ctx)
   local vec3New = ctx.vec3New
   local isStudioFlag = ctx.isStudioFlag
   local resolve_local_player = ctx.resolve_local_player
+  local enumsLib = ctx.enumsLib
 
   local cachedDummyContainer = nil
   local cachedBotContainer = nil
@@ -178,6 +180,30 @@ function WorldPort.create(ctx)
   local renderInputsBuf = {}
   local lastRenderInputCount = 0
   local snapByUnit = setmetatable({}, { __mode = "k" })
+  local nativeOverheadHidden = setmetatable({}, { __mode = "k" })
+
+  local function hide_native_overhead(unit)
+    if unit == nil or nativeOverheadHidden[unit] == true then
+      return
+    end
+    local ctrl = safe_get(unit, "Controller")
+    if ctrl == nil then
+      return
+    end
+    local displayEnum = safe_get(enumsLib, "DisplayDistanceType")
+    local hpBarEnum = safe_get(enumsLib, "HpBarShowMode")
+    local displayNone = safe_get(displayEnum, "None")
+    if displayNone == nil then
+      displayNone = 0
+    end
+    local hpBarNone = safe_get(hpBarEnum, "None")
+    if hpBarNone == nil then
+      hpBarNone = 0
+    end
+    safe_set(ctrl, "DisplayDistanceType", displayNone)
+    safe_set(ctrl, "HPBarShowMode", hpBarNone)
+    nativeOverheadHidden[unit] = true
+  end
 
   local function get_unit_dock_key(unit)
     local key = unitKeyByObj[unit]
@@ -341,6 +367,7 @@ function WorldPort.create(ctx)
       end
       trackedPlayerChar[player] = char
     end
+    hide_native_overhead(char)
   end
 
   local function set_dummy_id_mapping(unit, newId)
@@ -424,6 +451,7 @@ function WorldPort.create(ctx)
     if not okCand then
       return
     end
+    hide_native_overhead(unit)
     local idx = #trackedDummyList + 1
     trackedDummyList[idx] = unit
     trackedDummyIndex[unit] = idx
@@ -904,9 +932,12 @@ function WorldPort.create(ctx)
       if is_departed_unit(char) then
         return nil
       end
+      hide_native_overhead(char)
       return char
     end
-    return find_virtual_unit(userId)
+    local virtualUnit = find_virtual_unit(userId)
+    hide_native_overhead(virtualUnit)
+    return virtualUnit
   end
 
   local function is_target_dead(userId, targetUnit)
@@ -1373,6 +1404,7 @@ function WorldPort.create(ctx)
     trackedPlayerChar = setmetatable({}, { __mode = "k" })
     departedUnits = setmetatable({}, { __mode = "k" })
     unitKeyByObj = setmetatable({}, { __mode = "k" })
+    nativeOverheadHidden = setmetatable({}, { __mode = "k" })
     trackedDummyIndex = {}
     trackedDummyHadParent = {}
     trackedDummyList = {}
