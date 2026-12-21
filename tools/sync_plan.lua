@@ -1,6 +1,7 @@
 local M = {}
 
-M.ROOT_FILES = { "EggyAPI.lua", "EggyEditorAPI.lua" }
+M.ROOT_FILES = { "EggyAPI.lua" }
+M.OPTIONAL_ROOT_FILES = { "EggyEditorAPI.lua" }
 M.DATA_DIR = "data"
 M.REPO_METADATA = { [".gitkeep"] = true }
 

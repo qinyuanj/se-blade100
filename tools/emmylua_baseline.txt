@@ -1,0 +1,26 @@
+-- EmmyLua 诊断基线：由 lua tools/cli.lua emmylua --update-baseline 写入。
+-- 逐行格式：相对路径:诊断码:计数；棘轮只许减少，超额诊断由门禁拦住。
+client/app/bootstrap.lua:unresolved-require:1
+client/hud/hud_controller.lua:unresolved-require:1
+client/ui_kit/ui_projection.lua:unused:4
+client/world_fx/announcer_queue.lua:call-non-callable:5
+client/world_fx/announcer_queue.lua:unused:1
+client/world_fx/blade_renderer.lua:call-non-callable:12
+client/world_fx/blade_renderer.lua:preferred-local-alias:1
+client/world_fx/fx_player.lua:call-non-callable:15
+client/world_fx/leader_tracker.lua:call-non-callable:3
+client/world_fx/world_adapter.lua:call-non-callable:2
+client/world_fx/world_adapter.lua:unresolved-require:1
+common/kernel/geometry.lua:access-invisible:1
+common/kernel/geometry.lua:preferred-local-alias:13
+common/kernel/spatial_topology.lua:preferred-local-alias:2
+common/protocol/protocol.lua:access-invisible:1
+common/protocol/protocol.lua:preferred-local-alias:1
+server/ai_bots/ai_perception.lua:preferred-local-alias:6
+server/ai_bots/bot_manager.lua:call-non-callable:4
+server/app/host.lua:unresolved-require:1
+server/combat_arena/arena.lua:unused:1
+server/devtools/gm/gm_sandbox.lua:call-non-callable:26
+server/shop_rank/economy.lua:unused:2
+server/shop_rank/leaderboard_store.lua:preferred-local-alias:2
+server/shop_rank/leaderboard_store.lua:unused:1

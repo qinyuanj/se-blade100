@@ -15,7 +15,7 @@ function M.usage()
   return table.concat({
     "用法: lua tools/cli.lua sync [--apply] [--allow-delete]",
     "",
-    "把宿主的 " .. table.concat(plan.ROOT_FILES, " / ") .. " 与 data/ 回同步进仓库。",
+    "把宿主的 " .. table.concat(plan.ROOT_FILES, " / ") .. "（及可选的 " .. table.concat(plan.OPTIONAL_ROOT_FILES, " / ") .. "）与 data/ 回同步进仓库。",
     "默认只显示计划；--apply 才写入，存在删除时必须同时给 --allow-delete，否则预检失败且零写入。",
     "文本 CRLF/CR 归一为 LF，二进制保持不变；内容未变的文件不重写。",
     "data/.gitkeep 是仓库元数据，不参与比较或删除。",
@@ -38,6 +38,13 @@ local function read_sources(ws)
     end
   end
   for _, rel in ipairs(plan.ROOT_FILES) do take(rel, ws .. "/" .. rel) end
+  for _, rel in ipairs(plan.OPTIONAL_ROOT_FILES or {}) do
+    local body = seam.read_file(ws .. "/" .. rel)
+    if body ~= nil then
+      write_order[#write_order + 1] = rel
+      contents[rel] = plan.normalize_eol(body)
+    end
+  end
   local host_files = seam.list_files(ws .. "/" .. plan.DATA_DIR)
   if host_files == nil then
     missing[#missing + 1] = plan.DATA_DIR .. "/"

@@ -894,7 +894,7 @@ describe("repo mechanical contracts", function()
     assert.is_true(2.0 * (Config.BODY_RADIUS * Config.RED_NAME_SCALE + Config.MAX_BLADE_LENGTH) < Config.GRID_CELL_SIZE)
   end)
 
-  it("工程配置契约：eggy.json / policy.edn / uml-quality.json / .busted / .gitignore 保持自洽", function()
+  it("工程配置契约：eggy.json / policy.edn / uml-quality.json / .busted / .gitignore / .emmyrc.json 保持自洽", function()
     local eggy = assert(json.decode(read_text("eggy.json")))
     assert.is_true(eggy.isSEMap)
 
@@ -930,6 +930,29 @@ describe("repo mechanical contracts", function()
     assert.is_not_nil(luacheckrc:find('std = "lua54"', 1, true), ".luacheckrc 必须固定 std = lua54")
     assert.is_not_nil(luacheckrc:find('"**/packages/**"', 1, true), ".luacheckrc 必须排除第三方 packages")
     assert.is_not_nil(luacheckrc:find('"server/_trigger/**"', 1, true), ".luacheckrc 必须排除编辑器 _trigger")
+
+    local emmy = assert(json.decode(read_text(".emmyrc.json")))
+    assert.are.equal("Lua5.4", emmy.runtime.version)
+    assert.is_table(emmy.workspace.library)
+    for _, item in ipairs(emmy.workspace.library) do
+      assert.is_not_nil(lfs.attributes(item), ".emmyrc.json workspace.library 指向不存在的路径: " .. item)
+    end
+    local ignoreDir = {}
+    for _, item in ipairs(emmy.workspace.ignoreDir) do ignoreDir[item] = true end
+    for _, item in ipairs({ "tests", "data", "docs", "tools", "common/packages", "server/_trigger", ".toolcache", "tmp" }) do
+      assert.is_true(ignoreDir[item] == true, ".emmyrc.json ignoreDir 缺 " .. item)
+    end
+    assert.is_nil(ignoreDir["common/test"], ".emmyrc.json ignoreDir 不得引用不存在的 common/test")
+    local ignoreGlobs = {}
+    for _, item in ipairs(emmy.workspace.ignoreGlobs) do ignoreGlobs[item] = true end
+    for _, item in ipairs({ "EggyEditorAPI.lua", "tests/**", "common/packages/**", "**/_trigger/**", "tools/**", "data/**", "docs/**" }) do
+      assert.is_true(ignoreGlobs[item] == true, ".emmyrc.json ignoreGlobs 缺 " .. item)
+    end
+    assert.is_nil(ignoreGlobs["common/test/**"], ".emmyrc.json ignoreGlobs 不得引用不存在的 common/test")
+
+    local emmyBaseline = read_text("tools/emmylua_baseline.txt")
+    assert.are.equal("--", emmyBaseline:sub(1, 2), "emmylua_baseline.txt 应以说明注释开头")
+    assert.is_nil(emmyBaseline:find("ADR%-0038"), "emmylua_baseline.txt 不得残留跨仓决策编号")
   end)
 
   it("道具跨端对齐、客户端独占资产剥离与协议 Seam 单一真源契约", function()
