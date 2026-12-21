@@ -200,9 +200,29 @@ function SyncBroadcast.send_hud(ctx, player, now)
   if not player or player.isDummy or player.isBot or Config.is_virtual_user_id(player.userId) then
     return
   end
+  local pending = ctx._tickHudPending
+  if pending then
+    pending[player.userId] = { player = player, now = now }
+    return
+  end
   local sendUi = ctx._net.send_ui
   if sendUi then
     sendUi(player.userId, Protocol.build_hud_payload(player, now))
+  end
+end
+
+function SyncBroadcast.flush_tick_hud(ctx)
+  local pending = ctx._tickHudPending
+  if not pending then
+    return
+  end
+  ctx._tickHudPending = nil
+  local sendUi = ctx._net.send_ui
+  if not sendUi then
+    return
+  end
+  for _, entry in pairs(pending) do
+    sendUi(entry.player.userId, Protocol.build_hud_payload(entry.player, entry.now))
   end
 end
 

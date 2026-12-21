@@ -134,7 +134,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       victimL1, 54.0, SpatialTopology.L1_Y, -54.0, host.ports.clock.rand, host.ports.clock.now(), { shutdown = true }
     )
     assert.is_not_nil(killDropsL1)
-    assert.are.equal(Config.KILL_DROP_MAX_COUNT + Config.SHUTDOWN_EXTRA_DROP_COUNT, #killDropsL1)
+    assert.are.equal(Config.KILL_DROP_MATERIALIZE_PER_TICK, #killDropsL1)
     for i = 1, #killDropsL1 do
       assert.is_near(SpatialTopology.L1_Y, killDropsL1[i].y, 1e-6)
     end

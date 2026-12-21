@@ -196,6 +196,8 @@ local function create_host_internal(rawEnv)
   local trackedChars = {}
   local trackedIceUnits = {}
   local trackedWorldDrops = {}
+  local dropRenderPools = {}
+  local dropVisualKeys = {}
   local charSyncCache = setmetatable({}, { __mode = "k" })
   local dummyContainer = nil
   local botContainer = nil
@@ -521,35 +523,57 @@ local function create_host_internal(rawEnv)
     return false
   end
 
+  local raycastParams = nil
+  local raycastExcludes = {}
+  local raycastExcludesDirty = true
+  function world.mark_raycast_excludes_dirty()
+    raycastExcludesDirty = true
+  end
+
   function world.raycast_static(ox, oy, oz, dx, dy, dz)
     if not PhysicsService or not e.RaycastParams then
       return nil
     end
-    local params = e.RaycastParams.New()
-    if e.Enums and e.Enums.RaycastFilterType then
-      params.FilterType = e.Enums.RaycastFilterType.Exclude
-    end
-    local excludes = {}
-    local seen = {}
-    for _, player in pairs(Players:GetPlayers()) do
-      if player.Character and not seen[player.Character] then
-        seen[player.Character] = true
-        excludes[#excludes + 1] = player.Character
+    if raycastExcludesDirty then
+      local seen = {}
+      local writeIndex = 0
+      for _, player in pairs(Players:GetPlayers()) do
+        if player.Character and not seen[player.Character] then
+          seen[player.Character] = true
+          writeIndex = writeIndex + 1
+          raycastExcludes[writeIndex] = player.Character
+        end
+      end
+      for _, charUnit in pairs(trackedChars) do
+        if charUnit and not seen[charUnit] then
+          seen[charUnit] = true
+          writeIndex = writeIndex + 1
+          raycastExcludes[writeIndex] = charUnit
+        end
+      end
+      for _, iceUnit in pairs(trackedIceUnits) do
+        if iceUnit and not seen[iceUnit] then
+          seen[iceUnit] = true
+          writeIndex = writeIndex + 1
+          raycastExcludes[writeIndex] = iceUnit
+        end
+      end
+      for i = writeIndex + 1, #raycastExcludes do
+        raycastExcludes[i] = nil
+      end
+      raycastExcludesDirty = false
+      if raycastParams then
+        raycastParams.FilterDescendantsInstances = raycastExcludes
       end
     end
-    for _, charUnit in pairs(trackedChars) do
-      if charUnit and not seen[charUnit] then
-        seen[charUnit] = true
-        excludes[#excludes + 1] = charUnit
+    if not raycastParams then
+      raycastParams = e.RaycastParams.New()
+      if e.Enums and e.Enums.RaycastFilterType then
+        raycastParams.FilterType = e.Enums.RaycastFilterType.Exclude
       end
+      raycastParams.FilterDescendantsInstances = raycastExcludes
     end
-    for _, iceUnit in pairs(trackedIceUnits) do
-      if iceUnit and not seen[iceUnit] then
-        seen[iceUnit] = true
-        excludes[#excludes + 1] = iceUnit
-      end
-    end
-    params.FilterDescendantsInstances = excludes
+    local params = raycastParams
     local res = PhysicsService:Raycast(
       e.Vector3.New(ox, oy, oz),
       e.Vector3.New(dx, dy, dz),
@@ -726,6 +750,7 @@ local function create_host_internal(rawEnv)
         end,
       }
       trackedChars[dummyUid] = unit
+      if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
     end
     return unit
   end
@@ -794,6 +819,7 @@ local function create_host_internal(rawEnv)
         end,
       }
       trackedChars[botUid] = unit
+      if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
     end
     return unit
   end
@@ -815,6 +841,7 @@ local function create_host_internal(rawEnv)
     end
     trackedChars[userId] = nil
     trackedPlayers[userId] = nil
+    if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
     if targetChar and targetChar.Destroy then
       targetChar:Destroy()
     end
@@ -875,6 +902,7 @@ local function create_host_internal(rawEnv)
       end
       unit = World:CreateUnit("WorldUnit", props)
       trackedIceUnits[id] = unit
+      if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
       if visual.glow and Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
         local effectY = renderY + (visual.effectOffsetY or 0.0)
         World:CreateUnit("EffectUnit", {
@@ -895,6 +923,7 @@ local function create_host_internal(rawEnv)
   function world.remove_ice_block(id)
     local unit = trackedIceUnits[id]
     trackedIceUnits[id] = nil
+    if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
     if unit and unit.Destroy then
       unit:Destroy()
     end
@@ -926,27 +955,43 @@ local function create_host_internal(rawEnv)
     local unit = trackedWorldDrops[id]
     local hasPoseOffset = Protocol.is_nonzero_vec3(visual.rotationOffset)
       or Protocol.is_nonzero_vec3(visual.pivotOffset)
+    local visualKey = tostring(visual.meshId or "") .. "|" .. tostring(visual.skinId or "") .. "|"
+      .. tostring(visual.scale) .. "|" .. tostring(visual.glow == true)
+    dropVisualKeys[id] = visualKey
     if not unit then
-      local props = {
-        Name = "LootDrop_" .. tostring(id),
-        Position = e.Vector3.New(drop.x, renderY, drop.z),
-        Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
-        CastShadow = visual.glow == true,
-      }
-      if visual.meshId and visual.meshId ~= "" then
-        props.RenderMeshId = visual.meshId
-      end
-      if visual.skinId and visual.skinId ~= "" then
-        props.SkinId = visual.skinId
-      end
-      unit = World:CreateUnit("RenderUnit", props)
-      trackedWorldDrops[id] = unit
-      if unit and hasPoseOffset and unit.PivotTo then
-        local initCf = build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
-        if initCf then
-          unit:PivotTo(initCf)
+      local pool = dropRenderPools[visualKey]
+      if pool and #pool > 0 then
+        unit = table.remove(pool)
+        unit.ModelVisible = true
+        unit.Name = "LootDrop_" .. tostring(id)
+        if unit.PivotTo then
+          local restoredCf = build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
+          if restoredCf then
+            unit:PivotTo(restoredCf)
+          end
+        end
+      else
+        local props = {
+          Name = "LootDrop_" .. tostring(id),
+          Position = e.Vector3.New(drop.x, renderY, drop.z),
+          Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
+          CastShadow = visual.glow == true,
+        }
+        if visual.meshId and visual.meshId ~= "" then
+          props.RenderMeshId = visual.meshId
+        end
+        if visual.skinId and visual.skinId ~= "" then
+          props.SkinId = visual.skinId
+        end
+        unit = World:CreateUnit("RenderUnit", props)
+        if unit and hasPoseOffset and unit.PivotTo then
+          local initCf = build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
+          if initCf then
+            unit:PivotTo(initCf)
+          end
         end
       end
+      trackedWorldDrops[id] = unit
     elseif unit.PivotTo and e.CFrame then
       local nextCf = hasPoseOffset and build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
         or e.CFrame.New(drop.x, renderY, drop.z)
@@ -972,8 +1017,16 @@ local function create_host_internal(rawEnv)
   function world.remove_world_drop(id)
     local unit = trackedWorldDrops[id]
     trackedWorldDrops[id] = nil
-    if unit and unit.Destroy then
-      unit:Destroy()
+    if unit then
+      unit.ModelVisible = false
+      local key = dropVisualKeys[id]
+      local pool = dropRenderPools[key]
+      if not pool then
+        pool = {}
+        dropRenderPools[key] = pool
+      end
+      pool[#pool + 1] = unit
+      dropVisualKeys[id] = nil
     end
   end
 
@@ -1210,6 +1263,7 @@ function Host.start(rawEnv, opts)
   local sessionHandles = {}
   local joinedPlayers = {}
   local stopped = false
+  local markRaycastExcludesDirty = host.world.mark_raycast_excludes_dirty
 
   local function finalize_session(key, player)
     local entry = sessionHandles[key]
@@ -1285,6 +1339,7 @@ function Host.start(rawEnv, opts)
         end
         stop_pending_poll()
         trackers.chars[userId] = char
+        if markRaycastExcludesDirty then markRaycastExcludesDirty() end
         if joinedPlayers[userId] then
           host.world.configure_character(userId)
         else

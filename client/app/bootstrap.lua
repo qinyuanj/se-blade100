@@ -603,9 +603,10 @@ local function mount_session(opts)
   end
 
   local cueFlags = {}
-  local function on_accepted_fx(ev, localId, t, sourceSuppressed)
+  local engineFrameDt = nil
+  local function on_accepted_fx(ev, localId, t, sourceSuppressed, frameDt)
     if renderer then
-      renderer:on_combat_fx(ev, t, true, sourceSuppressed)
+      renderer:on_combat_fx(ev, t, true, sourceSuppressed, frameDt)
     end
     if panels then
       panels.push_fx_event(ev, localId, t, true, sourceSuppressed)
@@ -628,7 +629,7 @@ local function mount_session(opts)
     end
     local t = now or read_server_time() or 0.0
     if fxPlayer then
-      fxPlayer:ingest_fx_batch(events, t, on_accepted_fx, read_player_attrs)
+      fxPlayer:ingest_fx_batch(events, t, on_accepted_fx, read_player_attrs, engineFrameDt)
       return
     end
     for i = 1, #events do
@@ -835,7 +836,7 @@ local function mount_session(opts)
   end
 
   local lastFrameTime = nil
-  local function step_frame(_payload, frameUiW, frameUiH, frameSampled)
+  local function step_frame(frameDelta, frameUiW, frameUiH, frameSampled)
     local now = read_server_time()
     if fxPlayer and type(now) == "number" then
       fxPlayer:begin_frame(now)
@@ -847,6 +848,12 @@ local function mount_session(opts)
         dt = now - lastFrameTime
       end
       lastFrameTime = now
+    end
+    if type(frameDelta) == "number" then
+      engineFrameDt = frameDelta
+    end
+    if fxPlayer then
+      fxPlayer.lastFrameDt = engineFrameDt
     end
     if panels then
       spoke.batch(
@@ -876,8 +883,8 @@ local function mount_session(opts)
     end
   end
   local bindFn = opts.bindFrameUpdate or make_bind_frame_update_fn(e)
-  local frameConn = bindFn(function()
-    local ok, err = call_with_projection_scope(step_frame, false)
+  local frameConn = bindFn(function(frameDelta)
+    local ok, err = call_with_projection_scope(step_frame, false, frameDelta)
     if not ok then
       error(err, 0)
     end

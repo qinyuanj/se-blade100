@@ -2805,4 +2805,39 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     end
     assert.is_false(nearInInputsAfter)
   end)
+
+  it("引擎帧步长超过 33ms 的掉帧帧内跳过人为打击顿帧，正常帧仍保留顿帧", function()
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local fx = make_env({ startTime = 100.0 })
+    local attrs = {
+      B_State = Config.PLAYER_STATE.ALIVE,
+      B_Count = 4,
+      B_Len = 4.0,
+      B_Level = 3,
+      B_Mask = 15,
+    }
+    local adapter = MemoryWorldFxAdapter.new({
+      start_time = 100.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      local_char_attrs = attrs,
+      snapshots = { { userId = "p1", x = 0.0, y = 2.0, z = 0.0, attrs = attrs } },
+    })
+    local renderer = ClientInit.start({ env = fx.env, isStudio = false, clientHost = adapter, fxHost = adapter })
+
+    fx.frameSignal:Fire(0.016)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 1, serverTime = 100.0, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.is_true(renderer.hitstopEnd > 100.0, "正常帧仍应保留人为打击顿帧")
+
+    fx.set_time(100.1)
+    adapter:set_time(100.1)
+    fx.frameSignal:Fire(0.05)
+    fx.fxSignal:Fire({ events = {
+      { type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 1, serverTime = 100.1, damage = 80, maxHealth = 100, x = 0, y = 2, z = 0 },
+    } })
+    assert.are.equal(0.0, renderer.hitstopEnd, "掉帧帧内不应再叠加人为打击顿帧")
+    adapter.destroy()
+  end)
 end)

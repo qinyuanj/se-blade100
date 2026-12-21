@@ -158,7 +158,37 @@ function LootDrop.new_world()
     nextId = 0,
     seq = 0,
     grid = SpatialGrid.new(),
+    evictQueue = {},
+    evictHead = 1,
+    evictAllQueue = {},
+    evictAllHead = 1,
   }
+end
+
+local EVICT_QUEUE_COMPACT_MIN = 64
+
+local function queue_eviction(world, drop)
+  world.evictQueue[#world.evictQueue + 1] = drop.id
+  drop.inEvictQueue = true
+end
+
+local function compact_queue(world, queueKey, headKey)
+  local queue = world[queueKey]
+  local head = world[headKey] or 1
+  if head <= 1 then
+    return
+  end
+  if head < EVICT_QUEUE_COMPACT_MIN and head * 2 <= #queue + 1 then
+    return
+  end
+  local count = #queue - head + 1
+  for i = 1, count do
+    queue[i] = queue[head + i - 1]
+  end
+  for i = count + 1, #queue do
+    queue[i] = nil
+  end
+  world[headKey] = 1
 end
 
 function LootDrop.is_pickable(drop, now)
@@ -183,20 +213,29 @@ function LootDrop.is_blinking(drop, now)
   return remain <= (Config.DROP_BLINK_SEC + TIME_EPS)
 end
 
-local function pick_eviction_victim(world)
-  local oldestUpgrade = nil
-  local oldestAny = nil
-  for _, drop in pairs(world.drops) do
-    if oldestAny == nil or drop.seq < oldestAny.seq then
-      oldestAny = drop
-    end
-    if drop.rewardKind ~= "held" then
-      if oldestUpgrade == nil or drop.seq < oldestUpgrade.seq then
-        oldestUpgrade = drop
-      end
+local function take_live_drop(world, queueKey, headKey)
+  local queue = world[queueKey]
+  local head = world[headKey] or 1
+  for i = head, #queue do
+    local drop = world.drops[queue[i]]
+    if drop then
+      world[headKey] = i + 1
+      return drop
     end
   end
-  return oldestUpgrade or oldestAny
+  world[headKey] = #queue + 1
+  return nil
+end
+
+local function pick_eviction_victim(world)
+  local drop = take_live_drop(world, "evictQueue", "evictHead")
+  if not drop then
+    drop = take_live_drop(world, "evictAllQueue", "evictAllHead")
+  end
+  if drop then
+    drop.inEvictQueue = false
+  end
+  return drop
 end
 
 function LootDrop.remove(world, id)
@@ -210,6 +249,9 @@ function LootDrop.remove(world, id)
   world.drops[id] = nil
   world.count = max(0, (world.count or 0) - 1)
   SpatialGrid.remove(world.grid, drop)
+  drop.inEvictQueue = false
+  compact_queue(world, "evictQueue", "evictHead")
+  compact_queue(world, "evictAllQueue", "evictAllHead")
   return drop
 end
 
@@ -268,6 +310,10 @@ function LootDrop.spawn(world, spec, now)
   world.drops[id] = drop
   world.count = (world.count or 0) + 1
   SpatialGrid.add(world.grid, drop)
+  world.evictAllQueue[#world.evictAllQueue + 1] = id
+  if drop.rewardKind ~= "held" and not drop.inEvictQueue then
+    queue_eviction(world, drop)
+  end
   return drop, evicted
 end
 

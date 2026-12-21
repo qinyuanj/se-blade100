@@ -173,6 +173,8 @@ function FxPlayer.new(worldFx, eventGate, readLocalUserId)
   self._clashPairPruneAt = -1e9
   self.clashFrameTime = nil
   self.clashFrameCount = 0
+  self.frameEffectCreateCount = 0
+  self.frameSoundCreateCount = 0
   self.lastClashSoundTime = -1e9
 
   self.localFrameTime = nil
@@ -810,6 +812,8 @@ function FxPlayer:begin_frame(now)
   self.clashFrameCount = 0
   self.localFrameTime = now
   self.localEffectFrameCount = 0
+  self.frameEffectCreateCount = 0
+  self.frameSoundCreateCount = 0
   self:step(now)
 end
 
@@ -1059,6 +1063,10 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   local t = now ~= nil and now or 0.0
   local dur = duration or 1.0
   local imp = importance or IMP_AMBIENT
+  local frameBudget = max(1, Config.MAX_NEW_EFFECTS_PER_FRAME or 1)
+  if imp <= IMP_AMBIENT and self.frameEffectCreateCount >= frameBudget then
+    return nil
+  end
   local px = x ~= nil and x or 0.0
   local py = y ~= nil and y or SPAWN_DEFAULT_Y
   local pz = z ~= nil and z or 0.0
@@ -1123,6 +1131,9 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   if fresh == nil then
     return nil
   end
+  if imp <= IMP_AMBIENT then
+    self.frameEffectCreateCount = self.frameEffectCreateCount + 1
+  end
 
   local hadTargetPos = false
   if targetUserId ~= nil and self._world.get_player_position then
@@ -1176,6 +1187,10 @@ function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, impor
   local t = now ~= nil and now or 0.0
   local dur = duration or 1.0
   local imp = importance or IMP_AMBIENT
+  local frameBudget = max(1, Config.MAX_NEW_SOUNDS_PER_FRAME or 1)
+  if imp <= IMP_AMBIENT and self.frameSoundCreateCount >= frameBudget then
+    return nil
+  end
   local px = x ~= nil and x or 0.0
   local py = y ~= nil and y or SPAWN_DEFAULT_Y
   local pz = z ~= nil and z or 0.0
@@ -1190,6 +1205,9 @@ function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, impor
     local unit = playSound3dFn(nil, audioId, px, py, pz, vol, speed)
     if unit == nil then
       return nil
+    end
+    if imp <= IMP_AMBIENT then
+      self.frameSoundCreateCount = self.frameSoundCreateCount + 1
     end
     local seq = self._slotSeq + 1
     self._slotSeq = seq
@@ -1840,7 +1858,7 @@ function FxPlayer:_ingest_fx_event(ev, localId, now, on_accepted, read_player_at
   end
   self:_play_accepted_event(ev, now, sourceSuppressed)
   if on_accepted ~= nil then
-    on_accepted(ev, localId, now, sourceSuppressed)
+    on_accepted(ev, localId, now, sourceSuppressed, self.lastFrameDt)
   end
 end
 
@@ -1852,10 +1870,11 @@ function FxPlayer:_drain_fx_batch(events, now, on_accepted, read_player_attrs)
   end
 end
 
-function FxPlayer:ingest_fx_batch(events, now, on_accepted, read_player_attrs)
+function FxPlayer:ingest_fx_batch(events, now, on_accepted, read_player_attrs, frameDt)
   if type(events) ~= "table" then
     return
   end
+  self.lastFrameDt = frameDt
   self._fxBatch.events = events
   local ok, err = pcall(self._drain_fx_batch, self, events, now, on_accepted, read_player_attrs)
   self:_end_fx_batch()

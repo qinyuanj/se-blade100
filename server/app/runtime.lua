@@ -82,6 +82,7 @@ end
 local function step_tick(self, now)
   self.tick = self.tick + 1
   local fxEvents = {}
+  self._tickHudPending = {}
 
   self.gmSandbox:step_dummy_patrol(now)
   local snapshots, snapByUid, snapCount = SyncBroadcast.collect_alive_blade_snapshots(self, now, true)
@@ -123,7 +124,10 @@ local function step_tick(self, now)
     end
     CombatSettlement.step_world_drop_pickups(self, now, fxEvents, snapshots, playerGrid)
   end
+  CombatSettlement.step_pending_kill_drops(self, now, fxEvents)
   CombatSettlement.spawn_deaths_kill_drops(self, deaths, now, fxEvents)
+  SyncBroadcast.flush_tick_hud(self)
+  self._tickHudPending = nil
 
   SessionLifecycle.step_status_timers(self, now, fxEvents)
   CombatSettlement.expire_world_drops(self, now)

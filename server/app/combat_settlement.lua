@@ -508,7 +508,6 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
   SyncBroadcast.sync_player(ctx, victim, now)
   SyncBroadcast.send_hud(ctx, victim, now)
   SyncBroadcast.send_respawn_state(ctx, victim, now)
-  ctx.leaderboardStore:flush_player(victim, "death", now)
   if killer and killer ~= victim then
     SyncBroadcast.send_hud(ctx, killer, now)
   end
@@ -536,12 +535,12 @@ function CombatSettlement.spawn_kill_drops(ctx, victim, x, y, z, now, fxEvents, 
     ctx._killDropArgs = args
   end
   args.fxEvents = fxEvents
-  local drops = ctx.arena:spawn_kill_drops(
+  local count = ctx.arena:spawn_kill_drops(
     victim, x, y, z, ctx._clock.rand, now, opts,
-    resolve_ground_y_for_kill_drop, on_kill_drop_spawned, args
+    resolve_ground_y_for_kill_drop, on_kill_drop_spawned, args, ctx.tick
   )
   args.fxEvents = nil
-  return #drops
+  return count
 end
 
 function CombatSettlement.spawn_deaths_kill_drops(ctx, deaths, now, fxEvents)
@@ -559,6 +558,17 @@ function CombatSettlement.spawn_deaths_kill_drops(ctx, deaths, now, fxEvents)
     end
     CombatSettlement.spawn_kill_drops(ctx, vs.player, vs.x, vs.y, vs.z, now, fxEvents, dropOpts)
   end
+end
+
+function CombatSettlement.step_pending_kill_drops(ctx, now, fxEvents)
+  local args = ctx._killDropArgs
+  if not args then
+    args = { ctx = ctx }
+    ctx._killDropArgs = args
+  end
+  args.fxEvents = fxEvents
+  ctx.arena:step_pending_kill_drops(now, on_kill_drop_spawned, args, ctx.tick)
+  args.fxEvents = nil
 end
 
 local function on_world_drop_pickup(dropId, drop, pickerSnap, args)

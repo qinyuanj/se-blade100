@@ -1081,7 +1081,7 @@ describe("repo mechanical contracts", function()
     local Stats = require("common.kernel.api").Stats
     assert.is_table(CombatArenaApi.Arena)
     assert.is_function(CombatArenaApi.new)
-    assert.are.same({ "Arena", "new" }, sorted_keys(CombatArenaApi))
+    assert.are.same({ "Arena", "LootDrop", "new" }, sorted_keys(CombatArenaApi))
     assert.is_function(Stats.count_alive_blades)
     assert.is_function(Stats.has_temp_speed_mod)
 
@@ -1094,6 +1094,7 @@ describe("repo mechanical contracts", function()
     table.sort(arenaPublicMethods)
     assert.are.same({
       "clear_gm_ice",
+      "clear_pending_kill_drops",
       "clear_player",
       "collect_drop_ids",
       "expire_drops",
@@ -1112,6 +1113,7 @@ describe("repo mechanical contracts", function()
       "spawn_kill_drops",
       "step_ice_combat",
       "step_ice_refill",
+      "step_pending_kill_drops",
       "step_pickups",
       "step_pvp",
     }, arenaPublicMethods, "Arena 公开方法表面须收敛为高阶战场步进、高阶掉落生成、受控 GM 操作与只读视图查询")
