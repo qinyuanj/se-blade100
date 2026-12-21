@@ -6,6 +6,17 @@ local Runtime = require("server.app.api").Runtime
 local FakeHost = require("tests.support.fake_host")
 local CombatTestHelpers = require("tests.support.combat_test_helpers")
 
+local spawnTick = 0
+local function spawn_all_kill_drops(arena, victim, x, y, z, rand, now, opts)
+  spawnTick = spawnTick + 1
+  local drops = {}
+  local function on_spawn(drop) drops[#drops + 1] = drop end
+  arena:spawn_kill_drops(victim, x, y, z, rand, now, opts, nil, on_spawn, nil, spawnTick)
+  spawnTick = spawnTick + 1
+  arena:step_pending_kill_drops(now, on_spawn, nil, spawnTick)
+  return drops
+end
+
 describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物散布", function()
   it("连续 300 次安全出生采点全部在 200m 安全区内、零嵌入静态障碍且位于外环发育带或十字主干道", function()
     local arena = Arena.new()
@@ -130,11 +141,11 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       userId = "victim_l1",
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
     }
-    local killDropsL1 = probeArena:spawn_kill_drops(
+    local killDropsL1 = spawn_all_kill_drops(probeArena,
       victimL1, 54.0, SpatialTopology.L1_Y, -54.0, host.ports.clock.rand, host.ports.clock.now(), { shutdown = true }
     )
     assert.is_not_nil(killDropsL1)
-    assert.are.equal(Config.KILL_DROP_MATERIALIZE_PER_TICK, #killDropsL1)
+    assert.are.equal(Config.KILL_DROP_MAX_COUNT + Config.SHUTDOWN_EXTRA_DROP_COUNT, #killDropsL1)
     for i = 1, #killDropsL1 do
       assert.is_near(SpatialTopology.L1_Y, killDropsL1[i].y, 1e-6)
     end
@@ -144,7 +155,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       runStats = { lv = 2, cnt = 2, spd = 1, len = 0, move = 0, hp = 0 },
     }
     for _ = 1, 20 do
-      local drops = probeArena:spawn_kill_drops(
+      local drops = spawn_all_kill_drops(probeArena,
         victimPillar, 43.2, SpatialTopology.L0_Y, 46.5, host.ports.clock.rand, host.ports.clock.now(), { shutdown = true }
       )
       for i = 1, #drops do
@@ -190,7 +201,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       assert.is_near(SpatialTopology.L2_Y, iceDrop.y, 1e-6)
       assert.is_true(SpatialTopology.is_point_supported(iceDrop.x, iceDrop.y, iceDrop.z, 0.4))
 
-      local killDrops = arena:spawn_kill_drops(
+      local killDrops = spawn_all_kill_drops(arena,
         victimL2Edge, 6.6, SpatialTopology.L2_Y, 6.6, rng.nextFloat, now, { shutdown = true }
       )
       for i = 1, #killDrops do
@@ -205,7 +216,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
     }
     for _ = 1, 20 do
-      local killDropsL1 = arena:spawn_kill_drops(
+      local killDropsL1 = spawn_all_kill_drops(arena,
         victimL1Edge, 25.6, SpatialTopology.L1_Y, -18.4, rng.nextFloat, now, { shutdown = false }
       )
       for i = 1, #killDropsL1 do
@@ -240,7 +251,7 @@ describe("Spec #68 3D 安全出生、双池 POI 冰块刷新与按层掉落物�
           string.format("SW %s ice drop (%f, %f) fell into chasm", pt.id, iceDropSw.x, iceDropSw.z)
         )
 
-        local killDropsSw = arena:spawn_kill_drops(
+        local killDropsSw = spawn_all_kill_drops(arena,
           victimL1Edge, pt.x, SpatialTopology.L1_Y, pt.z, rng.nextFloat, now, { shutdown = true }
         )
         for i = 1, #killDropsSw do

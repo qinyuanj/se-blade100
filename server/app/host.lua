@@ -2,6 +2,7 @@ local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local Rng = require("server.core.api").Rng
 local Runtime = require("server.app.runtime")
+local SettlementProbe = require("server.app.settlement_probe")
 local spoke = require("common.packages.spoke.api")
 
 local Host = {}
@@ -198,6 +199,8 @@ local function create_host_internal(rawEnv)
   local trackedWorldDrops = {}
   local dropRenderPools = {}
   local dropVisualKeys = {}
+  local dropSyncCache = setmetatable({}, { __mode = "k" })
+  local pooledDropCount = 0
   local charSyncCache = setmetatable({}, { __mode = "k" })
   local dummyContainer = nil
   local botContainer = nil
@@ -525,8 +528,9 @@ local function create_host_internal(rawEnv)
 
   local raycastParams = nil
   local raycastExcludes = {}
+  local raycastSeen = {}
   local raycastExcludesDirty = true
-  function world.mark_raycast_excludes_dirty()
+  function trackers.mark_raycast_excludes_dirty()
     raycastExcludesDirty = true
   end
 
@@ -535,7 +539,8 @@ local function create_host_internal(rawEnv)
       return nil
     end
     if raycastExcludesDirty then
-      local seen = {}
+      local seen = raycastSeen
+      for unit in pairs(seen) do seen[unit] = nil end
       local writeIndex = 0
       for _, player in pairs(Players:GetPlayers()) do
         if player.Character and not seen[player.Character] then
@@ -574,6 +579,8 @@ local function create_host_internal(rawEnv)
       raycastParams.FilterDescendantsInstances = raycastExcludes
     end
     local params = raycastParams
+    local probe = SettlementProbe.active
+    if probe then probe.raycasts = probe.raycasts + 1 end
     local res = PhysicsService:Raycast(
       e.Vector3.New(ox, oy, oz),
       e.Vector3.New(dx, dy, dz),
@@ -750,7 +757,7 @@ local function create_host_internal(rawEnv)
         end,
       }
       trackedChars[dummyUid] = unit
-      if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
+      raycastExcludesDirty = true
     end
     return unit
   end
@@ -819,7 +826,7 @@ local function create_host_internal(rawEnv)
         end,
       }
       trackedChars[botUid] = unit
-      if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
+      raycastExcludesDirty = true
     end
     return unit
   end
@@ -841,7 +848,7 @@ local function create_host_internal(rawEnv)
     end
     trackedChars[userId] = nil
     trackedPlayers[userId] = nil
-    if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
+    raycastExcludesDirty = true
     if targetChar and targetChar.Destroy then
       targetChar:Destroy()
     end
@@ -902,7 +909,7 @@ local function create_host_internal(rawEnv)
       end
       unit = World:CreateUnit("WorldUnit", props)
       trackedIceUnits[id] = unit
-      if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
+      raycastExcludesDirty = true
       if visual.glow and Config.ICE_RARE_EFFECT_ID and Config.ICE_RARE_EFFECT_ID ~= "" then
         local effectY = renderY + (visual.effectOffsetY or 0.0)
         World:CreateUnit("EffectUnit", {
@@ -923,7 +930,7 @@ local function create_host_internal(rawEnv)
   function world.remove_ice_block(id)
     local unit = trackedIceUnits[id]
     trackedIceUnits[id] = nil
-    if world.mark_raycast_excludes_dirty then world.mark_raycast_excludes_dirty() end
+    raycastExcludesDirty = true
     if unit and unit.Destroy then
       unit:Destroy()
     end
@@ -945,6 +952,13 @@ local function create_host_internal(rawEnv)
     return cf
   end
 
+  local function sync_drop_attribute(unit, cache, key, value)
+    if cache[key] ~= value then
+      unit:SetAttribute(key, value)
+      cache[key] = value
+    end
+  end
+
   function world.upsert_world_drop(drop)
     if not World or not World.CreateUnit or not drop then
       return
@@ -962,8 +976,8 @@ local function create_host_internal(rawEnv)
       local pool = dropRenderPools[visualKey]
       if pool and #pool > 0 then
         unit = table.remove(pool)
-        unit.ModelVisible = true
-        unit.Name = "LootDrop_" .. tostring(id)
+        pooledDropCount = pooledDropCount - 1
+        unit.Position = e.Vector3.New(drop.x, renderY, drop.z)
         if unit.PivotTo then
           local restoredCf = build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
           if restoredCf then
@@ -984,6 +998,8 @@ local function create_host_internal(rawEnv)
           props.SkinId = visual.skinId
         end
         unit = World:CreateUnit("RenderUnit", props)
+        local probe = SettlementProbe.active
+        if unit and probe then probe.renderCreated = probe.renderCreated + 1 end
         if unit and hasPoseOffset and unit.PivotTo then
           local initCf = build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
           if initCf then
@@ -998,19 +1014,29 @@ local function create_host_internal(rawEnv)
       unit:PivotTo(nextCf)
     end
     if unit then
-      apply_unit_colors(unit, visual)
-      if unit.SetAttribute then
-        local A = Config.ATTRS
-        unit:SetAttribute(A.DROP_ID, id)
-        unit:SetAttribute(A.DROP_KIND, drop.rewardKind)
-        unit:SetAttribute(A.DROP_REWARD_ID, drop.rewardId)
-        unit:SetAttribute(A.DROP_SOURCE, drop.source or "ice")
-        unit:SetAttribute(A.DROP_UNLOCK_AT, drop.unlockAt or 0.0)
-        unit:SetAttribute(A.DROP_EXPIRE_AT, drop.expireAt or 0.0)
-        unit:SetAttribute(A.DROP_SPAWN_AT, drop.spawnAt or 0.0)
-        unit:SetAttribute(A.DROP_ORIGIN_X, drop.originX or drop.x or 0.0)
-        unit:SetAttribute(A.DROP_ORIGIN_Z, drop.originZ or drop.z or 0.0)
+      local cache = dropSyncCache[unit]
+      if not cache then
+        cache = {}
+        dropSyncCache[unit] = cache
       end
+      local A = Config.ATTRS
+      if cache[A.DROP_KIND] ~= drop.rewardKind or cache[A.DROP_REWARD_ID] ~= drop.rewardId then
+        apply_unit_colors(unit, visual)
+      end
+      if unit.SetAttribute then
+        sync_drop_attribute(unit, cache, A.DROP_ID, id)
+        sync_drop_attribute(unit, cache, A.DROP_KIND, drop.rewardKind)
+        sync_drop_attribute(unit, cache, A.DROP_REWARD_ID, drop.rewardId)
+        sync_drop_attribute(unit, cache, A.DROP_SOURCE, drop.source or "ice")
+        sync_drop_attribute(unit, cache, A.DROP_UNLOCK_AT, drop.unlockAt or 0.0)
+        sync_drop_attribute(unit, cache, A.DROP_EXPIRE_AT, drop.expireAt or 0.0)
+        sync_drop_attribute(unit, cache, A.DROP_SPAWN_AT, drop.spawnAt or 0.0)
+        sync_drop_attribute(unit, cache, A.DROP_ORIGIN_X, drop.originX or drop.x or 0.0)
+        sync_drop_attribute(unit, cache, A.DROP_ORIGIN_Z, drop.originZ or drop.z or 0.0)
+      end
+      local name = "LootDrop_" .. tostring(id)
+      if unit.Name ~= name then unit.Name = name end
+      unit.ModelVisible = true
     end
   end
 
@@ -1020,13 +1046,21 @@ local function create_host_internal(rawEnv)
     if unit then
       unit.ModelVisible = false
       local key = dropVisualKeys[id]
+      dropVisualKeys[id] = nil
+      if pooledDropCount >= Config.MAX_WORLD_DROPS then
+        dropSyncCache[unit] = nil
+        unit:Destroy()
+        local probe = SettlementProbe.active
+        if probe then probe.renderDestroyed = probe.renderDestroyed + 1 end
+        return
+      end
       local pool = dropRenderPools[key]
       if not pool then
         pool = {}
         dropRenderPools[key] = pool
       end
       pool[#pool + 1] = unit
-      dropVisualKeys[id] = nil
+      pooledDropCount = pooledDropCount + 1
     end
   end
 
@@ -1263,7 +1297,7 @@ function Host.start(rawEnv, opts)
   local sessionHandles = {}
   local joinedPlayers = {}
   local stopped = false
-  local markRaycastExcludesDirty = host.world.mark_raycast_excludes_dirty
+  local markRaycastExcludesDirty = trackers.mark_raycast_excludes_dirty
 
   local function finalize_session(key, player)
     local entry = sessionHandles[key]
@@ -1326,6 +1360,7 @@ function Host.start(rawEnv, opts)
         if trackers.players[userId] == player then
           trackers.players[userId] = nil
           trackers.chars[userId] = nil
+          markRaycastExcludesDirty()
         end
         if sessionHandles[key] ~= nil and sessionHandles[key].player == player then
           sessionHandles[key] = nil
@@ -1339,7 +1374,7 @@ function Host.start(rawEnv, opts)
         end
         stop_pending_poll()
         trackers.chars[userId] = char
-        if markRaycastExcludesDirty then markRaycastExcludesDirty() end
+        markRaycastExcludesDirty()
         if joinedPlayers[userId] then
           host.world.configure_character(userId)
         else

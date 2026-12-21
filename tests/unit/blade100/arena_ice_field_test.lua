@@ -332,7 +332,7 @@ describe("Arena 门面：冰块子域（高阶周期步进、空间网格、破�
       runStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
     }
     local emptyDrops = arena:spawn_kill_drops(
-      emptyVictim, 0.0, SpatialTopology.L0_Y, 0.0, rand, 5.0, nil, resolve_ground_y, on_spawn, cbCtx
+      emptyVictim, 0.0, SpatialTopology.L0_Y, 0.0, rand, 5.0, nil, resolve_ground_y, on_spawn, cbCtx, 1
     )
     assert.are.same({}, emptyDrops)
     assert.are.equal(0, cbCtx.groundCalls)
@@ -343,7 +343,7 @@ describe("Arena 门面：冰块子域（高阶周期步进、空间网格、破�
       runStats = { lv = 2, cnt = 2, spd = 1, len = 1, move = 0, hp = 0 },
     }
     arena:spawn_kill_drops(
-      redVictim, 10.0, SpatialTopology.L1_Y, -10.0, rand, 20.0, { shutdown = true }, resolve_ground_y, on_spawn, cbCtx
+      redVictim, 10.0, SpatialTopology.L1_Y, -10.0, rand, 20.0, { shutdown = true }, resolve_ground_y, on_spawn, cbCtx, 1
     )
     arena:step_pending_kill_drops(20.0, on_spawn, cbCtx, 1)
     arena:step_pending_kill_drops(20.0, on_spawn, cbCtx, 2)
@@ -368,7 +368,7 @@ describe("Arena 门面：冰块子域（高阶周期步进、空间网格、破�
       runStats = { lv = 1, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
     }
     local dummyDrops = arena:spawn_kill_drops(
-      dummyVictim, -5.0, SpatialTopology.L0_Y, 5.0, rand, 25.0, { fromDummy = true, shutdown = true }
+      dummyVictim, -5.0, SpatialTopology.L0_Y, 5.0, rand, 25.0, { fromDummy = true, shutdown = true }, nil, nil, nil, 3
     )
     assert.are.equal(2, #dummyDrops)
     for i = 1, #dummyDrops do

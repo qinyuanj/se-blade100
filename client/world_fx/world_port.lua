@@ -676,7 +676,22 @@ function WorldPort.create(ctx)
         poseState = DROP_POSE_STATE.PENDING,
         poseProbeCount = 0,
         restPose = nil,
+        hidden = safe_get(unit, "ModelVisible") == false,
+        pollIdentity = true,
       }
+      local propertySignal = safe_get(unit, "GetPropertyChangedSignal")
+      if type(propertySignal) == "function" then
+        local nameOk, nameSignal = pcall(propertySignal, unit, "Name")
+        local visibleOk, visibleSignal = pcall(propertySignal, unit, "ModelVisible")
+        if nameOk and visibleOk and nameSignal and visibleSignal then
+          ctx.mount_dock("drop_attr", "identity:" .. dropKey, "DropIdentity:" .. dropKey, function(epoch)
+            local function changed() rec.identityDirty = true end
+            local nameConn = epoch.connect_signal(nameSignal, changed)
+            local visibleConn = epoch.connect_signal(visibleSignal, changed)
+            rec.pollIdentity = nameConn == nil or visibleConn == nil
+          end)
+        end
+      end
       local dropSigFn = safe_get(unit, "GetAttributeChangedSignal")
       if (rewardId == nil or rewardId == "") and type(dropSigFn) == "function" then
         local okSig, sig = pcall(dropSigFn, unit, ATTR_DROP_REWARD_ID)
@@ -741,6 +756,7 @@ function WorldPort.create(ctx)
       return false
     end
     ctx.drop_dock("drop_attr", dropKey)
+    ctx.drop_dock("drop_attr", "identity:" .. dropKey)
     trackedDropByKey[dropKey] = nil
     return true
   end
@@ -1000,6 +1016,29 @@ function WorldPort.create(ctx)
 
   local function get_tracked_drops()
     ensure_world_dummy_tracking()
+    local reactivated = nil
+    for key, rec in pairs(trackedDropByKey) do
+      if rec.pollIdentity or rec.identityDirty then
+        local unit = rec.unit
+        rec.identityDirty = nil
+        rec.hidden = safe_get(unit, "ModelVisible") == false
+        local nextKey = extract_drop_key_from_name(unit)
+        if not rec.hidden and nextKey ~= key then
+          ctx.drop_dock("drop_attr", key)
+          ctx.drop_dock("drop_attr", "identity:" .. key)
+          trackedDropByKey[key] = nil
+          if nextKey ~= nil then
+            reactivated = reactivated or {}
+            reactivated[#reactivated + 1] = unit
+          end
+        end
+      end
+    end
+    if reactivated then
+      for _, unit in ipairs(reactivated) do
+        track_drop_unit(unit)
+      end
+    end
     return trackedDropByKey
   end
 
@@ -1010,6 +1049,7 @@ function WorldPort.create(ctx)
     local rec = trackedDropByKey[dropKey]
     if rec ~= nil then
       ctx.drop_dock("drop_attr", dropKey)
+      ctx.drop_dock("drop_attr", "identity:" .. dropKey)
       trackedDropByKey[dropKey] = nil
     end
   end

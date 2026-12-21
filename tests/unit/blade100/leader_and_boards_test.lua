@@ -612,6 +612,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
 
     respawn_via_coin(rt, "v1")
     host:tick_frames(rt, 160, 1 / 30)
+    kill_by_pvp(host, rt, "k1", "v1", { "idle" })
     assert.are.equal(0, #host:get_board_writes())
 
     rt:on_player_leave("v1")
@@ -633,7 +634,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal(1, #batch60)
     assert.are.equal("k1", batch60[1].userId)
     assert.are.equal("kill", batch60[1].board)
-    assert.are.equal(1, batch60[1].delta)
+    assert.are.equal(2, batch60[1].delta)
 
     host:tick_frames(rt, 1800, 1 / 30)
     assert.are.equal(writesAfterLeave + 1, #host:get_board_writes())

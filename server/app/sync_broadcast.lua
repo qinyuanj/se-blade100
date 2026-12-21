@@ -202,7 +202,7 @@ function SyncBroadcast.send_hud(ctx, player, now)
   end
   local pending = ctx._tickHudPending
   if pending then
-    pending[player.userId] = { player = player, now = now }
+    pending[player.userId] = player
     return
   end
   local sendUi = ctx._net.send_ui
@@ -211,19 +211,22 @@ function SyncBroadcast.send_hud(ctx, player, now)
   end
 end
 
-function SyncBroadcast.flush_tick_hud(ctx)
+function SyncBroadcast.flush_tick_hud(ctx, now)
   local pending = ctx._tickHudPending
   if not pending then
-    return
+    return 0
   end
   ctx._tickHudPending = nil
   local sendUi = ctx._net.send_ui
-  if not sendUi then
-    return
+  local count = 0
+  for userId, player in pairs(pending) do
+    pending[userId] = nil
+    if sendUi and ctx.players[userId] == player then
+      sendUi(userId, Protocol.build_hud_payload(player, now))
+      count = count + 1
+    end
   end
-  for _, entry in pairs(pending) do
-    sendUi(entry.player.userId, Protocol.build_hud_payload(entry.player, entry.now))
-  end
+  return count
 end
 
 function SyncBroadcast.send_respawn_state(ctx, player, now, extra)

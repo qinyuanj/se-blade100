@@ -40,6 +40,11 @@ function Combat.clear_player(combatState, userId)
   BodyCombat.clear_player(combatState.body, userId)
 end
 
+function Combat.clear_players(combatState, userIds)
+  BladeClash.clear_players(combatState.clash, userIds)
+  BodyCombat.clear_players(combatState.body, userIds)
+end
+
 local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
   local count = #snapshots
   if count < 2 then

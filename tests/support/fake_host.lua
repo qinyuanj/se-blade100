@@ -365,9 +365,6 @@ function FakeHost.new(opts)
     char._lastJumpY = nil
   end
 
-  function world.mark_raycast_excludes_dirty()
-  end
-
   function world.raycast_static(ox, oy, oz, dx, dy, dz)
     if staticRaycast then
       return staticRaycast(ox, oy, oz, dx, dy, dz)

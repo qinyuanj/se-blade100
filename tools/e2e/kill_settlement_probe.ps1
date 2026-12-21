@@ -1,5 +1,6 @@
 param(
   [string]$CliPath = (Join-Path $env:USERPROFILE ".eggitor\cli\editor-cli.exe"),
+  [string]$EditorInstance = "",
   [int]$SampleSeconds = 15,
   [int]$WarmupSeconds = 5,
   [switch]$KeepPlaySession
@@ -19,6 +20,7 @@ if (-not (Test-Path $probePath)) {
 }
 
 $baseArgs = @("--timeout", "30")
+if ($EditorInstance -ne "") { $baseArgs += @("--editor-instance", $EditorInstance) }
 
 function Get-EditorStatus {
   return (& $CliPath @baseArgs status --json) | ConvertFrom-Json
@@ -47,45 +49,40 @@ if (-not $status.running) {
 }
 
 $startedPlay = $false
-if ($status.in_game_runtime -ne $true) {
-  Write-Output "PROBE_STAGE=start_play"
-  & $CliPath @baseArgs play start --json | Out-Null
-  $startedPlay = $true
-  $ready = Wait-EditorState { param($s) $s.in_game_runtime -eq $true }
-  if ($null -eq $ready) {
-    Write-Error "Play session did not reach in_game_runtime."
-    exit 1
-  }
-}
-
-Start-Sleep -Seconds $WarmupSeconds
-
 $failed = $false
+$armed = @{}
 try {
+  if ($status.in_game_runtime -ne $true) {
+    Write-Output "PROBE_STAGE=start_play"
+    $start = (& $CliPath @baseArgs play start --json) | ConvertFrom-Json
+    if (-not $start.success) { throw "Play start failed: $($start | ConvertTo-Json -Compress)" }
+    $startedPlay = $true
+    $ready = Wait-EditorState { param($s) $s.in_game_runtime -eq $true }
+    if ($null -eq $ready) { throw "Play session did not reach in_game_runtime." }
+  }
+  Start-Sleep -Seconds ([Math]::Max(3, $WarmupSeconds))
   foreach ($platform in @("server", "client")) {
     $arm = (& $CliPath @baseArgs exec --platform $platform --file $probePath --json) | ConvertFrom-Json
-    if (-not $arm.success) {
-      Write-Error ("Probe arm failed on " + $platform + ": " + ($arm | ConvertTo-Json -Compress))
-      $failed = $true
-      break
-    }
+    if (-not $arm.success -or $arm.result -ne "PROBE_ARMED=1") { throw "Probe arm failed on ${platform}: $($arm | ConvertTo-Json -Compress)" }
+    $armed[$platform] = $true
     Write-Output ("=== " + $platform.ToUpper() + " ARMED ===")
   }
 
-  if (-not $failed) {
-    Start-Sleep -Seconds $SampleSeconds
-    foreach ($platform in @("server", "client")) {
-      $res = (& $CliPath @baseArgs exec --platform $platform --file $probePath --json) | ConvertFrom-Json
-      if (-not $res.success) {
-        Write-Error ("Probe report failed on " + $platform + ": " + ($res | ConvertTo-Json -Compress))
-        $failed = $true
-        continue
-      }
-      Write-Output ("=== " + $platform.ToUpper() + " REPORT ===")
-      Write-Output ([string]$res.result)
-    }
+  Start-Sleep -Seconds $SampleSeconds
+  foreach ($platform in @("server", "client")) {
+    $res = (& $CliPath @baseArgs exec --platform $platform --file $probePath --json) | ConvertFrom-Json
+    if (-not $res.success -or $res.result -notmatch "PROBE_REPORT=1") { throw "Probe report failed on ${platform}: $($res | ConvertTo-Json -Compress)" }
+    $armed.Remove($platform)
+    Write-Output ("=== " + $platform.ToUpper() + " REPORT ===")
+    Write-Output ([string]$res.result)
   }
+} catch {
+  $failed = $true
+  Write-Warning $_
 } finally {
+  foreach ($platform in @($armed.Keys)) {
+    & $CliPath @baseArgs exec --platform $platform --file $probePath --json | Out-Null
+  }
   if ($startedPlay -and -not $KeepPlaySession) {
     Write-Output "PROBE_STAGE=stop_play"
     & $CliPath @baseArgs play stop --json | Out-Null

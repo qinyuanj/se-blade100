@@ -604,9 +604,9 @@ local function mount_session(opts)
 
   local cueFlags = {}
   local engineFrameDt = nil
-  local function on_accepted_fx(ev, localId, t, sourceSuppressed, frameDt)
+  local function on_accepted_fx(ev, localId, t, sourceSuppressed)
     if renderer then
-      renderer:on_combat_fx(ev, t, true, sourceSuppressed, frameDt)
+      renderer:on_combat_fx(ev, t, true, sourceSuppressed, engineFrameDt)
     end
     if panels then
       panels.push_fx_event(ev, localId, t, true, sourceSuppressed)
@@ -629,7 +629,7 @@ local function mount_session(opts)
     end
     local t = now or read_server_time() or 0.0
     if fxPlayer then
-      fxPlayer:ingest_fx_batch(events, t, on_accepted_fx, read_player_attrs, engineFrameDt)
+      fxPlayer:ingest_fx_batch(events, t, on_accepted_fx, read_player_attrs)
       return
     end
     for i = 1, #events do
@@ -808,6 +808,9 @@ local function mount_session(opts)
     hud:on_fx_message(payload, read_server_time())
   end
 
+  if fxPlayer then
+    fxPlayer:begin_frame(read_server_time() or 0.0)
+  end
   if bindRemoteFn then
     local remoteRes = bindRemoteFn(
       function(payload)
@@ -849,12 +852,7 @@ local function mount_session(opts)
       end
       lastFrameTime = now
     end
-    if type(frameDelta) == "number" then
-      engineFrameDt = frameDelta
-    end
-    if fxPlayer then
-      fxPlayer.lastFrameDt = engineFrameDt
-    end
+    engineFrameDt = type(frameDelta) == "number" and frameDelta or nil
     if panels then
       spoke.batch(
         step_panel_frame_batch,

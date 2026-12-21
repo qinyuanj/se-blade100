@@ -25,6 +25,48 @@ local MULTI_KILL = VisualAssets.MULTI_KILL
 local IMP_AMBIENT = IMPORTANCE.AMBIENT or 1
 local IMP_NEARBY = IMPORTANCE.NEARBY or 2
 local IMP_SELF = IMPORTANCE.SELF or 3
+local FEEDBACK_SECONDARY = 1
+local FEEDBACK_LOCAL = 2
+local FEEDBACK_KILL = 3
+local FEEDBACK_ANNOUNCER = 4
+
+local function frame_limit(maximum, priority, isSound)
+  if priority == FEEDBACK_ANNOUNCER then
+    return maximum
+  end
+  local reserved = isSound and 2 or 0
+  if priority < FEEDBACK_KILL then
+    reserved = reserved + 1
+  end
+  if priority == FEEDBACK_SECONDARY then
+    reserved = reserved + 2
+  end
+  return max(1, maximum - reserved)
+end
+
+local function allow_creation(self, countField, maximum, priority)
+  return not self.frameBudgetActive or self[countField] < frame_limit(maximum, priority, countField == "frameSoundCreateCount")
+end
+
+local function budget_sound_port(self, fn, priority, localSound)
+  if not fn then
+    return nil
+  end
+  return function(...)
+    if not allow_creation(self, "frameSoundCreateCount", Config.MAX_NEW_SOUNDS_PER_FRAME, priority) then
+      if localSound then return false end
+      return nil
+    end
+    local result = fn(...)
+    if result ~= false and (localSound or result ~= nil) then
+      self.frameSoundCreateCount = self.frameSoundCreateCount + 1
+    end
+    if localSound then
+      return result ~= false
+    end
+    return result
+  end
+end
 
 local VIEW_DIST_SQ = LIMITS.VIEW_DISTANCE * LIMITS.VIEW_DISTANCE
 local NEARBY_DIST = LIMITS.NEARBY_THREAT_DISTANCE or 18.0
@@ -157,7 +199,11 @@ function FxPlayer.new(worldFx, eventGate, readLocalUserId)
 
   self.localEffectPool = {}
   self.localSoundPool = {}
-  self._announcer = AnnouncerQueue.new(self._world, self._fx, function()
+  local announcerFx = setmetatable({}, { __index = self._fx })
+  announcerFx.spawn_sound_2d = budget_sound_port(self, self._fx.spawn_sound_2d, FEEDBACK_ANNOUNCER)
+  announcerFx.play_sound_3d = budget_sound_port(self, self._fx.play_sound_3d, FEEDBACK_ANNOUNCER)
+  announcerFx.play_local_sound = budget_sound_port(self, self._fx.play_local_sound, FEEDBACK_ANNOUNCER, true)
+  self._announcer = AnnouncerQueue.new(self._world, announcerFx, function()
     return self:_get_now()
   end, function()
     return self:_get_local_id()
@@ -175,6 +221,7 @@ function FxPlayer.new(worldFx, eventGate, readLocalUserId)
   self.clashFrameCount = 0
   self.frameEffectCreateCount = 0
   self.frameSoundCreateCount = 0
+  self.feedbackPriority = FEEDBACK_SECONDARY
   self.lastClashSoundTime = -1e9
 
   self.localFrameTime = nil
@@ -814,6 +861,7 @@ function FxPlayer:begin_frame(now)
   self.localEffectFrameCount = 0
   self.frameEffectCreateCount = 0
   self.frameSoundCreateCount = 0
+  self.frameBudgetActive = true
   self:step(now)
 end
 
@@ -1063,8 +1111,7 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   local t = now ~= nil and now or 0.0
   local dur = duration or 1.0
   local imp = importance or IMP_AMBIENT
-  local frameBudget = max(1, Config.MAX_NEW_EFFECTS_PER_FRAME or 1)
-  if imp <= IMP_AMBIENT and self.frameEffectCreateCount >= frameBudget then
+  if not allow_creation(self, "frameEffectCreateCount", Config.MAX_NEW_EFFECTS_PER_FRAME, self.feedbackPriority) then
     return nil
   end
   local px = x ~= nil and x or 0.0
@@ -1131,9 +1178,7 @@ function FxPlayer:acquire_effect_slot(pool, maxCap, effectId, duration, now, imp
   if fresh == nil then
     return nil
   end
-  if imp <= IMP_AMBIENT then
-    self.frameEffectCreateCount = self.frameEffectCreateCount + 1
-  end
+  self.frameEffectCreateCount = self.frameEffectCreateCount + 1
 
   local hadTargetPos = false
   if targetUserId ~= nil and self._world.get_player_position then
@@ -1187,10 +1232,6 @@ function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, impor
   local t = now ~= nil and now or 0.0
   local dur = duration or 1.0
   local imp = importance or IMP_AMBIENT
-  local frameBudget = max(1, Config.MAX_NEW_SOUNDS_PER_FRAME or 1)
-  if imp <= IMP_AMBIENT and self.frameSoundCreateCount >= frameBudget then
-    return nil
-  end
   local px = x ~= nil and x or 0.0
   local py = y ~= nil and y or SPAWN_DEFAULT_Y
   local pz = z ~= nil and z or 0.0
@@ -1202,13 +1243,14 @@ function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, impor
   end
 
   if mode == "new" then
+    if not allow_creation(self, "frameSoundCreateCount", Config.MAX_NEW_SOUNDS_PER_FRAME, self.feedbackPriority) then
+      return nil
+    end
     local unit = playSound3dFn(nil, audioId, px, py, pz, vol, speed)
     if unit == nil then
       return nil
     end
-    if imp <= IMP_AMBIENT then
-      self.frameSoundCreateCount = self.frameSoundCreateCount + 1
-    end
+    self.frameSoundCreateCount = self.frameSoundCreateCount + 1
     local seq = self._slotSeq + 1
     self._slotSeq = seq
     local slot = {
@@ -1240,10 +1282,14 @@ function FxPlayer:acquire_sound_slot(pool, maxCap, audioId, duration, now, impor
     return target
   end
 
+  if not allow_creation(self, "frameSoundCreateCount", Config.MAX_NEW_SOUNDS_PER_FRAME, self.feedbackPriority) then
+    return nil
+  end
   local fresh = playSound3dFn(nil, audioId, px, py, pz, vol, speed)
   if fresh == nil then
     return nil
   end
+  self.frameSoundCreateCount = self.frameSoundCreateCount + 1
   if mode == "reuse" and target.unit ~= nil and fx.destroy_unit then
     fx.destroy_unit(target.unit)
   end
@@ -1266,7 +1312,7 @@ function FxPlayer:_play_local_effect(effectId, x, y, z, duration, now, opts)
     self.localFrameTime = now
     self.localEffectFrameCount = 0
   end
-  if self.localEffectFrameCount >= LOCAL_EFFECT_MAX_PER_FRAME then
+  if self.localEffectFrameCount >= LOCAL_EFFECT_MAX_PER_FRAME and self.feedbackPriority < FEEDBACK_KILL then
     return false
   end
   local slot = self:acquire_effect_slot(
@@ -1288,9 +1334,10 @@ end
 
 function FxPlayer:_play_2d_with_fallback(audioId, x, y, z, duration, volume, speed, now)
   local fx = self._fx
-  if fx.play_local_sound then
+  if fx.play_local_sound and allow_creation(self, "frameSoundCreateCount", Config.MAX_NEW_SOUNDS_PER_FRAME, self.feedbackPriority) then
     local ok = fx.play_local_sound(audioId, volume, speed or 1.0)
     if ok ~= false then
+      self.frameSoundCreateCount = self.frameSoundCreateCount + 1
       return true
     end
   end
@@ -1333,8 +1380,11 @@ function FxPlayer:_play_local_or_2d_sound(audioId, x, y, z, duration, volume, sp
       speed
     ) ~= nil
   end
-  if fx.play_local_sound then
-    return fx.play_local_sound(audioId, volume, speed or 1.0) ~= false
+  if fx.play_local_sound and allow_creation(self, "frameSoundCreateCount", Config.MAX_NEW_SOUNDS_PER_FRAME, self.feedbackPriority) then
+    if fx.play_local_sound(audioId, volume, speed or 1.0) ~= false then
+      self.frameSoundCreateCount = self.frameSoundCreateCount + 1
+      return true
+    end
   end
   return false
 end
@@ -1856,9 +1906,18 @@ function FxPlayer:_ingest_fx_event(ev, localId, now, on_accepted, read_player_at
     end
     return
   end
+  self.feedbackPriority = FEEDBACK_SECONDARY
+  if self:_is_self_event(ev, sourceSuppressed) then
+    if ev.type == "player_kill" then
+      self.feedbackPriority = FEEDBACK_KILL
+    elseif ev.type ~= "blade_clash" and ev.type ~= "blade_break" then
+      self.feedbackPriority = FEEDBACK_LOCAL
+    end
+  end
   self:_play_accepted_event(ev, now, sourceSuppressed)
+  self.feedbackPriority = FEEDBACK_SECONDARY
   if on_accepted ~= nil then
-    on_accepted(ev, localId, now, sourceSuppressed, self.lastFrameDt)
+    on_accepted(ev, localId, now, sourceSuppressed)
   end
 end
 
@@ -1870,11 +1929,10 @@ function FxPlayer:_drain_fx_batch(events, now, on_accepted, read_player_attrs)
   end
 end
 
-function FxPlayer:ingest_fx_batch(events, now, on_accepted, read_player_attrs, frameDt)
+function FxPlayer:ingest_fx_batch(events, now, on_accepted, read_player_attrs)
   if type(events) ~= "table" then
     return
   end
-  self.lastFrameDt = frameDt
   self._fxBatch.events = events
   local ok, err = pcall(self._drain_fx_batch, self, events, now, on_accepted, read_player_attrs)
   self:_end_fx_batch()

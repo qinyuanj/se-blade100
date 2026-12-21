@@ -183,12 +183,15 @@ function HostTestEnv.create(opts)
       local u = {
         unitType = unitType,
         Name = props.Name,
+        Position = props.Position,
         props = props,
         attrs = {},
+        attrWrites = 0,
         children = {},
         destroyed = false,
         SetAttribute = function(unit, k, v)
           unit.attrs[k] = v
+          unit.attrWrites = unit.attrWrites + 1
         end,
         Destroy = function(unit)
           unit.destroyed = true

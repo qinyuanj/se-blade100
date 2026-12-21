@@ -1096,17 +1096,19 @@ function VisualsPort.create(ctx, worldBridge)
     local trackedDropByKey = worldBridge.get_tracked_drops()
     local t = now or 0.0
     for dropKey, rec in pairs(trackedDropByKey) do
-      reconcile_drop_anchor_if_needed(dropKey, rec)
-      local inView = true
-      if lx ~= nil and lz ~= nil then
-        local dx, dz = rec.x - lx, rec.z - lz
-        inView = (dx * dx + dz * dz) <= VIEW_DIST_SQ
-      end
-      if inView then
-        local y, yaw = hoverPose(rec.y, t, rec.phase)
-        local ok = pcall(pivot_unit, rec.unit, build_yaw_cframe(rec.x, y, rec.z, yaw, rec.restPose))
-        if not ok then
-          worldBridge.drop_tracked_drop(dropKey)
+      if not rec.hidden then
+        reconcile_drop_anchor_if_needed(dropKey, rec)
+        local inView = true
+        if lx ~= nil and lz ~= nil then
+          local dx, dz = rec.x - lx, rec.z - lz
+          inView = (dx * dx + dz * dz) <= VIEW_DIST_SQ
+        end
+        if inView then
+          local y, yaw = hoverPose(rec.y, t, rec.phase)
+          local ok = pcall(pivot_unit, rec.unit, build_yaw_cframe(rec.x, y, rec.z, yaw, rec.restPose))
+          if not ok then
+            worldBridge.drop_tracked_drop(dropKey)
+          end
         end
       end
     end

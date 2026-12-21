@@ -13,7 +13,7 @@ status: accepted
 2. **维持阵亡同 tick 全量同步生成，仅做局部 Lua 表微优化**
    - **否决原因**：SE 真机跨界瓶颈主要集中在同帧突发多次 `Raycast`、`World:CreateUnit/Destroy` 属性复制及同步存储 RPC，纯 Lua 局部减配无法削平同 tick 多死峰值。
 3. **权威状态当帧结算 + 掉落按帧预算物化与 `RenderUnit` 池化 + 阵亡仅入队刷榜 + 客户端反馈限流（已采纳）**
-   - **采纳原因**：保持全部战斗与掉落规则不变；超额掉落仅延后 `1~2 tick`（`33~66ms`）现形且防瞬吸自现形帧起算，保证玩家看得清、不盲吸；将单帧突发的引擎实例创建/销毁与阻塞式存储 I/O 削平到 `< 5ms/tick` 预算内。
+   - **采纳原因**：保持全部战斗与掉落规则不变；单次终结的超额掉落通常延后 `1 tick`（约 `33ms`），批量阵亡时按 FIFO 与全局预算继续出清，积压较大时允许超过 `2 tick`，不得丢弃奖励。防瞬吸自现形帧起算，保证玩家看得清、不盲吸。目标是将单帧突发的引擎实例创建/销毁与阻塞式存储 I/O 削平到 `< 5ms/tick` 预算内，须经实机复测确认。
 
 ## Consequences
 
@@ -23,9 +23,9 @@ status: accepted
 
 ## Implementation Notes
 
-- 预算与门控参数集中在 `common/kernel/config.lua`：`KILL_DROP_MATERIALIZE_PER_TICK`（每 tick 掉落物化上限，默认 `3`）、`MAX_NEW_EFFECTS_PER_FRAME`（默认 `4`）、`MAX_NEW_SOUNDS_PER_FRAME`（默认 `3`）、`HITSTOP_DURATION`（`0.045`）、`HITSTOP_SKIP_FRAME_DT`（`0.033`）；玩法数值（普通击杀 `3` 件、关卡结算额外 `3` 件、全场 `160` 件上限、`KILL_PICKUP_LOCK_SEC=0.35`、`DROP_TTL_SEC=25`）一律不变。
+- 预算与门控参数集中在 `common/kernel/config.lua`：`KILL_DROP_MATERIALIZE_PER_TICK`（默认 `3`）、`MAX_NEW_EFFECTS_PER_FRAME`、`MAX_NEW_SOUNDS_PER_FRAME`（均默认 `8`）、`HITSTOP_SKIP_FRAME_DT`（`0.033`）；人为打击顿帧沿用 `VisualAssets.COMBAT_JUICE.HITSTOP_DURATION`（`0.045`）。玩法数值（普通击杀最多 `3` 件、终结额外 `3` 件、全场 `160` 件上限、`KILL_PICKUP_LOCK_SEC=0.35`、`DROP_TTL_SEC=25`）一律不变。
 - 服务端：`Arena:spawn_kill_drops` 只在预算内落地，超额部分锁定落点与奖励后进入 `_pendingDropSpecs` 队列；`Arena:step_pending_kill_drops` 每 tick 按预算出队物化，`Arena:clear_pending_kill_drops` 在房间关闭时清空。`Runtime:step_tick` 的顺序为「先出队、再入队」，避免当帧新掉落被立即抽干。
-- 掉落淘汰：`LootDrop` 以入队顺序维护强化队列与全量队列，保留「最旧强化优先，无强化才回退最旧任意掉落」语义，保证全场 `160` 件上限在任何掉落构成下均不被突破；移除掉落为 `O(1)`。
-- 宿主侧：掉落 `RenderUnit` 按「模型/皮肤/缩放/发光」外观身份分池，回收时置 `ModelVisible=false` 不销毁、复用时改 `Name` 与位姿；静态射线复用同一 `RaycastParams` 与排除表，仅在角色/冰块增删时按脏标记重建并重新赋值 `FilterDescendantsInstances`。
-- 客户端：`FxPlayer` 每帧重置特效/音效新建计数，仅对次要环境反馈施加硬预算（超额当帧直接丢弃、不补播）；`FxPlayer:ingest_fx_batch` 将帧步长透传给 `BladeRenderer:on_combat_fx`，顿帧门控以引擎 `RunService.FrameUpdate` 提供的帧步长为唯一依据（无该参数时不做门控），避免把服务端时钟跳变误判为掉帧。
-- 实机探针：`tools/e2e/kill_settlement_probe.lua`（引擎侧只读采样，跨 `exec` 两阶段布防/采集）与 `tools/e2e/kill_settlement_probe.ps1`（编排试玩启停与采样窗口）。
+- 掉落淘汰：`LootDrop` 按强化/道具分别维护可常数时间摘除的双向顺序结构，保留「最旧强化优先，无强化才回退最旧道具」语义，索引大小与有效掉落物数量绑定。
+- 宿主侧：掉落 `RenderUnit` 按外观身份分池，池内最多保留 `160` 个空闲实例；回收隐藏、复用更新逻辑身份与位姿并差分同步属性。客户端识别复用后的 `Name` 与新落点，隐藏实例不执行悬浮变换。静态射线复用参数与排除表，仅在角色/冰块增删时刷新。
+- 客户端：`FxPlayer` 每帧重置新建预算，所有优先级共享硬上限，为本地核心反馈、击杀和播报预留额度，次要环境反馈不补播；原有播报队列的业务语义不变。顿帧门控直接使用引擎 `RunService.FrameUpdate` 提供的帧步长，无该参数时不做门控。
+- 实机探针：`tools/e2e/kill_settlement_probe.lua` 与 `tools/e2e/kill_settlement_probe.ps1` 两阶段采样，服务端启用 `server/app/settlement_probe.lua` 记录实际 tick 执行耗时与事件计数，客户端使用 `FrameUpdate` 帧步长。采样结束释放订阅，不逐帧遍历全场单位。

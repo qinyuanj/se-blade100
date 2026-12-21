@@ -407,7 +407,9 @@ describe("host SE 引擎适配连线", function()
     assert.is_true(first.ModelVisible)
     assert.are.equal("LootDrop_drop_c", first.Name)
     assert.are.equal("drop_c", first.attrs[Config.ATTRS.DROP_ID])
-    assert.is_not_nil(first.props.Position)
+    assert.are.equal(12.0, first.Position.x)
+    assert.are.equal(14.0, first.Position.z)
+    assert.is_true(first.attrWrites < 18, "复用不得重复同步未变化的全部属性")
 
     world.remove_world_drop("drop_b")
     world.upsert_world_drop({ id = "drop_d", rewardKind = "upgrade", rewardId = "blade_speed", x = 18.0, y = 2.0, z = 20.0 })
@@ -417,8 +419,8 @@ describe("host SE 引擎适配连线", function()
 
   it("静态地面射线复用排除表与参数对象，实体增删时按脏标记刷新", function()
     local env, driver = HostTestEnv.create()
-    local host = Host.create(env)
-    local world = host.world
+    local session = Host.start(env, { aiEnabled = false })
+    local world = session.host.world
     local paramsByCall = {}
     local function recordRaycast(_, _, _, params)
       paramsByCall[#paramsByCall + 1] = params
@@ -433,13 +435,21 @@ describe("host SE 引擎适配连线", function()
     local excludedBefore = paramsByCall[1].FilterDescendantsInstances
     local excludedCountBefore = #excludedBefore
 
-    local player = driver.add_player("uRay", "Ray")
-    world.mark_raycast_excludes_dirty()
+    local player, char = driver.add_player("uRay", "Ray")
     world.raycast_static(2.0, 4.0, 2.0, 0.0, -2.0, 0.0)
     assert.are.equal(3, #paramsByCall)
-    assert.is_true(#paramsByCall[3].FilterDescendantsInstances > excludedCountBefore)
+    assert.are.equal(excludedCountBefore + 1, #paramsByCall[3].FilterDescendantsInstances)
+    assert.are.equal(char, paramsByCall[3].FilterDescendantsInstances[1])
     assert.are.equal(paramsByCall[2], paramsByCall[3])
-    assert.is_true(player ~= nil)
+    local replacement = HostTestEnv.make_char()
+    player.Character = replacement
+    player.CharacterAdded:Fire(replacement)
+    world.raycast_static(3.0, 4.0, 3.0, 0.0, -2.0, 0.0)
+    assert.are.equal(replacement, paramsByCall[4].FilterDescendantsInstances[1])
+    driver.remove_player(player)
+    world.raycast_static(4.0, 4.0, 4.0, 0.0, -2.0, 0.0)
+    assert.are.equal(excludedCountBefore, #paramsByCall[5].FilterDescendantsInstances)
+    session.stop()
   end)
 
   it("红名缩放以 Vector3 调用 EggyUnit:SetScale，并在阵亡清除红名后恢复 (1,1,1)", function()

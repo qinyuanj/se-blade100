@@ -93,6 +93,16 @@ function IceField.clear_player(field, userId)
   end
 end
 
+function IceField.clear_players(field, userIds)
+  for _, cdMap in pairs(field.hitCooldowns) do
+    for userId in pairs(cdMap) do
+      if userIds[userId] then
+        cdMap[userId] = nil
+      end
+    end
+  end
+end
+
 function IceField.spawn_gm_ice(field, kind, sx, sy, sz, rand, now)
   local maxHp = (kind == Config.ICE_KIND.RARE) and Config.ICE_RARE_HP or Config.ICE_NORMAL_HP
   local reward = Spawner.roll_ice_drop(kind, rand)

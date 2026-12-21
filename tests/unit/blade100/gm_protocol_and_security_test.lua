@@ -685,7 +685,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.are.equal(0, dummyPlayer.dirtyKillDelta)
     store:on_respawn(dummyPlayer, 4.0)
     assert.are.equal(0, dummyPlayer.dirtyRespawnDelta)
-    assert.is_false(store:_harvest_player(dummyPlayer))
+    assert.is_false(store:harvest_player(dummyPlayer))
     assert.is_nil(next(store.pendingQueue))
 
     assert.is_true(rt:on_gm_command("real_1", { action = "break_all_blades" }, true).ok)

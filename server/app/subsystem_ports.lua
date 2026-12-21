@@ -161,7 +161,7 @@ function SubsystemPorts.build_gm_ports(ctx)
       dummy._lastSnapZ = nil
       SyncBroadcast.sync_player(ctx, dummy, now)
     end,
-    unregister_dummy = function(dummyUid)
+    unregister_dummy = function(dummyUid, cooldownsCleared)
       local dummy = ctx.players[dummyUid]
       if dummy then
         SessionLifecycle.reset_multi_kill(dummy)
@@ -169,7 +169,9 @@ function SubsystemPorts.build_gm_ports(ctx)
       end
       ctx.players[dummyUid] = nil
       ctx.dummyCount = math.max(0, (ctx.dummyCount or 0) - 1)
-      ctx.arena:clear_player(dummyUid)
+      if not cooldownsCleared then
+        ctx.arena:clear_player(dummyUid)
+      end
       world.destroy_character(dummyUid)
     end,
     get_dummy_count = function()

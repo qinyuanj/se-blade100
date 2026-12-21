@@ -8,6 +8,7 @@ local StateMatrix = require("server.core.api").StateMatrix
 local Economy = require("server.shop_rank.api").Economy
 local SyncBroadcast = require("server.app.sync_broadcast")
 local SessionLifecycle = require("server.app.session_lifecycle")
+local SettlementProbe = require("server.app.settlement_probe")
 
 local CombatSettlement = {}
 
@@ -191,6 +192,11 @@ local function resolve_ground_y_for_arena(x, y, z, ctx)
 end
 
 local function notify_world_drop_spawned(ctx, drop, evicted, fxEvents)
+  local probe = SettlementProbe.active
+  if probe then
+    probe.materialized = probe.materialized + 1
+    if evicted then probe.evicted = probe.evicted + 1 end
+  end
   if evicted then
     host_remove_drop(ctx, evicted.id)
   end
@@ -460,7 +466,7 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
     victim._lastSnapX = nil
     victim._lastSnapZ = nil
     victim.blades = {}
-    ctx.gmSandbox:remove_dummy(victim.userId)
+    ctx.gmSandbox:remove_dummy(victim.userId, opts and opts.deadIds ~= nil)
     if killer and killer ~= victim and not killer.isDummy then
       SyncBroadcast.send_hud(ctx, killer, now)
     end
@@ -503,7 +509,10 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
   victim.lastKillerId = killer and killer.userId or nil
   victim.lastDeathTime = now
   victim.blades = {}
-  ctx.arena:clear_player(victim.userId)
+  if not (opts and opts.deadIds) then
+    ctx.arena:clear_player(victim.userId)
+  end
+  ctx.leaderboardStore:harvest_player(victim)
 
   SyncBroadcast.sync_player(ctx, victim, now)
   SyncBroadcast.send_hud(ctx, victim, now)
@@ -535,12 +544,12 @@ function CombatSettlement.spawn_kill_drops(ctx, victim, x, y, z, now, fxEvents, 
     ctx._killDropArgs = args
   end
   args.fxEvents = fxEvents
-  local count = ctx.arena:spawn_kill_drops(
+  local drops = ctx.arena:spawn_kill_drops(
     victim, x, y, z, ctx._clock.rand, now, opts,
     resolve_ground_y_for_kill_drop, on_kill_drop_spawned, args, ctx.tick
   )
   args.fxEvents = nil
-  return count
+  return #drops
 end
 
 function CombatSettlement.spawn_deaths_kill_drops(ctx, deaths, now, fxEvents)
@@ -702,6 +711,11 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
   }
   deathOpts.multiKillEvents, deathOpts.multiKillStates = prepare_multi_kill_batch(deaths, deadIds, now)
   deathOpts.killStreakEvents, deathOpts.killStreakStates = prepare_kill_streak_batch(deaths, deadIds)
+  if #deaths == 1 then
+    ctx.arena:clear_player(deaths[1].victimSnap.userId)
+  elseif #deaths > 1 then
+    ctx.arena:clear_players(deadIds)
+  end
   for deathIndex, d in ipairs(deaths) do
     deathOpts.deathIndex = deathIndex
     deathOpts.death = d

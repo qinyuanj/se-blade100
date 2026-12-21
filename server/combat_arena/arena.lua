@@ -23,18 +23,15 @@ function Arena.new()
   self._dropSpecBuf = {}
   self._pendingDropSpecs = {}
   self._pendingDropHead = 1
+  self._pendingDropTail = 0
   return self
 end
 
 local function tick_materialize_budget(self, tick)
-  local budget = max(1, floor(Config.KILL_DROP_MATERIALIZE_PER_TICK or 1))
-  local key = tick
-  if key == nil then
-    self._materializeAnonSeq = (self._materializeAnonSeq or 0) + 1
-    key = -self._materializeAnonSeq
-  end
-  if self._materializeTick ~= key or self._materializeCount == nil then
-    self._materializeTick = key
+  local budget = max(1, floor(Config.KILL_DROP_MATERIALIZE_PER_TICK))
+  assert(tick ~= nil, "击杀掉落物化需要 tick")
+  if self._materializeTick ~= tick then
+    self._materializeTick = tick
     self._materializeCount = 0
   end
   local remain = budget - self._materializeCount
@@ -75,6 +72,11 @@ end
 function Arena:clear_player(userId)
   Combat.clear_player(self._combatState, userId)
   IceField.clear_player(self._iceField, userId)
+end
+
+function Arena:clear_players(userIds)
+  Combat.clear_players(self._combatState, userIds)
+  IceField.clear_players(self._iceField, userIds)
 end
 
 function Arena:step_pvp(snapshots, playerGrid, tick, now, fxEvents)
@@ -195,29 +197,22 @@ function Arena:spawn_kill_drops(victim, x, y, z, rand, now, opts, resolveGroundY
       for key, value in pairs(spec) do
         queued[key] = value
       end
-      pending[#pending + 1] = queued
+      self._pendingDropTail = self._pendingDropTail + 1
+      pending[self._pendingDropTail] = queued
     end
   end
   return drops
 end
 
 function Arena:step_pending_kill_drops(now, onSpawn, userCtx, tick)
-  local pending = self._pendingDropSpecs
-  local head = self._pendingDropHead or 1
-  if head > 1 then
-    local writeIndex = 1
-    for i = head, #pending do
-      pending[writeIndex] = pending[i]
-      writeIndex = writeIndex + 1
-    end
-    for i = writeIndex, #pending do
-      pending[i] = nil
-    end
-    head = 1
+  if self._pendingDropTail == 0 then
+    return 0
   end
+  local pending = self._pendingDropSpecs
+  local head = self._pendingDropHead
   local materializeBudget = tick_materialize_budget(self, tick)
   local spawned = 0
-  while spawned < materializeBudget and head <= #pending do
+  while spawned < materializeBudget and head <= self._pendingDropTail do
     local queued = pending[head]
     pending[head] = nil
     head = head + 1
@@ -228,16 +223,18 @@ function Arena:step_pending_kill_drops(now, onSpawn, userCtx, tick)
       onSpawn(drop, evicted, userCtx)
     end
   end
-  self._pendingDropHead = head
+  if head > self._pendingDropTail then
+    self:clear_pending_kill_drops()
+  else
+    self._pendingDropHead = head
+  end
   return spawned
 end
 
 function Arena:clear_pending_kill_drops()
-  local pending = self._pendingDropSpecs
-  for i = 1, #pending do
-    pending[i] = nil
-  end
+  self._pendingDropSpecs = {}
   self._pendingDropHead = 1
+  self._pendingDropTail = 0
 end
 
 function Arena:spawn_ice_drop(iceId, ice, rand, now, resolveGroundY, userCtx)
