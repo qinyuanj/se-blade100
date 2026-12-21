@@ -180,10 +180,9 @@ function WorldPort.create(ctx)
   local renderInputsBuf = {}
   local lastRenderInputCount = 0
   local snapByUnit = setmetatable({}, { __mode = "k" })
-  local nativeOverheadHidden = setmetatable({}, { __mode = "k" })
 
   local function hide_native_overhead(unit)
-    if unit == nil or nativeOverheadHidden[unit] == true then
+    if unit == nil then
       return
     end
     local ctrl = safe_get(unit, "Controller")
@@ -202,7 +201,6 @@ function WorldPort.create(ctx)
     end
     safe_set(ctrl, "DisplayDistanceType", displayNone)
     safe_set(ctrl, "HPBarShowMode", hpBarNone)
-    nativeOverheadHidden[unit] = true
   end
 
   local function get_unit_dock_key(unit)
@@ -1404,7 +1402,6 @@ function WorldPort.create(ctx)
     trackedPlayerChar = setmetatable({}, { __mode = "k" })
     departedUnits = setmetatable({}, { __mode = "k" })
     unitKeyByObj = setmetatable({}, { __mode = "k" })
-    nativeOverheadHidden = setmetatable({}, { __mode = "k" })
     trackedDummyIndex = {}
     trackedDummyHadParent = {}
     trackedDummyList = {}

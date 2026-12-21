@@ -34,6 +34,21 @@ end
 local function make_char(name, x, y, z, initialAttrs, parentObj)
   local pos = make_vec3(x or 0, y or 2, z or 0)
   local attrs = {}
+  local controllerRaw = {
+    DisplayDistanceType = 1,
+    HPBarShowMode = 2,
+    failHpBarWriteCount = 0,
+  }
+  local controller = setmetatable({}, {
+    __index = controllerRaw,
+    __newindex = function(_, key, value)
+      if key == "HPBarShowMode" and controllerRaw.failHpBarWriteCount > 0 then
+        controllerRaw.failHpBarWriteCount = controllerRaw.failHpBarWriteCount - 1
+        return
+      end
+      controllerRaw[key] = value
+    end,
+  })
   for k, v in pairs(initialAttrs or {}) do
     attrs[k] = v
   end
@@ -42,10 +57,7 @@ local function make_char(name, x, y, z, initialAttrs, parentObj)
     Name = name or "Char",
     Parent = parentObj,
     destroyed = false,
-    Controller = {
-      DisplayDistanceType = 1,
-      HPBarShowMode = 2,
-    },
+    Controller = controller,
     GetPosition = function()
       return pos
     end,
@@ -71,6 +83,7 @@ local function make_char(name, x, y, z, initialAttrs, parentObj)
       return sig
     end,
     EnableFresnelEffect = function() end,
+    _controller = controllerRaw,
   }
   return char
 end
@@ -88,6 +101,7 @@ local function make_harness(eventGate)
   local botChildRemoved = make_signal()
   local dummyChildAdded = make_signal()
   local dummyChildRemoved = make_signal()
+  local harness = {}
 
   local World
   local botContainer = {
@@ -357,7 +371,8 @@ local function make_harness(eventGate)
     end
     local unit = make_char("Bot_" .. tostring(botId), x, y, z, attrs, botContainer)
     botUnits[#botUnits + 1] = unit
-    botChildAdded:Fire(unit)
+    harness.botSignals = harness.botSignals or {}
+    harness.botSignals[botId] = botChildAdded
     return unit
   end
 
@@ -408,6 +423,9 @@ local function make_harness(eventGate)
     remove_player = remove_player,
     add_bot = add_bot,
     remove_bot = remove_bot,
+    rediscover_bot = function(unit)
+      botChildAdded:Fire(unit)
+    end,
     add_gm_dummy = add_gm_dummy,
     remove_gm_dummy = remove_gm_dummy,
     get_effect_units = get_effect_units,
@@ -430,6 +448,19 @@ describe("客户端特效 spoke 生命周期（跟人特效与世界静态特效
     assert.are.equal(0, botUnit.Controller.HPBarShowMode)
     assert.are.equal(0, dummyUnit.Controller.DisplayDistanceType)
     assert.are.equal(0, dummyUnit.Controller.HPBarShowMode)
+
+    h.adapter.destroy()
+  end)
+
+  it("原生头顶属性首轮写入失败后再次发现继续重试", function()
+    local h = make_harness()
+    local botUnit = h.add_bot("__bot_1", 10, 2, 0, {})
+    local controller = botUnit._controller
+    controller.failHpBarWriteCount = 1
+
+    h.step_frame(10.0)
+    assert.are.equal(0, controller.DisplayDistanceType)
+    assert.are.equal(0, controller.HPBarShowMode, "再次发现同一单位须重试关闭血条")
 
     h.adapter.destroy()
   end)

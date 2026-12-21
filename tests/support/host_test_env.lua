@@ -163,6 +163,7 @@ function HostTestEnv.create(opts)
   local createdUnits = {}
   local remoteEvents = {}
   local promptCalls = {}
+  local raycastCalls = 0
 
   local world = {
     children = {},
@@ -231,6 +232,7 @@ function HostTestEnv.create(opts)
 
   local physicsService = {
     Raycast = function(_, origin, dir, params)
+      raycastCalls = raycastCalls + 1
       if opts.raycast then
         return opts.raycast(origin, dir, params)
       end
@@ -463,6 +465,12 @@ function HostTestEnv.create(opts)
     get_created_units = function()
       return createdUnits
     end,
+    get_raycast_calls = function()
+      return raycastCalls
+    end,
+    set_raycast = function(fn)
+      physicsService.Raycast = fn
+    end,
     get_remote_event = function(name)
       return remoteEvents[name]
     end,
@@ -479,15 +487,7 @@ function HostTestEnv.create(opts)
           merged[k] = v
         end
       end
-      local started = Host.start(env, merged)
-      local hostWorld = started.host.world
-      world.create_bot_unit = function(_, ...)
-        return hostWorld.create_bot_unit(hostWorld, ...)
-      end
-      world.create_dummy_unit = function(_, ...)
-        return hostWorld.create_dummy_unit(hostWorld, ...)
-      end
-      return started
+      return Host.start(env, merged)
     end,
   }
 

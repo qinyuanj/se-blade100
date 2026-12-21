@@ -621,7 +621,10 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
         syncSpeedTrail(uid, snap.x, (snap.y or 0.0) + 0.5, snap.z)
       end
       if syncRedName and derived.showNameplate then
-        syncRedName(uid, (attrs and attrs[ATTR_DISPLAY_NAME]) or tostring(uid), derived.flags.killStreak, derived.isRedName)
+        local displayName = attrs and attrs[ATTR_DISPLAY_NAME]
+        if displayName and displayName ~= "" then
+          syncRedName(uid, displayName, derived.flags.killStreak, derived.isRedName)
+        end
       end
       local calloutRec = killCallouts[uid]
       if calloutRec ~= nil then

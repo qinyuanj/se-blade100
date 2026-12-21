@@ -1414,6 +1414,27 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     assert.is_nil(cHost:get_red_name_badges()["p1"], "本地玩家复活回 0 连杀后恢复隐藏")
   end)
 
+  it("显示名尚未同步时不以内部编号作为头顶名牌并等待后续帧恢复", function()
+    local remoteSnap = make_alive_snapshot("__bot_7", 6.0, 0.0, 0.0, 0.0)
+    remoteSnap.attrs[Config.ATTRS.DISPLAY_NAME] = nil
+    remoteSnap.attrs[Config.ATTRS.KILL_STREAK] = 0
+    remoteSnap.attrs[Config.ATTRS.IS_RED_NAME] = false
+    local cHost = make_fake_client_host({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { remoteSnap },
+    })
+    local renderer = BladeRenderer.new(cHost)
+
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["__bot_7"], "显示名未同步时不得展示内部编号")
+
+    remoteSnap.attrs[Config.ATTRS.DISPLAY_NAME] = "小蛋"
+    renderer:on_frame()
+    assert.are.equal("小蛋", cHost:get_red_name_badges()["__bot_7"].displayName)
+  end)
+
   it("视距外或未入帧玩家的击杀提示在 expireAt 到期前持续保留，进入视距后正常显示，阵亡立即清除", function()
     local p1Snap = make_alive_snapshot("p1", 0.0, 0.0, 0.0, 0.0)
     local p2Snap = make_alive_snapshot("p2", 75.0, 0.0, 0.0, 0.0)
