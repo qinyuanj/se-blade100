@@ -43,6 +43,20 @@ function BodyCombat.clear_player(bodyState, userId)
   end
 end
 
+function BodyCombat.clear_players(bodyState, userIds)
+  local hitGuards = bodyState.hitGuards
+  for userId in pairs(userIds) do
+    hitGuards[userId] = nil
+  end
+  for _, attackers in pairs(hitGuards) do
+    for userId in pairs(attackers) do
+      if userIds[userId] then
+        attackers[userId] = nil
+      end
+    end
+  end
+end
+
 local function mark_hit_guard(hitGuards, defId, atkId, now)
   local byDef = hitGuards[defId]
   if not byDef then

@@ -198,7 +198,11 @@ function BladeRenderer:_get_player_attrs(userId)
   return nil
 end
 
-function BladeRenderer:_trigger_hitstop(now)
+function BladeRenderer:_trigger_hitstop(now, frameDt)
+  if frameDt ~= nil and frameDt > (Config.HITSTOP_SKIP_FRAME_DT or 0.033) then
+    self.hitstopEnd = 0.0
+    return
+  end
   if now >= self.hitstopCooldownEnd then
     self.hitstopFreezeTime = now
     self.hitstopEnd = now + HITSTOP_DURATION
@@ -206,7 +210,7 @@ function BladeRenderer:_trigger_hitstop(now)
   end
 end
 
-function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed)
+function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed, frameDt)
   if type(ev) ~= "table" or not ev.type then
     return
   end
@@ -258,7 +262,7 @@ function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed)
     local isLocalVictim = localId ~= nil and ev.victimId == localId
     local isLocalAttacker = localId ~= nil and ev.attackerId == localId and not sourceSuppressed
     if (isLocalVictim or isLocalAttacker) and is_heavy_hit(ev) then
-      self:_trigger_hitstop(now)
+      self:_trigger_hitstop(now, frameDt)
     end
   elseif kind == "ice_hit" then
     local iceId = ev.iceId
@@ -327,12 +331,12 @@ function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed)
     end
     local localId = self:_get_local_user_id()
     if localId ~= nil and (ev.victimId == localId or (ev.killerId == localId and not sourceSuppressed)) then
-      self:_trigger_hitstop(now)
+      self:_trigger_hitstop(now, frameDt)
     end
   elseif kind == "blade_break" then
     local localId = self:_get_local_user_id()
     if localId ~= nil and (ev.ownerId == localId or ev.attackerId == localId) then
-      self:_trigger_hitstop(now)
+      self:_trigger_hitstop(now, frameDt)
     end
   elseif kind == "blade_clash" then
     if self._hitboxDebugEnabled and type(ev.x) == "number" and type(ev.z) == "number" then

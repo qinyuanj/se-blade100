@@ -59,6 +59,20 @@ function BladeClash.clear_player(clashState, userId)
   end
 end
 
+function BladeClash.clear_players(clashState, userIds)
+  local cooldowns = clashState.cooldowns
+  for userId in pairs(userIds) do
+    cooldowns[userId] = nil
+  end
+  for _, inner in pairs(cooldowns) do
+    for userId in pairs(inner) do
+      if userIds[userId] then
+        inner[userId] = nil
+      end
+    end
+  end
+end
+
 local function is_pair_on_cooldown(ctx, id1, slot1, id2, slot2)
   local byId1 = ctx.cooldowns[id1]
   local pairCd = byId1 and byId1[id2]

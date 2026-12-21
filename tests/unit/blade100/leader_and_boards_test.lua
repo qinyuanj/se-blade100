@@ -598,7 +598,7 @@ end)
 describe("blade100 global OrderedDataStore throttling, 100-player flush & BindToClose (R-054)", function()
   local HostTestEnv = require("tests.support.host_test_env")
 
-  it("严格节流：击杀不直写库，仅阵亡结算(有脏数据时)/离房/60s批量刷盘触发写入", function()
+  it("严格节流：击杀/阵亡不直写库，仅离房/60s批量刷盘触发写入", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 806 })
     local rt = Runtime.new(host.ports)
 
@@ -612,19 +612,16 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
 
     respawn_via_coin(rt, "v1")
     host:tick_frames(rt, 160, 1 / 30)
+    kill_by_pvp(host, rt, "k1", "v1", { "idle" })
     assert.are.equal(0, #host:get_board_writes())
 
-    kill_by_pvp(host, rt, "k1", "v1", { "idle" })
-    assert.are.equal(1, #host:get_board_writes())
+    rt:on_player_leave("v1")
+    local writesAfterLeave = #host:get_board_writes()
+    assert.are.equal(1, writesAfterLeave)
     assert.are.equal(1, #host:get_board_writes()[1])
     assert.are.equal("v1", host:get_board_writes()[1][1].userId)
     assert.are.equal("respawn", host:get_board_writes()[1][1].board)
     assert.are.equal(1, host:get_board_writes()[1][1].delta)
-
-    local writesBefore60 = #host:get_board_writes()
-    rt:on_player_leave("v1")
-    local writesAfterLeave = #host:get_board_writes()
-    assert.are.equal(writesBefore60, writesAfterLeave)
 
     local remainTicks = 1800 - (rt:get_room_snapshot().tick % 1800)
     if remainTicks > 1 then

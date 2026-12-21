@@ -13,6 +13,7 @@ local ATTR_IS_DUMMY = Common.ATTR_IS_DUMMY
 local ATTR_IS_BOT = Common.ATTR_IS_BOT
 local ATTR_IS_LEADER = Common.ATTR_IS_LEADER
 local ATTR_DROP_REWARD_ID = Common.ATTR_DROP_REWARD_ID
+local ATTR_DROP_ID = Common.ATTR_DROP_ID
 local ATTR_STATE = Config.ATTRS.STATE
 local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local ATTR_KEYS = Common.ATTR_KEYS
@@ -140,6 +141,19 @@ local function extract_drop_key_from_name(unit)
   return string.match(name, "^LootDrop_(.+)$")
 end
 
+-- 掉落身份以 B_DropId 属性为准：服务端池化复用渲染单位时不再改名（引擎把改名当作销毁+重建），
+-- 名字只保留首次创建时的旧身份，属性才是当前掉落编号。
+local function drop_key_of(unit)
+  if not unit then
+    return nil
+  end
+  local attrId = safe_get_attr(unit, ATTR_DROP_ID)
+  if attrId ~= nil and attrId ~= "" then
+    return tostring(attrId)
+  end
+  return extract_drop_key_from_name(unit)
+end
+
 function WorldPort.create(ctx)
   local World = ctx.World
   local Players = ctx.Players
@@ -172,6 +186,7 @@ function WorldPort.create(ctx)
   local dummyById = {}
   local trackedIceById = {}
   local trackedDropByKey = {}
+  local trackedDropKeyByUnit = setmetatable({}, { __mode = "k" })
   local attrCache = setmetatable({}, { __mode = "k" })
   local trackedPlayerChar = setmetatable({}, { __mode = "k" })
   local departedUnits = setmetatable({}, { __mode = "k" })
@@ -650,8 +665,8 @@ function WorldPort.create(ctx)
 
   -- 世界掉落由服务端创建在贴地落点；客户端以名字为键记录服务端落点，
   -- 之后只在本地做悬浮起伏与自转（SE 客户端每次取到的单位代理不稳定，不能以单位对象为键）
-  local function track_drop_unit(unit)
-    local dropKey = extract_drop_key_from_name(unit)
+  local function track_drop_unit(unit, keyOverride)
+    local dropKey = keyOverride or extract_drop_key_from_name(unit)
     if dropKey == nil then
       return false
     end
@@ -676,7 +691,34 @@ function WorldPort.create(ctx)
         poseState = DROP_POSE_STATE.PENDING,
         poseProbeCount = 0,
         restPose = nil,
+        hidden = safe_get(unit, "ModelVisible") == false,
+        pollIdentity = true,
+        dropIdDirty = false,
       }
+      local propertySignal = safe_get(unit, "GetPropertyChangedSignal")
+      local attrSignalFn = safe_get(unit, "GetAttributeChangedSignal")
+      if type(propertySignal) == "function" then
+        local nameOk, nameSignal = pcall(propertySignal, unit, "Name")
+        local visibleOk, visibleSignal = pcall(propertySignal, unit, "ModelVisible")
+        if nameOk and visibleOk and nameSignal and visibleSignal then
+          ctx.mount_dock("drop_attr", "identity:" .. dropKey, "DropIdentity:" .. dropKey, function(epoch)
+            local function changed() rec.identityDirty = true end
+            local nameConn = epoch.connect_signal(nameSignal, changed)
+            local visibleConn = epoch.connect_signal(visibleSignal, changed)
+            rec.pollIdentity = nameConn == nil or visibleConn == nil
+            if type(attrSignalFn) == "function" then
+              local attrOk, attrSignal = pcall(attrSignalFn, unit, ATTR_DROP_ID)
+              if attrOk and attrSignal then
+                local attrConn = epoch.connect_signal(attrSignal, function()
+                  rec.dropIdDirty = true
+                  changed()
+                end)
+                rec.pollIdentity = rec.pollIdentity or attrConn == nil
+              end
+            end
+          end)
+        end
+      end
       local dropSigFn = safe_get(unit, "GetAttributeChangedSignal")
       if (rewardId == nil or rewardId == "") and type(dropSigFn) == "function" then
         local okSig, sig = pcall(dropSigFn, unit, ATTR_DROP_REWARD_ID)
@@ -704,6 +746,7 @@ function WorldPort.create(ctx)
         end
       end
       trackedDropByKey[dropKey] = rec
+      trackedDropKeyByUnit[unit] = dropKey
     end
     return true
   end
@@ -736,12 +779,14 @@ function WorldPort.create(ctx)
   end
 
   local function untrack_drop_unit(unit)
-    local dropKey = extract_drop_key_from_name(unit)
+    local dropKey = trackedDropKeyByUnit[unit] or extract_drop_key_from_name(unit)
     if dropKey == nil then
       return false
     end
     ctx.drop_dock("drop_attr", dropKey)
+    ctx.drop_dock("drop_attr", "identity:" .. dropKey)
     trackedDropByKey[dropKey] = nil
+    trackedDropKeyByUnit[unit] = nil
     return true
   end
 
@@ -1000,6 +1045,39 @@ function WorldPort.create(ctx)
 
   local function get_tracked_drops()
     ensure_world_dummy_tracking()
+    local reactivated = nil
+    for key, rec in pairs(trackedDropByKey) do
+      if rec.pollIdentity or rec.identityDirty then
+        local unit = rec.unit
+        rec.identityDirty = nil
+        local wasHidden = rec.hidden
+        rec.hidden = safe_get(unit, "ModelVisible") == false
+        local nextKey = extract_drop_key_from_name(unit)
+        if rec.dropIdDirty or (wasHidden and not rec.hidden) then
+          -- 池化复用：服务端不改名，当前编号取 B_DropId 属性
+          rec.dropIdDirty = false
+          local attrKey = drop_key_of(unit)
+          if attrKey ~= nil then
+            nextKey = attrKey
+          end
+        end
+        if not rec.hidden and nextKey ~= key then
+          ctx.drop_dock("drop_attr", key)
+          ctx.drop_dock("drop_attr", "identity:" .. key)
+          trackedDropByKey[key] = nil
+          trackedDropKeyByUnit[unit] = nil
+          if nextKey ~= nil then
+            reactivated = reactivated or {}
+            reactivated[#reactivated + 1] = { unit = unit, key = nextKey }
+          end
+        end
+      end
+    end
+    if reactivated then
+      for _, entry in ipairs(reactivated) do
+        track_drop_unit(entry.unit, entry.key)
+      end
+    end
     return trackedDropByKey
   end
 
@@ -1010,7 +1088,11 @@ function WorldPort.create(ctx)
     local rec = trackedDropByKey[dropKey]
     if rec ~= nil then
       ctx.drop_dock("drop_attr", dropKey)
+      ctx.drop_dock("drop_attr", "identity:" .. dropKey)
       trackedDropByKey[dropKey] = nil
+      if rec.unit ~= nil then
+        trackedDropKeyByUnit[rec.unit] = nil
+      end
     end
   end
 
@@ -1409,6 +1491,7 @@ function WorldPort.create(ctx)
     dummyById = {}
     trackedIceById = {}
     trackedDropByKey = {}
+    trackedDropKeyByUnit = setmetatable({}, { __mode = "k" })
     cachedDummyContainer = nil
     cachedBotContainer = nil
     worldScanInitialized = false

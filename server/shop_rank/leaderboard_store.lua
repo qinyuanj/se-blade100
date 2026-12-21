@@ -332,7 +332,7 @@ local function enqueue_dirty_entry(queue, userId, board, delta, total, name)
   return true
 end
 
-function LeaderboardStore:_harvest_player(player)
+function LeaderboardStore:harvest_player(player)
   if is_virtual(player) then
     return false
   end
@@ -483,7 +483,7 @@ function LeaderboardStore:_flush_queue(reason, now, force, storage)
 end
 
 function LeaderboardStore:flush_player(player, reason, now, storage)
-  local hasPlayerDirty = self:_harvest_player(player)
+  local hasPlayerDirty = self:harvest_player(player)
   if (not hasPlayerDirty) and (reason ~= "leave" or next(self.pendingQueue) == nil) then
     return { flushed = 0, failed = 0, skipped = true }
   end
@@ -493,7 +493,7 @@ end
 function LeaderboardStore:flush_dirty_batch(players, reason, now, force, storage)
   if players then
     for _, player in pairs(players) do
-      self:_harvest_player(player)
+      self:harvest_player(player)
     end
   end
   local targetStorage = storage or self.storage

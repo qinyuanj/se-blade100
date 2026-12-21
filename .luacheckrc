@@ -64,6 +64,12 @@ files["tools/e2e/ui_aspect_probe.lua"] = {
   },
 }
 
+files["tools/e2e/kill_settlement_probe.lua"] = {
+  read_globals = {
+    "game",
+  },
+}
+
 files["tools/fast_runner.lua"] = {
   ignore = {
     "122",

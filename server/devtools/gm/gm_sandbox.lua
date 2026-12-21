@@ -47,13 +47,13 @@ function GmSandbox:on_gm_ice_removed()
   self.gmSpawnedIceCount = math.max(0, (self.gmSpawnedIceCount or 0) - 1)
 end
 
-function GmSandbox:remove_dummy(dummyUid)
+function GmSandbox:remove_dummy(dummyUid, cooldownsCleared)
   local dummy = dummyUid and self.ports.get_player(dummyUid)
   if not dummy or not dummy.isDummy then
     return false
   end
   self.dummyCount = math.max(0, (self.dummyCount or 0) - 1)
-  self.ports.unregister_dummy(dummyUid)
+  self.ports.unregister_dummy(dummyUid, cooldownsCleared)
   return true
 end
 

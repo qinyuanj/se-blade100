@@ -1094,7 +1094,9 @@ describe("repo mechanical contracts", function()
     table.sort(arenaPublicMethods)
     assert.are.same({
       "clear_gm_ice",
+      "clear_pending_kill_drops",
       "clear_player",
+      "clear_players",
       "collect_drop_ids",
       "expire_drops",
       "get_drop_count",
@@ -1112,6 +1114,7 @@ describe("repo mechanical contracts", function()
       "spawn_kill_drops",
       "step_ice_combat",
       "step_ice_refill",
+      "step_pending_kill_drops",
       "step_pickups",
       "step_pvp",
     }, arenaPublicMethods, "Arena 公开方法表面须收敛为高阶战场步进、高阶掉落生成、受控 GM 操作与只读视图查询")

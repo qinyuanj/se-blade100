@@ -158,7 +158,41 @@ function LootDrop.new_world()
     nextId = 0,
     seq = 0,
     grid = SpatialGrid.new(),
+    upgradeEviction = {},
+    heldEviction = {},
   }
+end
+
+local function eviction_queue(world, drop)
+  return drop.rewardKind == "held" and world.heldEviction or world.upgradeEviction
+end
+
+local function queue_eviction(world, drop)
+  local queue = eviction_queue(world, drop)
+  drop.evictPrev = queue.tail
+  if queue.tail then
+    world.drops[queue.tail].evictNext = drop.id
+  else
+    queue.head = drop.id
+  end
+  queue.tail = drop.id
+end
+
+local function unlink_eviction(world, drop)
+  local queue = eviction_queue(world, drop)
+  local previous, following = drop.evictPrev, drop.evictNext
+  if previous then
+    world.drops[previous].evictNext = following
+  else
+    queue.head = following
+  end
+  if following then
+    world.drops[following].evictPrev = previous
+  else
+    queue.tail = previous
+  end
+  drop.evictPrev = nil
+  drop.evictNext = nil
 end
 
 function LootDrop.is_pickable(drop, now)
@@ -184,19 +218,7 @@ function LootDrop.is_blinking(drop, now)
 end
 
 local function pick_eviction_victim(world)
-  local oldestUpgrade = nil
-  local oldestAny = nil
-  for _, drop in pairs(world.drops) do
-    if oldestAny == nil or drop.seq < oldestAny.seq then
-      oldestAny = drop
-    end
-    if drop.rewardKind ~= "held" then
-      if oldestUpgrade == nil or drop.seq < oldestUpgrade.seq then
-        oldestUpgrade = drop
-      end
-    end
-  end
-  return oldestUpgrade or oldestAny
+  return world.drops[world.upgradeEviction.head or world.heldEviction.head]
 end
 
 function LootDrop.remove(world, id)
@@ -210,6 +232,7 @@ function LootDrop.remove(world, id)
   world.drops[id] = nil
   world.count = max(0, (world.count or 0) - 1)
   SpatialGrid.remove(world.grid, drop)
+  unlink_eviction(world, drop)
   return drop
 end
 
@@ -268,6 +291,7 @@ function LootDrop.spawn(world, spec, now)
   world.drops[id] = drop
   world.count = (world.count or 0) + 1
   SpatialGrid.add(world.grid, drop)
+  queue_eviction(world, drop)
   return drop, evicted
 end
 

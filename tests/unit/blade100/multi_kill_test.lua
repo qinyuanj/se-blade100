@@ -555,6 +555,12 @@ describe("Multi-Kill server runtime", function()
         orderedIds[#orderedIds + 1] = event.dropId
       end
     end
+    host:tick_frames(runtime, 3, Config.FIXED_DT)
+    for _, event in ipairs(host:get_fx_batches()[#host:get_fx_batches()]) do
+      if event.type == "loot_drop_spawn" then
+        orderedIds[#orderedIds + 1] = event.dropId
+      end
+    end
     assert.are.equal(6, #orderedIds)
     local expectedRewards = {
       "blade_level", "blade_count", "blade_speed",

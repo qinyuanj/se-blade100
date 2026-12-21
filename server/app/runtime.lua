@@ -12,6 +12,7 @@ local SessionLifecycle = require("server.app.session_lifecycle")
 local CombatSettlement = require("server.app.combat_settlement")
 local SubsystemPorts = require("server.app.subsystem_ports")
 local RoomSnapshot = require("server.app.room_snapshot")
+local SettlementProbe = require("server.app.settlement_probe")
 
 local Runtime = {}
 Runtime.__index = Runtime
@@ -49,6 +50,7 @@ function Runtime.new(host, opts)
   self._snapByUid = {}
   self._snapLastCount = 0
   self._leaderInfo = { userId = nil, x = 0.0, y = 0.0, z = 0.0, player = nil }
+  self._tickHudBuffer = {}
   self.gmSandbox = GmSandbox.new(SubsystemPorts.build_gm_ports(self))
   local botRng = Rng.new(opts.aiSeed or 20260401)
   self.botManager = BotManager.new(SubsystemPorts.build_bot_ports(self), botRng, {
@@ -80,8 +82,14 @@ function Runtime:on_close()
 end
 
 local function step_tick(self, now)
+  local probe = SettlementProbe.active
+  if probe and not probe.clock then
+    probe.clock = self._clock.now
+  end
+  local started = probe and probe.clock()
   self.tick = self.tick + 1
   local fxEvents = {}
+  self._tickHudPending = self._tickHudBuffer
 
   self.gmSandbox:step_dummy_patrol(now)
   local snapshots, snapByUid, snapCount = SyncBroadcast.collect_alive_blade_snapshots(self, now, true)
@@ -123,8 +131,8 @@ local function step_tick(self, now)
     end
     CombatSettlement.step_world_drop_pickups(self, now, fxEvents, snapshots, playerGrid)
   end
+  CombatSettlement.step_pending_kill_drops(self, now, fxEvents)
   CombatSettlement.spawn_deaths_kill_drops(self, deaths, now, fxEvents)
-
   SessionLifecycle.step_status_timers(self, now, fxEvents)
   CombatSettlement.expire_world_drops(self, now)
   CombatSettlement.step_ice_refill(self, now)
@@ -137,8 +145,12 @@ local function step_tick(self, now)
   if self.leaderboardStore:get_leader_user_id() then
     SyncBroadcast.broadcast_leader_state(self, now, false)
   end
+  local hudCount = SyncBroadcast.flush_tick_hud(self, now)
   if #fxEvents > 0 then
     self._net.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
+  end
+  if probe then
+    SettlementProbe.finish_tick(probe, started, deaths and #deaths or 0, #fxEvents, hudCount)
   end
 end
 

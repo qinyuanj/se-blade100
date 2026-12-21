@@ -381,7 +381,75 @@ describe("host SE 引擎适配连线", function()
     assert.are.equal("blade_speed", drop1.attrs[Config.ATTRS.DROP_REWARD_ID])
 
     world.remove_world_drop("drop_1")
-    assert.is_true(drop1.destroyed)
+    assert.is_false(drop1.destroyed)
+    assert.is_false(drop1.ModelVisible)
+  end)
+
+  it("掉落渲染单位隐藏回池复用，按外观身份分池且稳态不重复创建", function()
+    local env, driver = HostTestEnv.create()
+    local host = Host.create(env)
+    local world = host.world
+    local created = driver.get_created_units()
+
+    world.upsert_world_drop({ id = "drop_a", rewardKind = "upgrade", rewardId = "blade_speed", x = 3.0, y = 2.0, z = 4.0 })
+    world.upsert_world_drop({ id = "drop_b", rewardKind = "held", rewardId = "Snowball", x = 6.0, y = 2.0, z = 8.0 })
+    assert.are.equal(2, #created)
+    local first = created[1]
+    local held = created[2]
+
+    world.remove_world_drop("drop_a")
+    assert.is_false(first.destroyed)
+    assert.is_false(first.ModelVisible)
+
+    world.upsert_world_drop({ id = "drop_c", rewardKind = "upgrade", rewardId = "blade_speed", x = 12.0, y = 2.0, z = 14.0 })
+    assert.are.equal(2, #created)
+    assert.is_false(first.destroyed)
+    assert.is_true(first.ModelVisible)
+    assert.are.equal("LootDrop_drop_a", first.Name, "池化复用不得改名：引擎把改名当作销毁+重建")
+    assert.are.equal("drop_c", first.attrs[Config.ATTRS.DROP_ID])
+    assert.are.equal(12.0, first.Position.x)
+    assert.are.equal(14.0, first.Position.z)
+    assert.is_true(first.attrWrites < 18, "复用不得重复同步未变化的全部属性")
+
+    world.remove_world_drop("drop_b")
+    world.upsert_world_drop({ id = "drop_d", rewardKind = "upgrade", rewardId = "blade_speed", x = 18.0, y = 2.0, z = 20.0 })
+    assert.are.equal(3, #created)
+    assert.is_false(held.destroyed)
+  end)
+
+  it("静态地面射线复用排除表与参数对象，实体增删时按脏标记刷新", function()
+    local env, driver = HostTestEnv.create()
+    local session = Host.start(env, { aiEnabled = false })
+    local world = session.host.world
+    local paramsByCall = {}
+    local function recordRaycast(_, _, _, params)
+      paramsByCall[#paramsByCall + 1] = params
+      return nil
+    end
+    driver.set_raycast(recordRaycast)
+
+    world.raycast_static(0.0, 4.0, 0.0, 0.0, -2.0, 0.0)
+    world.raycast_static(1.0, 4.0, 1.0, 0.0, -2.0, 0.0)
+    assert.are.equal(2, #paramsByCall)
+    assert.are.equal(paramsByCall[1], paramsByCall[2])
+    local excludedBefore = paramsByCall[1].FilterDescendantsInstances
+    local excludedCountBefore = #excludedBefore
+
+    local player, char = driver.add_player("uRay", "Ray")
+    world.raycast_static(2.0, 4.0, 2.0, 0.0, -2.0, 0.0)
+    assert.are.equal(3, #paramsByCall)
+    assert.are.equal(excludedCountBefore + 1, #paramsByCall[3].FilterDescendantsInstances)
+    assert.are.equal(char, paramsByCall[3].FilterDescendantsInstances[1])
+    assert.are.equal(paramsByCall[2], paramsByCall[3])
+    local replacement = HostTestEnv.make_char()
+    player.Character = replacement
+    player.CharacterAdded:Fire(replacement)
+    world.raycast_static(3.0, 4.0, 3.0, 0.0, -2.0, 0.0)
+    assert.are.equal(replacement, paramsByCall[4].FilterDescendantsInstances[1])
+    driver.remove_player(player)
+    world.raycast_static(4.0, 4.0, 4.0, 0.0, -2.0, 0.0)
+    assert.are.equal(excludedCountBefore, #paramsByCall[5].FilterDescendantsInstances)
+    session.stop()
   end)
 
   it("红名缩放以 Vector3 调用 EggyUnit:SetScale，并在阵亡清除红名后恢复 (1,1,1)", function()

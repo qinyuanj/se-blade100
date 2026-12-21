@@ -705,10 +705,14 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     local fx = make_env({ isStudio = true, startTime = 100.0 })
     local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
     local pivots = {}
+    local nameChanged, visibleChanged = make_countable_signal(), make_countable_signal()
     local drop = {
       Name = "LootDrop_drop_7",
       Parent = true,
       Position = { x = 5.0, y = 0.0, z = 5.0 },
+      GetPropertyChangedSignal = function(_, key)
+        return key == "Name" and nameChanged or visibleChanged
+      end,
       PivotTo = function(_, cf) pivots[#pivots + 1] = cf end,
     }
     adapter.visuals.step_loot_drop_hover(0.0, 0.0, 0.0)
@@ -735,10 +739,28 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     adapter.visuals.step_loot_drop_hover(3.0, 9999.0, 9999.0)
     assert.are.equal(20, #pivots)
 
+    drop.ModelVisible = false
+    visibleChanged:Fire()
+    adapter.visuals.step_loot_drop_hover(3.05, 0.0, 0.0)
+    assert.are.equal(20, #pivots)
+    drop.Name = "LootDrop_drop_8"
+    drop.Position = { x = 12.0, y = 2.0, z = 14.0 }
+    drop.ModelVisible = true
+    nameChanged:Fire()
+    visibleChanged:Fire()
+    adapter.visuals.step_loot_drop_hover(3.06, 0.0, 0.0)
+    assert.are.equal(21, #pivots)
+    assert.are.equal(12.0, pivots[21].pos.x)
+    assert.are.equal(14.0, pivots[21].pos.z)
+    assert.are.equal(1, nameChanged:count())
+    assert.are.equal(1, visibleChanged:count())
+
     drop.Parent = nil
     fx.worldChildRemoved:Fire(drop)
     adapter.visuals.step_loot_drop_hover(3.1, 0.0, 0.0)
-    assert.are.equal(20, #pivots)
+    assert.are.equal(21, #pivots)
+    assert.are.equal(0, nameChanged:count())
+    assert.are.equal(0, visibleChanged:count())
 
     adapter.destroy()
   end)

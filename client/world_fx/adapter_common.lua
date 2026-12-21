@@ -13,6 +13,7 @@ Common.ATTR_IS_DUMMY = (Config.ATTRS and Config.ATTRS.IS_DUMMY) or "B_IsDummy"
 Common.ATTR_IS_BOT = (Config.ATTRS and Config.ATTRS.IS_BOT) or "B_IsBot"
 Common.ATTR_IS_LEADER = Config.ATTRS.IS_LEADER
 Common.ATTR_DROP_REWARD_ID = (Config.ATTRS and Config.ATTRS.DROP_REWARD_ID) or "B_DropRewardId"
+Common.ATTR_DROP_ID = (Config.ATTRS and Config.ATTRS.DROP_ID) or "B_DropId"
 
 Common.ATTR_KEYS = {
   Config.ATTRS.ANCHOR_TIME,
