@@ -972,12 +972,13 @@ local function create_host_internal(rawEnv)
     local visualKey = tostring(visual.meshId or "") .. "|" .. tostring(visual.skinId or "") .. "|"
       .. tostring(visual.scale) .. "|" .. tostring(visual.glow == true)
     dropVisualKeys[id] = visualKey
+    local anchor = e.Vector3.New(drop.x, renderY, drop.z)
     if not unit then
       local pool = dropRenderPools[visualKey]
       if pool and #pool > 0 then
         unit = table.remove(pool)
         pooledDropCount = pooledDropCount - 1
-        unit.Position = e.Vector3.New(drop.x, renderY, drop.z)
+        unit.Position = anchor
         if unit.PivotTo then
           local restoredCf = build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
           if restoredCf then
@@ -987,7 +988,7 @@ local function create_host_internal(rawEnv)
       else
         local props = {
           Name = "LootDrop_" .. tostring(id),
-          Position = e.Vector3.New(drop.x, renderY, drop.z),
+          Position = anchor,
           Scale = e.Vector3.New(visual.scale, visual.scale, visual.scale),
           CastShadow = visual.glow == true,
         }
@@ -1024,6 +1025,7 @@ local function create_host_internal(rawEnv)
         apply_unit_colors(unit, visual)
       end
       if unit.SetAttribute then
+        sync_drop_attribute(unit, cache, A.DROP_ANCHOR, anchor)
         sync_drop_attribute(unit, cache, A.DROP_ID, id)
         sync_drop_attribute(unit, cache, A.DROP_KIND, drop.rewardKind)
         sync_drop_attribute(unit, cache, A.DROP_REWARD_ID, drop.rewardId)
