@@ -265,7 +265,7 @@ VisualAssets.ANNOUNCER = {
   dedupAudioId = "official://audio/5793",
   dedupMinMultiKillCount = 5,
   ttlSec = {
-    multi_kill = 1.5,
+    multi_kill = 1.7,
     red_name_enter = 2.5,
     red_name_shutdown = 3.0,
   },
