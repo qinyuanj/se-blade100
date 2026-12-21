@@ -1025,6 +1025,9 @@ function VisualsPort.create(ctx, worldBridge)
     rec.restPose = pose
     local curCf = rec.initPivotCf
     rec.initPivotCf = nil
+    if rec.hasAnchor then
+      return
+    end
     if curCf == nil and pose and pose.hasPiv and rec.unit and rec.unit.GetPivot then
       local okPiv, fetched = pcall(rec.unit.GetPivot, rec.unit)
       if okPiv and fetched then

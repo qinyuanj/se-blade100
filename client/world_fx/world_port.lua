@@ -14,6 +14,7 @@ local ATTR_IS_BOT = Common.ATTR_IS_BOT
 local ATTR_IS_LEADER = Common.ATTR_IS_LEADER
 local ATTR_DROP_REWARD_ID = Common.ATTR_DROP_REWARD_ID
 local ATTR_DROP_ID = Common.ATTR_DROP_ID
+local ATTR_DROP_ANCHOR = Config.ATTRS.DROP_ANCHOR
 local ATTR_STATE = Config.ATTRS.STATE
 local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local ATTR_KEYS = Common.ATTR_KEYS
@@ -152,6 +153,23 @@ local function drop_key_of(unit)
     return tostring(attrId)
   end
   return extract_drop_key_from_name(unit)
+end
+
+local function drop_signal(unit, getter, key)
+  if type(getter) == "function" then
+    local ok, signal = pcall(getter, unit, key)
+    if ok then
+      return signal
+    end
+  end
+end
+
+local function refresh_drop_anchor(rec)
+  local anchor = safe_get_attr(rec.unit, ATTR_DROP_ANCHOR)
+  if anchor then
+    rec.x, rec.y, rec.z = anchor.x, anchor.y, anchor.z
+    rec.hasAnchor = true
+  end
 end
 
 function WorldPort.create(ctx)
@@ -697,32 +715,24 @@ function WorldPort.create(ctx)
       }
       local propertySignal = safe_get(unit, "GetPropertyChangedSignal")
       local attrSignalFn = safe_get(unit, "GetAttributeChangedSignal")
-      if type(propertySignal) == "function" then
-        local nameOk, nameSignal = pcall(propertySignal, unit, "Name")
-        local visibleOk, visibleSignal = pcall(propertySignal, unit, "ModelVisible")
-        if nameOk and visibleOk and nameSignal and visibleSignal then
-          ctx.mount_dock("drop_attr", "identity:" .. dropKey, "DropIdentity:" .. dropKey, function(epoch)
-            local function changed() rec.identityDirty = true end
-            local nameConn = epoch.connect_signal(nameSignal, changed)
-            local visibleConn = epoch.connect_signal(visibleSignal, changed)
-            rec.pollIdentity = nameConn == nil or visibleConn == nil
-            if type(attrSignalFn) == "function" then
-              local attrOk, attrSignal = pcall(attrSignalFn, unit, ATTR_DROP_ID)
-              if attrOk and attrSignal then
-                local attrConn = epoch.connect_signal(attrSignal, function()
-                  rec.dropIdDirty = true
-                  changed()
-                end)
-                rec.pollIdentity = rec.pollIdentity or attrConn == nil
-              end
-            end
+      if propertySignal or attrSignalFn then
+        ctx.mount_dock("drop_attr", "identity:" .. dropKey, "DropIdentity:" .. dropKey, function(epoch)
+          local function changed() rec.identityDirty = true end
+          local nameConn = epoch.connect_signal(drop_signal(unit, propertySignal, "Name"), changed)
+          local visibleConn = epoch.connect_signal(drop_signal(unit, propertySignal, "ModelVisible"), changed)
+          local idConn = epoch.connect_signal(drop_signal(unit, attrSignalFn, ATTR_DROP_ID), function()
+            rec.dropIdDirty = true
+            changed()
           end)
-        end
+          rec.pollIdentity = nameConn == nil or visibleConn == nil or idConn == nil
+          epoch.connect_signal(drop_signal(unit, attrSignalFn, ATTR_DROP_ANCHOR), function()
+            refresh_drop_anchor(rec)
+          end)
+        end)
       end
-      local dropSigFn = safe_get(unit, "GetAttributeChangedSignal")
-      if (rewardId == nil or rewardId == "") and type(dropSigFn) == "function" then
-        local okSig, sig = pcall(dropSigFn, unit, ATTR_DROP_REWARD_ID)
-        if okSig and sig then
+      if (rewardId == nil or rewardId == "") and type(attrSignalFn) == "function" then
+        local sig = drop_signal(unit, attrSignalFn, ATTR_DROP_REWARD_ID)
+        if sig then
           rec.poseState = DROP_POSE_STATE.AWAITING_SIGNAL
           local connected = false
           local mounted = ctx.mount_dock("drop_attr", dropKey, "DropAttr:" .. dropKey, function(epoch)
@@ -772,6 +782,7 @@ function WorldPort.create(ctx)
       end
     end
     rec.poseState = DROP_POSE_STATE.RESOLVED
+    refresh_drop_anchor(rec)
     if dropKey ~= nil then
       ctx.drop_dock("drop_attr", dropKey)
     end

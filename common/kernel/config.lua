@@ -365,6 +365,7 @@ Config.ATTRS = {
   ICE_REWARD_KIND = "B_IceRewardKind",
   ICE_REWARD_ID = "B_IceRewardId",
   DROP_ID = "B_DropId",
+  DROP_ANCHOR = "B_DropAnchor",
   DROP_KIND = "B_DropKind",
   DROP_REWARD_ID = "B_DropRewardId",
   DROP_SOURCE = "B_DropSource",
