@@ -41,8 +41,8 @@ state = { gcStart = collectgarbage("count") }
 if isServer then
   local ok, probe = pcall(require, "server.app.settlement_probe")
   if not ok then return "PROBE_ERROR=server_probe_module_unavailable" end
-  if not os or type(os.clock) ~= "function" then return "PROBE_ERROR=clock_unavailable" end
-  probe.arm(os.clock)
+  local armed, err = probe.arm()
+  if not armed then return "PROBE_ERROR=" .. tostring(err or "arm_failed") end
   state.serverProbe = probe
 else
   state.frameMs = {}

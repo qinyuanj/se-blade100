@@ -1034,8 +1034,8 @@ local function create_host_internal(rawEnv)
         sync_drop_attribute(unit, cache, A.DROP_ORIGIN_X, drop.originX or drop.x or 0.0)
         sync_drop_attribute(unit, cache, A.DROP_ORIGIN_Z, drop.originZ or drop.z or 0.0)
       end
-      local name = "LootDrop_" .. tostring(id)
-      if unit.Name ~= name then unit.Name = name end
+      -- 池化复用不得改名：SE 引擎把单位改名当作销毁+重建，客户端会收到重复 UnitID 并撤销该单位，
+      -- 掉落身份一律由 B_DropId 属性承载。
       unit.ModelVisible = true
     end
   end

@@ -291,6 +291,82 @@ describe("loot drop pose & matrix composition", function()
     adapter.destroy()
   end)
 
+  it("池化复用不改名时按 B_DropId 属性重新登记掉落身份并刷新悬浮落点", function()
+    local lib = make_matrix_cframe_lib(true, 1.0)
+    local fx = make_minimal_adapter_env(lib)
+    local adapter = WorldAdapter.new({ env = fx.env, isStudio = true })
+    local mhSpec = Protocol.loot_drop_visual_spec("upgrade", "max_health")
+    local px, py, pz = mhSpec.pivotOffset.x, mhSpec.pivotOffset.y, mhSpec.pivotOffset.z
+    local function pose_cframe(x, z)
+      return lib.New(x, mhSpec.offsetY, z)
+        * lib.FromEulerAnglesXYZ(mhSpec.rotationOffset.x, mhSpec.rotationOffset.y, mhSpec.rotationOffset.z)
+        * lib.New(-px, -py, -pz)
+    end
+    local function world_pos_of(cf)
+      return cf.x + cf.r00 * px + cf.r01 * py + cf.r02 * pz,
+        cf.y + cf.r10 * px + cf.r11 * py + cf.r12 * pz,
+        cf.z + cf.r20 * px + cf.r21 * py + cf.r22 * pz
+    end
+    local attrs = {
+      [Config.ATTRS.DROP_ID] = "drop_1",
+      [Config.ATTRS.DROP_REWARD_ID] = "max_health",
+    }
+    local dropIdSignal = make_signal()
+    local nameSignal = make_signal()
+    local visibleSignal = make_signal()
+    local pivots = {}
+    local curCf = pose_cframe(8.0, -4.0)
+    local drop = {
+      Name = "LootDrop_drop_1",
+      Parent = true,
+      ModelVisible = true,
+      Position = { x = curCf.x, y = curCf.y, z = curCf.z },
+      GetPivot = function() return curCf end,
+      GetAttribute = function(_, k) return attrs[k] end,
+      GetAttributeChangedSignal = function(_, k)
+        if k == Config.ATTRS.DROP_ID then
+          return dropIdSignal
+        end
+        return nil
+      end,
+      GetPropertyChangedSignal = function(_, prop)
+        if prop == "Name" then
+          return nameSignal
+        end
+        if prop == "ModelVisible" then
+          return visibleSignal
+        end
+        return nil
+      end,
+      PivotTo = function(_, cf) pivots[#pivots + 1] = cf end,
+    }
+    adapter.visuals.step_loot_drop_hover(0.0, 0.0, 0.0)
+    fx.worldChildAdded:Fire(drop)
+    adapter.visuals.step_loot_drop_hover(0.5, 0.0, 0.0)
+    assert.are.equal(1, #pivots)
+    local wx, wy, wz = world_pos_of(pivots[1])
+    assert.is_true(math.abs(wx - 8.0) < 1e-5)
+    assert.is_true(math.abs(wz - (-4.0)) < 1e-5)
+    local expectedY1 = VisualAssets.loot_drop_hover_pose(mhSpec.offsetY, 0.5, VisualAssets.loot_drop_hover_phase("drop_1"))
+    assert.is_true(math.abs(wy - expectedY1) < 1e-5)
+
+    -- 池化复用：服务端不得改名，只同步 B_DropId 与新落点
+    attrs[Config.ATTRS.DROP_ID] = "drop_2"
+    curCf = pose_cframe(30.0, 6.0)
+    drop.Position = { x = curCf.x, y = curCf.y, z = curCf.z }
+    dropIdSignal:Fire("drop_2")
+    pivots = {}
+    local tReuse = 1.0
+    adapter.visuals.step_loot_drop_hover(tReuse, 0.0, 0.0)
+    assert.are.equal(1, #pivots, "旧身份记录必须注销，只保留当前掉落")
+    local rx, ry, rz = world_pos_of(pivots[1])
+    assert.is_true(math.abs(rx - 30.0) < 1e-5)
+    assert.is_true(math.abs(rz - 6.0) < 1e-5)
+    local expectedY = VisualAssets.loot_drop_hover_pose(mhSpec.offsetY, tReuse, VisualAssets.loot_drop_hover_phase("drop_2"))
+    assert.is_true(math.abs(ry - expectedY) < 1e-5)
+    adapter.destroy()
+  end)
+
   it("无 GetAttributeChangedSignal 的回退环境在缺少 B_DropRewardId 时精确探测有界次数后负缓存", function()
     local lib = make_matrix_cframe_lib(true, 1.0)
     local fx = make_minimal_adapter_env(lib)

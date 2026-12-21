@@ -2,7 +2,7 @@ local Probe = {}
 
 function Probe.arm(clock)
   Probe.active = {
-    clock = clock,
+    clock = (type(clock) == "function") and clock or nil,
     tickMs = {},
     killTickMs = {},
     maxDeaths = 0,
@@ -25,6 +25,9 @@ function Probe.stop()
 end
 
 function Probe.finish_tick(sampled, started, deaths, fx, hud)
+  if not sampled.clock then
+    return
+  end
   local elapsed = (sampled.clock() - started) * 1000
   sampled.tickMs[#sampled.tickMs + 1] = elapsed
   if deaths > 0 then

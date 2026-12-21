@@ -83,6 +83,9 @@ end
 
 local function step_tick(self, now)
   local probe = SettlementProbe.active
+  if probe and not probe.clock then
+    probe.clock = self._clock.now
+  end
   local started = probe and probe.clock()
   self.tick = self.tick + 1
   local fxEvents = {}
