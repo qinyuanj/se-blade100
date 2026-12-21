@@ -9,8 +9,9 @@ describe("sync_plan", function()
     assert.are.equal("PNG\r\n\0\r\n", plan.normalize_eol("PNG\r\n\0\r\n"))
   end)
 
-  it("只回灌两份 API 存根与 data", function()
-    assert.same({ "EggyAPI.lua", "EggyEditorAPI.lua" }, plan.ROOT_FILES)
+  it("必选回灌运行时 API 存根与 data 且编辑时存根可选", function()
+    assert.same({ "EggyAPI.lua" }, plan.ROOT_FILES)
+    assert.same({ "EggyEditorAPI.lua" }, plan.OPTIONAL_ROOT_FILES)
     assert.are.equal("data", plan.DATA_DIR)
   end)
 

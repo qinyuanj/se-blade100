@@ -5,6 +5,13 @@ local M = {}
 local BACKSLASH = string.char(92)
 local DQUOTE = string.char(34)
 
+local EDITOR_CLI_ENV = "EGGITOR_CLI"
+local EDITOR_CLI_REL = ".eggitor/cli/editor-cli.exe"
+M.EDITOR_CLI_ENV = EDITOR_CLI_ENV
+M.EDITOR_CLI_REL = EDITOR_CLI_REL
+M.EDITOR_CLI_HINT = "启动一次蛋仔 PC 编辑器以准备 CLI，或设置环境变量 " .. EDITOR_CLI_ENV
+  .. " 指向 editor-cli.exe"
+
 local CMD_LINE_LIMIT = 8191
 -- Windows 上编辑器或杀软会短暂持有文件句柄，写入与删除遇锁时按此退避重试。
 local RETRY_TIMES = 5
@@ -63,6 +70,15 @@ end
 function M.exists(path)
   if path == nil then return false end
   return lfs.attributes(tostring(path)) ~= nil
+end
+
+-- 名字是否被占用：存在，或是 symlink（含断开的——它也占着名字）。
+function M.lexists(path)
+  if path == nil then return false end
+  local name = tostring(path)
+  local ok, mode = pcall(lfs.symlinkattributes, name, "mode")
+  if ok and mode ~= nil then return true end
+  return M.exists(name)
 end
 
 function M.is_dir(path)
@@ -209,6 +225,7 @@ local function rmrf(path)
 end
 
 function M.remove(path)
+  if type(path) == "table" then path = path.dst end
   if type(path) ~= "string" or path == "" then return true end
   path = M.normalize(path)
   rmrf(path)
@@ -258,6 +275,7 @@ local function quote(value)
   s = double_trailing_backslashes(s)
   return DQUOTE .. s .. DQUOTE
 end
+M.quote = quote
 
 local dir_counter = 0
 
@@ -491,6 +509,41 @@ function M.windows_env(name)
   local value = os.getenv(name)
   if value == nil then return nil end
   return M.normalize(value)
+end
+
+-- editor-cli 可执行文件解析顺序：环境变量 EGGITOR_CLI（存在且是文件）→
+-- <USERPROFILE>/.eggitor/cli/editor-cli.exe → PATH 上的 editor-cli.exe / editor-cli。
+-- 都找不到时返回 nil 与可操作原因。deps = { env = function(name), exists = function(path) }
+-- 可注入，默认读真实环境与磁盘——测试靠它钉住优先级，不依赖本机安装。
+function M.editor_cli(deps)
+  deps = deps or {}
+  local env = deps.env or os.getenv
+  local exists = deps.exists or is_file
+
+  local explicit = env(EDITOR_CLI_ENV)
+  if explicit and explicit ~= "" then
+    explicit = M.normalize(explicit)
+    if exists(explicit) then return explicit end
+  end
+
+  local home = env("USERPROFILE") or env("HOME")
+  local default
+  if home and home ~= "" then
+    default = M.normalize(home) .. "/" .. EDITOR_CLI_REL
+    if exists(default) then return default end
+  end
+
+  local found = M.find_on_path({ "editor-cli.exe", "editor-cli" }, env, exists)[1]
+  if found then return found end
+
+  return nil, string.format(
+    "找不到 editor-cli（已查 EGGITOR_CLI、默认路径 %s、PATH）：%s",
+    default or "（USERPROFILE 未设置）", M.EDITOR_CLI_HINT)
+end
+
+-- 返回 %TEMP% 目录。
+function M.windows_temp()
+  return M.windows_env("TEMP")
 end
 
 return M
