@@ -312,6 +312,7 @@ describe("loot drop pose & matrix composition", function()
       [Config.ATTRS.DROP_REWARD_ID] = "max_health",
     }
     local dropIdSignal = make_signal()
+    local anchorSignal = make_signal()
     local nameSignal = make_signal()
     local visibleSignal = make_signal()
     local pivots = {}
@@ -326,6 +327,8 @@ describe("loot drop pose & matrix composition", function()
       GetAttributeChangedSignal = function(_, k)
         if k == Config.ATTRS.DROP_ID then
           return dropIdSignal
+        elseif k == "B_DropAnchor" then
+          return anchorSignal
         end
         return nil
       end,
@@ -364,6 +367,21 @@ describe("loot drop pose & matrix composition", function()
     assert.is_true(math.abs(rz - 6.0) < 1e-5)
     local expectedY = VisualAssets.loot_drop_hover_pose(mhSpec.offsetY, tReuse, VisualAssets.loot_drop_hover_phase("drop_2"))
     assert.is_true(math.abs(ry - expectedY) < 1e-5)
+
+    -- SE 可能先同步编号，悬浮一帧后才收到新落点。
+    attrs[Config.ATTRS.DROP_ID] = "drop_3"
+    dropIdSignal:Fire("drop_3")
+    adapter.visuals.step_loot_drop_hover(1.1, 0.0, 0.0)
+    attrs.B_DropAnchor = { x = -12.0, y = 2.0 + mhSpec.offsetY, z = 18.0 }
+    anchorSignal:Fire(attrs.B_DropAnchor)
+    for _, t in ipairs({ 1.2, 1.3 }) do
+      adapter.visuals.step_loot_drop_hover(t, 0.0, 0.0)
+      local x, y, z = world_pos_of(pivots[#pivots])
+      local hoverY = VisualAssets.loot_drop_hover_pose(2.0 + mhSpec.offsetY, t, VisualAssets.loot_drop_hover_phase("drop_3"))
+      assert.is_near(-12.0, x, 1e-5)
+      assert.is_near(hoverY, y, 1e-5)
+      assert.is_near(18.0, z, 1e-5)
+    end
     adapter.destroy()
   end)
 
