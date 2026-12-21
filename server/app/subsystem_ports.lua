@@ -3,7 +3,6 @@ local Config = Kernel.Config
 local Stats = Kernel.Stats
 local Protocol = require("common.protocol.api").Protocol
 local ServerCore = require("server.core.api")
-local SpatialGrid = ServerCore.SpatialGrid
 local StateMatrix = ServerCore.StateMatrix
 local SyncBroadcast = require("server.app.sync_broadcast")
 local SessionLifecycle = require("server.app.session_lifecycle")
@@ -66,14 +65,7 @@ function SubsystemPorts.build_bot_ports(ctx)
         dir = { x = dirX, z = dirZ },
       })
       if outcome and outcome.used and outcome.itemId == Config.HELD_ITEM.TELEPORT and outcome.toX ~= nil and botSnap then
-        botSnap.x = outcome.toX
-        if outcome.toY ~= nil then
-          botSnap.y = outcome.toY
-        end
-        botSnap.z = outcome.toZ
-        if playerGrid then
-          SpatialGrid.relocate_snapshot(playerGrid, botSnap)
-        end
+        SyncBroadcast.relocate_snapshot_instant(botSnap, outcome.toX, outcome.toY, outcome.toZ, playerGrid)
       end
       return outcome
     end,

@@ -52,6 +52,25 @@ function SyncBroadcast.rebuild_player_grid(ctx, snapshots, snapCount)
   return SpatialGrid.rebuild_snapshots(SyncBroadcast.ensure_player_grid(ctx), snapshots, snapCount)
 end
 
+function SyncBroadcast.relocate_snapshot_instant(snap, x, y, z, playerGrid)
+  if not snap then
+    return nil
+  end
+  snap.x = x
+  if y ~= nil then
+    snap.y = y
+  end
+  snap.z = z
+  -- 瞬移等瞬时跳变同步清空本 tick 扫掠历史，避免拼刀沿被跳过的路径误判。
+  snap.prevX = snap.x
+  snap.prevZ = snap.z
+  snap.disp = 0.0
+  if playerGrid then
+    SpatialGrid.relocate_snapshot(playerGrid, snap)
+  end
+  return snap
+end
+
 function SyncBroadcast.refresh_snapshot_stats(snap, now)
   if not snap then
     return

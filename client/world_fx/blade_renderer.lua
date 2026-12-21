@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local Geometry = require("common.kernel.api").Geometry
 local ProtocolApi = require("common.protocol.api")
 local Protocol = ProtocolApi.Protocol
 local PresentationRules = ProtocolApi.PresentationRules
@@ -72,8 +73,6 @@ local DEBUG_CLASH_MARKER_TTL = 0.45
 local DEBUG_CLASH_MARKER_MAX = 24
 local DEBUG_CONTACT_OFFSET = Config.BLADE_CLASH_CONTACT_OFFSET or 0.12
 
-local STEP_COS = Protocol.STEP_COS
-local STEP_SIN = Protocol.STEP_SIN
 local BLADE_VISUAL_BY_LEVEL = Protocol.BLADE_VISUAL_BY_LEVEL
 local blade_visual_readonly = Protocol.blade_visual_readonly
 local is_cue_blocked = PresentationRules.is_cue_blocked
@@ -418,17 +417,7 @@ function BladeRenderer:_render_hitbox_debug(snapshots, now, lx, lz, renderNow)
           local anchorTime = attrs[ATTR_ANCHOR_TIME] or renderNow
           local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
           local omega = attrs[ATTR_OMEGA] or 0.0
-          local baseTheta = (anchorTheta + omega * (renderNow - anchorTime)) % TWO_PI
-
-          local stepCos = STEP_COS[count]
-          local stepSin = STEP_SIN[count]
-          if not stepCos then
-            local stepAng = TWO_PI / count
-            stepCos = cos(stepAng)
-            stepSin = sin(stepAng)
-          end
-          local dirX = cos(baseTheta)
-          local dirZ = sin(baseTheta)
+          local dirX, dirZ, stepCos, stepSin = Geometry.blade_ring_pose(anchorTheta, anchorTime, omega, renderNow, count)
           local m = mask
           for slot = 0, count - 1 do
             local bit = m % 2
@@ -491,7 +480,7 @@ function BladeRenderer:_render_player_blades(snap, renderNow, bladeMode)
   local anchorTime = attrs[ATTR_ANCHOR_TIME] or renderNow
   local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
   local omega = attrs[ATTR_OMEGA] or 0.0
-  local baseTheta = (anchorTheta + omega * (renderNow - anchorTime)) % TWO_PI
+  local dirX, dirZ, stepCos, stepSin = Geometry.blade_ring_pose(anchorTheta, anchorTime, omega, renderNow, count)
 
   local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
   local level = attrs[ATTR_LEVEL] or BASE_LEVEL
@@ -509,17 +498,7 @@ function BladeRenderer:_render_player_blades(snap, renderNow, bladeMode)
     thickScale = thickScale * PROTECTED_THICK_SCALE
   end
 
-  local stepCos = STEP_COS[count]
-  local stepSin = STEP_SIN[count]
-  if not stepCos then
-    local stepAng = TWO_PI / count
-    stepCos = cos(stepAng)
-    stepSin = sin(stepAng)
-  end
-
   local uid = snap.userId
-  local dirX = cos(baseTheta)
-  local dirZ = sin(baseTheta)
   local px = snap.x
   local rootY = (snap.y or 0.0) + BLADE_HEIGHT_OFFSET
   local pz = snap.z

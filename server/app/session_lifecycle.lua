@@ -345,10 +345,28 @@ function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
   }
 end
 
+local function apply_keep_recovery(player, snap, now)
+  player.runStats = copy_stats(snap.runStats)
+  player.heldItem = snap.heldItem or ""
+  Stats.apply_spawn_protected_state(player, now)
+  player.health = player.stats.maxHealth
+  Stats.refill_blades(player)
+  if player.anchor then
+    Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
+  end
+  Economy.clear_respawn_pause(player)
+
+  snap.keepRestored = true
+  snap.keepRestoredAt = now
+  snap.respawnMode = Config.RESPAWN_MODE.KEEP
+end
+
 function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   if not effects then
     return res
   end
+
+  local confirmTxId = effects.confirmTxId
 
   if effects.respawn then
     local spec = effects.respawn
@@ -363,7 +381,21 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
       player.deathSnapshot.keepRestoredAt = now
     end
     res.respawnCount = r.respawnCount
-    ctx.economy:confirm_transaction(spec.txId)
+    confirmTxId = confirmTxId or spec.txId
+  end
+
+  local respawnStateExtra = nil
+  if effects.keepRecovery then
+    local spec = effects.keepRecovery
+    local snap = player.deathSnapshot
+    if not snap or player.state ~= Config.PLAYER_STATE.ALIVE then
+      return { ok = false, reason = "not_dead", goodsId = res and res.goodsId or nil }
+    end
+    apply_keep_recovery(player, snap, now)
+    respawnStateExtra = {
+      visible = false,
+      lastMode = spec.mode or Config.RESPAWN_MODE.KEEP,
+    }
   end
 
   if effects.syncPlayer then
@@ -372,14 +404,18 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   if effects.sendHud then
     SyncBroadcast.send_hud(ctx, player, now)
   end
-  if effects.sendRespawnState then
-    SyncBroadcast.send_respawn_state(ctx, player, now)
+  if effects.sendRespawnState or respawnStateExtra then
+    SyncBroadcast.send_respawn_state(ctx, player, now, respawnStateExtra)
   end
   if effects.promptGoods and ctx._platform.prompt_goods then
     ctx._platform.prompt_goods(effects.promptGoods.userId, effects.promptGoods.goodsId)
   end
   if effects.fxEvents and #effects.fxEvents > 0 and ctx._net.broadcast_fx then
     ctx._net.broadcast_fx(Protocol.pack_fx_batch(effects.fxEvents))
+  end
+
+  if confirmTxId ~= nil then
+    ctx.economy:confirm_transaction(confirmTxId)
   end
 
   return res

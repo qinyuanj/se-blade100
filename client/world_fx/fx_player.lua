@@ -84,6 +84,23 @@ local function to_authoritative_time(v)
   end
   return nil
 end
+local function new_local_life_state()
+  return {
+    lifeId = nil,
+    epoch = 0,
+    respawnAt = nil,
+    awaitingLifeId = false,
+    staleLifeCeiling = nil,
+    staleDeadLifeId = nil,
+    postRespawnDead = false,
+    lastHudAt = nil,
+    inBatch = false,
+    batchEvents = nil,
+    batchScanFrom = 1,
+    batchPromotionActive = false,
+    batchPromotionStreak = nil,
+  }
+end
 local DEAD_PURGE_FLAGS = { known = true, alive = false, dead = true }
 local INVULNERABLE_PURGE_FLAGS = { known = true, alive = true, dead = false, invulnerable = true }
 
@@ -176,11 +193,7 @@ function FxPlayer.new(worldFx, eventGate)
   self.lastTraumaTime = nil
   self.lastShakeTriggerAt = -1e9
   self.lastShakeKind = nil
-  self._inEventBatch = false
-  self._batchEvents = nil
-  self._batchScanFrom = 1
-  self._batchRedPromotionActive = false
-  self._batchRedPromotionStreak = nil
+  self._localLife = new_local_life_state()
   self._flagScratch = {}
   self._playOptsScratch = {}
   self._ownsEventGate = (eventGate == nil)
@@ -244,19 +257,20 @@ local function match_batch_local_promotion(cand, localId, enterStreak)
 end
 
 function FxPlayer:_find_batch_local_promotion(ev, localId)
-  if not self._inEventBatch or localId == nil then
+  local state = self._localLife
+  if not state.inBatch or localId == nil then
     return nil, nil
   end
-  local events = self._batchEvents
+  local events = state.batchEvents
   if events == nil or type(ev) ~= "table" or ev.type ~= "red_name_enter" or ev.userId ~= localId then
     return nil, nil
   end
   local startIdx = nil
   local count = #events
-  for i = self._batchScanFrom, count do
+  for i = state.batchScanFrom, count do
     if events[i] == ev then
       startIdx = i
-      self._batchScanFrom = i + 1
+      state.batchScanFrom = i + 1
       break
     end
   end
@@ -283,52 +297,193 @@ function FxPlayer:_find_batch_local_promotion(ev, localId)
   return nil, nil
 end
 
-function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent, respawnServerTime)
+function FxPlayer:_is_stale_local_life(lifeId)
+  if lifeId == nil then
+    return false
+  end
+  local state = self._localLife
+  local observed = state.lifeId
+  if observed ~= nil then
+    if state.awaitingLifeId then
+      return lifeId <= observed
+    end
+    return lifeId < observed
+  end
+  return state.staleLifeCeiling ~= nil and lifeId <= state.staleLifeCeiling
+end
+
+function FxPlayer:_is_stale_local_dead_life(lifeId)
+  local state = self._localLife
+  return lifeId ~= nil
+    and ((state.lifeId ~= nil and lifeId < state.lifeId)
+      or (state.staleDeadLifeId ~= nil and lifeId <= state.staleDeadLifeId))
+end
+
+function FxPlayer:_is_stale_local_evidence(lifeId, serverTime)
+  if lifeId ~= nil then
+    if self:_is_stale_local_life(lifeId) then
+      return true
+    end
+    -- 已有权威生命基线时，以编号单调性为权威，不再被旧时刻反向否决。
+    if self._localLife.lifeId ~= nil then
+      return false
+    end
+  end
+  local t = to_authoritative_time(serverTime)
+  -- 无编号或尚无生命基线时仅信正的服务端时刻，不从本地接收时刻推断。
+  if t == nil or t <= 0 then
+    return false
+  end
+  local respawnAt = self._localLife.respawnAt
+  return respawnAt ~= nil and t < respawnAt
+end
+
+function FxPlayer:_note_stale_local_life(lifeId)
+  if lifeId == nil or self._localLife.lifeId ~= nil then
+    return
+  end
+  local state = self._localLife
+  if state.staleLifeCeiling == nil or lifeId > state.staleLifeCeiling then
+    state.staleLifeCeiling = lifeId
+  end
+  if not state.postRespawnDead
+    and (state.staleDeadLifeId == nil or lifeId > state.staleDeadLifeId)
+  then
+    state.staleDeadLifeId = lifeId
+  end
+end
+
+function FxPlayer:_record_local_hud_sample(serverTime)
+  local t = to_authoritative_time(serverTime)
+  if t == nil or t <= 0 then
+    return
+  end
+  local state = self._localLife
+  if state.lastHudAt == nil or t > state.lastHudAt then
+    state.lastHudAt = t
+  end
+end
+
+function FxPlayer:_is_stale_local_hud_sample(serverTime, allowEqual)
+  local t = to_authoritative_time(serverTime)
+  if t == nil or t <= 0 then
+    return false
+  end
+  local last = self._localLife.lastHudAt
+  if last == nil then
+    return false
+  end
+  if allowEqual then
+    return t < last
+  end
+  return t <= last
+end
+
+function FxPlayer:_sync_local_life(lifeId, now, syncMode, respawnServerTime)
+  local state = self._localLife
+  local isNumberedRespawn = (syncMode == "respawn_numbered")
+  local isLifelessRespawn = (syncMode == "respawn_lifeless")
+  local respawnTime = (isNumberedRespawn or isLifelessRespawn) and to_authoritative_time(respawnServerTime) or nil
+  if respawnTime ~= nil
+    and respawnTime > 0
+    and not (isNumberedRespawn and self:_is_stale_local_life(lifeId))
+    and (state.respawnAt == nil or respawnTime > state.respawnAt)
+  then
+    state.respawnAt = respawnTime
+  end
+  if lifeId ~= nil then
+    local previousLifeId = state.lifeId
+    local floorLife = previousLifeId
+    if state.staleLifeCeiling ~= nil and (floorLife == nil or state.staleLifeCeiling > floorLife) then
+      floorLife = state.staleLifeCeiling
+    end
+    if floorLife ~= nil and lifeId <= floorLife then
+      if not isLifelessRespawn then
+        return false
+      end
+      state.awaitingLifeId = true
+      state.postRespawnDead = false
+      state.staleDeadLifeId = floorLife
+    else
+      state.lifeId = lifeId
+      state.staleLifeCeiling = nil
+      if isLifelessRespawn then
+        state.awaitingLifeId = (previousLifeId == nil)
+        state.postRespawnDead = false
+        state.staleDeadLifeId = state.awaitingLifeId and state.lifeId or nil
+      else
+        local awaiting = state.awaitingLifeId
+        state.awaitingLifeId = false
+        state.postRespawnDead = false
+        state.staleDeadLifeId = nil
+        -- 首次获知生命编号或无编号复活后首次观测新编号不重复重置，带编号复活除外。
+        if not isNumberedRespawn and (previousLifeId == nil or awaiting) then
+          return false
+        end
+      end
+    end
+  elseif isLifelessRespawn then
+    state.awaitingLifeId = true
+    state.postRespawnDead = false
+    local floorLife = state.lifeId
+    if state.staleLifeCeiling ~= nil and (floorLife == nil or state.staleLifeCeiling > floorLife) then
+      floorLife = state.staleLifeCeiling
+    end
+    state.staleDeadLifeId = floorLife
+  else
+    return false
+  end
+  state.epoch = state.epoch + 1
+  self._announcer:advance_local_life(now, state.epoch)
+  return true
+end
+
+function FxPlayer:_sync_local_life_state(now, syncMode, batchEvent, respawnServerTime)
+  local state = self._localLife
   local uid = self:_get_local_id()
   local readAttrs = self._world.get_local_char_attrs
   local attrs = readAttrs and readAttrs() or self:_get_player_attrs(uid)
   local flags = self._eventGate.resolve_state_flags(uid, attrs, now, self._flagScratch)
   local gateLife = self._eventGate.get_life(uid)
-  local announcer = self._announcer
   local lifeId = gateLife
   local staleLocalOrigin = false
   if syncMode == nil and batchEvent ~= nil then
-    local knownLife = (gateLife ~= nil and not announcer:is_stale_local_life(gateLife)) and gateLife or nil
-    local obsLife = announcer.observedLifeId
+    local knownLife = (gateLife ~= nil and not self:_is_stale_local_life(gateLife)) and gateLife or nil
+    local obsLife = state.lifeId
     if obsLife ~= nil and (knownLife == nil or obsLife > knownLife) then
       knownLife = obsLife
     end
-    if knownLife ~= nil or announcer.lastRespawnServerTime ~= nil or announcer.staleLifeCeiling ~= nil then
+    if knownLife ~= nil or state.respawnAt ~= nil or state.staleLifeCeiling ~= nil then
       local promoLife, promoServerTime = self:_find_batch_local_promotion(batchEvent, uid)
       if promoLife ~= nil then
         if knownLife ~= nil then
           if promoLife > knownLife then
             lifeId = promoLife
-          elseif promoLife < knownLife or announcer:is_stale_local_life(promoLife) then
+          elseif promoLife < knownLife or self:_is_stale_local_life(promoLife) then
             staleLocalOrigin = true
           end
-        elseif announcer:is_stale_local_evidence(promoLife, promoServerTime) then
+        elseif self:_is_stale_local_evidence(promoLife, promoServerTime) then
           staleLocalOrigin = true
-          announcer:note_stale_local_life(promoLife)
+          self:_note_stale_local_life(promoLife)
         end
-      elseif promoServerTime ~= nil and announcer:is_stale_local_evidence(nil, promoServerTime) then
+      elseif promoServerTime ~= nil and self:_is_stale_local_evidence(nil, promoServerTime) then
         staleLocalOrigin = true
       end
     end
   end
-  if announcer:sync_local_life(lifeId, now, syncMode, respawnServerTime) then
-    self._batchRedPromotionActive = false
-    self._batchRedPromotionStreak = nil
+  if self:_sync_local_life(lifeId, now, syncMode, respawnServerTime) then
+    state.batchPromotionActive = false
+    state.batchPromotionStreak = nil
   end
   local localDead = flags.dead
   local localDeadLifeId = flags.lifeId
   if localDead then
     if flags.hudDeadSampledAt ~= nil
-      and (announcer:is_stale_local_evidence(localDeadLifeId, flags.hudDeadSampledAt)
-        or (localDeadLifeId == nil and announcer:is_stale_local_hud_sample(flags.hudDeadSampledAt, true)))
+      and (self:_is_stale_local_evidence(localDeadLifeId, flags.hudDeadSampledAt)
+        or (localDeadLifeId == nil and self:_is_stale_local_hud_sample(flags.hudDeadSampledAt, true)))
     then
       localDead = false
-    elseif announcer:is_stale_local_dead_life(localDeadLifeId)
+    elseif self:_is_stale_local_dead_life(localDeadLifeId)
       and type(attrs) == "table" and attrs[ATTR_STATE] == STATE_DEAD
     then
       localDeadLifeId = to_positive_life(attrs[ATTR_LIFE_ID])
@@ -337,7 +492,7 @@ function FxPlayer:_sync_announcer_life(now, syncMode, batchEvent, respawnServerT
   return localDead, localDeadLifeId, staleLocalOrigin
 end
 
-local function has_authoritative_raw_non_dead(attrs, announcer)
+function FxPlayer:_has_authoritative_raw_non_dead(attrs)
   if type(attrs) ~= "table" then
     return false
   end
@@ -346,24 +501,24 @@ local function has_authoritative_raw_non_dead(attrs, announcer)
     return false
   end
   local attrLife = to_positive_life(attrs[ATTR_LIFE_ID])
-  return attrLife == nil or not announcer:is_stale_local_life(attrLife)
+  return attrLife == nil or not self:_is_stale_local_life(attrLife)
 end
 
-function FxPlayer:observe_local_hud_stats(payload, now, hudAccepted)
+function FxPlayer:ingest_hud_state(payload, now, hudAccepted)
   if type(payload) ~= "table" then
     return
   end
-  local announcer = self._announcer
+  local state = self._localLife
   local sampledAt = to_authoritative_time(payload.serverTime)
   local hudLifeId = to_positive_life(payload.lifeId)
   local accepted = (hudAccepted ~= false)
   if hudLifeId ~= nil then
     if accepted then
       if sampledAt ~= nil and sampledAt > 0 then
-        announcer:record_local_hud_sample(sampledAt)
+        self:_record_local_hud_sample(sampledAt)
       end
-      if announcer:is_stale_local_evidence(hudLifeId, sampledAt) then
-        announcer:note_stale_local_life(hudLifeId)
+      if self:_is_stale_local_evidence(hudLifeId, sampledAt) then
+        self:_note_stale_local_life(hudLifeId)
       end
     end
     return
@@ -372,15 +527,15 @@ function FxPlayer:observe_local_hud_stats(payload, now, hudAccepted)
   if sampledAt == nil or sampledAt <= 0 then
     return
   end
-  if announcer:is_stale_local_evidence(nil, sampledAt) then
+  if self:_is_stale_local_evidence(nil, sampledAt) then
     return
   end
-  if announcer:is_stale_local_hud_sample(sampledAt, accepted) then
+  if self:_is_stale_local_hud_sample(sampledAt, accepted) then
     return
   end
 
   if accepted then
-    announcer:record_local_hud_sample(sampledAt)
+    self:_record_local_hud_sample(sampledAt)
   end
 
   local localId = self:_get_local_id()
@@ -393,27 +548,27 @@ function FxPlayer:observe_local_hud_stats(payload, now, hudAccepted)
   local attrLife = type(attrs) == "table" and to_positive_life(attrs[ATTR_LIFE_ID]) or nil
   -- 已接受的无编号 HUD DEAD 在当前无门控/原始生命且原始状态非 ALIVE/RESPAWNING 时即构成权威投影，须在证据边界立即结算，避免帧前旧事件清掉 HUD 缓存。
   if accepted and payload.state == STATE_DEAD and gateLife == nil and attrLife == nil
-    and not has_authoritative_raw_non_dead(attrs, announcer)
+    and not self:_has_authoritative_raw_non_dead(attrs)
   then
-    announcer:on_local_death(now or self:_get_now(), nil, sampledAt)
+    self:_on_local_death(now or self:_get_now(), nil, sampledAt)
     return
   end
 
-  if announcer.observedLifeId ~= nil or announcer.lastRespawnServerTime == nil then
+  if state.lifeId ~= nil or state.respawnAt == nil then
     return
   end
-  if gateLife == nil or not announcer:is_stale_local_life(gateLife) then
+  if gateLife == nil or not self:_is_stale_local_life(gateLife) then
     return
   end
   if not accepted then
-    announcer:record_local_hud_sample(sampledAt)
+    self:_record_local_hud_sample(sampledAt)
   end
-  if payload.state == STATE_DEAD and not has_authoritative_raw_non_dead(attrs, announcer) then
-    announcer:on_local_death(now or self:_get_now(), nil, sampledAt)
+  if payload.state == STATE_DEAD and not self:_has_authoritative_raw_non_dead(attrs) then
+    self:_on_local_death(now or self:_get_now(), nil, sampledAt)
   end
 end
 
-function FxPlayer:observe_local_event_staleness(ev)
+function FxPlayer:_observe_local_event_staleness(ev)
   if type(ev) ~= "table" then
     return
   end
@@ -422,20 +577,35 @@ function FxPlayer:observe_local_event_staleness(ev)
     return
   end
   local serverTime = to_authoritative_time(ev.serverTime)
-  local announcer = self._announcer
   if cue_target(ev) == localId then
     local targetLifeId = to_positive_life(ev.lifeId)
-    if targetLifeId ~= nil and announcer:is_stale_local_evidence(targetLifeId, serverTime) then
-      announcer:note_stale_local_life(targetLifeId)
+    if targetLifeId ~= nil and self:_is_stale_local_evidence(targetLifeId, serverTime) then
+      self:_note_stale_local_life(targetLifeId)
     end
   end
   local srcId, rawSrcLife = cue_source(ev)
   if srcId == localId then
     local srcLifeId = to_positive_life(rawSrcLife)
-    if srcLifeId ~= nil and announcer:is_stale_local_evidence(srcLifeId, serverTime) then
-      announcer:note_stale_local_life(srcLifeId)
+    if srcLifeId ~= nil and self:_is_stale_local_evidence(srcLifeId, serverTime) then
+      self:_note_stale_local_life(srcLifeId)
     end
   end
+end
+
+function FxPlayer:_on_local_death(now, lifeId, serverTime)
+  if self:_is_stale_local_evidence(lifeId, serverTime) then
+    if lifeId ~= nil then
+      self:_note_stale_local_life(lifeId)
+    end
+    return false
+  end
+  if lifeId ~= nil then
+    self:_sync_local_life(lifeId, now, nil)
+  end
+  local state = self._localLife
+  state.postRespawnDead = true
+  state.staleDeadLifeId = nil
+  return self._announcer:cancel_local_pending(now)
 end
 
 function FxPlayer:_purge_followed_fx_in_pool(pool, targetUserId, triggerFlags)
@@ -597,8 +767,11 @@ function FxPlayer:step(now, dt)
   local getTime = self._world.get_server_time
   local t = now ~= nil and now or (getTime and getTime() or nil)
   if t ~= nil then
-    local localDead, localDeadLifeId = self:_sync_announcer_life(t)
-    self._announcer:step(t, localDead, localDeadLifeId)
+    local localDead, localDeadLifeId = self:_sync_local_life_state(t)
+    if localDead and not self:_is_stale_local_dead_life(localDeadLifeId) then
+      self._announcer:cancel_local_pending(t)
+    end
+    self._announcer:step(t)
   end
   self:_sweep_all_effect_pools(t)
   if dt == nil then
@@ -1603,32 +1776,35 @@ end
 
 
 
-function FxPlayer:begin_event_batch(events)
-  self._inEventBatch = true
-  self._batchEvents = type(events) == "table" and events or nil
-  self._batchScanFrom = 1
-  self._batchRedPromotionActive = false
-  self._batchRedPromotionStreak = nil
+function FxPlayer:_begin_fx_batch(events)
+  local state = self._localLife
+  state.inBatch = true
+  state.batchEvents = type(events) == "table" and events or nil
+  state.batchScanFrom = 1
+  state.batchPromotionActive = false
+  state.batchPromotionStreak = nil
 end
 
-function FxPlayer:end_event_batch()
-  self._inEventBatch = false
-  self._batchEvents = nil
-  self._batchScanFrom = 1
-  self._batchRedPromotionActive = false
-  self._batchRedPromotionStreak = nil
+function FxPlayer:_end_fx_batch()
+  local state = self._localLife
+  state.inBatch = false
+  state.batchEvents = nil
+  state.batchScanFrom = 1
+  state.batchPromotionActive = false
+  state.batchPromotionStreak = nil
 end
 
-function FxPlayer:observe_batch_red_promotion(ev, sourceAttrs, sourceSuppressed)
-  if not self._inEventBatch or ev.suppressMultiKillPresentation ~= true
+function FxPlayer:_observe_batch_red_promotion(ev, sourceAttrs, sourceSuppressed)
+  local state = self._localLife
+  if not state.inBatch or ev.suppressMultiKillPresentation ~= true
     or ev.isMutualKill == true or ev.becameRedName ~= true then
     return
   end
   local killerLifeId = to_positive_life(ev.killerLifeId)
   local killServerTime = to_authoritative_time(ev.serverTime)
-  if self._announcer:is_stale_local_evidence(killerLifeId, killServerTime) then
+  if self:_is_stale_local_evidence(killerLifeId, killServerTime) then
     if killerLifeId ~= nil then
-      self._announcer:note_stale_local_life(killerLifeId)
+      self:_note_stale_local_life(killerLifeId)
     end
     return
   end
@@ -1641,8 +1817,60 @@ function FxPlayer:observe_batch_red_promotion(ev, sourceAttrs, sourceSuppressed)
   elseif sourceSuppressed then
     return
   end
-  self._batchRedPromotionActive = true
-  self._batchRedPromotionStreak = (type(ev.killStreak) == "number") and ev.killStreak or nil
+  state.batchPromotionActive = true
+  state.batchPromotionStreak = (type(ev.killStreak) == "number") and ev.killStreak or nil
+end
+
+function FxPlayer:_ingress_player_attrs(uid, localId, read_player_attrs)
+  if read_player_attrs ~= nil then
+    return read_player_attrs(uid, localId)
+  end
+  return self:_get_player_attrs(uid)
+end
+
+function FxPlayer:_ingest_fx_event(ev, localId, now, on_accepted, read_player_attrs)
+  if type(ev) ~= "table" or not ev.type then
+    return
+  end
+  local t = now or self:_get_now() or 0.0
+  self:_observe_local_event_staleness(ev)
+  local uid = cue_target(ev)
+  local attrs = self:_ingress_player_attrs(uid, localId, read_player_attrs)
+  if not self._eventGate.record(ev, t, attrs) then
+    if ev.type == "player_kill" and ev.killerId == localId and ev.becameRedName == true then
+      -- 仍拒绝旧目标表现，仅保留同批有效来源的晋升配对信息。
+      self:_observe_batch_red_promotion(ev, self:_ingress_player_attrs(ev.killerId, localId, read_player_attrs))
+    end
+    return
+  end
+  local flags = self._eventGate.resolve_state_flags(uid, attrs, t, self._flagScratch)
+  if is_cue_blocked(ev.type, flags) then
+    return
+  end
+  local srcUid = cue_source(ev)
+  local srcAttrs = self:_ingress_player_attrs(srcUid, localId, read_player_attrs)
+  local sourceSuppressed = self._eventGate.is_source_stale(ev, srcAttrs)
+  self:handle_event(ev, t, true, sourceSuppressed)
+  if on_accepted ~= nil then
+    on_accepted(ev, localId, t, sourceSuppressed)
+  end
+end
+
+function FxPlayer:ingest_fx_batch(events, now, on_accepted, read_player_attrs)
+  self:_begin_fx_batch(events)
+  local ok, err = pcall(function()
+    if type(events) ~= "table" then
+      return
+    end
+    local localId = self:_get_local_id()
+    for i = 1, #events do
+      self:_ingest_fx_event(events[i], localId, now, on_accepted, read_player_attrs)
+    end
+  end)
+  self:_end_fx_batch()
+  if not ok then
+    error(err, 0)
+  end
 end
 
 function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
@@ -1658,7 +1886,7 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
   end
   now = now or self:_get_now()
   if allowed == nil then
-    self:observe_local_event_staleness(ev)
+    self:_observe_local_event_staleness(ev)
     local uid = cue_target(ev)
     local attrs = uid ~= nil and self:_get_player_attrs(uid) or nil
     if self._ownsEventGate and not self._eventGate.record(ev, now, attrs) then
@@ -1682,12 +1910,12 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
     if localId ~= nil and ev.userId == localId then
       local respawnLifeId = to_positive_life(ev.lifeId)
       local respawnServerTime = to_authoritative_time(ev.serverTime)
-      if respawnLifeId ~= nil and self._announcer:is_stale_local_evidence(respawnLifeId, respawnServerTime) then
-        self._announcer:note_stale_local_life(respawnLifeId)
+      if respawnLifeId ~= nil and self:_is_stale_local_evidence(respawnLifeId, respawnServerTime) then
+        self:_note_stale_local_life(respawnLifeId)
         return
       end
       local syncMode = respawnLifeId ~= nil and "respawn_numbered" or "respawn_lifeless"
-      self:_sync_announcer_life(now, syncMode, nil, respawnServerTime)
+      self:_sync_local_life_state(now, syncMode, nil, respawnServerTime)
     end
     return
   end
@@ -1744,11 +1972,11 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
       if localId ~= nil and ev.killerId == localId and not sourceSuppressed then
         local killerLifeId = to_positive_life(ev.killerLifeId)
         local killServerTime = to_authoritative_time(ev.serverTime)
-        local staleKillerEvidence = self._announcer:is_stale_local_evidence(killerLifeId, killServerTime)
+        local staleKillerEvidence = self:_is_stale_local_evidence(killerLifeId, killServerTime)
         if staleKillerEvidence and killerLifeId ~= nil then
-          self._announcer:note_stale_local_life(killerLifeId)
+          self:_note_stale_local_life(killerLifeId)
         end
-        self:_sync_announcer_life(now)
+        self:_sync_local_life_state(now)
         local x, y, z = self:_resolve_self_pos(ev, ev.victimId, SPAWN_DEFAULT_Y)
         if x ~= nil then
           self:_play_local_effect(effectId, x, y, z, cfg.duration, now)
@@ -1756,20 +1984,27 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
         local count = floor(tonumber(ev.multiKillCount) or 1)
         local playMultiKill = count >= 2 and not ev.suppressMultiKillPresentation and ev.isMutualKill ~= true
         if playMultiKill then
-          if not staleKillerEvidence and not self._announcer:is_stale_local_evidence(killerLifeId, killServerTime) then
+          if not staleKillerEvidence and not self:_is_stale_local_evidence(killerLifeId, killServerTime) then
             local killStreak = ev.killStreak
             local becameRedName = ev.becameRedName
-            if self._inEventBatch and self._batchRedPromotionActive and becameRedName ~= true then
-              killStreak = self._batchRedPromotionStreak
+            local state = self._localLife
+            if state.inBatch and state.batchPromotionActive and becameRedName ~= true then
+              killStreak = state.batchPromotionStreak
               becameRedName = true
-              self._batchRedPromotionActive = false
-              self._batchRedPromotionStreak = nil
+              state.batchPromotionActive = false
+              state.batchPromotionStreak = nil
             end
-            self._announcer:enqueue_multi_kill(count, cfg, now, localId, killStreak, becameRedName)
+            local pairedRedEnter = self._announcer:resolve_red_enter_pairing(
+              localId, now, becameRedName, killStreak
+            )
+            self._announcer:enqueue_multi_kill(count, cfg, now, localId, killStreak, becameRedName, {
+              lifeEpoch = state.epoch,
+              pairedRedEnter = pairedRedEnter,
+            })
           end
         else
           if not staleKillerEvidence then
-            self:observe_batch_red_promotion(ev, nil, sourceSuppressed)
+            self:_observe_batch_red_promotion(ev, nil, sourceSuppressed)
           end
           if ev.isMutualKill == true or not ev.suppressMultiKillPresentation then
             self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, nil, now)
@@ -1790,22 +2025,25 @@ function FxPlayer:handle_event(ev, now, allowed, sourceSuppressed)
     if localId ~= nil and ev.victimId == localId then
       local deathLifeId = to_positive_life(ev.lifeId)
       local deathServerTime = to_authoritative_time(ev.serverTime)
-      if self._announcer:is_stale_local_evidence(deathLifeId, deathServerTime) then
+      if self:_is_stale_local_evidence(deathLifeId, deathServerTime) then
         if deathLifeId ~= nil then
-          self._announcer:note_stale_local_life(deathLifeId)
+          self:_note_stale_local_life(deathLifeId)
         end
       else
-        self._batchRedPromotionActive = false
-        self._batchRedPromotionStreak = nil
-        self._announcer:on_local_death(now, deathLifeId, deathServerTime)
+        local state = self._localLife
+        state.batchPromotionActive = false
+        state.batchPromotionStreak = nil
+        self:_on_local_death(now, deathLifeId, deathServerTime)
       end
     end
     return
   end
 
   if kind == "red_name_enter" or kind == "red_name_shutdown" then
-    local _, _, staleLocalOrigin = self:_sync_announcer_life(now, nil, kind == "red_name_enter" and ev or nil)
-    self._announcer:enqueue_room(kind, ev, now, staleLocalOrigin)
+    local _, _, staleLocalOrigin = self:_sync_local_life_state(now, nil, kind == "red_name_enter" and ev or nil)
+    local state = self._localLife
+    local lifeEpoch = staleLocalOrigin and (state.epoch - 1) or state.epoch
+    self._announcer:enqueue_room(kind, ev, now, lifeEpoch)
   end
 end
 
@@ -1866,11 +2104,7 @@ function FxPlayer:destroy()
   self.lastTraumaTime = nil
   self.lastShakeTriggerAt = -1e9
   self.lastShakeKind = nil
-  self._inEventBatch = false
-  self._batchEvents = nil
-  self._batchScanFrom = 1
-  self._batchRedPromotionActive = false
-  self._batchRedPromotionStreak = nil
+  self._localLife = new_local_life_state()
   if self._ownsEventGate then
     self._eventGate = new_event_gate()
   end

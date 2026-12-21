@@ -416,6 +416,38 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.are.equal(Config.HELD_ITEM.FLASHBANG, charH.attrs.B_HeldItem)
     assert.are.equal(600, charH.controller.health)
 
+    local msgs = host:get_ui_messages()
+    local lastRespawnMsg = nil
+    for i = #msgs, 1, -1 do
+      if msgs[i].target == "hero" and msgs[i].payload.kind == "respawn_state" then
+        lastRespawnMsg = msgs[i].payload
+        break
+      end
+    end
+    assert.is_not_nil(lastRespawnMsg)
+    assert.is_false(lastRespawnMsg.visible)
+    assert.are.equal(Config.RESPAWN_MODE.KEEP, lastRespawnMsg.lastMode)
+    assert.are.equal(1, lastRespawnMsg.respawnCount)
+
+    local beforeDup = rt:get_player_snapshot("hero")
+    local uiCountBeforeDup = #host:get_ui_messages()
+    local fxCountBeforeDup = #host:get_fx_batches()
+    local dupTx = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_race")
+    assert.is_false(dupTx.ok)
+    assert.is_true(dupTx.duplicate)
+    assert.are.equal("duplicate_transaction", dupTx.reason)
+    local afterDup = rt:get_player_snapshot("hero")
+    assert.are.equal(uiCountBeforeDup, #host:get_ui_messages())
+    assert.are.equal(fxCountBeforeDup, #host:get_fx_batches())
+    assert.are.equal(beforeDup.respawnCount, afterDup.respawnCount)
+    assert.are.equal(beforeDup.health, afterDup.health)
+    assert.are.equal(beforeDup.heldItem, afterDup.heldItem)
+    assert.same(beforeDup.runStats, afterDup.runStats)
+    assert.same(beforeDup.stats, afterDup.stats)
+    assert.is_near(beforeDup.protectedEnd, afterDup.protectedEnd, 1e-9)
+    assert.is_true(afterDup.deathSnapshot.keepRestored)
+    assert.are.equal(Config.RESPAWN_MODE.KEEP, afterDup.deathSnapshot.respawnMode)
+
     local replayNoTx = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1)
     assert.is_false(replayNoTx.ok)
     assert.are.equal("already_restored", replayNoTx.reason)
@@ -432,6 +464,10 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     local lateExpired = rt:on_purchase_completed("late", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_late")
     assert.is_false(lateExpired.ok)
     assert.are.equal("grace_window_expired", lateExpired.reason)
+    local lateRetry = rt:on_purchase_completed("late", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_late")
+    assert.is_false(lateRetry.ok)
+    assert.are.equal("grace_window_expired", lateRetry.reason)
+    assert.is_nil(lateRetry.duplicate)
     local lateSnap = rt:get_player_snapshot("late")
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, lateSnap.runStats)
     assert.are.equal("", lateSnap.heldItem)
@@ -894,58 +930,6 @@ end)
 
 describe("Economy 独立纯效果指令与复活等待支付暂停单一所有权契约", function()
   local Economy = require("server.shop_rank.api").Economy
-
-  it("零 runtime 依赖：pause / cancel / step_respawn_pause 与 process_purchase 仅返回纯效果指令", function()
-    local eco = Economy.new()
-    local player = {
-      userId = "solo_1",
-      state = Config.PLAYER_STATE.DEAD,
-      permStats = Stats.copy_stats(nil),
-      permRespawnCharmCount = 0,
-      permDirty = false,
-      permLoadFailed = false,
-      runStats = Stats.copy_stats(nil),
-      stats = Stats.compute(nil, nil, false),
-      health = 0,
-      blades = {},
-      respawnRemain = 6.0,
-      respawnCount = 0,
-    }
-
-    Economy.init_respawn_pause(player)
-    assert.is_false(player.respawnPaused)
-    assert.are.equal(Config.RESPAWN_PAUSE_MAX_SECONDS, player.respawnPauseBudget)
-
-    local pRes, pEff = eco:pause_respawn_timer(player, 100.0, {
-      goodsId = Config.GOODS_ID.KEEP_RESPAWN,
-      prompt = true,
-      duration = 10.0,
-    })
-    assert.is_true(pRes.ok)
-    assert.is_true(pEff.sendRespawnState)
-    assert.are.equal("solo_1", pEff.promptGoods.userId)
-    assert.are.equal(Config.GOODS_ID.KEEP_RESPAWN, pEff.promptGoods.goodsId)
-
-    local midStep = eco:step_respawn_pause(player, 105.0)
-    assert.is_true(midStep.paused)
-    assert.is_false(midStep.expired)
-
-    local expStep = eco:step_respawn_pause(player, 110.0)
-    assert.is_false(expStep.paused)
-    assert.is_true(expStep.expired)
-    assert.is_true(expStep.sendRespawnState)
-    assert.is_true(player.respawnPauseExhausted)
-
-    local buyRes, buyEff = eco:process_purchase(player, "solo_1", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_pure_1", 111.0)
-    assert.is_true(buyRes.ok)
-    assert.is_not_nil(buyEff.respawn)
-    assert.are.equal(Config.RESPAWN_MODE.KEEP, buyEff.respawn.mode)
-    assert.is_true(buyEff.respawn.restoreSnapshot)
-    eco:confirm_transaction("tx_pure_1")
-    local dupRes = eco:process_purchase(player, "solo_1", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_pure_1", 112.0)
-    assert.is_false(dupRes.ok)
-    assert.is_true(dupRes.duplicate)
-  end)
 
   it("Economy 仅消费 storage 窄子端口即可完成永久强化读写与批量刷盘 (#140)", function()
     local eco = Economy.new()

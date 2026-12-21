@@ -133,6 +133,7 @@ function UiHudView:Init(ctx)
     layout         = layout,
     localUserId    = ctx.localUserId,
     projectWorldToUi = ctx.projectWorldToUi,
+    hasWorldProjection = ctx.hasWorldProjection,
     juiceHostNodes = self._survival:get_juice_nodes(),
     showTipsFn     = function(msg, dur)
       if self.ctx and self.ctx.showTipsFn then

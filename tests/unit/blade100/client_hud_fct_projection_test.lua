@@ -98,6 +98,7 @@ describe("Issue #185 客户端引导投影透传：本地刀阵命中敌人伤�
       local_pos = { x = 0.0, y = 2.0, z = 0.0 },
       local_char_attrs = { B_State = 1, B_Mask = 15 },
     })
+    assert.is_false(adapter.world.has_world_projection())
     local renderer = ClientInit.start({ env = fx.env, isStudio = false, clientHost = adapter, fxHost = adapter })
     local hudView = renderer.views.hud
     assert.is_not_nil(hudView)
@@ -114,6 +115,7 @@ describe("Issue #185 客户端引导投影透传：本地刀阵命中敌人伤�
     adapter:set_project_world_to_ui_fn(function(x, y, _z)
       return 111.0 + x, 222.0 + y, 3.0, true
     end)
+    assert.is_true(adapter.world.has_world_projection())
     hudView:PushFxEvent({
       type = "player_hit", attackerId = "p1", victimId = "e2",
       damage = 12, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,

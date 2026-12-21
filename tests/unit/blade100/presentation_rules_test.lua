@@ -86,23 +86,23 @@ describe("PresentationRules 单一事实源（全通道、菲涅尔级联层、�
     assert.are.equal("base", layers[7].layer)
 
     -- Layer 1: dead 压制所有状态与受击闪白
-    assert.are.equal("none", Protocol.resolve_fresnel_mode(true, true, true, true, true, true, true, true, true))
+    assert.are.equal("none", PresentationRules.resolve_fresnel_from_booleans(true, true, true, true, true, true, true, true, true))
     -- Layer 2: invulnerable / protected 严格高于 Layer 3 hit_flash
-    assert.are.equal("shield", Protocol.resolve_fresnel_mode(true, true, true, true, true, true, true, true, false))
-    assert.are.equal("protected", Protocol.resolve_fresnel_mode(true, false, true, true, true, true, true, true, false))
+    assert.are.equal("shield", PresentationRules.resolve_fresnel_from_booleans(true, true, true, true, true, true, true, true, false))
+    assert.are.equal("protected", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, true, true, true, false))
     -- Layer 3: hit_flash 覆写 stun / slow / speed_boost / red_name / leader
-    assert.are.equal("hit_flash", Protocol.resolve_fresnel_mode(true, false, true, true, true, false, true, true, false))
-    assert.are.equal("hit_flash", Protocol.resolve_fresnel_mode(true, false, false, true, true, false, true, true, false))
-    assert.are.equal("hit_flash", Protocol.resolve_fresnel_mode(true, false, false, false, true, false, true, true, false))
-    assert.are.equal("hit_flash", Protocol.resolve_fresnel_mode(true, false, false, false, true, false, false, true, false))
-    assert.are.equal("hit_flash", Protocol.resolve_fresnel_mode(true, false, false, false, false, false, false, true, false))
+    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, false, true, true, false))
+    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, false, true, true, false, true, true, false))
+    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, true, true, false))
+    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, false, true, false))
+    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, false, false, false, true, false))
     -- Layer 4-7: 无闪白时按级联裁决
-    assert.are.equal("stun", Protocol.resolve_fresnel_mode(true, false, true, true, true, false, true, false, false))
-    assert.are.equal("slow", Protocol.resolve_fresnel_mode(true, false, false, true, true, false, true, false, false))
-    assert.are.equal("speed_boost", Protocol.resolve_fresnel_mode(true, false, false, false, true, false, true, false, false))
-    assert.are.equal("red_name", Protocol.resolve_fresnel_mode(true, false, false, false, true, false, false, false, false))
-    assert.are.equal("leader", Protocol.resolve_fresnel_mode(true, false, false, false, false, false, false, false, false))
-    assert.are.equal("none", Protocol.resolve_fresnel_mode(false, false, false, false, false, false, false, false, false))
+    assert.are.equal("stun", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, false, true, false, false))
+    assert.are.equal("slow", PresentationRules.resolve_fresnel_from_booleans(true, false, false, true, true, false, true, false, false))
+    assert.are.equal("speed_boost", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, true, false, false))
+    assert.are.equal("red_name", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, false, false, false))
+    assert.are.equal("leader", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, false, false, false, false, false))
+    assert.are.equal("none", PresentationRules.resolve_fresnel_from_booleans(false, false, false, false, false, false, false, false, false))
 
     assert.is_true(PresentationRules.does_cue_override("hit_flash", "stun"))
     assert.is_true(PresentationRules.does_cue_override("hit_flash", "slow"))

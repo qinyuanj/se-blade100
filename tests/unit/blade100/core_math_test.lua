@@ -1,6 +1,9 @@
 local stats = require("common.kernel.api").Stats
 local geometry = require("common.kernel.api").Geometry
 local protocol = require("common.protocol.api").Protocol
+local PresentationRules = require("common.protocol.api").PresentationRules
+local BladeRenderer = require("client.world_fx.api").BladeRenderer
+local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
 describe("blade100 stats (R-001)", function()
   it("无加成时产出规格规定的 1.2 初始属性", function()
@@ -100,6 +103,7 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
   end)
 
   it("均匀槽位与 21 位掩码在碎刀时保留缺口不重排且无越界", function()
+    local Config = require("common.kernel.api").Config
     assert.are.equal(3, geometry.full_mask(2))
     assert.are.equal(7, geometry.full_mask(3))
     assert.are.equal(255, geometry.full_mask(8))
@@ -118,35 +122,123 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_near(0.5 + 2 * math.pi / 3, geometry.slot_angle(base, 1, 3), 1e-9)
     assert.is_near(0.5 + 4 * math.pi / 3, geometry.slot_angle(base, 2, 3), 1e-9)
 
-    local full21 = protocol.build_render_blades({
-      B_State = "Alive",
-      B_AnchorTime = 0.0,
-      B_AnchorTheta = 0.0,
-      B_Omega = math.rad(360),
-      B_Count = 21,
-      B_Len = 12.0,
-      B_Level = 20,
-      B_Mask = 2097151,
-    }, 0.0, 0.0, 2.0, 0.0)
+    local function render_blade_units(snapshots, now)
+      local adapter = MemoryWorldFxAdapter.new({
+        start_time = now or 0.0,
+        snapshots = snapshots,
+      })
+      local renderer = BladeRenderer.new(adapter)
+      renderer:on_frame()
+      local byUser = {}
+      for _, unit in ipairs(adapter:get_visible_blades()) do
+        local list = byUser[unit.userId]
+        if not list then
+          list = {}
+          byUser[unit.userId] = list
+        end
+        list[#list + 1] = {
+          slot = unit.slot,
+          rootX = unit.rootX,
+          rootY = unit.rootY,
+          rootZ = unit.rootZ,
+          midX = unit.midX,
+          midY = unit.midY,
+          midZ = unit.midZ,
+          outX = unit.outX,
+          outZ = unit.outZ,
+          theta = unit.theta,
+          length = unit.length,
+          thicknessScale = unit.thicknessScale,
+          r = unit.color.r,
+          g = unit.color.g,
+          b = unit.color.b,
+        }
+      end
+      adapter.destroy()
+      for _, list in pairs(byUser) do
+        table.sort(list, function(a, b) return a.slot < b.slot end)
+      end
+      return byUser
+    end
+
+    local function blade_snapshot(uid, x, z, overrides)
+      local attrs = {
+        B_State = Config.PLAYER_STATE.ALIVE,
+        B_AnchorTime = 0.0,
+        B_AnchorTheta = 0.0,
+        B_Omega = 0.0,
+        B_Count = 1,
+        B_Len = 2.5,
+        B_Level = 1,
+        B_Mask = 1,
+      }
+      if overrides then
+        for k, v in pairs(overrides) do
+          attrs[k] = v
+        end
+      end
+      return { userId = uid, x = x, y = 2.0, z = z, attrs = attrs }
+    end
+
+    local full21 = render_blade_units({
+      blade_snapshot("full21", 0.0, 0.0, {
+        B_Omega = math.rad(360),
+        B_Count = 21,
+        B_Len = 12.0,
+        B_Level = 20,
+        B_Mask = 2097151,
+      }),
+    }, 0.0).full21
     assert.are.equal(21, #full21)
     assert.are.equal(0, full21[1].slot)
     assert.are.equal(20, full21[21].slot)
-    assert.are.equal(4, full21[21].tier)
-    assert.are.equal(1, protocol.blade_visual_spec(5).tier)
-    assert.are.equal(2, protocol.blade_visual_spec(6).tier)
-    assert.are.equal(3, protocol.blade_visual_spec(11).tier)
-    assert.are.equal(4, protocol.blade_visual_spec(16).tier)
+    for i = 1, 21 do
+      local unit = full21[i]
+      local theta = geometry.slot_angle(0.0, i - 1, 21)
+      assert.are.equal(i - 1, unit.slot)
+      assert.is_near(theta, unit.theta, 1e-6)
+      assert.is_near(math.cos(theta) * 0.6, unit.rootX, 1e-6)
+      assert.is_near(math.sin(theta) * 0.6, unit.rootZ, 1e-6)
+      assert.is_near(math.cos(theta) * 12.6, unit.outX, 1e-6)
+      assert.is_near(math.sin(theta) * 12.6, unit.outZ, 1e-6)
+      assert.is_near(3.0, unit.rootY, 1e-6)
+      assert.is_near(3.0, unit.midY, 1e-6)
+      assert.are.equal(12.0, unit.length)
+      assert.are.equal(255, unit.r)
+      assert.are.equal(80, unit.g)
+      assert.are.equal(80, unit.b)
+      assert.are.equal(1.50, unit.thicknessScale)
+    end
 
-    local blades = protocol.build_render_blades({
-      B_State = "Alive",
-      B_AnchorTime = 0.0,
-      B_AnchorTheta = 0.0,
-      B_Omega = math.rad(90),
-      B_Count = 3,
-      B_Len = 3.0,
-      B_Level = 1,
-      B_Mask = 5,
-    }, 0.0, 10.0, 2.0, -5.0)
+    local tierUnits = render_blade_units({
+      blade_snapshot("lv5", 0.0, 0.0, { B_Level = 5 }),
+      blade_snapshot("lv6", 0.0, 0.0, { B_Level = 6 }),
+      blade_snapshot("lv11", 0.0, 0.0, { B_Level = 11 }),
+      blade_snapshot("lv16", 0.0, 0.0, { B_Level = 16 }),
+    }, 0.0)
+    local expectedTiers = {
+      lv5 = { 220, 235, 255, 1.00 },
+      lv6 = { 70, 180, 255, 1.15 },
+      lv11 = { 190, 90, 255, 1.30 },
+      lv16 = { 255, 80, 80, 1.50 },
+    }
+    for uid, exp in pairs(expectedTiers) do
+      local unit = tierUnits[uid][1]
+      assert.are.equal(exp[1], unit.r)
+      assert.are.equal(exp[2], unit.g)
+      assert.are.equal(exp[3], unit.b)
+      assert.are.equal(exp[4], unit.thicknessScale)
+    end
+
+    local blades = render_blade_units({
+      blade_snapshot("broken", 10.0, -5.0, {
+        B_Omega = math.rad(90),
+        B_Count = 3,
+        B_Len = 3.0,
+        B_Level = 1,
+        B_Mask = 5,
+      }),
+    }, 0.0).broken
 
     assert.are.equal(2, #blades)
     assert.are.equal(0, blades[1].slot)
@@ -154,6 +246,41 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_near(10.0 + 2.1, blades[1].midX, 1e-6)
     assert.is_near(3.0, blades[1].midY, 1e-6)
     assert.is_near(-5.0, blades[1].midZ, 1e-6)
+    assert.is_near(10.6, blades[1].rootX, 1e-6)
+    assert.is_near(-5.0, blades[1].rootZ, 1e-6)
+    assert.is_near(13.6, blades[1].outX, 1e-6)
+    assert.is_near(-5.0, blades[1].outZ, 1e-6)
+
+    local theta2 = geometry.slot_angle(0.0, 2, 3)
+    local dirX2 = math.cos(theta2)
+    local dirZ2 = math.sin(theta2)
+    assert.is_near(theta2, blades[2].theta, 1e-6)
+    assert.is_near(10.0 + dirX2 * 0.6, blades[2].rootX, 1e-6)
+    assert.is_near(-5.0 + dirZ2 * 0.6, blades[2].rootZ, 1e-6)
+    assert.is_near(10.0 + dirX2 * 2.1, blades[2].midX, 1e-6)
+    assert.is_near(-5.0 + dirZ2 * 2.1, blades[2].midZ, 1e-6)
+    assert.is_near(10.0 + dirX2 * 3.6, blades[2].outX, 1e-6)
+    assert.is_near(-5.0 + dirZ2 * 3.6, blades[2].outZ, 1e-6)
+    assert.is_true(blades[2].outX ~= blades[2].rootX or blades[2].outZ ~= blades[2].rootZ)
+  end)
+
+  it("Geometry.blade_ring_pose 按相位锚点计算初始方向与步进旋转并覆盖任意数量回退", function()
+    local now = 3.0
+    local anchorTime = 1.0
+    local anchorTheta = 0.5
+    local omega = math.rad(90)
+    local baseTheta = (anchorTheta + omega * (now - anchorTime)) % (2 * math.pi)
+    local dirX, dirZ, stepCos, stepSin = geometry.blade_ring_pose(anchorTheta, anchorTime, omega, now, 21)
+    assert.is_near(math.cos(baseTheta), dirX, 1e-9)
+    assert.is_near(math.sin(baseTheta), dirZ, 1e-9)
+    assert.is_near(math.cos(2 * math.pi / 21), stepCos, 1e-9)
+    assert.is_near(math.sin(2 * math.pi / 21), stepSin, 1e-9)
+
+    local fx, fz, fallbackCos, fallbackSin = geometry.blade_ring_pose(0.0, 0.0, 0.0, 0.0, 30)
+    assert.is_near(1.0, fx, 1e-9)
+    assert.is_near(0.0, fz, 1e-9)
+    assert.is_near(math.cos(2 * math.pi / 30), fallbackCos, 1e-9)
+    assert.is_near(math.sin(2 * math.pi / 30), fallbackSin, 1e-9)
   end)
 
   it("刀段几何精确从 bodyRadius 到 bodyRadius + bladeLength", function()
@@ -203,7 +330,7 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_near(3.0, dbz, 1e-9)
   end)
 
-  it("Protocol.resolve_fresnel_mode 按 shield > protected > stun > slow > speed_boost > red_name > leader > none 裁决，且保护/减速/加速菲涅尔具备独立配色", function()
+  it("PresentationRules.resolve_fresnel_from_booleans 按 shield > protected > stun > slow > speed_boost > red_name > leader > none 裁决，且保护/减速/加速菲涅尔具备独立配色", function()
     local Config = require("common.kernel.api").Config
     local VisualAssets = require("client.ui_kit.api").VisualAssets
     assert.are.equal(5.0, Config.SPAWN_PROTECTED_DURATION)
@@ -211,16 +338,16 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.are.equal("B_ProtectedEnd", Config.ATTRS.PROTECTED_END)
     assert.are.equal("B_SpeedBoostEnd", Config.ATTRS.SPEED_BOOST_END)
 
-    assert.are.equal("shield", protocol.resolve_fresnel_mode(true, true, true, true, true, true, true))
-    assert.are.equal("protected", protocol.resolve_fresnel_mode(true, false, true, true, true, true, true))
-    assert.are.equal("stun", protocol.resolve_fresnel_mode(true, false, true, true, true, false, true))
-    assert.are.equal("stun", protocol.resolve_fresnel_mode(true, false, true, true, true))
-    assert.are.equal("slow", protocol.resolve_fresnel_mode(true, false, false, true, true, false, true))
-    assert.are.equal("speed_boost", protocol.resolve_fresnel_mode(true, false, false, false, true, false, true))
-    assert.are.equal("red_name", protocol.resolve_fresnel_mode(true, false, false, false, true, false, false))
-    assert.are.equal("leader", protocol.resolve_fresnel_mode(true, false, false, false, false, false, false))
-    assert.are.equal("red_name", protocol.resolve_fresnel_mode(false, false, false, false, true))
-    assert.are.equal("none", protocol.resolve_fresnel_mode(false, false, false, false, false, false, false))
+    assert.are.equal("shield", PresentationRules.resolve_fresnel_from_booleans(true, true, true, true, true, true, true))
+    assert.are.equal("protected", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, true, true))
+    assert.are.equal("stun", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, false, true))
+    assert.are.equal("stun", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true))
+    assert.are.equal("slow", PresentationRules.resolve_fresnel_from_booleans(true, false, false, true, true, false, true))
+    assert.are.equal("speed_boost", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, true))
+    assert.are.equal("red_name", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, false))
+    assert.are.equal("leader", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, false, false, false))
+    assert.are.equal("red_name", PresentationRules.resolve_fresnel_from_booleans(false, false, false, false, true))
+    assert.are.equal("none", PresentationRules.resolve_fresnel_from_booleans(false, false, false, false, false, false, false))
 
     local shieldSpec = protocol.fresnel_spec("shield")
     local protectedSpec = protocol.fresnel_spec("protected")
@@ -245,7 +372,7 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_not_nil(Config.ICE_RARE_EFFECT_ID)
   end)
 
-  it("跨端协议 Seam：pack_player_attrs/is_speed_boost_active、normalize_pre_death_stats 排除加速干扰、6 种道具 GM 校验与 FX/排行榜统一构造", function()
+  it("跨端协议 Seam：pack_player_attrs/extract_state_flags、normalize_pre_death_stats 排除加速干扰、6 种道具 GM 校验与 FX/排行榜统一构造", function()
     local Config = require("common.kernel.api").Config
     local GmProtocol = require("common.protocol.api").GmProtocol
     local Stats = require("common.kernel.api").Stats
@@ -270,11 +397,14 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     local attrs = protocol.pack_player_attrs(pState)
     assert.is_near(13.5, attrs[Config.ATTRS.PROTECTED_END], 1e-6)
     assert.is_near(18.0, attrs[Config.ATTRS.SPEED_BOOST_END], 1e-6)
-    assert.is_true(protocol.is_protected_active(attrs, 10.0))
-    assert.is_false(protocol.is_protected_active(attrs, 13.5))
-    assert.is_true(protocol.is_speed_boost_active(attrs, 10.0))
-    assert.is_false(protocol.is_speed_boost_active(attrs, 18.0))
-    assert.is_false(protocol.is_invulnerable_active(attrs, 10.0))
+    local flagsAt10 = PresentationRules.extract_state_flags(attrs, 10.0)
+    assert.is_true(flagsAt10.protected)
+    assert.is_true(flagsAt10.speed_boost)
+    assert.is_false(flagsAt10.invulnerable)
+    local flagsAt135 = PresentationRules.extract_state_flags(attrs, 13.5)
+    assert.is_false(flagsAt135.protected)
+    local flagsAt18 = PresentationRules.extract_state_flags(attrs, 18.0)
+    assert.is_false(flagsAt18.speed_boost)
 
     local hudPayload = protocol.build_hud_payload(pState, 10.0)
     assert.are.same(run, hudPayload.runStats)

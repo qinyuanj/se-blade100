@@ -1315,6 +1315,8 @@ function WorldPort.create(ctx)
     return uiProjector:project(x, y, z)
   end
 
+  function world.has_world_projection() return true end
+
   function world.get_leader_view_params(leaderInfo)
     if not leaderInfo then
       return nil

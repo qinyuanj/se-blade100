@@ -710,6 +710,79 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     assert.are.equal(AiConfig.INTENT.ENGAGE, rt:get_room_snapshot().ai.bots[bot.userId].currentIntent)
   end)
 
+  it("Runtime 端到端：无敌 Bot 在 tick 内瞬移越过对手时不沿被跳过的路径误判拼刀", function()
+    local host = FakeHost.new({ start_time = 30.0, seed = 6106 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
+
+    rt:on_player_join("real_opp", "Opponent")
+    assert.is_true(rt:on_gm_command("real_opp", { action = "reset_stats" }, true).ok)
+    local bot = rt:spawn_bot({ tier = "elite", archetype = "brawler" })
+
+    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position("real_opp", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.INVULNERABLE_SHIELD, nil)
+    local shieldRes = rt:on_intent(bot.userId, { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    assert.is_true(shieldRes and shieldRes.used)
+    feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.TELEPORT, nil)
+    assert.are.equal(Config.HELD_ITEM.TELEPORT, rt:get_player_snapshot(bot.userId).heldItem)
+    assert.is_true(rt:get_player_snapshot(bot.userId).isInvulnerable)
+
+    -- 推进到刀阵中的刀近似垂直于 X 轴，避免落地后 4m 距离发生真实拼刀干扰断言。
+    for _ = 1, 34 do
+      host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+      host:set_player_position("real_opp", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
+      host:advance(Config.FIXED_DT)
+      rt:on_step(Config.FIXED_DT)
+    end
+    assert.are.equal(Config.HELD_ITEM.TELEPORT, rt:get_player_snapshot(bot.userId).heldItem)
+
+    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position("real_opp", 6.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    local oppBefore = rt:get_player_snapshot("real_opp")
+    local fxMark = #host:get_fx_batches()
+
+    local origApply = rt.botManager._apply_decision
+    local forced = false
+    rt.botManager._apply_decision = function(mgr, uid, player, botSnap, entry, decision, now, playerGrid)
+      if uid == bot.userId and not forced then
+        forced = true
+        decision = decision or {}
+        decision.castItem = true
+        decision.castDirX = 1.0
+        decision.castDirZ = 0.0
+        decision.moveX = 0.0
+        decision.moveZ = 0.0
+        decision.stop = true
+      end
+      return origApply(mgr, uid, player, botSnap, entry, decision, now, playerGrid)
+    end
+    rt.botManager.bots[bot.userId].lastThinkTick = nil
+    host:advance(Config.FIXED_DT)
+    rt:on_step(Config.FIXED_DT)
+    rt.botManager._apply_decision = origApply
+
+    assert.is_true(forced, "expected real bot port to cast teleport mid-tick")
+    assert.are.equal("", rt:get_player_snapshot(bot.userId).heldItem)
+    local bxAfter, _, bzAfter = host.ports.world.get_player_position(bot.userId)
+    assert.is_near(10.0, bxAfter, 1e-6)
+    assert.is_near(-35.0, bzAfter, 1e-6)
+
+    local oppAfter = rt:get_player_snapshot("real_opp")
+    assert.are.equal(oppBefore.health, oppAfter.health)
+    assert.are.same(oppBefore.blades, oppAfter.blades)
+
+    local badFx = {}
+    local batches = host:get_fx_batches()
+    for i = fxMark + 1, #batches do
+      for _, ev in ipairs(batches[i]) do
+        if ev.type == "blade_clash" or ev.type == "blade_break" then
+          badFx[#badFx + 1] = ev.type
+        end
+      end
+    end
+    assert.are.same({}, badFx, "teleport skip path must not emit blade clash/break FX")
+  end)
+
   it("Runtime 端到端：普通 Bot 遇开盾无敌玩家避让逃跑且不空放震撼弹，遇保护玩家不逃跑亦不空放震撼弹", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 6105 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })

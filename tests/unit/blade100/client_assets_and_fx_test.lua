@@ -7378,6 +7378,183 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     ClientInit.Destroy()
   end)
 
+  it("FxPlayer 直接入口 ingest_fx_batch/ingest_hud_state 与 bootstrap 编排等价", function()
+    local function sound_ids_2d(adapter)
+      local ids = {}
+      for _, unit in ipairs(adapter:get_created_sounds_2d()) do
+        ids[#ids + 1] = unit.audioId
+      end
+      return ids
+    end
+
+    local function finish_batch_sounds(adapter, fxPlayer, enterUnit, enterTime, endTime)
+      adapter:set_time(enterTime)
+      fxPlayer:begin_frame(enterTime)
+      enterUnit.Ended:Fire()
+      adapter:set_time(endTime)
+      fxPlayer:begin_frame(endTime)
+      return sound_ids_2d(adapter)
+    end
+
+    -- 1. 已接受目标批次 [E, 受抑制 M5, M6] 直接入口同样输出 {5793, 7533}
+    local adapter1 = MemoryWorldFxAdapter.new({
+      start_time = 1.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      local_char_attrs = {
+        [Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE,
+        [Config.ATTRS.LIFE_ID] = 11,
+      },
+    })
+    local fx1 = FxPlayer.new(adapter1)
+    fx1:begin_frame(1.0)
+    fx1:ingest_fx_batch({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v5", lifeId = 12,
+        multiKillCount = 5, suppressMultiKillPresentation = true, killStreak = 5, becameRedName = true,
+        x = 3, y = 2, z = 0,
+      },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v6", lifeId = 14,
+        multiKillCount = 6, suppressMultiKillPresentation = false, killStreak = 6, becameRedName = false,
+        x = 4, y = 2, z = 0,
+      },
+    }, 1.0)
+    local enter1 = adapter1:get_created_sounds_2d()[1]
+    assert.is_not_nil(enter1)
+    assert.are.equal("official://audio/5793", enter1.audioId)
+    local ids1 = finish_batch_sounds(adapter1, fx1, enter1, 1.10, 1.20)
+    assert.are.same({ "official://audio/5793", "official://audio/7533" }, ids1,
+      "直接 ingest_fx_batch 对已接受目标批次须与 bootstrap 一样剥离同批晋升 M6 的 5793")
+    fx1:destroy()
+
+    -- 2. 目标被拒的旧目标批次仍保留有效本地来源的 5793 配对
+    local adapter2 = MemoryWorldFxAdapter.new({
+      start_time = 1.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      local_char_attrs = {
+        [Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE,
+        [Config.ATTRS.LIFE_ID] = 11,
+      },
+    })
+    local fx2 = FxPlayer.new(adapter2)
+    fx2:begin_frame(1.0)
+    fx2:ingest_fx_batch({
+      { type = "player_respawn", userId = "v5", lifeId = 21, serverTime = 1.0 },
+    }, 1.0)
+    fx2:ingest_fx_batch({
+      { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v5", lifeId = 20,
+        multiKillCount = 5, suppressMultiKillPresentation = true, killStreak = 5, becameRedName = true,
+        serverTime = 1.02, x = 3, y = 2, z = 0,
+      },
+      {
+        type = "player_kill", killerId = "local", killerLifeId = 11, victimId = "v6", lifeId = 30,
+        multiKillCount = 6, suppressMultiKillPresentation = false, killStreak = 6, becameRedName = false,
+        serverTime = 1.02, x = 4, y = 2, z = 0,
+      },
+    }, 1.02)
+    local enter2 = adapter2:get_created_sounds_2d()[1]
+    assert.is_not_nil(enter2)
+    assert.are.equal("official://audio/5793", enter2.audioId)
+    local ids2 = finish_batch_sounds(adapter2, fx2, enter2, 1.10, 1.20)
+    assert.are.same({ "official://audio/5793", "official://audio/7533" }, ids2,
+      "直接入口对被拒旧目标须只读保留有效本地来源的 5793 配对")
+    fx2:destroy()
+
+    -- 3. 无编号复活后迟到旧命受击/阵亡不得取消新待播 M2
+    local adapter3 = MemoryWorldFxAdapter.new({
+      start_time = 1.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      local_char_attrs = {
+        [Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE,
+        [Config.ATTRS.LIFE_ID] = 10,
+      },
+    })
+    local fx3 = FxPlayer.new(adapter3)
+    fx3:begin_frame(1.0)
+    fx3:ingest_fx_batch({
+      { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = 10, serverTime = 1.00, x = 0, y = 2, z = 0 },
+    }, 1.00)
+    fx3:ingest_fx_batch({
+      { type = "player_respawn", userId = "local", serverTime = 1.01 },
+    }, 1.01)
+    fx3:begin_frame(1.02)
+    fx3:ingest_fx_batch({
+      { type = "red_name_shutdown", killerId = "hunter", victimId = "other" },
+    }, 1.02)
+    fx3:begin_frame(1.05)
+    fx3:ingest_fx_batch({
+      { type = "player_kill", killerId = "local", victimId = "v2", multiKillCount = 2, x = 3, y = 2, z = 0 },
+    }, 1.05)
+    fx3:begin_frame(1.07)
+    fx3:ingest_fx_batch({
+      { type = "player_hit", attackerId = "enemy", victimId = "local", lifeId = 10, serverTime = 0.99, damage = 20, x = 0, y = 2, z = 0 },
+      { type = "player_kill", killerId = "enemy", victimId = "local", lifeId = 10, serverTime = 0.99, x = 0, y = 2, z = 0 },
+    }, 1.07)
+    fx3:begin_frame(1.09)
+    local room3 = adapter3:get_created_sounds_2d()[1]
+    assert.are.equal("official://audio/5150", room3.audioId)
+    local beforeM2 = #adapter3:get_created_sounds_2d() + 1
+    room3.Ended:Fire()
+    adapter3:set_time(1.20)
+    fx3:begin_frame(1.20)
+    local m2Played = false
+    for i = beforeM2, #adapter3:get_created_sounds_2d() do
+      if adapter3:get_created_sounds_2d()[i].audioId == "official://audio/7531" then
+        m2Played = true
+      end
+    end
+    assert.is_true(m2Played, "无编号复活后迟到旧命受击/阵亡不得取消新待播 M2")
+    fx3:destroy()
+
+    -- 4. 已接受的无编号 HUD 阵亡后，下一帧前迟到旧受击不得恢复待播 M2
+    local adapter4 = MemoryWorldFxAdapter.new({
+      start_time = 1.0,
+      local_user_id = "local",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+    })
+    local fx4 = FxPlayer.new(adapter4)
+    fx4:begin_frame(1.0)
+    fx4:ingest_fx_batch({
+      { type = "red_name_shutdown", killerId = "hunter", victimId = "other" },
+    }, 1.0)
+    fx4:begin_frame(1.05)
+    fx4:ingest_fx_batch({
+      { type = "player_kill", killerId = "local", victimId = "v2", multiKillCount = 2, x = 3, y = 2, z = 0 },
+    }, 1.05)
+    fx4:ingest_hud_state({
+      kind = "hud_stats",
+      state = Config.PLAYER_STATE.DEAD,
+      serverTime = 1.08,
+      health = 0,
+      maxHealth = 100,
+    }, 1.07, true)
+    fx4:ingest_fx_batch({
+      { type = "player_hit", attackerId = "enemy", victimId = "local", lifeId = 10, serverTime = 0.99, damage = 20, x = 0, y = 2, z = 0 },
+    }, 1.07)
+    fx4:begin_frame(1.09)
+    local room4 = adapter4:get_created_sounds_2d()[1]
+    assert.are.equal("official://audio/5150", room4.audioId)
+    local beforeM2Four = #adapter4:get_created_sounds_2d() + 1
+    room4.Ended:Fire()
+    adapter4:set_time(1.20)
+    fx4:begin_frame(1.20)
+    local m2CountFour = 0
+    for i = beforeM2Four, #adapter4:get_created_sounds_2d() do
+      if adapter4:get_created_sounds_2d()[i].audioId == "official://audio/7531" then
+        m2CountFour = m2CountFour + 1
+      end
+    end
+    assert.are.equal(0, m2CountFour,
+      "已接受无编号 HUD 阵亡后，下一帧前迟到旧受击不得恢复待播 M2")
+    fx4:destroy()
+  end)
+
   it("2D 不可用而受管 3D 与无句柄本地播放均可用时优先受管 3D 并保留高优即时抢占与淡出", function()
     -- 正例：failSound2d=true，3D 与 PlayLocalSound 均可用 -> 优先受管 3D，不选无句柄，且高优终结立即抢占并 60ms 淡出
     local fx = start_multi_kill_client({ failSound2d = true })

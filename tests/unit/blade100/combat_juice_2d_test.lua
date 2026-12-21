@@ -256,7 +256,7 @@ describe("CombatJuice2D", function()
     assert.is_true(nodes.img_hitVignetteRight.Visible)
   end)
 
-  it("未注入投影函数、投影空实现或事件缺少有限世界坐标时回退原有屏幕坐标", function()
+  it("未注入投影函数、投影能力关闭或事件缺少有限世界坐标时回退原有屏幕坐标，投影失败时隐藏", function()
     local layout = { sw = 1920, sh = 1080, scale = 1.0 }
     local ev = {
       type = "player_hit", attackerId = "p1", victimId = "e2",
@@ -270,6 +270,24 @@ describe("CombatJuice2D", function()
     assert.is_near(960.0, nodesNoProjector.fctLabels[1].Position.x, 1e-6)
     assert.is_near(1080.0 * 0.58, nodesNoProjector.fctLabels[1].Position.y, 1e-6)
 
+    local disabledCalls = 0
+    local nodesDisabled = make_minimal_nodes(1)
+    local juiceDisabled = CombatJuice2D.new({
+      nodes = nodesDisabled, layout = layout, localUserId = "p1",
+      projectWorldToUi = function()
+        disabledCalls = disabledCalls + 1
+        return 100.0, 200.0, 3.0, true
+      end,
+      hasWorldProjection = function()
+        return false
+      end,
+    })
+    juiceDisabled:push_fx_event(ev, "p1", 1.0)
+    assert.are.equal(0, disabledCalls)
+    assert.is_true(nodesDisabled.fctLabels[1].Visible)
+    assert.is_near(960.0, nodesDisabled.fctLabels[1].Position.x, 1e-6)
+    assert.is_near(1080.0 * 0.58, nodesDisabled.fctLabels[1].Position.y, 1e-6)
+
     local emptyCalls = 0
     local nodesEmpty = make_minimal_nodes(1)
     local juiceEmpty = CombatJuice2D.new({
@@ -281,9 +299,7 @@ describe("CombatJuice2D", function()
     })
     juiceEmpty:push_fx_event(ev, "p1", 1.0)
     assert.are.equal(1, emptyCalls)
-    assert.is_true(nodesEmpty.fctLabels[1].Visible)
-    assert.is_near(960.0, nodesEmpty.fctLabels[1].Position.x, 1e-6)
-    assert.is_near(1080.0 * 0.58, nodesEmpty.fctLabels[1].Position.y, 1e-6)
+    assert.is_false(nodesEmpty.fctLabels[1].Visible)
 
     local nodesNoCoords = make_minimal_nodes(1)
     local projector, calls = make_projection_recorder(function()

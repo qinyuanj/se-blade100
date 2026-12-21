@@ -334,6 +334,10 @@ function MemoryWorldFxAdapter.new(opts)
     end
   end
 
+  function world.has_world_projection()
+    return projectWorldToUiFn ~= nil
+  end
+
   function visuals.begin_frame()
     visualFrameId = visualFrameId + 1
     debugMarkerUsed = 0

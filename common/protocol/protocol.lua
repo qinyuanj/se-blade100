@@ -1,7 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
-local PresentationRules = require("common.protocol.presentation_rules")
 
 local Protocol = {}
 
@@ -10,25 +9,7 @@ local atan2 = math.atan2 or math.atan
 local cos = math.cos
 local sin = math.sin
 local floor = math.floor
-local TWO_PI = math.pi * 2.0
-local POW2 = {
-  [0] = 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048,
-  4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152,
-}
-local BODY_RADIUS = Config.BODY_RADIUS
-local BASE_BLADE_LENGTH = Config.BASE_BLADE_LENGTH
-local BLADE_HEIGHT_OFFSET = Config.BLADE_HEIGHT_OFFSET
 local BASE_LEVEL = Config.BASE_LEVEL
-local STATE_ALIVE = Config.PLAYER_STATE.ALIVE
-local ATTR_STATE = ATTRS.STATE
-local ATTR_COUNT = ATTRS.COUNT
-local ATTR_MASK = ATTRS.MASK
-local ATTR_LENGTH = ATTRS.LENGTH
-local ATTR_ANCHOR_TIME = ATTRS.ANCHOR_TIME
-local ATTR_ANCHOR_THETA = ATTRS.ANCHOR_THETA
-local ATTR_OMEGA = ATTRS.OMEGA
-local ATTR_LEVEL = ATTRS.LEVEL
-local ATTR_BODY_RADIUS = ATTRS.BODY_RADIUS
 
 local function make_readonly_table(target)
   return setmetatable({}, {
@@ -65,18 +46,6 @@ do
   BLADE_VISUAL_BY_LEVEL = make_readonly_table(BLADE_VISUAL_BY_LEVEL)
 end
 
-local STEP_COS = {}
-local STEP_SIN = {}
-local STEP_ANGLE = {}
-for c = 1, Config.MAX_BLADE_COUNT do
-  local step = TWO_PI / c
-  STEP_ANGLE[c] = step
-  STEP_COS[c] = cos(step)
-  STEP_SIN[c] = sin(step)
-end
-
-Protocol.STEP_COS = STEP_COS
-Protocol.STEP_SIN = STEP_SIN
 Protocol.BLADE_VISUAL_BY_LEVEL = BLADE_VISUAL_BY_LEVEL
 
 function Protocol.pack_player_attrs(playerState)
@@ -109,34 +78,6 @@ function Protocol.pack_player_attrs(playerState)
   }
 end
 
-local function is_attr_time_active(attrs, key, now)
-  if not attrs then
-    return false
-  end
-  local endTime = attrs[key] or 0.0
-  return endTime > now
-end
-
-function Protocol.is_invulnerable_active(attrs, now)
-  return is_attr_time_active(attrs, ATTRS.INVULNERABLE_END, now)
-end
-
-function Protocol.is_protected_active(attrs, now)
-  return is_attr_time_active(attrs, ATTRS.PROTECTED_END, now)
-end
-
-function Protocol.is_stun_active(attrs, now)
-  return is_attr_time_active(attrs, ATTRS.STUN_END, now)
-end
-
-function Protocol.is_slow_active(attrs, now)
-  return is_attr_time_active(attrs, ATTRS.SLOW_END, now)
-end
-
-function Protocol.is_speed_boost_active(attrs, now)
-  return is_attr_time_active(attrs, ATTRS.SPEED_BOOST_END, now)
-end
-
 local FRESNEL_MODE_MAP = {
   shield = Config.FRESNEL_SHIELD,
   protected = Config.FRESNEL_PROTECTED,
@@ -150,14 +91,6 @@ local FRESNEL_MODE_MAP = {
 
 local SLOW_FRESNEL_MIN_SCALE = 0.72
 local SLOW_FRESNEL_MIN_INTENSITY = 40
-
-function Protocol.resolve_fresnel_mode(
-  isLeader, isInvulnerable, isStunned, isSlowed, isRedName, isProtected, isSpeedBoosted, isHitFlashActive, isDead
-)
-  return PresentationRules.resolve_fresnel_from_booleans(
-    isLeader, isInvulnerable, isStunned, isSlowed, isRedName, isProtected, isSpeedBoosted, isHitFlashActive, isDead
-  )
-end
 
 function Protocol.fresnel_spec(mode)
   local cfg = FRESNEL_MODE_MAP[mode] or Config.FRESNEL_NONE
@@ -198,171 +131,6 @@ function Protocol.blade_visual_readonly(level)
     end
   end
   return BLADE_VISUAL_BY_LEVEL[1]
-end
-
-function Protocol.for_each_render_blade(attrs, now, px, py, pz, onSlot)
-  if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
-    return 0
-  end
-
-  local count = attrs[ATTR_COUNT] or 0
-  if count <= 0 then
-    return 0
-  end
-
-  local mask = attrs[ATTR_MASK] or 0
-  if mask <= 0 then
-    return 0
-  end
-
-  local anchorTime = attrs[ATTR_ANCHOR_TIME] or now
-  local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
-  local omega = attrs[ATTR_OMEGA] or 0.0
-  local baseTheta = (anchorTheta + omega * (now - anchorTime)) % TWO_PI
-
-  local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
-  local level = attrs[ATTR_LEVEL] or BASE_LEVEL
-  local visual = Protocol.blade_visual_readonly(level)
-
-  local stepCos = STEP_COS[count]
-  local stepSin = STEP_SIN[count]
-  local stepAng = STEP_ANGLE[count]
-  if not stepCos then
-    stepAng = TWO_PI / count
-    stepCos = cos(stepAng)
-    stepSin = sin(stepAng)
-  end
-
-  local dirX = cos(baseTheta)
-  local dirZ = sin(baseTheta)
-  local y = py or 0.0
-  local midY = y + BLADE_HEIGHT_OFFSET
-  local rIn = attrs[ATTR_BODY_RADIUS] or BODY_RADIUS
-  local rMid = rIn + length * 0.5
-  local rOut = rIn + length
-  local theta = baseTheta
-  local rendered = 0
-
-  for slot = 0, count - 1 do
-    local bitVal = POW2[slot] or (2 ^ slot)
-    if floor(mask / bitVal) % 2 == 1 then
-      rendered = rendered + 1
-      onSlot(
-        slot,
-        px + dirX * rIn, y, pz + dirZ * rIn,
-        px + dirX * rMid, midY, pz + dirZ * rMid,
-        px + dirX * rOut, pz + dirZ * rOut,
-        dirX, dirZ, theta, length, level, visual
-      )
-    end
-    if slot < count - 1 then
-      local nx = dirX * stepCos - dirZ * stepSin
-      local nz = dirX * stepSin + dirZ * stepCos
-      dirX, dirZ = nx, nz
-      theta = (theta + stepAng) % TWO_PI
-    end
-  end
-
-  return rendered
-end
-
-function Protocol.build_render_blades(attrs, now, px, py, pz)
-  local blades = {}
-  if not attrs or attrs[ATTR_STATE] ~= STATE_ALIVE then
-    return blades
-  end
-
-  local count = attrs[ATTR_COUNT] or 0
-  if count <= 0 then
-    return blades
-  end
-
-  local mask = attrs[ATTR_MASK] or 0
-  if mask <= 0 then
-    return blades
-  end
-
-  local length = attrs[ATTR_LENGTH] or BASE_BLADE_LENGTH
-  local anchorTime = attrs[ATTR_ANCHOR_TIME] or now
-  local anchorTheta = attrs[ATTR_ANCHOR_THETA] or 0.0
-  local omega = attrs[ATTR_OMEGA] or 0.0
-  local baseTheta = (anchorTheta + omega * (now - anchorTime)) % TWO_PI
-  local level = attrs[ATTR_LEVEL] or BASE_LEVEL
-  local visual = Protocol.blade_visual_spec(level)
-
-  local stepCos = STEP_COS[count]
-  local stepSin = STEP_SIN[count]
-  local stepAng = STEP_ANGLE[count]
-  if not stepCos then
-    stepAng = TWO_PI / count
-    stepCos = cos(stepAng)
-    stepSin = sin(stepAng)
-  end
-
-  local dirX = cos(baseTheta)
-  local dirZ = sin(baseTheta)
-  local y = py or 0.0
-  local midY = y + BLADE_HEIGHT_OFFSET
-  local rIn = attrs[ATTR_BODY_RADIUS] or BODY_RADIUS
-  local rMid = rIn + length * 0.5
-  local rOut = rIn + length
-  local theta = baseTheta
-
-  for slot = 0, count - 1 do
-    local bitVal = POW2[slot] or (2 ^ slot)
-    if floor(mask / bitVal) % 2 == 1 then
-      blades[#blades + 1] = {
-        inX = px + dirX * rIn,
-        inY = y,
-        inZ = pz + dirZ * rIn,
-        outX = px + dirX * rOut,
-        outY = y,
-        outZ = pz + dirZ * rOut,
-        midX = px + dirX * rMid,
-        midY = midY,
-        midZ = pz + dirZ * rMid,
-        dirX = dirX,
-        dirZ = dirZ,
-        theta = theta,
-        length = length,
-        slot = slot,
-        level = level,
-        tier = visual.tier,
-        color = visual.color,
-        thicknessScale = visual.thicknessScale,
-        glowIntensity = visual.glowIntensity,
-      }
-    end
-    if slot < count - 1 then
-      local nx = dirX * stepCos - dirZ * stepSin
-      local nz = dirX * stepSin + dirZ * stepCos
-      dirX, dirZ = nx, nz
-      theta = (theta + stepAng) % TWO_PI
-    end
-  end
-
-  return blades
-end
-
-function Protocol.blade_visual_spec(level)
-  local lv = level or Config.BASE_LEVEL
-  for _, spec in ipairs(Config.BLADE_TIERS) do
-    if lv >= spec.minLevel then
-      return {
-        tier = spec.tier,
-        color = { r = spec.r, g = spec.g, b = spec.b },
-        thicknessScale = spec.thicknessScale,
-        glowIntensity = spec.glowIntensity,
-      }
-    end
-  end
-  local fallback = Config.BLADE_TIERS[#Config.BLADE_TIERS]
-  return {
-    tier = fallback.tier,
-    color = { r = fallback.r, g = fallback.g, b = fallback.b },
-    thicknessScale = fallback.thicknessScale,
-    glowIntensity = fallback.glowIntensity,
-  }
 end
 
 function Protocol.ice_visual_spec(kind, hp, maxHp, rewardKind, rewardId)
