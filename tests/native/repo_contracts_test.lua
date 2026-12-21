@@ -934,6 +934,9 @@ describe("repo mechanical contracts", function()
     local emmy = assert(json.decode(read_text(".emmyrc.json")))
     assert.are.equal("Lua5.4", emmy.runtime.version)
     assert.is_table(emmy.workspace.library)
+    for key in pairs(emmy.workspace.library) do
+      assert.is_number(key, ".emmyrc.json workspace.library 必须是数组")
+    end
     for _, item in ipairs(emmy.workspace.library) do
       assert.is_not_nil(lfs.attributes(item), ".emmyrc.json workspace.library 指向不存在的路径: " .. item)
     end

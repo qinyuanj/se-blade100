@@ -25,7 +25,7 @@
   "workspace": {
     "library": [],
     "ignoreDir": [
-      ".git", ".dsh", ".claude", ".agents", ".teamai",
+      ".git", ".codex", ".vscode", ".github", ".dsh", ".claude", ".agents", ".teamai",
       "tmp", "target", ".toolcache", "evidence", "data", "docs", "tools",
       "tests", "common/packages", "server/_trigger"
     ],

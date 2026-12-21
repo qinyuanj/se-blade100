@@ -38,7 +38,9 @@ describe("tools.editor 解析与摘要", function()
       "a": {"is_se": false, "updated_at": 999, "map_dir": "/a"},
       "b": {"is_se": true, "updated_at": 100, "map_dir": "/b"},
       "c": {"is_se": true, "updated_at": 300, "map_dir": "C:/maps/c"},
-      "d": {"is_se": true, "updated_at": "bad", "map_dir": "/d"}
+      "d": {"is_se": true, "updated_at": "bad", "map_dir": "/d"},
+      "e": {"is_se": "false", "updated_at": 999, "map_dir": "/e"},
+      "f": {"is_se": true, "updated_at": 300, "map_dir": "/f"}
     }]]
     local best = editor.parse_map_ledger(text)
     assert.are.equal("c", best.id)
@@ -133,6 +135,26 @@ describe("tools.editor 命令行为", function()
       assert.are.equal(0, editor.main({ "open", "--map", "m1" }))
     end)
     assert.are.equal(1, #captures)
+  end)
+
+  it("open 指定另一张地图时即使当前已打开也会发起启动", function()
+    local start_argv
+    local status_calls = 0
+    with_seam({
+      editor_cli = function() return "C:/fake/editor-cli.exe" end,
+      capture = function(spec)
+        if spec.argv[3] == "status" then
+          status_calls = status_calls + 1
+          if status_calls == 1 then return 0, OPEN_JSON end
+          return 0, '{"running":true,"ready":true,"role":"editor","map_name":"另一图","map_id":"m2","editor_mode":"play"}'
+        end
+        start_argv = spec.argv
+        return 0, '{"success":true}'
+      end,
+    }, function()
+      assert.are.equal(0, editor.main({ "open", "--map", "m2" }))
+    end)
+    assert.are.equal("m2", start_argv[5])
   end)
 
   it("open 传地图与等待参数并在就绪后返回 0", function()

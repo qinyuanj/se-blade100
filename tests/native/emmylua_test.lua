@@ -91,6 +91,19 @@ describe("tools.emmylua 诊断聚合与基线读写", function()
     assert.are.equal(1, total)
   end)
 
+  it("parse_diagnostics 区分同行不同列并只去重同位置", function()
+    local text = table.concat({
+      "error: 同码多列 [undefined-global]",
+      "  --> common/foo.lua:12:3",
+      "  --> common/foo.lua:12:15",
+      "  --> common/foo.lua:12:3",
+      "",
+    }, "\n")
+    local counts, _, total = emmylua.parse_diagnostics(text, ".")
+    assert.are.equal(2, counts["common/foo.lua:undefined-global"])
+    assert.are.equal(2, total)
+  end)
+
   it("read_baseline 与 write_baseline 往返保持排序与总数", function()
     fs.rmrf(ROOT)
     fs.mkdirp(ROOT .. "/tools")
@@ -174,7 +187,15 @@ describe("tools.emmylua 门禁与基线棘轮", function()
   it("工具缺失、版本不符与诊断器运行失败分别给出 3、3、1", function()
     assert.are.equal(3, run_main({}, { missing_tool = true }))
     assert.are.equal(3, run_main({}, { version = "emmylua_check 0.24.0\n" }))
+    assert.are.equal(3, run_main({}, { version = "emmylua_check 0.25.10\n" }))
     assert.are.equal(1, run_main({}, { code = 1, output = "Failed to load workspace\n" }))
+  end)
+
+  it("格式损坏的既有基线不会被静默重写", function()
+    fs.write_file(BASELINE, "bad line\n")
+    local before = fs.slurp(BASELINE)
+    assert.are.equal(1, run_main({ "--update-baseline" }, { output = "" }))
+    assert.are.equal(before, fs.slurp(BASELINE))
   end)
 
   it("帮助退出 0，未知参数退出 2", function()

@@ -368,7 +368,7 @@ end
 local function resolve_redirect_path(path, label)
   if not path then return nil end
   local abs_path, err = M.absolute(path)
-  if not abs_path then error(label .. " 无效: " .. tostring(err), 0) end
+  assert(abs_path, label .. " 无效: " .. tostring(err))
   return abs_path
 end
 

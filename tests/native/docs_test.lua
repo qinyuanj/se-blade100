@@ -212,6 +212,36 @@ describe("tools.docs 同步失败保旧缓存与外部工具缺失", function()
     assert.are.equal("旧缓存内容\n", fs.slurp(old_path))
   end)
 
+  it("核心批次中途下载失败时旧缓存保持不变且退出 1", function()
+    local old_path = ROOT .. "/.toolcache/se-manual/lua/00-lesson.txt"
+    fs.write_file(old_path, "旧核心缓存\n")
+    local lua_url = "https://u5-creator.s3.game.163.com/manual/se/lua/README.html"
+    local api_url = "https://u5-creator.s3.game.163.com/manual/se/game_api/README.html"
+    local links = {}
+    for number = 0, 22 do
+      links[#links + 1] = string.format('<a href="%02d-lesson.html">第 %02d 课</a>', number, number)
+    end
+    local lua_html = '<main class="vp-doc"><h1>Lua 索引</h1>' .. table.concat(links) .. "</main>"
+    local api_html = '<main class="vp-doc"><h1>API 索引</h1><a href="changelog/changelog_10.html">更新</a></main>'
+    local orig_which, orig_capture = seam.which, seam.capture
+    seam.which = function(name)
+      if name == "curl" then return "curl" end
+      return orig_which(name)
+    end
+    seam.capture = function(spec)
+      local url = spec.argv[#spec.argv]
+      if url == lua_url then return 0, lua_html end
+      if url == api_url then return 0, api_html end
+      return 22, "mock tutorial down"
+    end
+    local ok, code = pcall(docs.main, { "sync" }, { repo_root = ROOT })
+    seam.which, seam.capture = orig_which, orig_capture
+    assert.is_true(ok)
+    assert.are.equal(1, code)
+    assert.are.equal("旧核心缓存\n", fs.slurp(old_path))
+    assert.is_false(seam.exists(old_path .. ".new"))
+  end)
+
   it("拒绝非官方 API URL 且不触碰缓存", function()
     local code, out = run_docs(ROOT, { "sync", "api", "https://example.invalid/api.html" })
     assert.are.equal(1, code, out)

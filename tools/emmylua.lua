@@ -76,20 +76,20 @@ function M.parse_diagnostics(text, root)
   for line in tostring(text or ""):gmatch("[^\r\n]+") do
     local message = line:match("^%s*(%a[%a-]*:.+)")
     if message then last_message = trim(message) end
-    local path, lnum = line:match("^%s*%-%->%s*(.-):(%d+):%d+%s*$")
-    if path and lnum then
+    local path, lnum, col = line:match("^%s*%-%->%s*(.-):(%d+):(%d+)%s*$")
+    if path and lnum and col then
       path = normalize(path)
       if path:find(prefix, 1, true) == 1 then path = path:sub(#prefix + 1) end
       if in_scope(path) then
         local code = last_message:match("%[(%w[%w_-]*)%]%s*$") or "-"
-        local loc_key = path .. ":" .. lnum .. ":" .. code
+        local loc_key = path .. ":" .. lnum .. ":" .. col .. ":" .. code
         if not seen_loc[loc_key] then
           seen_loc[loc_key] = true
           local bucket = path .. ":" .. code
           counts[bucket] = (counts[bucket] or 0) + 1
           total = total + 1
           details[bucket] = details[bucket] or {}
-          details[bucket][#details[bucket] + 1] = last_message .. " (" .. path .. ":" .. lnum .. ")"
+          details[bucket][#details[bucket] + 1] = last_message .. " (" .. path .. ":" .. lnum .. ":" .. col .. ")"
         end
       end
     end
@@ -198,7 +198,8 @@ function M.main(args, env)
         .. " ，或执行: cargo install emmylua_check --version " .. M.VERSION .. " --locked")
     end
     local vcode, vout = seam.capture({ argv = { exe, "--version" } })
-    if vcode ~= 0 or not tostring(vout):find(M.VERSION, 1, true) then
+  local version = tostring(vout):match("(%d+%.%d+%.%d+)")
+  if vcode ~= 0 or version ~= M.VERSION then
       exit_code.unavailable("emmylua: 需要 emmylua_check " .. M.VERSION
         .. "，当前: " .. trim(vout))
     end
@@ -217,6 +218,10 @@ function M.main(args, env)
   
     local baseline, b_err, baseline_total = M.read_baseline(root)
     local baseline_missing = baseline == nil and b_err:find("缺少基线文件", 1, true) ~= nil
+  if not baseline and not baseline_missing then
+    io.stderr:write("emmylua: " .. tostring(b_err) .. "\n")
+    return exit_code.FAILURE
+  end
     local excess, excess_total = collect_excess(counts, baseline)
   
     if opts.mode == "update" then

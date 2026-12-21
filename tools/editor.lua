@@ -5,6 +5,7 @@ local exit_code = require("tools.exit_code")
 local dkjson = require("dkjson")
 
 local M = {}
+local DEFAULT_WAIT = 120
 
 function M.usage()
   return table.concat({
@@ -14,7 +15,7 @@ function M.usage()
     "  status            查看编辑器与地图是否就绪",
     "  stop <target>     停止实例，target 为 pid 或 http port",
     "  --map <id|目录>   指定地图；省略时取 map_ledger 中最近更新的 SE 地图",
-    "  --wait <秒>       open 等待就绪的秒数，默认 120",
+    "  --wait <秒>       open 等待就绪的秒数，默认 " .. DEFAULT_WAIT,
     "示例: lua tools/cli.lua editor open --map 6aab8e60ee615830184f4963",
   }, "\n") .. "\n"
 end
@@ -35,8 +36,9 @@ function M.parse_map_ledger(text)
   if not ok or type(ledger) ~= "table" then return nil end
   local best, best_time
   for id, item in pairs(ledger) do
-    if type(item) == "table" and item.is_se and type(item.updated_at) == "number"
-      and (not best_time or item.updated_at > best_time) then
+    if type(item) == "table" and item.is_se == true and type(item.updated_at) == "number"
+      and (not best_time or item.updated_at > best_time
+        or (item.updated_at == best_time and id < best.id)) then
       best, best_time = { id = id, dir = item.map_dir }, item.updated_at
     end
   end
@@ -68,9 +70,14 @@ function M.status()
   return parsed
 end
 
+local function is_open(s)
+  return type(s) == "table" and s.running == true and s.ready and s.role == "editor"
+    and s.map_name ~= nil and s.map_name ~= ""
+end
+
 function M.summary(s)
   if type(s) ~= "table" or not s.running then return "没有运行中的编辑器实例" end
-  if s.ready and s.role == "editor" and s.map_name and s.map_name ~= "" then
+  if is_open(s) then
     return "地图已打开：" .. s.map_name .. "（" .. tostring(s.editor_mode)
       .. "，map_id=" .. tostring(s.map_id) .. "）"
   end
@@ -79,16 +86,12 @@ function M.summary(s)
     .. " mode=" .. tostring(s.editor_mode) .. " ready=" .. tostring(s.ready)
 end
 
-local function is_open(s)
-  return type(s) == "table" and s.ready and s.role == "editor"
-    and s.map_name ~= nil and s.map_name ~= ""
-end
-
 function M.open(target, wait)
   local exe, err = editor_cli()
   if not exe then io.stderr:write("editor: " .. err .. "\n"); return exit_code.UNAVAILABLE end
   local current = M.status()
-  if is_open(current) then
+  if is_open(current)
+    and (target == nil or current.map_id == target or current.map_name == target) then
     print("无需启动，" .. M.summary(current))
     return 0
   end
@@ -101,7 +104,7 @@ function M.open(target, wait)
     target = map.id or map.dir
   end
   local argv = { exe, "--json", "start", "--map", target,
-    "--wait-timeout", tostring(wait or 120), "--keep-on-timeout" }
+    "--wait-timeout", tostring(wait or DEFAULT_WAIT), "--keep-on-timeout" }
   local _, out = seam.capture({ argv = argv })
   local result, json_err = M.parse_json(out)
   if not result then
@@ -133,7 +136,7 @@ end
 
 function M.main(args)
   args = args or {}
-  local action, target, wait = "open", nil, 120
+  local action, target, wait = "open", nil, DEFAULT_WAIT
   local i = 1
   while i <= #args do
     local a = args[i]

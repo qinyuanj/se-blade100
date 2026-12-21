@@ -27,6 +27,7 @@ describe("tools.screenshot 参数解析与互斥", function()
     assert.is_true(screenshot.parse({ "--help" }).help)
     assert.are.equal(42, screenshot.parse({ "--hwnd", "0x2A" }).hwnd)
     assert.are.equal(42, screenshot.parse({ "--hwnd", "42" }).hwnd)
+    assert.are.equal("-50,0,120,100", screenshot.parse({ "--rect", "-50,0,120,100" }).rect)
   end)
 
   it("拒绝非法后端、缺失值与非法句柄", function()

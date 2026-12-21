@@ -12,7 +12,7 @@ client/world_fx/leader_tracker.lua:call-non-callable:3
 client/world_fx/world_adapter.lua:call-non-callable:2
 client/world_fx/world_adapter.lua:unresolved-require:1
 common/kernel/geometry.lua:access-invisible:1
-common/kernel/geometry.lua:preferred-local-alias:13
+common/kernel/geometry.lua:preferred-local-alias:19
 common/kernel/spatial_topology.lua:preferred-local-alias:2
 common/protocol/protocol.lua:access-invisible:1
 common/protocol/protocol.lua:preferred-local-alias:1
