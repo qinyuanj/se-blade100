@@ -11,11 +11,21 @@ local POW2 = {
 local atan2 = math.atan2 or math.atan
 local abs = math.abs
 local sqrt = math.sqrt
+local cos = math.cos
+local sin = math.sin
 local min = math.min
 local max = math.max
 local asin = math.asin
 local acos = math.acos
 local GEO_EPS = 1e-9
+
+local BLADE_STEP_COS = {}
+local BLADE_STEP_SIN = {}
+for c = 1, Config.MAX_BLADE_COUNT do
+  local step = TWO_PI / c
+  BLADE_STEP_COS[c] = cos(step)
+  BLADE_STEP_SIN[c] = sin(step)
+end
 
 function Geometry.normalize_angle(theta)
   return theta % TWO_PI
@@ -37,9 +47,12 @@ function Geometry.create_anchor(anchorTime, anchorTheta, omegaRad)
   }
 end
 
+local function anchor_phase(anchorTheta, anchorTime, omegaRad, t)
+  return (anchorTheta + omegaRad * (t - anchorTime)) % TWO_PI
+end
+
 function Geometry.base_angle(anchor, t)
-  local dt = t - anchor.anchorTime
-  return Geometry.normalize_angle(anchor.anchorTheta + anchor.omegaRad * dt)
+  return anchor_phase(anchor.anchorTheta, anchor.anchorTime, anchor.omegaRad, t)
 end
 
 function Geometry.set_omega_keep_phase(anchor, now, newOmegaRad)
@@ -52,6 +65,18 @@ end
 
 function Geometry.slot_angle(baseTheta, slotIdx, bladeCount)
   return Geometry.normalize_angle(baseTheta + TWO_PI * slotIdx / bladeCount)
+end
+
+function Geometry.blade_ring_pose(anchorTheta, anchorTime, omegaRad, now, count)
+  local baseTheta = anchor_phase(anchorTheta, anchorTime, omegaRad, now)
+  local stepCos = BLADE_STEP_COS[count]
+  local stepSin = BLADE_STEP_SIN[count]
+  if not stepCos then
+    local stepAng = TWO_PI / count
+    stepCos = cos(stepAng)
+    stepSin = sin(stepAng)
+  end
+  return cos(baseTheta), sin(baseTheta), stepCos, stepSin
 end
 
 function Geometry.full_mask(bladeCount)

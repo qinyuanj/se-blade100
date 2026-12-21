@@ -1370,6 +1370,29 @@ function PresentationRules.new_event_gate(opts)
     return (rawInv == hud.rawInvRem), (rawProt == hud.rawProtRem)
   end
 
+  function gate.evaluate_target_cue(ev, uid, attrs, now, scratch)
+    if not gate.record(ev, now, attrs) then
+      return "rejected"
+    end
+    local flags = gate.resolve_state_flags(uid, attrs, now, scratch)
+    if PresentationRules.is_cue_blocked(ev.type, flags) then
+      return "blocked"
+    end
+    return "accepted"
+  end
+
+  function gate.adjudicate_event(ev, localId, now, scratch, read_attrs)
+    local uid = PresentationRules.cue_target(ev)
+    local attrs = read_attrs and read_attrs(uid, localId) or nil
+    local decision = gate.evaluate_target_cue(ev, uid, attrs, now, scratch)
+    if decision ~= "accepted" then
+      return decision, nil
+    end
+    local srcUid = PresentationRules.cue_source(ev)
+    local srcAttrs = read_attrs and read_attrs(srcUid, localId) or nil
+    return "accepted", gate.is_source_stale(ev, srcAttrs)
+  end
+
   return gate
 end
 

@@ -27,7 +27,7 @@ end
 --   read_viewport_size() -> vpW, vpH
 --   read_ui_canvas_size() -> uiW, uiH, sampled（尺寸非法但设备 API 存在时 sampled 仍为 true）
 --   read_clipping_range() -> near, far（可选）
---   world_to_screen(x, y, z) -> sx, sy, depth, inScreen
+--   world_to_screen(x, y, z, projectContext) -> sx, sy, depth, inScreen
 --   convert_screen_to_ui(sx, sy) -> ux, uy（可选引擎路径）
 function UiProjection.new(opts)
   opts = opts or {}
@@ -104,7 +104,7 @@ function UiProjection.new(opts)
     return snap_uiW, snap_uiH
   end
 
-  function projector:project(x, y, z)
+  function projector:project(x, y, z, projectContext)
     if scope_depth == 0 or not has_snapshot then
       capture_resolution()
     end
@@ -115,7 +115,7 @@ function UiProjection.new(opts)
     if not world_to_screen then
       return nil, nil, nil, false
     end
-    local sx, sy, depth, inScreen = world_to_screen(x, y, z)
+    local sx, sy, depth, inScreen = world_to_screen(x, y, z, projectContext)
     if not is_finite_number(sx) or not is_finite_number(sy) then
       return nil, nil, nil, false
     end

@@ -329,9 +329,10 @@ function MemoryWorldFxAdapter.new(opts)
   end
 
   function world.project_world_to_ui(x, y, z)
-    if projectWorldToUiFn then
-      return projectWorldToUiFn(x, y, z)
+    if not projectWorldToUiFn then
+      return nil, nil, nil, false, false
     end
+    return projectWorldToUiFn(x, y, z)
   end
 
   function visuals.begin_frame()

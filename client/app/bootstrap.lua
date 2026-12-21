@@ -3,6 +3,7 @@ local ProtocolApi = require("common.protocol.api")
 local GmProtocol = ProtocolApi.GmProtocol
 local PresentationRules = ProtocolApi.PresentationRules
 local UiLayout = require("client.ui_kit.api").UiLayout
+local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 local WorldAdapter = require("client.world_fx.api").WorldAdapter
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local FxPlayer = require("client.world_fx.api").FxPlayer
@@ -576,20 +577,19 @@ local function mount_session(opts)
     end
   end
   local fxPlayer = nil
+  local hud = nil
+  local function hud_local_user_id()
+    return hud and hud.signals.localUserId:now() or nil
+  end
   if fxHost then
-    fxPlayer = FxPlayer.new(fxHost, fxEventGate)
+    fxPlayer = FxPlayer.new(fxHost, fxEventGate, hud_local_user_id)
     fxPlayerRef = fxPlayer
   end
 
   local renderer = nil
-  local hud = nil
+  local panels = nil
 
-  local function ids_match(a, b)
-    if a == nil or b == nil then
-      return false
-    end
-    return a == b or tostring(a) == tostring(b)
-  end
+  local ids_match = EuiPrimitives.ids_match
 
   local function read_player_attrs(uid, localId)
     if uid == nil then
@@ -603,37 +603,37 @@ local function mount_session(opts)
   end
 
   local cueFlags = {}
-  local function dispatch_combat_fx(ev, localId, now)
+  local function on_accepted_fx(ev, localId, t, sourceSuppressed)
+    if renderer then
+      renderer:on_combat_fx(ev, t, true, sourceSuppressed)
+    end
+    if panels then
+      panels.push_fx_event(ev, localId, t, true, sourceSuppressed)
+    end
+  end
+
+  local function dispatch_combat_fx_fallback(ev, localId, now)
+    local decision, sourceSuppressed = fxEventGate.adjudicate_event(
+      ev, localId, now, cueFlags, read_player_attrs
+    )
+    if decision ~= "accepted" then
+      return
+    end
+    on_accepted_fx(ev, localId, now, sourceSuppressed)
+  end
+
+  local function ingest_fx_batch(events, localId, now)
     if sessionDisposed then
       return
     end
     local t = now or read_server_time() or 0.0
     if fxPlayer then
-      fxPlayer:observe_local_event_staleness(ev)
-    end
-    local uid = PresentationRules.cue_target(ev)
-    local attrs = read_player_attrs(uid, localId)
-    if not fxEventGate.record(ev, t, attrs) then
-      if fxPlayer and ev.type == "player_kill" and ev.killerId == localId and ev.becameRedName == true then
-        -- 仍拒绝旧目标表现，仅保留同批有效来源的晋升配对信息。
-        fxPlayer:observe_batch_red_promotion(ev, read_player_attrs(ev.killerId, localId))
-      end
+      fxPlayer:ingest_fx_batch(events, t, on_accepted_fx, read_player_attrs)
       return
     end
-    local flags = fxEventGate.resolve_state_flags(uid, attrs, t, cueFlags)
-    if PresentationRules.is_cue_blocked(ev.type, flags) then
-      return
+    for i = 1, #events do
+      dispatch_combat_fx_fallback(events[i], localId, t)
     end
-    local srcUid = PresentationRules.cue_source(ev)
-    local srcAttrs = read_player_attrs(srcUid, localId)
-    local sourceSuppressed = fxEventGate.is_source_stale(ev, srcAttrs)
-    if renderer then
-      renderer:on_combat_fx(ev, t, true, sourceSuppressed)
-    end
-    if fxPlayer then
-      fxPlayer:handle_event(ev, t, true, sourceSuppressed)
-    end
-    return t, true, sourceSuppressed
   end
 
   local useItemFn = function(dir)
@@ -656,18 +656,12 @@ local function mount_session(opts)
   local initialLocalUserId = get_local_user_id(e)
     or (worldPort and worldPort.get_local_user_id and worldPort.get_local_user_id())
 
-  local panels = nil
   hud = HudController.new({
     dock = hudStoreDock,
     localUserId = initialLocalUserId,
     eventGate = fxEventGate,
     send_intent = sendIntentFn,
-    on_fx = function(ev, localId, now)
-      local eventTime, decided, sourceSuppressed = dispatch_combat_fx(ev, localId, now)
-      if eventTime ~= nil and panels then
-        panels.push_fx_event(ev, localId, eventTime, decided, sourceSuppressed)
-      end
-    end,
+    on_fx_batch = ingest_fx_batch,
     on_command = function(cmd)
       if cmd.kind == "send_intent" then
         if sendIntentFn then
@@ -788,11 +782,11 @@ local function mount_session(opts)
     sync_local_user_id()
     local serverNow = read_server_time()
     if type(payload) == "table" and payload.kind == "hud_stats" then
-      local localUid = read_local_user_id() or (hud and hud.signals and hud.signals.localUserId and hud.signals.localUserId:now())
+      local localUid = read_local_user_id() or hud_local_user_id()
       if localUid ~= nil then
         local hudAccepted = fxEventGate.observe_hud(localUid, payload)
-        if not sessionDisposed and fxPlayer and fxPlayer.observe_local_hud_stats then
-          fxPlayer:observe_local_hud_stats(payload, serverNow, hudAccepted)
+        if not sessionDisposed and fxPlayer then
+          fxPlayer:ingest_hud_state(payload, serverNow, hudAccepted)
         end
         if not hudAccepted then
           return
@@ -830,14 +824,8 @@ local function mount_session(opts)
       end,
       function(payload)
         sync_local_user_id()
-        if fxPlayer then
-          fxPlayer:begin_event_batch(type(payload) == "table" and payload.events or nil)
-        end
         -- 帧外一批 FX 共用一次尺寸快照；没有世界投影的批次不采样。
         local ok, err = call_with_projection_scope(dispatch_fx_message, true, payload)
-        if fxPlayer then
-          fxPlayer:end_event_batch()
-        end
         if not ok then
           error(err, 0)
         end

@@ -185,9 +185,19 @@ describe("Issue #184 共享世界坐标→UI 画布投影能力", function()
   it("WorldAdapter 世界端口提供共享投影与同帧分辨率快照", function()
     local fx = RelayoutEnv.make_relayout_env({ sw = 2402, sh = 1080, camW = 1254, camH = 564 })
     local cam = fx.env.game:GetService("CameraService")
-    cam.WorldToScreenPoint = function()
+    local projectLookups = 0
+    cam.WorldToScreenPoint = nil
+    local function world_to_screen()
       return { x = 600.0, y = 200.0, z = 15.0 }, true
     end
+    setmetatable(cam, {
+      __index = function(_, key)
+        if key == "WorldToScreenPoint" then
+          projectLookups = projectLookups + 1
+          return world_to_screen
+        end
+      end,
+    })
     local uis = fx.env.game:GetService("UserInputService")
     uis.ConvertScreenToUIPosition = function(_, sp)
       return { x = sp.x * (2402 / 1254), y = (564 - sp.y) * (1080 / 564) }
@@ -206,21 +216,26 @@ describe("Issue #184 共享世界坐标→UI 画布投影能力", function()
     assert.is_function(adapter.world.project_world_to_ui)
     adapter.world.begin_ui_projection_frame()
     assert.are.equal(1, resCalls)
-    local ux, uy, depth, visible = adapter.world.project_world_to_ui(1.0, 2.0, 3.0)
+    local ux, uy, depth, visible, supported = adapter.world.project_world_to_ui(1.0, 2.0, 3.0)
     assert.is_true(visible)
+    assert.is_true(supported)
     assert.are.equal(15.0, depth)
     assert.is_near(600.0 * (2402 / 1254), ux, 1e-6)
     assert.is_near((564 - 200.0) * (1080 / 564), uy, 1e-6)
+    assert.are.equal(1, projectLookups)
     adapter.world.project_world_to_ui(12.0, 3.0, 4.0)
+    assert.are.equal(2, projectLookups)
     local vp = adapter.world.get_leader_view_params({ x = 1.0, y = 2.0, z = 3.0 })
     assert.are.equal(2402, vp.viewportWidth)
     assert.are.equal(1080, vp.viewportHeight)
     assert.is_table(vp.screenPoint)
     assert.is_near(ux, vp.screenPoint.x, 1e-6)
     assert.is_near(uy, vp.screenPoint.y, 1e-6)
+    assert.are.equal(3, projectLookups)
     assert.are.equal(1, resCalls)
     adapter.world.end_ui_projection_frame()
     adapter.world.project_world_to_ui(1.0, 2.0, 3.0)
+    assert.are.equal(4, projectLookups)
     assert.are.equal(2, resCalls)
     adapter.destroy()
   end)

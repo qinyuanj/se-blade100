@@ -912,14 +912,10 @@ describe("blade100 client gap sync, combat FX feedback & loot drop rendering", f
   it("HudController 展示碎刀/重铸/受击/击杀与掉落物拾取反馈，并透传战斗 FX 事件", function()
     local HudTestHelpers = require("tests.support.hud_test_helpers")
     local tips = {}
-    local onFxLog = {}
     local fxLog = {}
     local hud = HudController.new({
       localUserId = "p1",
-      on_fx = HudTestHelpers.make_fx_tip_collector(tips, { fxSink = onFxLog }),
-      on_combat_fx = function(ev)
-        fxLog[#fxLog + 1] = ev
-      end,
+      on_fx_batch = HudTestHelpers.make_fx_tip_batch(tips, { fxSink = fxLog }),
     })
 
     hud:on_fx_message({
@@ -933,11 +929,9 @@ describe("blade100 client gap sync, combat FX feedback & loot drop rendering", f
       },
     })
 
-    assert.are.equal(6, #onFxLog)
     assert.are.equal(6, #fxLog)
-    assert.are.equal("player_hit", onFxLog[4].type)
-    assert.are.equal(14, onFxLog[4].damage)
     assert.are.equal("player_hit", fxLog[4].type)
+    assert.are.equal(14, fxLog[4].damage)
     assert.are.equal(4, #tips)
     assert.matches("自动恢复1把刀", tips[1].msg)
     assert.matches("重铸完成", tips[2].msg)

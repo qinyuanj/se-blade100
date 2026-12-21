@@ -36,7 +36,7 @@ function SessionLifecycle.reset_kill_streak(player)
   player.isRedName = false
 end
 
-function SessionLifecycle.spawn_into_arena(ctx, player, now)
+local function commit_spawn_into_arena(ctx, player, now)
   player.lifeId = SessionLifecycle.allocate_life_id(ctx)
   SessionLifecycle.reset_multi_kill(player)
   SessionLifecycle.reset_kill_streak(player)
@@ -56,8 +56,17 @@ function SessionLifecycle.spawn_into_arena(ctx, player, now)
   player._lastSnapZ = nil
 
   player.state = Config.PLAYER_STATE.ALIVE
+  return sx, sy, sz
+end
+
+local function notify_spawn(ctx, player, now)
   SyncBroadcast.sync_player(ctx, player, now)
   SyncBroadcast.send_hud(ctx, player, now)
+end
+
+function SessionLifecycle.spawn_into_arena(ctx, player, now)
+  local sx, sy, sz = commit_spawn_into_arena(ctx, player, now)
+  notify_spawn(ctx, player, now)
   return sx, sy, sz
 end
 
@@ -278,9 +287,12 @@ function SessionLifecycle.on_player_leave(ctx, userId)
   SyncBroadcast.sync_leader_change(ctx, change, now)
 end
 
-function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
-  local player = type(userIdOrPlayer) == "table" and userIdOrPlayer
-    or (userIdOrPlayer and ctx.players[userIdOrPlayer])
+local function restore_snapshot_progress(player, snap)
+  player.runStats = copy_stats(snap.runStats)
+  player.heldItem = snap.heldItem or ""
+end
+
+local function commit_respawn(ctx, player, mode, now, restoreSnapshot)
   if not player or not ctx.players[player.userId] then
     return { respawned = false, reason = "missing_player" }
   end
@@ -288,14 +300,12 @@ function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
     return { respawned = false, reason = "not_dead" }
   end
 
-  local tNow = now or ctx._clock.now()
   local resolvedMode = mode or Config.RESPAWN_MODE.AUTO
 
   player.state = Config.PLAYER_STATE.RESPAWNING
   if resolvedMode == Config.RESPAWN_MODE.KEEP then
-    if opts and opts.restoreSnapshot and player.deathSnapshot then
-      player.runStats = copy_stats(player.deathSnapshot.runStats)
-      player.heldItem = player.deathSnapshot.heldItem or ""
+    if restoreSnapshot and player.deathSnapshot then
+      restore_snapshot_progress(player, player.deathSnapshot)
     end
   else
     player.runStats = copy_stats(nil)
@@ -303,38 +313,17 @@ function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
   end
 
   player.respawnCount = (player.respawnCount or 0) + 1
-  ctx.leaderboardStore:on_respawn(player, tNow)
+  ctx.leaderboardStore:on_respawn(player, now)
   SessionLifecycle.clear_respawn_timer(player)
   if player.deathSnapshot then
     player.deathSnapshot.respawnMode = resolvedMode
     if resolvedMode == Config.RESPAWN_MODE.AUTO then
-      player.deathSnapshot.autoRespawnAt = tNow
+      player.deathSnapshot.autoRespawnAt = now
     end
   end
 
   ctx.arena:clear_player(player.userId)
-  local sx, sy, sz = SessionLifecycle.spawn_into_arena(ctx, player, tNow)
-  SyncBroadcast.send_respawn_state(ctx, player, tNow, { visible = false, lastMode = resolvedMode })
-  if player.isLeader then
-    SyncBroadcast.broadcast_leader_state(ctx, tNow, true)
-  end
-
-  local ev = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_RESPAWN, {
-    userId = player.userId,
-    mode = resolvedMode,
-    x = sx,
-    y = sy,
-    z = sz,
-    respawnCount = player.respawnCount,
-    lifeId = player.lifeId,
-    serverTime = tNow,
-  })
-  if opts and opts.fxEvents then
-    opts.fxEvents[#opts.fxEvents + 1] = ev
-  elseif ctx._net.broadcast_fx then
-    ctx._net.broadcast_fx(Protocol.pack_fx_batch({ ev }))
-  end
-
+  local sx, sy, sz = commit_spawn_into_arena(ctx, player, now)
   return {
     respawned = true,
     mode = resolvedMode,
@@ -345,35 +334,92 @@ function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
   }
 end
 
+local function notify_respawn(ctx, player, now, respawn, fxEvents)
+  notify_spawn(ctx, player, now)
+  SyncBroadcast.send_respawn_state(ctx, player, now, { visible = false, lastMode = respawn.mode })
+  if player.isLeader then
+    SyncBroadcast.broadcast_leader_state(ctx, now, true)
+  end
+
+  local ev = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.PLAYER_RESPAWN, {
+    userId = player.userId,
+    mode = respawn.mode,
+    x = respawn.x,
+    y = respawn.y,
+    z = respawn.z,
+    respawnCount = respawn.respawnCount,
+    lifeId = player.lifeId,
+    serverTime = now,
+  })
+  if fxEvents then
+    fxEvents[#fxEvents + 1] = ev
+  elseif ctx._net.broadcast_fx then
+    ctx._net.broadcast_fx(Protocol.pack_fx_batch({ ev }))
+  end
+end
+
+local function apply_keep_recovery(player, snap, now)
+  restore_snapshot_progress(player, snap)
+  Stats.apply_spawn_protected_state(player, now)
+  player.health = player.stats.maxHealth
+  Stats.refill_blades(player)
+  if player.anchor then
+    Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
+  end
+  Economy.clear_respawn_pause(player)
+
+  snap.keepRestored = true
+  snap.keepRestoredAt = now
+  snap.respawnMode = Config.RESPAWN_MODE.KEEP
+end
+
 function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   if not effects then
     return res
   end
 
+  local respawn
   if effects.respawn then
     local spec = effects.respawn
-    local r = SessionLifecycle.respawn_player(ctx, player, spec.mode, now, {
-      restoreSnapshot = spec.restoreSnapshot,
-    })
-    if not r or not r.respawned then
-      return { ok = false, reason = r and r.reason or "respawn_failed", goodsId = res and res.goodsId or nil }
+    respawn = commit_respawn(ctx, player, spec.mode, now, spec.restoreSnapshot)
+    if not respawn.respawned then
+      return { ok = false, reason = respawn.reason, goodsId = res and res.goodsId or nil }
     end
     if spec.markKeepRestored and player.deathSnapshot then
       player.deathSnapshot.keepRestored = true
       player.deathSnapshot.keepRestoredAt = now
     end
-    res.respawnCount = r.respawnCount
-    ctx.economy:confirm_transaction(spec.txId)
+    res.respawnCount = respawn.respawnCount
   end
 
+  local respawnStateExtra = nil
+  if effects.keepRecovery then
+    local snap = player.deathSnapshot
+    if not snap or player.state ~= Config.PLAYER_STATE.ALIVE then
+      return { ok = false, reason = "not_dead", goodsId = res and res.goodsId or nil }
+    end
+    apply_keep_recovery(player, snap, now)
+    respawnStateExtra = {
+      visible = false,
+      lastMode = Config.RESPAWN_MODE.KEEP,
+    }
+  end
+
+  if effects.confirmTxId ~= nil then
+    ctx.economy:confirm_transaction(effects.confirmTxId)
+  end
+
+  if respawn then
+    notify_respawn(ctx, player, now, respawn)
+  end
   if effects.syncPlayer then
     SyncBroadcast.sync_player(ctx, player, now)
   end
   if effects.sendHud then
     SyncBroadcast.send_hud(ctx, player, now)
   end
-  if effects.sendRespawnState then
-    SyncBroadcast.send_respawn_state(ctx, player, now)
+  if effects.sendRespawnState or respawnStateExtra then
+    SyncBroadcast.send_respawn_state(ctx, player, now, respawnStateExtra)
   end
   if effects.promptGoods and ctx._platform.prompt_goods then
     ctx._platform.prompt_goods(effects.promptGoods.userId, effects.promptGoods.goodsId)
@@ -553,7 +599,10 @@ local function step_dead_timer(ctx, player, now, fxEvents)
       ctx.botManager:remove_bot(player.userId, "retire")
       return
     end
-    SessionLifecycle.respawn_player(ctx, player, Config.RESPAWN_MODE.AUTO, now, { fxEvents = fxEvents })
+    local respawn = commit_respawn(ctx, player, Config.RESPAWN_MODE.AUTO, now)
+    if respawn.respawned then
+      notify_respawn(ctx, player, now, respawn, fxEvents)
+    end
     return
   end
 

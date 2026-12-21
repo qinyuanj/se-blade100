@@ -383,13 +383,12 @@ function CombatJuice2D:trigger_damage_vignette(ev)
   end
 end
 
--- 投影已接入但失败时显式返回 false；仅全空返回可在出生时回退原屏幕坐标。
 local function draw_fct(self, slot, progress, threshold, spawning)
   local node, cache, api = slot.node, self._cache, self.api
   local baseX, baseY = slot.baseX, slot.baseY
   if slot.worldX ~= nil then
-    local ux, uy, depth, visible = self._projectWorldToUi(slot.worldX, slot.worldY, slot.worldZ)
-    if spawning and ux == nil and uy == nil and depth == nil and visible == nil then
+    local ux, uy, _, visible, supported = self._projectWorldToUi(slot.worldX, slot.worldY, slot.worldZ)
+    if spawning and supported == false then
       clear_fct_anchor(slot)
     elseif visible == true then
       baseX, baseY = ux + slot.offsetX, uy + slot.offsetY
@@ -425,7 +424,7 @@ local function update_active_fct(self, now, threshold)
       end
       table.insert(free, at, slot)
     else
-      draw_fct(self, slot, max(0, age / FCT_LIFETIME), threshold, false)
+      draw_fct(self, slot, max(0, age / FCT_LIFETIME), threshold)
       i = i + 1
     end
   end

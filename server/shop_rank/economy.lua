@@ -334,22 +334,17 @@ local function apply_respawn_charm_purchase(self, player, item, qty)
   }, effects
 end
 
-local function recover_keep_from_snapshot(player, snap, now, goodsId)
-  player.runStats = Stats.copy_stats(snap.runStats)
-  player.heldItem = snap.heldItem or ""
-  Stats.apply_spawn_protected_state(player, now)
-  player.health = player.stats.maxHealth
-  Stats.refill_blades(player)
-  if player.anchor then
-    Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
-  end
-  Economy.clear_respawn_pause(player)
-
-  snap.keepRestored = true
-  snap.keepRestoredAt = now
-  snap.respawnMode = Config.RESPAWN_MODE.KEEP
-
-  local effects = {
+local function build_keep_recovery_effects(player, snap, txId, goodsId)
+  return {
+    ok = true,
+    goodsId = goodsId,
+    category = "respawn",
+    mode = Config.RESPAWN_MODE.KEEP,
+    respawnCount = player.respawnCount,
+    recovered = true,
+  }, {
+    keepRecovery = true,
+    confirmTxId = txId,
     syncPlayer = true,
     sendHud = true,
     fxEvents = {
@@ -360,15 +355,6 @@ local function recover_keep_from_snapshot(player, snap, now, goodsId)
       }),
     },
   }
-
-  return {
-    ok = true,
-    goodsId = goodsId,
-    category = "respawn",
-    mode = Config.RESPAWN_MODE.KEEP,
-    respawnCount = player.respawnCount,
-    recovered = true,
-  }, effects
 end
 
 local function apply_paid_respawn_purchase(player, item, txId, now)
@@ -385,8 +371,8 @@ local function apply_paid_respawn_purchase(player, item, txId, now)
         mode = mode,
         restoreSnapshot = (mode == Config.RESPAWN_MODE.KEEP),
         markKeepRestored = (mode == Config.RESPAWN_MODE.KEEP),
-        txId = txId,
       },
+      confirmTxId = txId,
     }
   end
 
@@ -404,7 +390,7 @@ local function apply_paid_respawn_purchase(player, item, txId, now)
     if (now - snap.autoRespawnAt) > (Config.DEATH_SNAPSHOT_GRACE_SECONDS + TIME_EPS) then
       return { ok = false, reason = "grace_window_expired", goodsId = item.goodsId, mode = mode }, nil
     end
-    return recover_keep_from_snapshot(player, snap, now, item.goodsId)
+    return build_keep_recovery_effects(player, snap, txId, item.goodsId)
   end
 
   return { ok = false, reason = "not_dead", goodsId = item.goodsId, mode = mode }, nil
@@ -591,7 +577,7 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
     res = { ok = false, reason = "unsupported_goods", goodsId = goodsId }
   end
 
-  if res.ok and not (effects and effects.respawn) then
+  if res.ok and not (effects and (effects.respawn or effects.keepRecovery)) then
     mark_tx_processed(self, txId)
   end
   return res, effects
