@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Stats = require("common.kernel.api").Stats
+local FX = require("common.protocol.api").Protocol.FX_EVENT_TYPE
 local AiConfig = require("server.ai_bots.ai_config")
 local Spawner = require("server.combat_arena.spawner")
 local FakeHost = require("tests.support.fake_host")
@@ -710,11 +711,11 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     assert.are.equal(AiConfig.INTENT.ENGAGE, rt:get_room_snapshot().ai.bots[bot.userId].currentIntent)
   end)
 
-  it("Runtime 端到端：无敌 Bot 在 tick 内瞬移越过对手时不沿被跳过的路径误判拼刀", function()
+  it("Runtime 端到端：无敌 Bot 在瞬移 tick 击中落点冰块且不沿被跳过的路径误判拼刀", function()
     local LANE_Z = -35.0
-    local BOT_START_X = 0.0
-    local OPP_MID_PATH_X = 6.0
-    local BAIT_TARGET_X = 12.5
+    local BOT_START_X = 16.0
+    local OPP_MID_PATH_X = BOT_START_X + 6.0
+    local BAIT_TARGET_X = BOT_START_X + 12.5
     local OPP_PARK_X = 40.0
     local BAIT_PARK_X = 60.0
     local EXPECTED_LANDING_X = BOT_START_X + Config.TELEPORT_DISTANCE
@@ -751,6 +752,12 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     end
     assert.are.equal(Config.HELD_ITEM.TELEPORT, rt:get_player_snapshot(bot.userId).heldItem)
 
+    local iceZ = LANE_Z + 2.0
+    host:set_player_position("real_bait", EXPECTED_LANDING_X - Config.GM_SPAWN_FORWARD_DIST, Config.SPAWN_DEFAULT_Y, iceZ)
+    host:set_player_forward("real_bait", 1.0, 0.0)
+    local ice = rt:on_gm_command("real_bait", { action = "spawn_ice", kind = Config.ICE_KIND.RARE }, true)
+    assert.is_true(ice.ok)
+
     assert.is_true(rt:on_gm_command("real_bait", { action = "break_all_blades" }, true).ok)
     host:set_player_position(bot.userId, BOT_START_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
     host:set_player_position("real_opp", OPP_MID_PATH_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
@@ -759,7 +766,9 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     local fxMark = #host:get_fx_batches()
 
     local teleportFired = false
+    local castFxMark
     for _ = 1, MAX_CAST_WAIT_TICKS do
+      castFxMark = #host:get_fx_batches()
       host:advance(Config.FIXED_DT)
       rt:on_step(Config.FIXED_DT)
       if rt:get_player_snapshot(bot.userId).heldItem == "" then
@@ -776,18 +785,21 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
 
     local oppAfter = rt:get_player_snapshot("real_opp")
     assert.are.equal(oppBefore.health, oppAfter.health)
-    assert.are.same(oppBefore.blades, oppAfter.blades)
+    assert.are.same(oppBefore.blades, oppAfter.blades, "瞬移经过的对手不应损失刀阵耐久")
 
-    local badFx = {}
+    local badFx, hitLandingIce = {}, false
     local batches = host:get_fx_batches()
     for i = fxMark + 1, #batches do
       for _, ev in ipairs(batches[i]) do
-        if ev.type == "blade_clash" or ev.type == "blade_break" then
+        if ev.type == FX.BLADE_CLASH or ev.type == FX.BLADE_BREAK then
           badFx[#badFx + 1] = ev.type
+        elseif i > castFxMark and ev.type == FX.ICE_HIT and ev.iceId == ice.iceId and ev.attackerId == bot.userId then
+          hitLandingIce = true
         end
       end
     end
     assert.are.same({}, badFx, "teleport skip path must not emit blade clash/break FX")
+    assert.is_true(hitLandingIce, "瞬移落点的冰块必须在施放当 tick 被 Bot 击中")
   end)
 
   it("Runtime 端到端：普通 Bot 遇开盾无敌玩家避让逃跑且不空放震撼弹，遇保护玩家不逃跑亦不空放震撼弹", function()

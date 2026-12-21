@@ -286,7 +286,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local tips = {}
     local hud = HudController.new({
       localUserId = "p2",
-      on_fx = HudTestHelpers.make_fx_tip_collector(tips),
+      on_fx_batch = HudTestHelpers.make_fx_tip_batch(tips),
     })
     local origBroadcastFx = host.ports.net.broadcast_fx
     host.ports.net.broadcast_fx = function(events)

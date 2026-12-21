@@ -1280,8 +1280,7 @@ function WorldPort.create(ctx)
     return nil
   end
 
-  local function world_to_screen_point(x, y, z)
-    local projectFn = resolve_world_to_screen_fn()
+  local function world_to_screen_point(x, y, z, projectFn)
     if not projectFn then
       return nil
     end
@@ -1320,10 +1319,11 @@ function WorldPort.create(ctx)
   end
 
   function world.project_world_to_ui(x, y, z)
-    if not resolve_world_to_screen_fn() then
+    local projectFn = resolve_world_to_screen_fn()
+    if not projectFn then
       return nil, nil, nil, false, false
     end
-    local ux, uy, depth, visible = uiProjector:project(x, y, z)
+    local ux, uy, depth, visible = uiProjector:project(x, y, z, projectFn)
     return ux, uy, depth, visible, true
   end
 
@@ -1331,7 +1331,8 @@ function WorldPort.create(ctx)
     if not leaderInfo then
       return nil
     end
-    local ux, uy, depth = uiProjector:project(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z)
+    local projectFn = resolve_world_to_screen_fn()
+    local ux, uy, depth = uiProjector:project(leaderInfo.x, leaderInfo.y or 2.0, leaderInfo.z, projectFn)
     local uiW, uiH = uiProjector:ui_canvas_size()
     local screenPoint = nil
     if ux ~= nil and uy ~= nil then

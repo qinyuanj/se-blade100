@@ -3,6 +3,7 @@ local PresentationRules = require("common.protocol.api").PresentationRules
 local Protocol = require("common.protocol.api").Protocol
 local VisualAssets = require("client.ui_kit.api").VisualAssets
 local CombatJuice2D = require("client.ui_kit.api").CombatJuice2D
+local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 local AnnouncerQueue = require("client.world_fx.announcer_queue")
 
 local FxPlayer = {}
@@ -70,6 +71,7 @@ local is_followed_fx_suppressed = PresentationRules.is_followed_fx_suppressed
 local resolve_followed_fx_tag = PresentationRules.resolve_followed_fx_tag
 local cue_target = PresentationRules.cue_target
 local cue_source = PresentationRules.cue_source
+local ids_match = EuiPrimitives.ids_match
 
 local new_event_gate = PresentationRules.new_event_gate
 local function to_positive_life(v)
@@ -195,6 +197,9 @@ function FxPlayer.new(worldFx, eventGate, readLocalUserId)
   self._fxBatch = { scanFrom = 1, promotionActive = false }
   self._flagScratch = {}
   self._playOptsScratch = {}
+  self._read_attrs = function(uid)
+    return self:_get_player_attrs(uid)
+  end
   self._ownsEventGate = (eventGate == nil)
   self._eventGate = eventGate or new_event_gate()
 
@@ -227,7 +232,7 @@ function FxPlayer:_get_player_attrs(userId)
     end
   end
   local localId = self:_get_local_id()
-  if localId ~= nil and userId == localId and world.get_local_char_attrs then
+  if localId ~= nil and ids_match(userId, localId) and world.get_local_char_attrs then
     local localAttrs = world.get_local_char_attrs()
     if type(localAttrs) == "table" and next(localAttrs) ~= nil then
       return localAttrs
@@ -241,14 +246,14 @@ local function match_batch_local_promotion(cand, localId, enterStreak)
     return "skip"
   end
   local ctype = cand.type
-  if (ctype == "player_respawn" and cand.userId == localId)
-    or (ctype == "red_name_enter" and cand.userId == localId)
-    or (ctype == "player_kill" and cand.victimId == localId)
+  if (ctype == "player_respawn" and ids_match(cand.userId, localId))
+    or (ctype == "red_name_enter" and ids_match(cand.userId, localId))
+    or (ctype == "player_kill" and ids_match(cand.victimId, localId))
   then
     return "stop"
   end
   if ctype == "player_kill"
-    and cand.killerId == localId
+    and ids_match(cand.killerId, localId)
     and cand.becameRedName == true
     and cand.isMutualKill ~= true
   then
@@ -263,7 +268,7 @@ end
 function FxPlayer:_find_batch_local_promotion(ev, localId)
   local batch = self._fxBatch
   local events = batch.events
-  if events == nil or localId == nil or ev.userId ~= localId then
+  if events == nil or localId == nil or not ids_match(ev.userId, localId) then
     return nil, nil
   end
   local startIdx = nil
@@ -579,14 +584,14 @@ function FxPlayer:_observe_local_event_staleness(ev)
     return
   end
   local serverTime = to_authoritative_time(ev.serverTime)
-  if cue_target(ev) == localId then
+  if ids_match(cue_target(ev), localId) then
     local targetLifeId = to_positive_life(ev.lifeId)
     if targetLifeId ~= nil and self:_is_stale_local_evidence(targetLifeId, serverTime) then
       self:_note_stale_local_life(targetLifeId)
     end
   end
   local srcId, rawSrcLife = cue_source(ev)
-  if srcId == localId then
+  if ids_match(srcId, localId) then
     local srcLifeId = to_positive_life(rawSrcLife)
     if srcLifeId ~= nil and self:_is_stale_local_evidence(srcLifeId, serverTime) then
       self:_note_stale_local_life(srcLifeId)
@@ -617,7 +622,7 @@ function FxPlayer:_purge_followed_fx_in_pool(pool, targetUserId, triggerFlags)
   local i = 1
   while i <= #pool do
     local slot = pool[i]
-    if slot ~= nil and slot.targetUserId == targetUserId and is_followed_fx_purged(slot.fxTag, triggerFlags) then
+    if slot ~= nil and ids_match(slot.targetUserId, targetUserId) and is_followed_fx_purged(slot.fxTag, triggerFlags) then
       self:_drop_effect_slot(pool, i)
     else
       i = i + 1
@@ -657,15 +662,15 @@ function FxPlayer:_is_self_event(ev, sourceSuppressed)
   if localId == nil or type(ev) ~= "table" then
     return false
   end
-  return (not sourceSuppressed and ev.attackerId == localId)
-    or ev.victimId == localId
-    or (not sourceSuppressed and ev.killerId == localId)
-    or ev.ownerId == localId
-    or ev.casterId == localId
-    or ev.targetId == localId
-    or ev.userId == localId
-    or ev.playerA == localId
-    or ev.playerB == localId
+  return (not sourceSuppressed and ids_match(ev.attackerId, localId))
+    or ids_match(ev.victimId, localId)
+    or (not sourceSuppressed and ids_match(ev.killerId, localId))
+    or ids_match(ev.ownerId, localId)
+    or ids_match(ev.casterId, localId)
+    or ids_match(ev.targetId, localId)
+    or ids_match(ev.userId, localId)
+    or ids_match(ev.playerA, localId)
+    or ids_match(ev.playerB, localId)
 end
 
 function FxPlayer:classify_importance(ev, x, z, sourceSuppressed)
@@ -986,7 +991,7 @@ function FxPlayer:_sweep_effect_pool(pool, now, localId, lx, lz)
         local px, _, pz = getPlayerPos(slot.targetUserId)
         if px ~= nil and pz ~= nil then
           slot.hadTargetPosition = true
-          if slot.targetUserId ~= localId and not self:_in_view(px, pz, lx, lz) then
+          if not ids_match(slot.targetUserId, localId) and not self:_in_view(px, pz, lx, lz) then
             drop = true
           end
         elseif slot.hadTargetPosition then
@@ -1027,10 +1032,13 @@ function FxPlayer:_drop_followed_duplicate(pool, targetUserId, effectId)
   if not pool then
     return
   end
+  if targetUserId == nil then
+    return
+  end
   local i = 1
   while i <= #pool do
     local slot = pool[i]
-    if slot ~= nil and slot.targetUserId == targetUserId and slot.assetId == effectId then
+    if slot ~= nil and ids_match(slot.targetUserId, targetUserId) and slot.assetId == effectId then
       self:_drop_effect_slot(pool, i)
     else
       i = i + 1
@@ -1353,7 +1361,7 @@ function FxPlayer:_handle_player_hit(ev, now, sourceSuppressed)
   end
   local localId = self:_get_local_id()
 
-  if localId ~= nil and ev.attackerId == localId and not sourceSuppressed then
+  if localId ~= nil and ids_match(ev.attackerId, localId) and not sourceSuppressed then
     local audioId, speed = self:next_audio_variant(
       "player_hit_atk",
       cfg.audioId,
@@ -1377,7 +1385,7 @@ function FxPlayer:_handle_player_hit(ev, now, sourceSuppressed)
     return
   end
 
-  if localId ~= nil and ev.victimId == localId then
+  if localId ~= nil and ids_match(ev.victimId, localId) then
     local audioId, speed = self:next_audio_variant(
       "player_hit_vic",
       cfg.audioId,
@@ -1446,7 +1454,7 @@ function FxPlayer:_handle_ice_hit(ev, now)
   end
   local localId = self:_get_local_id()
 
-  if localId ~= nil and ev.attackerId == localId then
+  if localId ~= nil and ids_match(ev.attackerId, localId) then
     local x, y, z = self:_resolve_self_pos(ev, ev.attackerId, SPAWN_DEFAULT_Y)
     if x ~= nil and (now - self.lastLocalIceHitEffectAt) >= ICE_HIT_EFFECT_COOLDOWN then
       if self:_play_local_effect(cfg.effectId, x, y, z, cfg.duration, now) then
@@ -1494,7 +1502,7 @@ function FxPlayer:_handle_blade_clash(ev, now)
   end
   local localId = self:_get_local_id()
   local isSelf = localId ~= nil
-    and (ev.playerA == localId or ev.playerB == localId)
+    and (ids_match(ev.playerA, localId) or ids_match(ev.playerB, localId))
 
   if isSelf then
     local x, y, z = self:_resolve_self_pos(ev, ev.playerA or ev.playerB, nil)
@@ -1590,7 +1598,7 @@ function FxPlayer:_handle_held_item_used(ev, now)
     end
   end
   local localId = self:_get_local_id()
-  local isSelf = (localId ~= nil and ev.casterId == localId)
+  local isSelf = (localId ~= nil and ids_match(ev.casterId, localId))
   local fxTag = resolve_followed_fx_tag("held_item_used", ev.itemId)
 
   if ev.itemId == TELEPORT_ITEM_ID then
@@ -1710,8 +1718,8 @@ function FxPlayer:_handle_control_applied(ev, now)
   end
 
   local localId = self:_get_local_id()
-  local isLocalTarget = (localId ~= nil and ev.targetId == localId)
-  local isLocalCaster = (localId ~= nil and ev.casterId == localId)
+  local isLocalTarget = (localId ~= nil and ids_match(ev.targetId, localId))
+  local isLocalCaster = (localId ~= nil and ids_match(ev.casterId, localId))
   local fxTag = resolve_followed_fx_tag("control_applied", ev.controlKind)
   local followOpts = (ev.targetId ~= nil and itemCfg.follow ~= nil)
     and { targetUserId = ev.targetId, follow = itemCfg.follow, fxTag = fxTag }
@@ -1813,32 +1821,23 @@ function FxPlayer:_observe_batch_red_promotion(ev, sourceAttrs, sourceSuppressed
   batch.promotionStreak = (type(ev.killStreak) == "number") and ev.killStreak or nil
 end
 
-function FxPlayer:_ingress_player_attrs(uid, localId, read_player_attrs)
-  if read_player_attrs ~= nil then
-    return read_player_attrs(uid, localId)
-  end
-  return self:_get_player_attrs(uid)
-end
-
 function FxPlayer:_ingest_fx_event(ev, localId, now, on_accepted, read_player_attrs)
   if not Protocol.validate_fx_event(ev) then
     return
   end
   self:_observe_local_event_staleness(ev)
-  local uid = cue_target(ev)
-  local attrs = self:_ingress_player_attrs(uid, localId, read_player_attrs)
-  local decision = self._eventGate.evaluate_target_cue(ev, uid, attrs, now, self._flagScratch)
+  local read_attrs = read_player_attrs or self._read_attrs
+  local decision, sourceSuppressed = self._eventGate.adjudicate_event(
+    ev, localId, now, self._flagScratch, read_attrs
+  )
   if decision ~= "accepted" then
     if decision == "rejected" and localId ~= nil and ev.type == "player_kill"
-      and ev.killerId == localId and ev.becameRedName == true then
+      and ids_match(ev.killerId, localId) and ev.becameRedName == true then
       -- 仍拒绝旧目标表现，仅保留同批有效来源的晋升配对信息。
-      self:_observe_batch_red_promotion(ev, self:_ingress_player_attrs(ev.killerId, localId, read_player_attrs))
+      self:_observe_batch_red_promotion(ev, read_attrs(ev.killerId, localId))
     end
     return
   end
-  local srcUid = cue_source(ev)
-  local srcAttrs = self:_ingress_player_attrs(srcUid, localId, read_player_attrs)
-  local sourceSuppressed = self._eventGate.is_source_stale(ev, srcAttrs)
   self:_play_accepted_event(ev, now, sourceSuppressed)
   if on_accepted ~= nil then
     on_accepted(ev, localId, now, sourceSuppressed)
@@ -1874,7 +1873,7 @@ function FxPlayer:_play_accepted_event(ev, now, sourceSuppressed)
 
   if kind == "player_respawn" then
     local localId = self:_get_local_id()
-    if localId ~= nil and ev.userId == localId then
+    if localId ~= nil and ids_match(ev.userId, localId) then
       local respawnLifeId = to_positive_life(ev.lifeId)
       local respawnServerTime = to_authoritative_time(ev.serverTime)
       if respawnLifeId ~= nil and self:_is_stale_local_evidence(respawnLifeId, respawnServerTime) then
@@ -1936,7 +1935,7 @@ function FxPlayer:_play_accepted_event(ev, now, sourceSuppressed)
     local localId = self:_get_local_id()
     if cfg then
       local effectId = (ev.isMutualKill == true and cfg.mutualKillEffectId) or cfg.effectId
-      if localId ~= nil and ev.killerId == localId and not sourceSuppressed then
+      if localId ~= nil and ids_match(ev.killerId, localId) and not sourceSuppressed then
         local killerLifeId = to_positive_life(ev.killerLifeId)
         local killServerTime = to_authoritative_time(ev.serverTime)
         local staleKillerEvidence = self:_is_stale_local_evidence(killerLifeId, killServerTime)
@@ -1985,7 +1984,7 @@ function FxPlayer:_play_accepted_event(ev, now, sourceSuppressed)
         self:_handle_standard_event(ev, cfg, effectId, ev.victimId, SPAWN_DEFAULT_Y, "player_kill", now, sourceSuppressed)
       end
     end
-    if localId ~= nil and ev.victimId == localId then
+    if localId ~= nil and ids_match(ev.victimId, localId) then
       local deathLifeId = to_positive_life(ev.lifeId)
       local deathServerTime = to_authoritative_time(ev.serverTime)
       if self:_is_stale_local_evidence(deathLifeId, deathServerTime) then

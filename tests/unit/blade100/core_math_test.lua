@@ -182,8 +182,8 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
 
     local BODY_RADIUS = Config.BODY_RADIUS
     local EXPECTED_BLADE_Y = Config.SPAWN_DEFAULT_Y + Config.BLADE_HEIGHT_OFFSET
-    local FULL21_COUNT = Config.MAX_BLADE_COUNT
-    local FULL21_MASK = 2097151
+    local FULL21_COUNT = 21
+    local FULL21_MASK = (1 << FULL21_COUNT) - 1
     local FULL21_LENGTH = 12.0
     local FULL21_ANCHOR_TIME = 1.0
     local FULL21_RENDER_NOW = 1.25

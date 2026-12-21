@@ -606,7 +606,7 @@ describe("blade100 held items & 5x5 state matrix", function()
           tips[#tips + 1] = cmd.msg
         end
       end,
-      on_fx = HudTestHelpers.make_fx_tip_collector(tips, { asString = true }),
+      on_fx_batch = HudTestHelpers.make_fx_tip_batch(tips, { asString = true }),
     })
 
     hud:on_state_message(Protocol.build_hud_payload({

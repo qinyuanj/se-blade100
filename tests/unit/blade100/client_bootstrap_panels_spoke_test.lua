@@ -655,6 +655,64 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_true(label.Visible)
   end)
 
+  it("分离宿主且 HUD 与 FX 本地 ID 类型不同时，本地红名与五杀仍按同一身份去重并播放", function()
+    local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
+    local fx = make_env({ startTime = 100.0, localUserId = 42 })
+    local now = 100.0
+    local attrs = {
+      [Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE,
+      [Config.ATTRS.LIFE_ID] = 10,
+    }
+    local fxHost = MemoryWorldFxAdapter.new({
+      start_time = 100.0,
+      local_user_id = "42",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      local_char_attrs = attrs,
+    })
+    ClientInit.start({
+      env = fx.env, isStudio = false,
+      clientHost = {
+        world = {
+          get_local_char_attrs = function() return attrs end,
+          get_server_time = function() return now end,
+        },
+        visuals = {},
+      },
+      fxHost = fxHost,
+    })
+    fx.fxSignal:Fire({
+      events = {
+        { type = "red_name_enter", userId = "42", nickname = "Local", killStreak = 5 },
+        {
+          type = "player_kill", killerId = "42", killerLifeId = 10, victimId = "v1",
+          multiKillCount = 5, killStreak = 5, becameRedName = true,
+          serverTime = 100.0, x = 3.0, y = 2.0, z = 0.0,
+        },
+      },
+    })
+    local sounds = fxHost:get_created_sounds_2d()
+    assert.are.equal(1, #sounds)
+    assert.are.equal("official://audio/5793", sounds[1].audioId)
+    sounds[1].Ended:Fire()
+    now = 100.20
+    fxHost:set_time(now)
+    fx.frameSignal:Fire()
+
+    local all = fxHost:get_created_sounds_2d()
+    local count7533, count5793 = 0, 0
+    for i = 1, #all do
+      local audioId = all[i].audioId
+      if audioId == "official://audio/7533" then
+        count7533 = count7533 + 1
+      elseif audioId == "official://audio/5793" then
+        count5793 = count5793 + 1
+      end
+    end
+    assert.are.equal(1, count7533, "本地五杀主音效 7533 必须播放")
+    assert.are.equal(1, count5793, "本地红名与五杀混合类型 ID 下 5793 只播放一次")
+    ClientInit.Destroy()
+  end)
+
   it("世界属性未知时由 Bootstrap 统一裁决各通道：陈旧 HUD 不得单独否决，同生命权威 HUD 三通道同步阻断", function()
     local fx = make_env({ startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = false })

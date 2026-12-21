@@ -1381,6 +1381,18 @@ function PresentationRules.new_event_gate(opts)
     return "accepted"
   end
 
+  function gate.adjudicate_event(ev, localId, now, scratch, read_attrs)
+    local uid = PresentationRules.cue_target(ev)
+    local attrs = read_attrs and read_attrs(uid, localId) or nil
+    local decision = gate.evaluate_target_cue(ev, uid, attrs, now, scratch)
+    if decision ~= "accepted" then
+      return decision, nil
+    end
+    local srcUid = PresentationRules.cue_source(ev)
+    local srcAttrs = read_attrs and read_attrs(srcUid, localId) or nil
+    return "accepted", gate.is_source_stale(ev, srcAttrs)
+  end
+
   return gate
 end
 

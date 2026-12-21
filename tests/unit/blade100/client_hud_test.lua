@@ -97,7 +97,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     local tips = {}
     local hud = HudController.new({
       localUserId = "p1",
-      on_fx = HudTestHelpers.make_fx_tip_collector(tips),
+      on_fx_batch = HudTestHelpers.make_fx_tip_batch(tips),
     })
     hud.signals.hudStats:subscribe(function(stats)
       hudUpdates[#hudUpdates + 1] = stats
@@ -555,7 +555,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     local nilTips = {}
     local hudNil = HudController.new({
       localUserId = nil,
-      on_fx = HudTestHelpers.make_fx_tip_collector(nilTips),
+      on_fx_batch = HudTestHelpers.make_fx_tip_batch(nilTips),
     })
     hudNil:on_fx_message({
       events = {
@@ -568,7 +568,7 @@ describe("blade100 client visual tiers & HUD controller", function()
     local casterTips = {}
     local hudCaster = HudController.new({
       localUserId = 1001,
-      on_fx = HudTestHelpers.make_fx_tip_collector(casterTips),
+      on_fx_batch = HudTestHelpers.make_fx_tip_batch(casterTips),
     })
     hudCaster:on_fx_message({
       events = {
@@ -841,8 +841,10 @@ describe("blade100 client visual tiers & HUD controller", function()
 
     local hud = HudController.new({
       localUserId = nil,
-      on_fx = function(ev, localId, now)
-        fxEvents[#fxEvents + 1] = { ev = ev, localId = localId, now = now }
+      on_fx_batch = function(events, localId, now)
+        for i = 1, #events do
+          fxEvents[#fxEvents + 1] = { ev = events[i], localId = localId, now = now }
+        end
       end,
       on_command = function(cmd)
         commands[#commands + 1] = cmd

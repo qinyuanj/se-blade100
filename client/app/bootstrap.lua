@@ -3,6 +3,7 @@ local ProtocolApi = require("common.protocol.api")
 local GmProtocol = ProtocolApi.GmProtocol
 local PresentationRules = ProtocolApi.PresentationRules
 local UiLayout = require("client.ui_kit.api").UiLayout
+local EuiPrimitives = require("client.ui_kit.api").EuiPrimitives
 local WorldAdapter = require("client.world_fx.api").WorldAdapter
 local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local FxPlayer = require("client.world_fx.api").FxPlayer
@@ -588,12 +589,7 @@ local function mount_session(opts)
   local renderer = nil
   local panels = nil
 
-  local function ids_match(a, b)
-    if a == nil or b == nil then
-      return false
-    end
-    return a == b or tostring(a) == tostring(b)
-  end
+  local ids_match = EuiPrimitives.ids_match
 
   local function read_player_attrs(uid, localId)
     if uid == nil then
@@ -617,14 +613,12 @@ local function mount_session(opts)
   end
 
   local function dispatch_combat_fx_fallback(ev, localId, now)
-    local uid = PresentationRules.cue_target(ev)
-    local attrs = read_player_attrs(uid, localId)
-    if fxEventGate.evaluate_target_cue(ev, uid, attrs, now, cueFlags) ~= "accepted" then
+    local decision, sourceSuppressed = fxEventGate.adjudicate_event(
+      ev, localId, now, cueFlags, read_player_attrs
+    )
+    if decision ~= "accepted" then
       return
     end
-    local srcUid = PresentationRules.cue_source(ev)
-    local srcAttrs = read_player_attrs(srcUid, localId)
-    local sourceSuppressed = fxEventGate.is_source_stale(ev, srcAttrs)
     on_accepted_fx(ev, localId, now, sourceSuppressed)
   end
 

@@ -1,5 +1,7 @@
 local Config = require("common.kernel.api").Config
-local VisualAssets = require("client.ui_kit.api").VisualAssets
+local UiKit = require("client.ui_kit.api")
+local VisualAssets = UiKit.VisualAssets
+local ids_match = UiKit.EuiPrimitives.ids_match
 
 local AnnouncerQueue = {}
 AnnouncerQueue.__index = AnnouncerQueue
@@ -278,7 +280,7 @@ function AnnouncerQueue:_current_unconsumed_local_red_enter_epoch(localId, now, 
   local active = self.active
   if active ~= nil
     and active.kind == "red_name_enter"
-    and active.userId == localId
+    and ids_match(active.userId, localId)
     and active.lifeEpoch == self.localLifeEpoch
     and active.playedDedupAudio
   then
@@ -292,7 +294,7 @@ end
 
 function AnnouncerQueue:_resolve_multi_kill_pairing(count, userId, lifeEpoch, now, becameRedName, killStreak)
   if (count or 0) < DEDUP_MIN_MULTI_KILL_COUNT or lifeEpoch ~= self.localLifeEpoch
-    or userId == nil or userId ~= self:_get_local_id() then
+    or userId == nil or not ids_match(userId, self:_get_local_id()) then
     return nil, nil
   end
   local epoch = self:_current_unconsumed_local_red_enter_epoch(userId, now, becameRedName, killStreak)
@@ -307,7 +309,7 @@ function AnnouncerQueue:_record_active_completed(active, now)
     return
   end
   local localId = self:_get_local_id()
-  if localId == nil or active.userId ~= localId then
+  if localId == nil or not ids_match(active.userId, localId) then
     return
   end
   if active.lifeEpoch ~= self.localLifeEpoch then
@@ -331,20 +333,20 @@ function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now, lifeEpoch)
     return false
   end
   local localId = self:_get_local_id()
-  local isLocalUser = localId ~= nil and userId == localId
+  local isLocalUser = localId ~= nil and ids_match(userId, localId)
   local targetEpoch = lifeEpoch ~= nil and lifeEpoch or self.localLifeEpoch
   local active = self.active
-  if active ~= nil and active.kind == "red_name_enter" and active.userId == userId
+  if active ~= nil and active.kind == "red_name_enter" and ids_match(active.userId, userId)
     and (not isLocalUser or active.lifeEpoch == targetEpoch) then
     return true
   end
   local pending = self.pending
   if pending ~= nil then
-    if pending.kind == "red_name_enter" and pending.userId == userId
+    if pending.kind == "red_name_enter" and ids_match(pending.userId, userId)
       and (not isLocalUser or pending.lifeEpoch == targetEpoch) then
       return true
     end
-    if pending.hasAltRedEnter and pending.altUserId == userId
+    if pending.hasAltRedEnter and ids_match(pending.altUserId, userId)
       and (not isLocalUser or pending.altLifeEpoch == targetEpoch) then
       return true
     end
@@ -354,7 +356,7 @@ function AnnouncerQueue:_is_duplicate_red_name_enter(userId, now, lifeEpoch)
     local rel = releasing[i]
     if rel.unitCount > 0
       and rel.kind == "red_name_enter"
-      and rel.userId == userId
+      and ids_match(rel.userId, userId)
       and (not isLocalUser or rel.lifeEpoch == targetEpoch)
       and now ~= nil
       and now - rel.startedAt < rel.releaseSec - 1e-9
@@ -367,7 +369,7 @@ end
 
 function AnnouncerQueue:_is_superseded_by_pending_current_local_red_enter(scope, priority, userId, lifeEpoch, now)
   local localId = self:_get_local_id()
-  if localId == nil or userId ~= localId or lifeEpoch >= self.localLifeEpoch then
+  if localId == nil or not ids_match(userId, localId) or lifeEpoch >= self.localLifeEpoch then
     return false
   end
   local pending = self.pending
@@ -375,14 +377,14 @@ function AnnouncerQueue:_is_superseded_by_pending_current_local_red_enter(scope,
     return false
   end
   if pending.kind == "red_name_enter"
-    and pending.userId == localId
+    and ids_match(pending.userId, localId)
     and pending.lifeEpoch == self.localLifeEpoch
     and not is_higher_priority(scope, priority, pending.scope, pending.priority)
   then
     return true
   end
   if pending.hasAltRedEnter
-    and pending.altUserId == localId
+    and ids_match(pending.altUserId, localId)
     and pending.altLifeEpoch == self.localLifeEpoch
     and (now == nil or now <= pending.altExpiresAt)
     and not is_higher_priority(scope, priority, "room", pending.altPriority)
@@ -394,7 +396,7 @@ end
 
 function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStreak, now, lifeEpoch)
   local localId = self:_get_local_id()
-  if localId == nil or userId ~= localId then
+  if localId == nil or not ids_match(userId, localId) then
     return nil
   end
   if lifeEpoch ~= nil and lifeEpoch ~= self.localLifeEpoch then
@@ -407,7 +409,7 @@ function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStr
   local active = self.active
   if active ~= nil
     and active.kind == "multi_kill"
-    and active.userId == localId
+    and ids_match(active.userId, localId)
     and active.lifeEpoch == self.localLifeEpoch
     and (active.multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
   then
@@ -436,7 +438,7 @@ function AnnouncerQueue:_classify_red_name_enter_5793_dedup(userId, enterKillStr
   local pending = self.pending
   if pending ~= nil
     and pending.kind == "multi_kill"
-    and pending.userId == localId
+    and ids_match(pending.userId, localId)
     and pending.lifeEpoch == self.localLifeEpoch
     and (pending.multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
   then
@@ -547,7 +549,7 @@ function AnnouncerQueue:_start_item(
   local strippedRedEnterKillStreak = nil
   if kind == "multi_kill"
     and localId ~= nil
-    and userId == localId
+    and ids_match(userId, localId)
     and lifeEpoch == self.localLifeEpoch
     and (multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
     and DEDUP_AUDIO_ID ~= nil
@@ -631,7 +633,7 @@ function AnnouncerQueue:_start_item(
   end
   if kind == "red_name_enter"
     and localId ~= nil
-    and userId == localId
+    and ids_match(userId, localId)
     and lifeEpoch == self.localLifeEpoch
     and active.playedDedupAudio
   then
@@ -867,7 +869,7 @@ function AnnouncerQueue:_evict_pending_for_room_start(scope, priority, userId, n
   if pending.hasAltRedEnter
     and (now == nil or now <= pending.altExpiresAt)
     and not is_higher_priority(scope, priority, "room", pending.altPriority)
-    and (userId == nil or userId ~= pending.altUserId
+    and (userId == nil or not ids_match(userId, pending.altUserId)
       or (lifeEpoch ~= nil and pending.altLifeEpoch ~= lifeEpoch))
   then
     self:_promote_alt_red_enter(now)

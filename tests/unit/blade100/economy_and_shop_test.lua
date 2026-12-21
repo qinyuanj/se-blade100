@@ -489,10 +489,12 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     kill_by_pvp(host, rt, "killer", "hero")
     assert.is_true(rt:on_purchase_completed("hero", Config.GOODS_ID.PERM_LV, 1, "tx_perm_notify_fail").ok)
 
+    local dt = Config.FIXED_DT
+    local withinGraceFrames = math.floor(Config.DEATH_SNAPSHOT_GRACE_SECONDS / (2 * dt))
     host:set_player_position("killer", -160.0, 2.0, 160.0)
-    host:tick_frames(rt, 240, 1 / 30)
+    host:tick_frames(rt, math.ceil(rt:get_player_snapshot("hero").respawnRemain / dt), dt)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("hero").state)
-    host:tick_frames(rt, 75, 1 / 30)
+    host:tick_frames(rt, withinGraceFrames, dt)
 
     local origBroadcastFx = host.ports.net.broadcast_fx
     local notifyFailures = 0
@@ -535,12 +537,12 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     kill_by_pvp(host, rt, "killer", "hero")
     assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
     host:set_player_position("killer", -160.0, 2.0, 160.0)
-    host:tick_frames(rt, 300, 1 / 30)
+    host:tick_frames(rt, math.ceil(rt:get_player_snapshot("hero").respawnRemain / dt), dt)
     local secondAuto = rt:get_player_snapshot("hero")
     assert.are.equal(Config.PLAYER_STATE.ALIVE, secondAuto.state)
     assert.are.equal(2, secondAuto.respawnCount)
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, secondAuto.runStats)
-    host:tick_frames(rt, 75, 1 / 30)
+    host:tick_frames(rt, withinGraceFrames, dt)
 
     local replayAfterNextDeath = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_notify_fail")
     assert.is_false(replayAfterNextDeath.ok)
@@ -551,6 +553,50 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, afterNext.runStats)
     assert.are.equal("", afterNext.heldItem)
   end)
+
+  for _, product in ipairs({
+    { goodsId = Config.GOODS_ID.KEEP_RESPAWN, mode = Config.RESPAWN_MODE.KEEP },
+    { goodsId = Config.GOODS_ID.COIN_RESPAWN, mode = Config.RESPAWN_MODE.COIN },
+  }) do
+    it("复活购买的 HUD 通知失败后下一次阵亡不能重放交易 " .. product.mode, function()
+      local host = FakeHost.new({ start_time = 0.0, seed = 709 })
+      local rt = Runtime.new(host.ports)
+      rt:on_player_join("killer", "K")
+      rt:on_player_join("hero", "Hero")
+      CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
+      CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.FLASHBANG)
+      kill_by_pvp(host, rt, "killer", "hero")
+
+      local sendUi = host.ports.net.send_ui
+      local notificationError = {}
+      host.ports.net.send_ui = function(userId, payload)
+        if userId == "hero" then
+          error(notificationError)
+        end
+        sendUi(userId, payload)
+      end
+      local called, err = pcall(rt.on_purchase_completed, rt, "hero", product.goodsId, 1, "tx_paid_notify_fail")
+      host.ports.net.send_ui = sendUi
+      assert.is_false(called)
+      assert.are.equal(notificationError, err)
+
+      local committed = rt:get_player_snapshot("hero")
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, committed.state)
+      assert.are.equal(1, committed.respawnCount)
+      assert.are.equal(product.mode, committed.deathSnapshot.respawnMode)
+
+      kill_by_pvp(host, rt, "killer", "hero")
+      local replay = rt:on_purchase_completed("hero", product.goodsId, 1, "tx_paid_notify_fail")
+      assert.are.equal("duplicate_transaction", replay.reason)
+      local afterReplay = rt:get_player_snapshot("hero")
+      assert.are.equal(Config.PLAYER_STATE.DEAD, afterReplay.state)
+      assert.are.equal(1, afterReplay.respawnCount)
+
+      local keep = product.mode == Config.RESPAWN_MODE.KEEP
+      assert.are.equal(keep, committed.deathSnapshot.keepRestored)
+      assert.are.equal(keep and Config.HELD_ITEM.FLASHBANG or "", committed.heldItem)
+    end)
+  end
 
   it("宽限期内拾取护盾或身中控制后再触发金豆保级快照恢复时，必须清零无敌与控制、授予 5s 保护且移速恢复正常", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 706 })
@@ -1080,6 +1126,8 @@ describe("Economy 独立纯效果指令与复活等待支付暂停单一所有�
   end)
 
   it("Economy 产出 keepRecovery 指令时不改动玩家与阵亡快照，确认与恢复均由生命周期提交后执行", function()
+    local SessionLifecycle = require("server.app.session_lifecycle")
+    local host = FakeHost.new()
     local eco = Economy.new()
     local snap = {
       deathId = "u_keep#1",
@@ -1099,24 +1147,22 @@ describe("Economy 独立纯效果指令与复活等待支付暂停单一所有�
       runStats = Stats.copy_stats(nil),
       heldItem = "",
       stats = Stats.compute(Stats.copy_stats(nil), nil, false),
+      anchor = Geometry.create_anchor(10.0, 0.0, math.rad(Config.BASE_BLADE_SPEED_DEG)),
       health = Config.BASE_MAX_HEALTH,
       blades = { 20, 20, 20 },
       protectedEnd = 0.0,
       deathSnapshot = snap,
     }
 
-    local res, effects = eco:process_purchase(
-      player,
-      "u_keep",
-      Config.GOODS_ID.KEEP_RESPAWN,
-      1,
-      "tx_keep_pure",
-      11.0
-    )
+    local now, txId = 11.0, "tx_keep_pure"
+    local function purchase()
+      return eco:process_purchase(player, player.userId, Config.GOODS_ID.KEEP_RESPAWN, 1, txId, now)
+    end
+    local res, effects = purchase()
     assert.is_true(res.ok)
     assert.is_true(res.recovered)
     assert.is_true(effects.keepRecovery)
-    assert.are.equal("tx_keep_pure", effects.confirmTxId)
+    assert.are.equal(txId, effects.confirmTxId)
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, player.runStats)
     assert.are.equal("", player.heldItem)
     assert.are.equal(Config.BASE_MAX_HEALTH, player.health)
@@ -1125,5 +1171,17 @@ describe("Economy 独立纯效果指令与复活等待支付暂停单一所有�
     assert.is_false(snap.keepRestored)
     assert.are.equal(Config.RESPAWN_MODE.AUTO, snap.respawnMode)
     assert.is_nil(snap.keepRestoredAt)
+
+    local retry, retryEffects = purchase()
+    assert.is_true(retry.ok)
+    assert.is_true(retryEffects.keepRecovery)
+    assert.are.equal(txId, retryEffects.confirmTxId)
+
+    local ctx = { economy = eco, _world = host.ports.world, _net = host.ports.net }
+    assert.is_true(SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now).ok)
+    assert.is_true(snap.keepRestored)
+    local duplicate, duplicateEffects = purchase()
+    assert.are.equal("duplicate_transaction", duplicate.reason)
+    assert.is_nil(duplicateEffects)
   end)
 end)

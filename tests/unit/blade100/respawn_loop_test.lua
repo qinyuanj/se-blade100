@@ -199,7 +199,7 @@ describe("blade100 auto respawn loop, perm preservation, safe spawn & session es
     local tips = {}
     local hud = HudController.new({
       localUserId = "hero",
-      on_fx = HudTestHelpers.make_fx_tip_collector(tips),
+      on_fx_batch = HudTestHelpers.make_fx_tip_batch(tips),
     })
     local origSendUi = host.ports.net.send_ui
     host.ports.net.send_ui = function(uid, payload)
