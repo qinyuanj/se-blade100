@@ -1291,6 +1291,8 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
 
     local cHost = make_fake_client_host({
       start_time = 10.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
       snapshots = { snap },
     })
     local renderer = BladeRenderer.new(cHost)
@@ -1330,6 +1332,107 @@ describe("blade100 BladeRenderer Combat Juice（白闪 / 冰块形变 / Hitstop�
     snap.attrs[Config.ATTRS.IS_RED_NAME] = false
     renderer:on_frame()
     assert.is_nil(cHost:get_red_name_badges()["p1"])
+  end)
+
+  it("他人 0 连杀起常显纯显示名、1..4 连杀附带连杀数、5 连杀切红名，60m 视距外与阵亡即隐藏，重入后恢复", function()
+    local localSnap = make_alive_snapshot("p1", 0.0, 0.0, 0.0, 0.0)
+    localSnap.attrs[Config.ATTRS.DISPLAY_NAME] = "自己"
+    localSnap.attrs[Config.ATTRS.KILL_STREAK] = 0
+    localSnap.attrs[Config.ATTRS.IS_RED_NAME] = false
+
+    local remoteSnap = make_alive_snapshot("p2", 10.0, 0.0, 0.0, 0.0)
+    remoteSnap.attrs[Config.ATTRS.DISPLAY_NAME] = "小蛋"
+    remoteSnap.attrs[Config.ATTRS.KILL_STREAK] = 0
+    remoteSnap.attrs[Config.ATTRS.IS_RED_NAME] = false
+
+    local cHost = make_fake_client_host({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { localSnap, remoteSnap },
+    })
+    local renderer = BladeRenderer.new(cHost)
+
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["p1"], "本地玩家 0 连杀隐藏头顶名牌")
+    local remote0 = cHost:get_red_name_badges()["p2"]
+    assert.is_not_nil(remote0)
+    assert.are.equal("小蛋", remote0.displayName)
+    assert.are.equal(0, remote0.killStreak)
+    assert.is_false(remote0.isRedName)
+
+    local historyBefore = #cHost:get_red_name_history()
+    remoteSnap.attrs[Config.ATTRS.KILL_STREAK] = 2
+    renderer:on_frame()
+    local remote2 = cHost:get_red_name_badges()["p2"]
+    assert.are.equal(2, remote2.killStreak)
+    assert.is_false(remote2.isRedName)
+    for i = historyBefore + 1, #cHost:get_red_name_history() do
+      local entry = cHost:get_red_name_history()[i]
+      assert.is_false(entry.action == "remove" and entry.userId == "p2", "同一目标连杀变化不得销毁重建名牌")
+    end
+
+    remoteSnap.attrs[Config.ATTRS.KILL_STREAK] = 5
+    remoteSnap.attrs[Config.ATTRS.IS_RED_NAME] = true
+    renderer:on_frame()
+    local remote5 = cHost:get_red_name_badges()["p2"]
+    assert.are.equal(5, remote5.killStreak)
+    assert.is_true(remote5.isRedName)
+
+    remoteSnap.x = 75.0
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["p2"], "超过 60m 视距的名牌须隐藏")
+
+    remoteSnap.x = 20.0
+    renderer:on_frame()
+    assert.is_not_nil(cHost:get_red_name_badges()["p2"], "重新进入 60m 视距后名牌须恢复")
+
+    remoteSnap.attrs[Config.ATTRS.STATE] = Config.PLAYER_STATE.DEAD
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["p2"])
+
+    remoteSnap.attrs[Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE
+    remoteSnap.attrs[Config.ATTRS.KILL_STREAK] = 0
+    remoteSnap.attrs[Config.ATTRS.IS_RED_NAME] = false
+    renderer:on_frame()
+    assert.are.equal(0, cHost:get_red_name_badges()["p2"].killStreak, "他人复活回 0 连杀后仍显示纯显示名")
+
+    localSnap.attrs[Config.ATTRS.KILL_STREAK] = 1
+    renderer:on_frame()
+    assert.are.equal(1, cHost:get_red_name_badges()["p1"].killStreak, "本地玩家 1 连杀起显示名牌")
+    localSnap.attrs[Config.ATTRS.KILL_STREAK] = 5
+    localSnap.attrs[Config.ATTRS.IS_RED_NAME] = true
+    renderer:on_frame()
+    assert.is_true(cHost:get_red_name_badges()["p1"].isRedName)
+    localSnap.attrs[Config.ATTRS.STATE] = Config.PLAYER_STATE.DEAD
+    localSnap.attrs[Config.ATTRS.KILL_STREAK] = 0
+    localSnap.attrs[Config.ATTRS.IS_RED_NAME] = false
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["p1"])
+    localSnap.attrs[Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["p1"], "本地玩家复活回 0 连杀后恢复隐藏")
+  end)
+
+  it("显示名尚未同步时不以内部编号作为头顶名牌并等待后续帧恢复", function()
+    local remoteSnap = make_alive_snapshot("__bot_7", 6.0, 0.0, 0.0, 0.0)
+    remoteSnap.attrs[Config.ATTRS.DISPLAY_NAME] = nil
+    remoteSnap.attrs[Config.ATTRS.KILL_STREAK] = 0
+    remoteSnap.attrs[Config.ATTRS.IS_RED_NAME] = false
+    local cHost = make_fake_client_host({
+      start_time = 10.0,
+      local_user_id = "p1",
+      local_pos = { x = 0.0, y = 2.0, z = 0.0 },
+      snapshots = { remoteSnap },
+    })
+    local renderer = BladeRenderer.new(cHost)
+
+    renderer:on_frame()
+    assert.is_nil(cHost:get_red_name_badges()["__bot_7"], "显示名未同步时不得展示内部编号")
+
+    remoteSnap.attrs[Config.ATTRS.DISPLAY_NAME] = "小蛋"
+    renderer:on_frame()
+    assert.are.equal("小蛋", cHost:get_red_name_badges()["__bot_7"].displayName)
   end)
 
   it("视距外或未入帧玩家的击杀提示在 expireAt 到期前持续保留，进入视距后正常显示，阵亡立即清除", function()

@@ -8,6 +8,8 @@ end
 
 local function make_controller()
   return {
+    DisplayDistanceType = 1,
+    HPBarShowMode = 2,
     ClimbEnabled = true,
     ClimbSpeed = 3.0,
     LiftedEnabled = true,
@@ -161,6 +163,7 @@ function HostTestEnv.create(opts)
   local createdUnits = {}
   local remoteEvents = {}
   local promptCalls = {}
+  local raycastCalls = 0
 
   local world = {
     children = {},
@@ -229,6 +232,7 @@ function HostTestEnv.create(opts)
 
   local physicsService = {
     Raycast = function(_, origin, dir, params)
+      raycastCalls = raycastCalls + 1
       if opts.raycast then
         return opts.raycast(origin, dir, params)
       end
@@ -315,6 +319,16 @@ function HostTestEnv.create(opts)
 
   local env = {
     Enums = {
+      DisplayDistanceType = {
+        None = 0,
+        Viewer = 1,
+        Subject = 2,
+      },
+      HpBarShowMode = {
+        None = 0,
+        Persistent = 1,
+        NotFull = 2,
+      },
       ControllerStateType = {
         EggyLiftStart = "EggyLiftStart",
         Climbing = "Climbing",
@@ -450,6 +464,12 @@ function HostTestEnv.create(opts)
     end,
     get_created_units = function()
       return createdUnits
+    end,
+    get_raycast_calls = function()
+      return raycastCalls
+    end,
+    set_raycast = function(fn)
+      physicsService.Raycast = fn
     end,
     get_remote_event = function(name)
       return remoteEvents[name]

@@ -122,6 +122,10 @@ local function make_env(opts)
     Name = "Player_p1",
     Parent = true,
     pos = { x = 0.0, y = 2.0, z = 0.0 },
+    Controller = {
+      DisplayDistanceType = 1,
+      HPBarShowMode = 2,
+    },
     GetPosition = function(self) return self.pos end,
     GetAttribute = function(_, k) return attrs[k] end,
     GetAttributeChangedSignal = function(_, key)
@@ -199,6 +203,7 @@ local function make_env(opts)
     SceneGui = {
       CreateSceneNodeAttachUnit = function(_, unit, socket, offset, inheritVisible, nodeInfo)
         local node = make_node("EUISceneNode", "RedNameBadge", nodeInfo)
+        node.Position = offset
         sceneNodes[#sceneNodes + 1] = {
           node = node,
           unit = unit,
@@ -237,6 +242,8 @@ local function make_env(opts)
       EUIProgressDirection = { Normal = "Normal", Reverse = "Reverse" },
       EUIScrollDirection = { Vertical = "Vertical" },
       EUIListviewGravity = { Left = "Left" },
+      DisplayDistanceType = { None = 0, Viewer = 1, Subject = 2 },
+      HpBarShowMode = { None = 0, Persistent = 1, NotFull = 2 },
     },
     Vector2 = { New = function(x, y) return { x = x, y = y } end },
     Vector4 = { New = function(t, b, l, r) return { x = t, y = b, z = l, w = r } end },
@@ -260,6 +267,7 @@ local function make_env(opts)
   return {
     env = env,
     localPlayer = localPlayer,
+    localChar = localChar,
     stateSignal = stateSignal,
     fxSignal = fxSignal,
     frameSignal = frameSignal,
@@ -2024,13 +2032,20 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal("双杀！", fx2.byName.KillCalloutText.Text)
   end)
 
-  it("1..4 杀展示白字深描边居中标、升红名切换红字大号更高标、击杀提示居中且红名时额外抬高不重合，阵亡即清零", function()
+  it("1..4 杀原地复用白字深描边居中标、升红名原地切换红字大号更高标、击杀提示同样原地抬高不重合，阵亡即清零", function()
     local VisualAssets = require("client.ui_kit.api").VisualAssets
     local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
     fx.set_attr(Config.ATTRS.DISPLAY_NAME, "Alice")
     fx.set_attr(Config.ATTRS.KILL_STREAK, 1)
     fx.set_attr(Config.ATTRS.IS_RED_NAME, false)
     ClientInit.start({ env = fx.env, isStudio = false })
+
+    assert.is_true(VisualAssets.HELD_ITEM_OFFSET_Y < VisualAssets.KILL_STREAK_BADGE.offsetY)
+    assert.is_true(VisualAssets.HELD_ITEM_OFFSET_Y < VisualAssets.RED_NAME_BADGE.offsetY)
+    for itemId, itemVis in pairs(VisualAssets.HELD_ITEM_VISUALS) do
+      assert.is_true(itemVis.offsetY < VisualAssets.KILL_STREAK_BADGE.offsetY, itemId .. " 道具与普通名牌纵向错开")
+      assert.is_true(itemVis.offsetY < VisualAssets.RED_NAME_BADGE.offsetY, itemId .. " 道具与红名名牌纵向错开")
+    end
 
     fx.frameSignal:Fire()
     assert.are.equal(1, #fx.sceneNodes)
@@ -2077,40 +2092,182 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     } })
     fx.frameSignal:Fire()
 
-    assert.is_true(normalBadgeNode.node.destroyed, "普通连杀标升级为红名标时应重建更高节点并销毁旧节点")
-    assert.is_true(normalCalloutNode.node.destroyed, "普通击杀提示在角色升红名时应重建更高节点并销毁旧节点")
-    assert.are.equal(4, #fx.sceneNodes)
+    assert.are.equal(2, #fx.sceneNodes, "升红名原地复用名牌与击杀提示节点，不得重建")
+    assert.is_false(normalBadgeNode.node.destroyed)
+    assert.is_false(normalCalloutNode.node.destroyed)
+    assert.are.equal(normalBadgeNode, fx.sceneNodes[1])
+    assert.are.equal(normalCalloutNode, fx.sceneNodes[2])
 
-    local redBadgeNode = fx.sceneNodes[3]
-    local redBadgeLabel = redBadgeNode.node.children[1]
-    local redCalloutNode = fx.sceneNodes[4]
-    local redCalloutLabel = redCalloutNode.node.children[1]
+    assert.are.equal("Alice [5]", normalBadgeLabel.Text)
+    assert.is_true(normalBadgeLabel.TextColor.r > normalBadgeLabel.TextColor.g)
+    assert.are.equal(VisualAssets.RED_NAME_BADGE.fontSize, normalBadgeLabel.FontSize)
+    assert.is_true(VisualAssets.RED_NAME_BADGE.fontSize > VisualAssets.KILL_STREAK_BADGE.fontSize)
+    assert.is_near(VisualAssets.RED_NAME_BADGE.offsetY, normalBadgeNode.node.Position.y, 1e-6)
 
-    assert.are.equal("Alice [5]", redBadgeLabel.Text)
-    assert.is_true(redBadgeLabel.TextColor.r > redBadgeLabel.TextColor.g)
-    assert.are.equal(VisualAssets.RED_NAME_BADGE.fontSize, redBadgeLabel.FontSize)
-    assert.is_true(redBadgeLabel.FontSize > normalBadgeLabel.FontSize)
-    assert.is_near(VisualAssets.RED_NAME_BADGE.offsetY, redBadgeNode.offset.y, 1e-6)
-
-    assert.are.equal("五杀！", redCalloutLabel.Text)
+    assert.are.equal("五杀！", normalCalloutLabel.Text)
     assert.is_near(
       VisualAssets.KILL_CALLOUT.redNameOffsetY,
-      redCalloutNode.offset.y,
+      normalCalloutNode.node.Position.y,
       1e-6
     )
-    assert.is_true(redCalloutNode.offset.y > redBadgeNode.offset.y)
-    assert.is_true(redCalloutNode.offset.y - redBadgeNode.offset.y >= 0.5)
+    assert.is_true(normalCalloutNode.node.Position.y > normalBadgeNode.node.Position.y)
+    assert.is_true(normalCalloutNode.node.Position.y - normalBadgeNode.node.Position.y >= 0.5)
 
     fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
     fx.set_attr(Config.ATTRS.KILL_STREAK, 0)
     fx.set_attr(Config.ATTRS.IS_RED_NAME, false)
     fx.frameSignal:Fire()
-    assert.is_true(redBadgeNode.node.removed)
-    assert.is_true(redBadgeNode.node.destroyed)
-    assert.is_false(redBadgeNode.node.Visible)
-    assert.is_true(redCalloutNode.node.removed)
-    assert.is_true(redCalloutNode.node.destroyed)
-    assert.is_false(redCalloutNode.node.Visible)
+    assert.is_true(normalBadgeNode.node.removed)
+    assert.is_true(normalBadgeNode.node.destroyed)
+    assert.is_false(normalBadgeNode.node.Visible)
+    assert.is_true(normalCalloutNode.node.removed)
+    assert.is_true(normalCalloutNode.node.destroyed)
+    assert.is_false(normalCalloutNode.node.Visible)
+  end)
+
+  it("他人 0 连杀显示纯显示名、本地玩家 0 连杀隐藏，连杀与红名跃迁原地复用节点并按标量脏检更新，视距外与阵亡销毁回收", function()
+    local VisualAssets = require("client.ui_kit.api").VisualAssets
+    local fx = make_env({ isStudio = false, startTime = 100.0, localUserId = "p1" })
+    fx.set_attr(Config.ATTRS.DISPLAY_NAME, "Alice")
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 0)
+    fx.set_attr(Config.ATTRS.IS_RED_NAME, false)
+
+    local remoteAttrs = {
+      [Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE,
+      [Config.ATTRS.IS_RED_NAME] = false,
+      [Config.ATTRS.KILL_STREAK] = 0,
+      [Config.ATTRS.DISPLAY_NAME] = "小蛋",
+    }
+    local remotePos = { x = 6.0, y = 2.0, z = 0.0 }
+    local remoteSignals = {}
+    local function set_remote_attr(key, value)
+      remoteAttrs[key] = value
+      if remoteSignals[key] then
+        remoteSignals[key]:Fire(value)
+      end
+    end
+    local remoteChar = {
+      Name = "Bot_remote",
+      Parent = true,
+      Controller = {
+        DisplayDistanceType = 1,
+        HPBarShowMode = 2,
+      },
+      GetPosition = function() return remotePos end,
+      GetAttribute = function(_, key) return remoteAttrs[key] end,
+      GetAttributeChangedSignal = function(_, key)
+        local sig = remoteSignals[key]
+        if not sig then
+          sig = make_countable_signal()
+          remoteSignals[key] = sig
+        end
+        return sig
+      end,
+    }
+    fx.players[#fx.players + 1] = { UserId = "remote", Character = remoteChar }
+
+    ClientInit.start({ env = fx.env, isStudio = false })
+    fx.frameSignal:Fire()
+
+    assert.are.equal(0, fx.localChar.Controller.DisplayDistanceType, "本地玩家发现时兜底关闭原生头顶名称")
+    assert.are.equal(0, fx.localChar.Controller.HPBarShowMode, "本地玩家发现时兜底关闭原生血条")
+    assert.are.equal(0, remoteChar.Controller.DisplayDistanceType, "远端玩家发现时兜底关闭原生头顶名称")
+    assert.are.equal(0, remoteChar.Controller.HPBarShowMode, "远端玩家发现时兜底关闭原生血条")
+
+    assert.are.equal(1, #fx.sceneNodes, "本地玩家 0 连杀隐藏，仅他人显示名牌")
+    local remoteBadge = fx.sceneNodes[1]
+    local remoteLabel = remoteBadge.node.children[1]
+    assert.are.equal(remoteChar, remoteBadge.unit)
+    assert.is_true(remoteBadge.inheritVisible)
+    assert.is_near(VisualAssets.CLIENT_VIEW_DISTANCE, remoteBadge.nodeInfo.MaxVisibleDistance, 1e-6)
+    assert.are.equal("小蛋", remoteLabel.Text)
+    assert.are.equal(255, remoteLabel.TextColor.r)
+    assert.are.equal(255, remoteLabel.TextColor.g)
+    assert.are.equal(255, remoteLabel.TextColor.b)
+    assert.are.equal(VisualAssets.KILL_STREAK_BADGE.fontSize, remoteLabel.FontSize)
+    assert.is_near(VisualAssets.KILL_STREAK_BADGE.offsetY, remoteBadge.node.Position.y, 1e-6)
+
+    set_remote_attr(Config.ATTRS.KILL_STREAK, 2)
+    fx.frameSignal:Fire()
+    assert.are.equal(1, #fx.sceneNodes, "连杀变化原地复用名牌不得重建")
+    assert.are.equal(remoteBadge, fx.sceneNodes[1])
+    assert.are.equal(remoteLabel, remoteBadge.node.children[1])
+    assert.are.equal("小蛋 [2]", remoteLabel.Text)
+    assert.is_false(remoteBadge.node.destroyed)
+
+    set_remote_attr(Config.ATTRS.KILL_STREAK, 5)
+    set_remote_attr(Config.ATTRS.IS_RED_NAME, true)
+    fx.frameSignal:Fire()
+    assert.are.equal(1, #fx.sceneNodes, "升红名原地复用同一节点不得销毁重建")
+    assert.are.equal(remoteBadge, fx.sceneNodes[1])
+    assert.are.equal(remoteLabel, remoteBadge.node.children[1])
+    assert.are.equal("小蛋 [5]", remoteLabel.Text)
+    assert.is_true(remoteLabel.TextColor.r > remoteLabel.TextColor.g)
+    assert.are.equal(VisualAssets.RED_NAME_BADGE.fontSize, remoteLabel.FontSize)
+    assert.is_near(VisualAssets.RED_NAME_BADGE.offsetY, remoteBadge.node.Position.y, 1e-6)
+    assert.is_false(remoteBadge.node.destroyed)
+
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 1)
+    fx.frameSignal:Fire()
+    assert.are.equal(2, #fx.sceneNodes)
+    local localBadge = fx.sceneNodes[2]
+    local localLabel = localBadge.node.children[1]
+    assert.are.equal(fx.localChar, localBadge.unit)
+    assert.are.equal("Alice [1]", localLabel.Text)
+    assert.is_near(VisualAssets.KILL_STREAK_BADGE.offsetY, localBadge.node.Position.y, 1e-6)
+
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 5)
+    fx.set_attr(Config.ATTRS.IS_RED_NAME, true)
+    fx.frameSignal:Fire()
+    assert.are.equal(2, #fx.sceneNodes, "本地玩家升红名原地复用")
+    assert.are.equal(localBadge, fx.sceneNodes[2])
+    assert.are.equal(localLabel, localBadge.node.children[1])
+    assert.are.equal("Alice [5]", localLabel.Text)
+    assert.is_true(localLabel.TextColor.r > localLabel.TextColor.g)
+    assert.are.equal(VisualAssets.RED_NAME_BADGE.fontSize, localLabel.FontSize)
+    assert.is_near(VisualAssets.RED_NAME_BADGE.offsetY, localBadge.node.Position.y, 1e-6)
+
+    remotePos.x = 80.0
+    fx.frameSignal:Fire()
+    assert.are.equal(2, #fx.sceneNodes, "超 60m 视距外销毁名牌")
+    assert.is_false(remoteBadge.node.Visible)
+    assert.is_true(remoteBadge.node.removed)
+    assert.is_true(remoteBadge.node.destroyed)
+
+    remotePos.x = 12.0
+    fx.frameSignal:Fire()
+    assert.are.equal(3, #fx.sceneNodes)
+    local reenteredBadge = fx.sceneNodes[3]
+    local reenteredLabel = reenteredBadge.node.children[1]
+    assert.are.equal("小蛋 [5]", reenteredLabel.Text)
+    assert.is_true(reenteredLabel.TextColor.r > reenteredLabel.TextColor.g)
+
+    set_remote_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.DEAD)
+    fx.set_attr(Config.ATTRS.KILL_STREAK, 0)
+    fx.set_attr(Config.ATTRS.IS_RED_NAME, false)
+    fx.frameSignal:Fire()
+    assert.is_false(localBadge.node.Visible)
+    assert.is_true(localBadge.node.removed)
+    assert.is_true(localBadge.node.destroyed)
+    assert.is_false(reenteredBadge.node.Visible)
+    assert.is_true(reenteredBadge.node.removed)
+    assert.is_true(reenteredBadge.node.destroyed)
+
+    set_remote_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    set_remote_attr(Config.ATTRS.KILL_STREAK, 0)
+    set_remote_attr(Config.ATTRS.IS_RED_NAME, false)
+    fx.set_attr(Config.ATTRS.STATE, Config.PLAYER_STATE.ALIVE)
+    fx.frameSignal:Fire()
+    assert.are.equal(4, #fx.sceneNodes, "阵亡销毁后重入视野按当前 0 连杀新建纯显示名")
+    local respawnedBadge = fx.sceneNodes[4]
+    local respawnedLabel = respawnedBadge.node.children[1]
+    assert.are.equal("小蛋", respawnedLabel.Text)
+    assert.are.equal(255, respawnedLabel.TextColor.r)
+    assert.are.equal(255, respawnedLabel.TextColor.g)
+    assert.are.equal(255, respawnedLabel.TextColor.b)
+    assert.are.equal(VisualAssets.KILL_STREAK_BADGE.fontSize, respawnedLabel.FontSize)
+    assert.is_near(VisualAssets.KILL_STREAK_BADGE.offsetY, respawnedBadge.node.Position.y, 1e-6)
   end)
 
   it("EUITextLabel 创建失败时 sync_red_name_badge 与 sync_kill_callout 均完整销毁孤儿 SceneNode", function()

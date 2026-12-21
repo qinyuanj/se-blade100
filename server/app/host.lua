@@ -259,6 +259,28 @@ local function create_host_internal(rawEnv)
     end
   end
 
+  local function hide_native_overhead(ctrl)
+    if not ctrl then
+      return
+    end
+    local displayEnum = e.Enums and e.Enums.DisplayDistanceType
+    local hpBarEnum = e.Enums and e.Enums.HpBarShowMode
+    local displayNone = displayEnum and displayEnum.None
+    if displayNone == nil then
+      displayNone = 0
+    end
+    local hpBarNone = hpBarEnum and hpBarEnum.None
+    if hpBarNone == nil then
+      hpBarNone = 0
+    end
+    pcall(function()
+      ctrl.DisplayDistanceType = displayNone
+    end)
+    pcall(function()
+      ctrl.HPBarShowMode = hpBarNone
+    end)
+  end
+
   local function apply_controller_state(cache, ctrl, stateType, cacheKey, stateName, enabled, force)
     if enabled == nil or not stateType or not ctrl.SetStateEnabled then
       return
@@ -282,6 +304,7 @@ local function create_host_internal(rawEnv)
     if not ctrl then
       return
     end
+    hide_native_overhead(ctrl)
     local cache = ensure_char_cache(char)
     local tp = trackedPlayers[userId]
     local isBot = Config.is_bot_user_id(userId) or (type(tp) == "table" and tp.isBot == true)
