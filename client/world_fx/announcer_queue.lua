@@ -173,11 +173,12 @@ local function clear_alt_red_enter(slot)
   slot.altLifeEpoch = 0
 end
 
-function AnnouncerQueue.new(world, fx, getNowFn)
+function AnnouncerQueue.new(world, fx, getNowFn, readLocalUserId)
   local self = setmetatable({}, AnnouncerQueue)
   self._world = world
   self._fx = fx
   self._getNowFn = getNowFn
+  self._readLocalUserId = readLocalUserId or world.get_local_user_id
   self.state = "idle"
   self.token = 0
   self.active = nil
@@ -250,7 +251,7 @@ function AnnouncerQueue.new(world, fx, getNowFn)
 end
 
 function AnnouncerQueue:_get_local_id()
-  local getUid = self._world.get_local_user_id
+  local getUid = self._readLocalUserId
   if getUid then
     return getUid()
   end
@@ -289,12 +290,16 @@ function AnnouncerQueue:_current_unconsumed_local_red_enter_epoch(localId, now, 
   return nil
 end
 
-function AnnouncerQueue:resolve_red_enter_pairing(userId, now, becameRedName, killStreak)
+function AnnouncerQueue:_resolve_multi_kill_pairing(count, userId, lifeEpoch, now, becameRedName, killStreak)
+  if (count or 0) < DEDUP_MIN_MULTI_KILL_COUNT or lifeEpoch ~= self.localLifeEpoch
+    or userId == nil or userId ~= self:_get_local_id() then
+    return nil, nil
+  end
   local epoch = self:_current_unconsumed_local_red_enter_epoch(userId, now, becameRedName, killStreak)
   if epoch == nil then
-    return nil
+    return nil, nil
   end
-  return { epoch = epoch, killStreak = self.localRedEnterKillStreak }
+  return epoch, self.localRedEnterKillStreak
 end
 
 function AnnouncerQueue:_record_active_completed(active, now)
@@ -554,9 +559,6 @@ function AnnouncerQueue:_start_item(
     then
       shouldStripSecondary5793 = true
       strippedRedEnterKillStreak = pairedRedEnterKillStreak
-    elseif self:_current_unconsumed_local_red_enter_epoch(localId, now, becameRedName, killStreak) ~= nil then
-      shouldStripSecondary5793 = true
-      strippedRedEnterKillStreak = self.localRedEnterKillStreak
     end
   end
   local audio1, audio2, volume, strippedSecondary5793 = resolve_item_audio(
@@ -990,7 +992,7 @@ function AnnouncerQueue:_merge_pending(
   return true
 end
 
-function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, duration, killStreak, becameRedName, now, lifeEpoch, pairedRedEnter)
+function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, duration, killStreak, becameRedName, now, lifeEpoch)
   -- 生命周期归属在入口快照：在途记录只携带入队时的 lifeEpoch，不随当前生命重写
   lifeEpoch = lifeEpoch ~= nil and lifeEpoch or self.localLifeEpoch
   local priority = get_priority(kind)
@@ -1024,20 +1026,10 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
   end
   local pairedRedEnterEpoch = nil
   local pairedRedEnterKillStreak = nil
-  if kind == "multi_kill"
-    and userId ~= nil
-    and userId == self:_get_local_id()
-    and (multiKillCount or 0) >= DEDUP_MIN_MULTI_KILL_COUNT
-  then
-    if type(pairedRedEnter) == "table" then
-      pairedRedEnterEpoch = pairedRedEnter.epoch
-      pairedRedEnterKillStreak = pairedRedEnter.killStreak
-    else
-      pairedRedEnterEpoch = self:_current_unconsumed_local_red_enter_epoch(userId, now, becameRedName, killStreak)
-      if pairedRedEnterEpoch ~= nil then
-        pairedRedEnterKillStreak = self.localRedEnterKillStreak
-      end
-    end
+  if kind == "multi_kill" then
+    pairedRedEnterEpoch, pairedRedEnterKillStreak = self:_resolve_multi_kill_pairing(
+      multiKillCount, userId, lifeEpoch, now, becameRedName, killStreak
+    )
   end
   if self.state == "idle" then
     return self:_start_item(
@@ -1099,17 +1091,15 @@ function AnnouncerQueue:_enqueue(kind, scope, multiKillCount, userId, volume, du
   )
 end
 
-function AnnouncerQueue:enqueue_multi_kill(count, cfg, now, userId, killStreak, becameRedName, ctx)
+function AnnouncerQueue:enqueue_multi_kill(count, cfg, now, userId, killStreak, becameRedName, lifeEpoch)
   local streak = type(killStreak) == "number" and killStreak or nil
   local became = nil
   if type(becameRedName) == "boolean" then
     became = becameRedName
   end
-  local lifeEpoch = type(ctx) == "table" and ctx.lifeEpoch or nil
-  local pairedRedEnter = type(ctx) == "table" and ctx.pairedRedEnter or nil
   return self:_enqueue(
     "multi_kill", "local", count, userId, cfg.volume, cfg.duration or 1.0, streak, became, now,
-    lifeEpoch, pairedRedEnter
+    lifeEpoch
   )
 end
 
@@ -1122,7 +1112,7 @@ function AnnouncerQueue:enqueue_room(kind, ev, now, lifeEpoch)
   local userId = isEnter and ev.userId or nil
   local streak = (isEnter and type(ev.killStreak) == "number") and ev.killStreak or nil
   return self:_enqueue(
-    kind, "room", nil, userId, cfg.volume, cfg.duration or 1.0, streak, nil, now, lifeEpoch, nil
+    kind, "room", nil, userId, cfg.volume, cfg.duration or 1.0, streak, nil, now, lifeEpoch
   )
 end
 
@@ -1160,6 +1150,11 @@ function AnnouncerQueue:step(now)
       local altLifeEpoch = pending.altLifeEpoch
       clear_alt_red_enter(pending)
 
+      if pKind == "multi_kill" and (pPairedEpoch == nil or pPairedEpoch ~= self.localRedEnterEpoch) then
+        pPairedEpoch, pPairedStreak = self:_resolve_multi_kill_pairing(
+          pMultiKillCount, pUserId, pLifeEpoch, now, pBecameRedName, pKillStreak
+        )
+      end
       local started, playedDedupAudio = self:_start_item(
         pKind, pScope, pPriority, pMultiKillCount, pUserId, pVolume, pDuration,
         pKillStreak, pBecameRedName, pPairedEpoch, pPairedStreak, pLifeEpoch, now

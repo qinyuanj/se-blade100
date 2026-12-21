@@ -7378,6 +7378,19 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     ClientInit.Destroy()
   end)
 
+  it("特效批入口只分发协议允许的事件", function()
+    local fx = FxPlayer.new(MemoryWorldFxAdapter.new())
+    local accepted = {}
+    fx:ingest_fx_batch({
+      { type = "unknown_event" },
+      { type = "loot_drop_spawn" },
+    }, 1.0, function(ev)
+      accepted[#accepted + 1] = ev.type
+    end)
+    assert.are.same({ "loot_drop_spawn" }, accepted)
+    fx:destroy()
+  end)
+
   it("FxPlayer 直接入口 ingest_fx_batch/ingest_hud_state 与 bootstrap 编排等价", function()
     local function sound_ids_2d(adapter)
       local ids = {}
@@ -7444,6 +7457,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fx2:ingest_fx_batch({
       { type = "player_respawn", userId = "v5", lifeId = 21, serverTime = 1.0 },
     }, 1.0)
+    local acceptedVictims = {}
     fx2:ingest_fx_batch({
       { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 },
       {
@@ -7456,7 +7470,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
         multiKillCount = 6, suppressMultiKillPresentation = false, killStreak = 6, becameRedName = false,
         serverTime = 1.02, x = 4, y = 2, z = 0,
       },
-    }, 1.02)
+    }, 1.02, function(ev)
+      if ev.type == "player_kill" then
+        acceptedVictims[#acceptedVictims + 1] = ev.victimId
+      end
+    end)
+    assert.are.same({ "v6" }, acceptedVictims)
     local enter2 = adapter2:get_created_sounds_2d()[1]
     assert.is_not_nil(enter2)
     assert.are.equal("official://audio/5793", enter2.audioId)

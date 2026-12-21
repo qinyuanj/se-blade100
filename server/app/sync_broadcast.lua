@@ -53,9 +53,6 @@ function SyncBroadcast.rebuild_player_grid(ctx, snapshots, snapCount)
 end
 
 function SyncBroadcast.relocate_snapshot_instant(snap, x, y, z, playerGrid)
-  if not snap then
-    return nil
-  end
   snap.x = x
   if y ~= nil then
     snap.y = y
@@ -68,7 +65,6 @@ function SyncBroadcast.relocate_snapshot_instant(snap, x, y, z, playerGrid)
   if playerGrid then
     SpatialGrid.relocate_snapshot(playerGrid, snap)
   end
-  return snap
 end
 
 function SyncBroadcast.refresh_snapshot_stats(snap, now)

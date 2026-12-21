@@ -98,7 +98,6 @@ describe("Issue #185 客户端引导投影透传：本地刀阵命中敌人伤�
       local_pos = { x = 0.0, y = 2.0, z = 0.0 },
       local_char_attrs = { B_State = 1, B_Mask = 15 },
     })
-    assert.is_false(adapter.world.has_world_projection())
     local renderer = ClientInit.start({ env = fx.env, isStudio = false, clientHost = adapter, fxHost = adapter })
     local hudView = renderer.views.hud
     assert.is_not_nil(hudView)
@@ -115,7 +114,6 @@ describe("Issue #185 客户端引导投影透传：本地刀阵命中敌人伤�
     adapter:set_project_world_to_ui_fn(function(x, y, _z)
       return 111.0 + x, 222.0 + y, 3.0, true
     end)
-    assert.is_true(adapter.world.has_world_projection())
     hudView:PushFxEvent({
       type = "player_hit", attackerId = "p1", victimId = "e2",
       damage = 12, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
@@ -125,6 +123,61 @@ describe("Issue #185 客户端引导投影透传：本地刀阵命中敌人伤�
     assert.is_near(111.0 + 30.0 - 54.0, projectedNode.Position.x, 1e-6)
     assert.is_near(222.0 + 4.0 + FCT_HEAD_OFFSET_Y + 14.0, projectedNode.Position.y, 1e-6)
     adapter.destroy()
+  end)
+end)
+
+describe("PR #193 投影端口能力：无能力回退屏幕坐标、能力存在但投影失败隐藏", function()
+  after_each(function()
+    pcall(ClientInit.Destroy)
+  end)
+
+  it("CameraService 缺 WorldToScreenPoint 时本地命中飘字回退屏幕坐标并保持可见", function()
+    local e = make_projection_env()
+    local camera = e.fx.env.game:GetService("CameraService")
+    camera.WorldToScreenPoint = nil
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "p1", victimId = "e2", serverTime = 10.0,
+      damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+    } } })
+    local node = e.fx.byName.label_fct_1
+    assert.is_true(node.Visible)
+    assert.are.equal("-24", node.Text)
+    assert.is_near(e.sw * 0.5, node.Position.x, 1e-6)
+    assert.is_near(e.sh * 0.58, node.Position.y, 1e-6)
+    assert.are.equal(0, e.state.calls)
+    e.fx.set_time(10.1)
+    e.fx.frameSignal:Fire()
+    assert.is_true(node.Visible)
+    assert.are.equal(0, e.state.calls)
+  end)
+
+  it("引擎环境缺 Vector3 构造器时同样回退屏幕坐标而非隐藏", function()
+    local e = make_projection_env()
+    e.fx.env.Vector3.New = nil
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "p1", victimId = "e2", serverTime = 10.0,
+      damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+    } } })
+    local node = e.fx.byName.label_fct_1
+    assert.is_true(node.Visible)
+    assert.is_near(e.sw * 0.5, node.Position.x, 1e-6)
+    assert.is_near(e.sh * 0.58, node.Position.y, 1e-6)
+    assert.are.equal(0, e.state.calls)
+  end)
+
+  it("WorldToScreenPoint 存在但返回失败时隐藏而非回退屏幕坐标", function()
+    local e = make_projection_env()
+    e.state.cameraUnavailable = true
+    ClientInit.Init({ env = e.fx.env })
+    e.fx.fxSignal:Fire({ events = { {
+      type = "player_hit", attackerId = "p1", victimId = "e2", serverTime = 10.0,
+      damage = 24, maxHealth = 500, x = 30.0, y = 4.0, z = -12.0,
+    } } })
+    local node = e.fx.byName.label_fct_1
+    assert.is_false(node.Visible)
+    assert.are.equal(1, e.state.calls)
   end)
 end)
 

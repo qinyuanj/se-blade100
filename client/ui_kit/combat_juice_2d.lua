@@ -200,7 +200,6 @@ function CombatJuice2D.new(opts)
   self.layout = opts.layout or { sw = 1920, sh = 1080, scale = 1.0 }
   self._localUserId = opts.localUserId
   self._projectWorldToUi = opts.projectWorldToUi
-  self._hasWorldProjection = opts.hasWorldProjection
   self._lastMaxHealth = to_finite(opts.defaultMaxHealth, 0)
   self:reset()
   return self
@@ -384,12 +383,14 @@ function CombatJuice2D:trigger_damage_vignette(ev)
   end
 end
 
-local function draw_fct(self, slot, progress, threshold)
+local function draw_fct(self, slot, progress, threshold, spawning)
   local node, cache, api = slot.node, self._cache, self.api
   local baseX, baseY = slot.baseX, slot.baseY
   if slot.worldX ~= nil then
-    local ux, uy, _, visible = self._projectWorldToUi(slot.worldX, slot.worldY, slot.worldZ)
-    if visible == true then
+    local ux, uy, _, visible, supported = self._projectWorldToUi(slot.worldX, slot.worldY, slot.worldZ)
+    if spawning and supported == false then
+      clear_fct_anchor(slot)
+    elseif visible == true then
       baseX, baseY = ux + slot.offsetX, uy + slot.offsetY
     else
       set_visible(cache, slot.visKey, node, false)
@@ -467,9 +468,7 @@ local function spawn_fct(self, text, colorRgb, fontSize, originX, originY, spawn
   slot.riseY = FCT_RISE_PIXELS * scale
   slot.baseFontSize = fontSize or 26
   slot.anchorOffsetIdx = offsetIdx
-  local projectionSupported = type(self._projectWorldToUi) == "function"
-    and (self._hasWorldProjection == nil or self._hasWorldProjection() == true)
-  if projectionSupported
+  if type(self._projectWorldToUi) == "function"
     and is_finite_number(worldX) and is_finite_number(worldY) and is_finite_number(worldZ) then
     slot.worldX, slot.worldY, slot.worldZ = worldX, worldY, worldZ
   else
@@ -481,7 +480,7 @@ local function spawn_fct(self, text, colorRgb, fontSize, originX, originY, spawn
   set_text(cache, slot.textKey, node, text)
   set_color(cache, slot.colorKey, node, colorRgb, api, "TextColor")
   set_font_size(cache, slot.fontSizeKey, node, scale_font(slot.baseFontSize, scale))
-  draw_fct(self, slot, 0.0, nil)
+  draw_fct(self, slot, 0.0, nil, true)
 end
 
 function CombatJuice2D:process_combat_juice(ev, localId, tNow, sourceSuppressed)

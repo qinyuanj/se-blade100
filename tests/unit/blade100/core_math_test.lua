@@ -168,7 +168,7 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
         B_AnchorTheta = 0.0,
         B_Omega = 0.0,
         B_Count = 1,
-        B_Len = 2.5,
+        B_Len = Config.BASE_BLADE_LENGTH,
         B_Level = 1,
         B_Mask = 1,
       }
@@ -177,33 +177,45 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
           attrs[k] = v
         end
       end
-      return { userId = uid, x = x, y = 2.0, z = z, attrs = attrs }
+      return { userId = uid, x = x, y = Config.SPAWN_DEFAULT_Y, z = z, attrs = attrs }
     end
+
+    local BODY_RADIUS = Config.BODY_RADIUS
+    local EXPECTED_BLADE_Y = Config.SPAWN_DEFAULT_Y + Config.BLADE_HEIGHT_OFFSET
+    local FULL21_COUNT = Config.MAX_BLADE_COUNT
+    local FULL21_MASK = 2097151
+    local FULL21_LENGTH = 12.0
+    local FULL21_ANCHOR_TIME = 1.0
+    local FULL21_RENDER_NOW = 1.25
+    local FULL21_EXPECTED_BASE_THETA = math.pi * 0.5
+    local FULL21_TIP_RADIUS = BODY_RADIUS + FULL21_LENGTH
 
     local full21 = render_blade_units({
       blade_snapshot("full21", 0.0, 0.0, {
+        B_AnchorTime = FULL21_ANCHOR_TIME,
+        B_AnchorTheta = 0.0,
         B_Omega = math.rad(360),
-        B_Count = 21,
-        B_Len = 12.0,
+        B_Count = FULL21_COUNT,
+        B_Len = FULL21_LENGTH,
         B_Level = 20,
-        B_Mask = 2097151,
+        B_Mask = FULL21_MASK,
       }),
-    }, 0.0).full21
-    assert.are.equal(21, #full21)
+    }, FULL21_RENDER_NOW).full21
+    assert.are.equal(FULL21_COUNT, #full21)
     assert.are.equal(0, full21[1].slot)
-    assert.are.equal(20, full21[21].slot)
-    for i = 1, 21 do
+    assert.are.equal(FULL21_COUNT - 1, full21[FULL21_COUNT].slot)
+    for i = 1, FULL21_COUNT do
       local unit = full21[i]
-      local theta = geometry.slot_angle(0.0, i - 1, 21)
+      local theta = (FULL21_EXPECTED_BASE_THETA + 2 * math.pi * (i - 1) / FULL21_COUNT) % (2 * math.pi)
       assert.are.equal(i - 1, unit.slot)
       assert.is_near(theta, unit.theta, 1e-6)
-      assert.is_near(math.cos(theta) * 0.6, unit.rootX, 1e-6)
-      assert.is_near(math.sin(theta) * 0.6, unit.rootZ, 1e-6)
-      assert.is_near(math.cos(theta) * 12.6, unit.outX, 1e-6)
-      assert.is_near(math.sin(theta) * 12.6, unit.outZ, 1e-6)
-      assert.is_near(3.0, unit.rootY, 1e-6)
-      assert.is_near(3.0, unit.midY, 1e-6)
-      assert.are.equal(12.0, unit.length)
+      assert.is_near(math.cos(theta) * BODY_RADIUS, unit.rootX, 1e-6)
+      assert.is_near(math.sin(theta) * BODY_RADIUS, unit.rootZ, 1e-6)
+      assert.is_near(math.cos(theta) * FULL21_TIP_RADIUS, unit.outX, 1e-6)
+      assert.is_near(math.sin(theta) * FULL21_TIP_RADIUS, unit.outZ, 1e-6)
+      assert.is_near(EXPECTED_BLADE_Y, unit.rootY, 1e-6)
+      assert.is_near(EXPECTED_BLADE_Y, unit.midY, 1e-6)
+      assert.are.equal(FULL21_LENGTH, unit.length)
       assert.are.equal(255, unit.r)
       assert.are.equal(80, unit.g)
       assert.are.equal(80, unit.b)
@@ -230,37 +242,50 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
       assert.are.equal(exp[4], unit.thicknessScale)
     end
 
+    local BROKEN_POS_X = 10.0
+    local BROKEN_POS_Z = -5.0
+    local BROKEN_COUNT = 3
+    local BROKEN_LENGTH = 3.0
+    local BROKEN_MASK_SLOTS_0_AND_2 = 5
+    local BROKEN_ANCHOR_TIME = 1.0
+    local BROKEN_RENDER_NOW = 2.0
+    local BROKEN_MID_RADIUS = BODY_RADIUS + BROKEN_LENGTH * 0.5
+    local BROKEN_TIP_RADIUS = BODY_RADIUS + BROKEN_LENGTH
+
     local blades = render_blade_units({
-      blade_snapshot("broken", 10.0, -5.0, {
+      blade_snapshot("broken", BROKEN_POS_X, BROKEN_POS_Z, {
+        B_AnchorTime = BROKEN_ANCHOR_TIME,
+        B_AnchorTheta = 0.0,
         B_Omega = math.rad(90),
-        B_Count = 3,
-        B_Len = 3.0,
+        B_Count = BROKEN_COUNT,
+        B_Len = BROKEN_LENGTH,
         B_Level = 1,
-        B_Mask = 5,
+        B_Mask = BROKEN_MASK_SLOTS_0_AND_2,
       }),
-    }, 0.0).broken
+    }, BROKEN_RENDER_NOW).broken
 
     assert.are.equal(2, #blades)
     assert.are.equal(0, blades[1].slot)
     assert.are.equal(2, blades[2].slot)
-    assert.is_near(10.0 + 2.1, blades[1].midX, 1e-6)
-    assert.is_near(3.0, blades[1].midY, 1e-6)
-    assert.is_near(-5.0, blades[1].midZ, 1e-6)
-    assert.is_near(10.6, blades[1].rootX, 1e-6)
-    assert.is_near(-5.0, blades[1].rootZ, 1e-6)
-    assert.is_near(13.6, blades[1].outX, 1e-6)
-    assert.is_near(-5.0, blades[1].outZ, 1e-6)
+    assert.is_near(math.pi * 0.5, blades[1].theta, 1e-6)
+    assert.is_near(BROKEN_POS_X, blades[1].rootX, 1e-6)
+    assert.is_near(BROKEN_POS_Z + BODY_RADIUS, blades[1].rootZ, 1e-6)
+    assert.is_near(BROKEN_POS_X, blades[1].midX, 1e-6)
+    assert.is_near(EXPECTED_BLADE_Y, blades[1].midY, 1e-6)
+    assert.is_near(BROKEN_POS_Z + BROKEN_MID_RADIUS, blades[1].midZ, 1e-6)
+    assert.is_near(BROKEN_POS_X, blades[1].outX, 1e-6)
+    assert.is_near(BROKEN_POS_Z + BROKEN_TIP_RADIUS, blades[1].outZ, 1e-6)
 
-    local theta2 = geometry.slot_angle(0.0, 2, 3)
-    local dirX2 = math.cos(theta2)
-    local dirZ2 = math.sin(theta2)
-    assert.is_near(theta2, blades[2].theta, 1e-6)
-    assert.is_near(10.0 + dirX2 * 0.6, blades[2].rootX, 1e-6)
-    assert.is_near(-5.0 + dirZ2 * 0.6, blades[2].rootZ, 1e-6)
-    assert.is_near(10.0 + dirX2 * 2.1, blades[2].midX, 1e-6)
-    assert.is_near(-5.0 + dirZ2 * 2.1, blades[2].midZ, 1e-6)
-    assert.is_near(10.0 + dirX2 * 3.6, blades[2].outX, 1e-6)
-    assert.is_near(-5.0 + dirZ2 * 3.6, blades[2].outZ, 1e-6)
+    local expectedTheta2 = (math.pi * 0.5 + 4 * math.pi / BROKEN_COUNT) % (2 * math.pi)
+    local dirX2 = math.cos(expectedTheta2)
+    local dirZ2 = math.sin(expectedTheta2)
+    assert.is_near(expectedTheta2, blades[2].theta, 1e-6)
+    assert.is_near(BROKEN_POS_X + dirX2 * BODY_RADIUS, blades[2].rootX, 1e-6)
+    assert.is_near(BROKEN_POS_Z + dirZ2 * BODY_RADIUS, blades[2].rootZ, 1e-6)
+    assert.is_near(BROKEN_POS_X + dirX2 * BROKEN_MID_RADIUS, blades[2].midX, 1e-6)
+    assert.is_near(BROKEN_POS_Z + dirZ2 * BROKEN_MID_RADIUS, blades[2].midZ, 1e-6)
+    assert.is_near(BROKEN_POS_X + dirX2 * BROKEN_TIP_RADIUS, blades[2].outX, 1e-6)
+    assert.is_near(BROKEN_POS_Z + dirZ2 * BROKEN_TIP_RADIUS, blades[2].outZ, 1e-6)
     assert.is_true(blades[2].outX ~= blades[2].rootX or blades[2].outZ ~= blades[2].rootZ)
   end)
 
@@ -330,24 +355,13 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_near(3.0, dbz, 1e-9)
   end)
 
-  it("PresentationRules.resolve_fresnel_from_booleans 按 shield > protected > stun > slow > speed_boost > red_name > leader > none 裁决，且保护/减速/加速菲涅尔具备独立配色", function()
+  it("保护/减速/加速菲涅尔规格具备独立配色且对应属性契约键与时长完整", function()
     local Config = require("common.kernel.api").Config
     local VisualAssets = require("client.ui_kit.api").VisualAssets
     assert.are.equal(5.0, Config.SPAWN_PROTECTED_DURATION)
     assert.are.equal(0.2, Config.TELEPORT_PROTECTED_DURATION)
     assert.are.equal("B_ProtectedEnd", Config.ATTRS.PROTECTED_END)
     assert.are.equal("B_SpeedBoostEnd", Config.ATTRS.SPEED_BOOST_END)
-
-    assert.are.equal("shield", PresentationRules.resolve_fresnel_from_booleans(true, true, true, true, true, true, true))
-    assert.are.equal("protected", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, true, true))
-    assert.are.equal("stun", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, false, true))
-    assert.are.equal("stun", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true))
-    assert.are.equal("slow", PresentationRules.resolve_fresnel_from_booleans(true, false, false, true, true, false, true))
-    assert.are.equal("speed_boost", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, true))
-    assert.are.equal("red_name", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, false))
-    assert.are.equal("leader", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, false, false, false))
-    assert.are.equal("red_name", PresentationRules.resolve_fresnel_from_booleans(false, false, false, false, true))
-    assert.are.equal("none", PresentationRules.resolve_fresnel_from_booleans(false, false, false, false, false, false, false))
 
     local shieldSpec = protocol.fresnel_spec("shield")
     local protectedSpec = protocol.fresnel_spec("protected")

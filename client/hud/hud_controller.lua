@@ -738,6 +738,11 @@ function HudController:on_fx_message(payload, now)
   local onCombatFx = host and host.on_combat_fx
   local currentNow = d.lastNow
 
+  if host and host.on_fx_batch then
+    host.on_fx_batch(events, localId, currentNow)
+    return
+  end
+
   for i = 1, #events do
     local ev = events[i]
     if onFx then

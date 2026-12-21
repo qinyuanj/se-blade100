@@ -1272,9 +1272,17 @@ function WorldPort.create(ctx)
     return projectFn(CameraService, vec3New(x, y, z))
   end
 
-  local function world_to_screen_point(x, y, z)
+  local function resolve_world_to_screen_fn()
     local projectFn = safe_get(CameraService, "WorldToScreenPoint")
-    if type(projectFn) ~= "function" or not vec3New then
+    if type(projectFn) == "function" and vec3New then
+      return projectFn
+    end
+    return nil
+  end
+
+  local function world_to_screen_point(x, y, z)
+    local projectFn = resolve_world_to_screen_fn()
+    if not projectFn then
       return nil
     end
     local okSp, sp, inScreen = pcall(invoke_world_to_screen, projectFn, x, y, z)
@@ -1312,10 +1320,12 @@ function WorldPort.create(ctx)
   end
 
   function world.project_world_to_ui(x, y, z)
-    return uiProjector:project(x, y, z)
+    if not resolve_world_to_screen_fn() then
+      return nil, nil, nil, false, false
+    end
+    local ux, uy, depth, visible = uiProjector:project(x, y, z)
+    return ux, uy, depth, visible, true
   end
-
-  function world.has_world_projection() return true end
 
   function world.get_leader_view_params(leaderInfo)
     if not leaderInfo then

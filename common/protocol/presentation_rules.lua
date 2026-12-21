@@ -1370,6 +1370,17 @@ function PresentationRules.new_event_gate(opts)
     return (rawInv == hud.rawInvRem), (rawProt == hud.rawProtRem)
   end
 
+  function gate.evaluate_target_cue(ev, uid, attrs, now, scratch)
+    if not gate.record(ev, now, attrs) then
+      return "rejected"
+    end
+    local flags = gate.resolve_state_flags(uid, attrs, now, scratch)
+    if PresentationRules.is_cue_blocked(ev.type, flags) then
+      return "blocked"
+    end
+    return "accepted"
+  end
+
   return gate
 end
 

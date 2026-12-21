@@ -85,24 +85,41 @@ describe("PresentationRules 单一事实源（全通道、菲涅尔级联层、�
     assert.are.equal("identity", layers[6].layer)
     assert.are.equal("base", layers[7].layer)
 
-    -- Layer 1: dead 压制所有状态与受击闪白
-    assert.are.equal("none", PresentationRules.resolve_fresnel_from_booleans(true, true, true, true, true, true, true, true, true))
-    -- Layer 2: invulnerable / protected 严格高于 Layer 3 hit_flash
-    assert.are.equal("shield", PresentationRules.resolve_fresnel_from_booleans(true, true, true, true, true, true, true, true, false))
-    assert.are.equal("protected", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, true, true, true, false))
-    -- Layer 3: hit_flash 覆写 stun / slow / speed_boost / red_name / leader
-    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, false, true, true, false))
-    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, false, true, true, false, true, true, false))
-    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, true, true, false))
-    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, false, true, false))
-    assert.are.equal("hit_flash", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, false, false, false, true, false))
-    -- Layer 4-7: 无闪白时按级联裁决
-    assert.are.equal("stun", PresentationRules.resolve_fresnel_from_booleans(true, false, true, true, true, false, true, false, false))
-    assert.are.equal("slow", PresentationRules.resolve_fresnel_from_booleans(true, false, false, true, true, false, true, false, false))
-    assert.are.equal("speed_boost", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, true, false, false))
-    assert.are.equal("red_name", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, true, false, false, false, false))
-    assert.are.equal("leader", PresentationRules.resolve_fresnel_from_booleans(true, false, false, false, false, false, false, false, false))
-    assert.are.equal("none", PresentationRules.resolve_fresnel_from_booleans(false, false, false, false, false, false, false, false, false))
+    local function resolve_fresnel(state)
+      return PresentationRules.resolve_fresnel_from_booleans(
+        state.leader,
+        state.invulnerable,
+        state.stun,
+        state.slow,
+        state.red_name,
+        state.protected,
+        state.speed_boost,
+        state.hit_flash,
+        state.dead
+      )
+    end
+
+    local matrix = {
+      { expected = "none", state = { leader = true, invulnerable = true, stun = true, slow = true, red_name = true, protected = true, speed_boost = true, hit_flash = true, dead = true } },
+      { expected = "shield", state = { leader = true, invulnerable = true, stun = true, slow = true, red_name = true, protected = true, speed_boost = true, hit_flash = true } },
+      { expected = "protected", state = { leader = true, stun = true, slow = true, red_name = true, protected = true, speed_boost = true, hit_flash = true } },
+      { expected = "hit_flash", state = { leader = true, stun = true, slow = true, red_name = true, speed_boost = true, hit_flash = true } },
+      { expected = "hit_flash", state = { leader = true, slow = true, red_name = true, speed_boost = true, hit_flash = true } },
+      { expected = "hit_flash", state = { leader = true, red_name = true, speed_boost = true, hit_flash = true } },
+      { expected = "hit_flash", state = { leader = true, red_name = true, hit_flash = true } },
+      { expected = "hit_flash", state = { hit_flash = true } },
+      { expected = "stun", state = { leader = true, stun = true, slow = true, red_name = true, speed_boost = true } },
+      { expected = "stun", state = { leader = true, stun = true, slow = true, red_name = true } },
+      { expected = "slow", state = { leader = true, slow = true, red_name = true, speed_boost = true } },
+      { expected = "speed_boost", state = { leader = true, red_name = true, speed_boost = true } },
+      { expected = "red_name", state = { leader = true, red_name = true } },
+      { expected = "red_name", state = { red_name = true } },
+      { expected = "leader", state = { leader = true } },
+      { expected = "none", state = {} },
+    }
+    for _, tc in ipairs(matrix) do
+      assert.are.equal(tc.expected, resolve_fresnel(tc.state))
+    end
 
     assert.is_true(PresentationRules.does_cue_override("hit_flash", "stun"))
     assert.is_true(PresentationRules.does_cue_override("hit_flash", "slow"))

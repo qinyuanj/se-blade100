@@ -343,14 +343,10 @@ local function build_keep_recovery_effects(player, snap, txId, goodsId)
     respawnCount = player.respawnCount,
     recovered = true,
   }, {
-    keepRecovery = {
-      mode = Config.RESPAWN_MODE.KEEP,
-      deathId = snap.deathId,
-    },
+    keepRecovery = true,
     confirmTxId = txId,
     syncPlayer = true,
     sendHud = true,
-    sendRespawnState = true,
     fxEvents = {
       Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.KEEP_RESPAWN_RESTORED, {
         userId = player.userId,
@@ -375,7 +371,6 @@ local function apply_paid_respawn_purchase(player, item, txId, now)
         mode = mode,
         restoreSnapshot = (mode == Config.RESPAWN_MODE.KEEP),
         markKeepRestored = (mode == Config.RESPAWN_MODE.KEEP),
-        txId = txId,
       },
       confirmTxId = txId,
     }

@@ -622,6 +622,39 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.is_false(fx.byName.img_hitVignetteRight.Visible)
   end)
 
+  it("分离世界与特效宿主时，HUD 本地玩家的无敌盾过滤迟到受击飘字", function()
+    local fx = make_env({ startTime = 100.0, localUserId = "p1" })
+    local now = 100.0
+    local attrs = {
+      [Config.ATTRS.STATE] = Config.PLAYER_STATE.ALIVE,
+      [Config.ATTRS.LIFE_ID] = 5,
+      [Config.ATTRS.INVULNERABLE_END] = 105.0,
+    }
+    ClientInit.start({
+      env = fx.env, isStudio = false,
+      clientHost = {
+        world = {
+          get_local_char_attrs = function() return attrs end,
+          get_server_time = function() return now end,
+        },
+        visuals = {},
+      },
+      fxHost = { world = {}, fx = {} },
+    })
+    local hit = {
+      type = "player_hit", victimId = "p1", attackerId = "p2", lifeId = 5,
+      serverTime = 100.0, damage = 80, maxHealth = 100,
+    }
+    local label = fx.byName.label_fct_1
+    fx.fxSignal:Fire({ events = { hit } })
+    assert.is_false(label.Visible)
+
+    now = 106.0
+    hit.serverTime = now
+    fx.fxSignal:Fire({ events = { hit } })
+    assert.is_true(label.Visible)
+  end)
+
   it("世界属性未知时由 Bootstrap 统一裁决各通道：陈旧 HUD 不得单独否决，同生命权威 HUD 三通道同步阻断", function()
     local fx = make_env({ startTime = 100.0 })
     local renderer = ClientInit.start({ env = fx.env, isStudio = false })

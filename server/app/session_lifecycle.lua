@@ -278,6 +278,11 @@ function SessionLifecycle.on_player_leave(ctx, userId)
   SyncBroadcast.sync_leader_change(ctx, change, now)
 end
 
+local function restore_snapshot_progress(player, snap)
+  player.runStats = copy_stats(snap.runStats)
+  player.heldItem = snap.heldItem or ""
+end
+
 function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
   local player = type(userIdOrPlayer) == "table" and userIdOrPlayer
     or (userIdOrPlayer and ctx.players[userIdOrPlayer])
@@ -294,8 +299,7 @@ function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
   player.state = Config.PLAYER_STATE.RESPAWNING
   if resolvedMode == Config.RESPAWN_MODE.KEEP then
     if opts and opts.restoreSnapshot and player.deathSnapshot then
-      player.runStats = copy_stats(player.deathSnapshot.runStats)
-      player.heldItem = player.deathSnapshot.heldItem or ""
+      restore_snapshot_progress(player, player.deathSnapshot)
     end
   else
     player.runStats = copy_stats(nil)
@@ -346,8 +350,7 @@ function SessionLifecycle.respawn_player(ctx, userIdOrPlayer, mode, now, opts)
 end
 
 local function apply_keep_recovery(player, snap, now)
-  player.runStats = copy_stats(snap.runStats)
-  player.heldItem = snap.heldItem or ""
+  restore_snapshot_progress(player, snap)
   Stats.apply_spawn_protected_state(player, now)
   player.health = player.stats.maxHealth
   Stats.refill_blades(player)
@@ -366,8 +369,6 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
     return res
   end
 
-  local confirmTxId = effects.confirmTxId
-
   if effects.respawn then
     local spec = effects.respawn
     local r = SessionLifecycle.respawn_player(ctx, player, spec.mode, now, {
@@ -381,12 +382,10 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
       player.deathSnapshot.keepRestoredAt = now
     end
     res.respawnCount = r.respawnCount
-    confirmTxId = confirmTxId or spec.txId
   end
 
   local respawnStateExtra = nil
   if effects.keepRecovery then
-    local spec = effects.keepRecovery
     local snap = player.deathSnapshot
     if not snap or player.state ~= Config.PLAYER_STATE.ALIVE then
       return { ok = false, reason = "not_dead", goodsId = res and res.goodsId or nil }
@@ -394,8 +393,12 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
     apply_keep_recovery(player, snap, now)
     respawnStateExtra = {
       visible = false,
-      lastMode = spec.mode or Config.RESPAWN_MODE.KEEP,
+      lastMode = Config.RESPAWN_MODE.KEEP,
     }
+  end
+
+  if effects.confirmTxId ~= nil then
+    ctx.economy:confirm_transaction(effects.confirmTxId)
   end
 
   if effects.syncPlayer then
@@ -412,10 +415,6 @@ function SessionLifecycle.apply_economy_effects(ctx, player, res, effects, now)
   end
   if effects.fxEvents and #effects.fxEvents > 0 and ctx._net.broadcast_fx then
     ctx._net.broadcast_fx(Protocol.pack_fx_batch(effects.fxEvents))
-  end
-
-  if confirmTxId ~= nil then
-    ctx.economy:confirm_transaction(confirmTxId)
   end
 
   return res

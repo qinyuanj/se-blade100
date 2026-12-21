@@ -711,15 +711,30 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
   end)
 
   it("Runtime 端到端：无敌 Bot 在 tick 内瞬移越过对手时不沿被跳过的路径误判拼刀", function()
+    local LANE_Z = -35.0
+    local BOT_START_X = 0.0
+    local OPP_MID_PATH_X = 6.0
+    local BAIT_TARGET_X = 12.5
+    local OPP_PARK_X = 40.0
+    local BAIT_PARK_X = 60.0
+    local EXPECTED_LANDING_X = BOT_START_X + Config.TELEPORT_DISTANCE
+    local FEED_DROP_TICKS = 2
+    local QUARTER_TURN_TICKS = math.floor(90 / (Config.BASE_BLADE_SPEED_DEG * Config.FIXED_DT) + 0.5)
+    local PHASE_ALIGN_TICKS = QUARTER_TURN_TICKS - FEED_DROP_TICKS
+    local MAX_CAST_WAIT_TICKS = 15
+
     local host = FakeHost.new({ start_time = 30.0, seed = 6106 })
-    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3 })
 
     rt:on_player_join("real_opp", "Opponent")
     assert.is_true(rt:on_gm_command("real_opp", { action = "reset_stats" }, true).ok)
+    rt:on_player_join("real_bait", "Bait")
+    assert.is_true(rt:on_gm_command("real_bait", { action = "reset_stats" }, true).ok)
     local bot = rt:spawn_bot({ tier = "elite", archetype = "brawler" })
 
-    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
-    host:set_player_position("real_opp", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position(bot.userId, BOT_START_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
+    host:set_player_position("real_opp", OPP_PARK_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
+    host:set_player_position("real_bait", BAIT_PARK_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
     feed_bot_drop(rt, host, bot.userId, "held", Config.HELD_ITEM.INVULNERABLE_SHIELD, nil)
     local shieldRes = rt:on_intent(bot.userId, { kind = Config.INTENT_KIND.USE_HELD_ITEM })
     assert.is_true(shieldRes and shieldRes.used)
@@ -727,45 +742,37 @@ describe("blade100 AI combat status end-to-end via Runtime + FakeHost (#104)", f
     assert.are.equal(Config.HELD_ITEM.TELEPORT, rt:get_player_snapshot(bot.userId).heldItem)
     assert.is_true(rt:get_player_snapshot(bot.userId).isInvulnerable)
 
-    -- 推进到刀阵中的刀近似垂直于 X 轴，避免落地后 4m 距离发生真实拼刀干扰断言。
-    for _ = 1, 34 do
-      host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
-      host:set_player_position("real_opp", 40.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    for _ = 1, PHASE_ALIGN_TICKS do
+      host:set_player_position(bot.userId, BOT_START_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
+      host:set_player_position("real_opp", OPP_PARK_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
+      host:set_player_position("real_bait", BAIT_PARK_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
       host:advance(Config.FIXED_DT)
       rt:on_step(Config.FIXED_DT)
     end
     assert.are.equal(Config.HELD_ITEM.TELEPORT, rt:get_player_snapshot(bot.userId).heldItem)
 
-    host:set_player_position(bot.userId, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
-    host:set_player_position("real_opp", 6.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    assert.is_true(rt:on_gm_command("real_bait", { action = "break_all_blades" }, true).ok)
+    host:set_player_position(bot.userId, BOT_START_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
+    host:set_player_position("real_opp", OPP_MID_PATH_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
+    host:set_player_position("real_bait", BAIT_TARGET_X, Config.SPAWN_DEFAULT_Y, LANE_Z)
     local oppBefore = rt:get_player_snapshot("real_opp")
     local fxMark = #host:get_fx_batches()
 
-    local origApply = rt.botManager._apply_decision
-    local forced = false
-    rt.botManager._apply_decision = function(mgr, uid, player, botSnap, entry, decision, now, playerGrid)
-      if uid == bot.userId and not forced then
-        forced = true
-        decision = decision or {}
-        decision.castItem = true
-        decision.castDirX = 1.0
-        decision.castDirZ = 0.0
-        decision.moveX = 0.0
-        decision.moveZ = 0.0
-        decision.stop = true
+    local teleportFired = false
+    for _ = 1, MAX_CAST_WAIT_TICKS do
+      host:advance(Config.FIXED_DT)
+      rt:on_step(Config.FIXED_DT)
+      if rt:get_player_snapshot(bot.userId).heldItem == "" then
+        teleportFired = true
+        break
       end
-      return origApply(mgr, uid, player, botSnap, entry, decision, now, playerGrid)
     end
-    rt.botManager.bots[bot.userId].lastThinkTick = nil
-    host:advance(Config.FIXED_DT)
-    rt:on_step(Config.FIXED_DT)
-    rt.botManager._apply_decision = origApply
 
-    assert.is_true(forced, "expected real bot port to cast teleport mid-tick")
+    assert.is_true(teleportFired, "expected bot AI to cast teleport via public Runtime flow")
     assert.are.equal("", rt:get_player_snapshot(bot.userId).heldItem)
     local bxAfter, _, bzAfter = host.ports.world.get_player_position(bot.userId)
-    assert.is_near(10.0, bxAfter, 1e-6)
-    assert.is_near(-35.0, bzAfter, 1e-6)
+    assert.is_near(EXPECTED_LANDING_X, bxAfter, 1e-6)
+    assert.is_near(LANE_Z, bzAfter, 1e-6)
 
     local oppAfter = rt:get_player_snapshot("real_opp")
     assert.are.equal(oppBefore.health, oppAfter.health)

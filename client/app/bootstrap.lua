@@ -220,7 +220,6 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         end,
         showTipsFn = injectedShowTips,
         projectWorldToUi = actions.projectWorldToUi,
-        hasWorldProjection = actions.hasWorldProjection,
       })
       if localUserId ~= nil then
         hudView:SetLocalUserId(localUserId)
@@ -577,13 +576,16 @@ local function mount_session(opts)
     end
   end
   local fxPlayer = nil
+  local hud = nil
+  local function hud_local_user_id()
+    return hud and hud.signals.localUserId:now() or nil
+  end
   if fxHost then
-    fxPlayer = FxPlayer.new(fxHost, fxEventGate)
+    fxPlayer = FxPlayer.new(fxHost, fxEventGate, hud_local_user_id)
     fxPlayerRef = fxPlayer
   end
 
   local renderer = nil
-  local hud = nil
   local panels = nil
 
   local function ids_match(a, b)
@@ -615,38 +617,29 @@ local function mount_session(opts)
   end
 
   local function dispatch_combat_fx_fallback(ev, localId, now)
-    if sessionDisposed then
-      return
-    end
-    local t = now or read_server_time() or 0.0
     local uid = PresentationRules.cue_target(ev)
     local attrs = read_player_attrs(uid, localId)
-    if not fxEventGate.record(ev, t, attrs) then
-      return
-    end
-    local flags = fxEventGate.resolve_state_flags(uid, attrs, t, cueFlags)
-    if PresentationRules.is_cue_blocked(ev.type, flags) then
+    if fxEventGate.evaluate_target_cue(ev, uid, attrs, now, cueFlags) ~= "accepted" then
       return
     end
     local srcUid = PresentationRules.cue_source(ev)
     local srcAttrs = read_player_attrs(srcUid, localId)
     local sourceSuppressed = fxEventGate.is_source_stale(ev, srcAttrs)
-    on_accepted_fx(ev, localId, t, sourceSuppressed)
+    on_accepted_fx(ev, localId, now, sourceSuppressed)
   end
 
-  local fxBatchCollector = nil
-  local fxBatchNow = nil
-
-  local function ingest_single_fx(ev, localId, now)
+  local function ingest_fx_batch(events, localId, now)
     if sessionDisposed then
       return
     end
     local t = now or read_server_time() or 0.0
     if fxPlayer then
-      fxPlayer:ingest_fx_batch({ ev }, t, on_accepted_fx, read_player_attrs)
+      fxPlayer:ingest_fx_batch(events, t, on_accepted_fx, read_player_attrs)
       return
     end
-    dispatch_combat_fx_fallback(ev, localId, t)
+    for i = 1, #events do
+      dispatch_combat_fx_fallback(events[i], localId, t)
+    end
   end
 
   local useItemFn = function(dir)
@@ -674,16 +667,7 @@ local function mount_session(opts)
     localUserId = initialLocalUserId,
     eventGate = fxEventGate,
     send_intent = sendIntentFn,
-    on_fx = function(ev, localId, now)
-      if fxBatchCollector ~= nil then
-        if fxBatchNow == nil then
-          fxBatchNow = now
-        end
-        fxBatchCollector[#fxBatchCollector + 1] = ev
-        return
-      end
-      ingest_single_fx(ev, localId, now)
-    end,
+    on_fx_batch = ingest_fx_batch,
     on_command = function(cmd)
       if cmd.kind == "send_intent" then
         if sendIntentFn then
@@ -716,8 +700,6 @@ local function mount_session(opts)
       eventGate = fxEventGate,
       projectWorldToUi = (worldPort and type(worldPort.project_world_to_ui) == "function")
         and worldPort.project_world_to_ui or nil,
-      hasWorldProjection = (worldPort and type(worldPort.has_world_projection) == "function")
-        and worldPort.has_world_projection or nil,
     })
   end
 
@@ -806,7 +788,7 @@ local function mount_session(opts)
     sync_local_user_id()
     local serverNow = read_server_time()
     if type(payload) == "table" and payload.kind == "hud_stats" then
-      local localUid = read_local_user_id() or (hud and hud.signals and hud.signals.localUserId and hud.signals.localUserId:now())
+      local localUid = read_local_user_id() or hud_local_user_id()
       if localUid ~= nil then
         local hudAccepted = fxEventGate.observe_hud(localUid, payload)
         if not sessionDisposed and fxPlayer then
@@ -828,32 +810,7 @@ local function mount_session(opts)
   end
 
   local function dispatch_fx_message(payload)
-    local now = read_server_time()
-    if fxPlayer then
-      local collected = {}
-      fxBatchCollector = collected
-      fxBatchNow = nil
-      local ok, err = pcall(function()
-        hud:on_fx_message(payload, now)
-      end)
-      local events = collected
-      local batchNow = fxBatchNow
-      fxBatchCollector = nil
-      fxBatchNow = nil
-      if not ok then
-        error(err, 0)
-      end
-      if sessionDisposed then
-        return
-      end
-      local t = batchNow
-      if t == nil then
-        t = read_server_time() or 0.0
-      end
-      fxPlayer:ingest_fx_batch(events, t, on_accepted_fx, read_player_attrs)
-      return
-    end
-    hud:on_fx_message(payload, now)
+    hud:on_fx_message(payload, read_server_time())
   end
 
   if bindRemoteFn then

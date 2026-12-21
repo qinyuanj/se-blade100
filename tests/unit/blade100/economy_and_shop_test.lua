@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
+local Protocol = require("common.protocol.api").Protocol
 local FakeHost = require("tests.support.fake_host")
 local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
@@ -471,6 +472,84 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     local lateSnap = rt:get_player_snapshot("late")
     assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, lateSnap.runStats)
     assert.are.equal("", lateSnap.heldItem)
+  end)
+
+  it("保级恢复后 FX 通知抛错时交易已在提交后确认，同一交易重试被拒且下一次阵亡不再二次保级", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 708 })
+    local rt = Runtime.new(host.ports)
+
+    rt:on_player_join("killer", "K")
+    rt:on_player_join("hero", "Hero")
+    CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "lv", 3)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "cnt", 1)
+    CombatTestHelpers.gm_upgrade(rt, "hero", "hp", 1)
+    CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.FLASHBANG)
+
+    kill_by_pvp(host, rt, "killer", "hero")
+    assert.is_true(rt:on_purchase_completed("hero", Config.GOODS_ID.PERM_LV, 1, "tx_perm_notify_fail").ok)
+
+    host:set_player_position("killer", -160.0, 2.0, 160.0)
+    host:tick_frames(rt, 240, 1 / 30)
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot("hero").state)
+    host:tick_frames(rt, 75, 1 / 30)
+
+    local origBroadcastFx = host.ports.net.broadcast_fx
+    local notifyFailures = 0
+    host.ports.net.broadcast_fx = function(events)
+      for i = 1, #events do
+        if events[i].type == Protocol.FX_EVENT_TYPE.KEEP_RESPAWN_RESTORED then
+          notifyFailures = notifyFailures + 1
+          error("fx notification failed")
+        end
+      end
+      origBroadcastFx(events)
+    end
+
+    local called, notifyErr = pcall(function()
+      return rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_notify_fail")
+    end)
+    assert.is_false(called)
+    assert.are.equal(1, notifyFailures)
+    assert.is_true(tostring(notifyErr):find("fx notification failed", 1, true) ~= nil)
+
+    local recovered = rt:get_player_snapshot("hero")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, recovered.state)
+    assert.are.equal(1, recovered.respawnCount)
+    assert.are.equal(5, recovered.stats.bladeLevel)
+    assert.same({ lv = 3, cnt = 1, spd = 0, len = 0, move = 0, hp = 1 }, recovered.runStats)
+    assert.are.equal(Config.HELD_ITEM.FLASHBANG, recovered.heldItem)
+    assert.is_true(recovered.deathSnapshot.keepRestored)
+
+    host.ports.net.broadcast_fx = origBroadcastFx
+    local beforeRetry = rt:get_player_snapshot("hero")
+    local retry = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_notify_fail")
+    assert.is_false(retry.ok)
+    assert.is_true(retry.duplicate)
+    assert.are.equal("duplicate_transaction", retry.reason)
+    local afterRetry = rt:get_player_snapshot("hero")
+    assert.are.equal(beforeRetry.respawnCount, afterRetry.respawnCount)
+    assert.are.equal(beforeRetry.health, afterRetry.health)
+    assert.same(beforeRetry.runStats, afterRetry.runStats)
+
+    kill_by_pvp(host, rt, "killer", "hero")
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("hero").state)
+    host:set_player_position("killer", -160.0, 2.0, 160.0)
+    host:tick_frames(rt, 300, 1 / 30)
+    local secondAuto = rt:get_player_snapshot("hero")
+    assert.are.equal(Config.PLAYER_STATE.ALIVE, secondAuto.state)
+    assert.are.equal(2, secondAuto.respawnCount)
+    assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, secondAuto.runStats)
+    host:tick_frames(rt, 75, 1 / 30)
+
+    local replayAfterNextDeath = rt:on_purchase_completed("hero", Config.GOODS_ID.KEEP_RESPAWN, 1, "tx_keep_notify_fail")
+    assert.is_false(replayAfterNextDeath.ok)
+    assert.is_true(replayAfterNextDeath.duplicate)
+    assert.are.equal("duplicate_transaction", replayAfterNextDeath.reason)
+    local afterNext = rt:get_player_snapshot("hero")
+    assert.are.equal(2, afterNext.respawnCount)
+    assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, afterNext.runStats)
+    assert.are.equal("", afterNext.heldItem)
   end)
 
   it("宽限期内拾取护盾或身中控制后再触发金豆保级快照恢复时，必须清零无敌与控制、授予 5s 保护且移速恢复正常", function()
@@ -998,5 +1077,53 @@ describe("Economy 独立纯效果指令与复活等待支付暂停单一所有�
     assert.is_false(flushOk)
     assert.are.equal(0, flushCount)
     assert.are.equal("perm_load_failed", flushErr)
+  end)
+
+  it("Economy 产出 keepRecovery 指令时不改动玩家与阵亡快照，确认与恢复均由生命周期提交后执行", function()
+    local eco = Economy.new()
+    local snap = {
+      deathId = "u_keep#1",
+      runStats = Stats.copy_stats({ lv = 3, cnt = 1, spd = 1, len = 1, move = 1, hp = 1 }),
+      heldItem = Config.HELD_ITEM.FLASHBANG,
+      respawnMode = Config.RESPAWN_MODE.AUTO,
+      autoRespawnAt = 10.0,
+      keepRestored = false,
+    }
+    local player = {
+      userId = "u_keep",
+      state = Config.PLAYER_STATE.ALIVE,
+      permStats = Stats.copy_stats(nil),
+      permRespawnCharmCount = 0,
+      permDirty = false,
+      permLoadFailed = false,
+      runStats = Stats.copy_stats(nil),
+      heldItem = "",
+      stats = Stats.compute(Stats.copy_stats(nil), nil, false),
+      health = Config.BASE_MAX_HEALTH,
+      blades = { 20, 20, 20 },
+      protectedEnd = 0.0,
+      deathSnapshot = snap,
+    }
+
+    local res, effects = eco:process_purchase(
+      player,
+      "u_keep",
+      Config.GOODS_ID.KEEP_RESPAWN,
+      1,
+      "tx_keep_pure",
+      11.0
+    )
+    assert.is_true(res.ok)
+    assert.is_true(res.recovered)
+    assert.is_true(effects.keepRecovery)
+    assert.are.equal("tx_keep_pure", effects.confirmTxId)
+    assert.same({ lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 }, player.runStats)
+    assert.are.equal("", player.heldItem)
+    assert.are.equal(Config.BASE_MAX_HEALTH, player.health)
+    assert.same({ 20, 20, 20 }, player.blades)
+    assert.are.equal(0.0, player.protectedEnd)
+    assert.is_false(snap.keepRestored)
+    assert.are.equal(Config.RESPAWN_MODE.AUTO, snap.respawnMode)
+    assert.is_nil(snap.keepRestoredAt)
   end)
 end)

@@ -427,7 +427,6 @@ function HudFeedbackArrowSection:init(opts)
     layout      = layout,
     localUserId = opts.localUserId,
     projectWorldToUi = opts.projectWorldToUi,
-    hasWorldProjection = opts.hasWorldProjection,
   })
 
   return self.nodes

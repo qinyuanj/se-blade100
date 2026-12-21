@@ -47,9 +47,12 @@ function Geometry.create_anchor(anchorTime, anchorTheta, omegaRad)
   }
 end
 
+local function anchor_phase(anchorTheta, anchorTime, omegaRad, t)
+  return (anchorTheta + omegaRad * (t - anchorTime)) % TWO_PI
+end
+
 function Geometry.base_angle(anchor, t)
-  local dt = t - anchor.anchorTime
-  return Geometry.normalize_angle(anchor.anchorTheta + anchor.omegaRad * dt)
+  return anchor_phase(anchor.anchorTheta, anchor.anchorTime, anchor.omegaRad, t)
 end
 
 function Geometry.set_omega_keep_phase(anchor, now, newOmegaRad)
@@ -65,7 +68,7 @@ function Geometry.slot_angle(baseTheta, slotIdx, bladeCount)
 end
 
 function Geometry.blade_ring_pose(anchorTheta, anchorTime, omegaRad, now, count)
-  local baseTheta = (anchorTheta + omegaRad * (now - anchorTime)) % TWO_PI
+  local baseTheta = anchor_phase(anchorTheta, anchorTime, omegaRad, now)
   local stepCos = BLADE_STEP_COS[count]
   local stepSin = BLADE_STEP_SIN[count]
   if not stepCos then
