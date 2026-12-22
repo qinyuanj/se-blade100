@@ -190,33 +190,46 @@ function FxPort.create(ctx, worldBridge)
     apply_cached_speed(userdataSpeedCache, unit, speed)
   end
 
-  local function start_fresh_sound(unit, speed, opts, trackManaged)
-    local rec = nil
-    if trackManaged then
-      local onComplete = type(opts) == "table" and opts.onComplete or nil
-      local onCompleteFn = (type(onComplete) == "function") and onComplete or nil
-      local hasOnCompleteArg = (onCompleteFn ~= nil and type(opts) == "table" and opts.onCompleteArg ~= nil)
-      local onCompleteArg = nil
-      if hasOnCompleteArg then
-        onCompleteArg = opts.onCompleteArg
-      end
-      rec = {
-        conns = {},
-        settled = false,
-        inPlay = false,
-        playAttempted = false,
-        pendingSettle = false,
-        stopped = false,
-        onComplete = onCompleteFn,
-        hasOnCompleteArg = hasOnCompleteArg,
-        onCompleteArg = onCompleteArg,
-      }
-      managedSounds[unit] = rec
-      if rec.onComplete ~= nil then
-        connect_sound_signal(rec, safe_get(unit, "Ended"))
-        connect_sound_signal(rec, safe_get(unit, "Stopped"))
-      end
+  local function clamp_service_speed(speed)
+    local spd = type(speed) == "number" and speed or 1.0
+    if spd <= 0.0 then
+      return 0.05
     end
+    if spd > 1.0 then
+      return 1.0
+    end
+    return spd
+  end
+
+  local function register_managed_sound(unit, opts)
+    local onComplete = type(opts) == "table" and opts.onComplete or nil
+    local onCompleteFn = (type(onComplete) == "function") and onComplete or nil
+    local hasOnCompleteArg = (onCompleteFn ~= nil and type(opts) == "table" and opts.onCompleteArg ~= nil)
+    local onCompleteArg = nil
+    if hasOnCompleteArg then
+      onCompleteArg = opts.onCompleteArg
+    end
+    local rec = {
+      conns = {},
+      settled = false,
+      inPlay = false,
+      playAttempted = false,
+      pendingSettle = false,
+      stopped = false,
+      onComplete = onCompleteFn,
+      hasOnCompleteArg = hasOnCompleteArg,
+      onCompleteArg = onCompleteArg,
+    }
+    managedSounds[unit] = rec
+    if rec.onComplete ~= nil then
+      connect_sound_signal(rec, safe_get(unit, "Ended"))
+      connect_sound_signal(rec, safe_get(unit, "Stopped"))
+    end
+    return rec
+  end
+
+  local function start_fresh_sound(unit, speed, opts, trackManaged)
+    local rec = trackManaged and register_managed_sound(unit, opts) or nil
     if type(speed) == "number" then
       apply_sound_speed(unit, speed)
     end
@@ -371,7 +384,31 @@ function FxPort.create(ctx, worldBridge)
       end
       return unit
     end
-    if not World or not World.CreateUnit or not audioId or audioId == "" then
+    if not audioId or audioId == "" then
+      return nil
+    end
+    local trackManaged = type(opts) == "table"
+    local play3dFn = trackManaged and SoundService and safe_get(SoundService, "Play3D") or nil
+    if type(play3dFn) == "function" then
+      local okPos, pos = pcall(vec3New, x, y, z)
+      if not okPos or pos == nil then
+        return nil
+      end
+      local vol = volume ~= nil and volume or 100
+      local spd = clamp_service_speed(speed)
+      local okPlay, created = pcall(play3dFn, SoundService, audioId, pos, -1.0, vol, spd, false)
+      if not okPlay or not created then
+        return nil
+      end
+      local setFadeFn = safe_get(created, "SetFadeDistance")
+      if type(setFadeFn) == "function" then
+        pcall(setFadeFn, created, fxFadeDist)
+      end
+      local rec = register_managed_sound(created, opts)
+      rec.playAttempted = true
+      return created
+    end
+    if not World or not World.CreateUnit then
       return nil
     end
     local ok, created = pcall(World.CreateUnit, World, "SoundUnit", {
@@ -393,11 +430,26 @@ function FxPort.create(ctx, worldBridge)
         pcall(setPosFn, created, pos)
       end
     end
-    return start_fresh_sound(created, speed, opts, type(opts) == "table")
+    return start_fresh_sound(created, speed, opts, trackManaged)
   end
 
   function fx.spawn_sound_2d(audioId, volume, speed, opts)
-    if ctx.hostDisposed or not World or not World.CreateUnit or not audioId or audioId == "" then
+    if ctx.hostDisposed or not audioId or audioId == "" then
+      return nil
+    end
+    local play2dFn = SoundService and safe_get(SoundService, "Play2D") or nil
+    if type(play2dFn) == "function" then
+      local vol = volume ~= nil and volume or 100
+      local spd = clamp_service_speed(speed)
+      local ok, unit = pcall(play2dFn, SoundService, audioId, vol, spd, false, false, -1.0)
+      if not ok or not unit then
+        return nil
+      end
+      local rec = register_managed_sound(unit, opts)
+      rec.playAttempted = true
+      return unit
+    end
+    if not World or not World.CreateUnit then
       return nil
     end
     local ok, unit = pcall(World.CreateUnit, World, "SoundUnit", {
@@ -452,12 +504,7 @@ function FxPort.create(ctx, worldBridge)
       return false
     end
     local vol = volume ~= nil and volume or 100
-    local spd = type(speed) == "number" and speed or 1.0
-    if spd <= 0.0 then
-      spd = 0.05
-    elseif spd > 1.0 then
-      spd = 1.0
-    end
+    local spd = clamp_service_speed(speed)
     local ok, res = pcall(playFn, SoundService, audioId, vol, spd)
     return ok == true and res ~= false
   end

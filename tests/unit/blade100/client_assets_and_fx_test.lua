@@ -1252,7 +1252,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1.5, announcer.dedupWindowSec)
     assert.are.equal("official://audio/5793", announcer.dedupAudioId)
     assert.are.equal(5, announcer.dedupMinMultiKillCount)
-    assert.are.equal(1.7, announcer.ttlSec.multi_kill)
+    assert.are.equal(3.2, announcer.ttlSec.multi_kill)
     assert.are.equal(2.5, announcer.ttlSec.red_name_enter)
     assert.are.equal(3.0, announcer.ttlSec.red_name_shutdown)
     assert.are.equal(110, announcer.priority.red_name_shutdown)
@@ -1262,6 +1262,9 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   end)
 
   it("播报时长元数据覆盖队列内实际最长的音频", function()
+    assert.is_near(2.92, VisualAssets.ANNOUNCER_AUDIO_DURATION["official://audio/7531"], 1e-9)
+    assert.is_near(3.04, VisualAssets.ANNOUNCER_AUDIO_DURATION["official://audio/7532"], 1e-9)
+    assert.is_near(3.07, VisualAssets.ANNOUNCER_AUDIO_DURATION["official://audio/7533"], 1e-9)
     assert.is_near(1.53, VisualAssets.FX_ASSETS.red_name_enter.duration, 1e-9)
     assert.is_near(3.56, VisualAssets.FX_ASSETS.red_name_shutdown.duration, 1e-9)
     assert.are.equal(3.0, VisualAssets.KILL_CALLOUT.duration, "击杀文案时长与播报音频时长互不耦合")
@@ -1273,20 +1276,20 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fx.emit_kill(5)
     local units = new_2d_sound_units(fx.units, 1)
     assert.are.equal(2, #units)
-    assert.are.equal("official://audio/7533", units[1]._raw.props.SoundId)
-    local longUnit = units[2]
-    assert.are.equal("official://audio/5793", longUnit._raw.props.SoundId)
-    -- 旧实现按 player_kill.duration=1.0 + 0.5 在 2.50 强停；5793 实测 1.53s，自然完成于 2.53
-    fx.at(1.06)
-    units[1]._raw.Ended:Fire()
-    assert.is_false(longUnit._raw.destroyed, "仅 7533 结束时不得提前销毁复合项")
-    fx.at(2.50)
-    assert.are.equal(0, longUnit._raw.stops, "自然完成前不得强制停止")
-    assert.is_false(longUnit._raw.destroyed)
+    local voiceUnit = units[1]
+    local sfxUnit = units[2]
+    assert.are.equal("official://audio/7533", voiceUnit._raw.props.SoundId)
+    assert.are.equal("official://audio/5793", sfxUnit._raw.props.SoundId)
     fx.at(2.53)
-    longUnit._raw.Ended:Fire()
-    assert.is_true(longUnit._raw.destroyed, "双声道自然结束后须正常收尾")
-    assert.are.equal(0, longUnit._raw.stops, "完整播完的副音效不得带强制停止")
+    sfxUnit._raw.Ended:Fire()
+    assert.is_false(voiceUnit._raw.destroyed, "仅副音效 5793 结束时不得提前销毁主语音 7533")
+    fx.at(4.06)
+    assert.are.equal(0, voiceUnit._raw.stops, "自然完成前不得强制停止")
+    assert.is_false(voiceUnit._raw.destroyed)
+    fx.at(4.07)
+    voiceUnit._raw.Ended:Fire()
+    assert.is_true(voiceUnit._raw.destroyed, "双声道自然结束后须正常收尾")
+    assert.are.equal(0, voiceUnit._raw.stops, "完整播完的主语音不得带强制停止")
   end)
 
   it("单条全房终结播报（5150）须播到自然完成，不得被旧 watchdog 截止时刻强制停止", function()
@@ -1361,14 +1364,14 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(2, #m5, "连发合并后末档五杀须为 7533+5793 复合 cue")
     assert.are.equal("official://audio/7533", m5[1]._raw.props.SoundId)
     assert.are.equal("official://audio/5793", m5[2]._raw.props.SoundId)
-    -- 5793 自然完成于 1.40+1.53=2.93；旧实现按 1.0+0.5 在 2.90 强停
-    fx.at(2.92)
-    assert.are.equal(0, m5[2]._raw.stops, "末档五杀自然完成前不得被旧 watchdog 掐断")
     fx.at(2.93)
-    m5[1]._raw.Ended:Fire()
     m5[2]._raw.Ended:Fire()
-    assert.is_true(m5[2]._raw.destroyed)
-    assert.are.equal(0, m5[2]._raw.stops, "连发收尾的末档五杀须完整播完")
+    fx.at(4.46)
+    assert.are.equal(0, m5[1]._raw.stops, "末档五杀主语音自然完成前不得被旧 watchdog 掐断")
+    fx.at(4.47)
+    m5[1]._raw.Ended:Fire()
+    assert.is_true(m5[1]._raw.destroyed)
+    assert.are.equal(0, m5[1]._raw.stops, "连发收尾的末档五杀须完整播完")
   end)
 
   it("全房终结抢占本地五杀：被抢占项按截断记账且不写入 5793 去重窗口，抢占者完整播完", function()
@@ -1637,21 +1640,21 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fx.at(1.0)
     fx.emit_kill(2)
     local doubleUnit = new_sound_units(fx.units, 1)[1]
-    fx.at(1.1)
+    fx.at(1.5)
     fx.emit_kill(3)
     assert.are.equal(1, #new_sound_units(fx.units, 1))
-    fx.at(2.49)
+    fx.at(4.41)
     assert.is_false(doubleUnit._raw.destroyed)
     assert.are.equal(0, doubleUnit._raw.stops)
-    fx.at(2.5)
+    fx.at(4.42)
     assert.are.equal(1, doubleUnit._raw.stops)
     assert.is_true(doubleUnit._raw.destroyed)
     assert.are.equal(0, doubleUnit._raw.Ended:count())
     assert.are.equal(0, doubleUnit._raw.Stopped:count())
     local afterWatchdog = #fx.units + 1
-    fx.at(2.59)
+    fx.at(4.51)
     assert.are.equal(0, #new_sound_units(fx.units, afterWatchdog), "Watchdog 结束后须先经过 GapTime")
-    fx.at(2.6)
+    fx.at(4.52)
     local nextSounds = new_sound_units(fx.units, afterWatchdog)
     assert.are.equal(1, #nextSounds)
     assert.are.equal("official://audio/7532", nextSounds[1]._raw.props.SoundId)
@@ -1665,14 +1668,14 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(0, #new_sound_units(fx.units, 1))
     assert.are.equal(1, #fx.localSounds)
     assert.are.equal("official://audio/7531", fx.localSounds[1].audioId)
-    fx.at(1.1)
+    fx.at(1.5)
     fx.emit_kill(3)
     assert.are.equal(1, #fx.localSounds, "降级在播期间待播不立即播放")
-    fx.at(2.49)
+    fx.at(4.41)
     assert.are.equal(1, #fx.localSounds)
-    fx.at(2.5)
+    fx.at(4.42)
     assert.are.equal(1, #fx.localSounds, "Watchdog 结束进入 GapTime")
-    fx.at(2.6)
+    fx.at(4.52)
     assert.are.equal(2, #fx.localSounds)
     assert.are.equal("official://audio/7532", fx.localSounds[2].audioId)
   end)
@@ -2277,7 +2280,7 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1, units[1]._raw.stops)
   end)
 
-  it("Announcer 待播多杀超过分类 TTL 1.7s 在帧步进时丢弃", function()
+  it("Announcer 待播多杀超过分类 TTL 3.2s 在帧步进时丢弃", function()
     local fx = start_multi_kill_client()
     fx.at(1.0)
     fx.emit_kill(2)
@@ -2287,9 +2290,10 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fx.at(1.1)
     fx.emit_kill(3)
     assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
-    fx.at(2.81)
-    fx.at(2.91)
-    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "超过 1.7s TTL 的待播多杀不得在 GapTime 后出队")
+    fx.at(4.31)
+    active[1]._raw.Ended:Fire()
+    fx.at(4.42)
+    assert.are.equal(1, #new_2d_sound_units(fx.units, 1), "超过 3.2s TTL 的待播多杀不得在 GapTime 后出队")
   end)
 
   it("Announcer 连杀待播项须覆盖前一条五杀实测时长与间隔，不得在自然完成与间隔结束前过期", function()
@@ -2305,12 +2309,13 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(0, #new_2d_sound_units(fx.units, beforePending))
 
     fx.at(2.53)
-    active[1]._raw.Ended:Fire()
     active[2]._raw.Ended:Fire()
-    assert.are.equal(0, active[2]._raw.stops, "前一条五杀须自然播完，不得被强制停止")
-    fx.at(2.62)
+    fx.at(4.07)
+    active[1]._raw.Ended:Fire()
+    assert.are.equal(0, active[1]._raw.stops, "前一条五杀主语音须自然播完，不得被强制停止")
+    fx.at(4.16)
     assert.are.equal(0, #new_2d_sound_units(fx.units, beforePending))
-    fx.at(2.63)
+    fx.at(4.17)
     local pending = new_2d_sound_units(fx.units, beforePending)
     assert.are.equal(2, #pending, "后一条连杀不得在前一条五杀自然完成与间隔期间过期")
     assert.are.equal("official://audio/7533", pending[1]._raw.props.SoundId)
@@ -2347,17 +2352,16 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fx.emit_kill(2)
     fx.at(1.1)
     fx.emit_kill(3)
-    fx.at(2.7)
+    fx.at(4.2)
     new_2d_sound_units(fx.units, 1)[1]._raw.Ended:Fire()
     assert.are.equal(1, #new_2d_sound_units(fx.units, 1))
-    fx.at(2.8)
+    fx.at(4.3)
     local after = new_2d_sound_units(fx.units, 1)
     assert.are.equal(2, #after)
     assert.are.equal("official://audio/7532", after[2]._raw.props.SoundId)
   end)
 
   it("Announcer 多杀待播折叠（升档、同档与降档）均保留最高档位并刷新 TTL", function()
-    -- 升档 6→7：6 于 1.05 入队（原过期 2.75），7 于 1.30 折叠刷新至 3.00；在 2.80 结束在播，2.90 仍须出队
     local fxUp = start_multi_kill_client()
     fxUp.at(1.0)
     fxUp.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
@@ -2367,17 +2371,16 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fxUp.at(1.30)
     fxUp.emit_kill(7)
     assert.are.equal(1, #new_2d_sound_units(fxUp.units, 1), "折叠升档不得新建在播声道")
-    fxUp.at(2.80)
+    fxUp.at(4.30)
     activeUp._raw.Ended:Fire()
-    fxUp.at(2.89)
+    fxUp.at(4.39)
     assert.are.equal(1, #new_2d_sound_units(fxUp.units, 1), "GapTime 未到不得出队")
-    fxUp.at(2.90)
+    fxUp.at(4.40)
     local upUnits = new_2d_sound_units(fxUp.units, 1)
-    assert.are.equal(3, #upUnits, "7 杀折叠刷新 TTL 后须在 6 杀旧截止时间 2.75 之后仍能出队")
+    assert.are.equal(3, #upUnits, "7 杀折叠刷新 TTL 后须在 6 杀旧截止时间 4.25 之后仍能出队")
     assert.are.equal("official://audio/7533", upUnits[2]._raw.props.SoundId)
     assert.are.equal("official://audio/5793", upUnits[3]._raw.props.SoundId)
 
-    -- 降档 5→2：5 于 1.05 入队（原过期 2.75），2 于 1.30 到达须保留 5 杀档位并刷新 TTL 至 3.00
     local fxDown = start_multi_kill_client()
     fxDown.at(1.0)
     fxDown.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
@@ -2386,15 +2389,14 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fxDown.emit_kill(5)
     fxDown.at(1.30)
     fxDown.emit_kill(2)
-    fxDown.at(2.80)
+    fxDown.at(4.30)
     activeDown._raw.Ended:Fire()
-    fxDown.at(2.90)
+    fxDown.at(4.40)
     local downUnits = new_2d_sound_units(fxDown.units, 1)
     assert.are.equal(3, #downUnits, "低档多杀到达也须刷新待播 TTL 且保留最高 5 杀复合 cue")
     assert.are.equal("official://audio/7533", downUnits[2]._raw.props.SoundId)
     assert.are.equal("official://audio/5793", downUnits[3]._raw.props.SoundId)
 
-    -- 同档 5→5：5 于 1.05 入队（原过期 2.75），同档 5 于 1.30 到达须刷新 TTL 至 3.00
     local fxEq = start_multi_kill_client()
     fxEq.at(1.0)
     fxEq.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "A" } })
@@ -2403,9 +2405,9 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fxEq.emit_kill(5)
     fxEq.at(1.30)
     fxEq.emit_kill(5)
-    fxEq.at(2.80)
+    fxEq.at(4.30)
     activeEq._raw.Ended:Fire()
-    fxEq.at(2.90)
+    fxEq.at(4.40)
     local eqUnits = new_2d_sound_units(fxEq.units, 1)
     assert.are.equal(3, #eqUnits, "同档多杀到达也须刷新待播 TTL")
     assert.are.equal("official://audio/7533", eqUnits[2]._raw.props.SoundId)
@@ -4998,15 +5000,14 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     managed[1]._raw.Ended:Fire()
     fx.at(1.4)
     assert.are.equal(0, #new_2d_sound_units(fx.units, beforePending), "存在无句柄降级声道时不得在受管声道结束后提前出队")
-    -- 五杀复合项实测 1.53s：自然完成 2.53、watchdog 3.03；待播 TTL 自入队起 1.7s，须晚于 1.43 入队才能留到 gap 结束
     fx.at(1.70)
     fx.emit_kill(3)
-    fx.at(3.02)
+    fx.at(4.56)
     assert.are.equal(0, #new_2d_sound_units(fx.units, beforePending))
-    fx.at(3.03)
+    fx.at(4.57)
     assert.is_true(managed[1]._raw.destroyed, "Watchdog 到期须销毁受管声道")
     assert.are.equal(0, #new_2d_sound_units(fx.units, beforePending), "Watchdog 后须经过 GapTime")
-    fx.at(3.13)
+    fx.at(4.67)
     local nextUnits = new_2d_sound_units(fx.units, beforePending)
     assert.are.equal(1, #nextUnits)
     assert.are.equal("official://audio/7532", nextUnits[1]._raw.props.SoundId)
@@ -5350,15 +5351,15 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fxC.at(1.20)
     m5C[1]._raw.Ended:Fire()
     assert.is_false(m5C[1]._raw.destroyed, "存在降级声道时受管声道结束后须由 Watchdog 统一收尾")
-    fxC.at(3.03)
+    fxC.at(4.57)
     assert.is_true(m5C[1]._raw.destroyed, "Watchdog 到期须清理受管声道")
-    fxC.at(3.13)
+    fxC.at(4.67)
     local beforeRecentC = #fxC.units + 1
-    fxC.at(3.20)
+    fxC.at(4.70)
     fxC.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
     assert.are.equal(0, #new_2d_sound_units(fxC.units, beforeRecentC), "降级完成窗口内须正常去重")
     local beforeLateC = #fxC.units + 1
-    fxC.at(4.70)
+    fxC.at(5.60)
     fxC.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
     local lateC = new_2d_sound_units(fxC.units, beforeLateC)
     assert.are.equal(1, #lateC, "Watchdog 完成 1.5s 窗口外恢复播放")
@@ -5585,7 +5586,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
   end)
 
   it("无句柄降级在播期间高优全房播报转入待播并在 Watchdog+GapTime 后出队，受管 2D 仍保持即时抢占", function()
-    -- 场景 A：纯无句柄降级（2D/3D 均不可用），M5@1.00 后 S@1.01 不得立刻并发提交 5150，须待 Watchdog(2.50)+GapTime(2.60) 出队
     local fxA = start_multi_kill_client({ failSound2d = true, failSound3d = true })
     fxA.at(1.00)
     fxA.emit_kill(5)
@@ -5593,24 +5593,23 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(2, #fxA.localSounds)
     assert.are.equal("official://audio/7533", fxA.localSounds[1].audioId)
     assert.are.equal("official://audio/5793", fxA.localSounds[2].audioId)
-    fxA.at(1.01)
+    fxA.at(2.00)
     fxA.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
     assert.are.equal(2, #fxA.localSounds, "无句柄降级在播期间终结播报须转入待播而非立即并发播放 5150")
-    fxA.at(1.05)
+    fxA.at(2.05)
     fxA.emit_events({ { type = "red_name_enter", userId = "other", nickname = "Other", killStreak = 5 } })
     assert.are.equal(2, #fxA.localSounds, "低优全房红名不得覆盖已入待播槽的终结播报")
-    fxA.at(3.02)
+    fxA.at(4.56)
     assert.are.equal(2, #fxA.localSounds, "Watchdog 未到前不得提前出队")
-    fxA.at(3.04)
+    fxA.at(4.58)
     assert.are.equal(2, #fxA.localSounds, "Watchdog 到期须先进入 GapTime")
-    fxA.at(3.13)
+    fxA.at(4.66)
     assert.are.equal(2, #fxA.localSounds, "GapTime 未到不得出队")
-    fxA.at(3.14)
+    fxA.at(4.68)
     assert.are.equal(3, #fxA.localSounds, "Watchdog+GapTime 后终结播报须正常出队")
     assert.are.equal("official://audio/5150", fxA.localSounds[3].audioId)
     ClientInit.Destroy()
 
-    -- 场景 B：混合受管 2D(7533) + 无句柄降级(5793) 在播期间，S@1.01 同样转入待播并在 Watchdog 清理受管声道且经过 GapTime 后出队
     local fxB = start_multi_kill_client({
       onCreateSound2d = function(props)
         if props.SoundId == "official://audio/5793" then
@@ -5632,16 +5631,16 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/7533", m5B[1]._raw.props.SoundId)
     assert.are.equal(1, #fxB.localSounds)
     local beforeShutdownB = #fxB.units + 1
-    fxB.at(1.01)
+    fxB.at(2.00)
     fxB.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
     assert.are.equal(0, #new_2d_sound_units(fxB.units, beforeShutdownB), "混合降级在播时终结播报不得并发起播")
     assert.is_false(m5B[1]._raw.destroyed)
-    fxB.at(3.02)
-    assert.is_false(m5B[1]._raw.destroyed, "五杀复合项实测 1.53s，watchdog 未到前不得提前销毁")
-    fxB.at(3.03)
+    fxB.at(4.56)
+    assert.is_false(m5B[1]._raw.destroyed, "五杀复合项最长语音 3.07s，watchdog 未到前不得提前销毁")
+    fxB.at(4.57)
     assert.is_true(m5B[1]._raw.destroyed, "Watchdog 到期须停止销毁受管声道")
     assert.are.equal(0, #new_2d_sound_units(fxB.units, beforeShutdownB), "Watchdog 到期后须经过 GapTime")
-    fxB.at(3.13)
+    fxB.at(4.67)
     local shutdownB = new_2d_sound_units(fxB.units, beforeShutdownB)
     assert.are.equal(1, #shutdownB)
     assert.are.equal("official://audio/5150", shutdownB[1]._raw.props.SoundId)
@@ -5717,39 +5716,37 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(1, count_2d_sound_id(fxControl.units, "official://audio/5793"))
     ClientInit.Destroy()
 
-    -- 场景 C：TTL 过期路径（S@0.0 -> M5@0.10 -> E@0.11 -> M5 在 1.80 后过期而 E 原 TTL 2.61 仍有效 -> S@1.90 结束）
     local fxTtl = start_multi_kill_client()
     fxTtl.at(0.00)
     fxTtl.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "redA" } })
     local sTtl = new_2d_sound_units(fxTtl.units, 1)[1]
     fxTtl.at(0.10)
     fxTtl.emit_kill(5, { killStreak = 5, becameRedName = true })
-    fxTtl.at(0.11)
+    fxTtl.at(1.00)
     fxTtl.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
-    fxTtl.at(1.81)
+    fxTtl.at(3.31)
     local afterSTtl = #fxTtl.units + 1
-    fxTtl.at(1.90)
+    fxTtl.at(3.35)
     sTtl._raw.Ended:Fire()
-    fxTtl.at(2.00)
+    fxTtl.at(3.45)
     local survivedTtl = new_2d_sound_units(fxTtl.units, afterSTtl)
     assert.are.equal(1, #survivedTtl, "待播五杀 TTL 过期后，仍在原 TTL 内的反序全房红名须正常出队")
     assert.are.equal("official://audio/5793", survivedTtl[1]._raw.props.SoundId)
     ClientInit.Destroy()
 
-    -- 场景 D（原 TTL 不刷新对照）：M5@0.10 过期于 1.80，但 E@0.11 原截止 2.61 不会被刷新，2.72 出队时须已过期
     local fxTtlExp = start_multi_kill_client()
     fxTtlExp.at(0.00)
     fxTtlExp.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "redA" } })
     assert.are.equal(1, #new_2d_sound_units(fxTtlExp.units, 1))
     fxTtlExp.at(0.10)
     fxTtlExp.emit_kill(5, { killStreak = 5, becameRedName = true })
-    fxTtlExp.at(0.11)
+    fxTtlExp.at(1.00)
     fxTtlExp.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
-    fxTtlExp.at(1.81)
+    fxTtlExp.at(3.31)
     local afterSTtlExp = #fxTtlExp.units + 1
-    fxTtlExp.at(2.62)
-    fxTtlExp.at(2.72)
-    assert.are.equal(0, #new_2d_sound_units(fxTtlExp.units, afterSTtlExp), "晋升后的全房红名不得刷新原 TTL 2.61")
+    fxTtlExp.at(3.52)
+    fxTtlExp.at(3.62)
+    assert.are.equal(0, #new_2d_sound_units(fxTtlExp.units, afterSTtlExp), "晋升后的全房红名不得刷新原 TTL 3.50")
     ClientInit.Destroy()
 
     -- 场景 E：待播 M5 出队时未能起播 5793（5793 端口与降级均失败，仅起播 7533），恢复后 E 须按原 TTL 顺延播放
@@ -7043,7 +7040,6 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal("official://audio/5793", attOut[2]._raw.props.SoundId)
     ClientInit.Destroy()
 
-    -- 场景 2B（附着当前 E 原 TTL 守卫）：1.06 附着原 TTL=3.56，1.50 旧本地 E 不续命，3.60 后过期不出队
     local fxAttTtl = start_multi_kill_client()
     fxAttTtl.set_local_life(11)
     fxAttTtl.set_local_state(Config.PLAYER_STATE.ALIVE)
@@ -7054,12 +7050,12 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     fxAttTtl.emit_kill(5, { killerLifeId = 11, killStreak = 5, becameRedName = true })
     fxAttTtl.at(1.06)
     fxAttTtl.emit_events({ { type = "red_name_enter", userId = "local", nickname = "Local", killStreak = 5 } })
-    fxAttTtl.at(1.50)
+    fxAttTtl.at(2.00)
     fxAttTtl.emit_events(make_old_batch())
     local beforeAttTtl = #fxAttTtl.units + 1
-    fxAttTtl.at(3.60)
+    fxAttTtl.at(4.30)
     roomSAttTtl._raw.Ended:Fire()
-    fxAttTtl.at(3.75)
+    fxAttTtl.at(4.40)
     assert.are.equal(0, #new_2d_sound_units(fxAttTtl.units, beforeAttTtl), "旧本地 E 不得延长附着当前 E 的原 1.06+2.5 TTL")
     ClientInit.Destroy()
 
@@ -7643,13 +7639,13 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.are.equal(0, #new_sound_units(fxNoPos.units, 1), "无本地位置时本地多杀不得回退默认 3D 位置")
     assert.are.equal(1, #fxNoPos.localSounds, "本地 3D 不可用时退选无句柄 PlayLocalSound")
     assert.are.equal("official://audio/7531", fxNoPos.localSounds[1].audioId)
-    fxNoPos.at(1.05)
+    fxNoPos.at(2.00)
     fxNoPos.emit_events({ { type = "red_name_shutdown", killerId = "hunter", victimId = "other" } })
     assert.are.equal(0, #new_sound_units(fxNoPos.units, 1), "无句柄降级在播期高优全房终结须等待 Watchdog 不得并发")
     assert.are.equal(1, #fxNoPos.localSounds)
-    fxNoPos.at(2.50)
+    fxNoPos.at(4.42)
     assert.are.equal(0, #new_sound_units(fxNoPos.units, 1), "Watchdog 到期须先进入 GapTime")
-    fxNoPos.at(2.60)
+    fxNoPos.at(4.52)
     local room3d = new_sound_units(fxNoPos.units, 1)
     assert.are.equal(1, #room3d, "GapTime 后全房终结优先走默认位置受管 3D")
     assert.are.equal("official://audio/5150", room3d[1]._raw.props.SoundId)
@@ -7798,19 +7794,18 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     all[1]._raw.Ended:Fire()
     assert.is_false(all[1]._raw.destroyed, "3D 回退声道未结束前不得提前销毁在播复合项")
     assert.is_false(all[2]._raw.destroyed)
-    -- 待播 TTL 自入队起 1.7s，须晚于 1.43 入队才能留到 watchdog(3.03)+gap 结束
     fxSilent.at(1.70)
     fxSilent.emit_kill(3)
-    fxSilent.at(3.02)
+    fxSilent.at(4.56)
     assert.is_false(all[2]._raw.destroyed)
-    fxSilent.at(3.03)
+    fxSilent.at(4.57)
     assert.is_true(all[1]._raw.destroyed)
     assert.is_true(all[2]._raw.destroyed)
     assert.are.equal(1, all[2]._raw.stops)
     assert.are.equal(0, all[2]._raw.Ended:count(), "Watchdog 清理后须断连 3D Ended")
     assert.are.equal(0, all[2]._raw.Stopped:count(), "Watchdog 清理后须断连 3D Stopped")
     assert.are.equal(0, #new_2d_sound_units(fxSilent.units, beforePending), "Watchdog 结束须经 GapTime")
-    fxSilent.at(3.13)
+    fxSilent.at(4.67)
     local nextUnits = new_2d_sound_units(fxSilent.units, beforePending)
     assert.are.equal(1, #nextUnits)
     assert.are.equal("official://audio/7532", nextUnits[1]._raw.props.SoundId)
@@ -7849,13 +7844,13 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_false(noSigAll[2]._raw.destroyed)
     fxNoSig.at(1.70)
     fxNoSig.emit_kill(3)
-    fxNoSig.at(3.02)
+    fxNoSig.at(4.56)
     assert.is_false(noSigAll[2]._raw.destroyed)
-    fxNoSig.at(3.03)
+    fxNoSig.at(4.57)
     assert.is_true(noSigAll[1]._raw.destroyed)
     assert.is_true(noSigAll[2]._raw.destroyed)
     assert.are.equal(1, noSigAll[2]._raw.stops)
-    fxNoSig.at(3.13)
+    fxNoSig.at(4.67)
     local noSigNext = new_2d_sound_units(fxNoSig.units, beforeNoSigPending)
     assert.are.equal(1, #noSigNext)
     assert.are.equal("official://audio/7532", noSigNext[1]._raw.props.SoundId)
@@ -8230,6 +8225,234 @@ describe("blade100 dynamic assets & P0 FxPlayer", function()
     assert.is_near(0.0, proxyPos.x, 1e-6)
     assert.is_near(Config.SPAWN_DEFAULT_Y, proxyPos.y, 1e-6)
     assert.is_near(0.0, proxyPos.z, 1e-6)
+    ClientInit.Destroy()
+  end)
+
+  it("SE SoundService Play2D/Play3D 驱动连杀语音完整播完，避免 CreateUnit+Play 早退截断、旧 watchdog 强停与短 TTL 丢杀", function()
+    local realDurations = {
+      ["official://audio/7531"] = 2.88,
+      ["official://audio/7532"] = 2.98,
+      ["official://audio/7533"] = 2.98,
+      ["official://audio/5793"] = 1.50,
+      ["official://audio/5150"] = 3.50,
+    }
+    local isVoiceSlot = {
+      ["official://audio/7531"] = true,
+      ["official://audio/7532"] = true,
+      ["official://audio/7533"] = true,
+    }
+
+    local function start_se_sound_client(hostOpts)
+      local scheduledEnds = {}
+      local currentNow = 0.0
+      local play2dCalls = {}
+      local play3dCalls = {}
+      local spawnedUnits = {}
+
+      local function build_se_sound_unit(soundId, soundType, volume, speed, duration, viaService)
+        local raw = {
+          unitType = "SoundUnit",
+          props = {
+            SoundId = soundId,
+            SoundType = soundType,
+            Volume = volume,
+            Speed = speed,
+            Duration = duration,
+          },
+          SoundId = soundId,
+          Volume = volume,
+          Speed = speed,
+          Playing = viaService == true,
+          viaService = viaService == true,
+          plays = 0,
+          stops = 0,
+          destroys = 0,
+          destroyed = false,
+          fadeDistances = {},
+          positions = {},
+          events = {},
+        }
+        raw.Ended = make_countable_signal(raw.events, "Ended", false)
+        raw.Stopped = make_countable_signal(raw.events, "Stopped", false)
+        local unit = {
+          Play = function()
+            raw.plays = raw.plays + 1
+            raw.Playing = true
+            local endDelay = isVoiceSlot[soundId] and 0.019 or (realDurations[soundId] or 1.0)
+            scheduledEnds[#scheduledEnds + 1] = { raw = raw, at = currentNow + endDelay }
+          end,
+          Stop = function()
+            raw.stops = raw.stops + 1
+            raw.Playing = false
+          end,
+          SetVolume = function(_, vol)
+            raw.Volume = vol
+          end,
+          SetFadeDistance = function(_, dist)
+            raw.fadeDistances[#raw.fadeDistances + 1] = dist
+          end,
+          SetPosition = function(_, pos)
+            raw.positions[#raw.positions + 1] = pos
+          end,
+          Destroy = function()
+            raw.destroys = raw.destroys + 1
+            raw.destroyed = true
+            raw.Playing = false
+          end,
+          _raw = raw,
+        }
+        setmetatable(unit, { __index = raw })
+        if viaService then
+          scheduledEnds[#scheduledEnds + 1] = {
+            raw = raw,
+            at = currentNow + (realDurations[soundId] or 1.0),
+          }
+        end
+        spawnedUnits[#spawnedUnits + 1] = unit
+        return unit
+      end
+
+      local soundService = {
+        Play2D = function(_, soundId, volume, speed, forPlayer, forCamp, duration)
+          play2dCalls[#play2dCalls + 1] = {
+            soundId = soundId,
+            volume = volume,
+            speed = speed,
+            forPlayer = forPlayer,
+            forCamp = forCamp,
+            duration = duration,
+          }
+          if hostOpts and hostOpts.failPlay2D then
+            return nil
+          end
+          return build_se_sound_unit(soundId, "2D", volume, speed, duration, true)
+        end,
+        Play3D = function(_, soundId, pos, duration, volume, speed, forPlayer)
+          play3dCalls[#play3dCalls + 1] = {
+            soundId = soundId,
+            pos = pos,
+            duration = duration,
+            volume = volume,
+            speed = speed,
+            forPlayer = forPlayer,
+          }
+          if hostOpts and hostOpts.failPlay3D then
+            return nil
+          end
+          local unit = build_se_sound_unit(soundId, "3D", volume, speed, duration, true)
+          unit._raw.positions[#unit._raw.positions + 1] = pos
+          return unit
+        end,
+        PlayLocalSound = function()
+          return false
+        end,
+      }
+
+      local fx = start_multi_kill_client({
+        soundService = soundService,
+      })
+
+      local baseAt = fx.at
+      local function step_to(t)
+        currentNow = t
+        baseAt(t)
+        local firedAny = false
+        for i = 1, #scheduledEnds do
+          local item = scheduledEnds[i]
+          if not item.fired and t + 1e-9 >= item.at then
+            item.fired = true
+            if not item.raw.destroyed and item.raw.stops == 0 then
+              firedAny = true
+              item.raw.Ended:Fire()
+            end
+          end
+        end
+        if firedAny then
+          baseAt(t)
+        end
+      end
+
+      return {
+        fx = fx,
+        step_to = step_to,
+        play2dCalls = play2dCalls,
+        play3dCalls = play3dCalls,
+        spawnedUnits = spawnedUnits,
+      }
+    end
+
+    local host = start_se_sound_client()
+    host.step_to(1.00)
+    host.fx.emit_kill(2)
+    assert.are.equal(1, #host.play2dCalls, "SE 宿主存在 SoundService:Play2D 时 2D 播报须走 Play2D 而非 CreateUnit+Play")
+    assert.are.equal("official://audio/7531", host.play2dCalls[1].soundId)
+    assert.are.equal(false, host.play2dCalls[1].forPlayer)
+    assert.are.equal(false, host.play2dCalls[1].forCamp)
+    assert.are.equal(-1.0, host.play2dCalls[1].duration)
+    local u2 = host.spawnedUnits[1]
+    assert.are.equal(0, u2._raw.plays, "Play2D 返回的已起播句柄不得再次调用 Play()")
+
+    host.step_to(1.02)
+    assert.is_false(u2._raw.destroyed, "双杀语音不得在 19ms 提前完结销毁")
+    assert.are.equal(0, u2._raw.stops)
+
+    host.step_to(1.10)
+    host.fx.emit_kill(3)
+    assert.are.equal(1, #host.play2dCalls, "双杀在播期间三杀须进入待播而非并发叠播")
+
+    host.step_to(2.55)
+    assert.is_false(u2._raw.destroyed, "双杀语音自然播完前不得被旧 1.50s watchdog 强停")
+    assert.are.equal(0, u2._raw.stops)
+
+    host.step_to(3.88)
+    assert.is_true(u2._raw.destroyed, "双杀语音在 2.88s 自然 Ended 后须正常回收")
+    assert.are.equal(0, u2._raw.stops)
+
+    host.step_to(3.98)
+    assert.are.equal(2, #host.play2dCalls, "待播三杀不得在双杀完整播完+gap 前因旧 1.7s TTL 过期丢失")
+    assert.are.equal("official://audio/7532", host.play2dCalls[2].soundId)
+    local u3 = host.spawnedUnits[2]
+    host.step_to(6.95)
+    assert.is_false(u3._raw.destroyed)
+    assert.are.equal(0, u3._raw.stops)
+    host.step_to(6.96)
+    assert.is_true(u3._raw.destroyed)
+    assert.are.equal(0, u3._raw.stops)
+
+    host.step_to(8.00)
+    host.fx.emit_kill(5)
+    assert.are.equal(4, #host.play2dCalls)
+    local u5Voice = host.spawnedUnits[3]
+    local u5Sfx = host.spawnedUnits[4]
+    assert.are.equal("official://audio/7533", u5Voice._raw.SoundId)
+    assert.are.equal("official://audio/5793", u5Sfx._raw.SoundId)
+    host.step_to(9.50)
+    assert.is_false(u5Voice._raw.destroyed, "副音效 5793 先结束时主语音 7533 仍须继续播放")
+    host.step_to(10.10)
+    assert.is_false(u5Voice._raw.destroyed, "五杀主语音 7533 不得被旧 2.03s watchdog 强停")
+    assert.are.equal(0, u5Voice._raw.stops)
+    host.step_to(10.98)
+    assert.is_true(u5Voice._raw.destroyed)
+    assert.are.equal(0, u5Voice._raw.stops)
+    ClientInit.Destroy()
+
+    local host3d = start_se_sound_client({ failPlay2D = true })
+    host3d.step_to(1.00)
+    host3d.fx.emit_kill(2)
+    assert.are.equal(1, #host3d.play2dCalls)
+    assert.are.equal(1, #host3d.play3dCalls, "Play2D 失败回退受管 3D 时须走 SoundService:Play3D 而非 CreateUnit+Play")
+    assert.are.equal("official://audio/7531", host3d.play3dCalls[1].soundId)
+    assert.are.equal(-1.0, host3d.play3dCalls[1].duration)
+    assert.are.equal(false, host3d.play3dCalls[1].forPlayer)
+    local u3d = host3d.spawnedUnits[1]
+    assert.are.equal(0, u3d._raw.plays)
+    assert.are.equal(VisualAssets.FX_LIMITS.VIEW_DISTANCE, u3d._raw.fadeDistances[1])
+    host3d.step_to(2.55)
+    assert.is_false(u3d._raw.destroyed)
+    assert.are.equal(0, u3d._raw.stops)
+    host3d.step_to(3.88)
+    assert.is_true(u3d._raw.destroyed)
+    assert.are.equal(0, u3d._raw.stops)
     ClientInit.Destroy()
   end)
 
