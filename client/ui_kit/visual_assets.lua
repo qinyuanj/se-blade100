@@ -265,7 +265,7 @@ VisualAssets.ANNOUNCER = {
   dedupAudioId = "official://audio/5793",
   dedupMinMultiKillCount = 5,
   ttlSec = {
-    multi_kill = 1.7,
+    multi_kill = 3.2,
     red_name_enter = 2.5,
     red_name_shutdown = 3.0,
   },
@@ -280,9 +280,9 @@ VisualAssets.ANNOUNCER = {
 -- 播报音频实测时长（秒）：由真实引擎 Ended 事件多次采样得出，取观测上界加余量，
 -- 作为队列"自然完成时刻"的判据；watchdog 只能在此之后介入，避免截断仍在播放的播报。
 VisualAssets.ANNOUNCER_AUDIO_DURATION = {
-  ["official://audio/7531"] = 0.06, -- 实测 0.0178~0.0374
-  ["official://audio/7532"] = 0.05, -- 实测 0.0196~0.0256
-  ["official://audio/7533"] = 0.06, -- 实测 0.0237~0.0371
+  ["official://audio/7531"] = 2.92,
+  ["official://audio/7532"] = 3.04,
+  ["official://audio/7533"] = 3.07,
   ["official://audio/5793"] = 1.53, -- 实测 1.5010~1.5022
   ["official://audio/5150"] = 3.56, -- 实测 3.5145~3.5365
 }
