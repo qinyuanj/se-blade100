@@ -409,7 +409,9 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户�
     assert.are.equal("missing_player", missingRes.reason)
   end)
 
-  it("Host 非 Studio 跳过创建 Blade100_GM；Studio 下绑定通道并在 send_ui/prompt_goods 跳过假人", function()
+  it("Host 发布默认关闭 Blade100_GM；显式 Studio 覆盖下绑定通道并在 send_ui/prompt_goods 跳过假人", function()
+    assert.is_false(Config.GM_ENABLED)
+
     local _, drvNonStudio = HostTestEnv.create({ isStudio = false })
     drvNonStudio.start_host()
     assert.is_nil(drvNonStudio.get_remote_event(Config.EVENTS.GM))
@@ -418,8 +420,12 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户�
     drvNoMethod.start_host()
     assert.is_nil(drvNoMethod.get_remote_event(Config.EVENTS.GM))
 
+    local _, drvStudioDefaultOff = HostTestEnv.create({ isStudio = true })
+    drvStudioDefaultOff.start_host()
+    assert.is_nil(drvStudioDefaultOff.get_remote_event(Config.EVENTS.GM))
+
     local envStudio, drvStudio = HostTestEnv.create({ isStudio = true })
-    local started = drvStudio.start_host()
+    local started = drvStudio.start_host({ isStudio = true })
     drvStudio.add_player("u1", "Operator")
 
     local gmEv = drvStudio.get_remote_event(Config.EVENTS.GM)
@@ -471,6 +477,15 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户�
     })
     assert.is_not_nil(rNonStudio.views)
     assert.is_nil(rNonStudio.views.gm)
+    assert.is_nil(fxStudio.byName.btn_gmToggle)
+    assert.is_nil(fxStudio.byName.panel_gmDrawer)
+    assert.is_nil(fxStudio.remoteCreated[Config.EVENTS.GM])
+
+    local rDefaultRelease = ClientInit.Init({
+      env = fxStudio.env,
+    })
+    assert.is_not_nil(rDefaultRelease.views)
+    assert.is_nil(rDefaultRelease.views.gm)
     assert.is_nil(fxStudio.byName.btn_gmToggle)
     assert.is_nil(fxStudio.byName.panel_gmDrawer)
     assert.is_nil(fxStudio.remoteCreated[Config.EVENTS.GM])
@@ -607,7 +622,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户�
     end
 
     local okTest, testErr = pcall(function()
-      local started = serverDrv.start_host()
+      local started = serverDrv.start_host({ isStudio = true })
       assert.is_not_nil(started.runtime:get_player_snapshot("se_uid_1"))
       assert.are.equal(1, started.runtime:get_room_snapshot().counts.players)
 

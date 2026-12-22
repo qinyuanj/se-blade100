@@ -358,6 +358,9 @@ function PlatformHost.resolve_is_studio(opts, e)
   if opts and opts.isStudio ~= nil then
     return opts.isStudio == true
   end
+  if Config.GM_ENABLED ~= true then
+    return false
+  end
   local RunService = get_service_safe(e and e.game, "RunService")
   if RunService and RunService.IsStudio then
     local ok, res = pcall(RunService.IsStudio, RunService)

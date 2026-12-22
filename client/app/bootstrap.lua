@@ -216,6 +216,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         Color = e.Color,
         Enums = e.Enums,
         onUseHeldItem = actions.onUseHeldItem,
+        onBuyShopItem = actions.onBuyShopItem,
         onOpenLeaderboards = function()
           safe_view_call("LeaderboardView", leaderboardView.Open, leaderboardView, "kill")
         end,

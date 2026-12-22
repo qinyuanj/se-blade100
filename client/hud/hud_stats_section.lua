@@ -16,6 +16,7 @@ local str_format = string.format
 
 local scale_font = EuiPrimitives.scaled_font
 local fit_font_box = EuiPrimitives.fit_font
+local bind_conn = EuiPrimitives.bind_conn
 local append_conns = EuiPrimitives.append_conns
 local disconnect_all = EuiPrimitives.disconnect_all
 local to_round_int = EuiPrimitives.to_round_int
@@ -60,6 +61,7 @@ function HudStatsSection:init(opts)
   local scale = layout.scale
   local hud = layout.hud
   local onToggle = opts.onToggle
+  local onBuyShopItem = opts.onBuyShopItem
 
   local enums = api.Enums
   local hAlignLeft = enums and enums.EUITextHorizontalAlignment and enums.EUITextHorizontalAlignment.Left
@@ -150,7 +152,8 @@ function HudStatsSection:init(opts)
       y            = sy,
       w            = statW,
       h            = statH,
-      touchEnabled = false,
+      touchEnabled = true,
+      swallowTouch = true,
       zOrder       = 1,
     }, api)
     local innerW = statW - 4 * scale
@@ -245,6 +248,23 @@ function HudStatsSection:init(opts)
     self.cache[STAT_TEXT_KEYS[meta.key]] = meta.shortLabel
     self.cache[STAT_CAP_KEYS[meta.key]] = false
     self.cache[STAT_OUTER_KEYS[meta.key]] = color_key(STYLE.WOOD_OUTER_COLOR)
+
+    local normalInnerColor = UiStyle.ToColor(api, STYLE.PARCHMENT_BG_COLOR)
+    local pressInnerColor = UiStyle.ToColor(api, STYLE.PARCHMENT_INSET_COLOR)
+    bind_conn(self.conns, outer.OnTouchBegan, function()
+      inner.Color = pressInnerColor
+    end)
+    bind_conn(self.conns, outer.OnTouchEnded, function()
+      inner.Color = normalInnerColor
+    end)
+    local goodsId = meta.goodsId
+    if goodsId then
+      bind_conn(self.conns, outer.OnClicked, function()
+        if onBuyShopItem then
+          pcall(onBuyShopItem, goodsId)
+        end
+      end)
+    end
   end
 
   return self.nodes

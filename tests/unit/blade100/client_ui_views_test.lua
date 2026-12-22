@@ -1748,4 +1748,44 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
     assert.is_near(keepBtn.Size.x * 0.5, env.byName.label_keepCardTitle.Position.x, 1e-3)
     view:Destroy()
   end)
+
+  it("属性面板点击各属性格触发对应商品购买、支持按压反馈并在销毁时解绑", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local hudView = UiHudView.new()
+    local bought = {}
+    assert.is_true(hudView:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      api = env.api,
+      onBuyShopItem = function(goodsId)
+        bought[#bought + 1] = goodsId
+      end,
+    }))
+
+    env.byName.btn_statsToggle.OnClicked:Fire("p1")
+    assert.is_true(env.byName.panel_statsGrid.Visible)
+
+    for _, meta in ipairs(UiStyle.STAT_META) do
+      local card = env.byName["panel_stat_" .. meta.key]
+      local inner = env.byName["panel_stat_" .. meta.key .. "_inner"]
+      assert.is_true(card.TouchEnabled, "属性格须开启触摸: " .. meta.key)
+      assert.is_true(card.SwallowTouchEnabled)
+      assert.is_false(inner.TouchEnabled)
+      card.OnTouchBegan:Fire("p1")
+      assert.are.equal(UiStyle.STYLE.PARCHMENT_INSET_COLOR.r, inner.Color.r)
+      card.OnTouchEnded:Fire("p1")
+      assert.are.equal(UiStyle.STYLE.PARCHMENT_BG_COLOR.r, inner.Color.r)
+      card.OnClicked:Fire("p1")
+    end
+
+    assert.are.equal(#UiStyle.STAT_META, #bought)
+    for idx, meta in ipairs(UiStyle.STAT_META) do
+      assert.are.equal(meta.goodsId, bought[idx])
+    end
+
+    hudView:Destroy()
+    env.byName.panel_stat_lv.OnClicked:Fire("p1")
+    assert.are.equal(#UiStyle.STAT_META, #bought)
+  end)
 end)

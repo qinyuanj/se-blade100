@@ -993,7 +993,7 @@ describe("blade100 client shop gray-out & Host CommodityService / DataStore wiri
     assert.is_false(hud.signals.respawnState:now().isPaused)
   end)
 
-  it("Host 接入 CommodityService.GoodsPurchaseCompleted、Blade100_Perm_v1 读写与 LoseClient/BindToClose 刷盘", function()
+  it("Host 接入 CommodityService.GoodsPurchaseCompleted、Blade100_Perm_v2 读写与 LoseClient/BindToClose 刷盘", function()
     local _, driver = HostTestEnv.create({
       permTable = {
         u1 = {
@@ -1006,11 +1006,22 @@ describe("blade100 client shop gray-out & Host CommodityService / DataStore wiri
 
     local started = driver.start_host()
     local p1 = driver.add_player("u1", "u1")
-    assert.are.same({ "Blade100_Perm_v1" }, driver.dataStoreNames)
+    assert.are.equal("Blade100_Perm_v2", Config.PERM_STORE_NAME)
+    assert.are.equal("Blade100_KillBoard_v2", Config.BOARD_STORE_NAMES.KILL)
+    assert.are.equal("Blade100_RespawnBoard_v2", Config.BOARD_STORE_NAMES.RESPAWN)
+    assert.are.same({ Config.PERM_STORE_NAME }, driver.dataStoreNames)
     local p2 = driver.add_player("u2", "u2")
     local r1 = started.runtime:get_player_snapshot("u1")
     assert.are.equal(2, r1.stats.bladeLevel)
     assert.are.equal(1, r1.permRespawnCharmCount)
+    local r2 = started.runtime:get_player_snapshot("u2")
+    assert.are.equal(1, r2.stats.bladeLevel)
+    assert.are.equal(Config.BASE_BLADE_DUR, r2.stats.bladeMaxDur)
+    assert.are.equal(Config.BASE_BLADE_COUNT, r2.stats.bladeCount)
+    assert.are.equal(Config.BASE_BLADE_SPEED_DEG, r2.stats.bladeSpeedDeg)
+    assert.are.equal(Config.BASE_BLADE_LENGTH, r2.stats.bladeLength)
+    assert.are.equal(Config.BASE_WALK_SPEED, r2.stats.walkSpeed)
+    assert.are.equal(Config.BASE_MAX_HEALTH, r2.stats.maxHealth)
 
     driver.fire_goods_purchase(Config.GOODS_ID.PERM_HP, 1, p1)
     driver.fire_goods_purchase(Config.GOODS_ID.PERM_SPD, 2, p2)
