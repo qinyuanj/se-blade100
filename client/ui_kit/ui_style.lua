@@ -58,6 +58,8 @@ local STYLE = {
   TXT_ON_DARK_COLOR     = make_color(36, 49, 71, 255),
   TXT_ON_ACCENT_COLOR   = make_color(248, 251, 255, 255),
   HP_FILL_COLOR         = make_color(70, 179, 74, 255),
+  HUD_HP_FILL_COLOR     = make_color(255, 255, 255, 255),
+  HUD_HP_GHOST_COLOR    = make_color(70, 179, 74, 225),
   HP_BG_COLOR           = make_color(207, 217, 232, 255),
   SHIELD_GOLD_COLOR     = make_color(246, 196, 49, 255),
   PROTECTED_CYAN_COLOR  = make_color(198, 236, 248, 255),
@@ -195,7 +197,6 @@ UiStyle.ASSET = {
 }
 
 UiStyle.COLOR = {
-  HP_GHOST         = { 255, 226, 168, 225 },
   HP_FLASH_DAMAGE  = { 235, 64, 54, 255 },
   HP_FLASH_HEAL    = { 62, 208, 108, 255 },
   HIT_VIGNETTE     = { 220, 32, 32, 255 },
