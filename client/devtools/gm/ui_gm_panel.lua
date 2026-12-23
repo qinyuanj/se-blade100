@@ -12,6 +12,8 @@ local UiGmPanel = {}
 UiGmPanel.__index = UiGmPanel
 
 local GM_ZORDER = 70
+local CLEAR_SAVE_CONFIRM_SECONDS = 3.0
+local CLEAR_SAVE_ACTION = "clear_perm_save"
 
 local TAB_LABELS = {
   self  = "自身",
@@ -62,6 +64,39 @@ local function dispatch_command(self, payload)
   end
   local ok, res = pcall(self.ctx.onCommand, payload)
   return ok and res ~= false
+end
+
+local function set_clear_confirm_pending(self, pending)
+  self._clearConfirmElapsed = nil
+  local handle = self.nodes and self.nodes.buttons and self.nodes.buttons.clear_perm_save
+  if not handle then
+    return
+  end
+  if pending == true then
+    self._clearConfirmElapsed = 0
+    handle.label.Text = "再点确认清档"
+    handle.setColor(STYLE.LEADER_RED_COLOR, STYLE.LEADER_RED_COLOR)
+  else
+    local defaultLabel = self._clearSaveDefaultLabel or "清空存档"
+    handle.label.Text = defaultLabel
+    handle.setColor(STYLE.REFORGE_CRIMSON_COLOR, STYLE.LEADER_RED_COLOR)
+  end
+end
+
+local function disarm_clear_confirm(self)
+  if self._clearConfirmElapsed ~= nil then
+    set_clear_confirm_pending(self, false)
+  end
+end
+
+local function handle_action_click(self, item)
+  if item.action ~= CLEAR_SAVE_ACTION or self._clearConfirmElapsed ~= nil then
+    disarm_clear_confirm(self)
+    dispatch_command(self, build_command_payload(item))
+    return
+  end
+
+  set_clear_confirm_pending(self, true)
 end
 
 local function compute_uniform_row_metrics(rowW, count, preferredGap)
@@ -246,6 +281,7 @@ local function build_ai_rows(self, world, parent, rowW, btnH, rowH, colGap, api,
       onClick      = function()
         self._aiTarget = value
         refresh_ai_target_buttons(self)
+        disarm_clear_confirm(self)
         dispatch_command(self, {
           action = "ai_set_target",
           count  = value,
@@ -336,6 +372,9 @@ function UiGmPanel.new()
   self._lastHudStats = nil
   self._lastAck = nil
   self._aiTarget = Config.AI_DEFAULT_TARGET_POPULATION or 30
+  self._clearConfirmElapsed = nil
+  self._clearLastStepNow = nil
+  self._clearSaveDefaultLabel = nil
   return self
 end
 
@@ -597,6 +636,9 @@ function UiGmPanel:Init(ctx)
     if bucket then
       bucket[#bucket + 1] = item
     end
+    if item.action == CLEAR_SAVE_ACTION then
+      self._clearSaveDefaultLabel = item.label
+    end
   end
 
   for _, tabKey in ipairs(tabOrder) do
@@ -666,7 +708,7 @@ function UiGmPanel:Init(ctx)
             touchEnabled = true,
             swallowTouch = true,
             onClick      = function()
-              dispatch_command(self, build_command_payload(item))
+              handle_action_click(self, item)
             end,
           }, api)
           append_conns(self.conns, actBtn.conns)
@@ -786,6 +828,8 @@ function UiGmPanel:ApplyLayout(layoutOrSw, sh)
 end
 
 function UiGmPanel:Destroy()
+  self._clearConfirmElapsed = nil
+  self._clearLastStepNow = nil
   if self.conns then
     disconnect_all(self.conns)
   end
@@ -812,6 +856,7 @@ function UiGmPanel:SetExpanded(expanded)
   local nextExpanded = (expanded == true)
   self._expanded = nextExpanded
   if not self.initialized or not self.nodes then
+    disarm_clear_confirm(self)
     return
   end
   if self.cache.expanded ~= nextExpanded then
@@ -822,6 +867,9 @@ function UiGmPanel:SetExpanded(expanded)
     if self.nodes.panel_gmDrawer then
       self.nodes.panel_gmDrawer.Visible = nextExpanded
     end
+  end
+  if not nextExpanded then
+    disarm_clear_confirm(self)
   end
 end
 
@@ -839,8 +887,31 @@ function UiGmPanel:SelectTab(tabKey)
     return false
   end
   self._activeTab = tabKey
+  disarm_clear_confirm(self)
   refresh_tabs_and_lists(self)
   return true
+end
+
+function UiGmPanel:Step(now, dt)
+  local delta = 0
+  if type(now) == "number" then
+    if type(self._clearLastStepNow) == "number" and now > self._clearLastStepNow then
+      delta = now - self._clearLastStepNow
+    end
+    self._clearLastStepNow = now
+  else
+    self._clearLastStepNow = nil
+    if type(dt) == "number" and dt > 0 then
+      delta = dt
+    end
+  end
+  if self._clearConfirmElapsed == nil then
+    return
+  end
+  self._clearConfirmElapsed = self._clearConfirmElapsed + delta
+  if self._clearConfirmElapsed >= CLEAR_SAVE_CONFIRM_SECONDS then
+    disarm_clear_confirm(self)
+  end
 end
 
 function UiGmPanel:GetActiveTab()

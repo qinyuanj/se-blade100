@@ -416,6 +416,9 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     end,
     step_hud_view = function(now, dt)
       safe_view_call("HudView", hudView.Step, hudView, now, dt)
+      if gmView then
+        safe_view_call("GmPanel", gmView.Step, gmView, now, dt)
+      end
     end,
     update_leader_arrow = function(spec)
       safe_view_call("HudView", hudView.UpdateLeaderArrow, hudView, spec)

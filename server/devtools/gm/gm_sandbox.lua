@@ -27,7 +27,7 @@ local GM_ANY_STATE_ACTIONS = {
   add_kill = true,
   ai_set_target = true,
   ai_clear_bots = true,
-  reset_perm_stats = true,
+  clear_perm_save = true,
 }
 
 function GmSandbox.new(ports)
@@ -404,8 +404,8 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.protectedEnd = 0.0
     recompute_stats(false, false)
     return { ok = true }
-  elseif action == "reset_perm_stats" then
-    local resetRes = ports.reset_perm_stats(player)
+  elseif action == "clear_perm_save" then
+    local resetRes = ports.clear_perm_save(player)
     if not resetRes.resetOk then
       return { ok = false, reason = resetRes.reason }
     end
