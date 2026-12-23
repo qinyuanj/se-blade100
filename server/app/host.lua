@@ -959,11 +959,90 @@ local function create_host_internal(rawEnv)
     end
   end
 
+  local DROP_POOL_REUSE_RADIUS_SQ = 20.0 * 20.0
+  local dropPoolSeq = 0
+
+  local function destroy_drop_unit(target)
+    dropSyncCache[target] = nil
+    if target.Destroy then
+      target:Destroy()
+    end
+    local probe = SettlementProbe.active
+    if probe then
+      probe.renderDestroyed = probe.renderDestroyed + 1
+    end
+  end
+
+  local function evict_oldest_pooled_drop()
+    local oldestPool = nil
+    local oldestSeq = nil
+    for _, pool in pairs(dropRenderPools) do
+      local head = pool[1]
+      if head ~= nil then
+        local cache = dropSyncCache[head]
+        local seq = (cache and cache.poolSeq) or 0
+        if oldestSeq == nil or seq < oldestSeq then
+          oldestSeq = seq
+          oldestPool = pool
+        end
+      end
+    end
+    if not oldestPool then
+      return false
+    end
+    local evictedUnit = table.remove(oldestPool, 1)
+    pooledDropCount = pooledDropCount - 1
+    destroy_drop_unit(evictedUnit)
+    return true
+  end
+
+  local function take_nearby_pooled_drop(visualKey, posX, posZ)
+    local pool = dropRenderPools[visualKey]
+    if not pool or #pool == 0 then
+      return nil
+    end
+    local now = (World and World.GetServerTime) and World:GetServerTime() or 0.0
+    local bestIdx = nil
+    local bestSettled = false
+    local bestDistSq = nil
+    for idx = 1, #pool do
+      local candidate = pool[idx]
+      local cache = dropSyncCache[candidate]
+      local homeX = (cache and cache.homeX) or posX
+      local homeZ = (cache and cache.homeZ) or posZ
+      local lastX = (cache and cache.lastX) or homeX
+      local lastZ = (cache and cache.lastZ) or homeZ
+      local dhx, dhz = posX - homeX, posZ - homeZ
+      local dlx, dlz = posX - lastX, posZ - lastZ
+      local homeDistSq = dhx * dhx + dhz * dhz
+      local lastDistSq = dlx * dlx + dlz * dlz
+      if homeDistSq <= DROP_POOL_REUSE_RADIUS_SQ and lastDistSq <= DROP_POOL_REUSE_RADIUS_SQ then
+        local settled = not cache or cache.retiredAt == nil or cache.retiredAt < now
+        if bestIdx == nil
+          or (settled and not bestSettled)
+          or (settled == bestSettled and lastDistSq < bestDistSq)
+        then
+          bestIdx = idx
+          bestSettled = settled
+          bestDistSq = lastDistSq
+        end
+      end
+    end
+    if not bestIdx then
+      return nil
+    end
+    local picked = table.remove(pool, bestIdx)
+    pooledDropCount = pooledDropCount - 1
+    return picked
+  end
+
   function world.upsert_world_drop(drop)
     if not World or not World.CreateUnit or not drop then
       return
     end
     local id = drop.id
+    local dx = drop.x or 0.0
+    local dz = drop.z or 0.0
     local visual = Protocol.loot_drop_visual_spec(drop.rewardKind, drop.rewardId)
     local renderY = (drop.y or 0.0) + (visual.offsetY or 0.0)
     local unit = trackedWorldDrops[id]
@@ -972,18 +1051,15 @@ local function create_host_internal(rawEnv)
     local visualKey = tostring(visual.meshId or "") .. "|" .. tostring(visual.skinId or "") .. "|"
       .. tostring(visual.scale) .. "|" .. tostring(visual.glow == true)
     dropVisualKeys[id] = visualKey
-    local anchor = e.Vector3.New(drop.x, renderY, drop.z)
+    local anchor = e.Vector3.New(dx, renderY, dz)
     if not unit then
-      local pool = dropRenderPools[visualKey]
-      if pool and #pool > 0 then
-        unit = table.remove(pool)
-        pooledDropCount = pooledDropCount - 1
-        unit.Position = anchor
-        if unit.PivotTo then
-          local restoredCf = build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
-          if restoredCf then
-            unit:PivotTo(restoredCf)
-          end
+      unit = take_nearby_pooled_drop(visualKey, dx, dz)
+      if unit then
+        local restoredCf = unit.PivotTo and build_drop_initial_cframe(dx, renderY, dz, visual) or nil
+        if restoredCf then
+          unit:PivotTo(restoredCf)
+        else
+          unit.Position = anchor
         end
       else
         local props = {
@@ -1002,7 +1078,7 @@ local function create_host_internal(rawEnv)
         local probe = SettlementProbe.active
         if unit and probe then probe.renderCreated = probe.renderCreated + 1 end
         if unit and hasPoseOffset and unit.PivotTo then
-          local initCf = build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
+          local initCf = build_drop_initial_cframe(dx, renderY, dz, visual)
           if initCf then
             unit:PivotTo(initCf)
           end
@@ -1010,8 +1086,8 @@ local function create_host_internal(rawEnv)
       end
       trackedWorldDrops[id] = unit
     elseif unit.PivotTo and e.CFrame then
-      local nextCf = hasPoseOffset and build_drop_initial_cframe(drop.x, renderY, drop.z, visual)
-        or e.CFrame.New(drop.x, renderY, drop.z)
+      local nextCf = hasPoseOffset and build_drop_initial_cframe(dx, renderY, dz, visual)
+        or e.CFrame.New(dx, renderY, dz)
       unit:PivotTo(nextCf)
     end
     if unit then
@@ -1020,6 +1096,13 @@ local function create_host_internal(rawEnv)
         cache = {}
         dropSyncCache[unit] = cache
       end
+      if cache.homeX == nil then
+        cache.homeX = dx
+        cache.homeZ = dz
+      end
+      cache.lastX = dx
+      cache.lastZ = dz
+      cache.retiredAt = nil
       local A = Config.ATTRS
       if cache[A.DROP_KIND] ~= drop.rewardKind or cache[A.DROP_REWARD_ID] ~= drop.rewardId then
         apply_unit_colors(unit, visual)
@@ -1049,13 +1132,25 @@ local function create_host_internal(rawEnv)
       unit.ModelVisible = false
       local key = dropVisualKeys[id]
       dropVisualKeys[id] = nil
-      if pooledDropCount >= Config.MAX_WORLD_DROPS then
-        dropSyncCache[unit] = nil
-        unit:Destroy()
-        local probe = SettlementProbe.active
-        if probe then probe.renderDestroyed = probe.renderDestroyed + 1 end
+      local maxPool = Config.MAX_WORLD_DROPS or 0
+      if maxPool <= 0 or key == nil then
+        destroy_drop_unit(unit)
         return
       end
+      while pooledDropCount >= maxPool do
+        if not evict_oldest_pooled_drop() then
+          destroy_drop_unit(unit)
+          return
+        end
+      end
+      local cache = dropSyncCache[unit]
+      if not cache then
+        cache = {}
+        dropSyncCache[unit] = cache
+      end
+      dropPoolSeq = dropPoolSeq + 1
+      cache.poolSeq = dropPoolSeq
+      cache.retiredAt = (World and World.GetServerTime) and World:GetServerTime() or 0.0
       local pool = dropRenderPools[key]
       if not pool then
         pool = {}
