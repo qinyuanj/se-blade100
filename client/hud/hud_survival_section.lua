@@ -14,6 +14,11 @@ local REFORGE_DURATION = Config.REFORGE_DURATION or 2.0
 local MAX_INVULNERABLE_DURATION = Config.MAX_INVULNERABLE_DURATION or 15.0
 local BASE_MAX_HEALTH = Config.BASE_MAX_HEALTH or 500
 local INIT_HP_TEXT = string.format("HP %d/%d", BASE_MAX_HEALTH, BASE_MAX_HEALTH)
+local INIT_TOP_SUMMARY_TEXT = string.format(
+  "Lv.%d (%d攻/耐) · 击杀 0",
+  Config.BASE_LEVEL or 0,
+  Config.BASE_BLADE_DUR or 10
+)
 local INIT_REFORGE_TEXT = string.format("%.1fs", REFORGE_DURATION)
 
 local floor = math.floor
@@ -371,7 +376,7 @@ function HudSurvivalSection:init(opts)
   local labelTopSummary = UiStyle.CreateLabel(world, {
     parent       = panelTopInner,
     name         = "label_topSummary",
-    text         = "Lv.1 (10攻/耐) · 击杀 0",
+    text         = INIT_TOP_SUMMARY_TEXT,
     x            = topInnerW * 0.5 - 46 * scale,
     y            = 20 * scale,
     w            = topInnerW - 116 * scale,
@@ -436,7 +441,7 @@ function HudSurvivalSection:init(opts)
   self.cache.hpText = INIT_HP_TEXT
   self.cache.shieldBarVisible = false
   self.cache.shieldBarPercent = 0
-  self.cache.topSummaryText = "Lv.1 (10攻/耐) · 击杀 0"
+  self.cache.topSummaryText = INIT_TOP_SUMMARY_TEXT
   self.cache.leaderBadgeVisible = false
 
   local bm = compute_metrics(layout)
@@ -786,7 +791,7 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     set_percent(cache, "shieldBarPercent", nodes.bar_shieldOverlay, invulPct)
   end
 
-  local bladeLevel = to_int(hudStats.bladeLevel, 1)
+  local bladeLevel = to_int(hudStats.bladeLevel, Config.BASE_LEVEL or 0)
   local bladeMaxDur = to_int(hudStats.bladeMaxDur, 10)
   local killCount = to_int(hudStats.killCount, 0)
   if cache._sumLv ~= bladeLevel or cache._sumDur ~= bladeMaxDur or cache._sumKill ~= killCount then

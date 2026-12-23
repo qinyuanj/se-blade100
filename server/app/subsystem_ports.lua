@@ -134,6 +134,12 @@ function SubsystemPorts.build_gm_ports(ctx)
     send_hud = function(player, now)
       SyncBroadcast.send_hud(ctx, player, now)
     end,
+    send_respawn_state = function(player, now)
+      SyncBroadcast.send_respawn_state(ctx, player, now)
+    end,
+    reset_perm_stats = function(player)
+      return ctx.economy:reset_player_perm(player, ctx._storage)
+    end,
     send_ui = function(uid, payload)
       if net.send_ui then
         return net.send_ui(uid, payload)

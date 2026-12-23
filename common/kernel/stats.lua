@@ -50,9 +50,13 @@ function Stats.blade_max_dur(level)
   return Config.BASE_BLADE_DUR + Config.STEP_BLADE_DUR * (clampedLv - Config.BASE_LEVEL)
 end
 
-function Stats.compute_walk_speed(permStats, runStats, isSlowed, isSpeedBoosted)
+local function compute_move_steps(permStats, runStats)
   local moveBonus = ((permStats and permStats.move) or 0) + ((runStats and runStats.move) or 0)
-  local moveSteps = Stats.clamp(moveBonus, 0, Config.MAX_MOVE_STEPS)
+  return Stats.clamp(moveBonus, 0, Config.MAX_MOVE_STEPS)
+end
+
+function Stats.compute_walk_speed(permStats, runStats, isSlowed, isSpeedBoosted)
+  local moveSteps = compute_move_steps(permStats, runStats)
   local walkPct = Stats.clamp(moveSteps * Config.STEP_WALK_SPEED_PCT, 0, Config.MAX_WALK_SPEED_BONUS)
   local speed = Config.BASE_WALK_SPEED * (1.0 + walkPct)
   if isSpeedBoosted == true then
@@ -106,6 +110,7 @@ function Stats.compute(permStats, runStats, isSlowed, isRedName, isSpeedBoosted)
   )
 
   local walkSpeed = Stats.compute_walk_speed(perm, run, isSlowed, isSpeedBoosted)
+  local moveSteps = compute_move_steps(perm, run)
 
   local hpSteps = Stats.clamp(hpBonus, 0, Config.MAX_HP_STEPS)
   local maxHealth = Stats.clamp(
@@ -122,6 +127,7 @@ function Stats.compute(permStats, runStats, isSlowed, isRedName, isSpeedBoosted)
     bladeSpeedRad = math.rad(bladeSpeedDeg),
     bladeLength = bladeLength,
     walkSpeed = walkSpeed,
+    moveSteps = moveSteps,
     maxHealth = maxHealth,
     bodyRadius = Config.BODY_RADIUS * (isRedName == true and Config.RED_NAME_SCALE or 1.0),
   }

@@ -340,7 +340,7 @@ describe("QA #3B 防同点速刷冰块回归（Plan B_opt）", function()
 end)
 
 describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
-  it("永久强化 6 项均支持连买 19 次达 Lv.20，第 20 次才报 perm_stat_capped；减时卡上限保持 12", function()
+  it("永久强化 6 项均支持连买 20 次达 Lv.20，第 21 次才报 perm_stat_capped；减时卡上限保持 12", function()
     local eco = Economy.new()
     local player = {
       userId = "shopper_1_2",
@@ -366,20 +366,20 @@ describe("QA #2 & #5 服务端 1.2 全链路改版回归", function()
       { id = Config.GOODS_ID.PERM_HP, key = "hp" },
     }
     for _, g in ipairs(permGoods) do
-      for step = 1, 19 do
+      for step = 1, 20 do
         local res = eco:process_purchase(player, player.userId, g.id, 1, g.key .. "_" .. step, step)
         assert.is_true(res.ok, g.key .. " step " .. step .. " should succeed")
         assert.are.equal(step, res.newValue)
       end
-      local over = eco:process_purchase(player, player.userId, g.id, 1, g.key .. "_20", 20)
+      local over = eco:process_purchase(player, player.userId, g.id, 1, g.key .. "_21", 21)
       assert.is_false(over.ok)
       assert.are.equal("perm_stat_capped", over.reason)
     end
     assert.are.equal(20, player.stats.bladeLevel)
-    assert.are.equal(21, player.stats.bladeCount)
+    assert.are.equal(22, player.stats.bladeCount)
     assert.are.equal(360, player.stats.bladeSpeedDeg)
     assert.are.equal(12.0, player.stats.bladeLength)
-    assert.are.equal(2400, player.stats.maxHealth)
+    assert.are.equal(2500, player.stats.maxHealth)
 
     for step = 1, 12 do
       local res = eco:process_purchase(player, player.userId, Config.GOODS_ID.RESPAWN_CHARM, 1, "charm_" .. step, 30 + step)

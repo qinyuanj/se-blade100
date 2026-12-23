@@ -923,15 +923,17 @@ describe("稀有冰块受击半径对齐（1.50m）与权威破冰行为", funct
       rt:on_player_join("p_ring", "RingTester")
       local p = rt:get_player_snapshot("p_ring")
       assert.is_near(0.60, p.stats.bodyRadius, 1e-9)
-      assert.is_near(2.50, p.stats.bladeLength, 1e-9)
+      assert.is_near(Config.BASE_BLADE_LENGTH, p.stats.bladeLength, 1e-9)
 
       host:set_player_position("p_ring", 0.0, Config.SPAWN_DEFAULT_Y, -45.0)
-      local ice = rt.arena:spawn_gm_ice(iceKind, 4.45, Config.SPAWN_DEFAULT_Y, -45.0, host.ports.clock.rand, 0.0)
+      local outerReach = p.stats.bodyRadius + p.stats.bladeLength
+      local probeDist = outerReach + (Config.ICE_BLOCK_RADIUS + Config.ICE_RARE_BLOCK_RADIUS) * 0.5
+      local ice = rt.arena:spawn_gm_ice(iceKind, probeDist, Config.SPAWN_DEFAULT_Y, -45.0, host.ports.clock.rand, 0.0)
       local iceId = ice.id
       local initialHp = ice.hp
 
       local dt = Config.FIXED_DT
-      for _ = 1, 300 do
+      for _ = 1, 600 do
         host:advance(dt)
         rt:on_step(dt)
       end
@@ -958,18 +960,18 @@ describe("稀有冰块受击半径对齐（1.50m）与权威破冰行为", funct
     assert.are.equal(normalRes.initialHp, normalRes.remainingBlock.hp)
   end)
 
-  it("Runtime 顶层接缝：初始刀长（2.5m）紧贴稀有冰块正平边与四角外缘绕行挥刀稳定受击并破冰", function()
+  it("Runtime 顶层接缝：初始刀长（2.0m）紧贴稀有冰块正平边与四角外缘绕行挥刀稳定受击并破冰", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 13102 })
     local rt = Runtime.new(host.ports, { aiEnabled = false })
     rt:on_player_join("p_orbit_rare", "RareEdgeTester")
     local p = rt:get_player_snapshot("p_orbit_rare")
-    assert.is_near(2.50, p.stats.bladeLength, 1e-9)
+    assert.is_near(2.0, p.stats.bladeLength, 1e-9)
 
     local iceX, iceZ = 0.0, -45.0
     local ice = rt.arena:spawn_gm_ice(Config.ICE_KIND.RARE, iceX, Config.SPAWN_DEFAULT_Y, iceZ, host.ports.clock.rand, 0.0)
     local iceId = ice.id
 
-    local cornerOffset = 1.40 + 0.60 / math.sqrt(2.0)
+    local cornerOffset = 1.47
     local waypoints = {
       { name = "east_flat", x = iceX + 2.00, z = iceZ },
       { name = "ne_corner", x = iceX + cornerOffset, z = iceZ - cornerOffset },
@@ -1014,13 +1016,13 @@ describe("稀有冰块受击半径对齐（1.50m）与权威破冰行为", funct
     local cases = {
       {
         name = "x_grid_boundary",
-        iceX = 15.55, iceZ = -45.0,
-        playerX = 20.05, playerZ = -45.0,
+        iceX = 20.05, iceZ = -45.0,
+        playerX = 16.10, playerZ = -45.0,
       },
       {
         name = "z_grid_boundary",
-        iceX = 0.0, iceZ = -44.45,
-        playerX = 0.0, playerZ = -39.95,
+        iceX = 0.0, iceZ = -39.95,
+        playerX = 0.0, playerZ = -43.90,
       },
     }
 

@@ -256,6 +256,16 @@ function HostTestEnv.create(opts)
     RunService = runService,
     PhysicsService = physicsService,
     CommodityService = commodityService,
+    Task = {
+      Spawn = function(_, fn)
+        local co = coroutine.create(fn)
+        local ok, err = coroutine.resume(co)
+        if not ok then
+          error(err)
+        end
+        return co
+      end,
+    },
   }
 
   local permTable = opts.permTable or {}

@@ -6,19 +6,19 @@ local BladeRenderer = require("client.world_fx.api").BladeRenderer
 local MemoryWorldFxAdapter = require("tests.support.memory_world_fx_adapter")
 
 describe("blade100 stats (R-001)", function()
-  it("无加成时产出规格规定的 1.2 初始属性", function()
+  it("无加成时产出 Lv.0 六项初始基础属性", function()
     local Config = require("common.kernel.api").Config
     local s = stats.compute(nil, nil, false)
-    assert.are.equal(1, s.bladeLevel)
+    assert.are.equal(0, s.bladeLevel)
     assert.are.equal(10, s.bladeMaxDur)
     assert.are.equal(2, s.bladeCount)
-    assert.are.equal(75, s.bladeSpeedDeg)
-    assert.are.equal(2.5, s.bladeLength)
+    assert.are.equal(60, s.bladeSpeedDeg)
+    assert.are.equal(2.0, s.bladeLength)
     assert.are.equal(6.0, s.walkSpeed)
     assert.are.equal(500, s.maxHealth)
     assert.are.equal(0.6, s.bodyRadius)
 
-    assert.are.equal(19, Config.MAX_PERM_STEPS)
+    assert.are.equal(20, Config.MAX_PERM_STEPS)
     assert.are.equal(2.0, Config.REFORGE_DURATION)
     assert.is_nil(Config.STEP_MAX_HEALTH_PCT)
     assert.is_nil(Config.MAX_HEALTH_BONUS)
@@ -26,31 +26,31 @@ describe("blade100 stats (R-001)", function()
     assert.is_nil(Config.UPGRADE_TYPE.HEAL_ALL)
   end)
 
-  it("单刀耐久按每级线性 +10 成长并在 Lv20 封顶 200", function()
-    for lv = 1, 20 do
-      assert.are.equal(10 + 10 * (lv - 1), stats.blade_max_dur(lv))
+  it("单刀耐久初始 10 并按每步 +10 成长至 Lv.20 的 210", function()
+    for lv = 0, 20 do
+      assert.are.equal(10 + 10 * lv, stats.blade_max_dur(lv))
     end
-    assert.are.equal(10, stats.blade_max_dur(1))
-    assert.are.equal(20, stats.blade_max_dur(2))
-    assert.are.equal(100, stats.blade_max_dur(10))
-    assert.are.equal(200, stats.blade_max_dur(20))
-    assert.are.equal(200, stats.blade_max_dur(25))
+    assert.are.equal(10, stats.blade_max_dur(0))
+    assert.are.equal(20, stats.blade_max_dur(1))
+    assert.are.equal(110, stats.blade_max_dur(10))
+    assert.are.equal(210, stats.blade_max_dur(20))
+    assert.are.equal(210, stats.blade_max_dur(25))
   end)
 
-  it("所有成长属性均遵守统一 v1.2 硬上限、固定加法生命与 2*rOut < GRID_CELL_SIZE 网格边界", function()
+  it("六项属性均遵守 20 步 Lv.20 硬上限、固定加法生命与 2*rOut < GRID_CELL_SIZE 网格边界", function()
     local Config = require("common.kernel.api").Config
     local s = stats.compute(
-      { lv = 19, cnt = 19, spd = 19, len = 19, move = 19, hp = 19 },
+      { lv = 20, cnt = 20, spd = 20, len = 20, move = 20, hp = 20 },
       { lv = 20, cnt = 20, spd = 20, len = 20, move = 20, hp = 20 },
       false
     )
     assert.are.equal(20, s.bladeLevel)
-    assert.are.equal(200, s.bladeMaxDur)
-    assert.are.equal(21, s.bladeCount)
+    assert.are.equal(210, s.bladeMaxDur)
+    assert.are.equal(22, s.bladeCount)
     assert.are.equal(360, s.bladeSpeedDeg)
     assert.are.equal(12.0, s.bladeLength)
-    assert.is_near(17.4, s.walkSpeed, 1e-9)
-    assert.are.equal(2400, s.maxHealth)
+    assert.is_near(18.0, s.walkSpeed, 1e-9)
+    assert.are.equal(2500, s.maxHealth)
 
     local prevHp = 0
     for step = 0, Config.MAX_HP_STEPS do
@@ -61,16 +61,17 @@ describe("blade100 stats (R-001)", function()
     end
     assert.are.equal(2300, stats.compute(nil, { hp = 18 }, false).maxHealth)
     assert.are.equal(2400, stats.compute(nil, { hp = 19 }, false).maxHealth)
-    assert.are.equal(2400, stats.compute(nil, { hp = 25 }, false).maxHealth)
+    assert.are.equal(2500, stats.compute(nil, { hp = 20 }, false).maxHealth)
+    assert.are.equal(2500, stats.compute(nil, { hp = 25 }, false).maxHealth)
 
     assert.is_near(12.0, stats.compute_walk_speed(nil, nil, false, true), 1e-9)
     assert.is_near(6.0, stats.compute_walk_speed(nil, nil, true, true), 1e-9)
     assert.is_near(24.0, stats.compute_walk_speed(nil, { move = 10 }, false, true), 1e-9)
     assert.is_near(24.0, stats.compute_walk_speed(nil, { move = 19 }, false, true), 1e-9)
-    assert.is_near(17.4, stats.compute_walk_speed(nil, { move = 19 }, true, true), 1e-9)
+    assert.is_near(18.0, stats.compute_walk_speed(nil, { move = 20 }, true, true), 1e-9)
 
     local sRed = stats.compute(
-      { lv = 19, cnt = 19, spd = 19, len = 19, move = 19, hp = 19 },
+      { lv = 20, cnt = 20, spd = 20, len = 20, move = 20, hp = 20 },
       { lv = 20, cnt = 20, spd = 20, len = 20, move = 20, hp = 20 },
       false,
       true
@@ -451,7 +452,7 @@ describe("blade100 geometry & protocol (R-010, R-011, R-012)", function()
     assert.is_true(okSpeedBoost)
     assert.is_true(okInvShield)
     for _, k in ipairs(Stats.PERM_KEYS) do
-      assert.are.equal(19, GmProtocol.MAX_TOTAL_STEPS[k])
+      assert.are.equal(20, GmProtocol.MAX_TOTAL_STEPS[k])
     end
 
     local ev = protocol.build_fx_event(protocol.FX_EVENT_TYPE.LEADER_BOUNTY, {

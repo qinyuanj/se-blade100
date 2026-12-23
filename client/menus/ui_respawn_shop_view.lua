@@ -45,17 +45,17 @@ local function format_wait_seconds(seconds)
   return string.format("%.1f", tenths / 10)
 end
 
-local BASE_LEVEL = Config.BASE_LEVEL or 1
+local BASE_LEVEL = Config.BASE_LEVEL or 0
 local MAX_LEVEL = Config.MAX_LEVEL or 20
 local MAX_ATK_DISPLAY = to_int(Stats.blade_max_dur(MAX_LEVEL))
 local MAX_CNT_DISPLAY = to_int(Config.MAX_BLADE_COUNT)
 local MAX_SPD_DISPLAY = to_int(Config.MAX_BLADE_SPEED_DEG)
 local STEP_MOVE_PCT_DISPLAY = to_int((Config.STEP_WALK_SPEED_PCT or 0.10) * 100)
 local BASE_MOVE_PCT_DISPLAY = 100
-local MAX_MOVE_PCT_DISPLAY = BASE_MOVE_PCT_DISPLAY + to_int(Config.MAX_MOVE_STEPS or 19) * STEP_MOVE_PCT_DISPLAY
+local MAX_MOVE_PCT_DISPLAY = BASE_MOVE_PCT_DISPLAY + to_int(Config.MAX_MOVE_STEPS or 20) * STEP_MOVE_PCT_DISPLAY
 local STEP_HP_DISPLAY = to_int(Config.STEP_MAX_HEALTH or 100)
 local MAX_HP_DISPLAY = to_int(
-  Config.MAX_HEALTH_CAP or (Config.BASE_MAX_HEALTH + (Config.MAX_HP_STEPS or 19) * STEP_HP_DISPLAY)
+  Config.MAX_HEALTH_CAP or (Config.BASE_MAX_HEALTH + (Config.MAX_HP_STEPS or 20) * STEP_HP_DISPLAY)
 )
 
 local function resolve_stat_level_from_step(step)
@@ -1422,7 +1422,7 @@ function UiRespawnShopView:UpdateRespawn(respawnState, hudStats)
   )
 
   local killCnt = to_int(hud.killCount)
-  local bladeLv = math.max(1, to_int(preDeathStats.bladeLevel or hud.bladeLevel or Config.BASE_LEVEL))
+  local bladeLv = math.max(BASE_LEVEL, to_int(preDeathStats.bladeLevel or hud.bladeLevel or BASE_LEVEL))
   local bladeCnt = math.max(0, to_int(preDeathStats.bladeCount or hud.bladeCount or Config.BASE_BLADE_COUNT))
   local summaryText = string.format("本局战绩：%d 击杀 · Lv.%d · %d 把刀", killCnt, bladeLv, bladeCnt)
   set_dirty(cache, "summaryText", summaryText, nodes.summaryLabel, "Text")

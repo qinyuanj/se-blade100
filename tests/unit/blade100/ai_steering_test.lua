@@ -338,7 +338,7 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
         isRedName = targetIsRedName,
       })
       local botSnap = make_snap(bot, 0.0, 0.0)
-      local targetSnap = make_snap(target, 2.9, 0.0)
+      local targetSnap = make_snap(target, 2.4, 0.0)
       targetSnap.rOut = nil
       assert.is_near(targetIsRedName and 0.9 or 0.6, targetSnap.bodyRadius, 1e-9)
       local world = make_world({ snaps = { botSnap, targetSnap } })
@@ -543,8 +543,24 @@ describe("ArenaBotBrain 12-direction context steering (observable via decide)", 
     assert.is_true(rareRes.totalTravel >= 5.0, "AI 蛋仔破冰期间应保持顺畅环绕位移而非贴脸卡死，travel=" .. tostring(rareRes.totalTravel))
     assert.is_true(rareRes.minDist >= (Config.BODY_RADIUS + Config.ICE_RARE_BLOCK_RADIUS),
       "AI 蛋仔自身转向应保持在稀有冰块 1.50m 受击外缘之外不贴脸挤压，minDist=" .. tostring(rareRes.minDist))
-    assert.is_true(rareRes.minDist > normalRes.minDist,
-      "稀有冰块破冰最小身位应大于普通冰块，rare=" .. tostring(rareRes.minDist) .. " normal=" .. tostring(normalRes.minDist))
+    local function farm_move_x_at(d, kind)
+      local b = make_player({ userId = "__bot_farm_probe", health = Config.BASE_MAX_HEALTH })
+      local bSnap = make_snap(b, 0.0, 0.0)
+      local world = make_world({
+        snaps = { bSnap },
+        iceBlocks = {
+          { id = "probe_ice", kind = kind, x = d, y = Config.SPAWN_DEFAULT_Y, z = 0.0, radius = Config.ice_block_radius(kind), hp = 80, maxHp = 80 },
+        },
+      })
+      local st = ArenaBotBrain.create_state(b.userId, "elite", "farmer", Rng.new(9091))
+      local out = ArenaBotBrain.decide(bSnap, st, world, 10.0, 0, Rng.new(9091))
+      assert.are.equal(INTENT.FARM_ICE, out.intent)
+      return out.moveX
+    end
+    assert.is_true(farm_move_x_at(2.0, Config.ICE_KIND.NORMAL) > 0,
+      "普通冰块 d=2.0 高于 dNear 时应继续靠近")
+    assert.is_true(farm_move_x_at(2.0, Config.ICE_KIND.RARE) < 0,
+      "稀有冰块 d=2.0 低于更大 dNear 时应主动退开保持身位")
   end)
 
   it("高台真实接地 sy≈3.59 位于底层承重墩外缘正前方时无虚拟推斥，AI 蛋仔沿期望方向直线前进 (#130)", function()

@@ -1,5 +1,6 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
+local Stats = require("common.kernel.api").Stats
 
 local CombatTestHelpers = {}
 
@@ -197,14 +198,14 @@ function CombatTestHelpers.damage_player_to(host, rt, targetId, targetHp, opts)
       CombatTestHelpers.park_other_players(host, rt, nil)
       host:tick_frames(rt, 1, Config.FIXED_DT)
     else
-      local wantDmg = math.min(200, math.floor(need / 10) * 10)
+      local wantDmg = math.min(Stats.blade_max_dur(Config.MAX_LEVEL), math.floor(need / 10) * 10)
       assert(wantDmg >= 10, "damage_player_to requires delta to be a multiple of 10, got need=" .. tostring(need))
       local helperSnap = rt:get_player_snapshot(helperId)
-      local wantLv = math.floor(wantDmg / 10)
+      local wantLv = math.floor((wantDmg - Config.BASE_BLADE_DUR) / Config.STEP_BLADE_DUR + 0.5)
       if helperSnap.stats.bladeLevel ~= wantLv then
         CombatTestHelpers.gm_reset_stats(rt, helperId)
-        if wantLv > 1 then
-          CombatTestHelpers.gm_upgrade(rt, helperId, "lv", wantLv - 1)
+        if wantLv > Config.BASE_LEVEL then
+          CombatTestHelpers.gm_upgrade(rt, helperId, "lv", wantLv - Config.BASE_LEVEL)
         end
         if rt:get_player_snapshot(helperId).stats.bladeSpeedDeg == snap.stats.bladeSpeedDeg then
           CombatTestHelpers.gm_upgrade(rt, helperId, "spd", 1)

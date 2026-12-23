@@ -202,7 +202,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     local GmProtocol = require("common.protocol.api").GmProtocol
 
     assert.are.same({ "self", "items", "range" }, GmProtocol.TAB_ORDER)
-    assert.are.same({ lv = 19, cnt = 19, spd = 19, len = 19, move = 19, hp = 19 }, GmProtocol.MAX_TOTAL_STEPS)
+    assert.are.same({ lv = 20, cnt = 20, spd = 20, len = 20, move = 20, hp = 20 }, GmProtocol.MAX_TOTAL_STEPS)
 
     local seenIds = {}
     local seenActions = {}
@@ -234,7 +234,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
       assert.are.equal(item.action, norm.action)
     end
 
-    assert.are.equal(12, tabCounts.self)
+    assert.are.equal(13, tabCounts.self)
     assert.are.equal(7, tabCounts.items)
     assert.are.equal(7, tabCounts.range)
 
@@ -252,6 +252,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
 
     local expectedActions = {
       "upgrade_stat", "max_all_stats", "reset_stats",
+      "reset_perm_stats",
       "apply_shield", "break_all_blades", "kill_self", "add_kill",
       "give_held_item", "spawn_ice",
       "spawn_dummy", "dummy_action", "clear_dummies", "ai_clear_bots", "reset_sandbox",
@@ -388,7 +389,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户�
     end
 
     local p1 = rt:get_player_snapshot("p1")
-    assert.are.equal(1, p1.stats.bladeLevel)
+    assert.are.equal(Config.BASE_LEVEL, p1.stats.bladeLevel)
     assert.are.equal(0, p1.runStats.lv)
     assert.are.equal(Config.PLAYER_STATE.ALIVE, p1.state)
     assert.are.equal(0, p1.killCount)
@@ -409,9 +410,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户�
     assert.are.equal("missing_player", missingRes.reason)
   end)
 
-  it("Host 发布默认关闭 Blade100_GM；显式 Studio 覆盖下绑定通道并在 send_ui/prompt_goods 跳过假人", function()
-    assert.is_false(Config.GM_ENABLED)
-
+  it("Host 仅凭 RunService:IsStudio() 决定 Blade100_GM 绑定并在 send_ui/prompt_goods 跳过假人", function()
     local _, drvNonStudio = HostTestEnv.create({ isStudio = false })
     drvNonStudio.start_host()
     assert.is_nil(drvNonStudio.get_remote_event(Config.EVENTS.GM))
@@ -420,12 +419,8 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户�
     drvNoMethod.start_host()
     assert.is_nil(drvNoMethod.get_remote_event(Config.EVENTS.GM))
 
-    local _, drvStudioDefaultOff = HostTestEnv.create({ isStudio = true })
-    drvStudioDefaultOff.start_host()
-    assert.is_nil(drvStudioDefaultOff.get_remote_event(Config.EVENTS.GM))
-
     local envStudio, drvStudio = HostTestEnv.create({ isStudio = true })
-    local started = drvStudio.start_host({ isStudio = true })
+    local started = drvStudio.start_host()
     drvStudio.add_player("u1", "Operator")
 
     local gmEv = drvStudio.get_remote_event(Config.EVENTS.GM)
@@ -451,7 +446,7 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户�
     assert.are.equal(0, #drvStudio.get_prompt_calls())
   end)
 
-  it("UiGmPanel:Init({ isStudio = false }) 与 ClientInit.Init({ isStudio = false }) 在 RunService:IsStudio()==true 下仍零创建节点", function()
+  it("UiGmPanel 与 Bootstrap 的 isStudio 门控：默认仅凭 RunService:IsStudio() 决定 GM 面板创建", function()
     local UiGmPanel = require("client.devtools.gm.api").UiGmPanel
     local fxStudio = make_mock_client_env(true)
 
@@ -480,15 +475,25 @@ describe("blade100 GM 非 Studio 硬守卫（服务端 Runtime / Host / 客户�
     assert.is_nil(fxStudio.byName.btn_gmToggle)
     assert.is_nil(fxStudio.byName.panel_gmDrawer)
     assert.is_nil(fxStudio.remoteCreated[Config.EVENTS.GM])
+    ClientInit.Destroy()
 
-    local rDefaultRelease = ClientInit.Init({
+    local rDefaultStudio = ClientInit.Init({
       env = fxStudio.env,
     })
-    assert.is_not_nil(rDefaultRelease.views)
-    assert.is_nil(rDefaultRelease.views.gm)
-    assert.is_nil(fxStudio.byName.btn_gmToggle)
-    assert.is_nil(fxStudio.byName.panel_gmDrawer)
-    assert.is_nil(fxStudio.remoteCreated[Config.EVENTS.GM])
+    assert.is_not_nil(rDefaultStudio.views)
+    assert.is_not_nil(rDefaultStudio.views.gm)
+    assert.is_not_nil(fxStudio.byName.btn_gmToggle)
+    assert.is_not_nil(fxStudio.remoteCreated[Config.EVENTS.GM])
+    ClientInit.Destroy()
+
+    local fxProd = make_mock_client_env(false)
+    local rAutoProd = ClientInit.Init({ env = fxProd.env })
+    assert.is_not_nil(rAutoProd.views)
+    assert.is_nil(rAutoProd.views.gm)
+    assert.is_nil(fxProd.byName.btn_gmToggle)
+    assert.is_nil(fxProd.byName.panel_gmDrawer)
+    assert.is_nil(fxProd.remoteCreated[Config.EVENTS.GM])
+    ClientInit.Destroy()
 
     local rStudio = ClientInit.Init({
       env = fxStudio.env,

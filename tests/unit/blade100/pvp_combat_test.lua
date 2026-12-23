@@ -416,7 +416,8 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
       local tMid = host.ports.clock.now() + Config.FIXED_DT * 0.5
       local ang = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "atk"), tMid)
       host:set_player_position("atk", 0.0, 4.0, 40.0)
-      host:set_player_position("def", 3.85 * math.cos(ang), 4.0, 40.0 + 3.85 * math.sin(ang))
+      local hitDist = Config.BODY_RADIUS + Config.BASE_BLADE_LENGTH + Config.BODY_RADIUS + 0.15
+      host:set_player_position("def", hitDist * math.cos(ang), 4.0, 40.0 + hitDist * math.sin(ang))
       host:tick_frames(rt, 1, Config.FIXED_DT)
       return rt:get_player_snapshot("atk"), rt:get_player_snapshot("def")
     end
@@ -435,7 +436,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     assert.are.equal(Config.BASE_BLADE_LENGTH, enlargedAtk.stats.bladeLength)
   end)
 
-  it("满配内战（Lv20=200攻 / 21刀 / 2400 HP）21 刀位碰撞无越界且 2400 HP 需 12 刀击杀", function()
+  it("满配内战（Lv.20，刀攻 210 / 22 把 / 2500 HP）22 个刀位碰撞无越界且满配刀伤击杀边界正确", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 43 })
     local rt = Runtime.new(host.ports)
 
@@ -451,7 +452,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     local defSnap0 = rt:get_player_snapshot("def")
     local fullMask = (2 ^ Config.MAX_BLADE_COUNT) - 1
     assert.are.equal(Config.MAX_BLADE_COUNT, atkSnap0.stats.bladeCount)
-    assert.are.equal(200, atkSnap0.stats.bladeMaxDur)
+    assert.are.equal(210, atkSnap0.stats.bladeMaxDur)
     assert.are.equal(Config.MAX_HEALTH_CAP, defSnap0.stats.maxHealth)
     assert.are.equal(fullMask, host:get_character("atk").attrs.B_Mask)
 
@@ -469,7 +470,10 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     assert.is_true(rt:on_intent("def", { kind = Config.INTENT_KIND.USE_HELD_ITEM }).used)
     CombatTestHelpers.gm_break_all_blades(rt, "def")
 
-    for hitIdx = 1, 12 do
+    local maxHp = atkSnap0.stats.maxHealth
+    local hitDmg = atkSnap0.stats.bladeMaxDur
+    local expectedHits = math.ceil(maxHp / hitDmg)
+    for hitIdx = 1, expectedHits do
       if rt:get_player_snapshot("def").aliveBladeCount > 0 then
         CombatTestHelpers.gm_break_all_blades(rt, "def")
       end
@@ -478,8 +482,8 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
       host:set_player_position("def", 3.0 * math.cos(ang), 4.0, 40.0 + 3.0 * math.sin(ang))
       host:tick_frames(rt, 1, 1 / 30)
       local defSnap = rt:get_player_snapshot("def")
-      assert.are.equal(Config.MAX_HEALTH_CAP - hitIdx * 200, defSnap.health)
-      if hitIdx < 12 then
+      assert.are.equal(math.max(0, Config.MAX_HEALTH_CAP - hitIdx * hitDmg), defSnap.health)
+      if hitIdx < expectedHits then
         assert.are.equal(Config.PLAYER_STATE.ALIVE, defSnap.state)
         host:set_player_position("def", -150.0, 4.0, -150.0)
         host:tick_frames(rt, 8, 1 / 30)
@@ -562,10 +566,9 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     local host = FakeHost.new({ start_time = 0.0, seed = 42 })
     local rt = Runtime.new(host.ports)
 
-    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     rt:on_player_join("p1", "Alice")
     host:set_player_position("p1", -100.0, 4.0, 0.0)
-    host:tick_frames(rt, 72, 1 / 30)
+    host:tick_frames(rt, math.floor(math.pi / (math.rad(Config.BASE_BLADE_SPEED_DEG) * Config.FIXED_DT) + 0.5), 1 / 30)
 
     rt:on_player_join("p2", "Bob")
     host:set_player_position("p2", 100.0, 4.0, 0.0)
@@ -812,12 +815,12 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
 
     local pickerSnap1 = rt:get_player_snapshot("picker")
     assert.are.equal(0, count_map(host:get_world_drops()))
-    assert.are.equal(2, pickerSnap1.stats.bladeLevel)
+    assert.are.equal(1, pickerSnap1.stats.bladeLevel)
     assert.same({ 20, 0 }, pickerSnap1.blades)
     assert.are.equal(0.0, pickerSnap1.reforgeEnd)
     assert.are.equal(1, host:get_character("picker").attrs.B_Mask)
 
-    CombatTestHelpers.gm_upgrade(rt, "picker", "lv", 18)
+    CombatTestHelpers.gm_upgrade(rt, "picker", "lv", Config.MAX_PERM_STEPS)
     CombatTestHelpers.damage_player_to(host, rt, "picker", 60, { allowClash = true })
     CombatTestHelpers.reforge_to_single_blade(host, rt, "picker")
 
@@ -847,7 +850,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     local pickerSnap2 = rt:get_player_snapshot("picker")
     assert.are.equal(0, count_map(host:get_world_drops()))
     assert.are.equal(60 + Config.OVERFLOW_FLAT_HEAL, pickerSnap2.health)
-    assert.same({ 200, 200 }, pickerSnap2.blades)
+    assert.same({ 210, 210 }, pickerSnap2.blades)
   end)
 end)
 
@@ -1361,8 +1364,7 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "RunnerA")
     host:set_player_position("p1", -100.0, 4.0, 40.0)
-    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
-    host:tick_frames(rt, 72, 1 / 30)
+    host:tick_frames(rt, math.floor(math.pi / (math.rad(Config.BASE_BLADE_SPEED_DEG) * Config.FIXED_DT) + 0.5), 1 / 30)
     rt:on_player_join("p2", "RunnerB")
     host:set_player_position("p2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 180, 1 / 30)
@@ -1427,10 +1429,9 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 1021 })
     local rt = Runtime.new(host.ports)
 
-    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     rt:on_player_join("weak", "WeakShield")
     host:set_player_position("weak", -100.0, 4.0, 40.0)
-    host:tick_frames(rt, 72, 1 / 30)
+    host:tick_frames(rt, math.floor(math.pi / (math.rad(Config.BASE_BLADE_SPEED_DEG) * Config.FIXED_DT) + 0.5), 1 / 30)
     rt:on_player_join("strong", "StrongNormal")
     CombatTestHelpers.gm_reset_stats(rt, "weak")
     CombatTestHelpers.gm_reset_stats(rt, "strong")
