@@ -127,8 +127,8 @@ local function assert_baseline_stats(stats)
   assert.are.equal(500, stats.maxHealth)
 end
 
-describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
-  it("重置非零 permStats 与待写记录后保留减时卡、落盘并在同服重进与重新读档后保持全零", function()
+describe("blade100 Studio 清空永久存档 clear_perm_save", function()
+  it("同时清零 permStats 与减时卡、不动本局计数，落盘并在同服重进与跨房间读盘后保持全零", function()
     local permTable = {}
     local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
     local started = drv.start_host({ aiEnabled = false })
@@ -137,21 +137,23 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     drv.fire_goods_purchase(Config.GOODS_ID.PERM_SPD, 3, player)
     drv.fire_goods_purchase(Config.GOODS_ID.PERM_LEN, 2, player)
     drv.fire_goods_purchase(Config.GOODS_ID.RESPAWN_CHARM, 4, player)
+    assert.is_true(started.runtime:on_gm_command("reset_user", { action = "add_kill" }, true).ok)
 
     local beforeReset = started.runtime:get_player_snapshot("reset_user")
     assert.are.equal(2, beforeReset.permStats.lv)
     assert.are.equal(4, beforeReset.permRespawnCharmCount)
-    assert.is_true(beforeReset.permDirty)
+    assert.are.equal(1, beforeReset.killCount)
 
     local gmEv = drv.get_remote_event(Config.EVENTS.GM)
     assert.is_not_nil(gmEv)
-    gmEv.OnServerEvent:Fire(player, { action = "reset_perm_stats" })
+    gmEv.OnServerEvent:Fire(player, { action = "clear_perm_save" })
 
     local afterReset = started.runtime:get_player_snapshot("reset_user")
     assert_zero_perm(afterReset.permStats)
-    assert.are.equal(4, afterReset.permRespawnCharmCount)
+    assert.are.equal(0, afterReset.permRespawnCharmCount)
     assert.is_false(afterReset.permDirty)
     assert_baseline_stats(afterReset.stats)
+    assert.are.equal(1, afterReset.killCount)
     for i = 1, 2 do
       assert.are.equal(10, afterReset.blades[i])
     end
@@ -161,31 +163,23 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     assert.is_not_nil(hud)
     assert.are.equal(0, hud.bladeLevel)
     assert.are.equal(60, hud.bladeSpeedDeg)
+    assert.are.equal(0, hud.permRespawnCharmCount)
     local respawnState = find_last_client_msg(drv, "reset_user", "respawn_state")
     assert.is_not_nil(respawnState)
     assert_zero_perm(respawnState.permStats)
-    assert.are.equal(4, respawnState.permRespawnCharmCount)
+    assert.are.equal(0, respawnState.permRespawnCharmCount)
 
     assert.is_table(permTable.reset_user)
     assert_zero_perm(permTable.reset_user.permStats)
-    assert.are.equal(4, permTable.reset_user.permRespawnCharmCount)
+    assert.are.equal(0, permTable.reset_user.permRespawnCharmCount)
 
-    gmEv.OnServerEvent:Fire(player, { action = "max_all_stats" })
-    local maxed = started.runtime:get_player_snapshot("reset_user").stats
-    assert.are.equal(20, maxed.bladeLevel)
-    assert.are.equal(210, maxed.bladeMaxDur)
-    assert.are.equal(22, maxed.bladeCount)
-    assert.are.equal(360, maxed.bladeSpeedDeg)
-    assert.is_near(12.0, maxed.bladeLength, 1e-9)
-    assert.is_near(Config.BASE_WALK_SPEED * 3, maxed.walkSpeed, 1e-9)
-    assert.are.equal(2500, maxed.maxHealth)
-    gmEv.OnServerEvent:Fire(player, { action = "reset_perm_stats" })
+    gmEv.OnServerEvent:Fire(player, { action = "clear_perm_save" })
 
     drv.remove_player(player)
     local rejoinPlayer = drv.add_player("reset_user", "ResetUser")
     local rejoinSnap = started.runtime:get_player_snapshot("reset_user")
     assert_zero_perm(rejoinSnap.permStats)
-    assert.are.equal(4, rejoinSnap.permRespawnCharmCount)
+    assert.are.equal(0, rejoinSnap.permRespawnCharmCount)
     assert_baseline_stats(rejoinSnap.stats)
     started.stop()
 
@@ -194,13 +188,35 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     drvReload.add_player("reset_user", "ResetUser")
     local reloadSnap = startedReload.runtime:get_player_snapshot("reset_user")
     assert_zero_perm(reloadSnap.permStats)
-    assert.are.equal(4, reloadSnap.permRespawnCharmCount)
+    assert.are.equal(0, reloadSnap.permRespawnCharmCount)
     assert_baseline_stats(reloadSnap.stats)
     assert.is_not_nil(rejoinPlayer)
     startedReload.stop()
   end)
 
-  it("reset_perm_stats 写盘失败时返回失败回执、待写记录保持全零且下次离房保存不回写旧值", function()
+  it("旧重置动作不再被白名单接受，且不做任何状态变更或写盘", function()
+    local permTable = {
+      legacy_user = {
+        version = 1,
+        permStats = { lv = 3, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+        permRespawnCharmCount = 2,
+      },
+    }
+    local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
+    local started = drv.start_host({ aiEnabled = false })
+    drv.add_player("legacy_user", "LegacyUser")
+    local setsBefore = #drv.storeSets
+    local res = started.runtime:on_gm_command("legacy_user", { action = "reset_perm_stats" }, true)
+    assert.is_false(res.ok)
+    assert.are.equal("unknown_action", res.reason)
+    assert.are.equal(setsBefore, #drv.storeSets)
+    local snap = started.runtime:get_player_snapshot("legacy_user")
+    assert.are.equal(3, snap.permStats.lv)
+    assert.are.equal(2, snap.permRespawnCharmCount)
+    started.stop()
+  end)
+
+  it("clear_perm_save 写盘失败时返回失败回执、待写记录保持全零且下次离房保存不回写旧值", function()
     local permTable = {
       fail_user = {
         version = 1,
@@ -221,29 +237,32 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     local started = drv.start_host({ aiEnabled = false })
     local player = drv.add_player("fail_user", "FailUser")
     drv.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 2, player)
-    local gmRes = started.runtime:on_gm_command("fail_user", { action = "reset_perm_stats" }, true)
+    local gmRes = started.runtime:on_gm_command("fail_user", { action = "clear_perm_save" }, true)
     assert.is_false(gmRes.ok)
     assert.are.equal("save_perm_failed", gmRes.reason)
     local snap = started.runtime:get_player_snapshot("fail_user")
     assert_zero_perm(snap.permStats)
-    assert.are.equal(2, snap.permRespawnCharmCount)
+    assert.are.equal(0, snap.permRespawnCharmCount)
     assert.is_true(snap.permDirty)
     assert.are.equal(5, permTable.fail_user.permStats.lv)
+    assert.are.equal(2, permTable.fail_user.permRespawnCharmCount)
 
     failWrites = false
     drv.remove_player(player)
     assert_zero_perm(permTable.fail_user.permStats)
-    assert.are.equal(2, permTable.fail_user.permRespawnCharmCount)
+    assert.are.equal(0, permTable.fail_user.permRespawnCharmCount)
     started.stop()
 
     local _, drvReload = HostTestEnv.create({ isStudio = true, permTable = permTable })
     local startedReload = drvReload.start_host({ aiEnabled = false })
     drvReload.add_player("fail_user", "FailUser")
-    assert_baseline_stats(startedReload.runtime:get_player_snapshot("fail_user").stats)
+    local reloadFailSnap = startedReload.runtime:get_player_snapshot("fail_user")
+    assert_baseline_stats(reloadFailSnap.stats)
+    assert.are.equal(0, reloadFailSnap.permRespawnCharmCount)
     startedReload.stop()
   end)
 
-  it("permLoadFailed 读档失败时拒绝 reset_perm_stats 且不覆盖原减时卡或永久强化", function()
+  it("permLoadFailed 读档失败时拒绝 clear_perm_save 且不覆盖原减时卡或永久强化", function()
     local permTable = {
       load_fail_user = {
         version = 1,
@@ -261,7 +280,7 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     local before = started.runtime:get_player_snapshot("load_fail_user")
     assert.is_true(before.permLoadFailed)
 
-    local res = started.runtime:on_gm_command("load_fail_user", { action = "reset_perm_stats" }, true)
+    local res = started.runtime:on_gm_command("load_fail_user", { action = "clear_perm_save" }, true)
     assert.is_false(res.ok)
     assert.are.equal("perm_load_failed", res.reason)
     assert.are.equal(0, #drv.storeSets)
@@ -273,7 +292,7 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     started.stop()
   end)
 
-  it("阵亡时 reset_perm_stats 更新永久强化与商城状态且不恢复当前生命或刀阵", function()
+  it("阵亡时 clear_perm_save 清零永久强化与减时卡且不恢复当前生命或刀阵、不改当前复活倒计时", function()
     local permTable = {}
     local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
     local started = drv.start_host({ aiEnabled = false })
@@ -286,15 +305,18 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     assert.are.equal(Config.PLAYER_STATE.DEAD, deadBefore.state)
     assert.are.equal(0, deadBefore.health)
     assert.are.equal(0, deadBefore.aliveBladeCount)
+    assert.is_true((deadBefore.respawnRemain or 0) > 0)
+    local remainBefore = deadBefore.respawnRemain
 
-    local res = started.runtime:on_gm_command("dead_user", { action = "reset_perm_stats" }, true)
+    local res = started.runtime:on_gm_command("dead_user", { action = "clear_perm_save" }, true)
     assert.is_true(res.ok)
     local deadAfter = started.runtime:get_player_snapshot("dead_user")
     assert.are.equal(Config.PLAYER_STATE.DEAD, deadAfter.state)
     assert_zero_perm(deadAfter.permStats)
-    assert.are.equal(3, deadAfter.permRespawnCharmCount)
+    assert.are.equal(0, deadAfter.permRespawnCharmCount)
     assert.are.equal(0, deadAfter.health)
     assert.are.equal(0, deadAfter.aliveBladeCount)
+    assert.are.equal(remainBefore, deadAfter.respawnRemain)
     for _, durability in ipairs(deadAfter.blades) do
       assert.are.equal(0, durability)
     end
@@ -303,11 +325,11 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     local respawnState = find_last_client_msg(drv, "dead_user", "respawn_state")
     assert.is_not_nil(respawnState)
     assert_zero_perm(respawnState.permStats)
-    assert.are.equal(3, respawnState.permRespawnCharmCount)
+    assert.are.equal(0, respawnState.permRespawnCharmCount)
     started.stop()
   end)
 
-  it("非 Studio 调用 reset_perm_stats 返回 not_studio 且零写盘零变更", function()
+  it("非 Studio 调用 clear_perm_save 返回 not_studio 且零写盘零变更", function()
     local permTable = {
       prod_user = {
         version = 1,
@@ -320,17 +342,18 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     drv.add_player("prod_user", "ProdUser")
     local setsBefore = #drv.storeSets
 
-    local res = started.runtime:on_gm_command("prod_user", { action = "reset_perm_stats" }, false)
+    local res = started.runtime:on_gm_command("prod_user", { action = "clear_perm_save" }, false)
     assert.is_false(res.ok)
     assert.are.equal("not_studio", res.reason)
     assert.are.equal(setsBefore, #drv.storeSets)
     local snap = started.runtime:get_player_snapshot("prod_user")
     assert.are.equal(2, snap.permStats.lv)
+    assert.are.equal(1, snap.permRespawnCharmCount)
     assert.are.equal(2, permTable.prod_user.permStats.lv)
     started.stop()
   end)
 
-  it("主线程不可挂起时进房仍能加载永久强化并执行 reset_perm_stats 落盘", function()
+  it("主线程不可挂起时进房仍能加载永久强化并执行 clear_perm_save 落盘", function()
     local permTable = {
       live_buyer = {
         version = 1,
@@ -363,18 +386,83 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     assert.are.equal(30, snap.stats.bladeMaxDur)
     assert.are.equal(3, snap.permRespawnCharmCount)
 
-    drv.get_remote_event(Config.EVENTS.GM).OnServerEvent:Fire(player, { action = "reset_perm_stats" })
+    drv.get_remote_event(Config.EVENTS.GM).OnServerEvent:Fire(player, { action = "clear_perm_save" })
     local stateEv = drv.get_remote_event(Config.EVENTS.STATE)
     local sawOk = false
     for _, msg in ipairs(stateEv.sentClient) do
       if msg.userId == "live_buyer" and msg.args and msg.args.kind == "gm_ack"
-        and msg.args.action == "reset_perm_stats" and msg.args.ok == true then
+        and msg.args.action == "clear_perm_save" and msg.args.ok == true then
         sawOk = true
       end
     end
     assert.is_true(sawOk)
     assert_zero_perm(permTable.live_buyer.permStats)
-    assert.are.equal(3, permTable.live_buyer.permRespawnCharmCount)
+    assert.are.equal(0, permTable.live_buyer.permRespawnCharmCount)
+    started.stop()
+  end)
+
+  it("清档写盘挂起期间若有新的永久购买，旧写盘完成后不得清掉新待写记录", function()
+    local permTable = {
+      race_user = {
+        version = 1,
+        permStats = { lv = 3, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+        permRespawnCharmCount = 2,
+      },
+    }
+    local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
+    local started = drv.start_host({ aiEnabled = false })
+    local player = drv.add_player("race_user", "RaceUser")
+
+    local rawSetAsync = drv.permDataStore.SetAsync
+    local reentered = false
+    drv.permDataStore.SetAsync = function(self, key, val)
+      if not reentered then
+        reentered = true
+        drv.fire_goods_purchase(Config.GOODS_ID.PERM_CNT, 2, player)
+      end
+      return rawSetAsync(self, key, val)
+    end
+
+    local res = started.runtime:on_gm_command("race_user", { action = "clear_perm_save" }, true)
+    assert.is_true(res.ok)
+    drv.remove_player(player)
+
+    assert.is_table(permTable.race_user)
+    assert.are.equal(0, permTable.race_user.permStats.lv)
+    assert.are.equal(2, permTable.race_user.permStats.cnt, "清档后新购买的刀数上限必须在离房时落盘，不被旧清档覆盖")
+    assert.are.equal(0, permTable.race_user.permRespawnCharmCount)
+    started.stop()
+  end)
+
+  it("清档写盘挂起期间时钟前进后，同步 HUD 使用写盘完成后的最新时钟时间", function()
+    local permTable = {
+      slow_write_user = {
+        version = 1,
+        permStats = { lv = 4, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+        permRespawnCharmCount = 1,
+      },
+    }
+    local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
+    local started = drv.start_host({ aiEnabled = false })
+    drv.add_player("slow_write_user", "SlowWriteUser")
+
+    local rawSetAsync = drv.permDataStore.SetAsync
+    local advanced = false
+    drv.permDataStore.SetAsync = function(self, key, val)
+      if not advanced then
+        advanced = true
+        drv.tick(5)
+      end
+      return rawSetAsync(self, key, val)
+    end
+
+    local beforeServerTime = drv.now()
+    local res = started.runtime:on_gm_command("slow_write_user", { action = "clear_perm_save" }, true)
+    assert.is_true(res.ok)
+    local hud = find_last_client_msg(drv, "slow_write_user", "hud_stats")
+    assert.is_not_nil(hud)
+    assert.is_true((hud.serverTime or 0) >= beforeServerTime, "清档后的 HUD 时间戳不得停留在写盘挂起前的旧时间: " .. tostring(hud.serverTime))
     started.stop()
   end)
 end)
+

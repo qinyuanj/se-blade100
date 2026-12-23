@@ -27,7 +27,7 @@ local GM_ANY_STATE_ACTIONS = {
   add_kill = true,
   ai_set_target = true,
   ai_clear_bots = true,
-  reset_perm_stats = true,
+  clear_perm_save = true,
 }
 
 function GmSandbox.new(ports)
@@ -368,6 +368,7 @@ end
 function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
   local action = cmd.action
   local userId = player.userId
+  ---@type table
   local ports = self.ports
   local function recompute_stats(isSlowed, isSpeedBoosted)
     local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
@@ -404,16 +405,17 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.protectedEnd = 0.0
     recompute_stats(false, false)
     return { ok = true }
-  elseif action == "reset_perm_stats" then
-    local resetRes = ports.reset_perm_stats(player)
-    if not resetRes.resetOk then
-      return { ok = false, reason = resetRes.reason }
+  elseif action == "clear_perm_save" then
+    local clearRes = ports.clear_perm_save(player)
+    if not clearRes.ok then
+      return { ok = false, reason = clearRes.reason }
     end
-    recompute_stats(StateMatrix.is_slowed(player, now), StateMatrix.is_speed_boosted(player, now))
+    local syncNow = ports.now() or now
+    recompute_stats(StateMatrix.is_slowed(player, syncNow), StateMatrix.is_speed_boosted(player, syncNow))
     if ports.send_respawn_state then
-      ports.send_respawn_state(player, now)
+      ports.send_respawn_state(player, syncNow)
     end
-    if not resetRes.saved then
+    if not clearRes.saved then
       return { ok = false, reason = "save_perm_failed" }
     end
     return { ok = true }

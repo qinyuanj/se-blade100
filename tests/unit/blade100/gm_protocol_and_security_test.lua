@@ -238,6 +238,12 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
     assert.are.equal(7, tabCounts.items)
     assert.are.equal(7, tabCounts.range)
 
+    assert.is_true(seenIds.clear_perm_save == true, "缺少清空永久存档按钮")
+    assert.is_nil(seenIds.reset_perm_stats, "旧重置永久强化按钮应被清空永久存档替换")
+    assert.is_nil(GmProtocol.ACTIONS.RESET_PERM_STATS)
+    assert.are.equal("clear_perm_save", GmProtocol.ACTIONS.CLEAR_PERM_SAVE)
+    assert.is_false(GmProtocol.validate_command({ action = "reset_perm_stats" }))
+
     for _, keptId in ipairs({
       "spawn_dummy_zero", "spawn_dummy_normal", "spawn_dummy_maxed",
       "clear_dummies", "dummy_patrol", "dummy_leader", "ai_clear_bots",
@@ -252,7 +258,7 @@ describe("blade100 GM 协议声明式白名单与零副作用校验", function()
 
     local expectedActions = {
       "upgrade_stat", "max_all_stats", "reset_stats",
-      "reset_perm_stats",
+      "clear_perm_save",
       "apply_shield", "break_all_blades", "kill_self", "add_kill",
       "give_held_item", "spawn_ice",
       "spawn_dummy", "dummy_action", "clear_dummies", "ai_clear_bots", "reset_sandbox",
