@@ -329,4 +329,52 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     assert.are.equal(2, permTable.prod_user.permStats.lv)
     started.stop()
   end)
+
+  it("主线程不可挂起时进房仍能加载永久强化并执行 reset_perm_stats 落盘", function()
+    local permTable = {
+      live_buyer = {
+        version = 1,
+        permStats = { lv = 2, cnt = 1, spd = 0, len = 0, move = 0, hp = 0 },
+        permRespawnCharmCount = 3,
+      },
+    }
+    local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
+    local rawGet = drv.permDataStore.GetAsync
+    local rawSet = drv.permDataStore.SetAsync
+    drv.permDataStore.GetAsync = function(self, key, opts)
+      if coroutine.isyieldable() ~= true then
+        error("Awaitable function must be called from a coroutine")
+      end
+      return rawGet(self, key, opts)
+    end
+    drv.permDataStore.SetAsync = function(self, key, val)
+      if coroutine.isyieldable() ~= true then
+        error("Awaitable function must be called from a coroutine")
+      end
+      return rawSet(self, key, val)
+    end
+
+    local started = drv.start_host({ aiEnabled = false })
+    local player = drv.add_player("live_buyer", "LiveBuyer")
+    local snap = started.runtime:get_player_snapshot("live_buyer")
+    assert.is_false(snap.permLoadFailed)
+    assert.are.equal(2, snap.permStats.lv)
+    assert.are.equal(2, snap.stats.bladeLevel)
+    assert.are.equal(30, snap.stats.bladeMaxDur)
+    assert.are.equal(3, snap.permRespawnCharmCount)
+
+    drv.get_remote_event(Config.EVENTS.GM).OnServerEvent:Fire(player, { action = "reset_perm_stats" })
+    local stateEv = drv.get_remote_event(Config.EVENTS.STATE)
+    local sawOk = false
+    for _, msg in ipairs(stateEv.sentClient) do
+      if msg.userId == "live_buyer" and msg.args and msg.args.kind == "gm_ack"
+        and msg.args.action == "reset_perm_stats" and msg.args.ok == true then
+        sawOk = true
+      end
+    end
+    assert.is_true(sawOk)
+    assert_zero_perm(permTable.live_buyer.permStats)
+    assert.are.equal(3, permTable.live_buyer.permRespawnCharmCount)
+    started.stop()
+  end)
 end)

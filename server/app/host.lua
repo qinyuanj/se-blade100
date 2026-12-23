@@ -133,6 +133,25 @@ local function read_field_safe(obj, key)
   return nil
 end
 
+-- SE DataStore GetAsync/SetAsync 为 Awaitable，须在可挂起协程中调用。
+local function run_on_yieldable_thread(gameRef, fn)
+  local okYieldable, yieldable = pcall(function()
+    return coroutine and coroutine.isyieldable and coroutine.isyieldable()
+  end)
+  if okYieldable and yieldable == true then
+    fn()
+    return
+  end
+  local okTask, taskService = pcall(function()
+    return gameRef and gameRef:GetService("Task")
+  end)
+  local spawnFn = (okTask and taskService) and read_field_safe(taskService, "Spawn") or nil
+  if type(spawnFn) == "function" and pcall(spawnFn, taskService, fn) then
+    return
+  end
+  fn()
+end
+
 local function new_remote_event_safe(e, name)
   local remote = e and e.RemoteEvent
   if not remote then
@@ -1487,7 +1506,11 @@ function Host.start(rawEnv, opts)
           host.world.configure_character(userId)
         else
           joinedPlayers[userId] = true
-          runtime:on_player_join(userId, name)
+          run_on_yieldable_thread(g, function()
+            if sessionAlive then
+              runtime:on_player_join(userId, name)
+            end
+          end)
         end
       end
 
@@ -1609,7 +1632,9 @@ function Host.start(rawEnv, opts)
         connect_signal(s, read_field_safe(gmEvent, "OnServerEvent"), function(player, payload)
           local uid = extract_player_user_id(player)
           if uid then
-            runtime:on_gm_command(uid, payload, isStudio)
+            run_on_yieldable_thread(g, function()
+              runtime:on_gm_command(uid, payload, isStudio)
+            end)
           end
         end)
       end
