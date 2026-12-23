@@ -286,7 +286,7 @@ function HudSurvivalSection:init(opts)
     Position     = UiStyle.ToVector2(api, 0, 0),
     Size         = UiStyle.ToVector2(api, hpW, hpH),
     Percent      = 100,
-    Color        = UiStyle.ToColor(api, COLOR.HP_GHOST),
+    Color        = UiStyle.ToColor(api, STYLE.HUD_HP_GHOST_COLOR),
     TouchEnabled = false,
     LocalZOrder  = 1,
   }
@@ -303,7 +303,7 @@ function HudSurvivalSection:init(opts)
     Position     = UiStyle.ToVector2(api, 0, 0),
     Size         = UiStyle.ToVector2(api, hpW, hpH),
     Percent      = 100,
-    Color        = UiStyle.ToColor(api, STYLE.HP_FILL_COLOR),
+    Color        = UiStyle.ToColor(api, STYLE.HUD_HP_FILL_COLOR),
     TouchEnabled = false,
     LocalZOrder  = 2,
   }
