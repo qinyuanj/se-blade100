@@ -1392,7 +1392,7 @@ function Host.start(rawEnv, opts)
   local isStudio = false
   if opts and opts.isStudio ~= nil then
     isStudio = opts.isStudio == true
-  elseif Config.GM_ENABLED == true and RunService then
+  elseif RunService then
     local isStudioFn = read_field_safe(RunService, "IsStudio")
     if type(isStudioFn) == "function" then
       local okStudio, studioValue = pcall(isStudioFn, RunService)

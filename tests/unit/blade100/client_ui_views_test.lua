@@ -850,7 +850,7 @@ describe("blade100 client UiHudView", function()
       maxHealth = 100,
       caps = {},
     }, 15, 1.0)
-    assert.are.equal("27/200", env.byName.label_stat_lv.Text)
+    assert.are.equal("27/210", env.byName.label_stat_lv.Text)
 
     env.reset_writes()
     view:UpdateHud({
@@ -875,7 +875,7 @@ describe("blade100 client UiHudView", function()
       maxHealth = 100,
       caps = {},
     }, 15, 1.2)
-    assert.are.equal("54/200", env.byName.label_stat_lv.Text)
+    assert.are.equal("54/210", env.byName.label_stat_lv.Text)
 
     view:UpdateHud({
       state = Config.PLAYER_STATE.ALIVE,
@@ -886,7 +886,7 @@ describe("blade100 client UiHudView", function()
       maxHealth = 100,
       caps = {},
     }, 15, 1.3)
-    assert.are.equal("30/200", env.byName.label_stat_lv.Text)
+    assert.are.equal("40/210", env.byName.label_stat_lv.Text)
 
     env.reset_writes()
     view:UpdateHud({

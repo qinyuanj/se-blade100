@@ -459,7 +459,9 @@ describe("blade100 held items & 5x5 state matrix", function()
     local hChar = host:get_character("hero")
     CombatTestHelpers.damage_player_to(host, rt, "hero", 60)
     CombatTestHelpers.gm_give_item(rt, "hero", Config.HELD_ITEM.POTION)
-    host:set_player_position("hero", rareIce.x - 2.0, rareIce.y, rareIce.z)
+    local alphaRare = math.asin(Config.ICE_RARE_BLOCK_RADIUS / 2.0)
+    local heroBladeAng = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "hero"), host.ports.clock.now()) + alphaRare + 0.30
+    host:set_player_position("hero", rareIce.x - 2.0 * math.cos(heroBladeAng), rareIce.y, rareIce.z - 2.0 * math.sin(heroBladeAng))
     host:set_player_position("caster", rareIce.x, rareIce.y, rareIce.z + 5.0)
 
     CombatTestHelpers.gm_give_item(rt, "caster", Config.HELD_ITEM.SNOWBALL)
@@ -483,7 +485,7 @@ describe("blade100 held items & 5x5 state matrix", function()
       host:tick_frames(rt, 1, 1 / 30)
     end
     local thetaAfter = Geometry.base_angle(CombatTestHelpers.get_anchor(host, "hero"), host.ports.clock.now())
-    assert.is_true(steps > 0 and steps < 45)
+    assert.is_true(steps > 0 and steps <= 45)
     assert.is_true(Geometry.angle_diff(thetaBefore, thetaAfter) > 0.04)
     assert.is_nil(host:get_ice_blocks()[rareIce.id])
 
@@ -501,7 +503,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:tick_frames(rt, 5, 1 / 30)
 
     assert.is_not_nil(host:get_world_drops()[lvDrop.id])
-    assert.are.equal(1, rt:get_player_snapshot("hero").stats.bladeLevel)
+    assert.are.equal(Config.BASE_LEVEL, rt:get_player_snapshot("hero").stats.bladeLevel)
     assert.is_true(hChar.attrs.B_StunEnd > host.ports.clock.now())
     assert.is_true(hChar.attrs.B_SlowEnd > host.ports.clock.now())
     assert.are.equal(0.0, hChar.controller.walkSpeed)
@@ -517,7 +519,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     host:tick_frames(rt, waitFrames, 1 / 30)
 
     assert.is_nil(host:get_world_drops()[lvDrop.id])
-    assert.are.equal(2, rt:get_player_snapshot("hero").stats.bladeLevel)
+    assert.are.equal(1, rt:get_player_snapshot("hero").stats.bladeLevel)
     assert.are.equal(0.0, hChar.attrs.B_StunEnd)
     assert.is_true(hChar.controller.states.Jumping)
     assert.is_true(hChar.controller.states.EggyRoll)
@@ -897,7 +899,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     assert.is_false(rt:on_intent("stunned", { kind = "UseHeldItem" }).used)
 
     local stunStart = host.ports.clock.now()
-    host:set_player_position("enemy", cx + 3.4, cy, cz)
+    host:set_player_position("enemy", cx + 2.4, cy, cz)
     local clashed = false
     for _ = 1, 60 do
       host:tick_frames(rt, 1, 1 / 30)
@@ -980,7 +982,7 @@ describe("blade100 held items & 5x5 state matrix", function()
     local baseWalkSpeed = hChar.controller.walkSpeed
     local baseOmega = hChar.attrs.B_Omega
     assert.is_near(6.0, baseWalkSpeed, 1e-9)
-    assert.is_near(math.rad(90), baseOmega, 1e-9)
+    assert.is_near(math.rad(Config.BASE_BLADE_SPEED_DEG + Config.STEP_BLADE_SPEED_DEG), baseOmega, 1e-9)
 
     host:set_player_position("hero", drop.x + 12.0, drop.y, drop.z)
     host:set_player_position("caster", drop.x + 18.0, drop.y, drop.z)

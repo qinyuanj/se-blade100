@@ -13,7 +13,7 @@ Config.SPAWN_SAMPLE_COUNT = 10
 Config.SPAWN_SAFE_MIN_DIST = 15.0
 
 Config.SKILL_MAX_LEVEL = 20
-Config.BASE_LEVEL = 1
+Config.BASE_LEVEL = 0
 Config.MAX_LEVEL = Config.SKILL_MAX_LEVEL
 Config.BLADE_BASE_ATTACK = 10
 Config.BLADE_ATTACK_PER_LEVEL = 10
@@ -23,18 +23,18 @@ Config.STEP_BLADE_DUR = Config.BLADE_ATTACK_PER_LEVEL
 Config.BASE_BLADE_COUNT = 2
 Config.MAX_BLADE_COUNT = Config.BASE_BLADE_COUNT + (Config.SKILL_MAX_LEVEL - Config.BASE_LEVEL)
 
-Config.BASE_BLADE_SPEED_DEG = 75
+Config.BASE_BLADE_SPEED_DEG = 60
 Config.STEP_BLADE_SPEED_DEG = 15
 Config.MAX_BLADE_SPEED_DEG = 360
 
-Config.BASE_BLADE_LENGTH = 2.5
+Config.BASE_BLADE_LENGTH = 2.0
 Config.STEP_BLADE_LENGTH = 0.5
 Config.MAX_BLADE_LENGTH = 12.0
 
 Config.BASE_WALK_SPEED = 6.0
 Config.CLIMB_SPEED = 4.5
 Config.STEP_WALK_SPEED_PCT = 0.10
-Config.MAX_WALK_SPEED_BONUS = 1.90
+Config.MAX_WALK_SPEED_BONUS = (Config.SKILL_MAX_LEVEL - Config.BASE_LEVEL) * Config.STEP_WALK_SPEED_PCT
 Config.SLOW_SPEED_MULTIPLIER = 0.5
 Config.SPEED_BOOST_DURATION = 10.0
 Config.SPEED_BOOST_MULTIPLIER = 2.0
@@ -400,7 +400,6 @@ Config.EVENTS = {
 }
 
 Config.GM_DUMMY_PREFIX = "__gm_dummy_"
-Config.GM_ENABLED = false
 Config.GM_DUMMY_CONTAINER_NAME = "Blade100_SandboxDummies"
 Config.GM_MAX_DUMMIES = 100
 Config.GM_MAX_SPAWNED_ICE = 24
@@ -450,7 +449,7 @@ Config.BLADE_TIERS = {
   { minLevel = 16, tier = 4, r = 255, g = 80, b = 80, thicknessScale = 1.50, glowIntensity = 35 },
   { minLevel = 11, tier = 3, r = 190, g = 90, b = 255, thicknessScale = 1.30, glowIntensity = 20 },
   { minLevel = 6, tier = 2, r = 70, g = 180, b = 255, thicknessScale = 1.15, glowIntensity = 10 },
-  { minLevel = 1, tier = 1, r = 220, g = 235, b = 255, thicknessScale = 1.00, glowIntensity = 0 },
+  { minLevel = 0, tier = 1, r = 220, g = 235, b = 255, thicknessScale = 1.00, glowIntensity = 0 },
 }
 
 -- official://mesh/250152 实测 nativeSize=(2,2,2)、视觉与物理原点均在底面中心 (0,0,0)

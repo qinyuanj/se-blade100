@@ -120,7 +120,7 @@ local function shatter_and_damage_bot(host, rt, botUid, maxTargetHp, restoreX, r
   local hSnap0 = rt:get_player_snapshot(helperId)
   local botOut = botSnap0.stats.bodyRadius + botSnap0.stats.bladeLength
   local helperOut = hSnap0.stats.bodyRadius + hSnap0.stats.bladeLength
-  local clashDist = math.max(helperOut + botSnap0.stats.bodyRadius, botOut + hSnap0.stats.bodyRadius) + 0.15
+  local clashDist = math.max(1.0, math.min(helperOut + botSnap0.stats.bodyRadius, botOut + hSnap0.stats.bodyRadius) - 0.4)
 
   local guard = 0
   while guard < 90 do

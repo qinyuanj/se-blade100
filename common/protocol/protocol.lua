@@ -28,7 +28,7 @@ local BLADE_VISUAL_BY_LEVEL = {}
 do
   local tiers = Config.BLADE_TIERS
   local fallback = tiers[#tiers]
-  for lv = 1, Config.MAX_LEVEL do
+  for lv = BASE_LEVEL, Config.MAX_LEVEL do
     local chosen = fallback
     for i = 1, #tiers do
       if lv >= tiers[i].minLevel then
@@ -130,7 +130,7 @@ function Protocol.blade_visual_readonly(level)
       }
     end
   end
-  return BLADE_VISUAL_BY_LEVEL[1]
+  return BLADE_VISUAL_BY_LEVEL[BASE_LEVEL]
 end
 
 function Protocol.ice_visual_spec(kind, hp, maxHp, rewardKind, rewardId)

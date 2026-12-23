@@ -320,7 +320,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     assert.are.equal(Config.PLAYER_STATE.ALIVE, p2After.state)
     assert.are.equal(p2After.stats.maxHealth, p2After.health)
     assert.same({ 10, 10 }, p2After.blades)
-    assert.are.equal(90, p2After.stats.bladeSpeedDeg)
+    assert.are.equal(Config.BASE_BLADE_SPEED_DEG + Config.STEP_BLADE_SPEED_DEG, p2After.stats.bladeSpeedDeg)
     local expectedThetaAtSwitch = Geometry.base_angle(preAnchor, postAnchor.anchorTime)
     local actualThetaAtSwitch = Geometry.base_angle(postAnchor, postAnchor.anchorTime)
     assert.is_true(
@@ -361,7 +361,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     end
     assert.are.equal("p3", rt:get_room_snapshot().leaderUserId)
 
-    CombatTestHelpers.gm_upgrade(rt, "p2", "lv", 19)
+    CombatTestHelpers.gm_upgrade(rt, "p2", "lv", Config.MAX_PERM_STEPS)
     CombatTestHelpers.damage_player_to(host, rt, "p2", 50)
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
     CombatTestHelpers.gm_break_all_blades(rt, "p3")
@@ -372,7 +372,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local p2Maxed = rt:get_player_snapshot("p2")
     assert.are.equal(Config.MAX_LEVEL, p2Maxed.stats.bladeLevel)
     assert.are.equal(p2Maxed.stats.maxHealth, p2Maxed.health)
-    assert.same({ 200, 200 }, p2Maxed.blades)
+    assert.same({ 210, 210 }, p2Maxed.blades)
     local lastBounty
     for _, batch in ipairs(host:get_fx_batches()) do
       for _, ev in ipairs(batch) do
@@ -407,7 +407,7 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local hunterAfter = rt:get_player_snapshot("p2")
     assert.are.equal(hunterAfter.stats.maxHealth, hunterAfter.health)
     assert.same({ 10, 10 }, hunterAfter.blades)
-    assert.are.equal(90, hunterAfter.stats.bladeSpeedDeg)
+    assert.are.equal(Config.BASE_BLADE_SPEED_DEG + Config.STEP_BLADE_SPEED_DEG, hunterAfter.stats.bladeSpeedDeg)
     local sawBounty = false
     local sawShutdown = false
     for _, event in ipairs(host:get_fx_batches()[#host:get_fx_batches()]) do
@@ -434,10 +434,9 @@ describe("blade100 leader bounty reward & transfer (R-029b)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 804 })
     local rt = Runtime.new(host.ports)
 
-    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     rt:on_player_join("p1", "Leader")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
-    host:tick_frames(rt, 72, 1 / 30)
+    host:tick_frames(rt, math.floor(math.pi / (math.rad(Config.BASE_BLADE_SPEED_DEG) * Config.FIXED_DT) + 0.5), 1 / 30)
 
     rt:on_player_join("p2", "Challenger")
     rt:on_player_join("p3", "Fodder")

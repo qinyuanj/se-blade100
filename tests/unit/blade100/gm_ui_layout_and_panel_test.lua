@@ -315,8 +315,8 @@ describe("blade100 GM UI 面板结构、生命周期与全按钮指令分发", f
     assert.are.equal(style.PARCHMENT_INSET_COLOR.r, env.byName.btn_gmAiTarget_60.Color.r)
     assert.are.equal(style.TXT_INK_COLOR.r, env.byName.label_gmAiTarget_60.TextColor.r)
 
-    assert.is_not_nil(env.byName.row_gm_self_6)
-    assert.is_nil(env.byName.row_gm_self_7)
+    assert.is_not_nil(env.byName.row_gm_self_7)
+    assert.is_nil(env.byName.row_gm_self_8)
     for _, keptNode in ipairs({
       "btn_gmAct_spawn_dummy_zero", "btn_gmAct_spawn_dummy_normal", "btn_gmAct_spawn_dummy_maxed",
       "btn_gmAct_clear_dummies", "btn_gmAct_dummy_patrol", "btn_gmAct_dummy_leader",

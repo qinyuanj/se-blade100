@@ -106,6 +106,7 @@ function Stats.compute(permStats, runStats, isSlowed, isRedName, isSpeedBoosted)
   )
 
   local walkSpeed = Stats.compute_walk_speed(perm, run, isSlowed, isSpeedBoosted)
+  local moveSteps = Stats.clamp(((perm.move or 0) + (run.move or 0)), 0, Config.MAX_MOVE_STEPS)
 
   local hpSteps = Stats.clamp(hpBonus, 0, Config.MAX_HP_STEPS)
   local maxHealth = Stats.clamp(
@@ -122,6 +123,7 @@ function Stats.compute(permStats, runStats, isSlowed, isRedName, isSpeedBoosted)
     bladeSpeedRad = math.rad(bladeSpeedDeg),
     bladeLength = bladeLength,
     walkSpeed = walkSpeed,
+    moveSteps = moveSteps,
     maxHealth = maxHealth,
     bodyRadius = Config.BODY_RADIUS * (isRedName == true and Config.RED_NAME_SCALE or 1.0),
   }

@@ -27,6 +27,7 @@ local GM_ANY_STATE_ACTIONS = {
   add_kill = true,
   ai_set_target = true,
   ai_clear_bots = true,
+  reset_perm_stats = true,
 }
 
 function GmSandbox.new(ports)
@@ -368,6 +369,17 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
   local action = cmd.action
   local userId = player.userId
   local ports = self.ports
+  local function recompute_and_refill(isSlowed, isSpeedBoosted)
+    local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
+    player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
+    if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
+      Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
+    end
+    player.health = player.stats.maxHealth
+    Stats.refill_blades(player)
+    ports.sync_player(player, now)
+    ports.send_hud(player, now)
+  end
 
   if action == "upgrade_stat" then
     local upgradeType = GM_UPGRADE_BY_STAT[cmd.stat]
@@ -379,17 +391,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     for k, maxTotal in pairs(GmProtocol.MAX_TOTAL_STEPS) do
       player.runStats[k] = math.max(0, maxTotal - (perm[k] or 0))
     end
-    local isSlowed = StateMatrix.is_slowed(player, now)
-    local isSpeedBoosted = StateMatrix.is_speed_boosted(player, now)
-    local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
-    if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
-      Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
-    end
-    player.health = player.stats.maxHealth
-    Stats.refill_blades(player)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
+    recompute_and_refill(StateMatrix.is_slowed(player, now), StateMatrix.is_speed_boosted(player, now))
     return { ok = true }
   elseif action == "reset_stats" then
     player.runStats = copy_stats(nil)
@@ -398,15 +400,17 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.speedBoostEnd = 0.0
     player.invulnerableEnd = 0.0
     player.protectedEnd = 0.0
-    local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
-    player.stats = Stats.compute(player.permStats, player.runStats, false, player.isRedName, false)
-    if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
-      Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
+    recompute_and_refill(false, false)
+    return { ok = true }
+  elseif action == "reset_perm_stats" then
+    local okReset, _, resetErr = ports.reset_perm_stats(player)
+    if not okReset then
+      return { ok = false, reason = resetErr or "reset_perm_failed" }
     end
-    player.health = player.stats.maxHealth
-    Stats.refill_blades(player)
-    ports.sync_player(player, now)
-    ports.send_hud(player, now)
+    recompute_and_refill(StateMatrix.is_slowed(player, now), StateMatrix.is_speed_boosted(player, now))
+    if ports.send_respawn_state then
+      ports.send_respawn_state(player, now)
+    end
     return { ok = true }
   elseif action == "apply_shield" then
     StateMatrix.apply_invulnerable(player, Config.ITEM_SHIELD_DURATION, now)

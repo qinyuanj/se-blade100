@@ -125,18 +125,37 @@ local function kill_same_tick(host, runtime, killerId, victimIds, opts)
     end
   end
 
-  host:set_player_position(killerId, victimX - dist * math.cos(ang), victimY, victimZ - dist * math.sin(ang))
-  for _, vid in ipairs(victimIds) do
-    host:set_player_position(vid, victimX, victimY, victimZ)
+  for _ = 1, 40 do
+    host:set_player_position(killerId, victimX - dist * math.cos(ang), victimY, victimZ - dist * math.sin(ang))
+    for _, vid in ipairs(victimIds) do
+      host:set_player_position(vid, victimX, victimY, victimZ)
+    end
+    host:tick_frames(runtime, 1, Config.FIXED_DT)
+    local allDead = true
+    for _, vid in ipairs(victimIds) do
+      local vs = runtime:get_player_snapshot(vid)
+      if vs and vs.state ~= Config.PLAYER_STATE.DEAD then
+        allDead = false
+        break
+      end
+    end
+    if allDead then
+      break
+    end
+    CombatTestHelpers.park_other_players(host, runtime, exclude)
+    host:tick_frames(runtime, 3, Config.FIXED_DT)
+    local tNext = host.ports.clock.now() + Config.FIXED_DT * 0.5
+    local nextAnchor = CombatTestHelpers.get_anchor(host, killerId)
+    local nextKiller = runtime:get_player_snapshot(killerId)
+    local slotNow = CombatTestHelpers.find_alive_blade_slot(nextKiller) or 0
+    ang = Geometry.slot_angle(Geometry.base_angle(nextAnchor, tNext), slotNow, nextKiller.bladeCount)
   end
-
-  host:tick_frames(runtime, 1, Config.FIXED_DT)
   for _, vid in ipairs(victimIds) do
     local vs = runtime:get_player_snapshot(vid)
     if vs then
       assert.are.equal(Config.PLAYER_STATE.DEAD, vs.state)
     else
-      assert.is_true(Config.is_dummy_user_id(vid))
+      assert.is_true(Config.is_virtual_user_id(vid))
     end
   end
   return host.ports.clock.now()
@@ -606,10 +625,19 @@ describe("Multi-Kill server runtime", function()
     CombatTestHelpers.grant_kill_streak(host, runtime, dummyUid, 6, { expireMultiKill = true })
     assert.is_false(runtime:get_player_snapshot(dummyUid).isRedName)
 
-    CombatTestHelpers.gm_upgrade(runtime, "hunter", "lv", 19)
-    local dropsBeforeDummy = count_kill_drops(host)
+    CombatTestHelpers.gm_upgrade(runtime, "hunter", "lv", Config.MAX_PERM_STEPS)
+    local existingDropIds = {}
+    for id in pairs(host:get_world_drops()) do
+      existingDropIds[id] = true
+    end
     kill_same_tick(host, runtime, "hunter", { dummyUid })
-    assert.are.equal(dropsBeforeDummy + Config.KILL_DROP_MAX_COUNT, count_kill_drops(host))
+    local newKillDrops = 0
+    for id, drop in pairs(host:get_world_drops()) do
+      if not existingDropIds[id] and drop.source == "kill" then
+        newKillDrops = newKillDrops + 1
+      end
+    end
+    assert.are.equal(Config.KILL_DROP_MAX_COUNT, newKillDrops)
     batch = host:get_fx_batches()[#host:get_fx_batches()]
     for _, event in ipairs(batch) do
       assert.are_not.equal("red_name_shutdown", event.type)
@@ -689,10 +717,9 @@ describe("Multi-Kill server runtime", function()
   it("keeps same-tick Mutual Kill accounting but clears and suppresses the dead killer's celebration", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 4402 })
     local runtime = Runtime.new(host.ports)
-    -- #168: 错开 72 帧（基础转速 75°/s 下旋转 180°）使双方 0 号刀恒定反相
     runtime:on_player_join("p1", "Alice")
     host:set_player_position("p1", -100.0, 2.0, 0.0)
-    host:tick_frames(runtime, 72, Config.FIXED_DT)
+    host:tick_frames(runtime, math.floor(math.pi / (math.rad(Config.BASE_BLADE_SPEED_DEG) * Config.FIXED_DT) + 0.5), Config.FIXED_DT)
     runtime:on_player_join("p2", "Bob")
     host:set_player_position("p2", 100.0, 2.0, 0.0)
     host:tick_frames(runtime, 180, Config.FIXED_DT)

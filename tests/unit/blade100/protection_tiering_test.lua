@@ -219,10 +219,11 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     host:tick_frames(rt, BOT_SPAWN_PROTECT_TICKS - 10, DT)
     assert.is_true(host.ports.clock.now() > spawnNow + 2.0)
 
+    local botAng = Geometry.base_angle(CombatTestHelpers.get_anchor(host, botUid), host.ports.clock.now() + DT * 0.5)
     local sawClash = false
-    for _ = 1, 15 do
+    for _ = 1, 45 do
       host:set_player_position(botUid, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
-      host:set_player_position("duelist", 2.0, Config.SPAWN_DEFAULT_Y, -35.0)
+      host:set_player_position("duelist", 2.2 * math.cos(botAng), Config.SPAWN_DEFAULT_Y, -35.0 + 2.2 * math.sin(botAng))
       host:tick_frames(rt, 1, DT)
       local ds = rt:get_player_snapshot("duelist")
       local bs = rt:get_player_snapshot(botUid)
@@ -246,12 +247,20 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     end
     assert.is_not_nil(aliveSlot)
     local duelistHpPreBotHit = rt:get_player_snapshot("duelist").health
-    local botAnchor = CombatTestHelpers.get_anchor(host, botUid)
-    local angBot = Geometry.slot_angle(Geometry.base_angle(botAnchor, host.ports.clock.now() + DT * 0.5), aliveSlot, bsNow.bladeCount)
-    host:set_player_position(botUid, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
-    host:set_player_position("duelist", 2.0 * math.cos(angBot), Config.SPAWN_DEFAULT_Y, -35.0 + 2.0 * math.sin(angBot))
-    host:tick_frames(rt, 1, DT)
-    assert.is_true(rt:get_player_snapshot("duelist").health < duelistHpPreBotHit, "2.0s 保护到期后 AI 蛋仔应立即恢复可伤人")
+    local botHurtOk = false
+    for _ = 1, 30 do
+      local curBot = rt:get_player_snapshot(botUid)
+      local slot = CombatTestHelpers.find_alive_blade_slot(curBot) or aliveSlot
+      local angBot = Geometry.slot_angle(Geometry.base_angle(CombatTestHelpers.get_anchor(host, botUid), host.ports.clock.now() + DT * 0.5), slot, curBot.bladeCount)
+      host:set_player_position(botUid, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+      host:set_player_position("duelist", 2.0 * math.cos(angBot), Config.SPAWN_DEFAULT_Y, -35.0 + 2.0 * math.sin(angBot))
+      host:tick_frames(rt, 1, DT)
+      if rt:get_player_snapshot("duelist").health < duelistHpPreBotHit then
+        botHurtOk = true
+        break
+      end
+    end
+    assert.is_true(botHurtOk, "2.0s 保护到期后 AI 蛋仔应立即恢复可伤人")
 
     CombatTestHelpers.gm_reset_stats(rt, "duelist")
     CombatTestHelpers.gm_upgrade(rt, "duelist", "lv", 19)

@@ -154,6 +154,20 @@ function Economy:flush_player(player, storage)
   return ok, ok and 1 or 0, err
 end
 
+-- 仅供 Studio GM 试玩清档调用；平台「清除存档」不联动清空跨房间付费永久强化。
+function Economy:reset_player_perm(player, storage)
+  if not player or not player.userId or is_dummy_user(player.userId, player) then
+    return false, "invalid_player"
+  end
+  player.permStats = Stats.copy_stats(nil, Config.MAX_PERM_STEPS)
+  player.permLoadFailed = false
+  player.permDirty = true
+  local record = Economy.build_perm_record(player)
+  self.pendingDirty[player.userId] = record
+  local ok, err = flush_record(self, storage, player.userId, record, player)
+  return true, ok, err
+end
+
 function Economy:flush_all(players, storage)
   local recordsByUid = {}
   local uids = {}

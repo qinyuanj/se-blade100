@@ -298,7 +298,7 @@ local function format_hud_summary(hudStats)
   if type(hudStats) ~= "table" then
     return "--"
   end
-  local lv = math.floor(tonumber(hudStats.bladeLevel) or 1)
+  local lv = math.floor(tonumber(hudStats.bladeLevel) or (Config.BASE_LEVEL or 0))
   local alive = math.floor(tonumber(hudStats.aliveBladeCount) or 0)
   local cnt = math.floor(tonumber(hudStats.bladeCount) or 0)
   local kills = math.floor(tonumber(hudStats.killCount) or 0)

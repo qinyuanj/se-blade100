@@ -793,7 +793,7 @@ describe("blade100 client visual tiers & HUD controller", function()
       label = "永久刀攻",
       newValue = 2,
     }, "p1")
-    assert.are.equal("购买成功：永久刀攻（2/19）", msg)
+    assert.are.equal("购买成功：永久刀攻（2/20）", msg)
     assert.are.equal(SessionUiTips.DURATION_NORMAL, dur)
     assert.is_true(dur > 3.0)
 

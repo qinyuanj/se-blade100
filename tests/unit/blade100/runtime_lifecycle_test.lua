@@ -53,7 +53,7 @@ describe("blade100 runtime lifecycle & spawn (R-040, R-041)", function()
 
     assert.are.equal("Alive", char.attrs.B_State)
     assert.are.equal(Config.BASE_BLADE_COUNT, char.attrs.B_Count)
-    assert.are.equal(1, char.attrs.B_Level)
+    assert.are.equal(Config.BASE_LEVEL, char.attrs.B_Level)
     assert.is_near(Config.BASE_BLADE_LENGTH, char.attrs.B_Len, 1e-9)
     assert.is_near(math.rad(Config.BASE_BLADE_SPEED_DEG), char.attrs.B_Omega, 1e-9)
     assert.are.equal(3, char.attrs.B_Mask)
