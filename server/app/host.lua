@@ -1133,6 +1133,12 @@ local function create_host_internal(rawEnv)
       return nil, true
     end
     local ok, data = pcall(function()
+      local getOptions = e.DataStoreGetOptions or _G.DataStoreGetOptions
+      if getOptions then
+        local options = getOptions.New()
+        options.UseCache = false
+        return store:GetAsync(tostring(userId), options)
+      end
       return store:GetAsync(tostring(userId))
     end)
     if ok then
