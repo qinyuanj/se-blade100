@@ -154,7 +154,7 @@ function Economy:flush_player(player, storage)
   return ok, ok and 1 or 0, err
 end
 
--- 仅供 Studio GM 试玩清档调用；平台「清除存档」不联动清空跨房间付费永久强化。
+-- 仅供 Studio GM 试玩清档调用；仅重置永久强化，减时卡保持不变。
 function Economy:reset_player_perm(player, storage)
   if not player or not player.userId or is_dummy_user(player.userId, player) then
     return false, "invalid_player"
