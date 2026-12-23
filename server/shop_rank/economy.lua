@@ -157,15 +157,15 @@ end
 -- 仅供 Studio GM 试玩清档调用；仅重置永久强化，减时卡保持不变。
 function Economy:reset_player_perm(player, storage)
   if not player or not player.userId or is_dummy_user(player.userId, player) then
-    return false, "invalid_player"
+    return { resetOk = false, reason = "invalid_player" }
+  end
+  if player.permLoadFailed then
+    return { resetOk = false, reason = "perm_load_failed" }
   end
   player.permStats = Stats.copy_stats(nil, Config.MAX_PERM_STEPS)
-  player.permLoadFailed = false
-  player.permDirty = true
-  local record = Economy.build_perm_record(player)
-  self.pendingDirty[player.userId] = record
-  local ok, err = flush_record(self, storage, player.userId, record, player)
-  return true, ok, err
+  self:mark_dirty(player)
+  local saved = self:flush_player(player, storage)
+  return { resetOk = true, saved = saved == true }
 end
 
 function Economy:flush_all(players, storage)

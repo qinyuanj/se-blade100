@@ -35,6 +35,8 @@ GmProtocol.ACK_KIND = "gm_ack"
 
 GmProtocol.ACK_REASON_LABELS = {
   not_studio = "仅 Studio 试玩模式可用",
+  perm_load_failed = "永久强化读档失败，暂不可重置",
+  save_perm_failed = "永久强化写盘失败，离房时自动重试",
   invalid_sender = "发送者无效",
   missing_player = "玩家尚未就绪",
   unknown_action = "未知 GM 指令",

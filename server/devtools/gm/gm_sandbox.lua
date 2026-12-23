@@ -369,14 +369,16 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
   local action = cmd.action
   local userId = player.userId
   local ports = self.ports
-  local function recompute_and_refill(isSlowed, isSpeedBoosted)
+  local function recompute_stats(isSlowed, isSpeedBoosted)
     local oldOmega = player.stats and player.stats.bladeSpeedRad or 0.0
     player.stats = Stats.compute(player.permStats, player.runStats, isSlowed, player.isRedName, isSpeedBoosted)
     if player.anchor and player.stats.bladeSpeedRad ~= oldOmega then
       Geometry.set_omega_keep_phase(player.anchor, now, player.stats.bladeSpeedRad)
     end
-    player.health = player.stats.maxHealth
-    Stats.refill_blades(player)
+    if player.state == Config.PLAYER_STATE.ALIVE then
+      player.health = player.stats.maxHealth
+      Stats.refill_blades(player)
+    end
     ports.sync_player(player, now)
     ports.send_hud(player, now)
   end
@@ -391,7 +393,7 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     for k, maxTotal in pairs(GmProtocol.MAX_TOTAL_STEPS) do
       player.runStats[k] = math.max(0, maxTotal - (perm[k] or 0))
     end
-    recompute_and_refill(StateMatrix.is_slowed(player, now), StateMatrix.is_speed_boosted(player, now))
+    recompute_stats(StateMatrix.is_slowed(player, now), StateMatrix.is_speed_boosted(player, now))
     return { ok = true }
   elseif action == "reset_stats" then
     player.runStats = copy_stats(nil)
@@ -400,16 +402,19 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     player.speedBoostEnd = 0.0
     player.invulnerableEnd = 0.0
     player.protectedEnd = 0.0
-    recompute_and_refill(false, false)
+    recompute_stats(false, false)
     return { ok = true }
   elseif action == "reset_perm_stats" then
-    local okReset, _, resetErr = ports.reset_perm_stats(player)
-    if not okReset then
-      return { ok = false, reason = resetErr or "reset_perm_failed" }
+    local resetRes = ports.reset_perm_stats(player)
+    if not resetRes.resetOk then
+      return { ok = false, reason = resetRes.reason }
     end
-    recompute_and_refill(StateMatrix.is_slowed(player, now), StateMatrix.is_speed_boosted(player, now))
+    recompute_stats(StateMatrix.is_slowed(player, now), StateMatrix.is_speed_boosted(player, now))
     if ports.send_respawn_state then
       ports.send_respawn_state(player, now)
+    end
+    if not resetRes.saved then
+      return { ok = false, reason = "save_perm_failed" }
     end
     return { ok = true }
   elseif action == "apply_shield" then

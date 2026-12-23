@@ -416,7 +416,7 @@ function Protocol.normalize_pre_death_stats(rawStats, permStats, runStats, extra
       Config.MAX_MOVE_STEPS
     )
   else
-    moveSteps = Stats.clamp((perm.move or 0) + (run.move or 0), 0, Config.MAX_MOVE_STEPS)
+    moveSteps = computed.moveSteps
   end
   local walkSpeed = canUseRawWalkSpeed
     and rawWalkSpeed

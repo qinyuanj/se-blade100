@@ -834,6 +834,30 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
     shop:UpdateRespawn({
       visible = true,
+      state = Config.PLAYER_STATE.ALIVE,
+      respawnRemain = 8.0,
+      gold = 500,
+      permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+      shopItems = {},
+    }, {
+      bladeLevel = 0,
+      bladeCount = 2,
+      bladeSpeedDeg = 60,
+      bladeLength = 2.0,
+      walkSpeed = Config.BASE_WALK_SPEED,
+      maxHealth = 500,
+    })
+    local baseCards = shop.nodes.shopCards
+    assert.are.equal("初始：Lv.0 10/210", baseCards[Config.GOODS_ID.PERM_LV].totalLabel.Text)
+    assert.are.equal("初始：Lv.0 2/22", baseCards[Config.GOODS_ID.PERM_CNT].totalLabel.Text)
+    assert.are.equal("初始：Lv.0 60/360°/s", baseCards[Config.GOODS_ID.PERM_SPD].totalLabel.Text)
+    assert.are.equal("初始：Lv.0 2.0/12.0m", baseCards[Config.GOODS_ID.PERM_LEN].totalLabel.Text)
+    assert.are.equal("初始：Lv.0 100%/300%", baseCards[Config.GOODS_ID.PERM_MOVE].totalLabel.Text)
+    assert.are.equal("初始：Lv.0 500/2500", baseCards[Config.GOODS_ID.PERM_HP].totalLabel.Text)
+    assert.are.equal("本局战绩：0 击杀 · Lv.0 · 2 把刀", shop.nodes.summaryLabel.Text)
+
+    shop:UpdateRespawn({
+      visible = true,
       state = Config.PLAYER_STATE.DEAD,
       respawnRemain = 8.0,
       gold = 500,

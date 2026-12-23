@@ -84,8 +84,8 @@ describe("blade100 #204 GM 仅凭 RunService:IsStudio() 自动开关", function(
     local startedRelease = drvRelease.start_host({ aiEnabled = false })
     drvRelease.add_player("prod_u", "ProdPlayer")
     assert.is_nil(drvRelease.get_remote_event(Config.EVENTS.GM))
+    assert.is_false(startedRelease.runtime:on_gm_command("prod_u", { action = "max_all_stats" }, false).ok)
     local prodSnap = startedRelease.runtime:get_player_snapshot("prod_u")
-    assert.is_true(startedRelease.runtime:on_gm_command("prod_u", { action = "max_all_stats" }, false).ok == false)
     assert.are.equal(0, prodSnap.stats.bladeLevel)
     startedRelease.stop()
 
@@ -200,7 +200,7 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     startedReload.stop()
   end)
 
-  it("reset_perm_stats 写盘失败时待写记录保持全零且下次离房保存不回写旧值", function()
+  it("reset_perm_stats 写盘失败时返回失败回执、待写记录保持全零且下次离房保存不回写旧值", function()
     local permTable = {
       fail_user = {
         version = 1,
@@ -222,7 +222,8 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     local player = drv.add_player("fail_user", "FailUser")
     drv.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 2, player)
     local gmRes = started.runtime:on_gm_command("fail_user", { action = "reset_perm_stats" }, true)
-    assert.is_true(gmRes.ok)
+    assert.is_false(gmRes.ok)
+    assert.are.equal("save_perm_failed", gmRes.reason)
     local snap = started.runtime:get_player_snapshot("fail_user")
     assert_zero_perm(snap.permStats)
     assert.are.equal(2, snap.permRespawnCharmCount)
@@ -240,6 +241,70 @@ describe("blade100 #204 Studio reset_perm_stats 试玩清档", function()
     drvReload.add_player("fail_user", "FailUser")
     assert_baseline_stats(startedReload.runtime:get_player_snapshot("fail_user").stats)
     startedReload.stop()
+  end)
+
+  it("permLoadFailed 读档失败时拒绝 reset_perm_stats 且不覆盖原减时卡或永久强化", function()
+    local permTable = {
+      load_fail_user = {
+        version = 1,
+        permStats = { lv = 5, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+        permRespawnCharmCount = 4,
+      },
+    }
+    local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
+    drv.permDataStore.GetAsync = function()
+      error("simulated read failure")
+    end
+
+    local started = drv.start_host({ aiEnabled = false })
+    drv.add_player("load_fail_user", "LoadFailUser")
+    local before = started.runtime:get_player_snapshot("load_fail_user")
+    assert.is_true(before.permLoadFailed)
+
+    local res = started.runtime:on_gm_command("load_fail_user", { action = "reset_perm_stats" }, true)
+    assert.is_false(res.ok)
+    assert.are.equal("perm_load_failed", res.reason)
+    assert.are.equal(0, #drv.storeSets)
+    assert.are.equal(5, permTable.load_fail_user.permStats.lv)
+    assert.are.equal(4, permTable.load_fail_user.permRespawnCharmCount)
+    local after = started.runtime:get_player_snapshot("load_fail_user")
+    assert.is_true(after.permLoadFailed)
+    assert.are.equal(before.permStats.lv, after.permStats.lv)
+    started.stop()
+  end)
+
+  it("阵亡时 reset_perm_stats 更新永久强化与商城状态且不恢复当前生命或刀阵", function()
+    local permTable = {}
+    local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
+    local started = drv.start_host({ aiEnabled = false })
+    local player = drv.add_player("dead_user", "DeadUser")
+    drv.fire_goods_purchase(Config.GOODS_ID.PERM_LV, 2, player)
+    drv.fire_goods_purchase(Config.GOODS_ID.RESPAWN_CHARM, 3, player)
+    assert.is_true(started.runtime:on_gm_command("dead_user", { action = "kill_self" }, true).ok)
+
+    local deadBefore = started.runtime:get_player_snapshot("dead_user")
+    assert.are.equal(Config.PLAYER_STATE.DEAD, deadBefore.state)
+    assert.are.equal(0, deadBefore.health)
+    assert.are.equal(0, deadBefore.aliveBladeCount)
+
+    local res = started.runtime:on_gm_command("dead_user", { action = "reset_perm_stats" }, true)
+    assert.is_true(res.ok)
+    local deadAfter = started.runtime:get_player_snapshot("dead_user")
+    assert.are.equal(Config.PLAYER_STATE.DEAD, deadAfter.state)
+    assert_zero_perm(deadAfter.permStats)
+    assert.are.equal(3, deadAfter.permRespawnCharmCount)
+    assert.are.equal(0, deadAfter.health)
+    assert.are.equal(0, deadAfter.aliveBladeCount)
+    for _, durability in ipairs(deadAfter.blades) do
+      assert.are.equal(0, durability)
+    end
+    assert.are.equal(500, deadAfter.maxHealth)
+
+    local respawnState = find_last_client_msg(drv, "dead_user", "respawn_state")
+    assert.is_not_nil(respawnState)
+    assert_zero_perm(respawnState.permStats)
+    assert.are.equal(3, respawnState.permRespawnCharmCount)
+    started.stop()
   end)
 
   it("非 Studio 调用 reset_perm_stats 返回 not_studio 且零写盘零变更", function()
