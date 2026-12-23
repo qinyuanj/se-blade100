@@ -75,6 +75,7 @@ local function get_env(env)
     CFrame = CFrame,
     Color = Color,
     Color3 = Color3,
+    DataStoreGetOptions = DataStoreGetOptions,
     Enums = Enums,
     RaycastParams = RaycastParams,
     RemoteEvent = RemoteEvent,
@@ -1133,7 +1134,7 @@ local function create_host_internal(rawEnv)
       return nil, true
     end
     local ok, data = pcall(function()
-      local getOptions = e.DataStoreGetOptions or _G.DataStoreGetOptions
+      local getOptions = e.DataStoreGetOptions
       if getOptions then
         local options = getOptions.New()
         options.UseCache = false

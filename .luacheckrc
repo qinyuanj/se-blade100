@@ -49,6 +49,7 @@ files["server/app/host.lua"] = {
     "CFrame",
     "Color",
     "Color3",
+    "DataStoreGetOptions",
     "Enums",
     "RaycastParams",
     "RemoteEvent",
