@@ -1111,8 +1111,9 @@ local function create_host_internal(rawEnv)
       return nil, false
     end
     if not permStore then
+      local storeName = Config.PERM_STORE_NAME or "Blade100_Perm_v2"
       local ok, store = pcall(function()
-        return ds:GetDataStore("Blade100_Perm_v1")
+        return ds:GetDataStore(storeName)
       end)
       if not ok or not store then
         return nil, true
@@ -1126,7 +1127,8 @@ local function create_host_internal(rawEnv)
     local store, hasService = get_perm_store()
     if not store then
       if hasService then
-        return nil, false, "Blade100_Perm_v1 unavailable"
+        local storeName = Config.PERM_STORE_NAME or "Blade100_Perm_v2"
+        return nil, false, storeName .. " unavailable"
       end
       return nil, true
     end
@@ -1286,7 +1288,9 @@ function Host.start(rawEnv, opts)
     RunService = nil
   end
   local isStudio = false
-  if RunService then
+  if opts and opts.isStudio ~= nil then
+    isStudio = opts.isStudio == true
+  elseif Config.GM_ENABLED == true and RunService then
     local isStudioFn = read_field_safe(RunService, "IsStudio")
     if type(isStudioFn) == "function" then
       local okStudio, studioValue = pcall(isStudioFn, RunService)

@@ -164,10 +164,19 @@ describe("blade100 client UiStyle", function()
     assert.are.equal(6, #UiStyle.STAT_META)
     local expectedKeys = { "lv", "cnt", "spd", "len", "move", "hp" }
     local expectedCaps = { "bladeLevel", "bladeCount", "bladeSpeed", "bladeLength", "walkSpeed", "maxHealth" }
+    local expectedGoods = {
+      Config.GOODS_ID.PERM_LV,
+      Config.GOODS_ID.PERM_CNT,
+      Config.GOODS_ID.PERM_SPD,
+      Config.GOODS_ID.PERM_LEN,
+      Config.GOODS_ID.PERM_MOVE,
+      Config.GOODS_ID.PERM_HP,
+    }
     for idx, meta in ipairs(UiStyle.STAT_META) do
       assert.are.equal(expectedKeys[idx], meta.key)
       assert.are.equal(expectedKeys[idx], meta.permKey)
       assert.are.equal(expectedCaps[idx], meta.capKey)
+      assert.are.equal(expectedGoods[idx], meta.goodsId)
       assert.is_string(meta.label)
       assert.is_string(meta.shortLabel)
       assert.is_string(meta.maxLabel)

@@ -108,6 +108,11 @@ function UiHudView:Init(ctx)
     onToggle = function()
       self:ToggleStatsExpanded()
     end,
+    onBuyShopItem = function(goodsId)
+      if self.ctx and self.ctx.onBuyShopItem then
+        self.ctx.onBuyShopItem(goodsId)
+      end
+    end,
   })
   local itemMiniNodes = self._itemMiniboard:init({
     world              = world,

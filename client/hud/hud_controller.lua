@@ -145,7 +145,10 @@ local function has_display_timer_changed(d, hudStats, now, uidOverride)
 end
 
 local function resolve_shop_items(d)
-  if d.respawnState and d.respawnState.shopItems then
+  if d.shopStateSource == "respawn" and d.respawnState and d.respawnState.shopItems then
+    return d.respawnState.shopItems
+  end
+  if d.hudStats == nil and d.respawnState and d.respawnState.shopItems then
     return d.respawnState.shopItems
   end
   if d.fallbackShopItems == nil or d.fallbackShopItemsHudRef ~= d.hudStats then
@@ -425,6 +428,7 @@ local function apply_hud_stats_batch(d, payload, hasMask, nextMask)
     st.bladeMask:set(nextMask)
   end
   d.hudStats = payload
+  d.shopStateSource = "hud"
   record_display_timers(d, payload, d.lastNow)
   st.hudStats:set(payload)
   if d.respawnState and d.respawnState.visible and payload.state == Config.PLAYER_STATE.ALIVE then
@@ -443,6 +447,7 @@ local function apply_respawn_state_batch(d, nextRs, hasMask, nextMask)
     st.bladeMask:set(nextMask)
   end
   d.respawnState = nextRs
+  d.shopStateSource = "respawn"
   d.lastRespawnStateRef = nextRs
   d.lastRespawnNotifyRemain = nextRs.respawnRemain
   st.respawnState:set(nextRs)
@@ -535,6 +540,7 @@ function HudController.new(port)
     lastRespawnNotifyRemain = nil,
     fallbackShopItems = nil,
     fallbackShopItemsHudRef = nil,
+    shopStateSource = nil,
     states = states,
     ownedTree = nil,
     dock = nil,

@@ -512,6 +512,34 @@ describe("blade100 client visual tiers & HUD controller", function()
     assert.is_true(byName.panel_whiteTip.Visible)
     assert.are.equal("当前状态不可购买", byName.label_whiteTip.Text)
 
+    stateSignal:Fire({
+      kind = "hud_stats",
+      serverTime = 11.1,
+      state = Config.PLAYER_STATE.ALIVE,
+      bladeLevel = Config.BASE_LEVEL,
+      bladeCount = Config.BASE_BLADE_COUNT,
+      health = Config.BASE_MAX_HEALTH,
+      maxHealth = Config.BASE_MAX_HEALTH,
+      permStats = { lv = Config.MAX_PERM_STEPS, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+      permRespawnCharmCount = 0,
+      caps = {},
+    })
+    local panelStatHp = byName.panel_stat_hp
+    local panelStatHpInner = byName.panel_stat_hp_inner
+    local UiStyle = require("client.ui_kit.api").UiStyle
+    assert.is_true(panelStatHp.TouchEnabled)
+    panelStatHp.OnTouchBegan:Fire(localPlayer)
+    assert.are.equal(UiStyle.STYLE.PARCHMENT_INSET_COLOR.r, panelStatHpInner.Color.r)
+    panelStatHp.OnTouchEnded:Fire(localPlayer)
+    assert.are.equal(UiStyle.STYLE.PARCHMENT_BG_COLOR.r, panelStatHpInner.Color.r)
+    panelStatHp.OnClicked:Fire(localPlayer)
+    assert.are.equal(3, #purchasePanels)
+    assert.are.equal(Config.GOODS_ID.PERM_HP, purchasePanels[3].goodsId)
+
+    byName.panel_stat_lv.OnClicked:Fire(localPlayer)
+    assert.are.equal(3, #purchasePanels)
+    assert.are.equal("已达购买上限，无法重复购买", byName.label_whiteTip.Text)
+
     serverTime = 14.1
     frameSignal:Fire()
     assert.is_true(byName.panel_whiteTip.Visible, "白字提示须停留超过 3 秒")

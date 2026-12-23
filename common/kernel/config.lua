@@ -400,6 +400,7 @@ Config.EVENTS = {
 }
 
 Config.GM_DUMMY_PREFIX = "__gm_dummy_"
+Config.GM_ENABLED = false
 Config.GM_DUMMY_CONTAINER_NAME = "Blade100_SandboxDummies"
 Config.GM_MAX_DUMMIES = 100
 Config.GM_MAX_SPAWNED_ICE = 24
@@ -718,9 +719,10 @@ Config.BOARD_FLUSH_INTERVAL = 60.0
 Config.BOARD_FLUSH_TICKS = 1800
 Config.BOARD_FLUSH_BACKOFF_SECONDS = 5.0
 Config.BOARD_FLUSH_BATCH_SIZE = 50
+Config.PERM_STORE_NAME = "Blade100_Perm_v2"
 Config.BOARD_STORE_NAMES = {
-  KILL = "Blade100_KillBoard_v1",
-  RESPAWN = "Blade100_RespawnBoard_v1",
+  KILL = "Blade100_KillBoard_v2",
+  RESPAWN = "Blade100_RespawnBoard_v2",
 }
 
 return Config
