@@ -116,6 +116,30 @@ function Economy:mark_dirty(player)
   self.pendingDirty[player.userId] = Economy.build_perm_record(player)
 end
 
+local PERM_STAT_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
+
+local function records_equal(a, b)
+  if a == b then
+    return true
+  end
+  if type(a) ~= "table" or type(b) ~= "table" then
+    return false
+  end
+  if (a.version or 1) ~= (b.version or 1) then
+    return false
+  end
+  if (a.permRespawnCharmCount or 0) ~= (b.permRespawnCharmCount or 0) then
+    return false
+  end
+  local pa, pb = a.permStats or {}, b.permStats or {}
+  for _, key in ipairs(PERM_STAT_KEYS) do
+    if (pa[key] or 0) ~= (pb[key] or 0) then
+      return false
+    end
+  end
+  return true
+end
+
 local function flush_record(self, storage, userId, record, player)
   if player and player.permLoadFailed then
     return false, "perm_load_failed"
@@ -125,13 +149,17 @@ local function flush_record(self, storage, userId, record, player)
   end
   local ok, err = storage.save_perm(userId, record)
   if ok then
-    self.pendingDirty[userId] = nil
-    if player then
+    if self.pendingDirty[userId] and records_equal(self.pendingDirty[userId], record) then
+      self.pendingDirty[userId] = nil
+    end
+    if player and records_equal(Economy.build_perm_record(player), record) then
       player.permDirty = false
     end
     return true, nil
   end
-  self.pendingDirty[userId] = record
+  if self.pendingDirty[userId] == nil or not player then
+    self.pendingDirty[userId] = record
+  end
   if player then
     player.permDirty = true
   end
@@ -157,16 +185,16 @@ end
 -- 仅供 Studio GM 试玩清空永久存档调用：永久强化与减时卡一并清零并立即落盘。
 function Economy:clear_player_perm_save(player, storage)
   if not player or not player.userId or is_dummy_user(player.userId, player) then
-    return { resetOk = false, reason = "invalid_player" }
+    return { ok = false, reason = "invalid_player" }
   end
   if player.permLoadFailed then
-    return { resetOk = false, reason = "perm_load_failed" }
+    return { ok = false, reason = "perm_load_failed" }
   end
   player.permStats = Stats.copy_stats(nil, Config.MAX_PERM_STEPS)
   player.permRespawnCharmCount = 0
   self:mark_dirty(player)
   local saved = self:flush_player(player, storage)
-  return { resetOk = true, saved = saved == true }
+  return { ok = true, saved = saved == true }
 end
 
 function Economy:flush_all(players, storage)

@@ -907,6 +907,7 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
       rootNode = env.rootNode,
       sw = 1280,
       sh = 720,
+      readServerTime = function() return now end,
       onCommand = function(cmd)
         dispatched[#dispatched + 1] = cmd
         return true
@@ -917,7 +918,8 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
     local clearBtn = env.byName.btn_gmAct_clear_perm_save
     local clearLabel = env.byName.label_gmAct_clear_perm_save
     assert.is_not_nil(clearBtn)
-    assert.are.equal("清空存档", clearLabel.Text)
+    local defaultText = clearLabel.Text
+    assert.are.equal("清空存档", defaultText)
 
     clearBtn.OnClicked:Fire("gm")
     assert.are.equal(0, #dispatched)
@@ -927,44 +929,67 @@ describe("blade100 Studio 客户端直挂 World 假人同步、渲染与断连�
     clearBtn.OnClicked:Fire("gm")
     assert.are.equal(1, #dispatched)
     assert.are.same({ action = "clear_perm_save" }, dispatched[1])
-    assert.are.equal("清空存档", clearLabel.Text)
+    assert.are.equal(defaultText, clearLabel.Text)
     assert.are.equal(UiStyle.STYLE.REFORGE_CRIMSON_COLOR.r, clearBtn.Color.r)
 
     clearBtn.OnClicked:Fire("gm")
     panel:UpdateState({ state = "Alive", bladeLevel = 0, aliveBladeCount = 2, bladeCount = 2, killCount = 0 })
     assert.are.equal("再点确认清档", clearLabel.Text, "普通 HUD 刷新不得打断待确认状态")
 
+    now = now + 2.9
     panel:Step(now)
-    now = now + 3.1
+    assert.are.equal("再点确认清档", clearLabel.Text)
+    clearBtn.OnClicked:Fire("gm")
+    assert.are.equal(2, #dispatched, "2.9 秒内的第二次点击必须确认")
+    assert.are.equal(defaultText, clearLabel.Text)
+
+    clearBtn.OnClicked:Fire("gm")
+    now = now + 3.05
+    clearBtn.OnClicked:Fire("gm")
+    assert.are.equal(2, #dispatched, "超过 3 秒即使 Step 尚未执行也不得直接确认")
+    assert.are.equal("再点确认清档", clearLabel.Text, "超时后的点击应重新开启一轮待确认")
+    now = now + 3.05
     panel:Step(now)
-    assert.are.equal("清空存档", clearLabel.Text)
-    assert.are.equal(1, #dispatched)
+    assert.are.equal(defaultText, clearLabel.Text)
+    assert.are.equal(2, #dispatched)
 
     clearBtn.OnClicked:Fire("gm")
     panel:SelectTab("items")
-    assert.are.equal("清空存档", clearLabel.Text)
+    assert.are.equal(defaultText, clearLabel.Text)
     panel:SelectTab("self")
     clearBtn.OnClicked:Fire("gm")
     clearBtn.OnClicked:Fire("gm")
-    assert.are.equal(2, #dispatched)
+    assert.are.equal(3, #dispatched)
     clearBtn.OnClicked:Fire("gm")
     panel:SetExpanded(false)
-    assert.are.equal("清空存档", clearLabel.Text)
+    assert.are.equal(defaultText, clearLabel.Text)
 
     panel:SetExpanded(true)
     clearBtn.OnClicked:Fire("gm")
     env.byName.btn_gmAct_reset_stats.OnClicked:Fire("gm")
-    assert.are.equal("清空存档", clearLabel.Text)
-    assert.are.equal(3, #dispatched)
-    assert.are.equal("reset_stats", dispatched[3].action)
+    assert.are.equal(defaultText, clearLabel.Text)
+    assert.are.equal(4, #dispatched)
+    assert.are.equal("reset_stats", dispatched[4].action)
+
+    clearBtn.OnClicked:Fire("gm")
+    clearBtn.OnClicked:Fire("gm")
+    assert.are.equal(5, #dispatched)
+    clearBtn.OnClicked:Fire("gm")
+    env.byName.btn_gmResetAll.OnClicked:Fire("gm")
+    assert.are.equal(defaultText, clearLabel.Text, "点击页脚一键重置战场也必须取消清档待确认状态")
+    clearBtn.OnClicked:Fire("gm")
+    now = now + 3.05
+    panel:Step(now)
+    assert.are.equal(defaultText, clearLabel.Text)
+
+    panel.ctx.readServerTime = nil
     panel:Step(now)
     clearBtn.OnClicked:Fire("gm")
-    now = now + 2.9
-    panel:Step(now)
     assert.are.equal("再点确认清档", clearLabel.Text)
-    now = now + 0.2
-    panel:Step(now)
-    assert.are.equal("清空存档", clearLabel.Text)
+    panel:Step(now + 1.5, 1.5)
+    assert.are.equal("再点确认清档", clearLabel.Text)
+    panel:Step(now + 3.1, 1.6)
+    assert.are.equal(defaultText, clearLabel.Text, "未注入时钟时应由 Step 帧间隔在 3 秒后取消待确认")
 
     panel:Destroy()
   end)

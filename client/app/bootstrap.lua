@@ -291,6 +291,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
           Enums      = e.Enums,
           isStudio   = true,
           onCommand  = sendGmFn,
+          readServerTime = actions.readServerTime,
         })
         if okGm then
           gmView = candidateGm
@@ -414,7 +415,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
     get_viewport_layout = function()
       return viewportLayoutState:now()
     end,
-    step_hud_view = function(now, dt)
+    step_panel_views = function(now, dt)
       safe_view_call("HudView", hudView.Step, hudView, now, dt)
       if gmView then
         safe_view_call("GmPanel", gmView.Step, gmView, now, dt)
@@ -870,7 +871,7 @@ local function mount_session(opts)
         frameUiH,
         frameSampled
       )
-      panels.step_hud_view(now, dt)
+      panels.step_panel_views(now, dt)
       local arrowSpec = leaderTracker:compute(
         hud.signals.leaderState:now(),
         snapshots,

@@ -13,7 +13,7 @@ UiGmPanel.__index = UiGmPanel
 
 local GM_ZORDER = 70
 local CLEAR_SAVE_CONFIRM_SECONDS = 3.0
-local CLEAR_SAVE_ACTION = "clear_perm_save"
+local CLEAR_SAVE_ACTION = GmProtocol.ACTIONS.CLEAR_PERM_SAVE
 
 local TAB_LABELS = {
   self  = "自身",
@@ -58,7 +58,66 @@ local function build_command_payload(item)
   return payload
 end
 
+local disarm_clear_confirm
+
+local function read_panel_clock(self)
+  local fn = self.ctx and self.ctx.readServerTime
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local ok, value = pcall(fn)
+  if ok and type(value) == "number" then
+    return value
+  end
+  return nil
+end
+
+local function set_clear_confirm_pending(self, pending)
+  self._clearConfirmRemaining = nil
+  self._clearConfirmUntil = nil
+  local handle = self.nodes and self.nodes.buttons and self.nodes.buttons.clear_perm_save
+  if not handle then
+    self._clearConfirmPending = false
+    return
+  end
+  if pending == true then
+    self._clearConfirmPending = true
+    local now = read_panel_clock(self)
+    if now then
+      self._clearConfirmUntil = now + CLEAR_SAVE_CONFIRM_SECONDS
+    else
+      self._clearConfirmRemaining = CLEAR_SAVE_CONFIRM_SECONDS
+    end
+    handle.label.Text = "再点确认清档"
+    handle.setColor(STYLE.LEADER_RED_COLOR, STYLE.LEADER_RED_COLOR)
+  else
+    self._clearConfirmPending = false
+    handle.label.Text = self._clearSaveDefaultLabel
+    handle.setColor(TONE_COLORS.danger.normal, TONE_COLORS.danger.press)
+  end
+end
+
+disarm_clear_confirm = function(self)
+  if self._clearConfirmPending then
+    set_clear_confirm_pending(self, false)
+  end
+end
+
+local function is_clear_confirm_valid(self)
+  if not self._clearConfirmPending then
+    return false
+  end
+  if self._clearConfirmUntil ~= nil then
+    local now = read_panel_clock(self)
+    return now ~= nil and now <= self._clearConfirmUntil
+  end
+  return (self._clearConfirmRemaining or 0) > 0
+end
+
 local function dispatch_command(self, payload)
+  if not (payload and payload.action == CLEAR_SAVE_ACTION) then
+    disarm_clear_confirm(self)
+  end
   if not self.ctx or type(self.ctx.onCommand) ~= "function" then
     return false
   end
@@ -66,36 +125,16 @@ local function dispatch_command(self, payload)
   return ok and res ~= false
 end
 
-local function set_clear_confirm_pending(self, pending)
-  self._clearConfirmElapsed = nil
-  local handle = self.nodes and self.nodes.buttons and self.nodes.buttons.clear_perm_save
-  if not handle then
+local function handle_action_click(self, item)
+  if item.action ~= CLEAR_SAVE_ACTION then
+    dispatch_command(self, build_command_payload(item))
     return
   end
-  if pending == true then
-    self._clearConfirmElapsed = 0
-    handle.label.Text = "再点确认清档"
-    handle.setColor(STYLE.LEADER_RED_COLOR, STYLE.LEADER_RED_COLOR)
-  else
-    local defaultLabel = self._clearSaveDefaultLabel or "清空存档"
-    handle.label.Text = defaultLabel
-    handle.setColor(STYLE.REFORGE_CRIMSON_COLOR, STYLE.LEADER_RED_COLOR)
-  end
-end
-
-local function disarm_clear_confirm(self)
-  if self._clearConfirmElapsed ~= nil then
-    set_clear_confirm_pending(self, false)
-  end
-end
-
-local function handle_action_click(self, item)
-  if item.action ~= CLEAR_SAVE_ACTION or self._clearConfirmElapsed ~= nil then
+  if is_clear_confirm_valid(self) then
     disarm_clear_confirm(self)
     dispatch_command(self, build_command_payload(item))
     return
   end
-
   set_clear_confirm_pending(self, true)
 end
 
@@ -281,7 +320,6 @@ local function build_ai_rows(self, world, parent, rowW, btnH, rowH, colGap, api,
       onClick      = function()
         self._aiTarget = value
         refresh_ai_target_buttons(self)
-        disarm_clear_confirm(self)
         dispatch_command(self, {
           action = "ai_set_target",
           count  = value,
@@ -372,8 +410,10 @@ function UiGmPanel.new()
   self._lastHudStats = nil
   self._lastAck = nil
   self._aiTarget = Config.AI_DEFAULT_TARGET_POPULATION or 30
-  self._clearConfirmElapsed = nil
-  self._clearLastStepNow = nil
+  self._clearConfirmRemaining = nil
+  self._clearConfirmUntil = nil
+  self._clearConfirmPending = false
+  self._lastStepNow = nil
   self._clearSaveDefaultLabel = nil
   return self
 end
@@ -828,8 +868,9 @@ function UiGmPanel:ApplyLayout(layoutOrSw, sh)
 end
 
 function UiGmPanel:Destroy()
-  self._clearConfirmElapsed = nil
-  self._clearLastStepNow = nil
+  self._clearConfirmPending = false
+  self._clearConfirmRemaining = nil
+  self._clearConfirmUntil = nil
   if self.conns then
     disconnect_all(self.conns)
   end
@@ -893,23 +934,25 @@ function UiGmPanel:SelectTab(tabKey)
 end
 
 function UiGmPanel:Step(now, dt)
-  local delta = 0
-  if type(now) == "number" then
-    if type(self._clearLastStepNow) == "number" and now > self._clearLastStepNow then
-      delta = now - self._clearLastStepNow
-    end
-    self._clearLastStepNow = now
-  else
-    self._clearLastStepNow = nil
-    if type(dt) == "number" and dt > 0 then
-      delta = dt
-    end
-  end
-  if self._clearConfirmElapsed == nil then
+  local prevNow = self._lastStepNow
+  self._lastStepNow = (type(now) == "number") and now or nil
+  if not self._clearConfirmPending then
     return
   end
-  self._clearConfirmElapsed = self._clearConfirmElapsed + delta
-  if self._clearConfirmElapsed >= CLEAR_SAVE_CONFIRM_SECONDS then
+  if self._clearConfirmUntil ~= nil then
+    if not is_clear_confirm_valid(self) then
+      disarm_clear_confirm(self)
+    end
+    return
+  end
+  local delta = 0
+  if type(now) == "number" and type(prevNow) == "number" and now > prevNow then
+    delta = now - prevNow
+  elseif type(dt) == "number" and dt > 0 then
+    delta = dt
+  end
+  self._clearConfirmRemaining = (self._clearConfirmRemaining or 0) - delta
+  if self._clearConfirmRemaining <= 0 then
     disarm_clear_confirm(self)
   end
 end

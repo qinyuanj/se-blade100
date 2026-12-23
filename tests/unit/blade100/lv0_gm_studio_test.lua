@@ -400,4 +400,69 @@ describe("blade100 Studio 清空永久存档 clear_perm_save", function()
     assert.are.equal(0, permTable.live_buyer.permRespawnCharmCount)
     started.stop()
   end)
+
+  it("清档写盘挂起期间若有新的永久购买，旧写盘完成后不得清掉新待写记录", function()
+    local permTable = {
+      race_user = {
+        version = 1,
+        permStats = { lv = 3, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+        permRespawnCharmCount = 2,
+      },
+    }
+    local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
+    local started = drv.start_host({ aiEnabled = false })
+    local player = drv.add_player("race_user", "RaceUser")
+
+    local rawSetAsync = drv.permDataStore.SetAsync
+    local reentered = false
+    drv.permDataStore.SetAsync = function(self, key, val)
+      if not reentered then
+        reentered = true
+        drv.fire_goods_purchase(Config.GOODS_ID.PERM_CNT, 2, player)
+      end
+      return rawSetAsync(self, key, val)
+    end
+
+    local res = started.runtime:on_gm_command("race_user", { action = "clear_perm_save" }, true)
+    assert.is_true(res.ok)
+    drv.remove_player(player)
+
+    assert.is_table(permTable.race_user)
+    assert.are.equal(0, permTable.race_user.permStats.lv)
+    assert.are.equal(2, permTable.race_user.permStats.cnt, "清档后新购买的刀数上限必须在离房时落盘，不被旧清档覆盖")
+    assert.are.equal(0, permTable.race_user.permRespawnCharmCount)
+    started.stop()
+  end)
+
+  it("清档写盘挂起期间时钟前进后，同步 HUD 使用写盘完成后的最新时钟时间", function()
+    local permTable = {
+      slow_write_user = {
+        version = 1,
+        permStats = { lv = 4, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+        permRespawnCharmCount = 1,
+      },
+    }
+    local _, drv = HostTestEnv.create({ isStudio = true, permTable = permTable })
+    local started = drv.start_host({ aiEnabled = false })
+    drv.add_player("slow_write_user", "SlowWriteUser")
+
+    local rawSetAsync = drv.permDataStore.SetAsync
+    local advanced = false
+    drv.permDataStore.SetAsync = function(self, key, val)
+      if not advanced then
+        advanced = true
+        drv.tick(5)
+      end
+      return rawSetAsync(self, key, val)
+    end
+
+    local beforeServerTime = drv.now()
+    local res = started.runtime:on_gm_command("slow_write_user", { action = "clear_perm_save" }, true)
+    assert.is_true(res.ok)
+    local hud = find_last_client_msg(drv, "slow_write_user", "hud_stats")
+    assert.is_not_nil(hud)
+    assert.is_true((hud.serverTime or 0) >= beforeServerTime, "清档后的 HUD 时间戳不得停留在写盘挂起前的旧时间: " .. tostring(hud.serverTime))
+    started.stop()
+  end)
 end)
+
