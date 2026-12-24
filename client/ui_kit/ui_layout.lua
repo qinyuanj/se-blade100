@@ -152,7 +152,7 @@ function UiLayout.Compute(sw, sh)
   local tickOuterCenterRMin = math.sqrt(math.max(1, (ringOuterDiameter * 0.5) ^ 2 - (bladeTickMaxW * 0.5) ^ 2))
   local hpRingGap = math.max(2, 5 * scale)
   local hpRingDiameter = 2 * math.max(4, tickOuterCenterRMin - bladeTickLength - hpRingGap)
-  local centerInnerDiameter = hpRingDiameter * 0.72
+  local centerInnerDiameter = hpRingDiameter * 0.78
   local hpDeltaSizeW = math.min(120 * scale, ringOuterDiameter * 0.56)
   local hpDeltaSizeH = math.min(32 * scale, math.max(14 * scale, centerInnerDiameter * 0.24))
   local hpDeltaX = clamp(ringCx + ringOuterDiameter * 0.28, hpDeltaSizeW * 0.5 + 2, sw - hpDeltaSizeW * 0.5 - 2)
@@ -268,7 +268,7 @@ function UiLayout.Compute(sw, sh)
     ringOuterDiameter   = ringOuterDiameter,
     hpRingDiameter      = hpRingDiameter,
     centerInnerDiameter = centerInnerDiameter,
-    reforgeRingSize     = centerInnerDiameter,
+    reforgeRingSize     = centerInnerDiameter * 0.19,
     bladeTickLength     = bladeTickLength,
     bladeTickMinW       = bladeTickMinW,
     bladeTickMaxW       = bladeTickMaxW,
