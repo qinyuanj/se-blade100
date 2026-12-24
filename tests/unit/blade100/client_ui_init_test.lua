@@ -408,9 +408,11 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     fx.frameSignal:Fire()
 
     assert.is_near(1.0, fx.byName.img_bladeSlot_1.Opacity, 1e-6)
-    assert.are.equal("✕", fx.byName.label_bladeSlot_2.Text)
+    assert.is_false(fx.byName.img_bladeSlotFill_2.Visible)
+    assert.is_true(fx.byName.img_bladeSlot_2.Opacity < 0.8)
     assert.is_near(1.0, fx.byName.img_bladeSlot_3.Opacity, 1e-6)
-    assert.are.equal("✕", fx.byName.label_bladeSlot_4.Text)
+    assert.is_false(fx.byName.img_bladeSlotFill_4.Visible)
+    assert.is_true(fx.byName.img_bladeSlot_4.Opacity < 0.8)
     assert.is_near(1.0, fx.byName.img_bladeSlot_5.Opacity, 1e-6)
 
     assert.is_true(fx.byName.panel_ctrlShield.Visible)

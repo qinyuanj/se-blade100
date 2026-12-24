@@ -37,7 +37,7 @@ local function make_minimal_nodes(fctCount)
   end
   return {
     bar_hpGhost = make_fake_node({ Percent = 100 }),
-    img_hpBg = make_fake_node({ Color = { r = 0, g = 0, b = 0, a = 255 } }),
+    bar_hpFlash = make_fake_node({ Visible = false, Color = { r = 0, g = 0, b = 0, a = 255 } }),
     label_hpDelta = make_fake_node({ Visible = false, Opacity = 0.0, Text = "" }),
     img_hitVignetteTop = make_fake_node(),
     img_hitVignetteBottom = make_fake_node(),
@@ -69,12 +69,15 @@ describe("CombatJuice2D", function()
     assert.are.equal(100, nodes.bar_hpGhost.Percent)
     assert.is_true(nodes.label_hpDelta.Visible)
     assert.are.equal("-40", nodes.label_hpDelta.Text)
+    assert.is_true(nodes.bar_hpFlash.Visible)
+    assert.are.equal(UiStyle.COLOR.HP_FLASH_DAMAGE[1], nodes.bar_hpFlash.Color.r)
 
     juice:step(1.2, 0.1)
     assert.are.equal(100, nodes.bar_hpGhost.Percent)
 
     juice:step(1.6, 0.4)
     assert.is_true(nodes.bar_hpGhost.Percent < 100)
+    assert.is_false(nodes.bar_hpFlash.Visible)
     juice:step(3.0, 1.4)
     assert.are.equal(60, nodes.bar_hpGhost.Percent)
     assert.is_false(nodes.label_hpDelta.Visible)
@@ -82,6 +85,8 @@ describe("CombatJuice2D", function()
     juice:sync_hp(85, 100, 3.1)
     assert.are.equal(85, nodes.bar_hpGhost.Percent)
     assert.are.equal("+25", nodes.label_hpDelta.Text)
+    assert.is_true(nodes.bar_hpFlash.Visible)
+    assert.are.equal(UiStyle.COLOR.HP_FLASH_HEAL[2], nodes.bar_hpFlash.Color.g)
   end)
 
   it("受击边缘红晕按方向加权并在衰减归零后强制隐藏", function()

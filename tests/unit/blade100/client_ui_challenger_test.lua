@@ -451,16 +451,19 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
         for i = 1, 8 do
           local slot = hv.nodes.bladeSlots[i]
-          local lbl = hv.nodes.bladeSlotLabels[i]
+          local fill = hv.nodes.bladeSlotFills[i]
           if i <= bladeCount then
             assert.is_true(slot.Visible)
             if Geometry.is_slot_alive(mask, i - 1) then
-              assert.are.equal(tostring(i), lbl.Text)
+              assert.is_true(fill.Visible)
+              assert.is_near(1.0, slot.Opacity, 1e-6)
             else
-              assert.are.equal("✕", lbl.Text)
+              assert.is_false(fill.Visible)
+              assert.is_true(slot.Opacity < 0.8)
             end
           else
             assert.is_false(slot.Visible)
+            assert.is_false(fill.Visible)
           end
         end
         assert.are.equal(alive == 0, hv.nodes.panel_reforge.Visible)
@@ -758,9 +761,13 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       assert.are.equal("刀数 11/11", hv.nodes.label_bladeAlive.Text)
       assert.is_true(hv.nodes.label_bladeAlive.Visible)
 
-      local aliveRc = rect_from_node(hv.nodes.panel_hudCenter)
-      assert.is_true(aliveRc.x1 >= -1e-4 and aliveRc.x2 <= innerW + 1e-4, tag .. " label_bladeAlive X 越界")
-      assert.is_true(aliveRc.y1 >= -1e-4 and aliveRc.y2 <= innerH + 1e-4, tag .. " label_bladeAlive Y 越界")
+      local centerPanel = hv.nodes.panel_hudCenter
+      local centerRc = rect_from_node(centerPanel)
+      assert.is_true(centerRc.x1 >= -1e-4 and centerRc.x2 <= innerW + 1e-4, tag .. " panel_hudCenter X 越界")
+      assert.is_true(centerRc.y1 >= -1e-4 and centerRc.y2 <= innerH + 1e-4, tag .. " panel_hudCenter Y 越界")
+      local aliveRc = rect_from_node(hv.nodes.label_bladeAlive)
+      assert.is_true(aliveRc.x1 >= -1e-4 and aliveRc.x2 <= centerPanel.Size.x + 1e-4, tag .. " label_bladeAlive X 越界")
+      assert.is_true(aliveRc.y1 >= -1e-4 and aliveRc.y2 <= centerPanel.Size.y + 1e-4, tag .. " label_bladeAlive Y 越界")
 
       local half = innerW * 0.5
       for i = 1, 11 do
