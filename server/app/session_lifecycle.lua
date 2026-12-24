@@ -280,6 +280,9 @@ function SessionLifecycle.on_player_leave(ctx, userId)
 
   ctx.players[userId] = nil
   ctx.playerCount = math.max(0, ctx.playerCount - 1)
+  if ctx.botManager and ctx.botManager.notify_population_changed then
+    ctx.botManager:notify_population_changed()
+  end
   ctx.arena:clear_player(userId)
   ctx._world.destroy_character(userId)
 

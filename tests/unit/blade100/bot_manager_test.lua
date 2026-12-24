@@ -293,6 +293,10 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.is_nil(mgr.ports.get_leader_user_id)
     assert.is_nil(mgr.runtime)
     assert.is_nil(mgr.host)
+    assert.is_function(mgr.ports.is_player_dead)
+    assert.is_function(mgr.ports.get_death_order)
+    assert.is_function(mgr.ports.get_death_time)
+    assert.is_function(mgr.ports.get_kill_board_meta)
 
     mgr:step_population(0.0)
     assert.are.equal(AiConfig.MAX_SPAWN_PER_STEP, mgr:get_bot_count())
@@ -311,7 +315,6 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     world.add_real("r2", 2.0, 0.0)
     world.add_real("r3", -2.0, 0.0)
 
-    assert.is_nil(mgr.bots[b4].pendingRetire)
     mgr:step_population(10.0)
     assert.is_nil(mgr.bots[b4])
     assert.is_nil(mgr.bots[b3])
@@ -335,6 +338,38 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.is_not_nil(mgr.bots[b1], "与巡检同帧刚进入阵亡的 Bot 不得在击杀当帧被销毁")
     mgr:step_population(14.0)
     assert.is_nil(mgr.bots[b1], "跨帧后下一轮巡检正常按超额清理已阵亡 Bot")
+  end)
+
+  it("百人硬上限巡检遇同帧刚阵亡 Bot 时不改删高击杀未阵亡者，顺延至下一帧优先清理该阵亡 Bot", function()
+    local world = make_mock_world()
+    for i = 1, 99 do
+      world.add_real("r" .. i, 0.0, 0.0)
+    end
+    local mgr = BotManager.new(world.ports, Rng.new(213), { aiEnabled = true, targetPopulation = 99, maxBots = 120 })
+    local alive = mgr:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    local dead = mgr:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    world.entities[alive].killCount = 12
+    world.entities[dead].killCount = 0
+
+    local patrolNow = AiConfig.POPULATION_STEP_TICKS * Config.FIXED_DT
+    for tick = 1, AiConfig.POPULATION_STEP_TICKS - 1 do
+      mgr:tick_population(tick * Config.FIXED_DT)
+    end
+    world.entities[dead].state = Config.PLAYER_STATE.DEAD
+    world.deathOrders[dead] = 1
+    world.deathTimes[dead] = patrolNow
+    mgr:tick_population(patrolNow)
+
+    assert.is_not_nil(mgr.bots[alive], "硬上限巡检不得因同帧阵亡不可删而改删未阵亡高击杀 Bot")
+    assert.is_not_nil(mgr.bots[dead], "同帧刚阵亡 Bot 当帧不得销毁")
+    assert.are.equal(0, #world.despawnCalls)
+
+    local nextNow = patrolNow + Config.FIXED_DT
+    mgr:tick_population(nextNow)
+    assert.is_nil(mgr.bots[dead], "顺延硬上限应在下一帧立即清理已跨帧的阵亡 Bot 而不等下一轮 2s 巡检")
+    assert.is_not_nil(mgr.bots[alive], "阵亡 Bot 清理压回硬上限后不得再删未阵亡 Bot")
+    assert.are.equal(1, #world.despawnCalls)
+    assert.are.equal(dead, world.despawnCalls[1].userId)
   end)
 
   it("在爬与跨断隙执行态个体不占 16/tick 常规思考配额，且濒死同层受威胁时在阶段 A 紧急中止逃生 (#108)", function()

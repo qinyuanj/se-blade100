@@ -1,5 +1,6 @@
 local KernelApi = require("common.kernel.api")
 local Config = KernelApi.Config
+local KillBoardSort = KernelApi.KillBoardSort
 local SpatialTopology = KernelApi.SpatialTopology
 local AiConfig = require("server.ai_bots.ai_config")
 local CoreApi = require("server.core.api")
@@ -11,7 +12,6 @@ local BotManager = {}
 BotManager.__index = BotManager
 
 local sqrt = math.sqrt
-local abs = math.abs
 local floor = math.floor
 local min = math.min
 local tostring = tostring
@@ -66,6 +66,11 @@ function BotManager.new(ports, rng, opts)
   self.roundRobinCursor = 1
   self.excessStallSince = nil
   self.excessBaseline = nil
+  self._hardCapDeferred = false
+  self._deadScratch = {}
+  self._deadScratchN = 0
+  self._aliveScratch = {}
+  self._aliveScratchN = 0
   self._populationStepTicks = 0
   self._lodDirty = true
   local activeClimbersBySlot = {}
@@ -125,7 +130,17 @@ end
 
 function BotManager:set_target_population(count)
   self.targetPopulation = clamp_population(count)
+  self:notify_population_changed()
   return self.targetPopulation
+end
+
+function BotManager:notify_population_changed()
+  local getCount = self.ports.get_real_player_count
+  local R = (getCount and getCount()) or 0
+  local effectiveTarget = min(self.targetPopulation, Config.AI_MAX_POPULATION)
+  if (R + #self.botList) <= effectiveTarget then
+    self:_reset_excess_state()
+  end
 end
 
 function BotManager:get_target_population()
@@ -604,24 +619,21 @@ local function compare_dead_fifo(a, b)
   return tostring(a.userId) < tostring(b.userId)
 end
 
-local function compare_kill_board_rank(a, b)
-  if a.killCount ~= b.killCount then
-    return a.killCount > b.killCount
+local function trim_scratch(arr, usedN, prevN)
+  for i = usedN + 1, prevN do
+    arr[i] = nil
   end
-  if abs(a.killAchievedAt - b.killAchievedAt) > TIME_EPS then
-    return a.killAchievedAt < b.killAchievedAt
-  end
-  if a.killAchievedSeq ~= b.killAchievedSeq then
-    return a.killAchievedSeq < b.killAchievedSeq
-  end
-  return tostring(a.userId) < tostring(b.userId)
 end
 
 function BotManager:_collect_dead_candidates(now)
-  local out = {}
+  local out = self._deadScratch
   local isDeadFn = self.ports.is_player_dead
+  local n = 0
+  local skippedSameTick = 0
   if not isDeadFn then
-    return out
+    trim_scratch(out, 0, self._deadScratchN)
+    self._deadScratchN = 0
+    return out, 0
   end
   local getDeathOrderFn = self.ports.get_death_order
   local getDeathTimeFn = self.ports.get_death_time
@@ -631,24 +643,33 @@ function BotManager:_collect_dead_candidates(now)
     if isDeadFn(uid) then
       local deathTime = (getDeathTimeFn and getDeathTimeFn(uid)) or nil
       if deathTime == nil or (now - deathTime) > TIME_EPS then
-        out[#out + 1] = {
-          userId = uid,
-          deathOrder = (getDeathOrderFn and getDeathOrderFn(uid)) or 0,
-        }
+        n = n + 1
+        local rec = out[n]
+        if rec == nil then
+          rec = {}
+          out[n] = rec
+        end
+        rec.userId = uid
+        rec.deathOrder = (getDeathOrderFn and getDeathOrderFn(uid)) or 0
+      else
+        skippedSameTick = skippedSameTick + 1
       end
     end
   end
-  if #out > 1 then
+  trim_scratch(out, n, self._deadScratchN)
+  self._deadScratchN = n
+  if n > 1 then
     table.sort(out, compare_dead_fifo)
   end
-  return out
+  return out, skippedSameTick
 end
 
-function BotManager:_collect_alive_kill_board_candidates()
-  local out = {}
+function BotManager:_collect_alive_hard_candidates()
+  local out = self._aliveScratch
   local isDeadFn = self.ports.is_player_dead
   local getMetaFn = self.ports.get_kill_board_meta
   local botList = self.botList
+  local n = 0
   for i = 1, #botList do
     local uid = botList[i]
     if not (isDeadFn and isDeadFn(uid)) then
@@ -656,18 +677,83 @@ function BotManager:_collect_alive_kill_board_candidates()
       if getMetaFn then
         killCount, killAchievedAt, killAchievedSeq = getMetaFn(uid)
       end
-      out[#out + 1] = {
-        userId = uid,
-        killCount = killCount or 0,
-        killAchievedAt = killAchievedAt or 0.0,
-        killAchievedSeq = killAchievedSeq or 0,
-      }
+      n = n + 1
+      local rec = out[n]
+      if rec == nil then
+        rec = {}
+        out[n] = rec
+      end
+      rec.userId = uid
+      rec.killCount = killCount or 0
+      rec.killAchievedAt = killAchievedAt or 0.0
+      rec.killAchievedSeq = killAchievedSeq or 0
     end
   end
-  if #out > 1 then
-    table.sort(out, compare_kill_board_rank)
+  trim_scratch(out, n, self._aliveScratchN)
+  self._aliveScratchN = n
+  if n > 1 then
+    table.sort(out, KillBoardSort.is_better_kill_entry)
   end
   return out
+end
+
+function BotManager:_select_top_kill_alive_bot()
+  local isDeadFn = self.ports.is_player_dead
+  local getMetaFn = self.ports.get_kill_board_meta
+  local botList = self.botList
+  local bestUid = nil
+  local bestCount, bestAt, bestSeq = 0, 0.0, 0
+  for i = 1, #botList do
+    local uid = botList[i]
+    if not (isDeadFn and isDeadFn(uid)) then
+      local killCount, killAchievedAt, killAchievedSeq = 0, 0.0, 0
+      if getMetaFn then
+        killCount, killAchievedAt, killAchievedSeq = getMetaFn(uid)
+        killCount = killCount or 0
+        killAchievedAt = killAchievedAt or 0.0
+        killAchievedSeq = killAchievedSeq or 0
+      end
+      if bestUid == nil or KillBoardSort.is_better_kill(
+        killCount, killAchievedAt, killAchievedSeq, uid,
+        bestCount, bestAt, bestSeq, bestUid
+      ) then
+        bestUid = uid
+        bestCount, bestAt, bestSeq = killCount, killAchievedAt, killAchievedSeq
+      end
+    end
+  end
+  return bestUid
+end
+
+function BotManager:_enforce_hard_cap(now)
+  local hardCap = Config.AI_MAX_POPULATION
+  local getCount = self.ports.get_real_player_count
+  local R = (getCount and getCount()) or 0
+  if (R + #self.botList) <= hardCap then
+    self._hardCapDeferred = false
+    return
+  end
+
+  local deadHard, skippedDead = self:_collect_dead_candidates(now)
+  local hardOver = R + #self.botList - hardCap
+  for i = 1, min(hardOver, #deadHard) do
+    self:remove_bot(deadHard[i].userId, "hard_cap_retire")
+  end
+
+  R = (getCount and getCount()) or R
+  hardOver = R + #self.botList - hardCap
+  if hardOver > 0 and skippedDead > 0 then
+    self._hardCapDeferred = true
+    return
+  end
+  if hardOver > 0 then
+    local aliveHard = self:_collect_alive_hard_candidates()
+    for i = 1, min(hardOver, #aliveHard) do
+      self:remove_bot(aliveHard[i].userId, "hard_cap_retire")
+    end
+    R = (getCount and getCount()) or R
+  end
+  self._hardCapDeferred = (R + #self.botList) > hardCap
 end
 
 function BotManager:tick_population(now)
@@ -675,6 +761,9 @@ function BotManager:tick_population(now)
   if self._populationStepTicks >= AiConfig.POPULATION_STEP_TICKS then
     self._populationStepTicks = 0
     return self:step_population(now)
+  end
+  if self._hardCapDeferred then
+    self:_enforce_hard_cap(now)
   end
   return nil
 end
@@ -687,8 +776,7 @@ function BotManager:step_population(now)
 
   local R = self.ports.get_real_player_count and self.ports.get_real_player_count() or 0
   local B = #self.botList
-  local hardCap = Config.AI_MAX_POPULATION
-  local effectiveTarget = min(self.targetPopulation, hardCap)
+  local effectiveTarget = min(self.targetPopulation, Config.AI_MAX_POPULATION)
 
   if (R + B) < effectiveTarget and B < self.maxBots then
     self:_reset_excess_state()
@@ -699,24 +787,10 @@ function BotManager:step_population(now)
     return
   end
 
-  if (R + B) > hardCap then
-    local hardOver = R + B - hardCap
-    local deadHard = self:_collect_dead_candidates(now)
-    for i = 1, min(hardOver, #deadHard) do
-      self:remove_bot(deadHard[i].userId, "hard_cap_retire")
-    end
-
+  if (R + B) > Config.AI_MAX_POPULATION then
+    self:_enforce_hard_cap(now)
     R = self.ports.get_real_player_count and self.ports.get_real_player_count() or R
     B = #self.botList
-    hardOver = R + B - hardCap
-    if hardOver > 0 then
-      local aliveHard = self:_collect_alive_kill_board_candidates()
-      for i = 1, min(hardOver, #aliveHard) do
-        self:remove_bot(aliveHard[i].userId, "hard_cap_retire")
-      end
-      R = self.ports.get_real_player_count and self.ports.get_real_player_count() or R
-      B = #self.botList
-    end
   end
 
   if (R + B) > effectiveTarget then
@@ -741,9 +815,9 @@ function BotManager:step_population(now)
     local graceElapsed = self.excessStallSince ~= nil
       and (now - self.excessStallSince) + TIME_EPS >= AiConfig.EXCESS_GRACE_SECONDS
     if self.excessBaseline ~= nil and excess >= self.excessBaseline and graceElapsed then
-      local aliveCandidates = self:_collect_alive_kill_board_candidates()
-      if aliveCandidates[1] then
-        self:remove_bot(aliveCandidates[1].userId, "excess_kill_board_retire")
+      local topUid = self:_select_top_kill_alive_bot()
+      if topUid ~= nil then
+        self:remove_bot(topUid, "excess_kill_board_retire")
       end
       R = self.ports.get_real_player_count and self.ports.get_real_player_count() or R
       excess = R + #self.botList - effectiveTarget

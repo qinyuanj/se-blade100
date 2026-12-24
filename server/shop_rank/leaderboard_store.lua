@@ -1,4 +1,5 @@
 local Config = require("common.kernel.api").Config
+local KillBoardSort = require("common.kernel.api").KillBoardSort
 local Protocol = require("common.protocol.api").Protocol
 
 local LeaderboardStore = {}
@@ -26,22 +27,7 @@ local function is_virtual(player)
 end
 
 local function is_better_kill_player(a, b)
-  local sa = a.killCount or 0
-  local sb = b.killCount or 0
-  if sa ~= sb then
-    return sa > sb
-  end
-  local ata = a.killAchievedAt or 0.0
-  local atb = b.killAchievedAt or 0.0
-  if abs(ata - atb) > TIME_EPS then
-    return ata < atb
-  end
-  local sqa = a.killAchievedSeq or 0
-  local sqb = b.killAchievedSeq or 0
-  if sqa ~= sqb then
-    return sqa < sqb
-  end
-  return tostring(a.userId) < tostring(b.userId)
+  return KillBoardSort.is_better_kill_entry(a, b)
 end
 
 local function is_better_respawn_player(a, b)
