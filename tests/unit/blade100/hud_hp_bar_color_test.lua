@@ -4,7 +4,7 @@ local UiHudView = require("client.hud.api").UiHudView
 local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
 local RelayoutEnv = require("tests.support.relayout_test_env")
 
-local HP_FILL_ASSET = "official://image/30013"
+local HP_FILL_ASSET = "official://image/30011"
 local RESPAWN_PROGRESS_ASSET = "official://image/30005"
 
 local function assert_rgba(color, r, g, b, a, label)

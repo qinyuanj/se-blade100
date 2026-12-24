@@ -339,7 +339,7 @@ local function layout_ticks(self, hud, count, api)
     local slot = self.nodes.bladeSlots[index]
     local fill = self.nodes.bladeSlotFills[index]
     local size = self._fillSizeCache[index]
-    -- EUI 布局原点在左下；十二点为零度，顺时针为正，Rotation 正向待 #218 实机校准。
+    -- EUI 布局原点在左下、Y 轴向上；实测 Rotation 正方向为屏幕顺时针，与十二点起顺时针角度公式一致。
     local degrees = index <= count and (index - 1) * 360 / divisions or 0
     local angle = math.rad(degrees)
     set_position(size, "center", slot, outer + radius * math.sin(angle), outer + radius * math.cos(angle), api, 0.001)
@@ -384,14 +384,17 @@ function HudSurvivalSection:apply_layout(layout, api)
     fit_line(inner * 0.90, inner * 0.21, 5.6), api)
   relayout_label(cache, "hp", nodes.label_hp, mid, inner * 0.36, inner * 0.88, inner * 0.16,
     fit_line(inner * 0.88, inner * 0.16, 7.5), api)
-  relayout_label(cache, "meta", nodes.label_hudMeta, mid, inner * 0.20, inner * 0.79, inner * 0.13,
-    fit_line(inner * 0.79, inner * 0.13, 10.5), api)
+  relayout_label(cache, "meta", nodes.label_hudMeta, mid, inner * 0.20, inner * 0.82, inner * 0.13,
+    fit_line(inner * 0.82, inner * 0.13, 9.8), api)
   local reforge = hud.reforgeRingSize
-  set_rect(cache, "reforge", nodes.panel_reforge, mid, mid, reforge, reforge, api)
-  set_rect(cache, "timer", nodes.ring_reforge, mid, mid, reforge, reforge, api)
-  set_rect(cache, "warning", nodes.fx_reforgeWarn, mid, inner * 0.55, inner * 0.76, inner * 0.21, api)
-  relayout_label(cache, "remain", nodes.label_reforge, mid, inner * 0.55, inner * 0.76, inner * 0.21,
-    fit_line(inner * 0.76, inner * 0.21, 3), api)
+  local reforgeRowW, reforgeRowH = inner * 0.67, inner * 0.21
+  local timerX, rowY = reforge * 0.5, reforgeRowH * 0.5
+  local remainW = reforgeRowW - reforge
+  set_rect(cache, "reforge", nodes.panel_reforge, mid, inner * 0.55, reforgeRowW, reforgeRowH, api)
+  set_rect(cache, "timer", nodes.ring_reforge, timerX, rowY, reforge, reforge, api)
+  set_rect(cache, "warning", nodes.fx_reforgeWarn, timerX, rowY, reforge, reforge, api)
+  relayout_label(cache, "remain", nodes.label_reforge, reforge + remainW * 0.5, rowY, remainW, reforgeRowH,
+    fit_line(remainW, reforgeRowH, 3), api)
   local caps = hud.capsules
   local width, height = caps.pillW, caps.pillH
   local labelW = select(4, compute_ctrl_pill_inner_metrics(width, height, layout.scale))

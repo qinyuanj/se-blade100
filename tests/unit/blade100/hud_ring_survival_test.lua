@@ -263,6 +263,7 @@ describe("blade100 方案 A 环形生存 HUD 几何与视图契约 (#217)", func
     for _, name in ipairs({ "img_hpBg", "bar_hpGhost", "bar_hp", "bar_shieldOverlay" }) do
       local layer = nodes[name]
       assert.are.equal("EUIProgressTimer", layer.ClassName)
+      assert.are.equal("official://image/30011", layer.Image)
       assert.are.equal(fx.env.Enums.EUIProgressDirection.Normal, layer.Direction)
       assert.is_true(layer.LocalZOrder > previousOrder)
       previousOrder = layer.LocalZOrder
@@ -277,6 +278,7 @@ describe("blade100 方案 A 环形生存 HUD 几何与视图契约 (#217)", func
     assert.are.equal(40, nodes.bar_hp.Percent)
     assert.are.equal(50, nodes.bar_shieldOverlay.Percent)
     assert.is_true(nodes.bar_shieldOverlay.Opacity < 1 and nodes.bar_shieldOverlay.Opacity > 0)
+    assert.is_true(nodes.bar_shieldOverlay.Opacity >= 0.8)
     assert.are.equal("-120", nodes.label_hpDelta.Text)
     assert.are.equal(UiStyle.COLOR.HP_FLASH_DAMAGE[1], nodes.img_hpBg.Color.r)
     view:UpdateHud(base_stats({ lifeId = 1, state = Config.PLAYER_STATE.DEAD, health = 0 }), nil, 1.2)
@@ -312,7 +314,15 @@ describe("blade100 方案 A 环形生存 HUD 几何与视图契约 (#217)", func
     assert.is_false(nodes.label_bladeAlive.Visible)
     assert.is_true(nodes.panel_reforge.Visible)
     assert.are.equal(75, nodes.ring_reforge.Percent)
+    assert.are.equal("official://image/30011", nodes.ring_reforge.Image)
+    assert.are.equal(fx.env.Enums.EUIProgressDirection.Normal, nodes.ring_reforge.Direction)
     assert.are.equal("1.5s", nodes.label_reforge.Text)
+    assert.is_true(nodes.fx_reforgeWarn.Visible)
+    local timer = compute_screen_rect(nodes.ring_reforge, fx.rootNode)
+    assert_inside(timer, compute_screen_rect(nodes.panel_reforge, fx.rootNode), "重铸进度环")
+    for _, label in ipairs({ nodes.label_topSummary, nodes.label_reforge, nodes.label_hp, nodes.label_hudMeta }) do
+      assert.are.equal(0, overlap_area(timer, compute_screen_rect(label, fx.rootNode)))
+    end
     local opacity = nodes.ring_reforge.Opacity
     view:UpdateHud(broken, nil, 2.15)
     assert.is_true(math.abs(nodes.ring_reforge.Opacity - opacity) > 0.01)
