@@ -1,0 +1,327 @@
+local Config = require("common.kernel.api").Config
+local UiLayout = require("client.ui_kit.api").UiLayout
+local UiStyle = require("client.ui_kit.api").UiStyle
+local UiHudView = require("client.hud.api").UiHudView
+local RelayoutEnv = require("tests.support.relayout_test_env")
+
+local compute_screen_rect = RelayoutEnv.compute_screen_rect
+local overlap_area = RelayoutEnv.overlap_area
+local assert_inside = RelayoutEnv.assert_inside
+
+local PRESETS = {
+  { 1920, 1441, "4:3 实机" },
+  { 1920, 1199, "16:10 实机" },
+  { 1922, 1080, "16:9 实机" },
+  { 2280, 1080, "19:9 实机" },
+  { 2402, 1080, "20:9 实机" },
+  { 1920, 1080, "16:9 参考" },
+  { 1280, 720, "16:9 720p" },
+  { 1024, 768, "4:3 小屏参考" },
+}
+
+local EXTREMES = {
+  { 800, 480, "窄横屏" },
+  { 720, 720, "方屏" },
+  { 720, 1280, "竖屏" },
+  { 360, 640, "极窄竖屏" },
+  { 3440, 1080, "超宽 21:9+" },
+  { 3840, 1080, "超宽带鱼屏" },
+}
+
+local function rect_from_center(cx, cy, w, h)
+  return { x1 = cx - w * 0.5, y1 = cy - h * 0.5, x2 = cx + w * 0.5, y2 = cy + h * 0.5 }
+end
+
+local function make_view(sw, sh)
+  local fx = RelayoutEnv.make_relayout_env({ sw = sw or 1920, sh = sh or 1080, syncCameraOnResize = true })
+  local v = UiHudView.new()
+  assert.is_true(v:Init({
+    world = fx.env.game:GetService("World"),
+    rootNode = fx.rootNode,
+    euiManager = fx.env.game:GetService("Players").LocalPlayer.PlayerGui.EuiManager,
+    Vector2 = fx.env.Vector2,
+    Vector4 = fx.env.Vector4,
+    Color = fx.env.Color,
+    Enums = fx.env.Enums,
+    localUserId = "p1",
+  }))
+  return fx, v
+end
+
+local function base_stats(overrides)
+  local s = {
+    kind = "hud_stats",
+    state = Config.PLAYER_STATE.ALIVE,
+    bladeLevel = 5,
+    bladeMaxDur = 60,
+    bladeCount = 4,
+    aliveBladeCount = 4,
+    health = 200,
+    maxHealth = 200,
+    killCount = 7,
+    isLeader = false,
+    invulnerableRemain = 0,
+    protectedRemain = 0,
+    stunRemain = 0,
+    slowRemain = 0,
+    speedBoostRemain = 0,
+    reforgeRemain = 0,
+    caps = {},
+  }
+  for k, v in pairs(overrides or {}) do s[k] = v end
+  return s
+end
+
+local function obb_corners(cx, cy, w, h, rotDeg)
+  local rad = math.rad(rotDeg)
+  local ux, uy = math.sin(rad), math.cos(rad)
+  local vx, vy = math.cos(rad), -math.sin(rad)
+  local pts = {}
+  for _, sw in ipairs({ -1, 1 }) do
+    for _, sh in ipairs({ -1, 1 }) do
+      pts[#pts + 1] = { x = cx + sw * w * 0.5 * vx + sh * h * 0.5 * ux, y = cy + sw * w * 0.5 * vy + sh * h * 0.5 * uy }
+    end
+  end
+  pts[3], pts[4] = pts[4], pts[3]
+  return pts
+end
+
+local function sat_overlap(ptsA, ptsB)
+  local axes = {}
+  for _, pts in ipairs({ ptsA, ptsB }) do
+    for i = 1, 4 do
+      local a, b = pts[i], pts[(i % 4) + 1]
+      local dx, dy = b.x - a.x, b.y - a.y
+      local len = math.sqrt(dx * dx + dy * dy)
+      if len > 1e-9 then
+        axes[#axes + 1] = { x = -dy / len, y = dx / len }
+      end
+    end
+  end
+  for _, ax in ipairs(axes) do
+    local a1, a2, b1, b2 = math.huge, -math.huge, math.huge, -math.huge
+    for _, p in ipairs(ptsA) do
+      local t = p.x * ax.x + p.y * ax.y
+      if t < a1 then a1 = t end
+      if t > a2 then a2 = t end
+    end
+    for _, p in ipairs(ptsB) do
+      local t = p.x * ax.x + p.y * ax.y
+      if t < b1 then b1 = t end
+      if t > b2 then b2 = t end
+    end
+    if a2 <= b1 + 1e-4 or b2 <= a1 + 1e-4 then
+      return false
+    end
+  end
+  return true
+end
+
+local function capsule_slot_rects(l)
+  local c = l.hud.capsules
+  local w, h = c.pillW, c.pillH
+  local cy = c.centerY
+  return {
+    shield = rect_from_center(c.leftX, cy + c.stepY, w, h),
+    protected = rect_from_center(c.rightX, cy + c.stepY, w, h),
+    stun = rect_from_center(c.leftX, cy, w, h),
+    slow = rect_from_center(c.rightX, cy, w, h),
+    speedBoost = rect_from_center(c.leftX, cy - c.stepY, w, h),
+  }
+end
+
+describe("blade100 方案 A 环形生存 HUD 几何与视图契约 (#217)", function()
+  local view = nil
+
+  after_each(function()
+    if view then
+      view:Destroy()
+      view = nil
+    end
+  end)
+
+  it("UiLayout 环形快照在实机、参考与极端自由比例下位于底部安全带与左右操作区之间且不侵 centerClear", function()
+    local all = {}
+    for _, item in ipairs(PRESETS) do all[#all + 1] = item end
+    for _, item in ipairs(EXTREMES) do all[#all + 1] = item end
+
+    for _, item in ipairs(all) do
+      local sw, sh = item[1], item[2]
+      local tag = item[3] .. string.format("(%dx%d)", sw, sh)
+      local l = UiLayout.Compute(sw, sh)
+      local h = l.hud
+      local z = l.zones
+
+      assert.is_not_nil(h.ringCenter, tag .. " ringCenter")
+      assert.is_true(h.ringOuterDiameter > 0, tag .. " 外径为正")
+      assert.is_true(h.hpRingDiameter > 0 and h.hpRingDiameter < h.ringOuterDiameter, tag .. " 内环生命环径小于外径")
+      assert.is_true(h.centerInnerDiameter > 0 and h.centerInnerDiameter < h.hpRingDiameter, tag .. " 环心内径小于生命环径")
+      assert.is_true(h.bladeTickLength > 0 and h.bladeTickLength <= h.ringOuterDiameter * 0.5, tag .. " 刻度长度合理")
+      assert.is_true(h.bladeTickMinW >= 1 and h.bladeTickMaxW >= h.bladeTickMinW, tag .. " 刻度宽度上下限合理")
+
+      local ringRect = rect_from_center(h.ringCenter.x, h.ringCenter.y, h.ringOuterDiameter, h.ringOuterDiameter)
+      assert_inside(ringRect, { x1 = 0, y1 = 0, x2 = sw, y2 = sh }, tag .. " 外环包围盒")
+      assert.is_true(ringRect.y1 >= l.safeBottom - 1e-4, tag .. " 外环不低于底部安全上提")
+      assert.are.equal(0, overlap_area(ringRect, z.centerClear), tag .. " 外环不侵 centerClear")
+      assert.are.equal(0, overlap_area(ringRect, z.joystick), tag .. " 外环不撞摇杆")
+      assert.are.equal(0, overlap_area(ringRect, z.jump), tag .. " 外环不撞跳跃区")
+      assert.is_true(ringRect.x1 >= z.joystick.x2 - 1e-4, tag .. " 外环左缘在摇杆右缘以右")
+      assert.is_true(ringRect.x2 <= math.min(z.jump.x1, z.rollCore.cx - z.rollCore.radius) + 1e-4, tag .. " 外环右缘避让跳跃/滚动")
+
+      local capSlots = capsule_slot_rects(l)
+      local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
+      local list = { capSlots.shield, capSlots.protected, capSlots.stun, capSlots.slow, capSlots.speedBoost }
+      for idx, r in ipairs(list) do
+        assert_inside(r, screenRect, tag .. " 胶囊槽 " .. idx)
+        assert.are.equal(0, overlap_area(r, z.centerClear), tag .. " 胶囊槽不侵 centerClear")
+        assert.are.equal(0, overlap_area(r, z.joystick), tag .. " 胶囊槽不撞摇杆")
+        assert.are.equal(0, overlap_area(r, z.jump), tag .. " 胶囊槽不撞跳跃区")
+        assert.are.equal(0, overlap_area(r, ringRect), tag .. " 胶囊槽不遮挡环形 HUD")
+        for j = idx + 1, #list do
+          assert.are.equal(0, overlap_area(r, list[j]), tag .. " 胶囊槽两两不重叠")
+        end
+      end
+
+      assert.is_true(h.hpDeltaAnchor and h.hpDeltaAnchor.x > 0 and h.hpDeltaAnchor.x < sw
+        and h.hpDeltaAnchor.y > 0 and h.hpDeltaAnchor.y < z.centerClear.y1, tag .. " 跳字锚点有效且在环顶安全带内")
+    end
+
+    local l199 = UiLayout.Compute(2280, 1080)
+    local l169 = UiLayout.Compute(1920, 1080)
+    assert.is_true(l199.hud.ringCenter.y > l169.hud.ringCenter.y, "19:9 全面屏底部上提须抬高环心")
+  end)
+
+  it("底部榜首箭头与距离文本避让环及两侧胶囊", function()
+    for _, dimensions in ipairs(PRESETS) do
+      local layout = UiLayout.Compute(dimensions[1], dimensions[2])
+      local hud, scale = layout.hud, layout.scale
+      for _, edgeX in ipairs({ hud.ringCenter.x, hud.capsules.leftX, hud.capsules.rightX }) do
+        local arrowX, arrowY, distY = UiLayout.ResolveLeaderArrowLayout(edgeX, 0, 0, -1, layout)
+        assert.are.equal(0, overlap_area(rect_from_center(arrowX, arrowY, 64 * scale, 64 * scale), hud.statusCapsuleArea))
+        assert.are.equal(0, overlap_area(rect_from_center(arrowX, distY, 80 * scale, 22 * scale), hud.statusCapsuleArea))
+      end
+    end
+  end)
+
+  it("扩容后从十二点顺时针等分，刻度旋转后互不重叠且自内向外填充", function()
+    local fx
+    fx, view = make_view(1920, 1080)
+    fx.reset_create_count()
+    local sparseWidth, sparseLength
+    for count = 2, 21 do
+      view:UpdateHud(base_stats({ bladeCount = count }), 2 ^ count - 1, 10)
+      local tick = fx.byName.img_bladeSlot_1.Size
+      if count == 2 then
+        sparseWidth, sparseLength = tick.x, tick.y
+      elseif count == 21 then
+        assert.is_true(tick.x < sparseWidth and tick.y < sparseLength, "密集时缩短并收窄刻度")
+      end
+      local hud = view.layout.hud
+      local boxes = {}
+      for index = 1, 21 do
+        local slot = fx.byName["img_bladeSlot_" .. index]
+        local fill = fx.byName["img_bladeSlotFill_" .. index]
+        assert.are.equal(index <= count, slot.Visible)
+        assert.are.equal(index <= count, fill.Visible)
+        if index <= count then
+          local rect = compute_screen_rect(slot, fx.rootNode)
+          local dx, dy = rect.cx - hud.ringCenter.x, rect.cy - hud.ringCenter.y
+          local angle = (index - 1) * 360 / count
+          local radius = math.sqrt(dx ^ 2 + dy ^ 2)
+          assert.is_near(angle, slot.Rotation, 0.001)
+          assert.is_near(radius * math.sin(math.rad(angle)), dx, 0.01)
+          assert.is_near(radius * math.cos(math.rad(angle)), dy, 0.01)
+          assert.is_true(radius - rect.h / 2 > hud.hpRingDiameter / 2)
+          assert.is_true(rect.w < 1.7 * radius * math.sin(math.pi / count))
+          assert.is_true(fill.Parent == slot)
+          assert.are.equal(0.5, fill.Anchor.x)
+          assert.are.equal(0, fill.Anchor.y)
+          assert.is_near(rect.w / 2, fill.Position.x, 0.001)
+          assert.are.equal(0, fill.Position.y)
+          assert.is_near(rect.h, fill.Size.y, 0.001)
+          boxes[index] = obb_corners(rect.cx, rect.cy, rect.w, rect.h, slot.Rotation)
+          for _, point in ipairs(boxes[index]) do
+            local distance = math.sqrt((point.x - hud.ringCenter.x)^2 + (point.y - hud.ringCenter.y)^2)
+            assert.is_true(distance <= hud.ringOuterDiameter / 2 + 0.01)
+          end
+          for prior = 1, index - 1 do
+            assert.is_false(sat_overlap(boxes[index], boxes[prior]))
+          end
+        end
+      end
+    end
+    assert.are.equal(0, fx.get_create_count())
+  end)
+
+  it("同心生命环保留受击缓冲、无敌覆层，复活首帧不残留上次扣血", function()
+    local fx
+    fx, view = make_view(1920, 1080)
+    local nodes = fx.byName
+    view:UpdateHud(base_stats({ lifeId = 1 }), nil, 1)
+    view:UpdateHud(base_stats({ lifeId = 1, health = 80, invulnerableRemain = 7.5 }), nil, 1.1)
+    local previousOrder = 0
+    for _, name in ipairs({ "img_hpBg", "bar_hpGhost", "bar_hp", "bar_shieldOverlay" }) do
+      local layer = nodes[name]
+      assert.are.equal("EUIProgressTimer", layer.ClassName)
+      assert.are.equal(fx.env.Enums.EUIProgressDirection.Normal, layer.Direction)
+      assert.is_true(layer.LocalZOrder > previousOrder)
+      previousOrder = layer.LocalZOrder
+      local bounds = compute_screen_rect(layer, fx.rootNode)
+      assert.is_near(view.layout.hud.ringCenter.x, bounds.cx, 0.01)
+      assert.is_near(view.layout.hud.ringCenter.y, bounds.cy, 0.01)
+      assert.is_near(view.layout.hud.hpRingDiameter, bounds.w, 0.01)
+      assert.are.equal(bounds.w, bounds.h)
+    end
+    assert.are.equal(100, nodes.img_hpBg.Percent)
+    assert.are.equal(100, nodes.bar_hpGhost.Percent)
+    assert.are.equal(40, nodes.bar_hp.Percent)
+    assert.are.equal(50, nodes.bar_shieldOverlay.Percent)
+    assert.is_true(nodes.bar_shieldOverlay.Opacity < 1 and nodes.bar_shieldOverlay.Opacity > 0)
+    assert.are.equal("-120", nodes.label_hpDelta.Text)
+    assert.are.equal(UiStyle.COLOR.HP_FLASH_DAMAGE[1], nodes.img_hpBg.Color.r)
+    view:UpdateHud(base_stats({ lifeId = 1, state = Config.PLAYER_STATE.DEAD, health = 0 }), nil, 1.2)
+    view:UpdateHud(base_stats({ lifeId = 2, health = 120 }), nil, 1.3)
+    assert.are.equal(60, nodes.bar_hpGhost.Percent)
+    assert.is_false(nodes.label_hpDelta.Visible)
+    assert.are.equal(UiStyle.STYLE.HP_RING_BG_COLOR.r, nodes.img_hpBg.Color.r)
+  end)
+
+  it("环心摘要与榜首分行，全碎脉动、修刀和阵亡切换不残留倒计时", function()
+    local fx
+    fx, view = make_view(1920, 1080)
+    local nodes = fx.byName
+    view:UpdateHud(base_stats({ isLeader = true, blades = { 60, 0, 30, 5 } }), nil, 1)
+    assert.are.equal("Lv.5", nodes.label_topSummary.Text)
+    assert.are.equal("刀数 3/4", nodes.label_bladeAlive.Text)
+    assert.are.equal("HP 200/200", nodes.label_hp.Text)
+    assert.are.equal("击杀 7 · 60攻/耐", nodes.label_hudMeta.Text)
+    assert.is_true(nodes.badge_leaderTop.Visible)
+    local previous = compute_screen_rect(nodes.badge_leaderTop, fx.rootNode)
+    for _, name in ipairs({ "label_topSummary", "label_bladeAlive", "label_hp", "label_hudMeta" }) do
+      local label = nodes[name]
+      local bounds = compute_screen_rect(label, fx.rootNode)
+      assert_inside(bounds, compute_screen_rect(nodes.panel_hudCenter, fx.rootNode), name)
+      assert.is_true(bounds.y2 <= previous.y1)
+      assert.is_true(RelayoutEnv.estimate_line_px(label.Text, label.FontSize) <= bounds.w + 0.5)
+      assert.is_true(label.FontSize >= 8 and label.FontSize <= bounds.h)
+      previous = bounds
+    end
+    local broken = base_stats({ blades = { 0, 0, 0, 0 }, reforgeRemain = 1.5 })
+    view:UpdateHud(broken, nil, 2)
+    assert.is_false(nodes.badge_leaderTop.Visible)
+    assert.is_false(nodes.label_bladeAlive.Visible)
+    assert.is_true(nodes.panel_reforge.Visible)
+    assert.are.equal(75, nodes.ring_reforge.Percent)
+    assert.are.equal("1.5s", nodes.label_reforge.Text)
+    local opacity = nodes.ring_reforge.Opacity
+    view:UpdateHud(broken, nil, 2.15)
+    assert.is_true(math.abs(nodes.ring_reforge.Opacity - opacity) > 0.01)
+    view:UpdateHud(broken, 1, 2.2)
+    assert.is_false(nodes.panel_reforge.Visible)
+    assert.is_true(nodes.label_bladeAlive.Visible)
+    assert.are.equal("刀数 1/4", nodes.label_bladeAlive.Text)
+    broken.state = Config.PLAYER_STATE.DEAD
+    view:UpdateHud(broken, 0, 2.3)
+    assert.is_false(nodes.panel_reforge.Visible)
+  end)
+end)

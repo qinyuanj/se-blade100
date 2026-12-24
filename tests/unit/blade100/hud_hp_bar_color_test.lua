@@ -4,9 +4,8 @@ local UiHudView = require("client.hud.api").UiHudView
 local UiRespawnShopView = require("client.menus.api").UiRespawnShopView
 local RelayoutEnv = require("tests.support.relayout_test_env")
 
-local HP_FILL_ASSET = "official://image/30007"
+local HP_FILL_ASSET = "official://image/30013"
 local RESPAWN_PROGRESS_ASSET = "official://image/30005"
-local RED_TEXTURE_SAMPLE = { 255, 60, 50 }
 
 local function assert_rgba(color, r, g, b, a, label)
   assert.is_not_nil(color, label .. " 缺少 Color")
@@ -14,14 +13,6 @@ local function assert_rgba(color, r, g, b, a, label)
   assert.are.equal(g, color.g, label .. ".g")
   assert.are.equal(b, color.b, label .. ".b")
   assert.are.equal(a, color.a, label .. ".a")
-end
-
-local function multiply_tint(texture, tint)
-  return {
-    r = texture[1] * (tint.r / 255),
-    g = texture[2] * (tint.g / 255),
-    b = texture[3] * (tint.b / 255),
-  }
 end
 
 local function make_hud_env(sw, sh)
@@ -38,7 +29,7 @@ local function make_hud_env(sw, sh)
 end
 
 describe("blade100 HUD 血条配色", function()
-  it("实血条使用保留贴图红色的白叠色，扣血缓冲条使用压暗为棕色的叠色", function()
+  it("实血环红色主导，扣血缓冲环为暗暖棕色", function()
     local fx, view = make_hud_env(1920, 1080)
     view:UpdateHud({
       state = Config.PLAYER_STATE.ALIVE,
@@ -59,17 +50,16 @@ describe("blade100 HUD 血条配色", function()
 
     local fill = fx.byName.bar_hp
     local ghost = fx.byName.bar_hpGhost
-    assert.are.equal("EUILoadingBar", fill.ClassName)
-    assert.are.equal("EUILoadingBar", ghost.ClassName)
+    assert.are.equal("EUIProgressTimer", fill.ClassName)
+    assert.are.equal("EUIProgressTimer", ghost.ClassName)
     assert.are.equal(HP_FILL_ASSET, fill.Image)
     assert.are.equal(HP_FILL_ASSET, ghost.Image)
     assert.is_true(fill.LocalZOrder > ghost.LocalZOrder, "实血条须叠在扣血缓冲条之上")
 
-    assert_rgba(fill.Color, 255, 255, 255, 255, "bar_hp")
-    assert_rgba(ghost.Color, 70, 179, 74, 225, "bar_hpGhost")
+    assert_rgba(fill.Color, 255, 66, 75, 255, "bar_hp")
+    assert_rgba(ghost.Color, 112, 74, 48, 235, "bar_hpGhost")
 
-    local fill_out = multiply_tint(RED_TEXTURE_SAMPLE, fill.Color)
-    local ghost_out = multiply_tint(RED_TEXTURE_SAMPLE, ghost.Color)
+    local fill_out, ghost_out = fill.Color, ghost.Color
     assert.is_true(fill_out.r >= 200 and fill_out.g < fill_out.r * 0.3 and fill_out.b < fill_out.r * 0.3,
       "实血叠色后须保持红色主导")
     assert.is_true(ghost_out.r > ghost_out.g and ghost_out.g > ghost_out.b,
