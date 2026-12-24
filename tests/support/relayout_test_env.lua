@@ -36,6 +36,9 @@ function M.make_relayout_env(opts)
   local serverTime = opts.startTime or 10.0
   local findCount = 0
   local createCount = 0
+  local writeTracking = false
+  local nodeWriteCounts = setmetatable({}, { __mode = "k" })
+  local totalWriteCounts = {}
   local created = {}
   local byName = {}
   local promptedGoods = {}
@@ -85,7 +88,18 @@ function M.make_relayout_env(opts)
     function node:StopAnimation() end
     return setmetatable(node, {
       __index = function(_, k) return raw[k] end,
-      __newindex = function(_, k, v) raw[k] = v end,
+      __newindex = function(_, k, v)
+        raw[k] = v
+        if writeTracking then
+          local counts = nodeWriteCounts[node]
+          if counts == nil then
+            counts = {}
+            nodeWriteCounts[node] = counts
+          end
+          counts[k] = (counts[k] or 0) + 1
+          totalWriteCounts[k] = (totalWriteCounts[k] or 0) + 1
+        end
+      end,
     })
   end
 
@@ -282,6 +296,37 @@ function M.make_relayout_env(opts)
     reset_create_count = function() createCount = 0 end,
     get_find_count = function() return findCount end,
     reset_find_count = function() findCount = 0 end,
+    set_write_tracking = function(enabled)
+      writeTracking = enabled == true
+    end,
+    reset_write_counts = function()
+      for node in pairs(nodeWriteCounts) do
+        nodeWriteCounts[node] = nil
+      end
+      for key in pairs(totalWriteCounts) do
+        totalWriteCounts[key] = nil
+      end
+    end,
+    get_node_write_count = function(node, prop)
+      local counts = node and nodeWriteCounts[node]
+      if counts == nil then
+        return 0
+      end
+      if prop == nil then
+        local sum = 0
+        for _, n in pairs(counts) do sum = sum + n end
+        return sum
+      end
+      return counts[prop] or 0
+    end,
+    get_total_write_count = function(prop)
+      if prop ~= nil then
+        return totalWriteCounts[prop] or 0
+      end
+      local sum = 0
+      for _, n in pairs(totalWriteCounts) do sum = sum + n end
+      return sum
+    end,
   }
 end
 

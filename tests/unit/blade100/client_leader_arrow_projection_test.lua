@@ -291,8 +291,10 @@ describe("Issue #58 榜首追踪箭头 3D->UI 坐标系统一与多画幅凹角�
 
     fx.setScreenPoint(vpW * 0.5, vpH - 20.0, 15.0)
     fx.frameSignal:Fire()
-    assert.is_near(drW * 0.5, arrow.Position.x, 1.5)
-    assert.is_true(arrow.Position.y < drH * 0.5)
+    local survival = layout.hud.statusCapsuleArea
+    local pad = 46 * layout.scale
+    assert.is_true(arrow.Position.x <= survival.x1 - pad + 1.5 or arrow.Position.x >= survival.x2 + pad - 1.5)
+    assert.is_true(arrow.Position.y < layout.zones.centerClear.y1)
     assert.is_near(90.0, arrow.Rotation, 1.0)
     assert_arrow_and_dist_safe(arrow, distBg, layout, "20:9_bottom")
 

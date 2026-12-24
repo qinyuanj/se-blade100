@@ -344,12 +344,15 @@ describe("blade100 client UiHudView", function()
     assert.is_false(env.byName.img_bladeSlot_8.Visible)
 
     assert.is_near(1.0, env.byName.img_bladeSlot_1.Opacity, 1e-6)
-    assert.are.equal("1", env.byName.label_bladeSlot_1.Text)
+    assert.is_true(env.byName.img_bladeSlotFill_1.Visible)
     assert.is_true(env.byName.img_bladeSlot_2.Opacity < 0.8)
-    assert.are.equal("✕", env.byName.label_bladeSlot_2.Text)
+    assert.is_false(env.byName.img_bladeSlotFill_2.Visible)
     assert.is_near(1.0, env.byName.img_bladeSlot_3.Opacity, 1e-6)
+    assert.is_true(env.byName.img_bladeSlotFill_3.Visible)
     assert.is_true(env.byName.img_bladeSlot_4.Opacity < 0.8)
+    assert.is_false(env.byName.img_bladeSlotFill_4.Visible)
     assert.is_near(1.0, env.byName.img_bladeSlot_5.Opacity, 1e-6)
+    assert.is_true(env.byName.img_bladeSlotFill_5.Visible)
 
     assert.is_false(env.byName.panel_reforge.Visible)
     assert.is_true(env.byName.label_bladeAlive.Visible)
@@ -781,7 +784,7 @@ describe("blade100 client UiHudView", function()
     assert.are.equal("保护 4.5s", env.byName.panel_ctrlProtected_label.Text)
     assert.is_false(env.byName.panel_ctrlShield.Visible)
     assert.is_false(env.byName.bar_shieldOverlay.Visible)
-    assert.is_near(view.layout.hud.statusRowCenter.x, env.byName.panel_ctrlProtected.Position.x, 1.0)
+    assert.is_near(view.layout.hud.capsules.rightX, env.byName.panel_ctrlProtected.Position.x, 1.0)
     assert.is_false(
       env.byName.panel_ctrlProtected.Color.r == env.byName.panel_ctrlShield.Color.r
         and env.byName.panel_ctrlProtected.Color.g == env.byName.panel_ctrlShield.Color.g
@@ -1418,7 +1421,7 @@ describe("blade100 client HudController step 增强", function()
     assert.is_near(14.83, pausedRs.pauseRemain, 1e-6)
   end)
 
-  it("移动端 HUD 专项：右侧属性板默认收起可展开、血量增减跳字与边框闪红闪绿、1080p 全字号 >= 20px 且无残留旧刀数文案", function()
+  it("移动端 HUD 专项：属性板收展、生命环闪色与跳字、环心字号适配且无残留旧刀数文案", function()
     local env = make_mock_eui_env(1920, 1080)
     local hudView = UiHudView.new()
     hudView:Init({
@@ -1456,13 +1459,15 @@ describe("blade100 client HudController step 增强", function()
     }, 7, 1.1)
     assert.is_true(env.byName.label_hpDelta.Visible)
     assert.are.equal("-25", env.byName.label_hpDelta.Text)
-    assert.are.equal(UiStyle.COLOR.HP_FLASH_DAMAGE[1], env.byName.panel_topBarOuter.Color.r)
+    assert.is_true(env.byName.bar_hpFlash.Visible)
+    assert.are.equal(UiStyle.COLOR.HP_FLASH_DAMAGE[1], env.byName.bar_hpFlash.Color.r)
     assert.is_near(75, env.byName.bar_hp.Percent, 1e-6)
     assert.is_near(100, env.byName.bar_hpGhost.Percent, 1e-6)
 
     hudView:Step(2.5, 1.4)
     assert.is_near(75, env.byName.bar_hpGhost.Percent, 1e-6)
-    assert.are.equal(UiStyle.STYLE.WOOD_OUTER_COLOR.r, env.byName.panel_topBarOuter.Color.r)
+    assert.is_false(env.byName.bar_hpFlash.Visible)
+    assert.are.equal(UiStyle.STYLE.HP_RING_BG_COLOR.r, env.byName.img_hpBg.Color.r)
     assert.is_false(env.byName.label_hpDelta.Visible)
 
     hudView:UpdateHud({
@@ -1474,7 +1479,8 @@ describe("blade100 client HudController step 增强", function()
     }, 7, 2.6)
     assert.is_true(env.byName.label_hpDelta.Visible)
     assert.are.equal("+15", env.byName.label_hpDelta.Text)
-    assert.are.equal(UiStyle.COLOR.HP_FLASH_HEAL[2], env.byName.panel_topBarOuter.Color.g)
+    assert.is_true(env.byName.bar_hpFlash.Visible)
+    assert.are.equal(UiStyle.COLOR.HP_FLASH_HEAL[2], env.byName.bar_hpFlash.Color.g)
 
     for _, node in ipairs(env.created) do
       if node.ClassName == "EUITextLabel" and node.FontSize ~= nil then
@@ -1482,7 +1488,10 @@ describe("blade100 client HudController step 增强", function()
         local isStatCellLabel = name:match("^label_statName_") ~= nil
           or name:match("^label_stat_") ~= nil
           or name:match("^label_statCap_") ~= nil
-        if isStatCellLabel then
+        if node.Parent == env.byName.panel_hudCenter or name == "label_leaderTag" then
+          local minimum = name == "label_hudMeta" and 9 or 14
+          assert.is_true(node.FontSize >= minimum and node.FontSize <= node.Size.y, "环心字号不适配：" .. name)
+        elseif isStatCellLabel then
           local rowH = node.Size and node.Size.y or math.huge
           assert.is_true(node.FontSize >= 11 and node.FontSize <= rowH + 1e-4,
             "属性格字号须满足行高防裁切范围 [11, rowH]: " .. name .. "=" .. tostring(node.FontSize) .. " rowH=" .. tostring(rowH))

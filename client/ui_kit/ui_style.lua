@@ -34,13 +34,22 @@ UiStyle.ToVector2  = to_vec2
 UiStyle.ToVector4  = to_vec4
 UiStyle.ToColor    = to_color
 
+UiStyle.BLADE_DUR_MIN_FILL_PX = 2
+UiStyle.BLADE_DUR_LOW_RATIO = 0.25
+UiStyle.HUD_REFORGE_PULSE_PERIOD_SEC = 1.0
+UiStyle.HUD_REFORGE_DEPTH = 0.22
+
 local STYLE = {
   WOOD_OUTER_COLOR      = make_color(198, 210, 227, 255),
   WOOD_MID_COLOR        = make_color(255, 255, 255, 255),
   WOOD_BEVEL_COLOR      = make_color(220, 230, 244, 255),
   PARCHMENT_BG_COLOR    = make_color(248, 251, 255, 255),
   PARCHMENT_INSET_COLOR = make_color(234, 241, 250, 255),
-  SLOT_RECESS_COLOR     = make_color(215, 188, 138, 255),
+  -- 原型方案 A CSS 微发光/线性渐变在 EUI 中无直接对应属性，统一以高对比纯色叠色、层叠环图与透明度差近似
+  BLADE_DUR_EMPTY_COLOR = make_color(42, 53, 66, 255),
+  BLADE_DUR_FILL_COLOR  = make_color(246, 196, 49, 255),
+  BLADE_DUR_LOW_COLOR   = make_color(255, 154, 60, 255),
+  BLADE_DUR_BROKEN_COLOR = make_color(74, 42, 48, 255),
   HUD_PLATE_BG_COLOR    = make_color(255, 255, 255, 255),
   HUD_PLATE_INNER_COLOR = make_color(242, 226, 190, 255),
   MASK_OVERLAY_COLOR    = make_color(18, 11, 6, 184),
@@ -58,9 +67,13 @@ local STYLE = {
   TXT_ON_DARK_COLOR     = make_color(36, 49, 71, 255),
   TXT_ON_ACCENT_COLOR   = make_color(248, 251, 255, 255),
   HP_FILL_COLOR         = make_color(70, 179, 74, 255),
-  HUD_HP_FILL_COLOR     = make_color(255, 255, 255, 255),
-  HUD_HP_GHOST_COLOR    = make_color(70, 179, 74, 225),
-  HP_BG_COLOR           = make_color(207, 217, 232, 255),
+  HUD_HP_FILL_COLOR     = make_color(255, 66, 75, 255),
+  HUD_HP_GHOST_COLOR    = make_color(112, 74, 48, 235),
+  HP_RING_BG_COLOR      = make_color(38, 50, 66, 255),
+  HUD_CENTER_BG_COLOR   = make_color(14, 22, 32, 224),
+  HUD_TXT_STRONG_COLOR  = make_color(234, 246, 255, 255),
+  HUD_TXT_DIM_COLOR     = make_color(143, 169, 184, 255),
+  HUD_SHIELD_OVERLAY_OPACITY = 0.85,
   SHIELD_GOLD_COLOR     = make_color(246, 196, 49, 255),
   PROTECTED_CYAN_COLOR  = make_color(198, 236, 248, 255),
   STUN_AMBER_COLOR      = make_color(240, 138, 36, 255),
@@ -164,12 +177,9 @@ local STYLE = {
   ASSET_BTN_GOLD        = "official://image/10066",
   ASSET_BTN_BLUE        = "official://image/10067",
   ASSET_BTN_CLOSE       = "official://image/17014",
-  ASSET_HP_FILL         = "official://image/30007",
-  ASSET_HP_BG           = "official://image/30008",
   ASSET_PROGRESS_FILL   = "official://image/30005",
   ASSET_PROGRESS_BG     = "official://image/30006",
-  ASSET_RING_FILL       = "official://image/30013",
-  ASSET_RING_BG         = "official://image/30014",
+  ASSET_RING_FILL       = "official://image/30011",
   ASSET_ARROW           = "official://image/21553",
   ASSET_CIRCLE          = "official://image/11018",
   ASSET_GOLD_BEAN       = "official://image/15055",
@@ -406,12 +416,6 @@ UiStyle.CONTROL_META = {
     label = "加速",
     icon  = "official://image/14100",
     color = STYLE.SPEED_BOOST_MINT_COLOR,
-  },
-  reforge = {
-    key   = "reforge",
-    label = "重铸",
-    icon  = "official://image/14118",
-    color = STYLE.REFORGE_CRIMSON_COLOR,
   },
 }
 

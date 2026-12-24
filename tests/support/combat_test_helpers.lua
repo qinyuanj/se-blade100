@@ -504,6 +504,56 @@ function CombatTestHelpers.find_or_spawn_ice(host, rt, opts)
   return found
 end
 
+function CombatTestHelpers.spawn_ice_drop(host, rt, opts)
+  opts = opts or {}
+  local dt = opts.dt or Config.FIXED_DT
+  local ice = CombatTestHelpers.find_or_spawn_ice(host, rt, {
+    kind = opts.kind,
+    rewardKind = opts.rewardKind,
+    rewardId = opts.rewardId,
+    excludeIds = opts.excludeIds,
+    gmUserId = opts.gmUserId,
+  })
+
+  local existingDrops = {}
+  for id in pairs(host:get_world_drops()) do
+    existingDrops[id] = true
+  end
+
+  local breakerId = next_helper_id("__ice_breaker_")
+  rt:on_player_join(breakerId, breakerId)
+  CombatTestHelpers.gm_reset_stats(rt, breakerId)
+  CombatTestHelpers.gm_upgrade(rt, breakerId, "lv", 10)
+  CombatTestHelpers.park_other_players(host, rt, { [breakerId] = true })
+  host:set_player_position(breakerId, ice.x - 2.0, ice.y, ice.z)
+
+  local guard = 0
+  while host:get_ice_blocks()[ice.id] and guard < 120 do
+    guard = guard + 1
+    CombatTestHelpers.park_other_players(host, rt, { [breakerId] = true })
+    host:tick_frames(rt, 2, dt)
+  end
+  rt:on_player_leave(breakerId)
+
+  local newDropId, newDrop = nil, nil
+  for _, id in ipairs(sorted_keys(host:get_world_drops())) do
+    if not existingDrops[id] then
+      newDropId = id
+      newDrop = host:get_world_drops()[id]
+      break
+    end
+  end
+  assert(newDrop ~= nil, "expected world drop from broken ice")
+
+  if opts.waitPickupLock ~= false then
+    local lockTicks = math.ceil((Config.ICE_PICKUP_LOCK_SEC or 0.5) / dt) + 2
+    CombatTestHelpers.park_other_players(host, rt, nil)
+    host:tick_frames(rt, lockTicks, dt)
+  end
+
+  return newDropId, newDrop
+end
+
 function CombatTestHelpers.spawn_ai_bot(host, rt, opts)
   opts = opts or {}
   local beforeIds = {}

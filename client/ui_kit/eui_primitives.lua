@@ -246,6 +246,38 @@ function EuiPrimitives.fit_font(baseFs, boxH, ratio, minPx)
   return min(target, maxFs)
 end
 
+local function estimate_text_units(text)
+  local units = 0
+  local i = 1
+  local n = #text
+  while i <= n do
+    local b = string.byte(text, i)
+    if b >= 240 then
+      units = units + 1.0
+      i = i + 4
+    elseif b >= 224 then
+      units = units + 1.0
+      i = i + 3
+    elseif b >= 192 then
+      units = units + 0.85
+      i = i + 2
+    elseif b == 37 then
+      units = units + 0.95
+      i = i + 1
+    else
+      units = units + 0.60
+      i = i + 1
+    end
+  end
+  return units
+end
+
+function EuiPrimitives.estimate_text_width(text, fontSize)
+  local str = type(text) == "string" and text or ""
+  local fs = EuiPrimitives.is_finite_number(fontSize) and fontSize or 0
+  return estimate_text_units(str) * fs
+end
+
 function EuiPrimitives.bind_conn(conns, signal, fn)
   if signal and signal.Connect then
     local conn = signal:Connect(fn)

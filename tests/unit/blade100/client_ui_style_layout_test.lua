@@ -200,7 +200,7 @@ describe("blade100 client UiStyle", function()
     end
     assert.are.equal(2, currencyCount)
 
-    for _, ctrlKey in ipairs({ "shield", "protected", "stun", "slow", "reforge" }) do
+    for _, ctrlKey in ipairs({ "shield", "protected", "stun", "slow", "speedBoost" }) do
       local meta = UiStyle.CONTROL_META[ctrlKey]
       assert.is_table(meta, "缺少 CONTROL_META[" .. ctrlKey .. "]")
       assert.are.equal(ctrlKey, meta.key)
@@ -439,9 +439,9 @@ describe("blade100 client UiLayout", function()
       local h = l.hud
       local z = l.zones
 
-      assert.is_near(640, h.topPanelSize.w, 1e-4)
-      assert.is_near(44, h.hpBarSize.h, 1e-4)
-      local hpRect = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h)
+      assert.is_near(237.2 - l.safeBottom, h.ringOuterDiameter, 1e-4)
+      assert.is_true(h.hpRingDiameter > 150 and h.hpRingDiameter < h.ringOuterDiameter)
+      local hpRect = rect_from_center(h.ringCenter.x, h.ringCenter.y, h.ringOuterDiameter, h.ringOuterDiameter)
       local rollRect = rect_from_center(z.rollCore.cx, z.rollCore.cy, z.rollCore.w, z.rollCore.h)
       local jumpRect = rect_from_center(z.jumpCore.cx, z.jumpCore.cy, z.jumpCore.w, z.jumpCore.h)
       assert.is_true(hpRect.x1 - z.joystick.x2 >= 210 - 1e-4)

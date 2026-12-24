@@ -209,6 +209,9 @@ local function observe_fct_life(self, lifeId, isDead, isRespawn)
   if isRespawn or lifeChanged or isDead or self._fctDead then
     self._feedbackArrow:clear_fct()
   end
+  if isRespawn or lifeChanged or (self._fctDead and not isDead) then
+    self._feedbackArrow:reset_hp_feedback()
+  end
   self._fctDead = isDead
 end
 
@@ -227,10 +230,17 @@ function UiHudView:UpdateHud(hudStats, maskOverride, now)
   end
   self.lastHudStats = hudStats
 
-  local hpPct, hpCurInt, hpMaxInt = self._feedbackArrow:sync_hp(hudStats.health, hudStats.maxHealth, now)
+  local capsules = PresentationRules.derive_hud_capsules(hudStats, self._capsuleScratch, self._eventGate, self._localUserId, now)
+  self._capsuleScratch = capsules
+  observe_fct_life(self, hudStats.lifeId, capsules.isDead, false)
+  local hudLife = (is_finite_number(hudStats.lifeId) and hudStats.lifeId > 0) and hudStats.lifeId or nil
+  local isStaleHudLife = hudLife ~= nil and self._fctLifeId ~= nil and hudLife < self._fctLifeId
+  local hpPct, hpCurInt, hpMaxInt
+  if not isStaleHudLife then
+    hpPct, hpCurInt, hpMaxInt = self._feedbackArrow:sync_hp(hudStats.health, hudStats.maxHealth, now)
+  end
   local bladeLevel, bladeCount, resolvedHpMaxInt, isDead, stunRemain =
-    self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api, self._eventGate, self._localUserId, now)
-  observe_fct_life(self, hudStats.lifeId, isDead == true, false)
+    self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api, capsules, now)
   self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api)
   self._itemMiniboard:update_held_item(hudStats, isDead, stunRemain, self.api)
 end

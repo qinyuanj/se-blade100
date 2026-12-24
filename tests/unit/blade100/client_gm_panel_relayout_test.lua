@@ -30,7 +30,7 @@ local function rect_from_center(cx, cy, w, h)
   }
 end
 
-local function assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, sw, tag, minDrawerW)
+local function assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, sw, tag, minDrawerW, fx)
   local gm = layout.gm
   assert.is_table(gm, tag .. " UiLayout.Compute 缺少 gm 字段")
   assert.is_true(toggleRect.h >= 44 - 1e-2, tag .. " toggle 高度须 >= 44px")
@@ -55,14 +55,19 @@ local function assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRec
     topLeftSys  = z.topLeftSys,
     topRightSys = z.topRightSys,
     centerClear = z.centerClear,
-    topBar      = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h),
-    bladeSlots  = rect_from_center(h.bladeSlotsCenter.x, h.bladeSlotsCenter.y, h.bladeSlotsSize.w, h.bladeSlotsSize.h),
-    reforgeRing = rect_from_center(h.reforgeRingCenter.x, h.reforgeRingCenter.y, h.reforgeRingSize, h.reforgeRingSize),
+    hudRing     = rect_from_center(h.ringCenter.x, h.ringCenter.y, h.ringOuterDiameter, h.ringOuterDiameter),
+    survival    = h.statusCapsuleArea,
     fxBanner    = rect_from_center(h.fxBannerCenter.x, h.fxBannerCenter.y, h.fxBannerSize.w, h.fxBannerSize.h),
     miniBoard   = rect_from_center(h.miniBoardCenter.x, h.miniBoardCenter.y, h.miniBoardSize.w, h.miniBoardSize.h),
     useItem     = rect_from_center(h.useItemCenter.x, h.useItemCenter.y, h.useItemSize.w, h.useItemSize.h),
     statsCol    = rect_from_center(h.statsColCenter.x, h.statsColCenter.y, h.statsItemSize.w, statsTotalH),
   }
+  if fx and fx.byName and fx.byName.ring_reforge then
+    blockers.reforgeRing = compute_screen_rect(fx.byName.ring_reforge, fx.rootNode)
+  end
+  if fx and fx.byName and fx.byName.label_bladeAlive then
+    blockers.bladeAlive = compute_screen_rect(fx.byName.label_bladeAlive, fx.rootNode)
+  end
 
   for blockerName, blockerRect in pairs(blockers) do
     local toggleArea = overlap_area(toggleRect, blockerRect)
@@ -220,7 +225,7 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
 
       assert.is_true(toggleRect.x1 >= layout.leftSysRailX - 1e-2, tag .. " toggle clears leftSysRail")
       assert.is_true(drawerRect.x1 >= layout.leftSysRailX - 1e-2, tag .. " drawer clears leftSysRail")
-      assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, c.sw <= 1024 and 150 or 180)
+      assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, c.sw <= 1024 and 150 or 180, fx)
       assert_gm_internal_geometry(fx, tag)
     end
 
@@ -268,7 +273,7 @@ describe("blade100 Studio GM 调试抽屉多画幅适配与窄屏保底原地重
         assert.is_true(layout.gm.isCompactFallback, tag .. " expected compact fallback")
       end
       if c.sw == 800 and c.sh == 480 then
-        assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, 120)
+        assert_gm_zero_overlap_with_hud_and_coregui(toggleRect, drawerRect, layout, c.sw, tag, 120, fx)
       end
       assert.is_true(drawerRect.w >= minExpectedW - 1e-2, tag .. " min usable width")
       assert.is_true(drawerRect.x1 >= layout.leftSysRailX - 1e-2, tag .. " drawer leftSysRail")

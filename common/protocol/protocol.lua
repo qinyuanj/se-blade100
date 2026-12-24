@@ -325,11 +325,16 @@ function Protocol.build_hud_payload(playerState, now)
   local s = playerState.stats
   local perm = playerState.permStats or {}
   local run = playerState.runStats or {}
+  local bladeCount = s.bladeCount
   local aliveBlades = 0
-  for i = 1, s.bladeCount do
+  local bladesSnapshot = {}
+  for i = 1, bladeCount do
     local dur = playerState.blades and playerState.blades[i]
-    if dur and dur > 0 then
+    if type(dur) == "number" and dur > 0 then
+      bladesSnapshot[i] = dur
       aliveBlades = aliveBlades + 1
+    else
+      bladesSnapshot[i] = 0
     end
   end
 
@@ -348,8 +353,9 @@ function Protocol.build_hud_payload(playerState, now)
     state = state,
     bladeLevel = s.bladeLevel,
     bladeMaxDur = s.bladeMaxDur,
-    bladeCount = s.bladeCount,
+    bladeCount = bladeCount,
     aliveBladeCount = aliveBlades,
+    blades = bladesSnapshot,
     bladeSpeedDeg = s.bladeSpeedDeg,
     bladeLength = s.bladeLength,
     walkSpeed = s.walkSpeed,

@@ -325,8 +325,10 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
       end
 
       local hudNodes = {
-        hv.nodes.panel_topBarOuter,
-        hv.nodes.panel_bladeSlots.Parent,
+        hv.nodes.panel_hudRing,
+        hv.nodes.panel_ctrlShield,
+        hv.nodes.panel_ctrlProtected,
+        hv.nodes.panel_ctrlSpeedBoost,
         hv.nodes.panel_ctrlStun,
         hv.nodes.panel_ctrlSlow,
         hv.nodes.btn_useHeldItem,
@@ -449,16 +451,19 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
         for i = 1, 8 do
           local slot = hv.nodes.bladeSlots[i]
-          local lbl = hv.nodes.bladeSlotLabels[i]
+          local fill = hv.nodes.bladeSlotFills[i]
           if i <= bladeCount then
             assert.is_true(slot.Visible)
             if Geometry.is_slot_alive(mask, i - 1) then
-              assert.are.equal(tostring(i), lbl.Text)
+              assert.is_true(fill.Visible)
+              assert.is_near(1.0, slot.Opacity, 1e-6)
             else
-              assert.are.equal("✕", lbl.Text)
+              assert.is_false(fill.Visible)
+              assert.is_true(slot.Opacity < 0.8)
             end
           else
             assert.is_false(slot.Visible)
+            assert.is_false(fill.Visible)
           end
         end
         assert.are.equal(alive == 0, hv.nodes.panel_reforge.Visible)
@@ -750,30 +755,33 @@ describe("blade100 client UI Gate2 challenger boundary probes", function()
 
   it("6. 11 把满配刀数 HUD 在 4:3/16:10/16:9/19:9/20:9 及运行期自由比例缩放下零重叠、零裁剪、零动态新建节点", function()
     local function assert_11_slots_clean(hv, tag)
-      local panel = hv.nodes.panel_bladeSlots
+      local panel = hv.nodes.panel_hudRing
       local innerW = panel.Size.x
       local innerH = panel.Size.y
       assert.are.equal("刀数 11/11", hv.nodes.label_bladeAlive.Text)
       assert.is_true(hv.nodes.label_bladeAlive.Visible)
 
+      local centerPanel = hv.nodes.panel_hudCenter
+      local centerRc = rect_from_node(centerPanel)
+      assert.is_true(centerRc.x1 >= -1e-4 and centerRc.x2 <= innerW + 1e-4, tag .. " panel_hudCenter X 越界")
+      assert.is_true(centerRc.y1 >= -1e-4 and centerRc.y2 <= innerH + 1e-4, tag .. " panel_hudCenter Y 越界")
       local aliveRc = rect_from_node(hv.nodes.label_bladeAlive)
-      assert.is_true(aliveRc.x1 >= -1e-4 and aliveRc.x2 <= innerW + 1e-4, tag .. " label_bladeAlive X 越界")
-      assert.is_true(aliveRc.y1 >= -1e-4 and aliveRc.y2 <= innerH + 1e-4, tag .. " label_bladeAlive Y 越界")
+      assert.is_true(aliveRc.x1 >= -1e-4 and aliveRc.x2 <= centerPanel.Size.x + 1e-4, tag .. " label_bladeAlive X 越界")
+      assert.is_true(aliveRc.y1 >= -1e-4 and aliveRc.y2 <= centerPanel.Size.y + 1e-4, tag .. " label_bladeAlive Y 越界")
 
-      local prevRc = nil
+      local half = innerW * 0.5
       for i = 1, 11 do
         local slot = hv.nodes.bladeSlots[i]
         assert.is_not_nil(slot, tag .. " 缺少刀槽 " .. tostring(i))
         assert.is_true(slot.Visible, tag .. " 刀槽未显示 " .. tostring(i))
-        local rc = rect_from_node(slot)
+        local radius = math.sqrt((slot.Position.x - half)^2 + (slot.Position.y - half)^2)
+        local innerRadius = radius - slot.Size.y * 0.5
+        local outerCorner = math.sqrt((radius + slot.Size.y * 0.5)^2 + (slot.Size.x * 0.5)^2)
         assert.is_true(slot.Size.x > 0 and slot.Size.y > 0, tag .. " 刀槽尺寸非正 " .. tostring(i))
-        assert.is_true(rc.x1 >= -1e-4 and rc.x2 <= innerW + 1e-4, tag .. " 刀槽 X 裁剪 " .. tostring(i))
-        assert.is_true(rc.y1 >= -1e-4 and rc.y2 <= innerH + 1e-4, tag .. " 刀槽 Y 裁剪 " .. tostring(i))
-        assert.is_false(rects_overlap(rc, aliveRc), tag .. " 刀槽与刀数文本重叠 " .. tostring(i))
-        if prevRc then
-          assert.is_false(rects_overlap(prevRc, rc), tag .. " 相邻刀槽重叠 " .. tostring(i - 1) .. "/" .. tostring(i))
-        end
-        prevRc = rc
+        assert.is_true(outerCorner <= half + 1e-4, tag .. " 旋转外角越界 " .. i)
+        assert.is_true(innerRadius > hv.nodes.bar_hp.Size.x * 0.5, tag .. " 刻度侵入生命环 " .. i)
+        assert.is_near((i - 1) * 360 / 11, slot.Rotation, 0.001)
+        assert.is_true(slot.Size.x < 2 * innerRadius * math.sin(math.pi / 11), tag .. " 相邻刻度重叠 " .. i)
       end
     end
 

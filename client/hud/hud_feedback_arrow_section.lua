@@ -417,7 +417,7 @@ function HudFeedbackArrowSection:init(opts)
   }
   if type(opts.juiceHostNodes) == "table" then
     juiceNodes.bar_hpGhost = opts.juiceHostNodes.bar_hpGhost
-    juiceNodes.panel_topBarOuter = opts.juiceHostNodes.panel_topBarOuter
+    juiceNodes.bar_hpFlash = opts.juiceHostNodes.bar_hpFlash
     juiceNodes.label_hpDelta = opts.juiceHostNodes.label_hpDelta
   end
 
@@ -442,6 +442,12 @@ end
 function HudFeedbackArrowSection:clear_fct()
   if self._juice then
     self._juice:clear_fct()
+  end
+end
+
+function HudFeedbackArrowSection:reset_hp_feedback()
+  if self._juice then
+    self._juice:reset_hp_feedback()
   end
 end
 

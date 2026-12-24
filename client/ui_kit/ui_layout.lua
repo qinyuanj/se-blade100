@@ -117,21 +117,59 @@ function UiLayout.Compute(sw, sh)
 
   local safeInnerW = math.max(1, sw - 2 * safeX)
   local railInnerW = math.max(1, rightSysRailX - leftSysRailX)
-  local bottomLeftLimit = zones.joystick.x2
-  local bottomRightLimit = math.min(zones.jump.x1, zones.rollCore.cx - zones.rollCore.radius)
-  local availBottomHalf = math.min(sw * 0.5 - bottomLeftLimit, bottomRightLimit - sw * 0.5) - 16 * scale
-  local maxBottomW = availBottomHalf > 0 and (2 * availBottomHalf) or safeInnerW
-  local bottomBarW = math.min(640 * scale, maxBottomW, safeInnerW)
-  bottomBarW = math.max(math.min(120 * scale, safeInnerW), bottomBarW)
-  local bottomMargin = 26 * scale + safeBottom
-  local topPanelH = math.min(96 * scale, sh * 0.16)
-  local hpBarW = math.max(1, bottomBarW - math.min(32 * scale, bottomBarW * 0.25))
-  local hpBarH = math.min(44 * scale, topPanelH * 0.65)
-  local topCenterY = bottomMargin + topPanelH * 0.5
+  -- 底部同心环形 HUD：严格收在 centerClear.y1（左下原点坐标系下缘）之下、摇杆右缘与跳跃/滚动左缘之间。
+  -- 状态胶囊分列环左右（5 个固定槽位），使外环可占满底部纵向带高而不被胶囊行压缩。
+  local ringLeftLimit = math.max(zones.joystick.x2, leftSysRailX)
+  local ringRightLimit = math.min(zones.jump.x1, zones.rollCore.cx - zones.rollCore.radius)
+  local ringSideMargin = 10 * scale
+  local ringBottomMargin = 18 * scale + safeBottom
+  local ringBandTop = zones.centerClear.y1 - 4 * scale
+  if ringBandTop - ringBottomMargin < 16 then
+    ringBottomMargin = math.max(1, math.min(ringBottomMargin, zones.centerClear.y1 * 0.12))
+    ringBandTop = math.max(ringBottomMargin + 8, zones.centerClear.y1 - 1)
+  end
+  local ringBandH = math.max(8, ringBandTop - ringBottomMargin)
+  local ringCorridorW = math.max(8, math.min(sw - 2, ringRightLimit - ringLeftLimit - 2 * ringSideMargin))
+  local capsuleSideGap = 8 * scale
+  local capsuleMinSideW = 76 * scale
+  local capsuleMaxSideW = 156 * scale
+  local ringSideReserve = 2 * (capsuleMinSideW + capsuleSideGap)
+  local ringOuterDiameter = math.min(252 * scale, ringBandH, ringCorridorW - ringSideReserve)
+  local maxRingDiameter = math.max(8, math.min(ringCorridorW, ringBandH, sw - 2, sh - 2))
+  ringOuterDiameter = clamp(ringOuterDiameter, 8, maxRingDiameter)
+  local ringCxMin = ringLeftLimit + ringSideMargin + ringOuterDiameter * 0.5
+  local ringCxMax = ringRightLimit - ringSideMargin - ringOuterDiameter * 0.5
+  local ringCx = (ringCxMin <= ringCxMax) and clamp(sw * 0.5, ringCxMin, ringCxMax) or ((ringLeftLimit + ringRightLimit) * 0.5)
+  ringCx = clamp(ringCx, ringOuterDiameter * 0.5, sw - ringOuterDiameter * 0.5)
+  local ringCy = clamp(ringBottomMargin + ringBandH * 0.5, ringOuterDiameter * 0.5, sh - ringOuterDiameter * 0.5)
 
-  local bladeSlotsH = math.min(54 * scale, sh * 0.10)
-  local bladeSlotsCenterY = bottomMargin + topPanelH + 8 * scale + bladeSlotsH * 0.5
-  local statusRowCenterY = bladeSlotsCenterY + bladeSlotsH * 0.5 + 10 * scale + 21 * scale
+  local capsuleGapY = math.min(4 * scale, ringBandH * 0.08)
+  local capsuleH = math.max(1, math.min(32 * scale, (ringBandH - 4 * capsuleGapY) / 3))
+  local capsuleStepY = capsuleH + capsuleGapY
+  local capsuleLeftAvail = ringCx - ringOuterDiameter * 0.5 - ringLeftLimit - ringSideMargin - capsuleSideGap
+  local capsuleRightAvail = ringRightLimit - ringSideMargin - (ringCx + ringOuterDiameter * 0.5) - capsuleSideGap
+  local capsuleW = math.max(1, math.min(capsuleMaxSideW, capsuleLeftAvail, capsuleRightAvail))
+  local capsuleLeftX = ringCx - ringOuterDiameter * 0.5 - capsuleSideGap - capsuleW * 0.5
+  local capsuleRightX = ringCx + ringOuterDiameter * 0.5 + capsuleSideGap + capsuleW * 0.5
+
+  local outerR = ringOuterDiameter * 0.5
+  local bladeTickLength = clamp(ringOuterDiameter * 0.125, math.min(8 * scale, outerR * 0.28), 32 * scale)
+  bladeTickLength = math.max(1, math.min(bladeTickLength, outerR * 0.35))
+  local bladeTickMinW = math.max(1, math.min(math.max(2, 3.5 * scale), bladeTickLength * 0.45))
+  local bladeTickMaxW = math.max(bladeTickMinW, math.min(14 * scale, bladeTickLength * 0.65))
+  local tickOuterCenterRMin = math.sqrt(math.max(0.25, outerR ^ 2 - (bladeTickMaxW * 0.5) ^ 2))
+  local hpRingGap = math.min(math.max(2, 5 * scale), math.max(0.5, (tickOuterCenterRMin - bladeTickLength) * 0.2))
+  local hpRingR = math.max(1, math.min(outerR - 1, tickOuterCenterRMin - bladeTickLength - hpRingGap))
+  local hpRingDiameter = math.min(ringOuterDiameter - 1, 2 * hpRingR)
+  if hpRingDiameter <= 1 then
+    hpRingDiameter = math.max(0.5, ringOuterDiameter * 0.55)
+  end
+  local centerInnerDiameter = math.max(0.25, hpRingDiameter * 0.78)
+  -- 跳字独占右侧胶囊列最下空槽（row = -1）：与外圈刻度、5 枚状态胶囊、centerClear 及原生操作区严格分离。
+  local hpDeltaSizeW = math.max(1, math.min(120 * scale, ringOuterDiameter * 0.56, capsuleW))
+  local hpDeltaSizeH = math.max(1, math.min(32 * scale, math.max(14 * scale, centerInnerDiameter * 0.24), capsuleH))
+  local hpDeltaX = ringCx + outerR + capsuleSideGap + hpDeltaSizeW * 0.5
+  local hpDeltaY = ringCy - capsuleStepY
 
   local leftPanelW = compute_side_panel_w(zones.centerClear.x1 - leftSysRailX - 8 * scale, scale, railInnerW)
   local rightPanelW = compute_side_panel_w(rightSysRailX - zones.centerClear.x2 - 8 * scale, scale, railInnerW)
@@ -238,16 +276,31 @@ function UiLayout.Compute(sw, sh)
   local fxBannerW = math.max(1, math.min(820 * scale, sw * 0.48, maxBannerW, railInnerW))
   local fxBannerCenterY = upperTopY - fxBannerH * 0.5
 
-  local reforgeInset = math.min(84 * scale, bottomBarW * 0.25)
   local hud = {
-    topCenterPos      = { x = sw * 0.5, y = topCenterY },
-    topPanelSize      = { w = bottomBarW, h = topPanelH },
-    hpBarSize         = { w = hpBarW, h = hpBarH },
-    bladeSlotsCenter  = { x = sw * 0.5, y = bladeSlotsCenterY },
-    bladeSlotsSize    = { w = bottomBarW, h = bladeSlotsH },
-    reforgeRingCenter = { x = sw * 0.5 + bottomBarW * 0.5 - reforgeInset, y = bladeSlotsCenterY },
-    reforgeRingSize   = math.min(46 * scale, bladeSlotsH),
-    statusRowCenter   = { x = sw * 0.5, y = statusRowCenterY },
+    ringCenter          = { x = ringCx, y = ringCy },
+    ringOuterDiameter   = ringOuterDiameter,
+    hpRingDiameter      = hpRingDiameter,
+    centerInnerDiameter = centerInnerDiameter,
+    reforgeRingSize     = centerInnerDiameter * 0.19,
+    bladeTickLength     = bladeTickLength,
+    bladeTickMinW       = bladeTickMinW,
+    bladeTickMaxW       = bladeTickMaxW,
+    capsules            = {
+      pillW   = capsuleW,
+      pillH   = capsuleH,
+      leftX   = capsuleLeftX,
+      rightX  = capsuleRightX,
+      stepY   = capsuleStepY,
+      centerY = ringCy,
+    },
+    statusCapsuleArea = {
+      x1 = capsuleLeftX - capsuleW * 0.5,
+      y1 = ringBottomMargin,
+      x2 = capsuleRightX + capsuleW * 0.5,
+      y2 = ringBandTop,
+    },
+    hpDeltaAnchor       = { x = hpDeltaX, y = hpDeltaY },
+    hpDeltaSize         = { w = hpDeltaSizeW, h = hpDeltaSizeH },
     statsToggleCenter = { x = statsToggleCenterX, y = statsToggleCenterY },
     statsToggleSize   = { w = statsToggleW, h = statsToggleH },
     statsPanelCenter  = { x = statsGridCenterX, y = statsGridCenterY },
@@ -544,6 +597,40 @@ function UiLayout.ClampLeaderArrow(edgeX, edgeY, layout, pad)
     end
   end
 
+  local survival = layout.hud and layout.hud.statusCapsuleArea
+  if survival and y < survival.y2 + margin and y > survival.y1 - margin
+    and x > survival.x1 - margin and x < survival.x2 + margin then
+    local leftMinX = math.max(minX, joy and (joy.x2 + margin) or minX)
+    local rightMaxX = math.min(maxX, jump and (jump.x1 - margin) or maxX)
+    local leftX = survival.x1 - margin
+    local rightX = survival.x2 + margin
+    local leftCan = leftX >= leftMinX - 1e-4
+    local rightCan = rightX <= rightMaxX + 1e-4
+    if leftCan and rightCan then
+      if x < (survival.x1 + survival.x2) * 0.5 then
+        x = leftX
+      else
+        x = rightX
+      end
+    elseif leftCan then
+      x = leftX
+    elseif rightCan then
+      x = rightX
+    else
+      local cc = layout.zones and layout.zones.centerClear
+      local leftRailY = joy and (joy.y2 + margin) or y
+      local rightRailY = jump and (jump.y2 + margin) or y
+      if cc and minX <= cc.x1 - margin + 1e-4 and leftRailY <= maxY then
+        x = minX
+        y = math.max(y, leftRailY)
+      elseif cc and maxX >= cc.x2 + margin - 1e-4 and rightRailY <= maxY then
+        x = maxX
+        y = math.max(y, rightRailY)
+      else
+        x = (x < (survival.x1 + survival.x2) * 0.5) and leftMinX or rightMaxX
+      end
+    end
+  end
   x = clamp(x, minX, maxX)
   y = clamp(y, minY, maxY)
   return x, y
