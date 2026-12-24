@@ -372,6 +372,62 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.are.equal(dead, world.despawnCalls[1].userId)
   end)
 
+  it("硬上限延期当轮跳过常规强删，且延期回落水位后清空旧超额计时", function()
+    local world = make_mock_world()
+    for i = 1, 98 do
+      world.add_real("r" .. i, 0.0, 0.0)
+    end
+    local mgr = BotManager.new(world.ports, Rng.new(214), { aiEnabled = true, targetPopulation = 99, maxBots = 120 })
+    local topAlive = mgr:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    local otherAlive = mgr:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    world.entities[topAlive].killCount = 15
+    assert.are.equal(100, world.realCount + mgr:get_bot_count())
+
+    mgr:step_population(0.0)
+    mgr:step_population(8.0)
+
+    local dead = mgr:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    assert.are.equal(101, world.realCount + mgr:get_bot_count())
+    world.entities[dead].state = Config.PLAYER_STATE.DEAD
+    world.deathOrders[dead] = 1
+    world.deathTimes[dead] = 10.0
+    mgr:step_population(10.0)
+    assert.is_not_nil(mgr.bots[topAlive], "硬上限延期当轮不得继续走常规强删移除高击杀 Bot")
+    assert.is_not_nil(mgr.bots[otherAlive])
+    assert.is_not_nil(mgr.bots[dead])
+    assert.are.equal(0, #world.despawnCalls)
+
+    mgr:tick_population(10.0 + Config.FIXED_DT)
+    assert.is_nil(mgr.bots[dead], "下一安全帧应立即清理同帧阵亡的 Bot")
+    assert.is_not_nil(mgr.bots[topAlive], "清理阵亡 Bot 后总人数回到目标水位不得再删未阵亡 Bot")
+    assert.is_not_nil(mgr.bots[otherAlive])
+
+    local mgr2World = make_mock_world()
+    for i = 1, 99 do
+      mgr2World.add_real("r" .. i, 0.0, 0.0)
+    end
+    local mgr2 = BotManager.new(mgr2World.ports, Rng.new(215), { aiEnabled = true, targetPopulation = 100, maxBots = 120 })
+    local keep = mgr2:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    mgr2World.entities[keep].killCount = 20
+    assert.are.equal(100, mgr2World.realCount + mgr2:get_bot_count())
+
+    mgr2:step_population(0.0)
+    mgr2:step_population(8.0)
+    local dying = mgr2:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    mgr2World.entities[dying].state = Config.PLAYER_STATE.DEAD
+    mgr2World.deathOrders[dying] = 1
+    mgr2World.deathTimes[dying] = 10.0
+    mgr2:step_population(10.0)
+    mgr2:tick_population(10.0 + Config.FIXED_DT)
+    assert.is_nil(mgr2.bots[dying], "前置：延期清理已将总人数压回目标 100")
+    assert.is_nil(mgr2World.entities[dying])
+
+    mgr2:set_target_population(99)
+    mgr2:step_population(12.0)
+    mgr2:step_population(20.0)
+    assert.is_not_nil(mgr2.bots[keep], "延期清回水位后再次超额应从新一轮重新计满 10s，第 8s 不得强删")
+  end)
+
   it("在爬与跨断隙执行态个体不占 16/tick 常规思考配额，且濒死同层受威胁时在阶段 A 紧急中止逃生 (#108)", function()
     local SpatialTopology = require("common.kernel.api").SpatialTopology
     local world = make_mock_world()

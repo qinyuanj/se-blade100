@@ -731,6 +731,7 @@ function BotManager:_enforce_hard_cap(now)
   local R = (getCount and getCount()) or 0
   if (R + #self.botList) <= hardCap then
     self._hardCapDeferred = false
+    self:notify_population_changed()
     return
   end
 
@@ -754,6 +755,9 @@ function BotManager:_enforce_hard_cap(now)
     R = (getCount and getCount()) or R
   end
   self._hardCapDeferred = (R + #self.botList) > hardCap
+  if not self._hardCapDeferred then
+    self:notify_population_changed()
+  end
 end
 
 function BotManager:tick_population(now)
@@ -789,6 +793,9 @@ function BotManager:step_population(now)
 
   if (R + B) > Config.AI_MAX_POPULATION then
     self:_enforce_hard_cap(now)
+    if self._hardCapDeferred then
+      return
+    end
     R = self.ports.get_real_player_count and self.ports.get_real_player_count() or R
     B = #self.botList
   end
