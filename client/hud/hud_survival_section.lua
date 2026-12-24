@@ -7,6 +7,8 @@ local CombatJuice2D = require("client.ui_kit.api").CombatJuice2D
 
 local STYLE = UiStyle.STYLE
 local COLOR = UiStyle.COLOR
+local MIN_FILL_PX = UiStyle.BLADE_DUR_MIN_FILL_PX
+local LOW_RATIO = UiStyle.BLADE_DUR_LOW_RATIO
 local FCT_OUTLINE_COLOR = CombatJuice2D.FCT_OUTLINE_COLOR
 
 local MAX_BLADE_SLOTS = math.max(Config.MAX_BLADE_COUNT or 21, 21)
@@ -25,6 +27,7 @@ local floor = math.floor
 local ceil = math.ceil
 local max = math.max
 local min = math.min
+local abs = math.abs
 local str_format = string.format
 
 local scale_font = EuiPrimitives.scaled_font
@@ -49,6 +52,8 @@ local SLOT_OP_KEYS = {}
 local SLOT_TXT_KEYS = {}
 local SLOT_TXTCOLOR_KEYS = {}
 local SLOT_NUM_STRS = {}
+local SLOT_FILL_VIS_KEYS = {}
+local SLOT_FILL_COLOR_KEYS = {}
 for i = 1, MAX_BLADE_SLOTS do
   SLOT_VIS_KEYS[i] = "slotVis_" .. i
   SLOT_LBL_VIS_KEYS[i] = "slotLblVis_" .. i
@@ -57,6 +62,35 @@ for i = 1, MAX_BLADE_SLOTS do
   SLOT_TXT_KEYS[i] = "slotTxt_" .. i
   SLOT_TXTCOLOR_KEYS[i] = "slotTxtColor_" .. i
   SLOT_NUM_STRS[i] = tostring(i)
+  SLOT_FILL_VIS_KEYS[i] = "slotFillVis_" .. i
+  SLOT_FILL_COLOR_KEYS[i] = "slotFillColor_" .. i
+end
+
+local RATIO_WRITE_EPS = 0.01
+
+local function clamp_ratio(v)
+  return max(0, min(1, v))
+end
+
+local function fill_height_for_ratio(ratio, slotH)
+  if ratio <= 0 then
+    return min(slotH, MIN_FILL_PX)
+  end
+  return min(slotH, max(MIN_FILL_PX, ratio * slotH))
+end
+
+local function apply_fill_height(sizeTable, fillNode, ratio, slotW, slotH, api)
+  local fillH = fill_height_for_ratio(ratio, slotH)
+  local prevR = sizeTable.ratio
+  local boundaryChanged = (ratio == 0) ~= (prevR == 0)
+    or (ratio == 1) ~= (prevR == 1)
+    or (ratio <= LOW_RATIO) ~= (prevR <= LOW_RATIO)
+  if boundaryChanged or abs(ratio - prevR) >= RATIO_WRITE_EPS or abs(slotW - sizeTable.w) > 0.01 or abs(fillH - sizeTable.h) > 0.5 then
+    sizeTable.w = slotW
+    sizeTable.h = fillH
+    sizeTable.ratio = ratio
+    fillNode.Size = UiStyle.ToVector2(api, slotW, fillH)
+  end
 end
 
 local HudSurvivalSection = {}
@@ -478,6 +512,8 @@ function HudSurvivalSection:init(opts)
   self.nodes.panel_bladeSlots = panelBladeSlots
   self.nodes.bladeSlots = {}
   self.nodes.bladeSlotLabels = {}
+  self.nodes.bladeSlotFills = {}
+  self._fillSizeCache = {}
 
   local slotW = bm.slotW
   local slotH = bm.slotH
@@ -492,7 +528,7 @@ function HudSurvivalSection:init(opts)
       parent       = panelBladeSlots,
       name         = slotName,
       image        = STYLE.ASSET_SOLID,
-      color        = STYLE.SHIELD_GOLD_COLOR,
+      color        = STYLE.BLADE_DUR_EMPTY_COLOR,
       stretchArea  = STYLE.SA_PANEL,
       x            = sx,
       y            = bInnerH * 0.5,
@@ -501,6 +537,22 @@ function HudSurvivalSection:init(opts)
       visible      = isInitVisible,
       opacity      = 1.0,
       touchEnabled = false,
+    }, api)
+    local fillName = "img_bladeSlotFill_" .. tostring(i)
+    local fillImg = UiStyle.CreateImage(world, {
+      parent       = slotImg,
+      name         = fillName,
+      image        = STYLE.ASSET_SOLID,
+      color        = STYLE.BLADE_DUR_FILL_COLOR,
+      stretchArea  = STYLE.SA_PANEL,
+      anchor       = { x = 0.5, y = 0 },
+      x            = slotW * 0.5,
+      y            = 0,
+      w            = slotW,
+      h            = slotH,
+      visible      = isInitVisible,
+      touchEnabled = false,
+      zOrder       = 1,
     }, api)
     local slotLabel = UiStyle.CreateLabel(world, {
       parent       = slotImg,
@@ -514,16 +566,22 @@ function HudSurvivalSection:init(opts)
       textColor    = STYLE.TXT_INK_COLOR,
       visible      = bm.showSlotLabel,
       touchEnabled = false,
+      zOrder       = 2,
     }, api)
     self.nodes[slotName] = slotImg
+    self.nodes[fillName] = fillImg
     self.nodes.bladeSlots[i] = slotImg
     self.nodes.bladeSlotLabels[i] = slotLabel
+    self.nodes.bladeSlotFills[i] = fillImg
+    self._fillSizeCache[i] = { w = slotW, h = slotH, ratio = 1 }
     self.cache[SLOT_VIS_KEYS[i]] = isInitVisible
     self.cache[SLOT_LBL_VIS_KEYS[i]] = bm.showSlotLabel
-    self.cache[SLOT_COLOR_KEYS[i]] = color_key(STYLE.SHIELD_GOLD_COLOR)
+    self.cache[SLOT_COLOR_KEYS[i]] = color_key(STYLE.BLADE_DUR_EMPTY_COLOR)
     self.cache[SLOT_OP_KEYS[i]] = 1.0
     self.cache[SLOT_TXT_KEYS[i]] = tostring(i)
     self.cache[SLOT_TXTCOLOR_KEYS[i]] = color_key(STYLE.TXT_INK_COLOR)
+    self.cache[SLOT_FILL_VIS_KEYS[i]] = isInitVisible
+    self.cache[SLOT_FILL_COLOR_KEYS[i]] = color_key(STYLE.BLADE_DUR_FILL_COLOR)
   end
 
   local initBladeAliveText = str_format("刀数 %d/%d", initBladeCount, initBladeCount)
@@ -711,6 +769,10 @@ function HudSurvivalSection:apply_layout(layout, api)
     set_rect(layoutCache, "bladeSlot_" .. i, nodes.bladeSlots[i], sx, m.bInnerH * 0.5, m.slotW, m.slotH, api)
     relayout_label(layoutCache, "bladeSlotLbl_" .. i, nodes.bladeSlotLabels[i], m.slotW * 0.5, m.slotH * 0.5, m.slotW, m.slotH, m.fsMicro, api)
     set_visible(cache, SLOT_LBL_VIS_KEYS[i], nodes.bladeSlotLabels[i], m.showSlotLabel)
+    local fillNode = nodes.bladeSlotFills[i]
+    local ratio = self._fillSizeCache[i].ratio or 1
+    set_position(layoutCache, "bladeSlotFillPos_" .. i, fillNode, m.slotW * 0.5, 0, api, 0.01)
+    apply_fill_height(self._fillSizeCache[i], fillNode, ratio, m.slotW, m.slotH, api)
   end
   relayout_label(layoutCache, "label_bladeAlive", nodes.label_bladeAlive, m.bInnerW - m.alivePadR - m.aliveLblW * 0.5, m.bInnerH * 0.5, m.aliveLblW, m.bInnerH, m.fsBadge, api)
 
@@ -822,6 +884,15 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
       end
     end
     aliveBladeCount = cnt
+  elseif type(hudStats.blades) == "table" then
+    local cnt = 0
+    for i = 1, bladeCount do
+      local d = hudStats.blades[i]
+      if type(d) == "number" and d > 0 then
+        cnt = cnt + 1
+      end
+    end
+    aliveBladeCount = cnt
   elseif hudStats.aliveBladeCount ~= nil then
     aliveBladeCount = max(0, min(bladeCount, to_int(hudStats.aliveBladeCount, 0)))
   elseif mask ~= nil then
@@ -839,31 +910,51 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     mask = (aliveBladeCount > 0) and Geometry.full_mask(aliveBladeCount) or 0
   end
 
-  if cache._lastBladeCount ~= bladeCount or cache._lastBladeMask ~= mask then
-    cache._lastBladeCount = bladeCount
-    cache._lastBladeMask = mask
-    local bladeSlots = nodes.bladeSlots
-    local bladeSlotLabels = nodes.bladeSlotLabels
-    for i = 1, MAX_BLADE_SLOTS do
-      local slotNode = bladeSlots[i]
-      local slotLbl = bladeSlotLabels[i]
-      if i <= bladeCount then
-        set_visible(cache, SLOT_VIS_KEYS[i], slotNode, true)
-        local alive = Geometry.is_slot_alive(mask, i - 1)
-        if alive then
-          set_color(cache, SLOT_COLOR_KEYS[i], slotNode, STYLE.SHIELD_GOLD_COLOR, api)
-          set_opacity(cache, SLOT_OP_KEYS[i], slotNode, 1.0)
-          set_text(cache, SLOT_TXT_KEYS[i], slotLbl, SLOT_NUM_STRS[i])
-          set_color(cache, SLOT_TXTCOLOR_KEYS[i], slotLbl, STYLE.TXT_INK_COLOR, api, "TextColor")
+  local blades = type(hudStats.blades) == "table" and hudStats.blades or nil
+  local maxDurVal = max(1, to_finite(hudStats.bladeMaxDur, 10))
+  local slotW = self._metrics.slotW
+  local slotH = self._metrics.slotH
+  local bladeSlots = nodes.bladeSlots
+  local bladeSlotFills = nodes.bladeSlotFills
+  local bladeSlotLabels = nodes.bladeSlotLabels
+  for i = 1, MAX_BLADE_SLOTS do
+    local slotNode = bladeSlots[i]
+    local fillNode = bladeSlotFills[i]
+    local slotLbl = bladeSlotLabels[i]
+    if i <= bladeCount then
+      local ratio
+      if maskOverride ~= nil then
+        if not Geometry.is_slot_alive(maskOverride, i - 1) then
+          ratio = 0
         else
-          set_color(cache, SLOT_COLOR_KEYS[i], slotNode, STYLE.SLOT_RECESS_COLOR, api)
-          set_opacity(cache, SLOT_OP_KEYS[i], slotNode, 0.55)
-          set_text(cache, SLOT_TXT_KEYS[i], slotLbl, "✕")
-          set_color(cache, SLOT_TXTCOLOR_KEYS[i], slotLbl, STYLE.TXT_MUTED_COLOR, api, "TextColor")
+          local d = blades and blades[i] or nil
+          if type(d) == "number" and d > 0 then
+            ratio = clamp_ratio(d / maxDurVal)
+          else
+            ratio = 1
+          end
         end
+      elseif blades ~= nil then
+        local d = blades[i]
+        ratio = (type(d) == "number" and d > 0) and clamp_ratio(d / maxDurVal) or 0
       else
-        set_visible(cache, SLOT_VIS_KEYS[i], slotNode, false)
+        ratio = Geometry.is_slot_alive(mask, i - 1) and 1 or 0
       end
+
+      set_visible(cache, SLOT_VIS_KEYS[i], slotNode, true)
+      local isFullAlive = ratio > 0
+      set_color(cache, SLOT_COLOR_KEYS[i], slotNode, isFullAlive and STYLE.BLADE_DUR_EMPTY_COLOR or STYLE.BLADE_DUR_BROKEN_COLOR, api)
+      set_opacity(cache, SLOT_OP_KEYS[i], slotNode, isFullAlive and 1.0 or 0.55)
+      set_text(cache, SLOT_TXT_KEYS[i], slotLbl, isFullAlive and SLOT_NUM_STRS[i] or "✕")
+      set_color(cache, SLOT_TXTCOLOR_KEYS[i], slotLbl, isFullAlive and STYLE.TXT_INK_COLOR or STYLE.TXT_MUTED_COLOR, api, "TextColor")
+      set_visible(cache, SLOT_FILL_VIS_KEYS[i], fillNode, isFullAlive)
+      if isFullAlive then
+        set_color(cache, SLOT_FILL_COLOR_KEYS[i], fillNode, ratio <= LOW_RATIO and STYLE.BLADE_DUR_LOW_COLOR or STYLE.BLADE_DUR_FILL_COLOR, api)
+      end
+      apply_fill_height(self._fillSizeCache[i], fillNode, ratio, slotW, slotH, api)
+    else
+      set_visible(cache, SLOT_VIS_KEYS[i], slotNode, false)
+      set_visible(cache, SLOT_FILL_VIS_KEYS[i], fillNode, false)
     end
   end
 
