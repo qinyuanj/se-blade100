@@ -37,7 +37,7 @@ local function make_minimal_nodes(fctCount)
   end
   return {
     bar_hpGhost = make_fake_node({ Percent = 100 }),
-    panel_topBarOuter = make_fake_node({ Color = { r = 0, g = 0, b = 0, a = 255 } }),
+    img_hpBg = make_fake_node({ Color = { r = 0, g = 0, b = 0, a = 255 } }),
     label_hpDelta = make_fake_node({ Visible = false, Opacity = 0.0, Text = "" }),
     img_hitVignetteTop = make_fake_node(),
     img_hitVignetteBottom = make_fake_node(),

@@ -394,7 +394,7 @@ describe("blade100 client visual tiers & HUD controller", function()
       caps = {},
     })
     assert.matches("Lv%.4", byName.label_topSummary.Text)
-    assert.matches("3", byName.label_topSummary.Text)
+    assert.matches("击杀 3", byName.label_hudMeta.Text)
     assert.matches("115/130", byName.label_hp.Text)
     assert.matches("冰雪球", byName.label_heldItem.Text)
     assert.is_false(useItemBtn.Disabled)

@@ -101,8 +101,10 @@ local function assert_hud_geometry_compliant(byName, rootNode, sw, sh, tag)
   local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
 
   local regions = {
-    { key = "topBar",      node = byName.panel_topBarOuter },
-    { key = "bladeSlots",  node = byName.panel_bladeSlotsOuter },
+    { key = "ring",        node = byName.panel_hudRing },
+    { key = "shield",      node = byName.panel_ctrlShield },
+    { key = "protected",   node = byName.panel_ctrlProtected },
+    { key = "speedBoost",  node = byName.panel_ctrlSpeedBoost },
     { key = "ctrlStun",    node = byName.panel_ctrlStun },
     { key = "ctrlSlow",    node = byName.panel_ctrlSlow },
     { key = "miniBoard",   node = byName.panel_miniBoard },
@@ -278,7 +280,7 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       fx.frameSignal:Fire(0.05)
 
       local screenRect = { x1 = 0, y1 = 0, x2 = w, y2 = h }
-      for _, key in ipairs({ "btn_useHeldItem", "btn_statsToggle", "btn_openBoards", "panel_topBarOuter", "panel_bladeSlotsOuter" }) do
+      for _, key in ipairs({ "btn_useHeldItem", "btn_statsToggle", "btn_openBoards", "panel_hudRing", "panel_hudCenter" }) do
         local rc = compute_screen_rect(fx.byName[key], fx.rootNode)
         assert_inside(rc, screenRect, tag .. " " .. key)
         assert.is_true(rc.w > 0 and rc.h > 0, tag .. " " .. key .. " positive size")
@@ -490,7 +492,7 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     end
     local nodes = {
       bar_hpGhost = mk_node(),
-      panel_topBarOuter = mk_node(),
+      img_hpBg = mk_node(),
       label_hpDelta = mk_node(),
       img_hitVignetteTop = mk_node(),
       img_hitVignetteBottom = mk_node(),
@@ -551,15 +553,15 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
       assert.is_not_nil(fx.byName.panel_ctrlProtected, tag .. " missing panel_ctrlProtected")
       local screenRect = { x1 = 0, y1 = 0, x2 = sw, y2 = sh }
       local rProt = compute_screen_rect(fx.byName.panel_ctrlProtected, fx.rootNode)
-      local rTop  = compute_screen_rect(fx.byName.panel_topBarOuter, fx.rootNode)
+      local ringRect = compute_screen_rect(fx.byName.panel_hudRing, fx.rootNode)
 
       assert.is_true(fx.byName.panel_ctrlProtected.Visible, tag .. " protected visible")
       assert.is_false(fx.byName.panel_ctrlShield.Visible, tag .. " shield hidden")
       assert.is_false(fx.byName.panel_ctrlStun.Visible, tag .. " protected suppresses stun capsule")
       assert.is_false(fx.byName.panel_ctrlSlow.Visible, tag .. " protected suppresses slow capsule")
       assert_inside(rProt, screenRect, tag .. " ctrlProtected inside")
-      assert.are.equal(0, overlap_area(rProt, rTop), tag .. " prot vs topBar")
-      assert.is_near(sw * 0.5, rProt.cx, 1.0, tag .. " protected capsule centered")
+      assert.are.equal(0, overlap_area(rProt, ringRect), tag .. " 保护与环不重叠")
+      assert.is_true(rProt.x1 > ringRect.x2, tag .. " 保护位于环右侧")
     end
 
     stats.protectedRemain = 0.0
@@ -677,10 +679,12 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
         end
       end
       for i = 1, #rects - 1 do
-        assert.is_true(rects[i].x2 <= rects[i + 1].x1 + 1e-2, tag .. " pill ordering " .. i)
-        assert.are.equal(0, overlap_area(rects[i], rects[i + 1]), tag .. " pill overlap " .. i)
+        for j = i + 1, #rects do
+          assert.are.equal(0, overlap_area(rects[i], rects[j]), tag .. " 胶囊重叠 " .. i)
+        end
       end
-      assert.is_near(sw * 0.5, (rects[1].x1 + rects[3].x2) * 0.5, 1.0, tag .. " 3-pill row centered")
+      assert.is_true(rects[3].y2 < rects[1].y1, tag .. " 加速在眩晕下方")
+      assert.is_near(sw * 0.5, (rects[1].x1 + rects[2].x2) * 0.5, 1.0, tag .. " 两列胶囊居中")
     end
 
     ClientInit.Destroy()

@@ -67,8 +67,7 @@ local function assert_hud_invariants(layout, label, requireMinItem80)
   local z = layout.zones
   local h = layout.hud
 
-  local hpRect = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h)
-  local slotsRect = rect_from_center(h.bladeSlotsCenter.x, h.bladeSlotsCenter.y, h.bladeSlotsSize.w, h.bladeSlotsSize.h)
+  local ringRect = rect_from_center(h.ringCenter.x, h.ringCenter.y, h.ringOuterDiameter, h.ringOuterDiameter)
   local bannerRect = rect_from_center(h.fxBannerCenter.x, h.fxBannerCenter.y, h.fxBannerSize.w, h.fxBannerSize.h)
   local miniRect = rect_from_center(h.miniBoardCenter.x, h.miniBoardCenter.y, h.miniBoardSize.w, h.miniBoardSize.h)
   local toggleRect = rect_from_center(h.statsToggleCenter.x, h.statsToggleCenter.y, h.statsToggleSize.w, h.statsToggleSize.h)
@@ -78,7 +77,7 @@ local function assert_hud_invariants(layout, label, requireMinItem80)
   local rollCoreRect = rect_from_center(z.rollCore.cx, z.rollCore.cy, z.rollCore.w, z.rollCore.h)
 
   local hudRects = {
-    hp = hpRect, slots = slotsRect, banner = bannerRect,
+    ring = ringRect, survival = h.statusCapsuleArea, banner = bannerRect,
     mini = miniRect, statsToggle = toggleRect, statsPanel = statsRect, useItem = useRect,
   }
   for name, r in pairs(hudRects) do
@@ -92,8 +91,8 @@ local function assert_hud_invariants(layout, label, requireMinItem80)
   end
 
   local pairsToCheck = {
-    { "hp", hpRect, "slots", slotsRect },
-    { "hp", hpRect, "useItem", useRect },
+    { "ring", ringRect, "useItem", useRect },
+    { "survival", h.statusCapsuleArea, "useItem", useRect },
     { "banner", bannerRect, "mini", miniRect },
     { "mini", miniRect, "statsToggle", toggleRect },
     { "mini", miniRect, "statsPanel", statsRect },
@@ -143,7 +142,7 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
 
     local l199 = UiLayout.Compute(2280, 1080)
     local l169 = UiLayout.Compute(1920, 1080)
-    assert.is_true(l199.hud.topCenterPos.y > l169.hud.topCenterPos.y, "19:9 全面屏底部血条须高于 16:9")
+    assert.is_true(l199.hud.ringCenter.y > l169.hud.ringCenter.y, "19:9 全面屏底部生命环须高于 16:9")
 
     local l43Real = UiLayout.Compute(1920, 1441)
     local l43Ref = UiLayout.Compute(1440, 1080)
@@ -311,8 +310,8 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
 
       local h = l.hud
       local rects = {
-        hp = rect_from_center(h.topCenterPos.x, h.topCenterPos.y, h.topPanelSize.w, h.topPanelSize.h),
-        slots = rect_from_center(h.bladeSlotsCenter.x, h.bladeSlotsCenter.y, h.bladeSlotsSize.w, h.bladeSlotsSize.h),
+        ring = rect_from_center(h.ringCenter.x, h.ringCenter.y, h.ringOuterDiameter, h.ringOuterDiameter),
+        survival = h.statusCapsuleArea,
         banner = rect_from_center(h.fxBannerCenter.x, h.fxBannerCenter.y, h.fxBannerSize.w, h.fxBannerSize.h),
         mini = rect_from_center(h.miniBoardCenter.x, h.miniBoardCenter.y, h.miniBoardSize.w, h.miniBoardSize.h),
         toggle = rect_from_center(h.statsToggleCenter.x, h.statsToggleCenter.y, h.statsToggleSize.w, h.statsToggleSize.h),
