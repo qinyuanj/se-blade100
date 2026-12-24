@@ -583,7 +583,7 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
     ClientInit.Destroy()
   end)
 
-  it("1.2 21 刀位窄槽隐藏编号防裁剪，且 3 状态胶囊（含加速）全分辨率零折行零重叠", function()
+  it("1.2 21 刀位刻度无隐藏编号且可见填充正常，3 状态胶囊（含加速）全分辨率零折行零重叠", function()
     local fx = make_hud_env({ sw = 1920, sh = 1080 })
     local rt = ClientInit.Init({ env = fx.env })
 
@@ -640,11 +640,10 @@ describe("blade100 combat HUD & CombatJuice2D multi-aspect relayout (#55)", func
 
       local slot1 = fx.byName.img_bladeSlot_1
       local slot21 = fx.byName.img_bladeSlot_21
-      local slotLbl21 = fx.byName.label_bladeSlot_21
+      local slotFill21 = fx.byName.img_bladeSlotFill_21
       assert.is_true(slot1.Visible and slot21.Visible, tag .. " 21 slots visible")
-      if slot21.Size.x < slotLbl21.FontSize * 1.3 then
-        assert.is_false(slotLbl21.Visible, tag .. " narrow slot must hide digits")
-      end
+      assert.is_true(slotFill21.Visible and slot21.Size.x > 0 and slot21.Size.y > 0, tag .. " 21 slot fill positive")
+      assert.is_nil(fx.byName.label_bladeSlot_21, tag .. " hidden slot label removed")
 
       local rSlot21 = compute_screen_rect(slot21, fx.rootNode)
       local rAlive = compute_screen_rect(fx.byName.label_bladeAlive, fx.rootNode)

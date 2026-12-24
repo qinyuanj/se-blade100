@@ -661,6 +661,9 @@ function HudController:on_state_message(payload, charAttrs, now)
     if is_stale_hud_stats(d.hudStats, payload) then
       return
     end
+    if hasMask and is_char_attrs_stale(d, payload, charAttrs, d.localUserId) then
+      nextMask = nil
+    end
     if is_finite_number(payload.serverTime) then
       local sampledAt = payload.serverTime
       local rawInv = (type(payload.invulnerableRemain) == "number" and payload.invulnerableRemain > 0.0) and payload.invulnerableRemain or 0.0
@@ -871,6 +874,9 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
   if type(charAttrs) == "table" then
     local m = charAttrs[ATTR_MASK]
     nextMask = (type(m) == "number") and m or nil
+    if is_char_attrs_stale(d, d.hudStats, charAttrs, effUid) then
+      nextMask = nil
+    end
     maskChanged = (nextMask ~= d.bladeMask)
     d.bladeMask = nextMask
     local attrDt = (is_finite_number(dt) and dt > 0.0) and dt or stepDt

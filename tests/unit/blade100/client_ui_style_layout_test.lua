@@ -200,7 +200,7 @@ describe("blade100 client UiStyle", function()
     end
     assert.are.equal(2, currencyCount)
 
-    for _, ctrlKey in ipairs({ "shield", "protected", "stun", "slow", "reforge" }) do
+    for _, ctrlKey in ipairs({ "shield", "protected", "stun", "slow", "speedBoost" }) do
       local meta = UiStyle.CONTROL_META[ctrlKey]
       assert.is_table(meta, "缺少 CONTROL_META[" .. ctrlKey .. "]")
       assert.are.equal(ctrlKey, meta.key)

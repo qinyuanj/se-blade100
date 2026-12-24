@@ -233,7 +233,12 @@ function UiHudView:UpdateHud(hudStats, maskOverride, now)
   local capsules = PresentationRules.derive_hud_capsules(hudStats, self._capsuleScratch, self._eventGate, self._localUserId, now)
   self._capsuleScratch = capsules
   observe_fct_life(self, hudStats.lifeId, capsules.isDead, false)
-  local hpPct, hpCurInt, hpMaxInt = self._feedbackArrow:sync_hp(hudStats.health, hudStats.maxHealth, now)
+  local hudLife = (is_finite_number(hudStats.lifeId) and hudStats.lifeId > 0) and hudStats.lifeId or nil
+  local isStaleHudLife = hudLife ~= nil and self._fctLifeId ~= nil and hudLife < self._fctLifeId
+  local hpPct, hpCurInt, hpMaxInt
+  if not isStaleHudLife then
+    hpPct, hpCurInt, hpMaxInt = self._feedbackArrow:sync_hp(hudStats.health, hudStats.maxHealth, now)
+  end
   local bladeLevel, bladeCount, resolvedHpMaxInt, isDead, stunRemain =
     self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api, capsules, now)
   self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api)

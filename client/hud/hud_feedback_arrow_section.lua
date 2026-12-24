@@ -417,7 +417,7 @@ function HudFeedbackArrowSection:init(opts)
   }
   if type(opts.juiceHostNodes) == "table" then
     juiceNodes.bar_hpGhost = opts.juiceHostNodes.bar_hpGhost
-    juiceNodes.img_hpBg = opts.juiceHostNodes.img_hpBg
+    juiceNodes.bar_hpFlash = opts.juiceHostNodes.bar_hpFlash
     juiceNodes.label_hpDelta = opts.juiceHostNodes.label_hpDelta
   end
 

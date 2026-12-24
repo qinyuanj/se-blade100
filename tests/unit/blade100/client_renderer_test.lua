@@ -798,7 +798,8 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地 Character 
 
     char1.fire("B_Mask", 29)
     fx.frameSignal:Fire()
-    assert.are.equal("✕", fx.createdUiByName.label_bladeSlot_2.Text)
+    assert.is_false(fx.createdUiByName.img_bladeSlotFill_2.Visible)
+    assert.is_true(fx.createdUiByName.img_bladeSlot_2.Opacity < 0.8)
 
     lp.Character = nil
     fx.set_time(100.5)
@@ -810,8 +811,10 @@ describe("blade100 Round 2C: userdata skipBatchGetAttributes、本地 Character 
     fx.set_time(101.0)
     fx.frameSignal:Fire()
     assert.are.equal(1, char2.conn_count("B_Mask"))
-    assert.are.equal("✕", fx.createdUiByName.label_bladeSlot_2.Text)
-    assert.are.equal("✕", fx.createdUiByName.label_bladeSlot_4.Text)
+    assert.is_false(fx.createdUiByName.img_bladeSlotFill_2.Visible)
+    assert.is_true(fx.createdUiByName.img_bladeSlot_2.Opacity < 0.8)
+    assert.is_false(fx.createdUiByName.img_bladeSlotFill_4.Visible)
+    assert.is_true(fx.createdUiByName.img_bladeSlot_4.Opacity < 0.8)
     assert.is_false(fx.createdUiByName.panel_ctrlShield.Visible)
     assert.is_true(fx.createdUiByName.panel_ctrlStun.Visible)
     assert.matches("2%.0s", fx.createdUiByName.panel_ctrlStun_label.Text)

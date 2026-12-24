@@ -2,7 +2,6 @@ local VisualAssets  = require("client.ui_kit.visual_assets")
 local UiStyle       = require("client.ui_kit.ui_style")
 local EuiPrimitives = require("client.ui_kit.eui_primitives")
 
-local STYLE        = UiStyle.STYLE
 local COLOR        = UiStyle.COLOR
 local COMBAT_JUICE = VisualAssets.COMBAT_JUICE or {}
 
@@ -161,8 +160,8 @@ local function init_cache(nodes)
   if nodes and nodes.bar_hpGhost and is_finite_number(nodes.bar_hpGhost.Percent) then
     cache.hpGhostPercent = nodes.bar_hpGhost.Percent
   end
-  if nodes and nodes.img_hpBg and nodes.img_hpBg.Color ~= nil then
-    cache.hpOuterColor = EuiPrimitives.color_key(STYLE.HP_RING_BG_COLOR)
+  if nodes and nodes.bar_hpFlash and nodes.bar_hpFlash.Visible == false then
+    cache.hpFlashVisible = false
   end
   if nodes and nodes.label_hpDelta then
     if nodes.label_hpDelta.Visible == false then
@@ -230,7 +229,6 @@ function CombatJuice2D:reset()
   self._hpGhostInitialized = false
   self._lastHealthVal = nil
   self._hpFlashRemain = 0.0
-  self._hpFlashKind = nil
   self._hpDeltaRemain = 0.0
   self._vignetteAlpha = 0.0
   self._vignetteBias = { top = 1.0, bottom = 1.0, left = 1.0, right = 1.0 }
@@ -263,10 +261,9 @@ function CombatJuice2D:reset_hp_feedback()
   self._hpGhostInitialized = false
   self._lastHealthVal = nil
   self._hpFlashRemain = 0
-  self._hpFlashKind = nil
   self._hpDeltaRemain = 0
   set_visible(self._cache, "hpDeltaVisible", self.nodes.label_hpDelta, false)
-  set_color(self._cache, "hpOuterColor", self.nodes.img_hpBg, STYLE.HP_RING_BG_COLOR, self.api)
+  set_visible(self._cache, "hpFlashVisible", self.nodes.bar_hpFlash, false)
 end
 
 function CombatJuice2D:sync_hp(healthVal, maxHealthVal, now)
@@ -310,18 +307,18 @@ function CombatJuice2D:sync_hp(healthVal, maxHealthVal, now)
     local diff = hpCurInt - self._lastHealthVal
     if diff < 0 then
       self._hpFlashRemain = HP_FLASH_DURATION
-      self._hpFlashKind = "damage"
       self._hpDeltaRemain = HP_DELTA_DURATION
-      set_color(cache, "hpOuterColor", nodes.img_hpBg, COLOR.HP_FLASH_DAMAGE, api)
+      set_color(cache, "hpFlashColor", nodes.bar_hpFlash, COLOR.HP_FLASH_DAMAGE, api)
+      set_visible(cache, "hpFlashVisible", nodes.bar_hpFlash, true)
       set_text(cache, "hpDeltaText", nodes.label_hpDelta, str_format("-%d", -diff))
       set_color(cache, "hpDeltaColor", nodes.label_hpDelta, COLOR.FCT_VICTIM, api, "TextColor")
       set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, 1.0)
       set_visible(cache, "hpDeltaVisible", nodes.label_hpDelta, true)
     elseif diff > 0 then
       self._hpFlashRemain = HP_FLASH_DURATION
-      self._hpFlashKind = "heal"
       self._hpDeltaRemain = HP_DELTA_DURATION
-      set_color(cache, "hpOuterColor", nodes.img_hpBg, COLOR.HP_FLASH_HEAL, api)
+      set_color(cache, "hpFlashColor", nodes.bar_hpFlash, COLOR.HP_FLASH_HEAL, api)
+      set_visible(cache, "hpFlashVisible", nodes.bar_hpFlash, true)
       set_text(cache, "hpDeltaText", nodes.label_hpDelta, str_format("+%d", diff))
       set_color(cache, "hpDeltaColor", nodes.label_hpDelta, COLOR.FCT_HEAL, api, "TextColor")
       set_opacity(cache, "hpDeltaOpacity", nodes.label_hpDelta, 1.0)
@@ -600,7 +597,6 @@ function CombatJuice2D:step(now, dt)
 
   local nodes = self.nodes
   local cache = self._cache
-  local api = self.api
 
   if self._hpGhostInitialized and self._hpGhostPct > self._hpTargetPct and effDt > 0 and tNow >= (self._hpGhostHoldUntil or 0) then
     self._hpGhostPct = max(self._hpTargetPct, self._hpGhostPct - GHOST_BAR_CATCHUP_SPEED * effDt)
@@ -614,8 +610,7 @@ function CombatJuice2D:step(now, dt)
   if (self._hpFlashRemain or 0) > 0 and effDt > 0 then
     self._hpFlashRemain = max(0.0, self._hpFlashRemain - effDt)
     if self._hpFlashRemain <= 0 then
-      self._hpFlashKind = nil
-      set_color(cache, "hpOuterColor", nodes.img_hpBg, STYLE.HP_RING_BG_COLOR, api)
+      set_visible(cache, "hpFlashVisible", nodes.bar_hpFlash, false)
     end
   end
 
