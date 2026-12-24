@@ -81,16 +81,16 @@ function SubsystemPorts.build_bot_ports(ctx)
       local p = ctx.players[uid]
       return p and p.deathOrder or nil
     end,
+    get_death_time = function(uid)
+      local p = ctx.players[uid]
+      return p and p.lastDeathTime or nil
+    end,
     get_kill_board_meta = function(uid)
       local p = ctx.players[uid]
       if not p then
         return nil
       end
-      return {
-        killCount = p.killCount or 0,
-        killAchievedAt = p.killAchievedAt or 0.0,
-        killAchievedSeq = p.killAchievedSeq or 0,
-      }
+      return p.killCount or 0, p.killAchievedAt or 0.0, p.killAchievedSeq or 0
     end,
     collect_alive_real_positions = function(snapByUid, outX, outZ)
       local count = 0

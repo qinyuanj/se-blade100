@@ -43,7 +43,7 @@ local function make_mock_world()
     entities = {},
     positions = {},
     deathOrders = {},
-    leaderUid = nil,
+    deathTimes = {},
     realCount = 0,
     moveCalls = {},
     jumpCalls = {},
@@ -143,16 +143,15 @@ local function make_mock_world()
     get_death_order = function(uid)
       return world.deathOrders[uid]
     end,
+    get_death_time = function(uid)
+      return world.deathTimes[uid]
+    end,
     get_kill_board_meta = function(uid)
       local p = world.entities[uid]
       if not p then
         return nil
       end
-      return {
-        killCount = p.killCount or 0,
-        killAchievedAt = p.killAchievedAt or 0.0,
-        killAchievedSeq = p.killAchievedSeq or 0,
-      }
+      return p.killCount or 0, p.killAchievedAt or 0.0, p.killAchievedSeq or 0
     end,
     collect_alive_real_positions = function(snapByUid, outX, outZ)
       local count = 0
@@ -303,8 +302,10 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     local b1, b2, b3, b4, b5 = mgr.botList[1], mgr.botList[2], mgr.botList[3], mgr.botList[4], mgr.botList[5]
     world.entities[b3].state = Config.PLAYER_STATE.DEAD
     world.deathOrders[b3] = 2
+    world.deathTimes[b3] = 1.0
     world.entities[b4].state = Config.PLAYER_STATE.DEAD
     world.deathOrders[b4] = 1
+    world.deathTimes[b4] = 1.0
     world.entities[b5].killCount = 5
 
     world.add_real("r2", 2.0, 0.0)
@@ -325,6 +326,15 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
       assert.are_not.equal(b4, call.userId)
     end
     assert.is_nil(AiConfig.RETIRE_MIN_AOI_DIST)
+
+    world.entities[b1].state = Config.PLAYER_STATE.DEAD
+    world.deathOrders[b1] = 3
+    world.deathTimes[b1] = 12.0
+    mgr:set_target_population(2)
+    mgr:step_population(12.0)
+    assert.is_not_nil(mgr.bots[b1], "与巡检同帧刚进入阵亡的 Bot 不得在击杀当帧被销毁")
+    mgr:step_population(14.0)
+    assert.is_nil(mgr.bots[b1], "跨帧后下一轮巡检正常按超额清理已阵亡 Bot")
   end)
 
   it("在爬与跨断隙执行态个体不占 16/tick 常规思考配额，且濒死同层受威胁时在阶段 A 紧急中止逃生 (#108)", function()

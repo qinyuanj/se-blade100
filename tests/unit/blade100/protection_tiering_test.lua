@@ -166,7 +166,7 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.is_near(tpNow + 0.2, charHero.attrs.B_ProtectedEnd, 1e-6)
 
     local bot = rt:spawn_bot({ tier = "standard", archetype = "farmer" })
-    rt.botManager:set_target_population(3)
+    assert.is_true(rt:on_gm_command("killer", { action = "ai_set_target", count = 3 }, true).ok)
     local botUid = bot.userId
     local charBot = host:get_character(botUid)
     CombatTestHelpers.wait_immunity_end(host, rt, { botUid })
