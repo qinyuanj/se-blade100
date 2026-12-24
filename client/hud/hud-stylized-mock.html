@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>HUD 风格化原型（PROTOTYPE）· 刀耐久 / 环形 HUD</title>
+<style>
+  /* ===== 设计变量（改这里整体调色；后续机械翻译为 Lua STYLE 表） ===== */
+  :root {
+    --bg-page:        #05080e;
+    --bg-grid:        #0d1622;
+    --bg-obstacle:    #16222f;
+    --txt-strong:     #eaf6ff;
+    --txt-dim:        #8fa9b8;
+    --holo-cyan:      #6fd7ff;
+    --holo-dim:       #1c3d4d;
+    --holo-panel:     rgba(14, 40, 54, 0.42);
+    --blade-gold:     #f6c431;
+    --blade-dim:      #2a3542;
+    --blade-broken:   #4a2a30;
+    --hp-red:         #ff5d6c;
+    --hp-dim:         #3a1f28;
+    --warn:           #ff9a3c;
+    --player-body:    #9fb7c9;
+    --switcher-bg:    #101c28;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg-page); color: var(--txt-strong);
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif; overflow: hidden; }
+  #app { position: relative; width: 1280px; height: 720px; margin: 0 auto; }
+  #stage { position: absolute; inset: 0; width: 1280px; height: 720px; }
+  #badge { position: absolute; left: 16px; top: 12px; font-size: 12px; color: var(--warn);
+    letter-spacing: 1px; }
+  #statePanel { position: absolute; left: 16px; top: 40px; width: 300px; font-size: 12px;
+    color: var(--txt-dim); background: rgba(8, 14, 22, 0.72); border: 1px solid var(--holo-dim);
+    padding: 10px 12px; border-radius: 6px; line-height: 1.7; }
+  #statePanel b { color: var(--txt-strong); }
+  #statePanel .durs { color: var(--holo-cyan); word-break: break-all; font-size: 11px; }
+  #statePanel button { margin: 6px 6px 0 0; background: var(--switcher-bg); color: var(--txt-strong);
+    border: 1px solid var(--holo-dim); border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  #statePanel button:hover { border-color: var(--holo-cyan); }
+  #caption { position: absolute; right: 16px; top: 40px; width: 340px; font-size: 12px;
+    color: var(--txt-dim); background: rgba(8, 14, 22, 0.72); border: 1px solid var(--holo-dim);
+    padding: 10px 12px; border-radius: 6px; line-height: 1.75; }
+  #caption h2 { margin: 0 0 6px; font-size: 15px; color: var(--txt-strong); }
+  #caption .map { color: var(--holo-cyan); }
+  #switcher { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 14px; background: var(--switcher-bg);
+    border: 1px solid var(--holo-cyan); border-radius: 999px; padding: 8px 18px;
+    box-shadow: 0 4px 18px rgba(0,0,0,0.5); user-select: none; }
+  #switcher .arrow { cursor: pointer; color: var(--holo-cyan); font-size: 18px; padding: 0 6px; }
+  #vlabel { font-size: 13px; min-width: 300px; text-align: center; }
+  /* 变体 C：全息投影面板 */
+  #holoPanel { position: absolute; right: 40px; top: 210px; width: 300px; padding: 14px 16px;
+    background: var(--holo-panel); border: 1px solid var(--holo-cyan); border-radius: 4px;
+    transform: perspective(700px) rotateY(-14deg); transform-origin: right center;
+    box-shadow: 0 0 24px rgba(111, 215, 255, 0.18), inset 0 0 32px rgba(111, 215, 255, 0.08);
+    display: none; }
+  #holoPanel::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(to bottom, rgba(111,215,255,0.07) 0 2px, transparent 2px 5px); }
+  #holoPanel .holoTitle { color: var(--holo-cyan); font-size: 12px; letter-spacing: 2px;
+    border-bottom: 1px solid var(--holo-dim); padding-bottom: 6px; margin-bottom: 10px; }
+  #holoSlots { display: flex; gap: 3px; align-items: flex-end; height: 64px; }
+  .hslot { position: relative; flex: 1; height: 64px; background: rgba(28, 61, 77, 0.55);
+    border: 1px solid rgba(111, 215, 255, 0.25); }
+  .hslot .hfill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--blade-gold);
+    box-shadow: 0 0 6px rgba(246, 196, 49, 0.55); }
+  .hslot.dead { background: rgba(74, 42, 48, 0.4); border-color: rgba(255, 93, 108, 0.2); }
+  .hslot .hnum { position: absolute; left: 0; right: 0; top: 2px; text-align: center;
+    font-size: 8px; color: var(--txt-dim); }
+  #holoHp { margin-top: 12px; color: var(--txt-strong); font-size: 20px; }
+  #holoHp small { color: var(--txt-dim); font-size: 11px; margin-left: 8px; }
+  #holoHpTrack { height: 5px; background: var(--hp-dim); margin-top: 4px; }
+  #holoHpFill { height: 100%; background: var(--hp-red); box-shadow: 0 0 8px rgba(255,93,108,0.6); }
+  #holoMeta { margin-top: 8px; font-size: 11px; color: var(--holo-cyan); }
+</style>
+</head>
+<body>
+<div id="app">
+  <svg id="stage" viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="badge">PROTOTYPE · 一次性视觉稿，非正式 UI（?variant=A/B/C，← → 切换）</div>
+  <div id="statePanel"></div>
+  <div id="caption"></div>
+  <div id="holoPanel">
+    <div class="holoTitle">RIG // BLADE-100 · 刀耐久</div>
+    <div id="holoSlots"></div>
+    <div id="holoHp"></div>
+    <div id="holoHpTrack"><div id="holoHpFill"></div></div>
+    <div id="holoMeta"></div>
+  </div>
+  <div id="switcher">
+    <span class="arrow" id="prev">◀</span>
+    <span id="vlabel"></span>
+    <span class="arrow" id="next">▶</span>
+  </div>
+</div>
+<script>
+// PROTOTYPE：回答「刀耐久 HUD 能不能做得更风格化（环形 / 死亡空间 RIG）？」
+// 三个变体：A 固定底部刀环；B 世界空间跟随环（SceneNode）；C 全息投影面板。
+var NS = "http://www.w3.org/2000/svg";
+var MAX_DUR = 210;
+var state = {
+  hp: 500, hpMax: 500, level: 20, kills: 1,
+  durs: [42, 210, 168, 105, 63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+};
+var initialDurs = state.durs.slice();
+var VARIANTS = {
+  A: { name: "A · 刀轨环（固定底部环形 HUD）" },
+  B: { name: "B · 世界空间跟随环（死亡空间 RIG 式）" },
+  C: { name: "C · 全息投影面板（线性槽风格化）" }
+};
+var ORDER = ["A", "B", "C"];
+var player = { x: 640, y: 340 };
+var stage = document.getElementById("stage");
+
+function el(tag, attrs, parent) {
+  var n = document.createElementNS(NS, tag);
+  for (var k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function txt(parent, x, y, str, size, color, anchor) {
+  var t = el("text", { x: x, y: y, "font-size": size, "text-anchor": anchor || "middle",
+    style: "fill:" + (color || "var(--txt-strong)") }, parent);
+  t.textContent = str;
+  return t;
+}
+function aliveCount() {
+  var c = 0;
+  for (var i = 0; i < state.durs.length; i++) if (state.durs[i] > 0) c++;
+  return c;
+}
+function currentVariant() {
+  var v = new URLSearchParams(location.search).get("variant") || "A";
+  return VARIANTS[v] ? v : "A";
+}
+function setVariant(v) {
+  var url = new URL(location.href);
+  url.searchParams.set("variant", v);
+  history.replaceState(null, "", url);
+  renderHud();
+}
+
+// ---- 场景（模拟真实对局密度：暗色竞技场 + 环绕刀片） ----
+var bladesG, playerG, worldHudG;
+function buildArena() {
+  stage.innerHTML = "";
+  el("rect", { x: 0, y: 0, width: 1280, height: 720, style: "fill:var(--bg-page)" }, stage);
+  var grid = el("g", {}, stage);
+  for (var x = 0; x <= 1280; x += 64) {
+    el("line", { x1: x, y1: 0, x2: x, y2: 720, stroke: "var(--bg-grid)", "stroke-width": 1 }, grid);
+  }
+  for (var y = 0; y <= 720; y += 64) {
+    el("line", { x1: 0, y1: y, x2: 1280, y2: y, stroke: "var(--bg-grid)", "stroke-width": 1 }, grid);
+  }
+  var obs = [[220, 180, 90, 90], [980, 420, 120, 70], [300, 520, 70, 70], [900, 150, 80, 110]];
+  for (var i = 0; i < obs.length; i++) {
+    el("rect", { x: obs[i][0], y: obs[i][1], width: obs[i][2], height: obs[i][3],
+      rx: 6, style: "fill:var(--bg-obstacle)" }, stage);
+  }
+  // 一个敌方单位，增加画面真实感
+  var enemy = el("g", { transform: "translate(930 300)" }, stage);
+  el("circle", { r: 22, style: "fill:var(--blade-broken);stroke:var(--hp-red);stroke-width:2" }, enemy);
+  txt(enemy, 0, -32, "敌方", 12, "var(--txt-dim)");
+
+  worldHudG = el("g", {}, stage); // 变体 B 的世界空间 HUD（跟随玩家）
+  playerG = el("g", {}, stage);
+  el("circle", { r: 24, style: "fill:var(--player-body)" }, playerG);
+  el("circle", { r: 24, style: "fill:none;stroke:var(--holo-cyan);stroke-width:2;opacity:0.6" }, playerG);
+  bladesG = el("g", {}, playerG);
+}
+
+// ---- 变体 A/B 共用的径向刻度生成（仅为原型省事，正式实现各自独立） ----
+function buildTickRing(parent, cx, cy, rOuter, tickLen, tickW, opts) {
+  opts = opts || {};
+  var g = el("g", { transform: "translate(" + cx + " " + cy + ")" }, parent);
+  var n = state.durs.length;
+  for (var i = 0; i < n; i++) {
+    var angle = -90 + i * 360 / n;
+    var tg = el("g", { transform: "rotate(" + (angle + 90) + ")" }, g);
+    var dead = state.durs[i] <= 0;
+    el("rect", { x: -tickW / 2, y: -rOuter, width: tickW, height: tickLen, rx: 1.5,
+      style: "fill:" + (dead ? "var(--blade-broken)" : "var(--blade-dim)") }, tg);
+    var p = Math.max(0, Math.min(1, state.durs[i] / MAX_DUR));
+    if (p > 0) {
+      var h = tickLen * p;
+      el("rect", { x: -tickW / 2, y: -rOuter + (tickLen - h), width: tickW, height: h, rx: 1.5,
+        style: "fill:" + (opts.color || "var(--blade-gold)") +
+          (p < 0.25 ? ";opacity:0.95" : "") }, tg);
+    }
+    if (dead && opts.marks) {
+      txt(tg, 0, -rOuter + tickLen / 2 + 3, "×", 10, "var(--hp-red)");
+    }
+  }
+  return g;
+}
+function buildHpArc(parent, cx, cy, r, width, color) {
+  var c = 2 * Math.PI * r;
+  el("circle", { cx: cx, cy: cy, r: r, fill: "none", stroke: "var(--hp-dim)", "stroke-width": width }, parent);
+  var p = Math.max(0, Math.min(1, state.hp / state.hpMax));
+  el("circle", { cx: cx, cy: cy, r: r, fill: "none", stroke: color || "var(--hp-red)",
+    "stroke-width": width, "stroke-dasharray": (c * p) + " " + c,
+    transform: "rotate(-90 " + cx + " " + cy + ")" }, parent);
+}
+
+var hudA;
+function renderHud() {
+  var v = currentVariant();
+  document.getElementById("vlabel").textContent = VARIANTS[v].name;
+  document.getElementById("holoPanel").style.display = (v === "C") ? "block" : "none";
+  worldHudG.innerHTML = "";
+  worldHudG.setAttribute("transform", "");
+  if (hudA) { hudA.remove(); hudA = null; }
+
+  if (v === "A") {
+    hudA = el("g", {}, stage);
+    var cx = 640, cy = 545;
+    buildTickRing(hudA, cx, cy, 122, 30, 10, { marks: true });
+    buildHpArc(hudA, cx, cy, 74, 9);
+    txt(hudA, cx, cy - 26, "Lv." + state.level, 24);
+    txt(hudA, cx, cy - 2, "刀数 " + aliveCount() + "/" + state.durs.length, 15, "var(--blade-gold)");
+    txt(hudA, cx, cy + 22, "HP " + state.hp + "/" + state.hpMax, 13);
+    txt(hudA, cx, cy + 44, "击杀 " + state.kills + " · 210攻/耐", 12, "var(--txt-dim)");
+  } else if (v === "B") {
+    // 世界空间：无固定面板，只有角色脚下的耐久环 + HP 弧；等级/击杀退到角落
+    buildTickRing(worldHudG, 0, 0, 96, 22, 7, {});
+    buildHpArc(worldHudG, 0, 0, 58, 6, "var(--holo-cyan)");
+    txt(worldHudG, 0, 130, "HP " + state.hp + "/" + state.hpMax, 13);
+    var corner = el("g", {}, worldHudG);
+    corner.setAttribute("id", "cornerStats");
+    txt(corner, 1240, 40, "Lv." + state.level + " · 击杀 " + state.kills, 16, "var(--txt-strong)", "end");
+    txt(corner, 1240, 62, "刀数 " + aliveCount() + "/" + state.durs.length, 13, "var(--blade-gold)", "end");
+    corner.setAttribute("transform", "translate(" + (-player.x) + " " + (-player.y) + ")");
+    worldHudG.setAttribute("transform", "translate(" + player.x + " " + player.y + ")");
+  } else {
+    var slots = document.getElementById("holoSlots");
+    slots.innerHTML = "";
+    for (var i = 0; i < state.durs.length; i++) {
+      var d = state.durs[i];
+      var s = document.createElement("div");
+      s.className = "hslot" + (d <= 0 ? " dead" : "");
+      var f = document.createElement("div");
+      f.className = "hfill";
+      f.style.height = Math.max(0, Math.min(100, d / MAX_DUR * 100)) + "%";
+      s.appendChild(f);
+      var num = document.createElement("div");
+      num.className = "hnum";
+      num.textContent = (i + 1);
+      s.appendChild(num);
+      slots.appendChild(s);
+    }
+    document.getElementById("holoHp").innerHTML =
+      "HP " + state.hp + "/" + state.hpMax + "<small>Lv." + state.level + " · 击杀 " + state.kills + "</small>";
+    document.getElementById("holoHpFill").style.width = (state.hp / state.hpMax * 100) + "%";
+    document.getElementById("holoMeta").textContent =
+      "刀数 " + aliveCount() + "/" + state.durs.length + " · 210攻/耐 · 全息投影";
+  }
+  renderCaption(v);
+  renderState();
+}
+
+function renderCaption(v) {
+  var html = "";
+  if (v === "A") {
+    html = "<h2>A · 刀轨环</h2>" +
+      "21 格径向刻度 = 每把刀；亮段长度 = 耐久百分比（第 1 格 20%）。内环 = HP，中央 = 等级/刀数/击杀。<br>" +
+      "<span class='map'>EUI：21×EUIImage(Rotation) + 底部锚点子填充 + EUIProgressTimer(HP) + Label。</span><br>" +
+      "✅ 信息集中、风格强、视线一次扫完；⚠️ 约 42+ 节点，底部中央与操作按钮区争空间，小屏刻度偏密。";
+  } else if (v === "B") {
+    html = "<h2>B · 世界空间跟随环（RIG）</h2>" +
+      "死亡空间思路：状态长在角色身上，不再看屏幕角落。耐久环 + HP 弧跟随玩家，等级/击杀退到右上角。<br>" +
+      "<span class='map'>EUI：EUISceneNode 绑单位 origin，AutoScaleEnabled=false，子节点同 A。</span><br>" +
+      "✅ 视线不离角色、沉浸感最强；⚠️ 与真实刀片/技能特效重叠，混战时难读，多人场景必须只挂自己。";
+  } else {
+    html = "<h2>C · 全息投影面板</h2>" +
+      "死亡空间全息菜单思路：保留线性槽（底部百分比填充），整体换成 RIG 全息质感：半透明青、扫描线、发光。<br>" +
+      "<span class='map'>EUI：EUIImage 底部锚点改 Size.Y + 透明度/染色；扫描线需贴图，无 CSS 渐变/阴影（⚠️ approximation）。</span><br>" +
+      "✅ 实现成本最低、直接兼容现有槽位逻辑；⚠️ 风格化最弱（仍是面板），亮地图上透明度影响对比度。";
+  }
+  document.getElementById("caption").innerHTML = html;
+}
+function renderState() {
+  var compact = [];
+  for (var i = 0; i < state.durs.length; i++) compact.push(state.durs[i]);
+  document.getElementById("statePanel").innerHTML =
+    "<b>状态（每次操作后全量打印）</b><br>" +
+    "刀数 <b>" + aliveCount() + "/" + state.durs.length + "</b> · HP <b>" + state.hp + "/" + state.hpMax + "</b>" +
+    " · Lv." + state.level + " · 击杀 " + state.kills + "<br>" +
+    "bladeMaxDur = " + MAX_DUR + "<br>" +
+    "<span class='durs'>blades = [" + compact.join(", ") + "]</span><br>" +
+    "⚠️ 现网 hudStats 只有 mask/aliveBladeCount，需补 blades 数组字段<br>" +
+    "<button id='btnHit'>模拟刀受击 -10%</button>" +
+    "<button id='btnHp'>模拟掉血 -50</button>" +
+    "<button id='btnReset'>重置</button>";
+  document.getElementById("btnHit").onclick = function () {
+    var alive = [];
+    for (var i = 0; i < state.durs.length; i++) if (state.durs[i] > 0) alive.push(i);
+    if (!alive.length) return;
+    var idx = alive[Math.floor(Math.random() * alive.length)];
+    state.durs[idx] = Math.max(0, state.durs[idx] - Math.round(MAX_DUR * 0.1));
+    renderHud();
+  };
+  document.getElementById("btnHp").onclick = function () {
+    state.hp = Math.max(0, state.hp - 50);
+    renderHud();
+  };
+  document.getElementById("btnReset").onclick = function () {
+    state.durs = initialDurs.slice();
+    state.hp = state.hpMax;
+    renderHud();
+  };
+}
+
+document.getElementById("prev").onclick = function () {
+  var i = ORDER.indexOf(currentVariant());
+  setVariant(ORDER[(i + ORDER.length - 1) % ORDER.length]);
+};
+document.getElementById("next").onclick = function () {
+  var i = ORDER.indexOf(currentVariant());
+  setVariant(ORDER[(i + 1) % ORDER.length]);
+};
+document.addEventListener("keydown", function (e) {
+  var t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  if (e.key === "ArrowLeft") document.getElementById("prev").onclick();
+  if (e.key === "ArrowRight") document.getElementById("next").onclick();
+});
+
+var t0 = performance.now();
+function frame(now) {
+  var t = (now - t0) / 1000;
+  player.x = 640 + Math.cos(t * 0.35) * 46;
+  player.y = 340 + Math.sin(t * 0.35) * 30;
+  playerG.setAttribute("transform", "translate(" + player.x + " " + player.y + ")");
+  bladesG.setAttribute("transform", "rotate(" + (t * 60) + ")");
+  if (currentVariant() === "B") {
+    worldHudG.setAttribute("transform", "translate(" + player.x + " " + player.y + ")");
+    var corner = document.getElementById("cornerStats");
+    if (corner) corner.setAttribute("transform", "translate(" + (-player.x) + " " + (-player.y) + ")");
+  }
+  requestAnimationFrame(frame);
+}
+
+buildArena();
+// 存活刀片环绕玩家（数量随 aliveCount；仅初始化展示 5 把）
+for (var i = 0; i < 5; i++) {
+  var bg = el("g", { transform: "rotate(" + (i * 72) + ") translate(0 -150)" }, bladesG);
+  el("rect", { x: -4, y: -16, width: 8, height: 32, rx: 2, style: "fill:var(--blade-gold)" }, bg);
+}
+renderHud();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
