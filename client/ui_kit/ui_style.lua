@@ -34,6 +34,9 @@ UiStyle.ToVector2  = to_vec2
 UiStyle.ToVector4  = to_vec4
 UiStyle.ToColor    = to_color
 
+UiStyle.BLADE_DUR_MIN_FILL_PX = 2
+UiStyle.BLADE_DUR_LOW_RATIO = 0.25
+
 local STYLE = {
   WOOD_OUTER_COLOR      = make_color(198, 210, 227, 255),
   WOOD_MID_COLOR        = make_color(255, 255, 255, 255),
@@ -41,6 +44,10 @@ local STYLE = {
   PARCHMENT_BG_COLOR    = make_color(248, 251, 255, 255),
   PARCHMENT_INSET_COLOR = make_color(234, 241, 250, 255),
   SLOT_RECESS_COLOR     = make_color(215, 188, 138, 255),
+  BLADE_DUR_EMPTY_COLOR = make_color(48, 58, 76, 255),
+  BLADE_DUR_FILL_COLOR  = make_color(250, 208, 64, 255),
+  BLADE_DUR_LOW_COLOR   = make_color(242, 126, 38, 255),
+  BLADE_DUR_BROKEN_COLOR = make_color(86, 48, 52, 255),
   HUD_PLATE_BG_COLOR    = make_color(255, 255, 255, 255),
   HUD_PLATE_INNER_COLOR = make_color(242, 226, 190, 255),
   MASK_OVERLAY_COLOR    = make_color(18, 11, 6, 184),

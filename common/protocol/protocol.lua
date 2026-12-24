@@ -5,6 +5,8 @@ local Stats = require("common.kernel.api").Stats
 local Protocol = {}
 
 local ATTRS = Config.ATTRS
+local hudBladesBuffers = setmetatable({}, { __mode = "k" })
+local hudBladesBufCounts = setmetatable({}, { __mode = "k" })
 local atan2 = math.atan2 or math.atan
 local cos = math.cos
 local sin = math.sin
@@ -325,13 +327,27 @@ function Protocol.build_hud_payload(playerState, now)
   local s = playerState.stats
   local perm = playerState.permStats or {}
   local run = playerState.runStats or {}
+  local bladeCount = s.bladeCount
   local aliveBlades = 0
-  for i = 1, s.bladeCount do
+  local bladesBuf = hudBladesBuffers[playerState]
+  if not bladesBuf then
+    bladesBuf = {}
+    hudBladesBuffers[playerState] = bladesBuf
+  end
+  for i = 1, bladeCount do
     local dur = playerState.blades and playerState.blades[i]
-    if dur and dur > 0 then
+    if type(dur) == "number" and dur > 0 then
+      bladesBuf[i] = dur
       aliveBlades = aliveBlades + 1
+    else
+      bladesBuf[i] = 0
     end
   end
+  local prevBufCount = hudBladesBufCounts[playerState] or 0
+  for i = bladeCount + 1, prevBufCount do
+    bladesBuf[i] = nil
+  end
+  hudBladesBufCounts[playerState] = bladeCount
 
   local invulnerableRemain = math.max(0.0, (playerState.invulnerableEnd or 0.0) - tNow)
   local protectedRemain = math.max(0.0, (playerState.protectedEnd or 0.0) - tNow)
@@ -348,8 +364,9 @@ function Protocol.build_hud_payload(playerState, now)
     state = state,
     bladeLevel = s.bladeLevel,
     bladeMaxDur = s.bladeMaxDur,
-    bladeCount = s.bladeCount,
+    bladeCount = bladeCount,
     aliveBladeCount = aliveBlades,
+    blades = bladesBuf,
     bladeSpeedDeg = s.bladeSpeedDeg,
     bladeLength = s.bladeLength,
     walkSpeed = s.walkSpeed,
