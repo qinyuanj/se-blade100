@@ -366,20 +366,28 @@ function PlatformHost.resolve_is_studio(opts, e)
   return false
 end
 
-local function call_play_cloud_music(svc, musicId, seekTime, volumeScale)
-  svc:PlayMusic(musicId, seekTime, volumeScale)
-end
-
-local function call_resume_map_music(svc)
-  svc:ResumeMapMusic()
+local function get_cloud_music_service(e)
+  local g = e and e.game
+  if not g or not g.GetService then
+    return nil
+  end
+  local ok, svcOrErr = pcall(call_get_service, g, "CloudMusicService")
+  if not ok then
+    return nil, svcOrErr
+  end
+  return svcOrErr, nil
 end
 
 function PlatformHost.play_cloud_music(e, musicId, seekTime, volumeScale)
-  local svc = get_service_safe(e and e.game, "CloudMusicService")
-  if not svc or not safe_get(svc, "PlayMusic") then
-    return nil, "CloudMusicService.PlayMusic unavailable"
+  local svc, getErr = get_cloud_music_service(e)
+  if getErr ~= nil then
+    return false, getErr
   end
-  local ok, err = pcall(call_play_cloud_music, svc, musicId, seekTime, volumeScale)
+  local playFn = svc and safe_get(svc, "PlayMusic")
+  if not playFn then
+    return nil
+  end
+  local ok, err = pcall(playFn, svc, musicId, seekTime, volumeScale)
   if not ok then
     return false, err
   end
@@ -387,11 +395,15 @@ function PlatformHost.play_cloud_music(e, musicId, seekTime, volumeScale)
 end
 
 function PlatformHost.resume_map_music(e)
-  local svc = get_service_safe(e and e.game, "CloudMusicService")
-  if not svc or not safe_get(svc, "ResumeMapMusic") then
-    return false, "CloudMusicService.ResumeMapMusic unavailable"
+  local svc, getErr = get_cloud_music_service(e)
+  if getErr ~= nil then
+    return false, getErr
   end
-  local ok, err = pcall(call_resume_map_music, svc)
+  local resumeFn = svc and safe_get(svc, "ResumeMapMusic")
+  if not resumeFn then
+    return true
+  end
+  local ok, err = pcall(resumeFn, svc)
   if not ok then
     return false, err
   end
