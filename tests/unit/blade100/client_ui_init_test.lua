@@ -857,4 +857,308 @@ describe("blade100 client init 模块化运行时与集成契约", function()
     assert.are.equal(0, worldChildAdded.count())
     assert.are.equal(0, worldChildRemoved.count())
   end)
+
+  local function install_cloud_music(fx, serviceOrProvider)
+    local origGetService = fx.env.game.GetService
+    fx.env.game.GetService = function(selfGame, name)
+      if name == "CloudMusicService" then
+        if type(serviceOrProvider) == "function" then
+          return serviceOrProvider()
+        end
+        return serviceOrProvider
+      end
+      return origGetService(selfGame, name)
+    end
+  end
+
+  local function make_cloud_music_recorder(onPlay)
+    local calls = { play = {}, resume = {} }
+    local service = {
+      PlayMusic = function(_, musicId, seekTime, volumeScale)
+        calls.play[#calls.play + 1] = { musicId = musicId, seekTime = seekTime, volumeScale = volumeScale }
+        if onPlay then
+          return onPlay(musicId, seekTime, volumeScale)
+        end
+      end,
+      ResumeMapMusic = function()
+        calls.resume[#calls.resume + 1] = true
+      end,
+    }
+    return service, calls
+  end
+
+  local function with_cloud_music_config(overrides, run)
+    local cfg = Config.CLOUD_MUSIC
+    assert.is_table(cfg)
+    local saved = {}
+    for k, v in pairs(overrides) do
+      saved[k] = cfg[k]
+      cfg[k] = v
+    end
+    local ok, err = xpcall(run, debug.traceback)
+    ClientInit.Destroy()
+    for k, v in pairs(saved) do
+      cfg[k] = v
+    end
+    if not ok then
+      error(err, 0)
+    end
+  end
+
+  it("背景音乐：进房起播《刀剑如梦》5:54 版本且幂等 Init 不重复起播", function()
+    local fx = make_env_fixture({ localUserId = "p1", startTime = 100.0 })
+    local service, calls = make_cloud_music_recorder()
+    install_cloud_music(fx, service)
+
+    assert.is_table(Config.CLOUD_MUSIC)
+    assert.are.equal("399341199", Config.CLOUD_MUSIC.MUSIC_ID)
+    assert.are.equal(354.5, Config.CLOUD_MUSIC.DURATION_SECONDS)
+
+    local h1 = ClientInit.start({ env = fx.env })
+    assert.is_not_nil(h1.views)
+    assert.are.equal(1, #calls.play)
+    assert.are.equal("399341199", calls.play[1].musicId)
+    assert.are.equal(0, calls.play[1].seekTime)
+    assert.are.equal(0.35, calls.play[1].volumeScale)
+    assert.are.equal(0, #calls.resume)
+
+    local h2 = ClientInit.Init({ env = fx.env })
+    local h3 = ClientInit.Init({ env = fx.env })
+    assert.are.equal(h1, h2)
+    assert.are.equal(h2, h3)
+    assert.are.equal(1, #calls.play)
+    assert.are.equal(0, #calls.resume)
+  end)
+
+  it("背景音乐：仅在客户端续播启用时按房间权威时间从 0 秒续播，Destroy 恢复地图音乐并停止续播", function()
+    with_cloud_music_config({ ENABLE_CLIENT_LOOP = true, SEEK_TIME = 0 }, function()
+      local fx = make_env_fixture({ localUserId = "p1", startTime = 100.0 })
+      local service, calls = make_cloud_music_recorder()
+      install_cloud_music(fx, service)
+
+      ClientInit.start({ env = fx.env })
+      assert.are.equal(1, #calls.play)
+
+      fx.set_time(100.0 + 354.5 - 1.0)
+      fx.frameSignal:Fire(0.033)
+      assert.are.equal(1, #calls.play, "未到曲目时长不得续播")
+
+      fx.set_time(100.0 + 354.5 + 0.5)
+      fx.frameSignal:Fire(0.033)
+      assert.are.equal(2, #calls.play, "超过曲目时长应续播一次")
+      assert.are.equal("399341199", calls.play[2].musicId)
+      assert.are.equal(0, calls.play[2].seekTime)
+      assert.are.equal(0.35, calls.play[2].volumeScale)
+
+      fx.frameSignal:Fire(0.033)
+      assert.are.equal(2, #calls.play, "同一时间戳重复帧不得重复续播")
+
+      ClientInit.Destroy()
+      assert.are.equal(1, #calls.resume)
+      fx.set_time(1000.0)
+      fx.frameSignal:Fire(0.033)
+      assert.are.equal(2, #calls.play)
+      assert.are.equal(1, #calls.resume)
+      ClientInit.Destroy()
+      assert.are.equal(1, #calls.resume, "重复 Destroy 不得重复恢复地图音乐")
+    end)
+
+    with_cloud_music_config({ ENABLE_CLIENT_LOOP = false }, function()
+      local fx = make_env_fixture({ localUserId = "p1", startTime = 200.0 })
+      local service, calls = make_cloud_music_recorder()
+      install_cloud_music(fx, service)
+
+      ClientInit.start({ env = fx.env })
+      fx.set_time(200.0 + 360.0)
+      fx.frameSignal:Fire(0.033)
+      assert.are.equal(1, #calls.play, "引擎原生自动循环时客户端不得二次打断")
+      assert.are.equal(0, #calls.resume)
+    end)
+  end)
+
+  it("背景音乐：阵亡、复活等待、商城购买与复活及战斗播报全程不触发重播或恢复地图音乐", function()
+    local fx = make_env_fixture({ localUserId = "p1", startTime = 50.0 })
+    local service, calls = make_cloud_music_recorder()
+    install_cloud_music(fx, service)
+
+    local localSounds = {}
+    local origGetService = fx.env.game.GetService
+    fx.env.game.GetService = function(selfGame, name)
+      if name == "SoundService" then
+        return {
+          PlayLocalSound = function(_, audioId, volume, speed)
+            localSounds[#localSounds + 1] = { audioId = audioId, volume = volume, speed = speed }
+          end,
+        }
+      end
+      return origGetService(selfGame, name)
+    end
+
+    local detailPanels = {}
+    local cs = fx.env.game:GetService("CommodityService")
+    cs.ShowGoodsDetailPanel = function(_, player, goodsId)
+      detailPanels[#detailPanels + 1] = { userId = player.UserId, goodsId = goodsId }
+    end
+
+    ClientInit.start({ env = fx.env })
+    assert.are.equal(1, #calls.play)
+
+    fx.stateSignal:Fire({
+      kind = "respawn_state",
+      visible = true,
+      state = Config.PLAYER_STATE.DEAD,
+      respawnRemain = 8.0,
+      respawnTotal = 8.0,
+      displaySeconds = 8,
+      respawnCount = 0,
+      permRespawnCharmCount = 0,
+      permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+      isPaused = false,
+      pauseRemain = 0.0,
+      canAutoRespawn = true,
+    })
+    assert.is_true(fx.byName.mask_respawn.Visible)
+
+    local keepBtn = fx.byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN]
+    assert.is_not_nil(keepBtn)
+    keepBtn.OnClicked:Fire()
+    assert.are.equal(1, #detailPanels)
+
+    fx.fxSignal:Fire({
+      events = {
+        { type = "player_hit", attackerId = "p1", victimId = "other", damage = 10 },
+        { type = "player_kill", killerId = "p1", victimId = "other", multiKillCount = 2 },
+      },
+    })
+
+    fx.set_time(58.0)
+    fx.localAttrs.B_State = Config.PLAYER_STATE.ALIVE
+    fx.stateSignal:Fire({
+      kind = "respawn_state",
+      visible = false,
+      state = Config.PLAYER_STATE.ALIVE,
+      respawnRemain = 0.0,
+      respawnTotal = 8.0,
+      displaySeconds = 0,
+    })
+    fx.frameSignal:Fire(0.033)
+    assert.is_false(fx.byName.mask_respawn.Visible)
+
+    fx.fxSignal:Fire({
+      events = {
+        {
+          type = "red_name_shutdown",
+          killerId = "hunter",
+          victimId = "red",
+          killerName = "Hunter",
+          victimName = "Red Nick",
+          endedRedNameStreak = 8,
+        },
+      },
+    })
+    assert.are.equal("Hunter终结了红名玩家：Red Nick，特此嘉奖", fx.byName.label_fxBanner.Text)
+    assert.is_true(#localSounds >= 1, "战斗音效路径不受背景音乐影响")
+    assert.are.equal(1, #calls.play)
+    assert.are.equal(0, #calls.resume)
+  end)
+
+  it("背景音乐：服务缺失、服务查询抛错、方法缺失与配置关闭或空 ID 时静默降级且战斗界面正常", function()
+    local variants = {
+      { name = "nil-service", service = nil },
+      { name = "service-throws", provider = function() error("CloudMusicService disabled") end },
+      { name = "play-method-missing", service = { ResumeMapMusic = function() end } },
+    }
+    for _, variant in ipairs(variants) do
+      local fx = make_env_fixture({ localUserId = "p1", startTime = 10.0 })
+      install_cloud_music(fx, variant.provider or variant.service)
+      local ok, renderer = pcall(ClientInit.start, { env = fx.env })
+      assert.is_true(ok, variant.name .. " 不得阻断挂载")
+      assert.is_not_nil(renderer.views)
+
+      fx.stateSignal:Fire({
+        kind = "respawn_state",
+        visible = true,
+        state = Config.PLAYER_STATE.DEAD,
+        respawnRemain = 8.0,
+        respawnTotal = 8.0,
+        displaySeconds = 8,
+      })
+      assert.is_true(fx.byName.mask_respawn.Visible, variant.name .. " 下复活界面仍正常")
+      fx.set_time(1000.0)
+      fx.frameSignal:Fire(0.033)
+      assert.is_true(pcall(ClientInit.Destroy), variant.name .. " 下销毁仍安全")
+    end
+
+    for _, override in ipairs({
+      { ENABLED = false },
+      { MUSIC_ID = "" },
+    }) do
+      with_cloud_music_config(override, function()
+        local fx = make_env_fixture({ localUserId = "p1", startTime = 10.0 })
+        local service, calls = make_cloud_music_recorder()
+        install_cloud_music(fx, service)
+        local h = ClientInit.start({ env = fx.env })
+        assert.is_not_nil(h.views)
+        fx.set_time(1000.0)
+        fx.frameSignal:Fire(0.033)
+        assert.are.equal(0, #calls.play)
+        assert.is_not_nil(h.views)
+      end)
+    end
+  end)
+
+  it("背景音乐：PlayMusic 与续播及 ResumeMapMusic 抛错时不中断挂载且不做逐帧重试", function()
+    with_cloud_music_config({ ENABLE_CLIENT_LOOP = true }, function()
+      local fx = make_env_fixture({ localUserId = "p1", startTime = 10.0 })
+      local failAttempts = 0
+      local failingService = {
+        PlayMusic = function()
+          failAttempts = failAttempts + 1
+          error("cloud music permission denied")
+        end,
+        ResumeMapMusic = function() end,
+      }
+      install_cloud_music(fx, failingService)
+      local ok, h = pcall(ClientInit.start, { env = fx.env })
+      assert.is_true(ok)
+      assert.is_not_nil(h.views)
+      assert.are.equal(1, failAttempts)
+      fx.set_time(1000.0)
+      for _ = 1, 10 do
+        fx.frameSignal:Fire(0.033)
+      end
+      assert.are.equal(1, failAttempts, "起播失败后不得逐帧或按时长反复重试")
+      assert.is_true(pcall(ClientInit.Destroy))
+    end)
+
+    with_cloud_music_config({ ENABLE_CLIENT_LOOP = true }, function()
+      local fx = make_env_fixture({ localUserId = "p1", startTime = 10.0 })
+      local playAttempts = 0
+      local resumeAttempts = 0
+      local flakyService = {
+        PlayMusic = function()
+          playAttempts = playAttempts + 1
+          if playAttempts > 1 then
+            error("loop playback rejected")
+          end
+        end,
+        ResumeMapMusic = function()
+          resumeAttempts = resumeAttempts + 1
+          error("resume map music failed")
+        end,
+      }
+      install_cloud_music(fx, flakyService)
+      assert.is_true(pcall(ClientInit.start, { env = fx.env }))
+      assert.are.equal(1, playAttempts)
+
+      fx.set_time(10.0 + 356.0)
+      for _ = 1, 10 do
+        fx.frameSignal:Fire(0.033)
+      end
+      assert.are.equal(2, playAttempts, "续播失败后同样不得逐帧重试")
+      assert.is_true(pcall(ClientInit.Destroy))
+      assert.are.equal(1, resumeAttempts)
+      assert.is_true(pcall(ClientInit.Destroy))
+    end)
+  end)
 end)

@@ -38,6 +38,8 @@ local make_show_tips_fn = PlatformHost.make_show_tips_fn
 local make_goods_quote_fn = PlatformHost.make_goods_quote_fn
 local prompt_goods = PlatformHost.prompt_goods
 local resolve_is_studio = PlatformHost.resolve_is_studio
+local play_cloud_music = PlatformHost.play_cloud_music
+local resume_map_music = PlatformHost.resume_map_music
 
 local _activeSession = nil
 
@@ -488,6 +490,8 @@ local function mount_session(opts)
   local ownedClientHostRef = nil
   local ownedFxHostRef = nil
   local fxPlayerRef = nil
+  local cloudMusicOwned = false
+  local cloudMusicLoopAnchor = nil
 
   local function is_session_disposed()
     return sessionDisposed
@@ -496,6 +500,14 @@ local function mount_session(opts)
   local sessionTree = spoke.SpokeTree.spawn("ClientSessionTree", StaticScope.new("ClientSessionRoot", function(s)
     s:on_cleanup(function()
       sessionDisposed = true
+      cloudMusicLoopAnchor = nil
+      if cloudMusicOwned then
+        cloudMusicOwned = false
+        local okResume, resumeErr = resume_map_music(e)
+        if not okResume then
+          print("[Blade100:CloudMusic] ResumeMapMusic 恢复地图音乐失败: " .. tostring(resumeErr))
+        end
+      end
       if fxPlayerRef and fxPlayerRef.destroy then
         pcall(fxPlayerRef.destroy, fxPlayerRef)
       end
@@ -884,6 +896,27 @@ local function mount_session(opts)
     elseif type(now) == "number" then
       hud:step_time(now)
     end
+    if cloudMusicLoopAnchor ~= nil and not sessionDisposed then
+      local loopCfg = Config.CLOUD_MUSIC
+      if not loopCfg or loopCfg.ENABLE_CLIENT_LOOP ~= true then
+        cloudMusicLoopAnchor = nil
+      elseif type(now) == "number" and type(loopCfg.DURATION_SECONDS) == "number"
+        and now - cloudMusicLoopAnchor > loopCfg.DURATION_SECONDS
+      then
+        local okLoop, loopErr = play_cloud_music(
+          e,
+          loopCfg.MUSIC_ID,
+          0,
+          loopCfg.VOLUME_SCALE or 1
+        )
+        if okLoop then
+          cloudMusicLoopAnchor = now
+        else
+          cloudMusicLoopAnchor = nil
+          print("[Blade100:CloudMusic] PlayMusic 续播失败已停止续播: " .. tostring(loopErr))
+        end
+      end
+    end
   end
   local bindFn = opts.bindFrameUpdate or make_bind_frame_update_fn(e)
   local frameConn = bindFn(function(frameDelta)
@@ -901,6 +934,35 @@ local function mount_session(opts)
   end
   if panels and panels.views then
     renderer.views = panels.views
+  end
+
+  local musicCfg = Config.CLOUD_MUSIC
+  if musicCfg and musicCfg.ENABLED == true
+    and type(musicCfg.MUSIC_ID) == "string" and musicCfg.MUSIC_ID ~= ""
+  then
+    local okPlay, playErr = play_cloud_music(
+      e,
+      musicCfg.MUSIC_ID,
+      musicCfg.SEEK_TIME or 0,
+      musicCfg.VOLUME_SCALE or 1
+    )
+    if okPlay then
+      cloudMusicOwned = true
+      if musicCfg.ENABLE_CLIENT_LOOP == true then
+        local now = read_server_time()
+        if type(now) == "number" then
+          cloudMusicLoopAnchor = now
+        end
+      end
+      print(string.format(
+        "[Blade100:CloudMusic] PlayMusic musicId=%s seekTime=%s volumeScale=%s",
+        tostring(musicCfg.MUSIC_ID),
+        tostring(musicCfg.SEEK_TIME or 0),
+        tostring(musicCfg.VOLUME_SCALE or 1)
+      ))
+    elseif okPlay == false then
+      print("[Blade100:CloudMusic] PlayMusic 起播失败已降级: " .. tostring(playErr))
+    end
   end
 
   _activeSession = {

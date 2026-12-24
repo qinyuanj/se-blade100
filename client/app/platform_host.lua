@@ -366,4 +366,36 @@ function PlatformHost.resolve_is_studio(opts, e)
   return false
 end
 
+local function call_play_cloud_music(svc, musicId, seekTime, volumeScale)
+  svc:PlayMusic(musicId, seekTime, volumeScale)
+end
+
+local function call_resume_map_music(svc)
+  svc:ResumeMapMusic()
+end
+
+function PlatformHost.play_cloud_music(e, musicId, seekTime, volumeScale)
+  local svc = get_service_safe(e and e.game, "CloudMusicService")
+  if not svc or not safe_get(svc, "PlayMusic") then
+    return nil, "CloudMusicService.PlayMusic unavailable"
+  end
+  local ok, err = pcall(call_play_cloud_music, svc, musicId, seekTime, volumeScale)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+function PlatformHost.resume_map_music(e)
+  local svc = get_service_safe(e and e.game, "CloudMusicService")
+  if not svc or not safe_get(svc, "ResumeMapMusic") then
+    return false, "CloudMusicService.ResumeMapMusic unavailable"
+  end
+  local ok, err = pcall(call_resume_map_music, svc)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
 return PlatformHost
