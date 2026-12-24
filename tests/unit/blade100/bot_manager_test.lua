@@ -29,6 +29,9 @@ local function make_unit(userId, opts)
     slowEnd = 0.0,
     heldItem = opts.heldItem or "",
     respawnCount = opts.respawnCount or 0,
+    killCount = 0,
+    killAchievedAt = opts.killAchievedAt or 0.0,
+    killAchievedSeq = opts.killAchievedSeq or 0,
     patrolEnabled = opts.patrolEnabled == true,
   }
   Stats.refill_blades(p)
@@ -39,6 +42,7 @@ local function make_mock_world()
   local world = {
     entities = {},
     positions = {},
+    deathOrders = {},
     leaderUid = nil,
     realCount = 0,
     moveCalls = {},
@@ -132,12 +136,23 @@ local function make_mock_world()
     get_real_player_count = function()
       return world.realCount
     end,
-    get_leader_user_id = function()
-      return world.leaderUid
-    end,
     is_player_dead = function(uid)
       local p = world.entities[uid]
       return p ~= nil and p.state == Config.PLAYER_STATE.DEAD
+    end,
+    get_death_order = function(uid)
+      return world.deathOrders[uid]
+    end,
+    get_kill_board_meta = function(uid)
+      local p = world.entities[uid]
+      if not p then
+        return nil
+      end
+      return {
+        killCount = p.killCount or 0,
+        killAchievedAt = p.killAchievedAt or 0.0,
+        killAchievedSeq = p.killAchievedSeq or 0,
+      }
     end,
     collect_alive_real_positions = function(snapByUid, outX, outZ)
       local count = 0
@@ -272,10 +287,13 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.are.equal(1, thinks)
   end)
 
-  it("人口水位补位节流与超额优雅退场：先清 Dead 非榜首，宽限期后再淘汰 AOI 外非榜首", function()
+  it("人口水位补位节流与超额已阵亡退场：经窄端口按阵亡先后清理且不对已阵亡个体下发停移", function()
     local world = make_mock_world()
     world.add_real("r1", 0.0, 0.0)
     local mgr = BotManager.new(world.ports, Rng.new(505), { aiEnabled = true, targetPopulation = 6 })
+    assert.is_nil(mgr.ports.get_leader_user_id)
+    assert.is_nil(mgr.runtime)
+    assert.is_nil(mgr.host)
 
     mgr:step_population(0.0)
     assert.are.equal(AiConfig.MAX_SPAWN_PER_STEP, mgr:get_bot_count())
@@ -283,27 +301,30 @@ describe("BotManager 直接单元测试（只读端口边界 / 游标 / LOD / �
     assert.are.equal(5, mgr:get_bot_count())
 
     local b1, b2, b3, b4, b5 = mgr.botList[1], mgr.botList[2], mgr.botList[3], mgr.botList[4], mgr.botList[5]
-    world.set_pos(b1, 10.0, 0.0)
-    world.set_pos(b2, 12.0, 0.0)
-    world.set_pos(b3, 15.0, 0.0)
-    world.set_pos(b4, 160.0, 0.0)
-    world.set_pos(b5, 180.0, 0.0)
-    world.leaderUid = b2
     world.entities[b3].state = Config.PLAYER_STATE.DEAD
+    world.deathOrders[b3] = 2
+    world.entities[b4].state = Config.PLAYER_STATE.DEAD
+    world.deathOrders[b4] = 1
+    world.entities[b5].killCount = 5
 
     world.add_real("r2", 2.0, 0.0)
     world.add_real("r3", -2.0, 0.0)
 
+    assert.is_nil(mgr.bots[b4].pendingRetire)
     mgr:step_population(10.0)
+    assert.is_nil(mgr.bots[b4])
     assert.is_nil(mgr.bots[b3])
-    assert.are.equal(4, mgr:get_bot_count())
-    assert.is_true(mgr.bots[b5].pendingRetire)
-
-    mgr:step_population(10.0 + AiConfig.EXCESS_GRACE_SECONDS)
-    assert.is_nil(mgr.bots[b5])
+    assert.are.equal(3, mgr:get_bot_count())
     assert.is_not_nil(mgr.bots[b1])
     assert.is_not_nil(mgr.bots[b2])
-    assert.are.equal(3, mgr:get_bot_count())
+    assert.is_not_nil(mgr.bots[b5])
+    assert.are.equal(b4, world.despawnCalls[1].userId)
+    assert.are.equal(b3, world.despawnCalls[2].userId)
+    for _, call in ipairs(world.moveCalls) do
+      assert.are_not.equal(b3, call.userId)
+      assert.are_not.equal(b4, call.userId)
+    end
+    assert.is_nil(AiConfig.RETIRE_MIN_AOI_DIST)
   end)
 
   it("在爬与跨断隙执行态个体不占 16/tick 常规思考配额，且濒死同层受威胁时在阶段 A 紧急中止逃生 (#108)", function()

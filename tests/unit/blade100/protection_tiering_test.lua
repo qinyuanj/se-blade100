@@ -116,7 +116,7 @@ end
 describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
   it("玩家出生与免费/乐园币/阵亡期保级/宽限期保级复活均获得 5.0s 保护；传送符落地获得 0.2s 保护", function()
     local host = FakeHost.new({ start_time = 10.0, seed = 13201 })
-    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0, maxBots = 4 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2, maxBots = 4 })
 
     rt:on_player_join("killer", "Killer")
     rt:on_player_join("hero", "Hero")
@@ -166,6 +166,7 @@ describe("blade100 protection tiering & ADR-0002 semantics (#132)", function()
     assert.is_near(tpNow + 0.2, charHero.attrs.B_ProtectedEnd, 1e-6)
 
     local bot = rt:spawn_bot({ tier = "standard", archetype = "farmer" })
+    rt.botManager:set_target_population(3)
     local botUid = bot.userId
     local charBot = host:get_character(botUid)
     CombatTestHelpers.wait_immunity_end(host, rt, { botUid })

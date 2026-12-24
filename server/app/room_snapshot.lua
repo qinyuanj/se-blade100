@@ -117,7 +117,6 @@ local function copy_bot_summary(entry)
     lastDirX = entry.lastDirX or 0.0,
     lastDirZ = entry.lastDirZ or 0.0,
     lastClimbEnabled = entry.lastClimbEnabled == true,
-    pendingRetire = entry.pendingRetire == true,
     liquidityMaxRespawns = entry.liquidityMaxRespawns,
     currentIntent = aiState and aiState.currentIntent or nil,
     climbPhase = aiState and aiState.climbPhase or nil,

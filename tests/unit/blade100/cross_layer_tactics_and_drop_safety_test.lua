@@ -307,7 +307,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     assert.is_true((reachableIce.hp or reachableIce.maxHp) < reachableIce.maxHp, "expected bot to farm reachable L0 ice instead")
 
     local hostThrone = FakeHost.new({ start_time = 0.0, seed = 11104 })
-    local rtThrone = Runtime.new(hostThrone.ports, { aiEnabled = true, targetPopulation = 0 })
+    local rtThrone = Runtime.new(hostThrone.ports, { aiEnabled = true, targetPopulation = 2 })
     setup_observer(rtThrone, hostThrone, 30.0, 0.0, -30.0)
 
     local throneIce = rtThrone.arena:spawn_gm_ice(Config.ICE_KIND.RARE, 3.5, SpatialTopology.L2_Y, -3.5, hostThrone.ports.clock.rand)
@@ -347,6 +347,7 @@ describe("跨层战术感知、实时移速择优、跳落口下台与高台防�
     wait_bots_protection_end(hostHunt, rtHunt, { { uid = hunter.userId, x = 82.0, y = 0.0, z = 82.0 } })
     feed_bot_upgrades(rtHunt, hostHunt, hunter.userId, { lv = 3, cnt = 2 }, 2.0, 0.0, -31.0)
     setup_observer(rtHunt, hostHunt, 32.0, 0.0, -28.0)
+    rtHunt.botManager:set_target_population(rtHunt:get_room_snapshot().counts.players + rtHunt:get_room_snapshot().counts.bots)
     hostHunt:set_player_position("king_l2", 0.0, SpatialTopology.L2_Y, -7.5)
 
     local hunterReachedThrone = false

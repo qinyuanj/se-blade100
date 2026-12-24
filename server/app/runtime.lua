@@ -39,6 +39,7 @@ function Runtime.new(host, opts)
   self.botCount = 0
   self.dummyCount = 0
   self._nextLifeId = 0
+  self._nextDeathOrder = 0
   self.arena = CombatArena.new()
   self.economy = Economy.new()
   self.leaderboardStore = LeaderboardStore.new(self._storage, self._clock)

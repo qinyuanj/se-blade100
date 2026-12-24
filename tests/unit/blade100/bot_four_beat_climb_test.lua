@@ -182,7 +182,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
   it("支持连续两跳登上 L2 中央王座 (7.2m) 及经 climb_l2_west 实心承重区登上二层西跳板 (7.2m)", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11002 })
-    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3 })
 
     rt:on_player_join("obs2", "Observer")
     host:set_player_position("obs2", 28.0, 0.0, -30.0)
@@ -363,7 +363,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
 
   it("单段 > 1.8s 抬升不足 0.35m 及总耗时 > 4.2s 时立即熔断：关门控、外法线退开 0.6s、拉黑 5.0s 并改道宽坡登台", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 11040 })
-    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 0 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
 
     rt:on_player_join("obs", "Observer")
     host:set_player_position("obs", 22.0, 0.0, -45.0)
@@ -416,7 +416,7 @@ describe("AI 蛋仔两段式攀爬墙四拍登台、分道防堵与同权战斗�
     assert.is_near(SpatialTopology.L1_Y, finalY, 2e-2)
 
     local host2 = FakeHost.new({ start_time = 0.0, seed = 11041 })
-    local rt2 = Runtime.new(host2.ports, { aiEnabled = true, targetPopulation = 0 })
+    local rt2 = Runtime.new(host2.ports, { aiEnabled = true, targetPopulation = 2 })
     rt2:on_player_join("obs", "Observer")
     host2:set_player_position("obs", 22.0, 0.0, -45.0)
 
