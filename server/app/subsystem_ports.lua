@@ -73,12 +73,24 @@ function SubsystemPorts.build_bot_ports(ctx)
     get_real_player_count = function()
       return ctx.playerCount
     end,
-    get_leader_user_id = function()
-      return ctx.leaderboardStore:get_leader_user_id()
-    end,
     is_player_dead = function(uid)
       local p = ctx.players[uid]
       return p ~= nil and p.state == Config.PLAYER_STATE.DEAD
+    end,
+    get_death_order = function(uid)
+      local p = ctx.players[uid]
+      return p and p.deathOrder or nil
+    end,
+    get_death_time = function(uid)
+      local p = ctx.players[uid]
+      return p and p.lastDeathTime or nil
+    end,
+    get_kill_board_meta = function(uid)
+      local p = ctx.players[uid]
+      if not p then
+        return nil
+      end
+      return p.killCount or 0, p.killAchievedAt or 0.0, p.killAchievedSeq or 0
     end,
     collect_alive_real_positions = function(snapByUid, outX, outZ)
       local count = 0

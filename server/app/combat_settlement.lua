@@ -477,6 +477,8 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
   end
 
   victim.deathSeq = (victim.deathSeq or 0) + 1
+  ctx._nextDeathOrder = (ctx._nextDeathOrder or 0) + 1
+  victim.deathOrder = ctx._nextDeathOrder
   victim.deathTick = ctx.tick
   victim.deathSnapshot = {
     deathId = tostring(victim.userId) .. "#" .. tostring(victim.deathSeq),

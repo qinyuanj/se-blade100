@@ -207,7 +207,7 @@ describe("blade100 AI virtual entity isolation (R-060)", function()
 end)
 
 describe("blade100 AI population backfill & graceful retire (R-062)", function()
-  it("每 2.0s 节流补位（单批最多 4 个）直至达到水位，超额后优先在 10s 后淘汰 AOI 外非榜首 Bot 而不凭空删真人身边 Bot", function()
+  it("每 2.0s 节流补位（单批最多 4 个）直至达到水位，超额 10s 未减员按人屠榜逐只强删回落至目标人数", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6002 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 10 })
 
@@ -223,14 +223,10 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
 
     local bots = list_bots(rt)
     host:set_player_position("real_1", 0.0, 2.0, 0.0)
-    local nearIds = {}
-    local farIds = {}
     for i, b in ipairs(bots) do
       if i <= 5 then
-        nearIds[b.userId] = true
         host:set_player_position(b.userId, 10.0 + i * 2.0, 2.0, 0.0)
       else
-        farIds[b.userId] = true
         host:set_player_position(b.userId, 140.0 + (i - 5) * 4.0, 2.0, 140.0)
       end
     end
@@ -241,35 +237,26 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
     host:set_player_position("real_3", -2.0, 2.0, 2.0)
 
     step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
-    local function park_groups()
-      local ni = 0
-      for uid in pairs(nearIds) do
-        ni = ni + 1
-        if rt:get_player_snapshot(uid) then
-          local ang = ni * (math.pi * 2.0 / 5.0)
-          host:set_player_position(uid, 18.0 * math.cos(ang), 2.0, 18.0 * math.sin(ang))
-        end
-      end
-      local fi = 0
-      for uid in pairs(farIds) do
-        fi = fi + 1
-        if rt:get_player_snapshot(uid) then
-          host:set_player_position(uid, 130.0 + fi * 12.0, 2.0, 150.0)
-        end
+    local function spread_bots()
+      for i, b in ipairs(list_bots(rt)) do
+        local ang = i * (math.pi * 2.0 / 9.0)
+        host:set_player_position(b.userId, 40.0 * math.cos(ang), Config.SPAWN_DEFAULT_Y, 40.0 * math.sin(ang))
       end
     end
-    park_groups()
-
     for _ = 1, 6 do
-      park_groups()
+      spread_bots()
       step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
     end
 
-    assert.are.equal(7, rt:get_room_snapshot().counts.bots)
-
-    for uid in pairs(nearIds) do
-      assert.is_not_nil(rt:get_player_snapshot(uid))
+    local afterRetireSnap = rt:get_room_snapshot()
+    assert.are.equal(7, afterRetireSnap.counts.bots)
+    assert.are.equal(7, afterRetireSnap.counts.aliveBots)
+    for _, summary in pairs(afterRetireSnap.ai.bots) do
+      assert.is_nil(summary.pendingRetire)
     end
+
+    step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 2)
+    assert.are.equal(7, rt:get_room_snapshot().counts.bots, "达到目标水位后停止继续淘汰")
   end)
 
   it("超额状态下阵亡的 Bot 优先直接退场不再复活", function()
@@ -289,6 +276,660 @@ describe("blade100 AI population backfill & graceful retire (R-062)", function()
     assert.is_nil(rt:get_player_snapshot(b1Uid))
     assert.is_not_nil(rt:get_player_snapshot(b2Uid))
     assert.are.equal(1, rt:get_room_snapshot().counts.bots)
+  end)
+end)
+
+local function step_to_just_before_next_patrol(host, rt)
+  local stride = AiConfig.POPULATION_STEP_TICKS
+  local tick = rt:get_room_snapshot().tick
+  step_ticks(host, rt, stride - (tick % stride) - 1)
+end
+
+local function park_real_far_away(host, uid, index)
+  host:set_player_position(uid, -150.0 + index * 8.0, Config.SPAWN_DEFAULT_Y, -150.0)
+end
+
+local function buff_bot_melee(rt, host, botUid)
+  local specs = {
+    { "blade_level", Config.UPGRADE_TYPE.BLADE_LEVEL, 5 },
+    { "blade_count", Config.UPGRADE_TYPE.BLADE_COUNT, 4 },
+  }
+  for _, spec in ipairs(specs) do
+    for _ = 1, spec[3] do
+      host:set_player_position(botUid, -40.0, Config.SPAWN_DEFAULT_Y, -35.0)
+      for idx, p in ipairs(list_bots(rt)) do
+        if p.userId ~= botUid and p.state == Config.PLAYER_STATE.ALIVE then
+          local col = (idx - 1) % 10
+          local row = math.floor((idx - 1) / 10)
+          host:set_player_position(p.userId, -180.0 + col * 16.0, Config.SPAWN_DEFAULT_Y, -180.0 - row * 16.0)
+        end
+      end
+      feed_bot_drop(rt, host, botUid, "upgrade", spec[1], spec[2])
+    end
+  end
+end
+
+local function kill_bot_fast(rt, host, killerUid, victimUid)
+  local guard = 0
+  while guard < 360 do
+    local cur = rt:get_player_snapshot(victimUid)
+    if (not cur) or cur.state == Config.PLAYER_STATE.DEAD then
+      break
+    end
+    guard = guard + 1
+    local roomSnap = rt:get_room_snapshot()
+    local parkIdx = 0
+    for uid, p in pairs(roomSnap.players) do
+      if uid ~= killerUid and uid ~= victimUid and p.state == Config.PLAYER_STATE.ALIVE then
+        parkIdx = parkIdx + 1
+        local col = (parkIdx - 1) % 10
+        local row = math.floor((parkIdx - 1) / 10)
+        host:set_player_position(uid, -180.0 + col * 16.0, Config.SPAWN_DEFAULT_Y, -180.0 - row * 16.0)
+      end
+    end
+    local killerSnap = rt:get_player_snapshot(killerUid)
+    local now = host.ports.clock.now()
+    local protected = ((cur.protectedEnd or 0.0) > now) or (killerSnap and (killerSnap.protectedEnd or 0.0) > now)
+    local vx = protected and 40.0 or 2.0
+    host:set_player_position(killerUid, 0.0, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:set_player_position(victimUid, vx, Config.SPAWN_DEFAULT_Y, -35.0)
+    host:advance(Config.FIXED_DT)
+    rt:on_step(Config.FIXED_DT)
+  end
+  local finalV = rt:get_player_snapshot(victimUid)
+  assert.are.equal(Config.PLAYER_STATE.DEAD, finalV and finalV.state)
+end
+
+local function give_bot_kills_clean(rt, host, gmUid, killerBot, killCount)
+  buff_bot_melee(rt, host, killerBot.userId)
+  for _ = 1, killCount do
+    local victim = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    local roomAfterSpawn = rt:get_room_snapshot()
+    assert.is_true(rt:on_gm_command(gmUid, {
+      action = "ai_set_target",
+      count = roomAfterSpawn.counts.players + roomAfterSpawn.counts.bots,
+    }, true).ok)
+    kill_bot_fast(rt, host, killerBot.userId, victim.userId)
+    rt:on_player_leave(victim.userId)
+    local roomAfterLeave = rt:get_room_snapshot()
+    assert.is_true(rt:on_gm_command(gmUid, {
+      action = "ai_set_target",
+      count = roomAfterLeave.counts.players + roomAfterLeave.counts.bots,
+    }, true).ok)
+  end
+  assert.are.equal(killCount, rt:get_player_snapshot(killerBot.userId).killCount)
+end
+
+local function step_patrols(host, rt, patrolCount)
+  step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * patrolCount)
+end
+
+describe("blade100 AI 超额让位简化规则 (#213)", function()
+  it("超额时已阵亡 Bot 按全房阵亡 FIFO 退场且不豁免榜首，击杀当帧不销毁单位，销毁发生在 2s 巡检", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21301 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 6 })
+    rt:on_player_join("real_1", "Alice")
+    assert.is_true(rt:on_gm_command("real_1", { action = "apply_shield" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+
+    local bots = {}
+    for i = 1, 5 do
+      bots[i] = rt:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    end
+    step_ticks(host, rt, 65)
+
+    buff_bot_melee(rt, host, bots[3])
+    kill_bot_fast(rt, host, bots[3], bots[1])
+    assert.are.equal(bots[3], rt:get_room_snapshot().leaderUserId)
+    assert.is_true(rt:on_gm_command("real_1", { action = "max_all_stats" }, true).ok)
+    assert.is_true(rt:on_gm_command("real_1", { action = "apply_shield" }, true).ok)
+    kill_bot_fast(rt, host, "real_1", bots[4])
+    kill_bot_fast(rt, host, bots[3], bots[2])
+    kill_bot_fast(rt, host, "real_1", bots[3])
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+
+    local fifoDead = { bots[1], bots[4], bots[2], bots[3] }
+    assert.are.equal(bots[3], rt:get_room_snapshot().leaderUserId, "构造前置：阵亡的榜首 AI 蛋仔仍挂在榜首")
+    for _, uid in ipairs(fifoDead) do
+      assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(uid).state)
+      assert.is_not_nil(host:get_character(uid), "击杀结算当帧不得销毁宿主单位: " .. uid)
+    end
+
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 2 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    for _, uid in ipairs(fifoDead) do
+      assert.is_not_nil(rt:get_player_snapshot(uid), "巡检前不得提前销毁阵亡 Bot: " .. uid)
+      assert.is_not_nil(host:get_character(uid))
+    end
+
+    local historyMark = #host:get_destroyed_history()
+    step_ticks(host, rt, 1)
+    local historyAfter = host:get_destroyed_history()
+    local removedOrder = {}
+    for i = historyMark + 1, #historyAfter do
+      removedOrder[#removedOrder + 1] = historyAfter[i].userId
+    end
+    assert.are.same(fifoDead, removedOrder)
+    local destroyedOnPatrol = {}
+    for _, rec in ipairs(host:get_destroyed_history()) do
+      destroyedOnPatrol[rec.userId] = rec.time
+    end
+    local patrolNow = rt:get_room_snapshot().now
+    for _, uid in ipairs(fifoDead) do
+      local afterSnap = rt:get_player_snapshot(uid)
+      assert.is_nil(afterSnap, uid .. " 残留状态=" .. tostring(afterSnap and afterSnap.state) .. " B=" .. tostring(rt:get_room_snapshot().counts.bots))
+      assert.is_nil(host:get_character(uid))
+      assert.is_near(patrolNow, destroyedOnPatrol[uid], 1e-6)
+    end
+    assert.is_not_nil(rt:get_player_snapshot(bots[5]))
+    assert.are.equal(1, rt:get_room_snapshot().counts.bots)
+    assert.are_not.equal(bots[3], rt:get_room_snapshot().leaderUserId)
+  end)
+
+  it("未超硬上限时单轮巡检最多销毁 4 只阵亡 Bot，后续轮次按 FIFO 清完且不提前复活", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21302 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 11 })
+    rt:on_player_join("real_1", "Alice")
+    assert.is_true(rt:on_gm_command("real_1", { action = "apply_shield" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+
+    local bots = {}
+    for i = 1, 10 do
+      bots[i] = rt:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    end
+    step_ticks(host, rt, 65)
+
+    local killOrder = { bots[7], bots[2], bots[10], bots[1], bots[5], bots[9], bots[3] }
+    for _, uid in ipairs(killOrder) do
+      force_kill_by_real(rt, host, "real_1", uid)
+      assert.is_not_nil(host:get_character(uid), "击杀当帧不得销毁单位: " .. uid)
+    end
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 2 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+
+    for i = 1, 4 do
+      assert.is_nil(rt:get_player_snapshot(killOrder[i]), "第 1 轮应清理 FIFO 前 4 只中的第 " .. i .. " 只")
+    end
+    for i = 5, 7 do
+      assert.is_not_nil(rt:get_player_snapshot(killOrder[i]), "第 1 轮限流后第 " .. i .. " 只应保留到下一轮")
+      assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(killOrder[i]).state)
+    end
+    assert.are.equal(6, rt:get_room_snapshot().counts.bots)
+
+    step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS)
+    for i = 1, 7 do
+      assert.is_nil(rt:get_player_snapshot(killOrder[i]), "第 2 轮后前 7 只阵亡 Bot 应全部退场")
+    end
+    local survivors = {}
+    for _, b in ipairs(list_bots(rt)) do
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, b.state)
+      survivors[b.userId] = true
+    end
+    assert.are.same({ [bots[4]] = true, [bots[6]] = true, [bots[8]] = true }, survivors)
+  end)
+
+  it("超额期间阵亡 Bot 复活倒计时先归零时直接退场绝不复活", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21303 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 3 })
+    rt:on_player_join("real_1", "Alice")
+    assert.is_true(rt:on_gm_command("real_1", { action = "apply_shield" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+
+    local b1 = rt:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    local b2 = rt:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    step_ticks(host, rt, 65)
+    force_kill_by_real(rt, host, "real_1", b1)
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(b1).state)
+
+    local remain = rt:get_player_snapshot(b1).respawnRemain
+    step_ticks(host, rt, math.floor((remain - 0.1) * Config.TICK_RATE))
+    while (rt:get_room_snapshot().tick % AiConfig.POPULATION_STEP_TICKS) >= AiConfig.POPULATION_STEP_TICKS - 8 do
+      step_ticks(host, rt, 1)
+    end
+    local beforeExpire = rt:get_player_snapshot(b1)
+    assert.is_not_nil(beforeExpire)
+    assert.is_true(beforeExpire.respawnRemain < 0.3 and beforeExpire.respawnRemain > 0.0)
+
+    rt:on_player_join("real_2", "Bob")
+    assert.is_true(rt:on_gm_command("real_2", { action = "apply_shield" }, true).ok)
+    park_real_far_away(host, "real_2", 2)
+    assert.are.equal(4, rt:get_room_snapshot().counts.totalEntities)
+
+    local total = rt:get_room_snapshot().tick % AiConfig.POPULATION_STEP_TICKS
+    local maxTicksBeforePatrol = (total == 0 and AiConfig.POPULATION_STEP_TICKS or (AiConfig.POPULATION_STEP_TICKS - total)) - 1
+    for _ = 1, maxTicksBeforePatrol do
+      if not rt:get_player_snapshot(b1) then
+        break
+      end
+      step_ticks(host, rt, 1)
+      local snap = rt:get_player_snapshot(b1)
+      if snap then
+        assert.are.equal(Config.PLAYER_STATE.DEAD, snap.state, "超额状态下已阵亡 Bot 绝不得免费复活")
+      end
+    end
+    assert.is_nil(rt:get_player_snapshot(b1), "复活倒计时归零兜底路径应直接移除超额已阵亡 Bot")
+    assert.is_nil(host:get_character(b1))
+    assert.is_not_nil(rt:get_player_snapshot(b2))
+  end)
+
+  it("10s 未自然减员按人屠榜从高到低每 2s 强删 1 只（无视距离与榜首），平手按达成先后且榜首即时转移", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21311 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 4 })
+    rt:on_player_join("real_1", "Alice")
+    park_real_far_away(host, "real_1", 1)
+    host:set_player_position("real_1", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
+
+    local bHigh = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    local bTieLate = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    local bTieEarly = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    assert.is_true(tostring(bTieLate.userId) < tostring(bTieEarly.userId), "前置：后达成击杀者 userId 更小，避免平手用例被 userId 字典序掩盖")
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 4 }, true).ok)
+    step_ticks(host, rt, 65)
+
+    give_bot_kills_clean(rt, host, "real_1", bHigh, 5)
+    give_bot_kills_clean(rt, host, "real_1", bTieEarly, 1)
+    give_bot_kills_clean(rt, host, "real_1", bTieLate, 1)
+    assert.are.equal(bHigh.userId, rt:get_room_snapshot().leaderUserId)
+    assert.is_true(rt:get_player_snapshot(bHigh.userId).isRedName, "前置：最高击杀 Bot 同时处于红名状态")
+
+    for _, p in ipairs(list_bots(rt)) do
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, p.state)
+    end
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    host:set_player_position("real_1", 0.0, Config.SPAWN_DEFAULT_Y, 0.0)
+    host:set_player_position(bHigh.userId, 0.0, Config.SPAWN_DEFAULT_Y, 12.0)
+    host:set_player_position(bTieEarly.userId, 150.0, Config.SPAWN_DEFAULT_Y, 150.0)
+    host:set_player_position(bTieLate.userId, -150.0, Config.SPAWN_DEFAULT_Y, 150.0)
+
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 2 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    assert.are.equal(3, rt:get_room_snapshot().counts.bots)
+
+    for i = 1, 4 do
+      step_patrols(host, rt, 1)
+      assert.are.equal(3, rt:get_room_snapshot().counts.bots, "10s 未满第 " .. i .. " 轮巡检不得强删存活 Bot")
+    end
+    assert.is_not_nil(rt:get_player_snapshot(bHigh.userId))
+
+    step_patrols(host, rt, 1)
+    assert.is_nil(rt:get_player_snapshot(bHigh.userId), "满 10s 应优先强删击杀最高且居榜首的 bHigh")
+    assert.is_nil(host:get_character(bHigh.userId))
+    assert.is_not_nil(rt:get_player_snapshot(bTieEarly.userId))
+    assert.is_not_nil(rt:get_player_snapshot(bTieLate.userId))
+    assert.are.equal(bTieEarly.userId, rt:get_room_snapshot().leaderUserId, "强删榜首后应立即转移给下一位榜首")
+    assert.is_true(rt:get_player_snapshot(bTieEarly.userId).isLeader)
+
+    step_patrols(host, rt, 1)
+    assert.is_nil(rt:get_player_snapshot(bTieEarly.userId), "击杀数平手时应优先强删更早达成击杀的 Bot")
+    assert.is_not_nil(rt:get_player_snapshot(bTieLate.userId), "回到目标水位后不得继续删除")
+    assert.are.equal(1, rt:get_room_snapshot().counts.bots)
+    assert.are.equal(bTieLate.userId, rt:get_room_snapshot().leaderUserId)
+
+    step_patrols(host, rt, 4)
+    assert.is_not_nil(rt:get_player_snapshot(bTieLate.userId))
+    assert.are.equal(1, rt:get_room_snapshot().counts.bots)
+  end)
+
+  it("超额期间新玩家加入使待删除数增加不重置 10s 计时", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21312 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 5 })
+    rt:on_player_join("real_1", "Alice")
+    local bStar = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    local others = { bStar }
+    for _ = 1, 3 do
+      others[#others + 1] = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    end
+    step_ticks(host, rt, 65)
+    give_bot_kills_clean(rt, host, "real_1", bStar, 1)
+    for _, b in ipairs(others) do
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot(b.userId).state)
+    end
+
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 3 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    assert.are.equal(4, rt:get_room_snapshot().counts.bots)
+
+    step_patrols(host, rt, 3)
+    assert.are.equal(4, rt:get_room_snapshot().counts.bots)
+    step_ticks(host, rt, 5)
+
+    rt:on_player_join("real_2", "Bob")
+    rt:on_player_join("real_3", "Carol")
+    assert.is_true(rt:on_gm_command("real_2", { action = "apply_shield" }, true).ok)
+    assert.is_true(rt:on_gm_command("real_3", { action = "apply_shield" }, true).ok)
+    park_real_far_away(host, "real_2", 2)
+    park_real_far_away(host, "real_3", 3)
+
+    step_patrols(host, rt, 1)
+    assert.are.equal(4, rt:get_room_snapshot().counts.bots, "新玩家加入后第 8s 仍不得提前强删")
+    assert.is_not_nil(rt:get_player_snapshot(bStar.userId))
+
+    step_patrols(host, rt, 1)
+    assert.is_nil(rt:get_player_snapshot(bStar.userId), "新玩家加入未重置计时，第 10s 巡检应按期强删最高击杀 Bot")
+    assert.are.equal(3, rt:get_room_snapshot().counts.bots)
+  end)
+
+  it("强删窗口内玩家离房造成自然减员则重置 10s 计时，回落至目标水位后彻底停止删除", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21313 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 5 })
+    rt:on_player_join("real_1", "Alice")
+    rt:on_player_join("real_2", "Bob")
+    park_real_far_away(host, "real_1", 1)
+    park_real_far_away(host, "real_2", 2)
+
+    local bStar = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    local b2 = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    local b3 = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    step_ticks(host, rt, 65)
+    give_bot_kills_clean(rt, host, "real_1", bStar, 1)
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+    for _, uid in ipairs({ bStar.userId, b2.userId, b3.userId }) do
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot(uid).state)
+    end
+
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 3 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    assert.are.equal(3, rt:get_room_snapshot().counts.bots)
+
+    step_patrols(host, rt, 4)
+    assert.are.equal(3, rt:get_room_snapshot().counts.bots, "第 8s 巡检不得强删")
+
+    step_ticks(host, rt, 5)
+    rt:on_player_leave("real_2")
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    assert.are.equal(3, rt:get_room_snapshot().counts.bots, "玩家离房使 excess 下降后第 10s 不得强删，应重新计时 10s")
+    assert.is_not_nil(rt:get_player_snapshot(bStar.userId))
+
+    step_patrols(host, rt, 4)
+    assert.are.equal(3, rt:get_room_snapshot().counts.bots, "重置后仅过 8s 不得强删")
+
+    rt:on_player_leave("real_1")
+    step_patrols(host, rt, 8)
+    assert.are.equal(3, rt:get_room_snapshot().counts.bots, "回落至目标水位后剩余 Bot 均不得被强删")
+    assert.is_not_nil(rt:get_player_snapshot(bStar.userId))
+    assert.is_not_nil(rt:get_player_snapshot(b2.userId))
+    assert.is_not_nil(rt:get_player_snapshot(b3.userId))
+  end)
+
+  it("超额 N 只小于已阵亡总数时按 FIFO 只清理前 N 只并保留后阵亡者", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21314 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 9 })
+    rt:on_player_join("real_1", "Alice")
+    assert.is_true(rt:on_gm_command("real_1", { action = "apply_shield" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+
+    local bots = {}
+    for i = 1, 8 do
+      bots[i] = rt:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    end
+    step_ticks(host, rt, 65)
+    assert.is_true(rt:on_gm_command("real_1", { action = "max_all_stats" }, true).ok)
+    local killOrder = { bots[6], bots[2], bots[8], bots[1], bots[7], bots[3] }
+    for _, uid in ipairs(killOrder) do
+      force_kill_by_real(rt, host, "real_1", uid)
+    end
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+
+    for _, uid in ipairs(killOrder) do
+      assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(uid).state)
+      assert.is_not_nil(host:get_character(uid))
+    end
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 7 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    local mark = #host:get_destroyed_history()
+    step_ticks(host, rt, 1)
+
+    local history = host:get_destroyed_history()
+    assert.are.equal(2, #history - mark, "excess=2 时本轮只销毁 2 只已阵亡 Bot")
+    assert.are.equal(killOrder[1], history[mark + 1].userId)
+    assert.are.equal(killOrder[2], history[mark + 2].userId)
+    for i = 3, #killOrder do
+      local snap = rt:get_player_snapshot(killOrder[i])
+      assert.is_not_nil(snap, "后阵亡且未超本轮 excess 的 Bot 应保留")
+      assert.are.equal(Config.PLAYER_STATE.DEAD, snap.state)
+      assert.is_not_nil(host:get_character(killOrder[i]))
+    end
+  end)
+
+  it("强删 1 只写回基线后玩家离房使待删除数再降则重新计时 10s", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21315 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 8 })
+    for i = 1, 3 do
+      local uid = "real_" .. i
+      rt:on_player_join(uid, "P" .. i)
+      assert.is_true(rt:on_gm_command(uid, { action = "apply_shield" }, true).ok)
+      park_real_far_away(host, uid, i)
+    end
+    local bots = {}
+    for i = 1, 5 do
+      bots[i] = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    end
+    step_ticks(host, rt, 65)
+    give_bot_kills_clean(rt, host, "real_1", bots[1], 2)
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    for i = 1, 3 do
+      park_real_far_away(host, "real_" .. i, i)
+    end
+    for i = 1, 5 do
+      assert.are.equal(Config.PLAYER_STATE.ALIVE, rt:get_player_snapshot(bots[i].userId).state)
+    end
+
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 5 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    step_patrols(host, rt, 5)
+    assert.is_nil(rt:get_player_snapshot(bots[1].userId), "第 10s 首次强删应移除最高击杀 Bot")
+    assert.are.equal(4, rt:get_room_snapshot().counts.bots)
+
+    step_ticks(host, rt, 5)
+    rt:on_player_leave("real_3")
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    assert.are.equal(4, rt:get_room_snapshot().counts.bots, "强删后的第 12s 玩家离房自然减员应重置计时而非继续强删")
+
+    step_patrols(host, rt, 4)
+    assert.are.equal(4, rt:get_room_snapshot().counts.bots, "重置后未满 10s 不得继续强删")
+    step_patrols(host, rt, 1)
+    assert.are.equal(3, rt:get_room_snapshot().counts.bots, "重置满 10s 后恢复按节奏强删")
+  end)
+
+  it("强删阶段 AI 蛋仔阵亡退场使待删除数自然下降则重置窗口且不连带强删未阵亡 Bot", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21316 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 8 })
+    rt:on_player_join("real_1", "Alice")
+    rt:on_player_join("real_2", "Bob")
+    assert.is_true(rt:on_gm_command("real_1", { action = "apply_shield" }, true).ok)
+    assert.is_true(rt:on_gm_command("real_2", { action = "apply_shield" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+    park_real_far_away(host, "real_2", 2)
+
+    for _ = 1, 6 do
+      rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    end
+    step_ticks(host, rt, 65)
+    assert.is_true(rt:on_gm_command("real_1", { action = "max_all_stats" }, true).ok)
+    assert.is_true(rt:on_gm_command("real_1", { action = "apply_shield" }, true).ok)
+
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 5 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    step_patrols(host, rt, 5)
+    assert.are.equal(5, rt:get_room_snapshot().counts.bots, "第 10s 强删后 B 从 6 降为 5（基线写回 2）")
+
+    local naturalVictim = list_bots(rt)[1].userId
+    force_kill_by_real(rt, host, "real_1", naturalVictim)
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(naturalVictim).state)
+
+    step_to_just_before_next_patrol(host, rt)
+    local mark = #host:get_destroyed_history()
+    step_ticks(host, rt, 1)
+    local history = host:get_destroyed_history()
+    assert.are.equal(1, #history - mark, "该轮只清理新阵亡的 1 只 Bot，不连带强删存活 Bot")
+    assert.are.equal(naturalVictim, history[mark + 1].userId)
+    assert.are.equal(4, rt:get_room_snapshot().counts.bots)
+
+    step_patrols(host, rt, 4)
+    assert.are.equal(4, rt:get_room_snapshot().counts.bots, "AI 阵亡退场触发自然减员后 8s 内不得继续强删")
+  end)
+
+  it("两轮巡检之间玩家离房回落水位或目标上调后再超额，重新获得完整 10s 自然消化窗口", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21322 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2 })
+    rt:on_player_join("real_1", "Alice")
+    assert.is_true(rt:on_gm_command("real_1", { action = "apply_shield" }, true).ok)
+    park_real_far_away(host, "real_1", 1)
+
+    local bStar = rt:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    rt:on_player_join("real_2", "Bob")
+    park_real_far_away(host, "real_2", 2)
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 2 }, true).ok)
+
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    step_patrols(host, rt, 4)
+    assert.is_not_nil(rt:get_player_snapshot(bStar), "第 8s 巡检不得强删")
+
+    step_ticks(host, rt, 5)
+    rt:on_player_leave("real_2")
+    assert.are.equal(2, rt:get_room_snapshot().counts.players + rt:get_room_snapshot().counts.bots)
+    step_ticks(host, rt, 5)
+    rt:on_player_join("real_3", "Carol")
+    park_real_far_away(host, "real_3", 3)
+
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    assert.is_not_nil(rt:get_player_snapshot(bStar), "两轮巡检间曾回落水位再超额，巡检不得沿用旧计时立即强删")
+    step_patrols(host, rt, 4)
+    assert.is_not_nil(rt:get_player_snapshot(bStar), "新超额窗口第 8s 仍不得强删")
+    step_patrols(host, rt, 1)
+    assert.is_nil(rt:get_player_snapshot(bStar), "新超额窗口满 10s 才重新触发强删")
+
+    rt:on_player_join("real_4", "Dave")
+    local bNext = rt:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    step_ticks(host, rt, 65)
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 3 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    step_patrols(host, rt, 4)
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 4 }, true).ok)
+    step_ticks(host, rt, 3)
+    assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 3 }, true).ok)
+    step_to_just_before_next_patrol(host, rt)
+    step_ticks(host, rt, 1)
+    assert.is_not_nil(rt:get_player_snapshot(bNext), "两轮巡检间目标上调消除超额再下调，不得沿用旧计时立即强删")
+  end)
+
+  it("总人数超过百人硬上限时当次巡检不按 10s 与单步限流，先按阵亡 FIFO 再按人屠榜序一次性削回 100", function()
+    local host = FakeHost.new({ start_time = 0.0, seed = 21321 })
+    local rt = Runtime.new(host.ports, {
+      aiEnabled = true,
+      targetPopulation = 100,
+      maxBots = 120,
+    })
+    for i = 1, 4 do
+      local uid = "real_" .. i
+      rt:on_player_join(uid, "P" .. i)
+      assert.is_true(rt:on_gm_command(uid, { action = "apply_shield" }, true).ok)
+      park_real_far_away(host, uid, i)
+    end
+
+    local bots = {}
+    for i = 1, 96 do
+      bots[i] = rt:spawn_bot({ tier = "novice", archetype = "farmer" }).userId
+    end
+    assert.are.equal(100, rt:get_room_snapshot().counts.players + rt:get_room_snapshot().counts.bots)
+    step_ticks(host, rt, 65)
+
+    local bTopKiller = bots[96]
+    buff_bot_melee(rt, host, bTopKiller)
+    kill_bot_fast(rt, host, bTopKiller, bots[50])
+    assert.are.equal(bTopKiller, rt:get_room_snapshot().leaderUserId)
+
+    assert.is_true(rt:on_gm_command("real_1", { action = "max_all_stats" }, true).ok)
+    kill_bot_fast(rt, host, "real_1", bots[10])
+    kill_bot_fast(rt, host, "real_1", bots[30])
+    assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+    for _, uid in ipairs({ bots[50], bots[10], bots[30], bTopKiller, bots[1], bots[2], bots[3] }) do
+      assert.is_not_nil(rt:get_player_snapshot(uid), "安全阀前置 Bot 应仍在场: " .. uid)
+    end
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(bots[50]).state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(bots[10]).state)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot(bots[30]).state)
+
+    for _ = 1, 7 do
+      assert.is_not_nil(rt:spawn_bot({ tier = "novice", archetype = "farmer" }))
+    end
+    local preSnap = rt:get_room_snapshot()
+    assert.is_true(preSnap.counts.players + preSnap.counts.bots > 100)
+
+    step_to_just_before_next_patrol(host, rt)
+    for _, uid in ipairs({ bots[50], bots[10], bots[30], bTopKiller, bots[1], bots[2], bots[3] }) do
+      assert.is_not_nil(host:get_character(uid), "硬上限巡检前不得提前销毁: " .. uid)
+    end
+
+    local destroyMark = #host:get_destroyed_history()
+    step_ticks(host, rt, 1)
+    local afterSnap = rt:get_room_snapshot()
+    assert.are.equal(100, afterSnap.counts.players + afterSnap.counts.bots)
+    assert.are.equal(96, afterSnap.counts.bots)
+
+    local expectedOrder = { bots[50], bots[10], bots[30], bTopKiller, bots[1], bots[2], bots[3] }
+    local history = host:get_destroyed_history()
+    assert.are.equal(#expectedOrder, #history - destroyMark, "硬上限单次巡检应一次性削回 100")
+    for i, uid in ipairs(expectedOrder) do
+      assert.are.equal(uid, history[destroyMark + i] and history[destroyMark + i].userId, "硬上限淘汰顺序第 " .. i .. " 个不符")
+    end
+  end)
+
+  it("相同种子与输入序列下超额淘汰顺序与最终在场集合 100% 可复现", function()
+    local function run_once(seed)
+      local host = FakeHost.new({ start_time = 0.0, seed = seed })
+      local rt = Runtime.new(host.ports, { aiEnabled = true, aiSeed = seed, targetPopulation = 7 })
+      rt:on_player_join("real_1", "Alice")
+      park_real_far_away(host, "real_1", 1)
+      local ids = {}
+      for i = 1, 6 do
+        ids[i] = rt:spawn_bot({ tier = "standard", archetype = "brawler" }).userId
+      end
+      step_ticks(host, rt, 65)
+      force_kill_by_real(rt, host, "real_1", ids[2])
+      force_kill_by_real(rt, host, "real_1", ids[5])
+      assert.is_true(rt:on_gm_command("real_1", { action = "reset_stats" }, true).ok)
+      assert.is_true(rt:on_gm_command("real_1", { action = "ai_set_target", count = 2 }, true).ok)
+      step_ticks(host, rt, AiConfig.POPULATION_STEP_TICKS * 30)
+
+      local removedSeq = {}
+      for _, rec in ipairs(host:get_destroyed_history()) do
+        if Config.is_bot_user_id(rec.userId) then
+          removedSeq[#removedSeq + 1] = rec.userId
+        end
+      end
+      local remaining = {}
+      for _, b in ipairs(list_bots(rt)) do
+        remaining[#remaining + 1] = b.userId .. ":" .. b.state
+      end
+      return { removed = removedSeq, remaining = remaining, leader = rt:get_room_snapshot().leaderUserId }
+    end
+
+    local a = run_once(21399)
+    local b = run_once(21399)
+    assert.is_true(#a.removed > 0)
+    assert.are.same(a, b)
   end)
 end)
 
