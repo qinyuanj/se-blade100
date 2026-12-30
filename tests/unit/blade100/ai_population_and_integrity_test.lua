@@ -1005,7 +1005,7 @@ describe("blade100 AI leader participation & global board zero-pollution (R-064)
     assert.are.equal(1, real1Snap.killCount)
     assert.are.equal(0, real1Snap.dirtyKillDelta or 0)
 
-    step_ticks(host, rt, Config.GLOBAL_LEADERBOARD_REFRESH_TICKS + 5)
+    host:step(rt, 61.0)
     rt:on_player_leave("real_1")
     rt:on_close()
 

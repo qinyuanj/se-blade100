@@ -229,7 +229,7 @@ describe("blade100 client 排行榜全服历史展示 (#229)", function()
     assert.are.equal("0 击杀", fx.byName.label_rowScore_6.Text)
     assert.are.equal("0 击杀", fx.byName.label_rowScore_7.Text)
     assert.are.equal("0 击杀", fx.byName.label_rowScore_8.Text)
-    assert.is_not_nil(fx.byName.label_rowScore_9.Text:find("击杀", 1, true))
+    assert.are.equal("9007199254740991 击杀", fx.byName.label_rowScore_9.Text)
     assert.is_false(fx.byName.row_board_10.Visible)
     for i = 1, 9 do
       assert.is_true(fx.byName["row_board_" .. i].Visible)
@@ -370,5 +370,67 @@ describe("blade100 client 排行榜全服历史展示 (#229)", function()
       assert.are.equal("全服离线王", fx.byName.label_rowName_1.Text)
       assert_global_hint_layout(fx, dim[3] .. " " .. dim[1] .. "x" .. dim[2], dim[1], dim[2])
     end
+  end)
+
+  it("服务端未解析名称或回退编号不遮住当前房间真实显示名", function()
+    local fx, view = make_view(1922, 1080, "local_999")
+    local payload = Protocol.build_room_leaderboards_payload({
+      killBoard = {
+        { rank = 1, userId = "u1", name = "本房真名", score = 2 },
+      },
+      globalKillBoard = {
+        { rank = 1, rank_key = "u1", userId = "u1", name = nil, score = 10 },
+        { rank = 2, rank_key = "u1", userId = "u1", name = "u1", score = 9 },
+        { rank = 3, rank_key = "u2", userId = "u2", name = nil, score = 8 },
+      },
+    })
+    view:UpdateLeaderboards(payload, "local_999")
+    view:Open("kill")
+    fx.byName.btn_scope_global.OnClicked:Fire("local_999")
+    assert.are.equal("本房真名", fx.byName.label_rowName_1.Text)
+    assert.are.equal("本房真名", fx.byName.label_rowName_2.Text)
+    assert.are.equal("u2", fx.byName.label_rowName_3.Text)
+    view:Destroy()
+  end)
+
+  it("窄屏本局范围保持非堆叠布局，切到全服再切回本局时正确重排", function()
+    local fx, view = make_view(360, 640, "local_999")
+    local payload = Protocol.build_room_leaderboards_payload({
+      killBoard = {
+        { rank = 1, userId = "u1", name = "本房玩家", score = 2 },
+      },
+      globalKillBoard = {
+        { rank = 1, rank_key = "g1", userId = "g1", name = "全服玩家", score = 10 },
+      },
+    })
+    view:UpdateLeaderboards(payload, "local_999")
+    view:Open("kill")
+    local function center_y(rect)
+      return (rect.y1 + rect.y2) * 0.5
+    end
+    local function assert_same_row(tag)
+      local hintRect = compute_screen_rect(fx.byName.label_scopeHint, fx.rootNode)
+      local roomRect = compute_screen_rect(fx.byName.btn_scope_room, fx.rootNode)
+      local globalRect = compute_screen_rect(fx.byName.btn_scope_global, fx.rootNode)
+      assert.is_true(math.abs(center_y(hintRect) - center_y(roomRect)) <= 1.0, tag .. " hint/room row")
+      assert.is_true(math.abs(center_y(hintRect) - center_y(globalRect)) <= 1.0, tag .. " hint/global row")
+      assert.are.equal(0, overlap_area(roomRect, globalRect, 0.5))
+      assert.are.equal(0, overlap_area(hintRect, roomRect, 0.5))
+    end
+
+    local roomBarH = fx.byName.panel_scopeBar.Size.y
+    assert_same_row("窄屏本局初始")
+
+    fx.byName.btn_scope_global.OnClicked:Fire("local_999")
+    local globalBarH = fx.byName.panel_scopeBar.Size.y
+    assert.is_true(globalBarH > roomBarH + 0.5, "全服长提示在窄屏应触发堆叠加高")
+    local hintRect = compute_screen_rect(fx.byName.label_scopeHint, fx.rootNode)
+    local globalRect = compute_screen_rect(fx.byName.btn_scope_global, fx.rootNode)
+    assert.is_true(center_y(hintRect) < center_y(globalRect) - 1.0, "全服窄屏提示应堆叠在按钮上方")
+
+    fx.byName.btn_scope_room.OnClicked:Fire("local_999")
+    assert.are.equal(roomBarH, fx.byName.panel_scopeBar.Size.y)
+    assert_same_row("窄屏切回本局")
+    view:Destroy()
   end)
 end)

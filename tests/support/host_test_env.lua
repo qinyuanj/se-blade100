@@ -166,6 +166,7 @@ function HostTestEnv.create(opts)
   local promptCalls = {}
   local raycastCalls = 0
   local deferredTaskSpawns = {}
+  local yieldedTasks = {}
   local deferTaskSpawn = opts.deferTaskSpawn == true
   local archiveIds = opts.archiveIds
   if archiveIds == nil then
@@ -387,27 +388,37 @@ function HostTestEnv.create(opts)
     end,
   }
 
+  local taskService = {
+    Spawn = function(_, fn)
+      if deferTaskSpawn then
+        deferredTaskSpawns[#deferredTaskSpawns + 1] = fn
+        return { queued = true }
+      end
+      if opts.failTaskSpawn then
+        error("Task.Spawn failed")
+      end
+      local co = coroutine.create(fn)
+      local ok, err = coroutine.resume(co)
+      if not ok then
+        error(err)
+      end
+      if coroutine.status(co) == "suspended" then
+        yieldedTasks[#yieldedTasks + 1] = co
+      end
+      return co
+    end,
+  }
   local services = {
     World = world,
     Players = playersService,
     RunService = runService,
     PhysicsService = physicsService,
     CommodityService = commodityService,
-    Task = {
-      Spawn = function(_, fn)
-        if deferTaskSpawn then
-          deferredTaskSpawns[#deferredTaskSpawns + 1] = fn
-          return { queued = true }
-        end
-        local co = coroutine.create(fn)
-        local ok, err = coroutine.resume(co)
-        if not ok then
-          error(err)
-        end
-        return co
-      end,
-    },
+    Task = taskService,
   }
+  if opts.taskServiceUnavailable then
+    services.Task = nil
+  end
   if opts.enableArchiveService ~= false then
     services.ArchiveService = archiveService
   end
@@ -553,18 +564,6 @@ function HostTestEnv.create(opts)
     set_archive_write_handler = function(fn)
       archiveWriteHandler = fn
     end,
-    set_archive_id_handler = function(fn)
-      archiveIdHandler = fn
-    end,
-    set_embed_rank_handler = function(fn)
-      embedRankHandler = fn
-    end,
-    set_embed_ranks = function(map)
-      embedRanks = map or {}
-    end,
-    set_display_name_handler = function(fn)
-      displayNameHandler = fn
-    end,
     make_player = make_player,
     now = function()
       return serverTime
@@ -576,6 +575,9 @@ function HostTestEnv.create(opts)
     end,
     set_online = function(player)
       playerById[player.UserId] = player
+    end,
+    current_player = function(userId)
+      return playerById[userId]
     end,
     add_player = function(userId, name, addOpts)
       addOpts = addOpts or {}
@@ -632,10 +634,32 @@ function HostTestEnv.create(opts)
         if not ok then
           error(err)
         end
+        if coroutine.status(co) == "suspended" then
+          yieldedTasks[#yieldedTasks + 1] = co
+        end
       end
     end,
     get_pending_task_count = function()
       return #deferredTaskSpawns
+    end,
+    resume_yielded_tasks = function()
+      local pending = yieldedTasks
+      yieldedTasks = {}
+      for index = 1, #pending do
+        local co = pending[index]
+        if coroutine.status(co) == "suspended" then
+          local ok, err = coroutine.resume(co)
+          if not ok then
+            error(err)
+          end
+          if coroutine.status(co) == "suspended" then
+            yieldedTasks[#yieldedTasks + 1] = co
+          end
+        end
+      end
+    end,
+    get_yielded_task_count = function()
+      return #yieldedTasks
     end,
     fire_goods_purchase = function(...)
       purchaseCompleted:Fire(...)

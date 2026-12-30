@@ -21,7 +21,18 @@ local VALID_TABS = {
 
 local SCOPE_HINT_ROOM = "本局战绩排行"
 local SCOPE_HINT_GLOBAL = "全服历史排行 · 约 10 分钟同步"
-local MAX_SAFE_INT = 9007199254740992
+local MAX_DISPLAY_SCORE = 9007199254740991
+local HINT_LINE_HEIGHT_RATIO = 1.35
+local MIN_HINT_FONT_SIZE = 10
+local MIN_SCOPE_BTN_HEIGHT = 14
+local MIN_STACKED_BTN_HEIGHT = 16
+local STACKED_BTN_MAX_HEIGHT = 22
+local STACKED_BTN_ROW_HEIGHT = 42
+local SCOPE_BAR_MIN_HEIGHT = 18
+local MIN_STACKED_HINT_HEIGHT = 12
+local STACKED_BTN_HEIGHT_INSET_PER_SCALE = 8
+local STACKED_ROW_GAP_MAX = 4
+local STACKED_BAR_PADDING_V_RATIO = 3
 
 local RANK_SILVER_COLOR = { r = 192, g = 204, b = 218, a = 255, _euiKind = "Color" }
 local RANK_BRONZE_COLOR = { r = 205, g = 138, b = 72,  a = 255, _euiKind = "Color" }
@@ -61,16 +72,19 @@ end
 
 local function safe_score_int(value)
   local score = to_int(value)
-  if not EuiPrimitives.is_finite_number(score) then
-    return 0
+  if score > MAX_DISPLAY_SCORE then
+    return MAX_DISPLAY_SCORE
   end
-  if score > MAX_SAFE_INT then
-    return MAX_SAFE_INT
-  end
-  if score < -MAX_SAFE_INT then
-    return -MAX_SAFE_INT
+  if score < -MAX_DISPLAY_SCORE then
+    return -MAX_DISPLAY_SCORE
   end
   return score
+end
+
+local function row_identity(row)
+  local rankKeyStr = safe_id_string(row.rank_key)
+  local userIdStr = safe_id_string(row.userId)
+  return rankKeyStr, userIdStr, userIdStr or rankKeyStr
 end
 
 local function resolve_rank(value, fallback)
@@ -88,7 +102,7 @@ local function collect_room_names(boardState)
   end
   local function add_name(key, name)
     local keyStr = safe_id_string(key)
-    if keyStr ~= nil and is_non_empty_string(name) then
+    if keyStr ~= nil and is_non_empty_string(name) and name ~= keyStr then
       map[keyStr] = name
     end
   end
@@ -121,11 +135,10 @@ local function collect_room_names(boardState)
 end
 
 local function resolve_display_name(row, roomNameById)
-  if is_non_empty_string(row.name) then
+  local rankKeyStr, userIdStr = row_identity(row)
+  if is_non_empty_string(row.name) and row.name ~= rankKeyStr and row.name ~= userIdStr then
     return row.name
   end
-  local rankKeyStr = safe_id_string(row.rank_key)
-  local userIdStr = safe_id_string(row.userId)
   if rankKeyStr ~= nil then
     local roomName = roomNameById[rankKeyStr]
     if is_non_empty_string(roomName) then
@@ -274,9 +287,8 @@ local function render_board(self)
       set_dirty(rCache, "visible", true, rNode.root, "Visible")
 
       local rankNum = resolve_rank(row.rank, i)
-      local rankKeyStr = safe_id_string(row.rank_key)
-      local userIdStr = safe_id_string(row.userId)
-      local uidStr = userIdStr or rankKeyStr or ""
+      local rankKeyStr, userIdStr, uidStr = row_identity(row)
+      uidStr = uidStr or ""
       local isSelf = (localUidStr ~= nil)
         and ((userIdStr ~= nil and userIdStr == localUidStr)
           or (rankKeyStr ~= nil and rankKeyStr == localUidStr))
@@ -364,8 +376,9 @@ local function render_board(self)
   end
 end
 
-local function compute_leaderboard_metrics(layout)
+local function compute_leaderboard_metrics(layout, scope)
   local scale = layout.scale or 1.0
+  local isRoomScope = (scope == nil or scope == "room")
   local lb = layout.leaderboard
   local w = lb.modalW
   local h = lb.modalH
@@ -398,25 +411,25 @@ local function compute_leaderboard_metrics(layout)
   local globalRight = scopeEdgePad + 2 * scopeBtnW + scopeBtnGap
   local singleHintW = math.max(1, innerW - globalRight - scopeEdgePad - scopeBtnGap)
   local hintNeedW = EuiPrimitives.estimate_text_width(SCOPE_HINT_GLOBAL, fsMicro)
-  local stackedHint = singleHintW < hintNeedW
+  local stackedHint = (not isRoomScope) and (singleHintW < hintNeedW)
 
   local stackedHintH = 0
   local stackedBtnH = 0
   local stackedRowGap = 0
   local stackedContentH = 0
   if stackedHint then
-    stackedHintH = math.max(12, math.ceil(fsMicro * 1.35))
-    stackedRowGap = math.max(2, math.floor(4 * scale))
-    local btnRowH = math.max(22, math.floor(42 * scale))
-    stackedBtnH = math.max(16, btnRowH - math.floor(8 * scale))
+    stackedHintH = math.max(MIN_STACKED_HINT_HEIGHT, math.ceil(fsMicro * HINT_LINE_HEIGHT_RATIO))
+    stackedRowGap = math.max(2, math.floor(STACKED_ROW_GAP_MAX * scale))
+    local btnRowH = math.max(STACKED_BTN_MAX_HEIGHT, math.floor(STACKED_BTN_ROW_HEIGHT * scale))
+    stackedBtnH = math.max(MIN_STACKED_BTN_HEIGHT, btnRowH - math.floor(STACKED_BTN_HEIGHT_INSET_PER_SCALE * scale))
     stackedContentH = stackedBtnH + stackedRowGap + stackedHintH
-    local stackedPadV = math.max(2, math.floor(3 * scale))
+    local stackedPadV = math.max(2, math.floor(STACKED_BAR_PADDING_V_RATIO * scale))
     scopeBarH = math.max(scopeBarH, stackedContentH + 2 * stackedPadV)
   end
 
   local minListH = math.min(math.max(48, math.floor(80 * scale)), availBodyH * 0.45)
   local chromeNeed = tabBarH + secGap + scopeBarH + listGap
-  local minScopeBarH = stackedHint and scopeBarH or 18
+  local minScopeBarH = stackedHint and scopeBarH or SCOPE_BAR_MIN_HEIGHT
   if chromeNeed + minListH > availBodyH then
     local k = math.max(0.1, (availBodyH - minListH) / math.max(1, chromeNeed))
     tabBarH = math.max(18, math.floor(tabBarH * k))
@@ -449,11 +462,11 @@ local function compute_leaderboard_metrics(layout)
     local contentBottom = (scopeBarH - stackedContentH) * 0.5
     scopeHintCenterY = contentBottom + scopeHintH * 0.5
     scopeBtnCenterY = contentBottom + scopeHintH + stackedRowGap + scopeBtnH * 0.5
-    while fsHint > 10 and EuiPrimitives.estimate_text_width(SCOPE_HINT_GLOBAL, fsHint) > hintW do
+    while fsHint > MIN_HINT_FONT_SIZE and EuiPrimitives.estimate_text_width(SCOPE_HINT_GLOBAL, fsHint) > hintW do
       fsHint = fsHint - 1
     end
   else
-    scopeBtnH = math.max(14, math.min(scopeBarH - 2, math.max(32, scopeBarH - math.floor(10 * scale))))
+    scopeBtnH = math.max(MIN_SCOPE_BTN_HEIGHT, math.min(scopeBarH - 2, math.max(32, scopeBarH - math.floor(10 * scale))))
     hintW = singleHintW
     hintX = globalRight + scopeBtnGap + hintW * 0.5
     scopeHintH = math.max(12, scopeBarH - 6)
@@ -554,7 +567,7 @@ local function apply_layout_to_nodes(self, layout)
   local nodes = self.nodes
   local api = self._api
   local layoutCache = self._layoutCache
-  local m = compute_leaderboard_metrics(layout)
+  local m = compute_leaderboard_metrics(layout, self._activeScope or "room")
 
   if self._shell and self._shell.relayout then
     self._shell.relayout(layout, {
@@ -643,9 +656,10 @@ local function build_view(self, ctx)
   if not (type(layout) == "table" and layout.leaderboard and layout.sw and layout.sh) then
     layout = UiLayout.Compute(sw, sh)
   end
+  self._layout = nil
+  local m = compute_leaderboard_metrics(layout, self._activeScope or "room")
   sw = layout.sw
   sh = layout.sh
-  local m = compute_leaderboard_metrics(layout)
   local scale = m.scale
   local w = m.w
   local h = m.h
@@ -773,6 +787,9 @@ local function build_view(self, ctx)
     fontSize   = m.fsMicro,
     onClick    = function()
       self._activeScope = "room"
+      if self._layout then
+        self:ApplyLayout(self._layout)
+      end
       render_board(self)
     end,
   }, api)
@@ -793,6 +810,9 @@ local function build_view(self, ctx)
     fontSize   = m.fsMicro,
     onClick    = function()
       self._activeScope = "global"
+      if self._layout then
+        self:ApplyLayout(self._layout)
+      end
       render_board(self)
     end,
   }, api)
