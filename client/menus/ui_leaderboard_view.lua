@@ -19,6 +19,10 @@ local VALID_TABS = {
   respawn = true,
 }
 
+local SCOPE_HINT_ROOM = "本局战绩排行"
+local SCOPE_HINT_GLOBAL = "全服历史排行 · 约 10 分钟同步"
+local MAX_SAFE_INT = 9007199254740992
+
 local RANK_SILVER_COLOR = { r = 192, g = 204, b = 218, a = 255, _euiKind = "Color" }
 local RANK_BRONZE_COLOR = { r = 205, g = 138, b = 72,  a = 255, _euiKind = "Color" }
 local ROW_ODD_BG_COLOR = { r = 246, g = 250, b = 255, a = 255, _euiKind = "Color" }
@@ -40,18 +44,62 @@ local set_rect = EuiPrimitives.set_rect
 local relayout_label = EuiPrimitives.relayout_label
 local relayout_color_btn = EuiPrimitives.relayout_color_btn
 
+local function is_non_empty_string(value)
+  return type(value) == "string" and value ~= ""
+end
+
+local function safe_id_string(value)
+  local valueType = type(value)
+  if valueType == "string" then
+    return value ~= "" and value or nil
+  end
+  if valueType == "number" and EuiPrimitives.is_finite_number(value) then
+    return tostring(value)
+  end
+  return nil
+end
+
+local function safe_score_int(value)
+  local score = to_int(value)
+  if not EuiPrimitives.is_finite_number(score) then
+    return 0
+  end
+  if score > MAX_SAFE_INT then
+    return MAX_SAFE_INT
+  end
+  if score < -MAX_SAFE_INT then
+    return -MAX_SAFE_INT
+  end
+  return score
+end
+
+local function resolve_rank(value, fallback)
+  local rank = to_int(value)
+  if rank < 1 then
+    return fallback
+  end
+  return rank
+end
+
 local function collect_room_names(boardState)
   local map = {}
   if not boardState then
     return map
+  end
+  local function add_name(key, name)
+    local keyStr = safe_id_string(key)
+    if keyStr ~= nil and is_non_empty_string(name) then
+      map[keyStr] = name
+    end
   end
   local function add_rows(rows)
     if type(rows) ~= "table" then
       return
     end
     for _, r in ipairs(rows) do
-      if r and r.userId ~= nil and r.name and r.name ~= "" then
-        map[tostring(r.userId)] = r.name
+      if type(r) == "table" then
+        add_name(r.userId, r.name)
+        add_name(r.rank_key, r.name)
       end
     end
   end
@@ -65,10 +113,38 @@ local function collect_room_names(boardState)
       add_rows(boards.respawn.room)
     end
   end
-  if boardState.leader and boardState.leader.userId ~= nil and boardState.leader.name and boardState.leader.name ~= "" then
-    map[tostring(boardState.leader.userId)] = boardState.leader.name
+  if type(boardState.leader) == "table" then
+    add_name(boardState.leader.userId, boardState.leader.name)
+    add_name(boardState.leader.rank_key, boardState.leader.name)
   end
   return map
+end
+
+local function resolve_display_name(row, roomNameById)
+  if is_non_empty_string(row.name) then
+    return row.name
+  end
+  local rankKeyStr = safe_id_string(row.rank_key)
+  local userIdStr = safe_id_string(row.userId)
+  if rankKeyStr ~= nil then
+    local roomName = roomNameById[rankKeyStr]
+    if is_non_empty_string(roomName) then
+      return roomName
+    end
+  end
+  if userIdStr ~= nil then
+    local roomName = roomNameById[userIdStr]
+    if is_non_empty_string(roomName) then
+      return roomName
+    end
+  end
+  if rankKeyStr ~= nil then
+    return rankKeyStr
+  end
+  if userIdStr ~= nil then
+    return userIdStr
+  end
+  return "未知玩家"
 end
 
 local function resolve_board_rows(boardState, tabKey, scopeKey)
@@ -162,24 +238,28 @@ local function render_board(self)
     end
   end
 
-  local scopeHintTxt = isRoom
-    and "本局战绩排行"
-    or "全服历史排行"
+  local scopeHintTxt = isRoom and SCOPE_HINT_ROOM or SCOPE_HINT_GLOBAL
   set_dirty(cache, "scopeHint", scopeHintTxt, nodes.scopeHintLabel, "Text")
 
   local rows = resolve_board_rows(boardState, tab, scope)
-  local hasRows = (#rows > 0)
+  local rowCount = #rows
+  local rowLimit = math.min(rowCount, MAX_ROWS)
+  local hasRows = false
+  for i = 1, rowLimit do
+    if type(rows[i]) == "table" then
+      hasRows = true
+      break
+    end
+  end
   set_dirty(cache, "listVisible", hasRows, nodes.listView, "Visible")
   set_dirty(cache, "emptyHintVisible", not hasRows, nodes.emptyHintLabel, "Visible")
 
   local roomNameById = collect_room_names(boardState)
-  local localUidStr = (localUserId ~= nil) and tostring(localUserId) or nil
+  local localUidStr = safe_id_string(localUserId)
   local leaderUidStr = nil
   if isRoom and type(boardState) == "table" then
     local luid = boardState.leaderUserId or (boardState.leader and boardState.leader.userId)
-    if luid ~= nil then
-      leaderUidStr = tostring(luid)
-    end
+    leaderUidStr = safe_id_string(luid)
   end
   local scoreUnit = (tab == "kill") and "击杀" or "复活"
 
@@ -188,27 +268,28 @@ local function render_board(self)
     local rCache = cache.rows[i]
     local row = rows[i]
 
-    if not row then
+    if type(row) ~= "table" then
       set_dirty(rCache, "visible", false, rNode.root, "Visible")
     else
       set_dirty(rCache, "visible", true, rNode.root, "Visible")
 
-      local rankNum = to_int(row.rank or i)
-      local uidStr = tostring(row.userId or "")
-      local isSelf = (localUidStr ~= nil) and (uidStr == localUidStr)
-      local displayName = (row.name and row.name ~= "") and row.name or roomNameById[uidStr] or uidStr
-      if displayName == "" then
-        displayName = "未知玩家"
-      end
+      local rankNum = resolve_rank(row.rank, i)
+      local rankKeyStr = safe_id_string(row.rank_key)
+      local userIdStr = safe_id_string(row.userId)
+      local uidStr = userIdStr or rankKeyStr or ""
+      local isSelf = (localUidStr ~= nil)
+        and ((userIdStr ~= nil and userIdStr == localUidStr)
+          or (rankKeyStr ~= nil and rankKeyStr == localUidStr))
+      local displayName = resolve_display_name(row, roomNameById)
       local nameText = isSelf and (displayName .. " (你)") or displayName
-      local scoreText = string.format("%d %s", to_int(row.score), scoreUnit)
+      local scoreText = string.format("%d %s", safe_score_int(row.score), scoreUnit)
 
       local isLeaderRow = false
       if isRoom then
         if row.isLeader ~= nil then
           isLeaderRow = (row.isLeader == true)
         elseif leaderUidStr ~= nil then
-          isLeaderRow = (uidStr == leaderUidStr)
+          isLeaderRow = (uidStr == leaderUidStr) or (rankKeyStr ~= nil and rankKeyStr == leaderUidStr)
         end
       end
       local tagText = ""
@@ -304,17 +385,42 @@ local function compute_leaderboard_metrics(layout)
   local headerGap = math.max(4, math.floor(6 * scale))
   local tabStripTopY = math.min(closeBottomY, titleY - titleH * 0.5) - headerGap
 
+  local fsMicro = scaled_font(STYLE.FONT_MICRO, scale, 11)
   local availBodyH = math.max(12, tabStripTopY - pad)
   local tabBarH = lb.tabBarH
   local scopeBarH = math.floor(52 * scale)
   local secGap = math.floor(6 * scale)
   local listGap = math.floor(8 * scale)
+
+  local scopeEdgePad = math.min(12 * scale, innerW * 0.04)
+  local scopeBtnGap = math.min(8 * scale, innerW * 0.025)
+  local scopeBtnW = math.max(1, math.min(math.floor(196 * scale), math.floor((innerW - 2 * scopeEdgePad - scopeBtnGap) * 0.42)))
+  local globalRight = scopeEdgePad + 2 * scopeBtnW + scopeBtnGap
+  local singleHintW = math.max(1, innerW - globalRight - scopeEdgePad - scopeBtnGap)
+  local hintNeedW = EuiPrimitives.estimate_text_width(SCOPE_HINT_GLOBAL, fsMicro)
+  local stackedHint = singleHintW < hintNeedW
+
+  local stackedHintH = 0
+  local stackedBtnH = 0
+  local stackedRowGap = 0
+  local stackedContentH = 0
+  if stackedHint then
+    stackedHintH = math.max(12, math.ceil(fsMicro * 1.35))
+    stackedRowGap = math.max(2, math.floor(4 * scale))
+    local btnRowH = math.max(22, math.floor(42 * scale))
+    stackedBtnH = math.max(16, btnRowH - math.floor(8 * scale))
+    stackedContentH = stackedBtnH + stackedRowGap + stackedHintH
+    local stackedPadV = math.max(2, math.floor(3 * scale))
+    scopeBarH = math.max(scopeBarH, stackedContentH + 2 * stackedPadV)
+  end
+
   local minListH = math.min(math.max(48, math.floor(80 * scale)), availBodyH * 0.45)
   local chromeNeed = tabBarH + secGap + scopeBarH + listGap
+  local minScopeBarH = stackedHint and scopeBarH or 18
   if chromeNeed + minListH > availBodyH then
     local k = math.max(0.1, (availBodyH - minListH) / math.max(1, chromeNeed))
     tabBarH = math.max(18, math.floor(tabBarH * k))
-    scopeBarH = math.max(18, math.floor(scopeBarH * k))
+    scopeBarH = math.max(minScopeBarH, math.floor(scopeBarH * k))
     secGap = math.max(2, math.floor(secGap * k))
     listGap = math.max(2, math.floor(listGap * k))
   end
@@ -326,15 +432,34 @@ local function compute_leaderboard_metrics(layout)
 
   local scopeTopY = tabStripTopY - tabBarH - secGap
   local scopeCenterY = scopeTopY - scopeBarH * 0.5
-  local scopeEdgePad = math.min(12 * scale, innerW * 0.04)
-  local scopeBtnGap = math.min(8 * scale, innerW * 0.025)
-  local scopeBtnW = math.max(1, math.min(math.floor(196 * scale), math.floor((innerW - 2 * scopeEdgePad - scopeBtnGap) * 0.42)))
-  local scopeBtnH = math.max(14, math.min(scopeBarH - 2, math.max(32, scopeBarH - math.floor(10 * scale))))
   local roomBtnX = scopeEdgePad + scopeBtnW * 0.5
   local globalBtnX = scopeEdgePad + scopeBtnW + scopeBtnGap + scopeBtnW * 0.5
-  local globalRight = scopeEdgePad + 2 * scopeBtnW + scopeBtnGap
-  local hintW = math.max(1, innerW - globalRight - scopeEdgePad - scopeBtnGap)
-  local hintX = globalRight + scopeBtnGap + hintW * 0.5
+  local scopeBtnH
+  local scopeBtnCenterY
+  local hintW
+  local hintX
+  local scopeHintH
+  local scopeHintCenterY
+  local fsHint = fsMicro
+  if stackedHint then
+    scopeBtnH = stackedBtnH
+    scopeHintH = stackedHintH
+    hintW = math.max(1, innerW - 2 * scopeEdgePad)
+    hintX = innerW * 0.5
+    local contentBottom = (scopeBarH - stackedContentH) * 0.5
+    scopeHintCenterY = contentBottom + scopeHintH * 0.5
+    scopeBtnCenterY = contentBottom + scopeHintH + stackedRowGap + scopeBtnH * 0.5
+    while fsHint > 10 and EuiPrimitives.estimate_text_width(SCOPE_HINT_GLOBAL, fsHint) > hintW do
+      fsHint = fsHint - 1
+    end
+  else
+    scopeBtnH = math.max(14, math.min(scopeBarH - 2, math.max(32, scopeBarH - math.floor(10 * scale))))
+    hintW = singleHintW
+    hintX = globalRight + scopeBtnGap + hintW * 0.5
+    scopeHintH = math.max(12, scopeBarH - 6)
+    scopeBtnCenterY = scopeBarH * 0.5
+    scopeHintCenterY = scopeBarH * 0.5
+  end
 
   local listTopY = scopeTopY - scopeBarH - listGap
   local listH = math.max(1, listTopY - pad)
@@ -392,10 +517,13 @@ local function compute_leaderboard_metrics(layout)
     scopeCenterY = scopeCenterY,
     scopeBtnW    = scopeBtnW,
     scopeBtnH    = scopeBtnH,
+    scopeBtnCenterY = scopeBtnCenterY,
     roomBtnX     = roomBtnX,
     globalBtnX   = globalBtnX,
     hintW        = hintW,
     hintX        = hintX,
+    scopeHintH   = scopeHintH,
+    scopeHintCenterY = scopeHintCenterY,
     listH        = listH,
     listCenterY  = listCenterY,
     itemsMargin  = math.max(2, math.floor(4 * scale)),
@@ -417,7 +545,8 @@ local function compute_leaderboard_metrics(layout)
     fsSub        = scaled_font(STYLE.FONT_SUBTITLE, scale, 15),
     fsBody       = scaled_font(STYLE.FONT_BODY, scale, 13),
     fsBadge      = scaled_font(STYLE.FONT_BADGE, scale, 12),
-    fsMicro      = scaled_font(STYLE.FONT_MICRO, scale, 11),
+    fsMicro      = fsMicro,
+    fsHint       = fsHint,
   }
 end
 
@@ -465,10 +594,10 @@ local function apply_layout_to_nodes(self, layout)
   end
 
   set_rect(layoutCache, "scopeBar", nodes.scopeBar, m.w * 0.5, m.scopeCenterY, m.innerW, m.scopeBarH, api)
-  relayout_color_btn(layoutCache, "scopeRoomBtn", nodes.scopeRoomBtn, m.roomBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
-  relayout_color_btn(layoutCache, "scopeGlobalBtn", nodes.scopeGlobalBtn, m.globalBtnX, m.scopeBarH * 0.5, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
+  relayout_color_btn(layoutCache, "scopeRoomBtn", nodes.scopeRoomBtn, m.roomBtnX, m.scopeBtnCenterY, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
+  relayout_color_btn(layoutCache, "scopeGlobalBtn", nodes.scopeGlobalBtn, m.globalBtnX, m.scopeBtnCenterY, m.scopeBtnW, m.scopeBtnH, m.fsMicro, api)
 
-  relayout_label(layoutCache, "scopeHintLabel", nodes.scopeHintLabel, m.hintX, m.scopeBarH * 0.5, m.hintW, math.max(12, m.scopeBarH - 6), m.fsMicro, api)
+  relayout_label(layoutCache, "scopeHintLabel", nodes.scopeHintLabel, m.hintX, m.scopeHintCenterY, m.hintW, m.scopeHintH, m.fsHint, api)
 
   set_rect(layoutCache, "listBg", nodes.listBg, m.w * 0.5, m.listCenterY, m.innerW, m.listH, api)
 
@@ -634,7 +763,7 @@ local function build_view(self, ctx)
     parent     = scopeBar,
     name       = "btn_scope_room",
     x          = m.roomBtnX,
-    y          = m.scopeBarH * 0.5,
+    y          = m.scopeBtnCenterY,
     w          = m.scopeBtnW,
     h          = m.scopeBtnH,
     color      = STYLE.BTN_CTA_GOLD_COLOR,
@@ -654,7 +783,7 @@ local function build_view(self, ctx)
     parent     = scopeBar,
     name       = "btn_scope_global",
     x          = m.globalBtnX,
-    y          = m.scopeBarH * 0.5,
+    y          = m.scopeBtnCenterY,
     w          = m.scopeBtnW,
     h          = m.scopeBtnH,
     color      = STYLE.TAB_BG_DEEP_COLOR,
@@ -673,12 +802,12 @@ local function build_view(self, ctx)
   self.nodes.scopeHintLabel = UiStyle.CreateLabel(world, {
     parent       = scopeBar,
     name         = "label_scopeHint",
-    text         = "本局战绩排行",
+    text         = SCOPE_HINT_ROOM,
     x            = m.hintX,
-    y            = m.scopeBarH * 0.5,
+    y            = m.scopeHintCenterY,
     w            = m.hintW,
-    h            = math.max(12, m.scopeBarH - 6),
-    fontSize     = m.fsMicro,
+    h            = m.scopeHintH,
+    fontSize     = m.fsHint,
     textColor    = STYLE.TXT_MUTED_COLOR,
     hAlign       = hRight,
     touchEnabled = false,

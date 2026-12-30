@@ -411,7 +411,7 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
     fx.byName.btn_scope_global.OnClicked:Fire("p1")
 
     assert.is_true(rt.views.leaderboard:IsOpen())
-    assert.are.equal("全服历史排行", fx.byName.label_scopeHint.Text)
+    assert.are.equal("全服历史排行 · 约 10 分钟同步", fx.byName.label_scopeHint.Text)
     assert.are.equal("全服复活王", fx.byName.label_rowName_1.Text)
     assert.are.equal("520 复活", fx.byName.label_rowScore_1.Text)
 
@@ -440,7 +440,7 @@ describe("blade100 runtime relayout pipeline & leaderboard multi-aspect adaptati
 
     assert.is_true(rt.views.leaderboard:IsOpen())
     assert.is_true(fx.byName.mask_leaderboards.Visible)
-    assert.are.equal("全服历史排行", fx.byName.label_scopeHint.Text)
+    assert.are.equal("全服历史排行 · 约 10 分钟同步", fx.byName.label_scopeHint.Text)
     assert.are.equal("全服复活王", fx.byName.label_rowName_1.Text)
     assert.are.equal("520 复活", fx.byName.label_rowScore_1.Text)
     assert.is_true(fx.byName.bar_tabAccent_respawn.Visible)
