@@ -978,7 +978,7 @@ describe("blade100 AI ice target scaling (R-063)", function()
 end)
 
 describe("blade100 AI leader participation & global board zero-pollution (R-064)", function()
-  it("Bot 击杀进入房间人屠榜并可成为 Leader 榜首，但绝不写入全服 dirtyKills/dirtyRespawns；默认真人杀 Bot 也不污染全服榜", function()
+  it("Bot 击杀进入房间人屠榜并可成为 Leader 榜首，但绝不读写全服自定义数据；真人杀 Bot 也不污染全服人屠榜", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6005 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 4 })
 
@@ -1010,13 +1010,10 @@ describe("blade100 AI leader participation & global board zero-pollution (R-064)
     rt:on_player_leave("real_1")
     rt:on_close()
 
-    for _, batch in ipairs(host:get_board_writes()) do
-      for _, entry in ipairs(batch) do
-        assert.is_false(Config.is_bot_user_id(entry.userId))
-        if entry.userId == "real_1" and entry.board == "kill" then
-          error("默认 BOT_KILLS_COUNT_GLOBAL = false 时，真人击杀 Bot 不应写入全服击杀榜")
-        end
-      end
+    assert.are.equal(0, #host:get_board_writes())
+    assert.are.equal(0, #host:get_archive_writes())
+    for _, read in ipairs(host:get_archive_reads()) do
+      assert.is_false(Config.is_bot_user_id(read.userId))
     end
   end)
 end)

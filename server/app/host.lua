@@ -1382,26 +1382,38 @@ local function create_host_internal(rawEnv)
     }
   end
 
-  local function is_player_object_valid(player)
+  local function resolve_archive_player_ref(player)
     if player == nil then
-      return false
+      return nil
     end
     local userId = extract_player_user_id(player)
     if userId == nil then
-      return false
+      return nil
     end
+    local tracked = trackedPlayers[userId]
+    local current = nil
     if Players and type(Players.GetPlayerByUserId) == "function" then
-      local ok, current = pcall(function()
+      local ok, resolved = pcall(function()
         return Players:GetPlayerByUserId(userId)
       end)
-      if not ok or current == nil then
-        return false
-      end
-      if current ~= player and trackedPlayers[userId] ~= player then
-        return false
+      if ok then
+        current = resolved
       end
     end
-    return true
+    local is_runtime_descriptor = type(player) == "table" and player.UserId == nil and player.userId ~= nil
+    if is_runtime_descriptor then
+      return tracked or current
+    end
+    if current ~= nil and (current == player or tracked == player) then
+      return current
+    end
+    if tracked ~= nil and tracked == player then
+      return tracked
+    end
+    if Players == nil or type(Players.GetPlayerByUserId) ~= "function" then
+      return player
+    end
+    return nil
   end
 
   function storage.resolve_archive_id(name)
@@ -1496,7 +1508,8 @@ local function create_host_internal(rawEnv)
   end
 
   function storage.load_player_archives(player)
-    if not is_player_object_valid(player) then
+    local playerRef = resolve_archive_player_ref(player)
+    if playerRef == nil then
       return false, nil, "invalid_player"
     end
     local ids, idsErr = resolve_global_archive_ids()
@@ -1511,7 +1524,7 @@ local function create_host_internal(rawEnv)
     end
     local function read_archive(id)
       local ok, value = pcall(function()
-        return archiveService:GetCustomArchive(player, id)
+        return archiveService:GetCustomArchive(playerRef, id)
       end)
       if not ok then
         return nil, tostring(value)
@@ -1537,7 +1550,8 @@ local function create_host_internal(rawEnv)
   end
 
   function storage.save_player_archives(player, values)
-    if not is_player_object_valid(player) then
+    local playerRef = resolve_archive_player_ref(player)
+    if playerRef == nil then
       return false, "invalid_player"
     end
     if type(values) ~= "table" or type(values.kill) ~= "number" or type(values.respawn) ~= "number" then
@@ -1556,7 +1570,7 @@ local function create_host_internal(rawEnv)
       return false, reason
     end
     local okKill, killErr = pcall(function()
-      archiveService:SetCustomArchive(player, ids.kill, killValue)
+      archiveService:SetCustomArchive(playerRef, ids.kill, killValue)
     end)
     if not okKill then
       local reason = tostring(killErr)
@@ -1564,7 +1578,7 @@ local function create_host_internal(rawEnv)
       return false, reason
     end
     local okRespawn, respawnErr = pcall(function()
-      archiveService:SetCustomArchive(player, ids.respawn, respawnValue)
+      archiveService:SetCustomArchive(playerRef, ids.respawn, respawnValue)
     end)
     if not okRespawn then
       local reason = tostring(respawnErr)
