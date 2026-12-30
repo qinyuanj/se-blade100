@@ -7,6 +7,31 @@ local spoke = require("common.packages.spoke.api")
 
 local Host = {}
 
+local BOARD_KEY_PREFIX = "enc_"
+local BOARD_KEY_LIMIT = 50
+
+local function encode_board_user_id(userId)
+  local key = tostring(userId)
+  if key:match("^[A-Za-z0-9_]+$") and key:sub(1, #BOARD_KEY_PREFIX) ~= BOARD_KEY_PREFIX then
+    return key
+  end
+  return BOARD_KEY_PREFIX .. key:gsub("[^A-Za-z0-9]", function(char)
+    return string.format("_%02x", char:byte())
+  end)
+end
+
+local function decode_board_user_id(key)
+  if key:sub(1, #BOARD_KEY_PREFIX) == BOARD_KEY_PREFIX then
+    local userId = key:sub(#BOARD_KEY_PREFIX + 1):gsub("_([0-9a-f][0-9a-f])", function(pair)
+      return string.char(tonumber(pair, 16))
+    end)
+    if encode_board_user_id(userId) == key then
+      return userId
+    end
+  end
+  return key
+end
+
 local function player_session_key(userId)
   return type(userId) .. ":" .. tostring(userId)
 end
@@ -150,6 +175,21 @@ local function run_on_yieldable_thread(gameRef, fn)
     return
   end
   fn()
+end
+
+local function get_board_tasks(gameRef)
+  local ok, taskService = pcall(gameRef.GetService, gameRef, "Task")
+  if not ok then
+    return nil
+  end
+  local spawn = read_field_safe(taskService, "Spawn")
+  local wait = read_field_safe(taskService, "Wait")
+  if type(spawn) == "function" and type(wait) == "function" then
+    return {
+      spawn = function(fn) spawn(taskService, fn) end,
+      wait = function() wait(taskService, 0) end,
+    }
+  end
 end
 
 local function new_remote_event_safe(e, name)
@@ -1281,7 +1321,7 @@ local function create_host_internal(rawEnv)
         orderedStores[storeName] = ds:GetOrderedDataStore(storeName)
       end
     end
-    return orderedStores[storeName]
+    return assert(orderedStores[storeName], "排行榜存储不可用：" .. storeName)
   end
 
   function storage.save_board_scores(entries)
@@ -1292,25 +1332,21 @@ local function create_host_internal(rawEnv)
     for _, entry in ipairs(entries) do
       local delta = math.floor(entry.delta or 0)
       if delta > 0 then
-        local store = get_ordered_store(entry.board)
-        if store then
-          local key = tostring(entry.userId)
-          local ok, err = pcall(function()
-            if store.IncrementAsync then
-              return store:IncrementAsync(key, delta)
-            elseif store.SetAsync then
-              return store:SetAsync(key, math.floor(entry.total or delta))
-            end
-          end)
-          if not ok then
-            failed[#failed + 1] = {
-              key = entry.key,
-              userId = entry.userId,
-              board = entry.board,
-              delta = delta,
-              err = err,
-            }
-          end
+        local ok, err = pcall(function()
+          local key = encode_board_user_id(entry.userId)
+          assert(#key <= BOARD_KEY_LIMIT, "排行榜玩家键超过存储长度上限")
+          local store = get_ordered_store(entry.board)
+          local score = store:IncrementAsync(key, delta)
+          assert(tonumber(score), "排行榜增量写入未返回分数")
+        end)
+        if not ok then
+          failed[#failed + 1] = {
+            key = entry.key,
+            userId = entry.userId,
+            board = entry.board,
+            delta = delta,
+            err = err,
+          }
         end
       end
     end
@@ -1322,27 +1358,20 @@ local function create_host_internal(rawEnv)
 
   function storage.load_board_top(boardKind, limit)
     local store = get_ordered_store(boardKind)
-    if not store or not store.GetSortedAsync then
-      return {}
-    end
     local topN = limit or Config.LEADERBOARD_TOP_LIMIT
-    local ok, pages = pcall(function()
-      return store:GetSortedAsync(false, topN)
-    end)
-    if not ok or not pages or not pages.GetCurrentPage then
-      return {}
+    local options
+    if e.DataStoreGetOptions then
+      options = e.DataStoreGetOptions.New()
+      options.UseCache = false
     end
-    local okPage, rows = pcall(function()
-      return pages:GetCurrentPage()
-    end)
-    if not okPage or type(rows) ~= "table" then
-      return {}
-    end
+    local pages = store:GetSortedAsync(false, topN, nil, nil, options)
+    local rows = pages:GetCurrentPage()
+    assert(type(rows) == "table", "排行榜读取未返回数据页")
     local out = {}
     for i, item in ipairs(rows) do
       out[i] = {
         rank = i,
-        userId = item.Key,
+        userId = decode_board_user_id(item.Key),
         score = item.Value or 0,
       }
     end
@@ -1395,6 +1424,7 @@ function Host.start(rawEnv, opts)
   local aiEnabled = (opts == nil or opts.aiEnabled ~= false)
   local runtime = Runtime.new(host, {
     aiEnabled = aiEnabled,
+    boardTasks = get_board_tasks(e.game),
     targetPopulation = opts and opts.targetPopulation,
     maxBots = opts and opts.maxBots,
     aiSeed = opts and opts.aiSeed,

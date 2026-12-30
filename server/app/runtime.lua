@@ -42,7 +42,7 @@ function Runtime.new(host, opts)
   self._nextDeathOrder = 0
   self.arena = CombatArena.new()
   self.economy = Economy.new()
-  self.leaderboardStore = LeaderboardStore.new(self._storage, self._clock)
+  self.leaderboardStore = LeaderboardStore.new(self._storage, self._clock, opts.boardTasks)
   self._lastLeaderBroadcast = nil
   self.boardBroadcastTicks = 0
   self.tick = 0

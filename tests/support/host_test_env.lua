@@ -265,6 +265,9 @@ function HostTestEnv.create(opts)
         end
         return co
       end,
+      Wait = function()
+        coroutine.yield()
+      end,
     },
   }
 
@@ -290,10 +293,17 @@ function HostTestEnv.create(opts)
         orderedStores[name] = {
           data = data,
           IncrementAsync = function(_, key, delta)
+            assert(#key <= 50 and key:match("^[A-Za-z0-9_]+$"), "KeyCharsInvalid")
+            if opts.onOrderedOperation then
+              opts.onOrderedOperation("write", name)
+            end
             data[key] = (data[key] or 0) + delta
             return data[key]
           end,
           GetSortedAsync = function(_, ascending, pageSize)
+            if opts.onOrderedOperation then
+              opts.onOrderedOperation("read", name)
+            end
             local list = {}
             for k, v in pairs(data) do
               list[#list + 1] = { Key = k, Value = v }

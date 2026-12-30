@@ -49,7 +49,7 @@ local function is_better_respawn_player(a, b)
   return tostring(a.userId) < tostring(b.userId)
 end
 
-function LeaderboardStore.new(storage, clock)
+function LeaderboardStore.new(storage, clock, boardTasks)
   local self = setmetatable({}, LeaderboardStore)
   self.storage = storage
   self.clock = clock
@@ -60,7 +60,8 @@ function LeaderboardStore.new(storage, clock)
   self.pendingQueue = {}
   self.backoffUntil = 0.0
   self.flushTicks = 0
-  self:refresh_global_boards(storage)
+  self.boardTasks = boardTasks
+  self:_schedule_work("initial", 0, storage)
   return self
 end
 
@@ -468,20 +469,82 @@ function LeaderboardStore:_flush_queue(reason, now, force, storage)
   }
 end
 
+function LeaderboardStore:_run_work(work)
+  local result
+  if work.reason ~= "initial" then
+    result = self:_flush_queue(work.reason, work.now, false, work.storage)
+  end
+  if work.refresh and not self.closing then
+    self:refresh_global_boards(work.storage)
+  end
+  return result
+end
+
+function LeaderboardStore:_schedule_work(reason, now, storage)
+  if self.closing then
+    return
+  end
+  local work = {
+    reason = reason,
+    now = now,
+    storage = storage,
+    refresh = reason == "initial" or reason == "periodic",
+  }
+  if not self.boardTasks then
+    return self:_run_work(work)
+  end
+  local pending = self.pendingWork
+  if pending then
+    if pending.reason == "periodic" then
+      work.reason = "periodic"
+    end
+    work.refresh = work.refresh or pending.refresh
+  end
+  self.pendingWork = work
+  if self.workRunning then
+    return
+  end
+  self.workRunning = true
+  self.boardTasks.spawn(function()
+    local ok, err = pcall(function()
+      while self.pendingWork and not self.closing do
+        local nextWork = self.pendingWork
+        self.pendingWork = nil
+        self:_run_work(nextWork)
+      end
+    end)
+    self.workRunning = false
+    if not ok then
+      error(err)
+    end
+  end)
+end
+
 function LeaderboardStore:flush_player(player, reason, now, storage)
   local hasPlayerDirty = self:harvest_player(player)
   if (not hasPlayerDirty) and (reason ~= "leave" or next(self.pendingQueue) == nil) then
     return { flushed = 0, failed = 0, skipped = true }
   end
-  return self:_flush_queue(reason, now, false, storage)
+  return self:_schedule_work(reason, now, storage)
 end
 
-function LeaderboardStore:flush_dirty_batch(players, reason, now, force, storage)
+function LeaderboardStore:_harvest_players(players)
   if players then
     for _, player in pairs(players) do
       self:harvest_player(player)
     end
   end
+end
+
+function LeaderboardStore:flush_dirty_batch(players, reason, now, force, storage)
+  if reason == "close" and self.boardTasks then
+    self.closing = true
+    self.pendingWork = nil
+    while self.workRunning do
+      self.boardTasks.wait()
+    end
+  end
+  self:_harvest_players(players)
   local targetStorage = storage or self.storage
   local result = self:_flush_queue(reason, now, force == true, targetStorage)
   if reason == "periodic" then
@@ -497,7 +560,8 @@ function LeaderboardStore:step_flush(players, now, storage)
     return false, nil
   end
   self.flushTicks = 0
-  return true, self:flush_dirty_batch(players, "periodic", now, false, storage)
+  self:_harvest_players(players)
+  return true, self:_schedule_work("periodic", now, storage)
 end
 
 function LeaderboardStore:refresh_global_boards(storage)

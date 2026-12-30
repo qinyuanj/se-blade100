@@ -773,7 +773,7 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal(100, totalRespawns)
   end)
 
-  it("Host 接入真实 OrderedDataStore 实现增量写入与全服 Top10 查询及 BindToClose 兜底", function()
+  it("SE Host 通过 OrderedDataStore 端口增量写榜、查 Top10，并在 BindToClose 兜底", function()
     local _, driver = HostTestEnv.create({ enableOrderedDataStore = true })
 
     local started = driver.start_host()
@@ -813,6 +813,100 @@ describe("blade100 global OrderedDataStore throttling, 100-player flush & BindTo
     assert.are.equal(1, #topKills)
     assert.are.equal("se_k", topKills[1].userId)
     assert.are.equal(1, topKills[1].score)
+  end)
+
+  it("SE 全服榜显示真实玩家 ID，并兼容历史合法键", function()
+    local _, driver = HostTestEnv.create({ enableOrderedDataStore = true })
+    local storage = driver.start_host().host.storage
+    local kill = driver.orderedStores[Config.BOARD_STORE_NAMES.KILL]
+    kill.data.player_1 = 2
+
+    assert.is_true(storage.save_board_scores({
+      { board = "kill", userId = "user+/1", delta = 3 },
+      { board = "kill", userId = "user__1", delta = 1 },
+      { board = "kill", userId = "enc_2b", delta = 4 },
+      { board = "kill", userId = "player_1", delta = 3 },
+      { board = "respawn", userId = "0123456789abcdefghijkl+/==", delta = 7 },
+    }))
+
+    local rows = storage.load_board_top("kill", 4)
+    assert.same({
+      { rank = 1, userId = "player_1", score = 5 },
+      { rank = 2, userId = "enc_2b", score = 4 },
+      { rank = 3, userId = "user+/1", score = 3 },
+      { rank = 4, userId = "user__1", score = 1 },
+    }, rows)
+    assert.same({
+      { rank = 1, userId = "0123456789abcdefghijkl+/==", score = 7 },
+    }, storage.load_board_top("respawn", 10))
+  end)
+
+  it("SE 全服榜句柄缺失时报告写入失败，不吞增量", function()
+    local _, driver = HostTestEnv.create()
+    local storage = driver.start_host().host.storage
+    local ok, failed = storage.save_board_scores({
+      { key = "real#kill", board = "kill", userId = "real", delta = 1 },
+    })
+    assert.is_false(ok)
+    assert.are.equal("real#kill", failed[1].key)
+  end)
+
+  it("SE 周期写榜可挂起而不阻塞帧，关服等待在途增量后只刷未提交项", function()
+    local writer
+    local reads = 0
+    local _, driver = HostTestEnv.create({
+      enableOrderedDataStore = true,
+      onOrderedOperation = function(kind)
+        assert.is_true(coroutine.isyieldable())
+        if kind == "read" then
+          reads = reads + 1
+        elseif not writer then
+          writer = coroutine.running()
+          coroutine.yield()
+        end
+      end,
+    })
+    local started = driver.start_host()
+    assert.are.equal(2, reads)
+    local store = started.runtime.leaderboardStore
+    local enginePlayer = driver.add_player("real+/1", "真人")
+    local player = started.runtime.players[enginePlayer.UserId]
+    store:on_respawn(player, 0)
+    store.flushTicks = Config.BOARD_FLUSH_TICKS - 1
+    driver.tick(Config.FIXED_DT)
+    assert.is_not_nil(writer)
+
+    local tick = started.runtime.tick
+    driver.tick(Config.FIXED_DT)
+    assert.are.equal(tick + 1, started.runtime.tick)
+    store:on_respawn(player, 1)
+    driver.remove_player(enginePlayer)
+    assert.are.equal(0, player.dirtyRespawnDelta)
+
+    local closing = coroutine.create(driver.run_close_callbacks)
+    assert(coroutine.resume(closing))
+    assert.are.equal("suspended", coroutine.status(closing))
+    assert(coroutine.resume(writer))
+    assert(coroutine.resume(closing))
+    assert.are.equal("dead", coroutine.status(closing))
+    local reader = coroutine.wrap(function()
+      return started.host.storage.load_board_top("respawn", 10)
+    end)
+    assert.same({ { rank = 1, userId = player.userId, score = 2 } }, reader())
+  end)
+
+  it("SE 拉榜失败保留最后一次成功快照", function()
+    local _, driver = HostTestEnv.create({ enableOrderedDataStore = true })
+    local started = driver.start_host()
+    local kill = driver.orderedStores[Config.BOARD_STORE_NAMES.KILL]
+    kill.data.real = 5
+    local store = started.runtime.leaderboardStore
+    store:refresh_global_boards()
+    kill.GetSortedAsync = function()
+      error("存储暂不可用")
+    end
+    store:refresh_global_boards()
+    assert.same({ { rank = 1, userId = "real", score = 5 } }, store.globalKillBoard)
   end)
 
   it("初始化拉取初始全服 Top10，且 60s 周期即使无脏增量 (skipped) 仍调用 refresh_global_boards 刷新全服 Top10", function()
