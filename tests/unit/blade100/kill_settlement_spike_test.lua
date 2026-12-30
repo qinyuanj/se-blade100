@@ -238,6 +238,7 @@ describe("blade100 击杀结算性能尖峰治理（掉落分帧物化与阵亡�
     host:set_player_position("victim_b", victimX, 2.0, victimZ)
 
     local beforeWrites = #host:get_board_writes()
+    local beforeArchiveWrites = #host:get_archive_writes()
     local beforeUi = #host:get_ui_messages()
     local Probe = require("server.app.settlement_probe")
     Probe.arm(os.clock)
@@ -251,6 +252,7 @@ describe("blade100 击杀结算性能尖峰治理（掉落分帧物化与阵亡�
     assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("victim_b").state)
     assert.are.equal(2, rt:get_player_snapshot("killer").killCount)
     assert.are.equal(0, #host:get_board_writes() - beforeWrites)
+    assert.are.equal(0, #host:get_archive_writes() - beforeArchiveWrites)
     local killerUi = 0
     for i = beforeUi + 1, #host:get_ui_messages() do
       if host:get_ui_messages()[i].target == "killer" then

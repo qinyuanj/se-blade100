@@ -115,6 +115,24 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.is_truthy(tostring(failErr):find("write unavailable", 1, true))
   end)
 
+  it("旧宿主玩家引用不能把绝对值写到同一编号的新会话", function()
+    local _, driver = HostTestEnv.create({
+      archiveIds = {
+        [KILL_ARCHIVE_NAME] = 7701,
+        [RESPAWN_ARCHIVE_NAME] = 7702,
+      },
+    })
+    local storage = driver.start_host().host.storage
+    local previousPlayer = driver.add_player("u1", "旧会话")
+    local currentPlayer = driver.make_player("u1", "新会话")
+    driver.set_online(currentPlayer)
+
+    local ok, err = storage.save_player_archives(previousPlayer, { kill = 1, respawn = 1 })
+    assert.is_false(ok)
+    assert.are.equal("invalid_player", err)
+    assert.are.equal(0, #driver.archiveSetCalls)
+  end)
+
   it("真实宿主在自定义数据未配置或 ArchiveService 不可用时安全降级并记录状态", function()
     local _, missingDriver = HostTestEnv.create({
       archiveIds = {
