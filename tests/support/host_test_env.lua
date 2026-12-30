@@ -1,4 +1,5 @@
 local Host = require("server.app.api").Host
+local Config = require("common.kernel.api").Config
 
 local HostTestEnv = {}
 
@@ -164,6 +165,123 @@ function HostTestEnv.create(opts)
   local remoteEvents = {}
   local promptCalls = {}
   local raycastCalls = 0
+  local archiveIds = opts.archiveIds
+  if archiveIds == nil then
+    archiveIds = {
+      [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 101,
+      [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 102,
+    }
+  end
+  local archiveTable = opts.archiveTable or {}
+  local archiveReadCalls = {}
+  local archiveSetCalls = {}
+  local archiveIdLookups = {}
+  local archiveReadHandler = opts.archiveReadHandler
+  local archiveWriteHandler = opts.archiveWriteHandler
+  local archiveIdHandler = opts.archiveIdHandler
+  local embedRanks = opts.embedRanks or {}
+  local embedRankCalls = {}
+  local embedRankHandler = opts.embedRankHandler
+  local playerNames = opts.playerNames or {}
+  local displayNameCalls = {}
+  local displayNameHandler = opts.displayNameHandler
+
+  local function archive_field_for(key)
+    if key == archiveIds[Config.GLOBAL_ARCHIVE_NAMES.KILL] then
+      return "kill"
+    end
+    if key == archiveIds[Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] then
+      return "respawn"
+    end
+    return nil
+  end
+
+  local function extract_uid(player)
+    if player == nil then
+      return nil
+    end
+    local ok, uid = pcall(function()
+      return player.UserId
+    end)
+    if ok and uid ~= nil then
+      return uid
+    end
+    local okLower, uidLower = pcall(function()
+      return player.userId
+    end)
+    if okLower then
+      return uidLower
+    end
+    return nil
+  end
+
+  local archiveService = {
+    GetCustomArchiveIdByName = function(_, name)
+      archiveIdLookups[#archiveIdLookups + 1] = { name = name }
+      if archiveIdHandler then
+        return archiveIdHandler(name)
+      end
+      return archiveIds[name]
+    end,
+    GetCustomArchive = function(_, player, key)
+      local uid = extract_uid(player)
+      archiveReadCalls[#archiveReadCalls + 1] = { userId = uid, key = key }
+      if archiveReadHandler then
+        return archiveReadHandler(player, key)
+      end
+      local row = uid ~= nil and archiveTable[uid] or nil
+      if not row then
+        return nil
+      end
+      local field = archive_field_for(key)
+      if field then
+        return row[field]
+      end
+      return row[key]
+    end,
+    SetCustomArchive = function(_, player, key, value)
+      local uid = extract_uid(player)
+      archiveSetCalls[#archiveSetCalls + 1] = { userId = uid, key = key, value = value }
+      if archiveWriteHandler then
+        archiveWriteHandler(player, key, value)
+      end
+      if uid == nil then
+        return
+      end
+      local row = archiveTable[uid]
+      if not row then
+        row = {}
+        archiveTable[uid] = row
+      end
+      local field = archive_field_for(key)
+      row[field or key] = value
+    end,
+  }
+
+  local rankService = {
+    GetEmbedRankListAsync = function(_, rankType, key, reverse)
+      embedRankCalls[#embedRankCalls + 1] = {
+        rankType = rankType,
+        key = key,
+        reverse = reverse,
+        yieldable = coroutine.isyieldable(),
+      }
+      if not coroutine.isyieldable() then
+        error("RankService:GetEmbedRankListAsync must be called in coroutine")
+      end
+      if embedRankHandler then
+        return embedRankHandler(rankType, key, reverse)
+      end
+      if key == nil then
+        return {}
+      end
+      local bucket = embedRanks[tostring(key)]
+      if bucket == nil then
+        bucket = embedRanks[key]
+      end
+      return bucket or {}
+    end,
+  }
 
   local world = {
     children = {},
@@ -222,6 +340,23 @@ function HostTestEnv.create(opts)
     GetPlayerByUserId = function(_, uid)
       return playerById[uid]
     end,
+    GetNameFromUserIdAsync = function(_, uid)
+      displayNameCalls[#displayNameCalls + 1] = {
+        userId = uid,
+        yieldable = coroutine.isyieldable(),
+      }
+      if displayNameHandler then
+        return displayNameHandler(uid)
+      end
+      local resolved = playerNames[uid]
+      if resolved == nil then
+        resolved = playerNames[tostring(uid)]
+      end
+      if resolved ~= nil then
+        return resolved
+      end
+      error("display name lookup failed for " .. tostring(uid))
+    end,
   }
 
   local runService = {
@@ -267,6 +402,12 @@ function HostTestEnv.create(opts)
       end,
     },
   }
+  if opts.enableArchiveService ~= false then
+    services.ArchiveService = archiveService
+  end
+  if opts.enableRankService ~= false then
+    services.RankService = rankService
+  end
 
   local permTable = opts.permTable or {}
   local storeSets = {}
@@ -433,6 +574,30 @@ function HostTestEnv.create(opts)
     storeSets = storeSets,
     orderedStores = orderedStores,
     dataStoreNames = dataStoreNames,
+    archiveTable = archiveTable,
+    archiveReadCalls = archiveReadCalls,
+    archiveSetCalls = archiveSetCalls,
+    archiveIdLookups = archiveIdLookups,
+    embedRankCalls = embedRankCalls,
+    displayNameCalls = displayNameCalls,
+    set_archive_read_handler = function(fn)
+      archiveReadHandler = fn
+    end,
+    set_archive_write_handler = function(fn)
+      archiveWriteHandler = fn
+    end,
+    set_archive_id_handler = function(fn)
+      archiveIdHandler = fn
+    end,
+    set_embed_rank_handler = function(fn)
+      embedRankHandler = fn
+    end,
+    set_embed_ranks = function(map)
+      embedRanks = map or {}
+    end,
+    set_display_name_handler = function(fn)
+      displayNameHandler = fn
+    end,
     make_player = make_player,
     now = function()
       return serverTime

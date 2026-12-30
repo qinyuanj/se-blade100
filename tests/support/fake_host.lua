@@ -71,6 +71,103 @@ function FakeHost.new(opts)
   local customSaveBoardScores = opts.save_board_scores
   local boardTops = opts.board_tops or { kill = {}, respawn = {} }
   local boardTopReads = 0
+  local archiveIds = opts.archive_ids
+  if archiveIds == nil then
+    archiveIds = {
+      [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 101,
+      [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 102,
+    }
+  end
+  local archiveServiceAvailable = opts.archive_service_available ~= false
+  local archiveData = {}
+  local archiveWrites = {}
+  local archiveReads = {}
+  local archiveIdResolutions = {}
+  local archiveReadHandler = opts.load_archive_handler or opts.read_archive_handler
+  local archiveWriteHandler = opts.save_archive_handler or opts.write_archive_handler
+  local invalidArchivePlayers = {}
+  local rankServiceAvailable = opts.rank_service_available ~= false
+  local embedRanks = opts.embed_ranks or {}
+  local embedRankCalls = {}
+  local embedRankHandler = opts.embed_rank_handler
+  local onlineDisplayNames = opts.online_display_names or {}
+  local offlineDisplayNames = opts.display_names or {}
+  local displayNameHandler = opts.display_name_handler
+  local displayNameCache = {}
+  local displayNameQueries = {}
+  local storageStatus = {
+    archives = {},
+    services = {},
+  }
+  local archiveIdCache = {}
+
+  local function seed_archive_values(seed)
+    if type(seed) ~= "table" then
+      return
+    end
+    local killId = archiveIds[Config.GLOBAL_ARCHIVE_NAMES.KILL]
+    local respawnId = archiveIds[Config.GLOBAL_ARCHIVE_NAMES.RESPAWN]
+    for userId, row in pairs(seed) do
+      if type(row) == "table" then
+        local rec = archiveData[userId] or {}
+        if row.kill ~= nil and killId ~= nil then
+          rec[killId] = row.kill
+        end
+        if row.respawn ~= nil and respawnId ~= nil then
+          rec[respawnId] = row.respawn
+        end
+        archiveData[userId] = rec
+      end
+    end
+  end
+  seed_archive_values(opts.archive_values)
+
+  local function extract_uid(player)
+    if player == nil then
+      return nil
+    end
+    if type(player) == "number" or type(player) == "string" then
+      return player
+    end
+    if type(player) == "table" then
+      return player.userId or player.UserId
+    end
+    return nil
+  end
+
+  local function is_archive_player_valid(player)
+    if player == nil then
+      return false
+    end
+    local uid = extract_uid(player)
+    if uid == nil then
+      return false
+    end
+    if type(player) == "table" and (player.valid == false or player.invalid == true) then
+      return false
+    end
+    if invalidArchivePlayers[uid] then
+      return false
+    end
+    return true
+  end
+
+  local function set_fake_service_status(name, ok, reason)
+    storageStatus.services[name] = {
+      ok = ok == true,
+      degraded = ok ~= true,
+      reason = reason,
+    }
+  end
+
+  local function set_fake_archive_status(name, id, reason)
+    storageStatus.archives[name] = {
+      id = id,
+      ok = id ~= nil,
+      degraded = id == nil,
+      reason = reason,
+    }
+  end
 
   local clock = {}
   local world = {}
@@ -543,6 +640,283 @@ function FakeHost.new(opts)
     return out
   end
 
+  function storage.resolve_archive_id(name)
+    if type(name) ~= "string" or name == "" then
+      return nil, "invalid_archive_name"
+    end
+    local cached = archiveIdCache[name]
+    if cached ~= nil then
+      return cached, nil
+    end
+    archiveIdResolutions[#archiveIdResolutions + 1] = name
+    if not archiveServiceAvailable then
+      local reason = "ArchiveService unavailable"
+      set_fake_service_status("ArchiveService", false, reason)
+      set_fake_archive_status(name, nil, reason)
+      return nil, reason
+    end
+    local id = archiveIds[name]
+    if type(id) ~= "number" or id ~= math.floor(id) then
+      local reason = "archive_not_configured:" .. name
+      set_fake_service_status("ArchiveService", true, nil)
+      set_fake_archive_status(name, nil, reason)
+      return nil, reason
+    end
+    archiveIdCache[name] = id
+    set_fake_service_status("ArchiveService", true, nil)
+    set_fake_archive_status(name, id, nil)
+    return id, nil
+  end
+
+  local function resolve_fake_global_archive_ids()
+    local killName = Config.GLOBAL_ARCHIVE_NAMES.KILL
+    local respawnName = Config.GLOBAL_ARCHIVE_NAMES.RESPAWN
+    local killId, killErr = storage.resolve_archive_id(killName)
+    local respawnId, respawnErr = storage.resolve_archive_id(respawnName)
+    if killId == nil or respawnId == nil then
+      local reason = killErr or respawnErr
+      if killErr and respawnErr and killErr ~= respawnErr then
+        reason = killErr .. "; " .. respawnErr
+      end
+      return nil, reason
+    end
+    return { kill = killId, respawn = respawnId }, nil
+  end
+
+  function storage.get_storage_status()
+    local out = {
+      degraded = false,
+      archives = {},
+      services = {},
+    }
+    for name, rec in pairs(storageStatus.archives) do
+      out.archives[name] = {
+        id = rec.id,
+        ok = rec.ok == true,
+        degraded = rec.degraded == true,
+        reason = rec.reason,
+      }
+      if rec.degraded then
+        out.degraded = true
+      end
+    end
+    for name, rec in pairs(storageStatus.services) do
+      out.services[name] = {
+        ok = rec.ok == true,
+        degraded = rec.degraded == true,
+        reason = rec.reason,
+      }
+      if rec.degraded then
+        out.degraded = true
+      end
+    end
+    return out
+  end
+
+  local function parse_fake_archive_value(value)
+    if value == nil then
+      return 0, nil
+    end
+    if type(value) ~= "number" then
+      return nil, "invalid_archive_value"
+    end
+    return math.max(0, math.floor(value)), nil
+  end
+
+  function storage.load_player_archives(player)
+    if not is_archive_player_valid(player) then
+      return false, nil, "invalid_player"
+    end
+    local ids, idsErr = resolve_fake_global_archive_ids()
+    if not ids then
+      return false, nil, idsErr
+    end
+    local userId = extract_uid(player)
+    local function read_one(id)
+      archiveReads[#archiveReads + 1] = { userId = userId, key = id }
+      local value
+      if archiveReadHandler then
+        local ok, result = pcall(archiveReadHandler, player, id)
+        if not ok then
+          return nil, tostring(result)
+        end
+        value = result
+      else
+        local rec = archiveData[userId]
+        value = rec and rec[id] or nil
+      end
+      return parse_fake_archive_value(value)
+    end
+    local killValue, killReadErr = read_one(ids.kill)
+    if killValue == nil then
+      set_fake_service_status("ArchiveService", false, killReadErr)
+      return false, nil, killReadErr
+    end
+    local respawnValue, respawnReadErr = read_one(ids.respawn)
+    if respawnValue == nil then
+      set_fake_service_status("ArchiveService", false, respawnReadErr)
+      return false, nil, respawnReadErr
+    end
+    set_fake_service_status("ArchiveService", true, nil)
+    return true, { kill = killValue, respawn = respawnValue }, nil
+  end
+
+  function storage.save_player_archives(player, values)
+    if not is_archive_player_valid(player) then
+      return false, "invalid_player"
+    end
+    if type(values) ~= "table" or type(values.kill) ~= "number" or type(values.respawn) ~= "number" then
+      return false, "invalid_values"
+    end
+    local killValue = math.max(0, math.floor(values.kill))
+    local respawnValue = math.max(0, math.floor(values.respawn))
+    local ids, idsErr = resolve_fake_global_archive_ids()
+    if not ids then
+      return false, idsErr
+    end
+    local userId = extract_uid(player)
+    local rec = archiveData[userId] or {}
+    archiveData[userId] = rec
+    local function write_one(id, value)
+      if archiveWriteHandler then
+        local ok, err = pcall(archiveWriteHandler, player, id, value)
+        if not ok then
+          return false, tostring(err)
+        end
+      end
+      rec[id] = value
+      return true, nil
+    end
+    local okKill, killErr = write_one(ids.kill, killValue)
+    if not okKill then
+      set_fake_service_status("ArchiveService", false, killErr)
+      return false, killErr
+    end
+    local okRespawn, respawnErr = write_one(ids.respawn, respawnValue)
+    if not okRespawn then
+      set_fake_service_status("ArchiveService", false, respawnErr)
+      return false, respawnErr
+    end
+    set_fake_service_status("ArchiveService", true, nil)
+    archiveWrites[#archiveWrites + 1] = {
+      player = player,
+      userId = userId,
+      kill = killValue,
+      respawn = respawnValue,
+      killArchiveId = ids.kill,
+      respawnArchiveId = ids.respawn,
+      time = clockNow,
+    }
+    return true, nil
+  end
+
+  function storage.fetch_embed_rank(archiveId, limit)
+    embedRankCalls[#embedRankCalls + 1] = {
+      archiveId = archiveId,
+      key = archiveId ~= nil and tostring(archiveId) or nil,
+      limit = limit,
+    }
+    if archiveId == nil then
+      return {}
+    end
+    local maxRows = Config.LEADERBOARD_TOP_LIMIT
+    if type(limit) == "number" then
+      maxRows = math.floor(limit)
+      if maxRows > Config.LEADERBOARD_TOP_LIMIT then
+        maxRows = Config.LEADERBOARD_TOP_LIMIT
+      end
+    end
+    if maxRows <= 0 then
+      return {}
+    end
+    if not rankServiceAvailable then
+      set_fake_service_status("RankService", false, "RankService unavailable")
+      return {}
+    end
+    local rows
+    if embedRankHandler then
+      local ok, result = pcall(embedRankHandler, archiveId)
+      if not ok then
+        set_fake_service_status("RankService", false, tostring(result))
+        return {}
+      end
+      rows = result
+    else
+      rows = embedRanks[tostring(archiveId)]
+      if rows == nil then
+        rows = embedRanks[archiveId]
+      end
+    end
+    if type(rows) ~= "table" then
+      set_fake_service_status("RankService", true, nil)
+      return {}
+    end
+    set_fake_service_status("RankService", true, nil)
+    local out = {}
+    for i = 1, #rows do
+      if #out >= maxRows then
+        break
+      end
+      local item = rows[i]
+      if type(item) == "table" and item.rank_key ~= nil then
+        local nextRank = #out + 1
+        out[nextRank] = {
+          rank_key = tostring(item.rank_key),
+          score = tonumber(item.score) or 0,
+          ranking = tonumber(item.ranking) or nextRank,
+        }
+      end
+    end
+    return out
+  end
+
+  local function normalize_fake_display_name(value)
+    if type(value) ~= "string" or value == "" then
+      return nil
+    end
+    return value
+  end
+
+  function storage.resolve_display_name(rankKey, knownName)
+    if rankKey == nil then
+      return tostring(rankKey)
+    end
+    local key = tostring(rankKey)
+    if key == "" then
+      return key
+    end
+    local known = normalize_fake_display_name(knownName)
+    if known then
+      displayNameCache[key] = known
+      return known
+    end
+    local cached = displayNameCache[key]
+    if cached ~= nil then
+      return cached
+    end
+    local online = normalize_fake_display_name(onlineDisplayNames[key])
+    if online then
+      displayNameCache[key] = online
+      return online
+    end
+    displayNameQueries[#displayNameQueries + 1] = key
+    local resolved
+    if displayNameHandler then
+      local ok, result = pcall(displayNameHandler, key)
+      if ok then
+        resolved = normalize_fake_display_name(result)
+      end
+    else
+      resolved = normalize_fake_display_name(offlineDisplayNames[key])
+    end
+    if resolved then
+      displayNameCache[key] = resolved
+      return resolved
+    end
+    displayNameCache[key] = key
+    return key
+  end
+
   function platform.bind_to_close(fn)
     closeCallbacks[#closeCallbacks + 1] = fn
   end
@@ -974,6 +1348,62 @@ function FakeHost.new(opts)
 
   function ctrl:get_board_top_reads()
     return boardTopReads
+  end
+
+  function ctrl:set_load_archive_handler(fn)
+    archiveReadHandler = fn
+  end
+
+  function ctrl:set_save_archive_handler(fn)
+    archiveWriteHandler = fn
+  end
+
+  function ctrl:get_archive_reads()
+    return archiveReads
+  end
+
+  function ctrl:get_archive_writes()
+    return archiveWrites
+  end
+
+  function ctrl:get_archive_id_resolutions()
+    return archiveIdResolutions
+  end
+
+  function ctrl:set_embed_rank_handler(fn)
+    embedRankHandler = fn
+  end
+
+  function ctrl:set_embed_ranks(map)
+    embedRanks = map or {}
+  end
+
+  function ctrl:get_embed_rank_calls()
+    return embedRankCalls
+  end
+
+  function ctrl:set_display_name_handler(fn)
+    displayNameHandler = fn
+  end
+
+  function ctrl:set_online_display_names(map)
+    onlineDisplayNames = map or {}
+  end
+
+  function ctrl:set_display_names(map)
+    offlineDisplayNames = map or {}
+  end
+
+  function ctrl:get_display_name_queries()
+    return displayNameQueries
+  end
+
+  function ctrl:invalidate_archive_player(userId)
+    invalidArchivePlayers[userId] = true
+  end
+
+  function ctrl:validate_archive_player(userId)
+    invalidArchivePlayers[userId] = nil
   end
 
   function ctrl:set_save_board_scores(fn)

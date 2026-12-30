@@ -731,5 +731,10 @@ Config.BOARD_STORE_NAMES = {
   KILL = "Blade100_KillBoard_v2",
   RESPAWN = "Blade100_RespawnBoard_v2",
 }
+Config.GLOBAL_ARCHIVE_NAMES = {
+  KILL = "全服击杀数",
+  RESPAWN = "全服复活数",
+}
+Config.EMBED_RANK_ARCHIVE_TYPE = "archive"
 
 return Config

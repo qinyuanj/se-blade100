@@ -1195,6 +1195,28 @@ describe("repo mechanical contracts", function()
         assert.is_nil(fakeCtrl[methodName], "FakeHost 测试控制句柄禁止暴露旧扁平宿主方法别名: " .. methodName)
       end
     end
+    local expectedStorageMethods = {
+      "fetch_embed_rank",
+      "get_storage_status",
+      "load_board_top",
+      "load_perm",
+      "load_player_archives",
+      "resolve_archive_id",
+      "resolve_display_name",
+      "save_board_scores",
+      "save_perm",
+      "save_player_archives",
+    }
+    assert.are.same(
+      expectedStorageMethods,
+      sorted_keys(serverHost.storage),
+      "Host.storage 须保留旧 OrderedDataStore 端口并暴露 #226 新增宿主自定义数据与内嵌榜窄端口"
+    )
+    assert.are.same(
+      expectedStorageMethods,
+      sorted_keys(fakePorts.storage),
+      "FakeHost.ports.storage 须与 Host.storage 新增端口 100% 同构"
+    )
 
     local runtimePublicMethods = {}
     for k, v in pairs(ServerAppApi.Runtime) do
