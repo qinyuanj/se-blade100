@@ -514,7 +514,6 @@ function CombatSettlement.enter_dead_state(ctx, victim, killer, victimPos, now, 
   if not (opts and opts.deadIds) then
     ctx.arena:clear_player(victim.userId)
   end
-  ctx.leaderboardStore:harvest_player(victim)
 
   SyncBroadcast.sync_player(ctx, victim, now)
   SyncBroadcast.send_hud(ctx, victim, now)

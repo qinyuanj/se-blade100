@@ -1,4 +1,5 @@
 local Host = require("server.app.api").Host
+local Config = require("common.kernel.api").Config
 
 local HostTestEnv = {}
 
@@ -164,6 +165,126 @@ function HostTestEnv.create(opts)
   local remoteEvents = {}
   local promptCalls = {}
   local raycastCalls = 0
+  local deferredTaskSpawns = {}
+  local yieldedTasks = {}
+  local deferTaskSpawn = opts.deferTaskSpawn == true
+  local archiveIds = opts.archiveIds
+  if archiveIds == nil then
+    archiveIds = {
+      [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 101,
+      [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 102,
+    }
+  end
+  local archiveTable = opts.archiveTable or {}
+  local archiveReadCalls = {}
+  local archiveSetCalls = {}
+  local archiveIdLookups = {}
+  local archiveReadHandler = opts.archiveReadHandler
+  local archiveWriteHandler = opts.archiveWriteHandler
+  local archiveIdHandler = opts.archiveIdHandler
+  local embedRanks = opts.embedRanks or {}
+  local embedRankCalls = {}
+  local embedRankHandler = opts.embedRankHandler
+  local playerNames = opts.playerNames or {}
+  local displayNameCalls = {}
+  local displayNameHandler = opts.displayNameHandler
+
+  local function archive_field_for(key)
+    if key == archiveIds[Config.GLOBAL_ARCHIVE_NAMES.KILL] then
+      return "kill"
+    end
+    if key == archiveIds[Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] then
+      return "respawn"
+    end
+    return nil
+  end
+
+  local function extract_uid(player)
+    if player == nil then
+      return nil
+    end
+    local ok, uid = pcall(function()
+      return player.UserId
+    end)
+    if ok and uid ~= nil then
+      return uid
+    end
+    local okLower, uidLower = pcall(function()
+      return player.userId
+    end)
+    if okLower then
+      return uidLower
+    end
+    return nil
+  end
+
+  local archiveService = {
+    GetCustomArchiveIdByName = function(_, name)
+      archiveIdLookups[#archiveIdLookups + 1] = { name = name }
+      if archiveIdHandler then
+        return archiveIdHandler(name)
+      end
+      return archiveIds[name]
+    end,
+    GetCustomArchive = function(_, player, key)
+      local uid = extract_uid(player)
+      archiveReadCalls[#archiveReadCalls + 1] = { userId = uid, key = key }
+      if archiveReadHandler then
+        return archiveReadHandler(player, key)
+      end
+      local row = uid ~= nil and archiveTable[uid] or nil
+      if not row then
+        return nil
+      end
+      local field = archive_field_for(key)
+      if field then
+        return row[field]
+      end
+      return row[key]
+    end,
+    SetCustomArchive = function(_, player, key, value)
+      local uid = extract_uid(player)
+      archiveSetCalls[#archiveSetCalls + 1] = { userId = uid, key = key, value = value }
+      if archiveWriteHandler then
+        archiveWriteHandler(player, key, value)
+      end
+      if uid == nil then
+        return
+      end
+      local row = archiveTable[uid]
+      if not row then
+        row = {}
+        archiveTable[uid] = row
+      end
+      local field = archive_field_for(key)
+      row[field or key] = value
+    end,
+  }
+
+  local rankService = {
+    GetEmbedRankListAsync = function(_, rankType, key, reverse)
+      embedRankCalls[#embedRankCalls + 1] = {
+        rankType = rankType,
+        key = key,
+        reverse = reverse,
+        yieldable = coroutine.isyieldable(),
+      }
+      if not coroutine.isyieldable() then
+        error("RankService:GetEmbedRankListAsync must be called in coroutine")
+      end
+      if embedRankHandler then
+        return embedRankHandler(rankType, key, reverse)
+      end
+      if key == nil then
+        return {}
+      end
+      local bucket = embedRanks[tostring(key)]
+      if bucket == nil then
+        bucket = embedRanks[key]
+      end
+      return bucket or {}
+    end,
+  }
 
   local world = {
     children = {},
@@ -222,6 +343,23 @@ function HostTestEnv.create(opts)
     GetPlayerByUserId = function(_, uid)
       return playerById[uid]
     end,
+    GetNameFromUserIdAsync = function(_, uid)
+      displayNameCalls[#displayNameCalls + 1] = {
+        userId = uid,
+        yieldable = coroutine.isyieldable(),
+      }
+      if displayNameHandler then
+        return displayNameHandler(uid)
+      end
+      local resolved = playerNames[uid]
+      if resolved == nil then
+        resolved = playerNames[tostring(uid)]
+      end
+      if resolved ~= nil then
+        return resolved
+      end
+      error("display name lookup failed for " .. tostring(uid))
+    end,
   }
 
   local runService = {
@@ -250,31 +388,50 @@ function HostTestEnv.create(opts)
     end,
   }
 
+  local taskService = {
+    Spawn = function(_, fn)
+      if deferTaskSpawn then
+        deferredTaskSpawns[#deferredTaskSpawns + 1] = fn
+        return { queued = true }
+      end
+      if opts.failTaskSpawn then
+        error("Task.Spawn failed")
+      end
+      local co = coroutine.create(fn)
+      local ok, err = coroutine.resume(co)
+      if not ok then
+        error(err)
+      end
+      if coroutine.status(co) == "suspended" then
+        yieldedTasks[#yieldedTasks + 1] = co
+      end
+      return co
+    end,
+  }
   local services = {
     World = world,
     Players = playersService,
     RunService = runService,
     PhysicsService = physicsService,
     CommodityService = commodityService,
-    Task = {
-      Spawn = function(_, fn)
-        local co = coroutine.create(fn)
-        local ok, err = coroutine.resume(co)
-        if not ok then
-          error(err)
-        end
-        return co
-      end,
-    },
+    Task = taskService,
   }
+  if opts.taskServiceUnavailable then
+    services.Task = nil
+  end
+  if opts.enableArchiveService ~= false then
+    services.ArchiveService = archiveService
+  end
+  if opts.enableRankService ~= false then
+    services.RankService = rankService
+  end
 
   local permTable = opts.permTable or {}
   local storeSets = {}
-  local orderedStores = {}
   local permDataStore = nil
   local dataStoreNames = {}
 
-  if opts.permTable ~= nil or opts.enableOrderedDataStore then
+  if opts.permTable ~= nil then
     permDataStore = {
       GetAsync = function(_, key)
         return permTable[key]
@@ -284,48 +441,11 @@ function HostTestEnv.create(opts)
         storeSets[#storeSets + 1] = { key = key, val = val }
       end,
     }
-    local function get_mock_ordered(name)
-      if not orderedStores[name] then
-        local data = {}
-        orderedStores[name] = {
-          data = data,
-          IncrementAsync = function(_, key, delta)
-            data[key] = (data[key] or 0) + delta
-            return data[key]
-          end,
-          GetSortedAsync = function(_, ascending, pageSize)
-            local list = {}
-            for k, v in pairs(data) do
-              list[#list + 1] = { Key = k, Value = v }
-            end
-            table.sort(list, function(a, b)
-              if ascending then
-                return a.Value < b.Value
-              end
-              return a.Value > b.Value
-            end)
-            local page = {}
-            for i = 1, math.min(#list, pageSize or 10) do
-              page[i] = list[i]
-            end
-            return {
-              GetCurrentPage = function()
-                return page
-              end,
-            }
-          end,
-        }
-      end
-      return orderedStores[name]
-    end
 
     services.DataStoreService = {
       GetDataStore = function(_, name)
         dataStoreNames[#dataStoreNames + 1] = name
         return permDataStore
-      end,
-      GetOrderedDataStore = function(_, name)
-        return get_mock_ordered(name)
       end,
     }
   end
@@ -431,8 +551,19 @@ function HostTestEnv.create(opts)
     permDataStore = permDataStore,
     permTable = permTable,
     storeSets = storeSets,
-    orderedStores = orderedStores,
     dataStoreNames = dataStoreNames,
+    archiveTable = archiveTable,
+    archiveReadCalls = archiveReadCalls,
+    archiveSetCalls = archiveSetCalls,
+    archiveIdLookups = archiveIdLookups,
+    embedRankCalls = embedRankCalls,
+    displayNameCalls = displayNameCalls,
+    set_archive_read_handler = function(fn)
+      archiveReadHandler = fn
+    end,
+    set_archive_write_handler = function(fn)
+      archiveWriteHandler = fn
+    end,
     make_player = make_player,
     now = function()
       return serverTime
@@ -444,6 +575,9 @@ function HostTestEnv.create(opts)
     end,
     set_online = function(player)
       playerById[player.UserId] = player
+    end,
+    current_player = function(userId)
+      return playerById[userId]
     end,
     add_player = function(userId, name, addOpts)
       addOpts = addOpts or {}
@@ -486,6 +620,46 @@ function HostTestEnv.create(opts)
     end,
     get_remote_event = function(name)
       return remoteEvents[name]
+    end,
+    flush_tasks = function()
+      local guard = 0
+      while #deferredTaskSpawns > 0 do
+        guard = guard + 1
+        if guard > 1000 then
+          error("HostTestEnv.flush_tasks 超过最大迭代次数")
+        end
+        local fn = table.remove(deferredTaskSpawns, 1)
+        local co = coroutine.create(fn)
+        local ok, err = coroutine.resume(co)
+        if not ok then
+          error(err)
+        end
+        if coroutine.status(co) == "suspended" then
+          yieldedTasks[#yieldedTasks + 1] = co
+        end
+      end
+    end,
+    get_pending_task_count = function()
+      return #deferredTaskSpawns
+    end,
+    resume_yielded_tasks = function()
+      local pending = yieldedTasks
+      yieldedTasks = {}
+      for index = 1, #pending do
+        local co = pending[index]
+        if coroutine.status(co) == "suspended" then
+          local ok, err = coroutine.resume(co)
+          if not ok then
+            error(err)
+          end
+          if coroutine.status(co) == "suspended" then
+            yieldedTasks[#yieldedTasks + 1] = co
+          end
+        end
+      end
+    end,
+    get_yielded_task_count = function()
+      return #yieldedTasks
     end,
     fire_goods_purchase = function(...)
       purchaseCompleted:Fire(...)

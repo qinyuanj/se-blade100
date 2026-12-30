@@ -1,5 +1,8 @@
-local Config = require("common.kernel.api").Config
-local KillBoardSort = require("common.kernel.api").KillBoardSort
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local KillBoardSort = KernelApi.KillBoardSort
+local ArchiveValues = KernelApi.ArchiveValues
+local LeaderboardRows = KernelApi.LeaderboardRows
 local Protocol = require("common.protocol.api").Protocol
 
 local LeaderboardStore = {}
@@ -7,12 +10,20 @@ LeaderboardStore.__index = LeaderboardStore
 
 local TIME_EPS = 1e-9
 local abs = math.abs
+local floor = math.floor
 local tostring = tostring
 local LEADER_MIN_KILLS = Config.LEADER_MIN_KILLS
 local LEADERBOARD_TOP_LIMIT = Config.LEADERBOARD_TOP_LIMIT
-local BOARD_FLUSH_TICKS = Config.BOARD_FLUSH_TICKS
+local GLOBAL_ARCHIVE_FLUSH_DELAY_SECONDS = Config.GLOBAL_ARCHIVE_FLUSH_DELAY_SECONDS
+local GLOBAL_ARCHIVE_FLUSH_MAX_WAIT_SECONDS = Config.GLOBAL_ARCHIVE_FLUSH_MAX_WAIT_SECONDS
+local GLOBAL_ARCHIVE_FLUSH_MAX_PLAYERS_PER_FRAME = Config.GLOBAL_ARCHIVE_FLUSH_MAX_PLAYERS_PER_FRAME
+local GLOBAL_ARCHIVE_FLUSH_MAX_RETRIES = Config.GLOBAL_ARCHIVE_FLUSH_MAX_RETRIES
+local GLOBAL_ARCHIVE_LOAD_MAX_RETRIES = Config.GLOBAL_ARCHIVE_LOAD_MAX_RETRIES
+local GLOBAL_ARCHIVE_FLUSH_BACKOFF_SECONDS = Config.GLOBAL_ARCHIVE_FLUSH_BACKOFF_SECONDS
+local GLOBAL_LEADERBOARD_REFRESH_SECONDS = Config.GLOBAL_LEADERBOARD_REFRESH_SECONDS
 local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y
 local PLAYER_STATE_ALIVE = Config.PLAYER_STATE.ALIVE
+local ARCHIVE_KINDS = { "kill", "respawn" }
 
 local function is_dummy(player)
   return player == nil or player.isDummy == true or Config.is_dummy_user_id(player.userId)
@@ -24,6 +35,236 @@ end
 
 local function is_virtual(player)
   return is_dummy(player) or is_bot(player)
+end
+
+local function is_real_player(player)
+  return player ~= nil and player.userId ~= nil and not is_virtual(player)
+end
+
+local function new_archive_item()
+  return {
+    configured = true,
+    loaded = false,
+    base = 0,
+    delta = 0,
+    dirty = false,
+    loadFailures = 0,
+    nextLoadAt = 0.0,
+    writeFailures = 0,
+    nextRetryAt = 0.0,
+    inFlight = false,
+    pendingSentValue = nil,
+    pendingSentDelta = 0,
+    pendingSentAt = 0.0,
+    pendingSentEpoch = nil,
+  }
+end
+
+local function reset_archive_item(item)
+  item.configured = true
+  item.loaded = false
+  item.base = 0
+  item.delta = 0
+  item.dirty = false
+  item.loadFailures = 0
+  item.nextLoadAt = 0.0
+  item.writeFailures = 0
+  item.nextRetryAt = 0.0
+  item.inFlight = false
+  item.pendingSentValue = nil
+  item.pendingSentDelta = 0
+  item.pendingSentAt = 0.0
+  item.pendingSentEpoch = nil
+end
+
+local function has_valid_session_token(player)
+  if type(player) ~= "table" then
+    return false
+  end
+  local token = player._hostSession
+  if type(token) ~= "table" or token.active ~= true then
+    return false
+  end
+  if token.userId == nil or tostring(token.userId) ~= tostring(player.userId) then
+    return false
+  end
+  return true
+end
+
+local function is_valid_archive_session(player, state)
+  if not has_valid_session_token(player) then
+    return false
+  end
+  if state == nil then
+    return true
+  end
+  if state.sessionActive == false then
+    return false
+  end
+  if state.sessionToken == nil or state.sessionToken ~= player._hostSession then
+    return false
+  end
+  if state.sessionUserId ~= nil and tostring(state.sessionUserId) ~= tostring(player.userId) then
+    return false
+  end
+  return true
+end
+
+local function new_archive_state()
+  return {
+    kill = new_archive_item(),
+    respawn = new_archive_item(),
+    firstPendingAt = nil,
+    lastScoredAt = 0.0,
+    cancelEpoch = 0,
+    sessionActive = false,
+    sessionToken = nil,
+    sessionUserId = nil,
+  }
+end
+
+local function reset_archive_state(player)
+  local state = player.globalArchive
+  if state == nil then
+    state = new_archive_state()
+    player.globalArchive = state
+  else
+    reset_archive_item(state.kill)
+    reset_archive_item(state.respawn)
+    state.firstPendingAt = nil
+    state.lastScoredAt = 0.0
+    state.cancelEpoch = (state.cancelEpoch or 0) + 1
+  end
+  state.sessionToken = player._hostSession
+  state.sessionUserId = player.userId
+  state.sessionActive = has_valid_session_token(player)
+  return state
+end
+
+local function refresh_legacy_dirty_fields(player)
+  local state = player.globalArchive
+  if state == nil then
+    player.dirtyKillDelta = 0
+    player.dirtyRespawnDelta = 0
+    return
+  end
+  player.dirtyKillDelta = (state.kill.configured ~= false) and state.kill.delta or 0
+  player.dirtyRespawnDelta = (state.respawn.configured ~= false) and state.respawn.delta or 0
+end
+
+local function has_dirty_archive(state)
+  if state == nil then
+    return false
+  end
+  for i = 1, #ARCHIVE_KINDS do
+    local item = state[ARCHIVE_KINDS[i]]
+    if item.configured ~= false and item.dirty then
+      return true
+    end
+  end
+  return false
+end
+
+local function refresh_pending_anchors(state)
+  if not has_dirty_archive(state) then
+    state.firstPendingAt = nil
+    state.lastScoredAt = 0.0
+  end
+end
+
+local function mark_item_dirty(item)
+  if item.configured == false then
+    return
+  end
+  if item.dirty then
+    if not item.loaded then
+      if item.loadFailures > GLOBAL_ARCHIVE_LOAD_MAX_RETRIES then
+        item.loadFailures = 0
+        item.nextLoadAt = 0.0
+      end
+    elseif item.writeFailures > GLOBAL_ARCHIVE_FLUSH_MAX_RETRIES then
+      item.writeFailures = 0
+      item.nextRetryAt = 0.0
+    end
+    return
+  end
+  item.dirty = true
+  item.writeFailures = 0
+  item.nextRetryAt = 0.0
+end
+
+local function mark_global_archive_dirty(player, kind, now)
+  local state = player.globalArchive
+  if state == nil then
+    state = reset_archive_state(player)
+  end
+  local item = state[kind]
+  if item == nil or item.configured == false then
+    return
+  end
+  local tNow = now or 0.0
+  if
+    state.firstPendingAt == nil
+    or (tNow - state.lastScoredAt) > GLOBAL_ARCHIVE_FLUSH_MAX_WAIT_SECONDS
+  then
+    state.firstPendingAt = tNow
+  end
+  state.lastScoredAt = tNow
+  item.delta = item.delta + 1
+  mark_item_dirty(item)
+  refresh_legacy_dirty_fields(player)
+end
+
+local function item_result_ok(result, kind, saveOk)
+  if type(result) == "table" and type(result[kind]) == "table" then
+    return result[kind].ok == true
+  end
+  return saveOk == true
+end
+
+local function apply_save_success(item, sentValue, sentDelta)
+  item.inFlight = false
+  item.pendingSentValue = nil
+  item.pendingSentDelta = 0
+  item.pendingSentEpoch = nil
+  item.base = sentValue
+  item.delta = item.delta - sentDelta
+  if item.delta < 0 then
+    item.delta = 0
+  end
+  if item.delta == 0 then
+    item.dirty = false
+  end
+  item.writeFailures = 0
+  item.nextRetryAt = 0.0
+end
+
+local function apply_save_failure(item, now)
+  item.inFlight = false
+  item.pendingSentValue = nil
+  item.pendingSentDelta = 0
+  item.pendingSentEpoch = nil
+  item.writeFailures = item.writeFailures + 1
+  item.nextRetryAt = (now or 0.0) + GLOBAL_ARCHIVE_FLUSH_BACKOFF_SECONDS * item.writeFailures
+end
+
+local function item_retry_eligible(item, tNow)
+  if not item.loaded then
+    if item.loadFailures > GLOBAL_ARCHIVE_LOAD_MAX_RETRIES then
+      return false
+    end
+    if tNow + TIME_EPS < item.nextLoadAt then
+      return false
+    end
+    return true
+  end
+  if item.writeFailures > GLOBAL_ARCHIVE_FLUSH_MAX_RETRIES then
+    return false
+  end
+  if tNow + TIME_EPS < item.nextRetryAt then
+    return false
+  end
+  return true
 end
 
 local function is_better_kill_player(a, b)
@@ -57,9 +298,32 @@ function LeaderboardStore.new(storage, clock)
   self.seq = 0
   self.globalKillBoard = {}
   self.globalRespawnBoard = {}
-  self.pendingQueue = {}
-  self.backoffUntil = 0.0
-  self.flushTicks = 0
+  self.globalBoardsDirty = false
+  self.globalRefreshSeq = 0
+  self.globalRefreshDueAt = nil
+  self.resolvedDisplayNames = {}
+  self.failedDisplayNames = {}
+  self.knownPlayerNames = {}
+  self.pendingDisplayNames = {}
+  self.displayNameRequestSeq = {}
+  self.activeArchivePlayers = {}
+  self.closed = false
+  self.frameHadSettlement = false
+  self._flushScratch = {}
+  self._flushScratchCount = 0
+  self._stepFlushResult = {
+    flushed = 0,
+    failed = 0,
+    skipped = true,
+  }
+  if clock ~= nil then
+    local ok, value = pcall(function()
+      return clock.now()
+    end)
+    if ok and type(value) == "number" and value == value and value > -math.huge and value < math.huge then
+      self.globalRefreshDueAt = value + GLOBAL_LEADERBOARD_REFRESH_SECONDS
+    end
+  end
   self:refresh_global_boards(storage)
   return self
 end
@@ -69,34 +333,153 @@ function LeaderboardStore:_next_seq()
   return self.seq
 end
 
+local function end_archive_player_session(self, player)
+  if player == nil then
+    return
+  end
+  local state = player.globalArchive
+  if state ~= nil then
+    state.sessionActive = false
+    state.cancelEpoch = (state.cancelEpoch or 0) + 1
+  end
+  if player.userId ~= nil and self.activeArchivePlayers ~= nil then
+    local uid = tostring(player.userId)
+    if self.activeArchivePlayers[uid] == player then
+      self.activeArchivePlayers[uid] = nil
+    end
+  end
+end
+
+function LeaderboardStore:_try_load_archives(player, now, force, storage)
+  local state = player.globalArchive
+  if state == nil or not is_valid_archive_session(player, state) then
+    return false
+  end
+  local tNow = now or 0.0
+  local targetStorage = storage or self.storage
+  local loadOk = false
+  local result = nil
+  if targetStorage and type(targetStorage.load_player_archives) == "function" then
+    local pcallOk, _, loadResult = pcall(targetStorage.load_player_archives, player)
+    if pcallOk and type(loadResult) == "table" then
+      loadOk = true
+      result = loadResult
+    end
+  end
+  local loadedAny = false
+  for i = 1, #ARCHIVE_KINDS do
+    local kind = ARCHIVE_KINDS[i]
+    local item = state[kind]
+    if item.configured ~= false then
+      local entry = loadOk and type(result) == "table" and result[kind] or nil
+      if type(entry) == "table" then
+        if entry.configured == false then
+          item.configured = false
+          item.loaded = false
+          item.base = 0
+          item.delta = 0
+          item.dirty = false
+          item.loadFailures = 0
+          item.nextLoadAt = 0.0
+          item.writeFailures = 0
+          item.nextRetryAt = 0.0
+          item.inFlight = false
+          item.pendingSentValue = nil
+          item.pendingSentDelta = 0
+        elseif entry.ok == true and ArchiveValues.is_valid_count(entry.value) then
+          item.configured = true
+          item.loaded = true
+          item.base = entry.value
+          item.loadFailures = 0
+          item.nextLoadAt = 0.0
+          loadedAny = true
+        else
+          item.configured = true
+          item.loaded = false
+          local failures = item.loadFailures + 1
+          item.loadFailures = failures
+          if not force then
+            item.nextLoadAt = tNow + GLOBAL_ARCHIVE_FLUSH_BACKOFF_SECONDS * failures
+          end
+        end
+      else
+        item.loaded = false
+        local failures = item.loadFailures + 1
+        item.loadFailures = failures
+        if not force then
+          item.nextLoadAt = tNow + GLOBAL_ARCHIVE_FLUSH_BACKOFF_SECONDS * failures
+        end
+      end
+    end
+  end
+  refresh_pending_anchors(state)
+  refresh_legacy_dirty_fields(player)
+  return loadedAny
+end
+
 function LeaderboardStore:on_player_join(player, now)
   local tNow = now or 0.0
+  if player == nil then
+    return
+  end
+  if player.userId ~= nil and not is_virtual(player) then
+    local uidKey = tostring(player.userId)
+    local previousActive = self.activeArchivePlayers[uidKey]
+    if previousActive ~= nil and previousActive ~= player then
+      local previousState = previousActive.globalArchive
+      if previousState ~= nil then
+        previousState.sessionActive = false
+        previousState.cancelEpoch = (previousState.cancelEpoch or 0) + 1
+      end
+    end
+    self.activeArchivePlayers[uidKey] = player
+    local displayName = player.name
+    local uidStr = tostring(player.userId)
+    self.displayNameRequestSeq[uidStr] = (self.displayNameRequestSeq[uidStr] or 0) + 1
+    self.pendingDisplayNames[uidStr] = nil
+    if type(displayName) == "string" and displayName ~= "" and displayName ~= uidStr then
+      self.knownPlayerNames[uidStr] = displayName
+      self.resolvedDisplayNames[uidStr] = displayName
+      self.failedDisplayNames[uidStr] = nil
+      for _, board in ipairs({ self.globalKillBoard, self.globalRespawnBoard }) do
+        for i = 1, #board do
+          local entry = board[i]
+          if tostring(entry.rank_key) == uidStr or tostring(entry.userId) == uidStr then
+            if entry.name ~= displayName then
+              entry.name = displayName
+              self.globalBoardsDirty = true
+            end
+          end
+        end
+      end
+    end
+  end
   local seq = self:_next_seq()
   player.killAchievedAt = tNow
   player.killAchievedSeq = seq
   player.respawnAchievedAt = tNow
   player.respawnAchievedSeq = seq
-  player.dirtyKillDelta = 0
-  player.dirtyRespawnDelta = 0
-  player.totalKillCount = player.totalKillCount or 0
-  player.totalRespawnCount = player.totalRespawnCount or 0
+  reset_archive_state(player)
+  refresh_legacy_dirty_fields(player)
   player.isLeader = false
+  if is_real_player(player) then
+    self:_try_load_archives(player, tNow, false)
+  end
 end
 
 function LeaderboardStore:on_kill(killer, victim, now)
   local tNow = now or 0.0
+  if is_real_player(killer) or is_real_player(victim) then
+    self.frameHadSettlement = true
+  end
   local prevLeaderId = self.leaderUserId
   local wasLeaderKill = (victim ~= nil) and (prevLeaderId ~= nil) and (victim.userId == prevLeaderId)
   if killer then
     killer.killAchievedAt = tNow
     killer.killAchievedSeq = self:_next_seq()
-    local allowGlobal = (not is_virtual(killer)) and (not is_dummy(victim))
-    if allowGlobal and is_bot(victim) and Config.BOT_KILLS_COUNT_GLOBAL ~= true then
-      allowGlobal = false
-    end
+    local allowGlobal = is_real_player(killer) and is_real_player(victim) and killer ~= victim
     if allowGlobal then
-      killer.totalKillCount = (killer.totalKillCount or 0) + 1
-      killer.dirtyKillDelta = (killer.dirtyKillDelta or 0) + 1
+      mark_global_archive_dirty(killer, "kill", tNow)
     end
   end
   return {
@@ -109,7 +492,7 @@ function LeaderboardStore:set_sandbox_kills(player, killCount, now)
   if not player then
     return
   end
-  player.killCount = math.max(0, math.floor(killCount or 0))
+  player.killCount = math.max(0, floor(killCount or 0))
   player.killAchievedAt = now or 0.0
   player.killAchievedSeq = self:_next_seq()
 end
@@ -121,11 +504,11 @@ function LeaderboardStore:on_respawn(player, now)
   local tNow = now or 0.0
   player.respawnAchievedAt = tNow
   player.respawnAchievedSeq = self:_next_seq()
-  if is_bot(player) then
+  if not is_real_player(player) then
     return
   end
-  player.totalRespawnCount = (player.totalRespawnCount or 0) + 1
-  player.dirtyRespawnDelta = (player.dirtyRespawnDelta or 0) + 1
+  self.frameHadSettlement = true
+  mark_global_archive_dirty(player, "respawn", tNow)
 end
 
 function LeaderboardStore:recompute_leader(players)
@@ -200,7 +583,7 @@ function LeaderboardStore:roll_bounty_upgrade(randFn)
   local span = maxT - minT + 1
   local fn = randFn or (self.clock and self.clock.rand)
   local r = math.max(0.0, math.min(1.0 - 1e-12, fn()))
-  return minT + math.floor(r * span)
+  return minT + floor(r * span)
 end
 
 function LeaderboardStore:get_room_board(players, boardKind, limit)
@@ -293,226 +676,683 @@ function LeaderboardStore:build_broadcast_payload(players, now, getPosFn)
   })
 end
 
-local function enqueue_dirty_entry(queue, userId, board, delta, total, name)
-  if not delta or delta <= 0 then
+local function compare_player_uid(a, b)
+  return tostring(a.userId) < tostring(b.userId)
+end
+
+local function is_eligible_for_auto_flush(player, now, blocked)
+  local state = player.globalArchive
+  if not has_dirty_archive(state) or not is_valid_archive_session(player, state) then
     return false
   end
-  local key = tostring(userId) .. "#" .. board
-  local existing = queue[key]
-  if existing then
-    existing.delta = existing.delta + delta
-    existing.total = math.max(existing.total or 0, total or 0)
-    if name then
-      existing.name = name
+  local tNow = now or 0.0
+  if state.firstPendingAt ~= nil then
+    local maxWait = tNow + TIME_EPS >= state.firstPendingAt + GLOBAL_ARCHIVE_FLUSH_MAX_WAIT_SECONDS
+    if not maxWait and tNow + TIME_EPS < state.lastScoredAt + GLOBAL_ARCHIVE_FLUSH_DELAY_SECONDS then
+      return false
     end
-  else
-    queue[key] = {
-      key = key,
-      userId = userId,
-      board = board,
-      delta = delta,
-      total = total or delta,
-      name = name or tostring(userId),
-    }
   end
-  return true
-end
-
-function LeaderboardStore:harvest_player(player)
-  if is_virtual(player) then
+  if blocked then
     return false
   end
-  local harvested = false
-  local killDelta = player.dirtyKillDelta or 0
-  if killDelta > 0 then
-    player.dirtyKillDelta = 0
-    if enqueue_dirty_entry(self.pendingQueue, player.userId, "kill", killDelta, player.totalKillCount, player.name) then
-      harvested = true
+  local anyInFlight = false
+  local anyReady = false
+  for i = 1, #ARCHIVE_KINDS do
+    local item = state[ARCHIVE_KINDS[i]]
+    if item.configured ~= false then
+      if item.inFlight then
+        anyInFlight = true
+      elseif item.dirty and item_retry_eligible(item, tNow) then
+        anyReady = true
+      end
     end
   end
-  local respawnDelta = player.dirtyRespawnDelta or 0
-  if respawnDelta > 0 then
-    player.dirtyRespawnDelta = 0
-    if enqueue_dirty_entry(self.pendingQueue, player.userId, "respawn", respawnDelta, player.totalRespawnCount, player.name) then
-      harvested = true
-    end
-  end
-  return harvested
+  return anyReady and not anyInFlight
 end
 
-local function collect_sorted_pending(queue)
-  local list = {}
-  for _, item in pairs(queue) do
-    if item.delta and item.delta > 0 then
-      list[#list + 1] = {
-        key = item.key,
-        userId = item.userId,
-        board = item.board,
-        delta = item.delta,
-        total = item.total,
-        name = item.name,
-      }
+function LeaderboardStore:_flush_one_player(player, now, force, storage)
+  if not is_real_player(player) then
+    return "skipped"
+  end
+  local state = player.globalArchive
+  if state == nil or not has_dirty_archive(state) then
+    return "skipped"
+  end
+  if not is_valid_archive_session(player, state) then
+    return "skipped"
+  end
+  state.cancelEpoch = (state.cancelEpoch or 0) + 1
+  local tNow = now or 0.0
+  local needLoad = false
+  for i = 1, #ARCHIVE_KINDS do
+    local item = state[ARCHIVE_KINDS[i]]
+    if item.configured ~= false and item.dirty and not item.loaded then
+      needLoad = true
+      break
     end
   end
-  table.sort(list, function(a, b)
-    if a.board ~= b.board then
-      return a.board < b.board
-    end
-    return tostring(a.userId) < tostring(b.userId)
-  end)
-  return list
-end
-
-local function deduct_committed(queue, batch, failedList)
-  local failedMap = {}
-  if type(failedList) == "table" then
-    for _, f in ipairs(failedList) do
-      local fKey = f.key or (tostring(f.userId) .. "#" .. tostring(f.board))
-      failedMap[fKey] = true
+  if needLoad then
+    self:_try_load_archives(player, tNow, force, storage)
+  end
+  if not has_dirty_archive(state) then
+    return "skipped"
+  end
+  local anyDirtyReady = false
+  for i = 1, #ARCHIVE_KINDS do
+    local item = state[ARCHIVE_KINDS[i]]
+    if item.configured ~= false and item.dirty and item.loaded then
+      anyDirtyReady = true
+      break
     end
   end
-  local succeededCount = 0
-  local failedCount = 0
-  for _, item in ipairs(batch) do
-    if failedMap[item.key] then
-      failedCount = failedCount + 1
-    else
-      succeededCount = succeededCount + 1
-      local qItem = queue[item.key]
-      if qItem then
-        qItem.delta = qItem.delta - item.delta
-        if qItem.delta <= 0 then
-          queue[item.key] = nil
+  if not anyDirtyReady then
+    return "failed"
+  end
+  local targetStorage = storage or self.storage
+  local values = {}
+  local sent = {}
+  local anySend = false
+  for i = 1, #ARCHIVE_KINDS do
+    local kind = ARCHIVE_KINDS[i]
+    local item = state[kind]
+    if item.configured ~= false and item.loaded then
+      local absValue = item.base + item.delta
+      if ArchiveValues.is_valid_count(absValue) then
+        values[kind] = absValue
+        sent[kind] = { value = absValue, delta = item.delta }
+        item.inFlight = false
+        item.pendingSentValue = nil
+        item.pendingSentDelta = 0
+        item.pendingSentEpoch = nil
+        anySend = true
+      end
+    end
+  end
+  if not anySend then
+    return "failed"
+  end
+  local pcallOk, saveOk, saveResult = false, false, nil
+  if targetStorage and type(targetStorage.save_player_archives) == "function" then
+    pcallOk, saveOk, saveResult = pcall(targetStorage.save_player_archives, player, values)
+  end
+  local anyFlushed = false
+  local anyFailed = false
+  for i = 1, #ARCHIVE_KINDS do
+    local kind = ARCHIVE_KINDS[i]
+    local item = state[kind]
+    local sentInfo = sent[kind]
+    if sentInfo ~= nil then
+      local itemOk = pcallOk and item_result_ok(saveResult, kind, saveOk == true)
+      if itemOk then
+        apply_save_success(item, sentInfo.value, sentInfo.delta)
+        if sentInfo.delta > 0 then
+          anyFlushed = true
+        end
+      else
+        apply_save_failure(item, tNow)
+        if sentInfo.delta > 0 then
+          anyFailed = true
         end
       end
     end
   end
-  return succeededCount, failedCount
+  refresh_pending_anchors(state)
+  refresh_legacy_dirty_fields(player)
+  if anyFailed then
+    return "failed"
+  end
+  if anyFlushed then
+    return "flushed"
+  end
+  return "skipped"
 end
 
-local function build_batch_entries(currentEntries, startIdx, endIdx, reason)
-  local batch = {}
-  for i = startIdx, endIdx do
-    local src = currentEntries[i]
-    batch[#batch + 1] = {
-      key = src.key,
-      userId = src.userId,
-      board = src.board,
-      delta = src.delta,
-      total = src.total,
-      name = src.name,
-      reason = reason,
-    }
+function LeaderboardStore:_collect_candidate_players(players, now, force)
+  local scratch = self._flushScratch
+  local prevCount = self._flushScratchCount or 0
+  local count = 0
+  if type(players) == "table" then
+    for _, player in pairs(players) do
+      if is_real_player(player) and has_dirty_archive(player.globalArchive) then
+        if force or is_eligible_for_auto_flush(player, now, false) then
+          count = count + 1
+          scratch[count] = player
+        end
+      end
+    end
   end
-  return batch
+  for i = count + 1, prevCount do
+    scratch[i] = nil
+  end
+  self._flushScratchCount = count
+  if count > 1 then
+    table.sort(scratch, compare_player_uid)
+  end
+  return scratch, count
 end
 
-function LeaderboardStore:_dispatch_batch(batch, tNow, force, storage)
-  local targetStorage = storage or self.storage
-  local pcallOk, saveOk, secondRes = pcall(targetStorage.save_board_scores, batch)
-  if pcallOk and saveOk ~= false then
-    return deduct_committed(self.pendingQueue, batch, nil), 0
+function LeaderboardStore:_flush_archive_candidates(players, now, force, storage)
+  local list, count = self:_collect_candidate_players(players, now, force)
+  if count == 0 then
+    return nil
   end
-  if not force then
-    self.backoffUntil = tNow + Config.BOARD_FLUSH_BACKOFF_SECONDS
+  local limit = count
+  if not force and limit > GLOBAL_ARCHIVE_FLUSH_MAX_PLAYERS_PER_FRAME then
+    limit = GLOBAL_ARCHIVE_FLUSH_MAX_PLAYERS_PER_FRAME
   end
-  if pcallOk and saveOk == false and type(secondRes) == "table" then
-    return deduct_committed(self.pendingQueue, batch, secondRes)
-  end
-  return 0, #batch
-end
-
-function LeaderboardStore:_flush_queue(reason, now, force, storage)
-  local targetStorage = storage or self.storage
-  if not targetStorage or not targetStorage.save_board_scores then
-    return { flushed = 0, failed = 0, skipped = true }
-  end
-  local tNow = now or 0.0
-  if (not force) and tNow + TIME_EPS < self.backoffUntil then
-    return { flushed = 0, failed = 0, deferred = true }
-  end
-
-  local entries = collect_sorted_pending(self.pendingQueue)
-  if #entries == 0 then
-    return { flushed = 0, failed = 0, skipped = true }
-  end
-
-  local batchSize = Config.BOARD_FLUSH_BATCH_SIZE
-  local maxAttempts = force and 4 or 1
-  local totalFlushed = 0
-  local lastFailed = 0
-
-  for attempt = 1, maxAttempts do
-    local currentEntries = (attempt == 1) and entries or collect_sorted_pending(self.pendingQueue)
-    if #currentEntries == 0 then
-      lastFailed = 0
-      break
-    end
-    lastFailed = 0
-    for startIdx = 1, #currentEntries, batchSize do
-      local endIdx = math.min(#currentEntries, startIdx + batchSize - 1)
-      local batch = build_batch_entries(currentEntries, startIdx, endIdx, reason)
-      local okCount, failCount = self:_dispatch_batch(batch, tNow, force, targetStorage)
-      totalFlushed = totalFlushed + okCount
-      lastFailed = lastFailed + failCount
-    end
-    if lastFailed == 0 then
-      break
+  local flushed = 0
+  local failed = 0
+  for i = 1, limit do
+    local status = self:_flush_one_player(list[i], now, force, storage)
+    if status == "flushed" then
+      flushed = flushed + 1
+    elseif status == "failed" then
+      failed = failed + 1
     end
   end
-
+  for i = 1, count do
+    list[i] = nil
+  end
+  self._flushScratchCount = 0
   return {
-    flushed = totalFlushed,
-    failed = lastFailed,
-    skipped = false,
+    flushed = flushed,
+    failed = failed,
+    skipped = (flushed + failed) == 0,
   }
 end
 
 function LeaderboardStore:flush_player(player, reason, now, storage)
-  local hasPlayerDirty = self:harvest_player(player)
-  if (not hasPlayerDirty) and (reason ~= "leave" or next(self.pendingQueue) == nil) then
+  local targetStorage = storage or self.storage
+  if not is_real_player(player) then
     return { flushed = 0, failed = 0, skipped = true }
   end
-  return self:_flush_queue(reason, now, false, storage)
+  if not has_dirty_archive(player.globalArchive) then
+    if reason == "leave" then
+      end_archive_player_session(self, player)
+    end
+    return { flushed = 0, failed = 0, skipped = true }
+  end
+  local force = reason == "leave" or reason == "close"
+  local status = self:_flush_one_player(player, now, force, targetStorage)
+  if reason == "leave" then
+    end_archive_player_session(self, player)
+  end
+  return {
+    flushed = (status == "flushed") and 1 or 0,
+    failed = (status == "failed") and 1 or 0,
+    skipped = status == "skipped",
+  }
 end
 
 function LeaderboardStore:flush_dirty_batch(players, reason, now, force, storage)
-  if players then
+  local targetStorage = storage or self.storage
+  local forceFlush = force == true or reason == "close" or reason == "leave"
+  local result = self:_flush_archive_candidates(players, now, forceFlush, targetStorage)
+  return result or { flushed = 0, failed = 0, skipped = true }
+end
+
+local function collect_candidate_players_async(self, players, now, blocked)
+  local scratch = self._flushScratch
+  local prevCount = self._flushScratchCount or 0
+  local count = 0
+  if type(players) == "table" then
     for _, player in pairs(players) do
-      self:harvest_player(player)
+      if is_real_player(player) and is_eligible_for_auto_flush(player, now, blocked) then
+        count = count + 1
+        scratch[count] = player
+      end
     end
   end
-  local targetStorage = storage or self.storage
-  local result = self:_flush_queue(reason, now, force == true, targetStorage)
-  if reason == "periodic" then
-    self:refresh_global_boards(targetStorage)
+  for i = count + 1, prevCount do
+    scratch[i] = nil
   end
-  return result
+  self._flushScratchCount = count
+  if count > 1 then
+    table.sort(scratch, compare_player_uid)
+  end
+  return scratch, count
+end
+
+local on_archive_save_complete
+
+function LeaderboardStore:_try_schedule_async_flush(player, now, storage)
+  local state = player.globalArchive
+  if
+    state == nil
+    or not has_dirty_archive(state)
+    or not is_valid_archive_session(player, state)
+  then
+    return "skipped"
+  end
+  local tNow = now or 0.0
+  local needLoad = false
+  for i = 1, #ARCHIVE_KINDS do
+    local item = state[ARCHIVE_KINDS[i]]
+    if item.configured ~= false and item.dirty and not item.loaded then
+      needLoad = true
+      break
+    end
+  end
+  if needLoad then
+    self:_try_load_archives(player, tNow, false, storage)
+  end
+  if not has_dirty_archive(state) then
+    return "skipped"
+  end
+  local anyDirtyReady = false
+  for i = 1, #ARCHIVE_KINDS do
+    local item = state[ARCHIVE_KINDS[i]]
+    if item.configured ~= false and item.dirty and item.loaded then
+      anyDirtyReady = true
+      break
+    end
+  end
+  if not anyDirtyReady then
+    return "failed"
+  end
+  local targetStorage = storage or self.storage
+  local asyncFn = targetStorage and targetStorage.save_player_archives_async or nil
+  if type(asyncFn) ~= "function" then
+    for i = 1, #ARCHIVE_KINDS do
+      local item = state[ARCHIVE_KINDS[i]]
+      if item.configured ~= false and item.dirty and item.loaded then
+        apply_save_failure(item, tNow)
+      end
+    end
+    return "failed"
+  end
+  local killItem = state.kill
+  local respawnItem = state.respawn
+  local killValue = nil
+  local respawnValue = nil
+  local killDelta = 0
+  local respawnDelta = 0
+  if killItem.configured ~= false and killItem.loaded then
+    local value = killItem.base + killItem.delta
+    if ArchiveValues.is_valid_count(value) then
+      killValue = value
+      killDelta = killItem.delta
+    end
+  end
+  if respawnItem.configured ~= false and respawnItem.loaded then
+    local value = respawnItem.base + respawnItem.delta
+    if ArchiveValues.is_valid_count(value) then
+      respawnValue = value
+      respawnDelta = respawnItem.delta
+    end
+  end
+  if killValue == nil and respawnValue == nil then
+    return "failed"
+  end
+  if killValue ~= nil then
+    killItem.inFlight = true
+    killItem.pendingSentValue = killValue
+    killItem.pendingSentDelta = killDelta
+    killItem.pendingSentAt = tNow
+    killItem.pendingSentEpoch = state.cancelEpoch
+  end
+  if respawnValue ~= nil then
+    respawnItem.inFlight = true
+    respawnItem.pendingSentValue = respawnValue
+    respawnItem.pendingSentDelta = respawnDelta
+    respawnItem.pendingSentAt = tNow
+    respawnItem.pendingSentEpoch = state.cancelEpoch
+  end
+  local pcallOk, scheduled = pcall(
+    asyncFn,
+    player,
+    killValue,
+    respawnValue,
+    on_archive_save_complete
+  )
+  if not pcallOk or scheduled ~= true then
+    if killValue ~= nil then
+      apply_save_failure(killItem, tNow)
+    end
+    if respawnValue ~= nil then
+      apply_save_failure(respawnItem, tNow)
+    end
+    return "failed"
+  end
+  return "scheduled"
+end
+
+local function complete_archive_item(state, kind, sentValue, saveOk, result)
+  if sentValue == nil then
+    return
+  end
+  local item = state[kind]
+  if not item.inFlight or item.pendingSentValue ~= sentValue then
+    return
+  end
+  if
+    state.sessionActive == false
+    or state.sessionToken == nil
+    or state.sessionToken.active ~= true
+    or item.pendingSentEpoch ~= state.cancelEpoch
+  then
+    item.inFlight = false
+    item.pendingSentValue = nil
+    item.pendingSentDelta = 0
+    item.pendingSentAt = 0.0
+    item.pendingSentEpoch = nil
+    return
+  end
+  local sentDelta = item.pendingSentDelta or 0
+  local sentAt = item.pendingSentAt or 0.0
+  local itemOk = item_result_ok(result, kind, saveOk == true)
+  if itemOk then
+    apply_save_success(item, sentValue, sentDelta)
+  else
+    item.inFlight = false
+    item.pendingSentValue = nil
+    item.pendingSentDelta = 0
+    item.pendingSentAt = 0.0
+    item.pendingSentEpoch = nil
+    item.writeFailures = item.writeFailures + 1
+    item.nextRetryAt = sentAt + GLOBAL_ARCHIVE_FLUSH_BACKOFF_SECONDS * item.writeFailures
+  end
+end
+
+on_archive_save_complete = function(player, killValue, respawnValue, saveOk, result)
+  local state = player and player.globalArchive or nil
+  if state == nil then
+    return
+  end
+  if not is_valid_archive_session(player, state) then
+    for i = 1, #ARCHIVE_KINDS do
+      local item = state[ARCHIVE_KINDS[i]]
+      item.inFlight = false
+      item.pendingSentValue = nil
+      item.pendingSentDelta = 0
+      item.pendingSentAt = 0.0
+      item.pendingSentEpoch = nil
+    end
+    return
+  end
+  complete_archive_item(state, "kill", killValue, saveOk, result)
+  complete_archive_item(state, "respawn", respawnValue, saveOk, result)
+  refresh_pending_anchors(state)
+  refresh_legacy_dirty_fields(player)
 end
 
 function LeaderboardStore:step_flush(players, now, storage)
-  local ticks = (self.flushTicks or 0) + 1
-  if ticks < BOARD_FLUSH_TICKS then
-    self.flushTicks = ticks
+  if self.closed then
     return false, nil
   end
-  self.flushTicks = 0
-  return true, self:flush_dirty_batch(players, "periodic", now, false, storage)
+  local targetStorage = storage or self.storage
+  local blocked = self.frameHadSettlement == true
+  self.frameHadSettlement = false
+  local list, count = collect_candidate_players_async(self, players, now, blocked)
+  if count == 0 then
+    return false, nil
+  end
+  local limit = count
+  if limit > GLOBAL_ARCHIVE_FLUSH_MAX_PLAYERS_PER_FRAME then
+    limit = GLOBAL_ARCHIVE_FLUSH_MAX_PLAYERS_PER_FRAME
+  end
+  local scheduled = 0
+  local failed = 0
+  for i = 1, limit do
+    local status = self:_try_schedule_async_flush(list[i], now, targetStorage)
+    if status == "scheduled" then
+      scheduled = scheduled + 1
+    elseif status == "failed" then
+      failed = failed + 1
+    end
+  end
+  local result = self._stepFlushResult
+  result.flushed = scheduled
+  result.failed = failed
+  result.skipped = (scheduled + failed) == 0
+  return result ~= nil, result
+end
+
+function LeaderboardStore:_cached_display_name(rankKey)
+  local known = self.knownPlayerNames[rankKey]
+  if known ~= nil and known ~= rankKey then
+    self.resolvedDisplayNames[rankKey] = known
+    self.failedDisplayNames[rankKey] = nil
+    return known
+  end
+  local cached = self.resolvedDisplayNames[rankKey]
+  if cached ~= nil and cached ~= rankKey then
+    return cached
+  end
+  return nil
+end
+
+function LeaderboardStore:_update_board_entry_names(rankKey, displayName)
+  local uid = tostring(rankKey)
+  local changed = false
+  for _, board in ipairs({ self.globalKillBoard, self.globalRespawnBoard }) do
+    for i = 1, #board do
+      local entry = board[i]
+      if
+        entry ~= nil
+        and (tostring(entry.rank_key) == uid or (entry.userId ~= nil and tostring(entry.userId) == uid))
+      then
+        if entry.name ~= displayName then
+          entry.name = displayName
+          changed = true
+        end
+      end
+    end
+  end
+  if changed then
+    self.globalBoardsDirty = true
+  end
+  return changed
+end
+
+function LeaderboardStore:_request_display_name_async(rankKey, storage)
+  if self.closed or rankKey == nil then
+    return
+  end
+  local key = tostring(rankKey)
+  if key == "" or self.pendingDisplayNames[key] or self.failedDisplayNames[key] then
+    return
+  end
+  if
+    (self.knownPlayerNames[key] ~= nil and self.knownPlayerNames[key] ~= key)
+    or (self.resolvedDisplayNames[key] ~= nil and self.resolvedDisplayNames[key] ~= key)
+  then
+    return
+  end
+  local targetStorage = storage or self.storage
+  local asyncFn = targetStorage and targetStorage.resolve_display_name_async or nil
+  if type(asyncFn) ~= "function" then
+    self.failedDisplayNames[key] = true
+    return
+  end
+  self.pendingDisplayNames[key] = true
+  local requestSeq = (self.displayNameRequestSeq[key] or 0) + 1
+  self.displayNameRequestSeq[key] = requestSeq
+  local function onResolved(value)
+    if self.pendingDisplayNames[key] ~= true then
+      return
+    end
+    if self.displayNameRequestSeq[key] ~= requestSeq then
+      return
+    end
+    self.pendingDisplayNames[key] = nil
+    if self.closed then
+      return
+    end
+    local known = self.knownPlayerNames[key]
+    if known ~= nil and known ~= key then
+      return
+    end
+    local resolved = nil
+    if type(value) == "string" and value ~= "" and value ~= key then
+      resolved = value
+    end
+    if resolved ~= nil then
+      self.resolvedDisplayNames[key] = resolved
+      self.failedDisplayNames[key] = nil
+      self:_update_board_entry_names(key, resolved)
+    else
+      self.failedDisplayNames[key] = true
+    end
+  end
+  local pcallOk, scheduled = pcall(asyncFn, key, onResolved)
+  if (not pcallOk or scheduled ~= true) and self.pendingDisplayNames[key] == true then
+    if self.displayNameRequestSeq[key] == requestSeq then
+      self.pendingDisplayNames[key] = nil
+      self.failedDisplayNames[key] = true
+    end
+  end
+end
+
+function LeaderboardStore:_normalize_global_rows(rows, limit, storage)
+  return LeaderboardRows.normalize(rows, limit or LEADERBOARD_TOP_LIMIT, function(rankKey)
+    local key = tostring(rankKey)
+    local cached = self:_cached_display_name(key)
+    if cached ~= nil then
+      return cached
+    end
+    if self.failedDisplayNames[key] then
+      return nil
+    end
+    self:_request_display_name_async(key, storage)
+    return self:_cached_display_name(key)
+  end)
 end
 
 function LeaderboardStore:refresh_global_boards(storage)
+  if self.closed then
+    return false
+  end
   local targetStorage = storage or self.storage
-  if not targetStorage or not targetStorage.load_board_top then
-    return
+  if not targetStorage then
+    return false
   end
-  local okKill, killTop = pcall(targetStorage.load_board_top, "kill", Config.LEADERBOARD_TOP_LIMIT)
-  if okKill and type(killTop) == "table" then
-    self.globalKillBoard = killTop
+  self.globalRefreshSeq = (self.globalRefreshSeq or 0) + 1
+  local seq = self.globalRefreshSeq
+  local pending = {
+    killDone = false,
+    respawnDone = false,
+    killRows = {},
+    respawnRows = {},
+  }
+  local limit = LEADERBOARD_TOP_LIMIT
+
+  local function finish(kind, rows)
+    if not self:_is_global_refresh_current(seq) then
+      return
+    end
+    local list = type(rows) == "table" and rows or {}
+    if kind == "kill" then
+      if pending.killDone then
+        return
+      end
+      pending.killDone = true
+      pending.killRows = list
+    else
+      if pending.respawnDone then
+        return
+      end
+      pending.respawnDone = true
+      pending.respawnRows = list
+    end
+    if not (pending.killDone and pending.respawnDone) then
+      return
+    end
+    local killEntries = self:_normalize_global_rows(pending.killRows, limit, targetStorage)
+    if not self:_is_global_refresh_current(seq) then
+      return
+    end
+    local respawnEntries = self:_normalize_global_rows(pending.respawnRows, limit, targetStorage)
+    if not self:_is_global_refresh_current(seq) then
+      return
+    end
+    self.globalKillBoard = killEntries
+    self.globalRespawnBoard = respawnEntries
+    self.globalBoardsDirty = true
   end
-  local okResp, respTop = pcall(targetStorage.load_board_top, "respawn", Config.LEADERBOARD_TOP_LIMIT)
-  if okResp and type(respTop) == "table" then
-    self.globalRespawnBoard = respTop
+
+  local function fetch(kind, archiveName)
+    local archiveId = nil
+    if type(targetStorage.resolve_archive_id) == "function" then
+      local ok, id = pcall(targetStorage.resolve_archive_id, archiveName)
+      if ok then
+        archiveId = id
+      end
+    end
+    if archiveId == nil then
+      finish(kind, {})
+      return
+    end
+    local asyncFn = targetStorage.fetch_embed_rank_async
+    if type(asyncFn) ~= "function" then
+      finish(kind, {})
+      return
+    end
+    local callback = function(rows)
+      finish(kind, rows)
+    end
+    local pcallOk, scheduled = pcall(asyncFn, archiveId, limit, callback)
+    if not pcallOk or scheduled ~= true then
+      finish(kind, {})
+    end
   end
+
+  fetch("kill", Config.GLOBAL_ARCHIVE_NAMES.KILL)
+  fetch("respawn", Config.GLOBAL_ARCHIVE_NAMES.RESPAWN)
+  return true
+end
+
+function LeaderboardStore:_is_global_refresh_current(seq)
+  return (not self.closed) and seq == self.globalRefreshSeq
+end
+
+function LeaderboardStore:consume_global_boards_dirty()
+  if self.globalBoardsDirty ~= true then
+    return false
+  end
+  self.globalBoardsDirty = false
+  return true
+end
+
+function LeaderboardStore:step_global_refresh(now, storage)
+  if self.closed then
+    return false
+  end
+  local tNow = now
+  if tNow == nil and self.clock and type(self.clock.now) == "function" then
+    local ok, value = pcall(self.clock.now, self.clock)
+    if ok then
+      tNow = value
+    end
+  end
+  if type(tNow) ~= "number" or tNow ~= tNow or tNow == math.huge or tNow == -math.huge then
+    return false
+  end
+  if self.globalRefreshDueAt == nil then
+    self.globalRefreshDueAt = tNow + GLOBAL_LEADERBOARD_REFRESH_SECONDS
+    return false
+  end
+  if tNow + TIME_EPS < self.globalRefreshDueAt then
+    return false
+  end
+  self.globalRefreshDueAt = tNow + GLOBAL_LEADERBOARD_REFRESH_SECONDS
+  self:refresh_global_boards(storage)
+  return true
+end
+
+function LeaderboardStore:close()
+  for _, player in pairs(self.activeArchivePlayers or {}) do
+    local state = player.globalArchive
+    if state ~= nil then
+      state.sessionActive = false
+      state.cancelEpoch = (state.cancelEpoch or 0) + 1
+    end
+  end
+  self.activeArchivePlayers = {}
+  self.closed = true
+  self.globalRefreshSeq = (self.globalRefreshSeq or 0) + 1
+  self.globalBoardsDirty = false
+  self.globalRefreshDueAt = nil
 end
 
 return LeaderboardStore

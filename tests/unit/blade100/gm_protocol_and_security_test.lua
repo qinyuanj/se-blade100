@@ -687,7 +687,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     end
   end)
 
-  it("LeaderboardStore 对假人及真杀假人零 dirtyKillDelta/dirtyRespawnDelta/OrderedDataStore 污染，且保留 R-029b 榜首悬赏", function()
+  it("LeaderboardStore 对假人及真杀假人零 dirtyKillDelta/dirtyRespawnDelta/全服自定义数据污染，且保留 R-029b 榜首悬赏", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 502 })
     local rt = Runtime.new(host.ports)
 
@@ -711,8 +711,8 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.are.equal(0, dummyPlayer.dirtyKillDelta)
     store:on_respawn(dummyPlayer, 4.0)
     assert.are.equal(0, dummyPlayer.dirtyRespawnDelta)
-    assert.is_false(store:harvest_player(dummyPlayer))
-    assert.is_nil(next(store.pendingQueue))
+    assert.is_true(store:flush_player(dummyPlayer, "leave", 4.0, host.ports.storage).skipped)
+    assert.are.equal(0, #host:get_archive_writes())
 
     assert.is_true(rt:on_gm_command("real_1", { action = "break_all_blades" }, true).ok)
     local hurtDummy = rt:on_gm_command("real_1", { action = "spawn_dummy", preset = "maxed" }, true)
@@ -768,7 +768,7 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_true(sawBountyFx)
 
     rt:on_close()
-    assert.are.equal(0, #host:get_board_writes())
+    assert.are.equal(0, #host:get_archive_writes())
   end)
 
   it("Economy 彻底禁止假人购买、支付暂停与永久资产持久化读写", function()

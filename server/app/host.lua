@@ -1,4 +1,7 @@
-local Config = require("common.kernel.api").Config
+local KernelApi = require("common.kernel.api")
+local Config = KernelApi.Config
+local ArchiveValues = KernelApi.ArchiveValues
+local LeaderboardRows = KernelApi.LeaderboardRows
 local Protocol = require("common.protocol.api").Protocol
 local Rng = require("server.core.api").Rng
 local Runtime = require("server.app.runtime")
@@ -215,6 +218,7 @@ local function create_host_internal(rawEnv)
 
   local trackedPlayers = {}
   local trackedChars = {}
+  local archiveSessionTokens = {}
   local trackedIceUnits = {}
   local trackedWorldDrops = {}
   local dropRenderPools = {}
@@ -225,7 +229,6 @@ local function create_host_internal(rawEnv)
   local dummyContainer = nil
   local botContainer = nil
   local permStore = nil
-  local orderedStores = {}
   local fxEvent = nil
   local uiEvent = nil
 
@@ -245,6 +248,7 @@ local function create_host_internal(rawEnv)
   local trackers = {
     players = trackedPlayers,
     chars = trackedChars,
+    archiveSessionTokens = archiveSessionTokens,
   }
 
   local initSeed
@@ -1273,86 +1277,664 @@ local function create_host_internal(rawEnv)
     return ok, err
   end
 
-  local function get_ordered_store(boardKind)
-    local storeName = (boardKind == "respawn") and Config.BOARD_STORE_NAMES.RESPAWN or Config.BOARD_STORE_NAMES.KILL
-    if not orderedStores[storeName] then
-      local ds = g:GetService("DataStoreService")
-      if ds and ds.GetOrderedDataStore then
-        orderedStores[storeName] = ds:GetOrderedDataStore(storeName)
-      end
+  local archiveIdCache = {}
+  local storageDegraded = {}
+
+  local function note_storage_degraded(operation, reason)
+    local normalized = reason or "unavailable"
+    if storageDegraded[operation] ~= normalized then
+      storageDegraded[operation] = normalized
     end
-    return orderedStores[storeName]
   end
 
-  function storage.save_board_scores(entries)
-    if type(entries) ~= "table" or #entries == 0 then
+  local function clear_storage_degraded(operation)
+    if storageDegraded[operation] ~= nil then
+      storageDegraded[operation] = nil
+    end
+  end
+
+  local function get_service_safe(name)
+    local ok, service = pcall(function()
+      return g:GetService(name)
+    end)
+    if ok then
+      return service
+    end
+    return nil
+  end
+
+  local function resolve_archive_player_ref(player)
+    if player == nil then
+      return nil
+    end
+    local userId = extract_player_user_id(player)
+    if userId == nil then
+      return nil
+    end
+    local tracked = trackedPlayers[userId]
+    local isRuntimeDescriptor = type(player) == "table"
+      and read_field_safe(player, "UserId") == nil and read_field_safe(player, "userId") ~= nil
+    local activeToken = archiveSessionTokens[userId]
+    local function validate_runtime_token(currentPlayer)
+      local token = read_field_safe(player, "_hostSession")
+      if
+        type(token) ~= "table"
+        or token.active ~= true
+        or tostring(token.userId) ~= tostring(userId)
+        or token ~= activeToken
+        or activeToken == nil
+        or activeToken.active ~= true
+        or activeToken.player ~= currentPlayer
+        or tostring(activeToken.userId) ~= tostring(userId)
+      then
+        return false
+      end
       return true
     end
-    local failed = {}
-    for _, entry in ipairs(entries) do
-      local delta = math.floor(entry.delta or 0)
-      if delta > 0 then
-        local store = get_ordered_store(entry.board)
-        if store then
-          local key = tostring(entry.userId)
-          local ok, err = pcall(function()
-            if store.IncrementAsync then
-              return store:IncrementAsync(key, delta)
-            elseif store.SetAsync then
-              return store:SetAsync(key, math.floor(entry.total or delta))
-            end
+    if Players and type(Players.GetPlayerByUserId) == "function" then
+      local ok, current = pcall(function()
+        return Players:GetPlayerByUserId(userId)
+      end)
+      if not ok or current == nil then
+        return nil
+      end
+      if isRuntimeDescriptor then
+        if tracked == nil or tracked ~= current then
+          return nil
+        end
+        if not validate_runtime_token(current) then
+          return nil
+        end
+        return current
+      end
+      if current == player then
+        return current
+      end
+      return nil
+    end
+    if isRuntimeDescriptor then
+      local token = read_field_safe(player, "_hostSession")
+      if
+        type(token) ~= "table"
+        or token.active ~= true
+        or tostring(token.userId) ~= tostring(userId)
+        or token ~= activeToken
+        or activeToken == nil
+        or tracked ~= token.player
+      then
+        return nil
+      end
+      if tracked ~= nil and is_object_like(tracked) then
+        return tracked
+      end
+      return nil
+    end
+    if not isRuntimeDescriptor and is_object_like(player) then
+      return player
+    end
+    return nil
+  end
+
+  function storage.resolve_archive_id(name)
+    if type(name) ~= "string" or name == "" then
+      return nil, "invalid_archive_name"
+    end
+    local cached = archiveIdCache[name]
+    if cached ~= nil then
+      return cached, nil
+    end
+    local archiveService = get_service_safe("ArchiveService")
+    if not archiveService then
+      local reason = "ArchiveService unavailable"
+      note_storage_degraded("ArchiveService", reason)
+      return nil, reason
+    end
+    local ok, id = pcall(function()
+      return archiveService:GetCustomArchiveIdByName(name)
+    end)
+    if not ok then
+      local reason = tostring(id)
+      note_storage_degraded("ArchiveService", reason)
+      return nil, reason
+    end
+    if type(id) ~= "number" or id ~= math.floor(id) then
+      local reason = "archive_not_configured:" .. name
+      note_storage_degraded("archive:" .. name, reason)
+      return nil, reason
+    end
+    clear_storage_degraded("ArchiveService")
+    clear_storage_degraded("archive:" .. name)
+    archiveIdCache[name] = id
+    return id, nil
+  end
+
+  local function is_archive_not_configured_reason(reason)
+    return type(reason) == "string" and reason:find("archive_not_configured:", 1, true) ~= nil
+  end
+
+  local function resolve_archive_kinds()
+    local killId, killErr = storage.resolve_archive_id(Config.GLOBAL_ARCHIVE_NAMES.KILL)
+    local respawnId, respawnErr = storage.resolve_archive_id(Config.GLOBAL_ARCHIVE_NAMES.RESPAWN)
+    return {
+      kill = { id = killId, err = killErr },
+      respawn = { id = respawnId, err = respawnErr },
+    }
+  end
+
+  function storage.load_player_archives(player)
+    local playerRef = resolve_archive_player_ref(player)
+    if playerRef == nil then
+      return false, nil, "invalid_player"
+    end
+    local targets = resolve_archive_kinds()
+    local entries = {}
+    local errors = {}
+    local anyFailed = false
+    local archiveService = nil
+    local function get_archive_service()
+      if archiveService == nil then
+        archiveService = get_service_safe("ArchiveService") or false
+      end
+      return archiveService or nil
+    end
+    for _, kind in ipairs({ "kill", "respawn" }) do
+      local target = targets[kind]
+      local id = target.id
+      local resolveErr = target.err
+      if type(id) ~= "number" or id ~= math.floor(id) then
+        if is_archive_not_configured_reason(resolveErr) then
+          entries[kind] = {
+            configured = false,
+            ok = true,
+            skipped = true,
+            reason = resolveErr,
+          }
+        else
+          local reason = resolveErr or "archive_unavailable"
+          entries[kind] = {
+            configured = true,
+            ok = false,
+            error = reason,
+          }
+          anyFailed = true
+          errors[#errors + 1] = reason
+        end
+      else
+        local service = get_archive_service()
+        if not service then
+          local reason = "ArchiveService unavailable"
+          entries[kind] = {
+            configured = true,
+            ok = false,
+            error = reason,
+          }
+          anyFailed = true
+          errors[#errors + 1] = reason
+        else
+          local ok, value = pcall(function()
+            return service:GetCustomArchive(playerRef, id)
           end)
           if not ok then
-            failed[#failed + 1] = {
-              key = entry.key,
-              userId = entry.userId,
-              board = entry.board,
-              delta = delta,
-              err = err,
+            local reason = tostring(value)
+            entries[kind] = {
+              configured = true,
+              ok = false,
+              error = reason,
             }
+            anyFailed = true
+            errors[#errors + 1] = reason
+          else
+            local parsed, parseErr = ArchiveValues.parse_stored_value(value)
+            if parsed == nil then
+              entries[kind] = {
+                configured = true,
+                ok = false,
+                error = parseErr,
+              }
+              anyFailed = true
+              errors[#errors + 1] = parseErr
+            else
+              entries[kind] = {
+                configured = true,
+                ok = true,
+                value = parsed,
+              }
+            end
           end
         end
       end
     end
-    if #failed > 0 then
-      return false, failed
+    if anyFailed then
+      local reason = table.concat(errors, "; ")
+      return false, entries, reason
     end
+    return true, entries, nil
+  end
+
+  function storage.save_player_archives(player, values)
+    local playerRef = resolve_archive_player_ref(player)
+    if playerRef == nil then
+      return false, nil, "invalid_player"
+    end
+    if type(values) ~= "table" then
+      return false, nil, "invalid_values"
+    end
+    for _, kind in ipairs({ "kill", "respawn" }) do
+      local value = values[kind]
+      if value ~= nil and not ArchiveValues.is_valid_count(value) then
+        return false, {
+          kill = { configured = true, ok = false, error = "invalid_values" },
+          respawn = { configured = true, ok = false, error = "invalid_values" },
+        }, "invalid_values"
+      end
+    end
+    local targets = resolve_archive_kinds()
+    local result = {}
+    local errors = {}
+    local anyFailed = false
+    local archiveService = nil
+    local function get_archive_service()
+      if archiveService == nil then
+        archiveService = get_service_safe("ArchiveService") or false
+      end
+      return archiveService or nil
+    end
+    for _, kind in ipairs({ "kill", "respawn" }) do
+      local target = targets[kind]
+      local id = target.id
+      local resolveErr = target.err
+      local value = values[kind]
+      if type(id) ~= "number" or id ~= math.floor(id) then
+        if is_archive_not_configured_reason(resolveErr) then
+          result[kind] = {
+            configured = false,
+            ok = true,
+            skipped = true,
+            reason = resolveErr,
+          }
+        else
+          local reason = resolveErr or "archive_unavailable"
+          result[kind] = {
+            configured = true,
+            ok = false,
+            error = reason,
+          }
+          anyFailed = true
+          errors[#errors + 1] = reason
+        end
+      elseif value == nil then
+        result[kind] = {
+          configured = true,
+          ok = true,
+          skipped = true,
+          reason = "not_provided",
+        }
+      elseif not ArchiveValues.is_valid_count(value) then
+        result[kind] = {
+          configured = true,
+          ok = false,
+          error = "invalid_values",
+        }
+        anyFailed = true
+        errors[#errors + 1] = "invalid_values"
+      else
+        local service = get_archive_service()
+        if not service then
+          local reason = "ArchiveService unavailable"
+          result[kind] = {
+            configured = true,
+            ok = false,
+            error = reason,
+          }
+          anyFailed = true
+          errors[#errors + 1] = reason
+        else
+          local ok, err = pcall(function()
+            service:SetCustomArchive(playerRef, id, value)
+          end)
+          if ok then
+            result[kind] = {
+              configured = true,
+              ok = true,
+              value = value,
+            }
+          else
+            local reason = tostring(err)
+            result[kind] = {
+              configured = true,
+              ok = false,
+              error = reason,
+            }
+            anyFailed = true
+            errors[#errors + 1] = reason
+          end
+        end
+      end
+    end
+    if anyFailed then
+      local reason = table.concat(errors, "; ")
+      return false, result, reason
+    end
+    return true, result, nil
+  end
+
+  local function call_in_yieldable_coroutine(fn)
+    local okYieldable, yieldable = pcall(function()
+      return coroutine ~= nil and coroutine.isyieldable ~= nil and coroutine.isyieldable()
+    end)
+    if okYieldable and yieldable == true then
+      local ok, result = pcall(fn)
+      return ok, result, true
+    end
+    local taskService = get_service_safe("Task")
+    local spawnFn = taskService and read_field_safe(taskService, "Spawn") or nil
+    if type(spawnFn) == "function" then
+      local box = { done = false, ok = false, result = nil }
+      local okSpawn = pcall(spawnFn, taskService, function()
+        local ok, result = pcall(fn)
+        box.ok = ok
+        box.result = result
+        box.done = true
+      end)
+      if okSpawn and box.done then
+        return box.ok == true, box.result, true
+      end
+      return false, "not_yieldable", false
+    end
+    local ok, result = pcall(fn)
+    return ok, result, true
+  end
+
+  function storage.fetch_embed_rank(archiveId, limit)
+    if archiveId == nil then
+      return {}
+    end
+    local maxRows = Config.LEADERBOARD_TOP_LIMIT
+    if type(limit) == "number" then
+      maxRows = math.floor(limit)
+      if maxRows > Config.LEADERBOARD_TOP_LIMIT then
+        maxRows = Config.LEADERBOARD_TOP_LIMIT
+      end
+    end
+    if maxRows <= 0 then
+      return {}
+    end
+    local rankService = get_service_safe("RankService")
+    if not rankService then
+      note_storage_degraded("RankService", "RankService unavailable")
+      return {}
+    end
+    local ok, rows, ran = call_in_yieldable_coroutine(function()
+      return rankService:GetEmbedRankListAsync(Config.EMBED_RANK_ARCHIVE_TYPE, tostring(archiveId), true)
+    end)
+    if not ran then
+      note_storage_degraded("RankService", "not_yieldable")
+      return {}
+    end
+    if not ok then
+      note_storage_degraded("RankService", tostring(rows))
+      return {}
+    end
+    if type(rows) ~= "table" then
+      note_storage_degraded("RankService", "invalid_rank_rows")
+      return {}
+    end
+    clear_storage_degraded("RankService")
+    return LeaderboardRows.normalize_fetched(rows, maxRows)
+  end
+
+  function storage.fetch_embed_rank_async(archiveId, limit, onComplete)
+    if type(onComplete) ~= "function" then
+      return false
+    end
+    local function run()
+      local ok, rows = pcall(storage.fetch_embed_rank, archiveId, limit)
+      if not ok or type(rows) ~= "table" then
+        rows = {}
+      end
+      pcall(onComplete, rows)
+    end
+    local taskService = get_service_safe("Task")
+    local spawnFn = taskService and read_field_safe(taskService, "Spawn") or nil
+    if type(spawnFn) ~= "function" then
+      note_storage_degraded("fetch_embed_rank_async", "task_service_unavailable")
+      return false
+    end
+    local okSpawn, spawnResult = pcall(spawnFn, taskService, run)
+    if not okSpawn or spawnResult == false then
+      note_storage_degraded("fetch_embed_rank_async", okSpawn and "task_spawn_rejected" or tostring(spawnResult))
+      return false
+    end
+    clear_storage_degraded("fetch_embed_rank_async")
     return true
   end
 
-  function storage.load_board_top(boardKind, limit)
-    local store = get_ordered_store(boardKind)
-    if not store or not store.GetSortedAsync then
-      return {}
+  function storage.save_player_archives_async(player, killValue, respawnValue, onComplete)
+    if type(onComplete) ~= "function" then
+      return false
     end
-    local topN = limit or Config.LEADERBOARD_TOP_LIMIT
-    local ok, pages = pcall(function()
-      return store:GetSortedAsync(false, topN)
-    end)
-    if not ok or not pages or not pages.GetCurrentPage then
-      return {}
+    if resolve_archive_player_ref(player) == nil then
+      note_storage_degraded("save_player_archives_async", "invalid_player")
+      return false
     end
-    local okPage, rows = pcall(function()
-      return pages:GetCurrentPage()
-    end)
-    if not okPage or type(rows) ~= "table" then
-      return {}
+    local scheduledState = type(player) == "table" and read_field_safe(player, "globalArchive") or nil
+    local scheduledEpoch = type(scheduledState) == "table"
+        and read_field_safe(scheduledState, "cancelEpoch")
+      or nil
+    local function run()
+      local liveRef = resolve_archive_player_ref(player)
+      local liveState = type(player) == "table" and read_field_safe(player, "globalArchive") or nil
+      local staleWrite = liveRef == nil
+      if type(scheduledState) == "table" and liveState ~= scheduledState then
+        staleWrite = true
+      end
+      if not staleWrite and type(liveState) == "table" then
+        if read_field_safe(liveState, "sessionActive") == false then
+          staleWrite = true
+        elseif
+          scheduledEpoch ~= nil
+          and read_field_safe(liveState, "cancelEpoch") ~= scheduledEpoch
+        then
+          staleWrite = true
+        end
+      end
+      if staleWrite then
+        pcall(onComplete, player, killValue, respawnValue, false, nil)
+        return
+      end
+      local values = {}
+      if killValue ~= nil then
+        values.kill = killValue
+      end
+      if respawnValue ~= nil then
+        values.respawn = respawnValue
+      end
+      local callOk, saveOk, result = pcall(storage.save_player_archives, player, values)
+      local succeeded = callOk and saveOk == true
+      pcall(onComplete, player, killValue, respawnValue, succeeded, callOk and result or nil)
     end
-    local out = {}
-    for i, item in ipairs(rows) do
-      out[i] = {
-        rank = i,
-        userId = item.Key,
-        score = item.Value or 0,
-      }
+    local taskService = get_service_safe("Task")
+    local spawnFn = taskService and read_field_safe(taskService, "Spawn") or nil
+    if type(spawnFn) ~= "function" then
+      note_storage_degraded("save_player_archives_async", "task_service_unavailable")
+      return false
     end
-    return out
+    local okSpawn, spawnResult = pcall(spawnFn, taskService, run)
+    if not okSpawn or spawnResult == false then
+      note_storage_degraded("save_player_archives_async", okSpawn and "task_spawn_rejected" or tostring(spawnResult))
+      return false
+    end
+    clear_storage_degraded("save_player_archives_async")
+    return true
+  end
+
+  local displayNameCache = {}
+
+  local function normalize_display_key(rankKey)
+    if rankKey == nil then
+      return nil
+    end
+    local key = tostring(rankKey)
+    if key == "" then
+      return nil
+    end
+    return key
+  end
+
+  local function normalize_nonempty_name(value)
+    if type(value) ~= "string" or value == "" then
+      return nil
+    end
+    return value
+  end
+
+  local function read_online_player_name(player)
+    if player == nil then
+      return nil
+    end
+    local getNameFn = read_field_safe(player, "GetName")
+    if type(getNameFn) == "function" then
+      local ok, name = pcall(getNameFn, player)
+      if ok then
+        local normalized = normalize_nonempty_name(name)
+        if normalized then
+          return normalized
+        end
+      end
+    end
+    return normalize_nonempty_name(read_field_safe(player, "Name"))
+  end
+
+  local function resolve_display_name_cached(key)
+    if Players and type(Players.GetPlayerByUserId) == "function" then
+      local okPlayer, player = pcall(function()
+        return Players:GetPlayerByUserId(key)
+      end)
+      if okPlayer and player ~= nil then
+        local onlineName = read_online_player_name(player)
+        if onlineName and onlineName ~= key then
+          displayNameCache[key] = onlineName
+          return onlineName
+        end
+      end
+    end
+    local cached = displayNameCache[key]
+    if cached ~= nil then
+      if cached == false then
+        return nil
+      end
+      return cached
+    end
+    if Players and type(Players.GetNameFromUserIdAsync) == "function" then
+      local ok, result, ran = call_in_yieldable_coroutine(function()
+        return Players:GetNameFromUserIdAsync(key)
+      end)
+      if not ran then
+        displayNameCache[key] = false
+        return nil
+      end
+      if ok then
+        local resolved = normalize_nonempty_name(result)
+        if resolved and resolved ~= key then
+          displayNameCache[key] = resolved
+          return resolved
+        end
+      end
+    end
+    displayNameCache[key] = false
+    return nil
+  end
+
+  function storage.resolve_display_name(rankKey)
+    local key = normalize_display_key(rankKey)
+    if key == nil then
+      return nil
+    end
+    return resolve_display_name_cached(key)
+  end
+
+  function storage.resolve_display_name_async(rankKey, onComplete)
+    if type(onComplete) ~= "function" then
+      return false
+    end
+    local key = normalize_display_key(rankKey)
+    if key == nil then
+      pcall(onComplete, nil)
+      return true
+    end
+    local function run()
+      local ok, value = pcall(resolve_display_name_cached, key)
+      local resolved = ok and normalize_nonempty_name(value) or nil
+      if resolved == key then
+        resolved = nil
+      end
+      pcall(onComplete, resolved)
+    end
+    local taskService = get_service_safe("Task")
+    local spawnFn = taskService and read_field_safe(taskService, "Spawn") or nil
+    if type(spawnFn) ~= "function" then
+      note_storage_degraded("resolve_display_name_async", "task_service_unavailable")
+      return false
+    end
+    local okSpawn, spawnResult = pcall(spawnFn, taskService, run)
+    if not okSpawn or spawnResult == false then
+      note_storage_degraded(
+        "resolve_display_name_async",
+        okSpawn and "task_spawn_rejected" or tostring(spawnResult)
+      )
+      return false
+    end
+    clear_storage_degraded("resolve_display_name_async")
+    return true
   end
 
   function platform.bind_to_close(fn)
     if g.BindToClose then
       pcall(g.BindToClose, g, fn)
     end
+  end
+
+  function platform.create_session_token(userId)
+    local token = {
+      userId = userId,
+      active = true,
+    }
+    archiveSessionTokens[userId] = token
+    return token
+  end
+
+  function platform.get_session_token(userId)
+    local active = archiveSessionTokens[userId]
+    if type(active) == "table" and active.active == true then
+      return active
+    end
+    return nil
+  end
+
+  function platform.finish_session_token(userId, token)
+    if type(token) == "table" then
+      token.active = false
+    end
+    if token == nil then
+      local active = archiveSessionTokens[userId]
+      if type(active) == "table" then
+        active.active = false
+      end
+      archiveSessionTokens[userId] = nil
+    elseif archiveSessionTokens[userId] == token then
+      archiveSessionTokens[userId] = nil
+    end
+  end
+
+  function platform.is_session_token_current(userId, token)
+    local active = archiveSessionTokens[userId]
+    return type(token) == "table"
+      and token.active == true
+      and active ~= nil
+      and active == token
+      and active.active == true
+      and active.userId ~= nil
+      and tostring(active.userId) == tostring(userId)
   end
 
   function platform.prompt_goods(userId, goodsId)
@@ -1439,6 +2021,11 @@ function Host.start(rawEnv, opts)
 
   local function make_player_session_epoch(player, userId, key)
     return StaticScope.new("PlayerSession:" .. key, function(s)
+      local sessionToken = {
+        userId = userId,
+        player = player,
+        active = true,
+      }
       local name = tostring(userId)
       local getNameFn = read_field_safe(player, "GetName")
       if type(getNameFn) == "function" then
@@ -1454,6 +2041,7 @@ function Host.start(rawEnv, opts)
 
       activeSessionPlayer[key] = player
       trackers.players[userId] = player
+      trackers.archiveSessionTokens[userId] = sessionToken
 
       local function stop_pending_poll()
         local scope = pendingPollScope
@@ -1482,7 +2070,11 @@ function Host.start(rawEnv, opts)
         if ownsSession then
           activeSessionPlayer[key] = nil
           joinedPlayers[userId] = nil
-          runtime:on_player_leave(userId)
+          runtime:on_player_leave(userId, sessionToken)
+        end
+        sessionToken.active = false
+        if trackers.archiveSessionTokens[userId] == sessionToken then
+          trackers.archiveSessionTokens[userId] = nil
         end
         if trackers.players[userId] == player then
           trackers.players[userId] = nil
@@ -1508,7 +2100,7 @@ function Host.start(rawEnv, opts)
           joinedPlayers[userId] = true
           run_on_yieldable_thread(g, function()
             if sessionAlive then
-              runtime:on_player_join(userId, name)
+              runtime:on_player_join(userId, name, sessionToken)
             end
           end)
         end

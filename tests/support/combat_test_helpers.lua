@@ -1,11 +1,17 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
+local Protocol = require("common.protocol.api").Protocol
 
 local CombatTestHelpers = {}
 
 local DAMAGE_HELPER_PREFIX = "__test_dmg_helper_"
 local STREAK_FODDER_PREFIX = "__test_streak_fodder_"
+local PARK_GRID_ORIGIN_X = -180.0
+local PARK_GRID_ORIGIN_Z = -180.0
+local PARK_GRID_COLUMNS = 10
+local PARK_GRID_SPACING = 16.0
+local PARK_PLAYER_Y = 2.0
 local helperSeq = 0
 
 local function next_helper_id(prefix)
@@ -107,11 +113,26 @@ function CombatTestHelpers.park_other_players(host, rt, excludeSet)
     end
   end
   table.sort(uids)
-  for idx, uid in ipairs(uids) do
-    local col = (idx - 1) % 10
-    local row = math.floor((idx - 1) / 10)
-    host:set_player_position(uid, -180.0 + col * 16.0, 2.0, -180.0 + row * 16.0)
+  CombatTestHelpers.park_players_grid(host, uids)
+end
+
+function CombatTestHelpers.park_players_grid(host, userIds)
+  local sortedIds = {}
+  for idx, uid in ipairs(userIds or {}) do
+    sortedIds[idx] = uid
   end
+  table.sort(sortedIds)
+  for idx, uid in ipairs(sortedIds) do
+    local x, y, z = CombatTestHelpers.park_grid_position(idx - 1)
+    host:set_player_position(uid, x, y, z)
+  end
+end
+
+function CombatTestHelpers.park_grid_position(zeroBasedIndex, spacing)
+  local step = spacing or PARK_GRID_SPACING
+  local col = zeroBasedIndex % PARK_GRID_COLUMNS
+  local row = math.floor(zeroBasedIndex / PARK_GRID_COLUMNS)
+  return PARK_GRID_ORIGIN_X + col * step, PARK_PLAYER_Y, PARK_GRID_ORIGIN_Z + row * step
 end
 
 function CombatTestHelpers.wait_immunity_end(host, rt, userIds, dt)
@@ -644,6 +665,26 @@ function CombatTestHelpers.count_fx_events(host, eventType, iceId)
     for j = 1, #batch do
       local ev = batch[j]
       if ev.type == eventType and (iceId == nil or ev.iceId == iceId) then
+        total = total + 1
+      end
+    end
+  end
+  return total
+end
+
+function CombatTestHelpers.count_player_kill_events(host, victimId, killerId)
+  local total = 0
+  local eventType = Protocol.FX_EVENT_TYPE.PLAYER_KILL
+  local batches = host:get_fx_batches()
+  for i = 1, #batches do
+    local batch = batches[i]
+    for j = 1, #batch do
+      local ev = batch[j]
+      if
+        ev.type == eventType
+        and ev.victimId == victimId
+        and (killerId == nil or ev.killerId == killerId)
+      then
         total = total + 1
       end
     end

@@ -1,6 +1,8 @@
 local KernelApi = require("common.kernel.api")
 local Config = KernelApi.Config
 local SpatialTopology = KernelApi.SpatialTopology
+local ArchiveValues = KernelApi.ArchiveValues
+local LeaderboardRows = KernelApi.LeaderboardRows
 
 local FakeHost = {}
 local atan2 = math.atan2 or math.atan
@@ -61,21 +63,152 @@ function FakeHost.new(opts)
   local loadPermHandler = opts.load_perm_handler
   local savePermHandler = opts.save_perm_handler
   local promptGoodsCalls = {}
-  local boardWrites = {}
   local fxBatches = {}
   local uiMessages = {}
   local closeCallbacks = {}
   local iceBlocks = {}
   local worldDrops = {}
   local staticRaycast = opts.raycast_static
-  local customSaveBoardScores = opts.save_board_scores
-  local boardTops = opts.board_tops or { kill = {}, respawn = {} }
-  local boardTopReads = 0
+  local archiveIds = opts.archive_ids
+  if archiveIds == nil then
+    archiveIds = {
+      [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 101,
+      [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 102,
+    }
+  end
+  local archiveServiceAvailable = opts.archive_service_available ~= false
+  local archiveData = {}
+  local archiveWrites = {}
+  local archiveReads = {}
+  local archiveReadHandler = opts.load_archive_handler
+  local archiveWriteHandler = opts.save_archive_handler
+  local invalidArchivePlayers = {}
+  local archiveSessions = {}
+  local archiveSessionBindings = setmetatable({}, { __mode = "k" })
+  local archiveIssuedTokens = setmetatable({}, { __mode = "k" })
+  local archiveActiveTokens = {}
+  local storage = {}
+  local rankServiceAvailable = opts.rank_service_available ~= false
+  local embedRanks = opts.embed_ranks or {}
+  local embedRankCalls = {}
+  local embedRankHandler = opts.embed_rank_handler
+  local embedRankAsyncDeferred = opts.defer_embed_rank_async == true
+  local embedRankAsyncUnavailable = opts.embed_rank_async_unavailable == true
+  local pendingEmbedRankRequests = {}
+  local archiveSaveAsyncDeferred = opts.defer_archive_save_async == true
+  local archiveSaveAsyncUnavailable = opts.save_archive_async_unavailable == true
+  local archiveSaveAsyncCalls = {}
+  local pendingArchiveSaveRequests = {}
+  local onlineDisplayNames = opts.online_display_names or {}
+  local offlineDisplayNames = opts.display_names or {}
+  local displayNameHandler = opts.display_name_handler
+  local displayNameCache = {}
+  local displayNameQueries = {}
+  local archiveIdCache = {}
+
+  local function seed_archive_values(seed)
+    if type(seed) ~= "table" then
+      return
+    end
+    local killId = archiveIds[Config.GLOBAL_ARCHIVE_NAMES.KILL]
+    local respawnId = archiveIds[Config.GLOBAL_ARCHIVE_NAMES.RESPAWN]
+    for userId, row in pairs(seed) do
+      if type(row) == "table" then
+        local rec = archiveData[userId] or {}
+        if row.kill ~= nil and killId ~= nil then
+          rec[killId] = row.kill
+        end
+        if row.respawn ~= nil and respawnId ~= nil then
+          rec[respawnId] = row.respawn
+        end
+        archiveData[userId] = rec
+      end
+    end
+  end
+  seed_archive_values(opts.archive_values)
+
+  local function extract_uid(player)
+    if player == nil then
+      return nil
+    end
+    if type(player) == "number" or type(player) == "string" then
+      return player
+    end
+    if type(player) == "table" then
+      return player.userId or player.UserId
+    end
+    return nil
+  end
+
+  local function resolve_fake_archive_player(player)
+    if player == nil then
+      return nil
+    end
+    local uid = extract_uid(player)
+    if uid == nil then
+      return nil
+    end
+    if type(player) == "table" and (player.valid == false or player.invalid == true) then
+      return nil
+    end
+    if invalidArchivePlayers[uid] then
+      return nil
+    end
+    local isRuntimeDescriptor = type(player) == "table"
+      and player.UserId == nil and player.userId ~= nil
+    if isRuntimeDescriptor then
+      local token = player._hostSession
+      if type(token) ~= "table" or token.active ~= true then
+        return nil
+      end
+      if archiveIssuedTokens[token] ~= true then
+        return nil
+      end
+      if archiveActiveTokens[uid] ~= token then
+        return nil
+      end
+      if token.userId == nil or tostring(token.userId) ~= tostring(uid) then
+        return nil
+      end
+      if token.storage ~= nil and token.storage ~= storage then
+        return nil
+      end
+    end
+    local session = archiveSessions[uid]
+    if session ~= nil then
+      if isRuntimeDescriptor then
+        local token = player._hostSession
+        if session.tracked == nil or session.current == nil or session.tracked ~= session.current then
+          return nil
+        end
+        if session.token ~= nil then
+          if token ~= session.token then
+            return nil
+          end
+        elseif token.player ~= nil and token.player ~= session.current then
+          return nil
+        else
+          return nil
+        end
+        local bound = archiveSessionBindings[player]
+        if bound == nil then
+          archiveSessionBindings[player] = session
+        elseif bound ~= session then
+          return nil
+        end
+        return session.current
+      end
+      if session.current ~= player then
+        return nil
+      end
+      return session.current
+    end
+    return player
+  end
 
   local clock = {}
   local world = {}
   local net = {}
-  local storage = {}
   local platform = {}
 
   local ports = {
@@ -524,23 +657,511 @@ function FakeHost.new(opts)
     return true, nil
   end
 
-  function storage.save_board_scores(entries)
-    boardWrites[#boardWrites + 1] = entries
-    if customSaveBoardScores then
-      return customSaveBoardScores(entries)
+  function storage.resolve_archive_id(name)
+    if type(name) ~= "string" or name == "" then
+      return nil, "invalid_archive_name"
     end
+    local cached = archiveIdCache[name]
+    if cached ~= nil then
+      return cached, nil
+    end
+    if not archiveServiceAvailable then
+      local reason = "ArchiveService unavailable"
+      return nil, reason
+    end
+    local id = archiveIds[name]
+    if type(id) ~= "number" or id ~= math.floor(id) then
+      local reason = "archive_not_configured:" .. name
+      return nil, reason
+    end
+    archiveIdCache[name] = id
+    return id, nil
+  end
+
+  local function is_fake_archive_not_configured_reason(reason)
+    return type(reason) == "string" and reason:find("archive_not_configured:", 1, true) ~= nil
+  end
+
+  local function resolve_fake_archive_kinds()
+    local killId, killErr = storage.resolve_archive_id(Config.GLOBAL_ARCHIVE_NAMES.KILL)
+    local respawnId, respawnErr = storage.resolve_archive_id(Config.GLOBAL_ARCHIVE_NAMES.RESPAWN)
+    return {
+      kill = { id = killId, err = killErr },
+      respawn = { id = respawnId, err = respawnErr },
+    }
+  end
+
+  function storage.load_player_archives(player)
+    local resolvedPlayer = resolve_fake_archive_player(player)
+    if resolvedPlayer == nil then
+      return false, nil, "invalid_player"
+    end
+    local targets = resolve_fake_archive_kinds()
+    local userId = extract_uid(resolvedPlayer)
+    local entries = {}
+    local errors = {}
+    local anyFailed = false
+    for _, kind in ipairs({ "kill", "respawn" }) do
+      local target = targets[kind]
+      local id = target.id
+      local resolveErr = target.err
+      if type(id) ~= "number" or id ~= math.floor(id) then
+        if is_fake_archive_not_configured_reason(resolveErr) then
+          entries[kind] = {
+            configured = false,
+            ok = true,
+            skipped = true,
+            reason = resolveErr,
+          }
+        else
+          local reason = resolveErr or "archive_unavailable"
+          entries[kind] = {
+            configured = true,
+            ok = false,
+            error = reason,
+          }
+          anyFailed = true
+          errors[#errors + 1] = reason
+        end
+      else
+        archiveReads[#archiveReads + 1] = { userId = userId, key = id }
+        local value
+        local readOk = true
+        local readErr = nil
+        if archiveReadHandler then
+          local ok, result = pcall(archiveReadHandler, resolvedPlayer, id)
+          if not ok then
+            readOk = false
+            readErr = tostring(result)
+          else
+            value = result
+          end
+        else
+          local rec = archiveData[userId]
+          value = rec and rec[id] or nil
+        end
+        if not readOk then
+          entries[kind] = {
+            configured = true,
+            ok = false,
+            error = readErr,
+          }
+          anyFailed = true
+          errors[#errors + 1] = readErr
+        else
+          local parsed, parseErr = ArchiveValues.parse_stored_value(value)
+          if parsed == nil then
+            entries[kind] = {
+              configured = true,
+              ok = false,
+              error = parseErr,
+            }
+            anyFailed = true
+            errors[#errors + 1] = parseErr
+          else
+            entries[kind] = {
+              configured = true,
+              ok = true,
+              value = parsed,
+            }
+          end
+        end
+      end
+    end
+    if anyFailed then
+      local reason = table.concat(errors, "; ")
+      return false, entries, reason
+    end
+    return true, entries, nil
+  end
+
+  function storage.save_player_archives(player, values)
+    local resolvedPlayer = resolve_fake_archive_player(player)
+    if resolvedPlayer == nil then
+      return false, nil, "invalid_player"
+    end
+    if type(values) ~= "table" then
+      return false, nil, "invalid_values"
+    end
+    for _, kind in ipairs({ "kill", "respawn" }) do
+      local value = values[kind]
+      if value ~= nil and not ArchiveValues.is_valid_count(value) then
+        return false, {
+          kill = { configured = true, ok = false, error = "invalid_values" },
+          respawn = { configured = true, ok = false, error = "invalid_values" },
+        }, "invalid_values"
+      end
+    end
+    local targets = resolve_fake_archive_kinds()
+    local userId = extract_uid(resolvedPlayer)
+    local rec = archiveData[userId] or {}
+    archiveData[userId] = rec
+    local result = {}
+    local errors = {}
+    local anyFailed = false
+    local wroteAny = false
+    local writtenKill = nil
+    local writtenRespawn = nil
+    for _, kind in ipairs({ "kill", "respawn" }) do
+      local target = targets[kind]
+      local id = target.id
+      local resolveErr = target.err
+      local value = values[kind]
+      if type(id) ~= "number" or id ~= math.floor(id) then
+        if is_fake_archive_not_configured_reason(resolveErr) then
+          result[kind] = {
+            configured = false,
+            ok = true,
+            skipped = true,
+            reason = resolveErr,
+          }
+        else
+          local reason = resolveErr or "archive_unavailable"
+          result[kind] = {
+            configured = true,
+            ok = false,
+            error = reason,
+          }
+          anyFailed = true
+          errors[#errors + 1] = reason
+        end
+      elseif value == nil then
+        result[kind] = {
+          configured = true,
+          ok = true,
+          skipped = true,
+          reason = "not_provided",
+        }
+      elseif not ArchiveValues.is_valid_count(value) then
+        result[kind] = {
+          configured = true,
+          ok = false,
+          error = "invalid_values",
+        }
+        anyFailed = true
+        errors[#errors + 1] = "invalid_values"
+      else
+        local writeOk = true
+        local writeErr = nil
+        if archiveWriteHandler then
+          local ok, err = pcall(archiveWriteHandler, resolvedPlayer, id, value)
+          if not ok then
+            writeOk = false
+            writeErr = tostring(err)
+          elseif err == false then
+            writeOk = false
+            writeErr = "write_failed"
+          end
+        end
+        if not writeOk then
+          result[kind] = {
+            configured = true,
+            ok = false,
+            error = writeErr,
+          }
+          anyFailed = true
+          errors[#errors + 1] = writeErr
+        else
+          rec[id] = value
+          wroteAny = true
+          if kind == "kill" then
+            writtenKill = value
+          else
+            writtenRespawn = value
+          end
+          result[kind] = {
+            configured = true,
+            ok = true,
+            value = value,
+          }
+        end
+      end
+    end
+    if anyFailed then
+      local reason = table.concat(errors, "; ")
+      return false, result, reason
+    end
+    if wroteAny then
+      archiveWrites[#archiveWrites + 1] = {
+        player = resolvedPlayer,
+        userId = userId,
+        kill = writtenKill,
+        respawn = writtenRespawn,
+        killArchiveId = targets.kill.id,
+        respawnArchiveId = targets.respawn.id,
+        time = clockNow,
+      }
+    end
+    return true, result, nil
+  end
+
+  local function clamp_fake_embed_limit(limit)
+    local maxRows = Config.LEADERBOARD_TOP_LIMIT
+    if type(limit) == "number" then
+      maxRows = math.floor(limit)
+      if maxRows > Config.LEADERBOARD_TOP_LIMIT then
+        maxRows = Config.LEADERBOARD_TOP_LIMIT
+      end
+    end
+    return maxRows
+  end
+
+  local function query_fake_embed_rank(archiveId, maxRows)
+    if maxRows <= 0 then
+      return {}
+    end
+    if not rankServiceAvailable then
+      return {}
+    end
+    local rows
+    if embedRankHandler then
+      local ok, result = pcall(embedRankHandler, archiveId)
+      if not ok then
+        return {}
+      end
+      rows = result
+    else
+      rows = embedRanks[tostring(archiveId)]
+      if rows == nil then
+        rows = embedRanks[archiveId]
+      end
+    end
+    if type(rows) ~= "table" then
+      return {}
+    end
+    return LeaderboardRows.normalize_fetched(rows, maxRows)
+  end
+
+  function storage.fetch_embed_rank(archiveId, limit)
+    embedRankCalls[#embedRankCalls + 1] = {
+      archiveId = archiveId,
+      key = archiveId ~= nil and tostring(archiveId) or nil,
+      limit = limit,
+    }
+    if archiveId == nil then
+      return {}
+    end
+    local maxRows = clamp_fake_embed_limit(limit)
+    if maxRows <= 0 then
+      return {}
+    end
+    return query_fake_embed_rank(archiveId, maxRows)
+  end
+
+  function storage.fetch_embed_rank_async(archiveId, limit, onComplete)
+    if type(onComplete) ~= "function" then
+      return false
+    end
+    if embedRankAsyncUnavailable then
+      return false
+    end
+    embedRankCalls[#embedRankCalls + 1] = {
+      archiveId = archiveId,
+      key = archiveId ~= nil and tostring(archiveId) or nil,
+      limit = limit,
+      async = true,
+    }
+    if archiveId == nil then
+      pcall(onComplete, {})
+      return true
+    end
+    local maxRows = clamp_fake_embed_limit(limit)
+    if maxRows <= 0 then
+      pcall(onComplete, {})
+      return true
+    end
+    if embedRankAsyncDeferred then
+      local request = {
+        archiveId = archiveId,
+        done = false,
+        onComplete = onComplete,
+      }
+      function request.complete(rowsOverride)
+        if request.done then
+          return
+        end
+        request.done = true
+        local rows = rowsOverride
+        if rows == nil then
+          rows = query_fake_embed_rank(archiveId, maxRows)
+        end
+        pcall(request.onComplete, type(rows) == "table" and rows or {})
+      end
+      pendingEmbedRankRequests[#pendingEmbedRankRequests + 1] = request
+      return true
+    end
+    local rows = query_fake_embed_rank(archiveId, maxRows)
+    pcall(onComplete, rows)
     return true
   end
 
-  function storage.load_board_top(boardKind, limit)
-    boardTopReads = boardTopReads + 1
-    local src = boardTops[boardKind] or {}
-    local maxRows = math.min(#src, limit or 10)
-    local out = {}
-    for i = 1, maxRows do
-      out[i] = src[i]
+  function storage.save_player_archives_async(player, killValue, respawnValue, onComplete)
+    if type(onComplete) ~= "function" or archiveSaveAsyncUnavailable then
+      return false
     end
-    return out
+    if resolve_fake_archive_player(player) == nil then
+      return false
+    end
+    local scheduledState = type(player) == "table" and player.globalArchive or nil
+    local scheduledEpoch = type(scheduledState) == "table" and scheduledState.cancelEpoch or nil
+    local scheduledToken = type(player) == "table" and player._hostSession or nil
+    local request = {
+      player = player,
+      killValue = killValue,
+      respawnValue = respawnValue,
+      onComplete = onComplete,
+      done = false,
+    }
+    function request.complete()
+      if request.done then
+        return
+      end
+      request.done = true
+      local liveState = type(player) == "table" and player.globalArchive or nil
+      local staleWrite = type(scheduledState) == "table" and liveState ~= scheduledState
+      if resolve_fake_archive_player(player) == nil then
+        staleWrite = true
+      end
+      if type(player) == "table" and player._hostSession ~= scheduledToken then
+        staleWrite = true
+      end
+      if not staleWrite and type(liveState) == "table" then
+        if liveState.sessionActive == false then
+          staleWrite = true
+        elseif scheduledEpoch ~= nil and liveState.cancelEpoch ~= scheduledEpoch then
+          staleWrite = true
+        end
+      end
+      if staleWrite then
+        pcall(onComplete, player, killValue, respawnValue, false, nil)
+        return
+      end
+      local values = {}
+      if killValue ~= nil then
+        values.kill = killValue
+      end
+      if respawnValue ~= nil then
+        values.respawn = respawnValue
+      end
+      local callOk, saveOk, result = pcall(storage.save_player_archives, player, values)
+      local succeeded = callOk and saveOk == true
+      pcall(onComplete, player, killValue, respawnValue, succeeded, callOk and result or nil)
+    end
+    archiveSaveAsyncCalls[#archiveSaveAsyncCalls + 1] = request
+    if archiveSaveAsyncDeferred then
+      pendingArchiveSaveRequests[#pendingArchiveSaveRequests + 1] = request
+      return true
+    end
+    request.complete()
+    return true
+  end
+
+  local function normalize_fake_display_name(value)
+    if type(value) ~= "string" or value == "" then
+      return nil
+    end
+    return value
+  end
+
+  function storage.resolve_display_name(rankKey)
+    if rankKey == nil then
+      return nil
+    end
+    local key = tostring(rankKey)
+    if key == "" then
+      return nil
+    end
+    local online = normalize_fake_display_name(onlineDisplayNames[key])
+    if online and online ~= key then
+      displayNameCache[key] = online
+      return online
+    end
+    local cached = displayNameCache[key]
+    if cached ~= nil then
+      if cached == false then
+        return nil
+      end
+      return cached
+    end
+    displayNameQueries[#displayNameQueries + 1] = key
+    local resolved
+    if displayNameHandler then
+      local ok, result = pcall(displayNameHandler, key)
+      if ok then
+        resolved = normalize_fake_display_name(result)
+      end
+    else
+      resolved = normalize_fake_display_name(offlineDisplayNames[key])
+    end
+    if resolved then
+      displayNameCache[key] = resolved
+      return resolved
+    end
+    displayNameCache[key] = false
+    return nil
+  end
+
+  function storage.resolve_display_name_async(rankKey, onComplete)
+    if type(onComplete) ~= "function" then
+      return false
+    end
+    local ok, resolved = pcall(storage.resolve_display_name, rankKey)
+    pcall(onComplete, ok and resolved or nil)
+    return true
+  end
+
+  function platform.create_session_token(userId)
+    local previous = archiveActiveTokens[userId]
+    if previous ~= nil then
+      previous.active = false
+      archiveIssuedTokens[previous] = nil
+    end
+    local token = {
+      userId = userId,
+      active = true,
+      storage = storage,
+    }
+    archiveIssuedTokens[token] = true
+    archiveActiveTokens[userId] = token
+    return token
+  end
+
+  function platform.get_session_token(userId)
+    local active = archiveActiveTokens[userId]
+    if type(active) == "table"
+      and active.active == true
+      and archiveIssuedTokens[active] == true
+    then
+      return active
+    end
+    return nil
+  end
+
+  function platform.finish_session_token(userId, token)
+    if type(token) == "table" then
+      token.active = false
+      archiveIssuedTokens[token] = nil
+    end
+    if token == nil then
+      local active = archiveActiveTokens[userId]
+      if type(active) == "table" then
+        active.active = false
+        archiveIssuedTokens[active] = nil
+      end
+      archiveActiveTokens[userId] = nil
+    elseif archiveActiveTokens[userId] == token then
+      archiveActiveTokens[userId] = nil
+    end
+  end
+
+  function platform.is_session_token_current(userId, token)
+    return type(token) == "table"
+      and token.active == true
+      and archiveIssuedTokens[token] == true
+      and archiveActiveTokens[userId] == token
+      and token.userId ~= nil
+      and tostring(token.userId) == tostring(userId)
+      and (token.storage == nil or token.storage == storage)
   end
 
   function platform.bind_to_close(fn)
@@ -964,20 +1585,115 @@ function FakeHost.new(opts)
     seqIdx = 0
   end
 
-  function ctrl:get_board_writes()
-    return boardWrites
+  function ctrl:set_load_archive_handler(fn)
+    archiveReadHandler = fn
   end
 
-  function ctrl:set_board_tops(tops)
-    boardTops = tops or { kill = {}, respawn = {} }
+  function ctrl:set_save_archive_handler(fn)
+    archiveWriteHandler = fn
   end
 
-  function ctrl:get_board_top_reads()
-    return boardTopReads
+  function ctrl:get_archive_reads()
+    return archiveReads
   end
 
-  function ctrl:set_save_board_scores(fn)
-    customSaveBoardScores = fn
+  function ctrl:get_archive_writes()
+    return archiveWrites
+  end
+
+  function ctrl:set_embed_ranks(map)
+    embedRanks = map or {}
+  end
+
+  function ctrl:get_pending_embed_rank_requests()
+    return pendingEmbedRankRequests
+  end
+
+  function ctrl:get_embed_rank_calls()
+    return embedRankCalls
+  end
+
+  function ctrl:get_display_name_queries()
+    return displayNameQueries
+  end
+
+  function ctrl:get_pending_archive_save_requests()
+    return pendingArchiveSaveRequests
+  end
+
+  function ctrl:flush_pending_archive_saves()
+    local guard = 0
+    while #pendingArchiveSaveRequests > 0 do
+      guard = guard + 1
+      if guard > 1000 then
+        error("fake_host flush_pending_archive_saves guard exceeded")
+      end
+      local request = table.remove(pendingArchiveSaveRequests, 1)
+      if not request.done then
+        request.complete()
+      end
+    end
+  end
+
+  function ctrl:get_archive_save_async_calls()
+    return archiveSaveAsyncCalls
+  end
+
+  function ctrl:invalidate_archive_player(userId)
+    invalidArchivePlayers[userId] = true
+  end
+
+  function ctrl:register_archive_session(userId, playerObj)
+    archiveSessions[userId] = {
+      tracked = playerObj,
+      current = playerObj,
+      token = type(playerObj) == "table" and playerObj._hostSession or nil,
+    }
+  end
+
+  function ctrl:create_archive_session_player(userId, name)
+    local player = {
+      userId = userId,
+      UserId = userId,
+      name = name or tostring(userId),
+      valid = true,
+    }
+    local token = platform.create_session_token(userId)
+    token.player = player
+    player._hostSession = token
+    archiveSessions[userId] = {
+      tracked = player,
+      current = player,
+      token = token,
+    }
+    return player
+  end
+
+  function ctrl:get_archive_session_token(userId)
+    return archiveActiveTokens[userId]
+  end
+
+  function ctrl:replace_archive_session(userId, newPlayerObj)
+    local session = archiveSessions[userId]
+    if session == nil then
+      session = {
+        tracked = newPlayerObj,
+        current = newPlayerObj,
+        token = type(newPlayerObj) == "table" and newPlayerObj._hostSession or nil,
+      }
+      archiveSessions[userId] = session
+      return
+    end
+    session.current = newPlayerObj
+    session.token = type(newPlayerObj) == "table" and newPlayerObj._hostSession or nil
+  end
+
+  function ctrl:complete_archive_rejoin(userId, newPlayerObj)
+    archiveSessions[userId] = {
+      tracked = newPlayerObj,
+      current = newPlayerObj,
+      token = type(newPlayerObj) == "table" and newPlayerObj._hostSession or nil,
+    }
   end
 
   function ctrl:set_load_perm_handler(fn)

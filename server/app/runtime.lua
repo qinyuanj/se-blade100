@@ -34,6 +34,7 @@ function Runtime.new(host, opts)
   self._net = host.net
   self._storage = host.storage
   self._platform = host.platform
+  self._activeSessionTokens = {}
   self.players = {}
   self.playerCount = 0
   self.botCount = 0
@@ -62,12 +63,12 @@ function Runtime.new(host, opts)
   return self
 end
 
-function Runtime:on_player_join(userId, name)
-  return SessionLifecycle.on_player_join(self, userId, name)
+function Runtime:on_player_join(userId, name, sessionToken)
+  return SessionLifecycle.on_player_join(self, userId, name, sessionToken)
 end
 
-function Runtime:on_player_leave(userId)
-  return SessionLifecycle.on_player_leave(self, userId)
+function Runtime:on_player_leave(userId, sessionToken)
+  return SessionLifecycle.on_player_leave(self, userId, sessionToken)
 end
 
 function Runtime:on_intent(userId, payload)
@@ -141,8 +142,8 @@ local function step_tick(self, now)
   if self.botManager then
     self.botManager:tick_population(now)
   end
+  self.leaderboardStore:step_global_refresh(now, self._storage)
   SyncBroadcast.step_room_leaderboards(self, now)
-  self.leaderboardStore:step_flush(self.players, now)
   if self.leaderboardStore:get_leader_user_id() then
     SyncBroadcast.broadcast_leader_state(self, now, false)
   end
@@ -159,18 +160,25 @@ function Runtime:on_step(dt)
   if not dt or dt < 0 then
     dt = 0
   end
+  self.leaderboardStore.frameHadSettlement = false
   self.acc = self.acc + dt
 
   local nowFn = self._clock.now
   local steps = 0
+  local frameNow
   while self.acc >= Config.FIXED_DT and steps < Config.MAX_STEPS_PER_FRAME do
     self.acc = self.acc - Config.FIXED_DT
     steps = steps + 1
-    step_tick(self, nowFn())
+    local now = nowFn()
+    frameNow = frameNow or now
+    step_tick(self, now)
   end
 
   if steps >= Config.MAX_STEPS_PER_FRAME and self.acc >= Config.FIXED_DT then
     self.acc = 0.0
+  end
+  if frameNow ~= nil then
+    self.leaderboardStore:step_flush(self.players, frameNow)
   end
 end
 
