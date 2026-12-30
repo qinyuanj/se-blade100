@@ -813,21 +813,26 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     assert.are.equal(1, driver.archiveTable.se_v.respawn)
   end)
 
-  it("初始化拉取初始全服 Top10，且 60s 周期即使无脏增量 (skipped) 仍调用 refresh_global_boards 刷新全服 Top10", function()
+  it("初始化拉取初始全服 Top10，且 60s 周期即使无脏增量仍刷新全服 Top10", function()
     local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
     local HudController = require("client.hud.api").HudController
 
     local host = FakeHost.new({
       start_time = 0.0,
       seed = 808,
-      board_tops = {
-        kill = {
-          { rank = 1, userId = "champ_1", score = 99 },
-          { rank = 2, userId = "champ_2", score = 50 },
+      embed_ranks = {
+        ["101"] = {
+          { rank_key = "champ_1", score = 99, ranking = 1 },
+          { rank_key = "champ_2", score = 50, ranking = 2 },
         },
-        respawn = {
-          { rank = 1, userId = "phoenix_1", score = 120 },
+        ["102"] = {
+          { rank_key = "phoenix_1", score = 120, ranking = 1 },
         },
+      },
+      display_names = {
+        champ_1 = "冠军一号",
+        champ_2 = "冠军二号",
+        phoenix_1 = "复活一号",
       },
     })
     local rt = Runtime.new(host.ports)
@@ -838,30 +843,34 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
       hud:on_state_message(payload)
     end
 
-    assert.is_true(host:get_board_top_reads() >= 2)
+    assert.is_true(#host:get_embed_rank_calls() >= 2)
     rt:on_player_join("u1", "P1")
     host:tick_frames(rt, 90, 1 / 30)
     local boardsInit = hud.signals.leaderboards:now()
     assert.is_not_nil(boardsInit)
     assert.are.equal(2, #boardsInit.boards.kill.global)
     assert.are.equal("champ_1", boardsInit.boards.kill.global[1].userId)
+    assert.are.equal("champ_1", boardsInit.boards.kill.global[1].rank_key)
+    assert.are.equal(99, boardsInit.boards.kill.global[1].score)
+    assert.are.equal("冠军一号", boardsInit.boards.kill.global[1].name)
     assert.are.equal(1, #boardsInit.boards.respawn.global)
     assert.are.equal("phoenix_1", boardsInit.boards.respawn.global[1].userId)
+    assert.are.equal("复活一号", boardsInit.boards.respawn.global[1].name)
 
-    host:set_board_tops({
-      kill = {
-        { rank = 1, userId = "new_king", score = 150 },
+    host:set_embed_ranks({
+      ["101"] = {
+        { rank_key = "new_king", score = 150, ranking = 1 },
       },
-      respawn = {
-        { rank = 1, userId = "new_phoenix", score = 200 },
+      ["102"] = {
+        { rank_key = "new_phoenix", score = 200, ranking = 1 },
       },
     })
     local writesBefore = #host:get_board_writes()
-    local readsBefore = host:get_board_top_reads()
+    local callsBefore = #host:get_embed_rank_calls()
 
     host:tick_frames(rt, 1710, 1 / 30)
     assert.are.equal(writesBefore, #host:get_board_writes())
-    assert.is_true(host:get_board_top_reads() >= readsBefore + 2)
+    assert.is_true(#host:get_embed_rank_calls() >= callsBefore + 2)
 
     host:tick_frames(rt, 90, 1 / 30)
     local boardsAfter = hud.signals.leaderboards:now()
@@ -870,24 +879,27 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     assert.are.equal("new_phoenix", boardsAfter.boards.respawn.global[1].userId)
 
     local store = LeaderboardStore.new(host.ports.storage, host.ports.clock)
-    host:set_board_tops({
-      kill = { { rank = 1, userId = "direct_top", score = 300 } },
-      respawn = {},
+    host:set_embed_ranks({
+      ["101"] = {
+        { rank_key = "direct_top", score = 300, ranking = 1 },
+      },
+      ["102"] = {},
     })
-    for _ = 1, Config.BOARD_FLUSH_TICKS - 1 do
-      local due = store:step_flush({}, 1.0, host.ports.storage)
+    for _ = 1, Config.GLOBAL_LEADERBOARD_REFRESH_TICKS - 1 do
+      local due = store:step_global_refresh(1.0, host.ports.storage)
       assert.is_false(due)
     end
-    local due, flushRes = store:step_flush({}, 60.0, host.ports.storage)
+    local due = store:step_global_refresh(60.0, host.ports.storage)
     assert.is_true(due)
-    assert.is_true(flushRes.skipped)
+    assert.are.equal("direct_top", store.globalKillBoard[1].rank_key)
     assert.are.equal("direct_top", store.globalKillBoard[1].userId)
+    assert.are.equal(300, store.globalKillBoard[1].score)
   end)
 
   it("LeaderboardStore 仅依赖 storage 与 clock 窄子端口即可拉榜、刷盘与抽取榜首悬赏 (#140)", function()
     local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
     local writes = {}
-    local killTopRows = { { rank = 1, userId = "king_1", score = 88 } }
+    local killTopRows = { { rank_key = "king_1", score = 88, ranking = 1 } }
     local storagePort = setmetatable({
       load_player_archives = function()
         return true, { kill = 0, respawn = 0 }
@@ -896,11 +908,22 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
         writes[#writes + 1] = { player = player, values = values }
         return true
       end,
-      load_board_top = function(kind)
-        if kind == "kill" then
-          return killTopRows
+      resolve_archive_id = function(name)
+        if name == Config.GLOBAL_ARCHIVE_NAMES.KILL then
+          return 9901
         end
-        return {}
+        return 9902
+      end,
+      fetch_embed_rank_async = function(archiveId, _, onComplete)
+        if archiveId == 9901 then
+          onComplete(killTopRows)
+        else
+          onComplete({})
+        end
+        return true
+      end,
+      resolve_display_name = function(rankKey, knownName)
+        return knownName or ("榜一_" .. tostring(rankKey))
       end,
     }, {
       __index = function(_, key)
@@ -918,7 +941,10 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     })
 
     local store = LeaderboardStore.new(storagePort, clockPort)
+    assert.are.equal("king_1", store.globalKillBoard[1].rank_key)
     assert.are.equal("king_1", store.globalKillBoard[1].userId)
+    assert.are.equal(88, store.globalKillBoard[1].score)
+    assert.are.equal("榜一_king_1", store.globalKillBoard[1].name)
 
     local pA = { userId = "uA", name = "A", killCount = 0, respawnCount = 0 }
     local pB = { userId = "uB", name = "B", killCount = 0, respawnCount = 0 }

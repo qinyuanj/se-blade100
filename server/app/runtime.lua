@@ -141,6 +141,7 @@ local function step_tick(self, now)
   if self.botManager then
     self.botManager:tick_population(now)
   end
+  self.leaderboardStore:step_global_refresh(now, self._storage)
   SyncBroadcast.step_room_leaderboards(self, now)
   self.leaderboardStore:step_flush(self.players, now)
   if self.leaderboardStore:get_leader_user_id() then

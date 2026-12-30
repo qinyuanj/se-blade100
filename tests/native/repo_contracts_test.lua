@@ -1197,6 +1197,7 @@ describe("repo mechanical contracts", function()
     end
     local expectedStorageMethods = {
       "fetch_embed_rank",
+      "fetch_embed_rank_async",
       "get_storage_status",
       "load_board_top",
       "load_perm",

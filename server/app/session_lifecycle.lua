@@ -556,6 +556,7 @@ function SessionLifecycle.on_close(ctx)
   ctx.arena:clear_pending_kill_drops()
   local ecoRes = ctx.economy:flush_all(ctx.players, ctx._storage)
   local boardRes = ctx.leaderboardStore:flush_dirty_batch(ctx.players, "close", ctx._clock.now(), true)
+  ctx.leaderboardStore:close()
   return {
     economy = ecoRes,
     leaderboards = boardRes,

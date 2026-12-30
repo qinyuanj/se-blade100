@@ -1670,6 +1670,29 @@ local function create_host_internal(rawEnv)
     return out
   end
 
+  function storage.fetch_embed_rank_async(archiveId, limit, onComplete)
+    if type(onComplete) ~= "function" then
+      return false
+    end
+    local function run()
+      local ok, rows = pcall(storage.fetch_embed_rank, archiveId, limit)
+      if not ok or type(rows) ~= "table" then
+        rows = {}
+      end
+      pcall(onComplete, rows)
+    end
+    local taskService = get_service_safe("Task")
+    local spawnFn = taskService and read_field_safe(taskService, "Spawn") or nil
+    if type(spawnFn) == "function" then
+      local okSpawn = pcall(spawnFn, taskService, run)
+      if okSpawn then
+        return true
+      end
+    end
+    run()
+    return true
+  end
+
   local displayNameCache = {}
 
   local function normalize_display_key(rankKey)

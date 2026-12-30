@@ -260,12 +260,13 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local started = driver.start_host()
     local storage = started.host.storage
 
+    local callsBefore = #driver.embedRankCalls
     local top = storage.fetch_embed_rank(7701)
     assert.are.equal(10, #top)
     assert.are.same({ rank_key = "p1", score = 99, ranking = 1 }, top[1])
     assert.are.same({ rank_key = "p10", score = 90, ranking = 10 }, top[10])
-    assert.are.equal(1, #driver.embedRankCalls)
-    local call = driver.embedRankCalls[1]
+    assert.are.equal(callsBefore + 1, #driver.embedRankCalls)
+    local call = driver.embedRankCalls[callsBefore + 1]
     assert.are.equal("archive", call.rankType)
     assert.are.equal("7701", call.key)
     assert.is_true(call.reverse)

@@ -245,6 +245,9 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     rt:on_player_join("killer", "Killer")
     rt:on_player_join("victim", "Victim")
     assert.are.equal(0, #archive_writes_for(host, "victim"), "首次出生不计入复活榜")
+    assert.are.equal(0, rt:get_player_snapshot("victim").dirtyRespawnDelta)
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    assert.are.equal(0, #host:get_archive_writes(), "首次出生不得写全服复活存档")
 
     -- 立即复活（付费）
     force_real_kill(host, rt, "killer", "victim")
@@ -521,6 +524,33 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     rt:on_close()
     assert.are.equal(1, #archive_writes_for(host, "closer"))
     assert.are.same({ kill = 5, respawn = 2 }, read_archive(host, "closer"))
+  end)
+
+  it("离房在清理玩家表和销毁实体前补写未落盘最新绝对值且不重复累计", function()
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 9013,
+      archive_values = {
+        leaver = { kill = 3, respawn = 1 },
+      },
+    })
+    local rt = Runtime.new(host.ports)
+    rt:on_player_join("leaver", "Leaver")
+    rt:on_player_join("victim", "Victim")
+    force_real_kill(host, rt, "leaver", "victim")
+    assert.are.equal(0, #archive_writes_for(host, "leaver"))
+
+    rt:on_player_leave("leaver")
+    local writes = archive_writes_for(host, "leaver")
+    assert.are.equal(1, #writes)
+    assert.are.equal(4, writes[1].kill)
+    assert.are.equal(1, writes[1].respawn)
+    assert.are.same({ kill = 4, respawn = 1 }, read_archive(host, "leaver"))
+
+    rt:on_player_leave("leaver")
+    rt:on_close()
+    host:tick_frames(rt, 30, Config.FIXED_DT)
+    assert.are.equal(1, #archive_writes_for(host, "leaver"))
   end)
 
   it("清空永久存档不清除全服历史排行自定义数据，本局榜与榜首实时刷新不受影响", function()

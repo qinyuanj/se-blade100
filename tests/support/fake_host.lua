@@ -90,6 +90,8 @@ function FakeHost.new(opts)
   local embedRanks = opts.embed_ranks or {}
   local embedRankCalls = {}
   local embedRankHandler = opts.embed_rank_handler
+  local embedRankAsyncDeferred = opts.defer_embed_rank_async == true
+  local pendingEmbedRankRequests = {}
   local onlineDisplayNames = opts.online_display_names or {}
   local offlineDisplayNames = opts.display_names or {}
   local displayNameHandler = opts.display_name_handler
@@ -810,15 +812,7 @@ function FakeHost.new(opts)
     return true, nil
   end
 
-  function storage.fetch_embed_rank(archiveId, limit)
-    embedRankCalls[#embedRankCalls + 1] = {
-      archiveId = archiveId,
-      key = archiveId ~= nil and tostring(archiveId) or nil,
-      limit = limit,
-    }
-    if archiveId == nil then
-      return {}
-    end
+  local function clamp_fake_embed_limit(limit)
     local maxRows = Config.LEADERBOARD_TOP_LIMIT
     if type(limit) == "number" then
       maxRows = math.floor(limit)
@@ -826,6 +820,10 @@ function FakeHost.new(opts)
         maxRows = Config.LEADERBOARD_TOP_LIMIT
       end
     end
+    return maxRows
+  end
+
+  local function query_fake_embed_rank(archiveId, maxRows)
     if maxRows <= 0 then
       return {}
     end
@@ -868,6 +866,66 @@ function FakeHost.new(opts)
       end
     end
     return out
+  end
+
+  function storage.fetch_embed_rank(archiveId, limit)
+    embedRankCalls[#embedRankCalls + 1] = {
+      archiveId = archiveId,
+      key = archiveId ~= nil and tostring(archiveId) or nil,
+      limit = limit,
+    }
+    if archiveId == nil then
+      return {}
+    end
+    local maxRows = clamp_fake_embed_limit(limit)
+    if maxRows <= 0 then
+      return {}
+    end
+    return query_fake_embed_rank(archiveId, maxRows)
+  end
+
+  function storage.fetch_embed_rank_async(archiveId, limit, onComplete)
+    if type(onComplete) ~= "function" then
+      return false
+    end
+    embedRankCalls[#embedRankCalls + 1] = {
+      archiveId = archiveId,
+      key = archiveId ~= nil and tostring(archiveId) or nil,
+      limit = limit,
+      async = true,
+    }
+    if archiveId == nil then
+      pcall(onComplete, {})
+      return true
+    end
+    local maxRows = clamp_fake_embed_limit(limit)
+    if maxRows <= 0 then
+      pcall(onComplete, {})
+      return true
+    end
+    if embedRankAsyncDeferred then
+      local request = {
+        archiveId = archiveId,
+        done = false,
+        onComplete = onComplete,
+      }
+      function request.complete(rowsOverride)
+        if request.done then
+          return
+        end
+        request.done = true
+        local rows = rowsOverride
+        if rows == nil then
+          rows = query_fake_embed_rank(archiveId, maxRows)
+        end
+        pcall(request.onComplete, type(rows) == "table" and rows or {})
+      end
+      pendingEmbedRankRequests[#pendingEmbedRankRequests + 1] = request
+      return true
+    end
+    local rows = query_fake_embed_rank(archiveId, maxRows)
+    pcall(onComplete, rows)
+    return true
   end
 
   local function normalize_fake_display_name(value)
@@ -1376,6 +1434,10 @@ function FakeHost.new(opts)
 
   function ctrl:set_embed_ranks(map)
     embedRanks = map or {}
+  end
+
+  function ctrl:get_pending_embed_rank_requests()
+    return pendingEmbedRankRequests
   end
 
   function ctrl:get_embed_rank_calls()
