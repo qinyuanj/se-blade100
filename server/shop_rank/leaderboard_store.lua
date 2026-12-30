@@ -11,7 +11,6 @@ local floor = math.floor
 local tostring = tostring
 local LEADER_MIN_KILLS = Config.LEADER_MIN_KILLS
 local LEADERBOARD_TOP_LIMIT = Config.LEADERBOARD_TOP_LIMIT
-local BOARD_FLUSH_TICKS = Config.BOARD_FLUSH_TICKS
 local GLOBAL_ARCHIVE_FLUSH_DELAY_SECONDS = Config.GLOBAL_ARCHIVE_FLUSH_DELAY_SECONDS
 local GLOBAL_ARCHIVE_FLUSH_MAX_PER_TICK = Config.GLOBAL_ARCHIVE_FLUSH_MAX_PER_TICK
 local GLOBAL_ARCHIVE_FLUSH_MAX_RETRIES = Config.GLOBAL_ARCHIVE_FLUSH_MAX_RETRIES
@@ -80,7 +79,6 @@ function LeaderboardStore.new(storage, clock)
   self.resolvedDisplayNames = {}
   self.knownPlayerNames = {}
   self.closed = false
-  self.flushTicks = 0
   self._flushScratch = {}
   self._flushScratchCount = 0
   self:refresh_global_boards(storage)
@@ -537,13 +535,7 @@ function LeaderboardStore:step_flush(players, now, storage)
   end
   local targetStorage = storage or self.storage
   local result = self:_flush_archive_candidates(players, now, false, targetStorage)
-  local ticks = (self.flushTicks or 0) + 1
-  if ticks < BOARD_FLUSH_TICKS then
-    self.flushTicks = ticks
-    return false, nil
-  end
-  self.flushTicks = 0
-  return true, result or { flushed = 0, failed = 0, skipped = true }
+  return result ~= nil, result
 end
 
 function LeaderboardStore:_resolve_entry_name(rankKey, storage)

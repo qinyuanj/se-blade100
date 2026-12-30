@@ -1007,8 +1007,6 @@ describe("blade100 client shop gray-out & Host CommodityService / DataStore wiri
     local started = driver.start_host()
     local p1 = driver.add_player("u1", "u1")
     assert.are.equal("Blade100_Perm_v2", Config.PERM_STORE_NAME)
-    assert.are.equal("Blade100_KillBoard_v2", Config.BOARD_STORE_NAMES.KILL)
-    assert.are.equal("Blade100_RespawnBoard_v2", Config.BOARD_STORE_NAMES.RESPAWN)
     assert.are.same({ Config.PERM_STORE_NAME }, driver.dataStoreNames)
     local p2 = driver.add_player("u2", "u2")
     local r1 = started.runtime:get_player_snapshot("u1")

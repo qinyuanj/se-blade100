@@ -307,7 +307,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     assert.is_nil(find_first_dummy_uid(rt))
     assert.are.equal(0, count_map(host:get_world_drops()))
     assert.are.equal(0, count_map(host:get_ice_blocks()))
-    assert.are.equal(0, #host:get_board_writes())
+    assert.are.equal(0, #host:get_archive_writes())
 
     local msgs = host:get_ui_messages()
     local lastRespawnHide = nil

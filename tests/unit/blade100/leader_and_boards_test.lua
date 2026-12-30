@@ -615,7 +615,6 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     host:tick_frames(rt, 160, 1 / 30)
     kill_by_pvp(host, rt, "k1", "v1", { "idle" })
     assert.are.equal(0, #host:get_archive_writes())
-    assert.are.equal(0, #host:get_board_writes())
 
     host:tick_frames(rt, 1, Config.FIXED_DT)
     local writes = host:get_archive_writes()
@@ -636,7 +635,6 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     rt:on_player_leave("v1")
     rt:on_close()
     assert.are.equal(2, #host:get_archive_writes())
-    assert.are.equal(0, #host:get_board_writes())
   end)
 
   it("百人并发离房、限流失败容错与 BindToClose 全量兜底零丢数且不重复计数", function()
@@ -822,20 +820,6 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     assert.are.equal(4, #driver.archiveSetCalls)
   end)
 
-  it("迁移期旧 OrderedDataStore 端口仍支持直接增量写入和读取榜首", function()
-    local _, driver = HostTestEnv.create({ enableOrderedDataStore = true })
-    local storage = driver.start_host().host.storage
-
-    assert.is_true(storage.save_board_scores({
-      { userId = "se_k", board = "kill", delta = 1 },
-      { userId = "se_k", board = "kill", delta = 2 },
-      { userId = "se_v", board = "respawn", delta = 1 },
-    }))
-    assert.are.equal(3, driver.orderedStores[Config.BOARD_STORE_NAMES.KILL].data.se_k)
-    assert.are.equal(1, driver.orderedStores[Config.BOARD_STORE_NAMES.RESPAWN].data.se_v)
-    assert.are.same({ { rank = 1, userId = "se_k", score = 3 } }, storage.load_board_top("kill", 10))
-  end)
-
   it("初始化拉取初始全服 Top10，且 60s 周期即使无脏增量仍刷新全服 Top10", function()
     local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
     local HudController = require("client.hud.api").HudController
@@ -888,11 +872,11 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
         { rank_key = "new_phoenix", score = 200, ranking = 1 },
       },
     })
-    local writesBefore = #host:get_board_writes()
+    local writesBefore = #host:get_archive_writes()
     local callsBefore = #host:get_embed_rank_calls()
 
     host:tick_frames(rt, 1710, 1 / 30)
-    assert.are.equal(writesBefore, #host:get_board_writes())
+    assert.are.equal(writesBefore, #host:get_archive_writes())
     assert.is_true(#host:get_embed_rank_calls() >= callsBefore + 2)
 
     host:tick_frames(rt, 90, 1 / 30)

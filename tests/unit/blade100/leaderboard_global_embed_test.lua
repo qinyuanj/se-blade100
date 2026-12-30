@@ -25,7 +25,7 @@ local function last_room_leaderboards(host)
   return nil
 end
 
-local REFRESH_INTERVAL_TICKS = math.floor(Config.BOARD_FLUSH_INTERVAL / Config.FIXED_DT + 0.5)
+local REFRESH_INTERVAL_TICKS = Config.GLOBAL_LEADERBOARD_REFRESH_TICKS
 
 local function ticks_until_refresh(rt)
   local remainder = rt:get_room_snapshot().tick % REFRESH_INTERVAL_TICKS
@@ -260,7 +260,7 @@ describe("blade100 全服历史排行服务端定时拉取与全房广播 (#228)
     assert.are.equal(callsBefore, #host:get_embed_rank_calls())
     host:tick_frames(rt, 1, Config.FIXED_DT)
     assert.are.equal(callsBefore + 2, #host:get_embed_rank_calls())
-    assert.are.equal(0, #host:get_board_writes())
+    assert.are.equal(0, #host:get_archive_writes())
     local after = last_room_leaderboards(host)
     assert.are.equal("second_king", after.boards.kill.global[1].userId)
     assert.are.equal(66, after.boards.kill.global[1].score)

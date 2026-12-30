@@ -994,7 +994,6 @@ describe("blade100 AI leader participation & global board zero-pollution (R-064)
     assert.is_true(host:get_character(botA.userId).attrs.B_IsLeader)
     assert.are.equal(0, botASnap.dirtyKillDelta or 0)
 
-    assert.is_false(Config.BOT_KILLS_COUNT_GLOBAL)
     local autoWaitTicks = math.ceil((Stats.respawn_wait_seconds(0, 0) + 1.5) * Config.TICK_RATE)
     step_ticks(host, rt, autoWaitTicks)
     local botBSnap = rt:get_player_snapshot(botB.userId)
@@ -1006,11 +1005,10 @@ describe("blade100 AI leader participation & global board zero-pollution (R-064)
     assert.are.equal(1, real1Snap.killCount)
     assert.are.equal(0, real1Snap.dirtyKillDelta or 0)
 
-    step_ticks(host, rt, Config.BOARD_FLUSH_TICKS + 5)
+    step_ticks(host, rt, Config.GLOBAL_LEADERBOARD_REFRESH_TICKS + 5)
     rt:on_player_leave("real_1")
     rt:on_close()
 
-    assert.are.equal(0, #host:get_board_writes())
     assert.are.equal(0, #host:get_archive_writes())
     for _, read in ipairs(host:get_archive_reads()) do
       assert.is_false(Config.is_bot_user_id(read.userId))
