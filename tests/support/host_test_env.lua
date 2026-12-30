@@ -165,6 +165,8 @@ function HostTestEnv.create(opts)
   local remoteEvents = {}
   local promptCalls = {}
   local raycastCalls = 0
+  local deferredTaskSpawns = {}
+  local deferTaskSpawn = opts.deferTaskSpawn == true
   local archiveIds = opts.archiveIds
   if archiveIds == nil then
     archiveIds = {
@@ -393,6 +395,10 @@ function HostTestEnv.create(opts)
     CommodityService = commodityService,
     Task = {
       Spawn = function(_, fn)
+        if deferTaskSpawn then
+          deferredTaskSpawns[#deferredTaskSpawns + 1] = fn
+          return { queued = true }
+        end
         local co = coroutine.create(fn)
         local ok, err = coroutine.resume(co)
         if not ok then
@@ -651,6 +657,24 @@ function HostTestEnv.create(opts)
     end,
     get_remote_event = function(name)
       return remoteEvents[name]
+    end,
+    flush_tasks = function()
+      local guard = 0
+      while #deferredTaskSpawns > 0 do
+        guard = guard + 1
+        if guard > 1000 then
+          error("HostTestEnv.flush_tasks 超过最大迭代次数")
+        end
+        local fn = table.remove(deferredTaskSpawns, 1)
+        local co = coroutine.create(fn)
+        local ok, err = coroutine.resume(co)
+        if not ok then
+          error(err)
+        end
+      end
+    end,
+    get_pending_task_count = function()
+      return #deferredTaskSpawns
     end,
     fire_goods_purchase = function(...)
       purchaseCompleted:Fire(...)

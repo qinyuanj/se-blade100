@@ -57,6 +57,12 @@ function LeaderboardStore.new(storage, clock)
   self.seq = 0
   self.globalKillBoard = {}
   self.globalRespawnBoard = {}
+  self.globalBoardsDirty = false
+  self.globalRefreshSeq = 0
+  self.globalRefreshTicks = 0
+  self.resolvedDisplayNames = {}
+  self.knownPlayerNames = {}
+  self.closed = false
   self.pendingQueue = {}
   self.backoffUntil = 0.0
   self.flushTicks = 0
@@ -71,6 +77,12 @@ end
 
 function LeaderboardStore:on_player_join(player, now)
   local tNow = now or 0.0
+  if player and player.userId ~= nil and not is_virtual(player) then
+    local displayName = player.name
+    if type(displayName) == "string" and displayName ~= "" and displayName ~= tostring(player.userId) then
+      self.knownPlayerNames[tostring(player.userId)] = displayName
+    end
+  end
   local seq = self:_next_seq()
   player.killAchievedAt = tNow
   player.killAchievedSeq = seq
@@ -483,11 +495,7 @@ function LeaderboardStore:flush_dirty_batch(players, reason, now, force, storage
     end
   end
   local targetStorage = storage or self.storage
-  local result = self:_flush_queue(reason, now, force == true, targetStorage)
-  if reason == "periodic" then
-    self:refresh_global_boards(targetStorage)
-  end
-  return result
+  return self:_flush_queue(reason, now, force == true, targetStorage)
 end
 
 function LeaderboardStore:step_flush(players, now, storage)
@@ -500,19 +508,173 @@ function LeaderboardStore:step_flush(players, now, storage)
   return true, self:flush_dirty_batch(players, "periodic", now, false, storage)
 end
 
-function LeaderboardStore:refresh_global_boards(storage)
+function LeaderboardStore:_resolve_entry_name(rankKey, storage)
+  local known = self.knownPlayerNames[rankKey]
+  if known ~= nil then
+    self.resolvedDisplayNames[rankKey] = known
+    return known
+  end
+  local cached = self.resolvedDisplayNames[rankKey]
+  if cached ~= nil then
+    return cached
+  end
   local targetStorage = storage or self.storage
-  if not targetStorage or not targetStorage.load_board_top then
-    return
+  local resolved = nil
+  if targetStorage and type(targetStorage.resolve_display_name) == "function" then
+    local ok, value = pcall(targetStorage.resolve_display_name, rankKey, nil)
+    if ok and type(value) == "string" and value ~= "" then
+      resolved = value
+    end
   end
-  local okKill, killTop = pcall(targetStorage.load_board_top, "kill", Config.LEADERBOARD_TOP_LIMIT)
-  if okKill and type(killTop) == "table" then
-    self.globalKillBoard = killTop
+  if resolved == nil or resolved == "" then
+    resolved = rankKey
   end
-  local okResp, respTop = pcall(targetStorage.load_board_top, "respawn", Config.LEADERBOARD_TOP_LIMIT)
-  if okResp and type(respTop) == "table" then
-    self.globalRespawnBoard = respTop
+  self.resolvedDisplayNames[rankKey] = resolved
+  return resolved
+end
+
+function LeaderboardStore:_normalize_global_rows(rows, limit, storage)
+  local out = {}
+  if type(rows) ~= "table" then
+    return out
   end
+  local maxRows = limit or LEADERBOARD_TOP_LIMIT
+  for i = 1, #rows do
+    if #out >= maxRows then
+      break
+    end
+    local item = rows[i]
+    if type(item) == "table" and item.rank_key ~= nil then
+      local rankKey = tostring(item.rank_key)
+      if rankKey ~= "" then
+        local nextRank = #out + 1
+        local ranking = tonumber(item.ranking)
+        local score = tonumber(item.score)
+        local name = self:_resolve_entry_name(rankKey, storage)
+        out[nextRank] = {
+          rank = ranking or nextRank,
+          rank_key = rankKey,
+          userId = rankKey,
+          score = score or 0,
+          name = name,
+        }
+      end
+    end
+  end
+  return out
+end
+
+function LeaderboardStore:refresh_global_boards(storage)
+  if self.closed then
+    return false
+  end
+  local targetStorage = storage or self.storage
+  if not targetStorage then
+    return false
+  end
+  self.globalRefreshSeq = (self.globalRefreshSeq or 0) + 1
+  local seq = self.globalRefreshSeq
+  local pending = {
+    killDone = false,
+    respawnDone = false,
+    killRows = {},
+    respawnRows = {},
+  }
+  local limit = LEADERBOARD_TOP_LIMIT
+
+  local function finish(kind, rows)
+    if not self:_is_global_refresh_current(seq) then
+      return
+    end
+    local list = type(rows) == "table" and rows or {}
+    if kind == "kill" then
+      pending.killDone = true
+      pending.killRows = list
+    else
+      pending.respawnDone = true
+      pending.respawnRows = list
+    end
+    if not (pending.killDone and pending.respawnDone) then
+      return
+    end
+    local killEntries = self:_normalize_global_rows(pending.killRows, limit, targetStorage)
+    if not self:_is_global_refresh_current(seq) then
+      return
+    end
+    local respawnEntries = self:_normalize_global_rows(pending.respawnRows, limit, targetStorage)
+    if not self:_is_global_refresh_current(seq) then
+      return
+    end
+    self.globalKillBoard = killEntries
+    self.globalRespawnBoard = respawnEntries
+    self.globalBoardsDirty = true
+  end
+
+  local function fetch(kind, archiveName)
+    local archiveId = nil
+    if type(targetStorage.resolve_archive_id) == "function" then
+      local ok, id = pcall(targetStorage.resolve_archive_id, archiveName)
+      if ok then
+        archiveId = id
+      end
+    end
+    if archiveId == nil then
+      finish(kind, {})
+      return
+    end
+    if type(targetStorage.fetch_embed_rank_async) == "function" then
+      local ok = pcall(targetStorage.fetch_embed_rank_async, archiveId, limit, function(rows)
+        finish(kind, rows)
+      end)
+      if ok then
+        return
+      end
+      finish(kind, {})
+      return
+    end
+    if type(targetStorage.fetch_embed_rank) == "function" then
+      local ok, rows = pcall(targetStorage.fetch_embed_rank, archiveId, limit)
+      finish(kind, ok and rows or {})
+      return
+    end
+    finish(kind, {})
+  end
+
+  fetch("kill", Config.GLOBAL_ARCHIVE_NAMES.KILL)
+  fetch("respawn", Config.GLOBAL_ARCHIVE_NAMES.RESPAWN)
+  return true
+end
+
+function LeaderboardStore:_is_global_refresh_current(seq)
+  return (not self.closed) and seq == self.globalRefreshSeq
+end
+
+function LeaderboardStore:consume_global_boards_dirty()
+  if self.globalBoardsDirty ~= true then
+    return false
+  end
+  self.globalBoardsDirty = false
+  return true
+end
+
+function LeaderboardStore:step_global_refresh(_now, storage)
+  if self.closed then
+    return false
+  end
+  local ticks = (self.globalRefreshTicks or 0) + 1
+  if ticks < Config.GLOBAL_LEADERBOARD_REFRESH_TICKS then
+    self.globalRefreshTicks = ticks
+    return false
+  end
+  self.globalRefreshTicks = 0
+  self:refresh_global_boards(storage)
+  return true
+end
+
+function LeaderboardStore:close()
+  self.closed = true
+  self.globalRefreshSeq = (self.globalRefreshSeq or 0) + 1
+  self.globalBoardsDirty = false
 end
 
 return LeaderboardStore
