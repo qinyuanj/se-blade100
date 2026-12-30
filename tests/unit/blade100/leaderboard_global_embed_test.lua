@@ -666,6 +666,173 @@ describe("blade100 真实宿主异步拉取内嵌榜与非阻塞回调 (#228)", 
     end
   end)
 
+  it("离线查名回调晚于本房在线名到达时忽略旧结果且不重复查名", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local pendingResolvers = {}
+    local asyncNameCalls = 0
+    local storage = {}
+    storage.resolve_archive_id = function(name)
+      if name == KILL_ARCHIVE_NAME then
+        return 7701
+      end
+      return nil
+    end
+    storage.fetch_embed_rank_async = function(archiveId, _, onComplete)
+      assert.are.equal(7701, archiveId)
+      onComplete({
+        { rank_key = "u_offline", score = 77, ranking = 1 },
+      })
+      return true
+    end
+    storage.resolve_display_name = function()
+      error("同步查名端口不得被调用")
+    end
+    storage.resolve_display_name_async = function(rankKey, onDone)
+      asyncNameCalls = asyncNameCalls + 1
+      pendingResolvers[rankKey] = onDone
+      return true
+    end
+
+    local store = LeaderboardStore.new(storage, {
+      now = function()
+        return 0
+      end,
+    })
+    assert.are.equal(1, asyncNameCalls)
+    assert.is_true(store:consume_global_boards_dirty())
+    local onlinePlayer = {
+      userId = "u_offline",
+      name = "本房真名",
+      _hostSession = { userId = "u_offline", active = true },
+    }
+    store:on_player_join(onlinePlayer, 1.0)
+    local payload = store:build_broadcast_payload({}, 1.0)
+    assert.are.equal("本房真名", payload.boards.kill.global[1].name)
+    assert.is_true(store:consume_global_boards_dirty())
+
+    pendingResolvers.u_offline("旧离线名")
+    assert.is_false(store:consume_global_boards_dirty(), "迟到旧结果不得覆盖在线名或触发广播")
+    payload = store:build_broadcast_payload({}, 1.0)
+    assert.are.equal("本房真名", payload.boards.kill.global[1].name)
+    pendingResolvers.u_offline("更旧离线名")
+    payload = store:build_broadcast_payload({}, 1.0)
+    assert.are.equal("本房真名", payload.boards.kill.global[1].name)
+    store:step_global_refresh(60, storage)
+    assert.are.equal(1, asyncNameCalls)
+  end)
+
+  it("连续离线查名请求中旧代次回调不得覆盖新代次结果", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local callbacks = {}
+    local storage = {}
+    storage.resolve_archive_id = function(name)
+      if name == KILL_ARCHIVE_NAME then
+        return 7701
+      end
+      return nil
+    end
+    storage.fetch_embed_rank_async = function(archiveId, _, onComplete)
+      assert.are.equal(7701, archiveId)
+      onComplete({
+        { rank_key = "u_gate", score = 55, ranking = 1 },
+      })
+      return true
+    end
+    storage.resolve_display_name_async = function(rankKey, onDone)
+      assert.are.equal("u_gate", rankKey)
+      callbacks[#callbacks + 1] = onDone
+      return true
+    end
+
+    local store = LeaderboardStore.new(storage, {
+      now = function()
+        return 0
+      end,
+    })
+    assert.are.equal(1, #callbacks)
+
+    store:on_player_join({
+      userId = "u_gate",
+      name = "",
+      _hostSession = { userId = "u_gate", active = true },
+    }, 1.0)
+    assert.is_true(store:refresh_global_boards(storage))
+    assert.are.equal(2, #callbacks)
+
+    callbacks[1]("旧离线名")
+    local payload = store:build_broadcast_payload({}, 1.0)
+    assert.is_nil(payload.boards.kill.global[1].name)
+
+    callbacks[2]("新离线名")
+    payload = store:build_broadcast_payload({}, 1.0)
+    assert.are.equal("新离线名", payload.boards.kill.global[1].name)
+
+    store:consume_global_boards_dirty()
+    store:step_global_refresh(60, storage)
+    assert.are.equal(2, #callbacks, "旧代次与已解析结果都不应触发重复查名")
+  end)
+
+  it("真实宿主离线查名挂起期间玩家进房，迟到回调不得覆盖真名且广播保持当前名", function()
+    local _, driver = HostTestEnv.create({
+      deferTaskSpawn = true,
+      archiveIds = {
+        [KILL_ARCHIVE_NAME] = 7701,
+      },
+      embedRanks = {
+        ["7701"] = {
+          { rank_key = "u_offline", score = 66, ranking = 1 },
+        },
+      },
+      displayNameHandler = function(userId)
+        if userId == "u_offline" then
+          coroutine.yield("yield_old_offline_name")
+          return "旧离线名"
+        end
+        return nil
+      end,
+    })
+    local started = driver.start_host()
+    local store = started.runtime.leaderboardStore
+    local storage = started.host.storage
+    driver.flush_tasks()
+    assert.are.equal(1, driver.get_yielded_task_count())
+    assert.are.equal(1, #driver.displayNameCalls)
+    local beforeJoin = store:build_broadcast_payload({}, driver.now())
+    assert.are.equal(1, #beforeJoin.boards.kill.global)
+    assert.is_nil(beforeJoin.boards.kill.global[1].name)
+
+    driver.add_player("u_offline", "本房真名")
+    driver.flush_tasks()
+    driver.tick(Config.FIXED_DT)
+    local stateEvent = driver.get_remote_event(Config.EVENTS.STATE)
+    local latest = nil
+    for i = #stateEvent.sentAll, 1, -1 do
+      local msg = stateEvent.sentAll[i]
+      if type(msg) == "table" and msg.kind == "room_leaderboards" then
+        latest = msg
+        break
+      end
+    end
+    assert.is_not_nil(latest)
+    assert.are.equal("本房真名", latest.boards.kill.global[1].name)
+
+    driver.resume_yielded_tasks()
+    store:step_global_refresh(driver.now() + 61, storage)
+    driver.flush_tasks()
+    driver.tick(Config.FIXED_DT)
+    latest = nil
+    for i = #stateEvent.sentAll, 1, -1 do
+      local msg = stateEvent.sentAll[i]
+      if type(msg) == "table" and msg.kind == "room_leaderboards" then
+        latest = msg
+        break
+      end
+    end
+    assert.is_not_nil(latest)
+    assert.are.equal("本房真名", latest.boards.kill.global[1].name)
+    assert.are.equal(1, #driver.displayNameCalls)
+  end)
+
   it("仅单榜配置时离线查名走异步端口，不调用同步查询且返回后更新名称不重复查询", function()
     local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
     local asyncNameResolvers = {}

@@ -85,6 +85,7 @@ function FakeHost.new(opts)
   local invalidArchivePlayers = {}
   local archiveSessions = {}
   local archiveSessionBindings = setmetatable({}, { __mode = "k" })
+  local storage = {}
   local rankServiceAvailable = opts.rank_service_available ~= false
   local embedRanks = opts.embed_ranks or {}
   local embedRankCalls = {}
@@ -151,16 +152,34 @@ function FakeHost.new(opts)
     if invalidArchivePlayers[uid] then
       return nil
     end
+    local isRuntimeDescriptor = type(player) == "table"
+      and player.UserId == nil and player.userId ~= nil
+    if isRuntimeDescriptor then
+      local token = player._hostSession
+      if type(token) ~= "table" or token.active ~= true then
+        return nil
+      end
+      if token.userId == nil or tostring(token.userId) ~= tostring(uid) then
+        return nil
+      end
+      if token.storage ~= nil and token.storage ~= storage then
+        return nil
+      end
+    end
     local session = archiveSessions[uid]
     if session ~= nil then
-      local isRuntimeDescriptor = type(player) == "table"
-        and player.UserId == nil and player.userId ~= nil
       if isRuntimeDescriptor then
         local token = player._hostSession
-        if type(token) == "table" and token.active == false then
+        if session.tracked == nil or session.current == nil or session.tracked ~= session.current then
           return nil
         end
-        if session.tracked == nil or session.current == nil or session.tracked ~= session.current then
+        if session.token ~= nil then
+          if token ~= session.token then
+            return nil
+          end
+        elseif token.player ~= nil and token.player ~= session.current then
+          return nil
+        else
           return nil
         end
         local bound = archiveSessionBindings[player]
@@ -176,22 +195,12 @@ function FakeHost.new(opts)
       end
       return session.current
     end
-    if
-      type(player) == "table"
-      and player.UserId == nil
-      and player.userId ~= nil
-      and type(player._hostSession) == "table"
-      and player._hostSession.active == false
-    then
-      return nil
-    end
     return player
   end
 
   local clock = {}
   local world = {}
   local net = {}
-  local storage = {}
   local platform = {}
 
   local ports = {
@@ -982,8 +991,12 @@ function FakeHost.new(opts)
     if type(onComplete) ~= "function" or archiveSaveAsyncUnavailable then
       return false
     end
+    if resolve_fake_archive_player(player) == nil then
+      return false
+    end
     local scheduledState = type(player) == "table" and player.globalArchive or nil
-    local scheduledVersion = type(scheduledState) == "table" and scheduledState.writeVersion or nil
+    local scheduledEpoch = type(scheduledState) == "table" and scheduledState.cancelEpoch or nil
+    local scheduledToken = type(player) == "table" and player._hostSession or nil
     local request = {
       player = player,
       killValue = killValue,
@@ -998,10 +1011,16 @@ function FakeHost.new(opts)
       request.done = true
       local liveState = type(player) == "table" and player.globalArchive or nil
       local staleWrite = type(scheduledState) == "table" and liveState ~= scheduledState
+      if resolve_fake_archive_player(player) == nil then
+        staleWrite = true
+      end
+      if type(player) == "table" and player._hostSession ~= scheduledToken then
+        staleWrite = true
+      end
       if not staleWrite and type(liveState) == "table" then
         if liveState.sessionActive == false then
           staleWrite = true
-        elseif scheduledVersion ~= nil and liveState.writeVersion ~= scheduledVersion then
+        elseif scheduledEpoch ~= nil and liveState.cancelEpoch ~= scheduledEpoch then
           staleWrite = true
         end
       end
@@ -1566,23 +1585,30 @@ function FakeHost.new(opts)
     archiveSessions[userId] = {
       tracked = playerObj,
       current = playerObj,
+      token = type(playerObj) == "table" and playerObj._hostSession or nil,
     }
   end
 
   function ctrl:replace_archive_session(userId, newPlayerObj)
     local session = archiveSessions[userId]
     if session == nil then
-      session = { tracked = newPlayerObj, current = newPlayerObj }
+      session = {
+        tracked = newPlayerObj,
+        current = newPlayerObj,
+        token = type(newPlayerObj) == "table" and newPlayerObj._hostSession or nil,
+      }
       archiveSessions[userId] = session
       return
     end
     session.current = newPlayerObj
+    session.token = type(newPlayerObj) == "table" and newPlayerObj._hostSession or nil
   end
 
   function ctrl:complete_archive_rejoin(userId, newPlayerObj)
     archiveSessions[userId] = {
       tracked = newPlayerObj,
       current = newPlayerObj,
+      token = type(newPlayerObj) == "table" and newPlayerObj._hostSession or nil,
     }
   end
 

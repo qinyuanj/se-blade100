@@ -952,8 +952,20 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     assert.are.equal(88, globalPayload.boards.kill.global[1].score)
     assert.are.equal("榜一_king_1", globalPayload.boards.kill.global[1].name)
 
-    local pA = { userId = "uA", name = "A", killCount = 0, respawnCount = 0 }
-    local pB = { userId = "uB", name = "B", killCount = 0, respawnCount = 0 }
+    local pA = {
+      userId = "uA",
+      name = "A",
+      killCount = 0,
+      respawnCount = 0,
+      _hostSession = { userId = "uA", active = true },
+    }
+    local pB = {
+      userId = "uB",
+      name = "B",
+      killCount = 0,
+      respawnCount = 0,
+      _hostSession = { userId = "uB", active = true },
+    }
     store:on_player_join(pA, 1.0)
     store:on_player_join(pB, 1.0)
     pA.killCount = 1
@@ -1003,7 +1015,11 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
       end,
     }
     local store = LeaderboardStore.new(storagePort, { now = function() return now end })
-    local player = { userId = "p1", name = "P1" }
+    local player = {
+      userId = "p1",
+      name = "P1",
+      _hostSession = { userId = "p1", active = true },
+    }
     local victim = { userId = "v1", name = "V1" }
     store:on_player_join(player, 0)
     local maxWait = Config.GLOBAL_ARCHIVE_FLUSH_MAX_WAIT_SECONDS
@@ -1044,7 +1060,11 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
         return 0
       end,
     })
-    local player = { userId = "p1", name = "P1" }
+    local player = {
+      userId = "p1",
+      name = "P1",
+      _hostSession = { userId = "p1", active = true, storage = deferredHost.ports.storage },
+    }
     local victim = { userId = "v1", name = "V1" }
     deferredStore:on_player_join(player, 0.0)
     deferredStore:on_kill(player, victim, 0.0)
@@ -1075,13 +1095,18 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
         return 0
       end,
     })
-    unavailableStore:on_player_join(player, 0.0)
-    unavailableStore:on_kill(player, victim, 0.0)
-    unavailableStore:step_flush({ p1 = player }, 0.0, unavailableHost.ports.storage)
-    local _, failed = unavailableStore:step_flush({ p1 = player }, 1.0, unavailableHost.ports.storage)
+    local unavailablePlayer = {
+      userId = "p1",
+      name = "P1",
+      _hostSession = { userId = "p1", active = true, storage = unavailableHost.ports.storage },
+    }
+    unavailableStore:on_player_join(unavailablePlayer, 0.0)
+    unavailableStore:on_kill(unavailablePlayer, victim, 0.0)
+    unavailableStore:step_flush({ p1 = unavailablePlayer }, 0.0, unavailableHost.ports.storage)
+    local _, failed = unavailableStore:step_flush({ p1 = unavailablePlayer }, 1.0, unavailableHost.ports.storage)
     assert.are.equal(1, failed.failed)
     assert.are.equal(0, #unavailableHost:get_archive_writes())
-    assert.are.equal(1, player.dirtyKillDelta)
+    assert.are.equal(1, unavailablePlayer.dirtyKillDelta)
     assert.are.equal(0, #unavailableHost:get_archive_save_async_calls())
   end)
 
@@ -1117,7 +1142,11 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     local store = LeaderboardStore.new(storagePort, { now = function() return 0 end })
     local botPlayer = { userId = "bot_meta", isBot = true, name = "Bot" }
     local dummyPlayer = { userId = "__gm_dummy_meta", isDummy = true, name = "Dummy" }
-    local realPlayer = { userId = "real_meta", name = "Real" }
+    local realPlayer = {
+      userId = "real_meta",
+      name = "Real",
+      _hostSession = { userId = "real_meta", active = true },
+    }
     local victim = { userId = "victim_meta", name = "Victim" }
     store:on_player_join(botPlayer, 0)
     store:on_player_join(dummyPlayer, 0)

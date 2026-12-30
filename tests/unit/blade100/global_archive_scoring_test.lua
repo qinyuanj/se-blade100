@@ -57,8 +57,22 @@ local function force_real_kill(host, rt, killerId, victimId)
   return host.ports.clock.now()
 end
 
+local function fake_archive_player(storage, userId, name)
+  return {
+    userId = userId,
+    name = name or userId,
+    _hostSession = {
+      userId = userId,
+      active = true,
+      storage = storage,
+    },
+  }
+end
+
 local function read_archive(host, userId)
-  local ok, entries, err = host.ports.storage.load_player_archives({ userId = userId })
+  local ok, entries, err = host.ports.storage.load_player_archives(
+    fake_archive_player(host.ports.storage, userId)
+  )
   assert.is_true(ok, tostring(err))
   local values = {}
   for _, kind in ipairs({ "kill", "respawn" }) do
@@ -751,10 +765,11 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
           hero = { kill = invalid, respawn = 3 },
         },
       })
-      local storage = driver.start_host().host.storage
+      local started = driver.start_host()
+      local storage = started.host.storage
       driver.add_player("hero", "Hero")
       local store = LeaderboardStore.new(storage, { now = function() return 0 end })
-      local hero = { userId = "hero", name = "Hero" }
+      local hero = started.runtime.players.hero
       local victim = { userId = "victim", name = "Victim" }
       store:on_player_join(hero, 0.0)
       store:on_kill(hero, victim, 0.1)
@@ -805,7 +820,9 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     force_real_kill(noneHost, noneRt, "hero", "victim")
     noneHost:tick_frames(noneRt, 2, Config.FIXED_DT)
     assert.are.equal(0, #noneHost:get_archive_writes())
-    local noneOk, noneEntries = noneHost.ports.storage.load_player_archives({ userId = "hero" })
+    local noneOk, noneEntries = noneHost.ports.storage.load_player_archives(
+      fake_archive_player(noneHost.ports.storage, "hero")
+    )
     assert.is_true(noneOk)
     assert.is_false(noneEntries.kill.configured)
     assert.is_false(noneEntries.respawn.configured)
@@ -818,10 +835,11 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
       archiveIds = { [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 7701 },
       archiveTable = { hero = { kill = 5 } },
     })
-    local singleStorage = singleDriver.start_host().host.storage
+    local singleStarted = singleDriver.start_host()
+    local singleStorage = singleStarted.host.storage
     singleDriver.add_player("hero", "Hero")
     local singleStore = LeaderboardStore.new(singleStorage, { now = function() return 0 end })
-    local hero = { userId = "hero", name = "Hero" }
+    local hero = singleStarted.runtime.players.hero
     local victim = { userId = "victim", name = "Victim" }
     singleStore:on_player_join(hero, 0.0)
     singleStore:on_kill(hero, victim, 0.1)
@@ -834,10 +852,11 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     assert.are.equal(6, singleDriver.archiveSetCalls[1].value)
 
     local _, noneDriver = HostTestEnv.create({ archiveIds = {} })
-    local noneStorage = noneDriver.start_host().host.storage
+    local noneStarted = noneDriver.start_host()
+    local noneStorage = noneStarted.host.storage
     noneDriver.add_player("hero", "Hero")
     local noneStore = LeaderboardStore.new(noneStorage, { now = function() return 0 end })
-    local noneHero = { userId = "hero", name = "Hero" }
+    local noneHero = noneStarted.runtime.players.hero
     noneStore:on_player_join(noneHero, 0.0)
     noneStore:on_kill(noneHero, victim, 0.1)
     noneStore:step_flush({ hero = noneHero }, 0.2, noneStorage)
@@ -923,7 +942,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
         return host.ports.clock.now()
       end,
     })
-    local hero = { userId = "hero", name = "Hero" }
+    local hero = fake_archive_player(storage, "hero", "Hero")
     local victim = { userId = "victim", name = "Victim" }
     store:on_player_join(hero, 0.0)
     store:on_kill(hero, victim, 0.0)
@@ -1000,7 +1019,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
         return host.ports.clock.now()
       end,
     })
-    local hero = { userId = "hero", name = "Hero" }
+    local hero = fake_archive_player(storage, "hero", "Hero")
     local victim = { userId = "victim", name = "Victim" }
     store:on_player_join(hero, 0.0)
     store:on_kill(hero, victim, 0.0)
@@ -1041,7 +1060,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
         return host.ports.clock.now()
       end,
     })
-    local oldHero = { userId = "hero", name = "OldHero" }
+    local oldHero = fake_archive_player(storage, "hero", "OldHero")
     local victim = { userId = "victim", name = "Victim" }
     store:on_player_join(oldHero, 0.0)
     store:on_kill(oldHero, victim, 0.0)
@@ -1049,7 +1068,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     store:step_flush({ hero = oldHero }, 2.0, storage)
     assert.are.equal(1, #host:get_pending_archive_save_requests())
 
-    local newHero = { userId = "hero", name = "NewHero" }
+    local newHero = fake_archive_player(storage, "hero", "NewHero")
     assert.is_true(storage.save_player_archives(newHero, { kill = 100, respawn = 5 }))
     store:on_player_join(newHero, 2.1)
     assert.are.equal(100, host:get_archive_writes()[#host:get_archive_writes()].kill)
@@ -1066,5 +1085,53 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     local finalWrites = archive_writes_for(host, "hero")
     assert.are.equal(2, #finalWrites)
     assert.are.equal(101, finalWrites[2].kill)
+  end)
+
+  it("交替结算帧与空闲帧持续得分时异步写回持续推进并最终收敛到 21 分", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 9047,
+      archive_ids = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 7701,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 7702,
+      },
+      archive_values = {
+        p1 = { kill = 0, respawn = 0 },
+      },
+      defer_archive_save_async = true,
+    })
+    local storage = host.ports.storage
+    local store = LeaderboardStore.new(storage, {
+      now = function()
+        return host.ports.clock.now()
+      end,
+    })
+    local player = {
+      userId = "p1",
+      name = "P1",
+      _hostSession = { userId = "p1", active = true, storage = storage },
+    }
+    local victim = { userId = "v1", name = "V1" }
+    store:on_player_join(player, 0.0)
+    local now = 0.0
+    for cycle = 1, 21 do
+      now = now + Config.FIXED_DT
+      store:on_kill(player, victim, now)
+      local writesBefore = #archive_writes_for(host, "p1")
+      store:step_flush({ p1 = player }, now, storage)
+      assert.are.equal(writesBefore, #archive_writes_for(host, "p1"), "结算帧不得自动写回")
+
+      now = now + Config.FIXED_DT
+      host:flush_pending_archive_saves()
+      store:step_flush({ p1 = player }, now, storage)
+      if cycle >= 2 then
+        assert.are.equal(cycle - 1, #archive_writes_for(host, "p1"), "空闲帧应推进在途异步写回")
+      end
+    end
+    host:flush_pending_archive_saves()
+    local writes = archive_writes_for(host, "p1")
+    assert.is_true(#writes > 0)
+    assert.are.equal(21, writes[#writes].kill)
   end)
 end)

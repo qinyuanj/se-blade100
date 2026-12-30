@@ -1317,20 +1317,15 @@ local function create_host_internal(rawEnv)
     local activeToken = archiveSessionTokens[userId]
     local function validate_runtime_token(currentPlayer)
       local token = read_field_safe(player, "_hostSession")
-      if token == nil then
-        if activeToken ~= nil then
-          return activeToken.active == true
-            and activeToken.player == currentPlayer
-            and activeToken.userId == userId
-        end
-        return true
-      end
       if
-        token ~= activeToken
+        type(token) ~= "table"
+        or token.active ~= true
+        or tostring(token.userId) ~= tostring(userId)
+        or token ~= activeToken
         or activeToken == nil
         or activeToken.active ~= true
         or activeToken.player ~= currentPlayer
-        or activeToken.userId ~= userId
+        or tostring(activeToken.userId) ~= tostring(userId)
       then
         return false
       end
@@ -1359,15 +1354,15 @@ local function create_host_internal(rawEnv)
     end
     if isRuntimeDescriptor then
       local token = read_field_safe(player, "_hostSession")
-      if token ~= nil then
-        if
-          token ~= activeToken
-          or token.active ~= true
-          or tracked ~= token.player
-          or token.userId ~= userId
-        then
-          return nil
-        end
+      if
+        type(token) ~= "table"
+        or token.active ~= true
+        or tostring(token.userId) ~= tostring(userId)
+        or token ~= activeToken
+        or activeToken == nil
+        or tracked ~= token.player
+      then
+        return nil
       end
       if tracked ~= nil and is_object_like(tracked) then
         return tracked
@@ -1718,9 +1713,13 @@ local function create_host_internal(rawEnv)
     if type(onComplete) ~= "function" then
       return false
     end
+    if resolve_archive_player_ref(player) == nil then
+      note_storage_degraded("save_player_archives_async", "invalid_player")
+      return false
+    end
     local scheduledState = type(player) == "table" and read_field_safe(player, "globalArchive") or nil
-    local scheduledVersion = type(scheduledState) == "table"
-        and read_field_safe(scheduledState, "writeVersion")
+    local scheduledEpoch = type(scheduledState) == "table"
+        and read_field_safe(scheduledState, "cancelEpoch")
       or nil
     local function run()
       local liveRef = resolve_archive_player_ref(player)
@@ -1733,8 +1732,8 @@ local function create_host_internal(rawEnv)
         if read_field_safe(liveState, "sessionActive") == false then
           staleWrite = true
         elseif
-          scheduledVersion ~= nil
-          and read_field_safe(liveState, "writeVersion") ~= scheduledVersion
+          scheduledEpoch ~= nil
+          and read_field_safe(liveState, "cancelEpoch") ~= scheduledEpoch
         then
           staleWrite = true
         end

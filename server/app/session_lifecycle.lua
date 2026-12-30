@@ -79,7 +79,11 @@ function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
   local permStats, permRespawnCharmCount, permDirty, loadOk = ctx.economy:load_player_perm(ctx._storage, userId)
   local joinToken = sessionToken
   if joinToken == nil then
-    joinToken = { userId = userId, active = true }
+    joinToken = {
+      userId = userId,
+      active = true,
+      storage = ctx._storage,
+    }
   end
   local player = {
     userId = userId,

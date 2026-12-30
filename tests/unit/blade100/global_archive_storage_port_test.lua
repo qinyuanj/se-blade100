@@ -5,6 +5,18 @@ local Config = require("common.kernel.api").Config
 local KILL_ARCHIVE_NAME = "全服击杀数"
 local RESPAWN_ARCHIVE_NAME = "全服复活数"
 
+local function fake_archive_player(storage, userId, name)
+  return {
+    userId = userId,
+    name = name or userId,
+    _hostSession = {
+      userId = userId,
+      active = true,
+      storage = storage,
+    },
+  }
+end
+
 local function entry_value(entries, kind)
   local entry = type(entries) == "table" and entries[kind] or nil
   assert.is_table(entry, "missing archive entry " .. tostring(kind))
@@ -199,7 +211,7 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.are.equal(0, #driver.archiveSetCalls)
 
     local sameSession = driver.add_player("u2", "同会话")
-    local okSame, sameEntries, sameErr = storage.save_player_archives({ userId = "u2" }, { kill = 2, respawn = 1 })
+    local okSame, sameEntries, sameErr = storage.save_player_archives(sameSession, { kill = 2, respawn = 1 })
     assert.is_true(okSame)
     assert.is_nil(sameErr)
     assert.are.equal(2, sameEntries.kill.value)
@@ -298,7 +310,7 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
       },
     })
     local storage = host.ports.storage
-    local player = { userId = "u1" }
+    local player = fake_archive_player(storage, "u1")
 
     assert.are.equal(8801, storage.resolve_archive_id(KILL_ARCHIVE_NAME))
     assert.are.equal(8802, storage.resolve_archive_id(RESPAWN_ARCHIVE_NAME))
@@ -309,7 +321,7 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.are.equal(9, entry_value(entries, "kill"))
     assert.are.equal(2, entry_value(entries, "respawn"))
 
-    local okNew, newEntries = storage.load_player_archives({ userId = "u_new" })
+    local okNew, newEntries = storage.load_player_archives(fake_archive_player(storage, "u_new"))
     assert.is_true(okNew)
     assert.are.equal(0, entry_value(newEntries, "kill"))
     assert.are.equal(0, entry_value(newEntries, "respawn"))
@@ -357,7 +369,8 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
       assert.are.equal(0, #host:get_archive_writes())
     end
 
-    local okWrite, writeEntries, writeErr = storage.save_player_archives({ userId = "u2" }, { kill = 7, respawn = 4 })
+    local u2Player = fake_archive_player(storage, "u2")
+    local okWrite, writeEntries, writeErr = storage.save_player_archives(u2Player, { kill = 7, respawn = 4 })
     assert.is_true(okWrite)
     assert.is_nil(writeErr)
     assert.are.equal(7, writeEntries.kill.value)
@@ -365,13 +378,13 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.are.equal(1, #host:get_archive_writes())
     assert.are.equal(7, host:get_archive_writes()[1].kill)
     assert.are.equal(4, host:get_archive_writes()[1].respawn)
-    local okReload, reloaded = storage.load_player_archives({ userId = "u2" })
+    local okReload, reloaded = storage.load_player_archives(u2Player)
     assert.is_true(okReload)
     assert.are.equal(7, entry_value(reloaded, "kill"))
     assert.are.equal(4, entry_value(reloaded, "respawn"))
 
     host:invalidate_archive_player("u2")
-    local okInvalid, invalidEntries, invalidErr = storage.save_player_archives({ userId = "u2" }, { kill = 8, respawn = 5 })
+    local okInvalid, invalidEntries, invalidErr = storage.save_player_archives(u2Player, { kill = 8, respawn = 5 })
     assert.is_false(okInvalid)
     assert.is_nil(invalidEntries)
     assert.are.equal("invalid_player", invalidErr)
@@ -379,37 +392,40 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
 
     local missingHost = FakeHost.new({ archive_ids = { [KILL_ARCHIVE_NAME] = 8801 } })
     local missingStorage = missingHost.ports.storage
-    local missingOk, missingEntries = missingStorage.load_player_archives({ userId = "u1" })
+    local missingPlayer = fake_archive_player(missingStorage, "u1")
+    local missingOk, missingEntries = missingStorage.load_player_archives(missingPlayer)
     assert.is_true(missingOk)
     assert.is_true(missingEntries.kill.ok)
     assert.is_false(missingEntries.respawn.configured)
-    local missingWriteOk, missingWriteEntries = missingStorage.save_player_archives({ userId = "u1" }, { kill = 3 })
+    local missingWriteOk, missingWriteEntries = missingStorage.save_player_archives(missingPlayer, { kill = 3 })
     assert.is_true(missingWriteOk)
     assert.are.equal(3, missingWriteEntries.kill.value)
     assert.is_false(missingWriteEntries.respawn.configured)
 
     local downHost = FakeHost.new({ archive_service_available = false })
     local downStorage = downHost.ports.storage
-    local downOk, downEntries, downReadErr = downStorage.load_player_archives({ userId = "u1" })
+    local downPlayer = fake_archive_player(downStorage, "u1")
+    local downOk, downEntries, downReadErr = downStorage.load_player_archives(downPlayer)
     assert.is_false(downOk)
     assert.is_true(downEntries.kill.configured)
     assert.is_false(downEntries.kill.ok)
     assert.is_not_nil(downReadErr)
-    local downWriteOk, downWriteEntries = downStorage.save_player_archives({ userId = "u1" }, { kill = 1, respawn = 1 })
+    local downWriteOk, downWriteEntries = downStorage.save_player_archives(downPlayer, { kill = 1, respawn = 1 })
     assert.is_false(downWriteOk)
     assert.is_false(downWriteEntries.kill.ok)
     assert.are.equal(0, #downHost:get_archive_writes())
 
     local noneHost = FakeHost.new({ archive_ids = {} })
     local noneStorage = noneHost.ports.storage
-    local noneReadOk, noneEntries = noneStorage.load_player_archives({ userId = "u_none" })
+    local nonePlayer = fake_archive_player(noneStorage, "u_none")
+    local noneReadOk, noneEntries = noneStorage.load_player_archives(nonePlayer)
     assert.is_true(noneReadOk)
     assert.is_false(noneEntries.kill.configured)
     assert.is_false(noneEntries.respawn.configured)
     assert.is_true(noneEntries.kill.skipped)
     assert.is_true(noneEntries.respawn.skipped)
     local noneWriteOk, noneWriteEntries, noneWriteErr =
-      noneStorage.save_player_archives({ userId = "u_none" }, { kill = 1, respawn = 1 })
+      noneStorage.save_player_archives(nonePlayer, { kill = 1, respawn = 1 })
     assert.is_true(noneWriteOk)
     assert.is_nil(noneWriteErr)
     assert.is_false(noneWriteEntries.kill.configured)
@@ -441,7 +457,7 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local sameSession = { userId = "u2", UserId = 2001 }
     host:register_archive_session("u2", sameSession)
     local okSameDescriptor, sameEntries, sameErr =
-      storage.save_player_archives({ userId = "u2" }, { kill = 3, respawn = 2 })
+      storage.save_player_archives(sameSession, { kill = 3, respawn = 2 })
     assert.is_true(okSameDescriptor)
     assert.is_nil(sameErr)
     assert.are.equal(3, sameEntries.kill.value)
@@ -951,6 +967,84 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.is_true(newCallback.ok)
   end)
 
+  it("真实宿主无令牌运行时描述符读档写入与异步排队均被拒绝，不覆盖新会话 101", function()
+    local _, driver = HostTestEnv.create({
+      archiveIds = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 7701,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 7702,
+      },
+      archiveTable = {
+        hero = { kill = 101, respawn = 5 },
+      },
+      deferTaskSpawn = true,
+    })
+    local started = driver.start_host()
+    local runtime = started.runtime
+    local storage = started.host.storage
+    local oldHostPlayer = driver.add_player("hero", "旧会话")
+    driver.flush_tasks()
+    local oldRuntimePlayer = runtime.players.hero
+    assert.is_not_nil(oldRuntimePlayer)
+
+    local noTokenBeforeRejoin = { userId = "hero", name = "无令牌旧描述符" }
+    local beforeReadOk, beforeReadEntries, beforeReadErr =
+      storage.load_player_archives(noTokenBeforeRejoin)
+    assert.is_false(beforeReadOk)
+    assert.is_nil(beforeReadEntries)
+    assert.are.equal("invalid_player", beforeReadErr)
+    local beforeWriteOk, beforeWriteEntries, beforeWriteErr =
+      storage.save_player_archives(noTokenBeforeRejoin, { kill = 7, respawn = 5 })
+    assert.is_false(beforeWriteOk)
+    assert.is_nil(beforeWriteEntries)
+    assert.are.equal("invalid_player", beforeWriteErr)
+    local beforePending = driver.get_pending_task_count()
+    assert.is_false(storage.save_player_archives_async(noTokenBeforeRejoin, 7, 5, function() end))
+    assert.are.equal(beforePending, driver.get_pending_task_count())
+
+    driver.remove_player(oldHostPlayer)
+    local newHostPlayer = driver.add_player("hero", "新会话")
+    assert.is_not_nil(newHostPlayer)
+    driver.flush_tasks()
+    local newRuntimePlayer = runtime.players.hero
+    assert.are_not.equal(oldRuntimePlayer, newRuntimePlayer)
+    assert.are.equal(101, driver.archiveTable.hero.kill)
+
+    local noToken = { userId = "hero", name = "无令牌描述符" }
+    local readOk, readEntries, readErr = storage.load_player_archives(noToken)
+    assert.is_false(readOk)
+    assert.is_nil(readEntries)
+    assert.are.equal("invalid_player", readErr)
+    local writeOk, writeEntries, writeErr =
+      storage.save_player_archives(noToken, { kill = 7, respawn = 5 })
+    assert.is_false(writeOk)
+    assert.is_nil(writeEntries)
+    assert.are.equal("invalid_player", writeErr)
+    local pendingBefore = driver.get_pending_task_count()
+    local queued = storage.save_player_archives_async(noToken, 7, 5, function() end)
+    assert.is_false(queued)
+    assert.are.equal(pendingBefore, driver.get_pending_task_count())
+    driver.flush_tasks()
+    assert.are.equal(101, driver.archiveTable.hero.kill)
+    assert.are.equal(0, #driver.archiveSetCalls)
+
+    local oldReadOk, oldReadEntries, oldReadErr = storage.load_player_archives(oldRuntimePlayer)
+    assert.is_false(oldReadOk)
+    assert.is_nil(oldReadEntries)
+    assert.are.equal("invalid_player", oldReadErr)
+
+    local newLoadedOk, newEntries = storage.load_player_archives(newRuntimePlayer)
+    assert.is_true(newLoadedOk)
+    assert.are.equal(101, newEntries.kill.value)
+    local newDone = nil
+    assert.is_true(storage.save_player_archives_async(newRuntimePlayer, 102, 5, function(_, _, _, ok)
+      newDone = { ok = ok }
+    end))
+    driver.flush_tasks()
+    assert.is_not_nil(newDone)
+    assert.is_true(newDone.ok)
+    assert.are.equal(102, driver.archiveTable.hero.kill)
+  end)
+
   it("仿真宿主完整离房重进后旧描述符被拒绝写入，新会话描述符正常写入", function()
     local host = FakeHost.new({
       archive_ids = {
@@ -963,10 +1057,12 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
       defer_archive_save_async = true,
     })
     local storage = host.ports.storage
-    local oldHostSession = { userId = "hero", UserId = 1001 }
-    local newHostSession = { userId = "hero", UserId = 1002 }
+    local oldToken = { userId = "hero", active = true }
+    local newToken = { userId = "hero", active = true }
+    local oldHostSession = { userId = "hero", UserId = 1001, _hostSession = oldToken }
+    local newHostSession = { userId = "hero", UserId = 1002, _hostSession = newToken }
     host:register_archive_session("hero", oldHostSession)
-    local oldDescriptor = { userId = "hero", name = "旧会话" }
+    local oldDescriptor = { userId = "hero", name = "旧会话", _hostSession = oldToken }
     local okLoad = storage.load_player_archives(oldDescriptor)
     assert.is_true(okLoad)
 
@@ -982,7 +1078,7 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.is_not_nil(oldDone)
     assert.is_false(oldDone.ok)
 
-    local newDescriptor = { userId = "hero", name = "新会话" }
+    local newDescriptor = { userId = "hero", name = "新会话", _hostSession = newToken }
     assert.is_true(storage.load_player_archives(newDescriptor))
     local newDone = nil
     assert.is_true(storage.save_player_archives_async(newDescriptor, 101, 5, function(_, _, _, ok)
@@ -1038,6 +1134,88 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local writes = host:get_archive_writes()
     assert.are.equal(1, #writes)
     assert.are.equal(101, writes[1].kill)
+    assert.is_not_nil(newDone)
+    assert.is_true(newDone.ok)
+  end)
+
+  it("仿真宿主无令牌运行时描述符读写与异步排队均被拒绝，合法运行时玩家正常写入", function()
+    local Runtime = require("server.app.api").Runtime
+    local host = FakeHost.new({
+      archive_ids = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 8801,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 8802,
+      },
+      archive_values = {
+        hero = { kill = 101, respawn = 5 },
+      },
+      defer_archive_save_async = true,
+    })
+    local storage = host.ports.storage
+    local noToken = { userId = "hero", name = "无令牌描述符" }
+    local readOk, readEntries, readErr = storage.load_player_archives(noToken)
+    assert.is_false(readOk)
+    assert.is_nil(readEntries)
+    assert.are.equal("invalid_player", readErr)
+    local writeOk, writeEntries, writeErr =
+      storage.save_player_archives(noToken, { kill = 7, respawn = 5 })
+    assert.is_false(writeOk)
+    assert.is_nil(writeEntries)
+    assert.are.equal("invalid_player", writeErr)
+    local queued = storage.save_player_archives_async(noToken, 7, 5, function() end)
+    assert.is_false(queued)
+    assert.are.equal(0, #host:get_pending_archive_save_requests())
+    host:flush_pending_archive_saves()
+    assert.are.equal(0, #host:get_archive_writes())
+
+    local runtime = Runtime.new(host.ports)
+    runtime:on_player_join("hero", "合法运行时玩家")
+    local legalPlayer = runtime.players.hero
+    assert.is_table(legalPlayer._hostSession)
+    local loadedOk, entries = storage.load_player_archives(legalPlayer)
+    assert.is_true(loadedOk)
+    assert.are.equal(101, entries.kill.value)
+    local done = nil
+    assert.is_true(storage.save_player_archives_async(legalPlayer, 102, 5, function(_, _, _, ok)
+      done = { ok = ok }
+    end))
+    host:flush_pending_archive_saves()
+    local writes = host:get_archive_writes()
+    assert.are.equal(1, #writes)
+    assert.are.equal(102, writes[1].kill)
+    assert.is_not_nil(done)
+    assert.is_true(done.ok)
+
+    local oldPlayer = runtime.players.hero
+    runtime:on_player_leave("hero")
+    runtime:on_player_join("hero", "新会话")
+    local newPlayer = runtime.players.hero
+    assert.are_not.equal(oldPlayer, newPlayer)
+
+    local noTokenAfterRejoin = { userId = "hero", name = "无令牌旧描述符" }
+    local afterReadOk, afterReadEntries, afterReadErr = storage.load_player_archives(noTokenAfterRejoin)
+    assert.is_false(afterReadOk)
+    assert.is_nil(afterReadEntries)
+    assert.are.equal("invalid_player", afterReadErr)
+    local afterWriteOk, afterWriteEntries, afterWriteErr =
+      storage.save_player_archives(noTokenAfterRejoin, { kill = 7, respawn = 5 })
+    assert.is_false(afterWriteOk)
+    assert.is_nil(afterWriteEntries)
+    assert.are.equal("invalid_player", afterWriteErr)
+    assert.is_false(storage.save_player_archives_async(noTokenAfterRejoin, 7, 5, function() end))
+    assert.are.equal(0, #host:get_pending_archive_save_requests())
+    assert.is_false(storage.load_player_archives(oldPlayer))
+
+    local newLoadedOk, newEntries = storage.load_player_archives(newPlayer)
+    assert.is_true(newLoadedOk)
+    assert.are.equal(102, newEntries.kill.value)
+    local newDone = nil
+    assert.is_true(storage.save_player_archives_async(newPlayer, 103, 5, function(_, _, _, ok)
+      newDone = { ok = ok }
+    end))
+    host:flush_pending_archive_saves()
+    local finalWrites = host:get_archive_writes()
+    assert.are.equal(2, #finalWrites)
+    assert.are.equal(103, finalWrites[2].kill)
     assert.is_not_nil(newDone)
     assert.is_true(newDone.ok)
   end)

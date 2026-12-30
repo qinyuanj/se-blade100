@@ -56,7 +56,7 @@ local function new_archive_item()
     pendingSentValue = nil,
     pendingSentDelta = 0,
     pendingSentAt = 0.0,
-    pendingSentVersion = nil,
+    pendingSentEpoch = nil,
   }
 end
 
@@ -74,7 +74,40 @@ local function reset_archive_item(item)
   item.pendingSentValue = nil
   item.pendingSentDelta = 0
   item.pendingSentAt = 0.0
-  item.pendingSentVersion = nil
+  item.pendingSentEpoch = nil
+end
+
+local function has_valid_session_token(player)
+  if type(player) ~= "table" then
+    return false
+  end
+  local token = player._hostSession
+  if type(token) ~= "table" or token.active ~= true then
+    return false
+  end
+  if token.userId == nil or tostring(token.userId) ~= tostring(player.userId) then
+    return false
+  end
+  return true
+end
+
+local function is_valid_archive_session(player, state)
+  if not has_valid_session_token(player) then
+    return false
+  end
+  if state == nil then
+    return true
+  end
+  if state.sessionActive == false then
+    return false
+  end
+  if state.sessionToken == nil or state.sessionToken ~= player._hostSession then
+    return false
+  end
+  if state.sessionUserId ~= nil and tostring(state.sessionUserId) ~= tostring(player.userId) then
+    return false
+  end
+  return true
 end
 
 local function new_archive_state()
@@ -83,8 +116,10 @@ local function new_archive_state()
     respawn = new_archive_item(),
     firstPendingAt = nil,
     lastScoredAt = 0.0,
-    writeVersion = 0,
-    sessionActive = true,
+    cancelEpoch = 0,
+    sessionActive = false,
+    sessionToken = nil,
+    sessionUserId = nil,
   }
 end
 
@@ -98,9 +133,11 @@ local function reset_archive_state(player)
     reset_archive_item(state.respawn)
     state.firstPendingAt = nil
     state.lastScoredAt = 0.0
-    state.writeVersion = (state.writeVersion or 0) + 1
-    state.sessionActive = true
+    state.cancelEpoch = (state.cancelEpoch or 0) + 1
   end
+  state.sessionToken = player._hostSession
+  state.sessionUserId = player.userId
+  state.sessionActive = has_valid_session_token(player)
   return state
 end
 
@@ -174,7 +211,6 @@ local function mark_global_archive_dirty(player, kind, now)
   end
   state.lastScoredAt = tNow
   item.delta = item.delta + 1
-  state.writeVersion = (state.writeVersion or 0) + 1
   mark_item_dirty(item)
   refresh_legacy_dirty_fields(player)
 end
@@ -190,7 +226,7 @@ local function apply_save_success(item, sentValue, sentDelta)
   item.inFlight = false
   item.pendingSentValue = nil
   item.pendingSentDelta = 0
-  item.pendingSentVersion = nil
+  item.pendingSentEpoch = nil
   item.base = sentValue
   item.delta = item.delta - sentDelta
   if item.delta < 0 then
@@ -207,7 +243,7 @@ local function apply_save_failure(item, now)
   item.inFlight = false
   item.pendingSentValue = nil
   item.pendingSentDelta = 0
-  item.pendingSentVersion = nil
+  item.pendingSentEpoch = nil
   item.writeFailures = item.writeFailures + 1
   item.nextRetryAt = (now or 0.0) + GLOBAL_ARCHIVE_FLUSH_BACKOFF_SECONDS * item.writeFailures
 end
@@ -269,6 +305,7 @@ function LeaderboardStore.new(storage, clock)
   self.failedDisplayNames = {}
   self.knownPlayerNames = {}
   self.pendingDisplayNames = {}
+  self.displayNameRequestSeq = {}
   self.activeArchivePlayers = {}
   self.closed = false
   self.frameHadSettlement = false
@@ -303,7 +340,7 @@ local function end_archive_player_session(self, player)
   local state = player.globalArchive
   if state ~= nil then
     state.sessionActive = false
-    state.writeVersion = (state.writeVersion or 0) + 1
+    state.cancelEpoch = (state.cancelEpoch or 0) + 1
   end
   if player.userId ~= nil and self.activeArchivePlayers ~= nil then
     local uid = tostring(player.userId)
@@ -315,7 +352,7 @@ end
 
 function LeaderboardStore:_try_load_archives(player, now, force, storage)
   local state = player.globalArchive
-  if state == nil then
+  if state == nil or not is_valid_archive_session(player, state) then
     return false
   end
   local tNow = now or 0.0
@@ -392,12 +429,14 @@ function LeaderboardStore:on_player_join(player, now)
       local previousState = previousActive.globalArchive
       if previousState ~= nil then
         previousState.sessionActive = false
-        previousState.writeVersion = (previousState.writeVersion or 0) + 1
+        previousState.cancelEpoch = (previousState.cancelEpoch or 0) + 1
       end
     end
     self.activeArchivePlayers[uidKey] = player
     local displayName = player.name
     local uidStr = tostring(player.userId)
+    self.displayNameRequestSeq[uidStr] = (self.displayNameRequestSeq[uidStr] or 0) + 1
+    self.pendingDisplayNames[uidStr] = nil
     if type(displayName) == "string" and displayName ~= "" and displayName ~= uidStr then
       self.knownPlayerNames[uidStr] = displayName
       self.resolvedDisplayNames[uidStr] = displayName
@@ -643,7 +682,7 @@ end
 
 local function is_eligible_for_auto_flush(player, now, blocked)
   local state = player.globalArchive
-  if not has_dirty_archive(state) then
+  if not has_dirty_archive(state) or not is_valid_archive_session(player, state) then
     return false
   end
   local tNow = now or 0.0
@@ -679,7 +718,10 @@ function LeaderboardStore:_flush_one_player(player, now, force, storage)
   if state == nil or not has_dirty_archive(state) then
     return "skipped"
   end
-  state.writeVersion = (state.writeVersion or 0) + 1
+  if not is_valid_archive_session(player, state) then
+    return "skipped"
+  end
+  state.cancelEpoch = (state.cancelEpoch or 0) + 1
   local tNow = now or 0.0
   local needLoad = false
   for i = 1, #ARCHIVE_KINDS do
@@ -721,7 +763,7 @@ function LeaderboardStore:_flush_one_player(player, now, force, storage)
         item.inFlight = false
         item.pendingSentValue = nil
         item.pendingSentDelta = 0
-        item.pendingSentVersion = nil
+        item.pendingSentEpoch = nil
         anySend = true
       end
     end
@@ -875,7 +917,11 @@ local on_archive_save_complete
 
 function LeaderboardStore:_try_schedule_async_flush(player, now, storage)
   local state = player.globalArchive
-  if state == nil or not has_dirty_archive(state) then
+  if
+    state == nil
+    or not has_dirty_archive(state)
+    or not is_valid_archive_session(player, state)
+  then
     return "skipped"
   end
   local tNow = now or 0.0
@@ -943,14 +989,14 @@ function LeaderboardStore:_try_schedule_async_flush(player, now, storage)
     killItem.pendingSentValue = killValue
     killItem.pendingSentDelta = killDelta
     killItem.pendingSentAt = tNow
-    killItem.pendingSentVersion = state.writeVersion
+    killItem.pendingSentEpoch = state.cancelEpoch
   end
   if respawnValue ~= nil then
     respawnItem.inFlight = true
     respawnItem.pendingSentValue = respawnValue
     respawnItem.pendingSentDelta = respawnDelta
     respawnItem.pendingSentAt = tNow
-    respawnItem.pendingSentVersion = state.writeVersion
+    respawnItem.pendingSentEpoch = state.cancelEpoch
   end
   local pcallOk, scheduled = pcall(
     asyncFn,
@@ -979,12 +1025,17 @@ local function complete_archive_item(state, kind, sentValue, saveOk, result)
   if not item.inFlight or item.pendingSentValue ~= sentValue then
     return
   end
-  if state.sessionActive == false or item.pendingSentVersion ~= state.writeVersion then
+  if
+    state.sessionActive == false
+    or state.sessionToken == nil
+    or state.sessionToken.active ~= true
+    or item.pendingSentEpoch ~= state.cancelEpoch
+  then
     item.inFlight = false
     item.pendingSentValue = nil
     item.pendingSentDelta = 0
     item.pendingSentAt = 0.0
-    item.pendingSentVersion = nil
+    item.pendingSentEpoch = nil
     return
   end
   local sentDelta = item.pendingSentDelta or 0
@@ -996,6 +1047,8 @@ local function complete_archive_item(state, kind, sentValue, saveOk, result)
     item.inFlight = false
     item.pendingSentValue = nil
     item.pendingSentDelta = 0
+    item.pendingSentAt = 0.0
+    item.pendingSentEpoch = nil
     item.writeFailures = item.writeFailures + 1
     item.nextRetryAt = sentAt + GLOBAL_ARCHIVE_FLUSH_BACKOFF_SECONDS * item.writeFailures
   end
@@ -1004,6 +1057,17 @@ end
 on_archive_save_complete = function(player, killValue, respawnValue, saveOk, result)
   local state = player and player.globalArchive or nil
   if state == nil then
+    return
+  end
+  if not is_valid_archive_session(player, state) then
+    for i = 1, #ARCHIVE_KINDS do
+      local item = state[ARCHIVE_KINDS[i]]
+      item.inFlight = false
+      item.pendingSentValue = nil
+      item.pendingSentDelta = 0
+      item.pendingSentAt = 0.0
+      item.pendingSentEpoch = nil
+    end
     return
   end
   complete_archive_item(state, "kill", killValue, saveOk, result)
@@ -1102,12 +1166,21 @@ function LeaderboardStore:_request_display_name_async(rankKey, storage)
     return
   end
   self.pendingDisplayNames[key] = true
+  local requestSeq = (self.displayNameRequestSeq[key] or 0) + 1
+  self.displayNameRequestSeq[key] = requestSeq
   local function onResolved(value)
     if self.pendingDisplayNames[key] ~= true then
       return
     end
+    if self.displayNameRequestSeq[key] ~= requestSeq then
+      return
+    end
     self.pendingDisplayNames[key] = nil
     if self.closed then
+      return
+    end
+    local known = self.knownPlayerNames[key]
+    if known ~= nil and known ~= key then
       return
     end
     local resolved = nil
@@ -1124,8 +1197,10 @@ function LeaderboardStore:_request_display_name_async(rankKey, storage)
   end
   local pcallOk, scheduled = pcall(asyncFn, key, onResolved)
   if (not pcallOk or scheduled ~= true) and self.pendingDisplayNames[key] == true then
-    self.pendingDisplayNames[key] = nil
-    self.failedDisplayNames[key] = true
+    if self.displayNameRequestSeq[key] == requestSeq then
+      self.pendingDisplayNames[key] = nil
+      self.failedDisplayNames[key] = true
+    end
   end
 end
 
@@ -1270,7 +1345,7 @@ function LeaderboardStore:close()
     local state = player.globalArchive
     if state ~= nil then
       state.sessionActive = false
-      state.writeVersion = (state.writeVersion or 0) + 1
+      state.cancelEpoch = (state.cancelEpoch or 0) + 1
     end
   end
   self.activeArchivePlayers = {}
