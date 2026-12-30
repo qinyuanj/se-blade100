@@ -84,6 +84,7 @@ function FakeHost.new(opts)
   local archiveWriteHandler = opts.save_archive_handler
   local invalidArchivePlayers = {}
   local archiveSessions = {}
+  local archiveSessionBindings = setmetatable({}, { __mode = "k" })
   local rankServiceAvailable = opts.rank_service_available ~= false
   local embedRanks = opts.embed_ranks or {}
   local embedRankCalls = {}
@@ -155,7 +156,17 @@ function FakeHost.new(opts)
       local isRuntimeDescriptor = type(player) == "table"
         and player.UserId == nil and player.userId ~= nil
       if isRuntimeDescriptor then
+        local token = player._hostSession
+        if type(token) == "table" and token.active == false then
+          return nil
+        end
         if session.tracked == nil or session.current == nil or session.tracked ~= session.current then
+          return nil
+        end
+        local bound = archiveSessionBindings[player]
+        if bound == nil then
+          archiveSessionBindings[player] = session
+        elseif bound ~= session then
           return nil
         end
         return session.current
@@ -164,6 +175,15 @@ function FakeHost.new(opts)
         return nil
       end
       return session.current
+    end
+    if
+      type(player) == "table"
+      and player.UserId == nil
+      and player.userId ~= nil
+      and type(player._hostSession) == "table"
+      and player._hostSession.active == false
+    then
+      return nil
     end
     return player
   end
@@ -962,6 +982,8 @@ function FakeHost.new(opts)
     if type(onComplete) ~= "function" or archiveSaveAsyncUnavailable then
       return false
     end
+    local scheduledState = type(player) == "table" and player.globalArchive or nil
+    local scheduledVersion = type(scheduledState) == "table" and scheduledState.writeVersion or nil
     local request = {
       player = player,
       killValue = killValue,
@@ -974,6 +996,19 @@ function FakeHost.new(opts)
         return
       end
       request.done = true
+      local liveState = type(player) == "table" and player.globalArchive or nil
+      local staleWrite = type(scheduledState) == "table" and liveState ~= scheduledState
+      if not staleWrite and type(liveState) == "table" then
+        if liveState.sessionActive == false then
+          staleWrite = true
+        elseif scheduledVersion ~= nil and liveState.writeVersion ~= scheduledVersion then
+          staleWrite = true
+        end
+      end
+      if staleWrite then
+        pcall(onComplete, player, killValue, respawnValue, false, nil)
+        return
+      end
       local values = {}
       if killValue ~= nil then
         values.kill = killValue
@@ -1037,6 +1072,15 @@ function FakeHost.new(opts)
     end
     displayNameCache[key] = false
     return nil
+  end
+
+  function storage.resolve_display_name_async(rankKey, onComplete)
+    if type(onComplete) ~= "function" then
+      return false
+    end
+    local ok, resolved = pcall(storage.resolve_display_name, rankKey)
+    pcall(onComplete, ok and resolved or nil)
+    return true
   end
 
   function platform.bind_to_close(fn)
@@ -1533,6 +1577,13 @@ function FakeHost.new(opts)
       return
     end
     session.current = newPlayerObj
+  end
+
+  function ctrl:complete_archive_rejoin(userId, newPlayerObj)
+    archiveSessions[userId] = {
+      tracked = newPlayerObj,
+      current = newPlayerObj,
+    }
   end
 
   function ctrl:set_load_perm_handler(fn)

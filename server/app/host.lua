@@ -218,6 +218,7 @@ local function create_host_internal(rawEnv)
 
   local trackedPlayers = {}
   local trackedChars = {}
+  local archiveSessionTokens = {}
   local trackedIceUnits = {}
   local trackedWorldDrops = {}
   local dropRenderPools = {}
@@ -247,6 +248,7 @@ local function create_host_internal(rawEnv)
   local trackers = {
     players = trackedPlayers,
     chars = trackedChars,
+    archiveSessionTokens = archiveSessionTokens,
   }
 
   local initSeed
@@ -1312,6 +1314,28 @@ local function create_host_internal(rawEnv)
     local tracked = trackedPlayers[userId]
     local isRuntimeDescriptor = type(player) == "table"
       and read_field_safe(player, "UserId") == nil and read_field_safe(player, "userId") ~= nil
+    local activeToken = archiveSessionTokens[userId]
+    local function validate_runtime_token(currentPlayer)
+      local token = read_field_safe(player, "_hostSession")
+      if token == nil then
+        if activeToken ~= nil then
+          return activeToken.active == true
+            and activeToken.player == currentPlayer
+            and activeToken.userId == userId
+        end
+        return true
+      end
+      if
+        token ~= activeToken
+        or activeToken == nil
+        or activeToken.active ~= true
+        or activeToken.player ~= currentPlayer
+        or activeToken.userId ~= userId
+      then
+        return false
+      end
+      return true
+    end
     if Players and type(Players.GetPlayerByUserId) == "function" then
       local ok, current = pcall(function()
         return Players:GetPlayerByUserId(userId)
@@ -1323,6 +1347,9 @@ local function create_host_internal(rawEnv)
         if tracked == nil or tracked ~= current then
           return nil
         end
+        if not validate_runtime_token(current) then
+          return nil
+        end
         return current
       end
       if current == player then
@@ -1331,6 +1358,17 @@ local function create_host_internal(rawEnv)
       return nil
     end
     if isRuntimeDescriptor then
+      local token = read_field_safe(player, "_hostSession")
+      if token ~= nil then
+        if
+          token ~= activeToken
+          or token.active ~= true
+          or tracked ~= token.player
+          or token.userId ~= userId
+        then
+          return nil
+        end
+      end
       if tracked ~= nil and is_object_like(tracked) then
         return tracked
       end
@@ -1680,7 +1718,31 @@ local function create_host_internal(rawEnv)
     if type(onComplete) ~= "function" then
       return false
     end
+    local scheduledState = type(player) == "table" and read_field_safe(player, "globalArchive") or nil
+    local scheduledVersion = type(scheduledState) == "table"
+        and read_field_safe(scheduledState, "writeVersion")
+      or nil
     local function run()
+      local liveRef = resolve_archive_player_ref(player)
+      local liveState = type(player) == "table" and read_field_safe(player, "globalArchive") or nil
+      local staleWrite = liveRef == nil
+      if type(scheduledState) == "table" and liveState ~= scheduledState then
+        staleWrite = true
+      end
+      if not staleWrite and type(liveState) == "table" then
+        if read_field_safe(liveState, "sessionActive") == false then
+          staleWrite = true
+        elseif
+          scheduledVersion ~= nil
+          and read_field_safe(liveState, "writeVersion") ~= scheduledVersion
+        then
+          staleWrite = true
+        end
+      end
+      if staleWrite then
+        pcall(onComplete, player, killValue, respawnValue, false, nil)
+        return
+      end
       local values = {}
       if killValue ~= nil then
         values.kill = killValue
@@ -1744,11 +1806,7 @@ local function create_host_internal(rawEnv)
     return normalize_nonempty_name(read_field_safe(player, "Name"))
   end
 
-  function storage.resolve_display_name(rankKey)
-    local key = normalize_display_key(rankKey)
-    if key == nil then
-      return nil
-    end
+  local function resolve_display_name_cached(key)
     if Players and type(Players.GetPlayerByUserId) == "function" then
       local okPlayer, player = pcall(function()
         return Players:GetPlayerByUserId(key)
@@ -1786,6 +1844,49 @@ local function create_host_internal(rawEnv)
     end
     displayNameCache[key] = false
     return nil
+  end
+
+  function storage.resolve_display_name(rankKey)
+    local key = normalize_display_key(rankKey)
+    if key == nil then
+      return nil
+    end
+    return resolve_display_name_cached(key)
+  end
+
+  function storage.resolve_display_name_async(rankKey, onComplete)
+    if type(onComplete) ~= "function" then
+      return false
+    end
+    local key = normalize_display_key(rankKey)
+    if key == nil then
+      pcall(onComplete, nil)
+      return true
+    end
+    local function run()
+      local ok, value = pcall(resolve_display_name_cached, key)
+      local resolved = ok and normalize_nonempty_name(value) or nil
+      if resolved == key then
+        resolved = nil
+      end
+      pcall(onComplete, resolved)
+    end
+    local taskService = get_service_safe("Task")
+    local spawnFn = taskService and read_field_safe(taskService, "Spawn") or nil
+    if type(spawnFn) ~= "function" then
+      note_storage_degraded("resolve_display_name_async", "task_service_unavailable")
+      return false
+    end
+    local okSpawn, spawnResult = pcall(spawnFn, taskService, run)
+    if not okSpawn or spawnResult == false then
+      note_storage_degraded(
+        "resolve_display_name_async",
+        okSpawn and "task_spawn_rejected" or tostring(spawnResult)
+      )
+      return false
+    end
+    clear_storage_degraded("resolve_display_name_async")
+    return true
   end
 
   function platform.bind_to_close(fn)
@@ -1878,6 +1979,11 @@ function Host.start(rawEnv, opts)
 
   local function make_player_session_epoch(player, userId, key)
     return StaticScope.new("PlayerSession:" .. key, function(s)
+      local sessionToken = {
+        userId = userId,
+        player = player,
+        active = true,
+      }
       local name = tostring(userId)
       local getNameFn = read_field_safe(player, "GetName")
       if type(getNameFn) == "function" then
@@ -1893,6 +1999,7 @@ function Host.start(rawEnv, opts)
 
       activeSessionPlayer[key] = player
       trackers.players[userId] = player
+      trackers.archiveSessionTokens[userId] = sessionToken
 
       local function stop_pending_poll()
         local scope = pendingPollScope
@@ -1923,6 +2030,10 @@ function Host.start(rawEnv, opts)
           joinedPlayers[userId] = nil
           runtime:on_player_leave(userId)
         end
+        sessionToken.active = false
+        if trackers.archiveSessionTokens[userId] == sessionToken then
+          trackers.archiveSessionTokens[userId] = nil
+        end
         if trackers.players[userId] == player then
           trackers.players[userId] = nil
           trackers.chars[userId] = nil
@@ -1947,7 +2058,7 @@ function Host.start(rawEnv, opts)
           joinedPlayers[userId] = true
           run_on_yieldable_thread(g, function()
             if sessionAlive then
-              runtime:on_player_join(userId, name)
+              runtime:on_player_join(userId, name, sessionToken)
             end
           end)
         end

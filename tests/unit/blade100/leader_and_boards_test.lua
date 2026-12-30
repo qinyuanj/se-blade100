@@ -926,8 +926,9 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
         end
         return true
       end,
-      resolve_display_name = function(rankKey)
-        return "榜一_" .. tostring(rankKey)
+      resolve_display_name_async = function(rankKey, onComplete)
+        onComplete("榜一_" .. tostring(rankKey))
+        return true
       end,
     }, {
       __index = function(_, key)
@@ -970,7 +971,7 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     assert.is_true(rolled >= Config.LEADER_BOUNTY_UPGRADE_MIN and rolled <= Config.LEADER_BOUNTY_UPGRADE_MAX)
   end)
 
-  it("连续每帧得分仍按首个最大等待期限调度异步写回，不被结算帧无限顺延", function()
+  it("连续得分保留首个最大等待期限，非结算帧到期立即调度异步写回", function()
     local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
     local scheduled = {}
     local now = 0
@@ -1007,14 +1008,19 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     store:on_player_join(player, 0)
     local maxWait = Config.GLOBAL_ARCHIVE_FLUSH_MAX_WAIT_SECONDS
     local deadline = Config.GLOBAL_ARCHIVE_FLUSH_DELAY_SECONDS + maxWait
-    for frame = 1, 40 do
+    local frame = 0
+    while true do
+      frame = frame + 1
       now = frame * Config.FIXED_DT
+      if now >= deadline - 1e-6 then
+        break
+      end
       store:on_kill(player, victim, now)
       store:step_flush({ p1 = player }, now, storagePort)
-      if now < deadline - 1e-6 then
-        assert.are.equal(0, #scheduled, "最大等待到期前不得在结算帧写回")
-      end
+      assert.are.equal(0, #scheduled, "最大等待到期前不得在结算帧写回")
     end
+    now = deadline
+    store:step_flush({ p1 = player }, now, storagePort)
     assert.are.equal(1, #scheduled)
     assert.is_true(scheduled[1].at >= deadline - 1e-6)
     assert.is_true(scheduled[1].at <= deadline + Config.FIXED_DT + 1e-6)

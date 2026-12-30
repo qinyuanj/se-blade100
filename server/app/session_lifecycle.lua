@@ -70,16 +70,21 @@ function SessionLifecycle.spawn_into_arena(ctx, player, now)
   return sx, sy, sz
 end
 
-function SessionLifecycle.on_player_join(ctx, userId, name)
+function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
   if not userId or Config.is_virtual_user_id(userId) or ctx.players[userId] then
     return
   end
 
   local now = ctx._clock.now()
   local permStats, permRespawnCharmCount, permDirty, loadOk = ctx.economy:load_player_perm(ctx._storage, userId)
+  local joinToken = sessionToken
+  if joinToken == nil then
+    joinToken = { userId = userId, active = true }
+  end
   local player = {
     userId = userId,
     name = name or userId,
+    _hostSession = joinToken,
     state = Config.PLAYER_STATE.SPAWNING,
     permStats = permStats,
     permRespawnCharmCount = permRespawnCharmCount,
@@ -273,6 +278,9 @@ function SessionLifecycle.on_player_leave(ctx, userId)
   end
   ctx.economy:flush_player(player, ctx._storage)
   ctx.leaderboardStore:flush_player(player, "leave", now)
+  if type(player._hostSession) == "table" then
+    player._hostSession.active = false
+  end
   SessionLifecycle.clear_respawn_timer(player)
   player.deathSnapshot = nil
   player.runStats = copy_stats(nil)

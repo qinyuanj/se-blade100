@@ -62,8 +62,8 @@ function Runtime.new(host, opts)
   return self
 end
 
-function Runtime:on_player_join(userId, name)
-  return SessionLifecycle.on_player_join(self, userId, name)
+function Runtime:on_player_join(userId, name, sessionToken)
+  return SessionLifecycle.on_player_join(self, userId, name, sessionToken)
 end
 
 function Runtime:on_player_leave(userId)

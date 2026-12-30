@@ -897,4 +897,148 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.is_nil(failedHost.ports.storage.resolve_display_name("u_any"))
     assert.are.equal(1, #failedHost:get_display_name_queries())
   end)
+
+  it("真实宿主完整离房重进后旧运行时描述符的排队写回任务不得覆盖新会话自定义数据", function()
+    local _, driver = HostTestEnv.create({
+      archiveIds = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 7701,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 7702,
+      },
+      archiveTable = {
+        hero = { kill = 100, respawn = 5 },
+      },
+      deferTaskSpawn = true,
+    })
+    local started = driver.start_host()
+    local runtime = started.runtime
+    local storage = started.host.storage
+    local oldHostPlayer = driver.add_player("hero", "旧会话")
+    driver.flush_tasks()
+
+    local oldRuntimePlayer = runtime.players.hero
+    assert.is_not_nil(oldRuntimePlayer)
+    assert.is_table(oldRuntimePlayer._hostSession, "运行时玩家描述符须绑定宿主会话 token")
+    local loadedOk, oldEntries = storage.load_player_archives(oldRuntimePlayer)
+    assert.is_true(loadedOk)
+    assert.are.equal(100, oldEntries.kill.value)
+
+    local oldCallback = nil
+    assert.is_true(storage.save_player_archives_async(oldRuntimePlayer, 7, 5, function(_, _, _, ok)
+      oldCallback = { ok = ok }
+    end))
+    assert.are.equal(1, driver.get_pending_task_count(), "旧异步写应已排队且尚未执行")
+
+    driver.remove_player(oldHostPlayer)
+    local newHostPlayer = driver.add_player("hero", "新会话")
+    assert.is_not_nil(newHostPlayer)
+    driver.flush_tasks()
+    local newRuntimePlayer = runtime.players.hero
+    assert.are_not.equal(oldRuntimePlayer, newRuntimePlayer)
+    assert.are.equal(100, driver.archiveTable.hero.kill, "旧会话描述符任务不得覆盖新会话自定义数据")
+    assert.is_not_nil(oldCallback)
+    assert.is_false(oldCallback.ok)
+    local newLoadedOk, newEntries = storage.load_player_archives(newRuntimePlayer)
+    assert.is_true(newLoadedOk)
+    assert.are.equal(100, newEntries.kill.value)
+
+    local newCallback = nil
+    assert.is_true(storage.save_player_archives_async(newRuntimePlayer, 101, 5, function(_, _, _, ok)
+      newCallback = { ok = ok }
+    end))
+    driver.flush_tasks()
+    assert.are.equal(101, driver.archiveTable.hero.kill)
+    assert.is_not_nil(newCallback)
+    assert.is_true(newCallback.ok)
+  end)
+
+  it("仿真宿主完整离房重进后旧描述符被拒绝写入，新会话描述符正常写入", function()
+    local host = FakeHost.new({
+      archive_ids = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 8801,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 8802,
+      },
+      archive_values = {
+        hero = { kill = 100, respawn = 5 },
+      },
+      defer_archive_save_async = true,
+    })
+    local storage = host.ports.storage
+    local oldHostSession = { userId = "hero", UserId = 1001 }
+    local newHostSession = { userId = "hero", UserId = 1002 }
+    host:register_archive_session("hero", oldHostSession)
+    local oldDescriptor = { userId = "hero", name = "旧会话" }
+    local okLoad = storage.load_player_archives(oldDescriptor)
+    assert.is_true(okLoad)
+
+    local oldDone = nil
+    assert.is_true(storage.save_player_archives_async(oldDescriptor, 7, 5, function(_, _, _, ok)
+      oldDone = { ok = ok }
+    end))
+    assert.are.equal(1, #host:get_pending_archive_save_requests())
+
+    host:complete_archive_rejoin("hero", newHostSession)
+    host:flush_pending_archive_saves()
+    assert.are.equal(0, #host:get_archive_writes(), "旧会话异步写不得产生宿主写入")
+    assert.is_not_nil(oldDone)
+    assert.is_false(oldDone.ok)
+
+    local newDescriptor = { userId = "hero", name = "新会话" }
+    assert.is_true(storage.load_player_archives(newDescriptor))
+    local newDone = nil
+    assert.is_true(storage.save_player_archives_async(newDescriptor, 101, 5, function(_, _, _, ok)
+      newDone = { ok = ok }
+    end))
+    host:flush_pending_archive_saves()
+    local writes = host:get_archive_writes()
+    assert.are.equal(1, #writes)
+    assert.are.equal(101, writes[1].kill)
+    assert.is_not_nil(newDone)
+    assert.is_true(newDone.ok)
+  end)
+
+  it("仿真宿主运行时完整离房重进后旧会话描述符失效，新会话写入正常", function()
+    local Runtime = require("server.app.api").Runtime
+    local host = FakeHost.new({
+      archive_ids = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 8801,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 8802,
+      },
+      archive_values = {
+        hero = { kill = 100, respawn = 5 },
+      },
+      defer_archive_save_async = true,
+    })
+    local storage = host.ports.storage
+    local runtime = Runtime.new(host.ports)
+    runtime:on_player_join("hero", "旧会话")
+    local oldPlayer = runtime.players.hero
+    assert.is_table(oldPlayer._hostSession)
+    assert.is_true(storage.load_player_archives(oldPlayer))
+
+    local oldDone = nil
+    assert.is_true(storage.save_player_archives_async(oldPlayer, 7, 5, function(_, _, _, ok)
+      oldDone = { ok = ok }
+    end))
+    runtime:on_player_leave("hero")
+    runtime:on_player_join("hero", "新会话")
+    local newPlayer = runtime.players.hero
+    assert.are_not.equal(oldPlayer, newPlayer)
+    assert.is_true(storage.load_player_archives(newPlayer))
+
+    host:flush_pending_archive_saves()
+    assert.are.equal(0, #host:get_archive_writes(), "旧会话描述符任务不得写入新会话")
+    assert.is_not_nil(oldDone)
+    assert.is_false(oldDone.ok)
+
+    local newDone = nil
+    assert.is_true(storage.save_player_archives_async(newPlayer, 101, 5, function(_, _, _, ok)
+      newDone = { ok = ok }
+    end))
+    host:flush_pending_archive_saves()
+    local writes = host:get_archive_writes()
+    assert.are.equal(1, #writes)
+    assert.are.equal(101, writes[1].kill)
+    assert.is_not_nil(newDone)
+    assert.is_true(newDone.ok)
+  end)
 end)

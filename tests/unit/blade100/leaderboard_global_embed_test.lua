@@ -665,4 +665,156 @@ describe("blade100 真实宿主异步拉取内嵌榜与非阻塞回调 (#228)", 
       end
     end
   end)
+
+  it("仅单榜配置时离线查名走异步端口，不调用同步查询且返回后更新名称不重复查询", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local asyncNameResolvers = {}
+    local syncNameCalls = 0
+    local asyncNameCalls = 0
+    local storage = {}
+    storage.resolve_archive_id = function(name)
+      if name == KILL_ARCHIVE_NAME then
+        return 7701
+      end
+      return nil
+    end
+    storage.fetch_embed_rank_async = function(archiveId, _, onComplete)
+      assert.are.equal(7701, archiveId)
+      onComplete({
+        { rank_key = "u_offline", score = 77, ranking = 1 },
+      })
+      return true
+    end
+    storage.resolve_display_name = function()
+      syncNameCalls = syncNameCalls + 1
+      error("同步查名端口不得在刷新栈中调用")
+    end
+    storage.resolve_display_name_async = function(rankKey, onDone)
+      asyncNameCalls = asyncNameCalls + 1
+      asyncNameResolvers[rankKey] = onDone
+      return true
+    end
+
+    local store = LeaderboardStore.new(storage, {
+      now = function()
+        return 0
+      end,
+    })
+    assert.are.equal(0, syncNameCalls)
+    assert.are.equal(1, asyncNameCalls)
+    local payload = store:build_broadcast_payload({}, 0)
+    assert.are.equal(1, #payload.boards.kill.global)
+    assert.are.equal("u_offline", payload.boards.kill.global[1].rank_key)
+    assert.is_nil(payload.boards.kill.global[1].name)
+    assert.are.equal(0, #payload.boards.respawn.global)
+    assert.is_not_nil(asyncNameResolvers.u_offline)
+
+    store:consume_global_boards_dirty()
+    asyncNameResolvers.u_offline("离线恢复名")
+    assert.is_true(store:consume_global_boards_dirty(), "异步名称返回后应标脏广播")
+    payload = store:build_broadcast_payload({}, 0)
+    assert.are.equal("离线恢复名", payload.boards.kill.global[1].name)
+
+    store:step_global_refresh(60, storage)
+    assert.are.equal(1, asyncNameCalls, "已解析名称与失败缓存不应重复查名")
+    assert.are.equal(0, syncNameCalls)
+  end)
+
+  it("双榜配置离线查名均异步解析，失败缓存后不重复查询", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local asyncNameCalls = {}
+    local syncNameCalls = 0
+    local storage = {}
+    storage.resolve_archive_id = function(name)
+      if name == KILL_ARCHIVE_NAME then
+        return 7701
+      elseif name == RESPAWN_ARCHIVE_NAME then
+        return 7702
+      end
+      return nil
+    end
+    storage.fetch_embed_rank_async = function(archiveId, _, onComplete)
+      if archiveId == 7701 then
+        onComplete({ { rank_key = "u_off1", score = 30, ranking = 1 } })
+      else
+        onComplete({ { rank_key = "u_off2", score = 4, ranking = 1 } })
+      end
+      return true
+    end
+    storage.resolve_display_name = function()
+      syncNameCalls = syncNameCalls + 1
+      error("同步查名端口不得被调用")
+    end
+    storage.resolve_display_name_async = function(rankKey, onDone)
+      asyncNameCalls[#asyncNameCalls + 1] = { rankKey = rankKey, onDone = onDone }
+      return true
+    end
+
+    local store = LeaderboardStore.new(storage, {
+      now = function()
+        return 0
+      end,
+    })
+    assert.are.equal(0, syncNameCalls)
+    assert.are.equal(2, #asyncNameCalls)
+    store:consume_global_boards_dirty()
+    asyncNameCalls[1].onDone("离线一号")
+    assert.is_true(store:consume_global_boards_dirty())
+    asyncNameCalls[2].onDone(nil)
+    assert.are.equal(0, syncNameCalls)
+    local payload = store:build_broadcast_payload({}, 0)
+    assert.are.equal("离线一号", payload.boards.kill.global[1].name)
+    assert.is_nil(payload.boards.respawn.global[1].name)
+
+    store:step_global_refresh(60, storage)
+    assert.are.equal(2, #asyncNameCalls, "成功与失败结果均应缓存，不重复查名")
+  end)
+
+  it("真实宿主仅单榜配置且离线查名挂起时刷新立即返回，恢复后更新名称且不重复查询", function()
+    local _, driver = HostTestEnv.create({
+      deferTaskSpawn = true,
+      archiveIds = {
+        [KILL_ARCHIVE_NAME] = 7701,
+      },
+      embedRanks = {
+        ["7701"] = {
+          { rank_key = "u_offline", score = 66, ranking = 1 },
+        },
+      },
+      displayNameHandler = function(userId)
+        if userId == "u_offline" then
+          coroutine.yield("yield_offline_name")
+          return "离线恢复名"
+        end
+        return nil
+      end,
+    })
+    local started = driver.start_host()
+    local storage = started.host.storage
+    local store = started.runtime.leaderboardStore
+    local syncCalls = 0
+    storage.resolve_display_name = function()
+      syncCalls = syncCalls + 1
+      error("同步查名不得阻塞刷新调用方")
+    end
+    driver.flush_tasks()
+    assert.are.equal(0, syncCalls)
+    assert.are.equal(1, driver.get_yielded_task_count(), "离线查名应挂起在异步任务中")
+    assert.are.equal(1, #driver.displayNameCalls)
+
+    local payload = store:build_broadcast_payload({}, 0)
+    assert.are.equal(1, #payload.boards.kill.global)
+    assert.are.equal("u_offline", payload.boards.kill.global[1].rank_key)
+    assert.is_nil(payload.boards.kill.global[1].name)
+    store:consume_global_boards_dirty()
+
+    store:step_global_refresh(60, storage)
+    assert.are.equal(1, #driver.displayNameCalls)
+    driver.resume_yielded_tasks()
+    assert.is_true(store:consume_global_boards_dirty(), "异步查名完成后应标脏广播")
+    driver.flush_tasks()
+    payload = store:build_broadcast_payload({}, 0)
+    assert.are.equal("离线恢复名", payload.boards.kill.global[1].name)
+    assert.are.equal(1, #driver.displayNameCalls)
+  end)
 end)

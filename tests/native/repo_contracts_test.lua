@@ -1236,6 +1236,7 @@ describe("repo mechanical contracts", function()
       "load_player_archives",
       "resolve_archive_id",
       "resolve_display_name",
+      "resolve_display_name_async",
       "save_perm",
       "save_player_archives",
       "save_player_archives_async",

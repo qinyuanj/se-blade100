@@ -837,11 +837,12 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     local noneStorage = noneDriver.start_host().host.storage
     noneDriver.add_player("hero", "Hero")
     local noneStore = LeaderboardStore.new(noneStorage, { now = function() return 0 end })
-    noneStore:on_player_join(hero, 0.0)
-    noneStore:on_kill(hero, victim, 0.1)
-    noneStore:step_flush({ hero = hero }, 0.2, noneStorage)
+    local noneHero = { userId = "hero", name = "Hero" }
+    noneStore:on_player_join(noneHero, 0.0)
+    noneStore:on_kill(noneHero, victim, 0.1)
+    noneStore:step_flush({ hero = noneHero }, 0.2, noneStorage)
     assert.are.equal(0, #noneDriver.archiveSetCalls)
-    local noneOk, noneEntries = noneStorage.load_player_archives(hero)
+    local noneOk, noneEntries = noneStorage.load_player_archives(noneHero)
     assert.is_true(noneOk)
     assert.is_false(noneEntries.kill.configured)
     assert.is_false(noneEntries.respawn.configured)
@@ -905,5 +906,165 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     local enemyWrites = archive_writes_for(host, "enemy")
     assert.are.equal(1, #enemyWrites)
     assert.are.equal(1, enemyWrites[1].kill)
+  end)
+
+  it("最大等待到期遇击杀结算帧仍零自动写回，下一非结算帧写回最新绝对值", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 9037,
+      archive_values = {
+        hero = { kill = 10, respawn = 5 },
+      },
+    })
+    local storage = host.ports.storage
+    local store = LeaderboardStore.new(storage, {
+      now = function()
+        return host.ports.clock.now()
+      end,
+    })
+    local hero = { userId = "hero", name = "Hero" }
+    local victim = { userId = "victim", name = "Victim" }
+    store:on_player_join(hero, 0.0)
+    store:on_kill(hero, victim, 0.0)
+    store:on_kill(hero, victim, 0.9)
+    assert.are.equal(0, #archive_writes_for(host, "hero"))
+
+    store:on_kill(hero, victim, 1.0)
+    store:step_flush({ hero = hero }, 1.0, storage)
+    assert.are.equal(0, #archive_writes_for(host, "hero"), "最大等待不得突破结算帧屏障")
+
+    store:step_flush({ hero = hero }, 1.0 + Config.FIXED_DT, storage)
+    local writes = archive_writes_for(host, "hero")
+    assert.are.equal(1, #writes)
+    assert.are.equal(13, writes[1].kill)
+    assert.are.equal(5, writes[1].respawn)
+  end)
+
+  it("真实宿主关服强制补写后旧异步写任务失效，不覆盖关服写入的新值", function()
+    local HostTestEnv = require("tests.support.host_test_env")
+    local _, driver = HostTestEnv.create({
+      deferTaskSpawn = true,
+      archiveIds = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 7701,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 7702,
+      },
+      archiveTable = {
+        hero = { kill = 10, respawn = 5 },
+      },
+    })
+    local started = driver.start_host()
+    local runtime = started.runtime
+    local storage = started.host.storage
+    driver.add_player("hero", "Hero")
+    driver.flush_tasks()
+    assert.are.equal(0, driver.get_pending_task_count())
+
+    local store = runtime.leaderboardStore
+    local hero = runtime.players.hero
+    local victim = { userId = "victim", name = "Victim" }
+    local tNow = driver.now()
+    store:on_kill(hero, victim, tNow)
+    store:step_flush(runtime.players, tNow, storage)
+    store:step_flush(runtime.players, tNow + Config.GLOBAL_ARCHIVE_FLUSH_MAX_WAIT_SECONDS, storage)
+    assert.are.equal(1, driver.get_pending_task_count(), "旧异步写任务应已排队")
+    assert.are.equal(0, #driver.archiveSetCalls)
+
+    store:on_kill(hero, victim, tNow + Config.GLOBAL_ARCHIVE_FLUSH_MAX_WAIT_SECONDS)
+    driver.run_close_callbacks()
+    assert.are.equal(12, driver.archiveTable.hero.kill)
+    assert.are.equal(2, #driver.archiveSetCalls, "关服应同步强制补写最新值")
+
+    driver.flush_tasks()
+    assert.are.equal(12, driver.archiveTable.hero.kill, "旧异步任务不得覆盖关服写入值")
+    assert.are.equal(2, #driver.archiveSetCalls, "旧异步任务不得再发起宿主写入")
+  end)
+
+  it("仿真宿主关服强制补写后旧排队异步写任务失效，不覆盖最新值", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 9039,
+      archive_ids = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 7701,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 7702,
+      },
+      archive_values = {
+        hero = { kill = 10, respawn = 5 },
+      },
+      defer_archive_save_async = true,
+    })
+    local storage = host.ports.storage
+    local store = LeaderboardStore.new(storage, {
+      now = function()
+        return host.ports.clock.now()
+      end,
+    })
+    local hero = { userId = "hero", name = "Hero" }
+    local victim = { userId = "victim", name = "Victim" }
+    store:on_player_join(hero, 0.0)
+    store:on_kill(hero, victim, 0.0)
+    store:step_flush({ hero = hero }, 0.0, storage)
+    store:step_flush({ hero = hero }, 2.0, storage)
+    assert.are.equal(1, #host:get_pending_archive_save_requests())
+
+    store:on_kill(hero, victim, 2.0)
+    local flushed = store:flush_dirty_batch({ hero = hero }, "close", 2.1, true, storage)
+    assert.are.equal(1, flushed.flushed)
+    local writes = archive_writes_for(host, "hero")
+    assert.are.equal(1, #writes)
+    assert.are.equal(12, writes[1].kill)
+
+    store:close()
+    host:flush_pending_archive_saves()
+    assert.are.equal(1, #archive_writes_for(host, "hero"), "旧排队异步任务不得覆盖关服写入值")
+    assert.are.equal(12, archive_writes_for(host, "hero")[1].kill)
+  end)
+
+  it("仿真宿主同 uid 新会话创建后旧玩家排队异步写回不覆盖新会话自定义数据", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 9041,
+      archive_ids = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 7701,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 7702,
+      },
+      archive_values = {
+        hero = { kill = 10, respawn = 5 },
+      },
+      defer_archive_save_async = true,
+    })
+    local storage = host.ports.storage
+    local store = LeaderboardStore.new(storage, {
+      now = function()
+        return host.ports.clock.now()
+      end,
+    })
+    local oldHero = { userId = "hero", name = "OldHero" }
+    local victim = { userId = "victim", name = "Victim" }
+    store:on_player_join(oldHero, 0.0)
+    store:on_kill(oldHero, victim, 0.0)
+    store:step_flush({ hero = oldHero }, 0.0, storage)
+    store:step_flush({ hero = oldHero }, 2.0, storage)
+    assert.are.equal(1, #host:get_pending_archive_save_requests())
+
+    local newHero = { userId = "hero", name = "NewHero" }
+    assert.is_true(storage.save_player_archives(newHero, { kill = 100, respawn = 5 }))
+    store:on_player_join(newHero, 2.1)
+    assert.are.equal(100, host:get_archive_writes()[#host:get_archive_writes()].kill)
+
+    host:flush_pending_archive_saves()
+    local writesAfterOldTask = archive_writes_for(host, "hero")
+    assert.are.equal(1, #writesAfterOldTask, "旧会话排队任务不得写入新会话自定义数据")
+    assert.are.equal(100, writesAfterOldTask[1].kill)
+
+    store:on_kill(newHero, victim, 3.0)
+    store:step_flush({ hero = newHero }, 3.0, storage)
+    store:step_flush({ hero = newHero }, 5.0, storage)
+    host:flush_pending_archive_saves()
+    local finalWrites = archive_writes_for(host, "hero")
+    assert.are.equal(2, #finalWrites)
+    assert.are.equal(101, finalWrites[2].kill)
   end)
 end)

@@ -166,6 +166,7 @@ function HostTestEnv.create(opts)
   local promptCalls = {}
   local raycastCalls = 0
   local deferredTaskSpawns = {}
+  local yieldedTasks = {}
   local deferTaskSpawn = opts.deferTaskSpawn == true
   local archiveIds = opts.archiveIds
   if archiveIds == nil then
@@ -401,6 +402,9 @@ function HostTestEnv.create(opts)
       if not ok then
         error(err)
       end
+      if coroutine.status(co) == "suspended" then
+        yieldedTasks[#yieldedTasks + 1] = co
+      end
       return co
     end,
   }
@@ -627,10 +631,32 @@ function HostTestEnv.create(opts)
         if not ok then
           error(err)
         end
+        if coroutine.status(co) == "suspended" then
+          yieldedTasks[#yieldedTasks + 1] = co
+        end
       end
     end,
     get_pending_task_count = function()
       return #deferredTaskSpawns
+    end,
+    resume_yielded_tasks = function()
+      local pending = yieldedTasks
+      yieldedTasks = {}
+      for index = 1, #pending do
+        local co = pending[index]
+        if coroutine.status(co) == "suspended" then
+          local ok, err = coroutine.resume(co)
+          if not ok then
+            error(err)
+          end
+          if coroutine.status(co) == "suspended" then
+            yieldedTasks[#yieldedTasks + 1] = co
+          end
+        end
+      end
+    end,
+    get_yielded_task_count = function()
+      return #yieldedTasks
     end,
     fire_goods_purchase = function(...)
       purchaseCompleted:Fire(...)
