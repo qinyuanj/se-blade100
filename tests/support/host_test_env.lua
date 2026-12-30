@@ -417,11 +417,10 @@ function HostTestEnv.create(opts)
 
   local permTable = opts.permTable or {}
   local storeSets = {}
-  local orderedStores = {}
   local permDataStore = nil
   local dataStoreNames = {}
 
-  if opts.permTable ~= nil or opts.enableOrderedDataStore then
+  if opts.permTable ~= nil then
     permDataStore = {
       GetAsync = function(_, key)
         return permTable[key]
@@ -431,48 +430,11 @@ function HostTestEnv.create(opts)
         storeSets[#storeSets + 1] = { key = key, val = val }
       end,
     }
-    local function get_mock_ordered(name)
-      if not orderedStores[name] then
-        local data = {}
-        orderedStores[name] = {
-          data = data,
-          IncrementAsync = function(_, key, delta)
-            data[key] = (data[key] or 0) + delta
-            return data[key]
-          end,
-          GetSortedAsync = function(_, ascending, pageSize)
-            local list = {}
-            for k, v in pairs(data) do
-              list[#list + 1] = { Key = k, Value = v }
-            end
-            table.sort(list, function(a, b)
-              if ascending then
-                return a.Value < b.Value
-              end
-              return a.Value > b.Value
-            end)
-            local page = {}
-            for i = 1, math.min(#list, pageSize or 10) do
-              page[i] = list[i]
-            end
-            return {
-              GetCurrentPage = function()
-                return page
-              end,
-            }
-          end,
-        }
-      end
-      return orderedStores[name]
-    end
 
     services.DataStoreService = {
       GetDataStore = function(_, name)
         dataStoreNames[#dataStoreNames + 1] = name
         return permDataStore
-      end,
-      GetOrderedDataStore = function(_, name)
-        return get_mock_ordered(name)
       end,
     }
   end
@@ -578,7 +540,6 @@ function HostTestEnv.create(opts)
     permDataStore = permDataStore,
     permTable = permTable,
     storeSets = storeSets,
-    orderedStores = orderedStores,
     dataStoreNames = dataStoreNames,
     archiveTable = archiveTable,
     archiveReadCalls = archiveReadCalls,

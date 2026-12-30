@@ -61,16 +61,12 @@ function FakeHost.new(opts)
   local loadPermHandler = opts.load_perm_handler
   local savePermHandler = opts.save_perm_handler
   local promptGoodsCalls = {}
-  local boardWrites = {}
   local fxBatches = {}
   local uiMessages = {}
   local closeCallbacks = {}
   local iceBlocks = {}
   local worldDrops = {}
   local staticRaycast = opts.raycast_static
-  local customSaveBoardScores = opts.save_board_scores
-  local boardTops = opts.board_tops or { kill = {}, respawn = {} }
-  local boardTopReads = 0
   local archiveIds = opts.archive_ids
   if archiveIds == nil then
     archiveIds = {
@@ -621,25 +617,6 @@ function FakeHost.new(opts)
     end
     permStorage[userId] = data
     return true, nil
-  end
-
-  function storage.save_board_scores(entries)
-    boardWrites[#boardWrites + 1] = entries
-    if customSaveBoardScores then
-      return customSaveBoardScores(entries)
-    end
-    return true
-  end
-
-  function storage.load_board_top(boardKind, limit)
-    boardTopReads = boardTopReads + 1
-    local src = boardTops[boardKind] or {}
-    local maxRows = math.min(#src, limit or 10)
-    local out = {}
-    for i = 1, maxRows do
-      out[i] = src[i]
-    end
-    return out
   end
 
   function storage.resolve_archive_id(name)
@@ -1396,18 +1373,6 @@ function FakeHost.new(opts)
     seqIdx = 0
   end
 
-  function ctrl:get_board_writes()
-    return boardWrites
-  end
-
-  function ctrl:set_board_tops(tops)
-    boardTops = tops or { kill = {}, respawn = {} }
-  end
-
-  function ctrl:get_board_top_reads()
-    return boardTopReads
-  end
-
   function ctrl:set_load_archive_handler(fn)
     archiveReadHandler = fn
   end
@@ -1466,10 +1431,6 @@ function FakeHost.new(opts)
 
   function ctrl:validate_archive_player(userId)
     invalidArchivePlayers[userId] = nil
-  end
-
-  function ctrl:set_save_board_scores(fn)
-    customSaveBoardScores = fn
   end
 
   function ctrl:set_load_perm_handler(fn)

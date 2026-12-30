@@ -768,7 +768,6 @@ describe("blade100 GM 虚拟假人 UserId 隔离与商业化/排行榜保护", f
     assert.is_true(sawBountyFx)
 
     rt:on_close()
-    assert.are.equal(0, #host:get_board_writes())
     assert.are.equal(0, #host:get_archive_writes())
   end)
 
