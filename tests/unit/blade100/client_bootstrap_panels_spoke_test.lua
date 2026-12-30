@@ -1656,7 +1656,7 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     assert.are.equal(fx.byName.row_boardBg_3.Color.b, fx.byName.row_board_3.Color.b)
 
     fx.byName.btn_scope_global.OnClicked:Fire("p2")
-    assert.are.equal("全服历史排行", fx.byName.label_scopeHint.Text)
+    assert.are.equal("全服历史排行 · 约 10 分钟同步", fx.byName.label_scopeHint.Text)
 
     assert.is_nil(fx.byName.btn_tab_contribution)
     assert.is_nil(fx.byName.btn_tab_coin)
