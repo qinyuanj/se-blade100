@@ -85,6 +85,8 @@ function FakeHost.new(opts)
   local invalidArchivePlayers = {}
   local archiveSessions = {}
   local archiveSessionBindings = setmetatable({}, { __mode = "k" })
+  local archiveIssuedTokens = setmetatable({}, { __mode = "k" })
+  local archiveActiveTokens = {}
   local storage = {}
   local rankServiceAvailable = opts.rank_service_available ~= false
   local embedRanks = opts.embed_ranks or {}
@@ -157,6 +159,12 @@ function FakeHost.new(opts)
     if isRuntimeDescriptor then
       local token = player._hostSession
       if type(token) ~= "table" or token.active ~= true then
+        return nil
+      end
+      if archiveIssuedTokens[token] ~= true then
+        return nil
+      end
+      if archiveActiveTokens[uid] ~= token then
         return nil
       end
       if token.userId == nil or tostring(token.userId) ~= tostring(uid) then
@@ -1102,6 +1110,60 @@ function FakeHost.new(opts)
     return true
   end
 
+  function platform.create_session_token(userId)
+    local previous = archiveActiveTokens[userId]
+    if previous ~= nil then
+      previous.active = false
+      archiveIssuedTokens[previous] = nil
+    end
+    local token = {
+      userId = userId,
+      active = true,
+      storage = storage,
+    }
+    archiveIssuedTokens[token] = true
+    archiveActiveTokens[userId] = token
+    return token
+  end
+
+  function platform.get_session_token(userId)
+    local active = archiveActiveTokens[userId]
+    if type(active) == "table"
+      and active.active == true
+      and archiveIssuedTokens[active] == true
+    then
+      return active
+    end
+    return nil
+  end
+
+  function platform.finish_session_token(userId, token)
+    if type(token) == "table" then
+      token.active = false
+      archiveIssuedTokens[token] = nil
+    end
+    if token == nil then
+      local active = archiveActiveTokens[userId]
+      if type(active) == "table" then
+        active.active = false
+        archiveIssuedTokens[active] = nil
+      end
+      archiveActiveTokens[userId] = nil
+    elseif archiveActiveTokens[userId] == token then
+      archiveActiveTokens[userId] = nil
+    end
+  end
+
+  function platform.is_session_token_current(userId, token)
+    return type(token) == "table"
+      and token.active == true
+      and archiveIssuedTokens[token] == true
+      and archiveActiveTokens[userId] == token
+      and token.userId ~= nil
+      and tostring(token.userId) == tostring(userId)
+      and (token.storage == nil or token.storage == storage)
+  end
+
   function platform.bind_to_close(fn)
     closeCallbacks[#closeCallbacks + 1] = fn
   end
@@ -1587,6 +1649,28 @@ function FakeHost.new(opts)
       current = playerObj,
       token = type(playerObj) == "table" and playerObj._hostSession or nil,
     }
+  end
+
+  function ctrl:create_archive_session_player(userId, name)
+    local player = {
+      userId = userId,
+      UserId = userId,
+      name = name or tostring(userId),
+      valid = true,
+    }
+    local token = platform.create_session_token(userId)
+    token.player = player
+    player._hostSession = token
+    archiveSessions[userId] = {
+      tracked = player,
+      current = player,
+      token = token,
+    }
+    return player
+  end
+
+  function ctrl:get_archive_session_token(userId)
+    return archiveActiveTokens[userId]
   end
 
   function ctrl:replace_archive_session(userId, newPlayerObj)

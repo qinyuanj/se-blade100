@@ -576,6 +576,9 @@ function HostTestEnv.create(opts)
     set_online = function(player)
       playerById[player.UserId] = player
     end,
+    current_player = function(userId)
+      return playerById[userId]
+    end,
     add_player = function(userId, name, addOpts)
       addOpts = addOpts or {}
       local char = addOpts.char or HostTestEnv.make_char()

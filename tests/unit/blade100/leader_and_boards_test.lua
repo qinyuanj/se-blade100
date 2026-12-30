@@ -1060,11 +1060,7 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
         return 0
       end,
     })
-    local player = {
-      userId = "p1",
-      name = "P1",
-      _hostSession = { userId = "p1", active = true, storage = deferredHost.ports.storage },
-    }
+    local player = deferredHost:create_archive_session_player("p1", "P1")
     local victim = { userId = "v1", name = "V1" }
     deferredStore:on_player_join(player, 0.0)
     deferredStore:on_kill(player, victim, 0.0)
@@ -1095,11 +1091,7 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
         return 0
       end,
     })
-    local unavailablePlayer = {
-      userId = "p1",
-      name = "P1",
-      _hostSession = { userId = "p1", active = true, storage = unavailableHost.ports.storage },
-    }
+    local unavailablePlayer = unavailableHost:create_archive_session_player("p1", "P1")
     unavailableStore:on_player_join(unavailablePlayer, 0.0)
     unavailableStore:on_kill(unavailablePlayer, victim, 0.0)
     unavailableStore:step_flush({ p1 = unavailablePlayer }, 0.0, unavailableHost.ports.storage)

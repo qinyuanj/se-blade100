@@ -1894,6 +1894,49 @@ local function create_host_internal(rawEnv)
     end
   end
 
+  function platform.create_session_token(userId)
+    local token = {
+      userId = userId,
+      active = true,
+    }
+    archiveSessionTokens[userId] = token
+    return token
+  end
+
+  function platform.get_session_token(userId)
+    local active = archiveSessionTokens[userId]
+    if type(active) == "table" and active.active == true then
+      return active
+    end
+    return nil
+  end
+
+  function platform.finish_session_token(userId, token)
+    if type(token) == "table" then
+      token.active = false
+    end
+    if token == nil then
+      local active = archiveSessionTokens[userId]
+      if type(active) == "table" then
+        active.active = false
+      end
+      archiveSessionTokens[userId] = nil
+    elseif archiveSessionTokens[userId] == token then
+      archiveSessionTokens[userId] = nil
+    end
+  end
+
+  function platform.is_session_token_current(userId, token)
+    local active = archiveSessionTokens[userId]
+    return type(token) == "table"
+      and token.active == true
+      and active ~= nil
+      and active == token
+      and active.active == true
+      and active.userId ~= nil
+      and tostring(active.userId) == tostring(userId)
+  end
+
   function platform.prompt_goods(userId, goodsId)
     if Config.is_virtual_user_id(userId) then
       return
@@ -2027,7 +2070,7 @@ function Host.start(rawEnv, opts)
         if ownsSession then
           activeSessionPlayer[key] = nil
           joinedPlayers[userId] = nil
-          runtime:on_player_leave(userId)
+          runtime:on_player_leave(userId, sessionToken)
         end
         sessionToken.active = false
         if trackers.archiveSessionTokens[userId] == sessionToken then

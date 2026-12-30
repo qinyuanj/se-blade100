@@ -12,6 +12,102 @@ local SessionLifecycle = {}
 local copy_stats = Stats.copy_stats
 local TIME_EPS = 1e-9
 
+local function get_active_session_tokens(ctx)
+  local tokens = ctx._activeSessionTokens
+  if tokens == nil then
+    tokens = {}
+    ctx._activeSessionTokens = tokens
+  end
+  return tokens
+end
+
+local function invalidate_session_token(ctx, userId, token)
+  local tokens = ctx._activeSessionTokens
+  if tokens ~= nil and token ~= nil and tokens[userId] == token then
+    tokens[userId] = nil
+  end
+  if type(token) == "table" then
+    token.active = false
+    local platform = ctx._platform
+    local finish = platform and platform.finish_session_token
+    if type(finish) == "function" then
+      pcall(finish, userId, token)
+    end
+  end
+end
+
+local function is_session_token_current(ctx, userId, token)
+  if type(token) ~= "table" or token.active ~= true then
+    return false
+  end
+  if token.userId == nil or tostring(token.userId) ~= tostring(userId) then
+    return false
+  end
+  local tokens = ctx._activeSessionTokens
+  if tokens == nil or tokens[userId] ~= token then
+    return false
+  end
+  local platform = ctx._platform
+  local validate = platform and platform.is_session_token_current
+  if type(validate) == "function" then
+    local ok, current = pcall(validate, userId, token)
+    if not ok or current ~= true then
+      return false
+    end
+  end
+  return true
+end
+
+local function can_start_session_token(ctx, userId, token)
+  if type(token) ~= "table" or token.active ~= true then
+    return false
+  end
+  if token.userId == nil or tostring(token.userId) ~= tostring(userId) then
+    return false
+  end
+  local platform = ctx._platform
+  local validate = platform and platform.is_session_token_current
+  if type(validate) == "function" then
+    local ok, current = pcall(validate, userId, token)
+    if not ok or current ~= true then
+      return false
+    end
+  end
+  return true
+end
+
+local function resolve_join_token(ctx, userId, sessionToken)
+  local token = sessionToken
+  if token == nil then
+    local platform = ctx._platform
+    local getCurrent = platform and platform.get_session_token
+    if type(getCurrent) == "function" then
+      local ok, current = pcall(getCurrent, userId)
+      if ok and type(current) == "table" then
+        token = current
+      end
+    end
+  end
+  if token == nil then
+    local platform = ctx._platform
+    local create = platform and platform.create_session_token
+    if type(create) == "function" then
+      local ok, issued = pcall(create, userId)
+      if ok and type(issued) == "table" then
+        token = issued
+      end
+    end
+  end
+  if token == nil then
+    token = {
+      userId = userId,
+      active = true,
+      storage = ctx._storage,
+    }
+  end
+  return token
+end
+
 function SessionLifecycle.allocate_life_id(ctx)
   local nextId = (ctx._nextLifeId or 0) + 1
   ctx._nextLifeId = nextId
@@ -72,18 +168,25 @@ end
 
 function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
   if not userId or Config.is_virtual_user_id(userId) or ctx.players[userId] then
-    return
+    return false
   end
+
+  local joinToken = resolve_join_token(ctx, userId, sessionToken)
+  if not can_start_session_token(ctx, userId, joinToken) then
+    return false
+  end
+  local activeTokens = get_active_session_tokens(ctx)
+  local previousToken = activeTokens[userId]
+  if previousToken ~= nil and previousToken ~= joinToken then
+    invalidate_session_token(ctx, userId, previousToken)
+  end
+  activeTokens[userId] = joinToken
 
   local now = ctx._clock.now()
   local permStats, permRespawnCharmCount, permDirty, loadOk = ctx.economy:load_player_perm(ctx._storage, userId)
-  local joinToken = sessionToken
-  if joinToken == nil then
-    joinToken = {
-      userId = userId,
-      active = true,
-      storage = ctx._storage,
-    }
+  if not is_session_token_current(ctx, userId, joinToken) or ctx.players[userId] ~= nil then
+    invalidate_session_token(ctx, userId, joinToken)
+    return false
   end
   local player = {
     userId = userId,
@@ -122,10 +225,16 @@ function SessionLifecycle.on_player_join(ctx, userId, name, sessionToken)
     deathSnapshot = nil,
   }
   Economy.clear_respawn_pause(player)
+  ctx.leaderboardStore:on_player_join(player, now)
+  if not is_session_token_current(ctx, userId, joinToken) or ctx.players[userId] ~= nil then
+    ctx.leaderboardStore:flush_player(player, "leave", now)
+    invalidate_session_token(ctx, userId, joinToken)
+    return false
+  end
   ctx.players[userId] = player
   ctx.playerCount = ctx.playerCount + 1
-  ctx.leaderboardStore:on_player_join(player, now)
   SessionLifecycle.spawn_into_arena(ctx, player, now)
+  return true
 end
 
 function SessionLifecycle.spawn_bot_entity(ctx, botUid, displayName, tierId, archetypeId, opts)
@@ -246,9 +355,20 @@ function SessionLifecycle.despawn_bot_entity(ctx, botUid)
   return true
 end
 
-function SessionLifecycle.on_player_leave(ctx, userId)
+function SessionLifecycle.on_player_leave(ctx, userId, sessionToken)
   local player = userId and ctx.players[userId]
   if not player then
+    local activeTokens = ctx._activeSessionTokens
+    local token = sessionToken
+    if token == nil and activeTokens ~= nil then
+      token = activeTokens[userId]
+    end
+    if token ~= nil then
+      invalidate_session_token(ctx, userId, token)
+    end
+    return
+  end
+  if sessionToken ~= nil and player._hostSession ~= sessionToken then
     return
   end
 
@@ -282,9 +402,7 @@ function SessionLifecycle.on_player_leave(ctx, userId)
   end
   ctx.economy:flush_player(player, ctx._storage)
   ctx.leaderboardStore:flush_player(player, "leave", now)
-  if type(player._hostSession) == "table" then
-    player._hostSession.active = false
-  end
+  invalidate_session_token(ctx, userId, player._hostSession)
   SessionLifecycle.clear_respawn_timer(player)
   player.deathSnapshot = nil
   player.runStats = copy_stats(nil)

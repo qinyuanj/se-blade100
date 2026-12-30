@@ -34,6 +34,7 @@ function Runtime.new(host, opts)
   self._net = host.net
   self._storage = host.storage
   self._platform = host.platform
+  self._activeSessionTokens = {}
   self.players = {}
   self.playerCount = 0
   self.botCount = 0
@@ -66,8 +67,8 @@ function Runtime:on_player_join(userId, name, sessionToken)
   return SessionLifecycle.on_player_join(self, userId, name, sessionToken)
 end
 
-function Runtime:on_player_leave(userId)
-  return SessionLifecycle.on_player_leave(self, userId)
+function Runtime:on_player_leave(userId, sessionToken)
+  return SessionLifecycle.on_player_leave(self, userId, sessionToken)
 end
 
 function Runtime:on_intent(userId, payload)

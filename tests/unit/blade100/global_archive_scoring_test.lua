@@ -57,21 +57,21 @@ local function force_real_kill(host, rt, killerId, victimId)
   return host.ports.clock.now()
 end
 
-local function fake_archive_player(storage, userId, name)
-  return {
-    userId = userId,
-    name = name or userId,
-    _hostSession = {
+local function fake_archive_player(host, userId, name)
+  local existingToken = host:get_archive_session_token(userId)
+  if existingToken ~= nil then
+    return {
       userId = userId,
-      active = true,
-      storage = storage,
-    },
-  }
+      name = name or userId,
+      _hostSession = existingToken,
+    }
+  end
+  return host:create_archive_session_player(userId, name)
 end
 
 local function read_archive(host, userId)
   local ok, entries, err = host.ports.storage.load_player_archives(
-    fake_archive_player(host.ports.storage, userId)
+    fake_archive_player(host, userId)
   )
   assert.is_true(ok, tostring(err))
   local values = {}
@@ -821,7 +821,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     noneHost:tick_frames(noneRt, 2, Config.FIXED_DT)
     assert.are.equal(0, #noneHost:get_archive_writes())
     local noneOk, noneEntries = noneHost.ports.storage.load_player_archives(
-      fake_archive_player(noneHost.ports.storage, "hero")
+      fake_archive_player(noneHost, "hero")
     )
     assert.is_true(noneOk)
     assert.is_false(noneEntries.kill.configured)
@@ -942,7 +942,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
         return host.ports.clock.now()
       end,
     })
-    local hero = fake_archive_player(storage, "hero", "Hero")
+    local hero = fake_archive_player(host, "hero", "Hero")
     local victim = { userId = "victim", name = "Victim" }
     store:on_player_join(hero, 0.0)
     store:on_kill(hero, victim, 0.0)
@@ -1019,7 +1019,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
         return host.ports.clock.now()
       end,
     })
-    local hero = fake_archive_player(storage, "hero", "Hero")
+    local hero = fake_archive_player(host, "hero", "Hero")
     local victim = { userId = "victim", name = "Victim" }
     store:on_player_join(hero, 0.0)
     store:on_kill(hero, victim, 0.0)
@@ -1060,7 +1060,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
         return host.ports.clock.now()
       end,
     })
-    local oldHero = fake_archive_player(storage, "hero", "OldHero")
+    local oldHero = fake_archive_player(host, "hero", "OldHero")
     local victim = { userId = "victim", name = "Victim" }
     store:on_player_join(oldHero, 0.0)
     store:on_kill(oldHero, victim, 0.0)
@@ -1068,7 +1068,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     store:step_flush({ hero = oldHero }, 2.0, storage)
     assert.are.equal(1, #host:get_pending_archive_save_requests())
 
-    local newHero = fake_archive_player(storage, "hero", "NewHero")
+    local newHero = fake_archive_player(host, "hero", "NewHero")
     assert.is_true(storage.save_player_archives(newHero, { kill = 100, respawn = 5 }))
     store:on_player_join(newHero, 2.1)
     assert.are.equal(100, host:get_archive_writes()[#host:get_archive_writes()].kill)
@@ -1107,11 +1107,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
         return host.ports.clock.now()
       end,
     })
-    local player = {
-      userId = "p1",
-      name = "P1",
-      _hostSession = { userId = "p1", active = true, storage = storage },
-    }
+    local player = host:create_archive_session_player("p1", "P1")
     local victim = { userId = "v1", name = "V1" }
     store:on_player_join(player, 0.0)
     local now = 0.0
