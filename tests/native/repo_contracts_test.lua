@@ -250,6 +250,7 @@ end
 
 local LEGACY_LEADERBOARD_STORAGE_SYMBOLS = {
   "OrderedDataStore",
+  "GetOrderedDataStore",
   "BOARD_STORE_NAMES",
   "BOARD_FLUSH_INTERVAL",
   "BOARD_FLUSH_TICKS",
@@ -273,7 +274,8 @@ local function find_legacy_leaderboard_storage_violations(path, src)
   local scanned = scan_lua(src)
   local violations = {}
   for _, symbol in ipairs(LEGACY_LEADERBOARD_STORAGE_SYMBOLS) do
-    if scanned.noComments:find(symbol, 1, true) then
+    local pattern = "%f[%w_]" .. symbol .. "%f[^%w_]"
+    if scanned.code:find(pattern) then
       violations[#violations + 1] = path .. ": 禁止旧 OrderedDataStore 全服榜符号回流: " .. symbol
     end
   end
@@ -1230,13 +1232,13 @@ describe("repo mechanical contracts", function()
     local expectedStorageMethods = {
       "fetch_embed_rank",
       "fetch_embed_rank_async",
-      "get_storage_status",
       "load_perm",
       "load_player_archives",
       "resolve_archive_id",
       "resolve_display_name",
       "save_perm",
       "save_player_archives",
+      "save_player_archives_async",
     }
     assert.are.same(
       expectedStorageMethods,
@@ -1703,7 +1705,13 @@ describe("repo mechanical contracts", function()
     assert.are.equal("Blade100_Perm_v2", Config.PERM_STORE_NAME, "永久存档 DataStore 名须保留")
     assert.are.equal("全服击杀数", Config.GLOBAL_ARCHIVE_NAMES.KILL)
     assert.are.equal("全服复活数", Config.GLOBAL_ARCHIVE_NAMES.RESPAWN)
-    assert.is_number(Config.GLOBAL_LEADERBOARD_REFRESH_TICKS)
+    assert.are.equal(60, Config.GLOBAL_LEADERBOARD_REFRESH_SECONDS)
+    assert.is_nil(Config.GLOBAL_LEADERBOARD_REFRESH_TICKS)
+    assert.is_nil(Config.GLOBAL_ARCHIVE_FLUSH_MAX_PER_TICK)
+    assert.is_number(Config.GLOBAL_ARCHIVE_FLUSH_MAX_PLAYERS_PER_FRAME)
+    local storeSrc = strip_comments_only(read_text("server/shop_rank/leaderboard_store.lua"))
+    assert.is_not_nil(storeSrc:find("GLOBAL_LEADERBOARD_REFRESH_SECONDS", 1, true))
+    assert.is_nil(storeSrc:find("GLOBAL_LEADERBOARD_REFRESH_TICKS", 1, true))
 
     local HostTestEnv = require("tests.support.host_test_env")
     local FakeHost = require("tests.support.fake_host")
@@ -1748,18 +1756,37 @@ describe("repo mechanical contracts", function()
     table.sort(violations)
     assert.are.same({}, violations, table.concat(violations, "\n"))
 
-    local sample = table.concat({
+    local commentOnly = table.concat({
       "-- OrderedDataStore 仅出现在注释中时不得误报",
+      "-- local store = ds:GetOrderedDataStore(Config.BOARD_STORE_NAMES.KILL)",
+      "-- local rows = storage.load_board_top('kill', 10)",
+    }, string.char(10))
+    assert.are.same({}, find_legacy_leaderboard_storage_violations("fixture.lua", commentOnly))
+
+    local realCall = table.concat({
       "local store = ds:GetOrderedDataStore(Config.BOARD_STORE_NAMES.KILL)",
       "local rows = storage.load_board_top('kill', 10)",
-      "return store, rows",
     }, string.char(10))
-    local sampleHits = find_legacy_leaderboard_storage_violations("fixture.lua", sample)
-    assert.are.equal(3, #sampleHits)
-    assert.is_truthy(sampleHits[1]:find("OrderedDataStore", 1, true))
-    assert.is_truthy(sampleHits[2]:find("BOARD_STORE_NAMES", 1, true))
-    assert.is_truthy(sampleHits[3]:find("load_board_top", 1, true))
-    assert.are.same({}, find_legacy_leaderboard_storage_violations("fixture.lua", "local value = 1"))
+    local realHits = find_legacy_leaderboard_storage_violations("fixture.lua", realCall)
+    assert.are.equal(3, #realHits)
+    local hitText = table.concat(realHits, "\n")
+    assert.is_truthy(hitText:find("GetOrderedDataStore", 1, true))
+    assert.is_truthy(hitText:find("BOARD_STORE_NAMES", 1, true))
+    assert.is_truthy(hitText:find("load_board_top", 1, true))
+
+    local similarName = table.concat({
+      "local MyOrderedDataStoreX = 1",
+      "local BoardStoreNamesHelper = 2",
+      "return MyOrderedDataStoreX + BoardStoreNamesHelper",
+    }, string.char(10))
+    assert.are.same({}, find_legacy_leaderboard_storage_violations("fixture.lua", similarName))
+
+    local cleanSample = table.concat({
+      "local ds = g:GetService('DataStoreService')",
+      "local store = ds:GetDataStore('Blade100_Perm_v2')",
+      "return store",
+    }, string.char(10))
+    assert.are.same({}, find_legacy_leaderboard_storage_violations("fixture.lua", cleanSample))
   end)
 
   it("adapter 命名契约：旧服务端宿主符号、模块路径与测试替身路径不再存在", function()

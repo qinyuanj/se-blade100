@@ -387,27 +387,34 @@ function HostTestEnv.create(opts)
     end,
   }
 
+  local taskService = {
+    Spawn = function(_, fn)
+      if deferTaskSpawn then
+        deferredTaskSpawns[#deferredTaskSpawns + 1] = fn
+        return { queued = true }
+      end
+      if opts.failTaskSpawn then
+        error("Task.Spawn failed")
+      end
+      local co = coroutine.create(fn)
+      local ok, err = coroutine.resume(co)
+      if not ok then
+        error(err)
+      end
+      return co
+    end,
+  }
   local services = {
     World = world,
     Players = playersService,
     RunService = runService,
     PhysicsService = physicsService,
     CommodityService = commodityService,
-    Task = {
-      Spawn = function(_, fn)
-        if deferTaskSpawn then
-          deferredTaskSpawns[#deferredTaskSpawns + 1] = fn
-          return { queued = true }
-        end
-        local co = coroutine.create(fn)
-        local ok, err = coroutine.resume(co)
-        if not ok then
-          error(err)
-        end
-        return co
-      end,
-    },
+    Task = taskService,
   }
+  if opts.taskServiceUnavailable then
+    services.Task = nil
+  end
   if opts.enableArchiveService ~= false then
     services.ArchiveService = archiveService
   end
@@ -552,18 +559,6 @@ function HostTestEnv.create(opts)
     end,
     set_archive_write_handler = function(fn)
       archiveWriteHandler = fn
-    end,
-    set_archive_id_handler = function(fn)
-      archiveIdHandler = fn
-    end,
-    set_embed_rank_handler = function(fn)
-      embedRankHandler = fn
-    end,
-    set_embed_ranks = function(map)
-      embedRanks = map or {}
-    end,
-    set_display_name_handler = function(fn)
-      displayNameHandler = fn
     end,
     make_player = make_player,
     now = function()

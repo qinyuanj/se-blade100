@@ -26,11 +26,7 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers, opts)
   assert.is_not_nil(victimSnap)
 
   if parkOthers then
-    for idx, uid in ipairs(parkOthers) do
-      local col = (idx - 1) % 10
-      local row = math.floor((idx - 1) / 10)
-      host:set_player_position(uid, -180.0 + col * 16.0, 2.0, -180.0 + row * 16.0)
-    end
+    CombatTestHelpers.park_players_grid(host, parkOthers)
   end
 
   if not opts.skipWeaken then
@@ -662,9 +658,7 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     end)
 
     local function park_slot(index)
-      local col = (index - 1) % 10
-      local row = math.floor((index - 1) / 10)
-      return -180.0 + col * 20.0, 2.0, -180.0 + row * 20.0
+      return CombatTestHelpers.park_grid_position(index - 1, 20.0)
     end
 
     local function run_wave(pairsList)
@@ -892,15 +886,15 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
       },
       ["102"] = {},
     })
-    for _ = 1, Config.GLOBAL_LEADERBOARD_REFRESH_TICKS - 1 do
-      local due = store:step_global_refresh(1.0, host.ports.storage)
-      assert.is_false(due)
-    end
-    local due = store:step_global_refresh(60.0, host.ports.storage)
+    local refreshBase = host.ports.clock.now()
+    local dueBefore = store:step_global_refresh(refreshBase + 59.999, host.ports.storage)
+    assert.is_false(dueBefore)
+    local due = store:step_global_refresh(refreshBase + 60.0, host.ports.storage)
     assert.is_true(due)
-    assert.are.equal("direct_top", store.globalKillBoard[1].rank_key)
-    assert.are.equal("direct_top", store.globalKillBoard[1].userId)
-    assert.are.equal(300, store.globalKillBoard[1].score)
+    local payload = store:build_broadcast_payload({}, refreshBase + 60.0)
+    assert.are.equal("direct_top", payload.boards.kill.global[1].rank_key)
+    assert.are.equal("direct_top", payload.boards.kill.global[1].userId)
+    assert.are.equal(300, payload.boards.kill.global[1].score)
   end)
 
   it("LeaderboardStore 仅依赖 storage 与 clock 窄子端口即可拉榜、刷盘与抽取榜首悬赏 (#140)", function()
@@ -909,7 +903,10 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     local killTopRows = { { rank_key = "king_1", score = 88, ranking = 1 } }
     local storagePort = setmetatable({
       load_player_archives = function()
-        return true, { kill = 0, respawn = 0 }
+        return true, {
+          kill = { configured = true, ok = true, value = 0 },
+          respawn = { configured = true, ok = true, value = 0 },
+        }
       end,
       save_player_archives = function(player, values)
         writes[#writes + 1] = { player = player, values = values }
@@ -929,8 +926,8 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
         end
         return true
       end,
-      resolve_display_name = function(rankKey, knownName)
-        return knownName or ("榜一_" .. tostring(rankKey))
+      resolve_display_name = function(rankKey)
+        return "榜一_" .. tostring(rankKey)
       end,
     }, {
       __index = function(_, key)
@@ -948,10 +945,11 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     })
 
     local store = LeaderboardStore.new(storagePort, clockPort)
-    assert.are.equal("king_1", store.globalKillBoard[1].rank_key)
-    assert.are.equal("king_1", store.globalKillBoard[1].userId)
-    assert.are.equal(88, store.globalKillBoard[1].score)
-    assert.are.equal("榜一_king_1", store.globalKillBoard[1].name)
+    local globalPayload = store:build_broadcast_payload({}, 0)
+    assert.are.equal("king_1", globalPayload.boards.kill.global[1].rank_key)
+    assert.are.equal("king_1", globalPayload.boards.kill.global[1].userId)
+    assert.are.equal(88, globalPayload.boards.kill.global[1].score)
+    assert.are.equal("榜一_king_1", globalPayload.boards.kill.global[1].name)
 
     local pA = { userId = "uA", name = "A", killCount = 0, respawnCount = 0 }
     local pB = { userId = "uB", name = "B", killCount = 0, respawnCount = 0 }
@@ -970,5 +968,168 @@ describe("blade100 全服历史排行自定义数据非阻塞写回与兜底 (#2
     local rolled = store:roll_bounty_upgrade()
     assert.is_number(rolled)
     assert.is_true(rolled >= Config.LEADER_BOUNTY_UPGRADE_MIN and rolled <= Config.LEADER_BOUNTY_UPGRADE_MAX)
+  end)
+
+  it("连续每帧得分仍按首个最大等待期限调度异步写回，不被结算帧无限顺延", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local scheduled = {}
+    local now = 0
+    local storagePort = {
+      resolve_archive_id = function(name)
+        if name == Config.GLOBAL_ARCHIVE_NAMES.KILL then
+          return 9901
+        end
+        return 9902
+      end,
+      fetch_embed_rank_async = function(_, _, onComplete)
+        onComplete({})
+        return true
+      end,
+      load_player_archives = function()
+        return true, {
+          kill = { configured = true, ok = true, value = 0 },
+          respawn = { configured = true, ok = true, value = 0 },
+        }
+      end,
+      save_player_archives_async = function(player, killValue, respawnValue)
+        scheduled[#scheduled + 1] = {
+          at = now,
+          player = player,
+          kill = killValue,
+          respawn = respawnValue,
+        }
+        return true
+      end,
+    }
+    local store = LeaderboardStore.new(storagePort, { now = function() return now end })
+    local player = { userId = "p1", name = "P1" }
+    local victim = { userId = "v1", name = "V1" }
+    store:on_player_join(player, 0)
+    local maxWait = Config.GLOBAL_ARCHIVE_FLUSH_MAX_WAIT_SECONDS
+    local deadline = Config.GLOBAL_ARCHIVE_FLUSH_DELAY_SECONDS + maxWait
+    for frame = 1, 40 do
+      now = frame * Config.FIXED_DT
+      store:on_kill(player, victim, now)
+      store:step_flush({ p1 = player }, now, storagePort)
+      if now < deadline - 1e-6 then
+        assert.are.equal(0, #scheduled, "最大等待到期前不得在结算帧写回")
+      end
+    end
+    assert.are.equal(1, #scheduled)
+    assert.is_true(scheduled[1].at >= deadline - 1e-6)
+    assert.is_true(scheduled[1].at <= deadline + Config.FIXED_DT + 1e-6)
+    assert.is_true(scheduled[1].kill >= 30 and scheduled[1].kill <= 32)
+  end)
+
+  it("仿真宿主异步写回可延迟完成，调度不可用时不回退同步写并保留脏状态", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local deferredHost = FakeHost.new({
+      archive_ids = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 8801,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 8802,
+      },
+      archive_values = {
+        p1 = { kill = 10, respawn = 5 },
+      },
+      defer_archive_save_async = true,
+    })
+    local deferredStore = LeaderboardStore.new(deferredHost.ports.storage, {
+      now = function()
+        return 0
+      end,
+    })
+    local player = { userId = "p1", name = "P1" }
+    local victim = { userId = "v1", name = "V1" }
+    deferredStore:on_player_join(player, 0.0)
+    deferredStore:on_kill(player, victim, 0.0)
+    deferredStore:step_flush({ p1 = player }, 0.0, deferredHost.ports.storage)
+    assert.are.equal(0, #deferredHost:get_pending_archive_save_requests())
+    local _, scheduled = deferredStore:step_flush({ p1 = player }, 1.0, deferredHost.ports.storage)
+    assert.are.equal(1, scheduled.flushed)
+    assert.are.equal(1, #deferredHost:get_pending_archive_save_requests())
+    assert.are.equal(1, #deferredHost:get_archive_save_async_calls())
+    assert.are.equal(0, #deferredHost:get_archive_writes())
+    deferredHost:flush_pending_archive_saves()
+    assert.are.equal(1, #deferredHost:get_archive_writes())
+    assert.are.equal(11, deferredHost:get_archive_writes()[1].kill)
+    assert.are.equal(5, deferredHost:get_archive_writes()[1].respawn)
+
+    local unavailableHost = FakeHost.new({
+      archive_ids = {
+        [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 8801,
+        [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 8802,
+      },
+      archive_values = {
+        p1 = { kill = 10, respawn = 5 },
+      },
+      save_archive_async_unavailable = true,
+    })
+    local unavailableStore = LeaderboardStore.new(unavailableHost.ports.storage, {
+      now = function()
+        return 0
+      end,
+    })
+    unavailableStore:on_player_join(player, 0.0)
+    unavailableStore:on_kill(player, victim, 0.0)
+    unavailableStore:step_flush({ p1 = player }, 0.0, unavailableHost.ports.storage)
+    local _, failed = unavailableStore:step_flush({ p1 = player }, 1.0, unavailableHost.ports.storage)
+    assert.are.equal(1, failed.failed)
+    assert.are.equal(0, #unavailableHost:get_archive_writes())
+    assert.are.equal(1, player.dirtyKillDelta)
+    assert.are.equal(0, #unavailableHost:get_archive_save_async_calls())
+  end)
+
+  it("虚拟玩家作为击杀者不累计全服成绩，真实玩家有效击杀仍正常累计", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local scheduled = {}
+    local storagePort = {
+      resolve_archive_id = function(name)
+        if name == Config.GLOBAL_ARCHIVE_NAMES.KILL then
+          return 9901
+        end
+        return 9902
+      end,
+      fetch_embed_rank_async = function(_, _, onComplete)
+        onComplete({})
+        return true
+      end,
+      load_player_archives = function()
+        return true, {
+          kill = { configured = true, ok = true, value = 0 },
+          respawn = { configured = true, ok = true, value = 0 },
+        }
+      end,
+      save_player_archives_async = function(player, killValue, respawnValue)
+        scheduled[#scheduled + 1] = { player = player, kill = killValue, respawn = respawnValue }
+        return true
+      end,
+      save_player_archives = function(player, values)
+        scheduled[#scheduled + 1] = { player = player, kill = values.kill, respawn = values.respawn }
+        return true
+      end,
+    }
+    local store = LeaderboardStore.new(storagePort, { now = function() return 0 end })
+    local botPlayer = { userId = "bot_meta", isBot = true, name = "Bot" }
+    local dummyPlayer = { userId = "__gm_dummy_meta", isDummy = true, name = "Dummy" }
+    local realPlayer = { userId = "real_meta", name = "Real" }
+    local victim = { userId = "victim_meta", name = "Victim" }
+    store:on_player_join(botPlayer, 0)
+    store:on_player_join(dummyPlayer, 0)
+    store:on_player_join(realPlayer, 0)
+    store:on_player_join(victim, 0)
+    store:on_kill(botPlayer, victim, 0.1)
+    store:on_kill(dummyPlayer, victim, 0.1)
+    assert.are.equal(0, botPlayer.dirtyKillDelta)
+    assert.are.equal(0, dummyPlayer.dirtyKillDelta)
+    local ignored = store:flush_dirty_batch({ real_meta = realPlayer }, "close", 1.0, true)
+    assert.are.equal(0, ignored.flushed)
+    assert.are.equal(0, ignored.failed)
+    store:on_kill(realPlayer, victim, 1.1)
+    local flushed = store:flush_dirty_batch({ real_meta = realPlayer }, "close", 1.2, true)
+    assert.are.equal(1, flushed.flushed)
+    assert.are.equal(1, #scheduled)
+    assert.are.equal(realPlayer, scheduled[1].player)
+    assert.are.equal(1, scheduled[1].kill)
+    assert.are.equal(0, scheduled[1].respawn)
   end)
 end)

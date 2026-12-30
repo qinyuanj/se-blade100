@@ -159,6 +159,7 @@ function Runtime:on_step(dt)
   if not dt or dt < 0 then
     dt = 0
   end
+  self.leaderboardStore.frameHadSettlement = false
   self.acc = self.acc + dt
 
   local nowFn = self._clock.now

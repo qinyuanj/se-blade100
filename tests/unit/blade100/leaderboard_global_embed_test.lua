@@ -25,14 +25,16 @@ local function last_room_leaderboards(host)
   return nil
 end
 
-local REFRESH_INTERVAL_TICKS = Config.GLOBAL_LEADERBOARD_REFRESH_TICKS
+local REFRESH_PERIOD_SECONDS = 60
 
-local function ticks_until_refresh(rt)
-  local remainder = rt:get_room_snapshot().tick % REFRESH_INTERVAL_TICKS
-  if remainder == 0 then
-    return REFRESH_INTERVAL_TICKS
+local function advance_to_next_refresh(host, rt)
+  local target = host.ports.clock.now() + REFRESH_PERIOD_SECONDS
+  local guard = 0
+  while host.ports.clock.now() + 1e-9 < target do
+    guard = guard + 1
+    assert.is_true(guard <= 4000, "refresh time guard exceeded")
+    host:tick_frames(rt, 1, Config.FIXED_DT)
   end
-  return REFRESH_INTERVAL_TICKS - remainder
 end
 
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
@@ -42,11 +44,7 @@ local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
   assert.is_not_nil(victimSnap)
 
   if parkOthers then
-    for idx, uid in ipairs(parkOthers) do
-      local col = (idx - 1) % 10
-      local row = math.floor((idx - 1) / 10)
-      host:set_player_position(uid, -180.0 + col * 16.0, 2.0, -180.0 + row * 16.0)
-    end
+    CombatTestHelpers.park_players_grid(host, parkOthers)
   end
 
   if victimSnap.isProtected or victimSnap.isInvulnerable then
@@ -97,15 +95,15 @@ describe("blade100 全服历史排行服务端定时拉取与全房广播 (#228)
       rank_key = "u_kill_1",
       userId = "u_kill_1",
       score = 120,
-      name = "u_kill_1",
     }, globalKill[1])
+    assert.is_nil(globalKill[1].name)
     assert.same({
       rank = 2,
       rank_key = "u_kill_2",
       userId = "u_kill_2",
       score = 90,
-      name = "u_kill_2",
     }, globalKill[2])
+    assert.is_nil(globalKill[2].name)
 
     local globalRespawn = payload.boards.respawn.global
     assert.are.equal(1, #globalRespawn)
@@ -114,8 +112,8 @@ describe("blade100 全服历史排行服务端定时拉取与全房广播 (#228)
       rank_key = "u_respawn_1",
       userId = "u_respawn_1",
       score = 45,
-      name = "u_respawn_1",
     }, globalRespawn[1])
+    assert.is_nil(globalRespawn[1].name)
 
     local calls = host:get_embed_rank_calls()
     assert.are.equal(2, #calls)
@@ -213,12 +211,11 @@ describe("blade100 全服历史排行服务端定时拉取与全房广播 (#228)
     local callsBefore = #host:get_embed_rank_calls()
     assert.are.equal(2, callsBefore)
 
-    local currentTick = rt:get_room_snapshot().tick
-    local remain = REFRESH_INTERVAL_TICKS - (currentTick % REFRESH_INTERVAL_TICKS)
-    step(remain - 1)
+    local now = host.ports.clock.now()
+    host:step(rt, 60.0 - now - 0.05)
     assert.are.equal(callsBefore, #host:get_embed_rank_calls())
 
-    step(1)
+    host:step(rt, 0.1)
     assert.are.equal(callsBefore + 2, #host:get_embed_rank_calls())
 
     local after = last_room_leaderboards(host)
@@ -255,16 +252,58 @@ describe("blade100 全服历史排行服务端定时拉取与全房广播 (#228)
       ["8802"] = {},
     })
     local callsBefore = #host:get_embed_rank_calls()
-    local currentTick = rt:get_room_snapshot().tick
-    host:tick_frames(rt, REFRESH_INTERVAL_TICKS - currentTick - 1, Config.FIXED_DT)
+    local now = host.ports.clock.now()
+    host:step(rt, 60.0 - now - 0.05)
     assert.are.equal(callsBefore, #host:get_embed_rank_calls())
-    host:tick_frames(rt, 1, Config.FIXED_DT)
+    host:step(rt, 0.1)
     assert.are.equal(callsBefore + 2, #host:get_embed_rank_calls())
     assert.are.equal(0, #host:get_archive_writes())
     local after = last_room_leaderboards(host)
     assert.are.equal("second_king", after.boards.kill.global[1].userId)
     assert.are.equal(66, after.boards.kill.global[1].score)
     assert.are.equal("u1", after.boards.kill.room[1].userId)
+  end)
+
+  it("低频帧按 60 真实秒刷新，不按 tick 数提前或滞后", function()
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 917,
+      archive_ids = make_archive_ids(),
+      embed_ranks = {
+        ["8801"] = { { rank_key = "low_king", score = 11, ranking = 1 } },
+        ["8802"] = {},
+      },
+    })
+    local rt = Runtime.new(host.ports)
+    rt:on_player_join("u1", "U1")
+    host:tick_frames(rt, 1, 0.1)
+    local callsBefore = #host:get_embed_rank_calls()
+    host:tick_frames(rt, 598, 0.1)
+    assert.are.equal(callsBefore, #host:get_embed_rank_calls(), "59.9 秒前不得按 tick 数提前刷新")
+    host:tick_frames(rt, 1, 0.1)
+    assert.are.equal(callsBefore + 2, #host:get_embed_rank_calls(), "满 60 秒应触发刷新")
+  end)
+
+  it("掉帧补步触顶丢弃积压时仍按宿主时钟 60 秒触发刷新", function()
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 918,
+      archive_ids = make_archive_ids(),
+      embed_ranks = {
+        ["8801"] = { { rank_key = "drop_king", score = 21, ranking = 1 } },
+        ["8802"] = {},
+      },
+    })
+    local rt = Runtime.new(host.ports)
+    rt:on_player_join("u1", "U1")
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    local callsBefore = #host:get_embed_rank_calls()
+    assert.is_true(Config.MAX_STEPS_PER_FRAME * Config.FIXED_DT < 59.0)
+    host:step(rt, 60.0)
+    assert.is_true(host.ports.clock.now() >= 60.0)
+    assert.are.equal(callsBefore + 2, #host:get_embed_rank_calls())
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    assert.are.equal(callsBefore + 2, #host:get_embed_rank_calls())
   end)
 
   it("离线显示名补齐缓存、本房在线显示名优先，查询失败回退 rank_key 且同一编号不重复查询", function()
@@ -292,31 +331,58 @@ describe("blade100 全服历史排行服务端定时拉取与全房广播 (#228)
 
     local initial = last_room_leaderboards(host)
     local killInit = initial.boards.kill.global
-    assert.are.equal("u_online", killInit[1].name)
+    assert.is_nil(killInit[1].name)
     assert.are.equal("离线蛋仔", killInit[2].name)
-    assert.are.equal("u_hidden", killInit[3].name)
+    assert.is_nil(killInit[3].name)
     assert.are.equal("离线蛋仔", initial.boards.respawn.global[1].name)
 
     local queriesAfterInit = #host:get_display_name_queries()
     assert.are.equal(3, queriesAfterInit)
 
     rt:on_player_join("u_online", "本房蛋仔")
-    host:tick_frames(rt, ticks_until_refresh(rt), Config.FIXED_DT)
+    advance_to_next_refresh(host, rt)
 
     local afterJoinRefresh = last_room_leaderboards(host)
     local killAfter = afterJoinRefresh.boards.kill.global
     assert.are.equal("本房蛋仔", killAfter[1].name)
     assert.are.equal("离线蛋仔", killAfter[2].name)
-    assert.are.equal("u_hidden", killAfter[3].name)
+    assert.is_nil(killAfter[3].name)
     assert.are.equal("离线蛋仔", afterJoinRefresh.boards.respawn.global[1].name)
     assert.are.equal(queriesAfterInit, #host:get_display_name_queries())
 
-    host:tick_frames(rt, ticks_until_refresh(rt), Config.FIXED_DT)
+    advance_to_next_refresh(host, rt)
     assert.are.equal(queriesAfterInit, #host:get_display_name_queries())
     local afterSecondRefresh = last_room_leaderboards(host)
     assert.are.equal("本房蛋仔", afterSecondRefresh.boards.kill.global[1].name)
     assert.are.equal("离线蛋仔", afterSecondRefresh.boards.kill.global[2].name)
-    assert.are.equal("u_hidden", afterSecondRefresh.boards.kill.global[3].name)
+    assert.is_nil(afterSecondRefresh.boards.kill.global[3].name)
+  end)
+
+  it("离线旧名已缓存后玩家进房，立即用本房当前显示名覆盖全服榜并广播", function()
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 919,
+      archive_ids = make_archive_ids(),
+      embed_ranks = {
+        ["8801"] = { { rank_key = "u_late", score = 33, ranking = 1 } },
+        ["8802"] = {},
+      },
+      display_names = {
+        u_late = "旧离线名",
+      },
+    })
+    local rt = Runtime.new(host.ports)
+    rt:on_player_join("p1", "旁观者")
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    local initial = last_room_leaderboards(host)
+    assert.are.equal("旧离线名", initial.boards.kill.global[1].name)
+    assert.are.equal(1, #host:get_display_name_queries())
+
+    rt:on_player_join("u_late", "本房新名")
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    local updated = last_room_leaderboards(host)
+    assert.are.equal("本房新名", updated.boards.kill.global[1].name)
+    assert.are.equal(1, #host:get_display_name_queries(), "进房覆盖不应重复查询离线名")
   end)
 
   it("自定义数据未配置、服务不可用、内嵌榜异常或空表时降级为空榜并正常广播", function()
@@ -430,13 +496,13 @@ describe("blade100 全服历史排行服务端定时拉取与全房广播 (#228)
         { rank_key = "phoenix_b", score = 14, ranking = 1 },
       },
     })
-    host:tick_frames(rt, ticks_until_refresh(rt), Config.FIXED_DT)
+    advance_to_next_refresh(host, rt)
     local requestsB = host:get_pending_embed_rank_requests()
     assert.are.equal(4, #requestsB)
     local reqB1 = requestsB[3]
     local reqB2 = requestsB[4]
 
-    host:tick_frames(rt, ticks_until_refresh(rt), Config.FIXED_DT)
+    advance_to_next_refresh(host, rt)
     local requestsStale = host:get_pending_embed_rank_requests()
     assert.are.equal(6, #requestsStale)
     local reqC1 = requestsStale[5]
@@ -554,7 +620,7 @@ describe("blade100 真实宿主异步拉取内嵌榜与非阻塞回调 (#228)", 
     assert.are.equal(50, globalKill[1].score)
     assert.are.equal("离线一号", globalKill[1].name)
     assert.are.equal("u2", globalKill[2].rank_key)
-    assert.are.equal("u2", globalKill[2].name)
+    assert.is_nil(globalKill[2].name)
     local globalRespawn = payload.boards.respawn.global
     assert.are.equal(1, #globalRespawn)
     assert.are.equal("u3", globalRespawn[1].rank_key)

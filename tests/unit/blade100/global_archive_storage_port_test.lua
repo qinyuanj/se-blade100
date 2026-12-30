@@ -1,8 +1,17 @@
 local HostTestEnv = require("tests.support.host_test_env")
 local FakeHost = require("tests.support.fake_host")
+local Config = require("common.kernel.api").Config
 
 local KILL_ARCHIVE_NAME = "全服击杀数"
 local RESPAWN_ARCHIVE_NAME = "全服复活数"
+
+local function entry_value(entries, kind)
+  local entry = type(entries) == "table" and entries[kind] or nil
+  assert.is_table(entry, "missing archive entry " .. tostring(kind))
+  assert.is_true(entry.ok == true, "archive entry failed " .. tostring(kind))
+  assert.is_true(entry.configured == true, "archive entry unconfigured " .. tostring(kind))
+  return entry.value
+end
 
 describe("blade100 全服历史排行宿主自定义数据端口 (#226)", function()
   it("真实宿主按名称运行时解析整型自定义数据 ID，不硬编码数字编号", function()
@@ -52,27 +61,70 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local p1 = driver.add_player("u1", "P1")
     local p2 = driver.add_player("u2", "P2")
 
-    local ok1, values1, err1 = storage.load_player_archives(p1)
+    local ok1, entries1, err1 = storage.load_player_archives(p1)
     assert.is_true(ok1)
     assert.is_nil(err1)
-    assert.are.same({ kill = 12, respawn = 3 }, values1)
+    assert.are.equal(12, entry_value(entries1, "kill"))
+    assert.are.equal(3, entry_value(entries1, "respawn"))
 
-    local ok2, values2, err2 = storage.load_player_archives(p2)
+    local ok2, entries2, err2 = storage.load_player_archives(p2)
     assert.is_true(ok2)
     assert.is_nil(err2)
-    assert.are.same({ kill = 0, respawn = 0 }, values2)
+    assert.are.equal(0, entry_value(entries2, "kill"))
+    assert.are.equal(0, entry_value(entries2, "respawn"))
 
     driver.set_archive_read_handler(function()
       error("read unavailable")
     end)
-    local ok3, values3, err3 = storage.load_player_archives(p1)
+    local ok3, entries3, err3 = storage.load_player_archives(p1)
     assert.is_false(ok3)
-    assert.is_nil(values3)
+    assert.is_table(entries3)
+    assert.is_false(entries3.kill.ok)
+    assert.is_true(entries3.kill.configured)
+    assert.is_false(entries3.respawn.ok)
     assert.is_not_nil(err3)
     assert.is_truthy(tostring(err3):find("read unavailable", 1, true))
   end)
 
-  it("真实宿主写入绝对值前校验玩家仍有效，失败受保护并返回成败", function()
+  it("真实宿主读取非法自定义数据读数按失败处理，绝不归一化成 0，写值必须为有限非负整数", function()
+    local invalidValues = {
+      0 / 0,
+      math.huge,
+      -math.huge,
+      1.5,
+      -1,
+      "12",
+    }
+    for _, invalid in ipairs(invalidValues) do
+      local _, driver = HostTestEnv.create({
+        archiveIds = {
+          [KILL_ARCHIVE_NAME] = 7701,
+          [RESPAWN_ARCHIVE_NAME] = 7702,
+        },
+        archiveTable = {
+          u1 = { kill = invalid, respawn = 3 },
+        },
+      })
+      local storage = driver.start_host().host.storage
+      local p1 = driver.add_player("u1", "P1")
+      local ok, entries, err = storage.load_player_archives(p1)
+      assert.is_false(ok)
+      assert.is_table(entries)
+      assert.is_true(entries.kill.configured)
+      assert.is_false(entries.kill.ok)
+      assert.is_not_nil(entries.kill.error)
+      assert.are.equal(3, entry_value(entries, "respawn"))
+      assert.is_not_nil(err)
+      local saveOk, saveEntries, saveErr = storage.save_player_archives(p1, { kill = invalid, respawn = 3 })
+      assert.is_false(saveOk)
+      assert.is_table(saveEntries)
+      assert.is_false(saveEntries.kill.ok)
+      assert.is_not_nil(saveErr)
+      assert.are.equal(0, #driver.archiveSetCalls)
+    end
+  end)
+
+  it("真实宿主写入绝对值前校验玩家仍有效，失败受保护并返回每项结果", function()
     local _, driver = HostTestEnv.create({
       archiveIds = {
         [KILL_ARCHIVE_NAME] = 7701,
@@ -86,36 +138,43 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local storage = started.host.storage
     local p1 = driver.add_player("u1", "P1")
 
-    local ok, err = storage.save_player_archives(p1, { kill = 25, respawn = 4 })
+    local ok, writeEntries, err = storage.save_player_archives(p1, { kill = 25, respawn = 4 })
     assert.is_true(ok)
     assert.is_nil(err)
+    assert.are.equal(25, writeEntries.kill.value)
+    assert.are.equal(4, writeEntries.respawn.value)
     assert.are.equal(2, #driver.archiveSetCalls)
     assert.are.equal(7701, driver.archiveSetCalls[1].key)
     assert.are.equal(25, driver.archiveSetCalls[1].value)
     assert.are.equal(7702, driver.archiveSetCalls[2].key)
     assert.are.equal(4, driver.archiveSetCalls[2].value)
 
-    local okAfter, valuesAfter = storage.load_player_archives(p1)
+    local okAfter, entriesAfter = storage.load_player_archives(p1)
     assert.is_true(okAfter)
-    assert.are.same({ kill = 25, respawn = 4 }, valuesAfter)
+    assert.are.equal(25, entry_value(entriesAfter, "kill"))
+    assert.are.equal(4, entry_value(entriesAfter, "respawn"))
 
     driver.remove_player(p1)
     local callsBeforeInvalid = #driver.archiveSetCalls
-    local okInvalid, invalidErr = storage.save_player_archives(p1, { kill = 26, respawn = 5 })
+    local okInvalid, invalidEntries, invalidErr = storage.save_player_archives(p1, { kill = 26, respawn = 5 })
     assert.is_false(okInvalid)
-    assert.is_not_nil(invalidErr)
+    assert.is_nil(invalidEntries)
+    assert.are.equal("invalid_player", invalidErr)
     assert.are.equal(callsBeforeInvalid, #driver.archiveSetCalls)
 
     local p2 = driver.add_player("u2", "P2")
     driver.set_archive_write_handler(function()
       error("write unavailable")
     end)
-    local okFail, failErr = storage.save_player_archives(p2, { kill = 1, respawn = 1 })
+    local okFail, failEntries, failErr = storage.save_player_archives(p2, { kill = 1, respawn = 1 })
     assert.is_false(okFail)
+    assert.is_table(failEntries)
+    assert.is_false(failEntries.kill.ok)
+    assert.is_false(failEntries.respawn.ok)
     assert.is_truthy(tostring(failErr):find("write unavailable", 1, true))
   end)
 
-  it("旧宿主玩家引用不能把绝对值写到同一编号的新会话", function()
+  it("旧宿主玩家对象与旧运行时描述符都不能把绝对值写到同一编号的新会话", function()
     local _, driver = HostTestEnv.create({
       archiveIds = {
         [KILL_ARCHIVE_NAME] = 7701,
@@ -127,13 +186,30 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local currentPlayer = driver.make_player("u1", "新会话")
     driver.set_online(currentPlayer)
 
-    local ok, err = storage.save_player_archives(previousPlayer, { kill = 1, respawn = 1 })
+    local ok, oldEntries, oldErr = storage.save_player_archives(previousPlayer, { kill = 1, respawn = 1 })
     assert.is_false(ok)
-    assert.are.equal("invalid_player", err)
+    assert.is_nil(oldEntries)
+    assert.are.equal("invalid_player", oldErr)
+
+    local okDescriptor, descriptorEntries, descriptorErr =
+      storage.save_player_archives({ userId = "u1" }, { kill = 1, respawn = 1 })
+    assert.is_false(okDescriptor)
+    assert.is_nil(descriptorEntries)
+    assert.are.equal("invalid_player", descriptorErr)
     assert.are.equal(0, #driver.archiveSetCalls)
+
+    local sameSession = driver.add_player("u2", "同会话")
+    local okSame, sameEntries, sameErr = storage.save_player_archives({ userId = "u2" }, { kill = 2, respawn = 1 })
+    assert.is_true(okSame)
+    assert.is_nil(sameErr)
+    assert.are.equal(2, sameEntries.kill.value)
+    assert.are.equal(1, sameEntries.respawn.value)
+    assert.are.equal(2, #driver.archiveSetCalls)
+    assert.are.equal("u2", driver.archiveSetCalls[1].userId)
+    assert.is_table(sameSession)
   end)
 
-  it("真实宿主在自定义数据未配置或 ArchiveService 不可用时安全降级并记录状态", function()
+  it("真实宿主按自定义数据项逐项降级：单项可读写，未配置项跳过且不阻塞已配置项", function()
     local _, missingDriver = HostTestEnv.create({
       archiveIds = {
         [KILL_ARCHIVE_NAME] = 7701,
@@ -146,18 +222,45 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local missingId, missingErr = missingStorage.resolve_archive_id(RESPAWN_ARCHIVE_NAME)
     assert.is_nil(missingId)
     assert.is_not_nil(missingErr)
-    local missingStatus = missingStorage.get_storage_status()
-    assert.is_true(missingStatus.degraded)
-    assert.is_true(missingStatus.archives[RESPAWN_ARCHIVE_NAME].degraded)
 
-    local okRead, valuesRead, errRead = missingStorage.load_player_archives(p1)
-    assert.is_false(okRead)
-    assert.is_nil(valuesRead)
-    assert.is_not_nil(errRead)
-    local okWrite, errWrite = missingStorage.save_player_archives(p1, { kill = 1, respawn = 1 })
-    assert.is_false(okWrite)
-    assert.is_not_nil(errWrite)
-    assert.are.equal(0, #missingDriver.archiveSetCalls)
+    local okRead, entriesRead = missingStorage.load_player_archives(p1)
+    assert.is_true(okRead)
+    assert.is_true(entriesRead.kill.configured)
+    assert.is_true(entriesRead.kill.ok)
+    assert.are.equal(0, entriesRead.kill.value)
+    assert.is_false(entriesRead.respawn.configured)
+    assert.is_true(entriesRead.respawn.skipped)
+
+    local okWrite, entriesWrite, errWrite =
+      missingStorage.save_player_archives(p1, { kill = 1, respawn = 1 })
+    assert.is_true(okWrite)
+    assert.is_nil(errWrite)
+    assert.is_true(entriesWrite.kill.ok)
+    assert.is_false(entriesWrite.respawn.configured)
+    assert.are.equal(1, #missingDriver.archiveSetCalls)
+    assert.are.equal(7701, missingDriver.archiveSetCalls[1].key)
+    assert.are.equal(1, missingDriver.archiveSetCalls[1].value)
+
+    local okReload, entriesReload = missingStorage.load_player_archives(p1)
+    assert.is_true(okReload)
+    assert.are.equal(1, entry_value(entriesReload, "kill"))
+
+    local _, noneDriver = HostTestEnv.create({
+      archiveIds = {},
+    })
+    local noneStorage = noneDriver.start_host().host.storage
+    local nonePlayer = noneDriver.add_player("u_none", "None")
+    local okNone, entriesNone = noneStorage.load_player_archives(nonePlayer)
+    assert.is_true(okNone)
+    assert.is_false(entriesNone.kill.configured)
+    assert.is_false(entriesNone.respawn.configured)
+    local okNoneWrite, entriesNoneWrite, noneErr =
+      noneStorage.save_player_archives(nonePlayer, { kill = 9, respawn = 9 })
+    assert.is_true(okNoneWrite)
+    assert.is_nil(noneErr)
+    assert.is_false(entriesNoneWrite.kill.configured)
+    assert.is_false(entriesNoneWrite.respawn.configured)
+    assert.are.equal(0, #noneDriver.archiveSetCalls)
 
     local _, downDriver = HostTestEnv.create({
       enableArchiveService = false,
@@ -169,16 +272,22 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local downId, downErr = downStorage.resolve_archive_id(KILL_ARCHIVE_NAME)
     assert.is_nil(downId)
     assert.is_not_nil(downErr)
-    local downStatus = downStorage.get_storage_status()
-    assert.is_true(downStatus.degraded)
-    assert.is_true(downStatus.services.ArchiveService.degraded)
-
-    assert.is_false(downStorage.load_player_archives(downPlayer))
-    assert.is_false(downStorage.save_player_archives(downPlayer, { kill = 1, respawn = 1 }))
+    local downOk, downEntries = downStorage.load_player_archives(downPlayer)
+    assert.is_false(downOk)
+    assert.is_true(downEntries.kill.configured)
+    assert.is_false(downEntries.kill.ok)
+    assert.is_true(downEntries.respawn.configured)
+    assert.is_false(downEntries.respawn.ok)
+    local downSaveOk, downSaveEntries, downSaveErr =
+      downStorage.save_player_archives(downPlayer, { kill = 1, respawn = 1 })
+    assert.is_false(downSaveOk)
+    assert.is_false(downSaveEntries.kill.ok)
+    assert.is_false(downSaveEntries.respawn.ok)
+    assert.is_not_nil(downSaveErr)
     assert.are.equal(0, #downDriver.archiveSetCalls)
   end)
 
-  it("仿真宿主支持注入读取失败、写入失败、未配置与不可用并保持同等端口行为", function()
+  it("仿真宿主支持读取失败、写入失败、非法值、逐项未配置与不可用，并保持同等端口行为", function()
     local host = FakeHost.new({
       archive_ids = {
         [KILL_ARCHIVE_NAME] = 8801,
@@ -195,65 +304,150 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.are.equal(8802, storage.resolve_archive_id(RESPAWN_ARCHIVE_NAME))
     assert.are.equal("archive_not_configured:unknown", select(2, storage.resolve_archive_id("unknown")))
 
-    local okRead, values = storage.load_player_archives(player)
+    local okRead, entries = storage.load_player_archives(player)
     assert.is_true(okRead)
-    assert.are.same({ kill = 9, respawn = 2 }, values)
+    assert.are.equal(9, entry_value(entries, "kill"))
+    assert.are.equal(2, entry_value(entries, "respawn"))
 
-    local okNew, newValues = storage.load_player_archives({ userId = "u_new" })
+    local okNew, newEntries = storage.load_player_archives({ userId = "u_new" })
     assert.is_true(okNew)
-    assert.are.same({ kill = 0, respawn = 0 }, newValues)
+    assert.are.equal(0, entry_value(newEntries, "kill"))
+    assert.are.equal(0, entry_value(newEntries, "respawn"))
 
     host:set_load_archive_handler(function()
       error("fake read failure")
     end)
-    local okFailRead, failValues, failReadErr = storage.load_player_archives(player)
+    local okFailRead, failEntries, failReadErr = storage.load_player_archives(player)
     assert.is_false(okFailRead)
-    assert.is_nil(failValues)
+    assert.is_table(failEntries)
+    assert.is_false(failEntries.kill.ok)
+    assert.is_false(failEntries.respawn.ok)
     assert.is_truthy(tostring(failReadErr):find("fake read failure", 1, true))
+    host:set_load_archive_handler(nil)
+
+    for _, invalid in ipairs({ 0 / 0, math.huge, -math.huge, 1.5, -1, "bad" }) do
+      host:set_load_archive_handler(function()
+        return invalid
+      end)
+      local okBad, badEntries = storage.load_player_archives(player)
+      assert.is_false(okBad)
+      assert.is_false(badEntries.kill.ok)
+      assert.is_false(badEntries.respawn.ok)
+    end
     host:set_load_archive_handler(nil)
 
     host:set_save_archive_handler(function()
       error("fake write failure")
     end)
-    local okFailWrite, failWriteErr = storage.save_player_archives(player, { kill = 10, respawn = 3 })
+    local okFailWrite, failWriteEntries, failWriteErr =
+      storage.save_player_archives(player, { kill = 10, respawn = 3 })
     assert.is_false(okFailWrite)
+    assert.is_false(failWriteEntries.kill.ok)
     assert.is_truthy(tostring(failWriteErr):find("fake write failure", 1, true))
     assert.are.equal(0, #host:get_archive_writes())
     host:set_save_archive_handler(nil)
 
-    local okWrite, writeErr = storage.save_player_archives({ userId = "u2" }, { kill = 7, respawn = 4 })
+    for _, invalid in ipairs({ 0 / 0, math.huge, -math.huge, 1.5, -1, "7" }) do
+      local okInvalidWrite, invalidWriteEntries, invalidWriteErr =
+        storage.save_player_archives(player, { kill = invalid, respawn = 3 })
+      assert.is_false(okInvalidWrite)
+      assert.is_false(invalidWriteEntries.kill.ok)
+      assert.is_false(invalidWriteEntries.respawn.ok)
+      assert.is_not_nil(invalidWriteErr)
+      assert.are.equal(0, #host:get_archive_writes())
+    end
+
+    local okWrite, writeEntries, writeErr = storage.save_player_archives({ userId = "u2" }, { kill = 7, respawn = 4 })
     assert.is_true(okWrite)
     assert.is_nil(writeErr)
+    assert.are.equal(7, writeEntries.kill.value)
+    assert.are.equal(4, writeEntries.respawn.value)
     assert.are.equal(1, #host:get_archive_writes())
     assert.are.equal(7, host:get_archive_writes()[1].kill)
     assert.are.equal(4, host:get_archive_writes()[1].respawn)
     local okReload, reloaded = storage.load_player_archives({ userId = "u2" })
     assert.is_true(okReload)
-    assert.are.same({ kill = 7, respawn = 4 }, reloaded)
+    assert.are.equal(7, entry_value(reloaded, "kill"))
+    assert.are.equal(4, entry_value(reloaded, "respawn"))
 
     host:invalidate_archive_player("u2")
-    local okInvalid, invalidErr = storage.save_player_archives({ userId = "u2" }, { kill = 8, respawn = 5 })
+    local okInvalid, invalidEntries, invalidErr = storage.save_player_archives({ userId = "u2" }, { kill = 8, respawn = 5 })
     assert.is_false(okInvalid)
-    assert.is_not_nil(invalidErr)
+    assert.is_nil(invalidEntries)
+    assert.are.equal("invalid_player", invalidErr)
     assert.are.equal(1, #host:get_archive_writes())
 
     local missingHost = FakeHost.new({ archive_ids = { [KILL_ARCHIVE_NAME] = 8801 } })
     local missingStorage = missingHost.ports.storage
-    local missingOk, missingValues, missingReadErr = missingStorage.load_player_archives({ userId = "u1" })
-    assert.is_false(missingOk)
-    assert.is_nil(missingValues)
-    assert.is_not_nil(missingReadErr)
-    assert.is_true(missingStorage.get_storage_status().degraded)
-    assert.is_true(missingStorage.get_storage_status().archives[RESPAWN_ARCHIVE_NAME].degraded)
+    local missingOk, missingEntries = missingStorage.load_player_archives({ userId = "u1" })
+    assert.is_true(missingOk)
+    assert.is_true(missingEntries.kill.ok)
+    assert.is_false(missingEntries.respawn.configured)
+    local missingWriteOk, missingWriteEntries = missingStorage.save_player_archives({ userId = "u1" }, { kill = 3 })
+    assert.is_true(missingWriteOk)
+    assert.are.equal(3, missingWriteEntries.kill.value)
+    assert.is_false(missingWriteEntries.respawn.configured)
 
     local downHost = FakeHost.new({ archive_service_available = false })
     local downStorage = downHost.ports.storage
-    local downOk, downValues, downReadErr = downStorage.load_player_archives({ userId = "u1" })
+    local downOk, downEntries, downReadErr = downStorage.load_player_archives({ userId = "u1" })
     assert.is_false(downOk)
-    assert.is_nil(downValues)
+    assert.is_true(downEntries.kill.configured)
+    assert.is_false(downEntries.kill.ok)
     assert.is_not_nil(downReadErr)
-    assert.is_true(downStorage.get_storage_status().degraded)
-    assert.is_true(downStorage.get_storage_status().services.ArchiveService.degraded)
+    local downWriteOk, downWriteEntries = downStorage.save_player_archives({ userId = "u1" }, { kill = 1, respawn = 1 })
+    assert.is_false(downWriteOk)
+    assert.is_false(downWriteEntries.kill.ok)
+    assert.are.equal(0, #downHost:get_archive_writes())
+
+    local noneHost = FakeHost.new({ archive_ids = {} })
+    local noneStorage = noneHost.ports.storage
+    local noneReadOk, noneEntries = noneStorage.load_player_archives({ userId = "u_none" })
+    assert.is_true(noneReadOk)
+    assert.is_false(noneEntries.kill.configured)
+    assert.is_false(noneEntries.respawn.configured)
+    assert.is_true(noneEntries.kill.skipped)
+    assert.is_true(noneEntries.respawn.skipped)
+    local noneWriteOk, noneWriteEntries, noneWriteErr =
+      noneStorage.save_player_archives({ userId = "u_none" }, { kill = 1, respawn = 1 })
+    assert.is_true(noneWriteOk)
+    assert.is_nil(noneWriteErr)
+    assert.is_false(noneWriteEntries.kill.configured)
+    assert.is_false(noneWriteEntries.respawn.configured)
+    assert.are.equal(0, #noneHost:get_archive_writes())
+  end)
+
+  it("仿真宿主按会话校验玩家引用，旧描述符在换新会话对象后拒绝写", function()
+    local host = FakeHost.new()
+    local storage = host.ports.storage
+    local oldSession = { userId = "u1", UserId = 1001 }
+    local newSession = { userId = "u1", UserId = 1002 }
+    host:register_archive_session("u1", oldSession)
+    host:replace_archive_session("u1", newSession)
+
+    local oldDescriptor = { userId = "u1" }
+    local okOld, oldEntries, oldErr = storage.save_player_archives(oldDescriptor, { kill = 1, respawn = 1 })
+    assert.is_false(okOld)
+    assert.is_nil(oldEntries)
+    assert.are.equal("invalid_player", oldErr)
+    assert.are.equal(0, #host:get_archive_writes())
+
+    local okNewObject, newEntries, newErr = storage.save_player_archives(newSession, { kill = 2, respawn = 1 })
+    assert.is_true(okNewObject)
+    assert.is_nil(newErr)
+    assert.are.equal(2, newEntries.kill.value)
+    assert.are.equal(newSession, host:get_archive_writes()[1].player)
+
+    local sameSession = { userId = "u2", UserId = 2001 }
+    host:register_archive_session("u2", sameSession)
+    local okSameDescriptor, sameEntries, sameErr =
+      storage.save_player_archives({ userId = "u2" }, { kill = 3, respawn = 2 })
+    assert.is_true(okSameDescriptor)
+    assert.is_nil(sameErr)
+    assert.are.equal(3, sameEntries.kill.value)
+    assert.are.equal(3, host:get_archive_writes()[2].kill)
+    assert.are.equal(2, host:get_archive_writes()[2].respawn)
+    assert.are.equal(sameSession, host:get_archive_writes()[2].player)
   end)
 
   it("真实宿主在可挂起协程内以降序自定义数据类型拉取内嵌榜并截取前 10 名", function()
@@ -305,17 +499,51 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.is_true(driver.embedRankCalls[#driver.embedRankCalls].yieldable)
   end)
 
-  it("真实宿主在 RankService 不可用、抛错或返回空表时优雅返回空表并记录降级", function()
+  it("真实宿主与仿真宿主拉榜都先过滤空 rank_key/非法行再截断前 10", function()
+    local rows = {}
+    for i = 1, 11 do
+      rows[#rows + 1] = {
+        rank_key = "valid_" .. tostring(i),
+        score = 1000 - i,
+        ranking = i,
+      }
+      if i == 1 then
+        rows[#rows + 1] = { rank_key = "", score = 9999, ranking = 100 }
+        rows[#rows + 1] = { rank_key = nil, score = 9999, ranking = 100 }
+        rows[#rows + 1] = "bad-row"
+      end
+    end
+    local _, driver = HostTestEnv.create({
+      archiveIds = {
+        [KILL_ARCHIVE_NAME] = 7701,
+        [RESPAWN_ARCHIVE_NAME] = 7702,
+      },
+      embedRanks = { ["7701"] = rows },
+    })
+    local realStorage = driver.start_host().host.storage
+    local realTop = realStorage.fetch_embed_rank(7701)
+    assert.are.equal(10, #realTop)
+    for i = 1, 10 do
+      assert.are.equal("valid_" .. tostring(i), realTop[i].rank_key)
+    end
+
+    local host = FakeHost.new({
+      embed_ranks = { ["8801"] = rows },
+    })
+    local fakeTop = host.ports.storage.fetch_embed_rank(8801)
+    assert.are.equal(10, #fakeTop)
+    for i = 1, 10 do
+      assert.are.equal("valid_" .. tostring(i), fakeTop[i].rank_key)
+    end
+  end)
+
+  it("真实宿主在 RankService 不可用、抛错或返回空表时优雅返回空表", function()
     local _, downDriver = HostTestEnv.create({
       enableRankService = false,
     })
     local downStarted = downDriver.start_host()
     local downStorage = downStarted.host.storage
-    local downRows = downStorage.fetch_embed_rank(7701)
-    assert.are.same({}, downRows)
-    local downStatus = downStorage.get_storage_status()
-    assert.is_true(downStatus.degraded)
-    assert.is_true(downStatus.services.RankService.degraded)
+    assert.are.same({}, downStorage.fetch_embed_rank(7701))
 
     local _, errorDriver = HostTestEnv.create({
       embedRankHandler = function()
@@ -325,7 +553,6 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local errorStarted = errorDriver.start_host()
     local errorStorage = errorStarted.host.storage
     assert.are.same({}, errorStorage.fetch_embed_rank(7701))
-    assert.is_true(errorStorage.get_storage_status().services.RankService.degraded)
 
     local _, emptyDriver = HostTestEnv.create({
       embedRanks = { ["7701"] = {} },
@@ -333,8 +560,234 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     local emptyStarted = emptyDriver.start_host()
     local emptyStorage = emptyStarted.host.storage
     assert.are.same({}, emptyStorage.fetch_embed_rank(7701))
-    local emptyStatus = emptyStorage.get_storage_status()
-    assert.is_false(emptyStatus.services.RankService.degraded)
+  end)
+
+  it("真实宿主异步拉榜在 Task 缺失或调度抛错时立即返回 false 且不执行查询", function()
+    for _, scenario in ipairs({
+      { name = "Task 缺失", opts = { taskServiceUnavailable = true } },
+      { name = "Task.Spawn 抛错", opts = { failTaskSpawn = true } },
+    }) do
+      local _, driver = HostTestEnv.create({
+        archiveIds = { [KILL_ARCHIVE_NAME] = 7701, [RESPAWN_ARCHIVE_NAME] = 7702 },
+        embedRankHandler = function()
+          error("query must not run on caller stack")
+        end,
+        taskServiceUnavailable = scenario.opts.taskServiceUnavailable,
+        failTaskSpawn = scenario.opts.failTaskSpawn,
+      })
+      local storage = driver.start_host().host.storage
+      local callbackCount = 0
+      local scheduled = storage.fetch_embed_rank_async(7701, 10, function()
+        callbackCount = callbackCount + 1
+      end)
+      assert.is_false(scheduled, scenario.name .. " 应明确返回 false")
+      assert.are.equal(0, #driver.embedRankCalls, scenario.name .. " 不得在调用方栈执行查询")
+      assert.are.equal(0, callbackCount, scenario.name .. " 不得回调")
+    end
+  end)
+
+  it("真实宿主异步拉榜经 Task 排队，查询挂起时调用方立即返回且不阻塞主循环", function()
+    local _, driver = HostTestEnv.create({
+      archiveIds = { [KILL_ARCHIVE_NAME] = 7701, [RESPAWN_ARCHIVE_NAME] = 7702 },
+      embedRanks = {
+        ["7701"] = { { rank_key = "queued_top", score = 8, ranking = 1 } },
+      },
+      deferTaskSpawn = true,
+    })
+    local storage = driver.start_host().host.storage
+    driver.flush_tasks()
+    local pendingBefore = driver.get_pending_task_count()
+    local callsBefore = #driver.embedRankCalls
+    local completedRows = nil
+    local scheduled = storage.fetch_embed_rank_async(7701, 10, function(rows)
+      completedRows = rows
+    end)
+    assert.is_true(scheduled)
+    assert.are.equal(callsBefore, #driver.embedRankCalls, "查询必须等待异步任务执行，不得阻塞调用方")
+    assert.are.equal(pendingBefore + 1, driver.get_pending_task_count())
+    driver.flush_tasks()
+    assert.are.equal(callsBefore + 1, #driver.embedRankCalls)
+    assert.is_table(completedRows)
+    assert.are.equal("queued_top", completedRows[1].rank_key)
+  end)
+
+  it("真实宿主异步写自定义数据经 Task 调度，Task 缺失或抛错时返回 false 且不退回同步写", function()
+    local _, deferDriver = HostTestEnv.create({
+      deferTaskSpawn = true,
+      archiveTable = { u1 = { kill = 10, respawn = 5 } },
+    })
+    local deferStorage = deferDriver.start_host().host.storage
+    local player = deferDriver.add_player("u1", "U1")
+    local pendingBefore = deferDriver.get_pending_task_count()
+    local completed = nil
+    local scheduled = deferStorage.save_player_archives_async(player, 12, 6, function(_, killValue, respawnValue, ok, result)
+      completed = { kill = killValue, respawn = respawnValue, ok = ok, result = result }
+    end)
+    assert.is_true(scheduled)
+    assert.is_true(deferDriver.get_pending_task_count() > pendingBefore, "写存档应排队到 Task")
+    assert.are.equal(10, deferDriver.archiveTable.u1.kill, "排队时不得同步写")
+    assert.are.equal(5, deferDriver.archiveTable.u1.respawn)
+    deferDriver.flush_tasks()
+    assert.are.equal(12, deferDriver.archiveTable.u1.kill)
+    assert.are.equal(6, deferDriver.archiveTable.u1.respawn)
+    assert.is_table(completed)
+    assert.is_true(completed.ok)
+    assert.are.equal(12, completed.kill)
+    assert.are.equal(6, completed.respawn)
+
+    for _, scenario in ipairs({
+      { name = "Task 缺失", opts = { taskServiceUnavailable = true } },
+      { name = "Task.Spawn 抛错", opts = { failTaskSpawn = true } },
+    }) do
+      local _, driver = HostTestEnv.create({
+        archiveTable = { u1 = { kill = 10, respawn = 5 } },
+        taskServiceUnavailable = scenario.opts.taskServiceUnavailable,
+        failTaskSpawn = scenario.opts.failTaskSpawn,
+      })
+      local storage = driver.start_host().host.storage
+      local p1 = driver.add_player("u1", "U1")
+      local callbackCount = 0
+      local ok = storage.save_player_archives_async(p1, 12, 6, function()
+        callbackCount = callbackCount + 1
+      end)
+      assert.is_false(ok, scenario.name .. " 应明确返回 false")
+      assert.are.equal(0, callbackCount, scenario.name .. " 不得回调")
+      assert.are.equal(0, #driver.archiveSetCalls, scenario.name .. " 不得退回同步写")
+    end
+  end)
+
+  it("仿真宿主异步拉榜调度不可用时本轮降级为空榜且不调用同步端口", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local host = FakeHost.new({
+      archive_ids = {
+        [KILL_ARCHIVE_NAME] = 8801,
+        [RESPAWN_ARCHIVE_NAME] = 8802,
+      },
+      embed_ranks = {
+        ["8801"] = { { rank_key = "should_not_appear", score = 99, ranking = 1 } },
+      },
+      embed_rank_async_unavailable = true,
+    })
+    local store = LeaderboardStore.new(host.ports.storage, { now = function() return 0 end })
+    assert.are.equal(0, #host:get_embed_rank_calls())
+    local payload = store:build_broadcast_payload({}, 0)
+    assert.are.equal(0, #payload.boards.kill.global)
+    assert.are.equal(0, #payload.boards.respawn.global)
+    assert.is_true(store:consume_global_boards_dirty(), "本轮应完成而非永久 in-flight")
+  end)
+
+  it("全服榜只走异步端口：缺失、返回 false、抛错或挂起均不阻塞且不调用同步端口", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local killName = Config.GLOBAL_ARCHIVE_NAMES.KILL
+    local respawnName = Config.GLOBAL_ARCHIVE_NAMES.RESPAWN
+    local function base_storage(kind)
+      local syncCalls = 0
+      local storage = {
+        resolve_archive_id = function(name)
+          if name == killName then
+            return 101
+          end
+          if name == respawnName then
+            return 102
+          end
+          return nil
+        end,
+        fetch_embed_rank = function()
+          syncCalls = syncCalls + 1
+          return { { rank_key = "sync_bad", score = 1, ranking = 1 } }
+        end,
+      }
+      if kind == "false" then
+        storage.fetch_embed_rank_async = function()
+          return false
+        end
+      elseif kind == "throw" then
+        storage.fetch_embed_rank_async = function()
+          error("async schedule failed")
+        end
+      elseif kind == "hang" then
+        storage.pending = {}
+        storage.fetch_embed_rank_async = function(archiveId, _, onComplete)
+          storage.pending[archiveId] = onComplete
+          return true
+        end
+      elseif kind == "partial_false" then
+        storage.fetch_embed_rank_async = function(archiveId, _, onComplete)
+          if archiveId == 101 then
+            storage.killCallback = onComplete
+            return true
+          end
+          return false
+        end
+      end
+      return storage, function()
+        return syncCalls
+      end
+    end
+
+    for _, kind in ipairs({ "missing", "false", "throw" }) do
+      local storage, getSyncCalls = base_storage(kind)
+      local store = LeaderboardStore.new(storage, { now = function() return 0 end })
+      assert.are.equal(0, getSyncCalls(), kind .. " 不得退回同步端口")
+      local payload = store:build_broadcast_payload({}, 0)
+      assert.are.equal(0, #payload.boards.kill.global)
+      assert.are.equal(0, #payload.boards.respawn.global)
+      assert.is_true(store:consume_global_boards_dirty(), kind .. " 本轮应完成而非永久 in-flight")
+    end
+
+    local hangStorage, getHangSyncCalls = base_storage("hang")
+    local hungStore = LeaderboardStore.new(hangStorage, { now = function() return 0 end })
+    assert.are.equal(0, getHangSyncCalls(), "挂起查询不得退回同步端口")
+    assert.is_function(hangStorage.pending[101])
+    assert.is_function(hangStorage.pending[102])
+    assert.is_false(hungStore:consume_global_boards_dirty())
+    hangStorage.pending[101]({ { rank_key = "late_k", score = 8, ranking = 1 } })
+    assert.is_false(hungStore:consume_global_boards_dirty())
+    hangStorage.pending[102]({ { rank_key = "late_r", score = 2, ranking = 1 } })
+    local hungPayload = hungStore:build_broadcast_payload({}, 0)
+    assert.are.equal("late_k", hungPayload.boards.kill.global[1].rank_key)
+    assert.are.equal("late_r", hungPayload.boards.respawn.global[1].rank_key)
+    assert.is_true(hungStore:consume_global_boards_dirty())
+
+    local partialStorage, getPartialSyncCalls = base_storage("partial_false")
+    local partialStore = LeaderboardStore.new(partialStorage, { now = function() return 0 end })
+    assert.are.equal(0, getPartialSyncCalls())
+    assert.is_false(partialStore:consume_global_boards_dirty())
+    partialStorage.killCallback({ { rank_key = "only_k", score = 9, ranking = 1 } })
+    local partialPayload = partialStore:build_broadcast_payload({}, 0)
+    assert.are.equal("only_k", partialPayload.boards.kill.global[1].rank_key)
+    assert.are.equal(0, #partialPayload.boards.respawn.global)
+    assert.is_true(partialStore:consume_global_boards_dirty())
+  end)
+
+  it("仓库归一化先过滤空 rank_key 与非法行再截取前 10 条有效记录", function()
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local killName = Config.GLOBAL_ARCHIVE_NAMES.KILL
+    local rows = {
+      { rank_key = "", score = 9999, ranking = 1 },
+      { rank_key = nil, score = 9999, ranking = 2 },
+      "invalid-row",
+    }
+    for i = 1, 11 do
+      rows[#rows + 1] = { rank_key = "valid_" .. i, score = 100 - i, ranking = i + 10 }
+    end
+    local storage = {
+      resolve_archive_id = function(name)
+        return name == killName and 101 or 102
+      end,
+      fetch_embed_rank_async = function(archiveId, _, onComplete)
+        onComplete(archiveId == 101 and rows or {})
+        return true
+      end,
+    }
+    local store = LeaderboardStore.new(storage, { now = function() return 0 end })
+    local payload = store:build_broadcast_payload({}, 0)
+    local globalKill = payload.boards.kill.global
+    assert.are.equal(10, #globalKill)
+    for i = 1, 10 do
+      assert.are.equal("valid_" .. i, globalKill[i].rank_key)
+    end
+    assert.are.equal(0, #payload.boards.respawn.global)
   end)
 
   it("仿真宿主支持注入内嵌榜数据、空表、截断、异常与不可用", function()
@@ -364,21 +817,18 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.are.equal(4, #host:get_embed_rank_calls())
     assert.are.equal(8801, host:get_embed_rank_calls()[1].archiveId)
 
-    host:set_embed_rank_handler(function()
-      error("fake rank failure")
-    end)
-    assert.are.same({}, storage.fetch_embed_rank(8801))
-    assert.is_true(storage.get_storage_status().services.RankService.degraded)
-    host:set_embed_rank_handler(nil)
+    local failedHost = FakeHost.new({
+      embed_rank_handler = function()
+        error("fake rank failure")
+      end,
+    })
+    assert.are.same({}, failedHost.ports.storage.fetch_embed_rank(8801))
 
     local downHost = FakeHost.new({ rank_service_available = false })
-    local downStorage = downHost.ports.storage
-    assert.are.same({}, downStorage.fetch_embed_rank(8801))
-    assert.is_true(downStorage.get_storage_status().services.RankService.degraded)
-    assert.is_true(downStorage.get_storage_status().degraded)
+    assert.are.same({}, downHost.ports.storage.fetch_embed_rank(8801))
   end)
 
-  it("真实宿主优先复用在线玩家显示名，离线查询缓存且失败回退 rank_key 不重复请求", function()
+  it("真实宿主优先复用在线玩家显示名，离线查询缓存且失败返回 nil 不冒充已解析名", function()
     local _, driver = HostTestEnv.create({
       playerNames = {
         u_offline = "离线蛋仔",
@@ -392,10 +842,6 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.are.equal("本房蛋仔", online)
     assert.are.equal(0, #driver.displayNameCalls)
 
-    local known = storage.resolve_display_name("u_known", "已知显示名")
-    assert.are.equal("已知显示名", known)
-    assert.are.equal(0, #driver.displayNameCalls)
-
     local offline = storage.resolve_display_name("u_offline")
     assert.are.equal("离线蛋仔", offline)
     assert.are.equal(1, #driver.displayNameCalls)
@@ -405,13 +851,25 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
     assert.are.equal(1, #driver.displayNameCalls)
 
     local missing = storage.resolve_display_name("u_missing")
-    assert.are.equal("u_missing", missing)
+    assert.is_nil(missing)
     assert.are.equal(2, #driver.displayNameCalls)
-    assert.are.equal("u_missing", storage.resolve_display_name("u_missing"))
+    assert.is_nil(storage.resolve_display_name("u_missing"))
     assert.are.equal(2, #driver.displayNameCalls)
+
+    local _, lateDriver = HostTestEnv.create({
+      playerNames = {
+        u_late = "离线旧名",
+      },
+    })
+    local lateStorage = lateDriver.start_host().host.storage
+    assert.are.equal("离线旧名", lateStorage.resolve_display_name("u_late"))
+    assert.are.equal(1, #lateDriver.displayNameCalls)
+    lateDriver.add_player("u_late", "在线新名")
+    assert.are.equal("在线新名", lateStorage.resolve_display_name("u_late"))
+    assert.are.equal(1, #lateDriver.displayNameCalls, "在线当前名应优先于已缓存的离线旧名")
   end)
 
-  it("仿真宿主支持注入在线显示名、离线显示名查询与查询失败缓存", function()
+  it("仿真宿主支持注入在线显示名、离线显示名查询与查询失败缓存，失败返回 nil", function()
     local host = FakeHost.new({
       online_display_names = {
         u_online = "在线蛋仔",
@@ -424,44 +882,19 @@ describe("blade100 全服历史排行宿主自定义数据端口 (#226)", functi
 
     assert.are.equal("在线蛋仔", storage.resolve_display_name("u_online"))
     assert.are.equal(0, #host:get_display_name_queries())
-    assert.are.equal("已知名字", storage.resolve_display_name("u_known", "已知名字"))
-    assert.are.equal(0, #host:get_display_name_queries())
 
     assert.are.equal("离线蛋仔", storage.resolve_display_name("u_offline"))
     assert.are.equal("离线蛋仔", storage.resolve_display_name("u_offline"))
     assert.are.equal(1, #host:get_display_name_queries())
     assert.are.equal("u_offline", host:get_display_name_queries()[1])
 
-    host:set_display_name_handler(function()
-      error("fake name lookup failure")
-    end)
-    assert.are.equal("u_failed", storage.resolve_display_name("u_failed"))
-    assert.are.equal("u_failed", storage.resolve_display_name("u_failed"))
-    assert.are.equal(2, #host:get_display_name_queries())
-
     local failedHost = FakeHost.new({
       display_name_handler = function()
         error("offline lookup down")
       end,
     })
-    assert.are.equal("u_any", failedHost.ports.storage.resolve_display_name("u_any"))
+    assert.is_nil(failedHost.ports.storage.resolve_display_name("u_any"))
+    assert.is_nil(failedHost.ports.storage.resolve_display_name("u_any"))
     assert.are.equal(1, #failedHost:get_display_name_queries())
-  end)
-
-  it("降级状态快照为只读副本，外部修改不影响端口内部记录", function()
-    local host = FakeHost.new({ archive_service_available = false })
-    local storage = host.ports.storage
-    storage.resolve_archive_id(KILL_ARCHIVE_NAME)
-
-    local snapshot = storage.get_storage_status()
-    assert.is_true(snapshot.services.ArchiveService.degraded)
-    snapshot.services.ArchiveService.degraded = false
-    snapshot.degraded = false
-    snapshot.services.ArchiveService.reason = "tampered"
-
-    local fresh = storage.get_storage_status()
-    assert.is_true(fresh.degraded)
-    assert.is_true(fresh.services.ArchiveService.degraded)
-    assert.is_true(fresh.services.ArchiveService.reason ~= "tampered")
   end)
 end)

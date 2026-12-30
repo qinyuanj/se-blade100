@@ -20,14 +20,13 @@ local function park_others(host, rt, exclude)
     end
   end
   table.sort(ids)
-  for idx, uid in ipairs(ids) do
-    local col = (idx - 1) % 10
-    local row = math.floor((idx - 1) / 10)
-    host:set_player_position(uid, -180.0 + col * 16.0, Config.SPAWN_DEFAULT_Y, -180.0 + row * 16.0)
-  end
+  CombatTestHelpers.park_players_grid(host, ids)
 end
 
 local function force_real_kill(host, rt, killerId, victimId)
+  local initialVictim = rt:get_player_snapshot(victimId)
+  assert.is_not_nil(initialVictim, "victim should exist before kill")
+  local killsBefore = CombatTestHelpers.count_player_kill_events(host, victimId, killerId)
   assert(rt:on_gm_command(killerId, { action = "max_all_stats" }, true).ok)
   assert(rt:on_gm_command(killerId, { action = "apply_shield" }, true).ok)
   local exclude = { [killerId] = true, [victimId] = true }
@@ -44,13 +43,30 @@ local function force_real_kill(host, rt, killerId, victimId)
     host:tick_frames(rt, 1, Config.FIXED_DT)
   end
   local finalVictim = rt:get_player_snapshot(victimId)
-  assert.is_true(finalVictim == nil or finalVictim.state ~= Config.PLAYER_STATE.ALIVE, "victim should die")
+  local killsAfter = CombatTestHelpers.count_player_kill_events(host, victimId, killerId)
+  assert.is_true(killsAfter > killsBefore, "victim should be killed")
+  if initialVictim.isBot or initialVictim.isDummy then
+    assert.is_true(
+      finalVictim == nil or finalVictim.state == Config.PLAYER_STATE.DEAD,
+      "bot/dummy victim should be dead or removed after kill"
+    )
+  else
+    assert.is_not_nil(finalVictim, "victim snapshot should exist after kill")
+    assert.are.equal(Config.PLAYER_STATE.DEAD, finalVictim.state, "victim should be dead")
+  end
   return host.ports.clock.now()
 end
 
 local function read_archive(host, userId)
-  local ok, values, err = host.ports.storage.load_player_archives({ userId = userId })
+  local ok, entries, err = host.ports.storage.load_player_archives({ userId = userId })
   assert.is_true(ok, tostring(err))
+  local values = {}
+  for _, kind in ipairs({ "kill", "respawn" }) do
+    local entry = type(entries) == "table" and entries[kind] or nil
+    if type(entry) == "table" and entry.ok == true and entry.configured ~= false then
+      values[kind] = entry.value
+    end
+  end
   return values
 end
 
@@ -75,6 +91,8 @@ local function archive_reads_for(host, userId)
 end
 
 local function force_bot_kill_real(host, rt, botUid, victimUid)
+  assert.is_not_nil(rt:get_player_snapshot(victimUid), "victim should exist before bot kill")
+  local killsBefore = CombatTestHelpers.count_player_kill_events(host, victimUid, botUid)
   CombatTestHelpers.gm_break_all_blades(rt, victimUid)
   CombatTestHelpers.damage_player_to(host, rt, victimUid, 10, {
     x = 150.0,
@@ -97,7 +115,10 @@ local function force_bot_kill_real(host, rt, botUid, victimUid)
     host:tick_frames(rt, 1, Config.FIXED_DT)
   end
   local finalVictim = rt:get_player_snapshot(victimUid)
-  assert.is_true(finalVictim == nil or finalVictim.state ~= Config.PLAYER_STATE.ALIVE, "bot should kill real victim")
+  local killsAfter = CombatTestHelpers.count_player_kill_events(host, victimUid, botUid)
+  assert.is_true(killsAfter > killsBefore, "bot should kill real victim")
+  assert.is_not_nil(finalVictim, "victim snapshot should exist after bot kill")
+  assert.are.equal(Config.PLAYER_STATE.DEAD, finalVictim.state, "bot should kill real victim")
 end
 
 local function kill_pairs_same_tick(host, rt, pairs)
@@ -214,18 +235,6 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     assert.are.equal(0, #archive_writes_for(host, "p1"))
     assert.are.equal(0, #archive_writes_for(host, dummyUid))
 
-    local store = rt.leaderboardStore
-    local botPlayer = { userId = botUid, isBot = true, name = "Bot" }
-    local dummyPlayer = { userId = "__gm_dummy_meta", isDummy = true, name = "Dummy" }
-    local realPlayer = { userId = "p2_meta", name = "P2" }
-    store:on_player_join(botPlayer, 1.0)
-    store:on_player_join(dummyPlayer, 1.0)
-    store:on_player_join(realPlayer, 1.0)
-    store:on_kill(botPlayer, realPlayer, 2.0)
-    store:on_kill(dummyPlayer, realPlayer, 2.0)
-    assert.are.equal(0, realPlayer.dirtyKillDelta)
-    assert.are.equal(0, botPlayer.dirtyKillDelta)
-    assert.are.equal(0, dummyPlayer.dirtyKillDelta)
     host:tick_frames(rt, 3, Config.FIXED_DT)
     assert.are.equal(0, #archive_writes_for(host, botUid))
     assert.are.equal(0, #archive_writes_for(host, "p2"))
@@ -249,7 +258,6 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     host:tick_frames(rt, 1, Config.FIXED_DT)
     assert.are.equal(0, #host:get_archive_writes(), "首次出生不得写全服复活存档")
 
-    -- 立即复活（付费）
     force_real_kill(host, rt, "killer", "victim")
     local coinRes = rt:on_purchase_completed("victim", Config.GOODS_ID.COIN_RESPAWN, 1, next_tx("coin"))
     assert.is_true(coinRes.ok)
@@ -259,8 +267,6 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     assert.are.equal(6, writes[1].respawn)
     assert.are.equal(2, writes[1].kill)
 
-    -- 保级复活（阵亡后立即购买）
-    -- 先移走 p2 的伤害，避免干扰
     park_others(host, rt, { killer = true, victim = true })
     force_real_kill(host, rt, "killer", "victim")
     local keepRes = rt:on_purchase_completed("victim", Config.GOODS_ID.KEEP_RESPAWN, 1, next_tx("keep"))
@@ -272,7 +278,6 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     assert.are.equal(7, writes[2].respawn)
     assert.are.equal(2, writes[2].kill)
 
-    -- 免费复活后宽限期内补购保级复活不重复计数
     force_real_kill(host, rt, "killer", "victim")
     local autoTicks = math.ceil(Stats.respawn_wait_seconds(2, 0) / Config.FIXED_DT) + 5
     host:tick_frames(rt, autoTicks, Config.FIXED_DT)
@@ -303,10 +308,9 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     force_bot_kill_real(host, rt, bot.userId, "victim")
     assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("victim").state)
     local botSnap = rt:get_player_snapshot(bot.userId)
-    if botSnap then
-      assert.is_true((botSnap.killCount or 0) >= 1)
-      assert.are.equal(0, botSnap.dirtyKillDelta or 0)
-    end
+    assert.is_not_nil(botSnap)
+    assert.is_true((botSnap.killCount or 0) >= 1)
+    assert.are.equal(0, botSnap.dirtyKillDelta or 0)
     assert.are.equal(0, rt:get_player_snapshot("victim").dirtyRespawnDelta or 0)
     host:tick_frames(rt, 3, Config.FIXED_DT)
     assert.are.equal(0, #host:get_archive_writes())
@@ -387,7 +391,17 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
         hero = { kill = 50, respawn = 20 },
       },
     })
-    host:set_load_archive_handler(function()
+    local killId = host.ports.storage.resolve_archive_id(Config.GLOBAL_ARCHIVE_NAMES.KILL)
+    local heroKillReads = 0
+    local victimKillReads = 0
+    host:set_load_archive_handler(function(player, id)
+      if id == killId and type(player) == "table" then
+        if player.userId == "hero" then
+          heroKillReads = heroKillReads + 1
+        elseif player.userId == "victim" then
+          victimKillReads = victimKillReads + 1
+        end
+      end
       error("archive read down")
     end)
     local rt = Runtime.new(host.ports)
@@ -398,12 +412,17 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
 
     host:tick_frames(rt, 360, Config.FIXED_DT)
     local reads = archive_reads_for(host, "hero")
-    assert.is_true(reads <= 2 * (1 + Config.GLOBAL_ARCHIVE_LOAD_MAX_RETRIES))
+    local expectedAttempts = 1 + Config.GLOBAL_ARCHIVE_LOAD_MAX_RETRIES
+    assert.are.equal(expectedAttempts, heroKillReads)
+    assert.are.equal(2 * expectedAttempts, reads)
+    assert.are.equal(1, victimKillReads)
+    assert.are.equal(2, archive_reads_for(host, "victim"))
     assert.are.equal(0, #host:get_archive_writes())
 
     rt:on_player_leave("hero")
+    assert.are.equal(expectedAttempts + 1, heroKillReads)
+    assert.are.equal(2 * (expectedAttempts + 1), archive_reads_for(host, "hero"))
     assert.are.equal(0, #host:get_archive_writes())
-    assert.is_true(archive_reads_for(host, "hero") >= reads + 1)
 
     host:set_load_archive_handler(nil)
     assert.are.same({ kill = 50, respawn = 20 }, read_archive(host, "hero"))
@@ -637,7 +656,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
       assert.are.equal(1, rt:get_player_snapshot(pair.killer).dirtyKillDelta)
     end
 
-    local maxPerFrame = Config.GLOBAL_ARCHIVE_FLUSH_MAX_PER_TICK
+    local maxPerFrame = Config.GLOBAL_ARCHIVE_FLUSH_MAX_PLAYERS_PER_FRAME
     host:step(rt, 3 * Config.FIXED_DT)
     local totalWritten = #host:get_archive_writes()
     assert.are.equal(maxPerFrame, totalWritten)
@@ -684,5 +703,207 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     assert.are.equal(9, driver.archiveTable.hero.kill)
     assert.are.equal(4, driver.archiveTable.hero.respawn)
     assert.are.equal(0, #driver.archiveSetCalls)
+  end)
+
+  it("仿真宿主读取非法自定义数据时禁止覆盖旧档，旧值保留且补读成功后合并增量写回", function()
+    for _, invalid in ipairs({ 0 / 0, math.huge, -math.huge, 1.5, -1, "12" }) do
+      local host = FakeHost.new({
+        start_time = 0.0,
+        seed = 9020,
+        archive_values = {
+          hero = { kill = 12, respawn = 3 },
+        },
+      })
+      local loadInvalid = true
+      host:set_load_archive_handler(function(player)
+        if loadInvalid and type(player) == "table" and player.userId == "hero" then
+          return invalid
+        end
+      end)
+      local rt = Runtime.new(host.ports)
+      rt:on_player_join("hero", "Hero")
+      rt:on_player_join("victim", "Victim")
+      force_real_kill(host, rt, "hero", "victim")
+      host:tick_frames(rt, 45, Config.FIXED_DT)
+      assert.are.equal(0, #archive_writes_for(host, "hero"), "非法读数不得触发覆盖写: " .. tostring(invalid))
+
+      loadInvalid = false
+      host:set_load_archive_handler(nil)
+      host:advance(10.0)
+      host:tick_frames(rt, 2, Config.FIXED_DT)
+      local writes = archive_writes_for(host, "hero")
+      assert.are.equal(1, #writes, "补读成功后应写回: " .. tostring(invalid))
+      assert.are.equal(13, writes[1].kill)
+      assert.are.equal(3, writes[1].respawn)
+    end
+  end)
+
+  it("真实宿主读取非法自定义数据时禁止覆盖旧档，补读成功后写回合并值", function()
+    local HostTestEnv = require("tests.support.host_test_env")
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    for _, invalid in ipairs({ 0 / 0, math.huge, -math.huge, 1.5, -1, "12" }) do
+      local _, driver = HostTestEnv.create({
+        archiveIds = {
+          [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 7701,
+          [Config.GLOBAL_ARCHIVE_NAMES.RESPAWN] = 7702,
+        },
+        archiveTable = {
+          hero = { kill = invalid, respawn = 3 },
+        },
+      })
+      local storage = driver.start_host().host.storage
+      driver.add_player("hero", "Hero")
+      local store = LeaderboardStore.new(storage, { now = function() return 0 end })
+      local hero = { userId = "hero", name = "Hero" }
+      local victim = { userId = "victim", name = "Victim" }
+      store:on_player_join(hero, 0.0)
+      store:on_kill(hero, victim, 0.1)
+      store:step_flush({ hero = hero }, 0.1, storage)
+      store:step_flush({ hero = hero }, 2.0, storage)
+      assert.are.equal(0, #driver.archiveSetCalls, "非法旧档读数不得触发覆盖写: " .. tostring(invalid))
+      local rawKill = driver.archiveTable.hero.kill
+      if invalid ~= invalid then
+        assert.is_true(rawKill ~= rawKill, "旧档 NaN 读数应保持原样而非被覆盖")
+      else
+        assert.are.equal(invalid, rawKill, "旧档非法读数应保持原样而非被覆盖")
+      end
+
+      driver.archiveTable.hero.kill = 12
+      store:step_flush({ hero = hero }, 10.0, storage)
+      assert.are.equal(13, driver.archiveTable.hero.kill)
+      assert.are.equal(3, driver.archiveTable.hero.respawn)
+      assert.are.equal(2, #driver.archiveSetCalls)
+    end
+  end)
+
+  it("仿真宿主单项配置可正常累计写回，双项未配置安全空转", function()
+    local singleHost = FakeHost.new({
+      start_time = 0.0,
+      seed = 9021,
+      archive_ids = { [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 8801 },
+      archive_values = { hero = { kill = 5 } },
+    })
+    local singleRt = Runtime.new(singleHost.ports)
+    singleRt:on_player_join("hero", "Hero")
+    singleRt:on_player_join("victim", "Victim")
+    force_real_kill(singleHost, singleRt, "hero", "victim")
+    singleHost:tick_frames(singleRt, 1, Config.FIXED_DT)
+    local singleWrites = archive_writes_for(singleHost, "hero")
+    assert.are.equal(1, #singleWrites)
+    assert.are.equal(6, singleWrites[1].kill)
+    assert.is_nil(singleWrites[1].respawn)
+    assert.are.same({ kill = 6 }, read_archive(singleHost, "hero"))
+
+    local noneHost = FakeHost.new({
+      start_time = 0.0,
+      seed = 9022,
+      archive_ids = {},
+    })
+    local noneRt = Runtime.new(noneHost.ports)
+    noneRt:on_player_join("hero", "Hero")
+    noneRt:on_player_join("victim", "Victim")
+    force_real_kill(noneHost, noneRt, "hero", "victim")
+    noneHost:tick_frames(noneRt, 2, Config.FIXED_DT)
+    assert.are.equal(0, #noneHost:get_archive_writes())
+    local noneOk, noneEntries = noneHost.ports.storage.load_player_archives({ userId = "hero" })
+    assert.is_true(noneOk)
+    assert.is_false(noneEntries.kill.configured)
+    assert.is_false(noneEntries.respawn.configured)
+  end)
+
+  it("真实宿主单项配置按项读写，双项未配置安全空转", function()
+    local HostTestEnv = require("tests.support.host_test_env")
+    local LeaderboardStore = require("server.shop_rank.api").LeaderboardStore
+    local _, singleDriver = HostTestEnv.create({
+      archiveIds = { [Config.GLOBAL_ARCHIVE_NAMES.KILL] = 7701 },
+      archiveTable = { hero = { kill = 5 } },
+    })
+    local singleStorage = singleDriver.start_host().host.storage
+    singleDriver.add_player("hero", "Hero")
+    local singleStore = LeaderboardStore.new(singleStorage, { now = function() return 0 end })
+    local hero = { userId = "hero", name = "Hero" }
+    local victim = { userId = "victim", name = "Victim" }
+    singleStore:on_player_join(hero, 0.0)
+    singleStore:on_kill(hero, victim, 0.1)
+    singleStore:step_flush({ hero = hero }, 0.1, singleStorage)
+    singleStore:step_flush({ hero = hero }, 0.2, singleStorage)
+    assert.are.equal(6, singleDriver.archiveTable.hero.kill)
+    assert.is_nil(singleDriver.archiveTable.hero.respawn)
+    assert.are.equal(1, #singleDriver.archiveSetCalls)
+    assert.are.equal(7701, singleDriver.archiveSetCalls[1].key)
+    assert.are.equal(6, singleDriver.archiveSetCalls[1].value)
+
+    local _, noneDriver = HostTestEnv.create({ archiveIds = {} })
+    local noneStorage = noneDriver.start_host().host.storage
+    noneDriver.add_player("hero", "Hero")
+    local noneStore = LeaderboardStore.new(noneStorage, { now = function() return 0 end })
+    noneStore:on_player_join(hero, 0.0)
+    noneStore:on_kill(hero, victim, 0.1)
+    noneStore:step_flush({ hero = hero }, 0.2, noneStorage)
+    assert.are.equal(0, #noneDriver.archiveSetCalls)
+    local noneOk, noneEntries = noneStorage.load_player_archives(hero)
+    assert.is_true(noneOk)
+    assert.is_false(noneEntries.kill.configured)
+    assert.is_false(noneEntries.respawn.configured)
+  end)
+
+  it("已有待写玩家时下一帧真实击杀不触发当帧自定义数据写调用，脱离该帧后写回最新绝对值", function()
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 9023,
+      archive_values = {
+        hero = { kill = 10, respawn = 5 },
+        enemy = { kill = 0, respawn = 0 },
+        victim1 = { kill = 0, respawn = 0 },
+        victim2 = { kill = 0, respawn = 0 },
+      },
+    })
+    local rt = Runtime.new(host.ports)
+    rt:on_player_join("hero", "Hero")
+    rt:on_player_join("victim1", "Victim1")
+    rt:on_player_join("enemy", "Enemy")
+    rt:on_player_join("victim2", "Victim2")
+    CombatTestHelpers.gm_reset_stats(rt, "enemy")
+    CombatTestHelpers.gm_upgrade(rt, "enemy", "lv", 19)
+    CombatTestHelpers.gm_reset_stats(rt, "victim2")
+    CombatTestHelpers.damage_player_to(host, rt, "victim2", 10, {
+      x = 150.0,
+      y = Config.SPAWN_DEFAULT_Y,
+      z = 150.0,
+      allowClash = true,
+    })
+    CombatTestHelpers.gm_break_all_blades(rt, "victim2")
+
+    host:advance(5.0)
+    force_real_kill(host, rt, "hero", "victim1")
+    assert.are.equal(0, #host:get_archive_writes())
+    assert.are.equal(1, rt:get_player_snapshot("hero").dirtyKillDelta)
+
+    local enemySnap = rt:get_player_snapshot("enemy")
+    local slot = CombatTestHelpers.find_alive_blade_slot(enemySnap)
+    assert.is_not_nil(slot)
+    local nextTime = host.ports.clock.now() + Config.FIXED_DT * 0.5
+    local anchor = CombatTestHelpers.get_anchor(host, "enemy")
+    local ang = Geometry.slot_angle(Geometry.base_angle(anchor, nextTime), slot, enemySnap.bladeCount)
+    host:set_player_position("enemy", 100.0, 2.0, 100.0)
+    host:set_player_position(
+      "victim2",
+      100.0 + 2.0 * math.cos(ang),
+      2.0,
+      100.0 + 2.0 * math.sin(ang)
+    )
+    park_others(host, rt, { hero = true, victim1 = true, enemy = true, victim2 = true })
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    assert.are.equal(Config.PLAYER_STATE.DEAD, rt:get_player_snapshot("victim2").state)
+    assert.are.equal(0, #host:get_archive_writes(), "击杀结算帧不得写自定义数据")
+
+    host:tick_frames(rt, 1, Config.FIXED_DT)
+    local heroWrites = archive_writes_for(host, "hero")
+    assert.are.equal(1, #heroWrites)
+    assert.are.equal(11, heroWrites[1].kill)
+    assert.are.equal(5, heroWrites[1].respawn)
+    local enemyWrites = archive_writes_for(host, "enemy")
+    assert.are.equal(1, #enemyWrites)
+    assert.are.equal(1, enemyWrites[1].kill)
   end)
 end)
