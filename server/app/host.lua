@@ -1724,6 +1724,7 @@ local function create_host_internal(rawEnv)
         return Players:GetNameFromUserIdAsync(key)
       end)
       if not ran then
+        displayNameCache[key] = key
         return key
       end
       if ok then
