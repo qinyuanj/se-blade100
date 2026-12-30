@@ -250,7 +250,8 @@ end
 
 function SyncBroadcast.step_room_leaderboards(ctx, now)
   ctx.boardBroadcastTicks = ctx.boardBroadcastTicks + 1
-  if ctx.boardBroadcastTicks >= Config.LEADERBOARD_BROADCAST_TICKS then
+  local globalDirty = ctx.leaderboardStore:consume_global_boards_dirty()
+  if globalDirty or ctx.boardBroadcastTicks >= Config.LEADERBOARD_BROADCAST_TICKS then
     ctx.boardBroadcastTicks = 0
     SyncBroadcast.broadcast_room_leaderboards(ctx, now)
   end
