@@ -83,6 +83,7 @@ function TutorialState.default_state()
     step = TutorialState.STEP.MOVE,
     protectionRemain = TutorialState.MAX_PROTECTION_SECONDS,
     rewardClaimed = false,
+    guaranteeEnded = false,
   }
 end
 
@@ -133,6 +134,7 @@ function TutorialState.sanitize(raw)
     step = step,
     protectionRemain = remain,
     rewardClaimed = raw.rewardClaimed == true,
+    guaranteeEnded = raw.guaranteeEnded == true or raw.rewardClaimed == true,
   }
 end
 
@@ -147,6 +149,7 @@ function TutorialState.resolve_for_player(raw, permStats, loadOk)
       step = TutorialState.STEP.MOVE,
       protectionRemain = 0.0,
       rewardClaimed = false,
+      guaranteeEnded = true,
     }
   end
   local saved = TutorialState.sanitize(raw)
@@ -159,6 +162,7 @@ function TutorialState.resolve_for_player(raw, permStats, loadOk)
       step = TutorialState.STEP.MOVE,
       protectionRemain = 0.0,
       rewardClaimed = false,
+      guaranteeEnded = true,
     }
   end
   return TutorialState.default_state()
@@ -197,11 +201,14 @@ function TutorialState.snapshot(state)
   local active = copy.status == TutorialState.STATUS.ACTIVE
   local completed = copy.status == TutorialState.STATUS.COMPLETED
   local skipped = copy.status == TutorialState.STATUS.SKIPPED
+  local guaranteeEnded = copy.guaranteeEnded == true
   return {
     status = copy.status,
     step = copy.step,
     protectionRemain = copy.protectionRemain,
     rewardClaimed = copy.rewardClaimed,
+    guaranteeEnded = guaranteeEnded,
+    guaranteeActive = active and not copy.rewardClaimed and not guaranteeEnded,
     active = active,
     finished = completed or skipped,
     completed = completed,

@@ -163,7 +163,10 @@ local function tutorials_equal(a, b)
   if ta == nil or tb == nil then
     return ta == nil and tb == nil
   end
-  if ta.status ~= tb.status or ta.step ~= tb.step or ta.rewardClaimed ~= tb.rewardClaimed then
+  if ta.status ~= tb.status or ta.step ~= tb.step
+    or ta.rewardClaimed ~= tb.rewardClaimed
+    or ta.guaranteeEnded ~= tb.guaranteeEnded
+  then
     return false
   end
   return math.abs(ta.protectionRemain - tb.protectionRemain) <= 1e-9
@@ -697,6 +700,12 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
 
   if res.ok and not (effects and (effects.respawn or effects.keepRecovery)) then
     mark_tx_processed(self, txId)
+  end
+  if res.ok and effects and effects.sendRespawnState
+    and player.state == Config.PLAYER_STATE.DEAD
+    and player.respawnPaused then
+    self:cancel_respawn_pause(player, tNow)
+    effects.sendRespawnState = true
   end
   return res, effects
 end

@@ -10,6 +10,7 @@ local SyncBroadcast = require("server.app.sync_broadcast")
 local BladeSkill = require("server.app.blade_skill")
 local SessionLifecycle = require("server.app.session_lifecycle")
 local SettlementProbe = require("server.app.settlement_probe")
+local Tutorial = require("server.app.tutorial")
 
 local CombatSettlement = {}
 
@@ -185,6 +186,9 @@ function CombatSettlement.apply_upgrade_and_sync(ctx, player, upgradeType, now, 
   end
   SyncBroadcast.sync_player(ctx, player, now)
   SyncBroadcast.send_hud(ctx, player, now)
+  if not (opts and opts.skipTutorial) then
+    Tutorial.on_stats_changed(ctx, player, now)
+  end
   return outcome
 end
 
@@ -219,6 +223,8 @@ local function notify_world_drop_spawned(ctx, drop, evicted, fxEvents)
       expireAt = drop.expireAt,
       victimId = drop.victimId,
       iceId = drop.iceId,
+      tutorialOwnerId = drop.tutorialOwnerId,
+      tutorialReward = drop.tutorialOwnerId ~= nil,
     })
   end
 end
@@ -271,6 +277,7 @@ local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
       iceId, ice, ctx._clock.rand, now, resolve_ground_y_for_arena, ctx
     )
     notify_world_drop_spawned(ctx, drop, evicted, fxEvents)
+    Tutorial.on_ice_broken(ctx, ice, hit, drop, now)
 
     fxEvents[#fxEvents + 1] = Protocol.build_fx_event(Protocol.FX_EVENT_TYPE.ICE_BREAK, {
       iceId = iceId,
@@ -285,6 +292,8 @@ local function handle_ice_hit(ctx, iceId, ice, hit, dmg, broken, now, fxEvents)
       dropType = drop.rewardType,
       dropX = drop.x,
       dropZ = drop.z,
+      tutorialOwnerId = ice.tutorialOwnerId,
+      tutorialReward = ice.tutorialOwnerId ~= nil,
     })
     return
   end
@@ -592,6 +601,8 @@ local function on_world_drop_pickup(dropId, drop, pickerSnap, args)
   local fxEvents = args.fxEvents
   CombatSettlement.remove_world_drop(ctx, dropId)
   local picker = pickerSnap.player
+  local bladeCountBefore = picker.stats and picker.stats.bladeCount or 0
+  local aliveBladeBefore = Stats.count_alive_blades(picker)
   local outcome
   if drop.rewardKind == "held" then
     outcome = Stats.apply_held_item(picker, drop.rewardId, { repairOneBlade = true })
@@ -600,8 +611,24 @@ local function on_world_drop_pickup(dropId, drop, pickerSnap, args)
   else
     outcome = CombatSettlement.apply_upgrade_and_sync(ctx, picker, drop.rewardType, now, {
       flatOverflowHeal = Config.OVERFLOW_FLAT_HEAL,
+      skipTutorial = true,
     })
   end
+  local bladeCountAfter = picker.stats and picker.stats.bladeCount or 0
+  local aliveBladeAfter = Stats.count_alive_blades(picker)
+  local bladeChange = "none"
+  if bladeCountAfter > bladeCountBefore then
+    bladeChange = "new_blade"
+  elseif aliveBladeAfter > aliveBladeBefore then
+    bladeChange = "repair"
+  end
+  Tutorial.on_drop_pickup(ctx, picker, drop, {
+    bladeCountBefore = bladeCountBefore,
+    bladeCountAfter = bladeCountAfter,
+    aliveBladeBefore = aliveBladeBefore,
+    aliveBladeAfter = aliveBladeAfter,
+    bladeChange = bladeChange,
+  }, now)
 
   SyncBroadcast.refresh_snapshot_stats(pickerSnap, now)
   if pickerSnap.rOut > grid.maxROut then
@@ -618,6 +645,13 @@ local function on_world_drop_pickup(dropId, drop, pickerSnap, args)
     overflow = outcome and outcome.overflow == true or false,
     healAmount = outcome and outcome.healAmount or 0,
     replacedHeldItem = outcome and outcome.replaced or nil,
+    bladeChange = bladeChange,
+    bladeCountBefore = bladeCountBefore,
+    bladeCountAfter = bladeCountAfter,
+    aliveBladeBefore = aliveBladeBefore,
+    aliveBladeAfter = aliveBladeAfter,
+    tutorialOwnerId = drop.tutorialOwnerId,
+    tutorialReward = drop.tutorialOwnerId ~= nil,
     x = drop.x,
     y = drop.y,
     z = drop.z,

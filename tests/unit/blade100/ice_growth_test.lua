@@ -344,6 +344,7 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
 
     for i = 1, 10 do
       rt:on_player_join("p" .. i, "P" .. i)
+      rt:on_intent("p" .. i, { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
     end
 
     host:tick_frames(rt, 59, 1 / 30)
@@ -393,6 +394,7 @@ describe("blade100 runtime dynamic ice refill & spacing (R-042, R-043)", functio
     end
     for i = 11, 50 do
       rt:on_player_join("p" .. i, "P" .. i)
+      rt:on_intent("p" .. i, { kind = Config.INTENT_KIND.SKIP_TUTORIAL })
     end
     for _ = 1, 20 do
       host:tick_frames(rt, 60, 1 / 30)

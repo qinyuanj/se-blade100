@@ -382,6 +382,9 @@ function GmSandbox:_execute_gm_action(player, cmd, now, fxEvents)
     end
     ports.sync_player(player, now)
     ports.send_hud(player, now)
+    if ports.notify_tutorial_stats then
+      ports.notify_tutorial_stats(player, now)
+    end
   end
 
   if action == "upgrade_stat" then

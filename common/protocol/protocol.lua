@@ -442,6 +442,7 @@ function Protocol.build_tutorial_payload(state, now, extra)
   local snapshot = TutorialState.snapshot(state) or TutorialState.snapshot(TutorialState.default_state())
   local active = snapshot.active == true
   local finished = snapshot.finished == true
+  local target = type(opts.target) == "table" and opts.target or nil
   return {
     kind = "tutorial_progress",
     serverTime = now or 0.0,
@@ -455,6 +456,11 @@ function Protocol.build_tutorial_payload(state, now, extra)
     stepCount = snapshot.stepCount,
     protectionRemain = snapshot.protectionRemain,
     rewardClaimed = snapshot.rewardClaimed == true,
+    guaranteeEnded = snapshot.guaranteeEnded == true,
+    guaranteeActive = snapshot.guaranteeActive == true,
+    target = target,
+    targetKind = target and target.kind or nil,
+    targetId = target and target.id or nil,
     hint = TutorialState.hint_for(snapshot.step),
     canSkip = active,
     relearnAvailable = finished or snapshot.status == TutorialState.STATUS.SKIPPED,
@@ -462,6 +468,8 @@ function Protocol.build_tutorial_payload(state, now, extra)
     event = opts.event,
     completedStep = opts.completedStep,
     nextStep = opts.nextStep,
+    completedSteps = opts.completedSteps,
+    bladeChange = opts.bladeChange,
     feedback = opts.feedback,
     feedbackUntil = opts.feedbackUntil,
   }
@@ -575,6 +583,9 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   local remain = isDead and math.max(0.0, playerState.respawnRemain or 0.0) or 0.0
   local isPaused = isDead and playerState.respawnPaused == true
   local pauseRemain = isPaused and math.max(0.0, (playerState.respawnPauseEnd or 0.0) - tNow) or 0.0
+  local pauseBudget = isDead
+      and math.max(0.0, playerState.respawnPauseBudget or Config.RESPAWN_PAUSE_MAX_SECONDS)
+    or 0.0
   local displaySeconds = (remain > 1e-9) and math.ceil(remain - 1e-9) or 0
   local perm = Stats.copy_stats(playerState.permStats, Config.MAX_PERM_STEPS)
   local charms = Stats.clamp(playerState.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
@@ -600,6 +611,8 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     shopItems = Protocol.build_shop_items(perm, charms, isDead),
     isPaused = isPaused,
     pauseRemain = pauseRemain,
+    respawnPauseBudget = pauseBudget,
+    respawnPauseExhausted = isDead and playerState.respawnPauseExhausted == true or false,
     canAutoRespawn = isDead,
     lastMode = opts.lastMode,
   }

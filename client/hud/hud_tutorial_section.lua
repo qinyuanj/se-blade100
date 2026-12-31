@@ -15,14 +15,23 @@ local is_finite_number = EuiPrimitives.is_finite_number
 local set_visible = EuiPrimitives.set_visible
 local set_text = EuiPrimitives.set_text
 local set_rect = EuiPrimitives.set_rect
+local set_position = EuiPrimitives.set_position
+local set_rotation = EuiPrimitives.set_rotation
+local set_size = EuiPrimitives.set_size
 local relayout_label = EuiPrimitives.relayout_label
 local relayout_color_btn = EuiPrimitives.relayout_color_btn
+
+local min = math.min
+local sqrt = math.sqrt
+local atan = math.atan
+local deg = math.deg
 
 local TUTORIAL_BANNER_BG = { 20, 45, 82, 236 }
 local TUTORIAL_BORDER_BLUE = { 85, 206, 255, 255 }
 local TUTORIAL_TEXT = { 244, 252, 255, 255 }
 local TUTORIAL_FEEDBACK = { 255, 211, 78, 255 }
 local TUTORIAL_BTN_PRESS = { 20, 70, 125, 255 }
+local TUTORIAL_TARGET_HIGHLIGHT = { 255, 211, 78, 190 }
 
 local HudTutorialSection = {}
 HudTutorialSection.__index = HudTutorialSection
@@ -40,6 +49,14 @@ function HudTutorialSection.new()
   self._feedbackUntil = nil
   self._feedbackRemain = nil
   self._feedbackText = ""
+  self._target = nil
+  self._sw = nil
+  self._sh = nil
+  self._scale = 1.0
+  self._highlightSize = 78.0
+  self._arrowSize = 38.0
+  self._getLocalPosition = nil
+  self._projectWorldToUi = nil
   return self
 end
 
@@ -68,6 +85,15 @@ function HudTutorialSection:init(opts)
   self._feedbackUntil = nil
   self._feedbackRemain = nil
   self._feedbackText = ""
+  self._target = nil
+  self._sw = nil
+  self._sh = nil
+  self._scale = 1.0
+  self._highlightSize = 78.0
+  self._arrowSize = 38.0
+  self._getLocalPosition = opts.getLocalPosition
+  self._projectWorldToUi = opts.projectWorldToUi
+  self._api = api
 
   local bannerW, bannerH = tutorial.bannerSize.w, tutorial.bannerSize.h
   local panelTutorialBanner = UiStyle.CreateImage(world, {
@@ -146,6 +172,55 @@ function HudTutorialSection:init(opts)
     zOrder       = 19,
   }, api)
 
+  local highlightSize = tutorial.targetHighlightSize or max(1, 78 * scale)
+  local iconSize = tutorial.targetIconSize or max(1, 44 * scale)
+  local arrowSize = tutorial.targetArrowSize or max(1, 38 * scale)
+  local panelTutorialTargetHighlight = UiStyle.CreateImage(world, {
+    parent       = parent,
+    name         = "panel_tutorialTargetHighlight",
+    image        = STYLE.ASSET_SOLID,
+    color        = TUTORIAL_TARGET_HIGHLIGHT,
+    stretchArea  = STYLE.SA_PANEL,
+    x            = layout.sw * 0.5,
+    y            = layout.sh * 0.5,
+    w            = highlightSize,
+    h            = highlightSize,
+    opacity      = 0.65,
+    visible      = false,
+    touchEnabled = false,
+    zOrder       = 17,
+  }, api)
+  local labelTutorialTargetIcon = UiStyle.CreateLabel(world, {
+    parent       = parent,
+    name         = "label_tutorialTargetIcon",
+    text         = "刀",
+    x            = layout.sw * 0.5,
+    y            = layout.sh * 0.5,
+    w            = iconSize,
+    h            = iconSize,
+    fontSize     = scale_font(STYLE.FONT_BADGE, scale),
+    textColor    = TUTORIAL_TEXT,
+    hAlign       = hAlignCenter,
+    visible      = false,
+    touchEnabled = false,
+    zOrder       = 18,
+  }, api)
+  local imgTutorialArrow = UiStyle.CreateImage(world, {
+    parent       = parent,
+    name         = "img_tutorialArrow",
+    image        = STYLE.ASSET_ARROW,
+    color        = TUTORIAL_FEEDBACK,
+    x            = layout.sw * 0.5,
+    y            = layout.sh * 0.5,
+    w            = arrowSize,
+    h            = arrowSize,
+    rotation     = 0,
+    opacity      = 0.95,
+    visible      = false,
+    touchEnabled = false,
+    zOrder       = 19,
+  }, api)
+
   local skipW, skipH = tutorial.skipSize.w, tutorial.skipSize.h
   local skipHandle = UiStyle.CreateColorBtn(world, {
     parent       = parent,
@@ -211,11 +286,20 @@ function HudTutorialSection:init(opts)
   self.nodes.label_skipTutorial = skipHandle.label
   self.nodes.btn_relearnTutorial = relearnHandle.root
   self.nodes.label_relearnTutorial = relearnHandle.label
+  self.nodes.panel_tutorialTargetHighlight = panelTutorialTargetHighlight
+  self.nodes.img_tutorialTargetHighlight = panelTutorialTargetHighlight
+  self.nodes.label_tutorialTargetIcon = labelTutorialTargetIcon
+  self.nodes.label_tutorialBladeIcon = labelTutorialTargetIcon
+  self.nodes.img_tutorialArrow = imgTutorialArrow
+  self.nodes.img_tutorialTargetArrow = imgTutorialArrow
   self.cache.tutorialBannerVisible = false
   self.cache.tutorialProtectionVisible = false
   self.cache.tutorialFeedbackVisible = false
   self.cache.tutorialSkipVisible = false
   self.cache.tutorialRelearnVisible = false
+  self.cache.tutorialTargetVisible = false
+  self.cache.tutorialTargetIconVisible = false
+  self.cache.tutorialArrowVisible = false
 
   return self.nodes
 end
@@ -245,6 +329,124 @@ function HudTutorialSection:apply_layout(layout, api)
 
   local relearnW, relearnH = tutorial.relearnSize.w, tutorial.relearnSize.h
   relayout_color_btn(layoutCache, "btn_relearnTutorial", self._handles.relearn, tutorial.relearnCenter.x, tutorial.relearnCenter.y, relearnW, relearnH, fsMicro, api)
+
+  local highlightSize = tutorial.targetHighlightSize or max(1, 78 * scale)
+  local iconSize = tutorial.targetIconSize or max(1, 44 * scale)
+  local arrowSize = tutorial.targetArrowSize or max(1, 38 * scale)
+  self._sw = layout.sw
+  self._sh = layout.sh
+  self._scale = scale
+  self._highlightSize = highlightSize
+  self._arrowSize = arrowSize
+  self._api = api
+  set_size(layoutCache, "panel_tutorialTargetHighlight", nodes.panel_tutorialTargetHighlight, highlightSize, highlightSize, api)
+  set_size(layoutCache, "label_tutorialTargetIcon", nodes.label_tutorialTargetIcon, iconSize, iconSize, api)
+  set_size(layoutCache, "img_tutorialArrow", nodes.img_tutorialArrow, arrowSize, arrowSize, api)
+  self:_update_target_visuals(api)
+end
+
+local function safe_project(self, x, y, z)
+  if type(self._projectWorldToUi) ~= "function" then
+    return nil, nil, nil
+  end
+  local ok, ux, uy, _, visible = pcall(self._projectWorldToUi, x, y, z)
+  if not ok or not is_finite_number(ux) or not is_finite_number(uy) then
+    return nil, nil, nil
+  end
+  return ux, uy, visible ~= false
+end
+
+local function local_position(self)
+  if type(self._getLocalPosition) ~= "function" then
+    return nil, nil, nil
+  end
+  local ok, x, y, z = pcall(self._getLocalPosition)
+  if not ok or not is_finite_number(x) or not is_finite_number(z) then
+    return nil, nil, nil
+  end
+  return x, is_finite_number(y) and y or 0.0, z
+end
+
+function HudTutorialSection:_update_target_visuals(api)
+  local nodes = self.nodes
+  local target = self._target
+  local sw = self._sw
+  local sh = self._sh
+  if type(target) ~= "table" or not is_finite_number(sw) or not is_finite_number(sh) then
+    return
+  end
+  local resolvedApi = api or self._api
+  local cache = self._layoutCache
+
+  local tx = to_finite(target.x, nil)
+  local ty = to_finite(target.y, 0.0)
+  local tz = to_finite(target.z, nil)
+  local lx, ly, lz = local_position(self)
+  local dx, dz
+  if lx ~= nil and lz ~= nil and tx ~= nil and tz ~= nil then
+    dx, dz = tx - lx, tz - lz
+  else
+    dx = to_finite(target.dx, 0.0)
+    dz = to_finite(target.dz, 0.0)
+  end
+  local dist = sqrt(dx * dx + dz * dz)
+
+  local ptx, pty, targetOnScreen
+  if tx ~= nil and tz ~= nil then
+    local lift = (target.kind == "drop") and 0.8 or 1.2
+    ptx, pty, targetOnScreen = safe_project(self, tx, ty + lift, tz)
+  end
+  local plx, ply
+  if lx ~= nil and lz ~= nil then
+    plx, ply = safe_project(self, lx, ly, lz)
+  end
+
+  local svx, svy
+  if ptx ~= nil and pty ~= nil and plx ~= nil and ply ~= nil then
+    svx, svy = ptx - plx, pty - ply
+  end
+  if svx == nil or svy == nil or (math.abs(svx) < 1e-3 and math.abs(svy) < 1e-3) then
+    if dist > 1e-6 then
+      svx, svy = dx / dist, -dz / dist
+    else
+      svx, svy = 0.0, 1.0
+    end
+  end
+  local slen = sqrt(svx * svx + svy * svy)
+  if slen > 1e-9 then
+    svx, svy = svx / slen, svy / slen
+  end
+
+  local centerX, centerY = sw * 0.5, sh * 0.5
+  local margin = max(24.0 * self._scale, 18.0)
+  local ringRadius = max(54.0 * self._scale, min(sw, sh) * 0.15)
+  local arrowX = centerX + svx * ringRadius
+  local arrowY = centerY + svy * ringRadius
+  arrowX = min(sw - margin, max(margin, arrowX))
+  arrowY = min(sh - margin, max(margin, arrowY))
+  local rotation = deg(atan(-svy, svx))
+  if not is_finite_number(rotation) then
+    rotation = 0.0
+  end
+  set_position(cache, "tutorialArrowPos", nodes.img_tutorialArrow, arrowX, arrowY, resolvedApi, 0.5)
+  set_rotation(cache, "tutorialArrowRot", nodes.img_tutorialArrow, rotation)
+
+  local showOnScreen = (ptx ~= nil and pty ~= nil and targetOnScreen == true)
+  local fallback = (ptx == nil and type(self._projectWorldToUi) ~= "function")
+  local showMarker = showOnScreen or fallback
+  local markerX, markerY = centerX, centerY
+  if showOnScreen then
+    markerX, markerY = ptx, pty
+  elseif fallback then
+    markerX = centerX + svx * ringRadius
+    markerY = centerY + svy * ringRadius
+  end
+  set_visible(self.cache, "tutorialTargetVisible", nodes.panel_tutorialTargetHighlight, showMarker)
+  set_visible(self.cache, "tutorialTargetIconVisible", nodes.label_tutorialTargetIcon, showMarker)
+  if showMarker then
+    set_position(cache, "tutorialTargetPos", nodes.panel_tutorialTargetHighlight, markerX, markerY, resolvedApi, 0.5)
+    set_position(cache, "label_tutorialTargetIconPos", nodes.label_tutorialTargetIcon, markerX, markerY, resolvedApi, 0.5)
+  end
 end
 
 local function render_protection(self, remain)
@@ -264,11 +466,15 @@ function HudTutorialSection:update(state, now)
     self._feedbackUntil = nil
     self._feedbackRemain = nil
     self._feedbackText = ""
+    self._target = nil
     set_visible(self.cache, "tutorialBannerVisible", nodes.panel_tutorialBanner, false)
     set_visible(self.cache, "tutorialProtectionVisible", nodes.panel_tutorialProtection, false)
     set_visible(self.cache, "tutorialFeedbackVisible", nodes.label_tutorialFeedback, false)
     set_visible(self.cache, "tutorialSkipVisible", nodes.btn_skipTutorial, false)
     set_visible(self.cache, "tutorialRelearnVisible", nodes.btn_relearnTutorial, false)
+    set_visible(self.cache, "tutorialTargetVisible", nodes.panel_tutorialTargetHighlight, false)
+    set_visible(self.cache, "tutorialTargetIconVisible", nodes.label_tutorialTargetIcon, false)
+    set_visible(self.cache, "tutorialArrowVisible", nodes.img_tutorialArrow, false)
     return
   end
 
@@ -302,6 +508,18 @@ function HudTutorialSection:update(state, now)
   set_visible(self.cache, "tutorialSkipVisible", nodes.btn_skipTutorial, active and state.canSkip == true)
   set_visible(self.cache, "tutorialRelearnVisible", nodes.btn_relearnTutorial, (not active) and state.relearnAvailable == true)
 
+  local target = (active and type(state.target) == "table") and state.target or nil
+  self._target = target
+  set_visible(self.cache, "tutorialArrowVisible", nodes.img_tutorialArrow, target ~= nil)
+  if target == nil then
+    set_visible(self.cache, "tutorialTargetVisible", nodes.panel_tutorialTargetHighlight, false)
+    set_visible(self.cache, "tutorialTargetIconVisible", nodes.label_tutorialTargetIcon, false)
+  else
+    set_visible(self.cache, "tutorialTargetVisible", nodes.panel_tutorialTargetHighlight, true)
+    set_visible(self.cache, "tutorialTargetIconVisible", nodes.label_tutorialTargetIcon, true)
+    self:_update_target_visuals(self._api)
+  end
+
   local feedbackVisible = feedbackText ~= ""
     and (feedbackUntil == nil or sampledAt == nil or sampledAt < feedbackUntil)
   if feedbackText ~= "" then
@@ -323,6 +541,9 @@ function HudTutorialSection:step(now, dt)
     elseif is_finite_number(dt) and dt > 0.0 then
       self._protectionRemain = max(0.0, self._protectionRemain - dt)
       render_protection(self, self._protectionRemain)
+    end
+    if self._target ~= nil then
+      self:_update_target_visuals(self._api)
     end
   end
 
@@ -353,6 +574,12 @@ function HudTutorialSection:destroy()
   self._feedbackUntil = nil
   self._feedbackRemain = nil
   self._feedbackText = ""
+  self._target = nil
+  self._sw = nil
+  self._sh = nil
+  self._getLocalPosition = nil
+  self._projectWorldToUi = nil
+  self._api = nil
 end
 
 return HudTutorialSection

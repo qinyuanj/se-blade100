@@ -162,6 +162,8 @@ function UiHudView:Init(ctx)
     parent   = panelCombatHud,
     api      = api,
     layout   = layout,
+    getLocalPosition = ctx.getLocalPosition,
+    projectWorldToUi = ctx.projectWorldToUi,
     onSkip   = function()
       if self.ctx and self.ctx.onSkipTutorial then
         self.ctx.onSkipTutorial()
