@@ -1434,6 +1434,7 @@ describe("repo mechanical contracts", function()
         "destroy",
         "is_combat_hud_suppressed",
         "new",
+        "on_detail_goods_changed",
         "on_fx_message",
         "on_state_message",
         "request_buy_shop_item",
