@@ -160,6 +160,9 @@ local function init_cache(nodes)
   if nodes and nodes.bar_hpGhost and is_finite_number(nodes.bar_hpGhost.Percent) then
     cache.hpGhostPercent = nodes.bar_hpGhost.Percent
   end
+  if nodes and nodes.bar_selfHealthGhost and is_finite_number(nodes.bar_selfHealthGhost.Percent) then
+    cache.selfHealthGhostPercent = nodes.bar_selfHealthGhost.Percent
+  end
   if nodes and nodes.bar_hpFlash and nodes.bar_hpFlash.Visible == false then
     cache.hpFlashVisible = false
   end
@@ -286,18 +289,22 @@ function CombatJuice2D:sync_hp(healthVal, maxHealthVal, now)
     self._hpGhostPct = hpPct
     self._hpGhostHoldUntil = tNow
     set_ghost_percent(cache, "hpGhostPercent", nodes.bar_hpGhost, hpPct, true)
+    set_ghost_percent(cache, "selfHealthGhostPercent", nodes.bar_selfHealthGhost, hpPct, true)
   elseif hpPct < self._hpTargetPct then
     if self._hpGhostPct < self._hpTargetPct then
       self._hpGhostPct = self._hpTargetPct
       set_ghost_percent(cache, "hpGhostPercent", nodes.bar_hpGhost, self._hpGhostPct, true)
+      set_ghost_percent(cache, "selfHealthGhostPercent", nodes.bar_selfHealthGhost, self._hpGhostPct, true)
     end
     self._hpGhostHoldUntil = tNow + GHOST_BAR_HOLD_SECONDS
     self._hpTargetPct = hpPct
   else
+    local prevTarget = self._hpTargetPct
     self._hpTargetPct = hpPct
-    if hpPct >= self._hpGhostPct then
+    if hpPct > prevTarget or hpPct >= self._hpGhostPct then
       self._hpGhostPct = hpPct
       set_ghost_percent(cache, "hpGhostPercent", nodes.bar_hpGhost, hpPct, true)
+      set_ghost_percent(cache, "selfHealthGhostPercent", nodes.bar_selfHealthGhost, hpPct, true)
     end
   end
 
@@ -605,6 +612,7 @@ function CombatJuice2D:step(now, dt)
       self._hpGhostPct = self._hpTargetPct
     end
     set_ghost_percent(cache, "hpGhostPercent", nodes.bar_hpGhost, self._hpGhostPct, reached)
+    set_ghost_percent(cache, "selfHealthGhostPercent", nodes.bar_selfHealthGhost, self._hpGhostPct, reached)
   end
 
   if (self._hpFlashRemain or 0) > 0 and effDt > 0 then

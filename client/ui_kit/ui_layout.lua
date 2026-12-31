@@ -126,9 +126,67 @@ function UiLayout.Compute(sw, sh)
   local ringBandTop = zones.centerClear.y1 - 4 * scale
   if ringBandTop - ringBottomMargin < 16 then
     ringBottomMargin = math.max(1, math.min(ringBottomMargin, zones.centerClear.y1 * 0.12))
-    ringBandTop = math.max(ringBottomMargin + 8, zones.centerClear.y1 - 1)
   end
-  local ringBandH = math.max(8, ringBandTop - ringBottomMargin)
+  local baseCenterClearY1 = zones.centerClear.y1
+  local baseRingBottomMargin = ringBottomMargin
+  local ringBandH
+
+  -- 本人横向血条与刀数/击杀底栏占用底部安全带，环形 HUD 整体上移并保持既有外径与刻度几何。
+  local barBottomMargin = safeBottom + clamp(10 * scale, 6, 16)
+  local barHeight = clamp(48 * scale, 26, 58)
+  local countsHeight = clamp(28 * scale, 16, 34)
+  local countsBarGap = clamp(4 * scale, 2, 6)
+  local ringBarGap = clamp(8 * scale, 4, 12)
+  local barBorder = clamp(4 * scale, 2, 5)
+  local baseExtraH = barBottomMargin + countsHeight + countsBarGap + barHeight + ringBarGap - baseRingBottomMargin
+  local maxExtraH = math.max(0, zones.centerClear.y2 - math.max(1, sh * 0.01) - baseCenterClearY1)
+  local extraH = baseExtraH
+  if extraH > maxExtraH and baseExtraH > 0 then
+    local fit = maxExtraH / baseExtraH
+    barBottomMargin = barBottomMargin * fit
+    countsHeight = countsHeight * fit
+    countsBarGap = countsBarGap * fit
+    barHeight = barHeight * fit
+    ringBarGap = ringBarGap * fit
+    barBorder = math.max(1, barBorder * fit)
+    extraH = barBottomMargin + countsHeight + countsBarGap + barHeight + ringBarGap - baseRingBottomMargin
+  end
+  if extraH < 0 then
+    extraH = 0
+  end
+  zones.centerClear.y1 = baseCenterClearY1 + extraH
+  ringBottomMargin = baseRingBottomMargin + extraH
+  ringBandTop = zones.centerClear.y1 - 4 * scale
+  ringBandH = math.max(8, ringBandTop - ringBottomMargin)
+
+  local barCorridorLeft = ringLeftLimit + ringSideMargin
+  local barCorridorRight = ringRightLimit - ringSideMargin
+  local barCorridorW = barCorridorRight - barCorridorLeft
+  local ratioW = safeInnerW * 0.31
+  local minBarW = math.min(280 * scale, safeInnerW * 0.28)
+  local maxBarW = math.max(minBarW, math.min(720 * scale, safeInnerW * 0.35))
+  local barW = clamp(ratioW, minBarW, maxBarW)
+  local barCx = sw * 0.5
+  if barCorridorW >= 8 then
+    barW = math.max(1, math.min(barW, barCorridorW))
+    local minCx = barCorridorLeft + barW * 0.5
+    local maxCx = barCorridorRight - barW * 0.5
+    if minCx <= maxCx then
+      barCx = clamp(sw * 0.5, minCx, maxCx)
+    else
+      barCx = (barCorridorLeft + barCorridorRight) * 0.5
+    end
+  else
+    barW = math.max(1, math.min(barW, safeInnerW))
+  end
+  local countsW = math.max(1, math.min(barW, math.max(160 * scale, barW * 0.62)))
+  local countsCy = barBottomMargin + countsHeight * 0.5
+  local barCy = barBottomMargin + countsHeight + countsBarGap + barHeight * 0.5
+  local feedbackW = math.max(1, math.min(barW * 0.92, safeInnerW))
+  local feedbackH = math.max(16, math.min(40 * scale, barHeight * 0.9))
+  local barInnerW = math.max(1, barW - 2 * barBorder)
+  local barInnerH = math.max(1, barHeight - 2 * barBorder)
+
   local ringCorridorW = math.max(8, math.min(sw - 2, ringRightLimit - ringLeftLimit - 2 * ringSideMargin))
   local capsuleSideGap = 8 * scale
   local capsuleMinSideW = 76 * scale
@@ -285,6 +343,26 @@ function UiLayout.Compute(sw, sh)
     bladeTickLength     = bladeTickLength,
     bladeTickMinW       = bladeTickMinW,
     bladeTickMaxW       = bladeTickMaxW,
+    selfHealthBar = {
+      center       = { x = barCx, y = barCy },
+      size         = { w = barW, h = barHeight },
+      innerSize    = { w = barInnerW, h = barInnerH },
+      border       = barBorder,
+      widthRatio   = barW / safeInnerW,
+      countsCenter = { x = barCx, y = countsCy },
+      countsSize   = { w = countsW, h = countsHeight },
+      feedbackAnchor = { x = barCx, y = barCy },
+      feedbackSize   = { w = feedbackW, h = feedbackH },
+      feedbackRise   = 14 * scale,
+    },
+    selfHealthBarCenter       = { x = barCx, y = barCy },
+    selfHealthBarSize         = { w = barW, h = barHeight },
+    selfHealthBarInnerSize    = { w = barInnerW, h = barInnerH },
+    selfHealthBarBorder       = barBorder,
+    selfHealthBarCountsCenter = { x = barCx, y = countsCy },
+    selfHealthBarCountsSize   = { w = countsW, h = countsHeight },
+    selfHealthBarFeedbackAnchor = { x = barCx, y = barCy },
+    selfHealthBarFeedbackSize   = { w = feedbackW, h = feedbackH },
     capsules            = {
       pillW   = capsuleW,
       pillH   = capsuleH,
@@ -294,9 +372,9 @@ function UiLayout.Compute(sw, sh)
       centerY = ringCy,
     },
     statusCapsuleArea = {
-      x1 = capsuleLeftX - capsuleW * 0.5,
-      y1 = ringBottomMargin,
-      x2 = capsuleRightX + capsuleW * 0.5,
+      x1 = math.min(capsuleLeftX - capsuleW * 0.5, barCx - barW * 0.5, barCx - countsW * 0.5),
+      y1 = math.min(ringBottomMargin, barBottomMargin),
+      x2 = math.max(capsuleRightX + capsuleW * 0.5, barCx + barW * 0.5, barCx + countsW * 0.5),
       y2 = ringBandTop,
     },
     hpDeltaAnchor       = { x = hpDeltaX, y = hpDeltaY },
