@@ -35,6 +35,7 @@ local HUD_TIMER_SPECS = {
   { remain = "speedBoostRemain", flag = "isSpeedBoosted", attr = Config.ATTRS.SPEED_BOOST_END },
   { remain = "reforgeRemain", flag = nil, attr = Config.ATTRS.REFORGE_END },
 }
+local PURCHASE_PROMPT_DEBOUNCE_SECONDS = 0.5
 
 local HudController = {}
 HudController.__index = HudController
@@ -341,6 +342,7 @@ local function step_timers_internal(d, dt, skipAuthDefense)
   if not is_finite_number(dt) or dt <= 0.0 then
     return false, false
   end
+  d.promptClock = (d.promptClock or 0) + dt
 
   local hudTimerChanged = false
   local s = d.hudStats
@@ -533,6 +535,8 @@ function HudController.new(port)
     hasLiveEndAttrs = false,
     lastStepTime = nil,
     lastNow = nil,
+    promptClock = 0,
+    lastPromptByGoods = {},
     lastDisplayTimerT = {},
     lastGateOverlayKey = nil,
     eventGate = host.eventGate,
@@ -649,6 +653,9 @@ function HudController:on_state_message(payload, charAttrs, now)
     d.lastNow = now
   elseif is_finite_number(payload.serverTime) then
     d.lastNow = payload.serverTime
+  end
+  if is_finite_number(payload.serverTime) and payload.serverTime > (d.promptClock or 0) then
+    d.promptClock = payload.serverTime
   end
   local hasMask = (type(charAttrs) == "table")
   local nextMask = nil
@@ -790,6 +797,12 @@ function HudController:request_buy_shop_item(goodsId)
     return false, reason
   end
 
+  local promptClock = d.promptClock or 0
+  local lastPromptAt = d.lastPromptByGoods[goodsId]
+  if lastPromptAt ~= nil and (promptClock - lastPromptAt) < PURCHASE_PROMPT_DEBOUNCE_SECONDS then
+    return false, "purchase_debounce"
+  end
+
   if item.category == "respawn" then
     emit_send_intent(host, {
       kind = Config.INTENT_KIND.PAUSE_RESPAWN_TIMER,
@@ -800,6 +813,7 @@ function HudController:request_buy_shop_item(goodsId)
       kind = Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE,
     })
   end
+  d.lastPromptByGoods[goodsId] = promptClock
   emit_prompt_goods(host, goodsId)
   return true, nil
 end
@@ -816,6 +830,7 @@ end
 
 function HudController:cancel_paid_respawn()
   local d = get_internal(self)
+  d.lastPromptByGoods = {}
   return emit_send_intent(d.host, {
     kind = Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE,
   })

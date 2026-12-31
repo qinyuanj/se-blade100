@@ -207,27 +207,39 @@ local function assert_respawn_sections_clean(fx, _sw, _sh, tag)
   assert.are.equal(0, overlap_area(coinRect, keepRect), tag .. " coin vs keep")
   assert.is_true(coinRect.x2 <= keepRect.x1 + 1e-2, tag .. " coin left of keep")
 
-  local coinIcon = compute_screen_rect(fx.byName.img_coinGalleryIcon, fx.rootNode)
+  local coinPriceIconNode = fx.byName["img_priceIcon_" .. GOODS_ID.COIN_RESPAWN]
+  local coinPriceLabelNode = fx.byName["label_priceAmount_" .. GOODS_ID.COIN_RESPAWN]
+  local coinIcon = compute_screen_rect(coinPriceIconNode, fx.rootNode)
+  local coinPriceLabel = compute_screen_rect(coinPriceLabelNode, fx.rootNode)
   local coinTitle = compute_screen_rect(fx.byName.label_coinCardTitle, fx.rootNode)
   local coinSub = compute_screen_rect(fx.byName.label_autoRespawnStatus, fx.rootNode)
-  assert_inside(coinIcon, coinRect, tag .. " coinIcon")
   assert_inside(coinTitle, coinRect, tag .. " coinTitle")
   assert_inside(coinSub, coinRect, tag .. " coinSub")
-  if fx.byName.img_coinGalleryIcon.Visible ~= false then
+  if coinPriceIconNode.Visible ~= false then
+    assert_inside(coinIcon, coinRect, tag .. " coinIcon")
+    assert_inside(coinPriceLabel, coinRect, tag .. " coinPriceLabel")
     assert.are.equal(0, overlap_area(coinIcon, coinTitle), tag .. " coin icon vs title")
+    assert.are.equal(0, overlap_area(coinPriceLabel, coinTitle), tag .. " coin price vs title")
+    assert.are.equal(0, overlap_area(coinIcon, coinPriceLabel), tag .. " coin icon vs price")
   else
     assert.is_near(coinRect.cx, coinTitle.cx, 1e-2, tag .. " coin title centered when unquoted")
   end
   assert.are.equal(0, overlap_area(coinTitle, coinSub), tag .. " coin title vs sub")
 
-  local keepIcon = compute_screen_rect(fx.byName.img_keepBeanIcon, fx.rootNode)
+  local keepPriceIconNode = fx.byName["img_priceIcon_" .. GOODS_ID.KEEP_RESPAWN]
+  local keepPriceLabelNode = fx.byName["label_priceAmount_" .. GOODS_ID.KEEP_RESPAWN]
+  local keepIcon = compute_screen_rect(keepPriceIconNode, fx.rootNode)
+  local keepPriceLabel = compute_screen_rect(keepPriceLabelNode, fx.rootNode)
   local keepTitle = compute_screen_rect(fx.byName.label_keepCardTitle, fx.rootNode)
   local keepSub = compute_screen_rect(fx.byName.label_keepCardDesc, fx.rootNode)
-  assert_inside(keepIcon, keepRect, tag .. " keepIcon")
   assert_inside(keepTitle, keepRect, tag .. " keepTitle")
   assert_inside(keepSub, keepRect, tag .. " keepSub")
-  if fx.byName.img_keepBeanIcon.Visible ~= false then
+  if keepPriceIconNode.Visible ~= false then
+    assert_inside(keepIcon, keepRect, tag .. " keepIcon")
+    assert_inside(keepPriceLabel, keepRect, tag .. " keepPriceLabel")
     assert.are.equal(0, overlap_area(keepIcon, keepTitle), tag .. " keep icon vs title")
+    assert.are.equal(0, overlap_area(keepPriceLabel, keepTitle), tag .. " keep price vs title")
+    assert.are.equal(0, overlap_area(keepIcon, keepPriceLabel), tag .. " keep icon vs price")
   else
     assert.is_near(keepRect.cx, keepTitle.cx, 1e-2, tag .. " keep title centered when unquoted")
   end
@@ -571,7 +583,13 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
     local cards = view.nodes.shopCards
     assert.are.equal("已购满", cards[GOODS_ID.PERM_LV].buyLabel.Text)
     assert.are.equal("不可购买", cards[GOODS_ID.PERM_SPD].buyLabel.Text)
-    assert.are.equal("60 金豆购买", cards[GOODS_ID.PERM_CNT].buyLabel.Text)
+    assert.are.equal("购买", cards[GOODS_ID.PERM_CNT].buyLabel.Text)
+    assert.is_true(cards[GOODS_ID.PERM_CNT].priceIcon.Visible)
+    assert.are.equal(UiStyle.STYLE.ASSET_GOLD_BEAN, cards[GOODS_ID.PERM_CNT].priceIcon.Image)
+    assert.is_true(cards[GOODS_ID.PERM_CNT].priceLabel.Visible)
+    assert.are.equal("60", cards[GOODS_ID.PERM_CNT].priceLabel.Text)
+    assert.is_false(cards[GOODS_ID.PERM_LV].priceIcon.Visible)
+    assert.is_false(cards[GOODS_ID.PERM_SPD].priceIcon.Visible)
     assert.are.equal("初始：Lv.1 3/22", cards[GOODS_ID.PERM_CNT].totalLabel.Text)
     assert.are.equal("阵亡前：Lv.3 5/22", cards[GOODS_ID.PERM_CNT].preDeathLabel.Text)
     assert.are.equal("初始：Lv.1 110%/300%", cards[GOODS_ID.PERM_MOVE].totalLabel.Text)
@@ -689,10 +707,24 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
         return nil
       end,
     })
-    assert.are.equal("60 金豆购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("25 乐园币购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    local function assert_card_quote(byName, goodsId, expectedIcon, expectedAmount)
+      assert.are.equal("购买", byName["label_shopBtn_" .. goodsId].Text)
+      assert.is_true(byName["img_priceIcon_" .. goodsId].Visible)
+      assert.are.equal(expectedIcon, byName["img_priceIcon_" .. goodsId].Image)
+      assert.is_true(byName["label_priceAmount_" .. goodsId].Visible)
+      assert.are.equal(expectedAmount, byName["label_priceAmount_" .. goodsId].Text)
+    end
+    local function assert_card_unquoted(byName, goodsId)
+      assert.are.equal("购买", byName["label_shopBtn_" .. goodsId].Text)
+      assert.is_false(byName["img_priceIcon_" .. goodsId].Visible)
+      assert.is_false(byName["label_priceAmount_" .. goodsId].Visible)
+    end
+    assert_card_quote(fxPreferred.byName, GOODS_ID.PERM_LV, UiStyle.STYLE.ASSET_GOLD_BEAN, "60")
+    assert_card_quote(fxPreferred.byName, GOODS_ID.PERM_CNT, UiStyle.STYLE.ASSET_GALLERY_COIN, "25")
     assert.are.equal("购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_SPD].Text)
     assert.are.equal("购买", fxPreferred.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
+    assert_card_unquoted(fxPreferred.byName, GOODS_ID.PERM_SPD)
+    assert_card_unquoted(fxPreferred.byName, GOODS_ID.PERM_LEN)
     ClientInit.Destroy()
 
     local fxMulti = open_shop_with_commodity_service({
@@ -705,8 +737,8 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
         return nil
       end,
     })
-    assert.are.equal("100 乐园币购买", fxMulti.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("60 金豆购买", fxMulti.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert_card_quote(fxMulti.byName, GOODS_ID.PERM_LV, UiStyle.STYLE.ASSET_GALLERY_COIN, "100")
+    assert_card_quote(fxMulti.byName, GOODS_ID.PERM_CNT, UiStyle.STYLE.ASSET_GOLD_BEAN, "60")
     ClientInit.Destroy()
 
     local fxMap = open_shop_with_commodity_service({
@@ -717,8 +749,8 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
         }
       end,
     })
-    assert.are.equal("120 金豆购买", fxMap.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("40 乐园币购买", fxMap.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
+    assert_card_quote(fxMap.byName, GOODS_ID.PERM_LV, UiStyle.STYLE.ASSET_GOLD_BEAN, "120")
+    assert_card_quote(fxMap.byName, GOODS_ID.PERM_CNT, UiStyle.STYLE.ASSET_GALLERY_COIN, "40")
     ClientInit.Destroy()
 
     local fxArr = open_shop_with_commodity_service({
@@ -731,11 +763,11 @@ describe("blade100 respawn shop multi-aspect adaptation & runtime relayout (#56)
         }
       end,
     })
-    assert.are.equal("55 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_LV].Text)
-    assert.are.equal("65 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_CNT].Text)
-    assert.are.equal("75 乐园币购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_SPD].Text)
-    assert.are.equal("85 金豆购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_LEN].Text)
-    assert.are.equal("购买", fxArr.byName["label_shopBtn_" .. GOODS_ID.PERM_MOVE].Text)
+    assert_card_quote(fxArr.byName, GOODS_ID.PERM_LV, UiStyle.STYLE.ASSET_GOLD_BEAN, "55")
+    assert_card_quote(fxArr.byName, GOODS_ID.PERM_CNT, UiStyle.STYLE.ASSET_GOLD_BEAN, "65")
+    assert_card_quote(fxArr.byName, GOODS_ID.PERM_SPD, UiStyle.STYLE.ASSET_GALLERY_COIN, "75")
+    assert_card_quote(fxArr.byName, GOODS_ID.PERM_LEN, UiStyle.STYLE.ASSET_GOLD_BEAN, "85")
+    assert_card_unquoted(fxArr.byName, GOODS_ID.PERM_MOVE)
   end)
 
   it("D3. 1.2 商城 19 次上限判定（1~18 可购、19/Lv.20 已购满）与满配 Lv.20 极长文案全分辨率零溢宽零重叠", function()
