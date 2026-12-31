@@ -220,6 +220,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         getGoodsQuote = make_goods_quote_fn(e),
         onUseHeldItem = actions.onUseHeldItem,
         onUseBladeExpand = actions.onUseBladeExpand,
+        onUseBladeDefense = actions.onUseBladeDefense,
         onBuyShopItem = actions.onBuyShopItem,
         onSkipTutorial = actions.onSkipTutorial,
         onRelearnTutorial = actions.onRelearnTutorial,
@@ -680,6 +681,13 @@ local function mount_session(opts)
     return false, "not_ready"
   end
 
+  local defenseSkillFn = function()
+    if hud then
+      return hud:request_use_blade_defense()
+    end
+    return false, "not_ready"
+  end
+
   local sendIntentFn = opts.sendIntent
   if not sendIntentFn and e.RemoteEvent then
     local intentEvent = e.RemoteEvent.New(Config.EVENTS.INTENT)
@@ -720,6 +728,9 @@ local function mount_session(opts)
       end,
       onUseBladeExpand = function()
         expandSkillFn()
+      end,
+      onUseBladeDefense = function()
+        defenseSkillFn()
       end,
       onBuyShopItem = function(goodsId)
         return hud:request_buy_shop_item(goodsId)
@@ -809,6 +820,22 @@ local function mount_session(opts)
           end
           if inputObj.KeyCode == e.Enums.KeyCode.Q then
             expandSkillFn()
+          end
+        end)
+      end))
+    end
+  end
+
+  if e.game and e.Enums and e.Enums.KeyCode and e.Enums.KeyCode.R ~= nil then
+    local inputBegan = get_input_began_signal(e)
+    if inputBegan and sessionConnDock ~= nil then
+      sessionConnDock:call("input_blade_defense", StaticScope.new("InputBladeDefenseWatcher", function(s)
+        connect_signal_in_epoch(s, inputBegan, function(inputObj, processed)
+          if sessionDisposed or processed or not inputObj then
+            return
+          end
+          if inputObj.KeyCode == e.Enums.KeyCode.R then
+            defenseSkillFn()
           end
         end)
       end))

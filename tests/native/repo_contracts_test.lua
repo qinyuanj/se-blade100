@@ -1437,6 +1437,7 @@ describe("repo mechanical contracts", function()
         "request_paid_respawn",
         "request_relearn_tutorial",
         "request_skip_tutorial",
+        "request_use_blade_defense",
         "request_use_blade_expand",
         "request_use_held_item",
         "set_leaderboard_open",

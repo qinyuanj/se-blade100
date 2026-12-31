@@ -39,6 +39,9 @@ local HELD_ITEM_OFFSET_Y = VisualAssets.HELD_ITEM_OFFSET_Y
 local EMPTY_TABLE = {}
 local EXPAND_FX_CFG = (VisualAssets.FX_ASSETS and VisualAssets.FX_ASSETS.blade_expand) or EMPTY_TABLE
 local EXPAND_BLADE_COLOR = EXPAND_FX_CFG.bladeColor or { r = 255, g = 158, b = 36 }
+local DEFENSE_FX_CFG = (VisualAssets.FX_ASSETS and VisualAssets.FX_ASSETS.blade_defense) or EMPTY_TABLE
+local DEFENSE_BLADE_COLOR = DEFENSE_FX_CFG.bladeColor or { r = 85, g = 206, b = 255 }
+local ATTR_SKILL_DEFENSE_END = ATTRS.SKILL_DEFENSE_END
 local ICE_VISUALS = Config.ICE_VISUALS or EMPTY_TABLE
 local ICE_KIND_NORMAL = (Config.ICE_KIND and Config.ICE_KIND.NORMAL) or "normal"
 local ICE_KIND_RARE = (Config.ICE_KIND and Config.ICE_KIND.RARE) or "rare"
@@ -585,6 +588,12 @@ function BladeRenderer:_render_player_blades(snap, renderNow, bladeMode, now)
     r = EXPAND_BLADE_COLOR.r
     g = EXPAND_BLADE_COLOR.g
     b = EXPAND_BLADE_COLOR.b
+  end
+  local defenseEnd = attrs[ATTR_SKILL_DEFENSE_END]
+  if type(defenseEnd) == "number" and defenseEnd > (now or renderNow or 0.0) then
+    r = DEFENSE_BLADE_COLOR.r
+    g = DEFENSE_BLADE_COLOR.g
+    b = DEFENSE_BLADE_COLOR.b
   end
 
   local uid = snap.userId

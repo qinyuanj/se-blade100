@@ -37,6 +37,8 @@ local HUD_TIMER_SPECS = {
   { remain = "reforgeRemain", flag = nil, attr = Config.ATTRS.REFORGE_END },
   { remain = "expandRemain", flag = nil, attr = Config.ATTRS.SKILL_EXPAND_END, isExpand = true },
   { remain = "expandCdRemain", flag = nil, attr = Config.ATTRS.SKILL_EXPAND_CD_END, isExpand = true },
+  { remain = "defenseRemain", flag = nil, attr = Config.ATTRS.SKILL_DEFENSE_END },
+  { remain = "defenseCdRemain", flag = nil, attr = Config.ATTRS.SKILL_DEFENSE_CD_END },
 }
 local PURCHASE_PROMPT_DEBOUNCE_SECONDS = 0.5
 
@@ -234,14 +236,18 @@ local function advance_hud_timer(s, field, dt)
   return true, changed
 end
 
-local function refresh_expand_availability(s)
+local function refresh_skill_availability(s)
   if type(s) ~= "table" then
     return false
   end
-  local canUse, reason = BladeSkillMath.can_cast_from_status(s, Config.BLADE_SKILL.EXPAND)
-  local changed = (s.canUseExpand ~= canUse) or (s.expandDisabledReason ~= reason)
-  s.canUseExpand = canUse
-  s.expandDisabledReason = reason
+  local expandUse, expandReason = BladeSkillMath.can_cast_from_status(s, Config.BLADE_SKILL.EXPAND)
+  local defenseUse, defenseReason = BladeSkillMath.can_cast_from_status(s, Config.BLADE_SKILL.DEFENSE)
+  local changed = (s.canUseExpand ~= expandUse) or (s.expandDisabledReason ~= expandReason)
+    or (s.canUseDefense ~= defenseUse) or (s.defenseDisabledReason ~= defenseReason)
+  s.canUseExpand = expandUse
+  s.expandDisabledReason = expandReason
+  s.canUseDefense = defenseUse
+  s.defenseDisabledReason = defenseReason
   return changed
 end
 
@@ -418,7 +424,7 @@ local function step_timers_internal(d, dt, skipAuthDefense)
     end
   end
 
-  if s and refresh_expand_availability(s) then
+  if s and refresh_skill_availability(s) then
     hudTimerChanged = true
   end
   return hudTimerChanged, respawnChanged
@@ -442,7 +448,7 @@ end
 
 local function apply_hud_stats_batch(d, payload, hasMask, nextMask)
   local st = d.states
-  refresh_expand_availability(payload)
+  refresh_skill_availability(payload)
   if hasMask then
     d.bladeMask = nextMask
     st.bladeMask:set(nextMask)
@@ -824,14 +830,18 @@ local function request_blade_skill_internal(self, skillId)
   local d = get_internal(self)
   local id = skillId or Config.BLADE_SKILL.EXPAND
   local s = d.hudStats
-  if s and id == Config.BLADE_SKILL.EXPAND then
-    local canUse = s.canUseExpand
-    local reason = s.expandDisabledReason
+  if s and (id == Config.BLADE_SKILL.EXPAND or id == Config.BLADE_SKILL.DEFENSE) then
+    local canUse, reason
+    if id == Config.BLADE_SKILL.EXPAND then
+      canUse, reason = s.canUseExpand, s.expandDisabledReason
+    else
+      canUse, reason = s.canUseDefense, s.defenseDisabledReason
+    end
     if canUse == nil then
       canUse, reason = BladeSkillMath.can_cast_from_status(s, id)
     end
     if canUse == false then
-      emit_disabled_action_tip(d.host, "blade_expand_" .. tostring(reason or "disabled"))
+      emit_disabled_action_tip(d.host, id .. "_" .. tostring(reason or "disabled"))
       return false, reason or "disabled"
     end
   end
@@ -844,6 +854,10 @@ end
 
 function HudController:request_use_blade_expand()
   return request_blade_skill_internal(self, Config.BLADE_SKILL.EXPAND)
+end
+
+function HudController:request_use_blade_defense()
+  return request_blade_skill_internal(self, Config.BLADE_SKILL.DEFENSE)
 end
 
 function HudController:request_buy_shop_item(goodsId)
@@ -991,7 +1005,7 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     hudTimerChanged, respawnChanged = step_timers_internal(d, stepDt, validNow and d.hasHudAuthDefense)
   end
   reconcile_defense_timers(d, d.hudStats, charAttrs, validNow and now or nil, effUid)
-  local expandAvailChanged = refresh_expand_availability(d.hudStats)
+  local expandAvailChanged = refresh_skill_availability(d.hudStats)
 
   local shopFieldsChanged = (Stats.has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
   local timerChanged = hudTimerChanged or expandAvailChanged or has_display_timer_changed(d, d.hudStats, d.lastNow, effUid)

@@ -154,7 +154,9 @@ function Stats.sync_effective_blade_length(player, now)
     stats.baseBladeLength = base
   end
   local bonus = Config.BLADE_EXPAND_BONUS_LENGTH * BladeSkillMath.expand_factor(player, now or 0.0)
-  stats.bladeLength = base + bonus
+  local defenseFactor = BladeSkillMath.defense_factor(player, now or 0.0)
+  local defenseScale = 1.0 - (1.0 - Config.BLADE_DEFENSE_LENGTH_RATIO) * defenseFactor
+  stats.bladeLength = (base + bonus) * defenseScale
   return stats.bladeLength, base
 end
 

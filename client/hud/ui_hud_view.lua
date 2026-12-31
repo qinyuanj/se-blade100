@@ -183,6 +183,11 @@ function UiHudView:Init(ctx)
         self.ctx.onUseBladeExpand()
       end
     end,
+    onUseBladeDefense = function()
+      if self.ctx and self.ctx.onUseBladeDefense then
+        self.ctx.onUseBladeDefense()
+      end
+    end,
   })
 
   register_section_nodes(self.nodes, survivalNodes)
