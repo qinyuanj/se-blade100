@@ -6,6 +6,7 @@ local ClientInit = require("client.app.api").Bootstrap
 local FakeHost = require("tests.support.fake_host")
 local Runtime = require("server.app.api").Runtime
 local RelayoutEnv = require("tests.support.relayout_test_env")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 
 local compute_screen_rect = RelayoutEnv.compute_screen_rect
 local overlap_area = RelayoutEnv.overlap_area
@@ -85,6 +86,7 @@ local function make_hud_harness(opts)
   end
 
   rt:on_player_join("hero", "Hero")
+  CombatTestHelpers.skip_tutorial(rt, "hero")
   local client = ClientInit.Init({
     env = fx.env,
     sendIntent = function(payload)

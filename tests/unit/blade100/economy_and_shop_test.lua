@@ -362,6 +362,9 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     rt:on_player_join("killer", "K")
     rt:on_player_join("hero", "Hero")
     rt:on_player_join("late", "Late")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
+    CombatTestHelpers.skip_tutorial(rt, "hero")
+    CombatTestHelpers.skip_tutorial(rt, "late")
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
     CombatTestHelpers.gm_upgrade(rt, "hero", "lv", 3)
@@ -606,6 +609,10 @@ describe("blade100 payment pause lock & 3s death snapshot race guard (R-052)", f
     rt:on_player_join("caster", "C")
     rt:on_player_join("hero_shield", "HeroShield")
     rt:on_player_join("hero_ctrl", "HeroCtrl")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
+    CombatTestHelpers.skip_tutorial(rt, "caster")
+    CombatTestHelpers.skip_tutorial(rt, "hero_shield")
+    CombatTestHelpers.skip_tutorial(rt, "hero_ctrl")
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
     CombatTestHelpers.gm_upgrade(rt, "hero_shield", "lv", 1)
@@ -750,7 +757,22 @@ end)
 
 describe("blade100 permanent stats persistence, dirty tracking & BindToClose flush (R-053)", function()
   it("入房读取、无购买离房不写库、购买标脏后离房写库且重进保留；BindToClose 全量刷盘与失败重试保底", function()
-    local host = FakeHost.new({ start_time = 0.0, seed = 706 })
+    local skippedTutorial = {
+      status = "skipped",
+      step = "move",
+      protectionRemain = 0.0,
+      rewardClaimed = false,
+    }
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 706,
+      perm_storage = {
+        uA = { version = 1, permStats = {}, tutorial = skippedTutorial },
+        uB = { version = 1, permStats = {}, tutorial = skippedTutorial },
+        uC = { version = 1, permStats = {}, tutorial = skippedTutorial },
+        uD = { version = 1, permStats = {}, tutorial = skippedTutorial },
+      },
+    })
     local rt = Runtime.new(host.ports)
     host.ports.platform.bind_to_close(function()
       rt:on_close()

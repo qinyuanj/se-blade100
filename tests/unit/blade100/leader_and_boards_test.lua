@@ -20,6 +20,8 @@ end
 
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers, opts)
   opts = opts or {}
+  CombatTestHelpers.skip_tutorial(rt, killerId)
+  CombatTestHelpers.skip_tutorial(rt, victimId)
   local killerSnap = rt:get_player_snapshot(killerId)
   local victimSnap = rt:get_player_snapshot(victimId)
   assert.is_not_nil(killerSnap)

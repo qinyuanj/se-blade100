@@ -260,6 +260,8 @@ describe("blade100 pvp blade-vs-blade clash, D2 conservation & slot gap (R-011, 
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
+    CombatTestHelpers.skip_tutorial(rt, "p2")
 
     local char1 = host:get_character("p1")
     local char2 = host:get_character("p2")
@@ -333,6 +335,8 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
+    CombatTestHelpers.skip_tutorial(rt, "p2")
 
     CombatTestHelpers.gm_upgrade(rt, "p2", "lv", 1)
 
@@ -400,6 +404,8 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
       local rt = Runtime.new(host.ports)
       rt:on_player_join("atk", "Attacker")
       rt:on_player_join("def", "Defender")
+      CombatTestHelpers.skip_tutorial(rt, "atk")
+      CombatTestHelpers.skip_tutorial(rt, "def")
       CombatTestHelpers.gm_reset_stats(rt, "atk")
       CombatTestHelpers.gm_reset_stats(rt, "def")
 
@@ -442,6 +448,8 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
 
     rt:on_player_join("atk", "MaxAtk")
     rt:on_player_join("def", "MaxDef")
+    CombatTestHelpers.skip_tutorial(rt, "atk")
+    CombatTestHelpers.skip_tutorial(rt, "def")
 
     for _, uid in ipairs({ "atk", "def" }) do
       CombatTestHelpers.gm_reset_stats(rt, uid)
@@ -501,6 +509,9 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     rt:on_player_join("atk1", "A1")
     rt:on_player_join("atk2", "A2")
     rt:on_player_join("vic", "Victim")
+    CombatTestHelpers.skip_tutorial(rt, "atk1")
+    CombatTestHelpers.skip_tutorial(rt, "atk2")
+    CombatTestHelpers.skip_tutorial(rt, "vic")
 
     local charVic = host:get_character("vic")
 
@@ -567,10 +578,12 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     local rt = Runtime.new(host.ports)
 
     rt:on_player_join("p1", "Alice")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
     host:set_player_position("p1", -100.0, 4.0, 0.0)
     host:tick_frames(rt, math.floor(math.pi / (math.rad(Config.BASE_BLADE_SPEED_DEG) * Config.FIXED_DT) + 0.5), 1 / 30)
 
     rt:on_player_join("p2", "Bob")
+    CombatTestHelpers.skip_tutorial(rt, "p2")
     host:set_player_position("p2", 100.0, 4.0, 0.0)
     host:tick_frames(rt, 180, 1 / 30)
 
@@ -580,6 +593,7 @@ describe("blade100 pvp body damage, hit guard, no-damage on broken blade & mutua
     CombatTestHelpers.reforge_to_single_blade(host, rt, "p2")
 
     rt:on_player_join("caster", "Caster")
+    CombatTestHelpers.skip_tutorial(rt, "caster")
     CombatTestHelpers.gm_reset_stats(rt, "caster")
     host:set_player_position("p1", -120.0, 4.0, -120.0)
     host:set_player_position("p2", 120.0, 4.0, 120.0)
@@ -645,6 +659,8 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
+    CombatTestHelpers.skip_tutorial(rt, "p2")
     local char1 = host:get_character("p1")
 
     CombatTestHelpers.gm_upgrade(rt, "p1", "lv", 1)
@@ -694,6 +710,8 @@ describe("blade100 zero-blade reforge & cancellation (R-014)", function()
 
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
+    CombatTestHelpers.skip_tutorial(rt, "p2")
     local char1 = host:get_character("p1")
 
     host:set_player_position("p1", -100.0, 4.0, 0.0)
@@ -751,10 +769,12 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     local rt = Runtime.new(host.ports)
 
     rt:on_player_join("killer", "K")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
     host:set_player_position("killer", -100.0, 4.0, 0.0)
     host:tick_frames(rt, 60, 1 / 30)
 
     rt:on_player_join("vic", "V")
+    CombatTestHelpers.skip_tutorial(rt, "vic")
     host:set_player_position("vic", 195.0, 4.0, -192.0)
     host:tick_frames(rt, 180, 1 / 30)
 
@@ -789,6 +809,9 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     rt:on_player_join("killer", "K")
     rt:on_player_join("vic", "V")
     rt:on_player_join("picker", "P")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
+    CombatTestHelpers.skip_tutorial(rt, "vic")
+    CombatTestHelpers.skip_tutorial(rt, "picker")
     host:set_player_position("killer", -100.0, 4.0, 0.0)
     host:set_player_position("vic", 100.0, 4.0, 0.0)
     host:set_player_position("picker", -120.0, 4.0, 0.0)
@@ -825,6 +848,7 @@ describe("blade100 loot drop, expiry, pickup & tie-break (R-029a)", function()
     CombatTestHelpers.reforge_to_single_blade(host, rt, "picker")
 
     rt:on_player_join("vic2", "V2")
+    CombatTestHelpers.skip_tutorial(rt, "vic2")
     CombatTestHelpers.gm_reset_stats(rt, "vic2")
     CombatTestHelpers.gm_upgrade(rt, "vic2", "lv", 1)
     CombatTestHelpers.damage_player_to(host, rt, "vic2", 10, { allowClash = true })
@@ -866,6 +890,8 @@ describe("blade100 client gap sync, combat FX feedback & loot drop rendering", f
     local rt = Runtime.new(sHost.ports)
     rt:on_player_join("p1", "Alice")
     rt:on_player_join("p2", "Bob")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
+    CombatTestHelpers.skip_tutorial(rt, "p2")
     CombatTestHelpers.gm_upgrade(rt, "p1", "lv", 1)
     CombatTestHelpers.gm_upgrade(rt, "p1", "cnt", 1)
     CombatTestHelpers.gm_upgrade(rt, "p2", "cnt", 1)
@@ -1363,9 +1389,11 @@ describe("blade100 2D Capsule clash, glancing collision, adaptive substeps & Con
     local host = FakeHost.new({ start_time = 0.0, seed = 901 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "RunnerA")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
     host:set_player_position("p1", -100.0, 4.0, 40.0)
     host:tick_frames(rt, math.floor(math.pi / (math.rad(Config.BASE_BLADE_SPEED_DEG) * Config.FIXED_DT) + 0.5), 1 / 30)
     rt:on_player_join("p2", "RunnerB")
+    CombatTestHelpers.skip_tutorial(rt, "p2")
     host:set_player_position("p2", 100.0, 4.0, 40.0)
     host:tick_frames(rt, 180, 1 / 30)
 
@@ -1430,9 +1458,11 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     local rt = Runtime.new(host.ports)
 
     rt:on_player_join("weak", "WeakShield")
+    CombatTestHelpers.skip_tutorial(rt, "weak")
     host:set_player_position("weak", -100.0, 4.0, 40.0)
     host:tick_frames(rt, math.floor(math.pi / (math.rad(Config.BASE_BLADE_SPEED_DEG) * Config.FIXED_DT) + 0.5), 1 / 30)
     rt:on_player_join("strong", "StrongNormal")
+    CombatTestHelpers.skip_tutorial(rt, "strong")
     CombatTestHelpers.gm_reset_stats(rt, "weak")
     CombatTestHelpers.gm_reset_stats(rt, "strong")
 
@@ -1497,6 +1527,8 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
       local rt = Runtime.new(host.ports)
       rt:on_player_join("a", "Alpha")
       rt:on_player_join("b", "Beta")
+      CombatTestHelpers.skip_tutorial(rt, "a")
+      CombatTestHelpers.skip_tutorial(rt, "b")
       CombatTestHelpers.gm_upgrade(rt, "a", "lv", 1)
       CombatTestHelpers.gm_upgrade(rt, "b", "lv", 1)
       setupFn(host, rt)
@@ -1539,6 +1571,8 @@ describe("blade100 进攻型无敌与保护 PvP 管线 (#102)", function()
     local rt = Runtime.new(host.ports)
     rt:on_player_join("a", "Alpha")
     rt:on_player_join("b", "Beta")
+    CombatTestHelpers.skip_tutorial(rt, "a")
+    CombatTestHelpers.skip_tutorial(rt, "b")
     CombatTestHelpers.gm_reset_stats(rt, "a")
     CombatTestHelpers.gm_reset_stats(rt, "b")
     CombatTestHelpers.gm_apply_shield(rt, "a")

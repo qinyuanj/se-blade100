@@ -1821,4 +1821,110 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
     env.byName.btn_statDetailConfirm.OnClicked:Fire("p1")
     assert.are.equal(#UiStyle.STAT_META, #bought)
   end)
+
+  it("教学期间展示单行提示、保护倒计时与跳过按钮，收起排行和属性详情，结束后恢复", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local skipCalls = 0
+    local relearnCalls = 0
+    local hudView = UiHudView.new()
+    hudView:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      api = env.api,
+      localUserId = "p1",
+      onSkipTutorial = function()
+        skipCalls = skipCalls + 1
+      end,
+      onRelearnTutorial = function()
+        relearnCalls = relearnCalls + 1
+      end,
+    })
+
+    hudView:UpdateTutorial({
+      kind = "tutorial_progress",
+      serverTime = 10.0,
+      status = "active",
+      step = "move",
+      active = true,
+      finished = false,
+      protectionRemain = 20.0,
+      hint = "拖动摇杆，靠近冰块",
+      canSkip = true,
+      relearnAvailable = false,
+    }, 10.0)
+
+    assert.is_true(env.byName.panel_tutorialBanner.Visible)
+    assert.are.equal("拖动摇杆，靠近冰块", env.byName.label_tutorialHint.Text)
+    assert.is_true(env.byName.label_tutorialProtection.Text:find("20", 1, true) ~= nil)
+    assert.is_true(env.byName.label_tutorialProtection.Text:find("保护", 1, true) ~= nil)
+    assert.is_true(env.byName.btn_skipTutorial.Visible)
+    assert.are.equal("跳过", env.byName.label_skipTutorial.Text)
+    assert.is_false(env.byName.panel_miniBoard.Visible)
+    assert.is_false(env.byName.btn_statsToggle.Visible)
+    assert.is_false(env.byName.panel_statsGrid.Visible)
+    assert.is_false(hudView:IsStatsExpanded())
+    assert.is_false(hudView:SetStatsExpanded(true))
+    assert.is_false(env.byName.panel_statsGrid.Visible)
+
+    env.byName.btn_skipTutorial.OnClicked:Fire("p1")
+    assert.are.equal(1, skipCalls)
+
+    hudView:Step(11.0, 1.0)
+    assert.is_true(env.byName.label_tutorialProtection.Text:find("19", 1, true) ~= nil)
+
+    hudView:UpdateTutorial({
+      kind = "tutorial_progress",
+      serverTime = 11.0,
+      status = "active",
+      step = "break_ice",
+      active = true,
+      finished = false,
+      protectionRemain = 15.0,
+      hint = "让旋转的刀碰到冰块！",
+      canSkip = true,
+      event = "step_completed",
+      completedStep = "move",
+      nextStep = "break_ice",
+      feedback = "移动完成！",
+      feedbackUntil = 12.6,
+    }, 11.0)
+    assert.are.equal("让旋转的刀碰到冰块！", env.byName.label_tutorialHint.Text)
+    assert.is_true(env.byName.label_tutorialFeedback.Visible)
+    assert.are.equal("移动完成！", env.byName.label_tutorialFeedback.Text)
+    assert.is_false(env.byName.panel_miniBoard.Visible)
+
+    hudView:Step(12.7, 0.1)
+    assert.is_false(env.byName.label_tutorialFeedback.Visible)
+
+    hudView:UpdateTutorial({
+      kind = "tutorial_progress",
+      serverTime = 12.7,
+      status = "skipped",
+      step = "break_ice",
+      active = false,
+      finished = true,
+      skipped = true,
+      protectionRemain = 0.0,
+      hint = "让旋转的刀碰到冰块！",
+      canSkip = false,
+      relearnAvailable = true,
+      event = "skipped",
+      feedback = "已跳过教学",
+      feedbackUntil = 14.3,
+    }, 12.7)
+    assert.is_false(env.byName.panel_tutorialBanner.Visible)
+    assert.is_true(env.byName.panel_miniBoard.Visible)
+    assert.is_true(env.byName.btn_statsToggle.Visible)
+    assert.is_false(env.byName.btn_skipTutorial.Visible)
+    assert.is_true(env.byName.btn_relearnTutorial.Visible)
+    assert.are.equal("重学教学", env.byName.label_relearnTutorial.Text)
+    env.byName.btn_relearnTutorial.OnClicked:Fire("p1")
+    assert.are.equal(1, relearnCalls)
+    env.byName.btn_statsToggle.OnClicked:Fire("p1")
+    assert.is_true(hudView:IsStatsExpanded())
+    assert.is_true(env.byName.panel_statsGrid.Visible)
+
+    hudView:Destroy()
+  end)
 end)
