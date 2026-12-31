@@ -75,6 +75,8 @@ function Protocol.pack_player_attrs(playerState)
     [ATTRS.IS_RED_NAME] = playerState.isRedName == true,
     [ATTRS.BODY_RADIUS] = computed.bodyRadius or Config.BODY_RADIUS,
     [ATTRS.DISPLAY_NAME] = playerState.name or tostring(playerState.userId or ""),
+    [ATTRS.HEALTH] = playerState.health or 0,
+    [ATTRS.MAX_HEALTH] = computed.maxHealth or Config.BASE_MAX_HEALTH,
   }
 end
 
