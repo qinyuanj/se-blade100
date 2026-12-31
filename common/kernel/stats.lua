@@ -274,6 +274,7 @@ function Stats.apply_invulnerable_state(player, duration, now, opts)
   local purifiedStun = ((player.stunEnd or 0.0) - TIME_EPS) > tNow
   local purifiedSlow = ((player.slowEnd or 0.0) - TIME_EPS) > tNow
   player.protectedEnd = 0.0
+  player.teleportProtectedEnd = 0.0
   if player.tutorial then
     player.tutorial.protectionRemain = 0.0
   end

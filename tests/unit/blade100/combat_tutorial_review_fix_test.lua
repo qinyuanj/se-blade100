@@ -207,6 +207,37 @@ describe("issue 236 评审修复：刀长成长与教学保护闭环", function(
     assert.are.equal("completed", rt:get_player_snapshot("p1").tutorial.status)
   end)
 
+  it("M-2 道具意图使用无敌盾且未伤人时立即下发零保护并隐藏客户端保护横幅", function()
+    local host = FakeHost.new({
+      start_time = 510,
+      seed = 23615,
+      perm_storage = { p1 = combat_save(15) },
+    })
+    local rt = new_runtime(host)
+    assert.is_true(rt:on_player_join("p1", "ShieldUser"))
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1920, sh = 1080, localUserId = "p1", startTime = host.ports.clock.now(),
+    })
+    ClientInit.start({ env = fx.env, isStudio = false })
+    local before = last_tutorial_payload(host, "p1")
+    assert.is_table(before)
+    assert.is_true(before.protectionRemain > 0.0)
+    fx.stateSignal:Fire(before)
+    fx.frameSignal:Fire(DT)
+    assert.is_true(fx.byName.panel_tutorialProtection.Visible)
+
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.INVULNERABLE_SHIELD)
+    local used = rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    assert.is_true(used and used.used)
+    local afterMsg = last_tutorial_payload(host, "p1")
+    assert.is_table(afterMsg, "清盾后应立即下发教学状态")
+    assert.are.equal(0.0, afterMsg.protectionRemain)
+    fx.stateSignal:Fire(afterMsg)
+    fx.frameSignal:Fire(DT)
+    assert.is_false(fx.byName.panel_tutorialProtection.Visible)
+    assert.are.equal("active", rt:get_player_snapshot("p1").tutorial.status)
+  end)
+
   it("S-2/L-4 保护耗尽后完成交战不刷新保护，超时后跳过也不凭空获得免伤", function()
     local host = FakeHost.new({
       start_time = 600,
@@ -242,6 +273,29 @@ describe("issue 236 评审修复：刀长成长与教学保护闭环", function(
     assert.is_near(normalProtectedEnd, after.protectedEnd, 1e-6)
   end)
 
+  it("S-2 同一命内传送符落地保护不被跳过教学裁掉", function()
+    local host = FakeHost.new({ start_time = 820, seed = 23616 })
+    local rt = new_runtime(host)
+    assert.is_true(rt:on_player_join("p1", "TeleportSkip"))
+    host:tick_frames(rt, 650, DT)
+    local beforeTeleport = rt:get_player_snapshot("p1")
+    assert.is_false(beforeTeleport.isProtected)
+    assert.is_true(beforeTeleport.tutorial.active)
+
+    CombatTestHelpers.gm_give_item(rt, "p1", Config.HELD_ITEM.TELEPORT)
+    local used = rt:on_intent("p1", { kind = Config.INTENT_KIND.USE_HELD_ITEM })
+    assert.is_true(used and used.used)
+    local now = host.ports.clock.now()
+    local duringTeleport = rt:get_player_snapshot("p1")
+    assert.is_true(duringTeleport.isProtected)
+    assert.is_near(now + Config.TELEPORT_PROTECTED_DURATION, duringTeleport.protectedEnd, 1e-4)
+
+    assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.SKIP_TUTORIAL }).ok)
+    local afterSkip = rt:get_player_snapshot("p1")
+    assert.is_true(afterSkip.isProtected, "跳过教学不得截断传送符自身落地保护")
+    assert.is_near(duringTeleport.protectedEnd, afterSkip.protectedEnd, 1e-4)
+  end)
+
   it("高2 两条招式提示均已展示且无当前提示时本拍不读取全房坐标", function()
     local storage = {}
     for i = 1, 20 do
@@ -275,6 +329,45 @@ describe("issue 236 评审修复：刀长成长与教学保护闭环", function(
     Tutorial.step_tick(rt, host.ports.clock.now() + DT)
     world.get_player_xyz = rawGetXyz
     assert.are.equal(0, reads)
+  end)
+
+  it("高2 当前扩张提示仍有效且收刀未展示时单拍不做第二次全房坐标扫描", function()
+    local host = FakeHost.new({
+      start_time = 910,
+      seed = 23617,
+      perm_storage = {
+        p1 = {
+          version = 1, permStats = { cnt = 1 },
+          tutorial = { status = "skipped", step = "move", protectionRemain = 0 },
+        },
+      },
+    })
+    local rt = new_runtime(host)
+    assert.is_true(rt:on_player_join("p1", "HintOwner"))
+    CombatTestHelpers.gm_upgrade(rt, "p1", "cnt", 1)
+    assert.is_true(rt:on_player_join("p2", "NearFoe"))
+    CombatTestHelpers.skip_tutorial(rt, "p2")
+    CombatTestHelpers.wait_immunity_end(host, rt, { "p1", "p2" })
+    host:set_player_position("p1", 0.0, SPAWN_Y, 0.0)
+    local reach = rt.players.p1.stats.bodyRadius + rt.players.p1.stats.baseBladeLength
+      + rt.players.p2.stats.bodyRadius
+    local targetDist = reach + Config.BLADE_EXPAND_BONUS_LENGTH * 0.5
+    host:set_player_position("p2", targetDist, SPAWN_Y, 0.0)
+
+    Tutorial.step_tick(rt, host.ports.clock.now())
+    assert.is_true(rt.players.p1.tutorial.hintExpandShown)
+    assert.is_false(rt.players.p1.tutorial.hintDefenseShown)
+
+    local world = host.ports.world
+    local rawGetXyz = world.get_player_xyz
+    local reads = 0
+    world.get_player_xyz = function(uid)
+      reads = reads + 1
+      return rawGetXyz(uid)
+    end
+    Tutorial.step_tick(rt, host.ports.clock.now() + DT)
+    world.get_player_xyz = rawGetXyz
+    assert.is_true(reads <= 2, "当前提示有效即应直接返回，实际坐标读取次数=" .. tostring(reads))
   end)
 
   it("高4 教学标脏只记标记，离房或写档时才生成包含最新额度的快照", function()
@@ -390,5 +483,105 @@ describe("issue 236 评审修复：主动重学 hintOnly 闭环", function()
     rt.players[p2].protectedEnd = 0
     Tutorial.step_tick(rt, host.ports.clock.now() + 0.01)
     assert.is_true(rt.players.p1.tutorial.hintExpandShown or rt.players.p1.tutorial.hintDefenseShown)
+  end)
+
+  it("S-3 永久刀数已封顶的旧档从 MOVE 重学到封顶推进 COMBAT 并完成及跳过", function()
+    local host = FakeHost.new({
+      start_time = 1300,
+      seed = 23618,
+      perm_storage = {
+        p1 = {
+          version = 1,
+          permStats = { cnt = Config.MAX_PERM_STEPS },
+          tutorial = {
+            status = "skipped", step = "move", protectionRemain = 0,
+            rewardClaimed = false, guaranteeEnded = true,
+          },
+        },
+      },
+    })
+    local rt = new_runtime(host)
+    assert.is_true(rt:on_player_join("p1", "MaxCount"))
+    assert.is_true(rt:on_player_join("p2", "RelearnFoe"))
+    assert.are.equal(Config.MAX_BLADE_COUNT, rt:get_player_snapshot("p1").bladeCount)
+    assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.RELEARN_TUTORIAL }).ok)
+    local first = last_tutorial_payload(host, "p1")
+    assert.are.equal(TutorialState.STEP.MOVE, first.step)
+
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1920, sh = 1080, localUserId = "p1", startTime = host.ports.clock.now(),
+    })
+    ClientInit.start({ env = fx.env, isStudio = false })
+    local function pump_tutorial()
+      fx.stateSignal:Fire(last_tutorial_payload(host, "p1"))
+      fx.frameSignal:Fire(DT)
+      assert.is_true(fx.byName.panel_miniBoard.Visible, "重学期间迷你榜应可用")
+    end
+    pump_tutorial()
+    fx.byName.btn_statsToggle.OnClicked:Fire("p1")
+    fx.frameSignal:Fire(DT)
+    assert.is_true(fx.byName.panel_statsGrid.Visible, "重学期间属性面板应可展开")
+
+    host:set_player_position("p1", 40.0, SPAWN_Y, 40.0)
+    host:set_player_position("p2", 120.0, SPAWN_Y, 120.0)
+    for i = 1, 12 do
+      host:set_player_position("p1", 40.0 + i * 0.5, SPAWN_Y, 40.0)
+      host:tick_frames(rt, 1, DT)
+    end
+    local afterMove = last_tutorial_payload(host, "p1")
+    assert.are.equal(TutorialState.STEP.BREAK_ICE, afterMove.step)
+    pump_tutorial()
+
+    local beforeIceIds = {}
+    for id in pairs(host:get_ice_blocks()) do
+      beforeIceIds[id] = true
+    end
+    local iceSpawn = rt:on_gm_command("p1", { action = "spawn_ice", kind = Config.ICE_KIND.RARE }, true)
+    assert.is_true(iceSpawn and iceSpawn.ok, "spawn_ice failed: " .. tostring(iceSpawn and iceSpawn.reason))
+    local targetIce = nil
+    for id, block in pairs(host:get_ice_blocks()) do
+      if not beforeIceIds[id] then
+        targetIce = block
+        break
+      end
+    end
+    assert.is_table(targetIce)
+    for _ = 1, 120 do
+      host:set_player_position("p1", targetIce.x - 2.0, targetIce.y or SPAWN_Y, targetIce.z)
+      host:tick_frames(rt, 1, DT)
+      if host:get_ice_blocks()[targetIce.id] == nil then
+        break
+      end
+    end
+    assert.is_nil(host:get_ice_blocks()[targetIce.id])
+    host:set_player_position("p1", 40.0, SPAWN_Y, 40.0)
+    host:tick_frames(rt, 3, DT)
+    local afterIce = last_tutorial_payload(host, "p1")
+    assert.are.equal(TutorialState.STEP.PICKUP, afterIce.step)
+    pump_tutorial()
+
+    spawn_drop_on(host, rt, "p1", "blade_count", Config.UPGRADE_TYPE.BLADE_COUNT)
+    host:set_player_position("p1", 40.0, SPAWN_Y, 40.0)
+    host:tick_frames(rt, 5, DT)
+    local afterCappedPick = last_tutorial_payload(host, "p1")
+    assert.are.equal(TutorialState.STEP.COMBAT, afterCappedPick.step)
+    assert.is_true(afterCappedPick.hintOnly and afterCappedPick.active)
+    assert.is_true(tostring(afterCappedPick.feedback or afterCappedPick.hint):find("上限", 1, true) ~= nil)
+    pump_tutorial()
+
+    CombatTestHelpers.wait_immunity_end(host, rt, { "p1", "p2" })
+    assert.is_true(try_blade_hit(host, rt, "p1", "p2", 40))
+    local completedRelearn = last_tutorial_payload(host, "p1")
+    assert.are.equal("relearn_completed", completedRelearn.event)
+    fx.stateSignal:Fire(completedRelearn)
+    fx.frameSignal:Fire(DT)
+    assert.is_true(fx.byName.panel_miniBoard.Visible)
+
+    assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.RELEARN_TUTORIAL }).ok)
+    pump_tutorial()
+    assert.is_true(rt:on_intent("p1", { kind = Config.INTENT_KIND.SKIP_TUTORIAL }).ok)
+    pump_tutorial()
+    assert.is_false(fx.byName.panel_tutorialBanner.Visible)
+    assert.is_true(fx.byName.panel_miniBoard.Visible)
   end)
 end)

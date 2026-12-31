@@ -51,7 +51,9 @@ function StateMatrix.apply_protected(player, duration, now)
   end
   local tNow = now or 0.0
   local dur = duration or Config.spawn_protected_duration(player)
-  player.protectedEnd = math.max(player.protectedEnd or 0.0, tNow + dur)
+  local endAt = tNow + dur
+  player.teleportProtectedEnd = math.max(player.teleportProtectedEnd or 0.0, endAt)
+  player.protectedEnd = math.max(player.protectedEnd or 0.0, endAt)
   return {
     applied = true,
     protectedEnd = player.protectedEnd,
@@ -321,6 +323,7 @@ function StateMatrix.enter_dead_state(player)
   player.health = 0
   player.invulnerableEnd = 0.0
   player.protectedEnd = 0.0
+  player.teleportProtectedEnd = 0.0
   player.stunEnd = 0.0
   player.slowEnd = 0.0
   player.speedBoostEnd = 0.0
@@ -342,6 +345,9 @@ function StateMatrix.step_timers(player, now)
   if (player.protectedEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.protectedEnd then
     player.protectedEnd = 0.0
     changed = true
+  end
+  if (player.teleportProtectedEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.teleportProtectedEnd then
+    player.teleportProtectedEnd = 0.0
   end
   if (player.stunEnd or 0.0) > 0.0 and (now + TIME_EPS) >= player.stunEnd then
     player.stunEnd = 0.0

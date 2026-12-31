@@ -194,6 +194,7 @@ local function commit_spawn_into_arena(ctx, player, now)
   SessionLifecycle.reset_kill_streak(player)
   player.state = Config.PLAYER_STATE.SPAWNING
   player.reforgeEnd = 0.0
+  player.teleportProtectedEnd = 0.0
   local tutorialRemain = Tutorial.prepare_spawn_protection(player, now)
   if tutorialRemain ~= nil then
     Stats.apply_spawn_protected_state(player, now, 0)
@@ -575,6 +576,7 @@ end
 local function apply_keep_recovery(player, snap, now)
   restore_snapshot_progress(player, snap)
   local tutorialRemain = Tutorial.prepare_spawn_protection(player, now)
+  player.teleportProtectedEnd = 0.0
   if tutorialRemain ~= nil then
     Stats.apply_spawn_protected_state(player, now, 0)
     player.protectedEnd = (tutorialRemain > 0.0) and (now + tutorialRemain) or 0.0
@@ -719,6 +721,8 @@ function SessionLifecycle.on_intent(ctx, userId, payload)
   if outcome.itemId == Config.HELD_ITEM.TELEPORT then
     caster._lastSnapX = nil
     caster._lastSnapZ = nil
+  elseif outcome.itemId == Config.HELD_ITEM.INVULNERABLE_SHIELD then
+    Tutorial.on_protection_cleared(ctx, caster, now)
   end
 
   SyncBroadcast.sync_player(ctx, caster, now)
