@@ -142,6 +142,8 @@ local function new_local_life_state()
 end
 local DEAD_PURGE_FLAGS = { known = true, alive = false, dead = true }
 local INVULNERABLE_PURGE_FLAGS = { known = true, alive = true, dead = false, invulnerable = true }
+local EXPAND_END_PURGE_FLAGS = { known = true, alive = true, dead = false, blade_expand = false }
+local EXPAND_TRAIL_TAG = "blade_expand_trail"
 
 local SHAKE_TYPE_BY_KIND = {
   player_kill = "ROTATE",
@@ -1427,6 +1429,7 @@ function FxPlayer:_handle_player_hit(ev, now, sourceSuppressed)
   if not cfg then
     return
   end
+  self:_play_expand_hit_spark(ev.attackerId, ev, ev.victimId, now)
   local localId = self:_get_local_id()
 
   if localId ~= nil and ids_match(ev.attackerId, localId) and not sourceSuppressed then
@@ -1520,6 +1523,7 @@ function FxPlayer:_handle_ice_hit(ev, now)
   if not cfg then
     return
   end
+  self:_play_expand_hit_spark(ev.attackerId, ev, nil, now)
   local localId = self:_get_local_id()
 
   if localId ~= nil and ids_match(ev.attackerId, localId) then
@@ -1568,6 +1572,8 @@ function FxPlayer:_handle_blade_clash(ev, now)
   if not cfg then
     return
   end
+  self:_play_expand_hit_spark(ev.playerA, ev, ev.playerA, now)
+  self:_play_expand_hit_spark(ev.playerB, ev, ev.playerB, now)
   local localId = self:_get_local_id()
   local isSelf = localId ~= nil
     and (ids_match(ev.playerA, localId) or ids_match(ev.playerB, localId))
@@ -1651,6 +1657,129 @@ function FxPlayer:_handle_blade_clash(ev, now)
       self.lastClashSoundTime = now
     end
   end
+end
+
+function FxPlayer:_play_expand_hit_spark(attackerId, ev, fallbackUserId, now)
+  if attackerId == nil then
+    return
+  end
+  local cfg = FX_ASSETS.blade_expand
+  if not cfg or not cfg.sparkEffectId then
+    return
+  end
+  local attrs = self:_get_player_attrs(attackerId)
+  local expandEnd = attrs and attrs[Config.ATTRS.SKILL_EXPAND_END]
+  if type(expandEnd) ~= "number" or expandEnd <= now then
+    return
+  end
+  if attrs[ATTR_STATE] == STATE_DEAD then
+    return
+  end
+  local x, y, z = self:_resolve_pos(ev, fallbackUserId, SPAWN_DEFAULT_Y)
+  if x == nil then
+    return
+  end
+
+  local localId = self:_get_local_id()
+  local isSelf = localId ~= nil and ids_match(attackerId, localId)
+  if not isSelf then
+    local lx, _, lz = nil, nil, nil
+    if self._world.get_local_position then
+      lx, _, lz = self._world.get_local_position()
+    end
+    if lx == nil or lz == nil then
+      return
+    end
+    local nearDist = cfg.nearDistance or 22.0
+    local dx, dz = x - lx, z - lz
+    if (dx * dx + dz * dz) > nearDist * nearDist then
+      return
+    end
+  end
+
+  local lastMap = self._expandSparkAt
+  if not lastMap then
+    lastMap = {}
+    self._expandSparkAt = lastMap
+  end
+  local key = tostring(attackerId)
+  if (now - (lastMap[key] or -1e9)) < (cfg.sparkCooldown or 0.06) then
+    return
+  end
+  lastMap[key] = now
+  self:acquire_effect_slot(
+    self.generalEffectPool, GENERAL_EFFECT_POOL_MAX,
+    cfg.sparkEffectId, cfg.sparkDuration or 0.5, now,
+    isSelf and IMP_SELF or IMP_NEARBY,
+    x, y, z,
+    { scale = cfg.sparkScale or 1.1 }
+  )
+end
+
+function FxPlayer:_handle_blade_skill_started(ev, now, sourceSuppressed)
+  if ev.skillId ~= nil and ev.skillId ~= Config.BLADE_SKILL.EXPAND then
+    return
+  end
+  local cfg = FX_ASSETS.blade_expand
+  if not cfg then
+    return
+  end
+  local userId = ev.userId
+  local localId = self:_get_local_id()
+  local isSelf = (not sourceSuppressed) and localId ~= nil and ids_match(userId, localId)
+  local x, y, z
+  if isSelf then
+    x, y, z = self:_resolve_self_pos(ev, userId, SPAWN_DEFAULT_Y)
+  else
+    x, y, z = self:_resolve_pos_in_view(ev, userId, SPAWN_DEFAULT_Y)
+  end
+  if x == nil then
+    return
+  end
+
+  local trailDur = cfg.trailDuration or 2.0
+  if type(ev.activeEnd) == "number" and ev.activeEnd > now then
+    trailDur = ev.activeEnd - now
+  elseif type(ev.duration) == "number" and ev.duration > 0.0 then
+    trailDur = ev.duration
+  end
+
+  local trailOpts = {
+    targetUserId = userId,
+    follow = cfg.trailFollow,
+    fxTag = EXPAND_TRAIL_TAG,
+  }
+  if isSelf then
+    self:_play_local_effect(cfg.waveEffectId, x, y, z, cfg.duration, now, { scale = cfg.waveScale })
+    self:_play_local_effect(cfg.trailEffectId, x, y, z, trailDur, now, trailOpts)
+    self:_play_local_or_2d_sound(cfg.audioId, x, y, z, cfg.duration, cfg.volume, 1.0, now)
+    return
+  end
+
+  local lx, _, lz = nil, nil, nil
+  if self._world.get_local_position then
+    lx, _, lz = self._world.get_local_position()
+  end
+  local nearOk = true
+  if lx ~= nil and lz ~= nil then
+    local nearDist = cfg.nearDistance or 22.0
+    local dx, dz = x - lx, z - lz
+    nearOk = (dx * dx + dz * dz) <= nearDist * nearDist
+  end
+  if nearOk then
+    self:acquire_effect_slot(
+      self.generalEffectPool, GENERAL_EFFECT_POOL_MAX,
+      cfg.waveEffectId, cfg.duration, now, IMP_NEARBY, x, y, z, { scale = cfg.waveScale }
+    )
+    self:acquire_effect_slot(
+      self.generalEffectPool, GENERAL_EFFECT_POOL_MAX,
+      cfg.trailEffectId, trailDur, now, IMP_NEARBY, x, y, z, trailOpts
+    )
+  end
+end
+
+function FxPlayer:_handle_blade_skill_ended(ev)
+  self:_purge_followed_fx_for_trigger(ev.userId, EXPAND_END_PURGE_FLAGS)
 end
 
 function FxPlayer:_handle_held_item_used(ev, now)
@@ -1985,6 +2114,16 @@ function FxPlayer:_play_accepted_event(ev, now, sourceSuppressed)
 
   if kind == "control_applied" then
     self:_handle_control_applied(ev, now)
+    return
+  end
+
+  if kind == "blade_skill_started" then
+    self:_handle_blade_skill_started(ev, now, sourceSuppressed)
+    return
+  end
+
+  if kind == "blade_skill_ended" then
+    self:_handle_blade_skill_ended(ev)
     return
   end
 

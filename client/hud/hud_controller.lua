@@ -2,6 +2,7 @@ local Config = require("common.kernel.api").Config
 local Protocol = require("common.protocol.api").Protocol
 local RespawnHudMemo = require("client.ui_kit.api").RespawnHudMemo
 local Stats = require("common.kernel.api").Stats
+local BladeSkillMath = require("common.kernel.api").BladeSkillMath
 local SessionUiTips = require("client.hud.session_ui_tips")
 local spoke = require("common.packages.spoke.api")
 
@@ -34,6 +35,8 @@ local HUD_TIMER_SPECS = {
   { remain = "slowRemain", flag = "isSlowed", attr = Config.ATTRS.SLOW_END },
   { remain = "speedBoostRemain", flag = "isSpeedBoosted", attr = Config.ATTRS.SPEED_BOOST_END },
   { remain = "reforgeRemain", flag = nil, attr = Config.ATTRS.REFORGE_END },
+  { remain = "expandRemain", flag = nil, attr = Config.ATTRS.SKILL_EXPAND_END, isExpand = true },
+  { remain = "expandCdRemain", flag = nil, attr = Config.ATTRS.SKILL_EXPAND_CD_END, isExpand = true },
 }
 local PURCHASE_PROMPT_DEBOUNCE_SECONDS = 0.5
 
@@ -231,6 +234,17 @@ local function advance_hud_timer(s, field, dt)
   return true, changed
 end
 
+local function refresh_expand_availability(s)
+  if type(s) ~= "table" then
+    return false
+  end
+  local canUse, reason = BladeSkillMath.can_cast_from_status(s, Config.BLADE_SKILL.EXPAND)
+  local changed = (s.canUseExpand ~= canUse) or (s.expandDisabledReason ~= reason)
+  s.canUseExpand = canUse
+  s.expandDisabledReason = reason
+  return changed
+end
+
 local function is_char_attrs_stale(d, s, charAttrs, uidOverride)
   if type(charAttrs) ~= "table" then
     return true
@@ -404,6 +418,9 @@ local function step_timers_internal(d, dt, skipAuthDefense)
     end
   end
 
+  if s and refresh_expand_availability(s) then
+    hudTimerChanged = true
+  end
   return hudTimerChanged, respawnChanged
 end
 
@@ -425,6 +442,7 @@ end
 
 local function apply_hud_stats_batch(d, payload, hasMask, nextMask)
   local st = d.states
+  refresh_expand_availability(payload)
   if hasMask then
     d.bladeMask = nextMask
     st.bladeMask:set(nextMask)
@@ -784,6 +802,33 @@ function HudController:request_use_held_item(dir)
   return true, nil
 end
 
+-- 通用刀阵主动释放内部入口：为 #244 预留 skillId 参数；不乐观改冷却，完全以服务端 HUD 为准
+local function request_blade_skill_internal(self, skillId)
+  local d = get_internal(self)
+  local id = skillId or Config.BLADE_SKILL.EXPAND
+  local s = d.hudStats
+  if s and id == Config.BLADE_SKILL.EXPAND then
+    local canUse = s.canUseExpand
+    local reason = s.expandDisabledReason
+    if canUse == nil then
+      canUse, reason = BladeSkillMath.can_cast_from_status(s, id)
+    end
+    if canUse == false then
+      emit_disabled_action_tip(d.host, "blade_expand_" .. tostring(reason or "disabled"))
+      return false, reason or "disabled"
+    end
+  end
+  emit_send_intent(d.host, {
+    kind = Config.INTENT_KIND.USE_BLADE_SKILL,
+    skillId = id,
+  })
+  return true, nil
+end
+
+function HudController:request_use_blade_expand()
+  return request_blade_skill_internal(self, Config.BLADE_SKILL.EXPAND)
+end
+
 function HudController:request_buy_shop_item(goodsId)
   local d = get_internal(self)
   local host = d.host
@@ -905,9 +950,10 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
     hudTimerChanged, respawnChanged = step_timers_internal(d, stepDt, validNow and d.hasHudAuthDefense)
   end
   reconcile_defense_timers(d, d.hudStats, charAttrs, validNow and now or nil, effUid)
+  local expandAvailChanged = refresh_expand_availability(d.hudStats)
 
   local shopFieldsChanged = (Stats.has_temp_speed_mod(d.hudStats) ~= oldTempSpeed)
-  local timerChanged = hudTimerChanged or has_display_timer_changed(d, d.hudStats, d.lastNow, effUid)
+  local timerChanged = hudTimerChanged or expandAvailChanged or has_display_timer_changed(d, d.hudStats, d.lastNow, effUid)
   local hasSignalUpdate = uidChanged or maskChanged or timerChanged or respawnChanged or shopFieldsChanged
   if hasSignalUpdate then
     spoke.batch(
