@@ -1093,6 +1093,7 @@ describe("repo mechanical contracts", function()
       "server/ai_bots/ai_intent_scorer.lua",
       "server/ai_bots/ai_steering.lua",
       "server/ai_bots/ai_item_policy.lua",
+      "server/ai_bots/ai_skill_policy.lua",
     }
     local forbiddenStageDeps = {
       ["server.ai_bots.arena_bot_brain"] = true,
@@ -1101,6 +1102,7 @@ describe("repo mechanical contracts", function()
       ["server.ai_bots.ai_intent_scorer"] = true,
       ["server.ai_bots.ai_steering"] = true,
       ["server.ai_bots.ai_item_policy"] = true,
+      ["server.ai_bots.ai_skill_policy"] = true,
     }
     for _, path in ipairs(aiStageFiles) do
       local stageCode = strip_comments_only(read_text(path))

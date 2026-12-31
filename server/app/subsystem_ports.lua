@@ -69,6 +69,16 @@ function SubsystemPorts.build_bot_ports(ctx)
       end
       return outcome
     end,
+    cast_blade_skill = function(uid, skillId)
+      local player = ctx.players[uid]
+      if not player or not player.isBot or player.isDummy then
+        return nil
+      end
+      return SessionLifecycle.on_intent(ctx, uid, {
+        kind = Config.INTENT_KIND.USE_BLADE_SKILL,
+        skillId = skillId,
+      })
+    end,
     get_player_position = getPos,
     get_real_player_count = function()
       return ctx.playerCount
