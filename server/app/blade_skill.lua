@@ -5,10 +5,32 @@ local BladeSkillMath = Kernel.BladeSkillMath
 local Protocol = require("common.protocol.api").Protocol
 local SyncBroadcast = require("server.app.sync_broadcast")
 
--- 刀阵扩张服务端生命周期服务：负责发动、终止、逐拍推进与冷却持久（跨阵亡/重铸保留）
+-- 双招生效服务端生命周期服务：负责发动、终止、逐拍推进与冷却持久（跨阵亡/重铸保留）
 local BladeSkill = {}
 
 local SKILL_IDS = { Config.BLADE_SKILL.EXPAND, Config.BLADE_SKILL.DEFENSE }
+local stepUids = {}
+local stepFxEvents = {}
+
+local function compare_uid(a, b)
+  return tostring(a) < tostring(b)
+end
+
+local function has_tracked_work(player, now)
+  local active = player.skillActive
+  local cds = player.skillCooldowns
+  local cdMap = player._skillLastHudCdSecMap
+  for i = 1, #SKILL_IDS do
+    local skillId = SKILL_IDS[i]
+    if active and active[skillId] ~= nil then
+      return true
+    end
+    if (cds and (cds[skillId] or 0.0) > now) or (cdMap and (cdMap[skillId] or 0) > 0) then
+      return true
+    end
+  end
+  return false
+end
 
 local function make_skill_event(ctx, evType, player, skillId, now, reason, activeEnd, cooldownEnd, duration)
   local getPos = ctx._world and (ctx._world.get_player_xyz or ctx._world.get_player_position)
@@ -106,6 +128,8 @@ function BladeSkill.cast(ctx, player, skillId, now)
   Stats.sync_effective_blade_length(player, now)
 
   SyncBroadcast.sync_player(ctx, player, now)
+  player._bladeSkillLastExpandEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[1], now)
+  player._bladeSkillLastDefenseEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[2], now)
   SyncBroadcast.send_hud(ctx, player, now)
   local ev = make_skill_event(ctx, Protocol.FX_EVENT_TYPE.BLADE_SKILL_STARTED, player, skillId, now,
     nil, activeEnd, cdEnd, profile.duration)
@@ -125,16 +149,23 @@ end
 
 -- 每拍在收集碰撞快照前推进两招：自然到期清理、全碎/阵亡即时终止、冷却秒级 HUD 刷新
 function BladeSkill.step_all(ctx, now)
-  local uids = {}
+  local uids = stepUids
+  local n = 0
   for uid, player in pairs(ctx.players) do
-    if player.skillActive or player.skillCooldowns then
-      uids[#uids + 1] = uid
+    if has_tracked_work(player, now) then
+      n = n + 1
+      uids[n] = uid
     end
   end
-  table.sort(uids, function(a, b) return tostring(a) < tostring(b) end)
+  for i = n + 1, #uids do
+    uids[i] = nil
+  end
+  table.sort(uids, compare_uid)
 
-  local fxEvents = {}
-  for _, uid in ipairs(uids) do
+  local fxEvents = stepFxEvents
+  local fxCount = 0
+  for i = 1, n do
+    local uid = uids[i]
     local player = ctx.players[uid]
     if player then
       local playerDirty = false
@@ -156,12 +187,11 @@ function BladeSkill.step_all(ctx, now)
         if terminatedReason then
           local ev = BladeSkill.terminate_with_event(ctx, player, skillId, terminatedReason, now)
           if ev then
-            fxEvents[#fxEvents + 1] = ev
+            fxCount = fxCount + 1
+            fxEvents[fxCount] = ev
           end
           playerDirty = true
           hudDirty = true
-        elseif activeRec ~= nil then
-          playerDirty = true
         end
 
         local cdEnd = BladeSkillMath.get_cooldown_end(player, skillId)
@@ -175,21 +205,44 @@ function BladeSkill.step_all(ctx, now)
         if cdSec ~= cdMap[skillId] then
           cdMap[skillId] = cdSec
           hudDirty = true
+          if cdSec == 0 then
+            playerDirty = true
+          end
         end
       end
+      local _, prevBase = Stats.sync_effective_blade_length(player, now)
+      local newLength = player.stats and player.stats.bladeLength
+      if player._bladeSkillLastLength ~= nil and player._bladeSkillLastLength ~= newLength then
+        playerDirty = true
+      elseif player._bladeSkillLastBase ~= nil and player._bladeSkillLastBase ~= prevBase then
+        playerDirty = true
+      end
+      local expandEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[1], now)
+      local defenseEnd = BladeSkillMath.get_active_end(player, SKILL_IDS[2], now)
+      if player._bladeSkillLastExpandEnd ~= expandEnd or player._bladeSkillLastDefenseEnd ~= defenseEnd then
+        playerDirty = true
+      end
       if playerDirty then
-        Stats.sync_effective_blade_length(player, now)
-        -- host 内部按值缓存，未变化属性不会重复写引擎
         SyncBroadcast.sync_player(ctx, player, now)
       end
+      player._bladeSkillLastLength = newLength
+      player._bladeSkillLastBase = prevBase
+      player._bladeSkillLastExpandEnd = expandEnd
+      player._bladeSkillLastDefenseEnd = defenseEnd
       if hudDirty then
         SyncBroadcast.send_hud(ctx, player, now)
       end
     end
   end
+  for i = 1, n do
+    uids[i] = nil
+  end
 
-  if #fxEvents > 0 then
+  if fxCount > 0 then
     ctx._net.broadcast_fx(Protocol.pack_fx_batch(fxEvents))
+  end
+  for i = 1, fxCount do
+    fxEvents[i] = nil
   end
 end
 
