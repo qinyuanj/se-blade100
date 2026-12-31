@@ -330,8 +330,8 @@ describe("blade100 #248 复活商城左右分栏客户端", function()
     assert.matches("清零", fx.byName.label_autoRespawnStatus.Text)
 
     local permOrder = {
-      GOODS_ID.PERM_LV, GOODS_ID.PERM_CNT, GOODS_ID.PERM_SPD,
-      GOODS_ID.PERM_LEN, GOODS_ID.PERM_MOVE, GOODS_ID.PERM_HP,
+      GOODS_ID.PERM_LV, GOODS_ID.PERM_CNT, GOODS_ID.PERM_LEN,
+      GOODS_ID.PERM_SPD, GOODS_ID.PERM_MOVE, GOODS_ID.PERM_HP,
     }
     local cardRects = {}
     for _, gid in ipairs(permOrder) do
@@ -340,18 +340,21 @@ describe("blade100 #248 复活商城左右分栏客户端", function()
       cardRects[gid] = r
     end
     assert.is_near(cardRects[GOODS_ID.PERM_LV].cy, cardRects[GOODS_ID.PERM_CNT].cy, 1e-2, "perm row 0 aligned")
-    assert.is_near(cardRects[GOODS_ID.PERM_CNT].cy, cardRects[GOODS_ID.PERM_SPD].cy, 1e-2, "perm row 0 aligned")
-    assert.is_near(cardRects[GOODS_ID.PERM_LEN].cy, cardRects[GOODS_ID.PERM_MOVE].cy, 1e-2, "perm row 1 aligned")
+    assert.is_near(cardRects[GOODS_ID.PERM_CNT].cy, cardRects[GOODS_ID.PERM_LEN].cy, 1e-2, "perm row 0 aligned")
+    assert.is_near(cardRects[GOODS_ID.PERM_SPD].cy, cardRects[GOODS_ID.PERM_MOVE].cy, 1e-2, "perm row 1 aligned")
     assert.is_near(cardRects[GOODS_ID.PERM_MOVE].cy, cardRects[GOODS_ID.PERM_HP].cy, 1e-2, "perm row 1 aligned")
-    assert.is_true(cardRects[GOODS_ID.PERM_LEN].y2 <= cardRects[GOODS_ID.PERM_LV].y1 + 1e-2, "perm row 1 below row 0")
+    assert.is_true(cardRects[GOODS_ID.PERM_SPD].y2 <= cardRects[GOODS_ID.PERM_LV].y1 + 1e-2, "perm row 1 below row 0")
     assert.is_true(cardRects[GOODS_ID.PERM_LV].x1 < cardRects[GOODS_ID.PERM_CNT].x1
-      and cardRects[GOODS_ID.PERM_CNT].x1 < cardRects[GOODS_ID.PERM_SPD].x1, "perm columns left to right")
+      and cardRects[GOODS_ID.PERM_CNT].x1 < cardRects[GOODS_ID.PERM_LEN].x1, "perm columns left to right")
+    assert.is_true(cardRects[GOODS_ID.PERM_SPD].x1 < cardRects[GOODS_ID.PERM_MOVE].x1
+      and cardRects[GOODS_ID.PERM_MOVE].x1 < cardRects[GOODS_ID.PERM_HP].x1, "perm row 1 columns left to right")
     local charmRect = compute_screen_rect(fx.byName["panel_shopCardBorder_" .. GOODS_ID.RESPAWN_CHARM], fx.rootNode)
     assert_inside(charmRect, rightRect, "charm card in right")
-    assert.is_true(charmRect.y2 <= cardRects[GOODS_ID.PERM_LEN].y1 + 1e-2, "charm card separately below six perm cards")
+    assert.is_true(charmRect.y2 <= cardRects[GOODS_ID.PERM_HP].y1 + 1e-2, "charm card separately below six perm cards")
 
     local cntBtn = fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT]
     cntBtn.OnClicked:Fire()
+    fx.byName.btn_shopDetailConfirm.OnClicked:Fire()
     assert.are.equal(1, #h.paymentPrompts)
     assert.are.equal(GOODS_ID.PERM_CNT, h.paymentPrompts[1].goodsId)
     h.advance(0.6)
@@ -431,6 +434,7 @@ describe("blade100 #248 复活商城左右分栏客户端", function()
 
     local promptsBefore = #h.paymentPrompts
     fx.byName["btn_shop_" .. GOODS_ID.PERM_CNT].OnClicked:Fire()
+    fx.byName.btn_shopDetailConfirm.OnClicked:Fire()
     assert.are.equal(promptsBefore + 1, #h.paymentPrompts, "重排后商品按钮仍可交互")
     assert.are.equal(GOODS_ID.PERM_CNT, h.paymentPrompts[#h.paymentPrompts].goodsId)
   end)

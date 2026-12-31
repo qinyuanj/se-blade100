@@ -714,7 +714,7 @@ local function mount_session(opts)
         expandSkillFn()
       end,
       onBuyShopItem = function(goodsId)
-        hud:request_buy_shop_item(goodsId)
+        return hud:request_buy_shop_item(goodsId)
       end,
       onCancelPause = function()
         hud:cancel_paid_respawn()

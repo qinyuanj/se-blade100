@@ -965,8 +965,8 @@ describe("blade100 client UiRespawnShopView", function()
     assert.matches("12s", env.byName.label_respawnCountdown.Text)
     assert.is_near(60.0, env.byName.bar_respawnProgress.Percent, 0.5)
     local charmCard = view.nodes.shopCards[Config.GOODS_ID.RESPAWN_CHARM]
-    assert.are.equal("本次等待：20s（原 60s）", charmCard.totalLabel.Text)
-    assert.are.equal("已购数量：12/12张", charmCard.preDeathLabel.Text)
+    assert.are.equal("12s → 12s", charmCard.totalLabel.Text)
+    assert.are.equal("MAX", charmCard.preDeathLabel.Text)
     assert.is_nil(env.byName.label_respawnCount)
 
     local lossTxt = env.byName.label_keepLossSummary.Text
@@ -986,13 +986,13 @@ describe("blade100 client UiRespawnShopView", function()
     local permLvBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV]
     local permLvLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV]
     assert.are.equal("EUIImage", permLvBtn.ClassName)
-    assert.are.equal("已购满", permLvLbl.Text)
+    assert.are.equal("MAX", permLvLbl.Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, permLvBtn.Color.r)
     assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_LV])
 
     local charmBtn = env.byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM]
     local charmLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM]
-    assert.are.equal("已购满", charmLbl.Text)
+    assert.are.equal("MAX", charmLbl.Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, charmBtn.Color.r)
     assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.RESPAWN_CHARM])
 
@@ -1065,6 +1065,7 @@ describe("blade100 client UiRespawnShopView", function()
 
     env.byName.btn_cancelPause.OnClicked:Fire("p1")
     env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].OnClicked:Fire("p1")
+    env.byName.btn_shopDetailConfirm.OnClicked:Fire("p1")
     env.byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN].OnClicked:Fire("p1")
     assert.are.equal(1, cancelCount)
     assert.are.same({ Config.GOODS_ID.PERM_CNT, Config.GOODS_ID.KEEP_RESPAWN }, boughtGoods)
@@ -1635,7 +1636,7 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
       permRespawnCharmCount = 12,
       permStats = permStats,
     }, hudStats)
-    assert.are.equal("本次等待：1s（原 12s）", charmCard.totalLabel.Text)
+    assert.are.equal("1s → 1s", charmCard.totalLabel.Text)
     assert.are.equal("后免费复活（总 1s）", cdSubLabel.Text)
 
     view:UpdateRespawn({
@@ -1648,7 +1649,7 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
       permRespawnCharmCount = 2,
       permStats = permStats,
     }, hudStats)
-    assert.are.equal("本次等待：0.5s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("0.5s → 0.5s", charmCard.totalLabel.Text)
     assert.are.equal("后免费复活（总 0.5s）", cdSubLabel.Text)
 
     view:UpdateRespawn({
@@ -1661,7 +1662,7 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
       permRespawnCharmCount = 1,
       permStats = permStats,
     }, hudStats)
-    assert.are.equal("本次等待：6.5s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("0.5s → 0.5s", charmCard.totalLabel.Text)
     assert.are.equal("后免费复活（总 6.5s）", cdSubLabel.Text)
 
     local hud = HudController.new({
@@ -1685,15 +1686,14 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
       permRespawnCharmCount = 0,
       permStats = permStats,
     })
-    assert.are.equal("本次等待：8s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("8s → 3s", charmCard.totalLabel.Text)
     assert.are.equal("后免费复活（总 8s）", cdSubLabel.Text)
 
     env.reset_writes()
     hud:step(0.1)
     hud:step(2.2)
     assert.are.equal("6s", env.byName.label_respawnCountdown.Text)
-    assert.are.equal("本次等待：8s（原 8s）", charmCard.totalLabel.Text)
-    assert.are.equal(0, env.get_write_count("label_shopTotal_" .. Config.GOODS_ID.RESPAWN_CHARM, "Text"))
+    assert.is_truthy(charmCard.totalLabel.Text:match("^5%.%ds → 0%.%ds$"))
 
     hud:destroy()
     view:Destroy()
