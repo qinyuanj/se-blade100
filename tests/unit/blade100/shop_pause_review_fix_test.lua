@@ -185,7 +185,7 @@ describe("issue 236 评审修复：详情暂停闭环与商城热路径", functi
       },
       {
         tag = "prompt",
-        text = "关闭弹窗或取消恢复",
+        text = "点面板空白或恢复按钮",
         enter = function(h)
           h.click_card(GOODS_ID.PERM_CNT)
           h.click_confirm()
@@ -193,7 +193,7 @@ describe("issue 236 评审修复：详情暂停闭环与商城热路径", functi
       },
       {
         tag = "pay",
-        text = "点任意处恢复",
+        text = "点面板空白或恢复按钮",
         enter = function(h)
           h.fx.byName["btn_shop_" .. GOODS_ID.KEEP_RESPAWN].OnClicked:Fire("hero")
           h.pump()

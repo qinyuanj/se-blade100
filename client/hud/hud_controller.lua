@@ -83,7 +83,16 @@ local function deep_copy_table(value, seen)
 end
 
 local function make_readonly_copy_signal(inner)
-  local wrappedByFn = setmetatable({}, { __mode = "k" })
+  local wrappedListByFn = setmetatable({}, { __mode = "k" })
+  local function remove_all(_, fn)
+    local list = wrappedListByFn[fn]
+    if list then
+      wrappedListByFn[fn] = nil
+      for i = 1, #list do
+        inner:unsubscribe(list[i])
+      end
+    end
+  end
   return {
     now = function()
       return deep_copy_table(inner:now())
@@ -92,16 +101,15 @@ local function make_readonly_copy_signal(inner)
       local wrapped = function(v)
         return fn(deep_copy_table(v))
       end
-      wrappedByFn[fn] = wrapped
+      local list = wrappedListByFn[fn]
+      if not list then
+        list = {}
+        wrappedListByFn[fn] = list
+      end
+      list[#list + 1] = wrapped
       return inner:subscribe(wrapped)
     end,
-    unsubscribe = function(_, fn)
-      local wrapped = wrappedByFn[fn]
-      if wrapped then
-        wrappedByFn[fn] = nil
-        inner:unsubscribe(wrapped)
-      end
-    end,
+    unsubscribe = remove_all,
   }
 end
 
@@ -271,6 +279,9 @@ local function reset_pause_holds(d)
   d.pauseHolds.payment = false
   d.pauseRequested = false
   d.pauseLockedOut = false
+  d.pauseGoodsId = nil
+  d.pauseToken = nil
+  d.pauseSeq = (d.pauseSeq or 0) + 1
 end
 
 local function is_dead_visible(d)
@@ -282,7 +293,10 @@ local function ensure_pause_for_holds(d, goodsId)
   if not has_pause_hold(d) then
     return false
   end
-  if d.pauseRequested or d.pauseLockedOut then
+  if d.pauseLockedOut then
+    return false
+  end
+  if d.pauseRequested then
     return false
   end
   if not is_dead_visible(d) then
@@ -293,6 +307,8 @@ local function ensure_pause_for_holds(d, goodsId)
     goodsId = goodsId,
   })
   d.pauseRequested = true
+  d.pauseGoodsId = goodsId
+  d.pauseSeq = (d.pauseSeq or 0) + 1
   return true
 end
 
@@ -310,7 +326,14 @@ local function release_pause_if_idle(d)
   end
   emit_send_intent(d.host, {
     kind = Config.INTENT_KIND.CANCEL_RESPAWN_PAUSE,
+    goodsId = d.pauseGoodsId or d.respawnState and d.respawnState.pauseGoodsId or nil,
+    pauseToken = d.pauseToken or (d.respawnState and d.respawnState.pauseToken or nil),
+    lifeId = d.respawnState and d.respawnState.lifeId or nil,
   })
+  d.releaseMarkSeq = d.pauseSeq or 0
+  d.pauseSeq = (d.pauseSeq or 0) + 1
+  d.pauseGoodsId = nil
+  d.pauseToken = nil
   return true
 end
 
@@ -323,9 +346,37 @@ local function apply_pause_acknowledgement(d, nextRs, wasDeadVisible)
     return
   end
   if nextRs.isPaused == true then
+    if nextRs.pauseToken ~= nil then
+      d.pauseToken = nextRs.pauseToken
+    end
+    if nextRs.pauseGoodsId ~= nil then
+      d.pauseGoodsId = nextRs.pauseGoodsId
+    end
+    return
+  end
+  if has_pause_hold(d) then
+    if (d.pauseSeq or 0) > (d.releaseMarkSeq or -1)
+      and nextRs.releasedGoodsId ~= nil and d.pauseGoodsId ~= nextRs.releasedGoodsId
+    then
+      return
+    end
+    if nextRs.releasedPauseToken ~= nil and d.pauseToken ~= nil
+      and nextRs.releasedPauseToken ~= d.pauseToken
+    then
+      return
+    end
+    if nextRs.releasedGoodsId ~= nil and d.pauseGoodsId ~= nil
+      and nextRs.releasedGoodsId ~= d.pauseGoodsId
+    then
+      return
+    end
+  elseif nextRs.releasedPauseToken ~= nil and d.pauseToken ~= nil
+    and nextRs.releasedPauseToken ~= d.pauseToken
+  then
     return
   end
   d.pauseRequested = false
+  d.pauseToken = nil
   if nextRs.respawnPauseExhausted == true then
     d.pauseLockedOut = true
   end
@@ -852,7 +903,7 @@ function HudController:on_state_message(payload, charAttrs, now)
       respawnTotal = payload.respawnTotal or 0.0,
       displaySeconds = payload.displaySeconds or math.ceil(remain - 1e-9),
       respawnCount = payload.respawnCount or 0,
-      killCount = payload.killCount or 0,
+      killCount = payload.killCount,
       killStreak = payload.killStreak or 0,
       preDeathKillStreak = payload.preDeathKillStreak,
       permRespawnCharmCount = charms,
@@ -862,6 +913,11 @@ function HudController:on_state_message(payload, charAttrs, now)
       shopItems = shopItems,
       isPaused = payload.isPaused == true,
       pauseRemain = payload.pauseRemain or 0.0,
+      lifeId = payload.lifeId,
+      pauseGoodsId = payload.pauseGoodsId,
+      pauseToken = payload.pauseToken,
+      releasedGoodsId = payload.releasedGoodsId,
+      releasedPauseToken = payload.releasedPauseToken,
       respawnPauseBudget = payload.respawnPauseBudget or 0.0,
       respawnPauseExhausted = payload.respawnPauseExhausted == true,
       canAutoRespawn = payload.canAutoRespawn == true,

@@ -96,6 +96,9 @@ function Economy.init_respawn_pause(player)
   player.respawnPauseStart = 0.0
   player.respawnPauseBudget = Config.RESPAWN_PAUSE_MAX_SECONDS
   player.respawnPauseExhausted = false
+  player.respawnPauseGoodsId = nil
+  player.respawnPauseLifeId = nil
+  player.respawnPauseToken = 0
 end
 
 function Economy.clear_respawn_pause(player)
@@ -107,6 +110,8 @@ function Economy.clear_respawn_pause(player)
   player.respawnPauseStart = 0.0
   player.respawnPauseBudget = 0.0
   player.respawnPauseExhausted = false
+  player.respawnPauseGoodsId = nil
+  player.respawnPauseLifeId = nil
 end
 
 function Economy:load_player_perm(storage, userId)
@@ -226,9 +231,18 @@ local function flush_record(self, storage, userId, record, player)
     return false, "perm_load_failed"
   end
   if not storage or not storage.save_perm then
+    self.pendingDirty[userId] = record
+    if player then
+      player.permDirty = true
+      player.tutorialDirty = true
+    end
     return false, "save_perm_unavailable"
   end
   local savedTutorial = nil
+  if player then
+    player.permDirty = false
+    player.tutorialDirty = false
+  end
   local ok, err = storage.save_perm(userId, record, function(existing, incoming)
     return merge_record_for_save(existing, incoming, function(mergedTutorial)
       savedTutorial = mergedTutorial
@@ -251,13 +265,9 @@ local function flush_record(self, storage, userId, record, player)
       end
     end
     if player then
-      local current = Economy.build_perm_record(player)
-      if savedTutorial then
-        current.tutorial = TutorialState.copy(savedTutorial)
-      end
-      if records_equal(current, savedRecord) then
-        player.permDirty = false
-        player.tutorialDirty = false
+      if not player.permDirty and not player.tutorialDirty
+        and tutorials_equal(player.tutorial, savedRecord.tutorial)
+      then
         self.pendingDirty[userId] = nil
       end
     elseif self.pendingDirty[userId] and records_equal(self.pendingDirty[userId], savedRecord) then
@@ -268,6 +278,7 @@ local function flush_record(self, storage, userId, record, player)
   self.pendingDirty[userId] = record
   if player then
     player.permDirty = true
+    player.tutorialDirty = true
   end
   return false, err
 end
@@ -585,6 +596,12 @@ function Economy:pause_respawn_timer(player, now, payload)
   if player.respawnPaused then
     local pauseStep = self:step_respawn_pause(player, tNow)
     if pauseStep.paused then
+      local reqGoods = payload and type(payload.goodsId) == "string" and payload.goodsId or nil
+      local holderChanged = reqGoods ~= nil and reqGoods ~= player.respawnPauseGoodsId
+      if holderChanged then
+        player.respawnPauseGoodsId = reqGoods
+        player.respawnPauseLifeId = player.lifeId
+      end
       return {
         handled = true,
         ok = false,
@@ -592,7 +609,7 @@ function Economy:pause_respawn_timer(player, now, payload)
         isPaused = true,
         pauseEnd = player.respawnPauseEnd,
         pauseRemain = math.max(0.0, player.respawnPauseEnd - tNow),
-      }, nil
+      }, holderChanged and { sendRespawnState = true } or nil
     end
   end
 
@@ -621,6 +638,9 @@ function Economy:pause_respawn_timer(player, now, payload)
   player.respawnPaused = true
   player.respawnPauseStart = tNow
   player.respawnPauseEnd = tNow + dur
+  player.respawnPauseToken = (player.respawnPauseToken or 0) + 1
+  player.respawnPauseGoodsId = (payload and type(payload.goodsId) == "string") and payload.goodsId or nil
+  player.respawnPauseLifeId = player.lifeId
 
   local promptGoods = nil
   if payload and payload.prompt == true and payload.goodsId then
@@ -650,7 +670,7 @@ function Economy:pause_respawn_timer(player, now, payload)
   }
 end
 
-function Economy:cancel_respawn_pause(player, now)
+function Economy:cancel_respawn_pause(player, now, payload)
   if is_dummy_user(player and player.userId, player) then
     return { handled = true, ok = false, reason = "dummy_forbidden" }, nil
   end
@@ -658,6 +678,24 @@ function Economy:cancel_respawn_pause(player, now)
     return { handled = true, ok = false, reason = "not_dead" }, nil
   end
   local tNow = now or 0.0
+  if player.respawnPaused and type(payload) == "table" then
+    local mismatchGoods = payload.goodsId ~= nil and payload.goodsId ~= player.respawnPauseGoodsId
+    local mismatchToken = payload.pauseToken ~= nil and payload.pauseToken ~= player.respawnPauseToken
+    local mismatchLife = payload.lifeId ~= nil and player.lifeId ~= nil and payload.lifeId ~= player.lifeId
+    if mismatchGoods or mismatchToken or mismatchLife then
+      return {
+        handled = true,
+        ok = false,
+        reason = "pause_holder_mismatch",
+        isPaused = true,
+        pauseRemain = math.max(0.0, (player.respawnPauseEnd or tNow) - tNow),
+      }, {
+        sendRespawnState = true,
+      }
+    end
+  end
+  local releasedGoodsId = player.respawnPaused and player.respawnPauseGoodsId or nil
+  local releasedPauseToken = player.respawnPaused and player.respawnPauseToken or nil
   if player.respawnPaused then
     local spent = math.max(0.0, tNow - (player.respawnPauseStart or tNow))
     local prevBudget = player.respawnPauseBudget
@@ -677,6 +715,8 @@ function Economy:cancel_respawn_pause(player, now)
   player.respawnPaused = false
   player.respawnPauseEnd = 0.0
   player.respawnPauseStart = 0.0
+  player.respawnPauseGoodsId = nil
+  player.respawnPauseLifeId = nil
   return {
     handled = true,
     ok = true,
@@ -684,6 +724,8 @@ function Economy:cancel_respawn_pause(player, now)
     pauseRemain = 0.0,
   }, {
     sendRespawnState = true,
+    releasedGoodsId = releasedGoodsId,
+    releasedPauseToken = releasedPauseToken,
   }
 end
 
@@ -742,8 +784,15 @@ function Economy:process_purchase(player, userId, goodsId, count, txId, now)
   if res.ok and effects and effects.sendRespawnState
     and player.state == Config.PLAYER_STATE.DEAD
     and player.respawnPaused then
-    self:cancel_respawn_pause(player, tNow)
-    effects.sendRespawnState = true
+    local pauseLifeMatches = player.respawnPauseLifeId == nil or player.respawnPauseLifeId == player.lifeId
+    if player.respawnPauseGoodsId == goodsId and pauseLifeMatches then
+      local _, cancelEffects = self:cancel_respawn_pause(player, tNow)
+      effects.sendRespawnState = true
+      if cancelEffects then
+        effects.releasedGoodsId = cancelEffects.releasedGoodsId
+        effects.releasedPauseToken = cancelEffects.releasedPauseToken
+      end
+    end
   end
   return res, effects
 end

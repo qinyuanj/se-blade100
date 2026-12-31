@@ -197,4 +197,34 @@ describe("issue 236 评审修复：画幅布局与主题配色", function()
     hudView._stats._refresh_detail = origRefresh
     assert.are.equal(0, refreshCount, "属性与报价未变时无关计时刷新不触发全量详情重算")
   end)
+
+  it("高7 属性详情报价节流按当前可控时间推进并在报价变化时更新金额", function()
+    local price = 100
+    local quoteCalls = 0
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1920,
+      sh = 1080,
+      localUserId = "p1",
+      commodityService = {
+        GetGoodsInfo = function()
+          quoteCalls = quoteCalls + 1
+          return { Price = { [RelayoutEnv.CURRENCY_TYPE.GOLD] = price } }
+        end,
+      },
+    })
+    local client = ClientInit.Init({ env = fx.env })
+    local hudView = client.views.hud
+    hudView:UpdateHud({ permStats = { len = 2 }, runStats = {} }, nil, 100.0)
+    fx.byName.btn_statPlus_len.OnClicked:Fire("p1")
+    assert.is_true(fx.byName.panel_statDetail.Visible)
+    assert.are.equal("100", fx.byName.label_statDetailPriceAmount.Text)
+
+    local callsAfterOpen = quoteCalls
+    price = 137
+    hudView:UpdateHud({ permStats = { len = 2 }, runStats = {}, serverTime = 100.0 }, nil, 100.4)
+    assert.are.equal(callsAfterOpen, quoteCalls, "未达 1s 门限不重复查报价")
+    hudView:UpdateHud({ permStats = { len = 2 }, runStats = {}, serverTime = 100.0 }, nil, 101.2)
+    assert.is_true(quoteCalls > callsAfterOpen, "serverTime 不变但当前时间已过时仍刷新报价")
+    assert.are.equal("137", fx.byName.label_statDetailPriceAmount.Text)
+  end)
 end)

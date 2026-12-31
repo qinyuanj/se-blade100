@@ -292,7 +292,7 @@ function UiHudView:UpdateHud(hudStats, maskOverride, now)
   end
   local bladeLevel, bladeCount, resolvedHpMaxInt, isDead, stunRemain =
     self._survival:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, self.layout, self.api, capsules, now)
-  self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api)
+  self._stats:update(hudStats, bladeLevel, bladeCount, resolvedHpMaxInt, self.api, now)
   self._itemMiniboard:update_held_item(hudStats, isDead, stunRemain, self.api)
   self._skill:update(hudStats, now, self.api)
 end

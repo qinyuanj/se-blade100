@@ -196,6 +196,37 @@ describe("blade100 HudController reactive session store signals", function()
   end)
 
 
+  it("高9 深拷贝订阅对同一回调重复订阅 3 次后一次退订全部移除", function()
+    local hud = HudController.new({ localUserId = "p1" })
+    local signal = hud.signals.tutorial
+    local calls = 0
+    local fn = function()
+      calls = calls + 1
+    end
+    signal:subscribe(fn)
+    signal:subscribe(fn)
+    signal:subscribe(fn)
+    hud:on_state_message({
+      kind = "tutorial_progress",
+      serverTime = 10.0,
+      status = "active",
+      step = "move",
+      active = true,
+    }, nil, 10.0)
+    assert.are.equal(3, calls, "重复订阅 3 次每次通知应触发 3 次")
+
+    signal:unsubscribe(fn)
+    hud:on_state_message({
+      kind = "tutorial_progress",
+      serverTime = 10.2,
+      status = "active",
+      step = "pickup",
+      active = true,
+    }, nil, 10.2)
+    assert.are.equal(3, calls, "一次按原回调退订必须移除全部包装订阅")
+    hud:destroy()
+  end)
+
   it("respawnHudMemo 只读值指纹覆盖商城全部消费字段并截断无关 hud_stats 变化", function()
     local hud = HudController.new({ localUserId = "p1" })
     local memo = hud.signals.respawnHudMemo

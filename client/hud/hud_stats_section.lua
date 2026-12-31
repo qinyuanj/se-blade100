@@ -131,30 +131,53 @@ function HudStatsSection.new()
   self._lastHudStats = nil
   self._lastApi = nil
   self._layout = nil
-  self._detailSig = nil
+  self._dKey = nil
+  self._dCapFlag = nil
+  self._dPermSnap = {}
+  self._dRunSnap = {}
   self._detailQuoteAt = nil
   return self
 end
 
-local function detail_state_signature(hudStats, key)
+local function detail_input_scalars(hudStats, key)
   local src = type(hudStats) == "table" and hudStats or EMPTY_STATS
   local perm = type(src.permStats) == "table" and src.permStats or EMPTY_STATS
   local run = type(src.runStats) == "table" and src.runStats or EMPTY_STATS
   local meta = find_meta(key)
-  local permKey = meta and meta.permKey or key
   local caps = type(src.permCaps) == "table" and src.permCaps or nil
+  local permKey = meta and meta.permKey or key
   local capFlag = caps and (caps[permKey] == true and 1 or 0) or -1
-  local parts = { tostring(key or "") }
+  return perm, run, capFlag
+end
+
+local function detail_inputs_unchanged(self, hudStats, key)
+  if self._dKey ~= key then
+    return false
+  end
+  local perm, run, capFlag = detail_input_scalars(hudStats, key)
+  if self._dCapFlag ~= capFlag then
+    return false
+  end
+  local pSnap, rSnap = self._dPermSnap, self._dRunSnap
   for i = 1, #STAT_KEYS do
     local k = STAT_KEYS[i]
-    parts[#parts + 1] = tostring(perm[k] or 0)
+    if (perm[k] or 0) ~= pSnap[k] or (run[k] or 0) ~= rSnap[k] then
+      return false
+    end
   end
+  return true
+end
+
+local function store_detail_inputs(self, hudStats, key)
+  local perm, run, capFlag = detail_input_scalars(hudStats, key)
+  self._dKey = key
+  self._dCapFlag = capFlag
+  local pSnap, rSnap = self._dPermSnap, self._dRunSnap
   for i = 1, #STAT_KEYS do
     local k = STAT_KEYS[i]
-    parts[#parts + 1] = tostring(run[k] or 0)
+    pSnap[k] = perm[k] or 0
+    rSnap[k] = run[k] or 0
   end
-  parts[#parts + 1] = tostring(capFlag)
-  return table.concat(parts, "|")
 end
 
 function HudStatsSection:init(opts)
@@ -867,11 +890,8 @@ function HudStatsSection:_refresh_detail(hudStats, api)
   if self._layout then
     self:_apply_detail_layout(self._layout, api or self._lastApi)
   end
-  self._detailSig = detail_state_signature(hudStats, key)
-  local serverTime = tonumber(hudStats and hudStats.serverTime)
-  if serverTime ~= nil then
-    self._detailQuoteAt = serverTime
-  end
+  store_detail_inputs(self, hudStats, key)
+  self._detailQuoteAt = self._lastUpdateNow or tonumber(hudStats and hudStats.serverTime)
 end
 
 function HudStatsSection:open_detail(key)
@@ -881,7 +901,7 @@ function HudStatsSection:open_detail(key)
   end
   self._detailKey = key
   self._detailCapped = false
-  self._detailSig = nil
+  self._dKey = nil
   self._detailQuoteAt = nil
   set_visible(self.cache, "statDetailVisible", self.nodes.panel_statDetail, true)
   self:_refresh_detail(self._lastHudStats, self._lastApi)
@@ -894,7 +914,7 @@ function HudStatsSection:close_detail()
   end
   self._detailKey = nil
   self._detailCapped = false
-  self._detailSig = nil
+  self._dKey = nil
   set_visible(self.cache, "statDetailVisible", self.nodes.panel_statDetail, false)
   return true
 end
@@ -919,9 +939,11 @@ function HudStatsSection:confirm_detail_purchase()
   return false
 end
 
-function HudStatsSection:update(hudStats, bladeLevel, bladeCount, hpMaxInt, api)
+function HudStatsSection:update(hudStats, bladeLevel, bladeCount, hpMaxInt, api, now)
   self._lastHudStats = hudStats
   self._lastApi = api
+  local nowSec = tonumber(now) or tonumber(hudStats and hudStats.serverTime)
+  self._lastUpdateNow = nowSec
   local nodes = self.nodes
   local cache = self.cache
   local caps = hudStats.caps or EMPTY_CAPS
@@ -999,13 +1021,11 @@ function HudStatsSection:update(hudStats, bladeLevel, bladeCount, hpMaxInt, api)
   end
 
   if self._detailKey ~= nil then
-    local sig = detail_state_signature(hudStats, self._detailKey)
-    if self._detailSig ~= sig then
+    if not detail_inputs_unchanged(self, hudStats, self._detailKey) then
       self:_refresh_detail(hudStats, api)
     else
-      local serverTime = tonumber(hudStats and hudStats.serverTime)
-      if serverTime ~= nil and (self._detailQuoteAt == nil or serverTime - self._detailQuoteAt >= 1.0) then
-        self._detailQuoteAt = serverTime
+      if nowSec ~= nil and (self._detailQuoteAt == nil or nowSec - self._detailQuoteAt >= 1.0) then
+        self._detailQuoteAt = nowSec
         local meta = find_meta(self._detailKey)
         local priceHandle = self._detailPriceHandle
         local prevQuote = priceHandle.quote

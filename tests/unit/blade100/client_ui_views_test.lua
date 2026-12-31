@@ -1082,7 +1082,7 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.equal(2, #boughtGoods)
   end)
 
-  it("支付暂停时触摸复活界面任意处或整条横幅自动恢复倒计时，非暂停不误触且防连点，销毁后断开连接", function()
+  it("支付暂停时触摸面板空白或恢复按钮恢复倒计时，暗幕死绑定移除且销毁后断开连接", function()
     local env = make_mock_eui_env(1920, 1080)
     local cancelCount = 0
 
@@ -1144,7 +1144,8 @@ describe("blade100 client UiRespawnShopView", function()
     view:UpdateRespawn(rsPaused1, hudStats)
     assert.is_true(env.byName.panel_pauseLockBanner.TouchEnabled)
     assert.matches("12%.3s", env.byName.label_pauseLockText.Text)
-    assert.matches("点任意处恢复", env.byName.label_pauseLockText.Text)
+    assert.matches("点面板空白或恢复按钮", env.byName.label_pauseLockText.Text)
+    assert.are.equal(0, env.byName.scrim_respawn.OnTouchBegan.count(), "暗幕 scrim 不得保留触摸绑定")
 
     env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
     env.byName.panel_respawnShop.OnTouchBegan:Fire("p1")
