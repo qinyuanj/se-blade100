@@ -127,6 +127,8 @@ function MemoryWorldFxAdapter.new(opts)
   local redNameHistory = {}
   local killCallouts = {}
   local killCalloutFrame = {}
+  local damagedBars = {}
+  local damagedBarFrame = {}
 
   local fresnelCalls = {}
   local iceScaleCalls = {}
@@ -493,6 +495,24 @@ function MemoryWorldFxAdapter.new(opts)
     return true
   end
 
+  function visuals.sync_damaged_bar(userId, ratio, opacity)
+    damagedBarFrame[userId] = visualFrameId
+    local rec = damagedBars[userId]
+    if rec == nil then
+      rec = { userId = userId }
+      damagedBars[userId] = rec
+    end
+    rec.ratio = ratio
+    rec.opacity = opacity
+    rec.visible = (opacity or 0) > 0
+    return true
+  end
+
+  function visuals.remove_damaged_bar(userId)
+    damagedBars[userId] = nil
+    damagedBarFrame[userId] = nil
+  end
+
   function visuals.sync_debug_marker(x, y, z, sx, sy, sz, r, g, b)
     debugMarkerUsed = debugMarkerUsed + 1
     local unit = debugMarkerActive[debugMarkerUsed]
@@ -622,6 +642,13 @@ function MemoryWorldFxAdapter.new(opts)
       if killCalloutFrame[uid] ~= visualFrameId then
         killCallouts[uid] = nil
         killCalloutFrame[uid] = nil
+      end
+    end
+
+    for uid in pairs(damagedBars) do
+      if damagedBarFrame[uid] ~= visualFrameId then
+        damagedBars[uid] = nil
+        damagedBarFrame[uid] = nil
       end
     end
 
@@ -855,6 +882,8 @@ function MemoryWorldFxAdapter.new(opts)
     redNameFrame = {}
     killCallouts = {}
     killCalloutFrame = {}
+    damagedBars = {}
+    damagedBarFrame = {}
   end
 
   function adapter:is_disposed() return disposed end
@@ -904,6 +933,7 @@ function MemoryWorldFxAdapter.new(opts)
   function adapter:get_red_name_badges() return redNameBadges end
   function adapter:get_red_name_history() return redNameHistory end
   function adapter:get_kill_callouts() return killCallouts end
+  function adapter:get_damaged_bars() return damagedBars end
   function adapter:get_fresnel_calls() return fresnelCalls end
   function adapter:get_ice_scale_calls() return iceScaleCalls end
   function adapter:get_loot_hover_calls() return lootHoverCalls end
