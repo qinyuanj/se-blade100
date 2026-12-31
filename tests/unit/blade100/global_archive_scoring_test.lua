@@ -219,7 +219,7 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     assert.are.equal(0, #victimWrites)
   end)
 
-  it("真人击杀 AI 蛋仔或假人、AI 蛋仔与假人作为击杀者均不累计全服成绩也不写自定义数据", function()
+  it("真人击杀 AI 蛋仔累计全服人屠榜并异步写回，击杀假人及 AI 蛋仔或假人作为击杀者不写自定义数据", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 9002 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 6, maxBots = 4 })
 
@@ -235,9 +235,14 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     assert.is_not_nil(botUid)
 
     force_real_kill(host, rt, "p1", botUid)
-    assert.are.equal(0, rt:get_player_snapshot("p1").dirtyKillDelta)
-    host:tick_frames(rt, 3, Config.FIXED_DT)
+    assert.are.equal(1, rt:get_player_snapshot("p1").dirtyKillDelta)
     assert.are.equal(0, #archive_writes_for(host, "p1"))
+    host:tick_frames(rt, 3, Config.FIXED_DT)
+    assert.are.equal(0, rt:get_player_snapshot("p1").dirtyKillDelta)
+    local p1Writes = archive_writes_for(host, "p1")
+    assert.are.equal(1, #p1Writes)
+    assert.are.equal(1, p1Writes[1].kill)
+    assert.are.equal(0, p1Writes[1].respawn)
     assert.are.equal(0, #archive_writes_for(host, botUid))
 
     local dummyRes = rt:on_gm_command("p1", { action = "spawn_dummy", preset = "zero_blade" }, true)
@@ -246,13 +251,13 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     force_real_kill(host, rt, "p1", dummyUid)
     assert.are.equal(0, rt:get_player_snapshot("p1").dirtyKillDelta)
     host:tick_frames(rt, 3, Config.FIXED_DT)
-    assert.are.equal(0, #archive_writes_for(host, "p1"))
+    assert.are.equal(1, #archive_writes_for(host, "p1"))
     assert.are.equal(0, #archive_writes_for(host, dummyUid))
 
     host:tick_frames(rt, 3, Config.FIXED_DT)
     assert.are.equal(0, #archive_writes_for(host, botUid))
     assert.are.equal(0, #archive_writes_for(host, "p2"))
-    assert.are.equal(0, #host:get_archive_writes())
+    assert.are.equal(1, #host:get_archive_writes())
   end)
 
   it("全服复活榜仅真实玩家有效复活提交累计，免费/立即/保级每次阵亡计 1 次，首次出生与宽限期补购保级复活不重复计数", function()
@@ -1129,5 +1134,131 @@ describe("blade100 全服历史排行计分口径 (#227)", function()
     local writes = archive_writes_for(host, "p1")
     assert.is_true(#writes > 0)
     assert.are.equal(21, writes[#writes].kill)
+  end)
+
+  it("跨房间快速重进当宿主自定义数据读回零值时按历史下界自愈写回，且 clear_perm_save 保留该下界", function()
+    local sharedPerm = {}
+    local host1 = FakeHost.new({
+      start_time = 0.0,
+      seed = 9051,
+      perm_storage = sharedPerm,
+      archive_values = {
+        hero = { kill = 0, respawn = 0 },
+      },
+    })
+    local rt1 = Runtime.new(host1.ports, { aiEnabled = true, targetPopulation = 4, maxBots = 3 })
+    rt1:on_player_join("hero", "一只小飘飘")
+    local bot = rt1:spawn_bot({ tier = "novice", archetype = "farmer" })
+    assert.is_not_nil(bot)
+    force_real_kill(host1, rt1, "hero", bot.userId)
+    host1:tick_frames(rt1, 3, Config.FIXED_DT)
+    assert.are.same({ kill = 1, respawn = 0 }, read_archive(host1, "hero"))
+
+    local clearRes = rt1:on_gm_command("hero", { action = "clear_perm_save" }, true)
+    assert.is_true(clearRes.ok)
+    rt1:on_player_leave("hero")
+    assert.is_table(sharedPerm.hero)
+    assert.is_table(sharedPerm.hero.archiveFloor)
+    assert.are.equal(1, sharedPerm.hero.archiveFloor.kill)
+
+    local host2 = FakeHost.new({
+      start_time = 10.0,
+      seed = 9052,
+      perm_storage = sharedPerm,
+      archive_values = {
+        hero = { kill = 0, respawn = 0 },
+      },
+    })
+    local rt2 = Runtime.new(host2.ports, { aiEnabled = true, targetPopulation = 4, maxBots = 3 })
+    rt2:on_player_join("hero", "一只小飘飘")
+    host2:tick_frames(rt2, 3, Config.FIXED_DT)
+    assert.are.same({ kill = 1, respawn = 0 }, read_archive(host2, "hero"))
+
+    local bot2 = rt2:spawn_bot({ tier = "novice", archetype = "farmer" })
+    force_real_kill(host2, rt2, "hero", bot2.userId)
+    host2:tick_frames(rt2, 3, Config.FIXED_DT)
+    assert.are.same({ kill = 2, respawn = 0 }, read_archive(host2, "hero"))
+  end)
+
+  it("服务端自定义事件埋点覆盖读档自愈、写档与内嵌榜异常，清洗字段且客户端消息零探针泄露", function()
+    local sharedPerm = {
+      hero = {
+        version = 1,
+        permStats = { lv = 0, cnt = 0, spd = 0, len = 0, move = 0, hp = 0 },
+        permRespawnCharmCount = 0,
+        archiveFloor = { kill = 3, respawn = 1 },
+      },
+    }
+    local host = FakeHost.new({
+      start_time = 0.0,
+      seed = 9053,
+      perm_storage = sharedPerm,
+      archive_values = {
+        hero = { kill = 0, respawn = 0 },
+      },
+      embed_ranks = {
+        ["101"] = {},
+        ["102"] = {},
+      },
+    })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 4, maxBots = 3 })
+    rt:on_player_join("hero", "一只小飘飘")
+    host:tick_frames(rt, 3, Config.FIXED_DT)
+    host:step(rt, 61.0)
+
+    assert.is_true(host.ports.platform.log_custom_event("hero", "Blade100_Test$Bad", 2.5, {
+      CustomField01 = 'bad,quote"line\r\nend',
+      CustomField02 = string.rep("x", 260),
+      CustomField03 = true,
+      ExtraForbiddenKey = "must_drop",
+    }))
+    local bot = rt:spawn_bot({ tier = "novice", archetype = "farmer" })
+    assert.is_false(host.ports.platform.log_custom_event(bot.userId, "Blade100_BotIgnored", 1.0, {}))
+
+    local events = host:get_custom_events()
+    assert.is_true(#events >= 3)
+    local sawLoadHeal = false
+    local sawSave = false
+    local sawEmbed = false
+    local sawSanitized = false
+    for _, ev in ipairs(events) do
+      assert.is_false(Config.is_virtual_user_id(ev.userId))
+      for k in pairs(ev.customData) do
+        assert.is_true(k == "CustomField01" or k == "CustomField02" or k == "CustomField03")
+      end
+      if ev.eventName == "Blade100_ArchiveLoad" and ev.customData.CustomField01 == "floor_heal" then
+        sawLoadHeal = true
+      elseif ev.eventName == "Blade100_ArchiveSave" then
+        sawSave = true
+      elseif ev.eventName == "Blade100_EmbedRank" then
+        sawEmbed = true
+      elseif ev.eventName == "Blade100_Test_Bad" then
+        sawSanitized = true
+        assert.is_nil(ev.customData.CustomField01:find("[,\"\r\n]"))
+        assert.is_true(#ev.customData.CustomField02 <= 200)
+        assert.is_true(ev.customData.CustomField03)
+        assert.is_nil(ev.customData.ExtraForbiddenKey)
+      end
+    end
+    assert.is_true(sawLoadHeal)
+    assert.is_true(sawSave)
+    assert.is_true(sawEmbed)
+    assert.is_true(sawSanitized)
+
+    for _, msg in ipairs(host:get_ui_messages()) do
+      local payload = msg.payload
+      if type(payload) == "table" then
+        assert.is_nil(payload.telemetry)
+        assert.is_nil(payload.probe)
+        assert.is_nil(payload.archiveFloor)
+        assert.is_nil(payload.CustomField01)
+      end
+    end
+    for _, batch in ipairs(host:get_fx_batches()) do
+      if type(batch) == "table" then
+        assert.is_nil(batch.telemetry)
+        assert.is_nil(batch.probe)
+      end
+    end
   end)
 end)

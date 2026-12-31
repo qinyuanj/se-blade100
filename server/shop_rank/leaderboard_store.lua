@@ -24,6 +24,12 @@ local GLOBAL_LEADERBOARD_REFRESH_SECONDS = Config.GLOBAL_LEADERBOARD_REFRESH_SEC
 local SPAWN_DEFAULT_Y = Config.SPAWN_DEFAULT_Y
 local PLAYER_STATE_ALIVE = Config.PLAYER_STATE.ALIVE
 local ARCHIVE_KINDS = { "kill", "respawn" }
+local TELEMETRY_LOAD_EVENT = "Blade100_ArchiveLoad"
+local TELEMETRY_SAVE_EVENT = "Blade100_ArchiveSave"
+local TELEMETRY_EMBED_EVENT = "Blade100_EmbedRank"
+local TELEMETRY_SAVE_INTERVAL_SECONDS = 30.0
+local TELEMETRY_ERR_INTERVAL_SECONDS = 10.0
+local TELEMETRY_EMBED_INTERVAL_SECONDS = 60.0
 
 local function is_dummy(player)
   return player == nil or player.isDummy == true or Config.is_dummy_user_id(player.userId)
@@ -120,6 +126,11 @@ local function new_archive_state()
     sessionActive = false,
     sessionToken = nil,
     sessionUserId = nil,
+    loadTelemetrySent = false,
+    lastLoadErrTelemetryAt = -1e9,
+    firstSaveLogged = false,
+    lastSaveTelemetryAt = -1e9,
+    lastSaveErrTelemetryAt = -1e9,
   }
 end
 
@@ -134,6 +145,11 @@ local function reset_archive_state(player)
     state.firstPendingAt = nil
     state.lastScoredAt = 0.0
     state.cancelEpoch = (state.cancelEpoch or 0) + 1
+    state.loadTelemetrySent = false
+    state.lastLoadErrTelemetryAt = -1e9
+    state.firstSaveLogged = false
+    state.lastSaveTelemetryAt = -1e9
+    state.lastSaveErrTelemetryAt = -1e9
   end
   state.sessionToken = player._hostSession
   state.sessionUserId = player.userId
@@ -290,10 +306,13 @@ local function is_better_respawn_player(a, b)
   return tostring(a.userId) < tostring(b.userId)
 end
 
-function LeaderboardStore.new(storage, clock)
+local on_archive_save_complete
+
+function LeaderboardStore.new(storage, clock, platform)
   local self = setmetatable({}, LeaderboardStore)
   self.storage = storage
   self.clock = clock
+  self.platform = platform
   self.leaderUserId = nil
   self.seq = 0
   self.globalKillBoard = {}
@@ -309,6 +328,7 @@ function LeaderboardStore.new(storage, clock)
   self.activeArchivePlayers = {}
   self.closed = false
   self.frameHadSettlement = false
+  self._lastEmbedTelemetryAt = -1e9
   self._flushScratch = {}
   self._flushScratchCount = 0
   self._stepFlushResult = {
@@ -316,6 +336,9 @@ function LeaderboardStore.new(storage, clock)
     failed = 0,
     skipped = true,
   }
+  self._onArchiveSaveComplete = function(player, killValue, respawnValue, saveOk, result)
+    on_archive_save_complete(self, player, killValue, respawnValue, saveOk, result)
+  end
   if clock ~= nil then
     local ok, value = pcall(function()
       return clock.now()
@@ -326,6 +349,98 @@ function LeaderboardStore.new(storage, clock)
   end
   self:refresh_global_boards(storage)
   return self
+end
+
+function LeaderboardStore:_now_safe(fallbackNow)
+  if type(fallbackNow) == "number" and fallbackNow == fallbackNow and fallbackNow > -math.huge and fallbackNow < math.huge then
+    return fallbackNow
+  end
+  if self.clock ~= nil then
+    local ok, value = pcall(function()
+      return self.clock.now()
+    end)
+    if ok and type(value) == "number" and value == value and value > -math.huge and value < math.huge then
+      return value
+    end
+  end
+  return 0.0
+end
+
+function LeaderboardStore:_log_event(player, eventName, value, field1, field2, field3)
+  local platform = self.platform
+  if type(platform) ~= "table" then
+    return false
+  end
+  local logFn = platform.log_custom_event
+  if type(logFn) ~= "function" then
+    return false
+  end
+  if not is_real_player(player) then
+    return false
+  end
+  local customData = {
+    CustomField01 = field1,
+    CustomField02 = field2,
+    CustomField03 = field3,
+  }
+  local ok, sent = pcall(logFn, player, eventName, value, customData)
+  return ok and sent == true
+end
+
+function LeaderboardStore:_pick_telemetry_player()
+  local bestUid = nil
+  local bestPlayer = nil
+  local hasScored = false
+  for uid, player in pairs(self.activeArchivePlayers or {}) do
+    if is_real_player(player) and is_valid_archive_session(player, player.globalArchive) then
+      local state = player.globalArchive
+      if state and state.kill and state.kill.loaded and (state.kill.base or 0) > 0 then
+        hasScored = true
+      end
+      if bestUid == nil or uid < bestUid then
+        bestUid = uid
+        bestPlayer = player
+      end
+    end
+  end
+  return bestPlayer, hasScored
+end
+
+function LeaderboardStore:_report_embed_refresh(issue, killCount, respawnCount)
+  local tag = issue
+  if tag == nil then
+    if killCount > 0 then
+      return
+    end
+    local _, hasScored = self:_pick_telemetry_player()
+    if not hasScored then
+      return
+    end
+    tag = "empty_with_scored_player"
+  end
+  local tNow = self:_now_safe(nil)
+  if tNow - (self._lastEmbedTelemetryAt or -1e9) < TELEMETRY_EMBED_INTERVAL_SECONDS then
+    return
+  end
+  local telemetryPlayer = self:_pick_telemetry_player()
+  if telemetryPlayer == nil then
+    return
+  end
+  self._lastEmbedTelemetryAt = tNow
+  self:_log_event(
+    telemetryPlayer,
+    TELEMETRY_EMBED_EVENT,
+    #self.globalKillBoard,
+    tag,
+    string.format("k=%d|r=%d", killCount, respawnCount),
+    "embed"
+  )
+end
+
+local function format_archive_totals(state)
+  local kTotal = (state.kill.base or 0) + (state.kill.delta or 0)
+  local rTotal = (state.respawn.base or 0) + (state.respawn.delta or 0)
+  return string.format("k=%d|r=%d", kTotal, rTotal), kTotal
 end
 
 function LeaderboardStore:_next_seq()
@@ -359,21 +474,35 @@ function LeaderboardStore:_try_load_archives(player, now, force, storage)
   local targetStorage = storage or self.storage
   local loadOk = false
   local result = nil
+  local callErr = nil
   if targetStorage and type(targetStorage.load_player_archives) == "function" then
-    local pcallOk, _, loadResult = pcall(targetStorage.load_player_archives, player)
+    local pcallOk, _, loadResult, errMsg = pcall(targetStorage.load_player_archives, player)
     if pcallOk and type(loadResult) == "table" then
       loadOk = true
       result = loadResult
+      callErr = errMsg
+    elseif not pcallOk then
+      callErr = tostring(_)
     end
   end
   local loadedAny = false
+  local healedAny = false
+  local fallbackByName = false
+  local unconfiguredAny = false
+  local failedAny = false
+  local hadPriorFailures = false
+  local firstErrDetail = callErr
   for i = 1, #ARCHIVE_KINDS do
     local kind = ARCHIVE_KINDS[i]
     local item = state[kind]
     if item.configured ~= false then
+      if (item.loadFailures or 0) > 0 then
+        hadPriorFailures = true
+      end
       local entry = loadOk and type(result) == "table" and result[kind] or nil
       if type(entry) == "table" then
         if entry.configured == false then
+          unconfiguredAny = true
           item.configured = false
           item.loaded = false
           item.base = 0
@@ -387,13 +516,54 @@ function LeaderboardStore:_try_load_archives(player, now, force, storage)
           item.pendingSentValue = nil
           item.pendingSentDelta = 0
         elseif entry.ok == true and ArchiveValues.is_valid_count(entry.value) then
-          item.configured = true
-          item.loaded = true
-          item.base = entry.value
-          item.loadFailures = 0
-          item.nextLoadAt = 0.0
-          loadedAny = true
+          if entry.fallback == "by_name" then
+            fallbackByName = true
+          end
+          local loadedValue = entry.value
+          local floorVal = 0
+          if not player.permLoadFailed and type(player.archiveFloor) == "table" then
+            local rawFloor = player.archiveFloor[kind]
+            if ArchiveValues.is_valid_count(rawFloor) then
+              floorVal = rawFloor
+            end
+          end
+          if floorVal > loadedValue then
+            item.configured = true
+            item.loaded = true
+            item.base = floorVal
+            item.loadFailures = 0
+            item.nextLoadAt = 0.0
+            if state.firstPendingAt == nil then
+              state.firstPendingAt = tNow
+            end
+            if state.lastScoredAt <= 0.0 then
+              state.lastScoredAt = tNow
+            end
+            mark_item_dirty(item)
+            healedAny = true
+            loadedAny = true
+          else
+            item.configured = true
+            item.loaded = true
+            item.base = loadedValue
+            item.loadFailures = 0
+            item.nextLoadAt = 0.0
+            if type(player.archiveFloor) == "table" and loadedValue > (player.archiveFloor[kind] or 0) then
+              player.archiveFloor[kind] = loadedValue
+            end
+            if
+              type(player._baselineArchiveFloor) == "table"
+              and loadedValue > (player._baselineArchiveFloor[kind] or 0)
+            then
+              player._baselineArchiveFloor[kind] = loadedValue
+            end
+            loadedAny = true
+          end
         else
+          failedAny = true
+          if firstErrDetail == nil and entry.error ~= nil then
+            firstErrDetail = tostring(entry.error)
+          end
           item.configured = true
           item.loaded = false
           local failures = item.loadFailures + 1
@@ -403,6 +573,7 @@ function LeaderboardStore:_try_load_archives(player, now, force, storage)
           end
         end
       else
+        failedAny = true
         item.loaded = false
         local failures = item.loadFailures + 1
         item.loadFailures = failures
@@ -414,6 +585,30 @@ function LeaderboardStore:_try_load_archives(player, now, force, storage)
   end
   refresh_pending_anchors(state)
   refresh_legacy_dirty_fields(player)
+  local summary, killTotal = format_archive_totals(state)
+  if healedAny then
+    state.loadTelemetrySent = true
+    self:_log_event(player, TELEMETRY_LOAD_EVENT, killTotal, "floor_heal", summary, fallbackByName and "by_name" or "ok")
+  elseif fallbackByName then
+    state.loadTelemetrySent = true
+    self:_log_event(player, TELEMETRY_LOAD_EVENT, killTotal, "fallback_by_name", summary, "ok")
+  elseif failedAny then
+    if tNow - (state.lastLoadErrTelemetryAt or -1e9) >= TELEMETRY_SAVE_INTERVAL_SECONDS then
+      state.lastLoadErrTelemetryAt = tNow
+      self:_log_event(player, TELEMETRY_LOAD_EVENT, killTotal, "load_fail", summary, firstErrDetail or "load_failed")
+    end
+  elseif unconfiguredAny and not state.loadTelemetrySent then
+    state.loadTelemetrySent = true
+    self:_log_event(player, TELEMETRY_LOAD_EVENT, killTotal, "unconfigured", summary, "partial_or_none")
+  elseif loadedAny and not state.loadTelemetrySent then
+    if hadPriorFailures then
+      state.loadTelemetrySent = true
+      self:_log_event(player, TELEMETRY_LOAD_EVENT, killTotal, "retry_ok", summary, "ok")
+    elseif ((state.kill.base or 0) + (state.respawn.base or 0)) > 0 then
+      state.loadTelemetrySent = true
+      self:_log_event(player, TELEMETRY_LOAD_EVENT, killTotal, "loaded_nonzero", summary, "ok")
+    end
+  end
   return loadedAny
 end
 
@@ -477,7 +672,11 @@ function LeaderboardStore:on_kill(killer, victim, now)
   if killer then
     killer.killAchievedAt = tNow
     killer.killAchievedSeq = self:_next_seq()
-    local allowGlobal = is_real_player(killer) and is_real_player(victim) and killer ~= victim
+    local validVictim = is_real_player(victim) or (is_bot(victim) and not is_dummy(victim))
+    local allowGlobal = is_real_player(killer)
+      and validVictim
+      and killer ~= victim
+      and tostring(killer.userId) ~= tostring(victim and victim.userId)
     if allowGlobal then
       mark_global_archive_dirty(killer, "kill", tNow)
     end
@@ -759,7 +958,7 @@ function LeaderboardStore:_flush_one_player(player, now, force, storage)
       local absValue = item.base + item.delta
       if ArchiveValues.is_valid_count(absValue) then
         values[kind] = absValue
-        sent[kind] = { value = absValue, delta = item.delta }
+        sent[kind] = { value = absValue, delta = item.delta, wasDirty = item.dirty == true }
         item.inFlight = false
         item.pendingSentValue = nil
         item.pendingSentDelta = 0
@@ -771,12 +970,16 @@ function LeaderboardStore:_flush_one_player(player, now, force, storage)
   if not anySend then
     return "failed"
   end
-  local pcallOk, saveOk, saveResult = false, false, nil
+  local pcallOk, saveOk, saveResult, saveErr = false, false, nil, nil
   if targetStorage and type(targetStorage.save_player_archives) == "function" then
-    pcallOk, saveOk, saveResult = pcall(targetStorage.save_player_archives, player, values)
+    pcallOk, saveOk, saveResult, saveErr = pcall(targetStorage.save_player_archives, player, values)
+    if not pcallOk then
+      saveErr = tostring(saveOk)
+    end
   end
   local anyFlushed = false
   local anyFailed = false
+  local anyByName = false
   for i = 1, #ARCHIVE_KINDS do
     local kind = ARCHIVE_KINDS[i]
     local item = state[kind]
@@ -784,13 +987,16 @@ function LeaderboardStore:_flush_one_player(player, now, force, storage)
     if sentInfo ~= nil then
       local itemOk = pcallOk and item_result_ok(saveResult, kind, saveOk == true)
       if itemOk then
+        if type(saveResult) == "table" and type(saveResult[kind]) == "table" and saveResult[kind].fallback == "by_name" then
+          anyByName = true
+        end
         apply_save_success(item, sentInfo.value, sentInfo.delta)
-        if sentInfo.delta > 0 then
+        if sentInfo.wasDirty or sentInfo.delta > 0 then
           anyFlushed = true
         end
       else
         apply_save_failure(item, tNow)
-        if sentInfo.delta > 0 then
+        if sentInfo.wasDirty or sentInfo.delta > 0 then
           anyFailed = true
         end
       end
@@ -798,10 +1004,23 @@ function LeaderboardStore:_flush_one_player(player, now, force, storage)
   end
   refresh_pending_anchors(state)
   refresh_legacy_dirty_fields(player)
+  local summary, killTotal = format_archive_totals(state)
   if anyFailed then
+    state.lastSaveErrTelemetryAt = tNow
+    self:_log_event(player, TELEMETRY_SAVE_EVENT, killTotal, "save_fail", summary, saveErr or "sync_save_failed")
     return "failed"
   end
   if anyFlushed then
+    state.firstSaveLogged = true
+    state.lastSaveTelemetryAt = tNow
+    self:_log_event(
+      player,
+      TELEMETRY_SAVE_EVENT,
+      killTotal,
+      anyByName and "sync_by_name" or "sync_ok",
+      summary,
+      "ok"
+    )
     return "flushed"
   end
   return "skipped"
@@ -913,8 +1132,6 @@ local function collect_candidate_players_async(self, players, now, blocked)
   return scratch, count
 end
 
-local on_archive_save_complete
-
 function LeaderboardStore:_try_schedule_async_flush(player, now, storage)
   local state = player.globalArchive
   if
@@ -1003,7 +1220,7 @@ function LeaderboardStore:_try_schedule_async_flush(player, now, storage)
     player,
     killValue,
     respawnValue,
-    on_archive_save_complete
+    self._onArchiveSaveComplete
   )
   if not pcallOk or scheduled ~= true then
     if killValue ~= nil then
@@ -1011,6 +1228,18 @@ function LeaderboardStore:_try_schedule_async_flush(player, now, storage)
     end
     if respawnValue ~= nil then
       apply_save_failure(respawnItem, tNow)
+    end
+    if tNow - (state.lastSaveErrTelemetryAt or -1e9) >= TELEMETRY_ERR_INTERVAL_SECONDS then
+      state.lastSaveErrTelemetryAt = tNow
+      local summary, killTotal = format_archive_totals(state)
+      self:_log_event(
+        player,
+        TELEMETRY_SAVE_EVENT,
+        killTotal,
+        "schedule_fail",
+        summary,
+        not pcallOk and tostring(scheduled) or "async_not_scheduled"
+      )
     end
     return "failed"
   end
@@ -1054,7 +1283,7 @@ local function complete_archive_item(state, kind, sentValue, saveOk, result)
   end
 end
 
-on_archive_save_complete = function(player, killValue, respawnValue, saveOk, result)
+on_archive_save_complete = function(self, player, killValue, respawnValue, saveOk, result)
   local state = player and player.globalArchive or nil
   if state == nil then
     return
@@ -1070,10 +1299,42 @@ on_archive_save_complete = function(player, killValue, respawnValue, saveOk, res
     end
     return
   end
+  local sentAt = (state.kill.inFlight and state.kill.pendingSentAt)
+    or (state.respawn.inFlight and state.respawn.pendingSentAt)
+    or self:_now_safe(nil)
   complete_archive_item(state, "kill", killValue, saveOk, result)
   complete_archive_item(state, "respawn", respawnValue, saveOk, result)
   refresh_pending_anchors(state)
   refresh_legacy_dirty_fields(player)
+  local killOk = (killValue == nil) or item_result_ok(result, "kill", saveOk == true)
+  local respawnOk = (respawnValue == nil) or item_result_ok(result, "respawn", saveOk == true)
+  local summary, killTotal = format_archive_totals(state)
+  if not (killOk and respawnOk) then
+    if sentAt - (state.lastSaveErrTelemetryAt or -1e9) >= TELEMETRY_ERR_INTERVAL_SECONDS then
+      state.lastSaveErrTelemetryAt = sentAt
+      local errMsg = (type(result) == "table" and ((result.kill and result.kill.error) or (result.respawn and result.respawn.error)))
+        or "async_save_failed"
+      self:_log_event(player, TELEMETRY_SAVE_EVENT, killTotal, "save_fail", summary, tostring(errMsg))
+    end
+  else
+    local byName = type(result) == "table"
+      and (
+        (type(result.kill) == "table" and result.kill.fallback == "by_name")
+        or (type(result.respawn) == "table" and result.respawn.fallback == "by_name")
+      )
+    if byName then
+      state.firstSaveLogged = true
+      state.lastSaveTelemetryAt = sentAt
+      self:_log_event(player, TELEMETRY_SAVE_EVENT, killTotal, "async_by_name", summary, "ok")
+    elseif not state.firstSaveLogged then
+      state.firstSaveLogged = true
+      state.lastSaveTelemetryAt = sentAt
+      self:_log_event(player, TELEMETRY_SAVE_EVENT, killTotal, "async_first_ok", summary, "ok")
+    elseif sentAt - (state.lastSaveTelemetryAt or -1e9) >= TELEMETRY_SAVE_INTERVAL_SECONDS then
+      state.lastSaveTelemetryAt = sentAt
+      self:_log_event(player, TELEMETRY_SAVE_EVENT, killTotal, "async_ok", summary, "ok")
+    end
+  end
 end
 
 function LeaderboardStore:step_flush(players, now, storage)
@@ -1234,8 +1495,14 @@ function LeaderboardStore:refresh_global_boards(storage)
     respawnDone = false,
     killRows = {},
     respawnRows = {},
+    issue = nil,
   }
   local limit = LEADERBOARD_TOP_LIMIT
+  local function note_embed_issue(tag)
+    if pending.issue == nil then
+      pending.issue = tag
+    end
+  end
 
   local function finish(kind, rows)
     if not self:_is_global_refresh_current(seq) then
@@ -1269,6 +1536,7 @@ function LeaderboardStore:refresh_global_boards(storage)
     self.globalKillBoard = killEntries
     self.globalRespawnBoard = respawnEntries
     self.globalBoardsDirty = true
+    self:_report_embed_refresh(pending.issue, #killEntries, #respawnEntries)
   end
 
   local function fetch(kind, archiveName)
@@ -1280,11 +1548,13 @@ function LeaderboardStore:refresh_global_boards(storage)
       end
     end
     if archiveId == nil then
+      note_embed_issue("resolve_id_fail_" .. kind)
       finish(kind, {})
       return
     end
     local asyncFn = targetStorage.fetch_embed_rank_async
     if type(asyncFn) ~= "function" then
+      note_embed_issue("async_missing_" .. kind)
       finish(kind, {})
       return
     end
@@ -1293,6 +1563,7 @@ function LeaderboardStore:refresh_global_boards(storage)
     end
     local pcallOk, scheduled = pcall(asyncFn, archiveId, limit, callback)
     if not pcallOk or scheduled ~= true then
+      note_embed_issue("schedule_fail_" .. kind)
       finish(kind, {})
     end
   end

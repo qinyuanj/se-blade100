@@ -978,7 +978,7 @@ describe("blade100 AI ice target scaling (R-063)", function()
 end)
 
 describe("blade100 AI leader participation & global board zero-pollution (R-064)", function()
-  it("Bot 击杀进入房间人屠榜并可成为 Leader 榜首，但绝不读写全服自定义数据；真人杀 Bot 也不污染全服人屠榜", function()
+  it("Bot 击杀进入房间人屠榜并可成为 Leader 榜首且自身零全服自定义数据读写，真人击杀 Bot 计入真人全服人屠榜", function()
     local host = FakeHost.new({ start_time = 0.0, seed = 6005 })
     local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 4 })
 
@@ -1003,13 +1003,20 @@ describe("blade100 AI leader participation & global board zero-pollution (R-064)
     force_kill_by_real(rt, host, "real_1", botB.userId)
     local real1Snap = rt:get_player_snapshot("real_1")
     assert.are.equal(1, real1Snap.killCount)
-    assert.are.equal(0, real1Snap.dirtyKillDelta or 0)
+    assert.are.equal(1, real1Snap.dirtyKillDelta or 0)
 
     host:step(rt, 61.0)
     rt:on_player_leave("real_1")
     rt:on_close()
 
-    assert.are.equal(0, #host:get_archive_writes())
+    local writes = host:get_archive_writes()
+    assert.are.equal(1, #writes)
+    assert.are.equal("real_1", writes[1].userId)
+    assert.are.equal(1, writes[1].kill)
+    assert.are.equal(0, writes[1].respawn)
+    for _, write in ipairs(writes) do
+      assert.is_false(Config.is_bot_user_id(write.userId))
+    end
     for _, read in ipairs(host:get_archive_reads()) do
       assert.is_false(Config.is_bot_user_id(read.userId))
     end

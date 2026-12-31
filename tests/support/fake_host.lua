@@ -5,6 +5,9 @@ local ArchiveValues = KernelApi.ArchiveValues
 local LeaderboardRows = KernelApi.LeaderboardRows
 
 local FakeHost = {}
+local CUSTOM_EVENT_FIELD_KEYS = { "CustomField01", "CustomField02", "CustomField03" }
+local CUSTOM_EVENT_MAX_NAME_LEN = 50
+local CUSTOM_EVENT_MAX_STR_LEN = 200
 local atan2 = math.atan2 or math.atan
 local PHYS_GRAVITY = 28.0
 local PHYS_JUMP_VY = 7.6
@@ -42,6 +45,76 @@ local function make_lcg(seed)
   end
 end
 
+local function truncate_utf8_safe(str, maxBytes)
+  if #str <= maxBytes then
+    return str
+  end
+  local cut = maxBytes
+  while cut > 0 do
+    local b = string.byte(str, cut)
+    if b < 128 or b >= 192 then
+      break
+    end
+    cut = cut - 1
+  end
+  if cut <= 0 then
+    return string.sub(str, 1, maxBytes)
+  end
+  local lead = string.byte(str, cut)
+  local needed = 1
+  if lead >= 240 then
+    needed = 4
+  elseif lead >= 224 then
+    needed = 3
+  elseif lead >= 192 then
+    needed = 2
+  end
+  if cut + needed - 1 > maxBytes then
+    cut = cut - 1
+  end
+  if cut <= 0 then
+    return ""
+  end
+  return string.sub(str, 1, cut)
+end
+
+local function sanitize_custom_event_args(eventName, value, customData)
+  if type(eventName) ~= "string" or eventName == "" then
+    return nil
+  end
+  local cleanName = eventName:gsub("[^%w_]", "_")
+  if #cleanName > CUSTOM_EVENT_MAX_NAME_LEN then
+    cleanName = string.sub(cleanName, 1, CUSTOM_EVENT_MAX_NAME_LEN)
+  end
+  if cleanName == "" then
+    return nil
+  end
+  local cleanVal = 1.0
+  if value ~= nil then
+    if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
+      return nil
+    end
+    cleanVal = value
+  end
+  local cleanData = {}
+  if type(customData) == "table" then
+    for i = 1, #CUSTOM_EVENT_FIELD_KEYS do
+      local k = CUSTOM_EVENT_FIELD_KEYS[i]
+      local v = customData[k]
+      local vt = type(v)
+      if vt == "string" then
+        local cleaned = v:gsub("[,\"\r\n]", "_")
+        cleanData[k] = truncate_utf8_safe(cleaned, CUSTOM_EVENT_MAX_STR_LEN)
+      elseif vt == "boolean" then
+        cleanData[k] = v
+      elseif vt == "number" and v == v and v > -math.huge and v < math.huge then
+        cleanData[k] = v
+      end
+    end
+  end
+  return cleanName, cleanVal, cleanData
+end
+
 function FakeHost.new(opts)
   opts = opts or {}
   local clockNow = opts.start_time or 0.0
@@ -63,6 +136,7 @@ function FakeHost.new(opts)
   local loadPermHandler = opts.load_perm_handler
   local savePermHandler = opts.save_perm_handler
   local promptGoodsCalls = {}
+  local customEvents = {}
   local fxBatches = {}
   local uiMessages = {}
   local closeCallbacks = {}
@@ -1175,6 +1249,53 @@ function FakeHost.new(opts)
     promptGoodsCalls[#promptGoodsCalls + 1] = { userId = userId, goodsId = goodsId, time = clockNow }
   end
 
+  function platform.log_custom_event(playerOrUserId, eventName, value, customData)
+    local userId = extract_uid(playerOrUserId)
+    if userId == nil or Config.is_virtual_user_id(userId) then
+      return false
+    end
+    if type(playerOrUserId) == "table" and (playerOrUserId.isDummy == true or playerOrUserId.isBot == true) then
+      return false
+    end
+    local char = characters[userId]
+    if char and (char.isDummy == true or char.isBot == true) then
+      return false
+    end
+    local resolvedPlayer = nil
+    if type(playerOrUserId) == "table" then
+      resolvedPlayer = resolve_fake_archive_player(playerOrUserId)
+      if resolvedPlayer == nil then
+        return false
+      end
+    else
+      if invalidArchivePlayers[userId] then
+        return false
+      end
+      local session = archiveSessions[userId]
+      if session ~= nil then
+        if session.current == nil then
+          return false
+        end
+        resolvedPlayer = session.current
+      elseif char == nil and archiveActiveTokens[userId] == nil then
+        return false
+      end
+    end
+    local cleanName, cleanVal, cleanData = sanitize_custom_event_args(eventName, value, customData)
+    if cleanName == nil then
+      return false
+    end
+    customEvents[#customEvents + 1] = {
+      userId = userId,
+      player = resolvedPlayer,
+      eventName = cleanName,
+      value = cleanVal,
+      customData = cleanData,
+      time = clockNow,
+    }
+    return true
+  end
+
   function ctrl:step_physics(stepDt, runtimeOrIce)
     if not stepDt or stepDt <= 0 then
       return
@@ -1714,6 +1835,10 @@ function FakeHost.new(opts)
 
   function ctrl:get_prompt_goods_calls()
     return promptGoodsCalls
+  end
+
+  function ctrl:get_custom_events()
+    return customEvents
   end
 
   function ctrl:get_bot_units()

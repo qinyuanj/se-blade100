@@ -8,6 +8,29 @@ Economy.__index = Economy
 
 local TIME_EPS = 1e-9
 
+local function sanitize_floor_count(value)
+  if type(value) ~= "number" or value ~= value or value < 0 or value >= math.huge then
+    return 0
+  end
+  local floored = math.floor(value)
+  if floored ~= value then
+    return 0
+  end
+  return floored
+end
+
+local function sanitize_archive_floor(raw)
+  if type(raw) ~= "table" then
+    return { kill = 0, respawn = 0 }
+  end
+  return {
+    kill = sanitize_floor_count(raw.kill),
+    respawn = sanitize_floor_count(raw.respawn),
+  }
+end
+
+Economy.sanitize_archive_floor = sanitize_archive_floor
+
 local function is_dummy_user(userId, player)
   return Config.is_dummy_user_id(userId)
     or (player ~= nil and (player.isDummy == true or Config.is_dummy_user_id(player.userId)))
@@ -43,7 +66,7 @@ function Economy:resolve_goods(goodsId)
 end
 
 function Economy.build_perm_record(player)
-  return {
+  local record = {
     version = 1,
     permStats = Stats.copy_stats(player and player.permStats, Config.MAX_PERM_STEPS),
     permRespawnCharmCount = Stats.clamp(
@@ -52,6 +75,11 @@ function Economy.build_perm_record(player)
       Config.MAX_RESPAWN_CHARMS
     ),
   }
+  local floorRec = sanitize_archive_floor(player and player.archiveFloor)
+  if floorRec.kill > 0 or floorRec.respawn > 0 then
+    record.archiveFloor = floorRec
+  end
+  return record
 end
 
 function Economy.init_respawn_pause(player)
@@ -78,14 +106,15 @@ end
 
 function Economy:load_player_perm(storage, userId)
   if Config.is_dummy_user_id(userId) then
-    return Stats.copy_stats(nil, Config.MAX_PERM_STEPS), 0, false, true
+    return Stats.copy_stats(nil, Config.MAX_PERM_STEPS), 0, false, true, { kill = 0, respawn = 0 }
   end
   local pending = self.pendingDirty[userId]
   if pending then
     return Stats.copy_stats(pending.permStats, Config.MAX_PERM_STEPS),
       Stats.clamp(pending.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS),
       true,
-      true
+      true,
+      sanitize_archive_floor(pending.archiveFloor)
   end
 
   local saved, loadOk = nil, true
@@ -105,7 +134,10 @@ function Economy:load_player_perm(storage, userId)
   local charms = (loadOk and saved)
     and (saved.permRespawnCharmCount or saved.permRespawnItemCount or saved.respawnCharms)
     or 0
-  return permStats, Stats.clamp(charms, 0, Config.MAX_RESPAWN_CHARMS), false, loadOk
+  local archiveFloor = (loadOk and type(saved) == "table")
+      and sanitize_archive_floor(saved.archiveFloor)
+    or { kill = 0, respawn = 0 }
+  return permStats, Stats.clamp(charms, 0, Config.MAX_RESPAWN_CHARMS), false, loadOk, archiveFloor
 end
 
 function Economy:mark_dirty(player)
@@ -136,6 +168,11 @@ local function records_equal(a, b)
     if (pa[key] or 0) ~= (pb[key] or 0) then
       return false
     end
+  end
+  local fa = sanitize_archive_floor(a.archiveFloor)
+  local fb = sanitize_archive_floor(b.archiveFloor)
+  if fa.kill ~= fb.kill or fa.respawn ~= fb.respawn then
+    return false
   end
   return true
 end
@@ -213,12 +250,17 @@ function Economy:flush_all(players, storage)
 
   for uid, pending in pairs(self.pendingDirty) do
     if (not Config.is_dummy_user_id(uid)) and (not recordsByUid[uid]) then
+      local copiedRecord = {
+        version = pending.version or 1,
+        permStats = Stats.copy_stats(pending.permStats, Config.MAX_PERM_STEPS),
+        permRespawnCharmCount = Stats.clamp(pending.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS),
+      }
+      local pendingFloor = sanitize_archive_floor(pending.archiveFloor)
+      if pendingFloor.kill > 0 or pendingFloor.respawn > 0 then
+        copiedRecord.archiveFloor = pendingFloor
+      end
       recordsByUid[uid] = {
-        record = {
-          version = pending.version or 1,
-          permStats = Stats.copy_stats(pending.permStats, Config.MAX_PERM_STEPS),
-          permRespawnCharmCount = Stats.clamp(pending.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS),
-        },
+        record = copiedRecord,
         player = nil,
       }
       uids[#uids + 1] = uid
