@@ -38,6 +38,7 @@ describe("issue-244 收刀防御：发动、刀长包络与冷却", function()
     host = FakeHost.new({ start_time = 100.0, seed = 2441 })
     rt = Runtime.new(host.ports, { targetPopulation = 0, maxBots = 0 })
     rt:on_player_join("p1", "Hero")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
     CombatTestHelpers.wait_immunity_end(host, rt, { "p1" })
   end)
 
@@ -138,6 +139,7 @@ describe("issue-244 收刀防御：发动条件、终止规则、复活继承与
 
   local function join_clean(uid)
     rt:on_player_join(uid, uid)
+    CombatTestHelpers.skip_tutorial(rt, uid)
     CombatTestHelpers.wait_immunity_end(host, rt, { uid })
     return rt.players[uid]
   end
@@ -148,6 +150,7 @@ describe("issue-244 收刀防御：发动条件、终止规则、复活继承与
 
   it("保护、眩晕、全碎、阵亡禁发且不耗冷却；正常、加速、减速、无敌可发", function()
     rt:on_player_join("pProt", "Prot")
+    CombatTestHelpers.skip_tutorial(rt, "pProt")
     local rProt = rt:on_intent("pProt", defense_intent())
     assert.is_false(rProt.used)
     assert.are.equal("protected", rProt.reason)
@@ -410,7 +413,9 @@ describe("issue-244 拼刀损耗：基准、防御减耗、无敌免耗与先后
     local a = tag .. seq .. "A"
     local b = tag .. seq .. "B"
     rt:on_player_join(a, a)
+    CombatTestHelpers.skip_tutorial(rt, a)
     rt:on_player_join(b, b)
+    CombatTestHelpers.skip_tutorial(rt, b)
     CombatTestHelpers.wait_immunity_end(host, rt, { a, b })
     CombatTestHelpers.park_other_players(host, rt, { [a] = true, [b] = true })
     CombatTestHelpers.gm_upgrade(rt, b, "spd", 4)
@@ -501,7 +506,9 @@ describe("issue-244 收刀防御：伤人、身体受击、命中节奏、高度
     local a = tag .. seq .. "A"
     local b = tag .. seq .. "B"
     rt:on_player_join(a, a)
+    CombatTestHelpers.skip_tutorial(rt, a)
     rt:on_player_join(b, b)
+    CombatTestHelpers.skip_tutorial(rt, b)
     CombatTestHelpers.wait_immunity_end(host, rt, { a, b })
     CombatTestHelpers.park_other_players(host, rt, { [a] = true, [b] = true })
     CombatTestHelpers.gm_upgrade(rt, b, "spd", 4)
@@ -588,6 +595,7 @@ describe("issue-244 收刀防御：伤人、身体受击、命中节奏、高度
   it("收刀后 3.4m 处冰块不被缩短刀阵扫中，恢复 2m 后破冰且高度隔离不变", function()
     local defId = "iceDef"
     rt:on_player_join(defId, defId)
+    CombatTestHelpers.skip_tutorial(rt, defId)
     CombatTestHelpers.wait_immunity_end(host, rt, { defId })
     CombatTestHelpers.park_other_players(host, rt, { [defId] = true })
     local p = rt.players[defId]
@@ -680,7 +688,9 @@ local function make_client_session(sw, sh)
   local host = FakeHost.new({ start_time = 500.0, seed = 2445 })
   local serverRt = Runtime.new(host.ports, { targetPopulation = 0, maxBots = 0 })
   serverRt:on_player_join("p1", "Hero")
+  CombatTestHelpers.skip_tutorial(serverRt, "p1")
   serverRt:on_player_join("p2", "Foe")
+  CombatTestHelpers.skip_tutorial(serverRt, "p2")
   host:set_player_position("p1", 120, 2, 120)
   host:set_player_position("p2", -120, 2, -120)
   CombatTestHelpers.wait_immunity_end(host, serverRt, { "p1", "p2" })
@@ -1105,6 +1115,8 @@ describe("issue-244 收刀防御：青蓝表现、近远分层、终止清理与
 
     assert.is_true(session.serverRt:on_intent("p2", defense_intent()).used)
     session.stepAndPump(6)
+    p2Blade = visible_blade_of(memHost, "p2")
+    assert.is_not_nil(p2Blade)
     assert.are.equal(defCfg.bladeColor.r, p2Blade.color.r)
     assert.are.equal(defCfg.bladeColor.g, p2Blade.color.g)
     assert.are.equal(defCfg.bladeColor.b, p2Blade.color.b)
