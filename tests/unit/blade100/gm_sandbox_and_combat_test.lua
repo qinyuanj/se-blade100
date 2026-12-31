@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local FakeHost = require("tests.support.fake_host")
+local CombatTestHelpers = require("tests.support.combat_test_helpers")
 local Runtime = require("server.app.api").Runtime
 
 local function count_map(tbl)
@@ -98,6 +99,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "Tester")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
     local char1 = host:get_character("p1")
     local p1Init = rt:get_player_snapshot("p1")
 
@@ -199,6 +201,7 @@ describe("blade100 GM 权威状态修改与不变量保持", function()
     local host = FakeHost.new({ start_time = 20.0, seed = 602 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("p1", "Tester")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
     local char1 = host:get_character("p1")
     local p1Init = rt:get_player_snapshot("p1")
 
@@ -448,6 +451,7 @@ describe("blade100 GM 沙盒假人 30Hz 战斗、巡逻与资源配额上限", f
     local host = FakeHost.new({ start_time = 0.0, seed = 6962 })
     local rt = Runtime.new(host.ports)
     rt:on_player_join("op", "Operator")
+    CombatTestHelpers.skip_tutorial(rt, "op")
 
     host:tick_frames(rt, 160, Config.FIXED_DT)
     local opSnap0 = rt:get_player_snapshot("op")

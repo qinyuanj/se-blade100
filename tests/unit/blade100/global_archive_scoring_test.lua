@@ -26,6 +26,8 @@ end
 local function force_real_kill(host, rt, killerId, victimId)
   local initialVictim = rt:get_player_snapshot(victimId)
   assert.is_not_nil(initialVictim, "victim should exist before kill")
+  CombatTestHelpers.skip_tutorial(rt, killerId)
+  CombatTestHelpers.skip_tutorial(rt, victimId)
   local killsBefore = CombatTestHelpers.count_player_kill_events(host, victimId, killerId)
   assert(rt:on_gm_command(killerId, { action = "max_all_stats" }, true).ok)
   assert(rt:on_gm_command(killerId, { action = "apply_shield" }, true).ok)
@@ -106,6 +108,7 @@ end
 
 local function force_bot_kill_real(host, rt, botUid, victimUid)
   assert.is_not_nil(rt:get_player_snapshot(victimUid), "victim should exist before bot kill")
+  CombatTestHelpers.skip_tutorial(rt, victimUid)
   local killsBefore = CombatTestHelpers.count_player_kill_events(host, victimUid, botUid)
   CombatTestHelpers.gm_break_all_blades(rt, victimUid)
   CombatTestHelpers.damage_player_to(host, rt, victimUid, 10, {

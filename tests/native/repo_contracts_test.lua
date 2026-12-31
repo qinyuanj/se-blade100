@@ -1064,6 +1064,7 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_stats_section.lua",
       "client/hud/hud_item_miniboard_section.lua",
       "client/hud/hud_feedback_arrow_section.lua",
+      "client/hud/hud_tutorial_section.lua",
     }) do
       local code = strip_comments_only(read_text(path))
       for _, tbl in ipairs({ "UPGRADE_LABELS", "HELD_ITEM_LABELS", "HELD_CAST_TIPS", "CONTROL_TIPS" }) do
@@ -1434,6 +1435,8 @@ describe("repo mechanical contracts", function()
         "on_state_message",
         "request_buy_shop_item",
         "request_paid_respawn",
+        "request_relearn_tutorial",
+        "request_skip_tutorial",
         "request_use_blade_defense",
         "request_use_blade_expand",
         "request_use_held_item",
@@ -1513,6 +1516,7 @@ describe("repo mechanical contracts", function()
         "respawnHudMemo",
         "respawnState",
         "respawnTick",
+        "tutorial",
       },
       sorted_keys(probeHud.signals),
       "HudController.signals 仅允许暴露本局只读信号集合"
@@ -1558,6 +1562,7 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_stats_section.lua",
       "client/hud/hud_item_miniboard_section.lua",
       "client/hud/hud_feedback_arrow_section.lua",
+      "client/hud/hud_tutorial_section.lua",
     }
     local forbiddenHudSectionDeps = {
       ["client.hud.ui_hud_view"] = true,
@@ -1566,6 +1571,7 @@ describe("repo mechanical contracts", function()
       ["client.hud.hud_stats_section"] = true,
       ["client.hud.hud_item_miniboard_section"] = true,
       ["client.hud.hud_feedback_arrow_section"] = true,
+      ["client.hud.hud_tutorial_section"] = true,
     }
     for _, sectionPath in ipairs(hudSectionFiles) do
       local sectionSrc = strip_comments_only(read_text(sectionPath))
@@ -1610,6 +1616,7 @@ describe("repo mechanical contracts", function()
       "client/hud/hud_stats_section.lua",
       "client/hud/hud_item_miniboard_section.lua",
       "client/hud/hud_feedback_arrow_section.lua",
+      "client/hud/hud_tutorial_section.lua",
       "client/menus/ui_respawn_shop_view.lua",
       "client/menus/ui_leaderboard_view.lua",
       "client/devtools/gm/ui_gm_panel.lua",

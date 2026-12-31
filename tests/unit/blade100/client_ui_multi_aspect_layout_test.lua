@@ -186,19 +186,22 @@ describe("blade100 多画幅双轴缩放与全画幅安全区几何契约 (#53)"
       assert.is_true(intersection_area(panelRect, l.zones.leftSysRail) <= 1e-6, item.label .. " 复活面板与 leftSysRail 重叠")
       assert.is_true(intersection_area(panelRect, l.zones.rightSysRail) <= 1e-6, item.label .. " 复活面板与 rightSysRail 重叠")
       assert.is_true(r.modalH <= item.sh + 1e-5, item.label .. " modalH 越出屏高")
-      assert.is_true(r.modalH >= item.sh * 0.85, item.label .. " 复活商城须纵向满屏布置（不避让仅 Studio 出现的日志按钮）")
-      assert.is_near(item.sh * 0.5, r.modalCenter.y, 1e-5, item.label .. " 复活商城须严格垂直居中")
+      assert.is_true(panelRect.y1 >= l.safeBottom - 1e-5, item.label .. " 复活面板侵入底部安全区")
+      assert.is_true(panelRect.y2 <= l.topSafeY + 1e-5, item.label .. " 复活面板侵入顶部安全区")
+      assert.is_near(r.modalTopY, l.topSafeY, 1e-5, item.label .. " modalTopY 对齐 topSafeY")
+      assert.is_near(r.modalBottomY, l.safeBottom, 1e-5, item.label .. " modalBottomY 对齐 safeBottom")
       assert.is_near(r.modalW, r.leftColW + r.rightColW + 2 * r.pad + r.colGap, 1e-6, item.label .. " modalW 恒等式")
       assert.is_true(r.leftColW > 0 and r.rightColW > 0, item.label .. " CTA 宽度须为正")
-      assert.is_true(r.topSection.h > 0 and r.midSection.h > 0 and r.bottomSection.h > 0, item.label .. " 三段高度须为正")
-      assert.is_true(r.topSection.topY <= r.modalH + 1e-5 and r.bottomSection.bottomY >= -1e-5, item.label .. " 三段越界")
-      assert.is_true(r.topSection.bottomY >= r.midSection.topY - 1e-5, item.label .. " top/mid 重叠")
-      assert.is_true(r.midSection.bottomY >= r.bottomSection.topY - 1e-5, item.label .. " mid/bottom 重叠")
-
-      local innerW = r.modalW - 2 * r.pad
-      local cardW = (innerW - (r.midSection.cols - 1) * r.midSection.gap) / r.midSection.cols
-      local cardH = (r.midSection.h - (r.midSection.rows - 1) * r.midSection.gap) / r.midSection.rows
-      assert.is_true(cardW > 0 and cardH > 0, item.label .. " 4列卡片尺寸须为正")
+      local leftRect = rect_from_center(r.leftPanel.x, r.leftPanel.y, r.leftPanel.w, r.leftPanel.h)
+      local rightRect = rect_from_center(r.rightPanel.x, r.rightPanel.y, r.rightPanel.w, r.rightPanel.h)
+      assert.is_true(r.leftPanel.w > 0 and r.leftPanel.h > 0 and r.rightPanel.w > 0 and r.rightPanel.h > 0, item.label .. " 左右栏尺寸须为正")
+      assert.is_true(leftRect.x2 <= rightRect.x1 + 1e-5, item.label .. " 左右栏须左右分栏")
+      assert.is_true(intersection_area(leftRect, rightRect) <= 1e-6, item.label .. " 左右栏不得重叠")
+      assert.is_true(r.leftPanel.w / r.modalW >= 0.28 and r.leftPanel.w / r.modalW <= 0.42, item.label .. " 左栏约三分之一")
+      assert.is_true(r.rightPanel.w > r.leftPanel.w, item.label .. " 右栏宽于左栏")
+      assert.are.equal(3, r.rightGrid.cols, item.label .. " 右栏商品 3 列")
+      assert.are.equal(2, r.rightGrid.rows, item.label .. " 右栏商品 2 行")
+      assert.is_true(r.rightGrid.cellW > 0 and r.rightGrid.rowH > 0 and r.rightGrid.bottomRowH > 0, item.label .. " 商品网格尺寸须为正")
       assert.is_true(l.leaderboard.modalW > 0 and l.leaderboard.modalW <= item.sw - 2 * l.safeX + 1e-5, item.label .. " 榜单宽越界")
       assert.is_true(l.leaderboard.modalH > 0 and l.leaderboard.modalH <= item.sh + 1e-5, item.label .. " 榜单高越界")
     end

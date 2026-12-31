@@ -1,6 +1,7 @@
 local Config = require("common.kernel.api").Config
 local Geometry = require("common.kernel.api").Geometry
 local Stats = require("common.kernel.api").Stats
+local TutorialState = require("common.kernel.api").TutorialState
 local BladeSkillMath = require("common.kernel.api").BladeSkillMath
 
 local Protocol = {}
@@ -417,6 +418,7 @@ function Protocol.build_hud_payload(playerState, now)
     heldItem = heldItem,
     canUseHeldItem = (state == Config.PLAYER_STATE.ALIVE) and (heldItem ~= "") and (stunRemain <= 0.0),
     killCount = playerState.killCount or 0,
+    killStreak = playerState.killStreak or 0,
     isLeader = playerState.isLeader == true,
     respawnCount = playerState.respawnCount or 0,
     respawnRemain = math.max(0.0, playerState.respawnRemain or 0.0),
@@ -432,6 +434,36 @@ function Protocol.build_hud_payload(playerState, now)
       walkSpeed = ((perm.move or 0) + (run.move or 0)) >= Config.MAX_MOVE_STEPS,
       maxHealth = ((perm.hp or 0) + (run.hp or 0)) >= Config.MAX_HP_STEPS,
     },
+  }
+end
+
+function Protocol.build_tutorial_payload(state, now, extra)
+  local opts = type(extra) == "table" and extra or {}
+  local snapshot = TutorialState.snapshot(state) or TutorialState.snapshot(TutorialState.default_state())
+  local active = snapshot.active == true
+  local finished = snapshot.finished == true
+  return {
+    kind = "tutorial_progress",
+    serverTime = now or 0.0,
+    status = snapshot.status,
+    step = snapshot.step,
+    active = active,
+    finished = finished,
+    completed = snapshot.completed == true,
+    skipped = snapshot.skipped == true,
+    stepIndex = snapshot.stepIndex,
+    stepCount = snapshot.stepCount,
+    protectionRemain = snapshot.protectionRemain,
+    rewardClaimed = snapshot.rewardClaimed == true,
+    hint = TutorialState.hint_for(snapshot.step),
+    canSkip = active,
+    relearnAvailable = finished or snapshot.status == TutorialState.STATUS.SKIPPED,
+    hintOnly = opts.hintOnly == true,
+    event = opts.event,
+    completedStep = opts.completedStep,
+    nextStep = opts.nextStep,
+    feedback = opts.feedback,
+    feedbackUntil = opts.feedbackUntil,
   }
 end
 
@@ -501,6 +533,7 @@ function Protocol.normalize_pre_death_stats(rawStats, permStats, runStats, extra
     hpSteps = hpSteps,
     runStats = Stats.copy_stats(run),
     heldItem = opts.heldItem or src.heldItem or "",
+    killStreak = opts.killStreak or src.killStreak or 0,
   }
 end
 
@@ -523,6 +556,7 @@ local function build_pre_death_stats(playerState)
   return Protocol.normalize_pre_death_stats(base, permSrc, snap.runStats, {
     deathId = snap.deathId,
     heldItem = snap.heldItem or "",
+    killStreak = snap.killStreak or 0,
     isRedName = snap.isRedName or playerState.isRedName,
     isSlowed = snap.isSlowed == true,
     isSpeedBoosted = snap.isSpeedBoosted == true,
@@ -545,6 +579,7 @@ function Protocol.build_respawn_payload(playerState, now, extra)
   local perm = Stats.copy_stats(playerState.permStats, Config.MAX_PERM_STEPS)
   local charms = Stats.clamp(playerState.permRespawnCharmCount or 0, 0, Config.MAX_RESPAWN_CHARMS)
   local preDeathStats = isDead and build_pre_death_stats(playerState) or nil
+  local preDeathKillStreak = preDeathStats and (preDeathStats.killStreak or 0) or nil
 
   return {
     kind = "respawn_state",
@@ -555,6 +590,9 @@ function Protocol.build_respawn_payload(playerState, now, extra)
     respawnTotal = playerState.respawnTotal or 0.0,
     displaySeconds = displaySeconds,
     respawnCount = playerState.respawnCount or 0,
+    killCount = playerState.killCount or 0,
+    killStreak = playerState.killStreak or 0,
+    preDeathKillStreak = preDeathKillStreak,
     permRespawnCharmCount = charms,
     permStats = perm,
     preDeathStats = preDeathStats,

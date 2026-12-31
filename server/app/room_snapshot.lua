@@ -1,6 +1,7 @@
 local Kernel = require("common.kernel.api")
 local Config = Kernel.Config
 local Stats = Kernel.Stats
+local TutorialState = Kernel.TutorialState
 local StateMatrix = require("server.core.api").StateMatrix
 
 local RoomSnapshot = {}
@@ -50,6 +51,7 @@ local function copy_death_snapshot(snap)
     permStats = copy_stats(snap.permStats),
     runStats = copy_stats(snap.runStats),
     heldItem = snap.heldItem or "",
+    killStreak = snap.killStreak,
     isSlowed = snap.isSlowed == true,
     isSpeedBoosted = snap.isSpeedBoosted == true,
     respawnMode = snap.respawnMode,
@@ -194,6 +196,7 @@ function RoomSnapshot.build_player(player, now)
     dirtyKillDelta = player.dirtyKillDelta or 0,
     dirtyRespawnDelta = player.dirtyRespawnDelta or 0,
     deathSnapshot = copy_death_snapshot(player.deathSnapshot),
+    tutorial = TutorialState.snapshot(player.tutorial),
   }
 end
 

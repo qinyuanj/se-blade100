@@ -33,6 +33,7 @@ describe("issue-243 刀阵扩张：服务端时长、刀长包络与冷却", fun
     host = FakeHost.new({ start_time = 100.0, seed = 243 })
     rt = Runtime.new(host.ports, { targetPopulation = 0, maxBots = 0 })
     rt:on_player_join("p1", "Hero")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
     CombatTestHelpers.wait_immunity_end(host, rt, { "p1" })
   end)
 
@@ -240,6 +241,7 @@ describe("issue-243 刀阵扩张：眩晕延续、全碎/阵亡终止与冷却�
     host = FakeHost.new({ start_time = 100.0, seed = 246 })
     rt = Runtime.new(host.ports, { targetPopulation = 0, maxBots = 0 })
     rt:on_player_join("p1", "Hero")
+    CombatTestHelpers.skip_tutorial(rt, "p1")
     CombatTestHelpers.wait_immunity_end(host, rt, { "p1" })
   end)
 

@@ -13,6 +13,8 @@ local function rand_for_coord(val)
 end
 
 local function kill_by_pvp(host, rt, killerId, victimId, parkOthers)
+  CombatTestHelpers.skip_tutorial(rt, killerId)
+  CombatTestHelpers.skip_tutorial(rt, victimId)
   if parkOthers then
     for _, uid in ipairs(parkOthers) do
       host:set_player_position(uid, -180.0, 2.0, -180.0)
@@ -100,6 +102,8 @@ describe("blade100 death state, snapshot, countdown & client respawn UI (R-030)"
 
     rt:on_player_join("killer", "K")
     rt:on_player_join("victim", "V")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
+    CombatTestHelpers.skip_tutorial(rt, "victim")
 
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
     CombatTestHelpers.gm_upgrade(rt, "victim", "lv", 1)
@@ -475,6 +479,8 @@ describe("blade100 #7/#8 reservation, 60s cap & Host respawn loop wiring", funct
     local started = driver.start_host()
     local _, charK = driver.add_player("uK", "uK")
     local _, charV = driver.add_player("uV", "uV")
+    CombatTestHelpers.skip_tutorial(started.runtime, "uK")
+    CombatTestHelpers.skip_tutorial(started.runtime, "uV")
     CombatTestHelpers.gm_upgrade(started.runtime, "uK", "lv", 19)
     CombatTestHelpers.gm_break_all_blades(started.runtime, "uV")
 

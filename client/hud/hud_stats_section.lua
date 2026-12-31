@@ -124,6 +124,7 @@ function HudStatsSection.new()
   self._layoutCache = {}
   self.conns = {}
   self._expanded = false
+  self._suppressed = false
   self._detailKey = nil
   self._detailCapped = false
   self._lastHudStats = nil
@@ -151,6 +152,7 @@ function HudStatsSection:init(opts)
   self._layoutCache = {}
   self.conns = {}
   self._expanded = false
+  self._suppressed = false
   self._detailKey = nil
   self._detailCapped = false
   self._lastHudStats = nil
@@ -192,6 +194,7 @@ function HudStatsSection:init(opts)
   append_conns(self.conns, statsToggleHandle.conns)
   self.nodes.btn_statsToggle = statsToggleHandle.root
   self.nodes.label_statsToggle = statsToggleHandle.label
+  self.cache.statsToggleVisible = true
 
   local gridW = hud.statsPanelSize.w
   local gridH = hud.statsPanelSize.h
@@ -964,6 +967,9 @@ end
 
 function HudStatsSection:set_expanded(expanded)
   local flag = (expanded == true)
+  if self._suppressed then
+    flag = false
+  end
   self._expanded = flag
   set_visible(self.cache, "statsExpanded", self.nodes.panel_statsGrid, flag)
   set_text(self.cache, "statsToggleText", self.nodes.label_statsToggle, flag and "属性面板 ▲" or "属性面板 ▼")
@@ -971,6 +977,25 @@ function HudStatsSection:set_expanded(expanded)
     self:close_detail()
   end
   return flag
+end
+
+function HudStatsSection:set_suppressed(suppressed)
+  local flag = (suppressed == true)
+  if self._suppressed == flag then
+    return flag
+  end
+  self._suppressed = flag
+  if flag then
+    self:set_expanded(false)
+    set_visible(self.cache, "statsToggleVisible", self.nodes.btn_statsToggle, false)
+  else
+    set_visible(self.cache, "statsToggleVisible", self.nodes.btn_statsToggle, true)
+  end
+  return flag
+end
+
+function HudStatsSection:is_suppressed()
+  return self._suppressed == true
 end
 
 function HudStatsSection:toggle_expanded()
@@ -988,6 +1013,7 @@ function HudStatsSection:destroy()
   self._layoutCache = {}
   self.conns = {}
   self._expanded = false
+  self._suppressed = false
   self._detailKey = nil
   self._detailCapped = false
   self._lastHudStats = nil

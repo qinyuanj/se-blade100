@@ -958,6 +958,8 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     local runtime = Runtime.new(host.ports)
     runtime:on_player_join("p1", "P1")
     runtime:on_player_join("p2", "P2")
+    CombatTestHelpers.skip_tutorial(runtime, "p1")
+    CombatTestHelpers.skip_tutorial(runtime, "p2")
     CombatTestHelpers.wait_immunity_end(host, runtime, { "p1", "p2" })
     host:set_player_position("p1", 0.0, 2.0, 0.0)
     host:set_player_position("p2", 3.0, 2.0, 0.0)
@@ -2839,5 +2841,80 @@ describe("client bootstrap modular panels spoke coordination & lifecycle", funct
     } })
     assert.are.equal(0.0, renderer.hitstopEnd, "掉帧帧内不应再叠加人为打击顿帧")
     adapter.destroy()
+  end)
+
+  it("Runtime 与 FakeHost 驱动首次移动、保护倒计时、跳过与重学经 Protocol 到 Bootstrap", function()
+    local host = FakeHost.new({ start_time = 100.0, seed = 24001 })
+    local runtime = Runtime.new(host.ports)
+    local fx = make_env({ startTime = 100.0, localUserId = "p1" })
+    local processedUi = 0
+
+    local function pump_tutorial_messages()
+      local messages = host:get_ui_messages()
+      for i = processedUi + 1, #messages do
+        local msg = messages[i]
+        if type(msg.payload) == "table"
+          and msg.payload.kind == "tutorial_progress"
+          and (msg.target == "p1" or msg.userId == "p1")
+        then
+          fx.set_time(host.ports.clock.now())
+          fx.stateSignal:Fire(msg.payload)
+        end
+      end
+      processedUi = #messages
+    end
+
+    local sentIntents = {}
+    ClientInit.start({
+      env = fx.env,
+      isStudio = false,
+      sendIntent = function(payload)
+        sentIntents[#sentIntents + 1] = payload
+        return runtime:on_intent("p1", payload)
+      end,
+    })
+    assert.is_true(fx.byName.panel_miniBoard.Visible)
+    assert.is_true(fx.byName.btn_statsToggle.Visible)
+
+    assert.is_true(runtime:on_player_join("p1", "Newbie"))
+    pump_tutorial_messages()
+    assert.is_true(fx.byName.panel_tutorialBanner.Visible)
+    assert.are.equal("拖动摇杆，靠近冰块", fx.byName.label_tutorialHint.Text)
+    assert.is_true(fx.byName.label_tutorialProtection.Text:find("20", 1, true) ~= nil)
+    assert.is_true(fx.byName.btn_skipTutorial.Visible)
+    assert.is_false(fx.byName.panel_miniBoard.Visible)
+    assert.is_false(fx.byName.btn_statsToggle.Visible)
+    assert.is_false(fx.byName.panel_statsGrid.Visible)
+
+    host.ports.world.move_player("p1", 1.0, 0.0)
+    host:tick_frames(runtime, 1, Config.FIXED_DT)
+    host:step_physics(Config.FIXED_DT, runtime)
+    host:tick_frames(runtime, 1, Config.FIXED_DT)
+    pump_tutorial_messages()
+    assert.are.equal("break_ice", runtime:get_player_snapshot("p1").tutorial.step)
+    assert.are.equal("让旋转的刀碰到冰块！", fx.byName.label_tutorialHint.Text)
+    assert.is_true(fx.byName.label_tutorialFeedback.Visible)
+    assert.are.equal("移动完成！", fx.byName.label_tutorialFeedback.Text)
+
+    fx.set_time(host.ports.clock.now() + 1.0)
+    fx.frameSignal:Fire()
+    assert.is_true(fx.byName.label_tutorialProtection.Text:find("19", 1, true) ~= nil)
+
+    fx.byName.btn_skipTutorial.OnClicked:Fire("p1")
+    pump_tutorial_messages()
+    assert.are.equal(Config.INTENT_KIND.SKIP_TUTORIAL, sentIntents[#sentIntents].kind)
+    assert.are.equal("skipped", runtime:get_player_snapshot("p1").tutorial.status)
+    assert.is_false(fx.byName.panel_tutorialBanner.Visible)
+    assert.is_true(fx.byName.panel_miniBoard.Visible)
+    assert.is_true(fx.byName.btn_statsToggle.Visible)
+    assert.is_false(fx.byName.btn_skipTutorial.Visible)
+    assert.is_true(fx.byName.btn_relearnTutorial.Visible)
+
+    fx.byName.btn_relearnTutorial.OnClicked:Fire("p1")
+    pump_tutorial_messages()
+    assert.are.equal(Config.INTENT_KIND.RELEARN_TUTORIAL, sentIntents[#sentIntents].kind)
+    assert.are.equal("skipped", runtime:get_player_snapshot("p1").tutorial.status)
+    assert.is_true(fx.byName.label_tutorialFeedback.Visible)
+    assert.is_true(fx.byName.label_tutorialFeedback.Text:find("重学", 1, true) ~= nil)
   end)
 end)

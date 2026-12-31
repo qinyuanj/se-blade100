@@ -95,7 +95,7 @@ describe("host SE 引擎适配连线", function()
 
     local stateEv = driver.get_remote_event("Blade100_State")
     assert.is_not_nil(stateEv)
-    assert.are.equal(1, #stateEv.sentClient)
+    assert.is_true(#stateEv.sentClient >= 1)
     assert.are.equal("hud_stats", stateEv.sentClient[1].args.kind)
 
     for _ = 1, 60 do

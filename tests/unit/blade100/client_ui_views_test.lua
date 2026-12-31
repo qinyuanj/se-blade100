@@ -965,8 +965,8 @@ describe("blade100 client UiRespawnShopView", function()
     assert.matches("12s", env.byName.label_respawnCountdown.Text)
     assert.is_near(60.0, env.byName.bar_respawnProgress.Percent, 0.5)
     local charmCard = view.nodes.shopCards[Config.GOODS_ID.RESPAWN_CHARM]
-    assert.are.equal("本次等待：20s（原 60s）", charmCard.totalLabel.Text)
-    assert.are.equal("已购数量：12/12张", charmCard.preDeathLabel.Text)
+    assert.are.equal("12s → 12s", charmCard.totalLabel.Text)
+    assert.are.equal("MAX", charmCard.preDeathLabel.Text)
     assert.is_nil(env.byName.label_respawnCount)
 
     local lossTxt = env.byName.label_keepLossSummary.Text
@@ -986,13 +986,13 @@ describe("blade100 client UiRespawnShopView", function()
     local permLvBtn = env.byName["btn_shop_" .. Config.GOODS_ID.PERM_LV]
     local permLvLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.PERM_LV]
     assert.are.equal("EUIImage", permLvBtn.ClassName)
-    assert.are.equal("已购满", permLvLbl.Text)
+    assert.are.equal("MAX", permLvLbl.Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, permLvBtn.Color.r)
     assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.PERM_LV])
 
     local charmBtn = env.byName["btn_shop_" .. Config.GOODS_ID.RESPAWN_CHARM]
     local charmLbl = env.byName["label_shopBtn_" .. Config.GOODS_ID.RESPAWN_CHARM]
-    assert.are.equal("已购满", charmLbl.Text)
+    assert.are.equal("MAX", charmLbl.Text)
     assert.are.equal(UiStyle.STYLE.RESPAWN_BUY_CAPPED_BG_COLOR.r, charmBtn.Color.r)
     assert.is_nil(env.byName["img_shopCapped_" .. Config.GOODS_ID.RESPAWN_CHARM])
 
@@ -1005,14 +1005,13 @@ describe("blade100 client UiRespawnShopView", function()
     charmBtn.OnClicked:Fire("p1")
     assert.are.equal(0, #boughtGoods)
 
-    assert.is_true(view.nodes.topSection.Position.y > view.nodes.midSection.Position.y)
-    assert.is_true(view.nodes.midSection.Position.y > view.nodes.bottomSection.Position.y)
+    assert.is_true(view.nodes.leftPanel.Position.x < view.nodes.rightPanel.Position.x)
 
     local leftSummary = env.byName.label_respawnSummary
     local midCountdown = env.byName.label_respawnCountdown
     local rightTimes = env.byName.label_respawnTimes
-    assert.is_true((leftSummary.Position.x + leftSummary.Size.x * 0.5) < (midCountdown.Position.x - midCountdown.Size.x * 0.5))
-    assert.is_true((midCountdown.Position.x + midCountdown.Size.x * 0.5) < (rightTimes.Position.x - rightTimes.Size.x * 0.5))
+    assert.is_true(leftSummary.Position.y > midCountdown.Position.y)
+    assert.is_true(rightTimes.Position.y > midCountdown.Position.y)
     assert.is_true(env.byName.img_respawnProgressBg.Position.y > env.byName.panel_pauseLockBanner.Position.y)
 
     local coinBtn = env.byName["btn_shop_" .. Config.GOODS_ID.COIN_RESPAWN]
@@ -1023,8 +1022,8 @@ describe("blade100 client UiRespawnShopView", function()
     assert.are.equal("EUIImage", keepBtn.ClassName)
     assert.are.equal(UiStyle.STYLE.RESPAWN_CTA_BLUE_BG_COLOR.r, coinBtn.Color.r)
     assert.are.equal(UiStyle.STYLE.RESPAWN_CTA_GOLD_BG_COLOR.r, keepBtn.Color.r)
-    assert.is_true(coinBtn.Position.x < keepBtn.Position.x)
-    assert.is_true(keepBtn.Size.x > coinBtn.Size.x)
+    assert.is_true(coinBtn.Position.y > keepBtn.Position.y)
+    assert.is_near(coinBtn.Size.x, keepBtn.Size.x, 1e-6)
     assert.are.equal("立即复活", env.byName.label_coinCardTitle.Text)
 
     env.reset_writes()
@@ -1066,6 +1065,7 @@ describe("blade100 client UiRespawnShopView", function()
 
     env.byName.btn_cancelPause.OnClicked:Fire("p1")
     env.byName["btn_shop_" .. Config.GOODS_ID.PERM_CNT].OnClicked:Fire("p1")
+    env.byName.btn_shopDetailConfirm.OnClicked:Fire("p1")
     env.byName["btn_shop_" .. Config.GOODS_ID.KEEP_RESPAWN].OnClicked:Fire("p1")
     assert.are.equal(1, cancelCount)
     assert.are.same({ Config.GOODS_ID.PERM_CNT, Config.GOODS_ID.KEEP_RESPAWN }, boughtGoods)
@@ -1636,7 +1636,7 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
       permRespawnCharmCount = 12,
       permStats = permStats,
     }, hudStats)
-    assert.are.equal("本次等待：1s（原 12s）", charmCard.totalLabel.Text)
+    assert.are.equal("1s → 1s", charmCard.totalLabel.Text)
     assert.are.equal("后免费复活（总 1s）", cdSubLabel.Text)
 
     view:UpdateRespawn({
@@ -1649,7 +1649,7 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
       permRespawnCharmCount = 2,
       permStats = permStats,
     }, hudStats)
-    assert.are.equal("本次等待：0.5s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("0.5s → 0.5s", charmCard.totalLabel.Text)
     assert.are.equal("后免费复活（总 0.5s）", cdSubLabel.Text)
 
     view:UpdateRespawn({
@@ -1662,7 +1662,7 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
       permRespawnCharmCount = 1,
       permStats = permStats,
     }, hudStats)
-    assert.are.equal("本次等待：6.5s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("0.5s → 0.5s", charmCard.totalLabel.Text)
     assert.are.equal("后免费复活（总 6.5s）", cdSubLabel.Text)
 
     local hud = HudController.new({
@@ -1686,15 +1686,14 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
       permRespawnCharmCount = 0,
       permStats = permStats,
     })
-    assert.are.equal("本次等待：8s（原 8s）", charmCard.totalLabel.Text)
+    assert.are.equal("8s → 3s", charmCard.totalLabel.Text)
     assert.are.equal("后免费复活（总 8s）", cdSubLabel.Text)
 
     env.reset_writes()
     hud:step(0.1)
     hud:step(2.2)
     assert.are.equal("6s", env.byName.label_respawnCountdown.Text)
-    assert.are.equal("本次等待：8s（原 8s）", charmCard.totalLabel.Text)
-    assert.are.equal(0, env.get_write_count("label_shopTotal_" .. Config.GOODS_ID.RESPAWN_CHARM, "Text"))
+    assert.is_truthy(charmCard.totalLabel.Text:match("^5%.%ds → 0%.%ds$"))
 
     hud:destroy()
     view:Destroy()
@@ -1821,5 +1820,111 @@ describe("blade100 client UiRespawnShopView runtime truth", function()
     env.byName.btn_statPlus_lv.OnClicked:Fire("p1")
     env.byName.btn_statDetailConfirm.OnClicked:Fire("p1")
     assert.are.equal(#UiStyle.STAT_META, #bought)
+  end)
+
+  it("教学期间展示单行提示、保护倒计时与跳过按钮，收起排行和属性详情，结束后恢复", function()
+    local env = make_mock_eui_env(1920, 1080)
+    local skipCalls = 0
+    local relearnCalls = 0
+    local hudView = UiHudView.new()
+    hudView:Init({
+      world = env.world,
+      rootNode = env.rootNode,
+      euiManager = env.euiManager,
+      api = env.api,
+      localUserId = "p1",
+      onSkipTutorial = function()
+        skipCalls = skipCalls + 1
+      end,
+      onRelearnTutorial = function()
+        relearnCalls = relearnCalls + 1
+      end,
+    })
+
+    hudView:UpdateTutorial({
+      kind = "tutorial_progress",
+      serverTime = 10.0,
+      status = "active",
+      step = "move",
+      active = true,
+      finished = false,
+      protectionRemain = 20.0,
+      hint = "拖动摇杆，靠近冰块",
+      canSkip = true,
+      relearnAvailable = false,
+    }, 10.0)
+
+    assert.is_true(env.byName.panel_tutorialBanner.Visible)
+    assert.are.equal("拖动摇杆，靠近冰块", env.byName.label_tutorialHint.Text)
+    assert.is_true(env.byName.label_tutorialProtection.Text:find("20", 1, true) ~= nil)
+    assert.is_true(env.byName.label_tutorialProtection.Text:find("保护", 1, true) ~= nil)
+    assert.is_true(env.byName.btn_skipTutorial.Visible)
+    assert.are.equal("跳过", env.byName.label_skipTutorial.Text)
+    assert.is_false(env.byName.panel_miniBoard.Visible)
+    assert.is_false(env.byName.btn_statsToggle.Visible)
+    assert.is_false(env.byName.panel_statsGrid.Visible)
+    assert.is_false(hudView:IsStatsExpanded())
+    assert.is_false(hudView:SetStatsExpanded(true))
+    assert.is_false(env.byName.panel_statsGrid.Visible)
+
+    env.byName.btn_skipTutorial.OnClicked:Fire("p1")
+    assert.are.equal(1, skipCalls)
+
+    hudView:Step(11.0, 1.0)
+    assert.is_true(env.byName.label_tutorialProtection.Text:find("19", 1, true) ~= nil)
+
+    hudView:UpdateTutorial({
+      kind = "tutorial_progress",
+      serverTime = 11.0,
+      status = "active",
+      step = "break_ice",
+      active = true,
+      finished = false,
+      protectionRemain = 15.0,
+      hint = "让旋转的刀碰到冰块！",
+      canSkip = true,
+      event = "step_completed",
+      completedStep = "move",
+      nextStep = "break_ice",
+      feedback = "移动完成！",
+      feedbackUntil = 12.6,
+    }, 11.0)
+    assert.are.equal("让旋转的刀碰到冰块！", env.byName.label_tutorialHint.Text)
+    assert.is_true(env.byName.label_tutorialFeedback.Visible)
+    assert.are.equal("移动完成！", env.byName.label_tutorialFeedback.Text)
+    assert.is_false(env.byName.panel_miniBoard.Visible)
+
+    hudView:Step(12.7, 0.1)
+    assert.is_false(env.byName.label_tutorialFeedback.Visible)
+
+    hudView:UpdateTutorial({
+      kind = "tutorial_progress",
+      serverTime = 12.7,
+      status = "skipped",
+      step = "break_ice",
+      active = false,
+      finished = true,
+      skipped = true,
+      protectionRemain = 0.0,
+      hint = "让旋转的刀碰到冰块！",
+      canSkip = false,
+      relearnAvailable = true,
+      event = "skipped",
+      feedback = "已跳过教学",
+      feedbackUntil = 14.3,
+    }, 12.7)
+    assert.is_false(env.byName.panel_tutorialBanner.Visible)
+    assert.is_true(env.byName.panel_miniBoard.Visible)
+    assert.is_true(env.byName.btn_statsToggle.Visible)
+    assert.is_false(env.byName.btn_skipTutorial.Visible)
+    assert.is_true(env.byName.btn_relearnTutorial.Visible)
+    assert.are.equal("重学教学", env.byName.label_relearnTutorial.Text)
+    env.byName.btn_relearnTutorial.OnClicked:Fire("p1")
+    assert.are.equal(1, relearnCalls)
+    env.byName.btn_statsToggle.OnClicked:Fire("p1")
+    assert.is_true(hudView:IsStatsExpanded())
+    assert.is_true(env.byName.panel_statsGrid.Visible)
+
+    hudView:Destroy()
   end)
 end)

@@ -545,6 +545,7 @@ function HudController.new(port)
     leaderState = spoke.State.new("HudLeaderState", nil),
     leaderboards = spoke.State.new("HudLeaderboards", nil),
     leaderboardOpen = spoke.State.new("HudLeaderboardOpen", false),
+    tutorial = spoke.State.new("HudTutorial", nil),
   }
 
   local d = {
@@ -556,6 +557,7 @@ function HudController.new(port)
     leaderState = nil,
     leaderboards = nil,
     leaderboardOpen = false,
+    tutorial = nil,
     hasLiveEndAttrs = false,
     lastStepTime = nil,
     lastNow = nil,
@@ -614,6 +616,7 @@ function HudController.new(port)
     leaderboardOpen = make_readonly_signal(states.leaderboardOpen),
     localUserId = make_readonly_signal(states.localUserId),
     combatHudSuppressed = make_readonly_signal(combatHudSuppressedMemo),
+    tutorial = make_readonly_signal(states.tutorial),
   }
   return self
 end
@@ -647,6 +650,10 @@ function HudController:set_local_user_id(userId)
   d.localUserId = userId
   if d.host then
     d.host.localUserId = userId
+  end
+  if d.tutorial ~= nil then
+    d.tutorial = nil
+    d.states.tutorial:set(nil)
   end
   d.states.localUserId:set(userId)
   return true
@@ -725,6 +732,9 @@ function HudController:on_state_message(payload, charAttrs, now)
       respawnTotal = payload.respawnTotal or 0.0,
       displaySeconds = payload.displaySeconds or math.ceil(remain - 1e-9),
       respawnCount = payload.respawnCount or 0,
+      killCount = payload.killCount or 0,
+      killStreak = payload.killStreak or 0,
+      preDeathKillStreak = payload.preDeathKillStreak,
       permRespawnCharmCount = charms,
       permStats = permStats,
       preDeathStats = payload.preDeathStats,
@@ -753,6 +763,13 @@ function HudController:on_state_message(payload, charAttrs, now)
       return
     end
     spoke.batch(apply_room_leaderboards_batch, d, boardPayload, hasMask, nextMask)
+  elseif payload.kind == "tutorial_progress" then
+    local nextTutorial = {}
+    for k, v in pairs(payload) do
+      nextTutorial[k] = v
+    end
+    d.tutorial = nextTutorial
+    d.states.tutorial:set(nextTutorial)
   elseif hasMask then
     d.bladeMask = nextMask
     d.states.bladeMask:set(nextMask)
@@ -895,6 +912,26 @@ function HudController:cancel_paid_respawn()
   })
 end
 
+function HudController:request_skip_tutorial()
+  local d = get_internal(self)
+  local tutorial = d.tutorial
+  if not (tutorial and tutorial.active == true) then
+    return false, "tutorial_not_active"
+  end
+  emit_send_intent(d.host, {
+    kind = Config.INTENT_KIND.SKIP_TUTORIAL,
+  })
+  return true, nil
+end
+
+function HudController:request_relearn_tutorial()
+  local d = get_internal(self)
+  emit_send_intent(d.host, {
+    kind = Config.INTENT_KIND.RELEARN_TUTORIAL,
+  })
+  return true, nil
+end
+
 function HudController:step(dt)
   if not is_finite_number(dt) or dt <= 0.0 then
     return
@@ -925,6 +962,10 @@ function HudController:step_frame(now, dt, charAttrs, localUserId)
   local d = get_internal(self)
   local uidChanged = (localUserId ~= nil and localUserId ~= d.localUserId)
   local effUid = localUserId ~= nil and localUserId or d.localUserId
+  if uidChanged and d.tutorial ~= nil then
+    d.tutorial = nil
+    d.states.tutorial:set(nil)
+  end
 
   local validNow = is_finite_number(now)
   if validNow then
