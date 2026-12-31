@@ -369,15 +369,19 @@ local function run_single_clash(host, rt, uidA, uidB, durA, durB)
     local snapA = rt:get_player_snapshot(uidA)
     local snapB = rt:get_player_snapshot(uidB)
     local lostByClash = ((snapA.blades[1] or 0) < durA) or ((snapB.blades[1] or 0) < durB)
-    if #pairClashes > 0 or lostByClash then
-      local ev = pairClashes[1] or {}
-      local evDurA, evDurB = snapA.blades[1], snapB.blades[1]
-      if ev.remainA ~= nil then
-        evDurA, evDurB = ev.remainA, ev.remainB
-        if ev.playerB == uidA then
-          evDurA, evDurB = ev.remainB, ev.remainA
-        end
+    if lostByClash and #pairClashes == 0 then
+      error("拼刀已造成耐久损耗但未广播真实 BLADE_CLASH FX，禁止用快照补齐缺失 FX")
+    end
+    if #pairClashes > 0 then
+      local ev = pairClashes[1]
+      assert.is_not_nil(ev.remainA, "BLADE_CLASH FX 负载必须包含 remainA")
+      assert.is_not_nil(ev.remainB, "BLADE_CLASH FX 负载必须包含 remainB")
+      local evDurA, evDurB = ev.remainA, ev.remainB
+      if ev.playerB == uidA then
+        evDurA, evDurB = ev.remainB, ev.remainA
       end
+      assert.are.equal(snapA.blades[1], evDurA, "FX 负载 A 方剩余耐久须与实际一致")
+      assert.are.equal(snapB.blades[1], evDurB, "FX 负载 B 方剩余耐久须与实际一致")
       return {
         durA = snapA.blades[1],
         durB = snapB.blades[1],

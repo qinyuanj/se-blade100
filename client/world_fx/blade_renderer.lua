@@ -312,7 +312,8 @@ function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed, frameDt)
       local barAlive = (type(barTargetAttrs) ~= "table") or (barTargetAttrs[ATTR_STATE] == STATE_ALIVE)
       if not isLocalVictim and not sourceSuppressed and barAlive and isFreshLife then
         local dRec = self.damagedBars[victimId]
-        if dRec == nil then
+        local nextLife = evLife or attrLife
+        if dRec == nil or (nextLife ~= nil and dRec.lifeId ~= nil and dRec.lifeId ~= nextLife) then
           dRec = { userId = victimId }
           self.damagedBars[victimId] = dRec
         end

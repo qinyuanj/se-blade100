@@ -155,9 +155,7 @@ describe("issue 236 评审修复：刀长成长与教学保护闭环", function(
     local spawned = rt:on_gm_command("p1", { action = "spawn_dummy", preset = "zero_blade" }, true)
     assert.is_true(spawned.ok)
     local dummyId = spawned.dummyId
-    rt.players[dummyId].patrolEnabled = false
-    rt.players[dummyId].protectedEnd = 0
-    rt.players[dummyId].invulnerableEnd = 0
+    CombatTestHelpers.wait_immunity_end(host, rt, { dummyId })
 
     local damaged = try_blade_hit(host, rt, "p1", dummyId, 40)
     assert.is_true(damaged, "假人应已受到刀阵实际扣血")
@@ -474,13 +472,12 @@ describe("issue 236 评审修复：主动重学 hintOnly 闭环", function()
     local p2 = "foeHint"
     assert.is_true(rt:on_player_join(p2, "FoeHint"))
     CombatTestHelpers.skip_tutorial(rt, p2)
+    CombatTestHelpers.wait_immunity_end(host, rt, { "p1", p2 })
     host:set_player_position("p1", 0, SPAWN_Y, 0)
     host:set_player_position(p2, 3.0, SPAWN_Y, 0)
     local baseLen = rt.players.p1.stats.baseBladeLength
     local normalReach = rt.players.p1.stats.bodyRadius + baseLen + rt.players[p2].stats.bodyRadius
     host:set_player_position(p2, normalReach + Config.BLADE_EXPAND_BONUS_LENGTH * 0.5, SPAWN_Y, 0)
-    rt.players.p1.protectedEnd = 0
-    rt.players[p2].protectedEnd = 0
     Tutorial.step_tick(rt, host.ports.clock.now() + 0.01)
     assert.is_true(rt.players.p1.tutorial.hintExpandShown or rt.players.p1.tutorial.hintDefenseShown)
   end)

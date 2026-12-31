@@ -4,6 +4,7 @@ local Protocol = require("common.protocol.api").Protocol
 local StateMatrix = require("server.core.api").StateMatrix
 local Runtime = require("server.app.api").Runtime
 local AiConfig = require("server.ai_bots.ai_config")
+local AiSkillPolicy = require("server.ai_bots.ai_skill_policy")
 local AiSkillBench = require("tests.support.ai_skill_bench")
 local FakeHost = require("tests.support.fake_host")
 local CombatTestHelpers = require("tests.support.combat_test_helpers")
@@ -707,10 +708,31 @@ describe("issue-245 AI 蛋仔双招：战斗结算与复活继承", function()
 end)
 
 describe("issue-245 百 AI 同场景双招决策开销、消息量与热路径分配", function()
-  it("双招对照开关只存脑态自身，管理器不保留测试专用开关字段", function()
+  it("生产 AI 不保留测试专用 skillsEnabled 字段且策略忽略该外部字段", function()
     local host = FakeHost.new({ start_time = 100.0, seed = 7712 })
-    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 2, maxBots = 2 })
+    local rt = Runtime.new(host.ports, { aiEnabled = true, targetPopulation = 5, maxBots = 5 })
     assert.is_nil(rt.botManager.skillsEnabled, "BotManager 不应保留全局测试开关字段 skillsEnabled")
+    local botSnap0 = rt:spawn_bot({ tier = "standard", archetype = "brawler", x = 40, z = 40 })
+    assert.is_not_nil(botSnap0)
+    assert.is_nil(rt.botManager.bots[botSnap0.userId].aiState.skillsEnabled, "生产脑态 aiState 不应内置 skillsEnabled 测试字段")
+
+    local aiState = {
+      pendingSkillId = EXPAND_ID,
+      pendingSkillAt = 0.0,
+      pendingSkillMisjudge = true,
+      skillsEnabled = false,
+    }
+    local player = {
+      state = Config.PLAYER_STATE.ALIVE,
+      blades = { 100 },
+      stats = { bladeCount = 1 },
+      protectedEnd = 0.0,
+      invulnerableEnd = 0.0,
+      stunEnd = 0.0,
+    }
+    local botSnap = { userId = "botProbe", y = 2.0 }
+    local got = AiSkillPolicy.step_pending(botSnap, player, {}, 100.0, aiState)
+    assert.are.equal(EXPAND_ID, got, "即使外部塞入 skillsEnabled=false，生产 step_pending 也不得走测试关闭分支")
     rt:on_close()
   end)
 

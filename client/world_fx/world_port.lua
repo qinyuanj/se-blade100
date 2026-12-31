@@ -18,6 +18,9 @@ local ATTR_DROP_ANCHOR = Config.ATTRS.DROP_ANCHOR
 local ATTR_STATE = Config.ATTRS.STATE
 local STATE_DEAD = Config.PLAYER_STATE.DEAD
 local ATTR_KEYS = Common.ATTR_KEYS
+local ATTR_HEALTH = Config.ATTRS.HEALTH
+local ATTR_MAX_HEALTH = Config.ATTRS.MAX_HEALTH
+local ATTR_HEALTH_VER = Config.ATTRS.HEALTH_VER
 local VIEW_DIST_SQ = Common.VIEW_DIST_SQ
 local EMPTY_ATTRS = Common.EMPTY_ATTRS
 
@@ -305,6 +308,8 @@ function WorldPort.create(ctx)
     local getAttrFn = safe_get(unit, "GetAttribute")
     local eventDriven = false
     local getSigFn = safe_get(unit, "GetAttributeChangedSignal")
+    local hasHealthVer = false
+    local committedHealthVer = -1
     if type(getSigFn) == "function" and ctx.is_dock_alive("unit_attr") then
       local unitKey = get_unit_dock_key(unit)
       local allConnected = true
@@ -316,7 +321,21 @@ function WorldPort.create(ctx)
           local okSig, sig = pcall(getSigFn, unit, key)
           if okSig and sig then
             local conn = connect_signal_safe(sig, function(newVal)
-              if newVal ~= nil then
+                if key == ATTR_HEALTH_VER then
+                  attrs[key] = newVal
+                  local verNum = tonumber(newVal)
+                  if verNum ~= nil and verNum > committedHealthVer then
+                    local hp = safe_get_attr(unit, ATTR_HEALTH)
+                    local maxHp = safe_get_attr(unit, ATTR_MAX_HEALTH)
+                    hasHealthVer = true
+                    attrs[ATTR_HEALTH] = hp
+                    attrs[ATTR_MAX_HEALTH] = maxHp
+                    committedHealthVer = verNum
+                  end
+                elseif (key == ATTR_HEALTH or key == ATTR_MAX_HEALTH) and hasHealthVer then
+                  -- 版本化单位的生命三元组只在更高 B_HealthVer 到达时原子提交，忽略迟到裸写入
+                  return
+                elseif newVal ~= nil then
                 attrs[key] = newVal
               elseif getAttrFn then
                 local okVal, val = pcall(getAttrFn, unit, key)
@@ -372,6 +391,10 @@ function WorldPort.create(ctx)
     end
     if not filledByBatch then
       read_attrs_fast(unit, attrs, getAttrFn)
+    end
+    if attrs[ATTR_HEALTH_VER] ~= nil then
+      hasHealthVer = true
+      committedHealthVer = tonumber(attrs[ATTR_HEALTH_VER]) or 0
     end
 
     local view = make_readonly_attrs_view(attrs)

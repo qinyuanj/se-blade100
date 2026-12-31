@@ -76,13 +76,20 @@ local function compare_body_hits(a, b)
   return a.defStr < b.defStr
 end
 
-function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
+function BodyCombat.step(bodyState, pairsBuf, now, fxEvents, outDamageHits)
   local damaged = {}
   local deaths = {}
-  local damageHits = bodyState._damageHits
-  if not damageHits then
-    damageHits = {}
-    bodyState._damageHits = damageHits
+  local damageHits = outDamageHits or {}
+  for i = #damageHits, 1, -1 do
+    damageHits[i] = nil
+  end
+  local hitRecPool
+  if outDamageHits then
+    hitRecPool = bodyState._hitRecPool
+    if not hitRecPool then
+      hitRecPool = {}
+      bodyState._hitRecPool = hitRecPool
+    end
   end
   local pairCount = pairsBuf and pairsBuf.count or 0
   if pairCount == 0 then
@@ -220,11 +227,17 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     local actualDamage = prevHp - nextHp
     if actualDamage > 0 then
       damageHitCount = damageHitCount + 1
-      local hitRec = damageHits[damageHitCount]
-      if not hitRec then
+      local hitRec
+      if hitRecPool then
+        hitRec = hitRecPool[damageHitCount]
+        if not hitRec then
+          hitRec = {}
+          hitRecPool[damageHitCount] = hitRec
+        end
+      else
         hitRec = {}
-        damageHits[damageHitCount] = hitRec
       end
+      damageHits[damageHitCount] = hitRec
       hitRec.attackerId = h.atkSnap.userId
       hitRec.victimId = def.userId
       hitRec.damage = actualDamage
@@ -281,6 +294,12 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
 
   for i = #damageHits, damageHitCount + 1, -1 do
     damageHits[i] = nil
+  end
+  for i = 1, pendingCount do
+    local entry = pending[i]
+    entry.atkSnap = nil
+    entry.defSnap = nil
+    pending[i] = nil
   end
   return damaged, deaths, damageHits
 end

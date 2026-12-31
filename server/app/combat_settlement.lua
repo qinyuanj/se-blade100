@@ -707,7 +707,13 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
   if #snapshots < 2 then
     return nil
   end
-  local clashChanged, damaged, deaths, damageHits = ctx.arena:step_pvp(snapshots, playerGrid, ctx.tick, now, fxEvents)
+  local damageHitsOut = ctx._pvpDamageHitsOut
+  if not damageHitsOut then
+    damageHitsOut = {}
+    ctx._pvpDamageHitsOut = damageHitsOut
+  end
+  local clashChanged, damaged, deaths, damageHits =
+    ctx.arena:step_pvp(snapshots, playerGrid, ctx.tick, now, fxEvents, damageHitsOut)
   if not clashChanged then
     return nil
   end

@@ -338,7 +338,7 @@ function AiSkillPolicy.consider(bot, perception, tier, lod, now, aiState)
   if not bot or not perception or not aiState then
     return
   end
-  if aiState.skillsEnabled == false or aiState.pendingSkillId then
+  if aiState.pendingSkillId then
     return
   end
 
@@ -413,8 +413,7 @@ function AiSkillPolicy.step_pending(botSnap, player, snapByUid, now, aiState)
   if not skillId then
     return nil
   end
-  if aiState.skillsEnabled == false
-    or not botSnap
+  if not botSnap
     or not player
     or player.state ~= ALIVE_STATE
     or (player.stunEnd or 0.0) > now + TIME_EPS

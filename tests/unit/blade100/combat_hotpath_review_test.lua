@@ -38,7 +38,7 @@ local function make_fighter(uid, x, z, thetaPrev)
 end
 
 describe("评审修复 战斗结算与客户端热路径分配", function()
-  it("命中缓冲跨拍复用表与记录对象且只保留本拍有效命中", function()
+  it("默认 BodyCombat.step 返回独立结果不别名且池项结算后释放快照引用", function()
     local bodyState = BodyCombat.new_state()
     local _, sA = make_fighter("pA", 0.0, 40.0, 0.0)
     local pB, sB = make_fighter("pB", 2.0, 40.0, math.pi)
@@ -48,8 +48,18 @@ describe("评审修复 战斗结算与客户端热路径分配", function()
     }, now1, nil)
     assert.is_not_nil(hits1, "首次交锋应有命中记录")
     assert.is_true(#hits1 >= 1, "首次交锋至少一记有效扣血")
-    local prevRecRefs = { [hits1[1]] = true }
-    if hits1[2] then prevRecRefs[hits1[2]] = true end
+    local firstAttacker = hits1[1].attackerId
+    local firstCount = #hits1
+    local pendingPool = bodyState._pendingPool
+    assert.is_not_nil(pendingPool, "pendingPool 应保存在 bodyState 上复用")
+    local snapPoolCount = #pendingPool
+    assert.is_true(snapPoolCount > 0, "pendingPool 应保留池对象")
+    for i = 1, snapPoolCount do
+      local entry = pendingPool[i]
+      assert.is_nil(entry.atkSnap, "结算消费后池项不得继续持有 atkSnap")
+      assert.is_nil(entry.defSnap, "结算消费后池项不得继续持有 defSnap")
+    end
+    assert.is_nil(bodyState._damageHits, "bodyState 不得长期持有上次公开 damageHits 内部缓冲")
 
     local now2 = now1 + Config.HIT_GUARD_DURATION + 0.1
     pB.stunEnd = now2 + 10.0
@@ -58,11 +68,39 @@ describe("评审修复 战斗结算与客户端热路径分配", function()
       count = 1, a = { sA }, b = { sB }, distSq = { 4.0 },
     }, now2, nil)
     assert.is_not_nil(hits2)
-    assert.is_true(rawequal(hits1, hits2), "命中缓冲数组应跨拍复用同一表")
+    assert.is_false(rawequal(hits1, hits2), "未传外部缓冲时两次公开结果不得返回同一内部表")
+    assert.is_false(rawequal(hits1[1], hits2[1]), "未传外部缓冲时两次公开 hit 记录不得复用同一内部对象")
+    assert.are.equal(firstAttacker, hits1[1].attackerId, "第二次结算不得改写第一次结果内容")
+    assert.are.equal(firstCount, #hits1, "第二次结算不得截断第一次结果长度")
+  end)
+
+  it("传入调用方 damageHitsOut 缓冲时复用外部容器并清空尾项", function()
+    local bodyState = BodyCombat.new_state()
+    local _, sA = make_fighter("pA", 0.0, 40.0, 0.0)
+    local pB, sB = make_fighter("pB", 2.0, 40.0, math.pi)
+    local callerBuf = {}
+    local now1 = 100.0
+    local _, _, hits1 = BodyCombat.step(bodyState, {
+      count = 1, a = { sA }, b = { sB }, distSq = { 4.0 },
+    }, now1, nil, callerBuf)
+    assert.is_true(rawequal(callerBuf, hits1), "传入外部缓冲时返回值应直接是该缓冲")
+    assert.is_true(#callerBuf >= 1)
+
+    local now2 = now1 + Config.HIT_GUARD_DURATION + 0.1
+    pB.stunEnd = now2 + 10.0
+    pB.blades = { 0 }
+    local _, _, hits2 = BodyCombat.step(bodyState, {
+      count = 1, a = { sA }, b = { sB }, distSq = { 4.0 },
+    }, now2, nil, callerBuf)
+    assert.is_true(rawequal(callerBuf, hits2), "同一外部缓冲跨拍复用时返回同一表是调用方显式契约")
     assert.are.equal(1, #hits2, "对方眩晕后只剩单向命中，旧命中尾项必须清掉")
     assert.is_nil(hits2[2])
     assert.are.equal("pA", hits2[1].attackerId)
-    assert.is_true(prevRecRefs[hits2[1]] == true, "槽位记录表也应复用")
+
+    BodyCombat.step(bodyState, {
+      count = 0, a = {}, b = {}, distSq = {},
+    }, now2 + 1, nil, callerBuf)
+    assert.are.equal(0, #callerBuf, "空拍也必须清空外部缓冲旧命中，避免残留上一拍记录")
   end)
 
   it("拾取预筛排除 AI 与已结束教学者，保留活跃教学与重学", function()

@@ -85,15 +85,6 @@ function AiSkillBench.run_scene(skillsEnabled)
     botIds[i] = snap.userId
   end
 
-  if not skillsEnabled then
-    for i = 1, #botIds do
-      local entry = rt.botManager.bots[botIds[i]]
-      if entry then
-        entry.aiState.skillsEnabled = false
-      end
-    end
-  end
-
   local world = host.ports.world
   local origSyncPlayer = world.sync_player
   local origConsider = AiSkillPolicy.consider
@@ -116,13 +107,22 @@ function AiSkillBench.run_scene(skillsEnabled)
     syncPlayerCalls = syncPlayerCalls + 1
     return origSyncPlayer(...)
   end
-  AiSkillPolicy.consider = function(...)
-    considerCalls = considerCalls + 1
-    return origConsider(...)
-  end
-  AiSkillPolicy.step_pending = function(...)
-    stepPendingCalls = stepPendingCalls + 1
-    return origStepPending(...)
+  if skillsEnabled then
+    AiSkillPolicy.consider = function(...)
+      considerCalls = considerCalls + 1
+      return origConsider(...)
+    end
+    AiSkillPolicy.step_pending = function(...)
+      stepPendingCalls = stepPendingCalls + 1
+      return origStepPending(...)
+    end
+  else
+    AiSkillPolicy.consider = function()
+      return false
+    end
+    AiSkillPolicy.step_pending = function()
+      return nil
+    end
   end
   rt.botManager.step_tick = function(mgr, ...)
     local t0 = os.clock()

@@ -119,13 +119,18 @@ local function collect_neighbor_pairs(snapshots, prebuiltGrid, now)
   return flatPairsBuf
 end
 
-function Combat.step_pvp(combatState, snapshots, playerGrid, tick, now, fxEvents)
+function Combat.step_pvp(combatState, snapshots, playerGrid, tick, now, fxEvents, outDamageHits)
   local neighborPairs = collect_neighbor_pairs(snapshots, playerGrid, now)
   if neighborPairs.count == 0 then
+    if outDamageHits then
+      for i = #outDamageHits, 1, -1 do
+        outDamageHits[i] = nil
+      end
+    end
     return nil, nil, nil
   end
   local clashChanged = BladeClash.step(combatState.clash, neighborPairs, tick, now, fxEvents)
-  local damaged, deaths, damageHits = BodyCombat.step(combatState.body, neighborPairs, now, fxEvents)
+  local damaged, deaths, damageHits = BodyCombat.step(combatState.body, neighborPairs, now, fxEvents, outDamageHits)
   return clashChanged, damaged, deaths, damageHits
 end
 

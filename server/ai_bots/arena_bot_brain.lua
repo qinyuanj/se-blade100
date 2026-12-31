@@ -240,7 +240,6 @@ function ArenaBotBrain.create_state(botUid, tierId, archetypeId, rng)
       castDirX = 0.0,
       castDirZ = 0.0,
     },
-    skillsEnabled = true,
     skillRngState = 0,
     skillNextDecisionAt = 0.0,
     skillNextEvalAt = 0.0,

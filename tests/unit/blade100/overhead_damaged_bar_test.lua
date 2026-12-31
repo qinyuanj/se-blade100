@@ -281,10 +281,15 @@ local function make_harness(opts)
       return
     end
     char.pos = { x = src.x or 0, y = src.y or 2, z = src.z or 0 }
+    local healthVerKey = ATTRS.HEALTH_VER
     for k, v in pairs(src.attrs or {}) do
-      if attrs[k] ~= v then
+      if k ~= healthVerKey and attrs[k] ~= v then
         char:SetAttribute(k, v)
       end
+    end
+    local healthVer = src.attrs and src.attrs[healthVerKey]
+    if healthVer ~= nil and attrs[healthVerKey] ~= healthVer then
+      char:SetAttribute(healthVerKey, healthVer)
     end
     char.Controller.MaxHealth = (src.controller and src.controller.maxHealth) or char.Controller.MaxHealth
     -- 模拟真实引擎的 >=1 保底血量，血条不得读取这个值。
@@ -726,8 +731,20 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
 
     local life1Snap = drive_one_hit(host, rt, "p1", "t1")
     local life1 = life1Snap.lifeId
-    local life1Health = life1Snap.health
     local life1MaxHealth = life1Snap.stats.maxHealth
+    local target20 = life1Snap.health - math.floor(life1Snap.health * 0.8 / 10) * 10
+    life1Snap = CombatTestHelpers.damage_player_to(host, rt, "t1", target20)
+    local life1Health = life1Snap.health
+    local life1Ratio = life1Health / life1MaxHealth
+    assert.is_near(0.2, life1Ratio, 0.02, "旧命生命比例须强制构造为约 20%")
+    host:set_player_position("p1", 0.0, 2.0, 0.0)
+    host:set_player_position("t1", 6.0, 2.0, 0.0)
+    harness.frame_after_sync(nil)
+    local life1Bar = harness.find_node(tChar, "DamagedBarFill")
+    assert.is_not_nil(life1Bar)
+    assert.are.equal(life1Ratio, harness.bar_ratio(life1Bar), 1e-6)
+    local life1HealthVer = tChar:GetAttribute(ATTRS.HEALTH_VER)
+    assert.is_not_nil(life1HealthVer, "服务端生命属性同步须携带 B_HealthVer 版本键")
     host:set_player_position("p1", 0.0, 2.0, 0.0)
     host:set_player_position("t1", 6.0, 2.0, 0.0)
     harness.frame()
@@ -765,37 +782,27 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     harness.frame()
     assert.are.equal(0, harness.count_bars(), "复活后旧血条不得残留")
 
-    -- 重放上一命受击广播与上一命血量属性。
-    harness.fx_signal():Fire(oldHitEnvelope)
-    local sawInjectedOldHealth = false
-    harness.frame_after_sync(function()
-      tChar:SetAttribute(ATTRS.HEALTH, life1Health)
-      tChar:SetAttribute(ATTRS.MAX_HEALTH, life1MaxHealth)
-      sawInjectedOldHealth = tChar:GetAttribute(ATTRS.HEALTH) == life1Health
-    end)
-    assert.is_true(sawInjectedOldHealth, "旧命生命属性必须在同步后、渲染前实际进入角色属性")
-    assert.are.equal(0, harness.count_bars(), "重放上一命事件与生命更新不得重新显示旧血条")
-    assert.is_nil(harness.find_node(tChar, "DamagedBarFill"))
-
-    -- 新命再次受击显示血条后，重放旧命数据也不得覆盖当前生命比例。
-    if CombatTestHelpers.find_alive_blade_slot(rt:get_player_snapshot("p1")) == nil then
-      CombatTestHelpers.gm_reset_stats(rt, "p1")
-      CombatTestHelpers.reforge_to_single_blade(host, rt, "p1", DT)
-    end
-    local life2Snap = drive_one_hit(host, rt, "p1", "t1")
+    -- 新命先由他人（真实辅助攻击者）打到约 80%，显示当前命血条。
+    local p2Start = rt:get_player_snapshot("t1")
+    local target80 = p2Start.health - math.floor(p2Start.health * 0.2 / 10) * 10
+    local life2Snap = CombatTestHelpers.damage_player_to(host, rt, "t1", target80)
     assert.are.equal(life2, life2Snap.lifeId)
+    local ratio2 = life2Snap.health / life2Snap.stats.maxHealth
+    assert.is_near(0.8, ratio2, 0.02, "新命生命比例须强制构造为约 80%，与旧命 20% 显著不同")
+    assert.is_true(math.abs(ratio2 - life1Ratio) > 0.5, "两命生命比例必须显著不同")
     host:set_player_position("p1", 0.0, 2.0, 0.0)
     host:set_player_position("t1", 8.0, 2.0, 0.0)
-    harness.frame()
+    harness.frame_after_sync(nil)
     local bar = harness.find_node(tChar, "DamagedBarFill")
     assert.is_not_nil(bar)
-    local ratio2 = life2Snap.health / life2Snap.stats.maxHealth
     assert.are.equal(ratio2, harness.bar_ratio(bar), 1e-6)
 
+    -- 重放上一命受击广播与旧命 20% 属性（含旧版本号），当前命 80% 比例不得改变。
     harness.fx_signal():Fire(oldHitEnvelope)
     harness.frame_after_sync(function()
       tChar:SetAttribute(ATTRS.HEALTH, life1Health)
       tChar:SetAttribute(ATTRS.MAX_HEALTH, life1MaxHealth)
+      tChar:SetAttribute(ATTRS.HEALTH_VER, life1HealthVer)
       assert.are.equal(life1Health, tChar:GetAttribute(ATTRS.HEALTH))
     end)
     bar = harness.find_node(tChar, "DamagedBarFill")
@@ -803,6 +810,62 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     assert.are.equal(ratio2, harness.bar_ratio(bar), 1e-6, "当前命血条比例不得被旧命重放覆盖")
     harness.close()
     harness = nil
+  end)
+
+  it("新命他人命中先到时重建记录清掉旧 lastSelfHitAt，当前命上限无效仅隐藏并保留计时", function()
+    local BladeRenderer = require("client.world_fx.blade_renderer")
+    local nowClock = 100.0
+    local attrs = {
+      [ATTRS.STATE] = Config.PLAYER_STATE.ALIVE,
+      [ATTRS.LIFE_ID] = 1,
+      [ATTRS.HEALTH] = 400,
+      [ATTRS.MAX_HEALTH] = 500,
+    }
+    local snap = { userId = "t1", x = 25.0, y = 2.0, z = 0.0, attrs = attrs }
+    local syncCalls = {}
+    local removeCount = 0
+    local renderer = BladeRenderer.new({
+      world = {
+        get_local_user_id = function() return "p1" end,
+        get_server_time = function() return nowClock end,
+        get_local_position = function() return 0.0, 2.0, 0.0 end,
+        get_player_render_inputs = function() return { snap } end,
+        get_player_attrs = function(uid) return uid == "t1" and attrs or nil end,
+      },
+      visuals = {
+        sync_damaged_bar = function(uid, ratio, opacity)
+          syncCalls[#syncCalls + 1] = { uid = uid, ratio = ratio, opacity = opacity }
+        end,
+        remove_damaged_bar = function()
+          removeCount = removeCount + 1
+        end,
+      },
+    })
+
+    renderer:on_combat_fx({ type = "player_hit", victimId = "t1", attackerId = "p1", lifeId = 1, damage = 10 }, 100.0, true, false, 0.033)
+    attrs[ATTRS.LIFE_ID] = 2
+    snap.x = 25.0
+    nowClock = 100.5
+    renderer:on_combat_fx({ type = "player_hit", victimId = "t1", attackerId = "u2", lifeId = 2, damage = 10 }, 100.5, true, false, 0.033)
+    renderer:on_frame()
+    assert.are.equal(0, #syncCalls, "新命他人命中不得继承旧命本人命中 lastSelfHitAt 远距离优先级")
+
+    snap.x = 5.0
+    nowClock = 100.6
+    renderer:on_frame()
+    assert.are.equal(1, #syncCalls, "进入 15m 内正常显示新命血条")
+    assert.are.equal(0.8, syncCalls[1].ratio, 1e-6)
+
+    attrs[ATTRS.MAX_HEALTH] = 0
+    nowClock = 100.7
+    renderer:on_frame()
+    assert.is_true(removeCount >= 1, "当前命上限无效时应移除血条显示")
+
+    attrs[ATTRS.MAX_HEALTH] = 500
+    nowClock = 100.8
+    renderer:on_frame()
+    assert.are.equal(2, #syncCalls, "属性恢复后应基于原受击计时直接恢复血条而不需再次受击")
+    assert.are.equal(0.8, syncCalls[2].ratio, 1e-6)
   end)
 
   it("血条显示期间保留对手显示名、连杀与红名表现", function()
@@ -846,27 +909,31 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     harness.frame()
     assert.are.equal(1, harness.count_bars())
 
+    -- 当前命属性缺失/恢复作为新的原子批次（同时递增 B_HealthVer）下发；区别于无版本的旧命迟到注入。
+    local nextBatchVer = tonumber(tChar:GetAttribute(ATTRS.HEALTH_VER)) or 0
+    local function push_health_batch(hp, maxHp)
+      nextBatchVer = nextBatchVer + 1
+      tChar:SetAttribute(ATTRS.HEALTH, hp)
+      tChar:SetAttribute(ATTRS.MAX_HEALTH, maxHp)
+      tChar:SetAttribute(ATTRS.HEALTH_VER, nextBatchVer)
+    end
     harness.frame_after_sync(function()
-      tChar:SetAttribute(ATTRS.HEALTH, nil)
-      tChar:SetAttribute(ATTRS.MAX_HEALTH, nil)
+      push_health_batch(nil, nil)
     end)
     assert.are.equal(0, harness.count_bars(), "两项生命属性缺失时血条暂时隐藏")
     harness.advance(0.5)
     harness.frame_after_sync(function()
-      tChar:SetAttribute(ATTRS.HEALTH, nil)
-      tChar:SetAttribute(ATTRS.MAX_HEALTH, nil)
+      push_health_batch(nil, nil)
     end)
     assert.are.equal(0, harness.count_bars(), "属性仍缺失时即使事件 hp/maxHp 仍在也不绘制")
 
     harness.frame_after_sync(function()
-      tChar:SetAttribute(ATTRS.HEALTH, 250)
-      tChar:SetAttribute(ATTRS.MAX_HEALTH, nil)
+      push_health_batch(250, nil)
     end)
     assert.are.equal(0, harness.count_bars(), "仅生命存在、上限缺失时仍隐藏")
 
     harness.frame_after_sync(function()
-      tChar:SetAttribute(ATTRS.HEALTH, 250)
-      tChar:SetAttribute(ATTRS.MAX_HEALTH, 1000)
+      push_health_batch(250, 1000)
     end)
     local bar = harness.find_node(tChar, "DamagedBarFill")
     assert.is_not_nil(bar, "3 秒保持窗口内属性恢复后血条应重新显示")

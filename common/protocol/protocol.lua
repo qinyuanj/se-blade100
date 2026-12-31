@@ -67,6 +67,20 @@ function Protocol.pack_player_attrs(playerState, now)
   if defenseCdEnd <= (now or 0.0) then
     defenseCdEnd = 0.0
   end
+  local curHealth = playerState.health or 0
+  local curMaxHealth = computed.maxHealth or Config.BASE_MAX_HEALTH
+  local curLifeId = playerState.lifeId or 0
+  local healthVer = playerState.healthVer or 0
+  if playerState._packedHealth ~= curHealth
+    or playerState._packedMaxHealth ~= curMaxHealth
+    or playerState._packedHealthLifeId ~= curLifeId
+  then
+    healthVer = healthVer + 1
+    playerState.healthVer = healthVer
+    playerState._packedHealth = curHealth
+    playerState._packedMaxHealth = curMaxHealth
+    playerState._packedHealthLifeId = curLifeId
+  end
 
   return {
     [ATTRS.ANCHOR_TIME] = anchor.anchorTime,
@@ -90,8 +104,9 @@ function Protocol.pack_player_attrs(playerState, now)
     [ATTRS.IS_RED_NAME] = playerState.isRedName == true,
     [ATTRS.BODY_RADIUS] = computed.bodyRadius or Config.BODY_RADIUS,
     [ATTRS.DISPLAY_NAME] = playerState.name or tostring(playerState.userId or ""),
-    [ATTRS.HEALTH] = playerState.health or 0,
-    [ATTRS.MAX_HEALTH] = computed.maxHealth or Config.BASE_MAX_HEALTH,
+    [ATTRS.HEALTH] = curHealth,
+    [ATTRS.MAX_HEALTH] = curMaxHealth,
+    [ATTRS.HEALTH_VER] = healthVer,
     [ATTRS.SKILL_EXPAND_END] = expandActiveEnd,
     [ATTRS.SKILL_EXPAND_CD_END] = expandCdEnd,
     [ATTRS.SKILL_DEFENSE_END] = defenseActiveEnd,

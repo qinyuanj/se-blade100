@@ -704,11 +704,18 @@ local function create_host_internal(rawEnv)
     local cache = ensure_char_cache(char)
     if attrs and char.SetAttribute then
       local cachedAttrs = cache.attrs
+      local healthVerKey = Config.ATTRS.HEALTH_VER
       for k, v in pairs(attrs) do
-        if cachedAttrs[k] ~= v then
+        if k ~= healthVerKey and cachedAttrs[k] ~= v then
           cachedAttrs[k] = v
           char:SetAttribute(k, v)
         end
+      end
+      -- 生命三元组版本号最后写入，保证客户端收到版本信号时同批次生命与上限已就绪
+      local healthVer = attrs[healthVerKey]
+      if healthVer ~= nil and cachedAttrs[healthVerKey] ~= healthVer then
+        cachedAttrs[healthVerKey] = healthVer
+        char:SetAttribute(healthVerKey, healthVer)
       end
     end
     if controllerProps then

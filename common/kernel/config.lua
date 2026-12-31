@@ -373,6 +373,7 @@ Config.ATTRS = {
   DISPLAY_NAME = "B_DisplayName",
   HEALTH = "B_Health",
   MAX_HEALTH = "B_MaxHealth",
+  HEALTH_VER = "B_HealthVer",
   SKILL_EXPAND_END = "B_SkillExpandEnd",
   SKILL_EXPAND_CD_END = "B_SkillExpandCdEnd",
   SKILL_DEFENSE_END = "B_SkillDefenseEnd",

@@ -79,8 +79,8 @@ function Arena:clear_players(userIds)
   IceField.clear_players(self._iceField, userIds)
 end
 
-function Arena:step_pvp(snapshots, playerGrid, tick, now, fxEvents)
-  return Combat.step_pvp(self._combatState, snapshots, playerGrid, tick, now, fxEvents)
+function Arena:step_pvp(snapshots, playerGrid, tick, now, fxEvents, outDamageHits)
+  return Combat.step_pvp(self._combatState, snapshots, playerGrid, tick, now, fxEvents, outDamageHits)
 end
 
 function Arena:spawn_drop(spec, now)
