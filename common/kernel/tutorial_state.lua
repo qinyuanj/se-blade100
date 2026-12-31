@@ -1,0 +1,214 @@
+local TutorialState = {}
+
+TutorialState.MAX_PROTECTION_SECONDS = 20.0
+TutorialState.MOVE_DISTANCE = 0.15
+
+TutorialState.STATUS = {
+  ACTIVE = "active",
+  COMPLETED = "completed",
+  SKIPPED = "skipped",
+  UNAVAILABLE = "unavailable",
+}
+
+TutorialState.STEP = {
+  MOVE = "move",
+  BREAK_ICE = "break_ice",
+  PICKUP = "pickup",
+  BLADE_COUNT = "blade_count",
+  COMBAT = "combat",
+  DONE = "done",
+}
+
+TutorialState.STEP_ORDER = {
+  TutorialState.STEP.MOVE,
+  TutorialState.STEP.BREAK_ICE,
+  TutorialState.STEP.PICKUP,
+  TutorialState.STEP.BLADE_COUNT,
+  TutorialState.STEP.COMBAT,
+}
+
+TutorialState.STEP_INDEX = {
+  [TutorialState.STEP.MOVE] = 1,
+  [TutorialState.STEP.BREAK_ICE] = 2,
+  [TutorialState.STEP.PICKUP] = 3,
+  [TutorialState.STEP.BLADE_COUNT] = 4,
+  [TutorialState.STEP.COMBAT] = 5,
+  [TutorialState.STEP.DONE] = #TutorialState.STEP_ORDER + 1,
+}
+
+TutorialState.HINTS = {
+  [TutorialState.STEP.MOVE] = "拖动摇杆，靠近冰块",
+  [TutorialState.STEP.BREAK_ICE] = "让旋转的刀碰到冰块！",
+  [TutorialState.STEP.PICKUP] = "碰到掉落物就能拾取",
+  [TutorialState.STEP.BLADE_COUNT] = "捡起刀数上限强化，多一把刀！",
+  [TutorialState.STEP.COMBAT] = "用旋转的刀击中对手！",
+  [TutorialState.STEP.DONE] = "教学完成！",
+}
+
+local VALID_STATUS = {
+  active = true,
+  completed = true,
+  skipped = true,
+  unavailable = true,
+}
+
+local VALID_STEP = {
+  move = true,
+  break_ice = true,
+  pickup = true,
+  blade_count = true,
+  combat = true,
+  done = true,
+}
+
+local PERM_KEYS = { "lv", "cnt", "spd", "len", "move", "hp" }
+
+local function is_finite_number(value)
+  return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function clamp(value, minValue, maxValue)
+  if value < minValue then
+    return minValue
+  end
+  if value > maxValue then
+    return maxValue
+  end
+  return value
+end
+
+function TutorialState.default_state()
+  return {
+    status = TutorialState.STATUS.ACTIVE,
+    step = TutorialState.STEP.MOVE,
+    protectionRemain = TutorialState.MAX_PROTECTION_SECONDS,
+    rewardClaimed = false,
+  }
+end
+
+function TutorialState.has_perm_upgrade(permStats)
+  if type(permStats) ~= "table" then
+    return false
+  end
+  for i = 1, #PERM_KEYS do
+    local value = permStats[PERM_KEYS[i]]
+    if type(value) == "number" and value > 0 then
+      return true
+    end
+  end
+  return false
+end
+
+function TutorialState.sanitize(raw)
+  if type(raw) ~= "table" then
+    return nil
+  end
+  local status = raw.status
+  if not VALID_STATUS[status] then
+    if raw.completed == true then
+      status = TutorialState.STATUS.COMPLETED
+    elseif raw.skipped == true then
+      status = TutorialState.STATUS.SKIPPED
+    else
+      status = TutorialState.STATUS.ACTIVE
+    end
+  end
+  local step = raw.step
+  if not VALID_STEP[step] then
+    step = TutorialState.STEP.MOVE
+  end
+  if status == TutorialState.STATUS.COMPLETED then
+    step = TutorialState.STEP.DONE
+  end
+  local remain = raw.protectionRemain
+  if not is_finite_number(remain) then
+    remain = 0.0
+  end
+  remain = clamp(remain, 0.0, TutorialState.MAX_PROTECTION_SECONDS)
+  if status ~= TutorialState.STATUS.ACTIVE then
+    remain = 0.0
+  end
+  return {
+    status = status,
+    step = step,
+    protectionRemain = remain,
+    rewardClaimed = raw.rewardClaimed == true,
+  }
+end
+
+function TutorialState.copy(raw)
+  return TutorialState.sanitize(raw)
+end
+
+function TutorialState.resolve_for_player(raw, permStats, loadOk)
+  if loadOk == false then
+    return {
+      status = TutorialState.STATUS.UNAVAILABLE,
+      step = TutorialState.STEP.MOVE,
+      protectionRemain = 0.0,
+      rewardClaimed = false,
+    }
+  end
+  local saved = TutorialState.sanitize(raw)
+  if saved then
+    return saved
+  end
+  if TutorialState.has_perm_upgrade(permStats) then
+    return {
+      status = TutorialState.STATUS.SKIPPED,
+      step = TutorialState.STEP.MOVE,
+      protectionRemain = 0.0,
+      rewardClaimed = false,
+    }
+  end
+  return TutorialState.default_state()
+end
+
+function TutorialState.is_active(state)
+  return type(state) == "table" and state.status == TutorialState.STATUS.ACTIVE
+end
+
+function TutorialState.is_finished(state)
+  return type(state) == "table"
+    and (state.status == TutorialState.STATUS.COMPLETED or state.status == TutorialState.STATUS.SKIPPED)
+end
+
+function TutorialState.step_index(step)
+  return TutorialState.STEP_INDEX[step] or 1
+end
+
+function TutorialState.hint_for(step)
+  return TutorialState.HINTS[step] or TutorialState.HINTS[TutorialState.STEP.MOVE]
+end
+
+function TutorialState.next_step(step)
+  local index = TutorialState.STEP_INDEX[step]
+  if not index or index >= #TutorialState.STEP_ORDER then
+    return TutorialState.STEP.DONE
+  end
+  return TutorialState.STEP_ORDER[index + 1]
+end
+
+function TutorialState.snapshot(state)
+  local copy = TutorialState.sanitize(state)
+  if not copy then
+    return nil
+  end
+  local active = copy.status == TutorialState.STATUS.ACTIVE
+  local completed = copy.status == TutorialState.STATUS.COMPLETED
+  local skipped = copy.status == TutorialState.STATUS.SKIPPED
+  return {
+    status = copy.status,
+    step = copy.step,
+    protectionRemain = copy.protectionRemain,
+    rewardClaimed = copy.rewardClaimed,
+    active = active,
+    finished = completed or skipped,
+    completed = completed,
+    skipped = skipped,
+    stepIndex = TutorialState.step_index(copy.step),
+    stepCount = #TutorialState.STEP_ORDER,
+  }
+end
+
+return TutorialState

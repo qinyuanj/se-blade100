@@ -77,6 +77,8 @@ local function make_shop_harness(opts)
   end
   rt:on_player_join("killer", "Killer")
   rt:on_player_join("hero", "Hero")
+  CombatTestHelpers.skip_tutorial(rt, "killer")
+  CombatTestHelpers.skip_tutorial(rt, "hero")
   ClientInit.Init({
     env = fx.env,
     sendIntent = function(payload)
@@ -126,6 +128,8 @@ describe("blade100 #248 复活商城左右分栏与三复活语义", function()
 
     rt:on_player_join("hero", "Hero")
     rt:on_player_join("killer", "Killer")
+    CombatTestHelpers.skip_tutorial(rt, "hero")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
     local firstLife = CombatTestHelpers.grant_kill_streak(host, rt, "hero", 2)
@@ -188,6 +192,10 @@ describe("blade100 #248 复活商城左右分栏与三复活语义", function()
     rt:on_player_join("free", "Free")
     rt:on_player_join("coin", "Coin")
     rt:on_player_join("keep", "Keep")
+    CombatTestHelpers.skip_tutorial(rt, "killer")
+    CombatTestHelpers.skip_tutorial(rt, "free")
+    CombatTestHelpers.skip_tutorial(rt, "coin")
+    CombatTestHelpers.skip_tutorial(rt, "keep")
     CombatTestHelpers.gm_upgrade(rt, "killer", "lv", 9)
 
     for _, uid in ipairs({ "free", "coin", "keep" }) do

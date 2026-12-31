@@ -508,4 +508,100 @@ describe("blade100 HudController reactive session store signals", function()
     assert.is_true(after - before < 24, "热路径桥接表分配应接近零（仅余 spoke.batch 运行时开销），实测增长 " .. tostring(after - before) .. " KB")
     hud:destroy()
   end)
+
+  it("tutorial_progress 保真到 signals.tutorial，跳过与重学发送对应 intent，切换本地身份清空教学状态", function()
+    local sent = {}
+    local hud = HudController.new({
+      localUserId = "p1",
+      on_command = function(cmd)
+        sent[#sent + 1] = cmd
+      end,
+    })
+    local tutorialUpdates = {}
+    hud.signals.tutorial:subscribe(function(state)
+      tutorialUpdates[#tutorialUpdates + 1] = state
+    end)
+
+    hud:on_state_message({
+      kind = "tutorial_progress",
+      serverTime = 10.0,
+      status = "active",
+      step = "move",
+      active = true,
+      finished = false,
+      completed = false,
+      skipped = false,
+      stepIndex = 1,
+      stepCount = 5,
+      protectionRemain = 20.0,
+      rewardClaimed = false,
+      hint = "拖动摇杆，靠近冰块",
+      canSkip = true,
+      relearnAvailable = false,
+      hintOnly = false,
+      event = "step_completed",
+      completedStep = "move",
+      nextStep = "break_ice",
+      feedback = "移动完成！",
+      feedbackUntil = 11.6,
+    }, nil, 10.0)
+
+    assert.are.equal(1, #tutorialUpdates)
+    local state = hud.signals.tutorial:now()
+    assert.is_table(state)
+    assert.are.equal("active", state.status)
+    assert.are.equal("move", state.step)
+    assert.is_true(state.active)
+    assert.is_false(state.finished)
+    assert.is_near(20.0, state.protectionRemain, 1e-9)
+    assert.is_false(state.rewardClaimed)
+    assert.are.equal("拖动摇杆，靠近冰块", state.hint)
+    assert.is_true(state.canSkip)
+    assert.is_false(state.hintOnly)
+    assert.are.equal("step_completed", state.event)
+    assert.are.equal("move", state.completedStep)
+    assert.are.equal("break_ice", state.nextStep)
+    assert.are.equal("移动完成！", state.feedback)
+    assert.is_near(11.6, state.feedbackUntil, 1e-9)
+    assert.is_false(hud.signals.combatHudSuppressed:now())
+
+    assert.is_true(hud:request_skip_tutorial())
+    assert.are.equal("send_intent", sent[#sent].kind)
+    assert.are.equal(Config.INTENT_KIND.SKIP_TUTORIAL, sent[#sent].payload.kind)
+
+    assert.is_true(hud:request_relearn_tutorial())
+    assert.are.equal("send_intent", sent[#sent].kind)
+    assert.are.equal(Config.INTENT_KIND.RELEARN_TUTORIAL, sent[#sent].payload.kind)
+
+    local sentBefore = #sent
+    hud:on_state_message({
+      kind = "tutorial_progress",
+      serverTime = 12.0,
+      status = "skipped",
+      step = "move",
+      active = false,
+      finished = true,
+      skipped = true,
+      protectionRemain = 0.0,
+      hint = "拖动摇杆，靠近冰块",
+      canSkip = false,
+      relearnAvailable = true,
+      event = "skipped",
+      feedback = "已跳过教学",
+      feedbackUntil = 13.6,
+    }, nil, 12.0)
+    assert.are.equal("skipped", hud.signals.tutorial:now().status)
+    assert.is_false(hud.signals.tutorial:now().active)
+    local skipResult, skipReason = hud:request_skip_tutorial()
+    assert.is_false(skipResult)
+    assert.are.equal("tutorial_not_active", skipReason)
+    assert.are.equal(sentBefore, #sent)
+
+    assert.is_true(hud:request_relearn_tutorial())
+    assert.are.equal(Config.INTENT_KIND.RELEARN_TUTORIAL, sent[#sent].payload.kind)
+
+    assert.is_true(hud:set_local_user_id("p2"))
+    assert.is_nil(hud.signals.tutorial:now())
+    hud:destroy()
+  end)
 end)

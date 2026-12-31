@@ -1102,7 +1102,7 @@ describe("client init spoke lifecycle, batch, reentrancy & fault isolation", fun
     while capturedSessionTree:has_pending() do
       capturedSessionTree:tick()
       drained = drained + 1
-      assert.is_true(drained <= 9, "冷启动后仅保留 Effect/Memo 的首次求值 Tick，实际: " .. tostring(drained))
+      assert.is_true(drained <= 10, "冷启动后仅保留 Effect/Memo 的首次求值 Tick，实际: " .. tostring(drained))
     end
     assert.is_false(capturedSessionTree:has_pending())
   end)

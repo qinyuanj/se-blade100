@@ -282,6 +282,7 @@ function HudItemMiniboardSection:init(opts)
   }, api)
 
   self.nodes.panel_miniBoard = panelMiniBoard
+  self.cache.miniBoardVisible = true
   self.nodes.btn_openBoards = btnOpenBoards
   self.nodes.img_miniTrophy = imgMiniTrophy
   self.nodes.label_miniTitle = labelMiniTitle
@@ -509,6 +510,10 @@ function HudItemMiniboardSection:update_mini_board(leaderState, boardState, loca
     selfText = "我的排名: 暂无"
   end
   set_text(cache, "miniSelfText", nodes.label_miniSelf, selfText)
+end
+
+function HudItemMiniboardSection:set_hidden(hidden)
+  set_visible(self.cache, "miniBoardVisible", self.nodes.panel_miniBoard, hidden ~= true)
 end
 
 function HudItemMiniboardSection:destroy()

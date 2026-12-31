@@ -622,6 +622,8 @@ describe("高台物理接地标高、宽坡跨高差 3D 遮挡与刷冰块锚点
     local pvpRt = Runtime.new(pvpHost.ports)
     pvpRt:on_player_join("p26", "斗士甲")
     pvpRt:on_player_join("p31", "斗士乙")
+    CombatTestHelpers.skip_tutorial(pvpRt, "p26")
+    CombatTestHelpers.skip_tutorial(pvpRt, "p31")
     CombatTestHelpers.wait_immunity_end(pvpHost, pvpRt, { "p26", "p31" })
     apply_run_upgrades(pvpRt, "p26", {
       [Config.UPGRADE_TYPE.BLADE_LEVEL] = 3,
@@ -720,6 +722,8 @@ describe("高台物理接地标高、宽坡跨高差 3D 遮挡与刷冰块锚点
     local clashRt = Runtime.new(clashHost.ports)
     clashRt:on_player_join("u_ramp", "坡上蛋")
     clashRt:on_player_join("u_l1", "台上蛋")
+    CombatTestHelpers.skip_tutorial(clashRt, "u_ramp")
+    CombatTestHelpers.skip_tutorial(clashRt, "u_l1")
     CombatTestHelpers.wait_immunity_end(clashHost, clashRt, { "u_ramp", "u_l1" })
     apply_run_upgrades(clashRt, "u_ramp", {
       [Config.UPGRADE_TYPE.BLADE_LENGTH] = 19,
@@ -740,6 +744,8 @@ describe("高台物理接地标高、宽坡跨高差 3D 遮挡与刷冰块锚点
     local asymRt = Runtime.new(asymHost.ports)
     asymRt:on_player_join("u_ramp_long", "坡上长刀蛋")
     asymRt:on_player_join("u_pier_short", "墩上短刀蛋")
+    CombatTestHelpers.skip_tutorial(asymRt, "u_ramp_long")
+    CombatTestHelpers.skip_tutorial(asymRt, "u_pier_short")
     CombatTestHelpers.wait_immunity_end(asymHost, asymRt, { "u_ramp_long", "u_pier_short" })
     apply_run_upgrades(asymRt, "u_ramp_long", {
       [Config.UPGRADE_TYPE.BLADE_LENGTH] = 19,
@@ -761,6 +767,8 @@ describe("高台物理接地标高、宽坡跨高差 3D 遮挡与刷冰块锚点
     local sameRampRt = Runtime.new(sameRampHost.ports)
     sameRampRt:on_player_join("u_ramp_lo", "坡中蛋")
     sameRampRt:on_player_join("u_ramp_hi", "坡顶蛋")
+    CombatTestHelpers.skip_tutorial(sameRampRt, "u_ramp_lo")
+    CombatTestHelpers.skip_tutorial(sameRampRt, "u_ramp_hi")
     CombatTestHelpers.wait_immunity_end(sameRampHost, sameRampRt, { "u_ramp_lo", "u_ramp_hi" })
     apply_run_upgrades(sameRampRt, "u_ramp_lo", {
       [Config.UPGRADE_TYPE.BLADE_LEVEL] = 3,
