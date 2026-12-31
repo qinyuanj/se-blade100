@@ -62,6 +62,11 @@ function Protocol.pack_player_attrs(playerState, now)
   if expandCdEnd <= (now or 0.0) then
     expandCdEnd = 0.0
   end
+  local defenseActiveEnd = BladeSkillMath.get_active_end(playerState, Config.BLADE_SKILL.DEFENSE, now or 0.0)
+  local defenseCdEnd = BladeSkillMath.get_cooldown_end(playerState, Config.BLADE_SKILL.DEFENSE)
+  if defenseCdEnd <= (now or 0.0) then
+    defenseCdEnd = 0.0
+  end
 
   return {
     [ATTRS.ANCHOR_TIME] = anchor.anchorTime,
@@ -89,6 +94,8 @@ function Protocol.pack_player_attrs(playerState, now)
     [ATTRS.MAX_HEALTH] = computed.maxHealth or Config.BASE_MAX_HEALTH,
     [ATTRS.SKILL_EXPAND_END] = expandActiveEnd,
     [ATTRS.SKILL_EXPAND_CD_END] = expandCdEnd,
+    [ATTRS.SKILL_DEFENSE_END] = defenseActiveEnd,
+    [ATTRS.SKILL_DEFENSE_CD_END] = defenseCdEnd,
   }
 end
 
@@ -365,6 +372,11 @@ function Protocol.build_hud_payload(playerState, now)
   )
   local expandActiveEnd = BladeSkillMath.get_active_end(playerState, Config.BLADE_SKILL.EXPAND, tNow)
   local expandCdRemain = math.max(0.0, BladeSkillMath.get_cooldown_end(playerState, Config.BLADE_SKILL.EXPAND) - tNow)
+  local canUseDefense, defenseDisabledReason = BladeSkillMath.can_cast(
+    playerState, Config.BLADE_SKILL.DEFENSE, tNow
+  )
+  local defenseActiveEnd = BladeSkillMath.get_active_end(playerState, Config.BLADE_SKILL.DEFENSE, tNow)
+  local defenseCdRemain = math.max(0.0, BladeSkillMath.get_cooldown_end(playerState, Config.BLADE_SKILL.DEFENSE) - tNow)
 
   return {
     kind = "hud_stats",
@@ -384,6 +396,11 @@ function Protocol.build_hud_payload(playerState, now)
     expandCdTotal = Config.BLADE_EXPAND_COOLDOWN,
     canUseExpand = canUseExpand,
     expandDisabledReason = expandDisabledReason,
+    defenseRemain = math.max(0.0, defenseActiveEnd - tNow),
+    defenseCdRemain = defenseCdRemain,
+    defenseCdTotal = Config.BLADE_DEFENSE_COOLDOWN,
+    canUseDefense = canUseDefense,
+    defenseDisabledReason = defenseDisabledReason,
     walkSpeed = s.walkSpeed,
     health = playerState.health,
     maxHealth = s.maxHealth,

@@ -42,6 +42,13 @@ local DISABLED_ACTION_TIPS = {
   blade_expand_protected = { msg = "保护中无法发动刀阵扩张", duration = DURATION_NORMAL },
   blade_expand_shattered = { msg = "全碎状态无法发动刀阵扩张", duration = DURATION_NORMAL },
   blade_expand_locked    = { msg = "另一刀阵效果生效中，暂不可发动", duration = DURATION_NORMAL },
+  blade_defense_active    = { msg = "收刀防御生效中", duration = DURATION_NORMAL },
+  blade_defense_cooldown  = { msg = "收刀防御冷却中", duration = DURATION_NORMAL },
+  blade_defense_dead      = { msg = "阵亡状态无法发动收刀防御", duration = DURATION_NORMAL },
+  blade_defense_stunned   = { msg = "眩晕中无法发动收刀防御", duration = DURATION_NORMAL },
+  blade_defense_protected = { msg = "保护中无法发动收刀防御", duration = DURATION_NORMAL },
+  blade_defense_shattered = { msg = "全碎状态无法发动收刀防御", duration = DURATION_NORMAL },
+  blade_defense_locked    = { msg = "另一刀阵效果生效中，暂不可收刀防御", duration = DURATION_NORMAL },
 }
 
 local function resolve_banner_priority(evType, isHighPrio)

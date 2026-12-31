@@ -8,7 +8,7 @@ local SyncBroadcast = require("server.app.sync_broadcast")
 -- 刀阵扩张服务端生命周期服务：负责发动、终止、逐拍推进与冷却持久（跨阵亡/重铸保留）
 local BladeSkill = {}
 
-local EXPAND = Config.BLADE_SKILL.EXPAND
+local SKILL_IDS = { Config.BLADE_SKILL.EXPAND, Config.BLADE_SKILL.DEFENSE }
 
 local function make_skill_event(ctx, evType, player, skillId, now, reason, activeEnd, cooldownEnd, duration)
   local getPos = ctx._world and (ctx._world.get_player_xyz or ctx._world.get_player_position)
@@ -64,6 +64,19 @@ function BladeSkill.terminate_with_event(ctx, player, skillId, reason, now)
     rec and (rec.endAt - rec.startAt) or Config.BLADE_EXPAND_DURATION)
 end
 
+function BladeSkill.terminate_all_with_events(ctx, player, reason, now, fxEvents)
+  if not player or not player.skillActive then
+    return
+  end
+  for _, skillId in ipairs(SKILL_IDS) do
+    local ev = BladeSkill.terminate_with_event(ctx, player, skillId, reason, now)
+    if ev and fxEvents then
+      fxEvents[#fxEvents + 1] = ev
+    end
+  end
+  Stats.sync_effective_blade_length(player, now or 0.0)
+end
+
 function BladeSkill.cast(ctx, player, skillId, now)
   local ok, reason = BladeSkillMath.can_cast(player, skillId, now)
   if not ok then
@@ -79,12 +92,17 @@ function BladeSkill.cast(ctx, player, skillId, now)
   end
 
   local profile = BladeSkillMath.get_profile(skillId)
+  if not profile then
+    SyncBroadcast.send_hud(ctx, player, now)
+    return { handled = true, ok = false, used = false, skillId = skillId, reason = "unknown_skill" }
+  end
   BladeSkillMath.ensure_tables(player)
   local cdEnd = now + profile.cooldown
   local activeEnd = now + profile.duration
   player.skillCooldowns[skillId] = cdEnd
   player.skillActive[skillId] = { startAt = now, endAt = activeEnd }
-  player._skillLastHudCdSec = math.ceil(profile.cooldown - 1e-6)
+  player._skillLastHudCdSecMap = player._skillLastHudCdSecMap or {}
+  player._skillLastHudCdSecMap[skillId] = math.ceil(profile.cooldown - 1e-6)
   Stats.sync_effective_blade_length(player, now)
 
   SyncBroadcast.sync_player(ctx, player, now)
@@ -105,11 +123,11 @@ function BladeSkill.cast(ctx, player, skillId, now)
   }
 end
 
--- 每拍在收集碰撞快照前推进：自然到期清理、全碎/阵亡即时终止、冷却秒级 HUD 刷新
+-- 每拍在收集碰撞快照前推进两招：自然到期清理、全碎/阵亡即时终止、冷却秒级 HUD 刷新
 function BladeSkill.step_all(ctx, now)
   local uids = {}
   for uid, player in pairs(ctx.players) do
-    if player.skillActive or player.skillCooldowns or player._skillLastHudCdSec ~= nil then
+    if player.skillActive or player.skillCooldowns then
       uids[#uids + 1] = uid
     end
   end
@@ -119,37 +137,52 @@ function BladeSkill.step_all(ctx, now)
   for _, uid in ipairs(uids) do
     local player = ctx.players[uid]
     if player then
-      local terminatedReason = nil
-      local activeRec = BladeSkillMath.get_raw_active(player, EXPAND, now)
-      local hasActiveEntry = player.skillActive and player.skillActive[EXPAND] ~= nil
-      if hasActiveEntry then
-        if player.state ~= Config.PLAYER_STATE.ALIVE then
-          terminatedReason = "dead"
-        elseif BladeSkillMath.count_alive_blades(player) <= 0 then
-          terminatedReason = "shattered"
-        elseif activeRec == nil then
-          terminatedReason = "expired"
+      local playerDirty = false
+      local hudDirty = false
+      for _, skillId in ipairs(SKILL_IDS) do
+        local terminatedReason = nil
+        local activeRec = BladeSkillMath.get_raw_active(player, skillId, now)
+        local hasActiveEntry = player.skillActive and player.skillActive[skillId] ~= nil
+        if hasActiveEntry then
+          if player.state ~= Config.PLAYER_STATE.ALIVE then
+            terminatedReason = "dead"
+          elseif BladeSkillMath.count_alive_blades(player) <= 0 then
+            terminatedReason = "shattered"
+          elseif activeRec == nil then
+            terminatedReason = "expired"
+          end
+        end
+
+        if terminatedReason then
+          local ev = BladeSkill.terminate_with_event(ctx, player, skillId, terminatedReason, now)
+          if ev then
+            fxEvents[#fxEvents + 1] = ev
+          end
+          playerDirty = true
+          hudDirty = true
+        elseif activeRec ~= nil then
+          playerDirty = true
+        end
+
+        local cdEnd = BladeSkillMath.get_cooldown_end(player, skillId)
+        local cdRemain = math.max(0.0, cdEnd - now)
+        local cdSec = math.ceil(cdRemain - 1e-6)
+        local cdMap = player._skillLastHudCdSecMap
+        if not cdMap then
+          cdMap = {}
+          player._skillLastHudCdSecMap = cdMap
+        end
+        if cdSec ~= cdMap[skillId] then
+          cdMap[skillId] = cdSec
+          hudDirty = true
         end
       end
-
-      if terminatedReason then
-        local ev = BladeSkill.terminate_with_event(ctx, player, EXPAND, terminatedReason, now)
-        if ev then
-          fxEvents[#fxEvents + 1] = ev
-        end
-        SyncBroadcast.sync_player(ctx, player, now)
-        SyncBroadcast.send_hud(ctx, player, now)
-      elseif activeRec ~= nil then
+      if playerDirty then
         Stats.sync_effective_blade_length(player, now)
-        -- 同步展开/收缩曲线到可见刀长；host 内部按值缓存，未变化属性不会重复写引擎
+        -- host 内部按值缓存，未变化属性不会重复写引擎
         SyncBroadcast.sync_player(ctx, player, now)
       end
-
-      local cdEnd = BladeSkillMath.get_cooldown_end(player, EXPAND)
-      local cdRemain = math.max(0.0, cdEnd - now)
-      local cdSec = math.ceil(cdRemain - 1e-6)
-      if cdSec ~= player._skillLastHudCdSec then
-        player._skillLastHudCdSec = cdSec
+      if hudDirty then
         SyncBroadcast.send_hud(ctx, player, now)
       end
     end

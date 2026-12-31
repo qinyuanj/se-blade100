@@ -19,6 +19,21 @@ BladeSkillMath.PROFILES = {
     cooldown = Config.BLADE_EXPAND_COOLDOWN,
     bonusLength = Config.BLADE_EXPAND_BONUS_LENGTH,
   },
+  [Config.BLADE_SKILL.DEFENSE] = {
+    skillId = Config.BLADE_SKILL.DEFENSE,
+    duration = Config.BLADE_DEFENSE_DURATION,
+    cooldown = Config.BLADE_DEFENSE_COOLDOWN,
+    lengthRatio = Config.BLADE_DEFENSE_LENGTH_RATIO,
+  },
+}
+
+local STATUS_FIELDS = {
+  [Config.BLADE_SKILL.EXPAND] = {
+    remain = "expandRemain", cdRemain = "expandCdRemain", otherRemain = "defenseRemain",
+  },
+  [Config.BLADE_SKILL.DEFENSE] = {
+    remain = "defenseRemain", cdRemain = "defenseCdRemain", otherRemain = "expandRemain",
+  },
 }
 
 function BladeSkillMath.get_profile(skillId)
@@ -99,12 +114,25 @@ function BladeSkillMath.is_effectively_expanding(player, now)
   return BladeSkillMath.get_raw_active(player, Config.BLADE_SKILL.EXPAND, now) ~= nil
 end
 
+function BladeSkillMath.is_effectively_defending(player, now)
+  if not player or player.state ~= ALIVE_STATE then
+    return false
+  end
+  if BladeSkillMath.count_alive_blades(player) <= 0 then
+    return false
+  end
+  return BladeSkillMath.get_raw_active(player, Config.BLADE_SKILL.DEFENSE, now) ~= nil
+end
+
 function BladeSkillMath.get_active_end(player, skillId, now)
   local rec = BladeSkillMath.get_raw_active(player, skillId, now)
   if not rec then
     return 0.0
   end
   if skillId == Config.BLADE_SKILL.EXPAND and not BladeSkillMath.is_effectively_expanding(player, now) then
+    return 0.0
+  end
+  if skillId == Config.BLADE_SKILL.DEFENSE and not BladeSkillMath.is_effectively_defending(player, now) then
     return 0.0
   end
   return rec.endAt
@@ -118,6 +146,14 @@ function BladeSkillMath.expand_factor(player, now)
   return BladeSkillMath.envelope_factor(rec.startAt, rec.endAt, now, BladeSkillMath.TRANSITION_SEC)
 end
 
+function BladeSkillMath.defense_factor(player, now)
+  if not BladeSkillMath.is_effectively_defending(player, now) then
+    return 0.0
+  end
+  local rec = BladeSkillMath.get_raw_active(player, Config.BLADE_SKILL.DEFENSE, now)
+  return BladeSkillMath.envelope_factor(rec.startAt, rec.endAt, now, BladeSkillMath.TRANSITION_SEC)
+end
+
 -- 双招互斥/锁定接口：#244 收刀防御加入后自动与本招互斥
 function BladeSkillMath.is_mutually_locked(player, skillId, now)
   local active = player and player.skillActive
@@ -125,7 +161,7 @@ function BladeSkillMath.is_mutually_locked(player, skillId, now)
     return false
   end
   for otherId in pairs(KNOWN_BLADE_SKILL_IDS) do
-    if otherId ~= skillId and BladeSkillMath.get_raw_active(player, otherId, now) ~= nil then
+    if otherId ~= skillId and BladeSkillMath.get_active_end(player, otherId, now) > 0 then
       return true
     end
   end
@@ -170,7 +206,8 @@ end
 
 -- 客户端 HUD 基于已插值的剩余秒数与布尔状态重算可用性，避免混用本地/服务端时钟
 function BladeSkillMath.can_cast_from_status(s, skillId)
-  if skillId ~= Config.BLADE_SKILL.EXPAND then
+  local fields = STATUS_FIELDS[skillId]
+  if not fields then
     return false, "unknown_skill"
   end
   if not s or s.state ~= ALIVE_STATE then
@@ -199,10 +236,14 @@ function BladeSkillMath.can_cast_from_status(s, skillId)
   if s.skillLocked == true then
     return false, "locked"
   end
-  if (s.expandRemain or 0.0) > TIME_EPS then
+  local otherRemainField = fields.otherRemain
+  if (s[otherRemainField] or 0.0) > TIME_EPS then
+    return false, "locked"
+  end
+  if (s[fields.remain] or 0.0) > TIME_EPS then
     return false, "active"
   end
-  if (s.expandCdRemain or 0.0) > TIME_EPS then
+  if (s[fields.cdRemain] or 0.0) > TIME_EPS then
     return false, "cooldown"
   end
   return true, nil

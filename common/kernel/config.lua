@@ -370,6 +370,8 @@ Config.ATTRS = {
   MAX_HEALTH = "B_MaxHealth",
   SKILL_EXPAND_END = "B_SkillExpandEnd",
   SKILL_EXPAND_CD_END = "B_SkillExpandCdEnd",
+  SKILL_DEFENSE_END = "B_SkillDefenseEnd",
+  SKILL_DEFENSE_CD_END = "B_SkillDefenseCdEnd",
   DUMMY_ID = "B_DummyId",
   IS_DUMMY = "B_IsDummy",
   DUMMY_PATROL = "B_DummyPatrol",
@@ -458,7 +460,7 @@ Config.INTENT_KIND = {
   RELEARN_TUTORIAL = "RelearnTutorial",
 }
 
--- 刀阵扩张标识与数值；DEFENSE 仅为 #244 预留互斥/锁定标识，不在本工单实现数值
+-- 刀阵扩张与收刀防御标识及数值
 Config.BLADE_SKILL = {
   EXPAND = "blade_expand",
   DEFENSE = "blade_defense",
@@ -466,6 +468,10 @@ Config.BLADE_SKILL = {
 Config.BLADE_EXPAND_BONUS_LENGTH = 3.0
 Config.BLADE_EXPAND_DURATION = 2.0
 Config.BLADE_EXPAND_COOLDOWN = 10.0
+Config.BLADE_DEFENSE_LENGTH_RATIO = 0.6
+Config.BLADE_DEFENSE_DURABILITY_LOSS_RATIO = 0.2
+Config.BLADE_DEFENSE_DURATION = 2.0
+Config.BLADE_DEFENSE_COOLDOWN = 15.0
 Config.BLADE_SKILL_TRANSITION_SEC = 0.15
 
 Config.BLADE_HEIGHT_OFFSET = 1.0
