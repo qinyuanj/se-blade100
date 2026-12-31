@@ -89,6 +89,7 @@ for _, spec in ipairs(SKILL_SPECS) do
     titleVisible = p .. "TitleVisible",
     cdLabelVisible = p .. "CdLabelVisible",
     cdLabelText = p .. "CdLabelText",
+    cdSecBucket = p .. "CdSecBucket",
     reasonBadgeVisible = p .. "ReasonBadgeVisible",
     reasonLabelVisible = p .. "ReasonLabelVisible",
     reasonLabelText = p .. "ReasonLabelText",
@@ -159,14 +160,14 @@ function HudSkillSection:_init_skill(spec, opts, layout)
 
   local keyBadge = UiStyle.CreateImage(world, {
     parent = btn, name = spec.keyBadgeName, image = STYLE.ASSET_CIRCLE,
-    color = STYLE.ICE_CYAN_BORDER_COLOR, x = itemW * 0.5, y = itemH * 0.18,
+    color = STYLE.ICE_DEEP_BG_COLOR, x = itemW * 0.5, y = itemH * 0.18,
     w = itemW * 0.28, h = itemW * 0.28, touchEnabled = false, zOrder = 4,
   }, api)
   local labelKey = UiStyle.CreateLabel(world, {
     parent = keyBadge, name = spec.keyLabelName, text = skillLayout.keyHint or spec.defaultKey,
-    textColor = STYLE.ICE_DEEP_BG_COLOR, x = itemW * 0.14, y = itemW * 0.14,
+    textColor = STYLE.ICE_SNOW_TEXT_COLOR, x = itemW * 0.14, y = itemW * 0.14,
     w = itemW * 0.32, h = math.max(20, itemW * 0.3), fontSize = 20, touchEnabled = false, zOrder = 5,
-    outlineEnabled = true, outlineColor = STYLE.ICE_SNOW_TEXT_COLOR,
+    outlineEnabled = true, outlineColor = STYLE.ICE_OUTLINE_COLOR,
   }, api)
 
   local labelTitle = UiStyle.CreateLabel(world, {
@@ -392,7 +393,11 @@ function HudSkillSection:_render_skill(spec, s, now)
 
   set_visible(cache, keys.titleVisible, labelTitle, not cooling)
   set_visible(cache, keys.cdLabelVisible, labelCd, cooling)
-  set_text(cache, keys.cdLabelText, labelCd, cooling and tostring(math.max(1, math.ceil(cdRemain - EPS))) or "")
+  local cdSecBucket = cooling and math.max(1, math.ceil(cdRemain - EPS)) or 0
+  if cache[keys.cdSecBucket] ~= cdSecBucket then
+    cache[keys.cdSecBucket] = cdSecBucket
+    set_text(cache, keys.cdLabelText, labelCd, cooling and tostring(cdSecBucket) or "")
+  end
 
   local showReason = (not canUse) and type(reasonCode) == "string" and reasonCode ~= ""
   set_visible(cache, keys.reasonBadgeVisible, reasonBadge, showReason)

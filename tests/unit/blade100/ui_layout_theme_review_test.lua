@@ -227,4 +227,123 @@ describe("issue 236 评审修复：画幅布局与主题配色", function()
     assert.is_true(quoteCalls > callsAfterOpen, "serverTime 不变但当前时间已过时仍刷新报价")
     assert.are.equal("137", fx.byName.label_statDetailPriceAmount.Text)
   end)
+
+  it("M-5 与 高6 Q/R 键标深底白字深描边且冷却整秒未变不重复 tostring", function()
+    local fx = RelayoutEnv.make_relayout_env({ sw = 1920, sh = 1080, localUserId = "p1" })
+    local client = ClientInit.Init({ env = fx.env })
+    local hudView = client.views.hud
+    local stats = {
+      expandCdRemain = 9.4,
+      defenseCdRemain = 12.2,
+      canUseExpand = false,
+      canUseDefense = false,
+    }
+    hudView:UpdateHud(stats, nil, 100.0)
+
+    for _, pair in ipairs({
+      { key = "label_skillExpandKey", badge = "badge_skillExpandKey" },
+      { key = "label_skillDefenseKey", badge = "badge_skillDefenseKey" },
+    }) do
+      local lbl = fx.byName[pair.key]
+      local badge = fx.byName[pair.badge]
+      assert.is_true(lbl.OutlineEnabled == true)
+      assert.is_near(STYLE.ICE_SNOW_TEXT_COLOR.r, lbl.TextColor.r, 1e-6, pair.key .. " 文字须为雪白")
+      assert.is_near(STYLE.ICE_SNOW_TEXT_COLOR.g, lbl.TextColor.g, 1e-6, pair.key .. " 文字须为雪白")
+      assert.is_near(STYLE.ICE_OUTLINE_COLOR.r, lbl.OutlineColor.r, 1e-6, pair.key .. " 描边须为深色")
+      assert.is_near(STYLE.ICE_OUTLINE_COLOR.g, lbl.OutlineColor.g, 1e-6, pair.key .. " 描边须为深色")
+      assert.is_near(STYLE.ICE_DEEP_BG_COLOR.r, badge.Color.r, 1e-6, pair.badge .. " 徽标底须为深色")
+    end
+
+    local origToString = tostring
+    local numToStringCalls = 0
+    _G.tostring = function(v, ...)
+      if type(v) == "number" then
+        numToStringCalls = numToStringCalls + 1
+      end
+      return origToString(v, ...)
+    end
+    local ok, err = pcall(function()
+      for i = 1, 5 do
+        hudView._skill:update({
+          expandCdRemain = 9.4,
+          defenseCdRemain = 12.2,
+          canUseExpand = false,
+          canUseDefense = false,
+        }, 100.0 + i * 0.01, hudView.api)
+      end
+    end)
+    _G.tostring = origToString
+    assert.is_true(ok, err)
+    assert.are.equal(0, numToStringCalls, "冷却整数桶未变时平台帧不得重复 tostring")
+  end)
+
+  it("高 左上 Top3 面板与第 2/3 行避让完整左上原生栏及帽子图标实测包络", function()
+    local fx = RelayoutEnv.make_relayout_env({
+      sw = 1920,
+      sh = 1080,
+      localUserId = "p1",
+      syncCameraOnResize = true,
+    })
+    local client = ClientInit.Init({ env = fx.env })
+    local hudView = client.views.hud
+    hudView:UpdateMiniBoard({
+      entries = {
+        { name = "甲", kills = 10 },
+        { name = "乙", kills = 8 },
+        { name = "丙", kills = 6 },
+      },
+      myRank = 4,
+      myKills = 3,
+    })
+
+    for _, vp in ipairs(VIEWPORTS) do
+      fx.set_device_resolution(vp[1], vp[2])
+      fx.frameSignal:Fire()
+      local sw, sh = vp[1], vp[2]
+      local layout = UiLayout.Compute(sw, sh)
+      assert.is_table(layout.zones.topLeftHat, vp[3] .. " 须提供左上帽子原生局部避让区")
+      local coreScale = math.min(sh / 1080, sw / 1920, 1.0)
+      local measuredHat = {
+        x1 = 264 * coreScale,
+        x2 = 351 * coreScale,
+        y1 = sh - 159 * coreScale,
+        y2 = sh - 70 * coreScale,
+      }
+      for _, nodeName in ipairs({ "panel_miniBoard", "label_miniRow_2", "label_miniRow_3", "btn_openBoards" }) do
+        local rect = compute_screen_rect(fx.byName[nodeName], fx.rootNode)
+        assert.are.equal(0.0, overlap_area(rect, layout.zones.topLeftSys), vp[3] .. " " .. nodeName .. " vs topLeftSys")
+        assert.are.equal(0.0, overlap_area(rect, layout.zones.topLeftHat), vp[3] .. " " .. nodeName .. " vs topLeftHat")
+        assert.are.equal(0.0, overlap_area(rect, measuredHat), vp[3] .. " " .. nodeName .. " vs 实测帽子图标")
+      end
+    end
+  end)
+
+  it("一般1/6 ADR-0001 登记机械扫描动态 UI 清单且重学起点文档与代码一致", function()
+    local function read_doc(path)
+      local f = assert(io.open(path, "rb"))
+      local txt = f:read("*a")
+      f:close()
+      return txt
+    end
+    local adr1 = read_doc("docs/adr/0001-ui-multi-aspect-adaptation.md")
+    for _, path in ipairs({
+      "client/hud/ui_hud_view.lua",
+      "client/hud/hud_survival_section.lua",
+      "client/hud/hud_stats_section.lua",
+      "client/hud/hud_item_miniboard_section.lua",
+      "client/hud/hud_feedback_arrow_section.lua",
+      "client/hud/hud_tutorial_section.lua",
+      "client/hud/hud_skill_section.lua",
+      "client/ui_kit/price_display.lua",
+      "client/menus/ui_respawn_shop_view.lua",
+      "client/menus/ui_leaderboard_view.lua",
+      "client/devtools/gm/ui_gm_panel.lua",
+    }) do
+      assert.is_true(adr1:find(path, 1, true) ~= nil, "ADR-0001 动态 UI 清单须登记 " .. path)
+    end
+    local adr2 = read_doc("docs/adr/0002-combat-status-semantics.md")
+    local glossary = read_doc("GLOSSARY.md")
+    assert.is_true(adr2:find("按存档适用步骤起步", 1, true) ~= nil, "ADR-0002 重学起点按存档适用步骤")
+    assert.is_true(glossary:find("按存档适用步骤起步", 1, true) ~= nil, "GLOSSARY 重学起点按存档适用步骤")
+  end)
 end)

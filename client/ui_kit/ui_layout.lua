@@ -166,6 +166,12 @@ function UiLayout.Compute(sw, sh)
       x2 = nativeBarW,
       y2 = sh,
     },
+    topLeftHat = {
+      x1 = 0,
+      y1 = sh - 172 * coreScale,
+      x2 = 360 * coreScale,
+      y2 = sh,
+    },
     topRightSys = {
       x1 = sw - nativeBarW,
       y1 = sh - 592 * coreScale,
@@ -282,7 +288,7 @@ function UiLayout.Compute(sw, sh)
   local rightSecGap = math.max(3, 6 * scale)
   local rightItemGap = math.max(4, 8 * scale)
   local miniBoardW = math.max(1, math.min(280 * scale, leftColRight - leftColLeft, railInnerW))
-  local miniBoardTop = upperTopY
+  local miniBoardTop = math.min(upperTopY, zones.topLeftHat.y1 - colGap)
   local miniBoardH = math.max(1, math.min(176 * scale, miniBoardTop - zones.joystick.y2 - colGap))
   local miniBoardCenterX = clamp(leftColLeft + miniBoardW * 0.5, miniBoardW * 0.5, sw - miniBoardW * 0.5)
   local miniBoardCenterY = clamp(miniBoardTop - miniBoardH * 0.5, miniBoardH * 0.5, sh - miniBoardH * 0.5)

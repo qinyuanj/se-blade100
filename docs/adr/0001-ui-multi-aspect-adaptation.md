@@ -32,3 +32,21 @@ status: amended
 - **禁止动态节点依赖 `AdaptMode`**：动态创建的 UI 节点不再启用或依赖引擎声明式 `Left/Right/Top/BottomAdaptMode`、`AnchorX/YAdaptMode` 驱动屏幕级布局，彻底杜绝引擎隐式拉扯与跨帧延迟。
 - **保留逻辑区域分组与双轴数学模型**：`UiLayout` 仍按功能区（底部血条/刀阵、右上迷你榜/属性、右下道具栏、顶部事件横幅、复活商城、排行榜弹窗、GM 抽屉、榜首追踪箭头）组织布局快照，采用统一双轴缩放公式与 #52 实机校准的原生 CoreGui 安全区包络。
 - **离线测试直接验证真实几何**：纯 Lua 单元测试无需模拟引擎 `AdaptMode` 求值器，直接基于 `UiLayout.Compute(sw, sh)` 与各视图 `Relayout(sw, sh)` 写入的真实 `Position`/`Size` 校验全画幅零重叠、安全区与状态保留契约。
+
+## 动态 UI 原地重排清单（Relayout 登记）
+
+以下本轮新增或经 `tests/native/repo_contracts_test.lua` 机械扫描的动态 UI 模块统一遵循纯 Lua `UiLayout` 原地重排，禁用 `AdaptMode` 与容器级 `set_scale`：
+
+- `client/hud/ui_hud_view.lua`（战斗 HUD 总视图与画幅切换入口）
+- `client/hud/hud_survival_section.lua`（底部生存同心环、血条与重铸区）
+- `client/hud/hud_stats_section.lua`（右上属性入口、展开网格与属性加号详情/报价）
+- `client/hud/hud_item_miniboard_section.lua`（左上 `人屠榜 Top3`、道具槽与左上原生帽/日志图标局部避让）
+- `client/hud/hud_feedback_arrow_section.lua`（受击方向反馈与跳字）
+- `client/hud/hud_tutorial_section.lua`（新手教学横幅、保护倒计时、重学与双招情境提示）
+- `client/hud/hud_skill_section.lua`（右下双招圆钮、冷却遮罩秒数与键位徽标）
+- `client/ui_kit/price_display.lua`（商城与详情商品报价行原地布局）
+- `client/menus/ui_respawn_shop_view.lua`（复活商城面板、减时卡与详情弹窗）
+- `client/menus/ui_leaderboard_view.lua`（人屠榜/复活榜弹窗）
+- `client/devtools/gm/ui_gm_panel.lua`（GM 面板抽屉）
+
+补充左上原生避让：Studio 左上第二列原生“帽子/日志”圆形图标实测逻辑包络超出早期 `nativeBarW`（`168*coreScale`）估算，新增 `zones.topLeftHat` 局部包络；`人屠榜 Top3` 顶缘下移到该包络底缘之下并保持左栏原横向走廊，面板第 2/3 行、`Top3` 入口按钮、教学提示与中央播报均与其零重叠。
