@@ -107,6 +107,12 @@ function UiHudView:Init(ctx)
     parent   = panelCombatHud,
     api      = api,
     layout   = layout,
+    getGoodsQuote = function(goodsId)
+      if self.ctx and self.ctx.getGoodsQuote then
+        return self.ctx.getGoodsQuote(goodsId)
+      end
+      return nil
+    end,
     onToggle = function()
       self:ToggleStatsExpanded()
     end,
@@ -323,6 +329,7 @@ function UiHudView:PushFxEvent(ev, localUserId, now, worldDecided, sourceSuppres
     end
   end
   self._feedbackArrow:push_fx_event(ev, effLocalId, now, self.api, sourceSuppressed)
+  self._survival:push_fx_event(ev, effLocalId, now)
 end
 
 UiHudView.OnCombatFx = UiHudView.PushFxEvent
@@ -391,6 +398,7 @@ function UiHudView:Step(now, dt)
     return
   end
   self._feedbackArrow:step(now, dt, self.api)
+  self._survival:step(now, dt, self.api)
   self._skill:step(now, self.api)
 end
 

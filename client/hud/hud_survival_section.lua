@@ -17,6 +17,7 @@ local MAX_INVULNERABLE_DURATION = Config.MAX_INVULNERABLE_DURATION or 15.0
 local BASE_MAX_HEALTH = Config.BASE_MAX_HEALTH or 500
 local BASE_BLADE_DUR = Config.BASE_BLADE_DUR or 10
 local INIT_HP_TEXT = string.format("HP %d/%d", BASE_MAX_HEALTH, BASE_MAX_HEALTH)
+local INIT_HP_BAR_TEXT = string.format("%d/%d", BASE_MAX_HEALTH, BASE_MAX_HEALTH)
 local INIT_REFORGE_TEXT = string.format("%.1fs", REFORGE_DURATION_SEC)
 
 local floor = math.floor
@@ -30,6 +31,7 @@ local scale_font = EuiPrimitives.scaled_font
 local to_int = EuiPrimitives.to_int
 local to_finite = EuiPrimitives.to_finite
 local color_key = EuiPrimitives.color_key
+local ids_match = EuiPrimitives.ids_match
 
 local set_visible = EuiPrimitives.set_visible
 local set_text = EuiPrimitives.set_text
@@ -201,6 +203,7 @@ end
 function HudSurvivalSection:init(opts)
   local world, api, parent = opts.world, opts.api, opts.parent
   local nodes = self.nodes
+  local initBladeCount = Config.BASE_BLADE_COUNT or 2
   local ring = world:CreateUnit("EUILayout", {
     Name = "panel_hudRing", Parent = parent, TouchEnabled = false, SwallowTouchEnabled = false,
     Anchor = UiStyle.ToVector2(api, 0.5, 0.5), LocalZOrder = 10,
@@ -219,11 +222,86 @@ function HudSurvivalSection:init(opts)
     textColor = COLOR.FCT_VICTIM, outlineEnabled = true, outlineColor = FCT_OUTLINE_COLOR,
     touchEnabled = false,
   }, api)
+  nodes.panel_selfHealthBar = UiStyle.CreateImage(world, {
+    parent = parent, name = "panel_selfHealthBar", image = STYLE.ASSET_SOLID,
+    color = STYLE.HUD_SELF_HEALTH_BORDER_COLOR, stretchArea = STYLE.SA_PANEL,
+    x = 0, y = 0, w = 1, h = 1, touchEnabled = false, zOrder = 8,
+  }, api)
+  nodes.img_selfHealthTrack = UiStyle.CreateImage(world, {
+    parent = nodes.panel_selfHealthBar, name = "img_selfHealthTrack", image = STYLE.ASSET_SOLID,
+    color = STYLE.HUD_SELF_HEALTH_TRACK_COLOR, stretchArea = STYLE.SA_PANEL,
+    x = 0, y = 0, w = 1, h = 1, touchEnabled = false, zOrder = 1,
+  }, api)
+  local progress_dir = api.Enums and api.Enums.EUIProgressDirection and api.Enums.EUIProgressDirection.Normal or nil
+  nodes.bar_selfHealthGhost = world:CreateUnit("EUILoadingBar", {
+    Parent = nodes.img_selfHealthTrack, Name = "bar_selfHealthGhost",
+    Image = STYLE.ASSET_PROGRESS_FILL,
+    Anchor = UiStyle.ToVector2(api, 0, 0), Position = UiStyle.ToVector2(api, 0, 0),
+    Size = UiStyle.ToVector2(api, 1, 1), Percent = 100, Direction = progress_dir,
+    Color = UiStyle.ToColor(api, STYLE.HUD_SELF_HEALTH_GHOST_COLOR),
+    TouchEnabled = false, LocalZOrder = 1,
+  })
+  nodes.bar_selfHealthFill = world:CreateUnit("EUILoadingBar", {
+    Parent = nodes.img_selfHealthTrack, Name = "bar_selfHealthFill",
+    Image = STYLE.ASSET_PROGRESS_FILL,
+    Anchor = UiStyle.ToVector2(api, 0, 0), Position = UiStyle.ToVector2(api, 0, 0),
+    Size = UiStyle.ToVector2(api, 1, 1), Percent = 100, Direction = progress_dir,
+    Color = UiStyle.ToColor(api, STYLE.HUD_SELF_HEALTH_GREEN_COLOR),
+    TouchEnabled = false, LocalZOrder = 2,
+  })
+  nodes.label_selfHealthValue = UiStyle.CreateLabel(world, {
+    parent = nodes.panel_selfHealthBar, name = "label_selfHealthValue", text = INIT_HP_BAR_TEXT,
+    x = 0, y = 0, w = 1, h = 1, fontSize = STYLE.FONT_HUD_NUM,
+    textColor = STYLE.HUD_SELF_HEALTH_TEXT_COLOR, outlineEnabled = true,
+    outlineColor = STYLE.HUD_SELF_HEALTH_BORDER_COLOR, outlineWidth = 2,
+    touchEnabled = false, zOrder = 3,
+  }, api)
+  nodes.panel_selfHealthCounts = UiStyle.CreateImage(world, {
+    parent = parent, name = "panel_selfHealthCounts", image = STYLE.ASSET_SOLID,
+    color = STYLE.HUD_SELF_HEALTH_COUNTS_BG_COLOR, stretchArea = STYLE.SA_PANEL,
+    x = 0, y = 0, w = 1, h = 1, touchEnabled = false, zOrder = 7,
+  }, api)
+  nodes.label_selfHealthBlades = UiStyle.CreateLabel(world, {
+    parent = nodes.panel_selfHealthCounts, name = "label_selfHealthBlades",
+    text = str_format("刀数 %d/%d", initBladeCount, initBladeCount),
+    x = 0, y = 0, w = 1, h = 1, fontSize = STYLE.FONT_BADGE,
+    textColor = STYLE.HUD_TXT_STRONG_COLOR, touchEnabled = false,
+  }, api)
+  nodes.label_selfHealthKills = UiStyle.CreateLabel(world, {
+    parent = nodes.panel_selfHealthCounts, name = "label_selfHealthKills",
+    text = "击杀 0", x = 0, y = 0, w = 1, h = 1, fontSize = STYLE.FONT_BADGE,
+    textColor = STYLE.HUD_TXT_STRONG_COLOR, touchEnabled = false,
+  }, api)
+  nodes.label_bladeFeedback = UiStyle.CreateLabel(world, {
+    parent = parent, name = "label_bladeFeedback", text = "", visible = false,
+    x = 0, y = 0, w = 1, h = 1, fontSize = STYLE.FONT_SUBTITLE,
+    textColor = STYLE.BLADE_DUR_FILL_COLOR, outlineEnabled = true,
+    outlineColor = FCT_OUTLINE_COLOR, outlineWidth = 3,
+    touchEnabled = false, zOrder = 22,
+  }, api)
+  nodes.img_bladeJoinFx = UiStyle.CreateImage(world, {
+    parent = ring, name = "img_bladeJoinFx", image = STYLE.ASSET_CIRCLE,
+    color = STYLE.BLADE_DUR_FILL_COLOR, x = 0, y = 0, w = 1, h = 1,
+    visible = false, opacity = 0, touchEnabled = false, zOrder = 8,
+  }, api)
+  self._api = api
+  self._layout = opts.layout
+  self._hpPct = 100
+  self._feedbackRemain = 0
+  self._joinFxRemain = 0
+  self._bladePulseRemain = 0
+  self._bladeBaseFont = 12
+  self._ringHalf = opts.layout.hud.ringOuterDiameter * 0.5
+  self._ringDiameter = opts.layout.hud.ringOuterDiameter
+  self._pendingPickupKind = nil
+  self._pendingPickupUntil = 0
+  self._suppressBladeFeedbackUntil = 0
+  self._lastBladeTransition = nil
+  self._prevDead = false
   nodes.bladeSlots, nodes.bladeSlotFills = {}, {}
   self._fillSizeCache = {}
   self._slotRatios = {}
   local slotW, slotH = opts.layout.hud.bladeTickMaxW, opts.layout.hud.bladeTickLength
-  local initBladeCount = Config.BASE_BLADE_COUNT or 2
   for i = 1, MAX_BLADE_SLOTS do
     local slotName = "img_bladeSlot_" .. tostring(i)
     local isInitVisible = (i <= initBladeCount)
@@ -309,6 +387,7 @@ function HudSurvivalSection:init(opts)
   end
   self._juiceNodes = {
     bar_hpGhost = nodes.bar_hpGhost,
+    bar_selfHealthGhost = nodes.bar_selfHealthGhost,
     bar_hpFlash = nodes.bar_hpFlash,
     label_hpDelta = nodes.label_hpDelta,
   }
@@ -381,17 +460,170 @@ local CENTER_LABEL_SPECS = {
   { key = "meta", nodeKey = "label_hudMeta", yRatio = 0.21, wRatio = 0.82, hRatio = 0.13 },
 }
 
+local function apply_blade_label_font(self)
+  local node = self.nodes and self.nodes.label_selfHealthBlades
+  if not node then
+    return
+  end
+  local base = self._bladeBaseFont or 12
+  local remain = self._bladePulseRemain or 0
+  local factor = 1.0
+  if remain > 0 then
+    local progress = remain / UiStyle.HUD_SELF_HEALTH_NEW_BLADE_FX_SEC
+    factor = 1.0 + 0.35 * progress
+  end
+  local fs = max(1, floor(base * factor + 0.5))
+  set_font_size(self._layoutCache, "selfHealthBlades_fs", node, fs)
+end
+
+local function apply_join_fx_visuals(self)
+  local node = self.nodes and self.nodes.img_bladeJoinFx
+  if not node then
+    return
+  end
+  local remain = self._joinFxRemain or 0
+  if remain > 0 and self._ringDiameter then
+    local progress = 1.0 - remain / UiStyle.HUD_SELF_HEALTH_NEW_BLADE_FX_SEC
+    local size = self._ringDiameter * (0.24 + 0.36 * progress)
+    set_rect(self._layoutCache, "bladeJoinFx", node, self._ringHalf or 0, self._ringHalf or 0, size, size, self._api)
+    set_visible(self.cache, "bladeJoinFxVisible", node, true)
+    set_opacity(self.cache, "bladeJoinFxOpacity", node, max(0.0, 0.85 * (1.0 - progress)))
+  else
+    set_visible(self.cache, "bladeJoinFxVisible", node, false)
+    set_opacity(self.cache, "bladeJoinFxOpacity", node, 0.0)
+  end
+end
+
+local function apply_blade_feedback_visuals(self)
+  local node = self.nodes and self.nodes.label_bladeFeedback
+  if not node then
+    return
+  end
+  local remain = self._feedbackRemain or 0
+  if remain <= 0 then
+    return
+  end
+  local dur = UiStyle.HUD_SELF_HEALTH_FEEDBACK_SEC
+  local progress = max(0, min(1, 1.0 - remain / dur))
+  local y = (self._feedbackBaseY or 0) + (self._feedbackRise or 0) * progress
+  relayout_label(self._layoutCache, "bladeFeedback", node, self._feedbackBaseX or 0, y,
+    self._feedbackW or 1, self._feedbackH or 1, self._feedbackFontSize or 12, self._api)
+  local fade = min(1.0, (remain / dur) / 0.35)
+  set_opacity(self.cache, "bladeFeedbackOpacity", node, max(0.0, fade))
+end
+
+local function trigger_blade_feedback(self, text)
+  local node = self.nodes and self.nodes.label_bladeFeedback
+  if not node then
+    return
+  end
+  self._feedbackRemain = UiStyle.HUD_SELF_HEALTH_FEEDBACK_SEC
+  set_text(self.cache, "bladeFeedbackText", node, text)
+  set_visible(self.cache, "bladeFeedbackVisible", node, true)
+  apply_blade_feedback_visuals(self)
+end
+
+local function trigger_blade_transition(self, kind)
+  if kind == "new_blade" then
+    self._bladePulseRemain = UiStyle.HUD_SELF_HEALTH_NEW_BLADE_FX_SEC
+    self._joinFxRemain = UiStyle.HUD_SELF_HEALTH_NEW_BLADE_FX_SEC
+    trigger_blade_feedback(self, "新刀加入")
+  elseif kind == "repair" then
+    trigger_blade_feedback(self, "修刀")
+  end
+  if self._lastBladeTransition then
+    self._lastBladeTransition.triggered = true
+  end
+end
+
+function HudSurvivalSection:push_fx_event(ev, localUserId, now)
+  if type(ev) ~= "table" or localUserId == nil then
+    return
+  end
+  local nowNum = to_finite(now, 0)
+  if ev.type == "loot_drop_pickup" and ids_match(ev.userId, localUserId) then
+    local isCount = ev.rewardKind == "upgrade" and (
+      ev.rewardId == "blade_count"
+      or (Config.UPGRADE_TYPE and ev.dropType == Config.UPGRADE_TYPE.BLADE_COUNT)
+    )
+    local kind = isCount and "new_blade" or "repair"
+    local last = self._lastBladeTransition
+    if last and last.kind == kind and abs(nowNum - last.now) <= 0.6 then
+      if not last.triggered then
+        trigger_blade_transition(self, kind)
+      end
+      return
+    end
+    self._pendingPickupKind = kind
+    self._pendingPickupUntil = nowNum + 0.6
+  elseif ev.type == "held_item_used" and (ev.casterId == nil or ids_match(ev.casterId, localUserId)) then
+    self._suppressBladeFeedbackUntil = nowNum + 0.6
+    self._pendingPickupKind = nil
+  elseif (ev.type == "player_respawn" or ev.type == "blade_reforge")
+    and ev.userId ~= nil and ids_match(ev.userId, localUserId) then
+    self._suppressBladeFeedbackUntil = nowNum + 0.6
+    self._pendingPickupKind = nil
+  end
+end
+
 function HudSurvivalSection:apply_layout(layout, api)
   local hud, nodes, cache = layout.hud, self.nodes, self._layoutCache
   local diameter, center = hud.ringOuterDiameter, hud.ringCenter
   local half, inner = diameter * 0.5, hud.centerInnerDiameter
+  self._ringHalf = half
+  self._ringDiameter = diameter
   set_rect(cache, "ring", nodes.panel_hudRing, center.x, center.y, diameter, diameter, api)
+  apply_join_fx_visuals(self)
   layout_ticks(self, hud, self._bladeCount, api)
   for _, key in ipairs(HP_LAYERS) do
     set_rect(cache, key, nodes[key], half, half, hud.hpRingDiameter, hud.hpRingDiameter, api)
   end
   local anchor, delta = hud.hpDeltaAnchor, hud.hpDeltaSize
   relayout_label(cache, "delta", nodes.label_hpDelta, anchor.x, anchor.y, delta.w, delta.h, fit_line(delta.w, delta.h, 4), api)
+  local barSpec = hud.selfHealthBar or {}
+  local barCenter, barSize = barSpec.center, barSpec.size
+  local barInner = barSpec.innerSize
+  local barBorder = barSpec.border or 0
+  local countsCenter, countsSize = barSpec.countsCenter, barSpec.countsSize
+  set_rect(cache, "selfHealthBar", nodes.panel_selfHealthBar, barCenter.x, barCenter.y, barSize.w, barSize.h, api)
+  set_rect(cache, "selfHealthTrack", nodes.img_selfHealthTrack, barSize.w * 0.5, barSize.h * 0.5, barInner.w, barInner.h, api)
+  set_rect(cache, "selfHealthGhost", nodes.bar_selfHealthGhost, 0, 0, barInner.w, barInner.h, api)
+  set_rect(cache, "selfHealthFill", nodes.bar_selfHealthFill, 0, 0, barInner.w, barInner.h, api)
+  local barFs = min(scale_font(STYLE.FONT_HUD_NUM, layout.scale), max(1, floor(barInner.h * 0.86)))
+  relayout_label(cache, "selfHealthValue", nodes.label_selfHealthValue, barSize.w * 0.5, barSize.h * 0.5,
+    max(1, barInner.w - 4 * layout.scale), barInner.h, max(1, barFs), api)
+  set_rect(cache, "selfHealthCounts", nodes.panel_selfHealthCounts, countsCenter.x, countsCenter.y, countsSize.w, countsSize.h, api)
+  local countsFsBase = scale_font(STYLE.FONT_BADGE, layout.scale)
+  local bladesBoxW = max(1, countsSize.w * 0.56)
+  local killsBoxW = max(1, countsSize.w - bladesBoxW)
+  local bladesFs = min(countsFsBase, fit_label_font(nodes.label_selfHealthBlades.Text, bladesBoxW, countsSize.h))
+  local killsFs = min(countsFsBase, fit_label_font(nodes.label_selfHealthKills.Text, killsBoxW, countsSize.h))
+  relayout_label(cache, "selfHealthBlades", nodes.label_selfHealthBlades, bladesBoxW * 0.5, countsSize.h * 0.5,
+    bladesBoxW, countsSize.h, max(1, bladesFs), api)
+  self._bladeBaseFont = max(1, bladesFs)
+  apply_blade_label_font(self)
+  relayout_label(cache, "selfHealthKills", nodes.label_selfHealthKills, bladesBoxW + killsBoxW * 0.5, countsSize.h * 0.5,
+    killsBoxW, countsSize.h, max(1, killsFs), api)
+  local feedbackAnchor, feedbackSize = barSpec.feedbackAnchor, barSpec.feedbackSize
+  if feedbackAnchor and feedbackSize then
+    self._feedbackBaseX = feedbackAnchor.x
+    self._feedbackBaseY = feedbackAnchor.y
+    self._feedbackRise = barSpec.feedbackRise or 0
+    self._feedbackW = feedbackSize.w
+    self._feedbackH = feedbackSize.h
+    self._feedbackFontSize = min(scale_font(STYLE.FONT_SUBTITLE, layout.scale), max(1, floor(feedbackSize.h * 0.86)))
+    if (self._feedbackRemain or 0) > 0 then
+      apply_blade_feedback_visuals(self)
+    else
+      relayout_label(cache, "bladeFeedback", nodes.label_bladeFeedback, self._feedbackBaseX, self._feedbackBaseY,
+        self._feedbackW, self._feedbackH, self._feedbackFontSize, api)
+    end
+  end
+  if barBorder > 0 then
+    self._barBorder = barBorder
+  end
+  self._barInnerW = barInner.w
+  self._barInnerH = barInner.h
   set_rect(cache, "center", nodes.panel_hudCenter, half, half, inner, inner, api)
   local mid = inner * 0.5
   local badgeW, badgeH = inner * 0.42, inner * 0.14
@@ -425,6 +657,51 @@ function HudSurvivalSection:apply_layout(layout, api)
   end
 end
 
+local function apply_self_health_breath(self, now)
+  local node = self.nodes and self.nodes.bar_selfHealthFill
+  if not node then
+    return
+  end
+  local hpPct = self._hpPct or 100
+  if hpPct >= 30 then
+    set_opacity(self.cache, "selfHealthFillOpacity", node, 1.0)
+    return
+  end
+  local phase = to_finite(now, 0) * 2 * math.pi / UiStyle.HUD_SELF_HEALTH_BREATH_PERIOD_SEC
+  local depth = UiStyle.HUD_SELF_HEALTH_BREATH_DEPTH * 0.5
+  set_opacity(self.cache, "selfHealthFillOpacity", node, 1.0 - depth * (1 - math.cos(phase)))
+end
+
+function HudSurvivalSection:step(now, dt)
+  apply_self_health_breath(self, now)
+  local stepDt = to_finite(dt, 0)
+  local nowNum = tonumber(now)
+  local hasNow = nowNum ~= nil and nowNum == nowNum and nowNum ~= math.huge and nowNum ~= -math.huge
+  if stepDt <= 0 and hasNow and self._lastStepNow ~= nil then
+    stepDt = max(0, nowNum - self._lastStepNow)
+  end
+  if hasNow then
+    self._lastStepNow = nowNum
+  end
+  if (self._feedbackRemain or 0) > 0 then
+    self._feedbackRemain = max(0, self._feedbackRemain - stepDt)
+    if self._feedbackRemain <= 0 then
+      set_visible(self.cache, "bladeFeedbackVisible", self.nodes.label_bladeFeedback, false)
+      set_opacity(self.cache, "bladeFeedbackOpacity", self.nodes.label_bladeFeedback, 0.0)
+    else
+      apply_blade_feedback_visuals(self)
+    end
+  end
+  if (self._joinFxRemain or 0) > 0 then
+    self._joinFxRemain = max(0, self._joinFxRemain - stepDt)
+    apply_join_fx_visuals(self)
+  end
+  if (self._bladePulseRemain or 0) > 0 then
+    self._bladePulseRemain = max(0, self._bladePulseRemain - stepDt)
+    apply_blade_label_font(self)
+  end
+end
+
 function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMaxInt, layout, api, capsules, now)
   local nodes = self.nodes
   local cache = self.cache
@@ -441,7 +718,19 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
     cache._hpCur = hpCurInt
     cache._hpMax = hpMaxInt
     set_fitted_text(cache, self._layoutCache, "hpText", "hp_fs", nodes.label_hp, str_format("HP %d/%d", hpCurInt, hpMaxInt))
+    set_fitted_text(cache, self._layoutCache, "selfHealthText", "selfHealthValue_fs", nodes.label_selfHealthValue,
+      str_format("%d/%d", hpCurInt, hpMaxInt))
   end
+  self._hpPct = hpPct
+  set_percent(cache, "selfHealthFillPercent", nodes.bar_selfHealthFill, hpPct)
+  local fillColor = STYLE.HUD_SELF_HEALTH_GREEN_COLOR
+  if hpPct < 30 then
+    fillColor = STYLE.HUD_SELF_HEALTH_RED_COLOR
+  elseif hpPct <= 60 then
+    fillColor = STYLE.HUD_SELF_HEALTH_YELLOW_COLOR
+  end
+  set_color(cache, "selfHealthFillColor", nodes.bar_selfHealthFill, fillColor, api)
+  apply_self_health_breath(self, now)
 
   local invulnerableRemain = capsules.invulnerableRemain
   local invulBarVisible = capsules.shieldBarVisible
@@ -530,6 +819,53 @@ function HudSurvivalSection:update(hudStats, maskOverride, hpPct, hpCurInt, hpMa
   end
 
   local isDead = capsules.isDead
+  local prevAlive = cache._selfBladesAlive
+  local prevTotal = cache._selfBladesTotal
+  if prevAlive ~= aliveBladeCount or prevTotal ~= bladeCount then
+    cache._selfBladesAlive = aliveBladeCount
+    cache._selfBladesTotal = bladeCount
+    set_fitted_text(cache, self._layoutCache, "selfHealthBladesText", "selfHealthBlades_fs",
+      nodes.label_selfHealthBlades, str_format("刀数 %d/%d", aliveBladeCount, bladeCount))
+    local transitionKind = nil
+    if prevTotal ~= nil and not isDead and self._prevDead ~= true then
+      if bladeCount > prevTotal then
+        transitionKind = "new_blade"
+      elseif bladeCount == prevTotal and aliveBladeCount > prevAlive then
+        transitionKind = "repair"
+      end
+    end
+    local nowNum = to_finite(now, 0)
+    if self._pendingPickupKind ~= nil and nowNum > (self._pendingPickupUntil or 0) then
+      self._pendingPickupKind = nil
+    end
+    if transitionKind ~= nil then
+      local pendingValid = self._pendingPickupKind ~= nil and nowNum <= (self._pendingPickupUntil or 0)
+      local suppressed = nowNum <= (self._suppressBladeFeedbackUntil or 0)
+      local naturalReforge = transitionKind == "repair" and cache.reforgeVisible == true and prevAlive == 0
+      local shouldTrigger = pendingValid or (not suppressed and not naturalReforge)
+      if pendingValid then
+        self._pendingPickupKind = nil
+      end
+      self._lastBladeTransition = { kind = transitionKind, now = nowNum, triggered = shouldTrigger }
+      if shouldTrigger then
+        trigger_blade_transition(self, transitionKind)
+      end
+    else
+      self._lastBladeTransition = nil
+    end
+  end
+  self._prevDead = isDead
+  apply_blade_label_font(self)
+  apply_join_fx_visuals(self)
+  local nowNum = tonumber(now)
+  if nowNum ~= nil and nowNum == nowNum and nowNum ~= math.huge and nowNum ~= -math.huge then
+    self._lastStepNow = nowNum
+  end
+  if cache._selfKills ~= killCount then
+    cache._selfKills = killCount
+    set_fitted_text(cache, self._layoutCache, "selfHealthKillsText", "selfHealthKills_fs",
+      nodes.label_selfHealthKills, str_format("击杀 %d", killCount))
+  end
   local reforgeRemain = max(0, to_finite(hudStats.reforgeRemain, 0))
   local showReforge = (not isDead) and (aliveBladeCount == 0) and (reforgeRemain > 0)
   local prevReforgeVisible = cache.reforgeVisible == true

@@ -217,6 +217,7 @@ local function mount_modular_panels(e, rootNode, hud, opts, isStudio, uiPanelsDo
         Vector4 = e.Vector4,
         Color = e.Color,
         Enums = e.Enums,
+        getGoodsQuote = make_goods_quote_fn(e),
         onUseHeldItem = actions.onUseHeldItem,
         onUseBladeExpand = actions.onUseBladeExpand,
         onBuyShopItem = actions.onBuyShopItem,
