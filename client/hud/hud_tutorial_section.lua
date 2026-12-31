@@ -32,6 +32,8 @@ local TUTORIAL_TEXT = { 244, 252, 255, 255 }
 local TUTORIAL_FEEDBACK = { 255, 211, 78, 255 }
 local TUTORIAL_BTN_PRESS = { 20, 70, 125, 255 }
 local TUTORIAL_TARGET_HIGHLIGHT = { 255, 211, 78, 190 }
+local COMBAT_STEP = "combat"
+local COMBAT_ENGAGE_HINT = "保护结束，开始交战！"
 
 local HudTutorialSection = {}
 HudTutorialSection.__index = HudTutorialSection
@@ -499,8 +501,11 @@ function HudTutorialSection:update(state, now)
   set_visible(self.cache, "tutorialBannerVisible", nodes.panel_tutorialBanner, active)
   if active then
     set_text(self.cache, "tutorialHintText", nodes.label_tutorialHint, state.hint or "")
-    set_visible(self.cache, "tutorialProtectionVisible", nodes.panel_tutorialProtection, true)
-    render_protection(self, remain)
+    local showProtection = remain > 0.0 and state.hintOnly ~= true
+    set_visible(self.cache, "tutorialProtectionVisible", nodes.panel_tutorialProtection, showProtection)
+    if showProtection then
+      render_protection(self, remain)
+    end
   else
     set_visible(self.cache, "tutorialProtectionVisible", nodes.panel_tutorialProtection, false)
   end
@@ -535,12 +540,21 @@ function HudTutorialSection:step(now, dt)
   end
   local active = state.active == true
   if active then
+    local protectionPanel = self.nodes.panel_tutorialProtection
+    local showProtection = true
     if is_finite_number(now) and self._protectionEndAt ~= nil then
       self._protectionRemain = max(0.0, self._protectionEndAt - now)
-      render_protection(self, self._protectionRemain)
     elseif is_finite_number(dt) and dt > 0.0 then
       self._protectionRemain = max(0.0, self._protectionRemain - dt)
+    else
+      showProtection = self._protectionRemain > 0.0
+    end
+    showProtection = showProtection and self._protectionRemain > 1e-9
+    set_visible(self.cache, "tutorialProtectionVisible", protectionPanel, showProtection)
+    if showProtection then
       render_protection(self, self._protectionRemain)
+    elseif state.step == COMBAT_STEP and state.hintOnly ~= true then
+      set_text(self.cache, "tutorialHintText", self.nodes.label_tutorialHint, COMBAT_ENGAGE_HINT)
     end
     if self._target ~= nil then
       self:_update_target_visuals(self._api)

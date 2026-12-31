@@ -79,6 +79,7 @@ end
 function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
   local damaged = {}
   local deaths = {}
+  local damageHits = {}
   local pairCount = pairsBuf and pairsBuf.count or 0
   if pairCount == 0 then
     return damaged, deaths
@@ -188,6 +189,14 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     if nextHp < 0 then nextHp = 0 end
     def.health = nextHp
     damaged[def.userId] = true
+    local actualDamage = prevHp - nextHp
+    if actualDamage > 0 then
+      damageHits[#damageHits + 1] = {
+        attackerId = h.atkSnap.userId,
+        victimId = def.userId,
+        damage = actualDamage,
+      }
+    end
 
     if fxEvents then
       local dx = h.defSnap.x - h.atkSnap.x
@@ -238,7 +247,7 @@ function BodyCombat.step(bodyState, pairsBuf, now, fxEvents)
     end
   end
 
-  return damaged, deaths
+  return damaged, deaths, damageHits
 end
 
 return BodyCombat

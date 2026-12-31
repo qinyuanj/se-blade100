@@ -705,9 +705,15 @@ function CombatSettlement.step_pvp_combat(ctx, now, fxEvents, snapshots, snapByU
   if #snapshots < 2 then
     return nil
   end
-  local clashChanged, damaged, deaths = ctx.arena:step_pvp(snapshots, playerGrid, ctx.tick, now, fxEvents)
+  local clashChanged, damaged, deaths, damageHits = ctx.arena:step_pvp(snapshots, playerGrid, ctx.tick, now, fxEvents)
   if not clashChanged then
     return nil
+  end
+
+  if damageHits then
+    for _, hit in ipairs(damageHits) do
+      Tutorial.on_blade_damage(ctx, hit.attackerId, hit.victimId, hit.damage, now)
+    end
   end
 
   local deadIds = {}
