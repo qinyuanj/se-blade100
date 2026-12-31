@@ -1339,6 +1339,7 @@ function PresentationRules.new_event_gate(opts)
             flags.stun = flags.stun or (hud.stunEnd > tNow)
             flags.slow = flags.slow or (hud.slowEnd > tNow)
             flags.speed_boost = flags.speed_boost or (hud.speedBoostEnd > tNow)
+            flags.blade_expand = flags.blade_expand or (hud.expandEnd or 0.0) > tNow
             flags.blade_defense = flags.blade_defense or (hud.defenseEnd or 0.0) > tNow
             flags.red_name = flags.red_name or (hud.isRedName == true)
             flags.leader = flags.leader or (hud.isLeader == true)

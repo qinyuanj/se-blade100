@@ -52,6 +52,7 @@ local DAMAGED_BAR_NEAR_DIST_SQ = (DAMAGED_BAR.nearDistance or 15.0) * (DAMAGED_B
 local DAMAGED_BAR_MAX_COUNT = DAMAGED_BAR.maxCount or 6
 local DAMAGED_BAR_HOLD_SEC = DAMAGED_BAR.holdDuration or 3.0
 local DAMAGED_BAR_FADE_SEC = DAMAGED_BAR.fadeDuration or 0.5
+local DAMAGED_BAR_SELF_PRIORITY_SEC = DAMAGED_BAR_HOLD_SEC + DAMAGED_BAR_FADE_SEC
 local HIT_FLASH_COOLDOWN = COMBAT_JUICE.HIT_FLASH_COOLDOWN or 0.18
 local ICE_SQUASH_DURATION = COMBAT_JUICE.ICE_SQUASH_DURATION or 0.18
 local ICE_SQUASH_COMPRESS_END = COMBAT_JUICE.ICE_SQUASH_COMPRESS_END or 0.05
@@ -316,11 +317,9 @@ function BladeRenderer:on_combat_fx(ev, now, allowed, sourceSuppressed, frameDt)
           self.damagedBars[victimId] = dRec
         end
         dRec.lastHitAt = now
-        dRec.health = tonumber(ev.health)
-        dRec.maxHealth = tonumber(ev.maxHealth)
         dRec.lifeId = evLife or attrLife
         if localIdForBar ~= nil and ids_match(ev.attackerId, localIdForBar) then
-          dRec.priority = true
+          dRec.lastSelfHitAt = now
         end
       end
     end
@@ -702,7 +701,10 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
       local alive = (not attrs) or (attrs[ATTR_STATE] ~= Config.PLAYER_STATE.DEAD)
       local opacity = compute_damaged_bar_opacity(dRec.lastHitAt, now)
       local notSelf = localId == nil or not ids_match(uid, localId)
-      local nearOk = (dRec.priority == true) or (distSq ~= nil and distSq <= DAMAGED_BAR_NEAR_DIST_SQ)
+      local selfPriority = dRec.lastSelfHitAt ~= nil
+        and (now - dRec.lastSelfHitAt) <= DAMAGED_BAR_SELF_PRIORITY_SEC
+      dRec.priority = selfPriority
+      local nearOk = selfPriority or (distSq ~= nil and distSq <= DAMAGED_BAR_NEAR_DIST_SQ)
       if lifeOk and alive and opacity > 0.0 and notSelf and inView and nearOk then
         cand[#cand + 1] = dRec
       elseif not lifeOk or not alive or opacity <= 0.0 then
@@ -785,17 +787,21 @@ function BladeRenderer:_render_players(now, lx, lz, renderNow)
       end
       local dRec = selectedDamaged[uid]
       if syncDamagedBar and dRec ~= nil and derived.flags.alive and not derived.flags.dead then
-        local hp = (attrs and tonumber(attrs[ATTR_HEALTH])) or dRec.health or 0
-        local maxHp = (attrs and tonumber(attrs[ATTR_MAX_HEALTH])) or dRec.maxHealth or 0
-        local ratio = (maxHp > 0) and (hp / maxHp) or 0
-        if ratio < 0 then ratio = 0 elseif ratio > 1 then ratio = 1 end
+        local hp = attrs and tonumber(attrs[ATTR_HEALTH]) or nil
+        local maxHp = attrs and tonumber(attrs[ATTR_MAX_HEALTH]) or nil
         local opacity = compute_damaged_bar_opacity(dRec.lastHitAt, now)
-        if hp <= 0 or opacity <= 0.0 then
+        if hp == nil or maxHp == nil or maxHp <= 0 then
+          if removeDamagedBar then
+            removeDamagedBar(uid)
+          end
+        elseif hp <= 0 or opacity <= 0.0 then
           damagedBars[uid] = nil
           if removeDamagedBar then
             removeDamagedBar(uid)
           end
         else
+          local ratio = hp / maxHp
+          if ratio < 0 then ratio = 0 elseif ratio > 1 then ratio = 1 end
           syncDamagedBar(uid, ratio, opacity)
         end
       end

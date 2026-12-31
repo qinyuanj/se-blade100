@@ -1861,25 +1861,24 @@ function FxPlayer:_handle_blade_defense_started(ev, now, sourceSuppressed)
 end
 
 -- 防御拼刀：参与方处于收刀防御时追加晶屑特效与金属碰撞声（本人/近处触发，带限流）
+local function is_defending_at(world, uid, now)
+  if uid == nil or not world.get_player_attrs then
+    return false
+  end
+  local attrs = world.get_player_attrs(uid)
+  local endAt = attrs and attrs[Config.ATTRS.SKILL_DEFENSE_END]
+  return type(endAt) == "number" and endAt > now
+end
+
 function FxPlayer:_play_defense_clash_feedback(ev, now)
   local cfg = FX_ASSETS.blade_defense
   if not cfg then
     return
   end
   local localId = self:_get_local_id()
-  local function is_defending(uid)
-    if uid == nil then return false end
-    if self._world.get_player_attrs then
-      local attrs = self._world.get_player_attrs(uid)
-      local endAt = attrs and attrs[Config.ATTRS.SKILL_DEFENSE_END]
-      if type(endAt) == "number" and endAt > now then
-        return true
-      end
-    end
-    return false
-  end
-  local defendA = ev.defendA == true or is_defending(ev.playerA)
-  local defendB = ev.defendB == true or is_defending(ev.playerB)
+  local world = self._world
+  local defendA = ev.defendA == true or is_defending_at(world, ev.playerA, now)
+  local defendB = ev.defendB == true or is_defending_at(world, ev.playerB, now)
   if not defendA and not defendB then
     return
   end
@@ -1901,11 +1900,22 @@ function FxPlayer:_play_defense_clash_feedback(ev, now)
   if not nearOk then
     return
   end
-  self:_play_local_effect(cfg.shardEffectId, x, y, z, cfg.shardDuration or 0.8, now, { scale = cfg.shardScale })
-  if (now - (self.lastDefenseClashSoundTime or -100.0)) >= (cfg.clashCooldown or 0.08) then
-    if self:_play_local_or_2d_sound(cfg.clashAudioId, x, y, z, cfg.duration, cfg.volume, 1.0, now) then
-      self.lastDefenseClashSoundTime = now
+  if isSelf then
+    self:_play_local_effect(cfg.shardEffectId, x, y, z, cfg.shardDuration or 0.8, now, { scale = cfg.shardScale })
+    if (now - (self.lastDefenseClashSoundTime or -100.0)) >= (cfg.clashCooldown or 0.08) then
+      if self:_play_local_or_2d_sound(cfg.clashAudioId, x, y, z, cfg.duration, cfg.volume, 1.0, now) then
+        self.lastDefenseClashSoundTime = now
+      end
     end
+  else
+    self:acquire_effect_slot(
+      self.generalEffectPool, GENERAL_EFFECT_POOL_MAX,
+      cfg.shardEffectId, cfg.shardDuration or 0.8, now, IMP_NEARBY, x, y, z, { scale = cfg.shardScale }
+    )
+    self:acquire_sound_slot(
+      self.generalSoundPool, GENERAL_SOUND_POOL_MAX,
+      cfg.clashAudioId, cfg.duration or 1.0, now, IMP_NEARBY, x, y, z, cfg.volume, 1.0
+    )
   end
 end
 

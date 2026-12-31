@@ -376,6 +376,14 @@ local function make_harness(opts)
     frameSignal:Fire(dt or DT)
   end
 
+  function harness.frame_after_sync(inject, dt)
+    sync_all_chars()
+    if inject then
+      inject()
+    end
+    frameSignal:Fire(dt or DT)
+  end
+
   function harness.tick(count, dt)
     host:tick_frames(rt, count or 1, dt or DT)
     sync_all_chars()
@@ -719,6 +727,7 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     local life1Snap = drive_one_hit(host, rt, "p1", "t1")
     local life1 = life1Snap.lifeId
     local life1Health = life1Snap.health
+    local life1MaxHealth = life1Snap.stats.maxHealth
     host:set_player_position("p1", 0.0, 2.0, 0.0)
     host:set_player_position("t1", 6.0, 2.0, 0.0)
     harness.frame()
@@ -758,8 +767,13 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
 
     -- 重放上一命受击广播与上一命血量属性。
     harness.fx_signal():Fire(oldHitEnvelope)
-    tChar:SetAttribute(ATTRS.HEALTH, life1Health)
-    harness.frame()
+    local sawInjectedOldHealth = false
+    harness.frame_after_sync(function()
+      tChar:SetAttribute(ATTRS.HEALTH, life1Health)
+      tChar:SetAttribute(ATTRS.MAX_HEALTH, life1MaxHealth)
+      sawInjectedOldHealth = tChar:GetAttribute(ATTRS.HEALTH) == life1Health
+    end)
+    assert.is_true(sawInjectedOldHealth, "旧命生命属性必须在同步后、渲染前实际进入角色属性")
     assert.are.equal(0, harness.count_bars(), "重放上一命事件与生命更新不得重新显示旧血条")
     assert.is_nil(harness.find_node(tChar, "DamagedBarFill"))
 
@@ -779,7 +793,11 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     assert.are.equal(ratio2, harness.bar_ratio(bar), 1e-6)
 
     harness.fx_signal():Fire(oldHitEnvelope)
-    harness.frame()
+    harness.frame_after_sync(function()
+      tChar:SetAttribute(ATTRS.HEALTH, life1Health)
+      tChar:SetAttribute(ATTRS.MAX_HEALTH, life1MaxHealth)
+      assert.are.equal(life1Health, tChar:GetAttribute(ATTRS.HEALTH))
+    end)
     bar = harness.find_node(tChar, "DamagedBarFill")
     assert.is_not_nil(bar)
     assert.are.equal(ratio2, harness.bar_ratio(bar), 1e-6, "当前命血条比例不得被旧命重放覆盖")
@@ -811,6 +829,78 @@ describe("Issue #239 对手受击血条与真实战斗生命", function()
     assert.are.equal(VisualAssets.RED_NAME_BADGE.fontSize, label.TextFontSize or label.FontSize or label.TextSize)
     assert.are.equal(0, tChar.Controller.DisplayDistanceType)
     assert.are.equal(0, tChar.Controller.HPBarShowMode)
+    harness.close()
+    harness = nil
+  end)
+
+  it("硬2 血条比例只读当前命 B_Health/B_MaxHealth，缺失时隐藏保留计时且不兜底旧值", function()
+    harness = make_harness({ localUserId = "p1", startTime = 600.0, seed = 23920 })
+    local host, rt = harness.host(), harness.rt()
+    harness.join("p1", "本人")
+    local tChar = harness.join("t1", "属性源")
+    CombatTestHelpers.wait_immunity_end(host, rt, { "p1", "t1" })
+    harness.start()
+    drive_one_hit(host, rt, "p1", "t1")
+    host:set_player_position("p1", 0.0, 2.0, 0.0)
+    host:set_player_position("t1", 8.0, 2.0, 0.0)
+    harness.frame()
+    assert.are.equal(1, harness.count_bars())
+
+    harness.frame_after_sync(function()
+      tChar:SetAttribute(ATTRS.HEALTH, nil)
+      tChar:SetAttribute(ATTRS.MAX_HEALTH, nil)
+    end)
+    assert.are.equal(0, harness.count_bars(), "两项生命属性缺失时血条暂时隐藏")
+    harness.advance(0.5)
+    harness.frame_after_sync(function()
+      tChar:SetAttribute(ATTRS.HEALTH, nil)
+      tChar:SetAttribute(ATTRS.MAX_HEALTH, nil)
+    end)
+    assert.are.equal(0, harness.count_bars(), "属性仍缺失时即使事件 hp/maxHp 仍在也不绘制")
+
+    harness.frame_after_sync(function()
+      tChar:SetAttribute(ATTRS.HEALTH, 250)
+      tChar:SetAttribute(ATTRS.MAX_HEALTH, nil)
+    end)
+    assert.are.equal(0, harness.count_bars(), "仅生命存在、上限缺失时仍隐藏")
+
+    harness.frame_after_sync(function()
+      tChar:SetAttribute(ATTRS.HEALTH, 250)
+      tChar:SetAttribute(ATTRS.MAX_HEALTH, 1000)
+    end)
+    local bar = harness.find_node(tChar, "DamagedBarFill")
+    assert.is_not_nil(bar, "3 秒保持窗口内属性恢复后血条应重新显示")
+    assert.are.equal(0.25, harness.bar_ratio(bar), 1e-6)
+    harness.close()
+    harness = nil
+  end)
+
+  it("L-1 本人击中优先仅在有效窗口内免 15 米，他人持续攻击刷新不延长本人优先", function()
+    harness = make_harness({ localUserId = "p1", startTime = 700.0, seed = 23921 })
+    local host, rt = harness.host(), harness.rt()
+    harness.join("p1", "本人")
+    harness.join("t1", "远目标")
+    harness.join("p2", "第三者")
+    CombatTestHelpers.wait_immunity_end(host, rt, { "p1", "t1", "p2" })
+    harness.start()
+    local function place_outside_near_range()
+      host:set_player_position("p1", 0.0, 2.0, 0.0)
+      host:set_player_position("t1", 25.0, 2.0, 0.0)
+      harness.frame()
+    end
+
+    drive_one_hit(host, rt, "p1", "t1")
+    place_outside_near_range()
+    assert.are.equal(1, harness.count_bars(), "本人刚击中的目标不受 15 米限制")
+
+    harness.advance(2.0)
+    drive_one_hit(host, rt, "p2", "t1")
+    place_outside_near_range()
+    assert.are.equal(1, harness.count_bars(), "本人命中后 3.5 秒窗口内仍优先")
+
+    harness.advance(1.6)
+    harness.frame()
+    assert.are.equal(0, harness.count_bars(), "本人窗口过期后即使他人刚刷新受击也应退出 15 米外血条")
     harness.close()
     harness = nil
   end)
